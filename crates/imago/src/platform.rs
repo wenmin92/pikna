@@ -17,8 +17,13 @@ use winit::monitor::MonitorHandle;
 
 #[cfg(windows)]
 use windows_sys::Win32::{
-    Foundation::{HWND, POINT},
+    Foundation::{GENERIC_READ, GENERIC_WRITE, HWND, INVALID_HANDLE_VALUE, POINT},
     Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST},
+    Storage::FileSystem::{CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING},
+    System::Console::{
+        AttachConsole, GetStdHandle, SetStdHandle, ATTACH_PARENT_PROCESS, STD_ERROR_HANDLE,
+        STD_OUTPUT_HANDLE,
+    },
     System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL},
     UI::{
         Controls::Dialogs::{
@@ -126,6 +131,40 @@ pub fn lower_thread_priority() {
 /// 其他平台暂不调整（需要 libc 的 nice，等 Linux/macOS 里程碑再做）。
 #[cfg(not(windows))]
 pub fn lower_thread_priority() {}
+
+/// 命令行模式：发布版是图形界面程序，没有自己的控制台，借用启动它的那个终端来输出。
+/// 输出已经被重定向（`> 文件`、管道）的那一路不动。调试版本来就是控制台程序，什么也不用做。
+#[cfg(windows)]
+pub fn attach_console() {
+    // SAFETY: 都是 Win32 控制台的标准用法；CONOUT$ 的名字缓冲区以 0 结尾，调用期间有效，
+    // 打开的句柄交给 SetStdHandle 之后由进程持有到退出。
+    unsafe {
+        if AttachConsole(ATTACH_PARENT_PROCESS) == 0 {
+            return;
+        }
+        for which in [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+            let current = GetStdHandle(which);
+            if !current.is_null() && current != INVALID_HANDLE_VALUE {
+                continue;
+            }
+            let console = CreateFileW(
+                wide("CONOUT$").as_ptr(),
+                GENERIC_READ | GENERIC_WRITE,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                0,
+                std::ptr::null_mut(),
+            );
+            if console != INVALID_HANDLE_VALUE {
+                SetStdHandle(which, console);
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn attach_console() {}
 
 #[cfg(windows)]
 fn hwnd_of(window: &Window) -> Option<HWND> {

@@ -3,14 +3,9 @@
 use imago_raster::Filter;
 
 use super::{Outcome, Tool};
-use crate::edit::EditOp;
+use crate::edit::{EditOp, MAX_PIXELS, MAX_SIDE};
 use crate::picture::Picture;
 use crate::ui::form::{Button, Event, Field, Form, Role};
-
-/// 单边最长。
-const MAX_SIDE: usize = 32768;
-/// 结果最多多少像素：缩放要同时放得下原图、结果和一份中间结果，再大内存吃不消。
-const MAX_PIXELS: usize = 120_000_000;
 
 // 表单里各字段的位置（第 0 行是“原图尺寸”说明，第 4 行是预设比例按钮）。
 const WIDTH: usize = 1;

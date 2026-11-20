@@ -3,11 +3,13 @@
 //! 约定：像素为预乘 alpha 的 `0xAARRGGBB`；不透明图像的 alpha 恒为 `0xFF`。
 //! 本 crate 不依赖窗口系统，便于单元测试与基准测试。
 
+mod fx;
 mod par;
 mod resize;
 mod straight;
 mod transform;
 
+pub use fx::{Adjust, Fx};
 pub use resize::Filter;
 
 use std::thread;

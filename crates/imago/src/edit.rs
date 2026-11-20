@@ -6,9 +6,14 @@
 
 use std::sync::Arc;
 
-use imago_raster::{Bitmap, Filter};
+use imago_raster::{Bitmap, Filter, Fx};
 
 use crate::picture::Picture;
+
+/// 缩放结果单边最长。
+pub const MAX_SIDE: usize = 32768;
+/// 缩放结果最多多少像素：缩放要同时放得下原图、结果和一份中间结果，再大内存吃不消。
+pub const MAX_PIXELS: usize = 120_000_000;
 
 /// 撤销历史最多保留多少步。
 const MAX_STEPS: usize = 32;
@@ -35,6 +40,24 @@ pub enum EditOp {
         w: usize,
         h: usize,
     },
+    /// 滤镜：色彩校正、模糊、锐化与各种效果。
+    Effect(Fx),
+}
+
+/// 滤镜做完之后给用户看的一句话。
+fn effect_done_text(fx: Fx) -> &'static str {
+    match fx {
+        Fx::Adjust(_) => "已校正色彩",
+        Fx::Blur { .. } => "已模糊",
+        Fx::Sharpen { .. } => "已锐化",
+        Fx::Grayscale => "已转为黑白",
+        Fx::Sepia => "已转为棕褐色",
+        Fx::Invert => "已反色",
+        Fx::Emboss => "已应用浮雕",
+        Fx::Edges => "已提取边缘",
+        Fx::Pixelate { .. } => "已应用马赛克",
+        Fx::Posterize { .. } => "已应用色调分离",
+    }
 }
 
 impl EditOp {
@@ -48,6 +71,7 @@ impl EditOp {
             EditOp::Resize { w, h, filter } => bmp.resized(w, h, filter),
             // 框落在图外时什么也不裁（界面保证不会发生）
             EditOp::Crop { x, y, w, h } => bmp.cropped(x, y, w, h).unwrap_or_else(|| bmp.clone()),
+            EditOp::Effect(fx) => bmp.filtered(fx, 1.0),
         }
     }
 
@@ -65,6 +89,7 @@ impl EditOp {
             EditOp::FlipV => "已垂直翻转".into(),
             EditOp::Resize { w, h, .. } => format!("已缩放到 {w}×{h}"),
             EditOp::Crop { w, h, .. } => format!("已裁剪为 {w}×{h}"),
+            EditOp::Effect(fx) => effect_done_text(fx).into(),
         }
     }
 }
@@ -194,6 +219,7 @@ impl History {
 mod tests {
     use super::*;
     use crate::picture;
+    use imago_raster::Adjust;
 
     fn pic(tag: u32) -> Arc<Picture> {
         // 用宽度区分不同的图
@@ -277,6 +303,20 @@ mod tests {
                 w: 3,
                 h: 4,
             },
+            EditOp::Effect(Fx::Adjust(Adjust::NEUTRAL)),
+            EditOp::Effect(Fx::Blur { radius: 10 }),
+            EditOp::Effect(Fx::Sharpen {
+                amount: 100,
+                radius: 10,
+                threshold: 0,
+            }),
+            EditOp::Effect(Fx::Grayscale),
+            EditOp::Effect(Fx::Sepia),
+            EditOp::Effect(Fx::Invert),
+            EditOp::Effect(Fx::Emboss),
+            EditOp::Effect(Fx::Edges),
+            EditOp::Effect(Fx::Pixelate { block: 8 }),
+            EditOp::Effect(Fx::Posterize { levels: 4 }),
         ];
         for (i, a) in all.iter().enumerate() {
             assert!(a.done_text().starts_with('已'));
@@ -284,6 +324,19 @@ mod tests {
                 assert_ne!(a.done_text(), b.done_text());
             }
         }
+    }
+
+    #[test]
+    fn effects_filter_every_frame_without_changing_the_size() {
+        let p = picture::blank(12, 8);
+        let out = EditOp::Effect(Fx::Invert).apply_to(&p);
+        assert_eq!((out.w, out.h), (12.0, 8.0));
+        assert!(out.info.ends_with("已编辑"), "{}", out.info);
+        let dark = Bitmap::from_argb(1, 1, vec![0xFF10_2030], true);
+        assert_eq!(
+            EditOp::Effect(Fx::Invert).apply(&dark).px,
+            vec![0xFFEF_DFCF]
+        );
     }
 
     #[test]

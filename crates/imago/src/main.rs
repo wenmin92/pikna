@@ -3,7 +3,9 @@
 mod app;
 mod archive;
 mod cache;
+mod cli;
 mod codec;
+mod convert;
 mod edit;
 mod encode;
 mod folder;
@@ -15,12 +17,18 @@ mod source;
 mod ui;
 mod view;
 
+use std::ffi::OsString;
 use std::path::PathBuf;
 
 use winit::event_loop::EventLoop;
 
 fn main() {
-    let path = std::env::args_os().nth(1).map(PathBuf::from);
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    // `imago convert …` 之类的命令行用法：做完事就退出，不开窗口
+    if let Some(code) = cli::run(&args) {
+        std::process::exit(code);
+    }
+    let path = args.first().map(PathBuf::from);
     let event_loop = match EventLoop::<app::UserEvent>::with_user_event().build() {
         Ok(el) => el,
         Err(e) => {
