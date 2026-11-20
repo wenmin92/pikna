@@ -218,12 +218,11 @@ pub enum Field {
     /// 横排分段的单选，选项少而短时用。
     Choice(Choice),
     /// 竖排的单选列表。
-    #[allow(dead_code)] // 转换面板（M4f）才用
+    #[allow(dead_code)] // 暂时没有面板用到（表单的测试覆盖了它）；选项多或要写长说明时用
     List(Choice),
     Check(Check),
     /// 靠右排的一行按钮。
     Buttons(Vec<Button>),
-    #[allow(dead_code)] // 转换面板（M4f）才用
     Progress(Progress),
 }
 
@@ -276,7 +275,7 @@ impl Field {
         })
     }
 
-    #[allow(dead_code)] // 转换面板（M4f）才用
+    #[allow(dead_code)] // 同 `Field::List`
     pub fn list(options: &[&str], selected: usize) -> Field {
         Field::List(Choice {
             label: "",
@@ -296,7 +295,6 @@ impl Field {
         Field::Buttons(list)
     }
 
-    #[allow(dead_code)] // 转换面板（M4f）才用
     pub fn progress(label: &str) -> Field {
         Field::Progress(Progress {
             label: label.into(),
@@ -337,6 +335,10 @@ pub struct Form {
     /// 各字段在窗口里的位置（上一次 [`Form::layout`] 的结果）。
     rows: Vec<Rect>,
     panel: Rect,
+    /// 上一次排布时的窗口宽、高与字号：换内容（[`Form::replace`]）后据此马上重排。
+    last_layout: (i32, i32, u32),
+    /// 被停用的字段（见 [`Form::set_field_enabled`]）。
+    off: Vec<usize>,
 }
 
 impl Form {
@@ -351,10 +353,25 @@ impl Form {
             m: Metrics::new(14),
             rows: Vec::new(),
             panel: Rect::default(),
+            last_layout: (0, 0, 14),
+            off: Vec::new(),
         };
-        form.focus = form.stops().first().copied();
+        form.focus = form.initial_focus();
         form.layout(0, 0, 14);
         form
+    }
+
+    /// 换一套标题与内容（转换面板从“设置”走到“进行中”再到“完成”）：用户拖动过的位置保留，
+    /// 键盘焦点按新面板重新落位（见 [`Form::initial_focus`]），悬停与拖动的状态清掉，字段全部恢复启用。
+    pub fn replace(&mut self, title: &str, fields: Vec<Field>) {
+        self.title = title.into();
+        self.fields = fields;
+        self.off.clear();
+        self.focus = self.initial_focus();
+        self.hover = None;
+        self.drag = None;
+        let (w, h, em) = self.last_layout;
+        self.layout(w, h, em);
     }
 
     // ───────────── 取值与改值（给工具用） ─────────────
@@ -397,7 +414,6 @@ impl Form {
         }
     }
 
-    #[allow(dead_code)] // 目前只有测试在改选项；转换面板（M4f）会用
     pub fn set_selected(&mut self, i: usize, k: usize) {
         if let Some(Field::Choice(c) | Field::List(c)) = self.fields.get_mut(i) {
             c.selected = k.min(c.options.len().saturating_sub(1));
@@ -419,7 +435,6 @@ impl Form {
         }
     }
 
-    #[allow(dead_code)] // 转换面板（M4f）才用
     pub fn set_progress(&mut self, i: usize, frac: f32) {
         if let Some(Field::Progress(p)) = self.fields.get_mut(i) {
             p.frac = frac.clamp(0.0, 1.0);
@@ -434,10 +449,37 @@ impl Form {
                 }
             }
         }
-        // 焦点落在刚被停用的按钮上：挪开
-        if self.focus.is_some_and(|f| !self.stops().contains(&f)) {
-            self.focus = self.stops().first().copied();
+        self.fix_focus();
+    }
+
+    /// 停用或启用整个第 `i` 个字段（滑块、数字框、选项、复选框……）：停用的字段画得发灰，
+    /// 点它、滚轮、键盘都不起作用，Tab 也跳过它。按钮用 [`Form::set_enabled`] 按编号来。
+    pub fn set_field_enabled(&mut self, i: usize, enabled: bool) {
+        self.off.retain(|&k| k != i);
+        if !enabled && i < self.fields.len() {
+            self.off.push(i);
         }
+        self.fix_focus();
+    }
+
+    /// 键盘焦点落在刚被停用的东西上：按刚出现时的规矩（[`Form::initial_focus`]）重新落位。
+    fn fix_focus(&mut self) {
+        if self.focus.is_some_and(|f| !self.stops().contains(&f)) {
+            self.focus = self.initial_focus();
+        }
+    }
+
+    /// 面板刚出现时键盘焦点的落点：第一个能编辑的控件；整个面板只剩按钮时落在主按钮上；
+    /// 连主按钮都没有就先不落——免得一下 Enter 就按中“取消转换”之类的按钮。
+    fn initial_focus(&self) -> Option<Focus> {
+        let stops = self.stops();
+        let is_button = |f: &Focus| matches!(self.fields[f.field], Field::Buttons(_));
+        let is_primary = |f: &Focus| matches!(&self.fields[f.field], Field::Buttons(bs) if bs[f.sub].role == Role::Primary);
+        stops
+            .iter()
+            .copied()
+            .find(|f| !is_button(f))
+            .or_else(|| stops.iter().copied().find(is_primary))
     }
 
     /// 读某个字段（只有测试要核对面板里的内容）。
@@ -446,10 +488,32 @@ impl Form {
         self.fields.get(i)
     }
 
+    /// 面板的标题（只有测试要核对）。
+    #[cfg(test)]
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    /// 第 `i` 个字段是不是启用着（只有测试要核对）。
+    #[cfg(test)]
+    pub fn field_enabled(&self, i: usize) -> bool {
+        !self.off.contains(&i)
+    }
+
+    /// 按钮 `id` 是不是启用着（只有测试要核对）；没有这个按钮为 `None`。
+    #[cfg(test)]
+    pub fn button_enabled(&self, id: &str) -> Option<bool> {
+        self.fields.iter().find_map(|f| match f {
+            Field::Buttons(bs) => bs.iter().find(|b| b.id == id).map(|b| b.enabled),
+            _ => None,
+        })
+    }
+
     // ───────────── 布局 ─────────────
 
     /// 按窗口大小与字号重新排布。窗口比面板小就贴着左上角，由调用方决定要不要撑大窗口。
     pub fn layout(&mut self, win_w: i32, win_h: i32, em: u32) {
+        self.last_layout = (win_w, win_h, em);
         self.m = Metrics::new(em);
         let m = self.m;
         let heights: Vec<i32> = self.fields.iter().map(|f| row_height(f, &m)).collect();
@@ -510,6 +574,9 @@ impl Form {
     fn stops(&self) -> Vec<Focus> {
         let mut v = Vec::new();
         for (i, f) in self.fields.iter().enumerate() {
+            if self.off.contains(&i) {
+                continue;
+            }
             match f {
                 Field::Slider(_)
                 | Field::Number(_)

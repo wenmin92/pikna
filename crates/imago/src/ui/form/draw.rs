@@ -25,6 +25,8 @@ const PRIMARY_BG: u32 = 0xFF3367D6;
 const PRIMARY_HOVER: u32 = 0xFF4A7BE8;
 const SEGMENT_ON: u32 = 0xFF3B5FA8;
 const ROW_FOCUS: u32 = 0x14FFFFFF;
+/// 盖在停用字段上的一层：面板底色，六成不透明。
+const DIMMED: u32 = 0x99242424;
 
 /// 坐标与尺寸转成画布要的无符号数（负数当 0）。
 fn u(v: i32) -> usize {
@@ -75,6 +77,10 @@ impl Form {
                 Field::Check(ch) => self.draw_check(c, text, em, i, ch, *row),
                 Field::Buttons(bs) => self.draw_buttons(c, text, em, i, bs, *row),
                 Field::Progress(pr) => self.draw_progress(c, text, em, pr, *row),
+            }
+            // 停用的字段：蒙上一层面板底色，看上去就是灰的
+            if self.off.contains(&i) {
+                c.fill_rect(row.x, row.y, u(row.w), u(row.h), DIMMED);
             }
         }
     }
@@ -429,6 +435,47 @@ mod tests {
             f.layout(w as i32, h as i32, em);
             let mut buf = vec![0xFF000000u32; w * h];
             f.draw(&mut Canvas::new(&mut buf, w, h), &mut text, em);
+        }
+    }
+
+    #[test]
+    fn a_disabled_field_is_painted_dimmer_and_the_rest_is_untouched() {
+        let mut text = Text::new();
+        if !text.available() {
+            return;
+        }
+        let (w, h) = (700usize, 700usize);
+        let render = |f: &Form, text: &mut Text| {
+            let mut buf = vec![0xFF000000u32; w * h];
+            f.draw(&mut Canvas::new(&mut buf, w, h), text, 14);
+            buf
+        };
+        // 一行里“发亮”的程度：蓝色通道超出面板底色（约 0x23）一截的部分之和，也就是文字与控件的亮度
+        let glow = |buf: &[u32], r: Rect| -> u64 {
+            let mut sum = 0;
+            for y in r.y..r.bottom() {
+                for x in r.x..r.right() {
+                    sum +=
+                        u64::from((buf[y as usize * w + x as usize] & 0xFF).saturating_sub(0x30));
+                }
+            }
+            sum
+        };
+        let mut f = form();
+        f.layout(w as i32, h as i32, 14);
+        // 焦点在第一个控件（滑块）上，停用的是别处的“预览”复选框，焦点不会因此挪动
+        let on = render(&f, &mut text);
+        f.set_field_enabled(6, false);
+        let off = render(&f, &mut text);
+        let row = f.rows[6];
+        assert!(
+            glow(&off, row) * 4 < glow(&on, row) * 3,
+            "停用的行应当明显变暗：{} → {}",
+            glow(&on, row),
+            glow(&off, row)
+        );
+        for (i, other) in f.rows.iter().enumerate().filter(|&(i, _)| i != 6) {
+            assert_eq!(glow(&off, *other), glow(&on, *other), "第 {i} 行不该变");
         }
     }
 

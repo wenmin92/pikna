@@ -102,6 +102,11 @@ impl FileList {
         self.items.len()
     }
 
+    /// 列表里的全部条目，按翻页的顺序。
+    pub fn sources(&self) -> &[Source] {
+        &self.items
+    }
+
     /// 相对当前位置偏移 `delta` 的那一项（首尾循环），不移动当前位置。
     pub fn peek(&self, delta: isize) -> Option<&Source> {
         if self.items.is_empty() {

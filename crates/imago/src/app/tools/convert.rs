@@ -1,0 +1,609 @@
+//! 批量转换面板：把当前文件夹（或压缩包）里的全部图像转成另一种格式，可以顺带缩小、
+//! 保留或去掉 EXIF 与色彩配置；在后台多线程做，面板里看进度，随时能取消。
+//!
+//! 面板有三个阶段，各用一套表单：设置 → 进行中 → 完成。真正的转换在 [`crate::batch`]，
+//! 本模块只管面板：把表单里的选择拼成一份 [`batch::Job`]，再把陆续到达的进展显示出来。
+//! 弹出系统的“选择文件夹”对话框、开线程这类要碰窗口与作业系统的事，交给上一层（见 [`Outcome`]）。
+
+use std::path::{Path, PathBuf, MAIN_SEPARATOR};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+
+use imago_raster::Filter;
+
+use super::{Outcome, Tool};
+use crate::batch::{self, Conflict, Pool, Summary, Target};
+use crate::convert::{Request, Step};
+use crate::edit::MAX_SIDE;
+use crate::encode::{Format, Options};
+use crate::source::{self, Source};
+use crate::ui::form::{Button, Event, Field, Fmt, Form, Role};
+
+// 设置阶段的表单里各字段的位置（第 0 个是顶上的说明）。
+const FORMAT: usize = 1;
+const QUALITY: usize = 2;
+const SHRINK: usize = 3;
+const LIMIT: usize = 4;
+const META: usize = 5;
+const CONFLICT: usize = 6;
+const TARGET: usize = 7;
+const NOTE: usize = 8;
+
+// 进行中阶段的表单里各字段的位置。
+const RUN_TEXT: usize = 0;
+const RUN_BAR: usize = 1;
+const RUN_LAST: usize = 2;
+
+/// 说明区固定占这么多行，面板的高度才不会随选项跳来跳去。
+const NOTE_LINES: usize = 3;
+/// “缩小大图”里最长边的默认值。
+const DEFAULT_LIMIT: i64 = 2048;
+/// 完成页最多列出几条失败的原因。
+const MAX_FAILURES_SHOWN: usize = 3;
+/// 路径放进说明区时最多占这么多个汉字宽。
+const PATH_BUDGET: f32 = 17.0;
+
+/// 重名时怎么办：（选项上的字，对应的做法）。
+const CONFLICTS: [(&str, Conflict); 3] = [
+    ("改名", Conflict::Rename),
+    ("覆盖", Conflict::Overwrite),
+    ("跳过", Conflict::Skip),
+];
+
+/// 每次开始转换取一个新编号：后台交回的进展靠它认出是不是当前这一批的。
+static NEXT_RUN: AtomicU64 = AtomicU64::new(1);
+
+/// 叫停开关：丢掉它（面板关了、程序要退出）就等于叫停，后台不会白白转下去。
+struct Cancel(Arc<AtomicBool>);
+
+impl Cancel {
+    fn stop(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Drop for Cancel {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// 进行中的一批。
+struct Run {
+    id: u64,
+    cancel: Cancel,
+    /// 要转的张数；排好计划之后以计划为准（输出已存在而跳过的不算）。
+    total: usize,
+    done: usize,
+    failed: usize,
+    /// 已经叫停，在等已开始的几张做完。
+    stopping: bool,
+    /// 最近做完的一张。
+    last: String,
+    /// 前几条失败：（名字，原因）。
+    failures: Vec<(String, String)>,
+    /// 序号最靠前的一份成功输出：完成后“打开输出位置”选中它。
+    first_output: Option<(usize, PathBuf)>,
+}
+
+impl Run {
+    fn record(&mut self, item: batch::Item) {
+        self.done += 1;
+        self.last = item.source.label();
+        match item.result {
+            Ok(converted) => {
+                if self
+                    .first_output
+                    .as_ref()
+                    .is_none_or(|(i, _)| item.index < *i)
+                {
+                    self.first_output = Some((item.index, converted.output));
+                }
+            }
+            Err(why) => {
+                self.failed += 1;
+                if self.failures.len() < MAX_FAILURES_SHOWN {
+                    self.failures.push((self.last.clone(), why));
+                }
+            }
+        }
+    }
+}
+
+enum Phase {
+    Setup,
+    Running(Run),
+    /// 做完了；`reveal` 是可以在文件管理器里选中的一份输出。
+    Finished {
+        reveal: Option<PathBuf>,
+    },
+}
+
+pub(super) struct State {
+    sources: Vec<Source>,
+    /// 这批图像来自压缩包。
+    from_archive: bool,
+    /// 当前图像有没有未保存的修改（它们不会带进转换，面板里提一句）。
+    unsaved: bool,
+    /// 用户选定的输出文件夹。
+    folder: Option<PathBuf>,
+    /// “浏览…”从哪里开始：输入所在的文件夹。
+    start_dir: Option<PathBuf>,
+    phase: Phase,
+}
+
+/// 打开面板，转换 `sources` 里的全部图像。
+pub(super) fn open(sources: Vec<Source>, unsaved: bool) -> Tool {
+    let from_archive = matches!(sources.first(), Some(Source::Entry { .. }));
+    let start_dir = sources
+        .first()
+        .and_then(|s| s.container().parent())
+        .map(Path::to_path_buf);
+    let state = State {
+        sources,
+        from_archive,
+        unsaved,
+        folder: None,
+        start_dir,
+        phase: Phase::Setup,
+    };
+    let mut form = Form::new("批量转换", state.setup_fields());
+    state.refresh(&mut form);
+    Tool::new(form, super::State::Convert(state))
+}
+
+/// 输出格式选项上的字：扩展名大写（`JPG`、`TIF`）。
+fn short_name(format: Format) -> String {
+    format.exts()[0].to_uppercase()
+}
+
+/// 表单里选的输出格式；`None` 是“原格式”。
+fn chosen_format(form: &Form) -> Option<Format> {
+    match form.selected(FORMAT) {
+        0 => None,
+        k => Format::ALL.get(k - 1).copied(),
+    }
+}
+
+/// 选了这个格式时要提醒的一句；没什么好提醒的就是空串。
+fn format_hint(format: Option<Format>) -> &'static str {
+    match format.map(|f| f.exts()[0]) {
+        None => "HEIC、RAW 等写不出的格式会改存成 PNG",
+        Some("jpg") => "JPG 不支持透明，透明处会垫上白色",
+        Some("webp") => "WebP 目前只能无损保存",
+        Some("gif") => "GIF 最多 256 色",
+        Some("bmp") => "BMP 不压缩，文件会很大",
+        Some(_) => "",
+    }
+}
+
+/// 什么都没选：原格式、不缩小、还保留 EXIF——转出来和原来一样，没有意义。
+fn nothing_to_change(form: &Form) -> bool {
+    chosen_format(form).is_none() && !form.checked(SHRINK) && form.checked(META)
+}
+
+/// 路径缩到大约 `budget` 个汉字宽以内：太长就丢掉开头、只留末尾几级，前面补“…”。
+fn shorten(path: &Path, budget: f32) -> String {
+    let width = |s: &str| -> f32 {
+        s.chars()
+            .map(|c| if c.is_ascii() { 0.55 } else { 1.0 })
+            .sum()
+    };
+    let full = path.display().to_string();
+    if width(&full) <= budget {
+        return full;
+    }
+    let sep = MAIN_SEPARATOR;
+    let parts: Vec<&str> = full.split(['\\', '/']).filter(|p| !p.is_empty()).collect();
+    let mut tail = String::new();
+    for part in parts.iter().rev() {
+        let candidate = if tail.is_empty() {
+            (*part).to_string()
+        } else {
+            format!("{part}{sep}{tail}")
+        };
+        if width(&format!("…{sep}{candidate}")) > budget {
+            break;
+        }
+        tail = candidate;
+    }
+    if tail.is_empty() {
+        // 连最后一级自己都放不下：留它的结尾
+        let last = parts.last().copied().unwrap_or("");
+        let mut kept: Vec<char> = Vec::new();
+        for c in last.chars().rev() {
+            kept.push(c);
+            if width(&kept.iter().collect::<String>()) + 1.0 > budget {
+                kept.pop();
+                break;
+            }
+        }
+        return format!("…{}", kept.iter().rev().collect::<String>());
+    }
+    format!("…{sep}{tail}")
+}
+
+/// 做完之后的总结，一行一条。
+fn report(summary: &Summary, total: usize, failures: &[(String, String)]) -> String {
+    let mut lines = Vec::new();
+    if summary.cancelled {
+        let left = total.saturating_sub(summary.ok + summary.failed);
+        lines.push(format!("已取消，还有 {left} 张没有转"));
+    }
+    let mut head = format!("成功 {} 张", summary.ok);
+    if summary.failed > 0 {
+        head.push_str(&format!("，失败 {} 张", summary.failed));
+    }
+    lines.push(head);
+    if summary.skipped > 0 {
+        lines.push(format!("跳过 {} 张（输出已存在）", summary.skipped));
+    }
+    if summary.ok > 0 {
+        let out = source::human_size(summary.output_bytes);
+        lines.push(if summary.input_bytes > 0 {
+            let pct = (summary.output_bytes as f64 * 100.0 / summary.input_bytes as f64).round();
+            format!(
+                "大小 {} → {out}（{pct:.0}%）",
+                source::human_size(summary.input_bytes)
+            )
+        } else {
+            format!("输出共 {out}")
+        });
+    }
+    for (name, why) in failures {
+        lines.push(format!("失败 {name}：{why}"));
+    }
+    let hidden = summary.failed.saturating_sub(failures.len());
+    if hidden > 0 {
+        lines.push(format!("……另有 {hidden} 张失败"));
+    }
+    lines.join("\n")
+}
+
+impl State {
+    fn setup_fields(&self) -> Vec<Field> {
+        let mut formats = vec!["原格式".to_string()];
+        formats.extend(Format::ALL.iter().map(|&f| short_name(f)));
+        let formats: Vec<&str> = formats.iter().map(String::as_str).collect();
+        let conflicts = CONFLICTS.map(|(label, _)| label);
+        vec![
+            Field::text(&self.about()),
+            Field::choice("", &formats, 0),
+            Field::slider(
+                "JPG 质量",
+                1.0,
+                100.0,
+                1.0,
+                f64::from(Options::default().jpeg_quality),
+                Fmt::Int,
+            ),
+            Field::check("缩小大图", false),
+            Field::number("最长边", 1, MAX_SIDE as i64, DEFAULT_LIMIT, "px"),
+            Field::check("保留 EXIF 与色彩配置", true),
+            Field::choice("重名时", &conflicts, 0),
+            Field::choice("输出到", &["原位置", "指定文件夹"], 0),
+            Field::text(""),
+            Field::buttons(vec![
+                Button::new("browse", "浏览…", Role::Normal),
+                Button::new("start", "开始转换", Role::Primary),
+                Button::new("cancel", "取消", Role::Cancel),
+            ]),
+        ]
+    }
+
+    /// 面板顶上那句：要转的是什么、有多少。
+    fn about(&self) -> String {
+        let n = self.sources.len();
+        match self.sources.first() {
+            None => "没有可转换的图像".to_string(),
+            Some(Source::Entry { archive, .. }) => {
+                format!("转换“{}”里的 {n} 页", source::file_name(archive))
+            }
+            Some(Source::File(path)) => {
+                let dir = path.parent().filter(|d| !d.as_os_str().is_empty());
+                let name = dir
+                    .map(source::file_name)
+                    .filter(|name| !name.is_empty())
+                    .or_else(|| dir.map(|d| d.display().to_string()))
+                    .unwrap_or_else(|| ".".to_string());
+                format!("转换“{name}”里的 {n} 张图像")
+            }
+        }
+    }
+
+    /// 输出写到哪里的说明。
+    fn destination(&self, form: &Form) -> String {
+        if form.selected(TARGET) == 1 {
+            match &self.folder {
+                Some(dir) => format!("输出到 {}", shorten(dir, PATH_BUDGET)),
+                None => "输出到：还没选文件夹".to_string(),
+            }
+        } else if self.from_archive {
+            "输出写进压缩包旁边的同名文件夹".to_string()
+        } else {
+            "输出写在各图像旁边".to_string()
+        }
+    }
+
+    /// 说明区的内容：该先看的在上面，凑足 [`NOTE_LINES`] 行。
+    fn note(&self, form: &Form, format: Option<Format>) -> String {
+        let mut lines: Vec<String> = Vec::new();
+        if nothing_to_change(form) {
+            lines.push("选一种输出格式，或缩小大图，或不保留 EXIF".to_string());
+        }
+        lines.push(self.destination(form));
+        if CONFLICTS[form.selected(CONFLICT).min(CONFLICTS.len() - 1)].1 == Conflict::Overwrite {
+            lines.push("注意：同名文件会被覆盖".to_string());
+        } else if !format_hint(format).is_empty() {
+            lines.push(format_hint(format).to_string());
+        }
+        if self.unsaved {
+            lines.push("当前图像未保存的修改不会带进转换".to_string());
+        }
+        lines.truncate(NOTE_LINES);
+        // 补的是空格不是空串：空串会让这一行在表单里不占高度
+        lines.resize(NOTE_LINES, " ".to_string());
+        lines.join("\n")
+    }
+
+    /// 能不能开始：有东西要改，而且选了“指定文件夹”就得已经选好文件夹。
+    fn ready(&self, form: &Form) -> bool {
+        let missing_folder = form.selected(TARGET) == 1 && self.folder.is_none();
+        !nothing_to_change(form) && !missing_folder
+    }
+
+    /// 按表单现在的选择刷新：哪些控件有用、按钮能不能点、说明区写什么。
+    fn refresh(&self, form: &mut Form) {
+        let format = chosen_format(form);
+        form.set_field_enabled(QUALITY, matches!(format, None | Some(Format::Jpeg)));
+        form.set_field_enabled(LIMIT, form.checked(SHRINK));
+        form.set_enabled("browse", form.selected(TARGET) == 1);
+        let ready = self.ready(form);
+        form.set_enabled("start", ready);
+        let note = self.note(form, format);
+        form.set_text(NOTE, &note);
+    }
+
+    /// 浏览输出文件夹时从哪里开始。
+    fn browse_start(&self) -> Option<PathBuf> {
+        self.folder.clone().or_else(|| self.start_dir.clone())
+    }
+
+    /// 表单里的选择拼成一批要做的事。
+    fn job(&self, form: &Form) -> batch::Job {
+        let steps = if form.checked(SHRINK) {
+            vec![Step::Fit {
+                max: usize::try_from(form.number(LIMIT)).unwrap_or(1).max(1),
+                filter: Filter::Lanczos,
+            }]
+        } else {
+            Vec::new()
+        };
+        let target = match (form.selected(TARGET), &self.folder) {
+            (1, Some(dir)) => Target::Dir(dir.clone()),
+            _ => Target::Beside,
+        };
+        batch::Job {
+            sources: self.sources.clone(),
+            target,
+            format: chosen_format(form),
+            conflict: CONFLICTS[form.selected(CONFLICT).min(CONFLICTS.len() - 1)].1,
+            request: Request {
+                steps,
+                options: Options {
+                    jpeg_quality: form.slider(QUALITY).round().clamp(1.0, 100.0) as u8,
+                    ..Options::default()
+                },
+                keep_meta: form.checked(META),
+            },
+            pool: Pool::automatic(true),
+        }
+    }
+
+    /// 转换是不是正在后台进行。
+    pub(super) fn running(&self) -> bool {
+        matches!(self.phase, Phase::Running(_))
+    }
+
+    /// 叫停后台正在做的一批（程序要退出时先叫停，别让退出白等整批做完）。
+    pub(super) fn cancel(&mut self) {
+        if let Phase::Running(run) = &mut self.phase {
+            run.cancel.stop();
+            run.stopping = true;
+        }
+    }
+
+    pub(super) fn on_event(&mut self, form: &mut Form, ev: Event) -> Outcome {
+        match self.phase {
+            Phase::Setup => self.setup_event(form, ev),
+            Phase::Running(_) => self.running_event(form, ev),
+            Phase::Finished { .. } => self.finished_event(ev),
+        }
+    }
+
+    fn setup_event(&mut self, form: &mut Form, ev: Event) -> Outcome {
+        match ev {
+            Event::None => return Outcome::Stay,
+            Event::Cancel | Event::Button("cancel") => return Outcome::Close,
+            Event::Button("browse") => return Outcome::PickFolder(self.browse_start()),
+            Event::Button("start") => return self.start(form),
+            // 刚改成“指定文件夹”而还没选过：马上让用户去选（选完之前，开始按钮先灰着）
+            Event::Changed(TARGET) if form.selected(TARGET) == 1 && self.folder.is_none() => {
+                self.refresh(form);
+                return Outcome::PickFolder(self.browse_start());
+            }
+            Event::Button(_) | Event::Changed(_) => {}
+        }
+        self.refresh(form);
+        Outcome::Stay
+    }
+
+    /// 系统的文件夹对话框交回了结果（`None` 是取消）。
+    pub(super) fn folder_picked(&mut self, form: &mut Form, picked: Option<PathBuf>) {
+        if !matches!(self.phase, Phase::Setup) {
+            return;
+        }
+        match picked {
+            Some(dir) => {
+                self.folder = Some(dir);
+                form.set_selected(TARGET, 1);
+            }
+            // 取消：之前选过的还算数；一次都没选成，就退回“原位置”
+            None if self.folder.is_none() => form.set_selected(TARGET, 0),
+            None => {}
+        }
+        self.refresh(form);
+    }
+
+    /// 按下“开始转换”：换成进度页，请上一层在后台动手。
+    fn start(&mut self, form: &mut Form) -> Outcome {
+        if !self.ready(form) {
+            return Outcome::Stay;
+        }
+        let job = self.job(form);
+        let id = NEXT_RUN.fetch_add(1, Ordering::Relaxed);
+        let flag = Arc::new(AtomicBool::new(false));
+        self.phase = Phase::Running(Run {
+            id,
+            cancel: Cancel(flag.clone()),
+            total: self.sources.len(),
+            done: 0,
+            failed: 0,
+            stopping: false,
+            last: "正在准备…".to_string(),
+            failures: Vec::new(),
+            first_output: None,
+        });
+        form.replace(
+            "正在转换",
+            vec![
+                Field::text(""),
+                Field::progress("0%"),
+                Field::text(""),
+                Field::Gap,
+                Field::buttons(vec![Button::new("cancel", "取消转换", Role::Cancel)]),
+            ],
+        );
+        self.show_progress(form);
+        Outcome::StartConvert {
+            id,
+            job: Box::new(job),
+            cancel: flag,
+        }
+    }
+
+    fn running_event(&mut self, form: &mut Form, ev: Event) -> Outcome {
+        match ev {
+            Event::Cancel | Event::Button("cancel") => {
+                self.cancel();
+                form.set_enabled("cancel", false);
+                self.show_progress(form);
+            }
+            Event::None | Event::Changed(_) | Event::Button(_) => {}
+        }
+        Outcome::Stay
+    }
+
+    fn finished_event(&self, ev: Event) -> Outcome {
+        match ev {
+            Event::Cancel | Event::Button("close") | Event::Button("cancel") => Outcome::Close,
+            Event::Button("reveal") => match &self.phase {
+                Phase::Finished { reveal: Some(path) } => Outcome::Reveal(path.clone()),
+                Phase::Setup | Phase::Running(_) | Phase::Finished { reveal: None } => {
+                    Outcome::Stay
+                }
+            },
+            Event::None | Event::Changed(_) | Event::Button(_) => Outcome::Stay,
+        }
+    }
+
+    /// 后台交回一条进展。编号对不上（别的批、面板已经换了阶段）就不理，返回 `false`。
+    pub(super) fn on_batch(&mut self, form: &mut Form, id: u64, event: batch::Event) -> bool {
+        let Phase::Running(run) = &mut self.phase else {
+            return false;
+        };
+        if run.id != id {
+            return false;
+        }
+        match event {
+            batch::Event::Planned { total } => {
+                run.total = total;
+                // 计划排完了，接下来是真在转：第一张做完之前，别还说“正在准备”
+                run.last = "正在转换…".to_string();
+            }
+            batch::Event::Item(item) => run.record(item),
+            batch::Event::Done(result) => {
+                self.finish(form, result);
+                return true;
+            }
+        }
+        self.show_progress(form);
+        true
+    }
+
+    /// 进度页显示最新的数字。
+    fn show_progress(&self, form: &mut Form) {
+        let Phase::Running(run) = &self.phase else {
+            return;
+        };
+        let text = if run.stopping {
+            "正在取消，等已开始的几张做完…".to_string()
+        } else {
+            let mut text = format!("已完成 {} / {}", run.done, run.total);
+            if run.failed > 0 {
+                text.push_str(&format!("，失败 {}", run.failed));
+            }
+            text
+        };
+        let frac = if run.total == 0 {
+            0.0
+        } else {
+            (run.done as f32 / run.total as f32).min(1.0)
+        };
+        form.set_text(RUN_TEXT, &text);
+        form.set_progress(RUN_BAR, frac);
+        form.set_text(RUN_BAR, &format!("{}%", (frac * 100.0).round()));
+        form.set_text(RUN_LAST, &run.last);
+    }
+
+    /// 整批结束：换成总结页。
+    fn finish(&mut self, form: &mut Form, result: Result<Summary, String>) {
+        let run = match std::mem::replace(&mut self.phase, Phase::Setup) {
+            Phase::Running(run) => run,
+            other => {
+                self.phase = other;
+                return;
+            }
+        };
+        let (title, text, reveal) = match result {
+            Ok(summary) => {
+                let title = if summary.cancelled {
+                    "转换已取消"
+                } else if summary.failed > 0 {
+                    "转换完成，有失败"
+                } else {
+                    "转换完成"
+                };
+                let text = report(&summary, run.total, &run.failures);
+                (title, text, run.first_output.map(|(_, path)| path))
+            }
+            Err(why) => ("无法转换", why, None),
+        };
+        form.replace(
+            title,
+            vec![
+                Field::text(&text),
+                Field::Gap,
+                Field::buttons(vec![
+                    Button::new("reveal", "打开输出位置", Role::Normal),
+                    Button::new("close", "关闭", Role::Primary),
+                ]),
+            ],
+        );
+        form.set_enabled("reveal", reveal.is_some());
+        self.phase = Phase::Finished { reveal };
+    }
+}
+
+#[cfg(test)]
+mod tests;

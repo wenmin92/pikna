@@ -218,6 +218,15 @@ impl App {
 
     /// 要做的事会离开当前图：有未保存的修改就先问用户，没有就直接做。
     pub(super) fn attempt(&mut self, el: &ActiveEventLoop, what: Pending) {
+        // 批量转换进行中：换图会把转换面板关掉、把整批叫停，不能悄悄做；退出则照常放行
+        if self.converting() && what != Pending::Exit {
+            self.flash(
+                "正在批量转换：请等它做完，或先取消".into(),
+                Tone::Normal,
+                Some(DONE_FLASH),
+            );
+            return;
+        }
         if self.has_unsaved() {
             self.modal = Some(Modal::Unsaved(what));
             self.request_redraw();
@@ -241,7 +250,15 @@ impl App {
                 self.show_current();
             }
             Pending::Open(path) => self.open_now(&path),
-            Pending::Exit => el.exit(),
+            Pending::Exit => {
+                // 后台的转换先叫停：程序退出时要等后台作业收工，不叫停就得等整批转完
+                self.cancel_convert();
+                // 在做的那几张（保存、转换）收工可能还要几秒：窗口先藏起来，免得挂着一个没反应的窗口
+                if let Some(window) = &self.window {
+                    window.set_visible(false);
+                }
+                el.exit();
+            }
         }
     }
 

@@ -207,6 +207,7 @@ impl App {
             Key::Named(NamedKey::ArrowDown) => self.run(el, Action::ZoomOut),
             Key::Character(c) => match c.as_str() {
                 "s" | "S" if ctrl => self.run(el, Action::Save),
+                "t" | "T" if !ctrl => self.run(el, Action::Convert),
                 "z" | "Z" if ctrl && self.mods.shift_key() => self.run(el, Action::Redo),
                 "z" | "Z" if ctrl => self.run(el, Action::Undo),
                 "y" | "Y" if ctrl => self.run(el, Action::Redo),

@@ -13,7 +13,7 @@ use std::sync::{Mutex, PoisonError};
 
 use imago_raster::{Adjust, Filter, Fx};
 
-use crate::batch::{self, Conflict, Event, Item, Summary, Target};
+use crate::batch::{self, Conflict, Event, Item, Pool, Summary, Target};
 use crate::codec;
 use crate::convert::{Dim, Request, Step};
 use crate::edit::{EditOp, MAX_SIDE};
@@ -524,13 +524,16 @@ fn convert_all(job: &Job) -> i32 {
             },
             keep_meta: !job.strip,
         },
+        pool: Pool {
+            workers: job.jobs.unwrap_or_else(batch::default_workers),
+            gentle: false,
+        },
     };
     let report = Mutex::new(Report::default());
     let outcome = Mutex::new(None);
     // 命令行没有“取消”：Ctrl+C 直接结束进程（写文件先写临时文件再改名，不会留下半个输出）
     let never = AtomicBool::new(false);
-    let workers = job.jobs.unwrap_or_else(batch::default_workers);
-    batch::execute(&batch, workers, &never, &|event| {
+    batch::execute(&batch, &never, &|event| {
         let mut report = report.lock().unwrap_or_else(PoisonError::into_inner);
         match event {
             Event::Planned { total } => report.total = total,

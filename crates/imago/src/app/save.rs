@@ -177,6 +177,7 @@ impl App {
                     op,
                     result,
                 } => self.on_edited(ticket, base, op, result),
+                Finished::Convert { id, event } => self.on_convert(id, event),
             }
         }
     }

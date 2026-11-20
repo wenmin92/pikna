@@ -1,0 +1,641 @@
+use std::fs;
+use std::sync::Mutex;
+use std::time::Duration;
+
+use imago_raster::Bitmap;
+
+use super::*;
+use crate::batch::Converted;
+use crate::convert::Done;
+use crate::encode::{self, Frame};
+use crate::ui::form::{Key, Mods, Progress};
+
+/// 假想的输入文件夹（不必真的存在）。
+fn photos() -> PathBuf {
+    std::env::temp_dir().join("imago-convert-ui-photos")
+}
+
+fn sources(names: &[&str]) -> Vec<Source> {
+    names
+        .iter()
+        .map(|n| Source::file(photos().join(n)))
+        .collect()
+}
+
+fn panel(names: &[&str]) -> Tool {
+    open(sources(names), false)
+}
+
+fn text_of(tool: &Tool, i: usize) -> String {
+    match tool.form.field(i) {
+        Some(Field::Text(t)) => t.clone(),
+        other => panic!("第 {i} 个字段不是文字：{other:?}"),
+    }
+}
+
+fn progress(tool: &Tool) -> Progress {
+    match tool.form.field(RUN_BAR) {
+        Some(Field::Progress(p)) => p.clone(),
+        other => panic!("进度条丢了：{other:?}"),
+    }
+}
+
+/// 按一个键，并把表单给出的事件交给面板。
+fn press(tool: &mut Tool, key: Key) -> Outcome {
+    let ev = tool.form.key(key, Mods::default());
+    tool.on_event(ev)
+}
+
+fn click(tool: &mut Tool, id: &'static str) -> Outcome {
+    tool.on_event(Event::Button(id))
+}
+
+fn stays(outcome: &Outcome) -> bool {
+    matches!(outcome, Outcome::Stay)
+}
+
+/// 把选项改成 `k`，并像表单那样报告“这个字段变了”。
+fn choose(tool: &mut Tool, field: usize, k: usize) -> Outcome {
+    tool.form.set_selected(field, k);
+    tool.on_event(Event::Changed(field))
+}
+
+fn tick(tool: &mut Tool, field: usize, on: bool) {
+    tool.form.set_checked(field, on);
+    assert!(stays(&tool.on_event(Event::Changed(field))));
+}
+
+fn choose_format(tool: &mut Tool, ext: &str) {
+    let k = Format::ALL
+        .iter()
+        .position(|f| f.exts()[0] == ext)
+        .expect("这个构建里没有这种格式")
+        + 1;
+    assert!(stays(&choose(tool, FORMAT, k)));
+}
+
+/// 面板要求从哪里开始浏览文件夹。
+fn picked_start(outcome: Outcome) -> Option<PathBuf> {
+    match outcome {
+        Outcome::PickFolder(start) => start,
+        Outcome::Stay
+        | Outcome::Close
+        | Outcome::Apply(_)
+        | Outcome::StartConvert { .. }
+        | Outcome::Reveal(_) => panic!("应当去选文件夹"),
+    }
+}
+
+fn started(outcome: Outcome) -> (u64, batch::Job, Arc<AtomicBool>) {
+    match outcome {
+        Outcome::StartConvert { id, job, cancel } => (id, *job, cancel),
+        Outcome::Stay
+        | Outcome::Close
+        | Outcome::Apply(_)
+        | Outcome::PickFolder(_)
+        | Outcome::Reveal(_) => panic!("应当开始转换"),
+    }
+}
+
+fn revealed(outcome: Outcome) -> PathBuf {
+    match outcome {
+        Outcome::Reveal(path) => path,
+        Outcome::Stay
+        | Outcome::Close
+        | Outcome::Apply(_)
+        | Outcome::PickFolder(_)
+        | Outcome::StartConvert { .. } => panic!("应当去文件管理器里选中"),
+    }
+}
+
+/// 选好 JPG 并开始转换。
+fn start_jpg(names: &[&str]) -> (Tool, u64, Arc<AtomicBool>) {
+    let mut tool = panel(names);
+    choose_format(&mut tool, "jpg");
+    let (id, _job, cancel) = started(press(&mut tool, Key::Enter));
+    (tool, id, cancel)
+}
+
+fn item(index: usize, name: &str, result: Result<&str, &str>) -> batch::Item {
+    batch::Item {
+        index,
+        source: Source::file(photos().join(name)),
+        result: match result {
+            Ok(output) => Ok(Converted {
+                output: photos().join(output),
+                done: Done {
+                    from: (4, 4),
+                    to: (4, 4),
+                    bytes: 10,
+                },
+                input_bytes: 20,
+            }),
+            Err(why) => Err(why.to_string()),
+        },
+    }
+}
+
+fn planned(total: usize) -> batch::Event {
+    batch::Event::Planned { total }
+}
+
+fn done(summary: Summary) -> batch::Event {
+    batch::Event::Done(Ok(summary))
+}
+
+fn write_png(path: &Path, w: usize, h: usize, seed: u32) {
+    let px = (0..w * h)
+        .map(|i| {
+            let (x, y) = ((i % w) as u32, (i / w) as u32);
+            0xFF00_0000 | ((x * 7 + seed * 31) & 0xFF) << 16 | ((y * 5 + seed) & 0xFF) << 8
+        })
+        .collect();
+    let bmp = Bitmap::from_argb(w, h, px, true);
+    let frame = Frame {
+        bmp: &bmp,
+        delay: Duration::ZERO,
+    };
+    fs::write(
+        path,
+        encode::encode(&[frame], Format::Png, &Options::default()).unwrap(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn opens_asking_for_a_choice_before_anything_can_start() {
+    let mut tool = panel(&["a.png", "b.png", "c.png"]);
+    assert_eq!(tool.form.title(), "批量转换");
+    let about = text_of(&tool, 0);
+    assert!(
+        about.contains("imago-convert-ui-photos") && about.contains("3 张图像"),
+        "{about}"
+    );
+    // 默认：原格式、不缩小、保留 EXIF、重名改名、输出在原位置
+    assert_eq!(tool.form.selected(FORMAT), 0);
+    assert_eq!(tool.form.slider(QUALITY), 90.0);
+    assert!(!tool.form.checked(SHRINK));
+    assert_eq!(tool.form.number(LIMIT), DEFAULT_LIMIT);
+    assert!(tool.form.checked(META));
+    assert_eq!(tool.form.selected(CONFLICT), 0);
+    assert_eq!(tool.form.selected(TARGET), 0);
+    // 什么都没选：开始不了，回车不起作用，说明里告诉用户该做什么
+    assert_eq!(tool.form.button_enabled("start"), Some(false));
+    assert!(stays(&press(&mut tool, Key::Enter)));
+    assert!(text_of(&tool, NOTE).contains("选一种输出格式"));
+    // “浏览…”只在要指定文件夹时有用
+    assert_eq!(tool.form.button_enabled("browse"), Some(false));
+}
+
+#[test]
+fn a_format_makes_it_ready_and_the_job_follows_the_form() {
+    let mut tool = panel(&["a.png", "b.png"]);
+    choose_format(&mut tool, "jpg");
+    assert_eq!(tool.form.button_enabled("start"), Some(true));
+    assert!(text_of(&tool, NOTE).contains("透明"), "要提醒 JPG 没有透明");
+    let (id, job, cancel) = started(press(&mut tool, Key::Enter));
+    assert!(id > 0);
+    assert_eq!(job.sources, sources(&["a.png", "b.png"]));
+    assert_eq!(job.format, Some(Format::Jpeg));
+    assert_eq!(job.conflict, Conflict::Rename);
+    assert_eq!(job.target, Target::Beside);
+    assert!(job.request.steps.is_empty());
+    assert!(job.request.keep_meta);
+    assert_eq!(job.request.options.jpeg_quality, 90);
+    assert!(
+        job.pool.gentle && job.pool.workers >= 1,
+        "窗口里转换要让着界面"
+    );
+    assert!(!cancel.load(Ordering::Relaxed));
+    assert!(tool.converting());
+    assert_eq!(tool.form.title(), "正在转换");
+}
+
+#[test]
+fn every_option_reaches_the_job() {
+    let mut tool = panel(&["a.png"]);
+    choose_format(&mut tool, "png");
+    tick(&mut tool, SHRINK, true);
+    tool.form.set_number(LIMIT, 1024);
+    tick(&mut tool, META, false);
+    choose(&mut tool, CONFLICT, 2);
+    tool.form.set_slider(QUALITY, 55.0);
+    let (_, job, _) = started(click(&mut tool, "start"));
+    assert_eq!(job.format, Some(Format::Png));
+    assert_eq!(
+        job.request.steps,
+        vec![Step::Fit {
+            max: 1024,
+            filter: Filter::Lanczos
+        }]
+    );
+    assert!(!job.request.keep_meta);
+    assert_eq!(job.conflict, Conflict::Skip);
+    assert_eq!(job.request.options.jpeg_quality, 55);
+}
+
+#[test]
+fn the_original_format_is_left_to_each_input() {
+    let mut tool = panel(&["a.png"]);
+    choose(&mut tool, CONFLICT, 1);
+    tick(&mut tool, SHRINK, true);
+    let (_, job, _) = started(click(&mut tool, "start"));
+    assert_eq!(job.format, None);
+    assert_eq!(job.conflict, Conflict::Overwrite);
+}
+
+#[test]
+fn quality_applies_only_to_jpeg_and_the_limit_only_when_shrinking() {
+    let mut tool = panel(&["a.png"]);
+    // 原格式里可能有 JPEG：质量有用
+    assert!(tool.form.field_enabled(QUALITY));
+    assert!(!tool.form.field_enabled(LIMIT));
+    choose_format(&mut tool, "png");
+    assert!(!tool.form.field_enabled(QUALITY));
+    choose_format(&mut tool, "jpg");
+    assert!(tool.form.field_enabled(QUALITY));
+    tick(&mut tool, SHRINK, true);
+    assert!(tool.form.field_enabled(LIMIT));
+    tick(&mut tool, SHRINK, false);
+    assert!(!tool.form.field_enabled(LIMIT));
+}
+
+#[test]
+fn shrinking_or_dropping_exif_alone_is_enough_to_start() {
+    let mut tool = panel(&["a.png"]);
+    assert_eq!(tool.form.button_enabled("start"), Some(false));
+    tick(&mut tool, META, false);
+    assert_eq!(
+        tool.form.button_enabled("start"),
+        Some(true),
+        "原格式 + 去掉 EXIF"
+    );
+    tick(&mut tool, META, true);
+    assert_eq!(tool.form.button_enabled("start"), Some(false));
+    tick(&mut tool, SHRINK, true);
+    assert_eq!(
+        tool.form.button_enabled("start"),
+        Some(true),
+        "原格式 + 缩小"
+    );
+}
+
+#[test]
+fn picking_a_folder_asks_once_and_a_cancelled_first_try_goes_back() {
+    let mut tool = panel(&["a.png"]);
+    choose_format(&mut tool, "png");
+    // 改成“指定文件夹”：马上去选，从输入所在的文件夹开始
+    let start = picked_start(choose(&mut tool, TARGET, 1));
+    assert_eq!(start, Some(photos()));
+    // 在对话框里取消：一次都没选成，退回“原位置”
+    tool.folder_picked(None);
+    assert_eq!(tool.form.selected(TARGET), 0);
+    assert_eq!(tool.form.button_enabled("browse"), Some(false));
+    // 再来一次，这回选定了
+    picked_start(choose(&mut tool, TARGET, 1));
+    let out = photos().join("out");
+    tool.folder_picked(Some(out.clone()));
+    assert_eq!(tool.form.selected(TARGET), 1);
+    assert!(text_of(&tool, NOTE).contains("输出到"));
+    assert_eq!(tool.form.button_enabled("browse"), Some(true));
+    // 选过之后切来切去不再追问；“浏览…”从选过的那里开始，取消了也保留
+    choose(&mut tool, TARGET, 0);
+    assert!(stays(&choose(&mut tool, TARGET, 1)));
+    assert_eq!(picked_start(click(&mut tool, "browse")), Some(out.clone()));
+    tool.folder_picked(None);
+    assert_eq!(tool.form.selected(TARGET), 1);
+    let (_, job, _) = started(click(&mut tool, "start"));
+    assert_eq!(job.target, Target::Dir(out));
+}
+
+#[test]
+fn a_chosen_folder_is_required_before_starting() {
+    let mut tool = panel(&["a.png"]);
+    choose_format(&mut tool, "png");
+    picked_start(choose(&mut tool, TARGET, 1));
+    // 对话框还开着（或结果还没回来）时：开始不了，说明里也这样讲
+    assert_eq!(tool.form.button_enabled("start"), Some(false));
+    assert!(stays(&click(&mut tool, "start")));
+    assert!(text_of(&tool, NOTE).contains("还没选"));
+    assert!(!tool.converting());
+}
+
+#[test]
+fn progress_follows_the_events_and_strangers_are_ignored() {
+    let (mut tool, id, _) = start_jpg(&["a.png", "b.png", "c.png"]);
+    assert_eq!(text_of(&tool, RUN_TEXT), "已完成 0 / 3");
+    assert_eq!(text_of(&tool, RUN_LAST), "正在准备…");
+    assert!(!tool.on_convert(id + 1, planned(1)), "别的批的进展不理");
+    assert_eq!(text_of(&tool, RUN_TEXT), "已完成 0 / 3");
+    // 排计划时有一张因为输出已存在而跳过：总数以计划为准；计划排完后第一张做完之前显示“正在转换”
+    assert!(tool.on_convert(id, planned(2)));
+    assert_eq!(text_of(&tool, RUN_TEXT), "已完成 0 / 2");
+    assert_eq!(text_of(&tool, RUN_LAST), "正在转换…");
+    assert!(tool.on_convert(id, batch::Event::Item(item(1, "b.png", Ok("b.jpg")))));
+    assert_eq!(text_of(&tool, RUN_TEXT), "已完成 1 / 2");
+    let bar = progress(&tool);
+    assert!((bar.frac - 0.5).abs() < 1e-6, "{}", bar.frac);
+    assert_eq!(bar.label, "50%");
+    assert!(text_of(&tool, RUN_LAST).contains("b.png"));
+    assert!(tool.on_convert(id, batch::Event::Item(item(0, "a.png", Err("坏了")))));
+    assert_eq!(text_of(&tool, RUN_TEXT), "已完成 2 / 2，失败 1");
+    assert_eq!(progress(&tool).label, "100%");
+
+    let summary = Summary {
+        ok: 1,
+        failed: 1,
+        input_bytes: 2_000_000,
+        output_bytes: 500_000,
+        ..Summary::default()
+    };
+    assert!(tool.on_convert(id, done(summary)));
+    assert!(!tool.converting());
+    assert_eq!(tool.form.title(), "转换完成，有失败");
+    let text = text_of(&tool, 0);
+    assert!(text.contains("成功 1 张，失败 1 张"), "{text}");
+    assert!(text.contains("大小 1.9 MB → 488 KB（25%）"), "{text}");
+    assert!(text.contains("失败 a.png：坏了"), "{text}");
+    assert_eq!(tool.form.button_enabled("reveal"), Some(true));
+    // 完成之后再来的进展（本不该有）也不会出岔子
+    assert!(!tool.on_convert(id, planned(9)));
+    assert_eq!(revealed(click(&mut tool, "reveal")), photos().join("b.jpg"));
+    assert!(matches!(click(&mut tool, "close"), Outcome::Close));
+}
+
+#[test]
+fn reveal_selects_the_first_output_in_plan_order_not_arrival_order() {
+    let (mut tool, id, _) = start_jpg(&["a.png", "b.png", "c.png"]);
+    tool.on_convert(id, planned(3));
+    for (index, name, out) in [
+        (2, "c.png", "c.jpg"),
+        (0, "a.png", "a.jpg"),
+        (1, "b.png", "b.jpg"),
+    ] {
+        tool.on_convert(id, batch::Event::Item(item(index, name, Ok(out))));
+    }
+    tool.on_convert(
+        id,
+        done(Summary {
+            ok: 3,
+            ..Summary::default()
+        }),
+    );
+    assert_eq!(revealed(click(&mut tool, "reveal")), photos().join("a.jpg"));
+}
+
+#[test]
+fn cancel_asks_the_batch_to_stop_and_the_summary_says_how_far_it_got() {
+    let (mut tool, id, cancel) = start_jpg(&["a.png"]);
+    tool.on_convert(id, planned(10));
+    tool.on_convert(id, batch::Event::Item(item(0, "a.png", Ok("a.jpg"))));
+    assert!(!cancel.load(Ordering::Relaxed));
+    assert!(stays(&click(&mut tool, "cancel")));
+    assert!(cancel.load(Ordering::Relaxed));
+    assert_eq!(tool.form.button_enabled("cancel"), Some(false));
+    assert!(text_of(&tool, RUN_TEXT).contains("正在取消"));
+    assert!(tool.converting(), "要等已开始的几张做完");
+    // 再按 Esc：没有可点的取消按钮了，表单报告 Cancel，面板不能因此消失
+    assert!(stays(&press(&mut tool, Key::Escape)));
+    assert!(tool.converting());
+    // 已经开始的那一张做完了，然后收工
+    tool.on_convert(id, batch::Event::Item(item(1, "b.png", Ok("b.jpg"))));
+    tool.on_convert(
+        id,
+        done(Summary {
+            ok: 2,
+            cancelled: true,
+            ..Summary::default()
+        }),
+    );
+    assert_eq!(tool.form.title(), "转换已取消");
+    assert!(
+        text_of(&tool, 0).starts_with("已取消，还有 8 张没有转"),
+        "{}",
+        text_of(&tool, 0)
+    );
+}
+
+#[test]
+fn escape_during_the_run_cancels_it_the_first_time() {
+    let (mut tool, _, cancel) = start_jpg(&["a.png"]);
+    assert!(stays(&press(&mut tool, Key::Escape)));
+    assert!(cancel.load(Ordering::Relaxed));
+    assert!(tool.converting());
+}
+
+#[test]
+fn closing_the_panel_stops_a_running_batch_and_quitting_cancels_without_closing() {
+    let (tool, _, cancel) = start_jpg(&["a.png"]);
+    drop(tool);
+    assert!(cancel.load(Ordering::Relaxed), "面板关了，后台不该白转");
+
+    let (mut tool, _, cancel) = start_jpg(&["a.png"]);
+    tool.cancel_convert();
+    assert!(cancel.load(Ordering::Relaxed));
+    assert!(tool.converting(), "退出前只是叫停，面板还在等收工");
+    // 没有在转的面板：叫停什么也不会发生
+    let mut idle = panel(&["a.png"]);
+    idle.cancel_convert();
+    assert!(!idle.converting());
+}
+
+#[test]
+fn escape_and_enter_close_the_setup_and_the_summary() {
+    let mut tool = panel(&["a.png"]);
+    assert!(matches!(press(&mut tool, Key::Escape), Outcome::Close));
+    assert!(matches!(click(&mut tool, "cancel"), Outcome::Close));
+
+    let (mut tool, id, _) = start_jpg(&["a.png"]);
+    tool.on_convert(id, done(Summary::default()));
+    assert!(matches!(press(&mut tool, Key::Escape), Outcome::Close));
+    assert!(matches!(press(&mut tool, Key::Enter), Outcome::Close));
+
+    // 有输出可看时 Enter 仍是“关闭”（焦点落在主按钮上）；要看输出位置得点按钮，或 Tab 过去再按
+    let (mut tool, id, _) = start_jpg(&["a.png"]);
+    tool.on_convert(id, planned(1));
+    tool.on_convert(id, batch::Event::Item(item(0, "a.png", Ok("a.jpg"))));
+    tool.on_convert(
+        id,
+        done(Summary {
+            ok: 1,
+            ..Summary::default()
+        }),
+    );
+    assert_eq!(tool.form.button_enabled("reveal"), Some(true));
+    assert!(matches!(press(&mut tool, Key::Enter), Outcome::Close));
+    assert!(
+        stays(&press(&mut tool, Key::Tab)),
+        "焦点从“关闭”绕到“打开输出位置”"
+    );
+    assert_eq!(
+        revealed(press(&mut tool, Key::Enter)),
+        photos().join("a.jpg")
+    );
+}
+
+#[test]
+fn only_the_first_few_failures_are_listed() {
+    let (mut tool, id, _) = start_jpg(&["a.png"]);
+    tool.on_convert(id, planned(5));
+    for i in 0..5 {
+        let name = format!("f{i}.png");
+        tool.on_convert(id, batch::Event::Item(item(i, &name, Err("坏了"))));
+    }
+    tool.on_convert(
+        id,
+        done(Summary {
+            failed: 5,
+            ..Summary::default()
+        }),
+    );
+    let text = text_of(&tool, 0);
+    assert_eq!(text.matches("失败 f").count(), 3, "{text}");
+    assert!(text.contains("另有 2 张失败"), "{text}");
+    assert_eq!(
+        tool.form.button_enabled("reveal"),
+        Some(false),
+        "一个输出也没有"
+    );
+}
+
+#[test]
+fn a_plan_error_is_reported_with_its_reason() {
+    let (mut tool, id, _) = start_jpg(&["a.png"]);
+    assert!(tool.on_convert(id, batch::Event::Done(Err("输出文件已存在".into()))));
+    assert_eq!(tool.form.title(), "无法转换");
+    assert_eq!(text_of(&tool, 0), "输出文件已存在");
+    assert_eq!(tool.form.button_enabled("reveal"), Some(false));
+    assert!(stays(&click(&mut tool, "reveal")));
+}
+
+#[test]
+fn skipping_everything_is_a_normal_finish_and_says_so() {
+    let (mut tool, id, _) = start_jpg(&["a.png"]);
+    tool.on_convert(id, planned(0));
+    assert_eq!(text_of(&tool, RUN_TEXT), "已完成 0 / 0");
+    assert_eq!(progress(&tool).frac, 0.0);
+    tool.on_convert(
+        id,
+        done(Summary {
+            skipped: 4,
+            ..Summary::default()
+        }),
+    );
+    assert_eq!(tool.form.title(), "转换完成");
+    let text = text_of(&tool, 0);
+    assert!(
+        text.contains("成功 0 张") && text.contains("跳过 4 张（输出已存在）"),
+        "{text}"
+    );
+    assert!(!text.contains("大小"), "{text}");
+}
+
+#[test]
+fn the_note_keeps_its_height_whatever_is_chosen() {
+    for unsaved in [false, true] {
+        let mut tool = open(sources(&["a.png"]), unsaved);
+        for format in 0..=Format::ALL.len() {
+            for conflict in 0..CONFLICTS.len() {
+                for target in 0..2 {
+                    tool.form.set_selected(CONFLICT, conflict);
+                    tool.form.set_selected(TARGET, target);
+                    choose(&mut tool, FORMAT, format);
+                    let note = text_of(&tool, NOTE);
+                    assert_eq!(
+                        note.lines().count(),
+                        NOTE_LINES,
+                        "格式 {format} 重名 {conflict} 输出 {target} 未保存 {unsaved}：{note:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_note_warns_about_overwriting_and_unsaved_edits() {
+    let mut tool = open(sources(&["a.png"]), true);
+    choose_format(&mut tool, "png");
+    let note = text_of(&tool, NOTE);
+    assert!(note.contains("未保存"), "{note}");
+    assert!(!note.contains("覆盖"), "{note}");
+    choose(&mut tool, CONFLICT, 1);
+    let note = text_of(&tool, NOTE);
+    assert!(note.contains("覆盖") && note.contains("未保存"), "{note}");
+    // 没有未保存的修改就不提
+    let mut clean = panel(&["a.png"]);
+    choose_format(&mut clean, "png");
+    assert!(!text_of(&clean, NOTE).contains("未保存"));
+}
+
+#[test]
+fn archives_are_described_in_pages_and_write_beside_the_archive() {
+    let pack = photos().join("pack.cbz");
+    let entries: Vec<Source> = ["p1.png", "p2.png"]
+        .iter()
+        .map(|n| Source::Entry {
+            archive: pack.clone(),
+            name: (*n).to_string(),
+        })
+        .collect();
+    let mut tool = open(entries, false);
+    assert_eq!(text_of(&tool, 0), "转换“pack.cbz”里的 2 页");
+    assert!(text_of(&tool, NOTE).contains("同名文件夹"));
+    // 浏览输出文件夹从压缩包所在的文件夹开始
+    assert_eq!(picked_start(choose(&mut tool, TARGET, 1)), Some(photos()));
+}
+
+#[test]
+fn long_paths_keep_their_tail_and_short_ones_are_left_alone() {
+    let width = |s: &str| -> f32 {
+        s.chars()
+            .map(|c| if c.is_ascii() { 0.55 } else { 1.0 })
+            .sum()
+    };
+    assert_eq!(shorten(Path::new("D:\\out"), 17.0), "D:\\out");
+    let long = Path::new("D:\\Users\\someone\\Pictures\\2024\\holiday\\final\\selected");
+    let s = shorten(long, 17.0);
+    assert!(s.starts_with(&format!("…{MAIN_SEPARATOR}")), "{s}");
+    assert!(s.ends_with("selected"), "{s}");
+    assert!(width(&s) <= 17.0, "{s}");
+    assert!(s.contains("final"), "能放下的层级都留着：{s}");
+    // 只有一级、又长得放不下：留它的结尾
+    let huge = format!("D:\\{}", "很长的文件夹名".repeat(5));
+    let s = shorten(Path::new(&huge), 10.0);
+    assert!(s.starts_with('…') && s.ends_with("夹名"), "{s}");
+    assert!(width(&s) <= 10.0, "{s}");
+}
+
+#[test]
+fn a_whole_folder_goes_through_the_real_engine() {
+    let dir = std::env::temp_dir().join(format!("imago-convert-ui-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let names = ["one.png", "two.png", "three.png"];
+    for (i, name) in names.iter().enumerate() {
+        write_png(&dir.join(name), 20 + i, 12, i as u32);
+    }
+    let mut tool = open(
+        names.iter().map(|n| Source::file(dir.join(n))).collect(),
+        false,
+    );
+    choose_format(&mut tool, "jpg");
+    let (id, job, cancel) = started(press(&mut tool, Key::Enter));
+    // 就像后台线程那样跑，进展按到达的次序交给面板
+    let events = Mutex::new(Vec::new());
+    batch::execute(&job, &cancel, &|e| events.lock().unwrap().push(e));
+    for event in events.into_inner().unwrap() {
+        assert!(tool.on_convert(id, event));
+    }
+    assert_eq!(tool.form.title(), "转换完成");
+    let text = text_of(&tool, 0);
+    assert!(text.contains("成功 3 张"), "{text}");
+    for stem in ["one", "two", "three"] {
+        assert!(
+            dir.join(format!("{stem}.jpg")).is_file(),
+            "{stem}.jpg 没写出来"
+        );
+    }
+    assert_eq!(revealed(click(&mut tool, "reveal")), dir.join("one.jpg"));
+    let _ = fs::remove_dir_all(&dir);
+}

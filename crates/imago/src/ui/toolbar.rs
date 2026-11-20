@@ -20,6 +20,9 @@ pub enum Action {
     Open,
     /// 另存为：转换格式、保存编辑结果。
     Save,
+    /// 批量转换：把当前文件夹（或压缩包）里的全部图像转成别的格式。
+    /// 没有工具栏按钮，只出现在右键菜单与快捷键里。
+    Convert,
     /// 旋转、翻转：没有工具栏按钮，只出现在右键菜单与快捷键里。
     RotateLeft,
     RotateRight,
@@ -196,6 +199,7 @@ impl Look {
             Action::Undo => self.can_undo && !self.tool_open,
             Action::Redo => self.can_redo && !self.tool_open,
             Action::Reveal => self.has_file,
+            Action::Convert => self.has_file && !self.tool_open,
             Action::Open | Action::Info | Action::Fullscreen | Action::Close => true,
         }
     }

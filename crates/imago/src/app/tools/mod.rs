@@ -1,15 +1,20 @@
 //! 编辑工具：带参数的编辑（缩放、裁剪、色彩……）在窗口里弹出一个表单面板，
 //! 调好参数按“应用”才生成一步编辑；面板开着期间图像本身不动（滤镜只在画面上预览）。
+//! 批量转换也是一个面板（[`convert`]），但它不改当前这张图，而是在后台转换整个文件夹。
 //!
 //! 每个工具是一个小状态机：[`resize`] 这样的子模块负责建表单、响应表单事件，
 //! 返回 [`Outcome`]；本模块负责把键盘、鼠标、绘制接到表单上，以及开关面板时的窗口处理。
 
+mod convert;
 mod crop;
 mod filter;
 mod preview;
 mod resize;
 mod room;
 
+use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 use std::time::Instant;
 
 use imago_raster::Fx;
@@ -21,7 +26,10 @@ pub(super) use self::filter::Kind as FilterKind;
 pub(super) use self::preview::Preview;
 
 use super::App;
+use crate::batch;
 use crate::edit::EditOp;
+use crate::jobs::Finished;
+use crate::picture::Picture;
 use crate::platform;
 use crate::ui::canvas::Canvas;
 use crate::ui::form::{self, Event, Form};
@@ -35,6 +43,8 @@ pub(super) enum ToolKind {
     Crop,
     /// 带参数的滤镜：色彩校正、模糊、锐化、马赛克、色调分离。
     Filter(FilterKind),
+    /// 批量转换当前文件夹（或压缩包）里的全部图像。
+    Convert,
 }
 
 /// 打开着的工具：一个表单加工具自己的状态。
@@ -49,6 +59,7 @@ enum State {
     Resize(resize::State),
     Crop(crop::State),
     Filter(filter::State),
+    Convert(convert::State),
 }
 
 /// 工具对一次表单事件的决定。
@@ -58,6 +69,16 @@ enum Outcome {
     Close,
     /// 关掉面板并执行这步编辑。
     Apply(EditOp),
+    /// 弹出系统的“选择文件夹”对话框（从给定位置开始浏览），选完把结果交回面板。
+    PickFolder(Option<PathBuf>),
+    /// 在后台开始一批转换；`id` 用来认出这一批的进展，`cancel` 变真就叫停。面板继续开着看进度。
+    StartConvert {
+        id: u64,
+        job: Box<batch::Job>,
+        cancel: Arc<AtomicBool>,
+    },
+    /// 在文件管理器里选中这个文件（面板继续开着）。
+    Reveal(PathBuf),
 }
 
 impl Tool {
@@ -72,7 +93,7 @@ impl Tool {
     /// 画出工具：先画画面上的叠加层（裁剪框），再按窗口大小排布面板并盖在上面。
     pub(super) fn paint(&mut self, c: &mut Canvas, text: &mut Text, em: u32, view: &View) {
         match &self.state {
-            State::Resize(_) | State::Filter(_) => {}
+            State::Resize(_) | State::Filter(_) | State::Convert(_) => {}
             State::Crop(s) => s.paint(c, view, em),
         }
         self.form.layout(c.w as i32, c.h as i32, em);
@@ -84,13 +105,14 @@ impl Tool {
             State::Resize(s) => s.on_event(&mut self.form, ev),
             State::Crop(s) => s.on_event(&mut self.form, ev),
             State::Filter(s) => s.on_event(&mut self.form, ev),
+            State::Convert(s) => s.on_event(&mut self.form, ev),
         }
     }
 
     /// 工具要对着图来调吗：要的话开面板时会把窗口撑得让图露在面板旁边。
     fn needs_picture(&self) -> bool {
         match &self.state {
-            State::Resize(_) => false,
+            State::Resize(_) | State::Convert(_) => false,
             State::Crop(_) | State::Filter(_) => true,
         }
     }
@@ -99,14 +121,14 @@ impl Tool {
     pub(super) fn preview_fx(&self) -> Option<Fx> {
         match &self.state {
             State::Filter(s) => s.preview(&self.form),
-            State::Resize(_) | State::Crop(_) => None,
+            State::Resize(_) | State::Crop(_) | State::Convert(_) => None,
         }
     }
 
     /// 在面板之外的画面上按下左键：在画面上交互的工具（裁剪）接手，返回是否接手。
     fn canvas_press(&mut self, p: (f64, f64), view: &View, em: u32) -> bool {
         match &mut self.state {
-            State::Resize(_) | State::Filter(_) => false,
+            State::Resize(_) | State::Filter(_) | State::Convert(_) => false,
             State::Crop(s) => {
                 s.press(p, view, em);
                 true
@@ -117,7 +139,7 @@ impl Tool {
     /// 指针移动到 `p`：正在画面上拖动的话更新之，返回是否正在拖动。
     fn canvas_drag(&mut self, p: (f64, f64), view: &View) -> bool {
         match &mut self.state {
-            State::Resize(_) | State::Filter(_) => false,
+            State::Resize(_) | State::Filter(_) | State::Convert(_) => false,
             State::Crop(s) => s.drag_to(p, view, &mut self.form),
         }
     }
@@ -125,14 +147,14 @@ impl Tool {
     /// 松开左键：结束画面上的拖动，返回之前是否真有拖动。
     fn canvas_release(&mut self) -> bool {
         match &mut self.state {
-            State::Resize(_) | State::Filter(_) => false,
+            State::Resize(_) | State::Filter(_) | State::Convert(_) => false,
             State::Crop(s) => s.release(&mut self.form),
         }
     }
 
     fn canvas_dragging(&self) -> bool {
         match &self.state {
-            State::Resize(_) | State::Filter(_) => false,
+            State::Resize(_) | State::Filter(_) | State::Convert(_) => false,
             State::Crop(s) => s.dragging(),
         }
     }
@@ -140,8 +162,40 @@ impl Tool {
     /// 指针在画面上 `p` 处该显示的光标。
     fn cursor(&self, p: (f64, f64), view: &View, em: u32) -> CursorIcon {
         match &self.state {
-            State::Resize(_) | State::Filter(_) => CursorIcon::Default,
+            State::Resize(_) | State::Filter(_) | State::Convert(_) => CursorIcon::Default,
             State::Crop(s) => s.cursor(p, view, em),
+        }
+    }
+
+    /// 系统的“选择文件夹”对话框交回了结果（`None` 是取消）。
+    fn folder_picked(&mut self, picked: Option<PathBuf>) {
+        match &mut self.state {
+            State::Convert(s) => s.folder_picked(&mut self.form, picked),
+            State::Resize(_) | State::Crop(_) | State::Filter(_) => {}
+        }
+    }
+
+    /// 后台转换交回一条进展；不是这个面板在等的（别的批、面板不是转换面板）就不理，返回 `false`。
+    fn on_convert(&mut self, id: u64, event: batch::Event) -> bool {
+        match &mut self.state {
+            State::Convert(s) => s.on_batch(&mut self.form, id, event),
+            State::Resize(_) | State::Crop(_) | State::Filter(_) => false,
+        }
+    }
+
+    /// 面板里有一批转换正在后台进行。
+    pub(super) fn converting(&self) -> bool {
+        match &self.state {
+            State::Convert(s) => s.running(),
+            State::Resize(_) | State::Crop(_) | State::Filter(_) => false,
+        }
+    }
+
+    /// 叫停后台的转换（没有的话什么也不做）。
+    pub(super) fn cancel_convert(&mut self) {
+        match &mut self.state {
+            State::Convert(s) => s.cancel(),
+            State::Resize(_) | State::Crop(_) | State::Filter(_) => {}
         }
     }
 }
@@ -179,24 +233,47 @@ fn form_key(key: &Key) -> Option<form::Key> {
 }
 
 impl App {
-    /// 打开一个工具面板。上一步编辑还在后台做、或已经开着一个工具时不响应。
+    /// 对着当前图的工具要用的图。上一步编辑还在后台做、或根本没有图时没有。
+    fn picture_for_tool(&mut self) -> Option<Arc<Picture>> {
+        let pic = self.pic.clone()?;
+        if self.editing() {
+            self.flash_busy();
+            return None;
+        }
+        Some(pic)
+    }
+
+    /// 打开一个工具面板。已经开着一个工具时不响应；改图的工具在上一步编辑还在后台做时也不响应。
     pub(super) fn open_tool(&mut self, kind: ToolKind) {
         if self.tool.is_some() {
             return;
         }
-        let Some(pic) = self.pic.clone() else { return };
-        if self.editing() {
-            self.flash_busy();
-            return;
-        }
         let tool = match kind {
-            ToolKind::Resize => resize::open(&pic),
-            ToolKind::Crop => crop::open(&pic),
-            ToolKind::Filter(filter) => filter::open(filter),
+            ToolKind::Resize => match self.picture_for_tool() {
+                Some(pic) => resize::open(&pic),
+                None => return,
+            },
+            ToolKind::Crop => match self.picture_for_tool() {
+                Some(pic) => crop::open(&pic),
+                None => return,
+            },
+            ToolKind::Filter(filter) => match self.picture_for_tool() {
+                Some(_) => filter::open(filter),
+                None => return,
+            },
+            // 转换的是磁盘上的文件，不碰当前这张图：不用图在、也不怕上一步编辑还没做完
+            ToolKind::Convert => {
+                if self.list.len() == 0 {
+                    return;
+                }
+                convert::open(self.list.sources().to_vec(), self.has_unsaved())
+            }
         };
         self.tool = Some(tool);
-        // 动画停在当前这一帧：滤镜与裁剪都是对着一帧在调，关了面板再接着播
-        self.anim_at = None;
+        // 动画停在当前这一帧：滤镜与裁剪都是对着一帧在调，关了面板再接着播（转换面板不管动画）
+        if kind != ToolKind::Convert {
+            self.anim_at = None;
+        }
         self.make_room_for_tool();
         self.request_redraw();
     }
@@ -393,7 +470,58 @@ impl App {
                 self.close_tool();
                 self.edit(op);
             }
+            Outcome::PickFolder(start) => self.pick_folder(start),
+            Outcome::StartConvert { id, job, cancel } => self.start_convert(id, *job, cancel),
+            Outcome::Reveal(path) => platform::reveal_in_file_manager(&path),
         }
         self.request_redraw();
+    }
+
+    /// 弹出系统的“选择文件夹”对话框，把选择交回面板。
+    fn pick_folder(&mut self, start: Option<PathBuf>) {
+        let picked = self
+            .window
+            .clone()
+            .and_then(|win| platform::pick_folder(&win, start.as_deref()));
+        if let Some(tool) = self.tool.as_mut() {
+            tool.folder_picked(picked);
+        }
+    }
+
+    /// 在后台线程里转换，进展陆续交回主线程（见 [`App::on_convert`]）。
+    fn start_convert(&mut self, id: u64, job: batch::Job, cancel: Arc<AtomicBool>) {
+        let spawned = self.jobs.spawn_streaming("imago-convert", move |out| {
+            batch::execute(&job, &cancel, &|event| {
+                out.send(Finished::Convert { id, event });
+            });
+        });
+        if let Err(e) = spawned {
+            // 线程都开不出来：让面板直接报告失败，别让它一直停在“正在准备”
+            self.on_convert(id, batch::Event::Done(Err(format!("无法启动转换：{e}"))));
+        }
+    }
+
+    /// 后台转换交回一条进展。
+    pub(super) fn on_convert(&mut self, id: u64, event: batch::Event) {
+        // 一批做完了：磁盘上多了新文件，列表重读一遍，新文件马上就能翻到
+        if matches!(event, batch::Event::Done(_)) {
+            self.list.refresh();
+        }
+        if let Some(tool) = self.tool.as_mut() {
+            tool.on_convert(id, event);
+        }
+        self.request_redraw();
+    }
+
+    /// 后台有一批转换在做。
+    pub(super) fn converting(&self) -> bool {
+        self.tool.as_ref().is_some_and(Tool::converting)
+    }
+
+    /// 叫停后台的转换（程序要退出时用：先叫停再退，免得退出时白等整批做完）。
+    pub(super) fn cancel_convert(&mut self) {
+        if let Some(tool) = self.tool.as_mut() {
+            tool.cancel_convert();
+        }
     }
 }

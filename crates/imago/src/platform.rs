@@ -4,6 +4,11 @@
 //! 暂时返回“没有选择”，工具栏与快捷键照常可用。
 
 #[cfg(windows)]
+pub mod com;
+#[cfg(windows)]
+mod folder;
+
+#[cfg(windows)]
 use std::ffi::OsString;
 #[cfg(windows)]
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
@@ -350,6 +355,19 @@ pub fn open_file_dialog(
     _filters: &[FileFilter],
     _start_dir: Option<&Path>,
 ) -> Option<PathBuf> {
+    None
+}
+
+/// 系统“选择文件夹”对话框，从 `start` 开始浏览；取消返回 `None`。
+#[cfg(windows)]
+pub fn pick_folder(window: &Window, start: Option<&Path>) -> Option<PathBuf> {
+    let owner = hwnd_of(window)?;
+    folder::pick(windows::Win32::Foundation::HWND(owner), start)
+}
+
+/// 其他平台还没有原生的选择文件夹对话框（留给 Linux / macOS 里程碑）。
+#[cfg(not(windows))]
+pub fn pick_folder(_window: &Window, _start: Option<&Path>) -> Option<PathBuf> {
     None
 }
 

@@ -18,6 +18,7 @@ pub use self::plan::{plan, Conflict, Target, Task};
 use crate::codec::Decoded;
 use crate::convert::{self, Done, Request};
 use crate::encode::Format;
+use crate::platform;
 use crate::source::Source;
 
 /// 同时在内存里的图像大致不超过这么多字节（见 [`Budget`]）。
@@ -28,6 +29,24 @@ const MIN_COST: usize = 16 << 20;
 /// 连大小都不知道的输入先按这么多算。
 const UNKNOWN_COST: usize = 64 << 20;
 
+/// 线程怎么安排。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pool {
+    pub workers: usize,
+    /// 调低工作线程的优先级，让窗口保持流畅（在窗口里转换时用；命令行里没有必要）。
+    pub gentle: bool,
+}
+
+impl Pool {
+    /// 按处理器核数开线程。
+    pub fn automatic(gentle: bool) -> Self {
+        Self {
+            workers: default_workers(),
+            gentle,
+        }
+    }
+}
+
 /// 一整批转换要做的事。
 pub struct Job {
     pub sources: Vec<Source>,
@@ -36,6 +55,7 @@ pub struct Job {
     pub format: Option<Format>,
     pub conflict: Conflict,
     pub request: Request,
+    pub pool: Pool,
 }
 
 /// 一个任务转成功了。
@@ -102,7 +122,7 @@ pub fn default_workers() -> usize {
 
 /// 排计划并执行，进展经 `emit` 报告（可能在多个线程里同时调用）。
 /// `cancel` 变为真之后不再开始新的任务。
-pub fn execute(job: &Job, workers: usize, cancel: &AtomicBool, emit: &(dyn Fn(Event) + Sync)) {
+pub fn execute(job: &Job, cancel: &AtomicBool, emit: &(dyn Fn(Event) + Sync)) {
     let planned = match plan(&job.sources, &job.target, job.format, job.conflict) {
         Ok(planned) => planned,
         Err(why) => {
@@ -113,37 +133,34 @@ pub fn execute(job: &Job, workers: usize, cancel: &AtomicBool, emit: &(dyn Fn(Ev
     emit(Event::Planned {
         total: planned.tasks.len(),
     });
-    let mut summary = run(&planned.tasks, &job.request, workers, cancel, &|item| {
+    let mut summary = run(&planned.tasks, &job.request, job.pool, cancel, &|item| {
         emit(Event::Item(item));
     });
     summary.skipped = planned.skipped;
     emit(Event::Done(Ok(summary)));
 }
 
-/// 用 `workers` 个线程做完 `tasks`；每个任务一做完就交给 `on_item`。
+/// 按 `pool` 的安排做完 `tasks`；每个任务一做完就交给 `on_item`。
 pub fn run(
     tasks: &[Task],
     req: &Request,
-    workers: usize,
+    pool: Pool,
     cancel: &AtomicBool,
     on_item: &(dyn Fn(Item) + Sync),
 ) -> Summary {
     let next = AtomicUsize::new(0);
     let budget = Budget::new(MEMORY_BUDGET);
     let totals = Mutex::new(Summary::default());
-    let worker = || loop {
-        if cancel.load(Ordering::Relaxed) {
-            return;
+    let worker = || {
+        if pool.gentle {
+            platform::lower_thread_priority();
         }
-        let index = next.fetch_add(1, Ordering::Relaxed);
-        let Some(task) = tasks.get(index) else {
-            return;
-        };
-        let item = work(index, task, req, &budget);
-        lock(&totals).add(&item);
-        on_item(item);
+        work_through(tasks, req, &next, &budget, cancel, &|item| {
+            lock(&totals).add(&item);
+            on_item(item);
+        });
     };
-    let count = workers.clamp(1, tasks.len().max(1));
+    let count = pool.workers.clamp(1, tasks.len().max(1));
     thread::scope(|scope| {
         let mut started = 0;
         for n in 0..count {
@@ -162,6 +179,27 @@ pub fn run(
     let mut summary = totals.into_inner().unwrap_or_else(PoisonError::into_inner);
     summary.cancelled = cancel.load(Ordering::Relaxed) && summary.ok + summary.failed < tasks.len();
     summary
+}
+
+/// 一个线程的活：不断领下一个任务，做完交给 `done`，直到没有了或被取消。
+fn work_through(
+    tasks: &[Task],
+    req: &Request,
+    next: &AtomicUsize,
+    budget: &Budget,
+    cancel: &AtomicBool,
+    done: &dyn Fn(Item),
+) {
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return;
+        }
+        let index = next.fetch_add(1, Ordering::Relaxed);
+        let Some(task) = tasks.get(index) else {
+            return;
+        };
+        done(work(index, task, req, budget));
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -336,13 +374,17 @@ mod tests {
                 options: Options::default(),
                 keep_meta: false,
             },
+            pool: Pool {
+                workers: 2,
+                gentle: false,
+            },
         }
     }
 
-    fn collect(job: &Job, workers: usize) -> (Vec<Event>, usize) {
+    fn collect(job: &Job) -> (Vec<Event>, usize) {
         let events = Mutex::new(Vec::new());
         let cancel = AtomicBool::new(false);
-        execute(job, workers, &cancel, &|e| events.lock().unwrap().push(e));
+        execute(job, &cancel, &|e| events.lock().unwrap().push(e));
         let events = events.into_inner().unwrap();
         let items = events
             .iter()
@@ -376,8 +418,9 @@ mod tests {
     #[test]
     fn every_task_is_done_exactly_once_and_reported_between_plan_and_summary() {
         let dir = temp("all");
-        let job = folder_job(&dir, 9, vec![]);
-        let (events, items) = collect(&job, 4);
+        let mut job = folder_job(&dir, 9, vec![]);
+        job.pool.workers = 4;
+        let (events, items) = collect(&job);
         assert_eq!(items, 9);
         assert!(matches!(events.first(), Some(Event::Planned { total: 9 })));
         let seen: BTreeSet<usize> = events
@@ -410,14 +453,27 @@ mod tests {
             },
             Step::Edit(EditOp::RotateRight),
         ];
-        let job = folder_job(&dir, 8, steps);
-        collect(&job, 1);
+        let mut job = folder_job(&dir, 8, steps);
+        job.pool.workers = 1;
+        collect(&job);
         let single = output_files(&dir.join("out"));
         fs::remove_dir_all(dir.join("out")).unwrap();
-        collect(&job, 6);
+        job.pool.workers = 6;
+        collect(&job);
         let many = output_files(&dir.join("out"));
         assert_eq!(single.len(), 8);
         assert_eq!(single, many, "单线程与多线程做出来的文件应当逐字节相同");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn gentle_workers_get_the_same_work_done() {
+        let dir = temp("gentle");
+        let mut job = folder_job(&dir, 5, vec![]);
+        job.pool = Pool::automatic(true);
+        let (events, items) = collect(&job);
+        assert_eq!(items, 5);
+        assert_eq!(summary_of(&events).ok, 5);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -429,7 +485,8 @@ mod tests {
         fs::write(&bad, b"not an image at all").unwrap();
         job.sources.insert(2, Source::file(&bad));
         job.sources.push(Source::file(dir.join("missing.png")));
-        let (events, _) = collect(&job, 3);
+        job.pool.workers = 3;
+        let (events, _) = collect(&job);
         let s = summary_of(&events);
         assert_eq!((s.ok, s.failed), (5, 2));
         let failed: BTreeSet<usize> = events
@@ -447,10 +504,11 @@ mod tests {
     #[test]
     fn cancelling_stops_new_tasks_but_finishes_the_ones_started() {
         let dir = temp("cancel");
-        let job = folder_job(&dir, 10, vec![]);
+        let mut job = folder_job(&dir, 10, vec![]);
+        job.pool.workers = 1;
         let cancel = AtomicBool::new(false);
         let events = Mutex::new(Vec::new());
-        execute(&job, 1, &cancel, &|e| {
+        execute(&job, &cancel, &|e| {
             // 第一个任务做完就取消
             if matches!(e, Event::Item(_)) {
                 cancel.store(true, Ordering::SeqCst);
@@ -470,7 +528,7 @@ mod tests {
         let dir = temp("planerr");
         let mut job = folder_job(&dir, 3, vec![]);
         job.target = Target::File(dir.join("one.jpg"));
-        let (events, items) = collect(&job, 2);
+        let (events, items) = collect(&job);
         assert_eq!(items, 0);
         assert_eq!(events.len(), 1);
         assert!(matches!(&events[0], Event::Done(Err(e)) if e.contains("3 个输入")));
@@ -483,9 +541,9 @@ mod tests {
         let dir = temp("skipped");
         let mut job = folder_job(&dir, 4, vec![]);
         job.conflict = Conflict::Skip;
-        collect(&job, 2);
+        collect(&job);
         // 第二次：全都已经存在
-        let (events, items) = collect(&job, 2);
+        let (events, items) = collect(&job);
         assert_eq!(items, 0);
         let s = summary_of(&events);
         assert_eq!((s.ok, s.skipped), (0, 4));
@@ -505,8 +563,9 @@ mod tests {
                 options: Options::default(),
                 keep_meta: false,
             },
+            pool: Pool::automatic(true),
         };
-        let (events, items) = collect(&job, 4);
+        let (events, items) = collect(&job);
         assert_eq!(items, 0);
         assert_eq!(summary_of(&events), Summary::default());
     }

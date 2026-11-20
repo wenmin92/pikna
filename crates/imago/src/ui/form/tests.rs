@@ -519,6 +519,126 @@ fn setters_ignore_wrong_indices_and_clamp_values() {
 }
 
 #[test]
+fn replacing_the_content_keeps_the_dragged_position_and_resets_focus_and_hover() {
+    let mut f = sample();
+    let before = f.rect();
+    let (tx, ty) = (before.x + 20, before.y + 4);
+    f.mouse_down(tx, ty);
+    f.mouse_move(tx - 200, ty + 30);
+    f.mouse_up(tx - 200, ty + 30);
+    f.layout(900, 700, 14);
+    let at = (f.rect().x, f.rect().y);
+    // 指针停在某个控件上，键盘焦点也不在第一个控件上
+    let (x, y) = center(&f, BRIGHT);
+    f.mouse_move(x, y);
+    press(&mut f, Key::Tab);
+    assert!(f.hover.is_some());
+
+    f.replace(
+        "进行中",
+        vec![
+            Field::text("正在做"),
+            Field::progress("0%"),
+            Field::buttons(vec![Button::new("cancel", "取消", Role::Cancel)]),
+        ],
+    );
+    assert_eq!((f.title.as_str(), f.fields.len()), ("进行中", 3));
+    assert_eq!(f.rows.len(), 3, "马上重排，不必等下一次绘制");
+    assert_eq!((f.rect().x, f.rect().y), at, "用户放的位置还在");
+    assert_eq!(f.hover, None);
+    assert!(!f.captures_mouse());
+    // 新内容里没有可编辑的控件，也没有主按钮：焦点先不落，Esc 照样能取消
+    assert_eq!(f.focus, None);
+    assert_eq!(press(&mut f, Key::Escape), Event::Button("cancel"));
+    // 之后换个字号重排也不出岔子
+    f.layout(900, 700, 20);
+    assert!(f.rect().bottom() <= 700);
+}
+
+#[test]
+fn a_disabled_field_is_skipped_by_focus_and_ignores_mouse_wheel_and_keys() {
+    let mut f = sample();
+    // 焦点在“宽度”上；停用“高度”后，Tab 直接跳到“保持比例”
+    f.set_field_enabled(H, false);
+    press(&mut f, Key::Tab);
+    assert_eq!(
+        f.focus,
+        Some(Focus {
+            field: KEEP,
+            sub: 0
+        })
+    );
+    // 往回走也绕开它
+    press(&mut f, Key::Tab);
+    f.key(Key::Tab, Mods { shift: true });
+    f.key(Key::Tab, Mods { shift: true });
+    assert_eq!(f.focus, Some(Focus { field: W, sub: 0 }));
+    // 点它、悬停、滚轮都当它不存在
+    let (x, y) = center(&f, H);
+    f.mouse_move(x, y);
+    assert_eq!(f.hover, None);
+    assert_eq!(f.mouse_down(x, y), Event::None);
+    assert_eq!(f.wheel(x, y, 1.0), Event::None);
+    assert_eq!(f.number(H), 600);
+    assert_eq!(f.focus, Some(Focus { field: W, sub: 0 }), "点它不抢焦点");
+    // 焦点正在它上面时被停用：挪到别处
+    f.set_field_enabled(H, true);
+    press(&mut f, Key::Tab);
+    assert_eq!(f.focus, Some(Focus { field: H, sub: 0 }));
+    f.set_field_enabled(H, false);
+    assert_ne!(f.focus.map(|k| k.field), Some(H));
+    // 重新启用后一切照旧
+    f.set_field_enabled(H, true);
+    assert_eq!(f.wheel(x, y, 1.0), Event::Changed(H));
+    assert_eq!(f.number(H), 601);
+    // 越界的编号不留下痕迹；换内容时全部恢复启用
+    f.set_field_enabled(99, false);
+    assert!(f.off.is_empty());
+    f.set_field_enabled(W, false);
+    f.replace("新", vec![Field::number("宽度", 1, 9999, 5, "px")]);
+    assert!(f.off.is_empty());
+}
+
+#[test]
+fn focus_starts_on_something_to_edit_else_on_the_primary_button_and_never_on_cancel() {
+    // 有可编辑的控件：落在第一个上，按钮不抢先
+    let f = sample();
+    assert_eq!(f.focus, Some(Focus { field: W, sub: 0 }));
+
+    // 只有按钮：落在主按钮上，Enter 就是“确定”，而不是排在前面的次要按钮
+    let mut done = Form::new(
+        "完成",
+        vec![
+            Field::text("成功 3 张"),
+            Field::buttons(vec![
+                Button::new("reveal", "打开输出位置", Role::Normal),
+                Button::new("close", "关闭", Role::Primary),
+            ]),
+        ],
+    );
+    assert_eq!(done.focus, Some(Focus { field: 1, sub: 1 }));
+    assert_eq!(press(&mut done, Key::Enter), Event::Button("close"));
+    // 主按钮暂时用不了：焦点不会改落到次要按钮上
+    done.set_enabled("close", false);
+    assert_eq!(done.focus, None);
+    assert_eq!(press(&mut done, Key::Enter), Event::None);
+
+    // 只有“取消”：焦点先不落，不会因为多按了一下 Enter（或按键重复）就取消；Tab 之后才落上去
+    let mut busy = Form::new(
+        "进行中",
+        vec![
+            Field::progress("0%"),
+            Field::buttons(vec![Button::new("cancel", "取消转换", Role::Cancel)]),
+        ],
+    );
+    assert_eq!(busy.focus, None);
+    assert_eq!(press(&mut busy, Key::Enter), Event::None);
+    assert_eq!(press(&mut busy, Key::Tab), Event::None);
+    assert_eq!(busy.focus, Some(Focus { field: 1, sub: 0 }));
+    assert_eq!(press(&mut busy, Key::Enter), Event::Button("cancel"));
+}
+
+#[test]
 fn formats_read_naturally() {
     assert_eq!(Fmt::Signed.format(0.0), "0");
     assert_eq!(Fmt::Signed.format(12.4), "+12");

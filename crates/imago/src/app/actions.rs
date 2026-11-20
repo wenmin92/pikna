@@ -56,6 +56,7 @@ const EFFECT_MENU: &[Item] = &[
 const MENU: &[Item] = &[
     Item::Act(Action::Open, "打开…\tO"),
     Item::Act(Action::Save, "另存为…\tCtrl+S"),
+    Item::Act(Action::Convert, "批量转换…\tT"),
     Item::Sep,
     Item::Sub("编辑", EDIT_MENU),
     Item::Sep,
@@ -134,6 +135,7 @@ impl App {
             Action::Save => {
                 self.save_as();
             }
+            Action::Convert => self.open_tool(ToolKind::Convert),
             Action::RotateLeft => self.edit(EditOp::RotateLeft),
             Action::RotateRight => self.edit(EditOp::RotateRight),
             Action::FlipH => self.edit(EditOp::FlipH),

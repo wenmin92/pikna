@@ -254,6 +254,10 @@ impl Form {
             if !row.contains(x, y) {
                 continue;
             }
+            // 停用的字段当它不存在：不悬停、点不动
+            if self.off.contains(&i) {
+                return None;
+            }
             return match f {
                 Field::Slider(_) | Field::Number(_) | Field::Check(_) => {
                     Some(Focus { field: i, sub: 0 })

@@ -5,12 +5,13 @@
 
 use std::io;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::batch;
 use crate::edit::EditOp;
 use crate::picture::Picture;
 
@@ -33,54 +34,100 @@ pub enum Finished {
         op: EditOp,
         result: Result<Picture, String>,
     },
+    /// 批量转换的一条进展（一批会陆续交回很多条）。`id` 是转换面板发起这次转换时取的编号，
+    /// 面板已经关了或换成别的一批时，编号对不上的进展直接丢掉。
+    Convert { id: u64, event: batch::Event },
 }
 
 type Wake = Arc<dyn Fn() + Send + Sync>;
+
+/// 作业线程把结果交回主线程的口子：可以陆续交很多条。
+pub struct Emitter {
+    tx: Sender<Finished>,
+    wake: Wake,
+    /// 已经有一次叫醒在路上，主线程还没来取。
+    pending: Arc<AtomicBool>,
+}
+
+impl Emitter {
+    /// 交一条结果并叫醒主线程。
+    ///
+    /// 主线程来取的时候会把队里的一并取走，所以已经有叫醒在路上就不再叫了：
+    /// 转几千张小图时，事件循环不必被叫醒几千次。
+    pub fn send(&self, msg: Finished) {
+        let _ = self.tx.send(msg);
+        if !self.pending.swap(true, Ordering::AcqRel) {
+            (self.wake)();
+        }
+    }
+}
+
+/// 作业线程的“在跑”记账：线程结束（哪怕是 panic 展开）时自动减一。
+struct Running(Arc<AtomicUsize>);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
 
 pub struct Jobs {
     tx: Sender<Finished>,
     rx: Receiver<Finished>,
     wake: Wake,
+    pending: Arc<AtomicBool>,
     running: Arc<AtomicUsize>,
 }
 
 impl Jobs {
-    /// `wake` 在每个作业完成后被调用，用来叫醒主线程的事件循环。
+    /// `wake` 在有作业结果交回来时被调用，用来叫醒主线程的事件循环。
     pub fn new(wake: impl Fn() + Send + Sync + 'static) -> Self {
         let (tx, rx) = channel();
         Self {
             tx,
             rx,
             wake: Arc::new(wake),
+            pending: Arc::new(AtomicBool::new(false)),
             running: Arc::new(AtomicUsize::new(0)),
         }
     }
 
-    /// 在新线程里做 `work`；线程建不出来就报错（此时 `work` 不会执行）。
+    /// 在新线程里做 `work`，做完交回它的结果；线程建不出来就报错（此时 `work` 不会执行）。
     pub fn spawn(
         &self,
         name: &str,
         work: impl FnOnce() -> Finished + Send + 'static,
     ) -> io::Result<()> {
-        let (tx, wake, running) = (self.tx.clone(), self.wake.clone(), self.running.clone());
-        running.fetch_add(1, Ordering::SeqCst);
-        let counted = running.clone();
+        self.spawn_streaming(name, move |out| out.send(work()))
+    }
+
+    /// 在新线程里做 `work`，期间可以经 [`Emitter`] 陆续交回结果；线程建不出来就报错。
+    pub fn spawn_streaming(
+        &self,
+        name: &str,
+        work: impl FnOnce(&Emitter) + Send + 'static,
+    ) -> io::Result<()> {
+        let out = Emitter {
+            tx: self.tx.clone(),
+            wake: self.wake.clone(),
+            pending: self.pending.clone(),
+        };
+        self.running.fetch_add(1, Ordering::SeqCst);
+        // 记账跟着闭包走：线程做完（或 panic）、或线程根本没建出来（闭包被丢掉）时都会减回去
+        let counted = Running(self.running.clone());
         thread::Builder::new()
             .name(name.into())
             .spawn(move || {
-                let outcome = work();
-                let _ = tx.send(outcome);
-                running.fetch_sub(1, Ordering::SeqCst);
-                wake();
+                let _counted = counted;
+                work(&out);
             })
             .map(|_| ())
-            .inspect_err(|_| {
-                counted.fetch_sub(1, Ordering::SeqCst);
-            })
     }
 
-    /// 取走已完成的作业。
+    /// 取走已交回的结果。
     pub fn poll(&self) -> Vec<Finished> {
+        // 先放下“叫醒在路上”的标记再取：取完之后再来的结果会重新叫醒，不会漏
+        self.pending.store(false, Ordering::Release);
         self.rx.try_iter().collect()
     }
 
@@ -101,8 +148,6 @@ impl Drop for Jobs {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::AtomicBool;
-
     use super::*;
 
     fn saved(name: &str) -> Finished {
@@ -113,13 +158,19 @@ mod tests {
         }
     }
 
-    fn wait_for(jobs: &Jobs, n: usize) -> Vec<Finished> {
-        let mut got = Vec::new();
+    fn wait_until(mut ready: impl FnMut() -> bool) {
         let start = Instant::now();
-        while got.len() < n && start.elapsed() < Duration::from_secs(5) {
-            got.extend(jobs.poll());
+        while !ready() && start.elapsed() < Duration::from_secs(5) {
             thread::sleep(Duration::from_millis(2));
         }
+    }
+
+    fn wait_for(jobs: &Jobs, n: usize) -> Vec<Finished> {
+        let mut got = Vec::new();
+        wait_until(|| {
+            got.extend(jobs.poll());
+            got.len() >= n
+        });
         got
     }
 
@@ -134,13 +185,45 @@ mod tests {
         jobs.spawn("t2", || saved("b")).unwrap();
         let got = wait_for(&jobs, 2);
         assert_eq!(got.len(), 2);
-        // 结果入队之后才叫醒，所以叫醒时一定取得到
-        let start = Instant::now();
-        while woken.load(Ordering::SeqCst) < 2 && start.elapsed() < Duration::from_secs(5) {
-            thread::sleep(Duration::from_millis(2));
-        }
-        assert_eq!(woken.load(Ordering::SeqCst), 2);
+        wait_until(|| jobs.running() == 0);
         assert_eq!(jobs.running(), 0);
+        // 结果入队之后才叫醒；两个结果赶在主线程来取之前先后到达时，叫醒合并成一次
+        let wakes = woken.load(Ordering::SeqCst);
+        assert!((1..=2).contains(&wakes), "叫醒了 {wakes} 次");
+    }
+
+    #[test]
+    fn a_burst_wakes_the_main_thread_once_until_it_comes_to_collect() {
+        let woken = Arc::new(AtomicUsize::new(0));
+        let w = woken.clone();
+        let jobs = Jobs::new(move || {
+            w.fetch_add(1, Ordering::SeqCst);
+        });
+        let burst = |jobs: &Jobs| {
+            jobs.spawn_streaming("burst", |out| {
+                for i in 0..50 {
+                    out.send(saved(&i.to_string()));
+                }
+            })
+            .unwrap();
+            wait_until(|| jobs.running() == 0);
+        };
+        burst(&jobs);
+        assert_eq!(woken.load(Ordering::SeqCst), 1, "50 条只叫醒一次");
+        assert_eq!(jobs.poll().len(), 50, "一条都没丢");
+        // 取走之后再来的结果要重新叫醒，不然主线程就再也不知道有新结果了
+        burst(&jobs);
+        assert_eq!(woken.load(Ordering::SeqCst), 2);
+        assert_eq!(jobs.poll().len(), 50);
+    }
+
+    #[test]
+    fn a_job_that_panics_is_still_counted_as_finished() {
+        let jobs = Jobs::new(|| {});
+        jobs.spawn_streaming("expected-panic", |_| panic!("测试里故意的"))
+            .unwrap();
+        wait_until(|| jobs.running() == 0);
+        assert_eq!(jobs.running(), 0, "否则退出时要白等一分钟");
     }
 
     #[test]

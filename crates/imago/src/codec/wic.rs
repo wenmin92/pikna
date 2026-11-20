@@ -26,42 +26,18 @@ use windows::Win32::Graphics::Imaging::{
     WICDecodeMetadataCacheOnDemand,
 };
 use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PROPVARIANT};
-use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
-    COINIT_APARTMENTTHREADED,
-};
+use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::Variant::VT_UI2;
 use windows::Win32::UI::Shell::SHCreateMemStream;
 
 use imago_raster::Bitmap;
 
 use super::{check_size, is_raw_ext, Decoded};
-
-/// 每个线程第一次用 WIC 前初始化 COM，线程退出时配对反初始化。
-struct ComInit(bool);
-
-impl ComInit {
-    fn new() -> Self {
-        // 必须是单线程套间：第一张图往往在窗口创建之前就解码，而 winit 创建窗口时的
-        // OleInitialize 要求本线程是单线程套间，先被初始化成多线程套间会直接 panic。
-        // WIC 对象不挑套间模式，所以对其他线程也一视同仁。
-        // SAFETY: 无指针参数。失败（线程已是另一种套间模式）时不需要配对释放，COM 照样可用。
-        let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-        Self(hr.is_ok())
-    }
-}
-
-impl Drop for ComInit {
-    fn drop(&mut self) {
-        if self.0 {
-            // SAFETY: 与 `new` 里成功的 CoInitializeEx 配对。
-            unsafe { CoUninitialize() };
-        }
-    }
-}
+use crate::platform::com::Apartment;
 
 thread_local! {
-    static COM: ComInit = ComInit::new();
+    /// 每个线程第一次用 WIC 前初始化 COM，线程退出时配对反初始化。
+    static COM: Apartment = Apartment::enter();
 }
 
 /// ERROR_FILE_NOT_FOUND / ERROR_PATH_NOT_FOUND / ERROR_ACCESS_DENIED 的 HRESULT 形式。
@@ -279,6 +255,8 @@ fn unrecognized(ext: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 
     use super::*;
     use crate::codec::{decode_hint, load};
