@@ -7,6 +7,7 @@ use imago_raster::Bitmap;
 
 use super::anim::Sink;
 use super::{check_size, exif, fail, Decoded, Error};
+use crate::meta::Metadata;
 
 pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
     let mut dec = WebPDecoder::new(Cursor::new(data)).map_err(fail("WebP"))?;
@@ -17,9 +18,12 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
     let size = dec
         .output_buffer_size()
         .ok_or_else(|| Error::Failed("WebP: 图像尺寸过大".into()))?;
-    let orientation = {
-        let exif_data = dec.exif_metadata().ok().flatten();
-        exif::orientation_or_default(exif_data.as_deref())
+    let exif_data = dec.exif_metadata().ok().flatten();
+    let orientation = exif::orientation_or_default(exif_data.as_deref());
+    // 随图带走的 EXIF，方向已按“像素摆正之后”改好
+    let meta = Metadata {
+        exif: exif_data.as_deref().and_then(exif::portable),
+        icc: dec.icc_profile().ok().flatten(),
     };
     let to_bitmap = |buf: &[u8]| {
         if alpha {
@@ -32,7 +36,9 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
     let mut buf = vec![0u8; size];
     if !dec.is_animated() {
         dec.read_image(&mut buf).map_err(fail("WebP"))?;
-        return Ok(Decoded::still("WebP", to_bitmap(&buf)));
+        let mut d = Decoded::still("WebP", to_bitmap(&buf));
+        d.meta = meta;
+        return Ok(d);
     }
     let mut sink = Sink::new();
     for _ in 0..dec.num_frames() {
@@ -50,6 +56,9 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
             break;
         }
     }
-    sink.finish("WebP")
-        .ok_or_else(|| Error::Failed("WebP: 动画不含任何帧".into()))
+    let mut d = sink
+        .finish("WebP")
+        .ok_or_else(|| Error::Failed("WebP: 动画不含任何帧".into()))?;
+    d.meta = meta;
+    Ok(d)
 }

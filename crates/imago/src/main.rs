@@ -11,6 +11,7 @@ mod encode;
 mod folder;
 mod jobs;
 mod loader;
+mod meta;
 mod picture;
 mod platform;
 mod source;

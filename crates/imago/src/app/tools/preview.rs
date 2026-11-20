@@ -165,17 +165,14 @@ mod tests {
     }
 
     fn picture_of(frames: Vec<Bitmap>) -> Arc<Picture> {
-        Arc::new(Picture::from_decoded(Decoded {
-            frames: frames
-                .into_iter()
-                .map(|bmp| Frame {
-                    bmp,
-                    delay: Duration::from_millis(40),
-                })
-                .collect(),
-            format: "TEST",
-            note: None,
-        }))
+        let frames = frames
+            .into_iter()
+            .map(|bmp| Frame {
+                bmp,
+                delay: Duration::from_millis(40),
+            })
+            .collect();
+        Arc::new(Picture::from_decoded(Decoded::of(frames, "TEST", None)))
     }
 
     fn invert() -> Fx {

@@ -4,6 +4,7 @@ use imago_raster::Bitmap;
 use jpeg_encoder::{rgb_to_ycbcr, ChromaSubsamplingMethod, Encoder, ImageBuffer, JpegColorType};
 
 use super::Options;
+use crate::meta::Model;
 
 /// 逐行把位图交给编码器，不必先整块转成 RGB。
 struct Rows<'a> {
@@ -59,14 +60,22 @@ pub fn encode(bmp: &Bitmap, opts: &Options) -> Result<Vec<u8>, String> {
         flat = bmp.flattened(opts.background);
         &flat
     };
+    let gray = bmp.is_gray();
     let mut out = Vec::new();
     let mut enc = Encoder::new(&mut out, opts.jpeg_quality.clamp(1, 100));
     enc.set_optimized_huffman_tables(true);
     enc.set_chroma_subsampling_method(ChromaSubsamplingMethod::Average);
-    enc.encode_image(Rows {
-        bmp,
-        gray: bmp.is_gray(),
-    })
-    .map_err(|e| format!("JPEG: {e}"))?;
+    if let Some(meta) = &opts.meta {
+        // 装不下的（单个 APP 段最多 64 KB）就不带：元数据丢了不该让整张图保存失败
+        if let Some(exif) = &meta.exif {
+            let _ = enc.add_exif_metadata(exif);
+        }
+        let model = if gray { Model::Gray } else { Model::Rgb };
+        if let Some(icc) = meta.icc_for(model) {
+            let _ = enc.add_icc_profile(icc);
+        }
+    }
+    enc.encode_image(Rows { bmp, gray })
+        .map_err(|e| format!("JPEG: {e}"))?;
     Ok(out)
 }

@@ -136,8 +136,13 @@ impl App {
         let version = self.history.current_id();
         let name = source::file_name(&path);
         let target = path.clone();
+        // 原图的 EXIF 与色彩配置文件跟着走（编辑没有动它们）
+        let opts = Options {
+            meta: Some(pic.meta.clone()),
+            ..Options::default()
+        };
         let job = move || Finished::Saved {
-            result: save_picture(&pic, frame, format, &Options::default(), &target),
+            result: save_picture(&pic, frame, format, &opts, &target),
             path: target,
             version,
         };
@@ -233,11 +238,11 @@ mod tests {
             bmp: Bitmap::from_argb(8, 6, vec![argb; 48], true),
             delay: Duration::from_millis(80),
         };
-        Picture::from_decoded(Decoded {
-            frames: vec![frame(0xFFFF0000), frame(0xFF00FF00), frame(0xFF0000FF)],
-            format: "TEST",
-            note: None,
-        })
+        Picture::from_decoded(Decoded::of(
+            vec![frame(0xFFFF0000), frame(0xFF00FF00), frame(0xFF0000FF)],
+            "TEST",
+            None,
+        ))
     }
 
     #[test]

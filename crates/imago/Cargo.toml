@@ -22,7 +22,7 @@ rar = ["dep:rar-codec"]
 imago-raster = { path = "../imago-raster" }
 winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 softbuffer = { version = "0.4", default-features = false }
-png = "0.17"
+png = "0.18"
 zune-jpeg = "0.5"
 # JPEG 编码（PNG 的编码器在 png 里，GIF / WebP / TIFF 的在各自的解码库里）
 jpeg-encoder = "0.7"

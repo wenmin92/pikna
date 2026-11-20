@@ -1,4 +1,4 @@
-//! JPEG：zune-jpeg 解码，按 EXIF 方向校正。
+//! JPEG：zune-jpeg 解码，按 EXIF 方向校正，并带出 EXIF 与 ICC 配置文件。
 
 use zune_jpeg::zune_core::bytestream::ZCursor;
 use zune_jpeg::zune_core::colorspace::ColorSpace;
@@ -7,9 +7,19 @@ use zune_jpeg::JpegDecoder;
 use imago_raster::Bitmap;
 
 use super::{check, check_size, exif, fail_debug, Decoded, Error};
+use crate::meta::Metadata;
 
-/// 解码 JPEG，返回尚未做方向校正的位图，以及文件自带的 EXIF 方向（没有则为 `None`）。
-pub fn decode_unrotated(data: &[u8]) -> Result<(Bitmap, Option<u8>), Error> {
+/// 解码出的 JPEG，方向尚未校正。
+pub struct Unrotated {
+    pub bmp: Bitmap,
+    /// 文件自带的 EXIF 方向（没有则为 `None`）。
+    pub orientation: Option<u8>,
+    /// 元数据，其中 EXIF 的方向已按“像素摆正之后”改好（见 [`exif::portable`]）。
+    pub meta: Metadata,
+}
+
+/// 解码 JPEG，不做方向校正。
+pub fn decode_unrotated(data: &[u8]) -> Result<Unrotated, Error> {
     let mut dec = JpegDecoder::new(ZCursor::new(data));
     dec.decode_headers().map_err(fail_debug("JPEG"))?;
     let info = dec
@@ -30,16 +40,26 @@ pub fn decode_unrotated(data: &[u8]) -> Result<(Bitmap, Option<u8>), Error> {
         }
         other => Err(Error::Failed(format!("JPEG: 暂不支持色彩空间 {other:?}"))),
     }?;
-    let orientation = dec
-        .exif()
-        .and_then(|e| exif::orientation(exif::tiff_data(e)));
-    Ok((bmp, orientation))
+    let raw_exif = dec.exif();
+    let orientation = raw_exif.and_then(|e| exif::orientation(exif::tiff_data(e)));
+    let meta = Metadata {
+        exif: raw_exif.and_then(|e| exif::portable(e)),
+        icc: dec.icc_profile(),
+    };
+    Ok(Unrotated {
+        bmp,
+        orientation,
+        meta,
+    })
 }
 
 pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
-    let (bmp, orientation) = decode_unrotated(data)?;
-    Ok(Decoded::still(
-        "JPEG",
-        bmp.oriented(orientation.unwrap_or(1)),
-    ))
+    let Unrotated {
+        bmp,
+        orientation,
+        meta,
+    } = decode_unrotated(data)?;
+    let mut d = Decoded::still("JPEG", bmp.oriented(orientation.unwrap_or(1)));
+    d.meta = meta;
+    Ok(d)
 }

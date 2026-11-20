@@ -4,11 +4,12 @@ use image_webp::{ColorType, WebPEncoder};
 use imago_raster::Bitmap;
 
 use super::Options;
+use crate::meta::Model;
 
 /// WebP 单边最大像素数。
 const MAX_EDGE: usize = 16384;
 
-pub fn encode(bmp: &Bitmap, _opts: &Options) -> Result<Vec<u8>, String> {
+pub fn encode(bmp: &Bitmap, opts: &Options) -> Result<Vec<u8>, String> {
     if bmp.w > MAX_EDGE || bmp.h > MAX_EDGE {
         return Err(format!(
             "WebP 最大 {MAX_EDGE}×{MAX_EDGE}，这张图是 {}×{}",
@@ -17,7 +18,16 @@ pub fn encode(bmp: &Bitmap, _opts: &Options) -> Result<Vec<u8>, String> {
     }
     let (w, h) = (bmp.w as u32, bmp.h as u32);
     let mut out = Vec::new();
-    let enc = WebPEncoder::new(&mut out);
+    let mut enc = WebPEncoder::new(&mut out);
+    if let Some(meta) = &opts.meta {
+        // 解码 WebP 得到的总是 RGB(A)，灰度图也一样，所以只带 RGB 的配置文件
+        if let Some(icc) = meta.icc_for(Model::Rgb) {
+            enc.set_icc_profile(icc.to_vec());
+        }
+        if let Some(exif) = &meta.exif {
+            enc.set_exif_metadata(exif.clone());
+        }
+    }
     let done = if bmp.is_gray() {
         enc.encode(&bmp.to_gray8(), w, h, ColorType::L8)
     } else if bmp.opaque {

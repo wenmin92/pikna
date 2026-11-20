@@ -2,12 +2,14 @@
 //!
 //! 金字塔在解码线程里建好，主线程拿到就能画。
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use imago_raster::{Bitmap, Pyramid};
 
 use crate::archive;
 use crate::codec::{self, Decoded};
+use crate::meta::Metadata;
 use crate::source::Source;
 
 pub struct PicFrame {
@@ -27,6 +29,8 @@ pub struct Picture {
     /// 解码器报出的格式名与附注：编辑之后尺寸变了，要用它们重新写 `info`。
     format: &'static str,
     note: Option<String>,
+    /// 文件自带的 EXIF 与 ICC 配置文件；编辑不会动它，另存为与转换时写回去。
+    pub meta: Arc<Metadata>,
 }
 
 impl Picture {
@@ -45,13 +49,14 @@ impl Picture {
     }
 
     pub fn from_decoded(d: Decoded) -> Picture {
-        Picture::build(d.frames, d.format, d.note, false)
+        Picture::build(d.frames, d.format, d.note, Arc::new(d.meta), false)
     }
 
     fn build(
         frames: Vec<codec::Frame>,
         format: &'static str,
         note: Option<String>,
+        meta: Arc<Metadata>,
         edited: bool,
     ) -> Picture {
         let first = &frames[0].bmp;
@@ -82,6 +87,7 @@ impl Picture {
             bytes,
             format,
             note,
+            meta,
         }
     }
 
@@ -95,7 +101,13 @@ impl Picture {
                 delay: fr.delay,
             })
             .collect();
-        Picture::build(frames, self.format, self.note.clone(), true)
+        Picture::build(
+            frames,
+            self.format,
+            self.note.clone(),
+            self.meta.clone(),
+            true,
+        )
     }
 
     pub fn size(&self) -> (f64, f64) {
@@ -109,14 +121,14 @@ impl Picture {
 
 #[cfg(test)]
 pub fn blank(w: usize, h: usize) -> Picture {
-    Picture::from_decoded(Decoded {
-        frames: vec![codec::Frame {
+    Picture::from_decoded(Decoded::of(
+        vec![codec::Frame {
             bmp: Bitmap::from_argb(w, h, vec![0xFF808080; w * h], true),
             delay: Duration::ZERO,
         }],
-        format: "TEST",
-        note: None,
-    })
+        "TEST",
+        None,
+    ))
 }
 
 #[cfg(test)]
@@ -134,11 +146,11 @@ mod tests {
             bmp: Bitmap::from_argb(2, 2, vec![0xFF000000; 4], true),
             delay: Duration::from_millis(50),
         };
-        let p = Picture::from_decoded(Decoded {
-            frames: vec![frame(), frame(), frame()],
-            format: "GIF",
-            note: Some("被截断".into()),
-        });
+        let p = Picture::from_decoded(Decoded::of(
+            vec![frame(), frame(), frame()],
+            "GIF",
+            Some("被截断".into()),
+        ));
         assert_eq!(p.info, "GIF 2×2 · 3 帧 · 被截断");
         assert!(p.animated());
         assert!(p.bytes >= 3 * 2 * 2 * 4);
@@ -150,11 +162,11 @@ mod tests {
             bmp: Bitmap::from_argb(4, 2, vec![argb; 8], true),
             delay: Duration::from_millis(30),
         };
-        let original = Picture::from_decoded(Decoded {
-            frames: vec![frame(0xFF11_2233), frame(0xFF44_5566)],
-            format: "GIF",
-            note: Some("被截断".into()),
-        });
+        let original = Picture::from_decoded(Decoded::of(
+            vec![frame(0xFF11_2233), frame(0xFF44_5566)],
+            "GIF",
+            Some("被截断".into()),
+        ));
         let rotated = original.map_frames(|b| b.rotated_cw());
         // 每一帧都转了，尺寸互换，时长保留
         assert_eq!((rotated.w, rotated.h), (2.0, 4.0));

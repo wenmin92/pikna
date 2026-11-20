@@ -7,8 +7,18 @@ use imago_raster::Bitmap;
 
 use super::anim::{Blend, Canvas, Dispose, Sink};
 use super::{check, check_size, exif, fail, Decoded, Error};
+use crate::meta::Metadata;
 
 type PngReader<'a> = Reader<Cursor<&'a [u8]>>;
+
+/// 文件头部的 iCCP 与 eXIf 块（EXIF 的方向已按“像素摆正之后”改好）。
+fn metadata(reader: &PngReader) -> Metadata {
+    let info = reader.info();
+    Metadata {
+        exif: info.exif_metadata.as_deref().and_then(exif::portable),
+        icc: info.icc_profile.as_deref().map(<[u8]>::to_vec),
+    }
+}
 
 pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
     let mut dec = ::png::Decoder::new(Cursor::new(data));
@@ -20,13 +30,20 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
     };
     check_size(w, h)?;
     if reader.info().animation_control().is_some() {
-        return decode_animated(&mut reader, w, h);
+        let mut d = decode_animated(&mut reader, w, h)?;
+        d.meta = metadata(&reader);
+        return Ok(d);
     }
-    let mut buf = vec![0u8; reader.output_buffer_size()];
+    let size = reader
+        .output_buffer_size()
+        .ok_or_else(|| Error::Failed("PNG: 图像尺寸超出范围".into()))?;
+    let mut buf = vec![0u8; size];
     let info = reader.next_frame(&mut buf).map_err(fail("PNG"))?;
     let bmp = to_bitmap(&info, &buf)?;
     let orientation = exif::orientation_or_default(reader.info().exif_metadata.as_deref());
-    Ok(Decoded::still("PNG", bmp.oriented(orientation)))
+    let mut d = Decoded::still("PNG", bmp.oriented(orientation));
+    d.meta = metadata(&reader);
+    Ok(d)
 }
 
 fn to_bitmap(info: &OutputInfo, buf: &[u8]) -> Result<Bitmap, Error> {

@@ -32,6 +32,8 @@ use std::time::Duration;
 
 use imago_raster::Bitmap;
 
+use crate::meta::Metadata;
+
 /// 单张图像像素数上限，防止损坏文件申请超大内存（约 2.7 亿像素）。
 pub(crate) const MAX_PIXELS: usize = 1 << 28;
 
@@ -47,18 +49,30 @@ pub struct Decoded {
     pub format: &'static str,
     /// 需要告知用户的情况（例如动画被截断）。
     pub note: Option<String>,
+    /// 文件自带的 EXIF 与 ICC 配置文件（支持的格式才有）；保存、转换时可以原样带上。
+    pub meta: Metadata,
 }
 
 impl Decoded {
-    fn still(format: &'static str, bmp: Bitmap) -> Self {
+    /// 一段解码结果。不带元数据：需要的话，解码器随后自己填 `meta`。
+    pub(crate) fn of(frames: Vec<Frame>, format: &'static str, note: Option<String>) -> Self {
         Self {
-            frames: vec![Frame {
+            frames,
+            format,
+            note,
+            meta: Metadata::default(),
+        }
+    }
+
+    fn still(format: &'static str, bmp: Bitmap) -> Self {
+        Self::of(
+            vec![Frame {
                 bmp,
                 delay: Duration::ZERO,
             }],
             format,
-            note: None,
-        }
+            None,
+        )
     }
 }
 

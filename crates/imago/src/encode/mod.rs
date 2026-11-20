@@ -5,7 +5,8 @@
 //! 在 PNG / GIF / BMP 里自动改用索引色。GIF / WebP / TIFF 按特性开关编译，
 //! 和各自的解码器同生同灭。
 //!
-//! 目前不带元数据：EXIF、ICC 配置文件都不写入（方向已经摆正，色彩按 sRGB 存）。
+//! 元数据：[`Options::meta`] 给了 EXIF 或 ICC 配置文件，JPEG、PNG、WebP 会原样写进去
+//! （EXIF 里的方向在解码时已改成 1，像素也已摆正）；GIF、BMP、TIFF 装不下，就不带。
 
 mod bmp;
 #[cfg(feature = "gif")]
@@ -21,9 +22,12 @@ mod webp;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use imago_raster::Bitmap;
+
+use crate::meta::Metadata;
 
 /// 能写出的图像格式。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -119,6 +123,8 @@ pub struct Options {
     pub jpeg_quality: u8,
     /// 目标格式没有透明度时，透明处叠上这个颜色（`0xRRGGBB`）。
     pub background: u32,
+    /// 要随图写进去的 EXIF 与 ICC 配置文件；`None` 就一概不写。
+    pub meta: Option<Arc<Metadata>>,
 }
 
 impl Default for Options {
@@ -126,6 +132,7 @@ impl Default for Options {
         Self {
             jpeg_quality: 90,
             background: 0xFF_FFFF,
+            meta: None,
         }
     }
 }
@@ -192,6 +199,9 @@ pub fn unused_path(dir: &Path, stem: &str, ext: &str) -> PathBuf {
         .find(|p| !p.exists())
         .expect("总能找到没用过的名字")
 }
+
+#[cfg(test)]
+mod metadata_tests;
 
 #[cfg(test)]
 mod tests {

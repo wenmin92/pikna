@@ -103,7 +103,11 @@ pub fn decode(path: &Path) -> Result<Decoded, Error> {
 
 fn decode_source(src: &mut impl Source) -> Result<Decoded, Error> {
     let p = preview(src).ok_or(Error::Unrecognized)?;
-    let (bmp, own) = jpeg::decode_unrotated(&p.jpeg)?;
+    let jpeg::Unrotated {
+        bmp,
+        orientation: own,
+        meta,
+    } = jpeg::decode_unrotated(&p.jpeg)?;
     let orientation = own.or(p.orientation).unwrap_or(1);
     let note = p.full.map(|(w, h)| {
         let (w, h) = if orientation >= 5 { (h, w) } else { (w, h) };
@@ -111,6 +115,7 @@ fn decode_source(src: &mut impl Source) -> Result<Decoded, Error> {
     });
     let mut d = Decoded::still("RAW 预览", bmp.oriented(orientation));
     d.note = note;
+    d.meta = meta;
     Ok(d)
 }
 

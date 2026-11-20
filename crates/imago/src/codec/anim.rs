@@ -67,11 +67,7 @@ impl Sink {
         if self.frames.is_empty() {
             return None;
         }
-        Some(Decoded {
-            frames: self.frames,
-            format,
-            note: self.note,
-        })
+        Some(Decoded::of(self.frames, format, self.note))
     }
 }
 
