@@ -65,6 +65,7 @@ fn decode(bytes: &[u8], format: Format) -> codec::Decoded {
 
 /// 能带 EXIF 与 ICC 的三种格式。
 fn carriers() -> Vec<Format> {
+    #[cfg_attr(not(feature = "webp"), allow(unused_mut))]
     let mut v = vec![Format::Png, Format::Jpeg];
     #[cfg(feature = "webp")]
     v.push(Format::Webp);
@@ -169,6 +170,7 @@ fn an_indexed_png_still_carries_its_profile() {
 fn formats_without_room_for_metadata_still_save() {
     let m = meta(Some(100), Some(icc_profile(b"RGB ", 400, 9)));
     let bmp = distinct(20, 20);
+    #[cfg_attr(not(any(feature = "gif", feature = "tiff")), allow(unused_mut))]
     let mut formats = vec![Format::Bmp];
     #[cfg(feature = "gif")]
     formats.push(Format::Gif);

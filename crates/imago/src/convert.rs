@@ -1,13 +1,16 @@
-//! 转换引擎：读一张图 → 按顺序做一串处理 → 编码写盘。命令行与（之后的）转换面板共用。
+//! 转换引擎：解码 → 按顺序做一串处理 → 编码 → 写盘。命令行与转换面板共用，
+//! 批量的调度（排名字、开线程、报进度）在 [`crate::batch`]。
 //!
 //! 处理全在内存里完成：先把输入整个解码，最后一次写出（先写临时文件再改名），
 //! 所以输出恰好覆盖输入自己也是安全的。
 
-use std::path::{Path, PathBuf};
+use std::fs;
+use std::path::Path;
+use std::sync::Arc;
 
 use imago_raster::{Bitmap, Filter};
 
-use crate::codec;
+use crate::codec::{self, Decoded};
 use crate::edit::{EditOp, MAX_PIXELS, MAX_SIDE};
 use crate::encode::{self, Format, Options};
 
@@ -31,6 +34,11 @@ pub enum Step {
         h: Dim,
         filter: Filter,
     },
+    /// 最长边缩到不超过 `max` 像素（保持比例）；本来就不超过的原样放行——只缩小，从不放大。
+    Fit {
+        max: usize,
+        filter: Filter,
+    },
 }
 
 /// 缩放的目标尺寸（每边至少 1 像素）。
@@ -52,8 +60,31 @@ pub fn target_size((w0, h0): (usize, usize), w: Dim, h: Dim) -> (usize, usize) {
     (w.max(1), h.max(1))
 }
 
+/// 最长边缩到 `max` 以内（保持比例）的目标尺寸；本来就不超过时返回 `None`。
+pub fn fit_size((w, h): (usize, usize), max: usize) -> Option<(usize, usize)> {
+    let max = max.max(1);
+    let longest = w.max(h);
+    if longest <= max {
+        return None;
+    }
+    let shrink = |v: usize| ((v as f64 * max as f64 / longest as f64).round() as usize).max(1);
+    Some(if w >= h {
+        (max, shrink(h))
+    } else {
+        (shrink(w), max)
+    })
+}
+
+fn resize(bmp: &Bitmap, w: usize, h: usize, filter: Filter) -> Result<Bitmap, String> {
+    if w > MAX_SIDE || h > MAX_SIDE || w * h > MAX_PIXELS {
+        return Err(format!("缩放结果 {w}×{h} 太大"));
+    }
+    Ok(EditOp::Resize { w, h, filter }.apply(bmp))
+}
+
 impl Step {
-    pub fn apply(&self, bmp: &Bitmap) -> Result<Bitmap, String> {
+    /// 做这一步。拿走位图是为了让“什么也不用做”的步骤（图本来就够小的 `Fit`）不必复制一份。
+    pub fn apply(&self, bmp: Bitmap) -> Result<Bitmap, String> {
         match *self {
             Step::Edit(op) => {
                 if let EditOp::Crop { x, y, .. } = op {
@@ -64,29 +95,28 @@ impl Step {
                         ));
                     }
                 }
-                Ok(op.apply(bmp))
+                Ok(op.apply(&bmp))
             }
             Step::Resize { w, h, filter } => {
                 let (tw, th) = target_size((bmp.w, bmp.h), w, h);
-                if tw > MAX_SIDE || th > MAX_SIDE || tw * th > MAX_PIXELS {
-                    return Err(format!("缩放结果 {tw}×{th} 太大"));
-                }
-                Ok(EditOp::Resize {
-                    w: tw,
-                    h: th,
-                    filter,
-                }
-                .apply(bmp))
+                resize(&bmp, tw, th, filter)
             }
+            Step::Fit { max, filter } => match fit_size((bmp.w, bmp.h), max) {
+                None => Ok(bmp),
+                Some((tw, th)) => resize(&bmp, tw, th, filter),
+            },
         }
     }
 }
 
-/// 一次转换要做的事（与具体文件无关）。
+/// 一次转换要做的处理（与具体文件、输出格式无关）。
+#[derive(Clone)]
 pub struct Request {
     pub steps: Vec<Step>,
-    pub format: Format,
+    /// 编码参数；其中的 `meta` 不用填，由 [`Request::keep_meta`] 决定。
     pub options: Options,
+    /// 把原图的 EXIF 与色彩配置文件带进输出（输出格式装得下的才带）。
+    pub keep_meta: bool,
 }
 
 /// 一次转换的结果。
@@ -99,16 +129,19 @@ pub struct Done {
     pub bytes: u64,
 }
 
-/// 把 `input` 按 `req` 处理后写到 `output`。动画的每一帧都做同样的处理；
-/// 目标格式存不了动画时只写第一帧。
-pub fn convert_file(input: &Path, output: &Path, req: &Request) -> Result<Done, String> {
-    let codec::Decoded { frames, .. } = codec::load(input)?;
-    let from = (frames[0].bmp.w, frames[0].bmp.h);
-    let mut done = Vec::with_capacity(frames.len());
-    for f in frames {
+/// 把解码好的图按 `req` 处理并编码成 `format`，得到文件内容。不碰磁盘。
+///
+/// 动画的每一帧都做同样的处理；目标格式存不了动画时只处理、只写第一帧。
+pub fn render(decoded: Decoded, format: Format, req: &Request) -> Result<(Vec<u8>, Done), String> {
+    let Decoded { frames, meta, .. } = decoded;
+    let first = frames.first().ok_or("没有可转换的图像")?;
+    let from = (first.bmp.w, first.bmp.h);
+    let keep = if format.animated() { frames.len() } else { 1 };
+    let mut done = Vec::with_capacity(keep);
+    for f in frames.into_iter().take(keep) {
         let mut bmp = f.bmp;
         for step in &req.steps {
-            bmp = step.apply(&bmp)?;
+            bmp = step.apply(bmp)?;
         }
         done.push(codec::Frame {
             bmp,
@@ -116,75 +149,56 @@ pub fn convert_file(input: &Path, output: &Path, req: &Request) -> Result<Done, 
         });
     }
     let to = (done[0].bmp.w, done[0].bmp.h);
-    let keep = if req.format.animated() { done.len() } else { 1 };
-    let frames: Vec<encode::Frame> = done[..keep]
+    let mut options = req.options.clone();
+    options.meta = req.keep_meta.then(|| Arc::new(meta));
+    let frames: Vec<encode::Frame> = done
         .iter()
         .map(|f| encode::Frame {
             bmp: &f.bmp,
             delay: f.delay,
         })
         .collect();
-    let bytes = encode::encode(&frames, req.format, &req.options)?;
-    encode::write_file(output, &bytes)
-        .map_err(|e| format!("写入 {} 失败：{e}", output.display()))?;
-    Ok(Done {
-        from,
-        to,
-        bytes: bytes.len() as u64,
-    })
+    let bytes = encode::encode(&frames, format, &options)?;
+    let size = bytes.len() as u64;
+    Ok((
+        bytes,
+        Done {
+            from,
+            to,
+            bytes: size,
+        },
+    ))
 }
 
-/// 输出放哪儿。
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Target {
-    /// 放在输入文件旁边。
-    Beside,
-    /// 放进这个目录，文件名沿用输入的主文件名。
-    Dir(PathBuf),
-    /// 就写这个文件（只对单个输入有意义）。
-    File(PathBuf),
-}
-
-/// 输入 `input` 转成 `format` 之后写到哪个路径。
-///
-/// 自动起名（`Beside`、`Dir`）绝不覆盖已有文件：重名就改成 `名字 (2).扩展名`；
-/// 明确指定的文件（`File`）已经存在时，除非 `overwrite`，否则报错而不是悄悄盖掉。
-pub fn output_path(
-    input: &Path,
-    target: &Target,
-    format: Format,
-    overwrite: bool,
-) -> Result<PathBuf, String> {
-    let ext = format.exts()[0];
-    let stem = input
-        .file_stem()
-        .map_or_else(|| "image".into(), |s| s.to_string_lossy().into_owned());
-    let named = |dir: &Path| {
-        let path = dir.join(format!("{stem}.{ext}"));
-        if overwrite || !path.exists() {
-            path
-        } else {
-            encode::unused_path(dir, &stem, ext)
-        }
-    };
-    match target {
-        Target::Beside => Ok(named(input.parent().unwrap_or(Path::new(".")))),
-        Target::Dir(dir) => Ok(named(dir)),
-        Target::File(path) if path.exists() && !overwrite => Err(format!(
-            "{} 已存在（要覆盖请加 --overwrite）",
-            path.display()
-        )),
-        Target::File(path) => Ok(path.clone()),
+/// 写出结果：缺的文件夹先建出来，文件先写临时文件再改名。
+pub fn write_output(output: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(dir) = output.parent().filter(|d| !d.as_os_str().is_empty()) {
+        fs::create_dir_all(dir).map_err(|e| format!("无法创建 {}：{e}", dir.display()))?;
     }
+    encode::write_file(output, bytes).map_err(|e| format!("写入 {} 失败：{e}", output.display()))
+}
+
+/// 解码好的图 → 处理 → 编码 → 写到 `output`。
+pub fn convert_decoded(
+    decoded: Decoded,
+    output: &Path,
+    format: Format,
+    req: &Request,
+) -> Result<Done, String> {
+    let (bytes, done) = render(decoded, format, req)?;
+    write_output(output, &bytes)?;
+    Ok(done)
 }
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
+    use std::path::PathBuf;
 
     use imago_raster::Fx;
 
     use super::*;
+    use crate::meta::Metadata;
+    use crate::source::Source;
 
     fn temp(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("imago-convert-{tag}-{}", std::process::id()));
@@ -207,20 +221,34 @@ mod tests {
     }
 
     fn write_png(path: &Path, bmp: &Bitmap) {
+        write_png_with(path, bmp, &Options::default());
+    }
+
+    fn write_png_with(path: &Path, bmp: &Bitmap, options: &Options) {
         let frame = encode::Frame {
             bmp,
             delay: std::time::Duration::ZERO,
         };
-        let bytes = encode::encode(&[frame], Format::Png, &Options::default()).unwrap();
+        let bytes = encode::encode(&[frame], Format::Png, options).unwrap();
         fs::write(path, bytes).unwrap();
     }
 
-    fn request(steps: Vec<Step>, format: Format) -> Request {
+    fn request(steps: Vec<Step>) -> Request {
         Request {
             steps,
-            format,
             options: Options::default(),
+            keep_meta: false,
         }
+    }
+
+    /// 读 `input`、处理、写到 `output`。
+    fn convert_file(
+        input: &Path,
+        output: &Path,
+        format: Format,
+        req: &Request,
+    ) -> Result<Done, String> {
+        convert_decoded(Source::file(input).decode()?, output, format, req)
     }
 
     #[test]
@@ -240,6 +268,47 @@ mod tests {
     }
 
     #[test]
+    fn fit_only_shrinks_and_keeps_the_ratio() {
+        assert_eq!(fit_size((4000, 3000), 1000), Some((1000, 750)));
+        assert_eq!(fit_size((3000, 4000), 1000), Some((750, 1000)));
+        // 本来就不超过：不放大，也不动
+        assert_eq!(fit_size((800, 600), 1000), None);
+        assert_eq!(fit_size((1000, 1000), 1000), None);
+        assert_eq!(fit_size((1000, 1), 1000), None);
+        // 方图两边一样
+        assert_eq!(fit_size((2000, 2000), 500), Some((500, 500)));
+        // 极端的长条：短边至少 1 像素
+        assert_eq!(fit_size((10_000, 1), 100), Some((100, 1)));
+        assert_eq!(fit_size((1, 10_000), 100), Some((1, 100)));
+        // 最长边恰好等于上限，不会因舍入差一个像素
+        for (w, h) in [(4001, 3001), (3999, 2999), (6000, 4001), (1234, 5678)] {
+            let (tw, th) = fit_size((w, h), 1000).unwrap();
+            assert_eq!(tw.max(th), 1000, "{w}×{h} → {tw}×{th}");
+        }
+        // 上限给 0 也不会出 0 像素的图
+        assert_eq!(fit_size((10, 5), 0), Some((1, 1)));
+    }
+
+    #[test]
+    fn the_fit_step_leaves_small_pictures_untouched() {
+        let small = gradient(40, 20);
+        let fit = Step::Fit {
+            max: 64,
+            filter: Filter::Lanczos,
+        };
+        let same = fit.apply(small.clone()).unwrap();
+        assert_eq!((same.w, same.h), (40, 20));
+        assert_eq!(same.px, small.px, "不缩放就一个像素都不该变");
+        let shrunk = Step::Fit {
+            max: 10,
+            filter: Filter::Bilinear,
+        }
+        .apply(small)
+        .unwrap();
+        assert_eq!((shrunk.w, shrunk.h), (10, 5));
+    }
+
+    #[test]
     fn steps_run_against_the_size_at_that_point() {
         let src = gradient(40, 20);
         // 先裁成 10×20 再缩到 50%：按裁剪之后的尺寸算
@@ -249,14 +318,14 @@ mod tests {
             w: 10,
             h: 20,
         })
-        .apply(&src)
+        .apply(src.clone())
         .unwrap();
         let half = Step::Resize {
             w: Dim::Percent(50.0),
             h: Dim::Percent(50.0),
             filter: Filter::Bilinear,
         }
-        .apply(&cropped)
+        .apply(cropped)
         .unwrap();
         assert_eq!((half.w, half.h), (5, 10));
         // 顺序不同结果不同：先转后裁 ≠ 先裁后转
@@ -267,8 +336,8 @@ mod tests {
             h: 5,
         });
         let turn = Step::Edit(EditOp::RotateRight);
-        let a = crop.apply(&turn.apply(&src).unwrap()).unwrap();
-        let b = turn.apply(&crop.apply(&src).unwrap()).unwrap();
+        let a = crop.apply(turn.apply(src.clone()).unwrap()).unwrap();
+        let b = turn.apply(crop.apply(src).unwrap()).unwrap();
         assert_eq!((a.w, a.h), (10, 5));
         assert_eq!((b.w, b.h), (5, 10));
     }
@@ -282,26 +351,26 @@ mod tests {
             w: 2,
             h: 2,
         });
-        assert!(outside.apply(&src).unwrap_err().contains("之外"));
+        assert!(outside.apply(src.clone()).unwrap_err().contains("之外"));
         let huge = Step::Resize {
             w: Dim::Px(MAX_SIDE + 1),
             h: Dim::Auto,
             filter: Filter::Nearest,
         };
-        assert!(huge.apply(&src).unwrap_err().contains("太大"));
+        assert!(huge.apply(src.clone()).unwrap_err().contains("太大"));
         let many = Step::Resize {
             w: Dim::Px(20_000),
             h: Dim::Px(20_000),
             filter: Filter::Nearest,
         };
-        assert!(many.apply(&src).is_err());
+        assert!(many.apply(src.clone()).is_err());
         // 巨大的百分比不会溢出
         let silly = Step::Resize {
             w: Dim::Percent(1e300),
             h: Dim::Auto,
             filter: Filter::Nearest,
         };
-        assert!(silly.apply(&src).is_err());
+        assert!(silly.apply(src).is_err());
     }
 
     #[test]
@@ -310,18 +379,15 @@ mod tests {
         let input = dir.join("in.png");
         write_png(&input, &gradient(60, 40));
         let out = dir.join("out.jpg");
-        let req = request(
-            vec![
-                Step::Resize {
-                    w: Dim::Px(30),
-                    h: Dim::Auto,
-                    filter: Filter::Lanczos,
-                },
-                Step::Edit(EditOp::Effect(Fx::Invert)),
-            ],
-            Format::Jpeg,
-        );
-        let done = convert_file(&input, &out, &req).unwrap();
+        let req = request(vec![
+            Step::Resize {
+                w: Dim::Px(30),
+                h: Dim::Auto,
+                filter: Filter::Lanczos,
+            },
+            Step::Edit(EditOp::Effect(Fx::Invert)),
+        ]);
+        let done = convert_file(&input, &out, Format::Jpeg, &req).unwrap();
         assert_eq!((done.from, done.to), ((60, 40), (30, 20)));
         assert_eq!(done.bytes, fs::metadata(&out).unwrap().len());
         let back = codec::load(&out).unwrap();
@@ -343,27 +409,20 @@ mod tests {
         let input = dir.join("in.png");
         write_png(&input, &gradient(10, 10));
         let out = dir.join("out.png");
-        let req = request(
-            vec![Step::Edit(EditOp::Crop {
-                x: 50,
-                y: 0,
-                w: 5,
-                h: 5,
-            })],
-            Format::Png,
-        );
-        assert!(convert_file(&input, &out, &req).is_err());
+        let req = request(vec![Step::Edit(EditOp::Crop {
+            x: 50,
+            y: 0,
+            w: 5,
+            h: 5,
+        })]);
+        assert!(convert_file(&input, &out, Format::Png, &req).is_err());
         assert!(!out.exists());
         // 读不了的输入也是错误
         let bad = dir.join("bad.png");
         fs::write(&bad, b"not an image").unwrap();
-        assert!(convert_file(&bad, &out, &request(vec![], Format::Png)).is_err());
-        assert!(convert_file(
-            &dir.join("missing.png"),
-            &out,
-            &request(vec![], Format::Png)
-        )
-        .is_err());
+        let plain = request(vec![]);
+        assert!(convert_file(&bad, &out, Format::Png, &plain).is_err());
+        assert!(convert_file(&dir.join("missing.png"), &out, Format::Png, &plain).is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -372,8 +431,8 @@ mod tests {
         let dir = temp("inplace");
         let path = dir.join("pic.png");
         write_png(&path, &gradient(20, 10));
-        let req = request(vec![Step::Edit(EditOp::RotateRight)], Format::Png);
-        let done = convert_file(&path, &path, &req).unwrap();
+        let req = request(vec![Step::Edit(EditOp::RotateRight)]);
+        let done = convert_file(&path, &path, Format::Png, &req).unwrap();
         assert_eq!(done.to, (10, 20));
         let back = codec::load(&path).unwrap();
         assert_eq!((back.frames[0].bmp.w, back.frames[0].bmp.h), (10, 20));
@@ -381,34 +440,47 @@ mod tests {
     }
 
     #[test]
-    fn output_names_never_overwrite_unless_asked() {
-        let dir = temp("names");
-        let input = dir.join("photo.jpg");
-        fs::write(&input, b"x").unwrap();
-        let beside = |overwrite| output_path(&input, &Target::Beside, Format::Png, overwrite);
-        assert_eq!(beside(false).unwrap(), dir.join("photo.png"));
-        fs::write(dir.join("photo.png"), b"x").unwrap();
-        assert_eq!(beside(false).unwrap(), dir.join("photo (2).png"));
-        assert_eq!(beside(true).unwrap(), dir.join("photo.png"));
+    fn missing_folders_are_created_for_the_output() {
+        let dir = temp("mkdir");
+        let input = dir.join("in.png");
+        write_png(&input, &gradient(6, 6));
+        let out = dir.join("a").join("b").join("out.png");
+        convert_file(&input, &out, Format::Png, &request(vec![])).unwrap();
+        assert!(out.is_file());
+        let _ = fs::remove_dir_all(&dir);
+    }
 
-        let out_dir = dir.join("out");
-        let into = |overwrite| {
-            output_path(
-                &input,
-                &Target::Dir(out_dir.clone()),
-                Format::Bmp,
-                overwrite,
-            )
+    /// 只有一个空 IFD 的 EXIF（TIFF 数据）：合法，`portable` 会带着走。
+    const EMPTY_EXIF: [u8; 14] = [b'I', b'I', 42, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+    #[test]
+    fn metadata_goes_along_only_when_asked() {
+        let dir = temp("meta");
+        let input = dir.join("in.png");
+        let meta = Metadata {
+            exif: Some(EMPTY_EXIF.to_vec()),
+            icc: None,
         };
-        assert_eq!(into(false).unwrap(), out_dir.join("photo.bmp"));
-
-        let file = dir.join("named.png");
-        let named =
-            |overwrite| output_path(&input, &Target::File(file.clone()), Format::Png, overwrite);
-        assert_eq!(named(false).unwrap(), file);
-        fs::write(&file, b"x").unwrap();
-        assert!(named(false).unwrap_err().contains("--overwrite"));
-        assert_eq!(named(true).unwrap(), file);
+        let options = Options {
+            meta: Some(Arc::new(meta)),
+            ..Options::default()
+        };
+        write_png_with(&input, &gradient(8, 8), &options);
+        assert!(
+            codec::load(&input).unwrap().meta.exif.is_some(),
+            "测试用的输入本身得带着 EXIF"
+        );
+        let convert = |keep: bool, name: &str| {
+            let out = dir.join(name);
+            let req = Request {
+                keep_meta: keep,
+                ..request(vec![])
+            };
+            convert_file(&input, &out, Format::Png, &req).unwrap();
+            codec::load(&out).unwrap().meta.exif
+        };
+        assert!(convert(true, "kept.png").is_some());
+        assert!(convert(false, "stripped.png").is_none());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -440,13 +512,13 @@ mod tests {
         };
         // GIF → GIF：三帧都缩放了
         let out = dir.join("out.gif");
-        convert_file(&gif, &out, &request(vec![double], Format::Gif)).unwrap();
+        convert_file(&gif, &out, Format::Gif, &request(vec![double])).unwrap();
         let back = codec::load(&out).unwrap();
         assert_eq!(back.frames.len(), 3);
         assert_eq!((back.frames[2].bmp.w, back.frames[2].bmp.h), (16, 12));
         // GIF → PNG：只有第一帧
         let png = dir.join("out.png");
-        convert_file(&gif, &png, &request(vec![double], Format::Png)).unwrap();
+        convert_file(&gif, &png, Format::Png, &request(vec![double])).unwrap();
         let back = codec::load(&png).unwrap();
         assert_eq!(back.frames.len(), 1);
         assert_eq!(back.frames[0].bmp.px[0] & 0x00FF_FFFF, 0x00FF_0000);

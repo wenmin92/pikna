@@ -7,7 +7,6 @@ use std::time::Duration;
 
 use imago_raster::{Bitmap, Pyramid};
 
-use crate::archive;
 use crate::codec::{self, Decoded};
 use crate::meta::Metadata;
 use crate::source::Source;
@@ -35,17 +34,7 @@ pub struct Picture {
 
 impl Picture {
     pub fn load(src: &Source) -> Result<Picture, String> {
-        let decoded = match src {
-            Source::File(path) => codec::load(path),
-            Source::Entry {
-                archive: path,
-                name,
-            } => {
-                let data = archive::read(path, name)?;
-                codec::load_bytes(&data, name)
-            }
-        };
-        decoded.map(Picture::from_decoded)
+        src.decode().map(Picture::from_decoded)
     }
 
     pub fn from_decoded(d: Decoded) -> Picture {

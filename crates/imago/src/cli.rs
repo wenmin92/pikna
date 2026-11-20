@@ -4,17 +4,22 @@
 //! 处理按命令行上出现的先后顺序依次进行（和 ImageMagick 一样）：`--crop … --resize …`
 //! 与 `--resize … --crop …` 结果不同。色彩校正的几个选项合成一步，放在第一个出现的位置。
 
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Mutex, PoisonError};
 
 use imago_raster::{Adjust, Filter, Fx};
 
+use crate::batch::{self, Conflict, Event, Item, Summary, Target};
 use crate::codec;
-use crate::convert::{self, Dim, Request, Step, Target};
+use crate::convert::{Dim, Request, Step};
 use crate::edit::{EditOp, MAX_SIDE};
 use crate::encode::{Format, Options};
 use crate::platform;
+use crate::source::Source;
 
 const HELP: &str = "\
 imago：小巧的看图与转换工具
@@ -32,9 +37,13 @@ convert 的输入可以是文件、文件夹（其中所有图像）或带 * ? �
   -f, --format <格式>   png jpg webp gif tif bmp；省略时看 -o 的扩展名，再看输入的格式
   -q, --quality <1-100> JPEG 质量，默认 90
       --overwrite       允许覆盖已有的输出文件
+      --skip-existing   输出已存在的就不转了（中断后可以接着转）
+      --strip           不带 EXIF 与色彩配置文件（默认会带上，输出格式装得下的话）
+  -j, --jobs <个数>     同时转几张，默认按处理器核数（最多 8）
 
 编辑（按出现的顺序依次进行）：
       --resize <规格>   800x600 | 800x | x600 | 50%，末尾可加 :nearest|bilinear|bicubic|lanczos（默认 lanczos）
+      --fit <像素>      最长边缩到不超过这个值，小图不放大；同样可加 :算法
       --crop <x,y,宽,高>
       --rotate <90|180|270|-90>   顺时针
       --flip <h|v>      水平 | 垂直翻转
@@ -48,7 +57,7 @@ convert 的输入可以是文件、文件夹（其中所有图像）或带 * ? �
 
 示例：
   imago convert photo.png -o photo.jpg -q 85
-  imago convert shots\\ -o small\\ --resize 1280x -f jpg
+  imago convert shots\\ -o small\\ --fit 1920 -f jpg --strip
   imago convert *.png --gray --blur 1.5
 ";
 
@@ -68,7 +77,11 @@ pub struct Job {
     pub format: Option<Format>,
     pub quality: u8,
     pub steps: Vec<Step>,
-    pub overwrite: bool,
+    pub conflict: Conflict,
+    /// 不把原图的 EXIF 与色彩配置文件带进输出。
+    pub strip: bool,
+    /// 同时做几个；`None` 按处理器核数。
+    pub jobs: Option<usize>,
 }
 
 fn number(name: &str, text: &str, lo: f64, hi: f64) -> Result<f64, String> {
@@ -95,23 +108,34 @@ fn integer(name: &str, text: &str, lo: i64, hi: i64) -> Result<i64, String> {
     }
 }
 
-fn parse_filter(name: &str) -> Result<Filter, String> {
+fn parse_filter(option: &str, name: &str) -> Result<Filter, String> {
     match name.trim().to_ascii_lowercase().as_str() {
         "nearest" => Ok(Filter::Nearest),
         "bilinear" => Ok(Filter::Bilinear),
         "bicubic" => Ok(Filter::Bicubic),
         "lanczos" => Ok(Filter::Lanczos),
         other => Err(format!(
-            "--resize：不认识的算法“{other}”（可用：nearest bilinear bicubic lanczos）"
+            "{option}：不认识的算法“{other}”（可用：nearest bilinear bicubic lanczos）"
         )),
     }
 }
 
+/// `规格[:算法]`：冒号后面是重采样算法，省略用 Lanczos。
+fn with_filter<'a>(option: &str, spec: &'a str) -> Result<(&'a str, Filter), String> {
+    match spec.split_once(':') {
+        Some((size, f)) => Ok((size, parse_filter(option, f)?)),
+        None => Ok((spec, Filter::Lanczos)),
+    }
+}
+
+fn parse_fit(spec: &str) -> Result<Step, String> {
+    let (size, filter) = with_filter("--fit", spec)?;
+    let max = integer("--fit", size, 1, MAX_SIDE as i64)? as usize;
+    Ok(Step::Fit { max, filter })
+}
+
 fn parse_resize(spec: &str) -> Result<Step, String> {
-    let (size, filter) = match spec.split_once(':') {
-        Some((size, f)) => (size, parse_filter(f)?),
-        None => (spec, Filter::Lanczos),
-    };
+    let (size, filter) = with_filter("--resize", spec)?;
     if let Some(percent) = size.strip_suffix('%') {
         let v = number("--resize", percent, 0.1, 10_000.0)?;
         return Ok(Step::Resize {
@@ -242,8 +266,11 @@ pub fn parse(args: &[OsString]) -> Result<Command, String> {
         format: None,
         quality: Options::default().jpeg_quality,
         steps: Vec::new(),
-        overwrite: false,
+        conflict: Conflict::Rename,
+        strip: false,
+        jobs: None,
     };
+    let (mut overwrite, mut skip_existing) = (false, false);
     // 色彩校正的各选项合成一步，占第一个出现的位置
     let mut adjust = Adjust::NEUTRAL;
     let mut adjust_at: Option<usize> = None;
@@ -283,8 +310,12 @@ pub fn parse(args: &[OsString]) -> Result<Command, String> {
                 })?);
             }
             "-q" | "--quality" => job.quality = integer(name, &arg_text!(), 1, 100)? as u8,
-            "--overwrite" => job.overwrite = true,
+            "--overwrite" => overwrite = true,
+            "--skip-existing" => skip_existing = true,
+            "--strip" => job.strip = true,
+            "-j" | "--jobs" => job.jobs = Some(integer(name, &arg_text!(), 1, 64)? as usize),
             "--resize" => job.steps.push(parse_resize(&arg_text!())?),
+            "--fit" => job.steps.push(parse_fit(&arg_text!())?),
             "--crop" => job.steps.push(parse_crop(&arg_text!())?),
             "--rotate" => job.steps.extend(parse_rotate(&arg_text!())?),
             "--flip" => job.steps.push(parse_flip(&arg_text!())?),
@@ -330,6 +361,12 @@ pub fn parse(args: &[OsString]) -> Result<Command, String> {
     if let Some(i) = adjust_at {
         job.steps[i] = effect(Fx::Adjust(adjust));
     }
+    job.conflict = match (overwrite, skip_existing) {
+        (true, true) => return Err("--overwrite 与 --skip-existing 不能同时使用".into()),
+        (true, false) => Conflict::Overwrite,
+        (false, true) => Conflict::Skip,
+        (false, false) => Conflict::Rename,
+    };
     if job.inputs.is_empty() {
         return Err("没有指定输入文件（用 imago --help 查看用法）".into());
     }
@@ -408,22 +445,52 @@ fn expand_inputs(raw: &[OsString]) -> Result<Vec<PathBuf>, String> {
     Ok(out)
 }
 
-/// 这张输入该转成什么格式：`-f` > `-o` 文件的扩展名 > 输入自己的格式（写得出时）> PNG。
-fn pick_format(job: &Job, input: &Path) -> Result<Format, String> {
-    let from_file = match &job.target {
-        Target::File(p) => Format::from_path(p),
-        Target::Beside | Target::Dir(_) => None,
-    };
-    if let (Some(a), Some(b)) = (job.format, from_file) {
-        if a != b {
-            return Err("-f 与 -o 文件的扩展名不一致".into());
+/// 多线程各做各的，结果到达的先后不定；这里把它们攒起来，按输入的顺序一条条打印。
+#[derive(Default)]
+struct Report {
+    /// 一共要做几个（排好计划之后才知道）。
+    total: usize,
+    /// 下一条该打印的序号。
+    next: usize,
+    waiting: BTreeMap<usize, Item>,
+}
+
+impl Report {
+    fn push(&mut self, item: Item) {
+        self.waiting.insert(item.index, item);
+        while let Some(item) = self.waiting.remove(&self.next) {
+            self.show(&item);
+            self.next += 1;
         }
     }
-    Ok(job
-        .format
-        .or(from_file)
-        .or_else(|| Format::from_path(input))
-        .unwrap_or(Format::Png))
+
+    fn show(&self, item: &Item) {
+        let progress = format!("[{}/{}]", item.index + 1, self.total);
+        let input = item.source.container().display();
+        match &item.result {
+            Ok(done) => println!(
+                "{progress} {input} → {}  {}×{} → {}×{}  {} 字节",
+                done.output.display(),
+                done.done.from.0,
+                done.done.from.1,
+                done.done.to.0,
+                done.done.to.1,
+                done.done.bytes
+            ),
+            Err(e) => eprintln!("{progress} 失败 {input}：{e}"),
+        }
+    }
+}
+
+fn summary_line(s: &Summary) -> String {
+    let mut parts = vec![format!("成功 {} 个", s.ok)];
+    if s.failed > 0 {
+        parts.push(format!("失败 {} 个", s.failed));
+    }
+    if s.skipped > 0 {
+        parts.push(format!("跳过 {} 个（输出已存在）", s.skipped));
+    }
+    format!("完成：{}", parts.join("，"))
 }
 
 fn convert_all(job: &Job) -> i32 {
@@ -438,67 +505,55 @@ fn convert_all(job: &Job) -> i32 {
             return 2;
         }
     };
-    if matches!(job.target, Target::File(_)) && inputs.len() > 1 {
-        eprintln!(
-            "imago: -o 给的是文件，不能同时转换 {} 个输入（输出文件夹请以 / 结尾）",
-            inputs.len()
-        );
-        return 2;
-    }
     if let Target::Dir(dir) = &job.target {
         if let Err(e) = fs::create_dir_all(dir) {
             eprintln!("imago: 无法创建 {}：{e}", dir.display());
             return 2;
         }
     }
-    let options = Options {
-        jpeg_quality: job.quality,
-        ..Options::default()
+    let batch = batch::Job {
+        sources: inputs.into_iter().map(Source::file).collect(),
+        target: job.target.clone(),
+        format: job.format,
+        conflict: job.conflict,
+        request: Request {
+            steps: job.steps.clone(),
+            options: Options {
+                jpeg_quality: job.quality,
+                ..Options::default()
+            },
+            keep_meta: !job.strip,
+        },
     };
-    let (mut ok, mut failed) = (0usize, 0usize);
-    for input in &inputs {
-        let result = pick_format(job, input).and_then(|format| {
-            // 只给了不带扩展名的输出文件：补上格式的扩展名
-            let target = match &job.target {
-                Target::File(p) if p.extension().is_none() => {
-                    Target::File(p.with_extension(format.exts()[0]))
-                }
-                other => other.clone(),
-            };
-            let out = convert::output_path(input, &target, format, job.overwrite)?;
-            let req = Request {
-                steps: job.steps.clone(),
-                format,
-                options: options.clone(),
-            };
-            convert::convert_file(input, &out, &req).map(|done| (out, done))
-        });
-        match result {
-            Ok((out, done)) => {
-                ok += 1;
-                println!(
-                    "{} → {}  {}×{} → {}×{}  {} 字节",
-                    input.display(),
-                    out.display(),
-                    done.from.0,
-                    done.from.1,
-                    done.to.0,
-                    done.to.1,
-                    done.bytes
-                );
-            }
-            Err(e) => {
-                failed += 1;
-                eprintln!("失败 {}：{e}", input.display());
+    let report = Mutex::new(Report::default());
+    let outcome = Mutex::new(None);
+    // 命令行没有“取消”：Ctrl+C 直接结束进程（写文件先写临时文件再改名，不会留下半个输出）
+    let never = AtomicBool::new(false);
+    let workers = job.jobs.unwrap_or_else(batch::default_workers);
+    batch::execute(&batch, workers, &never, &|event| {
+        let mut report = report.lock().unwrap_or_else(PoisonError::into_inner);
+        match event {
+            Event::Planned { total } => report.total = total,
+            Event::Item(item) => report.push(item),
+            Event::Done(result) => {
+                *outcome.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
             }
         }
+    });
+    match outcome.into_inner().unwrap_or_else(PoisonError::into_inner) {
+        Some(Ok(summary)) => {
+            println!("{}", summary_line(&summary));
+            i32::from(summary.failed > 0)
+        }
+        Some(Err(why)) => {
+            eprintln!("imago: {why}");
+            2
+        }
+        None => {
+            eprintln!("imago: 内部错误：转换没有给出结果");
+            1
+        }
     }
-    if failed == 0 {
-        println!("完成：{ok} 个");
-    } else {
-        println!("完成：成功 {ok} 个，失败 {failed} 个");
-    }
-    i32::from(failed > 0)
 }
 
 /// 命令行模式的入口：不是命令行用法就返回 `None`（该开窗口了），否则做完事返回退出码。
@@ -530,6 +585,10 @@ pub fn run(args: &[OsString]) -> Option<i32> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use imago_raster::Bitmap;
+
     use super::*;
 
     fn args(list: &[&str]) -> Vec<OsString> {
@@ -580,13 +639,13 @@ mod tests {
         assert_eq!(j.inputs, args(&["a.png", "b.png"]));
         assert_eq!(j.format, Some(Format::Jpeg));
         assert_eq!(j.quality, 70);
-        assert!(j.overwrite);
+        assert_eq!(j.conflict, Conflict::Overwrite);
         assert!(j.steps.is_empty());
         assert_eq!(j.target, Target::Beside);
         // 默认值与 --opt=值 写法
-        let j = job(&["convert", "a.png", "--quality=33", "--format=webp"]);
+        let j = job(&["convert", "a.png", "--quality=33", "--format=bmp"]);
         assert_eq!(j.quality, 33);
-        assert_eq!(j.format, Format::from_ext("webp"));
+        assert_eq!(j.format, Some(Format::Bmp));
         assert_eq!(job(&["convert", "a.png"]).quality, 90);
     }
 
@@ -883,36 +942,187 @@ mod tests {
     }
 
     #[test]
-    fn format_choice_prefers_flag_then_output_extension_then_input() {
-        let with = |extra: &[&str]| {
-            let mut a = vec!["convert", "a.png"];
-            a.extend_from_slice(extra);
-            job(&a)
+    fn fit_is_a_step_in_command_line_order() {
+        let fit = |spec: &str| job(&["convert", "a.png", "--fit", spec]).steps;
+        assert_eq!(
+            fit("1920"),
+            [Step::Fit {
+                max: 1920,
+                filter: Filter::Lanczos
+            }]
+        );
+        assert_eq!(
+            fit("640:nearest"),
+            [Step::Fit {
+                max: 640,
+                filter: Filter::Nearest
+            }]
+        );
+        let j = job(&[
+            "convert",
+            "a.png",
+            "--crop",
+            "0,0,9,9",
+            "--fit=100",
+            "--gray",
+        ]);
+        assert!(matches!(j.steps[0], Step::Edit(EditOp::Crop { .. })));
+        assert!(matches!(j.steps[1], Step::Fit { max: 100, .. }));
+        assert!(matches!(
+            j.steps[2],
+            Step::Edit(EditOp::Effect(Fx::Grayscale))
+        ));
+        for bad in ["0", "-3", "x", "800x600", "99999999", "100:blurry", ""] {
+            let e = fails(&["convert", "a.png", "--fit", bad]);
+            assert!(e.contains("--fit"), "{bad}: {e}");
+        }
+    }
+
+    #[test]
+    fn batch_options_and_their_defaults() {
+        let j = job(&["convert", "a.png"]);
+        assert_eq!(j.conflict, Conflict::Rename);
+        assert!(!j.strip);
+        assert_eq!(j.jobs, None);
+        let j = job(&["convert", "a.png", "--skip-existing", "--strip", "-j", "3"]);
+        assert_eq!(j.conflict, Conflict::Skip);
+        assert!(j.strip);
+        assert_eq!(j.jobs, Some(3));
+        assert_eq!(job(&["convert", "a.png", "--jobs=1"]).jobs, Some(1));
+        for bad in ["0", "65", "many"] {
+            assert!(
+                fails(&["convert", "a.png", "-j", bad]).contains("-j"),
+                "{bad}"
+            );
+        }
+        assert!(
+            fails(&["convert", "a.png", "--overwrite", "--skip-existing"]).contains("不能同时")
+        );
+    }
+
+    #[test]
+    fn the_summary_line_mentions_only_what_happened() {
+        let line = |ok, failed, skipped| {
+            summary_line(&Summary {
+                ok,
+                failed,
+                skipped,
+                ..Summary::default()
+            })
         };
-        let input = Path::new("photo.bmp");
-        assert_eq!(pick_format(&with(&[]), input).unwrap(), Format::Bmp);
+        assert_eq!(line(5, 0, 0), "完成：成功 5 个");
+        assert_eq!(line(5, 2, 0), "完成：成功 5 个，失败 2 个");
+        assert_eq!(line(0, 0, 4), "完成：成功 0 个，跳过 4 个（输出已存在）");
         assert_eq!(
-            pick_format(&with(&["-f", "jpg"]), input).unwrap(),
-            Format::Jpeg
+            line(1, 1, 1),
+            "完成：成功 1 个，失败 1 个，跳过 1 个（输出已存在）"
         );
+    }
+
+    #[test]
+    fn results_are_printed_in_input_order_whatever_the_arrival_order() {
+        let item = |index| Item {
+            index,
+            source: Source::file(format!("{index}.png")),
+            result: Err("x".into()),
+        };
+        let mut report = Report::default();
+        report.push(item(2));
+        report.push(item(1));
+        assert_eq!(report.next, 0, "0 还没到，后面的先等着");
+        assert_eq!(report.waiting.len(), 2);
+        report.push(item(0));
+        assert_eq!(report.next, 3);
+        assert!(report.waiting.is_empty());
+    }
+
+    /// 写一张小 PNG 当输入。
+    fn write_png(path: &Path, w: usize, h: usize) {
+        let bmp = Bitmap::from_argb(w, h, vec![0xFF33_6699; w * h], true);
+        let frame = crate::encode::Frame {
+            bmp: &bmp,
+            delay: Duration::ZERO,
+        };
+        let bytes = crate::encode::encode(&[frame], Format::Png, &Options::default()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn a_whole_folder_converts_in_parallel_and_reruns_skip() {
+        let dir = std::env::temp_dir().join(format!("imago-cli-batch-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let shots = dir.join("shots");
+        fs::create_dir_all(&shots).unwrap();
+        for i in 0..6 {
+            write_png(&shots.join(format!("s{i}.png")), 40, 30);
+        }
+        fs::write(shots.join("broken.png"), b"nope").unwrap();
+        let shots_arg = shots.display().to_string();
+        let out_arg = format!("{}/", dir.join("small").display());
+        let run_with = |extra: &[&str]| {
+            let mut a = vec!["convert", shots_arg.as_str(), "-o", out_arg.as_str()];
+            a.extend_from_slice(&["-f", "jpg", "--fit", "20", "-j", "3"]);
+            a.extend_from_slice(extra);
+            convert_all(&job(&a))
+        };
+        // 有一张坏的：其余照转，退出码非 0
+        assert_eq!(run_with(&[]), 1);
+        let converted = |dir: PathBuf| -> Vec<String> {
+            let mut v: Vec<String> = fs::read_dir(dir)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            v.sort();
+            v
+        };
+        let small = dir.join("small");
         assert_eq!(
-            pick_format(&with(&["-o", "x.png"]), input).unwrap(),
-            Format::Png
+            converted(small.clone()),
+            ["s0.jpg", "s1.jpg", "s2.jpg", "s3.jpg", "s4.jpg", "s5.jpg"]
         );
-        assert_eq!(
-            pick_format(&with(&["-o", "x.jpg", "-f", "jpeg"]), input).unwrap(),
-            Format::Jpeg
-        );
-        // 读得了写不了的格式：转成 PNG
-        assert_eq!(
-            pick_format(&with(&[]), Path::new("x.cr2")).unwrap(),
-            Format::Png
-        );
-        assert!(pick_format(&with(&["-o", "x.jpg", "-f", "png"]), input).is_err());
-        // 输出文件夹时扩展名不参与
-        assert_eq!(
-            pick_format(&with(&["-o", "out/"]), input).unwrap(),
-            Format::Bmp
-        );
+        let first = fs::read(small.join("s3.jpg")).unwrap();
+        let (w, h) = crate::codec::load_bytes(&first, "s3.jpg")
+            .map(|d| (d.frames[0].bmp.w, d.frames[0].bmp.h))
+            .unwrap();
+        assert_eq!((w, h), (20, 15), "40×30 缩到最长边 20");
+        // 再转一次、加 --skip-existing：好的全跳过，只有坏的再失败一次
+        assert_eq!(run_with(&["--skip-existing"]), 1);
+        assert_eq!(converted(small.clone()).len(), 6, "没有生出 (2)");
+        // 去掉坏的，全部跳过 → 成功退出
+        fs::remove_file(shots.join("broken.png")).unwrap();
+        assert_eq!(run_with(&["--skip-existing"]), 0);
+        // 默认遇到已有的就改名
+        assert_eq!(run_with(&[]), 0);
+        assert_eq!(converted(small).len(), 12);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_named_output_that_exists_is_an_error_not_a_silent_rename() {
+        let dir = std::env::temp_dir().join(format!("imago-cli-named-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let input = dir.join("a.png");
+        write_png(&input, 8, 8);
+        let out = dir.join("a.jpg");
+        fs::write(&out, b"keep me").unwrap();
+        let input_arg = input.display().to_string();
+        let out_arg = out.display().to_string();
+        let convert = |extra: &[&str]| {
+            let mut a = vec!["convert", input_arg.as_str(), "-o", out_arg.as_str()];
+            a.extend_from_slice(extra);
+            convert_all(&job(&a))
+        };
+        assert_eq!(convert(&[]), 2);
+        assert_eq!(fs::read(&out).unwrap(), b"keep me");
+        // 明说覆盖才覆盖
+        assert_eq!(convert(&["--overwrite"]), 0);
+        assert_ne!(fs::read(&out).unwrap(), b"keep me");
+        // 两个输入写进同一个文件：不行
+        let second = dir.join("b.png");
+        write_png(&second, 8, 8);
+        let second_arg = second.display().to_string();
+        assert_eq!(convert(&[second_arg.as_str()]), 2);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::archive;
+use crate::codec::{self, Decoded};
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum Source {
@@ -65,6 +66,17 @@ impl Source {
         match self {
             Source::File(p) => std::fs::metadata(p).ok().map(|m| m.len()),
             Source::Entry { archive, name } => archive::entry_size(archive, name),
+        }
+    }
+
+    /// 读出并解码。压缩包里的条目先整个解压到内存。
+    pub fn decode(&self) -> Result<Decoded, String> {
+        match self {
+            Source::File(path) => codec::load(path),
+            Source::Entry { archive, name } => {
+                let data = archive::read(archive, name)?;
+                codec::load_bytes(&data, name)
+            }
         }
     }
 }

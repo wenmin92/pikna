@@ -2,6 +2,7 @@
 
 mod app;
 mod archive;
+mod batch;
 mod cache;
 mod cli;
 mod codec;
