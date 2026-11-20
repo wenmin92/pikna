@@ -28,6 +28,19 @@ pub enum Action {
     /// 裁剪与缩放：打开面板调参数。没有工具栏按钮，只出现在右键菜单与快捷键里。
     Crop,
     Resize,
+    /// 色彩校正、模糊、锐化、马赛克、色调分离：打开面板调参数，画面上实时预览。
+    /// 同样没有工具栏按钮。
+    Adjust,
+    Blur,
+    Sharpen,
+    Mosaic,
+    Posterize,
+    /// 没有参数的效果：菜单里一点就生效。
+    Grayscale,
+    Sepia,
+    Invert,
+    Emboss,
+    Edges,
     Undo,
     Redo,
     Info,
@@ -169,7 +182,17 @@ impl Look {
             | Action::FlipH
             | Action::FlipV
             | Action::Crop
-            | Action::Resize => self.has_picture && !self.tool_open,
+            | Action::Resize
+            | Action::Adjust
+            | Action::Blur
+            | Action::Sharpen
+            | Action::Mosaic
+            | Action::Posterize
+            | Action::Grayscale
+            | Action::Sepia
+            | Action::Invert
+            | Action::Emboss
+            | Action::Edges => self.has_picture && !self.tool_open,
             Action::Undo => self.can_undo && !self.tool_open,
             Action::Redo => self.can_redo && !self.tool_open,
             Action::Reveal => self.has_file,

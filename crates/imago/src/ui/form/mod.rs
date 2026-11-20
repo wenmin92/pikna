@@ -6,10 +6,6 @@
 //! 输入用自己的 [`Key`] 与 [`Mods`]，不依赖窗口系统，所以键盘与鼠标的行为都能单独测试。
 //! 尺寸一律从 `em` 换算（见 [`layout::Metrics`]），随 DPI 缩放。
 
-// 控件是一整套：滑块、列表、进度条要等色彩校正与转换面板接上才有人用。
-// 那时删掉这一行，让编译器重新盯住真正没人用的部分。
-#![allow(dead_code)]
-
 mod draw;
 mod input;
 pub mod layout;
@@ -222,10 +218,12 @@ pub enum Field {
     /// 横排分段的单选，选项少而短时用。
     Choice(Choice),
     /// 竖排的单选列表。
+    #[allow(dead_code)] // 转换面板（M4f）才用
     List(Choice),
     Check(Check),
     /// 靠右排的一行按钮。
     Buttons(Vec<Button>),
+    #[allow(dead_code)] // 转换面板（M4f）才用
     Progress(Progress),
 }
 
@@ -278,6 +276,7 @@ impl Field {
         })
     }
 
+    #[allow(dead_code)] // 转换面板（M4f）才用
     pub fn list(options: &[&str], selected: usize) -> Field {
         Field::List(Choice {
             label: "",
@@ -297,6 +296,7 @@ impl Field {
         Field::Buttons(list)
     }
 
+    #[allow(dead_code)] // 转换面板（M4f）才用
     pub fn progress(label: &str) -> Field {
         Field::Progress(Progress {
             label: label.into(),
@@ -397,6 +397,7 @@ impl Form {
         }
     }
 
+    #[allow(dead_code)] // 目前只有测试在改选项；转换面板（M4f）会用
     pub fn set_selected(&mut self, i: usize, k: usize) {
         if let Some(Field::Choice(c) | Field::List(c)) = self.fields.get_mut(i) {
             c.selected = k.min(c.options.len().saturating_sub(1));
@@ -418,6 +419,7 @@ impl Form {
         }
     }
 
+    #[allow(dead_code)] // 转换面板（M4f）才用
     pub fn set_progress(&mut self, i: usize, frac: f32) {
         if let Some(Field::Progress(p)) = self.fields.get_mut(i) {
             p.frac = frac.clamp(0.0, 1.0);
@@ -438,10 +440,8 @@ impl Form {
         }
     }
 
-    pub fn set_title(&mut self, title: &str) {
-        self.title = title.into();
-    }
-
+    /// 读某个字段（只有测试要核对面板里的内容）。
+    #[cfg(test)]
     pub fn field(&self, i: usize) -> Option<&Field> {
         self.fields.get(i)
     }
@@ -472,7 +472,8 @@ impl Form {
             .collect();
     }
 
-    /// 面板占的位置。
+    /// 面板占的位置（只有测试要核对）。
+    #[cfg(test)]
     pub fn rect(&self) -> Rect {
         self.panel
     }

@@ -1,16 +1,24 @@
 //! 编辑工具：带参数的编辑（缩放、裁剪、色彩……）在窗口里弹出一个表单面板，
-//! 调好参数按“应用”才生成一步编辑；面板开着期间图像本身不动。
+//! 调好参数按“应用”才生成一步编辑；面板开着期间图像本身不动（滤镜只在画面上预览）。
 //!
 //! 每个工具是一个小状态机：[`resize`] 这样的子模块负责建表单、响应表单事件，
 //! 返回 [`Outcome`]；本模块负责把键盘、鼠标、绘制接到表单上，以及开关面板时的窗口处理。
 
 mod crop;
+mod filter;
+mod preview;
 mod resize;
 mod room;
 
+use std::time::Instant;
+
+use imago_raster::Fx;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::keyboard::{Key, NamedKey};
 use winit::window::CursorIcon;
+
+pub(super) use self::filter::Kind as FilterKind;
+pub(super) use self::preview::Preview;
 
 use super::App;
 use crate::edit::EditOp;
@@ -25,6 +33,8 @@ use crate::view::View;
 pub(super) enum ToolKind {
     Resize,
     Crop,
+    /// 带参数的滤镜：色彩校正、模糊、锐化、马赛克、色调分离。
+    Filter(FilterKind),
 }
 
 /// 打开着的工具：一个表单加工具自己的状态。
@@ -38,6 +48,7 @@ pub(super) struct Tool {
 enum State {
     Resize(resize::State),
     Crop(crop::State),
+    Filter(filter::State),
 }
 
 /// 工具对一次表单事件的决定。
@@ -61,7 +72,7 @@ impl Tool {
     /// 画出工具：先画画面上的叠加层（裁剪框），再按窗口大小排布面板并盖在上面。
     pub(super) fn paint(&mut self, c: &mut Canvas, text: &mut Text, em: u32, view: &View) {
         match &self.state {
-            State::Resize(_) => {}
+            State::Resize(_) | State::Filter(_) => {}
             State::Crop(s) => s.paint(c, view, em),
         }
         self.form.layout(c.w as i32, c.h as i32, em);
@@ -72,6 +83,7 @@ impl Tool {
         match &mut self.state {
             State::Resize(s) => s.on_event(&mut self.form, ev),
             State::Crop(s) => s.on_event(&mut self.form, ev),
+            State::Filter(s) => s.on_event(&mut self.form, ev),
         }
     }
 
@@ -79,14 +91,22 @@ impl Tool {
     fn needs_picture(&self) -> bool {
         match &self.state {
             State::Resize(_) => false,
-            State::Crop(_) => true,
+            State::Crop(_) | State::Filter(_) => true,
+        }
+    }
+
+    /// 面板里正调着的滤镜：开着“预览”、而且真会改动图像时有值，画面上就按它显示效果。
+    pub(super) fn preview_fx(&self) -> Option<Fx> {
+        match &self.state {
+            State::Filter(s) => s.preview(&self.form),
+            State::Resize(_) | State::Crop(_) => None,
         }
     }
 
     /// 在面板之外的画面上按下左键：在画面上交互的工具（裁剪）接手，返回是否接手。
     fn canvas_press(&mut self, p: (f64, f64), view: &View, em: u32) -> bool {
         match &mut self.state {
-            State::Resize(_) => false,
+            State::Resize(_) | State::Filter(_) => false,
             State::Crop(s) => {
                 s.press(p, view, em);
                 true
@@ -97,7 +117,7 @@ impl Tool {
     /// 指针移动到 `p`：正在画面上拖动的话更新之，返回是否正在拖动。
     fn canvas_drag(&mut self, p: (f64, f64), view: &View) -> bool {
         match &mut self.state {
-            State::Resize(_) => false,
+            State::Resize(_) | State::Filter(_) => false,
             State::Crop(s) => s.drag_to(p, view, &mut self.form),
         }
     }
@@ -105,14 +125,14 @@ impl Tool {
     /// 松开左键：结束画面上的拖动，返回之前是否真有拖动。
     fn canvas_release(&mut self) -> bool {
         match &mut self.state {
-            State::Resize(_) => false,
+            State::Resize(_) | State::Filter(_) => false,
             State::Crop(s) => s.release(&mut self.form),
         }
     }
 
     fn canvas_dragging(&self) -> bool {
         match &self.state {
-            State::Resize(_) => false,
+            State::Resize(_) | State::Filter(_) => false,
             State::Crop(s) => s.dragging(),
         }
     }
@@ -120,7 +140,7 @@ impl Tool {
     /// 指针在画面上 `p` 处该显示的光标。
     fn cursor(&self, p: (f64, f64), view: &View, em: u32) -> CursorIcon {
         match &self.state {
-            State::Resize(_) => CursorIcon::Default,
+            State::Resize(_) | State::Filter(_) => CursorIcon::Default,
             State::Crop(s) => s.cursor(p, view, em),
         }
     }
@@ -172,8 +192,11 @@ impl App {
         let tool = match kind {
             ToolKind::Resize => resize::open(&pic),
             ToolKind::Crop => crop::open(&pic),
+            ToolKind::Filter(filter) => filter::open(filter),
         };
         self.tool = Some(tool);
+        // 动画停在当前这一帧：滤镜与裁剪都是对着一帧在调，关了面板再接着播
+        self.anim_at = None;
         self.make_room_for_tool();
         self.request_redraw();
     }
@@ -183,6 +206,11 @@ impl App {
         let Some(tool) = self.tool.take() else {
             return;
         };
+        self.preview.clear();
+        if let Some(pic) = self.pic.as_ref().filter(|p| p.animated()) {
+            let shown = self.frame.min(pic.frames.len() - 1);
+            self.anim_at = Some(Instant::now() + pic.frames[shown].delay);
+        }
         if let Some(win) = &self.window {
             win.set_min_inner_size(None::<PhysicalSize<u32>>);
             if let (Some(g), false) = (tool.grown, self.fullscreen) {

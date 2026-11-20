@@ -199,8 +199,19 @@ impl Pyramid {
         Self { levels }
     }
 
+    /// 只有一级的“金字塔”：缩小显示时也直接采样这一级，不去建更小的各级。
+    /// 预览这类算一次、画几下就扔的位图用它，省掉建各级的时间。
+    pub fn flat(base: Bitmap) -> Self {
+        Self { levels: vec![base] }
+    }
+
     pub fn base(&self) -> &Bitmap {
         &self.levels[0]
+    }
+
+    /// 第 `i` 级（0 是原图，每高一级边长减半）；超出的取最小的一级。
+    pub fn level(&self, i: usize) -> &Bitmap {
+        &self.levels[i.min(self.levels.len() - 1)]
     }
 
     pub fn levels(&self) -> usize {
@@ -417,6 +428,35 @@ mod tests {
             "{}",
             p.bytes()
         );
+    }
+
+    #[test]
+    fn level_picks_the_requested_size_and_clamps_to_the_smallest() {
+        let p = Pyramid::new(ramp(100, 60));
+        assert_eq!((p.level(0).w, p.level(0).h), (100, 60));
+        assert_eq!((p.level(1).w, p.level(1).h), (50, 30));
+        assert_eq!((p.level(2).w, p.level(2).h), (25, 15));
+        let last = p.levels() - 1;
+        assert_eq!(p.level(last).w, p.level(last + 5).w);
+    }
+
+    #[test]
+    fn a_flat_pyramid_is_just_its_base_and_still_draws_when_zoomed_out() {
+        let img = ramp(40, 40);
+        let flat = Pyramid::flat(img.clone());
+        assert_eq!(flat.levels(), 1);
+        assert_eq!(flat.level(3).w, 40);
+        assert_eq!(flat.bytes(), 40 * 40 * 4);
+        // 缩到 30%：完整的金字塔会去取更小的一级，只有一级的就直接采样底层，哪样都不该越界或空着
+        let mut dst = vec![0u32; 16 * 16];
+        let place = Placement {
+            ox: 2.0,
+            oy: 2.0,
+            zoom: 0.3,
+        };
+        draw(&mut dst, 16, 16, &flat, place, Quality::Good);
+        assert_ne!(dst[8 * 16 + 8], 0);
+        assert_eq!(dst[0], 0);
     }
 
     #[test]

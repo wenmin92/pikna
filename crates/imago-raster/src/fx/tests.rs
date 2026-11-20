@@ -715,3 +715,110 @@ fn a_block_larger_than_the_image_gives_one_average() {
     let out = Fx::Pixelate { block: 50 }.apply(&img, 1.0);
     assert!(blue(&out).iter().all(|&v| v == 90));
 }
+
+// ---------- 只算一块：预览用 ----------
+
+/// 取 `rect`（x, y, w, h）这一块，按滤镜的要求向外带上余量、边界对齐到格子，只对这块施加滤镜；
+/// 返回结果与这块左上角在整幅图里的坐标。
+fn filtered_tile(
+    img: &Bitmap,
+    fx: Fx,
+    scale: f64,
+    rect: (usize, usize, usize, usize),
+) -> (Bitmap, usize, usize) {
+    let (m, g) = (fx.margin(scale), fx.grid(scale));
+    let (x, y, w, h) = rect;
+    let (x0, y0) = (x.saturating_sub(m) / g * g, y.saturating_sub(m) / g * g);
+    let x1 = ((x + w + m).div_ceil(g) * g).min(img.w);
+    let y1 = ((y + h + m).div_ceil(g) * g).min(img.h);
+    let tile = img.cropped(x0, y0, x1 - x0, y1 - y0).expect("块在图内");
+    (fx.apply(&tile, scale), x0, y0)
+}
+
+#[test]
+fn a_tile_with_its_margin_matches_the_whole_picture() {
+    let img = noise(97, 71, 31, true);
+    let mut effects = every_effect();
+    effects.extend([
+        Fx::Blur { radius: 8 },
+        Fx::Blur { radius: 120 },
+        Fx::Sharpen {
+            amount: 200,
+            radius: 40,
+            threshold: 0,
+        },
+        Fx::Pixelate { block: 7 },
+    ]);
+    for scale in [1.0, 0.5, 0.25] {
+        for &fx in &effects {
+            let whole = fx.apply(&img, scale);
+            // 中间的一块、贴着左上角的、贴着右下角的、整整一行
+            let rects = [
+                (30, 20, 25, 22),
+                (0, 0, 20, 15),
+                (img.w - 18, img.h - 13, 18, 13),
+                (0, 30, img.w, 5),
+            ];
+            for rect in rects {
+                let (tile, ox, oy) = filtered_tile(&img, fx, scale, rect);
+                for y in rect.1..rect.1 + rect.3 {
+                    for x in rect.0..rect.0 + rect.2 {
+                        assert_eq!(
+                            tile.px[(y - oy) * tile.w + (x - ox)],
+                            whole.px[y * img.w + x],
+                            "{fx:?} 缩放 {scale} 块 {rect:?} 的 ({x},{y})"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn margins_follow_the_effect_and_the_scale() {
+    for fx in [
+        Fx::Adjust(Adjust::NEUTRAL),
+        Fx::Grayscale,
+        Fx::Sepia,
+        Fx::Invert,
+        Fx::Posterize { levels: 4 },
+        Fx::Pixelate { block: 8 },
+    ] {
+        assert_eq!(fx.margin(1.0), 0, "{fx:?}");
+    }
+    assert_eq!(Fx::Emboss.margin(1.0), 1);
+    assert_eq!(Fx::Edges.margin(0.1), 1);
+    let blur = |radius| Fx::Blur { radius };
+    assert_eq!(blur(0).margin(1.0), 0);
+    assert_eq!(blur(1).margin(0.1), 0, "σ=0.01 等于没模糊");
+    assert!(blur(20).margin(1.0) > blur(10).margin(1.0) && blur(10).margin(1.0) > 0);
+    // 缩小代理上半径按比例缩小：原图上 σ=2 的模糊，在 50% 的代理上与 σ=1 的一样
+    assert_eq!(blur(20).margin(0.5), blur(10).margin(1.0));
+    // 锐化的余量就是它那一次模糊的余量
+    let sharpen = Fx::Sharpen {
+        amount: 100,
+        radius: 20,
+        threshold: 0,
+    };
+    assert_eq!(sharpen.margin(1.0), blur(20).margin(1.0));
+    // 没有意义的缩放比当作 1
+    for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        assert_eq!(blur(20).margin(bad), blur(20).margin(1.0));
+    }
+}
+
+#[test]
+fn the_grid_is_the_scaled_block_side_and_only_mosaic_has_one() {
+    let mosaic = Fx::Pixelate { block: 10 };
+    assert_eq!(mosaic.grid(1.0), 10);
+    assert_eq!(mosaic.grid(0.5), 5);
+    assert_eq!(mosaic.grid(0.01), 1, "再小也是 1，不会是 0");
+    assert_eq!(mosaic.grid(f64::NAN), 10);
+    for fx in every_effect()
+        .into_iter()
+        .filter(|f| *f != Fx::Pixelate { block: 4 })
+    {
+        assert_eq!(fx.grid(0.5), 1, "{fx:?}");
+    }
+}

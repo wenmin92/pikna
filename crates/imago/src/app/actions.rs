@@ -1,9 +1,10 @@
 //! 用户意图的执行：工具栏按钮、右键菜单与快捷键最终都落到 `run`。
 
+use imago_raster::Fx;
 use winit::event_loop::ActiveEventLoop;
 use winit::window::Fullscreen;
 
-use super::tools::ToolKind;
+use super::tools::{FilterKind, ToolKind};
 use super::{App, Drag, Modal, Pending};
 use crate::archive;
 use crate::codec;
@@ -30,8 +31,26 @@ const EDIT_MENU: &[Item] = &[
     Item::Act(Action::Crop, "裁剪…\tC"),
     Item::Act(Action::Resize, "缩放…\tCtrl+R"),
     Item::Sep,
+    Item::Act(Action::Adjust, "色彩校正…\tA"),
+    Item::Act(Action::Blur, "模糊…\tB"),
+    Item::Act(Action::Sharpen, "锐化…\tS"),
+    Item::Sub("效果", EFFECT_MENU),
+    Item::Sep,
     Item::Act(Action::Undo, "撤销\tCtrl+Z"),
     Item::Act(Action::Redo, "重做\tCtrl+Y"),
+];
+
+/// “效果”子菜单：没有参数的一点即用，带参数的（…）打开面板。
+const EFFECT_MENU: &[Item] = &[
+    Item::Act(Action::Grayscale, "黑白"),
+    Item::Act(Action::Sepia, "棕褐色"),
+    Item::Act(Action::Invert, "反色"),
+    Item::Sep,
+    Item::Act(Action::Emboss, "浮雕"),
+    Item::Act(Action::Edges, "提取边缘"),
+    Item::Sep,
+    Item::Act(Action::Mosaic, "马赛克…"),
+    Item::Act(Action::Posterize, "色调分离…"),
 ];
 
 const MENU: &[Item] = &[
@@ -121,6 +140,16 @@ impl App {
             Action::FlipV => self.edit(EditOp::FlipV),
             Action::Crop => self.open_tool(ToolKind::Crop),
             Action::Resize => self.open_tool(ToolKind::Resize),
+            Action::Adjust => self.open_tool(ToolKind::Filter(FilterKind::Adjust)),
+            Action::Blur => self.open_tool(ToolKind::Filter(FilterKind::Blur)),
+            Action::Sharpen => self.open_tool(ToolKind::Filter(FilterKind::Sharpen)),
+            Action::Mosaic => self.open_tool(ToolKind::Filter(FilterKind::Mosaic)),
+            Action::Posterize => self.open_tool(ToolKind::Filter(FilterKind::Posterize)),
+            Action::Grayscale => self.edit(EditOp::Effect(Fx::Grayscale)),
+            Action::Sepia => self.edit(EditOp::Effect(Fx::Sepia)),
+            Action::Invert => self.edit(EditOp::Effect(Fx::Invert)),
+            Action::Emboss => self.edit(EditOp::Effect(Fx::Emboss)),
+            Action::Edges => self.edit(EditOp::Effect(Fx::Edges)),
             Action::Undo => self.undo(),
             Action::Redo => self.redo(),
             Action::Info => {

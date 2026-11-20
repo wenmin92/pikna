@@ -10,12 +10,16 @@ edition = "2021"
 rust-version = "1.87"
 
 # 体积优先：成品体积上限（4 MiB）由 tools/size-gate.ps1 强制。
-# 缩放热循环实测无需单独开 opt-level=3：24 MP 图像填满 1920x1040 窗口，
-# 高质量重采样约 7 ms/帧、快速约 3 ms/帧（见 crates/imago/examples/bench_draw.rs）。
+# 其余代码按体积优化；像素热循环（imago-raster：缩放绘制、重采样、滤镜）单独用 opt-level=3，
+# 体积只多约 20 KB，模糊这类滤镜却快 6 倍——实时预览要靠这个才跟得上手
+# （见 crates/imago/examples/bench_fx.rs 与 bench_draw.rs）。
 [profile.release]
 opt-level = "z"
 lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+[profile.release.package.imago-raster]
+opt-level = 3
 

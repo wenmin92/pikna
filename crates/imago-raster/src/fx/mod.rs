@@ -98,33 +98,77 @@ impl Fx {
         if self.is_noop() || bmp.w == 0 || bmp.h == 0 {
             return bmp.clone();
         }
-        let scale = if scale.is_finite() && scale > 0.0 {
-            scale
-        } else {
-            1.0
-        };
-        // 十分之一像素 → 像素
-        let sigma = |tenths: u32| f64::from(tenths) / 10.0 * scale;
+        let scale = sane(scale);
         match *self {
             Fx::Adjust(a) => pointwise::adjust(bmp, a),
-            Fx::Blur { radius } => blur::gaussian(bmp, sigma(radius)),
+            Fx::Blur { radius } => blur::gaussian(bmp, sigma(radius, scale)),
             Fx::Sharpen {
                 amount,
                 radius,
                 threshold,
-            } => blur::unsharp(bmp, sigma(radius), amount, threshold),
+            } => blur::unsharp(bmp, sigma(radius, scale), amount, threshold),
             Fx::Grayscale => pointwise::grayscale(bmp),
             Fx::Sepia => pointwise::sepia(bmp),
             Fx::Invert => pointwise::invert(bmp),
             Fx::Posterize { levels } => pointwise::posterize(bmp, levels),
             Fx::Emboss => conv::emboss(bmp),
             Fx::Edges => conv::edges(bmp),
-            Fx::Pixelate { block } => {
-                let side = (f64::from(block) * scale).round().max(1.0) as usize;
-                conv::pixelate(bmp, side)
-            }
+            Fx::Pixelate { block } => conv::pixelate(bmp, block_side(block, scale)),
         }
     }
+
+    /// 只对位图的一块施加滤镜时，这块四周要多带的像素数：带够了，块里面的结果就和在整幅图上
+    /// 算的逐像素一致（块的哪一侧贴着图边，那一侧就不用带）。`scale` 同 [`Fx::apply`]。
+    pub fn margin(&self, scale: f64) -> usize {
+        match *self {
+            Fx::Blur { radius } | Fx::Sharpen { radius, .. } => {
+                blur::reach(sigma(radius, sane(scale)))
+            }
+            Fx::Emboss | Fx::Edges => 1,
+            Fx::Adjust(_)
+            | Fx::Grayscale
+            | Fx::Sepia
+            | Fx::Invert
+            | Fx::Pixelate { .. }
+            | Fx::Posterize { .. } => 0,
+        }
+    }
+
+    /// 滤镜把图像按固定的格子切开各算各的（马赛克）时的格子边长，其余滤镜是 1。取一块来算时，
+    /// 块的边界要对齐到格子（到图边为止），块里的格子才和整幅图上的是同一批。`scale` 同 [`Fx::apply`]。
+    pub fn grid(&self, scale: f64) -> usize {
+        match *self {
+            Fx::Pixelate { block } => block_side(block, sane(scale)),
+            Fx::Adjust(_)
+            | Fx::Blur { .. }
+            | Fx::Sharpen { .. }
+            | Fx::Grayscale
+            | Fx::Sepia
+            | Fx::Invert
+            | Fx::Emboss
+            | Fx::Edges
+            | Fx::Posterize { .. } => 1,
+        }
+    }
+}
+
+/// 缩放比必须是正的有限数，否则当作 1。
+fn sane(scale: f64) -> f64 {
+    if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    }
+}
+
+/// 十分之一像素（原图上）→ 缩放比 `scale` 下的像素。
+fn sigma(tenths: u32, scale: f64) -> f64 {
+    f64::from(tenths) / 10.0 * scale
+}
+
+/// 马赛克方块在缩放比 `scale` 下的边长（像素，至少 1）。
+fn block_side(block: u32, scale: f64) -> usize {
+    (f64::from(block) * scale).round().max(1.0) as usize
 }
 
 impl Bitmap {

@@ -53,7 +53,7 @@ use crate::view::View;
 
 use self::chrome::Chrome;
 use self::editing::{Modal, Pending};
-use self::tools::Tool;
+use self::tools::{Preview, Tool};
 
 const BG: u32 = 0xFF1B1B1B;
 const BORDER: u32 = 0xFF4C9AFF;
@@ -147,6 +147,8 @@ pub struct App {
     modal: Option<Modal>,
     /// 打开着的编辑工具面板（缩放等）；开着时键盘与指针先给面板。
     tool: Option<Tool>,
+    /// 滤镜面板开着时，画面上按它预览的那一块（见 [`tools::Preview`]）。
+    preview: Preview,
     /// 窗口现在用的光标（只有编辑工具会换）。
     cursor_icon: CursorIcon,
     /// 保存成功后要接着做的事（提问里选了“保存”）。
@@ -245,6 +247,7 @@ impl App {
             edit_busy: None,
             edit_ticket: 0,
             tool: None,
+            preview: Preview::default(),
             cursor_icon: CursorIcon::Default,
             busy_hinted: false,
             edit_queue: VecDeque::new(),

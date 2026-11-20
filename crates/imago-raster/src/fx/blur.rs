@@ -32,6 +32,18 @@ impl BoxPass {
     }
 }
 
+/// 比这还小的标准差，三趟盒式模糊就退化成原样了。
+const MIN_SIGMA: f64 = 0.05;
+
+/// 标准差为 `sigma` 的高斯模糊，一个像素的结果最远取决于多远的像素：三趟各看到盒半径加一。
+/// 取一小块来算时四周带上这么宽，块里面的结果就和整幅图上算的完全一致。
+pub(super) fn reach(sigma: f64) -> usize {
+    if sigma.partial_cmp(&MIN_SIGMA) != Some(std::cmp::Ordering::Greater) {
+        return 0;
+    }
+    3 * (box_radius(sigma, 3).floor() as usize + 1)
+}
+
 /// 让三趟盒式模糊合起来的方差等于标准差为 `sigma` 的高斯：每趟的盒半径。
 /// 公式来自 Gwosdek 等人的《Theoretical foundations of Gaussian convolution by extended box filtering》。
 pub(super) fn box_radius(sigma: f64, passes: u32) -> f64 {
@@ -123,8 +135,7 @@ fn vertical(src: &[u32], dst: &mut [u32], w: usize, h: usize, pass: BoxPass) {
 
 /// 标准差为 `sigma`（像素）的高斯模糊。
 pub(super) fn gaussian(bmp: &Bitmap, sigma: f64) -> Bitmap {
-    // 比这还小，三趟盒式模糊就退化成原样了
-    if sigma.partial_cmp(&0.05) != Some(std::cmp::Ordering::Greater) {
+    if sigma.partial_cmp(&MIN_SIGMA) != Some(std::cmp::Ordering::Greater) {
         return bmp.clone();
     }
     let (w, h) = (bmp.w, bmp.h);

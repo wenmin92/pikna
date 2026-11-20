@@ -134,13 +134,26 @@ impl App {
         let (w, h) = (w.get() as usize, h.get() as usize);
         buf.fill(BG);
         if let Some(pic) = &self.pic {
-            let place = Placement {
-                ox: self.view.ox,
-                oy: self.view.oy,
-                zoom: self.view.zoom,
-            };
-            let pyr = &pic.frames[self.frame.min(pic.frames.len() - 1)].pyr;
-            imago_raster::draw(&mut buf, w, h, pyr, place, self.quality);
+            let frame = self.frame.min(pic.frames.len() - 1);
+            // 滤镜面板开着且打开了预览：画面上显示滤镜的效果（只算露出的那一块），而不是原图
+            let live = self
+                .tool
+                .as_ref()
+                .and_then(|t| t.preview_fx())
+                .and_then(|fx| self.preview.render(pic, frame, self.view, (w, h), fx));
+            match live {
+                Some((proxy, place)) => {
+                    imago_raster::draw(&mut buf, w, h, proxy, place, self.quality)
+                }
+                None => {
+                    let place = Placement {
+                        ox: self.view.ox,
+                        oy: self.view.oy,
+                        zoom: self.view.zoom,
+                    };
+                    imago_raster::draw(&mut buf, w, h, &pic.frames[frame].pyr, place, self.quality)
+                }
+            }
         }
         let mut canvas = Canvas::new(&mut buf, w, h);
         if let Some((title, body, accent)) = notice {
