@@ -1,0 +1,582 @@
+//! 窗口内的表单面板：滑块、数字框、选项、复选框、按钮、进度条。
+//!
+//! 本模块只管模型、布局、命中测试、键盘与鼠标的处理；面板里的值变了该做什么，由用它的工具
+//! （缩放、色彩、转换……）决定：每次输入都会得到一个 [`Event`]，工具据此重算预览或执行。
+//!
+//! 输入用自己的 [`Key`] 与 [`Mods`]，不依赖窗口系统，所以键盘与鼠标的行为都能单独测试。
+//! 尺寸一律从 `em` 换算（见 [`layout::Metrics`]），随 DPI 缩放。
+
+// 控件是一整套：滑块、列表、进度条要等色彩校正与转换面板接上才有人用。
+// 那时删掉这一行，让编译器重新盯住真正没人用的部分。
+#![allow(dead_code)]
+
+mod draw;
+mod input;
+pub mod layout;
+
+use layout::Metrics;
+pub use layout::Rect;
+
+/// 数字框里最多输入这么多位，免得溢出。
+const MAX_DIGITS: usize = 9;
+
+/// 按键（与窗口系统无关）。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Key {
+    Tab,
+    Enter,
+    Escape,
+    Space,
+    Backspace,
+    Delete,
+    Left,
+    Right,
+    Up,
+    Down,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    Char(char),
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct Mods {
+    pub shift: bool,
+}
+
+/// 表单对一次输入的反应。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Event {
+    /// 没有需要工具处理的事（界面可能变了，调用方照常重绘即可）。
+    None,
+    /// 第 `n` 个字段的值变了。工具重算时应读取整个表单的当前值，不要只信这个编号。
+    Changed(usize),
+    /// 按了按钮（Enter 触发主按钮，Esc 触发取消按钮）。
+    Button(&'static str),
+    /// 按了 Esc，而表单里没有取消按钮。
+    Cancel,
+}
+
+/// 滑块数值的显示方式。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Fmt {
+    Int,
+    /// 带正负号：`+20`、`0`、`-5`。
+    Signed,
+    /// 固定小数位。
+    Fixed(usize),
+    Percent,
+    Degrees,
+}
+
+impl Fmt {
+    pub fn format(self, v: f64) -> String {
+        match self {
+            Fmt::Int => format!("{}", v.round() as i64),
+            Fmt::Signed => match v.round() as i64 {
+                0 => "0".into(),
+                n => format!("{n:+}"),
+            },
+            Fmt::Fixed(d) => {
+                let s = format!("{v:.d$}");
+                // 不要 “-0.00”
+                match s.strip_prefix('-') {
+                    Some(rest) if rest.chars().all(|c| c == '0' || c == '.') => rest.into(),
+                    _ => s,
+                }
+            }
+            Fmt::Percent => format!("{}%", v.round() as i64),
+            Fmt::Degrees => format!("{}°", v.round() as i64),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Slider {
+    pub label: &'static str,
+    pub min: f64,
+    pub max: f64,
+    pub step: f64,
+    pub value: f64,
+    pub default: f64,
+    pub fmt: Fmt,
+}
+
+impl Slider {
+    /// 对齐到步长并限制在范围内（顺手去掉 0.1+0.2 这类浮点尾巴）。
+    fn snap(&self, v: f64) -> f64 {
+        let k = ((v - self.min) / self.step).round();
+        let snapped = (self.min + k * self.step) * 1e6;
+        (snapped.round() / 1e6).clamp(self.min, self.max)
+    }
+
+    /// 当前值在范围里的位置，0..=1。
+    fn fraction(&self) -> f64 {
+        if self.max > self.min {
+            ((self.value - self.min) / (self.max - self.min)).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+}
+
+/// 数字框正在输入的内容。
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Edit {
+    buf: String,
+    /// 开始输入时的值，Esc 时退回去。
+    before: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Number {
+    pub label: &'static str,
+    pub min: i64,
+    pub max: i64,
+    pub value: i64,
+    pub suffix: &'static str,
+    edit: Option<Edit>,
+}
+
+impl Number {
+    /// 框里显示的文字：输入到一半时是正在输入的内容。
+    pub fn shown(&self) -> String {
+        self.edit
+            .as_ref()
+            .map_or_else(|| self.value.to_string(), |e| e.buf.clone())
+    }
+
+    pub fn editing(&self) -> bool {
+        self.edit.is_some()
+    }
+
+    /// 输入的内容是一个范围内的数就采用，值变了返回真。
+    fn apply_edit(&mut self) -> bool {
+        let Some(e) = &self.edit else { return false };
+        match e.buf.parse::<i64>() {
+            Ok(v) if (self.min..=self.max).contains(&v) && v != self.value => {
+                self.value = v;
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Choice {
+    pub label: &'static str,
+    pub options: Vec<String>,
+    pub selected: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Check {
+    pub label: String,
+    pub on: bool,
+}
+
+/// 按钮的用途：Enter 触发主按钮，Esc 触发取消按钮。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Role {
+    Normal,
+    Primary,
+    Cancel,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Button {
+    pub id: &'static str,
+    pub label: String,
+    pub role: Role,
+    pub enabled: bool,
+}
+
+impl Button {
+    pub fn new(id: &'static str, label: &str, role: Role) -> Self {
+        Self {
+            id,
+            label: label.into(),
+            role,
+            enabled: true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Progress {
+    pub label: String,
+    /// 0..=1。
+    pub frac: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Field {
+    /// 一段说明文字（可以用 `\n` 分行）。
+    Text(String),
+    /// 与上一行拉开一点距离。
+    Gap,
+    Slider(Slider),
+    Number(Number),
+    /// 横排分段的单选，选项少而短时用。
+    Choice(Choice),
+    /// 竖排的单选列表。
+    List(Choice),
+    Check(Check),
+    /// 靠右排的一行按钮。
+    Buttons(Vec<Button>),
+    Progress(Progress),
+}
+
+impl Field {
+    pub fn text(s: &str) -> Field {
+        Field::Text(s.into())
+    }
+
+    pub fn slider(
+        label: &'static str,
+        min: f64,
+        max: f64,
+        step: f64,
+        default: f64,
+        fmt: Fmt,
+    ) -> Field {
+        Field::Slider(Slider {
+            label,
+            min,
+            max,
+            step,
+            value: default,
+            default,
+            fmt,
+        })
+    }
+
+    pub fn number(
+        label: &'static str,
+        min: i64,
+        max: i64,
+        value: i64,
+        suffix: &'static str,
+    ) -> Field {
+        Field::Number(Number {
+            label,
+            min,
+            max,
+            value: value.clamp(min, max),
+            suffix,
+            edit: None,
+        })
+    }
+
+    pub fn choice(label: &'static str, options: &[&str], selected: usize) -> Field {
+        Field::Choice(Choice {
+            label,
+            options: options.iter().map(|s| s.to_string()).collect(),
+            selected: selected.min(options.len().saturating_sub(1)),
+        })
+    }
+
+    pub fn list(options: &[&str], selected: usize) -> Field {
+        Field::List(Choice {
+            label: "",
+            options: options.iter().map(|s| s.to_string()).collect(),
+            selected: selected.min(options.len().saturating_sub(1)),
+        })
+    }
+
+    pub fn check(label: &str, on: bool) -> Field {
+        Field::Check(Check {
+            label: label.into(),
+            on,
+        })
+    }
+
+    pub fn buttons(list: Vec<Button>) -> Field {
+        Field::Buttons(list)
+    }
+
+    pub fn progress(label: &str) -> Field {
+        Field::Progress(Progress {
+            label: label.into(),
+            frac: 0.0,
+        })
+    }
+}
+
+/// 键盘焦点所在：哪个字段，以及字段里的第几个部件（按钮行里是第几个按钮，其余恒为 0）。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Focus {
+    field: usize,
+    sub: usize,
+}
+
+/// 按住鼠标时正在做的事。
+#[derive(Clone, Copy, Debug)]
+enum Drag {
+    Slider(usize),
+    /// 拖动面板：指针相对面板左上角的偏移。
+    Panel {
+        dx: i32,
+        dy: i32,
+    },
+    /// 按下了按钮，松开时还在上面才算点击。
+    Press(Focus),
+}
+
+pub struct Form {
+    title: String,
+    fields: Vec<Field>,
+    focus: Option<Focus>,
+    hover: Option<Focus>,
+    drag: Option<Drag>,
+    /// 用户拖动后面板左上角的位置；没拖过就用默认位置（窗口右侧居中）。
+    moved: Option<(i32, i32)>,
+    m: Metrics,
+    /// 各字段在窗口里的位置（上一次 [`Form::layout`] 的结果）。
+    rows: Vec<Rect>,
+    panel: Rect,
+}
+
+impl Form {
+    pub fn new(title: &str, fields: Vec<Field>) -> Self {
+        let mut form = Self {
+            title: title.into(),
+            fields,
+            focus: None,
+            hover: None,
+            drag: None,
+            moved: None,
+            m: Metrics::new(14),
+            rows: Vec::new(),
+            panel: Rect::default(),
+        };
+        form.focus = form.stops().first().copied();
+        form.layout(0, 0, 14);
+        form
+    }
+
+    // ───────────── 取值与改值（给工具用） ─────────────
+
+    pub fn slider(&self, i: usize) -> f64 {
+        match self.fields.get(i) {
+            Some(Field::Slider(s)) => s.value,
+            _ => 0.0,
+        }
+    }
+
+    pub fn number(&self, i: usize) -> i64 {
+        match self.fields.get(i) {
+            Some(Field::Number(n)) => n.value,
+            _ => 0,
+        }
+    }
+
+    pub fn selected(&self, i: usize) -> usize {
+        match self.fields.get(i) {
+            Some(Field::Choice(c) | Field::List(c)) => c.selected,
+            _ => 0,
+        }
+    }
+
+    pub fn checked(&self, i: usize) -> bool {
+        matches!(self.fields.get(i), Some(Field::Check(c)) if c.on)
+    }
+
+    pub fn set_slider(&mut self, i: usize, v: f64) {
+        if let Some(Field::Slider(s)) = self.fields.get_mut(i) {
+            s.value = s.snap(v);
+        }
+    }
+
+    pub fn set_number(&mut self, i: usize, v: i64) {
+        if let Some(Field::Number(n)) = self.fields.get_mut(i) {
+            n.value = v.clamp(n.min, n.max);
+            n.edit = None;
+        }
+    }
+
+    pub fn set_selected(&mut self, i: usize, k: usize) {
+        if let Some(Field::Choice(c) | Field::List(c)) = self.fields.get_mut(i) {
+            c.selected = k.min(c.options.len().saturating_sub(1));
+        }
+    }
+
+    pub fn set_checked(&mut self, i: usize, on: bool) {
+        if let Some(Field::Check(c)) = self.fields.get_mut(i) {
+            c.on = on;
+        }
+    }
+
+    pub fn set_text(&mut self, i: usize, s: &str) {
+        match self.fields.get_mut(i) {
+            Some(Field::Text(t)) => *t = s.into(),
+            Some(Field::Check(c)) => c.label = s.into(),
+            Some(Field::Progress(p)) => p.label = s.into(),
+            _ => {}
+        }
+    }
+
+    pub fn set_progress(&mut self, i: usize, frac: f32) {
+        if let Some(Field::Progress(p)) = self.fields.get_mut(i) {
+            p.frac = frac.clamp(0.0, 1.0);
+        }
+    }
+
+    pub fn set_enabled(&mut self, id: &str, enabled: bool) {
+        for f in &mut self.fields {
+            if let Field::Buttons(bs) = f {
+                for b in bs.iter_mut().filter(|b| b.id == id) {
+                    b.enabled = enabled;
+                }
+            }
+        }
+        // 焦点落在刚被停用的按钮上：挪开
+        if self.focus.is_some_and(|f| !self.stops().contains(&f)) {
+            self.focus = self.stops().first().copied();
+        }
+    }
+
+    pub fn set_title(&mut self, title: &str) {
+        self.title = title.into();
+    }
+
+    pub fn field(&self, i: usize) -> Option<&Field> {
+        self.fields.get(i)
+    }
+
+    // ───────────── 布局 ─────────────
+
+    /// 按窗口大小与字号重新排布。窗口比面板小就贴着左上角，由调用方决定要不要撑大窗口。
+    pub fn layout(&mut self, win_w: i32, win_h: i32, em: u32) {
+        self.m = Metrics::new(em);
+        let m = self.m;
+        let heights: Vec<i32> = self.fields.iter().map(|f| row_height(f, &m)).collect();
+        let h = m.title_h + heights.iter().sum::<i32>() + m.pad;
+        let w = m.panel_w;
+        let (x, y) = self
+            .moved
+            .unwrap_or((win_w - w - m.margin, (win_h - h) / 2));
+        let x = x.clamp(0, (win_w - w).max(0));
+        let y = y.clamp(0, (win_h - h).max(0));
+        self.panel = Rect::new(x, y, w, h);
+        let mut at = y + m.title_h;
+        self.rows = heights
+            .iter()
+            .map(|&rh| {
+                let r = Rect::new(x + m.pad, at, m.content_w(), rh);
+                at += rh;
+                r
+            })
+            .collect();
+    }
+
+    /// 面板占的位置。
+    pub fn rect(&self) -> Rect {
+        self.panel
+    }
+
+    /// 窗口至少要这么大才放得下面板（含四周的空隙）。
+    pub fn min_window(&self) -> (i32, i32) {
+        (
+            self.panel.w + 2 * self.m.margin,
+            self.panel.h + 2 * self.m.margin,
+        )
+    }
+
+    /// 面板贴着窗口一侧时占的宽度（面板加一边的留白）：窗口比图宽出两倍这么多，居中的图就不会被面板盖住。
+    pub fn beside_width(&self) -> i32 {
+        self.panel.w + self.m.margin
+    }
+
+    pub fn contains(&self, x: i32, y: i32) -> bool {
+        self.panel.contains(x, y)
+    }
+
+    /// 鼠标正按着东西（滑块、按钮、拖动面板）：此时指针移出面板也该继续交给表单。
+    pub fn captures_mouse(&self) -> bool {
+        self.drag.is_some()
+    }
+
+    fn title_rect(&self) -> Rect {
+        Rect::new(self.panel.x, self.panel.y, self.panel.w, self.m.title_h)
+    }
+
+    // ───────────── 焦点 ─────────────
+
+    /// 键盘焦点能停的地方，按 Tab 顺序。
+    fn stops(&self) -> Vec<Focus> {
+        let mut v = Vec::new();
+        for (i, f) in self.fields.iter().enumerate() {
+            match f {
+                Field::Slider(_)
+                | Field::Number(_)
+                | Field::Choice(_)
+                | Field::List(_)
+                | Field::Check(_) => v.push(Focus { field: i, sub: 0 }),
+                Field::Buttons(bs) => {
+                    for (k, _) in bs.iter().enumerate().filter(|(_, b)| b.enabled) {
+                        v.push(Focus { field: i, sub: k });
+                    }
+                }
+                Field::Text(_) | Field::Gap | Field::Progress(_) => {}
+            }
+        }
+        v
+    }
+
+    fn move_focus(&mut self, dir: i32) {
+        let stops = self.stops();
+        if stops.is_empty() {
+            self.focus = None;
+            return;
+        }
+        let n = stops.len() as i32;
+        let at = self.focus.and_then(|f| stops.iter().position(|s| *s == f));
+        let next = match at {
+            Some(i) => (i as i32 + dir).rem_euclid(n),
+            None if dir >= 0 => 0,
+            None => n - 1,
+        };
+        self.focus = Some(stops[next as usize]);
+    }
+
+    /// 把数字框里输入到一半的内容定下来：空的或不是数就退回原值，越界就压到范围里。
+    fn commit(&mut self) -> Event {
+        let mut ev = Event::None;
+        for (i, f) in self.fields.iter_mut().enumerate() {
+            let Field::Number(n) = f else { continue };
+            let Some(e) = n.edit.take() else { continue };
+            if let Ok(v) = e.buf.parse::<i64>() {
+                let v = v.clamp(n.min, n.max);
+                if v != n.value {
+                    n.value = v;
+                    ev = Event::Changed(i);
+                }
+            } else if n.value != e.before {
+                // 输入被清空：退回开始输入前的值
+                n.value = e.before;
+                ev = Event::Changed(i);
+            }
+        }
+        ev
+    }
+}
+
+fn row_height(f: &Field, m: &Metrics) -> i32 {
+    match f {
+        Field::Text(s) => m.line * s.lines().count().max(1) as i32,
+        Field::Gap => m.gap,
+        Field::Slider(_)
+        | Field::Number(_)
+        | Field::Choice(_)
+        | Field::Check(_)
+        | Field::Progress(_) => m.row,
+        Field::List(c) => m.item * c.options.len() as i32,
+        Field::Buttons(_) => m.button_h + m.gap / 2 + m.gap,
+    }
+}
+
+#[cfg(test)]
+mod tests;

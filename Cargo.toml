@@ -1,0 +1,21 @@
+[workspace]
+resolver = "2"
+members = ["crates/imago", "crates/imago-raster"]
+exclude = ["vendor/rar-codec"]
+default-members = ["crates/imago"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2021"
+rust-version = "1.87"
+
+# 体积优先：成品体积上限（4 MiB）由 tools/size-gate.ps1 强制。
+# 缩放热循环实测无需单独开 opt-level=3：24 MP 图像填满 1920x1040 窗口，
+# 高质量重采样约 7 ms/帧、快速约 3 ms/帧（见 crates/imago/examples/bench_draw.rs）。
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+

@@ -1,0 +1,466 @@
+//! 平台相关的小功能：工作区、双击间隔、线程优先级、原生文件对话框与右键菜单。
+//!
+//! 目前只有 Windows 有完整实现；其他平台的对话框与菜单留给 Linux / macOS 里程碑，
+//! 暂时返回“没有选择”，工具栏与快捷键照常可用。
+
+#[cfg(windows)]
+use std::ffi::OsString;
+#[cfg(windows)]
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::path::{Path, PathBuf};
+
+#[cfg(windows)]
+use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use winit::window::Window;
+
+use winit::monitor::MonitorHandle;
+
+#[cfg(windows)]
+use windows_sys::Win32::{
+    Foundation::{HWND, POINT},
+    Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST},
+    System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL},
+    UI::{
+        Controls::Dialogs::{
+            GetOpenFileNameW, GetSaveFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_HIDEREADONLY,
+            OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW,
+        },
+        Input::KeyboardAndMouse::GetDoubleClickTime,
+        Shell::ShellExecuteW,
+        WindowsAndMessaging::{
+            AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, PostMessageW,
+            SetForegroundWindow, TrackPopupMenuEx, HMENU, MF_CHECKED, MF_GRAYED, MF_POPUP,
+            MF_SEPARATOR, MF_STRING, SW_SHOWNORMAL, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_NULL,
+        },
+    },
+};
+
+use crate::view::Rect;
+
+const DEFAULT_AREA: Rect = Rect {
+    x: 0.0,
+    y: 0.0,
+    w: 1280.0,
+    h: 720.0,
+};
+
+/// 右键菜单的一项。
+///
+/// 字段只有 Windows 的原生菜单会读；Linux / macOS 的菜单实现落地前，其他平台会报“未读”。
+#[cfg_attr(not(windows), allow(dead_code))]
+pub enum MenuEntry<'a> {
+    Item {
+        id: u32,
+        label: &'a str,
+        checked: bool,
+        enabled: bool,
+    },
+    Separator,
+    /// 带子菜单的一项：点开后展开 `items`。
+    Submenu {
+        label: &'a str,
+        items: Vec<MenuEntry<'a>>,
+    },
+}
+
+/// 光标所在显示器的工作区（物理像素）。
+#[cfg(windows)]
+pub fn work_area(_fallback: Option<MonitorHandle>) -> Rect {
+    // SAFETY: 传入的都是本函数内有效的局部结构体指针，MONITORINFO.cbSize 已按 API 要求设置。
+    unsafe {
+        let mut pt = POINT { x: 0, y: 0 };
+        GetCursorPos(&mut pt);
+        let monitor = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+        let mut info: MONITORINFO = std::mem::zeroed();
+        info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        if GetMonitorInfoW(monitor, &mut info) != 0 {
+            let r = info.rcWork;
+            return Rect {
+                x: r.left as f64,
+                y: r.top as f64,
+                w: (r.right - r.left) as f64,
+                h: (r.bottom - r.top) as f64,
+            };
+        }
+    }
+    DEFAULT_AREA
+}
+
+/// 非 Windows 暂以整块显示器近似（尚不扣除面板/Dock）。
+#[cfg(not(windows))]
+pub fn work_area(fallback: Option<MonitorHandle>) -> Rect {
+    fallback
+        .map(|m| {
+            let (p, s) = (m.position(), m.size());
+            Rect {
+                x: p.x as f64,
+                y: p.y as f64,
+                w: s.width as f64,
+                h: s.height as f64,
+            }
+        })
+        .unwrap_or(DEFAULT_AREA)
+}
+
+/// 系统双击判定间隔（毫秒）。
+#[cfg(windows)]
+pub fn double_click_ms() -> u64 {
+    // SAFETY: 无参数、无副作用的查询。
+    unsafe { GetDoubleClickTime() as u64 }
+}
+
+#[cfg(not(windows))]
+pub fn double_click_ms() -> u64 {
+    400
+}
+
+/// 把当前线程调到低于普通的优先级（预读线程用，不和界面争 CPU）。
+#[cfg(windows)]
+pub fn lower_thread_priority() {
+    // SAFETY: 只调整调用线程自己的优先级。
+    unsafe {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    }
+}
+
+/// 其他平台暂不调整（需要 libc 的 nice，等 Linux/macOS 里程碑再做）。
+#[cfg(not(windows))]
+pub fn lower_thread_priority() {}
+
+#[cfg(windows)]
+fn hwnd_of(window: &Window) -> Option<HWND> {
+    match window.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Win32(h) => Some(h.hwnd.get() as HWND),
+        _ => None,
+    }
+}
+
+#[cfg(windows)]
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// 打开文件对话框里的一组过滤：说明，加上扩展名（小写、不含点）。
+///
+/// 字段由 Windows 的对话框与单元测试读取；其他平台的对话框落地前会报“未读”。
+#[cfg_attr(not(windows), allow(dead_code))]
+pub struct FileFilter<'a> {
+    pub label: &'a str,
+    pub exts: &'a [&'a str],
+}
+
+/// 对话框要的过滤器串：“说明\0模式\0说明\0模式\0\0”。
+/// `with_all` 为真时末尾附上“所有文件”（打开用；保存时不该让人存成任意类型）。
+#[cfg(any(windows, test))]
+fn filter_string(filters: &[FileFilter], with_all: bool) -> Vec<u16> {
+    let mut out: Vec<u16> = Vec::new();
+    let mut part = |text: &str| {
+        out.extend(text.encode_utf16());
+        out.push(0);
+    };
+    for f in filters {
+        part(f.label);
+        part(
+            &f.exts
+                .iter()
+                .map(|e| format!("*.{e}"))
+                .collect::<Vec<_>>()
+                .join(";"),
+        );
+    }
+    if with_all {
+        part("所有文件");
+        part("*.*");
+    }
+    out.push(0);
+    out
+}
+
+#[cfg(windows)]
+fn wide_path(p: &Path) -> Vec<u16> {
+    p.as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect()
+}
+
+/// 读出对话框文件名缓冲区里以 0 结尾的路径。
+#[cfg(windows)]
+fn path_from_buffer(buf: &[u16]) -> PathBuf {
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    PathBuf::from(OsString::from_wide(&buf[..len]))
+}
+
+/// 保存对话框的结果。
+#[cfg_attr(not(windows), allow(dead_code))]
+pub enum SaveChoice {
+    /// 选好了：目标路径，以及所选过滤项的序号（从 0 起，对应传入的 `filters`）。
+    Chosen { path: PathBuf, filter: usize },
+    /// 用户取消。
+    Cancelled,
+    /// 这个平台还没有原生保存对话框。
+    Unavailable,
+}
+
+/// 系统“另存为”对话框：预填 `file_name`，从 `start_dir` 开始浏览，默认选中第 `filter` 组过滤，
+/// 目标已存在时由系统询问是否覆盖。
+#[cfg(windows)]
+pub fn save_file_dialog(
+    window: &Window,
+    filters: &[FileFilter],
+    file_name: &str,
+    start_dir: Option<&Path>,
+    filter: usize,
+) -> SaveChoice {
+    let Some(owner) = hwnd_of(window) else {
+        return SaveChoice::Unavailable;
+    };
+    let filter_buf = filter_string(filters, false);
+    let dir = start_dir.map(wide_path);
+    // 用户没写扩展名时系统补的默认扩展名：取所选格式的主扩展名
+    let def_ext = filters
+        .get(filter)
+        .and_then(|f| f.exts.first())
+        .map(|e| wide(e));
+    let mut file = vec![0u16; 32768];
+    for (slot, unit) in file.iter_mut().zip(file_name.encode_utf16().take(259)) {
+        *slot = unit;
+    }
+    // SAFETY: 全零的 OPENFILENAMEW 是合法初值；随后填入的指针都指向本函数内存活到调用结束的缓冲区。
+    let ok = unsafe {
+        let mut ofn: OPENFILENAMEW = std::mem::zeroed();
+        ofn.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
+        ofn.hwndOwner = owner;
+        ofn.lpstrFilter = filter_buf.as_ptr();
+        ofn.nFilterIndex = filter as u32 + 1;
+        if let Some(d) = &dir {
+            ofn.lpstrInitialDir = d.as_ptr();
+        }
+        if let Some(e) = &def_ext {
+            ofn.lpstrDefExt = e.as_ptr();
+        }
+        ofn.lpstrFile = file.as_mut_ptr();
+        ofn.nMaxFile = file.len() as u32;
+        ofn.Flags = OFN_EXPLORER
+            | OFN_OVERWRITEPROMPT
+            | OFN_PATHMUSTEXIST
+            | OFN_NOCHANGEDIR
+            | OFN_HIDEREADONLY;
+        let ok = GetSaveFileNameW(&mut ofn);
+        (ok != 0).then_some(ofn.nFilterIndex as usize)
+    };
+    match ok {
+        None => SaveChoice::Cancelled,
+        Some(index) => SaveChoice::Chosen {
+            path: path_from_buffer(&file),
+            filter: index.saturating_sub(1).min(filters.len().saturating_sub(1)),
+        },
+    }
+}
+
+#[cfg(not(windows))]
+pub fn save_file_dialog(
+    _window: &Window,
+    _filters: &[FileFilter],
+    _file_name: &str,
+    _start_dir: Option<&Path>,
+    _filter: usize,
+) -> SaveChoice {
+    SaveChoice::Unavailable
+}
+
+/// 系统“打开文件”对话框；默认选中第一组过滤，从 `start_dir` 开始浏览，取消返回 `None`。
+#[cfg(windows)]
+pub fn open_file_dialog(
+    window: &Window,
+    filters: &[FileFilter],
+    start_dir: Option<&Path>,
+) -> Option<PathBuf> {
+    let owner = hwnd_of(window)?;
+    let filter = filter_string(filters, true);
+    let dir = start_dir.map(wide_path);
+    let mut file = vec![0u16; 32768];
+    // SAFETY: 全零的 OPENFILENAMEW 是合法初值；随后填入的指针都指向本函数内存活到调用结束的缓冲区。
+    let ok = unsafe {
+        let mut ofn: OPENFILENAMEW = std::mem::zeroed();
+        ofn.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
+        ofn.hwndOwner = owner;
+        ofn.lpstrFilter = filter.as_ptr();
+        if let Some(d) = &dir {
+            ofn.lpstrInitialDir = d.as_ptr();
+        }
+        ofn.nFilterIndex = 1;
+        ofn.lpstrFile = file.as_mut_ptr();
+        ofn.nMaxFile = file.len() as u32;
+        ofn.Flags = OFN_EXPLORER
+            | OFN_FILEMUSTEXIST
+            | OFN_PATHMUSTEXIST
+            | OFN_NOCHANGEDIR
+            | OFN_HIDEREADONLY;
+        GetOpenFileNameW(&mut ofn)
+    };
+    if ok == 0 {
+        return None;
+    }
+    Some(path_from_buffer(&file))
+}
+
+#[cfg(not(windows))]
+pub fn open_file_dialog(
+    _window: &Window,
+    _filters: &[FileFilter],
+    _start_dir: Option<&Path>,
+) -> Option<PathBuf> {
+    None
+}
+
+/// 把菜单项（含子菜单）追加到 `menu` 里。子菜单挂在父菜单上，销毁父菜单时一并销毁。
+///
+/// # Safety
+/// `menu` 必须是有效的弹出菜单句柄。
+#[cfg(windows)]
+unsafe fn append_entries(menu: HMENU, entries: &[MenuEntry]) {
+    for e in entries {
+        match e {
+            MenuEntry::Separator => {
+                AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+            }
+            MenuEntry::Item {
+                id,
+                label,
+                checked,
+                enabled,
+            } => {
+                let mut flags = MF_STRING;
+                if *checked {
+                    flags |= MF_CHECKED;
+                }
+                if !*enabled {
+                    flags |= MF_GRAYED;
+                }
+                AppendMenuW(menu, flags, *id as usize, wide(label).as_ptr());
+            }
+            MenuEntry::Submenu { label, items } => {
+                let sub = CreatePopupMenu();
+                if sub.is_null() {
+                    continue;
+                }
+                append_entries(sub, items);
+                AppendMenuW(
+                    menu,
+                    MF_POPUP | MF_STRING,
+                    sub as usize,
+                    wide(label).as_ptr(),
+                );
+            }
+        }
+    }
+}
+
+/// 在屏幕坐标 `at` 处弹出原生右键菜单，返回选中项的 `id`；点到菜单外面返回 `None`。
+#[cfg(windows)]
+pub fn popup_menu(window: &Window, at: (i32, i32), entries: &[MenuEntry]) -> Option<u32> {
+    let owner = hwnd_of(window)?;
+    // SAFETY: 菜单句柄由本函数创建并在返回前销毁；传给 API 的字符串缓冲区在调用期间有效。
+    unsafe {
+        let menu = CreatePopupMenu();
+        if menu.is_null() {
+            return None;
+        }
+        append_entries(menu, entries);
+        // 不先把窗口设为前台，菜单在点到别处后不会自动收起
+        SetForegroundWindow(owner);
+        let chosen = TrackPopupMenuEx(
+            menu,
+            TPM_RETURNCMD | TPM_RIGHTBUTTON,
+            at.0,
+            at.1,
+            owner,
+            std::ptr::null(),
+        );
+        PostMessageW(owner, WM_NULL, 0, 0);
+        DestroyMenu(menu);
+        (chosen > 0).then_some(chosen as u32)
+    }
+}
+
+#[cfg(not(windows))]
+pub fn popup_menu(_window: &Window, _at: (i32, i32), _entries: &[MenuEntry]) -> Option<u32> {
+    None
+}
+
+/// 在文件管理器里选中该文件。
+#[cfg(windows)]
+pub fn reveal_in_file_manager(path: &Path) {
+    let args = format!("/select,\"{}\"", path.display());
+    let mut exe: Vec<u16> = OsString::from("explorer.exe").encode_wide().collect();
+    exe.push(0);
+    // SAFETY: 各字符串都以 0 结尾且在调用期间有效；不需要返回值。
+    unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            exe.as_ptr(),
+            wide(&args).as_ptr(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+pub fn reveal_in_file_manager(_path: &Path) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 把以 0 分隔的 UTF-16 串拆成文本段。
+    fn parts(units: &[u16]) -> Vec<String> {
+        units
+            .split(|&c| c == 0)
+            .map(String::from_utf16_lossy)
+            .collect()
+    }
+
+    fn two_filters() -> [FileFilter<'static>; 2] {
+        [
+            FileFilter {
+                label: "图像",
+                exts: &["png", "jpg"],
+            },
+            FileFilter {
+                label: "压缩包",
+                exts: &["zip"],
+            },
+        ]
+    }
+
+    #[test]
+    fn filter_string_pairs_labels_with_patterns_and_ends_with_all_files() {
+        let f = filter_string(&two_filters(), true);
+        assert_eq!(&f[f.len() - 2..], &[0, 0], "以两个连续的 0 结尾");
+        assert_eq!(
+            parts(&f[..f.len() - 1]),
+            [
+                "图像",
+                "*.png;*.jpg",
+                "压缩包",
+                "*.zip",
+                "所有文件",
+                "*.*",
+                ""
+            ]
+        );
+    }
+
+    #[test]
+    fn save_filters_do_not_offer_all_files() {
+        let f = filter_string(&two_filters(), false);
+        assert_eq!(&f[f.len() - 2..], &[0, 0]);
+        assert_eq!(
+            parts(&f[..f.len() - 1]),
+            ["图像", "*.png;*.jpg", "压缩包", "*.zip", ""]
+        );
+    }
+}

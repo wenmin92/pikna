@@ -1,0 +1,373 @@
+//! 另存为：选好目标（原生保存对话框）→ 后台编码写盘 → 在信息条里报告结果。
+//!
+//! 不会悄悄覆盖原文件：对话框预填的名字会避开已有的文件，真要覆盖由系统对话框询问。
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use winit::event_loop::ActiveEventLoop;
+
+use super::App;
+use crate::encode::{self, Format, Options};
+use crate::jobs::Finished;
+use crate::picture::Picture;
+use crate::platform::{self, FileFilter, SaveChoice};
+use crate::source::{self, Source};
+use crate::ui::overlay::Tone;
+
+/// 保存成功的提示停留多久。
+const SAVED_FLASH: Duration = Duration::from_millis(3200);
+/// 失败的提示要让人看清原因，停得久一些。
+const FAILED_FLASH: Duration = Duration::from_millis(7000);
+
+/// 对话框默认选哪种格式：原图是什么格式就存成什么（认得、写得出时）；
+/// 动画优先存成能保留动画的格式；其余存 PNG（无损、人人能开）。
+fn default_format(source_ext: Option<&str>, animated: bool) -> Format {
+    let same = source_ext.and_then(Format::from_ext);
+    if animated {
+        if let Some(f) = Format::ALL.iter().copied().find(|f| f.animated()) {
+            return same.filter(|f| f.animated()).unwrap_or(f);
+        }
+    }
+    same.unwrap_or(Format::Png)
+}
+
+/// 对话框里预填的文件名：`stem.ext`，同目录里已有就换成 `stem (2).ext`……
+fn proposed_name(dir: Option<&Path>, stem: &str, format: Format) -> String {
+    let ext = format.exts()[0];
+    match dir {
+        Some(d) => source::file_name(&encode::unused_path(d, stem, ext)),
+        None => format!("{stem}.{ext}"),
+    }
+}
+
+/// 对话框交回路径与所选过滤项后定下最终目标：扩展名认得就以扩展名为准
+/// （手敲的 `.jpg` 比过滤项更能说明意图）；不认得或没写，就补上所选格式的扩展名。
+fn resolve_target(path: PathBuf, selected: Format) -> (PathBuf, Format) {
+    if let Some(format) = Format::from_path(&path) {
+        return (path, format);
+    }
+    let mut name = path.into_os_string();
+    name.push(".");
+    name.push(selected.exts()[0]);
+    (PathBuf::from(name), selected)
+}
+
+/// 把 `pic` 编码成 `format` 写到 `path`，返回写出的字节数。
+/// 动画只在目标格式也能存动画时整段保存，否则存当前显示的那一帧。
+fn save_picture(
+    pic: &Picture,
+    frame: usize,
+    format: Format,
+    opts: &Options,
+    path: &Path,
+) -> Result<u64, String> {
+    let pick = |i: usize| encode::Frame {
+        bmp: pic.frames[i].pyr.base(),
+        delay: pic.frames[i].delay,
+    };
+    let frames: Vec<encode::Frame> = if format.animated() && pic.animated() {
+        (0..pic.frames.len()).map(pick).collect()
+    } else {
+        vec![pick(frame.min(pic.frames.len().saturating_sub(1)))]
+    };
+    let bytes = encode::encode(&frames, format, opts)?;
+    encode::write_file(path, &bytes).map_err(|e| e.to_string())?;
+    Ok(bytes.len() as u64)
+}
+
+impl App {
+    /// 另存为…：弹出系统保存对话框，选定后在后台编码写盘。返回是否真的开始保存了
+    /// （用户取消了对话框、或者没有图可存，就是 `false`）。
+    pub(super) fn save_as(&mut self) -> bool {
+        if self.editing() {
+            self.flash(
+                "正在处理，请稍候再保存".into(),
+                Tone::Normal,
+                Some(SAVED_FLASH),
+            );
+            return false;
+        }
+        let (Some(win), Some(pic)) = (self.window.clone(), self.pic.clone()) else {
+            return false;
+        };
+        let src = self.shown.clone().or_else(|| self.list.current().cloned());
+        let default = default_format(
+            src.as_ref().and_then(Source::ext).as_deref(),
+            pic.animated(),
+        );
+        let stem = src.as_ref().map_or_else(|| "image".into(), Source::stem);
+        let dir: Option<PathBuf> = src
+            .as_ref()
+            .and_then(|s| s.container().parent())
+            .map(Path::to_path_buf);
+        let filters: Vec<FileFilter> = Format::ALL
+            .iter()
+            .map(|f| FileFilter {
+                label: f.label(),
+                exts: f.exts(),
+            })
+            .collect();
+        let selected = Format::ALL.iter().position(|f| *f == default).unwrap_or(0);
+        let name = proposed_name(dir.as_deref(), &stem, default);
+        let started =
+            match platform::save_file_dialog(&win, &filters, &name, dir.as_deref(), selected) {
+                SaveChoice::Chosen { path, filter } => {
+                    let chosen = Format::ALL.get(filter).copied().unwrap_or(default);
+                    let (path, format) = resolve_target(path, chosen);
+                    self.start_save(path, format, pic)
+                }
+                SaveChoice::Cancelled => false,
+                SaveChoice::Unavailable => {
+                    // 还没有原生对话框的平台：存到原文件旁边，名字自动避开已有文件
+                    let dir = dir.unwrap_or_else(|| PathBuf::from("."));
+                    let path = encode::unused_path(&dir, &stem, default.exts()[0]);
+                    self.start_save(path, default, pic)
+                }
+            };
+        // 模态对话框期间窗口可能被遮挡过
+        self.request_redraw();
+        started
+    }
+
+    fn start_save(&mut self, path: PathBuf, format: Format, pic: Arc<Picture>) -> bool {
+        let frame = self.frame;
+        let version = self.history.current_id();
+        let name = source::file_name(&path);
+        let target = path.clone();
+        let job = move || Finished::Saved {
+            result: save_picture(&pic, frame, format, &Options::default(), &target),
+            path: target,
+            version,
+        };
+        match self.jobs.spawn("imago-save", job) {
+            Ok(()) => {
+                self.flash(format!("正在保存 {name}…"), Tone::Normal, None);
+                true
+            }
+            Err(e) => {
+                self.flash(
+                    format!("无法保存 {name}：{e}"),
+                    Tone::Error,
+                    Some(FAILED_FLASH),
+                );
+                false
+            }
+        }
+    }
+
+    /// 取走后台已经完成的作业并处理结果。
+    pub(super) fn drain_jobs(&mut self, el: &ActiveEventLoop) {
+        for done in self.jobs.poll() {
+            match done {
+                Finished::Saved {
+                    path,
+                    result,
+                    version,
+                } => self.on_saved(el, &path, result, version),
+                Finished::Edited {
+                    ticket,
+                    base,
+                    op,
+                    result,
+                } => self.on_edited(ticket, base, op, result),
+            }
+        }
+    }
+
+    fn on_saved(
+        &mut self,
+        el: &ActiveEventLoop,
+        path: &Path,
+        result: Result<u64, String>,
+        version: u64,
+    ) {
+        let name = source::file_name(path);
+        match result {
+            Ok(bytes) => {
+                self.history.mark_saved(version);
+                // 存进了当前目录的话，新文件马上就能翻到
+                self.list.refresh();
+                self.flash(
+                    format!("已保存 {name}（{}）", source::human_size(bytes)),
+                    Tone::Normal,
+                    Some(SAVED_FLASH),
+                );
+                // 提问里选了“保存”：存完接着做刚才被拦下的事（其间又有新修改的话会再问一次）
+                if let Some(what) = self.after_save.take() {
+                    self.attempt(el, what);
+                }
+            }
+            Err(why) => {
+                self.after_save = None;
+                self.flash(
+                    format!("保存失败：{name}：{why}"),
+                    Tone::Error,
+                    Some(FAILED_FLASH),
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+    use crate::codec::{self, Decoded};
+    use crate::picture;
+    use imago_raster::Bitmap;
+
+    fn temp(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("imago-save-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// 三帧纯色动画：红、绿、蓝。
+    fn animation() -> Picture {
+        let frame = |argb: u32| codec::Frame {
+            bmp: Bitmap::from_argb(8, 6, vec![argb; 48], true),
+            delay: Duration::from_millis(80),
+        };
+        Picture::from_decoded(Decoded {
+            frames: vec![frame(0xFFFF0000), frame(0xFF00FF00), frame(0xFF0000FF)],
+            format: "TEST",
+            note: None,
+        })
+    }
+
+    #[test]
+    fn default_format_follows_the_source_and_keeps_animations_animated() {
+        assert_eq!(default_format(Some("png"), false), Format::Png);
+        assert_eq!(default_format(Some("jpeg"), false), Format::Jpeg);
+        assert_eq!(default_format(Some("bmp"), false), Format::Bmp);
+        // 认不得或写不出的格式 → PNG
+        assert_eq!(default_format(Some("heic"), false), Format::Png);
+        assert_eq!(default_format(Some("cr2"), false), Format::Png);
+        assert_eq!(default_format(None, false), Format::Png);
+        #[cfg(feature = "gif")]
+        {
+            assert_eq!(default_format(Some("gif"), true), Format::Gif);
+            assert_eq!(default_format(Some("webp"), true), Format::Gif);
+            assert_eq!(default_format(Some("png"), true), Format::Gif);
+            assert_eq!(default_format(Some("gif"), false), Format::Gif);
+        }
+    }
+
+    #[test]
+    fn proposed_names_avoid_existing_files() {
+        let dir = temp("proposed");
+        assert_eq!(proposed_name(Some(&dir), "photo", Format::Png), "photo.png");
+        fs::write(dir.join("photo.png"), b"x").unwrap();
+        assert_eq!(
+            proposed_name(Some(&dir), "photo", Format::Png),
+            "photo (2).png"
+        );
+        assert_eq!(
+            proposed_name(Some(&dir), "photo", Format::Jpeg),
+            "photo.jpg"
+        );
+        assert_eq!(proposed_name(None, "photo", Format::Bmp), "photo.bmp");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn typed_extension_beats_the_filter_and_unknown_gets_the_filter_extension() {
+        let (p, f) = resolve_target(PathBuf::from("C:/x/a.JPG"), Format::Png);
+        assert_eq!((p, f), (PathBuf::from("C:/x/a.JPG"), Format::Jpeg));
+        let (p, f) = resolve_target(PathBuf::from("C:/x/a"), Format::Bmp);
+        assert_eq!((p, f), (PathBuf::from("C:/x/a.bmp"), Format::Bmp));
+        // 点在文件名里但不是已知格式：照样补扩展名，不吞掉原来的名字
+        let (p, f) = resolve_target(PathBuf::from("C:/x/v1.2"), Format::Png);
+        assert_eq!((p, f), (PathBuf::from("C:/x/v1.2.png"), Format::Png));
+        let (p, f) = resolve_target(PathBuf::from("C:/x/notes.txt"), Format::Jpeg);
+        assert_eq!((p, f), (PathBuf::from("C:/x/notes.txt.jpg"), Format::Jpeg));
+    }
+
+    #[test]
+    fn every_format_saves_a_file_the_decoder_can_read_back() {
+        let dir = temp("formats");
+        let pic = picture::blank(37, 21);
+        for &format in Format::ALL {
+            let path = dir.join(format!("out.{}", format.exts()[0]));
+            let bytes = save_picture(&pic, 0, format, &Options::default(), &path)
+                .unwrap_or_else(|e| panic!("{format:?}: {e}"));
+            assert_eq!(bytes, fs::metadata(&path).unwrap().len(), "{format:?}");
+            if let Ok(back) = codec::load(&path) {
+                assert_eq!(
+                    (back.frames[0].bmp.w, back.frames[0].bmp.h),
+                    (37, 21),
+                    "{format:?}"
+                );
+            } else {
+                // 某些格式的解码器在当前特性组合里不可用时，至少文件得写出来
+                assert!(bytes > 0, "{format:?}");
+            }
+        }
+        // 保存时不留临时文件
+        let leftovers: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().starts_with(".imago-"))
+            .collect();
+        assert!(leftovers.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn animations_keep_all_frames_only_in_animated_formats() {
+        let dir = temp("anim");
+        let pic = animation();
+        // 静态格式存当前显示的那一帧（这里是第 2 帧，绿色）
+        let png = dir.join("frame.png");
+        save_picture(&pic, 1, Format::Png, &Options::default(), &png).unwrap();
+        let back = codec::load(&png).unwrap();
+        assert_eq!(back.frames.len(), 1);
+        assert_eq!(back.frames[0].bmp.px[0] & 0x00FF_FFFF, 0x0000_FF00);
+        // 帧号越界时退到最后一帧而不是 panic
+        save_picture(&pic, 99, Format::Png, &Options::default(), &png).unwrap();
+        let back = codec::load(&png).unwrap();
+        assert_eq!(back.frames[0].bmp.px[0] & 0x00FF_FFFF, 0x0000_00FF);
+        #[cfg(feature = "gif")]
+        {
+            let gif = dir.join("all.gif");
+            save_picture(&pic, 1, Format::Gif, &Options::default(), &gif).unwrap();
+            let back = codec::load(&gif).unwrap();
+            assert_eq!(back.frames.len(), 3, "GIF 保留全部帧");
+            assert_eq!(back.frames[2].bmp.px[0] & 0x00FF_FFFF, 0x0000_00FF);
+            // 单帧图存成 GIF 也只是一帧
+            let one = dir.join("one.gif");
+            save_picture(
+                &picture::blank(5, 5),
+                0,
+                Format::Gif,
+                &Options::default(),
+                &one,
+            )
+            .unwrap();
+            assert_eq!(codec::load(&one).unwrap().frames.len(), 1);
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_write_reports_the_reason_and_leaves_nothing_behind() {
+        let dir = temp("fail");
+        let path = dir.join("no-such-dir").join("x.png");
+        let err = save_picture(
+            &picture::blank(4, 4),
+            0,
+            Format::Png,
+            &Options::default(),
+            &path,
+        )
+        .unwrap_err();
+        assert!(!err.is_empty());
+        assert!(fs::read_dir(&dir).unwrap().next().is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

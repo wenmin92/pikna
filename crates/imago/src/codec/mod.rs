@@ -1,0 +1,525 @@
+//! 解码入口：按文件头（扩展名只做辅助）识别格式，输出预乘 ARGB 位图，可含多帧（动画）。
+//!
+//! 内置解码器是纯 Rust 实现，按特性开关编译，不依赖系统库；内置覆盖不到、
+//! 或内置解码失败时，在 Windows 上回退到系统的 WIC 解码器
+//! （HEIC / AVIF / 相机原片等取决于系统里装了哪些编解码器）。
+
+mod anim;
+mod exif;
+#[cfg(feature = "gif")]
+mod gif;
+mod jpeg;
+#[cfg(feature = "jxl")]
+mod jxl;
+#[cfg(feature = "legacy")]
+mod legacy;
+mod png;
+#[cfg(feature = "raw")]
+mod raw;
+#[cfg(feature = "tiff")]
+mod tiff;
+#[cfg(feature = "webp")]
+mod webp;
+#[cfg(windows)]
+mod wic;
+
+#[cfg(test)]
+mod fixture_tests;
+
+use std::fmt;
+use std::path::Path;
+use std::time::Duration;
+
+use imago_raster::Bitmap;
+
+/// 单张图像像素数上限，防止损坏文件申请超大内存（约 2.7 亿像素）。
+pub(crate) const MAX_PIXELS: usize = 1 << 28;
+
+pub struct Frame {
+    pub bmp: Bitmap,
+    /// 本帧显示时长；静态图像无意义。
+    pub delay: Duration,
+}
+
+pub struct Decoded {
+    /// 至少一帧；多于一帧即动画。
+    pub frames: Vec<Frame>,
+    pub format: &'static str,
+    /// 需要告知用户的情况（例如动画被截断）。
+    pub note: Option<String>,
+}
+
+impl Decoded {
+    fn still(format: &'static str, bmp: Bitmap) -> Self {
+        Self {
+            frames: vec![Frame {
+                bmp,
+                delay: Duration::ZERO,
+            }],
+            format,
+            note: None,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum Error {
+    /// 文件头不属于任何已启用的内置格式。
+    Unrecognized,
+    /// 格式已识别，但解码失败（文件损坏，或用到了不支持的特性）。
+    Failed(String),
+}
+
+/// `map_err(fail("PNG"))`：给底层错误加上格式名。
+pub(crate) fn fail<E: fmt::Display>(format: &'static str) -> impl FnOnce(E) -> Error {
+    move |e| Error::Failed(format!("{format}: {e}"))
+}
+
+/// 同 [`fail`]，用于只实现了 `Debug` 的错误类型。
+pub(crate) fn fail_debug<E: fmt::Debug>(format: &'static str) -> impl FnOnce(E) -> Error {
+    move |e| Error::Failed(format!("{format}: {e:?}"))
+}
+
+/// 校验尺寸，避免申请超大内存。
+pub(crate) fn check_size(w: usize, h: usize) -> Result<(), Error> {
+    if w == 0 || h == 0 {
+        return Err(Error::Failed("图像尺寸为 0".into()));
+    }
+    w.checked_mul(h)
+        .filter(|&n| n <= MAX_PIXELS)
+        .map(|_| ())
+        .ok_or_else(|| Error::Failed("图像尺寸过大".into()))
+}
+
+/// 校验尺寸与缓冲区长度，避免位图构造时越界。
+pub(crate) fn check(w: usize, h: usize, channels: usize, len: usize) -> Result<(), Error> {
+    check_size(w, h)?;
+    if len < w * h * channels {
+        return Err(Error::Failed("解码数据不完整".into()));
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind {
+    Png,
+    Jpeg,
+    #[cfg(feature = "gif")]
+    Gif,
+    #[cfg(feature = "webp")]
+    Webp,
+    #[cfg(feature = "legacy")]
+    Legacy(legacy::Format),
+    #[cfg(feature = "tiff")]
+    Tiff,
+    #[cfg(feature = "jxl")]
+    Jxl,
+    /// 内置解码器处理不了、只能交给系统解码器的格式（HEIF / AVIF / JPEG XR）。
+    System,
+}
+
+/// 内嵌预览长边达到这个像素数才算“够看”，不够就改用系统解码器解完整图像。
+const USABLE_PREVIEW_EDGE: usize = 1000;
+
+/// 相机原片：多为 TIFF 容器，内置 TIFF 解码器只会读到缩略图，所以单独处理：
+/// 取内嵌的 JPEG 预览，或交给系统解码器。
+const RAW_EXTS: &[&str] = &[
+    "3fr", "ari", "arw", "bay", "cap", "cr2", "cr3", "crw", "dcr", "dcs", "dng", "drf", "eip",
+    "erf", "fff", "iiq", "k25", "kdc", "mdc", "mef", "mos", "mrw", "nef", "nrw", "orf", "ori",
+    "pef", "ptx", "pxn", "raf", "raw", "rw2", "rwl", "sr2", "srf", "srw", "x3f",
+];
+
+/// 其余只有系统解码器能处理的容器。
+const SYSTEM_EXTS: &[&str] = &["heic", "heif", "hif", "avif", "avifs", "jxr", "wdp", "hdp"];
+
+fn is_raw_ext(ext: &str) -> bool {
+    RAW_EXTS.contains(&ext)
+}
+
+fn is_system_ext(ext: &str) -> bool {
+    is_raw_ext(ext) || SYSTEM_EXTS.contains(&ext)
+}
+
+const LEGACY_EXTS: &[&str] = &[
+    "bmp", "dib", "ico", "cur", "tga", "pbm", "pgm", "ppm", "pnm", "pam", "qoi",
+];
+
+/// 当前构建能打开的全部扩展名（小写）：对话框过滤器与列目录共用同一份清单。
+/// 某个特性被关掉，对应格式的扩展名就不在里面；Windows 上系统解码器另外带来 HEIF / AVIF / JPEG XR
+/// 以及全部相机原片格式。
+pub fn image_exts() -> impl Iterator<Item = &'static str> {
+    let groups: [(&[&str], bool); 8] = [
+        (&["png", "apng", "jpg", "jpeg", "jpe", "jfif"], true),
+        (&["gif"], cfg!(feature = "gif")),
+        (&["webp"], cfg!(feature = "webp")),
+        (LEGACY_EXTS, cfg!(feature = "legacy")),
+        (&["tif", "tiff"], cfg!(feature = "tiff")),
+        (&["jxl"], cfg!(feature = "jxl")),
+        (RAW_EXTS, cfg!(feature = "raw") || cfg!(windows)),
+        (SYSTEM_EXTS, cfg!(windows)),
+    ];
+    groups
+        .into_iter()
+        .filter(|(_, on)| *on)
+        .flat_map(|(list, _)| list.iter().copied())
+}
+
+/// 列目录时是否把该扩展名当作图像（打开时仍以文件头为准）。
+pub fn is_image_ext(ext: &str) -> bool {
+    image_exts().any(|e| e.eq_ignore_ascii_case(ext))
+}
+
+const PNG_MAGIC: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+const JPEG_MAGIC: &[u8] = &[0xFF, 0xD8, 0xFF];
+#[cfg(feature = "jxl")]
+const JXL_BOX_MAGIC: &[u8] = &[
+    0, 0, 0, 0x0C, b'J', b'X', b'L', b' ', 0x0D, 0x0A, 0x87, 0x0A,
+];
+
+/// 按文件头识别格式；TGA 没有文件头，只能参考扩展名。
+#[cfg_attr(not(feature = "legacy"), allow(unused_variables))]
+fn sniff(data: &[u8], ext: Option<&str>) -> Option<Kind> {
+    if data.starts_with(PNG_MAGIC) {
+        return Some(Kind::Png);
+    }
+    if data.starts_with(JPEG_MAGIC) {
+        return Some(Kind::Jpeg);
+    }
+    #[cfg(feature = "gif")]
+    {
+        if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
+            return Some(Kind::Gif);
+        }
+    }
+    #[cfg(feature = "webp")]
+    {
+        if data.len() >= 12 && &data[..4] == b"RIFF" && &data[8..12] == b"WEBP" {
+            return Some(Kind::Webp);
+        }
+    }
+    #[cfg(feature = "legacy")]
+    {
+        use legacy::Format;
+        if data.starts_with(b"BM") {
+            return Some(Kind::Legacy(Format::Bmp));
+        }
+        // 图标：00 00 01 00；光标：00 00 02 00（与 TGA 头撞车，须由扩展名确认）
+        if data.starts_with(&[0, 0, 1, 0])
+            || (data.starts_with(&[0, 0, 2, 0]) && ext == Some("cur"))
+        {
+            return Some(Kind::Legacy(Format::Ico));
+        }
+        if data.starts_with(b"qoif") {
+            return Some(Kind::Legacy(Format::Qoi));
+        }
+        if let [b'P', b'1'..=b'7', sep, ..] = data {
+            if matches!(sep, b' ' | b'\t' | b'\n' | b'\r') {
+                return Some(Kind::Legacy(Format::Pnm));
+            }
+        }
+        if ext == Some("tga") {
+            return Some(Kind::Legacy(Format::Tga));
+        }
+    }
+    #[cfg(feature = "tiff")]
+    {
+        // 经典 TIFF 与 BigTIFF
+        if matches!(
+            data.get(..4),
+            Some(b"II*\0" | b"MM\0*" | b"II+\0" | b"MM\0+")
+        ) {
+            return Some(Kind::Tiff);
+        }
+    }
+    #[cfg(feature = "jxl")]
+    {
+        if data.starts_with(&[0xFF, 0x0A]) || data.starts_with(JXL_BOX_MAGIC) {
+            return Some(Kind::Jxl);
+        }
+    }
+    // ISO BMFF：HEIC / HEIF / AVIF
+    if data.get(4..8) == Some(b"ftyp") {
+        const BRANDS: &[&[u8; 4]] = &[
+            b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"hevm", b"hevs", b"mif1",
+            b"msf1", b"avif", b"avis",
+        ];
+        if data
+            .get(8..12)
+            .is_some_and(|b| BRANDS.iter().any(|x| &x[..] == b))
+        {
+            return Some(Kind::System);
+        }
+    }
+    // JPEG XR
+    if data.starts_with(&[b'I', b'I', 0xBC]) {
+        return Some(Kind::System);
+    }
+    None
+}
+
+fn decode_hint(data: &[u8], ext: Option<&str>) -> Result<Decoded, Error> {
+    match sniff(data, ext).ok_or(Error::Unrecognized)? {
+        Kind::Png => png::decode(data),
+        Kind::Jpeg => jpeg::decode(data),
+        #[cfg(feature = "gif")]
+        Kind::Gif => gif::decode(data),
+        #[cfg(feature = "webp")]
+        Kind::Webp => webp::decode(data),
+        #[cfg(feature = "legacy")]
+        Kind::Legacy(format) => legacy::decode(data, format),
+        #[cfg(feature = "tiff")]
+        Kind::Tiff => tiff::decode(data),
+        #[cfg(feature = "jxl")]
+        Kind::Jxl => jxl::decode(data),
+        Kind::System => Err(Error::Unrecognized),
+    }
+}
+
+/// 只用内置解码器解码内存中的数据。
+#[cfg(test)]
+fn decode(data: &[u8]) -> Result<Decoded, Error> {
+    decode_hint(data, None)
+}
+
+#[cfg(windows)]
+fn system(path: &Path) -> Result<Decoded, String> {
+    wic::decode(path)
+}
+
+#[cfg(not(windows))]
+fn system(_path: &Path) -> Result<Decoded, String> {
+    Err("无法识别的图像格式".into())
+}
+
+#[cfg(windows)]
+fn system_bytes(data: &[u8], ext: Option<&str>) -> Result<Decoded, String> {
+    wic::decode_bytes(data, ext)
+}
+
+#[cfg(not(windows))]
+fn system_bytes(_data: &[u8], _ext: Option<&str>) -> Result<Decoded, String> {
+    Err("无法识别的图像格式".into())
+}
+
+/// 相机原片：内嵌预览够大就直接用（瞬间打开，各平台一致）；太小或没有，
+/// 就让系统解码器去解完整图像；系统解码器也不行，再退回那张小预览。
+fn pick_raw(
+    preview: Result<Decoded, Error>,
+    system: impl FnOnce() -> Result<Decoded, String>,
+) -> Result<Decoded, String> {
+    match preview {
+        Ok(d) if d.frames[0].bmp.w.max(d.frames[0].bmp.h) >= USABLE_PREVIEW_EDGE => Ok(d),
+        Ok(small) => Ok(system().unwrap_or(small)),
+        Err(first) => system().map_err(|sys| match first {
+            // 取不到预览：系统给出的原因更有参考价值
+            Error::Unrecognized => sys,
+            // 预览存在但解不开：具体原因更有参考价值
+            Error::Failed(msg) => msg,
+        }),
+    }
+}
+
+fn load_raw_bytes(data: &[u8], ext: Option<&str>) -> Result<Decoded, String> {
+    #[cfg(feature = "raw")]
+    let preview = raw::decode_bytes(data);
+    #[cfg(not(feature = "raw"))]
+    let preview = Err(Error::Unrecognized);
+    pick_raw(preview, || system_bytes(data, ext))
+}
+
+fn load_raw(path: &Path) -> Result<Decoded, String> {
+    #[cfg(feature = "raw")]
+    let preview = raw::decode(path);
+    #[cfg(not(feature = "raw"))]
+    let preview = Err(Error::Unrecognized);
+    pick_raw(preview, || system(path))
+}
+
+/// 读取并解码一个文件。
+///
+/// 相机原片见 [`pick_raw`]；HEIF / AVIF 等内置解码不了的格式直接交给系统解码器；
+/// 其余先用内置解码器，内置不认识或解码失败时再回退到系统解码器。
+pub fn load(path: &Path) -> Result<Decoded, String> {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    let ext = ext.as_deref();
+    if ext.is_some_and(is_raw_ext) {
+        return load_raw(path);
+    }
+    if ext.is_some_and(is_system_ext) {
+        return system(path);
+    }
+    let data = std::fs::read(path).map_err(|e| format!("读取失败: {e}"))?;
+    match decode_hint(&data, ext) {
+        Ok(d) => Ok(d),
+        Err(first) => match system(path) {
+            Ok(d) => Ok(d),
+            Err(sys) => Err(match first {
+                // 内置不认识：系统给出的原因更有参考价值
+                Error::Unrecognized => sys,
+                // 已识别但失败：内置的具体原因更有参考价值
+                Error::Failed(msg) => msg,
+            }),
+        },
+    }
+}
+
+/// 解码已经在内存里的数据（例如压缩包里读出的条目）。
+///
+/// `name` 只用来取扩展名做辅助判断，路由规则与 [`load`] 相同。
+pub fn load_bytes(data: &[u8], name: &str) -> Result<Decoded, String> {
+    let ext = name
+        .rsplit('/')
+        .next()
+        .and_then(|file| file.rsplit_once('.'))
+        .map(|(_, e)| e.to_ascii_lowercase());
+    let ext = ext.as_deref();
+    if ext.is_some_and(is_raw_ext) {
+        return load_raw_bytes(data, ext);
+    }
+    if ext.is_some_and(is_system_ext) {
+        return system_bytes(data, ext);
+    }
+    match decode_hint(data, ext) {
+        Ok(d) => Ok(d),
+        Err(first) => system_bytes(data, ext).map_err(|sys| match first {
+            Error::Unrecognized => sys,
+            Error::Failed(msg) => msg,
+        }),
+    }
+}
+
+/// 测试用：在 JPEG 的 SOI 之后插入一个只含方向标签的 EXIF APP1 段。
+#[cfg(test)]
+pub(crate) fn jpeg_with_orientation(jpeg: &[u8], orientation: u16) -> Vec<u8> {
+    let mut tiff = vec![
+        b'I', b'I', 42, 0, 8, 0, 0, 0, 1, 0, 0x12, 0x01, 3, 0, 1, 0, 0, 0,
+    ];
+    tiff.extend_from_slice(&orientation.to_le_bytes());
+    tiff.extend_from_slice(&[0, 0, 0, 0, 0, 0]); // 值字段补齐 + 下一个 IFD 偏移
+    let mut seg = b"Exif\0\0".to_vec();
+    seg.extend(tiff);
+    let mut out = vec![0xFF, 0xD8, 0xFF, 0xE1];
+    out.extend(((seg.len() + 2) as u16).to_be_bytes());
+    out.extend(seg);
+    out.extend(&jpeg[2..]);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn one(d: Decoded) -> Bitmap {
+        assert_eq!(d.frames.len(), 1);
+        d.frames.into_iter().next().unwrap().bmp
+    }
+
+    #[test]
+    fn jpeg_decodes_gradient() {
+        let b = one(decode(include_bytes!("../../tests/fixtures/gradient.jpg")).unwrap());
+        assert_eq!((b.w, b.h), (16, 8));
+        assert!(b.opaque);
+    }
+
+    #[test]
+    fn jpeg_exif_orientation_rotates_dimensions() {
+        let plain = include_bytes!("../../tests/fixtures/gradient.jpg");
+        // 16x8 的图像带 EXIF 方向 6（顺时针 90°），显示尺寸应为 8x16
+        let b = one(decode(&jpeg_with_orientation(plain, 6)).unwrap());
+        assert_eq!((b.w, b.h), (8, 16));
+        // 方向 1 保持原样
+        let b = one(decode(&jpeg_with_orientation(plain, 1)).unwrap());
+        assert_eq!((b.w, b.h), (16, 8));
+    }
+
+    #[test]
+    fn rejects_unknown_and_truncated() {
+        assert!(matches!(decode(b"not an image"), Err(Error::Unrecognized)));
+        assert!(matches!(decode(&PNG_MAGIC[..4]), Err(Error::Unrecognized)));
+        assert!(matches!(decode(PNG_MAGIC), Err(Error::Failed(_))));
+        assert!(matches!(
+            decode(&[0xFF, 0xD8, 0xFF, 0xE0]),
+            Err(Error::Failed(_))
+        ));
+        assert!(matches!(decode(&[]), Err(Error::Unrecognized)));
+    }
+
+    #[test]
+    fn heif_family_is_routed_to_system_decoder() {
+        let mut heic = vec![0, 0, 0, 0x18];
+        heic.extend_from_slice(b"ftypheic");
+        assert_eq!(sniff(&heic, None), Some(Kind::System));
+        let mut avif = vec![0, 0, 0, 0x1C];
+        avif.extend_from_slice(b"ftypavif");
+        assert_eq!(sniff(&avif, None), Some(Kind::System));
+        // 内置解码器明确放弃，交给系统
+        assert!(matches!(decode(&heic), Err(Error::Unrecognized)));
+        // 其他 ftyp 品牌（如 MP4）不是图像
+        let mut mp4 = vec![0, 0, 0, 0x18];
+        mp4.extend_from_slice(b"ftypisom");
+        assert_eq!(sniff(&mp4, None), None);
+    }
+
+    fn blank(w: usize, h: usize, format: &'static str) -> Decoded {
+        Decoded::still(
+            format,
+            Bitmap::from_argb(w, h, vec![0xFF00_0000; w * h], true),
+        )
+    }
+
+    #[test]
+    fn raw_policy_prefers_usable_preview_then_system_then_small_preview() {
+        // 够大的预览：根本不碰系统解码器
+        let d = pick_raw(Ok(blank(1620, 1080, "预览")), || {
+            panic!("不该调用系统解码器")
+        })
+        .unwrap();
+        assert_eq!(d.format, "预览");
+        // 太小：系统解码器能解就用系统的完整图像
+        let d = pick_raw(Ok(blank(160, 120, "预览")), || Ok(blank(60, 40, "系统"))).unwrap();
+        assert_eq!(d.format, "系统");
+        // 太小且系统解码器也不行：退回小预览
+        let d = pick_raw(Ok(blank(160, 120, "预览")), || Err("没有解码器".into())).unwrap();
+        assert_eq!(d.format, "预览");
+        // 没有预览：用系统解码器的结果或错误
+        let d = pick_raw(Err(Error::Unrecognized), || Ok(blank(60, 40, "系统"))).unwrap();
+        assert_eq!(d.format, "系统");
+        let e = pick_raw(Err(Error::Unrecognized), || Err("系统说不行".into()));
+        assert_eq!(e.err().unwrap(), "系统说不行");
+        // 预览存在但损坏：报预览的具体原因
+        let e = pick_raw(Err(Error::Failed("预览坏了".into())), || {
+            Err("系统说不行".into())
+        });
+        assert_eq!(e.err().unwrap(), "预览坏了");
+    }
+
+    #[test]
+    fn extension_lists_cover_raw_and_system_formats() {
+        for e in ["png", "JPG", "jpeg", "apng"] {
+            assert!(is_image_ext(e), "{e}");
+        }
+        assert!(!is_image_ext("txt"));
+        assert!(!is_image_ext(""));
+        // 相机原片靠内嵌预览（raw 特性）或系统解码器；HEIC 等只有系统解码器能处理
+        assert_eq!(is_image_ext("dng"), cfg!(windows) || cfg!(feature = "raw"));
+        assert_eq!(is_image_ext("HEIC"), cfg!(windows));
+        assert!(is_system_ext("cr2") && is_system_ext("avif") && !is_system_ext("jpg"));
+    }
+
+    #[test]
+    fn image_exts_are_lowercase_unique_and_agree_with_the_predicate() {
+        let all: Vec<&str> = image_exts().collect();
+        assert!(all.contains(&"png") && all.contains(&"jpg"));
+        let mut sorted = all.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), all.len(), "扩展名清单里有重复项");
+        for e in &all {
+            assert_eq!(*e, e.to_ascii_lowercase());
+            assert!(is_image_ext(e) && is_image_ext(&e.to_ascii_uppercase()));
+        }
+    }
+}

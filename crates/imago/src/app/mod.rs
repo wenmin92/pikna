@@ -1,0 +1,433 @@
+//! 应用状态与事件处理。
+//!
+//! 交互约定（沿用 Vieas 的手感）：
+//! - 可以直接打开图像、文件夹与压缩包；压缩包里的图像和普通文件一样翻页、预读；
+//! - 窗口随图像大小自动调整（超出工作区时才出现滚动）；
+//! - 滚轮缩放，以光标下的图像点为锚点；中键在 100% / 适应屏幕之间切换；
+//! - 左键拖动图像 = 移动窗口；右键拖动 = 滚动图像；右键单击 = 菜单；
+//! - 左键双击 = 退出；
+//! - 指针碰到窗口顶边时露出工具栏，离开后自动收起；
+//! - 全屏时窗口固定为整块显示器，左键也能拖动图像，双击退出全屏；
+//! - 交互期间用快速重采样，停手后补一次高质量重采样。
+//!
+//! 解码全在后台线程：翻页时先留着旧图，新图好了再换；相邻的图提前解码好放进缓存。
+//! 窗口没有标题栏，文件信息、载入进度与错误都画在窗口里。
+
+mod actions;
+mod chrome;
+mod content;
+mod draw;
+mod editing;
+mod input;
+mod save;
+mod tools;
+mod zoom;
+
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use imago_raster::Quality;
+use winit::application::ApplicationHandler;
+use winit::dpi::{PhysicalPosition, PhysicalSize};
+use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
+use winit::keyboard::ModifiersState;
+#[cfg(windows)]
+use winit::platform::windows::WindowAttributesExtWindows;
+use winit::window::{CursorIcon, Window, WindowId};
+
+use crate::cache::Cache;
+use crate::edit::{EditOp, History};
+use crate::folder::{kind_of, FileList, Kind};
+use crate::jobs::Jobs;
+use crate::loader::Loader;
+use crate::picture::Picture;
+use crate::platform;
+use crate::source::{self, Source};
+use crate::ui::overlay::Tone;
+use crate::ui::text::Text;
+use crate::view::View;
+
+use self::chrome::Chrome;
+use self::editing::{Modal, Pending};
+use self::tools::Tool;
+
+const BG: u32 = 0xFF1B1B1B;
+const BORDER: u32 = 0xFF4C9AFF;
+const BORDER_WIDTH: usize = 2;
+const HQ_DELAY: Duration = Duration::from_millis(140);
+/// 动画落后于计划超过这个时间就放弃追赶，从当前时刻重新计时。
+const CATCH_UP_LIMIT: Duration = Duration::from_millis(500);
+const DRAG_THRESHOLD: f64 = 4.0;
+const MIN_WIN: (f64, f64) = (160.0, 120.0);
+const EMPTY_WIN: (f64, f64) = (640.0, 480.0);
+/// 已解码图像缓存的内存上限。
+const CACHE_BUDGET: usize = 512 << 20;
+/// 超过这个大小的文件不预读（解出来动辄几百 MB）。
+const PRELOAD_MAX_FILE: u64 = 48 << 20;
+/// 解码超过这个时间还没好，就告诉用户在载入。
+const LOADING_HINT_DELAY: Duration = Duration::from_millis(250);
+const INFO_TOAST: Duration = Duration::from_millis(2200);
+const ZOOM_TOAST: Duration = Duration::from_millis(1100);
+/// 界面正文字号（100% 缩放下的像素数）。
+const BASE_EM: f64 = 14.0;
+
+/// 后台线程通过事件循环代理通知主线程。
+#[derive(Debug)]
+pub enum UserEvent {
+    /// 有解码结果可取。
+    Decoded,
+    /// 有后台作业（保存、转换）做完了。
+    JobDone,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ToastKind {
+    /// 文件名、序号、格式与缩放。
+    Info,
+    /// 只有缩放比例。
+    Zoom,
+}
+
+#[derive(Clone, Copy)]
+struct Toast {
+    kind: ToastKind,
+    until: Instant,
+}
+
+/// 信息条上的一条消息（保存进度与结果）：压过平时的文件信息，到期自动消失。
+struct Flash {
+    text: String,
+    tone: Tone,
+    /// 到期时刻；`None` 表示一直留到被新消息替换（例如“正在保存…”）。
+    until: Option<Instant>,
+}
+
+#[derive(Clone, Copy)]
+enum Drag {
+    Idle,
+    /// 左键已按下，尚未超过拖动阈值（松开即算一次点击）。
+    LeftPending {
+        start: (f64, f64),
+    },
+    /// 右键已按下，尚未超过拖动阈值（松开即弹出菜单）。
+    RightPending {
+        start: (f64, f64),
+    },
+    /// 拖动中：滚动图像。右键随时可以；左键只在全屏时（窗口不能移动）。
+    Panning {
+        last: (f64, f64),
+        button: MouseButton,
+    },
+}
+
+pub struct App {
+    window: Option<Rc<Window>>,
+    surface: Option<softbuffer::Surface<Rc<Window>, Rc<Window>>>,
+    /// 第一张图（或错误、占位）准备好之前窗口保持隐藏，免得先闪一下空窗口。
+    visible: bool,
+    list: FileList,
+    loader: Loader,
+    /// 保存、编辑这类耗时的事交给后台线程。
+    jobs: Jobs,
+    /// 当前图的撤销/重做历史与保存状态。
+    history: History,
+    /// 后台正在做的那一步编辑的开始时刻。
+    edit_busy: Option<Instant>,
+    /// 最近一次发出的编辑编号；只有编号对得上的结果才会被采用。
+    edit_ticket: u64,
+    /// “正在处理…”的提示是否已经出现过。
+    busy_hinted: bool,
+    /// 上一步还没做完时排着的后续编辑。
+    edit_queue: VecDeque<EditOp>,
+    /// 被“有未保存的修改”拦下的提问；开着时其他操作都不响应。
+    modal: Option<Modal>,
+    /// 打开着的编辑工具面板（缩放等）；开着时键盘与指针先给面板。
+    tool: Option<Tool>,
+    /// 窗口现在用的光标（只有编辑工具会换）。
+    cursor_icon: CursorIcon,
+    /// 保存成功后要接着做的事（提问里选了“保存”）。
+    after_save: Option<Pending>,
+    cache: Cache,
+    pic: Option<Arc<Picture>>,
+    /// 屏幕上显示的图像（缓存淘汰时要留着它）。
+    shown: Option<Source>,
+    /// 当前动画帧；静态图像恒为 0。
+    frame: usize,
+    /// 当前列表项打不开：（标题，原因）。此时不显示图像。
+    error: Option<(String, String)>,
+    /// 正在等后台解码的图像。
+    wanted: Option<Source>,
+    waiting_since: Option<Instant>,
+    /// “正在载入”的提示是否已经触发过。
+    loading_shown: bool,
+    view: View,
+    /// 全屏中：窗口固定为整块显示器，缩放只改视图，不再调整窗口。
+    fullscreen: bool,
+    /// 视图还没被用户缩放或平移过：窗口大小变化（例如刚进入全屏）时可以放心重新居中。
+    view_pristine: bool,
+    /// 自动隐藏的工具栏。
+    chrome: Chrome,
+    cursor: (f64, f64),
+    inside: bool,
+    mods: ModifiersState,
+    drag: Drag,
+    last_click: Option<(Instant, (f64, f64))>,
+    quality: Quality,
+    hq_at: Option<Instant>,
+    /// 动画下一帧的计划显示时刻；静态图像为 `None`。
+    anim_at: Option<Instant>,
+    /// 最近一次翻页的方向，预读先照顾这一侧。
+    nav_dir: isize,
+    text: Text,
+    scale: f64,
+    toast: Option<Toast>,
+    /// 保存进度与结果的提示。
+    flash: Option<Flash>,
+    /// 常驻信息条（`I` 键切换）。
+    show_info: bool,
+}
+
+fn dist(a: (f64, f64), b: (f64, f64)) -> f64 {
+    ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
+}
+
+/// 文件、文件夹或压缩包整个打不开时错误面板的标题。
+fn open_failed_title(path: &Path) -> String {
+    format!("无法打开 {}", source::file_name(path))
+}
+
+impl App {
+    pub fn new(path: Option<PathBuf>, proxy: EventLoopProxy<UserEvent>) -> Self {
+        let jobs_proxy = proxy.clone();
+        let loader = Loader::new(move || {
+            let _ = proxy.send_event(UserEvent::Decoded);
+        });
+        let jobs = Jobs::new(move || {
+            let _ = jobs_proxy.send_event(UserEvent::JobDone);
+        });
+        let path = path.map(|p| std::path::absolute(&p).unwrap_or(p));
+        // 单个图像文件：先发出解码请求，再去列目录、建窗口，解码与窗口创建并行进行
+        let early = path
+            .as_deref()
+            .filter(|p| kind_of(p) == Kind::Image)
+            .map(Source::file);
+        if let Some(src) = &early {
+            loader.request(src);
+        }
+        let mut error = None;
+        let list = match &path {
+            None => FileList::default(),
+            Some(p) => FileList::open(p).unwrap_or_else(|why| {
+                error = Some((open_failed_title(p), why));
+                FileList::default()
+            }),
+        };
+        let wanted = list.current().cloned();
+        if wanted != early {
+            // 压缩包与文件夹要列完才知道看哪张；或列表里的写法与命令行不同（例如大小写）：
+            // 缓存按路径记，以列表为准
+            if let Some(w) = &wanted {
+                loader.request(w);
+            }
+        }
+        Self {
+            window: None,
+            surface: None,
+            visible: false,
+            list,
+            loader,
+            jobs,
+            history: History::default(),
+            edit_busy: None,
+            edit_ticket: 0,
+            tool: None,
+            cursor_icon: CursorIcon::Default,
+            busy_hinted: false,
+            edit_queue: VecDeque::new(),
+            modal: None,
+            after_save: None,
+            cache: Cache::new(CACHE_BUDGET),
+            pic: None,
+            shown: None,
+            frame: 0,
+            error,
+            waiting_since: wanted.is_some().then(Instant::now),
+            wanted,
+            loading_shown: false,
+            view: View {
+                zoom: 1.0,
+                ox: 0.0,
+                oy: 0.0,
+            },
+            fullscreen: false,
+            view_pristine: true,
+            chrome: Chrome::default(),
+            cursor: (0.0, 0.0),
+            inside: false,
+            mods: ModifiersState::empty(),
+            drag: Drag::Idle,
+            last_click: None,
+            quality: Quality::Good,
+            hq_at: None,
+            anim_at: None,
+            nav_dir: 1,
+            text: Text::new(),
+            scale: 1.0,
+            toast: None,
+            flash: None,
+            show_info: false,
+        }
+    }
+
+    fn em(&self) -> u32 {
+        (BASE_EM * self.scale).round().max(10.0) as u32
+    }
+}
+
+impl ApplicationHandler<UserEvent> for App {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+        let wa = platform::work_area(el.primary_monitor());
+        let ((w, h), (x, y)) = self.layout_for_picture(wa);
+        let attrs = Window::default_attributes()
+            .with_title(self.title())
+            .with_decorations(false)
+            .with_visible(false)
+            .with_inner_size(PhysicalSize::new(w, h))
+            .with_position(PhysicalPosition::new(x, y));
+        #[cfg(windows)]
+        let attrs = attrs.with_undecorated_shadow(true);
+        let window = match el.create_window(attrs) {
+            Ok(w) => Rc::new(w),
+            Err(e) => {
+                eprintln!("imago: 无法创建窗口: {e}");
+                el.exit();
+                return;
+            }
+        };
+        let ctx = match softbuffer::Context::new(window.clone()) {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("imago: 无法创建绘制上下文: {e}");
+                el.exit();
+                return;
+            }
+        };
+        let surface = match softbuffer::Surface::new(&ctx, window.clone()) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("imago: 无法创建绘制表面: {e}");
+                el.exit();
+                return;
+            }
+        };
+        self.scale = window.scale_factor();
+        self.window = Some(window);
+        self.surface = Some(surface);
+        self.quality = Quality::Good;
+        // 窗口建好之前后台可能已经解完了
+        self.drain_loader();
+        if self.wanted.is_none() && self.pic.is_none() {
+            if self.error.is_some() {
+                // 命令行给的文件夹或压缩包打不开：直接把原因亮出来
+                self.relayout();
+                self.finish_present();
+            } else {
+                self.show_empty();
+            }
+        }
+    }
+
+    fn user_event(&mut self, el: &ActiveEventLoop, event: UserEvent) {
+        match event {
+            UserEvent::Decoded => self.drain_loader(),
+            UserEvent::JobDone => self.drain_jobs(el),
+        }
+    }
+
+    fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        match event {
+            WindowEvent::CloseRequested => self.attempt(el, Pending::Exit),
+            WindowEvent::RedrawRequested => self.redraw(),
+            WindowEvent::Resized(_) => self.on_resized(),
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                self.scale = scale_factor;
+                self.request_redraw();
+            }
+            WindowEvent::CursorEntered { .. } => {
+                self.inside = true;
+                self.request_redraw();
+            }
+            WindowEvent::CursorLeft { .. } => {
+                self.inside = false;
+                self.chrome.on_leave(Instant::now());
+                self.request_redraw();
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                self.on_cursor_moved((position.x, position.y))
+            }
+            WindowEvent::MouseInput { state, button, .. } => self.on_mouse(el, state, button),
+            WindowEvent::MouseWheel { delta, .. } => self.on_wheel(delta),
+            WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
+            WindowEvent::KeyboardInput { event, .. } => {
+                if event.state == ElementState::Pressed {
+                    self.on_key(el, &event.logical_key);
+                }
+            }
+            WindowEvent::DroppedFile(path) => self.attempt(el, Pending::Open(path)),
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        let now = Instant::now();
+        if self.anim_at.is_some_and(|t| now >= t) {
+            self.advance_frame(now);
+        }
+        if self.hq_at.is_some_and(|t| now >= t) {
+            self.hq_at = None;
+            self.quality = Quality::Good;
+            self.redraw();
+        }
+        if self.toast.is_some_and(|t| now >= t.until) {
+            self.toast = None;
+            self.request_redraw();
+        }
+        if self.flash_until().is_some_and(|t| now >= t) {
+            self.flash = None;
+            self.request_redraw();
+        }
+        if self.chrome.tick(now) {
+            self.request_redraw();
+        }
+        if self.loading_due().is_some_and(|t| now >= t) {
+            self.on_loading_slow();
+        }
+        if self.busy_due().is_some_and(|t| now >= t) {
+            self.on_busy_slow();
+        }
+        // 动画、停手后的高质量重绘、提示条到期、载入提示、工具栏收起共用一个唤醒点
+        let next = [
+            self.hq_at,
+            self.anim_at,
+            self.toast.map(|t| t.until),
+            self.flash_until(),
+            self.loading_due(),
+            self.busy_due(),
+            self.chrome.wake_at(),
+        ]
+        .into_iter()
+        .flatten()
+        .min();
+        el.set_control_flow(match next {
+            Some(t) => ControlFlow::WaitUntil(t),
+            None => ControlFlow::Wait,
+        });
+    }
+}

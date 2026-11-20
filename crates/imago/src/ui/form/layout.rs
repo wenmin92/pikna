@@ -1,0 +1,307 @@
+//! 表单面板的几何：各种尺寸都从 `em`（正文字号的像素数）换算，随 DPI 一起缩放。
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
+impl Rect {
+    pub fn new(x: i32, y: i32, w: i32, h: i32) -> Self {
+        Self { x, y, w, h }
+    }
+
+    pub fn right(&self) -> i32 {
+        self.x + self.w
+    }
+
+    pub fn bottom(&self) -> i32 {
+        self.y + self.h
+    }
+
+    pub fn contains(&self, x: i32, y: i32) -> bool {
+        x >= self.x && x < self.right() && y >= self.y && y < self.bottom()
+    }
+
+    pub fn offset(&self, dx: i32, dy: i32) -> Rect {
+        Rect::new(self.x + dx, self.y + dy, self.w, self.h)
+    }
+}
+
+/// 一套随 `em` 缩放的尺寸。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Metrics {
+    pub em: i32,
+    /// 面板内边距。
+    pub pad: i32,
+    /// 面板宽度。
+    pub panel_w: i32,
+    /// 标题栏高度（也是拖动面板的把手）。
+    pub title_h: i32,
+    /// 普通一行（滑块、数字框、选项、复选框、进度条）的高度。
+    pub row: i32,
+    /// 说明文字一行的高度。
+    pub line: i32,
+    /// 竖排单选列表每一项的高度。
+    pub item: i32,
+    /// 按钮行的高度。
+    pub button_h: i32,
+    pub gap: i32,
+    /// 行首标签占的宽度。
+    pub label_w: i32,
+    /// 滑块右侧数值占的宽度。
+    pub value_w: i32,
+    /// 与窗口边缘的距离。
+    pub margin: i32,
+}
+
+impl Metrics {
+    pub fn new(em: u32) -> Self {
+        let em = em.max(8) as i32;
+        let f = |k: f32| (em as f32 * k).round() as i32;
+        Self {
+            em,
+            pad: f(1.0),
+            panel_w: f(24.0),
+            title_h: f(2.2),
+            row: f(2.1),
+            line: f(1.45),
+            item: f(1.9),
+            button_h: f(2.3),
+            gap: f(0.6),
+            label_w: f(6.2),
+            value_w: f(4.0),
+            margin: f(1.0),
+        }
+    }
+
+    /// 正文区的宽度。
+    pub fn content_w(&self) -> i32 {
+        self.panel_w - 2 * self.pad
+    }
+
+    /// 滑块、数字框这类控件的圆角。
+    pub fn radius(&self) -> i32 {
+        (self.em as f32 * 0.3).round() as i32
+    }
+}
+
+/// 估算一段文字的宽度：中日韩字符一个 em，其余约 0.56 em。
+/// 只用来给按钮定宽，不必很准，好处是布局不依赖字体。
+pub fn text_width(s: &str, em: i32) -> i32 {
+    let units: f32 = s
+        .chars()
+        .map(|c| if c.is_ascii() { 0.56 } else { 1.0 })
+        .sum();
+    (units * em as f32).ceil() as i32
+}
+
+/// 滑块行：（标签区，轨道区，数值区）。
+pub fn slider_parts(row: Rect, m: &Metrics) -> (Rect, Rect, Rect) {
+    let label = Rect::new(row.x, row.y, m.label_w, row.h);
+    let value = Rect::new(row.right() - m.value_w, row.y, m.value_w, row.h);
+    let track = Rect::new(
+        label.right(),
+        row.y,
+        (value.x - label.right() - m.gap / 2).max(0),
+        row.h,
+    );
+    (label, track, value)
+}
+
+/// 滑块拇指圆心能走到的横向范围（轨道两端各留出拇指的半径）。
+pub fn slider_span(track: Rect, m: &Metrics) -> (i32, i32) {
+    let r = m.em / 2;
+    let (lo, hi) = (track.x + r, track.right() - r);
+    (lo, hi.max(lo))
+}
+
+/// 数字输入框：标签右边的一个框，高度比行矮一点。
+pub fn number_box(row: Rect, m: &Metrics) -> Rect {
+    let x = row.x + m.label_w;
+    let w = (m.em * 8).min(row.right() - x).max(0);
+    let h = row.h - m.gap / 2;
+    Rect::new(x, row.y + (row.h - h) / 2, w, h)
+}
+
+/// 横排分段选项：把标签右边（没有标签时是整行）分成每个选项一格，
+/// 格子宽度按选项文字的长短分配（“Lanczos”比“双线性”宽），整行刚好铺满。
+pub fn choice_cells<S: AsRef<str>>(
+    row: Rect,
+    labelled: bool,
+    options: &[S],
+    m: &Metrics,
+) -> Vec<Rect> {
+    let x = if labelled { row.x + m.label_w } else { row.x };
+    let total = i64::from((row.right() - x).max(0));
+    let h = row.h - m.gap / 2;
+    let y = row.y + (row.h - h) / 2;
+    // 每格的份量：文字宽度加上左右留白
+    let weights: Vec<i64> = options
+        .iter()
+        .map(|o| i64::from(text_width(o.as_ref(), m.em) + m.em))
+        .collect();
+    let sum = weights.iter().sum::<i64>().max(1);
+    let edge = |acc: i64| x + (total * acc / sum) as i32;
+    let mut acc = 0;
+    weights
+        .iter()
+        .map(|w| {
+            let x0 = edge(acc);
+            acc += w;
+            Rect::new(x0, y, edge(acc) - x0, h)
+        })
+        .collect()
+}
+
+/// 竖排单选列表的第 `i` 项。
+pub fn list_item(row: Rect, i: usize, m: &Metrics) -> Rect {
+    Rect::new(row.x, row.y + m.item * i as i32, row.w, m.item)
+}
+
+/// 复选框：行首的小方块。
+pub fn check_box(row: Rect, m: &Metrics) -> Rect {
+    let side = (m.em as f32 * 1.15).round() as i32;
+    Rect::new(row.x, row.y + (row.h - side) / 2, side, side)
+}
+
+/// 按钮行：按钮靠右排，宽度随文字，最窄 5 em。
+pub fn button_rects(row: Rect, labels: &[&str], m: &Metrics) -> Vec<Rect> {
+    let y = row.y + m.gap / 2;
+    let mut x = row.right();
+    let mut rects: Vec<Rect> = labels
+        .iter()
+        .rev()
+        .map(|l| {
+            let w = (text_width(l, m.em) + 2 * m.em).max(5 * m.em);
+            x -= w;
+            let r = Rect::new(x, y, w, m.button_h);
+            x -= m.gap;
+            r
+        })
+        .collect();
+    rects.reverse();
+    rects
+}
+
+/// 进度条：标签右边的一条。
+pub fn progress_bar(row: Rect, m: &Metrics) -> Rect {
+    let x = row.x + m.label_w;
+    let h = (m.em / 2).max(4);
+    Rect::new(x, row.y + (row.h - h) / 2, (row.right() - x).max(0), h)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rect_contains_is_half_open() {
+        let r = Rect::new(10, 20, 30, 40);
+        assert!(r.contains(10, 20) && r.contains(39, 59));
+        assert!(!r.contains(40, 20) && !r.contains(10, 60) && !r.contains(9, 20));
+        assert_eq!(r.offset(5, -5), Rect::new(15, 15, 30, 40));
+        assert_eq!((r.right(), r.bottom()), (40, 60));
+    }
+
+    #[test]
+    fn metrics_scale_with_em_and_survive_tiny_values() {
+        let (a, b) = (Metrics::new(14), Metrics::new(28));
+        assert_eq!(b.panel_w, 2 * a.panel_w);
+        assert!(b.row >= 2 * a.row - 1 && b.row <= 2 * a.row + 1);
+        assert!(a.content_w() > a.label_w + a.value_w, "滑块的轨道要有地方");
+        let tiny = Metrics::new(0);
+        assert!(tiny.em >= 8 && tiny.row > 0 && tiny.panel_w > 0);
+    }
+
+    #[test]
+    fn text_width_counts_cjk_as_full_em() {
+        assert_eq!(text_width("取消", 14), 28);
+        assert_eq!(text_width("OK", 14), 16);
+        assert_eq!(text_width("", 14), 0);
+    }
+
+    fn inside(inner: Rect, outer: Rect) -> bool {
+        inner.x >= outer.x
+            && inner.y >= outer.y
+            && inner.right() <= outer.right()
+            && inner.bottom() <= outer.bottom()
+    }
+
+    #[test]
+    fn control_geometry_stays_inside_its_row_at_any_scale() {
+        for em in [10u32, 14, 21, 28, 42] {
+            let m = Metrics::new(em);
+            let row = Rect::new(100, 50, m.content_w(), m.row);
+
+            let (label, track, value) = slider_parts(row, &m);
+            assert!(inside(label, row) && inside(track, row) && inside(value, row));
+            assert!(
+                label.right() <= track.x && track.right() <= value.x,
+                "三块不重叠"
+            );
+            let (lo, hi) = slider_span(track, &m);
+            assert!(lo < hi && lo >= track.x && hi <= track.right(), "em {em}");
+
+            let b = number_box(row, &m);
+            assert!(inside(b, row) && b.w > 0);
+
+            for n in [1usize, 2, 4, 7] {
+                let options: Vec<String> = (0..n).map(|i| "x".repeat(1 + 2 * i)).collect();
+                for labelled in [false, true] {
+                    let cells = choice_cells(row, labelled, &options, &m);
+                    assert_eq!(cells.len(), n);
+                    assert!(cells.iter().all(|c| inside(*c, row) && c.w > 0));
+                    assert!(cells.windows(2).all(|w| w[0].right() <= w[1].x));
+                    // 整行被铺满，没有零头漏出
+                    let left = if labelled { row.x + m.label_w } else { row.x };
+                    assert_eq!(cells[0].x, left);
+                    assert_eq!(cells[n - 1].right(), row.right());
+                }
+            }
+
+            let cb = check_box(row, &m);
+            assert!(inside(cb, row) && cb.w == cb.h);
+
+            let brow = Rect::new(100, 50, m.content_w(), m.button_h + m.gap / 2);
+            let bs = button_rects(brow, &["应用", "取消", "Reset"], &m);
+            assert_eq!(bs.len(), 3);
+            assert!(bs.iter().all(|b| inside(*b, brow) && b.w >= 5 * m.em));
+            assert!(
+                bs.windows(2).all(|w| w[0].right() < w[1].x),
+                "按钮之间留有空隙"
+            );
+            assert_eq!(bs[2].right(), brow.right(), "靠右排");
+
+            let bar = progress_bar(row, &m);
+            assert!(inside(bar, row) && bar.w > 0);
+        }
+    }
+
+    #[test]
+    fn longer_choice_labels_get_wider_cells() {
+        let m = Metrics::new(14);
+        let row = Rect::new(0, 0, m.content_w(), m.row);
+        let cells = choice_cells(row, true, &["最近邻", "双线性", "双三次", "Lanczos"], &m);
+        assert_eq!(cells.len(), 4);
+        // 三个汉字一样宽；“Lanczos” 的 7 个字母比 3 个汉字窄，但留白一样，格子不该更窄
+        assert!((cells[0].w - cells[1].w).abs() <= 1 && (cells[1].w - cells[2].w).abs() <= 1);
+        let label = |w: i32| text_width("Lanczos", m.em) <= w - m.em / 2;
+        assert!(label(cells[3].w), "最长的标签放得下：{:?}", cells[3]);
+        // 极端：一个很长的选项挤占更多地方
+        let skew = choice_cells(row, false, &["a", "a very long option name"], &m);
+        assert!(skew[1].w > skew[0].w * 3);
+    }
+
+    #[test]
+    fn list_items_stack_without_gaps() {
+        let m = Metrics::new(14);
+        let row = Rect::new(0, 0, 200, m.item * 3);
+        let items: Vec<_> = (0..3).map(|i| list_item(row, i, &m)).collect();
+        assert_eq!(items[0].y, 0);
+        assert_eq!(items[1].y, m.item);
+        assert_eq!(items[2].bottom(), row.bottom());
+    }
+}

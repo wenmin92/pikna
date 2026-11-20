@@ -1,0 +1,317 @@
+//! 当前显示的内容：图像、错误与占位的呈现，翻页、预读与后台解码结果的接收。
+
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Instant;
+
+use imago_raster::Quality;
+use winit::dpi::{PhysicalPosition, PhysicalSize};
+use winit::event_loop::ActiveEventLoop;
+
+use super::{
+    open_failed_title, App, Pending, ToastKind, CATCH_UP_LIMIT, EMPTY_WIN, LOADING_HINT_DELAY,
+    MIN_WIN, PRELOAD_MAX_FILE,
+};
+use crate::cache::Slot;
+use crate::folder::FileList;
+use crate::loader::Done;
+use crate::picture::Picture;
+use crate::platform;
+use crate::source::Source;
+use crate::view::{self, Rect, View};
+
+impl App {
+    pub(super) fn title(&self) -> String {
+        if let Some((title, why)) = &self.error {
+            return format!("imago - {title}: {why}");
+        }
+        match self.list.current() {
+            Some(src) => {
+                let info = self
+                    .pic
+                    .as_ref()
+                    .map(|pic| format!(" [{}]", pic.info))
+                    .unwrap_or_default();
+                format!(
+                    "{} ({}/{}){info} - imago",
+                    src.label(),
+                    self.list.position() + 1,
+                    self.list.len()
+                )
+            }
+            None => "imago".into(),
+        }
+    }
+
+    /// 第一次有东西可看时才显示窗口。
+    pub(super) fn reveal(&mut self) {
+        if self.visible {
+            return;
+        }
+        if let Some(w) = &self.window {
+            self.visible = true;
+            w.set_visible(true);
+            w.focus_window();
+        }
+    }
+
+    /// 为当前内容计算窗口大小与位置（保持现有窗口中心），并重置视图。
+    pub(super) fn layout_for_picture(&mut self, wa: Rect) -> ((u32, u32), (i32, i32)) {
+        let (img, zoom) = match &self.pic {
+            Some(p) => (p.size(), view::initial_zoom(p.size(), (wa.w, wa.h))),
+            None => (EMPTY_WIN, 1.0),
+        };
+        let w = (img.0 * zoom).round().max(MIN_WIN.0).min(wa.w);
+        let h = (img.1 * zoom).round().max(MIN_WIN.1).min(wa.h);
+        let (cx, cy) = match self
+            .window
+            .as_ref()
+            .filter(|_| self.visible)
+            .and_then(|win| win.outer_position().ok().map(|p| (p, win.inner_size())))
+        {
+            Some((p, s)) => (
+                p.x as f64 + s.width as f64 / 2.0,
+                p.y as f64 + s.height as f64 / 2.0,
+            ),
+            None => (wa.x + wa.w / 2.0, wa.y + wa.h / 2.0),
+        };
+        let x = (cx - w / 2.0).clamp(wa.x, (wa.x + wa.w - w).max(wa.x));
+        let y = (cy - h / 2.0).clamp(wa.y, (wa.y + wa.h - h).max(wa.y));
+        self.view = View::centered(img, (w, h), zoom);
+        self.view_pristine = true;
+        ((w as u32, h as u32), (x.round() as i32, y.round() as i32))
+    }
+
+    /// 按当前内容重新排布窗口（全屏时只重新适应视图）。
+    pub(super) fn relayout(&mut self) {
+        let Some(win) = self.window.clone() else {
+            return;
+        };
+        if self.fullscreen {
+            // 全屏时窗口大小固定，只重新适应视图
+            self.refit_to_window();
+            return;
+        }
+        let wa = platform::work_area(win.current_monitor());
+        let ((w, h), (x, y)) = self.layout_for_picture(wa);
+        let _ = win.request_inner_size(PhysicalSize::new(w, h));
+        win.set_outer_position(PhysicalPosition::new(x, y));
+    }
+
+    /// 显示一张已解码的图像：排布窗口、重置视图、立即以高质量重绘。
+    pub(super) fn present(&mut self, src: &Source, pic: Arc<Picture>) {
+        self.error = None;
+        self.frame = 0;
+        self.anim_at = pic.animated().then(|| Instant::now() + pic.frames[0].delay);
+        self.pic = Some(pic);
+        self.shown = Some(src.clone());
+        self.forget_edits();
+        self.relayout();
+        self.quality = Quality::Good;
+        self.hq_at = None;
+        self.toast(ToastKind::Info);
+        self.finish_present();
+        self.preload();
+    }
+
+    /// 当前列表项打不开：窗口里显示原因。
+    pub(super) fn present_error(&mut self, src: &Source, why: &str) {
+        self.fail(format!("无法打开 {}", src.label()), why.to_owned());
+    }
+
+    /// 窗口里显示一条错误，不再显示图像。窗口已经在屏幕上就保持大小不变。
+    pub(super) fn fail(&mut self, title: String, why: String) {
+        self.pic = None;
+        self.shown = None;
+        self.anim_at = None;
+        self.frame = 0;
+        self.toast = None;
+        self.forget_edits();
+        self.error = Some((title, why));
+        if !self.visible {
+            self.relayout();
+        }
+        self.finish_present();
+        self.preload();
+    }
+
+    pub(super) fn finish_present(&mut self) {
+        if let Some(win) = &self.window {
+            win.set_title(&self.title());
+        }
+        // 先画好再显示，首次显示时才不会闪一下空白窗口
+        self.redraw();
+        self.reveal();
+    }
+
+    /// 列表里没有文件（没有命令行参数）：显示欢迎说明。
+    pub(super) fn show_empty(&mut self) {
+        self.wanted = None;
+        self.waiting_since = None;
+        self.pic = None;
+        self.shown = None;
+        self.error = None;
+        self.forget_edits();
+        self.relayout();
+        self.finish_present();
+    }
+
+    /// 显示当前列表项：缓存里有就直接显示，否则交给后台解码。
+    pub(super) fn show_current(&mut self) {
+        let Some(src) = self.list.current().cloned() else {
+            self.show_empty();
+            return;
+        };
+        match self.cache.get(&src) {
+            Some(Slot::Ready(pic)) => {
+                self.stop_waiting();
+                self.present(&src, pic);
+            }
+            Some(Slot::Failed(why)) => {
+                self.stop_waiting();
+                self.present_error(&src, &why);
+            }
+            None => {
+                self.wanted = Some(src.clone());
+                self.waiting_since = Some(Instant::now());
+                self.loading_shown = false;
+                self.loader.request(&src);
+                // 旧的预读已经过时；等当前图出来再安排新的，别和它抢 CPU
+                self.loader.set_background(&[]);
+            }
+        }
+    }
+
+    pub(super) fn stop_waiting(&mut self) {
+        self.wanted = None;
+        self.waiting_since = None;
+        self.loading_shown = false;
+    }
+
+    /// 把前后相邻的图排进后台预读队列（已缓存的、太大的文件不排）。
+    pub(super) fn preload(&mut self) {
+        if self.list.len() < 2 {
+            return;
+        }
+        let dir = self.nav_dir;
+        let mut queue: Vec<Source> = Vec::new();
+        for delta in [dir, -dir] {
+            let Some(src) = self.list.peek(delta).cloned() else {
+                continue;
+            };
+            let big = src.byte_len().is_none_or(|n| n > PRELOAD_MAX_FILE);
+            if big || queue.contains(&src) || Some(&src) == self.shown.as_ref() {
+                continue;
+            }
+            if self.cache.get(&src).is_none() {
+                queue.push(src);
+            }
+        }
+        self.loader.set_background(&queue);
+    }
+
+    pub(super) fn on_done(&mut self, done: Done) {
+        let slot = match done.result {
+            Ok(pic) => Slot::Ready(Arc::new(pic)),
+            Err(why) => Slot::Failed(why),
+        };
+        let current = self.list.current().cloned();
+        let pinned: Vec<&Source> = [current.as_ref(), self.shown.as_ref()]
+            .into_iter()
+            .flatten()
+            .collect();
+        self.cache
+            .put(done.src.clone(), done.stamp, slot.clone(), &pinned);
+        if self.wanted.as_ref() == Some(&done.src) {
+            self.stop_waiting();
+            match slot {
+                Slot::Ready(pic) => self.present(&done.src, pic),
+                Slot::Failed(why) => self.present_error(&done.src, &why),
+            }
+        }
+    }
+
+    pub(super) fn drain_loader(&mut self) {
+        for done in self.loader.poll() {
+            self.on_done(done);
+        }
+    }
+
+    /// 打开图像文件、文件夹或压缩包。文件夹与压缩包打不开时列表保持原样，窗口里说明原因。
+    /// （有未保存的修改时要先问用户，见 `attempt`；这里是问过之后真正去做。）
+    pub(super) fn open_now(&mut self, path: &Path) {
+        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        match FileList::open(&path) {
+            Ok(list) => {
+                self.list = list;
+                self.show_current();
+            }
+            Err(why) => {
+                // 之前请求的图就算解完了也不该顶掉这条说明
+                self.stop_waiting();
+                self.fail(open_failed_title(&path), why);
+            }
+        }
+    }
+
+    /// 翻页的入口：只有一张图时什么也不做；否则（必要时先问过用户）再真正翻。
+    pub(super) fn step_file(&mut self, el: &ActiveEventLoop, delta: isize) {
+        if self.list.len() < 2 {
+            return;
+        }
+        self.attempt(el, Pending::Step(delta));
+    }
+
+    pub(super) fn step_now(&mut self, delta: isize) {
+        if self.list.len() < 2 {
+            return;
+        }
+        self.nav_dir = delta.signum();
+        self.list.step(delta);
+        self.show_current();
+    }
+
+    /// 动画切到下一帧并安排再下一帧。
+    pub(super) fn advance_frame(&mut self, now: Instant) {
+        let Some(pic) = self.pic.clone().filter(|p| p.animated()) else {
+            self.anim_at = None;
+            return;
+        };
+        self.frame = (self.frame + 1) % pic.frames.len();
+        let delay = pic.frames[self.frame].delay;
+        // 以计划时刻而非当前时刻累加，绘制耗时才不会让动画越播越慢；
+        // 落后太多（例如系统挂起过）则重新对齐，避免连续补帧。
+        let planned = self.anim_at.unwrap_or(now) + delay;
+        self.anim_at = Some(if planned + CATCH_UP_LIMIT < now {
+            now + delay
+        } else {
+            planned
+        });
+        // 最小化时不必绘制，帧序号照常推进
+        let hidden = self
+            .window
+            .as_ref()
+            .is_some_and(|w| w.is_minimized() == Some(true));
+        if !hidden {
+            self.redraw();
+        }
+    }
+
+    /// 解码迟迟没好：窗口还没显示就先亮出占位窗口，已经显示就重绘出“正在载入”。
+    pub(super) fn on_loading_slow(&mut self) {
+        self.loading_shown = true;
+        if self.visible {
+            self.request_redraw();
+        } else {
+            self.relayout();
+            self.finish_present();
+        }
+    }
+
+    /// 载入提示的触发时刻；已触发或没在等待则为 `None`。
+    pub(super) fn loading_due(&self) -> Option<Instant> {
+        self.waiting_since
+            .filter(|_| !self.loading_shown)
+            .map(|t| t + LOADING_HINT_DELAY)
+    }
+}

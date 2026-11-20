@@ -1,0 +1,424 @@
+//! 表单面板的键盘与鼠标处理。
+
+use super::layout::{button_rects, choice_cells, slider_parts, slider_span};
+use super::{Drag, Edit, Event, Field, Focus, Form, Key, Mods, Role, MAX_DIGITS};
+
+impl Form {
+    // ───────────── 键盘 ─────────────
+
+    pub fn key(&mut self, key: Key, mods: Mods) -> Event {
+        match key {
+            Key::Tab => {
+                let ev = self.commit();
+                self.move_focus(if mods.shift { -1 } else { 1 });
+                ev
+            }
+            Key::Escape => self.escape(),
+            Key::Enter => self.enter(),
+            _ => match self.focus {
+                Some(f) => self.key_on(f, key, mods),
+                None => Event::None,
+            },
+        }
+    }
+
+    fn escape(&mut self) -> Event {
+        // 数字框里正在输入：先退回输入前的值
+        if let Some(f) = self.focus {
+            if let Some(Field::Number(n)) = self.fields.get_mut(f.field) {
+                if let Some(e) = n.edit.take() {
+                    let changed = n.value != e.before;
+                    n.value = e.before;
+                    return if changed {
+                        Event::Changed(f.field)
+                    } else {
+                        Event::None
+                    };
+                }
+            }
+        }
+        self.button_with(Role::Cancel)
+            .map_or(Event::Cancel, Event::Button)
+    }
+
+    fn enter(&mut self) -> Event {
+        if let Some(f) = self.focus {
+            if let Some(Field::Buttons(bs)) = self.fields.get(f.field) {
+                if let Some(b) = bs.get(f.sub).filter(|b| b.enabled) {
+                    return Event::Button(b.id);
+                }
+            }
+        }
+        self.commit();
+        self.button_with(Role::Primary)
+            .map_or(Event::None, Event::Button)
+    }
+
+    /// 第一个可用的、指定用途的按钮。
+    fn button_with(&self, role: Role) -> Option<&'static str> {
+        self.fields.iter().find_map(|f| match f {
+            Field::Buttons(bs) => bs
+                .iter()
+                .find(|b| b.role == role && b.enabled)
+                .map(|b| b.id),
+            _ => None,
+        })
+    }
+
+    fn key_on(&mut self, f: Focus, key: Key, mods: Mods) -> Event {
+        let i = f.field;
+        // 方向键的含义：减少 / 增加
+        let dir = match key {
+            Key::Left | Key::Down => -1.0,
+            Key::Right | Key::Up => 1.0,
+            _ => 0.0,
+        };
+        match &self.fields[i] {
+            Field::Slider(s) => {
+                let (step, min, max, default, value) = (s.step, s.min, s.max, s.default, s.value);
+                match key {
+                    Key::Left | Key::Right | Key::Up | Key::Down => {
+                        self.move_slider(i, value + dir * step)
+                    }
+                    Key::PageUp => self.move_slider(i, value + 10.0 * step),
+                    Key::PageDown => self.move_slider(i, value - 10.0 * step),
+                    Key::Home => self.move_slider(i, min),
+                    Key::End => self.move_slider(i, max),
+                    Key::Backspace | Key::Delete => self.move_slider(i, default),
+                    Key::Tab | Key::Enter | Key::Escape | Key::Space | Key::Char(_) => Event::None,
+                }
+            }
+            Field::Number(_) => self.key_on_number(i, key, mods),
+            Field::Choice(c) | Field::List(c) => {
+                let n = c.options.len();
+                let at = c.selected;
+                // 横排：左右；竖排：上下；两种都认四个方向键
+                let target = match key {
+                    Key::Left | Key::Up => at.saturating_sub(1),
+                    Key::Right | Key::Down => (at + 1).min(n.saturating_sub(1)),
+                    Key::Home => 0,
+                    Key::End => n.saturating_sub(1),
+                    _ => at,
+                };
+                self.pick(i, target)
+            }
+            Field::Check(c) => match key {
+                Key::Space => {
+                    let on = !c.on;
+                    self.set_checked(i, on);
+                    Event::Changed(i)
+                }
+                _ => Event::None,
+            },
+            Field::Buttons(bs) => {
+                let n = bs.len();
+                match key {
+                    Key::Left | Key::Up => self.step_button(f, -1, n),
+                    Key::Right | Key::Down => self.step_button(f, 1, n),
+                    Key::Space => bs
+                        .get(f.sub)
+                        .filter(|b| b.enabled)
+                        .map_or(Event::None, |b| Event::Button(b.id)),
+                    _ => Event::None,
+                }
+            }
+            Field::Text(_) | Field::Gap | Field::Progress(_) => Event::None,
+        }
+    }
+
+    /// 按钮行里左右挪动焦点（跳过停用的按钮）。
+    fn step_button(&mut self, f: Focus, dir: i32, n: usize) -> Event {
+        let Some(Field::Buttons(bs)) = self.fields.get(f.field) else {
+            return Event::None;
+        };
+        let mut k = f.sub as i32;
+        loop {
+            k += dir;
+            if k < 0 || k >= n as i32 {
+                return Event::None;
+            }
+            if bs[k as usize].enabled {
+                self.focus = Some(Focus {
+                    field: f.field,
+                    sub: k as usize,
+                });
+                return Event::None;
+            }
+        }
+    }
+
+    fn key_on_number(&mut self, i: usize, key: Key, mods: Mods) -> Event {
+        let Some(Field::Number(n)) = self.fields.get_mut(i) else {
+            return Event::None;
+        };
+        let before = n.value;
+        match key {
+            Key::Char(c) if c.is_ascii_digit() || (c == '-' && n.min < 0) => {
+                let e = n.edit.get_or_insert_with(|| Edit {
+                    buf: String::new(),
+                    before,
+                });
+                if e.buf == "0" {
+                    e.buf.clear();
+                }
+                let digits = e.buf.chars().filter(char::is_ascii_digit).count();
+                let minus_ok = c == '-' && e.buf.is_empty();
+                if (c.is_ascii_digit() && digits < MAX_DIGITS) || minus_ok {
+                    e.buf.push(c);
+                }
+                return if n.apply_edit() {
+                    Event::Changed(i)
+                } else {
+                    Event::None
+                };
+            }
+            Key::Backspace | Key::Delete => {
+                let shown = n.shown();
+                let e = n.edit.get_or_insert(Edit { buf: shown, before });
+                if key == Key::Delete {
+                    e.buf.clear();
+                } else {
+                    e.buf.pop();
+                }
+                return if n.apply_edit() {
+                    Event::Changed(i)
+                } else {
+                    Event::None
+                };
+            }
+            Key::Up | Key::Down | Key::Left | Key::Right | Key::PageUp | Key::PageDown => {}
+            Key::Tab
+            | Key::Enter
+            | Key::Escape
+            | Key::Space
+            | Key::Home
+            | Key::End
+            | Key::Char(_) => return Event::None,
+        }
+        // 方向键：先定下输入到一半的数，再加减
+        let ev = self.commit();
+        let Some(Field::Number(n)) = self.fields.get_mut(i) else {
+            return ev;
+        };
+        let big = if mods.shift { 10 } else { 1 };
+        let delta = match key {
+            Key::Up | Key::Right => big,
+            Key::Down | Key::Left => -big,
+            Key::PageUp => 10,
+            Key::PageDown => -10,
+            _ => 0,
+        };
+        let v = (n.value + delta).clamp(n.min, n.max);
+        if v != n.value || ev != Event::None {
+            n.value = v;
+            Event::Changed(i)
+        } else {
+            Event::None
+        }
+    }
+
+    /// 把滑块拨到 `v`（对齐步长）；值变了才算事件。
+    fn move_slider(&mut self, i: usize, v: f64) -> Event {
+        let Some(Field::Slider(s)) = self.fields.get_mut(i) else {
+            return Event::None;
+        };
+        let v = s.snap(v);
+        if (v - s.value).abs() > 1e-9 {
+            s.value = v;
+            Event::Changed(i)
+        } else {
+            Event::None
+        }
+    }
+
+    /// 单选字段选中第 `k` 项。
+    fn pick(&mut self, i: usize, k: usize) -> Event {
+        let Some(Field::Choice(c) | Field::List(c)) = self.fields.get_mut(i) else {
+            return Event::None;
+        };
+        let k = k.min(c.options.len().saturating_sub(1));
+        if k != c.selected {
+            c.selected = k;
+            Event::Changed(i)
+        } else {
+            Event::None
+        }
+    }
+
+    // ───────────── 鼠标 ─────────────
+
+    /// 点 `(x, y)` 处是哪个部件。
+    fn locate(&self, x: i32, y: i32) -> Option<Focus> {
+        let m = &self.m;
+        for (i, (f, row)) in self.fields.iter().zip(&self.rows).enumerate() {
+            if !row.contains(x, y) {
+                continue;
+            }
+            return match f {
+                Field::Slider(_) | Field::Number(_) | Field::Check(_) => {
+                    Some(Focus { field: i, sub: 0 })
+                }
+                Field::Choice(c) => choice_cells(*row, !c.label.is_empty(), &c.options, m)
+                    .iter()
+                    .position(|r| r.contains(x, y))
+                    .map(|sub| Focus { field: i, sub }),
+                Field::List(c) => {
+                    let sub = ((y - row.y) / m.item.max(1)) as usize;
+                    (sub < c.options.len()).then_some(Focus { field: i, sub })
+                }
+                Field::Buttons(bs) => {
+                    let labels: Vec<&str> = bs.iter().map(|b| b.label.as_str()).collect();
+                    button_rects(*row, &labels, m)
+                        .iter()
+                        .position(|r| r.contains(x, y))
+                        .map(|sub| Focus { field: i, sub })
+                }
+                Field::Text(_) | Field::Gap | Field::Progress(_) => None,
+            };
+        }
+        None
+    }
+
+    /// 按下左键。点在标题上开始拖动面板；点在控件上操作它。
+    pub fn mouse_down(&mut self, x: i32, y: i32) -> Event {
+        if !self.panel.contains(x, y) {
+            return Event::None;
+        }
+        if self.title_rect().contains(x, y) {
+            self.drag = Some(Drag::Panel {
+                dx: x - self.panel.x,
+                dy: y - self.panel.y,
+            });
+            return Event::None;
+        }
+        let Some(target) = self.locate(x, y) else {
+            // 面板里的空白处：不做事，但点击也不穿透到图像上
+            return self.commit();
+        };
+        // 点在正在输入的那个数字框里不算离开
+        let same_number = self.focus.is_some_and(|f| f.field == target.field)
+            && matches!(self.fields[target.field], Field::Number(_));
+        let committed = if same_number {
+            Event::None
+        } else {
+            self.commit()
+        };
+        self.focus = Some(target);
+        let ev = match &self.fields[target.field] {
+            Field::Slider(_) => {
+                self.drag = Some(Drag::Slider(target.field));
+                self.slide_to(target.field, x)
+            }
+            Field::Choice(_) | Field::List(_) => self.pick(target.field, target.sub),
+            Field::Check(c) => {
+                let on = !c.on;
+                self.set_checked(target.field, on);
+                Event::Changed(target.field)
+            }
+            Field::Buttons(_) => {
+                self.drag = Some(Drag::Press(target));
+                Event::None
+            }
+            Field::Number(_) | Field::Text(_) | Field::Gap | Field::Progress(_) => Event::None,
+        };
+        if ev == Event::None {
+            committed
+        } else {
+            ev
+        }
+    }
+
+    /// 指针在滑块行的横坐标 `x` 处：把值拨过去。
+    fn slide_to(&mut self, i: usize, x: i32) -> Event {
+        let (Some(Field::Slider(s)), Some(row)) = (self.fields.get(i), self.rows.get(i)) else {
+            return Event::None;
+        };
+        let (_, track, _) = slider_parts(*row, &self.m);
+        let (lo, hi) = slider_span(track, &self.m);
+        let t = if hi > lo {
+            ((x - lo) as f64 / (hi - lo) as f64).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let v = s.min + t * (s.max - s.min);
+        self.move_slider(i, v)
+    }
+
+    pub fn mouse_move(&mut self, x: i32, y: i32) -> Event {
+        match self.drag {
+            Some(Drag::Slider(i)) => return self.slide_to(i, x),
+            Some(Drag::Panel { dx, dy }) => {
+                self.moved = Some((x - dx, y - dy));
+                return Event::None;
+            }
+            Some(Drag::Press(_)) | None => {}
+        }
+        self.hover = self.locate(x, y);
+        Event::None
+    }
+
+    pub fn mouse_up(&mut self, x: i32, y: i32) -> Event {
+        let Some(Drag::Press(f)) = self.drag.take() else {
+            self.drag = None;
+            return Event::None;
+        };
+        if self.locate(x, y) != Some(f) {
+            return Event::None;
+        }
+        match self.fields.get(f.field) {
+            Some(Field::Buttons(bs)) => bs
+                .get(f.sub)
+                .filter(|b| b.enabled)
+                .map_or(Event::None, |b| Event::Button(b.id)),
+            _ => Event::None,
+        }
+    }
+
+    /// 指针离开窗口或面板：去掉悬停高亮。
+    pub fn mouse_leave(&mut self) {
+        self.hover = None;
+    }
+
+    /// 滚轮：`steps` 为正是向上滚。滑块、数字框是增减；单选是上一项、下一项。
+    pub fn wheel(&mut self, x: i32, y: i32, steps: f64) -> Event {
+        let Some(t) = self.locate(x, y) else {
+            return Event::None;
+        };
+        let dir = if steps > 0.0 {
+            1
+        } else if steps < 0.0 {
+            -1
+        } else {
+            return Event::None;
+        };
+        let i = t.field;
+        match &self.fields[i] {
+            Field::Slider(s) => {
+                let v = s.value + dir as f64 * s.step;
+                self.move_slider(i, v)
+            }
+            Field::Number(_) => {
+                let ev = self.commit();
+                let Some(Field::Number(n)) = self.fields.get_mut(i) else {
+                    return ev;
+                };
+                let v = (n.value + dir).clamp(n.min, n.max);
+                if v != n.value {
+                    n.value = v;
+                    Event::Changed(i)
+                } else {
+                    ev
+                }
+            }
+            Field::Choice(c) | Field::List(c) => {
+                let to = (c.selected as i64 - dir).clamp(0, c.options.len() as i64 - 1);
+                self.pick(i, to as usize)
+            }
+            Field::Check(_)
+            | Field::Buttons(_)
+            | Field::Text(_)
+            | Field::Gap
+            | Field::Progress(_) => Event::None,
+        }
+    }
+}

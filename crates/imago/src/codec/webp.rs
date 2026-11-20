@@ -1,0 +1,55 @@
+//! WebP：image-webp 解码（有损 / 无损 / 带 alpha / 动画）。
+
+use std::io::Cursor;
+
+use ::image_webp::{DecodingError, WebPDecoder};
+use imago_raster::Bitmap;
+
+use super::anim::Sink;
+use super::{check_size, exif, fail, Decoded, Error};
+
+pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
+    let mut dec = WebPDecoder::new(Cursor::new(data)).map_err(fail("WebP"))?;
+    let (w, h) = dec.dimensions();
+    let (w, h) = (w as usize, h as usize);
+    check_size(w, h)?;
+    let alpha = dec.has_alpha();
+    let size = dec
+        .output_buffer_size()
+        .ok_or_else(|| Error::Failed("WebP: 图像尺寸过大".into()))?;
+    let orientation = {
+        let exif_data = dec.exif_metadata().ok().flatten();
+        exif::orientation_or_default(exif_data.as_deref())
+    };
+    let to_bitmap = |buf: &[u8]| {
+        if alpha {
+            Bitmap::from_rgba8(w, h, buf)
+        } else {
+            Bitmap::from_rgb8(w, h, buf)
+        }
+        .oriented(orientation)
+    };
+    let mut buf = vec![0u8; size];
+    if !dec.is_animated() {
+        dec.read_image(&mut buf).map_err(fail("WebP"))?;
+        return Ok(Decoded::still("WebP", to_bitmap(&buf)));
+    }
+    let mut sink = Sink::new();
+    for _ in 0..dec.num_frames() {
+        // 解码器返回的已是合成后的整幅画面
+        let ms = match dec.read_frame(&mut buf) {
+            Ok(ms) => ms,
+            Err(DecodingError::NoMoreFrames) => break,
+            Err(e) if sink.is_empty() => return Err(fail("WebP")(e)),
+            Err(_) => {
+                sink.mark_incomplete();
+                break;
+            }
+        };
+        if !sink.push(to_bitmap(&buf), ms) {
+            break;
+        }
+    }
+    sink.finish("WebP")
+        .ok_or_else(|| Error::Failed("WebP: 动画不含任何帧".into()))
+}

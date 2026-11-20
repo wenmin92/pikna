@@ -1,0 +1,76 @@
+[package]
+name = "imago"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+# 解码器按格式做成特性开关：默认全开，体积由 tools/size-gate.ps1 卡在 4 MiB 以内。
+[features]
+default = ["gif", "webp", "legacy", "tiff", "jxl", "raw", "rar"]
+gif = ["dep:gif"]
+webp = ["dep:image-webp"]
+# BMP / ICO / CUR / TGA / PNM / QOI
+legacy = ["dep:image"]
+tiff = ["dep:tiff"]
+jxl = ["dep:jxl-oxide"]
+# 相机原片：取内嵌的 JPEG 预览（无额外依赖）
+raw = []
+# RAR / CBR 压缩包（vendor/rar-codec：纯 Rust 解码器，带 imago 的修补）
+rar = ["dep:rar-codec"]
+
+[dependencies]
+imago-raster = { path = "../imago-raster" }
+winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
+softbuffer = { version = "0.4", default-features = false }
+png = "0.17"
+zune-jpeg = "0.5"
+# JPEG 编码（PNG 的编码器在 png 里，GIF / WebP / TIFF 的在各自的解码库里）
+jpeg-encoder = "0.7"
+gif = { version = "0.14", optional = true }
+image-webp = { version = "0.2", optional = true }
+image = { version = "0.25", default-features = false, features = [
+    "bmp",
+    "ico",
+    "tga",
+    "pnm",
+    "qoi",
+], optional = true }
+tiff = { version = "0.11", default-features = false, features = [
+    "lzw",
+    "deflate",
+    "jpeg",
+    "fax",
+], optional = true }
+jxl-oxide = { version = "0.12", default-features = false, features = ["rayon"], optional = true }
+# 界面文字：字形按需栅格化，字体文件内存映射（不整块读入，CJK 字体动辄近 20 MB）
+ab_glyph = { version = "0.2", default-features = false, features = ["std"] }
+memmap2 = "0.9"
+# 压缩包（自写的 ZIP 读取器）里 deflate 条目的解压；png / tiff 已经带了同一份实现
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+rar-codec = { path = "../../vendor/rar-codec", optional = true }
+
+# Linux / BSD：X11 与 Wayland 两套后端都带上，库在运行时才动态加载（不依赖安装了哪个）。
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
+softbuffer = { version = "0.4", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Threading",
+    "Win32_UI_Controls_Dialogs",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+# 系统解码器（WIC）回退：COM 接口用 windows 封装，其余杂项仍用轻量的 windows-sys。
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Imaging",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+    "Win32_UI_Shell",
+] }

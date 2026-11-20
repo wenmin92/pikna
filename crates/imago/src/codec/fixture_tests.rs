@@ -1,0 +1,299 @@
+//! 各格式的解码测试，样本在 `tests/fixtures/`。
+//!
+//! 除特别说明外，样本都是同一张 16x8 的四象限图：左上红、右上蓝、左下绿、右下白；
+//! 带 alpha 的版本里左下绿色 alpha=128、右下白色 alpha=0。
+
+use imago_raster::Bitmap;
+
+use super::{decode, Decoded};
+
+macro_rules! fixture {
+    ($name:literal) => {
+        include_bytes!(concat!("../../tests/fixtures/", $name)) as &[u8]
+    };
+}
+
+const RED: u32 = 0xFFFF0000;
+const BLUE: u32 = 0xFF0000FF;
+const GREEN: u32 = 0xFF00FF00;
+const WHITE: u32 = 0xFFFFFFFF;
+#[cfg(any(feature = "legacy", feature = "tiff"))]
+const BLACK: u32 = 0xFF000000;
+/// 左下绿色、alpha=128（预乘后）。
+const HALF_GREEN: u32 = 0x80008000;
+
+fn still(d: Decoded) -> Bitmap {
+    assert_eq!(d.frames.len(), 1, "应为静态图像");
+    d.frames.into_iter().next().unwrap().bmp
+}
+
+fn decode_still(data: &[u8]) -> Bitmap {
+    still(decode(data).unwrap_or_else(|e| panic!("解码失败: {e:?}")))
+}
+
+/// 四个象限中心点的像素：左上、右上、左下、右下。
+fn quads(b: &Bitmap) -> [u32; 4] {
+    assert_eq!((b.w, b.h), (16, 8));
+    let at = |x: usize, y: usize| b.px[y * b.w + x];
+    [at(2, 1), at(13, 1), at(2, 6), at(13, 6)]
+}
+
+fn near(a: u32, b: u32, tol: u32) -> bool {
+    (0..4).all(|i| {
+        let s = i * 8;
+        ((a >> s) & 0xFF).abs_diff((b >> s) & 0xFF) <= tol
+    })
+}
+
+fn assert_quads(b: &Bitmap, expect: [u32; 4], tol: u32) {
+    let got = quads(b);
+    for (i, (g, e)) in got.iter().zip(expect).enumerate() {
+        assert!(
+            near(*g, e, tol),
+            "象限 {i}: 得到 {g:#010X}，期望 {e:#010X}（容差 {tol}）"
+        );
+    }
+}
+
+const OPAQUE: [u32; 4] = [RED, BLUE, GREEN, WHITE];
+const WITH_ALPHA: [u32; 4] = [RED, BLUE, HALF_GREEN, 0];
+
+#[cfg(any(feature = "legacy", feature = "tiff", feature = "jxl"))]
+fn is_gray(p: u32) -> bool {
+    (p >> 16 & 0xFF) == (p >> 8 & 0xFF) && (p >> 8 & 0xFF) == (p & 0xFF)
+}
+
+#[test]
+fn png_indexed_palette() {
+    // IM 把只有 4 种颜色的图写成了 2 位调色板 PNG
+    assert_quads(&decode_still(fixture!("quad.png")), OPAQUE, 0);
+    let b = decode_still(fixture!("quad-a.png"));
+    assert!(!b.opaque);
+    assert_quads(&b, WITH_ALPHA, 1);
+}
+
+// ---------- GIF ----------
+
+#[test]
+#[cfg(feature = "gif")]
+fn gif_still() {
+    assert_quads(&decode_still(fixture!("still.gif")), OPAQUE, 0);
+}
+
+#[test]
+#[cfg(feature = "gif")]
+fn gif_animation_frames_and_delays() {
+    let d = decode(fixture!("anim.gif")).unwrap();
+    assert_eq!(d.format, "GIF");
+    assert_eq!(d.frames.len(), 3);
+    let ms: Vec<u128> = d.frames.iter().map(|f| f.delay.as_millis()).collect();
+    // 10 cs、20 cs、0（按浏览器惯例视为 100 ms）
+    assert_eq!(ms, vec![100, 200, 100]);
+    let colors = [RED, GREEN, BLUE];
+    for (f, c) in d.frames.iter().zip(colors) {
+        assert_eq!((f.bmp.w, f.bmp.h), (8, 8));
+        assert!(
+            f.bmp.px.iter().all(|&p| near(p, c, 0)),
+            "颜色应为 {c:#010X}"
+        );
+    }
+}
+
+#[test]
+#[cfg(feature = "gif")]
+fn gif_truncated_keeps_decoded_frames() {
+    let full = fixture!("anim.gif");
+    // 截掉最后一帧的一部分（保留文件头与前两帧）
+    for cut in [full.len() - 12, full.len() - 30] {
+        match decode(&full[..cut]) {
+            Ok(d) => assert!(!d.frames.is_empty() && d.frames.len() <= 3),
+            Err(_) => panic!("截断后应保留已解出的帧（cut={cut}）"),
+        }
+    }
+    assert!(decode(&full[..10]).is_err());
+}
+
+// ---------- WebP ----------
+
+#[test]
+#[cfg(feature = "webp")]
+fn webp_lossless_with_alpha() {
+    let b = decode_still(fixture!("lossless-alpha.webp"));
+    assert!(!b.opaque);
+    assert_quads(&b, WITH_ALPHA, 1);
+}
+
+#[test]
+#[cfg(feature = "webp")]
+fn webp_lossy() {
+    let b = decode_still(fixture!("lossy.webp"));
+    assert!(b.opaque);
+    assert_quads(&b, OPAQUE, 24);
+}
+
+#[test]
+#[cfg(feature = "webp")]
+fn webp_animation() {
+    let d = decode(fixture!("anim.webp")).unwrap();
+    assert_eq!(d.frames.len(), 3);
+    let ms: Vec<u128> = d.frames.iter().map(|f| f.delay.as_millis()).collect();
+    assert_eq!(ms, vec![100, 200, 300]);
+    for (f, c) in d.frames.iter().zip([RED, GREEN, BLUE]) {
+        assert!(
+            near(f.bmp.px[0], c, 24),
+            "{:#010X} vs {c:#010X}",
+            f.bmp.px[0]
+        );
+    }
+}
+
+// ---------- 传统格式 ----------
+
+#[test]
+#[cfg(feature = "legacy")]
+fn bmp_24bit_and_palette() {
+    assert_quads(&decode_still(fixture!("24bit.bmp")), OPAQUE, 0);
+    assert_quads(&decode_still(fixture!("8bit.bmp")), OPAQUE, 0);
+}
+
+#[test]
+#[cfg(feature = "legacy")]
+fn bmp_32bit_keeps_alpha() {
+    let b = decode_still(fixture!("32bit-alpha.bmp"));
+    assert!(!b.opaque);
+    assert_quads(&b, WITH_ALPHA, 1);
+}
+
+#[test]
+#[cfg(feature = "legacy")]
+fn ico_prefers_the_largest_entry() {
+    let b = decode_still(fixture!("multi.ico"));
+    assert_eq!((b.w, b.h), (32, 32), "应取分辨率最大的图标");
+}
+
+#[test]
+#[cfg(feature = "legacy")]
+fn tga_raw_and_rle() {
+    // TGA 没有文件头，靠扩展名识别，所以走 decode_hint
+    for data in [fixture!("raw.tga"), fixture!("rle.tga")] {
+        let d = super::decode_hint(data, Some("tga")).unwrap();
+        assert_eq!(d.format, "TGA");
+        assert_quads(&still(d), OPAQUE, 0);
+    }
+}
+
+#[test]
+#[cfg(feature = "legacy")]
+fn qoi_with_alpha() {
+    let b = decode_still(fixture!("alpha.qoi"));
+    assert!(!b.opaque);
+    assert_quads(&b, WITH_ALPHA, 1);
+}
+
+#[test]
+#[cfg(feature = "legacy")]
+fn pnm_color_gray_and_bilevel() {
+    assert_quads(&decode_still(fixture!("p6.ppm")), OPAQUE, 0);
+    let g = decode_still(fixture!("p5.pgm"));
+    assert!(quads(&g).iter().all(|&p| is_gray(p)));
+    assert_eq!(quads(&g)[3], WHITE);
+    // 位图里 1 表示黑：白色象限必须解成白色
+    let bw = decode_still(fixture!("p4.pbm"));
+    assert_eq!(quads(&bw)[3], WHITE);
+    assert_eq!(quads(&bw)[0], BLACK);
+}
+
+// ---------- TIFF ----------
+
+#[test]
+#[cfg(feature = "tiff")]
+fn tiff_lzw_and_deflate() {
+    assert_quads(&decode_still(fixture!("lzw.tif")), OPAQUE, 0);
+    assert_quads(&decode_still(fixture!("deflate.tif")), OPAQUE, 0);
+}
+
+#[test]
+#[cfg(feature = "tiff")]
+fn tiff_jpeg_compressed() {
+    assert_quads(&decode_still(fixture!("jpeg.tif")), OPAQUE, 24);
+}
+
+#[test]
+#[cfg(feature = "tiff")]
+fn tiff_gray_depths_and_bilevel() {
+    for data in [fixture!("gray8.tif"), fixture!("gray16.tif")] {
+        let g = decode_still(data);
+        assert!(quads(&g).iter().all(|&p| is_gray(p)));
+        assert_eq!(quads(&g)[3], WHITE);
+    }
+    // CCITT Group 4 压缩的 1 位图
+    let bw = decode_still(fixture!("bilevel-g4.tif"));
+    assert_eq!(quads(&bw)[3], WHITE);
+    assert_eq!(quads(&bw)[0], BLACK);
+}
+
+#[test]
+#[cfg(feature = "tiff")]
+fn tiff_cmyk() {
+    assert_quads(&decode_still(fixture!("cmyk.tif")), OPAQUE, 3);
+}
+
+#[test]
+#[cfg(feature = "tiff")]
+fn tiff_alpha() {
+    let b = decode_still(fixture!("alpha.tif"));
+    assert!(!b.opaque);
+    assert_quads(&b, WITH_ALPHA, 1);
+}
+
+// ---------- JPEG XL ----------
+
+#[test]
+#[cfg(feature = "jxl")]
+fn jxl_lossless_with_alpha() {
+    let b = decode_still(fixture!("lossless-alpha.jxl"));
+    assert!(!b.opaque);
+    assert_quads(&b, WITH_ALPHA, 2);
+}
+
+#[test]
+#[cfg(feature = "jxl")]
+fn jxl_lossy_matches_libjxl_and_gray_stays_gray() {
+    // 小图上有损编码的颜色误差很大，所以不拿"理想的红绿蓝"比，
+    // 而是拿 libjxl（ImageMagick 的 JXL 解码）读出的值比：证明我们与参考解码器一致
+    let libjxl = [0xFFFF1500, 0xFF0A00FF, 0xFF36FD00, 0xFFF7FFFF];
+    assert_quads(&decode_still(fixture!("lossy.jxl")), libjxl, 3);
+    let g = decode_still(fixture!("gray.jxl"));
+    assert!(quads(&g).iter().all(|&p| is_gray(p)));
+    assert_eq!(quads(&g)[3], WHITE);
+}
+
+// ---------- 通用 ----------
+
+#[test]
+fn truncated_files_fail_instead_of_panicking() {
+    let samples: &[&[u8]] = &[
+        fixture!("quad.png"),
+        fixture!("gradient.jpg"),
+        #[cfg(feature = "gif")]
+        fixture!("still.gif"),
+        #[cfg(feature = "webp")]
+        fixture!("lossy.webp"),
+        #[cfg(feature = "legacy")]
+        fixture!("24bit.bmp"),
+        #[cfg(feature = "legacy")]
+        fixture!("alpha.qoi"),
+        #[cfg(feature = "tiff")]
+        fixture!("lzw.tif"),
+        #[cfg(feature = "tiff")]
+        fixture!("jpeg.tif"),
+        #[cfg(feature = "jxl")]
+        fixture!("lossy.jxl"),
+    ];
+    for data in samples {
+        // 任意位置截断都不应 panic（panic = "abort" 会直接让整个程序退出）
+        for cut in (0..data.len()).step_by(7).chain([data.len() - 1]) {
+            let _ = decode(&data[..cut]);
+        }
+    }
+}

@@ -1,0 +1,358 @@
+//! 自动隐藏的工具栏：指针碰到窗口顶边才从上方露出来（沿用 Vieas 的习惯：平时整个窗口都留给画面）。
+//!
+//! 本模块只管布局、命中测试与绘制；显示/隐藏的时机与按钮的动作由 `app` 决定。
+
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use super::canvas::Canvas;
+use super::icons::{self, Icon};
+use super::text::Text;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Action {
+    Prev,
+    Next,
+    ZoomOut,
+    ZoomIn,
+    Fit,
+    Actual,
+    Open,
+    /// 另存为：转换格式、保存编辑结果。
+    Save,
+    /// 旋转、翻转：没有工具栏按钮，只出现在右键菜单与快捷键里。
+    RotateLeft,
+    RotateRight,
+    FlipH,
+    FlipV,
+    /// 裁剪与缩放：打开面板调参数。没有工具栏按钮，只出现在右键菜单与快捷键里。
+    Crop,
+    Resize,
+    Undo,
+    Redo,
+    Info,
+    Fullscreen,
+    /// 在文件管理器里显示当前文件。没有工具栏按钮，只出现在右键菜单里。
+    Reveal,
+    Close,
+}
+
+#[derive(Clone, Copy)]
+enum Face {
+    Icon(Icon),
+    Label(&'static str),
+}
+
+/// 从左到右的按钮；关闭按钮单独靠右。
+const BUTTONS: &[(Action, Face)] = &[
+    (Action::Prev, Face::Icon(Icon::Prev)),
+    (Action::Next, Face::Icon(Icon::Next)),
+    (Action::ZoomOut, Face::Icon(Icon::ZoomOut)),
+    (Action::ZoomIn, Face::Icon(Icon::ZoomIn)),
+    (Action::Fit, Face::Icon(Icon::Fit)),
+    (Action::Actual, Face::Label("1:1")),
+    (Action::Open, Face::Icon(Icon::Open)),
+    (Action::Save, Face::Icon(Icon::Save)),
+    (Action::Info, Face::Icon(Icon::Info)),
+    (Action::Fullscreen, Face::Icon(Icon::Fullscreen)),
+];
+const CLOSE: (Action, Face) = (Action::Close, Face::Icon(Icon::Close));
+
+const BAR_BG: u32 = 0xEB1E1E1E;
+const HOVER_BG: u32 = 0xFF3E3E3E;
+const PRESSED_BG: u32 = 0xFF565656;
+const CLOSE_HOVER_BG: u32 = 0xFFC42B1C;
+const ICON: u32 = 0xFFEDEDED;
+const ICON_DISABLED: u32 = 0xFF6E6E6E;
+const ICON_ACTIVE: u32 = 0xFF8AB4F8;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cell {
+    pub action: Action,
+    pub x: i32,
+    pub w: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Layout {
+    pub bar_h: i32,
+    pub cells: Vec<Cell>,
+}
+
+impl Layout {
+    /// 条内某点命中的按钮。
+    pub fn hit(&self, x: i32, y: i32) -> Option<Action> {
+        if y < 0 || y >= self.bar_h {
+            return None;
+        }
+        self.cells
+            .iter()
+            .find(|c| x >= c.x && x < c.x + c.w)
+            .map(|c| c.action)
+    }
+
+    /// 点在工具栏条内（含没有按钮的空白处）。
+    pub fn contains(&self, y: i32) -> bool {
+        (0..self.bar_h).contains(&y)
+    }
+}
+
+/// 工具栏的高度（也是按钮的边长）。
+pub fn bar_height(em: u32) -> i32 {
+    (em as f32 * 2.6).round() as i32
+}
+
+/// 指针离顶边多近才弹出工具栏。
+pub fn hot_zone(em: u32) -> i32 {
+    (em as f32 * 0.7).round().max(4.0) as i32
+}
+
+/// 窗口宽 `width` 时的排布：放不下的按钮从右往左丢弃，关闭按钮始终保留（窗口够宽时）。
+pub fn layout(width: i32, em: u32) -> Layout {
+    let cell = bar_height(em);
+    let mut cells = Vec::new();
+    if width < cell {
+        return Layout { bar_h: cell, cells };
+    }
+    let close_x = width - cell;
+    let mut x = 0;
+    for (action, _) in BUTTONS {
+        if x + cell > close_x {
+            break;
+        }
+        cells.push(Cell {
+            action: *action,
+            x,
+            w: cell,
+        });
+        x += cell;
+    }
+    cells.push(Cell {
+        action: CLOSE.0,
+        x: close_x,
+        w: cell,
+    });
+    Layout { bar_h: cell, cells }
+}
+
+/// 绘制时需要的状态；也决定哪些动作当前可用（工具栏与右键菜单共用）。
+#[derive(Clone, Copy, Default)]
+pub struct Look {
+    pub hover: Option<Action>,
+    pub pressed: Option<Action>,
+    /// 信息条常驻中（“信息”按钮高亮）。
+    pub info_on: bool,
+    /// 全屏中（“全屏”按钮高亮）。
+    pub fullscreen_on: bool,
+    /// 有多于一张图可翻页。
+    pub can_navigate: bool,
+    /// 有图像可缩放。
+    pub has_picture: bool,
+    /// 当前列表项对应磁盘上的一个文件。
+    pub has_file: bool,
+    /// 撤销栈、重做栈里还有东西。
+    pub can_undo: bool,
+    pub can_redo: bool,
+    /// 编辑工具的面板开着：改动图像的动作先让位给面板。
+    pub tool_open: bool,
+}
+
+impl Look {
+    pub fn enabled(&self, a: Action) -> bool {
+        match a {
+            Action::Prev | Action::Next => self.can_navigate,
+            Action::ZoomOut | Action::ZoomIn | Action::Fit | Action::Actual | Action::Save => {
+                self.has_picture
+            }
+            Action::RotateLeft
+            | Action::RotateRight
+            | Action::FlipH
+            | Action::FlipV
+            | Action::Crop
+            | Action::Resize => self.has_picture && !self.tool_open,
+            Action::Undo => self.can_undo && !self.tool_open,
+            Action::Redo => self.can_redo && !self.tool_open,
+            Action::Reveal => self.has_file,
+            Action::Open | Action::Info | Action::Fullscreen | Action::Close => true,
+        }
+    }
+
+    /// 开关类动作当前是否处于开启状态。
+    pub fn active(&self, a: Action) -> bool {
+        match a {
+            Action::Info => self.info_on,
+            Action::Fullscreen => self.fullscreen_on,
+            _ => false,
+        }
+    }
+}
+
+/// 图标蒙版缓存：同一图标同一尺寸只渲染一次。
+#[derive(Default)]
+pub struct Toolbar {
+    masks: HashMap<(Icon, usize), Rc<Vec<u8>>>,
+}
+
+impl Toolbar {
+    fn mask(&mut self, icon: Icon, size: usize) -> Rc<Vec<u8>> {
+        self.masks
+            .entry((icon, size))
+            .or_insert_with(|| Rc::new(icons::render(icon, size)))
+            .clone()
+    }
+
+    pub fn draw(&mut self, c: &mut Canvas, text: &mut Text, em: u32, lay: &Layout, look: &Look) {
+        c.fill_rect(0, 0, c.w, lay.bar_h as usize, BAR_BG);
+        let icon_size = (em as f32 * 1.35).round() as usize;
+        let all = BUTTONS.iter().chain(std::iter::once(&CLOSE));
+        for (action, face) in all {
+            let Some(cell) = lay.cells.iter().find(|c| c.action == *action) else {
+                continue;
+            };
+            let enabled = look.enabled(*action);
+            let hovered = enabled && look.hover == Some(*action);
+            if hovered {
+                let bg = if look.pressed == Some(*action) {
+                    PRESSED_BG
+                } else if *action == Action::Close {
+                    CLOSE_HOVER_BG
+                } else {
+                    HOVER_BG
+                };
+                c.fill_rect(cell.x, 0, cell.w as usize, lay.bar_h as usize, bg);
+            }
+            let color = if !enabled {
+                ICON_DISABLED
+            } else if look.active(*action) {
+                ICON_ACTIVE
+            } else {
+                ICON
+            };
+            match face {
+                Face::Icon(icon) => {
+                    let mask = self.mask(*icon, icon_size);
+                    let x = cell.x + (cell.w - icon_size as i32) / 2;
+                    let y = (lay.bar_h - icon_size as i32) / 2;
+                    c.blit_mask(x, y, icon_size, icon_size, &mask, color);
+                }
+                Face::Label(s) => {
+                    let w = text.width(s, em);
+                    let x = cell.x + (cell.w - w) / 2;
+                    let y = (lay.bar_h - text.line_height(em)) / 2;
+                    text.draw(c, x, y, s, em, color);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layout_places_buttons_left_to_right_and_close_at_the_right_edge() {
+        let l = layout(800, 14);
+        let h = bar_height(14);
+        assert_eq!(l.bar_h, h);
+        assert_eq!(l.cells.len(), BUTTONS.len() + 1);
+        assert_eq!(l.cells[0].action, Action::Prev);
+        assert_eq!(l.cells[0].x, 0);
+        assert_eq!(l.cells[1].x, h);
+        let last = l.cells.last().unwrap();
+        assert_eq!(last.action, Action::Close);
+        assert_eq!(last.x + last.w, 800);
+        // 互不重叠
+        for w in l.cells.windows(2) {
+            assert!(w[0].x + w[0].w <= w[1].x);
+        }
+    }
+
+    #[test]
+    fn narrow_windows_drop_buttons_from_the_right_but_keep_close() {
+        let h = bar_height(14);
+        let l = layout(h * 4, 14);
+        let names: Vec<Action> = l.cells.iter().map(|c| c.action).collect();
+        assert_eq!(
+            names,
+            vec![Action::Prev, Action::Next, Action::ZoomOut, Action::Close]
+        );
+        // 比一个按钮还窄：什么也放不下
+        assert!(layout(h - 1, 14).cells.is_empty());
+        // 刚好一个按钮宽：只剩关闭
+        let l = layout(h, 14);
+        assert_eq!(l.cells.len(), 1);
+        assert_eq!(l.cells[0].action, Action::Close);
+    }
+
+    #[test]
+    fn hit_testing_uses_cells_and_bar_height() {
+        let l = layout(800, 14);
+        let h = l.bar_h;
+        assert_eq!(l.hit(1, 1), Some(Action::Prev));
+        assert_eq!(l.hit(h + 1, h - 1), Some(Action::Next));
+        assert_eq!(l.hit(799, 0), Some(Action::Close));
+        assert_eq!(l.hit(1, h), None, "条的下沿之外");
+        assert_eq!(l.hit(1, -1), None);
+        // 按钮之间没有空隙，按钮区与关闭键之间的空白不触发任何动作
+        let gap_x = l.cells[l.cells.len() - 2].x + h + 5;
+        assert_eq!(l.hit(gap_x, 5), None);
+        assert!(l.contains(5) && !l.contains(h));
+    }
+
+    #[test]
+    fn hot_zone_is_thin_but_never_zero() {
+        assert!(hot_zone(14) >= 4 && hot_zone(14) < bar_height(14));
+        assert!(hot_zone(1) >= 4);
+    }
+
+    #[test]
+    fn drawing_marks_hover_and_disabled_states() {
+        let mut text = Text::new();
+        let mut tb = Toolbar::default();
+        let em = 14;
+        let l = layout(400, em);
+        let (w, h) = (400usize, 60usize);
+        let paint = |tb: &mut Toolbar, text: &mut Text, look: Look| {
+            let mut buf = vec![0xFF000000u32; w * h];
+            tb.draw(&mut Canvas::new(&mut buf, w, h), text, em, &l, &look);
+            buf
+        };
+        let base = Look {
+            can_navigate: true,
+            has_picture: true,
+            ..Look::default()
+        };
+        let plain = paint(&mut tb, &mut text, base);
+        // 条外保持原样，条内被涂
+        assert_eq!(plain[(l.bar_h as usize + 2) * w + 5], 0xFF000000);
+        assert_ne!(plain[2 * w + 2], 0xFF000000);
+        // 悬停的按钮底色更亮
+        let hovered = paint(
+            &mut tb,
+            &mut text,
+            Look {
+                hover: Some(Action::Next),
+                ..base
+            },
+        );
+        let corner = (l.cells[1].x + 1) as usize;
+        assert_ne!(plain[w + corner], hovered[w + corner]);
+        // 不可用的按钮不响应悬停
+        let disabled = Look {
+            can_navigate: false,
+            hover: Some(Action::Next),
+            ..base
+        };
+        let d = paint(&mut tb, &mut text, disabled);
+        let none = paint(
+            &mut tb,
+            &mut text,
+            Look {
+                can_navigate: false,
+                ..base
+            },
+        );
+        assert_eq!(d[w + corner], none[w + corner]);
+    }
+}

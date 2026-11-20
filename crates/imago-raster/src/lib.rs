@@ -1,0 +1,525 @@
+//! 像素热循环：位图、金字塔、缩放绘制、EXIF 方向变换。
+//!
+//! 约定：像素为预乘 alpha 的 `0xAARRGGBB`；不透明图像的 alpha 恒为 `0xFF`。
+//! 本 crate 不依赖窗口系统，便于单元测试与基准测试。
+
+mod par;
+mod resize;
+mod straight;
+mod transform;
+
+pub use resize::Filter;
+
+use std::thread;
+
+/// 预乘 alpha 的 ARGB 位图。
+#[derive(Clone, Debug)]
+pub struct Bitmap {
+    pub w: usize,
+    pub h: usize,
+    pub px: Vec<u32>,
+    /// 全部像素不透明（绘制时可跳过合成）。
+    pub opaque: bool,
+}
+
+impl Bitmap {
+    pub fn from_argb(w: usize, h: usize, px: Vec<u32>, opaque: bool) -> Self {
+        assert_eq!(px.len(), w * h, "像素数量与尺寸不符");
+        Self { w, h, px, opaque }
+    }
+
+    /// 非预乘 RGBA8 → 预乘位图。
+    pub fn from_rgba8(w: usize, h: usize, rgba: &[u8]) -> Self {
+        assert!(rgba.len() >= w * h * 4, "RGBA 数据不足");
+        let mut opaque = true;
+        let px = rgba[..w * h * 4]
+            .chunks_exact(4)
+            .map(|p| {
+                let a = p[3] as u32;
+                if a == 255 {
+                    0xFF00_0000 | (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32
+                } else {
+                    opaque = false;
+                    let m = |c: u8| (c as u32 * a + 127) / 255;
+                    a << 24 | m(p[0]) << 16 | m(p[1]) << 8 | m(p[2])
+                }
+            })
+            .collect();
+        Self { w, h, px, opaque }
+    }
+
+    /// 已预乘 alpha 的 RGBA8（例如 TIFF 的 "associated alpha"）→ 位图。
+    /// 颜色分量超过 alpha 的非法数据会被压到 alpha，保证预乘不变量。
+    pub fn from_premul_rgba8(w: usize, h: usize, rgba: &[u8]) -> Self {
+        assert!(rgba.len() >= w * h * 4, "RGBA 数据不足");
+        let mut opaque = true;
+        let px = rgba[..w * h * 4]
+            .chunks_exact(4)
+            .map(|p| {
+                let a = p[3] as u32;
+                if a != 255 {
+                    opaque = false;
+                }
+                let c = |v: u8| (v as u32).min(a);
+                a << 24 | c(p[0]) << 16 | c(p[1]) << 8 | c(p[2])
+            })
+            .collect();
+        Self { w, h, px, opaque }
+    }
+
+    pub fn from_rgb8(w: usize, h: usize, rgb: &[u8]) -> Self {
+        assert!(rgb.len() >= w * h * 3, "RGB 数据不足");
+        let px = rgb[..w * h * 3]
+            .chunks_exact(3)
+            .map(|p| 0xFF00_0000 | (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32)
+            .collect();
+        Self {
+            w,
+            h,
+            px,
+            opaque: true,
+        }
+    }
+
+    pub fn from_gray8(w: usize, h: usize, gray: &[u8]) -> Self {
+        assert!(gray.len() >= w * h, "灰度数据不足");
+        let px = gray[..w * h]
+            .iter()
+            .map(|&g| 0xFF00_0000 | ((g as u32) * 0x0001_0101))
+            .collect();
+        Self {
+            w,
+            h,
+            px,
+            opaque: true,
+        }
+    }
+
+    pub fn from_gray_alpha8(w: usize, h: usize, ga: &[u8]) -> Self {
+        assert!(ga.len() >= w * h * 2, "灰度+Alpha 数据不足");
+        let mut opaque = true;
+        let px = ga[..w * h * 2]
+            .chunks_exact(2)
+            .map(|p| {
+                let a = p[1] as u32;
+                if a != 255 {
+                    opaque = false;
+                }
+                let g = (p[0] as u32 * a + 127) / 255;
+                (a << 24) | (g * 0x0001_0101)
+            })
+            .collect();
+        Self { w, h, px, opaque }
+    }
+
+    /// 2×2 盒式滤波缩小一半（奇数尺寸时边缘取最近像素）。
+    fn half(&self) -> Bitmap {
+        let w2 = (self.w / 2).max(1);
+        let h2 = (self.h / 2).max(1);
+        let mut px = Vec::with_capacity(w2 * h2);
+        for y in 0..h2 {
+            let ya = (2 * y).min(self.h - 1) * self.w;
+            let yb = (2 * y + 1).min(self.h - 1) * self.w;
+            for x in 0..w2 {
+                let xa = (2 * x).min(self.w - 1);
+                let xb = (2 * x + 1).min(self.w - 1);
+                px.push(avg4(
+                    self.px[ya + xa],
+                    self.px[ya + xb],
+                    self.px[yb + xa],
+                    self.px[yb + xb],
+                ));
+            }
+        }
+        Bitmap {
+            w: w2,
+            h: h2,
+            px,
+            opaque: self.opaque,
+        }
+    }
+}
+
+#[inline(always)]
+fn avg4(a: u32, b: u32, c: u32, d: u32) -> u32 {
+    const M: u32 = 0x00FF_00FF;
+    let rb = (((a & M) + (b & M) + (c & M) + (d & M) + 0x0002_0002) >> 2) & M;
+    let ag = ((((a >> 8) & M) + ((b >> 8) & M) + ((c >> 8) & M) + ((d >> 8) & M) + 0x0002_0002)
+        >> 2)
+        & M;
+    rb | (ag << 8)
+}
+
+/// `t` 取 0..=256：返回 a*(256-t)/256 + b*t/256（逐通道，预乘 ARGB）。
+#[inline(always)]
+fn lerp(a: u32, b: u32, t: u32) -> u32 {
+    const M: u32 = 0x00FF_00FF;
+    let rb = (((a & M) * (256 - t) + (b & M) * t) >> 8) & M;
+    let ag = (((a >> 8) & M) * (256 - t) + ((b >> 8) & M) * t) & 0xFF00_FF00;
+    rb | ag
+}
+
+/// 预乘像素叠加到不透明背景上。
+#[inline(always)]
+fn composite(s: u32, bg: u32) -> u32 {
+    let a = s >> 24;
+    if a == 255 {
+        return s;
+    }
+    let inv = 255 - a;
+    let ch = |sh: u32| {
+        let sc = (s >> sh) & 0xFF;
+        let bc = (bg >> sh) & 0xFF;
+        (sc + (bc * inv + 127) / 255).min(255)
+    };
+    0xFF00_0000 | ch(16) << 16 | ch(8) << 8 | ch(0)
+}
+
+const CHECK_A: u32 = 0xFF30_3030;
+const CHECK_B: u32 = 0xFF3C_3C3C;
+
+/// 多级金字塔（每级为上一级的一半），用于缩小显示时的高质量采样。
+pub struct Pyramid {
+    levels: Vec<Bitmap>,
+}
+
+impl Pyramid {
+    pub fn new(base: Bitmap) -> Self {
+        let mut levels = vec![base];
+        loop {
+            let last = levels.last().expect("至少有一级");
+            if last.w.max(last.h) <= 16 {
+                break;
+            }
+            let next = last.half();
+            levels.push(next);
+        }
+        Self { levels }
+    }
+
+    pub fn base(&self) -> &Bitmap {
+        &self.levels[0]
+    }
+
+    pub fn levels(&self) -> usize {
+        self.levels.len()
+    }
+
+    /// 全部层级占用的像素内存（字节）。
+    pub fn bytes(&self) -> usize {
+        self.levels
+            .iter()
+            .map(|l| l.px.len() * std::mem::size_of::<u32>())
+            .sum()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Quality {
+    /// 最近邻：交互（滚动/缩放）时使用。
+    Fast,
+    /// 双线性 + 金字塔：静止时使用；放大 ≥ 3 倍仍用最近邻以保持像素锐利。
+    Good,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Placement {
+    /// 图像左上角在目标缓冲中的位置（可为负）。
+    pub ox: f64,
+    pub oy: f64,
+    pub zoom: f64,
+}
+
+#[derive(Clone, Copy)]
+struct Col {
+    a: u32,
+    b: u32,
+    w: u32,
+}
+
+/// 把金字塔按 `p` 绘制到 `dst`（`dw`×`dh`，0xAARRGGBB）。图像之外的像素保持不变。
+pub fn draw(dst: &mut [u32], dw: usize, dh: usize, pyr: &Pyramid, p: Placement, q: Quality) {
+    if dw == 0 || dh == 0 || p.zoom.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
+        return;
+    }
+    assert!(dst.len() >= dw * dh, "目标缓冲过小");
+    let base = pyr.base();
+    let sw = base.w as f64 * p.zoom;
+    let sh = base.h as f64 * p.zoom;
+    // 像素中心落在图像矩形内的整数范围
+    let span = |o: f64, len: f64, max: usize| -> (usize, usize) {
+        let a = (o - 0.5).ceil().max(0.0) as usize;
+        let b = ((o + len - 0.5).ceil().max(0.0) as usize).min(max);
+        (a.min(b), b)
+    };
+    let (x0, x1) = span(p.ox, sw, dw);
+    let (y0, y1) = span(p.oy, sh, dh);
+    if x1 <= x0 || y1 <= y0 {
+        return;
+    }
+
+    let lvl = if p.zoom < 1.0 {
+        ((-p.zoom.log2()).floor() as usize).min(pyr.levels.len() - 1)
+    } else {
+        0
+    };
+    let src = &pyr.levels[lvl];
+    let scale = p.zoom * (1usize << lvl) as f64; // 目标像素 / 本层像素
+    let nearest = q == Quality::Fast || p.zoom >= 3.0;
+    let maxx = src.w as isize - 1;
+    let maxy = src.h as isize - 1;
+
+    let cols: Vec<Col> = (x0..x1)
+        .map(|x| {
+            let f = (x as f64 + 0.5 - p.ox) / scale;
+            if nearest {
+                let i = (f.floor() as isize).clamp(0, maxx) as u32;
+                Col { a: i, b: i, w: 0 }
+            } else {
+                let g = (f - 0.5).clamp(0.0, maxx as f64);
+                let i = g.floor();
+                Col {
+                    a: i as u32,
+                    b: ((i as isize) + 1).min(maxx) as u32,
+                    w: ((g - i) * 256.0) as u32,
+                }
+            }
+        })
+        .collect();
+
+    let src_opaque = src.opaque;
+    let row = |y: usize, out: &mut [u32]| {
+        let f = (y as f64 + 0.5 - p.oy) / scale;
+        let (ya, yb, wy) = if nearest {
+            let i = (f.floor() as isize).clamp(0, maxy) as usize;
+            (i, i, 0)
+        } else {
+            let g = (f - 0.5).clamp(0.0, maxy as f64);
+            let i = g.floor();
+            (
+                i as usize,
+                ((i as isize) + 1).min(maxy) as usize,
+                ((g - i) * 256.0) as u32,
+            )
+        };
+        let ra = &src.px[ya * src.w..(ya + 1) * src.w];
+        let rb = &src.px[yb * src.w..(yb + 1) * src.w];
+        for (i, o) in out.iter_mut().enumerate() {
+            let c = cols[i];
+            let s = if nearest {
+                ra[c.a as usize]
+            } else {
+                let top = lerp(ra[c.a as usize], ra[c.b as usize], c.w);
+                let bot = lerp(rb[c.a as usize], rb[c.b as usize], c.w);
+                lerp(top, bot, wy)
+            };
+            *o = if src_opaque {
+                s
+            } else {
+                let x = x0 + i;
+                let bg = if ((x >> 4) ^ (y >> 4)) & 1 == 0 {
+                    CHECK_A
+                } else {
+                    CHECK_B
+                };
+                composite(s, bg)
+            };
+        }
+    };
+
+    let rows = y1 - y0;
+    let region = &mut dst[y0 * dw..y1 * dw];
+    let threads = if rows * (x1 - x0) >= 100_000 {
+        thread::available_parallelism()
+            .map_or(1, |n| n.get())
+            .min(8)
+    } else {
+        1
+    };
+    if threads <= 1 {
+        for (r, line) in region.chunks_mut(dw).enumerate() {
+            row(y0 + r, &mut line[x0..x1]);
+        }
+    } else {
+        let per = rows.div_ceil(threads);
+        let row = &row;
+        thread::scope(|s| {
+            for (ci, chunk) in region.chunks_mut(per * dw).enumerate() {
+                s.spawn(move || {
+                    for (r, line) in chunk.chunks_mut(dw).enumerate() {
+                        row(y0 + ci * per + r, &mut line[x0..x1]);
+                    }
+                });
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ramp(w: usize, h: usize) -> Bitmap {
+        let px = (0..w * h)
+            .map(|i| 0xFF00_0000 | (i as u32 & 0xFFFFFF))
+            .collect();
+        Bitmap::from_argb(w, h, px, true)
+    }
+
+    #[test]
+    fn rgba_premultiplies() {
+        let b = Bitmap::from_rgba8(1, 1, &[200, 100, 50, 128]);
+        assert!(!b.opaque);
+        let p = b.px[0];
+        assert_eq!(p >> 24, 128);
+        assert_eq!((p >> 16) & 0xFF, (200 * 128 + 127) / 255);
+    }
+
+    #[test]
+    fn premultiplied_input_is_kept_and_clamped() {
+        let b = Bitmap::from_premul_rgba8(2, 1, &[64, 32, 0, 128, 10, 20, 30, 255]);
+        assert!(!b.opaque);
+        assert_eq!(b.px[0], 0x80402000);
+        assert_eq!(b.px[1], 0xFF0A141E);
+        // 颜色超过 alpha 的非法数据压到 alpha，且全不透明时标记为 opaque
+        let b = Bitmap::from_premul_rgba8(1, 2, &[200, 0, 0, 100, 1, 2, 3, 255]);
+        assert_eq!(b.px[0], 0x64640000);
+        let b = Bitmap::from_premul_rgba8(1, 1, &[1, 2, 3, 255]);
+        assert!(b.opaque);
+    }
+
+    #[test]
+    fn half_averages_blocks() {
+        let b = Bitmap::from_argb(
+            2,
+            2,
+            vec![0xFF000000, 0xFF0000FF, 0xFF00FF00, 0xFF00FFFF],
+            true,
+        );
+        let h = b.half();
+        assert_eq!((h.w, h.h), (1, 1));
+        // B: (0+255+0+255)/4 = 127.5 -> 128 (加 2 后右移)，G 同理
+        assert_eq!(h.px[0] & 0xFF, 128);
+        assert_eq!((h.px[0] >> 8) & 0xFF, 128);
+    }
+
+    #[test]
+    fn pyramid_levels_shrink() {
+        let p = Pyramid::new(ramp(1000, 500));
+        assert!(p.levels() >= 6);
+        assert_eq!(p.base().w, 1000);
+        // 各层面积之和约为底层的 4/3
+        let base = 1000 * 500 * 4;
+        assert!(
+            p.bytes() > base && p.bytes() < base * 3 / 2,
+            "{}",
+            p.bytes()
+        );
+    }
+
+    #[test]
+    fn draw_identity_at_100_percent() {
+        let img = ramp(8, 6);
+        let pyr = Pyramid::new(img.clone());
+        let mut dst = vec![0u32; 8 * 6];
+        draw(
+            &mut dst,
+            8,
+            6,
+            &pyr,
+            Placement {
+                ox: 0.0,
+                oy: 0.0,
+                zoom: 1.0,
+            },
+            Quality::Good,
+        );
+        assert_eq!(dst, img.px);
+    }
+
+    #[test]
+    fn draw_nearest_magnifies_by_replication() {
+        let img = Bitmap::from_argb(2, 1, vec![0xFF111111, 0xFF222222], true);
+        let pyr = Pyramid::new(img);
+        let mut dst = vec![0u32; 4];
+        draw(
+            &mut dst,
+            4,
+            1,
+            &pyr,
+            Placement {
+                ox: 0.0,
+                oy: 0.0,
+                zoom: 2.0,
+            },
+            Quality::Fast,
+        );
+        assert_eq!(dst, vec![0xFF111111, 0xFF111111, 0xFF222222, 0xFF222222]);
+    }
+
+    #[test]
+    fn draw_leaves_outside_untouched_and_clips() {
+        let img = Bitmap::from_argb(2, 2, vec![0xFFAAAAAA; 4], true);
+        let pyr = Pyramid::new(img);
+        let mut dst = vec![0xFF000000u32; 6 * 6];
+        draw(
+            &mut dst,
+            6,
+            6,
+            &pyr,
+            Placement {
+                ox: 2.0,
+                oy: 2.0,
+                zoom: 1.0,
+            },
+            Quality::Good,
+        );
+        assert_eq!(dst[2 * 6 + 2], 0xFFAAAAAA);
+        assert_eq!(dst[3 * 6 + 3], 0xFFAAAAAA);
+        assert_eq!(dst[0], 0xFF000000);
+        assert_eq!(dst[4 * 6 + 4], 0xFF000000);
+        // 部分在窗口外也不应越界
+        draw(
+            &mut dst,
+            6,
+            6,
+            &pyr,
+            Placement {
+                ox: -1.0,
+                oy: 5.0,
+                zoom: 1.0,
+            },
+            Quality::Good,
+        );
+    }
+
+    #[test]
+    fn orientation_6_rotates_clockwise() {
+        // 源 2x3：第一行 a b；第二行 c d；第三行 e f
+        let src = Bitmap::from_argb(2, 3, vec![1, 2, 3, 4, 5, 6], true);
+        let r = src.oriented(6);
+        assert_eq!((r.w, r.h), (3, 2));
+        // 顺时针 90°：第一行 = 最后一行自左向右反读后…即 e c a / f d b
+        assert_eq!(r.px, vec![5, 3, 1, 6, 4, 2]);
+    }
+
+    #[test]
+    fn orientation_3_is_180() {
+        let src = Bitmap::from_argb(2, 2, vec![1, 2, 3, 4], true);
+        assert_eq!(src.oriented(3).px, vec![4, 3, 2, 1]);
+    }
+
+    #[test]
+    fn orientation_8_rotates_counter_clockwise() {
+        let src = Bitmap::from_argb(2, 3, vec![1, 2, 3, 4, 5, 6], true);
+        let r = src.oriented(8);
+        assert_eq!((r.w, r.h), (3, 2));
+        assert_eq!(r.px, vec![2, 4, 6, 1, 3, 5]);
+    }
+
+    #[test]
+    fn orientation_invalid_is_noop() {
+        let src = Bitmap::from_argb(2, 1, vec![1, 2], true);
+        assert_eq!(src.oriented(0).px, vec![1, 2]);
+    }
+}

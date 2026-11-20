@@ -1,0 +1,181 @@
+//! 已解码、可直接显示的图像：每帧一个金字塔，外加标题与信息条要用的说明。
+//!
+//! 金字塔在解码线程里建好，主线程拿到就能画。
+
+use std::time::Duration;
+
+use imago_raster::{Bitmap, Pyramid};
+
+use crate::archive;
+use crate::codec::{self, Decoded};
+use crate::source::Source;
+
+pub struct PicFrame {
+    pub pyr: Pyramid,
+    pub delay: Duration,
+}
+
+pub struct Picture {
+    /// 至少一帧；多于一帧即动画。
+    pub frames: Vec<PicFrame>,
+    pub w: f64,
+    pub h: f64,
+    /// 格式与尺寸说明，例如“JPEG 6000×4000”“GIF 320×240 · 12 帧”。
+    pub info: String,
+    /// 全部像素占用的内存（字节），缓存按它记账。
+    pub bytes: usize,
+    /// 解码器报出的格式名与附注：编辑之后尺寸变了，要用它们重新写 `info`。
+    format: &'static str,
+    note: Option<String>,
+}
+
+impl Picture {
+    pub fn load(src: &Source) -> Result<Picture, String> {
+        let decoded = match src {
+            Source::File(path) => codec::load(path),
+            Source::Entry {
+                archive: path,
+                name,
+            } => {
+                let data = archive::read(path, name)?;
+                codec::load_bytes(&data, name)
+            }
+        };
+        decoded.map(Picture::from_decoded)
+    }
+
+    pub fn from_decoded(d: Decoded) -> Picture {
+        Picture::build(d.frames, d.format, d.note, false)
+    }
+
+    fn build(
+        frames: Vec<codec::Frame>,
+        format: &'static str,
+        note: Option<String>,
+        edited: bool,
+    ) -> Picture {
+        let first = &frames[0].bmp;
+        let (w, h) = (first.w, first.h);
+        let mut info = format!("{format} {w}×{h}");
+        if frames.len() > 1 {
+            info.push_str(&format!(" · {} 帧", frames.len()));
+        }
+        if let Some(note) = &note {
+            info.push_str(&format!(" · {note}"));
+        }
+        if edited {
+            info.push_str(" · 已编辑");
+        }
+        let frames: Vec<PicFrame> = frames
+            .into_iter()
+            .map(|f| PicFrame {
+                pyr: Pyramid::new(f.bmp),
+                delay: f.delay,
+            })
+            .collect();
+        let bytes = frames.iter().map(|f| f.pyr.bytes()).sum();
+        Picture {
+            frames,
+            w: w as f64,
+            h: h as f64,
+            info,
+            bytes,
+            format,
+            note,
+        }
+    }
+
+    /// 对每一帧做同一个变换，得到一张新的（已编辑的）图像；自身不变。
+    pub fn map_frames(&self, f: impl Fn(&Bitmap) -> Bitmap) -> Picture {
+        let frames = self
+            .frames
+            .iter()
+            .map(|fr| codec::Frame {
+                bmp: f(fr.pyr.base()),
+                delay: fr.delay,
+            })
+            .collect();
+        Picture::build(frames, self.format, self.note.clone(), true)
+    }
+
+    pub fn size(&self) -> (f64, f64) {
+        (self.w, self.h)
+    }
+
+    pub fn animated(&self) -> bool {
+        self.frames.len() > 1
+    }
+}
+
+#[cfg(test)]
+pub fn blank(w: usize, h: usize) -> Picture {
+    Picture::from_decoded(Decoded {
+        frames: vec![codec::Frame {
+            bmp: Bitmap::from_argb(w, h, vec![0xFF808080; w * h], true),
+            delay: Duration::ZERO,
+        }],
+        format: "TEST",
+        note: None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn info_lists_format_size_frames_and_note() {
+        let p = blank(30, 20);
+        assert_eq!(p.info, "TEST 30×20");
+        assert_eq!(p.size(), (30.0, 20.0));
+        assert!(!p.animated());
+
+        let frame = || codec::Frame {
+            bmp: Bitmap::from_argb(2, 2, vec![0xFF000000; 4], true),
+            delay: Duration::from_millis(50),
+        };
+        let p = Picture::from_decoded(Decoded {
+            frames: vec![frame(), frame(), frame()],
+            format: "GIF",
+            note: Some("被截断".into()),
+        });
+        assert_eq!(p.info, "GIF 2×2 · 3 帧 · 被截断");
+        assert!(p.animated());
+        assert!(p.bytes >= 3 * 2 * 2 * 4);
+    }
+
+    #[test]
+    fn mapping_frames_gives_a_new_edited_picture_and_leaves_the_original() {
+        let frame = |argb: u32| codec::Frame {
+            bmp: Bitmap::from_argb(4, 2, vec![argb; 8], true),
+            delay: Duration::from_millis(30),
+        };
+        let original = Picture::from_decoded(Decoded {
+            frames: vec![frame(0xFF11_2233), frame(0xFF44_5566)],
+            format: "GIF",
+            note: Some("被截断".into()),
+        });
+        let rotated = original.map_frames(|b| b.rotated_cw());
+        // 每一帧都转了，尺寸互换，时长保留
+        assert_eq!((rotated.w, rotated.h), (2.0, 4.0));
+        assert_eq!(rotated.frames.len(), 2);
+        assert_eq!(rotated.frames[1].delay, Duration::from_millis(30));
+        assert_eq!(rotated.frames[1].pyr.base().px[0], 0xFF44_5566);
+        // 说明按新尺寸重写，并标明已编辑；原图纹丝不动
+        assert_eq!(rotated.info, "GIF 2×4 · 2 帧 · 被截断 · 已编辑");
+        assert_eq!(original.info, "GIF 4×2 · 2 帧 · 被截断");
+        assert_eq!((original.w, original.h), (4.0, 2.0));
+        // 再编辑一次不会重复写“已编辑”
+        assert_eq!(
+            rotated.map_frames(|b| b.flipped_h()).info,
+            "GIF 2×4 · 2 帧 · 被截断 · 已编辑"
+        );
+    }
+
+    #[test]
+    fn bytes_cover_the_whole_pyramid() {
+        let p = blank(400, 300);
+        let base = 400 * 300 * 4;
+        assert!(p.bytes > base && p.bytes < base * 3 / 2, "{}", p.bytes);
+    }
+}

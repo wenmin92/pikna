@@ -1,0 +1,30 @@
+//! WebP：只有无损（VP8L）。有损 WebP 需要 VP8 编码器，目前没有体积合适的纯 Rust 实现。
+
+use image_webp::{ColorType, WebPEncoder};
+use imago_raster::Bitmap;
+
+use super::Options;
+
+/// WebP 单边最大像素数。
+const MAX_EDGE: usize = 16384;
+
+pub fn encode(bmp: &Bitmap, _opts: &Options) -> Result<Vec<u8>, String> {
+    if bmp.w > MAX_EDGE || bmp.h > MAX_EDGE {
+        return Err(format!(
+            "WebP 最大 {MAX_EDGE}×{MAX_EDGE}，这张图是 {}×{}",
+            bmp.w, bmp.h
+        ));
+    }
+    let (w, h) = (bmp.w as u32, bmp.h as u32);
+    let mut out = Vec::new();
+    let enc = WebPEncoder::new(&mut out);
+    let done = if bmp.is_gray() {
+        enc.encode(&bmp.to_gray8(), w, h, ColorType::L8)
+    } else if bmp.opaque {
+        enc.encode(&bmp.to_rgb8_over(0), w, h, ColorType::Rgb8)
+    } else {
+        enc.encode(&bmp.to_rgba8(), w, h, ColorType::Rgba8)
+    };
+    done.map_err(|e| format!("WebP: {e}"))?;
+    Ok(out)
+}

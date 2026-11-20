@@ -1,0 +1,460 @@
+//! 表单面板的绘制。
+
+use super::layout::{
+    button_rects, check_box, choice_cells, list_item, number_box, progress_bar, slider_parts,
+    slider_span, Rect,
+};
+use super::{Button, Check, Choice, Drag, Field, Form, Number, Progress, Role, Slider};
+use crate::ui::canvas::Canvas;
+use crate::ui::icons::{self, Icon};
+use crate::ui::text::Text;
+
+const PANEL_BG: u32 = 0xF5242424;
+const PANEL_EDGE: u32 = 0x55FFFFFF;
+const ACCENT: u32 = 0xFF8AB4F8;
+const TEXT: u32 = 0xFFE8EAED;
+const MUTED: u32 = 0xFF9AA0A6;
+const DISABLED: u32 = 0xFF6B6F73;
+const TRACK: u32 = 0xFF4A4D52;
+const THUMB: u32 = 0xFFF1F3F4;
+const FIELD_BG: u32 = 0xFF17181A;
+const FIELD_EDGE: u32 = 0xFF5F6368;
+const BUTTON_BG: u32 = 0xFF3C4043;
+const BUTTON_HOVER: u32 = 0xFF4B4F53;
+const PRIMARY_BG: u32 = 0xFF3367D6;
+const PRIMARY_HOVER: u32 = 0xFF4A7BE8;
+const SEGMENT_ON: u32 = 0xFF3B5FA8;
+const ROW_FOCUS: u32 = 0x14FFFFFF;
+
+/// 坐标与尺寸转成画布要的无符号数（负数当 0）。
+fn u(v: i32) -> usize {
+    v.max(0) as usize
+}
+
+fn fill(c: &mut Canvas, r: Rect, radius: i32, color: u32) {
+    c.fill_round_rect(r.x, r.y, u(r.w), u(r.h), u(radius), color);
+}
+
+fn outline(c: &mut Canvas, r: Rect, radius: i32, thickness: i32, color: u32) {
+    c.stroke_round_rect(r.x, r.y, u(r.w), u(r.h), u(radius), u(thickness), color);
+}
+
+impl Form {
+    pub fn draw(&self, c: &mut Canvas, text: &mut Text, em: u32) {
+        if !text.available() {
+            return;
+        }
+        let p = self.panel;
+        let radius = (em as f32 * 0.5).round() as i32;
+        fill(c, p, radius, PANEL_BG);
+        outline(c, p, radius, 1, PANEL_EDGE);
+        let lh = text.line_height(em);
+        let title = text.ellipsize(&self.title, em, self.m.content_w());
+        text.draw(
+            c,
+            p.x + self.m.pad,
+            p.y + (self.m.title_h - lh) / 2,
+            &title,
+            em,
+            ACCENT,
+        );
+        for (i, (field, row)) in self.fields.iter().zip(&self.rows).enumerate() {
+            // 焦点所在的行：淡淡的底色和左侧一道强调色
+            if self.focus.is_some_and(|f| f.field == i) && !matches!(field, Field::Buttons(_)) {
+                fill(c, *row, self.m.radius(), ROW_FOCUS);
+                let bar = Rect::new(p.x + 3, row.y + 4, 2, (row.h - 8).max(2));
+                fill(c, bar, 1, ACCENT);
+            }
+            match field {
+                Field::Text(s) => self.draw_text(c, text, em, s, *row),
+                Field::Gap => {}
+                Field::Slider(s) => self.draw_slider(c, text, em, i, s, *row),
+                Field::Number(n) => self.draw_number(c, text, em, i, n, *row),
+                Field::Choice(ch) => self.draw_choice(c, text, em, i, ch, *row),
+                Field::List(ch) => self.draw_list(c, text, em, i, ch, *row),
+                Field::Check(ch) => self.draw_check(c, text, em, i, ch, *row),
+                Field::Buttons(bs) => self.draw_buttons(c, text, em, i, bs, *row),
+                Field::Progress(pr) => self.draw_progress(c, text, em, pr, *row),
+            }
+        }
+    }
+
+    fn is_focused(&self, i: usize) -> bool {
+        self.focus.is_some_and(|f| f.field == i)
+    }
+
+    fn is_hovered(&self, i: usize) -> bool {
+        self.hover.is_some_and(|f| f.field == i)
+    }
+
+    fn draw_text(&self, c: &mut Canvas, text: &mut Text, em: u32, s: &str, row: Rect) {
+        for (k, line) in s.lines().enumerate() {
+            let line = text.ellipsize(line, em, row.w);
+            let y = row.y + self.m.line * k as i32 + (self.m.line - text.line_height(em)) / 2;
+            text.draw(c, row.x, y, &line, em, MUTED);
+        }
+    }
+
+    fn draw_slider(
+        &self,
+        c: &mut Canvas,
+        text: &mut Text,
+        em: u32,
+        i: usize,
+        s: &Slider,
+        row: Rect,
+    ) {
+        let m = &self.m;
+        let (label, track, value) = slider_parts(row, m);
+        let focused = self.is_focused(i);
+        let active = self.is_hovered(i) || matches!(self.drag, Some(Drag::Slider(j)) if j == i);
+        let ty = row.y + (row.h - text.line_height(em)) / 2;
+        text.draw(c, label.x, ty, s.label, em, TEXT);
+        let shown = s.fmt.format(s.value);
+        let vw = text.width(&shown, em);
+        text.draw(
+            c,
+            value.right() - vw,
+            ty,
+            &shown,
+            em,
+            if focused { TEXT } else { MUTED },
+        );
+
+        let (lo, hi) = slider_span(track, m);
+        let cy = row.y + row.h / 2;
+        let th = (m.em / 4).max(3);
+        let top = cy - th / 2;
+        c.fill_round_rect(lo, top, u(hi - lo), u(th), u(th / 2), TRACK);
+        let tx = lo + ((hi - lo) as f64 * s.fraction()).round() as i32;
+        c.fill_round_rect(lo, top, u(tx - lo), u(th), u(th / 2), ACCENT);
+        // 默认值处的小刻度，方便知道“回到原样”在哪
+        if s.max > s.min {
+            let dx =
+                lo + ((hi - lo) as f64 * ((s.default - s.min) / (s.max - s.min))).round() as i32;
+            c.fill_rect(dx, cy - th, 1, u(2 * th), MUTED);
+        }
+        let r = m.em / 2 - i32::from(!active);
+        let thumb = Rect::new(tx - r, cy - r, 2 * r, 2 * r);
+        fill(c, thumb, r, THUMB);
+        if focused {
+            let ring = Rect::new(tx - r - 2, cy - r - 2, 2 * r + 4, 2 * r + 4);
+            outline(c, ring, r + 2, 2, ACCENT);
+        }
+    }
+
+    fn draw_number(
+        &self,
+        c: &mut Canvas,
+        text: &mut Text,
+        em: u32,
+        i: usize,
+        n: &Number,
+        row: Rect,
+    ) {
+        let m = &self.m;
+        let lh = text.line_height(em);
+        text.draw(c, row.x, row.y + (row.h - lh) / 2, n.label, em, TEXT);
+        let b = number_box(row, m);
+        fill(c, b, m.radius(), FIELD_BG);
+        let focused = self.is_focused(i);
+        let edge = if focused { ACCENT } else { FIELD_EDGE };
+        outline(c, b, m.radius(), if focused { 2 } else { 1 }, edge);
+        let pad = m.em * 6 / 10;
+        let shown = n.shown();
+        let ty = b.y + (b.h - lh) / 2;
+        let w = text.draw(c, b.x + pad, ty, &shown, em, TEXT);
+        if n.editing() {
+            // 光标
+            c.fill_rect(b.x + pad + w + 1, ty + 1, 1, u(lh - 2), ACCENT);
+        }
+        if !n.suffix.is_empty() {
+            let sw = text.width(n.suffix, em);
+            text.draw(c, b.right() - pad - sw, ty, n.suffix, em, MUTED);
+        }
+    }
+
+    fn draw_choice(
+        &self,
+        c: &mut Canvas,
+        text: &mut Text,
+        em: u32,
+        i: usize,
+        ch: &Choice,
+        row: Rect,
+    ) {
+        let m = &self.m;
+        let lh = text.line_height(em);
+        if !ch.label.is_empty() {
+            text.draw(c, row.x, row.y + (row.h - lh) / 2, ch.label, em, TEXT);
+        }
+        let cells = choice_cells(row, !ch.label.is_empty(), &ch.options, m);
+        for (k, (cell, name)) in cells.iter().zip(&ch.options).enumerate() {
+            let on = k == ch.selected;
+            let hovered = self.hover.is_some_and(|h| h.field == i && h.sub == k);
+            let bg = if on {
+                SEGMENT_ON
+            } else if hovered {
+                BUTTON_HOVER
+            } else {
+                BUTTON_BG
+            };
+            // 相邻两格之间留一像素的缝
+            let cell = Rect::new(cell.x, cell.y, (cell.w - 1).max(1), cell.h);
+            fill(c, cell, m.radius(), bg);
+            if on && self.is_focused(i) {
+                outline(c, cell, m.radius(), 2, ACCENT);
+            }
+            let name = text.ellipsize(name, em, cell.w - m.em / 2);
+            let w = text.width(&name, em);
+            let color = if on { TEXT } else { MUTED };
+            text.draw(
+                c,
+                cell.x + (cell.w - w) / 2,
+                cell.y + (cell.h - lh) / 2,
+                &name,
+                em,
+                color,
+            );
+        }
+    }
+
+    fn draw_list(
+        &self,
+        c: &mut Canvas,
+        text: &mut Text,
+        em: u32,
+        i: usize,
+        ch: &Choice,
+        row: Rect,
+    ) {
+        let m = &self.m;
+        let lh = text.line_height(em);
+        for (k, name) in ch.options.iter().enumerate() {
+            let item = list_item(row, k, m);
+            let on = k == ch.selected;
+            if self.hover.is_some_and(|h| h.field == i && h.sub == k) {
+                fill(c, item, m.radius(), BUTTON_BG);
+            }
+            // 单选圆点
+            let d = (m.em as f32 * 1.0).round() as i32;
+            let dot = Rect::new(item.x + m.em / 3, item.y + (item.h - d) / 2, d, d);
+            outline(c, dot, d / 2, 2, if on { ACCENT } else { FIELD_EDGE });
+            if on {
+                let inner = Rect::new(dot.x + d / 4 + 1, dot.y + d / 4 + 1, d / 2 - 1, d / 2 - 1);
+                fill(c, inner, d / 4, ACCENT);
+            }
+            let name = text.ellipsize(name, em, item.w - d - m.em);
+            let color = if on { TEXT } else { MUTED };
+            text.draw(
+                c,
+                dot.right() + m.em / 2,
+                item.y + (item.h - lh) / 2,
+                &name,
+                em,
+                color,
+            );
+        }
+    }
+
+    fn draw_check(
+        &self,
+        c: &mut Canvas,
+        text: &mut Text,
+        em: u32,
+        i: usize,
+        ch: &Check,
+        row: Rect,
+    ) {
+        let m = &self.m;
+        let b = check_box(row, m);
+        let r = m.radius() / 2 + 1;
+        if ch.on {
+            fill(c, b, r, ACCENT);
+            let mask = icons::render(Icon::Check, u(b.w));
+            c.blit_mask(b.x, b.y, u(b.w), u(b.w), &mask, FIELD_BG);
+        } else {
+            fill(c, b, r, FIELD_BG);
+            outline(
+                c,
+                b,
+                r,
+                1,
+                if self.is_focused(i) {
+                    ACCENT
+                } else {
+                    FIELD_EDGE
+                },
+            );
+        }
+        let lh = text.line_height(em);
+        let x = b.right() + m.em * 6 / 10;
+        let label = text.ellipsize(&ch.label, em, row.right() - x);
+        text.draw(c, x, row.y + (row.h - lh) / 2, &label, em, TEXT);
+    }
+
+    fn draw_buttons(
+        &self,
+        c: &mut Canvas,
+        text: &mut Text,
+        em: u32,
+        i: usize,
+        bs: &[Button],
+        row: Rect,
+    ) {
+        let m = &self.m;
+        let labels: Vec<&str> = bs.iter().map(|b| b.label.as_str()).collect();
+        let lh = text.line_height(em);
+        for (k, (b, r)) in bs.iter().zip(button_rects(row, &labels, m)).enumerate() {
+            let me = crate::ui::form::Focus { field: i, sub: k };
+            let hovered = b.enabled && self.hover == Some(me);
+            let pressed = matches!(self.drag, Some(Drag::Press(f)) if f == me);
+            let (bg, fg) = match (b.role, b.enabled) {
+                (_, false) => (BUTTON_BG, DISABLED),
+                (Role::Primary, true) => {
+                    (if hovered { PRIMARY_HOVER } else { PRIMARY_BG }, 0xFFFFFFFF)
+                }
+                (Role::Normal | Role::Cancel, true) => {
+                    (if hovered { BUTTON_HOVER } else { BUTTON_BG }, TEXT)
+                }
+            };
+            // 按下去时整体下沉一像素
+            let r = if pressed { r.offset(0, 1) } else { r };
+            fill(c, r, m.radius(), bg);
+            if self.focus == Some(me) {
+                outline(c, r, m.radius(), 2, ACCENT);
+            }
+            let label = text.ellipsize(&b.label, em, r.w - m.em / 2);
+            let w = text.width(&label, em);
+            text.draw(c, r.x + (r.w - w) / 2, r.y + (r.h - lh) / 2, &label, em, fg);
+        }
+    }
+
+    fn draw_progress(&self, c: &mut Canvas, text: &mut Text, em: u32, pr: &Progress, row: Rect) {
+        let m = &self.m;
+        let lh = text.line_height(em);
+        let label = text.ellipsize(&pr.label, em, m.label_w - m.em / 2);
+        text.draw(c, row.x, row.y + (row.h - lh) / 2, &label, em, TEXT);
+        let bar = progress_bar(row, m);
+        c.fill_round_rect(bar.x, bar.y, u(bar.w), u(bar.h), u(bar.h / 2), TRACK);
+        let done = (bar.w as f32 * pr.frac).round() as i32;
+        c.fill_round_rect(bar.x, bar.y, u(done), u(bar.h), u(bar.h / 2), ACCENT);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Button, Field, Fmt, Form, Role};
+    use super::*;
+
+    fn form() -> Form {
+        Form::new(
+            "色彩校正",
+            vec![
+                Field::text("拖动滑块预览效果\n按 Enter 应用"),
+                Field::slider("亮度", -100.0, 100.0, 1.0, 20.0, Fmt::Signed),
+                Field::number("宽度", 1, 9999, 800, "px"),
+                Field::choice("算法", &["最近邻", "双线性", "双三次"], 1),
+                Field::list(&["灰度", "反相"], 1),
+                Field::check("保持比例", true),
+                Field::check("预览", false),
+                Field::Gap,
+                Field::progress("进度"),
+                Field::buttons(vec![
+                    Button::new("ok", "应用", Role::Primary),
+                    Button::new("cancel", "取消", Role::Cancel),
+                ]),
+            ],
+        )
+    }
+
+    fn lit(buf: &[u32]) -> usize {
+        buf.iter().filter(|&&p| p != 0xFF000000).count()
+    }
+
+    #[test]
+    fn the_panel_paints_inside_its_rect_and_nowhere_else() {
+        let mut text = Text::new();
+        if !text.available() {
+            eprintln!("没有找到系统字体，跳过");
+            return;
+        }
+        let (w, h) = (800usize, 700usize);
+        let mut f = form();
+        f.layout(w as i32, h as i32, 14);
+        f.set_progress(8, 0.4);
+        let mut buf = vec![0xFF000000u32; w * h];
+        f.draw(&mut Canvas::new(&mut buf, w, h), &mut text, 14);
+        let r = f.rect();
+        assert!(lit(&buf) > 5000, "面板应画出内容");
+        for y in 0..h as i32 {
+            for x in 0..w as i32 {
+                let inside = x >= r.x - 1 && x <= r.right() && y >= r.y - 1 && y <= r.bottom();
+                if !inside {
+                    assert_eq!(
+                        buf[y as usize * w + x as usize],
+                        0xFF000000,
+                        "({x},{y}) 在面板外被画了"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_state_draws_without_panicking_on_tiny_and_huge_canvases() {
+        let mut text = Text::new();
+        if !text.available() {
+            return;
+        }
+        for (w, h, em) in [
+            (1usize, 1usize, 14u32),
+            (30, 20, 14),
+            (200, 150, 10),
+            (640, 480, 28),
+        ] {
+            let mut f = form();
+            f.layout(w as i32, h as i32, em);
+            // 把各种状态都过一遍：悬停、拖动、输入到一半、焦点落在每个停靠点
+            let r = f.rect();
+            f.mouse_move(r.x + 5, r.y + r.h / 2);
+            let _ = f.key(super::super::Key::Char('7'), Default::default());
+            for _ in 0..12 {
+                let _ = f.key(super::super::Key::Tab, Default::default());
+                let mut buf = vec![0xFF000000u32; w * h];
+                f.draw(&mut Canvas::new(&mut buf, w, h), &mut text, em);
+            }
+            f.mouse_down(r.x + 5, r.y + 3);
+            f.mouse_move(r.x + 50, r.y + 40);
+            f.layout(w as i32, h as i32, em);
+            let mut buf = vec![0xFF000000u32; w * h];
+            f.draw(&mut Canvas::new(&mut buf, w, h), &mut text, em);
+        }
+    }
+
+    #[test]
+    fn selected_and_focused_states_look_different() {
+        let mut text = Text::new();
+        if !text.available() {
+            return;
+        }
+        let (w, h) = (700usize, 700usize);
+        let render = |f: &Form, text: &mut Text| {
+            let mut buf = vec![0xFF000000u32; w * h];
+            f.draw(&mut Canvas::new(&mut buf, w, h), text, 14);
+            buf
+        };
+        let mut f = form();
+        f.layout(w as i32, h as i32, 14);
+        let a = render(&f, &mut text);
+        f.set_slider(1, 80.0);
+        let b = render(&f, &mut text);
+        assert_ne!(a, b, "滑块动了，画面要变");
+        f.set_selected(3, 2);
+        let c = render(&f, &mut text);
+        assert_ne!(b, c, "选中项换了，画面要变");
+        f.set_checked(5, false);
+        let d = render(&f, &mut text);
+        assert_ne!(c, d, "复选框翻转，画面要变");
+    }
+}

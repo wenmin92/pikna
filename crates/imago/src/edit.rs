@@ -1,0 +1,405 @@
+//! 编辑：一步步可撤销的图像变换，以及按内存预算保留的撤销/重做历史。
+//!
+//! 图像（`Picture`）一旦建好就不再改动，编辑总是产生一张新图；历史栈里放的是编辑之前的
+//! 那些图（`Arc` 共享，不复制像素）。是否“有未保存的修改”靠内容编号判断：每次编辑换一个
+//! 新编号，撤销/重做回到旧编号，保存时记下当时的编号——两者不同就是还没存。
+
+use std::sync::Arc;
+
+use imago_raster::{Bitmap, Filter};
+
+use crate::picture::Picture;
+
+/// 撤销历史最多保留多少步。
+const MAX_STEPS: usize = 32;
+/// 撤销历史占用的内存上限（字节）：大图编辑得多时先丢最老的。
+const HISTORY_BUDGET: usize = 768 << 20;
+
+/// 一步编辑。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum EditOp {
+    RotateLeft,
+    RotateRight,
+    FlipH,
+    FlipV,
+    /// 缩放到 `w`×`h` 像素。
+    Resize {
+        w: usize,
+        h: usize,
+        filter: Filter,
+    },
+    /// 裁出 `(x, y)` 起的 `w`×`h` 一块（图像像素坐标）。
+    Crop {
+        x: usize,
+        y: usize,
+        w: usize,
+        h: usize,
+    },
+}
+
+impl EditOp {
+    /// 对一帧位图做这步编辑。
+    pub fn apply(self, bmp: &Bitmap) -> Bitmap {
+        match self {
+            EditOp::RotateLeft => bmp.rotated_ccw(),
+            EditOp::RotateRight => bmp.rotated_cw(),
+            EditOp::FlipH => bmp.flipped_h(),
+            EditOp::FlipV => bmp.flipped_v(),
+            EditOp::Resize { w, h, filter } => bmp.resized(w, h, filter),
+            // 框落在图外时什么也不裁（界面保证不会发生）
+            EditOp::Crop { x, y, w, h } => bmp.cropped(x, y, w, h).unwrap_or_else(|| bmp.clone()),
+        }
+    }
+
+    /// 对整张图（每一帧）做这步编辑，得到新图。
+    pub fn apply_to(self, pic: &Picture) -> Picture {
+        pic.map_frames(|b| self.apply(b))
+    }
+
+    /// 做完之后给用户看的一句话。
+    pub fn done_text(self) -> String {
+        match self {
+            EditOp::RotateLeft => "已向左旋转".into(),
+            EditOp::RotateRight => "已向右旋转".into(),
+            EditOp::FlipH => "已水平翻转".into(),
+            EditOp::FlipV => "已垂直翻转".into(),
+            EditOp::Resize { w, h, .. } => format!("已缩放到 {w}×{h}"),
+            EditOp::Crop { w, h, .. } => format!("已裁剪为 {w}×{h}"),
+        }
+    }
+}
+
+struct Snapshot {
+    pic: Arc<Picture>,
+    /// 这张图对应的内容编号。
+    id: u64,
+}
+
+/// 撤销/重做历史。栈里只存“当前图之外”的那些。
+pub struct History {
+    undo: Vec<Snapshot>,
+    redo: Vec<Snapshot>,
+    /// 当前图的内容编号：刚载入的是 0，之后每次编辑换一个新的。
+    current: u64,
+    /// 最近一次保存下来的内容编号。
+    saved: u64,
+    next: u64,
+}
+
+impl Default for History {
+    fn default() -> Self {
+        Self {
+            undo: Vec::new(),
+            redo: Vec::new(),
+            current: 0,
+            saved: 0,
+            next: 1,
+        }
+    }
+}
+
+impl History {
+    /// 换了一张图：历史与保存状态都从头开始。内容编号不回头，
+    /// 所以上一张图的保存作业晚到时，编号在新历史里认不出来，不会误改保存状态。
+    pub fn reset(&mut self) {
+        let fresh = self.next;
+        *self = Self {
+            undo: Vec::new(),
+            redo: Vec::new(),
+            current: fresh,
+            saved: fresh,
+            next: fresh + 1,
+        };
+    }
+
+    /// 即将用新图取代 `prev` 时调用：把 `prev` 记入撤销栈，重做栈作废，当前内容换新编号。
+    pub fn push(&mut self, prev: Arc<Picture>) {
+        self.undo.push(Snapshot {
+            pic: prev,
+            id: self.current,
+        });
+        self.redo.clear();
+        self.current = self.next;
+        self.next += 1;
+        self.trim();
+    }
+
+    /// 撤销：交出上一步之前的图，`current` 转入重做栈。没有可撤销的返回 `None`。
+    pub fn undo(&mut self, current: Arc<Picture>) -> Option<Arc<Picture>> {
+        let prev = self.undo.pop()?;
+        self.redo.push(Snapshot {
+            pic: current,
+            id: self.current,
+        });
+        self.current = prev.id;
+        Some(prev.pic)
+    }
+
+    /// 重做：撤销的反方向。
+    pub fn redo(&mut self, current: Arc<Picture>) -> Option<Arc<Picture>> {
+        let next = self.redo.pop()?;
+        self.undo.push(Snapshot {
+            pic: current,
+            id: self.current,
+        });
+        self.current = next.id;
+        Some(next.pic)
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    /// 当前图的内容编号（保存时记下来，保存完成后交给 [`History::mark_saved`]）。
+    pub fn current_id(&self) -> u64 {
+        self.current
+    }
+
+    /// 编号为 `id` 的内容已经存盘。不属于当前这张图的历史的编号（保存期间用户翻到了别的图）直接忽略。
+    pub fn mark_saved(&mut self, id: u64) {
+        let known = id == self.current || self.undo.iter().chain(&self.redo).any(|s| s.id == id);
+        if known {
+            self.saved = id;
+        }
+    }
+
+    /// 有没有还没存盘的修改。
+    pub fn dirty(&self) -> bool {
+        self.current != self.saved
+    }
+
+    /// 历史占用的像素内存（字节）。
+    fn bytes(&self) -> usize {
+        self.undo
+            .iter()
+            .chain(&self.redo)
+            .map(|s| s.pic.bytes)
+            .sum()
+    }
+
+    /// 超过步数或内存预算就从最老的开始丢。丢掉的步数撤销不回去了，但绝不丢最近的一步。
+    fn trim(&mut self) {
+        while self.undo.len() > MAX_STEPS || (self.undo.len() > 1 && self.bytes() > HISTORY_BUDGET)
+        {
+            self.undo.remove(0);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::picture;
+
+    fn pic(tag: u32) -> Arc<Picture> {
+        // 用宽度区分不同的图
+        Arc::new(picture::blank(tag as usize, 2))
+    }
+
+    fn width(p: &Arc<Picture>) -> u32 {
+        p.w as u32
+    }
+
+    #[test]
+    fn ops_move_pixels_as_named() {
+        // 2×1：[A B]
+        let ab = Bitmap::from_argb(2, 1, vec![0xFF00_00AA, 0xFF00_00BB], true);
+        let right = EditOp::RotateRight.apply(&ab);
+        assert_eq!((right.w, right.h, right.px[0]), (1, 2, 0xFF00_00AA));
+        let left = EditOp::RotateLeft.apply(&ab);
+        assert_eq!((left.w, left.h, left.px[0]), (1, 2, 0xFF00_00BB));
+        assert_eq!(EditOp::FlipH.apply(&ab).px, vec![0xFF00_00BB, 0xFF00_00AA]);
+        assert_eq!(EditOp::FlipV.apply(&ab).px, ab.px);
+    }
+
+    #[test]
+    fn resize_and_crop_change_the_size_of_every_frame() {
+        let p = picture::blank(40, 20);
+        let small = EditOp::Resize {
+            w: 10,
+            h: 5,
+            filter: Filter::Lanczos,
+        }
+        .apply_to(&p);
+        assert_eq!((small.w, small.h), (10.0, 5.0));
+        assert!(
+            small.info.contains("10×5") && small.info.ends_with("已编辑"),
+            "{}",
+            small.info
+        );
+        let cut = EditOp::Crop {
+            x: 30,
+            y: 5,
+            w: 100,
+            h: 100,
+        }
+        .apply_to(&p);
+        assert_eq!((cut.w, cut.h), (10.0, 15.0), "超出边界的部分被截掉");
+        // 框落在图外：保持原样而不是 panic
+        let same = EditOp::Crop {
+            x: 99,
+            y: 0,
+            w: 3,
+            h: 3,
+        }
+        .apply_to(&p);
+        assert_eq!((same.w, same.h), (40.0, 20.0));
+    }
+
+    #[test]
+    fn applying_to_a_picture_edits_every_frame_and_marks_it_edited() {
+        let p = picture::blank(6, 2);
+        let out = EditOp::RotateLeft.apply_to(&p);
+        assert_eq!((out.w, out.h), (2.0, 6.0));
+        assert!(out.info.ends_with("已编辑"), "{}", out.info);
+        assert!(!p.info.contains("已编辑"), "原图不受影响");
+    }
+
+    #[test]
+    fn every_op_has_a_distinct_confirmation_text() {
+        let all = [
+            EditOp::RotateLeft,
+            EditOp::RotateRight,
+            EditOp::FlipH,
+            EditOp::FlipV,
+            EditOp::Resize {
+                w: 3,
+                h: 4,
+                filter: Filter::Nearest,
+            },
+            EditOp::Crop {
+                x: 0,
+                y: 0,
+                w: 3,
+                h: 4,
+            },
+        ];
+        for (i, a) in all.iter().enumerate() {
+            assert!(a.done_text().starts_with('已'));
+            for b in &all[i + 1..] {
+                assert_ne!(a.done_text(), b.done_text());
+            }
+        }
+    }
+
+    #[test]
+    fn undo_and_redo_walk_the_stack_in_order() {
+        let mut h = History::default();
+        let (p0, p1, p2) = (pic(10), pic(11), pic(12));
+        assert!(!h.can_undo() && !h.can_redo() && !h.dirty());
+        // p0 --编辑--> p1 --编辑--> p2
+        h.push(p0.clone());
+        h.push(p1.clone());
+        assert!(h.can_undo() && !h.can_redo() && h.dirty());
+        let back = h.undo(p2.clone()).unwrap();
+        assert_eq!(width(&back), 11);
+        let back = h.undo(back).unwrap();
+        assert_eq!(width(&back), 10);
+        assert!(!h.can_undo() && h.can_redo());
+        assert!(h.undo(back.clone()).is_none(), "到头了");
+        let fwd = h.redo(back).unwrap();
+        assert_eq!(width(&fwd), 11);
+        let fwd = h.redo(fwd).unwrap();
+        assert_eq!(width(&fwd), 12);
+        assert!(h.redo(fwd).is_none());
+    }
+
+    #[test]
+    fn a_new_edit_discards_the_redo_stack() {
+        let mut h = History::default();
+        h.push(pic(10));
+        let back = h.undo(pic(11)).unwrap();
+        assert!(h.can_redo());
+        h.push(back);
+        assert!(!h.can_redo());
+    }
+
+    #[test]
+    fn dirty_follows_the_saved_content_through_undo_and_redo() {
+        let mut h = History::default();
+        assert!(!h.dirty(), "刚载入的图没有修改");
+        h.push(pic(10));
+        assert!(h.dirty());
+        // 存盘：记下存盘时的内容编号，之后又改了一次
+        let saved_id = h.current_id();
+        h.push(pic(11));
+        h.mark_saved(saved_id);
+        assert!(h.dirty(), "存盘之后又编辑了");
+        // 撤销回到存盘时的内容：干净
+        let cur = pic(12);
+        let back = h.undo(cur).unwrap();
+        assert!(!h.dirty());
+        // 再撤销到原图：又和磁盘上存的那份不同了
+        let orig = h.undo(back.clone()).unwrap();
+        assert!(h.dirty());
+        // 重做回去又干净
+        h.redo(orig).unwrap();
+        assert!(!h.dirty());
+        h.reset();
+        assert!(!h.dirty() && !h.can_undo() && !h.can_redo());
+    }
+
+    #[test]
+    fn a_late_save_of_the_previous_picture_does_not_touch_the_new_one() {
+        let mut h = History::default();
+        h.push(pic(10));
+        let old_id = h.current_id();
+        // 保存还在后台时，用户翻到了下一张图
+        h.reset();
+        assert!(!h.dirty());
+        h.mark_saved(old_id);
+        assert!(!h.dirty(), "旧图的保存结果不能让新图变成“有修改”");
+        // 新图自己的编辑与保存照常
+        h.push(pic(11));
+        assert!(h.dirty());
+        let id = h.current_id();
+        h.mark_saved(id);
+        assert!(!h.dirty());
+        // 连续两次翻图也不会撞上编号
+        let again = h.current_id();
+        h.reset();
+        h.reset();
+        h.mark_saved(again);
+        assert!(!h.dirty());
+    }
+
+    #[test]
+    fn history_keeps_at_most_max_steps_and_always_the_latest() {
+        let mut h = History::default();
+        for i in 0..(MAX_STEPS as u32 + 10) {
+            h.push(pic(10 + i));
+        }
+        assert_eq!(h.undo.len(), MAX_STEPS);
+        // 留下的是最近的那些
+        let last = h.undo.last().unwrap();
+        assert_eq!(width(&last.pic), 10 + MAX_STEPS as u32 + 9);
+        assert_eq!(width(&h.undo[0].pic), 10 + 10);
+    }
+
+    #[test]
+    fn history_drops_the_oldest_when_over_the_memory_budget_but_keeps_one() {
+        let mut h = History::default();
+        // 假装每张图都占 HISTORY_BUDGET 的 40%：三张就超了预算
+        let fat = |w: u32| {
+            let mut p = picture::blank(w as usize, 2);
+            p.bytes = HISTORY_BUDGET * 2 / 5;
+            Arc::new(p)
+        };
+        h.push(fat(10));
+        h.push(fat(11));
+        assert_eq!(h.undo.len(), 2);
+        h.push(fat(12));
+        assert_eq!(h.undo.len(), 2, "最老的被丢掉");
+        assert_eq!(width(&h.undo[0].pic), 11);
+        // 单张就超预算也至少留下最近一步，不会连一步撤销都没有
+        let mut h = History::default();
+        let mut huge = picture::blank(3, 2);
+        huge.bytes = HISTORY_BUDGET * 2;
+        h.push(Arc::new(huge));
+        assert_eq!(h.undo.len(), 1);
+    }
+}

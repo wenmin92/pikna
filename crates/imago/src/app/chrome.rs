@@ -1,0 +1,214 @@
+//! 工具栏的显示状态机：指针碰到顶边就露出，离开后稍等片刻收起；同时跟踪悬停与按下的按钮。
+//!
+//! 只依赖坐标与时间，不碰窗口，方便单独测试。
+
+use std::time::{Duration, Instant};
+
+use crate::ui::canvas::Canvas;
+use crate::ui::text::Text;
+use crate::ui::toolbar::{self, Action, Layout, Look, Toolbar};
+
+/// 指针离开工具栏后多久收起。
+const HIDE_DELAY: Duration = Duration::from_millis(500);
+/// 指针离开窗口后多久收起（比离开工具栏时短）。
+const LEAVE_DELAY: Duration = Duration::from_millis(150);
+
+#[derive(Default)]
+pub(super) struct Chrome {
+    toolbar: Toolbar,
+    visible: bool,
+    hide_at: Option<Instant>,
+    hover: Option<Action>,
+    pressed: Option<Action>,
+}
+
+impl Chrome {
+    /// 指针移到 `pos`（窗口坐标）。`reveal` 为假时（例如正在拖动）不会因为碰到顶边而弹出。
+    /// 返回外观是否变了（需要重绘）。
+    pub fn on_move(
+        &mut self,
+        pos: (i32, i32),
+        lay: &Layout,
+        hot: i32,
+        reveal: bool,
+        now: Instant,
+    ) -> bool {
+        let before = (self.visible, self.hover);
+        let over_bar = lay.contains(pos.1);
+        if self.visible {
+            if over_bar {
+                self.hide_at = None;
+            } else if self.hide_at.is_none() {
+                self.hide_at = Some(now + HIDE_DELAY);
+            }
+        } else if reveal && (0..hot).contains(&pos.1) {
+            self.visible = true;
+            self.hide_at = None;
+        }
+        self.hover = if self.visible && over_bar {
+            lay.hit(pos.0, pos.1)
+        } else {
+            None
+        };
+        (self.visible, self.hover) != before
+    }
+
+    /// 指针离开了窗口。
+    pub fn on_leave(&mut self, now: Instant) -> bool {
+        let changed = self.hover.take().is_some();
+        if self.visible {
+            let due = now + LEAVE_DELAY;
+            self.hide_at = Some(self.hide_at.map_or(due, |t| t.min(due)));
+        }
+        changed
+    }
+
+    /// 到点收起。返回是否真的收起了。
+    pub fn tick(&mut self, now: Instant) -> bool {
+        // 按住按钮期间不收，免得松手前条先没了
+        if self.pressed.is_some() || !self.hide_at.is_some_and(|t| now >= t) {
+            return false;
+        }
+        self.visible = false;
+        self.hide_at = None;
+        self.hover = None;
+        true
+    }
+
+    /// 需要在这个时刻被唤醒检查一次。
+    pub fn wake_at(&self) -> Option<Instant> {
+        self.hide_at
+    }
+
+    /// `pos` 处的按钮（工具栏可见时才有）。
+    pub fn hit(&self, pos: (i32, i32), lay: &Layout) -> Option<Action> {
+        if self.visible {
+            lay.hit(pos.0, pos.1)
+        } else {
+            None
+        }
+    }
+
+    pub fn press(&mut self, action: Action) {
+        self.pressed = Some(action);
+    }
+
+    /// 松开按钮，返回刚才按下的那个。
+    pub fn release(&mut self) -> Option<Action> {
+        self.pressed.take()
+    }
+
+    pub fn draw(&mut self, c: &mut Canvas, text: &mut Text, em: u32, base: Look) {
+        if !self.visible {
+            return;
+        }
+        let lay = toolbar::layout(c.w as i32, em);
+        let look = Look {
+            hover: self.hover,
+            pressed: self.pressed,
+            ..base
+        };
+        self.toolbar.draw(c, text, em, &lay, &look);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EM: u32 = 14;
+    const HOT: i32 = 10;
+
+    fn lay() -> Layout {
+        toolbar::layout(800, EM)
+    }
+
+    #[test]
+    fn reaching_the_top_edge_reveals_the_bar() {
+        let (mut c, now) = (Chrome::default(), Instant::now());
+        assert!(
+            !c.on_move((300, 200), &lay(), HOT, true, now),
+            "窗口中部不触发"
+        );
+        assert!(!c.visible);
+        assert!(c.on_move((300, 3), &lay(), HOT, true, now));
+        assert!(c.visible);
+    }
+
+    #[test]
+    fn dragging_does_not_reveal_the_bar() {
+        let (mut c, now) = (Chrome::default(), Instant::now());
+        assert!(!c.on_move((300, 0), &lay(), HOT, false, now));
+        assert!(!c.visible);
+    }
+
+    #[test]
+    fn hover_follows_the_pointer_over_buttons() {
+        let (mut c, now) = (Chrome::default(), Instant::now());
+        let l = lay();
+        c.on_move((5, 1), &l, HOT, true, now);
+        assert_eq!(c.hover, Some(Action::Prev));
+        assert!(c.on_move((l.cells[1].x + 3, 5), &l, HOT, true, now));
+        assert_eq!(c.hover, Some(Action::Next));
+        // 同一个按钮内移动不算外观变化
+        assert!(!c.on_move((l.cells[1].x + 6, 8), &l, HOT, true, now));
+    }
+
+    #[test]
+    fn leaving_the_bar_hides_it_after_a_delay_and_returning_cancels_that() {
+        let (mut c, now) = (Chrome::default(), Instant::now());
+        let l = lay();
+        c.on_move((5, 1), &l, HOT, true, now);
+        c.on_move((5, l.bar_h + 40), &l, HOT, true, now);
+        assert!(c.visible && c.hover.is_none());
+        assert_eq!(c.wake_at(), Some(now + HIDE_DELAY));
+        assert!(!c.tick(now + HIDE_DELAY / 2));
+        // 回到条上：取消收起
+        c.on_move((5, 5), &l, HOT, true, now + HIDE_DELAY / 2);
+        assert_eq!(c.wake_at(), None);
+        assert!(!c.tick(now + HIDE_DELAY * 2));
+        // 再离开并等到点
+        c.on_move((5, l.bar_h + 40), &l, HOT, true, now + HIDE_DELAY * 2);
+        assert!(c.tick(now + HIDE_DELAY * 4));
+        assert!(!c.visible);
+        assert_eq!(c.wake_at(), None);
+    }
+
+    #[test]
+    fn leaving_the_window_hides_sooner() {
+        let (mut c, now) = (Chrome::default(), Instant::now());
+        let l = lay();
+        c.on_move((5, 1), &l, HOT, true, now);
+        assert!(c.on_leave(now), "悬停状态被清掉要重绘");
+        assert_eq!(c.wake_at(), Some(now + LEAVE_DELAY));
+        assert!(c.tick(now + LEAVE_DELAY));
+        // 已有更早的收起时刻就不推迟
+        c.on_move((5, 1), &l, HOT, true, now);
+        c.on_move((5, 200), &l, HOT, true, now);
+        c.on_leave(now + Duration::from_millis(480));
+        assert_eq!(c.wake_at(), Some(now + HIDE_DELAY));
+    }
+
+    #[test]
+    fn the_bar_stays_while_a_button_is_held() {
+        let (mut c, now) = (Chrome::default(), Instant::now());
+        let l = lay();
+        c.on_move((5, 1), &l, HOT, true, now);
+        c.press(Action::Prev);
+        c.on_move((5, 300), &l, HOT, true, now);
+        assert!(!c.tick(now + HIDE_DELAY * 3));
+        assert_eq!(c.release(), Some(Action::Prev));
+        assert_eq!(c.release(), None);
+        assert!(c.tick(now + HIDE_DELAY * 3));
+    }
+
+    #[test]
+    fn hit_is_only_available_while_visible() {
+        let (mut c, now) = (Chrome::default(), Instant::now());
+        let l = lay();
+        assert_eq!(c.hit((5, 5), &l), None);
+        c.on_move((5, 1), &l, HOT, true, now);
+        assert_eq!(c.hit((5, 5), &l), Some(Action::Prev));
+        assert_eq!(c.hit((5, l.bar_h + 5), &l), None);
+    }
+}

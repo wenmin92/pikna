@@ -1,0 +1,15 @@
+[package]
+name = "rar-codec"
+version = "0.1.11"
+edition = "2021"
+license = "Apache-2.0"
+description = "Pure-Rust, no_std RAR codec (vendored copy of rar-codec 0.1.11 with imago patches; see src/lib.rs)"
+publish = false
+
+[features]
+default = []
+std = []
+
+[lib]
+name = "rar_codec"
+path = "src/lib.rs"

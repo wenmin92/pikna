@@ -1,0 +1,8 @@
+//! 界面绘制：软件画布、文字、叠加提示与表单面板。
+
+pub mod canvas;
+pub mod form;
+pub mod icons;
+pub mod overlay;
+pub mod text;
+pub mod toolbar;
