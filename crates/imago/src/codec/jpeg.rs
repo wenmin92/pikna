@@ -7,6 +7,7 @@ use zune_jpeg::JpegDecoder;
 use imago_raster::Bitmap;
 
 use super::{check, check_size, exif, fail_debug, Decoded, Error};
+use crate::lossless;
 use crate::meta::Metadata;
 
 /// 解码出的 JPEG，方向尚未校正。
@@ -20,6 +21,12 @@ pub struct Unrotated {
 
 /// 解码 JPEG，不做方向校正。
 pub fn decode_unrotated(data: &[u8]) -> Result<Unrotated, Error> {
+    // 有的编码器把子采样的基线 JPEG 写成“每个分量一个扫描”，zune-jpeg 解这种文件会把颜色错位：
+    // 先整理成标准写法（单个交错扫描）再解；整理不了就按原样交给解码器。
+    let repaired = lossless::needs_normalizing(data)
+        .then(|| lossless::normalize(data).ok())
+        .flatten();
+    let data = repaired.as_deref().unwrap_or(data);
     let mut dec = JpegDecoder::new(ZCursor::new(data));
     dec.decode_headers().map_err(fail_debug("JPEG"))?;
     let info = dec

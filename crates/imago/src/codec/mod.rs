@@ -5,10 +5,10 @@
 //! （HEIC / AVIF / 相机原片等取决于系统里装了哪些编解码器）。
 
 mod anim;
-mod exif;
+pub(crate) mod exif;
 #[cfg(feature = "gif")]
 mod gif;
-mod jpeg;
+pub(crate) mod jpeg;
 #[cfg(feature = "jxl")]
 mod jxl;
 #[cfg(feature = "legacy")]

@@ -17,6 +17,7 @@ mod instance;
 mod jobs;
 mod keymap;
 mod loader;
+mod lossless;
 mod meta;
 mod picture;
 mod platform;

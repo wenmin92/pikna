@@ -130,6 +130,61 @@ pub fn portable(exif: &[u8]) -> Option<Vec<u8>> {
     Some(tiff)
 }
 
+/// 指向 Exif 子 IFD 的标签，以及子 IFD 里记录有效图像宽、高的两个标签。
+const EXIF_IFD: u16 = 0x8769;
+const PIXEL_X_DIMENSION: u16 = 0xA002;
+const PIXEL_Y_DIMENSION: u16 = 0xA003;
+
+/// 宽、高标签的值要写在哪里：（值的位置，字段类型，新值）。
+fn pixel_dimension_slots(tiff: &[u8], width: u32, height: u32) -> Option<Vec<(usize, u16, u32)>> {
+    let r = Reader::new(tiff)?;
+    let (ifd, count) = r.first_ifd()?;
+    let mut sub = None;
+    for i in 0..count {
+        let entry = Reader::entry(ifd, i)?;
+        if r.u16(entry)? == EXIF_IFD {
+            sub = Some(r.u32(entry + 8)? as usize);
+        }
+    }
+    let sub = sub?;
+    let mut slots = Vec::new();
+    for i in 0..usize::from(r.u16(sub)?) {
+        let entry = Reader::entry(sub, i)?;
+        let value = match r.u16(entry)? {
+            PIXEL_X_DIMENSION => width,
+            PIXEL_Y_DIMENSION => height,
+            _ => continue,
+        };
+        slots.push((entry + 8, r.u16(entry + 2)?, value));
+    }
+    Some(slots)
+}
+
+/// 把 Exif 里记的图像尺寸（PixelXDimension、PixelYDimension）改成 `width`×`height`。
+/// 图像旋转或裁切之后不改这两个数，有些软件读到的尺寸就和实际对不上。
+/// 没有这两个标签、或者数据读不懂，就什么也不做。
+pub fn set_pixel_dimensions(tiff: &mut [u8], width: u32, height: u32) {
+    let Some(little) = Reader::new(tiff).map(|r| r.little) else {
+        return;
+    };
+    for (at, kind, value) in pixel_dimension_slots(tiff, width, height).unwrap_or_default() {
+        let bytes: Vec<u8> = match (kind, little) {
+            (SHORT, _) => match u16::try_from(value) {
+                Ok(v) if little => v.to_le_bytes().to_vec(),
+                Ok(v) => v.to_be_bytes().to_vec(),
+                // 装不进 16 位：不动它
+                Err(_) => continue,
+            },
+            (LONG, true) => value.to_le_bytes().to_vec(),
+            (LONG, false) => value.to_be_bytes().to_vec(),
+            _ => continue,
+        };
+        if let Some(slot) = tiff.get_mut(at..at + bytes.len()) {
+            slot.copy_from_slice(&bytes);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,6 +280,85 @@ mod tests {
         assert_eq!(&out[out.len() - 4..], &[0, 0, 0, 0]);
         // 其余部分不变
         assert_eq!(&src[..src.len() - 4], &out[..out.len() - 4]);
+    }
+
+    /// 一个带 Exif 子 IFD 的 TIFF：IFD0 里只有指向子 IFD 的指针，
+    /// 子 IFD 里有 PixelXDimension（SHORT）与 PixelYDimension（LONG）。
+    fn tiff_with_dimensions(little: bool, x: u16, y: u32) -> Vec<u8> {
+        let u16b: fn(u16) -> [u8; 2] = if little {
+            u16::to_le_bytes
+        } else {
+            u16::to_be_bytes
+        };
+        let u32b: fn(u32) -> [u8; 4] = if little {
+            u32::to_le_bytes
+        } else {
+            u32::to_be_bytes
+        };
+        let mut t = if little {
+            b"II".to_vec()
+        } else {
+            b"MM".to_vec()
+        };
+        t.extend(u16b(42));
+        t.extend(u32b(8));
+        // IFD0：一个条目，指向 26 处的子 IFD
+        t.extend(u16b(1));
+        t.extend(u16b(EXIF_IFD));
+        t.extend(u16b(LONG));
+        t.extend(u32b(1));
+        t.extend(u32b(26));
+        t.extend(u32b(0));
+        // 子 IFD：两个条目
+        t.extend(u16b(2));
+        t.extend(u16b(PIXEL_X_DIMENSION));
+        t.extend(u16b(SHORT));
+        t.extend(u32b(1));
+        t.extend(u16b(x));
+        t.extend([0, 0]);
+        t.extend(u16b(PIXEL_Y_DIMENSION));
+        t.extend(u16b(LONG));
+        t.extend(u32b(1));
+        t.extend(u32b(y));
+        t.extend(u32b(0));
+        t
+    }
+
+    #[test]
+    fn the_pixel_dimensions_follow_the_picture() {
+        for little in [true, false] {
+            let mut t = tiff_with_dimensions(little, 4000, 3000);
+            let before = t.clone();
+            set_pixel_dimensions(&mut t, 3000, 4000);
+            assert_eq!(t, tiff_with_dimensions(little, 3000, 4000), "le={little}");
+            // 同样的尺寸再写一遍：什么也不变
+            set_pixel_dimensions(&mut t, 3000, 4000);
+            assert_eq!(t, tiff_with_dimensions(little, 3000, 4000));
+            assert_ne!(before, t);
+        }
+    }
+
+    #[test]
+    fn a_width_that_does_not_fit_a_short_field_is_left_alone() {
+        let mut t = tiff_with_dimensions(true, 4000, 3000);
+        set_pixel_dimensions(&mut t, 70000, 70000);
+        assert_eq!(t, tiff_with_dimensions(true, 4000, 70000));
+    }
+
+    #[test]
+    fn setting_dimensions_ignores_data_without_them() {
+        let mut none = tiff_with_orientation(true, SHORT, 6, 0);
+        let before = none.clone();
+        set_pixel_dimensions(&mut none, 10, 20);
+        assert_eq!(none, before);
+        set_pixel_dimensions(&mut [], 10, 20);
+        set_pixel_dimensions(&mut [1, 2, 3], 10, 20);
+        // 子 IFD 指针指到数据之外
+        let mut broken = tiff_with_dimensions(true, 1, 2);
+        broken[18..22].copy_from_slice(&1000u32.to_le_bytes());
+        let before = broken.clone();
+        set_pixel_dimensions(&mut broken, 10, 20);
+        assert_eq!(broken, before);
     }
 
     #[test]
