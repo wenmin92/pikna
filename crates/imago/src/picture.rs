@@ -106,6 +106,11 @@ impl Picture {
     pub fn animated(&self) -> bool {
         self.frames.len() > 1
     }
+
+    /// 有哪一帧带透明：存成不支持透明的格式时，这些地方会被垫上背景色。
+    pub fn translucent(&self) -> bool {
+        self.frames.iter().any(|f| !f.pyr.base().opaque)
+    }
 }
 
 #[cfg(test)]

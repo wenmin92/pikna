@@ -122,7 +122,7 @@ impl Form {
                     _ => Event::None,
                 }
             }
-            Field::Text(_) | Field::Gap | Field::Progress(_) => Event::None,
+            Field::Text(_) | Field::Lead(_) | Field::Gap | Field::Progress(_) => Event::None,
         }
     }
 
@@ -277,7 +277,7 @@ impl Form {
                         .position(|r| r.contains(x, y))
                         .map(|sub| Focus { field: i, sub })
                 }
-                Field::Text(_) | Field::Gap | Field::Progress(_) => None,
+                Field::Text(_) | Field::Lead(_) | Field::Gap | Field::Progress(_) => None,
             };
         }
         None
@@ -323,7 +323,11 @@ impl Form {
                 self.drag = Some(Drag::Press(target));
                 Event::None
             }
-            Field::Number(_) | Field::Text(_) | Field::Gap | Field::Progress(_) => Event::None,
+            Field::Number(_)
+            | Field::Text(_)
+            | Field::Lead(_)
+            | Field::Gap
+            | Field::Progress(_) => Event::None,
         };
         if ev == Event::None {
             committed
@@ -421,6 +425,7 @@ impl Form {
             Field::Check(_)
             | Field::Buttons(_)
             | Field::Text(_)
+            | Field::Lead(_)
             | Field::Gap
             | Field::Progress(_) => Event::None,
         }

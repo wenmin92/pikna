@@ -1,4 +1,5 @@
-//! 另存为：选好目标（原生保存对话框）→ 后台编码写盘 → 在信息条里报告结果。
+//! 另存为：另存为面板里选好格式与参数 → 原生保存对话框里选好位置 → 后台编码写盘 →
+//! 在信息条里报告结果。
 //!
 //! 不会悄悄覆盖原文件：对话框预填的名字会避开已有的文件，真要覆盖由系统对话框询问。
 
@@ -10,6 +11,7 @@ use std::time::Duration;
 use winit::event_loop::ActiveEventLoop;
 
 use super::dialog::Purpose;
+use super::tools::{SaveChoice, ToolKind};
 use super::{App, FAILED_FLASH};
 use crate::encode::{self, Format, Options};
 use crate::guard;
@@ -21,9 +23,9 @@ use crate::ui::overlay::Tone;
 
 /// 保存成功的提示停留多久。
 const SAVED_FLASH: Duration = Duration::from_millis(3200);
-/// 对话框默认选哪种格式：原图是什么格式就存成什么（认得、写得出时）；
+/// 另存为面板默认选哪种格式：原图是什么格式就存成什么（认得、写得出时）；
 /// 动画优先存成能保留动画的格式；其余存 PNG（无损、人人能开）。
-fn default_format(source_ext: Option<&str>, animated: bool) -> Format {
+pub(super) fn default_format(source_ext: Option<&str>, animated: bool) -> Format {
     let same = source_ext.and_then(Format::from_ext);
     if animated {
         if let Some(f) = Format::ALL.iter().copied().find(|f| f.animated()) {
@@ -68,33 +70,27 @@ fn save_picture(
     path: &Path,
     before_replace: impl FnOnce(&Path) -> io::Result<()>,
 ) -> Result<u64, String> {
-    let pick = |i: usize| encode::Frame {
-        bmp: pic.frames[i].pyr.base(),
-        delay: pic.frames[i].delay,
-    };
-    let frames: Vec<encode::Frame> = if format.animated() && pic.animated() {
-        (0..pic.frames.len()).map(pick).collect()
-    } else {
-        vec![pick(frame.min(pic.frames.len().saturating_sub(1)))]
-    };
-    let bytes = encode::encode(&frames, format, opts)?;
+    let bytes = encode::encode_picture(pic, frame, format, opts)?;
     encode::write_file_with(path, &bytes, before_replace).map_err(|e| e.to_string())?;
     Ok(bytes.len() as u64)
 }
 
-/// 弹出另存为对话框时的上下文：答案回来时据此定下目标并开始保存。
+/// 弹出保存对话框时的上下文：答案回来时据此定下目标并开始保存。
 pub(super) struct SaveContext {
     pic: Arc<Picture>,
-    /// 对话框预填的格式。
-    default: Format,
+    /// 另存为面板上选的格式：对话框里没写扩展名时补它的。
+    format: Format,
+    /// 另存为面板上选的参数（质量、保不保留元数据）。
+    opts: Options,
     stem: String,
     /// 原文件所在的文件夹。
     dir: Option<PathBuf>,
 }
 
 impl App {
-    /// 另存为…：弹出保存对话框，选定后在后台编码写盘（见 [`App::finish_save_dialog`]）。
-    /// 开始不了（正在处理、没有图可存）时清掉“存完接着做”的安排。
+    /// 另存为…：打开另存为面板，选格式与参数；按面板上的“保存…”才弹出保存对话框
+    /// （见 [`App::ask_save_destination`]）。开不了（正在处理、没有图可存、别的面板开着）时
+    /// 清掉“存完接着做”的安排。
     pub(super) fn save_as(&mut self) {
         if self.editing() {
             self.flash(
@@ -105,78 +101,98 @@ impl App {
             self.after_save = None;
             return;
         }
-        let Some(pic) = self.pic.clone() else {
+        if self.pic.is_none() {
             self.after_save = None;
+            return;
+        }
+        match self.tool.as_ref().map(|t| t.is_export()) {
+            // 面板已经开着（“要不要保存”的提问选了保存时，它早就在了）：就用它
+            Some(true) => {}
+            Some(false) => {
+                self.flash(
+                    "请先关掉当前的面板再保存".into(),
+                    Tone::Normal,
+                    Some(SAVED_FLASH),
+                );
+                self.after_save = None;
+            }
+            None => {
+                self.open_tool(ToolKind::Export);
+                // 没开成：也别再惦记“存完接着做”
+                if self.tool.is_none() {
+                    self.after_save = None;
+                }
+            }
+        }
+    }
+
+    /// 另存为面板上按了“保存…”：按选定的格式弹出保存对话框选位置，选定后在后台编码写盘
+    /// （见 [`App::finish_save_dialog`]）。
+    pub(super) fn ask_save_destination(&mut self, choice: SaveChoice) {
+        let Some(pic) = self.pic.clone() else {
             return;
         };
         let src = self.shown.clone().or_else(|| self.list.current().cloned());
-        let default = default_format(
-            src.as_ref().and_then(Source::ext).as_deref(),
-            pic.animated(),
-        );
         let stem = src.as_ref().map_or_else(|| "image".into(), Source::stem);
         let dir: Option<PathBuf> = src
             .as_ref()
             .and_then(|s| s.container().parent())
             .map(Path::to_path_buf);
-        let filters: Vec<FileFilter> = Format::ALL
-            .iter()
-            .map(|f| FileFilter::new(f.label(), f.exts()))
-            .collect();
-        let selected = Format::ALL.iter().position(|f| *f == default).unwrap_or(0);
-        let name = proposed_name(dir.as_deref(), &stem, default);
+        let SaveChoice { format, opts, .. } = choice;
         let request = Request::Save {
-            filters,
-            name,
+            // 格式在面板上定过了，对话框里就这一项（手敲别的扩展名照样算数，见 `resolve_target`）
+            filters: vec![FileFilter::new(format.label(), format.exts())],
+            name: proposed_name(dir.as_deref(), &stem, format),
             start: dir.clone(),
-            selected,
+            selected: 0,
         };
         let context = SaveContext {
             pic,
-            default,
+            format,
+            opts,
             stem,
             dir,
         };
         self.ask(Purpose::Save(context), request);
     }
 
-    /// 另存为对话框有了答案：定下目标并开始保存；没开始（取消、写不了）就清掉“存完接着做”。
+    /// 保存对话框有了答案：定下目标并开始保存。取消了就回到面板：想改参数、想放弃都由用户定。
     pub(super) fn finish_save_dialog(&mut self, answer: Answer, context: SaveContext) {
         let SaveContext {
             pic,
-            default,
+            format,
+            opts,
             stem,
             dir,
         } = context;
-        let started = match answer {
-            Answer::Save { path, filter } => {
-                let chosen = Format::ALL.get(filter).copied().unwrap_or(default);
-                let (path, format) = resolve_target(path, chosen);
-                self.start_save(path, format, pic)
-            }
-            Answer::Cancelled | Answer::Path(_) => false,
+        let (path, format) = match answer {
+            Answer::Save { path, .. } => resolve_target(path, format),
+            Answer::Cancelled | Answer::Path(_) => return,
             Answer::Unavailable(_) => {
                 // 弹不出对话框（没装 zenity 之类）：存到原文件旁边，名字自动避开已有文件
                 let dir = dir.unwrap_or_else(|| PathBuf::from("."));
-                let path = encode::unused_path(&dir, &stem, default.exts()[0]);
-                self.start_save(path, default, pic)
+                (encode::unused_path(&dir, &stem, format.exts()[0]), format)
             }
         };
-        if !started {
-            self.after_save = None;
+        // 开始写了，面板的使命就完成了；没开始（线程都开不出来，原因已经在信息条上）就留着面板
+        if self.start_save(path, format, pic, opts)
+            && self.tool.as_ref().is_some_and(|t| t.is_export())
+        {
+            self.close_tool();
         }
     }
 
-    fn start_save(&mut self, path: PathBuf, format: Format, pic: Arc<Picture>) -> bool {
+    fn start_save(
+        &mut self,
+        path: PathBuf,
+        format: Format,
+        pic: Arc<Picture>,
+        opts: Options,
+    ) -> bool {
         let frame = self.frame;
         let version = self.history.current_id();
         let name = source::file_name(&path);
         let target = path.clone();
-        // 原图的 EXIF 与色彩配置文件跟着走（编辑没有动它们）
-        let opts = Options {
-            meta: Some(pic.meta.clone()),
-            ..Options::default()
-        };
         // 编码器出了岔子（panic）也要交回一个失败的结果，否则界面会一直停在“正在保存”
         let job = move || Finished::Saved {
             result: guard::run_fallible("保存", || {
@@ -219,6 +235,7 @@ impl App {
                 } => self.on_edited(ticket, base, op, result),
                 Finished::Convert { id, event } => self.on_convert(id, event),
                 Finished::Dialog { id, answer } => self.on_dialog_done(el, id, answer),
+                Finished::Estimate { ticket, result } => self.on_estimate(ticket, result),
             }
         }
     }

@@ -153,7 +153,7 @@ pub(super) fn open(sources: Vec<Source>, unsaved: bool, prefs: &ConvertPrefs) ->
 }
 
 /// 输出格式选项上的字：扩展名大写（`JPG`、`TIF`）。
-fn short_name(format: Format) -> String {
+pub(super) fn short_name(format: Format) -> String {
     format.exts()[0].to_uppercase()
 }
 
@@ -166,7 +166,7 @@ fn chosen_format(form: &Form) -> Option<Format> {
 }
 
 /// 选了这个格式时要提醒的一句；没什么好提醒的就是空串。
-fn format_hint(format: Option<Format>) -> &'static str {
+pub(super) fn format_hint(format: Option<Format>) -> &'static str {
     match format.map(|f| f.exts()[0]) {
         None => "HEIC、RAW 等写不出的格式会改存成 PNG",
         Some("jpg") => "JPG 不支持透明，透明处会垫上白色",

@@ -1,12 +1,15 @@
 //! 编辑工具：带参数的编辑（缩放、裁剪、色彩……）在窗口里弹出一个表单面板，
 //! 调好参数按“应用”才生成一步编辑；面板开着期间图像本身不动（滤镜只在画面上预览）。
 //! 批量转换也是一个面板（[`convert`]），但它不改当前这张图，而是在后台转换整个文件夹。
+//! 另存为也是（[`export`]）：同样不改图，只是让人在保存之前挑好格式与参数，
+//! 并在画面上看到压缩之后的样子与真实的文件大小。
 //!
 //! 每个工具是一个小状态机：[`resize`] 这样的子模块负责建表单、响应表单事件，
 //! 返回 [`Outcome`]；本模块负责把键盘、鼠标、绘制接到表单上，以及开关面板时的窗口处理。
 
 mod convert;
 mod crop;
+mod export;
 mod filter;
 mod preview;
 mod resize;
@@ -22,18 +25,21 @@ use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::keyboard::{Key, NamedKey};
 use winit::window::CursorIcon;
 
+pub(super) use self::export::Choice as SaveChoice;
 pub(super) use self::filter::Kind as FilterKind;
 pub(super) use self::preview::Preview;
 
 use super::dialog::Purpose;
-use super::App;
+use super::{save, App};
 use crate::batch;
 use crate::config::ConvertPrefs;
 use crate::edit::EditOp;
+use crate::encode::Measured;
 use crate::guard;
 use crate::jobs::Finished;
 use crate::picture::Picture;
 use crate::platform::{self, Request};
+use crate::source::Source;
 use crate::ui::canvas::Canvas;
 use crate::ui::form::{self, Event, Form};
 use crate::ui::text::Text;
@@ -48,6 +54,8 @@ pub(super) enum ToolKind {
     Filter(FilterKind),
     /// 批量转换当前文件夹（或压缩包）里的全部图像。
     Convert,
+    /// 另存为：选格式与参数，保存前预览效果与文件大小。
+    Export,
 }
 
 /// 打开着的工具：一个表单加工具自己的状态。
@@ -63,6 +71,7 @@ enum State {
     Crop(crop::State),
     Filter(filter::State),
     Convert(convert::State),
+    Export(export::State),
 }
 
 /// 工具对一次表单事件的决定。
@@ -84,6 +93,10 @@ enum Outcome {
     },
     /// 在文件管理器里选中这个文件（面板继续开着）。
     Reveal(PathBuf),
+    /// 另存为：按选定的格式与参数弹出保存对话框选位置。面板继续开着：对话框取消了还能接着调。
+    SaveTo(SaveChoice),
+    /// 放弃保存：关掉面板，也不再惦记“存完接着做”的事。
+    Abandon,
 }
 
 impl Tool {
@@ -98,7 +111,7 @@ impl Tool {
     /// 画出工具：先画画面上的叠加层（裁剪框），再按窗口大小排布面板并盖在上面。
     pub(super) fn paint(&mut self, c: &mut Canvas, text: &mut Text, em: u32, view: &View) {
         match &self.state {
-            State::Resize(_) | State::Filter(_) | State::Convert(_) => {}
+            State::Resize(_) | State::Filter(_) | State::Convert(_) | State::Export(_) => {}
             State::Crop(s) => s.paint(c, view, em),
         }
         self.form.layout(c.w as i32, c.h as i32, em);
@@ -111,6 +124,7 @@ impl Tool {
             State::Crop(s) => s.on_event(&mut self.form, ev),
             State::Filter(s) => s.on_event(&mut self.form, ev),
             State::Convert(s) => s.on_event(&mut self.form, ev),
+            State::Export(s) => s.on_event(&mut self.form, ev),
         }
     }
 
@@ -118,7 +132,7 @@ impl Tool {
     fn needs_picture(&self) -> bool {
         match &self.state {
             State::Resize(_) | State::Convert(_) => false,
-            State::Crop(_) | State::Filter(_) => true,
+            State::Crop(_) | State::Filter(_) | State::Export(_) => true,
         }
     }
 
@@ -126,14 +140,43 @@ impl Tool {
     pub(super) fn preview_fx(&self) -> Option<Fx> {
         match &self.state {
             State::Filter(s) => s.preview(&self.form),
-            State::Resize(_) | State::Crop(_) | State::Convert(_) => None,
+            State::Resize(_) | State::Crop(_) | State::Convert(_) | State::Export(_) => None,
+        }
+    }
+
+    /// 画面上该换着显示的整张图：另存为面板里“压缩之后的样子”。尺寸与原图相同，视图原样适用。
+    pub(super) fn preview_picture(&self) -> Option<&Picture> {
+        match &self.state {
+            State::Export(s) => s.preview(&self.form),
+            State::Resize(_) | State::Crop(_) | State::Filter(_) | State::Convert(_) => None,
+        }
+    }
+
+    /// 这是另存为面板。
+    pub(super) fn is_export(&self) -> bool {
+        matches!(self.state, State::Export(_))
+    }
+
+    /// 另存为面板有要去后台量的活就领出来（见 [`export::State::next_estimate`]）。
+    fn next_estimate(&mut self) -> Option<export::Estimate> {
+        match &mut self.state {
+            State::Export(s) => s.next_estimate(&self.form),
+            State::Resize(_) | State::Crop(_) | State::Filter(_) | State::Convert(_) => None,
+        }
+    }
+
+    /// 后台量完了一次；不是这个面板在等的就不理，返回 `false`。
+    fn on_estimate(&mut self, ticket: u64, result: Result<Measured, String>) -> bool {
+        match &mut self.state {
+            State::Export(s) => s.on_estimate(&mut self.form, ticket, result),
+            State::Resize(_) | State::Crop(_) | State::Filter(_) | State::Convert(_) => false,
         }
     }
 
     /// 在面板之外的画面上按下左键：在画面上交互的工具（裁剪）接手，返回是否接手。
     fn canvas_press(&mut self, p: (f64, f64), view: &View, em: u32) -> bool {
         match &mut self.state {
-            State::Resize(_) | State::Filter(_) | State::Convert(_) => false,
+            State::Resize(_) | State::Filter(_) | State::Convert(_) | State::Export(_) => false,
             State::Crop(s) => {
                 s.press(p, view, em);
                 true
@@ -144,7 +187,7 @@ impl Tool {
     /// 指针移动到 `p`：正在画面上拖动的话更新之，返回是否正在拖动。
     fn canvas_drag(&mut self, p: (f64, f64), view: &View) -> bool {
         match &mut self.state {
-            State::Resize(_) | State::Filter(_) | State::Convert(_) => false,
+            State::Resize(_) | State::Filter(_) | State::Convert(_) | State::Export(_) => false,
             State::Crop(s) => s.drag_to(p, view, &mut self.form),
         }
     }
@@ -152,14 +195,14 @@ impl Tool {
     /// 松开左键：结束画面上的拖动，返回之前是否真有拖动。
     fn canvas_release(&mut self) -> bool {
         match &mut self.state {
-            State::Resize(_) | State::Filter(_) | State::Convert(_) => false,
+            State::Resize(_) | State::Filter(_) | State::Convert(_) | State::Export(_) => false,
             State::Crop(s) => s.release(&mut self.form),
         }
     }
 
     fn canvas_dragging(&self) -> bool {
         match &self.state {
-            State::Resize(_) | State::Filter(_) | State::Convert(_) => false,
+            State::Resize(_) | State::Filter(_) | State::Convert(_) | State::Export(_) => false,
             State::Crop(s) => s.dragging(),
         }
     }
@@ -167,7 +210,9 @@ impl Tool {
     /// 指针在画面上 `p` 处该显示的光标。
     fn cursor(&self, p: (f64, f64), view: &View, em: u32) -> CursorIcon {
         match &self.state {
-            State::Resize(_) | State::Filter(_) | State::Convert(_) => CursorIcon::Default,
+            State::Resize(_) | State::Filter(_) | State::Convert(_) | State::Export(_) => {
+                CursorIcon::Default
+            }
             State::Crop(s) => s.cursor(p, view, em),
         }
     }
@@ -176,7 +221,7 @@ impl Tool {
     pub(super) fn folder_picked(&mut self, picked: Option<PathBuf>) {
         match &mut self.state {
             State::Convert(s) => s.folder_picked(&mut self.form, picked),
-            State::Resize(_) | State::Crop(_) | State::Filter(_) => {}
+            State::Resize(_) | State::Crop(_) | State::Filter(_) | State::Export(_) => {}
         }
     }
 
@@ -184,7 +229,7 @@ impl Tool {
     fn on_convert(&mut self, id: u64, event: batch::Event) -> bool {
         match &mut self.state {
             State::Convert(s) => s.on_batch(&mut self.form, id, event),
-            State::Resize(_) | State::Crop(_) | State::Filter(_) => false,
+            State::Resize(_) | State::Crop(_) | State::Filter(_) | State::Export(_) => false,
         }
     }
 
@@ -192,7 +237,7 @@ impl Tool {
     pub(super) fn converting(&self) -> bool {
         match &self.state {
             State::Convert(s) => s.running(),
-            State::Resize(_) | State::Crop(_) | State::Filter(_) => false,
+            State::Resize(_) | State::Crop(_) | State::Filter(_) | State::Export(_) => false,
         }
     }
 
@@ -200,7 +245,7 @@ impl Tool {
     pub(super) fn cancel_convert(&mut self) {
         match &mut self.state {
             State::Convert(s) => s.cancel(),
-            State::Resize(_) | State::Crop(_) | State::Filter(_) => {}
+            State::Resize(_) | State::Crop(_) | State::Filter(_) | State::Export(_) => {}
         }
     }
 }
@@ -277,13 +322,28 @@ impl App {
                     &self.settings.state.convert,
                 )
             }
+            ToolKind::Export => match self.picture_for_tool() {
+                Some(pic) => {
+                    let src = self.shown.clone().or_else(|| self.list.current().cloned());
+                    let default = save::default_format(
+                        src.as_ref().and_then(Source::ext).as_deref(),
+                        pic.animated(),
+                    );
+                    let frame = self.frame.min(pic.frames.len() - 1);
+                    let original = src.as_ref().and_then(Source::byte_len);
+                    export::open(pic, frame, default, original, &self.settings.state.export)
+                }
+                None => return,
+            },
         };
         self.tool = Some(tool);
-        // 动画停在当前这一帧：滤镜与裁剪都是对着一帧在调，关了面板再接着播（转换面板不管动画）
+        // 动画停在当前这一帧：滤镜、裁剪与另存为都是对着一帧在调，关了面板再接着播
+        // （转换面板不管动画）
         if kind != ToolKind::Convert {
             self.anim_at = None;
         }
         self.make_room_for_tool();
+        self.pump_estimate();
         self.request_redraw();
     }
 
@@ -492,8 +552,50 @@ impl App {
                 self.start_convert(id, *job, cancel);
             }
             Outcome::Reveal(path) => platform::reveal_in_file_manager(&path),
+            Outcome::SaveTo(choice) => {
+                // 下次打开面板还是这些选项
+                self.settings.state.export = choice.prefs.clone();
+                self.settings.save_state();
+                self.ask_save_destination(choice);
+            }
+            Outcome::Abandon => {
+                self.after_save = None;
+                self.close_tool();
+            }
         }
+        // 选项变了：另存为面板要按新的选项重新量
+        self.pump_estimate();
         self.request_redraw();
+    }
+
+    /// 另存为面板有活要去后台量就开工（已经有一次在量就等它回来）。
+    fn pump_estimate(&mut self) {
+        let Some(request) = self.tool.as_mut().and_then(Tool::next_estimate) else {
+            return;
+        };
+        let ticket = request.ticket;
+        let spawned = self
+            .jobs
+            .spawn("imago-estimate", move || Finished::Estimate {
+                ticket,
+                // 编码器出了岔子（panic）也要交回一个结果，否则面板会一直停在“正在计算”
+                result: guard::run_fallible("计算保存后的大小", || request.run()),
+            });
+        if let Err(e) = spawned {
+            // 线程都开不出来：让面板直接报告失败。结果已经记下，不会再去重试同一套选项
+            self.on_estimate(ticket, Err(format!("无法开始计算：{e}")));
+        }
+    }
+
+    /// 后台量完了一次：交给面板，并按它此刻的选项看要不要再量。
+    pub(super) fn on_estimate(&mut self, ticket: u64, result: Result<Measured, String>) {
+        let Some(tool) = self.tool.as_mut() else {
+            return;
+        };
+        if tool.on_estimate(ticket, result) {
+            self.pump_estimate();
+            self.request_redraw();
+        }
     }
 
     /// 弹出系统的“选择文件夹”对话框；选择在答案回来后交回面板（见 [`App::on_dialog_done`]）。

@@ -40,12 +40,34 @@ impl Default for ConvertPrefs {
     }
 }
 
+/// 另存为面板上次用的选项。
+///
+/// 格式故意不记：每张图默认存成它自己的格式，比沿用上一张存的格式更合情理。
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExportPrefs {
+    pub quality: u8,
+    pub keep_metadata: bool,
+    /// 在画面上预览压缩之后的样子。
+    pub preview: bool,
+}
+
+impl Default for ExportPrefs {
+    fn default() -> Self {
+        Self {
+            quality: Options::default().jpeg_quality,
+            keep_metadata: true,
+            preview: true,
+        }
+    }
+}
+
 /// 全部要记的状态。
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct State {
     /// 常驻信息条开着。
     pub info: bool,
     pub convert: ConvertPrefs,
+    pub export: ExportPrefs,
 }
 
 /// 最长边的上限：再大的数也没意义，别让坏文件塞进来离谱的值。
@@ -84,6 +106,18 @@ impl State {
                 c.folder = Some(PathBuf::from(p)).filter(|p| !p.as_os_str().is_empty());
             }
         }
+        if let Some(t) = doc.table("export") {
+            let e = &mut state.export;
+            if let Some(Value::Int(q)) = get(t, "quality") {
+                e.quality = q.clamp(1, 100) as u8;
+            }
+            if let Some(Value::Bool(b)) = get(t, "keep_metadata") {
+                e.keep_metadata = b;
+            }
+            if let Some(Value::Bool(b)) = get(t, "preview") {
+                e.preview = b;
+            }
+        }
         state
     }
 
@@ -108,6 +142,11 @@ impl State {
                 Value::Str(folder.to_string_lossy().into_owned()),
             );
         }
+        out.push_str("\n[export]\n");
+        let e = &self.export;
+        put(&mut out, "quality", Value::Int(i64::from(e.quality)));
+        put(&mut out, "keep_metadata", Value::Bool(e.keep_metadata));
+        put(&mut out, "preview", Value::Bool(e.preview));
         out
     }
 }
@@ -140,8 +179,26 @@ mod tests {
                 to_folder: true,
                 folder: Some(PathBuf::from(r"D:\输出 目录\小图")),
             },
+            export: ExportPrefs {
+                quality: 64,
+                keep_metadata: false,
+                preview: false,
+            },
         };
         assert_eq!(State::parse(&state.render()), state);
+    }
+
+    #[test]
+    fn export_prefs_are_read_clamped_and_fall_back_one_by_one() {
+        let state = State::parse("[export]\nquality = 900\nkeep_metadata = false\npreview = 3\n");
+        assert_eq!(state.export.quality, 100);
+        assert!(!state.export.keep_metadata);
+        assert_eq!(state.export.preview, ExportPrefs::default().preview);
+        let state = State::parse("[export]\nquality = 0\n");
+        assert_eq!(state.export.quality, 1);
+        // 转换面板与另存为面板各记各的
+        let state = State::parse("[convert]\nquality = 30\n[export]\nquality = 80\n");
+        assert_eq!((state.convert.quality, state.export.quality), (30, 80));
     }
 
     #[test]

@@ -68,7 +68,8 @@ impl Form {
                 fill(c, bar, 1, ACCENT);
             }
             match field {
-                Field::Text(s) => self.draw_text(c, text, em, s, *row),
+                Field::Text(s) => self.draw_text(c, text, em, s, false, *row),
+                Field::Lead(s) => self.draw_text(c, text, em, s, true, *row),
                 Field::Gap => {}
                 Field::Slider(s) => self.draw_slider(c, text, em, i, s, *row),
                 Field::Number(n) => self.draw_number(c, text, em, i, n, *row),
@@ -93,11 +94,13 @@ impl Form {
         self.hover.is_some_and(|f| f.field == i)
     }
 
-    fn draw_text(&self, c: &mut Canvas, text: &mut Text, em: u32, s: &str, row: Rect) {
+    /// 说明文字都用暗一点的颜色；`lead` 的第一行例外，用正文色。
+    fn draw_text(&self, c: &mut Canvas, text: &mut Text, em: u32, s: &str, lead: bool, row: Rect) {
         for (k, line) in s.lines().enumerate() {
             let line = text.ellipsize(line, em, row.w);
             let y = row.y + self.m.line * k as i32 + (self.m.line - text.line_height(em)) / 2;
-            text.draw(c, row.x, y, &line, em, MUTED);
+            let color = if lead && k == 0 { TEXT } else { MUTED };
+            text.draw(c, row.x, y, &line, em, color);
         }
     }
 
@@ -477,6 +480,48 @@ mod tests {
         for (i, other) in f.rows.iter().enumerate().filter(|&(i, _)| i != 6) {
             assert_eq!(glow(&off, *other), glow(&on, *other), "第 {i} 行不该变");
         }
+    }
+
+    #[test]
+    fn only_the_first_line_of_a_lead_is_drawn_in_the_bright_color() {
+        let mut text = Text::new();
+        if !text.available() {
+            return;
+        }
+        let (w, h) = (400usize, 300usize);
+        let render = |field: Field, text: &mut Text| {
+            let mut f = Form::new("t", vec![field]);
+            f.layout(w as i32, h as i32, 14);
+            let mut buf = vec![0xFF000000u32; w * h];
+            f.draw(&mut Canvas::new(&mut buf, w, h), text, 14);
+            (f, buf)
+        };
+        // 一行里“发亮”的程度：蓝色通道超出面板底色（约 0x23）一截的部分之和
+        let glow = |buf: &[u32], r: Rect| -> u64 {
+            let mut sum = 0;
+            for y in r.y..r.bottom() {
+                for x in r.x..r.right() {
+                    sum +=
+                        u64::from((buf[y as usize * w + x as usize] & 0xFF).saturating_sub(0x30));
+                }
+            }
+            sum
+        };
+        let s = "保存后  484 KB\n比原文件小 25%";
+        let (plain_form, plain) = render(Field::text(s), &mut text);
+        let (lead_form, lead) = render(Field::lead(s), &mut text);
+        assert_eq!(plain_form.rows[0].h, lead_form.rows[0].h, "两种文字一样高");
+        let row = lead_form.rows[0];
+        let line = row.h / 2;
+        let first = Rect::new(row.x, row.y, row.w, line);
+        let second = Rect::new(row.x, row.y + line, row.w, row.h - line);
+        assert!(
+            glow(&lead, first) * 5 > glow(&plain, first) * 6,
+            "第一行应当更亮：{} → {}",
+            glow(&plain, first),
+            glow(&lead, first)
+        );
+        assert_eq!(glow(&lead, second), glow(&plain, second), "第二行不该变");
     }
 
     #[test]

@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use crate::batch;
 use crate::edit::EditOp;
+use crate::encode::Measured;
 use crate::picture::Picture;
 use crate::platform::Answer;
 
@@ -41,6 +42,12 @@ pub enum Finished {
     /// 文件对话框的答案。`id` 是弹出它时取的编号：对话框已经被叫停（关窗、退出）时，
     /// 编号对不上的答案直接丢掉。
     Dialog { id: u64, answer: Answer },
+    /// 另存为面板量出来的文件大小（与压缩后的样子）。`ticket` 是量的那一次的编号：
+    /// 面板已经关了或换了一次新的量法时，编号对不上的结果直接丢掉。
+    Estimate {
+        ticket: u64,
+        result: Result<Measured, String>,
+    },
 }
 
 type Wake = Arc<dyn Fn() + Send + Sync>;

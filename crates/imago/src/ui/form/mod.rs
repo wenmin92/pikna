@@ -211,6 +211,8 @@ pub struct Progress {
 pub enum Field {
     /// 一段说明文字（可以用 `\n` 分行）。
     Text(String),
+    /// 面板要告诉人的结果（如保存后的文件大小）：第一行用正文色，醒目；其余是暗一点的补充。
+    Lead(String),
     /// 与上一行拉开一点距离。
     Gap,
     Slider(Slider),
@@ -229,6 +231,10 @@ pub enum Field {
 impl Field {
     pub fn text(s: &str) -> Field {
         Field::Text(s.into())
+    }
+
+    pub fn lead(s: &str) -> Field {
+        Field::Lead(s.into())
     }
 
     pub fn slider(
@@ -428,7 +434,7 @@ impl Form {
 
     pub fn set_text(&mut self, i: usize, s: &str) {
         match self.fields.get_mut(i) {
-            Some(Field::Text(t)) => *t = s.into(),
+            Some(Field::Text(t) | Field::Lead(t)) => *t = s.into(),
             Some(Field::Check(c)) => c.label = s.into(),
             Some(Field::Progress(p)) => p.label = s.into(),
             _ => {}
@@ -588,7 +594,7 @@ impl Form {
                         v.push(Focus { field: i, sub: k });
                     }
                 }
-                Field::Text(_) | Field::Gap | Field::Progress(_) => {}
+                Field::Text(_) | Field::Lead(_) | Field::Gap | Field::Progress(_) => {}
             }
         }
         v
@@ -634,7 +640,7 @@ impl Form {
 
 fn row_height(f: &Field, m: &Metrics) -> i32 {
     match f {
-        Field::Text(s) => m.line * s.lines().count().max(1) as i32,
+        Field::Text(s) | Field::Lead(s) => m.line * s.lines().count().max(1) as i32,
         Field::Gap => m.gap,
         Field::Slider(_)
         | Field::Number(_)

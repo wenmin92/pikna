@@ -12,6 +12,7 @@ mod bmp;
 #[cfg(feature = "gif")]
 mod gif;
 mod jpeg;
+mod measure;
 mod palette;
 mod png;
 #[cfg(feature = "tiff")]
@@ -27,7 +28,9 @@ use std::time::Duration;
 
 use imago_raster::Bitmap;
 
+pub use self::measure::{changes_pixels, measure, Measured};
 use crate::meta::Metadata;
+use crate::picture::Picture;
 
 /// 能写出的图像格式。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -114,6 +117,20 @@ impl Format {
             Format::Tiff => false,
         }
     }
+
+    /// 装得下 EXIF 与 ICC 配置文件（见 [`Options::meta`]）；装不下的格式给了也不会写。
+    pub fn keeps_metadata(self) -> bool {
+        match self {
+            Format::Png | Format::Jpeg => true,
+            #[cfg(feature = "webp")]
+            Format::Webp => true,
+            #[cfg(feature = "gif")]
+            Format::Gif => false,
+            #[cfg(feature = "tiff")]
+            Format::Tiff => false,
+            Format::Bmp => false,
+        }
+    }
 }
 
 /// 编码参数。各格式只取自己用得上的。
@@ -164,6 +181,26 @@ pub fn encode(frames: &[Frame<'_>], format: Format, opts: &Options) -> Result<Ve
         #[cfg(feature = "tiff")]
         Format::Tiff => tiff::encode(bmp, opts),
     }
+}
+
+/// 把显示着的 `pic` 编码成 `format`。动画只在目标格式也能存动画时整段保存，
+/// 否则只存 `frame` 那一帧（帧号越界就取最后一帧）。
+pub fn encode_picture(
+    pic: &Picture,
+    frame: usize,
+    format: Format,
+    opts: &Options,
+) -> Result<Vec<u8>, String> {
+    let pick = |i: usize| Frame {
+        bmp: pic.frames[i].pyr.base(),
+        delay: pic.frames[i].delay,
+    };
+    let frames: Vec<Frame> = if format.animated() && pic.animated() {
+        (0..pic.frames.len()).map(pick).collect()
+    } else {
+        vec![pick(frame.min(pic.frames.len().saturating_sub(1)))]
+    };
+    encode(&frames, format, opts)
 }
 
 /// 写文件：先写同目录下的临时文件再改名，写到一半断电或出错也不会弄坏原有的同名文件。

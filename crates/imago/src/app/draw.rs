@@ -8,6 +8,7 @@ use imago_raster::Placement;
 use super::{
     App, Flash, Modal, Toast, ToastKind, BORDER_WIDTH, INFO_TOAST, LOADING_HINT_DELAY, ZOOM_TOAST,
 };
+use crate::picture::Picture;
 use crate::ui::canvas::Canvas;
 use crate::ui::navigator;
 use crate::ui::overlay::{self, Tone};
@@ -149,12 +150,26 @@ impl App {
                     imago_raster::draw(&mut buf, w, h, proxy, place, self.quality)
                 }
                 None => {
+                    // 另存为面板开着且打开了预览：换成压缩之后的样子（尺寸与原图相同，视图照旧）
+                    let shown: &Picture = self
+                        .tool
+                        .as_ref()
+                        .and_then(|t| t.preview_picture())
+                        .unwrap_or(pic);
+                    let frame = frame.min(shown.frames.len() - 1);
                     let place = Placement {
                         ox: self.view.ox,
                         oy: self.view.oy,
                         zoom: self.view.zoom,
                     };
-                    imago_raster::draw(&mut buf, w, h, &pic.frames[frame].pyr, place, self.quality)
+                    imago_raster::draw(
+                        &mut buf,
+                        w,
+                        h,
+                        &shown.frames[frame].pyr,
+                        place,
+                        self.quality,
+                    )
                 }
             }
         }

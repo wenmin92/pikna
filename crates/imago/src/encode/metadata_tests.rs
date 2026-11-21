@@ -205,3 +205,15 @@ fn a_rotated_photo_is_not_rotated_a_second_time_after_conversion() {
         assert_eq!((b.w, b.h), (24, 40), "{format:?}: 不能被再转一次");
     }
 }
+
+#[test]
+fn keeps_metadata_says_what_the_encoders_really_do() {
+    // 另存为面板靠它决定“保留 EXIF 与色彩配置”能不能勾：说有就得真有，说没有就是真没有
+    let m = meta(Some(100), Some(icc_profile(b"RGB ", 400, 9)));
+    let bmp = distinct(20, 20);
+    for &format in Format::ALL {
+        let back = decode(&bytes_of(&bmp, format, &with(&m)), format);
+        let kept = back.meta != Metadata::default();
+        assert_eq!(kept, format.keeps_metadata(), "{format:?}");
+    }
+}
