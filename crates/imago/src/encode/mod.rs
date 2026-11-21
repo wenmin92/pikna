@@ -327,28 +327,20 @@ mod tests {
         assert!(bytes.len() < 128 * 128 / 2, "{}", bytes.len());
     }
 
-    #[test]
-    fn jpeg_stays_close_and_quality_changes_size() {
-        let b = sample(96, 64, false);
-        let hi = Options {
-            jpeg_quality: 95,
+    fn jpeg_at(quality: u8) -> Options {
+        Options {
+            jpeg_quality: quality,
             ..Options::default()
-        };
-        let lo = Options {
-            jpeg_quality: 20,
-            ..Options::default()
-        };
-        let big = encode(&still(&b), Format::Jpeg, &hi).unwrap();
-        let small = encode(&still(&b), Format::Jpeg, &lo).unwrap();
-        assert!(small.len() < big.len(), "{} vs {}", small.len(), big.len());
-        let back = roundtrip(&b, Format::Jpeg, &hi);
-        assert_eq!((back.w, back.h), (96, 64));
-        assert!(back.opaque);
-        // 高质量下平均误差很小
-        let err: u64 = b
+        }
+    }
+
+    /// 两张同样大小的图，平均每个颜色分量差多少（0..=255）。
+    fn mean_error(a: &Bitmap, b: &Bitmap) -> f64 {
+        assert_eq!((a.w, a.h), (b.w, b.h), "尺寸");
+        let total: u64 = a
             .px
             .iter()
-            .zip(&back.px)
+            .zip(&b.px)
             .map(|(&p, &q)| {
                 [16, 8, 0]
                     .iter()
@@ -356,8 +348,148 @@ mod tests {
                     .sum::<u64>()
             })
             .sum();
-        let mean = err as f64 / (96.0 * 64.0 * 3.0);
+        total as f64 / (a.px.len() * 3) as f64
+    }
+
+    /// 逐段走过 JPEG，返回每一段扫描（SOS）里的分量数。
+    fn scans(jpeg: &[u8]) -> Vec<u8> {
+        let mut found = Vec::new();
+        let mut i = 2;
+        while i + 4 <= jpeg.len() {
+            assert_eq!(jpeg[i], 0xFF, "段起点应是标记（位置 {i}）");
+            let marker = jpeg[i + 1];
+            if marker == 0xD9 {
+                break;
+            }
+            let len = u16::from_be_bytes([jpeg[i + 2], jpeg[i + 3]]) as usize;
+            i += 2 + len;
+            if marker == 0xDA {
+                found.push(jpeg[i - len + 2]);
+                // 跳过熵编码的数据：一直到下一个既不是 FF00（填充）也不是 RSTn 的标记
+                while i + 1 < jpeg.len() {
+                    let (a, b) = (jpeg[i], jpeg[i + 1]);
+                    if a == 0xFF && b != 0 && !(0xD0..=0xD7).contains(&b) {
+                        break;
+                    }
+                    i += 1;
+                }
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn jpeg_stays_close_and_quality_changes_size() {
+        let b = sample(96, 64, false);
+        let big = encode(&still(&b), Format::Jpeg, &jpeg_at(95)).unwrap();
+        let small = encode(&still(&b), Format::Jpeg, &jpeg_at(20)).unwrap();
+        assert!(small.len() < big.len(), "{} vs {}", small.len(), big.len());
+        let back = roundtrip(&b, Format::Jpeg, &jpeg_at(95));
+        assert_eq!((back.w, back.h), (96, 64));
+        assert!(back.opaque);
+        // 高质量下平均误差很小
+        let mean = mean_error(&b, &back);
         assert!(mean < 4.0, "平均误差 {mean}");
+    }
+
+    #[test]
+    fn jpeg_is_written_as_one_interleaved_scan() {
+        // 每个分量各占一段扫描的“非交错”写法合乎规范，却有不少解码器读不对
+        // （包括本程序用的那个：宽度不是 16 的倍数的 4:2:0 图会出满屏绿色条纹），
+        // 所以只写人人都认的交错单扫描
+        for (w, h) in [(96, 64), (97, 61)] {
+            for q in [20, 95] {
+                let bytes =
+                    encode(&still(&sample(w, h, false)), Format::Jpeg, &jpeg_at(q)).unwrap();
+                assert_eq!(scans(&bytes), vec![3], "{w}×{h} 质量 {q}");
+            }
+        }
+        let gray = Bitmap::from_gray8(
+            33,
+            17,
+            &(0..33 * 17).map(|i| (i % 251) as u8).collect::<Vec<u8>>(),
+        );
+        let bytes = encode(&still(&gray), Format::Jpeg, &jpeg_at(50)).unwrap();
+        assert_eq!(scans(&bytes), vec![1]);
+    }
+
+    #[test]
+    fn jpeg_decodes_back_faithfully_at_every_quality_and_awkward_size() {
+        // 宽高不是 16 的整数倍时，色度子采样（质量低于 90 就会用）的块排布最容易出错
+        for (w, h) in [
+            (97, 61),
+            (33, 17),
+            (16, 16),
+            (17, 1),
+            (1, 17),
+            (130, 9),
+            (200, 120),
+        ] {
+            let b = sample(w, h, false);
+            for (q, limit) in [(10, 30.0), (50, 14.0), (75, 10.0), (95, 6.0)] {
+                let back = roundtrip(&b, Format::Jpeg, &jpeg_at(q));
+                let mean = mean_error(&b, &back);
+                assert!(mean < limit, "{w}×{h} 质量 {q}：平均误差 {mean}");
+            }
+        }
+    }
+
+    #[test]
+    fn optimized_huffman_tables_change_only_the_file_size() {
+        // 优化表只换了熵编码这一层：量化后的系数一模一样，两份文件解出来必须逐像素相同。
+        // 子采样（质量低于 90）、4:4:4、灰度，加上宽高不是 MCU 整数倍的各种尺寸，都要走一遍
+        let gray = |w: usize, h: usize| {
+            Bitmap::from_gray8(
+                w,
+                h,
+                &(0..w * h)
+                    .map(|i| ((i % w) * 3 + (i / w) * 5) as u8)
+                    .collect::<Vec<u8>>(),
+            )
+        };
+        let mut pictures = vec![gray(33, 17), gray(8, 8)];
+        for (w, h) in [(97, 61), (16, 16), (17, 1), (1, 17), (130, 9), (200, 120)] {
+            pictures.push(sample(w, h, false));
+        }
+        let load = |bytes: &[u8]| {
+            let picture = codec::load_bytes(bytes, "x.jpg").unwrap();
+            picture.frames.into_iter().next().unwrap().bmp
+        };
+        let qualities = [5, 50, 89, 90, 100];
+        let mut smaller = 0;
+        for b in &pictures {
+            for q in qualities {
+                let opts = jpeg_at(q);
+                let optimized = encode(&still(b), Format::Jpeg, &opts).unwrap();
+                let standard = jpeg::encode_with_standard_tables(b, &opts).unwrap();
+                let what = format!("{}×{} 质量 {q}", b.w, b.h);
+                assert_eq!(scans(&optimized), scans(&standard), "{what}：扫描结构");
+                assert_same(&load(&optimized), &load(&standard), &what);
+                smaller += usize::from(optimized.len() < standard.len());
+            }
+        }
+        // 表按图像做，省下体积才是做这件事的理由（极小的图里 DHT 段本身占大头，不强求每份都变小）
+        let total = pictures.len() * qualities.len();
+        assert!(
+            smaller * 4 >= total * 3,
+            "{total} 份里只有 {smaller} 份变小了"
+        );
+    }
+
+    #[test]
+    fn optimized_huffman_tables_pay_off_on_a_photo_like_picture() {
+        let b = sample(400, 300, false);
+        for q in [30, 60, 85] {
+            let opts = jpeg_at(q);
+            let optimized = encode(&still(&b), Format::Jpeg, &opts).unwrap();
+            let standard = jpeg::encode_with_standard_tables(&b, &opts).unwrap();
+            assert!(
+                optimized.len() * 100 < standard.len() * 98,
+                "质量 {q}：优化后 {} 字节，标准表 {} 字节",
+                optimized.len(),
+                standard.len()
+            );
+        }
     }
 
     #[test]

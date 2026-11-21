@@ -25,7 +25,9 @@ softbuffer = { version = "0.4", default-features = false }
 png = "0.18"
 zune-jpeg = "0.5"
 # JPEG 编码（PNG 的编码器在 png 里，GIF / WebP / TIFF 的在各自的解码库里）
-jpeg-encoder = "0.7"
+# vendor/jpeg-encoder：上游 0.7.1 在“按图像优化霍夫曼表”时每个颜色分量单独写一段扫描（非交错），
+# 很多解码器读不对（包括 zune-jpeg）；修补后与 libjpeg 的 -optimize 一样仍是一段交错扫描。
+jpeg-encoder = { path = "../../vendor/jpeg-encoder" }
 gif = { version = "0.14", optional = true }
 image-webp = { version = "0.2", optional = true }
 image = { version = "0.25", default-features = false, features = [

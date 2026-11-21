@@ -1,4 +1,10 @@
-//! JPEG：基线编码，霍夫曼表按图像优化；透明处叠在背景色上，灰度图存单通道。
+//! JPEG：基线编码，一段交错扫描，霍夫曼表按图像优化；透明处叠在背景色上，灰度图存单通道。
+//!
+//! 霍夫曼表优化能让文件小 2%–40%（质量越低、画面越平滑省得越多），保存前预览要给的体积数字
+//! 因此更有意义。但上游编码库一开这个选项，就改成每个颜色分量各写一段扫描（非交错）：
+//! 合乎规范，可是不少解码器读不对——包括本程序自己用的 zune-jpeg：宽度不是 16 的倍数的
+//! 4:2:0 图（质量低于 90 时用）会满屏绿色条纹。所以用的是 vendor/jpeg-encoder，
+//! 它修补成与 libjpeg 的 -optimize 一样：表按图像做，仍然是一段交错扫描。
 
 use imago_raster::Bitmap;
 use jpeg_encoder::{rgb_to_ycbcr, ChromaSubsamplingMethod, Encoder, ImageBuffer, JpegColorType};
@@ -46,6 +52,16 @@ impl ImageBuffer for Rows<'_> {
 }
 
 pub fn encode(bmp: &Bitmap, opts: &Options) -> Result<Vec<u8>, String> {
+    write(bmp, opts, true)
+}
+
+/// 用标准霍夫曼表编码：只拿来在测试里对照——两种写法解出来的像素必须一模一样。
+#[cfg(test)]
+pub(super) fn encode_with_standard_tables(bmp: &Bitmap, opts: &Options) -> Result<Vec<u8>, String> {
+    write(bmp, opts, false)
+}
+
+fn write(bmp: &Bitmap, opts: &Options, optimize: bool) -> Result<Vec<u8>, String> {
     if bmp.w > u16::MAX as usize || bmp.h > u16::MAX as usize {
         return Err(format!(
             "JPEG 最大 65535×65535，这张图是 {}×{}",
@@ -63,7 +79,7 @@ pub fn encode(bmp: &Bitmap, opts: &Options) -> Result<Vec<u8>, String> {
     let gray = bmp.is_gray();
     let mut out = Vec::new();
     let mut enc = Encoder::new(&mut out, opts.jpeg_quality.clamp(1, 100));
-    enc.set_optimized_huffman_tables(true);
+    enc.set_optimized_huffman_tables(optimize);
     enc.set_chroma_subsampling_method(ChromaSubsamplingMethod::Average);
     if let Some(meta) = &opts.meta {
         // 装不下的（单个 APP 段最多 64 KB）就不带：元数据丢了不该让整张图保存失败

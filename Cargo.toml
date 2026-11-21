@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
 members = ["crates/imago", "crates/imago-raster"]
-exclude = ["vendor/rar-codec", "vendor/jxl-oxide"]
+exclude = ["vendor/rar-codec", "vendor/jxl-oxide", "vendor/jpeg-encoder"]
 default-members = ["crates/imago"]
 
 [workspace.package]
