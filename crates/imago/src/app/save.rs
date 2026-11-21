@@ -11,6 +11,7 @@ use winit::event_loop::ActiveEventLoop;
 use super::dialog::Purpose;
 use super::App;
 use crate::encode::{self, Format, Options};
+use crate::guard;
 use crate::jobs::Finished;
 use crate::picture::Picture;
 use crate::platform::{Answer, FileFilter, Request};
@@ -173,8 +174,11 @@ impl App {
             meta: Some(pic.meta.clone()),
             ..Options::default()
         };
+        // 编码器出了岔子（panic）也要交回一个失败的结果，否则界面会一直停在“正在保存”
         let job = move || Finished::Saved {
-            result: save_picture(&pic, frame, format, &opts, &target),
+            result: guard::run_fallible("保存", || {
+                save_picture(&pic, frame, format, &opts, &target)
+            }),
             path: target,
             version,
         };

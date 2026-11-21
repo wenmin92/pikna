@@ -11,6 +11,7 @@ use winit::keyboard::{Key, NamedKey};
 
 use super::App;
 use crate::edit::EditOp;
+use crate::guard;
 use crate::jobs::Finished;
 use crate::picture::Picture;
 use crate::ui::overlay::Tone;
@@ -101,7 +102,8 @@ impl App {
         let ticket = self.edit_ticket;
         let job = move || Finished::Edited {
             ticket,
-            result: Ok(op.apply_to(&base)),
+            // 处理出了岔子（panic）也要交回一个失败的结果，否则界面会一直停在“正在处理”
+            result: guard::run("处理", || op.apply_to(&base)),
             base,
             op,
         };

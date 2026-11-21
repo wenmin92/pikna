@@ -12,6 +12,7 @@ use std::thread;
 
 use crate::archive;
 use crate::cache::{stamp_of, Stamp};
+use crate::guard;
 use crate::picture::Picture;
 use crate::platform;
 use crate::source::Source;
@@ -146,7 +147,8 @@ fn worker(role: Role, shared: &Shared, tx: &Sender<Done>, wake: &Wake, decode: D
             }
         };
         let stamp = stamp_of(&src);
-        let result = decode(&src);
+        // 解码库遇到损坏的文件偶尔会 panic：只算这一个文件失败，线程要接着干活
+        let result = guard::run_fallible("解码", || decode(&src));
         let idle = {
             let mut q = shared.lock();
             q.running.retain(|s| s != &src);
@@ -204,6 +206,9 @@ mod tests {
             }
         } else {
             thread::sleep(Duration::from_millis(10));
+        }
+        if n.starts_with("boom-") {
+            panic!("{n} 炸了");
         }
         if n.contains("bad") {
             Err(format!("{n} 坏了"))
@@ -269,6 +274,37 @@ mod tests {
             Some("deliver-bad.png 坏了")
         );
         assert!(wakes.load(Ordering::SeqCst) >= 2);
+    }
+
+    #[test]
+    fn a_panicking_decoder_fails_that_file_and_the_worker_lives_on() {
+        let (l, _) = loader();
+        for round in 1..=2 {
+            // 同一个文件连着来两次：第一次的“正在解码”记录若泄漏，第二次会被当成重复请求吞掉
+            l.request(&file("boom-1.png"));
+            let got = collect(&l, 1);
+            assert_eq!(got.len(), 1, "第 {round} 次没有结果");
+            let why = got[0].result.as_ref().err().expect("panic 应变成错误");
+            assert!(
+                why.contains("解码过程中程序内部出错") && why.contains("boom-1.png 炸了"),
+                "{why}"
+            );
+        }
+        // 干活的线程还在
+        l.request(&file("fine-after-boom.png"));
+        let got = collect(&l, 1);
+        assert_eq!(got.len(), 1);
+        assert!(got[0].result.is_ok());
+    }
+
+    #[test]
+    fn a_panicking_preload_does_not_stop_the_background_worker() {
+        let (l, _) = loader();
+        l.set_background(&[file("boom-2.png"), file("after-boom-2.png")]);
+        let got = collect(&l, 2);
+        assert_eq!(got.len(), 2, "预读线程 panic 后没有继续");
+        let ok = got.iter().filter(|d| d.result.is_ok()).count();
+        assert_eq!(ok, 1);
     }
 
     #[test]

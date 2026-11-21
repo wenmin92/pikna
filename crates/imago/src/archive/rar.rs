@@ -614,7 +614,8 @@ mod tests {
         }
     }
 
-    /// 打开并解开每一个条目；任何错误都可以，就是不能 panic（发行版 panic 即进程中止）。
+    /// 打开并解开每一个条目；任何错误都可以，就是不能 panic
+    /// （工作线程虽然兜得住，被兜住也意味着那个压缩包打不开，往往是一处能修的缺陷）。
     fn exercise(bytes: &[u8]) {
         if let Ok(archive) = Archive::open(bytes) {
             for index in 0..archive.entries().len() {

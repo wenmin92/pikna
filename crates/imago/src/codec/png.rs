@@ -5,7 +5,7 @@ use std::io::Cursor;
 use ::png::{BlendOp, ColorType, DisposeOp, OutputInfo, Reader, Transformations};
 use imago_raster::Bitmap;
 
-use super::anim::{Blend, Canvas, Dispose, Sink};
+use super::anim::{check_canvas, Blend, Canvas, Dispose, Sink};
 use super::{check, check_size, exif, fail, Decoded, Error};
 use crate::meta::Metadata;
 
@@ -30,6 +30,7 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
     };
     check_size(w, h)?;
     if reader.info().animation_control().is_some() {
+        check_canvas(w, h)?;
         let mut d = decode_animated(&mut reader, w, h)?;
         d.meta = metadata(&reader);
         return Ok(d);
@@ -234,5 +235,36 @@ mod tests {
         let d = decode_any(&apng(false, ::png::DisposeOp::Previous)).unwrap();
         assert_eq!(d.frames[1].bmp.px[3], 0xFF00FF00);
         assert_eq!(d.frames.len(), 2);
+    }
+
+    /// PNG 块的 CRC-32。
+    fn crc32(bytes: &[u8]) -> u32 {
+        let mut crc = !0u32;
+        for &b in bytes {
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                crc = if crc & 1 == 1 {
+                    0xEDB8_8320 ^ (crc >> 1)
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        !crc
+    }
+
+    #[test]
+    fn an_apng_claiming_a_huge_canvas_is_refused_up_front() {
+        // 默认图像与动画分开：第一个 fcTL 在 IDAT 之后，读文件头时不会先被解码库拦下
+        let mut data = apng(true, ::png::DisposeOp::None);
+        // IHDR 紧跟 8 字节签名与 4 字节长度，再是 4 字节类型和宽、高（各 4 字节，大端）；改完重算 CRC。
+        // 8192×8192 过得了通用的尺寸校验，却不是动画该有的大小
+        data[16..20].copy_from_slice(&8192u32.to_be_bytes());
+        data[20..24].copy_from_slice(&8192u32.to_be_bytes());
+        let crc = crc32(&data[12..29]);
+        data[29..33].copy_from_slice(&crc.to_be_bytes());
+        let why = decode_any(&data).err().map(|e| format!("{e:?}"));
+        let why = why.expect("画布过大的动画不该解得出来");
+        assert!(why.contains("画布") && why.contains("过大"), "{why}");
     }
 }

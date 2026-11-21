@@ -29,6 +29,7 @@ use super::dialog::Purpose;
 use super::App;
 use crate::batch;
 use crate::edit::EditOp;
+use crate::guard;
 use crate::jobs::Finished;
 use crate::picture::Picture;
 use crate::platform::{self, Request};
@@ -486,9 +487,16 @@ impl App {
     /// 在后台线程里转换，进展陆续交回主线程（见 [`App::on_convert`]）。
     fn start_convert(&mut self, id: u64, job: batch::Job, cancel: Arc<AtomicBool>) {
         let spawned = self.jobs.spawn_streaming("imago-convert", move |out| {
-            batch::execute(&job, &cancel, &|event| {
-                out.send(Finished::Convert { id, event });
+            let ran = guard::run("转换", || {
+                batch::execute(&job, &cancel, &|event| {
+                    out.send(Finished::Convert { id, event });
+                });
             });
+            // 面板在等“做完了”；批量逻辑本身出了岔子（panic）也要让它收到结局
+            if let Err(why) = ran {
+                let event = batch::Event::Done(Err(why));
+                out.send(Finished::Convert { id, event });
+            }
         });
         if let Err(e) = spawned {
             // 线程都开不出来：让面板直接报告失败，别让它一直停在“正在准备”

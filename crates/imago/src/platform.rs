@@ -45,9 +45,10 @@ use windows_sys::Win32::{
         Input::KeyboardAndMouse::GetDoubleClickTime,
         Shell::ShellExecuteW,
         WindowsAndMessaging::{
-            AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, PostMessageW,
-            SetForegroundWindow, TrackPopupMenuEx, HMENU, MF_CHECKED, MF_GRAYED, MF_POPUP,
-            MF_SEPARATOR, MF_STRING, SW_SHOWNORMAL, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_NULL,
+            AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, MessageBoxW, PostMessageW,
+            SetForegroundWindow, TrackPopupMenuEx, HMENU, MB_ICONERROR, MB_OK, MF_CHECKED,
+            MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, SW_SHOWNORMAL, TPM_RETURNCMD,
+            TPM_RIGHTBUTTON, WM_NULL,
         },
     },
 };
@@ -176,6 +177,26 @@ pub fn attach_console() {
 
 #[cfg(not(windows))]
 pub fn attach_console() {}
+
+/// 程序不得不退出时让用户看到原因：Windows 的发布版没有控制台，写 stderr 谁也看不见，弹个消息框；
+/// 其他平台写到 stderr。
+#[cfg(windows)]
+pub fn report_crash(text: &str) {
+    // SAFETY: 两个字符串都以 0 结尾，调用期间有效；没有父窗口，消息框自己跑一个模态循环。
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            wide(text).as_ptr(),
+            wide("imago").as_ptr(),
+            MB_OK | MB_ICONERROR,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+pub fn report_crash(text: &str) {
+    eprintln!("imago: {text}");
+}
 
 #[cfg(windows)]
 fn hwnd_of(window: &Window) -> Option<HWND> {
@@ -376,7 +397,9 @@ pub fn native_dialog(_window: &Window, _request: &Request) -> Option<Answer> {
 
 /// 主窗口在窗口系统里的编号，好让外部的对话框程序把自己挂在它上面（X11 的 window id）。
 /// Wayland、Windows 与 macOS 没有这样的编号。
+// X11 的窗口号是 `c_ulong`：64 位上本就是 u64，32 位上是 u32，所以转换对后者是必要的。
 #[cfg(all(unix, not(target_os = "macos")))]
+#[allow(clippy::unnecessary_cast)]
 pub fn parent_window_id(window: &Window) -> Option<u64> {
     match window.window_handle().ok()?.as_raw() {
         RawWindowHandle::Xlib(h) => Some(h.window as u64),

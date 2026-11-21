@@ -5,7 +5,7 @@ use std::io::Cursor;
 use ::image_webp::{DecodingError, WebPDecoder};
 use imago_raster::Bitmap;
 
-use super::anim::Sink;
+use super::anim::{check_canvas, Sink};
 use super::{check_size, exif, fail, Decoded, Error};
 use crate::meta::Metadata;
 
@@ -14,6 +14,9 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
     let (w, h) = dec.dimensions();
     let (w, h) = (w as usize, h as usize);
     check_size(w, h)?;
+    if dec.is_animated() {
+        check_canvas(w, h)?;
+    }
     let alpha = dec.has_alpha();
     let size = dec
         .output_buffer_size()

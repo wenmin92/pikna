@@ -291,9 +291,42 @@ fn truncated_files_fail_instead_of_panicking() {
         fixture!("lossy.jxl"),
     ];
     for data in samples {
-        // 任意位置截断都不应 panic（panic = "abort" 会直接让整个程序退出）
+        // 任意位置截断都不应 panic（更全面的坏数据测试见 fuzz_tests）
         for cut in (0..data.len()).step_by(7).chain([data.len() - 1]) {
             let _ = decode(&data[..cut]);
         }
     }
+}
+
+// ---------- 动画画布上限 ----------
+
+/// 解码应当在文件头就拒绝，并说明是画布太大。
+#[cfg(any(feature = "gif", feature = "webp"))]
+fn assert_canvas_refused(data: &[u8]) {
+    match decode(data) {
+        Err(super::Error::Failed(why)) => {
+            assert!(why.contains("画布") && why.contains("过大"), "{why}");
+        }
+        Err(other) => panic!("应因画布过大而拒绝，实际：{other:?}"),
+        Ok(_) => panic!("画布过大的动画不该解得出来"),
+    }
+}
+
+#[cfg(feature = "gif")]
+#[test]
+fn a_gif_claiming_a_huge_canvas_is_refused_up_front() {
+    let mut data = fixture!("anim.gif").to_vec();
+    // 逻辑屏幕描述符：宽、高各 2 字节（小端）。16384×16384 过得了通用的尺寸校验，却不是动画该有的大小
+    data[6..8].copy_from_slice(&16384u16.to_le_bytes());
+    data[8..10].copy_from_slice(&16384u16.to_le_bytes());
+    assert_canvas_refused(&data);
+}
+
+#[cfg(feature = "webp")]
+#[test]
+fn a_webp_animation_claiming_a_huge_canvas_is_refused_up_front() {
+    let mut data = fixture!("anim.webp").to_vec();
+    // VP8X 里的画布宽（减 1，3 字节小端，偏移 24 起）改成 800 多万：几百字节的文件就能这么声称
+    data[24..27].copy_from_slice(&[0xFF, 0xFF, 0x7F]);
+    assert_canvas_refused(&data);
 }

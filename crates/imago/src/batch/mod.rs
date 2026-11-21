@@ -18,6 +18,7 @@ pub use self::plan::{plan, Conflict, Target, Task};
 use crate::codec::Decoded;
 use crate::convert::{self, Done, Request};
 use crate::encode::Format;
+use crate::guard;
 use crate::platform;
 use crate::source::Source;
 
@@ -210,19 +211,19 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 fn work(index: usize, task: &Task, req: &Request, budget: &Budget) -> Item {
     let input_bytes = task.source.byte_len().unwrap_or(0);
     let mut hold = budget.acquire(estimate(input_bytes));
-    let result = task
-        .source
-        .decode()
-        .and_then(|decoded| {
+    // 解码库遇到损坏的文件偶尔会 panic：只算这一个任务失败，同一批里其余的照做
+    let result = guard::run_fallible("转换", || {
+        task.source.decode().and_then(|decoded| {
             // 解出来了：按真正的像素数重新记账
             hold.set(cost_of(&decoded));
             convert::convert_decoded(decoded, &task.output, task.format, req)
         })
-        .map(|done| Converted {
-            output: task.output.clone(),
-            done,
-            input_bytes,
-        });
+    })
+    .map(|done| Converted {
+        output: task.output.clone(),
+        done,
+        input_bytes,
+    });
     drop(hold);
     Item {
         index,

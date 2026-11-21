@@ -13,13 +13,26 @@ rust-version = "1.87"
 # 其余代码按体积优化；像素热循环（imago-raster：缩放绘制、重采样、滤镜）单独用 opt-level=3，
 # 体积只多约 20 KB，模糊这类滤镜却快 6 倍——实时预览要靠这个才跟得上手
 # （见 crates/imago/examples/bench_fx.rs 与 bench_draw.rs）。
+#
+# panic 必须展开（unwind）而不是直接终止：第三方解码库遇到损坏的文件偶尔会 panic，
+# 工作线程用 catch_unwind 把它变成“这一个文件打不开”（见 crates/imago/src/guard.rs）。
+# 改成 abort 能省下一些体积，代价是预读到一张坏图就整个程序退出。
 [profile.release]
 opt-level = "z"
 lto = "fat"
 codegen-units = 1
-panic = "abort"
+panic = "unwind"
 strip = true
 
 [profile.release.package.imago-raster]
+opt-level = 3
+
+# 调试版与测试里，第三方库（解码器、压缩库）与像素热循环也按速度优化：图像解码在未优化的版本里
+# 要慢几十倍，模糊测试要解几万份数据，不优化的话光一个 JPEG XL 样本就要跑近一分钟。
+# 其余自己的代码仍保持 opt-level=0，方便调试；溢出检查等断言也照旧开着。
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.dev.package.imago-raster]
 opt-level = 3
 

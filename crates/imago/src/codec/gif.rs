@@ -5,8 +5,8 @@ use std::num::NonZeroU64;
 
 use ::gif::{ColorOutput, DecodeOptions, DisposalMethod, MemoryLimit};
 
-use super::anim::{Blend, Canvas, Dispose, Sink};
-use super::{check_size, fail, Decoded, Error, MAX_PIXELS};
+use super::anim::{check_canvas, Blend, Canvas, Dispose, Sink};
+use super::{fail, Decoded, Error, MAX_PIXELS};
 
 /// 单帧缓冲上限：与整张图的像素上限一致（RGBA 每像素 4 字节）。
 const FRAME_LIMIT: NonZeroU64 = NonZeroU64::new(MAX_PIXELS as u64 * 4).unwrap();
@@ -17,7 +17,8 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
     opts.set_memory_limit(MemoryLimit::Bytes(FRAME_LIMIT));
     let mut dec = opts.read_info(Cursor::new(data)).map_err(fail("GIF"))?;
     let (w, h) = (dec.width() as usize, dec.height() as usize);
-    check_size(w, h)?;
+    // GIF 没法预先知道是不是动画：按动画的上限一视同仁（静态的 GIF 也不会有这么大）
+    check_canvas(w, h)?;
     let mut canvas = Canvas::new(w, h);
     let mut sink = Sink::new();
     loop {

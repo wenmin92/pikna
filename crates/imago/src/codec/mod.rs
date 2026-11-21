@@ -25,6 +25,8 @@ mod wic;
 
 #[cfg(test)]
 mod fixture_tests;
+#[cfg(test)]
+mod fuzz_tests;
 
 use std::fmt;
 use std::path::Path;

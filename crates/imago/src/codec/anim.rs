@@ -4,10 +4,24 @@ use std::time::Duration;
 
 use imago_raster::Bitmap;
 
-use super::{Decoded, Frame};
+use super::{check_size, Decoded, Error, Frame};
 
 /// 一段动画的全部帧（含缩放金字塔，约为位图的 4/3）可占用的内存上限。
 const BUDGET_BYTES: usize = 256 << 20;
+
+/// 动画画布的像素数上限（约 3350 万，如 8K×4K）。每一帧都是整幅画布，再大就没法逐帧载入内存；
+/// 真实的动画没有这么大的，损坏的头部却常常声称这样的尺寸——一个几百字节的文件，
+/// 就能让解码白白折腾上几个 GB 内存与几秒钟。
+pub const MAX_CANVAS_PIXELS: usize = 1 << 25;
+
+/// 校验动画画布的尺寸（先过通用的尺寸校验，再看是不是大得离谱）。
+pub fn check_canvas(w: usize, h: usize) -> Result<(), Error> {
+    check_size(w, h)?;
+    if w * h > MAX_CANVAS_PIXELS {
+        return Err(Error::Failed(format!("动画画布 {w}×{h} 过大")));
+    }
+    Ok(())
+}
 
 /// 把文件里的帧延迟（毫秒）规整为实际播放间隔。
 ///
@@ -267,5 +281,21 @@ mod tests {
     #[test]
     fn empty_sink_finishes_to_none() {
         assert!(Sink::new().finish("T").is_none());
+    }
+
+    #[test]
+    fn a_canvas_must_be_small_enough_for_every_frame_to_be_kept() {
+        assert!(check_canvas(4096, 4096).is_ok());
+        assert!(check_canvas(1 << 12, 1 << 13).is_ok(), "刚好等于上限");
+        assert!(check_canvas(1 << 12, (1 << 13) + 1).is_err());
+        // 一个几百字节的文件就能声称的尺寸
+        let huge = check_canvas(8_388_616, 8);
+        assert!(
+            matches!(&huge, Err(Error::Failed(why)) if why.contains("过大")),
+            "{huge:?}"
+        );
+        // 通用的尺寸校验仍然生效：零尺寸、乘起来溢出
+        assert!(check_canvas(0, 10).is_err());
+        assert!(check_canvas(usize::MAX, 2).is_err());
     }
 }

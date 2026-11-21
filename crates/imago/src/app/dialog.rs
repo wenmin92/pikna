@@ -14,6 +14,7 @@ use winit::event_loop::ActiveEventLoop;
 use super::editing::Pending;
 use super::save::SaveContext;
 use super::App;
+use crate::guard;
 use crate::jobs::Finished;
 use crate::platform::{self, Answer, Request};
 use crate::ui::overlay::Tone;
@@ -79,7 +80,11 @@ impl App {
         let title = request.title();
         let spawned = self.jobs.spawn("imago-dialog", move || Finished::Dialog {
             id,
-            answer: platform::external_dialog(&request, parent, &cancel),
+            // 收发出了岔子（panic）也要交回一个答案，否则窗口会一直被“开着的对话框”挡住
+            answer: guard::run("弹出对话框", || {
+                platform::external_dialog(&request, parent, &cancel)
+            })
+            .unwrap_or_else(Answer::Unavailable),
         });
         match spawned {
             Ok(()) => {

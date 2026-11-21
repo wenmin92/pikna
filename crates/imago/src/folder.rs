@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::archive;
 use crate::codec;
+use crate::guard;
 use crate::source::{file_name, Source};
 
 /// 是否是能打开的图像（只看扩展名，用于列目录；打开时仍以文件头为准）。
@@ -57,7 +58,9 @@ impl FileList {
                 Ok(Self { items, idx: 0 })
             }
             Kind::Archive => {
-                let items = archive::list_images(path)?
+                // 压缩包的目录是不可信的数据：解析库出了岔子（panic）也只算这个文件打不开
+                let names = guard::run_fallible("读取压缩包", || archive::list_images(path))?;
+                let items = names
                     .into_iter()
                     .map(|name| Source::Entry {
                         archive: path.to_path_buf(),
