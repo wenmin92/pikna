@@ -107,6 +107,56 @@ fn named_keys_and_their_aliases() {
 }
 
 #[test]
+fn a_lone_alt_is_a_key_and_still_a_modifier_before_a_plus() {
+    // 不带 `+`：单按一下 Alt；带 `+`：Alt 是修饰键
+    assert_eq!(trigger("Alt"), Trigger::bare_alt());
+    assert_eq!(trigger("alt"), Trigger::bare_alt());
+    assert_eq!(trigger("Alt"), named(NamedKey::Alt, Mods::NONE));
+    let alt = Mods {
+        alt: true,
+        ..Mods::NONE
+    };
+    assert_eq!(trigger("Alt+Enter"), named(NamedKey::Enter, alt));
+    assert_eq!(trigger("Alt+x"), key('x', alt));
+    // 写回配置的写法能读回同一个触发
+    assert_eq!(trigger(&Trigger::bare_alt().spec()), Trigger::bare_alt());
+    assert_eq!(Trigger::bare_alt().spec(), "Alt");
+}
+
+#[test]
+fn pressing_alt_itself_never_fires_anything_by_key_press() {
+    // 按下 Alt 这个键（带着 alt 修饰）翻出来的触发，与“单按 Alt”的触发不同：
+    // 单按 Alt 是在松开时由 app 层判定后专门查表的
+    let pressed = Trigger::from_key(
+        &Key::Named(NamedKey::Alt),
+        Mods {
+            alt: true,
+            ..Mods::NONE
+        },
+    )
+    .unwrap();
+    assert_ne!(pressed, Trigger::bare_alt());
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_bare_alt_pops_up_the_menu_by_default_except_on_macos() {
+    let keymap = Keymap::defaults();
+    assert_eq!(keymap.get(&Trigger::bare_alt()), Some(Action::ShowMenu));
+    // 想取消的话和别的绑定一样，命令写成空串
+    let mut problems = Vec::new();
+    let keymap = Keymap::configured(&[binding("Alt", "", 1)], &[], &mut problems);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(keymap.get(&Trigger::bare_alt()), None);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_leaves_the_option_key_alone() {
+    assert_eq!(Keymap::defaults().get(&Trigger::bare_alt()), None);
+}
+
+#[test]
 fn modifiers_combine_in_any_order_and_case() {
     let both = Mods {
         ctrl: true,

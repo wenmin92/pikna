@@ -5,7 +5,7 @@
 //! - 窗口随图像大小自动调整（超出工作区时才出现滚动）；
 //! - 滚轮缩放，以光标下的图像点为锚点；中键在 100% / 适应屏幕之间切换；
 //! - 左键拖动图像 = 移动窗口；右键拖动 = 滚动图像；右键单击 = 菜单；
-//! - 左键双击 = 退出；
+//! - 左键双击 = 退出；单按一下 Alt（或菜单键）弹出菜单；
 //! - 指针碰到窗口顶边时露出工具栏，离开后自动收起；
 //! - 图比窗口大时，指针移到窗口右上角弹出导航小窗：左键拖动滚动图像，右键上下拖动缩放；
 //! - 全屏时窗口固定为整块显示器，左键也能拖动图像，双击退出全屏；
@@ -41,7 +41,7 @@ use std::time::{Duration, Instant};
 use imago_raster::Quality;
 use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
-use winit::event::{ElementState, WindowEvent};
+use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
 use winit::keyboard::ModifiersState;
 #[cfg(windows)]
@@ -67,6 +67,7 @@ use crate::view::View;
 use self::chrome::Chrome;
 use self::dialog::Dialog;
 use self::editing::{Modal, Pending};
+use self::input::AltTap;
 use self::navigator::Navigator;
 use self::popup::Popup;
 use self::tools::{Preview, Tool};
@@ -241,6 +242,8 @@ pub struct App {
     border: u32,
     /// 滚轮攒下还没触发动作的格数（触摸板的零碎滚动先攒够一格）。
     wheel_acc: f64,
+    /// 单按一下 Alt 的判定（见 [`AltTap`]）。
+    alt_tap: AltTap,
     /// 别的进程交来的文件，等对话框关掉再打开（见 [`App::run_queued_open`]）。
     queued_open: Option<PathBuf>,
 }
@@ -349,6 +352,7 @@ impl App {
             bg: DEFAULT_BG,
             border: DEFAULT_BORDER,
             wheel_acc: 0.0,
+            alt_tap: AltTap::default(),
             queued_open: None,
         };
         app.apply_config(false);
@@ -450,8 +454,12 @@ impl ApplicationHandler<UserEvent> for App {
                 self.close_popup();
                 self.on_resized()
             }
-            // 切到别的窗口去了：菜单留在这里没人能操作，收起来
-            WindowEvent::Focused(false) => self.close_popup(),
+            // 切到别的窗口去了：菜单留在这里没人能操作，收起来；
+            // 切走时 Alt 往往还按着（Alt+Tab），松开不会再发给本窗口，这次也不算“单按”
+            WindowEvent::Focused(false) => {
+                self.close_popup();
+                self.alt_tap.interrupted();
+            }
             // 回来了：用户可能刚在编辑器里改完配置文件
             WindowEvent::Focused(true) => self.reload_config_if_changed(),
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
@@ -474,11 +482,11 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::MouseInput { state, button, .. } => self.on_mouse(el, state, button),
             WindowEvent::MouseWheel { delta, .. } => self.on_wheel(el, delta),
             WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
-            WindowEvent::KeyboardInput { event, .. } => {
-                if event.state == ElementState::Pressed {
-                    self.on_key(el, &event.logical_key);
-                }
-            }
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic,
+                ..
+            } => self.on_key_event(el, &event, is_synthetic),
             WindowEvent::DroppedFile(path) => {
                 // 对话框开着时窗口是“模态”的：拖进来的文件先不理
                 if !self.dialog_open() {

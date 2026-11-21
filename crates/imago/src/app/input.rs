@@ -7,9 +7,9 @@
 use std::time::{Duration, Instant};
 
 use winit::dpi::PhysicalPosition;
-use winit::event::{ElementState, MouseButton, MouseScrollDelta};
+use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta};
 use winit::event_loop::ActiveEventLoop;
-use winit::keyboard::Key;
+use winit::keyboard::{Key, NamedKey};
 
 use super::{dist, App, Drag, DRAG_THRESHOLD};
 use crate::keymap::{Button, DragRole, Mods, Trigger, Wheel};
@@ -18,6 +18,31 @@ use crate::ui::toolbar::{self, Action, Layout};
 
 /// 一次滚轮事件最多连续触发几次动作（飞快地转滚轮也不至于一下翻过几十张）。
 const MAX_NOTCHES_PER_EVENT: usize = 8;
+
+/// 判定“单按一下 Alt”：按下之后到松开之前没有任何别的输入，松开时才算。
+#[derive(Default)]
+pub(super) struct AltTap(bool);
+
+impl AltTap {
+    /// Alt 按下。按住不放时系统会不断重复“按下”：重复的不算，也不打断；
+    /// 窗口系统补发的（切回窗口时为按着的键合成的）不算；
+    /// 已经按着 Ctrl、Shift、Win 的话是在按组合键，也不算。
+    fn pressed(&mut self, repeat: bool, synthetic: bool, others_held: bool) {
+        if !repeat {
+            self.0 = !synthetic && !others_held;
+        }
+    }
+
+    /// 按着 Alt 期间碰了别的键、鼠标键或滚轮，或者窗口失去了焦点：这次不算“单按”。
+    pub(super) fn interrupted(&mut self) {
+        self.0 = false;
+    }
+
+    /// Alt 松开：真是单按一下返回真。补发的松开（失去焦点时合成的）不算。
+    fn released(&mut self, synthetic: bool) -> bool {
+        std::mem::take(&mut self.0) && !synthetic
+    }
+}
 
 /// 按着的键拖出阈值之后要做的事。
 #[derive(Debug, PartialEq, Eq)]
@@ -150,6 +175,10 @@ impl App {
         state: ElementState,
         button: MouseButton,
     ) {
+        // Alt 按着时点了鼠标：这次 Alt 是配合鼠标用的，不是“单按一下”
+        if state == ElementState::Pressed {
+            self.alt_tap.interrupted();
+        }
         // 对话框开着：窗口是“模态”的，鼠标键不理
         if self.dialog_open() {
             return;
@@ -266,6 +295,7 @@ impl App {
     }
 
     pub(super) fn on_wheel(&mut self, el: &ActiveEventLoop, delta: MouseScrollDelta) {
+        self.alt_tap.interrupted();
         let steps = match delta {
             MouseScrollDelta::LineDelta(_, y) => y as f64,
             MouseScrollDelta::PixelDelta(p) => p.y / 40.0,
@@ -299,6 +329,50 @@ impl App {
         self.wheel_acc -= whole * self.wheel_acc.signum();
         for _ in 0..(whole as usize).min(MAX_NOTCHES_PER_EVENT) {
             self.run_at(el, action, self.cursor);
+        }
+    }
+
+    /// 键盘事件。按下的键交给 [`App::on_key`]；Alt 例外：它自己按下时什么也不做，
+    /// 要等松开时看——从按下到松开之间没有碰过别的键、鼠标键与滚轮，才算“单按一下 Alt”，
+    /// 这时触发 `Alt` 这个触发（默认弹出菜单），和 Windows 程序里“按一下 Alt 进菜单”一样。
+    /// 窗口系统补发的（切换焦点时为按着的键合成的）按下与松开不算，
+    /// 否则 Alt+Tab 切回来、松开 Alt 就会弹出菜单。
+    pub(super) fn on_key_event(&mut self, el: &ActiveEventLoop, event: &KeyEvent, synthetic: bool) {
+        let is_alt = matches!(event.logical_key, Key::Named(NamedKey::Alt));
+        match (event.state, is_alt) {
+            (ElementState::Pressed, true) => {
+                let others =
+                    self.mods.control_key() || self.mods.shift_key() || self.mods.super_key();
+                self.alt_tap.pressed(event.repeat, synthetic, others);
+            }
+            (ElementState::Pressed, false) => {
+                self.alt_tap.interrupted();
+                self.on_key(el, &event.logical_key);
+            }
+            (ElementState::Released, true) => {
+                if self.alt_tap.released(synthetic) {
+                    self.on_bare_alt(el);
+                }
+            }
+            (ElementState::Released, false) => {}
+        }
+    }
+
+    /// 单按了一下 Alt：窗口内的菜单开着就收起它（和 Windows 的菜单一样，再按一下 Alt 退出菜单），
+    /// 否则执行 `Alt` 绑的命令。对话框、提问和工具面板开着时不理，规矩同 [`App::on_key`]。
+    fn on_bare_alt(&mut self, el: &ActiveEventLoop) {
+        if self.dialog_open() {
+            return;
+        }
+        if self.popup.is_some() {
+            self.close_popup();
+            return;
+        }
+        if self.modal.is_some() || self.tool.is_some() {
+            return;
+        }
+        if let Some(action) = self.keymap.get(&Trigger::bare_alt()) {
+            self.run(el, action);
         }
     }
 
@@ -344,6 +418,59 @@ mod tests {
             drag_start(DragRole::MoveWindow, Button::Right, false),
             DragStart::ManualMove
         );
+    }
+
+    #[test]
+    fn a_lone_alt_press_and_release_counts_as_a_tap() {
+        let mut alt = AltTap::default();
+        alt.pressed(false, false, false);
+        assert!(alt.released(false));
+        // 松开之后状态清掉了：没有新的按下，再来一个松开不算
+        assert!(!alt.released(false));
+    }
+
+    #[test]
+    fn any_other_input_while_alt_is_down_cancels_the_tap() {
+        let mut alt = AltTap::default();
+        alt.pressed(false, false, false);
+        alt.interrupted(); // Alt+别的键、Alt+点击、Alt+滚轮、失去焦点
+        assert!(!alt.released(false));
+    }
+
+    #[test]
+    fn holding_alt_repeats_the_press_without_cancelling_the_tap() {
+        let mut alt = AltTap::default();
+        alt.pressed(false, false, false);
+        alt.pressed(true, false, false);
+        alt.pressed(true, false, false);
+        assert!(alt.released(false));
+        // 没有真正的第一下按下，只有重复的：不算
+        alt.pressed(true, false, false);
+        assert!(!alt.released(false));
+    }
+
+    #[test]
+    fn synthetic_events_and_chords_are_not_taps() {
+        // 切回窗口时为按着的 Alt 合成的按下；之后用户松开 Alt
+        let mut alt = AltTap::default();
+        alt.pressed(false, true, false);
+        assert!(!alt.released(false));
+        // 失去焦点时合成的松开
+        alt.pressed(false, false, false);
+        assert!(!alt.released(true));
+        // Ctrl 已经按着：这是组合键
+        alt.pressed(false, false, true);
+        assert!(!alt.released(false));
+    }
+
+    #[test]
+    fn a_new_press_starts_over_after_an_interruption() {
+        let mut alt = AltTap::default();
+        alt.pressed(false, false, false);
+        alt.interrupted();
+        assert!(!alt.released(false));
+        alt.pressed(false, false, false);
+        assert!(alt.released(false));
     }
 
     #[test]

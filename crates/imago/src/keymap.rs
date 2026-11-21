@@ -298,6 +298,12 @@ fn normalize(key: KeyName, mods: Mods) -> Mods {
 }
 
 impl Trigger {
+    /// 单按一下 Alt（按下到松开之间没有碰别的键、鼠标键与滚轮）。
+    /// 判定在 `app::input`，这里只给出查按键表用的触发。
+    pub fn bare_alt() -> Trigger {
+        Trigger::Key(KeyName::Named(NamedKey::Alt), Mods::NONE)
+    }
+
     /// 按键事件翻成触发；认不出的键（死键、没有字符的）是 `None`。
     pub fn from_key(key: &Key, mods: Mods) -> Option<Trigger> {
         let name = match key {
@@ -360,6 +366,8 @@ const NAMED: &[(NamedKey, &str, &str)] = &[
     (NamedKey::ArrowLeft, "Left", "←"),
     (NamedKey::ArrowRight, "Right", "→"),
     (NamedKey::ContextMenu, "Menu", "Menu"),
+    // 单按一下 Alt（见 `app::input` 的 `on_key_event`）；Alt 当修饰键时写在 `+` 前面
+    (NamedKey::Alt, "Alt", "Alt"),
     (NamedKey::F1, "F1", "F1"),
     (NamedKey::F2, "F2", "F2"),
     (NamedKey::F3, "F3", "F3"),
@@ -570,6 +578,9 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("Q", "exit"),
     ("Menu", "menu"),
     ("Shift+F10", "menu"),
+    // 单按一下 Alt 弹出菜单（Windows、Linux 程序的习惯；macOS 的 Option 另有用途，不绑）
+    #[cfg(not(target_os = "macos"))]
+    ("Alt", "menu"),
     ("mouse:left-double", "escape"),
     ("mouse:right", "menu"),
     ("mouse:middle", "fit"),
@@ -732,7 +743,7 @@ pub fn template() -> String {
 
 # 按键与鼠标：左边是按键或鼠标动作，右边是命令；命令写成 \"\" 就是取消它原来的绑定。
 # 下面列的是默认设置。按键写法：Ctrl+Shift+Z、Right、Space、F11、+ ……
-# （Mod 在 macOS 上是 Cmd，其余是 Ctrl）；鼠标：mouse:left-double、mouse:right、
+# （Mod 在 macOS 上是 Cmd，其余是 Ctrl；单独按一下 Alt、中间不碰别的键就写 Alt）；鼠标：mouse:left-double、mouse:right、
 # mouse:middle、mouse:back、mouse:forward；滚轮：wheel:up、wheel:down；
 # 拖动：mouse:left-drag、mouse:right-drag（命令是 move-window、pan 或 none）。
 [keys]
