@@ -1,0 +1,28 @@
+[package]
+name = "jxl-oxide"
+version = "0.12.6"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "JPEG XL decoder written in pure Rust (vendored copy of jxl-oxide 0.12.6 without metadata boxes and brotli; see src/lib.rs)"
+authors = ["Wonwoo Choi <chwo9843@gmail.com>"]
+repository = "https://github.com/tirr-c/jxl-oxide.git"
+publish = false
+
+[features]
+default = ["rayon"]
+rayon = ["jxl-threadpool/rayon"]
+
+[lib]
+name = "jxl_oxide"
+path = "src/lib.rs"
+
+[dependencies]
+jxl-bitstream = "1.1.0"
+jxl-color = "0.11.0"
+jxl-frame = "0.13.3"
+jxl-grid = "0.6.2"
+jxl-image = "0.13.0"
+jxl-oxide-common = "1.0.0"
+jxl-render = "0.12.4"
+jxl-threadpool = "1.0.0"
+tracing = { version = "0.1.40", features = ["std"], default-features = false }

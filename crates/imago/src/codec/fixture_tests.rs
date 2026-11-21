@@ -268,6 +268,33 @@ fn jxl_lossy_matches_libjxl_and_gray_stays_gray() {
     assert_eq!(quads(&g)[3], WHITE);
 }
 
+/// 把裸码流包进 JPEG XL 容器，前后各塞一个 brotli 压缩的元数据盒子与一个 JPEG 重建盒子（内容是乱码）。
+/// imago 用的 jxl-oxide 副本不读这些盒子（见 `vendor/jxl-oxide/src/aux_box.rs`），
+/// 图像却必须照样解得出来，而且与裸码流的结果一模一样。
+#[test]
+#[cfg(feature = "jxl")]
+fn jxl_container_with_unreadable_metadata_boxes_still_decodes() {
+    fn boxed(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+        let mut b = ((payload.len() + 8) as u32).to_be_bytes().to_vec();
+        b.extend(kind);
+        b.extend(payload);
+        b
+    }
+    let codestream = fixture!("lossy.jxl");
+    let mut file = Vec::new();
+    file.extend(boxed(b"JXL ", &[0x0D, 0x0A, 0x87, 0x0A]));
+    file.extend(boxed(b"ftyp", b"jxl \0\0\0\0jxl "));
+    // `brob` 的负载以真正的盒子类型开头，其后应是 brotli 数据
+    file.extend(boxed(b"brob", b"Exif\x01\x02\x03\x04 not really brotli"));
+    file.extend(boxed(b"jbrd", b"junk"));
+    file.extend(boxed(b"jxlc", codestream));
+    file.extend(boxed(b"brob", b"xml \xff\xff\xff\xff"));
+
+    let bare = decode_still(codestream);
+    let wrapped = decode_still(&file);
+    assert_eq!(wrapped.px, bare.px);
+}
+
 // ---------- 通用 ----------
 
 #[test]

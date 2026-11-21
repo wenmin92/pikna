@@ -41,15 +41,14 @@ tiff = { version = "0.11", default-features = false, features = [
     "jpeg",
     "fax",
 ], optional = true }
-jxl-oxide = { version = "0.12", default-features = false, features = ["rayon"], optional = true }
+# vendor/jxl-oxide：上游 0.12.6 去掉了附加盒子与 JPEG 重建（它们要拖进 brotli 与 122 KB 字典，约 250 KB）
+jxl-oxide = { path = "../../vendor/jxl-oxide", default-features = false, features = ["rayon"], optional = true }
 # 界面文字：字形按需栅格化，字体文件内存映射（不整块读入，CJK 字体动辄近 20 MB）
 ab_glyph = { version = "0.2", default-features = false, features = ["std"] }
 memmap2 = "0.9"
 # 压缩包（自写的 ZIP 读取器）里 deflate 条目的解压；png / tiff 已经带了同一份实现
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
-rar-codec = { path = "../../vendor/rar-codec", optional = true }
-
-# Linux / BSD：X11 与 Wayland 两套后端都带上，库在运行时才动态加载（不依赖安装了哪个）。
+rar-codec = { path = "../../vendor/rar-codec", optional = true }# Linux / BSD：X11 与 Wayland 两套后端都带上，库在运行时才动态加载（不依赖安装了哪个）。
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
 softbuffer = { version = "0.4", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
