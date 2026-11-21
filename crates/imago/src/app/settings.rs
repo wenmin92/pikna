@@ -1,0 +1,106 @@
+//! 配置与状态在应用里的落脚处：读进来之后生效、回到窗口时重新载入、外部工具、编辑配置文件。
+
+use std::path::Path;
+
+use super::{App, DEFAULT_BG, DEFAULT_BORDER, DONE_FLASH, FAILED_FLASH, PROBLEM_FLASH};
+use crate::config;
+use crate::external;
+use crate::keymap::{self, Keymap};
+use crate::platform;
+use crate::ui::overlay::Tone;
+
+/// 配置文件里的问题在信息条上怎么说：一条就直说，多条说第一条和总数。
+fn problem_text(problems: &[String]) -> Option<String> {
+    match problems {
+        [] => None,
+        [only] => Some(format!("配置文件有问题：{only}")),
+        [first, ..] => Some(format!(
+            "配置文件有 {} 处问题，第一处：{first}",
+            problems.len()
+        )),
+    }
+}
+
+impl App {
+    /// 配置（重新）读进来了：按键表、颜色、外部工具都按它来。读不懂的地方亮在信息条里，
+    /// 其余照常生效。`reloaded` 为真表示是用户改了文件之后重读的，没问题时也说一声。
+    pub(super) fn apply_config(&mut self, reloaded: bool) {
+        let cfg = &self.settings.config;
+        let (keymap, problems) = Keymap::from_config(cfg);
+        self.keymap = keymap;
+        self.bg = cfg.background.unwrap_or(DEFAULT_BG);
+        self.border = cfg.border.unwrap_or(DEFAULT_BORDER);
+        match problem_text(&problems) {
+            Some(text) => self.flash(text, Tone::Error, Some(PROBLEM_FLASH)),
+            None if reloaded => self.flash("已重新载入配置".into(), Tone::Normal, Some(DONE_FLASH)),
+            None => {}
+        }
+        self.request_redraw();
+    }
+
+    /// 窗口回到前台：配置文件被改过就重新载入。
+    pub(super) fn reload_config_if_changed(&mut self) {
+        if self.settings.reload_config() {
+            self.apply_config(true);
+        }
+    }
+
+    /// 启动第 `n` 个外部工具，让它处理当前文件（图像在压缩包里时就是压缩包本身）。
+    pub(super) fn run_tool(&mut self, n: u8) {
+        let Some(tool) = self.settings.config.tools.get(usize::from(n)) else {
+            return;
+        };
+        let Some(src) = self.list.current() else {
+            return;
+        };
+        let (name, file) = (tool.name.clone(), src.container().to_path_buf());
+        match external::launch(&tool.run, &file) {
+            Ok(()) => self.flash(format!("已启动 {name}"), Tone::Normal, Some(DONE_FLASH)),
+            Err(why) => self.flash(format!("{name}：{why}"), Tone::Error, Some(FAILED_FLASH)),
+        }
+    }
+
+    /// 用文本编辑器打开配置文件；还没有就先建一份带说明的。
+    pub(super) fn edit_config(&mut self) {
+        let Some(path) = self.settings.config_path().map(Path::to_path_buf) else {
+            self.flash(
+                "找不到存放配置文件的位置".into(),
+                Tone::Error,
+                Some(FAILED_FLASH),
+            );
+            return;
+        };
+        if let Err(e) = config::create_if_missing(&path, &keymap::template()) {
+            let why = format!("无法创建配置文件 {}：{e}", path.display());
+            self.flash(why, Tone::Error, Some(FAILED_FLASH));
+            return;
+        }
+        match platform::open_in_text_editor(&path) {
+            Ok(()) => self.flash(
+                format!("已打开 {}，保存后回到这里就会生效", path.display()),
+                Tone::Normal,
+                Some(PROBLEM_FLASH),
+            ),
+            Err(why) => self.flash(why, Tone::Error, Some(FAILED_FLASH)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn problems_are_summarised_by_count() {
+        assert_eq!(problem_text(&[]), None);
+        assert_eq!(
+            problem_text(&["第 3 行：不对".to_string()]).as_deref(),
+            Some("配置文件有问题：第 3 行：不对")
+        );
+        let two = ["第 3 行：甲".to_string(), "第 9 行：乙".to_string()];
+        assert_eq!(
+            problem_text(&two).as_deref(),
+            Some("配置文件有 2 处问题，第一处：第 3 行：甲")
+        );
+    }
+}

@@ -1,14 +1,46 @@
 //! 鼠标与键盘输入。
+//!
+//! 对话框、窗口内的菜单、提问和工具面板开着时，输入先归它们；其余的按键、鼠标键、双击与滚轮
+//! 都先翻成一个 [`Trigger`]，到按键表（见 `crate::keymap`）里查该执行哪个命令，
+//! 所以样样都能在配置里重新映射。拖动是例外：它另有“拖动角色”（移动窗口、滚动图像或不做事）。
 
 use std::time::{Duration, Instant};
 
+use winit::dpi::PhysicalPosition;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta};
 use winit::event_loop::ActiveEventLoop;
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::Key;
 
-use super::{dist, App, Drag, Pending, DRAG_THRESHOLD};
+use super::{dist, App, Drag, DRAG_THRESHOLD};
+use crate::keymap::{Button, DragRole, Mods, Trigger, Wheel};
 use crate::platform;
 use crate::ui::toolbar::{self, Action, Layout};
+
+/// 一次滚轮事件最多连续触发几次动作（飞快地转滚轮也不至于一下翻过几十张）。
+const MAX_NOTCHES_PER_EVENT: usize = 8;
+
+/// 按着的键拖出阈值之后要做的事。
+#[derive(Debug, PartialEq, Eq)]
+enum DragStart {
+    /// 滚动图像。
+    Pan,
+    /// 交给系统移动窗口（只有左键能这样，之后的事系统管）。
+    SystemMove,
+    /// 自己让窗口跟着指针走。
+    ManualMove,
+    Nothing,
+}
+
+/// 拖动角色落到具体做法上。全屏时窗口动不了，“移动窗口”改成滚动图像；
+/// 系统的窗口拖动只认左键，别的键只能自己挪。
+fn drag_start(role: DragRole, button: Button, fullscreen: bool) -> DragStart {
+    match (role, fullscreen) {
+        (DragRole::Pan, _) | (DragRole::MoveWindow, true) => DragStart::Pan,
+        (DragRole::MoveWindow, false) if button == Button::Left => DragStart::SystemMove,
+        (DragRole::MoveWindow, false) => DragStart::ManualMove,
+        (DragRole::Nothing, _) => DragStart::Nothing,
+    }
+}
 
 impl App {
     fn cursor_px(&self) -> (i32, i32) {
@@ -18,6 +50,11 @@ impl App {
     fn toolbar_layout(&self) -> Layout {
         let width = self.window.as_ref().map_or(0, |w| w.inner_size().width);
         toolbar::layout(width as i32, self.em())
+    }
+
+    /// 此刻按着的修饰键。
+    fn held(&self) -> Mods {
+        Mods::from(self.mods)
     }
 
     pub(super) fn on_cursor_moved(&mut self, pos: (f64, f64)) {
@@ -45,38 +82,62 @@ impl App {
         }
         match self.drag {
             Drag::Idle => {}
-            Drag::LeftPending { start } => {
+            Drag::Pending { button, start } => {
                 if dist(start, pos) > DRAG_THRESHOLD {
-                    if self.fullscreen {
-                        // 全屏时窗口动不了，左键拖动就滚动图像
-                        self.drag = Drag::Panning {
-                            last: start,
-                            button: MouseButton::Left,
-                        };
-                        self.on_cursor_moved(pos);
-                    } else {
-                        self.drag = Drag::Idle;
-                        if let Some(w) = &self.window {
-                            // 交给系统移动窗口：平滑，且在 X11/Wayland 上也可用
-                            let _ = w.drag_window();
-                        }
-                    }
-                }
-            }
-            Drag::RightPending { start } => {
-                if dist(start, pos) > DRAG_THRESHOLD {
-                    self.drag = Drag::Panning {
-                        last: start,
-                        button: MouseButton::Right,
-                    };
-                    self.on_cursor_moved(pos);
+                    self.begin_drag(button, start, pos);
                 }
             }
             Drag::Panning { button, last } => {
-                self.drag = Drag::Panning { last: pos, button };
+                self.drag = Drag::Panning { button, last: pos };
                 self.pan_by(pos.0 - last.0, pos.1 - last.1);
             }
+            Drag::Moving { grab, .. } => self.move_window(pos, grab),
         }
+    }
+
+    /// 按着的键拖出了阈值：按它的拖动角色开始拖。
+    fn begin_drag(&mut self, button: Button, start: (f64, f64), pos: (f64, f64)) {
+        // 拖动不是双击的第一下（窗口跟着指针走，松手后指针在窗口里还在老地方）
+        self.last_click = None;
+        match drag_start(self.keymap.drag(button), button, self.fullscreen) {
+            DragStart::Pan => {
+                self.drag = Drag::Panning {
+                    button,
+                    last: start,
+                };
+                self.on_cursor_moved(pos);
+            }
+            DragStart::SystemMove => {
+                self.drag = Drag::Idle;
+                if let Some(w) = &self.window {
+                    // 交给系统移动窗口：平滑，且在 X11/Wayland 上也可用
+                    let _ = w.drag_window();
+                }
+            }
+            DragStart::ManualMove => {
+                self.drag = Drag::Moving {
+                    button,
+                    grab: start,
+                };
+                self.on_cursor_moved(pos);
+            }
+            DragStart::Nothing => self.drag = Drag::Idle,
+        }
+    }
+
+    /// 让窗口跟着指针走：按下时窗口里的 `grab` 点要始终在指针下面。
+    fn move_window(&mut self, pos: (f64, f64), grab: (f64, f64)) {
+        let Some(win) = &self.window else {
+            return;
+        };
+        let Ok(at) = win.outer_position() else {
+            return;
+        };
+        let (dx, dy) = (
+            (pos.0 - grab.0).round() as i32,
+            (pos.1 - grab.1).round() as i32,
+        );
+        win.set_outer_position(PhysicalPosition::new(at.x + dx, at.y + dy));
     }
 
     pub(super) fn on_mouse(
@@ -93,92 +154,103 @@ impl App {
         if self.popup_mouse(el, state, button) {
             return;
         }
+        let Some(button) = Button::from_winit(button) else {
+            return;
+        };
         match (button, state) {
-            (MouseButton::Left, ElementState::Pressed) => {
-                // 按在工具面板上：由面板处理，不参与拖动与双击判定
-                if self.tool_form_pressed() {
-                    return;
-                }
-                // 按在工具栏按钮上：同样不参与拖动与双击判定
-                let lay = self.toolbar_layout();
-                if let Some(action) = self.chrome.hit(self.cursor_px(), &lay) {
-                    if self.toolbar_look().enabled(action) {
-                        self.chrome.press(action);
-                        self.request_redraw();
-                    }
-                    return;
-                }
-                // 画面上的编辑交互（裁剪框）
-                if self.tool_canvas_pressed() {
-                    return;
-                }
-                let now = Instant::now();
-                let interval = Duration::from_millis(platform::double_click_ms());
-                let is_double = self.last_click.take().is_some_and(|(t, p)| {
-                    now.duration_since(t) <= interval && dist(p, self.cursor) <= 4.0
-                });
-                if is_double {
-                    // 全屏里双击是退出全屏，窗口里双击才是退出程序
-                    if self.fullscreen {
-                        self.toggle_fullscreen();
-                    } else {
-                        self.attempt(el, Pending::Exit);
-                    }
-                    return;
-                }
-                self.last_click = Some((now, self.cursor));
-                self.drag = Drag::LeftPending { start: self.cursor };
-            }
-            (MouseButton::Left, ElementState::Released) => {
-                if self.tool_released() {
-                    return;
-                }
-                if let Some(action) = self.chrome.release() {
-                    self.request_redraw();
-                    // 松手时指针还在原来的按钮上才算点击
-                    let lay = self.toolbar_layout();
-                    if self.chrome.hit(self.cursor_px(), &lay) == Some(action) {
-                        self.run(el, action);
-                    }
-                    return;
-                }
-                if matches!(
-                    self.drag,
-                    Drag::LeftPending { .. }
-                        | Drag::Panning {
-                            button: MouseButton::Left,
-                            ..
-                        }
-                ) {
-                    self.drag = Drag::Idle;
+            (Button::Left, ElementState::Pressed) => self.left_pressed(el),
+            (Button::Left, ElementState::Released) => self.left_released(el),
+            // 右键既能点（弹菜单）也能拖（滚动图像）：按下先等着，松开时才分得出
+            (Button::Right, ElementState::Pressed) => {
+                self.drag = Drag::Pending {
+                    button,
+                    start: self.cursor,
                 }
             }
-            (MouseButton::Right, ElementState::Pressed) => {
-                self.drag = Drag::RightPending { start: self.cursor };
+            (Button::Right, ElementState::Released) => self.drag_button_released(el, button),
+            // 其余的键不能拖，按下就触发
+            (Button::Middle | Button::Back | Button::Forward, ElementState::Pressed) => {
+                self.fire(el, Trigger::Click(button, self.held()));
             }
-            (MouseButton::Right, ElementState::Released) => {
-                let was_click = matches!(self.drag, Drag::RightPending { .. });
-                if was_click
-                    || matches!(
-                        self.drag,
-                        Drag::Panning {
-                            button: MouseButton::Right,
-                            ..
-                        }
-                    )
-                {
-                    self.drag = Drag::Idle;
-                }
-                if was_click {
-                    self.show_menu(el);
-                }
-            }
-            (MouseButton::Middle, ElementState::Pressed) => self.toggle_fit(self.cursor),
-            _ => {}
+            (Button::Middle | Button::Back | Button::Forward, ElementState::Released) => {}
         }
     }
 
-    pub(super) fn on_wheel(&mut self, delta: MouseScrollDelta) {
+    fn left_pressed(&mut self, el: &ActiveEventLoop) {
+        // 按在工具面板上：由面板处理，不参与拖动与双击判定
+        if self.tool_form_pressed() {
+            return;
+        }
+        // 按在工具栏按钮上：同样不参与拖动与双击判定
+        let lay = self.toolbar_layout();
+        if let Some(action) = self.chrome.hit(self.cursor_px(), &lay) {
+            if self.toolbar_look().enabled(action) {
+                self.chrome.press(action);
+                self.request_redraw();
+            }
+            return;
+        }
+        // 画面上的编辑交互（裁剪框）
+        if self.tool_canvas_pressed() {
+            return;
+        }
+        let now = Instant::now();
+        let interval = Duration::from_millis(platform::double_click_ms());
+        let is_double = self
+            .last_click
+            .take()
+            .is_some_and(|(t, p)| now.duration_since(t) <= interval && dist(p, self.cursor) <= 4.0);
+        // 双击没绑命令就当作又一次普通的按下
+        if is_double && self.fire(el, Trigger::DoubleClick(self.held())) {
+            return;
+        }
+        self.last_click = Some((now, self.cursor));
+        self.drag = Drag::Pending {
+            button: Button::Left,
+            start: self.cursor,
+        };
+    }
+
+    fn left_released(&mut self, el: &ActiveEventLoop) {
+        if self.tool_released() {
+            return;
+        }
+        if let Some(action) = self.chrome.release() {
+            self.request_redraw();
+            // 松手时指针还在原来的按钮上才算点击
+            let lay = self.toolbar_layout();
+            if self.chrome.hit(self.cursor_px(), &lay) == Some(action) {
+                self.run(el, action);
+            }
+            return;
+        }
+        self.drag_button_released(el, Button::Left);
+    }
+
+    /// 左键或右键松开：没拖起来就是一次点击，拖着的就到此为止。
+    fn drag_button_released(&mut self, el: &ActiveEventLoop, button: Button) {
+        match self.drag {
+            Drag::Pending { button: b, .. } if b == button => {
+                self.drag = Drag::Idle;
+                self.fire(el, Trigger::Click(button, self.held()));
+            }
+            Drag::Panning { button: b, .. } | Drag::Moving { button: b, .. } if b == button => {
+                self.drag = Drag::Idle;
+            }
+            Drag::Idle | Drag::Pending { .. } | Drag::Panning { .. } | Drag::Moving { .. } => {}
+        }
+    }
+
+    /// 执行 `trigger` 绑定的命令，没绑就什么也不做并返回假。缩放以指针所在处为不动点。
+    fn fire(&mut self, el: &ActiveEventLoop, trigger: Trigger) -> bool {
+        let Some(action) = self.keymap.get(&trigger) else {
+            return false;
+        };
+        self.run_at(el, action, self.cursor);
+        true
+    }
+
+    pub(super) fn on_wheel(&mut self, el: &ActiveEventLoop, delta: MouseScrollDelta) {
         let steps = match delta {
             MouseScrollDelta::LineDelta(_, y) => y as f64,
             MouseScrollDelta::PixelDelta(p) => p.y / 40.0,
@@ -186,7 +258,33 @@ impl App {
         if steps == 0.0 || self.dialog_open() || self.popup_wheel(steps) || self.tool_wheel(steps) {
             return;
         }
-        self.zoom_steps(steps, self.cursor);
+        let dir = if steps > 0.0 { Wheel::Up } else { Wheel::Down };
+        let Some(action) = self.keymap.get(&Trigger::Wheel(dir, self.held())) else {
+            return;
+        };
+        match action {
+            // 缩放跟着滚动量走，触摸板的小幅滚动也是平滑的
+            Action::ZoomIn => self.zoom_steps(steps.abs(), self.cursor),
+            Action::ZoomOut => self.zoom_steps(-steps.abs(), self.cursor),
+            // 别的命令一格触发一次；零碎的滚动先攒够一格
+            other => self.wheel_notches(el, other, steps),
+        }
+    }
+
+    fn wheel_notches(&mut self, el: &ActiveEventLoop, action: Action, steps: f64) {
+        // 换了方向就重新攒
+        if self.wheel_acc * steps < 0.0 {
+            self.wheel_acc = 0.0;
+        }
+        self.wheel_acc += steps;
+        let whole = self.wheel_acc.abs().floor();
+        if whole < 1.0 {
+            return;
+        }
+        self.wheel_acc -= whole * self.wheel_acc.signum();
+        for _ in 0..(whole as usize).min(MAX_NOTCHES_PER_EVENT) {
+            self.run_at(el, action, self.cursor);
+        }
     }
 
     pub(super) fn on_key(&mut self, el: &ActiveEventLoop, key: &Key) {
@@ -208,52 +306,54 @@ impl App {
             self.tool_key(key);
             return;
         }
-        let ctrl = self.mods.control_key();
-        match key {
-            Key::Named(NamedKey::Escape) => {
-                // 全屏里 Esc 先退出全屏，再按一次才退出程序
-                if self.fullscreen {
-                    self.toggle_fullscreen();
-                } else {
-                    self.attempt(el, Pending::Exit);
-                }
+        let Some(trigger) = Trigger::from_key(key, self.held()) else {
+            return;
+        };
+        if let Some(action) = self.keymap.get(&trigger) {
+            self.run(el, action);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn move_window_goes_to_the_system_for_the_left_button_and_is_done_by_hand_for_others() {
+        assert_eq!(
+            drag_start(DragRole::MoveWindow, Button::Left, false),
+            DragStart::SystemMove
+        );
+        assert_eq!(
+            drag_start(DragRole::MoveWindow, Button::Right, false),
+            DragStart::ManualMove
+        );
+    }
+
+    #[test]
+    fn a_fullscreen_window_cannot_move_so_that_drag_pans_the_picture() {
+        for button in [Button::Left, Button::Right] {
+            assert_eq!(
+                drag_start(DragRole::MoveWindow, button, true),
+                DragStart::Pan
+            );
+        }
+    }
+
+    #[test]
+    fn pan_and_nothing_do_not_depend_on_the_button_or_the_screen_mode() {
+        for button in [Button::Left, Button::Right] {
+            for fullscreen in [false, true] {
+                assert_eq!(
+                    drag_start(DragRole::Pan, button, fullscreen),
+                    DragStart::Pan
+                );
+                assert_eq!(
+                    drag_start(DragRole::Nothing, button, fullscreen),
+                    DragStart::Nothing
+                );
             }
-            Key::Named(NamedKey::Enter | NamedKey::F11) => self.run(el, Action::Fullscreen),
-            Key::Named(NamedKey::ArrowRight | NamedKey::PageDown | NamedKey::Space) => {
-                self.run(el, Action::Next)
-            }
-            Key::Named(NamedKey::ArrowLeft | NamedKey::PageUp | NamedKey::Backspace) => {
-                self.run(el, Action::Prev)
-            }
-            Key::Named(NamedKey::Home) => self.attempt(el, Pending::First),
-            Key::Named(NamedKey::End) => self.attempt(el, Pending::Last),
-            Key::Named(NamedKey::ArrowUp) => self.run(el, Action::ZoomIn),
-            Key::Named(NamedKey::ArrowDown) => self.run(el, Action::ZoomOut),
-            Key::Character(c) => match c.as_str() {
-                "s" | "S" if ctrl => self.run(el, Action::Save),
-                "t" | "T" if !ctrl => self.run(el, Action::Convert),
-                "z" | "Z" if ctrl && self.mods.shift_key() => self.run(el, Action::Redo),
-                "z" | "Z" if ctrl => self.run(el, Action::Undo),
-                "y" | "Y" if ctrl => self.run(el, Action::Redo),
-                "l" | "L" if !ctrl => self.run(el, Action::RotateLeft),
-                "c" | "C" if !ctrl => self.run(el, Action::Crop),
-                "a" | "A" if !ctrl => self.run(el, Action::Adjust),
-                "b" | "B" if !ctrl => self.run(el, Action::Blur),
-                "s" | "S" if !ctrl => self.run(el, Action::Sharpen),
-                "r" | "R" if ctrl => self.run(el, Action::Resize),
-                "r" | "R" => self.run(el, Action::RotateRight),
-                "h" | "H" if !ctrl => self.run(el, Action::FlipH),
-                "v" | "V" if !ctrl => self.run(el, Action::FlipV),
-                "+" | "=" => self.run(el, Action::ZoomIn),
-                "-" | "_" => self.run(el, Action::ZoomOut),
-                "1" => self.run(el, Action::Actual),
-                "0" | "f" | "F" => self.run(el, Action::Fit),
-                "i" | "I" => self.run(el, Action::Info),
-                "o" | "O" => self.run(el, Action::Open),
-                "q" | "Q" => self.run(el, Action::Close),
-                _ => {}
-            },
-            _ => {}
         }
     }
 }

@@ -5,7 +5,7 @@ const EM: u32 = 14;
 fn item(id: u32, label: &'static str, enabled: bool) -> MenuEntry<'static> {
     MenuEntry::Item {
         id,
-        label,
+        label: label.into(),
         checked: false,
         enabled,
     }
@@ -19,17 +19,17 @@ fn entries() -> Vec<MenuEntry<'static>> {
         item(2, "另存为…\tCtrl+S", false),
         MenuEntry::Separator,
         MenuEntry::Submenu {
-            label: "编辑",
+            label: "编辑".into(),
             items: vec![
                 item(3, "向左旋转\tL", true),
                 MenuEntry::Separator,
                 MenuEntry::Submenu {
-                    label: "效果",
+                    label: "效果".into(),
                     items: vec![item(4, "黑白", true), item(5, "反色", true)],
                 },
                 MenuEntry::Item {
                     id: 6,
-                    label: "撤销\tCtrl+Z",
+                    label: "撤销\tCtrl+Z".into(),
                     checked: true,
                     enabled: true,
                 },

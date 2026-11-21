@@ -64,7 +64,8 @@ impl Node {
                 enabled,
             } => {
                 // 标签里 `\t` 后面是快捷键提示（Windows 原生菜单也是这个约定）
-                let (label, shortcut) = label.split_once('\t').unwrap_or((label, ""));
+                let text: &str = label;
+                let (label, shortcut) = text.split_once('\t').unwrap_or((text, ""));
                 Node::Item {
                     id: *id,
                     label: label.to_string(),

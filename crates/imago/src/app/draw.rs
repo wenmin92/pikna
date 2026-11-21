@@ -6,8 +6,7 @@ use std::time::{Duration, Instant};
 use imago_raster::Placement;
 
 use super::{
-    App, Flash, Modal, Toast, ToastKind, BG, BORDER, BORDER_WIDTH, INFO_TOAST, LOADING_HINT_DELAY,
-    ZOOM_TOAST,
+    App, Flash, Modal, Toast, ToastKind, BORDER_WIDTH, INFO_TOAST, LOADING_HINT_DELAY, ZOOM_TOAST,
 };
 use crate::ui::canvas::Canvas;
 use crate::ui::overlay::{self, Tone};
@@ -132,7 +131,7 @@ impl App {
             return;
         };
         let (w, h) = (w.get() as usize, h.get() as usize);
-        buf.fill(BG);
+        buf.fill(self.bg);
         if let Some(pic) = &self.pic {
             let frame = self.frame.min(pic.frames.len() - 1);
             // 滤镜面板开着且打开了预览：画面上显示滤镜的效果（只算露出的那一块），而不是原图
@@ -172,7 +171,7 @@ impl App {
         }
         // 全屏时窗口边缘就是屏幕边缘，不画边框
         if self.inside && !self.fullscreen {
-            canvas.border(BORDER_WIDTH, BORDER);
+            canvas.border(BORDER_WIDTH, self.border);
         }
         let _ = buf.present();
     }

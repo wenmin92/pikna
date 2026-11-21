@@ -7,20 +7,15 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
-
 use winit::event_loop::ActiveEventLoop;
 
 use super::editing::Pending;
 use super::save::SaveContext;
-use super::App;
+use super::{App, FAILED_FLASH};
 use crate::guard;
 use crate::jobs::Finished;
 use crate::platform::{self, Answer, Request};
 use crate::ui::overlay::Tone;
-
-/// 对话框弹不出来时，原因要让人看清，提示停得久一些。
-const FAILED_FLASH: Duration = Duration::from_millis(7000);
 
 /// 弹出对话框是为了什么：答案回来后据此接着做。
 pub(super) enum Purpose {

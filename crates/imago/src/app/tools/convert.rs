@@ -13,6 +13,7 @@ use imago_raster::Filter;
 
 use super::{Outcome, Tool};
 use crate::batch::{self, Conflict, Pool, Summary, Target};
+use crate::config::ConvertPrefs;
 use crate::convert::{Request, Step};
 use crate::edit::MAX_SIDE;
 use crate::encode::{Format, Options};
@@ -36,8 +37,6 @@ const RUN_LAST: usize = 2;
 
 /// 说明区固定占这么多行，面板的高度才不会随选项跳来跳去。
 const NOTE_LINES: usize = 3;
-/// “缩小大图”里最长边的默认值。
-const DEFAULT_LIMIT: i64 = 2048;
 /// 完成页最多列出几条失败的原因。
 const MAX_FAILURES_SHOWN: usize = 3;
 /// 路径放进说明区时最多占这么多个汉字宽。
@@ -132,8 +131,8 @@ pub(super) struct State {
     phase: Phase,
 }
 
-/// 打开面板，转换 `sources` 里的全部图像。
-pub(super) fn open(sources: Vec<Source>, unsaved: bool) -> Tool {
+/// 打开面板，转换 `sources` 里的全部图像；各选项先摆成 `prefs`（上次用的）。
+pub(super) fn open(sources: Vec<Source>, unsaved: bool, prefs: &ConvertPrefs) -> Tool {
     let from_archive = matches!(sources.first(), Some(Source::Entry { .. }));
     let start_dir = sources
         .first()
@@ -143,11 +142,12 @@ pub(super) fn open(sources: Vec<Source>, unsaved: bool) -> Tool {
         sources,
         from_archive,
         unsaved,
-        folder: None,
+        // 上次选的输出文件夹还在才接着用
+        folder: prefs.folder.clone().filter(|dir| dir.is_dir()),
         start_dir,
         phase: Phase::Setup,
     };
-    let mut form = Form::new("批量转换", state.setup_fields());
+    let mut form = Form::new("批量转换", state.setup_fields(prefs));
     state.refresh(&mut form);
     Tool::new(form, super::State::Convert(state))
 }
@@ -261,27 +261,41 @@ fn report(summary: &Summary, total: usize, failures: &[(String, String)]) -> Str
 }
 
 impl State {
-    fn setup_fields(&self) -> Vec<Field> {
+    fn setup_fields(&self, prefs: &ConvertPrefs) -> Vec<Field> {
         let mut formats = vec!["原格式".to_string()];
         formats.extend(Format::ALL.iter().map(|&f| short_name(f)));
         let formats: Vec<&str> = formats.iter().map(String::as_str).collect();
         let conflicts = CONFLICTS.map(|(label, _)| label);
+        // 上次选的格式；认不出（比如以后删掉了某个格式）就回到“原格式”
+        let format = prefs
+            .format
+            .as_deref()
+            .and_then(|ext| Format::ALL.iter().position(|f| f.exts().contains(&ext)))
+            .map_or(0, |i| i + 1);
+        // 选了“指定文件夹”却没有可用的文件夹，不如回到“原位置”
+        let to_folder = usize::from(prefs.to_folder && self.folder.is_some());
         vec![
             Field::text(&self.about()),
-            Field::choice("", &formats, 0),
+            Field::choice("", &formats, format),
             Field::slider(
                 "JPG 质量",
                 1.0,
                 100.0,
                 1.0,
-                f64::from(Options::default().jpeg_quality),
+                f64::from(prefs.quality),
                 Fmt::Int,
             ),
-            Field::check("缩小大图", false),
-            Field::number("最长边", 1, MAX_SIDE as i64, DEFAULT_LIMIT, "px"),
-            Field::check("保留 EXIF 与色彩配置", true),
+            Field::check("缩小大图", prefs.shrink),
+            Field::number(
+                "最长边",
+                1,
+                MAX_SIDE as i64,
+                i64::from(prefs.limit).clamp(1, MAX_SIDE as i64),
+                "px",
+            ),
+            Field::check("保留 EXIF 与色彩配置", prefs.keep_metadata),
             Field::choice("重名时", &conflicts, 0),
-            Field::choice("输出到", &["原位置", "指定文件夹"], 0),
+            Field::choice("输出到", &["原位置", "指定文件夹"], to_folder),
             Field::text(""),
             Field::buttons(vec![
                 Button::new("browse", "浏览…", Role::Normal),
@@ -367,6 +381,19 @@ impl State {
     /// 浏览输出文件夹时从哪里开始。
     fn browse_start(&self) -> Option<PathBuf> {
         self.folder.clone().or_else(|| self.start_dir.clone())
+    }
+
+    /// 表单里的选择，记下来作为下次打开面板时的起点。
+    fn prefs(&self, form: &Form) -> ConvertPrefs {
+        ConvertPrefs {
+            format: chosen_format(form).map(|f| f.exts()[0].to_string()),
+            quality: form.slider(QUALITY).round().clamp(1.0, 100.0) as u8,
+            shrink: form.checked(SHRINK),
+            limit: u32::try_from(form.number(LIMIT).clamp(1, MAX_SIDE as i64)).unwrap_or(1),
+            keep_metadata: form.checked(META),
+            to_folder: form.selected(TARGET) == 1,
+            folder: self.folder.clone(),
+        }
     }
 
     /// 表单里的选择拼成一批要做的事。
@@ -461,6 +488,7 @@ impl State {
             return Outcome::Stay;
         }
         let job = self.job(form);
+        let prefs = self.prefs(form);
         let id = NEXT_RUN.fetch_add(1, Ordering::Relaxed);
         let flag = Arc::new(AtomicBool::new(false));
         self.phase = Phase::Running(Run {
@@ -489,6 +517,7 @@ impl State {
             id,
             job: Box::new(job),
             cancel: flag,
+            prefs,
         }
     }
 

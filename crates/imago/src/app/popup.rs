@@ -23,8 +23,13 @@ impl App {
         (self.cursor.0 as i32, self.cursor.1 as i32)
     }
 
-    /// 在光标处弹出窗口内的菜单。
-    pub(super) fn open_popup(&mut self, entries: &[MenuEntry], actions: Vec<Action>) {
+    /// 在 `at`（窗口内的位置）弹出窗口内的菜单。
+    pub(super) fn open_popup(
+        &mut self,
+        entries: &[MenuEntry],
+        actions: Vec<Action>,
+        at: (i32, i32),
+    ) {
         // 没有字体就画不出菜单文字：与其弹出一个空白的、抢走输入的菜单，不如不弹
         if !self.text.available() {
             return;
@@ -32,7 +37,7 @@ impl App {
         let Some(win) = &self.window else { return };
         let size = win.inner_size();
         let win_size = (size.width as i32, size.height as i32);
-        let menu = Menu::open(entries, self.cursor_point(), win_size, self.em());
+        let menu = Menu::open(entries, at, win_size, self.em());
         self.popup = Some(Popup { menu, actions });
         self.request_redraw();
     }

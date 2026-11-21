@@ -10,6 +10,9 @@
 //! - 全屏时窗口固定为整块显示器，左键也能拖动图像，双击退出全屏；
 //! - 交互期间用快速重采样，停手后补一次高质量重采样。
 //!
+//! 按键、鼠标与滚轮的动作都只是默认值：配置文件里可以逐条重新映射，还能挂接外部工具
+//! （见 [`crate::keymap`]、[`crate::config`]）。
+//!
 //! 解码全在后台线程：翻页时先留着旧图，新图好了再换；相邻的图提前解码好放进缓存。
 //! 窗口没有标题栏，文件信息、载入进度与错误都画在窗口里。
 
@@ -19,9 +22,11 @@ mod content;
 mod dialog;
 mod draw;
 mod editing;
+mod handover;
 mod input;
 mod popup;
 mod save;
+mod settings;
 mod tools;
 mod zoom;
 
@@ -34,7 +39,7 @@ use std::time::{Duration, Instant};
 use imago_raster::Quality;
 use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
-use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
 use winit::keyboard::ModifiersState;
 #[cfg(windows)]
@@ -42,9 +47,11 @@ use winit::platform::windows::WindowAttributesExtWindows;
 use winit::window::{CursorIcon, Window, WindowId};
 
 use crate::cache::Cache;
+use crate::config::Settings;
 use crate::edit::{EditOp, History};
 use crate::folder::{kind_of, FileList, Kind};
 use crate::jobs::Jobs;
+use crate::keymap::{Button, Keymap};
 use crate::loader::Loader;
 use crate::picture::Picture;
 use crate::platform;
@@ -59,8 +66,9 @@ use self::editing::{Modal, Pending};
 use self::popup::Popup;
 use self::tools::{Preview, Tool};
 
-const BG: u32 = 0xFF1B1B1B;
-const BORDER: u32 = 0xFF4C9AFF;
+/// 画布底色与鼠标进入时的边框色的默认值（配置里的 `[view]` 可以改）。
+const DEFAULT_BG: u32 = 0xFF1B1B1B;
+const DEFAULT_BORDER: u32 = 0xFF4C9AFF;
 const BORDER_WIDTH: usize = 2;
 const HQ_DELAY: Duration = Duration::from_millis(140);
 /// 动画落后于计划超过这个时间就放弃追赶，从当前时刻重新计时。
@@ -76,6 +84,12 @@ const PRELOAD_MAX_FILE: u64 = 48 << 20;
 const LOADING_HINT_DELAY: Duration = Duration::from_millis(250);
 const INFO_TOAST: Duration = Duration::from_millis(2200);
 const ZOOM_TOAST: Duration = Duration::from_millis(1100);
+/// 操作做完了的提示停留多久。
+const DONE_FLASH: Duration = Duration::from_millis(1600);
+/// 失败的原因要读，留得久一点。
+const FAILED_FLASH: Duration = Duration::from_millis(7000);
+/// 需要读一段话的提示（配置文件的问题、打开了哪个文件）停留多久。
+const PROBLEM_FLASH: Duration = Duration::from_secs(9);
 /// 界面正文字号（100% 缩放下的像素数）。
 const BASE_EM: f64 = 14.0;
 
@@ -86,6 +100,9 @@ pub enum UserEvent {
     Decoded,
     /// 有后台作业（保存、转换）做完了。
     JobDone,
+    /// 另一个 imago 进程把文件交过来了（单实例，见 [`crate::instance`]）；
+    /// `None` 是只要把窗口带到前面。
+    Open(Option<PathBuf>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -110,21 +127,28 @@ struct Flash {
     until: Option<Instant>,
 }
 
+/// 左键或右键按下之后的状态。这两个键既能“点”也能“拖”：按下时还分不出来，
+/// 所以先等着，指针走出阈值就是拖（做什么由配置里的拖动角色定），
+/// 没走出去就松开才算一次点击。
 #[derive(Clone, Copy)]
 enum Drag {
     Idle,
-    /// 左键已按下，尚未超过拖动阈值（松开即算一次点击）。
-    LeftPending {
+    /// 已按下，尚未超过拖动阈值。
+    Pending {
+        button: Button,
         start: (f64, f64),
     },
-    /// 右键已按下，尚未超过拖动阈值（松开即弹出菜单）。
-    RightPending {
-        start: (f64, f64),
-    },
-    /// 拖动中：滚动图像。右键随时可以；左键只在全屏时（窗口不能移动）。
+    /// 拖动中：滚动图像。
     Panning {
+        button: Button,
         last: (f64, f64),
-        button: MouseButton,
+    },
+    /// 拖动中：移动窗口。左键交给系统去拖（平滑，X11 与 Wayland 上也可用），不会进入这个状态；
+    /// 系统的拖动只认左键，别的键就自己让窗口跟着指针走。
+    Moving {
+        button: Button,
+        /// 按下时指针在窗口里的位置；窗口跟着挪，这个点始终该在指针下面。
+        grab: (f64, f64),
     },
 }
 
@@ -201,6 +225,17 @@ pub struct App {
     flash: Option<Flash>,
     /// 常驻信息条（`I` 键切换）。
     show_info: bool,
+    /// 配置与状态（见 [`crate::config`]）。
+    settings: Settings,
+    /// 按键、鼠标与滚轮动作对应的命令，按配置生成。
+    keymap: Keymap,
+    /// 画布底色与鼠标进入时的边框色。
+    bg: u32,
+    border: u32,
+    /// 滚轮攒下还没触发动作的格数（触摸板的零碎滚动先攒够一格）。
+    wheel_acc: f64,
+    /// 别的进程交来的文件，等对话框关掉再打开（见 [`App::run_queued_open`]）。
+    queued_open: Option<PathBuf>,
 }
 
 fn dist(a: (f64, f64), b: (f64, f64)) -> f64 {
@@ -213,7 +248,11 @@ fn open_failed_title(path: &Path) -> String {
 }
 
 impl App {
-    pub fn new(path: Option<PathBuf>, proxy: EventLoopProxy<UserEvent>) -> Self {
+    pub fn new(
+        path: Option<PathBuf>,
+        proxy: EventLoopProxy<UserEvent>,
+        settings: Settings,
+    ) -> Self {
         let jobs_proxy = proxy.clone();
         let loader = Loader::new(move || {
             let _ = proxy.send_event(UserEvent::Decoded);
@@ -246,7 +285,8 @@ impl App {
                 loader.request(w);
             }
         }
-        Self {
+        let show_info = settings.state.info;
+        let mut app = Self {
             window: None,
             surface: None,
             visible: false,
@@ -295,8 +335,16 @@ impl App {
             scale: 1.0,
             toast: None,
             flash: None,
-            show_info: false,
-        }
+            show_info,
+            settings,
+            keymap: Keymap::defaults(),
+            bg: DEFAULT_BG,
+            border: DEFAULT_BORDER,
+            wheel_acc: 0.0,
+            queued_open: None,
+        };
+        app.apply_config(false);
+        app
     }
 
     fn em(&self) -> u32 {
@@ -364,6 +412,7 @@ impl ApplicationHandler<UserEvent> for App {
         match event {
             UserEvent::Decoded => self.drain_loader(),
             UserEvent::JobDone => self.drain_jobs(el),
+            UserEvent::Open(file) => self.on_handover(el, file),
         }
     }
 
@@ -383,6 +432,8 @@ impl ApplicationHandler<UserEvent> for App {
             }
             // 切到别的窗口去了：菜单留在这里没人能操作，收起来
             WindowEvent::Focused(false) => self.close_popup(),
+            // 回来了：用户可能刚在编辑器里改完配置文件
+            WindowEvent::Focused(true) => self.reload_config_if_changed(),
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 self.scale = scale_factor;
                 self.request_redraw();
@@ -400,7 +451,7 @@ impl ApplicationHandler<UserEvent> for App {
                 self.on_cursor_moved((position.x, position.y))
             }
             WindowEvent::MouseInput { state, button, .. } => self.on_mouse(el, state, button),
-            WindowEvent::MouseWheel { delta, .. } => self.on_wheel(delta),
+            WindowEvent::MouseWheel { delta, .. } => self.on_wheel(el, delta),
             WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
             WindowEvent::KeyboardInput { event, .. } => {
                 if event.state == ElementState::Pressed {
@@ -419,6 +470,7 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        self.run_queued_open(el);
         let now = Instant::now();
         if self.anim_at.is_some_and(|t| now >= t) {
             self.advance_frame(now);

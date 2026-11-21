@@ -1,0 +1,438 @@
+//! 配置与状态。
+//!
+//! 两个文件，各管一摊：
+//! - `config.toml` 是用户自己的：快捷键、外部工具、颜色、单实例……程序只读不写
+//!   （写了会冲掉用户的注释）。改完保存，窗口一获得焦点就会重新载入。
+//! - `state.toml` 是程序自己的：信息条开关、转换面板上次的选项……见 [`State`]。
+//!
+//! 位置：可执行文件旁边有 `imago.toml` 就用它（便携模式，状态存进旁边的 `imago-state.toml`，
+//! 整个文件夹拷走就行）；否则放在各系统约定的配置目录里。环境变量 `IMAGO_CONFIG_DIR`
+//! 可以强制指定一个目录。
+
+mod state;
+pub mod toml;
+
+use std::ffi::OsString;
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+pub use state::{ConvertPrefs, State};
+
+use self::toml::{Entry, Value};
+
+/// 外部工具最多几个（和 Vieas 一样是 8 个槽）。
+pub const MAX_TOOLS: usize = 8;
+
+/// `[keys]` 里的一条：想绑定的按键或鼠标动作，和要执行的命令（空串表示取消默认绑定）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Binding {
+    pub trigger: String,
+    pub command: String,
+    pub line: usize,
+}
+
+/// 一个 `[[tool]]`：从菜单或快捷键启动的外部程序。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolSpec {
+    pub name: String,
+    /// 命令行；`%f` 之类的占位符由启动外部工具的代码展开。
+    pub run: String,
+    /// 顺手绑个快捷键（等于在 `[keys]` 里写一条）。
+    pub key: Option<String>,
+    pub line: usize,
+}
+
+/// 用户写的配置。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Config {
+    /// 再次启动时把文件交给已经开着的窗口，而不是另开一个。
+    pub single_instance: bool,
+    /// 画布底色与鼠标进入时的边框色（不透明 ARGB）；没写就用内置的。
+    pub background: Option<u32>,
+    pub border: Option<u32>,
+    pub keys: Vec<Binding>,
+    pub tools: Vec<ToolSpec>,
+    /// 读配置时发现的问题，每条一句话，带行号，给用户看。
+    pub problems: Vec<String>,
+}
+
+/// 收集问题：先带着行号攒着，最后按行号排好、写成一句话。
+#[derive(Default)]
+struct Problems(Vec<(usize, String)>);
+
+impl Problems {
+    fn add(&mut self, line: usize, what: impl Into<String>) {
+        self.0.push((line, what.into()));
+    }
+
+    /// 取出 `entry` 的值；类型不对就记一条问题。
+    fn want<'a, T>(
+        &mut self,
+        entry: &'a Entry,
+        kind: &str,
+        get: impl Fn(&'a Value) -> Option<T>,
+    ) -> Option<T> {
+        let got = get(&entry.value);
+        if got.is_none() {
+            self.add(
+                entry.line,
+                format!(
+                    "“{}”应该是{kind}，这里写的是{}",
+                    entry.key,
+                    entry.value.kind()
+                ),
+            );
+        }
+        got
+    }
+
+    fn finish(mut self) -> Vec<String> {
+        self.0.sort_by_key(|(line, _)| *line);
+        self.0
+            .into_iter()
+            .map(|(line, what)| format!("第 {line} 行：{what}"))
+            .collect()
+    }
+}
+
+/// `#rgb` 或 `#rrggbb`，得到不透明的 ARGB。
+pub fn parse_color(text: &str) -> Option<u32> {
+    let hex = text.trim().strip_prefix('#')?;
+    if !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let n = u32::from_str_radix(hex, 16).ok()?;
+    match hex.len() {
+        3 => {
+            let [r, g, b] = [(n >> 8) & 0xF, (n >> 4) & 0xF, n & 0xF].map(|v| v * 17);
+            Some(0xFF00_0000 | (r << 16) | (g << 8) | b)
+        }
+        6 => Some(0xFF00_0000 | n),
+        _ => None,
+    }
+}
+
+impl Config {
+    /// 读一份配置文本。有问题的行跳过，问题记在 `problems` 里；一个字都不写就是默认配置。
+    pub fn parse(text: &str) -> Config {
+        let doc = toml::parse(text);
+        let mut cfg = Config::default();
+        let mut problems = Problems::default();
+        for p in &doc.problems {
+            problems.add(p.line, p.what.clone());
+        }
+
+        for e in &doc.root().entries {
+            match e.key.as_str() {
+                "single_instance" => {
+                    if let Some(v) = problems.want(e, "true 或 false", Value::as_bool) {
+                        cfg.single_instance = v;
+                    }
+                }
+                other => problems.add(e.line, format!("不认识的设置“{other}”")),
+            }
+        }
+
+        for table in doc.tables.iter().skip(1) {
+            // 同名的普通表只认第一个（重复的在读文本时已经记过问题）
+            if !table.repeated
+                && doc
+                    .table(&table.name)
+                    .is_some_and(|first| !std::ptr::eq(first, table))
+            {
+                continue;
+            }
+            match (table.name.as_str(), table.repeated) {
+                ("view", false) => cfg.read_view(table, &mut problems),
+                ("keys", false) => cfg.read_keys(table, &mut problems),
+                ("tool", true) => cfg.read_tool(table, &mut problems),
+                ("tool", false) => problems.add(
+                    table.line,
+                    "外部工具要写成 [[tool]]（两层方括号，每个工具一段）",
+                ),
+                (name @ ("view" | "keys"), true) => {
+                    problems.add(table.line, format!("应写成 [{name}]（一层方括号）"))
+                }
+                (name, true) => problems.add(table.line, format!("不认识的 [[{name}]]")),
+                (name, false) => problems.add(table.line, format!("不认识的 [{name}]")),
+            }
+        }
+        cfg.problems = problems.finish();
+        cfg
+    }
+
+    fn read_view(&mut self, table: &toml::Table, problems: &mut Problems) {
+        for e in &table.entries {
+            let slot = match e.key.as_str() {
+                "background" => &mut self.background,
+                "border" => &mut self.border,
+                other => {
+                    problems.add(e.line, format!("[view] 里不认识的设置“{other}”"));
+                    continue;
+                }
+            };
+            let Some(text) = problems.want(e, "颜色字符串", Value::as_str) else {
+                continue;
+            };
+            match parse_color(text) {
+                Some(color) => *slot = Some(color),
+                None => problems.add(
+                    e.line,
+                    format!("“{text}”不是颜色，应写成 \"#rrggbb\" 或 \"#rgb\""),
+                ),
+            }
+        }
+    }
+
+    fn read_keys(&mut self, table: &toml::Table, problems: &mut Problems) {
+        for e in &table.entries {
+            if let Some(command) = problems.want(e, "命令名（字符串）", Value::as_str) {
+                self.keys.push(Binding {
+                    trigger: e.key.clone(),
+                    command: command.trim().to_string(),
+                    line: e.line,
+                });
+            }
+        }
+    }
+
+    fn read_tool(&mut self, table: &toml::Table, problems: &mut Problems) {
+        let mut name = None;
+        let mut run = None;
+        let mut key = None;
+        for e in &table.entries {
+            let slot = match e.key.as_str() {
+                "name" => &mut name,
+                "run" => &mut run,
+                "key" => &mut key,
+                other => {
+                    problems.add(e.line, format!("[[tool]] 里不认识的设置“{other}”"));
+                    continue;
+                }
+            };
+            *slot = problems
+                .want(e, "字符串", Value::as_str)
+                .map(str::to_string);
+        }
+        let Some(run) = run.filter(|r| !r.trim().is_empty()) else {
+            problems.add(
+                table.line,
+                "[[tool]] 缺少 run（要执行的命令行），这一项被忽略",
+            );
+            return;
+        };
+        if self.tools.len() >= MAX_TOOLS {
+            problems.add(
+                table.line,
+                format!("外部工具最多 {MAX_TOOLS} 个，这一项被忽略"),
+            );
+            return;
+        }
+        let name = name
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or_else(|| program_name(&run));
+        self.tools.push(ToolSpec {
+            name,
+            run,
+            key: key.filter(|k| !k.trim().is_empty()),
+            line: table.line,
+        });
+    }
+}
+
+/// 命令行里程序的名字（不含目录与扩展名），没起名的外部工具拿它当菜单上的字。
+fn program_name(run: &str) -> String {
+    let run = run.trim();
+    let first = match run.strip_prefix('"') {
+        Some(rest) => rest.split('"').next().unwrap_or(""),
+        None => run.split_whitespace().next().unwrap_or(""),
+    };
+    // 两种分隔符都认：配置在哪个系统上写的，路径就是哪个系统的写法
+    let file = first.rsplit(['/', '\\']).next().unwrap_or(first);
+    file.rsplit_once('.')
+        .map(|(stem, _)| stem)
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or(file)
+        .to_string()
+}
+
+/// 配置与状态文件的位置。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Paths {
+    pub config: PathBuf,
+    pub state: PathBuf,
+    /// 单实例的登记文件（见 [`crate::instance`]）。
+    pub instance: PathBuf,
+}
+
+impl Paths {
+    /// 按当前环境找；找不到可写的位置（例如没有 HOME）就是 `None`，那就不存也不读。
+    pub fn locate() -> Option<Paths> {
+        Paths::locate_with(
+            |name| std::env::var_os(name),
+            std::env::current_exe().ok().as_deref(),
+        )
+    }
+
+    fn locate_with(env: impl Fn(&str) -> Option<OsString>, exe: Option<&Path>) -> Option<Paths> {
+        let nonempty = |name: &str| env(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+        let in_dir = |dir: PathBuf| Paths {
+            config: dir.join("config.toml"),
+            state: dir.join("state.toml"),
+            instance: dir.join("instance"),
+        };
+        if let Some(dir) = nonempty("IMAGO_CONFIG_DIR") {
+            return Some(in_dir(dir));
+        }
+        if let Some(dir) = exe.and_then(Path::parent) {
+            let portable = dir.join("imago.toml");
+            if portable.is_file() {
+                return Some(Paths {
+                    config: portable,
+                    state: dir.join("imago-state.toml"),
+                    instance: dir.join("imago-instance"),
+                });
+            }
+        }
+        let base = if cfg!(windows) {
+            nonempty("APPDATA")
+        } else if cfg!(target_os = "macos") {
+            nonempty("HOME").map(|home| home.join("Library").join("Application Support"))
+        } else {
+            nonempty("XDG_CONFIG_HOME")
+                .filter(|dir| dir.is_absolute())
+                .or_else(|| nonempty("HOME").map(|home| home.join(".config")))
+        };
+        base.map(|base| in_dir(base.join("imago")))
+    }
+}
+
+/// 运行时持有的配置与状态。
+pub struct Settings {
+    paths: Option<Paths>,
+    pub config: Config,
+    /// 读 `config.toml` 时它的修改时间；文件没有就是 `None`。
+    stamp: Option<SystemTime>,
+    pub state: State,
+    /// 状态文件上次读到（或写出）的内容，没变就不用再写。
+    saved: String,
+}
+
+impl Settings {
+    /// 按环境找到文件并读进来。
+    pub fn load() -> Settings {
+        Settings::open(Paths::locate())
+    }
+
+    /// 读 `paths` 指的文件；`None` 表示不读不写（全用默认）。
+    pub fn open(paths: Option<Paths>) -> Settings {
+        let (config, stamp) = paths
+            .as_ref()
+            .map_or_else(|| (Config::default(), None), |p| read_config(&p.config));
+        let saved = paths
+            .as_ref()
+            .and_then(|p| fs::read(&p.state).ok())
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+            .unwrap_or_default();
+        Settings {
+            paths,
+            config,
+            stamp,
+            state: State::parse(&saved),
+            saved,
+        }
+    }
+
+    pub fn config_path(&self) -> Option<&Path> {
+        self.paths.as_ref().map(|p| p.config.as_path())
+    }
+
+    pub fn state_path(&self) -> Option<&Path> {
+        self.paths.as_ref().map(|p| p.state.as_path())
+    }
+
+    pub fn instance_path(&self) -> Option<&Path> {
+        self.paths.as_ref().map(|p| p.instance.as_path())
+    }
+
+    /// `config.toml` 在磁盘上变过（改了、新建了、删了）就重新读，返回是不是重读了。
+    pub fn reload_config(&mut self) -> bool {
+        let Some(paths) = &self.paths else {
+            return false;
+        };
+        let now = fs::metadata(&paths.config).and_then(|m| m.modified()).ok();
+        if now == self.stamp {
+            return false;
+        }
+        let (config, stamp) = read_config(&paths.config);
+        self.config = config;
+        self.stamp = stamp;
+        true
+    }
+
+    /// 状态有变化才写；写失败不打扰用户，下次还会再试。
+    pub fn save_state(&mut self) {
+        let Some(paths) = &self.paths else {
+            return;
+        };
+        let text = self.state.render();
+        // 读回来的旧文本可能排版不同，按解析结果比，免得白写
+        if State::parse(&self.saved) == self.state {
+            return;
+        }
+        match write_atomically(&paths.state, &text) {
+            Ok(()) => self.saved = text,
+            Err(e) => eprintln!("imago: 保存状态失败：{e}"),
+        }
+    }
+}
+
+fn read_config(path: &Path) -> (Config, Option<SystemTime>) {
+    let stamp = fs::metadata(path).and_then(|m| m.modified()).ok();
+    let config = match fs::read(path) {
+        Ok(bytes) => Config::parse(&String::from_utf8_lossy(&bytes)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Config::default(),
+        Err(e) => Config {
+            problems: vec![format!("读不了配置文件 {}：{e}", path.display())],
+            ..Config::default()
+        },
+    };
+    (config, stamp)
+}
+
+/// 文件还不存在才建出来（连同目录）并写入 `contents`；已经有了就一个字也不动。
+/// 返回是不是新建了。
+pub fn create_if_missing(path: &Path, contents: &str) -> io::Result<bool> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+    {
+        Ok(mut file) => {
+            file.write_all(contents.as_bytes())?;
+            Ok(true)
+        }
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// 先写临时文件再改名：写到一半断电，也不会留下半份状态。
+fn write_atomically(path: &Path, text: &str) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("tmp");
+    fs::write(&tmp, text)?;
+    fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = fs::remove_file(&tmp);
+    })
+}
+
+#[cfg(test)]
+mod tests;

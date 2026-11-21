@@ -9,7 +9,7 @@ use std::time::Duration;
 use winit::event_loop::ActiveEventLoop;
 
 use super::dialog::Purpose;
-use super::App;
+use super::{App, FAILED_FLASH};
 use crate::encode::{self, Format, Options};
 use crate::guard;
 use crate::jobs::Finished;
@@ -20,9 +20,6 @@ use crate::ui::overlay::Tone;
 
 /// 保存成功的提示停留多久。
 const SAVED_FLASH: Duration = Duration::from_millis(3200);
-/// 失败的提示要让人看清原因，停得久一些。
-const FAILED_FLASH: Duration = Duration::from_millis(7000);
-
 /// 对话框默认选哪种格式：原图是什么格式就存成什么（认得、写得出时）；
 /// 动画优先存成能保留动画的格式；其余存 PNG（无损、人人能开）。
 fn default_format(source_ext: Option<&str>, animated: bool) -> Format {

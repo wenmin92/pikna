@@ -13,8 +13,8 @@ mod reveal;
 
 pub use dialogs::{run as external_dialog, Answer, Request};
 
-#[cfg(windows)]
-use std::ffi::OsString;
+use std::borrow::Cow;
+use std::ffi::{OsStr, OsString};
 #[cfg(windows)]
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
@@ -53,6 +53,7 @@ use windows_sys::Win32::{
     },
 };
 
+use crate::external;
 use crate::view::Rect;
 
 const DEFAULT_AREA: Rect = Rect {
@@ -65,17 +66,19 @@ const DEFAULT_AREA: Rect = Rect {
 /// 右键菜单的一项。
 ///
 /// Windows 交给原生菜单（[`popup_menu`]）；其他平台用窗口内自己画的菜单（见 `ui::menu`）。
+/// 标签里 `\t` 后面是右对齐的快捷键提示（两种菜单都是这个约定）；固定的文字借用，
+/// 带着随配置变化的快捷键提示的标签是现拼的。
 pub enum MenuEntry<'a> {
     Item {
         id: u32,
-        label: &'a str,
+        label: Cow<'a, str>,
         checked: bool,
         enabled: bool,
     },
     Separator,
     /// 带子菜单的一项：点开后展开 `items`。
     Submenu {
-        label: &'a str,
+        label: Cow<'a, str>,
         items: Vec<MenuEntry<'a>>,
     },
 }
@@ -517,6 +520,20 @@ pub fn reveal_in_file_manager(path: &Path) {
 #[cfg(not(windows))]
 pub fn reveal_in_file_manager(path: &Path) {
     reveal::reveal(path);
+}
+
+/// 用系统的文本编辑器打开文件：Windows 是记事本，macOS 是默认的文本编辑器（`open -t`），
+/// 其他系统交给 `xdg-open`。启动后不等它结束。
+pub fn open_in_text_editor(path: &Path) -> Result<(), String> {
+    let (program, mut args) = if cfg!(windows) {
+        ("notepad.exe", Vec::new())
+    } else if cfg!(target_os = "macos") {
+        ("open", vec![OsString::from("-t")])
+    } else {
+        ("xdg-open", Vec::new())
+    };
+    args.push(path.as_os_str().to_os_string());
+    external::spawn(OsStr::new(program), &args, None)
 }
 
 #[cfg(test)]

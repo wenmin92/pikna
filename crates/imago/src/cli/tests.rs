@@ -1,0 +1,656 @@
+use std::time::Duration;
+
+use imago_raster::Bitmap;
+
+use super::*;
+
+fn args(list: &[&str]) -> Vec<OsString> {
+    list.iter().map(OsString::from).collect()
+}
+
+fn job(list: &[&str]) -> Job {
+    match parse(&args(list)) {
+        Ok(Command::Convert(j)) => j,
+        other => panic!("{list:?} 没解析成转换命令：{other:?}"),
+    }
+}
+
+fn fails(list: &[&str]) -> String {
+    match parse(&args(list)) {
+        Err(e) => e,
+        Ok(c) => panic!("{list:?} 应当报错，却得到 {c:?}"),
+    }
+}
+
+#[test]
+fn only_known_subcommands_are_taken_by_the_cli() {
+    assert!(run(&args(&[])).is_none());
+    assert!(run(&args(&["C:\\photos\\a.png"])).is_none());
+    assert!(run(&args(&["a.png", "convert"])).is_none());
+    // 解析层面
+    assert!(matches!(parse(&args(&["--help"])), Ok(Command::Help)));
+    assert!(matches!(
+        parse(&args(&["convert", "-h"])),
+        Ok(Command::Help)
+    ));
+    assert!(matches!(parse(&args(&["-V"])), Ok(Command::Version)));
+    assert!(parse(&args(&["a.png"])).is_err());
+}
+
+#[test]
+fn plain_conversion_options() {
+    let j = job(&[
+        "convert",
+        "a.png",
+        "b.png",
+        "-f",
+        "jpg",
+        "-q",
+        "70",
+        "--overwrite",
+    ]);
+    assert_eq!(j.inputs, args(&["a.png", "b.png"]));
+    assert_eq!(j.format, Some(Format::Jpeg));
+    assert_eq!(j.quality, 70);
+    assert_eq!(j.conflict, Conflict::Overwrite);
+    assert!(j.steps.is_empty());
+    assert_eq!(j.target, Target::Beside);
+    // 默认值与 --opt=值 写法
+    let j = job(&["convert", "a.png", "--quality=33", "--format=bmp"]);
+    assert_eq!(j.quality, 33);
+    assert_eq!(j.format, Some(Format::Bmp));
+    assert_eq!(job(&["convert", "a.png"]).quality, 90);
+}
+
+#[test]
+fn output_is_a_directory_when_it_ends_with_a_separator() {
+    assert_eq!(
+        job(&["convert", "a.png", "-o", "out/"]).target,
+        Target::Dir(PathBuf::from("out/"))
+    );
+    assert_eq!(
+        job(&["convert", "a.png", "-o", "out\\"]).target,
+        Target::Dir(PathBuf::from("out\\"))
+    );
+    assert_eq!(
+        job(&["convert", "a.png", "--output=x.jpg"]).target,
+        Target::File(PathBuf::from("x.jpg"))
+    );
+    // 已存在的文件夹
+    let dir = std::env::temp_dir();
+    let t = job(&["convert", "a.png", "-o", dir.to_str().unwrap()]).target;
+    assert_eq!(t, Target::Dir(dir));
+}
+
+#[test]
+fn resize_specs() {
+    let step = |spec: &str| job(&["convert", "a.png", "--resize", spec]).steps[0];
+    let resize = |w, h, filter| Step::Resize { w, h, filter };
+    assert_eq!(
+        step("800x600"),
+        resize(Dim::Px(800), Dim::Px(600), Filter::Lanczos)
+    );
+    assert_eq!(
+        step("800x"),
+        resize(Dim::Px(800), Dim::Auto, Filter::Lanczos)
+    );
+    assert_eq!(
+        step("x600"),
+        resize(Dim::Auto, Dim::Px(600), Filter::Lanczos)
+    );
+    assert_eq!(
+        step("50%"),
+        resize(Dim::Percent(50.0), Dim::Percent(50.0), Filter::Lanczos)
+    );
+    assert_eq!(
+        step("640X480:Bicubic"),
+        resize(Dim::Px(640), Dim::Px(480), Filter::Bicubic)
+    );
+    assert_eq!(
+        step("200x100:nearest"),
+        resize(Dim::Px(200), Dim::Px(100), Filter::Nearest)
+    );
+    for bad in [
+        "x",
+        "0x10",
+        "10",
+        "abc%",
+        "800x600:blurry",
+        "99999x1",
+        "-5x5",
+    ] {
+        let e = fails(&["convert", "a.png", "--resize", bad]);
+        assert!(e.contains("--resize"), "{bad}: {e}");
+    }
+}
+
+#[test]
+fn crop_rotate_and_flip() {
+    assert_eq!(
+        job(&["convert", "a.png", "--crop", "10,20,300,200"]).steps,
+        [Step::Edit(EditOp::Crop {
+            x: 10,
+            y: 20,
+            w: 300,
+            h: 200
+        })]
+    );
+    for bad in ["1,2,3", "1,2,3,4,5", "a,b,c,d", "0,0,0,5", "-1,0,5,5"] {
+        assert!(
+            fails(&["convert", "a.png", "--crop", bad]).contains("--crop"),
+            "{bad}"
+        );
+    }
+    let turns = |deg: &str| job(&["convert", "a.png", "--rotate", deg]).steps;
+    let (right, left) = (
+        Step::Edit(EditOp::RotateRight),
+        Step::Edit(EditOp::RotateLeft),
+    );
+    assert_eq!(turns("90"), [right]);
+    assert_eq!(turns("-270"), [right]);
+    assert_eq!(turns("180"), [right, right]);
+    assert_eq!(turns("270"), [left]);
+    assert_eq!(turns("-90"), [left]);
+    assert!(turns("0").is_empty());
+    assert!(fails(&["convert", "a.png", "--rotate", "45"]).contains("90"));
+    assert_eq!(
+        job(&["convert", "a.png", "--flip", "h", "--flip=V"]).steps,
+        [Step::Edit(EditOp::FlipH), Step::Edit(EditOp::FlipV)]
+    );
+    assert!(fails(&["convert", "a.png", "--flip", "x"]).contains("--flip"));
+}
+
+#[test]
+fn effects_map_to_filter_parameters() {
+    let steps = |opts: &[&str]| {
+        let mut a = vec!["convert", "a.png"];
+        a.extend_from_slice(opts);
+        job(&a).steps
+    };
+    assert_eq!(steps(&["--blur", "2.5"]), [effect(Fx::Blur { radius: 25 })]);
+    assert_eq!(
+        steps(&["--sharpen", "150"]),
+        [effect(Fx::Sharpen {
+            amount: 150,
+            radius: 10,
+            threshold: 0
+        })]
+    );
+    assert_eq!(
+        steps(&["--sharpen", "80,0.5,3"]),
+        [effect(Fx::Sharpen {
+            amount: 80,
+            radius: 5,
+            threshold: 3
+        })]
+    );
+    assert_eq!(
+        steps(&["--gray", "--sepia", "--invert", "--emboss", "--edges"]),
+        [
+            effect(Fx::Grayscale),
+            effect(Fx::Sepia),
+            effect(Fx::Invert),
+            effect(Fx::Emboss),
+            effect(Fx::Edges)
+        ]
+    );
+    assert_eq!(
+        steps(&["--pixelate", "8", "--posterize", "4"]),
+        [
+            effect(Fx::Pixelate { block: 8 }),
+            effect(Fx::Posterize { levels: 4 })
+        ]
+    );
+    for bad in [
+        ["--blur", "0"],
+        ["--blur", "99"],
+        ["--sharpen", "0"],
+        ["--sharpen", "1,2,3,4"],
+        ["--pixelate", "1"],
+        ["--posterize", "256"],
+        ["--blur", "nan"],
+    ] {
+        let mut a = vec!["convert", "a.png"];
+        a.extend_from_slice(&bad);
+        assert!(parse(&args(&a)).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn color_options_merge_into_one_step_at_the_first_position() {
+    let j = job(&[
+        "convert",
+        "a.png",
+        "--rotate",
+        "90",
+        "--brightness",
+        "20",
+        "--blur",
+        "1",
+        "--contrast=-30",
+        "--gamma",
+        "1.5",
+        "--saturation",
+        "10",
+        "--hue",
+        "-40",
+    ]);
+    assert_eq!(j.steps.len(), 3);
+    assert_eq!(
+        j.steps[1],
+        effect(Fx::Adjust(Adjust {
+            brightness: 20,
+            contrast: -30,
+            gamma: 150,
+            saturation: 10,
+            hue: -40,
+        }))
+    );
+    // 范围外报错
+    for bad in [
+        ["--brightness", "101"],
+        ["--gamma", "0"],
+        ["--hue", "181"],
+        ["--saturation", "x"],
+    ] {
+        let mut a = vec!["convert", "a.png"];
+        a.extend_from_slice(&bad);
+        assert!(parse(&args(&a)).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn steps_keep_the_command_line_order() {
+    let j = job(&[
+        "convert",
+        "a.png",
+        "--crop",
+        "0,0,10,10",
+        "--resize",
+        "50%",
+        "--gray",
+    ]);
+    assert!(matches!(j.steps[0], Step::Edit(EditOp::Crop { .. })));
+    assert!(matches!(j.steps[1], Step::Resize { .. }));
+    assert!(matches!(
+        j.steps[2],
+        Step::Edit(EditOp::Effect(Fx::Grayscale))
+    ));
+}
+
+#[test]
+fn mistakes_are_reported_in_words() {
+    assert!(fails(&["convert"]).contains("没有指定输入"));
+    assert!(fails(&["convert", "a.png", "--wobble"]).contains("--wobble"));
+    assert!(fails(&["convert", "a.png", "-q"]).contains("缺少参数"));
+    assert!(fails(&["convert", "a.png", "-q", "0"]).contains("超出范围"));
+    assert!(fails(&["convert", "a.png", "-q", "high"]).contains("不是整数"));
+    assert!(fails(&["convert", "a.png", "-f", "xcf"]).contains("可用"));
+}
+
+#[test]
+fn double_dash_ends_the_options() {
+    let j = job(&["convert", "--", "-weird.png", "--gray"]);
+    assert_eq!(j.inputs, args(&["-weird.png", "--gray"]));
+    assert!(j.steps.is_empty());
+    // 单独的 - 与不以 - 开头的都是输入
+    assert_eq!(job(&["convert", "-", "x"]).inputs, args(&["-", "x"]));
+}
+
+#[test]
+fn wildcards_match_names_case_insensitively() {
+    assert!(wildcard_match("*.png", "a.PNG"));
+    assert!(wildcard_match("*.png", ".png"));
+    assert!(!wildcard_match("*.png", "a.jpg"));
+    assert!(wildcard_match("img_??.jpg", "IMG_07.jpg"));
+    assert!(!wildcard_match("img_??.jpg", "img_7.jpg"));
+    assert!(wildcard_match("a*b*c", "aXXbYYc"));
+    assert!(wildcard_match("a*b*c", "abc"));
+    assert!(!wildcard_match("a*b*c", "abcd"));
+    assert!(wildcard_match("*", ""));
+    assert!(wildcard_match("**x", "x"));
+    assert!(!wildcard_match("?", ""));
+    // 需要回溯：* 先吞太少会失败
+    assert!(wildcard_match("*ab*ab", "abab_ab"));
+}
+
+#[test]
+fn inputs_expand_files_folders_and_wildcards() {
+    let dir = std::env::temp_dir().join(format!("imago-cli-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("sub")).unwrap();
+    for name in ["b.png", "A.jpg", "c.txt", "d.PNG"] {
+        fs::write(dir.join(name), b"x").unwrap();
+    }
+    fs::write(dir.join("sub").join("deep.png"), b"x").unwrap();
+    let names = |v: Vec<PathBuf>| -> Vec<String> {
+        v.iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect()
+    };
+    // 文件夹：只要图像，不进子文件夹，按名字排序
+    let got = expand_inputs(&[dir.clone().into_os_string()]).unwrap();
+    assert_eq!(names(got), ["A.jpg", "b.png", "d.PNG"]);
+    // 通配符
+    let pattern = dir.join("*.png").into_os_string();
+    assert_eq!(
+        names(expand_inputs(&[pattern]).unwrap()),
+        ["b.png", "d.PNG"]
+    );
+    // 具体文件原样保留；顺序按参数
+    let one = dir.join("c.txt").into_os_string();
+    let two = dir.join("b.png").into_os_string();
+    assert_eq!(
+        names(expand_inputs(&[one, two]).unwrap()),
+        ["c.txt", "b.png"]
+    );
+    // 找不到
+    assert!(expand_inputs(&[dir.join("zzz.png").into_os_string()])
+        .unwrap_err()
+        .contains("找不到"));
+    assert!(expand_inputs(&[dir.join("*.gif").into_os_string()])
+        .unwrap_err()
+        .contains("没有文件匹配"));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn fit_is_a_step_in_command_line_order() {
+    let fit = |spec: &str| job(&["convert", "a.png", "--fit", spec]).steps;
+    assert_eq!(
+        fit("1920"),
+        [Step::Fit {
+            max: 1920,
+            filter: Filter::Lanczos
+        }]
+    );
+    assert_eq!(
+        fit("640:nearest"),
+        [Step::Fit {
+            max: 640,
+            filter: Filter::Nearest
+        }]
+    );
+    let j = job(&[
+        "convert",
+        "a.png",
+        "--crop",
+        "0,0,9,9",
+        "--fit=100",
+        "--gray",
+    ]);
+    assert!(matches!(j.steps[0], Step::Edit(EditOp::Crop { .. })));
+    assert!(matches!(j.steps[1], Step::Fit { max: 100, .. }));
+    assert!(matches!(
+        j.steps[2],
+        Step::Edit(EditOp::Effect(Fx::Grayscale))
+    ));
+    for bad in ["0", "-3", "x", "800x600", "99999999", "100:blurry", ""] {
+        let e = fails(&["convert", "a.png", "--fit", bad]);
+        assert!(e.contains("--fit"), "{bad}: {e}");
+    }
+}
+
+#[test]
+fn batch_options_and_their_defaults() {
+    let j = job(&["convert", "a.png"]);
+    assert_eq!(j.conflict, Conflict::Rename);
+    assert!(!j.strip);
+    assert_eq!(j.jobs, None);
+    let j = job(&["convert", "a.png", "--skip-existing", "--strip", "-j", "3"]);
+    assert_eq!(j.conflict, Conflict::Skip);
+    assert!(j.strip);
+    assert_eq!(j.jobs, Some(3));
+    assert_eq!(job(&["convert", "a.png", "--jobs=1"]).jobs, Some(1));
+    for bad in ["0", "65", "many"] {
+        assert!(
+            fails(&["convert", "a.png", "-j", bad]).contains("-j"),
+            "{bad}"
+        );
+    }
+    assert!(fails(&["convert", "a.png", "--overwrite", "--skip-existing"]).contains("不能同时"));
+}
+
+#[test]
+fn the_summary_line_mentions_only_what_happened() {
+    let line = |ok, failed, skipped| {
+        summary_line(&Summary {
+            ok,
+            failed,
+            skipped,
+            ..Summary::default()
+        })
+    };
+    assert_eq!(line(5, 0, 0), "完成：成功 5 个");
+    assert_eq!(line(5, 2, 0), "完成：成功 5 个，失败 2 个");
+    assert_eq!(line(0, 0, 4), "完成：成功 0 个，跳过 4 个（输出已存在）");
+    assert_eq!(
+        line(1, 1, 1),
+        "完成：成功 1 个，失败 1 个，跳过 1 个（输出已存在）"
+    );
+}
+
+#[test]
+fn results_are_printed_in_input_order_whatever_the_arrival_order() {
+    let item = |index| Item {
+        index,
+        source: Source::file(format!("{index}.png")),
+        result: Err("x".into()),
+    };
+    let mut report = Report::default();
+    report.push(item(2));
+    report.push(item(1));
+    assert_eq!(report.next, 0, "0 还没到，后面的先等着");
+    assert_eq!(report.waiting.len(), 2);
+    report.push(item(0));
+    assert_eq!(report.next, 3);
+    assert!(report.waiting.is_empty());
+}
+
+/// 写一张小 PNG 当输入。
+fn write_png(path: &Path, w: usize, h: usize) {
+    let bmp = Bitmap::from_argb(w, h, vec![0xFF33_6699; w * h], true);
+    let frame = crate::encode::Frame {
+        bmp: &bmp,
+        delay: Duration::ZERO,
+    };
+    let bytes = crate::encode::encode(&[frame], Format::Png, &Options::default()).unwrap();
+    fs::write(path, bytes).unwrap();
+}
+
+#[test]
+fn a_whole_folder_converts_in_parallel_and_reruns_skip() {
+    let dir = std::env::temp_dir().join(format!("imago-cli-batch-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let shots = dir.join("shots");
+    fs::create_dir_all(&shots).unwrap();
+    for i in 0..6 {
+        write_png(&shots.join(format!("s{i}.png")), 40, 30);
+    }
+    fs::write(shots.join("broken.png"), b"nope").unwrap();
+    let shots_arg = shots.display().to_string();
+    let out_arg = format!("{}/", dir.join("small").display());
+    let run_with = |extra: &[&str]| {
+        let mut a = vec!["convert", shots_arg.as_str(), "-o", out_arg.as_str()];
+        a.extend_from_slice(&["-f", "jpg", "--fit", "20", "-j", "3"]);
+        a.extend_from_slice(extra);
+        convert_all(&job(&a))
+    };
+    // 有一张坏的：其余照转，退出码非 0
+    assert_eq!(run_with(&[]), 1);
+    let converted = |dir: PathBuf| -> Vec<String> {
+        let mut v: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        v.sort();
+        v
+    };
+    let small = dir.join("small");
+    assert_eq!(
+        converted(small.clone()),
+        ["s0.jpg", "s1.jpg", "s2.jpg", "s3.jpg", "s4.jpg", "s5.jpg"]
+    );
+    let first = fs::read(small.join("s3.jpg")).unwrap();
+    let (w, h) = crate::codec::load_bytes(&first, "s3.jpg")
+        .map(|d| (d.frames[0].bmp.w, d.frames[0].bmp.h))
+        .unwrap();
+    assert_eq!((w, h), (20, 15), "40×30 缩到最长边 20");
+    // 再转一次、加 --skip-existing：好的全跳过，只有坏的再失败一次
+    assert_eq!(run_with(&["--skip-existing"]), 1);
+    assert_eq!(converted(small.clone()).len(), 6, "没有生出 (2)");
+    // 去掉坏的，全部跳过 → 成功退出
+    fs::remove_file(shots.join("broken.png")).unwrap();
+    assert_eq!(run_with(&["--skip-existing"]), 0);
+    // 默认遇到已有的就改名
+    assert_eq!(run_with(&[]), 0);
+    assert_eq!(converted(small).len(), 12);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_named_output_that_exists_is_an_error_not_a_silent_rename() {
+    let dir = std::env::temp_dir().join(format!("imago-cli-named-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let input = dir.join("a.png");
+    write_png(&input, 8, 8);
+    let out = dir.join("a.jpg");
+    fs::write(&out, b"keep me").unwrap();
+    let input_arg = input.display().to_string();
+    let out_arg = out.display().to_string();
+    let convert = |extra: &[&str]| {
+        let mut a = vec!["convert", input_arg.as_str(), "-o", out_arg.as_str()];
+        a.extend_from_slice(extra);
+        convert_all(&job(&a))
+    };
+    assert_eq!(convert(&[]), 2);
+    assert_eq!(fs::read(&out).unwrap(), b"keep me");
+    // 明说覆盖才覆盖
+    assert_eq!(convert(&["--overwrite"]), 0);
+    assert_ne!(fs::read(&out).unwrap(), b"keep me");
+    // 两个输入写进同一个文件：不行
+    let second = dir.join("b.png");
+    write_png(&second, 8, 8);
+    let second_arg = second.display().to_string();
+    assert_eq!(convert(&[second_arg.as_str()]), 2);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// ---------- keys 与 config ----------
+
+fn temp_settings(tag: &str, config_text: Option<&str>) -> (PathBuf, Settings) {
+    let dir = std::env::temp_dir().join(format!("imago-cli-{tag}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let paths = config::Paths {
+        config: dir.join("config.toml"),
+        state: dir.join("state.toml"),
+        instance: dir.join("instance"),
+    };
+    if let Some(text) = config_text {
+        fs::write(&paths.config, text).unwrap();
+    }
+    (dir, Settings::open(Some(paths)))
+}
+
+#[test]
+fn keys_and_config_take_only_their_few_options() {
+    assert!(matches!(parse(&args(&["keys"])), Ok(Command::Keys)));
+    assert!(matches!(
+        parse(&args(&["config"])),
+        Ok(Command::Config { init: false })
+    ));
+    assert!(matches!(
+        parse(&args(&["config", "--init"])),
+        Ok(Command::Config { init: true })
+    ));
+    assert!(matches!(parse(&args(&["config", "-h"])), Ok(Command::Help)));
+    assert!(matches!(
+        parse(&args(&["keys", "--help"])),
+        Ok(Command::Help)
+    ));
+    assert!(fails(&["keys", "x"]).contains("keys"));
+    assert!(fails(&["config", "--bogus"]).contains("--bogus"));
+    assert!(
+        fails(&["keys", "--init"]).contains("--init"),
+        "--init 只属于 config"
+    );
+}
+
+#[test]
+fn the_keys_listing_shows_the_defaults_and_the_users_changes() {
+    let (dir, settings) = temp_settings(
+        "keys",
+        Some("[keys]\n\"G\" = \"grayscale\"\n\"Banana\" = \"next\"\n"),
+    );
+    let (text, problems) = keys_report(&settings);
+    let triggers = |command: &str| -> Vec<String> {
+        let line = text
+            .lines()
+            .find(|l| l.starts_with(command))
+            .unwrap_or_else(|| panic!("清单里没有 {command}：\n{text}"));
+        line.split_whitespace().map(str::to_string).collect()
+    };
+    assert!(triggers("grayscale").iter().any(|t| t == "g"));
+    assert!(
+        triggers("next").iter().any(|t| t == "Space"),
+        "默认的按键还在"
+    );
+    assert_eq!(problems.len(), 1);
+    assert!(problems[0].contains("Banana"), "{problems:?}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn config_tells_where_the_file_is_and_init_makes_one_that_reads_cleanly() {
+    let (dir, mut settings) = temp_settings("config", None);
+    let path = settings.config_path().unwrap().to_path_buf();
+    let (text, code) = config_report(&mut settings, false);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains(&path.display().to_string()), "{text}");
+    assert!(text.contains("还没有"), "{text}");
+    assert!(!path.exists(), "只是看一眼，不该建文件");
+
+    let (text, code) = config_report(&mut settings, true);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("已创建"), "{text}");
+    assert!(text.contains("已有"), "{text}");
+    assert!(
+        text.contains("读取正常"),
+        "带说明的模板本身不能有问题：{text}"
+    );
+    assert!(path.is_file());
+
+    // 已经有了就不动它
+    fs::write(&path, "single_instance = true\n").unwrap();
+    let (text, code) = config_report(&mut settings, true);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("没有改动"), "{text}");
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "single_instance = true\n"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn config_exits_with_one_and_lists_every_problem_in_line_order() {
+    let (dir, mut settings) =
+        temp_settings("config-bad", Some("nonsense\n[keys]\n\"X\" = \"nope\"\n"));
+    let (text, code) = config_report(&mut settings, false);
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("发现 2 处问题"), "{text}");
+    let first = text.find("第 1 行").expect("语法错误在清单里");
+    let second = text.find("第 3 行").expect("读不懂的命令在清单里");
+    assert!(first < second, "{text}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn config_without_a_place_to_keep_it_says_so() {
+    let mut settings = Settings::open(None);
+    let (text, code) = config_report(&mut settings, true);
+    assert_eq!(code, 1);
+    assert!(text.contains("IMAGO_CONFIG_DIR"), "{text}");
+}

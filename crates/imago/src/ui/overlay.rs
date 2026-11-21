@@ -28,7 +28,11 @@ pub enum Tone {
     Error,
 }
 
-/// 左下角的一行信息条；放不下时把中间省略。
+/// 出问题的提示最多折成几行。
+const MAX_ERROR_LINES: usize = 6;
+
+/// 左下角的信息条。平时是一行，放不下时把中间省略（文件名的扩展名与缩放比例留在两头）；
+/// 出问题的提示是要读的，放不下就折行（窗口矮就少留几行，最后一行以省略号收尾）。
 pub fn info_bar(c: &mut Canvas, text: &mut Text, em: u32, s: &str, tone: Tone) {
     if s.is_empty() || !text.available() {
         return;
@@ -42,12 +46,33 @@ pub fn info_bar(c: &mut Canvas, text: &mut Text, em: u32, s: &str, tone: Tone) {
     if max_w <= 0 {
         return;
     }
-    let s = text.ellipsize(s, em, max_w);
-    let w = text.width(&s, em) + 2 * pad_x;
-    let h = text.line_height(em) + 2 * pad_y;
+    let lh = text.line_height(em);
+    let lines = match tone {
+        Tone::Normal => vec![text.ellipsize(s, em, max_w)],
+        Tone::Error => {
+            let cap =
+                (((c.h as i32 - 2 * (margin + pad_y)) / lh).max(1) as usize).min(MAX_ERROR_LINES);
+            let mut lines = text.wrap(s, em, max_w);
+            if lines.len() > cap {
+                lines.truncate(cap);
+                if let Some(last) = lines.last_mut() {
+                    last.push('…');
+                }
+            }
+            lines
+        }
+    };
+    if lines.is_empty() {
+        return;
+    }
+    let widest = lines.iter().map(|l| text.width(l, em)).max().unwrap_or(0);
+    let w = widest + 2 * pad_x;
+    let h = lines.len() as i32 * lh + 2 * pad_y;
     let (x, y) = (margin, c.h as i32 - margin - h);
     c.fill_round_rect(x, y, w as usize, h as usize, scaled(em, 0.35) as usize, bg);
-    text.draw(c, x + pad_x, y + pad_y, &s, em, fg);
+    for (i, line) in lines.iter().enumerate() {
+        text.draw(c, x + pad_x, y + pad_y + i as i32 * lh, line, em, fg);
+    }
 }
 
 /// 窗口正中的说明面板：一行标题（强调色）加折行的正文。
@@ -108,6 +133,64 @@ mod tests {
 
     fn lit(buf: &[u32]) -> usize {
         buf.iter().filter(|&&p| p != 0xFF000000).count()
+    }
+
+    /// 画面上第一行有内容的像素在第几行（没有内容就是行数）。
+    fn top_row(buf: &[u32], w: usize) -> usize {
+        buf.iter()
+            .position(|&p| p != 0xFF000000)
+            .map_or(buf.len() / w, |i| i / w)
+    }
+
+    #[test]
+    fn a_long_problem_is_wrapped_so_it_can_be_read_but_the_usual_bar_stays_one_line() {
+        let mut text = Text::new();
+        if !text.available() {
+            eprintln!("没有找到系统字体，跳过");
+            return;
+        }
+        let (w, h) = (200usize, 240usize);
+        let message = "配置文件有问题：第 3 行：不认识的命令“nope”（在命令行运行 imago keys 可以看到全部命令）";
+        let mut bar = |tone: Tone, s: &str| {
+            let mut buf = vec![0xFF000000u32; w * h];
+            info_bar(&mut Canvas::new(&mut buf, w, h), &mut text, 14, s, tone);
+            top_row(&buf, w)
+        };
+        let one_line = bar(Tone::Normal, "一句话");
+        let usual = bar(Tone::Normal, message);
+        let error = bar(Tone::Error, message);
+        assert_eq!(usual, one_line, "平时的信息条再长也只占一行（省略中间）");
+        assert!(
+            error + 20 < usual,
+            "出问题的提示折成了几行：{error} vs {usual}"
+        );
+        // 折出来的行数有上限：再长的话也不会铺满整个窗口
+        let endless = bar(Tone::Error, &message.repeat(30));
+        let lh = text.line_height(14);
+        let capped =
+            h as i32 - scaled(14, 0.6) - (MAX_ERROR_LINES as i32 * lh + 2 * scaled(14, 0.4));
+        assert_eq!(endless as i32, capped);
+    }
+
+    #[test]
+    fn a_problem_bar_in_a_short_window_keeps_at_least_one_line() {
+        let mut text = Text::new();
+        if !text.available() {
+            eprintln!("没有找到系统字体，跳过");
+            return;
+        }
+        let (w, h) = (200usize, 50usize);
+        let mut buf = vec![0xFF000000u32; w * h];
+        let message = "很长的原因 ".repeat(20);
+        info_bar(
+            &mut Canvas::new(&mut buf, w, h),
+            &mut text,
+            14,
+            &message,
+            Tone::Error,
+        );
+        assert!(lit(&buf) > 100, "矮窗口里也要画出一行");
+        assert!(top_row(&buf, w) < h, "{}", top_row(&buf, w));
     }
 
     #[test]

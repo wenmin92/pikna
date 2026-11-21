@@ -28,6 +28,7 @@ pub(super) use self::preview::Preview;
 use super::dialog::Purpose;
 use super::App;
 use crate::batch;
+use crate::config::ConvertPrefs;
 use crate::edit::EditOp;
 use crate::guard;
 use crate::jobs::Finished;
@@ -74,10 +75,12 @@ enum Outcome {
     /// 弹出系统的“选择文件夹”对话框（从给定位置开始浏览），选完把结果交回面板。
     PickFolder(Option<PathBuf>),
     /// 在后台开始一批转换；`id` 用来认出这一批的进展，`cancel` 变真就叫停。面板继续开着看进度。
+    /// `prefs` 是这次用的选项，记下来供下次打开面板时作起点。
     StartConvert {
         id: u64,
         job: Box<batch::Job>,
         cancel: Arc<AtomicBool>,
+        prefs: ConvertPrefs,
     },
     /// 在文件管理器里选中这个文件（面板继续开着）。
     Reveal(PathBuf),
@@ -268,7 +271,11 @@ impl App {
                 if self.list.len() == 0 {
                     return;
                 }
-                convert::open(self.list.sources().to_vec(), self.has_unsaved())
+                convert::open(
+                    self.list.sources().to_vec(),
+                    self.has_unsaved(),
+                    &self.settings.state.convert,
+                )
             }
         };
         self.tool = Some(tool);
@@ -473,7 +480,17 @@ impl App {
                 self.edit(op);
             }
             Outcome::PickFolder(start) => self.pick_folder(start),
-            Outcome::StartConvert { id, job, cancel } => self.start_convert(id, *job, cancel),
+            Outcome::StartConvert {
+                id,
+                job,
+                cancel,
+                prefs,
+            } => {
+                // 下次打开面板还是这些选项
+                self.settings.state.convert = prefs;
+                self.settings.save_state();
+                self.start_convert(id, *job, cancel);
+            }
             Outcome::Reveal(path) => platform::reveal_in_file_manager(&path),
         }
         self.request_redraw();

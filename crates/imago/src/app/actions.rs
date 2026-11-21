@@ -1,5 +1,7 @@
 //! 用户意图的执行：工具栏按钮、右键菜单与快捷键最终都落到 `run`。
 
+use std::borrow::Cow;
+
 use imago_raster::Fx;
 use winit::event_loop::ActiveEventLoop;
 use winit::window::Fullscreen;
@@ -9,36 +11,40 @@ use super::tools::{FilterKind, ToolKind};
 use super::{App, Drag, Modal, Pending};
 use crate::archive;
 use crate::codec;
+use crate::config::{ToolSpec, MAX_TOOLS};
 use crate::edit::EditOp;
+use crate::keymap::Keymap;
 use crate::platform::{self, FileFilter, MenuEntry, Request};
 use crate::ui::toolbar::{Action, Look};
 
 /// 右键菜单的一项。
 enum Item {
-    /// 一个动作；标签里 `\t` 后面是右对齐的快捷键提示。
+    /// 一个动作；快捷键提示按当前的按键设置自动补在标签后面。
     Act(Action, &'static str),
     /// 展开子菜单的一项。
     Sub(&'static str, &'static [Item]),
+    /// “外部工具”子菜单：配置里有外部工具才会出现。
+    Tools,
     Sep,
 }
 
 /// “编辑”子菜单：变换、撤销与带参数的编辑工具。
 const EDIT_MENU: &[Item] = &[
-    Item::Act(Action::RotateLeft, "向左旋转\tL"),
-    Item::Act(Action::RotateRight, "向右旋转\tR"),
-    Item::Act(Action::FlipH, "水平翻转\tH"),
-    Item::Act(Action::FlipV, "垂直翻转\tV"),
+    Item::Act(Action::RotateLeft, "向左旋转"),
+    Item::Act(Action::RotateRight, "向右旋转"),
+    Item::Act(Action::FlipH, "水平翻转"),
+    Item::Act(Action::FlipV, "垂直翻转"),
     Item::Sep,
-    Item::Act(Action::Crop, "裁剪…\tC"),
-    Item::Act(Action::Resize, "缩放…\tCtrl+R"),
+    Item::Act(Action::Crop, "裁剪…"),
+    Item::Act(Action::Resize, "缩放…"),
     Item::Sep,
-    Item::Act(Action::Adjust, "色彩校正…\tA"),
-    Item::Act(Action::Blur, "模糊…\tB"),
-    Item::Act(Action::Sharpen, "锐化…\tS"),
+    Item::Act(Action::Adjust, "色彩校正…"),
+    Item::Act(Action::Blur, "模糊…"),
+    Item::Act(Action::Sharpen, "锐化…"),
     Item::Sub("效果", EFFECT_MENU),
     Item::Sep,
-    Item::Act(Action::Undo, "撤销\tCtrl+Z"),
-    Item::Act(Action::Redo, "重做\tCtrl+Y"),
+    Item::Act(Action::Undo, "撤销"),
+    Item::Act(Action::Redo, "重做"),
 ];
 
 /// “效果”子菜单：没有参数的一点即用，带参数的（…）打开面板。
@@ -55,49 +61,108 @@ const EFFECT_MENU: &[Item] = &[
 ];
 
 const MENU: &[Item] = &[
-    Item::Act(Action::Open, "打开…\tO"),
-    Item::Act(Action::Save, "另存为…\tCtrl+S"),
-    Item::Act(Action::Convert, "批量转换…\tT"),
+    Item::Act(Action::Open, "打开…"),
+    Item::Act(Action::Save, "另存为…"),
+    Item::Act(Action::Convert, "批量转换…"),
     Item::Sep,
     Item::Sub("编辑", EDIT_MENU),
     Item::Sep,
-    Item::Act(Action::Prev, "上一张\t←"),
-    Item::Act(Action::Next, "下一张\t→"),
+    Item::Act(Action::Prev, "上一张"),
+    Item::Act(Action::Next, "下一张"),
+    Item::Act(Action::First, "第一张"),
+    Item::Act(Action::Last, "最后一张"),
     Item::Sep,
-    Item::Act(Action::ZoomIn, "放大\t+"),
-    Item::Act(Action::ZoomOut, "缩小\t-"),
-    Item::Act(Action::Fit, "适应屏幕\tF"),
-    Item::Act(Action::Actual, "实际大小 (100%)\t1"),
+    Item::Act(Action::ZoomIn, "放大"),
+    Item::Act(Action::ZoomOut, "缩小"),
+    Item::Act(Action::Fit, "适应屏幕"),
+    Item::Act(Action::Actual, "实际大小 (100%)"),
     Item::Sep,
-    Item::Act(Action::Fullscreen, "全屏\tEnter"),
-    Item::Act(Action::Info, "显示信息\tI"),
+    Item::Act(Action::Fullscreen, "全屏"),
+    Item::Act(Action::Info, "显示信息"),
     Item::Sep,
     Item::Act(Action::Reveal, "在文件管理器中显示"),
+    Item::Tools,
     Item::Sep,
-    Item::Act(Action::Close, "退出\tEsc"),
+    Item::Act(Action::EditConfig, "编辑配置文件…"),
+    Item::Act(Action::Close, "退出"),
 ];
 
-/// 把菜单定义变成平台菜单项；菜单项的编号从 1 起，依次对应 `actions` 里的动作。
-fn build_menu<'a>(items: &'a [Item], look: &Look, actions: &mut Vec<Action>) -> Vec<MenuEntry<'a>> {
-    items
+/// 建菜单时要参照的现状。
+struct MenuCx<'a> {
+    look: &'a Look,
+    keymap: &'a Keymap,
+    tools: &'a [ToolSpec],
+}
+
+/// 标签后面接上快捷键提示（`\t` 后面的是提示，菜单把它靠右排）。
+fn with_hint(label: &str, hint: Option<String>) -> Cow<'static, str> {
+    match hint {
+        Some(hint) => Cow::Owned(format!("{label}\t{hint}")),
+        None => Cow::Owned(label.to_string()),
+    }
+}
+
+/// 外部工具的名字当菜单标签用：制表符会被当成快捷键提示的分隔，原生菜单里的 `&` 是加速键标记。
+fn tool_label(name: &str, native: bool) -> String {
+    let name = name.replace('\t', " ");
+    if native {
+        name.replace('&', "&&")
+    } else {
+        name
+    }
+}
+
+/// “外部工具”子菜单；一个工具也没配置就没有这一项。
+fn tools_entry(cx: &MenuCx, actions: &mut Vec<Action>) -> Option<MenuEntry<'static>> {
+    if cx.tools.is_empty() {
+        return None;
+    }
+    let native = platform::native_menu();
+    let items = cx
+        .tools
         .iter()
-        .map(|item| match item {
-            Item::Sep => MenuEntry::Separator,
+        .take(MAX_TOOLS)
+        .enumerate()
+        .map(|(i, tool)| {
+            let action = Action::Tool(i as u8);
+            actions.push(action);
+            MenuEntry::Item {
+                id: actions.len() as u32,
+                label: with_hint(&tool_label(&tool.name, native), cx.keymap.hint(action)),
+                checked: false,
+                enabled: cx.look.enabled(action),
+            }
+        })
+        .collect();
+    Some(MenuEntry::Submenu {
+        label: Cow::Borrowed("外部工具"),
+        items,
+    })
+}
+
+/// 把菜单定义变成平台菜单项；菜单项的编号从 1 起，依次对应 `actions` 里的动作。
+fn build_menu(items: &[Item], cx: &MenuCx, actions: &mut Vec<Action>) -> Vec<MenuEntry<'static>> {
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        match item {
+            Item::Sep => out.push(MenuEntry::Separator),
             Item::Act(action, label) => {
                 actions.push(*action);
-                MenuEntry::Item {
+                out.push(MenuEntry::Item {
                     id: actions.len() as u32,
-                    label,
-                    checked: look.active(*action),
-                    enabled: look.enabled(*action),
-                }
+                    label: with_hint(label, cx.keymap.hint(*action)),
+                    checked: cx.look.active(*action),
+                    enabled: cx.look.enabled(*action),
+                });
             }
-            Item::Sub(label, sub) => MenuEntry::Submenu {
-                label,
-                items: build_menu(sub, look, actions),
-            },
-        })
-        .collect()
+            Item::Sub(label, sub) => out.push(MenuEntry::Submenu {
+                label: Cow::Borrowed(*label),
+                items: build_menu(sub, cx, actions),
+            }),
+            Item::Tools => out.extend(tools_entry(cx, actions)),
+        }
+    }
+    out
 }
 
 impl App {
@@ -112,11 +177,20 @@ impl App {
             can_undo: self.history.can_undo() && !self.editing(),
             can_redo: self.history.can_redo() && !self.editing(),
             tool_open: self.tool.is_some(),
+            tool_count: self.settings.config.tools.len().min(MAX_TOOLS),
             ..Look::default()
         }
     }
 
+    /// 执行动作；缩放类动作以窗口中心为不动点（键盘与工具栏触发）。
     pub(super) fn run(&mut self, el: &ActiveEventLoop, action: Action) {
+        let center = self.window_center();
+        self.run_at(el, action, center);
+    }
+
+    /// 执行动作；缩放类动作以 `anchor`（窗口内的位置）为不动点：
+    /// 鼠标与滚轮触发的用指针所在处，别的用窗口中心。
+    pub(super) fn run_at(&mut self, el: &ActiveEventLoop, action: Action, anchor: (f64, f64)) {
         // 提问开着时只认提问自己的按键；窗口的关闭按钮例外（等于再提一次退出）
         if matches!(self.modal, Some(Modal::Unsaved(_))) && action != Action::Close {
             return;
@@ -124,14 +198,13 @@ impl App {
         if !self.toolbar_look().enabled(action) {
             return;
         }
-        let center = self.window_center();
         match action {
             Action::Prev => self.step_file(el, -1),
             Action::Next => self.step_file(el, 1),
-            Action::ZoomOut => self.zoom_steps(-1.0, center),
-            Action::ZoomIn => self.zoom_steps(1.0, center),
-            Action::Fit => self.toggle_fit(center),
-            Action::Actual => self.zoom_to(1.0, center),
+            Action::ZoomOut => self.zoom_steps(-1.0, anchor),
+            Action::ZoomIn => self.zoom_steps(1.0, anchor),
+            Action::Fit => self.toggle_fit(anchor),
+            Action::Actual => self.zoom_to(1.0, anchor),
             Action::Open => self.open_dialog(),
             Action::Save => self.save_as(),
             Action::Convert => self.open_tool(ToolKind::Convert),
@@ -155,6 +228,9 @@ impl App {
             Action::Redo => self.redo(),
             Action::Info => {
                 self.show_info = !self.show_info;
+                // 下次启动还是这样
+                self.settings.state.info = self.show_info;
+                self.settings.save_state();
                 self.request_redraw();
             }
             Action::Fullscreen => self.toggle_fullscreen(),
@@ -164,6 +240,19 @@ impl App {
                 }
             }
             Action::Close => self.attempt(el, Pending::Exit),
+            Action::First => self.attempt(el, Pending::First),
+            Action::Last => self.attempt(el, Pending::Last),
+            Action::Escape => {
+                // 全屏里先退出全屏，再按一次才退出程序
+                if self.fullscreen {
+                    self.toggle_fullscreen();
+                } else {
+                    self.attempt(el, Pending::Exit);
+                }
+            }
+            Action::ShowMenu => self.show_menu(el),
+            Action::EditConfig => self.edit_config(),
+            Action::Tool(n) => self.run_tool(n),
         }
     }
 
@@ -188,25 +277,34 @@ impl App {
         self.chrome.release();
     }
 
-    /// 在光标处弹出右键菜单。原生菜单（Windows）会等到选完才返回，选中的项马上执行；
+    /// 在光标处弹出右键菜单（指针不在窗口里——例如按菜单键——就在窗口中心）。
+    /// 原生菜单（Windows）会等到选完才返回，选中的项马上执行；
     /// 窗口内的菜单（其他平台）弹出就返回，选中的项由 `popup` 模块在之后执行。
     pub(super) fn show_menu(&mut self, el: &ActiveEventLoop) {
         let Some(win) = self.window.clone() else {
             return;
         };
         let look = self.toolbar_look();
+        let tools = self.settings.config.tools.clone();
+        let cx = MenuCx {
+            look: &look,
+            keymap: &self.keymap,
+            tools: &tools,
+        };
         let mut actions = Vec::new();
-        let entries = build_menu(MENU, &look, &mut actions);
+        let entries = build_menu(MENU, &cx, &mut actions);
+        let anchor = if self.inside {
+            self.cursor
+        } else {
+            self.window_center()
+        };
         if !platform::native_menu() {
             self.forget_pointer_state();
-            self.open_popup(&entries, actions);
+            self.open_popup(&entries, actions, (anchor.0 as i32, anchor.1 as i32));
             return;
         }
         let origin = win.inner_position().unwrap_or_default();
-        let at = (
-            origin.x + self.cursor.0 as i32,
-            origin.y + self.cursor.1 as i32,
-        );
+        let at = (origin.x + anchor.0 as i32, origin.y + anchor.1 as i32);
         let chosen = platform::popup_menu(&win, at, &entries);
         self.forget_pointer_state();
         if let Some(id) = chosen {
@@ -238,22 +336,86 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Binding;
     use crate::ui::toolbar;
 
-    /// 菜单（含子菜单）里所有动作，按出现的顺序。
+    fn tool(name: &str) -> ToolSpec {
+        ToolSpec {
+            name: name.to_string(),
+            run: "x".to_string(),
+            key: None,
+            line: 1,
+        }
+    }
+
+    /// 菜单（含子菜单）里所有固定的动作，按出现的顺序。
     fn menu_actions() -> Vec<Action> {
         fn walk(items: &[Item], out: &mut Vec<Action>) {
             for item in items {
                 match item {
                     Item::Act(a, _) => out.push(*a),
                     Item::Sub(_, sub) => walk(sub, out),
-                    Item::Sep => {}
+                    Item::Tools | Item::Sep => {}
                 }
             }
         }
         let mut out = Vec::new();
         walk(MENU, &mut out);
         out
+    }
+
+    fn build(
+        look: &Look,
+        keymap: &Keymap,
+        tools: &[ToolSpec],
+    ) -> (Vec<MenuEntry<'static>>, Vec<Action>) {
+        let cx = MenuCx {
+            look,
+            keymap,
+            tools,
+        };
+        let mut actions = Vec::new();
+        let entries = build_menu(MENU, &cx, &mut actions);
+        (entries, actions)
+    }
+
+    /// 按菜单项编号找它的标签、是否可用。
+    fn find(entries: &[MenuEntry], wanted: u32) -> Option<(String, bool)> {
+        for e in entries {
+            match e {
+                MenuEntry::Item {
+                    id, label, enabled, ..
+                } if *id == wanted => return Some((label.to_string(), *enabled)),
+                MenuEntry::Submenu { items, .. } => {
+                    if let Some(found) = find(items, wanted) {
+                        return Some(found);
+                    }
+                }
+                MenuEntry::Item { .. } | MenuEntry::Separator => {}
+            }
+        }
+        None
+    }
+
+    /// 动作在菜单里的标签。
+    fn label_of(entries: &[MenuEntry], actions: &[Action], action: Action) -> String {
+        let id = actions.iter().position(|a| *a == action).unwrap() as u32 + 1;
+        find(entries, id).unwrap().0
+    }
+
+    fn submenu<'a, 'e>(entries: &'a [MenuEntry<'e>], name: &str) -> Option<&'a [MenuEntry<'e>]> {
+        entries.iter().find_map(|e| match e {
+            MenuEntry::Submenu { label, items } if label == name => Some(items.as_slice()),
+            MenuEntry::Submenu { .. } | MenuEntry::Item { .. } | MenuEntry::Separator => None,
+        })
+    }
+
+    fn binding(trigger: &str, command: &str) -> Binding {
+        Binding {
+            trigger: trigger.to_string(),
+            command: command.to_string(),
+            line: 1,
+        }
     }
 
     #[test]
@@ -288,8 +450,7 @@ mod tests {
             has_picture: true,
             ..Look::default()
         };
-        let mut actions = Vec::new();
-        let entries = build_menu(MENU, &look, &mut actions);
+        let (entries, actions) = build(&look, &Keymap::defaults(), &[]);
         assert_eq!(actions, menu_actions(), "编号与动作一一对应");
         fn ids(entries: &[MenuEntry], out: &mut Vec<u32>) {
             for e in entries {
@@ -303,12 +464,11 @@ mod tests {
         let mut got = Vec::new();
         ids(&entries, &mut got);
         assert_eq!(got, (1..=actions.len() as u32).collect::<Vec<_>>());
-        assert!(entries.iter().any(|e| matches!(
-            e,
-            MenuEntry::Submenu {
-                label: "编辑", ..
-            }
-        )));
+        assert!(submenu(&entries, "编辑").is_some());
+        assert!(
+            submenu(&entries, "外部工具").is_none(),
+            "没配置工具就没有这一项"
+        );
     }
 
     #[test]
@@ -321,5 +481,117 @@ mod tests {
                 cell.action
             );
         }
+    }
+
+    #[test]
+    fn menu_items_show_the_keys_from_the_keymap() {
+        let (entries, actions) = build(&Look::default(), &Keymap::defaults(), &[]);
+        let label = |a| label_of(&entries, &actions, a);
+        assert_eq!(label(Action::Prev), "上一张\t←");
+        assert_eq!(label(Action::Next), "下一张\t→");
+        assert_eq!(label(Action::First), "第一张\tHome");
+        assert_eq!(
+            label(Action::Save),
+            "另存为…\tCtrl+S".replace(
+                "Ctrl",
+                if cfg!(target_os = "macos") {
+                    "Cmd"
+                } else {
+                    "Ctrl"
+                }
+            )
+        );
+        assert_eq!(label(Action::Close), "退出\tEsc");
+        assert_eq!(
+            label(Action::Reveal),
+            "在文件管理器中显示",
+            "没有键就不带提示"
+        );
+        assert_eq!(label(Action::Grayscale), "黑白");
+    }
+
+    #[test]
+    fn a_rebound_key_shows_up_in_the_menu() {
+        let mut problems = Vec::new();
+        let keymap = Keymap::configured(
+            &[binding("N", "next"), binding("G", "grayscale")],
+            &[],
+            &mut problems,
+        );
+        assert!(problems.is_empty());
+        let (entries, actions) = build(&Look::default(), &keymap, &[]);
+        assert_eq!(label_of(&entries, &actions, Action::Next), "下一张\tN");
+        assert_eq!(label_of(&entries, &actions, Action::Grayscale), "黑白\tG");
+    }
+
+    #[test]
+    fn external_tools_get_their_own_submenu_after_the_fixed_items() {
+        let tools = [tool("画图"), tool("GIMP")];
+        let look = Look {
+            has_file: true,
+            tool_count: 2,
+            ..Look::default()
+        };
+        let (entries, actions) = build(&look, &Keymap::defaults(), &tools);
+        let sub = submenu(&entries, "外部工具").expect("有外部工具就该有子菜单");
+        assert_eq!(sub.len(), 2);
+        let tool_ids: Vec<u32> = actions
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| matches!(a, Action::Tool(_)))
+            .map(|(i, _)| i as u32 + 1)
+            .collect();
+        assert_eq!(tool_ids.len(), 2);
+        assert_eq!(actions[tool_ids[0] as usize - 1], Action::Tool(0));
+        assert_eq!(actions[tool_ids[1] as usize - 1], Action::Tool(1));
+        assert_eq!(
+            find(&entries, tool_ids[0]),
+            Some(("画图".to_string(), true))
+        );
+        assert_eq!(
+            find(&entries, tool_ids[1]),
+            Some(("GIMP".to_string(), true))
+        );
+        assert_eq!(actions.last(), Some(&Action::Close), "退出仍在最后");
+    }
+
+    #[test]
+    fn external_tools_are_greyed_out_without_a_file_and_show_their_keys() {
+        let tools = [ToolSpec {
+            key: Some("Ctrl+E".to_string()),
+            ..tool("画图")
+        }];
+        let mut problems = Vec::new();
+        let keymap = Keymap::configured(&[], &tools, &mut problems);
+        assert!(problems.is_empty());
+        let (entries, actions) = build(&Look::default(), &keymap, &tools);
+        let id = actions.iter().position(|a| *a == Action::Tool(0)).unwrap() as u32 + 1;
+        assert_eq!(
+            find(&entries, id),
+            Some(("画图\tCtrl+E".to_string(), false))
+        );
+    }
+
+    #[test]
+    fn only_eight_external_tools_are_listed() {
+        let tools: Vec<ToolSpec> = (0..11).map(|i| tool(&format!("工具{i}"))).collect();
+        let (_, actions) = build(&Look::default(), &Keymap::defaults(), &tools);
+        let count = actions
+            .iter()
+            .filter(|a| matches!(a, Action::Tool(_)))
+            .count();
+        assert_eq!(count, MAX_TOOLS);
+    }
+
+    #[test]
+    fn tool_names_cannot_break_the_menu_label() {
+        assert_eq!(tool_label("a\tb & c", false), "a b & c");
+        assert_eq!(tool_label("a\tb & c", true), "a b && c");
+    }
+
+    #[test]
+    fn a_label_gets_its_hint_after_a_tab_only_when_there_is_one() {
+        assert_eq!(with_hint("打开", Some("O".into())), "打开\tO");
+        assert_eq!(with_hint("打开", None), "打开");
     }
 }

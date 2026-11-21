@@ -9,10 +9,15 @@ use super::canvas::Canvas;
 use super::icons::{self, Icon};
 use super::text::Text;
 
+/// 用户能触发的一件事：工具栏按钮、右键菜单项与快捷键最终都落到某个动作上。
+/// 动作在配置文件里的名字见 `app::keymap`。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Action {
     Prev,
     Next,
+    /// 跳到第一张、最后一张。没有工具栏按钮。
+    First,
+    Last,
     ZoomOut,
     ZoomIn,
     Fit,
@@ -51,6 +56,14 @@ pub enum Action {
     /// 在文件管理器里显示当前文件。没有工具栏按钮，只出现在右键菜单里。
     Reveal,
     Close,
+    /// “后退一步”：全屏时退出全屏，不在全屏时退出程序（Esc 与双击的默认动作）。
+    Escape,
+    /// 在光标处弹出右键菜单（鼠标右键、菜单键的默认动作）。
+    ShowMenu,
+    /// 用系统的文本编辑器打开配置文件（没有就先建一份带说明的）。
+    EditConfig,
+    /// 启动第 n 个外部工具（从 0 数起）。
+    Tool(u8),
 }
 
 #[derive(Clone, Copy)]
@@ -171,12 +184,14 @@ pub struct Look {
     pub can_redo: bool,
     /// 编辑工具的面板开着：改动图像的动作先让位给面板。
     pub tool_open: bool,
+    /// 配置了几个外部工具。
+    pub tool_count: usize,
 }
 
 impl Look {
     pub fn enabled(&self, a: Action) -> bool {
         match a {
-            Action::Prev | Action::Next => self.can_navigate,
+            Action::Prev | Action::Next | Action::First | Action::Last => self.can_navigate,
             Action::ZoomOut | Action::ZoomIn | Action::Fit | Action::Actual | Action::Save => {
                 self.has_picture
             }
@@ -200,7 +215,14 @@ impl Look {
             Action::Redo => self.can_redo && !self.tool_open,
             Action::Reveal => self.has_file,
             Action::Convert => self.has_file && !self.tool_open,
-            Action::Open | Action::Info | Action::Fullscreen | Action::Close => true,
+            Action::Open
+            | Action::Info
+            | Action::Fullscreen
+            | Action::Close
+            | Action::Escape
+            | Action::ShowMenu
+            | Action::EditConfig => true,
+            Action::Tool(n) => self.has_file && usize::from(n) < self.tool_count,
         }
     }
 

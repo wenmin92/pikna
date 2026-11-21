@@ -23,7 +23,7 @@ fn sources(names: &[&str]) -> Vec<Source> {
 }
 
 fn panel(names: &[&str]) -> Tool {
-    open(sources(names), false)
+    open(sources(names), false, &ConvertPrefs::default())
 }
 
 fn text_of(tool: &Tool, i: usize) -> String {
@@ -87,8 +87,19 @@ fn picked_start(outcome: Outcome) -> Option<PathBuf> {
 }
 
 fn started(outcome: Outcome) -> (u64, batch::Job, Arc<AtomicBool>) {
+    let (id, job, cancel, _prefs) = started_with_prefs(outcome);
+    (id, job, cancel)
+}
+
+/// 同上，连同要记给下次用的选项。
+fn started_with_prefs(outcome: Outcome) -> (u64, batch::Job, Arc<AtomicBool>, ConvertPrefs) {
     match outcome {
-        Outcome::StartConvert { id, job, cancel } => (id, *job, cancel),
+        Outcome::StartConvert {
+            id,
+            job,
+            cancel,
+            prefs,
+        } => (id, *job, cancel, prefs),
         Outcome::Stay
         | Outcome::Close
         | Outcome::Apply(_)
@@ -175,7 +186,7 @@ fn opens_asking_for_a_choice_before_anything_can_start() {
     assert_eq!(tool.form.selected(FORMAT), 0);
     assert_eq!(tool.form.slider(QUALITY), 90.0);
     assert!(!tool.form.checked(SHRINK));
-    assert_eq!(tool.form.number(LIMIT), DEFAULT_LIMIT);
+    assert_eq!(tool.form.number(LIMIT), 2048);
     assert!(tool.form.checked(META));
     assert_eq!(tool.form.selected(CONFLICT), 0);
     assert_eq!(tool.form.selected(TARGET), 0);
@@ -533,7 +544,7 @@ fn skipping_everything_is_a_normal_finish_and_says_so() {
 #[test]
 fn the_note_keeps_its_height_whatever_is_chosen() {
     for unsaved in [false, true] {
-        let mut tool = open(sources(&["a.png"]), unsaved);
+        let mut tool = open(sources(&["a.png"]), unsaved, &ConvertPrefs::default());
         for format in 0..=Format::ALL.len() {
             for conflict in 0..CONFLICTS.len() {
                 for target in 0..2 {
@@ -554,7 +565,7 @@ fn the_note_keeps_its_height_whatever_is_chosen() {
 
 #[test]
 fn the_note_warns_about_overwriting_and_unsaved_edits() {
-    let mut tool = open(sources(&["a.png"]), true);
+    let mut tool = open(sources(&["a.png"]), true, &ConvertPrefs::default());
     choose_format(&mut tool, "png");
     let note = text_of(&tool, NOTE);
     assert!(note.contains("未保存"), "{note}");
@@ -578,7 +589,7 @@ fn archives_are_described_in_pages_and_write_beside_the_archive() {
             name: (*n).to_string(),
         })
         .collect();
-    let mut tool = open(entries, false);
+    let mut tool = open(entries, false, &ConvertPrefs::default());
     assert_eq!(text_of(&tool, 0), "转换“pack.cbz”里的 2 页");
     assert!(text_of(&tool, NOTE).contains("同名文件夹"));
     // 浏览输出文件夹从压缩包所在的文件夹开始
@@ -618,6 +629,7 @@ fn a_whole_folder_goes_through_the_real_engine() {
     let mut tool = open(
         names.iter().map(|n| Source::file(dir.join(n))).collect(),
         false,
+        &ConvertPrefs::default(),
     );
     choose_format(&mut tool, "jpg");
     let (id, job, cancel) = started(press(&mut tool, Key::Enter));
@@ -638,4 +650,116 @@ fn a_whole_folder_goes_through_the_real_engine() {
     }
     assert_eq!(revealed(click(&mut tool, "reveal")), dir.join("one.jpg"));
     let _ = fs::remove_dir_all(&dir);
+}
+
+// ---------- 记住上次的选项 ----------
+
+fn panel_with(prefs: &ConvertPrefs) -> Tool {
+    open(sources(&["a.png"]), false, prefs)
+}
+
+#[test]
+fn the_panel_opens_with_the_options_used_last_time() {
+    let prefs = ConvertPrefs {
+        format: Some("png".to_string()),
+        quality: 40,
+        shrink: true,
+        limit: 1280,
+        keep_metadata: false,
+        ..ConvertPrefs::default()
+    };
+    let tool = panel_with(&prefs);
+    assert_eq!(chosen_format(&tool.form), Some(Format::Png));
+    assert_eq!(tool.form.slider(QUALITY), 40.0);
+    assert!(tool.form.checked(SHRINK));
+    assert_eq!(tool.form.number(LIMIT), 1280);
+    assert!(!tool.form.checked(META));
+    // 重名时怎么办不记：不会因为上次选了“覆盖”，这次不小心就覆盖了
+    assert_eq!(tool.form.selected(CONFLICT), 0);
+    // 选项是上次的，该有的联动也在：缩小开着，最长边可改；转 PNG 时质量不起作用
+    assert_eq!(tool.form.button_enabled("start"), Some(true));
+}
+
+#[test]
+fn an_unknown_format_falls_back_to_the_original() {
+    let prefs = ConvertPrefs {
+        format: Some("no-such-format".to_string()),
+        ..ConvertPrefs::default()
+    };
+    assert_eq!(chosen_format(&panel_with(&prefs).form), None);
+}
+
+#[test]
+fn a_remembered_size_limit_is_kept_within_the_allowed_range() {
+    let prefs = ConvertPrefs {
+        limit: u32::MAX,
+        ..ConvertPrefs::default()
+    };
+    assert_eq!(panel_with(&prefs).form.number(LIMIT), MAX_SIDE as i64);
+}
+
+#[test]
+fn a_remembered_output_folder_is_used_only_while_it_still_exists() {
+    let dir = std::env::temp_dir().join(format!("imago-convert-prefs-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut prefs = ConvertPrefs {
+        format: Some("png".to_string()),
+        to_folder: true,
+        folder: Some(dir.clone()),
+        ..ConvertPrefs::default()
+    };
+    let mut tool = panel_with(&prefs);
+    assert_eq!(tool.form.selected(TARGET), 1);
+    assert_eq!(tool.form.button_enabled("start"), Some(true));
+    let (_, job, _) = started(press(&mut tool, Key::Enter));
+    assert_eq!(job.target, Target::Dir(dir.clone()));
+
+    // 文件夹被删了：回到“原位置”，不留一个指向空处的选择
+    fs::remove_dir_all(&dir).unwrap();
+    let mut tool = panel_with(&prefs);
+    assert_eq!(tool.form.selected(TARGET), 0);
+    assert_eq!(
+        picked_start(choose(&mut tool, TARGET, 1)),
+        Some(photos()),
+        "浏览从输入所在的文件夹开始"
+    );
+
+    // 没选“指定文件夹”：记着的文件夹不会自作主张地生效
+    prefs.to_folder = false;
+    assert_eq!(panel_with(&prefs).form.selected(TARGET), 0);
+}
+
+#[test]
+fn starting_hands_back_the_choices_to_remember() {
+    let mut tool = panel(&["a.png"]);
+    choose_format(&mut tool, "png");
+    tick(&mut tool, SHRINK, true);
+    tool.form.set_number(LIMIT, 800);
+    tick(&mut tool, META, false);
+    tool.form.set_slider(QUALITY, 55.0);
+    let (_, _, _, prefs) = started_with_prefs(press(&mut tool, Key::Enter));
+    assert_eq!(
+        prefs,
+        ConvertPrefs {
+            format: Some("png".to_string()),
+            quality: 55,
+            shrink: true,
+            limit: 800,
+            keep_metadata: false,
+            to_folder: false,
+            folder: None,
+        }
+    );
+}
+
+#[test]
+fn the_original_format_is_remembered_as_none_and_options_survive_a_round_trip() {
+    let mut tool = panel(&["a.png"]);
+    tick(&mut tool, SHRINK, true);
+    let (_, _, _, prefs) = started_with_prefs(press(&mut tool, Key::Enter));
+    assert_eq!(prefs.format, None);
+    // 记下的选项再摆回面板，就是同一个面板
+    let again = panel_with(&prefs);
+    assert_eq!(chosen_format(&again.form), None);
+    assert!(again.form.checked(SHRINK));
 }

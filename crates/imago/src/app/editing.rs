@@ -9,7 +9,7 @@ use imago_raster::Quality;
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::{Key, NamedKey};
 
-use super::App;
+use super::{App, DONE_FLASH, FAILED_FLASH};
 use crate::edit::EditOp;
 use crate::guard;
 use crate::jobs::Finished;
@@ -20,9 +20,6 @@ use crate::ui::overlay::Tone;
 const MAX_QUEUED: usize = 8;
 /// 编辑超过这个时间还没好，就在信息条里说一声“正在处理”。
 const BUSY_HINT_DELAY: Duration = Duration::from_millis(250);
-/// 编辑完成的提示停留多久。
-const DONE_FLASH: Duration = Duration::from_millis(1600);
-const FAILED_FLASH: Duration = Duration::from_millis(7000);
 const BUSY_TEXT: &str = "正在处理…";
 
 /// 被“有未保存的修改”拦下、等用户拿主意的动作。

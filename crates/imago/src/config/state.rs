@@ -1,0 +1,187 @@
+//! 程序自己记的状态：关掉再打开还想留着的小事（信息条开关、转换面板上次的选项）。
+//!
+//! 和用户写的 `config.toml` 分开存：状态每次变动都要重写整个文件，用户的注释与排版会被冲掉，
+//! 所以程序只写这一份，从不动 `config.toml`。读的时候宽松：不认识的、类型不对的、越界的
+//! 一律当没写，用默认值，不报错——状态文件坏了不该吓到人。
+
+use std::path::PathBuf;
+
+use super::toml::{self, Value};
+use crate::encode::Options;
+
+/// 转换面板上次用的选项。
+///
+/// 重名时怎么办（改名、覆盖、跳过）故意不记：下一次不小心带着“覆盖”去转，是会丢文件的。
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConvertPrefs {
+    /// 输出格式的扩展名（`jpg`、`png`……）；`None` 是“原格式”。
+    pub format: Option<String>,
+    pub quality: u8,
+    pub shrink: bool,
+    /// “缩小大图”时的最长边。
+    pub limit: u32,
+    pub keep_metadata: bool,
+    /// 输出到指定文件夹（`folder`），而不是各图像旁边。
+    pub to_folder: bool,
+    pub folder: Option<PathBuf>,
+}
+
+impl Default for ConvertPrefs {
+    fn default() -> Self {
+        Self {
+            format: None,
+            quality: Options::default().jpeg_quality,
+            shrink: false,
+            limit: 2048,
+            keep_metadata: true,
+            to_folder: false,
+            folder: None,
+        }
+    }
+}
+
+/// 全部要记的状态。
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct State {
+    /// 常驻信息条开着。
+    pub info: bool,
+    pub convert: ConvertPrefs,
+}
+
+/// 最长边的上限：再大的数也没意义，别让坏文件塞进来离谱的值。
+const MAX_LIMIT: i64 = 1_000_000;
+
+impl State {
+    /// 读一份状态文本；读不懂的部分用默认值。
+    pub fn parse(text: &str) -> State {
+        let doc = toml::parse(text);
+        let mut state = State::default();
+        let get = |table: &toml::Table, key: &str| table.get(key).map(|e| e.value.clone());
+        if let Some(Value::Bool(b)) = get(doc.root(), "info") {
+            state.info = b;
+        }
+        if let Some(t) = doc.table("convert") {
+            let c = &mut state.convert;
+            if let Some(Value::Str(f)) = get(t, "format") {
+                c.format = Some(f).filter(|f| !f.is_empty());
+            }
+            if let Some(Value::Int(q)) = get(t, "quality") {
+                c.quality = q.clamp(1, 100) as u8;
+            }
+            if let Some(Value::Bool(b)) = get(t, "shrink") {
+                c.shrink = b;
+            }
+            if let Some(Value::Int(n)) = get(t, "limit") {
+                c.limit = n.clamp(1, MAX_LIMIT) as u32;
+            }
+            if let Some(Value::Bool(b)) = get(t, "keep_metadata") {
+                c.keep_metadata = b;
+            }
+            if let Some(Value::Bool(b)) = get(t, "to_folder") {
+                c.to_folder = b;
+            }
+            if let Some(Value::Str(p)) = get(t, "folder") {
+                c.folder = Some(PathBuf::from(p)).filter(|p| !p.as_os_str().is_empty());
+            }
+        }
+        state
+    }
+
+    /// 写成文本。
+    pub fn render(&self) -> String {
+        let mut out = String::from("# imago 自己记的状态，不用手改；要改设置请编辑 config.toml\n");
+        put(&mut out, "info", Value::Bool(self.info));
+        out.push_str("\n[convert]\n");
+        let c = &self.convert;
+        if let Some(format) = &c.format {
+            put(&mut out, "format", Value::Str(format.clone()));
+        }
+        put(&mut out, "quality", Value::Int(i64::from(c.quality)));
+        put(&mut out, "shrink", Value::Bool(c.shrink));
+        put(&mut out, "limit", Value::Int(i64::from(c.limit)));
+        put(&mut out, "keep_metadata", Value::Bool(c.keep_metadata));
+        put(&mut out, "to_folder", Value::Bool(c.to_folder));
+        if let Some(folder) = &c.folder {
+            put(
+                &mut out,
+                "folder",
+                Value::Str(folder.to_string_lossy().into_owned()),
+            );
+        }
+        out
+    }
+}
+
+/// 写一行 `键 = 值`。
+fn put(out: &mut String, key: &str, value: Value) {
+    out.push_str(&format!("{key} = {}\n", value.render()));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_default_state_survives_a_round_trip() {
+        let state = State::default();
+        assert_eq!(State::parse(&state.render()), state);
+    }
+
+    #[test]
+    fn a_full_state_survives_a_round_trip() {
+        let state = State {
+            info: true,
+            convert: ConvertPrefs {
+                format: Some("webp".into()),
+                quality: 73,
+                shrink: true,
+                limit: 1920,
+                keep_metadata: false,
+                to_folder: true,
+                folder: Some(PathBuf::from(r"D:\输出 目录\小图")),
+            },
+        };
+        assert_eq!(State::parse(&state.render()), state);
+    }
+
+    #[test]
+    fn nothing_written_means_the_defaults() {
+        assert_eq!(State::parse(""), State::default());
+        assert_eq!(State::parse("# 只有注释\n"), State::default());
+    }
+
+    #[test]
+    fn bad_values_fall_back_one_by_one_without_spoiling_the_rest() {
+        let state = State::parse(
+            "info = \"yes\"\n[convert]\nquality = \"high\"\nlimit = 800\nshrink = 1\nformat = true\n",
+        );
+        let defaults = State::default();
+        assert_eq!(state.info, defaults.info);
+        assert_eq!(state.convert.quality, defaults.convert.quality);
+        assert_eq!(state.convert.shrink, defaults.convert.shrink);
+        assert_eq!(state.convert.format, defaults.convert.format);
+        assert_eq!(state.convert.limit, 800, "好的那一项照常采用");
+    }
+
+    #[test]
+    fn out_of_range_numbers_are_clamped() {
+        let state = State::parse("[convert]\nquality = 500\nlimit = -3\n");
+        assert_eq!(state.convert.quality, 100);
+        assert_eq!(state.convert.limit, 1);
+        let state = State::parse("[convert]\nquality = 0\nlimit = 99999999999\n");
+        assert_eq!(state.convert.quality, 1);
+        assert_eq!(state.convert.limit, MAX_LIMIT as u32);
+    }
+
+    #[test]
+    fn empty_strings_mean_not_set() {
+        let state = State::parse("[convert]\nformat = \"\"\nfolder = \"\"\n");
+        assert_eq!(state.convert.format, None);
+        assert_eq!(state.convert.folder, None);
+    }
+
+    #[test]
+    fn a_garbage_file_gives_the_defaults() {
+        assert_eq!(State::parse("}{ not toml at all \u{0} ["), State::default());
+    }
+}
