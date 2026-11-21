@@ -16,9 +16,11 @@
 mod actions;
 mod chrome;
 mod content;
+mod dialog;
 mod draw;
 mod editing;
 mod input;
+mod popup;
 mod save;
 mod tools;
 mod zoom;
@@ -52,7 +54,9 @@ use crate::ui::text::Text;
 use crate::view::View;
 
 use self::chrome::Chrome;
+use self::dialog::Dialog;
 use self::editing::{Modal, Pending};
+use self::popup::Popup;
 use self::tools::{Preview, Tool};
 
 const BG: u32 = 0xFF1B1B1B;
@@ -145,6 +149,12 @@ pub struct App {
     edit_queue: VecDeque<EditOp>,
     /// 被“有未保存的修改”拦下的提问；开着时其他操作都不响应。
     modal: Option<Modal>,
+    /// 窗口内的右键菜单（只在没有原生菜单的平台上用）；开着时键盘与指针都归它。
+    popup: Option<Popup>,
+    /// 开着的文件对话框；开着时窗口不响应指针与键盘（和原生的模态对话框一样）。
+    dialog: Option<Dialog>,
+    /// 最近一次弹出的对话框的编号；只有编号对得上的答案才会被采用。
+    dialog_ids: u64,
     /// 打开着的编辑工具面板（缩放等）；开着时键盘与指针先给面板。
     tool: Option<Tool>,
     /// 滤镜面板开着时，画面上按它预览的那一块（见 [`tools::Preview`]）。
@@ -252,6 +262,9 @@ impl App {
             busy_hinted: false,
             edit_queue: VecDeque::new(),
             modal: None,
+            popup: None,
+            dialog: None,
+            dialog_ids: 0,
             after_save: None,
             cache: Cache::new(CACHE_BUDGET),
             pic: None,
@@ -356,9 +369,20 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
-            WindowEvent::CloseRequested => self.attempt(el, Pending::Exit),
+            WindowEvent::CloseRequested => {
+                self.close_popup();
+                // 开着的对话框是替这个窗口弹的，窗口要关了它就没有意义：先叫停
+                self.cancel_dialog();
+                self.attempt(el, Pending::Exit)
+            }
             WindowEvent::RedrawRequested => self.redraw(),
-            WindowEvent::Resized(_) => self.on_resized(),
+            WindowEvent::Resized(_) => {
+                // 菜单是按旧的窗口大小摆的，窗口变了就收起来
+                self.close_popup();
+                self.on_resized()
+            }
+            // 切到别的窗口去了：菜单留在这里没人能操作，收起来
+            WindowEvent::Focused(false) => self.close_popup(),
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 self.scale = scale_factor;
                 self.request_redraw();
@@ -383,7 +407,13 @@ impl ApplicationHandler<UserEvent> for App {
                     self.on_key(el, &event.logical_key);
                 }
             }
-            WindowEvent::DroppedFile(path) => self.attempt(el, Pending::Open(path)),
+            WindowEvent::DroppedFile(path) => {
+                // 对话框开着时窗口是“模态”的：拖进来的文件先不理
+                if !self.dialog_open() {
+                    self.close_popup();
+                    self.attempt(el, Pending::Open(path));
+                }
+            }
             _ => {}
         }
     }

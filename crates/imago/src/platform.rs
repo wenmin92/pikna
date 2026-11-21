@@ -1,20 +1,27 @@
-//! 平台相关的小功能：工作区、双击间隔、线程优先级、原生文件对话框与右键菜单。
+//! 平台相关的小功能：工作区、双击间隔、线程优先级、文件对话框与右键菜单。
 //!
-//! 目前只有 Windows 有完整实现；其他平台的对话框与菜单留给 Linux / macOS 里程碑，
-//! 暂时返回“没有选择”，工具栏与快捷键照常可用。
+//! Windows 用原生的对话框与菜单。其他平台不绑定 GTK / AppKit：文件对话框借系统里现成的
+//! zenity / kdialog / osascript（见 [`dialogs`]），右键菜单用窗口内自己画的（见 `ui::menu`）。
 
 #[cfg(windows)]
 pub mod com;
+mod dialogs;
 #[cfg(windows)]
 mod folder;
+#[cfg(any(not(windows), test))]
+mod reveal;
+
+pub use dialogs::{run as external_dialog, Answer, Request};
 
 #[cfg(windows)]
 use std::ffi::OsString;
 #[cfg(windows)]
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
-use std::path::{Path, PathBuf};
-
+use std::path::Path;
 #[cfg(windows)]
+use std::path::PathBuf;
+
+#[cfg(any(windows, all(unix, not(target_os = "macos"))))]
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
 
@@ -56,8 +63,7 @@ const DEFAULT_AREA: Rect = Rect {
 
 /// 右键菜单的一项。
 ///
-/// 字段只有 Windows 的原生菜单会读；Linux / macOS 的菜单实现落地前，其他平台会报“未读”。
-#[cfg_attr(not(windows), allow(dead_code))]
+/// Windows 交给原生菜单（[`popup_menu`]）；其他平台用窗口内自己画的菜单（见 `ui::menu`）。
 pub enum MenuEntry<'a> {
     Item {
         id: u32,
@@ -184,13 +190,21 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-/// 打开文件对话框里的一组过滤：说明，加上扩展名（小写、不含点）。
-///
-/// 字段由 Windows 的对话框与单元测试读取；其他平台的对话框落地前会报“未读”。
-#[cfg_attr(not(windows), allow(dead_code))]
-pub struct FileFilter<'a> {
-    pub label: &'a str,
-    pub exts: &'a [&'a str],
+/// 文件对话框里的一组过滤：说明，加上扩展名（小写、不含点）。
+/// 拥有自己的字符串，好随请求一起交给后台线程。
+#[derive(Clone, Debug)]
+pub struct FileFilter {
+    pub label: String,
+    pub exts: Vec<String>,
+}
+
+impl FileFilter {
+    pub fn new(label: &str, exts: &[&str]) -> Self {
+        Self {
+            label: label.to_string(),
+            exts: exts.iter().map(|e| e.to_string()).collect(),
+        }
+    }
 }
 
 /// 对话框要的过滤器串：“说明\0模式\0说明\0模式\0\0”。
@@ -203,7 +217,7 @@ fn filter_string(filters: &[FileFilter], with_all: bool) -> Vec<u16> {
         out.push(0);
     };
     for f in filters {
-        part(f.label);
+        part(&f.label);
         part(
             &f.exts
                 .iter()
@@ -235,29 +249,18 @@ fn path_from_buffer(buf: &[u16]) -> PathBuf {
     PathBuf::from(OsString::from_wide(&buf[..len]))
 }
 
-/// 保存对话框的结果。
-#[cfg_attr(not(windows), allow(dead_code))]
-pub enum SaveChoice {
-    /// 选好了：目标路径，以及所选过滤项的序号（从 0 起，对应传入的 `filters`）。
-    Chosen { path: PathBuf, filter: usize },
-    /// 用户取消。
-    Cancelled,
-    /// 这个平台还没有原生保存对话框。
-    Unavailable,
-}
-
 /// 系统“另存为”对话框：预填 `file_name`，从 `start_dir` 开始浏览，默认选中第 `filter` 组过滤，
 /// 目标已存在时由系统询问是否覆盖。
 #[cfg(windows)]
-pub fn save_file_dialog(
+fn save_file_dialog(
     window: &Window,
     filters: &[FileFilter],
     file_name: &str,
     start_dir: Option<&Path>,
     filter: usize,
-) -> SaveChoice {
+) -> Answer {
     let Some(owner) = hwnd_of(window) else {
-        return SaveChoice::Unavailable;
+        return Answer::Unavailable("拿不到窗口句柄".to_string());
     };
     let filter_buf = filter_string(filters, false);
     let dir = start_dir.map(wide_path);
@@ -294,28 +297,17 @@ pub fn save_file_dialog(
         (ok != 0).then_some(ofn.nFilterIndex as usize)
     };
     match ok {
-        None => SaveChoice::Cancelled,
-        Some(index) => SaveChoice::Chosen {
+        None => Answer::Cancelled,
+        Some(index) => Answer::Save {
             path: path_from_buffer(&file),
             filter: index.saturating_sub(1).min(filters.len().saturating_sub(1)),
         },
     }
 }
 
-#[cfg(not(windows))]
-pub fn save_file_dialog(
-    _window: &Window,
-    _filters: &[FileFilter],
-    _file_name: &str,
-    _start_dir: Option<&Path>,
-    _filter: usize,
-) -> SaveChoice {
-    SaveChoice::Unavailable
-}
-
 /// 系统“打开文件”对话框；默认选中第一组过滤，从 `start_dir` 开始浏览，取消返回 `None`。
 #[cfg(windows)]
-pub fn open_file_dialog(
+fn open_file_dialog(
     window: &Window,
     filters: &[FileFilter],
     start_dir: Option<&Path>,
@@ -349,25 +341,52 @@ pub fn open_file_dialog(
     Some(path_from_buffer(&file))
 }
 
-#[cfg(not(windows))]
-pub fn open_file_dialog(
-    _window: &Window,
-    _filters: &[FileFilter],
-    _start_dir: Option<&Path>,
-) -> Option<PathBuf> {
-    None
-}
-
 /// 系统“选择文件夹”对话框，从 `start` 开始浏览；取消返回 `None`。
 #[cfg(windows)]
-pub fn pick_folder(window: &Window, start: Option<&Path>) -> Option<PathBuf> {
+fn pick_folder(window: &Window, start: Option<&Path>) -> Option<PathBuf> {
     let owner = hwnd_of(window)?;
     folder::pick(windows::Win32::Foundation::HWND(owner), start)
 }
 
-/// 其他平台还没有原生的选择文件夹对话框（留给 Linux / macOS 里程碑）。
+/// 弹出原生文件对话框，等用户选完再返回答案。只有 Windows 有：对话框自带模态循环，
+/// 同步弹出就行。其他平台返回 `None`，由调用方把请求交给 [`external_dialog`] 在后台线程里跑。
+#[cfg(windows)]
+pub fn native_dialog(window: &Window, request: &Request) -> Option<Answer> {
+    let as_path = |picked: Option<PathBuf>| picked.map_or(Answer::Cancelled, Answer::Path);
+    Some(match request {
+        Request::Open { filters, current } => as_path(open_file_dialog(
+            window,
+            filters,
+            current.as_deref().and_then(Path::parent),
+        )),
+        Request::Save {
+            filters,
+            name,
+            start,
+            selected,
+        } => save_file_dialog(window, filters, name, start.as_deref(), *selected),
+        Request::Folder { start } => as_path(pick_folder(window, start.as_deref())),
+    })
+}
+
 #[cfg(not(windows))]
-pub fn pick_folder(_window: &Window, _start: Option<&Path>) -> Option<PathBuf> {
+pub fn native_dialog(_window: &Window, _request: &Request) -> Option<Answer> {
+    None
+}
+
+/// 主窗口在窗口系统里的编号，好让外部的对话框程序把自己挂在它上面（X11 的 window id）。
+/// Wayland、Windows 与 macOS 没有这样的编号。
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn parent_window_id(window: &Window) -> Option<u64> {
+    match window.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Xlib(h) => Some(h.window as u64),
+        RawWindowHandle::Xcb(h) => Some(u64::from(h.window.get())),
+        _ => None,
+    }
+}
+
+#[cfg(not(all(unix, not(target_os = "macos"))))]
+pub fn parent_window_id(_window: &Window) -> Option<u64> {
     None
 }
 
@@ -441,9 +460,16 @@ pub fn popup_menu(window: &Window, at: (i32, i32), entries: &[MenuEntry]) -> Opt
     }
 }
 
+/// 其他平台没有原生的弹出菜单（[`native_menu`] 为假，调用方不会走到这里）。
 #[cfg(not(windows))]
 pub fn popup_menu(_window: &Window, _at: (i32, i32), _entries: &[MenuEntry]) -> Option<u32> {
     None
+}
+
+/// 右键菜单用系统原生的吗？只有 Windows 有现成的；其他平台用窗口内自己画的菜单。
+/// 环境变量 `IMAGO_MENU=builtin` 可以在 Windows 上也改用窗口内的菜单（方便在这里测试它）。
+pub fn native_menu() -> bool {
+    cfg!(windows) && std::env::var_os("IMAGO_MENU").is_none_or(|v| v != "builtin")
 }
 
 /// 在文件管理器里选中该文件。
@@ -466,7 +492,9 @@ pub fn reveal_in_file_manager(path: &Path) {
 }
 
 #[cfg(not(windows))]
-pub fn reveal_in_file_manager(_path: &Path) {}
+pub fn reveal_in_file_manager(path: &Path) {
+    reveal::reveal(path);
+}
 
 #[cfg(test)]
 mod tests {
@@ -480,16 +508,10 @@ mod tests {
             .collect()
     }
 
-    fn two_filters() -> [FileFilter<'static>; 2] {
+    fn two_filters() -> [FileFilter; 2] {
         [
-            FileFilter {
-                label: "图像",
-                exts: &["png", "jpg"],
-            },
-            FileFilter {
-                label: "压缩包",
-                exts: &["zip"],
-            },
+            FileFilter::new("图像", &["png", "jpg"]),
+            FileFilter::new("压缩包", &["zip"]),
         ]
     }
 

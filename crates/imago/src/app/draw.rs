@@ -166,6 +166,10 @@ impl App {
             tool.paint(&mut canvas, &mut self.text, em, &self.view);
         }
         self.chrome.draw(&mut canvas, &mut self.text, em, look);
+        // 菜单盖在最上面
+        if let Some(popup) = &self.popup {
+            popup.menu.draw(&mut canvas, &mut self.text, em);
+        }
         // 全屏时窗口边缘就是屏幕边缘，不画边框
         if self.inside && !self.fullscreen {
             canvas.border(BORDER_WIDTH, BORDER);

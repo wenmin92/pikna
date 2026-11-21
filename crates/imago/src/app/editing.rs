@@ -251,8 +251,10 @@ impl App {
             }
             Pending::Open(path) => self.open_now(&path),
             Pending::Exit => {
-                // 后台的转换先叫停：程序退出时要等后台作业收工，不叫停就得等整批转完
+                // 后台的转换与外部的对话框先叫停：程序退出时要等后台作业收工，不叫停就得等
+                // 整批转完、等用户把对话框操作完
                 self.cancel_convert();
+                self.cancel_dialog();
                 // 在做的那几张（保存、转换）收工可能还要几秒：窗口先藏起来，免得挂着一个没反应的窗口
                 if let Some(window) = &self.window {
                     window.set_visible(false);
@@ -302,11 +304,10 @@ impl App {
             return;
         }
         self.modal = None;
+        // 存完接着做刚才被拦下的事。对话框被取消、保存开始不了时，由 `save_as` 与
+        // `finish_save_dialog` 清掉这个安排：回到图像，什么也没发生
         self.after_save = Some(what);
-        if !self.save_as() {
-            // 对话框被取消：回到图像，什么也没发生
-            self.after_save = None;
-        }
+        self.save_as();
         self.request_redraw();
     }
 }

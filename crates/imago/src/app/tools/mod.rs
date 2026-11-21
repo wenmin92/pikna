@@ -25,12 +25,13 @@ use winit::window::CursorIcon;
 pub(super) use self::filter::Kind as FilterKind;
 pub(super) use self::preview::Preview;
 
+use super::dialog::Purpose;
 use super::App;
 use crate::batch;
 use crate::edit::EditOp;
 use crate::jobs::Finished;
 use crate::picture::Picture;
-use crate::platform;
+use crate::platform::{self, Request};
 use crate::ui::canvas::Canvas;
 use crate::ui::form::{self, Event, Form};
 use crate::ui::text::Text;
@@ -168,7 +169,7 @@ impl Tool {
     }
 
     /// 系统的“选择文件夹”对话框交回了结果（`None` 是取消）。
-    fn folder_picked(&mut self, picked: Option<PathBuf>) {
+    pub(super) fn folder_picked(&mut self, picked: Option<PathBuf>) {
         match &mut self.state {
             State::Convert(s) => s.folder_picked(&mut self.form, picked),
             State::Resize(_) | State::Crop(_) | State::Filter(_) => {}
@@ -201,7 +202,7 @@ impl Tool {
 }
 
 /// 窗口系统的按键换成表单认得的按键；表单用不到的键返回 `None`。
-fn form_key(key: &Key) -> Option<form::Key> {
+pub(super) fn form_key(key: &Key) -> Option<form::Key> {
     Some(match key {
         Key::Named(named) => match named {
             NamedKey::Tab => form::Key::Tab,
@@ -477,15 +478,9 @@ impl App {
         self.request_redraw();
     }
 
-    /// 弹出系统的“选择文件夹”对话框，把选择交回面板。
+    /// 弹出系统的“选择文件夹”对话框；选择在答案回来后交回面板（见 [`App::on_dialog_done`]）。
     fn pick_folder(&mut self, start: Option<PathBuf>) {
-        let picked = self
-            .window
-            .clone()
-            .and_then(|win| platform::pick_folder(&win, start.as_deref()));
-        if let Some(tool) = self.tool.as_mut() {
-            tool.folder_picked(picked);
-        }
+        self.ask(Purpose::Folder, Request::Folder { start });
     }
 
     /// 在后台线程里转换，进展陆续交回主线程（见 [`App::on_convert`]）。

@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use crate::batch;
 use crate::edit::EditOp;
 use crate::picture::Picture;
+use crate::platform::Answer;
 
 /// 退出时最多等作业多久。
 const EXIT_WAIT: Duration = Duration::from_secs(60);
@@ -37,6 +38,9 @@ pub enum Finished {
     /// 批量转换的一条进展（一批会陆续交回很多条）。`id` 是转换面板发起这次转换时取的编号，
     /// 面板已经关了或换成别的一批时，编号对不上的进展直接丢掉。
     Convert { id: u64, event: batch::Event },
+    /// 文件对话框的答案。`id` 是弹出它时取的编号：对话框已经被叫停（关窗、退出）时，
+    /// 编号对不上的答案直接丢掉。
+    Dialog { id: u64, answer: Answer },
 }
 
 type Wake = Arc<dyn Fn() + Send + Sync>;
@@ -101,17 +105,27 @@ impl Jobs {
         self.spawn_streaming(name, move |out| out.send(work()))
     }
 
+    fn emitter(&self) -> Emitter {
+        Emitter {
+            tx: self.tx.clone(),
+            wake: self.wake.clone(),
+            pending: self.pending.clone(),
+        }
+    }
+
+    /// 主线程自己交一条结果：与作业线程交回的走同一条通道，下一轮事件循环里一起处理。
+    /// 同步完成的事（比如 Windows 的原生对话框）借它和异步的走同一套后续流程。
+    pub fn post(&self, msg: Finished) {
+        self.emitter().send(msg);
+    }
+
     /// 在新线程里做 `work`，期间可以经 [`Emitter`] 陆续交回结果；线程建不出来就报错。
     pub fn spawn_streaming(
         &self,
         name: &str,
         work: impl FnOnce(&Emitter) + Send + 'static,
     ) -> io::Result<()> {
-        let out = Emitter {
-            tx: self.tx.clone(),
-            wake: self.wake.clone(),
-            pending: self.pending.clone(),
-        };
+        let out = self.emitter();
         self.running.fetch_add(1, Ordering::SeqCst);
         // 记账跟着闭包走：线程做完（或 panic）、或线程根本没建出来（闭包被丢掉）时都会减回去
         let counted = Running(self.running.clone());
@@ -190,6 +204,19 @@ mod tests {
         // 结果入队之后才叫醒；两个结果赶在主线程来取之前先后到达时，叫醒合并成一次
         let wakes = woken.load(Ordering::SeqCst);
         assert!((1..=2).contains(&wakes), "叫醒了 {wakes} 次");
+    }
+
+    #[test]
+    fn the_main_thread_can_post_a_result_to_itself_and_is_woken() {
+        let woken = Arc::new(AtomicUsize::new(0));
+        let w = woken.clone();
+        let jobs = Jobs::new(move || {
+            w.fetch_add(1, Ordering::SeqCst);
+        });
+        jobs.post(saved("self"));
+        assert_eq!(woken.load(Ordering::SeqCst), 1);
+        assert_eq!(jobs.poll().len(), 1);
+        assert_eq!(jobs.running(), 0, "不是作业线程，不计入在跑的作业");
     }
 
     #[test]

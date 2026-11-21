@@ -8,11 +8,12 @@ use std::time::Duration;
 
 use winit::event_loop::ActiveEventLoop;
 
+use super::dialog::Purpose;
 use super::App;
 use crate::encode::{self, Format, Options};
 use crate::jobs::Finished;
 use crate::picture::Picture;
-use crate::platform::{self, FileFilter, SaveChoice};
+use crate::platform::{Answer, FileFilter, Request};
 use crate::source::{self, Source};
 use crate::ui::overlay::Tone;
 
@@ -77,20 +78,32 @@ fn save_picture(
     Ok(bytes.len() as u64)
 }
 
+/// 弹出另存为对话框时的上下文：答案回来时据此定下目标并开始保存。
+pub(super) struct SaveContext {
+    pic: Arc<Picture>,
+    /// 对话框预填的格式。
+    default: Format,
+    stem: String,
+    /// 原文件所在的文件夹。
+    dir: Option<PathBuf>,
+}
+
 impl App {
-    /// 另存为…：弹出系统保存对话框，选定后在后台编码写盘。返回是否真的开始保存了
-    /// （用户取消了对话框、或者没有图可存，就是 `false`）。
-    pub(super) fn save_as(&mut self) -> bool {
+    /// 另存为…：弹出保存对话框，选定后在后台编码写盘（见 [`App::finish_save_dialog`]）。
+    /// 开始不了（正在处理、没有图可存）时清掉“存完接着做”的安排。
+    pub(super) fn save_as(&mut self) {
         if self.editing() {
             self.flash(
                 "正在处理，请稍候再保存".into(),
                 Tone::Normal,
                 Some(SAVED_FLASH),
             );
-            return false;
+            self.after_save = None;
+            return;
         }
-        let (Some(win), Some(pic)) = (self.window.clone(), self.pic.clone()) else {
-            return false;
+        let Some(pic) = self.pic.clone() else {
+            self.after_save = None;
+            return;
         };
         let src = self.shown.clone().or_else(|| self.list.current().cloned());
         let default = default_format(
@@ -104,31 +117,50 @@ impl App {
             .map(Path::to_path_buf);
         let filters: Vec<FileFilter> = Format::ALL
             .iter()
-            .map(|f| FileFilter {
-                label: f.label(),
-                exts: f.exts(),
-            })
+            .map(|f| FileFilter::new(f.label(), f.exts()))
             .collect();
         let selected = Format::ALL.iter().position(|f| *f == default).unwrap_or(0);
         let name = proposed_name(dir.as_deref(), &stem, default);
-        let started =
-            match platform::save_file_dialog(&win, &filters, &name, dir.as_deref(), selected) {
-                SaveChoice::Chosen { path, filter } => {
-                    let chosen = Format::ALL.get(filter).copied().unwrap_or(default);
-                    let (path, format) = resolve_target(path, chosen);
-                    self.start_save(path, format, pic)
-                }
-                SaveChoice::Cancelled => false,
-                SaveChoice::Unavailable => {
-                    // 还没有原生对话框的平台：存到原文件旁边，名字自动避开已有文件
-                    let dir = dir.unwrap_or_else(|| PathBuf::from("."));
-                    let path = encode::unused_path(&dir, &stem, default.exts()[0]);
-                    self.start_save(path, default, pic)
-                }
-            };
-        // 模态对话框期间窗口可能被遮挡过
-        self.request_redraw();
-        started
+        let request = Request::Save {
+            filters,
+            name,
+            start: dir.clone(),
+            selected,
+        };
+        let context = SaveContext {
+            pic,
+            default,
+            stem,
+            dir,
+        };
+        self.ask(Purpose::Save(context), request);
+    }
+
+    /// 另存为对话框有了答案：定下目标并开始保存；没开始（取消、写不了）就清掉“存完接着做”。
+    pub(super) fn finish_save_dialog(&mut self, answer: Answer, context: SaveContext) {
+        let SaveContext {
+            pic,
+            default,
+            stem,
+            dir,
+        } = context;
+        let started = match answer {
+            Answer::Save { path, filter } => {
+                let chosen = Format::ALL.get(filter).copied().unwrap_or(default);
+                let (path, format) = resolve_target(path, chosen);
+                self.start_save(path, format, pic)
+            }
+            Answer::Cancelled | Answer::Path(_) => false,
+            Answer::Unavailable(_) => {
+                // 弹不出对话框（没装 zenity 之类）：存到原文件旁边，名字自动避开已有文件
+                let dir = dir.unwrap_or_else(|| PathBuf::from("."));
+                let path = encode::unused_path(&dir, &stem, default.exts()[0]);
+                self.start_save(path, default, pic)
+            }
+        };
+        if !started {
+            self.after_save = None;
+        }
     }
 
     fn start_save(&mut self, path: PathBuf, format: Format, pic: Arc<Picture>) -> bool {
@@ -178,6 +210,7 @@ impl App {
                     result,
                 } => self.on_edited(ticket, base, op, result),
                 Finished::Convert { id, event } => self.on_convert(id, event),
+                Finished::Dialog { id, answer } => self.on_dialog_done(el, id, answer),
             }
         }
     }

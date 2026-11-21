@@ -4,12 +4,13 @@ use imago_raster::Fx;
 use winit::event_loop::ActiveEventLoop;
 use winit::window::Fullscreen;
 
+use super::dialog::Purpose;
 use super::tools::{FilterKind, ToolKind};
 use super::{App, Drag, Modal, Pending};
 use crate::archive;
 use crate::codec;
 use crate::edit::EditOp;
-use crate::platform::{self, FileFilter, MenuEntry};
+use crate::platform::{self, FileFilter, MenuEntry, Request};
 use crate::ui::toolbar::{Action, Look};
 
 /// 右键菜单的一项。
@@ -131,10 +132,8 @@ impl App {
             Action::ZoomIn => self.zoom_steps(1.0, center),
             Action::Fit => self.toggle_fit(center),
             Action::Actual => self.zoom_to(1.0, center),
-            Action::Open => self.open_dialog(el),
-            Action::Save => {
-                self.save_as();
-            }
+            Action::Open => self.open_dialog(),
+            Action::Save => self.save_as(),
             Action::Convert => self.open_tool(ToolKind::Convert),
             Action::RotateLeft => self.edit(EditOp::RotateLeft),
             Action::RotateRight => self.edit(EditOp::RotateRight),
@@ -168,52 +167,48 @@ impl App {
         }
     }
 
-    /// 弹出系统“打开文件”对话框，选中后打开该图像（及其同目录的图像）或压缩包。
-    fn open_dialog(&mut self, el: &ActiveEventLoop) {
-        let Some(win) = self.window.clone() else {
-            return;
-        };
+    /// 弹出“打开文件”对话框，选中后打开该图像（及其同目录的图像）或压缩包。
+    fn open_dialog(&mut self) {
         let images: Vec<&str> = codec::image_exts().collect();
         let archives: Vec<&str> = archive::archive_exts().collect();
         let both: Vec<&str> = images.iter().chain(&archives).copied().collect();
-        let filters = [
-            FileFilter {
-                label: "图像与压缩包",
-                exts: &both,
-            },
-            FileFilter {
-                label: "图像文件",
-                exts: &images,
-            },
-            FileFilter {
-                label: "压缩包",
-                exts: &archives,
-            },
+        let filters = vec![
+            FileFilter::new("图像与压缩包", &both),
+            FileFilter::new("图像文件", &images),
+            FileFilter::new("压缩包", &archives),
         ];
         // 从当前图像（或压缩包）所在的文件夹开始浏览
-        let start = self.list.current().and_then(|s| s.container().parent());
-        if let Some(path) = platform::open_file_dialog(&win, &filters, start) {
-            self.attempt(el, Pending::Open(path));
-        }
+        let current = self.list.current().map(|s| s.container().to_path_buf());
+        self.ask(Purpose::Open, Request::Open { filters, current });
     }
 
-    /// 在光标处弹出右键菜单，并执行选中的项。
+    /// 菜单或对话框开着的时候鼠标事件都被吃掉了，别留下过期的悬停与按下状态。
+    pub(super) fn forget_pointer_state(&mut self) {
+        self.drag = Drag::Idle;
+        self.chrome.release();
+    }
+
+    /// 在光标处弹出右键菜单。原生菜单（Windows）会等到选完才返回，选中的项马上执行；
+    /// 窗口内的菜单（其他平台）弹出就返回，选中的项由 `popup` 模块在之后执行。
     pub(super) fn show_menu(&mut self, el: &ActiveEventLoop) {
         let Some(win) = self.window.clone() else {
             return;
         };
+        let look = self.toolbar_look();
+        let mut actions = Vec::new();
+        let entries = build_menu(MENU, &look, &mut actions);
+        if !platform::native_menu() {
+            self.forget_pointer_state();
+            self.open_popup(&entries, actions);
+            return;
+        }
         let origin = win.inner_position().unwrap_or_default();
         let at = (
             origin.x + self.cursor.0 as i32,
             origin.y + self.cursor.1 as i32,
         );
-        let look = self.toolbar_look();
-        let mut actions = Vec::new();
-        let entries = build_menu(MENU, &look, &mut actions);
         let chosen = platform::popup_menu(&win, at, &entries);
-        // 菜单开着的时候鼠标事件都被它吃掉了，别留下过期的悬停与按下状态
-        self.drag = Drag::Idle;
-        self.chrome.release();
+        self.forget_pointer_state();
         if let Some(id) = chosen {
             if let Some(&action) = actions.get((id as usize).wrapping_sub(1)) {
                 self.run(el, action);

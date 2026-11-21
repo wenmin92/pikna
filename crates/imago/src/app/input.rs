@@ -22,6 +22,14 @@ impl App {
 
     pub(super) fn on_cursor_moved(&mut self, pos: (f64, f64)) {
         self.cursor = pos;
+        // 对话框开着：窗口是“模态”的，指针不驱动任何东西（位置照记，关掉后接着用）
+        if self.dialog_open() {
+            return;
+        }
+        // 窗口内的菜单开着：指针归菜单
+        if self.popup_moved() {
+            return;
+        }
         // 指针在工具面板上（或正拖着面板里的东西）：不再驱动工具栏与图像拖动
         if self.tool_pointer_moved() {
             return;
@@ -77,6 +85,14 @@ impl App {
         state: ElementState,
         button: MouseButton,
     ) {
+        // 对话框开着：窗口是“模态”的，鼠标键不理
+        if self.dialog_open() {
+            return;
+        }
+        // 窗口内的菜单开着：鼠标键归菜单（按在菜单外面只是把它关掉）
+        if self.popup_mouse(el, state, button) {
+            return;
+        }
         match (button, state) {
             (MouseButton::Left, ElementState::Pressed) => {
                 // 按在工具面板上：由面板处理，不参与拖动与双击判定
@@ -167,13 +183,21 @@ impl App {
             MouseScrollDelta::LineDelta(_, y) => y as f64,
             MouseScrollDelta::PixelDelta(p) => p.y / 40.0,
         };
-        if steps == 0.0 || self.tool_wheel(steps) {
+        if steps == 0.0 || self.dialog_open() || self.popup_wheel(steps) || self.tool_wheel(steps) {
             return;
         }
         self.zoom_steps(steps, self.cursor);
     }
 
     pub(super) fn on_key(&mut self, el: &ActiveEventLoop, key: &Key) {
+        // 对话框开着：窗口是“模态”的，键盘不理（对话框拿着焦点，这里多半收不到）
+        if self.dialog_open() {
+            return;
+        }
+        // 窗口内的菜单开着时键盘归菜单
+        if self.popup_key(el, key) {
+            return;
+        }
         // 提问开着时只认提问自己的按键
         if self.modal.is_some() {
             self.on_modal_key(el, key);
