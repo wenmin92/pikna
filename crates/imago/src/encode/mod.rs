@@ -29,6 +29,7 @@ use std::time::Duration;
 use imago_raster::Bitmap;
 
 pub use self::measure::{changes_pixels, measure, Measured};
+use crate::lossless;
 use crate::meta::Metadata;
 use crate::picture::Picture;
 
@@ -142,6 +143,10 @@ pub struct Options {
     pub background: u32,
     /// 要随图写进去的 EXIF 与 ICC 配置文件；`None` 就一概不写。
     pub meta: Option<Arc<Metadata>>,
+    /// 存 JPEG 时不重新压缩：回头读原来的 JPEG 文件，在 DCT 系数上重做旋转与翻转（见 [`Picture::origin`]）。
+    /// 只对带来源的图、存成 JPEG 时才算数；质量、`background` 都用不上，
+    /// 原文件里的 EXIF、ICC 等一律带走（不看 `meta`）。
+    pub lossless: bool,
 }
 
 impl Default for Options {
@@ -150,6 +155,7 @@ impl Default for Options {
             jpeg_quality: 90,
             background: 0xFF_FFFF,
             meta: None,
+            lossless: false,
         }
     }
 }
@@ -183,14 +189,49 @@ pub fn encode(frames: &[Frame<'_>], format: Format, opts: &Options) -> Result<Ve
     }
 }
 
+/// 不重新压缩的 JPEG：回头读 `pic` 的来源文件，在系数上重做它走过的旋转与翻转。
+pub fn lossless_jpeg(pic: &Picture) -> Result<lossless::Output, String> {
+    let origin = pic
+        .origin
+        .as_ref()
+        .ok_or("这张图不是只经过旋转、翻转的 JPEG")?;
+    origin.render((pic.w as usize, pic.h as usize))
+}
+
+/// 编码出来的成品。
+pub struct Encoded {
+    pub bytes: Vec<u8>,
+    /// 无损保存时，为了让变换不留破绽而切掉的宽、高（像素，按画面上看到的方向，见 [`lossless::Output::cut`]）；
+    /// 没切，或者根本不是无损保存，就是 `None`。
+    pub cut: Option<(usize, usize)>,
+}
+
+/// 一次保存的结果。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Written {
+    /// 写出的字节数。
+    pub bytes: u64,
+    /// 无损保存时切掉了边缘：画面上的图比写出的文件多一圈。
+    pub trimmed: bool,
+}
+
 /// 把显示着的 `pic` 编码成 `format`。动画只在目标格式也能存动画时整段保存，
 /// 否则只存 `frame` 那一帧（帧号越界就取最后一帧）。
+/// 要求无损（[`Options::lossless`]）而且存成 JPEG 时，不看像素，走 [`lossless_jpeg`]。
 pub fn encode_picture(
     pic: &Picture,
     frame: usize,
     format: Format,
     opts: &Options,
-) -> Result<Vec<u8>, String> {
+) -> Result<Encoded, String> {
+    if opts.lossless && format == Format::Jpeg {
+        let out = lossless_jpeg(pic)?;
+        let cut = out.cut();
+        return Ok(Encoded {
+            bytes: out.data,
+            cut,
+        });
+    }
     let pick = |i: usize| Frame {
         bmp: pic.frames[i].pyr.base(),
         delay: pic.frames[i].delay,
@@ -200,7 +241,8 @@ pub fn encode_picture(
     } else {
         vec![pick(frame.min(pic.frames.len().saturating_sub(1)))]
     };
-    encode(&frames, format, opts)
+    let bytes = encode(&frames, format, opts)?;
+    Ok(Encoded { bytes, cut: None })
 }
 
 /// 写文件：先写同目录下的临时文件再改名，写到一半断电或出错也不会弄坏原有的同名文件。

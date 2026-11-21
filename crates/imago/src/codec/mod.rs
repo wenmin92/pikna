@@ -53,6 +53,10 @@ pub struct Decoded {
     pub note: Option<String>,
     /// 文件自带的 EXIF 与 ICC 配置文件（支持的格式才有）；保存、转换时可以原样带上。
     pub meta: Metadata,
+    /// 这些像素是直接从一个 JPEG 文件的系数解出来的，并按这个 EXIF 方向（1..=8，没有标签当 1）摆正过：
+    /// 存回 JPEG 时可以不经过像素，直接在系数上重做（见 [`crate::lossless`]）。
+    /// 别的格式、系统解码器解的 JPEG 都是 `None`。
+    pub jpeg_orientation: Option<u8>,
 }
 
 impl Decoded {
@@ -63,6 +67,7 @@ impl Decoded {
             format,
             note,
             meta: Metadata::default(),
+            jpeg_orientation: None,
         }
     }
 
@@ -449,6 +454,30 @@ mod tests {
         // 方向 1 保持原样
         let b = one(decode(&jpeg_with_orientation(plain, 1)).unwrap());
         assert_eq!((b.w, b.h), (16, 8));
+    }
+
+    #[test]
+    fn a_decoded_jpeg_says_which_orientation_it_was_turned_upright_by() {
+        let plain = include_bytes!("../../tests/fixtures/gradient.jpg");
+        let orientation = |data: &[u8]| decode(data).unwrap().jpeg_orientation;
+        // 没有方向标签就是 1；有就是标签上写的
+        assert_eq!(orientation(plain), Some(1));
+        assert_eq!(orientation(&jpeg_with_orientation(plain, 6)), Some(6));
+        assert_eq!(orientation(&jpeg_with_orientation(plain, 3)), Some(3));
+        // 渐进式的也一样
+        let progressive = include_bytes!("../../tests/fixtures/gradient-prog.jpg");
+        assert_eq!(orientation(progressive), Some(1));
+        // 非法的方向值当作没写：画面没转，来源认的也是“不变”（两边得一致，不然无损保存会转错）
+        let odd = jpeg_with_orientation(plain, 9);
+        assert_eq!(orientation(&odd), Some(1));
+        assert_eq!(one(decode(&odd).unwrap()).w, 16);
+        // 别的格式没有这回事；TIFF 里夹的 JPEG 也不算（文件本身不是 JPEG）
+        for other in [
+            &include_bytes!("../../tests/fixtures/quad.png")[..],
+            include_bytes!("../../tests/fixtures/jpeg.tif"),
+        ] {
+            assert_eq!(decode(other).unwrap().jpeg_orientation, None);
+        }
     }
 
     #[test]

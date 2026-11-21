@@ -6,8 +6,6 @@ use super::{mcu_grid, Component, Error, Jpeg, Plane, Result, Segment, MAX_PIXELS
 
 /// 只看文件头得到的信息。
 pub struct Header {
-    pub width: usize,
-    pub height: usize,
     pub components: Vec<Component>,
     pub progressive: bool,
     /// 第一个扫描里有几个分量（没读到扫描就是 `None`）。
@@ -132,7 +130,7 @@ fn is_frame_marker(m: u8) -> bool {
     matches!(m, 0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF)
 }
 
-/// 只读到第一个扫描为止，得到尺寸、分量、是否渐进式。
+/// 只读到第一个扫描为止，得到分量、是否渐进式、第一个扫描有几个分量。
 pub fn header(data: &[u8]) -> Result<Header> {
     let mut cur = Cursor::new(data)?;
     let mut frame: Option<Frame> = None;
@@ -146,8 +144,6 @@ pub fn header(data: &[u8]) -> Result<Header> {
                     return Err(Error::corrupt("扫描出现在帧头之前"));
                 };
                 return Ok(Header {
-                    width: f.width,
-                    height: f.height,
                     components: f.components,
                     progressive: f.progressive,
                     first_scan: body.first().map(|&n| usize::from(n)),
@@ -168,8 +164,6 @@ pub fn header(data: &[u8]) -> Result<Header> {
     }
     let f = frame.ok_or_else(|| Error::corrupt("没有帧头"))?;
     Ok(Header {
-        width: f.width,
-        height: f.height,
         components: f.components,
         progressive: f.progressive,
         first_scan: None,

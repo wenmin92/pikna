@@ -49,6 +49,8 @@ pub struct ExportPrefs {
     pub keep_metadata: bool,
     /// 在画面上预览压缩之后的样子。
     pub preview: bool,
+    /// JPEG 只旋转、翻转时不重新压缩（面板上只有这样的图才有这一项）。
+    pub lossless: bool,
 }
 
 impl Default for ExportPrefs {
@@ -57,6 +59,7 @@ impl Default for ExportPrefs {
             quality: Options::default().jpeg_quality,
             keep_metadata: true,
             preview: true,
+            lossless: true,
         }
     }
 }
@@ -117,6 +120,9 @@ impl State {
             if let Some(Value::Bool(b)) = get(t, "preview") {
                 e.preview = b;
             }
+            if let Some(Value::Bool(b)) = get(t, "lossless") {
+                e.lossless = b;
+            }
         }
         state
     }
@@ -147,6 +153,7 @@ impl State {
         put(&mut out, "quality", Value::Int(i64::from(e.quality)));
         put(&mut out, "keep_metadata", Value::Bool(e.keep_metadata));
         put(&mut out, "preview", Value::Bool(e.preview));
+        put(&mut out, "lossless", Value::Bool(e.lossless));
         out
     }
 }
@@ -183,6 +190,7 @@ mod tests {
                 quality: 64,
                 keep_metadata: false,
                 preview: false,
+                lossless: false,
             },
         };
         assert_eq!(State::parse(&state.render()), state);
@@ -194,6 +202,10 @@ mod tests {
         assert_eq!(state.export.quality, 100);
         assert!(!state.export.keep_metadata);
         assert_eq!(state.export.preview, ExportPrefs::default().preview);
+        // 老版本写下的状态里没有这一项：按默认（无损）来
+        assert!(state.export.lossless);
+        let state = State::parse("[export]\nlossless = false\n");
+        assert!(!state.export.lossless);
         let state = State::parse("[export]\nquality = 0\n");
         assert_eq!(state.export.quality, 1);
         // 转换面板与另存为面板各记各的

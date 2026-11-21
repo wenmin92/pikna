@@ -7,8 +7,10 @@ use std::time::Duration;
 
 use imago_raster::{Bitmap, Pyramid};
 
+use crate::cache::stamp_of;
 use crate::codec::{self, Decoded};
 use crate::meta::Metadata;
+use crate::origin::Origin;
 use crate::source::Source;
 
 pub struct PicFrame {
@@ -30,11 +32,21 @@ pub struct Picture {
     note: Option<String>,
     /// 文件自带的 EXIF 与 ICC 配置文件；编辑不会动它，另存为与转换时写回去。
     pub meta: Arc<Metadata>,
+    /// 这张图若是一个 JPEG 文件只经过旋转、翻转得来的，这里记着怎么回头无损地重做它（见 [`Origin`]）。
+    pub origin: Option<Origin>,
 }
 
 impl Picture {
     pub fn load(src: &Source) -> Result<Picture, String> {
-        src.decode().map(Picture::from_decoded)
+        // 先记下文件的样子再读：读的过程中文件若被改了，对不上，就不会拿旧的来源去无损保存
+        let stamp = stamp_of(src);
+        let decoded = src.decode()?;
+        let origin = decoded
+            .jpeg_orientation
+            .and_then(|orientation| Origin::new(src, stamp, orientation));
+        let mut pic = Picture::from_decoded(decoded);
+        pic.origin = origin;
+        Ok(pic)
     }
 
     pub fn from_decoded(d: Decoded) -> Picture {
@@ -77,6 +89,7 @@ impl Picture {
             format,
             note,
             meta,
+            origin: None,
         }
     }
 

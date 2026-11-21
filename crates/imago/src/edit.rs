@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use imago_raster::{Bitmap, Filter, Fx};
 
+use crate::lossless::Orient;
 use crate::picture::Picture;
 
 /// 缩放结果单边最长。
@@ -77,7 +78,12 @@ impl EditOp {
 
     /// 对整张图（每一帧）做这步编辑，得到新图。
     pub fn apply_to(self, pic: &Picture) -> Picture {
-        pic.map_frames(|b| self.apply(b))
+        let mut edited = pic.map_frames(|b| self.apply(b));
+        // 旋转与翻转只挪像素，JPEG 来源还认得出，把这一步合进去；
+        // 别的编辑改了像素值，来源就此作废
+        edited.origin = Orient::of_edit(self)
+            .and_then(|step| pic.origin.as_ref().map(|origin| origin.then(step)));
+        edited
     }
 
     /// 做完之后给用户看的一句话。

@@ -2,7 +2,7 @@
 //! 画面会因此改变的格式（JPEG 的压缩损失、GIF 的 256 色……）再解码回来，
 //! 让用户在动手保存之前就看到压缩之后的样子。
 
-use super::{encode_picture, Format, Options};
+use super::{encode_picture, Encoded, Format, Options};
 use crate::codec;
 use crate::picture::Picture;
 
@@ -16,6 +16,8 @@ pub struct Measured {
     pub bytes: u64,
     /// 编码再解码回来的图（尺寸与原图相同）；没要、这种格式不改变画面、或图太大时没有。
     pub preview: Option<Picture>,
+    /// 无损保存时，为了让变换不留破绽而切掉的宽、高（像素，按画面上看到的方向）；没切或不是无损保存为 `None`。
+    pub cut: Option<(usize, usize)>,
 }
 
 /// 存成这种格式，画面会变吗？
@@ -52,14 +54,19 @@ pub fn measure(
     opts: &Options,
     preview: bool,
 ) -> Result<Measured, String> {
-    let bytes = encode_picture(pic, frame, format, opts)?;
+    let Encoded { bytes, cut } = encode_picture(pic, frame, format, opts)?;
     let len = bytes.len() as u64;
-    let wanted =
-        preview && changes_pixels(format, pic.translucent()) && small_enough_to_preview(pic);
+    // 无损保存量的就是重做出来的那个文件：画面一个像素也不变，没有“压缩之后的样子”可看
+    let lossless = opts.lossless && format == Format::Jpeg;
+    let wanted = preview
+        && !lossless
+        && changes_pixels(format, pic.translucent())
+        && small_enough_to_preview(pic);
     if !wanted {
         return Ok(Measured {
             bytes: len,
             preview: None,
+            cut,
         });
     }
     let name = format!("preview.{}", format.exts()[0]);
@@ -71,6 +78,7 @@ pub fn measure(
     Ok(Measured {
         bytes: len,
         preview,
+        cut: None,
     })
 }
 
@@ -143,7 +151,9 @@ mod tests {
         let pic = photo(64, 48, true);
         for &format in Format::ALL {
             let measured = measure(&pic, 0, format, &Options::default(), true).unwrap();
-            let written = encode_picture(&pic, 0, format, &Options::default()).unwrap();
+            let written = encode_picture(&pic, 0, format, &Options::default())
+                .unwrap()
+                .bytes;
             assert_eq!(measured.bytes, written.len() as u64, "{format:?}");
         }
     }
@@ -238,5 +248,65 @@ mod tests {
         let mut huge = picture::blank(1, 1);
         (huge.w, huge.h) = (w, 1000.0);
         assert!(!small_enough_to_preview(&huge));
+    }
+
+    fn lossless() -> Options {
+        Options {
+            lossless: true,
+            ..Options::default()
+        }
+    }
+
+    /// 把 fixture 存成临时文件并像程序那样打开（带 JPEG 来源）。
+    fn opened(tag: &str, bytes: &[u8]) -> (std::path::PathBuf, Picture) {
+        let dir = std::env::temp_dir().join(format!("imago-measure-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.jpg");
+        std::fs::write(&path, bytes).unwrap();
+        let pic = Picture::load(&crate::source::Source::file(&path)).expect("能打开");
+        (dir, pic)
+    }
+
+    #[test]
+    fn lossless_needs_a_jpeg_origin_and_says_so_otherwise() {
+        let plain = photo(64, 48, true);
+        let err = measure(&plain, 0, Format::Jpeg, &lossless(), true)
+            .err()
+            .expect("没有来源，没法无损");
+        assert!(err.contains("不是只经过旋转"), "{err}");
+        assert!(encode_picture(&plain, 0, Format::Jpeg, &lossless()).is_err());
+        // 目标不是 JPEG 时这个要求不适用：照常编码
+        let png = measure(&plain, 0, Format::Png, &lossless(), false).unwrap();
+        assert!(png.bytes > 0 && png.cut.is_none());
+    }
+
+    #[test]
+    fn a_lossless_measurement_is_the_rewritten_file_and_has_no_preview() {
+        let (dir, pic) = opened(
+            "size",
+            include_bytes!("../../tests/lossless/b420-48x32.jpg"),
+        );
+        let measured = measure(&pic, 0, Format::Jpeg, &lossless(), true).unwrap();
+        assert!(measured.preview.is_none(), "无损保存没有“压缩之后的样子”");
+        assert_eq!(measured.cut, None, "48×32 整块对齐，一点不切");
+        let written = encode_picture(&pic, 0, Format::Jpeg, &lossless())
+            .unwrap()
+            .bytes;
+        assert_eq!(measured.bytes, written.len() as u64);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_lossless_measurement_reports_how_much_the_picture_loses() {
+        let (dir, pic) = opened("cut", include_bytes!("../../tests/lossless/b420-61x45.jpg"));
+        let flipped = crate::edit::EditOp::FlipH.apply_to(&pic);
+        let measured = measure(&flipped, 0, Format::Jpeg, &lossless(), false).unwrap();
+        assert_eq!(measured.cut, Some((13, 0)));
+        // 转 90° 之后宽高对调，切掉的是画面上的宽或高，按看到的方向说
+        let turned = crate::edit::EditOp::RotateRight.apply_to(&pic);
+        let measured = measure(&turned, 0, Format::Jpeg, &lossless(), false).unwrap();
+        assert_eq!(measured.cut, Some((13, 0)), "{:?}", measured.cut);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

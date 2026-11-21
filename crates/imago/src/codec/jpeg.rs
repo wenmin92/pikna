@@ -66,7 +66,9 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
         orientation,
         meta,
     } = decode_unrotated(data)?;
-    let mut d = Decoded::still("JPEG", bmp.oriented(orientation.unwrap_or(1)));
+    let orientation = orientation.unwrap_or(1);
+    let mut d = Decoded::still("JPEG", bmp.oriented(orientation));
     d.meta = meta;
+    d.jpeg_orientation = Some(orientation);
     Ok(d)
 }

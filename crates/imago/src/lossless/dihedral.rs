@@ -50,7 +50,8 @@ impl Orient {
         }
     }
 
-    /// 对应的 EXIF 方向标签值。
+    /// 对应的 EXIF 方向标签值（测试里拿它去对照 `Bitmap::transformed`）。
+    #[cfg(test)]
     pub fn exif(self) -> u8 {
         self.0
     }

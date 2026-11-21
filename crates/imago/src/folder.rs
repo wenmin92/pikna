@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use crate::archive;
 use crate::codec;
 use crate::guard;
-use crate::source::{file_name, Source};
+use crate::source::{file_name, same_file, Source};
 
 /// 是否是能打开的图像（只看扩展名，用于列目录；打开时仍以文件头为准）。
 pub fn is_supported(path: &Path) -> bool {
@@ -168,13 +168,6 @@ fn list_folder(dir: &Path) -> Vec<Source> {
         .unwrap_or_default();
     files.sort_by(|a, b| natural_cmp(&file_name(a), &file_name(b)));
     files.into_iter().map(Source::File).collect()
-}
-
-fn same_file(a: &Path, b: &Path) -> bool {
-    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => a == b,
-    }
 }
 
 /// 不区分大小写的自然排序：连续数字按数值比较（img2 < img10）。

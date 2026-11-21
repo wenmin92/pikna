@@ -13,7 +13,7 @@ use winit::event_loop::ActiveEventLoop;
 use super::dialog::Purpose;
 use super::tools::{SaveChoice, ToolKind};
 use super::{App, FAILED_FLASH};
-use crate::encode::{self, Format, Options};
+use crate::encode::{self, Encoded, Format, Options, Written};
 use crate::guard;
 use crate::jobs::Finished;
 use crate::picture::Picture;
@@ -56,7 +56,7 @@ fn resolve_target(path: PathBuf, selected: Format) -> (PathBuf, Format) {
     (PathBuf::from(name), selected)
 }
 
-/// 把 `pic` 编码成 `format` 写到 `path`，返回写出的字节数。
+/// 把 `pic` 编码成 `format` 写到 `path`，返回写出了什么。
 /// 动画只在目标格式也能存动画时整段保存，否则存当前显示的那一帧。
 ///
 /// `before_replace` 在要顶替已有的同名文件时先调用（见 [`encode::write_file_with`]）；
@@ -69,10 +69,30 @@ fn save_picture(
     opts: &Options,
     path: &Path,
     before_replace: impl FnOnce(&Path) -> io::Result<()>,
-) -> Result<u64, String> {
-    let bytes = encode::encode_picture(pic, frame, format, opts)?;
+) -> Result<Written, String> {
+    let Encoded { bytes, cut } = encode::encode_picture(pic, frame, format, opts)?;
     encode::write_file_with(path, &bytes, before_replace).map_err(|e| e.to_string())?;
-    Ok(bytes.len() as u64)
+    Ok(Written {
+        bytes: bytes.len() as u64,
+        trimmed: cut.is_some(),
+    })
+}
+
+/// [`save_picture`]，再加一件事：JPEG 被存回了它自己的位置时，让这张图（连同撤销历史里的各步）
+/// 继续认得磁盘上的新文件，接着旋转、翻转再存才仍然是无损的（见 [`crate::origin::Origin::saved_over`]）。
+fn save_tracked(
+    pic: &Picture,
+    frame: usize,
+    format: Format,
+    opts: &Options,
+    path: &Path,
+    before_replace: impl FnOnce(&Path) -> io::Result<()>,
+) -> Result<Written, String> {
+    let written = save_picture(pic, frame, format, opts, path, before_replace)?;
+    if let (Format::Jpeg, Some(origin)) = (format, &pic.origin) {
+        origin.saved_over(path);
+    }
+    Ok(written)
 }
 
 /// 弹出保存对话框时的上下文：答案回来时据此定下目标并开始保存。
@@ -197,7 +217,7 @@ impl App {
         let job = move || Finished::Saved {
             result: guard::run_fallible("保存", || {
                 // 要覆盖已有的文件时（系统的保存对话框里用户已经点过“替换”），旧文件先进回收站
-                save_picture(&pic, frame, format, &opts, &target, trash::before_overwrite)
+                save_tracked(&pic, frame, format, &opts, &target, trash::before_overwrite)
             }),
             path: target,
             version,
@@ -216,6 +236,14 @@ impl App {
                 false
             }
         }
+    }
+
+    /// 眼前这张图正是刚存好的 `path`，而且之后没有再动过它、也没有翻到别处去。
+    fn is_showing_saved_file(&self, path: &Path) -> bool {
+        let shown = self.shown.as_ref();
+        shown.is_some_and(|s| s.is_file(path))
+            && shown == self.list.current()
+            && !self.history.dirty()
     }
 
     /// 取走后台已经完成的作业并处理结果。
@@ -244,23 +272,27 @@ impl App {
         &mut self,
         el: &ActiveEventLoop,
         path: &Path,
-        result: Result<u64, String>,
+        result: Result<Written, String>,
         version: u64,
     ) {
         let name = source::file_name(path);
         match result {
-            Ok(bytes) => {
+            Ok(written) => {
                 self.history.mark_saved(version);
                 // 存进了当前目录的话，新文件马上就能翻到
                 self.list.refresh();
                 self.flash(
-                    format!("已保存 {name}（{}）", source::human_size(bytes)),
+                    format!("已保存 {name}（{}）", source::human_size(written.bytes)),
                     Tone::Normal,
                     Some(SAVED_FLASH),
                 );
                 // 提问里选了“保存”：存完接着做刚才被拦下的事（其间又有新修改的话会再问一次）
                 if let Some(what) = self.after_save.take() {
                     self.attempt(el, what);
+                } else if written.trimmed && self.is_showing_saved_file(path) {
+                    // 无损保存切掉了边缘，存回的又正是眼前这张：画面上多出来的那一圈已经不在文件里了。
+                    // 重新打开存下的文件，所见即所存，之后接着改也还能无损地存
+                    self.show_current();
                 }
             }
             Err(why) => {
@@ -281,6 +313,7 @@ mod tests {
 
     use super::*;
     use crate::codec::{self, Decoded};
+    use crate::edit::EditOp;
     use crate::picture;
     use imago_raster::Bitmap;
 
@@ -363,8 +396,10 @@ mod tests {
         let pic = picture::blank(37, 21);
         for &format in Format::ALL {
             let path = dir.join(format!("out.{}", format.exts()[0]));
-            let bytes = save_picture(&pic, 0, format, &Options::default(), &path, keep_nothing)
+            let written = save_picture(&pic, 0, format, &Options::default(), &path, keep_nothing)
                 .unwrap_or_else(|e| panic!("{format:?}: {e}"));
+            let bytes = written.bytes;
+            assert!(!written.trimmed, "{format:?}: 不是无损保存，不会切边");
             assert_eq!(bytes, fs::metadata(&path).unwrap().len(), "{format:?}");
             if let Ok(back) = codec::load(&path) {
                 assert_eq!(
@@ -498,6 +533,149 @@ mod tests {
         .unwrap_err();
         assert!(err.contains("回收站"), "{err}");
         assert_eq!(fs::read(&path).unwrap(), kept);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn lossless() -> Options {
+        Options {
+            lossless: true,
+            ..Options::default()
+        }
+    }
+
+    /// 48×32 的 4:2:0 JPEG，怎么转都不必切边。
+    const PHOTO: &[u8] = include_bytes!("../../tests/lossless/b420-48x32.jpg");
+
+    #[test]
+    fn a_lossless_save_writes_the_rotated_file_without_recompressing() {
+        let dir = temp("lossless");
+        let path = dir.join("photo.jpg");
+        fs::write(&path, PHOTO).unwrap();
+        let pic = Picture::load(&Source::file(&path)).unwrap();
+        let turned = EditOp::RotateRight.apply_to(&pic);
+
+        let copy = dir.join("turned.jpg");
+        let written =
+            save_tracked(&turned, 0, Format::Jpeg, &lossless(), &copy, keep_nothing).unwrap();
+        assert_eq!(written.bytes, fs::metadata(&copy).unwrap().len());
+        assert!(!written.trimmed, "48×32 整块对齐，一点不切");
+        // 画面是转过来的（32×48），内容就是原文件在系数上转了一遍
+        let back = codec::load(&copy).unwrap();
+        assert_eq!((back.frames[0].bmp.w, back.frames[0].bmp.h), (32, 48));
+        let direct = crate::lossless::transform(PHOTO, crate::lossless::Orient::ROTATE_CW).unwrap();
+        assert_eq!(fs::read(&copy).unwrap(), direct.data);
+        // 存到别处：原文件没动
+        assert_eq!(fs::read(&path).unwrap(), PHOTO);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rotating_and_saving_over_the_original_can_be_repeated_losslessly() {
+        let dir = temp("repeat");
+        let path = dir.join("photo.jpg");
+        fs::write(&path, PHOTO).unwrap();
+        let pic = Picture::load(&Source::file(&path)).unwrap();
+
+        // 转一下，覆盖原文件
+        let turned = EditOp::RotateRight.apply_to(&pic);
+        save_tracked(&turned, 0, Format::Jpeg, &lossless(), &path, keep_nothing).unwrap();
+        let once = fs::read(&path).unwrap();
+        assert_ne!(once, PHOTO);
+        // 再转一下，再覆盖：仍然能无损存，而且是在第一次存下的文件上接着做
+        std::thread::sleep(Duration::from_millis(30));
+        let again = EditOp::RotateRight.apply_to(&turned);
+        save_tracked(&again, 0, Format::Jpeg, &lossless(), &path, keep_nothing).unwrap();
+        let twice = fs::read(&path).unwrap();
+        let expected = crate::lossless::transform(&once, crate::lossless::Orient::ROTATE_CW);
+        assert_eq!(twice, expected.unwrap().data);
+        let back = codec::load(&path).unwrap();
+        assert_eq!(
+            (back.frames[0].bmp.w, back.frames[0].bmp.h),
+            (48, 32),
+            "转了两次"
+        );
+        // 没有留下临时文件
+        let leftovers = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().starts_with(".imago-"))
+            .count();
+        assert_eq!(leftovers, 0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_lossy_save_over_the_original_does_not_spoil_later_lossless_saves() {
+        let dir = temp("mixed");
+        let path = dir.join("photo.jpg");
+        fs::write(&path, PHOTO).unwrap();
+        let pic = Picture::load(&Source::file(&path)).unwrap();
+        let turned = EditOp::RotateLeft.apply_to(&pic);
+        // 用户取消了“无损保存”：重新压缩着覆盖原文件
+        save_tracked(
+            &turned,
+            0,
+            Format::Jpeg,
+            &Options::default(),
+            &path,
+            keep_nothing,
+        )
+        .unwrap();
+        // 之后再转、再存：对新文件仍是无损的（新文件已经是转过的了，所以只差这一步）
+        std::thread::sleep(Duration::from_millis(30));
+        let flipped = EditOp::FlipH.apply_to(&turned);
+        save_tracked(&flipped, 0, Format::Jpeg, &lossless(), &path, keep_nothing).unwrap();
+        let back = codec::load(&path).unwrap();
+        assert_eq!((back.frames[0].bmp.w, back.frames[0].bmp.h), (32, 48));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_lossless_save_that_has_to_cut_the_edge_says_so() {
+        let dir = temp("trimmed");
+        let path = dir.join("odd.jpg");
+        // 61×45、4:2:0：水平翻转要舍去不满一个 MCU 的 13 列
+        fs::write(&path, include_bytes!("../../tests/lossless/b420-61x45.jpg")).unwrap();
+        let pic = Picture::load(&Source::file(&path)).unwrap();
+        let flipped = EditOp::FlipH.apply_to(&pic);
+        let copy = dir.join("flipped.jpg");
+        let written =
+            save_tracked(&flipped, 0, Format::Jpeg, &lossless(), &copy, keep_nothing).unwrap();
+        assert!(written.trimmed);
+        let back = codec::load(&copy).unwrap();
+        assert_eq!((back.frames[0].bmp.w, back.frames[0].bmp.h), (48, 45));
+        // 不要求无损时同样的画面照常存全：一列不少，也不算切过
+        let full = dir.join("full.jpg");
+        let written = save_tracked(
+            &flipped,
+            0,
+            Format::Jpeg,
+            &Options::default(),
+            &full,
+            keep_nothing,
+        )
+        .unwrap();
+        assert!(!written.trimmed);
+        let back = codec::load(&full).unwrap();
+        assert_eq!((back.frames[0].bmp.w, back.frames[0].bmp.h), (61, 45));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_lossless_save_of_a_picture_without_a_jpeg_origin_is_refused_not_faked() {
+        let dir = temp("refused");
+        let path = dir.join("out.jpg");
+        let err = save_tracked(
+            &picture::blank(16, 16),
+            0,
+            Format::Jpeg,
+            &lossless(),
+            &path,
+            keep_nothing,
+        )
+        .unwrap_err();
+        assert!(err.contains("不是只经过旋转"), "{err}");
+        assert!(!path.exists(), "没存成就不该留下文件");
         let _ = fs::remove_dir_all(&dir);
     }
 }

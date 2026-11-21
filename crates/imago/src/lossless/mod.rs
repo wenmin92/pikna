@@ -9,10 +9,7 @@
 //!
 //! 变换要“完美无损”，被镜像的那一边得是整块（MCU，最大 16×16 像素）的倍数；
 //! 不是的话，那一边不满一块的边缘会翻到对面，所以要先切掉（`jpegtran -trim` 的做法），
-//! 最多损失 15 个像素宽的一条边。[`plan`] 能事先告诉调用方会切掉多少。
-
-// 界面还没接上，先不报没用到。
-#![allow(dead_code)]
+//! 最多损失 15 个像素宽的一条边。切了多少，调用方从 [`Output`] 里的两组尺寸看得出。
 
 mod bits;
 mod dihedral;
@@ -161,9 +158,20 @@ impl Jpeg {
 #[derive(Debug)]
 pub struct Output {
     pub data: Vec<u8>,
+    /// 写出的文件的尺寸（已切掉边缘）。
     pub width: usize,
     pub height: usize,
-    pub trimmed: Trim,
+    /// 变换之后、切边之前的尺寸，也就是画面上本该看到的尺寸。
+    pub full_width: usize,
+    pub full_height: usize,
+}
+
+impl Output {
+    /// 为了让变换不留破绽而切掉的宽、高（像素，按变换之后画面上的方向）；一点没切就是 `None`。
+    pub fn cut(&self) -> Option<(usize, usize)> {
+        let cut = (self.full_width - self.width, self.full_height - self.height);
+        (cut != (0, 0)).then_some(cut)
+    }
 }
 
 /// 为了让变换无损而切掉的边缘（按变换之前的方向：右边多少列、下边多少行）。
@@ -179,43 +187,31 @@ impl Trim {
     }
 }
 
-/// 做一次变换会得到什么样的尺寸。
-#[derive(Debug, PartialEq, Eq)]
-pub struct Plan {
-    pub width: usize,
-    pub height: usize,
-    pub trimmed: Trim,
-}
-
-/// 只看文件头，不解码：变换之后多大、要切掉多少边。
-pub fn plan(data: &[u8], orient: Orient) -> Result<Plan> {
-    let header = parse::header(data)?;
-    let (width, height, trimmed) =
-        xform::plan(header.width, header.height, &header.components, orient)?;
-    let (width, height) = if orient.swaps_axes() {
-        (height, width)
-    } else {
-        (width, height)
-    };
-    Ok(Plan {
-        width,
-        height,
-        trimmed,
-    })
-}
-
-/// 对 JPEG 文件做一次无损变换，得到新的 JPEG 文件。
+/// 对 JPEG 文件做一次无损变换，得到新的 JPEG 文件。边缘不满一个 MCU 的会被切掉，
+/// 切了多少看 `width`、`height` 与 `full_width`、`full_height` 的差。
 pub fn transform(data: &[u8], orient: Orient) -> Result<Output> {
     let mut jpeg = parse::read(data)?;
-    let trimmed = xform::apply(&mut jpeg, orient)?;
+    let (full_width, full_height) = if orient.swaps_axes() {
+        (jpeg.height, jpeg.width)
+    } else {
+        (jpeg.width, jpeg.height)
+    };
+    xform::apply(&mut jpeg, orient)?;
     meta::adjust(&mut jpeg, orient);
     let data = write::write(&jpeg, write::Layout::Interleaved)?;
     Ok(Output {
         data,
         width: jpeg.width,
         height: jpeg.height,
-        trimmed,
+        full_width,
+        full_height,
     })
+}
+
+/// 读出系数。别的模块的测试要比两个文件的画面是不是一样时用：比系数，不比字节（表头可能不同）。
+#[cfg(test)]
+pub fn read_coefficients(data: &[u8]) -> Result<Jpeg> {
+    parse::read(data)
 }
 
 /// 不改变图像，只把文件整理成各种解码器都认的形式（基线、单个交错扫描、最短码表）。

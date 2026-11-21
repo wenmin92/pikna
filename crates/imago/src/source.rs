@@ -69,6 +69,19 @@ impl Source {
         }
     }
 
+    /// 是不是磁盘上的这个文件本身（压缩包里的条目不算）。
+    pub fn is_file(&self, path: &Path) -> bool {
+        matches!(self, Source::File(own) if same_file(own, path))
+    }
+
+    /// 读出原始字节，不解码。压缩包里的条目先整个解压到内存。
+    pub fn read(&self) -> Result<Vec<u8>, String> {
+        match self {
+            Source::File(path) => std::fs::read(path).map_err(|e| format!("读取失败: {e}")),
+            Source::Entry { archive, name } => archive::read(archive, name),
+        }
+    }
+
     /// 读出并解码。压缩包里的条目先整个解压到内存。
     pub fn decode(&self) -> Result<Decoded, String> {
         match self {
@@ -85,6 +98,14 @@ pub fn file_name(path: &Path) -> String {
     path.file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default()
+}
+
+/// 两个路径指向的是不是同一个文件：都解得开就比解开后的样子，解不开（文件不在了）就比写法。
+pub fn same_file(a: &Path, b: &Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
 }
 
 /// 字节数的易读写法：`812 B`、`9.4 KB`、`842 KB`、`3.2 MB`（按 1024 进位，和资源管理器一致）。
@@ -167,6 +188,27 @@ mod tests {
     }
 
     #[test]
+    fn a_source_knows_whether_it_is_a_given_file() {
+        let dir = std::env::temp_dir().join(format!("imago-source-isfile-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.jpg");
+        std::fs::write(&file, b"x").unwrap();
+        let src = Source::file(&file);
+        assert!(src.is_file(&file));
+        // 同一个文件的另一种写法也算
+        assert!(src.is_file(&dir.join(".").join("a.jpg")));
+        assert!(!src.is_file(&dir.join("b.jpg")));
+        // 压缩包里的条目不是磁盘上的那个文件，哪怕压缩包路径一样
+        assert!(!entry(file.to_str().unwrap(), "a.jpg").is_file(&file));
+        // 文件已经不在：解不开路径，只能比写法
+        std::fs::remove_file(&file).unwrap();
+        assert!(src.is_file(&file));
+        assert!(!src.is_file(&dir.join("b.jpg")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn container_is_the_file_on_disk() {
         assert_eq!(
             Source::file("x/pic.png").container(),
@@ -195,6 +237,30 @@ mod tests {
             name: "a.png".into(),
         };
         assert_eq!(in_zip.byte_len(), Some(777), "条目的大小，不是压缩包的大小");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_gives_the_raw_bytes_of_files_and_entries() {
+        let dir = std::env::temp_dir().join(format!("imago-source-read-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let plain = dir.join("plain.bin");
+        std::fs::write(&plain, b"abc").unwrap();
+        let zip = dir.join("bytes.zip");
+        std::fs::write(
+            &zip,
+            build(&[Item::deflated("a.png", &[7u8; 50])], &Options::default()),
+        )
+        .unwrap();
+
+        assert_eq!(Source::file(&plain).read().unwrap(), b"abc");
+        let in_zip = Source::Entry {
+            archive: zip,
+            name: "a.png".into(),
+        };
+        assert_eq!(in_zip.read().unwrap(), vec![7u8; 50]);
+        let missing = Source::file(dir.join("missing")).read().unwrap_err();
+        assert!(missing.starts_with("读取失败"), "{missing}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

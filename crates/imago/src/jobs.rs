@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use crate::batch;
 use crate::edit::EditOp;
-use crate::encode::Measured;
+use crate::encode::{Measured, Written};
 use crate::picture::Picture;
 use crate::platform::Answer;
 
@@ -22,10 +22,10 @@ const EXIT_WAIT: Duration = Duration::from_secs(60);
 
 /// 作业的结果。
 pub enum Finished {
-    /// 一次保存：目标路径；成功时是写出的字节数。`version` 是被保存内容的编号。
+    /// 一次保存：目标路径；成功时是写出了什么。`version` 是被保存内容的编号。
     Saved {
         path: PathBuf,
-        result: Result<u64, String>,
+        result: Result<Written, String>,
         version: u64,
     },
     /// 一步编辑：在 `base` 上做的 `op`，结果是新图。`ticket` 是这次编辑的编号。
@@ -174,7 +174,10 @@ mod tests {
     fn saved(name: &str) -> Finished {
         Finished::Saved {
             path: name.into(),
-            result: Ok(1),
+            result: Ok(Written {
+                bytes: 1,
+                trimmed: false,
+            }),
             version: 0,
         }
     }

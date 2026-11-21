@@ -4,7 +4,7 @@
 use imago_raster::Bitmap;
 
 use super::write::{self, Layout};
-use super::{needs_normalizing, normalize, parse, plan, transform, Jpeg, Orient, Trim};
+use super::{needs_normalizing, normalize, parse, transform, xform, Jpeg, Orient, Trim};
 use crate::codec::jpeg::decode_unrotated;
 
 macro_rules! fixture {
@@ -45,6 +45,33 @@ fn fixture_named(name: &str) -> &'static [u8] {
 
 fn pixels(data: &[u8]) -> Bitmap {
     decode_unrotated(data).expect("zune 能解").bmp
+}
+
+/// 不真做变换，只事先算好会得到什么样的尺寸、切掉多少边：拿它和真做出来的结果对账。
+struct Plan {
+    width: usize,
+    height: usize,
+    trimmed: Trim,
+}
+
+fn plan(data: &[u8], orient: Orient) -> super::Result<Plan> {
+    let jpeg = parse::read(data)?;
+    let (width, height, trimmed) = xform::plan(jpeg.width, jpeg.height, &jpeg.components, orient)?;
+    let (width, height) = if orient.swaps_axes() {
+        (height, width)
+    } else {
+        (width, height)
+    };
+    Ok(Plan {
+        width,
+        height,
+        trimmed,
+    })
+}
+
+/// 变换会切掉的边（按变换之前的方向）。
+fn trimmed_by(data: &[u8], orient: Orient) -> Trim {
+    plan(data, orient).expect("算得出").trimmed
 }
 
 fn all() -> impl Iterator<Item = Orient> {
@@ -177,16 +204,24 @@ fn every_transform_matches_what_the_pixels_say() {
             };
             let p = plan(data, t).unwrap();
             assert_eq!(
-                (out.width, out.height, out.trimmed),
-                (p.width, p.height, p.trimmed),
+                (out.width, out.height),
+                (p.width, p.height),
                 "{name} {t:?}: 事先算的尺寸要与结果一致"
             );
+            // 切边之前的尺寸，就是原图按这个变换转过去之后在画面上的尺寸
+            let source = parse::read(data).unwrap();
+            let full = if t.swaps_axes() {
+                (source.height, source.width)
+            } else {
+                (source.width, source.height)
+            };
+            assert_eq!((out.full_width, out.full_height), full, "{name} {t:?}");
             let got = pixels(&out.data);
             assert_eq!((got.w, got.h), (out.width, out.height), "{name} {t:?}");
             // 期望：把结果变回来（得到切好边的原图），在像素上做一遍同样的变换。
             // 不直接拿原图比：色度子采样的图在切口处的上采样结果本来就和原图不同。
             let upright = transform(&out.data, t.inverse()).unwrap();
-            assert!(upright.trimmed.is_none(), "{name} {t:?}");
+            assert!(trimmed_by(&out.data, t.inverse()).is_none(), "{name} {t:?}");
             let want = pixels(&upright.data).transformed(t.exif());
             let (max, mean) = difference(&got, &want);
             // 只有 IDCT 取整与色度上采样的细微差别；真有错的话差距是几十上百
@@ -212,13 +247,9 @@ fn pictures_without_chroma_subsampling_match_the_original_pixels_even_when_trimm
         let original = pixels(data);
         for t in all() {
             let out = transform(data, t).unwrap();
+            let trim = trimmed_by(data, t);
             let kept = original
-                .cropped(
-                    0,
-                    0,
-                    original.w - out.trimmed.right,
-                    original.h - out.trimmed.bottom,
-                )
+                .cropped(0, 0, original.w - trim.right, original.h - trim.bottom)
                 .unwrap();
             let (max, mean) = difference(&pixels(&out.data), &kept.transformed(t.exif()));
             // 翻转只有个别像素差 1（IDCT 取整恰好落在一半上），转置多一点
@@ -241,11 +272,15 @@ fn a_transform_and_its_inverse_give_back_the_picture() {
             };
             let back = transform(&once.data, t.inverse()).unwrap();
             // 第一步可能切了边；第二步（逆变换）时那些边已经不在了，也就不会再切
-            assert!(back.trimmed.is_none(), "{name} {t:?}");
+            assert!(
+                trimmed_by(&once.data, t.inverse()).is_none(),
+                "{name} {t:?}"
+            );
             let got = parse::read(&back.data).unwrap();
+            let first_trim = trimmed_by(data, t);
             let want_size = (
-                original.width - once.trimmed.right,
-                original.height - once.trimmed.bottom,
+                original.width - first_trim.right,
+                original.height - first_trim.bottom,
             );
             assert_eq!((got.width, got.height), want_size, "{name} {t:?}");
             // 与“切好边的原图”逐块相同
@@ -269,9 +304,10 @@ fn aligned_pictures_lose_nothing_under_any_of_the_eight_transforms() {
     let data = fixture_named("b420-48x32");
     for t in all() {
         let out = transform(data, t).unwrap();
-        assert_eq!(out.trimmed, Trim::default(), "{t:?}");
         let (w, h) = if t.swaps_axes() { (32, 48) } else { (48, 32) };
         assert_eq!((out.width, out.height), (w, h), "{t:?}");
+        assert_eq!((out.full_width, out.full_height), (w, h), "{t:?}: 一点没切");
+        assert_eq!(trimmed_by(data, t), Trim::default(), "{t:?}");
     }
 }
 
@@ -349,7 +385,10 @@ fn awkward_sizes_are_trimmed_by_less_than_one_mcu() {
         let t = Orient::from_exif(exif);
         let out = transform(data, t).unwrap();
         assert_eq!((out.width, out.height), size, "方向 {exif}");
-        assert_eq!(out.trimmed, trim, "方向 {exif}");
+        assert_eq!(trimmed_by(data, t), trim, "方向 {exif}");
+        // 切边之前总是原图的整个画面
+        let full = if t.swaps_axes() { (45, 61) } else { (61, 45) };
+        assert_eq!((out.full_width, out.full_height), full, "方向 {exif}");
     }
     // 灰度图的 MCU 只有 8×8：61×45 → 切掉 5 列、5 行
     let gray = plan(fixture_named("g-61x45"), Orient::from_exif(3)).unwrap();
@@ -370,7 +409,11 @@ fn awkward_sizes_are_trimmed_by_less_than_one_mcu() {
 fn identity_keeps_the_whole_picture() {
     for (name, data) in FIXTURES {
         let out = transform(data, Orient::NONE).unwrap();
-        assert!(out.trimmed.is_none(), "{name}");
+        assert_eq!(
+            (out.width, out.height),
+            (out.full_width, out.full_height),
+            "{name}"
+        );
         let (a, b) = (parse::read(data).unwrap(), parse::read(&out.data).unwrap());
         assert_same_picture(name, &a, &b);
     }

@@ -19,6 +19,7 @@ mod keymap;
 mod loader;
 mod lossless;
 mod meta;
+mod origin;
 mod picture;
 mod platform;
 mod source;
