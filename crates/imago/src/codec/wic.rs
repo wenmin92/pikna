@@ -21,9 +21,9 @@ use windows::Win32::Graphics::Imaging::{
     GUID_ContainerFormatDds, GUID_ContainerFormatGif, GUID_ContainerFormatHeif,
     GUID_ContainerFormatIco, GUID_ContainerFormatJpeg, GUID_ContainerFormatPng,
     GUID_ContainerFormatTiff, GUID_ContainerFormatWebp, GUID_ContainerFormatWmp,
-    GUID_WICPixelFormat32bppPBGRA, IWICBitmapFrameDecode, IWICImagingFactory,
+    GUID_WICPixelFormat32bppPBGRA, IWICBitmapFrameDecode, IWICColorContext, IWICImagingFactory,
     IWICMetadataQueryReader, IWICPalette, WICBitmapDitherTypeNone, WICBitmapPaletteTypeCustom,
-    WICDecodeMetadataCacheOnDemand,
+    WICColorContextProfile, WICDecodeMetadataCacheOnDemand,
 };
 use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PROPVARIANT};
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
@@ -32,6 +32,7 @@ use windows::Win32::UI::Shell::SHCreateMemStream;
 
 use imago_raster::Bitmap;
 
+use super::icc::MAX_PROFILE;
 use super::{check_size, is_raw_ext, Decoded};
 use crate::platform::com::Apartment;
 
@@ -129,10 +130,60 @@ fn run(input: Input, ext: Option<&str>) -> windows::core::Result<Decoded> {
             orientation(&frame)
         };
         let ext_is_raw = ext.is_some_and(is_raw_ext);
-        Ok(Decoded::still(
+        let mut decoded = Decoded::still(
             format_name(&container, ext_is_raw),
             bmp.oriented(orientation),
-        ))
+        );
+        // WIC 的格式转换不做色彩管理；配置文件交给 `codec::load` 去换算
+        decoded.meta.icc = icc_profile(&factory, &frame);
+        Ok(decoded)
+    }
+}
+
+/// 一帧最多读几个颜色上下文。通常只有一个。
+const MAX_COLOR_CONTEXTS: u32 = 8;
+
+/// 帧里嵌的 ICC 配置文件（WIC 叫“颜色上下文”）。只在 EXIF 里标了 sRGB 或 Adobe RGB 的
+/// 没有配置文件的字节，不算。
+fn icc_profile(factory: &IWICImagingFactory, frame: &IWICBitmapFrameDecode) -> Option<Vec<u8>> {
+    // SAFETY: 缓冲区都是本函数里的局部变量，长度与传给 WIC 的一致；COM 对象由 windows 封装管理。
+    unsafe {
+        let mut count = 0u32;
+        frame.GetColorContexts(&mut [], &mut count).ok()?;
+        if !(1..=MAX_COLOR_CONTEXTS).contains(&count) {
+            return None;
+        }
+        let mut contexts: Vec<Option<IWICColorContext>> = (0..count)
+            .map(|_| factory.CreateColorContext().ok())
+            .collect();
+        let mut filled = 0u32;
+        frame.GetColorContexts(&mut contexts, &mut filled).ok()?;
+        contexts
+            .iter()
+            .take(filled as usize)
+            .flatten()
+            .find_map(|context| profile_bytes(context))
+    }
+}
+
+/// 颜色上下文里的配置文件内容；不是 ICC 配置文件的上下文（EXIF 色彩空间枚举）给 `None`。
+///
+/// # Safety
+/// 只能在 WIC 可用的线程（COM 已初始化）上调用。
+unsafe fn profile_bytes(context: &IWICColorContext) -> Option<Vec<u8>> {
+    // SAFETY: 缓冲区与长度对应；先问大小、再按大小取。
+    unsafe {
+        (context.GetType().ok()? == WICColorContextProfile).then_some(())?;
+        // 先给个空缓冲区：WIC 报“缓冲区不够”，同时把需要的大小写进 `len`
+        let mut len = 0u32;
+        let _ = context.GetProfileBytes(&mut [], &mut len);
+        if len == 0 || len as usize > MAX_PROFILE {
+            return None;
+        }
+        let mut bytes = vec![0u8; len as usize];
+        context.GetProfileBytes(&mut bytes, &mut len).ok()?;
+        bytes.truncate(len as usize);
+        Some(bytes)
     }
 }
 
@@ -373,6 +424,41 @@ mod tests {
         let b = decode(&rotated.0).unwrap().frames.remove(0).bmp;
         // 16x8 带方向 6（顺时针 90°），显示尺寸应为 8x16
         assert_eq!((b.w, b.h), (8, 16));
+    }
+
+    /// 嵌着的配置文件原样取出来，没有的就是没有——不会把 WIC 为“没标色彩”编造的上下文当配置文件。
+    #[test]
+    fn embedded_profiles_are_handed_over_as_they_are() {
+        let p3: &[u8] = include_bytes!("../../tests/fixtures/icc/DisplayP3-v4.icc");
+        let names = [
+            "p3.png",
+            "p3.jpg",
+            #[cfg(feature = "tiff")]
+            "p3.tif",
+        ];
+        for name in names {
+            let d = decode(&fixture(name)).unwrap();
+            assert_eq!(d.meta.icc.as_deref(), Some(p3), "{name}");
+        }
+        for name in ["quad.png", "gradient.jpg"] {
+            assert_eq!(decode(&fixture(name)).unwrap().meta.icc, None, "{name}");
+        }
+    }
+
+    /// 经 `load` 之后，系统解码器解出来的 P3 图像与内置解码器的结果一致：都换成了 sRGB。
+    #[test]
+    fn system_decoded_p3_images_are_converted_too() {
+        let direct = decode(&fixture("p3.png")).unwrap();
+        assert!(direct.meta.icc.is_some());
+        let converted = crate::codec::into_srgb(direct);
+        assert!(converted.meta.icc.is_none());
+        let builtin = load(&fixture("p3.png")).unwrap();
+        assert_close(
+            "p3.png",
+            &converted.frames[0].bmp,
+            &builtin.frames[0].bmp,
+            1,
+        );
     }
 
     #[test]

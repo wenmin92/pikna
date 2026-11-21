@@ -1,4 +1,5 @@
 //! 解码入口：按文件头（扩展名只做辅助）识别格式，输出预乘 ARGB 位图，可含多帧（动画）。
+//! 带 ICC 配置文件的图像在出口处统一换成 sRGB，后面的显示、编辑、保存都只面对 sRGB。
 //!
 //! 内置解码器是纯 Rust 实现，按特性开关编译，不依赖系统库；内置覆盖不到、
 //! 或内置解码失败时，交给系统的解码器：Windows 的 WIC（HEIC / AVIF / 相机原片 / JPEG XR 等，
@@ -11,6 +12,7 @@ pub(crate) mod exif;
 mod gif;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod heif;
+mod icc;
 #[cfg(target_os = "macos")]
 mod imageio;
 pub(crate) mod jpeg;
@@ -432,11 +434,31 @@ fn load_raw(path: &Path) -> Result<Decoded, String> {
     pick_raw(preview, || system(path))
 }
 
-/// 读取并解码一个文件。
+/// 色彩管理：带着 ICC 配置文件、而且不是 sRGB 的图像（手机照片的 Display P3、相机的 Adobe RGB 等）
+/// 在这里换成 sRGB。此后显示、编辑、保存都当它是 sRGB，所以也不再带那份配置文件。
+///
+/// 配置文件本来就是 sRGB、或者是认不出的（查找表型、CMYK 等），像素原样放过，配置文件仍跟着图走。
+/// 无损 JPEG 保存拷贝的是原文件的数据段，不经过这里的像素，不受影响。
+fn into_srgb(mut d: Decoded) -> Decoded {
+    let Some(conv) = d.meta.icc.as_deref().and_then(icc::to_srgb) else {
+        return d;
+    };
+    for frame in &mut d.frames {
+        conv.apply(&mut frame.bmp);
+    }
+    d.meta.icc = None;
+    d
+}
+
+/// 读取并解码一个文件，颜色统一换成 sRGB（见 [`into_srgb`]）。
 ///
 /// 相机原片见 [`pick_raw`]；HEIF / AVIF 等内置解码不了的格式直接交给系统解码器；
 /// 其余先用内置解码器，内置不认识或解码失败时再回退到系统解码器。
 pub fn load(path: &Path) -> Result<Decoded, String> {
+    load_as_is(path).map(into_srgb)
+}
+
+fn load_as_is(path: &Path) -> Result<Decoded, String> {
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
@@ -465,8 +487,12 @@ pub fn load(path: &Path) -> Result<Decoded, String> {
 
 /// 解码已经在内存里的数据（例如压缩包里读出的条目）。
 ///
-/// `name` 只用来取扩展名做辅助判断，路由规则与 [`load`] 相同。
+/// `name` 只用来取扩展名做辅助判断，路由规则与 [`load`] 相同；颜色同样统一换成 sRGB。
 pub fn load_bytes(data: &[u8], name: &str) -> Result<Decoded, String> {
+    load_bytes_as_is(data, name).map(into_srgb)
+}
+
+fn load_bytes_as_is(data: &[u8], name: &str) -> Result<Decoded, String> {
     let ext = name
         .rsplit('/')
         .next()

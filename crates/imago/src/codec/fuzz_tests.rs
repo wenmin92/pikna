@@ -271,8 +271,11 @@ fn fixtures() -> Vec<Sample> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let mut names: Vec<String> = fs::read_dir(&dir)
         .expect("样本目录读不了")
+        .map(|entry| entry.expect("样本目录项读不了"))
+        // 子目录（`icc/` 里的是配置文件，不是图）不算
+        .filter(|entry| entry.file_type().is_ok_and(|t| t.is_file()))
         .map(|entry| {
-            let name = entry.expect("样本目录项读不了").file_name();
+            let name = entry.file_name();
             name.into_string().expect("样本文件名不是 UTF-8")
         })
         .collect();
@@ -500,6 +503,8 @@ fn sane(d: &Decoded) -> Result<(), String> {
 fn exercise(data: &[u8], ext: Option<&str>) -> Result<(), String> {
     if let Ok(decoded) = decode_hint(data, ext) {
         sane(&decoded)?;
+        // 带着配置文件的图（连同被改坏的配置文件），换算色彩这一步也不能出岔子
+        sane(&super::into_srgb(decoded))?;
     }
     #[cfg(feature = "raw")]
     if let Ok(decoded) = super::raw::decode_bytes(data) {

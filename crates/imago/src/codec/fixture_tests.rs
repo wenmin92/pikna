@@ -295,6 +295,58 @@ fn jxl_container_with_unreadable_metadata_boxes_still_decodes() {
     assert_eq!(wrapped.px, bare.px);
 }
 
+// ---------- 色彩管理 ----------
+
+/// 同一张图——四个象限是不饱和的颜色——标着 Display P3、存成各种格式；
+/// `srgb-tagged.png` 是同样的颜色标着 sRGB。
+const AS_STORED: [u32; 4] = [0xFFC86432, 0xFF1E78DC, 0xFF5AA05A, 0xFFDCBEA0];
+/// 换成 sRGB 之后应有的颜色，黄金值来自 LittleCMS（相对色度、无黑点补偿）：
+/// (200,100,50)→(215,93,31)，(30,120,220)→(0,122,227)，(90,160,90)→(61,162,81)，(220,190,160)→(226,189,156)。
+const AS_SRGB: [u32; 4] = [0xFFD75D1F, 0xFF007AE3, 0xFF3DA251, 0xFFE2BD9C];
+
+#[test]
+fn display_p3_images_are_converted_to_srgb_when_loaded() {
+    let cases: &[(&[u8], &str, u32)] = &[
+        (fixture!("p3.png"), "p3.png", 1),
+        // JPEG 有损，平色块上的误差也有几级
+        (fixture!("p3.jpg"), "p3.jpg", 3),
+        #[cfg(feature = "tiff")]
+        (fixture!("p3.tif"), "p3.tif", 1),
+        #[cfg(feature = "webp")]
+        (fixture!("p3.webp"), "p3.webp", 1),
+    ];
+    for &(data, name, tolerance) in cases {
+        let d = super::load_bytes(data, name).unwrap();
+        assert!(d.meta.icc.is_none(), "{name}: 换算之后不该再带那份配置文件");
+        assert_quads(&still(d), AS_SRGB, tolerance);
+    }
+}
+
+#[test]
+fn the_decoders_themselves_leave_colors_alone() {
+    // 对照：只用内置解码器时，像素是文件里原样的数值，配置文件也还在——换算是 `load` 的事
+    let d = decode(fixture!("p3.png")).unwrap();
+    assert_eq!(d.meta.icc.as_deref().map(<[u8]>::len), Some(480));
+    assert_quads(&still(d), AS_STORED, 0);
+}
+
+#[test]
+fn srgb_tagged_images_are_not_touched() {
+    let d = super::load_bytes(fixture!("srgb-tagged.png"), "srgb-tagged.png").unwrap();
+    assert!(
+        d.meta.icc.is_some(),
+        "sRGB 的配置文件照旧带着，存出去时还写进去"
+    );
+    assert_quads(&still(d), AS_STORED, 0);
+}
+
+#[test]
+fn translucent_p3_pixels_keep_their_alpha_and_stay_premultiplied() {
+    let b = still(super::load_bytes(fixture!("p3-a.png"), "p3-a.png").unwrap());
+    // 左下 (90,160,90) α=128 → 换成 (61,162,81) 再预乘；右下全透明；预乘与反预乘来回各有舍入，容差给 2
+    assert_quads(&b, [AS_SRGB[0], AS_SRGB[1], 0x801F5129, 0], 2);
+}
+
 // ---------- 通用 ----------
 
 #[test]

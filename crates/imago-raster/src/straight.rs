@@ -6,11 +6,21 @@ use crate::{composite, Bitmap};
 
 /// 预乘分量 → 非预乘分量。alpha 为 0 时颜色没有意义，取 0。
 #[inline]
-fn unpremultiply(c: u32, a: u32) -> u8 {
+pub(crate) fn unpremultiply(c: u32, a: u32) -> u32 {
     match a {
-        255 => c as u8,
+        255 => c,
         0 => 0,
-        _ => ((c * 255 + a / 2) / a).min(255) as u8,
+        _ => ((c * 255 + a / 2) / a).min(255),
+    }
+}
+
+/// 非预乘分量 → 预乘分量。
+#[inline]
+pub(crate) fn premultiply(c: u32, a: u32) -> u32 {
+    if a == 255 {
+        c
+    } else {
+        (c * a + 127) / 255
     }
 }
 
@@ -21,9 +31,9 @@ impl Bitmap {
         for &p in &self.px[y * self.w..(y + 1) * self.w] {
             let a = p >> 24;
             out.extend_from_slice(&[
-                unpremultiply((p >> 16) & 0xFF, a),
-                unpremultiply((p >> 8) & 0xFF, a),
-                unpremultiply(p & 0xFF, a),
+                unpremultiply((p >> 16) & 0xFF, a) as u8,
+                unpremultiply((p >> 8) & 0xFF, a) as u8,
+                unpremultiply(p & 0xFF, a) as u8,
                 a as u8,
             ]);
         }

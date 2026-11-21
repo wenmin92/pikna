@@ -10,6 +10,7 @@ use ::tiff::tags::Tag;
 use ::tiff::ColorType;
 use imago_raster::Bitmap;
 
+use super::icc::MAX_PROFILE;
 use super::{check, check_size, fail, Decoded, Error, MAX_PIXELS};
 
 // `Limits` 带 #[non_exhaustive]，外部 crate 只能先取默认值再改字段
@@ -41,9 +42,17 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
         .ok()
         .flatten()
         .is_some_and(|v| v.first() == Some(&1));
+    // 嵌入的 ICC 配置文件（标签 34675）；读不出或大得离谱就当没有
+    let icc = dec
+        .find_tag_unsigned_vec::<u8>(Tag::IccProfile)
+        .ok()
+        .flatten()
+        .filter(|p| p.len() <= MAX_PROFILE);
     let samples = to_u8(dec.read_image().map_err(fail("TIFF"))?)?;
     let bmp = to_bitmap(w, h, color, &samples, premultiplied)?;
-    Ok(Decoded::still("TIFF", bmp.oriented(orientation)))
+    let mut d = Decoded::still("TIFF", bmp.oriented(orientation));
+    d.meta.icc = icc;
+    Ok(d)
 }
 
 /// 采样值 → 8 位（16 位取高字节）。

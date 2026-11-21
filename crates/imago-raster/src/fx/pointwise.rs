@@ -3,27 +3,8 @@
 //! 都在非预乘颜色上做：不透明像素直接改，半透明像素先还原、改完再预乘回去，alpha 不动。
 
 use super::Adjust;
+use crate::straight::{premultiply, unpremultiply};
 use crate::{par, Bitmap};
-
-/// 预乘分量 → 非预乘分量（`a` 不为 0）。
-#[inline]
-fn unpremultiply(c: u32, a: u32) -> u32 {
-    if a == 255 {
-        c
-    } else {
-        ((c * 255 + a / 2) / a).min(255)
-    }
-}
-
-/// 非预乘分量 → 预乘分量。
-#[inline]
-fn premultiply(c: u32, a: u32) -> u32 {
-    if a == 255 {
-        c
-    } else {
-        (c * a + 127) / 255
-    }
-}
 
 /// 对每个像素的非预乘颜色做 `f`（输入输出都是 0..=255），alpha 不变。
 fn map_rgb<F>(bmp: &Bitmap, f: F) -> Bitmap
