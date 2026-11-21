@@ -13,16 +13,16 @@ macro_rules! fixture {
     };
 }
 
-const RED: u32 = 0xFFFF0000;
-const BLUE: u32 = 0xFF0000FF;
-const GREEN: u32 = 0xFF00FF00;
-const WHITE: u32 = 0xFFFFFFFF;
+pub(super) const RED: u32 = 0xFFFF0000;
+pub(super) const BLUE: u32 = 0xFF0000FF;
+pub(super) const GREEN: u32 = 0xFF00FF00;
+pub(super) const WHITE: u32 = 0xFFFFFFFF;
 #[cfg(any(feature = "legacy", feature = "tiff"))]
 const BLACK: u32 = 0xFF000000;
 /// 左下绿色、alpha=128（预乘后）。
 const HALF_GREEN: u32 = 0x80008000;
 
-fn still(d: Decoded) -> Bitmap {
+pub(super) fn still(d: Decoded) -> Bitmap {
     assert_eq!(d.frames.len(), 1, "应为静态图像");
     d.frames.into_iter().next().unwrap().bmp
 }
@@ -38,14 +38,14 @@ fn quads(b: &Bitmap) -> [u32; 4] {
     [at(2, 1), at(13, 1), at(2, 6), at(13, 6)]
 }
 
-fn near(a: u32, b: u32, tol: u32) -> bool {
+pub(super) fn near(a: u32, b: u32, tol: u32) -> bool {
     (0..4).all(|i| {
         let s = i * 8;
         ((a >> s) & 0xFF).abs_diff((b >> s) & 0xFF) <= tol
     })
 }
 
-fn assert_quads(b: &Bitmap, expect: [u32; 4], tol: u32) {
+pub(super) fn assert_quads(b: &Bitmap, expect: [u32; 4], tol: u32) {
     let got = quads(b);
     for (i, (g, e)) in got.iter().zip(expect).enumerate() {
         assert!(
@@ -55,8 +55,8 @@ fn assert_quads(b: &Bitmap, expect: [u32; 4], tol: u32) {
     }
 }
 
-const OPAQUE: [u32; 4] = [RED, BLUE, GREEN, WHITE];
-const WITH_ALPHA: [u32; 4] = [RED, BLUE, HALF_GREEN, 0];
+pub(super) const OPAQUE: [u32; 4] = [RED, BLUE, GREEN, WHITE];
+pub(super) const WITH_ALPHA: [u32; 4] = [RED, BLUE, HALF_GREEN, 0];
 
 #[cfg(any(feature = "legacy", feature = "tiff", feature = "jxl"))]
 fn is_gray(p: u32) -> bool {

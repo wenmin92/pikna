@@ -32,40 +32,38 @@ impl Bitmap {
 
     /// 非预乘 RGBA8 → 预乘位图。
     pub fn from_rgba8(w: usize, h: usize, rgba: &[u8]) -> Self {
-        assert!(rgba.len() >= w * h * 4, "RGBA 数据不足");
-        let mut opaque = true;
-        let px = rgba[..w * h * 4]
-            .chunks_exact(4)
-            .map(|p| {
-                let a = p[3] as u32;
-                if a == 255 {
-                    0xFF00_0000 | (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32
-                } else {
-                    opaque = false;
-                    let m = |c: u8| (c as u32 * a + 127) / 255;
-                    a << 24 | m(p[0]) << 16 | m(p[1]) << 8 | m(p[2])
-                }
-            })
-            .collect();
-        Self { w, h, px, opaque }
+        Self::from_rgba8_rows(w, h, w * 4, rgba, false)
     }
 
     /// 已预乘 alpha 的 RGBA8（例如 TIFF 的 "associated alpha"）→ 位图。
     /// 颜色分量超过 alpha 的非法数据会被压到 alpha，保证预乘不变量。
     pub fn from_premul_rgba8(w: usize, h: usize, rgba: &[u8]) -> Self {
-        assert!(rgba.len() >= w * h * 4, "RGBA 数据不足");
-        let mut opaque = true;
-        let px = rgba[..w * h * 4]
-            .chunks_exact(4)
-            .map(|p| {
-                let a = p[3] as u32;
-                if a != 255 {
-                    opaque = false;
-                }
-                let c = |v: u8| (v as u32).min(a);
-                a << 24 | c(p[0]) << 16 | c(p[1]) << 8 | c(p[2])
-            })
-            .collect();
+        Self::from_rgba8_rows(w, h, w * 4, rgba, true)
+    }
+
+    /// RGBA8 → 位图，相邻两行的起点相隔 `stride` 字节：系统解码器给的缓冲区常在行尾补齐字节。
+    /// 最后一行后面的补齐可以不在 `rgba` 里。`premultiplied` 说明颜色分量是否已经乘过 alpha
+    /// （规则见 [`Bitmap::from_premul_rgba8`]）。
+    pub fn from_rgba8_rows(
+        w: usize,
+        h: usize,
+        stride: usize,
+        rgba: &[u8],
+        premultiplied: bool,
+    ) -> Self {
+        let row_bytes = w * 4;
+        assert!(stride >= row_bytes, "行距小于一行的字节数");
+        let needed = if h == 0 {
+            0
+        } else {
+            stride * (h - 1) + row_bytes
+        };
+        assert!(rgba.len() >= needed, "RGBA 数据不足");
+        let (px, opaque) = if premultiplied {
+            rgba_rows::<true>(w, h, stride, rgba)
+        } else {
+            rgba_rows::<false>(w, h, stride, rgba)
+        };
         Self { w, h, px, opaque }
     }
 
@@ -140,6 +138,37 @@ impl Bitmap {
             opaque: self.opaque,
         }
     }
+}
+
+/// [`Bitmap::from_rgba8_rows`] 的逐像素转换；`PREMUL` 为真表示输入已经预乘（颜色压到不超过 alpha）。
+/// 返回像素与“是否全部不透明”。调用方已核对过数据够长。
+fn rgba_rows<const PREMUL: bool>(
+    w: usize,
+    h: usize,
+    stride: usize,
+    rgba: &[u8],
+) -> (Vec<u32>, bool) {
+    let mut opaque = true;
+    let mut px = Vec::with_capacity(w * h);
+    for y in 0..h {
+        let row = &rgba[y * stride..y * stride + w * 4];
+        px.extend(row.chunks_exact(4).map(|p| {
+            let a = p[3] as u32;
+            if a == 255 {
+                return 0xFF00_0000 | (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32;
+            }
+            opaque = false;
+            let c = |v: u8| {
+                if PREMUL {
+                    (v as u32).min(a)
+                } else {
+                    (v as u32 * a + 127) / 255
+                }
+            };
+            a << 24 | c(p[0]) << 16 | c(p[1]) << 8 | c(p[2])
+        }));
+    }
+    (px, opaque)
 }
 
 #[inline(always)]
@@ -399,6 +428,52 @@ mod tests {
         assert_eq!(b.px[0], 0x64640000);
         let b = Bitmap::from_premul_rgba8(1, 1, &[1, 2, 3, 255]);
         assert!(b.opaque);
+    }
+
+    /// 2×2，行距 12 字节：每行 8 字节像素加 4 字节补齐；最后一行后面没有补齐。
+    const PADDED: [u8; 20] = [
+        10, 20, 30, 255, 40, 50, 60, 128, 9, 9, 9, 9, //
+        1, 2, 3, 255, 4, 5, 6, 0,
+    ];
+
+    #[test]
+    fn padding_at_the_end_of_rows_is_skipped() {
+        let b = Bitmap::from_rgba8_rows(2, 2, 12, &PADDED, false);
+        assert_eq!(b.px, [0xFF0A141E, 0x8014191E, 0xFF010203, 0]);
+        assert!(!b.opaque);
+        // 没有补齐的紧凑数据，结果与老的入口一致
+        let tight = [10, 20, 30, 255, 40, 50, 60, 128, 1, 2, 3, 255, 4, 5, 6, 0];
+        assert_eq!(Bitmap::from_rgba8(2, 2, &tight).px, b.px);
+        // 已预乘的：颜色压到 alpha 之内，alpha 为 0 的像素整个归零
+        let b = Bitmap::from_rgba8_rows(2, 2, 12, &PADDED, true);
+        assert_eq!(b.px, [0xFF0A141E, 0x8028323C, 0xFF010203, 0]);
+        assert_eq!(Bitmap::from_premul_rgba8(2, 2, &tight).px, b.px);
+    }
+
+    #[test]
+    fn rows_that_are_all_opaque_are_marked_opaque() {
+        let data = [
+            1, 2, 3, 255, 4, 5, 6, 255, 0, 0, 0, 0, 7, 8, 9, 255, 1, 1, 1, 255,
+        ];
+        let b = Bitmap::from_rgba8_rows(2, 2, 12, &data, false);
+        assert!(b.opaque);
+        assert_eq!(b.px, [0xFF010203, 0xFF040506, 0xFF070809, 0xFF010101]);
+        // 空图像不读任何数据
+        let empty = Bitmap::from_rgba8_rows(0, 0, 0, &[], false);
+        assert!(empty.px.is_empty() && empty.opaque);
+    }
+
+    #[test]
+    #[should_panic(expected = "行距小于一行")]
+    fn a_stride_shorter_than_a_row_is_refused() {
+        Bitmap::from_rgba8_rows(2, 1, 4, &[0; 8], false);
+    }
+
+    #[test]
+    #[should_panic(expected = "RGBA 数据不足")]
+    fn data_shorter_than_the_rows_need_is_refused() {
+        // 两行、行距 12：至少要 12 + 8 = 20 字节
+        Bitmap::from_rgba8_rows(2, 2, 12, &[0; 19], false);
     }
 
     #[test]

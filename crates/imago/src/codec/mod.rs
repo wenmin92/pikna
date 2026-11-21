@@ -1,13 +1,18 @@
 //! 解码入口：按文件头（扩展名只做辅助）识别格式，输出预乘 ARGB 位图，可含多帧（动画）。
 //!
 //! 内置解码器是纯 Rust 实现，按特性开关编译，不依赖系统库；内置覆盖不到、
-//! 或内置解码失败时，在 Windows 上回退到系统的 WIC 解码器
-//! （HEIC / AVIF / 相机原片等取决于系统里装了哪些编解码器）。
+//! 或内置解码失败时，交给系统的解码器：Windows 的 WIC（HEIC / AVIF / 相机原片 / JPEG XR 等，
+//! 取决于系统里装了哪些编解码器），macOS 的 ImageIO 与其他系统上运行时加载的 libheif
+//! （只管 HEIC / AVIF）。HEVC 与 AV1 的解码器背着专利、体积也大，不放进成品。
 
 mod anim;
 pub(crate) mod exif;
 #[cfg(feature = "gif")]
 mod gif;
+#[cfg(all(unix, not(target_os = "macos")))]
+mod heif;
+#[cfg(target_os = "macos")]
+mod imageio;
 pub(crate) mod jpeg;
 #[cfg(feature = "jxl")]
 mod jxl;
@@ -150,15 +155,19 @@ pub(crate) const RAW_EXTS: &[&str] = &[
     "pef", "ptx", "pxn", "raf", "raw", "rw2", "rwl", "sr2", "srf", "srw", "x3f",
 ];
 
-/// 其余只有系统解码器能处理的容器。
-const SYSTEM_EXTS: &[&str] = &["heic", "heif", "hif", "avif", "avifs", "jxr", "wdp", "hdp"];
+/// HEIF 家族：只有系统解码器能处理，但各平台都有——Windows 的 WIC、macOS 的 ImageIO、
+/// 其他系统上运行时加载的 libheif。
+const HEIF_EXTS: &[&str] = &["heic", "heif", "hif", "avif", "avifs"];
+
+/// JPEG XR：只有 Windows 的系统解码器认得。
+const JXR_EXTS: &[&str] = &["jxr", "wdp", "hdp"];
 
 fn is_raw_ext(ext: &str) -> bool {
     RAW_EXTS.contains(&ext)
 }
 
 fn is_system_ext(ext: &str) -> bool {
-    is_raw_ext(ext) || SYSTEM_EXTS.contains(&ext)
+    is_raw_ext(ext) || HEIF_EXTS.contains(&ext) || JXR_EXTS.contains(&ext)
 }
 
 const LEGACY_EXTS: &[&str] = &[
@@ -166,10 +175,10 @@ const LEGACY_EXTS: &[&str] = &[
 ];
 
 /// 当前构建能打开的全部扩展名（小写）：对话框过滤器与列目录共用同一份清单。
-/// 某个特性被关掉，对应格式的扩展名就不在里面；Windows 上系统解码器另外带来 HEIF / AVIF / JPEG XR
-/// 以及全部相机原片格式。
+/// 某个特性被关掉，对应格式的扩展名就不在里面；HEIF / AVIF 各平台都列（有没有解码器是运行时的事，
+/// 缺什么由打开时的错误提示说明）；Windows 上系统解码器另外带来 JPEG XR 以及全部相机原片格式。
 pub fn image_exts() -> impl Iterator<Item = &'static str> {
-    let groups: [(&[&str], bool); 8] = [
+    let groups: [(&[&str], bool); 9] = [
         (&["png", "apng", "jpg", "jpeg", "jpe", "jfif"], true),
         (&["gif"], cfg!(feature = "gif")),
         (&["webp"], cfg!(feature = "webp")),
@@ -177,7 +186,8 @@ pub fn image_exts() -> impl Iterator<Item = &'static str> {
         (&["tif", "tiff"], cfg!(feature = "tiff")),
         (&["jxl"], cfg!(feature = "jxl")),
         (RAW_EXTS, cfg!(feature = "raw") || cfg!(windows)),
-        (SYSTEM_EXTS, cfg!(windows)),
+        (HEIF_EXTS, true),
+        (JXR_EXTS, cfg!(windows)),
     ];
     groups
         .into_iter()
@@ -196,6 +206,47 @@ const JPEG_MAGIC: &[u8] = &[0xFF, 0xD8, 0xFF];
 const JXL_BOX_MAGIC: &[u8] = &[
     0, 0, 0, 0x0C, b'J', b'X', b'L', b' ', 0x0D, 0x0A, 0x87, 0x0A,
 ];
+
+/// HEIF 家族的图像用哪种编码压缩：缺解码插件时，据此提示该装哪一个。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum HeifCodec {
+    /// HEVC（H.265）：HEIC。
+    Hevc,
+    /// AV1：AVIF。
+    Av1,
+    /// 其他（JPEG、JPEG 2000……），或者从品牌看不出来。
+    Other,
+}
+
+/// 文件头是 HEIF 家族的 `ftyp` 盒子（主品牌属于图像家族）就给出它的编码，不是就 `None`。
+/// 编码看主品牌，也看后面列出的兼容品牌：有的 AVIF 主品牌是通用的 `mif1`，`avif` 只在兼容品牌里。
+pub(crate) fn heif_codec(data: &[u8]) -> Option<HeifCodec> {
+    const HEVC: &[&[u8; 4]] = &[
+        b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"hevm", b"hevs",
+    ];
+    const AV1: &[&[u8; 4]] = &[b"avif", b"avis"];
+    const GENERIC: &[&[u8; 4]] = &[b"mif1", b"msf1"];
+    let is = |list: &[&[u8; 4]], brand: &[u8]| list.iter().any(|b| &b[..] == brand);
+
+    if data.get(4..8) != Some(b"ftyp") {
+        return None;
+    }
+    let major = data.get(8..12)?;
+    if !(is(HEVC, major) || is(AV1, major) || is(GENERIC, major)) {
+        return None;
+    }
+    // 盒子的前 16 个字节是大小、`ftyp`、主品牌与次版本号，其后每 4 个字节一个兼容品牌
+    let size = u32::from_be_bytes(data.get(..4)?.try_into().ok()?) as usize;
+    let compatible = data.get(16..size.min(data.len())).unwrap_or_default();
+    let brands = || std::iter::once(major).chain(compatible.chunks_exact(4));
+    Some(if brands().any(|b| is(AV1, b)) {
+        HeifCodec::Av1
+    } else if brands().any(|b| is(HEVC, b)) {
+        HeifCodec::Hevc
+    } else {
+        HeifCodec::Other
+    })
+}
 
 /// 按文件头识别格式；TGA 没有文件头，只能参考扩展名。
 #[cfg_attr(not(feature = "legacy"), allow(unused_variables))]
@@ -259,17 +310,8 @@ fn sniff(data: &[u8], ext: Option<&str>) -> Option<Kind> {
         }
     }
     // ISO BMFF：HEIC / HEIF / AVIF
-    if data.get(4..8) == Some(b"ftyp") {
-        const BRANDS: &[&[u8; 4]] = &[
-            b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"hevm", b"hevs", b"mif1",
-            b"msf1", b"avif", b"avis",
-        ];
-        if data
-            .get(8..12)
-            .is_some_and(|b| BRANDS.iter().any(|x| &x[..] == b))
-        {
-            return Some(Kind::System);
-        }
+    if heif_codec(data).is_some() {
+        return Some(Kind::System);
     }
     // JPEG XR
     if data.starts_with(&[b'I', b'I', 0xBC]) {
@@ -307,9 +349,18 @@ fn system(path: &Path) -> Result<Decoded, String> {
     wic::decode(path)
 }
 
+/// 非 Windows：只有 HEIF 家族有系统解码器。相机原片与 JPEG XR 都没有，也就不必白读一遍文件。
 #[cfg(not(windows))]
-fn system(_path: &Path) -> Result<Decoded, String> {
-    Err("无法识别的图像格式".into())
+fn system(path: &Path) -> Result<Decoded, String> {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    if !ext.as_deref().is_some_and(|e| HEIF_EXTS.contains(&e)) {
+        return Err("无法识别的图像格式".into());
+    }
+    let data = std::fs::read(path).map_err(|e| format!("读取失败: {e}"))?;
+    system_bytes(&data, ext.as_deref())
 }
 
 #[cfg(windows)]
@@ -317,9 +368,34 @@ fn system_bytes(data: &[u8], ext: Option<&str>) -> Result<Decoded, String> {
     wic::decode_bytes(data, ext)
 }
 
+/// 非 Windows：按文件头认 HEIF 家族，其余的系统解码器也不认识。
 #[cfg(not(windows))]
-fn system_bytes(_data: &[u8], _ext: Option<&str>) -> Result<Decoded, String> {
-    Err("无法识别的图像格式".into())
+fn system_bytes(data: &[u8], _ext: Option<&str>) -> Result<Decoded, String> {
+    match heif_codec(data) {
+        Some(codec) => system_heif(data, codec),
+        None => Err("无法识别的图像格式".into()),
+    }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn system_heif(data: &[u8], codec: HeifCodec) -> Result<Decoded, String> {
+    heif::decode(data, codec)
+}
+
+#[cfg(target_os = "macos")]
+fn system_heif(data: &[u8], codec: HeifCodec) -> Result<Decoded, String> {
+    imageio::decode(data, codec)
+}
+
+/// 内置解码器没能解开 `path`（内容已经读进了 `data`）之后，回退到系统解码器。
+#[cfg(windows)]
+fn system_fallback(path: &Path, _data: &[u8], _ext: Option<&str>) -> Result<Decoded, String> {
+    wic::decode(path)
+}
+
+#[cfg(not(windows))]
+fn system_fallback(_path: &Path, data: &[u8], ext: Option<&str>) -> Result<Decoded, String> {
+    system_bytes(data, ext)
 }
 
 /// 相机原片：内嵌预览够大就直接用（瞬间打开，各平台一致）；太小或没有，
@@ -375,7 +451,7 @@ pub fn load(path: &Path) -> Result<Decoded, String> {
     let data = std::fs::read(path).map_err(|e| format!("读取失败: {e}"))?;
     match decode_hint(&data, ext) {
         Ok(d) => Ok(d),
-        Err(first) => match system(path) {
+        Err(first) => match system_fallback(path, &data, ext) {
             Ok(d) => Ok(d),
             Err(sys) => Err(match first {
                 // 内置不认识：系统给出的原因更有参考价值
@@ -508,6 +584,57 @@ mod tests {
         assert_eq!(sniff(&mp4, None), None);
     }
 
+    /// 一个只有 `ftyp` 盒子的文件头：主品牌与兼容品牌。
+    fn ftyp(major: &[u8; 4], compatible: &[&[u8; 4]]) -> Vec<u8> {
+        let mut b = ((16 + 4 * compatible.len()) as u32).to_be_bytes().to_vec();
+        b.extend_from_slice(b"ftyp");
+        b.extend_from_slice(major);
+        b.extend_from_slice(&[0; 4]);
+        for brand in compatible {
+            b.extend_from_slice(*brand);
+        }
+        b
+    }
+
+    #[test]
+    fn heif_codec_comes_from_the_brands() {
+        let hevc = Some(HeifCodec::Hevc);
+        let av1 = Some(HeifCodec::Av1);
+        assert_eq!(heif_codec(&ftyp(b"heic", &[b"mif1", b"heic"])), hevc);
+        assert_eq!(heif_codec(&ftyp(b"avif", &[b"mif1", b"miaf"])), av1);
+        // 主品牌是通用的 mif1 / msf1：编码要看兼容品牌
+        assert_eq!(heif_codec(&ftyp(b"mif1", &[b"miaf", b"avif"])), av1);
+        assert_eq!(heif_codec(&ftyp(b"msf1", &[b"hevc"])), hevc);
+        // 看不出编码
+        assert_eq!(
+            heif_codec(&ftyp(b"mif1", &[b"miaf"])),
+            Some(HeifCodec::Other)
+        );
+        assert_eq!(heif_codec(&ftyp(b"msf1", &[])), Some(HeifCodec::Other));
+        // 主品牌不属于图像家族（MP4、QuickTime……）：兼容品牌再像也不算
+        assert_eq!(heif_codec(&ftyp(b"isom", &[b"avif"])), None);
+        assert_eq!(heif_codec(&ftyp(b"qt  ", &[])), None);
+    }
+
+    #[test]
+    fn heif_codec_survives_malformed_headers() {
+        assert_eq!(heif_codec(b""), None);
+        assert_eq!(heif_codec(b"\0\0\0\x10ftyp"), None);
+        let intact = ftyp(b"heic", &[b"mif1"]);
+        // 盒子大小比数据长、比头还短、或是 0 / 1（“延伸到文件末尾”“64 位大小”的写法）：
+        // 只认主品牌与实际存在的兼容品牌，不越界
+        for size in [u32::MAX, 0xFFFF, 2, 0, 1] {
+            let mut data = intact.clone();
+            data[..4].copy_from_slice(&size.to_be_bytes());
+            assert_eq!(heif_codec(&data), Some(HeifCodec::Hevc), "大小 {size}");
+        }
+        // 兼容品牌区末尾不足 4 字节的零头直接丢掉
+        let mut ragged = ftyp(b"mif1", &[b"avif"]);
+        ragged.push(b'x');
+        ragged[..4].copy_from_slice(&21u32.to_be_bytes());
+        assert_eq!(heif_codec(&ragged), Some(HeifCodec::Av1));
+    }
+
     fn blank(w: usize, h: usize, format: &'static str) -> Decoded {
         Decoded::still(
             format,
@@ -548,10 +675,15 @@ mod tests {
         }
         assert!(!is_image_ext("txt"));
         assert!(!is_image_ext(""));
-        // 相机原片靠内嵌预览（raw 特性）或系统解码器；HEIC 等只有系统解码器能处理
+        // 相机原片靠内嵌预览（raw 特性）或系统解码器；HEIF 家族各平台都有系统解码器，
+        // JPEG XR 只有 Windows 有
         assert_eq!(is_image_ext("dng"), cfg!(windows) || cfg!(feature = "raw"));
-        assert_eq!(is_image_ext("HEIC"), cfg!(windows));
+        for e in ["HEIC", "heif", "avif", "avifs"] {
+            assert!(is_image_ext(e), "{e}");
+        }
+        assert_eq!(is_image_ext("jxr"), cfg!(windows));
         assert!(is_system_ext("cr2") && is_system_ext("avif") && !is_system_ext("jpg"));
+        assert!(is_system_ext("jxr") && is_system_ext("hif"));
     }
 
     #[test]

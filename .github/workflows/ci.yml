@@ -110,7 +110,16 @@ jobs:
       - name: Clippy (no optional features)
         run: cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings
 
+      # HEIC / AVIF 靠系统里的 libheif 解码（运行时才加载，不链接）。库与 HEVC、AV1 两种解码插件
+      # 都装上，并要求测试里缺了就失败（IMAGO_REQUIRE_HEIF），免得悄悄跳过
+      - name: libheif
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libheif1 libheif-plugin-aomdec libheif-plugin-libde265
+
       - name: Test
+        env:
+          IMAGO_REQUIRE_HEIF: "1"
         run: cargo test --locked --workspace
 
       # 同样的代码，Linux 的可执行文件天生比 Windows 的大约 1.3 MiB：ELF 的栈展开信息（.eh_frame 等）
@@ -162,6 +171,9 @@ jobs:
       - name: Third-party notices
         run: python3 tools/gen-notices.py
 
+      # HEIC / AVIF 交给系统的 ImageIO，runner 的系统都支持，所以解不开就算失败
       - name: Test
         continue-on-error: true
+        env:
+          IMAGO_REQUIRE_HEIF: "1"
         run: cargo test --locked --workspace
