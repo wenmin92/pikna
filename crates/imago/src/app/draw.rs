@@ -9,6 +9,7 @@ use super::{
     App, Flash, Modal, Toast, ToastKind, BORDER_WIDTH, INFO_TOAST, LOADING_HINT_DELAY, ZOOM_TOAST,
 };
 use crate::ui::canvas::Canvas;
+use crate::ui::navigator;
 use crate::ui::overlay::{self, Tone};
 
 impl App {
@@ -112,7 +113,10 @@ impl App {
     }
 
     pub(super) fn redraw(&mut self) {
-        // 先备好要叠加的文字（只读 self），再去借画布
+        // 缩放、换图之后图可能不再需要导航：先收掉过时的小窗
+        self.nav_validate();
+        // 先备好要叠加的文字与小窗（只读 self），再去借画布
+        let nav = self.nav_paint();
         let bar = self.bar();
         let notice = self.notice_content();
         let look = self.toolbar_look();
@@ -163,6 +167,9 @@ impl App {
         }
         if let Some(tool) = self.tool.as_mut() {
             tool.paint(&mut canvas, &mut self.text, em, &self.view);
+        }
+        if let Some(nav) = &nav {
+            navigator::draw(&mut canvas, &nav.lay, &nav.thumb, nav.vp, em);
         }
         self.chrome.draw(&mut canvas, &mut self.text, em, look);
         // 菜单盖在最上面

@@ -71,6 +71,10 @@ impl App {
         if self.tool_pointer_moved() {
             return;
         }
+        // 导航小窗：指针碰到右上角就弹出；正拖着小窗时图像跟着滚动或缩放
+        if self.nav_moved() {
+            return;
+        }
         // 拖动图像时指针扫过顶边不该弹出工具栏
         let panning = matches!(self.drag, Drag::Panning { .. });
         let (lay, hot) = (self.toolbar_layout(), toolbar::hot_zone(self.em()));
@@ -161,13 +165,20 @@ impl App {
             (Button::Left, ElementState::Pressed) => self.left_pressed(el),
             (Button::Left, ElementState::Released) => self.left_released(el),
             // 右键既能点（弹菜单）也能拖（滚动图像）：按下先等着，松开时才分得出
+            // （按在导航小窗上例外：那里右键上下拖是缩放，直接归小窗）
             (Button::Right, ElementState::Pressed) => {
-                self.drag = Drag::Pending {
-                    button,
-                    start: self.cursor,
+                if !self.nav_pressed(button) {
+                    self.drag = Drag::Pending {
+                        button,
+                        start: self.cursor,
+                    }
                 }
             }
-            (Button::Right, ElementState::Released) => self.drag_button_released(el, button),
+            (Button::Right, ElementState::Released) => {
+                if !self.nav_released(button) {
+                    self.drag_button_released(el, button)
+                }
+            }
             // 其余的键不能拖，按下就触发
             (Button::Middle | Button::Back | Button::Forward, ElementState::Pressed) => {
                 self.fire(el, Trigger::Click(button, self.held()));
@@ -188,6 +199,10 @@ impl App {
                 self.chrome.press(action);
                 self.request_redraw();
             }
+            return;
+        }
+        // 按在导航小窗上：拖动归小窗，不参与图像拖动与双击判定
+        if self.nav_pressed(Button::Left) {
             return;
         }
         // 画面上的编辑交互（裁剪框）
@@ -212,7 +227,7 @@ impl App {
     }
 
     fn left_released(&mut self, el: &ActiveEventLoop) {
-        if self.tool_released() {
+        if self.tool_released() || self.nav_released(Button::Left) {
             return;
         }
         if let Some(action) = self.chrome.release() {

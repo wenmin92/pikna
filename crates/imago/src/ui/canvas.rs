@@ -87,6 +87,20 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// 把不透明的像素块（`w`×`h`，`0xAARRGGBB`）原样拷到 `(x, y)`，超出画布的部分裁掉。
+    pub fn blit(&mut self, x: i32, y: i32, w: usize, h: usize, px: &[u32]) {
+        debug_assert!(px.len() >= w * h);
+        let Some((x0, y0, x1, y1)) = self.clip(x, y, w, h) else {
+            return;
+        };
+        let sx = (x0 as i64 - x as i64) as usize;
+        for py in y0..y1 {
+            let sy = (py as i64 - y as i64) as usize;
+            let src = sy * w + sx;
+            self.buf[py * self.w + x0..py * self.w + x1].copy_from_slice(&px[src..src + (x1 - x0)]);
+        }
+    }
+
     pub fn fill_rect(&mut self, x: i32, y: i32, w: usize, h: usize, color: u32) {
         let Some((x0, y0, x1, y1)) = self.clip(x, y, w, h) else {
             return;
@@ -211,6 +225,32 @@ mod tests {
         assert_eq!(buf[buf.len() - 1], 0xFFFFFFFF);
         assert_eq!(buf[5], BG);
         assert_eq!(buf[2 * 6 + 3], BG);
+    }
+
+    #[test]
+    fn blit_copies_pixels_and_clips_to_canvas() {
+        let block: Vec<u32> = (0..12).map(|i| 0xFF000000 | i).collect(); // 4 列 × 3 行
+        let mut buf = vec![BG; 6 * 4];
+        let mut c = Canvas::new(&mut buf, 6, 4);
+        c.blit(1, 1, 4, 3, &block);
+        assert_eq!(buf[6 + 1], 0xFF000000, "块的第一个像素落在 (1,1)");
+        assert_eq!(buf[3 * 6 + 4], 0xFF00000B, "块的最后一个像素落在 (4,3)");
+        assert_eq!(buf[0], BG, "块外面的像素不动");
+
+        // 左上角超出画布：只留下落在画布里的那部分，且对得上块里的像素
+        let mut buf = vec![BG; 6 * 4];
+        let mut c = Canvas::new(&mut buf, 6, 4);
+        c.blit(-2, -1, 4, 3, &block);
+        assert_eq!(buf[0], 0xFF000006, "块的第 2 行第 3 列落在画布 (0,0)");
+        assert_eq!(buf[6 + 1], 0xFF00000B);
+        assert_eq!(buf[2], BG);
+
+        // 右下角超出画布，以及完全在外面，都不 panic
+        let mut c = Canvas::new(&mut buf, 6, 4);
+        c.blit(4, 3, 4, 3, &block);
+        c.blit(50, 50, 4, 3, &block);
+        assert_eq!(buf[3 * 6 + 4], 0xFF000000);
+        assert_eq!(buf[3 * 6 + 5], 0xFF000001);
     }
 
     #[test]

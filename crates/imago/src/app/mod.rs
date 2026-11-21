@@ -7,6 +7,7 @@
 //! - 左键拖动图像 = 移动窗口；右键拖动 = 滚动图像；右键单击 = 菜单；
 //! - 左键双击 = 退出；
 //! - 指针碰到窗口顶边时露出工具栏，离开后自动收起；
+//! - 图比窗口大时，指针移到窗口右上角弹出导航小窗：左键拖动滚动图像，右键上下拖动缩放；
 //! - 全屏时窗口固定为整块显示器，左键也能拖动图像，双击退出全屏；
 //! - 交互期间用快速重采样，停手后补一次高质量重采样。
 //!
@@ -24,6 +25,7 @@ mod draw;
 mod editing;
 mod handover;
 mod input;
+mod navigator;
 mod popup;
 mod save;
 mod settings;
@@ -65,6 +67,7 @@ use crate::view::View;
 use self::chrome::Chrome;
 use self::dialog::Dialog;
 use self::editing::{Modal, Pending};
+use self::navigator::Navigator;
 use self::popup::Popup;
 use self::tools::{Preview, Tool};
 
@@ -209,6 +212,8 @@ pub struct App {
     view_pristine: bool,
     /// 自动隐藏的工具栏。
     chrome: Chrome,
+    /// 图比窗口大时，右上角弹出的导航小窗。
+    nav: Navigator,
     cursor: (f64, f64),
     inside: bool,
     mods: ModifiersState,
@@ -324,6 +329,7 @@ impl App {
             fullscreen: false,
             view_pristine: true,
             chrome: Chrome::default(),
+            nav: Navigator::default(),
             cursor: (0.0, 0.0),
             inside: false,
             mods: ModifiersState::empty(),
@@ -459,6 +465,7 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::CursorLeft { .. } => {
                 self.inside = false;
                 self.chrome.on_leave(Instant::now());
+                self.nav.on_leave(Instant::now());
                 self.request_redraw();
             }
             WindowEvent::CursorMoved { position, .. } => {
@@ -505,6 +512,9 @@ impl ApplicationHandler<UserEvent> for App {
         if self.chrome.tick(now) {
             self.request_redraw();
         }
+        if self.nav.tick(now) {
+            self.request_redraw();
+        }
         if self.loading_due().is_some_and(|t| now >= t) {
             self.on_loading_slow();
         }
@@ -520,6 +530,7 @@ impl ApplicationHandler<UserEvent> for App {
             self.loading_due(),
             self.busy_due(),
             self.chrome.wake_at(),
+            self.nav.wake_at(),
         ]
         .into_iter()
         .flatten()
