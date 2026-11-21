@@ -28,6 +28,11 @@ strip = true
 [profile.release.package.imago-raster]
 opt-level = 3
 
+# LZMA / LZMA2 解码（7z、.tar.xz）也是热循环：按体积优化时约 25 MB/s，按速度优化约 31 MB/s（快 20%），
+# 体积只多几 KB。几百 MB 的固实压缩包翻到最后一页要从头解到那里，这点速度很值。
+[profile.release.package.lzma-rust2]
+opt-level = 3
+
 # 调试版与测试里，第三方库（解码器、压缩库）与像素热循环也按速度优化：图像解码在未优化的版本里
 # 要慢几十倍，模糊测试要解几万份数据，不优化的话光一个 JPEG XL 样本就要跑近一分钟。
 # 其余自己的代码仍保持 opt-level=0，方便调试；溢出检查等断言也照旧开着。

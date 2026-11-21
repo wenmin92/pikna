@@ -20,7 +20,8 @@ $combos = @(
     @{ Name = "+ jxl";             Features = "jxl" },
     @{ Name = "+ raw";             Features = "raw" },
     @{ Name = "+ rar";             Features = "rar" },
-    @{ Name = "all (default)";     Features = "gif,webp,legacy,tiff,jxl,raw,rar" }
+    @{ Name = "+ sevenz";          Features = "sevenz" },
+    @{ Name = "all (default)";     Features = "gif,webp,legacy,tiff,jxl,raw,rar,sevenz" }
 )
 
 $exe = Join-Path $TargetDir "release\imago.exe"

@@ -12,11 +12,12 @@
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use memmap2::Mmap;
 use rar_codec::{Archive, Entry, EntryKind, Error, SolidState};
 
+use super::slot::Slot;
 use super::{is_image_entry, names, Stamp};
 
 /// 单个条目解压后的上限，与 ZIP 一致。
@@ -152,7 +153,7 @@ pub fn cached(path: &Path, stamp: Option<Stamp>) -> Option<Arc<Opened>> {
 pub fn open_cached(path: &Path, stamp: Option<Stamp>) -> Result<Arc<Opened>, String> {
     let opened = Arc::new(open(path, is_image_entry)?);
     if let Some(stamp) = stamp {
-        CURRENT.put(stamp, opened.clone());
+        CURRENT.put(path, stamp, opened.clone());
     }
     Ok(opened)
 }
@@ -165,39 +166,7 @@ pub fn release_idle() {
 }
 
 /// 全进程共用的最近一个压缩包：所有解码线程用同一个解码器，固实压缩包才不会各解各的。
-static CURRENT: Slot = Slot::new();
-
-/// 单槽缓存：路径、指纹都对得上才算命中。
-struct Slot(Mutex<Option<Current>>);
-
-struct Current {
-    stamp: Stamp,
-    opened: Arc<Opened>,
-}
-
-impl Slot {
-    const fn new() -> Self {
-        Self(Mutex::new(None))
-    }
-
-    fn lock(&self) -> MutexGuard<'_, Option<Current>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn get(&self, path: &Path, stamp: Stamp) -> Option<Arc<Opened>> {
-        let slot = self.lock();
-        let current = slot.as_ref()?;
-        (current.stamp == stamp && current.opened.path == path).then(|| current.opened.clone())
-    }
-
-    fn current(&self) -> Option<Arc<Opened>> {
-        self.lock().as_ref().map(|c| c.opened.clone())
-    }
-
-    fn put(&self, stamp: Stamp, opened: Arc<Opened>) {
-        *self.lock() = Some(Current { stamp, opened });
-    }
-}
+static CURRENT: Slot<Opened> = Slot::new();
 
 /// 打开压缩包，清单只留下 `keep` 认可的名字。打开时用的解码器马上放掉：
 /// 清单建好之后，要读哪一张才有必要再开。
@@ -673,7 +642,7 @@ mod tests {
         let file = TempFile::new("rar5-cache.rar", &rar5(&[("a.png", b"1")]));
         let stamp = stamp_of(file.path()).unwrap();
         let first = Arc::new(open(file.path(), any).unwrap());
-        slot.put(stamp, first.clone());
+        slot.put(file.path(), stamp, first.clone());
         assert!(Arc::ptr_eq(&slot.get(file.path(), stamp).unwrap(), &first));
 
         // 换一个路径或指纹都不命中
@@ -685,7 +654,7 @@ mod tests {
 
         // 换成新的之后，旧的就不在槽里了
         let second = Arc::new(open(file.path(), any).unwrap());
-        slot.put(changed, second.clone());
+        slot.put(file.path(), changed, second.clone());
         assert!(Arc::ptr_eq(&slot.current().unwrap(), &second));
         assert!(slot.get(file.path(), changed).is_some());
     }

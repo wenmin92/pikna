@@ -179,18 +179,20 @@ pub const FAMILIES: &[Family] = &[
     Family {
         id: "comic",
         label: "漫画压缩包",
-        exts: &["cbz", "cbr"],
+        exts: &["cbz", "cbr", "cb7", "cbt"],
         mimes: &[
             "application/vnd.comicbook+zip",
             "application/vnd.comicbook-rar",
             "application/x-cbz",
             "application/x-cbr",
+            "application/x-cb7",
+            "application/x-cbt",
         ],
     },
 ];
 
 /// 这个构建打得开、因此该登记的扩展名，按类别分好；一个也没有的类别不出现。
-/// 漫画压缩包只登记 CBZ / CBR——ZIP 与 RAR 通常另有归属，不去抢。
+/// 漫画压缩包只登记 CBZ / CBR / CB7 / CBT——ZIP、RAR、7z、TAR 通常另有归属，不去抢。
 pub fn enabled_families() -> Vec<(&'static Family, Vec<&'static str>)> {
     let comics = archive::archive_exts().filter(|e| e.starts_with("cb"));
     let enabled: Vec<&'static str> = codec::image_exts().chain(comics).collect();
@@ -281,8 +283,10 @@ mod tests {
         let comics = archive::archive_exts().filter(|e| e.starts_with("cb"));
         let openable: HashSet<&str> = codec::image_exts().chain(comics).collect();
         assert_eq!(listed, openable);
-        // 压缩包的 ZIP / RAR 本身不在其中
-        assert!(!listed.contains("zip") && !listed.contains("rar"));
+        // 压缩包本身（ZIP、RAR、7z、TAR）不在其中
+        for ext in ["zip", "rar", "7z", "tar", "tgz", "txz"] {
+            assert!(!listed.contains(ext), "{ext}");
+        }
     }
 
     #[test]

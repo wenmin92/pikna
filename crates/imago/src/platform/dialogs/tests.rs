@@ -157,6 +157,18 @@ fn applescript_quotes_what_needs_quoting_and_runs_inside_system_events() {
         lines[2],
         "POSIX path of (choose file with prompt \"打开图像或压缩包\" of type {\"jpg\", \"png\"})"
     );
+    // 双扩展名只取最后一段，重复的合并
+    let lines = osascript_lines(&Request::Open {
+        filters: vec![filter(
+            "全部",
+            &["jpg", "tgz", "tar.gz", "gz", "tar.xz", "7z"],
+        )],
+        current: None,
+    });
+    assert_eq!(
+        lines[2],
+        "POSIX path of (choose file with prompt \"打开图像或压缩包\" of type {\"jpg\", \"tgz\", \"gz\", \"xz\", \"7z\"})"
+    );
     // 默认位置是正看着的文件所在的文件夹
     let lines = osascript_lines(&Request::Open {
         filters: vec![],

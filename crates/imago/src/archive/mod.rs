@@ -1,12 +1,23 @@
 //! 压缩包里的图像：列出条目、读取条目。
 //!
-//! 内置 ZIP / CBZ（自写的读取器）与 RAR / CBR（`vendor/rar-codec`）；7z、TAR 等之后接入同一组接口。
+//! 内置 ZIP / CBZ（自写的读取器）、RAR / CBR（`vendor/rar-codec`）、7z / CB7 与 TAR / CBT（含 gzip、xz 压缩的；
+//! 都是自写的读取器，LZMA 交给 `lzma-rust2`）。
+//!
+//! 三种解码方式：ZIP 的条目各自独立，直接跳过去读；RAR 带固实状态，解码器全进程共用一个，放在 [`rar`]；
+//! 7z 与压缩过的 TAR 是“流里的一段”，用 [`seq`] 里的游标顺着解。
 
 mod names;
 #[cfg(feature = "rar")]
 mod rar;
+mod seq;
+#[cfg(feature = "sevenz")]
+mod sevenz;
+mod slot;
+mod tar;
 #[cfg(test)]
 pub(crate) mod testkit;
+#[cfg(feature = "sevenz")]
+mod xz;
 mod zip;
 
 use std::cell::RefCell;
@@ -14,28 +25,63 @@ use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-#[cfg(feature = "rar")]
 use std::sync::Arc;
 use std::time::SystemTime;
 
 use crate::codec;
 use crate::folder::natural_cmp;
 
-#[cfg(feature = "rar")]
-const EXTS: &[&str] = &["zip", "cbz", "rar", "cbr"];
-#[cfg(not(feature = "rar"))]
-const EXTS: &[&str] = &["zip", "cbz"];
+/// 能当作压缩包打开的扩展名（小写）；带点的（`tar.gz`）看文件名的结尾。
+const EXTS: &[&str] = &[
+    "zip",
+    "cbz",
+    #[cfg(feature = "rar")]
+    "rar",
+    #[cfg(feature = "rar")]
+    "cbr",
+    #[cfg(feature = "sevenz")]
+    "7z",
+    #[cfg(feature = "sevenz")]
+    "cb7",
+    "tar",
+    "cbt",
+    "tgz",
+    "tar.gz",
+    #[cfg(feature = "sevenz")]
+    "txz",
+    #[cfg(feature = "sevenz")]
+    "tar.xz",
+];
+
+/// TAR 的各种写法（含暂不支持的压缩方式：先认出来，打开时才能说清楚为什么不行）。
+const TAR_NAMES: &[&str] = &[
+    "tar", "cbt", "tgz", "txz", "tbz", "tbz2", "tzst", "tar.gz", "tar.xz", "tar.bz2", "tar.zst",
+];
 
 /// 能当作压缩包打开的扩展名（小写）。
 pub fn archive_exts() -> impl Iterator<Item = &'static str> {
     EXTS.iter().copied()
 }
 
-/// 按扩展名判断是不是压缩包。
+/// 按文件名判断是不是压缩包。
 pub fn is_archive(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| EXTS.iter().any(|x| x.eq_ignore_ascii_case(e)))
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    EXTS.iter()
+        .chain(TAR_NAMES)
+        .any(|ext| has_suffix(name, ext))
+}
+
+/// 文件名以 `.{ext}` 结尾（不分大小写），而且点之前还有内容（`.zip` 这种隐藏文件不算）。
+fn has_suffix(name: &str, ext: &str) -> bool {
+    let Some(stem_len) = name.len().checked_sub(ext.len() + 1) else {
+        return false;
+    };
+    stem_len > 0
+        && name.is_char_boundary(stem_len)
+        && name[stem_len..].starts_with('.')
+        && name[stem_len + 1..].eq_ignore_ascii_case(ext)
 }
 
 /// 压缩包里所有图像条目的名字，按路径自然排序。没有图像时报错。
@@ -61,6 +107,7 @@ pub fn read(path: &Path, name: &str) -> Result<Vec<u8>, String> {
         }
         #[cfg(feature = "rar")]
         Index::Rar(opened) => opened.read(name),
+        Index::Seq(opened) => opened.read(name),
     }
 }
 
@@ -70,13 +117,15 @@ pub fn entry_size(path: &Path, name: &str) -> Option<u64> {
         Index::Zip(index) => index.find(name).map(zip::Entry::size),
         #[cfg(feature = "rar")]
         Index::Rar(opened) => opened.size_of(name),
+        Index::Seq(opened) => opened.size_of(name),
     }
 }
 
-/// 后台线程闲下来了：放掉压缩包解码器占着的文件映射，免得文件在查看期间删不掉、写不了。
+/// 后台线程闲下来了：放掉压缩包占着的文件，免得文件在查看期间删不掉、写不了。
 pub fn release_idle() {
     #[cfg(feature = "rar")]
     rar::release_idle();
+    seq::release_idle();
 }
 
 /// 是不是该列出的图像条目：扩展名是支持的图像，且不是 macOS 压缩时附带的资源分支。
@@ -98,16 +147,18 @@ enum Kind {
     Zip,
     #[cfg(feature = "rar")]
     Rar,
+    #[cfg(feature = "sevenz")]
+    SevenZ,
+    Tar,
 }
 
 /// 认格式：先看文件开头的签名（“.cbr 其实是 ZIP”“.cbz 其实是 RAR”都很常见），认不出再按扩展名，
 /// 再认不出就当 ZIP，让它报“不是有效的 ZIP 文件”。
 fn kind_of(path: &Path) -> Kind {
-    let mut head = [0u8; 8];
-    let got = File::open(path)
-        .and_then(|mut f| f.read(&mut head))
-        .unwrap_or(0);
-    sniff(&head[..got]).unwrap_or_else(|| by_extension(path))
+    // TAR 没有签名，要看第一个头块（512 字节）才认得出
+    let mut head = Vec::with_capacity(512);
+    let _ = File::open(path).and_then(|f| f.take(512).read_to_end(&mut head));
+    sniff(&head).unwrap_or_else(|| by_extension(path))
 }
 
 fn sniff(head: &[u8]) -> Option<Kind> {
@@ -115,16 +166,31 @@ fn sniff(head: &[u8]) -> Option<Kind> {
     if head.starts_with(b"Rar!\x1a\x07") {
         return Some(Kind::Rar);
     }
-    head.starts_with(b"PK").then_some(Kind::Zip)
+    #[cfg(feature = "sevenz")]
+    if head.starts_with(&sevenz::SIGNATURE) {
+        return Some(Kind::SevenZ);
+    }
+    if head.starts_with(b"PK") {
+        return Some(Kind::Zip);
+    }
+    tar::packing_of(head).map(|_| Kind::Tar)
 }
 
 fn by_extension(path: &Path) -> Kind {
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-    match ext.to_ascii_lowercase().as_str() {
-        #[cfg(feature = "rar")]
-        "rar" | "cbr" => Kind::Rar,
-        _ => Kind::Zip,
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let ends = |exts: &[&str]| exts.iter().any(|ext| has_suffix(name, ext));
+    #[cfg(feature = "rar")]
+    if ends(&["rar", "cbr"]) {
+        return Kind::Rar;
     }
+    #[cfg(feature = "sevenz")]
+    if ends(&["7z", "cb7"]) {
+        return Kind::SevenZ;
+    }
+    if ends(TAR_NAMES) {
+        return Kind::Tar;
+    }
+    Kind::Zip
 }
 
 /// 压缩包的“指纹”：修改时间与长度。
@@ -140,6 +206,8 @@ enum Index {
     Zip(Rc<zip::Index>),
     #[cfg(feature = "rar")]
     Rar(Arc<rar::Opened>),
+    /// 7z 与 TAR：条目是“流里的一段”，由 [`seq`] 顺着解。
+    Seq(Arc<seq::Opened>),
 }
 
 impl Index {
@@ -153,6 +221,7 @@ impl Index {
                 .collect(),
             #[cfg(feature = "rar")]
             Index::Rar(opened) => opened.names().map(str::to_owned).collect(),
+            Index::Seq(opened) => opened.names().map(str::to_owned).collect(),
         }
     }
 }
@@ -191,6 +260,15 @@ fn index_of(path: &Path) -> Result<Index, String> {
         }
         #[cfg(feature = "rar")]
         Kind::Rar => Ok(Index::Rar(rar::open_cached(path, stamp)?)),
+        #[cfg(feature = "sevenz")]
+        Kind::SevenZ => {
+            let opened = sevenz::open(path, is_image_entry)?;
+            Ok(Index::Seq(seq::remember(path, stamp, opened)))
+        }
+        Kind::Tar => {
+            let opened = tar::open(path, is_image_entry)?;
+            Ok(Index::Seq(seq::remember(path, stamp, opened)))
+        }
     }
 }
 
@@ -209,7 +287,7 @@ fn cached(path: &Path, stamp: Option<Stamp>) -> Option<Index> {
     if let Some(opened) = rar::cached(path, stamp) {
         return Some(Index::Rar(opened));
     }
-    None
+    seq::cached(path, stamp).map(Index::Seq)
 }
 
 #[cfg(test)]
@@ -223,6 +301,166 @@ mod tests {
         assert!(!is_archive(Path::new("x.png")) && !is_archive(Path::new("zip")));
         #[cfg(feature = "rar")]
         assert!(is_archive(Path::new("c/D.RAR")) && is_archive(Path::new("x.cbr")));
+    }
+
+    #[test]
+    fn tar_names_are_recognised_including_the_double_extensions() {
+        for yes in [
+            "a.tar",
+            "A.TAR",
+            "x.cbt",
+            "y.tgz",
+            "backup.tar.gz",
+            "BACKUP.TAR.GZ",
+            "a.b.tar.gz",
+            "x.txz",
+            "x.tar.xz",
+            // 暂不支持的压缩方式也要认出来，打开时才能说清楚为什么不行
+            "x.tar.bz2",
+            "x.tbz2",
+            "x.tar.zst",
+        ] {
+            assert!(is_archive(Path::new(yes)), "{yes}");
+            assert_eq!(by_extension(Path::new(yes)), Kind::Tar, "{yes}");
+        }
+        for no in [
+            ".tar",
+            "tar",
+            "x.gz",
+            "x.xz",
+            "x.tar.png",
+            "tar.gz",
+            ".tar.gz",
+            "x.tarx",
+        ] {
+            assert!(!is_archive(Path::new(no)), "{no}");
+        }
+        // 点之前不是字符边界的名字不能让它 panic
+        assert!(!is_archive(Path::new("图.z")));
+        assert!(!is_archive(Path::new("图图")));
+    }
+
+    #[cfg(feature = "sevenz")]
+    #[test]
+    fn seven_zip_names_are_recognised() {
+        for yes in ["a.7z", "A.7Z", "x.cb7"] {
+            assert!(is_archive(Path::new(yes)), "{yes}");
+            assert_eq!(by_extension(Path::new(yes)), Kind::SevenZ, "{yes}");
+        }
+        assert!(!is_archive(Path::new("7z")) && !is_archive(Path::new(".7z")));
+        assert!(archive_exts().any(|e| e == "7z") && archive_exts().any(|e| e == "tar.gz"));
+    }
+
+    #[test]
+    fn tar_and_compressed_tar_are_recognised_by_content() {
+        let block = testkit::tar_block("a.png", 0, b'0');
+        assert_eq!(sniff(&block), Some(Kind::Tar));
+        assert_eq!(sniff(&[0x1F, 0x8B, 8, 0]), Some(Kind::Tar));
+        assert_eq!(
+            sniff(&[0xFD, b'7', b'z', b'X', b'Z', 0, 0, 4]),
+            Some(Kind::Tar)
+        );
+        assert_eq!(sniff(b"BZh91AY&SY"), Some(Kind::Tar));
+        assert_eq!(sniff(&[0x28, 0xB5, 0x2F, 0xFD, 0]), Some(Kind::Tar));
+        // 头的校验和不对就不是 TAR；不满一块的也认不出来（交给扩展名）
+        let mut bad = block.clone();
+        bad[0] ^= 1;
+        assert_eq!(sniff(&bad), None);
+        assert_eq!(sniff(&block[..300]), None);
+        #[cfg(feature = "sevenz")]
+        assert_eq!(
+            sniff(&[b'7', b'z', 0xBC, 0xAF, 0x27, 0x1C, 0, 4]),
+            Some(Kind::SevenZ)
+        );
+    }
+
+    #[cfg(feature = "sevenz")]
+    #[test]
+    fn seven_zip_and_tar_open_by_content_whatever_the_extension() {
+        const SEVEN_ZIP: &[u8] = include_bytes!("testdata/7z-lzma2.7z");
+        const TAR: &[u8] = include_bytes!("testdata/tar-gnu.tar");
+        const TAR_GZ: &[u8] = include_bytes!("testdata/tar-gnu.tar.gz");
+        let mut want: Vec<String> = testkit::fixture_images(true)
+            .into_iter()
+            .map(|(name, ..)| name)
+            .collect();
+        want.sort_by(|a, b| natural_cmp(a, b));
+        for (name, bytes) in [
+            ("really-7z.zip", SEVEN_ZIP),
+            ("really-7z.cbr", SEVEN_ZIP),
+            ("really-7z.tar", SEVEN_ZIP),
+            ("really-tar.7z", TAR),
+            ("really-tar.cbz", TAR),
+            ("really-tar.tar.gz", TAR),
+            ("really-tgz.7z", TAR_GZ),
+            ("really-tgz.zip", TAR_GZ),
+            ("no-extension", TAR_GZ),
+        ] {
+            let file = TempFile::new(name, bytes);
+            let listed = list_images(file.path()).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(listed, want, "{name}");
+            // 读、量大小，走的是同一套接口
+            let first = &listed[0];
+            let data = read(file.path(), first).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(
+                entry_size(file.path(), first),
+                Some(data.len() as u64),
+                "{name}"
+            );
+            assert_eq!(&data[..2], b"BM", "{name}");
+        }
+    }
+
+    #[cfg(feature = "sevenz")]
+    #[test]
+    fn a_rewritten_seven_zip_or_tar_is_not_served_from_the_stale_listing() {
+        const SIX_IMAGES: &[u8] = include_bytes!("testdata/7z-lzma2.7z");
+        const TWO_IMAGES: &[u8] = include_bytes!("testdata/7z-empty.7z");
+        let file = TempFile::new("stale.7z", SIX_IMAGES);
+        assert_eq!(list_images(file.path()).unwrap().len(), 6);
+        assert!(read(file.path(), "p1.bmp").is_ok());
+        file.rewrite(TWO_IMAGES);
+        assert_eq!(
+            list_images(file.path()).unwrap(),
+            ["real.bmp", "sub/second.bmp"]
+        );
+        assert!(read(file.path(), "p1.bmp").unwrap_err().contains("找不到"));
+        assert!(read(file.path(), "real.bmp").is_ok());
+
+        // TAR：换成别的内容
+        let one = testkit::tar(&[("old.png", b'0', b"1")]);
+        let two = testkit::tar(&[("new.png", b'0', b"22"), ("new2.png", b'0', b"3")]);
+        let tar = TempFile::new("stale.tar", &one);
+        assert_eq!(list_images(tar.path()).unwrap(), ["old.png"]);
+        tar.rewrite(&two);
+        assert_eq!(list_images(tar.path()).unwrap(), ["new.png", "new2.png"]);
+        assert_eq!(read(tar.path(), "new.png").unwrap(), b"22");
+    }
+
+    #[test]
+    fn a_tar_without_images_and_unsupported_compressions_report_readable_errors() {
+        let only_text = TempFile::new("text.tar", &testkit::tar(&[("a.txt", b'0', b"x")]));
+        assert!(list_images(only_text.path())
+            .unwrap_err()
+            .contains("没有可显示的图像"));
+        let bz = TempFile::new("a.tar.bz2", b"BZh91AY&SY....");
+        assert!(list_images(bz.path()).unwrap_err().contains("bzip2"));
+        let fake = TempFile::new("fake.tar", b"definitely not a tar archive, just text");
+        assert!(list_images(fake.path())
+            .unwrap_err()
+            .contains("不是有效的 TAR"));
+    }
+
+    #[test]
+    fn release_idle_lets_go_of_the_archive_file_but_reading_carries_on() {
+        let bytes = testkit::tar(&[("a.png", b'0', &[1u8; 4000]), ("b.png", b'0', &[2u8; 4000])]);
+        let file = TempFile::new("idle.tar.gz", &testkit::gzip(&bytes));
+        assert_eq!(read(file.path(), "a.png").unwrap(), [1u8; 4000]);
+        release_idle();
+        assert_eq!(read(file.path(), "b.png").unwrap(), [2u8; 4000]);
+        release_idle();
+        release_idle();
+        assert_eq!(read(file.path(), "a.png").unwrap(), [1u8; 4000]);
     }
 
     #[test]

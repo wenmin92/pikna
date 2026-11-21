@@ -1,6 +1,7 @@
 //! 压缩包相关测试的共用小工具。
 
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -129,5 +130,119 @@ impl Rar4 {
         let mut out = crc.to_le_bytes().to_vec();
         out.extend(rest);
         out
+    }
+}
+
+/// 一个 ustar 头（512 字节）：名字、长度、类型，校验和算好。名字最长 100 字节。
+pub fn tar_block(name: &str, size: usize, kind: u8) -> Vec<u8> {
+    let name = name.as_bytes();
+    assert!(name.len() <= 100, "名字太长，请用 GNU 长名字或 pax");
+    let mut block = vec![0u8; 512];
+    block[..name.len()].copy_from_slice(name);
+    block[100..108].copy_from_slice(b"0000644\0");
+    block[108..116].copy_from_slice(b"0000000\0");
+    block[116..124].copy_from_slice(b"0000000\0");
+    block[124..136].copy_from_slice(format!("{size:011o}\0").as_bytes());
+    block[136..148].copy_from_slice(b"00000000000\0");
+    block[156] = kind;
+    block[257..263].copy_from_slice(b"ustar\0");
+    block[263..265].copy_from_slice(b"00");
+    refresh_checksum(&mut block);
+    block
+}
+
+/// 头改过之后重算校验和。
+pub fn refresh_checksum(block: &mut [u8]) {
+    block[148..156].fill(b' ');
+    let sum: u32 = block.iter().map(|&b| u32::from(b)).sum();
+    block[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+}
+
+/// 数据补零到 512 的整数倍。
+pub fn padded(data: &[u8]) -> Vec<u8> {
+    let mut out = data.to_vec();
+    out.resize(data.len().div_ceil(512) * 512, 0);
+    out
+}
+
+/// 按（名字，类型，数据）拼一个 ustar 压缩包，末尾是两块零。类型 `b'0'` 是普通文件，`b'5'` 目录，`b'2'` 符号链接。
+pub fn tar(items: &[(&str, u8, &[u8])]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (name, kind, data) in items {
+        out.extend(tar_block(name, data.len(), *kind));
+        out.extend(padded(data));
+    }
+    out.extend([0u8; 1024]);
+    out
+}
+
+/// gzip 压缩。
+pub fn gzip(data: &[u8]) -> Vec<u8> {
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(data).unwrap();
+    encoder.finish().unwrap()
+}
+
+/// 那条特意做得很长的路径（超过 100 字节，TAR 的老格式装不下）。
+pub fn long_name() -> String {
+    format!("deep/{}/{}/long.bmp", "d".repeat(60), "e".repeat(60))
+}
+
+/// 样本压缩包（`testdata/` 里的 `tar-*`、`7z-*`，都是真实工具做的）里的图像，按名字排好：
+/// 名字、颜色（不透明 ARGB）、宽度（高都是 6）。`with_long` 为假时没有那条长路径（V7 格式放不下）。
+pub fn fixture_images(with_long: bool) -> Vec<(String, u32, usize)> {
+    let mut images: Vec<(String, [u8; 3])> = vec![
+        ("p1.bmp".to_owned(), [255, 0, 0]),
+        ("p2.bmp".to_owned(), [0, 255, 0]),
+        ("p10.bmp".to_owned(), [0, 0, 255]),
+        ("ch2/p1.bmp".to_owned(), [255, 255, 0]),
+        ("图集/风景.bmp".to_owned(), [0, 255, 255]),
+    ];
+    if with_long {
+        images.push((long_name(), [128, 0, 128]));
+    }
+    let mut images: Vec<_> = images
+        .into_iter()
+        .map(|(name, [r, g, b])| {
+            let width = 8 + name.chars().count() % 5;
+            let color = 0xFF00_0000 | u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b);
+            (name, color, width)
+        })
+        .collect();
+    images.sort();
+    images
+}
+
+/// 解码一张样本图，核对尺寸与颜色（样本是 BMP，要开 `legacy` 才解得了；测试本来就按默认特性跑）。
+#[track_caller]
+pub fn assert_fixture_image(label: &str, name: &str, data: &[u8], color: u32, width: usize) {
+    let decoded =
+        crate::codec::load_bytes(data, name).unwrap_or_else(|e| panic!("{label} {name}: {e}"));
+    let bmp = &decoded.frames[0].bmp;
+    assert_eq!((bmp.w, bmp.h), (width, 6), "{label} {name}");
+    assert!(
+        bmp.px.iter().all(|&p| p == color),
+        "{label} {name}: 颜色不对"
+    );
+}
+
+/// 核对样本压缩包的清单与每张图的内容；读的顺序故意是倒着的，免得凑巧顺着解。
+#[track_caller]
+pub fn check_opened(label: &str, opened: &super::seq::Opened, with_long: bool) {
+    let images = fixture_images(with_long);
+    let mut names: Vec<&str> = opened.names().collect();
+    names.sort_unstable();
+    let want: Vec<&str> = images.iter().map(|(name, ..)| name.as_str()).collect();
+    assert_eq!(names, want, "{label}");
+    for (name, color, width) in images.iter().rev() {
+        let data = opened
+            .read(name)
+            .unwrap_or_else(|e| panic!("{label} {name}: {e}"));
+        assert_eq!(
+            Some(data.len() as u64),
+            opened.size_of(name),
+            "{label} {name}"
+        );
+        assert_fixture_image(label, name, &data, *color, *width);
     }
 }

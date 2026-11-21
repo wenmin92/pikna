@@ -18,6 +18,15 @@ pub fn decode(raw: &[u8], utf8_flag: bool) -> String {
     legacy(raw)
 }
 
+/// 打包 `.` 时每个名字都带 `./`，有的还是绝对路径：去掉前导的 `./` 与 `/`。
+pub fn normalize(name: &str) -> String {
+    let mut rest = name;
+    while let Some(next) = rest.strip_prefix("./").or_else(|| rest.strip_prefix('/')) {
+        rest = next;
+    }
+    rest.to_owned()
+}
+
 /// 依次尝试系统 ANSI 代码页与常见东亚代码页（GBK、Shift-JIS、EUC-KR、Big5）。
 #[cfg(windows)]
 fn legacy(raw: &[u8]) -> String {
@@ -86,6 +95,22 @@ mod tests {
         let junk: Vec<u8> = (0x80..=0xFF).collect();
         let s = decode(&junk, false);
         assert!(!s.is_empty());
+    }
+
+    #[test]
+    fn leading_dot_slash_and_slashes_are_stripped_but_nothing_else() {
+        for (raw, tidy) in [
+            ("./a.png", "a.png"),
+            ("/a.png", "a.png"),
+            ("././/a/b.png", "a/b.png"),
+            ("a/./b.png", "a/./b.png"),
+            (".hidden/a.png", ".hidden/a.png"),
+            ("a.png", "a.png"),
+            ("./", ""),
+            ("", ""),
+        ] {
+            assert_eq!(normalize(raw), tidy, "{raw}");
+        }
     }
 
     #[cfg(windows)]

@@ -286,10 +286,18 @@ fn osascript_lines(req: &Request) -> Vec<String> {
     let prompt = applescript_quote(req.title());
     let choose = match req {
         Request::Open { filters, current } => {
-            let types: Vec<String> = filters
+            // 苹果的对话框只认最后一个点之后的部分：tar.gz 要写成 gz（重复的合并）
+            let mut types: Vec<String> = Vec::new();
+            for ext in filters
                 .first()
-                .map(|f| f.exts.iter().map(|e| applescript_quote(e)).collect())
-                .unwrap_or_default();
+                .map(|f| f.exts.as_slice())
+                .unwrap_or_default()
+            {
+                let quoted = applescript_quote(ext.rsplit('.').next().unwrap_or(ext));
+                if !types.contains(&quoted) {
+                    types.push(quoted);
+                }
+            }
             let of_type = if types.is_empty() {
                 String::new()
             } else {

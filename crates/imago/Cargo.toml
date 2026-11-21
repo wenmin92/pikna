@@ -6,7 +6,7 @@ rust-version.workspace = true
 
 # 解码器按格式做成特性开关：默认全开，体积由 tools/size-gate.ps1 卡在 4 MiB 以内。
 [features]
-default = ["gif", "webp", "legacy", "tiff", "jxl", "raw", "rar"]
+default = ["gif", "webp", "legacy", "tiff", "jxl", "raw", "rar", "sevenz"]
 gif = ["dep:gif"]
 webp = ["dep:image-webp"]
 # BMP / ICO / CUR / TGA / PNM / QOI
@@ -17,6 +17,9 @@ jxl = ["dep:jxl-oxide"]
 raw = []
 # RAR / CBR 压缩包（vendor/rar-codec：纯 Rust 解码器，带 imago 的修补）
 rar = ["dep:rar-codec"]
+# 7z / CB7 压缩包与 .tar.xz / .txz（自写的容器读取器；LZMA / LZMA2 交给 lzma-rust2）。
+# TAR / CBT 与 .tar.gz / .tgz 不依赖它，始终可用。
+sevenz = ["dep:lzma-rust2"]
 
 [dependencies]
 imago-raster = { path = "../imago-raster" }
@@ -48,9 +51,13 @@ jxl-oxide = { path = "../../vendor/jxl-oxide", default-features = false, feature
 # 界面文字：字形按需栅格化，字体文件内存映射（不整块读入，CJK 字体动辄近 20 MB）
 ab_glyph = { version = "0.2", default-features = false, features = ["std"] }
 memmap2 = "0.9"
-# 压缩包（自写的 ZIP 读取器）里 deflate 条目的解压；png / tiff 已经带了同一份实现
+# 压缩包里 deflate 条目（ZIP）与 gzip 流（.tar.gz）的解压；png / tiff 已经带了同一份实现
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 rar-codec = { path = "../../vendor/rar-codec", optional = true }
+# LZMA / LZMA2 解码：只要解码，不要编码、XZ 与 LZIP 容器、BCJ / Delta 过滤器（图像压缩包里没人用）。
+# 不开 `optimization`：它只是几处手写汇编与 unsafe，实测解码速度没有差别（热循环的编译选项才是关键，
+# 见工作区根的 [profile.release.package.lzma-rust2]），不开则整个库 100% 安全代码，处理不可信的压缩包更放心。
+lzma-rust2 = { version = "0.25", default-features = false, features = ["std"], optional = true }
 
 # 构建时给 Windows 可执行文件嵌入图标、版本信息与清单（见 build.rs）；不进成品的代码。
 [build-dependencies]
