@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+"""Third-party notices and license policy for the imago binary.
+
+    python tools/gen-notices.py [--target TRIPLE] [--output FILE]
+
+Takes the crates that really end up in the binary (the normal-dependency closure of `imago` for the
+target: no build scripts, no dev-dependencies, nothing meant for other platforms) and
+
+  * fails (exit status 1) if one of them is under a license that is not on the allow-list below, so a
+    copyleft dependency cannot sneak in unnoticed;
+  * writes the attribution file that has to travel with the binary (MIT, Apache-2.0 and BSD all ask for
+    the copyright notice and the license text to be included with binary copies).
+
+Default output: target/THIRD-PARTY-NOTICES.txt
+"""
+import argparse
+import json
+import re
+import subprocess
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+# SPDX identifiers that may be linked into a closed-source-compatible, redistributable binary.
+ALLOWED = {
+    "0BSD",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "IJG",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "Unlicense",
+    "Zlib",
+}
+
+# Files that carry a license or a notice the license asks us to pass on.
+LICENSE_FILE = re.compile(r"^(licen[cs]e|copying|unlicense|notice)([-_. ].*)?$", re.IGNORECASE)
+
+
+def host_triple() -> str:
+    out = subprocess.run(["rustc", "-vV"], capture_output=True, text=True, check=True).stdout
+    return next(line.split(":", 1)[1].strip() for line in out.splitlines() if line.startswith("host:"))
+
+
+def license_allowed(expr: str) -> bool:
+    """Evaluates an SPDX expression: OR needs one allowed side, AND needs both, `X WITH exception` is X."""
+    tokens = re.findall(r"\(|\)|[^\s()]+", expr.replace("/", " OR "))
+    if not tokens:
+        return False  # no declared license: cannot be verified
+    pos = 0
+
+    def peek():
+        return tokens[pos] if pos < len(tokens) else None
+
+    def eat():
+        nonlocal pos
+        token = tokens[pos]
+        pos += 1
+        return token
+
+    def atom():
+        token = eat()
+        if token == "(":
+            value = either()
+            if eat() != ")":
+                raise ValueError(f"unbalanced parentheses in {expr!r}")
+            return value
+        value = token.rstrip("+") in ALLOWED
+        if peek() == "WITH":
+            eat()
+            eat()
+        return value
+
+    def both():
+        value = atom()
+        while peek() == "AND":
+            eat()
+            value = atom() and value
+        return value
+
+    def either():
+        value = both()
+        while peek() == "OR":
+            eat()
+            value = both() or value
+        return value
+
+    return either()
+
+
+def linked_packages(target: str) -> list:
+    """The packages (other than our own workspace members) in the normal-dependency closure of `imago`."""
+    raw = subprocess.run(
+        ["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", target],
+        capture_output=True,
+        check=True,
+        cwd=ROOT,
+    ).stdout
+    meta = json.loads(raw)
+    packages = {p["id"]: p for p in meta["packages"]}
+    nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
+    workspace = set(meta["workspace_members"])
+
+    root = next(p["id"] for p in meta["packages"] if p["name"] == "imago")
+    seen = set()
+    stack = [root]
+    while stack:
+        current = stack.pop()
+        if current in seen:
+            continue
+        seen.add(current)
+        for dep in nodes[current]["deps"]:
+            if any(kind["kind"] is None for kind in dep["dep_kinds"]):
+                stack.append(dep["pkg"])
+    return sorted((packages[i] for i in seen - workspace), key=lambda p: (p["name"], p["version"]))
+
+
+def license_texts(package: dict) -> list:
+    """(file name, text) for every license / notice file of the package."""
+    folder = Path(package["manifest_path"]).parent
+    names = {f.name for f in folder.iterdir() if f.is_file() and LICENSE_FILE.match(f.name)}
+    declared = package.get("license_file")
+    if declared and (folder / declared).is_file():
+        names.add(Path(declared).name)
+    found = []
+    for name in sorted(names):
+        text = (folder / name).read_bytes().decode("utf-8", errors="replace")
+        text = "\n".join(line.rstrip() for line in text.replace("\r\n", "\n").split("\n")).strip()
+        if text:
+            found.append((name, text))
+    return found
+
+
+def render(target: str, packages: list) -> tuple:
+    groups = defaultdict(list)  # text -> [package label]
+    missing = []
+    for package in packages:
+        label = f"{package['name']} {package['version']}"
+        texts = license_texts(package)
+        if not texts:
+            missing.append(package)
+        for _name, text in texts:
+            groups[text].append(label)
+
+    rule = "=" * 78
+    thin = "-" * 78
+    out = [
+        f"imago bundles the following third-party software (build for {target}).",
+        "",
+        rule,
+        "Packages",
+        rule,
+        "",
+    ]
+    for package in packages:
+        license = package.get("license") or "see license file"
+        out.append(f"{package['name']} {package['version']}  --  {license}")
+        if package.get("repository"):
+            out.append(f"    {package['repository']}")
+    out += ["", rule, "License texts", rule]
+    for text, labels in sorted(groups.items(), key=lambda item: item[1]):
+        out += ["", thin, "Used by: " + ", ".join(sorted(set(labels))), thin, "", text]
+    if missing:
+        out += ["", rule, "Packages that ship no license file (license as declared by the crate)", rule, ""]
+        for package in missing:
+            authors = ", ".join(package.get("authors") or []) or "unknown authors"
+            out.append(f"{package['name']} {package['version']}  --  {package.get('license')}  --  {authors}")
+    return "\n".join(out) + "\n", missing
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--target", default=None, help="target triple (default: the host)")
+    parser.add_argument("--output", default=None, help="where to write the notices")
+    args = parser.parse_args()
+
+    target = args.target or host_triple()
+    packages = linked_packages(target)
+
+    refused = [p for p in packages if not license_allowed(p.get("license") or "")]
+    for package in refused:
+        print(
+            f"error: {package['name']} {package['version']} is under `{package.get('license')}`, "
+            "which is not on the allow-list in tools/gen-notices.py",
+            file=sys.stderr,
+        )
+
+    text, missing = render(target, packages)
+    output = Path(args.output) if args.output else ROOT / "target" / "THIRD-PARTY-NOTICES.txt"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_bytes(text.encode("utf-8"))
+
+    for package in missing:
+        print(f"warning: {package['name']} {package['version']} ships no license file", file=sys.stderr)
+    print(f"{len(packages)} third-party crates for {target}; notices written to {output}")
+    return 1 if refused else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

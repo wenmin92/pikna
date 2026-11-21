@@ -1,0 +1,167 @@
+name: CI
+
+# 每次推送与合并请求都跑：格式、静态检查、测试，再把成品量一遍体积。
+# 体积是硬指标（成品不超过 4 MiB），见 tools/size-gate.ps1。
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  # Windows 用 GNU 工具链构建：成品只依赖系统自带的 DLL，不需要装 VC++ 运行库，
+  # 体积门槛量的也是这一个（本地开发用的同样是它）。
+  windows:
+    name: Windows (GNU)
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      # 链接器要 gcc，嵌入图标与清单要 windres，都由 MinGW-w64 提供
+      - name: MinGW-w64
+        id: msys2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: mingw-w64-x86_64-gcc
+
+      - name: Rust (x86_64-pc-windows-gnu)
+        shell: pwsh
+        run: |
+          Add-Content $env:GITHUB_PATH '${{ steps.msys2.outputs.msys2-location }}\mingw64\bin'
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal --component rustfmt --component clippy
+          rustup default stable-x86_64-pc-windows-gnu
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Toolchain versions
+        shell: pwsh
+        run: |
+          rustc -Vv
+          gcc --version
+          windres --version
+
+      - name: Format
+        run: cargo fmt --all -- --check
+
+      - name: Clippy (all features)
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Clippy (no optional features)
+        run: cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings
+
+      - name: Test
+        run: cargo test --locked --workspace
+
+      # 发布版按 size-gate.ps1 的办法构建（重映射源码路径），超过 4 MiB 就失败
+      - name: Size gate
+        shell: pwsh
+        run: ./tools/size-gate.ps1
+
+      # 成品能启动、图标与清单与版本信息都在、登记与撤销在真实注册表里来回一趟
+      - name: Smoke test
+        shell: pwsh
+        run: ./tools/smoke-windows.ps1
+
+      # 链进成品的每个 crate 的许可证都得在白名单里（比如混进 GPL 就失败），
+      # 同时生成随成品发布的第三方声明
+      - name: Third-party notices
+        run: python tools/gen-notices.py
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: imago-windows-x86_64
+          path: |
+            target/release/imago.exe
+            target/THIRD-PARTY-NOTICES.txt
+          if-no-files-found: error
+
+  linux:
+    name: Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Clippy (all features)
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Clippy (no optional features)
+        run: cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings
+
+      - name: Test
+        run: cargo test --locked --workspace
+
+      # 同样的代码，Linux 的可执行文件天生比 Windows 的大约 1.3 MiB：ELF 的栈展开信息（.eh_frame 等）
+      # 约 0.7 MiB，PE 的只有约 0.25 MiB；位置无关代码的重定位表约 0.2 MiB，PE 的紧凑得多；
+      # X11 与 Wayland 两套窗口后端又多出约 0.5 MiB。
+      # 4 MiB 的硬指标由 Windows 成品承担，这里只给 5 MiB 的上限，防止悄悄变胖。
+      - name: Size gate
+        run: pwsh ./tools/size-gate.ps1 -Limit 5MB
+
+      # 窗口检查要一个 X 服务器；桌面入口检查用 desktop-file-validate
+      - name: Smoke test
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb x11-utils xdotool desktop-file-utils
+          bash ./tools/smoke-linux.sh target/release/imago
+
+      - name: Third-party notices
+        run: python3 tools/gen-notices.py
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: imago-linux-x86_64
+          path: |
+            target/release/imago
+            target/THIRD-PARTY-NOTICES.txt
+          if-no-files-found: error
+
+  # macOS 还没有在真机上验证过：编译与静态检查要过，测试先只看结果、不拦合并。
+  macos:
+    name: macOS (build; tests informational)
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Clippy (all features)
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Clippy (no optional features)
+        run: cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings
+
+      - name: Third-party notices
+        run: python3 tools/gen-notices.py
+
+      - name: Test
+        continue-on-error: true
+        run: cargo test --locked --workspace

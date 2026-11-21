@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# Smoke test of the built binary on Linux / BSD.
+#
+#   tools/smoke-linux.sh [path/to/imago]        (default: target/release/imago)
+#
+# - `register` / `unregister` round-trip with XDG_DATA_HOME / XDG_CONFIG_HOME pointed at a temp
+#   directory (the real home is never touched). The default-programs list must come back byte for byte.
+# - If Xvfb, xdotool and xprop are installed: the window opens, its class is "imago" and it has an icon.
+set -euo pipefail
+
+BIN=${1:-target/release/imago}
+[ -x "$BIN" ] || { echo "binary not found: $BIN" >&2; exit 1; }
+BIN=$(readlink -f "$BIN")
+
+tmp=$(mktemp -d)
+app_pid=""
+xvfb_pid=""
+cleanup() {
+  [ -n "$app_pid" ] && kill "$app_pid" 2>/dev/null || true
+  [ -n "$xvfb_pid" ] && kill "$xvfb_pid" 2>/dev/null || true
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+
+failures=0
+ok() { echo "ok    $1"; }
+bad() { echo "FAIL  $1"; failures=$((failures + 1)); }
+expect() { # expect "description" command...
+  local what=$1
+  shift
+  if "$@" >/dev/null 2>&1; then ok "$what"; else bad "$what"; fi
+}
+
+# 1. starts, and says what it is
+expect "--version answers" bash -c "'$BIN' --version | grep -q imago"
+
+# 2. register / unregister
+export XDG_DATA_HOME="$tmp/data" XDG_CONFIG_HOME="$tmp/config"
+mkdir -p "$XDG_CONFIG_HOME"
+list="$XDG_CONFIG_HOME/mimeapps.list"
+desktop="$XDG_DATA_HOME/applications/imago.desktop"
+icon="$XDG_DATA_HOME/icons/hicolor/256x256/apps/imago.png"
+printf '# mine\n[Default Applications]\nimage/png=eog.desktop;\ntext/plain=gedit.desktop;\n' >"$list"
+cp "$list" "$tmp/original.list"
+
+expect "register succeeds" "$BIN" register
+expect "desktop entry written" test -f "$desktop"
+expect "icon written" test -s "$icon"
+expect "desktop entry names this binary" grep -q "^TryExec=$BIN\$" "$desktop"
+expect "imago goes in front of the previous default" grep -qx 'image/png=imago.desktop;eog.desktop;' "$list"
+expect "unrelated defaults are untouched" grep -qx 'text/plain=gedit.desktop;' "$list"
+if command -v desktop-file-validate >/dev/null 2>&1; then
+  expect "desktop-file-validate accepts the entry" desktop-file-validate "$desktop"
+fi
+if command -v gio >/dev/null 2>&1; then
+  expect "gio sees imago as the default for image/png" \
+    bash -c "gio mime image/png 2>/dev/null | grep -q 'imago.desktop'"
+fi
+expect "registering twice is fine" "$BIN" register
+expect "unregister succeeds" "$BIN" unregister
+expect "desktop entry removed" test ! -e "$desktop"
+expect "icon removed" test ! -e "$icon"
+expect "mimeapps.list restored byte for byte" cmp -s "$tmp/original.list" "$list"
+
+# 3. the window (only where there is an X server to try it on)
+if command -v Xvfb >/dev/null 2>&1 && command -v xdotool >/dev/null 2>&1 && command -v xprop >/dev/null 2>&1; then
+  display=":97"
+  Xvfb "$display" -screen 0 1280x800x24 >/dev/null 2>&1 &
+  xvfb_pid=$!
+  export DISPLAY=$display
+  unset WAYLAND_DISPLAY
+  for _ in $(seq 1 50); do xprop -root >/dev/null 2>&1 && break; sleep 0.1; done
+
+  # a 1x1 PNG
+  base64 -d >"$tmp/dot.png" <<<'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+  "$BIN" "$tmp/dot.png" >"$tmp/app.log" 2>&1 &
+  app_pid=$!
+  wid=""
+  for _ in $(seq 1 100); do
+    wid=$(xdotool search --onlyvisible --pid "$app_pid" 2>/dev/null | head -n 1 || true)
+    [ -n "$wid" ] && break
+    sleep 0.1
+  done
+  if [ -n "$wid" ]; then
+    ok "the window opens"
+    expect "window class is imago" bash -c "xprop -id $wid WM_CLASS | grep -q '\"imago\", \"imago\"'"
+    # xprop cuts long properties short unless told otherwise
+    expect "window has a 256x256 icon" bash -c "xprop -len 4000000 -id $wid _NET_WM_ICON | grep -q '256 x 256'"
+  else
+    bad "the window opens"
+    cat "$tmp/app.log" || true
+  fi
+else
+  echo "skip  window checks (need Xvfb, xdotool and xprop)"
+fi
+
+if [ "$failures" -gt 0 ]; then
+  echo
+  echo "$failures check(s) failed."
+  exit 1
+fi
+echo
+echo "all smoke checks passed."
