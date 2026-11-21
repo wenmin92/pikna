@@ -84,8 +84,18 @@ const MENU: &[Item] = &[
     Item::Tools,
     Item::Sep,
     Item::Act(Action::EditConfig, "编辑配置文件…"),
+    #[cfg(any(windows, all(unix, not(target_os = "macos"))))]
+    Item::Act(Action::SetDefault, SET_DEFAULT_LABEL),
     Item::Act(Action::Close, "退出"),
 ];
+
+/// Windows 上最后一步要到系统设置页里点选（所以有省略号）；Linux 上点一下就设好了。
+#[cfg(any(windows, all(unix, not(target_os = "macos"))))]
+const SET_DEFAULT_LABEL: &str = if cfg!(windows) {
+    "设为默认看图软件…"
+} else {
+    "设为默认看图软件"
+};
 
 /// 建菜单时要参照的现状。
 struct MenuCx<'a> {
@@ -252,6 +262,7 @@ impl App {
             }
             Action::ShowMenu => self.show_menu(el),
             Action::EditConfig => self.edit_config(),
+            Action::SetDefault => self.set_default_viewer(),
             Action::Tool(n) => self.run_tool(n),
         }
     }

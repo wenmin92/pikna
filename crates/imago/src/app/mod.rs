@@ -44,6 +44,8 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
 use winit::keyboard::ModifiersState;
 #[cfg(windows)]
 use winit::platform::windows::WindowAttributesExtWindows;
+#[cfg(all(unix, not(target_os = "macos")))]
+use winit::platform::{wayland::WindowAttributesExtWayland, x11::WindowAttributesExtX11};
 use winit::window::{CursorIcon, Window, WindowId};
 
 use crate::cache::Cache;
@@ -359,14 +361,26 @@ impl ApplicationHandler<UserEvent> for App {
         }
         let wa = platform::work_area(el.primary_monitor());
         let ((w, h), (x, y)) = self.layout_for_picture(wa);
+        let icons = platform::appicon::load();
         let attrs = Window::default_attributes()
             .with_title(self.title())
             .with_decorations(false)
             .with_visible(false)
+            .with_window_icon(icons.window)
             .with_inner_size(PhysicalSize::new(w, h))
             .with_position(PhysicalPosition::new(x, y));
         #[cfg(windows)]
-        let attrs = attrs.with_undecorated_shadow(true);
+        let attrs = attrs
+            .with_undecorated_shadow(true)
+            .with_taskbar_icon(icons.taskbar);
+        // 窗口类名（X11）与 app_id（Wayland）都叫 imago，与桌面入口文件对得上：
+        // 桌面环境才能把这个窗口、图标与“打开方式”里的菜单项认成同一个程序
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let attrs = WindowAttributesExtWayland::with_name(
+            WindowAttributesExtX11::with_name(attrs, "imago", "imago"),
+            "imago",
+            "imago",
+        );
         let window = match el.create_window(attrs) {
             Ok(w) => Rc::new(w),
             Err(e) => {

@@ -3,6 +3,8 @@
 //! Windows 用原生的对话框与菜单。其他平台不绑定 GTK / AppKit：文件对话框借系统里现成的
 //! zenity / kdialog / osascript（见 [`dialogs`]），右键菜单用窗口内自己画的（见 `ui::menu`）。
 
+pub mod appicon;
+pub mod assoc;
 #[cfg(windows)]
 pub mod com;
 mod dialogs;

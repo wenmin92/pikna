@@ -84,6 +84,33 @@ impl App {
             Err(why) => self.flash(why, Tone::Error, Some(FAILED_FLASH)),
         }
     }
+
+    /// 登记为默认看图软件。Windows 上登记完再打开系统的“默认应用”页，最后一步由用户点选；
+    /// Linux 上登记就是设好了。macOS 没有这样的做法，直接把该怎么办说出来。
+    pub(super) fn set_default_viewer(&mut self) {
+        let exe = match std::env::current_exe() {
+            Ok(exe) => exe,
+            Err(e) => {
+                let why = format!("找不到程序自己的位置：{e}");
+                self.flash(why, Tone::Error, Some(FAILED_FLASH));
+                return;
+            }
+        };
+        match platform::assoc::register(&exe) {
+            Ok(report) => {
+                // 说明的第一行是一句话的结果，其余是给命令行看的细节
+                let summary = report.lines().next().unwrap_or_default();
+                match platform::assoc::open_settings() {
+                    Ok(()) => self.flash(summary.into(), Tone::Normal, Some(PROBLEM_FLASH)),
+                    Err(why) => {
+                        let text = format!("{summary}{why}");
+                        self.flash(text, Tone::Error, Some(FAILED_FLASH));
+                    }
+                }
+            }
+            Err(why) => self.flash(why, Tone::Error, Some(FAILED_FLASH)),
+        }
+    }
 }
 
 #[cfg(test)]

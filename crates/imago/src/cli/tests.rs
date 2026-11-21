@@ -579,6 +579,39 @@ fn keys_and_config_take_only_their_few_options() {
 }
 
 #[test]
+fn register_and_unregister_take_only_their_few_options() {
+    assert!(matches!(
+        parse(&args(&["register"])),
+        Ok(Command::Register {
+            open_settings: true
+        })
+    ));
+    assert!(matches!(
+        parse(&args(&["register", "--no-settings"])),
+        Ok(Command::Register {
+            open_settings: false
+        })
+    ));
+    assert!(matches!(
+        parse(&args(&["unregister"])),
+        Ok(Command::Unregister)
+    ));
+    assert!(matches!(
+        parse(&args(&["register", "-h"])),
+        Ok(Command::Help)
+    ));
+    assert!(matches!(
+        parse(&args(&["unregister", "--help"])),
+        Ok(Command::Help)
+    ));
+    assert!(fails(&["register", "x"]).contains("register"));
+    assert!(
+        fails(&["unregister", "--no-settings"]).contains("--no-settings"),
+        "--no-settings 只属于 register"
+    );
+}
+
+#[test]
 fn the_keys_listing_shows_the_defaults_and_the_users_changes() {
     let (dir, settings) = temp_settings(
         "keys",

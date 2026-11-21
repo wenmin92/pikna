@@ -95,6 +95,7 @@ action_names! {
     Escape => ("escape", "退出全屏；不在全屏时退出程序"),
     ShowMenu => ("menu", "弹出菜单"),
     EditConfig => ("edit-config", "用文本编辑器打开配置文件"),
+    SetDefault => ("set-default", "登记为默认看图软件"),
 }
 
 impl Action {

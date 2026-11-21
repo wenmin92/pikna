@@ -48,7 +48,13 @@ ab_glyph = { version = "0.2", default-features = false, features = ["std"] }
 memmap2 = "0.9"
 # 压缩包（自写的 ZIP 读取器）里 deflate 条目的解压；png / tiff 已经带了同一份实现
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
-rar-codec = { path = "../../vendor/rar-codec", optional = true }# Linux / BSD：X11 与 Wayland 两套后端都带上，库在运行时才动态加载（不依赖安装了哪个）。
+rar-codec = { path = "../../vendor/rar-codec", optional = true }
+
+# 构建时给 Windows 可执行文件嵌入图标、版本信息与清单（见 build.rs）；不进成品的代码。
+[build-dependencies]
+embed-resource = "3"
+
+# Linux / BSD：X11 与 Wayland 两套后端都带上，库在运行时才动态加载（不依赖安装了哪个）。
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
 softbuffer = { version = "0.4", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
@@ -61,6 +67,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_Console",
+    "Win32_System_Registry",
     "Win32_System_Threading",
     "Win32_UI_Controls_Dialogs",
     "Win32_UI_Input_KeyboardAndMouse",

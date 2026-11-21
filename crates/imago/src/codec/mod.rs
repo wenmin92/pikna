@@ -139,7 +139,7 @@ const USABLE_PREVIEW_EDGE: usize = 1000;
 
 /// 相机原片：多为 TIFF 容器，内置 TIFF 解码器只会读到缩略图，所以单独处理：
 /// 取内嵌的 JPEG 预览，或交给系统解码器。
-const RAW_EXTS: &[&str] = &[
+pub(crate) const RAW_EXTS: &[&str] = &[
     "3fr", "ari", "arw", "bay", "cap", "cr2", "cr3", "crw", "dcr", "dcs", "dng", "drf", "eip",
     "erf", "fff", "iiq", "k25", "kdc", "mdc", "mef", "mos", "mrw", "nef", "nrw", "orf", "ori",
     "pef", "ptx", "pxn", "raf", "raw", "rw2", "rwl", "sr2", "srf", "srw", "x3f",

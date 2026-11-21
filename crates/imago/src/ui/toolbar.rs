@@ -62,6 +62,8 @@ pub enum Action {
     ShowMenu,
     /// 用系统的文本编辑器打开配置文件（没有就先建一份带说明的）。
     EditConfig,
+    /// 登记为默认看图软件。没有工具栏按钮，只出现在右键菜单里（macOS 上没有这一项）。
+    SetDefault,
     /// 启动第 n 个外部工具（从 0 数起）。
     Tool(u8),
 }
@@ -221,7 +223,8 @@ impl Look {
             | Action::Close
             | Action::Escape
             | Action::ShowMenu
-            | Action::EditConfig => true,
+            | Action::EditConfig
+            | Action::SetDefault => true,
             Action::Tool(n) => self.has_file && usize::from(n) < self.tool_count,
         }
     }

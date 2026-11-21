@@ -31,6 +31,9 @@ imago：小巧的看图与转换工具
   imago convert [选项] <输入>...    转换格式，可顺带编辑
   imago keys                        列出每个命令现在绑定的按键与鼠标动作
   imago config [--init]             显示配置文件的位置并检查内容；--init 在还没有时建一份带说明的
+  imago register [--no-settings]    登记为默认看图软件，只改当前用户的设置；
+                                    Windows 上还会打开设置页让你点选，--no-settings 则不打开
+  imago unregister                  撤销登记，原来的默认程序恢复
   imago --help | --version
 
 convert 的输入可以是文件、文件夹（其中所有图像）或带 * ? 的通配符。
@@ -78,6 +81,12 @@ pub enum Command {
     Config {
         init: bool,
     },
+    /// 登记为默认看图软件；`open_settings` 为真时再打开系统里完成最后一步的设置页。
+    Register {
+        open_settings: bool,
+    },
+    /// 撤销登记。
+    Unregister,
 }
 
 /// `convert` 的全部设置。
@@ -283,11 +292,34 @@ fn parse_settings_command(name: &str, rest: &[OsString]) -> Result<Command, Stri
     })
 }
 
+/// `register` 与 `unregister` 的参数：只认 `-h`，`register` 另认 `--no-settings`。
+fn parse_register_command(name: &str, rest: &[OsString]) -> Result<Command, String> {
+    let mut open_settings = true;
+    for arg in rest {
+        match arg.to_str() {
+            Some("-h" | "--help") => return Ok(Command::Help),
+            Some("--no-settings") if name == "register" => open_settings = false,
+            _ => {
+                let shown = arg.to_string_lossy();
+                return Err(format!("{name}：不认识的参数“{shown}”"));
+            }
+        }
+    }
+    Ok(if name == "register" {
+        Command::Register { open_settings }
+    } else {
+        Command::Unregister
+    })
+}
+
 /// 解析整条命令行（含第一个参数，即子命令）。
 pub fn parse(args: &[OsString]) -> Result<Command, String> {
     match args.first().and_then(|a| a.to_str()) {
         Some("convert") => {}
         Some(name @ ("keys" | "config")) => return parse_settings_command(name, &args[1..]),
+        Some(name @ ("register" | "unregister")) => {
+            return parse_register_command(name, &args[1..])
+        }
         Some("help" | "-h" | "--help") => return Ok(Command::Help),
         Some("-V" | "--version") => return Ok(Command::Version),
         _ => return Err("不认识的命令（用 imago --help 查看用法）".into()),
@@ -637,12 +669,61 @@ fn config_report(settings: &mut Settings, init: bool) -> (String, i32) {
     (out, 1)
 }
 
+/// `imago register`：登记为默认看图软件，并（要求时）打开系统里完成最后一步的设置页。
+fn register_command(open_settings: bool) -> i32 {
+    let exe = match std::env::current_exe() {
+        Ok(exe) => exe,
+        Err(e) => {
+            eprintln!("imago: 找不到程序自己的位置：{e}");
+            return 1;
+        }
+    };
+    match platform::assoc::register(&exe) {
+        Ok(text) => {
+            print!("{text}");
+            if open_settings {
+                if let Err(e) = platform::assoc::open_settings() {
+                    eprintln!("imago: {e}");
+                }
+            }
+            0
+        }
+        Err(e) => {
+            eprintln!("imago: {e}");
+            1
+        }
+    }
+}
+
+/// `imago unregister`：撤销登记。
+fn unregister_command() -> i32 {
+    match platform::assoc::unregister() {
+        Ok(text) => {
+            print!("{text}");
+            0
+        }
+        Err(e) => {
+            eprintln!("imago: {e}");
+            1
+        }
+    }
+}
+
 /// 命令行模式的入口：不是命令行用法就返回 `None`（该开窗口了），否则做完事返回退出码。
 pub fn run(args: &[OsString]) -> Option<i32> {
     let first = args.first()?.to_str()?;
     if !matches!(
         first,
-        "convert" | "keys" | "config" | "help" | "-h" | "--help" | "-V" | "--version"
+        "convert"
+            | "keys"
+            | "config"
+            | "register"
+            | "unregister"
+            | "help"
+            | "-h"
+            | "--help"
+            | "-V"
+            | "--version"
     ) {
         return None;
     }
@@ -669,6 +750,8 @@ pub fn run(args: &[OsString]) -> Option<i32> {
             print!("{text}");
             code
         }
+        Ok(Command::Register { open_settings }) => register_command(open_settings),
+        Ok(Command::Unregister) => unregister_command(),
         Ok(Command::Convert(job)) => convert_all(&job),
         Err(e) => {
             eprintln!("imago: {e}");
