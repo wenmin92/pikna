@@ -255,6 +255,7 @@ fn unrecognized(ext: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 
@@ -299,12 +300,18 @@ mod tests {
         assert_eq!(a.opaque, b.opaque, "{name}: opaque");
     }
 
-    /// 测试用临时文件，离开作用域即删除。
+    /// 测试用临时文件，离开作用域即删除。每个文件独占一个文件夹：测试是并行跑的，
+    /// 共用文件夹的话，一个测试收尾时删掉文件夹，可能正好落在另一个测试刚建好文件夹、还没写文件的间隙里。
     struct TempFile(PathBuf);
 
     impl TempFile {
         fn new(name: &str, data: &[u8]) -> Self {
-            let dir = std::env::temp_dir().join(format!("imago-wic-test-{}", std::process::id()));
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let dir = std::env::temp_dir().join(format!(
+                "imago-wic-test-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
             std::fs::create_dir_all(&dir).unwrap();
             let path = dir.join(name);
             std::fs::write(&path, data).unwrap();

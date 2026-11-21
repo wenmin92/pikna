@@ -374,6 +374,7 @@ mod tests {
                 steps,
                 options: Options::default(),
                 keep_meta: false,
+                recycle_old: false,
             },
             pool: Pool {
                 workers: 2,
@@ -563,6 +564,7 @@ mod tests {
                 steps: vec![],
                 options: Options::default(),
                 keep_meta: false,
+                recycle_old: false,
             },
             pool: Pool::automatic(true),
         };

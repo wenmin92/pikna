@@ -422,6 +422,8 @@ impl State {
                     ..Options::default()
                 },
                 keep_meta: form.checked(META),
+                // 选了“覆盖”也留条后路：被顶替的旧文件进回收站
+                recycle_old: true,
             },
             pool: Pool::automatic(true),
         }

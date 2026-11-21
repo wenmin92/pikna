@@ -566,6 +566,7 @@ dependencies = [
  "imago-raster",
  "jpeg-encoder",
  "jxl-oxide",
+ "libc",
  "memmap2",
  "png",
  "rar-codec",

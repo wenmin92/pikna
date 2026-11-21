@@ -2,6 +2,7 @@
 //!
 //! 不会悄悄覆盖原文件：对话框预填的名字会避开已有的文件，真要覆盖由系统对话框询问。
 
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,7 +15,7 @@ use crate::encode::{self, Format, Options};
 use crate::guard;
 use crate::jobs::Finished;
 use crate::picture::Picture;
-use crate::platform::{Answer, FileFilter, Request};
+use crate::platform::{trash, Answer, FileFilter, Request};
 use crate::source::{self, Source};
 use crate::ui::overlay::Tone;
 
@@ -55,12 +56,17 @@ fn resolve_target(path: PathBuf, selected: Format) -> (PathBuf, Format) {
 
 /// 把 `pic` 编码成 `format` 写到 `path`，返回写出的字节数。
 /// 动画只在目标格式也能存动画时整段保存，否则存当前显示的那一帧。
+///
+/// `before_replace` 在要顶替已有的同名文件时先调用（见 [`encode::write_file_with`]）；
+/// 真正保存传 [`trash::before_overwrite`]（旧文件进回收站，留条后路），单元测试传空操作，
+/// 免得测试把东西丢进开发者自己的回收站。
 fn save_picture(
     pic: &Picture,
     frame: usize,
     format: Format,
     opts: &Options,
     path: &Path,
+    before_replace: impl FnOnce(&Path) -> io::Result<()>,
 ) -> Result<u64, String> {
     let pick = |i: usize| encode::Frame {
         bmp: pic.frames[i].pyr.base(),
@@ -72,7 +78,7 @@ fn save_picture(
         vec![pick(frame.min(pic.frames.len().saturating_sub(1)))]
     };
     let bytes = encode::encode(&frames, format, opts)?;
-    encode::write_file(path, &bytes).map_err(|e| e.to_string())?;
+    encode::write_file_with(path, &bytes, before_replace).map_err(|e| e.to_string())?;
     Ok(bytes.len() as u64)
 }
 
@@ -174,7 +180,8 @@ impl App {
         // 编码器出了岔子（panic）也要交回一个失败的结果，否则界面会一直停在“正在保存”
         let job = move || Finished::Saved {
             result: guard::run_fallible("保存", || {
-                save_picture(&pic, frame, format, &opts, &target)
+                // 要覆盖已有的文件时（系统的保存对话框里用户已经点过“替换”），旧文件先进回收站
+                save_picture(&pic, frame, format, &opts, &target, trash::before_overwrite)
             }),
             path: target,
             version,
@@ -267,6 +274,11 @@ mod tests {
         dir
     }
 
+    /// 测试里顶替旧文件之前什么也不做：绝不能真的去动开发者的回收站。
+    fn keep_nothing(_: &Path) -> io::Result<()> {
+        Ok(())
+    }
+
     /// 三帧纯色动画：红、绿、蓝。
     fn animation() -> Picture {
         let frame = |argb: u32| codec::Frame {
@@ -334,7 +346,7 @@ mod tests {
         let pic = picture::blank(37, 21);
         for &format in Format::ALL {
             let path = dir.join(format!("out.{}", format.exts()[0]));
-            let bytes = save_picture(&pic, 0, format, &Options::default(), &path)
+            let bytes = save_picture(&pic, 0, format, &Options::default(), &path, keep_nothing)
                 .unwrap_or_else(|e| panic!("{format:?}: {e}"));
             assert_eq!(bytes, fs::metadata(&path).unwrap().len(), "{format:?}");
             if let Ok(back) = codec::load(&path) {
@@ -364,18 +376,42 @@ mod tests {
         let pic = animation();
         // 静态格式存当前显示的那一帧（这里是第 2 帧，绿色）
         let png = dir.join("frame.png");
-        save_picture(&pic, 1, Format::Png, &Options::default(), &png).unwrap();
+        save_picture(
+            &pic,
+            1,
+            Format::Png,
+            &Options::default(),
+            &png,
+            keep_nothing,
+        )
+        .unwrap();
         let back = codec::load(&png).unwrap();
         assert_eq!(back.frames.len(), 1);
         assert_eq!(back.frames[0].bmp.px[0] & 0x00FF_FFFF, 0x0000_FF00);
         // 帧号越界时退到最后一帧而不是 panic
-        save_picture(&pic, 99, Format::Png, &Options::default(), &png).unwrap();
+        save_picture(
+            &pic,
+            99,
+            Format::Png,
+            &Options::default(),
+            &png,
+            keep_nothing,
+        )
+        .unwrap();
         let back = codec::load(&png).unwrap();
         assert_eq!(back.frames[0].bmp.px[0] & 0x00FF_FFFF, 0x0000_00FF);
         #[cfg(feature = "gif")]
         {
             let gif = dir.join("all.gif");
-            save_picture(&pic, 1, Format::Gif, &Options::default(), &gif).unwrap();
+            save_picture(
+                &pic,
+                1,
+                Format::Gif,
+                &Options::default(),
+                &gif,
+                keep_nothing,
+            )
+            .unwrap();
             let back = codec::load(&gif).unwrap();
             assert_eq!(back.frames.len(), 3, "GIF 保留全部帧");
             assert_eq!(back.frames[2].bmp.px[0] & 0x00FF_FFFF, 0x0000_00FF);
@@ -387,6 +423,7 @@ mod tests {
                 Format::Gif,
                 &Options::default(),
                 &one,
+                keep_nothing,
             )
             .unwrap();
             assert_eq!(codec::load(&one).unwrap().frames.len(), 1);
@@ -404,10 +441,46 @@ mod tests {
             Format::Png,
             &Options::default(),
             &path,
+            keep_nothing,
         )
         .unwrap_err();
         assert!(!err.is_empty());
         assert!(fs::read_dir(&dir).unwrap().next().is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saving_over_a_file_hands_the_old_one_to_the_hook_first() {
+        let dir = temp("replace");
+        let path = dir.join("x.png");
+        let pic = picture::blank(4, 4);
+        // 目标不存在：没有旧文件可留，不调用
+        let mut calls = 0;
+        save_picture(&pic, 0, Format::Png, &Options::default(), &path, |_| {
+            calls += 1;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(calls, 0);
+        let first = fs::read(&path).unwrap();
+        // 目标已存在：调用一次，那时磁盘上还是旧内容
+        let mut seen = None;
+        let wide = picture::blank(9, 3);
+        save_picture(&wide, 0, Format::Png, &Options::default(), &path, |old| {
+            seen = Some((old.to_path_buf(), fs::read(old)?));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(seen, Some((path.clone(), first.clone())));
+        assert_ne!(fs::read(&path).unwrap(), first, "之后是新内容");
+        // 留后路失败：保存也失败，旧文件原样留着
+        let kept = fs::read(&path).unwrap();
+        let err = save_picture(&pic, 0, Format::Png, &Options::default(), &path, |_| {
+            Err(io::Error::other("无法把旧文件放进回收站"))
+        })
+        .unwrap_err();
+        assert!(err.contains("回收站"), "{err}");
+        assert_eq!(fs::read(&path).unwrap(), kept);
         let _ = fs::remove_dir_all(&dir);
     }
 }

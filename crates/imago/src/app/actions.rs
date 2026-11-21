@@ -15,6 +15,7 @@ use crate::config::{ToolSpec, MAX_TOOLS};
 use crate::edit::EditOp;
 use crate::keymap::Keymap;
 use crate::platform::{self, FileFilter, MenuEntry, Request};
+use crate::source::Source;
 use crate::ui::toolbar::{Action, Look};
 
 /// 右键菜单的一项。
@@ -81,6 +82,7 @@ const MENU: &[Item] = &[
     Item::Act(Action::Info, "显示信息"),
     Item::Sep,
     Item::Act(Action::Reveal, "在文件管理器中显示"),
+    Item::Act(Action::Delete, DELETE_LABEL),
     Item::Tools,
     Item::Sep,
     Item::Act(Action::EditConfig, "编辑配置文件…"),
@@ -88,6 +90,13 @@ const MENU: &[Item] = &[
     Item::Act(Action::SetDefault, SET_DEFAULT_LABEL),
     Item::Act(Action::Close, "退出"),
 ];
+
+/// 删除这一项在菜单里的字：说明文件去了哪里。
+const DELETE_LABEL: &str = if cfg!(target_os = "macos") {
+    "移到废纸篓"
+} else {
+    "删除（放进回收站）"
+};
 
 /// Windows 上最后一步要到系统设置页里点选（所以有省略号）；Linux 上点一下就设好了。
 #[cfg(any(windows, all(unix, not(target_os = "macos"))))]
@@ -184,6 +193,7 @@ impl App {
             can_navigate: self.list.len() > 1,
             has_picture: self.pic.is_some(),
             has_file: self.list.current().is_some(),
+            can_delete: matches!(self.list.current(), Some(Source::File(_))),
             can_undo: self.history.can_undo() && !self.editing(),
             can_redo: self.history.can_redo() && !self.editing(),
             tool_open: self.tool.is_some(),
@@ -249,6 +259,7 @@ impl App {
                     platform::reveal_in_file_manager(src.container());
                 }
             }
+            Action::Delete => self.delete_current(),
             Action::Close => self.attempt(el, Pending::Exit),
             Action::First => self.attempt(el, Pending::First),
             Action::Last => self.attempt(el, Pending::Last),

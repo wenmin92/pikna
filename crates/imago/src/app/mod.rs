@@ -23,6 +23,7 @@ mod content;
 mod dialog;
 mod draw;
 mod editing;
+mod files;
 mod handover;
 mod input;
 mod navigator;

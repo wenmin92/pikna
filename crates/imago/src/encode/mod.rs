@@ -167,7 +167,14 @@ pub fn encode(frames: &[Frame<'_>], format: Format, opts: &Options) -> Result<Ve
 }
 
 /// 写文件：先写同目录下的临时文件再改名，写到一半断电或出错也不会弄坏原有的同名文件。
-pub fn write_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+///
+/// 目标已经存在时，在改名顶替它之前（新内容已经完整写进临时文件）先调用 `before_replace`
+/// ——给旧文件留后路用（放进回收站）。它返回错误就不顶替：临时文件清掉，旧文件原样留着。
+pub fn write_file_with(
+    path: &Path,
+    bytes: &[u8],
+    before_replace: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<()> {
     let name = path
         .file_name()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "没有文件名"))?;
@@ -180,6 +187,9 @@ pub fn write_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
         f.write_all(bytes)?;
         f.sync_all()?;
         drop(f);
+        if path.exists() {
+            before_replace(path)?;
+        }
         fs::rename(&tmp, path)
     })();
     if result.is_err() {
@@ -612,21 +622,81 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// 不做任何事的“顶替之前”回调。
+    fn nothing(_: &Path) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn names_in(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
     #[test]
     fn write_file_replaces_atomically_and_leaves_no_temp_file() {
         let dir = std::env::temp_dir().join(format!("imago-write-test-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("out.bin");
-        write_file(&path, b"first").unwrap();
-        write_file(&path, b"second, longer").unwrap();
+        write_file_with(&path, b"first", nothing).unwrap();
+        write_file_with(&path, b"second, longer", nothing).unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"second, longer");
-        let names: Vec<String> = fs::read_dir(&dir)
-            .unwrap()
-            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
-        assert_eq!(names, vec!["out.bin".to_string()], "不应残留临时文件");
+        assert_eq!(names_in(&dir), ["out.bin"], "不应残留临时文件");
         // 目录不存在：报错且不留东西
-        assert!(write_file(&dir.join("nope").join("x.bin"), b"x").is_err());
+        assert!(write_file_with(&dir.join("nope").join("x.bin"), b"x", nothing).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_old_file_is_offered_before_it_is_replaced_and_only_if_it_exists() {
+        let dir = std::env::temp_dir().join(format!("imago-keep-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("out.bin");
+        // 目标还不存在：不调用
+        let mut calls = 0;
+        write_file_with(&path, b"first", |_| {
+            calls += 1;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(calls, 0);
+        // 已存在：调用一次，那时旧内容还在原处、新内容已经写好在临时文件里
+        let seen = std::cell::RefCell::new(None);
+        write_file_with(&path, b"second", |old| {
+            let temp: Vec<String> = names_in(&dir)
+                .into_iter()
+                .filter(|n| n.starts_with(".imago-"))
+                .collect();
+            *seen.borrow_mut() = Some((old.to_path_buf(), fs::read(old)?, temp));
+            Ok(())
+        })
+        .unwrap();
+        let (old, content, temp) = seen.into_inner().unwrap();
+        assert_eq!(old, path);
+        assert_eq!(content, b"first", "顶替之前旧内容还在");
+        assert_eq!(temp.len(), 1, "新内容此时已经完整写在临时文件里");
+        assert_eq!(fs::read(&path).unwrap(), b"second");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_refusal_to_replace_keeps_the_old_file_and_cleans_up() {
+        let dir = std::env::temp_dir().join(format!("imago-refuse-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("out.bin");
+        fs::write(&path, b"precious").unwrap();
+        let err = write_file_with(&path, b"new", |_| {
+            Err(io::Error::other("无法把旧文件放进回收站"))
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("回收站"));
+        assert_eq!(fs::read(&path).unwrap(), b"precious", "旧文件原样留着");
+        assert_eq!(names_in(&dir), ["out.bin"], "临时文件清掉了");
         let _ = fs::remove_dir_all(&dir);
     }
 }

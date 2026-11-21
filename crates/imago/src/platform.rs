@@ -12,6 +12,7 @@ mod dialogs;
 mod folder;
 #[cfg(any(not(windows), test))]
 mod reveal;
+pub mod trash;
 
 pub use dialogs::{run as external_dialog, Answer, Request};
 
@@ -208,6 +209,19 @@ fn hwnd_of(window: &Window) -> Option<HWND> {
     match window.window_handle().ok()?.as_raw() {
         RawWindowHandle::Win32(h) => Some(h.hwnd.get() as HWND),
         _ => None,
+    }
+}
+
+/// 窗口在系统里的句柄，交给要“挂在这个窗口上”的系统提问用（Windows 的 HWND）；其他平台是 0。
+pub fn native_handle(window: &Window) -> usize {
+    #[cfg(windows)]
+    {
+        hwnd_of(window).map_or(0, |h| h as usize)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+        0
     }
 }
 

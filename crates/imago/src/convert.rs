@@ -13,6 +13,7 @@ use imago_raster::{Bitmap, Filter};
 use crate::codec::{self, Decoded};
 use crate::edit::{EditOp, MAX_PIXELS, MAX_SIDE};
 use crate::encode::{self, Format, Options};
+use crate::platform::trash;
 
 /// 缩放的一边怎么给。
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -117,6 +118,9 @@ pub struct Request {
     pub options: Options,
     /// 把原图的 EXIF 与色彩配置文件带进输出（输出格式装得下的才带）。
     pub keep_meta: bool,
+    /// 输出要覆盖已有的文件时，旧文件先放进回收站（转换面板用；命令行的 `--overwrite`
+    /// 是脚本用法，成百上千个文件塞满回收站没有意义，保持直接覆盖）。
+    pub recycle_old: bool,
 }
 
 /// 一次转换的结果。
@@ -170,12 +174,21 @@ pub fn render(decoded: Decoded, format: Format, req: &Request) -> Result<(Vec<u8
     ))
 }
 
-/// 写出结果：缺的文件夹先建出来，文件先写临时文件再改名。
-pub fn write_output(output: &Path, bytes: &[u8]) -> Result<(), String> {
+/// 写出结果：缺的文件夹先建出来，文件先写临时文件再改名；
+/// `recycle_old` 为真且输出已经存在时，旧文件先放进回收站再被顶替。
+pub fn write_output(output: &Path, bytes: &[u8], recycle_old: bool) -> Result<(), String> {
     if let Some(dir) = output.parent().filter(|d| !d.as_os_str().is_empty()) {
         fs::create_dir_all(dir).map_err(|e| format!("无法创建 {}：{e}", dir.display()))?;
     }
-    encode::write_file(output, bytes).map_err(|e| format!("写入 {} 失败：{e}", output.display()))
+    let keep = |old: &Path| {
+        if recycle_old {
+            trash::before_overwrite(old)
+        } else {
+            Ok(())
+        }
+    };
+    encode::write_file_with(output, bytes, keep)
+        .map_err(|e| format!("写入 {} 失败：{e}", output.display()))
 }
 
 /// 解码好的图 → 处理 → 编码 → 写到 `output`。
@@ -186,7 +199,7 @@ pub fn convert_decoded(
     req: &Request,
 ) -> Result<Done, String> {
     let (bytes, done) = render(decoded, format, req)?;
-    write_output(output, &bytes)?;
+    write_output(output, &bytes, req.recycle_old)?;
     Ok(done)
 }
 
@@ -238,6 +251,7 @@ mod tests {
             steps,
             options: Options::default(),
             keep_meta: false,
+            recycle_old: false,
         }
     }
 

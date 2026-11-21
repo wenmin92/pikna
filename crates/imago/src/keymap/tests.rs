@@ -382,6 +382,18 @@ fn the_defaults_keep_the_original_hand_feel() {
     }
     assert_eq!(at(named(NamedKey::Home, none)), Some(Action::First));
     assert_eq!(at(named(NamedKey::End, none)), Some(Action::Last));
+    // 删除只绑一个键，而且要单按：Shift+Delete 之类留给用户自己想怎么配就怎么配
+    assert_eq!(at(named(NamedKey::Delete, none)), Some(Action::Delete));
+    assert_eq!(
+        at(named(
+            NamedKey::Delete,
+            Mods {
+                shift: true,
+                ..none
+            }
+        )),
+        None
+    );
     assert_eq!(at(named(NamedKey::ArrowUp, none)), Some(Action::ZoomIn));
     assert_eq!(at(named(NamedKey::ArrowDown, none)), Some(Action::ZoomOut));
     let primary_shift = Mods {

@@ -97,7 +97,8 @@ impl Cache {
         }
     }
 
-    fn remove(&mut self, src: &Source) {
+    /// 丢掉一项（文件被删了，留着只占内存）；本来就没有就什么也不做。
+    pub fn remove(&mut self, src: &Source) {
         if let Some(e) = self.map.remove(src) {
             self.total -= e.slot.bytes();
         }
@@ -113,29 +114,38 @@ impl Cache {
 mod tests {
     use std::fs;
     use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
     use crate::picture::blank;
 
-    /// 临时目录里的真实文件（缓存要比对修改时间与长度）。
-    struct TempFile(PathBuf);
+    /// 临时目录里的真实文件（缓存要比对修改时间与长度）。每个文件独占一个文件夹，用完连文件夹一起删。
+    struct TempFile {
+        dir: PathBuf,
+        path: PathBuf,
+    }
 
     impl TempFile {
         fn new(name: &str, content: &[u8]) -> Self {
-            let dir = std::env::temp_dir().join(format!("imago-cache-test-{}", std::process::id()));
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let dir = std::env::temp_dir().join(format!(
+                "imago-cache-test-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
             fs::create_dir_all(&dir).unwrap();
             let path = dir.join(name);
             fs::write(&path, content).unwrap();
-            Self(path)
+            Self { dir, path }
         }
 
         fn src(&self) -> Source {
-            Source::file(&self.0)
+            Source::file(&self.path)
         }
 
         fn entry(&self, name: &str) -> Source {
             Source::Entry {
-                archive: self.0.clone(),
+                archive: self.path.clone(),
                 name: name.into(),
             }
         }
@@ -143,7 +153,7 @@ mod tests {
 
     impl Drop for TempFile {
         fn drop(&mut self) {
-            let _ = fs::remove_file(&self.0);
+            let _ = fs::remove_dir_all(&self.dir);
         }
     }
 
@@ -189,7 +199,7 @@ mod tests {
         let mut c = Cache::new(1 << 20);
         put_ready(&mut c, f.src(), 4, 4, &[]);
         assert!(is_ready(c.get(&f.src())));
-        fs::write(&f.0, b"longer content").unwrap();
+        fs::write(&f.path, b"longer content").unwrap();
         assert!(c.get(&f.src()).is_none(), "长度变了，条目应过期");
         assert_eq!(c.len(), 0);
         assert_eq!(c.total, 0, "过期条目的内存要退还");
@@ -204,7 +214,7 @@ mod tests {
         assert!(is_ready(c.get(&z.entry("a.png"))));
         // 同名条目与压缩包文件本身是两个不同的键
         assert!(c.get(&z.src()).is_none());
-        fs::write(&z.0, b"zip-version-2").unwrap();
+        fs::write(&z.path, b"zip-version-2").unwrap();
         assert!(
             c.get(&z.entry("a.png")).is_none(),
             "压缩包变了，里面的图都过期"

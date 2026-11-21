@@ -587,6 +587,8 @@ fn convert_all(job: &Job) -> i32 {
                 ..Options::default()
             },
             keep_meta: !job.strip,
+            // 命令行是脚本用法：--overwrite 就是直接覆盖
+            recycle_old: false,
         },
         pool: Pool {
             workers: job.jobs.unwrap_or_else(batch::default_workers),

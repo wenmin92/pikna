@@ -2,34 +2,44 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub use super::zip::testkit::{build, Item, Options};
 
-/// 临时目录里的真实文件，用完即删。同一进程里的不同测试要用不同的文件名。
-pub struct TempFile(PathBuf);
+/// 临时目录里的真实文件，用完连同文件夹一起删。每个文件独占一个文件夹（测试并行跑，
+/// 共用文件夹的话收尾时删文件夹会和别的测试撞车），所以文件名随便取。
+pub struct TempFile {
+    dir: PathBuf,
+    path: PathBuf,
+}
 
 impl TempFile {
     pub fn new(name: &str, bytes: &[u8]) -> Self {
-        let dir = std::env::temp_dir().join(format!("imago-archive-test-{}", std::process::id()));
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "imago-archive-test-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join(name);
         fs::write(&path, bytes).unwrap();
-        Self(path)
+        Self { dir, path }
     }
 
     pub fn path(&self) -> &Path {
-        &self.0
+        &self.path
     }
 
     /// 换掉文件内容（用来模拟压缩包被改写）。
     pub fn rewrite(&self, bytes: &[u8]) {
-        fs::write(&self.0, bytes).unwrap();
+        fs::write(&self.path, bytes).unwrap();
     }
 }
 
 impl Drop for TempFile {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+        let _ = fs::remove_dir_all(&self.dir);
     }
 }
 

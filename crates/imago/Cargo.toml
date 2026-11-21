@@ -54,6 +54,10 @@ rar-codec = { path = "../../vendor/rar-codec", optional = true }
 [build-dependencies]
 embed-resource = "3"
 
+# 回收站记录里的本地时间与用户号（winit、x11 等早已把 libc 带进来，不增加体积）
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 # Linux / BSD：X11 与 Wayland 两套后端都带上，库在运行时才动态加载（不依赖安装了哪个）。
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }

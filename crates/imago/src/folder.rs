@@ -105,6 +105,17 @@ impl FileList {
         self.items.len()
     }
 
+    /// 把当前项从列表里去掉（它的文件被删了），返回被去掉的那一项。
+    /// 当前位置落在原来的下一项上；原来是最后一项，就落在新的最后一项上。
+    pub fn remove_current(&mut self) -> Option<Source> {
+        if self.idx >= self.items.len() {
+            return None;
+        }
+        let removed = self.items.remove(self.idx);
+        self.idx = self.idx.min(self.items.len().saturating_sub(1));
+        Some(removed)
+    }
+
     /// 列表里的全部条目，按翻页的顺序。
     pub fn sources(&self) -> &[Source] {
         &self.items
@@ -286,6 +297,39 @@ mod tests {
         assert_eq!(label_of(l.step(-1)).as_deref(), Some("c"));
         assert_eq!(label_of(l.step(1)).as_deref(), Some("a"));
         assert_eq!(label_of(l.step(4)).as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn removing_the_current_item_lands_on_the_next_one() {
+        let mut l = list_of(&["a", "b", "c", "d"]);
+        l.step(1);
+        let gone = l.remove_current();
+        assert_eq!(label_of(gone.as_ref()).as_deref(), Some("b"));
+        assert_eq!(label_of(l.current()).as_deref(), Some("c"));
+        assert_eq!(l.position(), 1);
+        assert_eq!(l.len(), 3);
+    }
+
+    #[test]
+    fn removing_the_last_item_lands_on_the_new_last_one() {
+        let mut l = list_of(&["a", "b", "c"]);
+        l.last();
+        assert_eq!(label_of(l.remove_current().as_ref()).as_deref(), Some("c"));
+        assert_eq!(label_of(l.current()).as_deref(), Some("b"));
+        assert_eq!(l.position(), 1);
+    }
+
+    #[test]
+    fn removing_everything_leaves_an_empty_list() {
+        let mut l = list_of(&["a", "b"]);
+        assert!(l.remove_current().is_some());
+        assert!(l.remove_current().is_some());
+        assert!(l.current().is_none());
+        assert_eq!(l.len(), 0);
+        // 空了再删：什么也没有，也不会 panic
+        assert!(l.remove_current().is_none());
+        assert!(FileList::default().remove_current().is_none());
+        assert!(l.step(1).is_none());
     }
 
     #[test]
