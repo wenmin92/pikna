@@ -1,25 +1,17 @@
-//! 借外部程序写剪贴板（Windows 以外）：选程序、拼命令行、把数据喂给它。
+//! 借外部程序写剪贴板（Windows 以外）：选程序、拼命令行与要喂给它的数据。
 //!
 //! Linux 的 wl-copy 与 xclip 都是读完标准输入就把数据交给显示服务、自己留一份在后台守着，
-//! 前台这个进程很快退出；macOS 用 osascript。命令行与数据的拼装都是纯函数。
+//! 前台这个进程很快退出；macOS 用 osascript。命令行与数据的拼装都是纯函数；
+//! 真去运行它们见 [`super::super::runner`]。
 
 // Windows 上这个模块只为让纯函数的测试能在开发机上跑
 #![cfg_attr(windows, allow(dead_code))]
 
 use std::ffi::OsStr;
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::thread;
-use std::time::{Duration, Instant};
 
 use super::super::dialogs::{applescript_quote, is_program, on_path};
 use super::super::reveal::file_uri;
-
-/// 等外部程序最多多久：它们读完标准输入就该退出。
-pub const TOOL_TIMEOUT: Duration = Duration::from_secs(15);
-/// 多久看一眼外部程序退出了没有。
-const POLL: Duration = Duration::from_millis(15);
 
 /// 借来写剪贴板的程序（Linux）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -114,33 +106,4 @@ pub fn macos_files_script(paths: &[PathBuf]) -> String {
         .map(|p| format!("POSIX file {}", applescript_quote(&p.to_string_lossy())))
         .collect();
     format!("set the clipboard to {{{}}}", items.join(", "))
-}
-
-/// 运行 `cmd`，把 `input` 写进它的标准输入，等它退出（最多 `timeout`）。
-pub fn run_with_input(cmd: &mut Command, input: &[u8], timeout: Duration) -> Result<(), String> {
-    let program = cmd.get_program().to_string_lossy().into_owned();
-    let mut child = cmd
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("无法启动 {program}：{e}"))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        // 程序提前退出会让写入失败：不在这里报，下面看它的退出状态
-        let _ = stdin.write_all(input);
-    }
-    let start = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() => return Ok(()),
-            Ok(Some(status)) => return Err(format!("{program} 没有成功（{status}）")),
-            Ok(None) if start.elapsed() < timeout => thread::sleep(POLL),
-            Ok(None) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!("{program} 迟迟没有结束"));
-            }
-            Err(e) => return Err(format!("等 {program} 时出错：{e}")),
-        }
-    }
 }

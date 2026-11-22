@@ -82,6 +82,15 @@ impl Origin {
         Ok(out)
     }
 
+    /// 画面上这张图的像素就是磁盘上那个文件原样的像素：没转过、没翻过（EXIF 方向也是“不变”），
+    /// 文件也没有被别人动过。
+    pub fn is_unchanged(&self) -> bool {
+        let now = self.file.get();
+        self.transform == Orient::NONE
+            && now.base == Orient::NONE
+            && stamp_of(&self.source) == now.stamp
+    }
+
     /// 这张图刚被存成了 JPEG 文件 `target`。要是它正是来源那个文件（存回了原位），
     /// 记下磁盘上的新样子，之后接着旋转、翻转再存仍然是无损的，撤销历史里的各步也一样。
     pub fn saved_over(&self, target: &Path) {
@@ -207,6 +216,28 @@ mod tests {
         let inside = saved.cropped(skip, 0, saved.w - skip, saved.h).unwrap();
         let (max, mean) = difference(&inside, &kept);
         assert!(max <= 8 && mean <= 0.5, "最大差 {max}，平均差 {mean:.3}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_a_picture_with_the_files_own_pixels_counts_as_unchanged() {
+        let dir = temp("unchanged");
+        let (_, pic) = open(&dir, "a.jpg", ALIGNED);
+        assert!(origin_of(&pic).is_unchanged());
+
+        // 转过、翻过：画面不再是文件里的像素；转回去又是了
+        let turned = EditOp::RotateRight.apply_to(&pic);
+        assert!(!origin_of(&turned).is_unchanged());
+        let back = EditOp::RotateLeft.apply_to(&turned);
+        assert!(origin_of(&back).is_unchanged());
+
+        // EXIF 方向不是“不变”的文件：画面是转正之后的样子，与文件里的像素不是一回事
+        let (_, side) = open(&dir, "side.jpg", SIDEWAYS);
+        assert!(!origin_of(&side).is_unchanged());
+
+        // 文件被别人改了（这里是换了内容）：画面与磁盘对不上
+        fs::write(dir.join("a.jpg"), ODD).unwrap();
+        assert!(!origin_of(&pic).is_unchanged());
         let _ = fs::remove_dir_all(&dir);
     }
 

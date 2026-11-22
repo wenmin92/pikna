@@ -88,6 +88,7 @@ const MENU: &[Item] = &[
     Item::Act(Action::Copy, "复制图像"),
     Item::Act(Action::CopyFile, "复制文件"),
     Item::Act(Action::Reveal, "在文件管理器中显示"),
+    Item::Act(Action::Wallpaper, "设为桌面壁纸"),
     Item::Act(Action::Delete, DELETE_LABEL),
     Item::Tools,
     Item::Sep,
@@ -274,6 +275,7 @@ impl App {
                     platform::reveal_in_file_manager(src.container());
                 }
             }
+            Action::Wallpaper => self.set_wallpaper(),
             Action::Delete => self.delete_current(),
             Action::Close => self.attempt(el, Pending::Exit),
             Action::First => self.attempt(el, Pending::First),
@@ -657,6 +659,26 @@ mod tests {
             ..Look::default()
         });
         assert!(image.1 && !file.1);
+    }
+
+    #[test]
+    fn the_wallpaper_item_follows_the_file_manager_one_and_is_greyed_out_without_a_picture() {
+        let (entries, actions) = build(&Look::default(), &Keymap::defaults(), &[]);
+        let at = |a: Action| actions.iter().position(|x| *x == a).unwrap();
+        assert_eq!(at(Action::Wallpaper), at(Action::Reveal) + 1);
+        let id = at(Action::Wallpaper) as u32 + 1;
+        assert_eq!(
+            find(&entries, id),
+            Some(("设为桌面壁纸".to_string(), false)),
+            "没有默认键，所以没有提示"
+        );
+
+        let look = Look {
+            has_picture: true,
+            ..Look::default()
+        };
+        let (entries, _) = build(&look, &Keymap::defaults(), &[]);
+        assert_eq!(find(&entries, id).map(|(_, on)| on), Some(true));
     }
 
     #[test]

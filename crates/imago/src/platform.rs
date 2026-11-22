@@ -13,7 +13,10 @@ mod dialogs;
 mod folder;
 #[cfg(any(not(windows), test))]
 mod reveal;
+#[cfg(any(not(windows), test))]
+mod runner;
 pub mod trash;
+pub mod wallpaper;
 
 pub use dialogs::{run as external_dialog, Answer, Request};
 

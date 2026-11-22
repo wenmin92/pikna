@@ -34,6 +34,7 @@ mod settings;
 mod sheet;
 mod slideshow;
 mod tools;
+mod wallpaper;
 mod zoom;
 
 use std::collections::VecDeque;
@@ -225,6 +226,8 @@ pub struct App {
     sheet_serial: u64,
     /// 后台正在往剪贴板里放东西。
     copying: bool,
+    /// 后台正在把图设成桌面壁纸。
+    wallpapering: bool,
     /// 视图还没被用户缩放或平移过：窗口大小变化（例如刚进入全屏）时可以放心重新居中。
     view_pristine: bool,
     /// 自动隐藏的工具栏。
@@ -351,6 +354,7 @@ impl App {
             sheet: None,
             sheet_serial: 0,
             copying: false,
+            wallpapering: false,
             view_pristine: true,
             chrome: Chrome::default(),
             nav: Navigator::default(),

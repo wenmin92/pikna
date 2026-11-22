@@ -66,6 +66,8 @@ pub enum Action {
     CopyFile,
     /// 在文件管理器里显示当前文件。没有工具栏按钮，只出现在右键菜单里。
     Reveal,
+    /// 把当前图像设为桌面壁纸。没有工具栏按钮，只出现在右键菜单里。
+    Wallpaper,
     /// 删除当前文件（放进回收站）。没有工具栏按钮：删东西的按钮不该离鼠标那么近。
     Delete,
     Close,
@@ -239,7 +241,7 @@ impl Look {
             Action::Redo => self.can_redo && !self.tool_open,
             Action::Reveal => self.has_file,
             Action::Delete => self.loose_file && !self.tool_open,
-            Action::Copy => self.has_picture,
+            Action::Copy | Action::Wallpaper => self.has_picture,
             Action::CopyFile => self.loose_file,
             Action::Convert => self.has_file && !self.tool_open,
             // 播放中永远能停；要开始得有的翻，而且不能正在改图
@@ -464,6 +466,31 @@ mod tests {
             ..loose
         };
         assert!(panel.enabled(Action::Copy) && panel.enabled(Action::CopyFile));
+    }
+
+    #[test]
+    fn a_wallpaper_needs_only_a_picture_on_screen() {
+        let none = Look::default();
+        assert!(!none.enabled(Action::Wallpaper));
+        // 压缩包里的一页没有自己的文件，画面照样能当壁纸
+        let page = Look {
+            has_picture: true,
+            has_file: true,
+            ..none
+        };
+        assert!(page.enabled(Action::Wallpaper));
+        // 面板开着也行：设的是已经在画面上的那张
+        let panel = Look {
+            tool_open: true,
+            ..page
+        };
+        assert!(panel.enabled(Action::Wallpaper));
+        // 打不开的图没有画面
+        let broken = Look {
+            has_picture: false,
+            ..page
+        };
+        assert!(!broken.enabled(Action::Wallpaper));
     }
 
     #[test]

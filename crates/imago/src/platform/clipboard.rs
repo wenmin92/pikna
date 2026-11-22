@@ -121,8 +121,9 @@ fn hdrop_bytes(paths: &[Vec<u16>]) -> Vec<u8> {
 }
 
 /// 路径转成放进 HDROP 的 UTF-16：去掉 `\\?\` 前缀（不少程序不认），网络路径 `\\?\UNC\` 还原成 `\\`。
+/// 设壁纸时系统接口也认这种写法（见 [`super::wallpaper`]）。
 #[cfg(any(windows, test))]
-fn drop_path(path: &str) -> Vec<u16> {
+pub(super) fn drop_path(path: &str) -> Vec<u16> {
     let plain = if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
         format!(r"\\{rest}")
     } else if let Some(rest) = path.strip_prefix(r"\\?\") {
@@ -287,10 +288,9 @@ mod sys {
     use std::path::PathBuf;
     use std::process::Command;
 
-    use super::tools::{
-        self, file_payload, macos_files_script, macos_image_script, run_with_input, TOOL_TIMEOUT,
-    };
+    use super::tools::{self, file_payload, macos_files_script, macos_image_script};
     use super::Image;
+    use crate::platform::runner::{run_with_input, TOOL_TIMEOUT};
 
     /// 用 Linux 的剪贴板程序放一份 `mime` 类型的数据。
     fn linux_put(mime: &str, data: &[u8]) -> Result<(), String> {

@@ -96,6 +96,7 @@ action_names! {
     Copy => ("copy", "复制图像到剪贴板"),
     CopyFile => ("copy-file", "复制文件到剪贴板"),
     Reveal => ("reveal", "在文件管理器中显示"),
+    Wallpaper => ("wallpaper", "把正在看的图设为桌面壁纸（没改动过的 JPEG、PNG、BMP 原样拷一份用，其余转成 PNG）"),
     Delete => ("delete", "删除当前文件（放进回收站）"),
     Close => ("exit", "退出程序"),
     Escape => ("escape", "退出全屏；不在全屏时退出程序"),
