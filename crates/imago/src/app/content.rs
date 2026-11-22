@@ -247,7 +247,7 @@ impl App {
     /// （有未保存的修改时要先问用户，见 `attempt`；这里是问过之后真正去做。）
     pub(super) fn open_now(&mut self, path: &Path) {
         let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-        match FileList::open(&path) {
+        match FileList::open(&path, self.settings.state.sort) {
             Ok(list) => {
                 self.list = list;
                 self.show_current();

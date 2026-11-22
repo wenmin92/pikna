@@ -13,6 +13,7 @@ use crate::archive;
 use crate::codec;
 use crate::config::{ToolSpec, MAX_TOOLS};
 use crate::edit::EditOp;
+use crate::folder::SortKey;
 use crate::keymap::Keymap;
 use crate::platform::{self, FileFilter, MenuEntry, Request};
 use crate::source::Source;
@@ -70,6 +71,15 @@ const EFFECT_MENU: &[Item] = &[
     Item::Act(Action::SoftFocus, "柔焦…"),
 ];
 
+/// “排序”子菜单：翻页的顺序。
+const SORT_MENU: &[Item] = &[
+    Item::Act(Action::SortName, "名称"),
+    Item::Act(Action::SortDate, "修改时间"),
+    Item::Act(Action::SortSize, "大小"),
+    Item::Sep,
+    Item::Act(Action::SortReverse, "倒序"),
+];
+
 const MENU: &[Item] = &[
     Item::Act(Action::Open, "打开…"),
     Item::Act(Action::Save, "另存为…"),
@@ -82,6 +92,7 @@ const MENU: &[Item] = &[
     Item::Act(Action::Next, "下一张"),
     Item::Act(Action::First, "第一张"),
     Item::Act(Action::Last, "最后一张"),
+    Item::Sub("排序", SORT_MENU),
     Item::Sep,
     Item::Act(Action::ZoomIn, "放大"),
     Item::Act(Action::ZoomOut, "缩小"),
@@ -228,6 +239,7 @@ impl App {
             can_redo: self.history.can_redo() && !self.editing(),
             tool_open: self.tool.is_some(),
             tool_count: self.settings.config.tools.len().min(MAX_TOOLS),
+            sort: self.list.order(),
             ..Look::default()
         }
     }
@@ -308,6 +320,10 @@ impl App {
             Action::Print => self.print(),
             Action::Wallpaper => self.set_wallpaper(),
             Action::Delete => self.delete_current(),
+            Action::SortName => self.sort_by(SortKey::Name),
+            Action::SortDate => self.sort_by(SortKey::Modified),
+            Action::SortSize => self.sort_by(SortKey::Size),
+            Action::SortReverse => self.reverse_sort(),
             Action::Close => self.attempt(el, Pending::Exit),
             Action::First => self.attempt(el, Pending::First),
             Action::Last => self.attempt(el, Pending::Last),

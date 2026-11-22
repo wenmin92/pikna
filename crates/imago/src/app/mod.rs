@@ -37,6 +37,7 @@ mod save;
 mod settings;
 mod sheet;
 mod slideshow;
+mod sorting;
 mod tools;
 mod wallpaper;
 mod zoom;
@@ -311,7 +312,7 @@ impl App {
         let mut error = None;
         let list = match &path {
             None => FileList::default(),
-            Some(p) => FileList::open(p).unwrap_or_else(|why| {
+            Some(p) => FileList::open(p, settings.state.sort).unwrap_or_else(|why| {
                 error = Some((open_failed_title(p), why));
                 FileList::default()
             }),

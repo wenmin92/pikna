@@ -8,6 +8,7 @@ use std::path::PathBuf;
 
 use super::toml::{self, Value};
 use crate::encode::{Options, PngLevel, Sampling};
+use crate::folder::{Order, SortKey};
 
 /// PNG、GIF、BMP 的几项选项（颜色数、抖动、PNG 压缩力度）：另存为与批量转换两个面板各记一份。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -195,6 +196,8 @@ impl Default for ExportPrefs {
 pub struct State {
     /// 常驻信息条开着。
     pub info: bool,
+    /// 翻页的顺序：按什么排、倒不倒序。
+    pub sort: Order,
     pub convert: ConvertPrefs,
     pub export: ExportPrefs,
 }
@@ -214,6 +217,14 @@ impl State {
         let mut state = State::default();
         if let Some(Value::Bool(b)) = get(doc.root(), "info") {
             state.info = b;
+        }
+        if let Some(Value::Str(text)) = get(doc.root(), "sort") {
+            if let Some(key) = SortKey::parse(&text) {
+                state.sort.key = key;
+            }
+        }
+        if let Some(Value::Bool(b)) = get(doc.root(), "sort_reverse") {
+            state.sort.reverse = b;
         }
         if let Some(t) = doc.table("convert") {
             let c = &mut state.convert;
@@ -265,6 +276,12 @@ impl State {
     pub fn render(&self) -> String {
         let mut out = String::from("# imago 自己记的状态，不用手改；要改设置请编辑 config.toml\n");
         put(&mut out, "info", Value::Bool(self.info));
+        put(
+            &mut out,
+            "sort",
+            Value::Str(self.sort.key.key().to_string()),
+        );
+        put(&mut out, "sort_reverse", Value::Bool(self.sort.reverse));
         out.push_str("\n[convert]\n");
         let c = &self.convert;
         if let Some(format) = &c.format {
@@ -315,6 +332,10 @@ mod tests {
     fn a_full_state_survives_a_round_trip() {
         let state = State {
             info: true,
+            sort: Order {
+                key: SortKey::Modified,
+                reverse: true,
+            },
             convert: ConvertPrefs {
                 format: Some("webp".into()),
                 quality: 73,
@@ -506,6 +527,34 @@ mod tests {
         // 转换面板与另存为面板各记各的
         let state = State::parse("[convert]\nquality = 30\n[export]\nquality = 80\n");
         assert_eq!((state.convert.quality, state.export.quality), (30, 80));
+    }
+
+    #[test]
+    fn the_browsing_order_is_remembered_and_defaults_to_names_ascending() {
+        assert_eq!(State::default().sort, Order::default());
+        let state = State::parse("sort = \"size\"\nsort_reverse = true\n");
+        assert_eq!(
+            state.sort,
+            Order {
+                key: SortKey::Size,
+                reverse: true
+            }
+        );
+        // 写法宽松；老版本写下的状态里没有这两项：按默认
+        assert_eq!(
+            State::parse("sort = \"DATE\"\n").sort.key,
+            SortKey::Modified
+        );
+        assert_eq!(State::parse("info = true\n").sort, Order::default());
+    }
+
+    #[test]
+    fn a_bad_browsing_order_falls_back_one_by_one() {
+        let state = State::parse("sort = \"newest\"\nsort_reverse = true\n");
+        assert_eq!(state.sort.key, SortKey::Name, "不认识的依据当没写");
+        assert!(state.sort.reverse, "好的那一项照常采用");
+        let state = State::parse("sort = 3\nsort_reverse = \"yes\"\n");
+        assert_eq!(state.sort, Order::default());
     }
 
     #[test]

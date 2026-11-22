@@ -8,6 +8,7 @@ use std::rc::Rc;
 use super::canvas::Canvas;
 use super::icons::{self, Icon};
 use super::text::Text;
+use crate::folder::{Order, SortKey};
 
 /// 用户能触发的一件事：工具栏按钮、右键菜单项与快捷键最终都落到某个动作上。
 /// 动作在配置文件里的名字见 `app::keymap`。
@@ -84,6 +85,12 @@ pub enum Action {
     /// 打印当前图像（含还没保存的修改）：Windows 打开系统的“打印图片”向导，
     /// 其他系统送到默认打印机。没有工具栏按钮，只出现在右键菜单与快捷键里。
     Print,
+    /// 翻页的顺序：按名称、修改时间、大小排，以及倒序。没有工具栏按钮，只出现在右键菜单的
+    /// “排序”子菜单里。
+    SortName,
+    SortDate,
+    SortSize,
+    SortReverse,
     /// 删除当前文件（放进回收站）。没有工具栏按钮：删东西的按钮不该离鼠标那么近。
     Delete,
     Close,
@@ -231,6 +238,8 @@ pub struct Look {
     pub tool_open: bool,
     /// 配置了几个外部工具。
     pub tool_count: usize,
+    /// 列表现在的排序方式。
+    pub sort: Order,
 }
 
 impl Look {
@@ -268,6 +277,10 @@ impl Look {
             Action::Redo => self.can_redo && !self.tool_open,
             Action::Reveal => self.has_file,
             Action::Delete => self.loose_file && !self.tool_open,
+            // 换顺序要有列表，而且不能正在改图或批量转换（面板是对着这份列表开的）；
+            // 压缩包里的图只有名字可排，改不了依据，倒序照样可以
+            Action::SortName | Action::SortReverse => self.has_file && !self.tool_open,
+            Action::SortDate | Action::SortSize => self.loose_file && !self.tool_open,
             Action::Copy | Action::Wallpaper | Action::Print => self.has_picture,
             Action::CopyFile => self.loose_file,
             Action::Convert => self.has_file && !self.tool_open,
@@ -300,6 +313,10 @@ impl Look {
             Action::Fullscreen => self.fullscreen_on,
             Action::Slideshow => self.slideshow_on,
             Action::Pause => self.paused,
+            Action::SortName => self.sort.key == SortKey::Name,
+            Action::SortDate => self.sort.key == SortKey::Modified,
+            Action::SortSize => self.sort.key == SortKey::Size,
+            Action::SortReverse => self.sort.reverse,
             Action::OnTop => self.on_top_on,
             _ => false,
         }
@@ -499,6 +516,66 @@ mod tests {
         };
         assert!(stopped.active(Action::Pause) && !moving.active(Action::Pause));
         assert!(!stopped.active(Action::FramePrev) && !stopped.active(Action::FrameNext));
+    }
+
+    #[test]
+    fn the_browsing_order_needs_a_list_and_archives_only_sort_by_name() {
+        const ALL: [Action; 4] = [
+            Action::SortName,
+            Action::SortDate,
+            Action::SortSize,
+            Action::SortReverse,
+        ];
+        for a in ALL {
+            assert!(!Look::default().enabled(a), "没有列表就没什么好排");
+        }
+        // 压缩包里的页：有列表，但不是磁盘上的独立文件，没有修改时间和大小可排
+        let archive = Look {
+            has_file: true,
+            ..Look::default()
+        };
+        assert!(archive.enabled(Action::SortName) && archive.enabled(Action::SortReverse));
+        assert!(!archive.enabled(Action::SortDate) && !archive.enabled(Action::SortSize));
+        let folder = Look {
+            loose_file: true,
+            ..archive
+        };
+        for a in ALL {
+            assert!(folder.enabled(a));
+        }
+        // 面板开着：列表正被用着，先别动
+        let editing = Look {
+            tool_open: true,
+            ..folder
+        };
+        for a in ALL {
+            assert!(!editing.enabled(a));
+        }
+    }
+
+    #[test]
+    fn the_sort_items_show_which_order_is_in_force() {
+        let plain = Look::default();
+        assert!(plain.active(Action::SortName), "默认按名称排");
+        assert!(!plain.active(Action::SortDate) && !plain.active(Action::SortSize));
+        assert!(!plain.active(Action::SortReverse));
+        let newest_first = Look {
+            sort: Order {
+                key: SortKey::Modified,
+                reverse: true,
+            },
+            ..plain
+        };
+        assert!(!newest_first.active(Action::SortName) && !newest_first.active(Action::SortSize));
+        assert!(newest_first.active(Action::SortDate) && newest_first.active(Action::SortReverse));
+        let biggest_first = Look {
+            sort: Order {
+                key: SortKey::Size,
+                reverse: false,
+            },
+            ..plain
+        };
+        assert!(biggest_first.active(Action::SortSize) && !biggest_first.active(Action::SortDate));
     }
 
     #[test]

@@ -1,12 +1,17 @@
-//! 图像列表：同一目录、文件夹或压缩包里的图像，按名字自然排序，支持前后翻页（首尾循环）。
+//! 图像列表：同一目录、文件夹或压缩包里的图像，默认按名字自然排序（也可以按修改时间、大小，
+//! 或倒过来排，见 [`Order`]），支持前后翻页（首尾循环）。
+
+mod order;
 
 use std::cmp::Ordering;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
+use self::order::sorted;
+pub use self::order::{Order, SortKey};
 use crate::archive;
 use crate::codec;
 use crate::guard;
-use crate::source::{file_name, same_file, Source};
+use crate::source::{same_file, Source};
 
 /// 是否是能打开的图像（只看扩展名，用于列目录；打开时仍以文件头为准）。
 pub fn is_supported(path: &Path) -> bool {
@@ -38,47 +43,58 @@ pub fn kind_of(path: &Path) -> Kind {
 pub struct FileList {
     items: Vec<Source>,
     idx: usize,
+    /// 列表实际的排序（压缩包里只有名字可排，所以依据可能与用户选的不同）。
+    order: Order,
 }
 
 impl FileList {
-    /// 打开用户给的路径：
+    /// 打开用户给的路径，按 `order` 排：
     /// - 图像文件：列出同目录的图像，并定位到它；
     /// - 文件夹：列出里面的图像；
     /// - 压缩包：列出里面的图像。
     ///
     /// 文件夹或压缩包打不开、里面没有图像时返回原因。
-    pub fn open(path: &Path) -> Result<Self, String> {
+    pub fn open(path: &Path, order: Order) -> Result<Self, String> {
         match kind_of(path) {
-            Kind::Image => Ok(Self::from_file(path)),
+            Kind::Image => Ok(Self::from_file(path, order)),
             Kind::Folder => {
-                let items = list_folder(path);
+                let items = list_folder(path, order);
                 if items.is_empty() {
                     return Err("文件夹里没有可显示的图像".into());
                 }
-                Ok(Self { items, idx: 0 })
+                Ok(Self {
+                    items,
+                    idx: 0,
+                    order,
+                })
             }
             Kind::Archive => {
                 // 压缩包的目录是不可信的数据：解析库出了岔子（panic）也只算这个文件打不开
                 let names = guard::run_fallible("读取压缩包", || archive::list_images(path))?;
-                let items = names
+                let entries = names
                     .into_iter()
                     .map(|name| Source::Entry {
                         archive: path.to_path_buf(),
                         name,
                     })
                     .collect();
-                Ok(Self { items, idx: 0 })
+                let order = order.by_name();
+                Ok(Self {
+                    items: sorted(entries, order),
+                    idx: 0,
+                    order,
+                })
             }
         }
     }
 
     /// 以 `path` 所在目录建表，并定位到 `path`。目录读取失败时只含它自己。
-    pub fn from_file(path: &Path) -> Self {
+    pub fn from_file(path: &Path, order: Order) -> Self {
         let dir = path
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
-        let mut items = list_folder(dir);
+        let mut items = list_folder(dir, order);
         let idx = items
             .iter()
             .position(|s| same_file(s.container(), path))
@@ -86,18 +102,34 @@ impl FileList {
                 items.push(Source::file(path));
                 items.len() - 1
             });
-        Self { items, idx }
+        Self { items, idx, order }
     }
 
     pub fn current(&self) -> Option<&Source> {
         self.items.get(self.idx)
     }
 
+    /// 列表现在的排序方式。
+    pub fn order(&self) -> Order {
+        self.order
+    }
+
+    /// 换一种排序，当前项不变（位置跟着它走）。压缩包里的列表只有名字可排，依据一律当作名称。
+    pub fn resort(&mut self, order: Order) {
+        let current = self.current().cloned();
+        let archive = matches!(self.items.first(), Some(Source::Entry { .. }));
+        self.order = if archive { order.by_name() } else { order };
+        self.items = sorted(std::mem::take(&mut self.items), self.order);
+        self.idx = current
+            .and_then(|cur| self.items.iter().position(|s| *s == cur))
+            .unwrap_or(0);
+    }
+
     /// 磁盘上刚多了文件（例如另存为）时重新列一遍目录，当前项不变。
     /// 压缩包里的列表不会因此变化，原样保留。
     pub fn refresh(&mut self) {
         if let Some(Source::File(cur)) = self.current() {
-            *self = Self::from_file(&cur.clone());
+            *self = Self::from_file(&cur.clone(), self.order);
         }
     }
 
@@ -156,18 +188,18 @@ impl FileList {
     }
 }
 
-/// 目录里所有受支持的图像文件，按文件名自然排序。目录读不了就是空表。
-fn list_folder(dir: &Path) -> Vec<Source> {
-    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+/// 目录里所有受支持的图像文件，按 `order` 排。目录读不了就是空表。
+fn list_folder(dir: &Path, order: Order) -> Vec<Source> {
+    let files: Vec<Source> = std::fs::read_dir(dir)
         .map(|rd| {
             rd.filter_map(Result::ok)
                 .map(|e| e.path())
                 .filter(|p| is_supported(p))
+                .map(Source::File)
                 .collect()
         })
         .unwrap_or_default();
-    files.sort_by(|a, b| natural_cmp(&file_name(a), &file_name(b)));
-    files.into_iter().map(Source::File).collect()
+    sorted(files, order)
 }
 
 /// 不区分大小写的自然排序：连续数字按数值比较（img2 < img10）。
@@ -222,6 +254,7 @@ fn cmp_digits(a: &str, b: &str) -> Ordering {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::path::PathBuf;
 
     use super::*;
     use crate::archive::testkit::{build, Item, Options};
@@ -254,8 +287,17 @@ mod tests {
     fn list_of(names: &[&str]) -> FileList {
         FileList {
             items: names.iter().map(|n| Source::file(*n)).collect(),
-            idx: 0,
+            ..FileList::default()
         }
+    }
+
+    /// 按默认的顺序（名字）打开。
+    fn open(path: &Path) -> Result<FileList, String> {
+        FileList::open(path, Order::default())
+    }
+
+    fn by(key: SortKey, reverse: bool) -> Order {
+        Order { key, reverse }
     }
 
     fn label_of(s: Option<&Source>) -> Option<String> {
@@ -355,7 +397,7 @@ mod tests {
         dir.add("notes.txt", b"x");
         let two = dir.add("img2.png", b"x");
         dir.add("Img1.JPG", b"x");
-        let l = FileList::open(&two).unwrap();
+        let l = open(&two).unwrap();
         assert_eq!(l.len(), 3);
         assert_eq!(l.position(), 1);
         assert_eq!(label_of(l.current()).as_deref(), Some("img2.png"));
@@ -369,7 +411,7 @@ mod tests {
         dir.add("a.png", b"x");
         let b = dir.add("b.png", b"x");
         dir.add("d.png", b"x");
-        let mut l = FileList::open(&b).unwrap();
+        let mut l = open(&b).unwrap();
         assert_eq!((l.len(), l.position()), (3, 1));
         // 另存为在当前目录里多出两个文件，一个排在前面、一个排在后面
         dir.add("a0.png", b"x");
@@ -390,7 +432,7 @@ mod tests {
                 &Options::default(),
             ),
         );
-        let mut book = FileList::open(&zip).unwrap();
+        let mut book = open(&zip).unwrap();
         book.step(1);
         book.refresh();
         assert_eq!((book.len(), book.position()), (2, 1));
@@ -401,7 +443,7 @@ mod tests {
         let dir = TempDir::new("odd");
         dir.add("a.png", b"x");
         let odd = dir.add("photo.xyz", b"x");
-        let l = FileList::open(&odd).unwrap();
+        let l = open(&odd).unwrap();
         assert_eq!(l.len(), 2);
         assert_eq!(label_of(l.current()).as_deref(), Some("photo.xyz"));
     }
@@ -412,14 +454,14 @@ mod tests {
         dir.add("b.png", b"x");
         dir.add("a.jpeg", b"x");
         dir.add("c.txt", b"x");
-        let l = FileList::open(&dir.0).unwrap();
+        let l = open(&dir.0).unwrap();
         assert_eq!(l.len(), 2);
         assert_eq!(label_of(l.current()).as_deref(), Some("a.jpeg"));
 
         let empty = TempDir::new("folder-empty");
         empty.add("only.txt", b"x");
         assert_eq!(
-            FileList::open(&empty.0).err().as_deref(),
+            open(&empty.0).err().as_deref(),
             Some("文件夹里没有可显示的图像")
         );
     }
@@ -439,7 +481,7 @@ mod tests {
                 &Options::default(),
             ),
         );
-        let l = FileList::open(&zip).unwrap();
+        let l = open(&zip).unwrap();
         assert_eq!(l.len(), 3);
         assert_eq!(
             label_of(l.current()).as_deref(),
@@ -463,22 +505,122 @@ mod tests {
     fn unreadable_archives_report_the_reason() {
         let dir = TempDir::new("bad-archive");
         let fake = dir.add("fake.zip", b"this is not a zip file at all");
-        assert!(FileList::open(&fake)
+        assert!(open(&fake)
             .err()
             .unwrap()
             .starts_with("不是有效的 ZIP 文件"));
         let missing = dir.0.join("missing.zip");
-        assert!(FileList::open(&missing)
-            .err()
-            .unwrap()
-            .contains("无法打开压缩包"));
+        assert!(open(&missing).err().unwrap().contains("无法打开压缩包"));
         let textual = dir.add(
             "text.zip",
             &build(&[Item::stored("a.txt", b"x")], &Options::default()),
         );
         assert_eq!(
-            FileList::open(&textual).err().as_deref(),
+            open(&textual).err().as_deref(),
             Some("压缩包里没有可显示的图像")
         );
+    }
+
+    /// 三个文件：名字 a b c，大小 4 1 2 字节。
+    fn sized_folder(tag: &str) -> (TempDir, PathBuf) {
+        let dir = TempDir::new(tag);
+        dir.add("a.png", b"xxxx");
+        let b = dir.add("b.png", b"x");
+        dir.add("c.png", b"xx");
+        (dir, b)
+    }
+
+    #[test]
+    fn an_image_opens_into_the_chosen_order_and_stays_selected() {
+        let (_dir, b) = sized_folder("order-open");
+        // 小的在前：b(1) c(2) a(4)
+        let l = FileList::open(&b, by(SortKey::Size, false)).unwrap();
+        assert_eq!(l.order(), by(SortKey::Size, false));
+        assert_eq!(
+            (label_of(l.current()).as_deref(), l.position()),
+            (Some("b.png"), 0)
+        );
+        assert_eq!(label_of(l.peek(1)).as_deref(), Some("c.png"));
+        assert_eq!(label_of(l.peek(2)).as_deref(), Some("a.png"));
+        // 大的在前：a c b
+        let l = FileList::open(&b, by(SortKey::Size, true)).unwrap();
+        assert_eq!(
+            (label_of(l.current()).as_deref(), l.position()),
+            (Some("b.png"), 2)
+        );
+        assert_eq!(label_of(l.peek(-1)).as_deref(), Some("c.png"));
+    }
+
+    #[test]
+    fn resorting_keeps_the_current_picture_and_moves_its_position() {
+        let (_dir, b) = sized_folder("order-resort");
+        let mut l = open(&b).unwrap();
+        assert_eq!(l.position(), 1, "名字顺序 a b c");
+        l.resort(by(SortKey::Size, false));
+        assert_eq!(
+            (label_of(l.current()).as_deref(), l.position()),
+            (Some("b.png"), 0)
+        );
+        assert_eq!(label_of(l.peek(1)).as_deref(), Some("c.png"));
+        l.resort(by(SortKey::Name, true));
+        assert_eq!(
+            (label_of(l.current()).as_deref(), l.position()),
+            (Some("b.png"), 1)
+        );
+        assert_eq!(label_of(l.peek(-1)).as_deref(), Some("c.png"));
+        assert_eq!(l.order(), by(SortKey::Name, true));
+        assert_eq!(l.len(), 3);
+    }
+
+    #[test]
+    fn resorting_an_empty_list_is_harmless() {
+        let mut l = FileList::default();
+        l.resort(by(SortKey::Modified, true));
+        assert!(l.current().is_none());
+        assert_eq!(l.order(), by(SortKey::Modified, true));
+    }
+
+    #[test]
+    fn refreshing_keeps_the_chosen_order() {
+        let dir = TempDir::new("order-refresh");
+        dir.add("a.png", b"xxx");
+        let b = dir.add("b.png", b"x");
+        let mut l = FileList::open(&b, by(SortKey::Size, false)).unwrap();
+        assert_eq!(label_of(l.peek(1)).as_deref(), Some("a.png"));
+        // 另存为多出一个居中大小的文件
+        dir.add("c.png", b"xx");
+        l.refresh();
+        assert_eq!(l.order(), by(SortKey::Size, false));
+        assert_eq!(label_of(l.current()).as_deref(), Some("b.png"));
+        assert_eq!(label_of(l.peek(1)).as_deref(), Some("c.png"));
+        assert_eq!(label_of(l.peek(2)).as_deref(), Some("a.png"));
+    }
+
+    #[test]
+    fn archives_only_sort_by_name_and_their_order_says_so() {
+        let dir = TempDir::new("order-archive");
+        let zip = dir.add(
+            "book.cbz",
+            &build(
+                &[
+                    Item::stored("p1.png", b"x"),
+                    Item::stored("p2.png", b"xx"),
+                    Item::stored("p10.png", b"x"),
+                ],
+                &Options::default(),
+            ),
+        );
+        // 选了按大小倒序：压缩包里照样按名字，方向保留
+        let l = FileList::open(&zip, by(SortKey::Size, true)).unwrap();
+        assert_eq!(l.order(), by(SortKey::Name, true));
+        assert_eq!(label_of(l.current()).as_deref(), Some("book.cbz › p10.png"));
+        // 看到一半换排序：当前页不变
+        let mut l = open(&zip).unwrap();
+        assert_eq!(l.order(), Order::default());
+        l.step(1);
+        l.resort(by(SortKey::Modified, true));
+        assert_eq!(l.order(), by(SortKey::Name, true));
+        assert_eq!(label_of(l.current()).as_deref(), Some("book.cbz › p2.png"));
+        assert_eq!(l.position(), 1, "p10 p2 p1");
     }
 }
