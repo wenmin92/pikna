@@ -18,6 +18,7 @@
 //! 窗口没有标题栏，文件信息、载入进度与错误都画在窗口里。
 
 mod actions;
+mod animation;
 mod chrome;
 mod clipboard;
 mod content;
@@ -246,8 +247,10 @@ pub struct App {
     last_click: Option<(Instant, (f64, f64))>,
     quality: Quality,
     hq_at: Option<Instant>,
-    /// 动画下一帧的计划显示时刻；静态图像为 `None`。
+    /// 动画下一帧的计划显示时刻；静态图像为 `None`，用户暂停了也是 `None`。
     anim_at: Option<Instant>,
+    /// 用户把眼前的动画停住了（换一张图就清掉）。
+    anim_paused: bool,
     /// 最近一次翻页的方向，预读先照顾这一侧。
     nav_dir: isize,
     text: Text,
@@ -374,6 +377,7 @@ impl App {
             quality: Quality::Good,
             hq_at: None,
             anim_at: None,
+            anim_paused: false,
             nav_dir: 1,
             text: Text::new(),
             scale: 1.0,

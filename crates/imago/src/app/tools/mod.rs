@@ -21,7 +21,6 @@ mod room;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
-use std::time::Instant;
 
 use imago_raster::Fx;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
@@ -408,10 +407,7 @@ impl App {
             return;
         };
         self.preview.clear();
-        if let Some(pic) = self.pic.as_ref().filter(|p| p.animated()) {
-            let shown = self.frame.min(pic.frames.len() - 1);
-            self.anim_at = Some(Instant::now() + pic.frames[shown].delay);
-        }
+        self.restart_animation();
         if let Some(win) = &self.window {
             win.set_min_inner_size(None::<PhysicalSize<u32>>);
             if let (Some(g), false) = (tool.grown, self.fullscreen) {

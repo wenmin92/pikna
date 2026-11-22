@@ -179,10 +179,8 @@ impl App {
             .as_ref()
             .is_some_and(|old| old.size() == pic.size());
         self.frame = self.frame.min(pic.frames.len() - 1);
-        self.anim_at = pic
-            .animated()
-            .then(|| Instant::now() + pic.frames[self.frame].delay);
         self.pic = Some(pic);
+        self.restart_animation();
         if !same_size {
             self.relayout();
         }

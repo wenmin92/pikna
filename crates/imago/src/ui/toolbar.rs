@@ -66,6 +66,11 @@ pub enum Action {
     Fullscreen,
     /// 幻灯片：隔几秒自动翻页，开始时进入全屏。没有工具栏按钮，只出现在右键菜单与快捷键里。
     Slideshow,
+    /// 动画（GIF、WebP……）暂停与继续播放，以及一帧一帧地看（看帧就是停下来看，会暂停）。
+    /// 没有工具栏按钮，暂停出现在右键菜单里，逐帧只有快捷键。
+    Pause,
+    FramePrev,
+    FrameNext,
     /// 窗口置顶（总在别的窗口前面）。同样没有工具栏按钮。
     OnTop,
     /// 把当前图像（含还没保存的修改）放进剪贴板。没有工具栏按钮，只出现在右键菜单与快捷键里。
@@ -205,6 +210,9 @@ pub struct Look {
     pub fullscreen_on: bool,
     /// 幻灯片播放中。
     pub slideshow_on: bool,
+    /// 眼前是多帧的动画，以及用户把它停住了。
+    pub animated: bool,
+    pub paused: bool,
     /// 窗口置顶中，以及这个窗口系统能不能置顶（Wayland 不让程序自己置顶）。
     pub on_top_on: bool,
     pub can_pin: bool,
@@ -265,6 +273,10 @@ impl Look {
             Action::Convert => self.has_file && !self.tool_open,
             // 播放中永远能停；要开始得有的翻，而且不能正在改图
             Action::Slideshow => self.slideshow_on || (self.can_navigate && !self.tool_open),
+            // 动画才有得停、有帧可看；面板开着时动画本来就停在当前这一帧，帧号不能再动
+            Action::Pause | Action::FramePrev | Action::FrameNext => {
+                self.animated && !self.tool_open
+            }
             // 开着的永远能关；要打开得有图，而且不能正在改图（面板与工具面板抢地方）
             Action::Exif => self.exif_on || (self.has_picture && !self.tool_open),
             Action::OnTop => self.can_pin,
@@ -287,6 +299,7 @@ impl Look {
             Action::Exif => self.exif_on,
             Action::Fullscreen => self.fullscreen_on,
             Action::Slideshow => self.slideshow_on,
+            Action::Pause => self.paused,
             Action::OnTop => self.on_top_on,
             _ => false,
         }
@@ -452,6 +465,40 @@ mod tests {
             ..editing
         };
         assert!(playing.enabled(Action::Slideshow) && playing.active(Action::Slideshow));
+    }
+
+    #[test]
+    fn pausing_and_frame_stepping_only_apply_to_a_moving_picture_with_no_panel_open() {
+        const ALL: [Action; 3] = [Action::Pause, Action::FramePrev, Action::FrameNext];
+        let still = Look {
+            has_picture: true,
+            ..Look::default()
+        };
+        for a in ALL {
+            assert!(!still.enabled(a), "静态图像没有可停的");
+        }
+        let moving = Look {
+            animated: true,
+            ..still
+        };
+        for a in ALL {
+            assert!(moving.enabled(a));
+        }
+        // 面板开着：动画本来就停在当前这一帧，帧号不能再动
+        let editing = Look {
+            tool_open: true,
+            ..moving
+        };
+        for a in ALL {
+            assert!(!editing.enabled(a));
+        }
+        // 只有“暂停”是开关；停住时它亮着，逐帧不是开关
+        let stopped = Look {
+            paused: true,
+            ..moving
+        };
+        assert!(stopped.active(Action::Pause) && !moving.active(Action::Pause));
+        assert!(!stopped.active(Action::FramePrev) && !stopped.active(Action::FrameNext));
     }
 
     #[test]

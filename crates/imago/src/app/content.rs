@@ -102,8 +102,9 @@ impl App {
     pub(super) fn present(&mut self, src: &Source, pic: Arc<Picture>) {
         self.error = None;
         self.frame = 0;
-        self.anim_at = pic.animated().then(|| Instant::now() + pic.frames[0].delay);
+        self.anim_paused = false;
         self.pic = Some(pic);
+        self.restart_animation();
         self.shown = Some(src.clone());
         self.forget_edits();
         self.relayout();
