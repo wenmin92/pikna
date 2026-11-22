@@ -30,6 +30,7 @@ mod navigator;
 mod popup;
 mod save;
 mod settings;
+mod slideshow;
 mod tools;
 mod zoom;
 
@@ -71,6 +72,7 @@ use self::editing::{Modal, Pending};
 use self::input::AltTap;
 use self::navigator::Navigator;
 use self::popup::Popup;
+use self::slideshow::Slideshow;
 use self::tools::{Preview, Tool};
 
 /// 画布底色与鼠标进入时的边框色的默认值（配置里的 `[view]` 可以改）。
@@ -210,6 +212,10 @@ pub struct App {
     view: View,
     /// 全屏中：窗口固定为整块显示器，缩放只改视图，不再调整窗口。
     fullscreen: bool,
+    /// 幻灯片播放中。
+    slideshow: Option<Slideshow>,
+    /// 窗口置顶中（只在这次运行里有效，不写进状态文件）。
+    on_top: bool,
     /// 视图还没被用户缩放或平移过：窗口大小变化（例如刚进入全屏）时可以放心重新居中。
     view_pristine: bool,
     /// 自动隐藏的工具栏。
@@ -331,6 +337,8 @@ impl App {
                 oy: 0.0,
             },
             fullscreen: false,
+            slideshow: None,
+            on_top: false,
             view_pristine: true,
             chrome: Chrome::default(),
             nav: Navigator::default(),
@@ -530,7 +538,10 @@ impl ApplicationHandler<UserEvent> for App {
         if self.busy_due().is_some_and(|t| now >= t) {
             self.on_busy_slow();
         }
-        // 动画、停手后的高质量重绘、提示条到期、载入提示、工具栏收起共用一个唤醒点
+        if self.slideshow_due().is_some_and(|t| now >= t) {
+            self.on_slideshow_due(now);
+        }
+        // 动画、停手后的高质量重绘、提示条到期、载入提示、幻灯片翻页、工具栏收起共用一个唤醒点
         let next = [
             self.hq_at,
             self.anim_at,
@@ -538,6 +549,7 @@ impl ApplicationHandler<UserEvent> for App {
             self.flash_until(),
             self.loading_due(),
             self.busy_due(),
+            self.slideshow_due(),
             self.chrome.wake_at(),
             self.nav.wake_at(),
         ]

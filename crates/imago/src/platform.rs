@@ -432,6 +432,20 @@ pub fn parent_window_id(_window: &Window) -> Option<u64> {
     None
 }
 
+/// 窗口系统让不让程序自己把窗口置顶：Wayland 没有这样的协议（winit 也就什么都做不了），其余都行。
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn can_pin(window: &Window) -> bool {
+    !matches!(
+        window.window_handle().map(|h| h.as_raw()),
+        Ok(RawWindowHandle::Wayland(_))
+    )
+}
+
+#[cfg(not(all(unix, not(target_os = "macos"))))]
+pub fn can_pin(_window: &Window) -> bool {
+    true
+}
+
 /// 把菜单项（含子菜单）追加到 `menu` 里。子菜单挂在父菜单上，销毁父菜单时一并销毁。
 ///
 /// # Safety

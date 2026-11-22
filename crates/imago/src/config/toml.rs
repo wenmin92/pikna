@@ -29,6 +29,15 @@ impl Value {
         }
     }
 
+    /// 整数或小数都当数字读（`interval = 3` 与 `interval = 2.5` 都行）。
+    pub fn as_number(&self) -> Option<f64> {
+        match self {
+            Value::Int(n) => Some(*n as f64),
+            Value::Float(x) => Some(*x),
+            Value::Str(_) | Value::Bool(_) | Value::Array(_) => None,
+        }
+    }
+
     /// 报错时说明“这是个什么”。
     pub fn kind(&self) -> &'static str {
         match self {

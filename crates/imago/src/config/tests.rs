@@ -56,6 +56,59 @@ fn a_full_config_is_read() {
 }
 
 #[test]
+fn the_slideshow_settings_are_read_and_checked() {
+    let cfg = Config::parse("[slideshow]\ninterval = 5\nloop = false\n");
+    assert_eq!(cfg.problems, Vec::<String>::new());
+    assert_eq!(cfg.slideshow_interval, Some(Duration::from_secs(5)));
+    assert_eq!(cfg.slideshow_loop, Some(false));
+    // 不写就是没设（用程序内置的）
+    let cfg = Config::parse("[slideshow]\n");
+    assert_eq!((cfg.slideshow_interval, cfg.slideshow_loop), (None, None));
+    // 小数与两端的边界值都行
+    for (text, want) in [
+        ("0.5", Duration::from_millis(500)),
+        ("2.5", Duration::from_millis(2500)),
+        ("3600", Duration::from_secs(3600)),
+    ] {
+        let cfg = Config::parse(&format!("[slideshow]\ninterval = {text}\n"));
+        assert_eq!(cfg.problems, Vec::<String>::new(), "{text}");
+        assert_eq!(cfg.slideshow_interval, Some(want), "{text}");
+    }
+}
+
+#[test]
+fn bad_slideshow_settings_are_reported_and_ignored() {
+    // 太短、太长、不是数字、写错类型、不认识的设置：各记一条带行号的问题，都不生效
+    for (line, word) in [
+        ("interval = 0.1", "0.5"),
+        ("interval = 7200", "3600"),
+        ("interval = \"3\"", "秒数"),
+        ("loop = 1", "true 或 false"),
+        ("speed = 2", "speed"),
+    ] {
+        let cfg = Config::parse(&format!("[slideshow]\n{line}\n"));
+        assert_eq!(cfg.slideshow_interval, None, "{line}");
+        assert_eq!(cfg.slideshow_loop, None, "{line}");
+        assert_eq!(cfg.problems.len(), 1, "{line}: {:?}", cfg.problems);
+        assert!(
+            cfg.problems[0].starts_with("第 2 行"),
+            "{}",
+            cfg.problems[0]
+        );
+        assert!(cfg.problems[0].contains(word), "{}", cfg.problems[0]);
+    }
+    // 一行有问题不牵连别的行
+    let cfg = Config::parse("[slideshow]\ninterval = 0.1\nloop = false\n");
+    assert_eq!(cfg.slideshow_interval, None);
+    assert_eq!(cfg.slideshow_loop, Some(false));
+    assert_eq!(cfg.problems.len(), 1);
+    // 方括号写成两层
+    let cfg = Config::parse("[[slideshow]]\n");
+    assert_eq!(cfg.problems.len(), 1);
+    assert!(cfg.problems[0].contains("[slideshow]"));
+}
+
+#[test]
 fn binding_lines_remember_where_they_were_written() {
     let cfg = Config::parse("[keys]\n\"A\" = \"info\"\n\n\"B\" = \"open\"\n");
     let lines: Vec<usize> = cfg.keys.iter().map(|b| b.line).collect();

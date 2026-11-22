@@ -90,6 +90,8 @@ action_names! {
     Redo => ("redo", "重做"),
     Info => ("info", "常驻信息条开关"),
     Fullscreen => ("fullscreen", "全屏开关"),
+    Slideshow => ("slideshow", "幻灯片开关（自动翻页，会进入全屏）"),
+    OnTop => ("on-top", "窗口置顶开关"),
     Reveal => ("reveal", "在文件管理器中显示"),
     Delete => ("delete", "删除当前文件（放进回收站）"),
     Close => ("exit", "退出程序"),
@@ -576,6 +578,8 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("Mod+Y", "redo"),
     ("Mod+Shift+Z", "redo"),
     ("I", "info"),
+    ("F5", "slideshow"),
+    ("Mod+T", "on-top"),
     ("Delete", "delete"),
     ("Q", "exit"),
     ("Menu", "menu"),
@@ -742,6 +746,10 @@ pub fn template() -> String {
 [view]
 # background = \"#1b1b1b\"   # 画布底色
 # border = \"#4c9aff\"       # 鼠标进入窗口时的边框色
+
+[slideshow]
+# interval = 3     # 幻灯片每张停留几秒（0.5～3600，可以带小数）
+# loop = true      # 播到最后一张之后回到第一张；改成 false 就播完即停
 
 # 按键与鼠标：左边是按键或鼠标动作，右边是命令；命令写成 \"\" 就是取消它原来的绑定。
 # 下面列的是默认设置。按键写法：Ctrl+Shift+Z、Right、Space、F11、+ ……

@@ -16,7 +16,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 pub use state::{ConvertPrefs, ExportPrefs, JpegPrefs, State};
 
@@ -52,11 +52,17 @@ pub struct Config {
     /// 画布底色与鼠标进入时的边框色（不透明 ARGB）；没写就用内置的。
     pub background: Option<u32>,
     pub border: Option<u32>,
+    /// `[slideshow]`：每张停留多久、播到最后一张之后要不要回到第一张；没写就用内置的。
+    pub slideshow_interval: Option<Duration>,
+    pub slideshow_loop: Option<bool>,
     pub keys: Vec<Binding>,
     pub tools: Vec<ToolSpec>,
     /// 读配置时发现的问题，每条一句话，带行号，给用户看。
     pub problems: Vec<String>,
 }
+
+/// 幻灯片每张停留的秒数能填多少（太短翻得人头晕，太长没有意义）。
+pub const SLIDESHOW_SECS: std::ops::RangeInclusive<f64> = 0.5..=3600.0;
 
 /// 收集问题：先带着行号攒着，最后按行号排好、写成一句话。
 #[derive(Default)]
@@ -146,13 +152,14 @@ impl Config {
             }
             match (table.name.as_str(), table.repeated) {
                 ("view", false) => cfg.read_view(table, &mut problems),
+                ("slideshow", false) => cfg.read_slideshow(table, &mut problems),
                 ("keys", false) => cfg.read_keys(table, &mut problems),
                 ("tool", true) => cfg.read_tool(table, &mut problems),
                 ("tool", false) => problems.add(
                     table.line,
                     "外部工具要写成 [[tool]]（两层方括号，每个工具一段）",
                 ),
-                (name @ ("view" | "keys"), true) => {
+                (name @ ("view" | "slideshow" | "keys"), true) => {
                     problems.add(table.line, format!("应写成 [{name}]（一层方括号）"))
                 }
                 (name, true) => problems.add(table.line, format!("不认识的 [[{name}]]")),
@@ -182,6 +189,37 @@ impl Config {
                     e.line,
                     format!("“{text}”不是颜色，应写成 \"#rrggbb\" 或 \"#rgb\""),
                 ),
+            }
+        }
+    }
+
+    fn read_slideshow(&mut self, table: &toml::Table, problems: &mut Problems) {
+        for e in &table.entries {
+            match e.key.as_str() {
+                "interval" => {
+                    let Some(secs) = problems.want(e, "秒数（数字）", Value::as_number)
+                    else {
+                        continue;
+                    };
+                    if SLIDESHOW_SECS.contains(&secs) {
+                        self.slideshow_interval = Some(Duration::from_secs_f64(secs));
+                    } else {
+                        problems.add(
+                            e.line,
+                            format!(
+                                "幻灯片每张停留 {secs} 秒不合适，应在 {}～{} 之间",
+                                SLIDESHOW_SECS.start(),
+                                SLIDESHOW_SECS.end()
+                            ),
+                        );
+                    }
+                }
+                "loop" => {
+                    if let Some(v) = problems.want(e, "true 或 false", Value::as_bool) {
+                        self.slideshow_loop = Some(v);
+                    }
+                }
+                other => problems.add(e.line, format!("[slideshow] 里不认识的设置“{other}”")),
             }
         }
     }

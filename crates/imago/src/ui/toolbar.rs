@@ -53,6 +53,10 @@ pub enum Action {
     Redo,
     Info,
     Fullscreen,
+    /// 幻灯片：隔几秒自动翻页，开始时进入全屏。没有工具栏按钮，只出现在右键菜单与快捷键里。
+    Slideshow,
+    /// 窗口置顶（总在别的窗口前面）。同样没有工具栏按钮。
+    OnTop,
     /// 在文件管理器里显示当前文件。没有工具栏按钮，只出现在右键菜单里。
     Reveal,
     /// 删除当前文件（放进回收站）。没有工具栏按钮：删东西的按钮不该离鼠标那么近。
@@ -177,6 +181,11 @@ pub struct Look {
     pub info_on: bool,
     /// 全屏中（“全屏”按钮高亮）。
     pub fullscreen_on: bool,
+    /// 幻灯片播放中。
+    pub slideshow_on: bool,
+    /// 窗口置顶中，以及这个窗口系统能不能置顶（Wayland 不让程序自己置顶）。
+    pub on_top_on: bool,
+    pub can_pin: bool,
     /// 有多于一张图可翻页。
     pub can_navigate: bool,
     /// 有图像可缩放。
@@ -222,6 +231,9 @@ impl Look {
             Action::Reveal => self.has_file,
             Action::Delete => self.can_delete && !self.tool_open,
             Action::Convert => self.has_file && !self.tool_open,
+            // 播放中永远能停；要开始得有的翻，而且不能正在改图
+            Action::Slideshow => self.slideshow_on || (self.can_navigate && !self.tool_open),
+            Action::OnTop => self.can_pin,
             Action::Open
             | Action::Info
             | Action::Fullscreen
@@ -239,6 +251,8 @@ impl Look {
         match a {
             Action::Info => self.info_on,
             Action::Fullscreen => self.fullscreen_on,
+            Action::Slideshow => self.slideshow_on,
+            Action::OnTop => self.on_top_on,
             _ => false,
         }
     }
@@ -380,6 +394,45 @@ mod tests {
             ..file
         };
         assert!(!busy.enabled(Action::Delete));
+    }
+
+    #[test]
+    fn a_slideshow_needs_something_to_turn_to_but_can_always_be_stopped() {
+        let none = Look::default();
+        assert!(!none.enabled(Action::Slideshow), "只有一张图没什么好放");
+        let many = Look {
+            can_navigate: true,
+            ..none
+        };
+        assert!(many.enabled(Action::Slideshow) && !many.active(Action::Slideshow));
+        // 面板开着、正在改图：不能开始
+        let editing = Look {
+            tool_open: true,
+            ..many
+        };
+        assert!(!editing.enabled(Action::Slideshow));
+        // 播放中：不论怎样都能停
+        let playing = Look {
+            slideshow_on: true,
+            ..editing
+        };
+        assert!(playing.enabled(Action::Slideshow) && playing.active(Action::Slideshow));
+    }
+
+    #[test]
+    fn pinning_the_window_depends_on_the_window_system() {
+        let none = Look::default();
+        assert!(!none.enabled(Action::OnTop), "窗口系统不让就灰掉");
+        let can = Look {
+            can_pin: true,
+            ..none
+        };
+        assert!(can.enabled(Action::OnTop) && !can.active(Action::OnTop));
+        let pinned = Look {
+            on_top_on: true,
+            ..can
+        };
+        assert!(pinned.active(Action::OnTop));
     }
 
     #[test]

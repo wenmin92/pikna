@@ -374,6 +374,7 @@ fn the_defaults_keep_the_original_hand_feel() {
     assert_eq!(at(named(NamedKey::Escape, none)), Some(Action::Escape));
     assert_eq!(at(named(NamedKey::Enter, none)), Some(Action::Fullscreen));
     assert_eq!(at(named(NamedKey::F11, none)), Some(Action::Fullscreen));
+    assert_eq!(at(named(NamedKey::F5, none)), Some(Action::Slideshow));
     for k in [NamedKey::ArrowRight, NamedKey::PageDown, NamedKey::Space] {
         assert_eq!(at(named(k, none)), Some(Action::Next), "{k:?}");
     }
@@ -403,6 +404,7 @@ fn the_defaults_keep_the_original_hand_feel() {
     for (c, mods, action) in [
         ('s', PRIMARY, Action::Save),
         ('t', none, Action::Convert),
+        ('t', PRIMARY, Action::OnTop),
         ('z', primary_shift, Action::Redo),
         ('z', PRIMARY, Action::Undo),
         ('y', PRIMARY, Action::Redo),

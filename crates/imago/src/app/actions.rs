@@ -4,11 +4,11 @@ use std::borrow::Cow;
 
 use imago_raster::Fx;
 use winit::event_loop::ActiveEventLoop;
-use winit::window::Fullscreen;
+use winit::window::{Fullscreen, WindowLevel};
 
 use super::dialog::Purpose;
 use super::tools::{FilterKind, ToolKind};
-use super::{App, Drag, Modal, Pending};
+use super::{App, Drag, Modal, Pending, DONE_FLASH};
 use crate::archive;
 use crate::codec;
 use crate::config::{ToolSpec, MAX_TOOLS};
@@ -16,6 +16,7 @@ use crate::edit::EditOp;
 use crate::keymap::Keymap;
 use crate::platform::{self, FileFilter, MenuEntry, Request};
 use crate::source::Source;
+use crate::ui::overlay::Tone;
 use crate::ui::toolbar::{Action, Look};
 
 /// 右键菜单的一项。
@@ -79,6 +80,8 @@ const MENU: &[Item] = &[
     Item::Act(Action::Actual, "实际大小 (100%)"),
     Item::Sep,
     Item::Act(Action::Fullscreen, "全屏"),
+    Item::Act(Action::Slideshow, "幻灯片"),
+    Item::Act(Action::OnTop, "窗口置顶"),
     Item::Act(Action::Info, "显示信息"),
     Item::Sep,
     Item::Act(Action::Reveal, "在文件管理器中显示"),
@@ -190,6 +193,9 @@ impl App {
         Look {
             info_on: self.show_info,
             fullscreen_on: self.fullscreen,
+            slideshow_on: self.slideshow.is_some(),
+            on_top_on: self.on_top,
+            can_pin: self.window.as_deref().is_some_and(platform::can_pin),
             can_navigate: self.list.len() > 1,
             has_picture: self.pic.is_some(),
             has_file: self.list.current().is_some(),
@@ -254,6 +260,8 @@ impl App {
                 self.request_redraw();
             }
             Action::Fullscreen => self.toggle_fullscreen(),
+            Action::Slideshow => self.toggle_slideshow(),
+            Action::OnTop => self.toggle_on_top(),
             Action::Reveal => {
                 if let Some(src) = self.list.current() {
                     platform::reveal_in_file_manager(src.container());
@@ -264,8 +272,10 @@ impl App {
             Action::First => self.attempt(el, Pending::First),
             Action::Last => self.attempt(el, Pending::Last),
             Action::Escape => {
-                // 全屏里先退出全屏，再按一次才退出程序
-                if self.fullscreen {
+                // 一层层退：先停幻灯片，再退出全屏，最后才退出程序
+                if self.slideshow.is_some() {
+                    self.stop_slideshow();
+                } else if self.fullscreen {
                     self.toggle_fullscreen();
                 } else {
                     self.attempt(el, Pending::Exit);
@@ -335,6 +345,25 @@ impl App {
             }
         }
         self.request_redraw();
+    }
+
+    /// 窗口置顶开关：开着时总在别的窗口前面。只在这次运行里有效。
+    fn toggle_on_top(&mut self) {
+        let Some(win) = self.window.clone() else {
+            return;
+        };
+        self.on_top = !self.on_top;
+        win.set_window_level(if self.on_top {
+            WindowLevel::AlwaysOnTop
+        } else {
+            WindowLevel::Normal
+        });
+        let text = if self.on_top {
+            "窗口已置顶"
+        } else {
+            "已取消置顶"
+        };
+        self.flash(text.into(), Tone::Normal, Some(DONE_FLASH));
     }
 
     /// 进出全屏。进入时窗口铺满当前显示器并重新适应；退出时按图像重新排布窗口。
@@ -544,6 +573,47 @@ mod tests {
         let (entries, actions) = build(&Look::default(), &keymap, &[]);
         assert_eq!(label_of(&entries, &actions, Action::Next), "下一张\tN");
         assert_eq!(label_of(&entries, &actions, Action::Grayscale), "黑白\tG");
+    }
+
+    /// 菜单项编号对应的“已勾选”状态。
+    fn checked_of(entries: &[MenuEntry], wanted: u32) -> Option<bool> {
+        entries.iter().find_map(|e| match e {
+            MenuEntry::Item { id, checked, .. } if *id == wanted => Some(*checked),
+            MenuEntry::Submenu { items, .. } => checked_of(items, wanted),
+            MenuEntry::Item { .. } | MenuEntry::Separator => None,
+        })
+    }
+
+    #[test]
+    fn the_slideshow_and_on_top_items_show_their_keys_and_state() {
+        let look = Look {
+            can_navigate: true,
+            can_pin: true,
+            slideshow_on: true,
+            ..Look::default()
+        };
+        let (entries, actions) = build(&look, &Keymap::defaults(), &[]);
+        let id = |a: Action| actions.iter().position(|x| *x == a).unwrap() as u32 + 1;
+        let mod_key = if cfg!(target_os = "macos") {
+            "Cmd"
+        } else {
+            "Ctrl"
+        };
+        assert_eq!(
+            find(&entries, id(Action::Slideshow)),
+            Some(("幻灯片\tF5".to_string(), true))
+        );
+        assert_eq!(checked_of(&entries, id(Action::Slideshow)), Some(true));
+        assert_eq!(
+            find(&entries, id(Action::OnTop)),
+            Some((format!("窗口置顶\t{mod_key}+T"), true))
+        );
+        assert_eq!(checked_of(&entries, id(Action::OnTop)), Some(false));
+        // 只有一张图、窗口系统不让置顶：两项都灰掉
+        let (entries, actions) = build(&Look::default(), &Keymap::defaults(), &[]);
+        let id = |a: Action| actions.iter().position(|x| *x == a).unwrap() as u32 + 1;
+        assert!(!find(&entries, id(Action::Slideshow)).unwrap().1);
+        assert!(!find(&entries, id(Action::OnTop)).unwrap().1);
     }
 
     #[test]

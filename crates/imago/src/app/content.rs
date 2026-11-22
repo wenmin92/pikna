@@ -142,6 +142,10 @@ impl App {
         // 先画好再显示，首次显示时才不会闪一下空白窗口
         self.redraw();
         self.reveal();
+        // 幻灯片从这一张真正显示出来才开始计时（还在等后台解码时不算）
+        if self.wanted.is_none() {
+            self.slideshow_shown();
+        }
     }
 
     /// 列表里没有文件（没有命令行参数）：显示欢迎说明。
@@ -175,6 +179,7 @@ impl App {
                 self.wanted = Some(src.clone());
                 self.waiting_since = Some(Instant::now());
                 self.loading_shown = false;
+                self.slideshow_waiting();
                 self.loader.request(&src);
                 // 旧的预读已经过时；等当前图出来再安排新的，别和它抢 CPU
                 self.loader.set_background(&[]);
