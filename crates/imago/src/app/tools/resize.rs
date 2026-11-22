@@ -152,7 +152,13 @@ mod tests {
 
     /// 按一个键，并把表单给出的事件交给工具。
     fn press(tool: &mut Tool, key: Key, shift: bool) -> Outcome {
-        let ev = tool.form.key(key, Mods { shift });
+        let ev = tool.form.key(
+            key,
+            Mods {
+                shift,
+                ..Mods::default()
+            },
+        );
         tool.on_event(ev)
     }
 

@@ -28,6 +28,30 @@ fn comment_notes(data: &[u8]) -> Vec<(String, String)> {
         .collect()
 }
 
+/// 注释读到这么多字节就不再往后收：一个注释段至多 64 KB，别让一堆注释段把内存吃光。
+const COMMENT_BYTES: usize = 64 * 1024;
+
+/// 文件里的注释合成一段文字（几段用换行隔开），保存时好原样带进新文件；
+/// 一段也没有（或全是空白）就是 `None`。同样把坏字节换掉、去掉 NUL。
+fn comment_text(data: &[u8]) -> Option<String> {
+    let mut text = String::new();
+    for part in lossless::comments(data) {
+        let part = String::from_utf8_lossy(part).replace('\0', "");
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(part);
+        if text.len() >= COMMENT_BYTES {
+            break;
+        }
+    }
+    (!text.is_empty()).then_some(text)
+}
+
 /// 解码 JPEG，不做方向校正。
 pub fn decode_unrotated(data: &[u8]) -> Result<Unrotated, Error> {
     // 有的编码器把子采样的基线 JPEG 写成“每个分量一个扫描”，zune-jpeg 解这种文件会把颜色错位：
@@ -62,6 +86,7 @@ pub fn decode_unrotated(data: &[u8]) -> Result<Unrotated, Error> {
         exif: raw_exif.and_then(|e| exif::portable(e)),
         icc: dec.icc_profile(),
         notes: comment_notes(data),
+        comment: comment_text(data),
         ..Metadata::default()
     };
     Ok(Unrotated {

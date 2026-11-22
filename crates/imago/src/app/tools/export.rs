@@ -33,6 +33,8 @@ struct Rows {
     /// 再往下连着的三行 PNG、GIF、BMP 的颜色选项（见 [`color_rows`]）：这里是第一行。
     colors: usize,
     meta: usize,
+    /// JPEG 的注释（文字框）。
+    comment: usize,
     preview: usize,
     size: usize,
     note: usize,
@@ -49,12 +51,16 @@ impl Rows {
             jpeg: first + 1,
             colors,
             meta: after,
-            preview: after + 1,
-            size: after + 2,
-            note: after + 3,
+            comment: after + 1,
+            preview: after + 2,
+            size: after + 3,
+            note: after + 4,
         }
     }
 }
+
+/// 注释框最多放多少个字符。JPEG 的一个注释段至多 65533 字节，每个字符按最长的 4 字节算也装得下。
+const COMMENT_CHARS: usize = 16_000;
 
 /// 量的编号：全程序唯一，上一个面板留下的迟到结果不会被下一个面板当成自己的。
 static NEXT_TICKET: AtomicU64 = AtomicU64::new(1);
@@ -92,7 +98,7 @@ struct Squeeze {
 }
 
 /// 面板上与“存出来的文件”有关的全部选项；两份相同，量出来的结果就通用。
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 struct Setup {
     format: Format,
     /// 只有重新压缩成 JPEG 才用得上；别的格式、无损保存时恒为 `None`，拖滑块也不必重新量。
@@ -101,6 +107,9 @@ struct Setup {
     colors: Option<ColorPrefs>,
     /// 真会写进文件的：图里有 EXIF 或色彩配置、格式装得下、而且勾了（无损保存另当别论，一律原样带走）。
     meta: bool,
+    /// 写进 JPEG 的注释，规矩同 [`Options::comment`]：`Some` 是指定的（空串是不要），
+    /// `None` 是不指定——无损保存时原文件里的原样留着，别的时候跟着元数据走。
+    comment: Option<String>,
     /// 连“压缩之后的样子”一起量。
     preview: bool,
     /// 不重新压缩：回头读原 JPEG，在系数上重做旋转与翻转。
@@ -110,19 +119,12 @@ struct Setup {
 impl Setup {
     /// 量出来的文件是同一个（要不要预览不影响文件本身）。
     fn same_file(&self, other: &Setup) -> bool {
-        (
-            self.format,
-            self.jpeg,
-            self.colors,
-            self.meta,
-            self.lossless,
-        ) == (
-            other.format,
-            other.jpeg,
-            other.colors,
-            other.meta,
-            other.lossless,
-        )
+        self.format == other.format
+            && self.jpeg == other.jpeg
+            && self.colors == other.colors
+            && self.meta == other.meta
+            && self.comment == other.comment
+            && self.lossless == other.lossless
     }
 
     /// 存出来的画面会不会和现在看到的不同（才谈得上预览压缩之后的样子）。
@@ -157,6 +159,9 @@ pub(super) struct State {
     translucent: bool,
     has_meta: bool,
     rows: Rows,
+    /// 注释框打开时填的字（原图的注释，换行折成了空格、太长的截去了）。框里的字与它一样，
+    /// 就是没动过——这时写进文件的是原图的注释原文，而不是这份删改过的。
+    comment_shown: String,
     /// 打开时“无损保存”的偏好。下面那一项让勾选被自动取消时，用户的偏好不能跟着丢，所以单独记着。
     lossless_pref: bool,
     /// 无损保存没做成的原因（原文件被改动或移走、这种 JPEG 不支持无损处理……）。
@@ -198,6 +203,12 @@ pub(super) fn open(
     fields.extend(color_rows::fields(&prefs.colors));
     fields.extend([
         Field::check("保留 EXIF 与色彩配置", prefs.keep_metadata),
+        Field::input(
+            "注释",
+            pic.meta.comment.as_deref().unwrap_or(""),
+            COMMENT_CHARS,
+        )
+        .with_hint("没有注释"),
         Field::check("预览压缩后的画面", prefs.preview),
         Field::lead(""),
         Field::text(""),
@@ -211,6 +222,7 @@ pub(super) fn open(
         translucent: pic.translucent(),
         has_meta: pic.meta.exif.is_some() || pic.meta.icc.is_some(),
         rows,
+        comment_shown: form.input(rows.comment).to_string(),
         lossless_pref: prefs.lossless,
         lossless_broken: None,
         pic,
@@ -256,6 +268,24 @@ impl State {
             && self.rows.lossless.is_some_and(|row| form.checked(row))
     }
 
+    /// 写进文件的注释（只有存成 JPEG 才有）。框里的字没动过，就带着原图的注释原文——
+    /// 无损保存本来就原样留着，什么也不用说；重新压缩要明说，免得被“不保留 EXIF”一起丢了，
+    /// 毕竟框里明明写着它。动过（包括删空）就以框里的为准，删空是不要注释。
+    fn comment(&self, form: &Form, format: Format, lossless: bool) -> Option<String> {
+        if format != Format::Jpeg {
+            return None;
+        }
+        let text = form.input(self.rows.comment);
+        if text != self.comment_shown {
+            return Some(text.to_string());
+        }
+        if lossless {
+            None
+        } else {
+            self.pic.meta.comment.clone()
+        }
+    }
+
     /// 表单当前的选项。
     fn setup(&self, form: &Form) -> Setup {
         let format = chosen_format(form);
@@ -270,6 +300,7 @@ impl State {
             }),
             colors: color_rows::used(color_rows::read(form, rows.colors), format),
             meta: !lossless && self.has_meta && format.keeps_metadata() && form.checked(rows.meta),
+            comment: self.comment(form, format, lossless),
             preview: false,
             lossless,
         };
@@ -283,6 +314,7 @@ impl State {
         let mut opts = Options {
             meta: setup.meta.then(|| self.pic.meta.clone()),
             lossless: setup.lossless,
+            comment: setup.comment.clone(),
             ..Options::default()
         };
         if let Some(squeeze) = setup.jpeg {
@@ -336,15 +368,16 @@ impl State {
             return None;
         }
         let ticket = NEXT_TICKET.fetch_add(1, Ordering::Relaxed);
-        self.running = Some((ticket, setup));
-        Some(Estimate {
+        let estimate = Estimate {
             ticket,
             pic: self.pic.clone(),
             frame: self.frame,
             format: setup.format,
             opts: self.options(&setup),
             preview: setup.preview,
-        })
+        };
+        self.running = Some((ticket, setup));
+        Some(estimate)
     }
 
     /// 后台量完了。不是在等的那一次（面板重开过）就不理，返回 `false`。
@@ -354,13 +387,12 @@ impl State {
         ticket: u64,
         result: Result<Measured, String>,
     ) -> bool {
-        let Some((running, setup)) = self.running else {
-            return false;
-        };
-        if running != ticket {
+        if self.running.as_ref().map(|(running, _)| *running) != Some(ticket) {
             return false;
         }
-        self.running = None;
+        let Some((_, setup)) = self.running.take() else {
+            return false;
+        };
         match result {
             // 无损保存没做成：不堵死，取消勾选、改按重新压缩来存，并把原因告诉用户
             Err(why) if setup.lossless => {
@@ -406,6 +438,8 @@ impl State {
             rows.meta,
             self.has_meta && format.keeps_metadata() && !setup.lossless,
         );
+        // 只有 JPEG 有注释；无损保存时也能改，只动那一段，画面不重新压缩
+        form.set_field_enabled(rows.comment, format == Format::Jpeg);
         form.set_field_enabled(
             rows.preview,
             setup.changes_pixels(self.translucent) && !setup.lossless,

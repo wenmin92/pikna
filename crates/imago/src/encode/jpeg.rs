@@ -16,6 +16,7 @@ use jpeg_encoder::{
 };
 
 use super::{Options, Sampling};
+use crate::lossless;
 use crate::meta::Model;
 
 /// 逐行把位图交给编码器，不必先整块转成 RGB。
@@ -154,5 +155,16 @@ fn write(bmp: &Bitmap, opts: &Options, quality: u8, optimize: bool) -> Result<Ve
     }
     enc.encode_image(Rows { bmp, gray })
         .map_err(|e| format!("JPEG: {e}"))?;
-    Ok(out)
+    // 注释：明说了的用明说的，没说就跟着元数据走。在这里写进去（而不是编完再补），
+    // 大小上限（`fit`）量的就是真正存出来的文件
+    let comment = opts
+        .comment
+        .as_deref()
+        .or_else(|| opts.meta.as_ref().and_then(|m| m.comment.as_deref()));
+    match comment.filter(|text| !text.is_empty()) {
+        Some(text) => {
+            lossless::with_comment(&out, text).map_err(|e| format!("JPEG: 无法写入注释：{e}"))
+        }
+        None => Ok(out),
+    }
 }

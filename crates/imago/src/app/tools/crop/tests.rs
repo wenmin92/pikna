@@ -19,7 +19,13 @@ fn setup() -> (State, Form) {
 }
 
 fn press(st: &mut State, form: &mut Form, key: Key, shift: bool) -> Outcome {
-    let ev = form.key(key, Mods { shift });
+    let ev = form.key(
+        key,
+        Mods {
+            shift,
+            ..Mods::default()
+        },
+    );
     st.on_event(form, ev)
 }
 

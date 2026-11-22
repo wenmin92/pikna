@@ -79,7 +79,7 @@ fn click(tool: &mut Tool, id: &'static str) -> Outcome {
 }
 
 fn press(tool: &mut Tool, key: Key) -> Outcome {
-    let ev = tool.form.key(key, Mods { shift: false });
+    let ev = tool.form.key(key, Mods::default());
     tool.on_event(ev)
 }
 
@@ -475,11 +475,11 @@ fn the_preview_switch_sits_after_the_note_on_the_replace_color_panel() {
 fn dragging_a_slider_with_the_keyboard_moves_it_by_its_step() {
     let mut tool = open(Kind::Blur);
     // 焦点落在第一根滑块上：→ 加一个步长（0.1），Home 回到最小
-    let ev = tool.form.key(Key::Right, Mods { shift: false });
+    let ev = tool.form.key(Key::Right, Mods::default());
     assert_eq!(ev, Event::Changed(0));
     tool.on_event(ev);
     assert_eq!(fx_of(&tool), Fx::Blur { radius: 21 });
-    let ev = tool.form.key(Key::Home, Mods { shift: false });
+    let ev = tool.form.key(Key::Home, Mods::default());
     tool.on_event(ev);
     assert_eq!(fx_of(&tool), Fx::Blur { radius: 0 });
     assert!(!enabled(&tool, "ok"));

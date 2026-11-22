@@ -477,14 +477,50 @@ impl App {
     /// 键盘交给面板。
     pub(super) fn tool_key(&mut self, key: &Key) {
         let Some(k) = form_key(key) else { return };
+        let (ctrl, alt, logo) = (
+            self.mods.control_key(),
+            self.mods.alt_key(),
+            self.mods.super_key(),
+        );
         let mods = form::Mods {
             shift: self.mods.shift_key(),
+            // Ctrl 与 Alt 同时按着是 AltGr（打 @、€ 这类符号），在打字，不是快捷键
+            ctrl: ctrl && !alt,
+            alt: (alt && !ctrl) || logo,
         };
         let Some(tool) = self.tool.as_mut() else {
             return;
         };
         let ev = tool.form.key(k, mods);
         self.tool_event(ev);
+    }
+
+    /// 输入法交来定稿的文字：写进面板里焦点所在的文字框。
+    pub(super) fn tool_text(&mut self, text: &str) {
+        let Some(tool) = self.tool.as_mut() else {
+            return;
+        };
+        let ev = tool.form.insert_text(text);
+        self.tool_event(ev);
+    }
+
+    /// 输入法里正在编辑、还没定稿的文字（空串是编辑结束）：显示在文字框的光标处。
+    pub(super) fn tool_preedit(&mut self, text: &str) {
+        let Some(tool) = self.tool.as_mut() else {
+            return;
+        };
+        let ev = tool.form.set_preedit(text);
+        self.tool_event(ev);
+    }
+
+    /// 面板要不要输入法（焦点在文字框上），以及光标在窗口里的位置——输入法的候选框贴着它放。
+    pub(super) fn tool_text_cursor(&self) -> Option<form::Rect> {
+        self.tool.as_ref().and_then(|t| t.form.caret_rect())
+    }
+
+    /// 面板里有没有文字框拿着键盘。
+    pub(super) fn tool_wants_text(&self) -> bool {
+        self.tool.as_ref().is_some_and(|t| t.form.wants_text())
     }
 
     /// 指针归面板吗：在面板上、或面板正按着东西（拖滑块、拖标题）。

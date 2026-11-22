@@ -1,6 +1,7 @@
 //! 表单面板的键盘与鼠标处理。
 
-use super::layout::{button_rects, choice_cells, slider_parts, slider_span};
+use super::layout::{button_rects, choice_cells, input_box, slider_parts, slider_span, Rect};
+use super::text_input::Move;
 use super::{Drag, Edit, Event, Field, Focus, Form, Key, Mods, Role, MAX_DIGITS};
 
 impl Form {
@@ -89,6 +90,7 @@ impl Form {
                 }
             }
             Field::Number(_) => self.key_on_number(i, key, mods),
+            Field::Input(_) => self.key_on_input(i, key, mods),
             Field::Choice(c) | Field::List(c) => {
                 let n = c.options.len();
                 let at = c.selected;
@@ -144,6 +146,55 @@ impl Form {
                 });
                 return Event::None;
             }
+        }
+    }
+
+    fn key_on_input(&mut self, i: usize, key: Key, mods: Mods) -> Event {
+        let Some(Field::Input(t)) = self.fields.get_mut(i) else {
+            return Event::None;
+        };
+        let changed = match key {
+            // 带着 Ctrl 或 Alt 的不是在打字：Ctrl+A 全选，别的不理
+            Key::Char(c) if mods.is_chord() => {
+                if mods.ctrl && c.eq_ignore_ascii_case(&'a') {
+                    t.select_all();
+                }
+                false
+            }
+            Key::Space if mods.is_chord() => false,
+            Key::Char(c) => t.insert(c.encode_utf8(&mut [0; 4])),
+            Key::Space => t.insert(" "),
+            Key::Backspace => t.backspace(),
+            Key::Delete => t.delete(),
+            Key::Left => {
+                t.go(Move::Left, mods.shift);
+                false
+            }
+            Key::Right => {
+                t.go(Move::Right, mods.shift);
+                false
+            }
+            Key::Home => {
+                t.go(Move::Home, mods.shift);
+                false
+            }
+            Key::End => {
+                t.go(Move::End, mods.shift);
+                false
+            }
+            // 一行文字没有上下可走；Tab、Enter、Esc 在更上面就处理掉了
+            Key::Up
+            | Key::Down
+            | Key::PageUp
+            | Key::PageDown
+            | Key::Tab
+            | Key::Enter
+            | Key::Escape => false,
+        };
+        if changed {
+            Event::Changed(i)
+        } else {
+            Event::None
         }
     }
 
@@ -263,7 +314,7 @@ impl Form {
                 return None;
             }
             return match f {
-                Field::Slider(_) | Field::Number(_) | Field::Check(_) => {
+                Field::Slider(_) | Field::Number(_) | Field::Input(_) | Field::Check(_) => {
                     Some(Focus { field: i, sub: 0 })
                 }
                 Field::Choice(c) => choice_cells(*row, !c.label.is_empty(), &c.options, m)
@@ -327,6 +378,10 @@ impl Form {
                 self.drag = Some(Drag::Press(target));
                 Event::None
             }
+            Field::Input(_) => {
+                self.click_input(target.field, x, y);
+                Event::None
+            }
             Field::Number(_)
             | Field::Text(_)
             | Field::Lead(_)
@@ -337,6 +392,19 @@ impl Form {
             committed
         } else {
             ev
+        }
+    }
+
+    /// 点在文字框那一行的 `(x, y)`：点在框里就把光标放到那个位置，点在标签上只是拿到焦点。
+    fn click_input(&mut self, i: usize, x: i32, y: i32) {
+        let Some(row) = self.rows.get(i).copied() else {
+            return;
+        };
+        let Some(Field::Input(t)) = self.fields.get_mut(i) else {
+            return;
+        };
+        if input_box(row, &self.m).contains(x, y) {
+            t.click(x);
         }
     }
 
@@ -427,11 +495,64 @@ impl Form {
                 self.pick(i, to as usize)
             }
             Field::Check(_)
+            | Field::Input(_)
             | Field::Buttons(_)
             | Field::Text(_)
             | Field::Lead(_)
             | Field::Gap
             | Field::Progress(_) => Event::None,
         }
+    }
+
+    // ───────────── 文字与输入法 ─────────────
+
+    /// 焦点所在的文字框（没有就是 `None`）。
+    fn focused_input(&self) -> Option<usize> {
+        let f = self.focus?;
+        matches!(self.fields.get(f.field), Some(Field::Input(_))).then_some(f.field)
+    }
+
+    /// 焦点在文字框上：这时该打开输入法，打出来的字交给 [`Form::insert_text`]。
+    pub fn wants_text(&self) -> bool {
+        self.focused_input().is_some()
+    }
+
+    /// 输入法交来定稿的文字：写进焦点所在的文字框（替换选中的部分），同时结束输入中的状态。
+    pub fn insert_text(&mut self, s: &str) -> Event {
+        let Some(i) = self.focused_input() else {
+            return Event::None;
+        };
+        let Some(Field::Input(t)) = self.fields.get_mut(i) else {
+            return Event::None;
+        };
+        t.set_preedit("");
+        if t.insert(s) {
+            Event::Changed(i)
+        } else {
+            Event::None
+        }
+    }
+
+    /// 输入法里正在编辑、还没定稿的文字；空串表示编辑结束。
+    /// 刚开始编辑时选中的字被顶掉，那算文字变了，返回 [`Event::Changed`]。
+    pub fn set_preedit(&mut self, s: &str) -> Event {
+        let Some(i) = self.focused_input() else {
+            return Event::None;
+        };
+        let Some(Field::Input(t)) = self.fields.get_mut(i) else {
+            return Event::None;
+        };
+        if t.set_preedit(s) {
+            Event::Changed(i)
+        } else {
+            Event::None
+        }
+    }
+
+    /// 光标在窗口里的位置（上一次绘制时量的）：输入法的候选框要贴着它放。
+    /// 焦点不在文字框上，或者还没画过，是 `None`。
+    pub fn caret_rect(&self) -> Option<Rect> {
+        self.focused_input()?;
+        self.caret_at.get()
     }
 }

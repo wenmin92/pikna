@@ -24,6 +24,7 @@ mod xform;
 mod tests;
 
 pub use dihedral::Orient;
+pub use parse::MAX_COMMENT_BYTES;
 
 use std::fmt;
 
@@ -224,6 +225,12 @@ pub fn normalize(data: &[u8]) -> Result<Vec<u8>> {
 /// 图像数据之前的注释（COM）段的内容，按出现的顺序。
 pub fn comments(data: &[u8]) -> Vec<&[u8]> {
     parse::comments(data)
+}
+
+/// 把文件里的注释换成 `text`（空串就是不要注释），别的原样不动；不用重新压缩。
+/// 见 [`parse::with_comment`]。
+pub fn with_comment(data: &[u8], text: &str) -> Result<Vec<u8>> {
+    parse::with_comment(data, text)
 }
 
 /// 这个文件是不是“非交错的子采样基线 JPEG”（有的编码器会这样写，zune-jpeg 解出来颜色错位）。

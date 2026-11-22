@@ -1,5 +1,9 @@
-use super::layout::{button_rects, choice_cells, list_item, number_box, slider_parts, slider_span};
+use super::layout::{
+    button_rects, choice_cells, input_box, list_item, number_box, slider_parts, slider_span,
+};
 use super::*;
+use crate::ui::canvas::Canvas;
+use crate::ui::text::Text;
 
 const W: usize = 0;
 const H: usize = 1;
@@ -101,9 +105,21 @@ fn tab_walks_every_control_and_wraps_around() {
     );
     // 走完一圈又多按了一下，现在在第二个字段上；Shift+Tab 倒着走，越过开头绕到最后一个
     assert_eq!(f.focus.map(|x| x.field), Some(H));
-    f.key(Key::Tab, Mods { shift: true });
+    f.key(
+        Key::Tab,
+        Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    );
     assert_eq!(f.focus.map(|x| x.field), Some(W));
-    f.key(Key::Tab, Mods { shift: true });
+    f.key(
+        Key::Tab,
+        Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    );
     assert_eq!(f.focus.map(|x| (x.field, x.sub)), Some((BUTTONS, 1)));
 }
 
@@ -186,7 +202,16 @@ fn arrows_step_numbers_and_shift_steps_by_ten() {
     let mut f = sample();
     assert_eq!(press(&mut f, Key::Up), Event::Changed(W));
     assert_eq!(f.number(W), 801);
-    assert_eq!(f.key(Key::Up, Mods { shift: true }), Event::Changed(W));
+    assert_eq!(
+        f.key(
+            Key::Up,
+            Mods {
+                shift: true,
+                ..Mods::default()
+            }
+        ),
+        Event::Changed(W)
+    );
     assert_eq!(f.number(W), 811);
     assert_eq!(press(&mut f, Key::Down), Event::Changed(W));
     assert_eq!(f.number(W), 810);
@@ -570,8 +595,20 @@ fn a_disabled_field_is_skipped_by_focus_and_ignores_mouse_wheel_and_keys() {
     );
     // 往回走也绕开它
     press(&mut f, Key::Tab);
-    f.key(Key::Tab, Mods { shift: true });
-    f.key(Key::Tab, Mods { shift: true });
+    f.key(
+        Key::Tab,
+        Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    );
+    f.key(
+        Key::Tab,
+        Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    );
     assert_eq!(f.focus, Some(Focus { field: W, sub: 0 }));
     // 点它、悬停、滚轮都当它不存在
     let (x, y) = center(&f, H);
@@ -714,4 +751,395 @@ fn a_number_box_can_say_something_instead_of_zero() {
     assert_eq!(shown(&f, 0), ("不限".to_string(), true));
     // 别的字段不受影响
     assert!(Field::text("x").with_zero("不限") == Field::text("x"));
+}
+
+// ───────────── 文字框 ─────────────
+
+const NOTE: usize = 0;
+const SWITCH: usize = 1;
+
+/// 一个文字框（至多 12 个字符）加一个复选框、两个按钮。
+fn note_form(text: &str) -> Form {
+    let mut f = Form::new(
+        "另存为",
+        vec![
+            Field::input("注释", text, 12).with_hint("没有注释"),
+            Field::check("保留", true),
+            Field::buttons(vec![
+                Button::new("ok", "保存", Role::Primary),
+                Button::new("cancel", "取消", Role::Cancel),
+            ]),
+        ],
+    );
+    f.layout(900, 700, 14);
+    f
+}
+
+/// 文字框里的（文字，光标位置）。
+fn note_state(f: &Form) -> (String, usize) {
+    match f.field(NOTE) {
+        Some(Field::Input(t)) => (t.text().to_string(), t.caret()),
+        _ => panic!("第 {NOTE} 项不是文字框"),
+    }
+}
+
+fn chord(ctrl: bool, alt: bool) -> Mods {
+    Mods {
+        ctrl,
+        alt,
+        ..Mods::default()
+    }
+}
+
+#[test]
+fn a_text_box_takes_typing_and_reports_every_change() {
+    let mut f = note_form("");
+    assert!(f.wants_text(), "文字框排在最前，焦点一开始就在它上面");
+    assert_eq!(type_str(&mut f, "ab"), Event::Changed(NOTE));
+    assert_eq!(press(&mut f, Key::Space), Event::Changed(NOTE));
+    assert_eq!(press(&mut f, Key::Char('好')), Event::Changed(NOTE));
+    assert_eq!(note_state(&f), ("ab 好".to_string(), 4));
+    assert_eq!(f.input(NOTE), "ab 好");
+    // 光标走来走去不算改了文字，一行文字也没有上下
+    for key in [
+        Key::Left,
+        Key::Home,
+        Key::Right,
+        Key::End,
+        Key::Up,
+        Key::Down,
+        Key::PageUp,
+        Key::PageDown,
+    ] {
+        assert_eq!(press(&mut f, key), Event::None, "{key:?}");
+    }
+    assert_eq!(note_state(&f).1, 4);
+    // 在中间改：先 Delete 再退格
+    press(&mut f, Key::Home);
+    press(&mut f, Key::Right);
+    assert_eq!(press(&mut f, Key::Delete), Event::Changed(NOTE));
+    assert_eq!(press(&mut f, Key::Backspace), Event::Changed(NOTE));
+    assert_eq!(note_state(&f), (" 好".to_string(), 0));
+    // 到头了再删：什么也没变，也就没有事件
+    assert_eq!(press(&mut f, Key::Backspace), Event::None);
+    press(&mut f, Key::End);
+    assert_eq!(press(&mut f, Key::Delete), Event::None);
+}
+
+#[test]
+fn enter_and_escape_still_apply_and_cancel_from_inside_a_text_box() {
+    let mut f = note_form("原来的");
+    assert_eq!(press(&mut f, Key::Enter), Event::Button("ok"));
+    assert_eq!(press(&mut f, Key::Escape), Event::Button("cancel"));
+    assert_eq!(f.input(NOTE), "原来的", "按键不改文字");
+    // Tab 离开文字框：这时不再要输入法
+    assert!(f.wants_text());
+    press(&mut f, Key::Tab);
+    assert!(!f.wants_text());
+    assert_eq!(f.focus.map(|x| x.field), Some(SWITCH));
+    // 打的字落不进别的控件，输入法交来的字也一样
+    assert_eq!(press(&mut f, Key::Char('x')), Event::None);
+    assert_eq!(f.insert_text("字"), Event::None);
+    assert_eq!(f.input(NOTE), "原来的");
+}
+
+#[test]
+fn ctrl_a_selects_everything_but_other_shortcuts_type_nothing() {
+    let mut f = note_form("海边");
+    assert_eq!(f.key(Key::Char('a'), chord(true, false)), Event::None);
+    assert_eq!(press(&mut f, Key::Char('x')), Event::Changed(NOTE));
+    assert_eq!(f.input(NOTE), "x", "全选之后打字，顶掉所有的字");
+    // 带着 Ctrl 或 Alt 的字母与空格是快捷键，不是在打字
+    for mods in [chord(true, false), chord(false, true)] {
+        assert_eq!(f.key(Key::Char('b'), mods), Event::None);
+        assert_eq!(f.key(Key::Space, mods), Event::None);
+    }
+    assert_eq!(f.input(NOTE), "x");
+    // 大写的 A 也算
+    assert_eq!(f.key(Key::Char('A'), chord(true, false)), Event::None);
+    press(&mut f, Key::Backspace);
+    assert_eq!(f.input(NOTE), "");
+    // Alt+A 不是全选
+    press(&mut f, Key::Char('k'));
+    f.key(Key::Char('a'), chord(false, true));
+    press(&mut f, Key::Char('m'));
+    assert_eq!(f.input(NOTE), "km");
+}
+
+#[test]
+fn shift_selects_and_typing_replaces_the_selection() {
+    let mut f = note_form("海边的日落");
+    let shift = Mods {
+        shift: true,
+        ..Mods::default()
+    };
+    f.key(Key::Left, shift);
+    f.key(Key::Left, shift);
+    assert_eq!(press(&mut f, Key::Char('晚')), Event::Changed(NOTE));
+    assert_eq!(note_state(&f), ("海边的晚".to_string(), 4));
+    f.key(Key::Home, shift);
+    assert_eq!(press(&mut f, Key::Delete), Event::Changed(NOTE));
+    assert_eq!(note_state(&f), (String::new(), 0));
+}
+
+#[test]
+fn a_text_box_never_holds_more_than_its_capacity() {
+    let mut f = note_form("");
+    assert_eq!(type_str(&mut f, "0123456789abcdef"), Event::Changed(NOTE));
+    assert_eq!(f.input(NOTE), "0123456789ab");
+    assert_eq!(
+        press(&mut f, Key::Char('z')),
+        Event::None,
+        "满了，再打不算改动"
+    );
+    // 起始内容与整段贴进来的也一样截断
+    assert_eq!(
+        note_form("一二三四五六七八九十十一十二十三")
+            .input(NOTE)
+            .chars()
+            .count(),
+        12
+    );
+    press(&mut f, Key::Home);
+    assert_eq!(f.insert_text("甲乙"), Event::None);
+    press(&mut f, Key::End);
+    press(&mut f, Key::Backspace);
+    assert_eq!(f.insert_text("甲乙丙"), Event::Changed(NOTE));
+    assert_eq!(f.input(NOTE), "0123456789a甲");
+}
+
+#[test]
+fn the_input_method_composes_apart_and_commits_into_the_text() {
+    let preedit = |f: &Form| match f.field(NOTE) {
+        Some(Field::Input(t)) => t.preedit().to_string(),
+        _ => panic!(),
+    };
+    let mut f = note_form("日落");
+    // 打拼音的时候：显示在光标处，还不算正文
+    assert_eq!(f.set_preedit("hai"), Event::None);
+    assert_eq!(preedit(&f), "hai");
+    assert_eq!(f.input(NOTE), "日落");
+    assert_eq!(f.set_preedit("haibian"), Event::None);
+    // 选定了词：定稿的写进正文，没定稿的收起
+    assert_eq!(f.insert_text("海边"), Event::Changed(NOTE));
+    assert_eq!(note_state(&f), ("日落海边".to_string(), 4));
+    assert_eq!(preedit(&f), "");
+    // 打到一半取消
+    f.set_preedit("x");
+    assert_eq!(f.set_preedit(""), Event::None);
+    assert_eq!(preedit(&f), "");
+    assert_eq!(f.input(NOTE), "日落海边");
+    // 空的定稿什么也不改
+    assert_eq!(f.insert_text(""), Event::None);
+}
+
+#[test]
+fn composing_over_a_selection_replaces_it_from_the_first_keystroke() {
+    let mut f = note_form("海边的日落");
+    f.key(Key::Char('a'), chord(true, false));
+    // 一开始打字，选中的字就让位了（正文变了，要报事件让面板重算）
+    assert_eq!(f.set_preedit("r"), Event::Changed(NOTE));
+    assert_eq!(f.input(NOTE), "");
+    // 接着打不再有选区可顶
+    assert_eq!(f.set_preedit("ri"), Event::None);
+    assert_eq!(f.insert_text("日"), Event::Changed(NOTE));
+    assert_eq!(f.input(NOTE), "日");
+}
+
+#[test]
+fn input_method_text_goes_nowhere_unless_a_text_box_has_the_keyboard() {
+    let mut f = Form::new(
+        "缩放",
+        vec![
+            Field::number("宽度", 1, 9999, 800, "px"),
+            Field::buttons(vec![Button::new("ok", "应用", Role::Primary)]),
+        ],
+    );
+    f.layout(900, 700, 14);
+    assert!(!f.wants_text());
+    assert_eq!(f.insert_text("字"), Event::None);
+    assert_eq!(f.set_preedit("zi"), Event::None);
+    assert_eq!(f.number(0), 800);
+    assert!(f.caret_rect().is_none());
+}
+
+#[test]
+fn setting_a_text_box_from_outside_keeps_it_on_one_line() {
+    let mut f = note_form("");
+    f.set_text(NOTE, "第一行\n第二行\t完");
+    assert_eq!(f.input(NOTE), "第一行 第二行 完");
+    // 摆上去的字，光标在末尾
+    assert_eq!(note_state(&f).1, 9);
+    f.set_text(SWITCH, "改个名");
+    assert_eq!(f.input(SWITCH), "", "别的字段不是文字框");
+    assert_eq!(f.input(99), "");
+}
+
+#[test]
+fn a_disabled_text_box_keeps_the_keyboard_and_the_input_method_away() {
+    let mut f = note_form("");
+    f.set_field_enabled(NOTE, false);
+    assert!(!f.wants_text(), "停用的字段拿不到焦点");
+    assert_eq!(f.insert_text("字"), Event::None);
+    let (x, y) = center(&f, NOTE);
+    assert_eq!(f.mouse_down(x, y), Event::None);
+    assert!(!f.wants_text(), "点也点不进去");
+    assert_eq!(f.input(NOTE), "");
+    f.set_field_enabled(NOTE, true);
+    f.mouse_down(x, y);
+    assert!(f.wants_text());
+}
+
+/// 把 `f` 画到一块 `w`×`h` 的黑底上。
+fn paint(f: &Form, text: &mut Text, w: usize, h: usize) -> Vec<u32> {
+    let mut buf = vec![0xFF000000u32; w * h];
+    f.draw(&mut Canvas::new(&mut buf, w, h), text, 14);
+    buf
+}
+
+#[test]
+fn clicking_in_the_box_puts_the_caret_between_the_characters_it_was_drawn_with() {
+    let mut text = Text::new();
+    if !text.available() {
+        return;
+    }
+    let mut f = note_form("abcdef");
+    // 没画过就不知道字在哪：点一下光标落到末尾，但文字框拿到了焦点
+    f.focus = None;
+    let box_ = input_box(f.rows[NOTE], &f.m);
+    f.mouse_down(box_.x + 40, box_.y + 3);
+    assert!(f.wants_text());
+    assert_eq!(note_state(&f).1, 6);
+    // 画一遍之后，点在哪光标就落在哪个字符边界上
+    paint(&f, &mut text, 900, 700);
+    let left = box_.x + f.m.em * 6 / 10;
+    let mut edge = |k: usize| left + text.width(&"abcdef"[..k], 14);
+    for k in [0, 1, 3, 5, 6] {
+        f.mouse_down(edge(k), box_.y + box_.h / 2);
+        assert_eq!(note_state(&f).1, k, "点在第 {k} 个字符边界上");
+    }
+    // 偏一点点，落到更近的那一边
+    f.mouse_down(edge(3) + 1, box_.y + 3);
+    assert_eq!(note_state(&f).1, 3);
+    f.mouse_down(edge(3) - 1, box_.y + 3);
+    assert_eq!(note_state(&f).1, 3);
+    // 光标放到 1；焦点离开后点一下标签：只是把焦点要回来，光标不动
+    f.mouse_down(edge(1), box_.y + 3);
+    assert_eq!(note_state(&f).1, 1);
+    f.focus = None;
+    f.mouse_down(f.rows[NOTE].x + 2, box_.y + 3);
+    assert!(f.wants_text());
+    assert_eq!(note_state(&f).1, 1);
+}
+
+#[test]
+fn the_caret_stays_inside_the_box_however_long_the_text_gets() {
+    let mut text = Text::new();
+    if !text.available() {
+        return;
+    }
+    let mut f = Form::new("另存为", vec![Field::input("注释", &"海".repeat(80), 200)]);
+    f.layout(900, 700, 14);
+    let box_ = input_box(f.rows[0], &f.m);
+    let inside = |f: &Form| {
+        let r = f
+            .caret_rect()
+            .expect("焦点在文字框上，画过之后就有光标的位置");
+        assert!(
+            r.x >= box_.x
+                && r.right() <= box_.right()
+                && r.y >= box_.y
+                && r.bottom() <= box_.bottom(),
+            "光标 {r:?} 跑出了框 {box_:?}"
+        );
+        r.x
+    };
+    assert!(f.caret_rect().is_none(), "还没画过，不知道光标在哪");
+    paint(&f, &mut text, 900, 700);
+    let at_end = inside(&f);
+    f.key(Key::Home, Mods::default());
+    paint(&f, &mut text, 900, 700);
+    let at_start = inside(&f);
+    assert!(
+        at_start < at_end,
+        "从末尾回到开头，光标向左：{at_end} → {at_start}"
+    );
+    // 一步一步走过去，每一步光标都在框里
+    for _ in 0..80 {
+        f.key(Key::Right, Mods::default());
+        paint(&f, &mut text, 900, 700);
+        inside(&f);
+    }
+    // 输入法编辑中的一长串也一样，光标跟在它后面
+    f.set_preedit(&"zhong wen ".repeat(10));
+    paint(&f, &mut text, 900, 700);
+    inside(&f);
+}
+
+#[test]
+fn an_empty_box_shows_its_hint_until_there_is_something_to_show() {
+    let mut text = Text::new();
+    if !text.available() {
+        return;
+    }
+    let plain = |content: &str| {
+        let mut f = Form::new("t", vec![Field::input("注释", content, 12)]);
+        f.layout(400, 300, 14);
+        f
+    };
+    let hinted = |content: &str| {
+        let mut f = Form::new(
+            "t",
+            vec![Field::input("注释", content, 12).with_hint("没有注释")],
+        );
+        f.layout(400, 300, 14);
+        f
+    };
+    let draw = |f: &Form, text: &mut Text| paint(f, text, 400, 300);
+    assert_ne!(
+        draw(&plain(""), &mut text),
+        draw(&hinted(""), &mut text),
+        "空着的框里要有提示"
+    );
+    assert_eq!(
+        draw(&plain("x"), &mut text),
+        draw(&hinted("x"), &mut text),
+        "有字了就不再提示"
+    );
+    // 提示只画在框里
+    let (a, b) = (draw(&plain(""), &mut text), draw(&hinted(""), &mut text));
+    let f = hinted("");
+    let inner = input_box(f.rows[0], &f.m);
+    for y in 0..300 {
+        for x in 0..400 {
+            if a[y as usize * 400 + x as usize] != b[y as usize * 400 + x as usize] {
+                assert!(inner.contains(x, y), "({x},{y}) 在框外");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_selection_and_the_composition_are_visible_in_the_picture() {
+    let mut text = Text::new();
+    if !text.available() {
+        return;
+    }
+    let mut f = note_form("海边的日落");
+    let plain = paint(&f, &mut text, 900, 700);
+    f.key(Key::Char('a'), chord(true, false));
+    let selected = paint(&f, &mut text, 900, 700);
+    assert_ne!(plain, selected, "选中了，画面要变");
+    f.key(Key::End, Mods::default());
+    f.set_preedit("wan");
+    let composing = paint(&f, &mut text, 900, 700);
+    assert_ne!(plain, composing, "输入法里的字要画出来");
+    f.insert_text("晚");
+    let committed = paint(&f, &mut text, 900, 700);
+    assert_ne!(composing, committed);
+    // 画完这一遍，光标位置是焦点在文字框上时才有的
+    assert!(f.caret_rect().is_some());
+    press(&mut f, Key::Tab);
+    paint(&f, &mut text, 900, 700);
+    assert!(f.caret_rect().is_none(), "焦点离开了，候选框不该再跟着它");
 }

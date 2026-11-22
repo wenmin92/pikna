@@ -581,3 +581,140 @@ fn the_decoder_hands_comments_over_as_text() {
     // 没有注释的文件没有文字
     assert!(decode_unrotated(original).unwrap().meta.notes.is_empty());
 }
+
+#[test]
+fn the_whole_comment_is_kept_for_writing_back_even_when_the_note_is_cut() {
+    let original = fixture_named(TINY);
+    // 几段连成一段，空白的不要
+    let data = with_comments(original, &["拍于海边".as_bytes(), b"   ", b"a\0b"]);
+    let meta = decode_unrotated(&data).unwrap().meta;
+    assert_eq!(meta.comment.as_deref(), Some("拍于海边\nab"));
+    assert_eq!(decode_unrotated(original).unwrap().meta.comment, None);
+    // 给人看的那份截断，写回用的这份不截断
+    let long = "字".repeat(5000);
+    let data = with_comments(original, &[long.as_bytes()]);
+    let meta = decode_unrotated(&data).unwrap().meta;
+    assert_eq!(meta.comment.as_deref(), Some(long.as_str()));
+    assert!(meta.notes[0].1.ends_with('…'));
+    // 成堆的注释段不会无限地收
+    let chunk = [b'x'; 60_000];
+    let many: Vec<&[u8]> = vec![&chunk[..]; 40];
+    let data = with_comments(original, &many);
+    let kept = decode_unrotated(&data).unwrap().meta.comment.unwrap();
+    assert!(kept.len() < 3 * 60_000, "收了 {} 字节", kept.len());
+}
+
+/// 图像数据之前各段的标记，按出现的顺序（到扫描开始为止，含它）。
+fn markers_before_scan(data: &[u8]) -> Vec<u8> {
+    let mut found = Vec::new();
+    let mut at = 2;
+    while data[at] == 0xFF {
+        let marker = data[at + 1];
+        found.push(marker);
+        if marker == 0xDA {
+            break;
+        }
+        at += 2 + usize::from(u16::from_be_bytes([data[at + 2], data[at + 3]]));
+    }
+    found
+}
+
+/// 在第一个 DQT 段之后插入一个注释段（有的编码器就把注释写在这儿）。
+fn with_comment_after_tables(original: &[u8], text: &[u8]) -> Vec<u8> {
+    let mut at = 2;
+    loop {
+        let len = usize::from(u16::from_be_bytes([original[at + 2], original[at + 3]]));
+        let end = at + 2 + len;
+        if original[at + 1] == 0xDB {
+            let mut data = original[..end].to_vec();
+            data.extend([0xFF, 0xFE]);
+            data.extend((text.len() as u16 + 2).to_be_bytes());
+            data.extend(text);
+            data.extend(&original[end..]);
+            return data;
+        }
+        at = end;
+    }
+}
+
+#[test]
+fn a_comment_is_added_without_touching_anything_else() {
+    const TEXT: &str = "拍于海边";
+    for (name, data) in FIXTURES {
+        let out = super::with_comment(data, TEXT).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(super::comments(&out), [TEXT.as_bytes()], "{name}");
+        // 只多了一个段：四个字节的头加上文字
+        assert_eq!(out.len(), data.len() + 4 + TEXT.len(), "{name}");
+        // 画面与别的段一点没动：系数一样，把注释去掉就和原文件一字不差
+        let (before, after) = (parse::read(data).unwrap(), parse::read(&out).unwrap());
+        assert_same_picture(name, &before, &after);
+        assert_eq!(super::with_comment(&out, "").unwrap(), *data, "{name}");
+    }
+    for (name, data) in decodable() {
+        let out = super::with_comment(data, TEXT).unwrap();
+        assert_eq!(pixels(&out).px, pixels(data).px, "{name}");
+        // 看图软件读回来的，正是写进去的
+        let notes = decode_unrotated(&out).unwrap().meta.notes;
+        assert_eq!(notes, [("注释".to_string(), TEXT.to_string())], "{name}");
+    }
+}
+
+#[test]
+fn the_new_comment_sits_after_the_app_segments_and_before_the_rest() {
+    for name in ["exif6-61x45", "b444-61x45", "p420-61x45", "g-61x45"] {
+        let out = super::with_comment(fixture_named(name), "x").unwrap();
+        let markers = markers_before_scan(&out);
+        assert_eq!(markers.iter().filter(|&&m| m == 0xFE).count(), 1, "{name}");
+        let at = markers.iter().position(|&m| m == 0xFE).unwrap();
+        let app = |m: &u8| (0xE0..=0xEF).contains(m);
+        assert!(markers[..at].iter().all(app), "{name}: {markers:02X?}");
+        assert!(!app(&markers[at + 1]), "{name}: {markers:02X?}");
+    }
+}
+
+#[test]
+fn every_old_comment_goes_wherever_it_was() {
+    let original = fixture_named(TINY);
+    // 开头两条，量化表之后又有一条
+    let data = with_comment_after_tables(&with_comments(original, &[b"one", b"two"]), b"three");
+    assert_eq!(super::comments(&data).len(), 3);
+    let out = super::with_comment(&data, "new").unwrap();
+    assert_eq!(super::comments(&out), [&b"new"[..]]);
+    // 空串是“不要注释”：回到没写过的样子
+    assert_eq!(super::with_comment(&data, "").unwrap(), original);
+}
+
+#[test]
+fn a_comment_too_long_for_one_segment_is_cut_on_a_character() {
+    // 九万字节：一个段最多装 65533 字节，也就是 21844 个汉字（65532 字节）
+    let long = "字".repeat(30_000);
+    let out = super::with_comment(fixture_named(TINY), &long).unwrap();
+    let found = super::comments(&out);
+    assert_eq!(found.len(), 1);
+    let text = std::str::from_utf8(found[0]).expect("没有切在字的中间");
+    assert_eq!(text.chars().count(), 21_844);
+    assert!(parse::read(&out).is_ok());
+    // 刚好装得下的不动
+    let exact = "a".repeat(65_533);
+    let out = super::with_comment(fixture_named(TINY), &exact).unwrap();
+    assert_eq!(super::comments(&out), [exact.as_bytes()]);
+}
+
+#[test]
+fn files_that_are_not_jpeg_are_refused_and_damaged_ones_never_panic() {
+    use super::Error;
+    assert!(matches!(
+        super::with_comment(b"GIF89a....", "x"),
+        Err(Error::Corrupt(_))
+    ));
+    assert!(matches!(
+        super::with_comment(&[], "x"),
+        Err(Error::Corrupt(_))
+    ));
+    let data = fixture_named("exif6-61x45");
+    // 文件头被截断：报错；扫描被截断：头读通了，后面原样接上，不归这里管
+    assert!(super::with_comment(&data[..30], "x").is_err());
+    for cut in 0..data.len() {
+        let _ = super::with_comment(&data[..cut], "x");
+    }
+}

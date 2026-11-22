@@ -1,10 +1,11 @@
 //! 表单面板的绘制。
 
 use super::layout::{
-    button_rects, check_box, choice_cells, list_item, number_box, progress_bar, slider_parts,
-    slider_span, Rect,
+    button_rects, check_box, choice_cells, input_box, list_item, number_box, progress_bar,
+    slider_parts, slider_span, Rect,
 };
-use super::{Button, Check, Choice, Drag, Field, Fmt, Form, Number, Progress, Role, Slider};
+use super::text_input::visible;
+use super::{Button, Check, Choice, Drag, Field, Fmt, Form, Input, Number, Progress, Role, Slider};
 use crate::ui::canvas::Canvas;
 use crate::ui::icons::{self, Icon};
 use crate::ui::text::Text;
@@ -67,6 +68,7 @@ impl Form {
         if !text.available() {
             return;
         }
+        self.caret_at.set(None);
         let p = self.panel;
         let radius = (em as f32 * 0.5).round() as i32;
         fill(c, p, radius, PANEL_BG);
@@ -94,6 +96,7 @@ impl Form {
                 Field::Gap => {}
                 Field::Slider(s) => self.draw_slider(c, text, em, i, s, *row),
                 Field::Number(n) => self.draw_number(c, text, em, i, n, *row),
+                Field::Input(t) => self.draw_input(c, text, em, i, t, *row),
                 Field::Choice(ch) => self.draw_choice(c, text, em, i, ch, *row),
                 Field::List(ch) => self.draw_list(c, text, em, i, ch, *row),
                 Field::Check(ch) => self.draw_check(c, text, em, i, ch, *row),
@@ -213,6 +216,84 @@ impl Form {
         if !n.suffix.is_empty() && !n.shows_zero() {
             let sw = text.width(n.suffix, em);
             text.draw(c, b.right() - pad - sw, ty, n.suffix, em, MUTED);
+        }
+    }
+
+    /// 文字框：标签、框、文字（放不下就跟着光标滚动）、选区、光标，以及输入法里没定稿的一段
+    /// （带下划线，和正文区别开）。
+    fn draw_input(&self, c: &mut Canvas, text: &mut Text, em: u32, i: usize, t: &Input, row: Rect) {
+        let m = &self.m;
+        let lh = text.line_height(em);
+        text.draw(c, row.x, row.y + (row.h - lh) / 2, t.label, em, TEXT);
+        let b = input_box(row, m);
+        fill(c, b, m.radius(), FIELD_BG);
+        let focused = self.is_focused(i);
+        let edge = if focused { ACCENT } else { FIELD_EDGE };
+        outline(c, b, m.radius(), if focused { 2 } else { 1 }, edge);
+        let pad = m.em * 6 / 10;
+        let (left, room) = (b.x + pad, (b.w - 2 * pad).max(0));
+        let ty = b.y + (b.h - lh) / 2;
+
+        // 正文，光标处插进输入法里没定稿的那一段；`bounds[k]` 是前 k 个字符的宽度
+        let preedit: Vec<char> = t.preedit().chars().collect();
+        let mut chars: Vec<char> = t.text().chars().collect();
+        let caret = t.caret().min(chars.len());
+        let tail = chars.split_off(caret);
+        chars.extend(&preedit);
+        chars.extend(tail);
+        let composing = (!preedit.is_empty()).then_some((caret, caret + preedit.len()));
+        let mut bounds = Vec::with_capacity(chars.len() + 1);
+        let mut acc = 0;
+        bounds.push(acc);
+        for ch in &chars {
+            acc += text.width(ch.encode_utf8(&mut [0; 4]), em);
+            bounds.push(acc);
+        }
+
+        if chars.is_empty() {
+            let hint = text.ellipsize(t.hint, em, room);
+            text.draw(c, left, ty, &hint, em, MUTED);
+        }
+        // 光标在输入法那一段的末尾；放不下的文字顺着光标往左滚
+        let cursor = caret + preedit.len();
+        let win = visible(&bounds, cursor, room);
+        let x_of = |k: usize| left + bounds[k] - bounds[win.first];
+
+        if let Some((lo, hi)) = t.selection().filter(|_| composing.is_none()) {
+            let (lo, hi) = (lo.max(win.first), hi.min(win.last));
+            if lo < hi {
+                let r = Rect::new(x_of(lo), ty, x_of(hi) - x_of(lo), lh);
+                c.fill_rect(r.x, r.y, u(r.w), u(r.h), SEGMENT_ON);
+            }
+        }
+        // 一段一段画：输入法那一段换个颜色，另外加下划线
+        let mut piece = |from: usize, to: usize, color: u32, c: &mut Canvas| {
+            let (from, to) = (from.max(win.first), to.min(win.last));
+            if from < to {
+                let s: String = chars[from..to].iter().collect();
+                text.draw(c, x_of(from), ty, &s, em, color);
+            }
+        };
+        match composing {
+            Some((lo, hi)) => {
+                piece(0, lo, TEXT, c);
+                piece(lo, hi, ACCENT, c);
+                piece(hi, chars.len(), TEXT, c);
+                let (a, z) = (lo.max(win.first), hi.min(win.last));
+                if a < z {
+                    c.fill_rect(x_of(a), ty + lh - 1, u(x_of(z) - x_of(a)), 1, ACCENT);
+                }
+            }
+            None => piece(0, chars.len(), TEXT, c),
+        }
+
+        let caret_x = left + win.caret_x;
+        if focused {
+            c.fill_rect(caret_x, ty + 1, 1, u(lh - 2), ACCENT);
+            self.caret_at.set(Some(Rect::new(caret_x, ty, 1, lh)));
+        }
+        if composing.is_none() {
+            t.remember(bounds, win.first, left);
         }
     }
 
@@ -406,6 +487,8 @@ mod tests {
                     Button::new("ok", "应用", Role::Primary),
                     Button::new("cancel", "取消", Role::Cancel),
                 ]),
+                // 排在最后，前面各行的编号不变
+                Field::input("注释", "海边的日落", 20).with_hint("没有注释"),
             ],
         )
     }

@@ -13,7 +13,7 @@ fn open_for(w: usize, h: usize) -> Tool {
 
 /// 按一个键，并把表单给出的事件交给工具。
 fn press(tool: &mut Tool, key: Key) -> Outcome {
-    let ev = tool.form.key(key, Mods { shift: false });
+    let ev = tool.form.key(key, Mods::default());
     tool.on_event(ev)
 }
 

@@ -188,6 +188,7 @@ mod tests {
             result: Ok(Written {
                 bytes: 1,
                 trimmed: false,
+                commented: false,
             }),
             version: 0,
         }

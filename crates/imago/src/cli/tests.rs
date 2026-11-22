@@ -447,6 +447,39 @@ fn jpeg_options_and_their_defaults() {
 }
 
 #[test]
+fn the_comment_option_and_its_defaults() {
+    let comment = |extra: &[&str]| {
+        let mut a = vec!["convert", "a.png"];
+        a.extend_from_slice(extra);
+        job(&a).comment
+    };
+    assert_eq!(comment(&[]), None);
+    assert_eq!(
+        comment(&["--comment", "拍于海边"]).as_deref(),
+        Some("拍于海边")
+    );
+    assert_eq!(
+        comment(&["--comment=带 空格 和 = 号"]).as_deref(),
+        Some("带 空格 和 = 号")
+    );
+    // 写成空是“不要注释”，和没写不一样
+    assert_eq!(comment(&["--comment="]).as_deref(), Some(""));
+    assert_eq!(comment(&["--comment", ""]).as_deref(), Some(""));
+    // 值以 - 开头也还是值
+    assert_eq!(comment(&["--comment", "-v2"]).as_deref(), Some("-v2"));
+    assert!(fails(&["convert", "a.png", "--comment"]).contains("--comment"));
+    // 一个段装得下的最长一条；再长就报错，而不是悄悄截断
+    let longest = format!("--comment={}", "a".repeat(lossless::MAX_COMMENT_BYTES));
+    assert_eq!(
+        comment(&[longest.as_str()]).map(|c| c.len()),
+        Some(lossless::MAX_COMMENT_BYTES)
+    );
+    let too_long = format!("--comment={}", "字".repeat(30_000));
+    let e = fails(&["convert", "a.png", too_long.as_str()]);
+    assert!(e.contains("--comment") && e.contains("太长"), "{e}");
+}
+
+#[test]
 fn sizes_are_bytes_unless_a_unit_says_otherwise() {
     let size = |t: &str| job(&["convert", "a.png", "--max-size", t]).max_bytes;
     assert_eq!(size("150000"), Some(150_000));
@@ -667,6 +700,55 @@ fn the_jpeg_options_reach_the_files_that_are_written() {
         0
     );
     assert!(has_marker(&lined_up, 0xC2) && !has_marker(&lined_up, 0xC0));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_comment_reaches_the_files_that_are_written() {
+    let dir = std::env::temp_dir().join(format!("imago-cli-comment-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let input = dir.join("noise.png");
+    write_noisy_png(&input, 64, 48);
+    let convert = |from: &Path, to: &str, extra: &[&str]| -> (i32, PathBuf) {
+        let (from_arg, out) = (from.display().to_string(), dir.join(to));
+        let out_arg = out.display().to_string();
+        let mut a = vec!["convert", from_arg.as_str(), "-o", out_arg.as_str()];
+        a.extend_from_slice(extra);
+        (convert_all(&job(&a)), out)
+    };
+    let comments = |path: &Path| -> Vec<String> {
+        let bytes = fs::read(path).unwrap();
+        lossless::comments(&bytes)
+            .into_iter()
+            .map(|c| String::from_utf8_lossy(c).into_owned())
+            .collect()
+    };
+
+    // PNG 转成 JPEG，写上一段；没写就没有
+    let (code, noted) = convert(&input, "noted.jpg", &["--comment", "拍于海边"]);
+    assert_eq!(code, 0);
+    assert_eq!(comments(&noted), ["拍于海边"]);
+    let (_, plain) = convert(&input, "plain.jpg", &[]);
+    assert!(comments(&plain).is_empty());
+
+    // JPEG 转 JPEG：原图的注释默认带走，--strip 不带，--comment 换掉，--comment= 去掉
+    let (_, kept) = convert(&noted, "kept.jpg", &[]);
+    assert_eq!(comments(&kept), ["拍于海边"]);
+    let (_, stripped) = convert(&noted, "stripped.jpg", &["--strip"]);
+    assert!(comments(&stripped).is_empty());
+    let (_, replaced) = convert(&noted, "replaced.jpg", &["--comment", "新的"]);
+    assert_eq!(comments(&replaced), ["新的"]);
+    let (_, removed) = convert(&noted, "removed.jpg", &["--comment="]);
+    assert!(comments(&removed).is_empty());
+    // --strip 只管原图自带的，明说要写的照写
+    let (_, both) = convert(&noted, "both.jpg", &["--strip", "--comment", "仍然写"]);
+    assert_eq!(comments(&both), ["仍然写"]);
+
+    // 输出不是 JPEG：注释用不上，不碍事
+    let (code, png) = convert(&noted, "out.png", &["--comment", "用不上"]);
+    assert_eq!(code, 0);
+    assert!(codec::load(&png).is_ok());
     let _ = fs::remove_dir_all(&dir);
 }
 

@@ -204,5 +204,7 @@ impl App {
             canvas.border(BORDER_WIDTH, self.border);
         }
         let _ = buf.present();
+        // 面板里的文字框刚画好：输入法的开关与候选框的位置跟着它走
+        self.sync_ime();
     }
 }

@@ -72,9 +72,16 @@ fn save_picture(
 ) -> Result<Written, String> {
     let Encoded { bytes, cut, .. } = encode::encode_picture(pic, frame, format, opts)?;
     encode::write_file_with(path, &bytes, before_replace).map_err(|e| e.to_string())?;
+    // 只有 JPEG 有注释；明说了要写的与这张图原来带的不同，才算改过
+    let commented = format == Format::Jpeg
+        && opts
+            .comment
+            .as_deref()
+            .is_some_and(|text| text != pic.meta.comment.as_deref().unwrap_or(""));
     Ok(Written {
         bytes: bytes.len() as u64,
         trimmed: cut.is_some(),
+        commented,
     })
 }
 
@@ -293,8 +300,10 @@ impl App {
                 // 提问里选了“保存”：存完接着做刚才被拦下的事（其间又有新修改的话会再问一次）
                 if let Some(what) = self.after_save.take() {
                     self.attempt(el, what);
-                } else if written.trimmed && self.is_showing_saved_file(path) {
-                    // 无损保存切掉了边缘，存回的又正是眼前这张：画面上多出来的那一圈已经不在文件里了。
+                } else if (written.trimmed || written.commented) && self.is_showing_saved_file(path)
+                {
+                    // 存回的正是眼前这张，而它与文件已经不一样了：无损保存切掉了边缘（画面上多出来的
+                    // 那一圈不在文件里），或者注释改了（信息面板与下次另存为面板填的还是旧的）。
                     // 重新打开存下的文件，所见即所存，之后接着改也还能无损地存
                     self.show_current();
                 }
@@ -318,6 +327,7 @@ mod tests {
     use super::*;
     use crate::codec::{self, Decoded};
     use crate::edit::EditOp;
+    use crate::lossless;
     use crate::picture;
     use imago_raster::Bitmap;
 
@@ -570,6 +580,55 @@ mod tests {
         assert_eq!(fs::read(&copy).unwrap(), direct.data);
         // 存到别处：原文件没动
         assert_eq!(fs::read(&path).unwrap(), PHOTO);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_lossless_save_leaves_the_comment_alone_unless_told_to_change_it() {
+        let dir = temp("comment");
+        let path = dir.join("photo.jpg");
+        // 原文件里有一条注释
+        fs::write(&path, lossless::with_comment(PHOTO, "原来的注释").unwrap()).unwrap();
+        let pic = Picture::load(&Source::file(&path)).unwrap();
+        assert_eq!(pic.meta.comment.as_deref(), Some("原来的注释"));
+        let turned = EditOp::RotateRight.apply_to(&pic);
+        let comments_in = |file: &Path| -> Vec<String> {
+            let bytes = fs::read(file).unwrap();
+            lossless::comments(&bytes)
+                .into_iter()
+                .map(|c| String::from_utf8_lossy(c).into_owned())
+                .collect()
+        };
+        let save = |name: &str, comment: Option<&str>| {
+            let to = dir.join(name);
+            let opts = Options {
+                comment: comment.map(str::to_string),
+                ..lossless()
+            };
+            let written = save_tracked(&turned, 0, Format::Jpeg, &opts, &to, keep_nothing).unwrap();
+            (to, written.commented)
+        };
+
+        // 没明说：原文件里的注释原样留着
+        let (kept, commented) = save("kept.jpg", None);
+        assert_eq!(comments_in(&kept), ["原来的注释"]);
+        assert!(!commented, "注释没动");
+        // 明说了：只换注释段，画面不重新压缩
+        let (changed, commented) = save("changed.jpg", Some("拍于海边"));
+        assert_eq!(comments_in(&changed), ["拍于海边"]);
+        assert!(commented, "换了一条");
+        let put_back = lossless::with_comment(&fs::read(&changed).unwrap(), "原来的注释");
+        assert_eq!(put_back.unwrap(), fs::read(&kept).unwrap());
+        // 明说的与原来的一样：没有变化，不必当成改过
+        let (_, commented) = save("same.jpg", Some("原来的注释"));
+        assert!(!commented);
+        // 空串：不要注释
+        let (cleared, commented) = save("cleared.jpg", Some(""));
+        assert!(comments_in(&cleared).is_empty());
+        assert!(commented, "删掉也是改");
+        // 存出来的文件读回来，注释就是这一条
+        let back = codec::load(&changed).unwrap();
+        assert_eq!(back.meta.comment.as_deref(), Some("拍于海边"));
         let _ = fs::remove_dir_all(&dir);
     }
 

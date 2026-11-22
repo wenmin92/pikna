@@ -23,6 +23,7 @@ use crate::convert::{Dim, Request, Step};
 use crate::edit::{EditOp, MAX_SIDE};
 use crate::encode::{Format, Options, PngLevel, Sampling};
 use crate::keymap::{self, Keymap};
+use crate::lossless;
 use crate::platform;
 use crate::source::Source;
 
@@ -51,6 +52,8 @@ convert 的输入可以是文件、文件夹（其中所有图像）或带 * ? �
                         在不超过 -q 的前提下取尽量高的质量，质量降到 1 也超出的会提示
       --sampling <采样> JPEG 色度采样：auto 444 422 420，默认 auto（质量低于 90 用 420）
       --progressive     JPEG 存成渐进式（先模糊后清晰）
+      --comment <文字>  给输出的 JPEG 写这段注释，换掉原图的；写 --comment= 是不要注释。
+                        省略时原图的注释跟着 EXIF 一起带走（--strip 则不带）
       --colors <2-256>  PNG、GIF、BMP 减色：颜色数不超过这个值；省略则不限（GIF 总是至多 256）
       --dither          减色时用抖动，渐变过渡更平滑，代价是文件略大
       --png-level <力度> PNG 压缩力度：fast normal best，默认 normal；只改耗时与文件大小，画面不变
@@ -88,6 +91,7 @@ convert 的输入可以是文件、文件夹（其中所有图像）或带 * ? �
 示例：
   imago convert photo.png -o photo.jpg -q 85
   imago convert photo.png -o photo.jpg --max-size 300k --progressive
+  imago convert shots\\ -o web\\ -f jpg --comment \"© 2026 某某摄影\"
   imago convert logo.png -o logo16.png --colors 16 --dither
   imago convert shots\\ -o small\\ --fit 1920 -f jpg --strip
   imago convert *.png --gray --blur 1.5
@@ -124,6 +128,8 @@ pub struct Job {
     pub sampling: Sampling,
     pub progressive: bool,
     pub max_bytes: Option<u64>,
+    /// 给输出的 JPEG 写的注释：`Some("")` 是不要注释，`None` 跟着元数据走（见 [`Options::comment`]）。
+    pub comment: Option<String>,
     /// PNG、GIF、BMP 的颜色数上限、抖动、PNG 压缩力度；`None` 是不限颜色数。
     pub colors: Option<u16>,
     pub dither: bool,
@@ -190,6 +196,18 @@ fn parse_size(name: &str, text: &str) -> Result<u64, String> {
         ));
     }
     Ok(bytes as u64)
+}
+
+/// 注释一个 JPEG 段装得下：太长就报错，不悄悄截断。
+fn parse_comment(name: &str, text: String) -> Result<String, String> {
+    if text.len() > lossless::MAX_COMMENT_BYTES {
+        return Err(format!(
+            "{name}：注释太长（{} 字节，最多 {}）",
+            text.len(),
+            lossless::MAX_COMMENT_BYTES
+        ));
+    }
+    Ok(text)
 }
 
 fn parse_sampling(name: &str, text: &str) -> Result<Sampling, String> {
@@ -413,6 +431,7 @@ pub fn parse(args: &[OsString]) -> Result<Command, String> {
         sampling: Sampling::default(),
         progressive: false,
         max_bytes: None,
+        comment: None,
         colors: None,
         dither: false,
         png_level: PngLevel::default(),
@@ -464,6 +483,7 @@ pub fn parse(args: &[OsString]) -> Result<Command, String> {
             "--max-size" => job.max_bytes = Some(parse_size(name, &arg_text!())?),
             "--sampling" => job.sampling = parse_sampling(name, &arg_text!())?,
             "--progressive" => job.progressive = true,
+            "--comment" => job.comment = Some(parse_comment(name, arg_text!())?),
             "--colors" => job.colors = Some(integer(name, &arg_text!(), 2, 256)? as u16),
             "--dither" => job.dither = true,
             "--png-level" => job.png_level = parse_png_level(name, &arg_text!())?,
@@ -697,6 +717,7 @@ fn convert_all(job: &Job) -> i32 {
                 jpeg_sampling: job.sampling,
                 jpeg_progressive: job.progressive,
                 jpeg_max_bytes: job.max_bytes,
+                comment: job.comment.clone(),
                 colors: job.colors,
                 dither: job.dither,
                 png_level: job.png_level,

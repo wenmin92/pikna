@@ -189,6 +189,53 @@ pub fn comments(data: &[u8]) -> Vec<&[u8]> {
     found
 }
 
+/// 一个注释段最多装多少字节：段长占两个字节，而且连它自己也算在里头。
+pub const MAX_COMMENT_BYTES: usize = 0xFFFF - 2;
+
+/// 把文件里的注释换成 `text`：图像数据之前的注释段全部去掉，`text` 不是空的就写一段新的，
+/// 放在 APPn 段之后、第一个别的段之前；其余字节原样带走，扫描数据碰都不碰。
+/// `text` 比一个段装得下的长就在字符边界上截断。文件头读不通（不是 JPEG、段被截断）时报错。
+pub fn with_comment(data: &[u8], text: &str) -> Result<Vec<u8>> {
+    let mut cur = Cursor::new(data)?;
+    let mut out = Vec::with_capacity(data.len() + text.len().min(MAX_COMMENT_BYTES) + 4);
+    out.extend_from_slice(&data[..2]);
+    // 新的注释还没写：放在第一个既不是 APPn 也不是注释的段前面
+    let mut pending = true;
+    loop {
+        let marker = cur.marker()?;
+        // 标记的 0xFF 在刚越过的两个字节里
+        let start = cur.pos - 2;
+        let app = (0xE0..=0xEF).contains(&marker);
+        if pending && !app && marker != 0xFE {
+            push_comment(&mut out, text);
+            pending = false;
+        }
+        // 扫描开始（或文件到头）：往后是熵编码的数据，原样接上
+        if marker == 0xDA || marker == 0xD9 {
+            out.extend_from_slice(&data[start..]);
+            return Ok(out);
+        }
+        cur.segment()?;
+        if marker != 0xFE {
+            out.extend_from_slice(&data[start..cur.pos]);
+        }
+    }
+}
+
+/// 写一个注释段；`text` 是空的就什么也不写。
+fn push_comment(out: &mut Vec<u8>, text: &str) {
+    let mut end = text.len().min(MAX_COMMENT_BYTES);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    if end == 0 {
+        return;
+    }
+    out.extend([0xFF, 0xFE]);
+    out.extend(((end + 2) as u16).to_be_bytes());
+    out.extend_from_slice(&text.as_bytes()[..end]);
+}
+
 /// DQT：一段里可以有好几张表。
 fn parse_quant(body: &[u8], quant: &mut [Option<[u16; 64]>; 4]) -> Result<()> {
     let mut rest = body;

@@ -126,6 +126,13 @@ pub fn number_box(row: Rect, m: &Metrics) -> Rect {
     Rect::new(x, row.y + (row.h - h) / 2, w, h)
 }
 
+/// 文字框：标签右边一直铺到行尾的框，高度比行矮一点。
+pub fn input_box(row: Rect, m: &Metrics) -> Rect {
+    let x = row.x + m.label_w;
+    let h = row.h - m.gap / 2;
+    Rect::new(x, row.y + (row.h - h) / 2, (row.right() - x).max(0), h)
+}
+
 /// 横排分段选项：把标签右边（没有标签时是整行）分成每个选项一格，
 /// 格子宽度按选项文字的长短分配（“Lanczos”比“双线性”宽），整行刚好铺满。
 pub fn choice_cells<S: AsRef<str>>(
@@ -247,6 +254,12 @@ mod tests {
 
             let b = number_box(row, &m);
             assert!(inside(b, row) && b.w > 0);
+
+            let t = input_box(row, &m);
+            assert!(inside(t, row) && t.w > 4 * m.em, "文字框要有地方打字");
+            assert_eq!(t.right(), row.right(), "一直铺到行尾");
+            assert_eq!(t.x, row.x + m.label_w, "紧挨着标签");
+            assert_eq!(t.h, b.h, "与数字框一样高");
 
             for n in [1usize, 2, 4, 7] {
                 let options: Vec<String> = (0..n).map(|i| "x".repeat(1 + 2 * i)).collect();

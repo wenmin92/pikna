@@ -26,6 +26,7 @@ mod draw;
 mod editing;
 mod files;
 mod handover;
+mod ime;
 mod input;
 mod navigator;
 mod picture_file;
@@ -269,6 +270,8 @@ pub struct App {
     alt_tap: AltTap,
     /// 别的进程交来的文件，等对话框关掉再打开（见 [`App::run_queued_open`]）。
     queued_open: Option<PathBuf>,
+    /// 窗口的输入法现在开着没有、候选框放在哪（见 [`ime::Plan`]）。
+    ime: ime::Plan,
 }
 
 fn dist(a: (f64, f64), b: (f64, f64)) -> f64 {
@@ -384,6 +387,7 @@ impl App {
             wheel_acc: 0.0,
             alt_tap: AltTap::default(),
             queued_open: None,
+            ime: ime::Plan::default(),
         };
         app.apply_config(false);
         app
@@ -512,6 +516,7 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::MouseInput { state, button, .. } => self.on_mouse(el, state, button),
             WindowEvent::MouseWheel { delta, .. } => self.on_wheel(el, delta),
             WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
+            WindowEvent::Ime(event) => self.on_ime(event),
             WindowEvent::KeyboardInput {
                 event,
                 is_synthetic,

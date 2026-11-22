@@ -1,17 +1,23 @@
-//! 窗口内的表单面板：滑块、数字框、选项、复选框、按钮、进度条。
+//! 窗口内的表单面板：滑块、数字框、文字框、选项、复选框、按钮、进度条。
 //!
 //! 本模块只管模型、布局、命中测试、键盘与鼠标的处理；面板里的值变了该做什么，由用它的工具
 //! （缩放、色彩、转换……）决定：每次输入都会得到一个 [`Event`]，工具据此重算预览或执行。
 //!
 //! 输入用自己的 [`Key`] 与 [`Mods`]，不依赖窗口系统，所以键盘与鼠标的行为都能单独测试。
+//! 文字框还要输入法（打中文）：定稿的文字走 [`Form::insert_text`]，正在编辑的走
+//! [`Form::set_preedit`]，输入法的候选框要贴着光标，位置见 [`Form::caret_rect`]。
 //! 尺寸一律从 `em` 换算（见 [`layout::Metrics`]），随 DPI 缩放。
 
 mod draw;
 mod input;
 pub mod layout;
+mod text_input;
+
+use std::cell::Cell;
 
 use layout::Metrics;
 pub use layout::Rect;
+pub use text_input::Input;
 
 /// 数字框里最多输入这么多位，免得溢出。
 const MAX_DIGITS: usize = 9;
@@ -36,9 +42,21 @@ pub enum Key {
     Char(char),
 }
 
+/// 按键时按着的修饰键。Ctrl 与 Alt 只在“单独按着”时才算：同时按着是 AltGr
+/// （有的键盘靠它打 @、€ 之类的符号），那是在打字，两个都算没按。
+/// Windows 键（macOS 的 Command）也记在 `alt` 里：表单只要知道“这是快捷键，不是在打字”。
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub struct Mods {
     pub shift: bool,
+    pub ctrl: bool,
+    pub alt: bool,
+}
+
+impl Mods {
+    /// 这次按键是快捷键，不是在打字。
+    pub fn is_chord(self) -> bool {
+        self.ctrl || self.alt
+    }
 }
 
 /// 表单对一次输入的反应。
@@ -240,6 +258,8 @@ pub enum Field {
     #[allow(dead_code)] // 暂时没有面板用到（表单的测试覆盖了它）；选项多或要写长说明时用
     List(Choice),
     Check(Check),
+    /// 单行文字框（注释……），能用输入法打中文。
+    Input(Input),
     /// 靠右排的一行按钮。
     Buttons(Vec<Button>),
     Progress(Progress),
@@ -323,6 +343,19 @@ impl Field {
         })
     }
 
+    /// 文字框：起始内容 `text`（太长就截断），至多容纳 `max_chars` 个字符。
+    pub fn input(label: &'static str, text: &str, max_chars: usize) -> Field {
+        Field::Input(Input::new(label, text, max_chars))
+    }
+
+    /// 文字框是空的时候写在里面的话；别的字段原样返回。
+    pub fn with_hint(mut self, hint: &'static str) -> Field {
+        if let Field::Input(t) = &mut self {
+            t.hint = hint;
+        }
+        self
+    }
+
     pub fn buttons(list: Vec<Button>) -> Field {
         Field::Buttons(list)
     }
@@ -371,6 +404,8 @@ pub struct Form {
     last_layout: (i32, i32, u32),
     /// 被停用的字段（见 [`Form::set_field_enabled`]）。
     off: Vec<usize>,
+    /// 焦点所在的文字框里，光标在窗口中的位置（上一次绘制时量的，见 [`Form::caret_rect`]）。
+    caret_at: Cell<Option<Rect>>,
 }
 
 impl Form {
@@ -387,6 +422,7 @@ impl Form {
             panel: Rect::default(),
             last_layout: (0, 0, 14),
             off: Vec::new(),
+            caret_at: Cell::new(None),
         };
         form.focus = form.initial_focus();
         form.layout(0, 0, 14);
@@ -433,6 +469,14 @@ impl Form {
         matches!(self.fields.get(i), Some(Field::Check(c)) if c.on)
     }
 
+    /// 文字框里现在的文字。
+    pub fn input(&self, i: usize) -> &str {
+        match self.fields.get(i) {
+            Some(Field::Input(t)) => t.text(),
+            _ => "",
+        }
+    }
+
     pub fn set_slider(&mut self, i: usize, v: f64) {
         if let Some(Field::Slider(s)) = self.fields.get_mut(i) {
             s.value = s.snap(v);
@@ -463,6 +507,7 @@ impl Form {
             Some(Field::Text(t) | Field::Lead(t)) => *t = s.into(),
             Some(Field::Check(c)) => c.label = s.into(),
             Some(Field::Progress(p)) => p.label = s.into(),
+            Some(Field::Input(t)) => t.set(s),
             _ => {}
         }
     }
@@ -612,6 +657,7 @@ impl Form {
             match f {
                 Field::Slider(_)
                 | Field::Number(_)
+                | Field::Input(_)
                 | Field::Choice(_)
                 | Field::List(_)
                 | Field::Check(_) => v.push(Focus { field: i, sub: 0 }),
@@ -670,6 +716,7 @@ fn row_height(f: &Field, m: &Metrics) -> i32 {
         Field::Gap => m.gap,
         Field::Slider(_)
         | Field::Number(_)
+        | Field::Input(_)
         | Field::Choice(_)
         | Field::Check(_)
         | Field::Progress(_) => m.row,

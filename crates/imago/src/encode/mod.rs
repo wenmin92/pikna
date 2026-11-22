@@ -7,6 +7,7 @@
 //!
 //! 元数据：[`Options::meta`] 给了 EXIF 或 ICC 配置文件，JPEG、PNG、WebP 会原样写进去
 //! （EXIF 里的方向在解码时已改成 1，像素也已摆正）；GIF、BMP、TIFF 装不下，就不带。
+//! JPEG 的注释另有 [`Options::comment`]：可以写一段新的，也可以跟着元数据带走原来的。
 
 mod bmp;
 #[cfg(feature = "gif")]
@@ -224,8 +225,12 @@ pub struct Options {
     pub png_level: PngLevel,
     /// 目标格式没有透明度时，透明处叠上这个颜色（`0xRRGGBB`）。
     pub background: u32,
-    /// 要随图写进去的 EXIF 与 ICC 配置文件；`None` 就一概不写。
+    /// 要随图写进去的 EXIF 与 ICC 配置文件（JPEG 还有注释，见 [`Options::comment`]）；`None` 就一概不写。
     pub meta: Option<Arc<Metadata>>,
+    /// JPEG 的注释：`Some(文字)` 写这一段（空串是“不要注释”），`None` 就跟着元数据走——
+    /// 带着元数据（[`Options::meta`]）时原图的注释也带上，否则没有注释。
+    /// 无损保存时 `None` 是原文件里的注释原样留着。别的格式不理它。
+    pub comment: Option<String>,
     /// 存 JPEG 时不重新压缩：回头读原来的 JPEG 文件，在 DCT 系数上重做旋转与翻转（见 [`Picture::origin`]）。
     /// 只对带来源的图、存成 JPEG 时才算数；质量、`background` 都用不上，
     /// 原文件里的 EXIF、ICC 等一律带走（不看 `meta`）。
@@ -251,6 +256,7 @@ impl Default for Options {
             png_level: PngLevel::Normal,
             background: 0xFF_FFFF,
             meta: None,
+            comment: None,
             lossless: false,
         }
     }
@@ -322,6 +328,8 @@ pub struct Written {
     pub bytes: u64,
     /// 无损保存时切掉了边缘：画面上的图比写出的文件多一圈。
     pub trimmed: bool,
+    /// 写进文件的注释与这张图带着的不一样（改了、加了或删了）。
+    pub commented: bool,
 }
 
 /// 把显示着的 `pic` 编码成 `format`。动画只在目标格式也能存动画时整段保存，
@@ -336,8 +344,15 @@ pub fn encode_picture(
     if opts.lossless && format == Format::Jpeg {
         let out = lossless_jpeg(pic)?;
         let cut = out.cut();
+        // 没明说要改注释就让原文件里的原样留着；改了，只动注释段，画面不重新压缩
+        let bytes = match &opts.comment {
+            Some(text) => {
+                lossless::with_comment(&out.data, text).map_err(|e| format!("无法写入注释：{e}"))?
+            }
+            None => out.data,
+        };
         return Ok(Encoded {
-            bytes: out.data,
+            bytes,
             cut,
             quality: None,
         });
@@ -403,6 +418,8 @@ pub fn unused_path(dir: &Path, stem: &str, ext: &str) -> PathBuf {
         .expect("总能找到没用过的名字")
 }
 
+#[cfg(test)]
+mod comment_tests;
 #[cfg(test)]
 mod jpeg_options_tests;
 #[cfg(test)]

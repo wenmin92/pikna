@@ -430,14 +430,14 @@ fn cancel_and_escape_both_abandon_the_save() {
         tool.on_event(Event::Button("cancel")),
         Outcome::Abandon
     ));
-    let ev = tool.form.key(Key::Escape, Mods { shift: false });
+    let ev = tool.form.key(Key::Escape, Mods::default());
     assert!(matches!(tool.on_event(ev), Outcome::Abandon));
 }
 
 #[test]
 fn enter_saves_without_touching_the_mouse() {
     let mut tool = open_with(tagged(40, 30), Format::Png, None);
-    let ev = tool.form.key(Key::Enter, Mods { shift: false });
+    let ev = tool.form.key(Key::Enter, Mods::default());
     assert!(matches!(tool.on_event(ev), Outcome::SaveTo(_)));
 }
 
@@ -1126,5 +1126,243 @@ fn a_real_lossless_measurement_matches_what_saving_writes_and_reports_the_cut() 
     assert!(answer(&mut tool, est.ticket, Err(why)));
     assert!(text(&tool, L_NOTE).contains("无法无损保存"));
     assert_eq!(tool.form.button_enabled("save"), Some(true));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ——— JPEG 注释 ———
+
+const COMMENT: usize = Rows::new(false).comment;
+const L_COMMENT: usize = Rows::new(true).comment;
+
+/// `pic` 换成带着这段注释（以及 EXIF）的。
+fn with_comment(pic: &Arc<Picture>, comment: Option<&str>) -> Arc<Picture> {
+    let mut copy = picture::blank(pic.w as usize, pic.h as usize);
+    copy.meta = Arc::new(Metadata {
+        exif: Some(vec![1, 2, 3]),
+        comment: comment.map(str::to_string),
+        ..Metadata::default()
+    });
+    copy.origin = pic.origin.clone();
+    Arc::new(copy)
+}
+
+/// 在注释框里改成 `text`（和用户打完字之后面板收到的一样）。
+fn edit_comment(tool: &mut Tool, row: usize, text: &str) {
+    tool.form.set_text(row, text);
+    tool.on_event(Event::Changed(row));
+}
+
+#[test]
+fn the_comment_box_starts_with_the_pictures_comment_and_only_jpeg_can_use_it() {
+    let pic = with_comment(&tagged(40, 30), Some("拍于海边\n夕阳"));
+    let mut tool = open_with(pic, Format::Jpeg, None);
+    // 框里一行，换行折成了空格
+    assert_eq!(tool.form.input(COMMENT), "拍于海边 夕阳");
+    assert!(tool.form.field_enabled(COMMENT));
+    for other in [png(), bmp()] {
+        choose(&mut tool, other);
+        assert!(!tool.form.field_enabled(COMMENT), "只有 JPEG 有注释");
+        assert_eq!(
+            tool.form.input(COMMENT),
+            "拍于海边 夕阳",
+            "字还在，换回来接着用"
+        );
+    }
+    choose(&mut tool, jpeg());
+    assert!(tool.form.field_enabled(COMMENT));
+    // 没有注释的图：框是空的，也能写
+    let blank = open_with(with_comment(&tagged(40, 30), None), Format::Jpeg, None);
+    assert_eq!(blank.form.input(COMMENT), "");
+    assert!(blank.form.field_enabled(COMMENT));
+}
+
+#[test]
+fn an_untouched_comment_is_written_back_exactly_and_a_touched_one_wins() {
+    let original = "拍于海边\n夕阳";
+    let pic = with_comment(&tagged(40, 30), Some(original));
+    let mut tool = open_with(pic, Format::Jpeg, None);
+    // 没动过：带的是原文（连换行都在），而不是框里折成一行的样子
+    assert_eq!(
+        save_choice(&mut tool).opts.comment.as_deref(),
+        Some(original)
+    );
+    // 不保留 EXIF 也不影响它：框里明明写着，就该写进去
+    tool.form.set_checked(META, false);
+    tool.on_event(Event::Changed(META));
+    assert_eq!(
+        save_choice(&mut tool).opts.comment.as_deref(),
+        Some(original)
+    );
+    // 改了：框里写什么就是什么
+    edit_comment(&mut tool, COMMENT, "新的注释");
+    assert_eq!(
+        save_choice(&mut tool).opts.comment.as_deref(),
+        Some("新的注释")
+    );
+    // 删空了：明说不要注释，而不是“不说”
+    edit_comment(&mut tool, COMMENT, "");
+    assert_eq!(save_choice(&mut tool).opts.comment.as_deref(), Some(""));
+    // 又改回打开时的样子：算没动过
+    edit_comment(&mut tool, COMMENT, "拍于海边 夕阳");
+    assert_eq!(
+        save_choice(&mut tool).opts.comment.as_deref(),
+        Some(original)
+    );
+}
+
+#[test]
+fn a_picture_without_a_comment_says_nothing_until_one_is_typed() {
+    let mut tool = open_with(with_comment(&tagged(40, 30), None), Format::Jpeg, None);
+    assert_eq!(save_choice(&mut tool).opts.comment, None);
+    edit_comment(&mut tool, COMMENT, "© 2026");
+    assert_eq!(
+        save_choice(&mut tool).opts.comment.as_deref(),
+        Some("© 2026")
+    );
+    // 写了又删掉：回到没动过
+    edit_comment(&mut tool, COMMENT, "");
+    assert_eq!(save_choice(&mut tool).opts.comment, None);
+}
+
+#[test]
+fn the_comment_only_goes_to_jpeg() {
+    let mut tool = open_with(
+        with_comment(&tagged(40, 30), Some("原注释")),
+        Format::Jpeg,
+        None,
+    );
+    edit_comment(&mut tool, COMMENT, "改过了");
+    choose(&mut tool, png());
+    assert_eq!(save_choice(&mut tool).opts.comment, None);
+    choose(&mut tool, jpeg());
+    assert_eq!(
+        save_choice(&mut tool).opts.comment.as_deref(),
+        Some("改过了")
+    );
+}
+
+#[test]
+fn lossless_saving_keeps_the_original_comment_unless_it_was_touched() {
+    let pic = with_comment(&from_jpeg(40, 30), Some("原注释"));
+    let mut tool = open_with(pic, Format::Jpeg, None);
+    assert_eq!(state_of(&tool).rows, Rows::new(true));
+    assert!(tool.form.checked(LOSSLESS));
+    // 没动过：什么也不说，原文件里的原样留着（连同它的位置与分段）
+    let kept = save_choice(&mut tool);
+    assert!(kept.opts.lossless);
+    assert_eq!(kept.opts.comment, None);
+    // 无损保存时注释照样能改：只动那一段
+    assert!(tool.form.field_enabled(L_COMMENT));
+    edit_comment(&mut tool, L_COMMENT, "新注释");
+    let changed = save_choice(&mut tool);
+    assert!(changed.opts.lossless);
+    assert_eq!(changed.opts.comment.as_deref(), Some("新注释"));
+    // 取消无损：没动过的注释要明说带上，否则会被丢
+    edit_comment(&mut tool, L_COMMENT, "原注释");
+    set_lossless(&mut tool, false);
+    let recompressed = save_choice(&mut tool);
+    assert!(!recompressed.opts.lossless);
+    assert_eq!(recompressed.opts.comment.as_deref(), Some("原注释"));
+}
+
+#[test]
+fn the_comment_does_not_remember_itself_in_the_preferences() {
+    let mut tool = open_with(with_comment(&tagged(40, 30), None), Format::Jpeg, None);
+    let before = save_choice(&mut tool).prefs;
+    edit_comment(&mut tool, COMMENT, "只属于这一张");
+    assert_eq!(
+        save_choice(&mut tool).prefs,
+        before,
+        "注释是每张图自己的事，不进偏好"
+    );
+}
+
+#[test]
+fn editing_the_comment_measures_again_because_it_is_part_of_the_file() {
+    let mut tool = open_with(
+        with_comment(&tagged(40, 30), Some("原注释")),
+        Format::Jpeg,
+        None,
+    );
+    let first = ask(&mut tool).unwrap();
+    assert_eq!(first.opts.comment.as_deref(), Some("原注释"));
+    assert!(answer(&mut tool, first.ticket, sized(5000)));
+    assert!(ask(&mut tool).is_none(), "什么也没改，已有的结果够用");
+    // 打字：每改一次，文件就变了
+    edit_comment(&mut tool, COMMENT, "原注释，加几个字");
+    let again = ask(&mut tool).expect("注释算在大小里，要重新量");
+    assert_eq!(again.opts.comment.as_deref(), Some("原注释，加几个字"));
+    assert!(
+        text(&tool, SIZE).contains("正在计算"),
+        "新结果没回来之前不拿旧的充数"
+    );
+    assert!(answer(&mut tool, again.ticket, sized(5100)));
+    // 改回去：和第一次量的是同一个文件，但结果只记着最近一次，所以再量一回
+    edit_comment(&mut tool, COMMENT, "原注释");
+    assert!(ask(&mut tool).is_some());
+    // 存成 PNG：注释根本不进文件，改它不必重新量
+    let mut png_tool = open_with(
+        with_comment(&tagged(40, 30), Some("原注释")),
+        Format::Png,
+        None,
+    );
+    let est = ask(&mut png_tool).unwrap();
+    assert!(answer(&mut png_tool, est.ticket, sized(300)));
+    edit_comment(&mut png_tool, COMMENT, "别的");
+    assert!(ask(&mut png_tool).is_none());
+}
+
+#[test]
+fn a_comment_too_long_for_the_box_is_still_kept_whole_if_left_alone() {
+    let long: String = "海".repeat(COMMENT_CHARS + 500);
+    let mut tool = open_with(
+        with_comment(&tagged(40, 30), Some(&long)),
+        Format::Jpeg,
+        None,
+    );
+    assert_eq!(tool.form.input(COMMENT).chars().count(), COMMENT_CHARS);
+    assert_eq!(
+        save_choice(&mut tool).opts.comment.as_deref(),
+        Some(long.as_str())
+    );
+    // 动过就以框里的为准（框里放得下的那些）
+    edit_comment(&mut tool, COMMENT, "短的");
+    assert_eq!(save_choice(&mut tool).opts.comment.as_deref(), Some("短的"));
+}
+
+#[test]
+fn a_real_measurement_counts_the_comment_and_matches_what_saving_writes() {
+    let dir = std::env::temp_dir().join(format!("imago-export-comment-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("photo.jpg");
+    let bytes = include_bytes!("../../../../tests/lossless/b420-61x45.jpg");
+    std::fs::write(&path, bytes).unwrap();
+    let pic = Arc::new(Picture::load(&Source::file(&path)).expect("能打开"));
+    let comment = "拍于海边，夕阳正好。".repeat(30);
+
+    // 无损保存：量出来的就是写出来的，而且比不加注释时大出整段注释
+    let mut tool = open_with(pic.clone(), Format::Jpeg, Some(bytes.len() as u64));
+    let first = ask(&mut tool).unwrap();
+    let baseline = first.run().unwrap();
+    let plain = baseline.bytes;
+    assert!(answer(&mut tool, first.ticket, Ok(baseline)));
+    edit_comment(&mut tool, L_COMMENT, &comment);
+    let est = ask(&mut tool).expect("改了注释要重新量");
+    let measured = est.run().unwrap();
+    assert!(
+        measured.bytes >= plain + comment.len() as u64 - 100,
+        "{} → {}",
+        plain,
+        measured.bytes
+    );
+    let choice = save_choice(&mut tool);
+    assert!(choice.opts.lossless);
+    let written = encode::encode_picture(&pic, 0, choice.format, &choice.opts).unwrap();
+    assert_eq!(measured.bytes, written.bytes.len() as u64);
+    assert!(answer(&mut tool, est.ticket, Ok(measured)));
+    // 写出来的文件读回去，注释就是打的那段，画面不变
+    let reread = crate::codec::load_bytes(&written.bytes, "photo.jpg").expect("写出的 JPEG 能读");
+    assert_eq!(reread.meta.comment.as_deref(), Some(comment.as_str()));
     let _ = std::fs::remove_dir_all(&dir);
 }
