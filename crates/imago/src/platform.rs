@@ -11,6 +11,7 @@ pub mod com;
 mod dialogs;
 #[cfg(windows)]
 mod folder;
+pub mod printing;
 #[cfg(any(not(windows), test))]
 mod reveal;
 #[cfg(any(not(windows), test))]

@@ -13,8 +13,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use super::picture_file::{export_png, unchanged_file};
 use super::{App, DONE_FLASH, FAILED_FLASH};
-use crate::encode::{self, Format, Options};
 use crate::guard;
 use crate::jobs::Finished;
 use crate::picture::Picture;
@@ -95,28 +95,8 @@ fn keeping_place(config_file: Option<&Path>) -> PathBuf {
 
 /// 眼前的 `pic`（来自 `source`）能不能直接用磁盘上的原文件当壁纸：能就返回那个文件。
 /// `unedited` 是说没有动过它（撤销栈是空的）。
-///
-/// 必须是普通文件、系统直接认的类型，而且画面上的像素就是文件里的像素：
-/// JPEG 看记下的来源有没有变（转过、翻过、方向标签、文件被别人改过都不算）；
-/// 没有来源记录的 JPEG 无从核对方向，不冒险；PNG 若带 EXIF，像素可能已按方向转正过，同理。
 fn original_file(source: &Source, pic: &Picture, unedited: bool) -> Option<PathBuf> {
-    let Source::File(path) = source else {
-        return None;
-    };
-    if !unedited || !wallpaper::accepts(path) || pic.meta.converted_from.is_some() {
-        return None;
-    }
-    let same = match &pic.origin {
-        Some(origin) => origin.is_unchanged(),
-        None => !is_jpeg(path) && pic.meta.exif.is_none(),
-    };
-    same.then(|| path.clone())
-}
-
-fn is_jpeg(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("jpg") || e.eq_ignore_ascii_case("jpeg"))
+    unchanged_file(source, pic, unedited, &wallpaper::accepts)
 }
 
 /// 备好壁纸文件并交给 `set`（系统的接口，测试里换成假的）：先试原文件的拷贝，系统不收（或拷不了）
@@ -182,12 +162,6 @@ fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
     fs::copy(from, to).map(drop).inspect_err(|_| {
         let _ = fs::remove_file(to);
     })
-}
-
-fn export_png(pic: &Picture, frame: usize, to: &Path) -> Result<(), String> {
-    let encoded = encode::encode_picture(pic, frame, Format::Png, &Options::default())?;
-    encode::write_file_with(to, &encoded.bytes, |_| Ok(()))
-        .map_err(|e| format!("无法写入 {}：{e}", to.display()))
 }
 
 /// 删掉 `dir` 里先前放的壁纸文件，只留 `keep`。删不掉（被占用了）也不要紧，下次再清。

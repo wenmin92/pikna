@@ -73,6 +73,7 @@ const EFFECT_MENU: &[Item] = &[
 const MENU: &[Item] = &[
     Item::Act(Action::Open, "打开…"),
     Item::Act(Action::Save, "另存为…"),
+    Item::Act(Action::Print, PRINT_LABEL),
     Item::Act(Action::Convert, "批量转换…"),
     Item::Sep,
     Item::Sub("编辑", EDIT_MENU),
@@ -105,6 +106,13 @@ const MENU: &[Item] = &[
     Item::Act(Action::SetDefault, SET_DEFAULT_LABEL),
     Item::Act(Action::Close, "退出"),
 ];
+
+/// Windows 上点了会打开向导（所以有省略号）；其他系统点一下就送去打印了。
+const PRINT_LABEL: &str = if cfg!(windows) {
+    "打印…"
+} else {
+    "打印（默认打印机）"
+};
 
 /// 删除这一项在菜单里的字：说明文件去了哪里。
 const DELETE_LABEL: &str = if cfg!(target_os = "macos") {
@@ -291,6 +299,7 @@ impl App {
                     platform::reveal_in_file_manager(src.container());
                 }
             }
+            Action::Print => self.print(),
             Action::Wallpaper => self.set_wallpaper(),
             Action::Delete => self.delete_current(),
             Action::Close => self.attempt(el, Pending::Exit),
@@ -675,6 +684,30 @@ mod tests {
             ..Look::default()
         });
         assert!(image.1 && !file.1);
+    }
+
+    #[test]
+    fn the_print_item_follows_save_shows_its_key_and_needs_only_a_picture() {
+        let (entries, actions) = build(&Look::default(), &Keymap::defaults(), &[]);
+        let at = |a: Action| actions.iter().position(|x| *x == a).unwrap();
+        assert_eq!(at(Action::Print), at(Action::Save) + 1);
+        let id = at(Action::Print) as u32 + 1;
+        let mod_key = if cfg!(target_os = "macos") {
+            "Cmd"
+        } else {
+            "Ctrl"
+        };
+        assert_eq!(
+            find(&entries, id),
+            Some((format!("{PRINT_LABEL}\t{mod_key}+P"), false))
+        );
+        // 有图就行：压缩包里的一页也能打
+        let look = Look {
+            has_picture: true,
+            ..Look::default()
+        };
+        let (entries, _) = build(&look, &Keymap::defaults(), &[]);
+        assert_eq!(find(&entries, id).map(|(_, on)| on), Some(true));
     }
 
     #[test]

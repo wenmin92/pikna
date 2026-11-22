@@ -28,7 +28,9 @@ mod files;
 mod handover;
 mod input;
 mod navigator;
+mod picture_file;
 mod popup;
+mod print;
 mod save;
 mod settings;
 mod sheet;
@@ -226,6 +228,8 @@ pub struct App {
     sheet_serial: u64,
     /// 后台正在往剪贴板里放东西。
     copying: bool,
+    /// 后台正在把图交给系统去打印。
+    printing: bool,
     /// 后台正在把图设成桌面壁纸。
     wallpapering: bool,
     /// 视图还没被用户缩放或平移过：窗口大小变化（例如刚进入全屏）时可以放心重新居中。
@@ -354,6 +358,7 @@ impl App {
             sheet: None,
             sheet_serial: 0,
             copying: false,
+            printing: false,
             wallpapering: false,
             view_pristine: true,
             chrome: Chrome::default(),

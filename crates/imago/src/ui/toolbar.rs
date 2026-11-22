@@ -76,6 +76,9 @@ pub enum Action {
     Reveal,
     /// 把当前图像设为桌面壁纸。没有工具栏按钮，只出现在右键菜单里。
     Wallpaper,
+    /// 打印当前图像（含还没保存的修改）：Windows 打开系统的“打印图片”向导，
+    /// 其他系统送到默认打印机。没有工具栏按钮，只出现在右键菜单与快捷键里。
+    Print,
     /// 删除当前文件（放进回收站）。没有工具栏按钮：删东西的按钮不该离鼠标那么近。
     Delete,
     Close,
@@ -257,7 +260,7 @@ impl Look {
             Action::Redo => self.can_redo && !self.tool_open,
             Action::Reveal => self.has_file,
             Action::Delete => self.loose_file && !self.tool_open,
-            Action::Copy | Action::Wallpaper => self.has_picture,
+            Action::Copy | Action::Wallpaper | Action::Print => self.has_picture,
             Action::CopyFile => self.loose_file,
             Action::Convert => self.has_file && !self.tool_open,
             // 播放中永远能停；要开始得有的翻，而且不能正在改图
@@ -485,28 +488,30 @@ mod tests {
     }
 
     #[test]
-    fn a_wallpaper_needs_only_a_picture_on_screen() {
-        let none = Look::default();
-        assert!(!none.enabled(Action::Wallpaper));
-        // 压缩包里的一页没有自己的文件，画面照样能当壁纸
-        let page = Look {
-            has_picture: true,
-            has_file: true,
-            ..none
-        };
-        assert!(page.enabled(Action::Wallpaper));
-        // 面板开着也行：设的是已经在画面上的那张
-        let panel = Look {
-            tool_open: true,
-            ..page
-        };
-        assert!(panel.enabled(Action::Wallpaper));
-        // 打不开的图没有画面
-        let broken = Look {
-            has_picture: false,
-            ..page
-        };
-        assert!(!broken.enabled(Action::Wallpaper));
+    fn a_wallpaper_or_a_print_needs_only_a_picture_on_screen() {
+        for action in [Action::Wallpaper, Action::Print] {
+            let none = Look::default();
+            assert!(!none.enabled(action), "{action:?}");
+            // 压缩包里的一页没有自己的文件，画面照样能当壁纸、能打印
+            let page = Look {
+                has_picture: true,
+                has_file: true,
+                ..none
+            };
+            assert!(page.enabled(action), "{action:?}");
+            // 面板开着也行：交出去的是已经在画面上的那张
+            let panel = Look {
+                tool_open: true,
+                ..page
+            };
+            assert!(panel.enabled(action), "{action:?}");
+            // 打不开的图没有画面
+            let broken = Look {
+                has_picture: false,
+                ..page
+            };
+            assert!(!broken.enabled(action), "{action:?}");
+        }
     }
 
     #[test]

@@ -52,6 +52,8 @@ pub enum Finished {
     },
     /// 放进剪贴板的结果：成功时是给用户看的一句话（“已复制图像（1920×1080）”）。
     Copied(Result<String, String>),
+    /// 交给系统去打印的结果：失败时是给用户看的原因。
+    Printed(Result<(), String>),
     /// 设成桌面壁纸的结果：失败时是给用户看的原因。
     Wallpaper(Result<(), String>),
     /// 一张图的颜色统计（详细信息面板里的直方图与颜色数）。`id` 是要它的那块面板的编号：

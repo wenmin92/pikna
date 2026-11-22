@@ -26,6 +26,27 @@ fn lingering() -> Command {
     }
 }
 
+/// 往错误输出里说一句话（前面还有空行）再失败的命令。
+fn complaining() -> Command {
+    let mut c = Command::new(if cfg!(windows) { "cmd" } else { "sh" });
+    c.args(if cfg!(windows) {
+        ["/c", "echo. 1>&2 & echo no printer 1>&2 & exit 3"]
+    } else {
+        ["-c", "echo >&2; echo no printer >&2; exit 3"]
+    });
+    c
+}
+
+fn succeeding() -> Command {
+    let mut c = Command::new(if cfg!(windows) { "cmd" } else { "sh" });
+    c.args(if cfg!(windows) {
+        ["/c", "exit 0"]
+    } else {
+        ["-c", "exit 0"]
+    });
+    c
+}
+
 #[test]
 fn running_a_tool_reports_missing_failed_and_stuck_programs() {
     let secs = |n| Duration::from_secs(n);
@@ -44,6 +65,55 @@ fn running_a_tool_reports_missing_failed_and_stuck_programs() {
     let err = run_with_input(&mut lingering(), b"", Duration::from_millis(200)).unwrap_err();
     assert!(err.contains("迟迟"), "{err}");
     assert!(started.elapsed() < secs(4), "到点就该杀掉它");
+}
+
+#[test]
+fn a_failed_tool_can_say_why_in_its_own_words() {
+    let secs = Duration::from_secs(5);
+    let err = run_explaining(&mut complaining(), secs).unwrap_err();
+    assert!(err.contains("没有成功"), "{err}");
+    assert!(
+        err.ends_with("：no printer"),
+        "空行跳过，说了什么就带什么：{err}"
+    );
+
+    // 什么也没说就失败了：只有退出状态
+    let err = run_explaining(&mut failing(), secs).unwrap_err();
+    assert!(err.contains("没有成功") && !err.contains('：'), "{err}");
+
+    // 成功了不吭声；找不到、卡住的程序与平常一样报
+    assert_eq!(run_explaining(&mut succeeding(), secs), Ok(()));
+    let err = run_explaining(&mut Command::new("imago-no-such-external-tool"), secs).unwrap_err();
+    assert!(err.contains("无法启动"), "{err}");
+    let err = run_explaining(&mut lingering(), Duration::from_millis(200)).unwrap_err();
+    assert!(err.contains("迟迟"), "{err}");
+}
+
+#[test]
+fn the_ordinary_runner_does_not_collect_what_a_tool_says() {
+    let err = run_with_input(&mut complaining(), b"", Duration::from_secs(5)).unwrap_err();
+    assert!(
+        err.contains("没有成功") && !err.contains("no printer"),
+        "{err}"
+    );
+}
+
+#[test]
+fn only_the_first_line_that_says_something_is_kept_and_it_is_kept_short() {
+    assert_eq!(first_line(""), None);
+    assert_eq!(first_line(" \r\n\t\n"), None);
+    assert_eq!(
+        first_line("\n  lp: no default destination \nsecond line\n"),
+        Some("lp: no default destination".to_string())
+    );
+    let long = "x".repeat(REASON_CHARS * 3);
+    assert_eq!(
+        first_line(&long).map(|s| s.chars().count()),
+        Some(REASON_CHARS)
+    );
+    // 按字截断，不会切坏汉字
+    let han = "错".repeat(REASON_CHARS + 5);
+    assert_eq!(first_line(&han), Some("错".repeat(REASON_CHARS)));
 }
 
 #[cfg(unix)]
