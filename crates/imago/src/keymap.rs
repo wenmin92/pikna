@@ -76,6 +76,7 @@ action_names! {
     FlipV => ("flip-v", "垂直翻转"),
     Crop => ("crop", "裁剪"),
     Resize => ("resize", "缩放"),
+    Expand => ("expand", "扩展画布（四边加边，或补成某个宽高比）"),
     Adjust => ("adjust", "色彩校正"),
     Blur => ("blur", "模糊"),
     Sharpen => ("sharpen", "锐化"),

@@ -8,10 +8,10 @@ use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
-use imago_raster::{Bitmap, Filter};
+use imago_raster::{Bitmap, Fill, Filter};
 
 use crate::codec::{self, Decoded};
-use crate::edit::{EditOp, MAX_PIXELS, MAX_SIDE};
+use crate::edit::{ratio_margins, EditOp, MAX_PIXELS, MAX_SIDE};
 use crate::encode::{self, Format, Options};
 use crate::platform::trash;
 
@@ -39,6 +39,13 @@ pub enum Step {
     Fit {
         max: usize,
         filter: Filter,
+    },
+    /// 把画布补成宽高比 `a`:`b`：只加不减、居中，用 `fill` 填；朝向按这一步开始时的图像来定
+    /// （规则见 [`ratio_margins`]）。本来就是这个比例的原样放行。
+    Pad {
+        a: usize,
+        b: usize,
+        fill: Fill,
     },
 }
 
@@ -96,6 +103,20 @@ impl Step {
                         ));
                     }
                 }
+                if let EditOp::Expand {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                    ..
+                } = op
+                {
+                    let w = left.saturating_add(bmp.w).saturating_add(right);
+                    let h = top.saturating_add(bmp.h).saturating_add(bottom);
+                    if w > MAX_SIDE || h > MAX_SIDE || w.saturating_mul(h) > MAX_PIXELS {
+                        return Err(format!("扩展后的画布 {w}×{h} 太大"));
+                    }
+                }
                 Ok(op.apply(&bmp))
             }
             Step::Resize { w, h, filter } => {
@@ -106,6 +127,20 @@ impl Step {
                 None => Ok(bmp),
                 Some((tw, th)) => resize(&bmp, tw, th, filter),
             },
+            Step::Pad { a, b, fill } => {
+                let (left, top, right, bottom) = ratio_margins((bmp.w, bmp.h), (a, b));
+                if (left, top, right, bottom) == (0, 0, 0, 0) {
+                    return Ok(bmp);
+                }
+                Step::Edit(EditOp::Expand {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                    fill,
+                })
+                .apply(bmp)
+            }
         }
     }
 }
@@ -388,7 +423,83 @@ mod tests {
             h: Dim::Auto,
             filter: Filter::Nearest,
         };
-        assert!(silly.apply(src).is_err());
+        assert!(silly.apply(src.clone()).is_err());
+        // 扩展画布也有上限，而且巨大的边距不会溢出
+        let grow = |left: usize, bottom: usize| {
+            Step::Edit(EditOp::Expand {
+                left,
+                top: 0,
+                right: 0,
+                bottom,
+                fill: Fill::WHITE,
+            })
+        };
+        assert!(grow(MAX_SIDE, 0)
+            .apply(src.clone())
+            .unwrap_err()
+            .contains("太大"));
+        assert!(grow(0, MAX_SIDE).apply(src.clone()).is_err(), "边长超限");
+        assert!(
+            grow(32_000, 32_000).apply(src.clone()).is_err(),
+            "像素数超限"
+        );
+        assert!(grow(usize::MAX, usize::MAX).apply(src.clone()).is_err());
+        let ok = grow(2, 1).apply(src).unwrap();
+        assert_eq!((ok.w, ok.h), (10, 9));
+    }
+
+    #[test]
+    fn padding_to_a_ratio_adds_what_is_missing_and_leaves_matching_pictures_alone() {
+        let pad = |a, b, fill| Step::Pad { a, b, fill };
+        let wide = gradient(40, 20);
+        let square = pad(1, 1, Fill::WHITE).apply(wide.clone()).unwrap();
+        assert_eq!((square.w, square.h), (40, 40));
+        assert_eq!(square.px[0], 0xFFFF_FFFF, "新增的上边是白的");
+        assert_eq!(square.px[10 * 40 + 5], wide.px[5], "原图从第 10 行开始");
+        // 本来就是这个比例：原样放行
+        let same = pad(2, 1, Fill::WHITE).apply(wide.clone()).unwrap();
+        assert_eq!((same.w, same.h), (40, 20));
+        assert_eq!(same.px, wide.px);
+        // 竖图按竖的算：4:3 就是 3:4
+        let tall = pad(4, 3, Fill::BLACK).apply(gradient(20, 40)).unwrap();
+        assert_eq!((tall.w, tall.h), (30, 40));
+        assert_eq!(tall.px[0], 0xFF00_0000);
+        // 补出来的尺寸也受上限约束
+        let tiny_ratio = pad(1, 1, Fill::WHITE).apply(gradient(MAX_SIDE, 1));
+        assert!(tiny_ratio.unwrap_err().contains("太大"));
+    }
+
+    #[test]
+    fn expanding_adds_to_the_size_at_that_point_and_fills_the_margin() {
+        let src = gradient(10, 10);
+        let steps = [
+            Step::Edit(EditOp::Crop {
+                x: 0,
+                y: 0,
+                w: 4,
+                h: 6,
+            }),
+            Step::Edit(EditOp::Expand {
+                left: 1,
+                top: 1,
+                right: 1,
+                bottom: 1,
+                fill: Fill::BLACK,
+            }),
+            Step::Resize {
+                w: Dim::Percent(50.0),
+                h: Dim::Percent(50.0),
+                filter: Filter::Nearest,
+            },
+        ];
+        let mut bmp = src;
+        for step in &steps[..2] {
+            bmp = step.apply(bmp).unwrap();
+        }
+        assert_eq!((bmp.w, bmp.h), (6, 8));
+        assert_eq!(bmp.px[0], 0xFF00_0000, "边距是黑的");
+        let bmp = steps[2].apply(bmp).unwrap();
+        assert_eq!((bmp.w, bmp.h), (3, 4), "缩放按扩展之后的尺寸算");
     }
 
     #[test]

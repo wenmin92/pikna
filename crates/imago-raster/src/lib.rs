@@ -4,6 +4,7 @@
 //! 本 crate 不依赖窗口系统，便于单元测试与基准测试。
 
 mod color;
+mod expand;
 mod fx;
 mod par;
 mod quantize;
@@ -13,6 +14,7 @@ mod straight;
 mod transform;
 
 pub use color::{Curve, ToSrgb};
+pub use expand::Fill;
 pub use fx::{hue_of, Adjust, Fx};
 pub use quantize::Quantized;
 pub use resize::Filter;

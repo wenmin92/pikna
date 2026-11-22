@@ -56,14 +56,17 @@ impl Orient {
         self.0
     }
 
-    /// 一步编辑对应的变换；缩放、裁剪、滤镜不是这一类，返回 `None`。
+    /// 一步编辑对应的变换；缩放、裁剪、扩展画布、滤镜不是这一类，返回 `None`。
     pub fn of_edit(op: EditOp) -> Option<Orient> {
         match op {
             EditOp::RotateLeft => Some(Orient::ROTATE_CCW),
             EditOp::RotateRight => Some(Orient::ROTATE_CW),
             EditOp::FlipH => Some(Orient::FLIP_H),
             EditOp::FlipV => Some(Orient::FLIP_V),
-            EditOp::Resize { .. } | EditOp::Crop { .. } | EditOp::Effect(_) => None,
+            EditOp::Resize { .. }
+            | EditOp::Crop { .. }
+            | EditOp::Expand { .. }
+            | EditOp::Effect(_) => None,
         }
     }
 

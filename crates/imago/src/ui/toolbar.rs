@@ -33,9 +33,10 @@ pub enum Action {
     RotateRight,
     FlipH,
     FlipV,
-    /// 裁剪与缩放：打开面板调参数。没有工具栏按钮，只出现在右键菜单与快捷键里。
+    /// 裁剪、缩放与扩展画布：打开面板调参数。没有工具栏按钮，只出现在右键菜单与快捷键里。
     Crop,
     Resize,
+    Expand,
     /// 色彩校正、模糊、锐化、马赛克、色调分离，以及降噪、柔焦、扩散、油画、颜色滤镜、替换颜色：
     /// 打开面板调参数，画面上实时预览。同样没有工具栏按钮。
     Adjust,
@@ -234,6 +235,7 @@ impl Look {
             | Action::FlipV
             | Action::Crop
             | Action::Resize
+            | Action::Expand
             | Action::Adjust
             | Action::Blur
             | Action::Sharpen

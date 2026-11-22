@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use imago_raster::{Bitmap, Filter, Fx};
+use imago_raster::{Bitmap, Fill, Filter, Fx};
 
 use crate::lossless::Orient;
 use crate::picture::Picture;
@@ -15,6 +15,28 @@ use crate::picture::Picture;
 pub const MAX_SIDE: usize = 32768;
 /// 缩放结果最多多少像素：缩放要同时放得下原图、结果和一份中间结果，再大内存吃不消。
 pub const MAX_PIXELS: usize = 120_000_000;
+
+/// 把 `w`×`h` 的画布补成宽高比 `ratio`（`宽:高`）要在四边各加多少像素，依次是 (左, 上, 右, 下)。
+///
+/// 只加不减，原图居中（凑不成偶数时多出的一个像素给右边、下边）。比例按图像的朝向取：
+/// 长边对长边，所以竖图的 4:3 就是 3:4；正方形的图按横的算。本来就是这个比例时四边都是 0。
+/// 比例的两项小于 1 的按 1 算。
+pub fn ratio_margins(
+    (w, h): (usize, usize),
+    ratio: (usize, usize),
+) -> (usize, usize, usize, usize) {
+    let (long, short) = (ratio.0.max(ratio.1).max(1), ratio.0.min(ratio.1).max(1));
+    let (a, b) = if h > w { (short, long) } else { (long, short) };
+    let split = |extra: usize| (extra / 2, extra - extra / 2);
+    // 图比目标更宽：加高；否则加宽。向上取整，所以结果与目标比例的差不到一个像素
+    if w * b > h * a {
+        let (top, bottom) = split((w * b).div_ceil(a).saturating_sub(h));
+        (0, top, 0, bottom)
+    } else {
+        let (left, right) = split((h * a).div_ceil(b).saturating_sub(w));
+        (left, 0, right, 0)
+    }
+}
 
 /// 撤销历史最多保留多少步。
 const MAX_STEPS: usize = 32;
@@ -40,6 +62,14 @@ pub enum EditOp {
         y: usize,
         w: usize,
         h: usize,
+    },
+    /// 扩展画布：四边各加上若干像素，新增的部分按 `fill` 填。
+    Expand {
+        left: usize,
+        top: usize,
+        right: usize,
+        bottom: usize,
+        fill: Fill,
     },
     /// 滤镜：色彩校正、模糊、锐化、换色、降噪与各种效果。
     Effect(Fx),
@@ -79,6 +109,13 @@ impl EditOp {
             EditOp::Resize { w, h, filter } => bmp.resized(w, h, filter),
             // 框落在图外时什么也不裁（界面保证不会发生）
             EditOp::Crop { x, y, w, h } => bmp.cropped(x, y, w, h).unwrap_or_else(|| bmp.clone()),
+            EditOp::Expand {
+                left,
+                top,
+                right,
+                bottom,
+                fill,
+            } => bmp.expanded(left, top, right, bottom, fill),
             EditOp::Effect(fx) => bmp.filtered(fx, 1.0),
         }
     }
@@ -102,6 +139,7 @@ impl EditOp {
             EditOp::FlipV => "已垂直翻转".into(),
             EditOp::Resize { w, h, .. } => format!("已缩放到 {w}×{h}"),
             EditOp::Crop { w, h, .. } => format!("已裁剪为 {w}×{h}"),
+            EditOp::Expand { .. } => "已扩展画布".into(),
             EditOp::Effect(fx) => effect_done_text(fx).into(),
         }
     }
@@ -290,6 +328,97 @@ mod tests {
     }
 
     #[test]
+    fn expanding_grows_the_picture_and_fills_only_the_new_area() {
+        let p = picture::blank(4, 2);
+        let out = EditOp::Expand {
+            left: 1,
+            top: 2,
+            right: 3,
+            bottom: 0,
+            fill: Fill::WHITE,
+        }
+        .apply_to(&p);
+        assert_eq!((out.w, out.h), (8.0, 4.0));
+        assert!(
+            out.info.contains("8×4") && out.info.ends_with("已编辑"),
+            "{}",
+            out.info
+        );
+        let bmp = out.frames[0].pyr.base();
+        assert_eq!((bmp.w, bmp.h), (8, 4));
+        assert_eq!(bmp.px[0], 0xFFFF_FFFF, "左上角是新增的");
+        assert_eq!(bmp.px[2 * 8 + 1], 0xFF80_8080, "原图落在 (左, 上) 处");
+        assert_eq!(bmp.px[3 * 8 + 4], 0xFF80_8080);
+        assert_eq!(bmp.px[2 * 8 + 5], 0xFFFF_FFFF, "右边新增的 3 列");
+        assert!(bmp.opaque);
+        assert_eq!((p.w, p.h), (4.0, 2.0), "原图不受影响");
+        // 用透明填：结果带透明
+        let clear = EditOp::Expand {
+            left: 0,
+            top: 0,
+            right: 1,
+            bottom: 0,
+            fill: Fill::TRANSPARENT,
+        }
+        .apply_to(&p);
+        assert!(clear.translucent());
+    }
+
+    #[test]
+    fn margins_for_a_ratio_pad_the_short_side_and_keep_the_picture_centred() {
+        // 横图补成正方形：加高
+        assert_eq!(ratio_margins((600, 400), (1, 1)), (0, 100, 0, 100));
+        // 横图补成 16:9：加宽，向上取整（400×16/9 = 711.1 → 712）
+        assert_eq!(ratio_margins((600, 400), (16, 9)), (56, 0, 56, 0));
+        // 竖图按竖的算：4:3 就是 3:4
+        assert_eq!(ratio_margins((400, 600), (4, 3)), (25, 0, 25, 0));
+        assert_eq!(ratio_margins((400, 600), (3, 4)), (25, 0, 25, 0));
+        // 正方形按横的算
+        assert_eq!(ratio_margins((500, 500), (4, 3)), (83, 0, 84, 0));
+        assert_eq!(ratio_margins((500, 500), (3, 4)), (83, 0, 84, 0));
+        // 已经是这个比例：什么也不加
+        assert_eq!(ratio_margins((800, 600), (4, 3)), (0, 0, 0, 0));
+        assert_eq!(ratio_margins((600, 800), (4, 3)), (0, 0, 0, 0));
+        assert_eq!(ratio_margins((7, 7), (1, 1)), (0, 0, 0, 0));
+        // 奇数个像素：多的一个给右边、下边
+        assert_eq!(ratio_margins((6, 3), (1, 1)), (0, 1, 0, 2));
+        assert_eq!(ratio_margins((3, 6), (1, 1)), (1, 0, 2, 0));
+        // 比例里的 0 当 1 用，不会除零
+        assert_eq!(ratio_margins((6, 3), (0, 0)), (0, 1, 0, 2));
+    }
+
+    #[test]
+    fn padding_to_a_ratio_never_cuts_the_picture_and_lands_within_a_pixel_of_it() {
+        for (w, h) in [
+            (1, 1),
+            (1, 9),
+            (9, 1),
+            (5, 3),
+            (101, 37),
+            (640, 480),
+            (37, 101),
+        ] {
+            for ratio in [(1, 1), (4, 3), (3, 2), (16, 9), (2, 1), (5, 4), (21, 9)] {
+                let (l, t, r, b) = ratio_margins((w, h), ratio);
+                let (nw, nh) = (w + l + r, h + t + b);
+                // 只加一个方向
+                assert!((l + r == 0) || (t + b == 0), "{w}×{h} → {ratio:?}");
+                // 居中：两边相差至多 1，多的在右、下
+                assert!(r >= l && r - l <= 1 && b >= t && b - t <= 1);
+                // 结果的比例与目标只差不到一个像素
+                let (long, short) = (ratio.0.max(ratio.1), ratio.0.min(ratio.1));
+                let (a, bb) = if h > w { (short, long) } else { (long, short) };
+                let ideal_h = nw as f64 * bb as f64 / a as f64;
+                let ideal_w = nh as f64 * a as f64 / bb as f64;
+                assert!(
+                    (ideal_h - nh as f64).abs() < 1.0 || (ideal_w - nw as f64).abs() < 1.0,
+                    "{w}×{h} → {ratio:?} 得到 {nw}×{nh}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn applying_to_a_picture_edits_every_frame_and_marks_it_edited() {
         let p = picture::blank(6, 2);
         let out = EditOp::RotateLeft.apply_to(&p);
@@ -330,6 +459,38 @@ mod tests {
             EditOp::Effect(Fx::Edges),
             EditOp::Effect(Fx::Pixelate { block: 8 }),
             EditOp::Effect(Fx::Posterize { levels: 4 }),
+            EditOp::Effect(Fx::Equalize),
+            EditOp::Effect(Fx::Denoise {
+                radius: 2,
+                amount: 100,
+            }),
+            EditOp::Effect(Fx::SoftFocus {
+                radius: 60,
+                amount: 60,
+            }),
+            EditOp::Effect(Fx::Diffuse { distance: 4 }),
+            EditOp::Effect(Fx::OilPaint {
+                radius: 3,
+                levels: 24,
+            }),
+            EditOp::Effect(Fx::Tint {
+                hue: 30,
+                density: 25,
+            }),
+            EditOp::Effect(Fx::Recolor {
+                hue: 0,
+                range: 30,
+                shift: 60,
+                saturation: 0,
+                lightness: 0,
+            }),
+            EditOp::Expand {
+                left: 1,
+                top: 2,
+                right: 3,
+                bottom: 4,
+                fill: Fill::WHITE,
+            },
         ];
         for (i, a) in all.iter().enumerate() {
             assert!(a.done_text().starts_with('已'));

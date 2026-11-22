@@ -4,6 +4,7 @@
 //! 处理按命令行上出现的先后顺序依次进行（和 ImageMagick 一样）：`--crop … --resize …`
 //! 与 `--resize … --crop …` 结果不同。色彩校正的几个选项合成一步，放在第一个出现的位置。
 
+mod canvas;
 mod effects;
 
 use std::collections::BTreeMap;
@@ -62,6 +63,9 @@ convert 的输入可以是文件、文件夹（其中所有图像）或带 * ? �
       --resize <规格>   800x600 | 800x | x600 | 50%，末尾可加 :nearest|bilinear|bicubic|lanczos（默认 lanczos）
       --fit <像素>      最长边缩到不超过这个值，小图不放大；同样可加 :算法
       --crop <x,y,宽,高>
+      --expand <边距[:填充]>   扩展画布：边距写 N（四边相同）、纵,横 或 上,右,下,左（像素）；
+                        填充写 transparent white black gray edge（复制边缘）或 #RRGGBB[AA]，默认 white
+      --pad <宽x高[:填充]>    把画布补成这个宽高比，如 1x1、16x9：只加不减、居中；竖图按竖的算（4x3 即 3x4）
       --rotate <90|180|270|-90>   顺时针
       --flip <h|v>      水平 | 垂直翻转
       --brightness <-100..100>  --contrast <-100..100>  --gamma <0.1..3>
@@ -508,6 +512,8 @@ pub fn parse(args: &[OsString]) -> Result<Command, String> {
                 let levels = integer(name, &arg_text!(), 2, 255)? as u32;
                 job.steps.push(effect(Fx::Posterize { levels }));
             }
+            "--expand" => job.steps.push(canvas::parse_expand(&arg_text!())?),
+            "--pad" => job.steps.push(canvas::parse_pad(&arg_text!())?),
             "--equalize" => job.steps.push(effect(Fx::Equalize)),
             "--denoise" => job.steps.push(effects::parse_denoise(&arg_text!())?),
             "--soft-focus" => job.steps.push(effects::parse_soft_focus(&arg_text!())?),

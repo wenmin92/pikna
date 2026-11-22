@@ -10,6 +10,7 @@
 mod color_rows;
 mod convert;
 mod crop;
+mod expand;
 mod export;
 mod filter;
 mod jpeg_rows;
@@ -51,6 +52,8 @@ use crate::view::View;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum ToolKind {
     Resize,
+    /// 扩展画布：四边各加几个像素，或补成某个宽高比。
+    Expand,
     Crop,
     /// 带参数的滤镜：色彩校正、模糊、锐化、马赛克、色调分离、降噪、柔焦、扩散、油画、颜色滤镜、替换颜色。
     Filter(FilterKind),
@@ -70,6 +73,7 @@ pub(super) struct Tool {
 
 enum State {
     Resize(resize::State),
+    Expand(expand::State),
     Crop(crop::State),
     Filter(filter::State),
     Convert(convert::State),
@@ -114,7 +118,11 @@ impl Tool {
     /// 画出工具：先画画面上的叠加层（裁剪框），再按窗口大小排布面板并盖在上面。
     pub(super) fn paint(&mut self, c: &mut Canvas, text: &mut Text, em: u32, view: &View) {
         match &self.state {
-            State::Resize(_) | State::Filter(_) | State::Convert(_) | State::Export(_) => {}
+            State::Resize(_)
+            | State::Expand(_)
+            | State::Filter(_)
+            | State::Convert(_)
+            | State::Export(_) => {}
             State::Crop(s) => s.paint(c, view, em),
         }
         self.form.layout(c.w as i32, c.h as i32, em);
@@ -124,6 +132,7 @@ impl Tool {
     fn on_event(&mut self, ev: Event) -> Outcome {
         match &mut self.state {
             State::Resize(s) => s.on_event(&mut self.form, ev),
+            State::Expand(s) => s.on_event(&mut self.form, ev),
             State::Crop(s) => s.on_event(&mut self.form, ev),
             State::Filter(s) => s.on_event(&mut self.form, ev),
             State::Convert(s) => s.on_event(&mut self.form, ev),
@@ -134,7 +143,7 @@ impl Tool {
     /// 工具要对着图来调吗：要的话开面板时会把窗口撑得让图露在面板旁边。
     fn needs_picture(&self) -> bool {
         match &self.state {
-            State::Resize(_) | State::Convert(_) => false,
+            State::Resize(_) | State::Expand(_) | State::Convert(_) => false,
             State::Crop(_) | State::Filter(_) | State::Export(_) => true,
         }
     }
@@ -143,7 +152,11 @@ impl Tool {
     pub(super) fn preview_fx(&self) -> Option<Fx> {
         match &self.state {
             State::Filter(s) => s.preview(&self.form),
-            State::Resize(_) | State::Crop(_) | State::Convert(_) | State::Export(_) => None,
+            State::Resize(_)
+            | State::Expand(_)
+            | State::Crop(_)
+            | State::Convert(_)
+            | State::Export(_) => None,
         }
     }
 
@@ -151,7 +164,11 @@ impl Tool {
     pub(super) fn preview_picture(&self) -> Option<&Picture> {
         match &self.state {
             State::Export(s) => s.preview(&self.form),
-            State::Resize(_) | State::Crop(_) | State::Filter(_) | State::Convert(_) => None,
+            State::Resize(_)
+            | State::Expand(_)
+            | State::Crop(_)
+            | State::Filter(_)
+            | State::Convert(_) => None,
         }
     }
 
@@ -164,7 +181,11 @@ impl Tool {
     fn next_estimate(&mut self) -> Option<export::Estimate> {
         match &mut self.state {
             State::Export(s) => s.next_estimate(&self.form),
-            State::Resize(_) | State::Crop(_) | State::Filter(_) | State::Convert(_) => None,
+            State::Resize(_)
+            | State::Expand(_)
+            | State::Crop(_)
+            | State::Filter(_)
+            | State::Convert(_) => None,
         }
     }
 
@@ -172,14 +193,18 @@ impl Tool {
     fn on_estimate(&mut self, ticket: u64, result: Result<Measured, String>) -> bool {
         match &mut self.state {
             State::Export(s) => s.on_estimate(&mut self.form, ticket, result),
-            State::Resize(_) | State::Crop(_) | State::Filter(_) | State::Convert(_) => false,
+            State::Resize(_)
+            | State::Expand(_)
+            | State::Crop(_)
+            | State::Filter(_)
+            | State::Convert(_) => false,
         }
     }
 
     /// 在面板之外的画面上按下左键：在画面上交互的工具（裁剪、替换颜色的取色）接手，返回是否接手。
     fn canvas_press(&mut self, p: (f64, f64), view: &View, em: u32) -> bool {
         match &mut self.state {
-            State::Resize(_) | State::Convert(_) | State::Export(_) => false,
+            State::Resize(_) | State::Expand(_) | State::Convert(_) | State::Export(_) => false,
             State::Filter(s) => s.press(p, view, &mut self.form),
             State::Crop(s) => {
                 s.press(p, view, em);
@@ -191,7 +216,7 @@ impl Tool {
     /// 指针移动到 `p`：正在画面上拖动的话更新之，返回是否正在拖动。
     fn canvas_drag(&mut self, p: (f64, f64), view: &View) -> bool {
         match &mut self.state {
-            State::Resize(_) | State::Convert(_) | State::Export(_) => false,
+            State::Resize(_) | State::Expand(_) | State::Convert(_) | State::Export(_) => false,
             State::Filter(s) => s.drag_to(p, view, &mut self.form),
             State::Crop(s) => s.drag_to(p, view, &mut self.form),
         }
@@ -200,7 +225,7 @@ impl Tool {
     /// 松开左键：结束画面上的拖动，返回之前是否真有拖动。
     fn canvas_release(&mut self) -> bool {
         match &mut self.state {
-            State::Resize(_) | State::Convert(_) | State::Export(_) => false,
+            State::Resize(_) | State::Expand(_) | State::Convert(_) | State::Export(_) => false,
             State::Filter(s) => s.release(),
             State::Crop(s) => s.release(&mut self.form),
         }
@@ -208,7 +233,7 @@ impl Tool {
 
     fn canvas_dragging(&self) -> bool {
         match &self.state {
-            State::Resize(_) | State::Convert(_) | State::Export(_) => false,
+            State::Resize(_) | State::Expand(_) | State::Convert(_) | State::Export(_) => false,
             State::Filter(s) => s.dragging(),
             State::Crop(s) => s.dragging(),
         }
@@ -217,7 +242,9 @@ impl Tool {
     /// 指针在画面上 `p` 处该显示的光标。
     fn cursor(&self, p: (f64, f64), view: &View, em: u32) -> CursorIcon {
         match &self.state {
-            State::Resize(_) | State::Convert(_) | State::Export(_) => CursorIcon::Default,
+            State::Resize(_) | State::Expand(_) | State::Convert(_) | State::Export(_) => {
+                CursorIcon::Default
+            }
             State::Filter(s) => s.cursor(p, view),
             State::Crop(s) => s.cursor(p, view, em),
         }
@@ -227,7 +254,11 @@ impl Tool {
     pub(super) fn folder_picked(&mut self, picked: Option<PathBuf>) {
         match &mut self.state {
             State::Convert(s) => s.folder_picked(&mut self.form, picked),
-            State::Resize(_) | State::Crop(_) | State::Filter(_) | State::Export(_) => {}
+            State::Resize(_)
+            | State::Expand(_)
+            | State::Crop(_)
+            | State::Filter(_)
+            | State::Export(_) => {}
         }
     }
 
@@ -235,7 +266,11 @@ impl Tool {
     fn on_convert(&mut self, id: u64, event: batch::Event) -> bool {
         match &mut self.state {
             State::Convert(s) => s.on_batch(&mut self.form, id, event),
-            State::Resize(_) | State::Crop(_) | State::Filter(_) | State::Export(_) => false,
+            State::Resize(_)
+            | State::Expand(_)
+            | State::Crop(_)
+            | State::Filter(_)
+            | State::Export(_) => false,
         }
     }
 
@@ -243,7 +278,11 @@ impl Tool {
     pub(super) fn converting(&self) -> bool {
         match &self.state {
             State::Convert(s) => s.running(),
-            State::Resize(_) | State::Crop(_) | State::Filter(_) | State::Export(_) => false,
+            State::Resize(_)
+            | State::Expand(_)
+            | State::Crop(_)
+            | State::Filter(_)
+            | State::Export(_) => false,
         }
     }
 
@@ -251,7 +290,11 @@ impl Tool {
     pub(super) fn cancel_convert(&mut self) {
         match &mut self.state {
             State::Convert(s) => s.cancel(),
-            State::Resize(_) | State::Crop(_) | State::Filter(_) | State::Export(_) => {}
+            State::Resize(_)
+            | State::Expand(_)
+            | State::Crop(_)
+            | State::Filter(_)
+            | State::Export(_) => {}
         }
     }
 }
@@ -307,6 +350,10 @@ impl App {
         let tool = match kind {
             ToolKind::Resize => match self.picture_for_tool() {
                 Some(pic) => resize::open(&pic),
+                None => return,
+            },
+            ToolKind::Expand => match self.picture_for_tool() {
+                Some(pic) => expand::open(&pic),
                 None => return,
             },
             ToolKind::Crop => match self.picture_for_tool() {
