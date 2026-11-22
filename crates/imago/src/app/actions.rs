@@ -84,6 +84,8 @@ const MENU: &[Item] = &[
     Item::Act(Action::OnTop, "窗口置顶"),
     Item::Act(Action::Info, "显示信息"),
     Item::Sep,
+    Item::Act(Action::Copy, "复制图像"),
+    Item::Act(Action::CopyFile, "复制文件"),
     Item::Act(Action::Reveal, "在文件管理器中显示"),
     Item::Act(Action::Delete, DELETE_LABEL),
     Item::Tools,
@@ -199,7 +201,7 @@ impl App {
             can_navigate: self.list.len() > 1,
             has_picture: self.pic.is_some(),
             has_file: self.list.current().is_some(),
-            can_delete: matches!(self.list.current(), Some(Source::File(_))),
+            loose_file: matches!(self.list.current(), Some(Source::File(_))),
             can_undo: self.history.can_undo() && !self.editing(),
             can_redo: self.history.can_redo() && !self.editing(),
             tool_open: self.tool.is_some(),
@@ -262,6 +264,8 @@ impl App {
             Action::Fullscreen => self.toggle_fullscreen(),
             Action::Slideshow => self.toggle_slideshow(),
             Action::OnTop => self.toggle_on_top(),
+            Action::Copy => self.copy_image(),
+            Action::CopyFile => self.copy_file(),
             Action::Reveal => {
                 if let Some(src) = self.list.current() {
                     platform::reveal_in_file_manager(src.container());
@@ -614,6 +618,40 @@ mod tests {
         let id = |a: Action| actions.iter().position(|x| *x == a).unwrap() as u32 + 1;
         assert!(!find(&entries, id(Action::Slideshow)).unwrap().1);
         assert!(!find(&entries, id(Action::OnTop)).unwrap().1);
+    }
+
+    #[test]
+    fn the_copy_items_are_greyed_out_without_something_to_copy() {
+        let mod_key = if cfg!(target_os = "macos") {
+            "Cmd"
+        } else {
+            "Ctrl"
+        };
+        let at = |look: &Look| {
+            let (entries, actions) = build(look, &Keymap::defaults(), &[]);
+            let id = |a: Action| actions.iter().position(|x| *x == a).unwrap() as u32 + 1;
+            (
+                find(&entries, id(Action::Copy)).unwrap(),
+                find(&entries, id(Action::CopyFile)).unwrap(),
+            )
+        };
+        let (image, file) = at(&Look::default());
+        assert_eq!(image, (format!("复制图像\t{mod_key}+C"), false));
+        assert_eq!(file, (format!("复制文件\t{mod_key}+Shift+C"), false));
+        let (image, file) = at(&Look {
+            has_picture: true,
+            has_file: true,
+            loose_file: true,
+            ..Look::default()
+        });
+        assert!(image.1 && file.1);
+        // 压缩包里的一页：能复制画面，没有自己的文件可复制
+        let (image, file) = at(&Look {
+            has_picture: true,
+            has_file: true,
+            ..Look::default()
+        });
+        assert!(image.1 && !file.1);
     }
 
     #[test]

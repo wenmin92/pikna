@@ -57,6 +57,10 @@ pub enum Action {
     Slideshow,
     /// 窗口置顶（总在别的窗口前面）。同样没有工具栏按钮。
     OnTop,
+    /// 把当前图像（含还没保存的修改）放进剪贴板。没有工具栏按钮，只出现在右键菜单与快捷键里。
+    Copy,
+    /// 把当前文件放进剪贴板，像在文件管理器里复制一样。同样没有工具栏按钮。
+    CopyFile,
     /// 在文件管理器里显示当前文件。没有工具栏按钮，只出现在右键菜单里。
     Reveal,
     /// 删除当前文件（放进回收站）。没有工具栏按钮：删东西的按钮不该离鼠标那么近。
@@ -192,8 +196,8 @@ pub struct Look {
     pub has_picture: bool,
     /// 当前列表项对应磁盘上的一个文件。
     pub has_file: bool,
-    /// 当前列表项是磁盘上的一个独立文件（压缩包里的页不能单独删）。
-    pub can_delete: bool,
+    /// 当前列表项是磁盘上的一个独立文件（压缩包里的页不能单独删，也不能当文件复制）。
+    pub loose_file: bool,
     /// 撤销栈、重做栈里还有东西。
     pub can_undo: bool,
     pub can_redo: bool,
@@ -229,7 +233,9 @@ impl Look {
             Action::Undo => self.can_undo && !self.tool_open,
             Action::Redo => self.can_redo && !self.tool_open,
             Action::Reveal => self.has_file,
-            Action::Delete => self.can_delete && !self.tool_open,
+            Action::Delete => self.loose_file && !self.tool_open,
+            Action::Copy => self.has_picture,
+            Action::CopyFile => self.loose_file,
             Action::Convert => self.has_file && !self.tool_open,
             // 播放中永远能停；要开始得有的翻，而且不能正在改图
             Action::Slideshow => self.slideshow_on || (self.can_navigate && !self.tool_open),
@@ -376,14 +382,14 @@ mod tests {
         let none = Look::default();
         assert!(!none.enabled(Action::Delete));
         let file = Look {
-            can_delete: true,
+            loose_file: true,
             has_file: true,
             ..none
         };
         assert!(file.enabled(Action::Delete));
         // 压缩包里的一页：能“在文件夹中显示”，但不能单独删
         let page = Look {
-            can_delete: false,
+            loose_file: false,
             has_file: true,
             ..none
         };
@@ -417,6 +423,39 @@ mod tests {
             ..editing
         };
         assert!(playing.enabled(Action::Slideshow) && playing.active(Action::Slideshow));
+    }
+
+    #[test]
+    fn copying_needs_a_picture_and_copying_the_file_needs_a_loose_file() {
+        let none = Look::default();
+        assert!(!none.enabled(Action::Copy) && !none.enabled(Action::CopyFile));
+        let picture = Look {
+            has_picture: true,
+            has_file: true,
+            ..none
+        };
+        assert!(picture.enabled(Action::Copy));
+        assert!(
+            !picture.enabled(Action::CopyFile),
+            "压缩包里的一页没有自己的文件"
+        );
+        let loose = Look {
+            loose_file: true,
+            ..picture
+        };
+        assert!(loose.enabled(Action::CopyFile));
+        // 打不开的图（没有画面）仍是个文件，文件还是能复制的
+        let broken = Look {
+            has_picture: false,
+            ..loose
+        };
+        assert!(!broken.enabled(Action::Copy) && broken.enabled(Action::CopyFile));
+        // 面板开着也能复制：复制的是已经在画面上的那张
+        let panel = Look {
+            tool_open: true,
+            ..loose
+        };
+        assert!(panel.enabled(Action::Copy) && panel.enabled(Action::CopyFile));
     }
 
     #[test]

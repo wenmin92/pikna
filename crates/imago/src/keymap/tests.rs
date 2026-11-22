@@ -405,6 +405,8 @@ fn the_defaults_keep_the_original_hand_feel() {
         ('s', PRIMARY, Action::Save),
         ('t', none, Action::Convert),
         ('t', PRIMARY, Action::OnTop),
+        ('c', PRIMARY, Action::Copy),
+        ('c', primary_shift, Action::CopyFile),
         ('z', primary_shift, Action::Redo),
         ('z', PRIMARY, Action::Undo),
         ('y', PRIMARY, Action::Redo),

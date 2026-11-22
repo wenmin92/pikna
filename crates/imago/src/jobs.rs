@@ -48,6 +48,8 @@ pub enum Finished {
         ticket: u64,
         result: Result<Measured, String>,
     },
+    /// 放进剪贴板的结果：成功时是给用户看的一句话（“已复制图像（1920×1080）”）。
+    Copied(Result<String, String>),
 }
 
 type Wake = Arc<dyn Fn() + Send + Sync>;

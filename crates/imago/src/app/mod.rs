@@ -19,6 +19,7 @@
 
 mod actions;
 mod chrome;
+mod clipboard;
 mod content;
 mod dialog;
 mod draw;
@@ -216,6 +217,8 @@ pub struct App {
     slideshow: Option<Slideshow>,
     /// 窗口置顶中（只在这次运行里有效，不写进状态文件）。
     on_top: bool,
+    /// 后台正在往剪贴板里放东西。
+    copying: bool,
     /// 视图还没被用户缩放或平移过：窗口大小变化（例如刚进入全屏）时可以放心重新居中。
     view_pristine: bool,
     /// 自动隐藏的工具栏。
@@ -339,6 +342,7 @@ impl App {
             fullscreen: false,
             slideshow: None,
             on_top: false,
+            copying: false,
             view_pristine: true,
             chrome: Chrome::default(),
             nav: Navigator::default(),

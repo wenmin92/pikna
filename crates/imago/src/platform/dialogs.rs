@@ -87,7 +87,7 @@ impl Backend {
 }
 
 /// 在 `path`（形如 `PATH` 的目录列表）里有没有叫 `name` 的可执行文件。
-fn on_path(name: &str, path: &OsStr, is_program: &impl Fn(&Path) -> bool) -> bool {
+pub(super) fn on_path(name: &str, path: &OsStr, is_program: &impl Fn(&Path) -> bool) -> bool {
     std::env::split_paths(path).any(|dir| is_program(&dir.join(name)))
 }
 
@@ -123,13 +123,13 @@ fn missing_hint() -> String {
 }
 
 #[cfg(unix)]
-fn is_program(p: &Path) -> bool {
+pub(super) fn is_program(p: &Path) -> bool {
     p.metadata()
         .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
 #[cfg(not(unix))]
-fn is_program(p: &Path) -> bool {
+pub(super) fn is_program(p: &Path) -> bool {
     p.is_file()
 }
 
@@ -256,7 +256,7 @@ fn kdialog_args(req: &Request, parent: Option<u64>) -> Vec<OsString> {
 }
 
 /// AppleScript 字符串字面量里要转义的：反斜杠与双引号。
-fn applescript_quote(s: &str) -> String {
+pub(super) fn applescript_quote(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
     for c in s.chars() {
