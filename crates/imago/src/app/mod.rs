@@ -221,6 +221,8 @@ pub struct App {
     on_top: bool,
     /// 详细信息面板（`E` 键切换）；开着时跟着当前这张图更新。
     sheet: Option<SheetView>,
+    /// 最近一块面板的编号（每块新面板加一）。
+    sheet_serial: u64,
     /// 后台正在往剪贴板里放东西。
     copying: bool,
     /// 视图还没被用户缩放或平移过：窗口大小变化（例如刚进入全屏）时可以放心重新居中。
@@ -347,6 +349,7 @@ impl App {
             slideshow: None,
             on_top: false,
             sheet: None,
+            sheet_serial: 0,
             copying: false,
             view_pristine: true,
             chrome: Chrome::default(),

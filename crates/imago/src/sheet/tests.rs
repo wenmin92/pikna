@@ -143,3 +143,72 @@ fn the_colour_profile_line_tells_what_happened_to_it() {
         Some("有（没有名称）")
     );
 }
+
+fn stats(colors: u32, pixels: u64) -> Stats {
+    let mut bins = [[0u64; 256]; 3];
+    bins[0][7] = 5;
+    Stats {
+        bins,
+        colors,
+        pixels,
+    }
+}
+
+#[test]
+fn the_colour_group_sits_right_after_the_file_group() {
+    let plain = build(&file(Some(1)), &Metadata::default());
+    assert_eq!(titles(&plain), ["文件", "拍摄信息"]);
+
+    let counting = plain.clone().with_colors(&Tally::Pending);
+    assert_eq!(titles(&counting), ["文件", "颜色", "拍摄信息"]);
+    assert_eq!(rows(&counting, "颜色"), [("颜色数", "正在数…")]);
+    assert_eq!(
+        counting.groups[1].plot,
+        Some(Plot::Waiting),
+        "先把位置留出来"
+    );
+
+    let done = plain
+        .clone()
+        .with_colors(&Tally::Ready(Box::new(stats(1_234_567, 9_000_000))));
+    assert_eq!(titles(&done), ["文件", "颜色", "拍摄信息"]);
+    assert_eq!(rows(&done, "颜色"), [("颜色数", "1,234,567")]);
+    let Some(Plot::Bins(bins)) = &done.groups[1].plot else {
+        panic!("{:?}", done.groups[1].plot)
+    };
+    assert_eq!(bins[0][7], 5);
+
+    // 没数成就当没有这一组：其余照旧
+    assert_eq!(plain.clone().with_colors(&Tally::Failed), plain);
+}
+
+#[test]
+fn a_picture_with_nothing_visible_has_no_colours_to_count() {
+    let sheet = build(&file(Some(1)), &Metadata::default())
+        .with_colors(&Tally::Ready(Box::new(stats(0, 0))));
+    assert_eq!(rows(&sheet, "颜色"), [("颜色数", "没有（全透明）")]);
+}
+
+#[test]
+fn the_colour_group_goes_in_even_when_the_sheet_is_otherwise_empty() {
+    // 一个空的清单（理论上不会有）：不越界，直接成为第一组
+    let sheet = Sheet::default().with_colors(&Tally::Pending);
+    assert_eq!(titles(&sheet), ["颜色"]);
+}
+
+#[test]
+fn big_numbers_get_a_comma_every_three_digits() {
+    for (n, want) in [
+        (0, "0"),
+        (7, "7"),
+        (999, "999"),
+        (1_000, "1,000"),
+        (12_345, "12,345"),
+        (123_456, "123,456"),
+        (1_234_567, "1,234,567"),
+        (16_777_216, "16,777,216"),
+        (u64::MAX, "18,446,744,073,709,551,615"),
+    ] {
+        assert_eq!(thousands(n), want);
+    }
+}

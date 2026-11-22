@@ -7,12 +7,14 @@ mod color;
 mod fx;
 mod par;
 mod resize;
+mod stats;
 mod straight;
 mod transform;
 
 pub use color::{Curve, ToSrgb};
 pub use fx::{Adjust, Fx};
 pub use resize::Filter;
+pub use stats::Stats;
 
 use std::thread;
 

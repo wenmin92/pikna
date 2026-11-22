@@ -265,6 +265,7 @@ impl App {
                 Finished::Dialog { id, answer } => self.on_dialog_done(el, id, answer),
                 Finished::Estimate { ticket, result } => self.on_estimate(ticket, result),
                 Finished::Copied(result) => self.on_copied(result),
+                Finished::Stats { id, stats } => self.on_stats(id, stats),
             }
         }
     }

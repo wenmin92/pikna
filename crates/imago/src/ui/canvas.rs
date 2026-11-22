@@ -18,6 +18,13 @@ pub fn blend(dst: u32, color: u32, coverage: u32) -> u32 {
     0xFF00_0000 | ch(16) << 16 | ch(8) << 8 | ch(0)
 }
 
+/// 不透明像素 `dst` 各分量加上 `rgb` 的对应分量，封顶 255；分量之间互不进位。
+#[inline]
+fn add_rgb(dst: u32, rgb: u32) -> u32 {
+    let ch = |sh: u32| ((dst >> sh & 0xFF) + (rgb >> sh & 0xFF)).min(0xFF) << sh;
+    0xFF00_0000 | ch(16) | ch(8) | ch(0)
+}
+
 /// 圆角矩形（`w`×`h`，圆角半径 `r`）内局部坐标 `(lx, ly)` 处像素的覆盖率 0..=255。
 fn round_coverage(lx: usize, ly: usize, w: usize, h: usize, r: usize) -> u32 {
     if r == 0 {
@@ -108,6 +115,19 @@ impl<'a> Canvas<'a> {
         for py in y0..y1 {
             for d in &mut self.buf[py * self.w + x0..py * self.w + x1] {
                 *d = blend(*d, color, 255);
+            }
+        }
+    }
+
+    /// 加色：把 `rgb`（`0x00RRGGBB`）的三个分量各自加到矩形里的像素上，每个分量封顶 255。
+    /// 直方图里三条曲线叠在一起，要的是相加，不是后画的盖住先画的。
+    pub fn add_rect(&mut self, x: i32, y: i32, w: usize, h: usize, rgb: u32) {
+        let Some((x0, y0, x1, y1)) = self.clip(x, y, w, h) else {
+            return;
+        };
+        for py in y0..y1 {
+            for d in &mut self.buf[py * self.w + x0..py * self.w + x1] {
+                *d = add_rgb(*d, rgb);
             }
         }
     }
@@ -297,6 +317,38 @@ mod tests {
         assert_eq!(buf[1], 0xFF000000, "覆盖率为 0 不绘制");
         assert_eq!(buf[4], 0xFFFFFFFF);
         assert_eq!(buf[5], 0xFFFFFFFF);
+    }
+
+    #[test]
+    fn adding_colour_sums_each_component_without_carrying_into_the_next() {
+        let mut buf = vec![0xFF102030; 4 * 2];
+        let mut c = Canvas::new(&mut buf, 4, 2);
+        c.add_rect(0, 0, 4, 2, 0x00010203);
+        assert_eq!(buf[0], 0xFF112233);
+        // 封顶：红超过 255 也不会溢进 alpha 或别的分量
+        let mut buf = vec![0xFFF0F0F0; 4 * 2];
+        Canvas::new(&mut buf, 4, 2).add_rect(0, 0, 4, 2, 0x00D00000);
+        assert_eq!(buf[0], 0xFFFFF0F0);
+        Canvas::new(&mut buf, 4, 2).add_rect(0, 0, 4, 2, 0x000000D0);
+        assert_eq!(buf[0], 0xFFFFF0FF);
+        // 三条等量的叠在一起是灰
+        let mut buf = vec![0xFF000000; 1];
+        for add in [0x00D00000, 0x0000D000, 0x000000D0] {
+            Canvas::new(&mut buf, 1, 1).add_rect(0, 0, 1, 1, add);
+        }
+        assert_eq!(buf[0], 0xFFD0D0D0);
+    }
+
+    #[test]
+    fn adding_colour_stays_inside_the_canvas_and_the_rectangle() {
+        let mut buf = vec![0xFF000000; 6 * 4];
+        let mut c = Canvas::new(&mut buf, 6, 4);
+        c.add_rect(-2, -2, 4, 4, 0x00000080);
+        c.add_rect(5, 3, 10, 10, 0x00000080);
+        c.add_rect(100, 100, 5, 5, 0x00000080);
+        c.add_rect(0, 0, 0, 3, 0x00000080);
+        let lit: Vec<usize> = (0..buf.len()).filter(|&i| buf[i] != 0xFF000000).collect();
+        assert_eq!(lit, [0, 1, 6, 7, 23], "左上角两列两行，与右下角一个像素");
     }
 
     #[test]

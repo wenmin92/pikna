@@ -9,13 +9,19 @@ use std::ops::Range;
 use super::canvas::Canvas;
 use super::overlay::{self, ACCENT_INFO, PANEL_BG, PANEL_FG};
 use super::text::Text;
-use crate::sheet::Sheet;
+use crate::sheet::{Plot, Sheet};
 
 /// 名称那一栏的颜色（比内容暗一档）。
 const LABEL_FG: u32 = 0xFF9AA0A6;
 /// 滚动条的轨道与滑块。
 const TRACK: u32 = 0x30FFFFFF;
 const THUMB: u32 = 0x90FFFFFF;
+/// 直方图的底色（压在面板上，比面板更暗）。
+const PLOT_BG: u32 = 0x58000000;
+/// 直方图里红、绿、蓝三条各自加上的颜色：三条一样高的地方分量全满一样，是灰白色。
+const PLOT_ADD: [u32; 3] = [0x00D00000, 0x0000D000, 0x000000D0];
+/// 直方图有几行高。
+const PLOT_LINES: i32 = 4;
 
 /// 一条内容最多占几行：一段几百 KB 的提示词不该撑出几百行。
 const MAX_ROW_LINES: usize = 40;
@@ -49,6 +55,8 @@ pub enum Line {
     First { label: String, text: String },
     /// 内容折行之后的后续行，缩进在内容那一栏下面。
     More(String),
+    /// 直方图：占好几行高，横跨整个内容区（画什么见 [`Layout::plot`]）。
+    Plot,
 }
 
 /// 排版要用的量度。
@@ -94,9 +102,22 @@ pub struct Layout {
     value_dx: i32,
     line_h: i32,
     gap_h: i32,
+    /// 直方图那一行的高（连同它下面留的一点空隙）。
+    plot_h: i32,
     lines: Vec<Line>,
+    /// [`Line::Plot`] 那一行画什么。
+    plot: Option<Plot>,
     /// 全部行加起来的高度。
     content_h: i32,
+}
+
+/// 一行有多高。
+fn height_of(line: &Line, line_h: i32, gap_h: i32, plot_h: i32) -> i32 {
+    match line {
+        Line::Gap => gap_h,
+        Line::Heading(_) | Line::First { .. } | Line::More(_) => line_h,
+        Line::Plot => plot_h,
+    }
 }
 
 impl Layout {
@@ -110,10 +131,7 @@ impl Layout {
     }
 
     fn height(&self, i: usize) -> i32 {
-        match self.lines[i] {
-            Line::Gap => self.gap_h,
-            Line::Heading(_) | Line::First { .. } | Line::More(_) => self.line_h,
-        }
+        height_of(&self.lines[i], self.line_h, self.gap_h, self.plot_h)
     }
 
     /// 往下最多能滚到第几行当第一行：再往下，末尾就空出一截了。
@@ -213,11 +231,16 @@ fn arrange(m: &mut impl Measure, em: u32, sheet: &Sheet, win: (i32, i32)) -> Opt
     let value_w = inner_w - value_dx;
 
     let mut lines = Vec::new();
+    let mut plot = None;
     for (i, group) in sheet.groups.iter().enumerate() {
         if i > 0 {
             lines.push(Line::Gap);
         }
         lines.push(Line::Heading(m.ellipsize(group.title, inner_w)));
+        if group.plot.is_some() {
+            lines.push(Line::Plot);
+            plot = group.plot.clone();
+        }
         for row in &group.rows {
             let label = m.ellipsize(&row.label, label_w);
             let mut wrapped = m.wrap(&row.value, value_w);
@@ -237,12 +260,12 @@ fn arrange(m: &mut impl Measure, em: u32, sheet: &Sheet, win: (i32, i32)) -> Opt
     }
 
     let gap_h = line_h / 2;
+    // 直方图在矮窗口里收矮，免得一行就比整个内容区还高、滚到它时面板里什么也放不下
+    let below = line_h / 4;
+    let plot_h = (PLOT_LINES * line_h).min(max_h - 2 * pad - below) + below;
     let content_h: i32 = lines
         .iter()
-        .map(|l| match l {
-            Line::Gap => gap_h,
-            Line::Heading(_) | Line::First { .. } | Line::More(_) => line_h,
-        })
+        .map(|l| height_of(l, line_h, gap_h, plot_h))
         .sum();
     let height = (content_h + 2 * pad).min(max_h);
     Some(Layout {
@@ -262,9 +285,63 @@ fn arrange(m: &mut impl Measure, em: u32, sheet: &Sheet, win: (i32, i32)) -> Opt
         value_dx,
         line_h,
         gap_h,
+        plot_h,
         lines,
+        plot,
         content_h,
     })
+}
+
+/// 把 `bins`（三个通道各 256 档）排进 `width` 列：每一列是它盖住的那几档里最高的一档，
+/// 高度按 `height` 像素折算，三个通道各一个数。
+///
+/// 纯黑与纯白那两档常常高得离谱（一大片黑边、一块死白），照它们定比例，
+/// 中间的起伏就压成一条线了；所以比例按其余各档的最大值定，这两档超出去的部分顶格画。
+/// 只有这两档有像素的（纯黑白图）才按它们定。有像素的一档至少画一个像素高。
+fn bar_heights(bins: &[[u64; 256]; 3], width: usize, height: usize) -> Vec<[usize; 3]> {
+    let peak_of = |range: std::ops::Range<usize>| {
+        bins.iter()
+            .flat_map(|channel| channel[range.clone()].iter().copied())
+            .max()
+            .unwrap_or(0)
+    };
+    let mut peak = peak_of(1..255);
+    if peak == 0 {
+        peak = peak_of(0..256);
+    }
+    (0..width)
+        .map(|x| {
+            let first = x * 256 / width;
+            let last = ((x + 1) * 256 / width).max(first + 1);
+            bins.each_ref().map(|channel| {
+                let n = channel[first..last].iter().copied().max().unwrap_or(0);
+                if n == 0 {
+                    return 0;
+                }
+                let h = (n as f64 / peak as f64 * height as f64).round();
+                (h as usize).clamp(1, height)
+            })
+        })
+        .collect()
+}
+
+/// 在 `area` 里画直方图：深色底，红绿蓝三条曲线加色叠在上面。
+fn draw_plot(c: &mut Canvas, area: Rect, plot: &Plot) {
+    let (w, h) = (area.w.max(0) as usize, area.h.max(0) as usize);
+    c.fill_rect(area.x, area.y, w, h, PLOT_BG);
+    let Plot::Bins(bins) = plot else {
+        return;
+    };
+    if w == 0 || h == 0 {
+        return;
+    }
+    for (x, heights) in bar_heights(bins, w, h).into_iter().enumerate() {
+        for (bar, add) in heights.into_iter().zip(PLOT_ADD) {
+            if bar > 0 {
+                c.add_rect(area.x + x as i32, area.y + (h - bar) as i32, 1, bar, add);
+            }
+        }
+    }
 }
 
 /// 画面板；第一行是 `top`（越界就取最远能到的那一行）。
@@ -293,6 +370,17 @@ pub fn draw(c: &mut Canvas, text: &mut Text, lay: &Layout, top: usize) {
             }
             Line::More(value) => {
                 text.draw(c, value_x, y, value, em, PANEL_FG);
+            }
+            Line::Plot => {
+                if let Some(plot) = &lay.plot {
+                    let area = Rect {
+                        x,
+                        y,
+                        w: lay.inner.w,
+                        h: lay.plot_h - lay.line_h / 4,
+                    };
+                    draw_plot(c, area, plot);
+                }
             }
         }
         y += lay.height(i);

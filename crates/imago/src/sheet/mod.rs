@@ -7,6 +7,8 @@ mod exif;
 #[cfg(test)]
 mod tests;
 
+use imago_raster::Stats;
+
 use crate::codec::icc;
 use crate::meta::Metadata;
 use crate::source::human_size;
@@ -18,10 +20,20 @@ pub struct Row {
     pub value: String,
 }
 
-/// 一组，带标题。
+/// 直方图的内容。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Plot {
+    /// 还在数：先把位置留出来，数完了画面不用跟着挪。
+    Waiting,
+    /// 红、绿、蓝各 256 档的像素个数。
+    Bins(Box<[[u64; 256]; 3]>),
+}
+
+/// 一组，带标题；可以带一幅直方图（画在标题下面、各行上面）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Group {
     pub title: &'static str,
+    pub plot: Option<Plot>,
     pub rows: Vec<Row>,
 }
 
@@ -29,6 +41,7 @@ impl Group {
     fn new(title: &'static str) -> Self {
         Self {
             title,
+            plot: None,
             rows: Vec::new(),
         }
     }
@@ -48,6 +61,54 @@ impl Group {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Sheet {
     pub groups: Vec<Group>,
+}
+
+/// 颜色统计的进展：统计在后台数，面板先摆出来，数完了再填。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Tally {
+    Pending,
+    Ready(Box<Stats>),
+    /// 没数成（线程起不来，或者数到一半被放弃了）。
+    Failed,
+}
+
+/// 整数按三位一组加逗号：`1234567` → `1,234,567`。
+fn thousands(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+impl Sheet {
+    /// 在“文件”一组后面加上“颜色”一组（直方图与颜色数）；没数成就什么也不加。
+    pub fn with_colors(mut self, tally: &Tally) -> Self {
+        let mut group = Group::new("颜色");
+        match tally {
+            Tally::Pending => {
+                group.plot = Some(Plot::Waiting);
+                group.add("颜色数", Some("正在数…".into()));
+            }
+            Tally::Ready(stats) => {
+                group.plot = Some(Plot::Bins(Box::new(stats.bins)));
+                let count = if stats.pixels == 0 {
+                    "没有（全透明）".into()
+                } else {
+                    thousands(u64::from(stats.colors))
+                };
+                group.add("颜色数", Some(count));
+            }
+            Tally::Failed => return self,
+        }
+        let at = self.groups.len().min(1);
+        self.groups.insert(at, group);
+        self
+    }
 }
 
 /// 面板里“文件”一组的内容。

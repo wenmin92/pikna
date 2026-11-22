@@ -1,6 +1,7 @@
 use super::*;
-use crate::sheet::{Group, Row};
+use crate::sheet::{Group, Row, Tally};
 use crate::ui::text::{ellipsize_middle, wrap_lines};
+use imago_raster::Stats;
 
 /// 西文 10 像素、全角字符 20 像素、行高 20 像素：不依赖系统字体。
 struct Mono;
@@ -44,6 +45,7 @@ fn sheet(groups: &[(&'static str, &[(&str, &str)])]) -> Sheet {
             .iter()
             .map(|&(title, rows)| Group {
                 title,
+                plot: None,
                 rows: rows
                     .iter()
                     .map(|&(label, value)| Row {
@@ -71,6 +73,7 @@ fn tall(rows: usize) -> Sheet {
     Sheet {
         groups: vec![Group {
             title: "很多",
+            plot: None,
             rows: owned
                 .into_iter()
                 .map(|(label, value)| Row { label, value })
@@ -91,8 +94,28 @@ fn kinds(lay: &Layout) -> String {
             Line::Heading(_) => 'H',
             Line::First { .. } => 'F',
             Line::More(_) => 'm',
+            Line::Plot => 'P',
         })
         .collect()
+}
+
+/// 带一幅直方图的清单：一组“颜色”，直方图在标题下面、各行上面。
+fn with_plot(plot: Plot) -> Sheet {
+    let mut s = sheet(&[
+        ("文件", &[("名称", "a.jpg")]),
+        ("颜色", &[("颜色数", "1,234")]),
+    ]);
+    s.groups[1].plot = Some(plot);
+    s
+}
+
+/// 只有一档有像素的直方图：`(通道, 档, 个数)`。
+fn bins(counts: &[(usize, usize, u64)]) -> Box<[[u64; 256]; 3]> {
+    let mut b = Box::new([[0u64; 256]; 3]);
+    for &(channel, at, n) in counts {
+        b[channel][at] = n;
+    }
+    b
 }
 
 #[test]
@@ -334,6 +357,173 @@ fn the_panel_hit_test_covers_exactly_its_area() {
     assert!(!p.contains(p.x, p.y + p.h));
 }
 
+// ---------- 直方图 ----------
+
+#[test]
+fn a_histogram_is_one_tall_line_between_its_heading_and_its_rows() {
+    for plot in [Plot::Waiting, Plot::Bins(bins(&[(0, 9, 1)]))] {
+        let lay = arranged(&with_plot(plot), (800, 600));
+        assert_eq!(kinds(&lay), "HF_HPF");
+        // 四行高，下面留四分之一行的空隙
+        assert_eq!(lay.height(4), 4 * 20 + 5);
+        assert_eq!(
+            lay.panel().h,
+            20 + 20 + GAP + 20 + (4 * 20 + 5) + 20 + 2 * PAD
+        );
+    }
+    // 没有直方图的清单不多出这一行
+    assert!(!kinds(&arranged(&short(), (800, 600))).contains('P'));
+}
+
+#[test]
+fn the_histogram_shrinks_to_fit_a_short_window_rather_than_being_cut_off() {
+    let s = with_plot(Plot::Bins(bins(&[(0, 100, 5)])));
+    let mut shrunk = false;
+    for h in 120..=700 {
+        let Some(lay) = arrange(&mut Mono, EM, &s, (800, h)) else {
+            continue;
+        };
+        for top in 0..=lay.max_top() {
+            assert!(
+                lay.height(top) <= lay.inner.h && !lay.visible(top).is_empty(),
+                "窗口高 {h}：从第 {top} 行起一行也放不下"
+            );
+        }
+        let at = lay.lines().iter().position(|l| *l == Line::Plot).unwrap();
+        shrunk |= lay.height(at) < 4 * 20 + 5;
+    }
+    assert!(shrunk, "矮窗口里直方图要收矮");
+}
+
+#[test]
+fn bars_are_scaled_to_the_tallest_bin_and_every_occupied_bin_shows() {
+    // 红：128 档 100 个、64 档 25 个；绿：128 档 1 个
+    let b = bins(&[(0, 128, 100), (0, 64, 25), (1, 128, 1)]);
+    let h = bar_heights(&b, 256, 80);
+    assert_eq!(h.len(), 256);
+    assert_eq!(
+        h[128],
+        [80, 1, 0],
+        "有像素的至少一个像素高，哪怕只占百分之一"
+    );
+    assert_eq!(h[64], [20, 0, 0]);
+    assert_eq!(h[0], [0, 0, 0]);
+}
+
+#[test]
+fn the_black_and_white_spikes_do_not_flatten_everything_else() {
+    // 一大片纯黑与一块死白，中间的起伏只有它们的百分之一
+    let b = bins(&[(0, 0, 10_000), (0, 255, 5_000), (0, 100, 50), (1, 100, 25)]);
+    let h = bar_heights(&b, 256, 100);
+    assert_eq!((h[0][0], h[255][0]), (100, 100), "两头顶格，不能超出");
+    assert_eq!(h[100], [100, 50, 0], "比例按其余各档定");
+}
+
+#[test]
+fn a_picture_of_nothing_but_black_and_white_scales_to_those() {
+    let b = bins(&[(0, 0, 300), (0, 255, 100)]);
+    let h = bar_heights(&b, 256, 60);
+    assert_eq!((h[0][0], h[255][0]), (60, 20));
+}
+
+#[test]
+fn narrow_plots_merge_bins_and_wide_ones_repeat_them() {
+    let b = bins(&[(2, 10, 7), (2, 11, 9), (2, 200, 3)]);
+    // 64 列：每列盖四档，取其中最高的；10 与 11 同在第 2 列（档 8..12）
+    let h = bar_heights(&b, 64, 90);
+    assert_eq!(h.len(), 64);
+    assert_eq!((h[2][2], h[50][2], h[3][2]), (90, 30, 0));
+    // 1024 列：每档占四列
+    let h = bar_heights(&b, 1024, 90);
+    assert_eq!(
+        [h[40][2], h[43][2], h[44][2], h[47][2], h[48][2]],
+        [70, 70, 90, 90, 0]
+    );
+    // 窄到一列也不 panic：整条曲线挤进一列
+    assert_eq!(bar_heights(&b, 1, 90), [[0, 0, 90]]);
+    assert!(bar_heights(&b, 0, 90).is_empty());
+}
+
+#[test]
+fn an_empty_histogram_has_no_bars_and_none_is_ever_taller_than_the_plot() {
+    let empty = bins(&[]);
+    assert!(bar_heights(&empty, 200, 80).iter().all(|c| *c == [0, 0, 0]));
+    let wild = bins(&[
+        (0, 0, u64::MAX),
+        (1, 255, u64::MAX / 2),
+        (2, 7, 1),
+        (0, 8, u64::MAX - 1),
+    ]);
+    for width in [1, 7, 100, 256, 1000] {
+        for column in bar_heights(&wild, width, 33) {
+            assert!(column.iter().all(|&h| h <= 33), "{column:?}");
+        }
+    }
+}
+
+#[test]
+fn the_plot_adds_the_three_channels_up_inside_its_area_only() {
+    let (w, h) = (300usize, 100usize);
+    let area = Rect {
+        x: 20,
+        y: 10,
+        w: 256,
+        h: 80,
+    };
+    // 128 档红绿蓝一样多（灰）；64 档只有一点红；200 档只有蓝
+    let b = bins(&[
+        (0, 128, 100),
+        (1, 128, 100),
+        (2, 128, 100),
+        (0, 64, 10),
+        (2, 200, 100),
+    ]);
+    let mut buf = vec![0xFF000000; w * h];
+    draw_plot(&mut Canvas::new(&mut buf, w, h), area, &Plot::Bins(b));
+    let at = |bin: i32, y: i32| buf[y as usize * w + (area.x + bin) as usize];
+    let bottom = area.y + area.h - 1;
+    assert_eq!(at(128, bottom), 0xFFD0D0D0, "三条一样高：灰");
+    assert_eq!(at(128, area.y), 0xFFD0D0D0, "一直到顶");
+    assert_eq!(at(64, bottom), 0xFFD00000);
+    assert_eq!(at(64, bottom - 7), 0xFFD00000, "10/100 × 80 = 8 个像素高");
+    assert_eq!(at(64, bottom - 8), 0xFF000000);
+    assert_eq!(at(200, bottom), 0xFF0000D0);
+    assert_eq!(at(0, bottom), 0xFF000000, "没有像素的档不画");
+    assert_eq!(stray(&buf, w, area), 0, "区域外一个像素也没碰");
+}
+
+#[test]
+fn a_histogram_still_being_counted_is_just_a_dark_box() {
+    let (w, h) = (100usize, 60usize);
+    let area = Rect {
+        x: 10,
+        y: 10,
+        w: 80,
+        h: 40,
+    };
+    let mut buf = vec![0xFF808080; w * h];
+    draw_plot(&mut Canvas::new(&mut buf, w, h), area, &Plot::Waiting);
+    let inside = buf[20 * w + 20];
+    assert!(inside & 0xFF < 0x80, "压暗了：{inside:#x}");
+    assert_eq!(buf[0], 0xFF808080);
+    assert_eq!(buf[(area.y + area.h) as usize * w + 20], 0xFF808080);
+    // 退化的区域不 panic
+    for (aw, ah) in [(0, 40), (80, 0), (-5, -5)] {
+        let degenerate = Rect {
+            x: 10,
+            y: 10,
+            w: aw,
+            h: ah,
+        };
+        draw_plot(&mut Canvas::new(&mut buf, w, h), degenerate, &Plot::Waiting);
+        draw_plot(
+            &mut Canvas::new(&mut buf, w, h),
+            degenerate,
+            &Plot::Bins(bins(&[(0, 5, 5)])),
+        );
+    }
+}
+
 // ---------- 画出来（要系统字体，没有就跳过） ----------
 
 fn painted(sheet: &Sheet, win: (usize, usize), top: usize) -> Option<(Vec<u32>, Layout)> {
@@ -407,6 +597,21 @@ fn the_scroll_bar_only_appears_when_there_is_something_to_scroll_to() {
     );
 }
 
+/// 三条钟形曲线，外加一堆纯黑与一小块死白：像一张略偏暖的照片。
+fn demo_bins() -> Box<[[u64; 256]; 3]> {
+    let mut b = Box::new([[0u64; 256]; 3]);
+    let curves = [(150.0f64, 50.0f64), (125.0, 45.0), (90.0, 40.0)];
+    for (bins, (centre, spread)) in b.iter_mut().zip(curves) {
+        for (v, n) in bins.iter_mut().enumerate() {
+            let d = (v as f64 - centre) / spread;
+            *n = (100_000.0 * (-d * d / 2.0).exp()) as u64;
+        }
+        bins[0] += 400_000;
+        bins[255] += 150_000;
+    }
+    b
+}
+
 /// 手动看效果：`cargo test -p imago sheet_preview -- --ignored`，在临时目录里得到 PNG。
 #[test]
 #[ignore = "手动看效果用"]
@@ -456,6 +661,12 @@ fn sheet_preview() {
             )],
         ),
     ]);
+    let stats = Stats {
+        bins: *demo_bins(),
+        colors: 1_834_204,
+        pixels: 24_000_000,
+    };
+    let s = s.with_colors(&Tally::Ready(Box::new(stats)));
     let (w, h) = (900usize, 560usize);
     let mut text = Text::new();
     assert!(text.available(), "需要系统字体");
