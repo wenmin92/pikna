@@ -131,6 +131,8 @@ pub struct Done {
     pub to: (usize, usize),
     /// 写出的字节数。
     pub bytes: u64,
+    /// 设了 JPEG 大小上限，可是压到最低质量也还是超出。
+    pub over_limit: bool,
 }
 
 /// 把解码好的图按 `req` 处理并编码成 `format`，得到文件内容。不碰磁盘。
@@ -164,12 +166,14 @@ pub fn render(decoded: Decoded, format: Format, req: &Request) -> Result<(Vec<u8
         .collect();
     let bytes = encode::encode(&frames, format, &options)?;
     let size = bytes.len() as u64;
+    let over_limit = format == Format::Jpeg && options.jpeg_max_bytes.is_some_and(|max| size > max);
     Ok((
         bytes,
         Done {
             from,
             to,
             bytes: size,
+            over_limit,
         },
     ))
 }
@@ -414,6 +418,37 @@ mod tests {
             [16, 8, 0].iter().all(|&s| (p >> s) & 0xFF > 230),
             "{p:#010x}"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_jpeg_size_limit_is_applied_and_says_when_it_could_not_be_met() {
+        let dir = temp("limit");
+        let input = dir.join("in.png");
+        write_png(&input, &gradient(120, 90));
+        let limited = |max: Option<u64>| {
+            let mut req = request(vec![]);
+            req.options.jpeg_max_bytes = max;
+            req
+        };
+        let convert = |name: &str, format: Format, max: Option<u64>| {
+            convert_file(&input, &dir.join(name), format, &limited(max)).unwrap()
+        };
+        let plain = convert("plain.jpg", Format::Jpeg, None);
+        assert!(!plain.over_limit);
+        // 上限比不限时的成品小一截：质量自己降下来，达标
+        let max = plain.bytes * 2 / 3;
+        let fits = convert("fits.jpg", Format::Jpeg, Some(max));
+        assert!(
+            !fits.over_limit && fits.bytes <= max,
+            "{} 字节，上限 {max}",
+            fits.bytes
+        );
+        // 小得不可能：照最低质量存，并如实说超出
+        let hopeless = convert("hopeless.jpg", Format::Jpeg, Some(10));
+        assert!(hopeless.over_limit && hopeless.bytes > 10);
+        // 上限只管 JPEG
+        assert!(!convert("other.png", Format::Png, Some(10)).over_limit);
         let _ = fs::remove_dir_all(&dir);
     }
 

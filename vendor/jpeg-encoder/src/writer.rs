@@ -387,6 +387,70 @@ impl<W: JfifWrite> JfifWriter<W> {
         Ok(())
     }
 
+    /// imago patch: write one block's coefficients `start..end` in a progressive AC scan, merging
+    /// consecutive blocks that end in "nothing more here" into one EOB run (EOBn, ITU T.81 G.1.2.2)
+    /// instead of one EOB symbol each. Without it every block pays an EOB in every scan, which makes
+    /// a progressive file bigger than the baseline one (about 20% at low quality).
+    ///
+    /// `eobrun` is the run not yet written; the caller flushes it with [`write_eobrun`] at the end
+    /// of the scan and before a restart marker. The EOBn symbols (0x10, 0x20, ...) do not exist in
+    /// the standard tables: use this only with tables optimized for it (see `count_ac_band`).
+    ///
+    /// [`write_eobrun`]: JfifWriter::write_eobrun
+    pub fn write_ac_band(
+        &mut self,
+        block: &AlignedBlock,
+        start: usize,
+        end: usize,
+        ac_table: &HuffmanTable,
+        eobrun: &mut u16,
+    ) -> Result<(), EncodingError> {
+        let band = &block.data[start..end];
+        let Some(last) = band.iter().rposition(|&v| v != 0) else {
+            // nothing in this band: one more block for the run
+            *eobrun += 1;
+            if *eobrun == MAX_EOB_RUN {
+                self.write_eobrun(eobrun, ac_table)?;
+            }
+            return Ok(());
+        };
+        self.write_eobrun(eobrun, ac_table)?;
+        let mut zero_run = 0;
+        for &value in &band[..=last] {
+            if value == 0 {
+                zero_run += 1;
+            } else {
+                while zero_run > 15 {
+                    self.huffman_encode(0xF0, ac_table)?;
+                    zero_run -= 16;
+                }
+                let (size, value) = get_code(value);
+                self.huffman_encode_value(size, (zero_run << 4) | size, value, ac_table)?;
+                zero_run = 0;
+            }
+        }
+        if last + 1 < band.len() {
+            // zeros to the end of the band: this block starts a new run
+            *eobrun = 1;
+        }
+        Ok(())
+    }
+
+    /// imago patch: write out the pending EOB run (if any): EOBn for a run of `2^n..2^(n+1)` blocks,
+    /// followed by the n low bits of the length.
+    pub fn write_eobrun(
+        &mut self,
+        eobrun: &mut u16,
+        ac_table: &HuffmanTable,
+    ) -> Result<(), EncodingError> {
+        if *eobrun > 0 {
+            let n = eob_run_class(*eobrun);
+            self.huffman_encode_value(n, n << 4, *eobrun - (1 << n), ac_table)?;
+            *eobrun = 0;
+        }
+        Ok(())
+    }
+
     pub fn write_frame_header(
         &mut self,
         width: u16,
@@ -450,6 +514,15 @@ impl<W: JfifWrite> JfifWriter<W> {
 
         Ok(())
     }
+}
+
+/// imago patch: the longest EOB run one EOBn symbol can carry (n = 14: 2^15 - 1 blocks).
+pub(crate) const MAX_EOB_RUN: u16 = 0x7FFF;
+
+/// imago patch: the `n` of the EOBn symbol for a run of `run` (at least 1) blocks: floor(log2(run)).
+#[inline]
+pub(crate) fn eob_run_class(run: u16) -> u8 {
+    (15 - run.leading_zeros()) as u8
 }
 
 #[inline]

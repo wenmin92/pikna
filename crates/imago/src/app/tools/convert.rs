@@ -11,9 +11,10 @@ use std::sync::Arc;
 
 use imago_raster::Filter;
 
+use super::jpeg_rows;
 use super::{Outcome, Tool};
 use crate::batch::{self, Conflict, Pool, Summary, Target};
-use crate::config::ConvertPrefs;
+use crate::config::{ConvertPrefs, JpegPrefs};
 use crate::convert::{Request, Step};
 use crate::edit::MAX_SIDE;
 use crate::encode::{Format, Options};
@@ -23,12 +24,14 @@ use crate::ui::form::{Button, Event, Field, Fmt, Form, Role};
 // 设置阶段的表单里各字段的位置（第 0 个是顶上的说明）。
 const FORMAT: usize = 1;
 const QUALITY: usize = 2;
-const SHRINK: usize = 3;
-const LIMIT: usize = 4;
-const META: usize = 5;
-const CONFLICT: usize = 6;
-const TARGET: usize = 7;
-const NOTE: usize = 8;
+/// 质量以下连着三行 JPEG 选项（见 [`jpeg_rows`]）：这里是第一行。
+const JPEG: usize = 3;
+const SHRINK: usize = JPEG + jpeg_rows::ROWS;
+const LIMIT: usize = SHRINK + 1;
+const META: usize = LIMIT + 1;
+const CONFLICT: usize = META + 1;
+const TARGET: usize = CONFLICT + 1;
+const NOTE: usize = TARGET + 1;
 
 // 进行中阶段的表单里各字段的位置。
 const RUN_TEXT: usize = 0;
@@ -177,9 +180,19 @@ pub(super) fn format_hint(format: Option<Format>) -> &'static str {
     }
 }
 
-/// 什么都没选：原格式、不缩小、还保留 EXIF——转出来和原来一样，没有意义。
+/// JPEG 的质量与另外几项都还是默认的，没动过。
+fn jpeg_untouched(form: &Form) -> bool {
+    let quality = form.slider(QUALITY).round() as u8;
+    quality == Options::default().jpeg_quality
+        && jpeg_rows::read(form, JPEG) == JpegPrefs::default()
+}
+
+/// 什么都没选：原格式、不缩小、还保留 EXIF、JPEG 的选项也没动——转出来和原来一样，没有意义。
 fn nothing_to_change(form: &Form) -> bool {
-    chosen_format(form).is_none() && !form.checked(SHRINK) && form.checked(META)
+    chosen_format(form).is_none()
+        && !form.checked(SHRINK)
+        && form.checked(META)
+        && jpeg_untouched(form)
 }
 
 /// 路径缩到大约 `budget` 个汉字宽以内：太长就丢掉开头、只留末尾几级，前面补“…”。
@@ -250,6 +263,12 @@ fn report(summary: &Summary, total: usize, failures: &[(String, String)]) -> Str
             format!("输出共 {out}")
         });
     }
+    if summary.over_limit > 0 {
+        lines.push(format!(
+            "有 {} 张压到最低质量仍超出大小上限",
+            summary.over_limit
+        ));
+    }
     for (name, why) in failures {
         lines.push(format!("失败 {name}：{why}"));
     }
@@ -274,7 +293,7 @@ impl State {
             .map_or(0, |i| i + 1);
         // 选了“指定文件夹”却没有可用的文件夹，不如回到“原位置”
         let to_folder = usize::from(prefs.to_folder && self.folder.is_some());
-        vec![
+        let mut fields = vec![
             Field::text(&self.about()),
             Field::choice("", &formats, format),
             Field::slider(
@@ -285,6 +304,9 @@ impl State {
                 f64::from(prefs.quality),
                 Fmt::Int,
             ),
+        ];
+        fields.extend(jpeg_rows::fields(&prefs.jpeg));
+        fields.extend([
             Field::check("缩小大图", prefs.shrink),
             Field::number(
                 "最长边",
@@ -302,7 +324,8 @@ impl State {
                 Button::new("start", "开始转换", Role::Primary),
                 Button::new("cancel", "取消", Role::Cancel),
             ]),
-        ]
+        ]);
+        fields
     }
 
     /// 面板顶上那句：要转的是什么、有多少。
@@ -343,7 +366,7 @@ impl State {
     fn note(&self, form: &Form, format: Option<Format>) -> String {
         let mut lines: Vec<String> = Vec::new();
         if nothing_to_change(form) {
-            lines.push("选一种输出格式，或缩小大图，或不保留 EXIF".to_string());
+            lines.push("选一种输出格式，或缩小大图，或改 JPG 选项".to_string());
         }
         lines.push(self.destination(form));
         if CONFLICTS[form.selected(CONFLICT).min(CONFLICTS.len() - 1)].1 == Conflict::Overwrite {
@@ -369,7 +392,10 @@ impl State {
     /// 按表单现在的选择刷新：哪些控件有用、按钮能不能点、说明区写什么。
     fn refresh(&self, form: &mut Form) {
         let format = chosen_format(form);
-        form.set_field_enabled(QUALITY, matches!(format, None | Some(Format::Jpeg)));
+        // 原格式里可能有 JPEG，所以那时 JPEG 的各项也有用
+        let jpeg = matches!(format, None | Some(Format::Jpeg));
+        form.set_field_enabled(QUALITY, jpeg);
+        jpeg_rows::enable(form, JPEG, jpeg);
         form.set_field_enabled(LIMIT, form.checked(SHRINK));
         form.set_enabled("browse", form.selected(TARGET) == 1);
         let ready = self.ready(form);
@@ -388,6 +414,7 @@ impl State {
         ConvertPrefs {
             format: chosen_format(form).map(|f| f.exts()[0].to_string()),
             quality: form.slider(QUALITY).round().clamp(1.0, 100.0) as u8,
+            jpeg: jpeg_rows::read(form, JPEG),
             shrink: form.checked(SHRINK),
             limit: u32::try_from(form.number(LIMIT).clamp(1, MAX_SIDE as i64)).unwrap_or(1),
             keep_metadata: form.checked(META),
@@ -410,6 +437,11 @@ impl State {
             (1, Some(dir)) => Target::Dir(dir.clone()),
             _ => Target::Beside,
         };
+        let mut options = Options {
+            jpeg_quality: form.slider(QUALITY).round().clamp(1.0, 100.0) as u8,
+            ..Options::default()
+        };
+        jpeg_rows::read(form, JPEG).apply(&mut options);
         batch::Job {
             sources: self.sources.clone(),
             target,
@@ -417,10 +449,7 @@ impl State {
             conflict: CONFLICTS[form.selected(CONFLICT).min(CONFLICTS.len() - 1)].1,
             request: Request {
                 steps,
-                options: Options {
-                    jpeg_quality: form.slider(QUALITY).round().clamp(1.0, 100.0) as u8,
-                    ..Options::default()
-                },
+                options,
                 keep_meta: form.checked(META),
                 // 选了“覆盖”也留条后路：被顶替的旧文件进回收站
                 recycle_old: true,

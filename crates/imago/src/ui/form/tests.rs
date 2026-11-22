@@ -649,3 +649,50 @@ fn formats_read_naturally() {
     assert_eq!(Fmt::Degrees.format(-90.0), "-90°");
     assert_eq!(Fmt::Int.format(2.5), "3");
 }
+
+#[test]
+fn a_number_box_can_say_something_instead_of_zero() {
+    let limit = || {
+        Form::new(
+            "上限",
+            vec![
+                Field::number("大小上限", 0, 5000, 0, "KB").with_zero("不限"),
+                Field::number("宽度", 0, 5000, 0, "px"),
+            ],
+        )
+    };
+    let shown = |f: &Form, i: usize| match f.field(i) {
+        Some(Field::Number(n)) => (n.shown(), n.shows_zero()),
+        _ => panic!("第 {i} 项不是数字框"),
+    };
+    let mut f = limit();
+    assert_eq!(shown(&f, 0), ("不限".to_string(), true));
+    assert_eq!(
+        shown(&f, 1),
+        ("0".to_string(), false),
+        "没要求改写的照常写 0"
+    );
+    // 输入时是真的数字；输入完又变回话（值是 0 时）
+    assert_eq!(press(&mut f, Key::Char('2')), Event::Changed(0));
+    assert_eq!(shown(&f, 0), ("2".to_string(), false));
+    assert_eq!(press(&mut f, Key::Char('0')), Event::Changed(0));
+    assert_eq!(press(&mut f, Key::Char('0')), Event::Changed(0));
+    assert_eq!(f.number(0), 200);
+    press(&mut f, Key::Tab);
+    assert_eq!(shown(&f, 0), ("200".to_string(), false));
+    // 方向键把它调回 0：又写成“不限”
+    f.focus = Some(Focus { field: 0, sub: 0 });
+    f.set_number(0, 1);
+    assert_eq!(press(&mut f, Key::Down), Event::Changed(0));
+    assert_eq!(f.number(0), 0);
+    assert_eq!(shown(&f, 0), ("不限".to_string(), true));
+    // 框里写着“不限”时按退格：改的是数字 0，而不是把“不限”二字当成要删的内容
+    press(&mut f, Key::Backspace);
+    assert_eq!(f.number(0), 0);
+    assert_eq!(shown(&f, 0).0, "", "删空了，等着输入");
+    // 什么也没输就离开：回到“不限”
+    press(&mut f, Key::Tab);
+    assert_eq!(shown(&f, 0), ("不限".to_string(), true));
+    // 别的字段不受影响
+    assert!(Field::text("x").with_zero("不限") == Field::text("x"));
+}

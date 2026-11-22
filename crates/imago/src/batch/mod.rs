@@ -88,6 +88,8 @@ pub struct Summary {
     pub cancelled: bool,
     pub input_bytes: u64,
     pub output_bytes: u64,
+    /// 设了 JPEG 大小上限、压到最低质量仍超出的个数（它们照样写出了）。
+    pub over_limit: usize,
 }
 
 impl Summary {
@@ -97,6 +99,7 @@ impl Summary {
                 self.ok += 1;
                 self.input_bytes += done.input_bytes;
                 self.output_bytes += done.done.bytes;
+                self.over_limit += usize::from(done.done.over_limit);
             }
             Err(_) => self.failed += 1,
         }
@@ -465,6 +468,24 @@ mod tests {
         let many = output_files(&dir.join("out"));
         assert_eq!(single.len(), 8);
         assert_eq!(single, many, "单线程与多线程做出来的文件应当逐字节相同");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn files_that_stay_over_the_jpeg_limit_are_counted_but_still_written() {
+        let dir = temp("limit");
+        let mut job = folder_job(&dir, 4, vec![]);
+        // 1 字节的上限谁也做不到：照最低质量写出，总账里记上
+        job.request.options.jpeg_max_bytes = Some(1);
+        let (events, _) = collect(&job);
+        let s = summary_of(&events);
+        assert_eq!((s.ok, s.over_limit), (4, 4));
+        assert_eq!(output_files(&dir.join("out")).len(), 4);
+        // 宽松的上限：一个也不超
+        fs::remove_dir_all(dir.join("out")).unwrap();
+        job.request.options.jpeg_max_bytes = Some(10_000_000);
+        let s = summary_of(&collect(&job).0);
+        assert_eq!((s.ok, s.over_limit), (4, 0));
         let _ = fs::remove_dir_all(&dir);
     }
 

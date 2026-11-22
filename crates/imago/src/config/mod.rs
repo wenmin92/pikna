@@ -18,7 +18,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-pub use state::{ConvertPrefs, ExportPrefs, State};
+pub use state::{ConvertPrefs, ExportPrefs, JpegPrefs, State};
 
 use self::toml::{Entry, Value};
 

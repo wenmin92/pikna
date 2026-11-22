@@ -7,7 +7,62 @@
 use std::path::PathBuf;
 
 use super::toml::{self, Value};
-use crate::encode::Options;
+use crate::encode::{Options, Sampling};
+
+/// JPEG 压缩的几项选项（质量以外）：另存为与批量转换两个面板各记一份。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct JpegPrefs {
+    /// 色度采样。
+    pub sampling: Sampling,
+    /// 渐进式。
+    pub progressive: bool,
+    /// 文件大小的上限，单位 KB（1 KB = 1024 字节）；0 是不限。
+    pub max_kb: u32,
+}
+
+impl Default for JpegPrefs {
+    fn default() -> Self {
+        let defaults = Options::default();
+        Self {
+            sampling: defaults.jpeg_sampling,
+            progressive: defaults.jpeg_progressive,
+            max_kb: 0,
+        }
+    }
+}
+
+impl JpegPrefs {
+    /// 大小上限（KB）能填的最大值：再大的数也没意义，别让坏文件塞进来离谱的值。
+    pub const MAX_KB: u32 = 1_000_000;
+
+    /// 套到编码参数上。
+    pub fn apply(&self, opts: &mut Options) {
+        opts.jpeg_sampling = self.sampling;
+        opts.jpeg_progressive = self.progressive;
+        opts.jpeg_max_bytes = (self.max_kb > 0).then(|| u64::from(self.max_kb) * 1024);
+    }
+
+    /// 读一张表里写的；缺的、类型不对的、不认识的保持原样。
+    fn read(&mut self, table: &toml::Table) {
+        if let Some(Value::Str(text)) = get(table, "sampling") {
+            if let Some(sampling) = Sampling::parse(&text) {
+                self.sampling = sampling;
+            }
+        }
+        if let Some(Value::Bool(on)) = get(table, "progressive") {
+            self.progressive = on;
+        }
+        if let Some(Value::Int(kb)) = get(table, "max_kb") {
+            self.max_kb = kb.clamp(0, i64::from(Self::MAX_KB)) as u32;
+        }
+    }
+
+    fn write(&self, out: &mut String) {
+        put(out, "sampling", Value::Str(self.sampling.key().to_string()));
+        put(out, "progressive", Value::Bool(self.progressive));
+        put(out, "max_kb", Value::Int(i64::from(self.max_kb)));
+    }
+}
 
 /// 转换面板上次用的选项。
 ///
@@ -17,6 +72,7 @@ pub struct ConvertPrefs {
     /// 输出格式的扩展名（`jpg`、`png`……）；`None` 是“原格式”。
     pub format: Option<String>,
     pub quality: u8,
+    pub jpeg: JpegPrefs,
     pub shrink: bool,
     /// “缩小大图”时的最长边。
     pub limit: u32,
@@ -31,6 +87,7 @@ impl Default for ConvertPrefs {
         Self {
             format: None,
             quality: Options::default().jpeg_quality,
+            jpeg: JpegPrefs::default(),
             shrink: false,
             limit: 2048,
             keep_metadata: true,
@@ -46,6 +103,7 @@ impl Default for ConvertPrefs {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExportPrefs {
     pub quality: u8,
+    pub jpeg: JpegPrefs,
     pub keep_metadata: bool,
     /// 在画面上预览压缩之后的样子。
     pub preview: bool,
@@ -57,6 +115,7 @@ impl Default for ExportPrefs {
     fn default() -> Self {
         Self {
             quality: Options::default().jpeg_quality,
+            jpeg: JpegPrefs::default(),
             keep_metadata: true,
             preview: true,
             lossless: true,
@@ -76,12 +135,16 @@ pub struct State {
 /// 最长边的上限：再大的数也没意义，别让坏文件塞进来离谱的值。
 const MAX_LIMIT: i64 = 1_000_000;
 
+/// 表里 `key` 的值。
+fn get(table: &toml::Table, key: &str) -> Option<Value> {
+    table.get(key).map(|e| e.value.clone())
+}
+
 impl State {
     /// 读一份状态文本；读不懂的部分用默认值。
     pub fn parse(text: &str) -> State {
         let doc = toml::parse(text);
         let mut state = State::default();
-        let get = |table: &toml::Table, key: &str| table.get(key).map(|e| e.value.clone());
         if let Some(Value::Bool(b)) = get(doc.root(), "info") {
             state.info = b;
         }
@@ -93,6 +156,7 @@ impl State {
             if let Some(Value::Int(q)) = get(t, "quality") {
                 c.quality = q.clamp(1, 100) as u8;
             }
+            c.jpeg.read(t);
             if let Some(Value::Bool(b)) = get(t, "shrink") {
                 c.shrink = b;
             }
@@ -114,6 +178,7 @@ impl State {
             if let Some(Value::Int(q)) = get(t, "quality") {
                 e.quality = q.clamp(1, 100) as u8;
             }
+            e.jpeg.read(t);
             if let Some(Value::Bool(b)) = get(t, "keep_metadata") {
                 e.keep_metadata = b;
             }
@@ -137,6 +202,7 @@ impl State {
             put(&mut out, "format", Value::Str(format.clone()));
         }
         put(&mut out, "quality", Value::Int(i64::from(c.quality)));
+        c.jpeg.write(&mut out);
         put(&mut out, "shrink", Value::Bool(c.shrink));
         put(&mut out, "limit", Value::Int(i64::from(c.limit)));
         put(&mut out, "keep_metadata", Value::Bool(c.keep_metadata));
@@ -151,6 +217,7 @@ impl State {
         out.push_str("\n[export]\n");
         let e = &self.export;
         put(&mut out, "quality", Value::Int(i64::from(e.quality)));
+        e.jpeg.write(&mut out);
         put(&mut out, "keep_metadata", Value::Bool(e.keep_metadata));
         put(&mut out, "preview", Value::Bool(e.preview));
         put(&mut out, "lossless", Value::Bool(e.lossless));
@@ -180,6 +247,11 @@ mod tests {
             convert: ConvertPrefs {
                 format: Some("webp".into()),
                 quality: 73,
+                jpeg: JpegPrefs {
+                    sampling: Sampling::Half,
+                    progressive: true,
+                    max_kb: 300,
+                },
                 shrink: true,
                 limit: 1920,
                 keep_metadata: false,
@@ -188,12 +260,74 @@ mod tests {
             },
             export: ExportPrefs {
                 quality: 64,
+                jpeg: JpegPrefs {
+                    sampling: Sampling::Full,
+                    progressive: true,
+                    max_kb: 1_000_000,
+                },
                 keep_metadata: false,
                 preview: false,
                 lossless: false,
             },
         };
         assert_eq!(State::parse(&state.render()), state);
+    }
+
+    #[test]
+    fn jpeg_options_are_remembered_per_panel_and_default_to_the_plain_encoder() {
+        let defaults = JpegPrefs::default();
+        assert_eq!(defaults.sampling, Sampling::Auto);
+        assert!(!defaults.progressive);
+        assert_eq!(defaults.max_kb, 0, "默认不限大小");
+        let state = State::parse(
+            "[convert]\nsampling = \"420\"\nprogressive = true\nmax_kb = 150\n\
+             [export]\nsampling = \"4:4:4\"\nmax_kb = 80\n",
+        );
+        let (c, e) = (state.convert.jpeg, state.export.jpeg);
+        assert_eq!(
+            (c.sampling, c.progressive, c.max_kb),
+            (Sampling::Quarter, true, 150)
+        );
+        // 写法宽松：带冒号也认；没写的项照默认
+        assert_eq!(
+            (e.sampling, e.progressive, e.max_kb),
+            (Sampling::Full, false, 80)
+        );
+        // 老版本写下的状态里没有这几项：全按默认
+        let old = State::parse("[export]\nquality = 80\n[convert]\nquality = 60\n");
+        assert_eq!(old.export.jpeg, defaults);
+        assert_eq!(old.convert.jpeg, defaults);
+    }
+
+    #[test]
+    fn bad_jpeg_options_fall_back_one_by_one_and_the_size_limit_is_clamped() {
+        let state = State::parse(
+            "[export]\nsampling = \"411\"\nprogressive = \"yes\"\nmax_kb = -5\n\
+             [convert]\nsampling = 7\nmax_kb = 99999999999\nprogressive = true\n",
+        );
+        assert_eq!(state.export.jpeg, JpegPrefs::default());
+        assert_eq!(state.convert.jpeg.sampling, Sampling::Auto);
+        assert_eq!(state.convert.jpeg.max_kb, JpegPrefs::MAX_KB);
+        assert!(state.convert.jpeg.progressive, "好的那一项照常采用");
+    }
+
+    #[test]
+    fn jpeg_prefs_turn_into_encoder_options() {
+        let mut opts = Options::default();
+        JpegPrefs::default().apply(&mut opts);
+        assert_eq!(opts, Options::default(), "默认的选项不改变编码参数");
+        let prefs = JpegPrefs {
+            sampling: Sampling::Quarter,
+            progressive: true,
+            max_kb: 200,
+        };
+        prefs.apply(&mut opts);
+        assert_eq!(opts.jpeg_sampling, Sampling::Quarter);
+        assert!(opts.jpeg_progressive);
+        assert_eq!(opts.jpeg_max_bytes, Some(200 * 1024));
+        // 取消上限：回到不限
+        JpegPrefs { max_kb: 0, ..prefs }.apply(&mut opts);
+        assert_eq!(opts.jpeg_max_bytes, None);
     }
 
     #[test]

@@ -412,6 +412,65 @@ fn batch_options_and_their_defaults() {
 }
 
 #[test]
+fn jpeg_options_and_their_defaults() {
+    let j = job(&["convert", "a.png"]);
+    assert_eq!(
+        (j.sampling, j.progressive, j.max_bytes),
+        (Sampling::Auto, false, None)
+    );
+    let j = job(&[
+        "convert",
+        "a.png",
+        "--max-size",
+        "200k",
+        "--sampling",
+        "4:2:2",
+        "--progressive",
+    ]);
+    assert_eq!(j.max_bytes, Some(200 * 1024));
+    assert_eq!(j.sampling, Sampling::Half);
+    assert!(j.progressive);
+    let j = job(&["convert", "a.png", "--max-size=1.5m", "--sampling=420"]);
+    assert_eq!(
+        (j.max_bytes, j.sampling),
+        (Some(1_572_864), Sampling::Quarter)
+    );
+    for name in ["auto", "444", "422", "420", "4:4:4", "AUTO"] {
+        job(&["convert", "a.png", "--sampling", name]);
+    }
+    let e = fails(&["convert", "a.png", "--sampling", "411"]);
+    assert!(
+        e.contains("--sampling") && e.contains("auto 444 422 420"),
+        "{e}"
+    );
+    assert!(fails(&["convert", "a.png", "--sampling"]).contains("--sampling"));
+}
+
+#[test]
+fn sizes_are_bytes_unless_a_unit_says_otherwise() {
+    let size = |t: &str| job(&["convert", "a.png", "--max-size", t]).max_bytes;
+    assert_eq!(size("150000"), Some(150_000));
+    assert_eq!(size("1b"), Some(1));
+    for text in ["200k", "200K", "200kb", "200KiB", " 200 k ", "0.1953125m"] {
+        assert_eq!(size(text), Some(204_800), "{text}");
+    }
+    assert_eq!(size("1m"), Some(1_048_576));
+    assert_eq!(size("1.5MB"), Some(1_572_864));
+    assert_eq!(size(".5k"), Some(512));
+    assert_eq!(
+        size("1000000k"),
+        Some(1_000_000 * 1024),
+        "面板里能填的最大值"
+    );
+    for bad in [
+        "", "k", "abc", "12x", "0", "0k", "0.0001k", "5g", "1.2.3k", "1,5m", "1000001k",
+    ] {
+        let e = fails(&["convert", "a.png", "--max-size", bad]);
+        assert!(e.contains("--max-size"), "{bad}: {e}");
+    }
+}
+
+#[test]
 fn the_summary_line_mentions_only_what_happened() {
     let line = |ok, failed, skipped| {
         summary_line(&Summary {
@@ -428,6 +487,12 @@ fn the_summary_line_mentions_only_what_happened() {
         line(1, 1, 1),
         "完成：成功 1 个，失败 1 个，跳过 1 个（输出已存在）"
     );
+    let over = summary_line(&Summary {
+        ok: 3,
+        over_limit: 2,
+        ..Summary::default()
+    });
+    assert_eq!(over, "完成：成功 3 个，2 个压到最低质量仍超出大小上限");
 }
 
 #[test]
@@ -534,6 +599,74 @@ fn a_named_output_that_exists_is_an_error_not_a_silent_rename() {
     write_png(&second, 8, 8);
     let second_arg = second.display().to_string();
     assert_eq!(convert(&[second_arg.as_str()]), 2);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// 写一张带杂点的 PNG：JPEG 压出来的大小随质量明显变化。
+fn write_noisy_png(path: &Path, w: usize, h: usize) {
+    let mut seed = 12345_u32;
+    let px = (0..w * h)
+        .map(|i| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let n = seed >> 24;
+            let (x, y) = ((i % w) as u32, (i / w) as u32);
+            0xFF00_0000 | ((x * 3 + n) & 0xFF) << 16 | ((y * 2 + n / 2) & 0xFF) << 8 | (n & 0xFF)
+        })
+        .collect();
+    let bmp = Bitmap::from_argb(w, h, px, true);
+    let frame = crate::encode::Frame {
+        bmp: &bmp,
+        delay: Duration::ZERO,
+    };
+    let bytes = crate::encode::encode(&[frame], Format::Png, &Options::default()).unwrap();
+    fs::write(path, bytes).unwrap();
+}
+
+#[test]
+fn the_jpeg_options_reach_the_files_that_are_written() {
+    let dir = std::env::temp_dir().join(format!("imago-cli-jpeg-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let input = dir.join("noise.png");
+    write_noisy_png(&input, 160, 120);
+    let (input_arg, plain, small, hopeless, lined_up) = (
+        input.display().to_string(),
+        dir.join("plain.jpg"),
+        dir.join("small.jpg"),
+        dir.join("hopeless.jpg"),
+        dir.join("lined_up.jpg"),
+    );
+    let convert = |out: &Path, extra: &[&str]| {
+        let out_arg = out.display().to_string();
+        let mut a = vec!["convert", input_arg.as_str(), "-o", out_arg.as_str()];
+        a.extend_from_slice(extra);
+        convert_all(&job(&a))
+    };
+    // 渐进式的标志：帧头是 SOF2（0xFF 0xC2），基线是 SOF0
+    let has_marker = |path: &Path, marker: u8| {
+        fs::read(path)
+            .unwrap()
+            .windows(2)
+            .any(|pair| pair == [0xFF, marker])
+    };
+    assert_eq!(convert(&plain, &[]), 0);
+    assert!(has_marker(&plain, 0xC0) && !has_marker(&plain, 0xC2));
+    let plain_size = fs::metadata(&plain).unwrap().len();
+    // 上限定在不限时的三分之二：质量自己降下来
+    let limit = plain_size * 2 / 3;
+    assert_eq!(convert(&small, &["--max-size", &limit.to_string()]), 0);
+    let small_size = fs::metadata(&small).unwrap().len();
+    assert!(small_size <= limit, "{small_size} 字节，上限 {limit}");
+    assert!(small_size > limit / 2, "不该压得远低于上限：{small_size}");
+    // 小到不可能：仍然写出，退出码仍是 0（只是提示）
+    assert_eq!(convert(&hopeless, &["--max-size", "1"]), 0);
+    assert!(fs::metadata(&hopeless).unwrap().len() > 1);
+    // 渐进式 + 指定采样
+    assert_eq!(
+        convert(&lined_up, &["--progressive", "--sampling", "420"]),
+        0
+    );
+    assert!(has_marker(&lined_up, 0xC2) && !has_marker(&lined_up, 0xC0));
     let _ = fs::remove_dir_all(&dir);
 }
 

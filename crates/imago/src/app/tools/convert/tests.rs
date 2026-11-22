@@ -7,7 +7,7 @@ use imago_raster::Bitmap;
 use super::*;
 use crate::batch::Converted;
 use crate::convert::Done;
-use crate::encode::{self, Frame};
+use crate::encode::{self, Frame, Sampling};
 use crate::ui::form::{Key, Mods, Progress};
 
 /// 假想的输入文件夹（不必真的存在）。
@@ -144,6 +144,7 @@ fn item(index: usize, name: &str, result: Result<&str, &str>) -> batch::Item {
                     from: (4, 4),
                     to: (4, 4),
                     bytes: 10,
+                    over_limit: false,
                 },
                 input_bytes: 20,
             }),
@@ -377,6 +378,38 @@ fn progress_follows_the_events_and_strangers_are_ignored() {
     assert!(!tool.on_convert(id, planned(9)));
     assert_eq!(revealed(click(&mut tool, "reveal")), photos().join("b.jpg"));
     assert!(matches!(click(&mut tool, "close"), Outcome::Close));
+}
+
+#[test]
+fn the_summary_owns_up_to_files_that_stayed_over_the_size_limit() {
+    let (mut tool, id, _) = start_jpg(&["a.png", "b.png"]);
+    tool.on_convert(id, planned(2));
+    tool.on_convert(id, batch::Event::Item(item(0, "a.png", Ok("a.jpg"))));
+    tool.on_convert(id, batch::Event::Item(item(1, "b.png", Ok("b.jpg"))));
+    tool.on_convert(
+        id,
+        done(Summary {
+            ok: 2,
+            over_limit: 1,
+            input_bytes: 40,
+            output_bytes: 20,
+            ..Summary::default()
+        }),
+    );
+    let text = text_of(&tool, 0);
+    assert!(text.contains("有 1 张压到最低质量仍超出大小上限"), "{text}");
+    // 没有这回事时，不多说一句
+    let (mut quiet, id, _) = start_jpg(&["a.png"]);
+    quiet.on_convert(id, planned(1));
+    quiet.on_convert(id, batch::Event::Item(item(0, "a.png", Ok("a.jpg"))));
+    quiet.on_convert(
+        id,
+        done(Summary {
+            ok: 1,
+            ..Summary::default()
+        }),
+    );
+    assert!(!text_of(&quiet, 0).contains("上限"));
 }
 
 #[test]
@@ -749,6 +782,7 @@ fn starting_hands_back_the_choices_to_remember() {
         ConvertPrefs {
             format: Some("png".to_string()),
             quality: 55,
+            jpeg: JpegPrefs::default(),
             shrink: true,
             limit: 800,
             keep_metadata: false,
@@ -756,6 +790,94 @@ fn starting_hands_back_the_choices_to_remember() {
             folder: None,
         }
     );
+}
+
+// ---------- JPEG 的大小上限、采样与渐进式 ----------
+
+const JPEG_LIMIT: usize = JPEG;
+const JPEG_SAMPLING: usize = JPEG + 1;
+const JPEG_PROGRESSIVE: usize = JPEG + 2;
+
+#[test]
+fn the_jpeg_rows_follow_the_format_like_the_quality_does() {
+    let rows = [QUALITY, JPEG_LIMIT, JPEG_SAMPLING, JPEG_PROGRESSIVE];
+    let mut tool = panel(&["a.png"]);
+    // 原格式里可能有 JPEG：都有用
+    assert!(rows.iter().all(|&row| tool.form.field_enabled(row)));
+    choose_format(&mut tool, "png");
+    assert!(rows.iter().all(|&row| !tool.form.field_enabled(row)));
+    choose_format(&mut tool, "jpg");
+    assert!(rows.iter().all(|&row| tool.form.field_enabled(row)));
+    // 紧跟着质量，排在“缩小大图”之前
+    assert_eq!(JPEG_LIMIT, QUALITY + 1);
+    assert_eq!(SHRINK, JPEG_PROGRESSIVE + 1);
+}
+
+#[test]
+fn the_jpeg_options_reach_the_job_and_are_remembered() {
+    let mut tool = panel(&["a.png"]);
+    choose_format(&mut tool, "jpg");
+    tool.form.set_number(JPEG_LIMIT, 200);
+    tool.form.set_selected(JPEG_SAMPLING, 3);
+    tool.form.set_checked(JPEG_PROGRESSIVE, true);
+    let (_, job, _, prefs) = started_with_prefs(press(&mut tool, Key::Enter));
+    let options = &job.request.options;
+    assert_eq!(options.jpeg_max_bytes, Some(200 * 1024));
+    assert_eq!(options.jpeg_sampling, Sampling::Quarter);
+    assert!(options.jpeg_progressive);
+    assert_eq!(options.jpeg_quality, 90, "质量照旧，是上限");
+    assert_eq!(
+        prefs.jpeg,
+        JpegPrefs {
+            sampling: Sampling::Quarter,
+            progressive: true,
+            max_kb: 200,
+        }
+    );
+    // 摆回面板，就是同一个面板
+    let again = panel_with(&prefs);
+    assert_eq!(again.form.number(JPEG_LIMIT), 200);
+    assert_eq!(again.form.selected(JPEG_SAMPLING), 3);
+    assert!(again.form.checked(JPEG_PROGRESSIVE));
+}
+
+#[test]
+fn untouched_jpeg_options_leave_the_encoder_plain() {
+    let mut tool = panel(&["a.png"]);
+    choose_format(&mut tool, "jpg");
+    let (_, job, _) = started(press(&mut tool, Key::Enter));
+    let options = &job.request.options;
+    assert_eq!(options.jpeg_max_bytes, None);
+    assert_eq!(options.jpeg_sampling, Sampling::Auto);
+    assert!(!options.jpeg_progressive);
+}
+
+#[test]
+fn touching_only_the_jpeg_options_is_enough_to_start_on_the_original_format() {
+    // 把一个文件夹里的 JPEG 都压到 200 KB 以内，是再常见不过的用法：不必硬选一种输出格式
+    type Change = fn(&mut Tool);
+    let touch: [(&str, Change); 4] = [
+        ("大小上限", |t| t.form.set_number(JPEG_LIMIT, 200)),
+        ("采样", |t| t.form.set_selected(JPEG_SAMPLING, 2)),
+        ("渐进式", |t| t.form.set_checked(JPEG_PROGRESSIVE, true)),
+        ("质量", |t| t.form.set_slider(QUALITY, 70.0)),
+    ];
+    for (what, change) in touch {
+        let mut tool = panel(&["a.png"]);
+        assert_eq!(tool.form.button_enabled("start"), Some(false), "{what}");
+        change(&mut tool);
+        tool.on_event(Event::Changed(JPEG));
+        assert_eq!(tool.form.button_enabled("start"), Some(true), "{what}");
+        let (_, job, _) = started(press(&mut tool, Key::Enter));
+        assert_eq!(job.format, None, "{what}：仍是原格式");
+    }
+    // 改回默认：又回到什么都没选
+    let mut tool = panel(&["a.png"]);
+    tool.form.set_number(JPEG_LIMIT, 200);
+    tool.on_event(Event::Changed(JPEG_LIMIT));
+    tool.form.set_number(JPEG_LIMIT, 0);
+    tool.on_event(Event::Changed(JPEG_LIMIT));
+    assert_eq!(tool.form.button_enabled("start"), Some(false));
 }
 
 #[test]

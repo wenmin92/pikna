@@ -11,6 +11,7 @@ mod convert;
 mod crop;
 mod export;
 mod filter;
+mod jpeg_rows;
 mod preview;
 mod resize;
 mod room;

@@ -18,6 +18,8 @@ pub struct Measured {
     pub preview: Option<Picture>,
     /// 无损保存时，为了让变换不留破绽而切掉的宽、高（像素，按画面上看到的方向）；没切或不是无损保存为 `None`。
     pub cut: Option<(usize, usize)>,
+    /// 设了 JPEG 大小上限时实际用的质量（见 [`Encoded::quality`]）；没设为 `None`。
+    pub quality: Option<u8>,
 }
 
 /// 存成这种格式，画面会变吗？
@@ -54,7 +56,11 @@ pub fn measure(
     opts: &Options,
     preview: bool,
 ) -> Result<Measured, String> {
-    let Encoded { bytes, cut } = encode_picture(pic, frame, format, opts)?;
+    let Encoded {
+        bytes,
+        cut,
+        quality,
+    } = encode_picture(pic, frame, format, opts)?;
     let len = bytes.len() as u64;
     // 无损保存量的就是重做出来的那个文件：画面一个像素也不变，没有“压缩之后的样子”可看
     let lossless = opts.lossless && format == Format::Jpeg;
@@ -67,6 +73,7 @@ pub fn measure(
             bytes: len,
             preview: None,
             cut,
+            quality,
         });
     }
     let name = format!("preview.{}", format.exts()[0]);
@@ -79,6 +86,7 @@ pub fn measure(
         bytes: len,
         preview,
         cut: None,
+        quality,
     })
 }
 

@@ -1,0 +1,904 @@
+use std::time::{Duration, SystemTime};
+
+use imago_raster::Bitmap;
+
+use super::*;
+use crate::codec::{Decoded, Frame};
+use crate::edit::EditOp;
+use crate::encode::Sampling;
+use crate::meta::testkit::icc_profile;
+use crate::meta::Metadata;
+use crate::origin::Origin;
+use crate::picture;
+use crate::source::Source;
+use crate::ui::form::{Key, Mods};
+
+/// 图的尺寸说明那一行。
+const ABOUT: usize = 0;
+
+// 没有“无损保存”那一行时各字段的位置
+const QUALITY: usize = Rows::new(false).quality;
+// 质量以下连着三行 JPEG 选项：大小上限、色度采样、渐进式
+const LIMIT: usize = Rows::new(false).jpeg;
+const SAMPLING: usize = LIMIT + 1;
+const PROGRESSIVE: usize = LIMIT + 2;
+const META: usize = Rows::new(false).meta;
+const PREVIEW: usize = Rows::new(false).preview;
+const SIZE: usize = Rows::new(false).size;
+const NOTE: usize = Rows::new(false).note;
+
+fn jpeg() -> usize {
+    Format::ALL.iter().position(|&f| f == Format::Jpeg).unwrap()
+}
+
+fn png() -> usize {
+    Format::ALL.iter().position(|&f| f == Format::Png).unwrap()
+}
+
+fn bmp() -> usize {
+    Format::ALL.iter().position(|&f| f == Format::Bmp).unwrap()
+}
+
+/// 一张带 EXIF 与色彩配置的图。
+fn tagged(w: usize, h: usize) -> Arc<Picture> {
+    let mut pic = picture::blank(w, h);
+    pic.meta = Arc::new(Metadata {
+        exif: Some(vec![1, 2, 3]),
+        icc: Some(icc_profile(b"RGB ", 300, 5)),
+    });
+    Arc::new(pic)
+}
+
+fn open_with(pic: Arc<Picture>, default: Format, original: Option<u64>) -> Tool {
+    open(pic, 0, default, original, &ExportPrefs::default())
+}
+
+fn state_of(tool: &Tool) -> &State {
+    match &tool.state {
+        super::super::State::Export(s) => s,
+        _ => panic!("不是另存为面板"),
+    }
+}
+
+/// 选一个格式并通知面板。
+fn choose(tool: &mut Tool, index: usize) -> Outcome {
+    tool.form.set_selected(FORMAT, index);
+    tool.on_event(Event::Changed(FORMAT))
+}
+
+fn set_quality(tool: &mut Tool, q: f64) {
+    tool.form.set_slider(QUALITY, q);
+    tool.on_event(Event::Changed(QUALITY));
+}
+
+fn text(tool: &Tool, field: usize) -> String {
+    match tool.form.field(field) {
+        Some(Field::Text(t) | Field::Lead(t)) => t.clone(),
+        _ => panic!("第 {field} 项不是说明文字"),
+    }
+}
+
+/// 向面板要活。
+fn ask(tool: &mut Tool) -> Option<Estimate> {
+    match &mut tool.state {
+        super::super::State::Export(s) => s.next_estimate(&tool.form),
+        _ => None,
+    }
+}
+
+/// 把后台的结果交给面板。
+fn answer(tool: &mut Tool, ticket: u64, result: Result<Measured, String>) -> bool {
+    match &mut tool.state {
+        super::super::State::Export(s) => s.on_estimate(&mut tool.form, ticket, result),
+        _ => false,
+    }
+}
+
+fn sized(bytes: u64) -> Result<Measured, String> {
+    Ok(Measured {
+        bytes,
+        preview: None,
+        cut: None,
+        quality: None,
+    })
+}
+
+#[test]
+fn opens_on_the_chosen_format_with_the_remembered_options() {
+    let prefs = ExportPrefs {
+        quality: 61,
+        keep_metadata: false,
+        preview: false,
+        ..ExportPrefs::default()
+    };
+    let tool = open(tagged(40, 30), 0, Format::Jpeg, None, &prefs);
+    assert_eq!(chosen_format(&tool.form), Format::Jpeg);
+    assert_eq!(tool.form.slider(QUALITY), 61.0);
+    assert!(!tool.form.checked(META));
+    assert!(!tool.form.checked(PREVIEW));
+    assert_eq!(text(&tool, ABOUT), "40 × 30 像素");
+    assert_eq!(tool.form.title(), "另存为");
+}
+
+#[test]
+fn the_quality_slider_is_only_for_jpeg() {
+    let mut tool = open_with(tagged(40, 30), Format::Jpeg, None);
+    assert!(tool.form.field_enabled(QUALITY));
+    choose(&mut tool, png());
+    assert!(!tool.form.field_enabled(QUALITY));
+    choose(&mut tool, jpeg());
+    assert!(tool.form.field_enabled(QUALITY));
+}
+
+#[test]
+fn metadata_can_be_kept_only_where_the_format_and_the_picture_allow() {
+    let mut tool = open_with(tagged(40, 30), Format::Png, None);
+    assert!(tool.form.field_enabled(META));
+    choose(&mut tool, bmp());
+    assert!(!tool.form.field_enabled(META), "BMP 装不下");
+    // 图本身没有 EXIF 与配置文件：JPEG 也没什么可保留的
+    let mut bare = open_with(Arc::new(picture::blank(40, 30)), Format::Png, None);
+    assert!(!bare.form.field_enabled(META));
+    choose(&mut bare, jpeg());
+    assert!(!bare.form.field_enabled(META));
+}
+
+#[test]
+fn the_preview_option_only_matters_when_the_picture_would_change() {
+    let mut tool = open_with(tagged(40, 30), Format::Png, None);
+    assert!(!tool.form.field_enabled(PREVIEW), "PNG 一个像素都不变");
+    choose(&mut tool, jpeg());
+    assert!(tool.form.field_enabled(PREVIEW));
+    // BMP 对不透明的图原样保存，对带透明的图要垫背景色
+    choose(&mut tool, bmp());
+    assert!(!tool.form.field_enabled(PREVIEW));
+    let translucent = Arc::new(Picture::from_decoded(Decoded::of(
+        vec![Frame {
+            bmp: Bitmap::from_argb(4, 4, vec![0x8040_4040; 16], false),
+            delay: Duration::ZERO,
+        }],
+        "TEST",
+        None,
+    )));
+    let mut tool = open_with(translucent, Format::Bmp, None);
+    assert!(tool.form.field_enabled(PREVIEW));
+    choose(&mut tool, png());
+    assert!(!tool.form.field_enabled(PREVIEW));
+}
+
+#[test]
+fn the_transparency_warning_only_shows_for_pictures_that_have_transparency() {
+    let mut opaque = open_with(tagged(40, 30), Format::Jpeg, None);
+    assert_eq!(text(&opaque, NOTE), "", "不透明的图不必提醒");
+    choose(&mut opaque, bmp());
+    assert!(text(&opaque, NOTE).contains("BMP"), "别的格式的提醒照旧");
+    let translucent = Arc::new(Picture::from_decoded(Decoded::of(
+        vec![Frame {
+            bmp: Bitmap::from_argb(4, 4, vec![0x8040_4040; 16], false),
+            delay: Duration::ZERO,
+        }],
+        "TEST",
+        None,
+    )));
+    let tool = open_with(translucent, Format::Jpeg, None);
+    assert!(text(&tool, NOTE).contains("透明"));
+}
+
+#[test]
+fn it_asks_for_a_measurement_right_away_and_only_one_at_a_time() {
+    let mut tool = open_with(tagged(40, 30), Format::Jpeg, None);
+    assert!(text(&tool, SIZE).contains("正在计算"));
+    let first = ask(&mut tool).expect("一打开就要量");
+    assert!(ask(&mut tool).is_none(), "上一次还没回来，不再开新的");
+    // 等待期间选项变了，也不另开作业
+    set_quality(&mut tool, 30.0);
+    assert!(ask(&mut tool).is_none());
+    // 回来的结果对应的是旧选项，不能当成现在的
+    assert!(answer(&mut tool, first.ticket, sized(5000)));
+    assert!(
+        text(&tool, SIZE).contains("正在计算"),
+        "质量变了，旧结果不算数"
+    );
+    // 之后按最新的选项再量一次
+    let second = ask(&mut tool).expect("选项变过，要再量");
+    assert_ne!(second.ticket, first.ticket);
+    assert_eq!(second.opts.jpeg_quality, 30);
+    assert!(ask(&mut tool).is_none());
+}
+
+#[test]
+fn an_old_ticket_or_a_stray_result_is_ignored() {
+    let mut tool = open_with(tagged(40, 30), Format::Jpeg, None);
+    // 还没开始量就来了结果
+    assert!(!answer(&mut tool, 1, sized(1)));
+    let est = ask(&mut tool).unwrap();
+    assert!(!answer(&mut tool, est.ticket + 1000, sized(1)));
+    assert!(state_of(&tool).running.is_some(), "等的那一次还在等");
+    assert!(answer(&mut tool, est.ticket, sized(1234)));
+    // 同一个结果不会生效两次
+    assert!(!answer(&mut tool, est.ticket, sized(9)));
+}
+
+#[test]
+fn tickets_are_never_reused_across_panels() {
+    let mut a = open_with(tagged(8, 8), Format::Png, None);
+    let mut b = open_with(tagged(8, 8), Format::Png, None);
+    let (ta, tb) = (ask(&mut a).unwrap().ticket, ask(&mut b).unwrap().ticket);
+    assert_ne!(ta, tb);
+    assert!(!answer(&mut a, tb, sized(1)), "别的面板的结果不是我的");
+}
+
+#[test]
+fn the_exact_size_is_shown_and_compared_with_the_original() {
+    let mut tool = open_with(tagged(40, 30), Format::Jpeg, Some(1_000_000));
+    let est = ask(&mut tool).unwrap();
+    answer(&mut tool, est.ticket, sized(250_000));
+    let shown = text(&tool, SIZE);
+    assert!(
+        shown.starts_with(&format!("保存后  {}", human_size(250_000))),
+        "{shown}"
+    );
+    assert!(shown.contains("小 75%"), "{shown}");
+    assert!(shown.contains(&human_size(1_000_000)), "{shown}");
+    assert_eq!(tool.form.button_enabled("save"), Some(true));
+}
+
+#[test]
+fn a_bigger_or_equal_file_is_said_so() {
+    let case = |bytes: u64| {
+        let mut tool = open_with(tagged(40, 30), Format::Png, Some(1000));
+        let est = ask(&mut tool).unwrap();
+        answer(&mut tool, est.ticket, sized(bytes));
+        text(&tool, SIZE)
+    };
+    assert!(case(3400).contains("大 240%"), "{}", case(3400));
+    assert!(case(1004).contains("差不多大"), "{}", case(1004));
+    // 压到几乎没有也不说“小 100%”
+    assert!(case(1).contains("小 99%"), "{}", case(1));
+}
+
+#[test]
+fn without_an_original_size_there_is_nothing_to_compare() {
+    let mut tool = open_with(tagged(40, 30), Format::Png, None);
+    let est = ask(&mut tool).unwrap();
+    answer(&mut tool, est.ticket, sized(2048));
+    let shown = text(&tool, SIZE);
+    assert!(!shown.contains("原文件"), "{shown}");
+    // 两行高度不变：面板不会因为有没有对比而跳动
+    assert_eq!(shown.lines().count(), 2);
+    assert_eq!(text(&tool, SIZE).lines().count(), 2);
+}
+
+#[test]
+fn a_format_that_cannot_hold_the_picture_blocks_saving_and_says_why() {
+    let mut tool = open_with(tagged(40, 30), Format::Jpeg, None);
+    let est = ask(&mut tool).unwrap();
+    answer(&mut tool, est.ticket, Err("JPEG 最大 65535×65535".into()));
+    let shown = text(&tool, SIZE);
+    assert!(
+        shown.contains("存不成") && shown.contains("65535"),
+        "{shown}"
+    );
+    assert_eq!(tool.form.button_enabled("save"), Some(false));
+    // 换一种格式就好了（新的结果回来之前保存键先放开）
+    choose(&mut tool, png());
+    assert_eq!(tool.form.button_enabled("save"), Some(true));
+}
+
+#[test]
+fn changes_that_leave_the_file_alone_need_no_new_measurement() {
+    let mut tool = open_with(tagged(40, 30), Format::Png, None);
+    let est = ask(&mut tool).unwrap();
+    answer(&mut tool, est.ticket, sized(100));
+    // PNG 没有质量可调：拖滑块不改变文件
+    set_quality(&mut tool, 20.0);
+    assert!(ask(&mut tool).is_none());
+    // 换回 PNG 不必重量；换到别的格式才要
+    choose(&mut tool, jpeg());
+    assert!(ask(&mut tool).is_some());
+}
+
+fn toggle_preview(tool: &mut Tool, on: bool) {
+    tool.form.set_checked(PREVIEW, on);
+    tool.on_event(Event::Changed(PREVIEW));
+}
+
+#[test]
+fn switching_the_preview_on_measures_again_only_if_there_is_none_yet() {
+    let prefs = ExportPrefs {
+        preview: false,
+        ..ExportPrefs::default()
+    };
+    let mut tool = open(tagged(40, 30), 0, Format::Jpeg, None, &prefs);
+    let est = ask(&mut tool).unwrap();
+    assert!(!est.preview, "上次关着预览，这次就不解码");
+    answer(&mut tool, est.ticket, sized(100));
+    // 打开预览：手头没有预览，要量一遍把它补上
+    toggle_preview(&mut tool, true);
+    let again = ask(&mut tool).expect("要补预览");
+    assert!(again.preview);
+    let lossy = Ok(Measured {
+        bytes: 100,
+        preview: Some(picture::blank(40, 30)),
+        cut: None,
+        quality: None,
+    });
+    answer(&mut tool, again.ticket, lossy);
+    // 有了预览之后，开开关关都不用再量
+    toggle_preview(&mut tool, false);
+    assert!(ask(&mut tool).is_none());
+    toggle_preview(&mut tool, true);
+    assert!(ask(&mut tool).is_none());
+    assert!(state_of(&tool).preview(&tool.form).is_some());
+}
+
+#[test]
+fn the_preview_picture_follows_the_format_and_the_switch() {
+    let mut tool = open_with(tagged(40, 30), Format::Jpeg, None);
+    let est = ask(&mut tool).unwrap();
+    let lossy = Ok(Measured {
+        bytes: 10,
+        preview: Some(picture::blank(40, 30)),
+        cut: None,
+        quality: None,
+    });
+    assert!(answer(&mut tool, est.ticket, lossy));
+    let has_preview = |tool: &Tool| state_of(tool).preview(&tool.form).is_some();
+    assert!(has_preview(&tool));
+    // 质量刚变、新结果没回来：接着显示上一次的
+    set_quality(&mut tool, 40.0);
+    assert!(has_preview(&tool));
+    // 关掉预览 → 看原图
+    tool.form.set_checked(PREVIEW, false);
+    tool.on_event(Event::Changed(PREVIEW));
+    assert!(!has_preview(&tool));
+    tool.form.set_checked(PREVIEW, true);
+    tool.on_event(Event::Changed(PREVIEW));
+    assert!(has_preview(&tool));
+    // 换了格式：旧格式的预览不能留在画面上
+    choose(&mut tool, png());
+    assert!(!has_preview(&tool));
+}
+
+#[test]
+fn saving_hands_over_the_format_the_options_and_the_prefs() {
+    let mut tool = open_with(tagged(40, 30), Format::Jpeg, None);
+    set_quality(&mut tool, 72.0);
+    let Outcome::SaveTo(choice) = tool.on_event(Event::Button("save")) else {
+        panic!("应该交出选择");
+    };
+    assert_eq!(choice.format, Format::Jpeg);
+    assert_eq!(choice.opts.jpeg_quality, 72);
+    let meta = choice.opts.meta.expect("勾着保留，图里也有");
+    assert_eq!(meta.exif, Some(vec![1, 2, 3]));
+    assert_eq!(
+        choice.prefs,
+        ExportPrefs {
+            quality: 72,
+            jpeg: JpegPrefs::default(),
+            keep_metadata: true,
+            preview: true,
+            lossless: true,
+        }
+    );
+    // 不动 JPEG 的几项，交出去的就是普通的编码参数
+    assert_eq!(choice.opts.jpeg_sampling, Sampling::Auto);
+    assert!(!choice.opts.jpeg_progressive);
+    assert_eq!(choice.opts.jpeg_max_bytes, None);
+}
+
+#[test]
+fn metadata_is_not_handed_over_when_unchecked_or_unsupported() {
+    let mut tool = open_with(tagged(40, 30), Format::Jpeg, None);
+    tool.form.set_checked(META, false);
+    let Outcome::SaveTo(unchecked) = tool.on_event(Event::Button("save")) else {
+        panic!("应该交出选择");
+    };
+    assert!(unchecked.opts.meta.is_none());
+    assert!(!unchecked.prefs.keep_metadata, "记下“不保留”");
+    // 勾着、但 BMP 装不下：不交；记下的还是勾着
+    let mut tool = open_with(tagged(40, 30), Format::Bmp, None);
+    let Outcome::SaveTo(bmp) = tool.on_event(Event::Button("save")) else {
+        panic!("应该交出选择");
+    };
+    assert!(bmp.opts.meta.is_none());
+    assert!(bmp.prefs.keep_metadata);
+}
+
+#[test]
+fn the_jpeg_quality_is_remembered_even_when_saving_as_something_else() {
+    let mut tool = open_with(tagged(40, 30), Format::Jpeg, None);
+    set_quality(&mut tool, 33.0);
+    choose(&mut tool, png());
+    let Outcome::SaveTo(choice) = tool.on_event(Event::Button("save")) else {
+        panic!("应该交出选择");
+    };
+    assert_eq!(choice.format, Format::Png);
+    assert_eq!(choice.prefs.quality, 33);
+}
+
+#[test]
+fn cancel_and_escape_both_abandon_the_save() {
+    let mut tool = open_with(tagged(40, 30), Format::Png, None);
+    assert!(matches!(
+        tool.on_event(Event::Button("cancel")),
+        Outcome::Abandon
+    ));
+    let ev = tool.form.key(Key::Escape, Mods { shift: false });
+    assert!(matches!(tool.on_event(ev), Outcome::Abandon));
+}
+
+#[test]
+fn enter_saves_without_touching_the_mouse() {
+    let mut tool = open_with(tagged(40, 30), Format::Png, None);
+    let ev = tool.form.key(Key::Enter, Mods { shift: false });
+    assert!(matches!(tool.on_event(ev), Outcome::SaveTo(_)));
+}
+
+#[test]
+fn animations_say_which_frame_is_saved_unless_the_format_keeps_them_all() {
+    let frame = |argb: u32| Frame {
+        bmp: Bitmap::from_argb(6, 4, vec![argb; 24], true),
+        delay: Duration::from_millis(50),
+    };
+    let anim = Arc::new(Picture::from_decoded(Decoded::of(
+        vec![frame(0xFFFF0000), frame(0xFF00FF00), frame(0xFF0000FF)],
+        "TEST",
+        None,
+    )));
+    let mut tool = open(anim, 1, Format::Png, None, &ExportPrefs::default());
+    assert_eq!(text(&tool, ABOUT), "6 × 4 像素 · 3 帧动画");
+    assert_eq!(text(&tool, NOTE), "只保存当前这一帧（第 2 帧）");
+    #[cfg(feature = "gif")]
+    {
+        let gif = Format::ALL.iter().position(|&f| f == Format::Gif).unwrap();
+        choose(&mut tool, gif);
+        assert!(!text(&tool, NOTE).contains("这一帧"));
+        // 量的是整段动画
+        let est = ask(&mut tool).unwrap();
+        let measured = est.run().unwrap();
+        assert_eq!(measured.preview.unwrap().frames.len(), 3);
+    }
+    #[cfg(not(feature = "gif"))]
+    let _ = &mut tool;
+}
+
+#[test]
+fn a_real_measurement_matches_what_saving_writes() {
+    let pic = tagged(64, 48);
+    let mut tool = open_with(pic.clone(), Format::Jpeg, None);
+    set_quality(&mut tool, 55.0);
+    let est = ask(&mut tool).unwrap();
+    let measured = est.run().unwrap();
+    let Outcome::SaveTo(choice) = tool.on_event(Event::Button("save")) else {
+        panic!("应该交出选择");
+    };
+    let written = encode::encode_picture(&pic, 0, choice.format, &choice.opts)
+        .unwrap()
+        .bytes;
+    assert_eq!(measured.bytes, written.len() as u64);
+    assert!(answer(&mut tool, est.ticket, Ok(measured)));
+    assert!(text(&tool, SIZE).contains(&human_size(written.len() as u64)));
+}
+
+// ——— JPEG 的大小上限、采样与渐进式 ———
+
+fn set_limit(tool: &mut Tool, kb: i64) {
+    tool.form.set_number(LIMIT, kb);
+    tool.on_event(Event::Changed(LIMIT));
+}
+
+fn set_sampling(tool: &mut Tool, sampling: Sampling) {
+    let k = Sampling::ALL.iter().position(|&s| s == sampling).unwrap();
+    tool.form.set_selected(SAMPLING, k);
+    tool.on_event(Event::Changed(SAMPLING));
+}
+
+fn set_progressive(tool: &mut Tool, on: bool) {
+    tool.form.set_checked(PROGRESSIVE, on);
+    tool.on_event(Event::Changed(PROGRESSIVE));
+}
+
+/// 一张满是杂点的图：JPEG 压出来的大小随质量差得很远，上限才有的找。
+fn noisy(w: usize, h: usize) -> Arc<Picture> {
+    let mut seed = 12_345_u32;
+    let px = (0..w * h)
+        .map(|_| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            0xFF00_0000 | (seed >> 8)
+        })
+        .collect();
+    Arc::new(Picture::from_decoded(Decoded::of(
+        vec![Frame {
+            bmp: Bitmap::from_argb(w, h, px, true),
+            delay: Duration::ZERO,
+        }],
+        "TEST",
+        None,
+    )))
+}
+
+#[test]
+fn the_jpeg_rows_are_only_for_recompressing_to_jpeg() {
+    let rows = [QUALITY, LIMIT, SAMPLING, PROGRESSIVE];
+    let mut tool = open_with(tagged(40, 30), Format::Jpeg, None);
+    assert!(rows.iter().all(|&row| tool.form.field_enabled(row)));
+    choose(&mut tool, png());
+    assert!(rows.iter().all(|&row| !tool.form.field_enabled(row)));
+    choose(&mut tool, jpeg());
+    assert!(rows.iter().all(|&row| tool.form.field_enabled(row)));
+    // 它们和质量一样，夹在格式与“保留 EXIF”之间
+    assert_eq!(LIMIT, QUALITY + 1);
+    assert_eq!(META, PROGRESSIVE + 1);
+}
+
+#[test]
+fn the_jpeg_options_are_handed_over_and_remembered() {
+    let mut tool = open_with(tagged(40, 30), Format::Jpeg, None);
+    set_limit(&mut tool, 150);
+    set_sampling(&mut tool, Sampling::Quarter);
+    set_progressive(&mut tool, true);
+    let choice = save_choice(&mut tool);
+    assert_eq!(choice.opts.jpeg_max_bytes, Some(150 * 1024));
+    assert_eq!(choice.opts.jpeg_sampling, Sampling::Quarter);
+    assert!(choice.opts.jpeg_progressive);
+    let remembered = JpegPrefs {
+        sampling: Sampling::Quarter,
+        progressive: true,
+        max_kb: 150,
+    };
+    assert_eq!(choice.prefs.jpeg, remembered);
+    // 存成 PNG：这些不递给编码器，偏好照记（回头再存 JPEG 还在）
+    choose(&mut tool, png());
+    let other = save_choice(&mut tool);
+    assert_eq!(other.opts.jpeg_max_bytes, None);
+    assert_eq!(other.opts.jpeg_sampling, Sampling::Auto);
+    assert!(!other.opts.jpeg_progressive);
+    assert_eq!(other.prefs.jpeg, remembered);
+}
+
+#[test]
+fn the_remembered_jpeg_options_decide_the_starting_state() {
+    let prefs = ExportPrefs {
+        jpeg: JpegPrefs {
+            sampling: Sampling::Half,
+            progressive: true,
+            max_kb: 80,
+        },
+        ..ExportPrefs::default()
+    };
+    let tool = open(tagged(40, 30), 0, Format::Jpeg, None, &prefs);
+    assert_eq!(tool.form.number(LIMIT), 80);
+    assert_eq!(Sampling::ALL[tool.form.selected(SAMPLING)], Sampling::Half);
+    assert!(tool.form.checked(PROGRESSIVE));
+    // 什么都没记过：不限大小、自动采样、基线
+    let fresh = open_with(tagged(40, 30), Format::Jpeg, None);
+    assert_eq!(fresh.form.number(LIMIT), 0);
+    assert_eq!(fresh.form.selected(SAMPLING), 0);
+    assert!(!fresh.form.checked(PROGRESSIVE));
+}
+
+#[test]
+fn every_jpeg_option_changes_the_file_so_it_is_measured_again() {
+    let mut tool = open_with(tagged(40, 30), Format::Jpeg, None);
+    let est = ask(&mut tool).unwrap();
+    assert!(answer(&mut tool, est.ticket, sized(5000)));
+    assert!(ask(&mut tool).is_none());
+    set_progressive(&mut tool, true);
+    let second = ask(&mut tool).expect("渐进式改了文件");
+    assert!(second.opts.jpeg_progressive);
+    answer(&mut tool, second.ticket, sized(4800));
+    set_sampling(&mut tool, Sampling::Half);
+    let third = ask(&mut tool).expect("采样改了文件");
+    assert_eq!(third.opts.jpeg_sampling, Sampling::Half);
+    answer(&mut tool, third.ticket, sized(4900));
+    set_limit(&mut tool, 3);
+    let fourth = ask(&mut tool).expect("大小上限改了文件");
+    assert_eq!(fourth.opts.jpeg_max_bytes, Some(3 * 1024));
+    answer(&mut tool, fourth.ticket, sized(3000));
+    assert!(ask(&mut tool).is_none());
+    // 存成 PNG 用不上这些：改了也不必再量
+    choose(&mut tool, png());
+    let png_est = ask(&mut tool).expect("换了格式要量");
+    answer(&mut tool, png_est.ticket, sized(900));
+    set_progressive(&mut tool, false);
+    set_limit(&mut tool, 0);
+    set_sampling(&mut tool, Sampling::Full);
+    assert!(ask(&mut tool).is_none());
+}
+
+#[test]
+fn the_quality_the_limit_settled_on_is_shown_with_the_size() {
+    let shown = |quality: Option<u8>, bytes: u64, limit_kb: i64| {
+        let mut tool = open_with(tagged(40, 30), Format::Jpeg, Some(1_000_000));
+        if limit_kb > 0 {
+            set_limit(&mut tool, limit_kb);
+        }
+        let est = ask(&mut tool).unwrap();
+        let measured = Ok(Measured {
+            bytes,
+            preview: None,
+            cut: None,
+            quality,
+        });
+        answer(&mut tool, est.ticket, measured);
+        text(&tool, SIZE)
+    };
+    let fitted = shown(Some(73), 190_000, 200);
+    assert!(
+        fitted.starts_with(&format!("保存后  {}（质量 73）", human_size(190_000))),
+        "{fitted}"
+    );
+    // 压到最低还是超了，要明说，免得人以为上限守住了
+    let hopeless = shown(Some(1), 300_000, 200);
+    assert!(hopeless.contains("（质量 1，仍超出上限）"), "{hopeless}");
+    // 没设上限：和从前一样，只有大小
+    let plain = shown(None, 190_000, 0);
+    assert!(!plain.contains("质量"), "{plain}");
+    for t in [&fitted, &hopeless, &plain] {
+        assert_eq!(t.lines().count(), 2, "两行高度不变：{t}");
+        assert!(t.contains("原文件"), "{t}");
+    }
+}
+
+#[test]
+fn a_real_measurement_under_a_limit_matches_what_saving_writes() {
+    let pic = noisy(160, 120);
+    let mut tool = open_with(pic.clone(), Format::Jpeg, None);
+    set_limit(&mut tool, 12);
+    set_sampling(&mut tool, Sampling::Quarter);
+    set_progressive(&mut tool, true);
+    let est = ask(&mut tool).unwrap();
+    let measured = est.run().unwrap();
+    let quality = measured
+        .quality
+        .expect("设了上限，量出来的结果带着实际的质量");
+    assert!(measured.bytes <= 12 * 1024, "{} 字节", measured.bytes);
+    assert!(quality < 90, "杂点图在质量 90 下远超 12 KB：{quality}");
+    let choice = save_choice(&mut tool);
+    let written = encode::encode_picture(&pic, 0, choice.format, &choice.opts).unwrap();
+    assert_eq!(measured.bytes, written.bytes.len() as u64);
+    assert_eq!(written.quality, measured.quality);
+    assert!(answer(&mut tool, est.ticket, Ok(measured)));
+    assert!(text(&tool, SIZE).contains(&format!("（质量 {quality}）")));
+    // 预览的画面就是按这个质量压出来的
+    assert!(state_of(&tool).preview(&tool.form).is_some());
+}
+
+// ——— 无损保存 ———
+
+/// 有“无损保存”那一行时，各字段的位置。
+const LOSSLESS: usize = 2;
+const L_QUALITY: usize = Rows::new(true).quality;
+const L_LIMIT: usize = Rows::new(true).jpeg;
+const L_META: usize = Rows::new(true).meta;
+const L_PREVIEW: usize = Rows::new(true).preview;
+const L_SIZE: usize = Rows::new(true).size;
+const L_NOTE: usize = Rows::new(true).note;
+
+/// 一张像是从 JPEG 文件打开的图（来源只记着个名字，面板自己不去读它）。
+fn from_jpeg(w: usize, h: usize) -> Arc<Picture> {
+    let mut pic = picture::blank(w, h);
+    pic.meta = Arc::new(Metadata {
+        exif: Some(vec![1, 2, 3]),
+        icc: None,
+    });
+    pic.origin = Origin::new(
+        &Source::file("photo.jpg"),
+        Some((SystemTime::UNIX_EPOCH, 1)),
+        1,
+    );
+    Arc::new(pic)
+}
+
+fn save_choice(tool: &mut Tool) -> Choice {
+    let Outcome::SaveTo(choice) = tool.on_event(Event::Button("save")) else {
+        panic!("应该交出选择");
+    };
+    choice
+}
+
+fn set_lossless(tool: &mut Tool, on: bool) {
+    tool.form.set_checked(LOSSLESS, on);
+    tool.on_event(Event::Changed(LOSSLESS));
+}
+
+#[test]
+fn only_a_picture_that_came_from_a_jpeg_has_the_lossless_row() {
+    let plain = open_with(tagged(40, 30), Format::Jpeg, None);
+    assert_eq!(state_of(&plain).rows, Rows::new(false));
+    let tool = open_with(from_jpeg(40, 30), Format::Jpeg, None);
+    assert_eq!(state_of(&tool).rows, Rows::new(true));
+    assert!(tool.form.checked(LOSSLESS), "默认就是无损");
+    assert!(tool.form.field_enabled(LOSSLESS));
+}
+
+#[test]
+fn lossless_saving_switches_off_what_only_recompression_needs() {
+    let mut tool = open_with(from_jpeg(40, 30), Format::Jpeg, None);
+    assert!(
+        !tool.form.field_enabled(L_QUALITY),
+        "不重新压缩，没有质量可调"
+    );
+    assert!(!tool.form.field_enabled(L_META), "元数据一律原样带走");
+    assert!(!tool.form.field_enabled(L_PREVIEW), "画面一个像素不变");
+    let jpeg_rows = L_LIMIT..L_LIMIT + jpeg_rows::ROWS;
+    assert!(jpeg_rows.clone().all(|row| !tool.form.field_enabled(row)));
+    // 取消勾选：回到重新压缩
+    set_lossless(&mut tool, false);
+    assert!(jpeg_rows.clone().all(|row| tool.form.field_enabled(row)));
+    assert!(tool.form.field_enabled(L_QUALITY));
+    assert!(tool.form.field_enabled(L_META));
+    assert!(tool.form.field_enabled(L_PREVIEW));
+    // 换成别的格式：这一项用不上
+    set_lossless(&mut tool, true);
+    choose(&mut tool, png());
+    assert!(!tool.form.field_enabled(LOSSLESS));
+    assert!(!tool.form.field_enabled(L_QUALITY));
+    assert!(tool.form.field_enabled(L_META), "PNG 装得下，可以保留");
+}
+
+#[test]
+fn a_lossless_measurement_goes_back_to_the_original_file_and_ignores_quality() {
+    let mut tool = open_with(from_jpeg(40, 30), Format::Jpeg, None);
+    let est = ask(&mut tool).unwrap();
+    assert!(est.opts.lossless);
+    assert!(!est.preview, "画面本来就一个像素不变，没有预览可看");
+    assert!(est.opts.meta.is_none(), "元数据由原文件带，不走编码器");
+    answer(&mut tool, est.ticket, sized(5000));
+    // 质量与它无关：值变了，文件也不会变，不必重新量
+    tool.form.set_slider(L_QUALITY, 20.0);
+    tool.on_event(Event::Changed(L_QUALITY));
+    assert!(ask(&mut tool).is_none());
+    assert!(text(&tool, L_SIZE).contains(&human_size(5000)));
+}
+
+#[test]
+fn saving_hands_over_the_lossless_flag_and_remembers_the_preference() {
+    let mut tool = open_with(from_jpeg(40, 30), Format::Jpeg, None);
+    let choice = save_choice(&mut tool);
+    assert_eq!(choice.format, Format::Jpeg);
+    assert!(choice.opts.lossless && choice.prefs.lossless);
+    // 取消勾选：交出的是重新压缩，偏好记下“不要无损”
+    set_lossless(&mut tool, false);
+    let lossy = save_choice(&mut tool);
+    assert!(!lossy.opts.lossless && !lossy.prefs.lossless);
+    // 存成别的格式：不无损；勾选原样记着
+    set_lossless(&mut tool, true);
+    choose(&mut tool, png());
+    let other = save_choice(&mut tool);
+    assert!(!other.opts.lossless);
+    assert!(other.prefs.lossless);
+}
+
+#[test]
+fn the_remembered_preference_decides_the_starting_state() {
+    let prefs = ExportPrefs {
+        lossless: false,
+        ..ExportPrefs::default()
+    };
+    let tool = open(from_jpeg(40, 30), 0, Format::Jpeg, None, &prefs);
+    assert!(!tool.form.checked(LOSSLESS));
+    assert!(tool.form.field_enabled(L_QUALITY));
+    // 没有这一行的图碰不到它：偏好原样带回去
+    for remembered in [true, false] {
+        let prefs = ExportPrefs {
+            lossless: remembered,
+            ..ExportPrefs::default()
+        };
+        let mut tool = open(tagged(40, 30), 0, Format::Jpeg, None, &prefs);
+        let choice = save_choice(&mut tool);
+        assert!(!choice.opts.lossless);
+        assert_eq!(choice.prefs.lossless, remembered);
+    }
+}
+
+#[test]
+fn when_lossless_fails_it_falls_back_to_recompression_and_says_why() {
+    let mut tool = open_with(from_jpeg(40, 30), Format::Jpeg, None);
+    let est = ask(&mut tool).unwrap();
+    assert!(est.opts.lossless);
+    assert!(answer(
+        &mut tool,
+        est.ticket,
+        Err("原文件已被改动或移走".into())
+    ));
+    // 不堵死：保存键照样能按，只是改成了重新压缩
+    assert_eq!(tool.form.button_enabled("save"), Some(true));
+    assert!(!tool.form.checked(LOSSLESS));
+    assert!(
+        !tool.form.field_enabled(LOSSLESS),
+        "这一回做不成，别再让人勾"
+    );
+    assert!(tool.form.field_enabled(L_QUALITY));
+    let note = text(&tool, L_NOTE);
+    assert!(note.contains("无法无损保存"), "{note}");
+    assert!(note.contains("原文件已被改动或移走"), "{note}");
+    assert_eq!(note.lines().count(), 2);
+    // 接着按重新压缩去量
+    let again = ask(&mut tool).expect("改成了重新压缩，要重新量");
+    assert!(!again.opts.lossless);
+    // 说明跟着格式走：换成 PNG 就不必再提这件事
+    choose(&mut tool, png());
+    assert!(!text(&tool, L_NOTE).contains("无法无损保存"));
+    choose(&mut tool, jpeg());
+    // 用户的偏好不因此丢掉：是文件的问题，不是用户不想要无损
+    let choice = save_choice(&mut tool);
+    assert!(!choice.opts.lossless);
+    assert!(choice.prefs.lossless);
+}
+
+#[test]
+fn the_cut_edges_are_reported_in_the_note() {
+    let note_after = |cut: Option<(usize, usize)>| {
+        let mut tool = open_with(from_jpeg(40, 30), Format::Jpeg, None);
+        let est = ask(&mut tool).unwrap();
+        let measured = Ok(Measured {
+            bytes: 100,
+            preview: None,
+            cut,
+            quality: None,
+        });
+        answer(&mut tool, est.ticket, measured);
+        text(&tool, L_NOTE)
+    };
+    assert!(note_after(Some((13, 0))).contains("宽会少 13 像素"));
+    assert!(note_after(Some((0, 5))).contains("高会少 5 像素"));
+    let both = note_after(Some((3, 4)));
+    assert!(both.contains("宽少 3") && both.contains("高少 4"), "{both}");
+    let none = note_after(None);
+    assert!(!none.contains("为保持无损"), "{none}");
+}
+
+#[test]
+fn the_note_keeps_its_height_whatever_the_state() {
+    let mut tool = open_with(from_jpeg(40, 30), Format::Jpeg, None);
+    assert_eq!(text(&tool, L_NOTE).lines().count(), 2);
+    for index in 0..Format::ALL.len() {
+        choose(&mut tool, index);
+        assert_eq!(text(&tool, L_NOTE).lines().count(), 2, "格式 {index}");
+    }
+    // 没有无损那一行的面板：还是一行（只有提醒才有字）
+    let plain = open_with(tagged(40, 30), Format::Jpeg, None);
+    assert_eq!(text(&plain, NOTE).lines().count(), 0);
+}
+
+#[test]
+fn a_real_lossless_measurement_matches_what_saving_writes_and_reports_the_cut() {
+    let dir = std::env::temp_dir().join(format!("imago-export-lossless-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("odd.jpg");
+    let bytes = include_bytes!("../../../../tests/lossless/b420-61x45.jpg");
+    std::fs::write(&path, bytes).unwrap();
+    let pic = Picture::load(&Source::file(&path)).expect("能打开");
+    // 61 不是 16 的倍数：左右翻转要把右边不满一块的 13 列切掉
+    let flipped = Arc::new(EditOp::FlipH.apply_to(&pic));
+
+    let mut tool = open_with(flipped.clone(), Format::Jpeg, Some(bytes.len() as u64));
+    let est = ask(&mut tool).unwrap();
+    let measured = est.run().unwrap();
+    assert_eq!(measured.cut, Some((13, 0)));
+    let choice = save_choice(&mut tool);
+    assert!(choice.opts.lossless);
+    let written = encode::encode_picture(&flipped, 0, choice.format, &choice.opts)
+        .unwrap()
+        .bytes;
+    assert_eq!(measured.bytes, written.len() as u64);
+    assert!(answer(&mut tool, est.ticket, Ok(measured)));
+    assert!(text(&tool, L_NOTE).contains("宽会少 13 像素"));
+
+    // 原文件被换掉之后再量：说明白原因，改成重新压缩，不卡死
+    std::thread::sleep(Duration::from_millis(30));
+    std::fs::write(&path, [0u8; 10]).unwrap();
+    let mut tool = open_with(flipped, Format::Jpeg, None);
+    let est = ask(&mut tool).unwrap();
+    let Err(why) = est.run() else {
+        panic!("原文件已经换了，不该量得出来");
+    };
+    assert!(why.contains("改动"), "{why}");
+    assert!(answer(&mut tool, est.ticket, Err(why)));
+    assert!(text(&tool, L_NOTE).contains("无法无损保存"));
+    assert_eq!(tool.form.button_enabled("save"), Some(true));
+    let _ = std::fs::remove_dir_all(&dir);
+}

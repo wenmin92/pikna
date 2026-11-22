@@ -70,7 +70,7 @@ fn save_picture(
     path: &Path,
     before_replace: impl FnOnce(&Path) -> io::Result<()>,
 ) -> Result<Written, String> {
-    let Encoded { bytes, cut } = encode::encode_picture(pic, frame, format, opts)?;
+    let Encoded { bytes, cut, .. } = encode::encode_picture(pic, frame, format, opts)?;
     encode::write_file_with(path, &bytes, before_replace).map_err(|e| e.to_string())?;
     Ok(Written {
         bytes: bytes.len() as u64,

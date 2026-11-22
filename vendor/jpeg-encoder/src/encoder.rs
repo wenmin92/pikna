@@ -3,7 +3,7 @@ use crate::huffman::{CodingClass, HuffmanTable};
 use crate::image_buffer::*;
 use crate::marker::Marker;
 use crate::quantization::{QuantizationTable, QuantizationTableType};
-use crate::writer::{JfifWrite, JfifWriter, ZIGZAG};
+use crate::writer::{JfifWrite, JfifWriter, MAX_EOB_RUN, ZIGZAG, eob_run_class};
 use crate::{EncodingError, PixelDensity};
 
 use alloc::vec;
@@ -1061,23 +1061,28 @@ impl<W: JfifWrite> Encoder<W> {
                 let restart_interval = self.restart_interval.unwrap_or(0);
                 let mut restarts = 0;
                 let mut restarts_to_go = restart_interval;
+                let ac_table = &self.huffman_tables[component.ac_huffman_table as usize].1;
+                // imago patch: with optimized tables (which have the EOBn symbols), runs of blocks
+                // with nothing in this band are written as one EOB run
+                let mut eobrun = 0u16;
 
                 self.writer
                     .write_scan_header(&[component], Some((start as u8, end as u8 - 1)))?;
 
                 for block in &blocks[i] {
                     if restart_interval > 0 && restarts_to_go == 0 {
+                        self.writer.write_eobrun(&mut eobrun, ac_table)?;
                         self.writer.finalize_bit_buffer()?;
                         self.writer
                             .write_marker(Marker::RST((restarts % 8) as u8))?;
                     }
 
-                    self.writer.write_ac_block(
-                        block,
-                        start,
-                        end,
-                        &self.huffman_tables[component.ac_huffman_table as usize].1,
-                    )?;
+                    if self.optimize_huffman_table {
+                        self.writer
+                            .write_ac_band(block, start, end, ac_table, &mut eobrun)?;
+                    } else {
+                        self.writer.write_ac_block(block, start, end, ac_table)?;
+                    }
 
                     if restart_interval > 0 {
                         if restarts_to_go == 0 {
@@ -1089,6 +1094,7 @@ impl<W: JfifWrite> Encoder<W> {
                     }
                 }
 
+                self.writer.write_eobrun(&mut eobrun, ac_table)?;
                 self.writer.finalize_bit_buffer()?;
             }
         }
@@ -1293,30 +1299,17 @@ impl<W: JfifWrite> Encoder<W> {
 
                             debug_assert!(!blocks[i].is_empty());
 
-                            for block in &blocks[i] {
-                                let mut zero_run = 0;
-
-                                for &value in &block.data[start..end] {
-                                    if value == 0 {
-                                        zero_run += 1;
-                                    } else {
-                                        while zero_run > 15 {
-                                            ac_freq[0xF0] += 1;
-                                            zero_run -= 16;
-                                        }
-                                        let num_bits = get_num_bits(value);
-                                        let symbol = (zero_run << 4) | num_bits;
-
-                                        ac_freq[symbol as usize] += 1;
-
-                                        zero_run = 0;
-                                    }
+                            // imago patch: count what `write_ac_band` writes, EOB runs included
+                            // (the run is cut at every restart marker, like in the writer)
+                            let restart_interval = usize::from(self.restart_interval.unwrap_or(0));
+                            let mut eobrun = 0u16;
+                            for (n, block) in blocks[i].iter().enumerate() {
+                                if restart_interval > 0 && n > 0 && n % restart_interval == 0 {
+                                    count_eobrun(&mut ac_freq, &mut eobrun);
                                 }
-
-                                if zero_run > 0 {
-                                    ac_freq[0] += 1;
-                                }
+                                count_ac_band(&mut ac_freq, &block.data[start..end], &mut eobrun);
                             }
+                            count_eobrun(&mut ac_freq, &mut eobrun);
                         }
                     } else {
                         for block in &blocks[i] {
@@ -1355,6 +1348,44 @@ impl<W: JfifWrite> Encoder<W> {
                 HuffmanTable::new_optimized(ac_freq),
             );
         }
+    }
+}
+
+/// imago patch: count the symbols `JfifWriter::write_ac_band` writes for one block of a
+/// progressive AC scan (`band` is the block's coefficients in the scan's spectral range).
+fn count_ac_band(freq: &mut [u32; 257], band: &[i16], eobrun: &mut u16) {
+    let Some(last) = band.iter().rposition(|&v| v != 0) else {
+        *eobrun += 1;
+        if *eobrun == MAX_EOB_RUN {
+            count_eobrun(freq, eobrun);
+        }
+        return;
+    };
+    count_eobrun(freq, eobrun);
+    let mut zero_run = 0;
+    for &value in &band[..=last] {
+        if value == 0 {
+            zero_run += 1;
+        } else {
+            while zero_run > 15 {
+                freq[0xF0] += 1;
+                zero_run -= 16;
+            }
+            let symbol = (zero_run << 4) | get_num_bits(value);
+            freq[symbol as usize] += 1;
+            zero_run = 0;
+        }
+    }
+    if last + 1 < band.len() {
+        *eobrun = 1;
+    }
+}
+
+/// imago patch: count the EOBn symbol of the pending EOB run (see `JfifWriter::write_eobrun`).
+fn count_eobrun(freq: &mut [u32; 257], eobrun: &mut u16) {
+    if *eobrun > 0 {
+        freq[usize::from(eob_run_class(*eobrun)) << 4] += 1;
+        *eobrun = 0;
     }
 }
 

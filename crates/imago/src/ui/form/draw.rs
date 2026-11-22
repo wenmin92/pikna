@@ -177,7 +177,7 @@ impl Form {
             // 光标
             c.fill_rect(b.x + pad + w + 1, ty + 1, 1, u(lh - 2), ACCENT);
         }
-        if !n.suffix.is_empty() {
+        if !n.suffix.is_empty() && !n.shows_zero() {
             let sw = text.width(n.suffix, em);
             text.draw(c, b.right() - pad - sw, ty, n.suffix, em, MUTED);
         }

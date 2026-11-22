@@ -132,15 +132,24 @@ pub struct Number {
     pub max: i64,
     pub value: i64,
     pub suffix: &'static str,
+    /// 值为 0 时框里改写成的字（“不限”这类：0 在这里是“没有限制”）；空串就照常写 0。
+    pub zero: &'static str,
     edit: Option<Edit>,
 }
 
 impl Number {
     /// 框里显示的文字：输入到一半时是正在输入的内容。
     pub fn shown(&self) -> String {
-        self.edit
-            .as_ref()
-            .map_or_else(|| self.value.to_string(), |e| e.buf.clone())
+        match &self.edit {
+            Some(e) => e.buf.clone(),
+            None if self.shows_zero() => self.zero.to_string(),
+            None => self.value.to_string(),
+        }
+    }
+
+    /// 框里写的是 [`Number::zero`] 那句话，而不是一个数（此时数的单位也就不必写了）。
+    pub fn shows_zero(&self) -> bool {
+        self.edit.is_none() && self.value == 0 && !self.zero.is_empty()
     }
 
     pub fn editing(&self) -> bool {
@@ -269,8 +278,17 @@ impl Field {
             max,
             value: value.clamp(min, max),
             suffix,
+            zero: "",
             edit: None,
         })
+    }
+
+    /// 数字框的值为 0 时显示 `text`（见 [`Number::zero`]）；别的字段原样返回。
+    pub fn with_zero(mut self, text: &'static str) -> Field {
+        if let Field::Number(n) = &mut self {
+            n.zero = text;
+        }
+        self
     }
 
     pub fn choice(label: &'static str, options: &[&str], selected: usize) -> Field {

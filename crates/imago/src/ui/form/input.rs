@@ -173,8 +173,12 @@ impl Form {
                 };
             }
             Key::Backspace | Key::Delete => {
-                let shown = n.shown();
-                let e = n.edit.get_or_insert(Edit { buf: shown, before });
+                // 从数字改起（框里写着“不限”之类的话时，改的也是它背后的 0）
+                let digits = n.value.to_string();
+                let e = n.edit.get_or_insert(Edit {
+                    buf: digits,
+                    before,
+                });
                 if key == Key::Delete {
                     e.buf.clear();
                 } else {

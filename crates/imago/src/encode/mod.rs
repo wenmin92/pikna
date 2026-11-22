@@ -134,11 +134,71 @@ impl Format {
     }
 }
 
+/// JPEG 的色度采样：颜色（Cb、Cr）比亮度粗多少。眼睛对颜色的细节不敏感，缩减颜色能让文件
+/// 小一大截；代价是红与蓝、文字与彩色底这类细小的彩边会发糊。
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Sampling {
+    /// 质量低于 90 用 4:2:0，否则 4:4:4（多数编码器的做法）。
+    #[default]
+    Auto,
+    /// 4:4:4：颜色一点不缩减。
+    Full,
+    /// 4:2:2：颜色的宽度减半。
+    Half,
+    /// 4:2:0：颜色的宽、高都减半，文件最小。
+    Quarter,
+}
+
+impl Sampling {
+    /// 面板上选项的顺序。
+    pub const ALL: [Sampling; 4] = [
+        Sampling::Auto,
+        Sampling::Full,
+        Sampling::Half,
+        Sampling::Quarter,
+    ];
+
+    /// 界面上与命令行里的写法。
+    pub fn label(self) -> &'static str {
+        match self {
+            Sampling::Auto => "自动",
+            Sampling::Full => "4:4:4",
+            Sampling::Half => "4:2:2",
+            Sampling::Quarter => "4:2:0",
+        }
+    }
+
+    /// 存进状态文件、命令行里敲的写法（不含冒号，省得转义）。
+    pub fn key(self) -> &'static str {
+        match self {
+            Sampling::Auto => "auto",
+            Sampling::Full => "444",
+            Sampling::Half => "422",
+            Sampling::Quarter => "420",
+        }
+    }
+
+    /// 认 [`Sampling::key`] 的写法，也认带冒号的 `4:4:4` 与中文“自动”；不分大小写。
+    pub fn parse(text: &str) -> Option<Sampling> {
+        let text = text.trim().to_lowercase().replace(':', "");
+        Self::ALL
+            .into_iter()
+            .find(|s| s.key() == text || s.label() == text)
+    }
+}
+
 /// 编码参数。各格式只取自己用得上的。
 #[derive(Clone, Debug, PartialEq)]
 pub struct Options {
-    /// JPEG 质量，1..=100。
+    /// JPEG 质量，1..=100。设了 [`Options::jpeg_max_bytes`] 时这是质量的上限。
     pub jpeg_quality: u8,
+    /// JPEG 的色度采样。
+    pub jpeg_sampling: Sampling,
+    /// 渐进式 JPEG：先出整幅的模糊轮廓，再逐步清晰（网页上边下边看）；文件通常也小几个百分点。
+    pub jpeg_progressive: bool,
+    /// JPEG 文件大小的上限（字节）：在不超出它的前提下取尽量高的质量（不高于 `jpeg_quality`）。
+    /// 连最低质量也超出时照最低质量写，由调用方拿结果的大小去比（见 [`Encoded::quality`]）。
+    pub jpeg_max_bytes: Option<u64>,
     /// 目标格式没有透明度时，透明处叠上这个颜色（`0xRRGGBB`）。
     pub background: u32,
     /// 要随图写进去的 EXIF 与 ICC 配置文件；`None` 就一概不写。
@@ -153,6 +213,9 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             jpeg_quality: 90,
+            jpeg_sampling: Sampling::Auto,
+            jpeg_progressive: false,
+            jpeg_max_bytes: None,
             background: 0xFF_FFFF,
             meta: None,
             lossless: false,
@@ -171,21 +234,31 @@ pub struct Frame<'a> {
 /// 把 `frames` 编码成 `format`。静态格式只取第一帧，要存哪一帧由调用方切片；
 /// 只有 GIF 会写出全部帧。
 pub fn encode(frames: &[Frame<'_>], format: Format, opts: &Options) -> Result<Vec<u8>, String> {
+    encode_frames(frames, format, opts).map(|(bytes, _)| bytes)
+}
+
+/// [`encode`]，另外交回 JPEG 实际用的质量（只有设了 [`Options::jpeg_max_bytes`] 才有）。
+fn encode_frames(
+    frames: &[Frame<'_>],
+    format: Format,
+    opts: &Options,
+) -> Result<(Vec<u8>, Option<u8>), String> {
     let first = frames.first().ok_or("没有可保存的图像")?;
     let bmp = first.bmp;
     if bmp.w == 0 || bmp.h == 0 {
         return Err("图像尺寸为 0".into());
     }
+    let plain = |bytes: Result<Vec<u8>, String>| bytes.map(|b| (b, None));
     match format {
-        Format::Png => png::encode(bmp, opts),
+        Format::Png => plain(png::encode(bmp, opts)),
         Format::Jpeg => jpeg::encode(bmp, opts),
-        Format::Bmp => bmp::encode(bmp, opts),
+        Format::Bmp => plain(bmp::encode(bmp, opts)),
         #[cfg(feature = "webp")]
-        Format::Webp => webp::encode(bmp, opts),
+        Format::Webp => plain(webp::encode(bmp, opts)),
         #[cfg(feature = "gif")]
-        Format::Gif => gif::encode(frames, opts),
+        Format::Gif => plain(gif::encode(frames, opts)),
         #[cfg(feature = "tiff")]
-        Format::Tiff => tiff::encode(bmp, opts),
+        Format::Tiff => plain(tiff::encode(bmp, opts)),
     }
 }
 
@@ -204,6 +277,9 @@ pub struct Encoded {
     /// 无损保存时，为了让变换不留破绽而切掉的宽、高（像素，按画面上看到的方向，见 [`lossless::Output::cut`]）；
     /// 没切，或者根本不是无损保存，就是 `None`。
     pub cut: Option<(usize, usize)>,
+    /// 设了 JPEG 大小上限（[`Options::jpeg_max_bytes`]）时实际用的质量；不超出上限的最高质量，
+    /// 连 1 也超出就是 1（此时 `bytes` 比上限大）。没设上限，或者不是重新压缩的 JPEG，是 `None`。
+    pub quality: Option<u8>,
 }
 
 /// 一次保存的结果。
@@ -230,6 +306,7 @@ pub fn encode_picture(
         return Ok(Encoded {
             bytes: out.data,
             cut,
+            quality: None,
         });
     }
     let pick = |i: usize| Frame {
@@ -241,8 +318,12 @@ pub fn encode_picture(
     } else {
         vec![pick(frame.min(pic.frames.len().saturating_sub(1)))]
     };
-    let bytes = encode(&frames, format, opts)?;
-    Ok(Encoded { bytes, cut: None })
+    let (bytes, quality) = encode_frames(&frames, format, opts)?;
+    Ok(Encoded {
+        bytes,
+        cut: None,
+        quality,
+    })
 }
 
 /// 写文件：先写同目录下的临时文件再改名，写到一半断电或出错也不会弄坏原有的同名文件。
@@ -289,6 +370,8 @@ pub fn unused_path(dir: &Path, stem: &str, ext: &str) -> PathBuf {
         .expect("总能找到没用过的名字")
 }
 
+#[cfg(test)]
+mod jpeg_options_tests;
 #[cfg(test)]
 mod metadata_tests;
 

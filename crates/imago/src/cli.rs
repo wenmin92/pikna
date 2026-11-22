@@ -15,10 +15,10 @@ use imago_raster::{Adjust, Filter, Fx};
 
 use crate::batch::{self, Conflict, Event, Item, Pool, Summary, Target};
 use crate::codec;
-use crate::config::{self, Settings};
+use crate::config::{self, JpegPrefs, Settings};
 use crate::convert::{Dim, Request, Step};
 use crate::edit::{EditOp, MAX_SIDE};
-use crate::encode::{Format, Options};
+use crate::encode::{Format, Options, Sampling};
 use crate::keymap::{self, Keymap};
 use crate::platform;
 use crate::source::Source;
@@ -44,6 +44,10 @@ convert 的输入可以是文件、文件夹（其中所有图像）或带 * ? �
                         省略则写在输入文件旁边，不会覆盖已有文件，重名就加 (2)
   -f, --format <格式>   png jpg webp gif tif bmp；省略时看 -o 的扩展名，再看输入的格式
   -q, --quality <1-100> JPEG 质量，默认 90
+      --max-size <大小> JPEG 不超过这个大小：写 200k、1.5m 或字节数（k 是 1024 字节）；
+                        在不超过 -q 的前提下取尽量高的质量，质量降到 1 也超出的会提示
+      --sampling <采样> JPEG 色度采样：auto 444 422 420，默认 auto（质量低于 90 用 420）
+      --progressive     JPEG 存成渐进式（先模糊后清晰）
       --overwrite       允许覆盖已有的输出文件
       --skip-existing   输出已存在的就不转了（中断后可以接着转）
       --strip           不带 EXIF 与色彩配置文件（默认会带上，输出格式装得下的话）
@@ -65,6 +69,7 @@ convert 的输入可以是文件、文件夹（其中所有图像）或带 * ? �
 
 示例：
   imago convert photo.png -o photo.jpg -q 85
+  imago convert photo.png -o photo.jpg --max-size 300k --progressive
   imago convert shots\\ -o small\\ --fit 1920 -f jpg --strip
   imago convert *.png --gray --blur 1.5
 ";
@@ -96,6 +101,10 @@ pub struct Job {
     pub target: Target,
     pub format: Option<Format>,
     pub quality: u8,
+    /// JPEG 的色度采样、渐进式、大小上限（字节）；只对输出成 JPEG 的有用。
+    pub sampling: Sampling,
+    pub progressive: bool,
+    pub max_bytes: Option<u64>,
     pub steps: Vec<Step>,
     pub conflict: Conflict,
     /// 不把原图的 EXIF 与色彩配置文件带进输出。
@@ -126,6 +135,45 @@ fn integer(name: &str, text: &str, lo: i64, hi: i64) -> Result<i64, String> {
     } else {
         Err(format!("{name}：{text} 超出范围 {lo}～{hi}"))
     }
+}
+
+/// `200k`、`1.5m`、`150000`：不带单位是字节；k、m 按 1024 算（`kb`、`kib`、`mb`、`mib` 也行，不分大小写）。
+fn parse_size(name: &str, text: &str) -> Result<u64, String> {
+    let lower = text.trim().to_ascii_lowercase();
+    let (digits, unit) = lower.split_at(
+        lower
+            .find(|c: char| !c.is_ascii_digit() && c != '.')
+            .unwrap_or(lower.len()),
+    );
+    let unit: f64 = match unit.trim() {
+        "" | "b" => 1.0,
+        "k" | "kb" | "kib" => 1024.0,
+        "m" | "mb" | "mib" => 1024.0 * 1024.0,
+        other => {
+            return Err(format!(
+                "{name}：“{other}”不是大小的单位（可用 k、m，不写就是字节）"
+            ))
+        }
+    };
+    let count: f64 = digits
+        .parse()
+        .map_err(|_| format!("{name}：“{text}”不是大小，应写成 200k、1.5m 或 150000"))?;
+    let bytes = (count * unit).round();
+    let most = u64::from(JpegPrefs::MAX_KB) * 1024;
+    if bytes < 1.0 || bytes > most as f64 {
+        return Err(format!(
+            "{name}：{text} 超出范围（1 字节～{} KB）",
+            JpegPrefs::MAX_KB
+        ));
+    }
+    Ok(bytes as u64)
+}
+
+fn parse_sampling(name: &str, text: &str) -> Result<Sampling, String> {
+    Sampling::parse(text).ok_or_else(|| {
+        let all: Vec<&str> = Sampling::ALL.iter().map(|s| s.key()).collect();
+        format!("{name}：不认识的采样“{text}”（可用：{}）", all.join(" "))
+    })
 }
 
 fn parse_filter(option: &str, name: &str) -> Result<Filter, String> {
@@ -329,6 +377,9 @@ pub fn parse(args: &[OsString]) -> Result<Command, String> {
         target: Target::Beside,
         format: None,
         quality: Options::default().jpeg_quality,
+        sampling: Sampling::default(),
+        progressive: false,
+        max_bytes: None,
         steps: Vec::new(),
         conflict: Conflict::Rename,
         strip: false,
@@ -374,6 +425,9 @@ pub fn parse(args: &[OsString]) -> Result<Command, String> {
                 })?);
             }
             "-q" | "--quality" => job.quality = integer(name, &arg_text!(), 1, 100)? as u8,
+            "--max-size" => job.max_bytes = Some(parse_size(name, &arg_text!())?),
+            "--sampling" => job.sampling = parse_sampling(name, &arg_text!())?,
+            "--progressive" => job.progressive = true,
             "--overwrite" => overwrite = true,
             "--skip-existing" => skip_existing = true,
             "--strip" => job.strip = true,
@@ -533,13 +587,18 @@ impl Report {
         let input = item.source.container().display();
         match &item.result {
             Ok(done) => println!(
-                "{progress} {input} → {}  {}×{} → {}×{}  {} 字节",
+                "{progress} {input} → {}  {}×{} → {}×{}  {} 字节{}",
                 done.output.display(),
                 done.done.from.0,
                 done.done.from.1,
                 done.done.to.0,
                 done.done.to.1,
-                done.done.bytes
+                done.done.bytes,
+                if done.done.over_limit {
+                    "（压到最低质量仍超出 --max-size）"
+                } else {
+                    ""
+                }
             ),
             Err(e) => eprintln!("{progress} 失败 {input}：{e}"),
         }
@@ -553,6 +612,9 @@ fn summary_line(s: &Summary) -> String {
     }
     if s.skipped > 0 {
         parts.push(format!("跳过 {} 个（输出已存在）", s.skipped));
+    }
+    if s.over_limit > 0 {
+        parts.push(format!("{} 个压到最低质量仍超出大小上限", s.over_limit));
     }
     format!("完成：{}", parts.join("，"))
 }
@@ -584,6 +646,9 @@ fn convert_all(job: &Job) -> i32 {
             steps: job.steps.clone(),
             options: Options {
                 jpeg_quality: job.quality,
+                jpeg_sampling: job.sampling,
+                jpeg_progressive: job.progressive,
+                jpeg_max_bytes: job.max_bytes,
                 ..Options::default()
             },
             keep_meta: !job.strip,
