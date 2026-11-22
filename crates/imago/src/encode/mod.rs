@@ -2,8 +2,8 @@
 //!
 //! 输入是预乘 ARGB 的 [`Bitmap`]（已按 EXIF 方向摆正的显示像素），输出是文件内容。
 //! 不支持透明的格式（JPEG、BMP）把透明处叠到背景色上；颜色不超过 256 种的画面
-//! 在 PNG / GIF / BMP 里自动改用索引色。GIF / WebP / TIFF 按特性开关编译，
-//! 和各自的解码器同生同灭。
+//! 在 PNG / GIF / BMP 里自动改用索引色，用户也可以指定颜色数（[`Options::colors`]），
+//! 颜色更多的画面减到那么多再存。GIF / WebP / TIFF 按特性开关编译，和各自的解码器同生同灭。
 //!
 //! 元数据：[`Options::meta`] 给了 EXIF 或 ICC 配置文件，JPEG、PNG、WebP 会原样写进去
 //! （EXIF 里的方向在解码时已改成 1，像素也已摆正）；GIF、BMP、TIFF 装不下，就不带。
@@ -29,6 +29,7 @@ use std::time::Duration;
 use imago_raster::Bitmap;
 
 pub use self::measure::{changes_pixels, measure, Measured};
+pub use self::png::PngLevel;
 use crate::lossless;
 use crate::meta::Metadata;
 use crate::picture::Picture;
@@ -119,6 +120,20 @@ impl Format {
         }
     }
 
+    /// 有索引色的存法：颜色数、抖动（[`Options::colors`]、[`Options::dither`]）对它管用。
+    pub fn indexed(self) -> bool {
+        match self {
+            Format::Png | Format::Bmp => true,
+            #[cfg(feature = "gif")]
+            Format::Gif => true,
+            Format::Jpeg => false,
+            #[cfg(feature = "webp")]
+            Format::Webp => false,
+            #[cfg(feature = "tiff")]
+            Format::Tiff => false,
+        }
+    }
+
     /// 装得下 EXIF 与 ICC 配置文件（见 [`Options::meta`]）；装不下的格式给了也不会写。
     pub fn keeps_metadata(self) -> bool {
         match self {
@@ -199,6 +214,14 @@ pub struct Options {
     /// JPEG 文件大小的上限（字节）：在不超出它的前提下取尽量高的质量（不高于 `jpeg_quality`）。
     /// 连最低质量也超出时照最低质量写，由调用方拿结果的大小去比（见 [`Encoded::quality`]）。
     pub jpeg_max_bytes: Option<u64>,
+    /// 索引色图像（PNG、GIF、BMP）的调色板至多这么多项，2..=256：画面颜色比它多就减到这么多——有损，
+    /// 画面会变。`None` 是不限：PNG 与 BMP 在颜色不超过 256 种时自动用索引色（一个像素不变），
+    /// 更多就存全彩；GIF 总是至多 256 色。
+    pub colors: Option<u16>,
+    /// 减色时用抖动（误差扩散）：渐变不至于断成色带，代价是文件更大、边缘带点杂色。
+    pub dither: bool,
+    /// PNG 的压缩力度。
+    pub png_level: PngLevel,
     /// 目标格式没有透明度时，透明处叠上这个颜色（`0xRRGGBB`）。
     pub background: u32,
     /// 要随图写进去的 EXIF 与 ICC 配置文件；`None` 就一概不写。
@@ -209,6 +232,13 @@ pub struct Options {
     pub lossless: bool,
 }
 
+impl Options {
+    /// 要把颜色减到几种（[`Options::colors`] 限制在 2..=256）；没要求就是 `None`。
+    pub fn palette_limit(&self) -> Option<usize> {
+        self.colors.map(|n| usize::from(n).clamp(2, 256))
+    }
+}
+
 impl Default for Options {
     fn default() -> Self {
         Self {
@@ -216,6 +246,9 @@ impl Default for Options {
             jpeg_sampling: Sampling::Auto,
             jpeg_progressive: false,
             jpeg_max_bytes: None,
+            colors: None,
+            dither: false,
+            png_level: PngLevel::Normal,
             background: 0xFF_FFFF,
             meta: None,
             lossless: false,
@@ -374,6 +407,8 @@ pub fn unused_path(dir: &Path, stem: &str, ext: &str) -> PathBuf {
 mod jpeg_options_tests;
 #[cfg(test)]
 mod metadata_tests;
+#[cfg(test)]
+mod palette_options_tests;
 
 #[cfg(test)]
 mod tests {

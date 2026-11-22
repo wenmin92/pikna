@@ -11,9 +11,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use super::convert::{format_hint, short_name};
-use super::jpeg_rows;
+use super::{color_rows, jpeg_rows};
 use super::{Outcome, Tool};
-use crate::config::{ExportPrefs, JpegPrefs};
+use crate::config::{ColorPrefs, ExportPrefs, JpegPrefs};
 use crate::encode::{self, Format, Measured, Options};
 use crate::picture::Picture;
 use crate::source::human_size;
@@ -30,6 +30,8 @@ struct Rows {
     quality: usize,
     /// 质量以下连着的三行 JPEG 选项（见 [`jpeg_rows`]）：这里是第一行。
     jpeg: usize,
+    /// 再往下连着的三行 PNG、GIF、BMP 的颜色选项（见 [`color_rows`]）：这里是第一行。
+    colors: usize,
     meta: usize,
     preview: usize,
     size: usize,
@@ -39,11 +41,13 @@ struct Rows {
 impl Rows {
     const fn new(lossless: bool) -> Rows {
         let first = if lossless { 3 } else { 2 };
-        let after = first + 1 + jpeg_rows::ROWS;
+        let colors = first + 1 + jpeg_rows::ROWS;
+        let after = colors + color_rows::ROWS;
         Rows {
             lossless: if lossless { Some(2) } else { None },
             quality: first,
             jpeg: first + 1,
+            colors,
             meta: after,
             preview: after + 1,
             size: after + 2,
@@ -93,6 +97,8 @@ struct Setup {
     format: Format,
     /// 只有重新压缩成 JPEG 才用得上；别的格式、无损保存时恒为 `None`，拖滑块也不必重新量。
     jpeg: Option<Squeeze>,
+    /// 只有存成 PNG、GIF、BMP 才用得上，而且只记用得上的几项（见 [`color_rows::used`]）。
+    colors: Option<ColorPrefs>,
     /// 真会写进文件的：图里有 EXIF 或色彩配置、格式装得下、而且勾了（无损保存另当别论，一律原样带走）。
     meta: bool,
     /// 连“压缩之后的样子”一起量。
@@ -104,8 +110,28 @@ struct Setup {
 impl Setup {
     /// 量出来的文件是同一个（要不要预览不影响文件本身）。
     fn same_file(&self, other: &Setup) -> bool {
-        (self.format, self.jpeg, self.meta, self.lossless)
-            == (other.format, other.jpeg, other.meta, other.lossless)
+        (
+            self.format,
+            self.jpeg,
+            self.colors,
+            self.meta,
+            self.lossless,
+        ) == (
+            other.format,
+            other.jpeg,
+            other.colors,
+            other.meta,
+            other.lossless,
+        )
+    }
+
+    /// 存出来的画面会不会和现在看到的不同（才谈得上预览压缩之后的样子）。
+    fn changes_pixels(&self, translucent: bool) -> bool {
+        let mut opts = Options::default();
+        if let Some(colors) = self.colors {
+            colors.apply(&mut opts);
+        }
+        encode::changes_pixels(self.format, translucent, &opts)
     }
 
     /// 大小上限（字节）；没设、或者不是在重新压缩 JPEG 就是 `None`。
@@ -169,6 +195,7 @@ pub(super) fn open(
         Fmt::Int,
     ));
     fields.extend(jpeg_rows::fields(&prefs.jpeg));
+    fields.extend(color_rows::fields(&prefs.colors));
     fields.extend([
         Field::check("保留 EXIF 与色彩配置", prefs.keep_metadata),
         Field::check("预览压缩后的画面", prefs.preview),
@@ -193,7 +220,7 @@ pub(super) fn open(
         done: None,
     };
     state.refresh(&mut form);
-    Tool::new(form, super::State::Export(state))
+    Tool::new(form, super::State::Export(Box::new(state)))
 }
 
 /// 面板顶上那句：图的尺寸，动画再加帧数。
@@ -235,18 +262,20 @@ impl State {
         let rows = &self.rows;
         // 无损保存是原样改写原文件：质量、保不保留元数据、压缩之后的样子，都谈不上
         let lossless = self.lossless_on(form, format);
-        Setup {
+        let mut setup = Setup {
             format,
             jpeg: (format == Format::Jpeg && !lossless).then(|| Squeeze {
                 quality: form.slider(rows.quality).round() as u8,
                 rest: jpeg_rows::read(form, rows.jpeg),
             }),
+            colors: color_rows::used(color_rows::read(form, rows.colors), format),
             meta: !lossless && self.has_meta && format.keeps_metadata() && form.checked(rows.meta),
-            preview: !lossless
-                && encode::changes_pixels(format, self.translucent)
-                && form.checked(rows.preview),
+            preview: false,
             lossless,
-        }
+        };
+        setup.preview =
+            !lossless && setup.changes_pixels(self.translucent) && form.checked(rows.preview);
+        setup
     }
 
     /// 这套选项对应的编码参数。
@@ -259,6 +288,9 @@ impl State {
         if let Some(squeeze) = setup.jpeg {
             opts.jpeg_quality = squeeze.quality;
             squeeze.rest.apply(&mut opts);
+        }
+        if let Some(colors) = setup.colors {
+            colors.apply(&mut opts);
         }
         opts
     }
@@ -278,6 +310,7 @@ impl State {
                 // 记表单上的原样，而不是按格式归一之后的：现在选了 PNG，JPG 的各项也该记着
                 quality: form.slider(rows.quality).round() as u8,
                 jpeg: jpeg_rows::read(form, rows.jpeg),
+                colors: color_rows::read(form, rows.colors),
                 keep_metadata: form.checked(rows.meta),
                 preview: form.checked(rows.preview),
                 lossless,
@@ -368,13 +401,14 @@ impl State {
         let squeezing = format == Format::Jpeg && !setup.lossless;
         form.set_field_enabled(rows.quality, squeezing);
         jpeg_rows::enable(form, rows.jpeg, squeezing);
+        color_rows::enable(form, rows.colors, Some(format));
         form.set_field_enabled(
             rows.meta,
             self.has_meta && format.keeps_metadata() && !setup.lossless,
         );
         form.set_field_enabled(
             rows.preview,
-            encode::changes_pixels(format, self.translucent) && !setup.lossless,
+            setup.changes_pixels(self.translucent) && !setup.lossless,
         );
         let (size, failed) = self.size_text(&setup);
         form.set_text(rows.size, &size);
@@ -423,7 +457,7 @@ impl State {
     /// 其余的只有一行。
     fn note(&self, setup: &Setup) -> String {
         if self.rows.lossless.is_none() {
-            return self.format_note(setup.format);
+            return self.format_note(setup);
         }
         let (first, second) = if setup.lossless {
             (
@@ -437,7 +471,7 @@ impl State {
         {
             ("无法无损保存，已改为重新压缩".to_string(), why.clone())
         } else {
-            (self.format_note(setup.format), String::new())
+            (self.format_note(setup), String::new())
         };
         // 空行也要占着一行的高度
         let second = if second.is_empty() {
@@ -471,12 +505,18 @@ impl State {
 
     /// 动画存成静态格式只会存一帧——这最该让人知道；其余是这种格式的提醒
     /// （图本来就不透明，就不拿“JPG 不支持透明”来打扰）。
-    fn format_note(&self, format: Format) -> String {
+    fn format_note(&self, setup: &Setup) -> String {
+        let format = setup.format;
         if self.pic.animated() && !format.animated() {
             return format!("只保存当前这一帧（第 {} 帧）", self.frame + 1);
         }
         if format == Format::Jpeg && !self.translucent {
             return String::new();
+        }
+        // PNG 减色之后只分得出“有颜色”与“全透明”：半透明的边缘要垫上底色
+        if format == Format::Png && self.translucent && setup.colors.is_some_and(|c| c.colors != 0)
+        {
+            return "减色后，半透明处会垫上白色".to_string();
         }
         format_hint(Some(format)).to_string()
     }

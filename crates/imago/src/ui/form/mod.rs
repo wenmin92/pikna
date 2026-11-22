@@ -64,6 +64,8 @@ pub enum Fmt {
     Fixed(usize),
     Percent,
     Degrees,
+    /// 颜色数的档位：`1..=8` 档是 2 的几次方（`2 色`、`4 色`……`256 色`），再往上是“全彩”。
+    Colors,
 }
 
 impl Fmt {
@@ -84,6 +86,10 @@ impl Fmt {
             }
             Fmt::Percent => format!("{}%", v.round() as i64),
             Fmt::Degrees => format!("{}°", v.round() as i64),
+            Fmt::Colors => match v.round() as i64 {
+                n @ 1..=8 => format!("{} 色", 1u32 << n),
+                _ => "全彩".into(),
+            },
         }
     }
 }

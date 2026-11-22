@@ -18,7 +18,7 @@ use crate::codec;
 use crate::config::{self, JpegPrefs, Settings};
 use crate::convert::{Dim, Request, Step};
 use crate::edit::{EditOp, MAX_SIDE};
-use crate::encode::{Format, Options, Sampling};
+use crate::encode::{Format, Options, PngLevel, Sampling};
 use crate::keymap::{self, Keymap};
 use crate::platform;
 use crate::source::Source;
@@ -48,6 +48,9 @@ convert 的输入可以是文件、文件夹（其中所有图像）或带 * ? �
                         在不超过 -q 的前提下取尽量高的质量，质量降到 1 也超出的会提示
       --sampling <采样> JPEG 色度采样：auto 444 422 420，默认 auto（质量低于 90 用 420）
       --progressive     JPEG 存成渐进式（先模糊后清晰）
+      --colors <2-256>  PNG、GIF、BMP 减色：颜色数不超过这个值；省略则不限（GIF 总是至多 256）
+      --dither          减色时用抖动，渐变过渡更平滑，代价是文件略大
+      --png-level <力度> PNG 压缩力度：fast normal best，默认 normal；只改耗时与文件大小，画面不变
       --overwrite       允许覆盖已有的输出文件
       --skip-existing   输出已存在的就不转了（中断后可以接着转）
       --strip           不带 EXIF 与色彩配置文件（默认会带上，输出格式装得下的话）
@@ -70,6 +73,7 @@ convert 的输入可以是文件、文件夹（其中所有图像）或带 * ? �
 示例：
   imago convert photo.png -o photo.jpg -q 85
   imago convert photo.png -o photo.jpg --max-size 300k --progressive
+  imago convert logo.png -o logo16.png --colors 16 --dither
   imago convert shots\\ -o small\\ --fit 1920 -f jpg --strip
   imago convert *.png --gray --blur 1.5
 ";
@@ -105,6 +109,10 @@ pub struct Job {
     pub sampling: Sampling,
     pub progressive: bool,
     pub max_bytes: Option<u64>,
+    /// PNG、GIF、BMP 的颜色数上限、抖动、PNG 压缩力度；`None` 是不限颜色数。
+    pub colors: Option<u16>,
+    pub dither: bool,
+    pub png_level: PngLevel,
     pub steps: Vec<Step>,
     pub conflict: Conflict,
     /// 不把原图的 EXIF 与色彩配置文件带进输出。
@@ -173,6 +181,16 @@ fn parse_sampling(name: &str, text: &str) -> Result<Sampling, String> {
     Sampling::parse(text).ok_or_else(|| {
         let all: Vec<&str> = Sampling::ALL.iter().map(|s| s.key()).collect();
         format!("{name}：不认识的采样“{text}”（可用：{}）", all.join(" "))
+    })
+}
+
+fn parse_png_level(name: &str, text: &str) -> Result<PngLevel, String> {
+    PngLevel::parse(text).ok_or_else(|| {
+        let all: Vec<&str> = PngLevel::ALL.iter().map(|l| l.key()).collect();
+        format!(
+            "{name}：不认识的压缩力度“{text}”（可用：{}）",
+            all.join(" ")
+        )
     })
 }
 
@@ -380,6 +398,9 @@ pub fn parse(args: &[OsString]) -> Result<Command, String> {
         sampling: Sampling::default(),
         progressive: false,
         max_bytes: None,
+        colors: None,
+        dither: false,
+        png_level: PngLevel::default(),
         steps: Vec::new(),
         conflict: Conflict::Rename,
         strip: false,
@@ -428,6 +449,9 @@ pub fn parse(args: &[OsString]) -> Result<Command, String> {
             "--max-size" => job.max_bytes = Some(parse_size(name, &arg_text!())?),
             "--sampling" => job.sampling = parse_sampling(name, &arg_text!())?,
             "--progressive" => job.progressive = true,
+            "--colors" => job.colors = Some(integer(name, &arg_text!(), 2, 256)? as u16),
+            "--dither" => job.dither = true,
+            "--png-level" => job.png_level = parse_png_level(name, &arg_text!())?,
             "--overwrite" => overwrite = true,
             "--skip-existing" => skip_existing = true,
             "--strip" => job.strip = true,
@@ -649,6 +673,9 @@ fn convert_all(job: &Job) -> i32 {
                 jpeg_sampling: job.sampling,
                 jpeg_progressive: job.progressive,
                 jpeg_max_bytes: job.max_bytes,
+                colors: job.colors,
+                dither: job.dither,
+                png_level: job.png_level,
                 ..Options::default()
             },
             keep_meta: !job.strip,

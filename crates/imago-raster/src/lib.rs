@@ -6,6 +6,7 @@
 mod color;
 mod fx;
 mod par;
+mod quantize;
 mod resize;
 mod stats;
 mod straight;
@@ -13,6 +14,7 @@ mod transform;
 
 pub use color::{Curve, ToSrgb};
 pub use fx::{Adjust, Fx};
+pub use quantize::Quantized;
 pub use resize::Filter;
 pub use stats::Stats;
 

@@ -670,6 +670,104 @@ fn the_jpeg_options_reach_the_files_that_are_written() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn colour_options_and_their_defaults() {
+    let j = job(&["convert", "a.png"]);
+    assert_eq!(
+        (j.colors, j.dither, j.png_level),
+        (None, false, PngLevel::Normal)
+    );
+    let j = job(&[
+        "convert",
+        "a.png",
+        "--colors",
+        "16",
+        "--dither",
+        "--png-level",
+        "best",
+    ]);
+    assert_eq!(j.colors, Some(16));
+    assert!(j.dither);
+    assert_eq!(j.png_level, PngLevel::Best);
+    let j = job(&["convert", "a.png", "--colors=256", "--png-level=FAST"]);
+    assert_eq!((j.colors, j.png_level), (Some(256), PngLevel::Fast));
+    // 界面上的中文也认
+    assert_eq!(
+        job(&["convert", "a.png", "--png-level", "最小"]).png_level,
+        PngLevel::Best
+    );
+    // 颜色数 2～256
+    for bad in ["1", "0", "257", "-3", "many", ""] {
+        let e = fails(&["convert", "a.png", "--colors", bad]);
+        assert!(e.contains("--colors"), "{bad}: {e}");
+    }
+    assert_eq!(job(&["convert", "a.png", "--colors", "2"]).colors, Some(2));
+    let e = fails(&["convert", "a.png", "--png-level", "ultra"]);
+    assert!(
+        e.contains("--png-level") && e.contains("fast normal best"),
+        "{e}"
+    );
+    assert!(fails(&["convert", "a.png", "--colors"]).contains("--colors"));
+}
+
+/// PNG 文件头里的位深与颜色类型（3 是索引色）。
+fn png_depth_and_kind(path: &Path) -> (u8, u8) {
+    let bytes = fs::read(path).unwrap();
+    assert_eq!(&bytes[1..4], b"PNG", "{}", path.display());
+    (bytes[24], bytes[25])
+}
+
+#[test]
+fn the_colour_options_reach_the_files_that_are_written() {
+    let dir = std::env::temp_dir().join(format!("imago-cli-colors-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let input = dir.join("noise.png");
+    write_noisy_png(&input, 96, 64);
+    let input_arg = input.display().to_string();
+    let convert = |name: &str, extra: &[&str]| {
+        let out = dir.join(name);
+        let out_arg = out.display().to_string();
+        let mut a = vec!["convert", input_arg.as_str(), "-o", out_arg.as_str()];
+        a.extend_from_slice(extra);
+        assert_eq!(convert_all(&job(&a)), 0, "{name}");
+        out
+    };
+    // 不限：杂点图的颜色远超 256，存成真彩（颜色类型 2）
+    let plain = convert("plain.png", &[]);
+    assert_eq!(png_depth_and_kind(&plain), (8, 2));
+    // 减到 16 色：索引色，4 位
+    let sixteen = convert("sixteen.png", &["--colors", "16"]);
+    assert_eq!(png_depth_and_kind(&sixteen), (4, 3));
+    assert!(fs::metadata(&sixteen).unwrap().len() < fs::metadata(&plain).unwrap().len());
+    // 2 色：1 位；3～4 色：2 位
+    assert_eq!(
+        png_depth_and_kind(&convert("two.png", &["--colors", "2"])),
+        (1, 3)
+    );
+    assert_eq!(
+        png_depth_and_kind(&convert("four.png", &["--colors", "4", "--dither"])),
+        (2, 3)
+    );
+    // 压缩力度只改大小，画面不变
+    let fast = convert("fast.png", &["--colors", "64", "--png-level", "fast"]);
+    let best = convert("best.png", &["--colors", "64", "--png-level", "best"]);
+    assert!(fs::metadata(&best).unwrap().len() <= fs::metadata(&fast).unwrap().len());
+    let pixels = |path: &Path| {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        crate::codec::load_bytes(&fs::read(path).unwrap(), &name).unwrap()
+    };
+    assert_eq!(
+        pixels(&fast).frames[0].bmp.px,
+        pixels(&best).frames[0].bmp.px
+    );
+    // BMP：8 位索引，文件比 24 位的小得多
+    let bmp_plain = convert("plain.bmp", &[]);
+    let bmp_256 = convert("small.bmp", &["--colors", "256"]);
+    assert!(fs::metadata(&bmp_256).unwrap().len() < fs::metadata(&bmp_plain).unwrap().len() / 2);
+    let _ = fs::remove_dir_all(&dir);
+}
+
 // ---------- keys 与 config ----------
 
 fn temp_settings(tag: &str, config_text: Option<&str>) -> (PathBuf, Settings) {

@@ -31,7 +31,8 @@ zune-jpeg = "0.5"
 # vendor/jpeg-encoder：上游 0.7.1 在“按图像优化霍夫曼表”时每个颜色分量单独写一段扫描（非交错），
 # 很多解码器读不对（包括 zune-jpeg）；修补后与 libjpeg 的 -optimize 一样仍是一段交错扫描。
 jpeg-encoder = { path = "../../vendor/jpeg-encoder" }
-gif = { version = "0.14", optional = true }
+# 不要 color_quant（NeuQuant 量化）：GIF 减色用自己的量化器（imago-raster 的 quantize，PNG 与 BMP 也共用）
+gif = { version = "0.14", default-features = false, features = ["std", "raii_no_panic"], optional = true }
 image-webp = { version = "0.2", optional = true }
 image = { version = "0.25", default-features = false, features = [
     "bmp",

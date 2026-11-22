@@ -22,17 +22,18 @@ pub struct Measured {
     pub quality: Option<u8>,
 }
 
-/// 存成这种格式，画面会变吗？
+/// 按 `opts` 存成这种格式，画面会变吗？
 ///
-/// JPEG 有压缩损失、GIF 要量化成 256 色，一定会变；BMP 不支持透明，
-/// 只在图里真有透明处（`translucent`）时才会变（透明处要垫上背景色）。
-pub fn changes_pixels(format: Format, translucent: bool) -> bool {
+/// JPEG 有压缩损失、GIF 要量化成 256 色，一定会变；PNG 与 BMP 只在要求了颜色数
+/// （[`Options::colors`]）时才会变——颜色多的画面要减色；BMP 另外不支持透明，
+/// 图里真有透明处（`translucent`）时也会变（透明处要垫上背景色）。
+pub fn changes_pixels(format: Format, translucent: bool, opts: &Options) -> bool {
     match format {
         Format::Jpeg => true,
         #[cfg(feature = "gif")]
         Format::Gif => true,
-        Format::Bmp => translucent,
-        Format::Png => false,
+        Format::Bmp => translucent || opts.colors.is_some(),
+        Format::Png => opts.colors.is_some(),
         #[cfg(feature = "webp")]
         Format::Webp => false,
         #[cfg(feature = "tiff")]
@@ -66,7 +67,7 @@ pub fn measure(
     let lossless = opts.lossless && format == Format::Jpeg;
     let wanted = preview
         && !lossless
-        && changes_pixels(format, pic.translucent())
+        && changes_pixels(format, pic.translucent(), opts)
         && small_enough_to_preview(pic);
     if !wanted {
         return Ok(Measured {
@@ -179,8 +180,49 @@ mod tests {
         for format in lossless {
             let measured = measure(&pic, 0, format, &Options::default(), true).unwrap();
             assert!(measured.preview.is_none(), "{format:?}");
-            assert!(!changes_pixels(format, false), "{format:?}");
+            assert!(
+                !changes_pixels(format, false, &Options::default()),
+                "{format:?}"
+            );
         }
+    }
+
+    fn colors(n: u16) -> Options {
+        Options {
+            colors: Some(n),
+            ..Options::default()
+        }
+    }
+
+    #[test]
+    fn asking_for_fewer_colours_is_what_makes_png_and_bmp_change_the_picture() {
+        let pic = photo(48, 36, true);
+        for format in [Format::Png, Format::Bmp] {
+            assert!(changes_pixels(format, false, &colors(16)), "{format:?}");
+            let measured = measure(&pic, 0, format, &colors(16), true).unwrap();
+            let back = measured.preview.expect("减了色，画面变了");
+            assert!(mean_error(&pic, &back) > 1.0, "{format:?}：16 色该看得出");
+            // 颜色数越少，文件越小
+            let few = measure(&pic, 0, format, &colors(4), false).unwrap().bytes;
+            let many = measure(&pic, 0, format, &colors(256), false).unwrap().bytes;
+            assert!(few < many, "{format:?}：{few} < {many}");
+        }
+        // GIF 本来就总是会变，与颜色数无关
+        #[cfg(feature = "gif")]
+        assert!(changes_pixels(Format::Gif, false, &Options::default()));
+        // 不透明的 BMP 不要求颜色数就不变；要求了才变
+        assert!(!changes_pixels(Format::Bmp, false, &Options::default()));
+    }
+
+    #[test]
+    fn a_preview_of_a_reduced_png_has_at_most_that_many_colours() {
+        let pic = photo(60, 40, true);
+        let measured = measure(&pic, 0, Format::Png, &colors(8), true).unwrap();
+        let back = measured.preview.unwrap();
+        let mut seen: Vec<u32> = back.frames[0].pyr.base().px.clone();
+        seen.sort_unstable();
+        seen.dedup();
+        assert!(seen.len() <= 8, "{} 种颜色", seen.len());
     }
 
     #[test]
@@ -207,8 +249,8 @@ mod tests {
 
     #[test]
     fn bmp_only_changes_the_picture_where_there_is_transparency() {
-        assert!(!changes_pixels(Format::Bmp, false));
-        assert!(changes_pixels(Format::Bmp, true));
+        assert!(!changes_pixels(Format::Bmp, false, &Options::default()));
+        assert!(changes_pixels(Format::Bmp, true, &Options::default()));
         let clear = photo(24, 24, false);
         assert!(clear.translucent());
         let measured = measure(&clear, 0, Format::Bmp, &Options::default(), true).unwrap();

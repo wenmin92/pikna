@@ -651,6 +651,18 @@ fn formats_read_naturally() {
 }
 
 #[test]
+fn colour_steps_read_as_powers_of_two_with_everything_above_as_full_colour() {
+    let said: Vec<String> = (1..=9).map(|v| Fmt::Colors.format(f64::from(v))).collect();
+    assert_eq!(
+        said,
+        ["2 色", "4 色", "8 色", "16 色", "32 色", "64 色", "128 色", "256 色", "全彩"]
+    );
+    // 越界也有个说法，不会溢出
+    assert_eq!(Fmt::Colors.format(0.0), "全彩");
+    assert_eq!(Fmt::Colors.format(40.0), "全彩");
+}
+
+#[test]
 fn a_number_box_can_say_something_instead_of_zero() {
     let limit = || {
         Form::new(

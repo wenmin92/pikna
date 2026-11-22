@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use imago_raster::Filter;
 
-use super::jpeg_rows;
+use super::{color_rows, jpeg_rows};
 use super::{Outcome, Tool};
 use crate::batch::{self, Conflict, Pool, Summary, Target};
 use crate::config::{ConvertPrefs, JpegPrefs};
@@ -26,7 +26,9 @@ const FORMAT: usize = 1;
 const QUALITY: usize = 2;
 /// 质量以下连着三行 JPEG 选项（见 [`jpeg_rows`]）：这里是第一行。
 const JPEG: usize = 3;
-const SHRINK: usize = JPEG + jpeg_rows::ROWS;
+/// 再往下连着三行 PNG、GIF、BMP 的颜色选项（见 [`color_rows`]）：这里是第一行。
+const COLORS: usize = JPEG + jpeg_rows::ROWS;
+const SHRINK: usize = COLORS + color_rows::ROWS;
 const LIMIT: usize = SHRINK + 1;
 const META: usize = LIMIT + 1;
 const CONFLICT: usize = META + 1;
@@ -187,12 +189,13 @@ fn jpeg_untouched(form: &Form) -> bool {
         && jpeg_rows::read(form, JPEG) == JpegPrefs::default()
 }
 
-/// 什么都没选：原格式、不缩小、还保留 EXIF、JPEG 的选项也没动——转出来和原来一样，没有意义。
+/// 什么都没选：原格式、不缩小、还保留 EXIF、JPEG 与颜色的选项也没动——转出来和原来一样，没有意义。
 fn nothing_to_change(form: &Form) -> bool {
     chosen_format(form).is_none()
         && !form.checked(SHRINK)
         && form.checked(META)
         && jpeg_untouched(form)
+        && color_rows::untouched(form, COLORS)
 }
 
 /// 路径缩到大约 `budget` 个汉字宽以内：太长就丢掉开头、只留末尾几级，前面补“…”。
@@ -306,6 +309,7 @@ impl State {
             ),
         ];
         fields.extend(jpeg_rows::fields(&prefs.jpeg));
+        fields.extend(color_rows::fields(&prefs.colors));
         fields.extend([
             Field::check("缩小大图", prefs.shrink),
             Field::number(
@@ -366,7 +370,7 @@ impl State {
     fn note(&self, form: &Form, format: Option<Format>) -> String {
         let mut lines: Vec<String> = Vec::new();
         if nothing_to_change(form) {
-            lines.push("选一种输出格式，或缩小大图，或改 JPG 选项".to_string());
+            lines.push("选一种输出格式，或缩小大图，或改画质选项".to_string());
         }
         lines.push(self.destination(form));
         if CONFLICTS[form.selected(CONFLICT).min(CONFLICTS.len() - 1)].1 == Conflict::Overwrite {
@@ -396,6 +400,7 @@ impl State {
         let jpeg = matches!(format, None | Some(Format::Jpeg));
         form.set_field_enabled(QUALITY, jpeg);
         jpeg_rows::enable(form, JPEG, jpeg);
+        color_rows::enable(form, COLORS, format);
         form.set_field_enabled(LIMIT, form.checked(SHRINK));
         form.set_enabled("browse", form.selected(TARGET) == 1);
         let ready = self.ready(form);
@@ -415,6 +420,7 @@ impl State {
             format: chosen_format(form).map(|f| f.exts()[0].to_string()),
             quality: form.slider(QUALITY).round().clamp(1.0, 100.0) as u8,
             jpeg: jpeg_rows::read(form, JPEG),
+            colors: color_rows::read(form, COLORS),
             shrink: form.checked(SHRINK),
             limit: u32::try_from(form.number(LIMIT).clamp(1, MAX_SIDE as i64)).unwrap_or(1),
             keep_metadata: form.checked(META),
@@ -442,6 +448,7 @@ impl State {
             ..Options::default()
         };
         jpeg_rows::read(form, JPEG).apply(&mut options);
+        color_rows::read(form, COLORS).apply(&mut options);
         batch::Job {
             sources: self.sources.clone(),
             target,

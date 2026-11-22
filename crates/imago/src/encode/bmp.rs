@@ -1,4 +1,5 @@
-//! BMP：存 24 位 BGR；灰度与不超过 256 色的存 8 位索引色。自己写，不依赖任何库。
+//! BMP：默认存 24 位 BGR；灰度与不超过 256 色的存索引色（2 色 1 位、16 色以内 4 位、其余 8 位）。
+//! 用户指定了颜色数（[`Options::colors`]）时，颜色比它多的画面先减色。自己写，不依赖任何库。
 //!
 //! BMP 没有通用的透明度：带透明的图像先叠到背景色上，免得不认 alpha 的程序把透明处显示成黑的。
 
@@ -39,6 +40,15 @@ fn headers(bmp: &Bitmap, bits: u16, palette_len: usize, image_bytes: usize) -> V
     out
 }
 
+/// `colors` 项的调色板，BMP 里每像素存几位：1、4 或 8（BMP 没有 2 位的索引色）。
+fn bits_for(colors: usize) -> u8 {
+    match palette::bits_for(colors) {
+        1 => 1,
+        2 | 4 => 4,
+        _ => 8,
+    }
+}
+
 pub fn encode(bmp: &Bitmap, opts: &Options) -> Result<Vec<u8>, String> {
     let flat;
     let bmp = if bmp.opaque {
@@ -56,19 +66,28 @@ pub fn encode(bmp: &Bitmap, opts: &Options) -> Result<Vec<u8>, String> {
             .checked_add(bytes)
             .is_none_or(|n| n > u32::MAX as usize)
     };
-    if let Some(ix) = palette::index(bmp, 256) {
-        let stride = w.div_ceil(4) * 4;
+    // 没要求颜色数：不超过 256 色才用索引色；要求了就按要求减（已经够少的原样索引）
+    let indexed = match opts.palette_limit() {
+        None => palette::index(bmp, 256),
+        Some(n) => Some(palette::fit(bmp, n, opts.dither, opts.background, false)),
+    };
+    if let Some(ix) = indexed {
+        let bits = bits_for(ix.colors.len());
+        let packed = palette::pack(&ix.pixels, w, bits);
+        let row_bytes = (w * usize::from(bits)).div_ceil(8);
+        let stride = row_bytes.div_ceil(4) * 4;
         if too_big(stride * h) {
             return Err("BMP: 图像超过 4 GiB".into());
         }
-        let mut out = headers(bmp, 8, 256, stride * h);
-        for i in 0..256 {
+        let entries = 1usize << bits;
+        let mut out = headers(bmp, u16::from(bits), entries, stride * h);
+        for i in 0..entries {
             let c = ix.colors.get(i).copied().unwrap_or(0);
             out.extend_from_slice(&[c as u8, (c >> 8) as u8, (c >> 16) as u8, 0]);
         }
         for y in (0..h).rev() {
-            out.extend_from_slice(&ix.pixels[y * w..(y + 1) * w]);
-            out.resize(out.len() + (stride - w), 0);
+            out.extend_from_slice(&packed[y * row_bytes..(y + 1) * row_bytes]);
+            out.resize(out.len() + (stride - row_bytes), 0);
         }
         return Ok(out);
     }

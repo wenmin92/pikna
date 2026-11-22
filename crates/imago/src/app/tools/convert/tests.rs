@@ -6,8 +6,9 @@ use imago_raster::Bitmap;
 
 use super::*;
 use crate::batch::Converted;
+use crate::config::ColorPrefs;
 use crate::convert::Done;
-use crate::encode::{self, Frame, Sampling};
+use crate::encode::{self, Frame, PngLevel, Sampling};
 use crate::ui::form::{Key, Mods, Progress};
 
 /// 假想的输入文件夹（不必真的存在）。
@@ -783,6 +784,7 @@ fn starting_hands_back_the_choices_to_remember() {
             format: Some("png".to_string()),
             quality: 55,
             jpeg: JpegPrefs::default(),
+            colors: ColorPrefs::default(),
             shrink: true,
             limit: 800,
             keep_metadata: false,
@@ -808,9 +810,10 @@ fn the_jpeg_rows_follow_the_format_like_the_quality_does() {
     assert!(rows.iter().all(|&row| !tool.form.field_enabled(row)));
     choose_format(&mut tool, "jpg");
     assert!(rows.iter().all(|&row| tool.form.field_enabled(row)));
-    // 紧跟着质量，排在“缩小大图”之前
+    // 紧跟着质量，后面是颜色的三行，再后面才是“缩小大图”
     assert_eq!(JPEG_LIMIT, QUALITY + 1);
-    assert_eq!(SHRINK, JPEG_PROGRESSIVE + 1);
+    assert_eq!(COLORS, JPEG_PROGRESSIVE + 1);
+    assert_eq!(SHRINK, COLORS + 3);
 }
 
 #[test]
@@ -890,4 +893,110 @@ fn the_original_format_is_remembered_as_none_and_options_survive_a_round_trip() 
     let again = panel_with(&prefs);
     assert_eq!(chosen_format(&again.form), None);
     assert!(again.form.checked(SHRINK));
+}
+
+// ---------- PNG、GIF、BMP 的颜色数、抖动与 PNG 压缩力度 ----------
+
+const COLOR_COUNT: usize = COLORS;
+const COLOR_DITHER: usize = COLORS + 1;
+const COLOR_LEVEL: usize = COLORS + 2;
+
+/// 把颜色数滑块拨到第 `step` 档（1 档是 2 色，8 档是 256 色，9 档是全彩），并报告变了。
+fn set_colors(tool: &mut Tool, step: f64) {
+    tool.form.set_slider(COLOR_COUNT, step);
+    tool.on_event(Event::Changed(COLOR_COUNT));
+}
+
+fn enabled(tool: &Tool) -> [bool; 3] {
+    [COLOR_COUNT, COLOR_DITHER, COLOR_LEVEL].map(|row| tool.form.field_enabled(row))
+}
+
+#[test]
+fn the_colour_rows_follow_the_format() {
+    let mut tool = panel(&["a.png"]);
+    // 原格式里什么都可能有：颜色数与压缩力度有用；还没减色，抖动没用
+    assert_eq!(enabled(&tool), [true, false, true]);
+    set_colors(&mut tool, 4.0);
+    assert_eq!(enabled(&tool), [true, true, true], "减了色，抖动就有用了");
+    choose_format(&mut tool, "png");
+    assert_eq!(enabled(&tool), [true, true, true]);
+    choose_format(&mut tool, "bmp");
+    assert_eq!(enabled(&tool), [true, true, false], "BMP 没有压缩力度");
+    choose_format(&mut tool, "jpg");
+    assert_eq!(enabled(&tool), [false, false, false], "JPG 用不上");
+    // 接在 JPEG 那几行后面，排在“缩小大图”之前
+    assert_eq!(COLOR_COUNT, JPEG + jpeg_rows::ROWS);
+    assert_eq!(SHRINK, COLOR_LEVEL + 1);
+}
+
+#[cfg(feature = "gif")]
+#[test]
+fn gif_dithers_even_when_the_colour_count_is_left_alone() {
+    let mut tool = panel(&["a.png"]);
+    choose_format(&mut tool, "gif");
+    assert_eq!(enabled(&tool), [true, true, false]);
+}
+
+#[test]
+fn the_colour_options_reach_the_job_and_are_remembered() {
+    let mut tool = panel(&["a.png"]);
+    choose_format(&mut tool, "png");
+    set_colors(&mut tool, 5.0);
+    tick(&mut tool, COLOR_DITHER, true);
+    let best = PngLevel::ALL.iter().position(|&l| l == PngLevel::Best);
+    tool.form.set_selected(COLOR_LEVEL, best.unwrap());
+    let (_, job, _, prefs) = started_with_prefs(press(&mut tool, Key::Enter));
+    let options = &job.request.options;
+    assert_eq!(options.colors, Some(32));
+    assert!(options.dither);
+    assert_eq!(options.png_level, PngLevel::Best);
+    let expected = ColorPrefs {
+        colors: 32,
+        dither: true,
+        png_level: PngLevel::Best,
+    };
+    assert_eq!(prefs.colors, expected);
+    // 摆回面板，就是同一个面板
+    let again = panel_with(&prefs);
+    assert_eq!(color_rows::read(&again.form, COLORS), expected);
+}
+
+#[test]
+fn untouched_colour_options_leave_the_encoder_plain() {
+    let mut tool = panel(&["a.png"]);
+    choose_format(&mut tool, "png");
+    let (_, job, _) = started(press(&mut tool, Key::Enter));
+    let options = &job.request.options;
+    assert_eq!(options.colors, None, "全彩就是不限");
+    assert!(!options.dither);
+    assert_eq!(options.png_level, PngLevel::Normal);
+}
+
+#[test]
+fn touching_only_the_colour_options_is_enough_to_start_on_the_original_format() {
+    // 把一个文件夹里的 PNG 都减到 64 色，不必硬选一种输出格式
+    type Change = fn(&mut Tool);
+    let touch: [(&str, Change); 2] = [
+        ("颜色数", |t| t.form.set_slider(COLOR_COUNT, 6.0)),
+        ("压缩力度", |t| t.form.set_selected(COLOR_LEVEL, 2)),
+    ];
+    for (what, change) in touch {
+        let mut tool = panel(&["a.png"]);
+        assert_eq!(tool.form.button_enabled("start"), Some(false), "{what}");
+        change(&mut tool);
+        tool.on_event(Event::Changed(COLORS));
+        assert_eq!(tool.form.button_enabled("start"), Some(true), "{what}");
+        let (_, job, _) = started(press(&mut tool, Key::Enter));
+        assert_eq!(job.format, None, "{what}：仍是原格式");
+    }
+    // 不减色时抖动不起作用，单独打开它不算改了什么
+    let mut tool = panel(&["a.png"]);
+    tool.form.set_checked(COLOR_DITHER, true);
+    tool.on_event(Event::Changed(COLOR_DITHER));
+    assert_eq!(tool.form.button_enabled("start"), Some(false));
+    // 改回默认：又回到什么都没选
+    set_colors(&mut tool, 3.0);
+    assert_eq!(tool.form.button_enabled("start"), Some(true));
+    set_colors(&mut tool, 9.0);
+    assert_eq!(tool.form.button_enabled("start"), Some(false));
 }

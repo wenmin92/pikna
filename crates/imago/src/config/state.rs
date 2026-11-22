@@ -7,7 +7,70 @@
 use std::path::PathBuf;
 
 use super::toml::{self, Value};
-use crate::encode::{Options, Sampling};
+use crate::encode::{Options, PngLevel, Sampling};
+
+/// PNG、GIF、BMP 的几项选项（颜色数、抖动、PNG 压缩力度）：另存为与批量转换两个面板各记一份。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ColorPrefs {
+    /// 颜色数的上限，2..=256；0 是不限（见 [`Options::colors`]）。
+    pub colors: u16,
+    /// 减色时用抖动。
+    pub dither: bool,
+    /// PNG 的压缩力度。
+    pub png_level: PngLevel,
+}
+
+impl Default for ColorPrefs {
+    fn default() -> Self {
+        let defaults = Options::default();
+        Self {
+            colors: 0,
+            dither: defaults.dither,
+            png_level: defaults.png_level,
+        }
+    }
+}
+
+impl ColorPrefs {
+    /// 颜色数能填的最大值：索引色图像最多 256 项。
+    pub const MAX_COLORS: u16 = 256;
+
+    /// 套到编码参数上。
+    pub fn apply(&self, opts: &mut Options) {
+        opts.colors = (self.colors >= 2).then_some(self.colors.min(Self::MAX_COLORS));
+        opts.dither = self.dither;
+        opts.png_level = self.png_level;
+    }
+
+    /// 读一张表里写的；缺的、类型不对的、不认识的保持原样。小于 2 的颜色数当作不限。
+    fn read(&mut self, table: &toml::Table) {
+        if let Some(Value::Int(n)) = get(table, "colors") {
+            self.colors = if n >= 2 {
+                n.min(i64::from(Self::MAX_COLORS)) as u16
+            } else {
+                0
+            };
+        }
+        if let Some(Value::Bool(on)) = get(table, "dither") {
+            self.dither = on;
+        }
+        if let Some(Value::Str(text)) = get(table, "png_level") {
+            if let Some(level) = PngLevel::parse(&text) {
+                self.png_level = level;
+            }
+        }
+    }
+
+    fn write(&self, out: &mut String) {
+        put(out, "colors", Value::Int(i64::from(self.colors)));
+        put(out, "dither", Value::Bool(self.dither));
+        put(
+            out,
+            "png_level",
+            Value::Str(self.png_level.key().to_string()),
+        );
+    }
+}
 
 /// JPEG 压缩的几项选项（质量以外）：另存为与批量转换两个面板各记一份。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,6 +136,7 @@ pub struct ConvertPrefs {
     pub format: Option<String>,
     pub quality: u8,
     pub jpeg: JpegPrefs,
+    pub colors: ColorPrefs,
     pub shrink: bool,
     /// “缩小大图”时的最长边。
     pub limit: u32,
@@ -88,6 +152,7 @@ impl Default for ConvertPrefs {
             format: None,
             quality: Options::default().jpeg_quality,
             jpeg: JpegPrefs::default(),
+            colors: ColorPrefs::default(),
             shrink: false,
             limit: 2048,
             keep_metadata: true,
@@ -104,6 +169,7 @@ impl Default for ConvertPrefs {
 pub struct ExportPrefs {
     pub quality: u8,
     pub jpeg: JpegPrefs,
+    pub colors: ColorPrefs,
     pub keep_metadata: bool,
     /// 在画面上预览压缩之后的样子。
     pub preview: bool,
@@ -116,6 +182,7 @@ impl Default for ExportPrefs {
         Self {
             quality: Options::default().jpeg_quality,
             jpeg: JpegPrefs::default(),
+            colors: ColorPrefs::default(),
             keep_metadata: true,
             preview: true,
             lossless: true,
@@ -157,6 +224,7 @@ impl State {
                 c.quality = q.clamp(1, 100) as u8;
             }
             c.jpeg.read(t);
+            c.colors.read(t);
             if let Some(Value::Bool(b)) = get(t, "shrink") {
                 c.shrink = b;
             }
@@ -179,6 +247,7 @@ impl State {
                 e.quality = q.clamp(1, 100) as u8;
             }
             e.jpeg.read(t);
+            e.colors.read(t);
             if let Some(Value::Bool(b)) = get(t, "keep_metadata") {
                 e.keep_metadata = b;
             }
@@ -203,6 +272,7 @@ impl State {
         }
         put(&mut out, "quality", Value::Int(i64::from(c.quality)));
         c.jpeg.write(&mut out);
+        c.colors.write(&mut out);
         put(&mut out, "shrink", Value::Bool(c.shrink));
         put(&mut out, "limit", Value::Int(i64::from(c.limit)));
         put(&mut out, "keep_metadata", Value::Bool(c.keep_metadata));
@@ -218,6 +288,7 @@ impl State {
         let e = &self.export;
         put(&mut out, "quality", Value::Int(i64::from(e.quality)));
         e.jpeg.write(&mut out);
+        e.colors.write(&mut out);
         put(&mut out, "keep_metadata", Value::Bool(e.keep_metadata));
         put(&mut out, "preview", Value::Bool(e.preview));
         put(&mut out, "lossless", Value::Bool(e.lossless));
@@ -252,6 +323,11 @@ mod tests {
                     progressive: true,
                     max_kb: 300,
                 },
+                colors: ColorPrefs {
+                    colors: 48,
+                    dither: true,
+                    png_level: PngLevel::Best,
+                },
                 shrink: true,
                 limit: 1920,
                 keep_metadata: false,
@@ -264,6 +340,11 @@ mod tests {
                     sampling: Sampling::Full,
                     progressive: true,
                     max_kb: 1_000_000,
+                },
+                colors: ColorPrefs {
+                    colors: 256,
+                    dither: false,
+                    png_level: PngLevel::Fast,
                 },
                 keep_metadata: false,
                 preview: false,
@@ -328,6 +409,86 @@ mod tests {
         // 取消上限：回到不限
         JpegPrefs { max_kb: 0, ..prefs }.apply(&mut opts);
         assert_eq!(opts.jpeg_max_bytes, None);
+    }
+
+    #[test]
+    fn colour_options_are_remembered_per_panel_and_default_to_no_reduction() {
+        let defaults = ColorPrefs::default();
+        assert_eq!(defaults.colors, 0, "默认不减色");
+        assert!(!defaults.dither);
+        assert_eq!(defaults.png_level, PngLevel::Normal);
+        let state = State::parse(
+            "[convert]\ncolors = 64\ndither = true\npng_level = \"best\"\n\
+             [export]\ncolors = 16\npng_level = \"快速\"\n",
+        );
+        assert_eq!(
+            state.convert.colors,
+            ColorPrefs {
+                colors: 64,
+                dither: true,
+                png_level: PngLevel::Best
+            }
+        );
+        // 写法宽松：中文的档位名也认；没写的项照默认
+        assert_eq!(
+            state.export.colors,
+            ColorPrefs {
+                colors: 16,
+                dither: false,
+                png_level: PngLevel::Fast
+            }
+        );
+        // 老版本写下的状态里没有这几项：全按默认
+        let old = State::parse("[export]\nquality = 80\n[convert]\nquality = 60\n");
+        assert_eq!(old.export.colors, defaults);
+        assert_eq!(old.convert.colors, defaults);
+    }
+
+    #[test]
+    fn bad_colour_options_fall_back_one_by_one_and_the_count_is_clamped() {
+        let state = State::parse(
+            "[export]\ncolors = \"many\"\ndither = 1\npng_level = \"ultra\"\n\
+             [convert]\ncolors = 99999\ndither = true\npng_level = 3\n",
+        );
+        assert_eq!(state.export.colors, ColorPrefs::default());
+        assert_eq!(state.convert.colors.colors, 256, "太大的压到 256");
+        assert!(state.convert.colors.dither, "好的那一项照常采用");
+        assert_eq!(state.convert.colors.png_level, PngLevel::Normal);
+        // 0、1、负数都是“不限”
+        for text in ["0", "1", "-7"] {
+            let state = State::parse(&format!("[export]\ncolors = {text}\n"));
+            assert_eq!(state.export.colors.colors, 0, "colors = {text}");
+        }
+        assert_eq!(
+            State::parse("[export]\ncolors = 2\n").export.colors.colors,
+            2
+        );
+    }
+
+    #[test]
+    fn colour_prefs_turn_into_encoder_options() {
+        let mut opts = Options::default();
+        ColorPrefs::default().apply(&mut opts);
+        assert_eq!(opts, Options::default(), "默认的选项不改变编码参数");
+        let prefs = ColorPrefs {
+            colors: 32,
+            dither: true,
+            png_level: PngLevel::Best,
+        };
+        prefs.apply(&mut opts);
+        assert_eq!(opts.colors, Some(32));
+        assert!(opts.dither);
+        assert_eq!(opts.png_level, PngLevel::Best);
+        // 取消限制：回到不限
+        ColorPrefs { colors: 0, ..prefs }.apply(&mut opts);
+        assert_eq!(opts.colors, None);
+        // 手改出来的离谱值也不会越过 256
+        ColorPrefs {
+            colors: 5000,
+            ..prefs
+        }
+        .apply(&mut opts);
+        assert_eq!(opts.colors, Some(256));
     }
 
     #[test]

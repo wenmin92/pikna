@@ -7,6 +7,7 @@
 //! 每个工具是一个小状态机：[`resize`] 这样的子模块负责建表单、响应表单事件，
 //! 返回 [`Outcome`]；本模块负责把键盘、鼠标、绘制接到表单上，以及开关面板时的窗口处理。
 
+mod color_rows;
 mod convert;
 mod crop;
 mod export;
@@ -72,7 +73,8 @@ enum State {
     Crop(crop::State),
     Filter(filter::State),
     Convert(convert::State),
-    Export(export::State),
+    /// 另存为的状态最大（量过的几份选项、预览……），装箱免得整个枚举都跟着变大。
+    Export(Box<export::State>),
 }
 
 /// 工具对一次表单事件的决定。

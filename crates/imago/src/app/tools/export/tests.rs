@@ -5,7 +5,7 @@ use imago_raster::Bitmap;
 use super::*;
 use crate::codec::{Decoded, Frame};
 use crate::edit::EditOp;
-use crate::encode::Sampling;
+use crate::encode::{PngLevel, Sampling};
 use crate::meta::testkit::icc_profile;
 use crate::meta::Metadata;
 use crate::origin::Origin;
@@ -22,6 +22,10 @@ const QUALITY: usize = Rows::new(false).quality;
 const LIMIT: usize = Rows::new(false).jpeg;
 const SAMPLING: usize = LIMIT + 1;
 const PROGRESSIVE: usize = LIMIT + 2;
+// 再往下连着三行颜色选项：颜色数、抖动、PNG 压缩力度
+const COLORS: usize = Rows::new(false).colors;
+const DITHER: usize = COLORS + 1;
+const LEVEL: usize = COLORS + 2;
 const META: usize = Rows::new(false).meta;
 const PREVIEW: usize = Rows::new(false).preview;
 const SIZE: usize = Rows::new(false).size;
@@ -377,6 +381,7 @@ fn saving_hands_over_the_format_the_options_and_the_prefs() {
         ExportPrefs {
             quality: 72,
             jpeg: JpegPrefs::default(),
+            colors: ColorPrefs::default(),
             keep_metadata: true,
             preview: true,
             lossless: true,
@@ -528,9 +533,11 @@ fn the_jpeg_rows_are_only_for_recompressing_to_jpeg() {
     assert!(rows.iter().all(|&row| !tool.form.field_enabled(row)));
     choose(&mut tool, jpeg());
     assert!(rows.iter().all(|&row| tool.form.field_enabled(row)));
-    // 它们和质量一样，夹在格式与“保留 EXIF”之间
+    // 它们和质量一样，夹在格式与颜色选项之间
     assert_eq!(LIMIT, QUALITY + 1);
-    assert_eq!(META, PROGRESSIVE + 1);
+    assert_eq!(COLORS, PROGRESSIVE + 1);
+    // 颜色的三行之后才是“保留 EXIF”
+    assert_eq!(META, LEVEL + 1);
 }
 
 #[test]
@@ -664,6 +671,223 @@ fn a_real_measurement_under_a_limit_matches_what_saving_writes() {
     assert!(text(&tool, SIZE).contains(&format!("（质量 {quality}）")));
     // 预览的画面就是按这个质量压出来的
     assert!(state_of(&tool).preview(&tool.form).is_some());
+}
+
+// ——— PNG、GIF、BMP 的颜色数、抖动与 PNG 压缩力度 ———
+
+/// 把颜色数滑块拨到第 `step` 档（1 档是 2 色，8 档是 256 色，9 档是全彩）。
+fn set_colors(tool: &mut Tool, step: f64) {
+    tool.form.set_slider(COLORS, step);
+    tool.on_event(Event::Changed(COLORS));
+}
+
+fn set_dither(tool: &mut Tool, on: bool) {
+    tool.form.set_checked(DITHER, on);
+    tool.on_event(Event::Changed(DITHER));
+}
+
+fn set_level(tool: &mut Tool, level: PngLevel) {
+    let k = PngLevel::ALL.iter().position(|&l| l == level).unwrap();
+    tool.form.set_selected(LEVEL, k);
+    tool.on_event(Event::Changed(LEVEL));
+}
+
+fn colour_rows_enabled(tool: &Tool) -> [bool; 3] {
+    [COLORS, DITHER, LEVEL].map(|row| tool.form.field_enabled(row))
+}
+
+#[test]
+fn the_colour_rows_follow_the_format() {
+    let mut tool = open_with(tagged(40, 30), Format::Png, None);
+    assert_eq!(
+        colour_rows_enabled(&tool),
+        [true, false, true],
+        "全彩时抖动没有用"
+    );
+    set_colors(&mut tool, 5.0);
+    assert_eq!(colour_rows_enabled(&tool), [true, true, true]);
+    choose(&mut tool, bmp());
+    assert_eq!(
+        colour_rows_enabled(&tool),
+        [true, true, false],
+        "BMP 没有压缩力度"
+    );
+    choose(&mut tool, jpeg());
+    assert_eq!(colour_rows_enabled(&tool), [false, false, false]);
+    choose(&mut tool, png());
+    assert_eq!(
+        colour_rows_enabled(&tool),
+        [true, true, true],
+        "换回来又有用了"
+    );
+}
+
+#[cfg(feature = "gif")]
+#[test]
+fn gif_always_reduces_so_its_dithering_row_is_open_even_at_full_colour() {
+    let mut tool = open_with(tagged(40, 30), Format::Png, None);
+    let gif = Format::ALL.iter().position(|&f| f == Format::Gif).unwrap();
+    choose(&mut tool, gif);
+    assert_eq!(colour_rows_enabled(&tool), [true, true, false]);
+}
+
+#[test]
+fn the_remembered_colour_options_decide_the_starting_state() {
+    let remembered = ColorPrefs {
+        colors: 16,
+        dither: true,
+        png_level: PngLevel::Fast,
+    };
+    let prefs = ExportPrefs {
+        colors: remembered,
+        ..ExportPrefs::default()
+    };
+    let tool = open(tagged(40, 30), 0, Format::Png, None, &prefs);
+    assert_eq!(color_rows::read(&tool.form, COLORS), remembered);
+    // 什么都没记过：全彩、不抖动、标准压缩
+    let fresh = open_with(tagged(40, 30), Format::Png, None);
+    assert_eq!(color_rows::read(&fresh.form, COLORS), ColorPrefs::default());
+}
+
+#[test]
+fn the_colour_options_are_handed_over_and_remembered() {
+    let mut tool = open_with(tagged(40, 30), Format::Png, None);
+    set_colors(&mut tool, 6.0);
+    set_dither(&mut tool, true);
+    set_level(&mut tool, PngLevel::Best);
+    let choice = save_choice(&mut tool);
+    assert_eq!(choice.opts.colors, Some(64));
+    assert!(choice.opts.dither);
+    assert_eq!(choice.opts.png_level, PngLevel::Best);
+    let remembered = ColorPrefs {
+        colors: 64,
+        dither: true,
+        png_level: PngLevel::Best,
+    };
+    assert_eq!(choice.prefs.colors, remembered);
+    // 存成 JPEG：这些不递给编码器，偏好照记（回头再存 PNG 还在）
+    choose(&mut tool, jpeg());
+    let other = save_choice(&mut tool);
+    assert_eq!(other.opts.colors, None);
+    assert!(!other.opts.dither);
+    assert_eq!(other.opts.png_level, PngLevel::Normal);
+    assert_eq!(other.prefs.colors, remembered);
+    // 存成 BMP：颜色数与抖动照给，PNG 的压缩力度用不上
+    choose(&mut tool, bmp());
+    let bmp = save_choice(&mut tool);
+    assert_eq!(bmp.opts.colors, Some(64));
+    assert!(bmp.opts.dither);
+    assert_eq!(bmp.opts.png_level, PngLevel::Normal);
+}
+
+#[test]
+fn the_colour_options_change_the_file_so_it_is_measured_again() {
+    let mut tool = open_with(tagged(40, 30), Format::Png, None);
+    let est = ask(&mut tool).unwrap();
+    assert_eq!(est.opts.colors, None);
+    assert!(answer(&mut tool, est.ticket, sized(5000)));
+    assert!(ask(&mut tool).is_none());
+    set_colors(&mut tool, 4.0);
+    let second = ask(&mut tool).expect("颜色数改了文件");
+    assert_eq!(second.opts.colors, Some(16));
+    answer(&mut tool, second.ticket, sized(2000));
+    set_dither(&mut tool, true);
+    let third = ask(&mut tool).expect("减了色，抖动改了文件");
+    assert!(third.opts.dither);
+    answer(&mut tool, third.ticket, sized(2400));
+    set_level(&mut tool, PngLevel::Best);
+    let fourth = ask(&mut tool).expect("压缩力度改了文件的大小");
+    assert_eq!(fourth.opts.png_level, PngLevel::Best);
+    answer(&mut tool, fourth.ticket, sized(2300));
+    assert!(ask(&mut tool).is_none());
+}
+
+#[test]
+fn colour_options_that_do_not_apply_leave_the_file_alone() {
+    // PNG 不减色时，抖动不起作用
+    let mut png_tool = open_with(tagged(40, 30), Format::Png, None);
+    let est = ask(&mut png_tool).unwrap();
+    answer(&mut png_tool, est.ticket, sized(100));
+    set_dither(&mut png_tool, true);
+    assert!(ask(&mut png_tool).is_none());
+    // BMP 不压缩，没有压缩力度可言
+    let mut bmp_tool = open_with(tagged(40, 30), Format::Bmp, None);
+    let est = ask(&mut bmp_tool).unwrap();
+    answer(&mut bmp_tool, est.ticket, sized(100));
+    set_level(&mut bmp_tool, PngLevel::Best);
+    assert!(ask(&mut bmp_tool).is_none());
+    // JPEG 没有颜色选项
+    let mut jpeg_tool = open_with(tagged(40, 30), Format::Jpeg, None);
+    let est = ask(&mut jpeg_tool).unwrap();
+    answer(&mut jpeg_tool, est.ticket, sized(100));
+    set_colors(&mut jpeg_tool, 3.0);
+    set_dither(&mut jpeg_tool, true);
+    set_level(&mut jpeg_tool, PngLevel::Fast);
+    assert!(ask(&mut jpeg_tool).is_none());
+}
+
+#[test]
+fn reducing_a_translucent_png_says_what_happens_to_the_soft_edges() {
+    let translucent = Arc::new(Picture::from_decoded(Decoded::of(
+        vec![Frame {
+            bmp: Bitmap::from_argb(4, 4, vec![0x8040_4040; 16], false),
+            delay: Duration::ZERO,
+        }],
+        "TEST",
+        None,
+    )));
+    let mut tool = open_with(translucent, Format::Png, None);
+    assert_eq!(text(&tool, NOTE), "", "PNG 照原样存，没什么好提醒的");
+    set_colors(&mut tool, 4.0);
+    assert!(
+        text(&tool, NOTE).contains("半透明"),
+        "{}",
+        text(&tool, NOTE)
+    );
+    set_colors(&mut tool, 9.0);
+    assert_eq!(text(&tool, NOTE), "");
+    // 不透明的图没有半透明处，不必提醒
+    let mut opaque = open_with(tagged(40, 30), Format::Png, None);
+    set_colors(&mut opaque, 4.0);
+    assert_eq!(text(&opaque, NOTE), "");
+}
+
+#[test]
+fn reducing_the_colours_makes_the_preview_worth_having() {
+    let mut tool = open_with(tagged(40, 30), Format::Png, None);
+    assert!(
+        !tool.form.field_enabled(PREVIEW),
+        "PNG 全彩：一个像素都不变"
+    );
+    let est = ask(&mut tool).unwrap();
+    assert!(!est.preview);
+    answer(&mut tool, est.ticket, sized(100));
+    set_colors(&mut tool, 4.0);
+    assert!(tool.form.field_enabled(PREVIEW), "减了色，画面就变了");
+    let reduced = ask(&mut tool).unwrap();
+    assert!(reduced.preview, "预览压缩之后的样子，包括减色");
+    set_colors(&mut tool, 9.0);
+    assert!(!tool.form.field_enabled(PREVIEW));
+}
+
+#[test]
+fn a_real_measurement_of_a_reduced_picture_matches_what_saving_writes() {
+    let pic = noisy(80, 60);
+    let mut tool = open_with(pic.clone(), Format::Png, None);
+    set_colors(&mut tool, 4.0);
+    set_dither(&mut tool, true);
+    let est = ask(&mut tool).unwrap();
+    let measured = est.run().unwrap();
+    let choice = save_choice(&mut tool);
+    let written = encode::encode_picture(&pic, 0, choice.format, &choice.opts).unwrap();
+    assert_eq!(measured.bytes, written.bytes.len() as u64);
+    // 预览是减色之后的样子：杂点图一减到 16 色，不同颜色的数目不超过 16
+    let preview = measured.preview.as_ref().expect("减了色，要给预览");
+    let mut seen: Vec<u32> = preview.frames[0].pyr.base().px.clone();
+    seen.sort_unstable();
+    seen.dedup();
+    assert!(seen.len() <= 16, "{} 种颜色", seen.len());
+    assert!(answer(&mut tool, est.ticket, Ok(measured)));
 }
 
 // ——— 无损保存 ———
