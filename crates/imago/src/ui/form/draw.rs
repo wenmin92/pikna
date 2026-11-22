@@ -4,7 +4,7 @@ use super::layout::{
     button_rects, check_box, choice_cells, list_item, number_box, progress_bar, slider_parts,
     slider_span, Rect,
 };
-use super::{Button, Check, Choice, Drag, Field, Form, Number, Progress, Role, Slider};
+use super::{Button, Check, Choice, Drag, Field, Fmt, Form, Number, Progress, Role, Slider};
 use crate::ui::canvas::Canvas;
 use crate::ui::icons::{self, Icon};
 use crate::ui::text::Text;
@@ -31,6 +31,27 @@ const DIMMED: u32 = 0x99242424;
 /// 坐标与尺寸转成画布要的无符号数（负数当 0）。
 fn u(v: i32) -> usize {
     v.max(0) as usize
+}
+
+/// 色相带上 `t`（0..=1）处的颜色：红、黄、绿、青、蓝、品红再回到红。饱和度与明度收一点，
+/// 和深色的面板搭得上。
+fn hue_color(t: f64) -> u32 {
+    const S: f64 = 0.65;
+    const V: f64 = 0.95;
+    let h = t.clamp(0.0, 1.0) * 6.0;
+    let sector = (h.floor() as u32).min(5);
+    let f = h - f64::from(sector);
+    let (p, q, r) = (V * (1.0 - S), V * (1.0 - S * f), V * (1.0 - S * (1.0 - f)));
+    let [red, green, blue] = match sector {
+        0 => [V, r, p],
+        1 => [q, V, p],
+        2 => [p, V, r],
+        3 => [p, q, V],
+        4 => [r, p, V],
+        _ => [V, p, q],
+    }
+    .map(|c| (c * 255.0).round() as u32);
+    0xFF00_0000 | red << 16 | green << 8 | blue
 }
 
 fn fill(c: &mut Canvas, r: Rect, radius: i32, color: u32) {
@@ -134,14 +155,26 @@ impl Form {
         let cy = row.y + row.h / 2;
         let th = (m.em / 4).max(3);
         let top = cy - th / 2;
-        c.fill_round_rect(lo, top, u(hi - lo), u(th), u(th / 2), TRACK);
         let tx = lo + ((hi - lo) as f64 * s.fraction()).round() as i32;
-        c.fill_round_rect(lo, top, u(tx - lo), u(th), u(th / 2), ACCENT);
-        // 默认值处的小刻度，方便知道“回到原样”在哪
-        if s.max > s.min {
-            let dx =
-                lo + ((hi - lo) as f64 * ((s.default - s.min) / (s.max - s.min))).round() as i32;
-            c.fill_rect(dx, cy - th, 1, u(2 * th), MUTED);
+        if s.fmt == Fmt::Hue {
+            // 色相带：整条轨道是彩虹色，“已填”的那一段与默认值的刻度都不要，滑块的位置就是答案
+            let wide = (hi - lo).max(1);
+            for x in lo..hi {
+                let t = f64::from(x - lo) / f64::from(wide);
+                c.fill_rect(x, top, 1, u(th), hue_color(t));
+            }
+            // 两头削成圆角：盖一块与端点同色的圆头
+            c.fill_round_rect(lo, top, u(th), u(th), u(th / 2), hue_color(0.0));
+            c.fill_round_rect(hi - th, top, u(th), u(th), u(th / 2), hue_color(1.0));
+        } else {
+            c.fill_round_rect(lo, top, u(hi - lo), u(th), u(th / 2), TRACK);
+            c.fill_round_rect(lo, top, u(tx - lo), u(th), u(th / 2), ACCENT);
+            // 默认值处的小刻度，方便知道“回到原样”在哪
+            if s.max > s.min {
+                let dx = lo
+                    + ((hi - lo) as f64 * ((s.default - s.min) / (s.max - s.min))).round() as i32;
+                c.fill_rect(dx, cy - th, 1, u(2 * th), MUTED);
+            }
         }
         let r = m.em / 2 - i32::from(!active);
         let thumb = Rect::new(tx - r, cy - r, 2 * r, 2 * r);
@@ -548,5 +581,106 @@ mod tests {
         f.set_checked(5, false);
         let d = render(&f, &mut text);
         assert_ne!(c, d, "复选框翻转，画面要变");
+    }
+
+    #[test]
+    fn the_hue_band_runs_through_the_whole_rainbow_and_comes_back_to_red() {
+        let channels = |c: u32| [(c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF];
+        let [r, g, b] = channels(hue_color(0.0));
+        assert!(r > g && r > b, "起点是红");
+        assert_eq!(hue_color(1.0), hue_color(0.0), "转一圈回到红");
+        let [r, g, b] = channels(hue_color(1.0 / 3.0));
+        assert!(g > r && g > b, "三分之一处是绿");
+        let [r, g, b] = channels(hue_color(2.0 / 3.0));
+        assert!(b > r && b > g, "三分之二处是蓝");
+        let [r, g, b] = channels(hue_color(0.5));
+        assert!(g > r && b > r && g == b, "正中间是青");
+        // 越界按两端算；任何位置都是不透明的，而且既不刺眼也不发暗
+        assert_eq!(hue_color(-3.0), hue_color(0.0));
+        assert_eq!(hue_color(7.0), hue_color(1.0));
+        for k in 0..=360 {
+            let c = hue_color(f64::from(k) / 360.0);
+            assert_eq!(c >> 24, 0xFF);
+            let top = channels(c).into_iter().max().unwrap_or(0);
+            let low = channels(c).into_iter().min().unwrap_or(0);
+            assert!((200..=255).contains(&top), "色相 {k}°：最亮的通道 {top}");
+            assert!((60..=120).contains(&low), "色相 {k}°：最暗的通道 {low}");
+        }
+    }
+
+    /// 在 `f` 的第 `i` 行滑块轨道正中，从左到右逐像素读出画布的颜色。
+    fn track_pixels(f: &Form, buf: &[u32], w: usize, i: usize) -> Vec<(i32, u32)> {
+        let row = f.rows[i];
+        let (_, track, _) = slider_parts(row, &f.m);
+        let (lo, hi) = slider_span(track, &f.m);
+        let y = (row.y + row.h / 2) as usize;
+        (lo..hi).map(|x| (x, buf[y * w + x as usize])).collect()
+    }
+
+    #[test]
+    fn a_hue_slider_paints_a_rainbow_track_whatever_the_value() {
+        let mut text = Text::new();
+        if !text.available() {
+            return;
+        }
+        let (w, h) = (700usize, 300usize);
+        let mut f = Form::new(
+            "替换颜色",
+            vec![
+                Field::slider("目标色相", 0.0, 360.0, 1.0, 0.0, Fmt::Hue),
+                Field::slider("亮度", -100.0, 100.0, 1.0, 0.0, Fmt::Signed),
+            ],
+        );
+        f.layout(w as i32, h as i32, 14);
+        let render = |f: &Form, text: &mut Text| {
+            let mut buf = vec![0xFF000000u32; w * h];
+            f.draw(&mut Canvas::new(&mut buf, w, h), text, 14);
+            buf
+        };
+        let distinct = |px: &[(i32, u32)]| {
+            let mut all: Vec<u32> = px.iter().map(|&(_, c)| c).collect();
+            all.sort_unstable();
+            all.dedup();
+            all.len()
+        };
+        for value in [0.0, 180.0, 360.0] {
+            f.set_slider(0, value);
+            let buf = render(&f, &mut text);
+            let hue = track_pixels(&f, &buf, w, 0);
+            let (lo, hi) = (hue[0].0, hue[hue.len() - 1].0 + 1);
+            let wide = f64::from((hi - lo).max(1));
+            // 滑块本体（直径约一个 em）盖住的那一段不看；其余每个像素都是色相带上对应位置的颜色
+            let thumb = lo + ((hi - lo) as f64 * value / 360.0).round() as i32;
+            let mut seen = 0;
+            for &(x, c) in &hue {
+                if (x - thumb).abs() <= 9 || x < lo + 6 || x >= hi - 6 {
+                    continue;
+                }
+                assert_eq!(
+                    c,
+                    hue_color(f64::from(x - lo) / wide),
+                    "色相 {value}°，x={x}"
+                );
+                seen += 1;
+            }
+            assert!(
+                seen * 2 > hue.len(),
+                "轨道应当有大半可查：{seen}/{}",
+                hue.len()
+            );
+            assert!(
+                distinct(&hue) * 2 > hue.len(),
+                "彩虹轨道的颜色应当连续变化：{} 种/{} 像素",
+                distinct(&hue),
+                hue.len()
+            );
+        }
+        // 对照：普通滑块的轨道只有底色、已填的强调色与滑块边缘的过渡色这寥寥几种
+        let plain = track_pixels(&f, &render(&f, &mut text), w, 1);
+        assert!(
+            distinct(&plain) <= 12,
+            "普通轨道不该有渐变：{} 种",
+            distinct(&plain)
+        );
     }
 }

@@ -52,7 +52,7 @@ use crate::view::View;
 pub(super) enum ToolKind {
     Resize,
     Crop,
-    /// 带参数的滤镜：色彩校正、模糊、锐化、马赛克、色调分离。
+    /// 带参数的滤镜：色彩校正、模糊、锐化、马赛克、色调分离、降噪、柔焦、扩散、油画、颜色滤镜、替换颜色。
     Filter(FilterKind),
     /// 批量转换当前文件夹（或压缩包）里的全部图像。
     Convert,
@@ -176,10 +176,11 @@ impl Tool {
         }
     }
 
-    /// 在面板之外的画面上按下左键：在画面上交互的工具（裁剪）接手，返回是否接手。
+    /// 在面板之外的画面上按下左键：在画面上交互的工具（裁剪、替换颜色的取色）接手，返回是否接手。
     fn canvas_press(&mut self, p: (f64, f64), view: &View, em: u32) -> bool {
         match &mut self.state {
-            State::Resize(_) | State::Filter(_) | State::Convert(_) | State::Export(_) => false,
+            State::Resize(_) | State::Convert(_) | State::Export(_) => false,
+            State::Filter(s) => s.press(p, view, &mut self.form),
             State::Crop(s) => {
                 s.press(p, view, em);
                 true
@@ -190,7 +191,8 @@ impl Tool {
     /// 指针移动到 `p`：正在画面上拖动的话更新之，返回是否正在拖动。
     fn canvas_drag(&mut self, p: (f64, f64), view: &View) -> bool {
         match &mut self.state {
-            State::Resize(_) | State::Filter(_) | State::Convert(_) | State::Export(_) => false,
+            State::Resize(_) | State::Convert(_) | State::Export(_) => false,
+            State::Filter(s) => s.drag_to(p, view, &mut self.form),
             State::Crop(s) => s.drag_to(p, view, &mut self.form),
         }
     }
@@ -198,14 +200,16 @@ impl Tool {
     /// 松开左键：结束画面上的拖动，返回之前是否真有拖动。
     fn canvas_release(&mut self) -> bool {
         match &mut self.state {
-            State::Resize(_) | State::Filter(_) | State::Convert(_) | State::Export(_) => false,
+            State::Resize(_) | State::Convert(_) | State::Export(_) => false,
+            State::Filter(s) => s.release(),
             State::Crop(s) => s.release(&mut self.form),
         }
     }
 
     fn canvas_dragging(&self) -> bool {
         match &self.state {
-            State::Resize(_) | State::Filter(_) | State::Convert(_) | State::Export(_) => false,
+            State::Resize(_) | State::Convert(_) | State::Export(_) => false,
+            State::Filter(s) => s.dragging(),
             State::Crop(s) => s.dragging(),
         }
     }
@@ -213,9 +217,8 @@ impl Tool {
     /// 指针在画面上 `p` 处该显示的光标。
     fn cursor(&self, p: (f64, f64), view: &View, em: u32) -> CursorIcon {
         match &self.state {
-            State::Resize(_) | State::Filter(_) | State::Convert(_) | State::Export(_) => {
-                CursorIcon::Default
-            }
+            State::Resize(_) | State::Convert(_) | State::Export(_) => CursorIcon::Default,
+            State::Filter(s) => s.cursor(p, view),
             State::Crop(s) => s.cursor(p, view, em),
         }
     }
@@ -311,7 +314,7 @@ impl App {
                 None => return,
             },
             ToolKind::Filter(filter) => match self.picture_for_tool() {
-                Some(_) => filter::open(filter),
+                Some(pic) => filter::open(filter, &pic, self.frame),
                 None => return,
             },
             // 转换的是磁盘上的文件，不碰当前这张图：不用图在、也不怕上一步编辑还没做完

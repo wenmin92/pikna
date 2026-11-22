@@ -4,6 +4,8 @@
 //! 处理按命令行上出现的先后顺序依次进行（和 ImageMagick 一样）：`--crop … --resize …`
 //! 与 `--resize … --crop …` 结果不同。色彩校正的几个选项合成一步，放在第一个出现的位置。
 
+mod effects;
+
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -69,6 +71,15 @@ convert 的输入可以是文件、文件夹（其中所有图像）或带 * ? �
       --gray  --sepia  --invert  --emboss  --edges
       --pixelate <方块边长>     2..256
       --posterize <色阶数>      2..255
+      --equalize                均衡化：把明暗的分布拉匀
+      --denoise <半径[,强度]>    降噪（中值滤波）：半径 1..16 像素，强度 1..100（%，默认 100）
+      --soft-focus <半径[,强度]> 柔焦：半径 0.1..100 像素，强度 1..100（%，默认 60）
+      --diffuse <距离>          扩散：1..100 像素
+      --oil-paint <笔触[,层次]>  油画：笔触 1..16 像素，层次 2..64（默认 24）
+      --tint <色相[,浓度]>       颜色滤镜：色相 0..360 度，浓度 1..100（%，默认 25），明暗不变
+      --replace-color <目标色相,范围,偏移[,饱和度[,明度]]>
+                                替换颜色：色相 0..360、范围 1..180、色相偏移 -180..180（度），
+                                饱和度与明度 -100..100，偏移、饱和度、明度至少改一项
 
 示例：
   imago convert photo.png -o photo.jpg -q 85
@@ -497,6 +508,13 @@ pub fn parse(args: &[OsString]) -> Result<Command, String> {
                 let levels = integer(name, &arg_text!(), 2, 255)? as u32;
                 job.steps.push(effect(Fx::Posterize { levels }));
             }
+            "--equalize" => job.steps.push(effect(Fx::Equalize)),
+            "--denoise" => job.steps.push(effects::parse_denoise(&arg_text!())?),
+            "--soft-focus" => job.steps.push(effects::parse_soft_focus(&arg_text!())?),
+            "--diffuse" => job.steps.push(effects::parse_diffuse(&arg_text!())?),
+            "--oil-paint" => job.steps.push(effects::parse_oil_paint(&arg_text!())?),
+            "--tint" => job.steps.push(effects::parse_tint(&arg_text!())?),
+            "--replace-color" => job.steps.push(effects::parse_replace_color(&arg_text!())?),
             other => return Err(format!("不认识的选项 {other}（用 imago --help 查看用法）")),
         }
     }

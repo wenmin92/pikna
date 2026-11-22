@@ -651,6 +651,13 @@ fn formats_read_naturally() {
 }
 
 #[test]
+fn a_hue_reads_in_degrees_like_any_other_angle() {
+    assert_eq!(Fmt::Hue.format(0.0), "0°");
+    assert_eq!(Fmt::Hue.format(119.6), "120°");
+    assert_eq!(Fmt::Hue.format(360.0), "360°");
+}
+
+#[test]
 fn colour_steps_read_as_powers_of_two_with_everything_above_as_full_colour() {
     let said: Vec<String> = (1..=9).map(|v| Fmt::Colors.format(f64::from(v))).collect();
     assert_eq!(

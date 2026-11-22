@@ -1,13 +1,23 @@
-//! 滤镜工具：色彩校正、模糊、锐化、马赛克、色调分离。
+//! 滤镜工具：色彩校正、模糊、锐化、马赛克、色调分离，以及降噪、柔焦、扩散、油画、颜色滤镜、替换颜色。
 //!
 //! 面板是几根参数滑块加一个“预览”开关：拖动时画面上实时显示效果（见 [`super::preview`]），
-//! 按“应用”才真正对整幅图动手。没有参数的效果（黑白、反色……）不开面板，菜单里一点即用。
+//! 按“应用”才真正对整幅图动手。没有参数的效果（黑白、反色、均衡化……）不开面板，菜单里一点即用。
+//!
+//! 替换颜色还接管画面：在图上按下（可以按着拖）就取那个像素的色相当作“目标色相”。
 
-use imago_raster::{Adjust, Fx};
+use std::sync::Arc;
+
+use imago_raster::{hue_of, Adjust, Fx};
+use winit::window::CursorIcon;
 
 use super::{Outcome, Tool};
 use crate::edit::EditOp;
+use crate::picture::Picture;
 use crate::ui::form::{Button, Event, Field, Fmt, Form, Role};
+use crate::view::View;
+
+#[cfg(test)]
+mod tests;
 
 /// 带参数的滤镜。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -18,6 +28,15 @@ pub(in crate::app) enum Kind {
     Sharpen,
     Mosaic,
     Posterize,
+    /// 降噪：中值滤波。
+    Denoise,
+    SoftFocus,
+    Diffuse,
+    OilPaint,
+    /// 颜色滤镜：蒙上一层色调，明暗不变。
+    ColorFilter,
+    /// 替换颜色：把某一段色相里的颜色换掉，目标色相可以在图上点选。
+    ReplaceColor,
 }
 
 /// 面板里的一根滑块。
@@ -64,6 +83,32 @@ const SHARPEN: [Param; 3] = [
 ];
 const MOSAIC: [Param; 1] = [param("方块", 2.0, 256.0, 1.0, 8.0, Fmt::Int)];
 const POSTERIZE: [Param; 1] = [param("色阶", 2.0, 32.0, 1.0, 4.0, Fmt::Int)];
+const DENOISE: [Param; 2] = [
+    param("半径", 1.0, 5.0, 1.0, 1.0, Fmt::Int),
+    param("强度", 0.0, 100.0, 1.0, 100.0, Fmt::Percent),
+];
+const SOFT_FOCUS: [Param; 2] = [
+    param("半径", 0.1, 100.0, 0.1, 6.0, Fmt::Fixed(1)),
+    param("强度", 0.0, 100.0, 1.0, 60.0, Fmt::Percent),
+];
+const DIFFUSE: [Param; 1] = [param("距离", 1.0, 50.0, 1.0, 4.0, Fmt::Int)];
+const OIL_PAINT: [Param; 2] = [
+    param("笔触", 1.0, 10.0, 1.0, 3.0, Fmt::Int),
+    param("层次", 4.0, 64.0, 1.0, 24.0, Fmt::Int),
+];
+const COLOR_FILTER: [Param; 2] = [
+    param("色相", 0.0, 359.0, 1.0, 30.0, Fmt::Hue),
+    param("浓度", 0.0, 100.0, 1.0, 25.0, Fmt::Percent),
+];
+const REPLACE_COLOR: [Param; 5] = [
+    param("目标色相", 0.0, 359.0, 1.0, 0.0, Fmt::Hue),
+    param("范围", 1.0, 180.0, 1.0, 30.0, Fmt::Degrees),
+    param("色相偏移", -180.0, 180.0, 1.0, 0.0, Fmt::Degrees),
+    param("饱和度", -100.0, 100.0, 1.0, 0.0, Fmt::Signed),
+    param("明度", -100.0, 100.0, 1.0, 0.0, Fmt::Signed),
+];
+/// 替换颜色里“目标色相”那根滑块的位置：在图上点选的结果写到这里。
+const TARGET_HUE: usize = 0;
 
 impl Kind {
     fn title(self) -> &'static str {
@@ -73,6 +118,12 @@ impl Kind {
             Kind::Sharpen => "锐化",
             Kind::Mosaic => "马赛克",
             Kind::Posterize => "色调分离",
+            Kind::Denoise => "降噪",
+            Kind::SoftFocus => "柔焦",
+            Kind::Diffuse => "扩散",
+            Kind::OilPaint => "油画",
+            Kind::ColorFilter => "颜色滤镜",
+            Kind::ReplaceColor => "替换颜色",
         }
     }
 
@@ -83,20 +134,65 @@ impl Kind {
             Kind::Sharpen => &SHARPEN,
             Kind::Mosaic => &MOSAIC,
             Kind::Posterize => &POSTERIZE,
+            Kind::Denoise => &DENOISE,
+            Kind::SoftFocus => &SOFT_FOCUS,
+            Kind::Diffuse => &DIFFUSE,
+            Kind::OilPaint => &OIL_PAINT,
+            Kind::ColorFilter => &COLOR_FILTER,
+            Kind::ReplaceColor => &REPLACE_COLOR,
         }
+    }
+
+    /// 滑块下面的一行提示（没有就不加这一行）。
+    fn note(self) -> Option<&'static str> {
+        match self {
+            Kind::ReplaceColor => Some("在图上点选要替换的颜色"),
+            Kind::Adjust
+            | Kind::Blur
+            | Kind::Sharpen
+            | Kind::Mosaic
+            | Kind::Posterize
+            | Kind::Denoise
+            | Kind::SoftFocus
+            | Kind::Diffuse
+            | Kind::OilPaint
+            | Kind::ColorFilter => None,
+        }
+    }
+}
+
+/// 替换颜色点选颜色用的：那张图与正显示的那一帧。
+struct Pick {
+    pic: Arc<Picture>,
+    frame: usize,
+    /// 左键正按在画面上（按着拖也在取色）。
+    held: bool,
+}
+
+impl Pick {
+    /// 窗口里 `p` 处对着的原图像素（预乘 ARGB）；指在图外就没有。
+    fn pixel_at(&self, p: (f64, f64), view: &View) -> Option<u32> {
+        let (x, y) = view.to_image(p);
+        let bmp = self.pic.frames[self.frame].pyr.base();
+        let inside = x >= 0.0 && y >= 0.0 && x < bmp.w as f64 && y < bmp.h as f64;
+        inside.then(|| bmp.px[y as usize * bmp.w + x as usize])
     }
 }
 
 pub(super) struct State {
     kind: Kind,
+    /// 只有替换颜色用得着；别的滤镜不占着这张图。
+    pick: Option<Pick>,
 }
 
-pub(super) fn open(kind: Kind) -> Tool {
+/// 打开滤镜面板。`pic` 与 `frame` 是正在看的图与当前帧（替换颜色要从中取色）。
+pub(super) fn open(kind: Kind, pic: &Arc<Picture>, frame: usize) -> Tool {
     let mut fields: Vec<Field> = kind
         .params()
         .iter()
         .map(|p| Field::slider(p.label, p.min, p.max, p.step, p.default, p.fmt))
         .collect();
+    fields.extend(kind.note().map(Field::text));
     fields.extend([
         Field::Gap,
         Field::check("预览", true),
@@ -108,7 +204,12 @@ pub(super) fn open(kind: Kind) -> Tool {
         ]),
     ]);
     let mut form = Form::new(kind.title(), fields);
-    let state = State { kind };
+    let pick = (kind == Kind::ReplaceColor).then(|| Pick {
+        pic: Arc::clone(pic),
+        frame: frame.min(pic.frames.len().saturating_sub(1)),
+        held: false,
+    });
+    let state = State { kind, pick };
     state.refresh(&mut form);
     Tool::new(form, super::State::Filter(state))
 }
@@ -119,15 +220,16 @@ fn tenths(pixels: f64) -> u32 {
 }
 
 impl State {
-    /// “预览”开关在表单里的位置：紧接在滑块和一行空隙之后。
+    /// “预览”开关在表单里的位置：紧接在滑块、提示和一行空隙之后。
     fn preview_field(&self) -> usize {
-        self.kind.params().len() + 1
+        self.kind.params().len() + usize::from(self.kind.note().is_some()) + 1
     }
 
     /// 表单里现在调出来的滤镜。
     fn fx(&self, form: &Form) -> Fx {
         let v = |i: usize| form.slider(i);
         let int = |i: usize| v(i).round() as i32;
+        let uint = |i: usize| v(i).round() as u32;
         match self.kind {
             Kind::Adjust => Fx::Adjust(Adjust {
                 brightness: int(0),
@@ -140,15 +242,35 @@ impl State {
                 radius: tenths(v(0)),
             },
             Kind::Sharpen => Fx::Sharpen {
-                amount: v(0).round() as u32,
+                amount: uint(0),
                 radius: tenths(v(1)),
-                threshold: v(2).round() as u32,
+                threshold: uint(2),
             },
-            Kind::Mosaic => Fx::Pixelate {
-                block: v(0).round() as u32,
+            Kind::Mosaic => Fx::Pixelate { block: uint(0) },
+            Kind::Posterize => Fx::Posterize { levels: uint(0) },
+            Kind::Denoise => Fx::Denoise {
+                radius: uint(0),
+                amount: uint(1),
             },
-            Kind::Posterize => Fx::Posterize {
-                levels: v(0).round() as u32,
+            Kind::SoftFocus => Fx::SoftFocus {
+                radius: tenths(v(0)),
+                amount: uint(1),
+            },
+            Kind::Diffuse => Fx::Diffuse { distance: uint(0) },
+            Kind::OilPaint => Fx::OilPaint {
+                radius: uint(0),
+                levels: uint(1),
+            },
+            Kind::ColorFilter => Fx::Tint {
+                hue: uint(0),
+                density: uint(1),
+            },
+            Kind::ReplaceColor => Fx::Recolor {
+                hue: uint(0),
+                range: uint(1),
+                shift: int(2),
+                saturation: int(3),
+                lightness: int(4),
             },
         }
     }
@@ -180,6 +302,58 @@ impl State {
         form.set_enabled("reset", self.touched(form));
     }
 
+    /// 取 `p` 处像素的色相当作目标色相。灰色的、透明的没有色相，不理。
+    fn pick_at(&mut self, p: (f64, f64), view: &View, form: &mut Form) {
+        let Some(px) = self.pick.as_ref().and_then(|pick| pick.pixel_at(p, view)) else {
+            return;
+        };
+        if let Some(hue) = hue_of(px) {
+            form.set_slider(TARGET_HUE, f64::from(hue));
+            self.refresh(form);
+        }
+    }
+
+    /// 在画面上 `p` 处按下左键：替换颜色在图内取色并接手，返回是否接手（别的滤镜、点在图外都不接手）。
+    pub(super) fn press(&mut self, p: (f64, f64), view: &View, form: &mut Form) -> bool {
+        let Some(pick) = &mut self.pick else {
+            return false;
+        };
+        if pick.pixel_at(p, view).is_none() {
+            return false;
+        }
+        pick.held = true;
+        self.pick_at(p, view, form);
+        true
+    }
+
+    /// 按着左键移动到 `p`：接着取色；返回是否正在取色。
+    pub(super) fn drag_to(&mut self, p: (f64, f64), view: &View, form: &mut Form) -> bool {
+        if !self.dragging() {
+            return false;
+        }
+        self.pick_at(p, view, form);
+        true
+    }
+
+    /// 松开左键：返回之前是不是在取色。
+    pub(super) fn release(&mut self) -> bool {
+        self.pick
+            .as_mut()
+            .is_some_and(|pick| std::mem::take(&mut pick.held))
+    }
+
+    pub(super) fn dragging(&self) -> bool {
+        self.pick.as_ref().is_some_and(|pick| pick.held)
+    }
+
+    /// 指针在画面上 `p` 处的光标：能取色的地方是十字。
+    pub(super) fn cursor(&self, p: (f64, f64), view: &View) -> CursorIcon {
+        match &self.pick {
+            Some(pick) if pick.pixel_at(p, view).is_some() => CursorIcon::Crosshair,
+            _ => CursorIcon::Default,
+        }
+    }
+
     pub(super) fn on_event(&mut self, form: &mut Form, ev: Event) -> Outcome {
         match ev {
             Event::None => return Outcome::Stay,
@@ -198,291 +372,5 @@ impl State {
         }
         self.refresh(form);
         Outcome::Stay
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::ui::form::{Key, Mods};
-
-    const KINDS: [Kind; 5] = [
-        Kind::Adjust,
-        Kind::Blur,
-        Kind::Sharpen,
-        Kind::Mosaic,
-        Kind::Posterize,
-    ];
-
-    fn state(tool: &Tool) -> &State {
-        match &tool.state {
-            super::super::State::Filter(s) => s,
-            _ => panic!("不是滤镜工具"),
-        }
-    }
-
-    fn fx_of(tool: &Tool) -> Fx {
-        state(tool).fx(&tool.form)
-    }
-
-    fn preview_of(tool: &Tool) -> Option<Fx> {
-        tool.preview_fx()
-    }
-
-    /// 把第 `i` 根滑块拨到 `v`，并通知工具。
-    fn set(tool: &mut Tool, i: usize, v: f64) -> Outcome {
-        tool.form.set_slider(i, v);
-        tool.on_event(Event::Changed(i))
-    }
-
-    fn click(tool: &mut Tool, id: &'static str) -> Outcome {
-        tool.on_event(Event::Button(id))
-    }
-
-    fn press(tool: &mut Tool, key: Key) -> Outcome {
-        let ev = tool.form.key(key, Mods { shift: false });
-        tool.on_event(ev)
-    }
-
-    /// 面板最下面那一行按钮。
-    fn buttons(tool: &Tool) -> &[Button] {
-        let at = state(tool).kind.params().len() + 3;
-        match tool.form.field(at) {
-            Some(Field::Buttons(bs)) => bs,
-            _ => panic!("按钮行不在预期的位置"),
-        }
-    }
-
-    fn enabled(tool: &Tool, id: &str) -> bool {
-        buttons(tool)
-            .iter()
-            .find(|b| b.id == id)
-            .is_some_and(|b| b.enabled)
-    }
-
-    #[test]
-    fn every_panel_has_its_sliders_then_the_preview_switch_then_the_buttons() {
-        for kind in KINDS {
-            let tool = open(kind);
-            let n = kind.params().len();
-            for i in 0..n {
-                assert!(
-                    matches!(tool.form.field(i), Some(Field::Slider(_))),
-                    "{kind:?} 第 {i} 项"
-                );
-            }
-            assert!(matches!(tool.form.field(n), Some(Field::Gap)), "{kind:?}");
-            assert!(tool.form.checked(n + 1), "{kind:?}：预览默认开着");
-            assert_eq!(state(&tool).preview_field(), n + 1);
-            assert_eq!(buttons(&tool).len(), 3, "{kind:?}");
-            // 每根滑块从初始值起步，且初始值落在范围里
-            for (i, p) in kind.params().iter().enumerate() {
-                assert_eq!(tool.form.slider(i), p.default, "{kind:?} {}", p.label);
-                assert!(
-                    p.min <= p.default && p.default <= p.max,
-                    "{kind:?} {}",
-                    p.label
-                );
-            }
-            assert!(tool.needs_picture(), "{kind:?}：要看着图调");
-        }
-    }
-
-    #[test]
-    fn color_adjustment_starts_neutral_so_there_is_nothing_to_apply_yet() {
-        let mut tool = open(Kind::Adjust);
-        assert_eq!(fx_of(&tool), Fx::Adjust(Adjust::NEUTRAL));
-        assert!(!enabled(&tool, "ok"));
-        assert!(!enabled(&tool, "reset"));
-        assert_eq!(preview_of(&tool), None, "没改动就不必预览");
-        assert!(matches!(click(&mut tool, "ok"), Outcome::Stay));
-        assert!(matches!(press(&mut tool, Key::Enter), Outcome::Stay));
-    }
-
-    #[test]
-    fn each_adjustment_slider_maps_to_its_own_field() {
-        let mut tool = open(Kind::Adjust);
-        set(&mut tool, 0, 20.0);
-        set(&mut tool, 1, -35.0);
-        set(&mut tool, 2, 1.25);
-        set(&mut tool, 3, 60.0);
-        set(&mut tool, 4, -120.0);
-        assert_eq!(
-            fx_of(&tool),
-            Fx::Adjust(Adjust {
-                brightness: 20,
-                contrast: -35,
-                gamma: 125,
-                saturation: 60,
-                hue: -120,
-            })
-        );
-        assert!(enabled(&tool, "ok") && enabled(&tool, "reset"));
-        assert_eq!(preview_of(&tool), Some(fx_of(&tool)));
-    }
-
-    #[test]
-    fn the_gamma_slider_survives_float_tails_and_its_limits() {
-        let mut tool = open(Kind::Adjust);
-        for (v, want) in [
-            (0.1, 10),
-            (0.29, 29),
-            (0.07 + 0.03, 10),
-            (3.0, 300),
-            (1.0, 100),
-        ] {
-            set(&mut tool, 2, v);
-            let Fx::Adjust(a) = fx_of(&tool) else {
-                panic!()
-            };
-            assert_eq!(a.gamma, want, "伽马 {v}");
-        }
-        // 超出范围的值被滑块压回范围
-        set(&mut tool, 2, 9.0);
-        let Fx::Adjust(a) = fx_of(&tool) else {
-            panic!()
-        };
-        assert_eq!(a.gamma, 300);
-    }
-
-    #[test]
-    fn blur_radius_is_in_tenths_of_a_pixel() {
-        let mut tool = open(Kind::Blur);
-        // 默认 2.0 像素就有效果，直接可以应用
-        assert_eq!(fx_of(&tool), Fx::Blur { radius: 20 });
-        assert!(enabled(&tool, "ok"));
-        assert!(!enabled(&tool, "reset"));
-        set(&mut tool, 0, 3.7);
-        assert_eq!(fx_of(&tool), Fx::Blur { radius: 37 });
-        assert!(enabled(&tool, "reset"));
-        set(&mut tool, 0, 0.0);
-        assert_eq!(fx_of(&tool), Fx::Blur { radius: 0 });
-        assert!(!enabled(&tool, "ok"), "半径 0 等于没模糊");
-        assert_eq!(preview_of(&tool), None);
-    }
-
-    #[test]
-    fn sharpen_needs_both_an_amount_and_a_radius() {
-        let mut tool = open(Kind::Sharpen);
-        assert_eq!(
-            fx_of(&tool),
-            Fx::Sharpen {
-                amount: 100,
-                radius: 10,
-                threshold: 0
-            }
-        );
-        assert!(enabled(&tool, "ok"));
-        set(&mut tool, 2, 12.0);
-        set(&mut tool, 1, 2.5);
-        assert_eq!(
-            fx_of(&tool),
-            Fx::Sharpen {
-                amount: 100,
-                radius: 25,
-                threshold: 12
-            }
-        );
-        set(&mut tool, 0, 0.0);
-        assert!(!enabled(&tool, "ok"), "数量 0 等于没锐化");
-    }
-
-    #[test]
-    fn mosaic_and_posterize_start_with_a_visible_effect() {
-        let tool = open(Kind::Mosaic);
-        assert_eq!(fx_of(&tool), Fx::Pixelate { block: 8 });
-        assert!(enabled(&tool, "ok"));
-        let mut tool = open(Kind::Posterize);
-        assert_eq!(fx_of(&tool), Fx::Posterize { levels: 4 });
-        set(&mut tool, 0, 2.0);
-        assert_eq!(fx_of(&tool), Fx::Posterize { levels: 2 });
-        // 范围的两头都是有效的参数
-        for kind in [Kind::Mosaic, Kind::Posterize] {
-            let mut tool = open(kind);
-            let p = &kind.params()[0];
-            for v in [p.min, p.max] {
-                set(&mut tool, 0, v);
-                assert!(!fx_of(&tool).is_noop(), "{kind:?} {v}");
-            }
-        }
-    }
-
-    #[test]
-    fn reset_puts_every_slider_back_and_is_only_offered_when_something_moved() {
-        for kind in KINDS {
-            let mut tool = open(kind);
-            for (i, p) in kind.params().iter().enumerate() {
-                set(&mut tool, i, p.max);
-            }
-            assert!(enabled(&tool, "reset"), "{kind:?}");
-            assert!(matches!(click(&mut tool, "reset"), Outcome::Stay));
-            for (i, p) in kind.params().iter().enumerate() {
-                assert_eq!(tool.form.slider(i), p.default, "{kind:?} {}", p.label);
-            }
-            assert!(!enabled(&tool, "reset"), "{kind:?}");
-        }
-    }
-
-    #[test]
-    fn reset_leaves_the_preview_switch_alone() {
-        let mut tool = open(Kind::Blur);
-        let switch = state(&tool).preview_field();
-        tool.form.set_checked(switch, false);
-        set(&mut tool, 0, 9.0);
-        click(&mut tool, "reset");
-        assert!(!tool.form.checked(switch));
-    }
-
-    #[test]
-    fn apply_hands_over_the_filter_as_one_edit() {
-        let mut tool = open(Kind::Blur);
-        set(&mut tool, 0, 4.0);
-        match click(&mut tool, "ok") {
-            Outcome::Apply(EditOp::Effect(Fx::Blur { radius })) => assert_eq!(radius, 40),
-            _ => panic!("应当执行模糊"),
-        }
-        let mut tool = open(Kind::Sharpen);
-        assert!(matches!(
-            press(&mut tool, Key::Enter),
-            Outcome::Apply(EditOp::Effect(Fx::Sharpen { amount: 100, .. }))
-        ));
-    }
-
-    #[test]
-    fn cancel_and_escape_close_the_panel() {
-        for kind in KINDS {
-            let mut tool = open(kind);
-            assert!(matches!(click(&mut tool, "cancel"), Outcome::Close));
-            assert!(matches!(tool.on_event(Event::Cancel), Outcome::Close));
-            assert!(matches!(press(&mut tool, Key::Escape), Outcome::Close));
-        }
-    }
-
-    #[test]
-    fn the_preview_switch_turns_the_live_preview_off_and_on() {
-        let mut tool = open(Kind::Blur);
-        let switch = state(&tool).preview_field();
-        assert_eq!(preview_of(&tool), Some(Fx::Blur { radius: 20 }));
-        tool.form.set_checked(switch, false);
-        tool.on_event(Event::Changed(switch));
-        assert_eq!(preview_of(&tool), None);
-        // 关着预览照样能应用
-        assert!(matches!(click(&mut tool, "ok"), Outcome::Apply(_)));
-        tool.form.set_checked(switch, true);
-        assert_eq!(preview_of(&tool), Some(Fx::Blur { radius: 20 }));
-    }
-
-    #[test]
-    fn dragging_a_slider_with_the_keyboard_moves_it_by_its_step() {
-        let mut tool = open(Kind::Blur);
-        // 焦点落在第一根滑块上：→ 加一个步长（0.1），Home 回到最小
-        let ev = tool.form.key(Key::Right, Mods { shift: false });
-        assert_eq!(ev, Event::Changed(0));
-        tool.on_event(ev);
-        assert_eq!(fx_of(&tool), Fx::Blur { radius: 21 });
-        let ev = tool.form.key(Key::Home, Mods { shift: false });
-        tool.on_event(ev);
-        assert_eq!(fx_of(&tool), Fx::Blur { radius: 0 });
-        assert!(!enabled(&tool, "ok"));
     }
 }

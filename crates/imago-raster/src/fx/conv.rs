@@ -1,9 +1,12 @@
-//! 邻域滤镜：浮雕、边缘（3×3 卷积）与马赛克。
+//! 邻域滤镜：浮雕、边缘（3×3 卷积）、马赛克与扩散。
 //!
-//! 直接在预乘分量上算，alpha 不动，颜色压在 0..=alpha 之间；图像边缘的邻居取最近的像素。
+//! 卷积直接在预乘分量上算，alpha 不动，颜色压在 0..=alpha 之间；图像边缘的邻居取最近的像素。
 
 use super::SHIFTS;
 use crate::{par, Bitmap};
+
+/// 扩散距离的上限：界面最多给到 50，更大的值（命令行）也按这个封顶。
+pub(super) const MAX_DIFFUSE: usize = 100;
 
 /// 浮雕：每个像素减去左上角的邻居，再抬到中灰。
 pub(super) fn emboss(bmp: &Bitmap) -> Bitmap {
@@ -80,3 +83,57 @@ pub(super) fn pixelate(bmp: &Bitmap, block: usize) -> Bitmap {
         opaque: bmp.opaque,
     }
 }
+
+/// 整数哈希（lowbias32）：相邻的输入给出看不出规律的输出。
+fn hash(mut v: u32) -> u32 {
+    v ^= v >> 16;
+    v = v.wrapping_mul(0x7FEB_352D);
+    v ^= v >> 15;
+    v = v.wrapping_mul(0x846C_A68B);
+    v ^ (v >> 16)
+}
+
+/// 位置 `(x, y)` 的随机偏移，在半径 `d` 的圆内均匀地取。只看坐标，不依赖线程怎么切行，
+/// 同一张图每次算出来都一样。
+fn scatter(x: usize, y: usize, d: i64) -> (i64, i64) {
+    let mut v = hash((x as u32).wrapping_mul(0x9E37_79B1) ^ (y as u32).wrapping_mul(0x85EB_CA77));
+    let side = 2 * d + 1;
+    // 在外接方块里取，落到圆外就换一组随机数，几次不中就留在原地
+    for _ in 0..4 {
+        let dx = ((i64::from(v & 0xFFFF) * side) >> 16) - d;
+        let dy = ((i64::from(v >> 16) * side) >> 16) - d;
+        if dx * dx + dy * dy <= d * d {
+            return (dx, dy);
+        }
+        v = hash(v);
+    }
+    (0, 0)
+}
+
+/// 扩散：每个像素换成附近（半径 `distance` 的圆内）随机的一个像素，图像像是隔着磨砂玻璃看的。
+/// 只挪动整个像素，不改颜色；越出图像的取最近的边缘像素。
+pub(super) fn diffuse(bmp: &Bitmap, distance: usize) -> Bitmap {
+    if distance == 0 || bmp.w == 0 || bmp.h == 0 {
+        return bmp.clone();
+    }
+    let (w, h) = (bmp.w, bmp.h);
+    let d = distance.min(MAX_DIFFUSE) as i64;
+    let mut px = vec![0u32; w * h];
+    par::rows(&mut px, w, |y, line| {
+        for (x, o) in line.iter_mut().enumerate() {
+            let (dx, dy) = scatter(x, y, d);
+            let sx = (x as i64 + dx).clamp(0, w as i64 - 1) as usize;
+            let sy = (y as i64 + dy).clamp(0, h as i64 - 1) as usize;
+            *o = bmp.px[sy * w + sx];
+        }
+    });
+    Bitmap {
+        w,
+        h,
+        px,
+        opaque: bmp.opaque,
+    }
+}
+
+#[cfg(test)]
+mod tests;

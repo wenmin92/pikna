@@ -1,4 +1,4 @@
-//! 逐像素改色的滤镜：色彩校正、黑白、棕褐色、反色、色调分离。
+//! 逐像素改色的滤镜：色彩校正、黑白、棕褐色、反色、色调分离、均衡化。
 //!
 //! 都在非预乘颜色上做：不透明像素直接改，半透明像素先还原、改完再预乘回去，alpha 不动。
 
@@ -7,7 +7,7 @@ use crate::straight::{premultiply, unpremultiply};
 use crate::{par, Bitmap};
 
 /// 对每个像素的非预乘颜色做 `f`（输入输出都是 0..=255），alpha 不变。
-fn map_rgb<F>(bmp: &Bitmap, f: F) -> Bitmap
+pub(super) fn map_rgb<F>(bmp: &Bitmap, f: F) -> Bitmap
 where
     F: Fn(u32, u32, u32) -> (u32, u32, u32) + Sync,
 {
@@ -176,3 +176,47 @@ pub(super) fn posterize(bmp: &Bitmap, levels: u32) -> Bitmap {
         (lut[r as usize], lut[g as usize], lut[b as usize])
     })
 }
+
+/// 均衡化：把明度（最大的那个分量，即 HSV 的 V）的分布拉匀——累积分布当作映射表，
+/// 最暗的明度落到 0、最亮的落到 255，中间按像素数均摊。三个分量按同一比例缩放，色相与饱和度不变，
+/// 也不会越界。全透明的像素没有颜色，不进统计；整幅图只有一种明度时无从均衡，原样返回。
+pub(super) fn equalize(bmp: &Bitmap) -> Bitmap {
+    let mut hist = [0u64; 256];
+    for &p in &bmp.px {
+        let a = p >> 24;
+        if a == 0 {
+            continue;
+        }
+        let top = ((p >> 16) & 0xFF).max((p >> 8) & 0xFF).max(p & 0xFF);
+        hist[unpremultiply(top, a) as usize] += 1;
+    }
+    let total: u64 = hist.iter().sum();
+    let Some(first) = hist.iter().position(|&n| n > 0) else {
+        return bmp.clone();
+    };
+    let (floor, span) = (hist[first], total - hist[first]);
+    if span == 0 {
+        return bmp.clone();
+    }
+    let mut lut = [0u32; 256];
+    let mut seen = 0;
+    for (v, n) in hist.iter().enumerate().skip(first) {
+        seen += n;
+        lut[v] = ((((seen - floor) * 255) + span / 2) / span) as u32;
+    }
+    map_rgb(bmp, |r, g, b| {
+        let v = r.max(g).max(b);
+        if v == 0 {
+            return (0, 0, 0);
+        }
+        let t = lut[v as usize];
+        (
+            (r * t + v / 2) / v,
+            (g * t + v / 2) / v,
+            (b * t + v / 2) / v,
+        )
+    })
+}
+
+#[cfg(test)]
+mod tests;

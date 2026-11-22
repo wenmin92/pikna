@@ -17,7 +17,7 @@ impl Rng {
 }
 
 /// 杂色图。`translucent` 时夹杂全透明、全不透明与各种半透明像素。
-fn noise(w: usize, h: usize, seed: u64, translucent: bool) -> Bitmap {
+pub(super) fn noise(w: usize, h: usize, seed: u64, translucent: bool) -> Bitmap {
     let mut rng = Rng(seed);
     let mut rgba = Vec::with_capacity(w * h * 4);
     for _ in 0..w * h {
@@ -36,7 +36,7 @@ fn noise(w: usize, h: usize, seed: u64, translucent: bool) -> Bitmap {
     Bitmap::from_rgba8(w, h, &rgba)
 }
 
-fn solid(w: usize, h: usize, argb: u32) -> Bitmap {
+pub(super) fn solid(w: usize, h: usize, argb: u32) -> Bitmap {
     Bitmap::from_argb(w, h, vec![argb; w * h], argb >> 24 == 255)
 }
 
@@ -48,7 +48,7 @@ fn gray_image(w: usize, h: usize, f: impl Fn(usize, usize) -> u8) -> Bitmap {
     Bitmap::from_gray8(w, h, &gray)
 }
 
-fn rgb_at(b: &Bitmap, x: usize, y: usize) -> (u32, u32, u32) {
+pub(super) fn rgb_at(b: &Bitmap, x: usize, y: usize) -> (u32, u32, u32) {
     let p = b.px[y * b.w + x];
     ((p >> 16) & 0xFF, (p >> 8) & 0xFF, p & 0xFF)
 }
@@ -58,7 +58,7 @@ fn blue(b: &Bitmap) -> Vec<u32> {
     b.px.iter().map(|p| p & 0xFF).collect()
 }
 
-fn assert_premultiplied(b: &Bitmap) {
+pub(super) fn assert_premultiplied(b: &Bitmap) {
     for (i, &p) in b.px.iter().enumerate() {
         let a = p >> 24;
         assert!(
@@ -97,7 +97,46 @@ fn every_effect() -> Vec<Fx> {
         Fx::Edges,
         Fx::Pixelate { block: 4 },
         Fx::Posterize { levels: 5 },
+        Fx::Equalize,
+        Fx::Denoise {
+            radius: 2,
+            amount: 80,
+        },
+        Fx::SoftFocus {
+            radius: 30,
+            amount: 60,
+        },
+        Fx::Diffuse { distance: 3 },
+        Fx::OilPaint {
+            radius: 2,
+            levels: 12,
+        },
+        Fx::Tint {
+            hue: 35,
+            density: 40,
+        },
+        Fx::Recolor {
+            hue: 0,
+            range: 90,
+            shift: 80,
+            saturation: 20,
+            lightness: -10,
+        },
     ]
+}
+
+/// 取一块来算、结果与整幅图上不一致的滤镜：扩散的随机数只看块内坐标，均衡化要看全图的直方图。
+/// 它们不走实时预览（均衡化没有参数，扩散的预览只求分布一样），逐像素比较没有意义。
+fn is_not_tileable(fx: Fx) -> bool {
+    matches!(fx, Fx::Diffuse { .. } | Fx::Equalize)
+}
+
+/// 会改 alpha 的滤镜：模糊与马赛克把邻居的 alpha 混了进来，扩散与油画把像素整个挪走。
+fn moves_alpha(fx: Fx) -> bool {
+    matches!(
+        fx,
+        Fx::Blur { .. } | Fx::Pixelate { .. } | Fx::Diffuse { .. } | Fx::OilPaint { .. }
+    )
 }
 
 // ---------- 通用性质 ----------
@@ -121,6 +160,38 @@ fn neutral_parameters_change_nothing() {
         Fx::Pixelate { block: 1 },
         Fx::Pixelate { block: 0 },
         Fx::Posterize { levels: 256 },
+        Fx::Denoise {
+            radius: 0,
+            amount: 100,
+        },
+        Fx::Denoise {
+            radius: 3,
+            amount: 0,
+        },
+        Fx::SoftFocus {
+            radius: 0,
+            amount: 50,
+        },
+        Fx::SoftFocus {
+            radius: 40,
+            amount: 0,
+        },
+        Fx::Diffuse { distance: 0 },
+        Fx::OilPaint {
+            radius: 0,
+            levels: 20,
+        },
+        Fx::Tint {
+            hue: 100,
+            density: 0,
+        },
+        Fx::Recolor {
+            hue: 0,
+            range: 60,
+            shift: 0,
+            saturation: 0,
+            lightness: 0,
+        },
     ] {
         assert!(fx.is_noop(), "{fx:?}");
         assert_eq!(fx.apply(&img, 1.0).px, img.px, "{fx:?}");
@@ -149,10 +220,10 @@ fn every_effect_keeps_size_flags_and_the_premultiplied_invariant() {
 }
 
 #[test]
-fn effects_other_than_blur_and_mosaic_keep_alpha() {
+fn effects_that_do_not_mix_or_move_pixels_keep_alpha() {
     let img = noise(37, 23, 8, true);
     for fx in every_effect() {
-        if matches!(fx, Fx::Blur { .. } | Fx::Pixelate { .. }) {
+        if moves_alpha(fx) {
             continue;
         }
         assert_alpha_kept(&img, &fx.apply(&img, 1.0));
@@ -748,9 +819,21 @@ fn a_tile_with_its_margin_matches_the_whole_picture() {
             threshold: 0,
         },
         Fx::Pixelate { block: 7 },
+        Fx::Denoise {
+            radius: 4,
+            amount: 100,
+        },
+        Fx::OilPaint {
+            radius: 6,
+            levels: 30,
+        },
+        Fx::SoftFocus {
+            radius: 150,
+            amount: 100,
+        },
     ]);
     for scale in [1.0, 0.5, 0.25] {
-        for &fx in &effects {
+        for &fx in effects.iter().filter(|fx| !is_not_tileable(**fx)) {
             let whole = fx.apply(&img, scale);
             // 中间的一块、贴着左上角的、贴着右下角的、整整一行
             let rects = [
@@ -784,6 +867,18 @@ fn margins_follow_the_effect_and_the_scale() {
         Fx::Invert,
         Fx::Posterize { levels: 4 },
         Fx::Pixelate { block: 8 },
+        Fx::Equalize,
+        Fx::Tint {
+            hue: 20,
+            density: 50,
+        },
+        Fx::Recolor {
+            hue: 0,
+            range: 60,
+            shift: 30,
+            saturation: 0,
+            lightness: 0,
+        },
     ] {
         assert_eq!(fx.margin(1.0), 0, "{fx:?}");
     }
@@ -802,9 +897,54 @@ fn margins_follow_the_effect_and_the_scale() {
         threshold: 0,
     };
     assert_eq!(sharpen.margin(1.0), blur(20).margin(1.0));
+    // 柔焦也是
+    let soft = Fx::SoftFocus {
+        radius: 20,
+        amount: 50,
+    };
+    assert_eq!(soft.margin(1.0), blur(20).margin(1.0));
     // 没有意义的缩放比当作 1
     for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
         assert_eq!(blur(20).margin(bad), blur(20).margin(1.0));
+    }
+}
+
+#[test]
+fn window_and_scatter_margins_are_the_scaled_radius_and_capped() {
+    let denoise = |radius| Fx::Denoise {
+        radius,
+        amount: 100,
+    };
+    let oil = |radius| Fx::OilPaint { radius, levels: 20 };
+    for make in [denoise, oil] {
+        assert_eq!(make(3).margin(1.0), 3);
+        assert_eq!(make(4).margin(0.5), 2, "代理缩到一半，半径也减半");
+        assert_eq!(make(1).margin(0.2), 0, "缩得太小就四舍五入成 0，等于没有");
+        assert_eq!(make(1000).margin(1.0), super::window::MAX_RADIUS);
+    }
+    let diffuse = |distance| Fx::Diffuse { distance };
+    assert_eq!(diffuse(7).margin(1.0), 7);
+    assert_eq!(diffuse(8).margin(0.25), 2);
+    assert_eq!(diffuse(100_000).margin(1.0), super::conv::MAX_DIFFUSE);
+}
+
+#[test]
+fn radii_too_small_for_the_preview_scale_do_nothing() {
+    // 预览代理缩得很小时，1 像素的半径成了 0：这一步什么也不改，而不是按 1 像素算（那会比最终结果重得多）
+    let img = noise(30, 20, 15, true);
+    for fx in [
+        Fx::Denoise {
+            radius: 1,
+            amount: 100,
+        },
+        Fx::OilPaint {
+            radius: 1,
+            levels: 20,
+        },
+        Fx::Diffuse { distance: 1 },
+    ] {
+        assert_eq!(fx.apply(&img, 0.2).px, img.px, "{fx:?}");
+        assert_ne!(fx.apply(&img, 1.0).px, img.px, "{fx:?}");
     }
 }
 

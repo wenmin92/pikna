@@ -157,6 +157,40 @@ pub(super) fn gaussian(bmp: &Bitmap, sigma: f64) -> Bitmap {
     }
 }
 
+/// 柔焦：像素与它的模糊版取较亮的，再按 `amount`（0..=100）% 混回去——亮处的光晕向四周晕开，
+/// 暗处被周围的亮光照亮，亮部本身的细节还在，和柔焦镜头的效果一样。平坦的区域不变（不会整体提亮）。
+/// alpha 不动；颜色分量压在 0..=alpha 之间，光晕不会漏到透明处。
+pub(super) fn soft_focus(bmp: &Bitmap, sigma: f64, amount: u32) -> Bitmap {
+    let blurred = gaussian(bmp, sigma);
+    let amount = amount.min(100);
+    let w = bmp.w;
+    let mut px = vec![0u32; bmp.px.len()];
+    par::rows(&mut px, w, |y, line| {
+        let at = y * w;
+        for (x, o) in line.iter_mut().enumerate() {
+            let (p, q) = (bmp.px[at + x], blurred.px[at + x]);
+            let a = p >> 24;
+            let mut out = p & 0xFF00_0000;
+            for s in [16u32, 8, 0] {
+                let (c, glow) = ((p >> s) & 0xFF, (q >> s) & 0xFF);
+                let v = if glow > c {
+                    (c + (glow - c) * amount / 100).min(a)
+                } else {
+                    c
+                };
+                out |= v << s;
+            }
+            *o = out;
+        }
+    });
+    Bitmap {
+        w,
+        h: bmp.h,
+        px,
+        opaque: bmp.opaque,
+    }
+}
+
 /// 反锐化掩模：像素与它的模糊版之差超过 `threshold`，就把差值按 `amount`% 加回去。
 /// alpha 不动；颜色分量压在 0..=alpha 之间。
 pub(super) fn unsharp(bmp: &Bitmap, sigma: f64, amount: u32, threshold: u32) -> Bitmap {
@@ -190,3 +224,6 @@ pub(super) fn unsharp(bmp: &Bitmap, sigma: f64, amount: u32, threshold: u32) -> 
         opaque: bmp.opaque,
     }
 }
+
+#[cfg(test)]
+mod tests;

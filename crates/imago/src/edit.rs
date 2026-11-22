@@ -41,7 +41,7 @@ pub enum EditOp {
         w: usize,
         h: usize,
     },
-    /// 滤镜：色彩校正、模糊、锐化与各种效果。
+    /// 滤镜：色彩校正、模糊、锐化、换色、降噪与各种效果。
     Effect(Fx),
 }
 
@@ -58,6 +58,13 @@ fn effect_done_text(fx: Fx) -> &'static str {
         Fx::Edges => "已提取边缘",
         Fx::Pixelate { .. } => "已应用马赛克",
         Fx::Posterize { .. } => "已应用色调分离",
+        Fx::Equalize => "已均衡化",
+        Fx::Denoise { .. } => "已降噪",
+        Fx::SoftFocus { .. } => "已应用柔焦",
+        Fx::Diffuse { .. } => "已应用扩散",
+        Fx::OilPaint { .. } => "已应用油画效果",
+        Fx::Tint { .. } => "已应用颜色滤镜",
+        Fx::Recolor { .. } => "已替换颜色",
     }
 }
 
