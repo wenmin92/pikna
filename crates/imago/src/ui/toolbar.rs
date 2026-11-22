@@ -52,6 +52,9 @@ pub enum Action {
     Undo,
     Redo,
     Info,
+    /// 详细信息面板：EXIF（相机、拍摄参数、GPS）、色彩配置，以及文件里夹带的文字。
+    /// 没有工具栏按钮，只出现在右键菜单与快捷键里。
+    Exif,
     Fullscreen,
     /// 幻灯片：隔几秒自动翻页，开始时进入全屏。没有工具栏按钮，只出现在右键菜单与快捷键里。
     Slideshow,
@@ -183,6 +186,8 @@ pub struct Look {
     pub pressed: Option<Action>,
     /// 信息条常驻中（“信息”按钮高亮）。
     pub info_on: bool,
+    /// 详细信息面板开着。
+    pub exif_on: bool,
     /// 全屏中（“全屏”按钮高亮）。
     pub fullscreen_on: bool,
     /// 幻灯片播放中。
@@ -239,6 +244,8 @@ impl Look {
             Action::Convert => self.has_file && !self.tool_open,
             // 播放中永远能停；要开始得有的翻，而且不能正在改图
             Action::Slideshow => self.slideshow_on || (self.can_navigate && !self.tool_open),
+            // 开着的永远能关；要打开得有图，而且不能正在改图（面板与工具面板抢地方）
+            Action::Exif => self.exif_on || (self.has_picture && !self.tool_open),
             Action::OnTop => self.can_pin,
             Action::Open
             | Action::Info
@@ -256,6 +263,7 @@ impl Look {
     pub fn active(&self, a: Action) -> bool {
         match a {
             Action::Info => self.info_on,
+            Action::Exif => self.exif_on,
             Action::Fullscreen => self.fullscreen_on,
             Action::Slideshow => self.slideshow_on,
             Action::OnTop => self.on_top_on,
@@ -456,6 +464,35 @@ mod tests {
             ..loose
         };
         assert!(panel.enabled(Action::Copy) && panel.enabled(Action::CopyFile));
+    }
+
+    #[test]
+    fn the_details_panel_needs_a_picture_and_can_always_be_closed() {
+        let none = Look::default();
+        assert!(!none.enabled(Action::Exif), "没有图，没有可看的");
+        let picture = Look {
+            has_picture: true,
+            ..none
+        };
+        assert!(picture.enabled(Action::Exif) && !picture.active(Action::Exif));
+        // 改图的面板开着：不让再开（两块面板抢地方）
+        let editing = Look {
+            tool_open: true,
+            ..picture
+        };
+        assert!(!editing.enabled(Action::Exif));
+        // 已经开着的：图没了（打不开的文件）或开了工具面板，也要能关
+        let open = Look {
+            exif_on: true,
+            ..editing
+        };
+        assert!(open.enabled(Action::Exif) && open.active(Action::Exif));
+        let broken = Look {
+            has_picture: false,
+            exif_on: true,
+            ..none
+        };
+        assert!(broken.enabled(Action::Exif));
     }
 
     #[test]

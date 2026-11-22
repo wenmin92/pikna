@@ -40,6 +40,7 @@ fn meta(exif_extra: Option<usize>, icc: Option<Vec<u8>>) -> Arc<Metadata> {
     Arc::new(Metadata {
         exif: exif_extra.map(exif),
         icc,
+        ..Metadata::default()
     })
 }
 

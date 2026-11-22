@@ -509,6 +509,7 @@ mod tests {
         let meta = Metadata {
             exif: Some(EMPTY_EXIF.to_vec()),
             icc: None,
+            ..Metadata::default()
         };
         let options = Options {
             meta: Some(Arc::new(meta)),

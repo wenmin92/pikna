@@ -285,7 +285,7 @@ fn candidates() -> Vec<(PathBuf, u32)> {
 }
 
 /// 折行的纯逻辑：`adv` 给出字符的像素宽度。
-fn wrap_lines(s: &str, max_w: i32, adv: &mut impl FnMut(char) -> i32) -> Vec<String> {
+pub(super) fn wrap_lines(s: &str, max_w: i32, adv: &mut impl FnMut(char) -> i32) -> Vec<String> {
     let mut out = Vec::new();
     for para in s.split('\n') {
         let mut line = String::new();
@@ -331,7 +331,7 @@ fn wrap_lines(s: &str, max_w: i32, adv: &mut impl FnMut(char) -> i32) -> Vec<Str
 }
 
 /// 省略号的纯逻辑：开头多留、结尾少留（2:1 交替），装不下就只剩省略号。
-fn ellipsize_middle(s: &str, max_w: i32, adv: &mut impl FnMut(char) -> i32) -> String {
+pub(super) fn ellipsize_middle(s: &str, max_w: i32, adv: &mut impl FnMut(char) -> i32) -> String {
     let chars: Vec<char> = s.chars().filter(|c| !c.is_control()).collect();
     let total: i32 = chars.iter().map(|&c| adv(c)).sum();
     if total <= max_w {

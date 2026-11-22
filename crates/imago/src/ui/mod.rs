@@ -6,5 +6,6 @@ pub mod icons;
 pub mod menu;
 pub mod navigator;
 pub mod overlay;
+pub mod sheet;
 pub mod text;
 pub mod toolbar;

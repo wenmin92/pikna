@@ -45,6 +45,7 @@ fn tagged(w: usize, h: usize) -> Arc<Picture> {
     pic.meta = Arc::new(Metadata {
         exif: Some(vec![1, 2, 3]),
         icc: Some(icc_profile(b"RGB ", 300, 5)),
+        ..Metadata::default()
     });
     Arc::new(pic)
 }
@@ -682,6 +683,7 @@ fn from_jpeg(w: usize, h: usize) -> Arc<Picture> {
     pic.meta = Arc::new(Metadata {
         exif: Some(vec![1, 2, 3]),
         icc: None,
+        ..Metadata::default()
     });
     pic.origin = Origin::new(
         &Source::file("photo.jpg"),

@@ -31,6 +31,7 @@ mod navigator;
 mod popup;
 mod save;
 mod settings;
+mod sheet;
 mod slideshow;
 mod tools;
 mod zoom;
@@ -73,6 +74,7 @@ use self::editing::{Modal, Pending};
 use self::input::AltTap;
 use self::navigator::Navigator;
 use self::popup::Popup;
+use self::sheet::SheetView;
 use self::slideshow::Slideshow;
 use self::tools::{Preview, Tool};
 
@@ -217,6 +219,8 @@ pub struct App {
     slideshow: Option<Slideshow>,
     /// 窗口置顶中（只在这次运行里有效，不写进状态文件）。
     on_top: bool,
+    /// 详细信息面板（`E` 键切换）；开着时跟着当前这张图更新。
+    sheet: Option<SheetView>,
     /// 后台正在往剪贴板里放东西。
     copying: bool,
     /// 视图还没被用户缩放或平移过：窗口大小变化（例如刚进入全屏）时可以放心重新居中。
@@ -342,6 +346,7 @@ impl App {
             fullscreen: false,
             slideshow: None,
             on_top: false,
+            sheet: None,
             copying: false,
             view_pristine: true,
             chrome: Chrome::default(),

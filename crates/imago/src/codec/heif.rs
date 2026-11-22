@@ -378,6 +378,7 @@ fn run(api: &Api, data: &[u8], codec: HeifCodec) -> Result<Decoded, Failure> {
         decoded.meta = Metadata {
             exif: read_exif(m, handle.ptr),
             icc: read_icc(m, handle.ptr),
+            ..Metadata::default()
         };
     }
     Ok(decoded)

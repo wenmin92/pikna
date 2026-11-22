@@ -12,7 +12,7 @@ pub(crate) mod exif;
 mod gif;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod heif;
-mod icc;
+pub(crate) mod icc;
 #[cfg(target_os = "macos")]
 mod imageio;
 pub(crate) mod jpeg;
@@ -446,7 +446,12 @@ fn into_srgb(mut d: Decoded) -> Decoded {
     for frame in &mut d.frames {
         conv.apply(&mut frame.bmp);
     }
-    d.meta.icc = None;
+    // 配置文件不再跟着图走，但看图的人想知道它原来是什么（空串：没有名字）
+    d.meta.converted_from = d
+        .meta
+        .icc
+        .take()
+        .map(|p| icc::description(&p).unwrap_or_default());
     d
 }
 

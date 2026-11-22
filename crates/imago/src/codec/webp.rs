@@ -27,6 +27,7 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
     let meta = Metadata {
         exif: exif_data.as_deref().and_then(exif::portable),
         icc: dec.icc_profile().ok().flatten(),
+        ..Metadata::default()
     };
     let to_bitmap = |buf: &[u8]| {
         if alpha {

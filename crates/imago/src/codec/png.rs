@@ -2,22 +2,59 @@
 
 use std::io::Cursor;
 
-use ::png::{BlendOp, ColorType, DisposeOp, OutputInfo, Reader, Transformations};
+use ::png::{BlendOp, ColorType, DisposeOp, Info, OutputInfo, Reader, Transformations};
 use imago_raster::Bitmap;
 
 use super::anim::{check_canvas, Blend, Canvas, Dispose, Sink};
 use super::{check, check_size, exif, fail, Decoded, Error};
-use crate::meta::Metadata;
+use crate::meta::{self, Metadata};
 
 type PngReader<'a> = Reader<Cursor<&'a [u8]>>;
 
-/// 文件头部的 iCCP 与 eXIf 块（EXIF 的方向已按“像素摆正之后”改好）。
+/// 把图像数据之后的块也读进来（eXIf 与文本块可以写在那里）。读出了岔子不要紧：已经读到的照用。
+fn read_trailing_chunks(reader: &mut PngReader) {
+    let _ = reader.finish();
+}
+
+/// iCCP 与 eXIf 块（EXIF 的方向已按“像素摆正之后”改好），以及夹带的文字。
 fn metadata(reader: &PngReader) -> Metadata {
     let info = reader.info();
     Metadata {
         exif: info.exif_metadata.as_deref().and_then(exif::portable),
         icc: info.icc_profile.as_deref().map(<[u8]>::to_vec),
+        notes: text_notes(info),
+        ..Metadata::default()
     }
+}
+
+/// tEXt、zTXt、iTXt 块里的文字（作者、软件、AI 绘图的提示词……）；读不出来的块跳过。
+fn text_notes(info: &Info) -> Vec<(String, String)> {
+    let plain = info
+        .uncompressed_latin1_text
+        .iter()
+        .map(|t| (&t.keyword, Some(t.text.clone())));
+    let zipped = info
+        .compressed_latin1_text
+        .iter()
+        .map(|t| (&t.keyword, t.get_text().ok()));
+    let utf8 = info
+        .utf8_text
+        .iter()
+        .map(|t| (&t.keyword, t.get_text().ok()));
+    plain
+        .chain(zipped)
+        .chain(utf8)
+        .filter(|(keyword, _)| !is_machine_text(keyword))
+        .filter_map(|(keyword, text)| meta::note(keyword, &text?))
+        .take(meta::MAX_NOTES)
+        .collect()
+}
+
+/// 不是写给人看的文字：ImageMagick 把 EXIF、IPTC 十六进制倾倒在 “Raw profile type …” 块里，
+/// XMP 是一大段 XML。
+fn is_machine_text(keyword: &str) -> bool {
+    let k = keyword.to_ascii_lowercase();
+    k.starts_with("raw profile type") || k == "xml:com.adobe.xmp"
 }
 
 pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
@@ -32,6 +69,7 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
     if reader.info().animation_control().is_some() {
         check_canvas(w, h)?;
         let mut d = decode_animated(&mut reader, w, h)?;
+        read_trailing_chunks(&mut reader);
         d.meta = metadata(&reader);
         return Ok(d);
     }
@@ -41,6 +79,7 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
     let mut buf = vec![0u8; size];
     let info = reader.next_frame(&mut buf).map_err(fail("PNG"))?;
     let bmp = to_bitmap(&info, &buf)?;
+    read_trailing_chunks(&mut reader);
     let orientation = exif::orientation_or_default(reader.info().exif_metadata.as_deref());
     let mut d = Decoded::still("PNG", bmp.oriented(orientation));
     d.meta = metadata(&reader);
@@ -144,6 +183,8 @@ fn decode_animated(reader: &mut PngReader, w: usize, h: usize) -> Result<Decoded
 
 #[cfg(test)]
 mod tests {
+    use ::png::text_metadata::TEXtChunk;
+
     use super::*;
     use crate::codec::decode as decode_any;
 
@@ -266,5 +307,122 @@ mod tests {
         let why = decode_any(&data).err().map(|e| format!("{e:?}"));
         let why = why.expect("画布过大的动画不该解得出来");
         assert!(why.contains("画布") && why.contains("过大"), "{why}");
+    }
+
+    /// 1×1 的 PNG，带文字：`early` 写在图像数据之前（依次轮流用 tEXt、zTXt、iTXt），
+    /// `late` 是图像数据之后的 tEXt。
+    fn png_with_text(early: &[(&str, &str)], late: &[(&str, &str)]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut enc = ::png::Encoder::new(&mut out, 1, 1);
+        enc.set_color(ColorType::Rgb);
+        enc.set_depth(::png::BitDepth::Eight);
+        for (i, (keyword, text)) in early.iter().enumerate() {
+            let (keyword, text) = ((*keyword).to_string(), (*text).to_string());
+            match i % 3 {
+                0 => enc.add_text_chunk(keyword, text).unwrap(),
+                1 => enc.add_ztxt_chunk(keyword, text).unwrap(),
+                _ => enc.add_itxt_chunk(keyword, text).unwrap(),
+            }
+        }
+        let mut w = enc.write_header().unwrap();
+        w.write_image_data(&[1, 2, 3]).unwrap();
+        for (keyword, text) in late {
+            w.write_text_chunk(&TEXtChunk::new(*keyword, *text))
+                .unwrap();
+        }
+        w.finish().unwrap();
+        out
+    }
+
+    fn notes_of(png: &[u8]) -> Vec<(String, String)> {
+        decode_any(png).unwrap().meta.notes
+    }
+
+    fn pair(a: &str, b: &str) -> (String, String) {
+        (a.to_string(), b.to_string())
+    }
+
+    #[test]
+    fn text_chunks_of_every_kind_are_read() {
+        let png = png_with_text(
+            &[
+                ("Software", "imago"),
+                ("Description", &"a long line ".repeat(20)),
+                ("Title", "一只猫"),
+            ],
+            &[],
+        );
+        assert_eq!(
+            notes_of(&png),
+            [
+                pair("Software", "imago"),
+                pair("Description", "a long line ".repeat(20).trim()),
+                pair("Title", "一只猫"),
+            ]
+        );
+    }
+
+    #[test]
+    fn text_written_after_the_image_is_found_too() {
+        let png = png_with_text(&[("Early", "before")], &[("Late", "after")]);
+        assert_eq!(
+            notes_of(&png),
+            [pair("Early", "before"), pair("Late", "after")]
+        );
+    }
+
+    #[test]
+    fn machine_text_and_empty_text_are_left_out() {
+        let png = png_with_text(
+            &[
+                ("Raw profile type exif", "\nexif\n      20\n4d4d002a"),
+                ("XML:com.adobe.xmp", "<x:xmpmeta/>"),
+                ("Blank", "   "),
+                ("Comment", "kept"),
+            ],
+            &[],
+        );
+        assert_eq!(notes_of(&png), [pair("Comment", "kept")]);
+        assert!(notes_of(&encode_png(1, 1, ColorType::Rgb, &[1, 2, 3])).is_empty());
+    }
+
+    /// 一条 ComfyUI 的工作流就有几百 KB：只留够看的前面一段，条数也有上限。
+    #[test]
+    fn huge_and_numerous_notes_are_capped() {
+        let big = "x".repeat(meta::MAX_NOTE_CHARS * 3);
+        let png = png_with_text(&[("workflow", &big)], &[]);
+        let notes = notes_of(&png);
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].1.chars().count(), meta::MAX_NOTE_CHARS + 1);
+        assert!(notes[0].1.ends_with('…'));
+
+        let names: Vec<String> = (0..meta::MAX_NOTES + 10).map(|i| format!("k{i}")).collect();
+        let many: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), "v")).collect();
+        let notes = notes_of(&png_with_text(&many, &[]));
+        assert_eq!(notes.len(), meta::MAX_NOTES);
+        assert_eq!(notes[0].0, "k0");
+    }
+
+    #[test]
+    fn animated_pictures_carry_their_text_too() {
+        let mut out = Vec::new();
+        let mut enc = ::png::Encoder::new(&mut out, 2, 1);
+        enc.set_color(ColorType::Rgba);
+        enc.set_depth(::png::BitDepth::Eight);
+        enc.set_animated(2, 0).unwrap();
+        enc.add_text_chunk("Author".into(), "someone".into())
+            .unwrap();
+        let mut w = enc.write_header().unwrap();
+        for _ in 0..2 {
+            w.write_image_data(&RED.repeat(2)).unwrap();
+        }
+        w.write_text_chunk(&TEXtChunk::new("Late", "tail")).unwrap();
+        w.finish().unwrap();
+        let d = decode_any(&out).unwrap();
+        assert_eq!(d.format, "APNG");
+        assert_eq!(
+            d.meta.notes,
+            [pair("Author", "someone"), pair("Late", "tail")]
+        );
     }
 }

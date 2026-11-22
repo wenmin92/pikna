@@ -402,6 +402,7 @@ fn generated() -> Vec<Sample> {
     let meta = || Metadata {
         exif: Some(exif_blob()),
         icc: Some(icc_profile(b"RGB ", 600, 0x5A)),
+        ..Metadata::default()
     };
     let mut samples = vec![
         ("meta.png", bytes_of(&bmp, Format::Png, Some(meta()))),
@@ -415,6 +416,7 @@ fn generated() -> Vec<Sample> {
                 Some(Metadata {
                     exif: None,
                     icc: Some(icc_profile(b"RGB ", 70_000, 0x33)),
+                    ..Metadata::default()
                 }),
             ),
         ),

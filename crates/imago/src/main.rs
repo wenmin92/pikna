@@ -22,6 +22,7 @@ mod meta;
 mod origin;
 mod picture;
 mod platform;
+mod sheet;
 mod source;
 mod ui;
 mod view;

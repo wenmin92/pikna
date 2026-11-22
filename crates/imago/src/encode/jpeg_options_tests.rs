@@ -333,6 +333,7 @@ fn progressive_keeps_metadata_and_flattens_transparency() {
                 0, 0, 0,
             ]),
             icc: None,
+            ..Metadata::default()
         })),
         ..progressive(80)
     };

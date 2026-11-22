@@ -10,15 +10,26 @@ const BAR_BG: u32 = 0xD0141414;
 const BAR_FG: u32 = 0xFFF2F2F2;
 const BAR_BG_ERROR: u32 = 0xE0561414;
 const BAR_FG_ERROR: u32 = 0xFFFFE0DC;
-const PANEL_BG: u32 = 0xF0333333;
-const PANEL_FG: u32 = 0xFFD8D8D8;
+/// 面板的底色与正文色（说明面板、详细信息面板共用）。
+pub const PANEL_BG: u32 = 0xF0333333;
+pub const PANEL_FG: u32 = 0xFFD8D8D8;
 
 /// 面板标题的强调色。
 pub const ACCENT_ERROR: u32 = 0xFFFF8A80;
 pub const ACCENT_INFO: u32 = 0xFF8AB4F8;
 
+/// 信息条离窗口边缘的空隙、左右与上下的内边距（单位 em）。
+const BAR_MARGIN: f32 = 0.6;
+const BAR_PAD_X: f32 = 0.7;
+const BAR_PAD_Y: f32 = 0.4;
+
 fn scaled(em: u32, factor: f32) -> i32 {
     (em as f32 * factor).round() as i32
+}
+
+/// 单行信息条从窗口底边往上占的高度（含它离底边的空隙）：别的叠加层要避开这一块。
+pub fn bar_clearance(em: u32, line_h: i32) -> i32 {
+    scaled(em, BAR_MARGIN) + line_h + 2 * scaled(em, BAR_PAD_Y)
 }
 
 /// 信息条的语气：平时的说明，或出了问题。
@@ -41,7 +52,11 @@ pub fn info_bar(c: &mut Canvas, text: &mut Text, em: u32, s: &str, tone: Tone) {
         Tone::Normal => (BAR_BG, BAR_FG),
         Tone::Error => (BAR_BG_ERROR, BAR_FG_ERROR),
     };
-    let (margin, pad_x, pad_y) = (scaled(em, 0.6), scaled(em, 0.7), scaled(em, 0.4));
+    let (margin, pad_x, pad_y) = (
+        scaled(em, BAR_MARGIN),
+        scaled(em, BAR_PAD_X),
+        scaled(em, BAR_PAD_Y),
+    );
     let max_w = c.w as i32 - 2 * (margin + pad_x);
     if max_w <= 0 {
         return;

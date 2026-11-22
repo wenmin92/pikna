@@ -427,6 +427,7 @@ fn the_defaults_keep_the_original_hand_feel() {
         ('0', none, Action::Fit),
         ('f', none, Action::Fit),
         ('i', none, Action::Info),
+        ('e', none, Action::Exif),
         ('o', none, Action::Open),
         ('o', PRIMARY, Action::Open),
         ('q', none, Action::Close),

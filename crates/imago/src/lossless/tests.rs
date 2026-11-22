@@ -522,3 +522,62 @@ fn what_cannot_be_done_losslessly_is_said_so() {
     assert!(plan(tiny, Orient::FLIP_V).is_err());
     assert!(plan(tiny, Orient::from_exif(5)).is_ok());
 }
+
+/// 在 SOI 之后插入注释（COM）段。
+fn with_comments(original: &[u8], comments: &[&[u8]]) -> Vec<u8> {
+    let mut data = original[..2].to_vec();
+    for text in comments {
+        data.extend([0xFF, 0xFE]);
+        data.extend((text.len() as u16 + 2).to_be_bytes());
+        data.extend(*text);
+    }
+    data.extend(&original[2..]);
+    data
+}
+
+#[test]
+fn comment_segments_are_listed_in_order() {
+    let original = fixture_named(TINY);
+    assert!(super::comments(original).is_empty());
+    let data = with_comments(original, &[b"first", b"second", b""]);
+    assert_eq!(
+        super::comments(&data),
+        [&b"first"[..], &b"second"[..], &b""[..]]
+    );
+    // 图像数据与 EOI 之后的不算
+    let mut late = data.clone();
+    late.extend([0xFF, 0xFE, 0x00, 0x05, b'x', b'y', b'z']);
+    assert_eq!(super::comments(&late).len(), 3);
+    // 文件被截断：读到哪算哪，不 panic
+    let cut = data[..2 + 4 + 5 + 4 + 3].to_vec();
+    assert_eq!(super::comments(&cut), [&b"first"[..]]);
+    for len in 0..data.len() {
+        let _ = super::comments(&data[..len]);
+    }
+    assert!(super::comments(b"not a jpeg").is_empty());
+    assert!(super::comments(&[]).is_empty());
+}
+
+#[test]
+fn the_decoder_hands_comments_over_as_text() {
+    let original = fixture_named(TINY);
+    let data = with_comments(original, &["拍于海边".as_bytes(), b"a\0b", b"   "]);
+    let notes = decode_unrotated(&data)
+        .expect("带注释的文件照常解")
+        .meta
+        .notes;
+    // 空白的注释不要，NUL 去掉
+    assert_eq!(
+        notes,
+        [
+            ("注释".to_string(), "拍于海边".to_string()),
+            ("注释".to_string(), "ab".to_string())
+        ]
+    );
+    // 不是合法 UTF-8 的把坏字节换成 �，不丢整条
+    let latin1 = with_comments(original, &[b"caf\xE9"]);
+    let notes = decode_unrotated(&latin1).expect("解得出").meta.notes;
+    assert_eq!(notes, [("注释".to_string(), "caf\u{FFFD}".to_string())]);
+    // 没有注释的文件没有文字
+    assert!(decode_unrotated(original).unwrap().meta.notes.is_empty());
+}

@@ -1,7 +1,7 @@
 //! 随图像带着的元数据：EXIF 与 ICC 色彩配置文件。
 //!
 //! 解码时从文件里取出，保存或转换时写回装得下它们的格式（JPEG、PNG、WebP）。
-//! 其余元数据（XMP、IPTC、PNG 文本块……）目前不保留。
+//! 文件里夹带的文字（PNG 文本块、JPEG 注释）只供查看，不写回；XMP、IPTC 目前不保留。
 
 /// 写出图像时的颜色模型。ICC 配置文件只能配同一种颜色模型的图像。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -18,6 +18,29 @@ pub struct Metadata {
     pub exif: Option<Vec<u8>>,
     /// ICC 色彩配置文件。
     pub icc: Option<Vec<u8>>,
+    /// 文件里夹带的文字（PNG 的文本块、JPEG 的注释）：（名称，内容）。只供查看，保存时不写回。
+    pub notes: Vec<(String, String)>,
+    /// 载入时已经换算成 sRGB 的图像，原来的色彩配置文件叫什么（此时 `icc` 为空）。只供查看。
+    pub converted_from: Option<String>,
+}
+
+/// 夹带的文字最多留几条、每条最多留多少个字符：一条 ComfyUI 的工作流就有几百 KB，
+/// 而这些文字只是给人看一眼的，留多了白占内存。
+pub const MAX_NOTES: usize = 32;
+pub const MAX_NOTE_CHARS: usize = 4096;
+
+/// 夹带的文字：去掉首尾空白，太长的截断并加省略号；空的不要。
+pub fn note(name: &str, text: &str) -> Option<(String, String)> {
+    let (name, text) = (name.trim(), text.trim());
+    if name.is_empty() || text.is_empty() {
+        return None;
+    }
+    let mut chars = text.chars();
+    let mut kept: String = chars.by_ref().take(MAX_NOTE_CHARS).collect();
+    if chars.next().is_some() {
+        kept.push('…');
+    }
+    Some((name.to_string(), kept))
 }
 
 /// ICC 配置文件头的长度；头里第 36..40 字节固定是 `acsp`。
@@ -58,8 +81,8 @@ mod tests {
 
     fn with_icc(icc: Vec<u8>) -> Metadata {
         Metadata {
-            exif: None,
             icc: Some(icc),
+            ..Metadata::default()
         }
     }
 
@@ -86,5 +109,29 @@ mod tests {
         let mut no_magic = icc_profile(b"RGB ", 200, 0);
         no_magic[36] = b'x';
         assert_eq!(with_icc(no_magic).icc_for(Model::Rgb), None);
+    }
+
+    #[test]
+    fn a_note_is_trimmed_and_empty_ones_are_dropped() {
+        assert_eq!(
+            note("  Comment ", "\n hello \r\n"),
+            Some(("Comment".to_string(), "hello".to_string()))
+        );
+        assert_eq!(note("", "text"), None);
+        assert_eq!(note("   ", "text"), None);
+        assert_eq!(note("Comment", ""), None);
+        assert_eq!(note("Comment", " \n\t "), None);
+    }
+
+    /// 长度按字符数算，不是字节数：中文不会被拦腰截断。
+    #[test]
+    fn a_long_note_is_cut_with_an_ellipsis() {
+        let exact = "字".repeat(MAX_NOTE_CHARS);
+        assert_eq!(note("n", &exact).map(|n| n.1), Some(exact.clone()));
+        let over = "字".repeat(MAX_NOTE_CHARS + 1);
+        let kept = note("n", &over).map(|n| n.1).unwrap();
+        assert_eq!(kept.chars().count(), MAX_NOTE_CHARS + 1);
+        assert!(kept.ends_with('…'));
+        assert!(kept.starts_with("字字"));
     }
 }

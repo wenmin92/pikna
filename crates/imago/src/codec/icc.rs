@@ -38,6 +38,41 @@ pub fn to_srgb(profile: &[u8]) -> Option<ToSrgb> {
     (!conv.is_identity()).then_some(conv)
 }
 
+/// 配置文件的名字（`desc` 标签：v2 的 `desc` 型或 v4 的 `mluc` 型，后者取第一种语言）；
+/// 没有或读不懂是 `None`。任何设备类型的配置文件都行，不要求能换算。
+pub fn description(profile: &[u8]) -> Option<String> {
+    if profile.len() < HEADER + 4 || &profile[36..40] != b"acsp" {
+        return None;
+    }
+    let tag = Profile {
+        data: profile,
+        space: [0; 4],
+    }
+    .tag(b"desc")?;
+    let name = match tag.get(..4)? {
+        // 类型、4 字节保留、ASCII 的字节数（含结尾的 NUL）、文字
+        b"desc" => {
+            let n = be32(tag, 8)? as usize;
+            String::from_utf8_lossy(tag.get(12..12usize.checked_add(n)?)?).into_owned()
+        }
+        // 类型、4 字节保留、记录数、记录大小；每条记录：语言 2、地区 2、字节数 4、偏移 4（从标签头算起）；
+        // 文字是 UTF-16BE
+        b"mluc" => {
+            let (len, at) = (be32(tag, 20)? as usize, be32(tag, 24)? as usize);
+            let units: Vec<u16> = tag
+                .get(at..at.checked_add(len)?)?
+                .chunks_exact(2)
+                .map(|c| u16::from_be_bytes([c[0], c[1]]))
+                .collect();
+            String::from_utf16_lossy(&units)
+        }
+        _ => return None,
+    };
+    let name = name.trim_matches(|c: char| c == '\0' || c.is_whitespace());
+    // 名字是给人看一眼的：再长也只取前面一段
+    (!name.is_empty()).then(|| name.chars().take(80).collect())
+}
+
 /// 三个原色加起来应当是连接空间的白点 D50（X 0.9642、Y 1、Z 0.8249）。
 /// 差得远（全是 0、乱编的数）说明不是个正常的矩阵型配置文件。
 fn plausible(primaries: &[[f64; 3]; 3]) -> bool {
@@ -720,5 +755,82 @@ mod tests {
         let mut many = original.to_vec();
         many[HEADER..HEADER + 4].copy_from_slice(&u32::MAX.to_be_bytes());
         let _ = to_srgb(&many);
+    }
+
+    /// v2 的 `desc` 型与 v4 的 `mluc` 型，都读得出名字。
+    #[test]
+    fn profiles_tell_their_names() {
+        assert_eq!(
+            description(profile!("AdobeCompat-v2")).as_deref(),
+            Some("A98C")
+        );
+        assert_eq!(
+            description(profile!("DisplayP3-v2-micro")).as_deref(),
+            Some("uP3")
+        );
+        assert_eq!(
+            description(profile!("AdobeCompat-v4")).as_deref(),
+            Some("A98C")
+        );
+        assert_eq!(
+            description(profile!("ProPhoto-v4")).as_deref(),
+            Some("ROMM")
+        );
+        // 灰度与不能换算的配置文件也有名字
+        assert_eq!(description(profile!("sGrey-v4")).as_deref(), Some("sGry"));
+    }
+
+    #[test]
+    fn a_name_is_trimmed_and_capped() {
+        let ascii = |text: &str| {
+            let mut t = b"desc\0\0\0\0".to_vec();
+            t.extend(((text.len() + 1) as u32).to_be_bytes());
+            t.extend(text.as_bytes());
+            t.push(0);
+            t
+        };
+        let named = |tag: Vec<u8>| build(b"RGB ", b"XYZ ", &[(b"desc", tag)]);
+        assert_eq!(
+            description(&named(ascii("  Display P3 \n"))).as_deref(),
+            Some("Display P3")
+        );
+        assert_eq!(description(&named(ascii("   "))), None);
+        let long = "x".repeat(500);
+        assert_eq!(description(&named(ascii(&long))).map(|n| n.len()), Some(80));
+        // 不是文字型的标签（比如有人把它写成了曲线）
+        assert_eq!(description(&named(gamma_tag(2.2))), None);
+        // 没有 desc 标签
+        assert_eq!(description(&build(b"RGB ", b"XYZ ", &[])), None);
+    }
+
+    #[test]
+    fn names_survive_damage() {
+        for original in [profile!("DisplayP3-v4"), profile!("AdobeCompat-v2")] {
+            for len in 0..original.len() {
+                let _ = description(&original[..len]);
+            }
+            for i in 0..original.len() {
+                for patch in [0x00, 0xFF, 0x80, 0x01] {
+                    let mut damaged = original.to_vec();
+                    damaged[i] = patch;
+                    let _ = description(&damaged);
+                }
+            }
+        }
+        // 文字的长度与偏移被改成极端值
+        let mut huge = b"desc\0\0\0\0".to_vec();
+        huge.extend(u32::MAX.to_be_bytes());
+        assert_eq!(
+            description(&build(b"RGB ", b"XYZ ", &[(b"desc", huge)])),
+            None
+        );
+        let mut far = b"mluc\0\0\0\0".to_vec();
+        far.extend([0, 0, 0, 1, 0, 0, 0, 12, b'e', b'n', b'U', b'S']);
+        far.extend(u32::MAX.to_be_bytes());
+        far.extend(u32::MAX.to_be_bytes());
+        assert_eq!(
+            description(&build(b"RGB ", b"XYZ ", &[(b"desc", far)])),
+            None
+        );
     }
 }

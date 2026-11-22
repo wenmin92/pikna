@@ -318,8 +318,15 @@ fn display_p3_images_are_converted_to_srgb_when_loaded() {
     for &(data, name, tolerance) in cases {
         let d = super::load_bytes(data, name).unwrap();
         assert!(d.meta.icc.is_none(), "{name}: 换算之后不该再带那份配置文件");
+        assert!(
+            d.meta.converted_from.is_some(),
+            "{name}: 要记下原来的配置文件，详细信息里才说得清换算过"
+        );
         assert_quads(&still(d), AS_SRGB, tolerance);
     }
+    // 记下的是配置文件自己的名字（这张 PNG 里嵌的是 DisplayP3-v4）
+    let png = super::load_bytes(fixture!("p3.png"), "p3.png").unwrap();
+    assert_eq!(png.meta.converted_from.as_deref(), Some("sP3"));
 }
 
 #[test]
@@ -327,6 +334,7 @@ fn the_decoders_themselves_leave_colors_alone() {
     // 对照：只用内置解码器时，像素是文件里原样的数值，配置文件也还在——换算是 `load` 的事
     let d = decode(fixture!("p3.png")).unwrap();
     assert_eq!(d.meta.icc.as_deref().map(<[u8]>::len), Some(480));
+    assert_eq!(d.meta.converted_from, None);
     assert_quads(&still(d), AS_STORED, 0);
 }
 
@@ -337,6 +345,7 @@ fn srgb_tagged_images_are_not_touched() {
         d.meta.icc.is_some(),
         "sRGB 的配置文件照旧带着，存出去时还写进去"
     );
+    assert_eq!(d.meta.converted_from, None, "没换算过，也就没有“原来的”");
     assert_quads(&still(d), AS_STORED, 0);
 }
 

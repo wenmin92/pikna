@@ -1,4 +1,7 @@
 //! EXIF 的 TIFF 数据：读方向标签（JPEG / PNG / WebP 共用），以及整理出能随图带走的那一份。
+//! 把整张表读出来给人看是 [`tags`] 的事。
+
+pub mod tags;
 
 /// 去掉部分容器（WebP、PNG）在 TIFF 数据前附带的 `Exif\0\0` 前缀。
 pub fn tiff_data(exif: &[u8]) -> &[u8] {

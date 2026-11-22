@@ -8,7 +8,7 @@ use imago_raster::Bitmap;
 
 use super::{check, check_size, exif, fail_debug, Decoded, Error};
 use crate::lossless;
-use crate::meta::Metadata;
+use crate::meta::{self, Metadata};
 
 /// 解码出的 JPEG，方向尚未校正。
 pub struct Unrotated {
@@ -17,6 +17,15 @@ pub struct Unrotated {
     pub orientation: Option<u8>,
     /// 元数据，其中 EXIF 的方向已按“像素摆正之后”改好（见 [`exif::portable`]）。
     pub meta: Metadata,
+}
+
+/// 文件里的注释段，读成文字（多数是 ASCII；不是合法的 UTF-8 就把坏字节换掉）。
+fn comment_notes(data: &[u8]) -> Vec<(String, String)> {
+    lossless::comments(data)
+        .into_iter()
+        .filter_map(|c| meta::note("注释", &String::from_utf8_lossy(c).replace('\0', "")))
+        .take(meta::MAX_NOTES)
+        .collect()
 }
 
 /// 解码 JPEG，不做方向校正。
@@ -52,6 +61,8 @@ pub fn decode_unrotated(data: &[u8]) -> Result<Unrotated, Error> {
     let meta = Metadata {
         exif: raw_exif.and_then(|e| exif::portable(e)),
         icc: dec.icc_profile(),
+        notes: comment_notes(data),
+        ..Metadata::default()
     };
     Ok(Unrotated {
         bmp,

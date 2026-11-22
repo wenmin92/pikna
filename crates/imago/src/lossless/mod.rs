@@ -221,6 +221,11 @@ pub fn normalize(data: &[u8]) -> Result<Vec<u8>> {
     write::write(&jpeg, write::Layout::Interleaved)
 }
 
+/// 图像数据之前的注释（COM）段的内容，按出现的顺序。
+pub fn comments(data: &[u8]) -> Vec<&[u8]> {
+    parse::comments(data)
+}
+
 /// 这个文件是不是“非交错的子采样基线 JPEG”（有的编码器会这样写，zune-jpeg 解出来颜色错位）。
 pub fn needs_normalizing(data: &[u8]) -> bool {
     parse::header(data).is_ok_and(|h| {

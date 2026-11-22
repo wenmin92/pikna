@@ -234,6 +234,10 @@ impl App {
         if self.nav_pressed(Button::Left) {
             return;
         }
+        // 按在详细信息面板上：吃掉，也不参与图像拖动与双击判定
+        if self.sheet_pressed() {
+            return;
+        }
         // 画面上的编辑交互（裁剪框）
         if self.tool_canvas_pressed() {
             return;
@@ -300,7 +304,12 @@ impl App {
             MouseScrollDelta::LineDelta(_, y) => y as f64,
             MouseScrollDelta::PixelDelta(p) => p.y / 40.0,
         };
-        if steps == 0.0 || self.dialog_open() || self.popup_wheel(steps) || self.tool_wheel(steps) {
+        if steps == 0.0
+            || self.dialog_open()
+            || self.popup_wheel(steps)
+            || self.tool_wheel(steps)
+            || self.sheet_wheel(steps)
+        {
             return;
         }
         let dir = if steps > 0.0 { Wheel::Up } else { Wheel::Down };

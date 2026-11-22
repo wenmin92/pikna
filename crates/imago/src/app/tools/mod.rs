@@ -337,6 +337,8 @@ impl App {
                 None => return,
             },
         };
+        // 详细信息面板让位：两块面板抢同一片画面
+        self.sheet = None;
         self.tool = Some(tool);
         // 动画停在当前这一帧：滤镜、裁剪与另存为都是对着一帧在调，关了面板再接着播
         // （转换面板不管动画）

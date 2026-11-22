@@ -116,12 +116,16 @@ impl App {
     pub(super) fn redraw(&mut self) {
         // 缩放、换图之后图可能不再需要导航：先收掉过时的小窗
         self.nav_validate();
+        // 翻页、编辑之后详细信息面板要换成新的这张图的
+        self.sheet_refresh();
         // 先备好要叠加的文字与小窗（只读 self），再去借画布
         let nav = self.nav_paint();
         let bar = self.bar();
         let notice = self.notice_content();
         let look = self.toolbar_look();
         let em = self.em();
+        // 面板开着也要让位：改图的面板在用这片画面，图打不开时只有错误说明
+        let sheet_shown = self.tool.is_none() && self.error.is_none() && self.pic.is_some();
         let (Some(win), Some(surf)) = (self.window.as_ref(), self.surface.as_mut()) else {
             return;
         };
@@ -176,6 +180,10 @@ impl App {
         let mut canvas = Canvas::new(&mut buf, w, h);
         if let Some((title, body, accent)) = notice {
             overlay::notice(&mut canvas, &mut self.text, em, &title, &body, accent);
+        }
+        // 详细信息面板在信息条之下：它给信息条留着位置
+        if let Some(view) = self.sheet.as_mut() {
+            view.paint(&mut canvas, &mut self.text, em, sheet_shown);
         }
         if let Some((bar, tone)) = bar {
             overlay::info_bar(&mut canvas, &mut self.text, em, &bar, tone);

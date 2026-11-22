@@ -170,6 +170,25 @@ pub fn header(data: &[u8]) -> Result<Header> {
     })
 }
 
+/// 图像数据之前的注释（COM）段的内容。文件有毛病就读到哪算哪。
+pub fn comments(data: &[u8]) -> Vec<&[u8]> {
+    let Ok(mut cur) = Cursor::new(data) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    while let Ok(m) = cur.marker() {
+        // 扫描开始（0xDA）之后是熵编码的数据，注释不会再出现
+        if m == 0xDA || m == 0xD9 {
+            break;
+        }
+        let Ok(body) = cur.segment() else { break };
+        if m == 0xFE {
+            found.push(body);
+        }
+    }
+    found
+}
+
 /// DQT：一段里可以有好几张表。
 fn parse_quant(body: &[u8], quant: &mut [Option<[u16; 64]>; 4]) -> Result<()> {
     let mut rest = body;

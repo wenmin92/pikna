@@ -83,6 +83,7 @@ const MENU: &[Item] = &[
     Item::Act(Action::Slideshow, "幻灯片"),
     Item::Act(Action::OnTop, "窗口置顶"),
     Item::Act(Action::Info, "显示信息"),
+    Item::Act(Action::Exif, "详细信息（EXIF）"),
     Item::Sep,
     Item::Act(Action::Copy, "复制图像"),
     Item::Act(Action::CopyFile, "复制文件"),
@@ -194,6 +195,7 @@ impl App {
     pub(super) fn toolbar_look(&self) -> Look {
         Look {
             info_on: self.show_info,
+            exif_on: self.sheet_is_open(),
             fullscreen_on: self.fullscreen,
             slideshow_on: self.slideshow.is_some(),
             on_top_on: self.on_top,
@@ -261,6 +263,7 @@ impl App {
                 self.settings.save_state();
                 self.request_redraw();
             }
+            Action::Exif => self.toggle_sheet(),
             Action::Fullscreen => self.toggle_fullscreen(),
             Action::Slideshow => self.toggle_slideshow(),
             Action::OnTop => self.toggle_on_top(),
@@ -276,9 +279,11 @@ impl App {
             Action::First => self.attempt(el, Pending::First),
             Action::Last => self.attempt(el, Pending::Last),
             Action::Escape => {
-                // 一层层退：先停幻灯片，再退出全屏，最后才退出程序
+                // 一层层退：先停幻灯片，再收起详细信息面板，然后退出全屏，最后才退出程序
                 if self.slideshow.is_some() {
                     self.stop_slideshow();
+                } else if self.close_sheet() {
+                    // 面板收起来就是这一下 Esc 的全部
                 } else if self.fullscreen {
                     self.toggle_fullscreen();
                 } else {
