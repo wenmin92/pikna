@@ -1,9 +1,9 @@
-//! 命令行里扩展画布（`--expand`）与补成比例（`--pad`）的解析：
-//! 两个选项都可以在末尾用 `:填充` 指定新增部分怎么填。
+//! 命令行里扩展画布（`--expand`）、补成比例（`--pad`）与旋转（`--rotate`）的解析：
+//! 它们都可以在末尾用 `:填充` 指定新增（或转出来）的空白处怎么填。
 
-use pikna_raster::Fill;
+use pikna_raster::{Extent, Fill, Filter};
 
-use super::integer;
+use super::{integer, number};
 use crate::convert::Step;
 use crate::edit::{EditOp, MAX_SIDE};
 
@@ -75,6 +75,48 @@ pub(super) fn parse_expand(spec: &str) -> Result<Step, String> {
         bottom,
         fill,
     }))
+}
+
+/// `--rotate 角度[:画布[:填充]]`：顺时针转这么多度（负数是逆时针，可以带小数，精确到 0.01°）。
+///
+/// 整 90° 的倍数、又没写画布与填充时，只是挪动像素；别的角度要重新取样（双三次）。画布是
+/// `expand`（默认：放大到装下整张转过的图，四角留白）、`keep`（大小不变，转出去的角截掉）、
+/// `crop`（裁成里面最大的、与原图同比例的矩形，不留空白）。
+pub(super) fn parse_rotate(spec: &str) -> Result<Vec<Step>, String> {
+    const NAME: &str = "--rotate";
+    let mut parts = spec.split(':');
+    let angle = parts.next().unwrap_or_default();
+    let (canvas, fill) = (parts.next(), parts.next());
+    if parts.next().is_some() {
+        return Err(format!("{NAME}：写成 角度[:画布[:填充]]，不是“{spec}”"));
+    }
+    let centi = (number(NAME, angle, -360.0, 360.0)? * 100.0).round() as i32;
+    if canvas.is_none() && fill.is_none() && centi % 9000 == 0 {
+        let turn = |op| Step::Edit(op);
+        return Ok(match (centi / 9000).rem_euclid(4) {
+            0 => vec![],
+            1 => vec![turn(EditOp::RotateRight)],
+            2 => vec![turn(EditOp::RotateRight), turn(EditOp::RotateRight)],
+            _ => vec![turn(EditOp::RotateLeft)],
+        });
+    }
+    let extent = match canvas.map(|c| c.trim().to_ascii_lowercase()).as_deref() {
+        None | Some("expand") => Extent::Expand,
+        Some("keep") => Extent::Keep,
+        Some("crop") => Extent::Crop,
+        Some(other) => {
+            return Err(format!(
+                "{NAME}：不认识的画布“{other}”，可以写 expand、keep 或 crop"
+            ))
+        }
+    };
+    let fill = fill.map_or(Ok(Fill::WHITE), |text| parse_fill(NAME, text))?;
+    Ok(vec![Step::Edit(EditOp::Rotate {
+        centi,
+        extent,
+        fill,
+        filter: Filter::Bicubic,
+    })])
 }
 
 /// `--pad 宽x高[:填充]`：把画布补成这个宽高比，例如 `1x1`、`16x9`。

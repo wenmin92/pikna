@@ -93,6 +93,8 @@ pub enum Fmt {
     Fixed(usize),
     Percent,
     Degrees,
+    /// 带一位小数的度：`12.5°`、`-3.0°`、`0.0°`（不会出现 `-0.0°`）。
+    Angle,
     /// 色相（度）：数值同 `Degrees`，滑块的轨道画成一条色相带，一眼看得出落在哪种颜色上。
     Hue,
     /// 颜色数的档位：`1..=8` 档是 2 的几次方（`2 色`、`4 色`……`256 色`），再往上是“全彩”。
@@ -117,6 +119,10 @@ impl Fmt {
             }
             Fmt::Percent => format!("{}%", v.round() as i64),
             Fmt::Degrees | Fmt::Hue => format!("{}°", v.round() as i64),
+            Fmt::Angle => {
+                let text = format!("{v:.1}");
+                format!("{}°", if text == "-0.0" { "0.0" } else { &text })
+            }
             Fmt::Colors => match v.round() as i64 {
                 n @ 1..=8 => format!("{} 色", 1u32 << n),
                 _ => "全彩".into(),

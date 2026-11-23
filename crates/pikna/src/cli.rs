@@ -69,7 +69,9 @@ convert 的输入可以是文件、文件夹（其中所有图像）或带 * ? �
       --expand <边距[:填充]>   扩展画布：边距写 N（四边相同）、纵,横 或 上,右,下,左（像素）；
                         填充写 transparent white black gray edge（复制边缘）或 #RRGGBB[AA]，默认 white
       --pad <宽x高[:填充]>    把画布补成这个宽高比，如 1x1、16x9：只加不减、居中；竖图按竖的算（4x3 即 3x4）
-      --rotate <90|180|270|-90>   顺时针
+      --rotate <角度[:画布[:填充]]>   顺时针转这么多度（负数逆时针，可带小数）：整 90° 的倍数只挪动像素，
+                        别的角度用双三次取样。画布写 expand（默认，放大到装下整张图）、keep（大小不变）
+                        或 crop（裁成里面最大的同比例矩形，不留空白，拉直照片用）；填充同 --expand
       --flip <h|v>      水平 | 垂直翻转
       --brightness <-100..100>  --contrast <-100..100>  --gamma <0.1..3>
       --saturation <-100..100>  --hue <-180..180>
@@ -294,17 +296,6 @@ fn parse_crop(spec: &str) -> Result<Step, String> {
     }))
 }
 
-fn parse_rotate(spec: &str) -> Result<Vec<Step>, String> {
-    let turn = |op| Step::Edit(op);
-    match integer("--rotate", spec, -360, 360)? {
-        0 | 360 | -360 => Ok(vec![]),
-        90 | -270 => Ok(vec![turn(EditOp::RotateRight)]),
-        180 | -180 => Ok(vec![turn(EditOp::RotateRight), turn(EditOp::RotateRight)]),
-        270 | -90 => Ok(vec![turn(EditOp::RotateLeft)]),
-        other => Err(format!("--rotate：只能转 90、180、270 度，不能是 {other}")),
-    }
-}
-
 fn parse_flip(spec: &str) -> Result<Step, String> {
     match spec.trim().to_ascii_lowercase().as_str() {
         "h" | "horizontal" => Ok(Step::Edit(EditOp::FlipH)),
@@ -494,7 +485,7 @@ pub fn parse(args: &[OsString]) -> Result<Command, String> {
             "--resize" => job.steps.push(parse_resize(&arg_text!())?),
             "--fit" => job.steps.push(parse_fit(&arg_text!())?),
             "--crop" => job.steps.push(parse_crop(&arg_text!())?),
-            "--rotate" => job.steps.extend(parse_rotate(&arg_text!())?),
+            "--rotate" => job.steps.extend(canvas::parse_rotate(&arg_text!())?),
             "--flip" => job.steps.push(parse_flip(&arg_text!())?),
             "--blur" => {
                 let r = number(name, &arg_text!(), 0.1, 50.0)?;

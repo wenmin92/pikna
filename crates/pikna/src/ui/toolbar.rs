@@ -37,6 +37,9 @@ pub enum Action {
     RotateRight,
     FlipH,
     FlipV,
+    /// 任意角度旋转：打开面板调角度、画布与空白处的填法，画面上实时预览。
+    /// 没有工具栏按钮，只出现在右键菜单与快捷键里。
+    RotateAny,
     /// 裁剪、缩放与扩展画布：打开面板调参数。没有工具栏按钮，只出现在右键菜单与快捷键里。
     Crop,
     Resize,
@@ -258,6 +261,7 @@ impl Look {
             | Action::RotateRight
             | Action::FlipH
             | Action::FlipV
+            | Action::RotateAny
             | Action::Crop
             | Action::Resize
             | Action::Expand

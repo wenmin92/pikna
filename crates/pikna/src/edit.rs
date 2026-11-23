@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use pikna_raster::{Bitmap, Fill, Filter, Fx};
+use pikna_raster::{Bitmap, Extent, Fill, Filter, Fx};
 
 use crate::lossless::Orient;
 use crate::picture::Picture;
@@ -15,6 +15,31 @@ use crate::picture::Picture;
 pub const MAX_SIDE: usize = 32768;
 /// 缩放结果最多多少像素：缩放要同时放得下原图、结果和一份中间结果，再大内存吃不消。
 pub const MAX_PIXELS: usize = 120_000_000;
+
+/// 编辑的结果画布 `w`×`h` 超出限度（边长 [`MAX_SIDE`]、面积 [`MAX_PIXELS`]）时，说明哪里超了。
+/// 扩展画布与任意角度旋转共用。
+pub fn canvas_too_big((w, h): (usize, usize)) -> Option<String> {
+    if w > MAX_SIDE || h > MAX_SIDE {
+        Some(format!("太大了：边长不能超过 {MAX_SIDE} 像素"))
+    } else if w.saturating_mul(h) > MAX_PIXELS {
+        Some(format!(
+            "太大了：不能超过 {} 百万像素",
+            MAX_PIXELS / 1_000_000
+        ))
+    } else {
+        None
+    }
+}
+
+/// 百分之一度的整数写成给人看的度数：`1250` → `12.5`、`300` → `3`、`5` → `0.05`。
+pub fn degrees_text(centi: u32) -> String {
+    let (whole, frac) = (centi / 100, centi % 100);
+    match frac {
+        0 => whole.to_string(),
+        f if f % 10 == 0 => format!("{whole}.{}", f / 10),
+        f => format!("{whole}.{f:02}"),
+    }
+}
 
 /// 把 `w`×`h` 的画布补成宽高比 `ratio`（`宽:高`）要在四边各加多少像素，依次是 (左, 上, 右, 下)。
 ///
@@ -71,6 +96,14 @@ pub enum EditOp {
         bottom: usize,
         fill: Fill,
     },
+    /// 绕中心旋转任意角度：顺时针为正，单位是百分之一度（用整数，编辑才能比较是否相同），
+    /// 画布怎么定、转出来的空白怎么填、取样用哪种滤波器都在这里。
+    Rotate {
+        centi: i32,
+        extent: Extent,
+        fill: Fill,
+        filter: Filter,
+    },
     /// 滤镜：色彩校正、模糊、锐化、换色、降噪与各种效果。
     Effect(Fx),
 }
@@ -116,6 +149,12 @@ impl EditOp {
                 bottom,
                 fill,
             } => bmp.expanded(left, top, right, bottom, fill),
+            EditOp::Rotate {
+                centi,
+                extent,
+                fill,
+                filter,
+            } => bmp.rotated_by(f64::from(centi) / 100.0, extent, fill, filter),
             EditOp::Effect(fx) => bmp.filtered(fx, 1.0),
         }
     }
@@ -140,6 +179,10 @@ impl EditOp {
             EditOp::Resize { w, h, .. } => format!("已缩放到 {w}×{h}"),
             EditOp::Crop { w, h, .. } => format!("已裁剪为 {w}×{h}"),
             EditOp::Expand { .. } => "已扩展画布".into(),
+            EditOp::Rotate { centi, .. } => {
+                let side = if centi < 0 { "左" } else { "右" };
+                format!("已向{side}旋转 {}°", degrees_text(centi.unsigned_abs()))
+            }
             EditOp::Effect(fx) => effect_done_text(fx).into(),
         }
     }
@@ -496,6 +539,18 @@ mod tests {
                 bottom: 4,
                 fill: Fill::WHITE,
             },
+            EditOp::Rotate {
+                centi: 1250,
+                extent: Extent::Expand,
+                fill: Fill::WHITE,
+                filter: Filter::Bicubic,
+            },
+            EditOp::Rotate {
+                centi: -300,
+                extent: Extent::Crop,
+                fill: Fill::WHITE,
+                filter: Filter::Bicubic,
+            },
         ];
         for (i, a) in all.iter().enumerate() {
             assert!(a.done_text().starts_with('已'));
@@ -503,6 +558,62 @@ mod tests {
                 assert_ne!(a.done_text(), b.done_text());
             }
         }
+    }
+
+    #[test]
+    fn degrees_read_naturally_with_only_the_digits_that_matter() {
+        for (centi, text) in [
+            (0, "0"),
+            (5, "0.05"),
+            (10, "0.1"),
+            (50, "0.5"),
+            (99, "0.99"),
+            (100, "1"),
+            (101, "1.01"),
+            (1250, "12.5"),
+            (4500, "45"),
+            (36_000, "360"),
+        ] {
+            assert_eq!(degrees_text(centi), text, "{centi}");
+        }
+        let turned = |centi| {
+            EditOp::Rotate {
+                centi,
+                extent: Extent::Keep,
+                fill: Fill::WHITE,
+                filter: Filter::Nearest,
+            }
+            .done_text()
+        };
+        assert_eq!(turned(1250), "已向右旋转 12.5°");
+        assert_eq!(turned(-300), "已向左旋转 3°");
+        assert_eq!(turned(-5), "已向左旋转 0.05°");
+    }
+
+    #[test]
+    fn rotating_by_any_angle_resamples_every_frame_and_drops_the_lossless_origin() {
+        let p = picture::blank(40, 20);
+        let spin = |extent| EditOp::Rotate {
+            centi: 4500,
+            extent,
+            fill: Fill::WHITE,
+            filter: Filter::Bilinear,
+        };
+        let big = spin(Extent::Expand).apply_to(&p);
+        assert_eq!((big.w, big.h), (43.0, 43.0), "(40+20)/√2 ≈ 42.4，向上取整");
+        assert!(big.info.ends_with("已编辑"), "{}", big.info);
+        let same = spin(Extent::Keep).apply_to(&p);
+        assert_eq!((same.w, same.h), (40.0, 20.0));
+        let inner = spin(Extent::Crop).apply_to(&p);
+        assert_eq!((inner.w, inner.h), (18.0, 9.0), "里面最大的同比例矩形");
+        assert_eq!((p.w, p.h), (40.0, 20.0), "原图不受影响");
+        assert!(Orient::of_edit(spin(Extent::Expand)).is_none());
+        // 画布限度：与扩展画布共用
+        assert!(canvas_too_big((100, 100)).is_none());
+        assert!(canvas_too_big((MAX_SIDE + 1, 1)).unwrap().contains("边长"));
+        assert!(canvas_too_big((MAX_SIDE, MAX_SIDE))
+            .unwrap()
+            .contains("百万像素"));
     }
 
     #[test]

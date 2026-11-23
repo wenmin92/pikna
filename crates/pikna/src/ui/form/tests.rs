@@ -685,6 +685,11 @@ fn formats_read_naturally() {
     assert_eq!(Fmt::Percent.format(49.6), "50%");
     assert_eq!(Fmt::Degrees.format(-90.0), "-90°");
     assert_eq!(Fmt::Int.format(2.5), "3");
+    assert_eq!(Fmt::Angle.format(12.5), "12.5°");
+    assert_eq!(Fmt::Angle.format(-3.0), "-3.0°");
+    assert_eq!(Fmt::Angle.format(0.0), "0.0°");
+    assert_eq!(Fmt::Angle.format(-0.01), "0.0°", "不显示 -0.0°");
+    assert_eq!(Fmt::Angle.format(45.04), "45.0°");
 }
 
 #[test]

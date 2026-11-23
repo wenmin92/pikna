@@ -9,6 +9,7 @@ mod fx;
 mod par;
 mod quantize;
 mod resize;
+mod rotate;
 mod stats;
 mod straight;
 mod transform;
@@ -18,6 +19,7 @@ pub use expand::Fill;
 pub use fx::{hue_of, Adjust, Fx};
 pub use quantize::Quantized;
 pub use resize::Filter;
+pub use rotate::{rotated_size, Extent};
 pub use stats::Stats;
 
 use std::thread;

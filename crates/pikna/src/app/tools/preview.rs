@@ -8,10 +8,13 @@
 //! 放大看（≥100%）时取的就是原图，块里的每个像素都与整幅图上算出来的一致（块的四周带着滤镜
 //! 需要的余量，见 [`Fx::margin`]）。块太大跟不上手时才退到更小的一级，画面会略软一点。
 
+mod rotation;
+
 use std::sync::Arc;
 
 use pikna_raster::{Fx, Placement, Pyramid};
 
+use self::rotation::Turned;
 use crate::picture::Picture;
 use crate::view::View;
 
@@ -94,6 +97,8 @@ struct Cached {
 #[derive(Default)]
 pub(in crate::app) struct Preview {
     cached: Option<Cached>,
+    /// 旋转面板的预览块（见 [`rotation`]）。
+    turned: Option<Turned>,
 }
 
 impl Preview {
@@ -140,6 +145,7 @@ impl Preview {
     /// 丢掉算好的块（关掉面板、换了图）。
     pub(in crate::app) fn clear(&mut self) {
         self.cached = None;
+        self.turned = None;
     }
 }
 

@@ -1,6 +1,6 @@
 use std::ffi::OsString;
 
-use pikna_raster::Fill;
+use pikna_raster::{Extent, Fill, Filter};
 
 use super::super::{parse, Command};
 use crate::convert::Step;
@@ -150,6 +150,103 @@ fn pad_takes_a_ratio_and_an_optional_fill() {
         assert!(e.contains("--pad"), "{bad}：{e}");
     }
     assert!(fails(&["--pad", "1x1:nope"]).contains("--pad"));
+}
+
+fn rotate(centi: i32, extent: Extent, fill: Fill) -> Step {
+    Step::Edit(EditOp::Rotate {
+        centi,
+        extent,
+        fill,
+        filter: Filter::Bicubic,
+    })
+}
+
+#[test]
+fn any_angle_turns_clockwise_into_an_expanded_white_canvas_by_default() {
+    assert_eq!(
+        steps(&["--rotate", "45"]),
+        [rotate(4500, Extent::Expand, Fill::WHITE)]
+    );
+    assert_eq!(
+        steps(&["--rotate=-12.5"]),
+        [rotate(-1250, Extent::Expand, Fill::WHITE)]
+    );
+    // 精确到 0.01°，再多的位数四舍五入
+    assert_eq!(
+        steps(&["--rotate", "0.014"]),
+        [rotate(1, Extent::Expand, Fill::WHITE)]
+    );
+    assert_eq!(
+        steps(&["--rotate", "-359.99"]),
+        [rotate(-35999, Extent::Expand, Fill::WHITE)]
+    );
+    // 小到四舍五入成 0：什么也不做
+    assert!(steps(&["--rotate", "0.004"]).is_empty());
+}
+
+#[test]
+fn canvas_and_fill_follow_the_angle_after_colons() {
+    let cases = [
+        ("10:keep", rotate(1000, Extent::Keep, Fill::WHITE)),
+        ("10:CROP", rotate(1000, Extent::Crop, Fill::WHITE)),
+        ("10:expand", rotate(1000, Extent::Expand, Fill::WHITE)),
+        (
+            "10:expand:transparent",
+            rotate(1000, Extent::Expand, Fill::TRANSPARENT),
+        ),
+        (
+            "-3.5:keep:#102030",
+            rotate(-350, Extent::Keep, Fill::Color(0xFF10_2030)),
+        ),
+        ("2:keep:edge", rotate(200, Extent::Keep, Fill::Edge)),
+        // 写了画布就是要重新取样，哪怕恰好是 90° 的倍数
+        ("90:keep", rotate(9000, Extent::Keep, Fill::WHITE)),
+        ("0:crop", rotate(0, Extent::Crop, Fill::WHITE)),
+    ];
+    for (spec, expected) in cases {
+        assert_eq!(steps(&["--rotate", spec]), [expected], "{spec}");
+    }
+}
+
+#[test]
+fn whole_quarter_turns_without_options_only_move_pixels() {
+    let (right, left) = (
+        Step::Edit(EditOp::RotateRight),
+        Step::Edit(EditOp::RotateLeft),
+    );
+    assert_eq!(steps(&["--rotate", "90.0"]), [right]);
+    assert_eq!(steps(&["--rotate", "-270"]), [right]);
+    assert_eq!(steps(&["--rotate", "180"]), [right, right]);
+    assert_eq!(steps(&["--rotate", "-180"]), [right, right]);
+    assert_eq!(steps(&["--rotate", "270"]), [left]);
+    assert_eq!(steps(&["--rotate", "-90"]), [left]);
+    assert!(steps(&["--rotate", "360"]).is_empty());
+    assert!(steps(&["--rotate", "-360"]).is_empty());
+    assert!(steps(&["--rotate", "0"]).is_empty());
+}
+
+#[test]
+fn bad_angles_canvases_and_fills_are_refused_with_the_option_named() {
+    for bad in [
+        "",
+        "x",
+        "361",
+        "-360.5",
+        "nan",
+        "inf",
+        "1,5",
+        "10:",
+        "10:sideways",
+        "10:keep:",
+        "10:keep:pink",
+        "10:keep:#12",
+        "10:keep:white:more",
+        ":keep",
+    ] {
+        let e = fails(&["--rotate", bad]);
+        assert!(e.contains("--rotate"), "{bad}：{e}");
+    }
+    assert!(fails(&["--rotate"]).contains("缺少参数"));
 }
 
 #[test]

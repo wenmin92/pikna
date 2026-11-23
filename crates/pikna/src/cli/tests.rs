@@ -152,7 +152,7 @@ fn crop_rotate_and_flip() {
     assert_eq!(turns("270"), [left]);
     assert_eq!(turns("-90"), [left]);
     assert!(turns("0").is_empty());
-    assert!(fails(&["convert", "a.png", "--rotate", "45"]).contains("90"));
+    assert!(fails(&["convert", "a.png", "--rotate", "abc"]).contains("--rotate"));
     assert_eq!(
         job(&["convert", "a.png", "--flip", "h", "--flip=V"]).steps,
         [Step::Edit(EditOp::FlipH), Step::Edit(EditOp::FlipV)]

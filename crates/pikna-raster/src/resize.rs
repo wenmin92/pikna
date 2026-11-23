@@ -46,7 +46,7 @@ impl Filter {
     }
 
     /// 滤波器的半宽（单位：源像素；缩小时还要再乘缩小倍数）。
-    fn support(self) -> f64 {
+    pub(crate) fn support(self) -> f64 {
         match self {
             Filter::Nearest => 0.5,
             Filter::Bilinear => 1.0,
@@ -55,7 +55,7 @@ impl Filter {
         }
     }
 
-    fn weight(self, x: f64) -> f64 {
+    pub(crate) fn weight(self, x: f64) -> f64 {
         let x = x.abs();
         match self {
             Filter::Nearest => f64::from(x < 0.5),

@@ -19,7 +19,7 @@ impl Fill {
 }
 
 /// 非预乘 ARGB → 预乘（取整方式与 [`Bitmap::from_rgba8`] 一致）。
-fn premultiplied(argb: u32) -> u32 {
+pub(crate) fn premultiplied(argb: u32) -> u32 {
     let a = argb >> 24;
     match a {
         255 => argb,

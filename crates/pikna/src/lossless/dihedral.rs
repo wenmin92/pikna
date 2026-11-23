@@ -56,7 +56,8 @@ impl Orient {
         self.0
     }
 
-    /// 一步编辑对应的变换；缩放、裁剪、扩展画布、滤镜不是这一类，返回 `None`。
+    /// 一步编辑对应的变换；缩放、裁剪、扩展画布、任意角度旋转（哪怕恰好是 90° 的倍数，
+    /// 它也会重新取样）、滤镜不是这一类，返回 `None`。
     pub fn of_edit(op: EditOp) -> Option<Orient> {
         match op {
             EditOp::RotateLeft => Some(Orient::ROTATE_CCW),
@@ -66,6 +67,7 @@ impl Orient {
             EditOp::Resize { .. }
             | EditOp::Crop { .. }
             | EditOp::Expand { .. }
+            | EditOp::Rotate { .. }
             | EditOp::Effect(_) => None,
         }
     }

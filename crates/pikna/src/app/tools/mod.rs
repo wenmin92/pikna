@@ -18,6 +18,7 @@ mod preview;
 mod rename;
 mod resize;
 mod room;
+mod rotate;
 
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
@@ -31,6 +32,7 @@ use winit::window::CursorIcon;
 pub(super) use self::export::Choice as SaveChoice;
 pub(super) use self::filter::Kind as FilterKind;
 pub(super) use self::preview::Preview;
+use self::rotate::Rotation;
 
 use super::dialog::Purpose;
 use super::{save, App, FAILED_FLASH};
@@ -58,6 +60,8 @@ pub(super) enum ToolKind {
     Crop,
     /// 带参数的滤镜：色彩校正、模糊、锐化、马赛克、色调分离、降噪、柔焦、扩散、油画、颜色滤镜、替换颜色。
     Filter(FilterKind),
+    /// 任意角度旋转：先转 90° 的倍数，再微调角度，拉直歪了的照片。
+    Rotate,
     /// 批量转换当前文件夹（或压缩包）里的全部图像。
     Convert,
     /// 另存为：选格式与参数，保存前预览效果与文件大小。
@@ -77,6 +81,7 @@ pub(super) struct Tool {
 enum State {
     Resize(resize::State),
     Expand(expand::State),
+    Rotate(rotate::State),
     Crop(crop::State),
     Filter(filter::State),
     Convert(convert::State),
@@ -126,6 +131,7 @@ impl Tool {
         match &self.state {
             State::Resize(_)
             | State::Expand(_)
+            | State::Rotate(_)
             | State::Filter(_)
             | State::Convert(_)
             | State::Export(_)
@@ -140,6 +146,7 @@ impl Tool {
         match &mut self.state {
             State::Resize(s) => s.on_event(&mut self.form, ev),
             State::Expand(s) => s.on_event(&mut self.form, ev),
+            State::Rotate(s) => s.on_event(&mut self.form, ev),
             State::Crop(s) => s.on_event(&mut self.form, ev),
             State::Filter(s) => s.on_event(&mut self.form, ev),
             State::Convert(s) => s.on_event(&mut self.form, ev),
@@ -152,7 +159,7 @@ impl Tool {
     fn needs_picture(&self) -> bool {
         match &self.state {
             State::Resize(_) | State::Expand(_) | State::Convert(_) | State::Rename(_) => false,
-            State::Crop(_) | State::Filter(_) | State::Export(_) => true,
+            State::Rotate(_) | State::Crop(_) | State::Filter(_) | State::Export(_) => true,
         }
     }
 
@@ -162,7 +169,22 @@ impl Tool {
             State::Filter(s) => s.preview(&self.form),
             State::Resize(_)
             | State::Expand(_)
+            | State::Rotate(_)
             | State::Crop(_)
+            | State::Convert(_)
+            | State::Export(_)
+            | State::Rename(_) => None,
+        }
+    }
+
+    /// 面板里正调着的旋转：开着“预览”、而且真的转了一个角度时有值，画面上就显示转过的样子。
+    pub(super) fn preview_rotation(&self) -> Option<Rotation> {
+        match &self.state {
+            State::Rotate(s) => s.preview(&self.form),
+            State::Resize(_)
+            | State::Expand(_)
+            | State::Crop(_)
+            | State::Filter(_)
             | State::Convert(_)
             | State::Export(_)
             | State::Rename(_) => None,
@@ -175,6 +197,7 @@ impl Tool {
             State::Export(s) => s.preview(&self.form),
             State::Resize(_)
             | State::Expand(_)
+            | State::Rotate(_)
             | State::Crop(_)
             | State::Filter(_)
             | State::Convert(_)
@@ -193,6 +216,7 @@ impl Tool {
             State::Export(s) => s.next_estimate(&self.form),
             State::Resize(_)
             | State::Expand(_)
+            | State::Rotate(_)
             | State::Crop(_)
             | State::Filter(_)
             | State::Convert(_)
@@ -206,6 +230,7 @@ impl Tool {
             State::Export(s) => s.on_estimate(&mut self.form, ticket, result),
             State::Resize(_)
             | State::Expand(_)
+            | State::Rotate(_)
             | State::Crop(_)
             | State::Filter(_)
             | State::Convert(_)
@@ -218,6 +243,7 @@ impl Tool {
         match &mut self.state {
             State::Resize(_)
             | State::Expand(_)
+            | State::Rotate(_)
             | State::Convert(_)
             | State::Export(_)
             | State::Rename(_) => false,
@@ -234,6 +260,7 @@ impl Tool {
         match &mut self.state {
             State::Resize(_)
             | State::Expand(_)
+            | State::Rotate(_)
             | State::Convert(_)
             | State::Export(_)
             | State::Rename(_) => false,
@@ -247,6 +274,7 @@ impl Tool {
         match &mut self.state {
             State::Resize(_)
             | State::Expand(_)
+            | State::Rotate(_)
             | State::Convert(_)
             | State::Export(_)
             | State::Rename(_) => false,
@@ -259,6 +287,7 @@ impl Tool {
         match &self.state {
             State::Resize(_)
             | State::Expand(_)
+            | State::Rotate(_)
             | State::Convert(_)
             | State::Export(_)
             | State::Rename(_) => false,
@@ -272,6 +301,7 @@ impl Tool {
         match &self.state {
             State::Resize(_)
             | State::Expand(_)
+            | State::Rotate(_)
             | State::Convert(_)
             | State::Export(_)
             | State::Rename(_) => CursorIcon::Default,
@@ -286,6 +316,7 @@ impl Tool {
             State::Convert(s) => s.folder_picked(&mut self.form, picked),
             State::Resize(_)
             | State::Expand(_)
+            | State::Rotate(_)
             | State::Crop(_)
             | State::Filter(_)
             | State::Export(_)
@@ -299,6 +330,7 @@ impl Tool {
             State::Convert(s) => s.on_batch(&mut self.form, id, event),
             State::Resize(_)
             | State::Expand(_)
+            | State::Rotate(_)
             | State::Crop(_)
             | State::Filter(_)
             | State::Export(_)
@@ -312,6 +344,7 @@ impl Tool {
             State::Convert(s) => s.running(),
             State::Resize(_)
             | State::Expand(_)
+            | State::Rotate(_)
             | State::Crop(_)
             | State::Filter(_)
             | State::Export(_)
@@ -325,6 +358,7 @@ impl Tool {
             State::Convert(s) => s.cancel(),
             State::Resize(_)
             | State::Expand(_)
+            | State::Rotate(_)
             | State::Crop(_)
             | State::Filter(_)
             | State::Export(_)
@@ -338,6 +372,7 @@ impl Tool {
             State::Rename(_) => rename::show_failure(&mut self.form, why),
             State::Resize(_)
             | State::Expand(_)
+            | State::Rotate(_)
             | State::Crop(_)
             | State::Filter(_)
             | State::Convert(_)
@@ -401,6 +436,10 @@ impl App {
             },
             ToolKind::Expand => match self.picture_for_tool() {
                 Some(pic) => expand::open(&pic),
+                None => return,
+            },
+            ToolKind::Rotate => match self.picture_for_tool() {
+                Some(pic) => rotate::open(&pic),
                 None => return,
             },
             ToolKind::Crop => match self.picture_for_tool() {

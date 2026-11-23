@@ -8,10 +8,10 @@ use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
-use pikna_raster::{Bitmap, Fill, Filter};
+use pikna_raster::{rotated_size, Bitmap, Fill, Filter};
 
 use crate::codec::{self, Decoded};
-use crate::edit::{ratio_margins, EditOp, MAX_PIXELS, MAX_SIDE};
+use crate::edit::{canvas_too_big, ratio_margins, EditOp, MAX_PIXELS, MAX_SIDE};
 use crate::encode::{self, Format, Options};
 use crate::platform::trash;
 
@@ -115,6 +115,12 @@ impl Step {
                     let h = top.saturating_add(bmp.h).saturating_add(bottom);
                     if w > MAX_SIDE || h > MAX_SIDE || w.saturating_mul(h) > MAX_PIXELS {
                         return Err(format!("扩展后的画布 {w}×{h} 太大"));
+                    }
+                }
+                if let EditOp::Rotate { centi, extent, .. } = op {
+                    let (w, h) = rotated_size((bmp.w, bmp.h), f64::from(centi) / 100.0, extent);
+                    if canvas_too_big((w, h)).is_some() {
+                        return Err(format!("旋转后的画布 {w}×{h} 太大"));
                     }
                 }
                 Ok(op.apply(&bmp))

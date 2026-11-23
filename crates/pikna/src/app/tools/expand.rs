@@ -3,7 +3,7 @@
 use pikna_raster::Fill;
 
 use super::{Outcome, Tool};
-use crate::edit::{ratio_margins, EditOp, MAX_PIXELS, MAX_SIDE};
+use crate::edit::{canvas_too_big, ratio_margins, EditOp, MAX_SIDE};
 use crate::picture::Picture;
 use crate::ui::form::{Button, Event, Field, Form, Role};
 
@@ -27,8 +27,8 @@ const RATIOS: [(&str, &str, usize, usize); 4] = [
     ("r169", "16:9", 16, 9),
 ];
 
-/// 新增部分的填法：（选项上的文字，填充）。
-const FILLS: [(&str, Fill); 5] = [
+/// 新增部分的填法：（选项上的文字，填充）。任意角度旋转转出来的空白也用这几种。
+pub(super) const FILLS: [(&str, Fill); 5] = [
     ("透明", Fill::TRANSPARENT),
     ("白色", Fill::WHITE),
     ("黑色", Fill::BLACK),
@@ -138,17 +138,8 @@ impl State {
     }
 
     /// 尺寸在限度之内吗；不在的话说明哪里超了。
-    fn too_big((w, h): (usize, usize)) -> Option<String> {
-        if w > MAX_SIDE || h > MAX_SIDE {
-            Some(format!("太大了：边长不能超过 {MAX_SIDE} 像素"))
-        } else if w * h > MAX_PIXELS {
-            Some(format!(
-                "太大了：不能超过 {} 百万像素",
-                MAX_PIXELS / 1_000_000
-            ))
-        } else {
-            None
-        }
+    fn too_big(size: (usize, usize)) -> Option<String> {
+        canvas_too_big(size)
     }
 
     /// 能执行的编辑：加得了、而且真的加了边。
