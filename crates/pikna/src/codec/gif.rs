@@ -8,6 +8,8 @@ use ::gif::{ColorOutput, DecodeOptions, DisposalMethod, MemoryLimit};
 use super::anim::{check_canvas, Blend, Canvas, Dispose, Sink};
 use super::{fail, Decoded, Error, MAX_PIXELS};
 
+mod comments;
+
 /// 单帧缓冲上限：与整张图的像素上限一致（RGBA 每像素 4 字节）。
 const FRAME_LIMIT: NonZeroU64 = NonZeroU64::new(MAX_PIXELS as u64 * 4).unwrap();
 
@@ -48,6 +50,9 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
             break;
         }
     }
-    sink.finish("GIF")
-        .ok_or_else(|| Error::Failed("GIF: 不含任何帧".into()))
+    let mut decoded = sink
+        .finish("GIF")
+        .ok_or_else(|| Error::Failed("GIF: 不含任何帧".into()))?;
+    decoded.meta = comments::metadata(data);
+    Ok(decoded)
 }

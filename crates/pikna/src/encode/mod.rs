@@ -7,7 +7,7 @@
 //!
 //! 元数据：[`Options::meta`] 给了 EXIF 或 ICC 配置文件，JPEG、PNG、WebP 会原样写进去
 //! （EXIF 里的方向在解码时已改成 1，像素也已摆正）；GIF、BMP、TIFF 装不下，就不带。
-//! JPEG 的注释另有 [`Options::comment`]：可以写一段新的，也可以跟着元数据带走原来的。
+//! 注释（JPEG、PNG、GIF 装得下）另有 [`Options::comment`]：可以写一段新的，也可以跟着元数据带走原来的。
 
 mod bmp;
 #[cfg(feature = "gif")]
@@ -21,6 +21,7 @@ mod tiff;
 #[cfg(feature = "webp")]
 mod webp;
 
+use std::borrow::Cow;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -148,6 +149,21 @@ impl Format {
             Format::Bmp => false,
         }
     }
+
+    /// 装得下注释（见 [`Options::comment`]）：JPEG 的 COM 段、PNG 的文字块、GIF 的注释扩展块；
+    /// 别的格式给了也不会写。
+    pub fn keeps_comment(self) -> bool {
+        match self {
+            Format::Png | Format::Jpeg => true,
+            #[cfg(feature = "gif")]
+            Format::Gif => true,
+            #[cfg(feature = "webp")]
+            Format::Webp => false,
+            #[cfg(feature = "tiff")]
+            Format::Tiff => false,
+            Format::Bmp => false,
+        }
+    }
 }
 
 /// JPEG 的色度采样：颜色（Cb、Cr）比亮度粗多少。眼睛对颜色的细节不敏感，缩减颜色能让文件
@@ -225,10 +241,10 @@ pub struct Options {
     pub png_level: PngLevel,
     /// 目标格式没有透明度时，透明处叠上这个颜色（`0xRRGGBB`）。
     pub background: u32,
-    /// 要随图写进去的 EXIF 与 ICC 配置文件（JPEG 还有注释，见 [`Options::comment`]）；`None` 就一概不写。
+    /// 要随图写进去的 EXIF 与 ICC 配置文件（注释另有 [`Options::comment`]）；`None` 就一概不写。
     pub meta: Option<Arc<Metadata>>,
-    /// JPEG 的注释：`Some(文字)` 写这一段（空串是“不要注释”），`None` 就跟着元数据走——
-    /// 带着元数据（[`Options::meta`]）时原图的注释也带上，否则没有注释。
+    /// 注释（JPEG、PNG、GIF，见 [`Format::keeps_comment`]）：`Some(文字)` 写这一段（空串是“不要注释”），
+    /// `None` 就跟着元数据走——带着元数据（[`Options::meta`]）时原图的注释也带上，否则没有注释。
     /// 无损保存时 `None` 是原文件里的注释原样留着。别的格式不理它。
     pub comment: Option<String>,
     /// 存 JPEG 时不重新压缩：回头读原来的 JPEG 文件，在 DCT 系数上重做旋转与翻转（见 [`Picture::origin`]）。
@@ -241,6 +257,30 @@ impl Options {
     /// 要把颜色减到几种（[`Options::colors`] 限制在 2..=256）；没要求就是 `None`。
     pub fn palette_limit(&self) -> Option<usize> {
         self.colors.map(|n| usize::from(n).clamp(2, 256))
+    }
+
+    /// 要写进文件的注释（见 [`Options::comment`]）：明说了的用明说的，没说就用元数据带着的；
+    /// 没有或是空的就不写。去掉 NUL（文件格式里装不下），太长的在字符边界上截断，
+    /// 不超过 [`lossless::MAX_COMMENT_BYTES`]——JPEG 的一个注释段至多装这么多，三种格式用同一个上限，
+    /// 来回转换时才不会各截各的。
+    pub(crate) fn comment_to_write(&self) -> Option<Cow<'_, str>> {
+        let text = self
+            .comment
+            .as_deref()
+            .or_else(|| self.meta.as_ref()?.comment.as_deref())?;
+        let mut text = if text.contains('\0') {
+            Cow::Owned(text.replace('\0', ""))
+        } else {
+            Cow::Borrowed(text)
+        };
+        if text.len() > lossless::MAX_COMMENT_BYTES {
+            let mut end = lossless::MAX_COMMENT_BYTES;
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            text.to_mut().truncate(end);
+        }
+        (!text.is_empty()).then_some(text)
     }
 }
 

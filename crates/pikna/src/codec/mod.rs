@@ -7,6 +7,7 @@
 //! （只管 HEIC / AVIF）。HEVC 与 AV1 的解码器背着专利、体积也大，不放进成品。
 
 mod anim;
+mod comment;
 pub(crate) mod exif;
 #[cfg(feature = "gif")]
 mod gif;

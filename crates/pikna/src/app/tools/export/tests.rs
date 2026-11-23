@@ -1153,21 +1153,25 @@ fn edit_comment(tool: &mut Tool, row: usize, text: &str) {
 }
 
 #[test]
-fn the_comment_box_starts_with_the_pictures_comment_and_only_jpeg_can_use_it() {
+fn the_comment_box_starts_with_the_pictures_comment_and_only_some_formats_can_use_it() {
     let pic = with_comment(&tagged(40, 30), Some("拍于海边\n夕阳"));
     let mut tool = open_with(pic, Format::Jpeg, None);
     // 框里一行，换行折成了空格
     assert_eq!(tool.form.input(COMMENT), "拍于海边 夕阳");
     assert!(tool.form.field_enabled(COMMENT));
-    for other in [png(), bmp()] {
-        choose(&mut tool, other);
-        assert!(!tool.form.field_enabled(COMMENT), "只有 JPEG 有注释");
+    // 哪种格式装得下注释，框就开着；装不下的停用，字还在，换回来接着用
+    for (index, &format) in Format::ALL.iter().enumerate() {
+        choose(&mut tool, index);
         assert_eq!(
-            tool.form.input(COMMENT),
-            "拍于海边 夕阳",
-            "字还在，换回来接着用"
+            tool.form.field_enabled(COMMENT),
+            format.keeps_comment(),
+            "{format:?}"
         );
+        assert_eq!(tool.form.input(COMMENT), "拍于海边 夕阳", "{format:?}");
     }
+    assert!(Format::Png.keeps_comment() && !Format::Bmp.keeps_comment());
+    choose(&mut tool, bmp());
+    assert!(!tool.form.field_enabled(COMMENT));
     choose(&mut tool, jpeg());
     assert!(tool.form.field_enabled(COMMENT));
     // 没有注释的图：框是空的，也能写
@@ -1225,20 +1229,34 @@ fn a_picture_without_a_comment_says_nothing_until_one_is_typed() {
 }
 
 #[test]
-fn the_comment_only_goes_to_jpeg() {
+fn the_comment_only_goes_to_the_formats_that_can_hold_it() {
     let mut tool = open_with(
         with_comment(&tagged(40, 30), Some("原注释")),
         Format::Jpeg,
         None,
     );
     edit_comment(&mut tool, COMMENT, "改过了");
-    choose(&mut tool, png());
-    assert_eq!(save_choice(&mut tool).opts.comment, None);
-    choose(&mut tool, jpeg());
-    assert_eq!(
-        save_choice(&mut tool).opts.comment.as_deref(),
-        Some("改过了")
+    for (index, &format) in Format::ALL.iter().enumerate() {
+        choose(&mut tool, index);
+        let said = save_choice(&mut tool).opts.comment;
+        if format.keeps_comment() {
+            assert_eq!(said.as_deref(), Some("改过了"), "{format:?}");
+        } else {
+            assert_eq!(said, None, "{format:?}");
+        }
+    }
+    // 没动过的注释也一样：PNG 里原样带着，BMP 里没有
+    let mut untouched = open_with(
+        with_comment(&tagged(40, 30), Some("原注释")),
+        Format::Png,
+        None,
     );
+    assert_eq!(
+        save_choice(&mut untouched).opts.comment.as_deref(),
+        Some("原注释")
+    );
+    choose(&mut untouched, bmp());
+    assert_eq!(save_choice(&mut untouched).opts.comment, None);
 }
 
 #[test]
@@ -1300,16 +1318,28 @@ fn editing_the_comment_measures_again_because_it_is_part_of_the_file() {
     // 改回去：和第一次量的是同一个文件，但结果只记着最近一次，所以再量一回
     edit_comment(&mut tool, COMMENT, "原注释");
     assert!(ask(&mut tool).is_some());
-    // 存成 PNG：注释根本不进文件，改它不必重新量
+    // PNG 也把注释写进文件：改它也要重新量
     let mut png_tool = open_with(
         with_comment(&tagged(40, 30), Some("原注释")),
         Format::Png,
         None,
     );
     let est = ask(&mut png_tool).unwrap();
+    assert_eq!(est.opts.comment.as_deref(), Some("原注释"));
     assert!(answer(&mut png_tool, est.ticket, sized(300)));
     edit_comment(&mut png_tool, COMMENT, "别的");
-    assert!(ask(&mut png_tool).is_none());
+    let again = ask(&mut png_tool).expect("PNG 的注释也算在大小里");
+    assert_eq!(again.opts.comment.as_deref(), Some("别的"));
+    // 存成 BMP：注释根本不进文件，改它不必重新量
+    let mut bmp_tool = open_with(
+        with_comment(&tagged(40, 30), Some("原注释")),
+        Format::Bmp,
+        None,
+    );
+    let est = ask(&mut bmp_tool).unwrap();
+    assert!(answer(&mut bmp_tool, est.ticket, sized(300)));
+    edit_comment(&mut bmp_tool, COMMENT, "别的");
+    assert!(ask(&mut bmp_tool).is_none());
 }
 
 #[test]
@@ -1365,4 +1395,41 @@ fn a_real_measurement_counts_the_comment_and_matches_what_saving_writes() {
     let reread = crate::codec::load_bytes(&written.bytes, "photo.jpg").expect("写出的 JPEG 能读");
     assert_eq!(reread.meta.comment.as_deref(), Some(comment.as_str()));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// PNG 与 GIF 同样：注释算在量出来的大小里，保存时写的就是量的那个文件。
+#[test]
+fn a_real_measurement_of_a_png_or_gif_counts_the_comment_too() {
+    let comment = "拍于海边，夕阳正好。".repeat(30);
+    let formats = [
+        Format::Png,
+        #[cfg(feature = "gif")]
+        Format::Gif,
+    ];
+    for format in formats {
+        let pic = with_comment(&tagged(40, 30), None);
+        let mut tool = open_with(pic.clone(), format, None);
+        let first = ask(&mut tool).unwrap();
+        let baseline = first.run().unwrap();
+        let plain = baseline.bytes;
+        assert!(answer(&mut tool, first.ticket, Ok(baseline)));
+        edit_comment(&mut tool, COMMENT, &comment);
+        let est = ask(&mut tool).expect("改了注释要重新量");
+        let measured = est.run().unwrap();
+        assert!(
+            measured.bytes >= plain + comment.len() as u64 - 100,
+            "{format:?}: {plain} → {}",
+            measured.bytes
+        );
+        let choice = save_choice(&mut tool);
+        assert_eq!(choice.format, format);
+        let written = encode::encode_picture(&pic, 0, choice.format, &choice.opts).unwrap();
+        assert_eq!(measured.bytes, written.bytes.len() as u64, "{format:?}");
+        let reread = crate::codec::load_bytes(&written.bytes, "x").expect("写出的文件能读");
+        assert_eq!(
+            reread.meta.comment.as_deref(),
+            Some(comment.as_str()),
+            "{format:?}"
+        );
+    }
 }

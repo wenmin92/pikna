@@ -7,10 +7,11 @@ use std::borrow::Cow;
 use std::io::Write;
 
 use pikna_raster::Bitmap;
+use png::text_metadata::{ITXtChunk, TEXtChunk};
 use png::{BitDepth, ColorType, Compression, Encoder, EncodingError, Info};
 
 use super::{palette, Options};
-use crate::meta::Model;
+use crate::meta::{Model, PNG_COMMENT};
 
 /// PNG 的压缩力度：越狠越慢、文件越小；画面一个像素也不变。
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -78,6 +79,17 @@ fn depth_of(bits: u8) -> BitDepth {
     }
 }
 
+/// 注释写成关键字 [`PNG_COMMENT`] 的文字块：每个字符都在 Latin-1 里（英文与西文，tEXt 的本分）
+/// 就用 tEXt，哪个读图软件都认；中文这类装不下的用 iTXt（UTF-8，不压缩）。
+fn put_comment(info: &mut Info, text: &str) {
+    if text.chars().all(|c| c <= '\u{FF}') {
+        info.uncompressed_latin1_text
+            .push(TEXtChunk::new(PNG_COMMENT, text));
+    } else {
+        info.utf8_text.push(ITXtChunk::new(PNG_COMMENT, text));
+    }
+}
+
 fn write(bmp: &Bitmap, opts: &Options) -> Result<Vec<u8>, EncodingError> {
     let limit = opts.palette_limit();
     // 灰度图本身就是一个字节一个像素，不必再找调色板；要减到不足 256 色时才改走索引色
@@ -97,6 +109,9 @@ fn write(bmp: &Bitmap, opts: &Options) -> Result<Vec<u8>, EncodingError> {
         let model = if gray { Model::Gray } else { Model::Rgb };
         info.icc_profile = meta.icc_for(model).map(Cow::Borrowed);
         info.exif_metadata = meta.exif.as_deref().map(Cow::Borrowed);
+    }
+    if let Some(text) = opts.comment_to_write() {
+        put_comment(&mut info, &text);
     }
 
     let mut out = Vec::new();

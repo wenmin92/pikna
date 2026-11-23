@@ -157,13 +157,9 @@ fn write(bmp: &Bitmap, opts: &Options, quality: u8, optimize: bool) -> Result<Ve
         .map_err(|e| format!("JPEG: {e}"))?;
     // 注释：明说了的用明说的，没说就跟着元数据走。在这里写进去（而不是编完再补），
     // 大小上限（`fit`）量的就是真正存出来的文件
-    let comment = opts
-        .comment
-        .as_deref()
-        .or_else(|| opts.meta.as_ref().and_then(|m| m.comment.as_deref()));
-    match comment.filter(|text| !text.is_empty()) {
+    match opts.comment_to_write() {
         Some(text) => {
-            lossless::with_comment(&out, text).map_err(|e| format!("JPEG: 无法写入注释：{e}"))
+            lossless::with_comment(&out, &text).map_err(|e| format!("JPEG: 无法写入注释：{e}"))
         }
         None => Ok(out),
     }

@@ -6,48 +6,74 @@ use ::png::{BlendOp, ColorType, DisposeOp, Info, OutputInfo, Reader, Transformat
 use pikna_raster::Bitmap;
 
 use super::anim::{check_canvas, Blend, Canvas, Dispose, Sink};
-use super::{check, check_size, exif, fail, Decoded, Error};
+use super::{check, check_size, comment, exif, fail, Decoded, Error};
 use crate::meta::{self, Metadata};
 
 type PngReader<'a> = Reader<Cursor<&'a [u8]>>;
+
+/// 压缩的文字块最多解开到多少字节：一个几百字节的块能膨胀成几个 GB。
+const TEXT_LIMIT: usize = 4 << 20;
 
 /// 把图像数据之后的块也读进来（eXIf 与文本块可以写在那里）。读出了岔子不要紧：已经读到的照用。
 fn read_trailing_chunks(reader: &mut PngReader) {
     let _ = reader.finish();
 }
 
-/// iCCP 与 eXIf 块（EXIF 的方向已按“像素摆正之后”改好），以及夹带的文字。
+/// iCCP 与 eXIf 块（EXIF 的方向已按“像素摆正之后”改好），以及夹带的文字与注释。
 fn metadata(reader: &PngReader) -> Metadata {
     let info = reader.info();
     Metadata {
         exif: info.exif_metadata.as_deref().and_then(exif::portable),
         icc: info.icc_profile.as_deref().map(<[u8]>::to_vec),
         notes: text_notes(info),
+        comment: comment_text(info),
         ..Metadata::default()
     }
 }
 
-/// tEXt、zTXt、iTXt 块里的文字（作者、软件、AI 绘图的提示词……）；读不出来的块跳过。
-fn text_notes(info: &Info) -> Vec<(String, String)> {
+/// tEXt、zTXt、iTXt 块里的（关键字，文字），按在文件里出现的种类排：普通的、压缩的、UTF-8 的。
+/// 压缩的块解不开（或者膨胀得太大，见 [`TEXT_LIMIT`]）文字就是 `None`。
+fn texts<'a>(info: &'a Info<'_>) -> impl Iterator<Item = (&'a str, Option<String>)> + 'a {
     let plain = info
         .uncompressed_latin1_text
         .iter()
-        .map(|t| (&t.keyword, Some(t.text.clone())));
-    let zipped = info
-        .compressed_latin1_text
-        .iter()
-        .map(|t| (&t.keyword, t.get_text().ok()));
-    let utf8 = info
-        .utf8_text
-        .iter()
-        .map(|t| (&t.keyword, t.get_text().ok()));
-    plain
-        .chain(zipped)
-        .chain(utf8)
+        .map(|t| (t.keyword.as_str(), Some(t.text.clone())));
+    let zipped = info.compressed_latin1_text.iter().map(|chunk| {
+        let mut opened = chunk.clone();
+        let text = opened
+            .decompress_text_with_limit(TEXT_LIMIT)
+            .ok()
+            .and_then(|()| opened.get_text().ok());
+        (chunk.keyword.as_str(), text)
+    });
+    let utf8 = info.utf8_text.iter().map(|chunk| {
+        let mut opened = chunk.clone();
+        let text = opened
+            .decompress_text_with_limit(TEXT_LIMIT)
+            .ok()
+            .and_then(|()| opened.get_text().ok());
+        (chunk.keyword.as_str(), text)
+    });
+    plain.chain(zipped).chain(utf8)
+}
+
+/// tEXt、zTXt、iTXt 块里的文字（作者、软件、AI 绘图的提示词……）；读不出来的块跳过。
+fn text_notes(info: &Info) -> Vec<(String, String)> {
+    texts(info)
         .filter(|(keyword, _)| !is_machine_text(keyword))
         .filter_map(|(keyword, text)| meta::note(keyword, &text?))
         .take(meta::MAX_NOTES)
         .collect()
+}
+
+/// 关键字叫 [`meta::PNG_COMMENT`] 的文字块是这张图的注释（不分大小写）；几块用换行隔开。
+/// 与 `text_notes` 不同，这里不截断：保存时要原样写回去。
+fn comment_text(info: &Info) -> Option<String> {
+    let found: Vec<String> = texts(info)
+        .filter(|(keyword, _)| keyword.eq_ignore_ascii_case(meta::PNG_COMMENT))
+        .filter_map(|(_, text)| text)
+        .collect();
+    comment::join(found.iter().map(String::as_str))
 }
 
 /// 不是写给人看的文字：ImageMagick 把 EXIF、IPTC 十六进制倾倒在 “Raw profile type …” 块里，

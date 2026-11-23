@@ -745,10 +745,32 @@ fn the_comment_reaches_the_files_that_are_written() {
     let (_, both) = convert(&noted, "both.jpg", &["--strip", "--comment", "仍然写"]);
     assert_eq!(comments(&both), ["仍然写"]);
 
-    // 输出不是 JPEG：注释用不上，不碍事
-    let (code, png) = convert(&noted, "out.png", &["--comment", "用不上"]);
+    // PNG 与 GIF 也装得下注释，规矩一样：默认带走，--strip 不带，--comment 换掉，--comment= 去掉
+    let comment_in = |path: &Path| codec::load(path).unwrap().meta.comment;
+    let exts = [
+        "png",
+        #[cfg(feature = "gif")]
+        "gif",
+    ];
+    for ext in exts {
+        let (code, out) = convert(&noted, &format!("noted.{ext}"), &[]);
+        assert_eq!(code, 0);
+        assert_eq!(comment_in(&out).as_deref(), Some("拍于海边"), "{ext}");
+        let (_, stripped) = convert(&noted, &format!("stripped.{ext}"), &["--strip"]);
+        assert_eq!(comment_in(&stripped), None, "{ext}");
+        let (_, replaced) = convert(&noted, &format!("replaced.{ext}"), &["--comment=Hello"]);
+        assert_eq!(comment_in(&replaced).as_deref(), Some("Hello"), "{ext}");
+        let (_, removed) = convert(&noted, &format!("removed.{ext}"), &["--comment="]);
+        assert_eq!(comment_in(&removed), None, "{ext}");
+        // 再转回 JPEG，注释一路跟着
+        let (_, back) = convert(&out, &format!("back-from-{ext}.jpg"), &[]);
+        assert_eq!(comments(&back), ["拍于海边"], "{ext}");
+    }
+
+    // 输出是装不下注释的格式：注释用不上，不碍事
+    let (code, bmp) = convert(&noted, "out.bmp", &["--comment", "用不上"]);
     assert_eq!(code, 0);
-    assert!(codec::load(&png).is_ok());
+    assert!(codec::load(&bmp).is_ok());
     let _ = fs::remove_dir_all(&dir);
 }
 

@@ -33,7 +33,7 @@ struct Rows {
     /// 再往下连着的三行 PNG、GIF、BMP 的颜色选项（见 [`color_rows`]）：这里是第一行。
     colors: usize,
     meta: usize,
-    /// JPEG 的注释（文字框）。
+    /// 注释（文字框）：JPEG、PNG、GIF 装得下。
     comment: usize,
     preview: usize,
     size: usize,
@@ -107,7 +107,7 @@ struct Setup {
     colors: Option<ColorPrefs>,
     /// 真会写进文件的：图里有 EXIF 或色彩配置、格式装得下、而且勾了（无损保存另当别论，一律原样带走）。
     meta: bool,
-    /// 写进 JPEG 的注释，规矩同 [`Options::comment`]：`Some` 是指定的（空串是不要），
+    /// 写进文件的注释（格式装得下才有），规矩同 [`Options::comment`]：`Some` 是指定的（空串是不要），
     /// `None` 是不指定——无损保存时原文件里的原样留着，别的时候跟着元数据走。
     comment: Option<String>,
     /// 连“压缩之后的样子”一起量。
@@ -268,11 +268,11 @@ impl State {
             && self.rows.lossless.is_some_and(|row| form.checked(row))
     }
 
-    /// 写进文件的注释（只有存成 JPEG 才有）。框里的字没动过，就带着原图的注释原文——
+    /// 写进文件的注释（只有存成装得下注释的格式才有，见 [`Format::keeps_comment`]）。框里的字没动过，就带着原图的注释原文——
     /// 无损保存本来就原样留着，什么也不用说；重新压缩要明说，免得被“不保留 EXIF”一起丢了，
     /// 毕竟框里明明写着它。动过（包括删空）就以框里的为准，删空是不要注释。
     fn comment(&self, form: &Form, format: Format, lossless: bool) -> Option<String> {
-        if format != Format::Jpeg {
+        if !format.keeps_comment() {
             return None;
         }
         let text = form.input(self.rows.comment);
@@ -438,8 +438,8 @@ impl State {
             rows.meta,
             self.has_meta && format.keeps_metadata() && !setup.lossless,
         );
-        // 只有 JPEG 有注释；无损保存时也能改，只动那一段，画面不重新压缩
-        form.set_field_enabled(rows.comment, format == Format::Jpeg);
+        // JPEG、PNG、GIF 有注释；JPEG 无损保存时也能改，只动那一段，画面不重新压缩
+        form.set_field_enabled(rows.comment, format.keeps_comment());
         form.set_field_enabled(
             rows.preview,
             setup.changes_pixels(self.translucent) && !setup.lossless,

@@ -72,8 +72,8 @@ fn save_picture(
 ) -> Result<Written, String> {
     let Encoded { bytes, cut, .. } = encode::encode_picture(pic, frame, format, opts)?;
     encode::write_file_with(path, &bytes, before_replace).map_err(|e| e.to_string())?;
-    // 只有 JPEG 有注释；明说了要写的与这张图原来带的不同，才算改过
-    let commented = format == Format::Jpeg
+    // 只有装得下注释的格式才有；明说了要写的与这张图原来带的不同，才算改过
+    let commented = format.keeps_comment()
         && opts
             .comment
             .as_deref()
@@ -630,6 +630,57 @@ mod tests {
         // 存出来的文件读回来，注释就是这一条
         let back = codec::load(&changed).unwrap();
         assert_eq!(back.meta.comment.as_deref(), Some("拍于海边"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn png_and_gif_comments_are_written_and_reported_like_jpeg_ones() {
+        let dir = temp("comment-others");
+        let pic = picture::blank(6, 4);
+        let says = |text: &str| Options {
+            comment: Some(text.to_string()),
+            ..Options::default()
+        };
+        let formats = [
+            Format::Png,
+            Format::Jpeg,
+            #[cfg(feature = "gif")]
+            Format::Gif,
+        ];
+        for format in formats {
+            let ext = format.exts()[0];
+            // 加一条：写进去了，也算改过
+            let noted = dir.join(format!("noted.{ext}"));
+            let written =
+                save_picture(&pic, 0, format, &says("拍于海边"), &noted, keep_nothing).unwrap();
+            assert!(written.commented, "{format:?}: 加了一条");
+            let reopened = Picture::load(&Source::file(&noted)).unwrap();
+            assert_eq!(
+                reopened.meta.comment.as_deref(),
+                Some("拍于海边"),
+                "{format:?}"
+            );
+            // 与它原来带的一样：没有变化
+            let same = dir.join(format!("same.{ext}"));
+            let written =
+                save_picture(&reopened, 0, format, &says("拍于海边"), &same, keep_nothing).unwrap();
+            assert!(!written.commented, "{format:?}: 一字未改");
+            // 明说不要：删了也是改
+            let cleared = dir.join(format!("cleared.{ext}"));
+            let written =
+                save_picture(&reopened, 0, format, &says(""), &cleared, keep_nothing).unwrap();
+            assert!(written.commented, "{format:?}: 删掉也是改");
+            assert_eq!(
+                codec::load(&cleared).unwrap().meta.comment,
+                None,
+                "{format:?}"
+            );
+        }
+        // BMP 装不下注释：说了也没写，不算改过
+        let bmp = dir.join("noted.bmp");
+        let written =
+            save_picture(&pic, 0, Format::Bmp, &says("用不上"), &bmp, keep_nothing).unwrap();
+        assert!(!written.commented);
         let _ = fs::remove_dir_all(&dir);
     }
 

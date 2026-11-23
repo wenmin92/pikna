@@ -1,8 +1,8 @@
-//! 随图像带着的元数据：EXIF、ICC 色彩配置文件与 JPEG 的注释。
+//! 随图像带着的元数据：EXIF、ICC 色彩配置文件与注释。
 //!
 //! 解码时从文件里取出，保存或转换时写回装得下它们的格式（EXIF 与 ICC：JPEG、PNG、WebP；
-//! 注释：JPEG）。文件里夹带的文字（PNG 文本块，以及给人看一眼的那份 JPEG 注释）只供查看，
-//! 不写回；XMP、IPTC 目前不保留。
+//! 注释：JPEG、PNG、GIF）。文件里夹带的文字（PNG 文本块，以及给人看一眼的那份注释）只供查看，
+//! 不写回——注释本身（见 [`Metadata::comment`]）除外；XMP、IPTC 目前不保留。
 
 /// 写出图像时的颜色模型。ICC 配置文件只能配同一种颜色模型的图像。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -22,12 +22,15 @@ pub struct Metadata {
     /// 文件里夹带的文字（PNG 的文本块、JPEG 的注释）：（名称，内容）。只供查看，保存时不写回
     /// （太长的已经截断，写回去等于改坏了原文）。
     pub notes: Vec<(String, String)>,
-    /// JPEG 的注释（COM 段）原文：几段用换行隔开，不截断。保存成 JPEG 时随元数据写回，
-    /// 也是另存为面板里“注释”一栏的起点。
+    /// 注释原文：JPEG 的 COM 段、PNG 里关键字叫 [`PNG_COMMENT`] 的文字块、GIF 的注释扩展块；
+    /// 几段用换行隔开，不截断。保存成这三种格式时随元数据写回，也是另存为面板里“注释”一栏的起点。
     pub comment: Option<String>,
     /// 载入时已经换算成 sRGB 的图像，原来的色彩配置文件叫什么（此时 `icc` 为空）。只供查看。
     pub converted_from: Option<String>,
 }
+
+/// PNG 里装注释的文字块的关键字：规范登记的“杂项注释”，GIMP 导出时写的注释也在这里。
+pub const PNG_COMMENT: &str = "Comment";
 
 /// 夹带的文字最多留几条、每条最多留多少个字符：一条 ComfyUI 的工作流就有几百 KB，
 /// 而这些文字只是给人看一眼的，留多了白占内存。

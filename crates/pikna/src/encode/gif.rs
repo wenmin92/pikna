@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use gif::{DisposalMethod, Encoder, EncodingError, Frame as GifFrame, Repeat};
+use gif::{DisposalMethod, Encoder, EncodingError, Extension, Frame as GifFrame, Repeat};
 use pikna_raster::Bitmap;
 
 use super::{palette, Frame, Options};
@@ -31,6 +31,10 @@ fn write(frames: &[Frame<'_>], opts: &Options, size: (u16, u16)) -> Result<Vec<u
     let animated = frames.len() > 1;
     if animated {
         enc.set_repeat(Repeat::Infinite)?;
+    }
+    // 注释扩展块：紧跟在循环次数的那一块之后、第一帧之前，老的解码器也认这个位置
+    if let Some(text) = opts.comment_to_write() {
+        enc.write_raw_extension(Extension::Comment.into(), &[text.as_bytes()])?;
     }
     // 动画里有透明像素时，每帧显示完要清回透明，否则上一帧会从透明处透出来
     let clear = animated && frames.iter().any(|f| !f.bmp.opaque);

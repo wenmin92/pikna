@@ -52,7 +52,7 @@ convert 的输入可以是文件、文件夹（其中所有图像）或带 * ? �
                         在不超过 -q 的前提下取尽量高的质量，质量降到 1 也超出的会提示
       --sampling <采样> JPEG 色度采样：auto 444 422 420，默认 auto（质量低于 90 用 420）
       --progressive     JPEG 存成渐进式（先模糊后清晰）
-      --comment <文字>  给输出的 JPEG 写这段注释，换掉原图的；写 --comment= 是不要注释。
+      --comment <文字>  给输出的 JPEG、PNG、GIF 写这段注释，换掉原图的；写 --comment= 是不要注释。
                         省略时原图的注释跟着 EXIF 一起带走（--strip 则不带）
       --colors <2-256>  PNG、GIF、BMP 减色：颜色数不超过这个值；省略则不限（GIF 总是至多 256）
       --dither          减色时用抖动，渐变过渡更平滑，代价是文件略大
@@ -130,7 +130,7 @@ pub struct Job {
     pub sampling: Sampling,
     pub progressive: bool,
     pub max_bytes: Option<u64>,
-    /// 给输出的 JPEG 写的注释：`Some("")` 是不要注释，`None` 跟着元数据走（见 [`Options::comment`]）。
+    /// 给输出的 JPEG、PNG、GIF 写的注释：`Some("")` 是不要注释，`None` 跟着元数据走（见 [`Options::comment`]）。
     pub comment: Option<String>,
     /// PNG、GIF、BMP 的颜色数上限、抖动、PNG 压缩力度；`None` 是不限颜色数。
     pub colors: Option<u16>,
@@ -200,7 +200,8 @@ fn parse_size(name: &str, text: &str) -> Result<u64, String> {
     Ok(bytes as u64)
 }
 
-/// 注释一个 JPEG 段装得下：太长就报错，不悄悄截断。
+/// 注释最长就是一个 JPEG 注释段装得下的（PNG、GIF 也守这个上限，转来转去才不会各截各的）：
+/// 太长就报错，不悄悄截断。
 fn parse_comment(name: &str, text: String) -> Result<String, String> {
     if text.len() > lossless::MAX_COMMENT_BYTES {
         return Err(format!(
