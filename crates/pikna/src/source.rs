@@ -155,7 +155,12 @@ impl Source {
                 codec::load_bytes(&data, name)
             }
             Source::Pasted(pasted) => {
-                codec::load_bytes(&pasted.data, &format!("clipboard.{}", pasted.format))
+                let mut decoded =
+                    codec::load_bytes(&pasted.data, &format!("clipboard.{}", pasted.format))?;
+                // 剪贴板里的字节只是搬运用的样子（Windows 上的位图常是 BMP），并不是这张图的格式：
+                // 标成“BMP”会让人以为它本来是个 BMP 文件，所以不标，只写尺寸
+                decoded.format = "";
+                Ok(decoded)
             }
         }
     }
@@ -324,6 +329,9 @@ mod tests {
         let decoded = p.decode().expect("解得开");
         let bmp = &decoded.frames[0].bmp;
         assert_eq!((bmp.w, bmp.h), (16, 8));
+        // 搬运用的格式不当成这张图的格式：只写尺寸
+        assert_eq!(decoded.format, "");
+        assert_eq!(crate::picture::Picture::from_decoded(decoded).info, "16×8");
         // 数据不是图像：报错，不 panic
         let junk = Source::Pasted(Pasted::new(b"not an image".to_vec(), "png"));
         assert!(junk.decode().is_err());

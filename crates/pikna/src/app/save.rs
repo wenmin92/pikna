@@ -14,6 +14,7 @@ use super::dialog::Purpose;
 use super::tools::{SaveChoice, ToolKind};
 use super::{App, FAILED_FLASH};
 use crate::encode::{self, Encoded, Format, Options, Written};
+use crate::folder::FileList;
 use crate::guard;
 use crate::jobs::Finished;
 use crate::picture::Picture;
@@ -100,6 +101,18 @@ fn save_tracked(
         origin.saved_over(path);
     }
     Ok(written)
+}
+
+/// 刚存好的那一版（`version`）正是眼前这张粘贴来的图：它还显示着（没被别的图顶掉——
+/// 要换的图一开始粘贴列表就先换了，所以显示的与列表里的对不上）、存的期间也没再改过
+/// （`current` 是眼下的内容编号）。别的图的“另存为”是复制一份，不改它自己的名字。
+fn pasted_was_saved(
+    shown: Option<&Source>,
+    listed: Option<&Source>,
+    current: u64,
+    version: u64,
+) -> bool {
+    matches!(shown, Some(Source::Pasted(_))) && shown == listed && current == version
 }
 
 /// 弹出保存对话框时的上下文：答案回来时据此定下目标并开始保存。
@@ -253,6 +266,26 @@ impl App {
             && !self.history.dirty()
     }
 
+    /// 粘贴来的图存成了文件 `path`：眼前这张图从此就是这个文件——标题、翻页用的文件夹、改名与
+    /// 在文件管理器中显示都认它。画面、撤销历史与视图原样不动（存下的就是眼前的样子），
+    /// 和改名一个路数（见 [`App::rename_current_to`]）。
+    fn adopt_saved_file(&mut self, path: &Path) {
+        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        let list = FileList::from_file(&path, self.settings.state.sort);
+        // 粘贴来的那一份再没有人会要了，别占着缓存
+        if let Some(pasted) = self.shown.take() {
+            self.cache.remove(&pasted);
+        }
+        self.shown = list.current().cloned();
+        self.list = list;
+        if let Some(win) = &self.window {
+            win.set_title(&self.title());
+        }
+        // 换了文件夹，前后相邻的是哪几张也跟着换了
+        self.preload();
+        self.request_redraw();
+    }
+
     /// 取走后台已经完成的作业并处理结果。
     pub(super) fn drain_jobs(&mut self, el: &ActiveEventLoop) {
         for done in self.jobs.poll() {
@@ -301,6 +334,14 @@ impl App {
                 // 提问里选了“保存”：存完接着做刚才被拦下的事（其间又有新修改的话会再问一次）
                 if let Some(what) = self.after_save.take() {
                     self.attempt(el, what);
+                } else if pasted_was_saved(
+                    self.shown.as_ref(),
+                    self.list.current(),
+                    self.history.current_id(),
+                    version,
+                ) {
+                    // 粘贴来的图没有文件，这一存它就有了
+                    self.adopt_saved_file(path);
                 } else if (written.trimmed || written.commented) && self.is_showing_saved_file(path)
                 {
                     // 存回的正是眼前这张，而它与文件已经不一样了：无损保存切掉了边缘（画面上多出来的
@@ -330,6 +371,7 @@ mod tests {
     use crate::edit::EditOp;
     use crate::lossless;
     use crate::picture;
+    use crate::source::Pasted;
     use pikna_raster::Bitmap;
 
     fn temp(tag: &str) -> PathBuf {
@@ -355,6 +397,21 @@ mod tests {
             "TEST",
             None,
         ))
+    }
+
+    #[test]
+    fn a_pasted_picture_takes_the_saved_file_as_its_own_only_while_it_is_still_the_one_shown() {
+        let pasted = Source::Pasted(Pasted::new(vec![1], "png"));
+        let newer = Source::Pasted(Pasted::new(vec![1], "png"));
+        let file = Source::file("a.png");
+        assert!(pasted_was_saved(Some(&pasted), Some(&pasted), 7, 7));
+        // 存的期间又改过：眼前的已经不是存下的那一版，它仍是没存的粘贴图
+        assert!(!pasted_was_saved(Some(&pasted), Some(&pasted), 8, 7));
+        // 存的期间粘贴了新的一张：列表已经换了，显示的还是旧的
+        assert!(!pasted_was_saved(Some(&pasted), Some(&newer), 7, 7));
+        // 普通文件的“另存为”是复制一份，不改它自己的名字
+        assert!(!pasted_was_saved(Some(&file), Some(&file), 7, 7));
+        assert!(!pasted_was_saved(None, None, 7, 7));
     }
 
     #[test]

@@ -56,6 +56,7 @@ pub struct Frame {
 pub struct Decoded {
     /// 至少一帧；多于一帧即动画。
     pub frames: Vec<Frame>,
+    /// 给人看的格式名（“PNG”“JPEG”……）；空串是没有格式可说（粘贴来的图，见 [`crate::source::Source::decode`]）。
     pub format: &'static str,
     /// 需要告知用户的情况（例如动画被截断）。
     pub note: Option<String>,

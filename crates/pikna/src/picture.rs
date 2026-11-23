@@ -23,7 +23,7 @@ pub struct Picture {
     pub frames: Vec<PicFrame>,
     pub w: f64,
     pub h: f64,
-    /// 格式与尺寸说明，例如“JPEG 6000×4000”“GIF 320×240 · 12 帧”。
+    /// 格式与尺寸说明，例如“JPEG 6000×4000”“GIF 320×240 · 12 帧”；没有格式可说的（粘贴来的图）只有尺寸。
     pub info: String,
     /// 全部像素占用的内存（字节），缓存按它记账。
     pub bytes: usize,
@@ -62,7 +62,12 @@ impl Picture {
     ) -> Picture {
         let first = &frames[0].bmp;
         let (w, h) = (first.w, first.h);
-        let mut info = format!("{format} {w}×{h}");
+        // 没有格式可说（剪贴板里来的图，见 [`Source::decode`]）就只写尺寸
+        let mut info = if format.is_empty() {
+            format!("{w}×{h}")
+        } else {
+            format!("{format} {w}×{h}")
+        };
         if frames.len() > 1 {
             info.push_str(&format!(" · {} 帧", frames.len()));
         }
@@ -161,6 +166,19 @@ mod tests {
         assert_eq!(p.info, "GIF 2×2 · 3 帧 · 被截断");
         assert!(p.animated());
         assert!(p.bytes >= 3 * 2 * 2 * 4);
+    }
+
+    #[test]
+    fn a_picture_without_a_format_name_shows_only_its_size() {
+        let frame = |bmp| codec::Frame {
+            bmp,
+            delay: Duration::ZERO,
+        };
+        let bmp = || Bitmap::from_argb(5, 3, vec![0xFF00_0000; 15], true);
+        let p = Picture::from_decoded(Decoded::of(vec![frame(bmp())], "", None));
+        assert_eq!(p.info, "5×3", "开头不留空格");
+        // 编辑之后照样没有格式名，并标明已编辑
+        assert_eq!(p.map_frames(|b| b.rotated_cw()).info, "3×5 · 已编辑");
     }
 
     #[test]
