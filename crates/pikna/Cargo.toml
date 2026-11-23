@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
 
 # 解码器按格式做成特性开关：默认全开，体积由 tools/size-gate.ps1 卡在 4 MiB 以内。
 [features]

@@ -843,6 +843,16 @@ fn unregister_command() -> i32 {
     }
 }
 
+/// `--version` 的输出：版本号，再交代许可证与源码在哪里取
+/// （MPL-2.0 第 3.2 条：发布可执行文件要告诉收到的人源码的获取方式）。
+fn version_text() -> String {
+    format!(
+        "pikna {}\n以 MPL-2.0 许可发布；源码：{}\n第三方组件的许可证见随程序发布的 THIRD-PARTY-NOTICES.txt\n",
+        env!("CARGO_PKG_VERSION"),
+        env!("CARGO_PKG_REPOSITORY"),
+    )
+}
+
 /// 命令行模式的入口：不是命令行用法就返回 `None`（该开窗口了），否则做完事返回退出码。
 pub fn run(args: &[OsString]) -> Option<i32> {
     let first = args.first()?.to_str()?;
@@ -868,7 +878,7 @@ pub fn run(args: &[OsString]) -> Option<i32> {
             0
         }
         Ok(Command::Version) => {
-            println!("pikna {}", env!("CARGO_PKG_VERSION"));
+            print!("{}", version_text());
             0
         }
         Ok(Command::Keys) => {

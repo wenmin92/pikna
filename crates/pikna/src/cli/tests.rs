@@ -38,6 +38,24 @@ fn only_known_subcommands_are_taken_by_the_cli() {
 }
 
 #[test]
+fn the_version_text_names_the_license_and_where_to_get_the_source() {
+    let text = version_text();
+    let mut lines = text.lines();
+    assert_eq!(
+        lines.next(),
+        Some(format!("pikna {}", env!("CARGO_PKG_VERSION")).as_str())
+    );
+    let license = lines.next().expect("第二行写许可证与源码");
+    assert!(license.contains("MPL-2.0"), "{license}");
+    assert!(license.contains("https://"), "源码地址是个网址：{license}");
+    assert!(license.ends_with(env!("CARGO_PKG_REPOSITORY")), "{license}");
+    let notices = lines.next().expect("第三行指向第三方声明");
+    assert!(notices.contains("THIRD-PARTY-NOTICES.txt"), "{notices}");
+    assert_eq!(lines.next(), None);
+    assert!(text.ends_with('\n'));
+}
+
+#[test]
 fn plain_conversion_options() {
     let j = job(&[
         "convert",

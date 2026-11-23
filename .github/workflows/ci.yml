@@ -82,12 +82,18 @@ jobs:
       - name: Third-party notices
         run: python tools/gen-notices.py
 
+      # 成品、许可证、第三方声明放在同一层（直接给 upload-artifact 三个路径的话，会按它们的公共上级
+      # 目录保留层次，压缩包里就多出 target/ 之类的几层）
+      - name: Stage the artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force stage | Out-Null
+          Copy-Item target/release/pikna.exe, LICENSE, target/THIRD-PARTY-NOTICES.txt stage/
+
       - uses: actions/upload-artifact@v4
         with:
           name: pikna-windows-x86_64
-          path: |
-            target/release/pikna.exe
-            target/THIRD-PARTY-NOTICES.txt
+          path: stage/*
           if-no-files-found: error
 
   linux:
@@ -144,12 +150,15 @@ jobs:
       - name: Third-party notices
         run: python3 tools/gen-notices.py
 
+      - name: Stage the artifact
+        run: |
+          mkdir -p stage
+          cp target/release/pikna LICENSE target/THIRD-PARTY-NOTICES.txt stage/
+
       - uses: actions/upload-artifact@v4
         with:
           name: pikna-linux-x86_64
-          path: |
-            target/release/pikna
-            target/THIRD-PARTY-NOTICES.txt
+          path: stage/*
           if-no-files-found: error
 
   # macOS 只在 CI 的虚拟机上跑过，还没有在真机上验证过；编译、静态检查与测试都要过。

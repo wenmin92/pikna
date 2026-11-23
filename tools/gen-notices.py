@@ -9,7 +9,8 @@ target: no build scripts, no dev-dependencies, nothing meant for other platforms
   * fails (exit status 1) if one of them is under a license that is not on the allow-list below, so a
     copyleft dependency cannot sneak in unnoticed;
   * writes the attribution file that has to travel with the binary (MIT, Apache-2.0 and BSD all ask for
-    the copyright notice and the license text to be included with binary copies).
+    the copyright notice and the license text to be included with binary copies); it also says where the
+    source of pikna itself can be had, which MPL-2.0 section 3.2(a) asks of anyone passing on the binary.
 
 Default output: target/THIRD-PARTY-NOTICES.txt
 """
@@ -96,8 +97,8 @@ def license_allowed(expr: str) -> bool:
     return either()
 
 
-def linked_packages(target: str) -> list:
-    """The packages (other than our own workspace members) in the normal-dependency closure of `pikna`."""
+def linked_packages(target: str) -> tuple:
+    """(`pikna` itself, the packages other than our own workspace members in its normal-dependency closure)."""
     raw = subprocess.run(
         ["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", target],
         capture_output=True,
@@ -120,7 +121,8 @@ def linked_packages(target: str) -> list:
         for dep in nodes[current]["deps"]:
             if any(kind["kind"] is None for kind in dep["dep_kinds"]):
                 stack.append(dep["pkg"])
-    return sorted((packages[i] for i in seen - workspace), key=lambda p: (p["name"], p["version"]))
+    linked = sorted((packages[i] for i in seen - workspace), key=lambda p: (p["name"], p["version"]))
+    return packages[root], linked
 
 
 def license_texts(package: dict) -> list:
@@ -139,7 +141,7 @@ def license_texts(package: dict) -> list:
     return found
 
 
-def render(target: str, packages: list) -> tuple:
+def render(target: str, root: dict, packages: list) -> tuple:
     groups = defaultdict(list)  # text -> [package label]
     missing = []
     for package in packages:
@@ -152,7 +154,12 @@ def render(target: str, packages: list) -> tuple:
 
     rule = "=" * 78
     thin = "-" * 78
+    # MPL-2.0 section 3.2(a): whoever receives the executable must be told that the source is available and how to get it.
+    source = root.get("repository") or "the project's source repository"
     out = [
+        "pikna is free software under the Mozilla Public License 2.0 (the LICENSE file that comes with it).",
+        f"Its source code is available at {source}",
+        "",
         f"pikna bundles the following third-party software (build for {target}).",
         "",
         rule,
@@ -183,7 +190,7 @@ def main() -> int:
     args = parser.parse_args()
 
     target = args.target or host_triple()
-    packages = linked_packages(target)
+    root, packages = linked_packages(target)
 
     refused = [p for p in packages if not license_allowed(p.get("license") or "")]
     for package in refused:
@@ -193,7 +200,7 @@ def main() -> int:
             file=sys.stderr,
         )
 
-    text, missing = render(target, packages)
+    text, missing = render(target, root, packages)
     output = Path(args.output) if args.output else ROOT / "target" / "THIRD-PARTY-NOTICES.txt"
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_bytes(text.encode("utf-8"))
