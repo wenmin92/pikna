@@ -132,7 +132,7 @@ mod tests {
     use std::path::PathBuf;
     use std::time::Duration;
 
-    use pikna_raster::Bitmap;
+    use pikna_raster::{Bitmap, Extent, Fill, Filter};
 
     use super::*;
     use crate::archive::testkit::{build, Item, Options};
@@ -279,6 +279,68 @@ mod tests {
             out.data,
             lossless::transform(ALIGNED, Orient::NONE).unwrap().data
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rotating_by_a_whole_number_of_quarter_turns_keeps_the_lossless_chain() {
+        let dir = temp("angle");
+        let (_, pic) = open(&dir, "a.jpg", ALIGNED);
+        let spin = |centi, extent| {
+            EditOp::Rotate {
+                centi,
+                extent,
+                fill: Fill::WHITE,
+                filter: Filter::Lanczos,
+            }
+            .apply_to(&pic)
+        };
+        let saved = |turned: &Picture| origin_of(turned).render(shown(turned)).unwrap();
+
+        // 顺时针 90° 且画布随之放大：与“向右旋转”是一回事，存出来的字节都一样
+        let right = spin(9000, Extent::Expand);
+        assert_eq!(shown(&right), (32, 48));
+        let out = saved(&right);
+        let direct = lossless::transform(ALIGNED, Orient::ROTATE_CW).unwrap();
+        assert_eq!(out.data, direct.data);
+        assert_same_look(&out.data, &right);
+
+        // 逆时针：-90° 与 270° 都是它
+        let left = lossless::transform(ALIGNED, Orient::ROTATE_CCW).unwrap();
+        for centi in [-9000, 27_000] {
+            let turned = spin(centi, Extent::Expand);
+            assert_eq!(saved(&turned).data, left.data, "{centi}");
+            assert_same_look(&left.data, &turned);
+        }
+
+        // 转 180°，画布取哪一种都不变
+        let upside_down = lossless::transform(ALIGNED, Orient::from_exif(3)).unwrap();
+        for extent in [Extent::Expand, Extent::Keep, Extent::Crop] {
+            let turned = spin(18_000, extent);
+            assert_eq!(shown(&turned), (48, 32), "{extent:?}");
+            assert_eq!(saved(&turned).data, upside_down.data, "{extent:?}");
+            assert_same_look(&upside_down.data, &turned);
+        }
+
+        // 整圈：画面就是文件里的像素
+        assert!(origin_of(&spin(36_000, Extent::Crop)).is_unchanged());
+
+        // 接着再翻、再转，仍然叠在同一条无损的链上
+        let more = EditOp::FlipH.apply_to(&right);
+        let direct = lossless::transform(ALIGNED, Orient::ROTATE_CW.then(Orient::FLIP_H)).unwrap();
+        assert_eq!(saved(&more).data, direct.data);
+
+        // 斜着转，或者画布不换的转 90°（截掉一块）：像素变了，来源作废
+        for (centi, extent) in [
+            (4500, Extent::Expand),
+            (9000, Extent::Keep),
+            (9000, Extent::Crop),
+            (-27_000, Extent::Keep),
+        ] {
+            assert!(spin(centi, extent).origin.is_none(), "{centi} {extent:?}");
+        }
+        // 原图的来源不受影响
+        assert!(pic.origin.is_some());
         let _ = fs::remove_dir_all(&dir);
     }
 

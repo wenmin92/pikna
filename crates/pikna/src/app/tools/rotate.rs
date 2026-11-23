@@ -53,7 +53,8 @@ impl Rotation {
     }
 
     /// 对应的编辑。恰好向左或向右转 90°（画布随之放大）就是工具栏上的那两个旋转：
-    /// 不取样，保持无损保存 JPEG 的可能。
+    /// 不取样，保持无损保存 JPEG 的可能。半圈没有单步的旋转，仍走任意角度，
+    /// 它同样只挪像素，来源也接得上（见 `Orient::of_edit`）。
     pub fn op(self) -> EditOp {
         match (self.centi, self.extent) {
             (9000, Extent::Expand) => EditOp::RotateRight,

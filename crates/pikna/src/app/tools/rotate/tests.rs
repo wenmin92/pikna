@@ -4,6 +4,7 @@ use pikna_raster::Bitmap;
 
 use super::*;
 use crate::codec::{Decoded, Frame};
+use crate::lossless::Orient;
 use crate::picture;
 use crate::ui::form::{Key, Mods};
 
@@ -154,20 +155,18 @@ fn a_quarter_turn_alone_is_the_toolbar_rotation() {
     assert_eq!(applied(&mut tool), Some(EditOp::RotateRight));
     choose(&mut tool, TURN, turn_index("左 90°"));
     assert_eq!(applied(&mut tool), Some(EditOp::RotateLeft));
-    // 半圈没有对应的单步旋转：走任意角度，照样是不取样的挪动
+    // 半圈没有对应的单步旋转：走任意角度，照样是不取样的挪动，JPEG 也仍能无损保存
     choose(&mut tool, TURN, turn_index("180°"));
     assert_eq!(result_text(&tool), "结果  600 × 400 像素");
-    assert_eq!(
-        applied(&mut tool),
-        Some(rotate(18000, Extent::Expand, Fill::WHITE, Filter::Bicubic))
-    );
-    // 画布不是“扩大”，就不再是工具栏上那个旋转（它会截掉或补出边角）
+    let half = rotate(18000, Extent::Expand, Fill::WHITE, Filter::Bicubic);
+    assert_eq!(applied(&mut tool), Some(half));
+    assert_eq!(Orient::of_edit(half), Some(Orient::from_exif(3)));
+    // 画布不是“扩大”，就不再是工具栏上那个旋转（它会截掉或补出边角），无损的链也就断了
     choose(&mut tool, TURN, turn_index("右 90°"));
     choose(&mut tool, CANVAS, canvas_index(Extent::Keep));
-    assert_eq!(
-        applied(&mut tool),
-        Some(rotate(9000, Extent::Keep, Fill::WHITE, Filter::Bicubic))
-    );
+    let cut = rotate(9000, Extent::Keep, Fill::WHITE, Filter::Bicubic);
+    assert_eq!(applied(&mut tool), Some(cut));
+    assert_eq!(Orient::of_edit(cut), None);
 }
 
 #[test]

@@ -162,8 +162,8 @@ impl EditOp {
     /// 对整张图（每一帧）做这步编辑，得到新图。
     pub fn apply_to(self, pic: &Picture) -> Picture {
         let mut edited = pic.map_frames(|b| self.apply(b));
-        // 旋转与翻转只挪像素，JPEG 来源还认得出，把这一步合进去；
-        // 别的编辑改了像素值，来源就此作废
+        // 旋转与翻转只挪像素（任意角度旋转正好落在 90° 的倍数上的几种也是），
+        // JPEG 来源还认得出，把这一步合进去；别的编辑改了像素值，来源就此作废
         edited.origin = Orient::of_edit(self)
             .and_then(|step| pic.origin.as_ref().map(|origin| origin.then(step)));
         edited
@@ -591,7 +591,7 @@ mod tests {
     }
 
     #[test]
-    fn rotating_by_any_angle_resamples_every_frame_and_drops_the_lossless_origin() {
+    fn rotating_by_a_slanted_angle_resamples_every_frame_and_drops_the_lossless_origin() {
         let p = picture::blank(40, 20);
         let spin = |extent| EditOp::Rotate {
             centi: 4500,

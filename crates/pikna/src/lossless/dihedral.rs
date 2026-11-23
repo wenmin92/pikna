@@ -1,5 +1,7 @@
 //! 八种只挪动像素、不改变像素值的变换：旋转 90° 的倍数，加上翻转。
 
+use pikna_raster::Extent;
+
 use crate::edit::EditOp;
 
 /// 一个变换，内部就是 EXIF 方向标签的编号（1..=8）：
@@ -56,18 +58,18 @@ impl Orient {
         self.0
     }
 
-    /// 一步编辑对应的变换；缩放、裁剪、扩展画布、任意角度旋转（哪怕恰好是 90° 的倍数，
-    /// 它也会重新取样）、滤镜不是这一类，返回 `None`。
+    /// 一步编辑对应的变换；缩放、裁剪、扩展画布、滤镜、任意角度旋转（恰好落在 90° 的整倍数上、
+    /// 只挪动像素的几种除外，见 [`of_rotation`]）不是这一类，返回 `None`。
     pub fn of_edit(op: EditOp) -> Option<Orient> {
         match op {
             EditOp::RotateLeft => Some(Orient::ROTATE_CCW),
             EditOp::RotateRight => Some(Orient::ROTATE_CW),
             EditOp::FlipH => Some(Orient::FLIP_H),
             EditOp::FlipV => Some(Orient::FLIP_V),
+            EditOp::Rotate { centi, extent, .. } => of_rotation(centi, extent),
             EditOp::Resize { .. }
             | EditOp::Crop { .. }
             | EditOp::Expand { .. }
-            | EditOp::Rotate { .. }
             | EditOp::Effect(_) => None,
         }
     }
@@ -131,9 +133,28 @@ impl Orient {
     }
 }
 
+/// 任意角度旋转（`centi` 是百分之一度，顺时针为正）正好落在 90° 的整倍数上时，哪几种只是挪动像素。
+///
+/// 整圈的倍数什么也没变，不管画布怎么取；转 180° 画布大小不变，也是纯挪动；转 90°、270° 要画布随之
+/// 换成横竖对调的（`Extent::Expand`）才是纯挪动——画布不换的（`Keep`、`Crop`）会截掉一块、
+/// 或者在半个像素的位置上重新取样，不算。这几种和 `Bitmap::rotated_by` 里不取样的判断一致。
+fn of_rotation(centi: i32, extent: Extent) -> Option<Orient> {
+    if centi % 9000 != 0 {
+        return None;
+    }
+    // 顺时针转了几个 90°（负角度折回 0..4）
+    match (centi.rem_euclid(36_000) / 9000, extent) {
+        (0, _) => Some(Orient::NONE),
+        (1, Extent::Expand) => Some(Orient::ROTATE_CW),
+        (2, _) => Some(Orient::from_exif(3)),
+        (3, Extent::Expand) => Some(Orient::ROTATE_CCW),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use pikna_raster::Bitmap;
+    use pikna_raster::{Bitmap, Fill, Filter};
 
     use super::*;
 
@@ -257,6 +278,97 @@ mod tests {
             }),
             None
         );
+    }
+
+    const EXTENTS: [Extent; 3] = [Extent::Expand, Extent::Keep, Extent::Crop];
+
+    fn spin(centi: i32, extent: Extent, fill: Fill, filter: Filter) -> EditOp {
+        EditOp::Rotate {
+            centi,
+            extent,
+            fill,
+            filter,
+        }
+    }
+
+    #[test]
+    fn an_angle_of_whole_quarter_turns_maps_only_when_it_just_moves_pixels() {
+        let of = |centi, extent| Orient::of_edit(spin(centi, extent, Fill::WHITE, Filter::Bicubic));
+        for extent in EXTENTS {
+            // 整圈：什么也没变，不管画布怎么取
+            for centi in [0, 36_000, -36_000, 72_000] {
+                assert_eq!(of(centi, extent), Some(Orient::NONE), "{centi} {extent:?}");
+            }
+            // 转 180°：画布大小不变
+            for centi in [18_000, -18_000, 54_000] {
+                assert_eq!(
+                    of(centi, extent),
+                    Some(Orient::from_exif(3)),
+                    "{centi} {extent:?}"
+                );
+            }
+            // 差一点点就不是了
+            for centi in [1, -1, 4500, 8999, 9001, 17_999, 36_001] {
+                assert_eq!(of(centi, extent), None, "{centi} {extent:?}");
+            }
+        }
+        // 转 90°、270°：画布随之横竖对调才是纯挪动；负角度和多转的整圈都折回来算
+        for centi in [9000, -27_000, 45_000] {
+            assert_eq!(
+                of(centi, Extent::Expand),
+                Some(Orient::ROTATE_CW),
+                "{centi}"
+            );
+        }
+        for centi in [27_000, -9000, -45_000] {
+            assert_eq!(
+                of(centi, Extent::Expand),
+                Some(Orient::ROTATE_CCW),
+                "{centi}"
+            );
+        }
+        // 画布不换的，要么截掉一块，要么在半个像素的位置上取样
+        for centi in [9000, 27_000, -9000] {
+            for extent in [Extent::Keep, Extent::Crop] {
+                assert_eq!(of(centi, extent), None, "{centi} {extent:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn what_it_claims_to_be_a_move_really_is_one_for_every_canvas_fill_and_filter() {
+        // 不对称的 7×4：横竖不一样长，每个像素都不同（不透明：JPEG 没有透明度）
+        let b = Bitmap::from_argb(
+            7,
+            4,
+            (0..28).map(|i| 0xFF00_0000 | (i * 9_001)).collect(),
+            true,
+        );
+        let mut checked = 0;
+        for centi in (-16..=16).map(|k| k * 4500) {
+            for extent in EXTENTS {
+                for fill in [Fill::WHITE, Fill::Edge] {
+                    for filter in Filter::ALL {
+                        let op = spin(centi, extent, fill, filter);
+                        let Some(orient) = Orient::of_edit(op) else {
+                            continue;
+                        };
+                        let moved = op.apply(&b);
+                        let want = b.transformed(orient.exif());
+                        assert_eq!(
+                            (moved.w, moved.h, &moved.px),
+                            (want.w, want.h, &want.px),
+                            "{centi} {extent:?} {fill:?} {filter:?}"
+                        );
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        // 33 个角度里有 17 个是整 90°：整圈 5 个（0、±360、±720）和 180° 4 个（±180、±540）各配
+        // 3 种画布，90°、270° 共 8 个（±90、±270、±450、±630）只有放大画布的那一种；
+        // 每种再配 2 种填充 × 4 种滤波。数目对得上，才说明没有哪一支被悄悄跳过。
+        assert_eq!(checked, (5 * 3 + 4 * 3 + 8) * 2 * 4);
     }
 
     #[test]
