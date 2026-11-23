@@ -65,20 +65,123 @@ impl Tool {
         args.iter().map(|a| a.to_string()).collect()
     }
 
-    /// 问剪贴板里有哪些格式（一行一个）的命令行参数；只有 xclip 要先问这一句，wl-paste 自己会挑。
+    /// 问剪贴板里有哪些格式（一行一个）的命令行参数；读文字时只有 xclip 要先问这一句，wl-paste 自己会挑。
     /// xclip 自己放进剪贴板的数据，被问到什么格式都当什么格式交出去（放着图，问它 UTF8_STRING，
     /// 它也把图的字节交出来），所以读文字之前得先看清单里有没有文字：它报的清单是老实的。
     pub fn list_args(self) -> Option<Vec<String>> {
         match self {
             Tool::WlCopy => None,
-            Tool::Xclip => Some(
-                ["-selection", "clipboard", "-t", "TARGETS", "-o"]
-                    .iter()
-                    .map(|a| a.to_string())
-                    .collect(),
-            ),
+            Tool::Xclip => Some(self.types_args()),
         }
     }
+
+    /// 问剪贴板里有哪些格式（一行一个）的命令行参数；读图像、文件时两个程序都要先问，
+    /// 看清单才知道该要哪一种（见 [`offers`]）。
+    pub fn types_args(self) -> Vec<String> {
+        let args: &[&str] = match self {
+            Tool::WlCopy => &["--list-types"],
+            Tool::Xclip => &["-selection", "clipboard", "-t", "TARGETS", "-o"],
+        };
+        args.iter().map(|a| a.to_string()).collect()
+    }
+
+    /// 把剪贴板里 `mime` 类型的数据原样写到标准输出的命令行参数（wl-paste 不要自作主张添换行）。
+    pub fn fetch_args(self, mime: &str) -> Vec<String> {
+        match self {
+            Tool::WlCopy => ["--no-newline", "--type", mime]
+                .iter()
+                .map(|a| a.to_string())
+                .collect(),
+            Tool::Xclip => ["-selection", "clipboard", "-t", mime, "-o"]
+                .iter()
+                .map(|a| a.to_string())
+                .collect(),
+        }
+    }
+}
+
+/// 剪贴板里一类可以取来打开的东西，以及取它要用的类型名（原样取自剪贴板报的清单）。
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Offer {
+    /// 文件列表：`mime` 的数据里是一行一个的文件地址。
+    Files { mime: String },
+    /// 图像：`format` 是解码器认格式用的扩展名。
+    Image { mime: String, format: &'static str },
+}
+
+/// 文件列表的类型：GNOME 系的文件管理器放前一种（第一行写着“copy”或“cut”，其后是地址），
+/// KDE 与别的放后一种（只有地址）。
+const FILE_TYPES: &[&str] = &["x-special/gnome-copied-files", "text/uri-list"];
+
+/// 图像的类型，按偏好排：PNG 无损又带透明度，最好；JPEG、WebP 其次……
+/// BMP 有几种写法，各个程序用的不一样。
+const IMAGE_TYPES: &[(&str, &str)] = &[
+    ("image/png", "png"),
+    ("image/jpeg", "jpg"),
+    ("image/webp", "webp"),
+    ("image/gif", "gif"),
+    ("image/bmp", "bmp"),
+    ("image/x-bmp", "bmp"),
+    ("image/x-ms-bmp", "bmp"),
+    ("image/tiff", "tiff"),
+];
+
+/// 按剪贴板报的格式清单（一行一个类型名）列出能取来打开的东西，先试的在前：
+/// 文件在图像前（文件管理器里复制来的图像文件，打开的是原文件，能翻同一文件夹里的邻居）。
+pub fn offers(listing: &str) -> Vec<Offer> {
+    let find = |wanted: &str| {
+        listing
+            .lines()
+            .map(str::trim)
+            .find(|line| line.eq_ignore_ascii_case(wanted))
+            .map(str::to_string)
+    };
+    let files = FILE_TYPES
+        .iter()
+        .find_map(|wanted| find(wanted))
+        .map(|mime| Offer::Files { mime });
+    let image = IMAGE_TYPES
+        .iter()
+        .find_map(|&(wanted, format)| find(wanted).map(|mime| Offer::Image { mime, format }));
+    files.into_iter().chain(image).collect()
+}
+
+/// 文件列表（`text/uri-list` 或 GNOME 的 `x-special/gnome-copied-files`）里的本机文件路径，按原来的顺序。
+/// 只认 `file://` 开头的本机地址；“copy”“cut”那一行、注释、网址、别的机器上的文件都略过。
+pub fn parse_uri_list(text: &str) -> Vec<PathBuf> {
+    text.lines()
+        .filter_map(|line| path_from_uri(line.trim()))
+        .collect()
+}
+
+fn path_from_uri(uri: &str) -> Option<PathBuf> {
+    let rest = uri
+        .get(..7)
+        .filter(|scheme| scheme.eq_ignore_ascii_case("file://"))
+        .map(|_| &uri[7..])?;
+    // `file:///路径`（主机留空）与 `file://localhost/路径`；别的主机上的文件打不开
+    let path = rest.strip_prefix("localhost").unwrap_or(rest);
+    if !path.starts_with('/') {
+        return None;
+    }
+    let bytes = percent_decode(path)?;
+    Some(PathBuf::from(String::from_utf8_lossy(&bytes).into_owned()))
+}
+
+/// `%XX` 还原成字节；`%` 后面不是两个十六进制数字就是坏地址。
+fn percent_decode(text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut bytes = text.bytes();
+    while let Some(b) = bytes.next() {
+        if b != b'%' {
+            out.push(b);
+            continue;
+        }
+        let hi = char::from(bytes.next()?).to_digit(16)?;
+        let lo = char::from(bytes.next()?).to_digit(16)?;
+        out.push((hi * 16 + lo) as u8);
+    }
+    Some(out)
 }
 
 /// xclip 报的格式清单里有没有 UTF-8 文字。只认 UTF8_STRING：现在的图形程序都提供它，
@@ -155,4 +258,68 @@ pub fn macos_files_script(paths: &[PathBuf]) -> String {
         .map(|p| format!("POSIX file {}", applescript_quote(&p.to_string_lossy())))
         .collect();
     format!("set the clipboard to {{{}}}", items.join(", "))
+}
+
+/// macOS：看剪贴板里有什么的脚本，回答见 [`macos_answer`]。
+/// 是文件（Finder 里复制的）就回答它的路径；是图像就先要 PNG、没有再要 TIFF，写到 `out`
+/// 这个文件里（脚本不能把二进制数据从标准输出交出来），回答是哪一种。
+pub fn macos_read_script(out: &Path) -> String {
+    format!(
+        "try\n\
+         \treturn \"file:\" & POSIX path of (the clipboard as «class furl»)\n\
+         end try\n\
+         set theKind to \"png\"\n\
+         try\n\
+         \tset theImage to the clipboard as «class PNGf»\n\
+         on error\n\
+         \tset theKind to \"tiff\"\n\
+         \ttry\n\
+         \t\tset theImage to the clipboard as «class TIFF»\n\
+         \ton error\n\
+         \t\treturn \"none\"\n\
+         \tend try\n\
+         end try\n\
+         set theFile to open for access POSIX file {} with write permission\n\
+         try\n\
+         \tset eof of theFile to 0\n\
+         \twrite theImage to theFile\n\
+         \tclose access theFile\n\
+         on error\n\
+         \ttry\n\
+         \t\tclose access theFile\n\
+         \tend try\n\
+         \treturn \"none\"\n\
+         end try\n\
+         return theKind",
+        applescript_quote(&out.to_string_lossy())
+    )
+}
+
+/// [`macos_read_script`] 的回答。
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum MacClip {
+    /// 剪贴板里是文件，这是它的路径。
+    File(PathBuf),
+    /// 剪贴板里是图像，已写进临时文件；`format` 是解码器认格式用的扩展名。
+    Image(&'static str),
+    /// 什么能打开的也没有。
+    Nothing,
+}
+
+/// 读懂脚本的回答：`file:路径`、`png`、`tiff`，其余（`none`、空）都是什么也没有。
+pub fn macos_answer(stdout: &str) -> MacClip {
+    // 只去掉末尾的换行：路径本身可以以空格结尾
+    let text = stdout.trim_end_matches(['\r', '\n']);
+    if let Some(path) = text.strip_prefix("file:") {
+        return if path.is_empty() {
+            MacClip::Nothing
+        } else {
+            MacClip::File(PathBuf::from(path))
+        };
+    }
+    match text {
+        "png" => MacClip::Image("png"),
+        "tiff" => MacClip::Image("tiff"),
+        _ => MacClip::Nothing,
+    }
 }

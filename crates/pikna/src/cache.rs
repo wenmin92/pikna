@@ -10,11 +10,11 @@ use std::time::SystemTime;
 use crate::picture::Picture;
 use crate::source::Source;
 
-/// 文件的“指纹”：修改时间与长度。取不到（文件不在了）时为 `None`。
+/// 文件的“指纹”：修改时间与长度。取不到（文件不在了，或者图根本不来自文件）时为 `None`。
 pub type Stamp = Option<(SystemTime, u64)>;
 
 pub fn stamp_of(src: &Source) -> Stamp {
-    let meta = std::fs::metadata(src.container()).ok()?;
+    let meta = std::fs::metadata(src.container()?).ok()?;
     Some((meta.modified().ok()?, meta.len()))
 }
 

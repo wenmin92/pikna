@@ -652,7 +652,10 @@ impl Report {
 
     fn show(&self, item: &Item) {
         let progress = format!("[{}/{}]", item.index + 1, self.total);
-        let input = item.source.container().display();
+        let input = item
+            .source
+            .container()
+            .map_or_else(|| item.source.label(), |p| p.display().to_string());
         match &item.result {
             Ok(done) => println!(
                 "{progress} {input} → {}  {}×{} → {}×{}  {} 字节{}",

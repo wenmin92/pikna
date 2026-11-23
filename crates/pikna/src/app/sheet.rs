@@ -52,10 +52,11 @@ impl Drop for SheetView {
 impl SheetView {
     fn new(id: u64, pic: Arc<Picture>, source: Option<Source>) -> Self {
         let name = source.as_ref().map(Source::label).unwrap_or_default();
-        // 压缩包里的条目不去量大小：那要把压缩包的目录读一遍，不能在界面线程上做
+        // 压缩包里的条目不去量大小：那要把压缩包的目录读一遍，不能在界面线程上做；
+        // 粘贴来的图没有文件，也就没有文件大小
         let bytes = match &source {
             Some(Source::File(path)) => std::fs::metadata(path).ok().map(|m| m.len()),
-            Some(Source::Entry { .. }) | None => None,
+            Some(Source::Entry { .. } | Source::Pasted(_)) | None => None,
         };
         let mut view = Self {
             id,

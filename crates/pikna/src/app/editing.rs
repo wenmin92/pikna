@@ -14,6 +14,7 @@ use crate::edit::EditOp;
 use crate::guard;
 use crate::jobs::Finished;
 use crate::picture::Picture;
+use crate::source::Source;
 use crate::ui::overlay::Tone;
 
 /// 上一步还没做完时最多再排几步。
@@ -30,6 +31,8 @@ pub(super) enum Pending {
     First,
     Last,
     Open(PathBuf),
+    /// 显示从剪贴板粘贴来的图（来源是 [`Source::Pasted`]）。
+    Paste(Source),
     Exit,
 }
 
@@ -247,6 +250,7 @@ impl App {
                 self.show_current();
             }
             Pending::Open(path) => self.open_now(&path),
+            Pending::Paste(src) => self.open_pasted(src),
             Pending::Exit => {
                 // 后台的转换与外部的对话框先叫停：程序退出时要等后台作业收工，不叫停就得等
                 // 整批转完、等用户把对话框操作完

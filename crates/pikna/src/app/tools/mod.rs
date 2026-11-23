@@ -438,7 +438,7 @@ impl App {
             // 改的是磁盘上的文件名，不碰图，所以没有图（打不开的文件也想改名）、上一步编辑还没做完都不碍事
             ToolKind::Rename => match self.list.current() {
                 Some(Source::File(path)) => rename::open(&source::file_name(path)),
-                Some(Source::Entry { .. }) | None => return,
+                Some(Source::Entry { .. } | Source::Pasted(_)) | None => return,
             },
         };
         // 详细信息面板让位：两块面板抢同一片画面

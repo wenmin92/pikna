@@ -30,6 +30,7 @@ mod handover;
 mod ime;
 mod input;
 mod navigator;
+mod paste;
 mod picture_file;
 mod popup;
 mod print;
@@ -79,6 +80,7 @@ use self::dialog::Dialog;
 use self::editing::{Modal, Pending};
 use self::input::AltTap;
 use self::navigator::Navigator;
+use self::paste::Reading;
 use self::popup::Popup;
 use self::sheet::SheetView;
 use self::slideshow::Slideshow;
@@ -231,6 +233,10 @@ pub struct App {
     sheet_serial: u64,
     /// 后台正在往剪贴板里放东西。
     copying: bool,
+    /// 后台正在读剪贴板（Ctrl+V）。
+    reading: Option<Reading>,
+    /// 最近一次读剪贴板的编号；只有编号对得上的结果才会被采用。
+    paste_ticket: u64,
     /// 后台正在把图交给系统去打印。
     printing: bool,
     /// 后台正在把图设成桌面壁纸。
@@ -365,6 +371,8 @@ impl App {
             sheet: None,
             sheet_serial: 0,
             copying: false,
+            reading: None,
+            paste_ticket: 0,
             printing: false,
             wallpapering: false,
             view_pristine: true,
@@ -569,6 +577,9 @@ impl ApplicationHandler<UserEvent> for App {
         if self.busy_due().is_some_and(|t| now >= t) {
             self.on_busy_slow();
         }
+        if self.reading_due().is_some_and(|t| now >= t) {
+            self.on_reading_slow();
+        }
         if self.slideshow_due().is_some_and(|t| now >= t) {
             self.on_slideshow_due(now);
         }
@@ -580,6 +591,7 @@ impl ApplicationHandler<UserEvent> for App {
             self.flash_until(),
             self.loading_due(),
             self.busy_due(),
+            self.reading_due(),
             self.slideshow_due(),
             self.chrome.wake_at(),
             self.nav.wake_at(),

@@ -66,7 +66,8 @@ impl App {
         });
     }
 
-    fn owner_handle(&self) -> usize {
+    /// 主窗口的系统句柄（Windows 的剪贴板要靠它当主人）；还没有窗口就是 0。
+    pub(super) fn owner_handle(&self) -> usize {
         self.window.as_deref().map_or(0, platform::native_handle)
     }
 

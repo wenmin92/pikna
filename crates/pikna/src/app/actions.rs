@@ -1,6 +1,7 @@
 //! 用户意图的执行：工具栏按钮、右键菜单与快捷键最终都落到 `run`。
 
 use std::borrow::Cow;
+use std::path::Path;
 
 use pikna_raster::Fx;
 use winit::event_loop::ActiveEventLoop;
@@ -82,6 +83,7 @@ const SORT_MENU: &[Item] = &[
 
 const MENU: &[Item] = &[
     Item::Act(Action::Open, "打开…"),
+    Item::Act(Action::Paste, "从剪贴板打开"),
     Item::Act(Action::Save, "另存为…"),
     Item::Act(Action::Print, PRINT_LABEL),
     Item::Act(Action::Convert, "批量转换…"),
@@ -234,7 +236,8 @@ impl App {
             can_pin: self.window.as_deref().is_some_and(platform::can_pin),
             can_navigate: self.list.len() > 1,
             has_picture: self.pic.is_some(),
-            has_file: self.list.current().is_some(),
+            // 磁盘上有它的文件（或压缩包）；粘贴来的图没有
+            has_file: self.list.current().is_some_and(|s| s.container().is_some()),
             loose_file: matches!(self.list.current(), Some(Source::File(_))),
             can_undo: self.history.can_undo() && !self.editing(),
             can_redo: self.history.can_redo() && !self.editing(),
@@ -269,6 +272,7 @@ impl App {
             Action::Fit => self.toggle_fit(anchor),
             Action::Actual => self.zoom_to(1.0, anchor),
             Action::Open => self.open_dialog(),
+            Action::Paste => self.paste_open(),
             Action::Save => self.save_as(),
             Action::Convert => self.open_tool(ToolKind::Convert),
             Action::RotateLeft => self.edit(EditOp::RotateLeft),
@@ -314,8 +318,8 @@ impl App {
             Action::Copy => self.copy_image(),
             Action::CopyFile => self.copy_file(),
             Action::Reveal => {
-                if let Some(src) = self.list.current() {
-                    platform::reveal_in_file_manager(src.container());
+                if let Some(file) = self.list.current().and_then(Source::container) {
+                    platform::reveal_in_file_manager(file);
                 }
             }
             Action::Print => self.print(),
@@ -359,7 +363,11 @@ impl App {
             FileFilter::new("压缩包", &archives),
         ];
         // 从当前图像（或压缩包）所在的文件夹开始浏览
-        let current = self.list.current().map(|s| s.container().to_path_buf());
+        let current = self
+            .list
+            .current()
+            .and_then(Source::container)
+            .map(Path::to_path_buf);
         self.ask(Purpose::Open, Request::Open { filters, current });
     }
 

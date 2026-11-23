@@ -163,7 +163,7 @@ impl App {
         let stem = src.as_ref().map_or_else(|| "image".into(), Source::stem);
         let dir: Option<PathBuf> = src
             .as_ref()
-            .and_then(|s| s.container().parent())
+            .and_then(|s| s.container().and_then(Path::parent))
             .map(Path::to_path_buf);
         let SaveChoice { format, opts, .. } = choice;
         let request = Request::Save {
@@ -272,6 +272,7 @@ impl App {
                 Finished::Dialog { id, answer } => self.on_dialog_done(el, id, answer),
                 Finished::Estimate { ticket, result } => self.on_estimate(ticket, result),
                 Finished::Copied(result) => self.on_copied(result),
+                Finished::Pasted { ticket, result } => self.on_pasted(el, ticket, result),
                 Finished::Printed(result) => self.on_printed(result),
                 Finished::Wallpaper(result) => self.on_wallpaper(result),
                 Finished::Stats { id, stats } => self.on_stats(id, stats),

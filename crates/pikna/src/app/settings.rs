@@ -7,6 +7,7 @@ use crate::config;
 use crate::external;
 use crate::keymap::{self, Keymap};
 use crate::platform;
+use crate::source::Source;
 use crate::ui::overlay::Tone;
 
 /// 配置文件里的问题在信息条上怎么说：一条就直说，多条说第一条和总数。
@@ -50,10 +51,16 @@ impl App {
         let Some(tool) = self.settings.config.tools.get(usize::from(n)) else {
             return;
         };
-        let Some(src) = self.list.current() else {
+        // 粘贴来的图没有文件可交给它（工具栏与菜单里这一项本来就是灰的）
+        let Some(file) = self
+            .list
+            .current()
+            .and_then(Source::container)
+            .map(Path::to_path_buf)
+        else {
             return;
         };
-        let (name, file) = (tool.name.clone(), src.container().to_path_buf());
+        let name = tool.name.clone();
         match external::launch(&tool.run, &file) {
             Ok(()) => self.flash(format!("已启动 {name}"), Tone::Normal, Some(DONE_FLASH)),
             Err(why) => self.flash(format!("{name}：{why}"), Tone::Error, Some(FAILED_FLASH)),

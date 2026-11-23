@@ -3,7 +3,8 @@ use std::io::Cursor;
 use std::path::Path;
 
 use super::tools::{
-    file_payload, macos_files_script, macos_image_script, missing_hint, offers_text, pick, Tool,
+    file_payload, macos_answer, macos_files_script, macos_image_script, macos_read_script,
+    missing_hint, offers, offers_text, parse_uri_list, pick, MacClip, Offer, Tool,
 };
 use super::*;
 
@@ -338,6 +339,311 @@ fn the_macos_scripts_quote_their_paths() {
         macos_files_script(&[PathBuf::from("/a/b.png"), PathBuf::from("/c d/e.png")]),
         "set the clipboard to {POSIX file \"/a/b.png\", POSIX file \"/c d/e.png\"}"
     );
+    let read = macos_read_script(Path::new("/tmp/we\"ird dir/x.img"));
+    assert!(
+        read.contains("POSIX file \"/tmp/we\\\"ird dir/x.img\" with write permission"),
+        "{read}"
+    );
+}
+
+// ---------- 读：Windows 的位图 ----------
+
+/// 一个只填了几个关键字段的 DIB 信息头（其余全零），后面不跟任何数据。
+fn dib_header(size: u32, bits: u16, compression: u32, colors: u32) -> Vec<u8> {
+    let mut h = vec![0u8; size as usize];
+    h[..4].copy_from_slice(&size.to_le_bytes());
+    h[4..8].copy_from_slice(&1i32.to_le_bytes()); // 宽
+    h[8..12].copy_from_slice(&1i32.to_le_bytes()); // 高
+    h[12..14].copy_from_slice(&1u16.to_le_bytes());
+    h[14..16].copy_from_slice(&bits.to_le_bytes());
+    h[16..20].copy_from_slice(&compression.to_le_bytes());
+    h[32..36].copy_from_slice(&colors.to_le_bytes());
+    h
+}
+
+/// 信息头后面接足够多的字节（够放最大的调色板，还有像素）凑成 DIB，转成 BMP：
+/// 返回像素从哪里开始。
+fn pixels_at(mut dib: Vec<u8>) -> Result<u32, String> {
+    dib.resize(dib.len() + 2048, 0);
+    let file = bmp_from_dib(&dib)?;
+    assert_eq!(&file[..2], b"BM");
+    assert_eq!(u32_at(&file, 2) as usize, file.len(), "文件大小");
+    assert_eq!(&file[6..10], &[0; 4], "保留字");
+    assert_eq!(&file[14..], &dib[..], "信息头、调色板与像素原样搬进来");
+    Ok(u32_at(&file, 10))
+}
+
+/// 每一行的 RGB（透明处叠白），好逐个像素比较两幅图。
+fn rgb_rows(bmp: &Bitmap) -> Vec<u8> {
+    let mut out = Vec::new();
+    for y in 0..bmp.h {
+        bmp.push_rgb8_row_over(y, WHITE, &mut out);
+    }
+    out
+}
+
+#[test]
+fn a_dib_becomes_a_bmp_file_the_decoder_reads_back_pixel_for_pixel() {
+    // 3×2：宽 3 不是 4 的倍数，行距要补齐
+    #[rustfmt::skip]
+    let rgba = [
+        255, 0, 0, 255,   0, 255, 0, 255,   0, 0, 255, 255,
+        10, 20, 30, 255,  40, 50, 60, 255,  70, 80, 90, 255,
+    ];
+    let bmp = Bitmap::from_rgba8(3, 2, &rgba);
+    let file = bmp_from_dib(&dib_24(&bmp).unwrap()).unwrap();
+    assert_eq!(
+        u32_at(&file, 10),
+        14 + 40,
+        "24 位没有调色板，像素紧接在信息头后面"
+    );
+    let decoded = crate::codec::load_bytes(&file, "clipboard.bmp").unwrap();
+    let got = &decoded.frames[0].bmp;
+    assert_eq!((got.w, got.h), (3, 2));
+    assert_eq!(rgb_rows(got), rgb_rows(&bmp));
+}
+
+#[test]
+fn the_pixels_start_after_the_header_the_masks_and_the_palette() {
+    // 24 位：没有别的
+    assert_eq!(pixels_at(dib_header(40, 24, 0, 0)), Ok(14 + 40));
+    // 8 位索引色：调色板按颜色数；没写颜色数就是满的 256 项
+    assert_eq!(pixels_at(dib_header(40, 8, 0, 0)), Ok(14 + 40 + 1024));
+    assert_eq!(pixels_at(dib_header(40, 8, 0, 16)), Ok(14 + 40 + 64));
+    assert_eq!(pixels_at(dib_header(40, 4, 0, 0)), Ok(14 + 40 + 64));
+    assert_eq!(pixels_at(dib_header(40, 1, 0, 0)), Ok(14 + 40 + 8));
+    // 写的颜色数比这种位深放得下的还多：只认放得下的
+    assert_eq!(pixels_at(dib_header(40, 1, 0, 99)), Ok(14 + 40 + 8));
+    // 16、32 位真彩色：没写颜色数就没有调色板
+    assert_eq!(pixels_at(dib_header(40, 16, 0, 0)), Ok(14 + 40));
+    assert_eq!(pixels_at(dib_header(40, 32, 0, 0)), Ok(14 + 40));
+    // 旧式 40 字节信息头 + BI_BITFIELDS：后面另跟三个掩码；BI_ALPHABITFIELDS 是四个
+    assert_eq!(pixels_at(dib_header(40, 32, 3, 0)), Ok(14 + 40 + 12));
+    assert_eq!(pixels_at(dib_header(40, 32, 6, 0)), Ok(14 + 40 + 16));
+    // 更长的信息头（V3、V4、V5）里已经含着掩码
+    assert_eq!(pixels_at(dib_header(52, 32, 3, 0)), Ok(14 + 52));
+    assert_eq!(pixels_at(dib_header(56, 32, 6, 0)), Ok(14 + 56));
+    assert_eq!(pixels_at(dib_header(108, 32, 3, 0)), Ok(14 + 108));
+    assert_eq!(pixels_at(dib_header(124, 32, 3, 0)), Ok(14 + 124));
+    // 真彩色图里写的颜色数是显示器挑色用的参考表，紧跟在信息头（与掩码）后面
+    assert_eq!(pixels_at(dib_header(40, 24, 0, 10)), Ok(14 + 40 + 40));
+    assert_eq!(pixels_at(dib_header(40, 32, 3, 10)), Ok(14 + 40 + 12 + 40));
+}
+
+#[test]
+fn a_damaged_or_unknown_dib_is_refused_not_guessed_at() {
+    // 空的、不到信息头那么长的
+    assert!(bmp_from_dib(&[]).is_err());
+    assert!(bmp_from_dib(&[40, 0, 0, 0]).is_err());
+    // 老式的 12 字节头与别的不认得的大小
+    let mut core = dib_header(40, 24, 0, 0);
+    core[..4].copy_from_slice(&12u32.to_le_bytes());
+    let why = bmp_from_dib(&core).unwrap_err();
+    assert!(why.contains("不认得"), "{why}");
+    let mut odd = dib_header(40, 24, 0, 0);
+    odd[..4].copy_from_slice(&41u32.to_le_bytes());
+    assert!(bmp_from_dib(&odd).is_err());
+    // 信息头说了它有 108 字节，数据却不够
+    let mut short = dib_header(108, 32, 3, 0);
+    short.truncate(60);
+    assert!(bmp_from_dib(&short).is_err());
+    // 调色板比数据还长（数据被截断了）
+    assert!(bmp_from_dib(&dib_header(40, 8, 0, 0)).is_err());
+    // 颜色数大得离谱，也不能让偏移算溢出
+    let why = bmp_from_dib(&dib_header(40, 24, 0, u32::MAX)).unwrap_err();
+    assert!(why.contains("不完整"), "{why}");
+}
+
+// ---------- 读：Linux 的类型清单与文件地址 ----------
+
+fn image(mime: &str, format: &'static str) -> Offer {
+    Offer::Image {
+        mime: mime.into(),
+        format,
+    }
+}
+
+fn files(mime: &str) -> Offer {
+    Offer::Files { mime: mime.into() }
+}
+
+#[test]
+fn what_can_be_taken_is_picked_from_the_types_the_clipboard_lists() {
+    // 截图工具、浏览器：只有图
+    assert_eq!(offers("image/png\n"), [image("image/png", "png")]);
+    // 同时给了好几种：PNG 无损又带透明度，最先取
+    assert_eq!(
+        offers("text/html\nimage/bmp\nimage/jpeg\nimage/png\n"),
+        [image("image/png", "png")]
+    );
+    assert_eq!(
+        offers("image/bmp\nimage/jpeg\n"),
+        [image("image/jpeg", "jpg")]
+    );
+    assert_eq!(offers("image/gif\n"), [image("image/gif", "gif")]);
+    assert_eq!(offers("image/webp\n"), [image("image/webp", "webp")]);
+    assert_eq!(offers("image/tiff\n"), [image("image/tiff", "tiff")]);
+    // BMP 的几种写法；类型名不分大小写，但取的时候照剪贴板写的那样要
+    assert_eq!(offers("image/x-bmp\n"), [image("image/x-bmp", "bmp")]);
+    assert_eq!(
+        offers("TARGETS\nimage/x-MS-bmp\n"),
+        [image("image/x-MS-bmp", "bmp")]
+    );
+    // 文件管理器复制的文件：GNOME 系与 KDE 各用自己的类型；文件排在图像前面
+    assert_eq!(
+        offers("x-special/gnome-copied-files\ntext/uri-list\nUTF8_STRING\n"),
+        [files("x-special/gnome-copied-files")]
+    );
+    assert_eq!(offers("text/uri-list\n"), [files("text/uri-list")]);
+    assert_eq!(
+        offers("text/uri-list\nimage/png\n"),
+        [files("text/uri-list"), image("image/png", "png")]
+    );
+    // 只有文字、什么也没有、不认得的类型、SVG（不是位图）：没有可取的
+    assert!(offers("text/plain\nUTF8_STRING\n").is_empty());
+    assert!(offers("").is_empty());
+    assert!(offers("image/svg+xml\napplication/x-gimp\n").is_empty());
+    // 回车换行、行首行尾的空白都不碍事；xclip 的清单里混着 TARGETS 之类
+    assert_eq!(
+        offers("TARGETS\r\n  image/png \r\nTIMESTAMP\r\n"),
+        [image("image/png", "png")]
+    );
+    // 只是名字里含着 image/png 的不算
+    assert!(offers("application/x-image/png\n").is_empty());
+}
+
+#[test]
+fn the_tools_list_and_fetch_types_on_their_command_lines() {
+    assert_eq!(Tool::WlCopy.types_args(), ["--list-types"]);
+    assert_eq!(
+        Tool::Xclip.types_args(),
+        ["-selection", "clipboard", "-t", "TARGETS", "-o"]
+    );
+    // 读文字时 xclip 先问清单用的也是这一条，wl-paste 不用先问
+    assert_eq!(Tool::Xclip.list_args(), Some(Tool::Xclip.types_args()));
+    assert_eq!(Tool::WlCopy.list_args(), None);
+    assert_eq!(
+        Tool::WlCopy.fetch_args("image/png"),
+        ["--no-newline", "--type", "image/png"]
+    );
+    assert_eq!(
+        Tool::Xclip.fetch_args("text/uri-list"),
+        ["-selection", "clipboard", "-t", "text/uri-list", "-o"]
+    );
+}
+
+#[test]
+fn file_addresses_become_local_paths() {
+    // KDE 与别的：一行一个，回车换行
+    assert_eq!(
+        parse_uri_list("file:///home/u/a%20b.png\r\nfile:///home/u/%E5%9B%BE.jpg\r\n"),
+        [
+            PathBuf::from("/home/u/a b.png"),
+            PathBuf::from("/home/u/图.jpg")
+        ]
+    );
+    // GNOME 系：第一行是“copy”或“cut”，没有结尾的换行
+    assert_eq!(
+        parse_uri_list("copy\nfile:///home/u/a%20b.png\nfile:///home/u/c.png"),
+        [
+            PathBuf::from("/home/u/a b.png"),
+            PathBuf::from("/home/u/c.png")
+        ]
+    );
+    assert_eq!(
+        parse_uri_list("cut\nfile:///x.png"),
+        [PathBuf::from("/x.png")]
+    );
+    // 注释、空行、网址、别的机器上的文件、不是地址的行：略过，不影响别的
+    assert_eq!(
+        parse_uri_list(
+            "# 注释\n\nhttps://example.com/a.png\nfile://nas/share/a.png\nnot a uri\nfile:///ok.png\n"
+        ),
+        [PathBuf::from("/ok.png")]
+    );
+    // 本机的两种写法；协议名不分大小写
+    assert_eq!(
+        parse_uri_list("file://localhost/home/u/a.png\nFILE:///b.png"),
+        [PathBuf::from("/home/u/a.png"), PathBuf::from("/b.png")]
+    );
+    // 路径里的百分号与特殊字符：还原；坏的转义（后面不是两个十六进制数字）整行不要
+    assert_eq!(
+        parse_uri_list("file:///a%23b%3Fc%25d.png"),
+        [PathBuf::from("/a#b?c%d.png")]
+    );
+    assert!(parse_uri_list("file:///bad%2.png\nfile:///bad%zz.png\nfile:///tail%").is_empty());
+    // 不是 UTF-8 的字节不会让程序出错（换成 �）
+    assert_eq!(parse_uri_list("file:///a%FFb.png").len(), 1);
+    assert!(parse_uri_list("").is_empty());
+    // 来回一趟：放进剪贴板的写法读得回来
+    let paths = [
+        PathBuf::from("/tmp/a b.png"),
+        PathBuf::from("/tmp/图 (1).jpg"),
+    ];
+    for desktop in ["KDE", "GNOME"] {
+        let (_, data) = file_payload(desktop, &paths);
+        assert_eq!(parse_uri_list(&data), paths, "{desktop}");
+    }
+}
+
+// ---------- 读：macOS ----------
+
+#[test]
+fn the_answers_of_the_macos_script_are_understood() {
+    assert_eq!(
+        macos_answer("file:/Users/me/Pictures/a b.png\n"),
+        MacClip::File(PathBuf::from("/Users/me/Pictures/a b.png"))
+    );
+    // 路径末尾的空格是路径的一部分，只去掉换行
+    assert_eq!(
+        macos_answer("file:/Users/me/odd \n"),
+        MacClip::File(PathBuf::from("/Users/me/odd "))
+    );
+    assert_eq!(macos_answer("png\n"), MacClip::Image("png"));
+    assert_eq!(macos_answer("tiff\r\n"), MacClip::Image("tiff"));
+    for nothing in ["none\n", "", "file:\n", "gif\n", "错误"] {
+        assert_eq!(macos_answer(nothing), MacClip::Nothing, "{nothing:?}");
+    }
+}
+
+/// 脚本在真的 macOS 上至少得是合法的 AppleScript（只编译、不运行，不碰剪贴板）：
+/// 引号、缩进或关键字写错了，到用户机器上才发现就晚了。
+#[cfg(target_os = "macos")]
+#[test]
+fn the_macos_scripts_compile() {
+    use std::process::Command;
+
+    let tmp = std::env::temp_dir().join(format!("pikna-compile-{}.scpt", std::process::id()));
+    let scripts = [
+        macos_read_script(Path::new("/tmp/we\"ird dir/x.img")),
+        macos_image_script(Path::new("/tmp/x y.png")),
+        macos_files_script(&[PathBuf::from("/a b/c.png")]),
+    ];
+    for script in scripts {
+        let out = Command::new("osacompile")
+            .arg("-o")
+            .arg(&tmp)
+            .arg("-e")
+            .arg(&script)
+            .output()
+            .expect("macOS 自带 osacompile");
+        assert!(
+            out.status.success(),
+            "{}\n{script}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let _ = std::fs::remove_file(&tmp);
+}
+
+/// 剪贴板是全局的，碰它的测试一个一个来：并行跑的话，一个测试刚放进去的东西会被另一个换掉
+/// （Windows 上还会因为两个线程用同一个窗口开剪贴板，一边关了另一边就写不进去）。
+#[cfg(any(windows, all(unix, not(target_os = "macos"))))]
+fn exclusive_clipboard() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    // 前一个测试失败了也不影响后面的
+    LOCK.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 // ---------- 真正的 Linux 剪贴板 ----------
@@ -370,6 +676,7 @@ mod linux_clipboard {
     #[test]
     #[ignore = "会改写系统剪贴板"]
     fn an_image_and_files_make_it_to_the_real_clipboard() {
+        let _clipboard = exclusive_clipboard();
         let tool = installed().expect("需要图形会话和 wl-copy 或 xclip");
         let bmp = Bitmap::from_rgba8(3, 2, &[200, 10, 10, 255, 10, 200, 10, 0].repeat(3));
         let image = prepare(&bmp).unwrap();
@@ -388,7 +695,37 @@ mod linux_clipboard {
 
     #[test]
     #[ignore = "会改写系统剪贴板"]
+    fn an_image_and_files_can_be_read_back_from_the_real_clipboard() {
+        let _clipboard = exclusive_clipboard();
+        installed().expect("需要图形会话和 wl-copy 或 xclip");
+        // 图像：放进去的是 PNG，读出来还是，透明度原样
+        let bmp = Bitmap::from_rgba8(3, 2, &[200, 10, 10, 255, 10, 200, 10, 0].repeat(3));
+        put_image(0, &prepare(&bmp).unwrap()).unwrap();
+        match crate::platform::clipboard::read(0).unwrap() {
+            Some(Content::Image { data, format }) => {
+                assert_eq!(format, "png");
+                let (w, h, pixels) = decode_png(&data);
+                assert_eq!((w, h), (3, 2));
+                assert_eq!((pixels[3], pixels[7]), (255, 0));
+            }
+            other => panic!("读到的不是图像：{other:?}"),
+        }
+        // 文件：路径原样回来，顺序不变
+        let files = [PathBuf::from("/tmp/a b.png"), PathBuf::from("/tmp/图.jpg")];
+        put_files(0, &files).unwrap();
+        match crate::platform::clipboard::read(0).unwrap() {
+            Some(Content::Files(got)) => assert_eq!(got, files),
+            other => panic!("读到的不是文件：{other:?}"),
+        }
+        // 只有文字：没有可打开的东西
+        put_text(0, "拍于海边").unwrap();
+        assert!(crate::platform::clipboard::read(0).unwrap().is_none());
+    }
+
+    #[test]
+    #[ignore = "会改写系统剪贴板"]
     fn text_makes_it_to_the_real_clipboard_and_back() {
+        let _clipboard = exclusive_clipboard();
         installed().expect("需要图形会话和 wl-copy 或 xclip");
         // 汉字、emoji、结尾的空格都原样回来，不会多出一个换行
         for note in ["拍于海边 😀 abc ", "一行", "第一行\n第二行"] {
@@ -455,6 +792,7 @@ mod windows_clipboard {
     #[test]
     #[ignore = "会改写系统剪贴板"]
     fn an_image_and_files_make_it_to_the_real_clipboard() {
+        let _clipboard = exclusive_clipboard();
         // 带透明度：PNG 与 DIB 两份都在
         let bmp = Bitmap::from_rgba8(3, 2, &[200, 10, 10, 255, 10, 200, 10, 0].repeat(3));
         let image = prepare(&bmp).unwrap();
@@ -484,7 +822,56 @@ mod windows_clipboard {
 
     #[test]
     #[ignore = "会改写系统剪贴板"]
+    fn an_image_and_files_can_be_read_back_from_the_real_clipboard() {
+        let _clipboard = exclusive_clipboard();
+        let read_back = || crate::platform::clipboard::read(owner()).unwrap();
+        // 不透明的图：放进去的只有 DIB，读出来是 BMP，逐个像素相同
+        #[rustfmt::skip]
+        let rgb = [
+            255, 0, 0,  0, 255, 0,  0, 0, 255,
+            10, 20, 30,  40, 50, 60,  70, 80, 90,
+        ];
+        let opaque = Bitmap::from_rgb8(3, 2, &rgb);
+        put_image(owner(), &prepare(&opaque).unwrap()).unwrap();
+        match read_back() {
+            Some(Content::Image { data, format }) => {
+                assert_eq!(format, "bmp");
+                let decoded = crate::codec::load_bytes(&data, "clipboard.bmp").unwrap();
+                assert_eq!(rgb_rows(&decoded.frames[0].bmp), rgb_rows(&opaque));
+            }
+            other => panic!("读到的不是图像：{other:?}"),
+        }
+        // 带透明度：优先取 PNG，透明度保留
+        let bmp = Bitmap::from_rgba8(3, 2, &[200, 10, 10, 255, 10, 200, 10, 0].repeat(3));
+        put_image(owner(), &prepare(&bmp).unwrap()).unwrap();
+        match read_back() {
+            Some(Content::Image { data, format }) => {
+                assert_eq!(format, "png");
+                let (w, h, pixels) = decode_png(&data);
+                assert_eq!((w, h), (3, 2));
+                assert_eq!((pixels[3], pixels[7]), (255, 0));
+            }
+            other => panic!("读到的不是图像：{other:?}"),
+        }
+        // 文件：路径原样回来（带空格与汉字也行）
+        let files = [
+            PathBuf::from(r"C:\Windows\notepad.exe"),
+            PathBuf::from(r"C:\Windows\System32\drivers\etc\hosts"),
+        ];
+        put_files(owner(), &files).unwrap();
+        match read_back() {
+            Some(Content::Files(got)) => assert_eq!(got, files),
+            other => panic!("读到的不是文件：{other:?}"),
+        }
+        // 只有文字：没有可打开的东西
+        put_text(owner(), "拍于海边").unwrap();
+        assert!(read_back().is_none());
+    }
+
+    #[test]
+    #[ignore = "会改写系统剪贴板"]
     fn text_makes_it_to_the_real_clipboard_and_back() {
+        let _clipboard = exclusive_clipboard();
         let note = "拍于海边 😀 abc ";
         put_text(owner(), note).unwrap();
         // 内存块可能比数据大一点，数据在最前面

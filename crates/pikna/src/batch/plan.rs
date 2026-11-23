@@ -190,7 +190,11 @@ impl Names {
     fn new(sources: &[Source], conflict: Conflict) -> Self {
         Self {
             conflict,
-            inputs: sources.iter().map(|s| key_of(s.container())).collect(),
+            inputs: sources
+                .iter()
+                .filter_map(Source::container)
+                .map(key_of)
+                .collect(),
             claimed: HashSet::new(),
         }
     }
@@ -210,7 +214,8 @@ impl Names {
             }
             // 盖自己的输入没问题（先读完才写）；别的输入这时还没读，不能盖
             Conflict::Overwrite => {
-                if self.inputs.contains(&key) && key != key_of(source.container()) {
+                let own = source.container().map(key_of);
+                if self.inputs.contains(&key) && own.as_ref() != Some(&key) {
                     Probe::Taken
                 } else {
                     Probe::Free
@@ -251,12 +256,12 @@ impl Names {
             }
             Target::Beside => beside(source),
             Target::Dir(dir) => match source {
-                Source::File(_) => dir.clone(),
+                Source::File(_) | Source::Pasted(_) => dir.clone(),
                 Source::Entry { name, .. } => under(dir, &entry_dir(name)),
             },
         };
         let stem = match source {
-            Source::File(_) => source.stem(),
+            Source::File(_) | Source::Pasted(_) => source.stem(),
             Source::Entry { .. } => safe_name(&source.stem()),
         };
         let first = dir.join(format!("{stem}.{ext}"));
@@ -300,6 +305,8 @@ fn beside(source: &Source) -> PathBuf {
                 .map_or_else(|| "images".into(), |s| safe_name(&s.to_string_lossy()));
             under(&parent_of(archive).join(folder), &entry_dir(name))
         }
+        // 粘贴来的图没有“旁边”；批量转换也收不到它（面板只对磁盘上的文件开），稳妥起见放在当前文件夹
+        Source::Pasted(_) => PathBuf::from("."),
     }
 }
 

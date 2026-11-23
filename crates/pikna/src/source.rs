@@ -1,11 +1,67 @@
-//! 一张图像从哪里来：磁盘上的文件，或压缩包里的一个条目。
+//! 一张图像从哪里来：磁盘上的文件、压缩包里的一个条目，或剪贴板里粘贴来的一幅图。
 //!
-//! 加载、缓存与预读都以它为键，所以压缩包里的图像和普通文件走同一套流程。
+//! 加载、缓存与预读都以它为键，所以压缩包里的图像、粘贴来的图和普通文件走同一套流程。
 
+use std::fmt;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use crate::archive;
 use crate::codec::{self, Decoded};
+
+/// 粘贴来的图在界面上叫什么：窗口标题里、另存为预填的文件名里都用它。
+const PASTED_NAME: &str = "剪贴板图像";
+
+/// 剪贴板里粘贴来的一幅图：没有文件，编码后的字节就存在这里，解码时才展开
+/// （缓存把它挤出去之后再要，照样解得出来）。
+///
+/// 每次粘贴都是一个新的来源（认编号，不比字节）：连粘两次同一张图，就是两张。
+#[derive(Clone)]
+pub struct Pasted {
+    serial: u64,
+    data: Arc<Vec<u8>>,
+    /// 解码器凭它认格式（`png`、`bmp`……）；不是给用户看的扩展名。
+    format: &'static str,
+}
+
+impl Pasted {
+    /// `data` 是编码后的图像字节，`format` 是解码器认格式用的扩展名。
+    pub fn new(data: Vec<u8>, format: &'static str) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self {
+            serial: NEXT.fetch_add(1, Ordering::Relaxed),
+            data: Arc::new(data),
+            format,
+        }
+    }
+}
+
+impl PartialEq for Pasted {
+    fn eq(&self, other: &Self) -> bool {
+        self.serial == other.serial
+    }
+}
+
+impl Eq for Pasted {}
+
+impl Hash for Pasted {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.serial.hash(state);
+    }
+}
+
+/// 字节动辄几十 MB，调试输出里不列它们。
+impl fmt::Debug for Pasted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Pasted")
+            .field("serial", &self.serial)
+            .field("bytes", &self.data.len())
+            .field("format", &self.format)
+            .finish()
+    }
+}
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum Source {
@@ -15,6 +71,8 @@ pub enum Source {
         archive: PathBuf,
         name: String,
     },
+    /// 从剪贴板粘贴来的图：没有文件，也没有同一个文件夹里的邻居。
+    Pasted(Pasted),
 }
 
 impl Source {
@@ -22,11 +80,12 @@ impl Source {
         Source::File(path.into())
     }
 
-    /// 磁盘上真正的那个文件：普通文件本身，或条目所在的压缩包。
-    pub fn container(&self) -> &Path {
+    /// 磁盘上真正的那个文件：普通文件本身，或条目所在的压缩包；粘贴来的图没有文件。
+    pub fn container(&self) -> Option<&Path> {
         match self {
-            Source::File(p) => p,
-            Source::Entry { archive, .. } => archive,
+            Source::File(p) => Some(p),
+            Source::Entry { archive, .. } => Some(archive),
+            Source::Pasted(_) => None,
         }
     }
 
@@ -35,6 +94,7 @@ impl Source {
         match self {
             Source::File(p) => file_name(p),
             Source::Entry { archive, name } => format!("{} › {}", file_name(archive), name),
+            Source::Pasted(_) => PASTED_NAME.to_string(),
         }
     }
 
@@ -43,6 +103,7 @@ impl Source {
         match self {
             Source::File(p) => file_name(p),
             Source::Entry { name, .. } => name.rsplit('/').next().unwrap_or(name).to_string(),
+            Source::Pasted(_) => PASTED_NAME.to_string(),
         }
     }
 
@@ -62,10 +123,12 @@ impl Source {
     }
 
     /// 解码前占用的字节数：文件的大小，或条目解压后的大小；取不到为 `None`。
+    /// 粘贴来的图没有“文件大小”（剪贴板里的字节只是它的临时样子），也是 `None`。
     pub fn byte_len(&self) -> Option<u64> {
         match self {
             Source::File(p) => std::fs::metadata(p).ok().map(|m| m.len()),
             Source::Entry { archive, name } => archive::entry_size(archive, name),
+            Source::Pasted(_) => None,
         }
     }
 
@@ -79,6 +142,7 @@ impl Source {
         match self {
             Source::File(path) => std::fs::read(path).map_err(|e| format!("读取失败: {e}")),
             Source::Entry { archive, name } => archive::read(archive, name),
+            Source::Pasted(pasted) => Ok(pasted.data.to_vec()),
         }
     }
 
@@ -89,6 +153,9 @@ impl Source {
             Source::Entry { archive, name } => {
                 let data = archive::read(archive, name)?;
                 codec::load_bytes(&data, name)
+            }
+            Source::Pasted(pasted) => {
+                codec::load_bytes(&pasted.data, &format!("clipboard.{}", pasted.format))
             }
         }
     }
@@ -212,9 +279,54 @@ mod tests {
     fn container_is_the_file_on_disk() {
         assert_eq!(
             Source::file("x/pic.png").container(),
-            Path::new("x/pic.png")
+            Some(Path::new("x/pic.png"))
         );
-        assert_eq!(entry("x/c.zip", "p.png").container(), Path::new("x/c.zip"));
+        assert_eq!(
+            entry("x/c.zip", "p.png").container(),
+            Some(Path::new("x/c.zip"))
+        );
+        assert_eq!(pasted(b"x").container(), None, "粘贴来的图没有文件");
+    }
+
+    fn pasted(data: &[u8]) -> Source {
+        Source::Pasted(Pasted::new(data.to_vec(), "png"))
+    }
+
+    #[test]
+    fn every_paste_is_its_own_source_even_with_the_same_bytes() {
+        let (a, b) = (pasted(b"same"), pasted(b"same"));
+        assert_ne!(a, b, "连粘两次同一张图是两张：缓存与历史不能把它们混成一张");
+        assert_eq!(a, a.clone(), "同一次粘贴的各份拷贝是同一个来源");
+        let keys: std::collections::HashSet<Source> = [a.clone(), b, a.clone()].into();
+        assert_eq!(keys.len(), 2);
+        assert_ne!(a, Source::file("剪贴板图像"), "也不会与同名的文件混淆");
+    }
+
+    #[test]
+    fn a_pasted_picture_has_a_name_but_no_extension_or_file_size() {
+        let p = pasted(b"x");
+        assert_eq!(p.label(), "剪贴板图像");
+        assert_eq!(p.stem(), "剪贴板图像", "另存为拿它起名");
+        assert_eq!(
+            p.ext(),
+            None,
+            "没有扩展名：另存为默认存 PNG，而不是剪贴板里碰巧的 BMP"
+        );
+        assert_eq!(p.byte_len(), None);
+        assert!(!p.is_file(Path::new("剪贴板图像")));
+    }
+
+    #[test]
+    fn a_pasted_picture_reads_back_its_bytes_and_decodes_them() {
+        let jpeg = include_bytes!("../tests/fixtures/gradient.jpg").to_vec();
+        let p = Source::Pasted(Pasted::new(jpeg.clone(), "jpg"));
+        assert_eq!(p.read().unwrap(), jpeg);
+        let decoded = p.decode().expect("解得开");
+        let bmp = &decoded.frames[0].bmp;
+        assert_eq!((bmp.w, bmp.h), (16, 8));
+        // 数据不是图像：报错，不 panic
+        let junk = Source::Pasted(Pasted::new(b"not an image".to_vec(), "png"));
+        assert!(junk.decode().is_err());
     }
 
     #[test]

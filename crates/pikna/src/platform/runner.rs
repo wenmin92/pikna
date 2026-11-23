@@ -129,7 +129,8 @@ fn collect<R: Read + Send + 'static>(mut pipe: R, limit: usize) -> Receiver<Vec<
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
         let mut kept = Vec::new();
-        let mut chunk = [0u8; 512];
+        // 剪贴板里的图像有几十 MB，块太小要读上几万次
+        let mut chunk = vec![0u8; 1 << 16];
         while let Ok(n) = pipe.read(&mut chunk) {
             if n == 0 {
                 break;

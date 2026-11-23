@@ -12,10 +12,16 @@
 //!
 //! 大图编码要几秒，所以先 [`prepare`] 好再 [`put_image`]，两步都该在后台线程里做。
 //! 数据的拼装（DIB、HDROP、URI 列表、命令行）都是纯函数，在任何平台上都能测试。
+//!
+//! 反过来，[`read`] 看剪贴板里有什么能打开的：文件管理器里复制的文件（Windows 的 CF_HDROP、
+//! Linux 的文件地址列表、macOS 的 Finder 文件），或者图像本身（截图、浏览器里“复制图片”：
+//! Windows 的 PNG 与 CF_DIB，Linux 的 `image/*` 类型，macOS 的 PNG 与 TIFF）。它可能被别的程序拖住
+//! （远程桌面、延迟渲染的剪贴板），所以也该在后台线程里做。
 
 #[cfg(any(not(windows), test))]
 mod tools;
 
+use std::fmt;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -27,6 +33,11 @@ use crate::encode::{self, Format, Frame, Options};
 const MAX_DIB: usize = 1 << 30;
 /// 读剪贴板里的文字最多读多少字节：文字框装不下那么多，再长的也没必要全读进来。
 const MAX_TEXT: usize = 1 << 20;
+/// 读剪贴板里的一幅图最多读多少字节：再大的不是正常的截图或网页上的图，也怕一口气吃光内存。
+const MAX_IMAGE: usize = 1 << 29;
+/// 文件头的字节数（BITMAPFILEHEADER）。
+#[cfg(any(windows, test))]
+const BMP_FILE_HEADER: usize = 14;
 /// DIB 里透明处叠的底色。
 const WHITE: u32 = 0xFF_FFFF;
 /// 位图信息头（BITMAPINFOHEADER）的字节数。
@@ -102,6 +113,95 @@ fn dib_24(bmp: &Bitmap) -> Result<Vec<u8>, String> {
         out.resize(out.len() + pad, 0);
     }
     debug_assert_eq!(out.len(), total);
+    Ok(out)
+}
+
+/// 剪贴板里能打开的东西。
+pub enum Content {
+    /// 文件管理器里复制的文件（路径按剪贴板里的顺序）。
+    Files(Vec<PathBuf>),
+    /// 一幅图：编码后的字节，与解码器认格式用的扩展名（`png`、`bmp`……）。
+    Image { data: Vec<u8>, format: &'static str },
+}
+
+/// 图像的字节动辄几十 MB，调试输出里不列它们。
+impl fmt::Debug for Content {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Content::Files(paths) => f.debug_tuple("Files").field(paths).finish(),
+            Content::Image { data, format } => f
+                .debug_struct("Image")
+                .field("bytes", &data.len())
+                .field("format", format)
+                .finish(),
+        }
+    }
+}
+
+/// 看剪贴板里有什么能打开的：文件优先（文件管理器里复制来的图像文件，打开的是原文件，
+/// 能翻同一文件夹里的邻居、能无损旋转），其次是图像本身；都没有是 `Ok(None)`。
+///
+/// `owner` 是主窗口的系统句柄（用不上就给 0）。
+pub fn read(owner: usize) -> Result<Option<Content>, String> {
+    sys::read(owner)
+}
+
+/// 剪贴板里的 CF_DIB（信息头与像素，没有文件头）→ 一个完整的 BMP 文件：补上 14 字节的文件头，
+/// 像素从哪里开始要算上信息头、掩码与调色板。认得的信息头：40、52、56、108、124 字节。
+///
+/// 一次就把整份数据拷进新的缓冲区（图可能有几百 MB），不先另存一份再拼。
+#[cfg(any(windows, test))]
+fn bmp_from_dib(dib: &[u8]) -> Result<Vec<u8>, String> {
+    const BAD: &str = "剪贴板里的位图数据不完整";
+    let u16_at = |at: usize| {
+        dib.get(at..at + 2)
+            .map(|b| u16::from_le_bytes([b[0], b[1]]))
+    };
+    let u32_at = |at: usize| {
+        dib.get(at..at + 4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    let header = u32_at(0).ok_or(BAD)? as usize;
+    if !matches!(header, 40 | 52 | 56 | 108 | 124) {
+        return Err(format!("不认得的位图格式（信息头 {header} 字节）"));
+    }
+    let bits = u16_at(14).ok_or(BAD)?;
+    let compression = u32_at(16).ok_or(BAD)?;
+    let colors = u32_at(32).ok_or(BAD)? as usize;
+    // 40 字节的旧式信息头后面另跟颜色掩码（BI_BITFIELDS 三个，BI_ALPHABITFIELDS 四个）；
+    // 更长的信息头里已经含着它们
+    let masks = match (header, compression) {
+        (40, 3) => 12,
+        (40, 6) => 16,
+        _ => 0,
+    };
+    // 调色板：256 色以内的图按颜色数（没写就是满的），真彩色图里的只是给显示器挑色用的参考
+    let palette = match bits {
+        1..=8 => match colors {
+            0 => 1usize << bits,
+            n => n.min(1usize << bits),
+        },
+        _ => colors,
+    }
+    .checked_mul(4)
+    .ok_or(BAD)?;
+    let pixels_at = BMP_FILE_HEADER
+        .checked_add(header + masks)
+        .and_then(|n| n.checked_add(palette))
+        .filter(|&n| n <= BMP_FILE_HEADER + dib.len())
+        .ok_or(BAD)?;
+    let total = BMP_FILE_HEADER + dib.len();
+    // 文件头里的大小与偏移只有 32 位（调用方已经把数据限制在 `MAX_IMAGE` 以内，这里只是不靠它）
+    let (size, offset) = (
+        u32::try_from(total).map_err(|_| BAD)?,
+        u32::try_from(pixels_at).map_err(|_| BAD)?,
+    );
+    let mut out = Vec::with_capacity(total);
+    out.extend_from_slice(b"BM");
+    out.extend_from_slice(&size.to_le_bytes());
+    out.extend_from_slice(&[0; 4]); // 保留字
+    out.extend_from_slice(&offset.to_le_bytes());
+    out.extend_from_slice(dib);
     Ok(out)
 }
 
@@ -189,7 +289,9 @@ pub fn put_files(owner: usize, paths: &[PathBuf]) -> Result<(), String> {
 
 #[cfg(windows)]
 mod sys {
+    use std::ffi::OsString;
     use std::io;
+    use std::os::windows::ffi::OsStringExt;
     use std::path::PathBuf;
     use std::thread;
     use std::time::Duration;
@@ -202,14 +304,19 @@ mod sys {
     use windows_sys::Win32::System::Memory::{
         GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
     };
+    use windows_sys::Win32::UI::Shell::DragQueryFileW;
 
-    use super::{hdrop_for, text_from_utf16, utf16_bytes, Image, MAX_TEXT};
+    use super::{
+        bmp_from_dib, hdrop_for, text_from_utf16, utf16_bytes, Content, Image, MAX_IMAGE, MAX_TEXT,
+    };
 
     const CF_DIB: u32 = 8;
     const CF_UNICODETEXT: u32 = 13;
     const CF_HDROP: u32 = 15;
     /// “Preferred DropEffect”的值：复制（而不是剪切）。
     const DROPEFFECT_COPY: u32 = 1;
+    /// 剪贴板里复制了成千上万个文件时，只看头这么多个：粘贴只会打开其中一个。
+    const MAX_FILES: u32 = 256;
     /// 别的程序（剪贴板管理器、远程桌面）正好占着剪贴板时，最多重试几次、每次隔多久。
     const OPEN_TRIES: u32 = 12;
     const OPEN_GAP: Duration = Duration::from_millis(25);
@@ -347,6 +454,93 @@ mod sys {
             Ok(Some(text))
         }
     }
+
+    /// 取剪贴板里 `format` 的数据块（剪贴板得是打开着的），让 `look` 看一眼里面的字节；
+    /// 没有这种格式、块是空的就是 `None`。
+    fn with_block<T>(format: u32, look: impl FnOnce(&[u8]) -> T) -> Result<Option<T>, String> {
+        // SAFETY: 剪贴板由本线程打开着。取到的句柄归剪贴板，只在锁住期间读，
+        // 读的长度就是 `GlobalSize` 报的块大小，读完解锁、不释放。
+        unsafe {
+            let handle = GetClipboardData(format);
+            if handle.is_null() {
+                return Ok(None);
+            }
+            let size = GlobalSize(handle);
+            if size == 0 {
+                return Ok(None);
+            }
+            if size > MAX_IMAGE {
+                return Err(format!("剪贴板里的数据太大（{} MB）", size >> 20));
+            }
+            let ptr = GlobalLock(handle);
+            if ptr.is_null() {
+                return Err("无法读取剪贴板里的数据".into());
+            }
+            let out = look(std::slice::from_raw_parts(ptr.cast::<u8>(), size));
+            GlobalUnlock(handle);
+            Ok(Some(out))
+        }
+    }
+
+    /// CF_HDROP 里的路径。交给系统的 `DragQueryFileW` 去读：ANSI 与 UTF-16 两种写法它都认。
+    fn dropped_files() -> Vec<PathBuf> {
+        // SAFETY: 剪贴板由本线程打开着；CF_HDROP 的句柄正是 `DragQueryFileW` 要的那种；
+        // 缓冲区按它先报的字数留够，再加结尾的 NUL。
+        unsafe {
+            let hdrop = GetClipboardData(CF_HDROP);
+            if hdrop.is_null() {
+                return Vec::new();
+            }
+            let count = DragQueryFileW(hdrop, u32::MAX, std::ptr::null_mut(), 0);
+            (0..count.min(MAX_FILES))
+                .filter_map(|i| {
+                    let len = DragQueryFileW(hdrop, i, std::ptr::null_mut(), 0) as usize;
+                    if len == 0 {
+                        return None;
+                    }
+                    let mut buf = vec![0u16; len + 1];
+                    let got = DragQueryFileW(hdrop, i, buf.as_mut_ptr(), buf.len() as u32) as usize;
+                    Some(PathBuf::from(OsString::from_wide(&buf[..got.min(len)])))
+                })
+                .collect()
+        }
+    }
+
+    pub fn read(owner: usize) -> Result<Option<Content>, String> {
+        let png = registered("PNG")?;
+        // SAFETY: 只是问有没有这种格式，不用先打开剪贴板。
+        let has = |format: u32| unsafe { IsClipboardFormatAvailable(format) } != 0;
+        let (files, has_png, has_dib) = (has(CF_HDROP), has(png), has(CF_DIB));
+        if !(files || has_png || has_dib) {
+            return Ok(None);
+        }
+        let _open = open_with(owner, false)?;
+        // 文件在前：打开的是原文件（微信、QQ 复制图片也会附一份文件）
+        if files {
+            let paths = dropped_files();
+            if !paths.is_empty() {
+                return Ok(Some(Content::Files(paths)));
+            }
+        }
+        // 再是带透明度的 PNG，最后是所有程序都放的 DIB（系统会据任何一种位图格式补出它）
+        if has_png {
+            if let Some(data) = with_block(png, <[u8]>::to_vec)? {
+                return Ok(Some(Content::Image {
+                    data,
+                    format: "png",
+                }));
+            }
+        }
+        if has_dib {
+            if let Some(bmp) = with_block(CF_DIB, bmp_from_dib)? {
+                return Ok(Some(Content::Image {
+                    data: bmp?,
+                    format: "bmp",
+                }));
+            }
+        }
+        Ok(None)
+    }
 }
 
 #[cfg(not(windows))]
@@ -354,10 +548,14 @@ mod sys {
     use std::fs;
     use std::path::PathBuf;
     use std::process::Command;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::Duration;
 
-    use super::tools::{self, file_payload, macos_files_script, macos_image_script};
-    use super::{Image, MAX_TEXT};
+    use super::tools::{
+        self, file_payload, macos_answer, macos_files_script, macos_image_script,
+        macos_read_script, MacClip, Offer,
+    };
+    use super::{Content, Image, MAX_IMAGE, MAX_TEXT};
     use crate::platform::runner::{run_capture, run_with_input, TOOL_TIMEOUT};
 
     /// 文字这么一点点，程序该立刻就好；等得比图像短，免得它卡住时界面跟着卡。
@@ -453,6 +651,75 @@ mod sys {
         Ok(bytes
             .map(|b| String::from_utf8_lossy(&b).into_owned())
             .filter(|text| !text.is_empty()))
+    }
+
+    /// macOS 的 osascript 回答的是一句话（`file:路径`、`png`……），留这么多字节足够。
+    const MAX_ANSWER: usize = 1 << 16;
+
+    /// macOS：问 osascript 剪贴板里是什么；是图像它就写进一个临时文件，在这里读回来。
+    fn mac_read() -> Result<Option<Content>, String> {
+        // 被丢下的那次读取也许还在写它的文件：每次各用各的名字，新的一次不会读到旧的
+        static SERIAL: AtomicU64 = AtomicU64::new(0);
+        let tmp = std::env::temp_dir().join(format!(
+            "pikna-paste-{}-{}.img",
+            std::process::id(),
+            SERIAL.fetch_add(1, Ordering::Relaxed)
+        ));
+        let mut cmd = Command::new("osascript");
+        cmd.arg("-e").arg(macos_read_script(&tmp));
+        let result = match run_capture(&mut cmd, TOOL_TIMEOUT, MAX_ANSWER)? {
+            None => Ok(None),
+            Some(said) => match macos_answer(&String::from_utf8_lossy(&said)) {
+                MacClip::File(path) => Ok(Some(Content::Files(vec![path]))),
+                MacClip::Image(format) => fs::read(&tmp)
+                    .map(|data| Some(Content::Image { data, format }))
+                    .map_err(|e| format!("无法读取剪贴板里的图像：{e}")),
+                MacClip::Nothing => Ok(None),
+            },
+        };
+        let _ = fs::remove_file(&tmp);
+        result
+    }
+
+    pub fn read(_owner: usize) -> Result<Option<Content>, String> {
+        if cfg!(target_os = "macos") {
+            return mac_read();
+        }
+        let tool = tools::installed()?;
+        let mut cmd = Command::new(tool.paste_program());
+        cmd.args(tool.types_args());
+        // 里面什么也没有时两个程序都以失败退出：没东西可读，不算出错
+        let Some(listing) = run_capture(&mut cmd, TEXT_TIMEOUT, MAX_LISTING)? else {
+            return Ok(None);
+        };
+        for offer in tools::offers(&String::from_utf8_lossy(&listing)) {
+            let (mime, limit) = match &offer {
+                Offer::Files { mime } => (mime, MAX_TEXT),
+                Offer::Image { mime, .. } => (mime, MAX_IMAGE),
+            };
+            let mut cmd = Command::new(tool.paste_program());
+            cmd.args(tool.fetch_args(mime));
+            let Some(bytes) = run_capture(&mut cmd, TOOL_TIMEOUT, limit)? else {
+                continue;
+            };
+            match offer {
+                Offer::Files { .. } => {
+                    let paths = tools::parse_uri_list(&String::from_utf8_lossy(&bytes));
+                    if !paths.is_empty() {
+                        return Ok(Some(Content::Files(paths)));
+                    }
+                }
+                Offer::Image { format, .. } => {
+                    if !bytes.is_empty() {
+                        return Ok(Some(Content::Image {
+                            data: bytes,
+                            format,
+                        }));
+                    }
+                }
+            }
+        }
+        Ok(None)
     }
 }
 

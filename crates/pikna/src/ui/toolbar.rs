@@ -24,6 +24,9 @@ pub enum Action {
     Fit,
     Actual,
     Open,
+    /// 从剪贴板打开：里面是文件（文件管理器里复制的）就打开它，是图像（截图、网页上“复制图片”）
+    /// 就当作一张没有文件的图来看。没有工具栏按钮，只出现在右键菜单与快捷键里。
+    Paste,
     /// 另存为：转换格式、保存编辑结果。
     Save,
     /// 批量转换：把当前文件夹（或压缩包）里的全部图像转成别的格式。
@@ -277,6 +280,8 @@ impl Look {
             | Action::Equalize => self.has_picture && !self.tool_open,
             Action::Undo => self.can_undo && !self.tool_open,
             Action::Redo => self.can_redo && !self.tool_open,
+            // 没有图也能粘贴（欢迎页上直接 Ctrl+V）；面板开着时让位，免得顺手一按丢了调了一半的参数
+            Action::Paste => !self.tool_open,
             Action::Reveal => self.has_file,
             Action::Delete | Action::Rename => self.loose_file && !self.tool_open,
             // 换顺序要有列表，而且不能正在改图或批量转换（面板是对着这份列表开的）；
@@ -487,6 +492,40 @@ mod tests {
             ..file
         };
         assert!(!busy.enabled(Action::Rename));
+    }
+
+    #[test]
+    fn paste_works_with_nothing_on_show_and_yields_to_an_open_panel() {
+        // 没开任何图、没有文件夹，正是最需要“从剪贴板打开”的时候
+        let none = Look::default();
+        assert!(!none.has_picture && !none.has_file && none.enabled(Action::Paste));
+        // 不管眼前是文件、压缩包里的一页，还是上一次贴进来的图
+        for look in [
+            Look {
+                has_picture: true,
+                has_file: true,
+                loose_file: true,
+                ..none
+            },
+            Look {
+                has_picture: true,
+                has_file: true,
+                ..none
+            },
+            Look {
+                has_picture: true,
+                ..none
+            },
+        ] {
+            assert!(look.enabled(Action::Paste));
+        }
+        // 面板开着：先让位，免得改到一半图被换掉
+        let busy = Look {
+            tool_open: true,
+            has_picture: true,
+            ..none
+        };
+        assert!(!busy.enabled(Action::Paste));
     }
 
     #[test]

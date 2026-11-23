@@ -321,7 +321,7 @@ mod tests {
         assert!(origin.render(shown(&pic)).is_ok());
 
         // 内容换了（长度不同，修改时间也会变）
-        let path = src.container().to_path_buf();
+        let path = src.container().unwrap().to_path_buf();
         std::thread::sleep(Duration::from_millis(30));
         fs::write(&path, ODD).unwrap();
         let why = origin.render(shown(&pic)).unwrap_err();
@@ -338,7 +338,10 @@ mod tests {
         let dir = temp("renamed");
         let (src, pic) = open(&dir, "a.jpg", ALIGNED);
         let turned = EditOp::RotateRight.apply_to(&pic);
-        let (old, new) = (src.container().to_path_buf(), dir.join("renamed.jpg"));
+        let (old, new) = (
+            src.container().unwrap().to_path_buf(),
+            dir.join("renamed.jpg"),
+        );
 
         // 改了名而没有告诉来源：找不到文件，什么也存不了
         fs::rename(&old, &new).unwrap();
@@ -446,7 +449,7 @@ mod tests {
     fn after_saving_over_the_source_more_lossless_saves_still_work() {
         let dir = temp("over");
         let (src, original) = open(&dir, "a.jpg", ALIGNED);
-        let path = src.container().to_path_buf();
+        let path = src.container().unwrap().to_path_buf();
         let turned = EditOp::RotateRight.apply_to(&original);
         let saved = save_over_the_source(&turned, &path);
 
@@ -500,7 +503,7 @@ mod tests {
     fn without_telling_it_a_file_written_behind_its_back_is_refused() {
         let dir = temp("behind");
         let (src, original) = open(&dir, "a.jpg", ALIGNED);
-        let path = src.container().to_path_buf();
+        let path = src.container().unwrap().to_path_buf();
         let turned = EditOp::RotateRight.apply_to(&original);
         let out = origin_of(&turned).render(shown(&turned)).unwrap();
         std::thread::sleep(Duration::from_millis(30));

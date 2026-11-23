@@ -97,12 +97,22 @@ impl FileList {
         let mut items = list_folder(dir, order);
         let idx = items
             .iter()
-            .position(|s| same_file(s.container(), path))
+            .position(|s| s.container().is_some_and(|c| same_file(c, path)))
             .unwrap_or_else(|| {
                 items.push(Source::file(path));
                 items.len() - 1
             });
         Self { items, idx, order }
+    }
+
+    /// 只有 `src` 这一张的列表：粘贴来的图没有文件夹可翻。用户选的排序（`order`）照旧记着，
+    /// 之后打开别的文件夹时仍按它排。
+    pub fn single(src: Source, order: Order) -> Self {
+        Self {
+            items: vec![src],
+            idx: 0,
+            order,
+        }
     }
 
     pub fn current(&self) -> Option<&Source> {
@@ -419,6 +429,24 @@ mod tests {
         let mut empty = FileList::default();
         empty.rename_current(dir.0.join("x.png"));
         assert_eq!(empty.len(), 0);
+    }
+
+    #[test]
+    fn a_single_item_list_has_nothing_to_flip_to_and_keeps_the_order() {
+        let pasted = Source::Pasted(crate::source::Pasted::new(vec![1], "png"));
+        let order = by(SortKey::Size, true);
+        let mut l = FileList::single(pasted.clone(), order);
+        assert_eq!(l.len(), 1);
+        assert_eq!(l.current(), Some(&pasted));
+        assert_eq!(l.order(), order);
+        assert_eq!(l.step(1), Some(&pasted), "翻页绕回自己");
+        assert_eq!(l.peek(-1), Some(&pasted));
+        // 重新排序、刷新、改名都不会动它（它没有文件）
+        l.resort(by(SortKey::Name, false));
+        l.refresh();
+        l.rename_current(PathBuf::from("x.png"));
+        assert_eq!(l.current(), Some(&pasted));
+        assert_eq!(l.order(), by(SortKey::Name, false));
     }
 
     #[test]

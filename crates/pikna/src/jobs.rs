@@ -17,6 +17,7 @@ use crate::batch;
 use crate::edit::EditOp;
 use crate::encode::{Measured, Written};
 use crate::picture::Picture;
+use crate::platform::clipboard::Content;
 use crate::platform::Answer;
 
 /// 退出时最多等作业多久。
@@ -52,6 +53,12 @@ pub enum Finished {
     },
     /// 放进剪贴板的结果：成功时是给用户看的一句话（“已复制图像（1920×1080）”）。
     Copied(Result<String, String>),
+    /// 读剪贴板的结果：里面能打开的东西（`None` 是什么也没有），或失败的原因。`ticket` 是这一次读的编号：
+    /// 读得太久被丢下重来的那一次，迟到的结果编号对不上，直接丢掉。
+    Pasted {
+        ticket: u64,
+        result: Result<Option<Content>, String>,
+    },
     /// 交给系统去打印的结果：失败时是给用户看的原因。
     Printed(Result<(), String>),
     /// 设成桌面壁纸的结果：失败时是给用户看的原因。
@@ -121,6 +128,22 @@ impl Jobs {
         work: impl FnOnce() -> Finished + Send + 'static,
     ) -> io::Result<()> {
         self.spawn_streaming(name, move |out| out.send(work()))
+    }
+
+    /// 在新线程里做 `work`，做完交回它的结果；与 [`Jobs::spawn`] 不同，退出时不等它。
+    ///
+    /// 给只读、又可能被别的程序拖住的事用（读剪贴板：对方是个卡死的程序时，读的人也跟着卡住）。
+    /// 它们没有写到一半的文件要保护，不该拖得程序退不出去。线程建不出来就报错（此时 `work` 不会执行）。
+    pub fn spawn_detached(
+        &self,
+        name: &str,
+        work: impl FnOnce() -> Finished + Send + 'static,
+    ) -> io::Result<()> {
+        let out = self.emitter();
+        thread::Builder::new()
+            .name(name.into())
+            .spawn(move || out.send(work()))
+            .map(|_| ())
     }
 
     fn emitter(&self) -> Emitter {
@@ -273,6 +296,40 @@ mod tests {
             .unwrap();
         wait_until(|| jobs.running() == 0);
         assert_eq!(jobs.running(), 0, "否则退出时要白等一分钟");
+    }
+
+    #[test]
+    fn a_detached_job_reports_back_but_is_not_waited_for_on_drop() {
+        let nothing = |ticket| Finished::Pasted {
+            ticket,
+            result: Ok(None),
+        };
+        let jobs = Jobs::new(|| {});
+        jobs.spawn_detached("quick", move || nothing(7)).unwrap();
+        let got = wait_for(&jobs, 1);
+        assert!(matches!(
+            got[..],
+            [Finished::Pasted {
+                ticket: 7,
+                result: Ok(None)
+            }]
+        ));
+        assert_eq!(jobs.running(), 0, "不计入在跑的作业");
+
+        // 卡住的那种：丢掉 Jobs 时不能等它（否则要白等一分钟）
+        let release = Arc::new(AtomicBool::new(false));
+        let r = release.clone();
+        jobs.spawn_detached("stuck", move || {
+            while !r.load(Ordering::SeqCst) {
+                thread::sleep(Duration::from_millis(2));
+            }
+            nothing(8)
+        })
+        .unwrap();
+        let start = Instant::now();
+        drop(jobs);
+        assert!(start.elapsed() < Duration::from_secs(5), "不该等卡住的读取");
+        release.store(true, Ordering::SeqCst);
     }
 
     #[test]

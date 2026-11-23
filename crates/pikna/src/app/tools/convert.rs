@@ -141,7 +141,7 @@ pub(super) fn open(sources: Vec<Source>, unsaved: bool, prefs: &ConvertPrefs) ->
     let from_archive = matches!(sources.first(), Some(Source::Entry { .. }));
     let start_dir = sources
         .first()
-        .and_then(|s| s.container().parent())
+        .and_then(|s| s.container().and_then(Path::parent))
         .map(Path::to_path_buf);
     let state = State {
         sources,
@@ -340,6 +340,8 @@ impl State {
             Some(Source::Entry { archive, .. }) => {
                 format!("转换“{}”里的 {n} 页", source::file_name(archive))
             }
+            // 面板只对磁盘上的文件开（见 `Look::enabled`），这里只求说得过去
+            Some(Source::Pasted(_)) => "转换剪贴板里的图像".to_string(),
             Some(Source::File(path)) => {
                 let dir = path.parent().filter(|d| !d.as_os_str().is_empty());
                 let name = dir

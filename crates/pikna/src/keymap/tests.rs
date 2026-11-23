@@ -407,6 +407,8 @@ fn the_defaults_keep_the_original_hand_feel() {
         ('t', PRIMARY, Action::OnTop),
         ('c', PRIMARY, Action::Copy),
         ('c', primary_shift, Action::CopyFile),
+        // 与单按的 V（上下翻转）各管各的
+        ('v', PRIMARY, Action::Paste),
         ('z', primary_shift, Action::Redo),
         ('z', PRIMARY, Action::Undo),
         ('y', PRIMARY, Action::Redo),
