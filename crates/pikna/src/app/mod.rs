@@ -408,7 +408,7 @@ impl ApplicationHandler<UserEvent> for App {
         if self.window.is_some() {
             return;
         }
-        let wa = platform::work_area(el.primary_monitor());
+        let wa = platform::new_window_area(el.primary_monitor());
         let ((w, h), (x, y)) = self.layout_for_picture(wa);
         let icons = platform::appicon::load();
         let attrs = Window::default_attributes()

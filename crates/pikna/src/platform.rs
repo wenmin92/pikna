@@ -34,11 +34,15 @@ use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
 
 use winit::monitor::MonitorHandle;
+#[cfg(windows)]
+use winit::platform::windows::MonitorHandleExtWindows;
 
 #[cfg(windows)]
 use windows_sys::Win32::{
     Foundation::{GENERIC_READ, GENERIC_WRITE, HWND, INVALID_HANDLE_VALUE, POINT},
-    Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST},
+    Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromPoint, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    },
     Storage::FileSystem::{CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING},
     System::Console::{
         AttachConsole, GetStdHandle, SetStdHandle, ATTACH_PARENT_PROCESS, STD_ERROR_HANDLE,
@@ -91,14 +95,16 @@ pub enum MenuEntry<'a> {
     },
 }
 
-/// 光标所在显示器的工作区（物理像素）。
+/// 窗口所在显示器的工作区（物理像素）；`monitor` 取自窗口自己（`Window::current_monitor`）。
+///
+/// 窗口已经摆在某块屏上时，翻页、缩放、开面板都得在这块屏上排布，不能被光标拉到另一块屏去
+/// （用键盘操作时光标常停在别的屏上）。窗口说不出自己在哪块屏（`None`）时才看光标。
 #[cfg(windows)]
-pub fn work_area(_fallback: Option<MonitorHandle>) -> Rect {
-    // SAFETY: 传入的都是本函数内有效的局部结构体指针，MONITORINFO.cbSize 已按 API 要求设置。
+pub fn work_area(monitor: Option<MonitorHandle>) -> Rect {
+    let monitor = monitor.map_or_else(cursor_monitor, |m| m.hmonitor() as HMONITOR);
+    // SAFETY: 传入的都是本函数内有效的局部结构体指针，MONITORINFO.cbSize 已按 API 要求设置；
+    // 句柄若已失效，系统只会让调用失败，这里就退回默认区域。
     unsafe {
-        let mut pt = POINT { x: 0, y: 0 };
-        GetCursorPos(&mut pt);
-        let monitor = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
         let mut info: MONITORINFO = std::mem::zeroed();
         info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
         if GetMonitorInfoW(monitor, &mut info) != 0 {
@@ -114,10 +120,21 @@ pub fn work_area(_fallback: Option<MonitorHandle>) -> Rect {
     DEFAULT_AREA
 }
 
+/// 光标所在的显示器。
+#[cfg(windows)]
+fn cursor_monitor() -> HMONITOR {
+    let mut pt = POINT { x: 0, y: 0 };
+    // SAFETY: 只写入局部变量 `pt`，两个调用都没有别的前置条件。
+    unsafe {
+        GetCursorPos(&mut pt);
+        MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST)
+    }
+}
+
 /// 非 Windows 暂以整块显示器近似（尚不扣除面板/Dock）。
 #[cfg(not(windows))]
-pub fn work_area(fallback: Option<MonitorHandle>) -> Rect {
-    fallback
+pub fn work_area(monitor: Option<MonitorHandle>) -> Rect {
+    monitor
         .map(|m| {
             let (p, s) = (m.position(), m.size());
             Rect {
@@ -128,6 +145,12 @@ pub fn work_area(fallback: Option<MonitorHandle>) -> Rect {
             }
         })
         .unwrap_or(DEFAULT_AREA)
+}
+
+/// 新窗口（还没有显示器可问）出现在哪块屏：Windows 上是光标所在的那块——用户多半刚在那里
+/// 点开了文件；其他平台没有可靠的光标位置，取主显示器 `primary`。
+pub fn new_window_area(primary: Option<MonitorHandle>) -> Rect {
+    work_area(if cfg!(windows) { None } else { primary })
 }
 
 /// 系统双击判定间隔（毫秒）。
