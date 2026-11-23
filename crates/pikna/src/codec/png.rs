@@ -2,6 +2,7 @@
 
 use std::io::Cursor;
 
+use ::png::text_metadata::{ITXtChunk, TEXtChunk, ZTXtChunk};
 use ::png::{BlendOp, ColorType, DisposeOp, Info, OutputInfo, Reader, Transformations};
 use pikna_raster::Bitmap;
 
@@ -27,41 +28,58 @@ fn metadata(reader: &PngReader) -> Metadata {
         icc: info.icc_profile.as_deref().map(<[u8]>::to_vec),
         notes: text_notes(info),
         comment: comment_text(info),
+        texts: carried_texts(info),
         ..Metadata::default()
     }
 }
 
-/// tEXt、zTXt、iTXt 块里的（关键字，文字），按在文件里出现的种类排：普通的、压缩的、UTF-8 的。
-/// 压缩的块解不开（或者膨胀得太大，见 [`TEXT_LIMIT`]）文字就是 `None`。
-fn texts<'a>(info: &'a Info<'_>) -> impl Iterator<Item = (&'a str, Option<String>)> + 'a {
-    let plain = info
-        .uncompressed_latin1_text
-        .iter()
-        .map(|t| (t.keyword.as_str(), Some(t.text.clone())));
-    let zipped = info.compressed_latin1_text.iter().map(|chunk| {
-        let mut opened = chunk.clone();
-        let text = opened
-            .decompress_text_with_limit(TEXT_LIMIT)
-            .ok()
-            .and_then(|()| opened.get_text().ok());
-        (chunk.keyword.as_str(), text)
-    });
-    let utf8 = info.utf8_text.iter().map(|chunk| {
-        let mut opened = chunk.clone();
-        let text = opened
-            .decompress_text_with_limit(TEXT_LIMIT)
-            .ok()
-            .and_then(|()| opened.get_text().ok());
-        (chunk.keyword.as_str(), text)
-    });
+/// 一个 tEXt、zTXt 或 iTXt 块。文字要用时才读（压缩的要解开）：先按关键字挑，用不着的就不解。
+enum Chunk<'a> {
+    Plain(&'a TEXtChunk),
+    Zipped(&'a ZTXtChunk),
+    Utf8(&'a ITXtChunk),
+}
+
+impl Chunk<'_> {
+    fn keyword(&self) -> &str {
+        match self {
+            Chunk::Plain(chunk) => &chunk.keyword,
+            Chunk::Zipped(chunk) => &chunk.keyword,
+            Chunk::Utf8(chunk) => &chunk.keyword,
+        }
+    }
+
+    /// 文字原文。压缩的块解不开（或者膨胀得太大，见 [`TEXT_LIMIT`]）就是 `None`。
+    fn text(&self) -> Option<String> {
+        match self {
+            Chunk::Plain(chunk) => Some(chunk.text.clone()),
+            Chunk::Zipped(chunk) => {
+                let mut opened = (*chunk).clone();
+                opened.decompress_text_with_limit(TEXT_LIMIT).ok()?;
+                opened.get_text().ok()
+            }
+            Chunk::Utf8(chunk) => {
+                let mut opened = (*chunk).clone();
+                opened.decompress_text_with_limit(TEXT_LIMIT).ok()?;
+                opened.get_text().ok()
+            }
+        }
+    }
+}
+
+/// 全部文字块，按种类排：普通的、压缩的、UTF-8 的。
+fn chunks<'a>(info: &'a Info<'_>) -> impl Iterator<Item = Chunk<'a>> + 'a {
+    let plain = info.uncompressed_latin1_text.iter().map(Chunk::Plain);
+    let zipped = info.compressed_latin1_text.iter().map(Chunk::Zipped);
+    let utf8 = info.utf8_text.iter().map(Chunk::Utf8);
     plain.chain(zipped).chain(utf8)
 }
 
 /// tEXt、zTXt、iTXt 块里的文字（作者、软件、AI 绘图的提示词……）；读不出来的块跳过。
 fn text_notes(info: &Info) -> Vec<(String, String)> {
-    texts(info)
-        .filter(|(keyword, _)| !is_machine_text(keyword))
-        .filter_map(|(keyword, text)| meta::note(keyword, &text?))
+    chunks(info)
+        .filter(|chunk| !is_machine_text(chunk.keyword()))
+        .filter_map(|chunk| meta::note(chunk.keyword(), &chunk.text()?))
         .take(meta::MAX_NOTES)
         .collect()
 }
@@ -69,11 +87,40 @@ fn text_notes(info: &Info) -> Vec<(String, String)> {
 /// 关键字叫 [`meta::PNG_COMMENT`] 的文字块是这张图的注释（不分大小写）；几块用换行隔开。
 /// 与 `text_notes` 不同，这里不截断：保存时要原样写回去。
 fn comment_text(info: &Info) -> Option<String> {
-    let found: Vec<String> = texts(info)
-        .filter(|(keyword, _)| keyword.eq_ignore_ascii_case(meta::PNG_COMMENT))
-        .filter_map(|(_, text)| text)
+    let found: Vec<String> = chunks(info)
+        .filter(|chunk| is_comment(chunk.keyword()))
+        .filter_map(|chunk| chunk.text())
         .collect();
     comment::join(found.iter().map(String::as_str))
+}
+
+/// 别的文字块的原文（见 [`Metadata::texts`]），按在文件里的顺序；读不出来的与只有空白的跳过。
+/// 累计字节数与条数有上限（[`meta::MAX_CARRIED_BYTES`]、[`meta::MAX_CARRIED`]）：
+/// 加上这一块就超了，从这一块起都不要，到此为止——也免得一个塞满压缩炸弹的文件把时间花在解压上。
+fn carried_texts(info: &Info) -> Vec<(String, String)> {
+    let mut kept = Vec::new();
+    let mut bytes = 0usize;
+    let wanted = chunks(info).filter(|chunk| {
+        let keyword = chunk.keyword();
+        !is_comment(keyword) && !is_machine_text(keyword) && !describes_file(keyword)
+    });
+    for chunk in wanted {
+        let Some(text) = chunk.text() else { continue };
+        if text.trim().is_empty() {
+            continue;
+        }
+        bytes += chunk.keyword().len() + text.len();
+        if bytes > meta::MAX_CARRIED_BYTES || kept.len() >= meta::MAX_CARRIED {
+            break;
+        }
+        kept.push((chunk.keyword().to_string(), text));
+    }
+    kept
+}
+
+/// 这个关键字是图的注释（不分大小写）。
+fn is_comment(keyword: &str) -> bool {
+    keyword.eq_ignore_ascii_case(meta::PNG_COMMENT)
 }
 
 /// 不是写给人看的文字：ImageMagick 把 EXIF、IPTC 十六进制倾倒在 “Raw profile type …” 块里，
@@ -81,6 +128,12 @@ fn comment_text(info: &Info) -> Option<String> {
 fn is_machine_text(keyword: &str) -> bool {
     let k = keyword.to_ascii_lowercase();
     k.starts_with("raw profile type") || k == "xml:com.adobe.xmp"
+}
+
+/// 说的是文件而不是画面：ImageMagick 写的 “date:create”、“date:modify”、“date:timestamp”。
+/// 查看时有用，写进新文件就过时了。
+fn describes_file(keyword: &str) -> bool {
+    keyword.to_ascii_lowercase().starts_with("date:")
 }
 
 pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
@@ -209,8 +262,6 @@ fn decode_animated(reader: &mut PngReader, w: usize, h: usize) -> Result<Decoded
 
 #[cfg(test)]
 mod tests {
-    use ::png::text_metadata::TEXtChunk;
-
     use super::*;
     use crate::codec::decode as decode_any;
 
@@ -364,6 +415,10 @@ mod tests {
         decode_any(png).unwrap().meta.notes
     }
 
+    fn texts_of(png: &[u8]) -> Vec<(String, String)> {
+        decode_any(png).unwrap().meta.texts
+    }
+
     fn pair(a: &str, b: &str) -> (String, String) {
         (a.to_string(), b.to_string())
     }
@@ -429,6 +484,104 @@ mod tests {
         assert_eq!(notes[0].0, "k0");
     }
 
+    /// 要带走的原文不截断：显示用的 `notes` 只留前面一段，保存要的是全部。
+    #[test]
+    fn other_text_is_carried_whole_for_saving() {
+        let long = "one line of a long workflow, ".repeat(400);
+        let png = png_with_text(
+            &[
+                ("Title", "Sunset"),
+                ("Description", &long),
+                ("Author", "山田太郎"),
+            ],
+            &[("Copyright", "© 2026")],
+        );
+        // 同一种块排在一起：先是普通的（Title、Copyright），再是压缩的，最后是 UTF-8 的
+        assert_eq!(
+            texts_of(&png),
+            [
+                pair("Title", "Sunset"),
+                pair("Copyright", "© 2026"),
+                pair("Description", &long),
+                pair("Author", "山田太郎"),
+            ]
+        );
+        let shown = notes_of(&png);
+        let (_, shortened) = shown.iter().find(|(k, _)| k == "Description").unwrap();
+        assert!(shortened.ends_with('…') && shortened.len() < long.len());
+    }
+
+    #[test]
+    fn the_comment_machine_text_and_file_dates_are_not_carried_as_texts() {
+        let png = png_with_text(
+            &[
+                ("Comment", "goes to the comment instead"),
+                ("comment", "so does this"),
+                ("Raw profile type exif", "\nexif\n      20\n4d4d002a"),
+                ("XML:com.adobe.xmp", "<x:xmpmeta/>"),
+                ("date:create", "2026-01-01T00:00:00+00:00"),
+                ("Date:Modify", "2026-01-02T00:00:00+00:00"),
+                ("Blank", "  \n "),
+                ("Source", "camera"),
+            ],
+            &[("date:timestamp", "2026-01-03T00:00:00+00:00")],
+        );
+        let meta = decode_any(&png).unwrap().meta;
+        assert_eq!(meta.texts, [pair("Source", "camera")]);
+        assert_eq!(
+            meta.comment.as_deref(),
+            Some("goes to the comment instead\nso does this")
+        );
+        assert!(texts_of(&encode_png(1, 1, ColorType::Rgb, &[1, 2, 3])).is_empty());
+    }
+
+    #[test]
+    fn a_text_that_cannot_be_opened_is_skipped_and_the_rest_still_come() {
+        // zTXt 解压后超过 TEXT_LIMIT（压缩炸弹）：这一块不要，别的照常
+        let bomb = "a".repeat(TEXT_LIMIT + 1);
+        let png = png_with_text(
+            &[("first", "ok"), ("bomb", &bomb), ("third", "fine")],
+            &[("last", "also")],
+        );
+        assert_eq!(
+            texts_of(&png),
+            [
+                pair("first", "ok"),
+                pair("last", "also"),
+                pair("third", "fine")
+            ]
+        );
+    }
+
+    /// 带走的有上限，超出的从那一块起整块不要，不留半截；这之前的照留。
+    #[test]
+    fn what_is_carried_stops_at_the_byte_and_entry_budgets() {
+        // 位置 1 与 4 的是 zTXt：两块各 3 MiB，压缩后文件很小，加起来超出 4 MiB
+        let big = "x".repeat(3 << 20);
+        let png = png_with_text(
+            &[
+                ("t0", "a"),
+                ("big1", &big),
+                ("t2", "b"),
+                ("t3", "c"),
+                ("big2", &big),
+            ],
+            &[],
+        );
+        let kept: Vec<String> = texts_of(&png).into_iter().map(|(k, _)| k).collect();
+        // 先是普通的块（t0、t3），再是压缩的（big1、big2），最后才是 UTF-8 的（t2）：
+        // 到 big2 超出了，它和排在它后面的 t2 都不要
+        assert_eq!(kept, ["t0", "t3", "big1"]);
+
+        let names: Vec<String> = (0..meta::MAX_CARRIED + 10)
+            .map(|i| format!("k{i}"))
+            .collect();
+        let many: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), "v")).collect();
+        let texts = texts_of(&png_with_text(&many, &[]));
+        assert_eq!(texts.len(), meta::MAX_CARRIED);
+        assert_eq!(texts[0].0, "k0");
+    }
+
     #[test]
     fn animated_pictures_carry_their_text_too() {
         let mut out = Vec::new();
@@ -448,6 +601,10 @@ mod tests {
         assert_eq!(d.format, "APNG");
         assert_eq!(
             d.meta.notes,
+            [pair("Author", "someone"), pair("Late", "tail")]
+        );
+        assert_eq!(
+            d.meta.texts,
             [pair("Author", "someone"), pair("Late", "tail")]
         );
     }

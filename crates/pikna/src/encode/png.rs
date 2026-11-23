@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use std::io::Write;
 
 use pikna_raster::Bitmap;
-use png::text_metadata::{ITXtChunk, TEXtChunk};
+use png::text_metadata::{ITXtChunk, TEXtChunk, ZTXtChunk};
 use png::{BitDepth, ColorType, Compression, Encoder, EncodingError, Info};
 
 use super::{palette, Options};
@@ -90,6 +90,39 @@ fn put_comment(info: &mut Info, text: &str) {
     }
 }
 
+/// 文字长到这么多字节就压缩：短的压缩了反而更长。
+const COMPRESS_FROM: usize = 256;
+
+/// 随元数据带来的别的文字块（作者、标题、描述……，见 [`crate::meta::Metadata::texts`]）原样写回：
+/// Latin-1 装得下的用 tEXt（长的用 zTXt 压缩），中文这类装不下的用 iTXt（UTF-8，长的压缩）。
+/// 关键字不合 PNG 的规矩（空的、超过 79 个字符、有 Latin-1 之外的字符）的块跳过，
+/// 宁可少写一块也不让整张图存不成；关键字叫 [`PNG_COMMENT`] 的也跳过，注释有它自己的路
+/// （[`put_comment`]），免得写出两份。文字里的 NUL 去掉（文件格式里装不下）。
+fn put_texts(info: &mut Info, texts: &[(String, String)]) {
+    for (keyword, text) in texts {
+        let fits = (1..=79).contains(&keyword.chars().count())
+            && keyword.chars().all(|c| c != '\0' && c <= '\u{FF}');
+        if !fits || keyword.eq_ignore_ascii_case(PNG_COMMENT) {
+            continue;
+        }
+        let text: String = text.chars().filter(|&c| c != '\0').collect();
+        let long = text.len() >= COMPRESS_FROM;
+        if text.chars().all(|c| c <= '\u{FF}') {
+            if long {
+                info.compressed_latin1_text
+                    .push(ZTXtChunk::new(keyword.as_str(), text));
+            } else {
+                info.uncompressed_latin1_text
+                    .push(TEXtChunk::new(keyword.as_str(), text));
+            }
+        } else {
+            let mut chunk = ITXtChunk::new(keyword.as_str(), text);
+            chunk.compressed = long;
+            info.utf8_text.push(chunk);
+        }
+    }
+}
+
 fn write(bmp: &Bitmap, opts: &Options) -> Result<Vec<u8>, EncodingError> {
     let limit = opts.palette_limit();
     // 灰度图本身就是一个字节一个像素，不必再找调色板；要减到不足 256 色时才改走索引色
@@ -103,12 +136,13 @@ fn write(bmp: &Bitmap, opts: &Options) -> Result<Vec<u8>, EncodingError> {
         .as_ref()
         .map_or(8, |ix| palette::bits_for(ix.colors.len()));
 
-    // 元数据：iCCP 与 eXIf 要在文件头部、图像数据之前，所以随头信息一起交给编码器
+    // 元数据：iCCP、eXIf 与文字块要在文件头部、图像数据之前，所以随头信息一起交给编码器
     let mut info = Info::with_size(bmp.w as u32, bmp.h as u32);
     if let Some(meta) = &opts.meta {
         let model = if gray { Model::Gray } else { Model::Rgb };
         info.icc_profile = meta.icc_for(model).map(Cow::Borrowed);
         info.exif_metadata = meta.exif.as_deref().map(Cow::Borrowed);
+        put_texts(&mut info, &meta.texts);
     }
     if let Some(text) = opts.comment_to_write() {
         put_comment(&mut info, &text);

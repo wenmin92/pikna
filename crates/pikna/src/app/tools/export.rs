@@ -105,7 +105,8 @@ struct Setup {
     jpeg: Option<Squeeze>,
     /// 只有存成 PNG、GIF、BMP 才用得上，而且只记用得上的几项（见 [`color_rows::used`]）。
     colors: Option<ColorPrefs>,
-    /// 真会写进文件的：图里有 EXIF 或色彩配置、格式装得下、而且勾了（无损保存另当别论，一律原样带走）。
+    /// 真会写进文件的：图里有 EXIF、色彩配置或（存成 PNG 时）别的文字块，格式装得下、而且勾了
+    /// （无损保存另当别论，一律原样带走）。
     meta: bool,
     /// 写进文件的注释（格式装得下才有），规矩同 [`Options::comment`]：`Some` 是指定的（空串是不要），
     /// `None` 是不指定——无损保存时原文件里的原样留着，别的时候跟着元数据走。
@@ -157,7 +158,6 @@ pub(super) struct State {
     /// 原文件的大小（知道的话拿来和新文件比一比）。
     original: Option<u64>,
     translucent: bool,
-    has_meta: bool,
     rows: Rows,
     /// 注释框打开时填的字（原图的注释，换行折成了空格、太长的截去了）。框里的字与它一样，
     /// 就是没动过——这时写进文件的是原图的注释原文，而不是这份删改过的。
@@ -202,7 +202,7 @@ pub(super) fn open(
     fields.extend(jpeg_rows::fields(&prefs.jpeg));
     fields.extend(color_rows::fields(&prefs.colors));
     fields.extend([
-        Field::check("保留 EXIF 与色彩配置", prefs.keep_metadata),
+        Field::check("保留 EXIF、色彩配置与说明", prefs.keep_metadata),
         Field::input(
             "注释",
             pic.meta.comment.as_deref().unwrap_or(""),
@@ -220,7 +220,6 @@ pub(super) fn open(
     let mut form = Form::new("另存为", fields);
     let state = State {
         translucent: pic.translucent(),
-        has_meta: pic.meta.exif.is_some() || pic.meta.icc.is_some(),
         rows,
         comment_shown: form.input(rows.comment).to_string(),
         lossless_pref: prefs.lossless,
@@ -261,6 +260,16 @@ impl State {
         Outcome::Stay
     }
 
+    /// 存成 `format`，这张图有没有元数据可带：EXIF 与色彩配置要这种格式装得下
+    /// （[`Format::keeps_metadata`]）；PNG 还有作者、标题、描述这些别的文字块（[`Format::keeps_texts`]）。
+    fn carries_meta(&self, format: Format) -> bool {
+        let meta = &self.pic.meta;
+        format.keeps_metadata()
+            && (meta.exif.is_some()
+                || meta.icc.is_some()
+                || (format.keeps_texts() && !meta.texts.is_empty()))
+    }
+
     /// 这次保存会不会走无损：有这一项、勾着、存成 JPEG、而且没出过岔子。
     fn lossless_on(&self, form: &Form, format: Format) -> bool {
         format == Format::Jpeg
@@ -299,7 +308,7 @@ impl State {
                 rest: jpeg_rows::read(form, rows.jpeg),
             }),
             colors: color_rows::used(color_rows::read(form, rows.colors), format),
-            meta: !lossless && self.has_meta && format.keeps_metadata() && form.checked(rows.meta),
+            meta: !lossless && self.carries_meta(format) && form.checked(rows.meta),
             comment: self.comment(form, format, lossless),
             preview: false,
             lossless,
@@ -434,10 +443,7 @@ impl State {
         form.set_field_enabled(rows.quality, squeezing);
         jpeg_rows::enable(form, rows.jpeg, squeezing);
         color_rows::enable(form, rows.colors, Some(format));
-        form.set_field_enabled(
-            rows.meta,
-            self.has_meta && format.keeps_metadata() && !setup.lossless,
-        );
+        form.set_field_enabled(rows.meta, self.carries_meta(format) && !setup.lossless);
         // JPEG、PNG、GIF 有注释；JPEG 无损保存时也能改，只动那一段，画面不重新压缩
         form.set_field_enabled(rows.comment, format.keeps_comment());
         form.set_field_enabled(

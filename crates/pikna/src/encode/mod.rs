@@ -164,6 +164,23 @@ impl Format {
             Format::Bmp => false,
         }
     }
+
+    /// 装得下原图带来的别的文字块（作者、标题、描述……，见 [`crate::meta::Metadata::texts`]）：
+    /// 只有 PNG 有这样的文字块；别的格式给了也不会写。和 EXIF、ICC 一样，要带着元数据
+    /// （[`Options::meta`]）才写。
+    pub fn keeps_texts(self) -> bool {
+        match self {
+            Format::Png => true,
+            Format::Jpeg => false,
+            #[cfg(feature = "webp")]
+            Format::Webp => false,
+            #[cfg(feature = "gif")]
+            Format::Gif => false,
+            #[cfg(feature = "tiff")]
+            Format::Tiff => false,
+            Format::Bmp => false,
+        }
+    }
 }
 
 /// JPEG 的色度采样：颜色（Cb、Cr）比亮度粗多少。眼睛对颜色的细节不敏感，缩减颜色能让文件
@@ -241,7 +258,8 @@ pub struct Options {
     pub png_level: PngLevel,
     /// 目标格式没有透明度时，透明处叠上这个颜色（`0xRRGGBB`）。
     pub background: u32,
-    /// 要随图写进去的 EXIF 与 ICC 配置文件（注释另有 [`Options::comment`]）；`None` 就一概不写。
+    /// 要随图写进去的 EXIF、ICC 配置文件，存成 PNG 时还有别的文字块（注释另有 [`Options::comment`]）；
+    /// `None` 就一概不写。
     pub meta: Option<Arc<Metadata>>,
     /// 注释（JPEG、PNG、GIF，见 [`Format::keeps_comment`]）：`Some(文字)` 写这一段（空串是“不要注释”），
     /// `None` 就跟着元数据走——带着元数据（[`Options::meta`]）时原图的注释也带上，否则没有注释。
@@ -466,6 +484,8 @@ mod jpeg_options_tests;
 mod metadata_tests;
 #[cfg(test)]
 mod palette_options_tests;
+#[cfg(test)]
+mod text_tests;
 
 #[cfg(test)]
 mod tests {

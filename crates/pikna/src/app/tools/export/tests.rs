@@ -54,6 +54,16 @@ fn tagged(w: usize, h: usize) -> Arc<Picture> {
     Arc::new(pic)
 }
 
+/// 一张只带着作者、标题这类 PNG 文字块（没有 EXIF 与色彩配置）的图。
+fn captioned(w: usize, h: usize) -> Arc<Picture> {
+    let mut pic = picture::blank(w, h);
+    pic.meta = Arc::new(Metadata {
+        texts: vec![("Title".to_string(), "Sunset".to_string())],
+        ..Metadata::default()
+    });
+    Arc::new(pic)
+}
+
 fn open_with(pic: Arc<Picture>, default: Format, original: Option<u64>) -> Tool {
     open(pic, 0, default, original, &ExportPrefs::default())
 }
@@ -146,6 +156,51 @@ fn metadata_can_be_kept_only_where_the_format_and_the_picture_allow() {
     assert!(!bare.form.field_enabled(META));
     choose(&mut bare, jpeg());
     assert!(!bare.form.field_enabled(META));
+}
+
+#[test]
+fn text_blocks_alone_are_worth_keeping_but_only_in_a_png() {
+    let mut tool = open_with(captioned(40, 30), Format::Png, None);
+    assert!(
+        tool.form.field_enabled(META),
+        "PNG 带得走作者、标题这些文字块"
+    );
+    choose(&mut tool, jpeg());
+    assert!(
+        !tool.form.field_enabled(META),
+        "JPEG 里没有它们的位置，图里也没有别的可带"
+    );
+    choose(&mut tool, bmp());
+    assert!(!tool.form.field_enabled(META));
+    choose(&mut tool, png());
+    assert!(tool.form.field_enabled(META));
+}
+
+#[test]
+fn text_blocks_go_to_the_encoder_only_when_the_row_is_ticked() {
+    let pic = captioned(40, 30);
+    let mut tool = open_with(pic.clone(), Format::Png, None);
+    let Outcome::SaveTo(kept) = tool.on_event(Event::Button("save")) else {
+        panic!("应该交出选择");
+    };
+    let carried = kept.opts.meta.expect("勾着保留，图里也有文字块");
+    assert_eq!(carried.texts, pic.meta.texts);
+
+    tool.form.set_checked(META, false);
+    tool.on_event(Event::Changed(META));
+    let Outcome::SaveTo(dropped) = tool.on_event(Event::Button("save")) else {
+        panic!("应该交出选择");
+    };
+    assert!(dropped.opts.meta.is_none());
+    assert!(!dropped.prefs.keep_metadata);
+
+    // 存成 JPEG：没有可带的，什么也不交；勾着的偏好照旧记下
+    let mut tool = open_with(pic, Format::Jpeg, None);
+    let Outcome::SaveTo(jpeg) = tool.on_event(Event::Button("save")) else {
+        panic!("应该交出选择");
+    };
+    assert!(jpeg.opts.meta.is_none());
+    assert!(jpeg.prefs.keep_metadata);
 }
 
 #[test]

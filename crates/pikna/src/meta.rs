@@ -1,8 +1,9 @@
-//! 随图像带着的元数据：EXIF、ICC 色彩配置文件与注释。
+//! 随图像带着的元数据：EXIF、ICC 色彩配置文件、注释与 PNG 的别的文字块。
 //!
 //! 解码时从文件里取出，保存或转换时写回装得下它们的格式（EXIF 与 ICC：JPEG、PNG、WebP；
-//! 注释：JPEG、PNG、GIF）。文件里夹带的文字（PNG 文本块，以及给人看一眼的那份注释）只供查看，
-//! 不写回——注释本身（见 [`Metadata::comment`]）除外；XMP、IPTC 目前不保留。
+//! 注释：JPEG、PNG、GIF；别的文字块：PNG）。给人看一眼的那份文字清单（[`Metadata::notes`]）
+//! 太长的已经截断，只供查看，不写回；要写回的是原文（[`Metadata::comment`]、[`Metadata::texts`]）。
+//! XMP、IPTC 目前不保留。
 
 /// 写出图像时的颜色模型。ICC 配置文件只能配同一种颜色模型的图像。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -25,6 +26,11 @@ pub struct Metadata {
     /// 注释原文：JPEG 的 COM 段、PNG 里关键字叫 [`PNG_COMMENT`] 的文字块、GIF 的注释扩展块；
     /// 几段用换行隔开，不截断。保存成这三种格式时随元数据写回，也是另存为面板里“注释”一栏的起点。
     pub comment: Option<String>,
+    /// PNG 里别的文字块（作者、标题、描述、版权、AI 绘图的提示词……）的（关键字，原文），不截断：
+    /// 存成 PNG 时随元数据写回（见 `Format::keeps_texts`）。关键字叫 [`PNG_COMMENT`] 的归 `comment`；
+    /// 机器用的（XMP、“Raw profile type …”）和描述文件而不是画面的（“date:…”，ImageMagick 写的时间）不带。
+    /// 累计不超过 [`MAX_CARRIED_BYTES`] 字节、[`MAX_CARRIED`] 条，超出的从那一块起整块不带，不留半截。
+    pub texts: Vec<(String, String)>,
     /// 载入时已经换算成 sRGB 的图像，原来的色彩配置文件叫什么（此时 `icc` 为空）。只供查看。
     pub converted_from: Option<String>,
 }
@@ -36,6 +42,12 @@ pub const PNG_COMMENT: &str = "Comment";
 /// 而这些文字只是给人看一眼的，留多了白占内存。
 pub const MAX_NOTES: usize = 32;
 pub const MAX_NOTE_CHARS: usize = 4096;
+
+/// 随图带着、保存时原样写回的文字块（[`Metadata::texts`]）：累计字节数与条数的上限。
+/// 要留原文，上限就得靠它们定，免得一个恶意文件塞几万个块把内存占光；
+/// 4 MiB 装得下现实里最大的（ComfyUI 的工作流也就几百 KB 到一两 MB）。
+pub const MAX_CARRIED_BYTES: usize = 4 << 20;
+pub const MAX_CARRIED: usize = 256;
 
 /// 夹带的文字：去掉首尾空白，太长的截断并加省略号；空的不要。
 pub fn note(name: &str, text: &str) -> Option<(String, String)> {

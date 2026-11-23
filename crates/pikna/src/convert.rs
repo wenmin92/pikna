@@ -157,7 +157,7 @@ pub struct Request {
     pub steps: Vec<Step>,
     /// 编码参数；其中的 `meta` 不用填，由 [`Request::keep_meta`] 决定。
     pub options: Options,
-    /// 把原图的 EXIF 与色彩配置文件带进输出（输出格式装得下的才带）。
+    /// 把原图的 EXIF、色彩配置文件与（输出成 PNG 时）别的文字块带进输出（输出格式装得下的才带）。
     pub keep_meta: bool,
     /// 输出要覆盖已有的文件时，旧文件先放进回收站（转换面板用；命令行的 `--overwrite`
     /// 是脚本用法，成百上千个文件塞满回收站没有意义，保持直接覆盖）。
@@ -648,6 +648,42 @@ mod tests {
         };
         assert!(convert(true, "kept.png").is_some());
         assert!(convert(false, "stripped.png").is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 作者、标题这些 PNG 文字块：转成 PNG 时跟着元数据走（`--strip` 就去掉），转成 JPEG 没有位置。
+    #[test]
+    fn png_text_blocks_follow_the_metadata_flag_and_the_format() {
+        let dir = temp("texts");
+        let input = dir.join("in.png");
+        let texts = vec![
+            ("Title".to_string(), "Sunset".to_string()),
+            ("Author".to_string(), "山田太郎".to_string()),
+        ];
+        let options = Options {
+            meta: Some(Arc::new(Metadata {
+                texts: texts.clone(),
+                ..Metadata::default()
+            })),
+            ..Options::default()
+        };
+        write_png_with(&input, &gradient(8, 8), &options);
+        let texts_of = |keep: bool, format: Format, name: &str| {
+            let out = dir.join(name);
+            let req = Request {
+                keep_meta: keep,
+                ..request(vec![])
+            };
+            convert_file(&input, &out, format, &req).unwrap();
+            let mut texts = codec::load(&out).unwrap().meta.texts;
+            texts.sort();
+            texts
+        };
+        let mut want = texts;
+        want.sort();
+        assert_eq!(texts_of(true, Format::Png, "kept.png"), want);
+        assert!(texts_of(false, Format::Png, "stripped.png").is_empty());
+        assert!(texts_of(true, Format::Jpeg, "kept.jpg").is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
 

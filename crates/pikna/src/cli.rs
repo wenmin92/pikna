@@ -59,7 +59,7 @@ convert 的输入可以是文件、文件夹（其中所有图像）或带 * ? �
       --png-level <力度> PNG 压缩力度：fast normal best，默认 normal；只改耗时与文件大小，画面不变
       --overwrite       允许覆盖已有的输出文件
       --skip-existing   输出已存在的就不转了（中断后可以接着转）
-      --strip           不带 EXIF 与色彩配置文件（默认会带上，输出格式装得下的话）
+      --strip           不带 EXIF、色彩配置文件与 PNG 的作者、标题等文字（默认会带上，输出格式装得下的话）
   -j, --jobs <个数>     同时转几张，默认按处理器核数（最多 8）
 
 编辑（按出现的顺序依次进行）：
@@ -138,7 +138,7 @@ pub struct Job {
     pub png_level: PngLevel,
     pub steps: Vec<Step>,
     pub conflict: Conflict,
-    /// 不把原图的 EXIF 与色彩配置文件带进输出。
+    /// 不把原图的 EXIF、色彩配置文件与 PNG 的别的文字块带进输出。
     pub strip: bool,
     /// 同时做几个；`None` 按处理器核数。
     pub jobs: Option<usize>,

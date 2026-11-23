@@ -1,5 +1,5 @@
 //! 批量转换面板：把当前文件夹（或压缩包）里的全部图像转成另一种格式，可以顺带缩小、
-//! 保留或去掉 EXIF 与色彩配置；在后台多线程做，面板里看进度，随时能取消。
+//! 保留或去掉 EXIF、色彩配置与说明（PNG 的作者、标题等文字块）；在后台多线程做，面板里看进度，随时能取消。
 //!
 //! 面板有三个阶段，各用一套表单：设置 → 进行中 → 完成。真正的转换在 [`crate::batch`]，
 //! 本模块只管面板：把表单里的选择拼成一份 [`batch::Job`]，再把陆续到达的进展显示出来。
@@ -319,7 +319,7 @@ impl State {
                 i64::from(prefs.limit).clamp(1, MAX_SIDE as i64),
                 "px",
             ),
-            Field::check("保留 EXIF 与色彩配置", prefs.keep_metadata),
+            Field::check("保留 EXIF、色彩配置与说明", prefs.keep_metadata),
             Field::choice("重名时", &conflicts, 0),
             Field::choice("输出到", &["原位置", "指定文件夹"], to_folder),
             Field::text(""),
