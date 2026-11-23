@@ -29,6 +29,7 @@ mod view;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
 use winit::event_loop::EventLoop;
 
@@ -42,7 +43,18 @@ fn claim_instance(settings: &config::Settings, file: Option<&Path>) -> Option<in
         .map(|lock| instance::claim(lock, file))
 }
 
-fn main() {
+/// 窗口系统的客户端库（键盘用的 libxkbcommon，X11 桌面还要 libxkbcommon-x11）是运行时才加载的，
+/// 缺了它们窗口系统的封装会 panic。原因照实说出来，再指明该装哪个包。
+fn missing_library_hint(why: &str) -> &'static str {
+    if why.contains("libxkbcommon") {
+        "\n\n缺少键盘库 libxkbcommon。Debian / Ubuntu 请安装 libxkbcommon0 与 libxkbcommon-x11-0\
+         （X11 桌面要用后者），Fedora 与 Arch 请安装 libxkbcommon 与 libxkbcommon-x11。"
+    } else {
+        ""
+    }
+}
+
+fn main() -> ExitCode {
     guard::install_hook();
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     // `pikna convert …` 之类的命令行用法：做完事就退出，不开窗口
@@ -53,15 +65,26 @@ fn main() {
     let settings = config::Settings::load();
     // 文件交出去了就不用开窗口了
     let single = match claim_instance(&settings, path.as_deref()) {
-        Some(instance::Claim::HandedOver) => return,
+        Some(instance::Claim::HandedOver) => return ExitCode::SUCCESS,
         Some(instance::Claim::Primary(single)) => single,
         None => None,
     };
-    let event_loop = match EventLoop::<app::UserEvent>::with_user_event().build() {
-        Ok(el) => el,
-        Err(e) => {
+    // 缺窗口系统的库时 build 是 panic 而不是返回错误：兜住，让用户看到缺什么，别吐一串 panic 信息。
+    // 失败时用返回而不是 `exit`：登记单实例的文件要靠析构撤掉
+    let event_loop = match guard::run("连接窗口系统", || {
+        EventLoop::<app::UserEvent>::with_user_event().build()
+    }) {
+        Ok(Ok(el)) => el,
+        Ok(Err(e)) => {
             eprintln!("pikna: 无法创建事件循环: {e}");
-            return;
+            return ExitCode::FAILURE;
+        }
+        Err(why) => {
+            platform::report_crash(&format!(
+                "无法连接窗口系统。\n\n{why}{}",
+                missing_library_hint(&why)
+            ));
+            return ExitCode::FAILURE;
         }
     };
     let proxy = event_loop.create_proxy();
@@ -80,11 +103,43 @@ fn main() {
     // 先收拾：窗口关掉，后台还在写的文件写完
     drop(app);
     match outcome {
-        Ok(Ok(())) => {}
-        Ok(Err(e)) => eprintln!("pikna: {e}"),
-        Err(why) => {
-            platform::report_crash(&format!("pikna 遇到了内部错误，需要退出。\n\n{why}"));
-            std::process::exit(101);
+        Ok(Ok(())) => ExitCode::SUCCESS,
+        Ok(Err(e)) => {
+            eprintln!("pikna: {e}");
+            ExitCode::FAILURE
         }
+        Err(why) => {
+            platform::report_crash(&format!(
+                "pikna 遇到了内部错误，需要退出。\n\n{why}{}",
+                missing_library_hint(&why)
+            ));
+            ExitCode::from(101)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::missing_library_hint;
+
+    #[test]
+    fn a_missing_keyboard_library_names_the_packages_to_install() {
+        // winit 找不到键盘库时 panic 的原文（X11 与 Wayland 各一种）
+        for why in [
+            "连接窗口系统过程中程序内部出错：Library libxkbcommon-x11.so could not be loaded.（xkbcommon-dl-0.4.2/src/x11.rs:59:28）",
+            "连接窗口系统过程中程序内部出错：Library libxkbcommon.so could not be loaded.",
+        ] {
+            let hint = missing_library_hint(why);
+            assert!(
+                hint.contains("libxkbcommon-x11-0") && hint.contains("Fedora"),
+                "{why}"
+            );
+        }
+    }
+
+    #[test]
+    fn other_failures_get_no_hint() {
+        assert_eq!(missing_library_hint("解码过程中程序内部出错：索引越界"), "");
+        assert_eq!(missing_library_hint(""), "");
     }
 }

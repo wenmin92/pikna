@@ -133,11 +133,12 @@ jobs:
       - name: Size gate
         run: pwsh ./tools/size-gate.ps1 -Limit 5242880
 
-      # 窗口检查要一个 X 服务器；桌面入口检查用 desktop-file-validate
+      # 窗口检查要一个 X 服务器；桌面入口检查用 desktop-file-validate。
+      # libxkbcommon-x11-0 是窗口系统的封装在 X11 下运行时要加载的键盘库（桌面系统一般都有，runner 没有）
       - name: Smoke test
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb x11-utils xdotool desktop-file-utils
+          sudo apt-get install -y --no-install-recommends xvfb x11-utils xdotool desktop-file-utils libxkbcommon-x11-0
           bash ./tools/smoke-linux.sh target/release/pikna
 
       - name: Third-party notices
