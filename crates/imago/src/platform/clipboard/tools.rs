@@ -36,6 +36,55 @@ impl Tool {
         };
         args.iter().map(|a| a.to_string()).collect()
     }
+
+    /// 把标准输入的 UTF-8 文字放进剪贴板的命令行参数。xclip 的文字类型不叫 MIME 名，
+    /// 叫 UTF8_STRING：GTK、Qt 的程序头一个问的就是它。
+    pub fn text_args(self) -> Vec<String> {
+        match self {
+            Tool::WlCopy => self.args("text/plain;charset=utf-8"),
+            Tool::Xclip => self.args("UTF8_STRING"),
+        }
+    }
+
+    /// 读剪贴板的程序：wl-copy 配 wl-paste（同一个软件包），xclip 自己就能读。
+    pub fn paste_program(self) -> &'static str {
+        match self {
+            Tool::WlCopy => "wl-paste",
+            Tool::Xclip => "xclip",
+        }
+    }
+
+    /// 把剪贴板里的文字写到标准输出的命令行参数。剪贴板里没有文字（比如放着别的程序复制的图）时，
+    /// 两个程序都以失败退出。wl-paste 要明说不在末尾添换行，否则粘贴出来会多一个换行；
+    /// xclip 要明说只要 UTF8_STRING，不靠它自己挑格式（它自己放进去的数据另有毛病，见 [`Tool::list_args`]）。
+    pub fn paste_args(self) -> Vec<String> {
+        let args: &[&str] = match self {
+            Tool::WlCopy => &["--no-newline", "--type", "text"],
+            Tool::Xclip => &["-selection", "clipboard", "-t", "UTF8_STRING", "-o"],
+        };
+        args.iter().map(|a| a.to_string()).collect()
+    }
+
+    /// 问剪贴板里有哪些格式（一行一个）的命令行参数；只有 xclip 要先问这一句，wl-paste 自己会挑。
+    /// xclip 自己放进剪贴板的数据，被问到什么格式都当什么格式交出去（放着图，问它 UTF8_STRING，
+    /// 它也把图的字节交出来），所以读文字之前得先看清单里有没有文字：它报的清单是老实的。
+    pub fn list_args(self) -> Option<Vec<String>> {
+        match self {
+            Tool::WlCopy => None,
+            Tool::Xclip => Some(
+                ["-selection", "clipboard", "-t", "TARGETS", "-o"]
+                    .iter()
+                    .map(|a| a.to_string())
+                    .collect(),
+            ),
+        }
+    }
+}
+
+/// xclip 报的格式清单里有没有 UTF-8 文字。只认 UTF8_STRING：现在的图形程序都提供它，
+/// 只有老旧的 STRING（Latin-1）就当没有文字，免得把字读成乱码。
+pub fn offers_text(listing: &str) -> bool {
+    listing.lines().any(|line| line.trim() == "UTF8_STRING")
 }
 
 /// 用哪个程序：Wayland 会话先找 wl-copy；有 X11 显示（纯 X11 会话，或 Wayland 下的 XWayland）

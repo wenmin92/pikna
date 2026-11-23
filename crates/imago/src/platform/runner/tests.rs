@@ -47,6 +47,17 @@ fn succeeding() -> Command {
     c
 }
 
+/// 往标准输出打一行 hello 再成功退出的命令。
+fn printing() -> Command {
+    let mut c = Command::new(if cfg!(windows) { "cmd" } else { "sh" });
+    c.args(if cfg!(windows) {
+        ["/c", "echo hello"]
+    } else {
+        ["-c", "echo hello"]
+    });
+    c
+}
+
 #[test]
 fn running_a_tool_reports_missing_failed_and_stuck_programs() {
     let secs = |n| Duration::from_secs(n);
@@ -87,6 +98,32 @@ fn a_failed_tool_can_say_why_in_its_own_words() {
     assert!(err.contains("无法启动"), "{err}");
     let err = run_explaining(&mut lingering(), Duration::from_millis(200)).unwrap_err();
     assert!(err.contains("迟迟"), "{err}");
+}
+
+#[test]
+fn what_a_tool_prints_is_collected_up_to_the_limit() {
+    let secs = Duration::from_secs(5);
+    let out = run_capture(&mut printing(), secs, 1000).unwrap().unwrap();
+    assert_eq!(String::from_utf8_lossy(&out).trim(), "hello");
+    // 只留开头 `limit` 个字节，多出来的照读不误，程序照样正常结束
+    assert_eq!(
+        run_capture(&mut printing(), secs, 3),
+        Ok(Some(b"hel".to_vec()))
+    );
+    assert_eq!(run_capture(&mut printing(), secs, 0), Ok(Some(Vec::new())));
+}
+
+#[test]
+fn a_tool_that_fails_has_no_output_but_a_missing_or_stuck_one_is_an_error() {
+    let secs = Duration::from_secs(5);
+    // 失败退出（读剪贴板的程序在里面没有文字时就这样）：没有东西，但不算出错
+    assert_eq!(run_capture(&mut failing(), secs, 100), Ok(None));
+    let err = run_capture(&mut Command::new("imago-no-such-external-tool"), secs, 100).unwrap_err();
+    assert!(err.contains("无法启动"), "{err}");
+    let started = std::time::Instant::now();
+    let err = run_capture(&mut lingering(), Duration::from_millis(200), 100).unwrap_err();
+    assert!(err.contains("迟迟"), "{err}");
+    assert!(started.elapsed() < secs, "到点就该杀掉它");
 }
 
 #[test]

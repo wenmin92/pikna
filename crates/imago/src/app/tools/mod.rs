@@ -32,7 +32,7 @@ pub(super) use self::filter::Kind as FilterKind;
 pub(super) use self::preview::Preview;
 
 use super::dialog::Purpose;
-use super::{save, App};
+use super::{save, App, FAILED_FLASH};
 use crate::batch;
 use crate::config::ConvertPrefs;
 use crate::edit::EditOp;
@@ -44,6 +44,7 @@ use crate::platform::{self, Request};
 use crate::source::Source;
 use crate::ui::canvas::Canvas;
 use crate::ui::form::{self, Event, Form};
+use crate::ui::overlay::Tone;
 use crate::ui::text::Text;
 use crate::view::View;
 
@@ -484,11 +485,19 @@ impl App {
             ctrl: ctrl && !alt,
             alt: (alt && !ctrl) || logo,
         };
+        // 文字框里的 Ctrl+C / X / V 走系统剪贴板的文字
+        let mut clipboard = self.text_clipboard();
         let Some(tool) = self.tool.as_mut() else {
             return;
         };
-        let ev = tool.form.key(k, mods);
-        self.tool_event(ev);
+        match tool.form.key_with(k, mods, &mut clipboard) {
+            Ok(ev) => self.tool_event(ev),
+            Err(why) => self.flash(
+                format!("无法使用剪贴板：{why}"),
+                Tone::Error,
+                Some(FAILED_FLASH),
+            ),
+        }
     }
 
     /// 输入法交来定稿的文字：写进面板里焦点所在的文字框。

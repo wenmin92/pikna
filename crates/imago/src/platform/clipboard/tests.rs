@@ -3,7 +3,7 @@ use std::io::Cursor;
 use std::path::Path;
 
 use super::tools::{
-    file_payload, macos_files_script, macos_image_script, missing_hint, pick, Tool,
+    file_payload, macos_files_script, macos_image_script, missing_hint, offers_text, pick, Tool,
 };
 use super::*;
 
@@ -164,6 +164,39 @@ fn copying_no_files_is_an_error() {
     assert!(put_files(0, &[]).is_err());
 }
 
+// ---------- 文字 ----------
+
+fn units(bytes: &[u8]) -> Vec<u16> {
+    bytes
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .collect()
+}
+
+#[test]
+fn text_goes_to_the_clipboard_as_nul_terminated_utf16() {
+    assert_eq!(utf16_bytes(""), [0, 0]);
+    assert_eq!(utf16_bytes("a字"), [0x61, 0, 0x57, 0x5B, 0, 0]);
+    // 补充平面的字符用代理对：U+1F600 → D83D DE00
+    assert_eq!(utf16_bytes("😀"), [0x3D, 0xD8, 0x00, 0xDE, 0, 0]);
+}
+
+#[test]
+fn text_comes_back_up_to_the_first_nul() {
+    assert_eq!(text_from_utf16(&wide("拍于海边")), "拍于海边");
+    // 内存块往往比文字长，NUL 之后是别的东西
+    let mut block = wide("ab");
+    block.extend([0, 0x41, 0x42]);
+    assert_eq!(text_from_utf16(&block), "ab");
+    assert_eq!(text_from_utf16(&[]), "");
+    assert_eq!(text_from_utf16(&[0, 0x41]), "");
+    // 孤零零的半个代理对不能让程序出错
+    assert_eq!(text_from_utf16(&[0x61, 0xD83D, 0x62]), "a\u{FFFD}b");
+    // 来回一趟
+    let sent = utf16_bytes("拍于😀 abc");
+    assert_eq!(text_from_utf16(&units(&sent)), "拍于😀 abc");
+}
+
 // ---------- 外部程序（Windows 以外） ----------
 
 fn present(names: &[&str]) -> impl Fn(&Path) -> bool {
@@ -213,6 +246,55 @@ fn the_tools_take_the_data_type_on_their_command_lines() {
         Tool::Xclip.args("text/uri-list"),
         ["-selection", "clipboard", "-t", "text/uri-list", "-i"]
     );
+}
+
+#[test]
+fn the_tools_take_and_give_text_on_their_command_lines() {
+    // xclip 的文字类型叫 UTF8_STRING（GTK、Qt 先问它），不是 MIME 名
+    assert_eq!(
+        Tool::WlCopy.text_args(),
+        ["--type", "text/plain;charset=utf-8"]
+    );
+    assert_eq!(
+        Tool::Xclip.text_args(),
+        ["-selection", "clipboard", "-t", "UTF8_STRING", "-i"]
+    );
+    // 读：wl-copy 配 wl-paste（不要多添的换行，也只要文字），xclip 自己就能读
+    assert_eq!(Tool::WlCopy.paste_program(), "wl-paste");
+    assert_eq!(
+        Tool::WlCopy.paste_args(),
+        ["--no-newline", "--type", "text"]
+    );
+    assert_eq!(Tool::Xclip.paste_program(), "xclip");
+    // xclip 读的时候明说要 UTF8_STRING，不靠它自己挑格式
+    assert_eq!(
+        Tool::Xclip.paste_args(),
+        ["-selection", "clipboard", "-t", "UTF8_STRING", "-o"]
+    );
+}
+
+#[test]
+fn xclip_is_asked_what_the_clipboard_holds_before_the_text_is_read() {
+    // xclip 自己放进去的数据，问它什么格式它都交出去（放着图，问 UTF8_STRING 也给图的字节），
+    // 只有它报的格式清单是老实的；wl-paste 自己会挑，不用先问
+    assert_eq!(
+        Tool::Xclip.list_args().unwrap(),
+        ["-selection", "clipboard", "-t", "TARGETS", "-o"]
+    );
+    assert_eq!(Tool::WlCopy.list_args(), None);
+    // 真实的 xclip 0.13 在三种情形下的回答（见 WSLg 里的实测）
+    assert!(!offers_text("TARGETS\nimage/png\n"));
+    assert!(offers_text("TARGETS\nUTF8_STRING\n"));
+    assert!(offers_text("TIMESTAMP\nTARGETS\nUTF8_STRING\nTEXT\n"));
+    // 清单是空的、只有老旧的 Latin-1 STRING、格式名只是相近：都不当作有文字
+    assert!(!offers_text(""));
+    assert!(!offers_text("TARGETS\nSTRING\nTEXT\n"));
+    assert!(!offers_text(
+        "TARGETS\ntext/plain;charset=utf-8\nUTF8_STRING_X\n"
+    ));
+    // 行尾多一个回车、行首行尾多空白也认得
+    assert!(offers_text("TARGETS\r\nUTF8_STRING\r\n"));
+    assert!(offers_text("  UTF8_STRING  "));
 }
 
 #[test]
@@ -303,6 +385,21 @@ mod linux_clipboard {
         let (mime, data) = file_payload(&desktop, &files);
         assert_eq!(read(tool, mime), data.as_bytes());
     }
+
+    #[test]
+    #[ignore = "会改写系统剪贴板"]
+    fn text_makes_it_to_the_real_clipboard_and_back() {
+        installed().expect("需要图形会话和 wl-copy 或 xclip");
+        // 汉字、emoji、结尾的空格都原样回来，不会多出一个换行
+        for note in ["拍于海边 😀 abc ", "一行", "第一行\n第二行"] {
+            put_text(0, note).unwrap();
+            assert_eq!(get_text(0).unwrap().as_deref(), Some(note));
+        }
+        // 剪贴板里放着图的时候，没有文字可取
+        let image = prepare(&Bitmap::from_rgb8(2, 2, &[5u8; 12])).unwrap();
+        put_image(0, &image).unwrap();
+        assert_eq!(get_text(0).unwrap(), None);
+    }
 }
 
 // ---------- 真正的 Windows 剪贴板 ----------
@@ -383,5 +480,23 @@ mod windows_clipboard {
             Some(vec![1, 0, 0, 0])
         );
         assert!(read(8).is_none(), "换成文件之后图像要清掉");
+    }
+
+    #[test]
+    #[ignore = "会改写系统剪贴板"]
+    fn text_makes_it_to_the_real_clipboard_and_back() {
+        let note = "拍于海边 😀 abc ";
+        put_text(owner(), note).unwrap();
+        // 内存块可能比数据大一点，数据在最前面
+        let raw = read(13).expect("CF_UNICODETEXT");
+        assert!(raw.starts_with(&utf16_bytes(note)));
+        assert_eq!(get_text(owner()).unwrap().as_deref(), Some(note));
+        // 空串也能放，取回来是空串（不是“没有文字”）
+        put_text(owner(), "").unwrap();
+        assert_eq!(get_text(owner()).unwrap().as_deref(), Some(""));
+        // 换成图之后就没有文字了
+        let image = prepare(&Bitmap::from_rgb8(2, 2, &[5u8; 12])).unwrap();
+        put_image(owner(), &image).unwrap();
+        assert_eq!(get_text(owner()).unwrap(), None);
     }
 }

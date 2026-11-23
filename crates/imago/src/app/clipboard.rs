@@ -7,11 +7,34 @@ use crate::guard;
 use crate::jobs::Finished;
 use crate::platform::{self, clipboard};
 use crate::source::{self, Source};
+use crate::ui::form;
 use crate::ui::overlay::Tone;
 
 const COPYING: &str = "正在复制…";
 
+/// 面板里文字框用的系统剪贴板，只管文字。文字这么短，当场做完，不必像图像那样放到后台。
+pub(super) struct TextClipboard {
+    owner: usize,
+}
+
+impl form::Clipboard for TextClipboard {
+    fn put(&mut self, text: &str) -> Result<(), String> {
+        clipboard::put_text(self.owner, text)
+    }
+
+    fn get(&mut self) -> Result<Option<String>, String> {
+        clipboard::get_text(self.owner)
+    }
+}
+
 impl App {
+    /// 文字框的剪贴板。
+    pub(super) fn text_clipboard(&self) -> TextClipboard {
+        TextClipboard {
+            owner: self.owner_handle(),
+        }
+    }
+
     /// 复制当前图像（动画取正在显示的这一帧）。
     pub(super) fn copy_image(&mut self) {
         let Some(pic) = self.pic.clone() else {

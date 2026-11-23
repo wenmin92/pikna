@@ -112,6 +112,12 @@ impl Input {
         Some((a.min(self.caret), a.max(self.caret)))
     }
 
+    /// 选中的那段文字；没有选区是 `None`。
+    pub(super) fn selected_text(&self) -> Option<String> {
+        let (lo, hi) = self.selection()?;
+        Some(self.text.chars().skip(lo).take(hi - lo).collect())
+    }
+
     pub(super) fn preedit(&self) -> &str {
         &self.preedit
     }
@@ -139,7 +145,7 @@ impl Input {
     }
 
     /// 删掉选中的字符，光标落在原选区的开头；没有选区返回假。
-    fn remove_selection(&mut self) -> bool {
+    pub(super) fn remove_selection(&mut self) -> bool {
         let Some((lo, hi)) = self.selection() else {
             return false;
         };
@@ -260,6 +266,16 @@ impl Input {
     pub(super) fn click(&mut self, x: i32) {
         let to = self.boundary_at(x).unwrap_or_else(|| self.len());
         self.collapse(to);
+    }
+
+    /// 按着左键把鼠标拖到窗口横坐标 `x` 处：光标跟过去，选区从按下的地方拉到那里。
+    /// 换算不了位置（还没画过、输入法正在编辑）就原地不动。
+    pub(super) fn drag_to(&mut self, x: i32) {
+        let Some(to) = self.boundary_at(x) else {
+            return;
+        };
+        self.anchor.get_or_insert(self.caret);
+        self.caret = to;
     }
 }
 

@@ -217,6 +217,81 @@ fn a_click_that_cannot_be_placed_goes_to_the_end() {
 }
 
 #[test]
+fn dragging_pulls_a_selection_from_where_the_button_went_down() {
+    let mut i = input("拍于海边");
+    seen_by_the_painter(&i, 0);
+    i.click(120);
+    assert_eq!(state(&i), ("拍于海边", 2, None));
+    i.drag_to(140);
+    assert_eq!(state(&i), ("拍于海边", 4, Some((2, 4))));
+    // 拖回去、越过按下的地方：选区翻到另一边，按下的地方始终是它的一端
+    i.drag_to(110);
+    assert_eq!(state(&i), ("拍于海边", 1, Some((1, 2))));
+    // 回到按下的地方：没有选区
+    i.drag_to(120);
+    assert_eq!(state(&i), ("拍于海边", 2, None));
+    // 拖到框外（滚出去的字也能选到）：位置照样从画出来的第一个字起算，两头封顶
+    i.drag_to(900);
+    assert_eq!(i.selection(), Some((2, 4)));
+    i.drag_to(-500);
+    assert_eq!(i.selection(), Some((0, 2)));
+    // 再按一次，旧选区就收起，新的从新的地方拉起
+    i.click(130);
+    assert_eq!(state(&i), ("拍于海边", 3, None));
+    i.drag_to(100);
+    assert_eq!(i.selection(), Some((0, 3)));
+}
+
+#[test]
+fn a_drag_that_cannot_be_placed_changes_nothing() {
+    // 还没画过
+    let mut fresh = input("拍于海边");
+    fresh.drag_to(120);
+    assert_eq!(state(&fresh), ("拍于海边", 4, None));
+    // 输入法正在编辑：画出来的比正文多一段
+    let mut composing = input("拍于海边");
+    seen_by_the_painter(&composing, 0);
+    composing.set_preedit("x");
+    composing.drag_to(120);
+    assert_eq!(state(&composing), ("拍于海边", 4, None));
+}
+
+#[test]
+fn the_selected_text_is_read_by_characters_not_bytes() {
+    let mut i = input("拍于😀海边");
+    assert_eq!(i.selected_text(), None, "没有选区");
+    i.go(Move::Home, false);
+    i.go(Move::Right, false);
+    i.go(Move::Right, false);
+    // 光标走到 2：选中一个 emoji
+    i.go(Move::Right, true);
+    assert_eq!(i.selected_text().as_deref(), Some("😀"));
+    i.go(Move::Right, true);
+    assert_eq!(i.selected_text().as_deref(), Some("😀海"));
+    // 反方向拉的选区取的也是同一段
+    i.go(Move::End, false);
+    i.go(Move::Left, true);
+    i.go(Move::Left, true);
+    assert_eq!(i.selected_text().as_deref(), Some("海边"));
+    i.select_all();
+    assert_eq!(i.selected_text().as_deref(), Some("拍于😀海边"));
+    // 光标与另一端重合，就是没有选区
+    i.go(Move::Home, false);
+    i.go(Move::Right, true);
+    i.go(Move::Left, true);
+    assert_eq!(i.selected_text(), None);
+    assert!(!i.remove_selection());
+    // 取走选中的字（剪切）：光标落在原选区开头
+    i.select_all();
+    i.go(Move::Left, false);
+    i.go(Move::Right, true);
+    i.go(Move::Right, true);
+    assert_eq!(i.selected_text().as_deref(), Some("拍于"));
+    assert!(i.remove_selection());
+    assert_eq!(state(&i), ("😀海边", 0, None));
+}
+
+#[test]
 fn the_cache_of_what_was_drawn_does_not_make_two_boxes_differ() {
     let (a, b) = (input("同样"), input("同样"));
     seen_by_the_painter(&a, 0);

@@ -6,6 +6,8 @@
 //! 输入用自己的 [`Key`] 与 [`Mods`]，不依赖窗口系统，所以键盘与鼠标的行为都能单独测试。
 //! 文字框还要输入法（打中文）：定稿的文字走 [`Form::insert_text`]，正在编辑的走
 //! [`Form::set_preedit`]，输入法的候选框要贴着光标，位置见 [`Form::caret_rect`]。
+//! 文字框里的复制、剪切、粘贴（Ctrl+C / X / V）经 [`Form::key_with`] 走调用方接上的 [`Clipboard`]，
+//! 表单自己不碰系统剪贴板，所以这部分也能脱离窗口系统测试。
 //! 尺寸一律从 `em` 换算（见 [`layout::Metrics`]），随 DPI 缩放。
 
 mod draw;
@@ -70,6 +72,15 @@ pub enum Event {
     Button(&'static str),
     /// 按了 Esc，而表单里没有取消按钮。
     Cancel,
+}
+
+/// 文字框用的剪贴板，只管文字。放进去、取出来的实际做法由用表单的一方接上
+/// （见 [`Form::key_with`]），表单本身不依赖窗口系统。
+pub trait Clipboard {
+    /// 把 `text` 放进剪贴板；失败时说明原因。
+    fn put(&mut self, text: &str) -> Result<(), String>;
+    /// 取剪贴板里的文字；里面没有文字是 `Ok(None)`。
+    fn get(&mut self) -> Result<Option<String>, String>;
 }
 
 /// 滑块数值的显示方式。
@@ -386,6 +397,8 @@ enum Drag {
     },
     /// 按下了按钮，松开时还在上面才算点击。
     Press(Focus),
+    /// 在文字框里按着左键拖着选字：文字框是第几个字段。
+    Text(usize),
 }
 
 pub struct Form {
@@ -636,7 +649,7 @@ impl Form {
         self.panel.contains(x, y)
     }
 
-    /// 鼠标正按着东西（滑块、按钮、拖动面板）：此时指针移出面板也该继续交给表单。
+    /// 鼠标正按着东西（滑块、按钮、拖动面板、在文字框里选字）：此时指针移出面板也该继续交给表单。
     pub fn captures_mouse(&self) -> bool {
         self.drag.is_some()
     }

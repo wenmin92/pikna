@@ -1143,3 +1143,258 @@ fn the_selection_and_the_composition_are_visible_in_the_picture() {
     paint(&f, &mut text, 900, 700);
     assert!(f.caret_rect().is_none(), "焦点离开了，候选框不该再跟着它");
 }
+
+// ───────────── 文字框里的剪贴板与拖选 ─────────────
+
+/// 假的剪贴板：只存一段文字，也可以让它出岔子。
+#[derive(Default)]
+struct FakeClip {
+    text: Option<String>,
+    broken: bool,
+    puts: usize,
+    gets: usize,
+}
+
+impl Clipboard for FakeClip {
+    fn put(&mut self, text: &str) -> Result<(), String> {
+        self.puts += 1;
+        if self.broken {
+            return Err("剪贴板坏了".into());
+        }
+        self.text = Some(text.to_string());
+        Ok(())
+    }
+
+    fn get(&mut self) -> Result<Option<String>, String> {
+        self.gets += 1;
+        if self.broken {
+            return Err("剪贴板坏了".into());
+        }
+        Ok(self.text.clone())
+    }
+}
+
+fn ctrl_key(f: &mut Form, c: char, clip: &mut FakeClip) -> Result<Event, String> {
+    f.key_with(Key::Char(c), chord(true, false), clip)
+}
+
+fn with_clip(text: &str) -> FakeClip {
+    FakeClip {
+        text: Some(text.to_string()),
+        ..FakeClip::default()
+    }
+}
+
+/// 从光标起往左选 `n` 个字符（按着 Shift 连按 Left）。
+fn select_left(f: &mut Form, n: usize) {
+    let shift = Mods {
+        shift: true,
+        ..Mods::default()
+    };
+    for _ in 0..n {
+        f.key(Key::Left, shift);
+    }
+}
+
+fn note_selection(f: &Form) -> Option<(usize, usize)> {
+    match f.field(NOTE) {
+        Some(Field::Input(t)) => t.selection(),
+        _ => panic!("第 {NOTE} 项不是文字框"),
+    }
+}
+
+#[test]
+fn ctrl_c_copies_the_selection_and_leaves_the_text_alone() {
+    let mut f = note_form("海边的日落");
+    let mut clip = with_clip("旧的");
+    // 没有选区：什么也不放，剪贴板里原来的还在
+    assert_eq!(ctrl_key(&mut f, 'c', &mut clip), Ok(Event::None));
+    assert_eq!((clip.puts, clip.text.as_deref()), (0, Some("旧的")));
+    // 选中“日落”
+    select_left(&mut f, 2);
+    assert_eq!(ctrl_key(&mut f, 'c', &mut clip), Ok(Event::None));
+    assert_eq!(clip.text.as_deref(), Some("日落"));
+    assert_eq!(f.input(NOTE), "海边的日落", "复制不改文字");
+    assert_eq!(note_selection(&f), Some((3, 5)), "选区也还在");
+    // 大写字母与 Shift 一起按也一样
+    clip.text = None;
+    let mods = Mods {
+        shift: true,
+        ctrl: true,
+        alt: false,
+    };
+    assert_eq!(f.key_with(Key::Char('C'), mods, &mut clip), Ok(Event::None));
+    assert_eq!(clip.text.as_deref(), Some("日落"));
+}
+
+#[test]
+fn ctrl_x_cuts_the_selection_out_and_reports_the_change() {
+    let mut f = note_form("海边的日落");
+    let mut clip = with_clip("旧的");
+    assert_eq!(ctrl_key(&mut f, 'x', &mut clip), Ok(Event::None));
+    assert_eq!(
+        (clip.puts, f.input(NOTE)),
+        (0, "海边的日落"),
+        "没有选区：什么也不做"
+    );
+    select_left(&mut f, 2);
+    assert_eq!(ctrl_key(&mut f, 'x', &mut clip), Ok(Event::Changed(NOTE)));
+    assert_eq!(clip.text.as_deref(), Some("日落"));
+    assert_eq!(note_state(&f), ("海边的".to_string(), 3));
+    assert_eq!(note_selection(&f), None);
+    // 全选再剪：框空了，剪出来的是全部
+    f.key(Key::Char('a'), chord(true, false));
+    assert_eq!(ctrl_key(&mut f, 'x', &mut clip), Ok(Event::Changed(NOTE)));
+    assert_eq!(clip.text.as_deref(), Some("海边的"));
+    assert_eq!(note_state(&f), (String::new(), 0));
+}
+
+#[test]
+fn ctrl_v_pastes_at_the_caret_over_the_selection_and_within_the_capacity() {
+    let mut f = note_form("海边");
+    // 光标在末尾：接在后面；换行与制表符按空格算
+    let mut clip = with_clip("拍于\n日落\t好");
+    assert_eq!(ctrl_key(&mut f, 'v', &mut clip), Ok(Event::Changed(NOTE)));
+    assert_eq!(note_state(&f), ("海边拍于 日落 好".to_string(), 9));
+    assert_eq!(
+        clip.text.as_deref(),
+        Some("拍于\n日落\t好"),
+        "粘贴不动剪贴板"
+    );
+    // 选中“海边”再粘贴：顶替它
+    f.key(Key::Home, Mods::default());
+    for _ in 0..2 {
+        f.key(
+            Key::Right,
+            Mods {
+                shift: true,
+                ..Mods::default()
+            },
+        );
+    }
+    clip.text = Some("A".into());
+    assert_eq!(ctrl_key(&mut f, 'v', &mut clip), Ok(Event::Changed(NOTE)));
+    assert_eq!(note_state(&f), ("A拍于 日落 好".to_string(), 1));
+    // 框里最多 12 个字符：装不下的尾巴丢掉
+    f.key(Key::End, Mods::default());
+    clip.text = Some("0123456789ABCDEF".into());
+    assert_eq!(ctrl_key(&mut f, 'v', &mut clip), Ok(Event::Changed(NOTE)));
+    assert_eq!(f.input(NOTE), "A拍于 日落 好0123");
+    // 满了再粘：文字没变，也就没有事件
+    assert_eq!(ctrl_key(&mut f, 'v', &mut clip), Ok(Event::None));
+    // 大写字母与 Shift 一起按也是粘贴
+    f.key(Key::Char('a'), chord(true, false));
+    clip.text = Some("好".into());
+    let mods = Mods {
+        shift: true,
+        ctrl: true,
+        alt: false,
+    };
+    assert_eq!(
+        f.key_with(Key::Char('V'), mods, &mut clip),
+        Ok(Event::Changed(NOTE))
+    );
+    assert_eq!(f.input(NOTE), "好");
+}
+
+#[test]
+fn pasting_nothing_changes_nothing() {
+    let mut f = note_form("海边");
+    // 剪贴板里没有文字、或者是空的
+    for text in [None, Some(String::new()), Some("\u{1}\u{2}".to_string())] {
+        let mut clip = FakeClip {
+            text,
+            ..FakeClip::default()
+        };
+        assert_eq!(ctrl_key(&mut f, 'v', &mut clip), Ok(Event::None));
+        assert_eq!(clip.gets, 1);
+        assert_eq!(f.input(NOTE), "海边");
+    }
+}
+
+#[test]
+fn a_broken_clipboard_is_reported_and_the_text_stays() {
+    let mut f = note_form("海边");
+    let mut clip = FakeClip {
+        broken: true,
+        text: Some("别的".into()),
+        ..FakeClip::default()
+    };
+    f.key(Key::Char('a'), chord(true, false));
+    let why = Err("剪贴板坏了".to_string());
+    assert_eq!(ctrl_key(&mut f, 'c', &mut clip), why);
+    assert_eq!(ctrl_key(&mut f, 'x', &mut clip), why);
+    assert_eq!(ctrl_key(&mut f, 'v', &mut clip), why);
+    assert_eq!(f.input(NOTE), "海边", "放不进剪贴板就不剪，读不出来就不粘");
+    assert_eq!(note_selection(&f), Some((0, 2)));
+}
+
+#[test]
+fn only_ctrl_alone_makes_a_clipboard_shortcut_and_only_inside_a_text_box() {
+    let mut f = note_form("海边");
+    let mut clip = with_clip("X");
+    // Alt+V、Ctrl+Alt+V（AltGr）都不是粘贴；没有修饰键的 v 是在打字
+    for mods in [chord(false, true), chord(true, true)] {
+        assert_eq!(f.key_with(Key::Char('v'), mods, &mut clip), Ok(Event::None));
+    }
+    assert_eq!((clip.gets, f.input(NOTE)), (0, "海边"));
+    assert_eq!(
+        f.key_with(Key::Char('v'), Mods::default(), &mut clip),
+        Ok(Event::Changed(NOTE))
+    );
+    assert_eq!(f.input(NOTE), "海边v");
+    // Ctrl 加别的字母不碰剪贴板（Ctrl+A 照旧是全选）
+    assert_eq!(ctrl_key(&mut f, 'z', &mut clip), Ok(Event::None));
+    assert_eq!(ctrl_key(&mut f, 'a', &mut clip), Ok(Event::None));
+    assert_eq!(note_selection(&f), Some((0, 3)));
+    assert_eq!((clip.puts, clip.gets), (0, 0));
+    // 焦点不在文字框上：Ctrl+C / X / V 都不做事，也不去读写剪贴板
+    press(&mut f, Key::Tab);
+    assert!(!f.wants_text());
+    for c in ['c', 'x', 'v'] {
+        assert_eq!(ctrl_key(&mut f, c, &mut clip), Ok(Event::None));
+    }
+    assert_eq!((clip.puts, clip.gets), (0, 0));
+    assert_eq!(f.input(NOTE), "海边v");
+    // 别的按键照常交给表单：Esc 取消
+    assert_eq!(
+        f.key_with(Key::Escape, Mods::default(), &mut clip),
+        Ok(Event::Button("cancel"))
+    );
+}
+
+#[test]
+fn dragging_in_the_box_selects_what_the_pointer_passes_over() {
+    let mut text = Text::new();
+    if !text.available() {
+        return;
+    }
+    let mut f = note_form("abcdef");
+    paint(&f, &mut text, 900, 700);
+    let box_ = input_box(f.rows[NOTE], &f.m);
+    let left = box_.x + f.m.em * 6 / 10;
+    let mut edge = |k: usize| left + text.width(&"abcdef"[..k], 14);
+    let y = box_.y + box_.h / 2;
+    f.mouse_down(edge(1), y);
+    assert_eq!(note_selection(&f), None, "按下去只是放光标");
+    assert!(f.captures_mouse(), "拖着选字时，指针移出面板也还归表单");
+    f.mouse_move(edge(4), y);
+    assert_eq!(note_selection(&f), Some((1, 4)));
+    f.mouse_move(edge(2), y);
+    assert_eq!(note_selection(&f), Some((1, 2)));
+    // 拖到框的左边之外：一路选到开头，竖着偏多远都不影响
+    f.mouse_move(left - 60, y + 200);
+    assert_eq!(note_selection(&f), Some((0, 1)));
+    f.mouse_up(left - 60, y + 200);
+    assert!(!f.captures_mouse());
+    // 松开之后鼠标再动，选区不变
+    f.mouse_move(edge(5), y);
+    assert_eq!(note_selection(&f), Some((0, 1)));
+    // 选好的字可以复制
+    let mut clip = FakeClip::default();
+    assert_eq!(ctrl_key(&mut f, 'c', &mut clip), Ok(Event::None));
+    assert_eq!(clip.text.as_deref(), Some("a"));
+    // 按在标签上只是拿到焦点，不进入选字
+    f.mouse_down(f.rows[NOTE].x + 2, y);
+    assert!(!f.captures_mouse());
+}

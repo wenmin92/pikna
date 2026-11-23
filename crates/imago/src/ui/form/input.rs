@@ -2,10 +2,73 @@
 
 use super::layout::{button_rects, choice_cells, input_box, slider_parts, slider_span, Rect};
 use super::text_input::Move;
-use super::{Drag, Edit, Event, Field, Focus, Form, Key, Mods, Role, MAX_DIGITS};
+use super::{Clipboard, Drag, Edit, Event, Field, Focus, Form, Key, Mods, Role, MAX_DIGITS};
+
+/// 文字框里的剪贴板操作。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Clip {
+    Copy,
+    Cut,
+    Paste,
+}
+
+/// 这次按键是不是剪贴板快捷键：单独按着 Ctrl（Shift 不论）再按 C、X、V。
+/// Ctrl 与 Alt 同时按着是 AltGr，那是在打字（见 [`Mods`]）。
+fn clip_op(key: Key, mods: Mods) -> Option<Clip> {
+    let Key::Char(c) = key else {
+        return None;
+    };
+    if !mods.ctrl || mods.alt {
+        return None;
+    }
+    match c.to_ascii_lowercase() {
+        'c' => Some(Clip::Copy),
+        'x' => Some(Clip::Cut),
+        'v' => Some(Clip::Paste),
+        _ => None,
+    }
+}
 
 impl Form {
     // ───────────── 键盘 ─────────────
+
+    /// 同 [`Form::key`]，只是焦点在文字框上时，Ctrl+C / X / V 走 `clipboard`：
+    /// 复制、剪切只在有选区时做事（剪切还会删掉选中的字，算文字变了）；
+    /// 粘贴把剪贴板里的文字写在光标处，顶替选区，换行与制表符按空格算、装不下的尾巴丢掉。
+    /// 剪贴板出了岔子就返回原因，文字不动。
+    pub fn key_with(
+        &mut self,
+        key: Key,
+        mods: Mods,
+        clipboard: &mut dyn Clipboard,
+    ) -> Result<Event, String> {
+        let (Some(i), Some(op)) = (self.focused_input(), clip_op(key, mods)) else {
+            return Ok(self.key(key, mods));
+        };
+        let Some(Field::Input(t)) = self.fields.get_mut(i) else {
+            return Ok(Event::None);
+        };
+        match op {
+            Clip::Copy => {
+                if let Some(text) = t.selected_text() {
+                    clipboard.put(&text)?;
+                }
+                Ok(Event::None)
+            }
+            Clip::Cut => {
+                let Some(text) = t.selected_text() else {
+                    return Ok(Event::None);
+                };
+                clipboard.put(&text)?;
+                t.remove_selection();
+                Ok(Event::Changed(i))
+            }
+            Clip::Paste => Ok(match clipboard.get()? {
+                Some(text) => self.insert_text(&text),
+                None => Event::None,
+            }),
+        }
+    }
 
     pub fn key(&mut self, key: Key, mods: Mods) -> Event {
         match key {
@@ -379,7 +442,10 @@ impl Form {
                 Event::None
             }
             Field::Input(_) => {
-                self.click_input(target.field, x, y);
+                // 按在框里：接下来拖动就是选字；按在标签上只是拿到焦点
+                if self.click_input(target.field, x, y) {
+                    self.drag = Some(Drag::Text(target.field));
+                }
                 Event::None
             }
             Field::Number(_)
@@ -395,17 +461,20 @@ impl Form {
         }
     }
 
-    /// 点在文字框那一行的 `(x, y)`：点在框里就把光标放到那个位置，点在标签上只是拿到焦点。
-    fn click_input(&mut self, i: usize, x: i32, y: i32) {
+    /// 点在文字框那一行的 `(x, y)`：点在框里就把光标放到那个位置（返回真），
+    /// 点在标签上只是拿到焦点（返回假）。
+    fn click_input(&mut self, i: usize, x: i32, y: i32) -> bool {
         let Some(row) = self.rows.get(i).copied() else {
-            return;
+            return false;
         };
         let Some(Field::Input(t)) = self.fields.get_mut(i) else {
-            return;
+            return false;
         };
-        if input_box(row, &self.m).contains(x, y) {
+        let inside = input_box(row, &self.m).contains(x, y);
+        if inside {
             t.click(x);
         }
+        inside
     }
 
     /// 指针在滑块行的横坐标 `x` 处：把值拨过去。
@@ -429,6 +498,13 @@ impl Form {
             Some(Drag::Slider(i)) => return self.slide_to(i, x),
             Some(Drag::Panel { dx, dy }) => {
                 self.moved = Some((x - dx, y - dy));
+                return Event::None;
+            }
+            // 选字：光标跟着指针走（只看横向；指针拖出框外也继续选）
+            Some(Drag::Text(i)) => {
+                if let Some(Field::Input(t)) = self.fields.get_mut(i) {
+                    t.drag_to(x);
+                }
                 return Event::None;
             }
             Some(Drag::Press(_)) | None => {}
