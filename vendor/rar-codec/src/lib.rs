@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! **imago 的修改**：本目录是 rar-codec 0.1.11（Apache-2.0，见 `LICENSE-APACHE` 与 `NOTICE`）
-//! 的源码副本，改动处都标着 “imago patch”，集中在 `read.rs`：
+//! **pikna 的修改**：本目录是 rar-codec 0.1.11（Apache-2.0，见 `LICENSE-APACHE` 与 `NOTICE`）
+//! 的源码副本，改动处都标着 “pikna patch”，集中在 `read.rs`：
 //!
 //! - RAR 4.x 文件头：目录与密码标志的判断改正（原来两者颠倒）、读取 `LHD_LARGE` 的高 32 位尺寸、
 //!   带 Unicode 标志的文件名按 UnRAR 的编码解开、非 Unicode 的 OEM 名字原样保留（`Entry::oem_name`）；

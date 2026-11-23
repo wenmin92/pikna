@@ -158,7 +158,7 @@ pub struct Entry<'a> {
     /// Absolute offset of the payload area in the archive, `None` when the
     /// entry carries no data.
     pub data_offset: Option<usize>,
-    /// imago patch: RAR 4.x names without the Unicode flag are bytes in the
+    /// pikna patch: RAR 4.x names without the Unicode flag are bytes in the
     /// OEM code page of the machine that made the archive. When such a name
     /// is not plain ASCII/UTF-8 the raw bytes are kept here so the caller
     /// can decode them with the code page it guesses; `name` holds a lossy
@@ -232,7 +232,7 @@ impl core::fmt::Debug for SolidCache {
     }
 }
 
-/// imago patch: the decoder state of a solid group, detached from the archive
+/// pikna patch: the decoder state of a solid group, detached from the archive
 /// it came from. An archive opened over a memory map keeps the file locked
 /// (Windows refuses to delete or overwrite a mapped file) for as long as it
 /// lives; a caller that wants to let go of the map between bursts of work
@@ -241,7 +241,7 @@ impl core::fmt::Debug for SolidCache {
 /// by, so it is only meaningful for an archive with identical contents.
 pub struct SolidState(SolidCache);
 
-/// imago patch: how many bytes of decoded solid-group output stay cached.
+/// pikna patch: how many bytes of decoded solid-group output stay cached.
 const SOLID_OUTPUT_BUDGET: usize = 48 << 20;
 
 /// An opened RAR archive.
@@ -324,7 +324,7 @@ impl<'a> Archive<'a> {
         &self.entries
     }
 
-    /// imago patch: move the solid decoder state out of this archive.
+    /// pikna patch: move the solid decoder state out of this archive.
     pub fn take_solid_state(&self) -> SolidState {
         SolidState(core::mem::replace(
             &mut *self.solid.borrow_mut(),
@@ -332,13 +332,13 @@ impl<'a> Archive<'a> {
         ))
     }
 
-    /// imago patch: put a state taken from an archive with identical contents
+    /// pikna patch: put a state taken from an archive with identical contents
     /// into this one.
     pub fn restore_solid_state(&self, state: SolidState) {
         *self.solid.borrow_mut() = state.0;
     }
 
-    /// imago patch: extract the member at `index` in [`Archive::entries`]
+    /// pikna patch: extract the member at `index` in [`Archive::entries`]
     /// order, without searching for it. `None` when out of range.
     pub fn extract_at(&self, index: usize) -> Option<Result<Vec<u8>>> {
         (index < self.entries.len()).then(|| self.extract_index(index))
@@ -377,7 +377,7 @@ impl<'a> Archive<'a> {
                 return Err(Error::Unsupported("member spans volumes"));
             }
         }
-        // imago patch: refuse compression generations this codec does not
+        // pikna patch: refuse compression generations this codec does not
         // implement instead of decoding them into garbage.
         let stored = entry.method == 0 || entry.method == METHOD_STORE;
         if !stored && !entry.split_before && !entry.split_after {
@@ -391,7 +391,7 @@ impl<'a> Archive<'a> {
                 _ => {}
             }
         }
-        // imago patch: a member with no packed bytes (empty file, directory)
+        // pikna patch: a member with no packed bytes (empty file, directory)
         // is empty whatever the solid group around it is doing.
         if !self.has_data(idx) {
             return Ok(Vec::new());
@@ -465,7 +465,7 @@ impl<'a> Archive<'a> {
         f > s
     }
 
-    /// imago patch: index of the last entry of the solid run that `idx`
+    /// pikna patch: index of the last entry of the solid run that `idx`
     /// belongs to (later members carry the solid flag; data-less entries do
     /// not break a run).
     fn group_end(&self, idx: usize) -> usize {
@@ -500,7 +500,7 @@ impl<'a> Archive<'a> {
             through, outputs, ..
         } = &*cache
         {
-            // imago patch: already decoded and still cached: answer from the
+            // pikna patch: already decoded and still cached: answer from the
             // cache; decoded but evicted (or earlier than where the decoder
             // stands and no longer cached): the decoder cannot go backwards,
             // so start the group over.
@@ -514,7 +514,7 @@ impl<'a> Archive<'a> {
         if !same_group {
             let decoder = match self.format {
                 Format::Rar5 => {
-                    // imago patch: size the window for the whole group (the
+                    // pikna patch: size the window for the whole group (the
                     // decoder is reused by later members), not just up to
                     // `idx`; see `Unpacker::try_new`.
                     let end = self.group_end(idx);
@@ -628,7 +628,7 @@ impl<'a> Archive<'a> {
                 }
             }
             outputs.insert(i, out);
-            // imago patch: keep only the most recent outputs (a viewer pages
+            // pikna patch: keep only the most recent outputs (a viewer pages
             // through a solid archive one member at a time; holding the
             // whole decoded group would cost as much memory as the group).
             let mut held: usize = outputs.values().map(Vec::len).sum();
@@ -758,7 +758,7 @@ impl<'a> Archive<'a> {
         };
         match walked {
             Ok(()) => {}
-            // imago patch: an archive cut short (interrupted download, missing
+            // pikna patch: an archive cut short (interrupted download, missing
             // end marker) still lists the members that arrived whole.
             Err(Error::Truncated) if !arc.entries.is_empty() => {}
             Err(e) => return Err(e),
@@ -1028,7 +1028,7 @@ impl<'a> Archive<'a> {
             match btype {
                 R4_MAIN => {
                     self.multivolume = flags & R4_MHD_VOLUME != 0;
-                    // imago patch: with -hp the block headers after this one
+                    // pikna patch: with -hp the block headers after this one
                     // are encrypted.
                     if flags & R4_MHD_PASSWORD != 0 {
                         self.encrypted = true;
@@ -1051,7 +1051,7 @@ impl<'a> Archive<'a> {
                 }
                 R4_END => break,
                 _ => {
-                    // imago patch: any other block (sub-blocks such as
+                    // pikna patch: any other block (sub-blocks such as
                     // comments and recovery records, old-style comment
                     // blocks, ...) with the LONG_BLOCK flag is followed by a
                     // data area whose length is the first field of its body.
@@ -1102,7 +1102,7 @@ impl<'a> Archive<'a> {
         let _attrs = u32::from_le_bytes(body[p..p + 4].try_into().unwrap());
         p += 4;
         if flags & R4_LHD_LARGE != 0 {
-            // imago patch: the high halves of the two sizes sit between the
+            // pikna patch: the high halves of the two sizes sit between the
             // attributes and the name.
             let high = body.get(p..p + 8).ok_or(Error::Truncated)?;
             packed |= (u32::from_le_bytes(high[..4].try_into().unwrap()) as u64) << 32;
@@ -1111,7 +1111,7 @@ impl<'a> Archive<'a> {
         }
         let name_bytes = body.get(p..p + name_len).ok_or(Error::Truncated)?;
 
-        // imago patch: a directory is "all three window-size bits set", not
+        // pikna patch: a directory is "all three window-size bits set", not
         // the password bit, which shares the 0x04 flag only in the other
         // direction.
         let is_dir = flags & R4_LHD_WINDOWMASK == R4_LHD_WINDOWMASK;
@@ -1153,7 +1153,7 @@ impl<'a> Archive<'a> {
     }
 }
 
-/// imago patch: decode a RAR 4.x file name.
+/// pikna patch: decode a RAR 4.x file name.
 ///
 /// With the Unicode flag the name field is `ANSI-or-OEM name`, a zero byte,
 /// then a compact encoding of the UTF-16 name (UnRAR's `EncodeFileName`):
@@ -1289,7 +1289,7 @@ fn find_sub(hay: &[u8], needle: &[u8]) -> Option<usize> {
 mod tests {
     use super::*;
 
-    // ---- RAR 4.x names (imago patch)
+    // ---- RAR 4.x names (pikna patch)
 
     #[test]
     fn encoded_names_copy_runs_from_the_plain_part() {
@@ -1350,7 +1350,7 @@ mod tests {
         assert_eq!(rar4_name(b"a.png", true), ("a.png".into(), None));
     }
 
-    // ---- RAR 4.x container walk (imago patch)
+    // ---- RAR 4.x container walk (pikna patch)
 
     /// One RAR 4.x block: 16-bit CRC (not enforced by the reader), type, flags, size, body.
     fn block(kind: u8, flags: u16, body: &[u8]) -> Vec<u8> {

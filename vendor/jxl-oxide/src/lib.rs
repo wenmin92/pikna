@@ -2,17 +2,17 @@
 //! small crates. This crate acts as a blanket and provides a simple interface made from those
 //! crates to decode the actual image.
 //!
-//! # imago 补丁
+//! # pikna 补丁
 //!
 //! 这是 jxl-oxide 0.12.6 的精简副本（许可证 MIT OR Apache-2.0，见同目录的两份 LICENSE），
 //! 与上游相比只做了“减法”，解码本身一字未改：
 //!
 //! - 容器里的附加盒子（Exif / XMP / JPEG 重建数据）一律不读，见 `aux_box.rs`。
 //!   这些盒子多半是 brotli 压缩的，解压要带上 brotli 解码器与它内置的 122 KB 字典，
-//!   合计约 250 KB——看图用不上，而 imago 的体积上限只有 4 MiB。
+//!   合计约 250 KB——看图用不上，而 pikna 的体积上限只有 4 MiB。
 //!   对应地去掉了 `aux_boxes()`、`jpeg_reconstruction_status()`、`reconstruct_jpeg()`、
 //!   `JpegReconstructionStatus` 与 `jpeg_bitstream` 的再导出。
-//! - 去掉可选的 `image` / `lcms2` / `moxcms` 集成（imago 都不开）。
+//! - 去掉可选的 `image` / `lcms2` / `moxcms` 集成（pikna 都不开）。
 //!
 //! 升级上游版本时，用同样的减法重做即可；解码路径没有改动，可以直接对照差异。
 //!

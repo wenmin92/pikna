@@ -466,7 +466,7 @@ mod private {
     use jxl_image::BitDepth;
     use jxl_render::ImageBuffer;
 
-    // imago：上游在开启 `image` 特性时多要求 bytemuck 的约束；这里不带该特性，只留一种写法。
+    // pikna：上游在开启 `image` 特性时多要求 bytemuck 的约束；这里不带该特性，只留一种写法。
     pub trait Sealed: Sized + Default {
         fn copy_from_grid(&mut self, grid: &ImageBuffer, x: usize, y: usize, bit_depth: BitDepth);
         fn copy_from_f32(&mut self, val: f32);

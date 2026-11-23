@@ -1,0 +1,200 @@
+//! 已解码、可直接显示的图像：每帧一个金字塔，外加标题与信息条要用的说明。
+//!
+//! 金字塔在解码线程里建好，主线程拿到就能画。
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use pikna_raster::{Bitmap, Pyramid};
+
+use crate::cache::stamp_of;
+use crate::codec::{self, Decoded};
+use crate::meta::Metadata;
+use crate::origin::Origin;
+use crate::source::Source;
+
+pub struct PicFrame {
+    pub pyr: Pyramid,
+    pub delay: Duration,
+}
+
+pub struct Picture {
+    /// 至少一帧；多于一帧即动画。
+    pub frames: Vec<PicFrame>,
+    pub w: f64,
+    pub h: f64,
+    /// 格式与尺寸说明，例如“JPEG 6000×4000”“GIF 320×240 · 12 帧”。
+    pub info: String,
+    /// 全部像素占用的内存（字节），缓存按它记账。
+    pub bytes: usize,
+    /// 解码器报出的格式名与附注：编辑之后尺寸变了，要用它们重新写 `info`。
+    format: &'static str,
+    note: Option<String>,
+    /// 文件自带的 EXIF 与 ICC 配置文件；编辑不会动它，另存为与转换时写回去。
+    pub meta: Arc<Metadata>,
+    /// 这张图若是一个 JPEG 文件只经过旋转、翻转得来的，这里记着怎么回头无损地重做它（见 [`Origin`]）。
+    pub origin: Option<Origin>,
+}
+
+impl Picture {
+    pub fn load(src: &Source) -> Result<Picture, String> {
+        // 先记下文件的样子再读：读的过程中文件若被改了，对不上，就不会拿旧的来源去无损保存
+        let stamp = stamp_of(src);
+        let decoded = src.decode()?;
+        let origin = decoded
+            .jpeg_orientation
+            .and_then(|orientation| Origin::new(src, stamp, orientation));
+        let mut pic = Picture::from_decoded(decoded);
+        pic.origin = origin;
+        Ok(pic)
+    }
+
+    pub fn from_decoded(d: Decoded) -> Picture {
+        Picture::build(d.frames, d.format, d.note, Arc::new(d.meta), false)
+    }
+
+    fn build(
+        frames: Vec<codec::Frame>,
+        format: &'static str,
+        note: Option<String>,
+        meta: Arc<Metadata>,
+        edited: bool,
+    ) -> Picture {
+        let first = &frames[0].bmp;
+        let (w, h) = (first.w, first.h);
+        let mut info = format!("{format} {w}×{h}");
+        if frames.len() > 1 {
+            info.push_str(&format!(" · {} 帧", frames.len()));
+        }
+        if let Some(note) = &note {
+            info.push_str(&format!(" · {note}"));
+        }
+        if edited {
+            info.push_str(" · 已编辑");
+        }
+        let frames: Vec<PicFrame> = frames
+            .into_iter()
+            .map(|f| PicFrame {
+                pyr: Pyramid::new(f.bmp),
+                delay: f.delay,
+            })
+            .collect();
+        let bytes = frames.iter().map(|f| f.pyr.bytes()).sum();
+        Picture {
+            frames,
+            w: w as f64,
+            h: h as f64,
+            info,
+            bytes,
+            format,
+            note,
+            meta,
+            origin: None,
+        }
+    }
+
+    /// 对每一帧做同一个变换，得到一张新的（已编辑的）图像；自身不变。
+    pub fn map_frames(&self, f: impl Fn(&Bitmap) -> Bitmap) -> Picture {
+        let frames = self
+            .frames
+            .iter()
+            .map(|fr| codec::Frame {
+                bmp: f(fr.pyr.base()),
+                delay: fr.delay,
+            })
+            .collect();
+        Picture::build(
+            frames,
+            self.format,
+            self.note.clone(),
+            self.meta.clone(),
+            true,
+        )
+    }
+
+    pub fn size(&self) -> (f64, f64) {
+        (self.w, self.h)
+    }
+
+    pub fn animated(&self) -> bool {
+        self.frames.len() > 1
+    }
+
+    /// 有哪一帧带透明：存成不支持透明的格式时，这些地方会被垫上背景色。
+    pub fn translucent(&self) -> bool {
+        self.frames.iter().any(|f| !f.pyr.base().opaque)
+    }
+}
+
+#[cfg(test)]
+pub fn blank(w: usize, h: usize) -> Picture {
+    Picture::from_decoded(Decoded::of(
+        vec![codec::Frame {
+            bmp: Bitmap::from_argb(w, h, vec![0xFF808080; w * h], true),
+            delay: Duration::ZERO,
+        }],
+        "TEST",
+        None,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn info_lists_format_size_frames_and_note() {
+        let p = blank(30, 20);
+        assert_eq!(p.info, "TEST 30×20");
+        assert_eq!(p.size(), (30.0, 20.0));
+        assert!(!p.animated());
+
+        let frame = || codec::Frame {
+            bmp: Bitmap::from_argb(2, 2, vec![0xFF000000; 4], true),
+            delay: Duration::from_millis(50),
+        };
+        let p = Picture::from_decoded(Decoded::of(
+            vec![frame(), frame(), frame()],
+            "GIF",
+            Some("被截断".into()),
+        ));
+        assert_eq!(p.info, "GIF 2×2 · 3 帧 · 被截断");
+        assert!(p.animated());
+        assert!(p.bytes >= 3 * 2 * 2 * 4);
+    }
+
+    #[test]
+    fn mapping_frames_gives_a_new_edited_picture_and_leaves_the_original() {
+        let frame = |argb: u32| codec::Frame {
+            bmp: Bitmap::from_argb(4, 2, vec![argb; 8], true),
+            delay: Duration::from_millis(30),
+        };
+        let original = Picture::from_decoded(Decoded::of(
+            vec![frame(0xFF11_2233), frame(0xFF44_5566)],
+            "GIF",
+            Some("被截断".into()),
+        ));
+        let rotated = original.map_frames(|b| b.rotated_cw());
+        // 每一帧都转了，尺寸互换，时长保留
+        assert_eq!((rotated.w, rotated.h), (2.0, 4.0));
+        assert_eq!(rotated.frames.len(), 2);
+        assert_eq!(rotated.frames[1].delay, Duration::from_millis(30));
+        assert_eq!(rotated.frames[1].pyr.base().px[0], 0xFF44_5566);
+        // 说明按新尺寸重写，并标明已编辑；原图纹丝不动
+        assert_eq!(rotated.info, "GIF 2×4 · 2 帧 · 被截断 · 已编辑");
+        assert_eq!(original.info, "GIF 4×2 · 2 帧 · 被截断");
+        assert_eq!((original.w, original.h), (4.0, 2.0));
+        // 再编辑一次不会重复写“已编辑”
+        assert_eq!(
+            rotated.map_frames(|b| b.flipped_h()).info,
+            "GIF 2×4 · 2 帧 · 被截断 · 已编辑"
+        );
+    }
+
+    #[test]
+    fn bytes_cover_the_whole_pyramid() {
+        let p = blank(400, 300);
+        let base = 400 * 300 * 4;
+        assert!(p.bytes > base && p.bytes < base * 3 / 2, "{}", p.bytes);
+    }
+}

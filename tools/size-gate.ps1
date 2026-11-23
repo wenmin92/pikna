@@ -38,7 +38,7 @@ if (-not $NoBuild) {
     if ($LASTEXITCODE -ne 0) { throw 'cargo build --release failed' }
 }
 
-$name = if ($env:OS -eq 'Windows_NT') { 'imago.exe' } else { 'imago' }
+$name = if ($env:OS -eq 'Windows_NT') { 'pikna.exe' } else { 'pikna' }
 $exe = Join-Path $root (Join-Path 'target' (Join-Path 'release' $name))
 if (-not (Test-Path $exe)) { throw "binary not found: $exe" }
 

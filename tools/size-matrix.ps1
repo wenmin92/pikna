@@ -24,11 +24,11 @@ $combos = @(
     @{ Name = "all (default)";     Features = "gif,webp,legacy,tiff,jxl,raw,rar,sevenz" }
 )
 
-$exe = Join-Path $TargetDir "release\imago.exe"
+$exe = Join-Path $TargetDir "release\pikna.exe"
 $base = 0
 $rows = @()
 foreach ($c in $combos) {
-    $args = @("build", "--release", "-p", "imago", "--no-default-features", "--target-dir", $TargetDir)
+    $args = @("build", "--release", "-p", "pikna", "--no-default-features", "--target-dir", $TargetDir)
     if ($c.Features) { $args += @("--features", $c.Features) }
     & cargo @args 2>&1 | Out-Null
     if ($LASTEXITCODE -ne 0) {

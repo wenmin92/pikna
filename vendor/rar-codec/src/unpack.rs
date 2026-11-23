@@ -89,7 +89,7 @@ pub fn unpack(data: &[u8], unpacked_size: Option<u64>, dict_size: u64) -> Result
     u.finish()
 }
 
-/// imago patch: smallest and largest window this decoder will allocate.
+/// pikna patch: smallest and largest window this decoder will allocate.
 const MIN_WINDOW: u64 = 64 * 1024;
 const MAX_WINDOW: u64 = 1 << 30;
 
@@ -122,7 +122,7 @@ pub struct Unpacker {
 impl Unpacker {
     /// A decompressor with a `dict_size`-byte window.
     ///
-    /// imago patch: the window is sized from the header's dictionary size,
+    /// pikna patch: the window is sized from the header's dictionary size,
     /// which is untrusted input, so it is no longer allocated blindly.
     /// Nothing can be referenced from further back than the bytes that will
     /// ever pass through the window, so when the total output is known
@@ -724,7 +724,7 @@ fn run_filter(f: &FilterInfo, region: &[u8]) -> Result<Vec<u8>> {
 mod tests {
     use super::*;
 
-    /// imago patch: the window follows the data, not the header's dictionary size.
+    /// pikna patch: the window follows the data, not the header's dictionary size.
     #[test]
     fn window_shrinks_to_the_output_and_huge_dictionaries_are_refused() {
         // 1 GiB dictionary, 1000 bytes of output: the minimum window is enough

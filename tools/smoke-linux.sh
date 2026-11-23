@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Smoke test of the built binary on Linux / BSD.
 #
-#   tools/smoke-linux.sh [path/to/imago]        (default: target/release/imago)
+#   tools/smoke-linux.sh [path/to/pikna]        (default: target/release/pikna)
 #
 # - `register` / `unregister` round-trip with XDG_DATA_HOME / XDG_CONFIG_HOME pointed at a temp
 #   directory (the real home is never touched). The default-programs list must come back byte for byte.
-# - If Xvfb, xdotool and xprop are installed: the window opens, its class is "imago" and it has an icon.
+# - If Xvfb, xdotool and xprop are installed: the window opens, its class is "pikna" and it has an icon.
 set -euo pipefail
 
-BIN=${1:-target/release/imago}
+BIN=${1:-target/release/pikna}
 [ -x "$BIN" ] || { echo "binary not found: $BIN" >&2; exit 1; }
 BIN=$(readlink -f "$BIN")
 
@@ -32,14 +32,14 @@ expect() { # expect "description" command...
 }
 
 # 1. starts, and says what it is
-expect "--version answers" bash -c "'$BIN' --version | grep -q imago"
+expect "--version answers" bash -c "'$BIN' --version | grep -q pikna"
 
 # 2. register / unregister
 export XDG_DATA_HOME="$tmp/data" XDG_CONFIG_HOME="$tmp/config"
 mkdir -p "$XDG_CONFIG_HOME"
 list="$XDG_CONFIG_HOME/mimeapps.list"
-desktop="$XDG_DATA_HOME/applications/imago.desktop"
-icon="$XDG_DATA_HOME/icons/hicolor/256x256/apps/imago.png"
+desktop="$XDG_DATA_HOME/applications/pikna.desktop"
+icon="$XDG_DATA_HOME/icons/hicolor/256x256/apps/pikna.png"
 printf '# mine\n[Default Applications]\nimage/png=eog.desktop;\ntext/plain=gedit.desktop;\n' >"$list"
 cp "$list" "$tmp/original.list"
 
@@ -47,14 +47,14 @@ expect "register succeeds" "$BIN" register
 expect "desktop entry written" test -f "$desktop"
 expect "icon written" test -s "$icon"
 expect "desktop entry names this binary" grep -q "^TryExec=$BIN\$" "$desktop"
-expect "imago goes in front of the previous default" grep -qx 'image/png=imago.desktop;eog.desktop;' "$list"
+expect "pikna goes in front of the previous default" grep -qx 'image/png=pikna.desktop;eog.desktop;' "$list"
 expect "unrelated defaults are untouched" grep -qx 'text/plain=gedit.desktop;' "$list"
 if command -v desktop-file-validate >/dev/null 2>&1; then
   expect "desktop-file-validate accepts the entry" desktop-file-validate "$desktop"
 fi
 if command -v gio >/dev/null 2>&1; then
-  expect "gio sees imago as the default for image/png" \
-    bash -c "gio mime image/png 2>/dev/null | grep -q 'imago.desktop'"
+  expect "gio sees pikna as the default for image/png" \
+    bash -c "gio mime image/png 2>/dev/null | grep -q 'pikna.desktop'"
 fi
 expect "registering twice is fine" "$BIN" register
 expect "unregister succeeds" "$BIN" unregister
@@ -83,7 +83,7 @@ if command -v Xvfb >/dev/null 2>&1 && command -v xdotool >/dev/null 2>&1 && comm
   done
   if [ -n "$wid" ]; then
     ok "the window opens"
-    expect "window class is imago" bash -c "xprop -id $wid WM_CLASS | grep -q '\"imago\", \"imago\"'"
+    expect "window class is pikna" bash -c "xprop -id $wid WM_CLASS | grep -q '\"pikna\", \"pikna\"'"
     # xprop cuts long properties short unless told otherwise
     expect "window has a 256x256 icon" bash -c "xprop -len 4000000 -id $wid _NET_WM_ICON | grep -q '256 x 256'"
   else

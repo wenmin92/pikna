@@ -1,0 +1,165 @@
+use std::process::Command;
+use std::time::Duration;
+
+use super::*;
+
+/// 一个会失败退出的命令、一个迟迟不退出的命令（各平台各自的写法）。
+fn failing() -> Command {
+    let mut c = Command::new(if cfg!(windows) { "cmd" } else { "sh" });
+    c.args(if cfg!(windows) {
+        ["/c", "exit 3"]
+    } else {
+        ["-c", "exit 3"]
+    });
+    c
+}
+
+fn lingering() -> Command {
+    if cfg!(windows) {
+        let mut c = Command::new("ping");
+        c.args(["-n", "6", "127.0.0.1"]);
+        c
+    } else {
+        let mut c = Command::new("sleep");
+        c.arg("5");
+        c
+    }
+}
+
+/// 往错误输出里说一句话（前面还有空行）再失败的命令。
+fn complaining() -> Command {
+    let mut c = Command::new(if cfg!(windows) { "cmd" } else { "sh" });
+    c.args(if cfg!(windows) {
+        ["/c", "echo. 1>&2 & echo no printer 1>&2 & exit 3"]
+    } else {
+        ["-c", "echo >&2; echo no printer >&2; exit 3"]
+    });
+    c
+}
+
+fn succeeding() -> Command {
+    let mut c = Command::new(if cfg!(windows) { "cmd" } else { "sh" });
+    c.args(if cfg!(windows) {
+        ["/c", "exit 0"]
+    } else {
+        ["-c", "exit 0"]
+    });
+    c
+}
+
+/// 往标准输出打一行 hello 再成功退出的命令。
+fn printing() -> Command {
+    let mut c = Command::new(if cfg!(windows) { "cmd" } else { "sh" });
+    c.args(if cfg!(windows) {
+        ["/c", "echo hello"]
+    } else {
+        ["-c", "echo hello"]
+    });
+    c
+}
+
+#[test]
+fn running_a_tool_reports_missing_failed_and_stuck_programs() {
+    let secs = |n| Duration::from_secs(n);
+    let err = run_with_input(
+        &mut Command::new("pikna-no-such-external-tool"),
+        b"x",
+        secs(1),
+    )
+    .unwrap_err();
+    assert!(err.contains("pikna-no-such-external-tool"), "{err}");
+
+    let err = run_with_input(&mut failing(), b"x", secs(5)).unwrap_err();
+    assert!(err.contains("没有成功"), "{err}");
+
+    let started = std::time::Instant::now();
+    let err = run_with_input(&mut lingering(), b"", Duration::from_millis(200)).unwrap_err();
+    assert!(err.contains("迟迟"), "{err}");
+    assert!(started.elapsed() < secs(4), "到点就该杀掉它");
+}
+
+#[test]
+fn a_failed_tool_can_say_why_in_its_own_words() {
+    let secs = Duration::from_secs(5);
+    let err = run_explaining(&mut complaining(), secs).unwrap_err();
+    assert!(err.contains("没有成功"), "{err}");
+    assert!(
+        err.ends_with("：no printer"),
+        "空行跳过，说了什么就带什么：{err}"
+    );
+
+    // 什么也没说就失败了：只有退出状态
+    let err = run_explaining(&mut failing(), secs).unwrap_err();
+    assert!(err.contains("没有成功") && !err.contains('：'), "{err}");
+
+    // 成功了不吭声；找不到、卡住的程序与平常一样报
+    assert_eq!(run_explaining(&mut succeeding(), secs), Ok(()));
+    let err = run_explaining(&mut Command::new("pikna-no-such-external-tool"), secs).unwrap_err();
+    assert!(err.contains("无法启动"), "{err}");
+    let err = run_explaining(&mut lingering(), Duration::from_millis(200)).unwrap_err();
+    assert!(err.contains("迟迟"), "{err}");
+}
+
+#[test]
+fn what_a_tool_prints_is_collected_up_to_the_limit() {
+    let secs = Duration::from_secs(5);
+    let out = run_capture(&mut printing(), secs, 1000).unwrap().unwrap();
+    assert_eq!(String::from_utf8_lossy(&out).trim(), "hello");
+    // 只留开头 `limit` 个字节，多出来的照读不误，程序照样正常结束
+    assert_eq!(
+        run_capture(&mut printing(), secs, 3),
+        Ok(Some(b"hel".to_vec()))
+    );
+    assert_eq!(run_capture(&mut printing(), secs, 0), Ok(Some(Vec::new())));
+}
+
+#[test]
+fn a_tool_that_fails_has_no_output_but_a_missing_or_stuck_one_is_an_error() {
+    let secs = Duration::from_secs(5);
+    // 失败退出（读剪贴板的程序在里面没有文字时就这样）：没有东西，但不算出错
+    assert_eq!(run_capture(&mut failing(), secs, 100), Ok(None));
+    let err = run_capture(&mut Command::new("pikna-no-such-external-tool"), secs, 100).unwrap_err();
+    assert!(err.contains("无法启动"), "{err}");
+    let started = std::time::Instant::now();
+    let err = run_capture(&mut lingering(), Duration::from_millis(200), 100).unwrap_err();
+    assert!(err.contains("迟迟"), "{err}");
+    assert!(started.elapsed() < secs, "到点就该杀掉它");
+}
+
+#[test]
+fn the_ordinary_runner_does_not_collect_what_a_tool_says() {
+    let err = run_with_input(&mut complaining(), b"", Duration::from_secs(5)).unwrap_err();
+    assert!(
+        err.contains("没有成功") && !err.contains("no printer"),
+        "{err}"
+    );
+}
+
+#[test]
+fn only_the_first_line_that_says_something_is_kept_and_it_is_kept_short() {
+    assert_eq!(first_line(""), None);
+    assert_eq!(first_line(" \r\n\t\n"), None);
+    assert_eq!(
+        first_line("\n  lp: no default destination \nsecond line\n"),
+        Some("lp: no default destination".to_string())
+    );
+    let long = "x".repeat(REASON_CHARS * 3);
+    assert_eq!(
+        first_line(&long).map(|s| s.chars().count()),
+        Some(REASON_CHARS)
+    );
+    // 按字截断，不会切坏汉字
+    let han = "错".repeat(REASON_CHARS + 5);
+    assert_eq!(first_line(&han), Some("错".repeat(REASON_CHARS)));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_data_reaches_the_tools_standard_input() {
+    let out = std::env::temp_dir().join(format!("pikna-runner-test-{}", std::process::id()));
+    let mut cmd = Command::new("sh");
+    cmd.arg("-c").arg(format!("cat > '{}'", out.display()));
+    run_with_input(&mut cmd, b"PNG bytes here", Duration::from_secs(5)).unwrap();
+    assert_eq!(std::fs::read(&out).unwrap(), b"PNG bytes here");
+    let _ = std::fs::remove_file(&out);
+}

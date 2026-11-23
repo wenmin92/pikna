@@ -1,0 +1,600 @@
+//! 程序自己记的状态：关掉再打开还想留着的小事（信息条开关、转换面板上次的选项）。
+//!
+//! 和用户写的 `config.toml` 分开存：状态每次变动都要重写整个文件，用户的注释与排版会被冲掉，
+//! 所以程序只写这一份，从不动 `config.toml`。读的时候宽松：不认识的、类型不对的、越界的
+//! 一律当没写，用默认值，不报错——状态文件坏了不该吓到人。
+
+use std::path::PathBuf;
+
+use super::toml::{self, Value};
+use crate::encode::{Options, PngLevel, Sampling};
+use crate::folder::{Order, SortKey};
+
+/// PNG、GIF、BMP 的几项选项（颜色数、抖动、PNG 压缩力度）：另存为与批量转换两个面板各记一份。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ColorPrefs {
+    /// 颜色数的上限，2..=256；0 是不限（见 [`Options::colors`]）。
+    pub colors: u16,
+    /// 减色时用抖动。
+    pub dither: bool,
+    /// PNG 的压缩力度。
+    pub png_level: PngLevel,
+}
+
+impl Default for ColorPrefs {
+    fn default() -> Self {
+        let defaults = Options::default();
+        Self {
+            colors: 0,
+            dither: defaults.dither,
+            png_level: defaults.png_level,
+        }
+    }
+}
+
+impl ColorPrefs {
+    /// 颜色数能填的最大值：索引色图像最多 256 项。
+    pub const MAX_COLORS: u16 = 256;
+
+    /// 套到编码参数上。
+    pub fn apply(&self, opts: &mut Options) {
+        opts.colors = (self.colors >= 2).then_some(self.colors.min(Self::MAX_COLORS));
+        opts.dither = self.dither;
+        opts.png_level = self.png_level;
+    }
+
+    /// 读一张表里写的；缺的、类型不对的、不认识的保持原样。小于 2 的颜色数当作不限。
+    fn read(&mut self, table: &toml::Table) {
+        if let Some(Value::Int(n)) = get(table, "colors") {
+            self.colors = if n >= 2 {
+                n.min(i64::from(Self::MAX_COLORS)) as u16
+            } else {
+                0
+            };
+        }
+        if let Some(Value::Bool(on)) = get(table, "dither") {
+            self.dither = on;
+        }
+        if let Some(Value::Str(text)) = get(table, "png_level") {
+            if let Some(level) = PngLevel::parse(&text) {
+                self.png_level = level;
+            }
+        }
+    }
+
+    fn write(&self, out: &mut String) {
+        put(out, "colors", Value::Int(i64::from(self.colors)));
+        put(out, "dither", Value::Bool(self.dither));
+        put(
+            out,
+            "png_level",
+            Value::Str(self.png_level.key().to_string()),
+        );
+    }
+}
+
+/// JPEG 压缩的几项选项（质量以外）：另存为与批量转换两个面板各记一份。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct JpegPrefs {
+    /// 色度采样。
+    pub sampling: Sampling,
+    /// 渐进式。
+    pub progressive: bool,
+    /// 文件大小的上限，单位 KB（1 KB = 1024 字节）；0 是不限。
+    pub max_kb: u32,
+}
+
+impl Default for JpegPrefs {
+    fn default() -> Self {
+        let defaults = Options::default();
+        Self {
+            sampling: defaults.jpeg_sampling,
+            progressive: defaults.jpeg_progressive,
+            max_kb: 0,
+        }
+    }
+}
+
+impl JpegPrefs {
+    /// 大小上限（KB）能填的最大值：再大的数也没意义，别让坏文件塞进来离谱的值。
+    pub const MAX_KB: u32 = 1_000_000;
+
+    /// 套到编码参数上。
+    pub fn apply(&self, opts: &mut Options) {
+        opts.jpeg_sampling = self.sampling;
+        opts.jpeg_progressive = self.progressive;
+        opts.jpeg_max_bytes = (self.max_kb > 0).then(|| u64::from(self.max_kb) * 1024);
+    }
+
+    /// 读一张表里写的；缺的、类型不对的、不认识的保持原样。
+    fn read(&mut self, table: &toml::Table) {
+        if let Some(Value::Str(text)) = get(table, "sampling") {
+            if let Some(sampling) = Sampling::parse(&text) {
+                self.sampling = sampling;
+            }
+        }
+        if let Some(Value::Bool(on)) = get(table, "progressive") {
+            self.progressive = on;
+        }
+        if let Some(Value::Int(kb)) = get(table, "max_kb") {
+            self.max_kb = kb.clamp(0, i64::from(Self::MAX_KB)) as u32;
+        }
+    }
+
+    fn write(&self, out: &mut String) {
+        put(out, "sampling", Value::Str(self.sampling.key().to_string()));
+        put(out, "progressive", Value::Bool(self.progressive));
+        put(out, "max_kb", Value::Int(i64::from(self.max_kb)));
+    }
+}
+
+/// 转换面板上次用的选项。
+///
+/// 重名时怎么办（改名、覆盖、跳过）故意不记：下一次不小心带着“覆盖”去转，是会丢文件的。
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConvertPrefs {
+    /// 输出格式的扩展名（`jpg`、`png`……）；`None` 是“原格式”。
+    pub format: Option<String>,
+    pub quality: u8,
+    pub jpeg: JpegPrefs,
+    pub colors: ColorPrefs,
+    pub shrink: bool,
+    /// “缩小大图”时的最长边。
+    pub limit: u32,
+    pub keep_metadata: bool,
+    /// 输出到指定文件夹（`folder`），而不是各图像旁边。
+    pub to_folder: bool,
+    pub folder: Option<PathBuf>,
+}
+
+impl Default for ConvertPrefs {
+    fn default() -> Self {
+        Self {
+            format: None,
+            quality: Options::default().jpeg_quality,
+            jpeg: JpegPrefs::default(),
+            colors: ColorPrefs::default(),
+            shrink: false,
+            limit: 2048,
+            keep_metadata: true,
+            to_folder: false,
+            folder: None,
+        }
+    }
+}
+
+/// 另存为面板上次用的选项。
+///
+/// 格式故意不记：每张图默认存成它自己的格式，比沿用上一张存的格式更合情理。
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExportPrefs {
+    pub quality: u8,
+    pub jpeg: JpegPrefs,
+    pub colors: ColorPrefs,
+    pub keep_metadata: bool,
+    /// 在画面上预览压缩之后的样子。
+    pub preview: bool,
+    /// JPEG 只旋转、翻转时不重新压缩（面板上只有这样的图才有这一项）。
+    pub lossless: bool,
+}
+
+impl Default for ExportPrefs {
+    fn default() -> Self {
+        Self {
+            quality: Options::default().jpeg_quality,
+            jpeg: JpegPrefs::default(),
+            colors: ColorPrefs::default(),
+            keep_metadata: true,
+            preview: true,
+            lossless: true,
+        }
+    }
+}
+
+/// 全部要记的状态。
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct State {
+    /// 常驻信息条开着。
+    pub info: bool,
+    /// 翻页的顺序：按什么排、倒不倒序。
+    pub sort: Order,
+    pub convert: ConvertPrefs,
+    pub export: ExportPrefs,
+}
+
+/// 最长边的上限：再大的数也没意义，别让坏文件塞进来离谱的值。
+const MAX_LIMIT: i64 = 1_000_000;
+
+/// 表里 `key` 的值。
+fn get(table: &toml::Table, key: &str) -> Option<Value> {
+    table.get(key).map(|e| e.value.clone())
+}
+
+impl State {
+    /// 读一份状态文本；读不懂的部分用默认值。
+    pub fn parse(text: &str) -> State {
+        let doc = toml::parse(text);
+        let mut state = State::default();
+        if let Some(Value::Bool(b)) = get(doc.root(), "info") {
+            state.info = b;
+        }
+        if let Some(Value::Str(text)) = get(doc.root(), "sort") {
+            if let Some(key) = SortKey::parse(&text) {
+                state.sort.key = key;
+            }
+        }
+        if let Some(Value::Bool(b)) = get(doc.root(), "sort_reverse") {
+            state.sort.reverse = b;
+        }
+        if let Some(t) = doc.table("convert") {
+            let c = &mut state.convert;
+            if let Some(Value::Str(f)) = get(t, "format") {
+                c.format = Some(f).filter(|f| !f.is_empty());
+            }
+            if let Some(Value::Int(q)) = get(t, "quality") {
+                c.quality = q.clamp(1, 100) as u8;
+            }
+            c.jpeg.read(t);
+            c.colors.read(t);
+            if let Some(Value::Bool(b)) = get(t, "shrink") {
+                c.shrink = b;
+            }
+            if let Some(Value::Int(n)) = get(t, "limit") {
+                c.limit = n.clamp(1, MAX_LIMIT) as u32;
+            }
+            if let Some(Value::Bool(b)) = get(t, "keep_metadata") {
+                c.keep_metadata = b;
+            }
+            if let Some(Value::Bool(b)) = get(t, "to_folder") {
+                c.to_folder = b;
+            }
+            if let Some(Value::Str(p)) = get(t, "folder") {
+                c.folder = Some(PathBuf::from(p)).filter(|p| !p.as_os_str().is_empty());
+            }
+        }
+        if let Some(t) = doc.table("export") {
+            let e = &mut state.export;
+            if let Some(Value::Int(q)) = get(t, "quality") {
+                e.quality = q.clamp(1, 100) as u8;
+            }
+            e.jpeg.read(t);
+            e.colors.read(t);
+            if let Some(Value::Bool(b)) = get(t, "keep_metadata") {
+                e.keep_metadata = b;
+            }
+            if let Some(Value::Bool(b)) = get(t, "preview") {
+                e.preview = b;
+            }
+            if let Some(Value::Bool(b)) = get(t, "lossless") {
+                e.lossless = b;
+            }
+        }
+        state
+    }
+
+    /// 写成文本。
+    pub fn render(&self) -> String {
+        let mut out = String::from("# pikna 自己记的状态，不用手改；要改设置请编辑 config.toml\n");
+        put(&mut out, "info", Value::Bool(self.info));
+        put(
+            &mut out,
+            "sort",
+            Value::Str(self.sort.key.key().to_string()),
+        );
+        put(&mut out, "sort_reverse", Value::Bool(self.sort.reverse));
+        out.push_str("\n[convert]\n");
+        let c = &self.convert;
+        if let Some(format) = &c.format {
+            put(&mut out, "format", Value::Str(format.clone()));
+        }
+        put(&mut out, "quality", Value::Int(i64::from(c.quality)));
+        c.jpeg.write(&mut out);
+        c.colors.write(&mut out);
+        put(&mut out, "shrink", Value::Bool(c.shrink));
+        put(&mut out, "limit", Value::Int(i64::from(c.limit)));
+        put(&mut out, "keep_metadata", Value::Bool(c.keep_metadata));
+        put(&mut out, "to_folder", Value::Bool(c.to_folder));
+        if let Some(folder) = &c.folder {
+            put(
+                &mut out,
+                "folder",
+                Value::Str(folder.to_string_lossy().into_owned()),
+            );
+        }
+        out.push_str("\n[export]\n");
+        let e = &self.export;
+        put(&mut out, "quality", Value::Int(i64::from(e.quality)));
+        e.jpeg.write(&mut out);
+        e.colors.write(&mut out);
+        put(&mut out, "keep_metadata", Value::Bool(e.keep_metadata));
+        put(&mut out, "preview", Value::Bool(e.preview));
+        put(&mut out, "lossless", Value::Bool(e.lossless));
+        out
+    }
+}
+
+/// 写一行 `键 = 值`。
+fn put(out: &mut String, key: &str, value: Value) {
+    out.push_str(&format!("{key} = {}\n", value.render()));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_default_state_survives_a_round_trip() {
+        let state = State::default();
+        assert_eq!(State::parse(&state.render()), state);
+    }
+
+    #[test]
+    fn a_full_state_survives_a_round_trip() {
+        let state = State {
+            info: true,
+            sort: Order {
+                key: SortKey::Modified,
+                reverse: true,
+            },
+            convert: ConvertPrefs {
+                format: Some("webp".into()),
+                quality: 73,
+                jpeg: JpegPrefs {
+                    sampling: Sampling::Half,
+                    progressive: true,
+                    max_kb: 300,
+                },
+                colors: ColorPrefs {
+                    colors: 48,
+                    dither: true,
+                    png_level: PngLevel::Best,
+                },
+                shrink: true,
+                limit: 1920,
+                keep_metadata: false,
+                to_folder: true,
+                folder: Some(PathBuf::from(r"D:\输出 目录\小图")),
+            },
+            export: ExportPrefs {
+                quality: 64,
+                jpeg: JpegPrefs {
+                    sampling: Sampling::Full,
+                    progressive: true,
+                    max_kb: 1_000_000,
+                },
+                colors: ColorPrefs {
+                    colors: 256,
+                    dither: false,
+                    png_level: PngLevel::Fast,
+                },
+                keep_metadata: false,
+                preview: false,
+                lossless: false,
+            },
+        };
+        assert_eq!(State::parse(&state.render()), state);
+    }
+
+    #[test]
+    fn jpeg_options_are_remembered_per_panel_and_default_to_the_plain_encoder() {
+        let defaults = JpegPrefs::default();
+        assert_eq!(defaults.sampling, Sampling::Auto);
+        assert!(!defaults.progressive);
+        assert_eq!(defaults.max_kb, 0, "默认不限大小");
+        let state = State::parse(
+            "[convert]\nsampling = \"420\"\nprogressive = true\nmax_kb = 150\n\
+             [export]\nsampling = \"4:4:4\"\nmax_kb = 80\n",
+        );
+        let (c, e) = (state.convert.jpeg, state.export.jpeg);
+        assert_eq!(
+            (c.sampling, c.progressive, c.max_kb),
+            (Sampling::Quarter, true, 150)
+        );
+        // 写法宽松：带冒号也认；没写的项照默认
+        assert_eq!(
+            (e.sampling, e.progressive, e.max_kb),
+            (Sampling::Full, false, 80)
+        );
+        // 老版本写下的状态里没有这几项：全按默认
+        let old = State::parse("[export]\nquality = 80\n[convert]\nquality = 60\n");
+        assert_eq!(old.export.jpeg, defaults);
+        assert_eq!(old.convert.jpeg, defaults);
+    }
+
+    #[test]
+    fn bad_jpeg_options_fall_back_one_by_one_and_the_size_limit_is_clamped() {
+        let state = State::parse(
+            "[export]\nsampling = \"411\"\nprogressive = \"yes\"\nmax_kb = -5\n\
+             [convert]\nsampling = 7\nmax_kb = 99999999999\nprogressive = true\n",
+        );
+        assert_eq!(state.export.jpeg, JpegPrefs::default());
+        assert_eq!(state.convert.jpeg.sampling, Sampling::Auto);
+        assert_eq!(state.convert.jpeg.max_kb, JpegPrefs::MAX_KB);
+        assert!(state.convert.jpeg.progressive, "好的那一项照常采用");
+    }
+
+    #[test]
+    fn jpeg_prefs_turn_into_encoder_options() {
+        let mut opts = Options::default();
+        JpegPrefs::default().apply(&mut opts);
+        assert_eq!(opts, Options::default(), "默认的选项不改变编码参数");
+        let prefs = JpegPrefs {
+            sampling: Sampling::Quarter,
+            progressive: true,
+            max_kb: 200,
+        };
+        prefs.apply(&mut opts);
+        assert_eq!(opts.jpeg_sampling, Sampling::Quarter);
+        assert!(opts.jpeg_progressive);
+        assert_eq!(opts.jpeg_max_bytes, Some(200 * 1024));
+        // 取消上限：回到不限
+        JpegPrefs { max_kb: 0, ..prefs }.apply(&mut opts);
+        assert_eq!(opts.jpeg_max_bytes, None);
+    }
+
+    #[test]
+    fn colour_options_are_remembered_per_panel_and_default_to_no_reduction() {
+        let defaults = ColorPrefs::default();
+        assert_eq!(defaults.colors, 0, "默认不减色");
+        assert!(!defaults.dither);
+        assert_eq!(defaults.png_level, PngLevel::Normal);
+        let state = State::parse(
+            "[convert]\ncolors = 64\ndither = true\npng_level = \"best\"\n\
+             [export]\ncolors = 16\npng_level = \"快速\"\n",
+        );
+        assert_eq!(
+            state.convert.colors,
+            ColorPrefs {
+                colors: 64,
+                dither: true,
+                png_level: PngLevel::Best
+            }
+        );
+        // 写法宽松：中文的档位名也认；没写的项照默认
+        assert_eq!(
+            state.export.colors,
+            ColorPrefs {
+                colors: 16,
+                dither: false,
+                png_level: PngLevel::Fast
+            }
+        );
+        // 老版本写下的状态里没有这几项：全按默认
+        let old = State::parse("[export]\nquality = 80\n[convert]\nquality = 60\n");
+        assert_eq!(old.export.colors, defaults);
+        assert_eq!(old.convert.colors, defaults);
+    }
+
+    #[test]
+    fn bad_colour_options_fall_back_one_by_one_and_the_count_is_clamped() {
+        let state = State::parse(
+            "[export]\ncolors = \"many\"\ndither = 1\npng_level = \"ultra\"\n\
+             [convert]\ncolors = 99999\ndither = true\npng_level = 3\n",
+        );
+        assert_eq!(state.export.colors, ColorPrefs::default());
+        assert_eq!(state.convert.colors.colors, 256, "太大的压到 256");
+        assert!(state.convert.colors.dither, "好的那一项照常采用");
+        assert_eq!(state.convert.colors.png_level, PngLevel::Normal);
+        // 0、1、负数都是“不限”
+        for text in ["0", "1", "-7"] {
+            let state = State::parse(&format!("[export]\ncolors = {text}\n"));
+            assert_eq!(state.export.colors.colors, 0, "colors = {text}");
+        }
+        assert_eq!(
+            State::parse("[export]\ncolors = 2\n").export.colors.colors,
+            2
+        );
+    }
+
+    #[test]
+    fn colour_prefs_turn_into_encoder_options() {
+        let mut opts = Options::default();
+        ColorPrefs::default().apply(&mut opts);
+        assert_eq!(opts, Options::default(), "默认的选项不改变编码参数");
+        let prefs = ColorPrefs {
+            colors: 32,
+            dither: true,
+            png_level: PngLevel::Best,
+        };
+        prefs.apply(&mut opts);
+        assert_eq!(opts.colors, Some(32));
+        assert!(opts.dither);
+        assert_eq!(opts.png_level, PngLevel::Best);
+        // 取消限制：回到不限
+        ColorPrefs { colors: 0, ..prefs }.apply(&mut opts);
+        assert_eq!(opts.colors, None);
+        // 手改出来的离谱值也不会越过 256
+        ColorPrefs {
+            colors: 5000,
+            ..prefs
+        }
+        .apply(&mut opts);
+        assert_eq!(opts.colors, Some(256));
+    }
+
+    #[test]
+    fn export_prefs_are_read_clamped_and_fall_back_one_by_one() {
+        let state = State::parse("[export]\nquality = 900\nkeep_metadata = false\npreview = 3\n");
+        assert_eq!(state.export.quality, 100);
+        assert!(!state.export.keep_metadata);
+        assert_eq!(state.export.preview, ExportPrefs::default().preview);
+        // 老版本写下的状态里没有这一项：按默认（无损）来
+        assert!(state.export.lossless);
+        let state = State::parse("[export]\nlossless = false\n");
+        assert!(!state.export.lossless);
+        let state = State::parse("[export]\nquality = 0\n");
+        assert_eq!(state.export.quality, 1);
+        // 转换面板与另存为面板各记各的
+        let state = State::parse("[convert]\nquality = 30\n[export]\nquality = 80\n");
+        assert_eq!((state.convert.quality, state.export.quality), (30, 80));
+    }
+
+    #[test]
+    fn the_browsing_order_is_remembered_and_defaults_to_names_ascending() {
+        assert_eq!(State::default().sort, Order::default());
+        let state = State::parse("sort = \"size\"\nsort_reverse = true\n");
+        assert_eq!(
+            state.sort,
+            Order {
+                key: SortKey::Size,
+                reverse: true
+            }
+        );
+        // 写法宽松；老版本写下的状态里没有这两项：按默认
+        assert_eq!(
+            State::parse("sort = \"DATE\"\n").sort.key,
+            SortKey::Modified
+        );
+        assert_eq!(State::parse("info = true\n").sort, Order::default());
+    }
+
+    #[test]
+    fn a_bad_browsing_order_falls_back_one_by_one() {
+        let state = State::parse("sort = \"newest\"\nsort_reverse = true\n");
+        assert_eq!(state.sort.key, SortKey::Name, "不认识的依据当没写");
+        assert!(state.sort.reverse, "好的那一项照常采用");
+        let state = State::parse("sort = 3\nsort_reverse = \"yes\"\n");
+        assert_eq!(state.sort, Order::default());
+    }
+
+    #[test]
+    fn nothing_written_means_the_defaults() {
+        assert_eq!(State::parse(""), State::default());
+        assert_eq!(State::parse("# 只有注释\n"), State::default());
+    }
+
+    #[test]
+    fn bad_values_fall_back_one_by_one_without_spoiling_the_rest() {
+        let state = State::parse(
+            "info = \"yes\"\n[convert]\nquality = \"high\"\nlimit = 800\nshrink = 1\nformat = true\n",
+        );
+        let defaults = State::default();
+        assert_eq!(state.info, defaults.info);
+        assert_eq!(state.convert.quality, defaults.convert.quality);
+        assert_eq!(state.convert.shrink, defaults.convert.shrink);
+        assert_eq!(state.convert.format, defaults.convert.format);
+        assert_eq!(state.convert.limit, 800, "好的那一项照常采用");
+    }
+
+    #[test]
+    fn out_of_range_numbers_are_clamped() {
+        let state = State::parse("[convert]\nquality = 500\nlimit = -3\n");
+        assert_eq!(state.convert.quality, 100);
+        assert_eq!(state.convert.limit, 1);
+        let state = State::parse("[convert]\nquality = 0\nlimit = 99999999999\n");
+        assert_eq!(state.convert.quality, 1);
+        assert_eq!(state.convert.limit, MAX_LIMIT as u32);
+    }
+
+    #[test]
+    fn empty_strings_mean_not_set() {
+        let state = State::parse("[convert]\nformat = \"\"\nfolder = \"\"\n");
+        assert_eq!(state.convert.format, None);
+        assert_eq!(state.convert.folder, None);
+    }
+
+    #[test]
+    fn a_garbage_file_gives_the_defaults() {
+        assert_eq!(State::parse("}{ not toml at all \u{0} ["), State::default());
+    }
+}

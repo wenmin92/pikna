@@ -1,0 +1,116 @@
+//! 复制到剪贴板：图像（含还没保存的修改）或文件。
+//!
+//! 大图编码要几秒，所以放进剪贴板的整件事都在后台做，做完在信息条里说一声。
+
+use super::{App, DONE_FLASH, FAILED_FLASH};
+use crate::guard;
+use crate::jobs::Finished;
+use crate::platform::{self, clipboard};
+use crate::source::{self, Source};
+use crate::ui::form;
+use crate::ui::overlay::Tone;
+
+const COPYING: &str = "正在复制…";
+
+/// 面板里文字框用的系统剪贴板，只管文字。文字这么短，当场做完，不必像图像那样放到后台。
+pub(super) struct TextClipboard {
+    owner: usize,
+}
+
+impl form::Clipboard for TextClipboard {
+    fn put(&mut self, text: &str) -> Result<(), String> {
+        clipboard::put_text(self.owner, text)
+    }
+
+    fn get(&mut self) -> Result<Option<String>, String> {
+        clipboard::get_text(self.owner)
+    }
+}
+
+impl App {
+    /// 文字框的剪贴板。
+    pub(super) fn text_clipboard(&self) -> TextClipboard {
+        TextClipboard {
+            owner: self.owner_handle(),
+        }
+    }
+
+    /// 复制当前图像（动画取正在显示的这一帧）。
+    pub(super) fn copy_image(&mut self) {
+        let Some(pic) = self.pic.clone() else {
+            return;
+        };
+        // 上一步编辑还在后台做：现在的画面马上要变，等它做完再复制才是用户要的
+        if self.editing() {
+            self.flash_busy();
+            return;
+        }
+        let frame = self.frame.min(pic.frames.len().saturating_sub(1));
+        let owner = self.owner_handle();
+        self.start_copy("复制图像", move || {
+            let image = clipboard::prepare(pic.frames[frame].pyr.base())?;
+            clipboard::put_image(owner, &image)?;
+            Ok(format!("已复制图像（{}×{}）", image.w, image.h))
+        });
+    }
+
+    /// 复制当前文件本身（不是文件内容）：可以粘贴到文件管理器、邮件与聊天窗口。
+    pub(super) fn copy_file(&mut self) {
+        let Some(Source::File(path)) = self.list.current().cloned() else {
+            return;
+        };
+        let owner = self.owner_handle();
+        self.start_copy("复制文件", move || {
+            clipboard::put_files(owner, std::slice::from_ref(&path))?;
+            Ok(format!("已复制文件 {}", source::file_name(&path)))
+        });
+    }
+
+    fn owner_handle(&self) -> usize {
+        self.window.as_deref().map_or(0, platform::native_handle)
+    }
+
+    /// 在后台做 `work`；上一次复制还没完就不再开新的（大图的复制要占不少内存）。
+    fn start_copy(
+        &mut self,
+        what: &'static str,
+        work: impl FnOnce() -> Result<String, String> + Send + 'static,
+    ) {
+        if self.copying {
+            self.flash(
+                "上一次复制还没完，请稍候".into(),
+                Tone::Normal,
+                Some(DONE_FLASH),
+            );
+            return;
+        }
+        // 出了岔子（panic）也要交回结果，否则界面会一直停在“正在复制”
+        let spawned = self.jobs.spawn("pikna-copy", move || {
+            Finished::Copied(guard::run_fallible(what, work))
+        });
+        match spawned {
+            Ok(()) => {
+                self.copying = true;
+                self.flash(COPYING.into(), Tone::Normal, None);
+            }
+            Err(e) => self.flash(
+                format!("无法开始复制：{e}"),
+                Tone::Error,
+                Some(FAILED_FLASH),
+            ),
+        }
+    }
+
+    /// 后台复制完了。
+    pub(super) fn on_copied(&mut self, result: Result<String, String>) {
+        self.copying = false;
+        match result {
+            Ok(text) => self.flash(text, Tone::Normal, Some(DONE_FLASH)),
+            Err(why) => self.flash(
+                format!("无法复制到剪贴板：{why}"),
+                Tone::Error,
+                Some(FAILED_FLASH),
+            ),
+        }
+    }
+}

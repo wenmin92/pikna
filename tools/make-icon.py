@@ -1,7 +1,6 @@
-"""生成 imago 的图标：crates/imago/resources/imago.ico（Windows 可执行文件内嵌）与 imago-256.png。
+"""生成 pikna 的图标：crates/pikna/resources/pikna.ico（Windows 可执行文件内嵌）与 pikna-256.png。
 
-图案是一只蝴蝶——“imago”在拉丁文里指昆虫的成虫，也有“图像”的意思。全部用代码画出来，
-想改外观就改这里再运行一遍：
+图案是一只蝴蝶，全部用代码画出来，想改外观就改这里再运行一遍：
 
     python tools/make-icon.py            # 写入 resources/
     python tools/make-icon.py --preview  # 另存各尺寸的预览拼图到临时目录
@@ -124,7 +123,7 @@ def pack_ico(images):
 
 def main():
     root = Path(__file__).resolve().parent.parent
-    out_dir = root / "crates" / "imago" / "resources"
+    out_dir = root / "crates" / "pikna" / "resources"
     out_dir.mkdir(parents=True, exist_ok=True)
 
     master = draw_master()
@@ -132,9 +131,9 @@ def main():
     blobs = [(size, png_bytes(frames[size])) for size in SIZES]
 
     ico = pack_ico(blobs)
-    (out_dir / "imago.ico").write_bytes(ico)
-    (out_dir / "imago-256.png").write_bytes(blobs[-1][1])
-    print(f"imago.ico: {len(ico):,} 字节；各尺寸 PNG：", ", ".join(f"{s}px={len(b):,}" for s, b in blobs))
+    (out_dir / "pikna.ico").write_bytes(ico)
+    (out_dir / "pikna-256.png").write_bytes(blobs[-1][1])
+    print(f"pikna.ico: {len(ico):,} 字节；各尺寸 PNG：", ", ".join(f"{s}px={len(b):,}" for s, b in blobs))
 
     if "--preview" in sys.argv:
         width = sum(s + 20 for s in SIZES) + 20
@@ -146,7 +145,7 @@ def main():
                 sheet.alpha_composite(frames[size], (x, 20 + (256 - size) // 2))
                 x += size + 20
             both.paste(sheet, (0, row * (256 + 40)))
-        path = Path(tempfile.gettempdir()) / "imago-icon-preview.png"
+        path = Path(tempfile.gettempdir()) / "pikna-icon-preview.png"
         both.save(path)
         print("预览：", path)
 

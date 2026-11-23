@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Third-party notices and license policy for the imago binary.
+"""Third-party notices and license policy for the pikna binary.
 
     python tools/gen-notices.py [--target TRIPLE] [--output FILE]
 
-Takes the crates that really end up in the binary (the normal-dependency closure of `imago` for the
+Takes the crates that really end up in the binary (the normal-dependency closure of `pikna` for the
 target: no build scripts, no dev-dependencies, nothing meant for other platforms) and
 
   * fails (exit status 1) if one of them is under a license that is not on the allow-list below, so a
@@ -97,7 +97,7 @@ def license_allowed(expr: str) -> bool:
 
 
 def linked_packages(target: str) -> list:
-    """The packages (other than our own workspace members) in the normal-dependency closure of `imago`."""
+    """The packages (other than our own workspace members) in the normal-dependency closure of `pikna`."""
     raw = subprocess.run(
         ["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", target],
         capture_output=True,
@@ -109,7 +109,7 @@ def linked_packages(target: str) -> list:
     nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
     workspace = set(meta["workspace_members"])
 
-    root = next(p["id"] for p in meta["packages"] if p["name"] == "imago")
+    root = next(p["id"] for p in meta["packages"] if p["name"] == "pikna")
     seen = set()
     stack = [root]
     while stack:
@@ -153,7 +153,7 @@ def render(target: str, packages: list) -> tuple:
     rule = "=" * 78
     thin = "-" * 78
     out = [
-        f"imago bundles the following third-party software (build for {target}).",
+        f"pikna bundles the following third-party software (build for {target}).",
         "",
         rule,
         "Packages",

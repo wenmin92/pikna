@@ -1,4 +1,4 @@
-//! imago 补丁：JPEG XL 容器里的附加盒子（Exif、XMP、JPEG 重建数据）一律不读。
+//! pikna 补丁：JPEG XL 容器里的附加盒子（Exif、XMP、JPEG 重建数据）一律不读。
 //!
 //! 上游在这里把盒子收集起来，其中 `brob` 盒子要用 brotli 解压，JPEG 重建数据也是 brotli 压缩的。
 //! 解压需要 brotli 解码器与它内置的 122 KB 字典，合计约 250 KB。看图只需要码流本身，

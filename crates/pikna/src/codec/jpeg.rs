@@ -1,0 +1,110 @@
+//! JPEG：zune-jpeg 解码，按 EXIF 方向校正，并带出 EXIF 与 ICC 配置文件。
+
+use zune_jpeg::zune_core::bytestream::ZCursor;
+use zune_jpeg::zune_core::colorspace::ColorSpace;
+use zune_jpeg::JpegDecoder;
+
+use pikna_raster::Bitmap;
+
+use super::{check, check_size, exif, fail_debug, Decoded, Error};
+use crate::lossless;
+use crate::meta::{self, Metadata};
+
+/// 解码出的 JPEG，方向尚未校正。
+pub struct Unrotated {
+    pub bmp: Bitmap,
+    /// 文件自带的 EXIF 方向（没有则为 `None`）。
+    pub orientation: Option<u8>,
+    /// 元数据，其中 EXIF 的方向已按“像素摆正之后”改好（见 [`exif::portable`]）。
+    pub meta: Metadata,
+}
+
+/// 文件里的注释段，读成文字（多数是 ASCII；不是合法的 UTF-8 就把坏字节换掉）。
+fn comment_notes(data: &[u8]) -> Vec<(String, String)> {
+    lossless::comments(data)
+        .into_iter()
+        .filter_map(|c| meta::note("注释", &String::from_utf8_lossy(c).replace('\0', "")))
+        .take(meta::MAX_NOTES)
+        .collect()
+}
+
+/// 注释读到这么多字节就不再往后收：一个注释段至多 64 KB，别让一堆注释段把内存吃光。
+const COMMENT_BYTES: usize = 64 * 1024;
+
+/// 文件里的注释合成一段文字（几段用换行隔开），保存时好原样带进新文件；
+/// 一段也没有（或全是空白）就是 `None`。同样把坏字节换掉、去掉 NUL。
+fn comment_text(data: &[u8]) -> Option<String> {
+    let mut text = String::new();
+    for part in lossless::comments(data) {
+        let part = String::from_utf8_lossy(part).replace('\0', "");
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(part);
+        if text.len() >= COMMENT_BYTES {
+            break;
+        }
+    }
+    (!text.is_empty()).then_some(text)
+}
+
+/// 解码 JPEG，不做方向校正。
+pub fn decode_unrotated(data: &[u8]) -> Result<Unrotated, Error> {
+    // 有的编码器把子采样的基线 JPEG 写成“每个分量一个扫描”，zune-jpeg 解这种文件会把颜色错位：
+    // 先整理成标准写法（单个交错扫描）再解；整理不了就按原样交给解码器。
+    let repaired = lossless::needs_normalizing(data)
+        .then(|| lossless::normalize(data).ok())
+        .flatten();
+    let data = repaired.as_deref().unwrap_or(data);
+    let mut dec = JpegDecoder::new(ZCursor::new(data));
+    dec.decode_headers().map_err(fail_debug("JPEG"))?;
+    let info = dec
+        .info()
+        .ok_or_else(|| Error::Failed("JPEG: 缺少头信息".into()))?;
+    let (w, h) = (info.width as usize, info.height as usize);
+    check_size(w, h)?;
+    let pixels = dec.decode().map_err(fail_debug("JPEG"))?;
+    let cs = dec
+        .output_colorspace()
+        .ok_or_else(|| Error::Failed("JPEG: 未知色彩空间".into()))?;
+    let bmp = match cs {
+        ColorSpace::RGB => check(w, h, 3, pixels.len()).map(|_| Bitmap::from_rgb8(w, h, &pixels)),
+        ColorSpace::RGBA => check(w, h, 4, pixels.len()).map(|_| Bitmap::from_rgba8(w, h, &pixels)),
+        ColorSpace::Luma => check(w, h, 1, pixels.len()).map(|_| Bitmap::from_gray8(w, h, &pixels)),
+        ColorSpace::LumaA => {
+            check(w, h, 2, pixels.len()).map(|_| Bitmap::from_gray_alpha8(w, h, &pixels))
+        }
+        other => Err(Error::Failed(format!("JPEG: 暂不支持色彩空间 {other:?}"))),
+    }?;
+    let raw_exif = dec.exif();
+    let orientation = raw_exif.and_then(|e| exif::orientation(exif::tiff_data(e)));
+    let meta = Metadata {
+        exif: raw_exif.and_then(|e| exif::portable(e)),
+        icc: dec.icc_profile(),
+        notes: comment_notes(data),
+        comment: comment_text(data),
+        ..Metadata::default()
+    };
+    Ok(Unrotated {
+        bmp,
+        orientation,
+        meta,
+    })
+}
+
+pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
+    let Unrotated {
+        bmp,
+        orientation,
+        meta,
+    } = decode_unrotated(data)?;
+    let orientation = orientation.unwrap_or(1);
+    let mut d = Decoded::still("JPEG", bmp.oriented(orientation));
+    d.meta = meta;
+    d.jpeg_orientation = Some(orientation);
+    Ok(d)
+}

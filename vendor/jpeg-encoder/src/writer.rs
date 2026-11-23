@@ -387,7 +387,7 @@ impl<W: JfifWrite> JfifWriter<W> {
         Ok(())
     }
 
-    /// imago patch: write one block's coefficients `start..end` in a progressive AC scan, merging
+    /// pikna patch: write one block's coefficients `start..end` in a progressive AC scan, merging
     /// consecutive blocks that end in "nothing more here" into one EOB run (EOBn, ITU T.81 G.1.2.2)
     /// instead of one EOB symbol each. Without it every block pays an EOB in every scan, which makes
     /// a progressive file bigger than the baseline one (about 20% at low quality).
@@ -436,7 +436,7 @@ impl<W: JfifWrite> JfifWriter<W> {
         Ok(())
     }
 
-    /// imago patch: write out the pending EOB run (if any): EOBn for a run of `2^n..2^(n+1)` blocks,
+    /// pikna patch: write out the pending EOB run (if any): EOBn for a run of `2^n..2^(n+1)` blocks,
     /// followed by the n low bits of the length.
     pub fn write_eobrun(
         &mut self,
@@ -516,10 +516,10 @@ impl<W: JfifWrite> JfifWriter<W> {
     }
 }
 
-/// imago patch: the longest EOB run one EOBn symbol can carry (n = 14: 2^15 - 1 blocks).
+/// pikna patch: the longest EOB run one EOBn symbol can carry (n = 14: 2^15 - 1 blocks).
 pub(crate) const MAX_EOB_RUN: u16 = 0x7FFF;
 
-/// imago patch: the `n` of the EOBn symbol for a run of `run` (at least 1) blocks: floor(log2(run)).
+/// pikna patch: the `n` of the EOBn symbol for a run of `run` (at least 1) blocks: floor(log2(run)).
 #[inline]
 pub(crate) fn eob_run_class(run: u16) -> u8 {
     (15 - run.leading_zeros()) as u8

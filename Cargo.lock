@@ -547,36 +547,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "imago"
-version = "0.0.1"
-dependencies = [
- "ab_glyph",
- "embed-resource",
- "flate2",
- "gif",
- "image",
- "image-webp",
- "imago-raster",
- "jpeg-encoder",
- "jxl-oxide",
- "libc",
- "lzma-rust2",
- "memmap2",
- "png",
- "rar-codec",
- "softbuffer",
- "tiff",
- "windows",
- "windows-sys 0.61.2",
- "winit",
- "zune-jpeg",
-]
-
-[[package]]
-name = "imago-raster"
-version = "0.0.1"
-
-[[package]]
 name = "indexmap"
 version = "2.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1283,6 +1253,36 @@ name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
+
+[[package]]
+name = "pikna"
+version = "0.0.1"
+dependencies = [
+ "ab_glyph",
+ "embed-resource",
+ "flate2",
+ "gif",
+ "image",
+ "image-webp",
+ "jpeg-encoder",
+ "jxl-oxide",
+ "libc",
+ "lzma-rust2",
+ "memmap2",
+ "pikna-raster",
+ "png",
+ "rar-codec",
+ "softbuffer",
+ "tiff",
+ "windows",
+ "windows-sys 0.61.2",
+ "winit",
+ "zune-jpeg",
+]
+
+[[package]]
+name = "pikna-raster"
+version = "0.0.1"
 
 [[package]]
 name = "pin-project"

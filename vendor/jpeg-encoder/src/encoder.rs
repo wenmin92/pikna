@@ -851,7 +851,7 @@ impl<W: JfifWrite> Encoder<W> {
 
     /// Encode all blocks first (so the Huffman tables can be optimized for them), then write them
     ///
-    /// imago patch: upstream wrote one scan per component here. That is valid JPEG, but not every
+    /// pikna patch: upstream wrote one scan per component here. That is valid JPEG, but not every
     /// decoder reads it right (subsampled images whose width is no multiple of the MCU come out
     /// with garbage chroma in some of them), and nobody else produces it: libjpeg's `-optimize`
     /// keeps a single interleaved scan, only with tables made for the image. So when the sampling
@@ -922,7 +922,7 @@ impl<W: JfifWrite> Encoder<W> {
     /// Write blocks that `encode_blocks(.., true)` produced as one scan holding all components
     ///
     /// The blocks of each component are already in coding order: MCU by MCU, and inside an MCU
-    /// the component's `h × v` blocks in raster order. (imago patch)
+    /// the component's `h × v` blocks in raster order. (pikna patch)
     fn write_interleaved_scan(
         &mut self,
         blocks: &[Vec<AlignedBlock>; 4],
@@ -1062,7 +1062,7 @@ impl<W: JfifWrite> Encoder<W> {
                 let mut restarts = 0;
                 let mut restarts_to_go = restart_interval;
                 let ac_table = &self.huffman_tables[component.ac_huffman_table as usize].1;
-                // imago patch: with optimized tables (which have the EOBn symbols), runs of blocks
+                // pikna patch: with optimized tables (which have the EOBn symbols), runs of blocks
                 // with nothing in this band are written as one EOB run
                 let mut eobrun = 0u16;
 
@@ -1107,7 +1107,7 @@ impl<W: JfifWrite> Encoder<W> {
     /// With `interleave` the grids cover whole MCUs and each component's blocks come out MCU by MCU
     /// (the order of an interleaved scan, which is also the order the DC prediction runs in);
     /// without it every component gets just the blocks the picture needs, in raster order (the
-    /// order of a scan of its own). (imago patch: the `interleave` mode)
+    /// order of a scan of its own). (pikna patch: the `interleave` mode)
     fn encode_blocks<I: ImageBuffer, OP: Operations>(
         &mut self,
         image: &I,
@@ -1299,7 +1299,7 @@ impl<W: JfifWrite> Encoder<W> {
 
                             debug_assert!(!blocks[i].is_empty());
 
-                            // imago patch: count what `write_ac_band` writes, EOB runs included
+                            // pikna patch: count what `write_ac_band` writes, EOB runs included
                             // (the run is cut at every restart marker, like in the writer)
                             let restart_interval = usize::from(self.restart_interval.unwrap_or(0));
                             let mut eobrun = 0u16;
@@ -1351,7 +1351,7 @@ impl<W: JfifWrite> Encoder<W> {
     }
 }
 
-/// imago patch: count the symbols `JfifWriter::write_ac_band` writes for one block of a
+/// pikna patch: count the symbols `JfifWriter::write_ac_band` writes for one block of a
 /// progressive AC scan (`band` is the block's coefficients in the scan's spectral range).
 fn count_ac_band(freq: &mut [u32; 257], band: &[i16], eobrun: &mut u16) {
     let Some(last) = band.iter().rposition(|&v| v != 0) else {
@@ -1381,7 +1381,7 @@ fn count_ac_band(freq: &mut [u32; 257], band: &[i16], eobrun: &mut u16) {
     }
 }
 
-/// imago patch: count the EOBn symbol of the pending EOB run (see `JfifWriter::write_eobrun`).
+/// pikna patch: count the EOBn symbol of the pending EOB run (see `JfifWriter::write_eobrun`).
 fn count_eobrun(freq: &mut [u32; 257], eobrun: &mut u16) {
     if *eobrun > 0 {
         freq[usize::from(eob_run_class(*eobrun)) << 4] += 1;

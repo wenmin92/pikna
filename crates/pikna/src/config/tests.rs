@@ -1,0 +1,518 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use super::*;
+
+// ---------- 读配置 ----------
+
+#[test]
+fn an_empty_config_is_the_default() {
+    assert_eq!(Config::parse(""), Config::default());
+    assert_eq!(Config::parse("# 只有注释\n\n"), Config::default());
+}
+
+#[test]
+fn a_full_config_is_read() {
+    let cfg = Config::parse(
+        r##"
+        single_instance = true
+
+        [view]
+        background = "#102030"
+        border = "#fa0"
+
+        [keys]
+        "Ctrl+S" = "save"
+        "mouse:left-double" = "exit"
+        "Q" = ""
+
+        [[tool]]
+        name = "画图"
+        run = 'mspaint.exe "%f"'
+        key = "Ctrl+E"
+
+        [[tool]]
+        run = "gimp %f"
+        "##,
+    );
+    assert_eq!(cfg.problems, Vec::<String>::new());
+    assert!(cfg.single_instance);
+    assert_eq!(cfg.background, Some(0xFF10_2030));
+    assert_eq!(cfg.border, Some(0xFFFF_AA00));
+    let keys: Vec<(&str, &str)> = cfg
+        .keys
+        .iter()
+        .map(|b| (b.trigger.as_str(), b.command.as_str()))
+        .collect();
+    assert_eq!(
+        keys,
+        [("Ctrl+S", "save"), ("mouse:left-double", "exit"), ("Q", "")]
+    );
+    assert_eq!(cfg.tools.len(), 2);
+    assert_eq!(cfg.tools[0].name, "画图");
+    assert_eq!(cfg.tools[0].run, "mspaint.exe \"%f\"");
+    assert_eq!(cfg.tools[0].key.as_deref(), Some("Ctrl+E"));
+    assert_eq!(cfg.tools[1].name, "gimp", "没起名就用程序名");
+    assert_eq!(cfg.tools[1].key, None);
+}
+
+#[test]
+fn the_slideshow_settings_are_read_and_checked() {
+    let cfg = Config::parse("[slideshow]\ninterval = 5\nloop = false\n");
+    assert_eq!(cfg.problems, Vec::<String>::new());
+    assert_eq!(cfg.slideshow_interval, Some(Duration::from_secs(5)));
+    assert_eq!(cfg.slideshow_loop, Some(false));
+    // 不写就是没设（用程序内置的）
+    let cfg = Config::parse("[slideshow]\n");
+    assert_eq!((cfg.slideshow_interval, cfg.slideshow_loop), (None, None));
+    // 小数与两端的边界值都行
+    for (text, want) in [
+        ("0.5", Duration::from_millis(500)),
+        ("2.5", Duration::from_millis(2500)),
+        ("3600", Duration::from_secs(3600)),
+    ] {
+        let cfg = Config::parse(&format!("[slideshow]\ninterval = {text}\n"));
+        assert_eq!(cfg.problems, Vec::<String>::new(), "{text}");
+        assert_eq!(cfg.slideshow_interval, Some(want), "{text}");
+    }
+}
+
+#[test]
+fn bad_slideshow_settings_are_reported_and_ignored() {
+    // 太短、太长、不是数字、写错类型、不认识的设置：各记一条带行号的问题，都不生效
+    for (line, word) in [
+        ("interval = 0.1", "0.5"),
+        ("interval = 7200", "3600"),
+        ("interval = \"3\"", "秒数"),
+        ("loop = 1", "true 或 false"),
+        ("speed = 2", "speed"),
+    ] {
+        let cfg = Config::parse(&format!("[slideshow]\n{line}\n"));
+        assert_eq!(cfg.slideshow_interval, None, "{line}");
+        assert_eq!(cfg.slideshow_loop, None, "{line}");
+        assert_eq!(cfg.problems.len(), 1, "{line}: {:?}", cfg.problems);
+        assert!(
+            cfg.problems[0].starts_with("第 2 行"),
+            "{}",
+            cfg.problems[0]
+        );
+        assert!(cfg.problems[0].contains(word), "{}", cfg.problems[0]);
+    }
+    // 一行有问题不牵连别的行
+    let cfg = Config::parse("[slideshow]\ninterval = 0.1\nloop = false\n");
+    assert_eq!(cfg.slideshow_interval, None);
+    assert_eq!(cfg.slideshow_loop, Some(false));
+    assert_eq!(cfg.problems.len(), 1);
+    // 方括号写成两层
+    let cfg = Config::parse("[[slideshow]]\n");
+    assert_eq!(cfg.problems.len(), 1);
+    assert!(cfg.problems[0].contains("[slideshow]"));
+}
+
+#[test]
+fn binding_lines_remember_where_they_were_written() {
+    let cfg = Config::parse("[keys]\n\"A\" = \"info\"\n\n\"B\" = \"open\"\n");
+    let lines: Vec<usize> = cfg.keys.iter().map(|b| b.line).collect();
+    assert_eq!(lines, [2, 4]);
+}
+
+#[test]
+fn colors_accept_short_and_long_hex_only() {
+    assert_eq!(parse_color("#1b1b1b"), Some(0xFF1B_1B1B));
+    assert_eq!(parse_color("#FFF"), Some(0xFFFF_FFFF));
+    assert_eq!(parse_color(" #000 "), Some(0xFF00_0000));
+    assert_eq!(parse_color("#12345"), None);
+    assert_eq!(parse_color("#1234567"), None);
+    assert_eq!(parse_color("123456"), None);
+    assert_eq!(parse_color("#ggg"), None);
+    assert_eq!(parse_color("#"), None);
+    assert_eq!(parse_color(""), None);
+}
+
+#[test]
+fn problems_come_with_line_numbers_in_file_order_and_the_rest_still_applies() {
+    let cfg = Config::parse(
+        "single_instance = 1\n\
+         nonsense = 1\n\
+         [view]\n\
+         background = \"red\"\n\
+         border = 5\n\
+         size = 3\n\
+         [keys]\n\
+         \"A\" = 7\n\
+         \"B\" = \"info\"\n\
+         [mystery]\n\
+         x = 1\n",
+    );
+    // 每条问题都以“第 N 行：”开头，并且按行号排好
+    let numbers: Vec<usize> = cfg
+        .problems
+        .iter()
+        .map(|p| {
+            let rest = p.strip_prefix("第 ").unwrap_or_else(|| panic!("{p}"));
+            rest.split(' ').next().unwrap().parse().unwrap()
+        })
+        .collect();
+    assert_eq!(numbers, [1, 2, 4, 5, 6, 8, 10], "{:#?}", cfg.problems);
+    let expect = [
+        "true 或 false",
+        "nonsense",
+        "颜色",
+        "整数",
+        "size",
+        "命令名",
+        "mystery",
+    ];
+    for (problem, word) in cfg.problems.iter().zip(expect) {
+        assert!(problem.contains(word), "{problem} 里应有“{word}”");
+    }
+    // 好的那一条照常生效
+    assert_eq!(cfg.keys.len(), 1);
+    assert_eq!(cfg.keys[0].trigger, "B");
+}
+
+#[test]
+fn a_syntax_error_is_reported_with_its_line() {
+    let cfg = Config::parse("[keys]\n\"A\" = open\n");
+    assert_eq!(cfg.problems.len(), 1);
+    assert!(
+        cfg.problems[0].starts_with("第 2 行"),
+        "{}",
+        cfg.problems[0]
+    );
+}
+
+#[test]
+fn a_wrongly_bracketed_table_gets_a_hint() {
+    let cfg = Config::parse("[tool]\nrun = \"x\"\n[[keys]]\n[[view]]\n");
+    assert_eq!(cfg.problems.len(), 3, "{:?}", cfg.problems);
+    assert!(cfg.problems[0].contains("[[tool]]"));
+    assert!(cfg.problems[1].contains("[keys]"));
+    assert!(cfg.problems[2].contains("[view]"));
+}
+
+#[test]
+fn a_tool_needs_a_command_and_there_are_at_most_eight() {
+    let cfg = Config::parse("[[tool]]\nname = \"没有命令\"\n[[tool]]\nrun = \"  \"\n");
+    assert!(cfg.tools.is_empty());
+    assert_eq!(cfg.problems.len(), 2);
+    assert!(cfg.problems[0].contains("run"));
+
+    let text: String = (1..=10)
+        .map(|i| format!("[[tool]]\nrun = \"t{i}\"\n"))
+        .collect();
+    let cfg = Config::parse(&text);
+    assert_eq!(cfg.tools.len(), MAX_TOOLS);
+    assert_eq!(cfg.tools.last().unwrap().run, "t8");
+    assert_eq!(cfg.problems.len(), 2, "第 9、10 个各记一条");
+    assert!(cfg.problems[0].contains("最多"));
+}
+
+#[test]
+fn only_the_first_of_a_repeated_plain_table_counts() {
+    let cfg = Config::parse("[keys]\n\"A\" = \"info\"\n[keys]\n\"B\" = \"open\"\n");
+    assert_eq!(cfg.keys.len(), 1);
+    assert_eq!(cfg.keys[0].trigger, "A");
+    assert_eq!(cfg.problems.len(), 1, "只记一次：写了不止一次");
+}
+
+#[test]
+fn tools_are_named_after_their_program_when_unnamed() {
+    assert_eq!(program_name("gimp %f"), "gimp");
+    assert_eq!(
+        program_name(r#""C:\Program Files\GIMP 2\bin\gimp-2.10.exe" "%f""#),
+        "gimp-2.10"
+    );
+    assert_eq!(program_name("/usr/bin/eog %f"), "eog");
+    assert_eq!(program_name("  mspaint.exe  "), "mspaint");
+    assert_eq!(program_name(""), "");
+}
+
+// ---------- 找文件 ----------
+
+fn env_of(pairs: &[(&'static str, &'static str)]) -> impl Fn(&str) -> Option<OsString> {
+    let pairs = pairs.to_vec();
+    move |name| {
+        pairs
+            .iter()
+            .find(|(k, _)| *k == name)
+            .map(|(_, v)| OsString::from(v))
+    }
+}
+
+#[test]
+fn an_explicit_directory_wins_over_everything() {
+    let paths = Paths::locate_with(
+        env_of(&[
+            ("PIKNA_CONFIG_DIR", "/x/cfg"),
+            ("APPDATA", "/a"),
+            ("HOME", "/h"),
+        ]),
+        None,
+    )
+    .unwrap();
+    assert_eq!(paths.config, PathBuf::from("/x/cfg").join("config.toml"));
+    assert_eq!(paths.state, PathBuf::from("/x/cfg").join("state.toml"));
+    assert_eq!(paths.instance, PathBuf::from("/x/cfg").join("instance"));
+}
+
+#[test]
+fn an_empty_variable_counts_as_unset() {
+    assert_eq!(
+        Paths::locate_with(
+            env_of(&[
+                ("PIKNA_CONFIG_DIR", ""),
+                ("APPDATA", ""),
+                ("HOME", ""),
+                ("XDG_CONFIG_HOME", "")
+            ]),
+            None
+        ),
+        None
+    );
+}
+
+#[test]
+fn the_user_directory_follows_the_platform_convention() {
+    let paths = Paths::locate_with(
+        env_of(&[
+            ("APPDATA", "/appdata"),
+            ("HOME", "/home/u"),
+            ("XDG_CONFIG_HOME", "/home/u/xdg"),
+        ]),
+        None,
+    )
+    .unwrap();
+    let dir = paths.config.parent().unwrap().to_path_buf();
+    if cfg!(windows) {
+        assert_eq!(dir, PathBuf::from("/appdata").join("pikna"));
+    } else if cfg!(target_os = "macos") {
+        assert_eq!(
+            dir,
+            PathBuf::from("/home/u")
+                .join("Library")
+                .join("Application Support")
+                .join("pikna")
+        );
+    } else if PathBuf::from("/home/u/xdg").is_absolute() {
+        assert_eq!(dir, PathBuf::from("/home/u/xdg").join("pikna"));
+    }
+    assert_eq!(paths.config.file_name().unwrap(), "config.toml");
+    assert_eq!(paths.state.parent(), paths.config.parent());
+}
+
+#[test]
+fn without_a_xdg_directory_linux_uses_dot_config() {
+    if cfg!(windows) || cfg!(target_os = "macos") {
+        return;
+    }
+    let paths = Paths::locate_with(env_of(&[("HOME", "/home/u")]), None).unwrap();
+    assert_eq!(
+        paths.config,
+        PathBuf::from("/home/u/.config/pikna/config.toml")
+    );
+    // 相对路径的 XDG_CONFIG_HOME 按规范忽略
+    let paths = Paths::locate_with(
+        env_of(&[("HOME", "/home/u"), ("XDG_CONFIG_HOME", "rel")]),
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        paths.config,
+        PathBuf::from("/home/u/.config/pikna/config.toml")
+    );
+}
+
+#[test]
+fn pikna_toml_beside_the_program_means_portable_mode() {
+    let dir = TempDir::new("portable");
+    let exe = dir.path().join("pikna.exe");
+    // 旁边没有 pikna.toml：不是便携模式
+    let normal = Paths::locate_with(
+        env_of(&[("APPDATA", "/appdata"), ("HOME", "/h")]),
+        Some(&exe),
+    );
+    assert!(normal
+        .as_ref()
+        .is_none_or(|p| p.config.file_name().unwrap() == "config.toml"));
+    fs::write(dir.path().join("pikna.toml"), "").unwrap();
+    let paths = Paths::locate_with(
+        env_of(&[("APPDATA", "/appdata"), ("HOME", "/h")]),
+        Some(&exe),
+    )
+    .unwrap();
+    assert_eq!(paths.config, dir.path().join("pikna.toml"));
+    assert_eq!(paths.state, dir.path().join("pikna-state.toml"));
+    assert_eq!(paths.instance, dir.path().join("pikna-instance"));
+}
+
+// ---------- 读写文件 ----------
+
+/// 测试用的临时目录，用完删掉。
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(tag: &str) -> TempDir {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "pikna-config-{tag}-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        TempDir(dir)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+
+    fn paths(&self) -> Paths {
+        Paths {
+            config: self.0.join("config.toml"),
+            state: self.0.join("sub").join("state.toml"),
+            instance: self.0.join("sub").join("instance"),
+        }
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn no_files_means_defaults_and_nothing_gets_written() {
+    let dir = TempDir::new("none");
+    let mut settings = Settings::open(Some(dir.paths()));
+    assert_eq!(settings.config, Config::default());
+    assert_eq!(settings.state, State::default());
+    settings.save_state();
+    assert!(!dir.paths().state.exists(), "没有变化就不该创建文件");
+}
+
+#[test]
+fn state_is_saved_and_comes_back() {
+    let dir = TempDir::new("state");
+    let mut settings = Settings::open(Some(dir.paths()));
+    settings.state.info = true;
+    settings.state.convert.quality = 55;
+    settings.save_state();
+    assert!(dir.paths().state.exists(), "目录不存在也要建出来");
+    assert!(
+        !dir.paths().state.with_extension("tmp").exists(),
+        "临时文件不留"
+    );
+
+    let again = Settings::open(Some(dir.paths()));
+    assert!(again.state.info);
+    assert_eq!(again.state.convert.quality, 55);
+}
+
+#[test]
+fn an_unchanged_state_is_not_rewritten() {
+    let dir = TempDir::new("quiet");
+    let mut settings = Settings::open(Some(dir.paths()));
+    settings.state.info = true;
+    settings.save_state();
+    let first = fs::metadata(dir.paths().state).unwrap().modified().unwrap();
+    // 把文件改旧一点：若又被写了，修改时间会变回当前
+    let old = first - std::time::Duration::from_secs(3600);
+    let file = fs::File::options()
+        .write(true)
+        .open(dir.paths().state)
+        .unwrap();
+    file.set_modified(old).unwrap();
+    drop(file);
+    settings.save_state();
+    let after = fs::metadata(dir.paths().state).unwrap().modified().unwrap();
+    assert_eq!(after, old, "没有变化却重写了文件");
+}
+
+#[test]
+fn a_config_is_loaded_and_reloaded_when_the_file_changes() {
+    let dir = TempDir::new("reload");
+    let paths = dir.paths();
+    fs::write(&paths.config, "single_instance = true\n").unwrap();
+    let mut settings = Settings::open(Some(paths.clone()));
+    assert!(settings.config.single_instance);
+    assert!(!settings.reload_config(), "没变就不重读");
+
+    // 内容和修改时间都变了
+    fs::write(
+        &paths.config,
+        "single_instance = false\n[keys]\n\"A\" = \"info\"\n",
+    )
+    .unwrap();
+    let later = fs::metadata(&paths.config).unwrap().modified().unwrap()
+        + std::time::Duration::from_secs(5);
+    fs::File::options()
+        .write(true)
+        .open(&paths.config)
+        .unwrap()
+        .set_modified(later)
+        .unwrap();
+    assert!(settings.reload_config());
+    assert!(!settings.config.single_instance);
+    assert_eq!(settings.config.keys.len(), 1);
+    assert!(!settings.reload_config(), "读过一次后又安静了");
+
+    // 删掉文件：回到默认配置
+    fs::remove_file(&paths.config).unwrap();
+    assert!(settings.reload_config());
+    assert_eq!(settings.config, Config::default());
+    assert!(!settings.reload_config());
+}
+
+#[test]
+fn a_new_config_file_is_picked_up_too() {
+    let dir = TempDir::new("appear");
+    let paths = dir.paths();
+    let mut settings = Settings::open(Some(paths.clone()));
+    assert!(!settings.reload_config());
+    fs::write(&paths.config, "single_instance = true\n").unwrap();
+    assert!(settings.reload_config());
+    assert!(settings.config.single_instance);
+}
+
+#[test]
+fn a_missing_file_is_created_with_its_directory_and_an_existing_one_is_left_alone() {
+    let dir = TempDir::new("create");
+    let path = dir.path().join("deep").join("er").join("config.toml");
+    assert!(create_if_missing(&path, "# 第一版\n").unwrap());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "# 第一版\n");
+    assert!(
+        !create_if_missing(&path, "# 第二版\n").unwrap(),
+        "已有的不覆盖"
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), "# 第一版\n");
+}
+
+#[test]
+fn an_unreadable_config_is_reported_instead_of_crashing() {
+    let dir = TempDir::new("unreadable");
+    let paths = dir.paths();
+    // 把 config.toml 弄成一个目录：读它必然失败，又不是“不存在”
+    fs::create_dir_all(&paths.config).unwrap();
+    let settings = Settings::open(Some(paths));
+    assert_eq!(settings.config.problems.len(), 1);
+    assert!(settings.config.problems[0].contains("读不了"));
+}
+
+#[test]
+fn invalid_utf8_in_the_config_does_not_stop_it_loading() {
+    let dir = TempDir::new("utf8");
+    let paths = dir.paths();
+    fs::write(&paths.config, b"single_instance = true\n# \xff\xfe\n").unwrap();
+    let settings = Settings::open(Some(paths));
+    assert!(settings.config.single_instance);
+}
+
+#[test]
+fn without_paths_nothing_is_read_or_written() {
+    let mut settings = Settings::open(None);
+    settings.state.info = true;
+    settings.save_state();
+    assert!(!settings.reload_config());
+    assert!(settings.config_path().is_none());
+}

@@ -84,9 +84,9 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: imago-windows-x86_64
+          name: pikna-windows-x86_64
           path: |
-            target/release/imago.exe
+            target/release/pikna.exe
             target/THIRD-PARTY-NOTICES.txt
           if-no-files-found: error
 
@@ -111,7 +111,7 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings
 
       # HEIC / AVIF 靠系统里的 libheif 解码（运行时才加载，不链接）。库与 HEVC、AV1 两种解码插件
-      # 都装上，并要求测试里缺了就失败（IMAGO_REQUIRE_HEIF），免得悄悄跳过
+      # 都装上，并要求测试里缺了就失败（PIKNA_REQUIRE_HEIF），免得悄悄跳过
       - name: libheif
         run: |
           sudo apt-get update
@@ -119,7 +119,7 @@ jobs:
 
       - name: Test
         env:
-          IMAGO_REQUIRE_HEIF: "1"
+          PIKNA_REQUIRE_HEIF: "1"
         run: cargo test --locked --workspace
 
       # 同样的代码，Linux 的可执行文件天生比 Windows 的大约 1.3 MiB：ELF 的栈展开信息（.eh_frame 等）
@@ -134,16 +134,16 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends xvfb x11-utils xdotool desktop-file-utils
-          bash ./tools/smoke-linux.sh target/release/imago
+          bash ./tools/smoke-linux.sh target/release/pikna
 
       - name: Third-party notices
         run: python3 tools/gen-notices.py
 
       - uses: actions/upload-artifact@v4
         with:
-          name: imago-linux-x86_64
+          name: pikna-linux-x86_64
           path: |
-            target/release/imago
+            target/release/pikna
             target/THIRD-PARTY-NOTICES.txt
           if-no-files-found: error
 
@@ -175,5 +175,5 @@ jobs:
       - name: Test
         continue-on-error: true
         env:
-          IMAGO_REQUIRE_HEIF: "1"
+          PIKNA_REQUIRE_HEIF: "1"
         run: cargo test --locked --workspace
