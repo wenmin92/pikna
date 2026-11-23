@@ -1,0 +1,76 @@
+name: macOS debug
+
+# 手动触发：在 macOS 上把每个单元测试各开一个进程跑一遍。
+# 一个测试把整个测试进程弄崩（信号）时，普通的 cargo test 什么都说不出来，
+# 这里逐个跑，崩的、失败的连输出一起列出来。
+
+on:
+  workflow_dispatch:
+    inputs:
+      filter:
+        description: "只跑名字里带这段文字的测试（留空就是全部）"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  macos:
+    name: Each test in its own process
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: System
+        run: |
+          sw_vers
+          uname -a
+          sysctl -n machdep.cpu.brand_string || true
+
+      - name: Build the test binary
+        run: cargo test --locked -p pikna --no-run
+
+      - name: Run every test alone
+        env:
+          PIKNA_REQUIRE_HEIF: "1"
+          FILTER: ${{ inputs.filter }}
+        run: |
+          exe=$(cargo test --locked -p pikna --no-run --message-format=json 2>/dev/null \
+            | jq -r 'select(.reason == "compiler-artifact" and .profile.test == true and .executable != null and .target.name == "pikna") | .executable' \
+            | tail -n 1)
+          echo "test binary: $exe"
+          "$exe" --list --format=terse | sed -n 's/: test$//p' | grep -F -e "$FILTER" > tests.txt || true
+          echo "tests to run: $(wc -l < tests.txt | tr -d ' ')"
+          total=0
+          bad=0
+          while IFS= read -r name; do
+            total=$((total + 1))
+            rc=0
+            out=$("$exe" --exact "$name" --nocapture 2>&1) || rc=$?
+            if [ "$rc" -ne 0 ]; then
+              bad=$((bad + 1))
+              echo "::group::FAIL (exit $rc) $name"
+              printf '%s\n' "$out" | tail -n 30
+              echo "::endgroup::"
+              echo "FAIL (exit $rc) $name" >> failed.txt
+            fi
+          done < tests.txt
+          echo "ran $total tests, $bad failed"
+          if [ -f failed.txt ]; then
+            echo "---- failed tests ----"
+            cat failed.txt
+          fi
+          test "$bad" -eq 0
