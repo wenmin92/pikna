@@ -93,6 +93,8 @@ pub enum Action {
     SortReverse,
     /// 删除当前文件（放进回收站）。没有工具栏按钮：删东西的按钮不该离鼠标那么近。
     Delete,
+    /// 给当前文件改名：打开一个面板，在文件夹里直接改。没有工具栏按钮，只出现在右键菜单与快捷键里。
+    Rename,
     Close,
     /// “后退一步”：全屏时退出全屏，不在全屏时退出程序（Esc 与双击的默认动作）。
     Escape,
@@ -276,7 +278,7 @@ impl Look {
             Action::Undo => self.can_undo && !self.tool_open,
             Action::Redo => self.can_redo && !self.tool_open,
             Action::Reveal => self.has_file,
-            Action::Delete => self.loose_file && !self.tool_open,
+            Action::Delete | Action::Rename => self.loose_file && !self.tool_open,
             // 换顺序要有列表，而且不能正在改图或批量转换（面板是对着这份列表开的）；
             // 压缩包里的图只有名字可排，改不了依据，倒序照样可以
             Action::SortName | Action::SortReverse => self.has_file && !self.tool_open,
@@ -459,6 +461,32 @@ mod tests {
             ..file
         };
         assert!(!busy.enabled(Action::Delete));
+    }
+
+    #[test]
+    fn rename_follows_delete_a_loose_file_not_busy_with_a_panel() {
+        let none = Look::default();
+        assert!(!none.enabled(Action::Rename));
+        let file = Look {
+            loose_file: true,
+            has_file: true,
+            ..none
+        };
+        assert!(file.enabled(Action::Rename));
+        // 压缩包里的一页没有自己的文件名可改
+        let page = Look {
+            loose_file: false,
+            has_file: true,
+            ..none
+        };
+        assert!(!page.enabled(Action::Rename));
+        // 打不开的文件（没有图）也能改名；面板开着时让位
+        assert!(!file.has_picture && file.enabled(Action::Rename));
+        let busy = Look {
+            tool_open: true,
+            ..file
+        };
+        assert!(!busy.enabled(Action::Rename));
     }
 
     #[test]

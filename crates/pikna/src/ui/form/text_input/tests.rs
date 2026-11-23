@@ -135,6 +135,25 @@ fn typing_and_deleting_act_on_the_selection_first() {
 }
 
 #[test]
+fn a_range_can_be_selected_so_that_typing_replaces_it() {
+    let mut i = input("photo.jpg");
+    i.select(0, 5);
+    assert_eq!(state(&i), ("photo.jpg", 5, Some((0, 5))));
+    assert_eq!(i.selected_text().as_deref(), Some("photo"));
+    assert!(i.insert("海边"));
+    assert_eq!(state(&i), ("海边.jpg", 2, None));
+
+    // 越界的按文字长度截断，两头对调也一样；选不出东西就只是放光标
+    i.select(3, 99);
+    assert_eq!(state(&i), ("海边.jpg", 6, Some((3, 6))));
+    i.select(4, 1);
+    assert_eq!(i.selection(), Some((1, 4)));
+    i.select(2, 2);
+    assert_eq!(state(&i), ("海边.jpg", 2, None));
+    input("").select(0, 5);
+}
+
+#[test]
 fn setting_the_text_starts_over() {
     let mut i = input("旧的");
     i.select_all();

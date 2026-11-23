@@ -248,6 +248,11 @@ impl History {
         self.current != self.saved
     }
 
+    /// 撤销栈与重做栈里的图（当前图之外的）。
+    pub fn pictures(&self) -> impl Iterator<Item = &Arc<Picture>> {
+        self.undo.iter().chain(&self.redo).map(|s| &s.pic)
+    }
+
     /// 历史占用的像素内存（字节）。
     fn bytes(&self) -> usize {
         self.undo
@@ -543,6 +548,20 @@ mod tests {
         assert!(h.can_redo());
         h.push(back);
         assert!(!h.can_redo());
+    }
+
+    #[test]
+    fn the_pictures_of_both_stacks_can_be_listed() {
+        let mut h = History::default();
+        assert_eq!(h.pictures().count(), 0);
+        h.push(pic(10));
+        h.push(pic(11));
+        let back = h.undo(pic(12)).unwrap();
+        assert_eq!(width(&back), 11);
+        // 撤销栈里还剩 10，重做栈里是 12（11 已经交回当前）
+        let mut widths: Vec<u32> = h.pictures().map(width).collect();
+        widths.sort_unstable();
+        assert_eq!(widths, [10, 12]);
     }
 
     #[test]

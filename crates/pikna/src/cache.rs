@@ -104,6 +104,21 @@ impl Cache {
         }
     }
 
+    /// 文件改了名：旧名字下的条目改挂到新名字下。改名不动文件的内容，修改时间与长度照旧，
+    /// 条目照样有效，翻回来时不必把整张图重新解码一遍；图里记着的 JPEG 来源也跟着认新名字。
+    /// 新名字下原有的条目（只可能是同名旧文件留下的）被顶掉；旧名字下本来没有条目就什么也不留。
+    pub fn rekey(&mut self, from: &Source, to: Source) {
+        self.remove(&to);
+        if let Some(entry) = self.map.remove(from) {
+            if let Slot::Ready(pic) = &entry.slot {
+                if let Some(origin) = &pic.origin {
+                    origin.moved(from, &to);
+                }
+            }
+            self.map.insert(to, entry);
+        }
+    }
+
     #[cfg(test)]
     fn len(&self) -> usize {
         self.map.len()
@@ -257,6 +272,44 @@ mod tests {
         let mut c = Cache::new(10);
         put_ready(&mut c, f.src(), 50, 50, &[&f.src()]);
         assert!(is_ready(c.get(&f.src())), "超过预算但正在显示，必须留着");
+    }
+
+    #[test]
+    fn a_renamed_file_keeps_its_entry_under_the_new_name() {
+        let f = TempFile::new("before.png", b"pixels");
+        let to = f.path.with_file_name("after.png");
+        let mut c = Cache::new(1 << 20);
+        put_ready(&mut c, f.src(), 10, 10, &[]);
+        let once = c.total;
+
+        fs::rename(&f.path, &to).unwrap();
+        c.rekey(&f.src(), Source::file(&to));
+        assert!(c.get(&f.src()).is_none(), "旧名字下不该再有");
+        assert!(is_ready(c.get(&Source::file(&to))), "条目跟着文件走了");
+        assert_eq!(c.len(), 1);
+        assert_eq!(c.total, once, "只是换了名字，占用的内存不变");
+    }
+
+    #[test]
+    fn renaming_onto_a_name_with_a_stale_entry_replaces_it() {
+        let (a, b) = (
+            TempFile::new("a.png", b"aaaa"),
+            TempFile::new("b.png", b"bbbb"),
+        );
+        let mut c = Cache::new(1 << 20);
+        put_ready(&mut c, a.src(), 10, 10, &[]);
+        put_ready(&mut c, b.src(), 20, 20, &[]);
+        let one = blank(10, 10).bytes;
+
+        // b 的位置上现在是另一个文件（a 改成了 b 的名字）：留下的旧条目让位
+        c.rekey(&a.src(), b.src());
+        assert_eq!(c.len(), 1);
+        assert_eq!(c.total, one, "被顶掉的条目要退还内存");
+
+        // 旧名字下没有条目：新名字下也不会留着别的文件的条目
+        c.rekey(&a.src(), b.src());
+        assert_eq!(c.len(), 0);
+        assert_eq!(c.total, 0);
     }
 
     #[test]

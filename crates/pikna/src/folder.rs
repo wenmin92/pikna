@@ -4,7 +4,7 @@
 mod order;
 
 use std::cmp::Ordering;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use self::order::sorted;
 pub use self::order::{Order, SortKey};
@@ -146,6 +146,16 @@ impl FileList {
         let removed = self.items.remove(self.idx);
         self.idx = self.idx.min(self.items.len().saturating_sub(1));
         Some(removed)
+    }
+
+    /// 当前项的文件被改了名：列表里换成新路径，并按新名字重新排——名字变了，
+    /// 它在翻页顺序里的位置多半也跟着变，当前位置随它走。压缩包里的条目没有路径可改，什么也不做。
+    pub fn rename_current(&mut self, to: PathBuf) {
+        let Some(slot @ Source::File(_)) = self.items.get_mut(self.idx) else {
+            return;
+        };
+        *slot = Source::File(to);
+        self.resort(self.order);
     }
 
     /// 列表里的全部条目，按翻页的顺序。
@@ -365,6 +375,50 @@ mod tests {
         assert!(l.remove_current().is_none());
         assert!(FileList::default().remove_current().is_none());
         assert!(l.step(1).is_none());
+    }
+
+    #[test]
+    fn a_renamed_current_item_takes_its_new_place_in_the_order() {
+        let dir = TempDir::new("rename");
+        dir.add("a.png", b"x");
+        let b = dir.add("b.png", b"x");
+        dir.add("c.png", b"x");
+        let mut l = open(&b).unwrap();
+        assert_eq!(l.position(), 1);
+
+        // 改成排在最后的名字：当前项还是它，位置跟着名字走
+        l.rename_current(dir.0.join("z.png"));
+        assert_eq!(label_of(l.current()).as_deref(), Some("z.png"));
+        assert_eq!((l.position(), l.len()), (2, 3));
+        assert_eq!(label_of(l.peek(-1)).as_deref(), Some("c.png"));
+        assert_eq!(label_of(l.peek(1)).as_deref(), Some("a.png"));
+
+        // 改成排在最前的名字
+        l.rename_current(dir.0.join("0.png"));
+        assert_eq!(label_of(l.current()).as_deref(), Some("0.png"));
+        assert_eq!(l.position(), 0);
+    }
+
+    #[test]
+    fn renaming_leaves_archive_entries_and_an_empty_list_alone() {
+        let dir = TempDir::new("rename-zip");
+        let zip = dir.add(
+            "book.cbz",
+            &build(
+                &[Item::stored("p1.png", b"x"), Item::stored("p2.png", b"x")],
+                &Options::default(),
+            ),
+        );
+        let mut book = open(&zip).unwrap();
+        let before = book.current().cloned();
+        book.rename_current(dir.0.join("other.png"));
+        assert_eq!(book.current().cloned(), before);
+        assert!(matches!(book.current(), Some(Source::Entry { .. })));
+        assert_eq!(book.len(), 2);
+
+        let mut empty = FileList::default();
+        empty.rename_current(dir.0.join("x.png"));
+        assert_eq!(empty.len(), 0);
     }
 
     #[test]

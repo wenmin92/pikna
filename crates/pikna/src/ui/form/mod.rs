@@ -525,6 +525,13 @@ impl Form {
         }
     }
 
+    /// 选中文字框里第 `lo` 到第 `hi` 个字符（含头不含尾）：接着键入就是换掉它们。
+    pub fn select_range(&mut self, i: usize, lo: usize, hi: usize) {
+        if let Some(Field::Input(t)) = self.fields.get_mut(i) {
+            t.select(lo, hi);
+        }
+    }
+
     pub fn set_progress(&mut self, i: usize, frac: f32) {
         if let Some(Field::Progress(p)) = self.fields.get_mut(i) {
             p.frac = frac.clamp(0.0, 1.0);

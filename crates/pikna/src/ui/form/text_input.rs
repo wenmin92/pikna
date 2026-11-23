@@ -229,6 +229,15 @@ impl Input {
         self.caret = self.len();
     }
 
+    /// 选中第 `lo` 到第 `hi` 个字符之间的文字（含头不含尾，越界的按文字长度截断），光标落在选区末尾。
+    /// 两头对调或者重合就只是把光标放在那里。
+    pub(super) fn select(&mut self, lo: usize, hi: usize) {
+        let n = self.len();
+        let (lo, hi) = (lo.min(hi).min(n), lo.max(hi).min(n));
+        self.anchor = Some(lo);
+        self.caret = hi;
+    }
+
     /// 绘制时记下各字符的位置（见 [`Seen`]）。
     pub(super) fn remember(&self, bounds: Vec<i32>, first: usize, left: i32) {
         *self.marks.0.borrow_mut() = Seen {

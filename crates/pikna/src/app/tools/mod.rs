@@ -15,6 +15,7 @@ mod export;
 mod filter;
 mod jpeg_rows;
 mod preview;
+mod rename;
 mod resize;
 mod room;
 
@@ -41,7 +42,7 @@ use crate::guard;
 use crate::jobs::Finished;
 use crate::picture::Picture;
 use crate::platform::{self, Request};
-use crate::source::Source;
+use crate::source::{self, Source};
 use crate::ui::canvas::Canvas;
 use crate::ui::form::{self, Event, Form};
 use crate::ui::overlay::Tone;
@@ -61,6 +62,8 @@ pub(super) enum ToolKind {
     Convert,
     /// 另存为：选格式与参数，保存前预览效果与文件大小。
     Export,
+    /// 给当前文件改名。
+    Rename,
 }
 
 /// 打开着的工具：一个表单加工具自己的状态。
@@ -79,6 +82,7 @@ enum State {
     Convert(convert::State),
     /// 另存为的状态最大（量过的几份选项、预览……），装箱免得整个枚举都跟着变大。
     Export(Box<export::State>),
+    Rename(rename::State),
 }
 
 /// 工具对一次表单事件的决定。
@@ -104,6 +108,8 @@ enum Outcome {
     SaveTo(SaveChoice),
     /// 放弃保存：关掉面板，也不再惦记“存完接着做”的事。
     Abandon,
+    /// 把当前文件改成这个名字（已经查过合不合规矩）。改成了面板就关；没改成，原因交回面板，面板留着。
+    Rename(String),
 }
 
 impl Tool {
@@ -122,7 +128,8 @@ impl Tool {
             | State::Expand(_)
             | State::Filter(_)
             | State::Convert(_)
-            | State::Export(_) => {}
+            | State::Export(_)
+            | State::Rename(_) => {}
             State::Crop(s) => s.paint(c, view, em),
         }
         self.form.layout(c.w as i32, c.h as i32, em);
@@ -137,13 +144,14 @@ impl Tool {
             State::Filter(s) => s.on_event(&mut self.form, ev),
             State::Convert(s) => s.on_event(&mut self.form, ev),
             State::Export(s) => s.on_event(&mut self.form, ev),
+            State::Rename(s) => s.on_event(&mut self.form, ev),
         }
     }
 
     /// 工具要对着图来调吗：要的话开面板时会把窗口撑得让图露在面板旁边。
     fn needs_picture(&self) -> bool {
         match &self.state {
-            State::Resize(_) | State::Expand(_) | State::Convert(_) => false,
+            State::Resize(_) | State::Expand(_) | State::Convert(_) | State::Rename(_) => false,
             State::Crop(_) | State::Filter(_) | State::Export(_) => true,
         }
     }
@@ -156,7 +164,8 @@ impl Tool {
             | State::Expand(_)
             | State::Crop(_)
             | State::Convert(_)
-            | State::Export(_) => None,
+            | State::Export(_)
+            | State::Rename(_) => None,
         }
     }
 
@@ -168,7 +177,8 @@ impl Tool {
             | State::Expand(_)
             | State::Crop(_)
             | State::Filter(_)
-            | State::Convert(_) => None,
+            | State::Convert(_)
+            | State::Rename(_) => None,
         }
     }
 
@@ -185,7 +195,8 @@ impl Tool {
             | State::Expand(_)
             | State::Crop(_)
             | State::Filter(_)
-            | State::Convert(_) => None,
+            | State::Convert(_)
+            | State::Rename(_) => None,
         }
     }
 
@@ -197,14 +208,19 @@ impl Tool {
             | State::Expand(_)
             | State::Crop(_)
             | State::Filter(_)
-            | State::Convert(_) => false,
+            | State::Convert(_)
+            | State::Rename(_) => false,
         }
     }
 
     /// 在面板之外的画面上按下左键：在画面上交互的工具（裁剪、替换颜色的取色）接手，返回是否接手。
     fn canvas_press(&mut self, p: (f64, f64), view: &View, em: u32) -> bool {
         match &mut self.state {
-            State::Resize(_) | State::Expand(_) | State::Convert(_) | State::Export(_) => false,
+            State::Resize(_)
+            | State::Expand(_)
+            | State::Convert(_)
+            | State::Export(_)
+            | State::Rename(_) => false,
             State::Filter(s) => s.press(p, view, &mut self.form),
             State::Crop(s) => {
                 s.press(p, view, em);
@@ -216,7 +232,11 @@ impl Tool {
     /// 指针移动到 `p`：正在画面上拖动的话更新之，返回是否正在拖动。
     fn canvas_drag(&mut self, p: (f64, f64), view: &View) -> bool {
         match &mut self.state {
-            State::Resize(_) | State::Expand(_) | State::Convert(_) | State::Export(_) => false,
+            State::Resize(_)
+            | State::Expand(_)
+            | State::Convert(_)
+            | State::Export(_)
+            | State::Rename(_) => false,
             State::Filter(s) => s.drag_to(p, view, &mut self.form),
             State::Crop(s) => s.drag_to(p, view, &mut self.form),
         }
@@ -225,7 +245,11 @@ impl Tool {
     /// 松开左键：结束画面上的拖动，返回之前是否真有拖动。
     fn canvas_release(&mut self) -> bool {
         match &mut self.state {
-            State::Resize(_) | State::Expand(_) | State::Convert(_) | State::Export(_) => false,
+            State::Resize(_)
+            | State::Expand(_)
+            | State::Convert(_)
+            | State::Export(_)
+            | State::Rename(_) => false,
             State::Filter(s) => s.release(),
             State::Crop(s) => s.release(&mut self.form),
         }
@@ -233,7 +257,11 @@ impl Tool {
 
     fn canvas_dragging(&self) -> bool {
         match &self.state {
-            State::Resize(_) | State::Expand(_) | State::Convert(_) | State::Export(_) => false,
+            State::Resize(_)
+            | State::Expand(_)
+            | State::Convert(_)
+            | State::Export(_)
+            | State::Rename(_) => false,
             State::Filter(s) => s.dragging(),
             State::Crop(s) => s.dragging(),
         }
@@ -242,9 +270,11 @@ impl Tool {
     /// 指针在画面上 `p` 处该显示的光标。
     fn cursor(&self, p: (f64, f64), view: &View, em: u32) -> CursorIcon {
         match &self.state {
-            State::Resize(_) | State::Expand(_) | State::Convert(_) | State::Export(_) => {
-                CursorIcon::Default
-            }
+            State::Resize(_)
+            | State::Expand(_)
+            | State::Convert(_)
+            | State::Export(_)
+            | State::Rename(_) => CursorIcon::Default,
             State::Filter(s) => s.cursor(p, view),
             State::Crop(s) => s.cursor(p, view, em),
         }
@@ -258,7 +288,8 @@ impl Tool {
             | State::Expand(_)
             | State::Crop(_)
             | State::Filter(_)
-            | State::Export(_) => {}
+            | State::Export(_)
+            | State::Rename(_) => {}
         }
     }
 
@@ -270,7 +301,8 @@ impl Tool {
             | State::Expand(_)
             | State::Crop(_)
             | State::Filter(_)
-            | State::Export(_) => false,
+            | State::Export(_)
+            | State::Rename(_) => false,
         }
     }
 
@@ -282,7 +314,8 @@ impl Tool {
             | State::Expand(_)
             | State::Crop(_)
             | State::Filter(_)
-            | State::Export(_) => false,
+            | State::Export(_)
+            | State::Rename(_) => false,
         }
     }
 
@@ -294,6 +327,20 @@ impl Tool {
             | State::Expand(_)
             | State::Crop(_)
             | State::Filter(_)
+            | State::Export(_)
+            | State::Rename(_) => {}
+        }
+    }
+
+    /// 去改名没有成功：原因写在改名面板里，面板留着让人接着改。别的面板不理。
+    pub(super) fn rename_failed(&mut self, why: &str) {
+        match &self.state {
+            State::Rename(_) => rename::show_failure(&mut self.form, why),
+            State::Resize(_)
+            | State::Expand(_)
+            | State::Crop(_)
+            | State::Filter(_)
+            | State::Convert(_)
             | State::Export(_) => {}
         }
     }
@@ -388,13 +435,18 @@ impl App {
                 }
                 None => return,
             },
+            // 改的是磁盘上的文件名，不碰图，所以没有图（打不开的文件也想改名）、上一步编辑还没做完都不碍事
+            ToolKind::Rename => match self.list.current() {
+                Some(Source::File(path)) => rename::open(&source::file_name(path)),
+                Some(Source::Entry { .. }) | None => return,
+            },
         };
         // 详细信息面板让位：两块面板抢同一片画面
         self.sheet = None;
         self.tool = Some(tool);
         // 动画停在当前这一帧：滤镜、裁剪与另存为都是对着一帧在调，关了面板再接着播
-        // （转换面板不管动画）
-        if kind != ToolKind::Convert {
+        // （转换与改名面板不管动画）
+        if !matches!(kind, ToolKind::Convert | ToolKind::Rename) {
             self.anim_at = None;
         }
         self.make_room_for_tool();
@@ -658,6 +710,7 @@ impl App {
                 self.after_save = None;
                 self.close_tool();
             }
+            Outcome::Rename(name) => self.rename_current_to(&name),
         }
         // 选项变了：另存为面板要按新的选项重新量
         self.pump_estimate();

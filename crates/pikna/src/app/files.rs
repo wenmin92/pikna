@@ -1,10 +1,14 @@
-//! 文件操作：删除当前文件。
+//! 文件操作：删除当前文件，给当前文件改名。
 //!
 //! “删除”只是放进回收站，随时找得回来，所以不再多问一句；这和翻看大量照片时随手清理的节奏相配。
 //! 回收站放不下时（外接磁盘上没有）绝不悄悄永久删除：说明情况，文件原样留着。
+//!
+//! 改名不动画面：看到的图、缩放与位置、没保存的修改都原样留着，只有各处记着的名字换成新的。
 
 use super::{App, DONE_FLASH, FAILED_FLASH};
+use crate::cache::Slot;
 use crate::platform::{self, trash};
+use crate::rename;
 use crate::source::{self, Source};
 use crate::ui::overlay::Tone;
 
@@ -61,5 +65,54 @@ impl App {
                 Some(FAILED_FLASH),
             ),
         }
+    }
+
+    /// 把当前文件改成 `name`（改名面板已经查过名字合不合规矩）。
+    /// 改成了就关掉面板：列表、缓存、图里记的 JPEG 来源都跟上新名字，窗口标题也换掉。
+    /// 没改成（名字被占了、文件被别的程序开着……）就把原因写回面板，面板留着让人接着改。
+    pub(super) fn rename_current_to(&mut self, name: &str) {
+        let Some(Source::File(from)) = self.list.current().cloned() else {
+            self.close_tool();
+            return;
+        };
+        let to = match rename::apply(&from, name) {
+            Ok(to) => to,
+            Err(why) => {
+                if let Some(tool) = self.tool.as_mut() {
+                    tool.rename_failed(&why);
+                }
+                return;
+            }
+        };
+        self.close_tool();
+        rename::follow(
+            &from,
+            &to,
+            &mut self.list,
+            &mut self.cache,
+            self.pic.iter().chain(self.history.pictures()),
+        );
+        let (old, new) = (Source::File(from), Source::File(to));
+        if self.shown.as_ref() == Some(&old) {
+            self.shown = Some(new.clone());
+        }
+        // 后台正在为旧名字解码：交回来也对不上了，按新名字重新要一次
+        if self.wanted.as_ref() == Some(&old) {
+            self.wanted = Some(new.clone());
+            self.loader.request(&new);
+        }
+        // 眼前是“这个文件打不开”的说明：标题里写着旧名字，按新名字重新写
+        if self.pic.is_none() {
+            if let Some(Slot::Failed(why)) = self.cache.get(&new) {
+                self.present_error(&new, &why);
+            }
+        }
+        if let Some(win) = &self.window {
+            win.set_title(&self.title());
+        }
+        // 名字变了，前后相邻的是哪几张也可能跟着变
+        self.preload();
+        self.flash(format!("已重命名为 {name}"), Tone::Normal, Some(DONE_FLASH));
+        self.request_redraw();
     }
 }

@@ -12,12 +12,15 @@ use crate::lossless::{self, Orient, Output};
 use crate::source::Source;
 
 /// 磁盘上那个文件现在的样子。同一次打开得来的所有图（撤销历史里的每一步）共用一份：
-/// 存回原位之后更新一次（见 [`Origin::saved_over`]），大家就都还认得它。
+/// 存回原位之后更新一次（见 [`Origin::saved_over`]），改了名也只告诉它一声
+/// （见 [`Origin::moved`]），大家就都还认得它。
 #[derive(Debug)]
 struct FileState(Mutex<Current>);
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct Current {
+    /// 文件现在在哪里；用户在程序里给它改了名，这里就跟着换。
+    source: Source,
     /// 文件的样子；和磁盘上现在的对不上，就是被别人动过了，手里记的变换不再适用。
     stamp: Stamp,
     /// 磁盘上的文件相当于把刚打开时的文件做了这个变换（刚打开时是“不变”）。
@@ -26,17 +29,20 @@ struct Current {
 
 impl FileState {
     fn get(&self) -> Current {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
-    fn set(&self, now: Current) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = now;
+    /// 在锁里改：读、改、写不会被别的线程插进来。
+    fn update(&self, change: impl FnOnce(&mut Current)) {
+        change(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner));
     }
 }
 
 #[derive(Clone, Debug)]
 pub struct Origin {
-    source: Source,
     file: Arc<FileState>,
     /// 从刚打开时文件里的系数走到画面上这张图，一共要做的变换（包含 EXIF 方向）。
     transform: Orient,
@@ -48,8 +54,8 @@ impl Origin {
     pub fn new(source: &Source, stamp: Stamp, exif_orientation: u8) -> Option<Origin> {
         stamp?;
         Some(Origin {
-            source: source.clone(),
             file: Arc::new(FileState(Mutex::new(Current {
+                source: source.clone(),
                 stamp,
                 base: Orient::NONE,
             }))),
@@ -69,12 +75,12 @@ impl Origin {
     /// `shown` 是画面上现在的尺寸，拿来对账：对不上就是哪里弄错了，宁可报错也不存一张错的图。
     pub fn render(&self, shown: (usize, usize)) -> Result<Output, String> {
         let now = self.file.get();
-        if stamp_of(&self.source) != now.stamp {
+        if stamp_of(&now.source) != now.stamp {
             return Err("原文件已被改动或移走".into());
         }
         // 文件若被这张图自己存回过原位，磁盘上的已经不是打开时的样子：先退回去，再做该做的
         let orient = now.base.inverse().then(self.transform);
-        let data = self.source.read()?;
+        let data = now.source.read()?;
         let out = lossless::transform(&data, orient).map_err(|e| e.to_string())?;
         if (out.full_width, out.full_height) != shown {
             return Err("原文件与画面对不上".into());
@@ -88,23 +94,34 @@ impl Origin {
         let now = self.file.get();
         self.transform == Orient::NONE
             && now.base == Orient::NONE
-            && stamp_of(&self.source) == now.stamp
+            && stamp_of(&now.source) == now.stamp
     }
 
     /// 这张图刚被存成了 JPEG 文件 `target`。要是它正是来源那个文件（存回了原位），
     /// 记下磁盘上的新样子，之后接着旋转、翻转再存仍然是无损的，撤销历史里的各步也一样。
     pub fn saved_over(&self, target: &Path) {
-        if !self.source.is_file(target) {
-            return;
-        }
-        let stamp = stamp_of(&self.source);
-        if stamp.is_none() {
-            return;
-        }
-        // 新文件就是画面上这张图（`transform` 是相对刚打开时的文件说的，所以直接取它，不必叠加）
-        self.file.set(Current {
-            stamp,
-            base: self.transform,
+        self.file.update(|now| {
+            if !now.source.is_file(target) {
+                return;
+            }
+            let stamp = stamp_of(&now.source);
+            if stamp.is_none() {
+                return;
+            }
+            // 新文件就是画面上这张图（`transform` 是相对刚打开时的文件说的，所以直接取它，不必叠加）
+            now.stamp = stamp;
+            now.base = self.transform;
+        });
+    }
+
+    /// 文件 `from` 被改成了 `to`：来源要是正指着 `from`，以后就到新的地方去找它（指着别的文件的不动）。
+    /// 改名不动文件的内容，修改时间与长度照旧，手里记的样子和变换都继续有效；
+    /// 撤销历史里的每一步共用同一份，告诉其中一张就够了。
+    pub fn moved(&self, from: &Source, to: &Source) {
+        self.file.update(|now| {
+            if now.source == *from {
+                now.source = to.clone();
+            }
         });
     }
 }
@@ -313,6 +330,41 @@ mod tests {
         fs::remove_file(&path).unwrap();
         let why = origin.render(shown(&pic)).unwrap_err();
         assert!(why.contains("改动或移走"), "{why}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_renamed_file_is_found_again_by_every_picture_of_the_same_opening() {
+        let dir = temp("renamed");
+        let (src, pic) = open(&dir, "a.jpg", ALIGNED);
+        let turned = EditOp::RotateRight.apply_to(&pic);
+        let (old, new) = (src.container().to_path_buf(), dir.join("renamed.jpg"));
+
+        // 改了名而没有告诉来源：找不到文件，什么也存不了
+        fs::rename(&old, &new).unwrap();
+        assert!(origin_of(&turned).render(shown(&turned)).is_err());
+
+        // 指着别的文件的来源不跟着动：改的不是它的文件
+        let elsewhere = Source::file(dir.join("elsewhere.jpg"));
+        origin_of(&pic).moved(&elsewhere, &Source::file(dir.join("wrong.jpg")));
+        assert!(origin_of(&turned).render(shown(&turned)).is_err());
+
+        // 告诉其中一张就够了：撤销历史里的各步共用同一份，都认得新名字
+        origin_of(&pic).moved(&src, &Source::file(&new));
+        assert!(origin_of(&pic).is_unchanged());
+        let out = origin_of(&turned).render(shown(&turned)).unwrap();
+        assert_eq!(
+            out.data,
+            lossless::transform(ALIGNED, Orient::ROTATE_CW)
+                .unwrap()
+                .data
+        );
+
+        // 之后存回新名字的文件，来源接着认得磁盘上的新样子
+        let saved = dir.join("renamed.jpg");
+        fs::write(&saved, &out.data).unwrap();
+        origin_of(&turned).saved_over(&saved);
+        assert!(origin_of(&turned).render(shown(&turned)).is_ok());
         let _ = fs::remove_dir_all(&dir);
     }
 
