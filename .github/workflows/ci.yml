@@ -152,9 +152,9 @@ jobs:
             target/THIRD-PARTY-NOTICES.txt
           if-no-files-found: error
 
-  # macOS 还没有在真机上验证过：编译与静态检查要过，测试先只看结果、不拦合并。
+  # macOS 只在 CI 的虚拟机上跑过，还没有在真机上验证过；编译、静态检查与测试都要过。
   macos:
-    name: macOS (build; tests informational)
+    name: macOS
     runs-on: macos-latest
     timeout-minutes: 40
     steps:
@@ -178,7 +178,6 @@ jobs:
 
       # HEIC / AVIF 交给系统的 ImageIO，runner 的系统都支持，所以解不开就算失败
       - name: Test
-        continue-on-error: true
         env:
           PIKNA_REQUIRE_HEIF: "1"
         run: cargo test --locked --workspace
