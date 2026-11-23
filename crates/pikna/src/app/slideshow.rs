@@ -7,10 +7,8 @@
 use std::time::{Duration, Instant};
 
 use super::{App, DONE_FLASH};
+use crate::config::{DEFAULT_SLIDESHOW_INTERVAL, DEFAULT_SLIDESHOW_LOOP};
 use crate::ui::overlay::Tone;
-
-/// 每张停留多久的默认值（配置里的 `[slideshow] interval` 可以改）。
-const DEFAULT_INTERVAL: Duration = Duration::from_secs(3);
 
 /// 正在播放的幻灯片。
 pub(super) struct Slideshow {
@@ -127,8 +125,10 @@ impl App {
             return;
         }
         let config = &self.settings.config;
-        let interval = config.slideshow_interval.unwrap_or(DEFAULT_INTERVAL);
-        let looped = config.slideshow_loop.unwrap_or(true);
+        let interval = config
+            .slideshow_interval
+            .unwrap_or(DEFAULT_SLIDESHOW_INTERVAL);
+        let looped = config.slideshow_loop.unwrap_or(DEFAULT_SLIDESHOW_LOOP);
         // 窗口跟着图的大小走，不适合放幻灯片：先进全屏，停下时再退出去
         let entered_fullscreen = !self.fullscreen;
         if entered_fullscreen {
@@ -335,6 +335,6 @@ mod tests {
         assert_eq!(seconds_text(Duration::from_secs(3)), "3");
         assert_eq!(seconds_text(Duration::from_millis(500)), "0.5");
         assert_eq!(seconds_text(Duration::from_secs_f64(2.5)), "2.5");
-        assert_eq!(seconds_text(DEFAULT_INTERVAL), "3");
+        assert_eq!(seconds_text(DEFAULT_SLIDESHOW_INTERVAL), "3");
     }
 }

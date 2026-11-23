@@ -2,8 +2,8 @@
 
 use std::path::Path;
 
-use super::{App, DEFAULT_BG, DEFAULT_BORDER, DONE_FLASH, FAILED_FLASH, PROBLEM_FLASH};
-use crate::config;
+use super::{App, DONE_FLASH, FAILED_FLASH, PROBLEM_FLASH};
+use crate::config::{self, DEFAULT_BACKGROUND, DEFAULT_BORDER};
 use crate::external;
 use crate::keymap::{self, Keymap};
 use crate::platform;
@@ -29,7 +29,7 @@ impl App {
         let cfg = &self.settings.config;
         let (keymap, problems) = Keymap::from_config(cfg);
         self.keymap = keymap;
-        self.bg = cfg.background.unwrap_or(DEFAULT_BG);
+        self.bg = cfg.background.unwrap_or(DEFAULT_BACKGROUND);
         self.border = cfg.border.unwrap_or(DEFAULT_BORDER);
         match problem_text(&problems) {
             Some(text) => self.flash(text, Tone::Error, Some(PROBLEM_FLASH)),

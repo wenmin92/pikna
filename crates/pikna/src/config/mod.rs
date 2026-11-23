@@ -9,6 +9,8 @@
 //! 整个文件夹拷走就行）；否则放在各系统约定的配置目录里。环境变量 `PIKNA_CONFIG_DIR`
 //! 可以强制指定一个目录。
 
+pub mod edit;
+pub mod setting;
 mod state;
 pub mod toml;
 
@@ -24,6 +26,10 @@ use self::toml::{Entry, Value};
 
 /// 外部工具最多几个（和 Vieas 一样是 8 个槽）。
 pub const MAX_TOOLS: usize = 8;
+
+/// 找不到存放配置的位置时的说明。
+pub const NO_CONFIG_DIR: &str = "找不到存放配置的位置（没有 HOME 或 APPDATA？），\
+                                 可以用环境变量 PIKNA_CONFIG_DIR 指定一个文件夹";
 
 /// `[keys]` 里的一条：想绑定的按键或鼠标动作，和要执行的命令（空串表示取消默认绑定）。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,6 +69,12 @@ pub struct Config {
 
 /// 幻灯片每张停留的秒数能填多少（太短翻得人头晕，太长没有意义）。
 pub const SLIDESHOW_SECS: std::ops::RangeInclusive<f64> = 0.5..=3600.0;
+
+/// 没写的设置用什么：画布底色与边框色（不透明 ARGB）、幻灯片每张停留多久、播完要不要回到第一张。
+pub const DEFAULT_BACKGROUND: u32 = 0xFF1B_1B1B;
+pub const DEFAULT_BORDER: u32 = 0xFF4C_9AFF;
+pub const DEFAULT_SLIDESHOW_INTERVAL: Duration = Duration::from_secs(3);
+pub const DEFAULT_SLIDESHOW_LOOP: bool = true;
 
 /// 收集问题：先带着行号攒着，最后按行号排好、写成一句话。
 #[derive(Default)]
@@ -404,10 +416,29 @@ impl Settings {
         if now == self.stamp {
             return false;
         }
-        let (config, stamp) = read_config(&paths.config);
-        self.config = config;
-        self.stamp = stamp;
+        self.reread_config();
         true
+    }
+
+    /// 不管文件变没变，重新读一遍 `config.toml`（刚由程序自己改过它时用：
+    /// 有的文件系统修改时间只精确到秒，一秒内改两次会被 [`reload_config`](Self::reload_config) 漏掉）。
+    pub fn reread_config(&mut self) {
+        if let Some(paths) = &self.paths {
+            let (config, stamp) = read_config(&paths.config);
+            self.config = config;
+            self.stamp = stamp;
+        }
+    }
+
+    /// 把 `ops` 写进配置文件（只动要改的那几行，见 [`setting`]）并重新读一遍；
+    /// 返回文件是不是真的变了。没有存放配置的位置、值不合适或写不进去，都说明为什么，不改文件。
+    pub fn change(&mut self, ops: &[setting::Op]) -> Result<bool, String> {
+        let path = self.config_path().ok_or(NO_CONFIG_DIR)?.to_path_buf();
+        let changed = setting::apply_to_file(&path, ops)?;
+        if changed {
+            self.reread_config();
+        }
+        Ok(changed)
     }
 
     /// 状态有变化才写；写失败不打扰用户，下次还会再试。
@@ -461,7 +492,7 @@ pub fn create_if_missing(path: &Path, contents: &str) -> io::Result<bool> {
 }
 
 /// 先写临时文件再改名：写到一半断电，也不会留下半份状态。
-fn write_atomically(path: &Path, text: &str) -> io::Result<()> {
+pub fn write_atomically(path: &Path, text: &str) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }

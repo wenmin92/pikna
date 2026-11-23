@@ -4,6 +4,8 @@
 //! 读到有问题的地方不会停：记一条带行号的 [`Problem`]，跳过这一行接着往下读，
 //! 免得一处手滑让整份配置作废。
 
+use std::ops::Range;
+
 /// 配置里的一个值。
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
@@ -97,6 +99,11 @@ pub struct Entry {
     pub key: String,
     pub value: Value,
     pub line: usize,
+    /// 整条语句（`键 = 值`，不含行尾的注释）在文本里的字节范围；改写配置文件时用它定位
+    /// （字节位置从去掉开头 BOM 之后的文本算起，见 [`parse`]）。
+    pub span: Range<usize>,
+    /// 其中值的那一段。
+    pub value_span: Range<usize>,
 }
 
 /// 一个 `[表]`（或 `[[表数组]]` 的一项）；表头之前的内容属于名字为空的根表。
@@ -107,6 +114,8 @@ pub struct Table {
     pub repeated: bool,
     /// 表头所在行（根表是 0）。
     pub line: usize,
+    /// 表头（`[名字]` 或 `[[名字]]`）在文本里的字节范围；根表没有表头，是空范围。
+    pub header: Range<usize>,
     pub entries: Vec<Entry>,
 }
 
@@ -267,6 +276,7 @@ impl<'a> Parser<'a> {
 
     fn header(&mut self, doc: &mut Doc) -> Result<(), String> {
         let line = self.line;
+        let start = self.pos;
         self.bump();
         let repeated = self.eat('[');
         self.skip_inline_space();
@@ -277,6 +287,7 @@ impl<'a> Parser<'a> {
         if name.is_empty() || !closed {
             return Err("表头应写成 [名字] 或 [[名字]]".into());
         }
+        let header = start..self.pos;
         self.end_of_statement()?;
         if !repeated && doc.table(&name).is_some() {
             doc.problems.push(Problem {
@@ -288,6 +299,7 @@ impl<'a> Parser<'a> {
             name,
             repeated,
             line,
+            header,
             entries: Vec::new(),
         });
         Ok(())
@@ -295,13 +307,16 @@ impl<'a> Parser<'a> {
 
     fn pair(&mut self, doc: &mut Doc) -> Result<(), String> {
         let line = self.line;
+        let start = self.pos;
         let key = self.key()?;
         self.skip_inline_space();
         if !self.eat('=') {
             return Err(format!("“{key}”后面应该是 ="));
         }
         self.skip_inline_space();
+        let value_start = self.pos;
         let value = self.value(0)?;
+        let end = self.pos;
         self.end_of_statement()?;
         let table = doc.tables.last_mut().expect("根表一直都在");
         if table.entries.iter().any(|e| e.key == key) {
@@ -310,7 +325,13 @@ impl<'a> Parser<'a> {
                 what: format!("“{key}”写了不止一次，以最后一次为准"),
             });
         }
-        table.entries.push(Entry { key, value, line });
+        table.entries.push(Entry {
+            key,
+            value,
+            line,
+            span: start..end,
+            value_span: value_start..end,
+        });
         Ok(())
     }
 

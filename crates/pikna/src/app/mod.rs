@@ -63,7 +63,7 @@ use winit::platform::{wayland::WindowAttributesExtWayland, x11::WindowAttributes
 use winit::window::{CursorIcon, Window, WindowId};
 
 use crate::cache::Cache;
-use crate::config::Settings;
+use crate::config::{Settings, DEFAULT_BACKGROUND, DEFAULT_BORDER};
 use crate::edit::{EditOp, History};
 use crate::folder::{kind_of, FileList, Kind};
 use crate::jobs::Jobs;
@@ -88,9 +88,6 @@ use self::sheet::SheetView;
 use self::slideshow::Slideshow;
 use self::tools::{Preview, Tool};
 
-/// 画布底色与鼠标进入时的边框色的默认值（配置里的 `[view]` 可以改）。
-const DEFAULT_BG: u32 = 0xFF1B1B1B;
-const DEFAULT_BORDER: u32 = 0xFF4C9AFF;
 const BORDER_WIDTH: usize = 2;
 const HQ_DELAY: Duration = Duration::from_millis(140);
 /// 动画落后于计划超过这个时间就放弃追赶，从当前时刻重新计时。
@@ -403,7 +400,7 @@ impl App {
             show_info,
             settings,
             keymap: Keymap::defaults(),
-            bg: DEFAULT_BG,
+            bg: DEFAULT_BACKGROUND,
             border: DEFAULT_BORDER,
             wheel_acc: 0.0,
             alt_tap: AltTap::default(),

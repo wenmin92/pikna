@@ -6,6 +6,9 @@
 
 mod canvas;
 mod effects;
+mod settings;
+
+pub use settings::ConfigCmd;
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
@@ -18,7 +21,7 @@ use pikna_raster::{Adjust, Filter, Fx};
 
 use crate::batch::{self, Conflict, Event, Item, Pool, Summary, Target};
 use crate::codec;
-use crate::config::{self, JpegPrefs, Settings};
+use crate::config::{JpegPrefs, Settings};
 use crate::convert::{Dim, Request, Step};
 use crate::edit::{EditOp, MAX_SIDE};
 use crate::encode::{Format, Options, PngLevel, Sampling};
@@ -35,13 +38,24 @@ pikna：小巧的看图与转换工具
   pikna convert [选项] <输入>...    转换格式，可顺带编辑
   pikna keys                        列出每个命令现在绑定的按键与鼠标动作
   pikna config [--init]             显示配置文件的位置并检查内容；--init 在还没有时建一份带说明的
+  pikna config list                 列出每个设置现在的值，以及你写的按键与外部工具
+  pikna config get <名字>           看一个设置的值
+  pikna config set <名字> <值>      改一个设置，写进配置文件（保留你写的注释与排版）
+  pikna config unset <名字>         取消一个设置，回到默认
+  pikna config path | edit          只打印配置文件的路径 | 用文本编辑器打开它
   pikna register [--no-settings]    登记为默认看图软件，只改当前用户的设置；
                                     Windows 上还会打开设置页让你点选，--no-settings 则不打开
   pikna unregister                  撤销登记，原来的默认程序恢复
   pikna --help | --version
 
 convert 的输入可以是文件、文件夹（其中所有图像）或带 * ? 的通配符。
-配置文件里可以重新映射按键与鼠标动作、挂接外部工具，改完回到窗口就生效。
+
+设置有三条路，改的是同一份配置文件，回到窗口就生效：窗口里菜单的“设置…”、
+pikna config set，或者直接用文本编辑器改。设置的名字：
+  single_instance  view.background  view.border  slideshow.interval  slideshow.loop
+  keys.<按键或鼠标动作>   值是命令名（pikna keys 可查），写 \"\" 是取消默认绑定
+  tool.<序号>.name|run|key  外部工具（序号从 1 数起，unset tool.<序号> 删掉整个工具）
+例：pikna config set view.background '#202020'   pikna config set keys.Ctrl+G grayscale
 
 输出：
   -o, --output <路径>   输出文件（只转一张时）或输出文件夹（以 / 结尾或已存在的文件夹）；
@@ -107,10 +121,8 @@ pub enum Command {
     Convert(Job),
     /// 列出命令与按键绑定。
     Keys,
-    /// 查看配置文件；`init` 为真时没有就先建一份。
-    Config {
-        init: bool,
-    },
+    /// 查看、修改配置文件。
+    Config(ConfigCmd),
     /// 登记为默认看图软件；`open_settings` 为真时再打开系统里完成最后一步的设置页。
     Register {
         open_settings: bool,
@@ -363,24 +375,18 @@ fn effect(fx: Fx) -> Step {
     Step::Edit(EditOp::Effect(fx))
 }
 
-/// `keys` 与 `config` 的参数：只认 `-h`，`config` 另认 `--init`。
-fn parse_settings_command(name: &str, rest: &[OsString]) -> Result<Command, String> {
-    let mut init = false;
+/// `keys` 的参数：只认 `-h`。
+fn parse_keys_command(rest: &[OsString]) -> Result<Command, String> {
     for arg in rest {
         match arg.to_str() {
             Some("-h" | "--help") => return Ok(Command::Help),
-            Some("--init") if name == "config" => init = true,
             _ => {
                 let shown = arg.to_string_lossy();
-                return Err(format!("{name}：不认识的参数“{shown}”"));
+                return Err(format!("keys：不认识的参数“{shown}”"));
             }
         }
     }
-    Ok(if name == "keys" {
-        Command::Keys
-    } else {
-        Command::Config { init }
-    })
+    Ok(Command::Keys)
 }
 
 /// `register` 与 `unregister` 的参数：只认 `-h`，`register` 另认 `--no-settings`。
@@ -407,7 +413,8 @@ fn parse_register_command(name: &str, rest: &[OsString]) -> Result<Command, Stri
 pub fn parse(args: &[OsString]) -> Result<Command, String> {
     match args.first().and_then(|a| a.to_str()) {
         Some("convert") => {}
-        Some(name @ ("keys" | "config")) => return parse_settings_command(name, &args[1..]),
+        Some("keys") => return parse_keys_command(&args[1..]),
+        Some("config") => return settings::parse(&args[1..]),
         Some(name @ ("register" | "unregister")) => {
             return parse_register_command(name, &args[1..])
         }
@@ -763,46 +770,6 @@ fn keys_report(settings: &Settings) -> (String, Vec<String>) {
     (keymap::listing(&keymap), problems)
 }
 
-/// `pikna config` 的输出与退出码：配置文件在哪、读起来有没有问题（有问题退出码为 1）。
-/// `init` 为真而文件还没有时，先建一份带说明的。
-fn config_report(settings: &mut Settings, init: bool) -> (String, i32) {
-    let Some(path) = settings.config_path().map(Path::to_path_buf) else {
-        let text = "找不到存放配置的位置（没有 HOME 或 APPDATA？），\
-                    可以用环境变量 PIKNA_CONFIG_DIR 指定一个文件夹\n";
-        return (text.to_string(), 1);
-    };
-    let mut out = String::new();
-    if init {
-        match config::create_if_missing(&path, &keymap::template()) {
-            Ok(true) => {
-                out.push_str(&format!("已创建 {}\n", path.display()));
-                settings.reload_config();
-            }
-            Ok(false) => out.push_str("配置文件已经有了，没有改动\n"),
-            Err(e) => return (format!("无法创建 {}：{e}\n", path.display()), 1),
-        }
-    }
-    let state = if path.is_file() {
-        "已有"
-    } else {
-        "还没有，pikna config --init 可以建一份带说明的"
-    };
-    out.push_str(&format!("配置文件：{}（{state}）\n", path.display()));
-    if let Some(state) = settings.state_path() {
-        out.push_str(&format!("状态文件：{}\n", state.display()));
-    }
-    let (_, problems) = Keymap::from_config(&settings.config);
-    if problems.is_empty() {
-        out.push_str("读取正常\n");
-        return (out, 0);
-    }
-    out.push_str(&format!("发现 {} 处问题：\n", problems.len()));
-    for problem in &problems {
-        out.push_str(&format!("  {problem}\n"));
-    }
-    (out, 1)
-}
-
 /// `pikna register`：登记为默认看图软件，并（要求时）打开系统里完成最后一步的设置页。
 fn register_command(open_settings: bool) -> i32 {
     let exe = match std::env::current_exe() {
@@ -889,10 +856,11 @@ pub fn run(args: &[OsString]) -> Option<i32> {
             }
             0
         }
-        Ok(Command::Config { init }) => {
-            let (text, code) = config_report(&mut Settings::load(), init);
-            print!("{text}");
-            code
+        Ok(Command::Config(cmd)) => {
+            let done = settings::execute(cmd, &mut Settings::load());
+            print!("{}", done.out);
+            eprint!("{}", done.err);
+            done.code
         }
         Ok(Command::Register { open_settings }) => register_command(open_settings),
         Ok(Command::Unregister) => unregister_command(),

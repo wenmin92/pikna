@@ -152,6 +152,15 @@ pub enum DragRole {
 }
 
 impl DragRole {
+    /// 在配置文件里的名字。
+    pub fn name(self) -> &'static str {
+        match self {
+            DragRole::MoveWindow => "move-window",
+            DragRole::Pan => "pan",
+            DragRole::Nothing => "none",
+        }
+    }
+
     fn from_name(name: &str) -> Option<DragRole> {
         match name.trim().to_ascii_lowercase().as_str() {
             "move-window" => Some(DragRole::MoveWindow),
@@ -555,6 +564,51 @@ fn parse_mouse(what: &str, mods: Mods) -> Result<Spec, String> {
     }
 }
 
+/// 一条“触发 = 命令”读出来是什么。
+enum Parsed {
+    /// 拖动鼠标时做什么。
+    Drag(Button, DragRole),
+    /// 取消这个触发的绑定。
+    Clear(Trigger),
+    Bind(Trigger, Action),
+}
+
+fn parse_binding(spec: &str, command: &str) -> Result<Parsed, String> {
+    match parse_spec(spec)? {
+        Spec::Drag(button) => {
+            let role = DragRole::from_name(command)
+                .ok_or_else(|| format!("拖动的命令“{command}”应是 move-window、pan 或 none"))?;
+            Ok(Parsed::Drag(button, role))
+        }
+        Spec::Trigger(trigger) if command.trim().is_empty() => Ok(Parsed::Clear(trigger)),
+        Spec::Trigger(trigger) => {
+            let action = Action::from_name(command).ok_or_else(|| {
+                format!("不认识的命令“{command}”（在命令行运行 pikna keys 可以看到全部命令）")
+            })?;
+            Ok(Parsed::Bind(trigger, action))
+        }
+    }
+}
+
+/// 检查“触发 = 命令”读不读得懂，不改任何东西；读得懂就返回命令的规范名字
+/// （取消绑定是空串）。改配置文件之前用它把关。
+pub fn check_binding(spec: &str, command: &str) -> Result<String, String> {
+    Ok(match parse_binding(spec, command)? {
+        Parsed::Drag(_, role) => role.name().to_string(),
+        Parsed::Clear(_) => String::new(),
+        Parsed::Bind(_, action) => action.name().to_string(),
+    })
+}
+
+/// 两种写法是不是同一个触发（`ctrl+s` 与 `Ctrl+S`，`Mod+O` 与 `Ctrl+O`）；
+/// 有一边读不懂就逐字比。
+pub fn same_trigger(a: &str, b: &str) -> bool {
+    match (parse_spec(a), parse_spec(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a.trim() == b.trim(),
+    }
+}
+
 // ---------- 默认设置 ----------
 
 /// 默认的对应关系，用的就是配置里的写法。同一个动作有几个键时，排在前面的显示在菜单上。
@@ -714,21 +768,15 @@ impl Keymap {
 
     /// 执行一条“触发 = 命令”。
     fn apply(&mut self, spec: &str, command: &str, user: bool) -> Result<(), String> {
-        match parse_spec(spec)? {
-            Spec::Drag(button) => {
-                let role = DragRole::from_name(command)
-                    .ok_or_else(|| format!("拖动的命令“{command}”应是 move-window、pan 或 none"))?;
+        match parse_binding(spec, command)? {
+            Parsed::Drag(button, role) => {
                 self.drags.insert(button, role);
             }
-            Spec::Trigger(trigger) => {
-                if command.trim().is_empty() {
-                    self.map.remove(&trigger);
-                    self.order.retain(|b| b.trigger != trigger);
-                    return Ok(());
-                }
-                let action = Action::from_name(command).ok_or_else(|| {
-                    format!("不认识的命令“{command}”（在命令行运行 pikna keys 可以看到全部命令）")
-                })?;
+            Parsed::Clear(trigger) => {
+                self.map.remove(&trigger);
+                self.order.retain(|b| b.trigger != trigger);
+            }
+            Parsed::Bind(trigger, action) => {
                 self.order.retain(|b| b.trigger != trigger);
                 self.order.push(Bound {
                     trigger,
@@ -743,6 +791,29 @@ impl Keymap {
 
     pub fn get(&self, trigger: &Trigger) -> Option<Action> {
         self.map.get(trigger).copied()
+    }
+
+    /// 这个触发现在对应的命令名：没有绑定是空串；拖动的触发是 move-window、pan 或 none。
+    pub fn command_of(&self, spec: &str) -> Result<String, String> {
+        Ok(match parse_spec(spec)? {
+            Spec::Drag(button) => self.drag(button).name().to_string(),
+            Spec::Trigger(trigger) => self
+                .get(&trigger)
+                .map(|action| action.name().to_string())
+                .unwrap_or_default(),
+        })
+    }
+
+    /// 这个动作现在绑着的全部触发，按写法排好序（拖动不算）。
+    pub fn triggers_of(&self, action: Action) -> Vec<Trigger> {
+        let mut triggers: Vec<Trigger> = self
+            .order
+            .iter()
+            .filter(|b| b.action == action)
+            .map(|b| b.trigger)
+            .collect();
+        triggers.sort_by_cached_key(Trigger::spec);
+        triggers
     }
 
     pub fn drag(&self, button: Button) -> DragRole {
@@ -776,6 +847,8 @@ pub fn template() -> String {
         "\
 # pikna 的配置文件。改完保存，回到 pikna 窗口时会自动重新载入。
 # 以 # 开头的行是注释；想改哪个设置，就去掉那一行开头的 # 再改。
+# 不想手改也行：窗口里菜单的“设置…”与命令行的 pikna config set 改的是这同一个文件，
+# 只动要改的那几行，你写的注释和排版都留着。
 
 # 再次启动 pikna 时，把文件交给已经开着的窗口，而不是另开一个（下次启动起生效）
 # single_instance = true
@@ -836,6 +909,10 @@ pub fn listing(keymap: &Keymap) -> String {
             triggers.join("  ")
         ));
     }
+    out.push_str(
+        "\n改绑：pikna config set keys.<触发> <命令>（命令写 \"\" 是取消），\
+         pikna config unset keys.<触发> 恢复默认；也可以在窗口菜单的“设置…”里改。\n",
+    );
     out
 }
 

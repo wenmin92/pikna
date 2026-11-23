@@ -2,7 +2,9 @@ use std::time::Duration;
 
 use pikna_raster::Bitmap;
 
+use super::settings::config_report;
 use super::*;
+use crate::config;
 
 fn args(list: &[&str]) -> Vec<OsString> {
     list.iter().map(OsString::from).collect()
@@ -912,11 +914,11 @@ fn keys_and_config_take_only_their_few_options() {
     assert!(matches!(parse(&args(&["keys"])), Ok(Command::Keys)));
     assert!(matches!(
         parse(&args(&["config"])),
-        Ok(Command::Config { init: false })
+        Ok(Command::Config(ConfigCmd::Show { init: false }))
     ));
     assert!(matches!(
         parse(&args(&["config", "--init"])),
-        Ok(Command::Config { init: true })
+        Ok(Command::Config(ConfigCmd::Show { init: true }))
     ));
     assert!(matches!(parse(&args(&["config", "-h"])), Ok(Command::Help)));
     assert!(matches!(

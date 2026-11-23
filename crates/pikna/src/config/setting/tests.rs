@@ -1,0 +1,492 @@
+use std::fs;
+use std::path::PathBuf;
+
+use super::*;
+
+fn set_op(name: &str, value: &str) -> Op {
+    Op::set(name, value)
+}
+
+fn cfg(text: &str) -> Config {
+    Config::parse(text)
+}
+
+fn one(text: &str, op: Op) -> String {
+    apply(text, &[op]).unwrap()
+}
+
+fn failure(text: &str, op: Op) -> String {
+    apply(text, &[op]).unwrap_err()
+}
+
+fn temp_dir(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("pikna-setting-{tag}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+// ---------- 普通设置 ----------
+
+#[test]
+fn a_plain_setting_changes_only_its_own_line() {
+    let text = "# 我的\nsingle_instance = false  # 说明\n\n[view]\nbackground = \"#111111\"\n";
+    let out = one(text, set_op("single_instance", "on"));
+    assert_eq!(
+        out,
+        "# 我的\nsingle_instance = true  # 说明\n\n[view]\nbackground = \"#111111\"\n"
+    );
+    let out = one(&out, set_op("view.border", "#abc"));
+    assert!(out.contains("border = \"#aabbcc\""), "{out}");
+    assert_eq!(cfg(&out).border, Some(0xFFAA_BBCC));
+    assert!(cfg(&out).single_instance);
+}
+
+#[test]
+fn colors_are_accepted_with_or_without_the_hash_and_written_the_same_way() {
+    for raw in ["#202020", "202020", "#202020 ", "#222"] {
+        let out = one("", set_op("view.background", raw));
+        assert!(cfg(&out).problems.is_empty(), "{raw}: {out}");
+        assert!(
+            out.contains("background = \"#202020\"") || out.contains("background = \"#222222\""),
+            "{raw}: {out}"
+        );
+    }
+    let why = failure("", set_op("view.background", "红色"));
+    assert!(
+        why.contains("view.background") && why.contains("颜色"),
+        "{why}"
+    );
+    assert!(apply("", &[set_op("view.border", "#12345")]).is_err());
+}
+
+#[test]
+fn slideshow_seconds_are_written_as_integers_when_whole_and_range_checked() {
+    let out = one("", set_op("slideshow.interval", "5"));
+    assert!(out.contains("interval = 5\n"), "{out}");
+    assert_eq!(cfg(&out).slideshow_interval, Some(Duration::from_secs(5)));
+    let out = one(&out, set_op("slideshow.interval", "2.5"));
+    assert!(out.contains("interval = 2.5\n"), "{out}");
+    assert_eq!(
+        cfg(&out).slideshow_interval,
+        Some(Duration::from_millis(2500))
+    );
+    // 啰嗦的小数不会让读回来的值对不上
+    let out = one(&out, set_op("slideshow.interval", "3.123456789123"));
+    assert!(cfg(&out).problems.is_empty(), "{out}");
+    for bad in ["0.1", "7200", "abc", "", "NaN", "inf"] {
+        assert!(
+            apply("", &[set_op("slideshow.interval", bad)]).is_err(),
+            "{bad:?} 应当被拒绝"
+        );
+    }
+}
+
+#[test]
+fn booleans_accept_the_usual_spellings() {
+    for (raw, want) in [
+        ("true", true),
+        ("ON", true),
+        ("Yes", true),
+        ("1", true),
+        ("false", false),
+        ("off", false),
+        ("No", false),
+        ("0", false),
+    ] {
+        let out = one("", set_op("slideshow.loop", raw));
+        assert_eq!(cfg(&out).slideshow_loop, Some(want), "{raw}");
+    }
+    assert!(failure("", set_op("slideshow.loop", "也许")).contains("true 或 false"));
+}
+
+#[test]
+fn unset_comments_the_line_out_and_the_default_returns() {
+    let text = "single_instance = true\n[slideshow]\ninterval = 9  # 慢一点\n";
+    let out = one(text, Op::unset("slideshow.interval"));
+    assert_eq!(
+        out,
+        "single_instance = true\n[slideshow]\n# interval = 9  # 慢一点\n"
+    );
+    assert_eq!(cfg(&out).slideshow_interval, None);
+    // 再设一次，把注释掉的那行请回来
+    let out = one(&out, set_op("slideshow.interval", "4"));
+    assert_eq!(
+        out,
+        "single_instance = true\n[slideshow]\ninterval = 4  # 慢一点\n"
+    );
+    // 本来就没有的，原样不动
+    assert_eq!(one(text, Op::unset("view.border")), text);
+}
+
+#[test]
+fn unknown_names_are_refused_with_a_hint() {
+    let why = failure("", set_op("background", "#000"));
+    assert!(why.contains("view.background"), "{why}");
+    let why = failure("", set_op("nonsense", "1"));
+    assert!(
+        why.contains("不认识") && why.contains("config list"),
+        "{why}"
+    );
+    assert!(apply("", &[set_op("keys.", "next")]).is_err());
+    assert!(apply("", &[set_op("tool.0.run", "x")]).is_err());
+    assert!(apply("", &[set_op("tool.9.run", "x")]).is_err());
+    assert!(apply("", &[set_op("tool.x.run", "x")]).is_err());
+    assert!(apply("", &[set_op("tool.1.colour", "x")]).is_err());
+}
+
+#[test]
+fn every_setting_has_an_example_in_the_template_that_set_just_uncomments() {
+    let template = keymap::template();
+    for setting in Setting::ALL {
+        let other = match setting.kind() {
+            Kind::Bool if setting.default_value() == Value::Bool(true) => "false",
+            Kind::Bool => "true",
+            Kind::Color => "#123456",
+            Kind::Seconds => "7.5",
+        };
+        let out = one(&template, set_op(setting.name(), other));
+        assert_eq!(
+            out.lines().count(),
+            template.lines().count(),
+            "{} 在模板里没有示例行，设置时只好新添一行：\n{out}",
+            setting.name()
+        );
+        let changed: Vec<(&str, &str)> = out
+            .lines()
+            .zip(template.lines())
+            .filter(|(new, old)| new != old)
+            .collect();
+        assert_eq!(changed.len(), 1, "{}: {changed:?}", setting.name());
+        let (new, old) = changed[0];
+        // 行尾的说明跟着留下
+        if let Some(at) = old.find("   # ") {
+            assert!(new.ends_with(&old[at..]), "{new:?} 丢了 {old:?} 的说明");
+        }
+        // 取消后又变回注释，文件和原来一个字不差也不要求，但必须读得通
+        let back = one(&out, Op::unset(setting.name()));
+        assert!(cfg(&back).problems.is_empty(), "{back}");
+        assert_eq!(setting.current(&cfg(&back)), setting.default_value());
+    }
+}
+
+// ---------- 按键 ----------
+
+#[test]
+fn a_new_binding_goes_under_the_keys_header_and_works() {
+    let template = keymap::template();
+    let out = one(&template, set_op("keys.ctrl+g", "grayscale"));
+    let (keymap, problems) = Keymap::from_config(&cfg(&out));
+    assert_eq!(problems, Vec::<String>::new());
+    assert_eq!(keymap.command_of("Ctrl+G").unwrap(), "grayscale");
+    assert!(
+        out.contains("[keys]\n\"ctrl+g\" = \"grayscale\"\n"),
+        "{out}"
+    );
+    // 命令名写成别的大小写，文件里存规范的名字
+    let out = one(&out, set_op("keys.F7", "Sepia"));
+    assert!(out.contains("\"F7\" = \"sepia\""), "{out}");
+}
+
+#[test]
+fn rebinding_a_default_uncomments_its_example_and_cancelling_writes_an_empty_command() {
+    let template = keymap::template();
+    let out = one(&template, set_op("keys.Q", ""));
+    assert!(out.contains("\n\"Q\" = \"\"\n"), "{out}");
+    assert!(!out.contains("# \"Q\" = \"exit\""), "{out}");
+    assert_eq!(out.lines().count(), template.lines().count());
+    let (keymap, problems) = Keymap::from_config(&cfg(&out));
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(keymap.command_of("Q").unwrap(), "");
+
+    let out = one(&template, set_op("keys.Space", "prev"));
+    assert_eq!(
+        Keymap::from_config(&cfg(&out))
+            .0
+            .command_of("Space")
+            .unwrap(),
+        "prev"
+    );
+}
+
+#[test]
+fn the_same_trigger_written_differently_is_one_binding() {
+    let text = "[keys]\n\"Ctrl+S\" = \"open\"\n\"X\" = \"next\"\n";
+    let out = one(text, set_op("keys.ctrl+s", "save"));
+    assert_eq!(out, "[keys]\n\"Ctrl+S\" = \"save\"\n\"X\" = \"next\"\n");
+    let out = one(&out, Op::unset("keys.CTRL+S"));
+    assert_eq!(out, "[keys]\n# \"Ctrl+S\" = \"save\"\n\"X\" = \"next\"\n");
+    // Mod 与它在本机上的写法也是同一个
+    let primary = if cfg!(target_os = "macos") {
+        "Cmd"
+    } else {
+        "Ctrl"
+    };
+    let text = "[keys]\n\"Mod+O\" = \"info\"\n";
+    let out = one(text, set_op(&format!("keys.{primary}+O"), "exif"));
+    assert_eq!(out, "[keys]\n\"Mod+O\" = \"exif\"\n");
+}
+
+#[test]
+fn drag_roles_are_set_like_any_other_binding() {
+    let out = one("", set_op("keys.mouse:left-drag", "pan"));
+    let (keymap, problems) = Keymap::from_config(&cfg(&out));
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(keymap.command_of("mouse:left-drag").unwrap(), "pan");
+    assert!(failure("", set_op("keys.mouse:left-drag", "next")).contains("move-window"));
+}
+
+#[test]
+fn bad_bindings_are_refused_before_anything_is_written() {
+    let why = failure("", set_op("keys.Ctrl+S", "no-such-command"));
+    assert!(why.contains("no-such-command"), "{why}");
+    let why = failure("", set_op("keys.Banana", "next"));
+    assert!(why.contains("Banana"), "{why}");
+    let why = failure("", set_op("keys.Hyper+S", "save"));
+    assert!(why.contains("Hyper"), "{why}");
+}
+
+// ---------- 外部工具 ----------
+
+#[test]
+fn tools_are_created_edited_and_removed_by_slot() {
+    let text = "single_instance = true\n";
+    let out = one(text, set_op("tool.1.run", "notepad \"%f\""));
+    let tools = cfg(&out).tools;
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[0].run, "notepad \"%f\"");
+    // 带双引号的命令行用单引号括起来，原样写
+    assert!(out.contains("run = 'notepad \"%f\"'"), "{out}");
+
+    let out = one(&out, set_op("tool.1.name", "记事本"));
+    let out = one(&out, set_op("tool.1.key", "Ctrl+E"));
+    let out = one(&out, set_op("tool.2.run", "mspaint"));
+    let config = cfg(&out);
+    assert_eq!(config.problems, Vec::<String>::new());
+    assert_eq!(config.tools[0].name, "记事本");
+    assert_eq!(config.tools[0].key.as_deref(), Some("Ctrl+E"));
+    assert_eq!(config.tools[1].name, "mspaint");
+    let (keymap, _) = Keymap::from_config(&config);
+    assert_eq!(keymap.command_of("Ctrl+E").unwrap(), "tool1");
+
+    // 改第 2 个的命令行，第 1 个不受影响
+    let out = one(&out, set_op("tool.2.run", "gimp \"%f\""));
+    let config = cfg(&out);
+    assert_eq!(config.tools[1].run, "gimp \"%f\"");
+    assert_eq!(config.tools[0].run, "notepad \"%f\"");
+
+    // 取消 key；key 设成空也是取消
+    let out = one(&out, Op::unset("tool.1.key"));
+    assert_eq!(cfg(&out).tools[0].key, None);
+    let out = one(&out, set_op("tool.1.key", "F9"));
+    assert_eq!(cfg(&out).tools[0].key.as_deref(), Some("F9"));
+    let out = one(&out, set_op("tool.1.key", ""));
+    assert_eq!(cfg(&out).tools[0].key, None);
+
+    // 删掉第 1 个，原来的第 2 个顶上来
+    let out = one(&out, Op::unset("tool.1"));
+    let config = cfg(&out);
+    assert_eq!(config.tools.len(), 1);
+    assert_eq!(config.tools[0].run, "gimp \"%f\"");
+    assert!(out.starts_with("single_instance = true\n"), "{out}");
+}
+
+#[test]
+fn a_tool_slot_must_exist_before_it_is_edited_and_run_is_required() {
+    let why = failure("", set_op("tool.1.name", "x"));
+    assert!(why.contains("tool.1.run"), "{why}");
+    let text = one("", set_op("tool.1.run", "a"));
+    let why = failure(&text, set_op("tool.3.run", "c"));
+    assert!(why.contains("tool.2"), "{why}");
+    assert!(failure(&text, set_op("tool.1.run", "  ")).contains("run"));
+    assert!(failure(&text, Op::unset("tool.1.run")).contains("unset tool.N"));
+    assert!(failure(&text, Op::unset("tool.2")).contains("不存在"));
+    assert!(failure(&text, set_op("tool.1.key", "Hyper+E")).contains("Hyper"));
+    assert!(failure(&text, set_op("tool.1", "x")).contains("整个外部工具"));
+}
+
+#[test]
+fn no_more_than_eight_tools() {
+    let mut text = String::new();
+    for n in 1..=MAX_TOOLS {
+        text = one(&text, set_op(&format!("tool.{n}.run"), &format!("prog{n}")));
+    }
+    assert_eq!(cfg(&text).tools.len(), MAX_TOOLS);
+    let why = failure(&text, set_op(&format!("tool.{}.run", MAX_TOOLS + 1), "x"));
+    assert!(why.contains(&MAX_TOOLS.to_string()), "{why}");
+}
+
+// ---------- 把关 ----------
+
+#[test]
+fn a_file_that_already_has_problems_can_still_be_edited() {
+    let text = "nonsense\nsingle_instance = false\n[keys]\n\"X\" = \"nope\"\n";
+    let before = cfg(text);
+    assert!(!before.problems.is_empty());
+    let out = one(text, set_op("single_instance", "true"));
+    assert!(cfg(&out).single_instance);
+    // 原来的毛病原样还在，没有因为改动多出新的
+    assert_eq!(cfg(&out).problems.len(), before.problems.len());
+}
+
+#[test]
+fn only_new_problems_count_and_line_numbers_do_not_matter() {
+    let same = |a: &[&str], b: &[&str]| {
+        let a: Vec<String> = a.iter().map(|s| s.to_string()).collect();
+        let b: Vec<String> = b.iter().map(|s| s.to_string()).collect();
+        new_problem(&a, &b)
+    };
+    assert_eq!(same(&["第 3 行：甲"], &["第 4 行：甲"]), None);
+    assert_eq!(
+        same(&["第 3 行：甲", "第 5 行：甲"], &["第 9 行：甲"]),
+        None
+    );
+    assert_eq!(
+        same(&["第 3 行：甲"], &["第 4 行：甲", "第 9 行：乙"]).as_deref(),
+        Some("第 9 行：乙")
+    );
+    assert_eq!(
+        same(&["第 3 行：甲"], &["第 4 行：甲", "第 6 行：甲"]).as_deref(),
+        Some("第 6 行：甲")
+    );
+    assert_eq!(same(&[], &["读不了文件"]).as_deref(), Some("读不了文件"));
+}
+
+#[test]
+fn several_ops_are_all_or_nothing() {
+    let text = "single_instance = true\n";
+    let ops = [
+        set_op("view.border", "#000"),
+        set_op("slideshow.interval", "0"),
+    ];
+    assert!(apply(text, &ops).is_err());
+    let ops = [
+        set_op("view.border", "#000"),
+        set_op("slideshow.loop", "false"),
+    ];
+    let out = apply(text, &ops).unwrap();
+    assert_eq!(cfg(&out).border, Some(0xFF00_0000));
+    assert_eq!(cfg(&out).slideshow_loop, Some(false));
+}
+
+// ---------- 文件 ----------
+
+#[test]
+fn the_first_set_creates_the_documented_file_and_later_ones_keep_the_users_comments() {
+    let dir = temp_dir("file");
+    let path = dir.join("sub").join("config.toml");
+    apply_to_file(&path, &[set_op("view.background", "#202020")]).unwrap();
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(text.starts_with("# pikna 的配置文件"), "{text}");
+    assert!(
+        text.contains("background = \"#202020\"   # 画布底色"),
+        "{text}"
+    );
+    assert_eq!(cfg(&text).background, Some(0xFF20_2020));
+    assert!(cfg(&text).problems.is_empty());
+
+    // 用户在文件里加了自己的注释，之后的改动不能冲掉
+    let mine = format!("# 这是我加的\n{text}\n# 末尾的话\n");
+    fs::write(&path, &mine).unwrap();
+    apply_to_file(&path, &[set_op("single_instance", "true")]).unwrap();
+    let after = fs::read_to_string(&path).unwrap();
+    assert!(after.starts_with("# 这是我加的\n"));
+    assert!(after.ends_with("# 末尾的话\n"));
+    assert_eq!(
+        after,
+        mine.replace("# single_instance = true", "single_instance = true")
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn nothing_is_written_when_nothing_changes_or_when_a_step_fails() {
+    let dir = temp_dir("noop");
+    let path = dir.join("config.toml");
+    apply_to_file(&path, &[Op::unset("view.border")]).unwrap();
+    assert!(!path.exists(), "没有实际改动，不该建文件");
+
+    fs::write(&path, "single_instance = true\n").unwrap();
+    let ops = [
+        set_op("view.border", "#000"),
+        set_op("view.background", "不是颜色"),
+    ];
+    assert!(apply_to_file(&path, &ops).is_err());
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "single_instance = true\n"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_file_that_is_not_utf8_is_left_alone() {
+    let dir = temp_dir("utf8");
+    let path = dir.join("config.toml");
+    let bytes = b"# \xff\xfe\nsingle_instance = false\n";
+    fs::write(&path, bytes).unwrap();
+    let why = apply_to_file(&path, &[set_op("single_instance", "true")]).unwrap_err();
+    assert!(why.contains("UTF-8"), "{why}");
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// ---------- 看 ----------
+
+#[test]
+fn get_and_list_show_what_is_in_effect() {
+    let text = "single_instance = true\n[view]\nbackground = \"#202020\"\n\
+                [slideshow]\ninterval = 2.5\n\
+                [keys]\n\"G\" = \"grayscale\"\n\"Q\" = \"\"\n\
+                [[tool]]\nname = \"画图\"\nrun = \"mspaint\"\nkey = \"Ctrl+E\"\n";
+    let config = cfg(text);
+    assert_eq!(get(&config, "single_instance").unwrap(), "true");
+    assert_eq!(get(&config, "view.background").unwrap(), "#202020");
+    assert_eq!(get(&config, "view.border").unwrap(), "#4c9aff");
+    assert_eq!(get(&config, "slideshow.interval").unwrap(), "2.5");
+    assert_eq!(get(&config, "slideshow.loop").unwrap(), "true");
+    assert_eq!(get(&config, "keys.G").unwrap(), "grayscale");
+    assert_eq!(
+        get(&config, "keys.Space").unwrap(),
+        "next",
+        "默认的绑定也看得到"
+    );
+    assert_eq!(get(&config, "keys.Q").unwrap(), "");
+    assert_eq!(get(&config, "tool.1.name").unwrap(), "画图");
+    assert_eq!(get(&config, "tool.1.key").unwrap(), "Ctrl+E");
+    assert!(get(&config, "tool.2.run").is_err());
+    assert!(get(&config, "tool.1").is_err());
+
+    let listing = list(&config);
+    assert!(listing.contains("view.background"), "{listing}");
+    assert!(
+        listing.contains("#202020") && listing.contains("（默认 #1b1b1b）"),
+        "{listing}"
+    );
+    assert!(listing.contains("keys.G"), "{listing}");
+    assert!(listing.contains("tool.1.run   mspaint"), "{listing}");
+    // 没改过的设置不带“默认”的注解
+    let plain = list(&Config::default());
+    assert!(!plain.contains("默认 "), "{plain}");
+    assert!(
+        !plain.contains("keys.") && !plain.contains("tool."),
+        "{plain}"
+    );
+}
+
+#[test]
+fn every_setting_round_trips_through_set_and_get() {
+    for setting in Setting::ALL {
+        let raw = match setting.kind() {
+            Kind::Bool => "false",
+            Kind::Color => "#0a0b0c",
+            Kind::Seconds => "12.5",
+        };
+        let out = one("", set_op(setting.name(), raw));
+        let config = cfg(&out);
+        assert_eq!(config.problems, Vec::<String>::new(), "{out}");
+        let shown = get(&config, setting.name()).unwrap();
+        assert_eq!(shown, raw, "{}", setting.name());
+        assert_eq!(setting.parse(&shown).unwrap(), setting.current(&config));
+    }
+}
