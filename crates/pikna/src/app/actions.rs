@@ -676,10 +676,11 @@ mod tests {
 
     #[test]
     fn the_copy_items_are_greyed_out_without_something_to_copy() {
-        let mod_key = if cfg!(target_os = "macos") {
-            "Cmd"
+        let (image_key, file_key) = if cfg!(target_os = "macos") {
+            // macOS 的修饰键顺序是 Ctrl、Option、Shift、Cmd（⇧⌘C），Shift 排在 Cmd 前面
+            ("Cmd+C", "Shift+Cmd+C")
         } else {
-            "Ctrl"
+            ("Ctrl+C", "Ctrl+Shift+C")
         };
         let at = |look: &Look| {
             let (entries, actions) = build(look, &Keymap::defaults(), &[]);
@@ -690,8 +691,8 @@ mod tests {
             )
         };
         let (image, file) = at(&Look::default());
-        assert_eq!(image, (format!("复制图像\t{mod_key}+C"), false));
-        assert_eq!(file, (format!("复制文件\t{mod_key}+Shift+C"), false));
+        assert_eq!(image, (format!("复制图像\t{image_key}"), false));
+        assert_eq!(file, (format!("复制文件\t{file_key}"), false));
         let (image, file) = at(&Look {
             has_picture: true,
             has_file: true,
