@@ -438,6 +438,14 @@ mod tests {
         assert_eq!(ellipsize_middle("abcdefgh", 0, &mut mono), "…");
     }
 
+    /// 设了它，系统里没有汉字字体就算失败（CI 里装了，不该悄悄跳过全角宽度那一项）；没设就跳过那一项。
+    const REQUIRE_CJK_VAR: &str = "PIKNA_REQUIRE_CJK_FONT";
+
+    /// 候选字体里有没有哪一个真有这个字的字形（“缺字框”不算）。
+    fn covers(t: &mut Text, c: char) -> bool {
+        (0..t.slots.len()).any(|i| t.font(i).is_some_and(|f| f.glyph_id(c).0 != 0))
+    }
+
     #[test]
     fn text_renders_when_a_system_font_exists() {
         let mut t = Text::new();
@@ -447,7 +455,16 @@ mod tests {
         }
         let w = t.width("Hello", 16);
         assert!(w > 20 && w < 100, "w = {w}");
-        assert!(t.width("无法", 16) > t.width("ab", 16), "全角字符应更宽");
+        // 汉字比字母宽，前提是有字体真有这两个字：没有的话它们都画成同一个“缺字框”，宽度不见得更大
+        if covers(&mut t, '无') && covers(&mut t, '法') {
+            assert!(t.width("无法", 16) > t.width("ab", 16), "全角字符应更宽");
+        } else {
+            assert!(
+                std::env::var_os(REQUIRE_CJK_VAR).is_none(),
+                "要求有汉字字体，系统里一个也没找到"
+            );
+            eprintln!("系统字体里没有汉字，跳过全角宽度的检查");
+        }
         let (lh, asc) = t.metrics(16);
         assert!(lh >= 16 && asc > 8 && asc < lh, "lh={lh} asc={asc}");
 
