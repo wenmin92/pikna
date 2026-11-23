@@ -51,8 +51,10 @@ tiff = { version = "0.11", default-features = false, features = [
 ], optional = true }
 # vendor/jxl-oxide：上游 0.12.6 去掉了附加盒子与 JPEG 重建（它们要拖进 brotli 与 122 KB 字典，约 250 KB）
 jxl-oxide = { path = "../../vendor/jxl-oxide", default-features = false, features = ["rayon"], optional = true }
-# 界面文字：字形按需栅格化，字体文件内存映射（不整块读入，CJK 字体动辄近 20 MB）
-ab_glyph = { version = "0.2", default-features = false, features = ["std"] }
+# 界面文字：字形按需栅格化，字体文件内存映射（不整块读入，CJK 字体动辄近 20 MB）。
+# 不开 `std`：它会连带打开 ttf-parser 的全部可选功能（OpenType 排版表、Apple 排版表、可变字体、字形名），
+# 而我们只按码点取轮廓与字宽，不做排版；浮点函数改由 libm 提供（结果与标准库一致）。
+ab_glyph = { version = "0.2", default-features = false, features = ["libm"] }
 memmap2 = "0.9"
 # 压缩包里 deflate 条目（ZIP）与 gzip 流（.tar.gz）的解压；png / tiff 已经带了同一份实现
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
