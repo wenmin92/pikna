@@ -125,9 +125,10 @@ jobs:
       # 同样的代码，Linux 的可执行文件天生比 Windows 的大约 1.3 MiB：ELF 的栈展开信息（.eh_frame 等）
       # 约 0.7 MiB，PE 的只有约 0.25 MiB；位置无关代码的重定位表约 0.2 MiB，PE 的紧凑得多；
       # X11 与 Wayland 两套窗口后端又多出约 0.5 MiB。
-      # 4 MiB 的硬指标由 Windows 成品承担，这里只给 5 MiB 的上限，防止悄悄变胖。
+      # 4 MiB 的硬指标由 Windows 成品承担，这里只给 5 MiB（5242880 字节）的上限，防止悄悄变胖。
+      # 上限写成字节数：Windows PowerShell 5.1 不认命令行里的 "5MB" 后缀，PowerShell 7 认，免得各凭运气。
       - name: Size gate
-        run: pwsh ./tools/size-gate.ps1 -Limit 5MB
+        run: pwsh ./tools/size-gate.ps1 -Limit 5242880
 
       # 窗口检查要一个 X 服务器；桌面入口检查用 desktop-file-validate
       - name: Smoke test
