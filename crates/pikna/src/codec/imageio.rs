@@ -7,7 +7,7 @@
 //! 画进一块 sRGB 的位图：颜色由系统换算成 sRGB，位图里的像素与常规图像一致，不带 ICC。
 //! ImageIO 不提供原始的 EXIF 字节，所以不带元数据（和 Windows 的系统解码器一样）。
 //!
-//! 这份代码还没有在真机上验证过，只通过了编译与静态检查；测试在 CI 的 macOS 任务里跑。
+//! 这份代码只在 CI 的 macOS 虚拟机上跑过测试，还没有在真机上验证过。
 
 use std::ffi::c_void;
 use std::ptr;
@@ -91,8 +91,17 @@ unsafe extern "C" {
 struct Owned(CfRef);
 
 impl Owned {
+    /// 空指针（调用失败）返回 `None`。
+    ///
+    /// 不能写成 `(!object.is_null()).then_some(Self(object))`：`then_some` 的参数先算好，
+    /// 条件不成立时那个 `Self` 会被当场丢弃，丢弃就是对空指针调用 `CFRelease`，
+    /// Core Foundation 会直接 trap，整个进程随之退出（在 macOS CI 上抓到过）。
     fn new(object: CfRef) -> Option<Self> {
-        (!object.is_null()).then_some(Self(object))
+        if object.is_null() {
+            None
+        } else {
+            Some(Self(object))
+        }
     }
 }
 
@@ -298,6 +307,13 @@ mod tests {
         assert_eq!(d.format, "HEIF");
     }
 
+    /// ImageIO 调用失败会返回空指针，那时既不能包成 `Owned`，更不能去释放：
+    /// 对空指针调用 `CFRelease` 会直接 trap（`then_some` 曾经就是这样把进程带走的）。
+    #[test]
+    fn a_null_object_is_not_wrapped_or_released() {
+        assert!(Owned::new(ptr::null()).is_none());
+    }
+
     #[test]
     fn broken_files_fail_instead_of_crashing() {
         let avif = fixture!("quad.avif");
@@ -306,5 +322,6 @@ mod tests {
             assert!(result.is_err(), "截到 {cut} 字节");
         }
         assert!(decode(&[0; 64], HeifCodec::Other).is_err());
+        assert!(decode(&[], HeifCodec::Other).is_err());
     }
 }

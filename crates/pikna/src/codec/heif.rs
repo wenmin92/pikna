@@ -232,8 +232,16 @@ struct Owned {
 }
 
 impl Owned {
+    /// 空指针（调用失败）返回 `None`，不会去调释放函数。
+    ///
+    /// 不能写成 `(!ptr.is_null()).then_some(Self { .. })`：`then_some` 的参数先算好，条件不成立时
+    /// 那个对象会被当场丢弃，丢弃就是一次释放。libheif 碰巧容忍空指针，换成别的库就是崩溃。
     fn new(ptr: Object, release: Release) -> Option<Self> {
-        (!ptr.is_null()).then_some(Self { ptr, release })
+        if ptr.is_null() {
+            None
+        } else {
+            Some(Self { ptr, release })
+        }
     }
 }
 
@@ -437,6 +445,7 @@ fn read_icc(m: &MetaApi, handle: Object) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
     use crate::codec::fixture_tests::{
@@ -472,6 +481,24 @@ mod tests {
             }
             Err(e) => panic!("解码失败: {e:?}"),
         }
+    }
+
+    /// 调用失败返回的空指针既不能包成 `Owned`，也不能交给释放函数：`bool::then_some` 的参数先算好，
+    /// 条件不成立时对象会被当场丢弃，丢弃就是一次释放。libheif 碰巧容忍空指针，换成别的库（比如
+    /// macOS 的 `CFRelease`）就是崩溃，所以把行为钉住。
+    #[test]
+    fn a_null_pointer_is_never_released() {
+        static RELEASED: AtomicUsize = AtomicUsize::new(0);
+        unsafe extern "C" fn count(_: Object) {
+            RELEASED.fetch_add(1, Ordering::SeqCst);
+        }
+
+        assert!(Owned::new(ptr::null_mut(), count).is_none());
+        assert_eq!(RELEASED.load(Ordering::SeqCst), 0, "空指针被释放了");
+
+        // 对照：非空的指针离开作用域时释放一次（它只是个记号，`count` 不会去碰它）
+        drop(Owned::new(ptr::dangling_mut::<c_void>(), count));
+        assert_eq!(RELEASED.load(Ordering::SeqCst), 1);
     }
 
     fn fixture_path(name: &str) -> PathBuf {
