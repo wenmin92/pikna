@@ -223,6 +223,75 @@ pub struct Choice {
     pub selected: usize,
 }
 
+/// 列表里的一项：名字，以及写在右边的一小段暗色补充（可以是空串）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Item {
+    pub name: String,
+    pub hint: String,
+}
+
+impl Item {
+    pub fn new(name: &str, hint: &str) -> Item {
+        Item {
+            name: name.into(),
+            hint: hint.into(),
+        }
+    }
+}
+
+/// 竖排的列表：一项一行，选中的一行亮着。项目多时只露出 `rows` 行，
+/// 用滚轮、方向键或右边的滚动条看别的项。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct List {
+    pub items: Vec<Item>,
+    pub selected: usize,
+    /// 最多同时露出几行。
+    pub rows: usize,
+    /// 露出的第一项。
+    top: usize,
+}
+
+impl List {
+    /// 实际露出几行：项目不够就少露，至少一行（空列表也占一行的地方）。
+    fn shown(&self) -> usize {
+        self.rows.min(self.items.len()).max(1)
+    }
+
+    /// 项目比露出的行数多，要用滚动条。
+    pub fn scrollable(&self) -> bool {
+        self.items.len() > self.shown()
+    }
+
+    fn max_top(&self) -> usize {
+        self.items.len().saturating_sub(self.shown())
+    }
+
+    /// 露出的第一项。
+    pub fn top(&self) -> usize {
+        self.top.min(self.max_top())
+    }
+
+    /// 让选中的那一项落在露出的行里（已经在里面就不动）。
+    fn reveal(&mut self) {
+        let shown = self.shown();
+        self.top = self.top();
+        if self.selected < self.top {
+            self.top = self.selected;
+        } else if self.selected >= self.top + shown {
+            self.top = self.selected + 1 - shown;
+        }
+        self.top = self.top.min(self.max_top());
+    }
+
+    /// 露出的范围往下（正数）或往上（负数）挪 `by` 行；真挪动了返回真。
+    fn scroll_by(&mut self, by: isize) -> bool {
+        let to = (self.top() as isize + by).clamp(0, self.max_top() as isize) as usize;
+        let moved = to != self.top();
+        self.top = to;
+        moved
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Check {
     pub label: String,
@@ -275,9 +344,8 @@ pub enum Field {
     Number(Number),
     /// 横排分段的单选，选项少而短时用。
     Choice(Choice),
-    /// 竖排的单选列表。
-    #[allow(dead_code)] // 暂时没有面板用到（表单的测试覆盖了它）；选项多或要写长说明时用
-    List(Choice),
+    /// 竖排的列表，项目多时带滚动条（命令清单之类）。
+    List(List),
     Check(Check),
     /// 单行文字框（注释……），能用输入法打中文。
     Input(Input),
@@ -348,13 +416,23 @@ impl Field {
         })
     }
 
-    #[allow(dead_code)] // 同 `Field::List`
+    /// 列表：每项一行，没有补充文字，全部露出（只有测试要用）。
+    #[cfg(test)]
     pub fn list(options: &[&str], selected: usize) -> Field {
-        Field::List(Choice {
-            label: "",
-            options: options.iter().map(|s| s.to_string()).collect(),
-            selected: selected.min(options.len().saturating_sub(1)),
-        })
+        let items = options.iter().map(|name| Item::new(name, "")).collect();
+        Field::list_of(items, selected, options.len())
+    }
+
+    /// 列表：最多同时露出 `rows` 行，项目更多就带滚动条；`selected` 那一项一开始就在露出的行里。
+    pub fn list_of(items: Vec<Item>, selected: usize, rows: usize) -> Field {
+        let mut list = List {
+            selected: selected.min(items.len().saturating_sub(1)),
+            items,
+            rows: rows.max(1),
+            top: 0,
+        };
+        list.reveal();
+        Field::List(list)
     }
 
     pub fn check(label: &str, on: bool) -> Field {
@@ -400,6 +478,8 @@ struct Focus {
 #[derive(Clone, Copy, Debug)]
 enum Drag {
     Slider(usize),
+    /// 拖着列表的滚动条（第几个字段）。
+    Scroll(usize),
     /// 拖动面板：指针相对面板左上角的偏移。
     Panel {
         dx: i32,
@@ -423,6 +503,8 @@ pub struct Form {
     drag: Option<Drag>,
     /// 用户拖动后面板左上角的位置；没拖过就用默认位置（窗口右侧居中）。
     moved: Option<(i32, i32)>,
+    /// 面板的宽度，单位是 em（见 [`Form::set_width`]）。
+    width_em: f32,
     m: Metrics,
     /// 各字段在窗口里的位置（上一次 [`Form::layout`] 的结果）。
     rows: Vec<Rect>,
@@ -444,6 +526,7 @@ impl Form {
             hover: None,
             drag: None,
             moved: None,
+            width_em: layout::PANEL_EM,
             m: Metrics::new(14),
             rows: Vec::new(),
             panel: Rect::default(),
@@ -487,7 +570,8 @@ impl Form {
 
     pub fn selected(&self, i: usize) -> usize {
         match self.fields.get(i) {
-            Some(Field::Choice(c) | Field::List(c)) => c.selected,
+            Some(Field::Choice(c)) => c.selected,
+            Some(Field::List(l)) => l.selected,
             _ => 0,
         }
     }
@@ -518,8 +602,56 @@ impl Form {
     }
 
     pub fn set_selected(&mut self, i: usize, k: usize) {
-        if let Some(Field::Choice(c) | Field::List(c)) = self.fields.get_mut(i) {
-            c.selected = k.min(c.options.len().saturating_sub(1));
+        match self.fields.get_mut(i) {
+            Some(Field::Choice(c)) => c.selected = k.min(c.options.len().saturating_sub(1)),
+            Some(Field::List(l)) => {
+                l.selected = k.min(l.items.len().saturating_sub(1));
+                l.reveal();
+            }
+            _ => {}
+        }
+    }
+
+    /// 换掉列表的内容（比如某一项右边的补充文字变了）：选中项与露出的位置尽量不动。
+    pub fn set_items(&mut self, i: usize, items: Vec<Item>) {
+        let Some(Field::List(l)) = self.fields.get_mut(i) else {
+            return;
+        };
+        l.selected = l.selected.min(items.len().saturating_sub(1));
+        l.items = items;
+        l.reveal();
+        // 项目数变了，列表占的行数可能跟着变，面板的高度也就变了
+        let (w, h, em) = self.last_layout;
+        self.layout(w, h, em);
+    }
+
+    /// 面板宽 `em_units` 个字号（默认见 [`layout::PANEL_EM`]）：内容多的面板要放宽些。
+    pub fn set_width(&mut self, em_units: f32) {
+        self.width_em = em_units;
+        let (w, h, em) = self.last_layout;
+        self.layout(w, h, em);
+    }
+
+    /// 键盘焦点所在的字段。
+    pub fn focused(&self) -> Option<usize> {
+        self.focus.map(|f| f.field)
+    }
+
+    /// 键盘焦点正落在哪个按钮上（按钮的编号）；不在按钮上是 `None`。
+    #[cfg(test)]
+    pub fn focused_button(&self) -> Option<&'static str> {
+        let f = self.focus?;
+        match self.fields.get(f.field)? {
+            Field::Buttons(bs) => bs.get(f.sub).map(|b| b.id),
+            _ => None,
+        }
+    }
+
+    /// 把键盘焦点放到第 `i` 个字段上（换了一套内容之后接着在原来的地方操作）；
+    /// 它不是个能停的地方（说明文字、停用的字段）就不动。
+    pub fn focus_on(&mut self, i: usize) {
+        if let Some(stop) = self.stops().into_iter().find(|f| f.field == i) {
+            self.focus = Some(stop);
         }
     }
 
@@ -626,6 +758,7 @@ impl Form {
     pub fn layout(&mut self, win_w: i32, win_h: i32, em: u32) {
         self.last_layout = (win_w, win_h, em);
         self.m = Metrics::new(em);
+        self.m.panel_w = (self.m.em as f32 * self.width_em).round() as i32;
         let m = self.m;
         let heights: Vec<i32> = self.fields.iter().map(|f| row_height(f, &m)).collect();
         let h = m.title_h + heights.iter().sum::<i32>() + m.pad;
@@ -754,10 +887,12 @@ fn row_height(f: &Field, m: &Metrics) -> i32 {
         | Field::Choice(_)
         | Field::Check(_)
         | Field::Progress(_) => m.row,
-        Field::List(c) => m.item * c.options.len() as i32,
+        Field::List(l) => m.item * l.shown() as i32,
         Field::Buttons(_) => m.button_h + m.gap / 2 + m.gap,
     }
 }
 
+#[cfg(test)]
+mod list_tests;
 #[cfg(test)]
 mod tests;

@@ -1,13 +1,17 @@
 //! 表单面板的键盘与鼠标处理。
 
 use super::layout::{
-    button_rects, choice_cells, input_box, input_text, slider_parts, slider_span, Rect,
+    button_rects, choice_cells, input_box, input_text, list_body, scroll_top_at, scroll_track,
+    slider_parts, slider_span, Rect,
 };
 use super::text_input::Move;
 use super::{Clipboard, Drag, Edit, Event, Field, Focus, Form, Key, Mods, Role, MAX_DIGITS};
 
 /// 拖着选字、指针停在文字框之外时，选区每一步最多走这么多个字符（离框越远走得越快，见 [`Form::autoscroll`]）。
 const AUTOSCROLL_MAX_STEP: i32 = 8;
+
+/// 滚轮拨一格，带滚动条的列表挪几行。
+const WHEEL_ROWS: isize = 3;
 
 /// 文字框里的剪贴板操作。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -168,13 +172,27 @@ impl Form {
             }
             Field::Number(_) => self.key_on_number(i, key, mods),
             Field::Input(_) => self.key_on_input(i, key, mods),
-            Field::Choice(c) | Field::List(c) => {
+            Field::Choice(c) => {
                 let n = c.options.len();
                 let at = c.selected;
                 // 横排：左右；竖排：上下；两种都认四个方向键
                 let target = match key {
                     Key::Left | Key::Up => at.saturating_sub(1),
                     Key::Right | Key::Down => (at + 1).min(n.saturating_sub(1)),
+                    Key::Home => 0,
+                    Key::End => n.saturating_sub(1),
+                    _ => at,
+                };
+                self.pick(i, target)
+            }
+            Field::List(l) => {
+                let n = l.items.len();
+                let (at, page) = (l.selected, l.shown());
+                let target = match key {
+                    Key::Left | Key::Up => at.saturating_sub(1),
+                    Key::Right | Key::Down => (at + 1).min(n.saturating_sub(1)),
+                    Key::PageUp => at.saturating_sub(page),
+                    Key::PageDown => (at + page).min(n.saturating_sub(1)),
                     Key::Home => 0,
                     Key::End => n.saturating_sub(1),
                     _ => at,
@@ -366,17 +384,55 @@ impl Form {
         }
     }
 
-    /// 单选字段选中第 `k` 项。
+    /// 单选字段选中第 `k` 项（列表还要把那一项带进露出的行）。
     fn pick(&mut self, i: usize, k: usize) -> Event {
-        let Some(Field::Choice(c) | Field::List(c)) = self.fields.get_mut(i) else {
-            return Event::None;
+        let changed = match self.fields.get_mut(i) {
+            Some(Field::Choice(c)) => {
+                let k = k.min(c.options.len().saturating_sub(1));
+                std::mem::replace(&mut c.selected, k) != k
+            }
+            Some(Field::List(l)) => {
+                let k = k.min(l.items.len().saturating_sub(1));
+                let changed = std::mem::replace(&mut l.selected, k) != k;
+                l.reveal();
+                changed
+            }
+            _ => return Event::None,
         };
-        let k = k.min(c.options.len().saturating_sub(1));
-        if k != c.selected {
-            c.selected = k;
+        if changed {
             Event::Changed(i)
         } else {
             Event::None
+        }
+    }
+
+    /// `(x, y)` 压在哪个列表的滚动条上（只有项目多得要滚动的列表才有）。
+    fn scrollbar_at(&self, x: i32, y: i32) -> Option<usize> {
+        self.fields
+            .iter()
+            .zip(&self.rows)
+            .enumerate()
+            .find_map(|(i, (f, row))| match f {
+                Field::List(l)
+                    if l.scrollable()
+                        && !self.off.contains(&i)
+                        && scroll_track(*row, &self.m).contains(x, y) =>
+                {
+                    Some(i)
+                }
+                _ => None,
+            })
+    }
+
+    /// 第 `i` 个字段的滚动条被按到、拖到纵向 `y`：露出的第一项跟着走。
+    fn scroll_to(&mut self, i: usize, y: i32) {
+        let Some(row) = self.rows.get(i).copied() else {
+            return;
+        };
+        let track = scroll_track(row, &self.m);
+        if let Some(Field::List(l)) = self.fields.get_mut(i) {
+            let at = scroll_top_at(track, l.items.len(), l.shown(), y);
+            l.top = at.min(l.max_top());
         }
     }
 
@@ -401,9 +457,13 @@ impl Form {
                     .iter()
                     .position(|r| r.contains(x, y))
                     .map(|sub| Focus { field: i, sub }),
-                Field::List(c) => {
-                    let sub = ((y - row.y) / m.item.max(1)) as usize;
-                    (sub < c.options.len()).then_some(Focus { field: i, sub })
+                Field::List(l) => {
+                    // 滚动条那一条不算点在项目上
+                    if !list_body(*row, l.scrollable(), m).contains(x, y) {
+                        return None;
+                    }
+                    let sub = l.top() + ((y - row.y) / m.item.max(1)) as usize;
+                    (sub < l.items.len()).then_some(Focus { field: i, sub })
                 }
                 Field::Buttons(bs) => {
                     let labels: Vec<&str> = bs.iter().map(|b| b.label.as_str()).collect();
@@ -436,6 +496,13 @@ impl Form {
                 dy: y - self.panel.y,
             });
             return Event::None;
+        }
+        if let Some(i) = self.scrollbar_at(x, y) {
+            let ev = self.commit();
+            self.focus = Some(Focus { field: i, sub: 0 });
+            self.drag = Some(Drag::Scroll(i));
+            self.scroll_to(i, y);
+            return ev;
         }
         let Some(target) = self.locate(x, y) else {
             // 面板里的空白处：不做事，但点击也不穿透到图像上
@@ -527,6 +594,10 @@ impl Form {
     pub fn mouse_move(&mut self, x: i32, y: i32) -> Event {
         match self.drag {
             Some(Drag::Slider(i)) => return self.slide_to(i, x),
+            Some(Drag::Scroll(i)) => {
+                self.scroll_to(i, y);
+                return Event::None;
+            }
             Some(Drag::Panel { dx, dy }) => {
                 self.moved = Some((x - dx, y - dy));
                 return Event::None;
@@ -611,16 +682,35 @@ impl Form {
         self.hover = None;
     }
 
-    /// 滚轮：`steps` 为正是向上滚。滑块、数字框是增减；单选是上一项、下一项。
+    /// 滚轮：`steps` 为正是向上滚。滑块、数字框是增减；单选是上一项、下一项；
+    /// 带滚动条的列表是把露出的行往上、往下挪（选中的项不变）。
     pub fn wheel(&mut self, x: i32, y: i32, steps: f64) -> Event {
-        let Some(t) = self.locate(x, y) else {
-            return Event::None;
-        };
         let dir = if steps > 0.0 {
             1
         } else if steps < 0.0 {
             -1
         } else {
+            return Event::None;
+        };
+        // 指针在列表的哪一处都算（包括滚动条）
+        let over_list = self
+            .fields
+            .iter()
+            .zip(&self.rows)
+            .enumerate()
+            .find_map(|(i, (f, row))| {
+                let hit = matches!(f, Field::List(l) if l.scrollable())
+                    && !self.off.contains(&i)
+                    && row.contains(x, y);
+                hit.then_some(i)
+            });
+        if let Some(i) = over_list {
+            if let Some(Field::List(l)) = self.fields.get_mut(i) {
+                l.scroll_by(-WHEEL_ROWS * dir as isize);
+            }
+            return Event::None;
+        }
+        let Some(t) = self.locate(x, y) else {
             return Event::None;
         };
         let i = t.field;
@@ -642,8 +732,12 @@ impl Form {
                     ev
                 }
             }
-            Field::Choice(c) | Field::List(c) => {
+            Field::Choice(c) => {
                 let to = (c.selected as i64 - dir).clamp(0, c.options.len() as i64 - 1);
+                self.pick(i, to as usize)
+            }
+            Field::List(l) => {
+                let to = (l.selected as i64 - dir).clamp(0, l.items.len() as i64 - 1);
                 self.pick(i, to as usize)
             }
             Field::Check(_)

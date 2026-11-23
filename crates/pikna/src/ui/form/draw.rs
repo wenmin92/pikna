@@ -1,11 +1,13 @@
 //! 表单面板的绘制。
 
 use super::layout::{
-    button_rects, check_box, choice_cells, input_box, input_text, list_item, number_box,
-    progress_bar, slider_parts, slider_span, Rect,
+    button_rects, check_box, choice_cells, input_box, input_text, list_body, list_item, number_box,
+    progress_bar, scroll_thumb, scroll_track, slider_parts, slider_span, Rect,
 };
 use super::text_input::visible;
-use super::{Button, Check, Choice, Drag, Field, Fmt, Form, Input, Number, Progress, Role, Slider};
+use super::{
+    Button, Check, Choice, Drag, Field, Fmt, Form, Input, List, Number, Progress, Role, Slider,
+};
 use crate::ui::canvas::Canvas;
 use crate::ui::icons::{self, Icon};
 use crate::ui::text::Text;
@@ -98,7 +100,7 @@ impl Form {
                 Field::Number(n) => self.draw_number(c, text, em, i, n, *row),
                 Field::Input(t) => self.draw_input(c, text, em, i, t, *row),
                 Field::Choice(ch) => self.draw_choice(c, text, em, i, ch, *row),
-                Field::List(ch) => self.draw_list(c, text, em, i, ch, *row),
+                Field::List(list) => self.draw_list(c, text, em, i, list, *row),
                 Field::Check(ch) => self.draw_check(c, text, em, i, ch, *row),
                 Field::Buttons(bs) => self.draw_buttons(c, text, em, i, bs, *row),
                 Field::Progress(pr) => self.draw_progress(c, text, em, pr, *row),
@@ -343,41 +345,64 @@ impl Form {
         }
     }
 
+    /// 列表：选中的一行亮着，名字在左、补充文字在右；项目多就在右边画滚动条。
     fn draw_list(
         &self,
         c: &mut Canvas,
         text: &mut Text,
         em: u32,
         i: usize,
-        ch: &Choice,
+        list: &List,
         row: Rect,
     ) {
         let m = &self.m;
         let lh = text.line_height(em);
-        for (k, name) in ch.options.iter().enumerate() {
-            let item = list_item(row, k, m);
-            let on = k == ch.selected;
-            if self.hover.is_some_and(|h| h.field == i && h.sub == k) {
+        let body = list_body(row, list.scrollable(), m);
+        let top = list.top();
+        for k in 0..list.shown() {
+            let Some(entry) = list.items.get(top + k) else {
+                break;
+            };
+            let item = list_item(body, k, m);
+            let on = top + k == list.selected;
+            let hovered = self.hover.is_some_and(|h| h.field == i && h.sub == top + k);
+            if on {
+                fill(c, item, m.radius(), SEGMENT_ON);
+                if self.is_focused(i) {
+                    outline(c, item, m.radius(), 2, ACCENT);
+                }
+            } else if hovered {
                 fill(c, item, m.radius(), BUTTON_BG);
             }
-            // 单选圆点
-            let d = (m.em as f32 * 1.0).round() as i32;
-            let dot = Rect::new(item.x + m.em / 3, item.y + (item.h - d) / 2, d, d);
-            outline(c, dot, d / 2, 2, if on { ACCENT } else { FIELD_EDGE });
-            if on {
-                let inner = Rect::new(dot.x + d / 4 + 1, dot.y + d / 4 + 1, d / 2 - 1, d / 2 - 1);
-                fill(c, inner, d / 4, ACCENT);
+            let inner = Rect::new(item.x + m.em / 2, item.y, item.w - m.em, item.h);
+            // 补充文字先量好，名字用剩下的地方
+            let hint = text.ellipsize(&entry.hint, em, inner.w * 2 / 5);
+            let hint_w = if hint.is_empty() {
+                0
+            } else {
+                text.width(&hint, em)
+            };
+            let gap = if hint_w > 0 { m.em } else { 0 };
+            let name = text.ellipsize(&entry.name, em, inner.w - hint_w - gap);
+            let y = item.y + (item.h - lh) / 2;
+            text.draw(c, inner.x, y, &name, em, if on { TEXT } else { MUTED });
+            if hint_w > 0 {
+                text.draw(
+                    c,
+                    inner.right() - hint_w,
+                    y,
+                    &hint,
+                    em,
+                    if on { TEXT } else { DISABLED },
+                );
             }
-            let name = text.ellipsize(name, em, item.w - d - m.em);
-            let color = if on { TEXT } else { MUTED };
-            text.draw(
-                c,
-                dot.right() + m.em / 2,
-                item.y + (item.h - lh) / 2,
-                &name,
-                em,
-                color,
-            );
+        }
+        if list.scrollable() {
+            let track = scroll_track(row, m);
+            fill(c, track, track.w / 2, TRACK);
+            let thumb = scroll_thumb(track, list.items.len(), list.shown(), top);
+            let held = matches!(self.drag, Some(Drag::Scroll(f)) if f == i);
+            fill(c, thumb, thumb.w / 2, if held { THUMB } else { MUTED });
         }
     }
 

@@ -377,16 +377,11 @@ fn effect(fx: Fx) -> Step {
 
 /// `keys` 的参数：只认 `-h`。
 fn parse_keys_command(rest: &[OsString]) -> Result<Command, String> {
-    for arg in rest {
-        match arg.to_str() {
-            Some("-h" | "--help") => return Ok(Command::Help),
-            _ => {
-                let shown = arg.to_string_lossy();
-                return Err(format!("keys：不认识的参数“{shown}”"));
-            }
-        }
+    match rest.first() {
+        None => Ok(Command::Keys),
+        Some(arg) if matches!(arg.to_str(), Some("-h" | "--help")) => Ok(Command::Help),
+        Some(arg) => Err(format!("keys：不认识的参数“{}”", arg.to_string_lossy())),
     }
-    Ok(Command::Keys)
 }
 
 /// `register` 与 `unregister` 的参数：只认 `-h`，`register` 另认 `--no-settings`。

@@ -30,6 +30,9 @@ impl Rect {
     }
 }
 
+/// 面板默认的宽度（单位是 em，即正文字号的倍数）。
+pub const PANEL_EM: f32 = 24.0;
+
 /// 一套随 `em` 缩放的尺寸。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Metrics {
@@ -64,7 +67,7 @@ impl Metrics {
         Self {
             em,
             pad: f(1.0),
-            panel_w: f(24.0),
+            panel_w: f(PANEL_EM),
             title_h: f(2.2),
             row: f(2.1),
             line: f(1.45),
@@ -171,9 +174,51 @@ pub fn choice_cells<S: AsRef<str>>(
         .collect()
 }
 
-/// 竖排单选列表的第 `i` 项。
+/// 竖排列表露出的第 `i` 行（不是第 `i` 项：滚动之后要加上露出的第一项）；
+/// `row` 是放项目的那一块，见 [`list_body`]。
 pub fn list_item(row: Rect, i: usize, m: &Metrics) -> Rect {
     Rect::new(row.x, row.y + m.item * i as i32, row.w, m.item)
+}
+
+/// 列表滚动条那一条的宽度。
+fn scroll_w(m: &Metrics) -> i32 {
+    (m.em / 2).max(6)
+}
+
+/// 列表右边的滚动条轨道（贴着行的右缘，与行等高）。
+pub fn scroll_track(row: Rect, m: &Metrics) -> Rect {
+    let w = scroll_w(m);
+    Rect::new(row.right() - w, row.y, w, row.h)
+}
+
+/// 带滚动条的列表里，放项目的那一块（行去掉右边的滚动条和一点空隙）。
+pub fn list_body(row: Rect, scrollable: bool, m: &Metrics) -> Rect {
+    if scrollable {
+        Rect::new(row.x, row.y, row.w - scroll_w(m) - m.gap / 2, row.h)
+    } else {
+        row
+    }
+}
+
+/// 滚动条的拇指：高度按“露出的行数 / 总项数”算，位置按露出的第一项算。
+pub fn scroll_thumb(track: Rect, total: usize, shown: usize, top: usize) -> Rect {
+    let total = total.max(1) as i64;
+    let h = (i64::from(track.h) * shown as i64 / total)
+        .max(i64::from(track.w) * 2)
+        .min(i64::from(track.h)) as i32;
+    let room = i64::from(track.h - h);
+    let range = (total - shown as i64).max(1);
+    let y = track.y + (room * top.min(range as usize) as i64 / range) as i32;
+    Rect::new(track.x, y, track.w, h)
+}
+
+/// 指针在滚动条轨道上的纵向位置 `y` 对应露出的第一项：拇指的中心跟着指针走。
+pub fn scroll_top_at(track: Rect, total: usize, shown: usize, y: i32) -> usize {
+    let thumb = scroll_thumb(track, total, shown, 0);
+    let room = i64::from(track.h - thumb.h).max(1);
+    let range = total.saturating_sub(shown) as i64;
+    let at = i64::from(y - track.y - thumb.h / 2).clamp(0, room);
+    ((at * range + room / 2) / room) as usize
 }
 
 /// 复选框：行首的小方块。
@@ -324,5 +369,75 @@ mod tests {
         assert_eq!(items[0].y, 0);
         assert_eq!(items[1].y, m.item);
         assert_eq!(items[2].bottom(), row.bottom());
+    }
+
+    #[test]
+    fn the_list_body_leaves_room_for_a_scroll_bar_only_when_there_is_one() {
+        let m = Metrics::new(14);
+        let row = Rect::new(10, 20, 300, m.item * 7);
+        assert_eq!(list_body(row, false, &m), row);
+        let body = list_body(row, true, &m);
+        let track = scroll_track(row, &m);
+        assert_eq!((body.x, body.y, body.h), (row.x, row.y, row.h));
+        assert!(body.right() < track.x, "项目与滚动条之间留一点空");
+        assert_eq!(track.right(), row.right(), "滚动条贴着行的右缘");
+        assert_eq!((track.y, track.h), (row.y, row.h));
+    }
+
+    #[test]
+    fn the_scroll_thumb_stays_on_its_track_and_shrinks_as_the_list_grows() {
+        for em in [10u32, 14, 28] {
+            let m = Metrics::new(em);
+            let track = scroll_track(Rect::new(10, 20, 300, m.item * 7), &m);
+            for (total, shown) in [(8usize, 7usize), (20, 7), (58, 7), (500, 7)] {
+                let range = total - shown;
+                let mut last = track.y;
+                for top in 0..=range {
+                    let t = scroll_thumb(track, total, shown, top);
+                    assert!(inside(t, track), "em {em}: {total} 项第 {top} 项：{t:?}");
+                    assert!(t.y >= last, "往下滚，拇指只会往下");
+                    assert!(t.h >= track.w * 2, "再长的列表也留一个抓得住的高度");
+                    last = t.y;
+                }
+                assert_eq!(scroll_thumb(track, total, shown, 0).y, track.y);
+                assert_eq!(
+                    scroll_thumb(track, total, shown, range).bottom(),
+                    track.bottom(),
+                    "滚到底，拇指贴着轨道的底"
+                );
+            }
+            let few = scroll_thumb(track, 8, 7, 0);
+            let many = scroll_thumb(track, 200, 7, 0);
+            assert!(few.h > many.h);
+            // 滚过头也不出轨道
+            assert!(inside(scroll_thumb(track, 20, 7, 999), track));
+        }
+    }
+
+    #[test]
+    fn pressing_the_track_is_the_inverse_of_where_the_thumb_sits() {
+        let m = Metrics::new(14);
+        let track = scroll_track(Rect::new(0, 0, 300, m.item * 7), &m);
+        for (total, shown) in [(8usize, 7usize), (20, 7), (58, 7)] {
+            let range = total - shown;
+            // 拇指停在第 top 项时按它的中心，露出的第一项还是 top
+            for top in 0..=range {
+                let thumb = scroll_thumb(track, total, shown, top);
+                let y = thumb.y + thumb.h / 2;
+                assert_eq!(
+                    scroll_top_at(track, total, shown, y),
+                    top,
+                    "{total} 项第 {top} 项"
+                );
+            }
+            // 轨道之外按也不越界
+            assert_eq!(scroll_top_at(track, total, shown, track.y - 500), 0);
+            assert_eq!(
+                scroll_top_at(track, total, shown, track.bottom() + 500),
+                range
+            );
+        }
+        // 没有可滚的：怎么按都是 0
+        assert_eq!(scroll_top_at(track, 5, 7, 40), 0);
     }
 }

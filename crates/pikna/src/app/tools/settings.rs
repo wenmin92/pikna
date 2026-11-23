@@ -1,0 +1,763 @@
+//! 设置面板：在窗口里改 `config.toml` 里的设置——常规（开关、颜色、幻灯片）、快捷键、外部工具。
+//!
+//! 改的和命令行 `pikna config set …`、手改文件是同一份文件，名字、检查和写法也是同一套
+//! （见 [`crate::config::setting`]）：面板只是把“名字 = 值”换成了列表与输入框。
+//! 真的去写文件由 `App` 做（[`Outcome::Change`]）：写进去、生效，再把结果交回来
+//! （[`State::synced`]）。成了，面板按文件现在的样子刷新；没成，原因写在面板里，输入的内容留着。
+//!
+//! 三页共用最上面的“页”选择与紧接着的列表（第 0、1 个字段），其余字段各页不同，位置见
+//! [`general`]、[`keys`]、[`tools`]。切页、常规页换选项时整页重建；快捷键与外部工具两页的列表很长，
+//! 换选项时就地改文字，列表滚到的位置不动。
+
+use winit::keyboard::{Key, NamedKey};
+
+use super::{Outcome, Tool};
+use crate::config::setting::{show_value, Kind, Op, Setting};
+use crate::config::toml::Value;
+use crate::config::{Config, MAX_TOOLS};
+use crate::keymap::{self, KeyName, Keymap, Mods, Trigger, FIXED};
+use crate::ui::form::{Button, Event, Field, Form, Item, Role};
+use crate::ui::toolbar::Action;
+
+/// 面板的宽度（字号的倍数）：列表里名字与说明要并排放。
+const WIDTH_EM: f32 = 36.0;
+
+/// 页选择与列表在每一页里都是前两个字段。
+const PAGES: usize = 0;
+const LIST: usize = 1;
+
+/// 常规页其余字段的位置（第 2 个是选中那项的说明）。
+mod general {
+    pub(super) const EDIT: usize = 3;
+    pub(super) const NOTE: usize = 4;
+}
+
+/// 快捷键页其余字段的位置（第 4 个是用法说明）。
+mod keys {
+    pub(super) const NOW: usize = 2;
+    pub(super) const TRIGGER: usize = 3;
+    pub(super) const NOTE: usize = 5;
+    #[cfg(test)]
+    pub(super) const BUTTONS: usize = 6;
+}
+
+/// 外部工具页其余字段的位置（第 5 个是命令行写法的说明）。
+mod tools {
+    pub(super) const NAME: usize = 2;
+    pub(super) const RUN: usize = 3;
+    pub(super) const KEY: usize = 4;
+    pub(super) const NOTE: usize = 6;
+    #[cfg(test)]
+    pub(super) const BUTTONS: usize = 7;
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Page {
+    General,
+    Keys,
+    Tools,
+}
+
+impl Page {
+    const ALL: [Page; 3] = [Page::General, Page::Keys, Page::Tools];
+
+    fn title(self) -> &'static str {
+        match self {
+            Page::General => "常规",
+            Page::Keys => "快捷键",
+            Page::Tools => "外部工具",
+        }
+    }
+
+    fn index(self) -> usize {
+        Page::ALL.iter().position(|p| *p == self).unwrap_or(0)
+    }
+
+    fn at(i: usize) -> Page {
+        Page::ALL[i.min(Page::ALL.len() - 1)]
+    }
+}
+
+pub(super) struct State {
+    page: Page,
+    /// 配置现在的样子（改完文件、或者文件在外面被改过，都要换成新读的）。
+    config: Config,
+    /// 按这份配置生成的按键表：问“这个按键现在是谁的”要用。
+    keymap: Keymap,
+    /// 每个命令（顺序同 [`FIXED`]）现在绑着的触发，写成配置里的样子。
+    bound: Vec<Vec<String>>,
+    /// 三页各自选中的是第几项（外部工具页最后一项是“新建”）。
+    general: usize,
+    command: usize,
+    tool: usize,
+    /// 正等着录一个按键：下一下按键不进表单，而是填进输入框（见 [`State::capture`]）。
+    capturing: bool,
+    /// 点过一次“删除”，等着再点一次确认。
+    confirm: bool,
+    /// 刚才的事件是一次按钮点击，而且要改设置：改完之后按钮可能因为“用完了”（绑好了、保存了）停用，
+    /// 表单会把焦点送回最上面的页选择；这时改送到列表上，接着挑下一项才顺手（见 [`State::settle_focus`]）。
+    pressed: bool,
+    /// 上一次操作的结果：成功时说改了什么，失败时说为什么没改。
+    note: String,
+}
+
+/// 打开设置面板。
+pub(super) fn open(config: &Config) -> Tool {
+    let state = State::new(config);
+    let mut form = Form::new("设置", state.fields());
+    form.set_width(WIDTH_EM);
+    state.refresh(&mut form);
+    Tool::new(form, super::State::Settings(Box::new(state)))
+}
+
+/// 开关显示成“开”“关”，别的照 `show_value`。
+fn value_text(value: &Value) -> String {
+    match value {
+        Value::Bool(true) => "开".to_string(),
+        Value::Bool(false) => "关".to_string(),
+        other => show_value(other),
+    }
+}
+
+/// 每个命令现在绑着的触发（键盘与鼠标，写成配置里的样子）。
+fn bound_triggers(keymap: &Keymap) -> Vec<Vec<String>> {
+    FIXED
+        .iter()
+        .map(|action| {
+            keymap
+                .triggers_of(*action)
+                .iter()
+                .map(Trigger::spec)
+                .collect()
+        })
+        .collect()
+}
+
+/// 只按下了修饰键、锁定键之类：还在凑组合，不算一次完整的按键。
+fn is_modifier(key: &Key) -> bool {
+    matches!(
+        key,
+        Key::Named(
+            NamedKey::Control
+                | NamedKey::Shift
+                | NamedKey::Alt
+                | NamedKey::AltGraph
+                | NamedKey::Super
+                | NamedKey::Meta
+                | NamedKey::Hyper
+                | NamedKey::CapsLock
+                | NamedKey::NumLock
+                | NamedKey::ScrollLock
+                | NamedKey::Fn
+                | NamedKey::FnLock
+                | NamedKey::Symbol
+                | NamedKey::SymbolLock
+        )
+    )
+}
+
+impl State {
+    fn new(config: &Config) -> State {
+        let keymap = Keymap::from_config(config).0;
+        State {
+            page: Page::General,
+            config: config.clone(),
+            bound: bound_triggers(&keymap),
+            keymap,
+            general: 0,
+            command: 0,
+            tool: 0,
+            capturing: false,
+            confirm: false,
+            pressed: false,
+            note: String::new(),
+        }
+    }
+
+    /// 正等着录一个按键（这时键盘不归表单，见 `App::tool_key`）。
+    pub(super) fn capturing(&self) -> bool {
+        self.capturing
+    }
+
+    /// 换上新读到的配置。
+    fn take(&mut self, config: &Config) {
+        self.config = config.clone();
+        self.keymap = Keymap::from_config(config).0;
+        self.bound = bound_triggers(&self.keymap);
+        // 删了工具之后，选中的那一位可能没有了
+        self.tool = self.tool.min(self.tool_items().len() - 1);
+    }
+
+    // ───────────── 内容 ─────────────
+
+    fn fields(&self) -> Vec<Field> {
+        let pages = Page::ALL.map(Page::title);
+        let mut fields = vec![Field::choice("", &pages, self.page.index())];
+        fields.extend(match self.page {
+            Page::General => self.general_fields(),
+            Page::Keys => self.keys_fields(),
+            Page::Tools => self.tools_fields(),
+        });
+        fields
+    }
+
+    fn general_items(&self) -> Vec<Item> {
+        Setting::ALL
+            .iter()
+            .map(|s| Item::new(s.label(), &value_text(&s.current(&self.config))))
+            .collect()
+    }
+
+    fn general_fields(&self) -> Vec<Field> {
+        let setting = Setting::ALL[self.general];
+        let current = setting.current(&self.config);
+        let (about, edit) = match setting.kind() {
+            Kind::Bool => (
+                // 括号里的“true 或 false”是写给命令行的
+                setting.about().split('（').next().unwrap_or_default(),
+                Field::check("开启", current == Value::Bool(true)),
+            ),
+            Kind::Color | Kind::Seconds => (
+                setting.about(),
+                Field::input("值", &show_value(&current), 16),
+            ),
+        };
+        let mut buttons = Vec::new();
+        if setting.kind() != Kind::Bool {
+            buttons.push(Button::new("apply", "应用", Role::Primary));
+        }
+        buttons.push(Button::new("default", "恢复默认", Role::Normal));
+        buttons.push(Button::new("close", "关闭", Role::Cancel));
+        vec![
+            Field::list_of(self.general_items(), self.general, Setting::ALL.len()),
+            Field::text(about),
+            edit,
+            Field::lead(""),
+            Field::buttons(buttons),
+        ]
+    }
+
+    /// 命令列表：名字在左，现在的按键在右。按键之间隔两个空格（同 `pikna keys`）：用逗号隔会和
+    /// 按键本身的逗号混在一起（`Ctrl+,`）。
+    fn command_items(&self) -> Vec<Item> {
+        FIXED
+            .iter()
+            .zip(&self.bound)
+            .map(|(action, triggers)| Item::new(action.about(), &triggers.join("  ")))
+            .collect()
+    }
+
+    /// 选中的命令的名字与现在的全部按键（列表右边放不下那么多）；永远是两行，面板的高度才不会跟着跳。
+    fn command_now(&self) -> String {
+        let keys = match self.bound[self.command].as_slice() {
+            [] => "（没有按键）".to_string(),
+            triggers => triggers.join("  "),
+        };
+        format!("命令 {}\n按键 {keys}", FIXED[self.command].name())
+    }
+
+    fn keys_fields(&self) -> Vec<Field> {
+        vec![
+            Field::list_of(self.command_items(), self.command, 7),
+            Field::text(&self.command_now()),
+            Field::input("按键", "", 40).with_hint("如 Ctrl+K、F9、mouse:middle，不分大小写"),
+            Field::text(
+                "写下按键（或点“录入”再按一下），点“绑定”给这个命令。\n\
+                 “解除”清掉框里的按键；框空着就清掉这个命令的全部按键。",
+            ),
+            Field::lead(""),
+            Field::buttons(vec![
+                Button::new("capture", "录入", Role::Normal),
+                Button::new("bind", "绑定", Role::Primary),
+                Button::new("unbind", "解除", Role::Normal),
+                Button::new("reset", "恢复默认", Role::Normal),
+                Button::new("close", "关闭", Role::Cancel),
+            ]),
+        ]
+    }
+
+    /// 外部工具的列表：已有的几个，没满的话最后加一项“新建”。
+    fn tool_items(&self) -> Vec<Item> {
+        let mut items: Vec<Item> = self
+            .config
+            .tools
+            .iter()
+            .take(MAX_TOOLS)
+            .enumerate()
+            .map(|(i, tool)| Item::new(&format!("{}. {}", i + 1, tool.name), &tool.run))
+            .collect();
+        if items.len() < MAX_TOOLS {
+            items.push(Item::new("＋ 新建外部工具", ""));
+        }
+        items
+    }
+
+    /// 选中的外部工具的名称、命令行与快捷键；选的是“新建”就都是空的。
+    fn tool_texts(&self) -> (String, String, String) {
+        match self
+            .config
+            .tools
+            .get(self.tool)
+            .filter(|_| self.tool < MAX_TOOLS)
+        {
+            Some(tool) => (
+                tool.name.clone(),
+                tool.run.clone(),
+                tool.key.clone().unwrap_or_default(),
+            ),
+            None => Default::default(),
+        }
+    }
+
+    fn tools_fields(&self) -> Vec<Field> {
+        let (name, run, key) = self.tool_texts();
+        vec![
+            Field::list_of(self.tool_items(), self.tool, 5),
+            Field::input("名称", &name, 40).with_hint("菜单里显示的名字，如 画图"),
+            Field::input("命令行", &run, 400).with_hint("如 mspaint.exe \"%f\""),
+            Field::input("快捷键", &key, 40).with_hint("可以不填，如 Ctrl+E"),
+            Field::text(
+                "%f 完整路径  %d 所在文件夹  %n 文件名  %b 不含扩展名的文件名\n\
+                 没有 % 时，路径加在命令行最后；路径含反斜杠时用单引号括起来。",
+            ),
+            Field::lead(""),
+            Field::buttons(vec![
+                Button::new("capture", "录入", Role::Normal),
+                Button::new("save", "保存", Role::Primary),
+                Button::new("delete", "删除", Role::Normal),
+                Button::new("close", "关闭", Role::Cancel),
+            ]),
+        ]
+    }
+
+    /// 整页重建（切页、常规页换了选项）；`focus` 是重建后键盘焦点放哪个字段，没说就留在原来的字段。
+    fn rebuild(&self, form: &mut Form, focus: Option<usize>) {
+        let focus = focus.or_else(|| form.focused());
+        form.replace("设置", self.fields());
+        if let Some(i) = focus {
+            form.focus_on(i);
+        }
+        self.refresh(form);
+    }
+
+    /// 把外部工具页的三个输入框换成选中的那个工具的内容。
+    fn fill_tool(&self, form: &mut Form) {
+        let (name, run, key) = self.tool_texts();
+        form.set_text(tools::NAME, &name);
+        form.set_text(tools::RUN, &run);
+        form.set_text(tools::KEY, &key);
+    }
+
+    /// 配置变了之后让面板跟上：列表里的说明、选中项的文字。
+    fn sync(&self, form: &mut Form) {
+        match self.page {
+            Page::General => return self.rebuild(form, None),
+            Page::Keys => {
+                form.set_items(LIST, self.command_items());
+                form.set_text(keys::NOW, &self.command_now());
+            }
+            Page::Tools => {
+                form.set_items(LIST, self.tool_items());
+                form.set_selected(LIST, self.tool);
+                self.fill_tool(form);
+            }
+        }
+        self.refresh(form);
+    }
+
+    // ───────────── 提示与按钮的可用状态 ─────────────
+
+    /// 按输入框里现在的内容刷新底下的提示，并启用或停用按钮。
+    fn refresh(&self, form: &mut Form) {
+        let (note, at) = match self.page {
+            Page::General => (self.refresh_general(form), general::NOTE),
+            Page::Keys => (self.refresh_keys(form), keys::NOTE),
+            Page::Tools => (self.refresh_tools(form), tools::NOTE),
+        };
+        let note = if self.capturing {
+            "请按下要录入的按键（Esc 取消）".to_string()
+        } else {
+            note
+        };
+        form.set_text(at, &note);
+    }
+
+    fn refresh_general(&self, form: &mut Form) -> String {
+        let setting = Setting::ALL[self.general];
+        let problem = match setting.kind() {
+            Kind::Bool => None,
+            Kind::Color | Kind::Seconds => setting.parse(form.input(general::EDIT)).err(),
+        };
+        form.set_enabled("apply", problem.is_none());
+        form.set_enabled(
+            "default",
+            setting.current(&self.config) != setting.default_value(),
+        );
+        problem.unwrap_or_else(|| {
+            if self.note.is_empty() {
+                format!("默认值：{}", value_text(&setting.default_value()))
+            } else {
+                self.note.clone()
+            }
+        })
+    }
+
+    fn refresh_keys(&self, form: &mut Form) -> String {
+        let typed = form.input(keys::TRIGGER).trim().to_string();
+        let name = FIXED[self.command].name();
+        // 写的不是按键（读不懂），或者是按键却不能绑给命令（如拖动只能配 pan 之类）
+        let why_unread = keymap::check_binding(&typed, "").err();
+        let why_unbindable = keymap::check_binding(&typed, name).err();
+        let typed_any = !typed.is_empty();
+        form.set_enabled("bind", typed_any && why_unbindable.is_none());
+        form.set_enabled(
+            "unbind",
+            if typed_any {
+                why_unread.is_none()
+            } else {
+                !self.bound[self.command].is_empty()
+            },
+        );
+        match why_unread.or(why_unbindable) {
+            Some(why) if typed_any => why,
+            _ => self.note.clone(),
+        }
+    }
+
+    fn refresh_tools(&self, form: &mut Form) -> String {
+        let name = form.input(tools::NAME).trim().to_string();
+        let run = form.input(tools::RUN).trim().to_string();
+        let key = form.input(tools::KEY).trim().to_string();
+        let why_key = if key.is_empty() {
+            None
+        } else {
+            keymap::check_binding(&key, Action::Tool(0).name()).err()
+        };
+        let changed = match self.config.tools.get(self.tool) {
+            Some(tool) => {
+                name != tool.name || run != tool.run || key != tool.key.clone().unwrap_or_default()
+            }
+            None => true,
+        };
+        let complete = !name.is_empty() && !run.is_empty() && why_key.is_none();
+        form.set_enabled("save", complete && changed);
+        form.set_enabled("delete", self.tool < self.config.tools.len());
+        why_key.unwrap_or_else(|| self.note.clone())
+    }
+
+    // ───────────── 表单事件 ─────────────
+
+    pub(super) fn on_event(&mut self, form: &mut Form, ev: Event) -> Outcome {
+        // 鼠标挪动、滚轮、没成字的按键这类“什么也没发生”的事件也会送到这里，不能算作别的操作：
+        // 否则点过一次“删除”之后，鼠标稍微动一下，等着的确认就作废了
+        if ev == Event::None {
+            return Outcome::Stay;
+        }
+        let confirming = std::mem::take(&mut self.confirm);
+        self.pressed = false;
+        match ev {
+            Event::None => Outcome::Stay,
+            Event::Cancel => Outcome::Close,
+            Event::Button(id) => self.on_button(form, id, confirming),
+            Event::Changed(PAGES) => {
+                self.page = Page::at(form.selected(PAGES));
+                self.note.clear();
+                self.capturing = false;
+                self.rebuild(form, Some(PAGES));
+                Outcome::Stay
+            }
+            Event::Changed(LIST) => {
+                self.select(form, form.selected(LIST));
+                Outcome::Stay
+            }
+            Event::Changed(_) => self.edited(form),
+        }
+    }
+
+    /// 列表里选了另一项。
+    fn select(&mut self, form: &mut Form, k: usize) {
+        self.note.clear();
+        self.capturing = false;
+        match self.page {
+            Page::General => {
+                self.general = k;
+                return self.rebuild(form, Some(LIST));
+            }
+            Page::Keys => {
+                self.command = k;
+                form.set_text(keys::NOW, &self.command_now());
+            }
+            Page::Tools => {
+                self.tool = k;
+                self.fill_tool(form);
+            }
+        }
+        self.refresh(form);
+    }
+
+    /// 输入框里改了字、或者开关拨了一下。
+    fn edited(&mut self, form: &mut Form) -> Outcome {
+        self.note.clear();
+        if self.page == Page::General {
+            let setting = Setting::ALL[self.general];
+            // 开关一拨就生效，用不着再点“应用”
+            if setting.kind() == Kind::Bool {
+                let on = form.checked(general::EDIT);
+                self.note = format!("{}已{}", setting.label(), if on { "开启" } else { "关闭" });
+                return Outcome::Change(vec![Op::set(setting.name(), on.to_string())]);
+            }
+        }
+        self.refresh(form);
+        Outcome::Stay
+    }
+
+    fn on_button(&mut self, form: &mut Form, id: &'static str, confirming: bool) -> Outcome {
+        let planned = match (self.page, id) {
+            (_, "close") => return Outcome::Close,
+            (_, "capture") => {
+                self.capturing = true;
+                self.note.clear();
+                self.refresh(form);
+                return Outcome::Stay;
+            }
+            (Page::General, "apply") => self.plan_apply(form),
+            (Page::General, "default") => self.plan_default(),
+            (Page::Keys, "bind") => self.plan_bind(form),
+            (Page::Keys, "unbind") => self.plan_unbind(form),
+            (Page::Keys, "reset") => self.plan_reset(),
+            (Page::Tools, "save") => self.plan_save(form),
+            (Page::Tools, "delete") => self.plan_delete(confirming),
+            _ => Err(String::new()),
+        };
+        match planned {
+            Ok(ops) => {
+                self.pressed = true;
+                return Outcome::Change(ops);
+            }
+            Err(why) => self.note = why,
+        }
+        self.refresh(form);
+        Outcome::Stay
+    }
+
+    // 下面每个 `plan_*` 把一次按钮点击变成要改的几项设置；点了没法办就说为什么（`Err`）。
+    // 办得成的，顺手把成功之后要说的话记进 `note`（真没改成时 [`State::synced`] 会换掉它）。
+
+    fn plan_apply(&mut self, form: &Form) -> Result<Vec<Op>, String> {
+        let setting = Setting::ALL[self.general];
+        let typed = form.input(general::EDIT).trim().to_string();
+        let value = setting.parse(&typed)?;
+        self.note = format!("{}已改为 {}", setting.label(), value_text(&value));
+        Ok(vec![Op::set(setting.name(), typed)])
+    }
+
+    fn plan_default(&mut self) -> Result<Vec<Op>, String> {
+        let setting = Setting::ALL[self.general];
+        self.note = format!("{}已恢复默认", setting.label());
+        Ok(vec![Op::unset(setting.name())])
+    }
+
+    fn plan_bind(&mut self, form: &Form) -> Result<Vec<Op>, String> {
+        let spec = form.input(keys::TRIGGER).trim().to_string();
+        if spec.is_empty() {
+            return Err("先在“按键”框里写下按键，或者点“录入”再按一下".to_string());
+        }
+        let action = FIXED[self.command];
+        keymap::check_binding(&spec, action.name())?;
+        self.note = match Action::from_name(&self.keymap.command_of(&spec)?) {
+            Some(owner) if owner != action => {
+                format!(
+                    "{spec} 原来是“{}”，现在改成“{}”",
+                    owner.about(),
+                    action.about()
+                )
+            }
+            _ => format!("{spec} 现在是“{}”", action.about()),
+        };
+        Ok(vec![Op::set(format!("keys.{spec}"), action.name())])
+    }
+
+    fn plan_unbind(&mut self, form: &Form) -> Result<Vec<Op>, String> {
+        let typed = form.input(keys::TRIGGER).trim().to_string();
+        let action = FIXED[self.command];
+        let specs = if typed.is_empty() {
+            self.bound[self.command].clone()
+        } else {
+            keymap::check_binding(&typed, "")?;
+            vec![typed.clone()]
+        };
+        if specs.is_empty() {
+            return Err(format!("“{}”现在没有按键", action.about()));
+        }
+        let defaults = Keymap::defaults();
+        let mut ops = Vec::new();
+        for spec in &specs {
+            let owner = self.keymap.command_of(spec)?;
+            if owner.is_empty() {
+                return Err(format!("{spec} 现在没有绑定任何命令"));
+            }
+            if matches!(Action::from_name(&owner), Some(Action::Tool(_))) {
+                return Err(format!("{spec} 是外部工具的快捷键，到“外部工具”页里改"));
+            }
+            let key = format!("keys.{spec}");
+            // 默认里就有的绑定，要写一条“取消”才解得掉；用户自己加的，去掉那一行就行
+            ops.push(if defaults.command_of(spec)?.is_empty() {
+                Op::unset(key)
+            } else {
+                Op::set(key, "")
+            });
+        }
+        self.note = if typed.is_empty() {
+            format!("“{}”的按键已全部清掉", action.about())
+        } else {
+            format!("{typed} 已解除")
+        };
+        Ok(ops)
+    }
+
+    fn plan_reset(&mut self) -> Result<Vec<Op>, String> {
+        let action = FIXED[self.command];
+        let defaults: Vec<String> = Keymap::defaults()
+            .triggers_of(action)
+            .iter()
+            .map(Trigger::spec)
+            .collect();
+        // 自己加上的（默认里它没有的）去掉；默认里它有的，用户若改绑到别处或取消了，也都撤销
+        let added = self.bound[self.command]
+            .iter()
+            .filter(|spec| !defaults.iter().any(|d| keymap::same_trigger(d, spec)));
+        let ops = added
+            .chain(&defaults)
+            .map(|spec| Op::unset(format!("keys.{spec}")))
+            .collect();
+        self.note = format!("“{}”已恢复默认按键", action.about());
+        Ok(ops)
+    }
+
+    fn plan_save(&mut self, form: &Form) -> Result<Vec<Op>, String> {
+        let name = form.input(tools::NAME).trim().to_string();
+        let run = form.input(tools::RUN).trim().to_string();
+        let key = form.input(tools::KEY).trim().to_string();
+        if name.is_empty() {
+            return Err("名称不能是空的".to_string());
+        }
+        if run.is_empty() {
+            return Err("命令行不能是空的".to_string());
+        }
+        let field = |what: &str| format!("tool.{}.{what}", self.tool + 1);
+        let mut ops = Vec::new();
+        match self.config.tools.get(self.tool) {
+            Some(old) => {
+                if name != old.name {
+                    ops.push(Op::set(field("name"), &name));
+                }
+                if run != old.run {
+                    ops.push(Op::set(field("run"), &run));
+                }
+                if key != old.key.clone().unwrap_or_default() {
+                    ops.push(Op::set(field("key"), &key));
+                }
+            }
+            None => {
+                // 新建：先写 run（工具靠它建出来），再补名称与快捷键
+                ops.push(Op::set(field("run"), &run));
+                ops.push(Op::set(field("name"), &name));
+                if !key.is_empty() {
+                    ops.push(Op::set(field("key"), &key));
+                }
+            }
+        }
+        if ops.is_empty() {
+            return Err("没有改动".to_string());
+        }
+        self.note = format!("已保存“{name}”");
+        Ok(ops)
+    }
+
+    fn plan_delete(&mut self, confirming: bool) -> Result<Vec<Op>, String> {
+        let Some(tool) = self.config.tools.get(self.tool) else {
+            return Err("这一项是“新建”，没有可删的".to_string());
+        };
+        let name = tool.name.clone();
+        if !confirming {
+            self.confirm = true;
+            return Err(format!("再点一次“删除”，就删掉“{name}”"));
+        }
+        self.note = format!("已删除“{name}”");
+        Ok(vec![Op::unset(format!("tool.{}", self.tool + 1))])
+    }
+
+    // ───────────── 录入按键 ─────────────
+
+    /// 正在录按键时，下一下按键交到这里（见 [`State::capturing`]）：只按着修饰键还接着等；
+    /// Esc 是放弃；认得、能写进配置的，就把它写成配置里的样子填进输入框。
+    pub(super) fn capture(&mut self, form: &mut Form, key: &Key, trigger: Option<Trigger>) {
+        if !self.capturing || is_modifier(key) {
+            return;
+        }
+        self.capturing = false;
+        let target = match self.page {
+            Page::Keys => keys::TRIGGER,
+            Page::Tools => tools::KEY,
+            Page::General => return,
+        };
+        match trigger {
+            Some(Trigger::Key(KeyName::Named(NamedKey::Escape), mods)) if mods == Mods::NONE => {
+                self.note = "已取消录入".to_string();
+            }
+            Some(trigger) => {
+                let spec = trigger.spec();
+                match keymap::check_binding(&spec, Action::Tool(0).name()) {
+                    Ok(_) => {
+                        form.set_text(target, &spec);
+                        form.focus_on(target);
+                        self.note.clear();
+                    }
+                    Err(why) => self.note = format!("这个键不能录入：{why}"),
+                }
+            }
+            None => self.note = "认不出这个键，换一个试试".to_string(),
+        }
+        self.refresh(form);
+    }
+
+    // ───────────── 写完文件之后 ─────────────
+
+    /// 面板要改的设置写完了（`result`：文件是不是真的变了，或者没写成的原因），或者配置文件在外面被改过
+    /// 重读了（`result` 是 `None`）：`config` 是文件现在的样子，面板照它刷新。
+    pub(super) fn synced(
+        &mut self,
+        form: &mut Form,
+        config: &Config,
+        result: Option<Result<bool, String>>,
+    ) {
+        match &result {
+            Some(Err(why)) => {
+                self.note = format!("没有保存：{why}");
+                self.refresh(form);
+                return self.settle_focus(form);
+            }
+            Some(Ok(false)) => self.note = "没有变化".to_string(),
+            Some(Ok(true)) => {}
+            None => self.note.clear(),
+        }
+        self.take(config);
+        // 绑好了、解除了：框里的按键用完了
+        if self.page == Page::Keys && result == Some(Ok(true)) {
+            form.set_text(keys::TRIGGER, "");
+        }
+        self.sync(form);
+        self.settle_focus(form);
+    }
+
+    /// 点按钮改完设置之后：那个按钮要是因为“用完了”停用了，表单已经把焦点送回了页选择；
+    /// 改送到列表上（键盘接着往下挑一项）。焦点本来就在别处的（如输入框、没停用的按钮）不动。
+    fn settle_focus(&mut self, form: &mut Form) {
+        if std::mem::take(&mut self.pressed) && form.focused() == Some(PAGES) {
+            form.focus_on(LIST);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -117,6 +117,7 @@ const MENU: &[Item] = &[
     Item::Act(Action::Delete, DELETE_LABEL),
     Item::Tools,
     Item::Sep,
+    Item::Act(Action::Settings, "设置…"),
     Item::Act(Action::EditConfig, "编辑配置文件…"),
     #[cfg(any(windows, all(unix, not(target_os = "macos"))))]
     Item::Act(Action::SetDefault, SET_DEFAULT_LABEL),
@@ -348,6 +349,7 @@ impl App {
                 }
             }
             Action::ShowMenu => self.show_menu(el),
+            Action::Settings => self.open_tool(ToolKind::Settings),
             Action::EditConfig => self.edit_config(),
             Action::SetDefault => self.set_default_viewer(),
             Action::Tool(n) => self.run_tool(n),

@@ -19,6 +19,7 @@ mod rename;
 mod resize;
 mod room;
 mod rotate;
+mod settings;
 
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
@@ -38,11 +39,13 @@ use self::rotate::Rotation;
 use super::dialog::Purpose;
 use super::{save, App, FAILED_FLASH};
 use crate::batch;
-use crate::config::ConvertPrefs;
+use crate::config::setting::Op;
+use crate::config::{Config, ConvertPrefs};
 use crate::edit::EditOp;
 use crate::encode::Measured;
 use crate::guard;
 use crate::jobs::Finished;
+use crate::keymap::{self, Trigger};
 use crate::picture::Picture;
 use crate::platform::{self, Request};
 use crate::source::{self, Source};
@@ -72,6 +75,8 @@ pub(super) enum ToolKind {
     Export,
     /// 给当前文件改名。
     Rename,
+    /// 设置：常规、快捷键、外部工具（改的是配置文件，和命令行 `pikna config` 是同一份）。
+    Settings,
 }
 
 /// 打开着的工具：一个表单加工具自己的状态。
@@ -92,6 +97,8 @@ enum State {
     /// 另存为的状态最大（量过的几份选项、预览……），装箱免得整个枚举都跟着变大。
     Export(Box<export::State>),
     Rename(rename::State),
+    /// 带着一份配置与按键表的快照，也装箱。
+    Settings(Box<settings::State>),
 }
 
 /// 工具对一次表单事件的决定。
@@ -119,6 +126,8 @@ enum Outcome {
     Abandon,
     /// 把当前文件改成这个名字（已经查过合不合规矩）。改成了面板就关；没改成，原因交回面板，面板留着。
     Rename(String),
+    /// 设置面板要改配置文件里的这几项（要么全改要么都不改）。面板继续开着，写完把结果交回去。
+    Change(Vec<Op>),
 }
 
 impl Tool {
@@ -139,7 +148,8 @@ impl Tool {
             | State::Filter(_)
             | State::Convert(_)
             | State::Export(_)
-            | State::Rename(_) => {}
+            | State::Rename(_)
+            | State::Settings(_) => {}
             State::Crop(s) => s.paint(c, view, em),
         }
         self.form.layout(c.w as i32, c.h as i32, em);
@@ -156,13 +166,18 @@ impl Tool {
             State::Convert(s) => s.on_event(&mut self.form, ev),
             State::Export(s) => s.on_event(&mut self.form, ev),
             State::Rename(s) => s.on_event(&mut self.form, ev),
+            State::Settings(s) => s.on_event(&mut self.form, ev),
         }
     }
 
     /// 工具要对着图来调吗：要的话开面板时会把窗口撑得让图露在面板旁边。
     fn needs_picture(&self) -> bool {
         match &self.state {
-            State::Resize(_) | State::Expand(_) | State::Convert(_) | State::Rename(_) => false,
+            State::Resize(_)
+            | State::Expand(_)
+            | State::Convert(_)
+            | State::Rename(_)
+            | State::Settings(_) => false,
             State::Rotate(_) | State::Crop(_) | State::Filter(_) | State::Export(_) => true,
         }
     }
@@ -177,7 +192,8 @@ impl Tool {
             | State::Crop(_)
             | State::Convert(_)
             | State::Export(_)
-            | State::Rename(_) => None,
+            | State::Rename(_)
+            | State::Settings(_) => None,
         }
     }
 
@@ -191,7 +207,8 @@ impl Tool {
             | State::Filter(_)
             | State::Convert(_)
             | State::Export(_)
-            | State::Rename(_) => None,
+            | State::Rename(_)
+            | State::Settings(_) => None,
         }
     }
 
@@ -205,7 +222,8 @@ impl Tool {
             | State::Crop(_)
             | State::Filter(_)
             | State::Convert(_)
-            | State::Rename(_) => None,
+            | State::Rename(_)
+            | State::Settings(_) => None,
         }
     }
 
@@ -224,7 +242,8 @@ impl Tool {
             | State::Crop(_)
             | State::Filter(_)
             | State::Convert(_)
-            | State::Rename(_) => None,
+            | State::Rename(_)
+            | State::Settings(_) => None,
         }
     }
 
@@ -238,7 +257,8 @@ impl Tool {
             | State::Crop(_)
             | State::Filter(_)
             | State::Convert(_)
-            | State::Rename(_) => false,
+            | State::Rename(_)
+            | State::Settings(_) => false,
         }
     }
 
@@ -250,7 +270,8 @@ impl Tool {
             | State::Rotate(_)
             | State::Convert(_)
             | State::Export(_)
-            | State::Rename(_) => false,
+            | State::Rename(_)
+            | State::Settings(_) => false,
             State::Filter(s) => s.press(p, view, &mut self.form),
             State::Crop(s) => {
                 s.press(p, view, em);
@@ -267,7 +288,8 @@ impl Tool {
             | State::Rotate(_)
             | State::Convert(_)
             | State::Export(_)
-            | State::Rename(_) => false,
+            | State::Rename(_)
+            | State::Settings(_) => false,
             State::Filter(s) => s.drag_to(p, view, &mut self.form),
             State::Crop(s) => s.drag_to(p, view, &mut self.form),
         }
@@ -281,7 +303,8 @@ impl Tool {
             | State::Rotate(_)
             | State::Convert(_)
             | State::Export(_)
-            | State::Rename(_) => false,
+            | State::Rename(_)
+            | State::Settings(_) => false,
             State::Filter(s) => s.release(),
             State::Crop(s) => s.release(&mut self.form),
         }
@@ -294,7 +317,8 @@ impl Tool {
             | State::Rotate(_)
             | State::Convert(_)
             | State::Export(_)
-            | State::Rename(_) => false,
+            | State::Rename(_)
+            | State::Settings(_) => false,
             State::Filter(s) => s.dragging(),
             State::Crop(s) => s.dragging(),
         }
@@ -308,7 +332,8 @@ impl Tool {
             | State::Rotate(_)
             | State::Convert(_)
             | State::Export(_)
-            | State::Rename(_) => CursorIcon::Default,
+            | State::Rename(_)
+            | State::Settings(_) => CursorIcon::Default,
             State::Filter(s) => s.cursor(p, view),
             State::Crop(s) => s.cursor(p, view, em),
         }
@@ -324,7 +349,8 @@ impl Tool {
             | State::Crop(_)
             | State::Filter(_)
             | State::Export(_)
-            | State::Rename(_) => {}
+            | State::Rename(_)
+            | State::Settings(_) => {}
         }
     }
 
@@ -338,7 +364,8 @@ impl Tool {
             | State::Crop(_)
             | State::Filter(_)
             | State::Export(_)
-            | State::Rename(_) => false,
+            | State::Rename(_)
+            | State::Settings(_) => false,
         }
     }
 
@@ -352,7 +379,8 @@ impl Tool {
             | State::Crop(_)
             | State::Filter(_)
             | State::Export(_)
-            | State::Rename(_) => false,
+            | State::Rename(_)
+            | State::Settings(_) => false,
         }
     }
 
@@ -366,7 +394,8 @@ impl Tool {
             | State::Crop(_)
             | State::Filter(_)
             | State::Export(_)
-            | State::Rename(_) => {}
+            | State::Rename(_)
+            | State::Settings(_) => {}
         }
     }
 
@@ -380,7 +409,47 @@ impl Tool {
             | State::Crop(_)
             | State::Filter(_)
             | State::Convert(_)
-            | State::Export(_) => {}
+            | State::Export(_)
+            | State::Settings(_) => {}
+        }
+    }
+
+    /// 这是设置面板：取出它的状态与表单。
+    fn as_settings(&mut self) -> Option<(&mut settings::State, &mut Form)> {
+        match &mut self.state {
+            State::Settings(s) => Some((s.as_mut(), &mut self.form)),
+            State::Resize(_)
+            | State::Expand(_)
+            | State::Rotate(_)
+            | State::Crop(_)
+            | State::Filter(_)
+            | State::Convert(_)
+            | State::Export(_)
+            | State::Rename(_) => None,
+        }
+    }
+
+    /// 设置面板正等着录一个按键：下一下按键不进表单，交给 [`Tool::capture_key`]。
+    fn capturing(&self) -> bool {
+        matches!(&self.state, State::Settings(s) if s.capturing())
+    }
+
+    /// 录按键时按下的一个键（`trigger` 是它换成的触发，认不出来是 `None`）。
+    fn capture_key(&mut self, key: &Key, trigger: Option<Trigger>) {
+        if let Some((state, form)) = self.as_settings() {
+            state.capture(form, key, trigger);
+        }
+    }
+
+    /// 配置变了：设置面板照新的内容刷新。`result` 是面板自己要改的设置写完的结果（见 [`Outcome::Change`]），
+    /// 配置文件在外面被改过重读了就是 `None`。别的面板不理。
+    pub(super) fn settings_synced(
+        &mut self,
+        config: &Config,
+        result: Option<Result<bool, String>>,
+    ) {
+        if let Some((state, form)) = self.as_settings() {
+            state.synced(form, config, result);
         }
     }
 }
@@ -498,13 +567,18 @@ impl App {
                 Some(Source::File(path)) => rename::open(&source::file_name(path)),
                 Some(Source::Entry { .. } | Source::Pasted(_)) | None => return,
             },
+            // 改的是配置文件，与眼前的图无关：没有图也能开
+            ToolKind::Settings => settings::open(&self.settings.config),
         };
         // 详细信息面板让位：两块面板抢同一片画面
         self.sheet = None;
         self.tool = Some(tool);
         // 动画停在当前这一帧：滤镜、裁剪与另存为都是对着一帧在调，关了面板再接着播
-        // （转换与改名面板不管动画）
-        if !matches!(kind, ToolKind::Convert | ToolKind::Rename) {
+        // （转换、改名与设置面板不管动画）
+        if !matches!(
+            kind,
+            ToolKind::Convert | ToolKind::Rename | ToolKind::Settings
+        ) {
             self.anim_at = None;
         }
         self.make_room_for_tool();
@@ -578,11 +652,22 @@ impl App {
         }
         let _ = win.request_inner_size(PhysicalSize::new(to.0 .0, to.0 .1));
         win.set_outer_position(PhysicalPosition::new(to.1 .0, to.1 .1));
-        tool.grown = Some(room::Grown { from: now, to });
+        // 面板中途又变大、窗口再腾一次时，关面板要缩回的还是最初的样子
+        let from = tool.grown.map_or(now, |g| g.from);
+        tool.grown = Some(room::Grown { from, to });
     }
 
     /// 键盘交给面板。
     pub(super) fn tool_key(&mut self, key: &Key) {
+        // 设置面板正等着录一个按键：这一下不进表单，而是录下来（连 Esc、Tab 也是，Esc 是放弃）
+        if self.tool.as_ref().is_some_and(Tool::capturing) {
+            let trigger = Trigger::from_key(key, keymap::Mods::from(self.mods));
+            if let Some(tool) = self.tool.as_mut() {
+                tool.capture_key(key, trigger);
+            }
+            self.request_redraw();
+            return;
+        }
         let Some(k) = form_key(key) else { return };
         let mods = form_mods(
             self.mods.shift_key(),
@@ -756,6 +841,7 @@ impl App {
         let Some(tool) = self.tool.as_mut() else {
             return;
         };
+        let size_before = tool.form.min_window();
         match tool.on_event(ev) {
             Outcome::Stay => {}
             Outcome::Close => self.close_tool(),
@@ -787,6 +873,15 @@ impl App {
                 self.close_tool();
             }
             Outcome::Rename(name) => self.rename_current_to(&name),
+            Outcome::Change(ops) => self.change_settings(&ops),
+        }
+        // 面板的大小变了（设置面板换页、列表多出一行）：窗口要还放得下它，否则底下的按钮就被截掉了
+        if self
+            .tool
+            .as_ref()
+            .is_some_and(|t| t.form.min_window() != size_before)
+        {
+            self.make_room_for_tool();
         }
         // 选项变了：另存为面板要按新的选项重新量
         self.pump_estimate();

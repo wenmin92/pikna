@@ -44,8 +44,8 @@ macro_rules! action_names {
                 }
             }
 
-            /// 一句话说明，列命令表时用。
-            fn about(self) -> &'static str {
+            /// 一句话说明：列命令表、设置面板里的命令清单都用它。
+            pub fn about(self) -> &'static str {
                 match self {
                     $(Action::$variant => $about,)*
                     Action::Tool(_) => "启动对应的外部工具",
@@ -54,7 +54,7 @@ macro_rules! action_names {
         }
 
         /// 除外部工具槽以外的全部动作。
-        const FIXED: &[Action] = &[$(Action::$variant,)*];
+        pub const FIXED: &[Action] = &[$(Action::$variant,)*];
     };
 }
 
@@ -120,6 +120,7 @@ action_names! {
     Close => ("exit", "退出程序"),
     Escape => ("escape", "退出全屏；不在全屏时退出程序"),
     ShowMenu => ("menu", "弹出菜单"),
+    Settings => ("settings", "设置面板（常规、快捷键、外部工具）"),
     EditConfig => ("edit-config", "用文本编辑器打开配置文件"),
     SetDefault => ("set-default", "登记为默认看图软件"),
 }
@@ -673,6 +674,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("Delete", "delete"),
     ("F2", "rename"),
     ("Q", "exit"),
+    ("Mod+,", "settings"),
     ("Menu", "menu"),
     ("Shift+F10", "menu"),
     // 单按一下 Alt 弹出菜单（Windows、Linux 程序的习惯；macOS 的 Option 另有用途，不绑）

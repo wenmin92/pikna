@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use super::{App, DONE_FLASH, FAILED_FLASH, PROBLEM_FLASH};
+use crate::config::setting::Op;
 use crate::config::{self, DEFAULT_BACKGROUND, DEFAULT_BORDER};
 use crate::external;
 use crate::keymap::{self, Keymap};
@@ -23,20 +24,44 @@ fn problem_text(problems: &[String]) -> Option<String> {
 }
 
 impl App {
-    /// 配置（重新）读进来了：按键表、颜色、外部工具都按它来。读不懂的地方亮在信息条里，
-    /// 其余照常生效。`reloaded` 为真表示是用户改了文件之后重读的，没问题时也说一声。
-    pub(super) fn apply_config(&mut self, reloaded: bool) {
+    /// 读进来的配置用起来：按键表、颜色按它来（外部工具每次用的时候才去读，不用在这里管）。
+    /// 返回配置里读不懂的地方。
+    fn use_config(&mut self) -> Vec<String> {
         let cfg = &self.settings.config;
         let (keymap, problems) = Keymap::from_config(cfg);
         self.keymap = keymap;
         self.bg = cfg.background.unwrap_or(DEFAULT_BACKGROUND);
         self.border = cfg.border.unwrap_or(DEFAULT_BORDER);
+        self.request_redraw();
+        problems
+    }
+
+    /// 配置（重新）读进来了：按键表、颜色、外部工具都按它来。读不懂的地方亮在信息条里，
+    /// 其余照常生效。`reloaded` 为真表示是用户改了文件之后重读的，没问题时也说一声。
+    pub(super) fn apply_config(&mut self, reloaded: bool) {
+        let problems = self.use_config();
+        // 设置面板开着：文件是在外面改的，面板照新的内容刷新
+        if let Some(tool) = self.tool.as_mut() {
+            tool.settings_synced(&self.settings.config, None);
+        }
         match problem_text(&problems) {
             Some(text) => self.flash(text, Tone::Error, Some(PROBLEM_FLASH)),
             None if reloaded => self.flash("已重新载入配置".into(), Tone::Normal, Some(DONE_FLASH)),
             None => {}
         }
-        self.request_redraw();
+    }
+
+    /// 设置面板要改配置文件里的几项：写进去、马上生效，再把结果交回面板
+    /// （成了没成、文件现在的样子）。文件里本来就有的问题这里不再提：面板改的是别处，
+    /// 每点一下都弹一次只会打扰。
+    pub(super) fn change_settings(&mut self, ops: &[Op]) {
+        let result = self.settings.change(ops);
+        if matches!(result, Ok(true)) {
+            self.use_config();
+        }
+        if let Some(tool) = self.tool.as_mut() {
+            tool.settings_synced(&self.settings.config, Some(result));
+        }
     }
 
     /// 窗口回到前台：配置文件被改过就重新载入。

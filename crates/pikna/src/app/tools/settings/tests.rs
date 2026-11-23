@@ -1,0 +1,897 @@
+use std::time::Duration;
+
+use super::*;
+use crate::config::setting;
+use crate::ui::form::{Key as FormKey, List, Mods as FormMods};
+
+/// 面板，加上它改的那份配置文本：模拟 `App` 夹在中间做的事（写文件、重读、把结果交回面板）。
+struct Rig {
+    tool: Tool,
+    text: String,
+    closed: bool,
+}
+
+impl Rig {
+    fn new(text: &str) -> Rig {
+        Rig {
+            tool: open(&Config::parse(text)),
+            text: text.to_string(),
+            closed: false,
+        }
+    }
+
+    fn config(&self) -> Config {
+        Config::parse(&self.text)
+    }
+
+    /// 配置文件现在的按键表。
+    fn keymap(&self) -> Keymap {
+        Keymap::from_config(&self.config()).0
+    }
+
+    /// 配置文件里某个触发现在绑着哪个命令（没绑是空串）。
+    fn command_of(&self, spec: &str) -> String {
+        self.keymap().command_of(spec).expect("写法读得懂")
+    }
+
+    /// 交一个事件给面板；它要改配置就照做，再把结果交回去。
+    fn send(&mut self, ev: Event) {
+        match self.tool.on_event(ev) {
+            Outcome::Stay => {}
+            Outcome::Close => self.closed = true,
+            Outcome::Change(ops) => self.write(&ops),
+            _ => panic!("设置面板不该交出别的结局"),
+        }
+    }
+
+    fn write(&mut self, ops: &[Op]) {
+        let result = setting::apply(&self.text, ops).map(|next| {
+            let changed = next != self.text;
+            self.text = next;
+            changed
+        });
+        let config = self.config();
+        self.tool.settings_synced(&config, Some(result));
+    }
+
+    fn page(&mut self, page: Page) {
+        self.tool.form.set_selected(PAGES, page.index());
+        self.send(Event::Changed(PAGES));
+    }
+
+    fn select(&mut self, k: usize) {
+        self.tool.form.set_selected(LIST, k);
+        self.send(Event::Changed(LIST));
+    }
+
+    /// 在输入框里写成这些字。
+    fn type_in(&mut self, field: usize, text: &str) {
+        self.tool.form.set_text(field, text);
+        self.send(Event::Changed(field));
+    }
+
+    fn press(&mut self, id: &'static str) {
+        self.send(Event::Button(id));
+    }
+
+    fn toggle(&mut self, field: usize, on: bool) {
+        self.tool.form.set_checked(field, on);
+        self.send(Event::Changed(field));
+    }
+
+    fn enabled(&self, id: &str) -> bool {
+        self.tool.form.button_enabled(id).expect("面板上有这个按钮")
+    }
+
+    /// 底下那行提示。
+    fn note(&self, field: usize) -> String {
+        match self.tool.form.field(field) {
+            Some(Field::Lead(text)) => text.clone(),
+            other => panic!("提示行丢了：{other:?}"),
+        }
+    }
+
+    /// 一段说明文字现在写的是什么。
+    fn text_of(&self, field: usize) -> String {
+        match self.tool.form.field(field) {
+            Some(Field::Text(text)) => text.clone(),
+            other => panic!("说明丢了：{other:?}"),
+        }
+    }
+
+    fn list(&self) -> &List {
+        match self.tool.form.field(LIST) {
+            Some(Field::List(list)) => list,
+            other => panic!("列表丢了：{other:?}"),
+        }
+    }
+
+    /// 列表里每一项的（名字，右边的补充）。
+    fn items(&self) -> Vec<(String, String)> {
+        let list = self.list();
+        list.items
+            .iter()
+            .map(|i| (i.name.clone(), i.hint.clone()))
+            .collect()
+    }
+
+    fn selected(&self) -> usize {
+        self.tool.form.selected(LIST)
+    }
+
+    /// 按一下键盘上的键（“录入”时用）：就像 `App::tool_key` 那样换成触发再交给面板。
+    fn capture(&mut self, key: Key, mods: Mods) {
+        let trigger = Trigger::from_key(&key, mods);
+        self.tool.capture_key(&key, trigger);
+    }
+}
+
+fn character(c: &str) -> Key {
+    Key::Character(c.into())
+}
+
+const CTRL: Mods = Mods {
+    ctrl: true,
+    ..Mods::NONE
+};
+
+fn command_index(action: Action) -> usize {
+    FIXED
+        .iter()
+        .position(|a| *a == action)
+        .expect("是固定的命令")
+}
+
+fn setting_index(setting: Setting) -> usize {
+    Setting::ALL
+        .iter()
+        .position(|s| *s == setting)
+        .expect("是普通设置")
+}
+
+// ───────────── 常规 ─────────────
+
+#[test]
+fn the_general_page_lists_every_setting_with_its_current_value() {
+    let rig = Rig::new("single_instance = true\n[view]\nbackground = \"#102030\"\n");
+    let items = rig.items();
+    assert_eq!(items.len(), Setting::ALL.len());
+    for (item, setting) in items.iter().zip(Setting::ALL) {
+        assert_eq!(item.0, setting.label());
+    }
+    assert_eq!(items[setting_index(Setting::SingleInstance)].1, "开");
+    assert_eq!(items[setting_index(Setting::Background)].1, "#102030");
+    // 文件里没写的，显示默认值
+    let interval = Setting::SlideshowInterval;
+    assert_eq!(
+        items[setting_index(interval)].1,
+        show_value(&interval.default_value())
+    );
+}
+
+#[test]
+fn a_switch_takes_effect_as_soon_as_it_is_toggled() {
+    let mut rig = Rig::new("");
+    rig.select(setting_index(Setting::SlideshowLoop));
+    // 开关页没有“应用”：拨一下就生效
+    assert!(rig.tool.form.button_enabled("apply").is_none());
+    rig.toggle(general::EDIT, false);
+    assert_eq!(rig.config().slideshow_loop, Some(false));
+    assert_eq!(rig.items()[setting_index(Setting::SlideshowLoop)].1, "关");
+    assert_eq!(rig.note(general::NOTE), "幻灯片循环播放已关闭");
+    rig.toggle(general::EDIT, true);
+    assert_eq!(rig.config().slideshow_loop, Some(true));
+    assert_eq!(rig.note(general::NOTE), "幻灯片循环播放已开启");
+}
+
+#[test]
+fn a_write_that_changes_nothing_says_so() {
+    let mut rig = Rig::new("[slideshow]\nloop = false\n");
+    rig.select(setting_index(Setting::SlideshowLoop));
+    assert!(!rig.tool.form.checked(general::EDIT));
+    // 拨到“关”：文件里本来就是关
+    rig.toggle(general::EDIT, false);
+    assert_eq!(rig.note(general::NOTE), "没有变化");
+}
+
+#[test]
+fn a_typed_value_is_checked_as_it_is_typed_and_applied_with_the_button() {
+    let mut rig = Rig::new("");
+    rig.select(setting_index(Setting::Background));
+    rig.type_in(general::EDIT, "红色");
+    assert!(!rig.enabled("apply"));
+    assert!(rig.note(general::NOTE).contains("不是颜色"));
+    rig.type_in(general::EDIT, "#ff8800");
+    assert!(rig.enabled("apply"));
+    assert!(!rig.note(general::NOTE).contains("不是颜色"));
+    rig.press("apply");
+    assert_eq!(rig.config().background, Some(0xFFFF_8800));
+    assert_eq!(rig.items()[setting_index(Setting::Background)].1, "#ff8800");
+    assert_eq!(rig.note(general::NOTE), "画布底色已改为 #ff8800");
+    // 刷新之后输入框里也是文件里的值
+    assert_eq!(rig.tool.form.input(general::EDIT), "#ff8800");
+}
+
+#[test]
+fn a_value_out_of_range_is_refused_before_anything_is_written() {
+    let mut rig = Rig::new("");
+    rig.select(setting_index(Setting::SlideshowInterval));
+    rig.type_in(general::EDIT, "0.1");
+    assert!(!rig.enabled("apply"));
+    assert!(rig.note(general::NOTE).contains("不合适"));
+    // 就算按钮被硬点了，也不会写
+    rig.press("apply");
+    assert_eq!(rig.text, "");
+    rig.type_in(general::EDIT, "2.5");
+    assert!(rig.enabled("apply"));
+    rig.press("apply");
+    assert_eq!(
+        rig.config().slideshow_interval,
+        Some(Duration::from_millis(2500))
+    );
+}
+
+#[test]
+fn restoring_the_default_drops_the_setting_and_is_unavailable_when_already_default() {
+    let mut rig = Rig::new("[view]\nborder = \"#123456\"\n");
+    rig.select(setting_index(Setting::Border));
+    assert!(rig.enabled("default"));
+    rig.press("default");
+    assert_eq!(rig.config().border, None);
+    assert!(!rig.enabled("default"), "已经是默认了");
+    assert_eq!(rig.note(general::NOTE), "边框颜色已恢复默认");
+}
+
+#[test]
+fn changing_a_setting_keeps_the_comments_the_user_wrote() {
+    let template = keymap::template();
+    let mut rig = Rig::new(&template);
+    assert!(!rig.config().single_instance);
+    rig.toggle(general::EDIT, true);
+    assert!(rig.config().single_instance);
+    let lost: Vec<&str> = template
+        .lines()
+        .filter(|l| l.starts_with("# ") && !l.contains("single_instance"))
+        .filter(|l| !rig.text.contains(*l))
+        .collect();
+    assert!(lost.is_empty(), "说明与示例行都还在，可是丢了 {lost:?}");
+}
+
+#[test]
+fn the_default_is_shown_until_there_is_something_else_to_say() {
+    let mut rig = Rig::new("");
+    rig.select(setting_index(Setting::Background));
+    let default = value_text(&Setting::Background.default_value());
+    assert_eq!(rig.note(general::NOTE), format!("默认值：{default}"));
+}
+
+// ───────────── 快捷键 ─────────────
+
+#[test]
+fn the_keys_page_lists_each_command_with_its_keys() {
+    let mut rig = Rig::new("");
+    rig.page(Page::Keys);
+    let items = rig.items();
+    assert_eq!(items.len(), FIXED.len());
+    let next = &items[command_index(Action::Next)];
+    assert_eq!(next.0, Action::Next.about());
+    for key in ["Right", "PageDown", "Space"] {
+        assert!(next.1.contains(key), "{key} 在 {:?} 里", next.1);
+    }
+    assert_eq!(rig.selected(), 0, "一进来选的是第一个命令");
+    assert!(rig.note(keys::NOTE).is_empty());
+}
+
+#[test]
+fn a_commands_keys_are_told_apart_by_two_spaces_so_a_comma_key_stays_readable() {
+    // 设置面板默认绑在 Mod+, 上；再给它加一个 F9：逗号这个键和分隔符不能混在一起
+    let mut rig = Rig::new("[keys]\n\"F9\" = \"settings\"\n");
+    rig.page(Page::Keys);
+    let hint = rig.items()[command_index(Action::Settings)].1.clone();
+    let parts: Vec<&str> = hint.split("  ").collect();
+    assert_eq!(parts.len(), 2, "{hint:?}");
+    assert!(parts.contains(&"F9"), "{hint:?}");
+    assert!(
+        parts.iter().any(|p| p.len() > 1 && p.ends_with(',')),
+        "{hint:?}"
+    );
+}
+
+#[test]
+fn binding_a_key_writes_it_and_says_who_had_it() {
+    let mut rig = Rig::new("");
+    rig.page(Page::Keys);
+    rig.select(command_index(Action::Blur));
+    rig.type_in(keys::TRIGGER, "Right");
+    assert!(rig.enabled("bind"));
+    rig.press("bind");
+    assert_eq!(rig.command_of("Right"), "blur");
+    assert_eq!(
+        rig.note(keys::NOTE),
+        format!(
+            "Right 原来是“{}”，现在改成“{}”",
+            Action::Next.about(),
+            Action::Blur.about()
+        )
+    );
+    // 用完了：框清空，列表里这个命令多了一个键，原来的命令少了一个
+    assert_eq!(rig.tool.form.input(keys::TRIGGER), "");
+    assert!(rig.items()[command_index(Action::Blur)].1.contains("Right"));
+    assert!(!rig.items()[command_index(Action::Next)].1.contains("Right"));
+}
+
+#[test]
+fn binding_a_key_nobody_had_just_says_so() {
+    let mut rig = Rig::new("");
+    rig.page(Page::Keys);
+    rig.select(command_index(Action::Blur));
+    rig.type_in(keys::TRIGGER, "Ctrl+K");
+    rig.press("bind");
+    assert_eq!(rig.command_of("Ctrl+K"), "blur");
+    assert_eq!(
+        rig.note(keys::NOTE),
+        format!("Ctrl+K 现在是“{}”", Action::Blur.about())
+    );
+}
+
+#[test]
+fn a_trigger_that_cannot_be_read_explains_itself_and_cannot_be_bound() {
+    let mut rig = Rig::new("");
+    rig.page(Page::Keys);
+    rig.type_in(keys::TRIGGER, "Ctrl+Banana");
+    assert!(!rig.enabled("bind"));
+    assert!(!rig.enabled("unbind"));
+    assert!(rig.note(keys::NOTE).contains("Banana"));
+    // 拖动只能配 move-window、pan 或 none，配不了普通命令；但可以解除
+    rig.type_in(keys::TRIGGER, "mouse:left-drag");
+    assert!(!rig.enabled("bind"));
+    assert!(rig.enabled("unbind"));
+    // 空着：没有东西可绑
+    rig.type_in(keys::TRIGGER, "");
+    assert!(!rig.enabled("bind"));
+    assert_eq!(rig.text, "", "什么都没写");
+}
+
+#[test]
+fn unbinding_a_default_key_writes_a_cancel_and_a_users_own_key_is_just_removed() {
+    let mut rig = Rig::new("");
+    rig.page(Page::Keys);
+    // 默认里就有的：写一条取消
+    rig.select(command_index(Action::Next));
+    rig.type_in(keys::TRIGGER, "Right");
+    rig.press("unbind");
+    assert_eq!(rig.command_of("Right"), "");
+    assert_eq!(rig.command_of("PageDown"), "next", "别的键不受影响");
+    assert_eq!(rig.note(keys::NOTE), "Right 已解除");
+    // 自己加的：去掉那一行就行，不留一条多余的“取消”
+    rig.select(command_index(Action::Blur));
+    rig.type_in(keys::TRIGGER, "Ctrl+K");
+    rig.press("bind");
+    assert_eq!(rig.command_of("Ctrl+K"), "blur");
+    rig.type_in(keys::TRIGGER, "Ctrl+K");
+    rig.press("unbind");
+    assert_eq!(rig.command_of("Ctrl+K"), "");
+    let left = rig
+        .config()
+        .keys
+        .iter()
+        .filter(|b| b.trigger.eq_ignore_ascii_case("ctrl+k"))
+        .count();
+    assert_eq!(left, 0, "文件是 {:?}", rig.text);
+}
+
+#[test]
+fn unbinding_with_an_empty_box_clears_every_key_of_the_command() {
+    let mut rig = Rig::new("");
+    rig.page(Page::Keys);
+    rig.select(command_index(Action::Prev));
+    assert!(rig.enabled("unbind"));
+    rig.press("unbind");
+    for spec in ["Left", "PageUp", "Backspace", "mouse:back"] {
+        assert_eq!(rig.command_of(spec), "", "{spec} 解除了");
+    }
+    // 没有键可解除了
+    assert!(!rig.enabled("unbind"));
+    assert_eq!(rig.items()[command_index(Action::Prev)].1, "");
+    assert_eq!(
+        rig.note(keys::NOTE),
+        format!("“{}”的按键已全部清掉", Action::Prev.about())
+    );
+    assert!(rig.text_of(keys::NOW).contains("没有按键"));
+}
+
+#[test]
+fn resetting_a_command_brings_back_its_defaults_and_drops_what_was_added() {
+    let mut rig = Rig::new("");
+    rig.page(Page::Keys);
+    rig.select(command_index(Action::Prev));
+    rig.press("unbind");
+    rig.type_in(keys::TRIGGER, "Ctrl+K");
+    rig.press("bind");
+    assert_eq!(rig.command_of("Left"), "");
+    assert_eq!(rig.command_of("Ctrl+K"), "prev");
+    rig.press("reset");
+    assert_eq!(rig.command_of("Left"), "prev");
+    assert_eq!(rig.command_of("mouse:back"), "prev");
+    assert_eq!(rig.command_of("Ctrl+K"), "");
+    assert_eq!(
+        rig.keymap().triggers_of(Action::Prev),
+        Keymap::defaults().triggers_of(Action::Prev)
+    );
+}
+
+#[test]
+fn resetting_a_command_also_gives_back_a_key_another_command_took() {
+    let mut rig = Rig::new("");
+    rig.page(Page::Keys);
+    rig.select(command_index(Action::Blur));
+    rig.type_in(keys::TRIGGER, "Right");
+    rig.press("bind");
+    assert_eq!(rig.command_of("Right"), "blur");
+    // 恢复“下一张”的默认：Right 还给它
+    rig.select(command_index(Action::Next));
+    rig.press("reset");
+    assert_eq!(rig.command_of("Right"), "next");
+}
+
+#[test]
+fn a_tools_own_key_is_changed_on_the_tools_page_not_here() {
+    let mut rig = Rig::new("[[tool]]\nname = \"画图\"\nrun = \"mspaint\"\nkey = \"Ctrl+E\"\n");
+    rig.page(Page::Keys);
+    rig.type_in(keys::TRIGGER, "Ctrl+E");
+    rig.press("unbind");
+    assert!(rig.note(keys::NOTE).contains("外部工具"));
+    assert_eq!(rig.command_of("Ctrl+E"), "tool1");
+}
+
+#[test]
+fn unbinding_a_key_nothing_uses_says_so() {
+    let mut rig = Rig::new("");
+    rig.page(Page::Keys);
+    rig.type_in(keys::TRIGGER, "Ctrl+Shift+F9");
+    rig.press("unbind");
+    assert!(rig.note(keys::NOTE).contains("没有绑定任何命令"));
+}
+
+// ───────────── 录入按键 ─────────────
+
+#[test]
+fn capturing_fills_the_trigger_box_with_the_pressed_key() {
+    let mut rig = Rig::new("");
+    rig.page(Page::Keys);
+    rig.press("capture");
+    assert!(rig.tool.capturing());
+    assert!(rig.note(keys::NOTE).contains("请按下"));
+    // 只按着修饰键：接着等
+    rig.capture(Key::Named(NamedKey::Control), Mods::NONE);
+    assert!(rig.tool.capturing());
+    rig.capture(character("k"), CTRL);
+    assert!(!rig.tool.capturing());
+    assert_eq!(rig.tool.form.input(keys::TRIGGER), "Ctrl+k");
+    assert!(rig.enabled("bind"), "录进来的按键可以直接绑定");
+    assert!(!rig.note(keys::NOTE).contains("请按下"));
+    // 录进来的写法绑得上
+    rig.press("bind");
+    assert_eq!(rig.command_of("Ctrl+K"), FIXED[0].name());
+}
+
+#[test]
+fn escape_gives_up_capturing_and_an_unwritable_key_is_refused() {
+    let mut rig = Rig::new("");
+    rig.page(Page::Keys);
+    rig.press("capture");
+    rig.capture(Key::Named(NamedKey::Escape), Mods::NONE);
+    assert!(!rig.tool.capturing());
+    assert_eq!(rig.tool.form.input(keys::TRIGGER), "");
+    assert_eq!(rig.note(keys::NOTE), "已取消录入");
+    // 配置里写不出来的键（比如音量键）不收
+    rig.press("capture");
+    rig.capture(Key::Named(NamedKey::AudioVolumeUp), Mods::NONE);
+    assert!(!rig.tool.capturing());
+    assert_eq!(rig.tool.form.input(keys::TRIGGER), "");
+    assert!(rig.note(keys::NOTE).contains("不能录入"));
+    // 输入法的死键之类认不出来
+    rig.press("capture");
+    rig.capture(Key::Dead(Some('^')), Mods::NONE);
+    assert!(!rig.tool.capturing());
+    assert!(rig.note(keys::NOTE).contains("认不出"));
+}
+
+#[test]
+fn capturing_works_for_a_tools_key_too() {
+    let mut rig = Rig::new("");
+    rig.page(Page::Tools);
+    rig.press("capture");
+    rig.capture(Key::Named(NamedKey::F9), Mods::NONE);
+    assert_eq!(rig.tool.form.input(tools::KEY), "F9");
+}
+
+#[test]
+fn a_key_press_is_left_alone_when_nothing_is_being_captured() {
+    let mut rig = Rig::new("");
+    rig.page(Page::Keys);
+    rig.capture(character("k"), CTRL);
+    assert_eq!(rig.tool.form.input(keys::TRIGGER), "");
+}
+
+#[test]
+fn changing_the_page_or_the_selection_gives_up_capturing() {
+    let mut rig = Rig::new("");
+    rig.page(Page::Keys);
+    rig.press("capture");
+    rig.select(3);
+    assert!(!rig.tool.capturing());
+    rig.press("capture");
+    rig.page(Page::Tools);
+    assert!(!rig.tool.capturing());
+}
+
+// ───────────── 外部工具 ─────────────
+
+const ONE_TOOL: &str = "[[tool]]\nname = \"画图\"\nrun = 'mspaint.exe \"%f\"'\n";
+
+#[test]
+fn the_tools_page_lists_the_tools_and_a_new_slot() {
+    let mut rig = Rig::new(ONE_TOOL);
+    rig.page(Page::Tools);
+    let items = rig.items();
+    assert_eq!(items.len(), 2);
+    assert_eq!(
+        items[0],
+        ("1. 画图".to_string(), "mspaint.exe \"%f\"".to_string())
+    );
+    assert_eq!(items[1].0, "＋ 新建外部工具");
+    // 选中第一个：三个框里是它的内容
+    assert_eq!(rig.tool.form.input(tools::NAME), "画图");
+    assert_eq!(rig.tool.form.input(tools::RUN), "mspaint.exe \"%f\"");
+    assert_eq!(rig.tool.form.input(tools::KEY), "");
+    assert!(!rig.enabled("save"), "没改就没什么可存的");
+    assert!(rig.enabled("delete"));
+}
+
+#[test]
+fn choosing_another_tool_fills_the_boxes_with_it() {
+    let text = format!("{ONE_TOOL}\n[[tool]]\nname = \"算\"\nrun = \"calc\"\nkey = \"F9\"\n");
+    let mut rig = Rig::new(&text);
+    rig.page(Page::Tools);
+    rig.select(1);
+    assert_eq!(rig.tool.form.input(tools::NAME), "算");
+    assert_eq!(rig.tool.form.input(tools::RUN), "calc");
+    assert_eq!(rig.tool.form.input(tools::KEY), "F9");
+    // 选到最后的“新建”：框都是空的，也没有可删的
+    rig.select(2);
+    assert_eq!(rig.tool.form.input(tools::NAME), "");
+    assert_eq!(rig.tool.form.input(tools::RUN), "");
+    assert_eq!(rig.tool.form.input(tools::KEY), "");
+    assert!(!rig.enabled("delete"));
+    assert!(!rig.enabled("save"));
+}
+
+#[test]
+fn a_new_tool_needs_a_name_and_a_command_line() {
+    let mut rig = Rig::new("");
+    rig.page(Page::Tools);
+    assert_eq!(rig.items().len(), 1, "只有“新建”");
+    assert!(!rig.enabled("save"));
+    assert!(!rig.enabled("delete"), "新建那一项没有可删的");
+    rig.type_in(tools::NAME, "记事本");
+    assert!(!rig.enabled("save"), "还缺命令行");
+    rig.type_in(tools::RUN, "notepad.exe");
+    assert!(rig.enabled("save"));
+    rig.press("save");
+    let config = rig.config();
+    assert_eq!(config.tools.len(), 1);
+    assert_eq!(config.tools[0].name, "记事本");
+    assert_eq!(config.tools[0].run, "notepad.exe");
+    assert_eq!(config.tools[0].key, None);
+    // 列表里多了它，面板还选在它身上，后面又有一个“新建”
+    let items = rig.items();
+    assert_eq!(items[0].0, "1. 记事本");
+    assert_eq!(items[1].0, "＋ 新建外部工具");
+    assert_eq!(rig.selected(), 0);
+    assert_eq!(rig.note(tools::NOTE), "已保存“记事本”");
+    assert!(!rig.enabled("save"), "存完了，没有未存的改动");
+}
+
+#[test]
+fn a_new_tool_can_take_a_key_right_away() {
+    let mut rig = Rig::new("");
+    rig.page(Page::Tools);
+    rig.type_in(tools::NAME, "记事本");
+    rig.type_in(tools::RUN, "notepad.exe");
+    rig.type_in(tools::KEY, "Ctrl+E");
+    rig.press("save");
+    assert_eq!(rig.config().tools[0].key.as_deref(), Some("Ctrl+E"));
+    assert_eq!(rig.command_of("Ctrl+E"), "tool1");
+}
+
+#[test]
+fn editing_a_tool_writes_only_the_fields_that_changed() {
+    let mut rig = Rig::new(&format!("# 我的说明\n{ONE_TOOL}"));
+    rig.page(Page::Tools);
+    rig.type_in(tools::KEY, "Ctrl+E");
+    assert!(rig.enabled("save"));
+    rig.press("save");
+    let config = rig.config();
+    assert_eq!(config.tools[0].key.as_deref(), Some("Ctrl+E"));
+    assert_eq!(config.tools[0].name, "画图");
+    assert_eq!(config.tools[0].run, "mspaint.exe \"%f\"");
+    assert!(rig.text.starts_with("# 我的说明\n"), "注释还在");
+    assert_eq!(rig.command_of("Ctrl+E"), "tool1");
+    // 清空快捷键：去掉它
+    rig.type_in(tools::KEY, "");
+    rig.press("save");
+    assert_eq!(rig.config().tools[0].key, None);
+    assert_eq!(rig.command_of("Ctrl+E"), "");
+}
+
+#[test]
+fn a_bad_tool_key_is_pointed_out_while_typing() {
+    let mut rig = Rig::new(ONE_TOOL);
+    rig.page(Page::Tools);
+    rig.type_in(tools::KEY, "Ctrl+Banana");
+    assert!(!rig.enabled("save"));
+    assert!(rig.note(tools::NOTE).contains("Banana"));
+}
+
+#[test]
+fn deleting_a_tool_takes_two_clicks() {
+    let text = format!("{ONE_TOOL}\n[[tool]]\nname = \"算\"\nrun = \"calc\"\n");
+    let mut rig = Rig::new(&text);
+    rig.page(Page::Tools);
+    rig.press("delete");
+    assert_eq!(rig.config().tools.len(), 2, "第一下只是问");
+    assert!(rig.note(tools::NOTE).contains("再点一次"));
+    // 中间动了别的：确认作废，要重新问
+    rig.type_in(tools::NAME, "画图2");
+    rig.press("delete");
+    assert_eq!(rig.config().tools.len(), 2);
+    assert!(rig.note(tools::NOTE).contains("再点一次"));
+    // 鼠标挪一挪、滚轮滚一滚、没成字的按键：表单交来的都是“什么也没发生”，不算动了别的，确认还在
+    for _ in 0..3 {
+        rig.send(Event::None);
+    }
+    assert!(rig.note(tools::NOTE).contains("再点一次"));
+    rig.press("delete");
+    let config = rig.config();
+    assert_eq!(config.tools.len(), 1, "第二下才删");
+    assert_eq!(config.tools[0].name, "算");
+    assert_eq!(rig.items()[0].0, "1. 算");
+    assert_eq!(rig.tool.form.input(tools::NAME), "算");
+}
+
+#[test]
+fn the_new_slot_is_gone_when_all_the_slots_are_taken() {
+    let mut text = String::new();
+    for i in 1..=MAX_TOOLS {
+        text.push_str(&format!("[[tool]]\nname = \"t{i}\"\nrun = \"r{i}\"\n"));
+    }
+    let mut rig = Rig::new(&text);
+    rig.page(Page::Tools);
+    assert_eq!(rig.items().len(), MAX_TOOLS);
+    assert!(rig.items().iter().all(|i| !i.0.contains("新建")));
+}
+
+// ───────────── 页、焦点、出错与外部改动 ─────────────
+
+#[test]
+fn switching_pages_rebuilds_the_panel_and_keeps_the_focus_on_the_page_chooser() {
+    let mut rig = Rig::new("");
+    assert_eq!(rig.tool.form.selected(PAGES), Page::General.index());
+    rig.page(Page::Keys);
+    assert_eq!(rig.tool.form.focused(), Some(PAGES));
+    assert_eq!(rig.items().len(), FIXED.len());
+    rig.page(Page::Tools);
+    assert_eq!(rig.tool.form.focused(), Some(PAGES));
+    rig.page(Page::General);
+    assert_eq!(rig.tool.form.focused(), Some(PAGES));
+    assert_eq!(rig.items().len(), Setting::ALL.len());
+}
+
+/// 键盘焦点落到某页按钮条里编号为 `id` 的按钮上（从条里第一个能停的按钮起，按 Tab 一路找过去）。
+fn focus_button(rig: &mut Rig, row: usize, id: &'static str) {
+    rig.tool.form.focus_on(row);
+    for _ in 0..8 {
+        if rig.tool.form.focused_button() == Some(id) {
+            return;
+        }
+        let ev = rig.tool.form.key(FormKey::Tab, FormMods::default());
+        rig.send(ev);
+    }
+    panic!(
+        "焦点够不到按钮“{id}”：停在 {:?}",
+        rig.tool.form.focused_button()
+    );
+}
+
+#[test]
+fn a_button_that_used_itself_up_hands_the_focus_to_the_list_not_the_page_chooser() {
+    // 快捷键页：键盘落在“绑定”上，绑好之后框清空了，“绑定”停用；表单会把焦点送回最上面的页选择，
+    // 面板把它改送到列表上
+    let mut rig = Rig::new("");
+    rig.page(Page::Keys);
+    rig.type_in(keys::TRIGGER, "F10");
+    focus_button(&mut rig, keys::BUTTONS, "bind");
+    rig.press("bind");
+    assert_eq!(rig.command_of("F10"), FIXED[0].name());
+    assert!(!rig.enabled("bind"), "框空了，没东西可绑");
+    assert_eq!(rig.tool.form.focused(), Some(LIST));
+}
+
+#[test]
+fn saving_or_deleting_a_tool_hands_the_focus_to_the_list_too() {
+    let mut rig = Rig::new("");
+    rig.page(Page::Tools);
+    rig.type_in(tools::NAME, "画图");
+    rig.type_in(tools::RUN, "mspaint.exe %f");
+    focus_button(&mut rig, tools::BUTTONS, "save");
+    rig.press("save");
+    assert_eq!(rig.config().tools.len(), 1);
+    assert!(!rig.enabled("save"), "存好了，没有改动可存");
+    assert_eq!(rig.tool.form.focused(), Some(LIST));
+
+    // 删除要点两下；删掉之后选中的是“新建”，“删除”停用
+    rig.select(0);
+    focus_button(&mut rig, tools::BUTTONS, "delete");
+    rig.press("delete");
+    assert_eq!(
+        rig.tool.form.focused_button(),
+        Some("delete"),
+        "只是问一句，按钮还在"
+    );
+    rig.press("delete");
+    assert!(rig.config().tools.is_empty());
+    assert!(!rig.enabled("delete"));
+    assert_eq!(rig.tool.form.focused(), Some(LIST));
+}
+
+#[test]
+fn the_focus_stays_where_it_was_when_nothing_got_disabled() {
+    // 常规页：焦点在输入框里按“应用”，输入框不会停用，焦点不动
+    let mut rig = Rig::new("");
+    rig.select(setting_index(Setting::Background));
+    rig.type_in(general::EDIT, "#123456");
+    rig.tool.form.focus_on(general::EDIT);
+    rig.press("apply");
+    assert_eq!(rig.config().background, Some(0xFF12_3456));
+    assert_eq!(rig.tool.form.focused(), Some(general::EDIT));
+
+    // 快捷键页：焦点在“恢复默认”上，它一直可用，按完还在原处
+    rig.page(Page::Keys);
+    focus_button(&mut rig, keys::BUTTONS, "reset");
+    rig.press("reset");
+    assert_eq!(rig.tool.form.focused_button(), Some("reset"));
+}
+
+#[test]
+fn the_page_chooser_keeps_the_focus_when_the_file_changes_underneath_it() {
+    let mut rig = Rig::new("");
+    rig.page(Page::Keys);
+    assert_eq!(rig.tool.form.focused(), Some(PAGES));
+    rig.text = "[keys]\n\"F10\" = \"prev\"\n".to_string();
+    let config = rig.config();
+    rig.tool.settings_synced(&config, None);
+    assert_eq!(
+        rig.tool.form.focused(),
+        Some(PAGES),
+        "不是按钮点出来的，不动"
+    );
+}
+
+#[test]
+fn each_page_remembers_what_was_selected_in_it() {
+    let mut rig = Rig::new("");
+    rig.select(setting_index(Setting::Border));
+    rig.page(Page::Keys);
+    rig.select(command_index(Action::Blur));
+    rig.page(Page::General);
+    assert_eq!(rig.selected(), setting_index(Setting::Border));
+    rig.page(Page::Keys);
+    assert_eq!(rig.selected(), command_index(Action::Blur));
+}
+
+#[test]
+fn choosing_another_command_leaves_the_scrolled_list_where_it_is() {
+    let mut rig = Rig::new("");
+    rig.page(Page::Keys);
+    let far = FIXED.len() - 1;
+    rig.select(far);
+    let top = rig.list().top();
+    assert!(top > 0, "选了最后一个，列表滚下去了");
+    // 换选中的项不重建列表（那样它会从头再露出来，滚动位置就变了）
+    rig.select(far - 1);
+    assert_eq!(rig.list().top(), top);
+    assert_eq!(rig.selected(), far - 1);
+    let now = rig.text_of(keys::NOW);
+    assert!(now.contains(FIXED[far - 1].name()), "{now}");
+}
+
+#[test]
+fn a_failed_write_says_why_and_keeps_what_was_typed() {
+    let mut rig = Rig::new("");
+    rig.select(setting_index(Setting::Background));
+    rig.type_in(general::EDIT, "#ff8800");
+    let config = rig.config();
+    rig.tool.settings_synced(
+        &config,
+        Some(Err("写不了 config.toml：拒绝访问".to_string())),
+    );
+    assert!(rig.note(general::NOTE).starts_with("没有保存：写不了"));
+    assert_eq!(rig.tool.form.input(general::EDIT), "#ff8800");
+}
+
+#[test]
+fn a_change_made_to_the_file_from_outside_refreshes_the_panel() {
+    let mut rig = Rig::new("");
+    rig.select(setting_index(Setting::Border));
+    rig.text = "[view]\nborder = \"#abcdef\"\n".to_string();
+    let config = rig.config();
+    rig.tool.settings_synced(&config, None);
+    assert_eq!(rig.items()[setting_index(Setting::Border)].1, "#abcdef");
+    assert_eq!(rig.tool.form.input(general::EDIT), "#abcdef");
+    assert_eq!(
+        rig.selected(),
+        setting_index(Setting::Border),
+        "选中的还是它"
+    );
+}
+
+#[test]
+fn an_outside_change_refreshes_the_keys_page_too() {
+    let mut rig = Rig::new("");
+    rig.page(Page::Keys);
+    rig.text = "[keys]\n\"Ctrl+K\" = \"blur\"\n".to_string();
+    let config = rig.config();
+    rig.tool.settings_synced(&config, None);
+    // 列表里写的是配置里的写法（字母键小写，与 `pikna keys` 一致）
+    assert!(rig.items()[command_index(Action::Blur)]
+        .1
+        .contains("Ctrl+k"));
+}
+
+#[test]
+fn an_outside_change_refreshes_the_tools_page_too() {
+    let mut rig = Rig::new(ONE_TOOL);
+    rig.page(Page::Tools);
+    rig.text = "[[tool]]\nname = \"改了\"\nrun = \"x\"\n".to_string();
+    let config = rig.config();
+    rig.tool.settings_synced(&config, None);
+    assert_eq!(rig.items()[0].0, "1. 改了");
+    assert_eq!(rig.tool.form.input(tools::NAME), "改了");
+}
+
+#[test]
+fn the_tool_selection_stays_inside_the_list_when_tools_disappear_from_the_file() {
+    let text = format!("{ONE_TOOL}\n[[tool]]\nname = \"算\"\nrun = \"calc\"\n");
+    let mut rig = Rig::new(&text);
+    rig.page(Page::Tools);
+    rig.select(1);
+    assert_eq!(rig.tool.form.input(tools::NAME), "算");
+    // 文件在外面被清空：只剩“新建”这一项
+    rig.text = String::new();
+    let config = rig.config();
+    rig.tool.settings_synced(&config, None);
+    assert_eq!(rig.items().len(), 1);
+    assert_eq!(rig.selected(), 0);
+    assert_eq!(rig.tool.form.input(tools::NAME), "");
+}
+
+#[test]
+fn close_and_escape_close_the_panel() {
+    let mut rig = Rig::new("");
+    rig.press("close");
+    assert!(rig.closed);
+    let mut rig = Rig::new("");
+    let ev = rig.tool.form.key(FormKey::Escape, FormMods::default());
+    rig.send(ev);
+    assert!(rig.closed, "Esc 触发取消按钮，也就是“关闭”");
+}
+
+#[test]
+fn the_panel_is_wider_than_an_ordinary_one() {
+    let mut wide = open(&Config::default()).form;
+    wide.layout(1200, 900, 14);
+    let mut plain = Form::new("普通", vec![Field::text("")]);
+    plain.layout(1200, 900, 14);
+    assert!(wide.rect().w > plain.rect().w);
+}
