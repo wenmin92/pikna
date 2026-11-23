@@ -1,8 +1,8 @@
 //! 表单面板的绘制。
 
 use super::layout::{
-    button_rects, check_box, choice_cells, input_box, list_item, number_box, progress_bar,
-    slider_parts, slider_span, Rect,
+    button_rects, check_box, choice_cells, input_box, input_text, list_item, number_box,
+    progress_bar, slider_parts, slider_span, Rect,
 };
 use super::text_input::visible;
 use super::{Button, Check, Choice, Drag, Field, Fmt, Form, Input, Number, Progress, Role, Slider};
@@ -230,8 +230,8 @@ impl Form {
         let focused = self.is_focused(i);
         let edge = if focused { ACCENT } else { FIELD_EDGE };
         outline(c, b, m.radius(), if focused { 2 } else { 1 }, edge);
-        let pad = m.em * 6 / 10;
-        let (left, room) = (b.x + pad, (b.w - 2 * pad).max(0));
+        let inner = input_text(row, m);
+        let (left, room) = (inner.x, inner.w);
         let ty = b.y + (b.h - lh) / 2;
 
         // 正文，光标处插进输入法里没定稿的那一段；`bounds[k]` 是前 k 个字符的宽度
@@ -254,9 +254,10 @@ impl Form {
             let hint = text.ellipsize(t.hint, em, room);
             text.draw(c, left, ty, &hint, em, MUTED);
         }
-        // 光标在输入法那一段的末尾；放不下的文字顺着光标往左滚
+        // 光标在输入法那一段的末尾；放不下的文字只在光标要跑出框时才滚，光标在框里就不动
         let cursor = caret + preedit.len();
-        let win = visible(&bounds, cursor, room);
+        let win = visible(&bounds, cursor, room, t.first_shown());
+        t.scrolled_to(win.first);
         let x_of = |k: usize| left + bounds[k] - bounds[win.first];
 
         if let Some((lo, hi)) = t.selection().filter(|_| composing.is_none()) {

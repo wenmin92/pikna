@@ -331,7 +331,7 @@ fn widths(chars: &[i32]) -> Vec<i32> {
 fn text_that_fits_is_drawn_whole_and_the_caret_follows_it() {
     let bounds = widths(&[10, 10, 10, 10]);
     for caret in 0..=4 {
-        let w = visible(&bounds, caret, 100);
+        let w = visible(&bounds, caret, 100, 0);
         assert_eq!(
             w,
             Window {
@@ -342,30 +342,77 @@ fn text_that_fits_is_drawn_whole_and_the_caret_follows_it() {
         );
     }
     // 刚好放满、光标在最后：光标自己要占的一个像素放不下，往左滚一个字符
-    let w = visible(&bounds, 4, 40);
+    let w = visible(&bounds, 4, 40, 0);
     assert_eq!((w.first, w.last, w.caret_x), (1, 4, 30));
     // 光标不在最后，放得下就不滚
-    let w = visible(&bounds, 3, 40);
+    let w = visible(&bounds, 3, 40, 0);
     assert_eq!((w.first, w.last, w.caret_x), (0, 4, 30));
 }
 
 #[test]
 fn long_text_scrolls_so_that_the_caret_stays_in_view() {
     let bounds = widths(&[10; 30]);
-    let w = visible(&bounds, 30, 105);
+    let w = visible(&bounds, 30, 105, 0);
     // 光标在末尾：从能让它露出来的第一个字符画起
     assert_eq!(w.last, 30);
     assert!(w.caret_x < 105 && w.caret_x >= 95, "{w:?}");
     assert_eq!(bounds[w.last] - bounds[w.first], w.caret_x);
     // 光标回到开头：又从头画
-    let w = visible(&bounds, 0, 105);
+    let w = visible(&bounds, 0, 105, w.first);
     assert_eq!((w.first, w.caret_x), (0, 0));
     assert_eq!(w.last, 10, "框里放得下十个字符");
-    // 光标在中间且已经滚过去了：光标贴着右边缘
-    let w = visible(&bounds, 20, 105);
+    // 光标从开头一下跳到中间（原先从头画的）：光标贴着右边缘
+    let w = visible(&bounds, 20, 105, 0);
     assert_eq!(bounds[20] - bounds[w.first], w.caret_x);
     assert!(w.caret_x < 105 && w.caret_x >= 95);
     assert!(w.first <= 20 && 20 <= w.last);
+}
+
+#[test]
+fn the_text_only_scrolls_when_the_caret_would_leave_the_box() {
+    // 30 个字符、每个 10 像素宽，框里放得下十个（光标自己再占一个像素）
+    let bounds = widths(&[10; 30]);
+    let room = 105;
+    // 原先画的是第 5 到第 15 个字符：光标在这中间怎么走，画面都不动
+    for caret in 5..=15 {
+        let w = visible(&bounds, caret, room, 5);
+        assert_eq!((w.first, w.last), (5, 15), "光标在 {caret}");
+        assert_eq!(w.caret_x, (caret as i32 - 5) * 10);
+    }
+    // 走出右边缘：只滚到刚好露出光标，光标贴着右边
+    let w = visible(&bounds, 16, room, 5);
+    assert_eq!((w.first, w.caret_x), (6, 100));
+    // 走出左边缘：滚到光标贴着左边
+    let w = visible(&bounds, 4, room, 5);
+    assert_eq!((w.first, w.caret_x), (4, 0));
+    // 一口气跳到很远的地方：同样是刚好露出来
+    let w = visible(&bounds, 30, room, 5);
+    assert_eq!(w.last, 30);
+    assert!(w.caret_x >= 95 && w.caret_x < room);
+    let w = visible(&bounds, 0, room, 20);
+    assert_eq!((w.first, w.caret_x), (0, 0));
+}
+
+#[test]
+fn a_shorter_text_does_not_leave_a_gap_on_the_right() {
+    // 原先从第 20 个字符画起（共 30 个）；删到只剩 22 个，框里放得下十个：
+    // 往回滚，让最后一个字符贴着右边缘，而不是右边空着一大块
+    let bounds = widths(&[10; 22]);
+    let w = visible(&bounds, 22, 105, 20);
+    assert_eq!(w.last, 22);
+    assert_eq!(
+        w.first, 12,
+        "光标在末尾，最后一个字符的右边只留光标那一个像素"
+    );
+    // 删到框里全放得下：从头画
+    let bounds = widths(&[10; 5]);
+    let w = visible(&bounds, 5, 105, 20);
+    assert_eq!((w.first, w.last), (0, 5));
+    // 光标在中间时同理：不会为了贴右边缘而把光标挤出去
+    let bounds = widths(&[10; 22]);
+    let w = visible(&bounds, 14, 105, 20);
+    assert!(w.first <= 14 && 14 <= w.last, "{w:?}");
+    assert!(w.first <= 12, "{w:?}");
 }
 
 #[test]
@@ -381,19 +428,209 @@ fn the_visible_part_always_holds_the_caret_whatever_the_widths() {
         let bounds = widths(chars);
         for room in [0, 1, 6, 14, 15, 40, 99, 500] {
             for caret in 0..=chars.len() + 2 {
-                let w = visible(&bounds, caret, room);
-                let c = caret.min(chars.len());
-                assert!(w.first <= w.last && w.last <= chars.len(), "{w:?}");
-                assert!(bounds[w.last] - bounds[w.first] <= room || w.first == w.last);
-                if room >= 1 {
-                    assert!(
-                        w.first <= c && c <= w.last,
-                        "光标 {c} 在 {chars:?} 里、框宽 {room}：{w:?}"
-                    );
-                    assert!(w.caret_x < room.max(1), "光标露在框外：{w:?}");
+                // 原先画的第一个字符不论在哪（甚至比文字还长）都一样
+                for from in 0..=chars.len() + 2 {
+                    let w = visible(&bounds, caret, room, from);
+                    let c = caret.min(chars.len());
+                    assert!(w.first <= w.last && w.last <= chars.len(), "{w:?}");
+                    assert!(bounds[w.last] - bounds[w.first] <= room || w.first == w.last);
+                    if room >= 1 {
+                        assert!(
+                            w.first <= c && c <= w.last,
+                            "光标 {c} 在 {chars:?} 里、框宽 {room}、原先从 {from} 画起：{w:?}"
+                        );
+                        assert!(w.caret_x < room.max(1), "光标露在框外：{w:?}");
+                    }
+                    assert_eq!(w.caret_x, bounds[c] - bounds[w.first]);
                 }
-                assert_eq!(w.caret_x, bounds[c] - bounds[w.first]);
             }
         }
+    }
+}
+
+#[test]
+fn what_is_drawn_does_not_depend_on_where_it_was_drawn_from_when_nothing_has_to_move() {
+    // 文字全放得下：不论原先从哪画起，都从头画
+    let bounds = widths(&[10, 10, 10]);
+    for from in 0..6 {
+        for caret in 0..=3 {
+            let w = visible(&bounds, caret, 100, from);
+            assert_eq!(
+                (w.first, w.last),
+                (0, 3),
+                "原先从 {from} 画起，光标 {caret}"
+            );
+        }
+    }
+}
+
+#[test]
+fn what_was_drawn_last_is_remembered_without_changing_what_the_box_is() {
+    let (a, b) = (input("同样"), input("同样"));
+    assert_eq!(a.first_shown(), 0, "没画过从头");
+    a.scrolled_to(1);
+    assert_eq!(a.first_shown(), 1);
+    assert_eq!(a, b, "滚到哪里只是缓存，不算内容");
+    assert_eq!(a.clone().first_shown(), 1);
+}
+
+/// 双击 `x` 处选中的词。
+fn word_at(text: &str, x: i32) -> Option<String> {
+    let mut i = input(text);
+    seen_by_the_painter(&i, 0);
+    i.select_word_at(x);
+    i.selected_text()
+}
+
+/// 第 `k` 个字符的中间（每个字符 10 像素宽，从 100 画起）。
+fn mid(k: i32) -> i32 {
+    100 + k * 10 + 5
+}
+
+#[test]
+fn a_double_click_selects_the_word_under_the_pointer() {
+    let say = |x| word_at("hello world", x).unwrap();
+    assert_eq!(say(mid(0)), "hello");
+    assert_eq!(say(mid(3)), "hello");
+    assert_eq!(say(mid(4)), "hello", "词的最后一个字符");
+    assert_eq!(say(mid(5)), " ", "压在空格上选中那一串空格");
+    assert_eq!(say(mid(6)), "world", "词的第一个字符");
+    assert_eq!(say(mid(10)), "world");
+    // 偏在两个字符的缝上，算压着的那个（缝左边的字符的右半边、右边的字符的左半边）
+    assert_eq!(say(100 + 50), " ", "第 5 个字符的左边缘");
+    assert_eq!(say(100 + 49), "hello");
+    // 文字之外：取最靠近的那一头的词
+    assert_eq!(say(0), "hello");
+    assert_eq!(say(900), "world");
+    // 选中之后光标落在词尾，可以接着 Shift+方向键扩选
+    let mut i = input("hello world");
+    seen_by_the_painter(&i, 0);
+    i.select_word_at(mid(1));
+    assert_eq!(state(&i), ("hello world", 5, Some((0, 5))));
+}
+
+#[test]
+fn a_word_is_a_run_of_the_same_kind_of_characters() {
+    // 字母、数字、下划线连成一个词；空白连在一起；别的标点只有同一个字符重复才连着
+    assert_eq!(word_at("foo_bar9 x", mid(2)).unwrap(), "foo_bar9");
+    assert_eq!(word_at("a   b", mid(2)).unwrap(), "   ");
+    assert_eq!(word_at("a...b", mid(2)).unwrap(), "...");
+    assert_eq!(word_at("(x)", mid(0)).unwrap(), "(");
+    assert_eq!(word_at("(x)", mid(2)).unwrap(), ")");
+    assert_eq!(word_at("a-b", mid(1)).unwrap(), "-");
+    // 带重音的字母、希腊字母、西里尔字母、韩文都是字母
+    assert_eq!(word_at("café Ωmega привет", mid(2)).unwrap(), "café");
+    assert_eq!(word_at("café Ωmega привет", mid(6)).unwrap(), "Ωmega");
+    assert_eq!(word_at("café Ωmega привет", mid(13)).unwrap(), "привет");
+    assert_eq!(word_at("안녕하세요 world", mid(1)).unwrap(), "안녕하세요");
+}
+
+#[test]
+fn chinese_and_japanese_split_where_the_kind_of_character_changes() {
+    // 汉字连成一段（中文没有空格，只能断在标点、字母这类地方）
+    assert_eq!(word_at("拍于海边abc日落，好", mid(1)).unwrap(), "拍于海边");
+    assert_eq!(word_at("拍于海边abc日落，好", mid(5)).unwrap(), "abc");
+    assert_eq!(word_at("拍于海边abc日落，好", mid(8)).unwrap(), "日落");
+    assert_eq!(word_at("拍于海边abc日落，好", mid(9)).unwrap(), "，");
+    assert_eq!(word_at("拍于海边abc日落，好", mid(10)).unwrap(), "好");
+    // 日文：汉字、平假名、片假名各算一段，长音符跟着片假名，中点是分隔
+    assert_eq!(word_at("東京タワーへ行く", mid(0)).unwrap(), "東京");
+    assert_eq!(word_at("東京タワーへ行く", mid(4)).unwrap(), "タワー");
+    assert_eq!(word_at("東京タワーへ行く", mid(5)).unwrap(), "へ");
+    assert_eq!(word_at("東京タワーへ行く", mid(7)).unwrap(), "く");
+    assert_eq!(word_at("アイ・ウ", mid(1)).unwrap(), "アイ");
+    assert_eq!(word_at("アイ・ウ", mid(2)).unwrap(), "・");
+    // 半角片假名、々
+    assert_eq!(word_at("ｱｲｳ", mid(1)).unwrap(), "ｱｲｳ");
+    assert_eq!(word_at("人々の", mid(1)).unwrap(), "人々");
+    // emoji 一个一个选
+    assert_eq!(
+        word_at("a😀😀b", mid(1)).unwrap(),
+        "😀😀",
+        "同一个字符重复的算一段"
+    );
+    assert_eq!(word_at("a😀🙂b", mid(1)).unwrap(), "😀");
+}
+
+#[test]
+fn a_double_click_that_cannot_be_placed_falls_back_to_a_plain_click() {
+    // 框是空的：什么也选不中
+    let mut empty = input("");
+    seen_by_the_painter(&empty, 0);
+    empty.select_word_at(mid(0));
+    assert_eq!(state(&empty), ("", 0, None));
+    // 还没画过：光标落到末尾，不选
+    let mut fresh = input("hello world");
+    fresh.go(Move::Home, false);
+    fresh.select_word_at(120);
+    assert_eq!(state(&fresh), ("hello world", 11, None));
+    // 输入法正在编辑
+    let mut composing = input("hello world");
+    seen_by_the_painter(&composing, 0);
+    composing.set_preedit("x");
+    composing.select_word_at(mid(1));
+    assert_eq!(composing.selection(), None);
+}
+
+#[test]
+fn a_double_click_counts_from_the_first_character_that_was_drawn() {
+    // 文字滚过：画出来的第一个字符是第 6 个（w），它的左边缘在 100
+    let mut i = input("hello world");
+    seen_by_the_painter(&i, 6);
+    i.select_word_at(mid(1));
+    assert_eq!(i.selected_text().as_deref(), Some("world"));
+    // 点在已经滚出去的区域：照同样的尺子量，落在被滚走的字上
+    i.select_word_at(100 - 45);
+    assert_eq!(i.selected_text().as_deref(), Some("hello"));
+}
+
+#[test]
+fn dragging_past_the_edge_moves_the_free_end_by_characters() {
+    let mut i = input("拍于海边");
+    // 光标在末尾，往左拉：另一端留在原来的地方
+    assert!(i.drag_by(-2));
+    assert_eq!(state(&i), ("拍于海边", 2, Some((2, 4))));
+    assert!(i.drag_by(-1));
+    assert_eq!(i.selection(), Some((1, 4)));
+    // 拉过头：封顶在开头，再拉没有变化
+    assert!(i.drag_by(-9));
+    assert_eq!(state(&i), ("拍于海边", 0, Some((0, 4))));
+    assert!(!i.drag_by(-1));
+    // 反方向：越过原来的地方，选区翻到另一边
+    assert!(i.drag_by(5));
+    assert_eq!(state(&i), ("拍于海边", 4, None), "回到按下的地方就没有选区");
+    assert!(!i.drag_by(1), "已经在末尾");
+    assert!(!i.drag_by(0));
+    // 从中间起拉：往右也封顶
+    i.go(Move::Home, false);
+    i.go(Move::Right, false);
+    assert!(i.drag_by(100));
+    assert_eq!(state(&i), ("拍于海边", 4, Some((1, 4))));
+}
+
+#[test]
+fn the_kinds_of_characters_are_told_apart() {
+    for (c, want) in [
+        ('a', Kind::Word),
+        ('Z', Kind::Word),
+        ('7', Kind::Word),
+        ('_', Kind::Word),
+        ('é', Kind::Word),
+        ('한', Kind::Word),
+        (' ', Kind::Space),
+        ('\u{3000}', Kind::Space),
+        ('汉', Kind::Han),
+        ('々', Kind::Han),
+        ('\u{20000}', Kind::Han),
+        ('ひ', Kind::Hiragana),
+        ('ア', Kind::Katakana),
+        ('ー', Kind::Katakana),
+        ('ｱ', Kind::Katakana),
+        ('・', Kind::Mark('・')),
+        ('，', Kind::Mark('，')),
+        ('!', Kind::Mark('!')),
+        ('😀', Kind::Mark('😀')),
+    ] {
+        assert_eq!(kind(c), want, "{c:?}");
     }
 }

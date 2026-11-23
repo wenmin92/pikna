@@ -395,6 +395,14 @@ fn the_defaults_keep_the_original_hand_feel() {
         )),
         None
     );
+    // 老式的剪贴板键：Shift+Insert 粘贴、Ctrl+Insert 复制（单按 Insert 不做事）
+    let shift = Mods {
+        shift: true,
+        ..none
+    };
+    assert_eq!(at(named(NamedKey::Insert, shift)), Some(Action::Paste));
+    assert_eq!(at(named(NamedKey::Insert, PRIMARY)), Some(Action::Copy));
+    assert_eq!(at(named(NamedKey::Insert, none)), None);
     assert_eq!(at(named(NamedKey::ArrowUp, none)), Some(Action::ZoomIn));
     assert_eq!(at(named(NamedKey::ArrowDown, none)), Some(Action::ZoomOut));
     let primary_shift = Mods {

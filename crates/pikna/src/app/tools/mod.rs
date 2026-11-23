@@ -23,6 +23,7 @@ mod rotate;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use pikna_raster::Fx;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
@@ -50,6 +51,9 @@ use crate::ui::form::{self, Event, Form};
 use crate::ui::overlay::Tone;
 use crate::ui::text::Text;
 use crate::view::View;
+
+/// 文字框里拖着选字、指针停在框外时，选区每隔这么久往外延伸一步。
+const AUTOSCROLL_EVERY: Duration = Duration::from_millis(40);
 
 /// 能打开的工具。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -391,6 +395,7 @@ pub(super) fn form_key(key: &Key) -> Option<form::Key> {
             NamedKey::Space => form::Key::Space,
             NamedKey::Backspace => form::Key::Backspace,
             NamedKey::Delete => form::Key::Delete,
+            NamedKey::Insert => form::Key::Insert,
             NamedKey::ArrowLeft => form::Key::Left,
             NamedKey::ArrowRight => form::Key::Right,
             NamedKey::ArrowUp => form::Key::Up,
@@ -411,6 +416,20 @@ pub(super) fn form_key(key: &Key) -> Option<form::Key> {
         }
         Key::Unidentified(_) | Key::Dead(_) => return None,
     })
+}
+
+/// 按着的修饰键换成表单认得的样子。
+///
+/// - Ctrl 与 Alt 同时按着是 AltGr（打 @、€ 这类符号），在打字，不是快捷键；
+/// - macOS 的主修饰键是 Cmd，在面板里当 Ctrl 用：Cmd+A/C/X/V 与别处的 Ctrl+A/C/X/V 一样；
+/// - 其余带着 Win/Cmd 的组合当 Alt，免得它们打出字来。
+pub(super) fn form_mods(shift: bool, ctrl: bool, alt: bool, logo: bool, mac: bool) -> form::Mods {
+    let command = mac && logo;
+    form::Mods {
+        shift,
+        ctrl: (ctrl && !alt) || command,
+        alt: (alt && !ctrl) || (logo && !command),
+    }
 }
 
 impl App {
@@ -565,17 +584,13 @@ impl App {
     /// 键盘交给面板。
     pub(super) fn tool_key(&mut self, key: &Key) {
         let Some(k) = form_key(key) else { return };
-        let (ctrl, alt, logo) = (
+        let mods = form_mods(
+            self.mods.shift_key(),
             self.mods.control_key(),
             self.mods.alt_key(),
             self.mods.super_key(),
+            cfg!(target_os = "macos"),
         );
-        let mods = form::Mods {
-            shift: self.mods.shift_key(),
-            // Ctrl 与 Alt 同时按着是 AltGr（打 @、€ 这类符号），在打字，不是快捷键
-            ctrl: ctrl && !alt,
-            alt: (alt && !ctrl) || logo,
-        };
         // 文字框里的 Ctrl+C / X / V 走系统剪贴板的文字
         let mut clipboard = self.text_clipboard();
         let Some(tool) = self.tool.as_mut() else {
@@ -662,12 +677,34 @@ impl App {
             return false;
         }
         let (x, y) = (self.cursor.0 as i32, self.cursor.1 as i32);
+        // 连着按了几下：文字框里双击选词、三击选整行
+        let interval = Duration::from_millis(platform::double_click_ms());
+        let clicks = self
+            .panel_clicks
+            .press(Instant::now(), self.cursor, interval);
         let Some(tool) = self.tool.as_mut() else {
             return false;
         };
-        let ev = tool.form.mouse_down(x, y);
+        let ev = tool.form.mouse_down_n(x, y, clicks);
         self.tool_event(ev);
         true
+    }
+
+    /// 文字框里拖着选字、指针停在框外不动：隔一小会儿把选区往外延伸一步（指针不动就没有鼠标事件，
+    /// 不靠定时器选区就停住了）。条件不成立了（松手、指针回到框里、那边没有字了）就收起定时器。
+    pub(super) fn tick_autoscroll(&mut self, now: Instant) {
+        if !self.tool.as_ref().is_some_and(|t| t.form.autoscrolling()) {
+            self.autoscroll_at = None;
+            return;
+        }
+        let due = *self.autoscroll_at.get_or_insert(now + AUTOSCROLL_EVERY);
+        if now < due {
+            return;
+        }
+        self.autoscroll_at = Some(now + AUTOSCROLL_EVERY);
+        if self.tool.as_mut().is_some_and(|t| t.form.autoscroll()) {
+            self.request_redraw();
+        }
     }
 
     /// 左键按在面板之外的画面上：在画面上交互的工具（裁剪）接手，返回真表示已处理。
@@ -835,3 +872,6 @@ impl App {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

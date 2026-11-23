@@ -463,6 +463,7 @@ impl Menu {
             Key::Tab
             | Key::Backspace
             | Key::Delete
+            | Key::Insert
             | Key::PageUp
             | Key::PageDown
             | Key::Char(_) => {}

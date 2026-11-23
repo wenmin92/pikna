@@ -133,6 +133,14 @@ pub fn input_box(row: Rect, m: &Metrics) -> Rect {
     Rect::new(x, row.y + (row.h - h) / 2, (row.right() - x).max(0), h)
 }
 
+/// 文字框里放文字的地方：框去掉左右的留白。文字、选区与光标都画在这里面，
+/// 拖着选字时指针出了它的左右边缘，文字就要跟着滚。
+pub fn input_text(row: Rect, m: &Metrics) -> Rect {
+    let b = input_box(row, m);
+    let pad = m.em * 6 / 10;
+    Rect::new(b.x + pad, b.y, (b.w - 2 * pad).max(0), b.h)
+}
+
 /// 横排分段选项：把标签右边（没有标签时是整行）分成每个选项一格，
 /// 格子宽度按选项文字的长短分配（“Lanczos”比“双线性”宽），整行刚好铺满。
 pub fn choice_cells<S: AsRef<str>>(

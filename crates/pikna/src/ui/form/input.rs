@@ -1,8 +1,13 @@
 //! 表单面板的键盘与鼠标处理。
 
-use super::layout::{button_rects, choice_cells, input_box, slider_parts, slider_span, Rect};
+use super::layout::{
+    button_rects, choice_cells, input_box, input_text, slider_parts, slider_span, Rect,
+};
 use super::text_input::Move;
 use super::{Clipboard, Drag, Edit, Event, Field, Focus, Form, Key, Mods, Role, MAX_DIGITS};
+
+/// 拖着选字、指针停在文字框之外时，选区每一步最多走这么多个字符（离框越远走得越快，见 [`Form::autoscroll`]）。
+const AUTOSCROLL_MAX_STEP: i32 = 8;
 
 /// 文字框里的剪贴板操作。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -12,19 +17,23 @@ enum Clip {
     Paste,
 }
 
-/// 这次按键是不是剪贴板快捷键：单独按着 Ctrl（Shift 不论）再按 C、X、V。
+/// 这次按键是不是剪贴板快捷键：单独按着 Ctrl（Shift 不论）再按 C、X、V；
+/// 还有老式的一套：Ctrl+Insert 复制、Shift+Delete 剪切、Shift+Insert 粘贴（只按着那一个修饰键）。
 /// Ctrl 与 Alt 同时按着是 AltGr，那是在打字（见 [`Mods`]）。
 fn clip_op(key: Key, mods: Mods) -> Option<Clip> {
-    let Key::Char(c) = key else {
-        return None;
-    };
-    if !mods.ctrl || mods.alt {
+    if mods.alt {
         return None;
     }
-    match c.to_ascii_lowercase() {
-        'c' => Some(Clip::Copy),
-        'x' => Some(Clip::Cut),
-        'v' => Some(Clip::Paste),
+    match key {
+        Key::Insert if mods.ctrl && !mods.shift => Some(Clip::Copy),
+        Key::Insert if mods.shift && !mods.ctrl => Some(Clip::Paste),
+        Key::Delete if mods.shift && !mods.ctrl => Some(Clip::Cut),
+        Key::Char(c) if mods.ctrl => match c.to_ascii_lowercase() {
+            'c' => Some(Clip::Copy),
+            'x' => Some(Clip::Cut),
+            'v' => Some(Clip::Paste),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -32,8 +41,8 @@ fn clip_op(key: Key, mods: Mods) -> Option<Clip> {
 impl Form {
     // ───────────── 键盘 ─────────────
 
-    /// 同 [`Form::key`]，只是焦点在文字框上时，Ctrl+C / X / V 走 `clipboard`：
-    /// 复制、剪切只在有选区时做事（剪切还会删掉选中的字，算文字变了）；
+    /// 同 [`Form::key`]，只是焦点在文字框上时，Ctrl+C / X / V（以及老式的 Ctrl+Insert、Shift+Delete、
+    /// Shift+Insert）走 `clipboard`：复制、剪切只在有选区时做事（剪切还会删掉选中的字，算文字变了）；
     /// 粘贴把剪贴板里的文字写在光标处，顶替选区，换行与制表符按空格算、装不下的尾巴丢掉。
     /// 剪贴板出了岔子就返回原因，文字不动。
     pub fn key_with(
@@ -149,7 +158,12 @@ impl Form {
                     Key::Home => self.move_slider(i, min),
                     Key::End => self.move_slider(i, max),
                     Key::Backspace | Key::Delete => self.move_slider(i, default),
-                    Key::Tab | Key::Enter | Key::Escape | Key::Space | Key::Char(_) => Event::None,
+                    Key::Tab
+                    | Key::Enter
+                    | Key::Escape
+                    | Key::Space
+                    | Key::Insert
+                    | Key::Char(_) => Event::None,
                 }
             }
             Field::Number(_) => self.key_on_number(i, key, mods),
@@ -245,11 +259,13 @@ impl Form {
                 t.go(Move::End, mods.shift);
                 false
             }
-            // 一行文字没有上下可走；Tab、Enter、Esc 在更上面就处理掉了
+            // 一行文字没有上下可走；Tab、Enter、Esc 在更上面就处理掉了；Insert 只有配着 Ctrl 或
+            // Shift 才有用（复制、粘贴），那在 `key_with` 里已经处理，单按它没有“改写”模式可切
             Key::Up
             | Key::Down
             | Key::PageUp
             | Key::PageDown
+            | Key::Insert
             | Key::Tab
             | Key::Enter
             | Key::Escape => false,
@@ -309,6 +325,7 @@ impl Form {
             | Key::Enter
             | Key::Escape
             | Key::Space
+            | Key::Insert
             | Key::Home
             | Key::End
             | Key::Char(_) => return Event::None,
@@ -401,8 +418,15 @@ impl Form {
         None
     }
 
-    /// 按下左键。点在标题上开始拖动面板；点在控件上操作它。
+    /// 按下左键（单击）。点在标题上开始拖动面板；点在控件上操作它。
+    #[cfg(test)]
     pub fn mouse_down(&mut self, x: i32, y: i32) -> Event {
+        self.mouse_down_n(x, y, 1)
+    }
+
+    /// 按下左键，这是连着的第 `clicks` 下（两次按下间隔够短、位置够近算连着，由窗口那边数）：
+    /// 在文字框里，第一下放光标，第二下选中压着的词，第三下选中整行；别的控件不分第几下。
+    pub fn mouse_down_n(&mut self, x: i32, y: i32, clicks: u8) -> Event {
         if !self.panel.contains(x, y) {
             return Event::None;
         }
@@ -443,8 +467,11 @@ impl Form {
             }
             Field::Input(_) => {
                 // 按在框里：接下来拖动就是选字；按在标签上只是拿到焦点
-                if self.click_input(target.field, x, y) {
-                    self.drag = Some(Drag::Text(target.field));
+                if self.click_input(target.field, x, y, clicks) {
+                    self.drag = Some(Drag::Text {
+                        field: target.field,
+                        x,
+                    });
                 }
                 Event::None
             }
@@ -461,9 +488,9 @@ impl Form {
         }
     }
 
-    /// 点在文字框那一行的 `(x, y)`：点在框里就把光标放到那个位置（返回真），
-    /// 点在标签上只是拿到焦点（返回假）。
-    fn click_input(&mut self, i: usize, x: i32, y: i32) -> bool {
+    /// 点在文字框那一行的 `(x, y)`，这是连着的第 `clicks` 下：点在框里（返回真）第一下把光标放到那个位置，
+    /// 第二下选中压着的词，第三下选中整行（再往后同第三下）；点在标签上只是拿到焦点（返回假）。
+    fn click_input(&mut self, i: usize, x: i32, y: i32, clicks: u8) -> bool {
         let Some(row) = self.rows.get(i).copied() else {
             return false;
         };
@@ -472,7 +499,11 @@ impl Form {
         };
         let inside = input_box(row, &self.m).contains(x, y);
         if inside {
-            t.click(x);
+            match clicks {
+                0 | 1 => t.click(x),
+                2 => t.select_word_at(x),
+                _ => t.select_all(),
+            }
         }
         inside
     }
@@ -500,10 +531,13 @@ impl Form {
                 self.moved = Some((x - dx, y - dy));
                 return Event::None;
             }
-            // 选字：光标跟着指针走（只看横向；指针拖出框外也继续选）
-            Some(Drag::Text(i)) => {
-                if let Some(Field::Input(t)) = self.fields.get_mut(i) {
-                    t.drag_to(x);
+            // 选字：光标跟着指针走（只看横向；指针拖出框外也继续选，选区先走到框边，
+            // 再往外靠 `autoscroll` 按时间一点点延伸）
+            Some(Drag::Text { field, .. }) => {
+                self.drag = Some(Drag::Text { field, x });
+                let inner = self.rows.get(field).map(|&row| input_text(row, &self.m));
+                if let (Some(inner), Some(Field::Input(t))) = (inner, self.fields.get_mut(field)) {
+                    t.drag_to(x.clamp(inner.x, inner.right()));
                 }
                 return Event::None;
             }
@@ -528,6 +562,48 @@ impl Form {
                 .map_or(Event::None, |b| Event::Button(b.id)),
             _ => Event::None,
         }
+    }
+
+    /// 拖着选字、指针停在文字框的左边或右边之外时，选区该往那一侧走几个字符（负数往左）；
+    /// 不在这种状态、或那一侧已经没有字可选了是 `None`。离框越远走得越快：贴着框边一步一个字符，
+    /// 每远出一个字号多一个，至多 [`AUTOSCROLL_MAX_STEP`] 个。
+    fn pull(&self) -> Option<(usize, isize)> {
+        let Some(Drag::Text { field, x }) = self.drag else {
+            return None;
+        };
+        let inner = input_text(*self.rows.get(field)?, &self.m);
+        let Some(Field::Input(t)) = self.fields.get(field) else {
+            return None;
+        };
+        let (over, room, sign) = if x < inner.x {
+            (inner.x - x, t.caret(), -1)
+        } else if x > inner.right() {
+            (x - inner.right(), t.len() - t.caret(), 1)
+        } else {
+            return None;
+        };
+        if room == 0 {
+            return None;
+        }
+        let steps = (1 + over / self.m.em.max(1)).min(AUTOSCROLL_MAX_STEP);
+        Some((field, sign * steps as isize))
+    }
+
+    /// 正拖着选字、指针停在文字框之外、那一侧还有字可选：窗口那边该隔一小会儿调一次 [`Form::autoscroll`]
+    /// （指针不动就没有鼠标事件，不靠定时器选区就停住了）。
+    pub fn autoscrolling(&self) -> bool {
+        self.pull().is_some()
+    }
+
+    /// 选区往指针停着的那一侧再延伸几个字符（见 [`Form::autoscrolling`]）；选区变了返回真，要重画。
+    pub fn autoscroll(&mut self) -> bool {
+        let Some((field, by)) = self.pull() else {
+            return false;
+        };
+        let Some(Field::Input(t)) = self.fields.get_mut(field) else {
+            return false;
+        };
+        t.drag_by(by)
     }
 
     /// 指针离开窗口或面板：去掉悬停高亮。

@@ -20,6 +20,7 @@
 mod actions;
 mod animation;
 mod chrome;
+mod clicks;
 mod clipboard;
 mod content;
 mod dialog;
@@ -76,6 +77,7 @@ use crate::ui::text::Text;
 use crate::view::View;
 
 use self::chrome::Chrome;
+use self::clicks::Clicks;
 use self::dialog::Dialog;
 use self::editing::{Modal, Pending};
 use self::input::AltTap;
@@ -252,6 +254,10 @@ pub struct App {
     mods: ModifiersState,
     drag: Drag,
     last_click: Option<(Instant, (f64, f64))>,
+    /// 在工具面板上连着按了几下（文字框里双击选词、三击选整行）。
+    panel_clicks: Clicks,
+    /// 面板的文字框里拖着选字、指针停在框外时，下一次把选区往外延伸的时刻。
+    autoscroll_at: Option<Instant>,
     quality: Quality,
     hq_at: Option<Instant>,
     /// 动画下一帧的计划显示时刻；静态图像为 `None`，用户暂停了也是 `None`。
@@ -383,6 +389,8 @@ impl App {
             mods: ModifiersState::empty(),
             drag: Drag::Idle,
             last_click: None,
+            panel_clicks: Clicks::default(),
+            autoscroll_at: None,
             quality: Quality::Good,
             hq_at: None,
             anim_at: None,
@@ -583,7 +591,9 @@ impl ApplicationHandler<UserEvent> for App {
         if self.slideshow_due().is_some_and(|t| now >= t) {
             self.on_slideshow_due(now);
         }
-        // 动画、停手后的高质量重绘、提示条到期、载入提示、幻灯片翻页、工具栏收起共用一个唤醒点
+        self.tick_autoscroll(now);
+        // 动画、停手后的高质量重绘、提示条到期、载入提示、幻灯片翻页、文字框拖选的延伸、
+        // 工具栏收起共用一个唤醒点
         let next = [
             self.hq_at,
             self.anim_at,
@@ -593,6 +603,7 @@ impl ApplicationHandler<UserEvent> for App {
             self.busy_due(),
             self.reading_due(),
             self.slideshow_due(),
+            self.autoscroll_at,
             self.chrome.wake_at(),
             self.nav.wake_at(),
         ]

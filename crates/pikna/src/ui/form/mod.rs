@@ -6,8 +6,10 @@
 //! 输入用自己的 [`Key`] 与 [`Mods`]，不依赖窗口系统，所以键盘与鼠标的行为都能单独测试。
 //! 文字框还要输入法（打中文）：定稿的文字走 [`Form::insert_text`]，正在编辑的走
 //! [`Form::set_preedit`]，输入法的候选框要贴着光标，位置见 [`Form::caret_rect`]。
-//! 文字框里的复制、剪切、粘贴（Ctrl+C / X / V）经 [`Form::key_with`] 走调用方接上的 [`Clipboard`]，
-//! 表单自己不碰系统剪贴板，所以这部分也能脱离窗口系统测试。
+//! 文字框里的复制、剪切、粘贴（Ctrl+C / X / V，以及老式的 Ctrl+Insert / Shift+Delete / Shift+Insert）
+//! 经 [`Form::key_with`] 走调用方接上的 [`Clipboard`]，表单自己不碰系统剪贴板，所以这部分也能脱离窗口系统测试。
+//! 文字框里连着按下几次（双击选词、三击选整行）由窗口那边数好交给 [`Form::mouse_down_n`]；
+//! 拖着选字时指针停在框外不动，靠窗口那边定时调 [`Form::autoscroll`] 让选区继续走。
 //! 尺寸一律从 `em` 换算（见 [`layout::Metrics`]），随 DPI 缩放。
 
 mod draw;
@@ -33,6 +35,8 @@ pub enum Key {
     Space,
     Backspace,
     Delete,
+    /// 文字框里只有它的老式搭配有用：Ctrl+Insert 复制、Shift+Insert 粘贴（见 [`Form::key_with`]）。
+    Insert,
     Left,
     Right,
     Up,
@@ -403,8 +407,12 @@ enum Drag {
     },
     /// 按下了按钮，松开时还在上面才算点击。
     Press(Focus),
-    /// 在文字框里按着左键拖着选字：文字框是第几个字段。
-    Text(usize),
+    /// 在文字框里按着左键拖着选字：文字框是第几个字段，指针最近一次在窗口里的横坐标
+    /// （指针停在文字框之外不动时，选区要靠它按时间继续往那一侧走，见 [`Form::autoscroll`]）。
+    Text {
+        field: usize,
+        x: i32,
+    },
 }
 
 pub struct Form {

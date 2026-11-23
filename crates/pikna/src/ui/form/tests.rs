@@ -1,5 +1,6 @@
 use super::layout::{
-    button_rects, choice_cells, input_box, list_item, number_box, slider_parts, slider_span,
+    button_rects, choice_cells, input_box, input_text, list_item, number_box, slider_parts,
+    slider_span,
 };
 use super::*;
 use crate::ui::canvas::Canvas;
@@ -1402,4 +1403,341 @@ fn dragging_in_the_box_selects_what_the_pointer_passes_over() {
     // 按在标签上只是拿到焦点，不进入选字
     f.mouse_down(f.rows[NOTE].x + 2, y);
     assert!(!f.captures_mouse());
+}
+
+// ───────────── 老式剪贴板键、双击选词、拖选时自动滚动 ─────────────
+
+fn shift_only() -> Mods {
+    Mods {
+        shift: true,
+        ..Mods::default()
+    }
+}
+
+#[test]
+fn the_old_style_clipboard_keys_copy_cut_and_paste() {
+    let mut f = note_form("海边的日落");
+    let mut clip = with_clip("旧的");
+    let ctrl = chord(true, false);
+    // Ctrl+Insert 复制选中的字，文字不动
+    select_left(&mut f, 2);
+    assert_eq!(f.key_with(Key::Insert, ctrl, &mut clip), Ok(Event::None));
+    assert_eq!(clip.text.as_deref(), Some("日落"));
+    assert_eq!(f.input(NOTE), "海边的日落");
+    // Shift+Delete 剪切
+    assert_eq!(
+        f.key_with(Key::Delete, shift_only(), &mut clip),
+        Ok(Event::Changed(NOTE))
+    );
+    assert_eq!(note_state(&f), ("海边的".to_string(), 3));
+    // Shift+Insert 粘贴在光标处
+    clip.text = Some("晚霞".into());
+    assert_eq!(
+        f.key_with(Key::Insert, shift_only(), &mut clip),
+        Ok(Event::Changed(NOTE))
+    );
+    assert_eq!(note_state(&f), ("海边的晚霞".to_string(), 5));
+    // 没有选区时 Ctrl+Insert、Shift+Delete 什么也不做（Shift+Delete 不是向后删一个字）
+    clip.puts = 0;
+    assert_eq!(f.key_with(Key::Insert, ctrl, &mut clip), Ok(Event::None));
+    assert_eq!(
+        f.key_with(Key::Delete, shift_only(), &mut clip),
+        Ok(Event::None)
+    );
+    f.key(Key::Home, Mods::default());
+    assert_eq!(
+        f.key_with(Key::Delete, shift_only(), &mut clip),
+        Ok(Event::None)
+    );
+    assert_eq!((clip.puts, f.input(NOTE)), (0, "海边的晚霞"));
+}
+
+#[test]
+fn only_the_exact_old_style_chords_reach_the_clipboard() {
+    let mut f = note_form("海边");
+    let mut clip = with_clip("X");
+    f.key(Key::Char('a'), chord(true, false));
+    let both = Mods {
+        shift: true,
+        ctrl: true,
+        alt: false,
+    };
+    let alt_shift = Mods {
+        shift: true,
+        ctrl: false,
+        alt: true,
+    };
+    // 单按 Insert、Ctrl+Shift+Insert、Alt+Insert、Ctrl+Alt+Insert（AltGr）、Shift+Alt+Insert 都不碰剪贴板
+    for mods in [
+        Mods::default(),
+        both,
+        chord(false, true),
+        chord(true, true),
+        alt_shift,
+    ] {
+        assert_eq!(f.key_with(Key::Insert, mods, &mut clip), Ok(Event::None));
+    }
+    assert_eq!((clip.puts, clip.gets), (0, 0));
+    assert_eq!(f.input(NOTE), "海边");
+    assert_eq!(note_selection(&f), Some((0, 2)), "选区也没动");
+    // 焦点不在文字框上：Shift+Insert 不去读剪贴板
+    press(&mut f, Key::Tab);
+    assert!(!f.wants_text());
+    assert_eq!(
+        f.key_with(Key::Insert, shift_only(), &mut clip),
+        Ok(Event::None)
+    );
+    assert_eq!((clip.puts, clip.gets), (0, 0));
+}
+
+#[test]
+fn the_insert_key_does_nothing_on_the_other_controls() {
+    // 滑块、数字框、选项、复选框、列表、按钮：单按 Insert 都不起作用，也不出岔子
+    let mut f = sample();
+    let before: Vec<_> = (0..7).map(|i| f.field(i).cloned()).collect();
+    for _ in 0..12 {
+        assert_eq!(press(&mut f, Key::Insert), Event::None);
+        press(&mut f, Key::Tab);
+    }
+    let after: Vec<_> = (0..7).map(|i| f.field(i).cloned()).collect();
+    assert_eq!(before, after);
+    // 带着 Shift 或 Ctrl 也一样（只有文字框里才是复制粘贴）
+    let mut clip = FakeClip::default();
+    for _ in 0..12 {
+        for mods in [shift_only(), chord(true, false)] {
+            assert_eq!(f.key_with(Key::Insert, mods, &mut clip), Ok(Event::None));
+        }
+        press(&mut f, Key::Tab);
+    }
+    assert_eq!((clip.puts, clip.gets), (0, 0));
+}
+
+#[test]
+fn a_double_click_in_the_box_selects_a_word_and_a_triple_click_the_whole_line() {
+    let mut text = Text::new();
+    if !text.available() {
+        return;
+    }
+    let mut f = note_form("hello world");
+    paint(&f, &mut text, 900, 700);
+    let box_ = input_box(f.rows[NOTE], &f.m);
+    let left = box_.x + f.m.em * 6 / 10;
+    let y = box_.y + box_.h / 2;
+    // 第 k 个字符的中间
+    let mut mid = |k: usize| {
+        let s = "hello world";
+        left + (text.width(&s[..k], 14) + text.width(&s[..=k], 14)) / 2
+    };
+    f.mouse_down_n(mid(7), y, 1);
+    assert_eq!(note_state(&f).1, 7, "单击：放光标");
+    assert_eq!(note_selection(&f), None);
+    f.mouse_up(mid(7), y);
+    f.mouse_down_n(mid(7), y, 2);
+    assert_eq!(note_selection(&f), Some((6, 11)), "双击：选中 world");
+    assert!(f.captures_mouse(), "双击的第二下按着不放还能拖");
+    f.mouse_up(mid(7), y);
+    let mut clip = FakeClip::default();
+    assert_eq!(ctrl_key(&mut f, 'c', &mut clip), Ok(Event::None));
+    assert_eq!(clip.text.as_deref(), Some("world"));
+    f.mouse_down_n(mid(2), y, 2);
+    assert_eq!(note_selection(&f), Some((0, 5)), "换个词：选中 hello");
+    f.mouse_up(mid(2), y);
+    f.mouse_down_n(mid(2), y, 3);
+    assert_eq!(note_selection(&f), Some((0, 11)), "三击：整行");
+    f.mouse_up(mid(2), y);
+    // 数得再大也是整行（连数多少下由窗口那边定，这里不设上限）
+    f.mouse_down_n(mid(7), y, 9);
+    assert_eq!(note_selection(&f), Some((0, 11)));
+    f.mouse_up(mid(7), y);
+    // 在标签上连点：只是拿到焦点，不选字
+    f.mouse_down_n(mid(7), y, 1);
+    f.mouse_up(mid(7), y);
+    f.mouse_down_n(f.rows[NOTE].x + 2, y, 2);
+    assert!(!f.captures_mouse());
+    assert_eq!(note_selection(&f), None);
+}
+
+#[test]
+fn clicks_count_does_not_matter_to_the_other_controls() {
+    let mut f = note_form("海边");
+    let (x, y) = center(&f, SWITCH);
+    assert!(f.checked(SWITCH));
+    // 复选框每按一下切换一次，不管是连着的第几下
+    f.mouse_down_n(x, y, 2);
+    assert!(!f.checked(SWITCH));
+    f.mouse_up(x, y);
+    f.mouse_down_n(x, y, 3);
+    assert!(f.checked(SWITCH));
+    f.mouse_up(x, y);
+}
+
+#[test]
+fn holding_the_pointer_outside_the_box_keeps_extending_the_selection() {
+    let mut text = Text::new();
+    if !text.available() {
+        return;
+    }
+    let mut f = Form::new("另存为", vec![Field::input("注释", &"w".repeat(80), 200)]);
+    f.layout(900, 700, 14);
+    let inner = input_text(f.rows[0], &f.m);
+    let y = inner.y + inner.h / 2;
+    let em = f.m.em;
+    let selection = |f: &Form| match f.field(0) {
+        Some(Field::Input(t)) => t.selection(),
+        _ => panic!("第 0 项不是文字框"),
+    };
+    let caret = |f: &Form| match f.field(0) {
+        Some(Field::Input(t)) => t.caret(),
+        _ => panic!("第 0 项不是文字框"),
+    };
+    f.key(Key::Home, Mods::default());
+    paint(&f, &mut text, 900, 700);
+    assert!(!f.autoscrolling(), "没在拖选");
+    assert!(!f.autoscroll());
+    // 在第 3 个字符边界按下，拖到框的右边缘：先选到框边，指针还在框里，不自动滚动
+    let one = text.width("w", 14);
+    f.mouse_down(inner.x + 3 * one, y);
+    assert_eq!(caret(&f), 3);
+    f.mouse_move(inner.right() - 1, y);
+    let edge = caret(&f);
+    assert!(edge > 3 && edge < 80, "选到了框的右边缘：{edge}");
+    assert!(!f.autoscrolling());
+    // 指针出了右边缘：选区先到框边，之后每一步往外多走几个字符（贴着边一步一个，远了更快）
+    f.mouse_move(inner.right() + 1, y);
+    assert!(f.autoscrolling());
+    let mut last = caret(&f);
+    assert!(f.autoscroll());
+    paint(&f, &mut text, 900, 700);
+    assert_eq!(caret(&f), last + 1, "贴着框边：一步一个字符");
+    // 鼠标一动，选区先回到框边（框边那个字符边界），之后才数步子
+    f.mouse_move(inner.right() + 3 * em, y + 500);
+    last = caret(&f);
+    assert!(f.autoscroll());
+    assert_eq!(caret(&f), last + 4, "远出三个字号：一步四个");
+    paint(&f, &mut text, 900, 700);
+    f.mouse_move(inner.right() + 100 * em, y);
+    last = caret(&f);
+    assert!(f.autoscroll());
+    assert_eq!(caret(&f), last + 8, "再远也是一步八个");
+    paint(&f, &mut text, 900, 700);
+    // 另一端始终留在按下的地方
+    assert_eq!(selection(&f).map(|s| s.0), Some(3));
+    // 一路走到末尾：走到头就不再要定时器了
+    let mut steps = 0;
+    while f.autoscrolling() {
+        assert!(f.autoscroll());
+        paint(&f, &mut text, 900, 700);
+        steps += 1;
+        assert!(steps < 100, "走不到头");
+    }
+    assert_eq!(caret(&f), 80);
+    assert_eq!(selection(&f), Some((3, 80)));
+    assert!(!f.autoscroll());
+    // 指针拖到左边之外：选区先回到框的左边缘，再一步八个字符往回走，缩短选区，
+    // 越过按下的地方后翻到另一边
+    f.mouse_move(inner.x - 100 * em, y);
+    assert!(f.autoscrolling());
+    let start = caret(&f);
+    assert!(start < 80 && start > 3 + 24, "回到了框的左边缘：{start}");
+    for k in 1..=3 {
+        assert!(f.autoscroll());
+        paint(&f, &mut text, 900, 700);
+        assert_eq!(caret(&f), start - 8 * k);
+    }
+    // 回到框里：不再自动滚动
+    f.mouse_move(inner.x + 2 * one, y);
+    assert!(!f.autoscrolling());
+    assert!(!f.autoscroll());
+    // 松手以后就算指针在框外也不滚了
+    f.mouse_move(inner.right() + 50, y);
+    assert!(f.autoscrolling());
+    f.mouse_up(inner.right() + 50, y);
+    assert!(!f.autoscrolling());
+    assert!(!f.autoscroll());
+}
+
+#[test]
+fn autoscrolling_towards_the_left_selects_back_to_the_beginning() {
+    let mut text = Text::new();
+    if !text.available() {
+        return;
+    }
+    let mut f = Form::new("另存为", vec![Field::input("注释", &"w".repeat(80), 200)]);
+    f.layout(900, 700, 14);
+    let inner = input_text(f.rows[0], &f.m);
+    let y = inner.y + inner.h / 2;
+    let caret = |f: &Form| match f.field(0) {
+        Some(Field::Input(t)) => (t.caret(), t.selection()),
+        _ => panic!("第 0 项不是文字框"),
+    };
+    // 光标在末尾：文字滚过去了，框里是靠后的那一段
+    paint(&f, &mut text, 900, 700);
+    let one = text.width("w", 14);
+    f.mouse_down(inner.x + 2 * one, y);
+    let (start, _) = caret(&f);
+    assert!(start > 30, "框里画的是靠后的一段，点在 {start}");
+    f.mouse_move(inner.x - 1, y);
+    assert!(f.autoscrolling());
+    let mut steps = 0;
+    while f.autoscrolling() {
+        assert!(f.autoscroll());
+        paint(&f, &mut text, 900, 700);
+        steps += 1;
+        assert!(steps < 100, "走不到头");
+    }
+    assert_eq!(caret(&f), (0, Some((0, start))));
+    // 到了开头：指针还在框外，也不再有定时的活
+    assert!(!f.autoscrolling());
+}
+
+#[test]
+fn a_text_box_scrolls_only_when_the_caret_leaves_the_box() {
+    let mut text = Text::new();
+    if !text.available() {
+        return;
+    }
+    let mut f = Form::new("另存为", vec![Field::input("注释", &"w".repeat(80), 200)]);
+    f.layout(900, 700, 14);
+    let first = |f: &Form| match f.field(0) {
+        Some(Field::Input(t)) => t.first_shown(),
+        _ => panic!("第 0 项不是文字框"),
+    };
+    let caret_x = |f: &Form| f.caret_rect().map(|r| r.x);
+    paint(&f, &mut text, 900, 700);
+    let at_end = first(&f);
+    assert!(at_end > 0, "光标在末尾，文字滚过去了");
+    // 光标往回走，只要还在框里，文字就不动、光标一格一格往左
+    let mut x = caret_x(&f).unwrap();
+    for _ in 0..5 {
+        f.key(Key::Left, Mods::default());
+        paint(&f, &mut text, 900, 700);
+        assert_eq!(first(&f), at_end, "光标还在框里，文字不该动");
+        let now = caret_x(&f).unwrap();
+        assert!(now < x, "光标左移了：{x} → {now}");
+        x = now;
+    }
+    // 一直走到出了左边缘：文字开始往右滚，光标停在左边缘
+    let mut scrolled = false;
+    for _ in 0..80 {
+        f.key(Key::Left, Mods::default());
+        paint(&f, &mut text, 900, 700);
+        if first(&f) < at_end {
+            scrolled = true;
+            break;
+        }
+    }
+    assert!(scrolled);
+    let inner = input_text(f.rows[0], &f.m);
+    assert!(
+        caret_x(&f).unwrap() - inner.x < text.width("w", 14),
+        "光标贴着左边缘"
+    );
+    // 回到开头再点一下框里：光标放在点的地方，文字不跟着跳
+    f.key(Key::Home, Mods::default());
+    paint(&f, &mut text, 900, 700);
+    assert_eq!(first(&f), 0);
+    let y = inner.y + inner.h / 2;
+    f.mouse_down(inner.x + 4 * text.width("w", 14), y);
+    paint(&f, &mut text, 900, 700);
+    assert_eq!(first(&f), 0);
 }
