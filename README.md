@@ -1,0 +1,116 @@
+# Pikna
+
+小巧、快、手感直接的看图软件，同时是一个格式转换器。Windows、Linux、macOS 都能用；一个可执行文件，免安装（Windows 上不需要装任何运行库）。
+
+> 状态：0.0.1，开发中，还没有发布正式版本，仓库暂时保持私有。
+
+Pikna 的灵感来自 Windows 上的免费看图软件 Vieas：窗口小、启动快、整个窗口都是画面，右键、滚轮、拖动就能做完大多数事。Pikna 想把这种手感带到更多系统上，再补上它没有的东西：HEIC、AVIF、JPEG XL、相机原片、动图这些较新的格式，以及色彩管理。它是独立重写的，与 Vieas 及其作者没有关系。
+
+## 目标
+
+- **小**（硬指标，CI 里有一道体积门卡着）：Windows 成品不超过 4 MiB，现在是 3.63 MiB。Linux 的可执行文件天生更大（栈展开信息与重定位表更占地方，又带了 X11 与 Wayland 两套窗口后端），上限放在 5.5 MiB，现在是 5.05 MiB。macOS 的体积还没有量过。
+- **快**：解码全在后台线程，翻页时先留着旧图、新图好了再换；相邻的图提前解码；缩放、滤镜这类像素热循环单独按速度优化。
+- **灵活**：每个按键、鼠标动作、滚轮都能重新绑定，还有 8 个外部工具槽；设置有窗口、命令行、配置文件三条路，改的是同一份文件。
+- **强**：格式多、能编辑、能无损保存 JPEG、能批量转换。
+
+## 现在能做什么
+
+- **看图**：滚轮缩放（以指针为中心）、拖动、适应窗口、全屏、幻灯片、动画的暂停与逐帧、导航小窗、窗口置顶、多显示器。窗口没有标题栏，工具栏平时不显示，指针碰到顶边才出来。
+- **格式**：PNG（含 APNG）、JPEG、GIF、WebP、BMP/ICO/TGA/PNM/QOI、TIFF、JPEG XL、三十多种相机原片、HEIC/AVIF（走系统的解码器）、JPEG XR（仅 Windows）。带 ICC 配置文件的图统一换算到 sRGB 再显示。
+- **压缩包**：直接打开 ZIP/CBZ、RAR/CBR、7z/CB7、TAR（含 gzip 与 xz 压缩的），里面的图像和文件夹里的一样翻页、预读。
+- **详细信息**：EXIF、XMP、IPTC、厂商 MakerNote（Canon、Nikon、Fujifilm、Panasonic、Sony、Olympus）、GPS、PNG 文字块与 JPEG 注释、RGB 直方图与颜色数。
+- **编辑**：旋转（含任意角度）、翻转、裁剪、缩放、扩展画布、色彩校正、模糊、锐化、降噪、柔焦、油画、扩散、马赛克、色调分离、颜色滤镜、替换颜色、黑白、棕褐色、反色、均衡化、浮雕、提取边缘；带撤销与重做，调参数时实时预览。
+- **保存与转换**：保存成 PNG、JPEG、WebP（无损）、GIF、TIFF、BMP，面板里直接看到压缩后的样子与真实的文件大小；JPEG 的旋转与翻转直接在 DCT 系数上做，**不重新压缩，画质零损失**；批量转换整个文件夹；命令行 `pikna convert` 做同样的事。
+- **其他**：复制图像或文件、从剪贴板打开、设为壁纸、打印、重命名、删除（进回收站）、登记为默认看图软件（Windows 与 Linux）。
+
+逐项的用法见 **[使用说明](docs/usage.md)**。
+
+## 快速上手
+
+Pikna 目前没有发布包。CI 每次构建都会产出 Windows 与 Linux 的成品（Actions 页面里的 artifacts，同一个压缩包里带着许可证与第三方声明），或者自己编译，见下一节。然后：
+
+```text
+pikna 照片.jpg                     看图；同一文件夹里的其他图用方向键翻页
+pikna 相册.zip                     直接看压缩包里的图
+pikna convert 照片.png -o 照片.jpg -q 85
+pikna convert 相册\ -o 小图\ --fit 1920 -f jpg --strip
+pikna keys                         列出每个命令现在绑着的按键与鼠标动作
+pikna config set view.background "#202020"
+pikna register                     登记为默认看图软件（Windows、Linux）
+pikna --help
+```
+
+在窗口里：拖动图像移动窗口，右键拖动滚动图像，滚轮缩放，中键在“适应窗口”与“实际大小”之间切换，右键弹出菜单（里面有全部命令与它们的快捷键），`Esc` 或双击退出，`E` 看详细信息，`Ctrl+S` 另存为，`T` 批量转换，`F5` 幻灯片。完整的按键表见使用说明。
+
+## 构建
+
+只需要 Rust（1.87 或更新）：
+
+```text
+cargo build --release
+```
+
+成品在 `target/release/`。Linux 不需要安装任何开发包：窗口系统与键盘的库是运行时才加载的。Windows 上 CI 与体积门槛用的是 GNU 工具链（`x86_64-pc-windows-gnu`，需要 MinGW-w64 的 `gcc` 与 `windres`），成品只依赖系统自带的 DLL；MSVC 工具链没有验证过。
+
+按特性可以裁掉不需要的格式，默认全开：`gif`、`webp`、`legacy`（BMP/ICO/TGA/PNM/QOI）、`tiff`、`jxl`、`raw`、`rar`、`sevenz`。
+
+运行时的系统依赖：
+
+- **Linux**：键盘库 `libxkbcommon`（X11 桌面再加 `libxkbcommon-x11`）；界面文字用系统字体，要显示中文得装一款支持中文的字体；HEIC/AVIF 需要 `libheif` 和 HEVC、AV1 的解码插件；剪贴板靠 `wl-copy` 或 `xclip`。
+- **Windows**：HEIC 要在微软商店装“HEIF 图像扩展”和“HEVC 视频扩展”，AVIF 要装“HEIF 图像扩展”和“AV1 视频扩展”；缺什么，打开失败的提示里会写明。
+- **macOS**：HEIC/AVIF 由系统的 ImageIO 解码，不用另外装。
+
+## 平台与验证程度
+
+| 平台 | 验证到哪一步 |
+| --- | --- |
+| Windows | 开发与测试的主平台。除了自动化测试，还用脚本驱动真实的窗口，检查过面板、按键、输入法输入、剪贴板、改名、设置、默认程序登记等。没有人长期日常使用过，拖动与缩放的“手感”还待检验 |
+| Linux | CI（Ubuntu）上编译、静态检查、全部测试，并在虚拟显示器（Xvfb）里启动、检查窗口、登记与撤销默认程序；另在 WSLg 里试过窗口、剪贴板、文字输入。X11 与 Wayland 都能编译，真实桌面上的使用不充分 |
+| macOS | 只在 CI 的虚拟机上编译、静态检查与跑过测试；**没有在真机上用过**。没有“登记为默认看图软件”（在访达里手动设置） |
+
+设为壁纸没有在任何平台的真机上实际设过（命令与路径由单元测试核对）；打印在 Windows 上确认了向导会打开，Linux 与 macOS 没有试过。
+
+## 质量
+
+这是一个要打开各种来路不明的文件的程序，所以稳健性单独做了功夫：
+
+- **自动化测试**：近两千个，Windows、Linux、macOS 三平台的 CI 每次推送都跑；另外有格式检查、静态检查（`clippy -D warnings`，含关掉全部可选特性的组合）、体积门、成品的冒烟测试（能启动、图标与版本信息在、登记与撤销在真实的注册表里来回一趟）、第三方许可证白名单检查。
+- **模糊测试**：自带一个确定性的变异引擎（截断、翻位、拼接、插入格式关键字……），对每个解码器、压缩包读取器、无损 JPEG 读写器、EXIF/XMP/IPTC/MakerNote 解析器、配置文件、命令行与通配符、剪贴板数据都跑过，要求坏数据只返回错误：不 panic、不卡住、不吃掉不成比例的内存。它挖出并已修掉的有：详细信息面板文字里混进控制字符；WebP 元数据块头被改成 4 GiB，解码库就照着申请 4 GiB；JPEG 头里的尺寸造假（三个字节的损坏就让一份几十 KB 的文件占到 1.2 GiB）；通配符匹配的一个判断错误；改配置时自检的平方级慢路径；命令行转换缺少内存检查。用法与环境变量见 [`crates/pikna/src/fuzz.rs`](crates/pikna/src/fuzz.rs) 的开头。
+- **内存**：打开、编辑、保存、转换每一步动手之前先估算要多少内存，和机器眼下可用的比，不够就如实说“内存不足”，而不是让进程被系统结束、连没保存的修改一起丢（Windows 与 Linux；macOS 读不到可用内存，没有这道检查）。
+- **隔离**：解码库在坏数据上偶尔会 panic，每个把文件交给解码器的工作线程都有兜底，坏图只影响这一个文件，预读时遇到坏图也一样。
+- **文档**：使用说明里的命令表、命令行帮助和设置表由程序生成，测试核对；程序改了、文档没跟着改，测试会失败。
+
+## 已知的限制
+
+- **Windows 的终端与脚本**：发布版是图形程序（不然从资源管理器打开会闪一下黑窗口），cmd 与 PowerShell 不会等它做完。在脚本里调用 `pikna convert` 要等结果的话，PowerShell 里接管道（`| Out-Host`）或用 `Start-Process -Wait -PassThru`，cmd 里用 `start /wait`；用法见使用说明。可行的改进是另附一个很小的控制台程序专门当命令行入口，还没有做。
+- **固实压缩包**：7z 与 RAR 常常是固实的，看靠后的一张得从头解压，几百 MiB 的包可能要等几十秒（界面不会卡住）。
+- **大小上限**：单张图最多约 2.7 亿像素；能编辑的最多约 1.2 亿像素、边长不超过 32768；无损 JPEG 变换最多 8000 万像素。
+- **格式**：带密码的压缩包、bzip2 与 zstd 压缩的 TAR 不支持；GIF 是唯一能保存多帧动画的格式；WebP 只能保存无损的。SVG 不在内核里（体积放不下栅格化器），可以挂一个外部工具去打开。
+- **不做的事**：图库与相册管理、AI 修图、内置播放器。它们会把“小而专”变成“大而全”。
+
+## 目录
+
+```text
+crates/pikna          主程序：窗口与交互、解码、编辑、保存、命令行、设置
+crates/pikna-raster   像素热循环：缩放、绘制、滤镜、量化；不依赖窗口系统
+vendor/               修补过的第三方库（jpeg-encoder、jxl-oxide、rar-codec），各自带着许可证
+tools/                体积门、冒烟测试、第三方许可证检查与声明生成
+docs/usage.md         使用说明
+```
+
+## 开发
+
+```text
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
+```
+
+- 体积门：`tools/size-gate.ps1`（Windows，上限 4 MiB）；Linux 是 `pwsh tools/size-gate.ps1 -Limit 5767168`。
+- 第三方许可证：`python tools/gen-notices.py` 检查链进成品的每个 crate 的许可证都在白名单里，并生成随成品发布的 `THIRD-PARTY-NOTICES.txt`。
+- 使用说明里生成的段落过期了，测试会告诉你（只在 Windows 上比对，默认键位以 Windows 版为准）；更新用 `PIKNA_UPDATE_DOCS=1 cargo test docs_tests`（PowerShell 里先设 `$env:PIKNA_UPDATE_DOCS = 1`）。
+- 提交信息用约定式写法：`feat:`、`fix:`、`test:`、`refactor:`、`chore:`。
+
+## 许可
+
+Pikna 自己写的部分以 [MPL-2.0](LICENSE) 许可发布。`vendor/` 下的是第三方代码的修补版，各自保留原来的许可证；链进成品的第三方库的许可证列在随成品发布的 `THIRD-PARTY-NOTICES.txt` 里。

@@ -30,7 +30,7 @@ use crate::lossless;
 use crate::platform;
 use crate::source::Source;
 
-const HELP: &str = "\
+pub(crate) const HELP: &str = "\
 pikna：小巧的看图与转换工具
 
 用法：

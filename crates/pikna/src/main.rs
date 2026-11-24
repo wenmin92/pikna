@@ -8,6 +8,8 @@ mod cli;
 mod codec;
 mod config;
 mod convert;
+#[cfg(test)]
+mod docs_tests;
 mod edit;
 mod encode;
 mod external;
