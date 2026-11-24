@@ -2,8 +2,9 @@
 //!
 //! 把样本截断、改字节、拼接之后交给被测的函数，要求它们遇到坏数据只返回错误：
 //! 不 panic、不卡住、不一口气吃掉不成比例的内存。解码器、压缩包读取器、无损 JPEG、
-//! 元数据解析器各自准备样本与检查（见各处的 `fuzz_tests.rs`），变异、分线程跑、
-//! 去重与报告都在这里。
+//! 元数据解析器、配置文件与命令行各自准备样本与检查（见各处的 `fuzz_tests.rs`），变异、分线程跑、
+//! 去重与报告都在这里。文本格式（配置、XMP）再带一份词典：把引号、括号、转义、多字节字符之类
+//! 有分量的片段插进去或盖上去，比纯随机改字节更容易走到解析器的边角（见 [`mutate`]）。
 //!
 //! 变异是确定的（固定种子）：出了问题，失败信息里写明是哪个样本的哪一种变异，
 //! 并把那份数据存进临时目录，可以原样重现。想挖得更深，用环境变量：
@@ -14,6 +15,7 @@
 //! - `PIKNA_FUZZ_CORPUS`：一个放着真实文件的目录，里面的文件也当样本（各处只取自己认得的那几种）；
 //! - `PIKNA_FUZZ_PEAK_MIB`：一次检查里内存峰值的上限，单位 MiB（默认见 [`PEAK_MIB`]）；这是分配器的账：
 //!   `vec![0; n]` 声称要多大就记多大，哪怕操作系统要到真正写入时才给；
+//! - `PIKNA_FUZZ_SLOW_MS`：一次检查超过多少毫秒就算问题（默认见 [`SLOW`]）；调小了能把“虽然没卡死、但特别慢”的数据抓出来存盘；
 //! - `PIKNA_FUZZ_RSS`：MiB 数；设了就改成单线程，逐次检查测进程实际多占了多少驻留内存（只有 Linux），
 //!   超过算问题——比上面那条更接近“这份坏数据真正让用户的机器付出了什么”；
 //! - `PIKNA_FUZZ_REPORT=1`：跑完列出每个样本里内存峰值最大的一次（测试要加 `--nocapture` 才看得到）；
@@ -68,6 +70,8 @@ const BURSTS: usize = 100;
 const FILLS: usize = 100;
 const SPLICES: usize = 60;
 const APPENDS: usize = 10;
+/// 词典变异（见 [`mutate`]）每一轮的次数；每次插一遍、盖一遍，各产生一份数据。
+const WORDS: usize = 200;
 
 /// 宽高、长度、偏移这类字段常见的坏值。
 const EDGE_VALUES: [u32; 12] = [
@@ -247,6 +251,12 @@ pub(crate) enum Edit {
     Append {
         count: usize,
     },
+    /// 词典里的第 `word` 个片段，插在 `at` 之前（`over` 为假），或盖在 `at` 起的同样长度上。
+    Word {
+        at: usize,
+        word: usize,
+        over: bool,
+    },
 }
 
 /// 一个整数按宽度（2 或 4 字节）与字节序写成字节。
@@ -272,11 +282,14 @@ fn int_bytes(value: u32, width: usize, big_endian: bool) -> Vec<u8> {
 ///
 /// `thin` 是“稀疏程度”：1 为全量；检查一份数据本身就很慢的样本用更大的数，各类变异都只取 1/`thin`。
 /// `fixed` 为真时才做那几批每一轮都一模一样的变异（逐个长度截断、文件头逐位翻转），多轮时只在头一轮做。
+/// `words` 是词典：文本格式里有分量的片段（引号、括号、转义、多字节字符……）；给了才会多做一批
+/// “把词典里的片段插进去或盖上去”的变异——随机改字节很难凑出一个完整的 `"""`，二进制格式不需要它。
 pub(crate) fn mutate(
     original: &[u8],
     rng: &mut Rng,
     thin: usize,
     fixed: bool,
+    words: &[&[u8]],
     visit: &mut dyn FnMut(Edit, &[u8]),
 ) {
     let len = original.len();
@@ -385,6 +398,36 @@ pub(crate) fn mutate(
         longer.extend((0..count).map(|_| rng.next() as u8));
         visit(Edit::Append { count }, &longer);
     }
+    // 词典里的片段：随便找个位置插进去，再换个说法盖上去
+    if !words.is_empty() {
+        for _ in 0..share(WORDS) {
+            let word = rng.below(words.len());
+            let at = rng.below(len + 1);
+            let mut inserted = original.to_vec();
+            inserted.splice(at..at, words[word].iter().copied());
+            visit(
+                Edit::Word {
+                    at,
+                    word,
+                    over: false,
+                },
+                &inserted,
+            );
+            let mut covered = original.to_vec();
+            covered.splice(
+                at..(at + words[word].len()).min(len),
+                words[word].iter().copied(),
+            );
+            visit(
+                Edit::Word {
+                    at,
+                    word,
+                    over: true,
+                },
+                &covered,
+            );
+        }
+    }
 }
 
 // ───────────────────────────── 样本 ─────────────────────────────
@@ -460,6 +503,8 @@ pub(crate) struct Plan {
     pub(crate) slow: Duration,
     /// 实际占用的内存上限（字节）；设了就改成单线程，逐次检查测进程驻留内存的增长（只有 Linux 测得了）。
     pub(crate) rss: Option<usize>,
+    /// 词典（见 [`mutate`]）；空就是不做词典变异。
+    pub(crate) words: &'static [&'static [u8]],
 }
 
 fn env_number(name: &str) -> Option<u64> {
@@ -487,10 +532,11 @@ impl Plan {
             peak: usize::try_from(env_number("PIKNA_FUZZ_PEAK_MIB").unwrap_or(PEAK_MIB as u64))
                 .unwrap_or(PEAK_MIB)
                 << 20,
-            slow: SLOW,
+            slow: env_number("PIKNA_FUZZ_SLOW_MS").map_or(SLOW, Duration::from_millis),
             rss: env_number("PIKNA_FUZZ_RSS")
                 .and_then(|mib| usize::try_from(mib).ok())
                 .map(|mib| mib << 20),
+            words: &[],
         }
     }
 }
@@ -706,41 +752,48 @@ impl Run<'_> {
         for round in plan.first..plan.first + plan.rounds {
             let mut rng = Rng::new(seed_of(&sample.name, round));
             let fixed = round == 0;
-            mutate(&sample.data, &mut rng, thin, fixed, &mut |edit, data| {
-                trace(sample, edit, data);
-                *lock(slot) = Some(Busy {
-                    since: Instant::now(),
-                    sample: &sample.name,
-                    edit,
-                    data: data.to_vec(),
-                });
-                let checking = Instant::now();
-                let (outcome, peak) = probe(sample, data, plan, self.check);
-                *lock(slot) = None;
-                worst.checks += 1;
-                if checking.elapsed() > worst.slowest.0 {
-                    worst.slowest = (checking.elapsed(), edit);
-                }
-                if peak > worst.peak {
-                    worst.edit = edit;
-                    worst.peak = peak;
-                }
-                let Err(why) = outcome else {
-                    return;
-                };
-                let key = gist(&why);
-                if let Some(known) = found.iter_mut().find(|f| gist(&f.why) == key) {
-                    known.times += 1;
-                    return;
-                }
-                found.push(Finding {
-                    sample: sample.name.clone(),
-                    edit,
-                    why,
-                    times: 1,
-                    dump: save(&sample.name, &found.len().to_string(), data),
-                });
-            });
+            mutate(
+                &sample.data,
+                &mut rng,
+                thin,
+                fixed,
+                plan.words,
+                &mut |edit, data| {
+                    trace(sample, edit, data);
+                    *lock(slot) = Some(Busy {
+                        since: Instant::now(),
+                        sample: &sample.name,
+                        edit,
+                        data: data.to_vec(),
+                    });
+                    let checking = Instant::now();
+                    let (outcome, peak) = probe(sample, data, plan, self.check);
+                    *lock(slot) = None;
+                    worst.checks += 1;
+                    if checking.elapsed() > worst.slowest.0 {
+                        worst.slowest = (checking.elapsed(), edit);
+                    }
+                    if peak > worst.peak {
+                        worst.edit = edit;
+                        worst.peak = peak;
+                    }
+                    let Err(why) = outcome else {
+                        return;
+                    };
+                    let key = gist(&why);
+                    if let Some(known) = found.iter_mut().find(|f| gist(&f.why) == key) {
+                        known.times += 1;
+                        return;
+                    }
+                    found.push(Finding {
+                        sample: sample.name.clone(),
+                        edit,
+                        why,
+                        times: 1,
+                        dump: save(&sample.name, &found.len().to_string(), data),
+                    });
+                },
+            );
         }
         worst.took = started.elapsed();
         lock(&self.findings).extend(found);
@@ -828,6 +881,20 @@ pub(crate) fn campaign_thinned(samples: &[Sample], thin: usize, check: Check<'_>
     assert_clean(&fuzz(samples, Plan::thinned(thin), check));
 }
 
+/// 同 [`campaign_thinned`]，再带一份词典（见 [`mutate`]）：文本格式的解析器用这个。
+pub(crate) fn campaign_with_words(
+    samples: &[Sample],
+    thin: usize,
+    words: &'static [&'static [u8]],
+    check: Check<'_>,
+) {
+    let plan = Plan {
+        words,
+        ..Plan::thinned(thin)
+    };
+    assert_clean(&fuzz(samples, plan, check));
+}
+
 /// 重现一份存下来的数据（各处 `#[ignore]` 的 `replay` 测试调用它）：只检查这一份、只跑一次，
 /// 问题还在就让测试失败，所以修完之后拿它验证。
 ///
@@ -901,6 +968,7 @@ mod tests {
             peak: PEAK_MIB << 20,
             slow: SLOW,
             rss: None,
+            words: &[],
         }
     }
 
@@ -914,6 +982,7 @@ mod tests {
                 &mut Rng::new(seed),
                 thin,
                 fixed,
+                &[],
                 &mut |edit, data| {
                     seen.push((format!("{edit:?}"), data.to_vec()));
                 },
@@ -953,6 +1022,47 @@ mod tests {
                 .iter()
                 .all(|(edit, _)| !edit.starts_with("Cut") && !edit.starts_with("Flip")),
             "固定的变异不该出现"
+        );
+    }
+
+    #[test]
+    fn a_dictionary_adds_its_words_without_disturbing_the_other_mutations() {
+        let original = b"key = \"value\"\n[table]\n".to_vec();
+        let words: [&[u8]; 3] = [b"\"\"\"", "é".as_bytes(), b"[["];
+        let collect = |words: &[&[u8]]| {
+            let mut seen: Vec<(String, Vec<u8>)> = Vec::new();
+            mutate(
+                &original,
+                &mut Rng::new(3),
+                1,
+                true,
+                words,
+                &mut |edit, data| seen.push((format!("{edit:?}"), data.to_vec())),
+            );
+            seen
+        };
+        let plain = collect(&[]);
+        assert!(plain.iter().all(|(edit, _)| !edit.starts_with("Word")));
+        let (from_words, rest): (Vec<_>, Vec<_>) = collect(&words)
+            .into_iter()
+            .partition(|(edit, _)| edit.starts_with("Word"));
+        assert_eq!(rest, plain, "词典不该改动原来的那些变异");
+        assert_eq!(from_words.len(), 2 * WORDS);
+        for word in words {
+            assert!(
+                from_words
+                    .iter()
+                    .any(|(_, data)| data.windows(word.len()).any(|at| at == word)),
+                "{word:?} 一次也没出现"
+            );
+        }
+        let (inserted, covered): (Vec<_>, Vec<_>) = from_words
+            .iter()
+            .partition(|(edit, _)| edit.contains("over: false"));
+        assert_eq!((inserted.len(), covered.len()), (WORDS, WORDS));
+        assert!(
+            inserted.iter().all(|(_, data)| data.len() > original.len()),
+            "插进去总是变长"
         );
     }
 
