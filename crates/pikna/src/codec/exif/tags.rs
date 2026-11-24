@@ -3,16 +3,10 @@
 //! 只读三张表：主表（相机、软件、版权……）、Exif 子表（曝光、镜头……）、GPS 子表。
 //! 数据来自外部文件，要容忍任何畸形：越界的偏移、荒唐的个数、绕圈的链接一律当作没有，不能 panic。
 
-use super::{tiff_data, Reader, ENTRY};
+use super::{tiff_data, Reader, EXIF_IFD, GPS_IFD};
 
-/// 主表里指向 Exif 子表与 GPS 子表的标签。
-const EXIF_IFD: u16 = 0x8769;
-const GPS_IFD: u16 = 0x8825;
-
-/// 每张表最多读多少个条目：相机的主表一般几十个，别把畸形的计数当真。
-const MAX_ENTRIES: usize = 256;
 /// 一个值最多多少字节：更大的（厂商私有的 MakerNote、缩略图）不是给人看的，不读。
-const MAX_VALUE_BYTES: usize = 4096;
+pub(super) const MAX_VALUE_BYTES: usize = 4096;
 
 /// 一个值。
 #[derive(Clone, Debug, PartialEq)]
@@ -95,47 +89,18 @@ pub fn parse(exif: &[u8]) -> Option<Tags> {
     })
 }
 
-/// 字段类型的单个元素占几个字节；不认识的类型（EXIF 里用不到的 FLOAT、DOUBLE 等）是 `None`。
-fn unit(kind: u16) -> Option<usize> {
-    Some(match kind {
-        // BYTE、ASCII、UNDEFINED
-        1 | 2 | 7 => 1,
-        // SHORT、SSHORT
-        3 | 8 => 2,
-        // LONG、SLONG
-        4 | 9 => 4,
-        // RATIONAL、SRATIONAL
-        5 | 10 => 8,
-        _ => return None,
-    })
-}
-
 impl Reader<'_> {
     fn ifd(&self, at: usize) -> Ifd {
-        let Some(count) = self.u16(at) else {
-            return Ifd::default();
-        };
-        let entries = usize::from(count).min(MAX_ENTRIES);
-        Ifd((0..entries)
-            .filter_map(|i| self.entry_value(at.checked_add(2 + i * ENTRY)?))
+        Ifd(self
+            .positions(at)
+            .filter_map(|entry| self.entry_value(entry))
             .collect())
     }
 
-    /// 位置 `entry` 处的条目：标签、类型、个数，值（不超过 4 字节就在条目里，否则条目里是它的偏移）。
+    /// 位置 `entry` 处的条目：标签与读出来的值。
     fn entry_value(&self, entry: usize) -> Option<(u16, Value)> {
-        let tag = self.u16(entry)?;
-        let kind = self.u16(entry + 2)?;
-        let size = unit(kind)?.checked_mul(self.u32(entry + 4)? as usize)?;
-        if size > MAX_VALUE_BYTES {
-            return None;
-        }
-        let at = if size <= 4 {
-            entry + 8
-        } else {
-            self.u32(entry + 8)? as usize
-        };
-        let raw = self.data.get(at..at.checked_add(size)?)?;
-        Some((tag, self.value(kind, raw)))
+        let e = self.raw_entry(entry, MAX_VALUE_BYTES)?;
+        Some((e.tag, self.value(e.kind, e.value)))
     }
 
     fn value(&self, kind: u16, raw: &[u8]) -> Value {
@@ -191,7 +156,7 @@ impl Reader<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{super::ENTRY, *};
 
     fn w16(little: bool, v: u16) -> [u8; 2] {
         if little {

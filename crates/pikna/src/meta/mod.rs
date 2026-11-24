@@ -1,9 +1,15 @@
-//! 随图像带着的元数据：EXIF、ICC 色彩配置文件、注释与 PNG 的别的文字块。
+//! 随图像带着的元数据：EXIF、ICC 色彩配置文件、注释、PNG 的别的文字块，以及 XMP 与 IPTC。
 //!
 //! 解码时从文件里取出，保存或转换时写回装得下它们的格式（EXIF 与 ICC：JPEG、PNG、WebP；
 //! 注释：JPEG、PNG、GIF；别的文字块：PNG）。给人看一眼的那份文字清单（[`Metadata::notes`]）
 //! 太长的已经截断，只供查看，不写回；要写回的是原文（[`Metadata::comment`]、[`Metadata::texts`]）。
-//! XMP、IPTC 目前不保留。
+//! XMP 与 IPTC 只供“详细信息”面板查看（[`xmp`]、[`iptc`] 负责读），保存时不写回。
+
+mod descriptive;
+pub mod iptc;
+pub mod xmp;
+
+pub use descriptive::Descriptive;
 
 /// 写出图像时的颜色模型。ICC 配置文件只能配同一种颜色模型的图像。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -33,7 +39,19 @@ pub struct Metadata {
     pub texts: Vec<(String, String)>,
     /// 载入时已经换算成 sRGB 的图像，原来的色彩配置文件叫什么（此时 `icc` 为空）。只供查看。
     pub converted_from: Option<String>,
+    /// XMP 数据包的原文（JPEG 的 APP1、PNG 的 iTXt、WebP 的 `XMP ` 块里那段 XML）。
+    /// 只供查看，保存时不写回；超过 [`MAX_XMP_BYTES`] 的当作没有。
+    pub xmp: Option<Vec<u8>>,
+    /// IPTC-IIM 数据（JPEG 的 APP13 里 Photoshop 的 0x0404 资源、TIFF 的 IPTC 标签）。
+    /// 只供查看，保存时不写回；超过 [`MAX_IPTC_BYTES`] 的当作没有。
+    pub iptc: Option<Vec<u8>>,
 }
+
+/// XMP 原文最多留多少字节。JPEG 的 APP1 本来就装不下更多（64 KB），PNG、WebP、TIFF 里的
+/// 可以更大（Photoshop 会把编辑历史也写进去），1 MiB 足够装下人写的那些字段。
+pub const MAX_XMP_BYTES: usize = 1 << 20;
+/// IPTC 原文最多留多少字节：字段都是几十字节的短文字，256 KiB 已经是几千条关键词。
+pub const MAX_IPTC_BYTES: usize = 256 << 10;
 
 /// PNG 里装注释的文字块的关键字：规范登记的“杂项注释”，GIMP 导出时写的注释也在这里。
 pub const PNG_COMMENT: &str = "Comment";
@@ -51,8 +69,18 @@ pub const MAX_CARRIED: usize = 256;
 
 /// 夹带的文字：去掉首尾空白，太长的截断并加省略号；空的不要。
 pub fn note(name: &str, text: &str) -> Option<(String, String)> {
-    let (name, text) = (name.trim(), text.trim());
-    if name.is_empty() || text.is_empty() {
+    let name = name.trim();
+    if name.is_empty() {
+        return None;
+    }
+    Some((name.to_string(), tidy(text)?))
+}
+
+/// 一段给人看的文字：去掉首尾的空白与 NUL，太长的（超过 [`MAX_NOTE_CHARS`] 个字符）截断并加省略号；
+/// 空的不要。
+pub fn tidy(text: &str) -> Option<String> {
+    let text = text.trim_matches(|c: char| c == '\0' || c.is_whitespace());
+    if text.is_empty() {
         return None;
     }
     let mut chars = text.chars();
@@ -60,7 +88,7 @@ pub fn note(name: &str, text: &str) -> Option<(String, String)> {
     if chars.next().is_some() {
         kept.push('…');
     }
-    Some((name.to_string(), kept))
+    Some(kept)
 }
 
 /// ICC 配置文件头的长度；头里第 36..40 字节固定是 `acsp`。

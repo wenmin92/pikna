@@ -7,7 +7,7 @@ use pikna_raster::Bitmap;
 
 use super::anim::{check_canvas, Sink};
 use super::{check_size, exif, fail, Decoded, Error};
-use crate::meta::Metadata;
+use crate::meta::{Metadata, MAX_XMP_BYTES};
 
 pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
     let mut dec = WebPDecoder::new(Cursor::new(data)).map_err(fail("WebP"))?;
@@ -27,6 +27,11 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
     let meta = Metadata {
         exif: exif_data.as_deref().and_then(exif::portable),
         icc: dec.icc_profile().ok().flatten(),
+        xmp: dec
+            .xmp_metadata()
+            .ok()
+            .flatten()
+            .filter(|xmp| xmp.len() <= MAX_XMP_BYTES),
         ..Metadata::default()
     };
     let to_bitmap = |buf: &[u8]| {

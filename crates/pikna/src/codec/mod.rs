@@ -32,6 +32,8 @@ mod webp;
 mod wic;
 
 #[cfg(test)]
+mod describe_tests;
+#[cfg(test)]
 mod fixture_tests;
 #[cfg(test)]
 mod fuzz_tests;

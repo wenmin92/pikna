@@ -227,6 +227,12 @@ pub fn comments(data: &[u8]) -> Vec<&[u8]> {
     parse::comments(data)
 }
 
+/// 图像数据之前、标记为 `marker`（例如 APP1 是 `0xE1`）的段的内容，按出现的顺序；
+/// 不含标记与长度。文件有毛病就读到哪算哪。
+pub fn segments(data: &[u8], marker: u8) -> Vec<&[u8]> {
+    parse::segments(data, marker)
+}
+
 /// 把文件里的注释换成 `text`（空串就是不要注释），别的原样不动；不用重新压缩。
 /// 见 [`parse::with_comment`]。
 pub fn with_comment(data: &[u8], text: &str) -> Result<Vec<u8>> {

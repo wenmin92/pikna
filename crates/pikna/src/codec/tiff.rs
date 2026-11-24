@@ -1,5 +1,6 @@
 //! TIFF：tiff 解码（LZW / Deflate / JPEG / CCITT 传真压缩；8 位与 16 位；
-//! 灰度 / RGB / RGBA / CMYK）。只取第一页。
+//! 灰度 / RGB / RGBA / CMYK）。只取第一页；ICC 配置文件、相机与曝光（EXIF）、XMP、IPTC 也取第一页的
+//! （后三样的取法见 [`super::exif::tiff_file`]）。
 //!
 //! 已知限制：tiff 库不支持调色板 TIFF 与浮点 TIFF，这两类在 Windows 上由系统解码器兜底。
 
@@ -10,6 +11,7 @@ use ::tiff::tags::Tag;
 use ::tiff::ColorType;
 use pikna_raster::Bitmap;
 
+use super::exif::{portable, tiff_file};
 use super::icc::MAX_PROFILE;
 use super::{check, check_size, fail, Decoded, Error, MAX_PIXELS};
 
@@ -52,6 +54,11 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
     let bmp = to_bitmap(w, h, color, &samples, premultiplied)?;
     let mut d = Decoded::still("TIFF", bmp.oriented(orientation));
     d.meta.icc = icc;
+    // 相机与曝光（EXIF）、XMP、IPTC：像素已按方向摆正，带走的 EXIF 里方向就是 1
+    let found = tiff_file::read(data);
+    d.meta.exif = found.exif.as_deref().and_then(portable);
+    d.meta.xmp = found.xmp;
+    d.meta.iptc = found.iptc;
     Ok(d)
 }
 

@@ -1,5 +1,9 @@
 use super::*;
 
+/// 只有 EXIF 的情形：XMP 与 IPTC 都是空的。
+fn exif_only(raw: &[u8]) -> Vec<Group> {
+    groups(raw, &Descriptive::default(), &Descriptive::default())
+}
 /// 一个条目：标签、字段类型、个数、值的字节（小端）。
 struct E(u16, u16, u32, Vec<u8>);
 
@@ -152,7 +156,7 @@ fn a_phone_photo_reads_like_a_camera_screen() {
             ascii(GPS_DATE, "2024:05:01"),
         ],
     );
-    let g = groups(&data);
+    let g = exif_only(&data);
     assert_eq!(titles(&g), ["相机", "拍摄", "位置"]);
     assert_eq!(
         rows(&g, "相机"),
@@ -212,7 +216,7 @@ fn text_fields_come_from_exif_or_the_windows_fields() {
         vec![],
     );
     assert_eq!(
-        rows(&groups(&data), "说明"),
+        rows(&exif_only(&data), "说明"),
         [
             ("标题", "日落"),
             ("描述", "海边"),
@@ -232,29 +236,29 @@ fn text_fields_come_from_exif_or_the_windows_fields() {
         vec![],
     );
     assert_eq!(
-        rows(&groups(&data), "说明"),
+        rows(&exif_only(&data), "说明"),
         [("注释", "备注"), ("作者", "老李")]
     );
 }
 
 #[test]
 fn nothing_worth_listing_gives_no_groups_and_garbage_gives_none_either() {
-    assert!(groups(b"garbage").is_empty());
-    assert!(groups(&[]).is_empty());
+    assert!(exif_only(b"garbage").is_empty());
+    assert!(exif_only(&[]).is_empty());
     // 只有不认识的标签（与厂商私有的 MakerNote）
     let data = exif(
         vec![short(0x1234, 5)],
         vec![raw_bytes(0x927C, b"maker")],
         vec![],
     );
-    assert!(groups(&data).is_empty());
+    assert!(exif_only(&data).is_empty());
     // 枚举值表里没有的值不列；空的字符串也不列
     let data = exif(
         vec![ascii(MAKE, "   ")],
         vec![short(EXPOSURE_PROGRAM, 99), short(METERING, 0)],
         vec![],
     );
-    assert!(groups(&data).is_empty());
+    assert!(exif_only(&data).is_empty());
 }
 
 #[test]
@@ -272,7 +276,7 @@ fn bad_coordinates_are_not_shown_but_the_rest_of_the_place_is() {
                 rational(GPS_ALT, 50, 1),
             ],
         );
-        let g = groups(&data);
+        let g = exif_only(&data);
         rows(&g, "位置")
             .iter()
             .map(|(k, v)| format!("{k}={v}"))
@@ -469,4 +473,223 @@ fn windows_fields_are_utf16_with_a_nul() {
     assert_eq!(utf16(None), None);
     // 奇数个字节：最后那个落单的字节丢掉
     assert_eq!(utf16(Some(&[b'a', 0, b'b'])).as_deref(), Some("a"));
+}
+
+// ---- XMP 与 IPTC 并进来 ----
+
+fn said(fill: impl FnOnce(&mut Descriptive)) -> Descriptive {
+    let mut d = Descriptive::default();
+    fill(&mut d);
+    d
+}
+
+fn text(s: &str) -> Option<String> {
+    Some(s.to_string())
+}
+
+fn list(items: &[&str]) -> Vec<String> {
+    items.iter().map(|s| s.to_string()).collect()
+}
+
+#[test]
+fn xmp_and_iptc_alone_are_enough_to_make_groups() {
+    let xmp = said(|d| {
+        d.title = text("黄昏");
+        d.rating = Some(4);
+        d.label = text("Red");
+        d.tool = text("Lightroom");
+        d.taken = text("2024-05-01 12:34:56 +08:00");
+        d.country = text("中国");
+        d.city = text("上海");
+    });
+    let iptc = said(|d| {
+        d.description = text("游轮驶过");
+        d.authors = list(&["张三", "李四"]);
+        d.keywords = list(&["上海", "夜景"]);
+        d.rights = text("© 张三");
+        d.credit = text("图库");
+        d.source = text("自己拍的");
+        d.headline = text("外滩");
+        d.place = text("外滩");
+    });
+    let g = groups(&[], &xmp, &iptc);
+    assert_eq!(titles(&g), ["相机", "拍摄", "位置", "说明"]);
+    assert_eq!(rows(&g, "相机"), [("软件", "Lightroom")]);
+    assert_eq!(
+        rows(&g, "拍摄"),
+        [("拍摄时间", "2024-05-01 12:34:56 +08:00")]
+    );
+    assert_eq!(rows(&g, "位置"), [("地点", "中国 · 上海 · 外滩")]);
+    assert_eq!(
+        rows(&g, "说明"),
+        [
+            ("标题", "黄昏"),
+            ("大标题", "外滩"),
+            ("描述", "游轮驶过"),
+            ("作者", "张三、李四"),
+            ("署名", "图库"),
+            ("来源", "自己拍的"),
+            ("版权", "© 张三"),
+            ("关键词", "上海、夜景"),
+            ("评分", "4 星"),
+            ("色标", "Red"),
+        ]
+    );
+}
+
+#[test]
+fn for_the_same_field_exif_beats_iptc_beats_xmp_as_the_mwg_says() {
+    let data = exif(
+        vec![
+            ascii(DESCRIPTION, "EXIF 描述"),
+            ascii(ARTIST, "EXIF 作者"),
+            ascii(COPYRIGHT, "EXIF 版权"),
+            ascii(SOFTWARE, "EXIF 软件"),
+        ],
+        vec![ascii(TAKEN, "2024:01:01 01:01:01")],
+        vec![],
+    );
+    let xmp = said(|d| {
+        d.description = text("XMP 描述");
+        d.authors = list(&["XMP 作者"]);
+        d.rights = text("XMP 版权");
+        d.tool = text("XMP 软件");
+        d.taken = text("2020-02-02 02:02:02");
+    });
+    let iptc = said(|d| {
+        d.description = text("IPTC 描述");
+        d.authors = list(&["IPTC 作者"]);
+        d.rights = text("IPTC 版权");
+        d.taken = text("2022-03-03 03:03:03");
+    });
+    let g = groups(&data, &xmp, &iptc);
+    assert_eq!(
+        rows(&g, "说明"),
+        [
+            ("描述", "EXIF 描述"),
+            ("作者", "EXIF 作者"),
+            ("版权", "EXIF 版权")
+        ]
+    );
+    assert_eq!(rows(&g, "拍摄"), [("拍摄时间", "2024-01-01 01:01:01")]);
+    assert_eq!(rows(&g, "相机"), [("软件", "EXIF 软件")]);
+    // 没有 EXIF，轮到 IPTC；软件只有 XMP 有
+    let g = groups(&[], &xmp, &iptc);
+    assert_eq!(
+        rows(&g, "说明"),
+        [
+            ("描述", "IPTC 描述"),
+            ("作者", "IPTC 作者"),
+            ("版权", "IPTC 版权")
+        ]
+    );
+    assert_eq!(rows(&g, "拍摄"), [("拍摄时间", "2022-03-03 03:03:03")]);
+    assert_eq!(rows(&g, "相机"), [("软件", "XMP 软件")]);
+    // 只有 XMP
+    let g = groups(&[], &xmp, &Descriptive::default());
+    assert_eq!(
+        rows(&g, "说明"),
+        [
+            ("描述", "XMP 描述"),
+            ("作者", "XMP 作者"),
+            ("版权", "XMP 版权")
+        ]
+    );
+    assert_eq!(rows(&g, "拍摄"), [("拍摄时间", "2020-02-02 02:02:02")]);
+}
+
+#[test]
+fn the_title_prefers_xmp_and_keywords_prefer_iptc() {
+    let utf16 = |s: &str| -> Vec<u8> { s.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+    let data = exif(
+        vec![
+            raw_bytes(XP_TITLE, &utf16("XP 标题")),
+            raw_bytes(XP_KEYWORDS, &utf16("XP 词")),
+        ],
+        vec![],
+        vec![],
+    );
+    let xmp = said(|d| {
+        d.title = text("XMP 标题");
+        d.keywords = list(&["XMP 词"]);
+    });
+    let iptc = said(|d| {
+        d.title = text("IPTC 标题");
+        d.keywords = list(&["IPTC 词一", "IPTC 词二"]);
+    });
+    let g = groups(&data, &xmp, &iptc);
+    assert_eq!(
+        rows(&g, "说明"),
+        [("标题", "XMP 标题"), ("关键词", "IPTC 词一、IPTC 词二")]
+    );
+    let g = groups(&data, &Descriptive::default(), &iptc);
+    assert_eq!(rows(&g, "说明")[0], ("标题", "IPTC 标题"));
+    let g = groups(&data, &xmp, &Descriptive::default());
+    assert_eq!(rows(&g, "说明")[1], ("关键词", "XMP 词"));
+    // 都没有才用 Windows 的字段
+    let g = groups(&data, &Descriptive::default(), &Descriptive::default());
+    assert_eq!(rows(&g, "说明"), [("标题", "XP 标题"), ("关键词", "XP 词")]);
+}
+
+#[test]
+fn ratings_come_from_xmp_or_the_windows_tag_and_are_worded_in_stars() {
+    let rating = |xmp: Option<i8>, tag: Option<u16>| {
+        let main = tag.map(|v| vec![short(RATING, v)]).unwrap_or_default();
+        let data = exif(main, vec![], vec![]);
+        let g = groups(&data, &said(|d| d.rating = xmp), &Descriptive::default());
+        rows(&g, "说明")
+            .iter()
+            .find(|r| r.0 == "评分")
+            .map(|r| r.1.to_string())
+    };
+    assert_eq!(rating(Some(5), None).as_deref(), Some("5 星"));
+    assert_eq!(rating(Some(-1), None).as_deref(), Some("已拒绝"));
+    assert_eq!(rating(None, Some(3)).as_deref(), Some("3 星"));
+    // 两边都有：XMP 优先
+    assert_eq!(rating(Some(2), Some(5)).as_deref(), Some("2 星"));
+    // 没评过（0）与不在范围里的不写
+    assert_eq!(rating(None, Some(0)), None);
+    assert_eq!(rating(None, Some(9)), None);
+    assert_eq!(rating(None, None), None);
+}
+
+#[test]
+fn the_place_runs_from_the_country_down_and_does_not_repeat_itself() {
+    let name = |xmp: Descriptive, iptc: Descriptive| place_name(&xmp, &iptc);
+    let full = said(|d| {
+        d.country = text("中国");
+        d.state = text("上海");
+        d.city = text("上海");
+        d.place = text("外滩");
+    });
+    assert_eq!(
+        name(full, Descriptive::default()).as_deref(),
+        Some("中国 · 上海 · 外滩")
+    );
+    // 两边各有一部分：XMP 的优先，缺的由 IPTC 补
+    let xmp = said(|d| d.city = text("成都"));
+    let iptc = said(|d| {
+        d.city = text("别处");
+        d.country = text("中国");
+    });
+    assert_eq!(name(xmp, iptc).as_deref(), Some("中国 · 成都"));
+    assert_eq!(name(Descriptive::default(), Descriptive::default()), None);
+}
+
+#[test]
+fn the_place_name_sits_before_the_coordinates() {
+    let data = exif(
+        vec![],
+        vec![],
+        vec![
+            ascii(GPS_LAT_REF, "N"),
+            rationals(GPS_LAT, &[(31, 1), (0, 1), (0, 1)]),
+            ascii(GPS_LON_REF, "E"),
+            rationals(GPS_LON, &[(121, 1), (0, 1), (0, 1)]),
+        ],
+    );
+    let xmp = said(|d| d.city = text("上海"));
+    let g = groups(&data, &xmp, &Descriptive::default());
+    let labels: Vec<&str> = rows(&g, "位置").iter().map(|r| r.0).collect();
+    assert_eq!(labels, ["地点", "位置", "坐标"]);
 }

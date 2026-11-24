@@ -170,23 +170,29 @@ pub fn header(data: &[u8]) -> Result<Header> {
     })
 }
 
-/// 图像数据之前的注释（COM）段的内容。文件有毛病就读到哪算哪。
-pub fn comments(data: &[u8]) -> Vec<&[u8]> {
+/// 图像数据之前、标记为 `marker` 的段的内容（不含标记与长度），按出现的顺序。
+/// 文件有毛病就读到哪算哪。
+pub fn segments(data: &[u8], marker: u8) -> Vec<&[u8]> {
     let Ok(mut cur) = Cursor::new(data) else {
         return Vec::new();
     };
     let mut found = Vec::new();
     while let Ok(m) = cur.marker() {
-        // 扫描开始（0xDA）之后是熵编码的数据，注释不会再出现
+        // 扫描开始（0xDA）之后是熵编码的数据，元数据段不会再出现
         if m == 0xDA || m == 0xD9 {
             break;
         }
         let Ok(body) = cur.segment() else { break };
-        if m == 0xFE {
+        if m == marker {
             found.push(body);
         }
     }
     found
+}
+
+/// 图像数据之前的注释（COM）段的内容。
+pub fn comments(data: &[u8]) -> Vec<&[u8]> {
+    segments(data, 0xFE)
 }
 
 /// 一个注释段最多装多少字节：段长占两个字节，而且连它自己也算在里头。

@@ -1,8 +1,13 @@
 //! 把 EXIF 整理成给人看的清单：只挑常用的标签，枚举值翻成中文，数值带上单位。
 //! 不认识的标签与厂商私有的 MakerNote 一概不列。
+//!
+//! 标题、作者、关键词、拍摄时间这类字段 EXIF、IPTC、XMP 里都可能有，一个字段只列一次，
+//! 按 MWG（元数据工作组）读取时的次序取舍：描述、作者、版权、拍摄时间是 EXIF、IPTC、XMP；
+//! 关键词是 IPTC、XMP；标题与拍摄地没有三方的规矩，XMP 优先。前面的没有才轮到后面的。
 
 use super::Group;
 use crate::codec::exif::tags::{self, Ifd};
+use crate::meta::Descriptive;
 
 // 主表
 const DESCRIPTION: u16 = 0x010E;
@@ -11,6 +16,8 @@ const MODEL: u16 = 0x0110;
 const SOFTWARE: u16 = 0x0131;
 const MODIFIED: u16 = 0x0132;
 const ARTIST: u16 = 0x013B;
+/// Windows 资源管理器里的星级，0 到 5（0 是没评过）。
+const RATING: u16 = 0x4746;
 const COPYRIGHT: u16 = 0x8298;
 /// Windows 资源管理器“详细信息”里的标题、注释、作者、关键词、主题：UTF-16LE。
 const XP_TITLE: u16 = 0x9C9B;
@@ -84,11 +91,10 @@ const COLOR_SPACES: Names = &[(1, "sRGB"), (2, "Adobe RGB"), (0xFFFF, "未校准
 const LEVELS: Names = &[(0, "正常"), (1, "低"), (2, "高")];
 const SHARPNESSES: Names = &[(0, "正常"), (1, "柔和"), (2, "锐利")];
 
-/// 把 EXIF 整理成几组；读不懂（不是合法的 TIFF 数据）或没有可列的内容就是空的。
-pub fn groups(raw: &[u8]) -> Vec<Group> {
-    let Some(t) = tags::parse(raw) else {
-        return Vec::new();
-    };
+/// 把 EXIF 整理成几组，并并入 XMP、IPTC 里读到的同类字段（次序见模块说明）。
+/// `raw` 读不懂（不是合法的 TIFF 数据）就当没有 EXIF；三处都没有可列的内容就是空的。
+pub fn groups(raw: &[u8], xmp: &Descriptive, iptc: &Descriptive) -> Vec<Group> {
+    let t = tags::parse(raw).unwrap_or_default();
     let (main, sub, gps) = (&t.main, &t.exif, &t.gps);
     let own = |s: Option<&str>| s.map(str::to_string);
 
@@ -97,13 +103,16 @@ pub fn groups(raw: &[u8]) -> Vec<Group> {
     camera.add("镜头", name_of(sub.text(LENS_MAKE), sub.text(LENS_MODEL)));
     camera.add("机身序号", own(sub.text(BODY_SERIAL)));
     camera.add("机主", own(sub.text(OWNER)));
-    camera.add("软件", own(main.text(SOFTWARE)));
+    camera.add("软件", first([main.text(SOFTWARE), xmp.tool.as_deref()]));
     camera.add("修改时间", main.text(MODIFIED).and_then(date));
 
     let mut shot = Group::new("拍摄");
     shot.add(
         "拍摄时间",
-        sub.text(TAKEN).or(sub.text(DIGITIZED)).and_then(date),
+        sub.text(TAKEN)
+            .or(sub.text(DIGITIZED))
+            .and_then(date)
+            .or_else(|| first([iptc.taken.as_deref(), xmp.taken.as_deref()])),
     );
     shot.add(
         "曝光时间",
@@ -145,6 +154,7 @@ pub fn groups(raw: &[u8]) -> Vec<Group> {
     shot.add("色彩空间", pick(sub, COLOR_SPACE, COLOR_SPACES));
 
     let mut place = Group::new("位置");
+    place.add("地点", place_name(xmp, iptc));
     if let Some((lat, lon)) = coordinates(gps) {
         place.add(
             "位置",
@@ -156,24 +166,114 @@ pub fn groups(raw: &[u8]) -> Vec<Group> {
     place.add("GPS 时间", gps_time(gps));
 
     let mut words = Group::new("说明");
-    words.add("标题", utf16(main.bytes(XP_TITLE)));
-    words.add("描述", own(main.text(DESCRIPTION)));
+    words.add(
+        "标题",
+        first([
+            xmp.title.as_deref(),
+            iptc.title.as_deref(),
+            utf16(main.bytes(XP_TITLE)).as_deref(),
+        ]),
+    );
+    words.add(
+        "大标题",
+        first([iptc.headline.as_deref(), xmp.headline.as_deref()]),
+    );
+    words.add(
+        "描述",
+        first([
+            main.text(DESCRIPTION),
+            iptc.description.as_deref(),
+            xmp.description.as_deref(),
+        ]),
+    );
     words.add(
         "注释",
         user_comment(sub.bytes(USER_COMMENT), t.little).or_else(|| utf16(main.bytes(XP_COMMENT))),
     );
     words.add(
         "作者",
-        own(main.text(ARTIST)).or_else(|| utf16(main.bytes(XP_AUTHOR))),
+        first([
+            main.text(ARTIST),
+            names(&iptc.authors).as_deref(),
+            names(&xmp.authors).as_deref(),
+            utf16(main.bytes(XP_AUTHOR)).as_deref(),
+        ]),
     );
-    words.add("版权", own(main.text(COPYRIGHT)));
-    words.add("关键词", utf16(main.bytes(XP_KEYWORDS)));
+    words.add(
+        "署名",
+        first([iptc.credit.as_deref(), xmp.credit.as_deref()]),
+    );
+    words.add(
+        "来源",
+        first([iptc.source.as_deref(), xmp.source.as_deref()]),
+    );
+    words.add(
+        "版权",
+        first([
+            main.text(COPYRIGHT),
+            iptc.rights.as_deref(),
+            xmp.rights.as_deref(),
+        ]),
+    );
+    words.add(
+        "关键词",
+        first([
+            names(&iptc.keywords).as_deref(),
+            names(&xmp.keywords).as_deref(),
+            utf16(main.bytes(XP_KEYWORDS)).as_deref(),
+        ]),
+    );
     words.add("主题", utf16(main.bytes(XP_SUBJECT)));
+    let rating = xmp
+        .rating
+        .map(i32::from)
+        .or_else(|| main.number(RATING).map(|v| v as i32));
+    words.add("评分", rating.and_then(stars));
+    words.add("色标", own(xmp.label.as_deref()));
 
     [camera, shot, place, words]
         .into_iter()
         .filter(|g| !g.rows.is_empty())
         .collect()
+}
+
+/// 第一个有内容的。
+fn first<'a>(candidates: impl IntoIterator<Item = Option<&'a str>>) -> Option<String> {
+    candidates.into_iter().flatten().next().map(str::to_string)
+}
+
+/// 好几项（作者、关键词）连成一句；没有就是 `None`。
+fn names(items: &[String]) -> Option<String> {
+    (!items.is_empty()).then(|| items.join("、"))
+}
+
+/// 拍摄地：国家、省州、城市、具体地点由大到小连起来，相邻重复的（上海市、上海）只写一次。
+/// XMP 与 IPTC 都有时以 XMP 为准。
+fn place_name(xmp: &Descriptive, iptc: &Descriptive) -> Option<String> {
+    let parts = [
+        (&xmp.country, &iptc.country),
+        (&xmp.state, &iptc.state),
+        (&xmp.city, &iptc.city),
+        (&xmp.place, &iptc.place),
+    ];
+    let mut line: Vec<String> = Vec::new();
+    for (preferred, fallback) in parts {
+        if let Some(part) = first([preferred.as_deref(), fallback.as_deref()]) {
+            if line.last() != Some(&part) {
+                line.push(part);
+            }
+        }
+    }
+    (!line.is_empty()).then(|| line.join(" · "))
+}
+
+/// 星级的说法：1 到 5 写“N 星”，-1 是“已拒绝”，0（没评过）与别的数不写。
+fn stars(rating: i32) -> Option<String> {
+    match rating {
+        -1 => Some("已拒绝".into()),
+        1..=5 => Some(format!("{rating} 星")),
+        _ => None,
+    }
 }
 
 /// 保留 `decimals` 位小数并去掉多余的 0：`4.0` → `4`，`2.80` → `2.8`。

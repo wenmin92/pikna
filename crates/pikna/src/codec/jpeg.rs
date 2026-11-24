@@ -8,7 +8,7 @@ use pikna_raster::Bitmap;
 
 use super::{check, check_size, exif, fail_debug, Decoded, Error};
 use crate::lossless;
-use crate::meta::{self, Metadata};
+use crate::meta::{self, iptc, Metadata};
 
 /// 解码出的 JPEG，方向尚未校正。
 pub struct Unrotated {
@@ -52,6 +52,29 @@ fn comment_text(data: &[u8]) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
+/// APP1 里 XMP 数据包的前缀。很大的 XMP 会拆出“扩展 XMP”（前缀不同），这里只要主包。
+const XMP_PREFIX: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
+/// APP13 里 Photoshop 图像资源的前缀，IPTC 就装在其中的 0x0404 号资源里。
+const PHOTOSHOP_PREFIX: &[u8] = b"Photoshop 3.0\0";
+
+/// 文件里的 XMP 数据包（不含前缀）；没有或大得离谱就是 `None`。
+fn xmp_packet(data: &[u8]) -> Option<Vec<u8>> {
+    lossless::segments(data, 0xE1)
+        .into_iter()
+        .find_map(|segment| segment.strip_prefix(XMP_PREFIX))
+        .filter(|xmp| xmp.len() <= meta::MAX_XMP_BYTES)
+        .map(<[u8]>::to_vec)
+}
+
+/// 文件里的 IPTC 数据（APP13 的 Photoshop 资源里取出来的）；没有或大得离谱就是 `None`。
+fn iptc_stream(data: &[u8]) -> Option<Vec<u8>> {
+    lossless::segments(data, 0xED)
+        .into_iter()
+        .find_map(|segment| iptc::in_photoshop(segment.strip_prefix(PHOTOSHOP_PREFIX)?))
+        .filter(|iptc| iptc.len() <= meta::MAX_IPTC_BYTES)
+        .map(<[u8]>::to_vec)
+}
+
 /// 解码 JPEG，不做方向校正。
 pub fn decode_unrotated(data: &[u8]) -> Result<Unrotated, Error> {
     // 有的编码器把子采样的基线 JPEG 写成“每个分量一个扫描”，zune-jpeg 解这种文件会把颜色错位：
@@ -87,6 +110,8 @@ pub fn decode_unrotated(data: &[u8]) -> Result<Unrotated, Error> {
         icc: dec.icc_profile(),
         notes: comment_notes(data),
         comment: comment_text(data),
+        xmp: xmp_packet(data),
+        iptc: iptc_stream(data),
         ..Metadata::default()
     };
     Ok(Unrotated {

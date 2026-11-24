@@ -29,8 +29,21 @@ fn metadata(reader: &PngReader) -> Metadata {
         notes: text_notes(info),
         comment: comment_text(info),
         texts: carried_texts(info),
+        xmp: xmp_packet(info),
         ..Metadata::default()
     }
+}
+
+/// XMP 数据包在 PNG 里的关键字：规范让它写在 iTXt 块里，也有软件写成 tEXt。
+const XMP_KEYWORD: &str = "XML:com.adobe.xmp";
+
+/// 文件里的 XMP 数据包；没有、解不开或大得离谱就是 `None`。
+fn xmp_packet(info: &Info) -> Option<Vec<u8>> {
+    chunks(info)
+        .find(|chunk| chunk.keyword().eq_ignore_ascii_case(XMP_KEYWORD))?
+        .text()
+        .filter(|xmp| xmp.len() <= meta::MAX_XMP_BYTES)
+        .map(String::into_bytes)
 }
 
 /// 一个 tEXt、zTXt 或 iTXt 块。文字要用时才读（压缩的要解开）：先按关键字挑，用不着的就不解。
@@ -127,7 +140,7 @@ fn is_comment(keyword: &str) -> bool {
 /// XMP 是一大段 XML。
 fn is_machine_text(keyword: &str) -> bool {
     let k = keyword.to_ascii_lowercase();
-    k.starts_with("raw profile type") || k == "xml:com.adobe.xmp"
+    k.starts_with("raw profile type") || keyword.eq_ignore_ascii_case(XMP_KEYWORD)
 }
 
 /// 说的是文件而不是画面：ImageMagick 写的 “date:create”、“date:modify”、“date:timestamp”。
@@ -465,6 +478,30 @@ mod tests {
         );
         assert_eq!(notes_of(&png), [pair("Comment", "kept")]);
         assert!(notes_of(&encode_png(1, 1, ColorType::Rgb, &[1, 2, 3])).is_empty());
+    }
+
+    /// XMP 数据包留给“详细信息”面板看，tEXt、zTXt、iTXt 哪种块装的都认；不当文字列出来，也不带走。
+    #[test]
+    fn an_xmp_packet_is_kept_for_viewing_whichever_kind_of_chunk_holds_it() {
+        let packet = "<x:xmpmeta><rdf:RDF/></x:xmpmeta>";
+        for fillers in 0..3 {
+            // 前面垫几个块，让 XMP 轮到不同种类的块（tEXt、zTXt、iTXt）
+            let mut early = vec![("Filler", "x"); fillers];
+            early.push(("XML:com.adobe.xmp", packet));
+            let d = decode_any(&png_with_text(&early, &[])).unwrap();
+            assert_eq!(d.meta.xmp.as_deref(), Some(packet.as_bytes()), "{fillers}");
+            assert!(d.meta.texts.iter().all(|(k, _)| k != "XML:com.adobe.xmp"));
+            assert!(d.meta.notes.iter().all(|(k, _)| k != "XML:com.adobe.xmp"));
+        }
+        // 关键字不分大小写；没有就是没有
+        let d = decode_any(&png_with_text(&[("xml:com.adobe.XMP", packet)], &[])).unwrap();
+        assert_eq!(d.meta.xmp.as_deref(), Some(packet.as_bytes()));
+        let d = decode_any(&png_with_text(&[("Title", "x")], &[])).unwrap();
+        assert_eq!(d.meta.xmp, None);
+        // 大得离谱的当作没有
+        let huge = "x".repeat(meta::MAX_XMP_BYTES + 1);
+        let d = decode_any(&png_with_text(&[("XML:com.adobe.xmp", &huge)], &[])).unwrap();
+        assert_eq!(d.meta.xmp, None);
     }
 
     /// 一条 ComfyUI 的工作流就有几百 KB：只留够看的前面一段，条数也有上限。

@@ -1,7 +1,10 @@
 //! EXIF 的 TIFF 数据：读方向标签（JPEG / PNG / WebP 共用），以及整理出能随图带走的那一份。
-//! 把整张表读出来给人看是 [`tags`] 的事。
+//! 把整张表读出来给人看是 [`tags`] 的事；TIFF 文件自己的元数据散在整个文件里，
+//! 由 `tiff_file` 搬成这样一小份。
 
 pub mod tags;
+#[cfg(feature = "tiff")]
+pub mod tiff_file;
 
 /// 去掉部分容器（WebP、PNG）在 TIFF 数据前附带的 `Exif\0\0` 前缀。
 pub fn tiff_data(exif: &[u8]) -> &[u8] {
@@ -15,6 +18,8 @@ const SHORT: u16 = 3;
 const LONG: u16 = 4;
 /// IFD 里每个条目占的字节数：标签、类型、个数、值（或值的偏移）。
 const ENTRY: usize = 12;
+/// 每张表最多读多少个条目：相机的主表一般几十个，别把畸形的计数当真。
+const MAX_ENTRIES: usize = 256;
 
 /// 按 TIFF 头里声明的字节序读整数。
 struct Reader<'a> {
@@ -61,6 +66,12 @@ impl<'a> Reader<'a> {
         ifd.checked_add(2)?.checked_add(i.checked_mul(ENTRY)?)
     }
 
+    /// 位于 `ifd` 的表里各个条目的位置，最多 [`MAX_ENTRIES`] 个；表头读不出来就一个也没有。
+    fn positions(&self, ifd: usize) -> impl Iterator<Item = usize> {
+        let count = self.u16(ifd).map_or(0, usize::from).min(MAX_ENTRIES);
+        (0..count).filter_map(move |i| Self::entry(ifd, i))
+    }
+
     /// 第一个 IFD 里方向标签的条目位置。
     fn orientation_entry(&self) -> Option<usize> {
         let (ifd, count) = self.first_ifd()?;
@@ -81,6 +92,46 @@ impl<'a> Reader<'a> {
             _ => None,
         }
     }
+
+    /// 位置 `entry` 处的条目，连同值的原始字节：值不超过 4 字节就在条目里，否则条目里是它的偏移。
+    /// 类型不认识、值超过 `max` 字节、或者跑到数据之外的，是 `None`。
+    fn raw_entry(&self, entry: usize, max: usize) -> Option<RawEntry<'a>> {
+        let tag = self.u16(entry)?;
+        let kind = self.u16(entry + 2)?;
+        let size = unit(kind)?.checked_mul(self.u32(entry + 4)? as usize)?;
+        if size > max {
+            return None;
+        }
+        let at = if size <= 4 {
+            entry + 8
+        } else {
+            self.u32(entry + 8)? as usize
+        };
+        let value = self.data.get(at..at.checked_add(size)?)?;
+        Some(RawEntry { tag, kind, value })
+    }
+}
+
+/// 一个条目：标签、类型，和值的原始字节（按数据的字节序，没有换算；个数是字节数除以类型的宽度）。
+struct RawEntry<'a> {
+    tag: u16,
+    kind: u16,
+    value: &'a [u8],
+}
+
+/// 字段类型的单个元素占几个字节；不认识的类型（EXIF 里用不到的 FLOAT、DOUBLE 等）是 `None`。
+fn unit(kind: u16) -> Option<usize> {
+    Some(match kind {
+        // BYTE、ASCII、UNDEFINED
+        1 | 2 | 7 => 1,
+        // SHORT、SSHORT
+        3 | 8 => 2,
+        // LONG、SLONG
+        4 | 9 => 4,
+        // RATIONAL、SRATIONAL
+        5 | 10 => 8,
+        _ => return None,
+    })
 }
 
 /// 读取方向标签（0x0112），取值 1..=8；没有或非法时返回 `None`。
@@ -133,8 +184,9 @@ pub fn portable(exif: &[u8]) -> Option<Vec<u8>> {
     Some(tiff)
 }
 
-/// 指向 Exif 子 IFD 的标签，以及子 IFD 里记录有效图像宽、高的两个标签。
+/// 指向 Exif 子 IFD 与 GPS 子 IFD 的标签，以及 Exif 子 IFD 里记录有效图像宽、高的两个标签。
 const EXIF_IFD: u16 = 0x8769;
+const GPS_IFD: u16 = 0x8825;
 const PIXEL_X_DIMENSION: u16 = 0xA002;
 const PIXEL_Y_DIMENSION: u16 = 0xA003;
 

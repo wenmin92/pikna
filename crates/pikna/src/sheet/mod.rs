@@ -1,4 +1,5 @@
-//! “详细信息”面板的内容：文件、相机与拍摄参数（EXIF）、GPS 位置，以及文件里夹带的文字。
+//! “详细信息”面板的内容：文件、相机与拍摄参数（EXIF）、GPS 位置、XMP 与 IPTC 写的说明，
+//! 以及文件里夹带的文字。
 //!
 //! 这里把元数据整理成一份给人看的清单（分组的“名称：内容”）；怎么排版、滚动与绘制是
 //! [`crate::ui::sheet`] 的事。
@@ -10,7 +11,7 @@ mod tests;
 use pikna_raster::Stats;
 
 use crate::codec::icc;
-use crate::meta::Metadata;
+use crate::meta::{iptc, xmp, Metadata};
 use crate::source::human_size;
 
 /// 一行：名称与内容。
@@ -140,7 +141,13 @@ pub fn build(file: &File, meta: &Metadata) -> Sheet {
     about.add("大小", file.bytes.map(human_size));
     about.add("色彩配置", profile_line(meta));
     let mut groups = vec![about];
-    groups.extend(meta.exif.as_deref().map(exif::groups).unwrap_or_default());
+    let xmp = meta.xmp.as_deref().map(xmp::parse).unwrap_or_default();
+    let iptc = meta.iptc.as_deref().map(iptc::parse).unwrap_or_default();
+    groups.extend(exif::groups(
+        meta.exif.as_deref().unwrap_or_default(),
+        &xmp,
+        &iptc,
+    ));
     let mut text = Group::new("文字");
     for (name, value) in &meta.notes {
         text.add(name, Some(value.clone()));
