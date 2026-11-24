@@ -9,6 +9,7 @@
 //! - 外部工具：`tool.<第几个>.name`、`.run`、`.key`（第几个从 1 数起），
 //!   `tool.<第几个>` 指整个工具。
 
+use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -473,17 +474,22 @@ fn bare(problem: &str) -> &str {
 }
 
 /// 改完之后比改之前多出来的第一个问题；没有多出来就是 `None`。
+/// 同一句话出现几次就算几个；问题多到几千条的文件也是线性的。
 fn new_problem(before: &[String], after: &[String]) -> Option<String> {
-    let mut old: Vec<&str> = before.iter().map(|p| bare(p)).collect();
-    for problem in after {
-        match old.iter().position(|o| *o == bare(problem)) {
-            Some(i) => {
-                old.swap_remove(i);
-            }
-            None => return Some(problem.clone()),
-        }
+    let mut old: HashMap<&str, usize> = HashMap::new();
+    for problem in before {
+        *old.entry(bare(problem)).or_default() += 1;
     }
-    None
+    after
+        .iter()
+        .find(|problem| match old.get_mut(bare(problem)) {
+            Some(left) if *left > 0 => {
+                *left -= 1;
+                false
+            }
+            _ => true,
+        })
+        .cloned()
 }
 
 fn apply_one(text: &str, op: &Op) -> Result<String, String> {
