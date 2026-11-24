@@ -1,0 +1,161 @@
+//! 内存够不够：打开一张超大的图之前先看一眼。
+//!
+//! 内存不够的时候，Rust 的分配器申请失败就直接结束进程（Windows 上是 0xC0000409，Linux 上多半是被
+//! OOM killer 杀掉），连没保存的修改一起丢；照片再大也只该是“打不开，原因是内存不足”。
+//! 解码器各自读到图像尺寸之后、动手申请缓冲区之前，调用 [`ensure`]。
+//!
+//! 只在读得到可用内存的平台上检查（Windows、Linux）；读不到就当够用，和以前一样。
+
+/// 解码并显示一张图的内存峰值，约每像素这么多字节。
+///
+/// 实测（Windows，每种格式一张 1 亿到 2.7 亿像素的图）：5～7.3 字节每像素，其中 4 字节是最终的位图，
+/// 其余是缩放用的金字塔与解码中途的缓冲；BMP 还要另加读进内存的文件本身。取 8，略有余量。
+pub(crate) const DECODE_BYTES_PER_PIXEL: u64 = 8;
+
+/// 内存不足这类错误的开头。缓存据此不记下这次失败（见 [`is_shortage`]）。
+const SHORTAGE: &str = "内存不足";
+
+/// 环境变量：把“可用内存”压低到这么多 MiB，假装机器很紧张。测试内存不足时怎么收场用的
+/// （真把系统的内存耗尽去试，其他程序也跟着遭殃）。
+const PRETEND_ENV: &str = "PIKNA_AVAILABLE_MEMORY_MIB";
+
+/// 这个进程还能再向系统要多少内存（字节）；读不到就是 `None`。
+pub(crate) fn available() -> Option<u64> {
+    let pretend = std::env::var(PRETEND_ENV)
+        .ok()
+        .and_then(|mib| mib.trim().parse::<u64>().ok())
+        .map(|mib| mib.saturating_mul(1 << 20));
+    match (imp::available(), pretend) {
+        (Some(real), Some(pretend)) => Some(real.min(pretend)),
+        (real, pretend) => real.or(pretend),
+    }
+}
+
+/// 要 `need` 字节够不够；不够就用一句人话说明。`what` 是要做的事，例如“打开这张 16384×16384 的图”。
+pub(crate) fn ensure(need: u64, what: &str) -> Result<(), String> {
+    check(need, available(), what)
+}
+
+/// [`ensure`] 的内核：可用内存由调用方给，方便测试。
+pub(crate) fn check(need: u64, available: Option<u64>, what: &str) -> Result<(), String> {
+    match available {
+        Some(room) if need > room => Err(format!(
+            "{SHORTAGE}：{what}要约 {} MiB，眼下只剩约 {} MiB 可用；关掉一些程序后再试",
+            need.div_ceil(1 << 20),
+            room >> 20
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// 这条错误说的是内存不足吗？这种失败只和当时的内存有关，不该像“文件坏了”那样记下来：
+/// 腾出内存之后再翻到这张图，应当重新试一次。
+pub(crate) fn is_shortage(why: &str) -> bool {
+    why.contains(SHORTAGE)
+}
+
+#[cfg(windows)]
+mod imp {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+
+    pub(super) fn available() -> Option<u64> {
+        // SAFETY: 全零是 MEMORYSTATUSEX 合法的初始值；按文档先填好 dwLength 再交给系统填写。
+        let status = unsafe {
+            let mut status: MEMORYSTATUSEX = std::mem::zeroed();
+            status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+            (GlobalMemoryStatusEx(&mut status) != 0).then_some(status)?
+        };
+        // ullAvailPageFile 是“本进程还能提交的内存”（系统剩余的提交额度，作业对象另设的上限也算在内）；
+        // ullAvailVirtual 是进程地址空间里还剩的。哪个小听哪个的。
+        Some(status.ullAvailPageFile.min(status.ullAvailVirtual))
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod imp {
+    use std::fs;
+
+    pub(super) fn available() -> Option<u64> {
+        let info = fs::read_to_string("/proc/meminfo").ok()?;
+        let kib = |key: &str| {
+            info.lines().find_map(|line| {
+                line.strip_prefix(key)?
+                    .trim()
+                    .strip_suffix("kB")?
+                    .trim()
+                    .parse::<u64>()
+                    .ok()
+            })
+        };
+        // 可回收的缓存已经算在 MemAvailable 里；交换区也算，真不够用时系统会把别人换出去
+        let mut room = (kib("MemAvailable:")? + kib("SwapFree:").unwrap_or(0)) << 10;
+        if let Some(left) = cgroup_room() {
+            room = room.min(left);
+        }
+        Some(room)
+    }
+
+    /// 容器（或 systemd 的资源限制）给本进程所在的 cgroup 定了上限的话，上限还剩多少。
+    fn cgroup_room() -> Option<u64> {
+        let own = fs::read_to_string("/proc/self/cgroup").ok()?;
+        let path = own.lines().find_map(|line| line.strip_prefix("0::"))?;
+        let dir = format!("/sys/fs/cgroup{}", path.trim_end());
+        let number = |name: &str| {
+            fs::read_to_string(format!("{dir}/{name}"))
+                .ok()?
+                .trim()
+                .parse::<u64>()
+                .ok()
+        };
+        // 没设上限时 memory.max 里写的是 "max"，解析不成数字，也就没有这一层限制
+        Some(number("memory.max")?.saturating_sub(number("memory.current")?))
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+mod imp {
+    pub(super) fn available() -> Option<u64> {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enough_room_or_no_idea_passes() {
+        assert!(check(1 << 30, Some(2 << 30), "x").is_ok());
+        assert!(check(1 << 30, Some(1 << 30), "x").is_ok(), "刚好够也算够");
+        assert!(check(u64::MAX, None, "x").is_ok(), "读不到可用内存就不拦");
+    }
+
+    #[test]
+    fn a_shortage_says_what_is_needed_and_what_is_left() {
+        let why = check(3 << 30, Some(1 << 30), "打开这张 16384×16384 的图").unwrap_err();
+        assert!(why.starts_with("内存不足"), "{why}");
+        assert!(why.contains("打开这张 16384×16384 的图"), "{why}");
+        assert!(
+            why.contains("3072 MiB") && why.contains("1024 MiB"),
+            "{why}"
+        );
+        assert!(is_shortage(&why));
+        // 零头向上取整：要 1 字节也不会说成 0 MiB
+        assert!(check(1, Some(0), "x").unwrap_err().contains("1 MiB"));
+    }
+
+    #[test]
+    fn only_shortages_are_told_from_other_failures() {
+        assert!(!is_shortage("图像尺寸过大"));
+        assert!(!is_shortage("PNG: 数据损坏"));
+        assert!(is_shortage("内存不足：x"));
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn this_machine_tells_how_much_memory_is_left() {
+        // 跑得起测试的机器上，至少还有几十 MiB 可用
+        let room = available().expect("Windows 与 Linux 应当读得到");
+        assert!(room > 32 << 20, "{room}");
+    }
+}

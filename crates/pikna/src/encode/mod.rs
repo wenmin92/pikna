@@ -33,6 +33,7 @@ use pikna_raster::Bitmap;
 pub use self::measure::{changes_pixels, measure, Measured};
 pub use self::png::PngLevel;
 use crate::lossless;
+use crate::memory;
 use crate::meta::Metadata;
 use crate::picture::Picture;
 
@@ -51,6 +52,20 @@ pub enum Format {
 }
 
 impl Format {
+    /// 图已经在内存里，编码成这种格式另外还要用大约每像素多少字节
+    /// （实测一亿像素的图：JPEG、PNG、BMP 约 2，TIFF 约 6，WebP 约 9；取整并留一点余量）。
+    fn extra_bytes_per_pixel(self) -> u64 {
+        match self {
+            Format::Png | Format::Jpeg | Format::Bmp => 4,
+            #[cfg(feature = "gif")]
+            Format::Gif => 4,
+            #[cfg(feature = "tiff")]
+            Format::Tiff => 8,
+            #[cfg(feature = "webp")]
+            Format::Webp => 12,
+        }
+    }
+
     /// 当前构建能写的全部格式，按保存对话框里的顺序排列。
     pub const ALL: &'static [Format] = &[
         Format::Png,
@@ -345,6 +360,13 @@ fn encode_frames(
     if bmp.w == 0 || bmp.h == 0 {
         return Err("图像尺寸为 0".into());
     }
+    // 编码要另外用不少内存；不够就不动手（申请失败整个程序就没了，见 `crate::memory`）
+    memory::ensure(
+        (bmp.w as u64)
+            .saturating_mul(bmp.h as u64)
+            .saturating_mul(format.extra_bytes_per_pixel()),
+        "保存这张图",
+    )?;
     let plain = |bytes: Result<Vec<u8>, String>| bytes.map(|b| (b, None));
     match format {
         Format::Png => plain(png::encode(bmp, opts)),
@@ -966,6 +988,14 @@ mod tests {
     #[test]
     fn empty_input_is_an_error() {
         assert!(encode(&[], Format::Png, &Options::default()).is_err());
+    }
+
+    #[test]
+    fn every_format_reckons_with_memory_for_encoding() {
+        for format in Format::ALL {
+            // 至少要有一份转成各格式像素排布的拷贝；没有哪种格式会估成“不要内存”
+            assert!(format.extra_bytes_per_pixel() >= 4, "{format:?}");
+        }
     }
 
     #[test]

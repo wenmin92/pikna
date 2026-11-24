@@ -44,6 +44,7 @@ use std::time::Duration;
 
 use pikna_raster::Bitmap;
 
+use crate::memory;
 use crate::meta::Metadata;
 
 /// 单张图像像素数上限，防止损坏文件申请超大内存（约 2.7 亿像素）。
@@ -112,15 +113,27 @@ pub(crate) fn fail_debug<E: fmt::Debug>(format: &'static str) -> impl FnOnce(E) 
     move |e| Error::Failed(format!("{format}: {e:?}"))
 }
 
-/// 校验尺寸，避免申请超大内存。
+/// 校验尺寸，避免申请超大内存：超过 [`MAX_PIXELS`] 不收；没超，但眼下的可用内存装不下的也不收
+/// （申请失败会让整个程序被直接结束，见 [`crate::memory`]）。
 pub(crate) fn check_size(w: usize, h: usize) -> Result<(), Error> {
+    check_size_within(w, h, memory::available())
+}
+
+/// [`check_size`] 的内核：可用内存由调用方给，方便测试。
+fn check_size_within(w: usize, h: usize, available: Option<u64>) -> Result<(), Error> {
     if w == 0 || h == 0 {
         return Err(Error::Failed("图像尺寸为 0".into()));
     }
-    w.checked_mul(h)
+    let pixels = w
+        .checked_mul(h)
         .filter(|&n| n <= MAX_PIXELS)
-        .map(|_| ())
-        .ok_or_else(|| Error::Failed("图像尺寸过大".into()))
+        .ok_or_else(|| Error::Failed("图像尺寸过大".into()))?;
+    memory::check(
+        pixels as u64 * memory::DECODE_BYTES_PER_PIXEL,
+        available,
+        &format!("打开这张 {w}×{h} 的图"),
+    )
+    .map_err(Error::Failed)
 }
 
 /// 校验尺寸与缓冲区长度，避免位图构造时越界。
@@ -589,6 +602,30 @@ mod tests {
         ] {
             assert_eq!(decode(other).unwrap().jpeg_orientation, None);
         }
+    }
+
+    #[test]
+    fn a_size_is_checked_against_the_limit_and_against_the_memory_left() {
+        let message = |outcome: Result<(), Error>| match outcome {
+            Err(Error::Failed(why)) => why,
+            other => panic!("应当失败：{other:?}"),
+        };
+        let gib = 1u64 << 30;
+        // 尺寸本身：0、超过像素上限、乘法溢出，不管内存多得很
+        assert!(message(check_size_within(0, 5, None)).contains("为 0"));
+        assert!(message(check_size_within(20_000, 20_000, Some(99 * gib))).contains("过大"));
+        assert!(message(check_size_within(usize::MAX, 2, None)).contains("过大"));
+        // 最大的合法尺寸（1<<28 像素）按每像素 8 字节要 2 GiB：可用内存 1 GiB 就拒绝，并说清楚
+        let why = message(check_size_within(16384, 16384, Some(gib)));
+        assert!(memory::is_shortage(&why), "{why}");
+        assert!(
+            why.contains("16384×16384") && why.contains("2048 MiB"),
+            "{why}"
+        );
+        // 内存够，或者读不到可用内存，照常放行；小图在内存紧张时也不受影响
+        assert!(check_size_within(16384, 16384, Some(3 * gib)).is_ok());
+        assert!(check_size_within(16384, 16384, None).is_ok());
+        assert!(check_size_within(640, 480, Some(64 << 20)).is_ok());
     }
 
     #[test]

@@ -20,6 +20,7 @@ mod jobs;
 mod keymap;
 mod loader;
 mod lossless;
+mod memory;
 mod meta;
 mod origin;
 mod picture;

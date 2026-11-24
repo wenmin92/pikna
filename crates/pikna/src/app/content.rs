@@ -15,6 +15,7 @@ use super::{
 use crate::cache::Slot;
 use crate::folder::FileList;
 use crate::loader::Done;
+use crate::memory;
 use crate::picture::Picture;
 use crate::platform;
 use crate::source::Source;
@@ -221,13 +222,16 @@ impl App {
             Ok(pic) => Slot::Ready(Arc::new(pic)),
             Err(why) => Slot::Failed(why),
         };
-        let current = self.list.current().cloned();
-        let pinned: Vec<&Source> = [current.as_ref(), self.shown.as_ref()]
-            .into_iter()
-            .flatten()
-            .collect();
-        self.cache
-            .put(done.src.clone(), done.stamp, slot.clone(), &pinned);
+        // 内存不足只和当时的内存有关，不记进缓存：腾出内存之后再翻到这张，应当重新试一次
+        if !matches!(&slot, Slot::Failed(why) if memory::is_shortage(why)) {
+            let current = self.list.current().cloned();
+            let pinned: Vec<&Source> = [current.as_ref(), self.shown.as_ref()]
+                .into_iter()
+                .flatten()
+                .collect();
+            self.cache
+                .put(done.src.clone(), done.stamp, slot.clone(), &pinned);
+        }
         if self.wanted.as_ref() == Some(&done.src) {
             self.stop_waiting();
             match slot {

@@ -159,6 +159,41 @@ impl EditOp {
         }
     }
 
+    /// 做这一步大约要另外用多少内存（字节），用来在动手之前看内存够不够（见 [`crate::memory`]）。
+    ///
+    /// 新图每帧每像素约 6 字节（位图加缩放用的金字塔），做的过程中最大的那一帧还要两份中间缓冲
+    /// （每像素共约 4 字节）。结果的尺寸能算准的算准；任意角度旋转按外接的最大范围（`w + h` 见方）算。
+    pub fn memory_needed(self, pic: &Picture) -> u64 {
+        let area = |w: usize, h: usize| (w as u64).saturating_mul(h as u64);
+        let (mut frames, mut largest) = (0u64, 0u64);
+        for frame in &pic.frames {
+            let base = frame.pyr.base();
+            let out = match self {
+                EditOp::Resize { w, h, .. } => area(w, h),
+                EditOp::Expand {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                    ..
+                } => area(
+                    base.w.saturating_add(left).saturating_add(right),
+                    base.h.saturating_add(top).saturating_add(bottom),
+                ),
+                EditOp::Rotate { .. } => {
+                    let side = base.w.saturating_add(base.h);
+                    area(side, side)
+                }
+                _ => area(base.w, base.h),
+            };
+            frames = frames.saturating_add(out);
+            largest = largest.max(out);
+        }
+        frames
+            .saturating_mul(6)
+            .saturating_add(largest.saturating_mul(4))
+    }
+
     /// 对整张图（每一帧）做这步编辑，得到新图。
     pub fn apply_to(self, pic: &Picture) -> Picture {
         let mut edited = pic.map_frames(|b| self.apply(b));
@@ -339,6 +374,55 @@ mod tests {
         assert_eq!((left.w, left.h, left.px[0]), (1, 2, 0xFF00_00BB));
         assert_eq!(EditOp::FlipH.apply(&ab).px, vec![0xFF00_00BB, 0xFF00_00AA]);
         assert_eq!(EditOp::FlipV.apply(&ab).px, ab.px);
+    }
+
+    #[test]
+    fn the_memory_an_edit_needs_follows_the_size_of_the_result() {
+        let p = picture::blank(1000, 500); // 一帧 50 万像素
+                                           // 结果与原图一样大：每像素 6 + 4 字节
+        for op in [
+            EditOp::RotateLeft,
+            EditOp::FlipH,
+            EditOp::Crop {
+                x: 0,
+                y: 0,
+                w: 10,
+                h: 10,
+            },
+            EditOp::Effect(Fx::Invert),
+        ] {
+            assert_eq!(op.memory_needed(&p), 500_000 * 10, "{op:?}");
+        }
+        // 缩放、扩展画布：按结果的尺寸算
+        let up = EditOp::Resize {
+            w: 2000,
+            h: 1000,
+            filter: Filter::Lanczos,
+        };
+        assert_eq!(up.memory_needed(&p), 2_000_000 * 10);
+        let wider = EditOp::Expand {
+            left: 100,
+            top: 0,
+            right: 100,
+            bottom: 50,
+            fill: Fill::TRANSPARENT,
+        };
+        assert_eq!(wider.memory_needed(&p), 1200 * 550 * 10);
+        // 任意角度旋转：按外接的最大范围（宽加高见方）
+        let spin = EditOp::Rotate {
+            centi: 1250,
+            extent: Extent::Expand,
+            fill: Fill::TRANSPARENT,
+            filter: Filter::Bilinear,
+        };
+        assert_eq!(spin.memory_needed(&p), 1500 * 1500 * 10);
+        // 离谱的数值只会算出一个很大的数，不会溢出
+        let absurd = EditOp::Resize {
+            w: usize::MAX,
+            h: usize::MAX,
+            filter: Filter::Lanczos,
+        };
+        assert_eq!(absurd.memory_needed(&p), u64::MAX);
     }
 
     #[test]

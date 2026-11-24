@@ -13,6 +13,7 @@ use super::{App, DONE_FLASH, FAILED_FLASH};
 use crate::edit::EditOp;
 use crate::guard;
 use crate::jobs::Finished;
+use crate::memory;
 use crate::picture::Picture;
 use crate::source::Source;
 use crate::ui::overlay::Tone;
@@ -102,8 +103,10 @@ impl App {
         let ticket = self.edit_ticket;
         let job = move || Finished::Edited {
             ticket,
+            // 内存不够的话不动手（申请失败整个程序就没了，没存的修改也跟着丢）。
             // 处理出了岔子（panic）也要交回一个失败的结果，否则界面会一直停在“正在处理”
-            result: guard::run("处理", || op.apply_to(&base)),
+            result: memory::ensure(op.memory_needed(&base), "这一步编辑")
+                .and_then(|()| guard::run("处理", || op.apply_to(&base))),
             base,
             op,
         };
