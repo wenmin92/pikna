@@ -309,6 +309,7 @@ impl App {
                 Finished::Printed(result) => self.on_printed(result),
                 Finished::Wallpaper(result) => self.on_wallpaper(result),
                 Finished::Stats { id, stats } => self.on_stats(id, stats),
+                Finished::SourceSize { id, bytes } => self.on_source_size(id, bytes),
             }
         }
     }

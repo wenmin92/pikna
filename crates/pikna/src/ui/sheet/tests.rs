@@ -665,6 +665,7 @@ fn sheet_preview() {
         bins: *demo_bins(),
         colors: 1_834_204,
         pixels: 24_000_000,
+        frames: 1,
     };
     let s = s.with_colors(&Tally::Ready(Box::new(stats)));
     let (w, h) = (900usize, 560usize);

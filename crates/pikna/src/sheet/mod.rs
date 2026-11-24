@@ -96,10 +96,13 @@ impl Sheet {
             }
             Tally::Ready(stats) => {
                 group.plot = Some(Plot::Bins(Box::new(stats.bins)));
-                let count = if stats.pixels == 0 {
-                    "没有（全透明）".into()
-                } else {
-                    thousands(u64::from(stats.colors))
+                let count = match (stats.pixels, stats.frames) {
+                    (0, _) => "没有（全透明）".into(),
+                    (_, 0 | 1) => thousands(u64::from(stats.colors)),
+                    // 动画是全部帧合起来数的，写明，免得人以为只是眼前这一帧
+                    (_, frames) => {
+                        format!("{}（{frames} 帧合计）", thousands(u64::from(stats.colors)))
+                    }
                 };
                 group.add("颜色数", Some(count));
             }

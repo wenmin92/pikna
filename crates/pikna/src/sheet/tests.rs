@@ -144,14 +144,34 @@ fn the_colour_profile_line_tells_what_happened_to_it() {
     );
 }
 
-fn stats(colors: u32, pixels: u64) -> Stats {
+fn stats_of_frames(colors: u32, pixels: u64, frames: u32) -> Stats {
     let mut bins = [[0u64; 256]; 3];
     bins[0][7] = 5;
     Stats {
         bins,
         colors,
         pixels,
+        frames,
     }
+}
+
+fn stats(colors: u32, pixels: u64) -> Stats {
+    stats_of_frames(colors, pixels, 1)
+}
+
+#[test]
+fn an_animation_says_its_colours_are_counted_over_all_the_frames() {
+    let count = |frames| {
+        let sheet = build(&file(Some(1)), &Metadata::default())
+            .with_colors(&Tally::Ready(Box::new(stats_of_frames(256, 4_000, frames))));
+        rows(&sheet, "颜色")[0].1.to_string()
+    };
+    assert_eq!(count(1), "256", "静止的图什么也不用多说");
+    assert_eq!(count(12), "256（12 帧合计）");
+    // 每一帧都全透明的动画：只说没有颜色，不再啰嗦帧数
+    let clear = build(&file(Some(1)), &Metadata::default())
+        .with_colors(&Tally::Ready(Box::new(stats_of_frames(0, 0, 3))));
+    assert_eq!(rows(&clear, "颜色"), [("颜色数", "没有（全透明）")]);
 }
 
 #[test]

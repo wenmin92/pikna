@@ -6,9 +6,10 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use pikna_raster::Stats;
+use pikna_raster::{Counter, Stats};
 
 use super::App;
+use crate::archive;
 use crate::jobs::Finished;
 use crate::picture::Picture;
 use crate::sheet::{self, File, Sheet, Tally};
@@ -52,7 +53,8 @@ impl Drop for SheetView {
 impl SheetView {
     fn new(id: u64, pic: Arc<Picture>, source: Option<Source>) -> Self {
         let name = source.as_ref().map(Source::label).unwrap_or_default();
-        // 压缩包里的条目不去量大小：那要把压缩包的目录读一遍，不能在界面线程上做；
+        // 压缩包里的条目这里不量：那要把压缩包的目录读一遍，不能在界面线程上做，
+        // 由 [`SheetView::look_up_size`] 放到后台去量，量到了再补上；
         // 粘贴来的图没有文件，也就没有文件大小
         let bytes = match &source {
             Some(Source::File(path)) => std::fs::metadata(path).ok().map(|m| m.len()),
@@ -91,17 +93,43 @@ impl SheetView {
         self.rebuild();
     }
 
-    /// 后台数颜色要做的事：数这张图的第一帧（动画的话就不跟着每一帧重数）。
+    /// 后台量到了来源的大小（量不到就是 `None`，“大小”一行照旧不出现）。
+    fn set_bytes(&mut self, bytes: Option<u64>) {
+        self.bytes = bytes;
+        self.rebuild();
+    }
+
+    /// 压缩包里的条目要读压缩包的目录才量得出大小：返回放到后台去做的事。
+    /// 文件的大小当场就量好了，粘贴来的图没有大小，都不需要（返回 `None`）。
+    fn look_up_size(&self) -> Option<impl FnOnce() -> Finished + Send + 'static> {
+        let source = self
+            .source
+            .clone()
+            .filter(|source| matches!(source, Source::Entry { .. }))?;
+        let id = self.id;
+        Some(move || {
+            let bytes = source.byte_len();
+            // 量的时候压缩包可能被重新打开了：用完放手，别让它在查看期间被占着删不掉、写不了
+            archive::release_idle();
+            Finished::SourceSize { id, bytes }
+        })
+    }
+
+    /// 后台数颜色要做的事：把这张图的所有帧合起来数（动画的内存预算限着总帧数，总量有限）。
     /// 面板没了就半路停手。
     fn count_colours(&self) -> impl FnOnce() -> Finished + Send + 'static {
         let (id, pic, stop) = (self.id, self.pic.clone(), self.stop.clone());
-        move || Finished::Stats {
-            id,
-            stats: pic.frames[0]
-                .pyr
-                .base()
-                .stats(|| stop.load(Ordering::Relaxed))
-                .map(Box::new),
+        move || {
+            let stopped = || stop.load(Ordering::Relaxed);
+            let mut counter = Counter::new();
+            let done = pic
+                .frames
+                .iter()
+                .all(|frame| counter.add(frame.pyr.base(), stopped));
+            Finished::Stats {
+                id,
+                stats: done.then(|| Box::new(counter.finish())),
+            }
         }
     }
 
@@ -174,6 +202,10 @@ impl App {
         {
             view.set_tally(Tally::Failed);
         }
+        if let Some(work) = view.look_up_size() {
+            // 起不了线程就算了：只是少一行大小
+            let _ = self.jobs.spawn("pikna-size", work);
+        }
         Some(view)
     }
 
@@ -183,6 +215,15 @@ impl App {
             return;
         };
         view.set_tally(stats.map_or(Tally::Failed, Tally::Ready));
+        self.request_redraw();
+    }
+
+    /// 后台量出了压缩包条目的大小：是眼下这块面板要的，就补进“文件”一组。
+    pub(super) fn on_source_size(&mut self, id: u64, bytes: Option<u64>) {
+        let Some(view) = self.sheet.as_mut().filter(|view| view.id == id) else {
+            return;
+        };
+        view.set_bytes(bytes);
         self.request_redraw();
     }
 
@@ -258,6 +299,7 @@ mod tests {
     use pikna_raster::Bitmap;
 
     use super::*;
+    use crate::archive::testkit::{build, Item, Options};
     use crate::codec::{self, Decoded};
     use crate::picture;
 
@@ -363,6 +405,73 @@ mod tests {
         );
     }
 
+    /// “文件”一组里各行的（名称，内容）。
+    fn file_rows(view: &SheetView) -> Vec<(&str, &str)> {
+        view.sheet.groups[0]
+            .rows
+            .iter()
+            .map(|r| (r.label.as_str(), r.value.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn the_size_of_an_archive_entry_is_looked_up_in_the_background_and_filled_in() {
+        let dir = std::env::temp_dir().join(format!("pikna-sheet-size-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let zip = dir.join("pack.zip");
+        let packed = build(
+            &[Item::deflated("inner/a.png", &[1u8; 4321])],
+            &Options::default(),
+        );
+        std::fs::write(&zip, packed).unwrap();
+        let pic = Arc::new(picture::blank(4, 3));
+        let entry = |name: &str| Source::Entry {
+            archive: zip.clone(),
+            name: name.into(),
+        };
+
+        let mut view = SheetView::new(5, pic.clone(), Some(entry("inner/a.png")));
+        assert_eq!(
+            file_rows(&view),
+            [("名称", "pack.zip › inner/a.png"), ("格式", "TEST 4×3")],
+            "界面线程上不去读压缩包"
+        );
+        // 后台做的事：量出来，带着面板的编号回去
+        let work = view.look_up_size().expect("压缩包里的条目要去后台量");
+        let Finished::SourceSize { id, bytes } = work() else {
+            panic!("交回来的不是大小")
+        };
+        assert_eq!(
+            (id, bytes),
+            (5, Some(4321)),
+            "解压后的大小，不是压缩包的大小"
+        );
+        view.set_bytes(bytes);
+        assert_eq!(
+            file_rows(&view),
+            [
+                ("名称", "pack.zip › inner/a.png"),
+                ("格式", "TEST 4×3"),
+                ("大小", "4.2 KB")
+            ]
+        );
+
+        // 量不到（条目不在了）：没有“大小”一行，也不出错
+        let mut gone = SheetView::new(6, pic.clone(), Some(entry("nope.png")));
+        let Finished::SourceSize { bytes, .. } = (gone.look_up_size().unwrap())() else {
+            panic!("交回来的不是大小")
+        };
+        assert_eq!(bytes, None);
+        gone.set_bytes(bytes);
+        assert_eq!(file_rows(&gone).len(), 2);
+
+        // 文件的大小当场量好，粘贴来的图没有大小：都用不着后台
+        let file = SheetView::new(1, pic.clone(), Some(Source::file(&zip)));
+        assert!(file.look_up_size().is_none());
+        assert!(SheetView::new(1, pic, None).look_up_size().is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// “颜色”一组里“颜色数”的内容；没有这一组就是 `None`。
     fn colours_row(view: &SheetView) -> Option<&str> {
         let group = view.sheet.groups.iter().find(|g| g.title == "颜色")?;
@@ -404,23 +513,67 @@ mod tests {
         assert!(stats.is_none(), "面板没了，不必数");
     }
 
-    #[test]
-    fn an_animation_is_counted_by_its_first_frame() {
+    fn animation(colours: &[u32]) -> Arc<Picture> {
         let frame = |argb: u32| codec::Frame {
             bmp: Bitmap::from_argb(2, 2, vec![argb; 4], true),
             delay: Duration::from_millis(40),
         };
-        let pic = Arc::new(Picture::from_decoded(Decoded::of(
-            vec![frame(0xFF112233), frame(0xFF445566), frame(0xFF778899)],
+        Arc::new(Picture::from_decoded(Decoded::of(
+            colours.iter().map(|&argb| frame(argb)).collect(),
             "GIF",
             None,
-        )));
-        let view = SheetView::new(1, pic, None);
+        )))
+    }
+
+    #[test]
+    fn an_animation_is_counted_over_all_of_its_frames() {
+        let view = SheetView::new(
+            1,
+            animation(&[0xFF112233, 0xFF445566, 0xFF112233, 0xFF778899]),
+            None,
+        );
         let Finished::Stats { stats, .. } = (view.count_colours())() else {
             panic!("交回来的不是颜色统计")
         };
         let stats = stats.unwrap();
-        assert_eq!((stats.colors, stats.pixels), (1, 4));
-        assert_eq!(stats.bins[0][0x11], 4, "第一帧的红");
+        assert_eq!(
+            (stats.colors, stats.pixels, stats.frames),
+            (3, 16, 4),
+            "四帧里三种颜色，第一帧与第三帧的那种只算一种"
+        );
+        assert_eq!(stats.bins[0][0x11], 8, "第一帧与第三帧的红");
+        assert_eq!(stats.bins[0][0x44], 4, "第二帧的红");
+        assert_eq!(
+            stats.bins[0][0x77], 4,
+            "最后一帧的红：只数第一帧是看不到它的"
+        );
+    }
+
+    #[test]
+    fn the_panel_of_an_animation_says_how_many_frames_it_counted() {
+        let mut view = SheetView::new(1, animation(&[0xFF112233, 0xFF445566]), None);
+        let Finished::Stats { stats, .. } = (view.count_colours())() else {
+            panic!("交回来的不是颜色统计")
+        };
+        view.set_tally(Tally::Ready(stats.unwrap()));
+        assert_eq!(colours_row(&view), Some("2（2 帧合计）"));
+        // 静止的图不带这句
+        let mut still = SheetView::new(1, Arc::new(picture::blank(4, 3)), None);
+        let Finished::Stats { stats, .. } = (still.count_colours())() else {
+            panic!("交回来的不是颜色统计")
+        };
+        still.set_tally(Tally::Ready(stats.unwrap()));
+        assert_eq!(colours_row(&still), Some("1"));
+    }
+
+    #[test]
+    fn closing_the_panel_stops_the_count_of_an_animation_too() {
+        let view = SheetView::new(1, animation(&[0xFF112233; 5]), None);
+        let work = view.count_colours();
+        drop(view);
+        let Finished::Stats { stats, .. } = work() else {
+            panic!("交回来的不是颜色统计")
+        };
+        assert!(stats.is_none(), "面板没了，不必数");
     }
 }

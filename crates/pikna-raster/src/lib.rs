@@ -20,7 +20,7 @@ pub use fx::{hue_of, Adjust, Fx};
 pub use quantize::Quantized;
 pub use resize::Filter;
 pub use rotate::{rotated_size, Extent};
-pub use stats::Stats;
+pub use stats::{Counter, Stats};
 
 use std::thread;
 
