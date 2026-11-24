@@ -164,34 +164,39 @@ impl EditOp {
     /// 新图每帧每像素约 6 字节（位图加缩放用的金字塔），做的过程中最大的那一帧还要两份中间缓冲
     /// （每像素共约 4 字节）。结果的尺寸能算准的算准；任意角度旋转按外接的最大范围（`w + h` 见方）算。
     pub fn memory_needed(self, pic: &Picture) -> u64 {
-        let area = |w: usize, h: usize| (w as u64).saturating_mul(h as u64);
         let (mut frames, mut largest) = (0u64, 0u64);
         for frame in &pic.frames {
             let base = frame.pyr.base();
-            let out = match self {
-                EditOp::Resize { w, h, .. } => area(w, h),
-                EditOp::Expand {
-                    left,
-                    top,
-                    right,
-                    bottom,
-                    ..
-                } => area(
-                    base.w.saturating_add(left).saturating_add(right),
-                    base.h.saturating_add(top).saturating_add(bottom),
-                ),
-                EditOp::Rotate { .. } => {
-                    let side = base.w.saturating_add(base.h);
-                    area(side, side)
-                }
-                _ => area(base.w, base.h),
-            };
+            let out = self.result_area(base.w, base.h);
             frames = frames.saturating_add(out);
             largest = largest.max(out);
         }
         frames
             .saturating_mul(6)
             .saturating_add(largest.saturating_mul(4))
+    }
+
+    /// 一帧 `w`×`h` 的图做完这步编辑有多少像素；任意角度旋转按外接的最大范围（`w + h` 见方）算。
+    pub fn result_area(self, w: usize, h: usize) -> u64 {
+        let area = |w: usize, h: usize| (w as u64).saturating_mul(h as u64);
+        match self {
+            EditOp::Resize { w, h, .. } => area(w, h),
+            EditOp::Expand {
+                left,
+                top,
+                right,
+                bottom,
+                ..
+            } => area(
+                w.saturating_add(left).saturating_add(right),
+                h.saturating_add(top).saturating_add(bottom),
+            ),
+            EditOp::Rotate { .. } => {
+                let side = w.saturating_add(h);
+                area(side, side)
+            }
+            _ => area(w, h),
+        }
     }
 
     /// 对整张图（每一帧）做这步编辑，得到新图。

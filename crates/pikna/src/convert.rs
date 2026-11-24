@@ -13,6 +13,7 @@ use pikna_raster::{rotated_size, Bitmap, Fill, Filter};
 use crate::codec::{self, Decoded};
 use crate::edit::{canvas_too_big, ratio_margins, EditOp, MAX_PIXELS, MAX_SIDE};
 use crate::encode::{self, Format, Options};
+use crate::memory;
 use crate::platform::trash;
 
 /// 缩放的一边怎么给。
@@ -83,16 +84,42 @@ pub fn fit_size((w, h): (usize, usize), max: usize) -> Option<(usize, usize)> {
     })
 }
 
-fn resize(bmp: &Bitmap, w: usize, h: usize, filter: Filter) -> Result<Bitmap, String> {
+/// 做一步处理时，结果的每个像素约占多少字节：新的位图 4 字节，再加缩放、模糊这类做到一半的
+/// 中间缓冲（至多一份）4 字节。
+const WORK_BYTES_PER_PIXEL: u64 = 8;
+
+/// 做这一步要多少内存（`area` 是结果的像素数）够不够：不够就说清楚，别等分配失败把整个进程带走
+/// （批量转换在后台线程里做，面板与命令行都一样）。
+fn ensure_room(area: u64, room: Option<u64>) -> Result<(), String> {
+    memory::check(
+        area.saturating_mul(WORK_BYTES_PER_PIXEL),
+        room,
+        "这一步处理",
+    )
+}
+
+fn resize(
+    bmp: &Bitmap,
+    w: usize,
+    h: usize,
+    filter: Filter,
+    room: Option<u64>,
+) -> Result<Bitmap, String> {
     if w > MAX_SIDE || h > MAX_SIDE || w * h > MAX_PIXELS {
         return Err(format!("缩放结果 {w}×{h} 太大"));
     }
+    ensure_room((w as u64) * (h as u64), room)?;
     Ok(EditOp::Resize { w, h, filter }.apply(bmp))
 }
 
 impl Step {
     /// 做这一步。拿走位图是为了让“什么也不用做”的步骤（图本来就够小的 `Fit`）不必复制一份。
     pub fn apply(&self, bmp: Bitmap) -> Result<Bitmap, String> {
+        self.apply_with(bmp, memory::available())
+    }
+
+    /// 同 [`Step::apply`]，`room` 是眼下还剩多少内存（`None` 是不知道，不设防）。
+    fn apply_with(&self, bmp: Bitmap, room: Option<u64>) -> Result<Bitmap, String> {
         match *self {
             Step::Edit(op) => {
                 if let EditOp::Crop { x, y, .. } = op {
@@ -123,15 +150,16 @@ impl Step {
                         return Err(format!("旋转后的画布 {w}×{h} 太大"));
                     }
                 }
+                ensure_room(op.result_area(bmp.w, bmp.h), room)?;
                 Ok(op.apply(&bmp))
             }
             Step::Resize { w, h, filter } => {
                 let (tw, th) = target_size((bmp.w, bmp.h), w, h);
-                resize(&bmp, tw, th, filter)
+                resize(&bmp, tw, th, filter, room)
             }
             Step::Fit { max, filter } => match fit_size((bmp.w, bmp.h), max) {
                 None => Ok(bmp),
-                Some((tw, th)) => resize(&bmp, tw, th, filter),
+                Some((tw, th)) => resize(&bmp, tw, th, filter, room),
             },
             Step::Pad { a, b, fill } => {
                 let (left, top, right, bottom) = ratio_margins((bmp.w, bmp.h), (a, b));
@@ -145,7 +173,7 @@ impl Step {
                     bottom,
                     fill,
                 })
-                .apply(bmp)
+                .apply_with(bmp, room)
             }
         }
     }
@@ -252,7 +280,7 @@ pub fn convert_decoded(
 mod tests {
     use std::path::PathBuf;
 
-    use pikna_raster::Fx;
+    use pikna_raster::{Extent, Fx};
 
     use super::*;
     use crate::meta::Metadata;
@@ -401,6 +429,60 @@ mod tests {
         assert_eq!((b.w, b.h), (5, 10));
     }
 
+    #[test]
+    fn a_step_that_needs_more_memory_than_is_left_says_so() {
+        let src = gradient(300, 300);
+        let big = Step::Resize {
+            w: Dim::Px(2000),
+            h: Dim::Px(2000),
+            filter: Filter::Nearest,
+        };
+        let grow = Step::Edit(EditOp::Expand {
+            left: 1000,
+            top: 1000,
+            right: 1000,
+            bottom: 1000,
+            fill: Fill::WHITE,
+        });
+        let spin = Step::Edit(EditOp::Rotate {
+            centi: 3000,
+            extent: Extent::Expand,
+            fill: Fill::TRANSPARENT,
+            filter: Filter::Bilinear,
+        });
+        for (name, step) in [("缩放", big), ("扩展画布", grow), ("旋转", spin)] {
+            // 眼下只剩 1 MiB：结果有几百万个像素，装不下
+            let why = step.apply_with(src.clone(), Some(1 << 20)).unwrap_err();
+            assert!(memory::is_shortage(&why), "{name}：{why}");
+            assert!(why.contains("这一步处理"), "{name}：{why}");
+            // 宽裕、或者不知道还剩多少，就照做
+            for room in [Some(1 << 30), None] {
+                assert!(
+                    step.apply_with(src.clone(), room).is_ok(),
+                    "{name} {room:?}"
+                );
+            }
+        }
+        // 什么也不用做的步骤不要内存，剩得再少也放行
+        let fit = Step::Fit {
+            max: 1000,
+            filter: Filter::Nearest,
+        };
+        assert!(fit.apply_with(src.clone(), Some(0)).is_ok());
+        let pad = Step::Pad {
+            a: 1,
+            b: 1,
+            fill: Fill::WHITE,
+        };
+        assert!(pad.apply_with(src.clone(), Some(0)).is_ok());
+        // 要补边的 `Pad` 同样受限
+        let tall = Step::Pad {
+            a: 1,
+            b: 4000,
+            fill: Fill::WHITE,
+        };
+        assert!(tall.apply_with(src, Some(1 << 10)).is_err());
+    }
     #[test]
     fn impossible_steps_are_errors_not_silent_noops() {
         let src = gradient(8, 8);
