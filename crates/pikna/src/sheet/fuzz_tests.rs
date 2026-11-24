@@ -457,6 +457,71 @@ fn metadata_parsers_survive_mutation() {
     fuzz::campaign(&samples, &check);
 }
 
+/// XMP 是 XML：词典里放着标签、实体、命名空间、字符数据段与注释的记号，还有几个坏的字符引用。
+const XML_WORDS: &[&[u8]] = &[
+    b"<",
+    b">",
+    b"</",
+    b"/>",
+    b"<?",
+    b"?>",
+    b"<!--",
+    b"-->",
+    b"<![CDATA[",
+    b"]]>",
+    b"<!DOCTYPE",
+    b"<!ENTITY",
+    b"&amp;",
+    b"&lt;",
+    b"&#x",
+    b"&#",
+    b"&#0;",
+    b"&#x110000;",
+    b"&#xD800;",
+    b"&bogus;",
+    b"&",
+    b";",
+    b"xmlns:",
+    b"xmlns=\"",
+    b"rdf:",
+    b"rdf:li",
+    b"rdf:Alt",
+    b"rdf:Bag",
+    b"rdf:Seq",
+    b"rdf:about=\"",
+    b"rdf:resource=\"",
+    b"xml:lang=\"x-default\"",
+    b"dc:title",
+    b"dc:description",
+    b"dc:creator",
+    b"dc:subject",
+    b"photoshop:",
+    b"xmp:",
+    b"tiff:",
+    b"exif:",
+    b"\"",
+    b"'",
+    b"=",
+    b" ",
+    b"\n",
+    b"\0",
+    "é".as_bytes(),
+    "中".as_bytes(),
+    "😀".as_bytes(),
+    b"\xEF\xBB\xBF",
+    b"\xC3",
+    b"\xFF\xFE",
+];
+
+#[test]
+fn xmp_survives_dictionary_mutation() {
+    let samples: Vec<Sample> = seeds()
+        .into_iter()
+        .filter(|sample| sample.name.starts_with("xmp:"))
+        .collect();
+    assert!(samples.len() >= 3, "XMP 样本太少：{}", samples.len());
+    fuzz::campaign_with_words(&samples, 1, XML_WORDS, &check);
+}
 #[test]
 fn hostile_metadata_survives_mutation() {
     // 刁难的样本动辄几百 KB，一份份检查很慢，变异默认只取 1/8；想挖深用 PIKNA_FUZZ_THIN=1

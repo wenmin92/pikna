@@ -156,6 +156,29 @@ pub struct Job {
     pub jobs: Option<usize>,
 }
 
+impl Job {
+    /// 每个文件都要做的处理与编码参数。
+    fn request(&self) -> Request {
+        Request {
+            steps: self.steps.clone(),
+            options: Options {
+                jpeg_quality: self.quality,
+                jpeg_sampling: self.sampling,
+                jpeg_progressive: self.progressive,
+                jpeg_max_bytes: self.max_bytes,
+                comment: self.comment.clone(),
+                colors: self.colors,
+                dither: self.dither,
+                png_level: self.png_level,
+                ..Options::default()
+            },
+            keep_meta: !self.strip,
+            // 命令行是脚本用法：--overwrite 就是直接覆盖
+            recycle_old: false,
+        }
+    }
+}
+
 fn number(name: &str, text: &str, lo: f64, hi: f64) -> Result<f64, String> {
     let v: f64 = text
         .trim()
@@ -561,12 +584,13 @@ fn wildcard_match(pattern: &str, name: &str) -> bool {
     // 最近一个 `*` 的位置，以及它当前吞到了名字的哪里
     let mut star: Option<(usize, usize)> = None;
     while ni < n.len() {
-        if pi < p.len() && (p[pi] == '?' || p[pi] == n[ni]) {
-            pi += 1;
-            ni += 1;
-        } else if pi < p.len() && p[pi] == '*' {
+        // `*` 先于逐字比较：名字里本来就有 `*`（Linux、macOS 的文件名允许）时，模式里的 `*` 仍是通配
+        if pi < p.len() && p[pi] == '*' {
             star = Some((pi, ni));
             pi += 1;
+        } else if pi < p.len() && (p[pi] == '?' || p[pi] == n[ni]) {
+            pi += 1;
+            ni += 1;
         } else if let Some((sp, sn)) = star {
             pi = sp + 1;
             ni = sn + 1;
@@ -707,23 +731,7 @@ fn convert_all(job: &Job) -> i32 {
         target: job.target.clone(),
         format: job.format,
         conflict: job.conflict,
-        request: Request {
-            steps: job.steps.clone(),
-            options: Options {
-                jpeg_quality: job.quality,
-                jpeg_sampling: job.sampling,
-                jpeg_progressive: job.progressive,
-                jpeg_max_bytes: job.max_bytes,
-                comment: job.comment.clone(),
-                colors: job.colors,
-                dither: job.dither,
-                png_level: job.png_level,
-                ..Options::default()
-            },
-            keep_meta: !job.strip,
-            // 命令行是脚本用法：--overwrite 就是直接覆盖
-            recycle_old: false,
-        },
+        request: job.request(),
         pool: Pool {
             workers: job.jobs.unwrap_or_else(batch::default_workers),
             gentle: false,
@@ -867,5 +875,7 @@ pub fn run(args: &[OsString]) -> Option<i32> {
     })
 }
 
+#[cfg(test)]
+mod fuzz_tests;
 #[cfg(test)]
 mod tests;

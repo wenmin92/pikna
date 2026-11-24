@@ -504,4 +504,6 @@ pub fn write_atomically(path: &Path, text: &str) -> io::Result<()> {
 }
 
 #[cfg(test)]
+mod fuzz_tests;
+#[cfg(test)]
 mod tests;
