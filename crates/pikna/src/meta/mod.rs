@@ -120,6 +120,111 @@ pub(crate) mod testkit {
         p[36..40].copy_from_slice(b"acsp");
         p
     }
+
+    /// 几份 XMP 数据包：Lightroom 那样规整的；前缀乱取、带 CDATA、实体、注释与单引号属性的；
+    /// 漏写了命名空间声明的残缺片段。
+    pub fn xmp_packets() -> Vec<(&'static str, Vec<u8>)> {
+        const LIGHTROOM: &str = r#"<?xpacket begin="﻿" id="W5M0MpCehiHzreSzNTczkc9d"?>
+<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="Adobe XMP Core 7.0-c000">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about=""
+    xmlns:xmp="http://ns.adobe.com/xap/1.0/"
+    xmlns:dc="http://purl.org/dc/elements/1.1/"
+    xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/"
+    xmlns:exif="http://ns.adobe.com/exif/1.0/"
+    xmlns:Iptc4xmpCore="http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/"
+    xmp:Rating="4" xmp:Label="Blue" xmp:CreatorTool="Adobe Lightroom Classic 13.0"
+    xmp:CreateDate="2024-05-01T12:30:00+08:00"
+    photoshop:City="Qingdao" photoshop:State="Shandong" photoshop:Country="China"
+    photoshop:DateCreated="2024-05-01T12:30:00">
+   <dc:title><rdf:Alt><rdf:li xml:lang="x-default">栈桥 &amp; 落日</rdf:li><rdf:li xml:lang="en">Pier</rdf:li></rdf:Alt></dc:title>
+   <dc:description><rdf:Alt><rdf:li xml:lang="x-default">黄昏时分的栈桥</rdf:li></rdf:Alt></dc:description>
+   <dc:creator><rdf:Seq><rdf:li>张三</rdf:li><rdf:li>李四</rdf:li></rdf:Seq></dc:creator>
+   <dc:rights><rdf:Alt><rdf:li xml:lang="x-default">&#169; 2024 张三</rdf:li></rdf:Alt></dc:rights>
+   <dc:subject><rdf:Bag><rdf:li>sunset</rdf:li><rdf:li>pier</rdf:li></rdf:Bag></dc:subject>
+   <Iptc4xmpCore:Location>栈桥</Iptc4xmpCore:Location>
+  </rdf:Description>
+ </rdf:RDF>
+</x:xmpmeta>
+<?xpacket end="w"?>"#;
+        const ODD: &str = r#"<?xml version='1.0'?><!DOCTYPE x [<!ENTITY e "x">]>
+<!-- 注释里的 <dc:title>不算</dc:title> -->
+<x:xmpmeta xmlns:x='adobe:ns:meta/'><rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'>
+<rdf:Description xmlns:d='http://purl.org/dc/elements/1.1/' xmlns:p='http://ns.adobe.com/photoshop/1.0/'
+ xmlns:a='http://ns.adobe.com/xap/1.0/' a:Rating='-1' p:City='A &lt; B &#x4e2d;&#38;&bogus; C'>
+<d:title>x<![CDATA[ <raw> & ]]>y</d:title>
+<d:creator><rdf:Seq><rdf:li/><rdf:li>  </rdf:li><rdf:li>名字</rdf:li></rdf:Seq></d:creator>
+<d:subject><rdf:Bag><rdf:li rdf:parseType='Resource'><d:x>嵌套</d:x></rdf:li></rdf:Bag></d:subject>
+</rdf:Description></rdf:RDF></x:xmpmeta>"#;
+        const FRAGMENT: &str = r#"<rdf:Description xmp:Rating="9" photoshop:Country="Nowhere"><dc:title>no namespaces
+<dc:creator><rdf:Seq><rdf:li>A</rdf:li></rdf:Seq></dc:creator><dc:subject>"#;
+        vec![
+            ("lightroom", LIGHTROOM.as_bytes().to_vec()),
+            ("odd", ODD.as_bytes().to_vec()),
+            ("fragment", FRAGMENT.as_bytes().to_vec()),
+        ]
+    }
+
+    /// 一个 IPTC 数据集：0x1C、记录、编号、长度（两字节）、值。
+    fn dataset(record: u8, number: u8, value: &[u8]) -> Vec<u8> {
+        let mut v = vec![0x1C, record, number];
+        v.extend((value.len() as u16).to_be_bytes());
+        v.extend(value);
+        v
+    }
+
+    /// 几份 IPTC-IIM：声明了 UTF-8 的；长度用扩展写法的；没声明字符集、带 Latin-1 字节的老式写法。
+    pub fn iptc_streams() -> Vec<(&'static str, Vec<u8>)> {
+        let text = |number: u8, s: &str| dataset(2, number, s.as_bytes());
+        let utf8 = [
+            dataset(1, 90, b"\x1b%G"),
+            text(5, "外滩"),
+            text(105, "黄昏"),
+            text(120, "游轮刚刚驶过"),
+            text(80, "张三"),
+            text(80, "李四"),
+            text(25, "上海"),
+            text(25, "夜景"),
+            text(90, "上海"),
+            text(92, "外滩"),
+            text(95, "上海市"),
+            text(101, "中国"),
+            text(110, "Pikna 图库"),
+            text(115, "自己拍的"),
+            text(116, "© 2024 张三"),
+            text(55, "20240501"),
+            text(60, "123456+0800"),
+        ]
+        .concat();
+        // 长度用扩展写法：最高位为 1，低 15 位是“长度占几个字节”
+        let mut extended = vec![0x1C, 2, 120, 0x80, 0x02, 0x00, 0x05];
+        extended.extend(b"hello");
+        extended.extend(dataset(2, 5, b"after"));
+        let latin1 = [
+            dataset(2, 5, b"Caf\xE9"),
+            dataset(2, 80, b"Fran\xE7ois"),
+            vec![0, 0, 0],
+        ]
+        .concat();
+        vec![("utf8", utf8), ("extended", extended), ("latin1", latin1)]
+    }
+
+    /// Photoshop 图像资源（`8BIM` 块）：先有一个别的资源，再有装着 `iptc` 的 0x0404 号资源。
+    pub fn photoshop_resources(iptc: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for (id, data) in [(0x03EDu16, &[0u8; 16][..]), (0x0404, iptc)] {
+            out.extend(b"8BIM");
+            out.extend(id.to_be_bytes());
+            // 资源名是个 Pascal 字符串，连长度字节凑成偶数：空名字占两个字节
+            out.extend([0, 0]);
+            out.extend((data.len() as u32).to_be_bytes());
+            out.extend(data);
+            if data.len() % 2 == 1 {
+                out.push(0);
+            }
+        }
+        out
+    }
 }
 
 #[cfg(test)]

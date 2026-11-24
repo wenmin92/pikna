@@ -12,6 +12,8 @@ mod edit;
 mod encode;
 mod external;
 mod folder;
+#[cfg(test)]
+mod fuzz;
 mod guard;
 mod instance;
 mod jobs;

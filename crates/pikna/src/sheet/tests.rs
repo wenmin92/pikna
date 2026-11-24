@@ -105,6 +105,27 @@ fn embedded_text_gets_its_own_group_even_without_exif() {
 }
 
 #[test]
+fn control_characters_never_reach_the_rows() {
+    let meta = Metadata {
+        notes: vec![
+            // NUL 与响铃去掉，制表符变空格，回车随换行去掉，换行留着，首尾的空白不要
+            ("Ti\0tle".into(), "a\0b\x07c\td\r\ne\nf  ".into()),
+            // 去掉之后名称或内容什么也不剩的，整行不要
+            ("\0\0".into(), "名称是空的".into()),
+            ("空的".into(), "\0 \0".into()),
+            // 名称只占一行
+            ("a\nb".into(), "x".into()),
+        ],
+        ..Metadata::default()
+    };
+    let sheet = build(&file(Some(1)), &meta);
+    assert_eq!(
+        rows(&sheet, "文字"),
+        [("Title", "abc d\ne\nf"), ("a b", "x")]
+    );
+}
+
+#[test]
 fn the_colour_profile_line_tells_what_happened_to_it() {
     let line = |meta: Metadata| {
         rows(&build(&file(Some(1)), &meta), "文件")

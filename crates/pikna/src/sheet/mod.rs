@@ -6,6 +6,8 @@
 
 mod exif;
 #[cfg(test)]
+pub(crate) mod fuzz_tests;
+#[cfg(test)]
 mod tests;
 
 use pikna_raster::Stats;
@@ -47,15 +49,31 @@ impl Group {
         }
     }
 
-    /// 有内容才加一行。
+    /// 有内容才加一行。文字先过 [`plain`]：各处解析出来的字符串，到这里一律规规矩矩。
     fn add(&mut self, label: &str, value: Option<String>) {
-        if let Some(value) = value.filter(|v| !v.is_empty()) {
-            self.rows.push(Row {
-                label: label.into(),
-                value,
-            });
+        let label = plain(label).replace('\n', " ");
+        let Some(value) = value.map(|v| plain(&v)) else {
+            return;
+        };
+        if !label.is_empty() && !value.is_empty() {
+            self.rows.push(Row { label, value });
         }
     }
+}
+
+/// 给人看的文字：文件里取出的字符串常带着填充的 NUL、乱码里的控制字符，对人没有意义，去掉；
+/// 制表符当空格；换行留着（说明与提示词常常有好几行），回车随之去掉；首尾的空白不要。
+fn plain(text: &str) -> String {
+    let cleaned: String = text
+        .chars()
+        .filter_map(|c| match c {
+            '\n' => Some('\n'),
+            '\t' => Some(' '),
+            c if c.is_control() => None,
+            c => Some(c),
+        })
+        .collect();
+    cleaned.trim().to_owned()
 }
 
 /// 整份清单。

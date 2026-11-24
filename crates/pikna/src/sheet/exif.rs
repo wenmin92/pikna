@@ -495,4 +495,4 @@ fn clean(s: String) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

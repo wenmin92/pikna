@@ -121,7 +121,7 @@ const IPTC_STREAM: [u8; 8] = [0x1C, 2, 5, 0, 3, b'S', b'e', b'a'];
 
 /// 摄影师导出的那种 TIFF：2×1 的灰度像素，外加相机、曝光、GPS、XMP、IPTC。
 /// 结构性的标签（尺寸、压缩、条带位置）与厂商的 MakerNote 也在，用来看它们有没有被带走。
-fn photo(little: bool, orientation: u16) -> Vec<u8> {
+pub(crate) fn photo(little: bool, orientation: u16) -> Vec<u8> {
     let mut d = Doc::new(little);
     let pixels = d.buf.len() as u32;
     d.buf.extend([0x80, 0x40]);

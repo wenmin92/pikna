@@ -11,7 +11,7 @@ use super::{unit, RawEntry, Reader, ENTRY, EXIF_IFD, GPS_IFD, LONG};
 use crate::meta::{iptc, MAX_IPTC_BYTES, MAX_XMP_BYTES};
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// 主表里值得带走的：描述性的，与像素怎么排布无关。分辨率（DPI）不在其内：编码器常塞个占位的值，说明不了什么。
 const KEEP: [u16; 16] = [

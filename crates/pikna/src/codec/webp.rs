@@ -11,6 +11,9 @@ use crate::meta::{Metadata, MAX_XMP_BYTES};
 
 pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
     let mut dec = WebPDecoder::new(Cursor::new(data)).map_err(fail("WebP"))?;
+    // 取 ICC、EXIF、XMP 时解码器按块头里写的大小先要一整块内存，再去读：块头被改成 4 GiB 就真的要 4 GiB。
+    // 块不可能比文件还大，用文件的大小当上限
+    dec.set_memory_limit(data.len());
     let (w, h) = dec.dimensions();
     let (w, h) = (w as usize, h as usize);
     check_size(w, h)?;

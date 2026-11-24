@@ -118,9 +118,9 @@ fn titles(groups: &[Group]) -> Vec<&str> {
     groups.iter().map(|g| g.title).collect()
 }
 
-#[test]
-fn a_phone_photo_reads_like_a_camera_screen() {
-    let data = exif(
+/// 一张手机拍的照片的 EXIF：机型、曝光、镜头、GPS 都有。
+pub(in crate::sheet) fn phone_photo() -> Vec<u8> {
+    exif(
         vec![
             ascii(MAKE, "Apple"),
             ascii(MODEL, "iPhone 15 Pro"),
@@ -155,7 +155,12 @@ fn a_phone_photo_reads_like_a_camera_screen() {
             rationals(GPS_TIME, &[(8, 1), (30, 1), (15, 1)]),
             ascii(GPS_DATE, "2024:05:01"),
         ],
-    );
+    )
+}
+
+#[test]
+fn a_phone_photo_reads_like_a_camera_screen() {
+    let data = phone_photo();
     let g = exif_only(&data);
     assert_eq!(titles(&g), ["相机", "拍摄", "位置"]);
     assert_eq!(

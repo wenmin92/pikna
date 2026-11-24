@@ -6,6 +6,8 @@
 //! 三种解码方式：ZIP 的条目各自独立，直接跳过去读；RAR 带固实状态，解码器全进程共用一个，放在 [`rar`]；
 //! 7z 与压缩过的 TAR 是“流里的一段”，用 [`seq`] 里的游标顺着解。
 
+#[cfg(test)]
+mod fuzz_tests;
 mod names;
 #[cfg(feature = "rar")]
 mod rar;

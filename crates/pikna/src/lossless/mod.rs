@@ -21,6 +21,8 @@ mod write;
 mod xform;
 
 #[cfg(test)]
+mod fuzz_tests;
+#[cfg(test)]
 mod tests;
 
 pub use dihedral::Orient;
