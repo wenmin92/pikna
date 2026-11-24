@@ -1,7 +1,8 @@
 //! EXIF 的 TIFF 数据：读方向标签（JPEG / PNG / WebP 共用），以及整理出能随图带走的那一份。
-//! 把整张表读出来给人看是 [`tags`] 的事；TIFF 文件自己的元数据散在整个文件里，
-//! 由 `tiff_file` 搬成这样一小份。
+//! 把整张表读出来给人看是 [`tags`] 的事（相机厂商私有的 MakerNote 那一块由 [`maker`] 认版式）；
+//! TIFF 文件自己的元数据散在整个文件里，由 `tiff_file` 搬成这样一小份。
 
+pub mod maker;
 pub mod tags;
 #[cfg(feature = "tiff")]
 pub mod tiff_file;
@@ -13,9 +14,10 @@ pub fn tiff_data(exif: &[u8]) -> &[u8] {
 
 /// 方向标签。
 const ORIENTATION: u16 = 0x0112;
-/// TIFF 字段类型：16 位与 32 位无符号整数。
+/// TIFF 字段类型：16 位与 32 位无符号整数，以及 IFD（值是子表的偏移，Olympus 的 MakerNote 用它）。
 const SHORT: u16 = 3;
 const LONG: u16 = 4;
+const IFD: u16 = 13;
 /// IFD 里每个条目占的字节数：标签、类型、个数、值（或值的偏移）。
 const ENTRY: usize = 12;
 /// 每张表最多读多少个条目：相机的主表一般几十个，别把畸形的计数当真。
@@ -25,6 +27,9 @@ const MAX_ENTRIES: usize = 256;
 struct Reader<'a> {
     data: &'a [u8],
     little: bool,
+    /// 放不进条目的值，条目里存的偏移要加上这个数才是它在 `data` 里的位置。
+    /// 一般是 0；MakerNote 随图被别的软件挪过位置、里面存的还是原来的偏移时，由 [`maker`] 设置。
+    shift: i64,
 }
 
 impl<'a> Reader<'a> {
@@ -34,7 +39,16 @@ impl<'a> Reader<'a> {
             b"MM" => false,
             _ => return None,
         };
-        Some(Self { data, little })
+        Some(Self::order(data, little))
+    }
+
+    /// 字节序已经知道的数据（没有 TIFF 头）。
+    fn order(data: &'a [u8], little: bool) -> Self {
+        Self {
+            data,
+            little,
+            shift: 0,
+        }
     }
 
     fn u16(&self, at: usize) -> Option<u16> {
@@ -105,18 +119,26 @@ impl<'a> Reader<'a> {
         let at = if size <= 4 {
             entry + 8
         } else {
-            self.u32(entry + 8)? as usize
+            let offset = i64::from(self.u32(entry + 8)?).checked_add(self.shift)?;
+            usize::try_from(offset).ok()?
         };
         let value = self.data.get(at..at.checked_add(size)?)?;
-        Some(RawEntry { tag, kind, value })
+        Some(RawEntry {
+            tag,
+            kind,
+            value,
+            at,
+        })
     }
 }
 
-/// 一个条目：标签、类型，和值的原始字节（按数据的字节序，没有换算；个数是字节数除以类型的宽度）。
+/// 一个条目：标签、类型，和值的原始字节（按数据的字节序，没有换算；个数是字节数除以类型的宽度），
+/// 以及这些字节在数据里的位置。
 struct RawEntry<'a> {
     tag: u16,
     kind: u16,
     value: &'a [u8],
+    at: usize,
 }
 
 /// 字段类型的单个元素占几个字节；不认识的类型（EXIF 里用不到的 FLOAT、DOUBLE 等）是 `None`。
@@ -126,8 +148,8 @@ fn unit(kind: u16) -> Option<usize> {
         1 | 2 | 7 => 1,
         // SHORT、SSHORT
         3 | 8 => 2,
-        // LONG、SLONG
-        4 | 9 => 4,
+        // LONG、SLONG、IFD
+        LONG | 9 | IFD => 4,
         // RATIONAL、SRATIONAL
         5 | 10 => 8,
         _ => return None,

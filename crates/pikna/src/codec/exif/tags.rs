@@ -1,12 +1,18 @@
 //! 把 EXIF 读成“标签 → 值”的表：给“详细信息”面板看，不改动数据。
 //!
-//! 只读三张表：主表（相机、软件、版权……）、Exif 子表（曝光、镜头……）、GPS 子表。
+//! 读三张表：主表（相机、软件、版权……）、Exif 子表（曝光、镜头……）、GPS 子表，
+//! 外加相机厂商私有的 MakerNote（认得出版式的才读，见 [`super::maker`]）。
 //! 数据来自外部文件，要容忍任何畸形：越界的偏移、荒唐的个数、绕圈的链接一律当作没有，不能 panic。
 
+use super::maker::{self, Note};
 use super::{tiff_data, Reader, EXIF_IFD, GPS_IFD};
 
-/// 一个值最多多少字节：更大的（厂商私有的 MakerNote、缩略图）不是给人看的，不读。
+/// 一个值最多多少字节：更大的（缩略图、整块的 MakerNote 本身）不是给人看的，不读；
+/// MakerNote 里的内容另有读法。
 pub(super) const MAX_VALUE_BYTES: usize = 4096;
+
+/// 主表里的相机厂商：没有前缀的 MakerNote 靠它认牌子。
+const MAKE: u16 = 0x010F;
 
 /// 一个值。
 #[derive(Clone, Debug, PartialEq)]
@@ -60,12 +66,14 @@ impl Ifd {
     }
 }
 
-/// EXIF 里的三张表。
+/// EXIF 里的三张表，和认得出的 MakerNote。
 #[derive(Default, Debug)]
 pub struct Tags {
     pub main: Ifd,
     pub exif: Ifd,
     pub gps: Ifd,
+    /// 相机厂商私有的那一块；没有、版式不认得或者读不出来就是 `None`。
+    pub maker: Option<Note>,
     /// 数据的字节序：UNICODE 的用户注释按它读。
     pub little: bool,
 }
@@ -81,16 +89,43 @@ pub fn parse(exif: &[u8]) -> Option<Tags> {
         main.number(tag)
             .map_or_else(Ifd::default, |at| r.ifd(at as usize))
     };
+    let maker = main
+        .number(EXIF_IFD)
+        .and_then(|at| maker::read(&r, at as usize, main.text(MAKE)));
     Some(Tags {
         exif: sub(EXIF_IFD),
         gps: sub(GPS_IFD),
+        maker,
         little: r.little,
         main,
     })
 }
 
+/// ASCII 类型的字段里，实际放的多半是 UTF-8，也常有按 Windows-1252 写的西欧文字
+/// （版权符号 `©` 是 0xA9）：合法的 UTF-8 照原样，否则逐字节按 Windows-1252 读。
+fn decode_text(bytes: &[u8]) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => text.to_string(),
+        Err(_) => bytes.iter().map(|&b| windows_1252(b)).collect(),
+    }
+}
+
+/// Windows-1252 的一个字节：0x80–0x9F 是标点与几个带符号的字母，其余同 Latin-1；
+/// 没有定义的 5 个读成 U+FFFD。
+fn windows_1252(b: u8) -> char {
+    const HIGH: [char; 32] = [
+        '€', '\u{FFFD}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{FFFD}', 'Ž',
+        '\u{FFFD}', '\u{FFFD}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ',
+        '\u{FFFD}', 'ž', 'Ÿ',
+    ];
+    match b {
+        0x80..=0x9F => HIGH[usize::from(b - 0x80)],
+        _ => char::from(b),
+    }
+}
+
 impl Reader<'_> {
-    fn ifd(&self, at: usize) -> Ifd {
+    pub(super) fn ifd(&self, at: usize) -> Ifd {
         Ifd(self
             .positions(at)
             .filter_map(|entry| self.entry_value(entry))
@@ -111,12 +146,13 @@ impl Reader<'_> {
         match kind {
             2 => {
                 let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
-                Value::Text(String::from_utf8_lossy(&raw[..end]).trim().to_string())
+                Value::Text(decode_text(&raw[..end]).trim().to_string())
             }
             1 | 7 => Value::Bytes(raw.to_vec()),
             3 => numbers(2, &|b| f64::from(self.from2(b))),
             8 => numbers(2, &|b| f64::from(self.from2(b) as i16)),
-            4 => numbers(4, &|b| f64::from(self.from4(b))),
+            // 13 是 IFD（子表的偏移），当 LONG 读
+            4 | 13 => numbers(4, &|b| f64::from(self.from4(b))),
             9 => numbers(4, &|b| f64::from(self.from4(b) as i32)),
             5 => numbers(8, &|b| {
                 ratio(
@@ -347,13 +383,22 @@ mod tests {
             &[
                 (0x0100, 2, 13, b"  Nikon \0xyz\0"),
                 (0x0101, 2, 1, b"\0"),
-                // 不是合法的 UTF-8：坏字节被替换，不丢整个值
+                // 不是合法的 UTF-8：按 Windows-1252 读，不丢整个值
                 (0x0102, 2, 6, b"ab\xFFcd\0"),
+                (0x0103, 2, 14, b"\xA9 2010 Ren\xE9\x92s\0"),
+                (0x0104, 2, 7, b"\x81\x8D\x8F\x90\x9D\x80\0"),
+                (0x0105, 2, 7, "©é\u{4E2D}".as_bytes()),
             ],
         );
         let t = parse(&data).unwrap();
         assert_eq!(t.main.text(0x0100), Some("Nikon"));
         assert_eq!(t.main.text(0x0101), None, "空字符串不算有");
-        assert_eq!(t.main.text(0x0102), Some("ab\u{FFFD}cd"));
+        assert_eq!(t.main.text(0x0102), Some("abÿcd"));
+        assert_eq!(t.main.text(0x0103), Some("© 2010 René’s"));
+        assert_eq!(
+            t.main.text(0x0104),
+            Some("\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}€")
+        );
+        assert_eq!(t.main.text(0x0105), Some("©é中"));
     }
 }

@@ -1,11 +1,14 @@
 //! 把 EXIF 整理成给人看的清单：只挑常用的标签，枚举值翻成中文，数值带上单位。
-//! 不认识的标签与厂商私有的 MakerNote 一概不列。
+//! 不认识的标签一概不列；厂商私有的 MakerNote 只认几个牌子的几样（见 [`maker`]）。
 //!
 //! 标题、作者、关键词、拍摄时间这类字段 EXIF、IPTC、XMP 里都可能有，一个字段只列一次，
 //! 按 MWG（元数据工作组）读取时的次序取舍：描述、作者、版权、拍摄时间是 EXIF、IPTC、XMP；
 //! 关键词是 IPTC、XMP；标题与拍摄地没有三方的规矩，XMP 优先。前面的没有才轮到后面的。
+//! 镜头、机身序号、机主这几样，EXIF 没写才用 MakerNote 里的。
 
-use super::Group;
+mod maker;
+
+use super::{thousands, Group};
 use crate::codec::exif::tags::{self, Ifd};
 use crate::meta::Descriptive;
 
@@ -97,12 +100,26 @@ pub fn groups(raw: &[u8], xmp: &Descriptive, iptc: &Descriptive) -> Vec<Group> {
     let t = tags::parse(raw).unwrap_or_default();
     let (main, sub, gps) = (&t.main, &t.exif, &t.gps);
     let own = |s: Option<&str>| s.map(str::to_string);
+    let note = t
+        .maker
+        .as_ref()
+        .map(|n| maker::facts(n, main.text(MODEL)))
+        .unwrap_or_default();
 
     let mut camera = Group::new("相机");
     camera.add("机型", name_of(main.text(MAKE), main.text(MODEL)));
-    camera.add("镜头", name_of(sub.text(LENS_MAKE), sub.text(LENS_MODEL)));
-    camera.add("机身序号", own(sub.text(BODY_SERIAL)));
-    camera.add("机主", own(sub.text(OWNER)));
+    camera.add(
+        "镜头",
+        name_of(sub.text(LENS_MAKE), sub.text(LENS_MODEL)).or(note.lens),
+    );
+    camera.add("机身序号", own(sub.text(BODY_SERIAL)).or(note.serial));
+    camera.add(
+        "快门次数",
+        note.shutter_count
+            .map(|n| format!("{} 次", thousands(n.into()))),
+    );
+    camera.add("机主", own(sub.text(OWNER)).or(note.owner));
+    camera.add("固件", note.firmware);
     camera.add("软件", first([main.text(SOFTWARE), xmp.tool.as_deref()]));
     camera.add("修改时间", main.text(MODIFIED).and_then(date));
 
@@ -152,6 +169,9 @@ pub fn groups(raw: &[u8], xmp: &Descriptive, iptc: &Descriptive) -> Vec<Group> {
     shot.add("饱和度", pick(sub, SATURATION, LEVELS));
     shot.add("锐度", pick(sub, SHARPNESS, SHARPNESSES));
     shot.add("色彩空间", pick(sub, COLOR_SPACE, COLOR_SPACES));
+    shot.add("对焦模式", note.focus);
+    shot.add("画质", note.quality);
+    shot.add("照片风格", note.style);
 
     let mut place = Group::new("位置");
     place.add("地点", place_name(xmp, iptc));
