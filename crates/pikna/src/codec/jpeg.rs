@@ -75,6 +75,22 @@ fn iptc_stream(data: &[u8]) -> Option<Vec<u8>> {
         .map(<[u8]>::to_vec)
 }
 
+/// 一个字节至多装下多少个像素：JPEG 每个 8×8 的块至少要 1 位（直流系数），也就是 512 个像素；
+/// 这里放宽一倍。头里写的尺寸比数据多出这么多，只能是头坏了（见 [`check_plausible`]）。
+pub(super) const MAX_PIXELS_PER_BYTE: usize = 1024;
+
+/// 头里声称的尺寸得和数据量对得上。位数据被截掉一截，解码器会照头里的尺寸把缺的部分填成灰色
+/// ——头本身坏了（几个字节的位翻转就够）就成了几百 MiB、几秒钟的“灰图”，所以数据少到不可能的，
+/// 一开始就说文件坏了。被截断的真文件不受影响：它头里的尺寸是对的，已有的数据足够多。
+fn check_plausible(w: usize, h: usize, bytes: usize) -> Result<(), Error> {
+    if w.saturating_mul(h) / MAX_PIXELS_PER_BYTE > bytes {
+        return Err(Error::Failed(format!(
+            "JPEG: 文件已损坏（头里写着 {w}×{h}，整个文件却只有 {bytes} 字节）"
+        )));
+    }
+    Ok(())
+}
+
 /// 解码 JPEG，不做方向校正。
 pub fn decode_unrotated(data: &[u8]) -> Result<Unrotated, Error> {
     // 有的编码器把子采样的基线 JPEG 写成“每个分量一个扫描”，zune-jpeg 解这种文件会把颜色错位：
@@ -90,6 +106,7 @@ pub fn decode_unrotated(data: &[u8]) -> Result<Unrotated, Error> {
         .ok_or_else(|| Error::Failed("JPEG: 缺少头信息".into()))?;
     let (w, h) = (info.width as usize, info.height as usize);
     check_size(w, h)?;
+    check_plausible(w, h, data.len())?;
     let pixels = dec.decode().map_err(fail_debug("JPEG"))?;
     let cs = dec
         .output_colorspace()

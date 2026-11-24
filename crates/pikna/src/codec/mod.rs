@@ -556,6 +556,7 @@ pub(crate) fn jpeg_with_orientation(jpeg: &[u8], orientation: u16) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::encode::{self, Format, Options, Sampling};
 
     fn one(d: Decoded) -> Bitmap {
         assert_eq!(d.frames.len(), 1);
@@ -628,6 +629,81 @@ mod tests {
         assert!(check_size_within(640, 480, Some(64 << 20)).is_ok());
     }
 
+    /// 把 JPEG 里 SOF 段声称的宽高改掉（逐段走，不会撞上别的段里碰巧出现的 FF Cx）。
+    fn with_declared_size(jpeg: &[u8], w: u16, h: u16) -> Vec<u8> {
+        let mut out = jpeg.to_vec();
+        let mut at = 2;
+        while at + 4 <= out.len() {
+            let marker = out[at + 1];
+            if matches!(marker, 0xC0..=0xC2) {
+                out[at + 5..at + 7].copy_from_slice(&h.to_be_bytes());
+                out[at + 7..at + 9].copy_from_slice(&w.to_be_bytes());
+                return out;
+            }
+            at += 2 + usize::from(u16::from_be_bytes([out[at + 2], out[at + 3]]));
+        }
+        panic!("没找到 SOF 段");
+    }
+
+    #[test]
+    fn a_jpeg_claiming_far_more_pixels_than_its_data_could_hold_is_refused_cheaply() {
+        for name in ["gradient.jpg", "gradient-prog.jpg"] {
+            let plain: &[u8] = match name {
+                "gradient.jpg" => include_bytes!("../../tests/fixtures/gradient.jpg"),
+                _ => include_bytes!("../../tests/fixtures/gradient-prog.jpg"),
+            };
+            // 几百字节的文件声称有 2.56 亿像素（尺寸本身在上限之内）：还没分配就该拒绝
+            let patched = with_declared_size(plain, 16_000, 16_000);
+            let (outcome, peak) = crate::fuzz::measure(|| decode(&patched));
+            assert!(
+                matches!(&outcome, Err(Error::Failed(why)) if why.contains("损坏")),
+                "{name}：{:?}",
+                outcome.map(|d| d.frames.len())
+            );
+            assert!(
+                peak < 32 << 20,
+                "{name}：拒绝它不该分配大块内存，实际 {peak}"
+            );
+        }
+    }
+
+    #[test]
+    fn jpegs_that_compress_extremely_well_are_not_mistaken_for_corrupt_ones() {
+        // 纯色图是 JPEG 能压到的极限（每个块只剩直流系数与块尾标记）；比这更小的真文件不存在
+        let flat = |w: usize, h: usize| Bitmap::from_argb(w, h, vec![0xFFFF_FFFF; w * h], true);
+        for (w, h) in [(2048, 2048), (4096, 64), (64, 4096), (8, 8)] {
+            for (sampling, progressive) in [
+                (Sampling::Quarter, false),
+                (Sampling::Quarter, true),
+                (Sampling::Full, false),
+            ] {
+                let bmp = flat(w, h);
+                let bytes = encode::encode(
+                    &[encode::Frame {
+                        bmp: &bmp,
+                        delay: std::time::Duration::ZERO,
+                    }],
+                    Format::Jpeg,
+                    &Options {
+                        jpeg_quality: 50,
+                        jpeg_sampling: sampling,
+                        jpeg_progressive: progressive,
+                        ..Options::default()
+                    },
+                )
+                .unwrap();
+                assert!(
+                    w * h / bytes.len() < jpeg::MAX_PIXELS_PER_BYTE / 2,
+                    "{w}×{h} {sampling:?}：{} 字节，已经压到比预想还小",
+                    bytes.len()
+                );
+                let b = one(decode(&bytes).unwrap_or_else(|e| {
+                    panic!("{w}×{h} {sampling:?} progressive={progressive}：{e:?}")
+                }));
+                assert_eq!((b.w, b.h), (w, h));
+            }
+        }
+    }
     #[test]
     fn rejects_unknown_and_truncated() {
         assert!(matches!(decode(b"not an image"), Err(Error::Unrecognized)));
