@@ -12,7 +12,10 @@
 //! - `PIKNA_FUZZ_FIRST`：从第几轮起（默认 0），接着上一次没跑过的轮次往下挖；
 //! - `PIKNA_FUZZ_THIN`：变异只取 1/N（默认 1，即全量；个别测试的默认值更大，见 [`campaign_thinned`]）；
 //! - `PIKNA_FUZZ_CORPUS`：一个放着真实文件的目录，里面的文件也当样本（各处只取自己认得的那几种）；
-//! - `PIKNA_FUZZ_PEAK_MIB`：一次检查里内存峰值的上限，单位 MiB（默认见 [`PEAK_MIB`]）；
+//! - `PIKNA_FUZZ_PEAK_MIB`：一次检查里内存峰值的上限，单位 MiB（默认见 [`PEAK_MIB`]）；这是分配器的账：
+//!   `vec![0; n]` 声称要多大就记多大，哪怕操作系统要到真正写入时才给；
+//! - `PIKNA_FUZZ_RSS`：MiB 数；设了就改成单线程，逐次检查测进程实际多占了多少驻留内存（只有 Linux），
+//!   超过算问题——比上面那条更接近“这份坏数据真正让用户的机器付出了什么”；
 //! - `PIKNA_FUZZ_REPORT=1`：跑完列出每个样本里内存峰值最大的一次（测试要加 `--nocapture` 才看得到）；
 //! - `PIKNA_FUZZ_TRACE=1`：改成单线程，并在每次检查之前把当前数据写到临时目录的
 //!   `pikna-fuzz-last.bin`（说明在 `pikna-fuzz-last.txt`），测试进程因 panic 之外的原因
@@ -455,6 +458,8 @@ pub(crate) struct Plan {
     /// 内存峰值上限（字节）。
     pub(crate) peak: usize,
     pub(crate) slow: Duration,
+    /// 实际占用的内存上限（字节）；设了就改成单线程，逐次检查测进程驻留内存的增长（只有 Linux 测得了）。
+    pub(crate) rss: Option<usize>,
 }
 
 fn env_number(name: &str) -> Option<u64> {
@@ -483,19 +488,52 @@ impl Plan {
                 .unwrap_or(PEAK_MIB)
                 << 20,
             slow: SLOW,
+            rss: env_number("PIKNA_FUZZ_RSS")
+                .and_then(|mib| usize::try_from(mib).ok())
+                .map(|mib| mib << 20),
         }
     }
 }
 
+/// 本进程眼下驻留多少内存（字节）、历史峰值是多少。只有 Linux 读得到。
+#[cfg(target_os = "linux")]
+fn resident() -> Option<(usize, usize)> {
+    let status = fs::read_to_string("/proc/self/status").ok()?;
+    let kib = |name: &str| -> Option<usize> {
+        let line = status.lines().find(|line| line.starts_with(name))?;
+        Some(line.split_whitespace().nth(1)?.parse::<usize>().ok()? << 10)
+    };
+    Some((kib("VmRSS:")?, kib("VmHWM:")?))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn resident() -> Option<(usize, usize)> {
+    None
+}
+
+/// 把“驻留内存的历史峰值”重新计起（往 /proc/self/clear_refs 写 5）。
+fn reset_resident_peak() {
+    #[cfg(target_os = "linux")]
+    let _ = fs::write("/proc/self/clear_refs", "5");
+}
+
 /// 检查一份数据：panic、过慢、吃内存太多都算问题，返回原因与这一次的内存峰值。
+///
+/// 内存有两种量法：`peak` 是被测代码要过多少内存（分配器记的账，申请了没碰也算——`vec![0; n]`
+/// 声称的尺寸再大，操作系统也是用到才给），`plan.rss` 是进程实际多占了多少（更接近真正的代价）。
 pub(crate) fn probe(
     sample: &Sample,
     data: &[u8],
     plan: &Plan,
     check: Check<'_>,
 ) -> (Result<(), String>, usize) {
+    let before = plan.rss.and_then(|_| {
+        reset_resident_peak();
+        resident()
+    });
     let started = Instant::now();
     let (outcome, peak) = measure(|| guard::run_fallible("检查", || check(sample, data)));
+    let touched = before.and_then(|(base, _)| Some(resident()?.1.saturating_sub(base)));
     let outcome = outcome.and_then(|()| match started.elapsed() {
         took if took > plan.slow => Err(format!("耗时 {took:.1?}，超过 {:?}", plan.slow)),
         _ if peak > plan.peak => Err(format!(
@@ -503,7 +541,14 @@ pub(crate) fn probe(
             peak >> 20,
             plan.peak >> 20
         )),
-        _ => Ok(()),
+        _ => match (touched, plan.rss) {
+            (Some(touched), Some(limit)) if touched > limit => Err(format!(
+                "实际多占了 {} MiB 内存，超过 {} MiB",
+                touched >> 20,
+                limit >> 20
+            )),
+            _ => Ok(()),
+        },
     });
     (outcome, peak)
 }
@@ -627,6 +672,8 @@ struct Worst {
     peak: usize,
     took: Duration,
     checks: usize,
+    /// 单次检查最慢的一次，以及是哪一种变异。
+    slowest: (Duration, Edit),
 }
 
 struct Run<'a> {
@@ -654,6 +701,7 @@ impl Run<'_> {
             peak: 0,
             took: Duration::ZERO,
             checks: 0,
+            slowest: (Duration::ZERO, Edit::Original),
         };
         for round in plan.first..plan.first + plan.rounds {
             let mut rng = Rng::new(seed_of(&sample.name, round));
@@ -666,9 +714,13 @@ impl Run<'_> {
                     edit,
                     data: data.to_vec(),
                 });
+                let checking = Instant::now();
                 let (outcome, peak) = probe(sample, data, plan, self.check);
                 *lock(slot) = None;
                 worst.checks += 1;
+                if checking.elapsed() > worst.slowest.0 {
+                    worst.slowest = (checking.elapsed(), edit);
+                }
                 if peak > worst.peak {
                     worst.edit = edit;
                     worst.peak = peak;
@@ -705,7 +757,7 @@ pub(crate) fn fuzz(samples: &[Sample], plan: Plan, check: Check<'_>) -> Vec<Find
         findings: Mutex::new(Vec::new()),
         worst: Mutex::new(Vec::new()),
     };
-    let workers = if tracing() {
+    let workers = if tracing() || plan.rss.is_some() {
         1
     } else {
         thread::available_parallelism()
@@ -755,8 +807,13 @@ fn report(worst: &mut [Worst]) {
     }
     worst.sort_by_key(|w| Reverse(w.took));
     eprintln!("模糊测试：耗时最长的样本（各自检查了多少份数据）");
-    for w in worst.iter().take(15) {
+    for w in worst.iter().take(10) {
         eprintln!("  {:>8.1?}  {}：{} 份", w.took, w.sample, w.checks);
+    }
+    worst.sort_by_key(|w| Reverse(w.slowest.0));
+    eprintln!("模糊测试：单次检查最慢的");
+    for w in worst.iter().take(10) {
+        eprintln!("  {:>8.1?}  {}：{:?}", w.slowest.0, w.sample, w.slowest.1);
     }
 }
 
@@ -843,6 +900,7 @@ mod tests {
             thin: 1,
             peak: PEAK_MIB << 20,
             slow: SLOW,
+            rss: None,
         }
     }
 

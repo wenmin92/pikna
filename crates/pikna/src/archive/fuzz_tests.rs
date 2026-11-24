@@ -8,7 +8,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::OnceLock;
 
 #[cfg(feature = "rar")]
 use super::testkit::rar5;
@@ -134,13 +133,28 @@ fn seeds() -> Vec<Sample> {
 
 // ───────────────────────────── 检查 ─────────────────────────────
 
-fn scratch() -> &'static Path {
-    static DIR: OnceLock<PathBuf> = OnceLock::new();
-    DIR.get_or_init(|| {
-        let dir = std::env::temp_dir().join(format!("pikna-fuzz-archive-{}", std::process::id()));
-        let _ = fs::create_dir_all(&dir);
-        dir
-    })
+/// 一个测试专用的临时目录。测试是并行跑的，不能共用同一个目录（谁先跑完就把它删了，别人写文件会失败），
+/// 所以各用各的，离开时整个删掉。
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(tag: &str) -> Self {
+        let dir =
+            std::env::temp_dir().join(format!("pikna-fuzz-archive-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("建不了临时目录");
+        Self(dir)
+    }
+
+    fn join(&self, name: impl AsRef<Path>) -> PathBuf {
+        self.0.join(name)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }
 
 /// 列清单、挨个读：错误随便，成功的要自洽。
@@ -171,9 +185,9 @@ fn exercise(path: &Path) -> Result<(), String> {
 }
 
 /// 这份数据写成文件（扩展名跟着样本，认格式要用），交给对外的函数，用完收拾干净。
-fn check(sample: &Sample, data: &[u8]) -> Result<(), String> {
+fn check(scratch: &Scratch, sample: &Sample, data: &[u8]) -> Result<(), String> {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let path = scratch().join(format!(
+    let path = scratch.join(format!(
         "{}-{}",
         NEXT.fetch_add(1, Ordering::Relaxed),
         sample.name
@@ -191,23 +205,26 @@ fn check(sample: &Sample, data: &[u8]) -> Result<(), String> {
 #[test]
 fn archive_readers_survive_mutation() {
     // 每次检查都要写一个临时文件、过一遍文件系统（Windows 上还有杀毒软件盯着），全量要几分钟：日常抽八分之一
-    fuzz::campaign_thinned(&seeds(), 8, &check);
-    let _ = fs::remove_dir_all(scratch());
+    let scratch = Scratch::new("campaign");
+    fuzz::campaign_thinned(&seeds(), 8, &|sample, data| check(&scratch, sample, data));
 }
 
 #[test]
 #[ignore = "重现一份存下来的数据：用法见 fuzz.rs"]
 fn replay() {
-    fuzz::replay(&check);
+    let scratch = Scratch::new("replay");
+    fuzz::replay(&|sample, data| check(&scratch, sample, data));
 }
 
 #[test]
 fn the_generated_seeds_are_readable_to_begin_with() {
+    let scratch = Scratch::new("seeds");
     let all: Vec<Sample> = [zips(), tars(), rars()].concat();
     assert!(all.len() >= 6);
     for sample in &all {
-        check(sample, &sample.data).unwrap_or_else(|why| panic!("{}：{why}", sample.name));
-        let path = scratch().join(format!("readable-{}", sample.name));
+        check(&scratch, sample, &sample.data)
+            .unwrap_or_else(|why| panic!("{}：{why}", sample.name));
+        let path = scratch.join(format!("readable-{}", sample.name));
         fs::write(&path, &sample.data).unwrap();
         let names = list_images(&path).unwrap_or_else(|e| panic!("{}：{e}", sample.name));
         assert!(!names.is_empty(), "{}", sample.name);
@@ -231,9 +248,10 @@ fn most_of_the_real_samples_open_and_the_rest_say_why_not() {
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("src/archive/testdata"),
         |_| true,
     );
+    let scratch = Scratch::new("real");
     let mut opened = 0;
     for sample in &real {
-        let path = scratch().join(format!("real-{}", sample.name));
+        let path = scratch.join(format!("real-{}", sample.name));
         fs::write(&path, &sample.data).unwrap();
         match list_images(&path) {
             Ok(names) => {

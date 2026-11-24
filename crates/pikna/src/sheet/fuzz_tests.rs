@@ -8,6 +8,7 @@
 //! 也会当样本（见 `fuzz.rs` 的说明）。解码器那边的模糊测试走的是容器：见 `codec/fuzz_tests.rs`。
 
 use std::path::Path;
+use std::time::Duration;
 
 use pikna_raster::Bitmap;
 
@@ -21,7 +22,7 @@ use crate::codec::exif::maker::tests::{
 use crate::codec::exif::tiff_file::{self, tests::photo};
 use crate::codec::exif::{self, tags};
 use crate::codec::icc;
-use crate::fuzz::{self, Sample};
+use crate::fuzz::{self, Plan, Sample};
 use crate::lossless;
 use crate::meta::testkit::{icc_profile, iptc_streams, photoshop_resources, xmp_packets};
 use crate::meta::{iptc, xmp, Descriptive, Metadata};
@@ -148,7 +149,7 @@ fn profiles() -> Vec<Sample> {
         .collect()
 }
 
-/// 自带的样本，加上 `PIKNA_FUZZ_CORPUS` 里真实照片的元数据段。
+/// 自带的样本：各家相机的 EXIF 与 MakerNote、XMP、IPTC、Photoshop 资源、TIFF、ICC。
 fn seeds() -> Vec<Sample> {
     let mut out: Vec<Sample> = Vec::new();
     let mut add = |kind: &str, name: &str, data: Vec<u8>| {
@@ -171,7 +172,6 @@ fn seeds() -> Vec<Sample> {
     }
     add("icc", "headers-only", icc_profile(b"RGB ", 600, 0x5A));
     out.extend(profiles());
-    out.extend(real_photos());
     out
 }
 
@@ -203,6 +203,103 @@ fn real_photos() -> Vec<Sample> {
             }
         }
     }
+    out
+}
+
+/// 故意刁难的输入：随机改字节变不出来的那种——嵌套深得吓人的 XMP、几万条属性与条目、超长的文字、
+/// 一长串没合上的标记，几万条 IPTC 数据集，声称有四十亿字节的块，指回自己的 IFD。
+/// 个头都在各自的上限之内（XMP 1 MiB、IPTC 256 KiB）：慢与大都该有限，栈也不能被撑爆。
+fn hostile() -> Vec<Sample> {
+    const HEAD: &str = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/" xmlns:xmp="http://ns.adobe.com/xap/1.0/">"#;
+    const TAIL: &str = "</rdf:Description></rdf:RDF></x:xmpmeta>";
+    let xmp = |name: &str, body: String| {
+        Sample::new(
+            &format!("xmp:{name}"),
+            format!("{HEAD}{body}{TAIL}").into_bytes(),
+        )
+    };
+    let deep_open = "<a>".repeat(250_000);
+    let deep_closed = format!(
+        "{}<dc:title>x</dc:title>{}",
+        "<a>".repeat(100_000),
+        "</a>".repeat(100_000)
+    );
+    let attributes: String = (0..40_000).map(|i| format!(" a{i}=\"x\"")).collect();
+    let items: String = (0..40_000)
+        .map(|i| format!("<rdf:li>k{i}</rdf:li>"))
+        .collect();
+    let mut out = vec![
+        xmp("deep-open", deep_open),
+        xmp("deep-closed", deep_closed),
+        xmp(
+            "attributes",
+            format!("<rdf:Description{attributes}>x</rdf:Description>"),
+        ),
+        xmp(
+            "items",
+            format!("<dc:subject><rdf:Bag>{items}</rdf:Bag></dc:subject>"),
+        ),
+        xmp(
+            "long-text",
+            format!("<dc:title>{}</dc:title>", "字".repeat(300_000)),
+        ),
+        xmp(
+            "entities",
+            format!("<dc:title>{}</dc:title>", "&amp;&#x10FFFF;".repeat(70_000)),
+        ),
+        xmp(
+            "cdata",
+            format!("<dc:title><![CDATA[{}]]></dc:title>", "x".repeat(900_000)),
+        ),
+        xmp("comments", "<!--".repeat(200_000)),
+        xmp("tags-never-end", "<a ".repeat(300_000)),
+        xmp("less-than", "<".repeat(900_000)),
+        xmp("quotes", format!("<a b=\"{}", "\"'".repeat(400_000))),
+    ];
+    let dataset = |number: u8, value: &[u8]| {
+        let mut v = vec![0x1C, 2, number];
+        v.extend((value.len() as u16).to_be_bytes());
+        v.extend(value);
+        v
+    };
+    let mut flood = Vec::new();
+    for i in 0..30_000 {
+        flood.extend(dataset(25, format!("k{}", i % 100).as_bytes()));
+    }
+    // 长度用扩展写法，声称有 4 GiB
+    let mut giant = vec![0x1C, 2, 120, 0x80, 0x04, 0xFF, 0xFF, 0xFF, 0xFF];
+    giant.extend(b"hello");
+    out.push(Sample::new("iptc:flood", flood));
+    out.push(Sample::new("iptc:giant-length", giant));
+    out.push(Sample::new(
+        "iptc:long-value",
+        dataset(120, &vec![b'x'; 65_535]),
+    ));
+    // Photoshop 资源：两万个空块，最后才是装着 IPTC 的；一个声称有 4 GiB 的块
+    let mut many = b"8BIM\x03\xED\0\0\0\0\0\0".repeat(20_000);
+    many.extend(photoshop_resources(&dataset(5, b"title")));
+    let mut huge = b"8BIM\x04\x04\0\0".to_vec();
+    huge.extend([0xFF; 4]);
+    huge.extend(b"abc");
+    out.push(Sample::new("psir:many-blocks", many));
+    out.push(Sample::new("psir:giant-block", huge));
+    // EXIF：六万多个条目，个个声称有 4 GiB 的值；IFD 的“下一个”指回自己，子 IFD 指回上一层
+    let mut flood = vec![b'I', b'I', 42, 0, 8, 0, 0, 0];
+    flood.extend(0xFFFFu16.to_le_bytes());
+    for i in 0..0xFFFFu32 {
+        let tag = match i {
+            0 => 0x8769,
+            1 => 0x8825,
+            2 => 0xA005,
+            _ => 0x0100 + (i % 0x200) as u16,
+        };
+        flood.extend(tag.to_le_bytes());
+        flood.extend(2u16.to_le_bytes());
+        flood.extend(u32::MAX.to_le_bytes());
+        flood.extend(8u32.to_le_bytes());
+    }
+    flood.extend(8u32.to_le_bytes());
+    out.push(Sample::new("exif:entry-flood", flood));
     out
 }
 
@@ -355,7 +452,32 @@ fn check(sample: &Sample, data: &[u8]) -> Result<(), String> {
 
 #[test]
 fn metadata_parsers_survive_mutation() {
-    fuzz::campaign(&seeds(), &check);
+    let mut samples = seeds();
+    samples.extend(real_photos());
+    fuzz::campaign(&samples, &check);
+}
+
+#[test]
+fn hostile_metadata_survives_mutation() {
+    // 刁难的样本动辄几百 KB，一份份检查很慢，变异默认只取 1/8；想挖深用 PIKNA_FUZZ_THIN=1
+    fuzz::campaign_thinned(&hostile(), 8, &check);
+}
+
+#[test]
+fn hostile_inputs_finish_quickly_and_stay_small() {
+    // 变异的那一场用的是宽松的上限；这些刁难的输入原样就得又快又省
+    let plan = Plan {
+        slow: Duration::from_secs(5),
+        peak: 256 << 20,
+        ..Plan::from_env()
+    };
+    let samples = hostile();
+    assert!(samples.len() >= 15, "样本少得不对劲：{}", samples.len());
+    for sample in samples {
+        let (outcome, peak) = fuzz::probe(&sample, &sample.data, &plan, &check);
+        assert!(outcome.is_ok(), "{}：{outcome:?}", sample.name);
+        assert!(peak < 256 << 20, "{}：峰值 {} MiB", sample.name, peak >> 20);
+    }
 }
 
 #[test]
