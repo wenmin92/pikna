@@ -1,0 +1,260 @@
+//! PDF，以及 PDF 兼容的 Adobe Illustrator 文件（`.ai`，保存时勾了“创建 PDF 兼容文件”的那种）：
+//! 交给 hayro 栅格化成位图，一次一页。
+//!
+//! PDF 页面是矢量的，没有“原始像素”，所以先定渲染尺寸：长边不到 [`MIN_EDGE`] 的放大到它，
+//! 超过 [`MAX_EDGE`] 的缩小到它（并说明）；A4 纸大约是 175 dpi，缩放着看、读小字都有余量。
+//! 想看得比这更大更清楚，得按当前的缩放比重新栅格化，眼下做不到。底色是纸白，不透明——
+//! 和所有 PDF 阅读器一样，否则黑字在深色背景上就看不见了。
+//!
+//! PDF 是别人给的“程序”，和 SVG 一样按不可信的数据对待：
+//! - 渲染在另一个进程里做（[`super::isolated`]）：嵌套很深的表单、没完没了的透明度分组、压缩炸弹
+//!   能让渲染库栈溢出、吃光内存、算上几分钟，这些兜不住，只能让出事的是那个进程，有内存上限与时限；
+//! - 不执行脚本、不跟任何链接，不读它引用的外部文件；
+//! - 加了打开密码的 PDF 不去猜，也没处输入密码，直接说明白。没有打开密码、只限制了打印与复制的，照常打开。
+//!
+//! 字体：文件里嵌入的字体照用；没嵌入的，PDF 规定必须有的 14 种标准字体由 hayro 自带的替代品顶上，
+//! 其余的按字形风格挑最接近的一种。这些替代品没有汉字，所以没嵌入字体的中日韩文字会画不出来，
+//! 画不出来的会在说明里提到。
+
+#[cfg(test)]
+pub(super) mod samples;
+#[cfg(test)]
+mod tests;
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+use hayro::hayro_interpret::font::FontQuery;
+use hayro::hayro_interpret::{InterpreterSettings, InterpreterWarning};
+use hayro::hayro_syntax::{DecryptionError, LoadPdfError, Pdf};
+use hayro::vello_cpu::color::palette::css::WHITE;
+use hayro::{PixmapSettings, RenderCache, RenderSettings};
+use pikna_raster::Bitmap;
+
+use super::isolated::{self, Failure, Rendered};
+use super::{check_size, Decoded, Error};
+
+/// 交给 [`isolated`] 的活的名字。
+pub(super) const JOB: &str = "pdf";
+/// 渲染后长边的下限：尺寸很小的页面放大到这么大再显示。
+const MIN_EDGE: f64 = 2048.0;
+/// 渲染后长边的上限：更大的页面缩小渲染。
+const MAX_EDGE: f64 = 4096.0;
+/// 文件头（`%PDF-`）最多出现在多靠后的位置：规范允许前面有一点杂物，但只允许到 1024 字节。
+const HEADER_WITHIN: usize = 1024;
+
+/// 数据像不像 PDF：`%PDF-` 在开头 1024 字节之内。
+pub fn is_pdf(data: &[u8]) -> bool {
+    data[..data.len().min(HEADER_WITHIN + 5)]
+        .windows(5)
+        .any(|w| w == b"%PDF-")
+}
+
+/// 解出第 `page` 页（从 0 数起）。`ext` 只用来决定叫“PDF”还是“AI”。
+pub fn decode(data: &[u8], ext: Option<&str>, page: usize) -> Result<Decoded, Error> {
+    let format = if ext == Some("ai") { "AI" } else { "PDF" };
+    // 测试与模糊测试在本进程里做：快，出了 panic 当场看得到；隔离本身有专门的测试
+    if cfg!(test) {
+        decode_here(data, format, page)
+    } else {
+        decode_apart(data, format, page)
+    }
+}
+
+/// 在另一个进程里渲染。
+fn decode_apart(data: &[u8], format: &'static str, page: usize) -> Result<Decoded, Error> {
+    match isolated::run(JOB, page, data) {
+        Ok(rendered) => {
+            check_size(rendered.width, rendered.height)?;
+            Ok(decoded(rendered, format, page))
+        }
+        Err(Failure::Failed(why)) => Err(Error::Failed(format!("{format}: {why}"))),
+        Err(Failure::NoHelper(why)) => {
+            // 起不了另一个进程（极少见）：退回本进程里做，并让用户知道少了一层保护
+            let mut fallback = decode_here(data, format, page)?;
+            let warning = format!("没能另起进程渲染（{why}），改在本进程里画的");
+            fallback.note = Some(match fallback.note.take() {
+                Some(note) => format!("{note}；{warning}"),
+                None => warning,
+            });
+            Ok(fallback)
+        }
+    }
+}
+
+/// 在本进程里渲染。测试里直接在本线程做（内存记账、panic 的位置都看得清）；
+/// 正式运行时这是起不了另一个进程时的退路，放进栈大的线程，嵌套很深的页面才不会把主程序撑爆。
+fn decode_here(data: &[u8], format: &'static str, page: usize) -> Result<Decoded, Error> {
+    let rendered = if cfg!(test) {
+        render(data, page)
+    } else {
+        isolated::on_big_stack(|| render(data, page))
+    };
+    rendered
+        .map(|rendered| decoded(rendered, format, page))
+        .map_err(|why| Error::Failed(format!("{format}: {why}")))
+}
+
+/// 渲染结果变成解码结果。不止一页的文档，说明里写明共几页、眼前是第几页，免得人以为整份文件就这一页。
+fn decoded(rendered: Rendered, format: &'static str, page: usize) -> Decoded {
+    let bmp = Bitmap::from_premul_rgba8(rendered.width, rendered.height, &rendered.rgba);
+    let mut decoded = Decoded::still(format, bmp);
+    decoded.note = rendered.note;
+    if rendered.pages > 1 {
+        let which = format!("共 {} 页，只显示第 {} 页", rendered.pages, page + 1);
+        decoded.note = Some(match decoded.note.take() {
+            Some(note) => format!("{which}；{note}"),
+            None => which,
+        });
+    }
+    decoded
+}
+
+/// [`isolated`] 的子进程里做的活。
+pub(super) fn job(data: &[u8], page: usize) -> Result<Rendered, String> {
+    render(data, page)
+}
+
+/// 渲染第 `page` 页。失败的原因不带格式名，由调用方加。
+fn render(data: &[u8], page: usize) -> Result<Rendered, String> {
+    let pdf = Pdf::new(data.to_vec()).map_err(failure)?;
+    let pages = pdf.pages();
+    let count = pages.len();
+    if count == 0 {
+        return Err("文件里没有可显示的页面".into());
+    }
+    let Some(target) = pages.get(page) else {
+        return Err(format!("只有 {count} 页，没有第 {} 页", page + 1));
+    };
+    let (width, height) = target.render_dimensions();
+    let (w, h) = (f64::from(width), f64::from(height));
+    let long = w.max(h);
+    if !long.is_finite() || long <= 0.0 {
+        return Err("页面的尺寸不对".into());
+    }
+    let scale = long.clamp(MIN_EDGE, MAX_EDGE) / long;
+    let (out_w, out_h) = (
+        ((w * scale).round() as usize).max(1),
+        ((h * scale).round() as usize).max(1),
+    );
+    check_size(out_w, out_h).map_err(plain)?;
+
+    let trouble = Trouble::default();
+    let settings = trouble.settings();
+    let pixmap = hayro::render(
+        target,
+        &RenderCache::new(),
+        &settings,
+        &RenderSettings::default(),
+        // 渲染库按“页宽 × 倍数”向下取整定画布；多给 0.01 个像素，免得 2048.0 算成 2047.9999 而少一像素
+        &PixmapSettings {
+            x_scale: ((out_w as f64 + 0.01) / w) as f32,
+            y_scale: ((out_h as f64 + 0.01) / h) as f32,
+            bg_color: WHITE,
+        },
+    );
+    let (done_w, done_h) = (usize::from(pixmap.width()), usize::from(pixmap.height()));
+    if done_w == 0 || done_h == 0 {
+        return Err("页面渲染出来是空的".into());
+    }
+
+    let mut notes = Vec::new();
+    if long > MAX_EDGE {
+        notes.push(format!(
+            "页面有 {}×{} 点这么大，按 {done_w}×{done_h} 渲染",
+            w.round(),
+            h.round()
+        ));
+    }
+    notes.extend(trouble.report().into_iter().map(String::from));
+    Ok(Rendered {
+        width: done_w,
+        height: done_h,
+        rgba: pixmap.data_as_u8_slice().to_vec(),
+        note: (!notes.is_empty()).then(|| notes.join("；")),
+        pages: count,
+    })
+}
+
+fn plain(e: Error) -> String {
+    match e {
+        Error::Failed(why) => why,
+        Error::Unrecognized => "不是能识别的图像".into(),
+    }
+}
+
+fn failure(e: LoadPdfError) -> String {
+    match e {
+        LoadPdfError::Decryption(DecryptionError::PasswordProtected) => {
+            "文件设了打开密码，没法打开".into()
+        }
+        LoadPdfError::Decryption(DecryptionError::UnsupportedAlgorithm) => {
+            "文件用了不支持的加密方式".into()
+        }
+        LoadPdfError::Decryption(_) => "文件的加密信息有问题".into(),
+        LoadPdfError::Invalid => "文件损坏，或者没有可显示的页面".into(),
+    }
+}
+
+/// 渲染中遇到的、让画面与原稿有出入的情况：渲染库只通知“出过这种事”，不说在哪。
+#[derive(Default)]
+struct Trouble {
+    /// 有的字体没法加载。
+    font: Arc<AtomicBool>,
+    /// 有的字体没嵌入文件，只能用自带的替代字体（只有没嵌入的中日韩等 CID 字体会问到替代字体；
+    /// 没嵌入的西文字体由渲染库自己挑标准字体，不经过这里）。
+    substituted: Arc<AtomicBool>,
+    image: Arc<AtomicBool>,
+    annotation: Arc<AtomicBool>,
+}
+
+impl Trouble {
+    /// 渲染库的设置：字体、图像、批注出的状况记在这里。
+    fn settings(&self) -> InterpreterSettings {
+        let defaults = InterpreterSettings::default();
+        let resolve = defaults.font_resolver.clone();
+        let substituted = self.substituted.clone();
+        let (font, image, annotation) = (
+            self.font.clone(),
+            self.image.clone(),
+            self.annotation.clone(),
+        );
+        InterpreterSettings {
+            // 默认的办法照用（自带的替代字体），只是记下“用了替代字体”这件事
+            font_resolver: Arc::new(move |query| {
+                if matches!(query, FontQuery::Fallback(_)) {
+                    substituted.store(true, Ordering::Relaxed);
+                }
+                resolve(query)
+            }),
+            warning_sink: Arc::new(move |warning| {
+                let seen = match warning {
+                    InterpreterWarning::UnsupportedFont => &font,
+                    InterpreterWarning::ImageDecodeFailure => &image,
+                    InterpreterWarning::UnresolvedAnnotationAppearance => &annotation,
+                    // 以后渲染库再加的种类：不知道怎么说，不提
+                    _ => return,
+                };
+                seen.store(true, Ordering::Relaxed);
+            }),
+            ..defaults
+        }
+    }
+
+    /// 要告诉用户的话，每种情况一句。
+    fn report(&self) -> Vec<&'static str> {
+        [
+            (&self.font, "有的字体没能加载，那些文字没画出来"),
+            (
+                &self.substituted,
+                "有的字体没嵌入文件，只能用自带的替代字体，里面没有的字（如汉字）画不出来",
+            ),
+            (&self.image, "有的图像没能解码，没画出来"),
+            (&self.annotation, "有的批注没能画出来"),
+        ]
+        .into_iter()
+        .filter(|(seen, _)| seen.load(Ordering::Relaxed))
+        .map(|(_, what)| what)
+        .collect()
+    }
+}

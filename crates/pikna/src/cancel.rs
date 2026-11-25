@@ -38,7 +38,7 @@ pub fn watching<T>(unwanted: impl Fn() -> bool + 'static, work: impl FnOnce() ->
 }
 
 /// 结果还有人要吗？没登记判断的线程上永远是“有”。回答“没人要了”就应当尽快收手。
-#[cfg_attr(not(feature = "svg"), allow(dead_code))]
+#[cfg_attr(not(feature = "isolated"), allow(dead_code))]
 pub fn abandoned() -> bool {
     let gone = WATCH.with(|w| w.borrow().as_ref().is_some_and(|unwanted| unwanted()));
     if gone {

@@ -406,7 +406,7 @@ fn a_picture_that_takes_forever_is_given_up_on() {
          <rect width=\"2000\" height=\"2000\" fill=\"red\" filter=\"url(#f)\"/></svg>"
     );
     let started = Instant::now();
-    match isolated::run_with(JOB, svg.as_bytes(), &limits(4096, 3)) {
+    match isolated::run_with(JOB, 0, svg.as_bytes(), &limits(4096, 3)) {
         Err(Failure::Failed(why)) => assert!(why.contains("超过 3 秒"), "{why}"),
         Ok(_) => return, // 这台机器快得出奇：没什么可测的
         Err(Failure::NoHelper(why)) => panic!("{why}"),
@@ -420,7 +420,7 @@ fn a_picture_that_takes_forever_is_given_up_on() {
 fn a_picture_that_wants_far_too_much_memory_is_stopped_at_the_ceiling() {
     let svg = chain("clipPath", "clip-path", 200);
     let started = Instant::now();
-    match isolated::run_with(JOB, svg.as_bytes(), &limits(1024, 60)) {
+    match isolated::run_with(JOB, 0, svg.as_bytes(), &limits(1024, 60)) {
         Err(Failure::Failed(why)) => assert!(!why.is_empty()),
         Ok(r) => assert_eq!((r.width, r.height), (2048, 2048)), // 画下来了也没有错
         Err(Failure::NoHelper(why)) => panic!("{why}"),

@@ -55,7 +55,7 @@ pub(super) fn assert_quads(b: &Bitmap, expect: [u32; 4], tol: u32) {
 }
 
 /// 同 [`assert_quads`]，图被放大过 `scale` 倍。
-#[cfg(feature = "svg")]
+#[cfg(any(feature = "svg", feature = "pdf"))]
 fn assert_quads_scaled(b: &Bitmap, scale: usize, expect: [u32; 4], tol: u32) {
     check_quads(quads_scaled(b, scale), expect, tol);
 }
@@ -459,7 +459,7 @@ fn xbm_xpm_and_wbmp() {
 // ---------- SVG ----------
 
 /// 矢量图按长边 2048 渲染：这张 16x8 的图放大 128 倍。
-#[cfg(feature = "svg")]
+#[cfg(any(feature = "svg", feature = "pdf"))]
 const SVG_SCALE: usize = 128;
 
 #[test]
@@ -542,6 +542,136 @@ fn a_designers_svg_matches_inkscape() {
             "{what}：得到 {got:#010X}，期望 {expect:#010X}"
         );
     }
+}
+
+// ---------- PDF ----------
+
+#[test]
+#[cfg(feature = "pdf")]
+fn pdf_vector_art_from_inkscape_and_a_jpeg_from_pillow() {
+    // quad.pdf：Inkscape 1.4 写的矢量图；img-rgb.pdf：Pillow 写的，里面是一张 JPEG 图像（有损，所以放宽容差）
+    for (name, data, tol) in [
+        ("quad.pdf", fixture!("quad.pdf"), 0),
+        ("img-rgb.pdf", fixture!("img-rgb.pdf"), 10),
+    ] {
+        let d = decode(data).unwrap_or_else(|e| panic!("{name}：{e:?}"));
+        assert_eq!(d.format, "PDF", "{name}");
+        assert!(d.note.is_none(), "{name}：{:?}", d.note);
+        assert!(!d.paged, "{name}");
+        let b = still(d);
+        assert!(b.opaque, "{name}：PDF 的页面是纸白底，不透明");
+        assert_quads_scaled(&b, SVG_SCALE, OPAQUE, tol);
+    }
+}
+
+#[test]
+#[cfg(feature = "pdf")]
+fn pdf_cmyk_jpeg_is_converted_like_pdfium() {
+    // img-cmyk.pdf：Pillow 写的 CMYK JPEG（Adobe 那样反着存，PDF 里带 /Decode [1 0 1 0 1 0 1 0]）。
+    // PDFium 画出来是 (238,29,35) (46,48,146) (0,164,79) (253,253,254)，我们差不到 3 级
+    let b = decode_still(fixture!("img-cmyk.pdf"));
+    assert_quads_scaled(
+        &b,
+        SVG_SCALE,
+        [0xFFEE1D23, 0xFF2E3092, 0xFF00A44F, 0xFFFDFDFE],
+        4,
+    );
+}
+
+#[test]
+#[cfg(feature = "pdf")]
+fn a_designers_pdf_matches_pdfium() {
+    // design.pdf 是 Inkscape 1.4 把上面那张 design.svg 导出的（渐变、径向渐变、剪切路径、遮罩、图案、
+    // 模糊、虚线描边、内嵌 PNG、符号复用，纸的大小 150×75 点）。下面的点取自 PDFium 画的 2048×1024 的图，
+    // 我们的差不到 2 级；透明处在 PDF 里是纸白
+    const POINTS: &[(&str, usize, usize, u32)] = &[
+        ("线性渐变 12%", 102, 256, 0xFFE0001F),
+        ("线性渐变 50%", 256, 256, 0xFF80007F),
+        ("线性渐变 88%", 409, 256, 0xFF2200DD),
+        ("径向渐变中心", 768, 256, WHITE),
+        ("径向渐变半程", 870, 256, 0xFF808080),
+        ("圆外", 532, 20, WHITE),
+        ("剪切路径之内", 1280, 256, 0xFFFFCC00),
+        ("剪切路径之外", 1095, 71, WHITE),
+        ("遮罩左端", 1556, 256, 0xFFF5F5FF),
+        ("遮罩中间", 1792, 256, 0xFF8080FF),
+        ("遮罩右端", 2027, 256, 0xFF0B0BFF),
+        ("图案的条纹", 122, 768, 0xFF00A000),
+        ("图案的空隙", 71, 768, WHITE),
+        ("模糊的中心", 768, 768, 0xFF000000),
+        ("模糊之外", 532, 532, WHITE),
+        ("虚线的一段", 1107, 908, RED),
+        ("内嵌 PNG 左上", 1669, 655, RED),
+        ("内嵌 PNG 右上", 1832, 655, BLUE),
+        ("内嵌 PNG 左下", 1669, 737, GREEN),
+        ("内嵌 PNG 右下", 1832, 737, WHITE),
+        ("符号复用", 1914, 870, 0xFFFF00FF),
+        ("空白处", 20, 20, WHITE),
+    ];
+    let b = decode_still(fixture!("design.pdf"));
+    assert_eq!((b.w, b.h), (2048, 1024));
+    for &(what, x, y, expect) in POINTS {
+        let got = b.px[y * b.w + x];
+        assert!(
+            near(got, expect, 3),
+            "{what}：得到 {got:#010X}，期望 {expect:#010X}"
+        );
+    }
+}
+
+#[test]
+#[cfg(feature = "pdf")]
+fn pdf_text_with_embedded_cjk_and_latin_fonts() {
+    // cjk.pdf 是 Edge（Chromium）打印出来的，嵌了微软雅黑与 Times New Roman 的子集。
+    // 下面几块区域里深色（亮度低于 100）像素的个数是 PDFium 数的，我们差不到 2%：字形一样，只是抗锯齿不同
+    let d = decode(fixture!("cjk.pdf")).unwrap();
+    assert_eq!(d.format, "PDF");
+    assert!(
+        d.note.is_none(),
+        "字体都嵌在文件里，不该有缺字的说明：{:?}",
+        d.note
+    );
+    let b = still(d);
+    assert_eq!((b.w, b.h), (2048, 1028));
+    let ink = |(x0, y0, x1, y1): (usize, usize, usize, usize)| {
+        (y0..y1)
+            .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+            .filter(|&(x, y)| (b.px[y * b.w + x] >> 16 & 0xFF) < 100)
+            .count()
+    };
+    for (what, area, expect) in [
+        ("第一行的拉丁字母", (120, 190, 400, 330), 6068),
+        ("“看图”两个汉字", (415, 200, 625, 320), 8041),
+        ("第二行的 Times", (120, 420, 860, 520), 9876),
+    ] {
+        let got = ink(area);
+        assert!(
+            got.abs_diff(expect) * 100 <= expect * 8,
+            "{what}：深色像素 {got} 个，PDFium 数出 {expect} 个"
+        );
+    }
+    assert_eq!(ink((0, 640, 2048, 1028)), 0, "下半页是空白");
+}
+
+#[test]
+#[cfg(feature = "pdf")]
+fn pdf_encryption_an_open_password_is_refused_an_owner_password_is_not() {
+    // 两份都是手工按 RC4-40 的标准安全处理器写的（PDFium 核对过）：locked.pdf 的打开密码是 secret，
+    // owner-only.pdf 只设了所有者密码（限制权限），打开密码是空的
+    match decode(fixture!("locked.pdf")) {
+        Err(super::Error::Failed(why)) => {
+            assert!(
+                why.starts_with("PDF: ") && why.contains("打开密码"),
+                "{why}"
+            );
+        }
+        other => panic!("{:?}", other.map(|d| d.format)),
+    }
+    let b = decode_still(fixture!("owner-only.pdf"));
+    assert_eq!((b.w, b.h), (2048, 1024));
+    // 左下角 100×50 点的红块
+    assert_eq!(b.px[800 * b.w + 500], RED);
+    assert_eq!(b.px[200 * b.w + 1500], WHITE);
 }
 
 // ---------- TIFF ----------

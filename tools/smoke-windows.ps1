@@ -77,6 +77,23 @@ try {
     $b = Invoke-Pikna @('convert', $broken, '-o', $png)
     Check ($b.Code -ne 0 -and (($b.Out + $b.Err) -match 'SVG')) "a broken SVG is refused with a reason (exit $($b.Code))"
 
+    # 1c. PDF goes through the same helper process: the first page comes out on white paper, 2048 on the
+    #     long edge, and a document with an open password is refused with the reason
+    $pdfPng = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-pdf.png'
+    Remove-Item $pdfPng -ErrorAction SilentlyContinue
+    $d = Invoke-Pikna @('convert', (Join-Path $fixtures 'quad.pdf'), '-o', $pdfPng)
+    Check ($d.Code -eq 0 -and (Test-Path $pdfPng)) "convert renders a PDF in a helper process (exit $($d.Code))"
+    if (Test-Path $pdfPng) {
+        $head = [int[]][IO.File]::ReadAllBytes($pdfPng)[0..23]
+        $w = ($head[16] -shl 24) -bor ($head[17] -shl 16) -bor ($head[18] -shl 8) -bor $head[19]
+        $h = ($head[20] -shl 24) -bor ($head[21] -shl 16) -bor ($head[22] -shl 8) -bor $head[23]
+        Check ($w -eq 2048 -and $h -eq 1024) "the PDF came out ${w}x${h} (expected 2048x1024)"
+    }
+    Remove-Item $pdfPng -ErrorAction SilentlyContinue
+    $locked = Invoke-Pikna @('convert', (Join-Path $fixtures 'locked.pdf'), '-o', $pdfPng)
+    Check ($locked.Code -ne 0 -and (($locked.Out + $locked.Err) -match 'PDF')) "a PDF with an open password is refused with a reason (exit $($locked.Code))"
+    Remove-Item $png, $pdfPng -ErrorAction SilentlyContinue
+
     # 2. version info, icon, manifest (all embedded by build.rs)
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Exe)
     Check ($info.FileDescription -eq 'pikna - image viewer') "version info: FileDescription = '$($info.FileDescription)'"

@@ -17,7 +17,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use super::enabled_families;
+use super::{enabled_families, Family, OPEN_WITH_ONLY};
 use crate::platform::appicon;
 
 /// 桌面入口文件的名字，同时也是它在默认程序表里的 id。
@@ -267,14 +267,21 @@ fn remove_if_exists(path: &Path) -> Result<(), String> {
     }
 }
 
-/// 写下桌面入口与图标，并把 pikna 排到默认程序表里各类型的最前面。
-fn register_in(layout: &Layout, exe: &Path, mimes: &[&str], icon: &[u8]) -> Result<(), String> {
+/// 写下桌面入口与图标，并把 pikna 排到默认程序表里 `defaults` 各类型的最前面。
+/// `mimes` 都会列进桌面入口（出现在“打开方式”里），`defaults` 是其中真要抢成默认的那几个。
+fn register_in(
+    layout: &Layout,
+    exe: &Path,
+    mimes: &[&str],
+    defaults: &[&str],
+    icon: &[u8],
+) -> Result<(), String> {
     let entry = desktop_entry(exe, mimes)?;
     // 先读默认程序表：读不了（比如不是合法的文字）就在动手之前报错，不留下半截登记
     let old = read_or_empty(&layout.mimeapps)?;
     write_file(&layout.desktop_file(), entry.as_bytes())?;
     write_file(&layout.icon, icon)?;
-    let new = set_defaults(&old, mimes, DESKTOP_ID);
+    let new = set_defaults(&old, defaults, DESKTOP_ID);
     // 直接写原文件而不是换一个新文件：用户常把它做成指向点文件仓库的符号链接，换文件会把链接弄断
     write_file(&layout.mimeapps, new.as_bytes())
 }
@@ -309,20 +316,40 @@ fn real_layout() -> Result<Layout, String> {
 pub fn register(exe: &Path) -> Result<String, String> {
     let layout = real_layout()?;
     let families = enabled_families();
-    let mimes: Vec<&str> = families
-        .iter()
-        .flat_map(|(family, _)| family.mimes.iter().copied())
-        .collect();
+    let mimes_of = |wanted: &dyn Fn(&Family) -> bool| -> Vec<&str> {
+        families
+            .iter()
+            .filter(|(family, _)| wanted(family))
+            .flat_map(|(family, _)| family.mimes.iter().copied())
+            .collect()
+    };
+    let mimes = mimes_of(&|_| true);
+    let defaults = mimes_of(&|family| !OPEN_WITH_ONLY.contains(&family.id));
     let exts: Vec<&str> = families
         .iter()
+        .filter(|(family, _)| !OPEN_WITH_ONLY.contains(&family.id))
         .flat_map(|(_, exts)| exts.iter().copied())
         .collect();
-    register_in(&layout, exe, &mimes, appicon::PNG)?;
+    let open_with: Vec<&str> = families
+        .iter()
+        .filter(|(family, _)| OPEN_WITH_ONLY.contains(&family.id))
+        .flat_map(|(_, exts)| exts.iter().copied())
+        .collect();
+    register_in(&layout, exe, &mimes, &defaults, appicon::PNG)?;
     refresh(&layout);
+    let open_with = if open_with.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "只列进“打开方式”、没有改默认：{}（pikna 只画第一页，当预览用）\n",
+            open_with.join(" ")
+        )
+    };
     Ok(format!(
         "已把 pikna 设为默认看图软件（只改了你自己的文件，没有动系统）。\n\
          程序：{}\n\
          类型：{} 种扩展名（{}）\n\
+         {open_with}\
          桌面入口：{}\n\
          默认程序表：{}\n\
          想恢复原样：pikna unregister\n",
@@ -623,7 +650,14 @@ image/bmp=pikna.desktop;
         )
         .unwrap();
 
-        register_in(&layout, Path::new("/opt/pikna"), PNG_MIMES, b"icon-bytes").unwrap();
+        register_in(
+            &layout,
+            Path::new("/opt/pikna"),
+            PNG_MIMES,
+            PNG_MIMES,
+            b"icon-bytes",
+        )
+        .unwrap();
 
         let entry = fs::read_to_string(layout.desktop_file()).unwrap();
         assert!(entry.contains("MimeType=image/png;image/jpeg;"));
@@ -636,10 +670,37 @@ image/bmp=pikna.desktop;
     }
 
     #[test]
+    fn a_type_that_is_only_listed_shows_up_in_open_with_but_never_becomes_the_default() {
+        let tmp = TempDir::new("open-with-only");
+        let layout = tmp.layout();
+        fs::create_dir_all(layout.mimeapps.parent().unwrap()).unwrap();
+        fs::write(
+            &layout.mimeapps,
+            "[Default Applications]\napplication/pdf=evince.desktop;\n",
+        )
+        .unwrap();
+
+        let all = ["image/png", "application/pdf"];
+        register_in(&layout, Path::new("/opt/pikna"), &all, &["image/png"], b"x").unwrap();
+
+        let entry = fs::read_to_string(layout.desktop_file()).unwrap();
+        assert!(
+            entry.contains("MimeType=image/png;application/pdf;"),
+            "{entry}"
+        );
+        let list = fs::read_to_string(&layout.mimeapps).unwrap();
+        assert_eq!(
+            list,
+            "[Default Applications]\napplication/pdf=evince.desktop;\nimage/png=pikna.desktop;\n",
+            "用户的 PDF 阅读器原样不动"
+        );
+    }
+
+    #[test]
     fn registering_without_a_default_list_creates_one() {
         let tmp = TempDir::new("fresh");
         let layout = tmp.layout();
-        register_in(&layout, Path::new("/opt/pikna"), PNG_MIMES, b"x").unwrap();
+        register_in(&layout, Path::new("/opt/pikna"), PNG_MIMES, PNG_MIMES, b"x").unwrap();
         let list = fs::read_to_string(&layout.mimeapps).unwrap();
         assert_eq!(
             list,
@@ -651,9 +712,9 @@ image/bmp=pikna.desktop;
     fn registering_twice_is_the_same_as_once() {
         let tmp = TempDir::new("twice");
         let layout = tmp.layout();
-        register_in(&layout, Path::new("/opt/pikna"), PNG_MIMES, b"x").unwrap();
+        register_in(&layout, Path::new("/opt/pikna"), PNG_MIMES, PNG_MIMES, b"x").unwrap();
         let first = fs::read_to_string(&layout.mimeapps).unwrap();
-        register_in(&layout, Path::new("/opt/pikna"), PNG_MIMES, b"x").unwrap();
+        register_in(&layout, Path::new("/opt/pikna"), PNG_MIMES, PNG_MIMES, b"x").unwrap();
         assert_eq!(fs::read_to_string(&layout.mimeapps).unwrap(), first);
     }
 
@@ -665,7 +726,7 @@ image/bmp=pikna.desktop;
         fs::create_dir_all(layout.mimeapps.parent().unwrap()).unwrap();
         fs::write(&layout.mimeapps, original).unwrap();
 
-        register_in(&layout, Path::new("/opt/pikna"), PNG_MIMES, b"x").unwrap();
+        register_in(&layout, Path::new("/opt/pikna"), PNG_MIMES, PNG_MIMES, b"x").unwrap();
         unregister_in(&layout).unwrap();
 
         assert!(!layout.desktop_file().exists());
@@ -702,7 +763,8 @@ image/bmp=pikna.desktop;
         // 不是合法的 UTF-8：不能拿它当文字改，也不能覆盖掉
         fs::write(&layout.mimeapps, [0xff, 0xfe, 0x00, 0x41]).unwrap();
 
-        let err = register_in(&layout, Path::new("/opt/pikna"), PNG_MIMES, b"x").unwrap_err();
+        let err =
+            register_in(&layout, Path::new("/opt/pikna"), PNG_MIMES, PNG_MIMES, b"x").unwrap_err();
         assert!(err.contains("mimeapps.list"), "{err}");
         assert!(!layout.desktop_file().exists());
         assert!(!layout.icon.exists());

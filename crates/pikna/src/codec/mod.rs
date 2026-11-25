@@ -20,7 +20,7 @@ mod heif;
 pub(crate) mod icc;
 #[cfg(target_os = "macos")]
 mod imageio;
-#[cfg(feature = "svg")]
+#[cfg(feature = "isolated")]
 mod isolated;
 #[cfg(feature = "jp2")]
 mod jp2;
@@ -29,6 +29,8 @@ pub(crate) mod jpeg;
 mod jxl;
 #[cfg(feature = "legacy")]
 mod legacy;
+#[cfg(feature = "pdf")]
+mod pdf;
 mod png;
 #[cfg(feature = "psd")]
 mod psd;
@@ -68,11 +70,11 @@ pub(crate) const MAX_PIXELS: usize = 1 << 28;
 
 /// 本进程是不是被主进程拉起来替它做一件有风险的活（见 [`isolated`]）：是就做完，返回退出码；
 /// 不是返回 `None`，照常启动。
-#[cfg(feature = "svg")]
+#[cfg(feature = "isolated")]
 pub(crate) use isolated::serve as serve_isolated;
 
 /// 没有需要另起进程的格式：谁也不会被这样拉起来。
-#[cfg(not(feature = "svg"))]
+#[cfg(not(feature = "isolated"))]
 pub(crate) fn serve_isolated(_args: &[std::ffi::OsString]) -> Option<i32> {
     None
 }
@@ -201,6 +203,9 @@ enum Kind {
     Retro(retro::Format),
     #[cfg(feature = "svg")]
     Svg,
+    /// PDF，以及 PDF 兼容的 Illustrator 文件。
+    #[cfg(feature = "pdf")]
+    Pdf,
     /// 内置解码器处理不了、只能交给系统解码器的格式（HEIF / AVIF / JPEG XR）。
     System,
 }
@@ -244,7 +249,7 @@ const RETRO_EXTS: &[&str] = &[
 /// 某个特性被关掉，对应格式的扩展名就不在里面；HEIF / AVIF 各平台都列（有没有解码器是运行时的事，
 /// 缺什么由打开时的错误提示说明）；Windows 上系统解码器另外带来 JPEG XR 以及全部相机原片格式。
 pub fn image_exts() -> impl Iterator<Item = &'static str> {
-    let groups: [(&[&str], bool); 15] = [
+    let groups: [(&[&str], bool); 16] = [
         // TBI 是淘宝图片：本质是改了后缀的 JPEG，认文件头就能打开，这里只让它进得了文件夹的列表
         (&["png", "apng", "jpg", "jpeg", "jpe", "jfif", "tbi"], true),
         (&["gif"], cfg!(feature = "gif")),
@@ -261,6 +266,7 @@ pub fn image_exts() -> impl Iterator<Item = &'static str> {
         ),
         (RETRO_EXTS, cfg!(feature = "retro")),
         (&["svg", "svgz"], cfg!(feature = "svg")),
+        (&["pdf", "ai"], cfg!(feature = "pdf")),
         (RAW_EXTS, cfg!(feature = "raw") || cfg!(windows)),
         (HEIF_EXTS, true),
         (JXR_EXTS, cfg!(windows)),
@@ -415,6 +421,12 @@ fn sniff(data: &[u8], ext: Option<&str>) -> Option<Kind> {
             return Some(Kind::Retro(format));
         }
     }
+    #[cfg(feature = "pdf")]
+    {
+        if pdf::is_pdf(data) {
+            return Some(Kind::Pdf);
+        }
+    }
     #[cfg(feature = "svg")]
     {
         if svg::is_svg(data, ext) {
@@ -458,6 +470,8 @@ fn decode_hint(data: &[u8], ext: Option<&str>) -> Result<Decoded, Error> {
         Kind::Retro(format) => retro::decode(data, format),
         #[cfg(feature = "svg")]
         Kind::Svg => svg::decode(data),
+        #[cfg(feature = "pdf")]
+        Kind::Pdf => pdf::decode(data, ext, 0),
         Kind::System => Err(Error::Unrecognized),
     }
 }

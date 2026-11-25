@@ -78,6 +78,21 @@ else
   echo "skip  SVG checks (no fixture at $svg)"
 fi
 
+# 3b. PDF goes through the same helper process: the first page comes out on white paper, 2048 on the
+#     long edge, and a document with an open password is refused
+fixtures="$(dirname "$(readlink -f "$0")")/../crates/pikna/tests/fixtures"
+if [ -f "$fixtures/quad.pdf" ]; then
+  expect "a PDF is rendered in a helper process" "$BIN" convert "$fixtures/quad.pdf" -o "$tmp/quad-pdf.png"
+  if command -v python3 >/dev/null 2>&1; then
+    expect "the PDF came out 2048x1024" python3 -c \
+      "import struct,sys; sys.exit(0 if struct.unpack('>II', open(sys.argv[1], 'rb').read(24)[16:24]) == (2048, 1024) else 1)" \
+      "$tmp/quad-pdf.png"
+  fi
+  expect "a PDF with an open password is refused" bash -c "! '$BIN' convert '$fixtures/locked.pdf' -o '$tmp/locked.png'"
+else
+  echo "skip  PDF checks (no fixture at $fixtures/quad.pdf)"
+fi
+
 # 4. the window (only where there is an X server to try it on)
 if command -v Xvfb >/dev/null 2>&1 && command -v xdotool >/dev/null 2>&1 && command -v xprop >/dev/null 2>&1; then
   display=":97"

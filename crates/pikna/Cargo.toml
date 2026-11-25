@@ -12,7 +12,7 @@ workspace = true
 # 解码器按格式做成特性开关：默认全开，体积由 tools/size-gate.ps1 盯着（上限见脚本与 CI）。
 # 要最小的成品，就 `--no-default-features` 再挑要的格式。
 [features]
-default = ["gif", "webp", "legacy", "tiff", "jxl", "psd", "hdr", "dds", "jp2", "svg", "svg-text", "retro", "raw", "rar", "sevenz"]
+default = ["gif", "webp", "legacy", "tiff", "jxl", "psd", "hdr", "dds", "jp2", "svg", "svg-text", "pdf", "retro", "raw", "rar", "sevenz"]
 gif = ["dep:gif"]
 webp = ["dep:image-webp"]
 # BMP / ICO / CUR / TGA / PNM / QOI
@@ -36,11 +36,15 @@ rar = ["dep:rar-codec"]
 sevenz = ["dep:lzma-rust2"]
 # JPEG 2000（JP2 / J2K / J2C）：hayro-jpeg2000，纯 Rust、禁用 unsafe、无其他依赖
 jp2 = ["dep:hayro-jpeg2000"]
+# 把有风险的渲染放到另一个进程里做（见 codec/isolated.rs）：SVG 与 PDF 都靠它。
+isolated = []
 # SVG / SVGZ 矢量图：resvg（纯 Rust）栅格化。内嵌的位图交给它自带的 PNG / JPEG / GIF / WebP 解码，
 # 这些库我们本来就在用，不额外增加体积。
-svg = ["dep:resvg", "dep:imagesize"]
+svg = ["isolated", "dep:resvg", "dep:imagesize"]
 # SVG 里的文字：HarfBuzz 的 Rust 移植（排版）、字体表读取与系统字体库。不要它，SVG 里的 <text> 就画不出来。
 svg-text = ["svg", "resvg/text", "resvg/system-fonts", "resvg/memmap-fonts"]
+# PDF 与 PDF 兼容的 Illustrator（.ai）文件：hayro（纯 Rust）栅格化，一次一页。
+pdf = ["isolated", "dep:hayro"]
 
 [dependencies]
 pikna-raster = { path = "../pikna-raster" }
@@ -88,7 +92,9 @@ hayro-jpeg2000 = { version = "0.5", default-features = false, features = ["std"]
 resvg = { version = "0.50", default-features = false, features = ["raster-images"], optional = true }
 # 量内嵌位图的尺寸（resvg 已经在用，同一份）：声称几十亿像素的图不交给解码器。
 imagesize = { version = "0.15", optional = true }
-
+# PDF：自带 14 种标准字体的替代品（Foxit，约 240 KB）与 61 张预定义字符映射表（CJK 的老式编码要用，约 250 KB），
+# 没有它们，没嵌入字体的 PDF 与老式中日韩编码的 PDF 就画不出字。
+hayro = { version = "0.9", default-features = false, features = ["embed-fonts", "embed-cmaps"], optional = true }
 # 构建时给 Windows 可执行文件嵌入图标、版本信息与清单（见 build.rs）；不进成品的代码。
 [build-dependencies]
 embed-resource = "3"

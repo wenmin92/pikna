@@ -57,6 +57,23 @@ opt-level = 3
 [profile.release.package.resvg]
 opt-level = 3
 
+# PDF 的栅格化（hayro 把路径、渐变、透明度分组交给 vello_cpu：展平曲线、生成覆盖条带、SIMD 合成）：
+# 按体积优化时，一份有五千多个透明度分组的复杂插画要画 56 秒（逼近一分钟的时限），按速度优化只要 21 秒
+# （快 2.6 倍），体积多约 0.2 MiB。读 PDF 的对象与解释内容流（hayro-syntax、hayro-interpret）、解压实测
+# 不是瓶颈：它们降回体积优化，耗时不变，所以不动。开 vello_cpu 的多线程特性也试过：记录阶段（占了几乎全部时间）
+# 一点没快，只有最后的合成快了 0.6 秒，却多 0.15 MiB，不值得。
+[profile.release.package.vello_common]
+opt-level = 3
+
+[profile.release.package.vello_cpu]
+opt-level = 3
+
+[profile.release.package.fearless_simd]
+opt-level = 3
+
+[profile.release.package.kurbo]
+opt-level = 3
+
 # 调试版与测试里，第三方库（解码器、压缩库）与像素热循环也按速度优化：图像解码在未优化的版本里
 # 要慢几十倍，模糊测试要解几万份数据，不优化的话光一个 JPEG XL 样本就要跑近一分钟。
 # 其余自己的代码仍保持 opt-level=0，方便调试；溢出检查等断言也照旧开着。

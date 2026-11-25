@@ -1,0 +1,320 @@
+use super::samples::{assemble, pdf, red_corner, soft_masked_image, stream, Page};
+use super::*;
+use crate::codec::isolated::Limits;
+use std::time::Duration;
+
+fn render_page(data: &[u8], page: usize) -> Rendered {
+    render(data, page).unwrap_or_else(|why| panic!("{why}"))
+}
+
+/// 渲染结果里 (x, y) 处的像素（RGBA，y 从上往下数）。
+fn px(r: &Rendered, x: usize, y: usize) -> [u8; 4] {
+    let at = (y * r.width + x) * 4;
+    [r.rgba[at], r.rgba[at + 1], r.rgba[at + 2], r.rgba[at + 3]]
+}
+
+fn limits(seconds: u64) -> Limits {
+    Limits {
+        memory: 2 << 30,
+        timeout: Duration::from_secs(seconds),
+    }
+}
+
+#[test]
+fn a_page_is_drawn_on_opaque_white_with_the_long_edge_at_the_minimum() {
+    let r = render_page(&red_corner(), 0);
+    // 200×100 点放大到长边 2048
+    assert_eq!((r.width, r.height), (2048, 1024));
+    assert_eq!(r.pages, 1);
+    assert!(r.note.is_none(), "{:?}", r.note);
+    // PDF 的原点在左下：红块在图的左下四分之一
+    assert_eq!(px(&r, 500, 800), [255, 0, 0, 255]);
+    assert_eq!(px(&r, 1500, 200), [255, 255, 255, 255]);
+    assert_eq!(px(&r, 500, 200), [255, 255, 255, 255]);
+    assert_eq!(px(&r, 1500, 800), [255, 255, 255, 255]);
+}
+
+#[test]
+fn every_pixel_is_opaque_so_the_page_never_shows_the_window_behind_it() {
+    let r = render_page(&red_corner(), 0);
+    assert!(r.rgba.chunks_exact(4).all(|p| p[3] == 255));
+}
+
+#[test]
+fn a_big_page_is_scaled_down_and_says_so() {
+    // 14400 点是 PDF 规定的上限（200 英寸）
+    let data = pdf(&[Page::new(14400.0, 7200.0, "0 0 1 rg 0 0 7200 7200 re f")]);
+    let r = render_page(&data, 0);
+    assert_eq!((r.width, r.height), (4096, 2048));
+    assert!(
+        r.note.as_deref().unwrap().contains("14400×7200"),
+        "{:?}",
+        r.note
+    );
+    assert_eq!(px(&r, 100, 100), [0, 0, 255, 255]);
+    assert_eq!(px(&r, 3000, 1000), [255, 255, 255, 255]);
+}
+
+#[test]
+fn a_tiny_page_is_scaled_up() {
+    let data = pdf(&[Page::new(10.0, 20.0, "0 1 0 rg 0 0 10 20 re f")]);
+    let r = render_page(&data, 0);
+    assert_eq!((r.width, r.height), (1024, 2048));
+    assert_eq!(px(&r, 500, 1000), [0, 255, 0, 255]);
+}
+
+#[test]
+fn a_rotated_page_comes_out_upright_for_the_viewer() {
+    let mut page = Page::new(200.0, 100.0, "1 0 0 rg 0 0 100 50 re f");
+    page.rotate = 90;
+    let r = render_page(&pdf(&[page]), 0);
+    // 顺时针转 90°：宽高对调，左下角的红块转到左上角
+    assert_eq!((r.width, r.height), (1024, 2048));
+    assert_eq!(px(&r, 200, 200), [255, 0, 0, 255]);
+    assert_eq!(px(&r, 800, 1800), [255, 255, 255, 255]);
+}
+
+#[test]
+fn each_page_of_a_document_can_be_asked_for() {
+    let data = pdf(&[
+        Page::new(100.0, 100.0, "1 0 0 rg 0 0 100 100 re f"),
+        Page::new(300.0, 100.0, "0 0 1 rg 0 0 300 100 re f"),
+        Page::new(100.0, 200.0, "0 1 0 rg 0 0 100 200 re f"),
+    ]);
+    let first = render_page(&data, 0);
+    let second = render_page(&data, 1);
+    let third = render_page(&data, 2);
+    assert_eq!((first.pages, second.pages, third.pages), (3, 3, 3));
+    assert_eq!((first.width, first.height), (2048, 2048));
+    assert_eq!((second.width, second.height), (2048, 683));
+    assert_eq!((third.width, third.height), (1024, 2048));
+    assert_eq!(px(&first, 10, 10), [255, 0, 0, 255]);
+    assert_eq!(px(&second, 10, 10), [0, 0, 255, 255]);
+    assert_eq!(px(&third, 10, 10), [0, 255, 0, 255]);
+}
+
+#[test]
+fn a_document_with_several_pages_says_how_many_and_which_one_is_shown() {
+    let data = pdf(&[
+        Page::new(100.0, 100.0, "1 0 0 rg 0 0 100 100 re f"),
+        Page::new(100.0, 100.0, "0 0 1 rg 0 0 100 100 re f"),
+        Page::new(100.0, 100.0, "0 1 0 rg 0 0 100 100 re f"),
+    ]);
+    let first = decode(&data, Some("pdf"), 0).unwrap();
+    assert_eq!(first.note.as_deref(), Some("共 3 页，只显示第 1 页"));
+    let last = decode(&data, Some("pdf"), 2).unwrap();
+    assert_eq!(last.note.as_deref(), Some("共 3 页，只显示第 3 页"));
+    assert!(
+        matches!(decode(&data, Some("pdf"), 3), Err(Error::Failed(why)) if why.contains("只有 3 页"))
+    );
+    // 只有一页的文档没什么好说的
+    let single = decode(&red_corner(), Some("pdf"), 0).unwrap();
+    assert!(single.note.is_none(), "{:?}", single.note);
+}
+
+#[test]
+fn the_page_count_comes_before_the_other_notes() {
+    // 页面超大，既要说缩小渲染，也要说共几页
+    let data = pdf(&[
+        Page::new(14400.0, 7200.0, "0 0 1 rg 0 0 7200 7200 re f"),
+        Page::new(100.0, 100.0, ""),
+    ]);
+    let note = decode(&data, Some("pdf"), 0).unwrap().note.unwrap();
+    assert!(note.starts_with("共 2 页，只显示第 1 页；"), "{note}");
+    assert!(note.contains("14400×7200"), "{note}");
+}
+
+#[test]
+fn a_page_that_is_not_there_is_refused_with_the_page_count() {
+    let why = render(&red_corner(), 1).unwrap_err();
+    assert_eq!(why, "只有 1 页，没有第 2 页");
+    let why = render(&red_corner(), usize::MAX - 1).unwrap_err();
+    assert!(why.contains("只有 1 页"), "{why}");
+}
+
+#[test]
+fn text_in_a_standard_font_needs_no_embedded_font() {
+    let data = pdf(&[Page::new(200.0, 100.0, "BT /F1 48 Tf 10 30 Td (Hi) Tj ET")]);
+    let r = render_page(&data, 0);
+    assert!(r.note.is_none(), "{:?}", r.note);
+    // 文字在纸的左半、中间偏下；那一带有深色的笔画，右上角没有
+    let dark = |x0: usize, y0: usize, x1: usize, y1: usize| {
+        (y0..y1).any(|y| (x0..x1).any(|x| px(&r, x, y)[0] < 64))
+    };
+    assert!(dark(100, 450, 1000, 800), "字没画出来");
+    assert!(!dark(1200, 0, 2048, 300), "不该有东西");
+}
+
+#[test]
+fn an_image_with_a_soft_mask_blends_by_its_alpha_over_the_paper() {
+    let r = render_page(&soft_masked_image(), 0);
+    assert_eq!((r.width, r.height), (2048, 1024));
+    assert_eq!(px(&r, 512, 512), [255, 0, 0, 255]);
+    // alpha 128 的红色铺在白纸上：约 (255, 127, 127)
+    let [red, green, blue, alpha] = px(&r, 1536, 512);
+    assert_eq!((red, alpha), (255, 255));
+    assert!(
+        green.abs_diff(127) <= 3 && blue.abs_diff(127) <= 3,
+        "{green} {blue}"
+    );
+}
+
+#[test]
+fn a_cmyk_fill_is_converted_the_way_printers_expect_not_the_naive_way() {
+    let data = pdf(&[Page::new(200.0, 100.0, "0 1 1 0 k 0 0 100 50 re f")]);
+    let r = render_page(&data, 0);
+    // 朴素的换算会得到纯红 (255, 0, 0)；PDFium 与 hayro 都画成 (238, 29, 35) 上下
+    let [red, green, blue, _] = px(&r, 500, 800);
+    assert!(red.abs_diff(238) <= 6 && green.abs_diff(29) <= 6 && blue.abs_diff(35) <= 6);
+}
+
+#[test]
+fn a_font_that_is_not_in_the_file_is_mentioned_but_the_standard_ones_are_not() {
+    // 没嵌入的 Helvetica 是 PDF 规定必须有的标准字体，不提
+    let standard = pdf(&[Page::new(200.0, 100.0, "BT /F1 48 Tf 10 30 Td (Hi) Tj ET")]);
+    assert!(render_page(&standard, 0).note.is_none());
+    // 没嵌入的宋体（Adobe-GB1 的 CID 字体，用预定义的 UniGB-UCS2-H 编码）：自带的替代字体里没有汉字，
+    // 画不出来，要说一声
+    let data = assemble(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".into(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] \
+         /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>"
+            .into(),
+        "<< /Type /Font /Subtype /Type0 /BaseFont /STSong-Light /Encoding /UniGB-UCS2-H \
+         /DescendantFonts [<< /Type /Font /Subtype /CIDFontType0 /BaseFont /STSong-Light \
+         /CIDSystemInfo << /Registry (Adobe) /Ordering (GB1) /Supplement 2 >> \
+         /FontDescriptor << /Type /FontDescriptor /FontName /STSong-Light /Flags 6 \
+         /FontBBox [-25 -254 1000 880] /ItalicAngle 0 /Ascent 880 /Descent -120 \
+         /CapHeight 880 /StemV 80 >> >>] >>"
+            .into(),
+        stream("", "BT /F1 48 Tf 10 30 Td <4E2D6587> Tj ET"),
+    ]);
+    let note = render_page(&data, 0).note.expect("该有说明");
+    assert!(note.contains("没嵌入文件"), "{note}");
+}
+
+#[test]
+fn the_header_may_be_preceded_by_a_little_junk_but_not_a_lot() {
+    let plain = red_corner();
+    assert!(is_pdf(&plain));
+    let mut junk = b"\xEF\xBB\xBFsome mail header\r\n".to_vec();
+    junk.extend(&plain);
+    assert!(is_pdf(&junk));
+    let mut far = vec![b' '; 2000];
+    far.extend(&plain);
+    assert!(!is_pdf(&far));
+    // 恰好卡在界线上：1024 字节之后才开始的不算
+    let mut edge = vec![b' '; 1024];
+    edge.extend(&plain);
+    assert!(is_pdf(&edge));
+    let mut over = vec![b' '; 1025];
+    over.extend(&plain);
+    assert!(!is_pdf(&over));
+    assert!(!is_pdf(b""));
+    assert!(!is_pdf(b"%PDF"));
+    assert!(!is_pdf(b"<svg xmlns='http://www.w3.org/2000/svg'/>"));
+}
+
+#[test]
+fn a_document_with_junk_before_the_header_still_opens() {
+    let mut data = b"junk junk\r\n".to_vec();
+    data.extend(red_corner());
+    // 偏移被前面的杂物挪动了：渲染库要么修好，要么说明白，不能 panic
+    match render(&data, 0) {
+        Ok(r) => assert_eq!(r.pages, 1),
+        Err(why) => assert!(!why.is_empty()),
+    }
+}
+
+#[test]
+fn garbage_and_cut_off_files_are_explained_not_crashed_on() {
+    for data in [
+        b"".to_vec(),
+        b"%PDF-1.4\n".to_vec(),
+        b"%PDF-1.4\nnot a pdf at all".to_vec(),
+        red_corner()[..60].to_vec(),
+        vec![0; 4096],
+    ] {
+        match render(&data, 0) {
+            Ok(_) => {}
+            Err(why) => assert!(!why.is_empty()),
+        }
+    }
+    // 交叉引用表丢了的 PDF 渲染库会重建
+    let mut data = red_corner();
+    let cut = data.windows(4).position(|w| w == b"xref").unwrap();
+    data.truncate(cut);
+    assert_eq!(render_page(&data, 0).pages, 1);
+}
+
+#[test]
+fn a_document_without_pages_is_refused() {
+    let data = assemble(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".into(),
+        "<< /Type /Pages /Kids [] /Count 0 >>".into(),
+    ]);
+    let why = render(&data, 0).unwrap_err();
+    assert!(why.contains("没有可显示的页面"), "{why}");
+}
+
+#[test]
+fn a_zero_sized_page_is_drawn_as_a_sheet_of_paper_rather_than_failing() {
+    let data = pdf(&[Page::new(0.0, 0.0, "1 0 0 rg 0 0 100 100 re f")]);
+    let r = render_page(&data, 0);
+    // 渲染库对没有面积的页面按 A4 算
+    assert_eq!((r.width, r.height), (1448, 2048));
+}
+
+#[test]
+fn the_decoder_names_the_format_after_the_extension() {
+    let data = red_corner();
+    let pdf = decode(&data, Some("pdf"), 0).unwrap();
+    assert_eq!(pdf.format, "PDF");
+    assert!(!pdf.paged);
+    let ai = decode(&data, Some("ai"), 0).unwrap();
+    assert_eq!(ai.format, "AI");
+    let sniffed = decode(&data, None, 0).unwrap();
+    assert_eq!(sniffed.format, "PDF");
+    assert_eq!(pdf.frames.len(), 1);
+    assert_eq!((pdf.frames[0].bmp.w, pdf.frames[0].bmp.h), (2048, 1024));
+}
+
+#[test]
+fn a_pdf_is_recognised_by_its_header_not_its_name() {
+    let data = red_corner();
+    for name in ["x.pdf", "x.ai", "x.png", "x"] {
+        let decoded = crate::codec::load_bytes(&data, name).unwrap();
+        assert_eq!(decoded.frames[0].bmp.w, 2048, "{name}");
+    }
+}
+
+#[test]
+fn the_real_helper_process_renders_the_page_and_reports_the_page_count() {
+    let data = pdf(&[
+        Page::new(100.0, 100.0, "1 0 0 rg 0 0 100 100 re f"),
+        Page::new(100.0, 100.0, "0 0 1 rg 0 0 100 100 re f"),
+    ]);
+    let second = match isolated::run_with(JOB, 1, &data, &limits(120)) {
+        Ok(r) => r,
+        Err(Failure::Failed(why)) | Err(Failure::NoHelper(why)) => panic!("{why}"),
+    };
+    assert_eq!(second.pages, 2);
+    assert_eq!(px(&second, 5, 5), [0, 0, 255, 255]);
+    // 页码越界：原因是子进程里说的，原样传回来
+    match isolated::run_with(JOB, 5, &data, &limits(120)) {
+        Err(Failure::Failed(why)) => assert_eq!(why, "只有 2 页，没有第 6 页"),
+        other => panic!("{:?}", other.map(|_| ())),
+    }
+}
+
+/// 手工拼的各类文档（也是模糊测试的样本）本身要是好的：能画出来，而且画出了东西。
+#[test]
+fn the_generated_documents_all_render_and_draw_something() {
+    for (name, data) in samples::documents() {
+        let r = render(&data, 0).unwrap_or_else(|why| panic!("{name}：{why}"));
+        assert!(r.pages >= 1, "{name}");
+        let drawn = r.rgba.chunks_exact(4).any(|p| p[..3] != [255, 255, 255]);
+        assert!(drawn, "{name}：整页都是白的");
+    }
+}

@@ -69,6 +69,12 @@ const RAW_MIMES: &[&str] = &[
     "image/x-sigma-x3f",
 ];
 
+/// 只列进“打开方式”、不去抢成默认程序的类别：PDF 与 Illustrator 文件有它们自己的阅读器与编辑器，
+/// pikna 只画第一页，当预览用，不该因为用户登记了默认看图软件就把它们的默认程序顶掉。
+/// 这条只管 Linux / BSD（那里登记就是改默认程序表）；Windows 上默认程序本来就得用户自己在设置页里点选。
+#[cfg_attr(windows, allow(dead_code))]
+pub const OPEN_WITH_ONLY: &[&str] = &["pdf", "ai"];
+
 /// 全部类别。新增格式时要把它的扩展名归到这里的某一类（`every_openable_extension_has_a_family` 会提醒）。
 pub const FAMILIES: &[Family] = &[
     Family {
@@ -243,6 +249,21 @@ pub const FAMILIES: &[Family] = &[
         mimes: &["image/svg+xml", "image/svg+xml-compressed"],
     },
     Family {
+        id: "pdf",
+        label: "PDF 文档",
+        exts: &["pdf"],
+        mimes: &["application/pdf", "application/x-pdf"],
+    },
+    Family {
+        id: "ai",
+        label: "Illustrator 文档",
+        exts: &["ai"],
+        mimes: &[
+            "application/illustrator",
+            "application/vnd.adobe.illustrator",
+        ],
+    },
+    Family {
         id: "raw",
         label: "相机原片",
         exts: codec::RAW_EXTS,
@@ -358,6 +379,17 @@ mod tests {
         // 压缩包本身（ZIP、RAR、7z、TAR）不在其中
         for ext in ["zip", "rar", "7z", "tar", "tgz", "txz"] {
             assert!(!listed.contains(ext), "{ext}");
+        }
+    }
+
+    #[test]
+    fn only_listed_families_are_real_families() {
+        for id in OPEN_WITH_ONLY {
+            assert!(FAMILIES.iter().any(|f| f.id == *id), "{id} 不是个类别");
+        }
+        // 图片的类别不在其中：登记默认看图软件就是为了它们
+        for family in FAMILIES.iter().filter(|f| f.mimes[0].starts_with("image/")) {
+            assert!(!OPEN_WITH_ONLY.contains(&family.id), "{}", family.id);
         }
     }
 

@@ -184,7 +184,7 @@ pub fn lower_thread_priority() {
 }
 
 /// 当前线程是不是调低过优先级的线程。
-#[cfg_attr(not(feature = "svg"), allow(dead_code))]
+#[cfg_attr(not(feature = "isolated"), allow(dead_code))]
 pub fn is_gentle_thread() -> bool {
     GENTLE.with(Cell::get)
 }

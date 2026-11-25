@@ -59,7 +59,7 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
 
 /// 在另一个进程里渲染。
 fn decode_apart(data: &[u8]) -> Result<Decoded, Error> {
-    match isolated::run(JOB, data) {
+    match isolated::run(JOB, 0, data) {
         Ok(rendered) => {
             check_size(rendered.width, rendered.height)?;
             Ok(decoded(rendered))
@@ -78,9 +78,15 @@ fn decode_apart(data: &[u8]) -> Result<Decoded, Error> {
     }
 }
 
-/// 在本进程里渲染。
+/// 在本进程里渲染。测试里直接在本线程做（内存记账、panic 的位置都看得清）；
+/// 正式运行时这是起不了另一个进程时的退路，放进栈大的线程，嵌套很深的图才不会把主程序撑爆。
 fn decode_here(data: &[u8]) -> Result<Decoded, Error> {
-    render(data)
+    let rendered = if cfg!(test) {
+        render(data)
+    } else {
+        isolated::on_big_stack(|| render(data))
+    };
+    rendered
         .map(decoded)
         .map_err(|why| Error::Failed(format!("SVG: {why}")))
 }
@@ -92,8 +98,13 @@ fn decoded(rendered: Rendered) -> Decoded {
     decoded
 }
 
-/// 渲染：[`isolated`] 的子进程里做的就是这件事。失败的原因不带格式名，由调用方加。
-pub(super) fn render(data: &[u8]) -> Result<Rendered, String> {
+/// [`isolated`] 的子进程里做的活：SVG 只有一页，页码不看。
+pub(super) fn job(data: &[u8], _page: usize) -> Result<Rendered, String> {
+    render(data)
+}
+
+/// 渲染。失败的原因不带格式名，由调用方加。
+fn render(data: &[u8]) -> Result<Rendered, String> {
     let text = source::text_of(data)?;
     let text = text.strip_prefix('\u{FEFF}').unwrap_or(&text);
     let tree = Tree::from_str(text, &options(text)).map_err(|e| failure(&e))?;
@@ -118,6 +129,7 @@ pub(super) fn render(data: &[u8]) -> Result<Rendered, String> {
         height: h,
         rgba: pixmap.take(),
         note,
+        pages: 1,
     })
 }
 

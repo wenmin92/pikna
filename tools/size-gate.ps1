@@ -31,8 +31,11 @@ Set-Location $root
 # tables where PE carries ~0.25 MiB, position-independent code adds a relocation table, and Linux ships both an
 # X11 and a Wayland window backend), so the other platforms get their own, higher, number. The Windows budget
 # covers the code both share; the other one catches what is specific to them.
-$windowsBudget = 6MB
-$otherBudget = 8MB
+#
+# History (each raise is a decision, with the measured cost in the commit message):
+#   4 MiB (the original hard goal) -> 6 / 8 MiB (SVG) -> 10 / 12 MiB (PDF/AI: Windows 5.85 -> 9.29 MiB, +3.45 MiB).
+$windowsBudget = 10MB
+$otherBudget = 12MB
 
 # `--remap-path-prefix` for every crates.io index checkout (`$CARGO_HOME/registry/src/index.crates.io-<hash>/`),
 # so `...\registry\src\index.crates.io-<hash>\fax-0.2.7\src\maps.rs` becomes `fax-0.2.7\src\maps.rs`.

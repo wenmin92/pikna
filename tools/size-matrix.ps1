@@ -2,7 +2,7 @@
 # ASCII only on purpose: Windows PowerShell 5.1 reads BOM-less files as ANSI.
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\size-matrix.ps1
-#   powershell -NoProfile -ExecutionPolicy Bypass -File tools\size-matrix.ps1 -Only svg,jp2
+#   powershell -NoProfile -ExecutionPolicy Bypass -File tools\size-matrix.ps1 -Only svg,pdf,jp2
 #
 # Uses its own target directory so it never disturbs the normal build. The builds do not remap source
 # paths (size-gate.ps1 does), so every number is ~18 KB larger than the shipped binary; the differences
@@ -18,13 +18,13 @@ Set-Location (Join-Path $PSScriptRoot "..")
 
 # Name, features to turn on over --no-default-features. "default" rows use the default feature set instead
 # (Minus lists the features to drop from it).
-$singles = "gif", "webp", "legacy", "tiff", "jxl", "psd", "hdr", "dds", "jp2", "svg", "svg-text", "retro", "raw", "rar", "sevenz"
-$defaults = "gif,webp,legacy,tiff,jxl,psd,hdr,dds,jp2,svg,svg-text,retro,raw,rar,sevenz".Split(",")
+$singles = "gif", "webp", "legacy", "tiff", "jxl", "psd", "hdr", "dds", "jp2", "svg", "svg-text", "pdf", "retro", "raw", "rar", "sevenz"
+$defaults = "gif,webp,legacy,tiff,jxl,psd,hdr,dds,jp2,svg,svg-text,pdf,retro,raw,rar,sevenz".Split(",")
 
 $combos = @(@{ Name = "base (png + jpeg)"; Key = "base"; Features = @() })
 foreach ($f in $singles) { $combos += @{ Name = "+ $f"; Key = $f; Features = @($f) } }
 $combos += @{ Name = "all (default)"; Key = "default"; Features = $defaults }
-foreach ($f in "svg-text", "svg", "jp2", "jxl") {
+foreach ($f in "pdf", "svg-text", "svg", "jp2", "jxl") {
     $combos += @{ Name = "default minus $f"; Key = "default-minus-$f"; Features = @($defaults | Where-Object { $_ -ne $f -and -not ($f -eq "svg" -and $_ -eq "svg-text") }) }
 }
 

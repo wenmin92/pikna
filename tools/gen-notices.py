@@ -44,6 +44,10 @@ ALLOWED = {
 
 # Files that carry a license or a notice the license asks us to pass on.
 LICENSE_FILE = re.compile(r"^(licen[cs]e|copying|unlicense|notice)([-_. ].*)?$", re.IGNORECASE)
+# Crates that embed data files (fonts, color profiles, CMaps) keep the license of that data in a folder next to it,
+# under names like `LICENSE_FOXIT` or `CGATS_LICENSE.txt`.
+EMBEDDED_DATA_DIRS = ("assets",)
+EMBEDDED_LICENSE_FILE = re.compile(r"licen[cs]e|copying|notice", re.IGNORECASE)
 
 
 def host_triple() -> str:
@@ -126,18 +130,23 @@ def linked_packages(target: str) -> tuple:
 
 
 def license_texts(package: dict) -> list:
-    """(file name, text) for every license / notice file of the package."""
+    """(file name, text) for every license / notice file of the package, including the ones that sit next to
+    data the crate embeds (hayro carries PDFium's standard fonts and Adobe's CMaps under their own BSD notices)."""
     folder = Path(package["manifest_path"]).parent
-    names = {f.name for f in folder.iterdir() if f.is_file() and LICENSE_FILE.match(f.name)}
+    paths = {f for f in folder.iterdir() if f.is_file() and LICENSE_FILE.match(f.name)}
     declared = package.get("license_file")
     if declared and (folder / declared).is_file():
-        names.add(Path(declared).name)
+        paths.add(folder / declared)
+    for sub in EMBEDDED_DATA_DIRS:
+        data = folder / sub
+        if data.is_dir():
+            paths.update(f for f in data.iterdir() if f.is_file() and EMBEDDED_LICENSE_FILE.search(f.name))
     found = []
-    for name in sorted(names):
-        text = (folder / name).read_bytes().decode("utf-8", errors="replace")
+    for path in sorted(paths, key=lambda p: (p.parent != folder, p.name)):
+        text = path.read_bytes().decode("utf-8", errors="replace")
         text = "\n".join(line.rstrip() for line in text.replace("\r\n", "\n").split("\n")).strip()
         if text:
-            found.append((name, text))
+            found.append((path.name, text))
     return found
 
 
