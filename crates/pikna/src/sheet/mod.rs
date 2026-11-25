@@ -105,8 +105,15 @@ fn thousands(n: u64) -> String {
 }
 
 impl Sheet {
+    /// 动画的写法：[`Sheet::with_colors_per`] 按“帧”。测试里图省事用。
+    #[cfg(test)]
+    pub fn with_colors(self, tally: &Tally) -> Self {
+        self.with_colors_per(tally, "帧")
+    }
+
     /// 在“文件”一组后面加上“颜色”一组（直方图与颜色数）；没数成就什么也不加。
-    pub fn with_colors(mut self, tally: &Tally) -> Self {
+    /// 多张合起来数时，括号里把每一张叫作 `unit`（动画的“帧”，文档的“页”）。
+    pub fn with_colors_per(mut self, tally: &Tally, unit: &str) -> Self {
         let mut group = Group::new("颜色");
         match tally {
             Tally::Pending => {
@@ -120,7 +127,10 @@ impl Sheet {
                     (_, 0 | 1) => thousands(u64::from(stats.colors)),
                     // 动画是全部帧合起来数的，写明，免得人以为只是眼前这一帧
                     (_, frames) => {
-                        format!("{}（{frames} 帧合计）", thousands(u64::from(stats.colors)))
+                        format!(
+                            "{}（{frames} {unit}合计）",
+                            thousands(u64::from(stats.colors))
+                        )
                     }
                 };
                 group.add("颜色数", Some(count));

@@ -11,7 +11,7 @@ use pikna_raster::{Counter, Stats};
 use super::App;
 use crate::archive;
 use crate::jobs::Finished;
-use crate::picture::Picture;
+use crate::picture::{frame_word, Picture};
 use crate::sheet::{self, File, Sheet, Tally};
 use crate::source::Source;
 use crate::ui::canvas::Canvas;
@@ -84,7 +84,8 @@ impl SheetView {
             summary: &self.pic.info,
             bytes: self.bytes,
         };
-        self.sheet = sheet::build(&file, &self.pic.meta).with_colors(&self.tally);
+        self.sheet = sheet::build(&file, &self.pic.meta)
+            .with_colors_per(&self.tally, frame_word(self.pic.paged));
     }
 
     /// 颜色统计有了结果（或者没数成）。

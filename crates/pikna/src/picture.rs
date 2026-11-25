@@ -19,8 +19,10 @@ pub struct PicFrame {
 }
 
 pub struct Picture {
-    /// 至少一帧；多于一帧即动画。
+    /// 至少一帧；多于一帧即动画，除非是文档的各页（`paged`）。
     pub frames: Vec<PicFrame>,
+    /// 这些帧是多页文档（多页 TIFF）的各页：不自动播放，翻的是页。
+    pub paged: bool,
     pub w: f64,
     pub h: f64,
     /// 格式与尺寸说明，例如“JPEG 6000×4000”“GIF 320×240 · 12 帧”；没有格式可说的（粘贴来的图）只有尺寸。
@@ -34,6 +36,15 @@ pub struct Picture {
     pub meta: Arc<Metadata>,
     /// 这张图若是一个 JPEG 文件只经过旋转、翻转得来的，这里记着怎么回头无损地重做它（见 [`Origin`]）。
     pub origin: Option<Origin>,
+}
+
+/// 多张里的每一张叫什么：动画的“帧”，文档（多页 TIFF）的“页”。
+pub fn frame_word(paged: bool) -> &'static str {
+    if paged {
+        "页"
+    } else {
+        "帧"
+    }
 }
 
 impl Picture {
@@ -50,11 +61,12 @@ impl Picture {
     }
 
     pub fn from_decoded(d: Decoded) -> Picture {
-        Picture::build(d.frames, d.format, d.note, Arc::new(d.meta), false)
+        Picture::build(d.frames, d.paged, d.format, d.note, Arc::new(d.meta), false)
     }
 
     fn build(
         frames: Vec<codec::Frame>,
+        paged: bool,
         format: &'static str,
         note: Option<String>,
         meta: Arc<Metadata>,
@@ -69,7 +81,7 @@ impl Picture {
             format!("{format} {w}×{h}")
         };
         if frames.len() > 1 {
-            info.push_str(&format!(" · {} 帧", frames.len()));
+            info.push_str(&format!(" · {} {}", frames.len(), frame_word(paged)));
         }
         if let Some(note) = &note {
             info.push_str(&format!(" · {note}"));
@@ -87,6 +99,7 @@ impl Picture {
         let bytes = frames.iter().map(|f| f.pyr.bytes()).sum();
         Picture {
             frames,
+            paged,
             w: w as f64,
             h: h as f64,
             info,
@@ -110,6 +123,7 @@ impl Picture {
             .collect();
         Picture::build(
             frames,
+            self.paged,
             self.format,
             self.note.clone(),
             self.meta.clone(),
@@ -121,7 +135,13 @@ impl Picture {
         (self.w, self.h)
     }
 
+    /// 会自己播放的动画（多页文档不算）。
     pub fn animated(&self) -> bool {
+        self.frames.len() > 1 && !self.paged
+    }
+
+    /// 不止一帧：动画的帧，或文档的页；都能一帧一帧地翻。
+    pub fn multi(&self) -> bool {
         self.frames.len() > 1
     }
 
@@ -166,6 +186,24 @@ mod tests {
         assert_eq!(p.info, "GIF 2×2 · 3 帧 · 被截断");
         assert!(p.animated());
         assert!(p.bytes >= 3 * 2 * 2 * 4);
+    }
+
+    #[test]
+    fn the_pages_of_a_document_are_not_an_animation() {
+        let page = |argb: u32| codec::Frame {
+            bmp: Bitmap::from_argb(2, 2, vec![argb; 4], true),
+            delay: Duration::ZERO,
+        };
+        let mut d = Decoded::of(vec![page(0xFFFF_0000), page(0xFF00_FF00)], "TIFF", None);
+        d.paged = true;
+        let p = Picture::from_decoded(d);
+        assert_eq!(p.info, "TIFF 2×2 · 2 页");
+        assert!(p.multi() && !p.animated(), "能翻页，但不会自己播放");
+        // 编辑之后仍是文档
+        let r = p.map_frames(|b| b.rotated_cw());
+        assert!(r.paged && r.multi() && !r.animated());
+        assert_eq!(r.info, "TIFF 2×2 · 2 页 · 已编辑");
+        assert_eq!((frame_word(true), frame_word(false)), ("页", "帧"));
     }
 
     #[test]

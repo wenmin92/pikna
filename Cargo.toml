@@ -7,12 +7,17 @@ default-members = ["crates/pikna"]
 [workspace.package]
 version = "0.0.1"
 edition = "2021"
-rust-version = "1.87"
+rust-version = "1.92"
 # 自己写的部分用 MPL-2.0（见根目录 LICENSE）；vendor/ 下是第三方代码，各带各的许可证。
 license = "MPL-2.0"
 # 源码在哪里取：`pikna --version` 与随成品发布的 THIRD-PARTY-NOTICES.txt 都会写出来
 # （MPL-2.0 第 3.2 条要求发布可执行文件时告知源码的获取方式）。改地址只改这一处。
 repository = "https://github.com/wenmin92/pikna"
+
+# `as_chunks`（1.88 起）是 clippy 在 1.92 的最低版本要求下新提的建议；`chunks_exact(4)` 这类循环编译出来一样快，
+# 为一条风格建议把几十处读写像素的代码改一遍不值得。
+[workspace.lints.clippy]
+chunks_exact_to_as_chunks = "allow"
 
 # 体积优先：成品体积上限（4 MiB）由 tools/size-gate.ps1 强制。
 # 其余代码按体积优化；像素热循环（pikna-raster：缩放绘制、重采样、滤镜）单独用 opt-level=3，

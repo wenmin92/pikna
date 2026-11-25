@@ -234,12 +234,13 @@ pub(super) fn open(
     Tool::new(form, super::State::Export(Box::new(state)))
 }
 
-/// 面板顶上那句：图的尺寸，动画再加帧数。
+/// 面板顶上那句：图的尺寸，动画再加帧数，文档再加页数。
 fn about(pic: &Picture) -> String {
     let (w, h) = (pic.w as usize, pic.h as usize);
-    match pic.frames.len() {
-        1 => format!("{w} × {h} 像素"),
-        n => format!("{w} × {h} 像素 · {n} 帧动画"),
+    match (pic.frames.len(), pic.paged) {
+        (1, _) => format!("{w} × {h} 像素"),
+        (n, false) => format!("{w} × {h} 像素 · {n} 帧动画"),
+        (n, true) => format!("{w} × {h} 像素 · {n} 页文档"),
     }
 }
 
@@ -547,6 +548,9 @@ impl State {
     /// （图本来就不透明，就不拿“JPG 不支持透明”来打扰）。
     fn format_note(&self, setup: &Setup) -> String {
         let format = setup.format;
+        if self.pic.paged {
+            return format!("只保存当前这一页（第 {} 页）", self.frame + 1);
+        }
         if self.pic.animated() && !format.animated() {
             return format!("只保存当前这一帧（第 {} 帧）", self.frame + 1);
         }

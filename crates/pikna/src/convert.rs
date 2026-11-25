@@ -206,12 +206,22 @@ pub struct Done {
 
 /// 把解码好的图按 `req` 处理并编码成 `format`，得到文件内容。不碰磁盘。
 ///
-/// 动画的每一帧都做同样的处理；目标格式存不了动画时只处理、只写第一帧。
+/// 动画的每一帧都做同样的处理；目标格式存不了动画（或者这是多页文档）时只处理、只写第一帧。
 pub fn render(decoded: Decoded, format: Format, req: &Request) -> Result<(Vec<u8>, Done), String> {
-    let Decoded { frames, meta, .. } = decoded;
+    let Decoded {
+        frames,
+        meta,
+        paged,
+        ..
+    } = decoded;
     let first = frames.first().ok_or("没有可转换的图像")?;
     let from = (first.bmp.w, first.bmp.h);
-    let keep = if format.animated() { frames.len() } else { 1 };
+    // 多页文档的页不是动画的帧：转成动画格式也只取第一页
+    let keep = if format.animated() && !paged {
+        frames.len()
+    } else {
+        1
+    };
     let mut done = Vec::with_capacity(keep);
     for f in frames.into_iter().take(keep) {
         let mut bmp = f.bmp;
@@ -766,6 +776,27 @@ mod tests {
         assert_eq!(texts_of(true, Format::Png, "kept.png"), want);
         assert!(texts_of(false, Format::Png, "stripped.png").is_empty());
         assert!(texts_of(true, Format::Jpeg, "kept.jpg").is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(feature = "gif")]
+    #[test]
+    fn the_pages_of_a_document_are_not_frames_to_keep() {
+        let page = |argb: u32| codec::Frame {
+            bmp: Bitmap::from_argb(8, 6, vec![argb; 48], true),
+            delay: std::time::Duration::ZERO,
+        };
+        let mut doc = Decoded::of(vec![page(0xFFFF_0000), page(0xFF00_FF00)], "TIFF", None);
+        doc.paged = true;
+        // GIF 存得了动画，可页不是帧：只转第一页
+        let (bytes, done) = render(doc, Format::Gif, &request(Vec::new())).unwrap();
+        assert_eq!(done.from, (8, 6));
+        let dir = temp("pages");
+        let out = dir.join("out.gif");
+        fs::write(&out, bytes).unwrap();
+        let back = codec::load(&out).unwrap();
+        assert_eq!(back.frames.len(), 1);
+        assert_eq!(back.frames[0].bmp.px[0] & 0x00FF_FFFF, 0x00FF_0000);
         let _ = fs::remove_dir_all(&dir);
     }
 

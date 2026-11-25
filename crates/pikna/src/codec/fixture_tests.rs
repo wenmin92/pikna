@@ -17,7 +17,7 @@ pub(super) const RED: u32 = 0xFFFF0000;
 pub(super) const BLUE: u32 = 0xFF0000FF;
 pub(super) const GREEN: u32 = 0xFF00FF00;
 pub(super) const WHITE: u32 = 0xFFFFFFFF;
-#[cfg(any(feature = "legacy", feature = "tiff"))]
+#[cfg(any(feature = "legacy", feature = "tiff", feature = "retro"))]
 const BLACK: u32 = 0xFF000000;
 /// 左下绿色、alpha=128（预乘后）。
 const HALF_GREEN: u32 = 0x80008000;
@@ -58,7 +58,7 @@ pub(super) fn assert_quads(b: &Bitmap, expect: [u32; 4], tol: u32) {
 pub(super) const OPAQUE: [u32; 4] = [RED, BLUE, GREEN, WHITE];
 pub(super) const WITH_ALPHA: [u32; 4] = [RED, BLUE, HALF_GREEN, 0];
 
-#[cfg(any(feature = "legacy", feature = "tiff", feature = "jxl"))]
+#[cfg(any(feature = "legacy", feature = "tiff", feature = "jxl", feature = "psd"))]
 fn is_gray(p: u32) -> bool {
     (p >> 16 & 0xFF) == (p >> 8 & 0xFF) && (p >> 8 & 0xFF) == (p & 0xFF)
 }
@@ -173,6 +173,27 @@ fn ico_prefers_the_largest_entry() {
 
 #[test]
 #[cfg(feature = "legacy")]
+fn ico_with_png_entry_without_alpha() {
+    // Pillow 写的图标：条目是不带 alpha 的 RGB PNG（image 库只认 RGBA 的 PNG 条目），目录里却写着 32 位
+    let d = decode(fixture!("png-rgb.ico")).unwrap();
+    assert_eq!(d.format, "ICO");
+    assert_quads(&still(d), OPAQUE, 0);
+}
+
+#[test]
+#[cfg(feature = "legacy")]
+fn cursor_with_dib_entries() {
+    // 光标就是类型为 2 的图标文件：image 库只认类型 1，要由我们重新拼
+    let mut cur = fixture!("multi.ico").to_vec();
+    cur[2] = 2;
+    let d = super::decode_hint(&cur, Some("cur")).unwrap();
+    assert_eq!(d.format, "ICO");
+    let b = still(d);
+    assert_eq!((b.w, b.h), (32, 32));
+}
+
+#[test]
+#[cfg(feature = "legacy")]
 fn tga_raw_and_rle() {
     // TGA 没有文件头，靠扩展名识别，所以走 decode_hint
     for data in [fixture!("raw.tga"), fixture!("rle.tga")] {
@@ -203,6 +224,224 @@ fn pnm_color_gray_and_bilevel() {
     assert_eq!(quads(&bw)[0], BLACK);
 }
 
+// ---------- PSD ----------
+
+#[test]
+#[cfg(feature = "psd")]
+fn psd_raw_packbits_16_bit_and_psb() {
+    // ImageMagick 写的：RLE、原始、16 位，以及“大型文档”PSB
+    for (data, format) in [
+        (fixture!("quad.psd"), "PSD"),
+        (fixture!("quad-raw.psd"), "PSD"),
+        (fixture!("quad16.psd"), "PSD"),
+        (fixture!("quad.psb"), "PSB"),
+    ] {
+        let d = decode(data).unwrap();
+        assert_eq!(d.format, format);
+        assert_quads(&still(d), OPAQUE, 0);
+    }
+}
+
+#[test]
+#[cfg(feature = "psd")]
+fn psd_alpha_comes_from_the_merged_transparency_channel() {
+    let b = decode_still(fixture!("quad-a.psd"));
+    assert!(!b.opaque);
+    assert_quads(&b, WITH_ALPHA, 1);
+}
+
+#[test]
+#[cfg(feature = "psd")]
+fn psd_cmyk_and_gray() {
+    assert_quads(&decode_still(fixture!("quad-cmyk.psd")), OPAQUE, 3);
+    let g = decode_still(fixture!("quad-gray.psd"));
+    assert!(quads(&g).iter().all(|&p| is_gray(p)));
+    assert_eq!(quads(&g)[3], WHITE);
+}
+
+// ---------- HDR / PFM ----------
+
+#[test]
+#[cfg(feature = "hdr")]
+fn radiance_from_two_independent_writers() {
+    // quad.hdr 是 ImageMagick 写的（带 GAMMA、PRIMARIES 两行多余的头部），quad-own.hdr 是另一个写入器
+    for data in [fixture!("quad.hdr"), fixture!("quad-own.hdr")] {
+        let d = decode(data).unwrap();
+        assert_eq!(d.format, "HDR");
+        assert!(d.note.is_none(), "普通范围的图像不该被压缩");
+        assert_quads(&still(d), OPAQUE, 0);
+    }
+}
+
+#[test]
+#[cfg(feature = "hdr")]
+fn pfm_in_both_byte_orders() {
+    // quad.pfm 是 ImageMagick 写的大端（比例 1.0），quad-le.pfm 是小端（-1.0）
+    for data in [fixture!("quad.pfm"), fixture!("quad-le.pfm")] {
+        let d = decode(data).unwrap();
+        assert_eq!(d.format, "PFM");
+        assert_quads(&still(d), OPAQUE, 0);
+    }
+}
+
+#[test]
+#[cfg(feature = "hdr")]
+fn a_high_dynamic_range_is_compressed_alike_in_both_formats() {
+    let (hdr, pfm) = (decode(fixture!("sun.hdr")), decode(fixture!("sun.pfm")));
+    let (hdr, pfm) = (hdr.unwrap(), pfm.unwrap());
+    assert!(hdr.note.is_some() && pfm.note.is_some());
+    let (hdr, pfm) = (still(hdr), still(pfm));
+    // RGBE 的尾数只有 8 位，与浮点有微小差别，压缩后也不过差几级
+    for (a, b) in hdr.px.iter().zip(&pfm.px) {
+        assert!(near(*a, *b, 8), "{a:#010X} {b:#010X}");
+    }
+    // 暗处（左上）有细节，不是全黑；太阳（右上）红绿两个通道已经到顶，蓝色按比例低一些（色相不变）
+    let dim = pfm.px[16 + 2];
+    let sun = pfm.px[16 + 13];
+    assert!(dim & 0xFF > 20 && dim >> 16 & 0xFF < 100, "{dim:#010X}");
+    assert!(
+        sun >> 16 & 0xFF >= 250 && sun >> 8 & 0xFF >= 250,
+        "{sun:#010X}"
+    );
+    assert!(sun & 0xFF < 250, "{sun:#010X}");
+}
+
+// ---------- DDS ----------
+
+#[test]
+#[cfg(feature = "dds")]
+fn dds_block_compression_from_independent_writers() {
+    // DXT1、DXT5 是 ImageMagick 写的；DXT3 与 BC3（DX10 头，类型是 TYPELESS）是 Pillow 写的
+    assert_quads(&decode_still(fixture!("quad-dxt1.dds")), OPAQUE, 0);
+    assert_quads(&decode_still(fixture!("quad-dxt5.dds")), WITH_ALPHA, 0);
+    assert_quads(&decode_still(fixture!("quad-bc3.dds")), WITH_ALPHA, 0);
+    // DXT3 只有 4 位透明度：128 只能存成 136
+    assert_quads(&decode_still(fixture!("quad-dxt3.dds")), WITH_ALPHA, 8);
+}
+
+#[test]
+#[cfg(feature = "dds")]
+fn dds_uncompressed_bc7_and_half_float() {
+    // quad-rgba 是 ImageMagick 写的 A8R8G8B8；quad-bc7（模式 5）与 quad-half（R16G16B16A16_FLOAT）是自写的
+    assert_quads(&decode_still(fixture!("quad-rgba.dds")), WITH_ALPHA, 0);
+    assert_quads(&decode_still(fixture!("quad-bc7.dds")), WITH_ALPHA, 0);
+    let d = decode(fixture!("quad-half.dds")).unwrap();
+    assert_eq!(d.format, "DDS");
+    assert!(d.note.is_none(), "普通范围的图像不该被压缩");
+    assert_quads(&still(d), OPAQUE, 0);
+}
+// ---------- JPEG 2000 ----------
+
+#[test]
+#[cfg(feature = "jp2")]
+fn jpeg_2000_from_two_independent_writers() {
+    // quad.jp2、quad-a.jp2、quad.j2k（裸码流）与有损的 quad-lossy.jp2 是 Pillow（OpenJPEG）写的；
+    // quad-im.jp2（带调色板）、quad-a-im.jp2 是 ImageMagick 写的
+    for data in [
+        fixture!("quad.jp2"),
+        fixture!("quad.j2k"),
+        fixture!("quad-im.jp2"),
+    ] {
+        let d = decode(data).unwrap();
+        assert_eq!(d.format, "JPEG 2000");
+        assert_quads(&still(d), OPAQUE, 0);
+    }
+    assert_quads(&decode_still(fixture!("quad-a.jp2")), WITH_ALPHA, 0);
+    // ImageMagick 把这张图存成了每通道 2 位：透明度 128 只能存成 1/3（即 85），满值仍是 255（不是左移后的 192）
+    let two_bit = decode_still(fixture!("quad-a-im.jp2"));
+    assert_quads(&two_bit, [RED, BLUE, 0x55005500, 0], 0);
+    // 9-7 小波的有损压缩：纯色块只差一两级
+    assert_quads(&decode_still(fixture!("quad-lossy.jp2")), OPAQUE, 3);
+}
+
+#[test]
+#[cfg(feature = "jp2")]
+fn jpeg_2000_gray() {
+    // 灰度：红 76、蓝 29、绿 150、白 255（Pillow 转成 L 时的亮度）
+    let gray = |v: u32| 0xFF00_0000 | v << 16 | v << 8 | v;
+    let b = decode_still(fixture!("quad-gray.jp2"));
+    assert_quads(&b, [gray(76), gray(29), gray(150), gray(255)], 0);
+}
+
+// ---------- 老式位图 ----------
+
+/// 双色棋盘（16×8）：左上与右下黑，另两块白。
+#[cfg(feature = "retro")]
+const CHECKER: [u32; 4] = [BLACK, WHITE, WHITE, BLACK];
+
+#[test]
+#[cfg(feature = "retro")]
+fn pcx_in_every_layout() {
+    // quad.pcx 是 ImageMagick 写的（8 位，256 色调色板在文件尾），quad-rgb.pcx 是 Pillow 写的（24 位，三个色面）；
+    // quad-ega.pcx（4 个 1 位色面）、quad-4bit.pcx、quad-2bit.pcx 按规范用小脚本写出，
+    // 再由 ImageMagick 独立读回核对（EGA 那份 Pillow 也读得出）
+    for data in [
+        fixture!("quad.pcx"),
+        fixture!("quad-rgb.pcx"),
+        fixture!("quad-ega.pcx"),
+        fixture!("quad-4bit.pcx"),
+        fixture!("quad-2bit.pcx"),
+    ] {
+        let d = decode(data).unwrap();
+        assert_eq!(d.format, "PCX");
+        assert_quads(&still(d), OPAQUE, 0);
+    }
+    // 1 位：Pillow 写的（调色板没填，约定 0 黑 1 白）
+    assert_quads(&decode_still(fixture!("bilevel.pcx")), CHECKER, 0);
+}
+
+#[test]
+#[cfg(feature = "retro")]
+fn sgi_verbatim_and_run_length() {
+    // quad.sgi 与 quad-a-im.sgi 是 ImageMagick 写的（RLE），quad-raw.sgi 与 quad-a.sgi 是 Pillow 写的
+    for data in [fixture!("quad.sgi"), fixture!("quad-raw.sgi")] {
+        let d = decode(data).unwrap();
+        assert_eq!(d.format, "SGI");
+        assert_quads(&still(d), OPAQUE, 0);
+    }
+    for data in [fixture!("quad-a.sgi"), fixture!("quad-a-im.sgi")] {
+        assert_quads(&decode_still(data), WITH_ALPHA, 0);
+    }
+}
+
+#[test]
+#[cfg(feature = "retro")]
+fn sun_raster_palette_true_color_run_length_and_alpha() {
+    // quad.ras（8 位调色板）、quad-24.ras（24 位 RGB）、quad-a.ras（32 位，第一个字节是透明度）是 ImageMagick 写的；
+    // quad-rle.ras 是按规范用小脚本写的 RLE（类型 2，BGR 次序），Pillow 读出来与此一致
+    for data in [
+        fixture!("quad.ras"),
+        fixture!("quad-24.ras"),
+        fixture!("quad-rle.ras"),
+    ] {
+        let d = decode(data).unwrap();
+        assert_eq!(d.format, "Sun Raster");
+        assert_quads(&still(d), OPAQUE, 0);
+    }
+    assert_quads(&decode_still(fixture!("quad-a.ras")), WITH_ALPHA, 0);
+}
+
+#[test]
+#[cfg(feature = "retro")]
+fn xbm_xpm_and_wbmp() {
+    // 三个都是 ImageMagick 写的。XBM 里 1 是黑（Pillow 反过来，所以不拿它对照；Tk 自带的 XBM 图标目测无误）
+    let d = super::decode_hint(fixture!("bilevel.xbm"), Some("xbm")).unwrap();
+    assert_eq!(d.format, "XBM");
+    assert_quads(&still(d), CHECKER, 0);
+    let d = super::decode_hint(fixture!("bilevel.wbmp"), Some("wbmp")).unwrap();
+    assert_eq!(d.format, "WBMP");
+    assert_quads(&still(d), CHECKER, 0);
+    // XPM：颜色写成名字；None 是透明（半透明表达不了，绿色按不透明存）
+    let d = decode(fixture!("quad.xpm")).unwrap();
+    assert_eq!(d.format, "XPM");
+    assert_quads(&still(d), OPAQUE, 0);
+    assert_quads(
+        &decode_still(fixture!("quad-a.xpm")),
+        [RED, BLUE, GREEN, 0],
+        0,
+    );
+}
+
 // ---------- TIFF ----------
 
 #[test]
@@ -212,6 +451,47 @@ fn tiff_lzw_and_deflate() {
     assert_quads(&decode_still(fixture!("deflate.tif")), OPAQUE, 0);
 }
 
+#[test]
+fn a_tbi_is_a_jpeg_under_another_name() {
+    // 淘宝图片（TBI）本质是改了后缀的 JPEG：扩展名只管让它进得了文件夹的列表，打开靠文件头
+    assert!(super::is_image_ext("TBI"));
+    let d = super::decode_hint(fixture!("p3.jpg"), Some("tbi")).unwrap();
+    assert_eq!(d.format, "JPEG");
+    assert_eq!((d.frames[0].bmp.w, d.frames[0].bmp.h), (16, 8));
+}
+#[test]
+#[cfg(feature = "tiff")]
+fn tiff_palette() {
+    // Pillow 写的 8 位调色板（未压缩与 LZW）。tiff 库不认调色板，由我们自己读颜色表
+    for data in [fixture!("quad-pal.tif"), fixture!("quad-pal-lzw.tif")] {
+        let d = super::tiff::decode(data).unwrap();
+        assert_eq!(d.format, "TIFF");
+        assert_quads(&still(d), OPAQUE, 0);
+    }
+}
+
+#[test]
+#[cfg(feature = "tiff")]
+fn tiff_pages() {
+    // 都是 Pillow 写的：三页 RGB、三页 1 位 Group 4（传真常见）、两页尺寸不同
+    let d = decode(fixture!("pages3.tif")).unwrap();
+    assert!(d.paged);
+    let firsts: Vec<u32> = d.frames.iter().map(|f| f.bmp.px[0]).collect();
+    assert_eq!(firsts, [RED, GREEN, BLUE]);
+
+    let d = decode(fixture!("pages-bilevel.tif")).unwrap();
+    assert!(d.paged);
+    let firsts: Vec<u32> = d.frames.iter().map(|f| f.bmp.px[0]).collect();
+    assert_eq!(firsts, [BLACK, WHITE, BLACK]);
+
+    // 16×8 的红页与 32×24 的绿页：统一成 32×24，小的靠左上角
+    let d = decode(fixture!("pages-mixed.tif")).unwrap();
+    assert!(d.paged);
+    let (a, b) = (&d.frames[0].bmp, &d.frames[1].bmp);
+    assert_eq!((a.w, a.h, b.w, b.h), (32, 24, 32, 24));
+    assert_eq!((a.px[0], a.px[16], a.px[8 * 32]), (RED, 0, 0));
+    assert!(b.px.iter().all(|&p| p == GREEN));
+}
 #[test]
 #[cfg(feature = "tiff")]
 fn tiff_jpeg_compressed() {

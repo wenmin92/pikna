@@ -35,7 +35,7 @@ const COPYRIGHT: u8 = 116;
 const CAPTION: u8 = 120;
 
 /// Photoshop 图像资源里装 IPTC 的那一种的编号。
-const PHOTOSHOP_IPTC: u16 = 0x0404;
+pub const PHOTOSHOP_IPTC: u16 = 0x0404;
 
 /// 读出 IPTC 数据里的说明字段；什么也没读到就是空的。
 pub fn parse(data: &[u8]) -> Descriptive {
@@ -77,10 +77,13 @@ pub fn parse(data: &[u8]) -> Descriptive {
     out
 }
 
-/// 从 Photoshop 图像资源（一串 `8BIM` 块，JPEG 的 APP13 里 `Photoshop 3.0\0` 后面的部分）里
-/// 取出 IPTC 数据；没有或者块的结构不对就是 `None`。
-pub fn in_photoshop(mut rest: &[u8]) -> Option<&[u8]> {
-    while rest.get(..4)? == b"8BIM" {
+/// 从 Photoshop 图像资源（一串 `8BIM` 块，JPEG 的 APP13 里 `Photoshop 3.0\0` 后面的部分，
+/// PSD 文件里的“图像资源”段）里依次取出（资源号，数据）；块的结构不对就到此为止。
+pub fn photoshop_resources(mut rest: &[u8]) -> impl Iterator<Item = (u16, &[u8])> {
+    std::iter::from_fn(move || {
+        if rest.get(..4)? != b"8BIM" {
+            return None;
+        }
         let id = u16::from_be_bytes([*rest.get(4)?, *rest.get(5)?]);
         // 资源名是个 Pascal 字符串（长度字节加内容），合起来补成偶数字节
         let name_len = usize::from(*rest.get(6)?);
@@ -89,13 +92,17 @@ pub fn in_photoshop(mut rest: &[u8]) -> Option<&[u8]> {
         let size = u32::from_be_bytes([size[0], size[1], size[2], size[3]]) as usize;
         let data_at = size_at + 4;
         let data = rest.get(data_at..data_at.checked_add(size)?)?;
-        if id == PHOTOSHOP_IPTC {
-            return Some(data);
-        }
-        // 数据也补成偶数字节
-        rest = rest.get(data_at + size + (size & 1)..)?;
-    }
-    None
+        // 数据也补成偶数字节；最后一块缺了这个填充字节也无妨，到此为止
+        rest = rest.get(data_at + size + (size & 1)..).unwrap_or_default();
+        Some((id, data))
+    })
+}
+
+/// 从 Photoshop 图像资源里取出 IPTC 数据；没有或者块的结构不对就是 `None`。
+pub fn in_photoshop(rest: &[u8]) -> Option<&[u8]> {
+    photoshop_resources(rest)
+        .find(|&(id, _)| id == PHOTOSHOP_IPTC)
+        .map(|(_, data)| data)
 }
 
 /// 一个数据集。

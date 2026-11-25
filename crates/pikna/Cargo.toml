@@ -6,15 +6,26 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[lints]
+workspace = true
+
 # 解码器按格式做成特性开关：默认全开，体积由 tools/size-gate.ps1 卡在 4 MiB 以内。
 [features]
-default = ["gif", "webp", "legacy", "tiff", "jxl", "raw", "rar", "sevenz"]
+default = ["gif", "webp", "legacy", "tiff", "jxl", "psd", "hdr", "dds", "jp2", "retro", "raw", "rar", "sevenz"]
 gif = ["dep:gif"]
 webp = ["dep:image-webp"]
 # BMP / ICO / CUR / TGA / PNM / QOI
 legacy = ["dep:image"]
 tiff = ["dep:tiff"]
 jxl = ["dep:jxl-oxide"]
+# PSD / PSB（Photoshop）：读合并后的合成图（自写，无额外依赖）
+psd = []
+# Radiance HDR / PFM：浮点图像，压缩亮度范围后显示（自写，无额外依赖）
+hdr = []
+# DDS（游戏贴图）：BC1–BC5、整数与浮点像素（自写，无额外依赖）
+dds = []
+# 老式位图：PCX / SGI / Sun Raster / XBM / XPM / WBMP（自写，无额外依赖）
+retro = []
 # 相机原片：取内嵌的 JPEG 预览（无额外依赖）
 raw = []
 # RAR / CBR 压缩包（vendor/rar-codec：纯 Rust 解码器，带 pikna 的修补）
@@ -22,6 +33,8 @@ rar = ["dep:rar-codec"]
 # 7z / CB7 压缩包与 .tar.xz / .txz（自写的容器读取器；LZMA / LZMA2 交给 lzma-rust2）。
 # TAR / CBT 与 .tar.gz / .tgz 不依赖它，始终可用。
 sevenz = ["dep:lzma-rust2"]
+# JPEG 2000（JP2 / J2K / J2C）：hayro-jpeg2000，纯 Rust、禁用 unsafe、无其他依赖
+jp2 = ["dep:hayro-jpeg2000"]
 
 [dependencies]
 pikna-raster = { path = "../pikna-raster" }
@@ -63,6 +76,8 @@ rar-codec = { path = "../../vendor/rar-codec", optional = true }
 # 不开 `optimization`：它只是几处手写汇编与 unsafe，实测解码速度没有差别（热循环的编译选项才是关键，
 # 见工作区根的 [profile.release.package.lzma-rust2]），不开则整个库 100% 安全代码，处理不可信的压缩包更放心。
 lzma-rust2 = { version = "0.25", default-features = false, features = ["std"], optional = true }
+# 不开 `simd`（引入 fearless_simd）与 `image`（引入 image、moxcms）：只要解码本身，样本自己转成位图。
+hayro-jpeg2000 = { version = "0.5", default-features = false, features = ["std"], optional = true }
 
 # 构建时给 Windows 可执行文件嵌入图标、版本信息与清单（见 build.rs）；不进成品的代码。
 [build-dependencies]

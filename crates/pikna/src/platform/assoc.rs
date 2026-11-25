@@ -80,7 +80,7 @@ pub const FAMILIES: &[Family] = &[
     Family {
         id: "jpeg",
         label: "JPEG 图像",
-        exts: &["jpg", "jpeg", "jpe", "jfif"],
+        exts: &["jpg", "jpeg", "jpe", "jfif", "tbi"],
         mimes: &["image/jpeg"],
     },
     Family {
@@ -169,6 +169,72 @@ pub const FAMILIES: &[Family] = &[
         label: "JPEG XR 图像",
         exts: &["jxr", "wdp", "hdp"],
         mimes: &["image/jxr", "image/vnd.ms-photo"],
+    },
+    Family {
+        id: "jpx",
+        label: "JPEG 2000 图像",
+        exts: &["jp2", "j2k", "j2c", "jpc", "jpf", "jpx"],
+        mimes: &["image/jp2", "image/jpx", "image/x-jp2-codestream"],
+    },
+    Family {
+        id: "psd",
+        label: "Photoshop 文档",
+        exts: &["psd", "psb"],
+        mimes: &[
+            "image/vnd.adobe.photoshop",
+            "image/x-psd",
+            "image/photoshop",
+            "application/photoshop",
+            "application/x-photoshop",
+        ],
+    },
+    Family {
+        id: "hdr",
+        label: "HDR 图像",
+        exts: &["hdr", "pic", "pfm"],
+        mimes: &["image/vnd.radiance", "image/x-hdr", "image/x-pfm"],
+    },
+    Family {
+        id: "dds",
+        label: "DDS 贴图",
+        exts: &["dds"],
+        mimes: &["image/vnd.ms-dds", "image/x-dds"],
+    },
+    Family {
+        id: "pcx",
+        label: "PCX 图像",
+        exts: &["pcx"],
+        mimes: &["image/vnd.zbrush.pcx", "image/x-pcx"],
+    },
+    Family {
+        id: "sgi",
+        label: "SGI 图像",
+        exts: &["sgi", "bw", "rgb", "rgba"],
+        mimes: &["image/x-sgi", "image/sgi", "image/x-rgb"],
+    },
+    Family {
+        id: "sun",
+        label: "Sun 光栅图像",
+        exts: &["ras", "sun"],
+        mimes: &["image/x-cmu-raster", "image/x-sun-raster"],
+    },
+    Family {
+        id: "xbm",
+        label: "XBM 图像",
+        exts: &["xbm"],
+        mimes: &["image/x-xbitmap", "image/x-xbm"],
+    },
+    Family {
+        id: "xpm",
+        label: "XPM 图像",
+        exts: &["xpm"],
+        mimes: &["image/x-xpixmap", "image/x-xpm"],
+    },
+    Family {
+        id: "wbmp",
+        label: "WBMP 图像",
+        exts: &["wbmp"],
+        mimes: &["image/vnd.wap.wbmp"],
     },
     Family {
         id: "raw",

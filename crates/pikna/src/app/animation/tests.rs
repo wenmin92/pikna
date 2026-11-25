@@ -1,4 +1,4 @@
-use super::stepped;
+use super::{position, stepped};
 
 #[test]
 fn stepping_wraps_around_at_both_ends() {
@@ -26,4 +26,10 @@ fn stepping_without_frames_stays_at_zero() {
 fn a_single_frame_never_moves() {
     assert_eq!(stepped(0, 1, 1), 0);
     assert_eq!(stepped(0, -1, 1), 0);
+}
+
+#[test]
+fn the_position_names_frames_for_animations_and_pages_for_documents() {
+    assert_eq!(position(1, 5, false), "第 2 / 5 帧");
+    assert_eq!(position(0, 3, true), "第 1 / 3 页");
 }

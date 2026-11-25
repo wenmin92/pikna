@@ -8,24 +8,36 @@
 
 mod anim;
 mod comment;
+#[cfg(feature = "dds")]
+mod dds;
 pub(crate) mod exif;
 #[cfg(feature = "gif")]
 mod gif;
+#[cfg(feature = "hdr")]
+mod hdr;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod heif;
 pub(crate) mod icc;
 #[cfg(target_os = "macos")]
 mod imageio;
+#[cfg(feature = "jp2")]
+mod jp2;
 pub(crate) mod jpeg;
 #[cfg(feature = "jxl")]
 mod jxl;
 #[cfg(feature = "legacy")]
 mod legacy;
 mod png;
+#[cfg(feature = "psd")]
+mod psd;
 #[cfg(feature = "raw")]
 mod raw;
+#[cfg(feature = "retro")]
+mod retro;
 #[cfg(feature = "tiff")]
 mod tiff;
+#[cfg(any(feature = "psd", feature = "hdr", feature = "dds"))]
+mod tonemap;
 #[cfg(feature = "webp")]
 mod webp;
 #[cfg(windows)]
@@ -57,8 +69,10 @@ pub struct Frame {
 }
 
 pub struct Decoded {
-    /// 至少一帧；多于一帧即动画。
+    /// 至少一帧；多于一帧即动画，除非 `paged`。
     pub frames: Vec<Frame>,
+    /// 这些帧是文档的各页（多页 TIFF），不是动画：不自动播放，翻页按页算。
+    pub paged: bool,
     /// 给人看的格式名（“PNG”“JPEG”……）；空串是没有格式可说（粘贴来的图，见 [`crate::source::Source::decode`]）。
     pub format: &'static str,
     /// 需要告知用户的情况（例如动画被截断）。
@@ -76,6 +90,7 @@ impl Decoded {
     pub(crate) fn of(frames: Vec<Frame>, format: &'static str, note: Option<String>) -> Self {
         Self {
             frames,
+            paged: false,
             format,
             note,
             meta: Metadata::default(),
@@ -159,6 +174,16 @@ enum Kind {
     Tiff,
     #[cfg(feature = "jxl")]
     Jxl,
+    #[cfg(feature = "psd")]
+    Psd,
+    #[cfg(feature = "hdr")]
+    Hdr,
+    #[cfg(feature = "dds")]
+    Dds,
+    #[cfg(feature = "jp2")]
+    Jp2,
+    #[cfg(feature = "retro")]
+    Retro(retro::Format),
     /// 内置解码器处理不了、只能交给系统解码器的格式（HEIF / AVIF / JPEG XR）。
     System,
 }
@@ -193,17 +218,31 @@ const LEGACY_EXTS: &[&str] = &[
     "bmp", "dib", "ico", "cur", "tga", "pbm", "pgm", "ppm", "pnm", "pam", "qoi",
 ];
 
+/// 老式位图（见 [`retro`]）：PCX、SGI（含 .rgb / .bw）、Sun Raster、XBM、XPM、WBMP。
+const RETRO_EXTS: &[&str] = &[
+    "pcx", "sgi", "bw", "rgb", "rgba", "ras", "sun", "xbm", "xpm", "wbmp",
+];
+
 /// 当前构建能打开的全部扩展名（小写）：对话框过滤器与列目录共用同一份清单。
 /// 某个特性被关掉，对应格式的扩展名就不在里面；HEIF / AVIF 各平台都列（有没有解码器是运行时的事，
 /// 缺什么由打开时的错误提示说明）；Windows 上系统解码器另外带来 JPEG XR 以及全部相机原片格式。
 pub fn image_exts() -> impl Iterator<Item = &'static str> {
-    let groups: [(&[&str], bool); 9] = [
-        (&["png", "apng", "jpg", "jpeg", "jpe", "jfif"], true),
+    let groups: [(&[&str], bool); 14] = [
+        // TBI 是淘宝图片：本质是改了后缀的 JPEG，认文件头就能打开，这里只让它进得了文件夹的列表
+        (&["png", "apng", "jpg", "jpeg", "jpe", "jfif", "tbi"], true),
         (&["gif"], cfg!(feature = "gif")),
         (&["webp"], cfg!(feature = "webp")),
         (LEGACY_EXTS, cfg!(feature = "legacy")),
         (&["tif", "tiff"], cfg!(feature = "tiff")),
         (&["jxl"], cfg!(feature = "jxl")),
+        (&["psd", "psb"], cfg!(feature = "psd")),
+        (&["hdr", "pic", "pfm"], cfg!(feature = "hdr")),
+        (&["dds"], cfg!(feature = "dds")),
+        (
+            &["jp2", "j2k", "j2c", "jpc", "jpf", "jpx"],
+            cfg!(feature = "jp2"),
+        ),
+        (RETRO_EXTS, cfg!(feature = "retro")),
         (RAW_EXTS, cfg!(feature = "raw") || cfg!(windows)),
         (HEIF_EXTS, true),
         (JXR_EXTS, cfg!(windows)),
@@ -328,6 +367,36 @@ fn sniff(data: &[u8], ext: Option<&str>) -> Option<Kind> {
             return Some(Kind::Jxl);
         }
     }
+    #[cfg(feature = "psd")]
+    {
+        if data.starts_with(b"8BPS") {
+            return Some(Kind::Psd);
+        }
+    }
+    #[cfg(feature = "hdr")]
+    {
+        if hdr::is_radiance(data) || hdr::is_pfm(data) {
+            return Some(Kind::Hdr);
+        }
+    }
+    #[cfg(feature = "dds")]
+    {
+        if dds::is_dds(data) {
+            return Some(Kind::Dds);
+        }
+    }
+    #[cfg(feature = "jp2")]
+    {
+        if jp2::is_jp2(data) {
+            return Some(Kind::Jp2);
+        }
+    }
+    #[cfg(feature = "retro")]
+    {
+        if let Some(format) = retro::sniff(data, ext) {
+            return Some(Kind::Retro(format));
+        }
+    }
     // ISO BMFF：HEIC / HEIF / AVIF
     if heif_codec(data).is_some() {
         return Some(Kind::System);
@@ -353,6 +422,16 @@ fn decode_hint(data: &[u8], ext: Option<&str>) -> Result<Decoded, Error> {
         Kind::Tiff => tiff::decode(data),
         #[cfg(feature = "jxl")]
         Kind::Jxl => jxl::decode(data),
+        #[cfg(feature = "psd")]
+        Kind::Psd => psd::decode(data),
+        #[cfg(feature = "hdr")]
+        Kind::Hdr => hdr::decode(data),
+        #[cfg(feature = "dds")]
+        Kind::Dds => dds::decode(data),
+        #[cfg(feature = "jp2")]
+        Kind::Jp2 => jp2::decode(data),
+        #[cfg(feature = "retro")]
+        Kind::Retro(format) => retro::decode(data, format),
         Kind::System => Err(Error::Unrecognized),
     }
 }

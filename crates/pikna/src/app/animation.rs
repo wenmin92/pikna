@@ -1,4 +1,4 @@
-//! 动画的暂停与逐帧：把动画停住，或者一帧一帧地看。
+//! 动画的暂停与逐帧：把动画停住，或者一帧一帧地看；多页文档（多页 TIFF）也用同一套翻页，只是它不自己播放。
 //!
 //! 按延时往下播在 `content::advance_frame`；这里只管“停”与“手动换帧”，
 //! 以及各处要“接着播”时统一用的 [`App::restart_animation`]。
@@ -7,6 +7,7 @@
 use std::time::Instant;
 
 use super::{App, DONE_FLASH};
+use crate::picture::frame_word;
 use crate::ui::overlay::Tone;
 
 /// 从第 `frame` 帧走 `delta` 步（可以是负的），在 `count` 帧里首尾相接。
@@ -17,13 +18,18 @@ pub(super) fn stepped(frame: usize, delta: isize, count: usize) -> usize {
     }
 }
 
+/// 提示条里的位置：“第 2 / 5 帧”；文档说“页”。`frame` 从 0 数起。
+fn position(frame: usize, count: usize, paged: bool) -> String {
+    format!("第 {} / {count} {}", frame + 1, frame_word(paged))
+}
+
 impl App {
-    /// 眼前是动画时，它有几帧。
-    fn animation_frames(&self) -> Option<usize> {
+    /// 眼前不止一帧时：有几帧，以及它们是不是文档的页。
+    fn frame_count(&self) -> Option<(usize, bool)> {
         self.pic
             .as_ref()
-            .filter(|p| p.animated())
-            .map(|p| p.frames.len())
+            .filter(|p| p.multi())
+            .map(|p| (p.frames.len(), p.paged))
     }
 
     /// 按眼前的图与帧号重新排下一次切帧的时刻：不是动画，或者用户把它停住了，就不排。
@@ -40,7 +46,8 @@ impl App {
 
     /// 暂停与继续播放。
     pub(super) fn toggle_pause(&mut self) {
-        let Some(count) = self.animation_frames() else {
+        // 文档的页不会自己翻，没有什么可停的
+        let Some((count, false)) = self.frame_count() else {
             return;
         };
         self.anim_paused = !self.anim_paused;
@@ -54,15 +61,17 @@ impl App {
         self.flash(text, Tone::Normal, Some(DONE_FLASH));
     }
 
-    /// 退或进若干帧。一帧一帧地看就是停下来看，所以同时暂停；走到头就绕回另一头。
+    /// 退或进若干帧（页）。一帧一帧地看就是停下来看，所以动画同时暂停；走到头就绕回另一头。
     pub(super) fn step_frame(&mut self, delta: isize) {
-        let Some(count) = self.animation_frames() else {
+        let Some((count, paged)) = self.frame_count() else {
             return;
         };
         self.frame = stepped(self.frame, delta, count);
-        self.anim_paused = true;
-        self.anim_at = None;
-        let text = format!("第 {} / {count} 帧", self.frame + 1);
+        if !paged {
+            self.anim_paused = true;
+            self.anim_at = None;
+        }
+        let text = position(self.frame, count, paged);
         self.flash(text, Tone::Normal, Some(DONE_FLASH));
     }
 }

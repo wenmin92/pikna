@@ -196,6 +196,15 @@ fn an_animation_says_its_colours_are_counted_over_all_the_frames() {
 }
 
 #[test]
+fn a_document_says_its_colours_are_counted_over_pages_not_frames() {
+    let sheet = build(&file(Some(1)), &Metadata::default()).with_colors_per(
+        &Tally::Ready(Box::new(stats_of_frames(256, 4_000, 3))),
+        "页",
+    );
+    assert_eq!(rows(&sheet, "颜色")[0].1, "256（3 页合计）");
+}
+
+#[test]
 fn the_colour_group_sits_right_after_the_file_group() {
     let plain = build(&file(Some(1)), &Metadata::default());
     assert_eq!(titles(&plain), ["文件", "拍摄信息"]);

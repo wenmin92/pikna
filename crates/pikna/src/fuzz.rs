@@ -41,7 +41,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -660,6 +660,7 @@ fn seed_of(name: &str, round: u64) -> u64 {
 fn baseline(sample: &Sample, plan: &Plan, check: Check<'_>) -> Duration {
     (0..2)
         .map(|_| {
+            let _turn = Turn::wait();
             let started = Instant::now();
             let _ = probe(sample, &sample.data, plan, check);
             started.elapsed()
@@ -670,6 +671,46 @@ fn baseline(sample: &Sample, plan: &Plan, check: Check<'_>) -> Duration {
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// 同时做检查的线程数上限：核数，最多 8。
+fn cores() -> usize {
+    static CORES: OnceLock<usize> = OnceLock::new();
+    *CORES.get_or_init(|| {
+        thread::available_parallelism()
+            .map_or(2, |n| n.get())
+            .min(8)
+    })
+}
+
+static CHECKING: Mutex<usize> = Mutex::new(0);
+static FREE_TURN: Condvar = Condvar::new();
+
+/// 做一次检查的名额，全进程共用，总数不超过 [`cores`]。
+///
+/// 各个模糊测试都开一组线程，`cargo test` 又把它们并行地跑：十几组线程挤在几个核上，
+/// 单次检查被拖慢好几倍，原本两三秒的一份坏数据能拖到二十多秒，白白触发 [`SLOW`] 的误报。
+/// 所以每次检查之前先领名额，多出来的在这里排队；排队的时间不算进检查的耗时。
+struct Turn;
+
+impl Turn {
+    fn wait() -> Turn {
+        let mut checking = lock(&CHECKING);
+        while *checking >= cores() {
+            checking = FREE_TURN
+                .wait(checking)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        *checking += 1;
+        Turn
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        *lock(&CHECKING) -= 1;
+        FREE_TURN.notify_one();
+    }
 }
 
 /// 一个工作线程眼下在检查什么（看门狗用）。
@@ -759,6 +800,7 @@ impl Run<'_> {
                 fixed,
                 plan.words,
                 &mut |edit, data| {
+                    let turn = Turn::wait();
                     trace(sample, edit, data);
                     *lock(slot) = Some(Busy {
                         since: Instant::now(),
@@ -769,6 +811,7 @@ impl Run<'_> {
                     let checking = Instant::now();
                     let (outcome, peak) = probe(sample, data, plan, self.check);
                     *lock(slot) = None;
+                    drop(turn);
                     worst.checks += 1;
                     if checking.elapsed() > worst.slowest.0 {
                         worst.slowest = (checking.elapsed(), edit);
@@ -813,9 +856,7 @@ pub(crate) fn fuzz(samples: &[Sample], plan: Plan, check: Check<'_>) -> Vec<Find
     let workers = if tracing() || plan.rss.is_some() {
         1
     } else {
-        thread::available_parallelism()
-            .map_or(2, |n| n.get())
-            .min(8)
+        cores()
     };
     let next = AtomicUsize::new(0);
     let done = AtomicBool::new(false);
@@ -1066,6 +1107,24 @@ mod tests {
         );
     }
 
+    #[test]
+    fn no_more_checks_run_at_once_than_there_are_cores() {
+        // 别的模糊测试也在领名额，这里只能断言“从不超过上限”，不能断言“一定排上队”
+        let inside = AtomicUsize::new(0);
+        let most = AtomicUsize::new(0);
+        thread::scope(|scope| {
+            for _ in 0..cores() * 4 {
+                scope.spawn(|| {
+                    let _turn = Turn::wait();
+                    let now = inside.fetch_add(1, Ordering::SeqCst) + 1;
+                    most.fetch_max(now, Ordering::SeqCst);
+                    thread::sleep(Duration::from_millis(5));
+                    inside.fetch_sub(1, Ordering::SeqCst);
+                });
+            }
+        });
+        assert!(most.load(Ordering::SeqCst) <= cores());
+    }
     #[test]
     fn a_panic_a_complaint_and_slowness_are_each_reported_once_per_kind() {
         let sample = Sample::new("x.bin", (0..=255u8).collect());

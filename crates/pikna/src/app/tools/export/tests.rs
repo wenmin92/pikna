@@ -525,6 +525,31 @@ fn animations_say_which_frame_is_saved_unless_the_format_keeps_them_all() {
 }
 
 #[test]
+fn a_document_says_which_page_is_saved_and_never_keeps_them_all() {
+    let page = |argb: u32| Frame {
+        bmp: Bitmap::from_argb(6, 4, vec![argb; 24], true),
+        delay: Duration::ZERO,
+    };
+    let mut d = Decoded::of(vec![page(0xFFFF0000), page(0xFF00FF00)], "TIFF", None);
+    d.paged = true;
+    let doc = Arc::new(Picture::from_decoded(d));
+    let mut tool = open(doc, 1, Format::Png, None, &ExportPrefs::default());
+    assert_eq!(text(&tool, ABOUT), "6 × 4 像素 · 2 页文档");
+    assert_eq!(text(&tool, NOTE), "只保存当前这一页（第 2 页）");
+    // 就算目标格式存得了动画，页也不是动画的帧
+    #[cfg(feature = "gif")]
+    {
+        let gif = Format::ALL.iter().position(|&f| f == Format::Gif).unwrap();
+        choose(&mut tool, gif);
+        assert_eq!(text(&tool, NOTE), "只保存当前这一页（第 2 页）");
+        let measured = ask(&mut tool).unwrap().run().unwrap();
+        assert_eq!(measured.preview.unwrap().frames.len(), 1);
+    }
+    #[cfg(not(feature = "gif"))]
+    let _ = &mut tool;
+}
+
+#[test]
 fn a_real_measurement_matches_what_saving_writes() {
     let pic = tagged(64, 48);
     let mut tool = open_with(pic.clone(), Format::Jpeg, None);

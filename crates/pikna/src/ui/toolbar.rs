@@ -228,8 +228,9 @@ pub struct Look {
     pub fullscreen_on: bool,
     /// 幻灯片播放中。
     pub slideshow_on: bool,
-    /// 眼前是多帧的动画，以及用户把它停住了。
+    /// 眼前不止一帧：多帧的动画或多页的文档（`paged`）；以及用户把动画停住了。
     pub animated: bool,
+    pub paged: bool,
     pub paused: bool,
     /// 窗口置顶中，以及这个窗口系统能不能置顶（Wayland 不让程序自己置顶）。
     pub on_top_on: bool,
@@ -300,10 +301,9 @@ impl Look {
             Action::Convert => self.has_file && !self.tool_open,
             // 播放中永远能停；要开始得有的翻，而且不能正在改图
             Action::Slideshow => self.slideshow_on || (self.can_navigate && !self.tool_open),
-            // 动画才有得停、有帧可看；面板开着时动画本来就停在当前这一帧，帧号不能再动
-            Action::Pause | Action::FramePrev | Action::FrameNext => {
-                self.animated && !self.tool_open
-            }
+            // 动画才有得停、有帧可看，文档的页只有得翻；面板开着时动画本来就停在当前这一帧，帧号不能再动
+            Action::Pause => self.animated && !self.paged && !self.tool_open,
+            Action::FramePrev | Action::FrameNext => self.animated && !self.tool_open,
             // 开着的永远能关；要打开得有图，而且不能正在改图（面板与工具面板抢地方）
             Action::Exif => self.exif_on || (self.has_picture && !self.tool_open),
             Action::OnTop => self.can_pin,
@@ -577,6 +577,13 @@ mod tests {
         for a in ALL {
             assert!(moving.enabled(a));
         }
+        // 多页文档：能翻页，但它不会自己播放，没有可停的
+        let pages = Look {
+            paged: true,
+            ..moving
+        };
+        assert!(!pages.enabled(Action::Pause));
+        assert!(pages.enabled(Action::FramePrev) && pages.enabled(Action::FrameNext));
         // 面板开着：动画本来就停在当前这一帧，帧号不能再动
         let editing = Look {
             tool_open: true,
