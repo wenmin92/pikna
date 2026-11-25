@@ -2,42 +2,48 @@
 # ASCII only on purpose: Windows PowerShell 5.1 reads BOM-less files as ANSI.
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\size-matrix.ps1
+#   powershell -NoProfile -ExecutionPolicy Bypass -File tools\size-matrix.ps1 -Only svg,jp2
 #
-# Uses its own target directory so it never disturbs the normal build.
+# Uses its own target directory so it never disturbs the normal build. The builds do not remap source
+# paths (size-gate.ps1 does), so every number is ~18 KB larger than the shipped binary; the differences
+# between rows are what matters. Each row is one build, a fat-LTO release build: expect minutes per row.
 param(
-    [string]$TargetDir = "target\size-matrix"
+    [string]$TargetDir = "target\size-matrix",
+    # only these rows (by feature name, or "base" / "default" / "default-minus-X")
+    [string[]]$Only = @()
 )
 
 $ErrorActionPreference = "Continue"
 Set-Location (Join-Path $PSScriptRoot "..")
 
-$combos = @(
-    @{ Name = "base (png + jpeg)"; Features = "" },
-    @{ Name = "+ gif";             Features = "gif" },
-    @{ Name = "+ webp";            Features = "webp" },
-    @{ Name = "+ legacy";          Features = "legacy" },
-    @{ Name = "+ tiff";            Features = "tiff" },
-    @{ Name = "+ jxl";             Features = "jxl" },
-    @{ Name = "+ raw";             Features = "raw" },
-    @{ Name = "+ rar";             Features = "rar" },
-    @{ Name = "+ sevenz";          Features = "sevenz" },
-    @{ Name = "all (default)";     Features = "gif,webp,legacy,tiff,jxl,raw,rar,sevenz" }
-)
+# Name, features to turn on over --no-default-features. "default" rows use the default feature set instead
+# (Minus lists the features to drop from it).
+$singles = "gif", "webp", "legacy", "tiff", "jxl", "psd", "hdr", "dds", "jp2", "svg", "svg-text", "retro", "raw", "rar", "sevenz"
+$defaults = "gif,webp,legacy,tiff,jxl,psd,hdr,dds,jp2,svg,svg-text,retro,raw,rar,sevenz".Split(",")
+
+$combos = @(@{ Name = "base (png + jpeg)"; Key = "base"; Features = @() })
+foreach ($f in $singles) { $combos += @{ Name = "+ $f"; Key = $f; Features = @($f) } }
+$combos += @{ Name = "all (default)"; Key = "default"; Features = $defaults }
+foreach ($f in "svg-text", "svg", "jp2", "jxl") {
+    $combos += @{ Name = "default minus $f"; Key = "default-minus-$f"; Features = @($defaults | Where-Object { $_ -ne $f -and -not ($f -eq "svg" -and $_ -eq "svg-text") }) }
+}
 
 $exe = Join-Path $TargetDir "release\pikna.exe"
 $base = 0
 $rows = @()
 foreach ($c in $combos) {
+    if ($Only.Count -gt 0 -and $Only -notcontains $c.Key) { continue }
     $args = @("build", "--release", "-p", "pikna", "--no-default-features", "--target-dir", $TargetDir)
-    if ($c.Features) { $args += @("--features", $c.Features) }
+    if ($c.Features.Count -gt 0) { $args += @("--features", ($c.Features -join ",")) }
     & cargo @args 2>&1 | Out-Null
     if ($LASTEXITCODE -ne 0) {
-        $rows += ("{0,-20} BUILD FAILED" -f $c.Name)
+        $rows += ("{0,-26} BUILD FAILED" -f $c.Name)
         continue
     }
     $size = (Get-Item $exe).Length
-    if ($base -eq 0) { $base = $size }
-    $rows += ("{0,-20} {1,10:N0} bytes  {2,6:N2} MiB  (+{3,9:N0} over base)" -f $c.Name, $size, ($size / 1MB), ($size - $base))
+    if ($base -eq 0 -and $c.Key -eq "base") { $base = $size }
+    $over = if ($base -gt 0) { "(+{0,9:N0} over base)" -f ($size - $base) } else { "" }
+    $rows += ("{0,-26} {1,10:N0} bytes  {2,6:N2} MiB  {3}" -f $c.Name, $size, ($size / 1MB), $over)
     Write-Output $rows[-1]
 }
 Write-Output ""

@@ -1,7 +1,7 @@
 name: CI
 
 # 每次推送与合并请求都跑：格式、静态检查、测试，再把成品量一遍体积。
-# 体积是硬指标（成品不超过 4 MiB），见 tools/size-gate.ps1。
+# 体积是软目标（功能优先，但要有意识地增长），预算见 tools/size-gate.ps1。
 
 on:
   push:
@@ -67,7 +67,7 @@ jobs:
       - name: Test
         run: cargo test --locked --workspace
 
-      # 发布版按 size-gate.ps1 的办法构建（重映射源码路径），超过 4 MiB 就失败
+      # 发布版按 size-gate.ps1 的办法构建（重映射源码路径），超出预算就失败
       - name: Size gate
         shell: pwsh
         run: ./tools/size-gate.ps1
@@ -131,14 +131,13 @@ jobs:
           PIKNA_REQUIRE_CJK_FONT: "1"
         run: cargo test --locked --workspace
 
-      # 同样的代码，Linux 的可执行文件天生比 Windows 的大约 1.4 MiB（实测：Windows 3.57 MiB，Linux 4.98 MiB）：
+      # 同样的代码，Linux 的可执行文件天生比 Windows 的大 1.5 MiB 以上（实测：Windows 5.85 MiB，Linux 7.53 MiB）：
       # ELF 的栈展开信息（.eh_frame 等）约 0.8 MiB，PE 的只有约 0.25 MiB；位置无关代码的重定位表约 0.25 MiB，
       # PE 的紧凑得多；X11 与 Wayland 两套窗口后端又多出约 0.5 MiB。
-      # 4 MiB 的硬指标由 Windows 成品承担；这里的上限是“4 MiB 加上这份天生的开销”，取 5.5 MiB（5767168 字节），
-      # 只拦 Linux 独有的膨胀（多拉一个窗口后端、多一个动态库封装之类），共有代码的增长由 Windows 那道门管。
-      # 上限写成字节数：Windows PowerShell 5.1 不认命令行里的 "5MB" 后缀，PowerShell 7 认，免得各凭运气。
+      # 所以这一平台的预算比 Windows 的高一截（两个数都写在 tools/size-gate.ps1 里，不再在这里传），
+      # Windows 那道门管共有代码的增长，这一道多拦 Linux 独有的膨胀（多拉一个窗口后端、多一个动态库封装之类）。
       - name: Size gate
-        run: pwsh ./tools/size-gate.ps1 -Limit 5767168
+        run: pwsh ./tools/size-gate.ps1
 
       # 窗口检查要一个 X 服务器；桌面入口检查用 desktop-file-validate。
       # libxkbcommon-x11-0 是窗口系统的封装在 X11 下运行时要加载的键盘库（桌面系统一般都有，runner 没有）

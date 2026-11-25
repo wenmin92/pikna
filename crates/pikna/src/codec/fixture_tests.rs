@@ -33,8 +33,13 @@ fn decode_still(data: &[u8]) -> Bitmap {
 
 /// 四个象限中心点的像素：左上、右上、左下、右下。
 fn quads(b: &Bitmap) -> [u32; 4] {
-    assert_eq!((b.w, b.h), (16, 8));
-    let at = |x: usize, y: usize| b.px[y * b.w + x];
+    quads_scaled(b, 1)
+}
+
+/// 同 [`quads`]，图被放大过 `scale` 倍的（矢量图），点跟着放大。
+fn quads_scaled(b: &Bitmap, scale: usize) -> [u32; 4] {
+    assert_eq!((b.w, b.h), (16 * scale, 8 * scale));
+    let at = |x: usize, y: usize| b.px[(y * scale + scale / 2) * b.w + x * scale + scale / 2];
     [at(2, 1), at(13, 1), at(2, 6), at(13, 6)]
 }
 
@@ -46,7 +51,16 @@ pub(super) fn near(a: u32, b: u32, tol: u32) -> bool {
 }
 
 pub(super) fn assert_quads(b: &Bitmap, expect: [u32; 4], tol: u32) {
-    let got = quads(b);
+    check_quads(quads(b), expect, tol);
+}
+
+/// 同 [`assert_quads`]，图被放大过 `scale` 倍。
+#[cfg(feature = "svg")]
+fn assert_quads_scaled(b: &Bitmap, scale: usize, expect: [u32; 4], tol: u32) {
+    check_quads(quads_scaled(b, scale), expect, tol);
+}
+
+fn check_quads(got: [u32; 4], expect: [u32; 4], tol: u32) {
     for (i, (g, e)) in got.iter().zip(expect).enumerate() {
         assert!(
             near(*g, e, tol),
@@ -440,6 +454,94 @@ fn xbm_xpm_and_wbmp() {
         [RED, BLUE, GREEN, 0],
         0,
     );
+}
+
+// ---------- SVG ----------
+
+/// 矢量图按长边 2048 渲染：这张 16x8 的图放大 128 倍。
+#[cfg(feature = "svg")]
+const SVG_SCALE: usize = 128;
+
+#[test]
+#[cfg(feature = "svg")]
+fn svg_from_hand_illustrator_and_inkscape() {
+    // 手写的；照 Illustrator 导出的样子（BOM、外部 DTD 的 DOCTYPE、CSS 类、enable-background）；
+    // Inkscape 1.4 写的（sodipodi/inkscape 命名空间与 namedview）
+    for (name, data) in [
+        ("quad.svg", fixture!("quad.svg")),
+        ("quad-illustrator.svg", fixture!("quad-illustrator.svg")),
+        ("quad-inkscape.svg", fixture!("quad-inkscape.svg")),
+    ] {
+        let d = decode(data).unwrap_or_else(|e| panic!("{name}：{e:?}"));
+        assert_eq!(d.format, "SVG", "{name}");
+        assert!(d.note.is_none(), "{name}");
+        assert_quads_scaled(&still(d), SVG_SCALE, OPAQUE, 0);
+    }
+}
+
+#[test]
+#[cfg(feature = "svg")]
+fn svg_keeps_transparency() {
+    let b = decode_still(fixture!("quad-a.svg"));
+    assert!(!b.opaque);
+    assert_quads_scaled(&b, SVG_SCALE, WITH_ALPHA, 1);
+}
+
+#[test]
+#[cfg(feature = "svg")]
+fn svgz_from_python_and_inkscape() {
+    for (name, data) in [
+        ("quad.svgz", fixture!("quad.svgz")),
+        ("quad-inkscape.svgz", fixture!("quad-inkscape.svgz")),
+    ] {
+        let d = super::decode_hint(data, Some("svgz")).unwrap_or_else(|e| panic!("{name}：{e:?}"));
+        assert_eq!(d.format, "SVG", "{name}");
+        assert_quads_scaled(&still(d), SVG_SCALE, OPAQUE, 0);
+    }
+    // 压缩过的 SVG 看不出内容，只在扩展名说它是 SVG 时才认
+    assert!(super::decode_hint(fixture!("quad.svgz"), None).is_err());
+    assert!(super::decode_hint(fixture!("quad.svgz"), Some("gz")).is_err());
+}
+
+#[test]
+#[cfg(feature = "svg")]
+fn a_designers_svg_matches_inkscape() {
+    // design.svg（200x100 的画布，渐变、径向渐变、剪切路径、遮罩、图案、高斯模糊、虚线描边、
+    // 内嵌 PNG、符号复用）用 Inkscape 1.4 渲染成 2048x1024：整张图与我们的平均差不到 0.2/255，
+    // 差得多的只有边缘的抗锯齿；下面的点是在 Inkscape 的图上读的（预乘 ARGB）
+    const POINTS: &[(&str, usize, usize, u32)] = &[
+        ("线性渐变 12%", 102, 256, 0xFFDF0020),
+        ("线性渐变 50%", 256, 256, 0xFF7F0080),
+        ("线性渐变 88%", 409, 256, 0xFF2000DF),
+        ("径向渐变中心", 768, 256, 0xFFFEFEFE),
+        ("径向渐变半程", 870, 256, 0xFF7F7F7F),
+        ("圆外", 532, 20, 0),
+        ("剪切路径之内", 1280, 256, 0xFFFFCC00),
+        ("剪切路径之外", 1095, 71, 0),
+        ("遮罩左端", 1556, 256, 0x0A00000A),
+        ("遮罩中间", 1792, 256, 0x80000080),
+        ("遮罩右端", 2027, 256, 0xF40000F4),
+        ("图案的条纹", 122, 768, 0xFF00A000),
+        ("图案的空隙", 71, 768, 0),
+        ("模糊的中心", 768, 768, 0xFE000000),
+        ("模糊之外", 532, 532, 0),
+        ("虚线的一段", 1107, 908, 0xFFFF0000),
+        ("内嵌 PNG 左上", 1669, 655, 0xFFFF0000),
+        ("内嵌 PNG 右上", 1832, 655, 0xFF0000FF),
+        ("内嵌 PNG 左下", 1669, 737, 0xFF00FF00),
+        ("内嵌 PNG 右下", 1832, 737, 0xFFFFFFFF),
+        ("符号复用", 1914, 870, 0xFFFF00FF),
+        ("空白处", 20, 20, 0),
+    ];
+    let b = decode_still(fixture!("design.svg"));
+    assert_eq!((b.w, b.h), (2048, 1024));
+    for &(what, x, y, expect) in POINTS {
+        let got = b.px[y * b.w + x];
+        assert!(
+            near(got, expect, 2),
+            "{what}：得到 {got:#010X}，期望 {expect:#010X}"
+        );
+    }
 }
 
 // ---------- TIFF ----------

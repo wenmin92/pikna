@@ -57,6 +57,26 @@ try {
     $v = Invoke-Pikna @('--version')
     Check ($v.Code -eq 0 -and $v.Out -match 'pikna') "--version starts and answers (exit $($v.Code))"
 
+    # 1b. SVG is rendered by a helper process (the exe starting itself): the picture comes out enlarged
+    #     to 2048 on the long edge, and a broken document is refused with a reason instead of hanging
+    $fixtures = Join-Path (Split-Path -Parent $PSScriptRoot) 'crates\pikna\tests\fixtures'
+    $png = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-svg.png'
+    $broken = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-broken.svg'
+    Remove-Item $png -ErrorAction SilentlyContinue
+    $c = Invoke-Pikna @('convert', (Join-Path $fixtures 'quad.svg'), '-o', $png)
+    Check ($c.Code -eq 0 -and (Test-Path $png)) "convert renders an SVG in a helper process (exit $($c.Code))"
+    if (Test-Path $png) {
+        # IHDR: width and height are big-endian 32-bit numbers at offsets 16 and 20 (cast to int first:
+        # -shl on a [byte] overflows)
+        $head = [int[]][IO.File]::ReadAllBytes($png)[0..23]
+        $w = ($head[16] -shl 24) -bor ($head[17] -shl 16) -bor ($head[18] -shl 8) -bor $head[19]
+        $h = ($head[20] -shl 24) -bor ($head[21] -shl 16) -bor ($head[22] -shl 8) -bor $head[23]
+        Check ($w -eq 2048 -and $h -eq 1024) "the SVG came out ${w}x${h} (expected 2048x1024)"
+    }
+    Set-Content -Path $broken -Value '<svg width="5" height="5"><rect>' -Encoding ASCII
+    $b = Invoke-Pikna @('convert', $broken, '-o', $png)
+    Check ($b.Code -ne 0 -and (($b.Out + $b.Err) -match 'SVG')) "a broken SVG is refused with a reason (exit $($b.Code))"
+
     # 2. version info, icon, manifest (all embedded by build.rs)
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Exe)
     Check ($info.FileDescription -eq 'pikna - image viewer') "version info: FileDescription = '$($info.FileDescription)'"
@@ -90,6 +110,7 @@ try {
 } finally {
     # leave the machine as we found it, whatever happened above
     if (Test-Registered) { [void](Invoke-Pikna @('unregister')) }
+    Remove-Item $png, $broken -ErrorAction SilentlyContinue
 }
 
 if ($failures.Count -gt 0) {

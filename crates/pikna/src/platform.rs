@@ -22,6 +22,7 @@ pub mod wallpaper;
 pub use dialogs::{run as external_dialog, Answer, Request};
 
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::ffi::{OsStr, OsString};
 #[cfg(windows)]
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
@@ -165,18 +166,28 @@ pub fn double_click_ms() -> u64 {
     400
 }
 
+thread_local! {
+    /// 当前线程是不是让着界面的线程（调低过优先级）。
+    static GENTLE: Cell<bool> = const { Cell::new(false) };
+}
+
 /// 把当前线程调到低于普通的优先级（预读线程用，不和界面争 CPU）。
-#[cfg(windows)]
+/// 其他平台暂不调整线程本身（需要 libc 的 nice，等 Linux/macOS 里程碑再做），但照样记下“让着界面”：
+/// 这个线程拉起的子进程（见 `codec::isolated`）据此降一档优先级。
 pub fn lower_thread_priority() {
+    GENTLE.with(|g| g.set(true));
+    #[cfg(windows)]
     // SAFETY: 只调整调用线程自己的优先级。
     unsafe {
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     }
 }
 
-/// 其他平台暂不调整（需要 libc 的 nice，等 Linux/macOS 里程碑再做）。
-#[cfg(not(windows))]
-pub fn lower_thread_priority() {}
+/// 当前线程是不是调低过优先级的线程。
+#[cfg_attr(not(feature = "svg"), allow(dead_code))]
+pub fn is_gentle_thread() -> bool {
+    GENTLE.with(Cell::get)
+}
 
 /// 命令行模式：发布版是图形界面程序，没有自己的控制台，借用启动它的那个终端来输出。
 /// 输出已经被重定向（`> 文件`、管道）的那一路不动。调试版本来就是控制台程序，什么也不用做。

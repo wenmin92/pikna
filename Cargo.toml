@@ -19,7 +19,9 @@ repository = "https://github.com/wenmin92/pikna"
 [workspace.lints.clippy]
 chunks_exact_to_as_chunks = "allow"
 
-# 体积优先：成品体积上限（4 MiB）由 tools/size-gate.ps1 强制。
+# 体积是软目标：功能优先（设计师、图形工作者要用的格式值得多花体积），但每一次增长都要有意识——
+# 预算在 tools/size-gate.ps1，超出就让 CI 失败，抬高预算时要写明多出来的体积换来了什么。
+# 重量级的解码器各是一个可选特性，tools/size-matrix.ps1 量得出每个值多少。
 # 其余代码按体积优化；像素热循环（pikna-raster：缩放绘制、重采样、滤镜）单独用 opt-level=3，
 # 体积只多约 20 KB，模糊这类滤镜却快 6 倍——实时预览要靠这个才跟得上手
 # （见 crates/pikna/examples/bench_fx.rs 与 bench_draw.rs）。
@@ -41,6 +43,18 @@ opt-level = 3
 # LZMA / LZMA2 解码（7z、.tar.xz）也是热循环：按体积优化时约 25 MB/s，按速度优化约 31 MB/s（快 20%），
 # 体积只多几 KB。几百 MB 的固实压缩包翻到最后一页要从头解到那里，这点速度很值。
 [profile.release.package.lzma-rust2]
+opt-level = 3
+
+# SVG 的栅格化（填充、描边、渐变、模糊滤镜）：按体积优化时一张 1500 条路径的插画要画 16 秒，
+# 按速度优化只要 5.4 秒（快 3 倍），体积多约 0.3 MiB。解析（usvg、svgtypes、roxmltree）实测不是瓶颈，
+# 同样改了没有变快，体积却多 0.23 MiB，所以不动。
+[profile.release.package.tiny-skia]
+opt-level = 3
+
+[profile.release.package.tiny-skia-path]
+opt-level = 3
+
+[profile.release.package.resvg]
 opt-level = 3
 
 # 调试版与测试里，第三方库（解码器、压缩库）与像素热循环也按速度优化：图像解码在未优化的版本里

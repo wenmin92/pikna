@@ -20,6 +20,8 @@ mod heif;
 pub(crate) mod icc;
 #[cfg(target_os = "macos")]
 mod imageio;
+#[cfg(feature = "svg")]
+mod isolated;
 #[cfg(feature = "jp2")]
 mod jp2;
 pub(crate) mod jpeg;
@@ -34,6 +36,8 @@ mod psd;
 mod raw;
 #[cfg(feature = "retro")]
 mod retro;
+#[cfg(feature = "svg")]
+mod svg;
 #[cfg(feature = "tiff")]
 mod tiff;
 #[cfg(any(feature = "psd", feature = "hdr", feature = "dds"))]
@@ -61,6 +65,17 @@ use crate::meta::Metadata;
 
 /// 单张图像像素数上限，防止损坏文件申请超大内存（约 2.7 亿像素）。
 pub(crate) const MAX_PIXELS: usize = 1 << 28;
+
+/// 本进程是不是被主进程拉起来替它做一件有风险的活（见 [`isolated`]）：是就做完，返回退出码；
+/// 不是返回 `None`，照常启动。
+#[cfg(feature = "svg")]
+pub(crate) use isolated::serve as serve_isolated;
+
+/// 没有需要另起进程的格式：谁也不会被这样拉起来。
+#[cfg(not(feature = "svg"))]
+pub(crate) fn serve_isolated(_args: &[std::ffi::OsString]) -> Option<i32> {
+    None
+}
 
 pub struct Frame {
     pub bmp: Bitmap,
@@ -184,6 +199,8 @@ enum Kind {
     Jp2,
     #[cfg(feature = "retro")]
     Retro(retro::Format),
+    #[cfg(feature = "svg")]
+    Svg,
     /// 内置解码器处理不了、只能交给系统解码器的格式（HEIF / AVIF / JPEG XR）。
     System,
 }
@@ -227,7 +244,7 @@ const RETRO_EXTS: &[&str] = &[
 /// 某个特性被关掉，对应格式的扩展名就不在里面；HEIF / AVIF 各平台都列（有没有解码器是运行时的事，
 /// 缺什么由打开时的错误提示说明）；Windows 上系统解码器另外带来 JPEG XR 以及全部相机原片格式。
 pub fn image_exts() -> impl Iterator<Item = &'static str> {
-    let groups: [(&[&str], bool); 14] = [
+    let groups: [(&[&str], bool); 15] = [
         // TBI 是淘宝图片：本质是改了后缀的 JPEG，认文件头就能打开，这里只让它进得了文件夹的列表
         (&["png", "apng", "jpg", "jpeg", "jpe", "jfif", "tbi"], true),
         (&["gif"], cfg!(feature = "gif")),
@@ -243,6 +260,7 @@ pub fn image_exts() -> impl Iterator<Item = &'static str> {
             cfg!(feature = "jp2"),
         ),
         (RETRO_EXTS, cfg!(feature = "retro")),
+        (&["svg", "svgz"], cfg!(feature = "svg")),
         (RAW_EXTS, cfg!(feature = "raw") || cfg!(windows)),
         (HEIF_EXTS, true),
         (JXR_EXTS, cfg!(windows)),
@@ -397,6 +415,12 @@ fn sniff(data: &[u8], ext: Option<&str>) -> Option<Kind> {
             return Some(Kind::Retro(format));
         }
     }
+    #[cfg(feature = "svg")]
+    {
+        if svg::is_svg(data, ext) {
+            return Some(Kind::Svg);
+        }
+    }
     // ISO BMFF：HEIC / HEIF / AVIF
     if heif_codec(data).is_some() {
         return Some(Kind::System);
@@ -432,6 +456,8 @@ fn decode_hint(data: &[u8], ext: Option<&str>) -> Result<Decoded, Error> {
         Kind::Jp2 => jp2::decode(data),
         #[cfg(feature = "retro")]
         Kind::Retro(format) => retro::decode(data, format),
+        #[cfg(feature = "svg")]
+        Kind::Svg => svg::decode(data),
         Kind::System => Err(Error::Unrecognized),
     }
 }

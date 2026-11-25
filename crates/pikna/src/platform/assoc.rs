@@ -237,6 +237,12 @@ pub const FAMILIES: &[Family] = &[
         mimes: &["image/vnd.wap.wbmp"],
     },
     Family {
+        id: "svg",
+        label: "SVG 矢量图",
+        exts: &["svg", "svgz"],
+        mimes: &["image/svg+xml", "image/svg+xml-compressed"],
+    },
+    Family {
         id: "raw",
         label: "相机原片",
         exts: codec::RAW_EXTS,

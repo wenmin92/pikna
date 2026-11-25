@@ -4,6 +4,7 @@ mod app;
 mod archive;
 mod batch;
 mod cache;
+mod cancel;
 mod cli;
 mod codec;
 mod config;
@@ -63,6 +64,10 @@ fn missing_library_hint(why: &str) -> &'static str {
 fn main() -> ExitCode {
     guard::install_hook();
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    // 被主进程拉起来替它渲染 SVG 之类有风险的文件：做完就退出，不碰配置、不开窗口
+    if let Some(code) = codec::serve_isolated(&args) {
+        std::process::exit(code);
+    }
     // `pikna convert …` 之类的命令行用法：做完事就退出，不开窗口
     if let Some(code) = cli::run(&args) {
         std::process::exit(code);

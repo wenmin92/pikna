@@ -3,6 +3,8 @@
 //! - 当前图只有最新的一个请求有意义：连按翻页键时，还没开始解码的旧请求会被新请求顶掉；
 //! - 预读队列由主线程整体替换（翻页后相邻的图变了，旧的预读就作废）；
 //! - 正在解码的文件不会被重复排队，结果统一由主线程按路径认领；
+//! - 正在解码、却已经没人要的文件（用户翻走了）：能中途收手的解码（另起进程画 SVG）会收手，
+//!   见 [`cancel`]；收手的这一个不产生结果，用户翻回来再要时重新解；
 //! - 预读线程降低优先级，不和界面抢 CPU。
 
 use std::collections::VecDeque;
@@ -12,6 +14,7 @@ use std::thread;
 
 use crate::archive;
 use crate::cache::{stamp_of, Stamp};
+use crate::cancel;
 use crate::guard;
 use crate::picture::Picture;
 use crate::platform;
@@ -32,7 +35,18 @@ struct Queue {
     urgent: Option<Source>,
     background: VecDeque<Source>,
     running: Vec<Source>,
+    /// 最近一次点名要立刻看的文件（不论还排着、正在解还是已经解完）。
+    wanted: Option<Source>,
+    /// 最近一次排给预读的名单，含已经开始解的；`background` 里只剩还没开始的。
+    ahead: Vec<Source>,
     closed: bool,
+}
+
+impl Queue {
+    /// `src` 的结果还有人要吗：被点名要看的、还在预读名单里的有人要；程序要退出了就都不要了。
+    fn unwanted(&self, src: &Source) -> bool {
+        self.closed || (self.wanted.as_ref() != Some(src) && !self.ahead.contains(src))
+    }
 }
 
 struct Shared {
@@ -86,7 +100,10 @@ impl Loader {
     /// 要立刻显示的文件：顶掉尚未开始的上一个“当前图”请求。
     pub fn request(&self, src: &Source) {
         let mut q = self.shared.lock();
+        q.wanted = Some(src.clone());
         if q.running.contains(src) {
+            // 正在解的就是它（预读到一半也算）：之前排着的“当前图”请求已经过时
+            q.urgent = None;
             return;
         }
         q.background.retain(|s| s != src);
@@ -98,6 +115,7 @@ impl Loader {
     /// 整体替换预读队列（正在解码和已排在“当前图”位置的不重复排队）。
     pub fn set_background(&self, srcs: &[Source]) {
         let mut q = self.shared.lock();
+        q.ahead = srcs.to_vec();
         let list: VecDeque<Source> = srcs
             .iter()
             .filter(|s| !q.running.contains(s) && q.urgent.as_ref() != Some(*s))
@@ -121,7 +139,7 @@ impl Drop for Loader {
     }
 }
 
-fn worker(role: Role, shared: &Shared, tx: &Sender<Done>, wake: &Wake, decode: Decode) {
+fn worker(role: Role, shared: &Arc<Shared>, tx: &Sender<Done>, wake: &Wake, decode: Decode) {
     if role == Role::Background {
         platform::lower_thread_priority();
     }
@@ -147,21 +165,51 @@ fn worker(role: Role, shared: &Shared, tx: &Sender<Done>, wake: &Wake, decode: D
             }
         };
         let stamp = stamp_of(&src);
-        // 解码库遇到损坏的文件偶尔会 panic：只算这一个文件失败，线程要接着干活
-        let result = guard::run_fallible("解码", || decode(&src));
+        let result = decode_wanted(shared, &src, decode);
         let idle = {
             let mut q = shared.lock();
-            q.running.retain(|s| s != &src);
+            if result.is_some() {
+                q.running.retain(|s| s != &src);
+            }
             q.running.is_empty() && q.urgent.is_none() && q.background.is_empty()
         };
         if idle {
             // 都忙完了：压缩包的解码器与文件映射不必再占着
             archive::release_idle();
         }
+        // 中途收了手的没有结果可送
+        let Some(result) = result else { continue };
         if tx.send(Done { src, stamp, result }).is_err() {
             return;
         }
         wake();
+    }
+}
+
+/// 解码 `src`；解到一半发现没人要了、而解码又能收手，就收手并返回 `None`（“正在解码”的记录同时撤掉）。
+fn decode_wanted(
+    shared: &Arc<Shared>,
+    src: &Source,
+    decode: Decode,
+) -> Option<Result<Picture, String>> {
+    loop {
+        let unwanted = {
+            let (shared, src) = (shared.clone(), src.clone());
+            move || shared.lock().unwanted(&src)
+        };
+        // 解码库遇到损坏的文件偶尔会 panic：只算这一个文件失败，线程要接着干活
+        let (result, gave_up) =
+            cancel::watching(unwanted, || guard::run_fallible("解码", || decode(src)));
+        if !gave_up {
+            return Some(result);
+        }
+        let mut q = shared.lock();
+        if q.unwanted(src) {
+            // 撤记录与这次判断在同一把锁里：之后再来的请求才会老老实实重新排队，不会被当成“正在解”吞掉
+            q.running.retain(|s| s != src);
+            return None;
+        }
+        // 收手的当口用户又回头要这张图了：重来
     }
 }
 
@@ -191,14 +239,29 @@ mod tests {
     }
 
     fn gate_is_open(file: &str) -> bool {
-        let prefix = file.split("-gate").next().unwrap_or("");
+        let prefix = file
+            .split("-gate")
+            .next()
+            .and_then(|p| p.split("-watch").next())
+            .unwrap_or("");
         OPEN_GATES.lock().unwrap().iter().any(|g| g == prefix)
     }
 
-    /// 记录调用；名字含 `-gate` 的文件要等对应前缀被放行；含 `bad` 的文件失败。
+    /// 记录调用；名字含 `-gate` 的文件要等对应前缀被放行；含 `-watch` 的文件像另起进程画图那样，
+    /// 一边等放行一边问“还有人要吗”，没人要了就收手；含 `bad` 的文件失败。
     fn fake(src: &Source) -> Result<Picture, String> {
         let n = name(src);
         CALLS.lock().unwrap().push(n.clone());
+        if n.contains("-watch") {
+            let t = Instant::now();
+            while !gate_is_open(&n) && t.elapsed() < Duration::from_secs(5) {
+                if cancel::abandoned() {
+                    return Err(format!("{n} 中止了"));
+                }
+                thread::sleep(Duration::from_millis(2));
+            }
+            return Ok(blank(4, 3));
+        }
         if n.contains("-gate") {
             let t = Instant::now();
             while !gate_is_open(&n) && t.elapsed() < Duration::from_secs(5) {
@@ -369,5 +432,104 @@ mod tests {
         assert_eq!(got.len(), 1);
         assert_eq!(name(&got[0].src), "promo-next.png");
         open_gate("promo");
+    }
+
+    #[test]
+    fn a_running_decode_nobody_wants_any_more_is_abandoned() {
+        let (l, _) = loader();
+        l.request(&file("drop-watch.png"));
+        wait_until_called("drop-watch");
+        // 用户翻到了下一张：正在画的这张没人要了，收手让路
+        l.request(&file("drop-next.png"));
+        let got = collect(&l, 1);
+        assert_eq!(name(&got[0].src), "drop-next.png");
+        thread::sleep(Duration::from_millis(100));
+        assert!(l.poll().is_empty(), "收手的那张不该有结果");
+        // 它不再算“正在解码”：用户翻回来再要，重新来过
+        open_gate("drop");
+        l.request(&file("drop-watch.png"));
+        let got = collect(&l, 1);
+        assert_eq!(got.len(), 1);
+        assert!(got[0].result.is_ok());
+        assert_eq!(calls_of("drop-watch").len(), 2);
+    }
+
+    #[test]
+    fn a_preload_that_left_the_list_is_abandoned() {
+        let (l, _) = loader();
+        l.set_background(&[file("gone-watch.png")]);
+        wait_until_called("gone-watch");
+        l.set_background(&[]);
+        l.request(&file("gone-now.png"));
+        let got = collect(&l, 1);
+        assert_eq!(name(&got[0].src), "gone-now.png");
+        thread::sleep(Duration::from_millis(100));
+        assert!(l.poll().is_empty(), "不在名单里的预读不该有结果");
+    }
+
+    #[test]
+    fn a_preload_still_on_the_list_is_left_alone() {
+        let (l, _) = loader();
+        l.set_background(&[file("stay-watch.png")]);
+        wait_until_called("stay-watch");
+        // 名单换了一版，它还在里面
+        l.set_background(&[file("stay-watch.png"), file("stay-other.png")]);
+        thread::sleep(Duration::from_millis(100));
+        open_gate("stay");
+        let got = collect(&l, 2);
+        let ok: Vec<String> = got
+            .iter()
+            .filter(|d| d.result.is_ok())
+            .map(|d| name(&d.src))
+            .collect();
+        assert!(ok.contains(&"stay-watch.png".to_string()), "{ok:?}");
+        assert_eq!(calls_of("stay-watch").len(), 1, "不该被中止后重来");
+    }
+
+    #[test]
+    fn a_preload_the_user_asks_for_is_not_abandoned() {
+        let (l, _) = loader();
+        l.set_background(&[file("ask-watch.png")]);
+        wait_until_called("ask-watch");
+        // 预读到一半，用户点名要看它；界面随后把预读名单清空
+        l.request(&file("ask-watch.png"));
+        l.set_background(&[]);
+        thread::sleep(Duration::from_millis(100));
+        open_gate("ask");
+        let got = collect(&l, 1);
+        assert_eq!(got.len(), 1);
+        assert!(got[0].result.is_ok());
+        assert_eq!(calls_of("ask-watch").len(), 1);
+    }
+
+    /// 第一次解码里模拟“收手的当口用户又要了这张图”。
+    static RETRY_SHARED: Mutex<Option<Arc<Shared>>> = Mutex::new(None);
+    static RETRY_ROUNDS: AtomicUsize = AtomicUsize::new(0);
+
+    fn retrying(src: &Source) -> Result<Picture, String> {
+        if RETRY_ROUNDS.fetch_add(1, Ordering::SeqCst) == 0 {
+            while !cancel::abandoned() {
+                thread::sleep(Duration::from_millis(1));
+            }
+            let shared = RETRY_SHARED.lock().unwrap().clone().unwrap();
+            shared.lock().wanted = Some(src.clone());
+            return Err("中止了".into());
+        }
+        Ok(blank(2, 2))
+    }
+
+    #[test]
+    fn a_decode_wanted_again_while_giving_up_is_started_over() {
+        let shared = Arc::new(Shared {
+            queue: Mutex::new(Queue::default()),
+            wake_workers: Condvar::new(),
+        });
+        let src = file("again.png");
+        shared.lock().running.push(src.clone());
+        *RETRY_SHARED.lock().unwrap() = Some(shared.clone());
+        let got = decode_wanted(&shared, &src, retrying);
+        assert!(got.is_some_and(|r| r.is_ok()));
+        assert_eq!(RETRY_ROUNDS.load(Ordering::SeqCst), 2);
+        assert!(shared.lock().running.contains(&src), "要重来，记录得留着");
     }
 }

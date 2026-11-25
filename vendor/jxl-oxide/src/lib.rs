@@ -9,7 +9,7 @@
 //!
 //! - 容器里的附加盒子（Exif / XMP / JPEG 重建数据）一律不读，见 `aux_box.rs`。
 //!   这些盒子多半是 brotli 压缩的，解压要带上 brotli 解码器与它内置的 122 KB 字典，
-//!   合计约 250 KB——看图用不上，而 pikna 的体积上限只有 4 MiB。
+//!   合计约 250 KB——看图用不上，而 pikna 在意成品的体积。
 //!   对应地去掉了 `aux_boxes()`、`jpeg_reconstruction_status()`、`reconstruct_jpeg()`、
 //!   `JpegReconstructionStatus` 与 `jpeg_bitstream` 的再导出。
 //! - 去掉可选的 `image` / `lcms2` / `moxcms` 集成（pikna 都不开）。

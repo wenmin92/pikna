@@ -62,7 +62,23 @@ expect "desktop entry removed" test ! -e "$desktop"
 expect "icon removed" test ! -e "$icon"
 expect "mimeapps.list restored byte for byte" cmp -s "$tmp/original.list" "$list"
 
-# 3. the window (only where there is an X server to try it on)
+# 3. SVG is rendered by a helper process (the binary starting itself): the picture comes out enlarged
+#    to 2048 on the long edge, and a broken document is refused instead of hanging
+svg="$(dirname "$(readlink -f "$0")")/../crates/pikna/tests/fixtures/quad.svg"
+if [ -f "$svg" ]; then
+  expect "an SVG is rendered in a helper process" "$BIN" convert "$svg" -o "$tmp/quad.png"
+  if command -v python3 >/dev/null 2>&1; then
+    expect "the SVG came out 2048x1024" python3 -c \
+      "import struct,sys; sys.exit(0 if struct.unpack('>II', open(sys.argv[1], 'rb').read(24)[16:24]) == (2048, 1024) else 1)" \
+      "$tmp/quad.png"
+  fi
+  printf '<svg width="5" height="5"><rect>' >"$tmp/broken.svg"
+  expect "a broken SVG is refused" bash -c "! '$BIN' convert '$tmp/broken.svg' -o '$tmp/broken.png'"
+else
+  echo "skip  SVG checks (no fixture at $svg)"
+fi
+
+# 4. the window (only where there is an X server to try it on)
 if command -v Xvfb >/dev/null 2>&1 && command -v xdotool >/dev/null 2>&1 && command -v xprop >/dev/null 2>&1; then
   display=":97"
   Xvfb "$display" -screen 0 1280x800x24 >/dev/null 2>&1 &

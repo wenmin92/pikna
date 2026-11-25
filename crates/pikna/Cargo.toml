@@ -9,9 +9,10 @@ repository.workspace = true
 [lints]
 workspace = true
 
-# 解码器按格式做成特性开关：默认全开，体积由 tools/size-gate.ps1 卡在 4 MiB 以内。
+# 解码器按格式做成特性开关：默认全开，体积由 tools/size-gate.ps1 盯着（上限见脚本与 CI）。
+# 要最小的成品，就 `--no-default-features` 再挑要的格式。
 [features]
-default = ["gif", "webp", "legacy", "tiff", "jxl", "psd", "hdr", "dds", "jp2", "retro", "raw", "rar", "sevenz"]
+default = ["gif", "webp", "legacy", "tiff", "jxl", "psd", "hdr", "dds", "jp2", "svg", "svg-text", "retro", "raw", "rar", "sevenz"]
 gif = ["dep:gif"]
 webp = ["dep:image-webp"]
 # BMP / ICO / CUR / TGA / PNM / QOI
@@ -35,6 +36,11 @@ rar = ["dep:rar-codec"]
 sevenz = ["dep:lzma-rust2"]
 # JPEG 2000（JP2 / J2K / J2C）：hayro-jpeg2000，纯 Rust、禁用 unsafe、无其他依赖
 jp2 = ["dep:hayro-jpeg2000"]
+# SVG / SVGZ 矢量图：resvg（纯 Rust）栅格化。内嵌的位图交给它自带的 PNG / JPEG / GIF / WebP 解码，
+# 这些库我们本来就在用，不额外增加体积。
+svg = ["dep:resvg", "dep:imagesize"]
+# SVG 里的文字：HarfBuzz 的 Rust 移植（排版）、字体表读取与系统字体库。不要它，SVG 里的 <text> 就画不出来。
+svg-text = ["svg", "resvg/text", "resvg/system-fonts", "resvg/memmap-fonts"]
 
 [dependencies]
 pikna-raster = { path = "../pikna-raster" }
@@ -78,6 +84,10 @@ rar-codec = { path = "../../vendor/rar-codec", optional = true }
 lzma-rust2 = { version = "0.25", default-features = false, features = ["std"], optional = true }
 # 不开 `simd`（引入 fearless_simd）与 `image`（引入 image、moxcms）：只要解码本身，样本自己转成位图。
 hayro-jpeg2000 = { version = "0.5", default-features = false, features = ["std"], optional = true }
+# 不开 `svgz`：gzip 由我们自己解（限制解压后的大小，防压缩炸弹）；`raster-images` 是内嵌位图的解码。
+resvg = { version = "0.50", default-features = false, features = ["raster-images"], optional = true }
+# 量内嵌位图的尺寸（resvg 已经在用，同一份）：声称几十亿像素的图不交给解码器。
+imagesize = { version = "0.15", optional = true }
 
 # 构建时给 Windows 可执行文件嵌入图标、版本信息与清单（见 build.rs）；不进成品的代码。
 [build-dependencies]
@@ -101,6 +111,8 @@ windows-sys = { version = "0.61", features = [
     "Win32_Storage_FileSystem",
     "Win32_System_Console",
     "Win32_System_DataExchange",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_JobObjects",
     "Win32_System_Memory",
     "Win32_System_Registry",
     "Win32_System_SystemInformation",

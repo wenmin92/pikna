@@ -1,6 +1,11 @@
 <#
   Size gate: build the release binary and fail if it exceeds the budget.
-  The budget is a hard project goal: the shipped executable must stay <= 4 MiB.
+
+  Size is a soft goal. Pikna wants to stay small, but functionality comes first: formats that designers
+  and other graphics people need (vector graphics, PDF, ...) are worth their weight. The budget below is a
+  tripwire, not a target: it exists so that growth is a conscious decision. When a feature needs more room,
+  raise the number in the same commit and write the measured cost in the commit message. Every heavy codec is
+  an optional Cargo feature, so `tools/size-matrix.ps1` can tell what each one costs.
 
   The release build is made with the registry source paths remapped (see Get-RemapFlags): panic
   messages embed the source path of every crate, and without the remap they carry the builder's
@@ -12,13 +17,22 @@
     powershell -ExecutionPolicy Bypass -File tools/size-gate.ps1 -Limit 3145728
 #>
 param(
-    [int64]$Limit = 4MB,
+    # 0 = the budget for this platform (below). Pass bytes, not "5MB": Windows PowerShell 5.1 does not accept
+    # the suffix on the command line.
+    [int64]$Limit = 0,
     [switch]$NoBuild
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
+
+# Budgets in bytes. The same code is larger on Linux and macOS than on Windows (ELF carries ~0.8 MiB of unwind
+# tables where PE carries ~0.25 MiB, position-independent code adds a relocation table, and Linux ships both an
+# X11 and a Wayland window backend), so the other platforms get their own, higher, number. The Windows budget
+# covers the code both share; the other one catches what is specific to them.
+$windowsBudget = 6MB
+$otherBudget = 8MB
 
 # `--remap-path-prefix` for every crates.io index checkout (`$CARGO_HOME/registry/src/index.crates.io-<hash>/`),
 # so `...\registry\src\index.crates.io-<hash>\fax-0.2.7\src\maps.rs` becomes `fax-0.2.7\src\maps.rs`.
@@ -28,6 +42,10 @@ function Get-RemapFlags {
     if (-not (Test-Path $src)) { return @() }
     $sep = [IO.Path]::DirectorySeparatorChar
     Get-ChildItem $src -Directory | ForEach-Object { "--remap-path-prefix=$($_.FullName)$sep=" }
+}
+
+if ($Limit -le 0) {
+    $Limit = if ($env:OS -eq 'Windows_NT') { $windowsBudget } else { $otherBudget }
 }
 
 if (-not $NoBuild) {
@@ -44,11 +62,12 @@ if (-not (Test-Path $exe)) { throw "binary not found: $exe" }
 
 $size = (Get-Item $exe).Length
 $mib = { param($n) '{0:N2} MiB' -f ($n / 1MB) }
-$line = '{0}: {1:N0} bytes ({2}) / limit {3:N0} bytes ({4})' -f $name, $size, (& $mib $size), $Limit, (& $mib $Limit)
+$line = '{0}: {1:N0} bytes ({2}) / budget {3:N0} bytes ({4})' -f $name, $size, (& $mib $size), $Limit, (& $mib $Limit)
 
 if ($size -gt $Limit) {
     Write-Output "FAIL  $line"
     Write-Output ('      over budget by {0:N0} bytes' -f ($size - $Limit))
+    Write-Output '      raise the budget in tools/size-gate.ps1 on purpose (and say what the growth buys), or trim'
     exit 1
 }
 Write-Output "OK    $line"
