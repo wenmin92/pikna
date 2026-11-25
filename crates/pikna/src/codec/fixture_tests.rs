@@ -72,7 +72,13 @@ fn check_quads(got: [u32; 4], expect: [u32; 4], tol: u32) {
 pub(super) const OPAQUE: [u32; 4] = [RED, BLUE, GREEN, WHITE];
 pub(super) const WITH_ALPHA: [u32; 4] = [RED, BLUE, HALF_GREEN, 0];
 
-#[cfg(any(feature = "legacy", feature = "tiff", feature = "jxl", feature = "psd"))]
+#[cfg(any(
+    feature = "legacy",
+    feature = "tiff",
+    feature = "jxl",
+    feature = "psd",
+    feature = "exr"
+))]
 fn is_gray(p: u32) -> bool {
     (p >> 16 & 0xFF) == (p >> 8 & 0xFF) && (p >> 8 & 0xFF) == (p & 0xFF)
 }
@@ -320,6 +326,141 @@ fn a_high_dynamic_range_is_compressed_alike_in_both_formats() {
     assert!(sun & 0xFF < 250, "{sun:#010X}");
 }
 
+// ---------- OpenEXR ----------
+
+/// 同一张 64×40 的渐变（r = x/63，g = y/39，b = 0.25 + 0.5·(x+y)/102，半精度线性光），
+/// 由 ImageMagick（链接 OpenEXR 的 C++ 实现）按每种压缩方式各写一份。
+#[cfg(feature = "exr")]
+const RAMPS: [(&str, &[u8]); 10] = [
+    ("none", fixture!("ramp-none.exr")),
+    ("rle", fixture!("ramp-rle.exr")),
+    ("zips", fixture!("ramp-zips.exr")),
+    ("zip", fixture!("ramp-zip.exr")),
+    ("piz", fixture!("ramp-piz.exr")),
+    ("pxr24", fixture!("ramp-pxr24.exr")),
+    ("b44", fixture!("ramp-b44.exr")),
+    ("b44a", fixture!("ramp-b44a.exr")),
+    ("dwaa", fixture!("ramp-dwaa.exr")),
+    ("dwab", fixture!("ramp-dwab.exr")),
+];
+
+/// 线性光编码成 8 位 sRGB（按公式写的，不借用被测的代码）。
+#[cfg(feature = "exr")]
+fn srgb_level(linear: f64) -> u32 {
+    let v = if linear <= 0.003_130_8 {
+        12.92 * linear
+    } else {
+        1.055 * linear.powf(1.0 / 2.4) - 0.055
+    };
+    (v * 255.0 + 0.5) as u32
+}
+
+/// 两幅图逐像素逐通道最大差几级。
+#[cfg(any(feature = "exr", feature = "dds"))]
+fn worst_difference(a: &Bitmap, b: &Bitmap) -> u32 {
+    assert_eq!((a.w, a.h), (b.w, b.h));
+    a.px.iter()
+        .zip(&b.px)
+        .flat_map(|(p, q)| (0..4).map(move |i| (p >> (i * 8) & 0xFF).abs_diff(q >> (i * 8) & 0xFF)))
+        .max()
+        .unwrap_or(0)
+}
+
+#[test]
+#[cfg(feature = "exr")]
+fn openexr_ramp_matches_its_formula() {
+    let b = decode_still(fixture!("ramp-none.exr"));
+    assert_eq!((b.w, b.h), (64, 40));
+    assert!(b.opaque);
+    for (x, y) in [
+        (0, 0),
+        (63, 0),
+        (0, 39),
+        (63, 39),
+        (31, 20),
+        (10, 30),
+        (50, 7),
+    ] {
+        let r = x as f64 / 63.0;
+        let g = y as f64 / 39.0;
+        let blue = 0.25 + 0.5 * ((x + y) as f64 / 102.0);
+        let expect = 0xFF00_0000 | srgb_level(r) << 16 | srgb_level(g) << 8 | srgb_level(blue);
+        let got = b.px[y * 64 + x];
+        assert!(
+            near(got, expect, 1),
+            "({x}, {y}): 得到 {got:#010X}，期望 {expect:#010X}"
+        );
+    }
+}
+
+#[test]
+#[cfg(feature = "exr")]
+fn openexr_every_compression_shows_the_same_picture() {
+    let reference = decode_still(fixture!("ramp-none.exr"));
+    for (name, data) in RAMPS {
+        let d = decode(data).unwrap_or_else(|e| panic!("{name}: 解码失败 {e:?}"));
+        assert_eq!(d.format, "EXR");
+        assert!(d.note.is_none(), "{name}: {:?}", d.note);
+        // 无损的（含对半精度无损的 PXR24）与不压缩的逐像素一致；B44 与 DWA 是有损的，平滑渐变上差一两级
+        let tolerance = match name {
+            "b44" | "b44a" | "dwaa" | "dwab" => 2,
+            _ => 0,
+        };
+        let worst = worst_difference(&still(d), &reference);
+        assert!(
+            worst <= tolerance,
+            "{name}: 最大差 {worst} 级，容差 {tolerance}"
+        );
+    }
+}
+
+#[test]
+#[cfg(feature = "exr")]
+fn openexr_luminance_only_file_is_shown_as_gray() {
+    let d = decode(fixture!("ramp-gray.exr")).unwrap();
+    assert!(
+        d.note.is_none(),
+        "亮度通道 Y 是灰度图的标准存法，不必说明：{:?}",
+        d.note
+    );
+    let b = still(d);
+    assert_eq!((b.w, b.h), (64, 40));
+    for (x, y) in [(0, 0), (63, 5), (31, 20), (10, 30), (50, 39)] {
+        let level = srgb_level(x as f64 / 63.0);
+        let got = b.px[y * 64 + x];
+        assert!(is_gray(got), "({x}, {y}): {got:#010X}");
+        assert!(
+            near(got, 0xFF00_0000 | level << 16 | level << 8 | level, 1),
+            "({x}, {y}): 得到 {got:#010X}，期望灰度 {level}"
+        );
+    }
+}
+
+#[test]
+#[cfg(feature = "exr")]
+fn openexr_quad_and_premultiplied_alpha() {
+    // quad.exr 是 quad.png 的原样转换；quad-a.exr 里颜色已乘上透明度（EXR 的惯例），所以与 quad-a.png 的显示一样
+    assert_quads(&decode_still(fixture!("quad.exr")), OPAQUE, 0);
+    let d = decode(fixture!("quad-a.exr")).unwrap();
+    assert!(d.note.is_none(), "{:?}", d.note);
+    let b = still(d);
+    assert!(!b.opaque);
+    assert_quads(&b, WITH_ALPHA, 1);
+}
+
+#[test]
+#[cfg(all(feature = "exr", feature = "hdr"))]
+fn a_high_dynamic_range_is_compressed_alike_in_exr_and_pfm() {
+    let (exr, pfm) = (
+        decode(fixture!("sun.exr")).unwrap(),
+        decode(fixture!("sun.pfm")).unwrap(),
+    );
+    assert!(exr.note.is_some() && pfm.note.is_some());
+    // 半精度只有 11 位有效数字，与单精度比起来压缩后也不过差几级
+    let worst = worst_difference(&still(exr), &still(pfm));
+    assert!(worst <= 2, "最大差 {worst} 级");
+}
+
 // ---------- DDS ----------
 
 #[test]
@@ -344,6 +485,71 @@ fn dds_uncompressed_bc7_and_half_float() {
     assert!(d.note.is_none(), "普通范围的图像不该被压缩");
     assert_quads(&still(d), OPAQUE, 0);
 }
+
+#[test]
+#[cfg(feature = "dds")]
+fn dds_bc6h_from_a_real_encoder() {
+    // 这几个都是 texture-compressor 的 BC6H 编码器写的（DX10 头）。
+    // quad-bc6h 是无符号（DXGI 95，一个区域的模式 11），quad-bc6h-s 是有符号（DXGI 96，模式 12），
+    // 颜色都在普通范围内：该原样显示，不说明
+    for data in [fixture!("quad-bc6h.dds"), fixture!("quad-bc6h-s.dds")] {
+        let d = decode(data).unwrap();
+        assert_eq!(d.format, "DDS");
+        assert!(d.note.is_none(), "{:?}", d.note);
+        assert_quads(&still(d), OPAQUE, 0);
+    }
+}
+
+#[test]
+#[cfg(feature = "dds")]
+fn dds_bc6h_ramp_matches_the_picture_it_was_encoded_from() {
+    // 38×18（宽高不是 4 的倍数）的指数渐变加一条斜边，编码器给每个块挑的模式不同（两个区域的与一个区域的都有）。
+    // 画面的公式在这里重写一遍，经同一个色调映射后就是应有的样子；BC6H 是有损的，差的级数是实测的上限
+    let (w, h) = (38, 18);
+    let (px, _) = super::tonemap::render(w, h, |x, y| {
+        let l = 0.02 * 200f32.powf(x as f32 / (w - 1) as f32);
+        if x as i32 - 2 * y as i32 > 10 {
+            [l, l * 0.6, l * 0.3]
+        } else {
+            [l * 0.2, l * 0.5, l]
+        }
+    });
+    let reference = Bitmap::from_argb(w, h, px, true);
+    for (name, data) in [
+        ("ramp-bc6h", fixture!("ramp-bc6h.dds")),
+        ("ramp-bc6h-s", fixture!("ramp-bc6h-s.dds")),
+    ] {
+        let d = decode(data).unwrap();
+        assert!(d.note.is_some(), "{name}：亮度跨越普通范围，要压缩");
+        let worst = worst_difference(&still(d), &reference);
+        assert!(worst <= WORST_RAMP, "{name}: 最大差 {worst} 级");
+    }
+}
+
+#[test]
+#[cfg(all(feature = "dds", feature = "hdr"))]
+fn a_high_dynamic_range_is_compressed_alike_in_bc6h_and_pfm() {
+    // sun-bc6h（无符号）与 sun-bc6h-s（有符号）是把 sun.pfm 原样交给 BC6H 编码器的结果：
+    // 暗处是小幅度的渐变，右边四列是亮度上千的太阳，块里用到的模式有 1、2、6、7、11、12、13
+    let pfm = decode(fixture!("sun.pfm")).unwrap();
+    assert!(pfm.note.is_some());
+    let pfm = still(pfm);
+    for (name, data) in [
+        ("sun-bc6h", fixture!("sun-bc6h.dds")),
+        ("sun-bc6h-s", fixture!("sun-bc6h-s.dds")),
+    ] {
+        let d = decode(data).unwrap();
+        assert!(d.note.is_some(), "{name}");
+        // BC6H 是有损压缩，暗处的渐变每块只用两个端点，压缩后还是会差一些（实测的上限）
+        let worst = worst_difference(&still(d), &pfm);
+        assert!(worst <= 4, "{name}: 最大差 {worst} 级");
+    }
+}
+
+/// BC6H 的渐变夹具与原画面最多差几级（实测）。
+#[cfg(feature = "dds")]
+const WORST_RAMP: u32 = 8;
+
 // ---------- JPEG 2000 ----------
 
 #[test]

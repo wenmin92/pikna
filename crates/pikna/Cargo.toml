@@ -12,7 +12,7 @@ workspace = true
 # 解码器按格式做成特性开关：默认全开，体积由 tools/size-gate.ps1 盯着（上限见脚本与 CI）。
 # 要最小的成品，就 `--no-default-features` 再挑要的格式。
 [features]
-default = ["gif", "webp", "legacy", "tiff", "jxl", "psd", "hdr", "dds", "jp2", "svg", "svg-text", "pdf", "retro", "raw", "rar", "sevenz"]
+default = ["gif", "webp", "legacy", "tiff", "jxl", "psd", "hdr", "dds", "jp2", "svg", "svg-text", "pdf", "exr", "retro", "raw", "rar", "sevenz"]
 gif = ["dep:gif"]
 webp = ["dep:image-webp"]
 # BMP / ICO / CUR / TGA / PNM / QOI
@@ -45,6 +45,9 @@ svg = ["isolated", "dep:resvg", "dep:imagesize"]
 svg-text = ["svg", "resvg/text", "resvg/system-fonts", "resvg/memmap-fonts"]
 # PDF 与 PDF 兼容的 Illustrator（.ai）文件：hayro（纯 Rust）栅格化，一次一页。
 pdf = ["isolated", "dep:hayro"]
+# OpenEXR（VFX 与三维渲染的浮点图像）：exr（纯 Rust）读出线性光的浮点像素，压缩亮度范围后显示。
+# 不开 rayon：多线程解压在这里用不上，线程池要多付体积。
+exr = ["dep:exr"]
 
 [dependencies]
 pikna-raster = { path = "../pikna-raster" }
@@ -95,6 +98,10 @@ imagesize = { version = "0.15", optional = true }
 # PDF：自带 14 种标准字体的替代品（Foxit，约 240 KB）与 61 张预定义字符映射表（CJK 的老式编码要用，约 250 KB），
 # 没有它们，没嵌入字体的 PDF 与老式中日韩编码的 PDF 就画不出字。
 hayro = { version = "0.9", default-features = false, features = ["embed-fonts", "embed-cmaps"], optional = true }
+# OpenEXR：不要 rayon（默认特性只有它）。
+# vendor/exr：上游 1.74.3 里 DWA 压缩的块头计数直接来自文件，损坏的文件会让解压前的内存预留失败、整个进程中止
+# （模糊测试找到的）；修补后改为按输入最多能膨胀出的大小预留。
+exr = { path = "../../vendor/exr", default-features = false, optional = true }
 # 构建时给 Windows 可执行文件嵌入图标、版本信息与清单（见 build.rs）；不进成品的代码。
 [build-dependencies]
 embed-resource = "3"

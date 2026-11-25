@@ -290,6 +290,9 @@ fn generated() -> Vec<Sample> {
     // 手工拼的各类 PDF：渐变与函数、透明度、文字、色彩空间与图像、批注、页面树、对象流、压缩的流、循环引用
     #[cfg(feature = "pdf")]
     samples.extend(super::pdf::samples::documents());
+    // 用 EXR 写入器造的各种布局：分块、多部分、多通道、有损压缩、带色度坐标、亮度远超 1
+    #[cfg(feature = "exr")]
+    samples.extend(super::exr::samples::files());
     samples
         .into_iter()
         .map(|(name, data)| Sample::new(name, data))
@@ -700,6 +703,79 @@ fn pdf_survives_dictionary_mutation() {
         .collect();
     assert!(samples.len() >= 14, "PDF 样本太少：{}", samples.len());
     fuzz::campaign_with_words(&samples, 1, PDF_WORDS, &check);
+}
+
+/// OpenEXR 的词汇：魔数与版本标志、头部属性的名字与类型名、压缩方式与像素类型的编号、通道名，
+/// 还有容易让读取库吃力的数（巨大与负的窗口、对不上的块长度与块数）。
+#[cfg(feature = "exr")]
+const EXR_WORDS: &[&[u8]] = &[
+    b"v/1\x01",
+    b"\x02\x00\x00\x00",
+    b"\x02\x02\x00\x00",
+    b"\x02\x04\x00\x00",
+    b"\x02\x08\x00\x00",
+    b"\x02\x10\x00\x00",
+    b"channels\0chlist\0",
+    b"compression\0compression\0",
+    b"dataWindow\0box2i\0",
+    b"displayWindow\0box2i\0",
+    b"lineOrder\0lineOrder\0",
+    b"pixelAspectRatio\0float\0",
+    b"screenWindowCenter\0v2f\0",
+    b"screenWindowWidth\0float\0",
+    b"tiles\0tiledesc\0",
+    b"name\0string\0",
+    b"type\0string\0",
+    b"version\0int\0",
+    b"chunkCount\0int\0",
+    b"chromaticities\0chromaticities\0",
+    b"view\0string\0",
+    b"preview\0preview\0",
+    b"multiView\0stringvector\0",
+    b"scanlineimage\0",
+    b"tiledimage\0",
+    b"deepscanline\0",
+    b"deeptile\0",
+    b"R\0",
+    b"G\0",
+    b"B\0",
+    b"A\0",
+    b"Y\0",
+    b"RY\0",
+    b"BY\0",
+    b"Z\0",
+    b"ViewLayer.Combined.R\0",
+    b"a.b.c.d.R\0",
+    b".\0",
+    b"\0\0\0\0",
+    b"\x01\0\0\0",
+    b"\x02\0\0\0",
+    b"\x03\0\0\0",
+    b"\x04\0\0\0",
+    b"\x09\0\0\0",
+    b"\x0A\0\0\0",
+    b"\x02\0\0\0\x02\0\0\0",
+    b"\xFF\xFF\xFF\x7F",
+    b"\xFF\xFF\xFF\xFF",
+    b"\0\0\0\x80",
+    b"\0\0\0\x40",
+    b"\0\0\x80\x7F",
+    b"\0\0\xC0\x7F",
+    b"\0\0\x80\xFF",
+    b"\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF",
+    b"\0\0\0\0\0\0\0\x80",
+];
+
+#[cfg(feature = "exr")]
+#[test]
+fn exr_survives_dictionary_mutation() {
+    let samples: Vec<Sample> = fixtures()
+        .into_iter()
+        .chain(generated())
+        .filter(|sample| sample.name.ends_with(".exr"))
+        .collect();
+    assert!(samples.len() >= 20, "EXR 样本太少：{}", samples.len());
+    fuzz::campaign_with_words(&samples, 1, EXR_WORDS, &check);
 }
 
 #[test]

@@ -33,9 +33,11 @@ Set-Location $root
 # covers the code both share; the other one catches what is specific to them.
 #
 # History (each raise is a decision, with the measured cost in the commit message):
-#   4 MiB (the original hard goal) -> 6 / 8 MiB (SVG) -> 10 / 12 MiB (PDF/AI: Windows 5.85 -> 9.29 MiB, +3.45 MiB).
-$windowsBudget = 10MB
-$otherBudget = 12MB
+#   4 MiB (the original hard goal) -> 6 / 8 MiB (SVG) -> 10 / 12 MiB (PDF/AI: Windows 5.85 -> 9.29 MiB, +3.45 MiB)
+#   -> 11 / 13 MiB (OpenEXR: Windows 9.44 -> 9.90 MiB, +0.46 MiB; the old budget had 0.10 MiB left, and the next
+#   formats (BC6H, EPS previews, project-file previews) need room).
+$windowsBudget = 11MB
+$otherBudget = 13MB
 
 # `--remap-path-prefix` for every crates.io index checkout (`$CARGO_HOME/registry/src/index.crates.io-<hash>/`),
 # so `...\registry\src\index.crates.io-<hash>\fax-0.2.7\src\maps.rs` becomes `fax-0.2.7\src\maps.rs`.

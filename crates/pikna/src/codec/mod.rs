@@ -11,6 +11,8 @@ mod comment;
 #[cfg(feature = "dds")]
 mod dds;
 pub(crate) mod exif;
+#[cfg(feature = "exr")]
+mod exr;
 #[cfg(feature = "gif")]
 mod gif;
 #[cfg(feature = "hdr")]
@@ -42,7 +44,7 @@ mod retro;
 mod svg;
 #[cfg(feature = "tiff")]
 mod tiff;
-#[cfg(any(feature = "psd", feature = "hdr", feature = "dds"))]
+#[cfg(any(feature = "psd", feature = "hdr", feature = "dds", feature = "exr"))]
 mod tonemap;
 #[cfg(feature = "webp")]
 mod webp;
@@ -197,6 +199,8 @@ enum Kind {
     Hdr,
     #[cfg(feature = "dds")]
     Dds,
+    #[cfg(feature = "exr")]
+    Exr,
     #[cfg(feature = "jp2")]
     Jp2,
     #[cfg(feature = "retro")]
@@ -249,7 +253,7 @@ const RETRO_EXTS: &[&str] = &[
 /// 某个特性被关掉，对应格式的扩展名就不在里面；HEIF / AVIF 各平台都列（有没有解码器是运行时的事，
 /// 缺什么由打开时的错误提示说明）；Windows 上系统解码器另外带来 JPEG XR 以及全部相机原片格式。
 pub fn image_exts() -> impl Iterator<Item = &'static str> {
-    let groups: [(&[&str], bool); 16] = [
+    let groups: [(&[&str], bool); 17] = [
         // TBI 是淘宝图片：本质是改了后缀的 JPEG，认文件头就能打开，这里只让它进得了文件夹的列表
         (&["png", "apng", "jpg", "jpeg", "jpe", "jfif", "tbi"], true),
         (&["gif"], cfg!(feature = "gif")),
@@ -260,6 +264,7 @@ pub fn image_exts() -> impl Iterator<Item = &'static str> {
         (&["psd", "psb"], cfg!(feature = "psd")),
         (&["hdr", "pic", "pfm"], cfg!(feature = "hdr")),
         (&["dds"], cfg!(feature = "dds")),
+        (&["exr"], cfg!(feature = "exr")),
         (
             &["jp2", "j2k", "j2c", "jpc", "jpf", "jpx"],
             cfg!(feature = "jp2"),
@@ -409,6 +414,12 @@ fn sniff(data: &[u8], ext: Option<&str>) -> Option<Kind> {
             return Some(Kind::Dds);
         }
     }
+    #[cfg(feature = "exr")]
+    {
+        if exr::is_exr(data) {
+            return Some(Kind::Exr);
+        }
+    }
     #[cfg(feature = "jp2")]
     {
         if jp2::is_jp2(data) {
@@ -464,6 +475,8 @@ fn decode_hint(data: &[u8], ext: Option<&str>) -> Result<Decoded, Error> {
         Kind::Hdr => hdr::decode(data),
         #[cfg(feature = "dds")]
         Kind::Dds => dds::decode(data),
+        #[cfg(feature = "exr")]
+        Kind::Exr => exr::decode(data),
         #[cfg(feature = "jp2")]
         Kind::Jp2 => jp2::decode(data),
         #[cfg(feature = "retro")]

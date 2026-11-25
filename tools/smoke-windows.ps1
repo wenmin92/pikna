@@ -94,6 +94,20 @@ try {
     Check ($locked.Code -ne 0 -and (($locked.Out + $locked.Err) -match 'PDF')) "a PDF with an open password is refused with a reason (exit $($locked.Code))"
     Remove-Item $png, $pdfPng -ErrorAction SilentlyContinue
 
+    # 1d. OpenEXR is decoded in the process itself (no helper): the size-optimized, fat-LTO release build must
+    #     still read a DWAA-compressed file (the most involved codec), 64x40 like the fixture
+    $exrPng = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-exr.png'
+    Remove-Item $exrPng -ErrorAction SilentlyContinue
+    $x = Invoke-Pikna @('convert', (Join-Path $fixtures 'ramp-dwaa.exr'), '-o', $exrPng)
+    Check ($x.Code -eq 0 -and (Test-Path $exrPng)) "convert reads a DWAA-compressed OpenEXR (exit $($x.Code))"
+    if (Test-Path $exrPng) {
+        $head = [int[]][IO.File]::ReadAllBytes($exrPng)[0..23]
+        $w = ($head[16] -shl 24) -bor ($head[17] -shl 16) -bor ($head[18] -shl 8) -bor $head[19]
+        $h = ($head[20] -shl 24) -bor ($head[21] -shl 16) -bor ($head[22] -shl 8) -bor $head[23]
+        Check ($w -eq 64 -and $h -eq 40) "the EXR came out ${w}x${h} (expected 64x40)"
+    }
+    Remove-Item $exrPng -ErrorAction SilentlyContinue
+
     # 2. version info, icon, manifest (all embedded by build.rs)
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Exe)
     Check ($info.FileDescription -eq 'pikna - image viewer') "version info: FileDescription = '$($info.FileDescription)'"

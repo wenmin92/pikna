@@ -49,7 +49,8 @@ const MODES: [Mode; 8] = [
 ];
 
 /// 两个子集的分区：每个像素一位（第 i 位对应第 i 个像素），1 表示属于第二个子集。
-const PARTITION2: [u16; 64] = [
+/// 前 32 项也是 BC6H 的分区。
+pub(super) const PARTITION2: [u16; 64] = [
     0xCCCC, 0x8888, 0xEEEE, 0xECC8, 0xC880, 0xFEEC, 0xFEC8, 0xEC80, 0xC800, 0xFFEC, 0xFE80, 0xE800,
     0xFFE8, 0xFF00, 0xFFF0, 0xF000, 0xF710, 0x008E, 0x7100, 0x08CE, 0x008C, 0x7310, 0x3100, 0x8CCE,
     0x088C, 0x3110, 0x6666, 0x366C, 0x17E8, 0x0FF0, 0x718E, 0x399C, 0xAAAA, 0xF0F0, 0x5A5A, 0x33CC,
@@ -71,7 +72,7 @@ const PARTITION3: [u32; 64] = [
 ];
 
 /// 两个子集时，子集 1 的锚点像素（子集 0 的锚点永远是第 0 个像素）。
-const ANCHOR2: [u8; 64] = [
+pub(super) const ANCHOR2: [u8; 64] = [
     15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 2, 8, 2, 2, 8, 8, 15, 2, 8,
     2, 2, 8, 8, 2, 2, 15, 15, 6, 8, 2, 8, 15, 15, 2, 8, 2, 2, 2, 15, 15, 6, 6, 2, 6, 8, 15, 15, 2,
     2, 15, 15, 15, 15, 15, 2, 2, 15,
@@ -91,8 +92,8 @@ const ANCHOR3_2: [u8; 64] = [
     15, 15, 15, 15, 15, 15, 15, 3, 15, 15, 8,
 ];
 
-/// 下标插值的权重。
-fn weight(bits: u32, index: usize) -> u32 {
+/// 下标插值的权重（BC6H 也用）。
+pub(super) fn weight(bits: u32, index: usize) -> u32 {
     match bits {
         2 => [0, 21, 43, 64][index],
         3 => [0, 9, 18, 27, 37, 46, 55, 64][index],

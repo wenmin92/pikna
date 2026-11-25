@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
 members = ["crates/pikna", "crates/pikna-raster"]
-exclude = ["vendor/rar-codec", "vendor/jxl-oxide", "vendor/jpeg-encoder"]
+exclude = ["vendor/rar-codec", "vendor/jxl-oxide", "vendor/jpeg-encoder", "vendor/exr"]
 default-members = ["crates/pikna"]
 
 [workspace.package]

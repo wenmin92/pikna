@@ -1,14 +1,15 @@
 //! DDS（DirectDraw Surface，游戏与图形程序的贴图）：只取第一张图的最大那一级（mipmap 0）。
 //!
-//! 认得的像素格式：块压缩 BC1–BC5（DXT1–DXT5、ATI1、ATI2）与 BC7，按位掩码描述的整数像素
-//! （RGB、RGBA、灰度、灰度加透明、只有透明度，8 到 64 位），半精度与单精度浮点；
-//! 新式的 DX10 扩展头里对应的 DXGI 格式也认。BC6H（HDR 压缩）暂不支持。
+//! 认得的像素格式：块压缩 BC1–BC5（DXT1–DXT5、ATI1、ATI2，含有符号的 BC4S、BC5S）、BC6H（HDR）与 BC7，
+//! 按位掩码描述的整数像素（RGB、RGBA、灰度、灰度加透明、只有透明度，8 到 64 位），半精度与单精度浮点；
+//! 新式的 DX10 扩展头里对应的 DXGI 格式也认。浮点与 BC6H 的亮度范围超出屏幕时要压缩后才能显示，并说明。
 //! 立方体贴图、体积纹理与纹理数组只显示第一个面、第一层、第一张，并说明。
 //!
 //! 文件由魔数 `DDS `、124 字节的头、可选的 20 字节 DX10 头和像素数据组成，整数一律小端；
 //! 头里的像素格式一项要么给 FourCC（压缩格式的代号），要么给位数与各颜色通道的位掩码。
 //! 数据按“每张图依次排列它的各级 mipmap”存放，所以第一张图的第一级就在数据的最前面。
 
+mod bc6h;
 mod bc7;
 
 use std::fmt::Display;
@@ -136,6 +137,10 @@ enum Bc {
     Bc4,
     /// ATI2：双通道（法线贴图）。
     Bc5,
+    /// BC4S：有符号的单通道，−1 到 1 摆进 0 到 255（0 是中灰）。
+    SnormBc4,
+    /// BC5S：有符号的双通道（法线贴图）。
+    SnormBc5,
     /// BPTC：8 种模式，高质量的 RGB 或 RGBA。
     Bc7,
 }
@@ -144,8 +149,8 @@ impl Bc {
     /// 一块（4×4 像素）占几个字节。
     fn bytes(self) -> usize {
         match self {
-            Bc::Bc1 | Bc::Bc4 => 8,
-            Bc::Bc2 | Bc::Bc3 | Bc::Bc5 | Bc::Bc7 => 16,
+            Bc::Bc1 | Bc::Bc4 | Bc::SnormBc4 => 8,
+            Bc::Bc2 | Bc::Bc3 | Bc::Bc5 | Bc::SnormBc5 | Bc::Bc7 => 16,
         }
     }
 
@@ -169,6 +174,11 @@ impl Bc {
             Bc::Bc4 => channel(block).map(|v| [v, v, v, 255]),
             Bc::Bc5 => {
                 let (x, y) = (channel(block), channel(&block[8..]));
+                std::array::from_fn(|i| [x[i], y[i], normal_z(x[i], y[i]), 255])
+            }
+            Bc::SnormBc4 => signed_channel(block).map(|v| [v, v, v, 255]),
+            Bc::SnormBc5 => {
+                let (x, y) = (signed_channel(block), signed_channel(&block[8..]));
                 std::array::from_fn(|i| [x[i], y[i], normal_z(x[i], y[i]), 255])
             }
             Bc::Bc7 => bc7::texels(block),
@@ -243,11 +253,53 @@ fn channel(block: &[u8]) -> [u8; 16] {
             255,
         ]
     };
+    let bits = channel_indices(block);
+    std::array::from_fn(|i| table[(bits >> (3 * i) & 7) as usize] as u8)
+}
+
+/// BC4 单通道块后 6 个字节里的 16 个 3 位下标（低位在前）。
+fn channel_indices(block: &[u8]) -> u64 {
     let mut bits = 0u64;
     for (i, &b) in block[2..8].iter().enumerate() {
         bits |= u64::from(b) << (8 * i);
     }
-    std::array::from_fn(|i| table[(bits >> (3 * i) & 7) as usize] as u8)
+    bits
+}
+
+/// BC4S 的单通道块：端点是有符号字节（−128 按 −127 算，即 −1），插值同 BC4，
+/// 结果 −1 到 1 摆进 0 到 255（0 是中灰）。
+fn signed_channel(block: &[u8]) -> [u8; 16] {
+    let snorm = |b: u8| f32::from(i8::from_le_bytes([b]).max(-127)) / 127.0;
+    let (a0, a1) = (snorm(block[0]), snorm(block[1]));
+    let mix = |w0: f32, w1: f32| (w0 * a0 + w1 * a1) / (w0 + w1);
+    let table: [f32; 8] = if a0 > a1 {
+        [
+            a0,
+            a1,
+            mix(6.0, 1.0),
+            mix(5.0, 2.0),
+            mix(4.0, 3.0),
+            mix(3.0, 4.0),
+            mix(2.0, 5.0),
+            mix(1.0, 6.0),
+        ]
+    } else {
+        [
+            a0,
+            a1,
+            mix(4.0, 1.0),
+            mix(3.0, 2.0),
+            mix(2.0, 3.0),
+            mix(1.0, 4.0),
+            -1.0,
+            1.0,
+        ]
+    };
+    let bits = channel_indices(block);
+    std::array::from_fn(|i| {
+        let v = table[(bits >> (3 * i) & 7) as usize];
+        ((v * 0.5 + 0.5) * 255.0 + 0.5) as u8
+    })
 }
 
 /// 法线贴图只存了 x、y：z 由单位长度还原，再摆进 0..=255。
@@ -259,12 +311,14 @@ fn normal_z(x: u8, y: u8) -> u8 {
 
 /// 半精度浮点 → f32。
 fn half(bits: u16) -> f32 {
-    let (exp, frac) = (i32::from(bits >> 10 & 31), f32::from(bits & 0x3FF));
+    let (exp, frac) = (u32::from(bits >> 10 & 31), u32::from(bits & 0x3FF));
     let v = match exp {
-        0 => frac * (-24f32).exp2(),
-        31 if frac == 0.0 => f32::INFINITY,
+        // 非规格数：frac × 2⁻²⁴，乘以 2 的幂是精确的
+        0 => frac as f32 * (-24f32).exp2(),
+        31 if frac == 0 => f32::INFINITY,
         31 => f32::NAN,
-        e => (1.0 + frac / 1024.0) * ((e - 15) as f32).exp2(),
+        // 规格数：指数从偏置 15 换成 127，尾数左移到 23 位里，直接拼出 f32 的位（比算 2 的幂快得多，高分辨率的 BC6H 与浮点图每像素要转好几次）
+        e => f32::from_bits((e + 112) << 23 | frac << 13),
     };
     if bits >> 15 == 1 {
         -v
@@ -282,6 +336,11 @@ enum Format {
         premultiplied: bool,
     },
     Packed(Packed),
+    /// BC6H：HDR 的块压缩，每块 16 字节、4×4 像素，只有 RGB。
+    Bc6h {
+        /// 有符号版本（`BC6H_SF16`）：亮度可以是负数。
+        signed: bool,
+    },
     Float {
         half: bool,
         channels: usize,
@@ -326,7 +385,8 @@ fn legacy_format(
             b"DXT5" => plain(Bc::Bc3),
             b"ATI1" | b"BC4U" => plain(Bc::Bc4),
             b"ATI2" | b"BC5U" => plain(Bc::Bc5),
-            b"BC4S" | b"BC5S" => Err(unsupported("有符号的 BC4 / BC5")),
+            b"BC4S" => plain(Bc::SnormBc4),
+            b"BC5S" => plain(Bc::SnormBc5),
             b"DX10" => Err(bad("DX10 扩展头的位置不对")),
             // 老式 D3DFMT 的数字代号
             _ => match u32::from_le_bytes(fourcc) {
@@ -426,14 +486,17 @@ fn dxgi_format(code: u32) -> Result<Format, Error> {
         88 | 92 | 93 => color(4, 0xFF_0000, 0xFF00, 0xFF, 0),
         // B4G4R4A4_UNORM
         115 => color(2, 0x0F00, 0x00F0, 0x000F, 0xF000),
-        // BC1 / BC2 / BC3 / BC4 / BC5（无符号）与 BC7
+        // BC1 / BC2 / BC3 / BC4 / BC5（81 与 84 是有符号的）、BC6H 与 BC7
         70..=72 => plain(Bc::Bc1),
         73..=75 => plain(Bc::Bc2),
         76..=78 => plain(Bc::Bc3),
         79 | 80 => plain(Bc::Bc4),
+        81 => plain(Bc::SnormBc4),
         82 | 83 => plain(Bc::Bc5),
-        81 | 84 => Err(unsupported("有符号的 BC4 / BC5")),
-        94..=96 => Err(unsupported("BC6H")),
+        84 => plain(Bc::SnormBc5),
+        // BC6H_TYPELESS 与 BC6H_UF16 是无符号的，BC6H_SF16 有符号
+        94 | 95 => Ok(Format::Bc6h { signed: false }),
+        96 => Ok(Format::Bc6h { signed: true }),
         97..=99 => plain(Bc::Bc7),
         _ => Err(unsupported(format!("DXGI 格式 {code}"))),
     }
@@ -526,6 +589,12 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
                 Bitmap::from_rgba8(w, h, &rgba)
             };
             (bmp, false)
+        }
+        Format::Bc6h { signed } => {
+            let (cols, rows) = (w.div_ceil(4), h.div_ceil(4));
+            let blocks = body.get(..cols * rows * 16).ok_or_else(truncated)?;
+            let (px, compressed) = bc6h::render(blocks, w, h, signed);
+            (Bitmap::from_argb(w, h, px, true), compressed)
         }
         Format::Packed(packed) => {
             let row = w * packed.bytes;
@@ -798,6 +867,73 @@ mod tests {
         block.extend(bc4_block(127, 127, |_| 0));
         let d = decoded(&compressed(4, 4, b"BC5U", &block));
         assert_eq!(pixels(&d)[0], argb([255, 127, 128, 255]));
+    }
+
+    #[test]
+    fn signed_bc4_and_bc5_map_minus_one_to_one_onto_the_byte_range() {
+        let gray = |v: u8| argb([v, v, v, 255]);
+        let check = |d: &Decoded, expect: [u8; 8]| {
+            for (i, p) in pixels(d).iter().enumerate() {
+                assert_eq!(*p, gray(expect[i % 8]), "像素 {i}");
+            }
+        };
+        // 端点 +127（+1.0）与 −127（−1.0）：a0 > a1，八个值是端点加六个七等分点；下标依次是 0 到 7
+        let ramp = bc4_block(127, 0x81, |i| i as u64 % 8);
+        let d = decoded(&compressed(4, 4, b"BC4S", &ramp));
+        check(&d, [255, 0, 219, 182, 146, 109, 73, 36]);
+        // −128 与 −127 一样都是 −1.0
+        let same = decoded(&compressed(
+            4,
+            4,
+            b"BC4S",
+            &bc4_block(127, 0x80, |i| i as u64 % 8),
+        ));
+        assert_eq!(pixels(&same), pixels(&d));
+        // a0 <= a1：六个值（四个五等分点），下标 6、7 是 −1.0 与 +1.0
+        let d = decoded(&dx10(
+            4,
+            4,
+            81,
+            0,
+            1,
+            0,
+            &bc4_block(0x81, 127, |i| i as u64 % 8),
+        ));
+        check(&d, [0, 255, 51, 102, 153, 204, 0, 255]);
+        // BC5S：全 0 是平坦的法线 (0, 0, 1)，摆进字节就是 (128, 128, 255)
+        for d in [
+            decoded(&compressed(4, 4, b"BC5S", &[0; 16])),
+            decoded(&dx10(4, 4, 84, 0, 1, 0, &[0; 16])),
+        ] {
+            assert!(pixels(&d).iter().all(|&p| p == argb([128, 128, 255, 255])));
+        }
+        // x = +1、y = −1：长度已超过 1，z 取 0 → 128
+        let mut block = bc4_block(127, 127, |_| 0);
+        block.extend(bc4_block(0x81, 0x81, |_| 0));
+        let d = decoded(&compressed(4, 4, b"BC5S", &block));
+        assert_eq!(pixels(&d)[0], argb([255, 0, 128, 255]));
+    }
+
+    #[test]
+    fn bc6h_blocks_are_decoded_and_tone_mapped() {
+        // 模式 11（无符号）：第一个端点 (495, 0, 0) 恰好是半精度的 (1.0, 0, 0)，下标全 0，整块纯红；
+        // 5×3 的图占两块，超出图像的像素丢掉。TYPELESS 与 UF16 都按无符号读
+        let red = (0b00011 | 495u128 << 5).to_le_bytes();
+        for dxgi in [94, 95] {
+            let d = decoded(&dx10(5, 3, dxgi, 0, 1, 0, &[red, red].concat()));
+            assert_eq!((d.frames[0].bmp.w, d.frames[0].bmp.h), (5, 3));
+            assert!(d.note.is_none(), "普通范围的图像不该被压缩");
+            assert_eq!(pixels(&d), [argb([255, 0, 0, 255]); 15]);
+        }
+        // 满幅的白（65504）远超普通范围：压缩后显示，并说明
+        let white = (0b00011 | 1023u128 << 5 | 1023 << 15 | 1023 << 25).to_le_bytes();
+        let d = decoded(&dx10(4, 4, 95, 0, 1, 0, &white));
+        assert_eq!(d.note.as_deref(), Some(tonemap::COMPRESSED_NOTE));
+        // 有符号（SF16）的版本：保留的模式（低 5 位 10011）解成黑
+        let mut reserved = [0xFF; 16];
+        reserved[0] = 0b1111_0011;
+        let d = decoded(&dx10(4, 4, 96, 0, 1, 0, &reserved));
+        assert!(pixels(&d).iter().all(|&p| p == argb([0, 0, 0, 255])));
     }
 
     #[test]
@@ -1076,10 +1212,7 @@ mod tests {
 
     #[test]
     fn unsupported_and_broken_files_are_errors_not_panics() {
-        // BC6H、有符号 BC5、YUV、不认识的 FourCC：说明原因
-        assert!(message(&dx10(4, 4, 95, 0, 1, 0, &[0; 16])).contains("BC6H"));
-        assert!(message(&dx10(4, 4, 84, 0, 1, 0, &[0; 16])).contains("有符号"));
-        assert!(message(&compressed(4, 4, b"BC4S", &[0; 8])).contains("有符号"));
+        // YUV、不认识的 FourCC 与 DXGI 格式：说明原因
         assert!(message(&compressed(4, 4, b"UYVY", &[0; 32])).contains("UYVY"));
         assert!(message(&dx10(4, 4, 999, 0, 1, 0, &[0; 16])).contains("999"));
         assert!(message(&header(1, 1, 0x200, b"\0\0\0\0", 16, [0; 4])).contains("YUV"));
@@ -1098,6 +1231,8 @@ mod tests {
         assert!(message(&compressed(8, 8, b"DXT1", &[0; 8])).contains("截断"));
         assert!(message(&dx10(2, 2, 28, 0, 1, 0, &[0; 15])).contains("截断"));
         assert!(message(&compressed(4, 4, b"DXT5", &[0; 8])).contains("截断"));
+        assert!(message(&dx10(4, 4, 95, 0, 1, 0, &[0; 15])).contains("截断"));
+        assert!(message(&compressed(4, 4, b"BC4S", &[0; 7])).contains("截断"));
         let mut f = compressed(4, 4, b"DX10", &[]);
         assert!(message(&f).contains("截断"), "DX10 头缺失");
         f.truncate(60);

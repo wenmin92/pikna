@@ -93,6 +93,19 @@ else
   echo "skip  PDF checks (no fixture at $fixtures/quad.pdf)"
 fi
 
+# 3c. OpenEXR is decoded in the process itself (no helper): the size-optimized release build must still
+#     read a DWAA-compressed file (the most involved codec), 64x40 like the fixture
+if [ -f "$fixtures/ramp-dwaa.exr" ]; then
+  expect "a DWAA-compressed OpenEXR is read" "$BIN" convert "$fixtures/ramp-dwaa.exr" -o "$tmp/ramp-exr.png"
+  if command -v python3 >/dev/null 2>&1; then
+    expect "the EXR came out 64x40" python3 -c \
+      "import struct,sys; sys.exit(0 if struct.unpack('>II', open(sys.argv[1], 'rb').read(24)[16:24]) == (64, 40) else 1)" \
+      "$tmp/ramp-exr.png"
+  fi
+else
+  echo "skip  EXR check (no fixture at $fixtures/ramp-dwaa.exr)"
+fi
+
 # 4. the window (only where there is an X server to try it on)
 if command -v Xvfb >/dev/null 2>&1 && command -v xdotool >/dev/null 2>&1 && command -v xprop >/dev/null 2>&1; then
   display=":97"
