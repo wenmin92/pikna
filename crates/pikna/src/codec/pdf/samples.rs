@@ -425,6 +425,11 @@ fn compressed() -> Vec<u8> {
 
 /// 压缩过的内容流，和带“Sub”预测器的压缩图像；再来一张 JPEG 2000 图像。
 fn filtered() -> Vec<u8> {
+    filtered_with(include_bytes!("../../../tests/fixtures/quad.jp2"))
+}
+
+/// 同 [`filtered`]，JPEG 2000 图像的数据由调用方给（拿损坏的数据试渲染库）。
+pub(super) fn filtered_with(jpx: &[u8]) -> Vec<u8> {
     let rows: [&[u8]; 2] = [&[0xFF, 0, 0, 0, 0xFF, 0], &[0, 0, 0xFF, 0xFF, 0xFF, 0]];
     assemble_bytes(&[
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
@@ -444,7 +449,7 @@ fn filtered() -> Vec<u8> {
         ),
         stream_bytes(
             "/Type /XObject /Subtype /Image /Width 4 /Height 4 /Filter /JPXDecode",
-            include_bytes!("../../../tests/fixtures/quad.jp2"),
+            jpx,
         ),
     ])
 }

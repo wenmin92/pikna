@@ -1,8 +1,19 @@
 [workspace]
 resolver = "2"
 members = ["crates/pikna", "crates/pikna-raster"]
-exclude = ["vendor/rar-codec", "vendor/jxl-oxide", "vendor/jpeg-encoder", "vendor/exr"]
+exclude = [
+    "vendor/rar-codec",
+    "vendor/jxl-oxide",
+    "vendor/jpeg-encoder",
+    "vendor/exr",
+    "vendor/hayro-jpeg2000",
+]
 default-members = ["crates/pikna"]
+
+# hayro-jpeg2000 既被我们直接用（JP2 / J2K 文件），也被 hayro-syntax 拿去解 PDF 里的 JPX 图像，
+# 所以用 patch 让两处都换成 vendor/ 里带修补的那份（改了什么见它的 src/lib.rs）。
+[patch.crates-io]
+hayro-jpeg2000 = { path = "vendor/hayro-jpeg2000" }
 
 [workspace.package]
 version = "0.0.1"

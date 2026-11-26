@@ -39,6 +39,7 @@ use std::cell::Cell;
 use std::cmp::Reverse;
 use std::fmt::Write as _;
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -52,6 +53,9 @@ use crate::guard;
 pub(crate) const SLOW: Duration = Duration::from_secs(20);
 /// 一次检查超过这么久还没返回，就当它死循环了。
 const HANG: Duration = Duration::from_secs(120);
+/// 整个测试进程的驻留内存超过这么多（字节）就当内存失控：所有测试是同一个进程里的线程，
+/// 日常最多也就两三个 GiB（见 `app::tools` 的大图测试），再往上多半是出了毛病。
+const RSS_CAP: usize = 5 << 30;
 /// 一次检查里内存峰值的上限（MiB）：一张最大尺寸的位图（见 `codec::MAX_PIXELS`）约 1 GiB，
 /// 解码途中再多出一份中间结果也说得过去；比这更多就是该查的。
 pub(crate) const PEAK_MIB: usize = 2560;
@@ -723,11 +727,46 @@ struct Busy<'a> {
 
 type Slot<'a> = Mutex<Option<Busy<'a>>>;
 
+/// 直接写到标准错误。测试里的 `eprintln!` 会被 libtest 截走（连派生出来的线程也继承了这个设置），
+/// 而看门狗的话是进程马上要结束时留下的遗言，不能被吞掉。
+fn shout(message: &str) {
+    let _ = std::io::stderr().lock().write_all(message.as_bytes());
+}
+
+/// 各个工作线程眼下在检查什么（一行一个），再加上进程的驻留内存。
+fn busy_report(slots: &[Slot<'_>], rss: Option<usize>) -> String {
+    let mut text = match rss {
+        Some(bytes) => format!("驻留内存 {} MiB\n", bytes >> 20),
+        None => String::new(),
+    };
+    for slot in slots {
+        if let Some(busy) = lock(slot).as_ref() {
+            let _ = writeln!(
+                text,
+                "  {:>6.1?}  {}：{:?}（{} 字节）",
+                busy.since.elapsed(),
+                busy.sample,
+                busy.edit,
+                busy.data.len()
+            );
+        }
+    }
+    text
+}
+
 /// 盯着各个工作线程：哪个在同一份数据上耗了超过 [`HANG`]，就存下数据、报告、结束整个进程
 /// （死循环没法在进程内兜住，不如留下证据，让人立刻知道是哪份数据）。
+///
+/// 进程的驻留内存超过 [`RSS_CAP`]（`PIKNA_FUZZ_RSS_CAP` 可改，MiB）也一样处理：内存失控时
+/// 系统很快会把整个测试进程杀掉，什么线索都不剩；抢在那之前把正在检查的数据都存下来。
+/// `PIKNA_FUZZ_HEARTBEAT=1` 让它每秒报一次现状（要加 `--nocapture` 才看得到前面的输出）。
 fn watch(slots: &[Slot<'_>], done: &AtomicBool) {
     let tick = Duration::from_millis(50);
     let mut waited = Duration::ZERO;
+    let heartbeat = env_flag("PIKNA_FUZZ_HEARTBEAT");
+    let ceiling = env_number("PIKNA_FUZZ_RSS_CAP")
+        .and_then(|mib| usize::try_from(mib).ok())
+        .map_or(RSS_CAP, |mib| mib << 20);
     while !done.load(Ordering::Relaxed) {
         thread::sleep(tick);
         waited += tick;
@@ -735,18 +774,37 @@ fn watch(slots: &[Slot<'_>], done: &AtomicBool) {
             continue;
         }
         waited = Duration::ZERO;
+        let rss = resident().map(|(now, _)| now);
+        if heartbeat {
+            shout(&busy_report(slots, rss));
+        }
+        if rss.is_some_and(|now| now > ceiling) {
+            let mut text = format!(
+                "模糊测试：进程的驻留内存超过了 {} MiB，当作内存失控。\n{}",
+                ceiling >> 20,
+                busy_report(slots, rss)
+            );
+            for slot in slots {
+                if let Some(busy) = lock(slot).as_ref() {
+                    let dump = save(busy.sample, "memory", &busy.data);
+                    let _ = writeln!(text, "数据存在 {}", dump.display());
+                }
+            }
+            shout(&text);
+            std::process::exit(101);
+        }
         for slot in slots {
             let busy = lock(slot);
             let Some(busy) = busy.as_ref().filter(|b| b.since.elapsed() > HANG) else {
                 continue;
             };
             let dump = save(busy.sample, "hang", &busy.data);
-            eprintln!(
-                "模糊测试：{}：{:?} 检查了超过 {HANG:?} 还没返回，当作死循环。\n数据存在 {}",
+            shout(&format!(
+                "模糊测试：{}：{:?} 检查了超过 {HANG:?} 还没返回，当作死循环。\n数据存在 {}\n",
                 busy.sample,
                 busy.edit,
                 dump.display()
-            );
+            ));
             std::process::exit(101);
         }
     }

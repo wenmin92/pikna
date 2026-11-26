@@ -90,6 +90,9 @@ rar-codec = { path = "../../vendor/rar-codec", optional = true }
 # 见工作区根的 [profile.release.package.lzma-rust2]），不开则整个库 100% 安全代码，处理不可信的压缩包更放心。
 lzma-rust2 = { version = "0.25", default-features = false, features = ["std"], optional = true }
 # 不开 `simd`（引入 fearless_simd）与 `image`（引入 image、moxcms）：只要解码本身，样本自己转成位图。
+# 实际用的是 vendor/hayro-jpeg2000（工作区根的 [patch.crates-io]，hayro-syntax 解 PDF 里的 JPX 图像也走它）：
+# 上游 0.5.0 按头里声称的瓦片数先为每个瓦片备好内存，损坏的头能让一份几百字节的数据要几十 GiB（模糊测试找到的）；
+# 修补后超过规范上限（65 535 个）的当场拒绝。
 hayro-jpeg2000 = { version = "0.5", default-features = false, features = ["std"], optional = true }
 # 不开 `svgz`：gzip 由我们自己解（限制解压后的大小，防压缩炸弹）；`raster-images` 是内嵌位图的解码。
 resvg = { version = "0.50", default-features = false, features = ["raster-images"], optional = true }

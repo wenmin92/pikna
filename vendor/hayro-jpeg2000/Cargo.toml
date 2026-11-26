@@ -1,0 +1,55 @@
+# 上游 hayro-jpeg2000 0.5.0 随 crates.io 发布的 Cargo.toml，去掉了示例、开发依赖与 lint 表
+# （本目录只当依赖用）；改动见 src/lib.rs 里的 “Modifications by pikna”。
+
+[package]
+edition = "2024"
+rust-version = "1.92"
+name = "hayro-jpeg2000"
+version = "0.5.0"
+authors = ["Laurenz Stampfl <laurenz.stampfl@gmail.com>"]
+build = false
+autolib = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+description = "A memory-safe, pure-Rust JPEG 2000 decoder (vendored copy of hayro-jpeg2000 0.5.0 with a pikna patch; see src/lib.rs)"
+readme = "README.md"
+license = "Apache-2.0 OR MIT"
+repository = "https://github.com/LaurenzV/hayro"
+resolver = "2"
+publish = false
+
+[features]
+default = [
+    "std",
+    "simd",
+    "image",
+]
+image = [
+    "dep:image",
+    "dep:moxcms",
+    "std",
+]
+simd = [
+    "fearless_simd",
+    "std",
+]
+std = []
+
+[lib]
+name = "hayro_jpeg2000"
+path = "src/lib.rs"
+
+[dependencies.fearless_simd]
+version = "1.0.0"
+optional = true
+
+[dependencies.image]
+version = "0.25"
+optional = true
+default-features = false
+
+[dependencies.moxcms]
+version = "0.8.1"
+optional = true

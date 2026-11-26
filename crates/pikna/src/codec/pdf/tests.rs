@@ -308,6 +308,28 @@ fn the_real_helper_process_renders_the_page_and_reports_the_page_count() {
     }
 }
 
+/// 取自模糊测试：页面里 JPX 图像的头被改坏，声称是 4096×4096 的画布切成 1×1 的瓦片（一千六百多万个）。
+/// 解码库曾为每个瓦片先备好一份内存，一份一千多字节的 PDF 就能吃掉几十 GiB，
+/// 在 macOS 上（子进程没有内存上限）与整个模糊测试进程一起被系统杀掉。库里现在按规范的上限
+/// （瓦片序号 16 位，最多 65 535 个）当场拒绝，见 `vendor/hayro-jpeg2000`。
+#[test]
+fn a_jpx_image_claiming_millions_of_tiles_costs_no_memory() {
+    let jp2: &[u8] = include_bytes!("../../../tests/fixtures/quad.jp2");
+    let at = jp2
+        .windows(4)
+        .position(|w| w == b"\xFF\x4F\xFF\x51")
+        .unwrap();
+    let mut damaged = jp2.to_vec();
+    // SIZ：画布 4096×4096（从码流起头往后 8 字节处是宽、高），瓦片 1×1（再往后 16 字节处）
+    damaged[at + 8..at + 16].copy_from_slice(&[0, 0, 0x10, 0, 0, 0, 0x10, 0]);
+    damaged[at + 24..at + 32].copy_from_slice(&[0, 0, 0, 1, 0, 0, 0, 1]);
+    let data = samples::filtered_with(&damaged);
+    let (outcome, peak) = crate::fuzz::measure(|| render(&data, 0));
+    // 页面照常画出来，只是那张坏图画不出
+    assert!(outcome.is_ok(), "{:?}", outcome.map(|r| r.pages));
+    assert!(peak < 256 << 20, "内存峰值 {} MiB", peak >> 20);
+}
+
 /// 手工拼的各类文档（也是模糊测试的样本）本身要是好的：能画出来，而且画出了东西。
 #[test]
 fn the_generated_documents_all_render_and_draw_something() {

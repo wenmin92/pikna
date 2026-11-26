@@ -186,15 +186,44 @@ mod tests {
         let sample = include_bytes!("../../tests/fixtures/quad-im.jp2");
         let mut huge = sample.to_vec();
         let at = huge.windows(4).position(|w| w == CODESTREAM).unwrap();
+        // 瓦片跟着画布一起变宽，仍是一个瓦片：只有样本数的核对能拦住它
         huge[at + 9] = 0xFF;
+        huge[at + 8 + 16 + 1] = 0xFF;
         assert!(
             matches!(decode(&huge), Err(Error::Failed(m)) if m.contains("已损坏")),
             "应当当场拒绝"
         );
+        // 瓦片还是原来那么大：画布一变宽，瓦片就成了上百万个，解码库自己就不收（见下面的测试）
+        let mut many_tiles = sample.to_vec();
+        many_tiles[at + 9] = 0xFF;
+        assert!(matches!(decode(&many_tiles), Err(Error::Failed(_))));
         // 瓦片数也一样：每个瓦片都有固定的开销
         let mut tiny_tiles = sample.to_vec();
         tiny_tiles[at + 8 + 16..at + 8 + 24].copy_from_slice(&[0, 0, 0, 1, 0, 0, 0, 1]);
         assert!(matches!(decode(&tiny_tiles), Err(Error::Failed(m)) if m.contains("瓦片")));
+    }
+
+    #[test]
+    fn the_decoder_itself_refuses_more_tiles_than_a_codestream_can_address() {
+        // PDF 里的 JPX 图像不经过上面 `decode` 的核对，直接交给解码库，所以库自己也得拒绝
+        // （`vendor/hayro-jpeg2000` 的修补）。取自模糊测试：头被改坏，声称上千万个瓦片，
+        // 库曾为每个瓦片先备好一份内存，一份几百字节的数据要几十 GiB。
+        let sample = include_bytes!("../../tests/fixtures/quad.jp2");
+        let at = sample.windows(4).position(|w| w == CODESTREAM).unwrap();
+        let mut claimed = sample.to_vec();
+        // 画布 4096×4096，瓦片 1×1
+        claimed[at + 8..at + 16].copy_from_slice(&[0, 0, 0x10, 0, 0, 0, 0x10, 0]);
+        claimed[at + 24..at + 32].copy_from_slice(&[0, 0, 0, 1, 0, 0, 0, 1]);
+        let (refused, peak) = crate::fuzz::measure(|| {
+            let Ok(image) = Image::new(&claimed, &DecodeSettings::default()) else {
+                return true;
+            };
+            let mut context = DecoderContext::default();
+            let outcome = image.decode(&mut context);
+            outcome.is_err()
+        });
+        assert!(refused);
+        assert!(peak < 16 << 20, "内存峰值 {} MiB", peak >> 20);
     }
 
     #[test]
