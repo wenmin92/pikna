@@ -105,9 +105,9 @@ jobs:
           if-no-files-found: error
 
   linux:
-    name: Linux
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
+    name: Linux (arm64)
+    runs-on: [self-hosted, Linux, ARM64]
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -116,7 +116,10 @@ jobs:
           rustup toolchain install stable --profile minimal --component clippy
           rustup default stable
 
+      # 自托管 runner：别让 rust-cache 清理 ${CARGO_HOME}/bin（会删掉 rustup 的代理）
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-bin: false
 
       - name: Clippy (all features)
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
