@@ -261,6 +261,42 @@ fn icns_argb_elements() {
 
 #[test]
 #[cfg(feature = "legacy")]
+fn ani_follows_its_sequence_and_rates() {
+    // 三帧 16×16 的光标（32 位 DIB，像 Windows 自带的那样），顺序 0,1,2,1，时长 6、12、3、60 个 1/60 秒；
+    // Windows 自己的 LoadCursorFromFile 能加载这份夹具
+    let d = decode(fixture!("quad.ani")).unwrap();
+    assert_eq!(d.format, "ANI");
+    assert!(!d.paged);
+    assert_eq!(d.frames.len(), 4);
+    let delays: Vec<_> = d.frames.iter().map(|f| f.delay).collect();
+    assert_eq!(
+        delays,
+        [100, 200, 50, 1000].map(std::time::Duration::from_millis)
+    );
+    assert_eq!(
+        d.meta.notes,
+        [
+            ("标题".to_owned(), "Quad".to_owned()),
+            ("作者".to_owned(), "Pikna".to_owned())
+        ]
+    );
+    // 左上角随帧变色：红、绿、蓝、绿；其余三个象限不变（右上蓝、左下半透明绿、右下全透明）
+    let corners = [RED, GREEN, BLUE, GREEN];
+    for (frame, corner) in d.frames.iter().zip(corners) {
+        let b = &frame.bmp;
+        assert_eq!((b.w, b.h), (16, 16));
+        assert!(!b.opaque);
+        let at = |x: usize, y: usize| b.px[y * 16 + x];
+        check_quads(
+            [at(4, 4), at(12, 4), at(4, 12), at(12, 12)],
+            [corner, BLUE, HALF_GREEN, 0],
+            1,
+        );
+    }
+}
+
+#[test]
+#[cfg(feature = "legacy")]
 fn icns_is_listed_and_recognised_without_its_extension() {
     assert!(super::is_image_ext("icns"));
     assert_eq!(

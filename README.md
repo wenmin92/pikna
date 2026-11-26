@@ -16,7 +16,7 @@ Pikna 的灵感来自 Windows 上的免费看图软件 Vieas：窗口小、启�
 ## 现在能做什么
 
 - **看图**：滚轮缩放（以指针为中心）、拖动、适应窗口、全屏、幻灯片、动画的暂停与逐帧（多页的 TIFF 按页翻）、导航小窗、窗口置顶、多显示器。窗口没有标题栏，工具栏平时不显示，指针碰到顶边才出来。
-- **格式**：PNG（含 APNG）、JPEG、GIF、WebP、BMP/ICO/CUR/ICNS/TGA/PNM/QOI、TIFF（含调色板与多页）、JPEG XL、JPEG 2000、SVG/SVGZ 矢量图与 PDF（含 PDF 兼容的 Illustrator AI 文件）都渲染成位图再显示、EPS 与设计软件的工程文件（OpenRaster、Krita、Procreate、Sketch、Adobe XD、Figma、CorelDRAW、Affinity、Paint.NET、Clip Studio、InDesign，都只显示文件里存好的预览图）、Photoshop 的 PSD/PSB（读合成图）、Radiance HDR 与 PFM、OpenEXR、DDS 贴图、PCX/SGI/Sun Raster/XBM/XPM/WBMP 这些老格式、三十多种相机原片、HEIC/AVIF（走系统的解码器）、JPEG XR（仅 Windows）。带 ICC 配置文件的图统一换算到 sRGB 再显示。
+- **格式**：PNG（含 APNG）、JPEG、GIF、WebP、BMP/ICO/CUR/ANI/ICNS/TGA/PNM/QOI、TIFF（含调色板与多页）、JPEG XL、JPEG 2000、SVG/SVGZ 矢量图与 PDF（含 PDF 兼容的 Illustrator AI 文件）都渲染成位图再显示、EPS 与设计软件的工程文件（OpenRaster、Krita、Procreate、Sketch、Adobe XD、Figma、CorelDRAW、Affinity、Paint.NET、Clip Studio、InDesign，都只显示文件里存好的预览图）、Photoshop 的 PSD/PSB（读合成图）、Radiance HDR 与 PFM、OpenEXR、DDS 贴图、PCX/SGI/Sun Raster/XBM/XPM/WBMP 这些老格式、三十多种相机原片、HEIC/AVIF（走系统的解码器）、JPEG XR（仅 Windows）。带 ICC 配置文件的图统一换算到 sRGB 再显示。
 - **压缩包**：直接打开 ZIP/CBZ、RAR/CBR、7z/CB7、TAR（含 gzip 与 xz 压缩的），里面的图像和文件夹里的一样翻页、预读。
 - **详细信息**：EXIF、XMP、IPTC、厂商 MakerNote（Canon、Nikon、Fujifilm、Panasonic、Sony、Olympus）、GPS、PNG 文字块与 JPEG 注释、RGB 直方图与颜色数。
 - **编辑**：旋转（含任意角度）、翻转、裁剪、缩放、扩展画布、色彩校正、模糊、锐化、降噪、柔焦、油画、扩散、马赛克、色调分离、颜色滤镜、替换颜色、黑白、棕褐色、反色、均衡化、浮雕、提取边缘；带撤销与重做，调参数时实时预览。
@@ -52,7 +52,7 @@ cargo build --release
 
 成品在 `target/release/`。Linux 不需要安装任何开发包：窗口系统与键盘的库是运行时才加载的。Windows 上 CI 与体积门槛用的是 GNU 工具链（`x86_64-pc-windows-gnu`，需要 MinGW-w64 的 `gcc` 与 `windres`），成品只依赖系统自带的 DLL；MSVC 工具链没有验证过。
 
-按特性可以裁掉不需要的格式，默认全开：`gif`、`webp`、`legacy`（BMP/ICO/CUR/ICNS/TGA/PNM/QOI）、`tiff`、`jxl`、`psd`、`hdr`（HDR 与 PFM）、`dds`、`jp2`（JPEG 2000）、`svg`（SVG；`svg-text` 再加上里面的文字）、`pdf`（PDF 与 AI）、`eps`（EPS 的预览图，依赖 `tiff`）、`projects`（设计软件工程文件的预览图，依赖 `legacy`）、`exr`（OpenEXR）、`retro`（PCX/SGI/Sun Raster/XBM/XPM/WBMP）、`raw`、`rar`、`sevenz`。
+按特性可以裁掉不需要的格式，默认全开：`gif`、`webp`、`legacy`（BMP/ICO/CUR/ANI/ICNS/TGA/PNM/QOI）、`tiff`、`jxl`、`psd`、`hdr`（HDR 与 PFM）、`dds`、`jp2`（JPEG 2000）、`svg`（SVG；`svg-text` 再加上里面的文字）、`pdf`（PDF 与 AI）、`eps`（EPS 的预览图，依赖 `tiff`）、`projects`（设计软件工程文件的预览图，依赖 `legacy`）、`exr`（OpenEXR）、`retro`（PCX/SGI/Sun Raster/XBM/XPM/WBMP）、`raw`、`rar`、`sevenz`。
 
 运行时的系统依赖：
 

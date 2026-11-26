@@ -2,6 +2,7 @@
 * text=auto eol=lf
 *.ico binary
 *.icns binary
+*.ani binary
 *.png binary
 # 压缩包测试样本：一个字节都不能被换行符转换动到
 *.7z binary

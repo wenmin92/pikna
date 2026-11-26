@@ -72,10 +72,12 @@ const RAW_MIMES: &[&str] = &[
 /// 只列进“打开方式”、不去抢成默认程序的类别：PDF、Illustrator 与 EPS 文件，以及设计软件的工程文件
 /// （OpenRaster、Krita、Procreate、Sketch、XD、Figma、CorelDRAW、Affinity、Paint.NET、Clip Studio、InDesign）
 /// 有它们自己的阅读器与编辑器，pikna 只画第一页，或者只显示文件里事先存好的预览图，当预览用，
-/// 不该因为用户登记了默认看图软件就把它们的默认程序顶掉。
+/// 不该因为用户登记了默认看图软件就把它们的默认程序顶掉；Windows 的动画光标（ANI）是装进系统当鼠标指针的，
+/// 看一眼可以，也不该被抢走默认程序。
 /// 这条只管 Linux / BSD（那里登记就是改默认程序表）；Windows 上默认程序本来就得用户自己在设置页里点选。
 #[cfg_attr(windows, allow(dead_code))]
 pub const OPEN_WITH_ONLY: &[&str] = &[
+    "ani",
     "pdf",
     "ai",
     "eps",
@@ -139,6 +141,14 @@ pub const FAMILIES: &[Family] = &[
         label: "macOS 图标",
         exts: &["icns"],
         mimes: &["image/x-icns"],
+    },
+    // 动画光标只进“打开方式”（见 OPEN_WITH_ONLY）：它是装进系统当鼠标指针的，不该被抢走默认程序，
+    // 所以首项写成 application/ 开头的名字（同名测试用“首项是 image/”来认图片类别）
+    Family {
+        id: "ani",
+        label: "动画光标",
+        exts: &["ani"],
+        mimes: &["application/x-navi-animation"],
     },
     Family {
         id: "tga",

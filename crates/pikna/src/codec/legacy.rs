@@ -125,7 +125,7 @@ fn icon_entries(data: &[u8]) -> Result<impl Iterator<Item = IconEntry<'_>>, Erro
 }
 
 /// 面积最大的一项（面积相同取位数多的）：看图要的是最清楚的那张，不是色深最高的那张。
-fn decode_icon(data: &[u8]) -> Result<Decoded, Error> {
+pub(super) fn decode_icon(data: &[u8]) -> Result<Decoded, Error> {
     let best = icon_entries(data)?
         .max_by_key(|e| (e.w * e.h, e.bits))
         .ok_or_else(|| Error::Failed("ICO: 目录里的图像数据都不在文件里".into()))?;
