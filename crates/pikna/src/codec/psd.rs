@@ -2,7 +2,8 @@
 //!
 //! Photoshop 保存时默认带上“最大兼容”：把所有图层合成一遍，当成一张普通图像放在文件最后，
 //! 让不懂图层的软件也能预览。没勾那个选项的文件里这张图不是真的（图像资源里的版本信息会说明），
-//! 要看得由懂图层的软件重新合成，这里不做，直接说明原因。
+//! 要看得由懂图层的软件重新合成，这里不做：退而求其次，显示图像资源里存的缩略图（长边一百多像素，
+//! 信息条里说明），连缩略图也没有就说明原因。
 //!
 //! 文件由五段按顺序排列：文件头、颜色模式数据（索引色的调色板）、图像资源（ICC、EXIF、XMP、IPTC……）、
 //! 图层与蒙版信息、图像数据；整数一律大端。PSB（“大型文档”）与 PSD 只差几个长度字段从 4 字节变成 8 字节，
@@ -16,7 +17,7 @@ use std::fmt::Display;
 
 use pikna_raster::Bitmap;
 
-use super::{check_size, exif, tonemap, Decoded, Error};
+use super::{check_size, exif, jpeg, tonemap, Decoded, Error};
 use crate::meta::{iptc, Metadata, MAX_IPTC_BYTES, MAX_XMP_BYTES};
 
 /// 图像边长的上限（PSB 的规定；PSD 其实只到 3 万，更大的由 `check_size` 按像素总数挡）。
@@ -27,6 +28,7 @@ const MAX_CHANNELS: usize = 56;
 const MAX_ICC_BYTES: usize = 8 << 20;
 
 /// 图像资源的编号。
+const RES_THUMBNAIL: u16 = 0x040C;
 const RES_ICC: u16 = 0x040F;
 const RES_TRANSPARENCY_INDEX: u16 = 0x0417;
 const RES_VERSION_INFO: u16 = 0x0421;
@@ -213,19 +215,37 @@ fn header(r: &mut Reader) -> Result<Header, Error> {
 }
 
 /// 图像资源里用得上的部分。
-struct Resources {
+struct Resources<'a> {
     meta: Metadata,
     /// 文件里有没有真的合成图（没勾“最大兼容”就没有）。没有版本信息的资源就当有。
     has_composite: bool,
     /// 索引色里被指定为透明的那个序号。
     transparent: Option<u8>,
+    /// 缩略图（JPEG 数据）：没有合成图的时候，这是文件里唯一能直接看的图。
+    thumbnail: Option<&'a [u8]>,
 }
 
-fn resources(block: &[u8], mode: Mode) -> Resources {
+/// 缩略图资源里 JPEG 数据之前的头：格式、宽、高、每行字节数、总字节数、压缩后的字节数
+/// （各 4 字节），位深与平面数（各 2 字节）。Photoshop 4 的老资源（0x0409）把红蓝排反了，早已没人用，不认。
+const THUMBNAIL_HEADER: usize = 28;
+/// 头里“格式”字段的值：1 是 JPEG，0 是原始的 RGB（不认）。
+const THUMBNAIL_IS_JPEG: u32 = 1;
+
+/// 缩略图资源（`RES_THUMBNAIL`）里的 JPEG 数据；格式不是 JPEG 或头不完整就是 `None`。
+/// 头里的宽、高、字节数都不去信：交给 JPEG 解码器按数据本身读（末尾补的那个字节它不管）。
+fn thumbnail_jpeg(data: &[u8]) -> Option<&[u8]> {
+    let format = u32::from_be_bytes(data.get(..4)?.try_into().ok()?);
+    (format == THUMBNAIL_IS_JPEG)
+        .then(|| data.get(THUMBNAIL_HEADER..))
+        .flatten()
+}
+
+fn resources(block: &[u8], mode: Mode) -> Resources<'_> {
     let mut out = Resources {
         meta: Metadata::default(),
         has_composite: true,
         transparent: None,
+        thumbnail: None,
     };
     for (id, data) in iptc::photoshop_resources(block) {
         match id {
@@ -235,6 +255,7 @@ fn resources(block: &[u8], mode: Mode) -> Resources {
             }
             // 版本号（4 字节）之后的一个字节
             RES_VERSION_INFO => out.has_composite = data.get(4) != Some(&0),
+            RES_THUMBNAIL => out.thumbnail = thumbnail_jpeg(data),
             RES_TRANSPARENCY_INDEX => {
                 out.transparent = data
                     .get(..2)
@@ -517,6 +538,29 @@ fn colorize(px: &mut [u32], mode: Mode, palette: &[u32; 256], transparent: Optio
     true
 }
 
+/// 没有合成图像的文件：退而求其次，给图像资源里的缩略图（Photoshop 默认都会存，长边只有一百多像素），
+/// 并在信息条里说清楚这是缩略图、文档本身多大。连缩略图也没有（或解不开）才说“无法预览”。
+fn thumbnail_instead(hdr: &Header, res: Resources<'_>) -> Result<Decoded, Error> {
+    const WHY: &str = "文件里没有合成图像（Photoshop 保存时没有勾选“最大兼容”）";
+    let mut d = res
+        .thumbnail
+        .and_then(|jpeg_bytes| jpeg::decode(jpeg_bytes).ok())
+        .ok_or_else(|| bad(format!("{WHY}，无法预览")))?;
+    d.format = if hdr.wide { "PSB" } else { "PSD" };
+    d.note = Some(format!(
+        "{WHY}，显示的是文件里存的缩略图；文档本身是 {}×{}",
+        hdr.w, hdr.h
+    ));
+    // 不能当作能无损存回去的 JPEG；文档自己的 EXIF、XMP、IPTC 照给，色彩配置文件不给：
+    // 缩略图是 Photoshop 另外生成的，没有说明它按哪个配置文件算的
+    d.jpeg_orientation = None;
+    d.meta = Metadata {
+        icc: None,
+        ..res.meta
+    };
+    Ok(d)
+}
+
 pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
     let mut r = Reader(data);
     let hdr = header(&mut r)?;
@@ -529,9 +573,7 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
         resources(r.take(n)?, hdr.mode)
     };
     if !res.has_composite {
-        return Err(bad(
-            "文件里没有合成图像（Photoshop 保存时没有勾选“最大兼容”），无法预览",
-        ));
+        return thumbnail_instead(&hdr, res);
     }
     let layers = {
         let n = r.size(hdr.wide)?;
@@ -971,6 +1013,85 @@ mod tests {
         info[4] = 1;
         spec.resources = resource(RES_VERSION_INFO, &info);
         assert_eq!(spec.bitmap().px[0], argb(1, 2, 3));
+    }
+
+    /// 8×4 的 JPEG，当缩略图用。
+    const THUMB: &[u8] = include_bytes!("../../tests/fixtures/thumb.jpg");
+
+    /// 版本信息资源：版本 1，是否有真的合成图（`real`），两个空的 Unicode 字符串，文件版本 1。
+    fn version_info(real: bool) -> Vec<u8> {
+        let info = [
+            &1u32.to_be_bytes()[..],
+            &[u8::from(real)],
+            &[0; 8],
+            &1u32.to_be_bytes(),
+        ]
+        .concat();
+        resource(RES_VERSION_INFO, &info)
+    }
+
+    /// 缩略图资源：28 字节的头（格式、宽、高、每行字节数、总字节数、压缩后字节数、位深、平面数）加数据。
+    fn thumbnail_resource(format: u32, jpeg_bytes: &[u8]) -> Vec<u8> {
+        let mut data = format.to_be_bytes().to_vec();
+        data.extend([0, 0, 0, 8, 0, 0, 0, 4, 0, 0, 0, 24, 0, 0, 0, 96]);
+        data.extend((jpeg_bytes.len() as u32).to_be_bytes());
+        data.extend(24u16.to_be_bytes());
+        data.extend(1u16.to_be_bytes());
+        data.extend(jpeg_bytes);
+        assert_eq!(data.len(), THUMBNAIL_HEADER + jpeg_bytes.len());
+        resource(RES_THUMBNAIL, &data)
+    }
+
+    #[test]
+    fn without_a_composite_the_thumbnail_is_shown_and_says_so() {
+        for wide in [false, true] {
+            let mut spec = Spec::new(3, 5, 3, planes(&[[1, 2, 3]; 15]));
+            spec.wide = wide;
+            spec.resources = [
+                version_info(false),
+                thumbnail_resource(1, THUMB),
+                resource(RES_ICC, b"profile"),
+                resource(RES_XMP, b"<x:xmpmeta/>"),
+            ]
+            .concat();
+            let d = spec.decode();
+            assert_eq!(d.format, if wide { "PSB" } else { "PSD" });
+            let b = &d.frames[0].bmp;
+            assert_eq!((b.w, b.h), (8, 4), "显示的是缩略图，不是 5×3 的填充");
+            let note = d.note.as_deref().expect("要说明这是缩略图");
+            assert!(note.contains("缩略图") && note.contains("5×3"), "{note}");
+            // 文档自己的元数据照给；配置文件不给（缩略图不一定按它算的）；也不是能无损存回去的 JPEG
+            assert_eq!(d.meta.xmp.as_deref(), Some(&b"<x:xmpmeta/>"[..]));
+            assert!(d.meta.icc.is_none());
+            assert!(d.jpeg_orientation.is_none());
+            // 有真的合成图就用合成图，缩略图不碍事
+            spec.resources = [version_info(true), thumbnail_resource(1, THUMB)].concat();
+            let b = spec.bitmap();
+            assert_eq!((b.w, b.h), (5, 3));
+        }
+    }
+
+    #[test]
+    fn a_thumbnail_that_cannot_be_used_leaves_the_reason() {
+        let cases = [
+            ("没有缩略图", Vec::new()),
+            ("原始 RGB 格式的缩略图", thumbnail_resource(0, THUMB)),
+            ("数据不是 JPEG", thumbnail_resource(1, b"not a jpeg at all")),
+            (
+                "JPEG 被截断",
+                thumbnail_resource(1, &THUMB[..THUMB.len() / 2]),
+            ),
+            ("头不完整", resource(RES_THUMBNAIL, &[0, 0, 0, 1, 0, 0])),
+            ("没有数据", resource(RES_THUMBNAIL, &[0, 0, 0, 1])),
+        ];
+        for (what, thumbnail) in cases {
+            let mut spec = Spec::new(3, 1, 1, planes(&[[1, 2, 3]]));
+            spec.resources = [version_info(false), thumbnail].concat();
+            let Err(Error::Failed(why)) = decode(&spec.build()) else {
+                panic!("{what}：应当报错");
+            };
+            assert!(why.contains("最大兼容"), "{what}：{why}");
+        }
     }
 
     #[test]

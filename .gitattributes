@@ -1,6 +1,7 @@
 # 仓库里一律用 LF：脚本要在 Linux 上跑，CRLF 会让 bash 报错；Windows 上的工具都认 LF。
 * text=auto eol=lf
 *.ico binary
+*.icns binary
 *.png binary
 # 压缩包测试样本：一个字节都不能被换行符转换动到
 *.7z binary

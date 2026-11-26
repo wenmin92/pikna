@@ -22,6 +22,8 @@ mod hdr;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod heif;
 pub(crate) mod icc;
+#[cfg(feature = "legacy")]
+mod icns;
 #[cfg(target_os = "macos")]
 mod imageio;
 #[cfg(feature = "isolated")]
@@ -195,6 +197,9 @@ enum Kind {
     Webp,
     #[cfg(feature = "legacy")]
     Legacy(legacy::Format),
+    /// macOS 的图标文件：一个文件里有好几个尺寸，取最大的。
+    #[cfg(feature = "legacy")]
+    Icns,
     #[cfg(feature = "tiff")]
     Tiff,
     #[cfg(feature = "jxl")]
@@ -254,7 +259,7 @@ fn is_system_ext(ext: &str) -> bool {
 }
 
 const LEGACY_EXTS: &[&str] = &[
-    "bmp", "dib", "ico", "cur", "tga", "pbm", "pgm", "ppm", "pnm", "pam", "qoi",
+    "bmp", "dib", "ico", "cur", "icns", "tga", "pbm", "pgm", "ppm", "pnm", "pam", "qoi",
 ];
 
 /// 老式位图（见 [`retro`]）：PCX、SGI（含 .rgb / .bw）、Sun Raster、XBM、XPM、WBMP。
@@ -406,6 +411,9 @@ fn sniff(data: &[u8], ext: Option<&str>) -> Option<Kind> {
         if data.starts_with(b"qoif") {
             return Some(Kind::Legacy(Format::Qoi));
         }
+        if icns::is_icns(data) {
+            return Some(Kind::Icns);
+        }
         if let [b'P', b'1'..=b'7', sep, ..] = data {
             if matches!(sep, b' ' | b'\t' | b'\n' | b'\r') {
                 return Some(Kind::Legacy(Format::Pnm));
@@ -512,6 +520,8 @@ fn decode_hint(data: &[u8], ext: Option<&str>) -> Result<Decoded, Error> {
         Kind::Webp => webp::decode(data),
         #[cfg(feature = "legacy")]
         Kind::Legacy(format) => legacy::decode(data, format),
+        #[cfg(feature = "legacy")]
+        Kind::Icns => icns::decode(data),
         #[cfg(feature = "tiff")]
         Kind::Tiff => tiff::decode(data),
         #[cfg(feature = "jxl")]

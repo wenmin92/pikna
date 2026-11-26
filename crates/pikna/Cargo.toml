@@ -15,7 +15,7 @@ workspace = true
 default = ["gif", "webp", "legacy", "tiff", "jxl", "psd", "hdr", "dds", "jp2", "svg", "svg-text", "pdf", "eps", "projects", "exr", "retro", "raw", "rar", "sevenz"]
 gif = ["dep:gif"]
 webp = ["dep:image-webp"]
-# BMP / ICO / CUR / TGA / PNM / QOI
+# BMP / ICO / CUR / TGA / PNM / QOI（交给 image 库），外加自写的 ICNS（无额外依赖）
 legacy = ["dep:image"]
 tiff = ["dep:tiff"]
 jxl = ["dep:jxl-oxide"]

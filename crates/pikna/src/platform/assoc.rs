@@ -135,6 +135,12 @@ pub const FAMILIES: &[Family] = &[
         ],
     },
     Family {
+        id: "icns",
+        label: "macOS 图标",
+        exts: &["icns"],
+        mimes: &["image/x-icns"],
+    },
+    Family {
         id: "tga",
         label: "TGA 图像",
         exts: &["tga"],

@@ -212,6 +212,63 @@ fn cursor_with_dib_entries() {
     assert_eq!((b.w, b.h), (32, 32));
 }
 
+/// 图标夹具的图案（方形，边长 `edge`）：左上红、右上蓝、左下半透明绿、右下全透明。
+/// 夹具是脚本照格式说明拼出来的（PNG 元素由 Pillow 编码）；`quad.icns` 与 `quad-rle.icns` 用 Pillow 自己的
+/// ICNS 读取器读过，像素与这里一致。Pillow 不认 ARGB 元素，`quad-argb.icns` 只能靠说明里的示例另测
+/// （见 `icns.rs` 里的 `the_documented_argb_example_is_opaque_blue`）。
+#[cfg(feature = "legacy")]
+fn assert_icon(d: Decoded, edge: usize) {
+    assert_eq!(d.format, "ICNS");
+    let b = still(d);
+    assert_eq!((b.w, b.h), (edge, edge));
+    assert!(!b.opaque);
+    let at = |x: usize, y: usize| b.px[y * edge + x];
+    let (near_start, near_end) = (edge / 4, edge * 3 / 4);
+    check_quads(
+        [
+            at(near_start, near_start),
+            at(near_end, near_start),
+            at(near_start, near_end),
+            at(near_end, near_end),
+        ],
+        WITH_ALPHA,
+        1,
+    );
+}
+
+#[test]
+#[cfg(feature = "legacy")]
+fn icns_new_style_png_elements_largest_wins() {
+    // ic11（32×32）与 ic12（64×64），都是 PNG
+    let d = decode(fixture!("quad.icns")).unwrap();
+    assert!(d.note.is_none());
+    assert_icon(d, 64);
+}
+
+#[test]
+#[cfg(feature = "legacy")]
+fn icns_old_style_rgb_with_separate_masks() {
+    // is32 / il32 / ih32（16、32、48 像素）加上各自的 8 位掩码，RGB 通道用 PackBits 变体压缩
+    assert_icon(decode(fixture!("quad-rle.icns")).unwrap(), 48);
+}
+
+#[test]
+#[cfg(feature = "legacy")]
+fn icns_argb_elements() {
+    // ic04 / ic05：以 ARGB 开头，A、R、G、B 四个通道各自压缩
+    assert_icon(decode(fixture!("quad-argb.icns")).unwrap(), 32);
+}
+
+#[test]
+#[cfg(feature = "legacy")]
+fn icns_is_listed_and_recognised_without_its_extension() {
+    assert!(super::is_image_ext("icns"));
+    assert_eq!(
+        super::sniff(fixture!("quad.icns"), None),
+        Some(super::Kind::Icns)
+    );
+}
+
 #[test]
 #[cfg(feature = "legacy")]
 fn tga_raw_and_rle() {
@@ -277,6 +334,20 @@ fn psd_cmyk_and_gray() {
     let g = decode_still(fixture!("quad-gray.psd"));
     assert!(quads(&g).iter().all(|&p| is_gray(p)));
     assert_eq!(quads(&g)[3], WHITE);
+}
+
+#[test]
+#[cfg(feature = "psd")]
+fn psd_saved_without_maximize_compatibility_shows_its_thumbnail() {
+    // nomax.psd：64×32 的文档，版本信息说末尾那张不是真的合成图（里面是灰色填充，Pillow 读出来就是灰的）；
+    // 缩略图资源里是 16×8 的四象限图（Pillow 写的 JPEG）：显示它，并说明
+    let d = decode(fixture!("nomax.psd")).unwrap();
+    assert_eq!(d.format, "PSD");
+    let note = d.note.clone().expect("要说明这是缩略图");
+    assert!(note.contains("缩略图") && note.contains("64×32"), "{note}");
+    let b = still(d);
+    assert_eq!((b.w, b.h), (16, 8));
+    assert_quads(&b, OPAQUE, 6);
 }
 
 // ---------- HDR / PFM ----------
