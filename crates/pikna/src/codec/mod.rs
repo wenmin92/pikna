@@ -36,6 +36,10 @@ mod legacy;
 #[cfg(feature = "pdf")]
 mod pdf;
 mod png;
+#[cfg(any(feature = "eps", feature = "projects"))]
+mod preview;
+#[cfg(feature = "projects")]
+mod project;
 #[cfg(feature = "psd")]
 mod psd;
 #[cfg(feature = "raw")]
@@ -215,6 +219,10 @@ enum Kind {
     /// EPS（以及 PostScript 型的老 Illustrator 文件）：只取文件里存好的预览。
     #[cfg(feature = "eps")]
     Eps,
+    /// 设计软件的工程文件（ORA、KRA、Procreate、Sketch、XD、Figma、CorelDRAW、Affinity、Paint.NET、
+    /// Clip Studio、InDesign）：只取文件里存好的预览。
+    #[cfg(feature = "projects")]
+    Project(project::Project),
     /// 内置解码器处理不了、只能交给系统解码器的格式（HEIF / AVIF / JPEG XR）。
     System,
 }
@@ -254,11 +262,31 @@ const RETRO_EXTS: &[&str] = &[
     "pcx", "sgi", "bw", "rgb", "rgba", "ras", "sun", "xbm", "xpm", "wbmp",
 ];
 
+/// 设计软件的工程文件（见 [`project`]）：OpenRaster、Krita、Procreate、Sketch、Adobe XD、Figma、CorelDRAW、
+/// Affinity（照片、设计、出版）、Paint.NET、Clip Studio Paint、InDesign（文档、模板）。
+const PROJECT_EXTS: &[&str] = &[
+    "ora",
+    "kra",
+    "procreate",
+    "sketch",
+    "xd",
+    "fig",
+    "cdr",
+    "cdt",
+    "afphoto",
+    "afdesign",
+    "afpub",
+    "pdn",
+    "clip",
+    "indd",
+    "indt",
+];
+
 /// 当前构建能打开的全部扩展名（小写）：对话框过滤器与列目录共用同一份清单。
 /// 某个特性被关掉，对应格式的扩展名就不在里面；HEIF / AVIF 各平台都列（有没有解码器是运行时的事，
 /// 缺什么由打开时的错误提示说明）；Windows 上系统解码器另外带来 JPEG XR 以及全部相机原片格式。
 pub fn image_exts() -> impl Iterator<Item = &'static str> {
-    let groups: [(&[&str], bool); 18] = [
+    let groups: [(&[&str], bool); 19] = [
         // TBI 是淘宝图片：本质是改了后缀的 JPEG，认文件头就能打开，这里只让它进得了文件夹的列表
         (&["png", "apng", "jpg", "jpeg", "jpe", "jfif", "tbi"], true),
         (&["gif"], cfg!(feature = "gif")),
@@ -278,6 +306,7 @@ pub fn image_exts() -> impl Iterator<Item = &'static str> {
         (&["svg", "svgz"], cfg!(feature = "svg")),
         (&["pdf", "ai"], cfg!(feature = "pdf")),
         (&["eps", "epsf", "epsi"], cfg!(feature = "eps")),
+        (PROJECT_EXTS, cfg!(feature = "projects")),
         (RAW_EXTS, cfg!(feature = "raw") || cfg!(windows)),
         (HEIF_EXTS, true),
         (JXR_EXTS, cfg!(windows)),
@@ -450,6 +479,12 @@ fn sniff(data: &[u8], ext: Option<&str>) -> Option<Kind> {
             return Some(Kind::Eps);
         }
     }
+    #[cfg(feature = "projects")]
+    {
+        if let Some(project) = project::sniff(data, ext) {
+            return Some(Kind::Project(project));
+        }
+    }
     #[cfg(feature = "svg")]
     {
         if svg::is_svg(data, ext) {
@@ -499,6 +534,8 @@ fn decode_hint(data: &[u8], ext: Option<&str>) -> Result<Decoded, Error> {
         Kind::Pdf => pdf::decode(data, ext, 0),
         #[cfg(feature = "eps")]
         Kind::Eps => eps::decode(data),
+        #[cfg(feature = "projects")]
+        Kind::Project(project) => project::decode(data, project),
         Kind::System => Err(Error::Unrecognized),
     }
 }

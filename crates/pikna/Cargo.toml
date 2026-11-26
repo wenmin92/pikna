@@ -12,7 +12,7 @@ workspace = true
 # 解码器按格式做成特性开关：默认全开，体积由 tools/size-gate.ps1 盯着（上限见脚本与 CI）。
 # 要最小的成品，就 `--no-default-features` 再挑要的格式。
 [features]
-default = ["gif", "webp", "legacy", "tiff", "jxl", "psd", "hdr", "dds", "jp2", "svg", "svg-text", "pdf", "eps", "exr", "retro", "raw", "rar", "sevenz"]
+default = ["gif", "webp", "legacy", "tiff", "jxl", "psd", "hdr", "dds", "jp2", "svg", "svg-text", "pdf", "eps", "projects", "exr", "retro", "raw", "rar", "sevenz"]
 gif = ["dep:gif"]
 webp = ["dep:image-webp"]
 # BMP / ICO / CUR / TGA / PNM / QOI
@@ -48,6 +48,9 @@ pdf = ["isolated", "dep:hayro"]
 # EPS（及 PostScript 型的老 .ai）：没有 PostScript 解释器，只取文件里存好的预览——DOS 头里的 TIFF（要 tiff 特性）、
 # EPSI 的十六进制位图、Adobe 软件写进 XMP 的缩略图（自写，无额外依赖）。
 eps = ["tiff"]
+# 设计软件的工程文件（ORA / KRA / Procreate / Sketch / XD / Figma / CorelDRAW / Affinity / Paint.NET / Clip Studio /
+# InDesign）：不碰图层，只取文件里存好的合成图或缩略图（自写，无额外依赖；CorelDRAW 的预览是 BMP，要 legacy 特性）。
+projects = ["legacy"]
 # OpenEXR（VFX 与三维渲染的浮点图像）：exr（纯 Rust）读出线性光的浮点像素，压缩亮度范围后显示。
 # 不开 rayon：多线程解压在这里用不上，线程池要多付体积。
 exr = ["dep:exr"]

@@ -125,6 +125,29 @@ try {
     Check ($bare.Code -ne 0 -and (($bare.Out + $bare.Err) -match 'EPS')) "an EPS without a preview is refused with a reason (exit $($bare.Code))"
     Remove-Item $epsPng -ErrorAction SilentlyContinue
 
+    # 1f. Design-project files are read in the process itself as well: only the preview stored in the file is
+    #     shown. A ZIP-based one (an OpenRaster written by Python's zipfile) and Clip Studio's chunk container
+    #     with a real SQLite database inside (the size-optimized build must still walk the b-tree and the
+    #     overflow pages); a truncated one is refused with a reason. All 16x8 like the fixtures.
+    $projPng = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-project.png'
+    foreach ($name in 'quad.ora', 'quad.clip', 'quad-deep.clip') {
+        Remove-Item $projPng -ErrorAction SilentlyContinue
+        $p = Invoke-Pikna @('convert', (Join-Path $fixtures $name), '-o', $projPng)
+        Check ($p.Code -eq 0 -and (Test-Path $projPng)) "convert reads the preview of $name (exit $($p.Code))"
+        if (Test-Path $projPng) {
+            $head = [int[]][IO.File]::ReadAllBytes($projPng)[0..23]
+            $w = ($head[16] -shl 24) -bor ($head[17] -shl 16) -bor ($head[18] -shl 8) -bor $head[19]
+            $h = ($head[20] -shl 24) -bor ($head[21] -shl 16) -bor ($head[22] -shl 8) -bor $head[23]
+            Check ($w -eq 16 -and $h -eq 8) "the preview of $name came out ${w}x${h} (expected 16x8)"
+        }
+    }
+    Remove-Item $projPng -ErrorAction SilentlyContinue
+    $cutClip = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-cut.clip'
+    [IO.File]::WriteAllBytes($cutClip, [byte[]]([IO.File]::ReadAllBytes((Join-Path $fixtures 'quad.clip'))[0..200]))
+    $cut = Invoke-Pikna @('convert', $cutClip, '-o', $projPng)
+    Check ($cut.Code -ne 0 -and (($cut.Out + $cut.Err) -match 'Clip Studio')) "a truncated Clip Studio file is refused with a reason (exit $($cut.Code))"
+    Remove-Item $projPng, $cutClip -ErrorAction SilentlyContinue
+
     # 2. version info, icon, manifest (all embedded by build.rs)
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Exe)
     Check ($info.FileDescription -eq 'pikna - image viewer') "version info: FileDescription = '$($info.FileDescription)'"

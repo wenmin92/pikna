@@ -15,3 +15,6 @@
 *.dds binary
 # EPS 样本：带 DOS 二进制头的那种（头里记着字节偏移）动不得，纯文本的也要保持原样
 *.eps binary
+# 设计软件工程文件的样本（Clip Studio 的块容器里装着 SQLite 库，页偏移都是字节位置；OpenRaster 是 ZIP）
+*.clip binary
+*.ora binary

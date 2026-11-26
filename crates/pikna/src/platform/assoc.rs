@@ -69,12 +69,28 @@ const RAW_MIMES: &[&str] = &[
     "image/x-sigma-x3f",
 ];
 
-/// 只列进“打开方式”、不去抢成默认程序的类别：PDF、Illustrator 与 EPS 文件有它们自己的阅读器与编辑器，
-/// pikna 只画第一页，或者只显示文件里事先存好的预览图（EPS），当预览用，
+/// 只列进“打开方式”、不去抢成默认程序的类别：PDF、Illustrator 与 EPS 文件，以及设计软件的工程文件
+/// （OpenRaster、Krita、Procreate、Sketch、XD、Figma、CorelDRAW、Affinity、Paint.NET、Clip Studio、InDesign）
+/// 有它们自己的阅读器与编辑器，pikna 只画第一页，或者只显示文件里事先存好的预览图，当预览用，
 /// 不该因为用户登记了默认看图软件就把它们的默认程序顶掉。
 /// 这条只管 Linux / BSD（那里登记就是改默认程序表）；Windows 上默认程序本来就得用户自己在设置页里点选。
 #[cfg_attr(windows, allow(dead_code))]
-pub const OPEN_WITH_ONLY: &[&str] = &["pdf", "ai", "eps"];
+pub const OPEN_WITH_ONLY: &[&str] = &[
+    "pdf",
+    "ai",
+    "eps",
+    "ora",
+    "kra",
+    "procreate",
+    "sketch",
+    "xd",
+    "fig",
+    "cdr",
+    "affinity",
+    "pdn",
+    "clip",
+    "indd",
+];
 
 /// 全部类别。新增格式时要把它的扩展名归到这里的某一类（`every_openable_extension_has_a_family` 会提醒）。
 pub const FAMILIES: &[Family] = &[
@@ -282,6 +298,88 @@ pub const FAMILIES: &[Family] = &[
             "image/eps",
             "image/x-eps",
         ],
+    },
+    // 下面这些设计软件的工程文件都只进“打开方式”（见 OPEN_WITH_ONLY），所以首项写成 application/ 开头的别名：
+    // 同名测试用“首项是 image/”来认图片类别，它们不算在内。shared-mime-info 里没有登记的，名字是照惯例起的
+    Family {
+        id: "ora",
+        label: "OpenRaster 图像",
+        exts: &["ora"],
+        mimes: &["application/x-openraster", "image/openraster"],
+    },
+    Family {
+        id: "kra",
+        label: "Krita 文档",
+        exts: &["kra"],
+        mimes: &["application/x-krita", "application/vnd.krita"],
+    },
+    Family {
+        id: "procreate",
+        label: "Procreate 作品",
+        exts: &["procreate"],
+        mimes: &["application/x-procreate", "application/vnd.procreate"],
+    },
+    Family {
+        id: "sketch",
+        label: "Sketch 文档",
+        exts: &["sketch"],
+        mimes: &["application/x-sketch", "application/vnd.sketch"],
+    },
+    Family {
+        id: "xd",
+        label: "Adobe XD 文档",
+        exts: &["xd"],
+        mimes: &["application/vnd.adobe.xd", "application/x-adobe-xd"],
+    },
+    Family {
+        id: "fig",
+        label: "Figma 文档",
+        exts: &["fig"],
+        mimes: &["application/x-figma", "application/vnd.figma"],
+    },
+    Family {
+        id: "cdr",
+        label: "CorelDRAW 文档",
+        exts: &["cdr", "cdt"],
+        mimes: &[
+            "application/vnd.corel-draw",
+            "application/coreldraw",
+            "application/x-coreldraw",
+            "application/x-cdr",
+            "image/x-coreldraw",
+            "image/x-cdr",
+        ],
+    },
+    Family {
+        id: "affinity",
+        label: "Affinity 文档",
+        exts: &["afphoto", "afdesign", "afpub"],
+        mimes: &[
+            "application/x-affinity-photo",
+            "application/x-affinity-designer",
+            "application/x-affinity-publisher",
+        ],
+    },
+    Family {
+        id: "pdn",
+        label: "Paint.NET 图像",
+        exts: &["pdn"],
+        mimes: &["application/x-paintdotnet", "image/x-paintnet"],
+    },
+    Family {
+        id: "clip",
+        label: "Clip Studio 文档",
+        exts: &["clip"],
+        mimes: &[
+            "application/x-clip-studio-paint",
+            "application/vnd.celsys.clip",
+        ],
+    },
+    Family {
+        id: "indd",
+        label: "InDesign 文档",
+        exts: &["indd", "indt"],
+        mimes: &["application/x-indesign", "application/vnd.adobe.indesign"],
     },
     Family {
         id: "raw",

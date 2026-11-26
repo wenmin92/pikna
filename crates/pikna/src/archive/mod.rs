@@ -20,7 +20,8 @@ mod tar;
 pub(crate) mod testkit;
 #[cfg(feature = "sevenz")]
 mod xz;
-mod zip;
+/// 设计软件的工程文件大多是 ZIP，解码器从里面取预览图（见 `codec::project`）。
+pub(crate) mod zip;
 
 use std::cell::RefCell;
 use std::fs::File;

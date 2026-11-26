@@ -120,6 +120,27 @@ else
   echo "skip  EPS check (no fixture at $fixtures/quad-tiff.eps)"
 fi
 
+# 3e. Design-project files are read in the process itself as well: only the preview stored in the file is shown.
+#     A ZIP-based one (an OpenRaster written by Python's zipfile) and Clip Studio's chunk container with a real
+#     SQLite database inside (the size-optimized build must still walk the b-tree and the overflow pages), all
+#     16x8 like the fixtures; a truncated one is refused with a reason
+for name in quad.ora quad.clip quad-deep.clip; do
+  if [ -f "$fixtures/$name" ]; then
+    expect "the preview of $name is read" "$BIN" convert "$fixtures/$name" -o "$tmp/project-$name.png"
+    if command -v python3 >/dev/null 2>&1; then
+      expect "the preview of $name came out 16x8" python3 -c \
+        "import struct,sys; sys.exit(0 if struct.unpack('>II', open(sys.argv[1], 'rb').read(24)[16:24]) == (16, 8) else 1)" \
+        "$tmp/project-$name.png"
+    fi
+  else
+    echo "skip  project check (no fixture at $fixtures/$name)"
+  fi
+done
+if [ -f "$fixtures/quad.clip" ]; then
+  head -c 201 "$fixtures/quad.clip" > "$tmp/cut.clip"
+  expect "a truncated Clip Studio file is refused" bash -c "! '$BIN' convert '$tmp/cut.clip' -o '$tmp/cut.png'"
+fi
+
 # 4. the window (only where there is an X server to try it on)
 if command -v Xvfb >/dev/null 2>&1 && command -v xdotool >/dev/null 2>&1 && command -v xprop >/dev/null 2>&1; then
   display=":97"

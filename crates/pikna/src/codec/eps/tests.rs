@@ -1,6 +1,6 @@
-use super::xmp::{self, base64};
 use super::*;
 use crate::codec::fixture_tests::{assert_quads, OPAQUE};
+use crate::codec::preview::{base64, MAX_XMP_ELEMENT};
 use crate::codec::{decode_hint, sniff, Kind};
 
 const DEFLATE_TIFF: &[u8] = include_bytes!("../../../tests/fixtures/deflate.tif");
@@ -552,22 +552,22 @@ fn an_xmp_thumbnail_far_into_a_big_file_is_still_found() {
 #[test]
 fn a_thumbnail_element_that_never_ends_is_not_decoded() {
     let mut file = b"%!PS-Adobe-3.0 EPSF-3.0\n<xmpGImg:image>".to_vec();
-    file.extend(b"A".repeat(xmp::MAX_ELEMENT + 1000));
-    let (found, peak) = crate::fuzz::measure(|| xmp::thumbnail(&file));
+    file.extend(b"A".repeat(MAX_XMP_ELEMENT + 1000));
+    let (found, peak) = crate::fuzz::measure(|| xmp_thumbnail(&file, FORMAT));
     assert!(found.is_none());
     assert!(peak < 1 << 20, "实际 {peak}");
     // 刚好在上限之内的不算过长（解不出 JPEG 而已）
     let mut file = b"<xmpGImg:image>".to_vec();
-    file.extend(b"A".repeat(xmp::MAX_ELEMENT));
+    file.extend(b"A".repeat(MAX_XMP_ELEMENT));
     file.extend(b"</xmpGImg:image>");
-    assert!(xmp::thumbnail(&file).is_none());
+    assert!(xmp_thumbnail(&file, FORMAT).is_none());
 }
 
 #[test]
 fn the_thumbnail_search_alone_is_cheap_on_big_files() {
     // 几十 MB 的 PostScript 里没有缩略图：整个扫一遍就该结束，不留下大块内存
     let big = b"0 0 moveto 100 100 lineto stroke\n".repeat(1 << 20);
-    let (found, peak) = crate::fuzz::measure(|| xmp::thumbnail(&big));
+    let (found, peak) = crate::fuzz::measure(|| xmp_thumbnail(&big, FORMAT));
     assert!(found.is_none());
     assert!(peak < 1 << 20, "实际 {peak}");
 }

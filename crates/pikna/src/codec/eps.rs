@@ -12,20 +12,19 @@
 //!   行序规范的字面像是自下而上，可这两个工具写的是自上而下，这里按它们来；
 //! - Macintosh 的 PICT 预览放在文件的资源叉里，文件本身看不到，认不了。
 //!
-//! 这些都没有，再找 Adobe 软件写进 XMP 的缩略图（见 [`xmp`]）：最长边至多 256 像素，总比什么也看不到强，
+//! 这些都没有，再找 Adobe 软件写进 XMP 的缩略图（见 [`preview::xmp_thumbnail`]）：最长边至多 256 像素，总比什么也看不到强，
 //! 说明里会写明。什么预览也没有的 EPS（Inkscape、LaTeX、matplotlib 导出的多半如此）给出明确的原因：
 //! 画它需要 PostScript 解释器，这里没有，得先用 Ghostscript 之类转成 PNG 或 PDF。
 //!
 //! 文件按不可信的数据对待：全程只读字节，不执行任何 PostScript；十六进制预览按声明的尺寸收，
 //! 数据不够就报错，不会为了凑够尺寸去申请声明的那么多内存。
 
-mod xmp;
-
 #[cfg(test)]
 mod tests;
 
 use pikna_raster::Bitmap;
 
+use super::preview::{adopt, find, xmp_thumbnail};
 use super::{check_size, tiff, Decoded, Error};
 
 const FORMAT: &str = "EPS";
@@ -63,7 +62,7 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
     if let Some(decoded) = epsi(sections.postscript)? {
         return Ok(decoded);
     }
-    if let Some(decoded) = xmp::thumbnail(data) {
+    if let Some(decoded) = xmp_thumbnail(data, FORMAT) {
         return Ok(decoded);
     }
     Err(Error::Failed(match (tiff_trouble, sections.metafile) {
@@ -128,35 +127,11 @@ fn dos_sections(data: &[u8]) -> Result<Sections<'_>, Error> {
 /// DOS 头里的 TIFF 预览。出错时返回原因（已带 TIFF 解码器的前缀）。
 fn tiff_preview(tiff_data: &[u8]) -> Result<Decoded, String> {
     match tiff::decode(tiff_data) {
-        Ok(mut decoded) => {
-            decoded.format = FORMAT;
-            // 预览只有一幅图；附带的 EXIF、XMP 是预览自己的，不是这份 EPS 的
-            decoded.frames.truncate(1);
-            decoded.paged = false;
-            decoded.meta.exif = None;
-            decoded.meta.xmp = None;
-            decoded.meta.iptc = None;
-            decoded.note = Some(PREVIEW_NOTE.into());
-            Ok(decoded)
-        }
+        // 预览只有一幅图；附带的 EXIF、XMP 是预览自己的，不是这份 EPS 的
+        Ok(decoded) => Ok(adopt(decoded, FORMAT, PREVIEW_NOTE)),
         Err(Error::Failed(why)) => Err(why),
         Err(Error::Unrecognized) => Err("不是有效的 TIFF".into()),
     }
-}
-
-/// 在 `hay` 里找 `needle` 第一次出现的位置：先扫首字节，对上了再比其余的，比逐个窗口比快得多
-/// （PostScript 正文可能有几百 MB）。
-fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
-    let (&first, rest) = needle.split_first()?;
-    let mut from = 0;
-    while let Some(at) = hay[from..].iter().position(|&b| b == first) {
-        let start = from + at;
-        if hay[start + 1..].starts_with(rest) {
-            return Some(start);
-        }
-        from = start + 1;
-    }
-    None
 }
 
 fn hex_value(c: u8) -> Option<u8> {

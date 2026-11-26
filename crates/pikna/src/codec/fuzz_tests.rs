@@ -293,6 +293,9 @@ fn generated() -> Vec<Sample> {
     // 用 EXR 写入器造的各种布局：分块、多部分、多通道、有损压缩、带色度坐标、亮度远超 1
     #[cfg(feature = "exr")]
     samples.extend(super::exr::samples::files());
+    // 设计软件的工程文件：各种 ZIP 型、Affinity、Paint.NET、InDesign、老式 CorelDRAW 与老式 Figma
+    #[cfg(feature = "projects")]
+    samples.extend(super::project::samples::files());
     samples
         .into_iter()
         .map(|(name, data)| Sample::new(name, data))
@@ -840,6 +843,100 @@ const EPS_WORDS: &[&[u8]] = &[
     b"MM\0*",
 ];
 
+/// 设计软件工程文件的词汇：ZIP 的记号、预览条目的名字、PNG 的块名、Paint.NET 的 XML 与魔数、
+/// Clip Studio 的块名、SQLite 的魔数与页类型（连同页大小与编码的怪值）、RIFF 的块名、DIB 头的大小、InDesign 的魔数。
+#[cfg(feature = "projects")]
+const PROJECT_WORDS: &[&[u8]] = &[
+    b"PK\x03\x04",
+    b"PK\x01\x02",
+    b"PK\x05\x06",
+    b"PK\x06\x06",
+    b"PK\x06\x07",
+    b"mimetype",
+    b"mergedimage.png",
+    b"Thumbnails/thumbnail.png",
+    b"preview.png",
+    b"thumbnail.png",
+    b"QuickLook/Thumbnail.png",
+    b"previews/preview.png",
+    b"metadata/thumbnails/thumbnail.bmp",
+    b"\x89PNG\r\n\x1a\n",
+    b"IHDR",
+    b"IDAT",
+    b"IEND",
+    b"\0\0\0\x0DIHDR",
+    b"\0\0\0\0IEND",
+    b"\x00\xFF\x4B\x41",
+    b"PDN3",
+    b"<pdnImage",
+    b"<thumb png=\"",
+    b"<thumb png='",
+    b"\"/>",
+    b"width=\"",
+    b"height=\"",
+    b"\xFF\xFF\xFF",
+    b"\x00\x00\x00",
+    b"CSFCHUNK",
+    b"CHNKHead",
+    b"CHNKExta",
+    b"CHNKSQLi",
+    b"CHNKFoot",
+    b"CHNK",
+    b"\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF",
+    b"\0\0\0\0\0\0\0\x18",
+    b"SQLite format 3\0",
+    b"CanvasPreview",
+    b"sqlite_master",
+    b"\x0D",
+    b"\x05",
+    b"\x0A",
+    b"\x02",
+    b"\x00\x01",
+    b"\x02\x00",
+    b"\x10\x00",
+    b"\x00\x00\x00\x01",
+    b"\x00\x00\x00\x02",
+    b"\x00\x00\x00\x03",
+    b"\x00\x00\x00\x00",
+    b"\xFF\xFF\xFF\xFF",
+    b"\x7F\xFF\xFF\xFF",
+    b"RIFF",
+    b"CDR6",
+    b"cdrF",
+    b"LIST",
+    b"DISP",
+    b"vrsn",
+    b"\x08\x00\x00\x00",
+    b"\x28\x00\x00\x00",
+    b"\x0C\x00\x00\x00",
+    b"\x6C\x00\x00\x00",
+    b"\x06\x06\xED\xF5\xD8\x1D\x46\xE5\xBD\x31\xEF\xE7\xFE\x74\xB7\x1D",
+    b"DOCUMENT",
+    b"<xmpGImg:image>",
+    b"</xmpGImg:image>",
+    b"&#xA;",
+    b"fig-kiwi",
+    b"fig-makr",
+];
+
+#[cfg(feature = "projects")]
+#[test]
+fn projects_survive_dictionary_mutation() {
+    let samples: Vec<Sample> = fixtures()
+        .into_iter()
+        .chain(generated())
+        .filter(|sample| {
+            super::project::samples::files()
+                .iter()
+                .any(|(name, _)| *name == sample.name)
+                || sample.name.ends_with(".clip")
+                || sample.name.ends_with(".ora")
+        })
+        .collect();
+    assert!(samples.len() >= 15, "工程文件样本太少：{}", samples.len());
+    fuzz::campaign_with_words(&samples, 1, PROJECT_WORDS, &check);
+}
+
 #[cfg(feature = "eps")]
 #[test]
 fn eps_survives_dictionary_mutation() {
@@ -855,8 +952,13 @@ fn eps_survives_dictionary_mutation() {
 #[test]
 fn generated_samples_are_valid_to_begin_with() {
     for sample in generated() {
-        let d = decode_hint(&sample.data, fuzz::extension(&sample.name).as_deref())
-            .unwrap_or_else(|e| panic!("{}：{e:?}", sample.name));
+        let decoded = decode_hint(&sample.data, fuzz::extension(&sample.name).as_deref());
+        if sample.name.contains("fig-kiwi") {
+            // 原始的 Figma 文件里没有预览图：样本是故意放进来的，要被好好拒绝
+            assert!(decoded.is_err(), "{}：本该被拒绝", sample.name);
+            continue;
+        }
+        let d = decoded.unwrap_or_else(|e| panic!("{}：{e:?}", sample.name));
         sane(&d).unwrap_or_else(|why| panic!("{}：{why}", sample.name));
         panel(&d.meta).unwrap_or_else(|why| panic!("{}：{why}", sample.name));
         match sample.name.as_str() {
