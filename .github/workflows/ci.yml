@@ -128,10 +128,10 @@ jobs:
       # 都装上，并要求测试里缺了就失败（PIKNA_REQUIRE_HEIF），免得悄悄跳过。
       # 界面文字用系统字体，汉字得有 CJK 字体才画得出来；runner 上只有西文字体，装一个小的
       # （文泉驿微米黑，约 5 MB），同样要求测试里缺了就失败（PIKNA_REQUIRE_CJK_FONT）。
-      - name: libheif and fonts
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libheif1 libheif-plugin-aomdec libheif-plugin-libde265 fonts-wqy-microhei
+      # 自托管 runner 是常驻机器：这些包（含下面冒烟测试要的 xvfb 等）已一次性装好，runner 账号也没有 sudo。
+      # 这里只确认它们都在，缺了就在这一步点名失败，免得到测试或冒烟里才暴露。
+      - name: Check system packages
+        run: dpkg -s libheif1 libheif-plugin-aomdec libheif-plugin-libde265 fonts-wqy-microhei xvfb x11-utils xdotool desktop-file-utils libxkbcommon-x11-0 > /dev/null
 
       - name: Test
         env:
@@ -151,8 +151,6 @@ jobs:
       # libxkbcommon-x11-0 是窗口系统的封装在 X11 下运行时要加载的键盘库（桌面系统一般都有，runner 没有）
       - name: Smoke test
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb x11-utils xdotool desktop-file-utils libxkbcommon-x11-0
           bash ./tools/smoke-linux.sh target/release/pikna
 
       - name: Third-party notices
@@ -165,7 +163,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: pikna-linux-x86_64
+          name: pikna-linux-aarch64
           path: stage/*
           if-no-files-found: error
 
