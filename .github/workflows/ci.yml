@@ -164,7 +164,7 @@ jobs:
   # macOS 只在 CI 的虚拟机上跑过，还没有在真机上验证过；编译、静态检查与测试都要过。
   macos:
     name: macOS
-    runs-on: macos-latest
+    runs-on: self-hosted
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
