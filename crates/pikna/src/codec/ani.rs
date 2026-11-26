@@ -58,10 +58,19 @@ fn words(body: &[u8]) -> Vec<u32> {
     body.chunks_exact(4).take(MAX_STEPS).map(le32).collect()
 }
 
+/// 头块里用得上的三项。
+#[derive(Clone, Copy)]
+struct Header {
+    flags: u32,
+    /// 步数；没有 `seq ` 块时，它说明播放前面几帧。
+    steps: u32,
+    /// 默认的显示时长（1/60 秒）。
+    rate: u32,
+}
+
 #[derive(Default)]
 struct Parts<'a> {
-    /// 头里的标志与默认的显示时长（1/60 秒）；没有头块就是 `None`。
-    header: Option<(u32, u32)>,
+    header: Option<Header>,
     rates: Vec<u32>,
     sequence: Vec<u32>,
     frames: Vec<&'a [u8]>,
@@ -73,7 +82,11 @@ fn parse(data: &[u8]) -> Parts<'_> {
     for chunk in chunks(data.get(12..).unwrap_or_default()) {
         match &chunk.id {
             b"anih" if chunk.body.len() >= HEADER_LEN => {
-                parts.header = Some((le32(&chunk.body[32..]), le32(&chunk.body[28..])));
+                parts.header = Some(Header {
+                    flags: le32(&chunk.body[32..]),
+                    steps: le32(&chunk.body[8..]),
+                    rate: le32(&chunk.body[28..]),
+                });
             }
             b"rate" => parts.rates = words(chunk.body),
             b"seq " => parts.sequence = words(chunk.body),
@@ -135,18 +148,22 @@ fn fit(bmp: Bitmap, w: usize, h: usize) -> Bitmap {
 pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
     let fail = |why: &str| Error::Failed(format!("{NAME}: {why}"));
     let parts = parse(data);
-    let (flags, default_rate) = parts.header.ok_or_else(|| fail("缺少文件头"))?;
-    if flags & FLAG_ICON == 0 {
+    let header = parts.header.ok_or_else(|| fail("缺少文件头"))?;
+    if header.flags & FLAG_ICON == 0 {
         return Err(fail("帧是原始位图，不是图标数据，不支持"));
     }
     if parts.frames.is_empty() {
         return Err(fail("里面没有帧"));
     }
-    let has_sequence = flags & FLAG_SEQUENCE != 0 && !parts.sequence.is_empty();
+    let has_sequence = header.flags & FLAG_SEQUENCE != 0 && !parts.sequence.is_empty();
     let steps = if has_sequence {
         parts.sequence.len()
     } else {
-        parts.frames.len()
+        // 没有顺序表：按帧的先后播，头里的步数比帧数少的话只播那么多步
+        match usize::try_from(header.steps) {
+            Ok(n) if (1..parts.frames.len()).contains(&n) => n,
+            _ => parts.frames.len(),
+        }
     };
 
     let mut sink = Sink::new();
@@ -165,7 +182,11 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
             Ok(decoded) => decoded.frames.into_iter().next().map(|f| f.bmp),
             Err(e) => {
                 if sink.is_empty() {
-                    return Err(e);
+                    return Err(fail(&format!(
+                        "第 {} 步的帧解不开（{}）",
+                        step + 1,
+                        e.reason()
+                    )));
                 }
                 sink.mark_incomplete();
                 break;
@@ -173,7 +194,7 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
         };
         let Some(bmp) = bmp else { continue };
         let (w, h) = *canvas.get_or_insert((bmp.w, bmp.h));
-        let jiffies = parts.rates.get(step).copied().unwrap_or(default_rate);
+        let jiffies = parts.rates.get(step).copied().unwrap_or(header.rate);
         if !sink.push(fit(bmp, w, h), jiffies_to_ms(jiffies)) {
             break;
         }
@@ -331,6 +352,19 @@ mod tests {
     }
 
     #[test]
+    fn without_a_sequence_the_header_can_cut_the_play_short() {
+        let frames = frames_of(&[RED, GREEN, BLUE]);
+        let steps = |n| {
+            let file = ani(&[header(3, n, 3, FLAG_ICON), frames.clone()]);
+            first_pixels(&decode(&file).unwrap()).len()
+        };
+        assert_eq!(steps(2), 2);
+        assert_eq!(steps(1), 1);
+        // 0、等于帧数、多于帧数：都播全部帧
+        assert_eq!([steps(0), steps(3), steps(9)], [3, 3, 3]);
+    }
+
+    #[test]
     fn the_largest_image_of_each_frame_is_shown() {
         let icon = chunk(b"icon", &cursor(&[(4, RED), (8, GREEN)]));
         let file = ani(&[header(1, 1, 3, FLAG_ICON), list(b"fram", &[icon])]);
@@ -394,7 +428,12 @@ mod tests {
             header(2, 2, 3, FLAG_ICON),
             list(b"fram", &[broken.clone(), good.clone()]),
         ]);
-        assert!(decode(&file).is_err());
+        match decode(&file) {
+            Err(Error::Failed(text)) => {
+                assert!(text.starts_with("ANI: 第 1 步的帧解不开"), "{text}");
+            }
+            _ => panic!("本该失败"),
+        }
         let file = ani(&[
             header(3, 3, 3, FLAG_ICON),
             list(b"fram", &[good.clone(), broken, good]),

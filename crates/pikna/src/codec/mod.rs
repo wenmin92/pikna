@@ -147,6 +147,18 @@ pub enum Error {
     Failed(String),
 }
 
+impl Error {
+    /// 给人看的原因：解码失败是原话，没认出格式是统一的一句。
+    /// 套着别的解码器的格式（ICNS 里的 PNG、ANI 里的图标）拿它把内层的话转述出来。
+    #[cfg(feature = "legacy")]
+    pub(crate) fn reason(&self) -> &str {
+        match self {
+            Error::Failed(text) => text,
+            Error::Unrecognized => "不是能识别的图像",
+        }
+    }
+}
+
 /// `map_err(fail("PNG"))`：给底层错误加上格式名。
 pub(crate) fn fail<E: fmt::Display>(format: &'static str) -> impl FnOnce(E) -> Error {
     move |e| Error::Failed(format!("{format}: {e}"))

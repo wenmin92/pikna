@@ -132,13 +132,10 @@ fn failed(why: &str) -> Error {
 
 /// 错误里给人看的那段话（不带格式名前缀，信息条里再套一层就啰嗦了）。
 fn reason(error: &Error) -> String {
-    match error {
-        Error::Failed(text) => text
-            .strip_prefix(&format!("{NAME}: "))
-            .unwrap_or(text)
-            .to_owned(),
-        Error::Unrecognized => "不认识的图像".to_owned(),
-    }
+    let text = error.reason();
+    text.strip_prefix(&format!("{NAME}: "))
+        .unwrap_or(text)
+        .to_owned()
 }
 
 fn truncated() -> Error {
