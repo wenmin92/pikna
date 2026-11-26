@@ -160,6 +160,28 @@ if [ -f "$fixtures/xcf/real-basic.xcf" ]; then
   expect "a truncated XCF is refused" bash -c "! '$BIN' convert '$tmp/cut.xcf' -o '$tmp/cut-xcf.png'"
 fi
 
+# 3e3. Aseprite files hold no merged image either: the layers are composited in the process itself with
+#      Aseprite's own 8-bit blend arithmetic. Files made with Aseprite (the asefile project's test data);
+#      a file cut short is refused
+for spec in basic-16x16:16 blend_saturation_bug:32 tilemap:32 grayscale:64 indexed:64; do
+  name=${spec%%:*}
+  side=${spec##*:}
+  if [ -f "$fixtures/aseprite/$name.aseprite" ]; then
+    expect "the layers of $name.aseprite are composited" "$BIN" convert "$fixtures/aseprite/$name.aseprite" -o "$tmp/ase-$name.png"
+    if command -v python3 >/dev/null 2>&1; then
+      expect "$name.aseprite came out ${side}x${side}" python3 -c \
+        "import struct,sys; sys.exit(0 if struct.unpack('>II', open(sys.argv[1], 'rb').read(24)[16:24]) == ($side, $side) else 1)" \
+        "$tmp/ase-$name.png"
+    fi
+  else
+    echo "skip  Aseprite check (no fixture at $fixtures/aseprite/$name.aseprite)"
+  fi
+done
+if [ -f "$fixtures/aseprite/basic-16x16.aseprite" ]; then
+  head -c 140 "$fixtures/aseprite/basic-16x16.aseprite" > "$tmp/cut.aseprite"
+  expect "a truncated Aseprite file is refused" bash -c "! '$BIN' convert '$tmp/cut.aseprite' -o '$tmp/cut-ase.png'"
+fi
+
 # 3f. Windows metafiles need the system's GDI+: here they are recognized and refused, and the reason says so
 if [ -f "$fixtures/quad.emf" ]; then
   expect "an EMF is refused with the reason (needs Windows)" \

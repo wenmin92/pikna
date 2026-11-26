@@ -310,6 +310,9 @@ fn generated() -> Vec<Sample> {
     // GIMP 的 XCF：各个版本、精度与压缩，灰度与索引色，图层组、蒙版、浮动选区、滤镜效果、配置文件，以及 gzip 包着的
     #[cfg(feature = "xcf")]
     samples.extend(super::xcf::samples::files());
+    // Aseprite：各色深与混合模式、旧式与新式调色板、图层组、链接的图元、图块图层（三种位宽）、配置文件
+    #[cfg(feature = "aseprite")]
+    samples.extend(super::aseprite::samples::files());
     samples
         .into_iter()
         .map(|(name, data)| Sample::new(name, data))
@@ -321,6 +324,14 @@ fn generated() -> Vec<Sample> {
 fn gimp_files() -> Vec<Sample> {
     fuzz::files_in(&manifest("tests/fixtures/xcf"), |name| {
         name.ends_with(".xcf") || name.ends_with(".xcfgz")
+    })
+}
+
+/// Aseprite 做的样本（`tests/fixtures/aseprite/`，取自 asefile 的测试数据，同样在子目录里）。
+#[cfg(feature = "aseprite")]
+fn ase_files() -> Vec<Sample> {
+    fuzz::files_in(&manifest("tests/fixtures/aseprite"), |name| {
+        name.ends_with(".aseprite")
     })
 }
 
@@ -382,6 +393,8 @@ fn bundled_samples_survive_mutation() {
     assert!(samples.len() >= 30, "样本少得不对劲：{}", samples.len());
     #[cfg(feature = "xcf")]
     samples.extend(gimp_files());
+    #[cfg(feature = "aseprite")]
+    samples.extend(ase_files());
     samples.extend(real_pictures());
     fuzz::campaign(&samples, &check);
 }
@@ -1074,6 +1087,78 @@ fn xcf_survives_dictionary_mutation() {
     samples.extend(gimp_files());
     assert!(samples.len() >= 25, "XCF 样本太少：{}", samples.len());
     fuzz::campaign_with_words(&samples, 1, XCF_WORDS, &check);
+}
+
+/// Aseprite 的词汇（数都是小端的）：文件与帧的魔数、各种块的类型、色深与位宽、标志位、图层与图元的类型、
+/// 混合模式（含越界的）、图块的各个掩码、zlib 的头、边界值整数与画布尺寸。
+#[cfg(feature = "aseprite")]
+const ASE_WORDS: &[&[u8]] = &[
+    b"\xE0\xA5",
+    b"\xFA\xF1",
+    b"\x04\x00",
+    b"\x11\x00",
+    b"\x04\x20",
+    b"\x05\x20",
+    b"\x06\x20",
+    b"\x07\x20",
+    b"\x08\x20",
+    b"\x18\x20",
+    b"\x19\x20",
+    b"\x20\x20",
+    b"\x22\x20",
+    b"\x23\x20",
+    b"\x08\x00",
+    b"\x10\x00",
+    b"\x20\x00",
+    b"\x18\x00",
+    b"\x01\x00\x00\x00",
+    b"\x02\x00\x00\x00",
+    b"\x03\x00\x00\x00",
+    b"\x04\x00\x00\x00",
+    b"\x07\x00\x00\x00",
+    b"\x00\x00",
+    b"\x01\x00",
+    b"\x02\x00",
+    b"\x03\x00",
+    b"\x04\x00",
+    b"\x12\x00",
+    b"\x13\x00",
+    b"\x63\x00",
+    b"\xFF\xFF",
+    b"\xFF\x7F",
+    b"\x00\x80",
+    b"\x00\x01",
+    b"\x00",
+    b"\x7F",
+    b"\xFF",
+    b"\xFF\xFF\xFF\xFF",
+    b"\xFF\xFF\xFF\x7F",
+    b"\x00\x00\x00\x80",
+    b"\x00\x00\x01\x00",
+    b"\x00\x00\x00\x01",
+    b"\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF",
+    b"\xFF\xFF\xFF\x1F",
+    b"\x00\x00\x00\x20",
+    b"\x00\x00\x00\x40",
+    b"\x00\x00\x00\x80",
+    b"\x78\x9C",
+    b"\x78\x01",
+    b"\x78\xDA",
+    b"\x01\x00\x00\xFF\xFF",
+    b"\x01\x00\x01\x00\x01\x00",
+    b"\x00\x00\x00\x00\x00\x00",
+];
+
+#[cfg(feature = "aseprite")]
+#[test]
+fn aseprite_survives_dictionary_mutation() {
+    let mut samples: Vec<Sample> = generated()
+        .into_iter()
+        .filter(|sample| sample.name.ends_with(".aseprite"))
+        .collect();
+    samples.extend(ase_files());
+    assert!(samples.len() >= 25, "Aseprite 样本太少：{}", samples.len());
+    fuzz::campaign_with_words(&samples, 1, ASE_WORDS, &check);
 }
 
 /// 图元文件的模糊测试分两段：

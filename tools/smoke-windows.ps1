@@ -216,6 +216,28 @@ try {
     Check ($cutX.Code -ne 0 -and (($cutX.Out + $cutX.Err) -match 'XCF')) "a truncated XCF is refused with a reason (exit $($cutX.Code))"
     Remove-Item $xcfPng, $cutXcf -ErrorAction SilentlyContinue
 
+    # 1i. Aseprite files hold no merged image either: the layers are composited in the process itself, with
+    #     Aseprite's own 8-bit blend arithmetic. Files made with Aseprite (from the asefile project's test data),
+    #     next to the picture Aseprite itself exported for frame 0: the size-optimized build must agree with it
+    #     to the last bit. A file cut short is refused with a reason.
+    $aseDir = Join-Path $fixtures 'aseprite'
+    $asePng = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-ase.png'
+    foreach ($name in 'basic-16x16', 'blend_saturation_bug', 'indexed', 'layers_and_tags', 'linked_cels', 'tilemap_multi', 'transparency') {
+        Remove-Item $asePng -ErrorAction SilentlyContinue
+        $as = Invoke-Pikna @('convert', (Join-Path $aseDir "$name.aseprite"), '-o', $asePng)
+        Check ($as.Code -eq 0 -and (Test-Path $asePng)) "convert composites the layers of $name.aseprite (exit $($as.Code))"
+        if (Test-Path $asePng) {
+            $worst = Get-WorstDifference $asePng (Join-Path $aseDir "$name.f0.png")
+            Check ($worst -eq 0) "$name.aseprite agrees with Aseprite's own picture of frame 0 (worst difference $worst, allowed 0)"
+        }
+    }
+    Remove-Item $asePng -ErrorAction SilentlyContinue
+    $cutAse = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-cut.aseprite'
+    [IO.File]::WriteAllBytes($cutAse, [byte[]]([IO.File]::ReadAllBytes((Join-Path $aseDir 'basic-16x16.aseprite'))[0..139]))
+    $cutA = Invoke-Pikna @('convert', $cutAse, '-o', $asePng)
+    Check ($cutA.Code -ne 0 -and (($cutA.Out + $cutA.Err) -match 'Aseprite')) "a truncated Aseprite file is refused with a reason (exit $($cutA.Code))"
+    Remove-Item $asePng, $cutAse -ErrorAction SilentlyContinue
+
     # 2. version info, icon, manifest (all embedded by build.rs)
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Exe)
     Check ($info.FileDescription -eq 'pikna - image viewer') "version info: FileDescription = '$($info.FileDescription)'"

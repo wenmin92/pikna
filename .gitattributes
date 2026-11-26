@@ -23,3 +23,7 @@
 # GIMP 的 XCF 样本（连同 gzip 压缩的）：全是二进制，一个字节都不能被换行符转换动到（参考包是 .gz，已在上面）
 *.xcf binary
 *.xcfgz binary
+# Aseprite 的样本（zlib 压缩的图元、二进制的块）与混合参考包：一个字节都不能被换行符转换动到
+*.ase binary
+*.aseprite binary
+*.refs binary
