@@ -22,7 +22,7 @@
 //! - `PIKNA_FUZZ_TRACE=1`：改成单线程，并在每次检查之前把当前数据写到临时目录的
 //!   `pikna-fuzz-last.bin`（说明在 `pikna-fuzz-last.txt`），测试进程因 panic 之外的原因
 //!   （栈溢出、内存耗尽）消失时，留下的就是元凶；
-//! - `PIKNA_FUZZ_RSS_CAP`：整个测试进程的驻留内存上限，单位 MiB（默认见 [`RSS_CAP`]），超了看门狗就存下
+//! - `PIKNA_FUZZ_RSS_CAP`：整个测试进程的驻留内存上限，单位 MiB（默认见 [`default_ceiling`]），超了看门狗就存下
 //!   正在检查的数据、报告、结束进程（只有 Linux 与 macOS 量得到）；
 //! - `PIKNA_FUZZ_HEARTBEAT=1`：看门狗每秒报一次各线程在检查什么与进程占了多少内存（直接写标准错误，
 //!   不必加 `--nocapture`）。
@@ -59,6 +59,7 @@ pub(crate) const SLOW: Duration = Duration::from_secs(20);
 const HANG: Duration = Duration::from_secs(120);
 /// 整个测试进程的驻留内存超过这么多（字节）就当内存失控：所有测试是同一个进程里的线程，
 /// 日常最多也就两三个 GiB（见 `app::tools` 的大图测试），再往上多半是出了毛病。
+/// macOS 上的线按机器的内存放宽，见 [`rss_ceiling`]。
 const RSS_CAP: usize = 5 << 30;
 /// 一次检查里内存峰值的上限（MiB）：一张最大尺寸的位图（见 `codec::MAX_PIXELS`）约 1 GiB，
 /// 解码途中再多出一份中间结果也说得过去；比这更多就是该查的。
@@ -693,14 +694,26 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// 同时做检查的线程数上限：核数，最多 8。
+/// 同时做检查的线程数上限：核数（最多 8），机器的内存撑不起这么多份时再少一些。
 fn cores() -> usize {
     static CORES: OnceLock<usize> = OnceLock::new();
     *CORES.get_or_init(|| {
-        thread::available_parallelism()
-            .map_or(2, |n| n.get())
-            .min(8)
+        let cpus = thread::available_parallelism().map_or(2, |n| n.get());
+        checks_at_once(cpus, crate::memory::total())
     })
+}
+
+/// 有 `cpus` 个核、`memory` 字节物理内存的机器，同时做几份检查。
+///
+/// 一次检查的内存峰值最多 [`PEAK_MIB`]，几份同时跑，加起来别超过机器的内存。Linux 与 Windows 上，
+/// 声称要几个 GiB 的检查多半只碰几十 MiB（分配了没写的页不占内存），所以平时用不着管；macOS 不一样：
+/// 大块释放回分配器的缓存、再要同样大的一块时，分配器得把整块清零，声称多少就真占多少。
+/// 7 GiB 内存的 CI 虚拟机上三份检查一起跑，进程的占用一度到了 5.8 GiB。
+fn checks_at_once(cpus: usize, memory: Option<u64>) -> usize {
+    let by_memory = memory.map_or(usize::MAX, |bytes| {
+        usize::try_from(bytes / ((PEAK_MIB as u64) << 20)).unwrap_or(usize::MAX)
+    });
+    cpus.min(8).min(by_memory).max(1)
 }
 
 static CHECKING: Mutex<usize> = Mutex::new(0);
@@ -770,6 +783,27 @@ fn busy_report(slots: &[Slot<'_>], rss: Option<usize>) -> String {
     text
 }
 
+/// 看门狗认定“内存失控”的线（字节）：`PIKNA_FUZZ_RSS_CAP`（MiB）说了算，没设就是 [`default_ceiling`]。
+fn rss_ceiling() -> usize {
+    env_number("PIKNA_FUZZ_RSS_CAP")
+        .and_then(|mib| usize::try_from(mib).ok())
+        .map_or_else(|| default_ceiling(crate::memory::total()), |mib| mib << 20)
+}
+
+/// 没人指定时的线：[`RSS_CAP`]；macOS 上取它与机器内存的 7/8 里大的那个。
+///
+/// macOS 量的是 `phys_footprint`：被压缩、被换出的页也算，大块释放后再申请时被清零的页也算（见
+/// [`checks_at_once`]）。7 GiB 内存的虚拟机上，两份各一个多 GiB 的检查再加上同时跑着的别的测试，
+/// 正常也能到 5 GiB 开外；真正的失控是占用逼近整台机器的内存，那时系统马上就要动手杀进程了。
+fn default_ceiling(memory: Option<u64>) -> usize {
+    match memory {
+        Some(bytes) if cfg!(target_os = "macos") => {
+            RSS_CAP.max(usize::try_from(bytes / 8 * 7).unwrap_or(usize::MAX))
+        }
+        _ => RSS_CAP,
+    }
+}
+
 /// 盯着各个工作线程：哪个在同一份数据上耗了超过 [`HANG`]，就存下数据、报告、结束整个进程
 /// （死循环没法在进程内兜住，不如留下证据，让人立刻知道是哪份数据）。
 ///
@@ -780,9 +814,7 @@ fn watch(slots: &[Slot<'_>], done: &AtomicBool) {
     let tick = Duration::from_millis(50);
     let mut waited = Duration::ZERO;
     let heartbeat = env_flag("PIKNA_FUZZ_HEARTBEAT");
-    let ceiling = env_number("PIKNA_FUZZ_RSS_CAP")
-        .and_then(|mib| usize::try_from(mib).ok())
-        .map_or(RSS_CAP, |mib| mib << 20);
+    let ceiling = rss_ceiling();
     while !done.load(Ordering::Relaxed) {
         thread::sleep(tick);
         waited += tick;
@@ -1199,6 +1231,40 @@ mod tests {
         });
         assert!(most.load(Ordering::SeqCst) <= cores());
     }
+
+    #[test]
+    fn a_machine_short_of_memory_gets_fewer_checks_at_once() {
+        const GIB: u64 = 1 << 30;
+        // CI 里的 macOS 虚拟机：3 个核，7 GiB。每份检查最多 2.5 GiB，撑得起两份
+        assert_eq!(checks_at_once(3, Some(7 * GIB)), 2);
+        // 内存宽裕就只看核数，核再多也不超过 8
+        assert_eq!(checks_at_once(4, Some(16 * GIB)), 4);
+        assert_eq!(checks_at_once(64, Some(512 * GIB)), 8);
+        // 量不到内存就当宽裕
+        assert_eq!(checks_at_once(6, None), 6);
+        // 内存再少，也总得有一份在跑
+        assert_eq!(checks_at_once(8, Some(GIB)), 1);
+        assert_eq!(checks_at_once(8, Some(0)), 1);
+        assert_eq!(checks_at_once(0, None), 1);
+    }
+
+    #[test]
+    fn the_watchdog_line_is_only_moved_on_macos() {
+        const GIB: u64 = 1 << 30;
+        if cfg!(target_os = "macos") {
+            // 7 GiB 的机器：线在 7/8 处，比默认的 5 GiB 高；内存更大线跟着抬高
+            assert_eq!(default_ceiling(Some(7 * GIB)), (7 * GIB / 8 * 7) as usize);
+            assert_eq!(default_ceiling(Some(64 * GIB)), (64 * GIB / 8 * 7) as usize);
+            // 内存小的机器也不会把线压到默认值以下；量不到内存就用默认值
+            assert_eq!(default_ceiling(Some(4 * GIB)), RSS_CAP);
+            assert_eq!(default_ceiling(None), RSS_CAP);
+        } else {
+            assert_eq!(default_ceiling(Some(7 * GIB)), RSS_CAP);
+            assert_eq!(default_ceiling(Some(512 * GIB)), RSS_CAP);
+            assert_eq!(default_ceiling(None), RSS_CAP);
+        }
+    }
+
     #[test]
     fn a_panic_a_complaint_and_slowness_are_each_reported_once_per_kind() {
         let sample = Sample::new("x.bin", (0..=255u8).collect());

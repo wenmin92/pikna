@@ -63,20 +63,37 @@ pub(crate) fn footprint(pid: u32) -> Option<u64> {
     imp::footprint(pid)
 }
 
+/// 本机装着多少物理内存（字节）；放在容器里、cgroup 给了上限的话取那个上限；读不到就是 `None`。
+///
+/// 只有模糊测试要它：同时跑几份检查，得看机器的内存撑得起几份（见 `fuzz::checks_at_once`）。
+#[cfg(test)]
+pub(crate) fn total() -> Option<u64> {
+    imp::total()
+}
+
 #[cfg(windows)]
 mod imp {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 
-    pub(super) fn available() -> Option<u64> {
+    fn status() -> Option<MEMORYSTATUSEX> {
         // SAFETY: 全零是 MEMORYSTATUSEX 合法的初始值；按文档先填好 dwLength 再交给系统填写。
-        let status = unsafe {
+        unsafe {
             let mut status: MEMORYSTATUSEX = std::mem::zeroed();
             status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
-            (GlobalMemoryStatusEx(&mut status) != 0).then_some(status)?
-        };
+            (GlobalMemoryStatusEx(&mut status) != 0).then_some(status)
+        }
+    }
+
+    pub(super) fn available() -> Option<u64> {
+        let status = status()?;
         // ullAvailPageFile 是“本进程还能提交的内存”（系统剩余的提交额度，作业对象另设的上限也算在内）；
         // ullAvailVirtual 是进程地址空间里还剩的。哪个小听哪个的。
         Some(status.ullAvailPageFile.min(status.ullAvailVirtual))
+    }
+
+    #[cfg(test)]
+    pub(super) fn total() -> Option<u64> {
+        Some(status()?.ullTotalPhys)
     }
 }
 
@@ -84,40 +101,53 @@ mod imp {
 mod imp {
     use std::fs;
 
+    /// `/proc/meminfo` 里 `key`（连冒号，如 `MemTotal:`）那一行的数，单位 KiB。
+    fn kib(info: &str, key: &str) -> Option<u64> {
+        info.lines().find_map(|line| {
+            line.strip_prefix(key)?
+                .trim()
+                .strip_suffix("kB")?
+                .trim()
+                .parse::<u64>()
+                .ok()
+        })
+    }
+
     pub(super) fn available() -> Option<u64> {
         let info = fs::read_to_string("/proc/meminfo").ok()?;
-        let kib = |key: &str| {
-            info.lines().find_map(|line| {
-                line.strip_prefix(key)?
-                    .trim()
-                    .strip_suffix("kB")?
-                    .trim()
-                    .parse::<u64>()
-                    .ok()
-            })
-        };
         // 可回收的缓存已经算在 MemAvailable 里；交换区也算，真不够用时系统会把别人换出去
-        let mut room = (kib("MemAvailable:")? + kib("SwapFree:").unwrap_or(0)) << 10;
+        let mut room = (kib(&info, "MemAvailable:")? + kib(&info, "SwapFree:").unwrap_or(0)) << 10;
         if let Some(left) = cgroup_room() {
             room = room.min(left);
         }
         Some(room)
     }
 
-    /// 容器（或 systemd 的资源限制）给本进程所在的 cgroup 定了上限的话，上限还剩多少。
-    fn cgroup_room() -> Option<u64> {
+    #[cfg(test)]
+    pub(super) fn total() -> Option<u64> {
+        let info = fs::read_to_string("/proc/meminfo").ok()?;
+        let mut total = kib(&info, "MemTotal:")? << 10;
+        if let Some(limit) = cgroup_number("memory.max") {
+            total = total.min(limit);
+        }
+        Some(total)
+    }
+
+    /// 本进程所在的 cgroup 里某个文件里的数；没有这个文件、里面写的不是数字都是 `None`。
+    /// （没设上限时 `memory.max` 里写的是 "max"，解析不成数字，也就没有这一层限制。）
+    fn cgroup_number(name: &str) -> Option<u64> {
         let own = fs::read_to_string("/proc/self/cgroup").ok()?;
         let path = own.lines().find_map(|line| line.strip_prefix("0::"))?;
-        let dir = format!("/sys/fs/cgroup{}", path.trim_end());
-        let number = |name: &str| {
-            fs::read_to_string(format!("{dir}/{name}"))
-                .ok()?
-                .trim()
-                .parse::<u64>()
-                .ok()
-        };
-        // 没设上限时 memory.max 里写的是 "max"，解析不成数字，也就没有这一层限制
-        Some(number("memory.max")?.saturating_sub(number("memory.current")?))
+        fs::read_to_string(format!("/sys/fs/cgroup{}/{name}", path.trim_end()))
+            .ok()?
+            .trim()
+            .parse::<u64>()
+            .ok()
+    }
+
+    /// 容器（或 systemd 的资源限制）给本进程所在的 cgroup 定了上限的话，上限还剩多少。
+    fn cgroup_room() -> Option<u64> {
+        Some(cgroup_number("memory.max")?.saturating_sub(cgroup_number("memory.current")?))
     }
 }
 
@@ -127,6 +157,30 @@ mod imp {
     use std::mem::MaybeUninit;
 
     pub(super) fn available() -> Option<u64> {
+        None
+    }
+
+    /// `hw.memsize`：装着多少物理内存。
+    #[cfg(all(test, target_os = "macos"))]
+    pub(super) fn total() -> Option<u64> {
+        let mut bytes = 0_u64;
+        let mut size = std::mem::size_of::<u64>();
+        // SAFETY: 名字是以 NUL 结尾的 C 字符串；`bytes` 正好放得下这一项（一个 u64），`size` 写明了它的大小；
+        // 不设新值（newp 为空）。
+        let status = unsafe {
+            libc::sysctlbyname(
+                c"hw.memsize".as_ptr(),
+                std::ptr::from_mut(&mut bytes).cast::<libc::c_void>(),
+                &mut size,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        (status == 0 && size == std::mem::size_of::<u64>()).then_some(bytes)
+    }
+
+    #[cfg(all(test, not(target_os = "macos")))]
+    pub(super) fn total() -> Option<u64> {
         None
     }
 
@@ -198,5 +252,13 @@ mod tests {
         // 跑得起测试的机器上，至少还有几十 MiB 可用
         let room = available().expect("Windows 与 Linux 应当读得到");
         assert!(room > 32 << 20, "{room}");
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn this_machine_tells_how_much_memory_it_has() {
+        // 跑得起测试的机器上，装着的内存至少有几百 MiB
+        let total = total().expect("Windows、Linux 与 macOS 应当读得到");
+        assert!(total > 256 << 20, "{total}");
     }
 }

@@ -185,8 +185,11 @@ jobs:
       - name: Third-party notices
         run: python3 tools/gen-notices.py
 
-      # HEIC / AVIF 交给系统的 ImageIO，runner 的系统都支持，所以解不开就算失败
+      # HEIC / AVIF 交给系统的 ImageIO，runner 的系统都支持，所以解不开就算失败。
+      # runner 只有 7 GiB 内存，而 macOS 上量到的进程占用是实打实的（见 src/fuzz.rs 的 checks_at_once）：
+      # 模糊测试的看门狗每秒把各线程在检查什么、进程占了多少内存写进日志，真出了问题能直接看到是谁。
       - name: Test
         env:
           PIKNA_REQUIRE_HEIF: "1"
+          PIKNA_FUZZ_HEARTBEAT: "1"
         run: cargo test --locked --workspace
