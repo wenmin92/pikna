@@ -106,6 +106,20 @@ else
   echo "skip  EXR check (no fixture at $fixtures/ramp-dwaa.exr)"
 fi
 
+# 3d. EPS is read in the process itself too: no PostScript is run, the preview stored in the file is shown
+#     (a TIFF behind the DOS header, 16x8 like the fixture); a PostScript file without any preview is refused
+if [ -f "$fixtures/quad-tiff.eps" ]; then
+  expect "the TIFF preview of an EPS is read" "$BIN" convert "$fixtures/quad-tiff.eps" -o "$tmp/quad-eps.png"
+  if command -v python3 >/dev/null 2>&1; then
+    expect "the EPS came out 16x8" python3 -c \
+      "import struct,sys; sys.exit(0 if struct.unpack('>II', open(sys.argv[1], 'rb').read(24)[16:24]) == (16, 8) else 1)" \
+      "$tmp/quad-eps.png"
+  fi
+  expect "an EPS without a preview is refused" bash -c "! '$BIN' convert '$fixtures/quad-noprev.eps' -o '$tmp/noprev.png'"
+else
+  echo "skip  EPS check (no fixture at $fixtures/quad-tiff.eps)"
+fi
+
 # 4. the window (only where there is an X server to try it on)
 if command -v Xvfb >/dev/null 2>&1 && command -v xdotool >/dev/null 2>&1 && command -v xprop >/dev/null 2>&1; then
   display=":97"

@@ -778,6 +778,80 @@ fn exr_survives_dictionary_mutation() {
     fuzz::campaign_with_words(&samples, 1, EXR_WORDS, &check);
 }
 
+/// EPS 的词汇：DOS 头的魔数与边界值整数、PostScript 的结构注释、EPSI 预览的头与数据行（宽高位深的各种怪值）、
+/// XMP 缩略图的标签与字符实体、TIFF 的字节序标记。
+#[cfg(feature = "eps")]
+const EPS_WORDS: &[&[u8]] = &[
+    b"\xC5\xD0\xD3\xC6",
+    b"%!PS-Adobe-3.0 EPSF-3.0\n",
+    b"%!PS-Adobe-2.0 EPSF-1.2\r\n",
+    b"%!PS",
+    b"%%BoundingBox: 0 0 16 8\n",
+    b"%%BeginPreview:",
+    b"%%BeginPreview: 16 8 8 8\n",
+    b"%%BeginPreview: 16 8 1 16\n",
+    b"%%BeginPreview: 4 4 2 4\n",
+    b"%%BeginPreview: 3 3 4 3\n",
+    b"%%BeginPreview: 99999 99999 8 1\n",
+    b"%%BeginPreview: 0 0 0 0\n",
+    b"%%BeginPreview: 1 1 1 1\n",
+    b"%%EndPreview\n",
+    b"%%EndImage\n",
+    b"%%EndComments\n",
+    b"% ",
+    b"%",
+    b"%%",
+    b"ff",
+    b"FF",
+    b"00",
+    b"0",
+    b"f",
+    b"ffffffff",
+    b"deadbeef",
+    b"\n",
+    b"\r",
+    b"\r\n",
+    b" ",
+    b"\t",
+    b"16",
+    b"8",
+    b"1",
+    b"2",
+    b"4",
+    b"-1",
+    b"4294967295",
+    b"99999999999",
+    b"<xmpGImg:image>",
+    b"</xmpGImg:image>",
+    b"&#xA;",
+    b"&#10;",
+    b"&amp;",
+    b"&",
+    b";",
+    b"/9j/4AAQSkZJRgABAQAA",
+    b"=",
+    b"==",
+    b"\0\0\0\0",
+    b"\xFF\xFF\xFF\xFF",
+    b"\xFF\xFF\xFF\x7F",
+    b"\x1E\0\0\0",
+    b"\x01\0\0\0",
+    b"II*\0",
+    b"MM\0*",
+];
+
+#[cfg(feature = "eps")]
+#[test]
+fn eps_survives_dictionary_mutation() {
+    let samples: Vec<Sample> = fixtures()
+        .into_iter()
+        .chain(generated())
+        .filter(|sample| sample.name.ends_with(".eps"))
+        .collect();
+    assert!(samples.len() >= 5, "EPS 样本太少：{}", samples.len());
+    fuzz::campaign_with_words(&samples, 1, EPS_WORDS, &check);
+}
+
 #[test]
 fn generated_samples_are_valid_to_begin_with() {
     for sample in generated() {

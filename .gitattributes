@@ -13,3 +13,5 @@
 # OpenEXR 与 DDS 样本是二进制，同样不许换行符转换
 *.exr binary
 *.dds binary
+# EPS 样本：带 DOS 二进制头的那种（头里记着字节偏移）动不得，纯文本的也要保持原样
+*.eps binary

@@ -108,6 +108,23 @@ try {
     }
     Remove-Item $exrPng -ErrorAction SilentlyContinue
 
+    # 1e. EPS is read in the process itself too: no PostScript is run, the preview stored in the file is
+    #     shown (a TIFF behind the DOS header, 16x8 like the fixture); a file without any preview is refused
+    $epsPng = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-eps.png'
+    Remove-Item $epsPng -ErrorAction SilentlyContinue
+    $e = Invoke-Pikna @('convert', (Join-Path $fixtures 'quad-tiff.eps'), '-o', $epsPng)
+    Check ($e.Code -eq 0 -and (Test-Path $epsPng)) "convert reads the TIFF preview of an EPS (exit $($e.Code))"
+    if (Test-Path $epsPng) {
+        $head = [int[]][IO.File]::ReadAllBytes($epsPng)[0..23]
+        $w = ($head[16] -shl 24) -bor ($head[17] -shl 16) -bor ($head[18] -shl 8) -bor $head[19]
+        $h = ($head[20] -shl 24) -bor ($head[21] -shl 16) -bor ($head[22] -shl 8) -bor $head[23]
+        Check ($w -eq 16 -and $h -eq 8) "the EPS came out ${w}x${h} (expected 16x8)"
+    }
+    Remove-Item $epsPng -ErrorAction SilentlyContinue
+    $bare = Invoke-Pikna @('convert', (Join-Path $fixtures 'quad-noprev.eps'), '-o', $epsPng)
+    Check ($bare.Code -ne 0 -and (($bare.Out + $bare.Err) -match 'EPS')) "an EPS without a preview is refused with a reason (exit $($bare.Code))"
+    Remove-Item $epsPng -ErrorAction SilentlyContinue
+
     # 2. version info, icon, manifest (all embedded by build.rs)
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Exe)
     Check ($info.FileDescription -eq 'pikna - image viewer') "version info: FileDescription = '$($info.FileDescription)'"

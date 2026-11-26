@@ -880,6 +880,66 @@ fn pdf_encryption_an_open_password_is_refused_an_owner_password_is_not() {
     assert_eq!(b.px[200 * b.w + 1500], WHITE);
 }
 
+// ---------- EPS ----------
+
+#[test]
+#[cfg(feature = "eps")]
+fn eps_tiff_preview_behind_a_dos_header() {
+    // quad-tiff.eps：ImageMagick 的 EPT: 写的（DOS 二进制头、PostScript、调色板 TIFF 预览）
+    let d = decode(fixture!("quad-tiff.eps")).unwrap();
+    assert_eq!(d.format, "EPS");
+    assert!(
+        d.note.as_deref().is_some_and(|note| note.contains("预览")),
+        "{:?}",
+        d.note
+    );
+    assert_quads(&still(d), OPAQUE, 0);
+}
+
+#[test]
+#[cfg(feature = "eps")]
+fn eps_epsi_previews_in_the_styles_of_ghostscript_and_netpbm() {
+    // quad-epsi.eps：照 Ghostscript 的 ps2epsi.ps 写的（8 位，0 是白，一行数据一行十六进制）；
+    // quad-epsi1.eps：照 netpbm 的 pbmtoepsi.c 写的（1 位，1 是黑，一行折成两行，数据后面带 %%EndImage）。
+    // 都是灰度图，自上而下：红、蓝、绿的亮度分别是 76、29、150
+    let b = decode_still(fixture!("quad-epsi.eps"));
+    assert_quads(&b, [0xFF4C4C4C, 0xFF1D1D1D, 0xFF969696, WHITE], 0);
+    let b = decode_still(fixture!("quad-epsi1.eps"));
+    assert_quads(&b, [BLACK, BLACK, WHITE, WHITE], 0);
+}
+
+#[test]
+#[cfg(feature = "eps")]
+fn eps_xmp_thumbnail_is_the_last_resort() {
+    // quad-xmp.eps：照 Illustrator 的写法，XMP 里带一张 16×8 的 JPEG 缩略图（base64 里的换行是 &#xA;）
+    let d = decode(fixture!("quad-xmp.eps")).unwrap();
+    assert_eq!(d.format, "EPS");
+    assert!(
+        d.note
+            .as_deref()
+            .is_some_and(|note| note.contains("缩略图")),
+        "{:?}",
+        d.note
+    );
+    assert!(d.jpeg_orientation.is_none());
+    assert_quads(&still(d), OPAQUE, 16);
+}
+
+#[test]
+#[cfg(feature = "eps")]
+fn eps_without_any_preview_is_refused_with_the_reason() {
+    // quad-noprev.eps：ImageMagick 的 EPS: 写的纯 PostScript，没有预览
+    match decode(fixture!("quad-noprev.eps")) {
+        Err(super::Error::Failed(why)) => {
+            assert!(
+                why.starts_with("EPS: ") && why.contains("没有预览"),
+                "{why}"
+            );
+        }
+        other => panic!("{:?}", other.map(|d| d.format)),
+    }
+}
+
 // ---------- TIFF ----------
 
 #[test]

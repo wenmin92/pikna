@@ -10,6 +10,8 @@ mod anim;
 mod comment;
 #[cfg(feature = "dds")]
 mod dds;
+#[cfg(feature = "eps")]
+mod eps;
 pub(crate) mod exif;
 #[cfg(feature = "exr")]
 mod exr;
@@ -210,6 +212,9 @@ enum Kind {
     /// PDF，以及 PDF 兼容的 Illustrator 文件。
     #[cfg(feature = "pdf")]
     Pdf,
+    /// EPS（以及 PostScript 型的老 Illustrator 文件）：只取文件里存好的预览。
+    #[cfg(feature = "eps")]
+    Eps,
     /// 内置解码器处理不了、只能交给系统解码器的格式（HEIF / AVIF / JPEG XR）。
     System,
 }
@@ -253,7 +258,7 @@ const RETRO_EXTS: &[&str] = &[
 /// 某个特性被关掉，对应格式的扩展名就不在里面；HEIF / AVIF 各平台都列（有没有解码器是运行时的事，
 /// 缺什么由打开时的错误提示说明）；Windows 上系统解码器另外带来 JPEG XR 以及全部相机原片格式。
 pub fn image_exts() -> impl Iterator<Item = &'static str> {
-    let groups: [(&[&str], bool); 17] = [
+    let groups: [(&[&str], bool); 18] = [
         // TBI 是淘宝图片：本质是改了后缀的 JPEG，认文件头就能打开，这里只让它进得了文件夹的列表
         (&["png", "apng", "jpg", "jpeg", "jpe", "jfif", "tbi"], true),
         (&["gif"], cfg!(feature = "gif")),
@@ -272,6 +277,7 @@ pub fn image_exts() -> impl Iterator<Item = &'static str> {
         (RETRO_EXTS, cfg!(feature = "retro")),
         (&["svg", "svgz"], cfg!(feature = "svg")),
         (&["pdf", "ai"], cfg!(feature = "pdf")),
+        (&["eps", "epsf", "epsi"], cfg!(feature = "eps")),
         (RAW_EXTS, cfg!(feature = "raw") || cfg!(windows)),
         (HEIF_EXTS, true),
         (JXR_EXTS, cfg!(windows)),
@@ -438,6 +444,12 @@ fn sniff(data: &[u8], ext: Option<&str>) -> Option<Kind> {
             return Some(Kind::Pdf);
         }
     }
+    #[cfg(feature = "eps")]
+    {
+        if eps::is_eps(data) {
+            return Some(Kind::Eps);
+        }
+    }
     #[cfg(feature = "svg")]
     {
         if svg::is_svg(data, ext) {
@@ -485,6 +497,8 @@ fn decode_hint(data: &[u8], ext: Option<&str>) -> Result<Decoded, Error> {
         Kind::Svg => svg::decode(data),
         #[cfg(feature = "pdf")]
         Kind::Pdf => pdf::decode(data, ext, 0),
+        #[cfg(feature = "eps")]
+        Kind::Eps => eps::decode(data),
         Kind::System => Err(Error::Unrecognized),
     }
 }

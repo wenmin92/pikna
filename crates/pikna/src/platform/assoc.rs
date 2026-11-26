@@ -69,11 +69,12 @@ const RAW_MIMES: &[&str] = &[
     "image/x-sigma-x3f",
 ];
 
-/// 只列进“打开方式”、不去抢成默认程序的类别：PDF 与 Illustrator 文件有它们自己的阅读器与编辑器，
-/// pikna 只画第一页，当预览用，不该因为用户登记了默认看图软件就把它们的默认程序顶掉。
+/// 只列进“打开方式”、不去抢成默认程序的类别：PDF、Illustrator 与 EPS 文件有它们自己的阅读器与编辑器，
+/// pikna 只画第一页，或者只显示文件里事先存好的预览图（EPS），当预览用，
+/// 不该因为用户登记了默认看图软件就把它们的默认程序顶掉。
 /// 这条只管 Linux / BSD（那里登记就是改默认程序表）；Windows 上默认程序本来就得用户自己在设置页里点选。
 #[cfg_attr(windows, allow(dead_code))]
-pub const OPEN_WITH_ONLY: &[&str] = &["pdf", "ai"];
+pub const OPEN_WITH_ONLY: &[&str] = &["pdf", "ai", "eps"];
 
 /// 全部类别。新增格式时要把它的扩展名归到这里的某一类（`every_openable_extension_has_a_family` 会提醒）。
 pub const FAMILIES: &[Family] = &[
@@ -267,6 +268,19 @@ pub const FAMILIES: &[Family] = &[
         mimes: &[
             "application/illustrator",
             "application/vnd.adobe.illustrator",
+        ],
+    },
+    Family {
+        id: "eps",
+        label: "EPS 图像",
+        exts: &["eps", "epsf", "epsi"],
+        // 这一类只进“打开方式”（见 OPEN_WITH_ONLY），所以首项写成 application/ 开头的别名：
+        // 同名测试用“首项是 image/”来认图片类别，EPS 不算在内
+        mimes: &[
+            "application/eps",
+            "application/x-eps",
+            "image/eps",
+            "image/x-eps",
         ],
     },
     Family {

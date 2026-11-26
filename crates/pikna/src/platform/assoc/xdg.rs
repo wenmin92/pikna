@@ -341,7 +341,7 @@ pub fn register(exe: &Path) -> Result<String, String> {
         String::new()
     } else {
         format!(
-            "只列进“打开方式”、没有改默认：{}（pikna 只画第一页，当预览用）\n",
+            "只列进“打开方式”、没有改默认：{}（pikna 只画 PDF 的第一页、EPS 里存的预览图，当预览用）\n",
             open_with.join(" ")
         )
     };
