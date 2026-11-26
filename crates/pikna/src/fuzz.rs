@@ -21,7 +21,11 @@
 //! - `PIKNA_FUZZ_REPORT=1`：跑完列出每个样本里内存峰值最大的一次（测试要加 `--nocapture` 才看得到）；
 //! - `PIKNA_FUZZ_TRACE=1`：改成单线程，并在每次检查之前把当前数据写到临时目录的
 //!   `pikna-fuzz-last.bin`（说明在 `pikna-fuzz-last.txt`），测试进程因 panic 之外的原因
-//!   （栈溢出、内存耗尽）消失时，留下的就是元凶。
+//!   （栈溢出、内存耗尽）消失时，留下的就是元凶；
+//! - `PIKNA_FUZZ_RSS_CAP`：整个测试进程的驻留内存上限，单位 MiB（默认见 [`RSS_CAP`]），超了看门狗就存下
+//!   正在检查的数据、报告、结束进程（只有 Linux 与 macOS 量得到）；
+//! - `PIKNA_FUZZ_HEARTBEAT=1`：看门狗每秒报一次各线程在检查什么与进程占了多少内存（直接写标准错误，
+//!   不必加 `--nocapture`）。
 //!
 //! 出了问题之后：各处都有一个 `#[ignore]` 的 `replay` 测试，用 `PIKNA_FUZZ_REPLAY`（存下来的文件）、
 //! `PIKNA_FUZZ_AS`（原样本的名字）、`PIKNA_FUZZ_SPOT`（MiB 数，打出每次大块分配的调用栈）重现那一份，
@@ -561,6 +565,18 @@ fn resident() -> Option<(usize, usize)> {
     None
 }
 
+/// 本进程眼下占着多少内存（字节），看门狗用；读不到（Windows）就是 `None`。
+fn footprint() -> Option<usize> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::memory::footprint(std::process::id()).and_then(|bytes| usize::try_from(bytes).ok())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        resident().map(|(now, _)| now)
+    }
+}
+
 /// 把“驻留内存的历史峰值”重新计起（往 /proc/self/clear_refs 写 5）。
 fn reset_resident_peak() {
     #[cfg(target_os = "linux")]
@@ -759,7 +775,7 @@ fn busy_report(slots: &[Slot<'_>], rss: Option<usize>) -> String {
 ///
 /// 进程的驻留内存超过 [`RSS_CAP`]（`PIKNA_FUZZ_RSS_CAP` 可改，MiB）也一样处理：内存失控时
 /// 系统很快会把整个测试进程杀掉，什么线索都不剩；抢在那之前把正在检查的数据都存下来。
-/// `PIKNA_FUZZ_HEARTBEAT=1` 让它每秒报一次现状（要加 `--nocapture` 才看得到前面的输出）。
+/// `PIKNA_FUZZ_HEARTBEAT=1` 让它每秒报一次现状。
 fn watch(slots: &[Slot<'_>], done: &AtomicBool) {
     let tick = Duration::from_millis(50);
     let mut waited = Duration::ZERO;
@@ -774,7 +790,7 @@ fn watch(slots: &[Slot<'_>], done: &AtomicBool) {
             continue;
         }
         waited = Duration::ZERO;
-        let rss = resident().map(|(now, _)| now);
+        let rss = footprint();
         if heartbeat {
             shout(&busy_report(slots, rss));
         }

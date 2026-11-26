@@ -8,7 +8,8 @@
 //! - 用法是 `pikna __isolated <活>`：标准输入先是 4 个字节的页码（小端；单页的格式不看它），再是文件内容，
 //!   标准输出先是一段记号，再是结果；
 //! - 活儿干砸了——栈溢出、内存超限、超时——只是那个进程没了，主进程收到一句失败的原因；
-//! - 子进程有内存上限（Windows 用作业对象，Linux 用 `RLIMIT_DATA`；macOS 没有这样的机制）与时限；
+//! - 子进程有内存上限（Windows 用作业对象，Linux 用 `RLIMIT_DATA`；macOS 没有这样的机制，
+//!   由主进程每隔一小会儿量一次子进程占的内存，超了就杀）与时限；
 //! - 用户翻走了、这张图没人要了，就当场把子进程杀掉（见 [`cancel`]）；预读线程发起的活，子进程也降一档优先级；
 //! - 主进程走了，子进程也跟着走（Windows 的作业对象、Linux 的 `PDEATHSIG`），不留孤儿；
 //! - 干活的线程栈有 256 MiB（只占地址空间，用到多少才占多少）：嵌套很深但合法的文件不必为栈发愁。
@@ -131,6 +132,7 @@ pub(crate) fn run_with(
         let _ = child.wait();
         return Err(Failure::NoHelper("拿不到渲染进程的管道".into()));
     };
+    let pid = child.id();
     let (sender, receiver) = mpsc::channel();
     let heard = thread::scope(|scope| {
         // 子进程中途没了，写会失败：不用管，下面按它的结局说话
@@ -145,10 +147,12 @@ pub(crate) fn run_with(
             let read = stdout.take(MAX_REPLY + 1).read_to_end(&mut out);
             let _ = sender.send(read.map(|_| out));
         });
-        let heard = wait(&receiver, limits.timeout);
+        let heard = wait(&receiver, limits.timeout, &|| {
+            os::over_memory(pid, limits.memory)
+        });
         let clean = matches!(&heard, Heard::Reply(Ok(out)) if out.len() as u64 <= MAX_REPLY);
         if !clean {
-            // 超时、没人要了，或读不下去，或回复大得离谱（它还在往管道里写）：杀掉。
+            // 超时、没人要了、占的内存超了，或读不下去，或回复大得离谱（它还在往管道里写）：杀掉。
             // 管道一断，上面两个线程也都会结束
             let _ = child.kill();
         }
@@ -171,6 +175,10 @@ pub(crate) fn run_with(
             limits.timeout.as_secs()
         ))),
         Heard::Abandoned => Err(Failure::Failed("不需要这张图了，已中止渲染".into())),
+        Heard::OverMemory => Err(Failure::Failed(format!(
+            "渲染占用的内存超过了 {} MiB，放弃了",
+            limits.memory >> 20
+        ))),
     }
 }
 
@@ -184,10 +192,16 @@ enum Heard {
     TimedOut,
     /// 没人要这份结果了（见 [`cancel`]）。
     Abandoned,
+    /// 子进程占的内存超了上限：只有系统限不住内存的 macOS 会走到这里，其余平台是子进程自己被系统掐掉。
+    OverMemory,
 }
 
-/// 等回复；每隔一小会儿问一声这份结果还有没有人要，没人要了就不等了。
-fn wait(receiver: &mpsc::Receiver<Reply>, timeout: Duration) -> Heard {
+/// 等回复；每隔一小会儿问一声这份结果还有没有人要、子进程有没有超出内存上限，没人要或超了就不等了。
+fn wait(
+    receiver: &mpsc::Receiver<Reply>,
+    timeout: Duration,
+    over_memory: &dyn Fn() -> bool,
+) -> Heard {
     let deadline = Instant::now() + timeout;
     loop {
         let slice = deadline.saturating_duration_since(Instant::now()).min(POLL);
@@ -201,6 +215,9 @@ fn wait(receiver: &mpsc::Receiver<Reply>, timeout: Duration) -> Heard {
         }
         if cancel::abandoned() {
             return Heard::Abandoned;
+        }
+        if over_memory() {
+            return Heard::OverMemory;
         }
         if Instant::now() >= deadline {
             return Heard::TimedOut;
@@ -421,6 +438,11 @@ mod os {
         };
     }
 
+    /// 内存由作业对象限着，超了子进程自己就没了，主进程不用另外盯。
+    pub(super) fn over_memory(_pid: u32, _limit: u64) -> bool {
+        false
+    }
+
     /// 关着子进程的作业对象：限它的内存，主进程一走（句柄随之关闭）里面的进程就跟着没了。
     pub(super) struct Jail(HANDLE);
 
@@ -536,9 +558,22 @@ mod os {
         }
     }
 
-    /// macOS 没有能限住内存的机制（`RLIMIT_DATA` 不管用）：只有时限。
+    /// macOS 没有能限住内存的机制（`RLIMIT_DATA` 不管用）：限制由主进程一边等一边量（见 [`over_memory`]），
+    /// 另外有时限。
     #[cfg(not(target_os = "linux"))]
     fn restrict(_memory: u64) {}
+
+    /// 子进程眼下占的内存是否超了上限。Linux 的 `RLIMIT_DATA` 超了子进程自己就没了，不用另外盯；
+    /// macOS 只能主进程来量：失控的渲染每秒能吃几百 MiB，等到时限（一分钟）再杀，机器早就卡死了。
+    #[cfg(target_os = "macos")]
+    pub(super) fn over_memory(pid: u32, limit: u64) -> bool {
+        crate::memory::footprint(pid).is_some_and(|used| used > limit)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub(super) fn over_memory(_pid: u32, _limit: u64) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]
@@ -600,11 +635,16 @@ mod tests {
         recurse(n + 1) + u64::from(pad[0])
     }
 
-    /// 不停地要内存（并且真的写进去），直到被限住。
+    /// 不停地要内存（并且真的写进去），直到被限住。没人限它的话（限制失灵了），要到 2 GiB 就不再要，
+    /// 只是占着不放：测试因超时失败，而不是把整台机器拖垮。
     fn hog(_: &[u8], _: usize) -> Result<Rendered, String> {
         let mut held: Vec<Vec<u8>> = Vec::new();
-        loop {
+        while held.len() < 128 {
             held.push(vec![1; 16 << 20]);
+            std::hint::black_box(&held);
+        }
+        loop {
+            thread::sleep(Duration::from_secs(1));
             std::hint::black_box(&held);
         }
     }
@@ -879,7 +919,7 @@ mod tests {
         }
     }
 
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     fn a_greedy_job_is_stopped_at_the_memory_ceiling() {
         let started = Instant::now();
@@ -888,7 +928,11 @@ mod tests {
             timeout: Duration::from_secs(60),
         };
         match run_with("hog", 0, b"", &tight) {
-            Err(Failure::Failed(why)) => assert!(why.contains("意外结束"), "{why}"),
+            // Windows 与 Linux：系统掐掉了子进程；macOS：主进程量到超了，把它杀了
+            Err(Failure::Failed(why)) => assert!(
+                why.contains("意外结束") || why.contains("占用的内存超过了 400 MiB"),
+                "{why}"
+            ),
             other => panic!("{:?}", other.map(|_| ())),
         }
         assert!(started.elapsed() < Duration::from_secs(30));

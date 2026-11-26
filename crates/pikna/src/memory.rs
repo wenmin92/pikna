@@ -54,6 +54,15 @@ pub(crate) fn is_shortage(why: &str) -> bool {
     why.contains(SHORTAGE)
 }
 
+/// 进程 `pid` 眼下实际占着多少内存（字节）；读不到（进程没了、不是自己的）就是 `None`。
+///
+/// 只有 macOS 要它：那里没有能限住子进程内存的机制，渲染用的子进程由主进程一边等一边量
+/// （见 `codec::isolated`），模糊测试的看门狗量的是测试进程自己。
+#[cfg(all(target_os = "macos", any(test, feature = "isolated")))]
+pub(crate) fn footprint(pid: u32) -> Option<u64> {
+    imp::footprint(pid)
+}
+
 #[cfg(windows)]
 mod imp {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
@@ -114,8 +123,31 @@ mod imp {
 
 #[cfg(not(any(windows, target_os = "linux")))]
 mod imp {
+    #[cfg(all(target_os = "macos", any(test, feature = "isolated")))]
+    use std::mem::MaybeUninit;
+
     pub(super) fn available() -> Option<u64> {
         None
+    }
+
+    /// 进程的“物理占用”（含被压缩的部分）：活动监视器里“内存”那一列就是它。
+    #[cfg(all(target_os = "macos", any(test, feature = "isolated")))]
+    pub(super) fn footprint(pid: u32) -> Option<u64> {
+        let pid = libc::c_int::try_from(pid).ok()?;
+        let mut usage = MaybeUninit::<libc::rusage_info_v0>::uninit();
+        // SAFETY: `usage` 够放一份 `rusage_info_v0`，传的版本号就是它；失败时不去读它。
+        let status = unsafe {
+            libc::proc_pid_rusage(
+                pid,
+                libc::RUSAGE_INFO_V0,
+                usage.as_mut_ptr().cast::<libc::rusage_info_t>(),
+            )
+        };
+        if status != 0 {
+            return None;
+        }
+        // SAFETY: 调用成功，内核已经把整份结构填好。
+        Some(unsafe { usage.assume_init() }.ri_phys_footprint)
     }
 }
 
@@ -149,6 +181,15 @@ mod tests {
         assert!(!is_shortage("图像尺寸过大"));
         assert!(!is_shortage("PNG: 数据损坏"));
         assert!(is_shortage("内存不足：x"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_footprint_of_this_very_process_can_be_read() {
+        let own = footprint(std::process::id()).expect("自己的进程总该量得到");
+        // 跑着测试的进程，占用至少有几 MiB；一个不存在的进程量不到
+        assert!(own > 4 << 20, "{own}");
+        assert!(footprint(u32::MAX).is_none());
     }
 
     #[cfg(any(windows, target_os = "linux"))]
