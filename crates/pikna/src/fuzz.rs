@@ -699,19 +699,30 @@ fn cores() -> usize {
     static CORES: OnceLock<usize> = OnceLock::new();
     *CORES.get_or_init(|| {
         let cpus = thread::available_parallelism().map_or(2, |n| n.get());
-        checks_at_once(cpus, crate::memory::total())
+        checks_at_once(cpus, crate::memory::total(), per_check_mib())
     })
 }
 
-/// 有 `cpus` 个核、`memory` 字节物理内存的机器，同时做几份检查。
+/// 一份检查按多少 MiB 算：Linux 与 Windows 上就是 [`PEAK_MIB`]；macOS 上按两倍（理由见 [`checks_at_once`]）。
+fn per_check_mib() -> usize {
+    if cfg!(target_os = "macos") {
+        PEAK_MIB * 2
+    } else {
+        PEAK_MIB
+    }
+}
+
+/// 有 `cpus` 个核、`memory` 字节物理内存的机器，每份检查按 `per_check_mib` MiB 算，同时做几份。
 ///
 /// 一次检查的内存峰值最多 [`PEAK_MIB`]，几份同时跑，加起来别超过机器的内存。Linux 与 Windows 上，
 /// 声称要几个 GiB 的检查多半只碰几十 MiB（分配了没写的页不占内存），所以平时用不着管；macOS 不一样：
-/// 大块释放回分配器的缓存、再要同样大的一块时，分配器得把整块清零，声称多少就真占多少。
-/// 7 GiB 内存的 CI 虚拟机上三份检查一起跑，进程的占用一度到了 5.8 GiB。
-fn checks_at_once(cpus: usize, memory: Option<u64>) -> usize {
+/// 大块释放回分配器的缓存、再要同样大的一块时，分配器得把整块清零，声称多少就真占多少，
+/// 而且释放之后占用也不见得马上掉下来。7 GiB 内存的 CI 虚拟机上，三份检查一起跑时进程的占用到过 5.8 GiB，
+/// 降到两份（日志里的心跳）仍有 5.9 GiB，离看门狗的线（见 [`default_ceiling`]）只剩 6%，所以 macOS 上
+/// 每份按两倍算：这样的虚拟机一次只做一份。
+fn checks_at_once(cpus: usize, memory: Option<u64>, per_check_mib: usize) -> usize {
     let by_memory = memory.map_or(usize::MAX, |bytes| {
-        usize::try_from(bytes / ((PEAK_MIB as u64) << 20)).unwrap_or(usize::MAX)
+        usize::try_from(bytes / ((per_check_mib as u64) << 20)).unwrap_or(usize::MAX)
     });
     cpus.min(8).min(by_memory).max(1)
 }
@@ -1235,17 +1246,33 @@ mod tests {
     #[test]
     fn a_machine_short_of_memory_gets_fewer_checks_at_once() {
         const GIB: u64 = 1 << 30;
-        // CI 里的 macOS 虚拟机：3 个核，7 GiB。每份检查最多 2.5 GiB，撑得起两份
-        assert_eq!(checks_at_once(3, Some(7 * GIB)), 2);
+        // 3 个核、7 GiB 的虚拟机：每份检查最多 2.5 GiB，撑得起两份
+        assert_eq!(checks_at_once(3, Some(7 * GIB), PEAK_MIB), 2);
         // 内存宽裕就只看核数，核再多也不超过 8
-        assert_eq!(checks_at_once(4, Some(16 * GIB)), 4);
-        assert_eq!(checks_at_once(64, Some(512 * GIB)), 8);
+        assert_eq!(checks_at_once(4, Some(16 * GIB), PEAK_MIB), 4);
+        assert_eq!(checks_at_once(64, Some(512 * GIB), PEAK_MIB), 8);
         // 量不到内存就当宽裕
-        assert_eq!(checks_at_once(6, None), 6);
+        assert_eq!(checks_at_once(6, None, PEAK_MIB), 6);
         // 内存再少，也总得有一份在跑
-        assert_eq!(checks_at_once(8, Some(GIB)), 1);
-        assert_eq!(checks_at_once(8, Some(0)), 1);
-        assert_eq!(checks_at_once(0, None), 1);
+        assert_eq!(checks_at_once(8, Some(GIB), PEAK_MIB), 1);
+        assert_eq!(checks_at_once(8, Some(0), PEAK_MIB), 1);
+        assert_eq!(checks_at_once(0, None, PEAK_MIB), 1);
+    }
+
+    #[test]
+    fn macos_counts_each_check_twice() {
+        const GIB: u64 = 1 << 30;
+        assert_eq!(
+            per_check_mib(),
+            if cfg!(target_os = "macos") {
+                2 * PEAK_MIB
+            } else {
+                PEAK_MIB
+            }
+        );
+        // CI 里 7 GiB 的 macOS 虚拟机一次只做一份；16 GiB 的能做三份
+        assert_eq!(checks_at_once(3, Some(7 * GIB), 2 * PEAK_MIB), 1);
+        assert_eq!(checks_at_once(8, Some(16 * GIB), 2 * PEAK_MIB), 3);
     }
 
     #[test]
