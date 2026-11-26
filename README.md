@@ -8,7 +8,7 @@ Pikna 的灵感来自 Windows 上的免费看图软件 Vieas：窗口小、启�
 
 ## 目标
 
-- **小**（尽量控制，但功能优先）：一个可执行文件，Windows 版现在 9.97 MiB；Linux 的天生更大（栈展开信息与重定位表更占地方，又带了 X11 与 Wayland 两套窗口后端），现在是 12.2 MiB；macOS（Apple 芯片）最小，是 7.68 MiB（HEIF 与 AVIF 走系统自带的 ImageIO，也没有两套窗口后端）。最初定的 4 MiB 上限后来放宽了：设计师与图形工作者要用的格式（矢量图、PDF、OpenEXR 之类）值得多花体积——SVG 约 +1.7 MiB，PDF 与 AI 约 +3.6 MiB（这是在完整版里关掉它量出的差；两者共用一部分代码，只带 SVG 的话它约 +2.2 MiB），OpenEXR 约 +0.5 MiB，DDS 的 BC6H 约 +9 KB，EPS 的预览约 +5.5 KB，设计软件工程文件（Clip Studio、Krita 之类）的预览约 +30 KB（Windows）。CI 里的体积门不是目标而是绊线（Windows 11 MiB、Linux 13 MiB、macOS 9 MiB），超出就失败，逼着每一次增长都是有意识的决定；重量级的解码器各是一个可选的 Cargo 特性，`tools/size-matrix.ps1` 量得出每个值多少。
+- **小**（尽量控制，但功能优先）：一个可执行文件，Windows 版现在 9.99 MiB；Linux 的天生更大（栈展开信息与重定位表更占地方，又带了 X11 与 Wayland 两套窗口后端），现在是 12.2 MiB；macOS（Apple 芯片）最小，是 7.68 MiB（HEIF 与 AVIF 走系统自带的 ImageIO，也没有两套窗口后端）。最初定的 4 MiB 上限后来放宽了：设计师与图形工作者要用的格式（矢量图、PDF、OpenEXR 之类）值得多花体积——SVG 约 +1.7 MiB，PDF 与 AI 约 +3.6 MiB（这是在完整版里关掉它量出的差；两者共用一部分代码，只带 SVG 的话它约 +2.2 MiB），OpenEXR 约 +0.5 MiB，DDS 的 BC6H 约 +9 KB，EPS 的预览约 +5.5 KB，设计软件工程文件（Clip Studio、Krita 之类）的预览约 +30 KB，EMF/WMF 图元文件约 +22 KB（Windows；它借系统自带的 GDI+ 画，所以几乎不占体积）。CI 里的体积门不是目标而是绊线（Windows 11 MiB、Linux 13 MiB、macOS 9 MiB），超出就失败，逼着每一次增长都是有意识的决定；重量级的解码器各是一个可选的 Cargo 特性，`tools/size-matrix.ps1` 量得出每个值多少。
 - **快**：解码全在后台线程，翻页时先留着旧图、新图好了再换；相邻的图提前解码；缩放、滤镜这类像素热循环单独按速度优化。
 - **灵活**：每个按键、鼠标动作、滚轮都能重新绑定，还有 8 个外部工具槽；设置有窗口、命令行、配置文件三条路，改的是同一份文件。
 - **强**：格式多、能编辑、能无损保存 JPEG、能批量转换。
@@ -16,7 +16,7 @@ Pikna 的灵感来自 Windows 上的免费看图软件 Vieas：窗口小、启�
 ## 现在能做什么
 
 - **看图**：滚轮缩放（以指针为中心）、拖动、适应窗口、全屏、幻灯片、动画的暂停与逐帧（多页的 TIFF、PDF 按页翻）、导航小窗、窗口置顶、多显示器。窗口没有标题栏，工具栏平时不显示，指针碰到顶边才出来。
-- **格式**：PNG（含 APNG）、JPEG、GIF、WebP、BMP/ICO/CUR/ANI/ICNS/TGA/PNM/QOI、TIFF（含调色板与多页）、JPEG XL、JPEG 2000、SVG/SVGZ 矢量图与 PDF（含 PDF 兼容的 Illustrator AI 文件）都渲染成位图再显示、EPS 与设计软件的工程文件（OpenRaster、Krita、Procreate、Sketch、Adobe XD、Figma、CorelDRAW、Affinity、Paint.NET、Clip Studio、InDesign，都只显示文件里存好的预览图）、Photoshop 的 PSD/PSB（读合成图）、Radiance HDR 与 PFM、OpenEXR、DDS 贴图、PCX/SGI/Sun Raster/XBM/XPM/WBMP 这些老格式、三十多种相机原片、HEIC/AVIF（走系统的解码器）、JPEG XR（仅 Windows）。带 ICC 配置文件的图统一换算到 sRGB 再显示。
+- **格式**：PNG（含 APNG）、JPEG、GIF、WebP、BMP/ICO/CUR/ANI/ICNS/TGA/PNM/QOI、TIFF（含调色板与多页）、JPEG XL、JPEG 2000、SVG/SVGZ 矢量图、PDF（含 PDF 兼容的 Illustrator AI 文件）与 EMF/WMF 图元文件（含压缩的 EMZ、WMZ；借系统自带的 GDI+ 画，仅 Windows）都渲染成位图再显示、EPS 与设计软件的工程文件（OpenRaster、Krita、Procreate、Sketch、Adobe XD、Figma、CorelDRAW、Affinity、Paint.NET、Clip Studio、InDesign，都只显示文件里存好的预览图）、Photoshop 的 PSD/PSB（读合成图）、Radiance HDR 与 PFM、OpenEXR、DDS 贴图、PCX/SGI/Sun Raster/XBM/XPM/WBMP 这些老格式、三十多种相机原片、HEIC/AVIF（走系统的解码器）、JPEG XR（仅 Windows）。带 ICC 配置文件的图统一换算到 sRGB 再显示。
 - **压缩包**：直接打开 ZIP/CBZ、RAR/CBR、7z/CB7、TAR（含 gzip 与 xz 压缩的），里面的图像和文件夹里的一样翻页、预读。
 - **详细信息**：EXIF、XMP、IPTC、厂商 MakerNote（Canon、Nikon、Fujifilm、Panasonic、Sony、Olympus）、GPS、PNG 文字块与 JPEG 注释、RGB 直方图与颜色数。
 - **编辑**：旋转（含任意角度）、翻转、裁剪、缩放、扩展画布、色彩校正、模糊、锐化、降噪、柔焦、油画、扩散、马赛克、色调分离、颜色滤镜、替换颜色、黑白、棕褐色、反色、均衡化、浮雕、提取边缘；带撤销与重做，调参数时实时预览。
@@ -52,7 +52,7 @@ cargo build --release
 
 成品在 `target/release/`。Linux 不需要安装任何开发包：窗口系统与键盘的库是运行时才加载的。Windows 上 CI 与体积门槛用的是 GNU 工具链（`x86_64-pc-windows-gnu`，需要 MinGW-w64 的 `gcc` 与 `windres`），成品只依赖系统自带的 DLL；MSVC 工具链没有验证过。
 
-按特性可以裁掉不需要的格式，默认全开：`gif`、`webp`、`legacy`（BMP/ICO/CUR/ANI/ICNS/TGA/PNM/QOI）、`tiff`、`jxl`、`psd`、`hdr`（HDR 与 PFM）、`dds`、`jp2`（JPEG 2000）、`svg`（SVG；`svg-text` 再加上里面的文字）、`pdf`（PDF 与 AI）、`eps`（EPS 的预览图，依赖 `tiff`）、`projects`（设计软件工程文件的预览图，依赖 `legacy`）、`exr`（OpenEXR）、`retro`（PCX/SGI/Sun Raster/XBM/XPM/WBMP）、`raw`、`rar`、`sevenz`。
+按特性可以裁掉不需要的格式，默认全开：`gif`、`webp`、`legacy`（BMP/ICO/CUR/ANI/ICNS/TGA/PNM/QOI）、`tiff`、`jxl`、`psd`、`hdr`（HDR 与 PFM）、`dds`、`jp2`（JPEG 2000）、`svg`（SVG；`svg-text` 再加上里面的文字）、`pdf`（PDF 与 AI）、`eps`（EPS 的预览图，依赖 `tiff`）、`metafile`（EMF/WMF/EMZ/WMZ，只在 Windows 上起作用）、`projects`（设计软件工程文件的预览图，依赖 `legacy`）、`exr`（OpenEXR）、`retro`（PCX/SGI/Sun Raster/XBM/XPM/WBMP）、`raw`、`rar`、`sevenz`。
 
 运行时的系统依赖：
 
@@ -77,7 +77,7 @@ cargo build --release
 - **自动化测试**：近两千个，Windows、Linux、macOS 三平台的 CI 每次推送都跑；另外有格式检查、静态检查（`clippy -D warnings`，含关掉全部可选特性的组合）、体积门、成品的冒烟测试（能启动、图标与版本信息在、登记与撤销在真实的注册表里来回一趟）、第三方许可证白名单检查。
 - **模糊测试**：自带一个确定性的变异引擎（截断、翻位、拼接、插入格式关键字……），对每个解码器、压缩包读取器、无损 JPEG 读写器、EXIF/XMP/IPTC/MakerNote 解析器、配置文件、命令行与通配符、剪贴板数据都跑过，要求坏数据只返回错误：不 panic、不卡住、不吃掉不成比例的内存。它挖出并已修掉的有：详细信息面板文字里混进控制字符；WebP 元数据块头被改成 4 GiB，解码库就照着申请 4 GiB；JPEG 头里的尺寸造假（三个字节的损坏就让一份几十 KB 的文件占到 1.2 GiB）；通配符匹配的一个判断错误；改配置时自检的平方级慢路径；命令行转换缺少内存检查。用法与环境变量见 [`crates/pikna/src/fuzz.rs`](crates/pikna/src/fuzz.rs) 的开头。
 - **内存**：打开、编辑、保存、转换每一步动手之前先估算要多少内存，和机器眼下可用的比，不够就如实说“内存不足”，而不是让进程被系统结束、连没保存的修改一起丢（Windows 与 Linux；macOS 读不到可用内存，没有这道检查）。
-- **隔离**：解码库在坏数据上偶尔会 panic，每个把文件交给解码器的工作线程都有兜底，坏图只影响这一个文件，预读时遇到坏图也一样。SVG 与 PDF 这类“要执行的描述”兜不住（几十 KB 的文件就能让渲染库递归到栈溢出、吃掉几十 GB 内存、算上几分钟），所以它们在 Pikna 自己的另一个进程里渲染：那个进程有内存上限与时限，出了事只是它没了，主进程收到一句原因，翻到别的图时没画完的也当场放弃；不读它们引用的任何外部文件，不执行脚本，内嵌的图片先量尺寸再解码。
+- **隔离**：解码库在坏数据上偶尔会 panic，每个把文件交给解码器的工作线程都有兜底，坏图只影响这一个文件，预读时遇到坏图也一样。SVG、PDF 与图元文件这类“要执行的描述”兜不住（几十 KB 的文件就能让渲染库递归到栈溢出、吃掉几十 GB 内存、算上几分钟；图元文件交给系统的 GDI+ 重放，系统的解析代码同样不该和界面同生共死），所以它们在 Pikna 自己的另一个进程里渲染：那个进程有内存上限与时限，出了事只是它没了，主进程收到一句原因，翻到别的图时没画完的也当场放弃；不读它们引用的任何外部文件，不执行脚本，内嵌的图片先量尺寸再解码；图元文件在交给系统之前，每条记录都先过一遍，只放行画图与改画图状态的，会读外部文件（色彩配置文件、嵌着的图元文件）、碰打印机与 OpenGL 的一概丢掉。
 - **文档**：使用说明里的命令表、命令行帮助和设置表由程序生成，测试核对；程序改了、文档没跟着改，测试会失败。
 
 ## 已知的限制
@@ -85,7 +85,7 @@ cargo build --release
 - **Windows 的终端与脚本**：发布版是图形程序（不然从资源管理器打开会闪一下黑窗口），cmd 与 PowerShell 不会等它做完。在脚本里调用 `pikna convert` 要等结果的话，PowerShell 里接管道（`| Out-Host`）或用 `Start-Process -Wait -PassThru`，cmd 里用 `start /wait`；用法见使用说明。可行的改进是另附一个很小的控制台程序专门当命令行入口，还没有做。
 - **固实压缩包**：7z 与 RAR 常常是固实的，看靠后的一张得从头解压，几百 MiB 的包可能要等几十秒（界面不会卡住）。
 - **大小上限**：单张图最多约 2.7 亿像素；能编辑的最多约 1.2 亿像素、边长不超过 32768；无损 JPEG 变换最多 8000 万像素。
-- **格式**：带密码的压缩包、bzip2 与 zstd 压缩的 TAR 不支持；GIF 是唯一能保存多帧动画的格式；WebP 只能保存无损的。SVG 渲染成位图后再显示（长边 2048 到 4096 像素），缩放时放大的是这张位图，不会按新的比例重新渲染，也不执行脚本与动画；PDF 与 AI 一次渲染一页（按页翻，批量转换与命令行只转第一页），设了打开密码的打不开，没嵌入文件的字体换成自带的替代字体（里面没有汉字，那些字画不出来，信息条会说明）；没有 PostScript 解释器，所以 EPS 与 PostScript 型的 AI 只能显示文件里事先存好的预览图（位图，放大会糊），没带预览的（Inkscape、LaTeX 导出的多半如此）打不开；设计软件的工程文件同样只取文件里存好的预览图，看不到图层：有的只是缩略图（放大会糊，信息条会说明），InDesign 的文件要在首选项里勾了“总是存储文档预览图像”才带预览，老式的二进制 Figma 文件没有预览；GIMP 的 XCF、SAI、PSP 这类要合成图层才看得到的格式没有做；CAD 图纸没有做。
+- **格式**：带密码的压缩包、bzip2 与 zstd 压缩的 TAR 不支持；GIF 是唯一能保存多帧动画的格式；WebP 只能保存无损的。SVG 渲染成位图后再显示（长边 2048 到 4096 像素），缩放时放大的是这张位图，不会按新的比例重新渲染，也不执行脚本与动画；PDF 与 AI 一次渲染一页（按页翻，批量转换与命令行只转第一页），设了打开密码的打不开，没嵌入文件的字体换成自带的替代字体（里面没有汉字，那些字画不出来，信息条会说明）；没有 PostScript 解释器，所以 EPS 与 PostScript 型的 AI 只能显示文件里事先存好的预览图（位图，放大会糊），没带预览的（Inkscape、LaTeX 导出的多半如此）打不开；EMF/WMF 图元文件靠 Windows 的 GDI 与 GDI+ 才画得准，所以只有 Windows 打得开（别的系统认得出文件，会明说画不了），底色是不透明的白色（图元文件没有透明底的概念），EPS 里的 WMF 预览同理；设计软件的工程文件同样只取文件里存好的预览图，看不到图层：有的只是缩略图（放大会糊，信息条会说明），InDesign 的文件要在首选项里勾了“总是存储文档预览图像”才带预览，老式的二进制 Figma 文件没有预览；GIMP 的 XCF、SAI、PSP 这类要合成图层才看得到的格式没有做；CAD 图纸没有做。
 - **读得出但有取舍的格式**：PSD 只读文件末尾那张合成图、不碰图层，Photoshop 没勾“最大兼容”的文件只能显示它存的缩略图（很小，信息条会说明）；HDR、PFM、OpenEXR 与浮点的 DDS（含 BC6H）要把亮度压缩进屏幕范围才能显示，看到的不是原始数值；OpenEXR 一个文件里有很多层与通道时只显示“看起来是图”的那一组（信息条会说明），深度（deep）图像不支持；JPEG 2000 比别的格式慢得多（本机实测发布版：1500×1000 的无损图约 0.7 秒，6000×4000 的有损图约 4.5 秒），只取第一张图；多页 TIFF 一次全部载入，合计超过约 512 MiB 就只载入前面一部分，批量转换与命令行只转第一页。
 - **不做的事**：图库与相册管理、AI 修图、内置播放器。它们会把“小而专”变成“大而全”。
 

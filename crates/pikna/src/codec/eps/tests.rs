@@ -6,6 +6,8 @@ use crate::codec::{decode_hint, sniff, Kind};
 const DEFLATE_TIFF: &[u8] = include_bytes!("../../../tests/fixtures/deflate.tif");
 const GRADIENT_JPEG: &[u8] = include_bytes!("../../../tests/fixtures/gradient.jpg");
 const THUMB_JPEG: &[u8] = include_bytes!("../../../tests/fixtures/thumb.jpg");
+#[cfg(feature = "metafile")]
+const QUAD_WMF: &[u8] = include_bytes!("../../../tests/fixtures/quad.wmf");
 
 /// 没有预览的 PostScript 正文。
 const PLAIN: &[u8] = b"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 16 8\n%%EndComments\n\
@@ -160,6 +162,63 @@ fn a_metafile_only_preview_is_explained() {
     )));
     assert!(message.contains("WMF"), "{message}");
     assert!(message.contains("Ghostscript"), "{message}");
+}
+
+/// 图元文件预览（Windows 才画得了）：画出来是 2:1 的四象限图。
+#[cfg(all(windows, feature = "metafile"))]
+fn assert_wmf_preview(d: &Decoded) {
+    assert_eq!(d.format, "EPS");
+    assert!(
+        d.note.as_deref().unwrap().contains("图元文件"),
+        "{:?}",
+        d.note
+    );
+    assert_eq!(d.frames.len(), 1);
+    let bmp = &d.frames[0].bmp;
+    assert_eq!(bmp.w, 2048);
+    assert!(bmp.h.abs_diff(1024) <= 1, "{}×{}", bmp.w, bmp.h);
+    crate::codec::metafile::samples::assert_picture(bmp, OPAQUE, 1);
+}
+
+#[cfg(all(windows, feature = "metafile"))]
+#[test]
+fn a_wmf_preview_in_the_dos_header_is_drawn() {
+    assert_wmf_preview(&decode(&dos(PLAIN, QUAD_WMF, &[])).unwrap());
+}
+
+#[cfg(all(windows, feature = "metafile"))]
+#[test]
+fn a_wmf_preview_beats_the_epsi_one_and_loses_to_the_tiff_one() {
+    let epsi = epsi_file(8, 2, 1, &["FF", "00"]);
+    assert_wmf_preview(&decode(&dos(&epsi, QUAD_WMF, &[])).unwrap());
+    let d = decode(&dos(&epsi, QUAD_WMF, DEFLATE_TIFF)).unwrap();
+    assert_eq!((d.frames[0].bmp.w, d.frames[0].bmp.h), (16, 8));
+}
+
+#[cfg(all(windows, feature = "metafile"))]
+#[test]
+fn a_broken_tiff_preview_falls_back_to_the_wmf_one() {
+    let file = dos(PLAIN, QUAD_WMF, b"II*\0 this is not a tiff at all");
+    assert_wmf_preview(&decode(&file).unwrap());
+}
+
+#[cfg(all(not(windows), feature = "metafile"))]
+#[test]
+fn a_wmf_preview_is_explained_when_this_system_cannot_draw_it() {
+    let message = why(decode(&dos(PLAIN, QUAD_WMF, &[])));
+    assert!(message.contains("WMF"), "{message}");
+    assert!(message.contains("Windows"), "{message}");
+    assert!(message.contains("Ghostscript"), "{message}");
+}
+
+#[test]
+fn a_wmf_segment_that_points_outside_the_file_does_not_spoil_the_other_previews() {
+    let epsi = epsi_file(8, 2, 1, &["FF", "00"]);
+    let mut file = dos(&epsi, &[0xD7, 0xCD, 0xC6, 0x9A, 0, 0, 0, 0], &[]);
+    // WMF 段的位置记到了文件外面
+    file[12..16].copy_from_slice(&u32::MAX.to_le_bytes());
+    let d = decode(&file).unwrap();
+    assert_eq!((d.frames[0].bmp.w, d.frames[0].bmp.h), (8, 2));
 }
 
 #[test]

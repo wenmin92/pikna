@@ -287,6 +287,21 @@ pub const FAMILIES: &[Family] = &[
         exts: &["svg", "svgz"],
         mimes: &["image/svg+xml", "image/svg+xml-compressed"],
     },
+    // 只有 Windows 打得开（借系统的 GDI+），别的系统上这一类不会登记
+    Family {
+        id: "emf",
+        label: "Windows 图元文件",
+        exts: &["emf", "wmf", "emz", "wmz"],
+        mimes: &[
+            "image/emf",
+            "image/x-emf",
+            "image/wmf",
+            "image/x-wmf",
+            "image/x-emz",
+            "image/x-wmz",
+            "application/x-msmetafile",
+        ],
+    },
     Family {
         id: "pdf",
         label: "PDF 文档",

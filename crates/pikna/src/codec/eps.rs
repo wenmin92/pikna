@@ -5,7 +5,8 @@
 //!
 //! - **DOS 二进制头**（魔数 `C5 D0 D3 C6`）：头里记着 PostScript 段、Windows 图元文件（WMF）与 TIFF
 //!   各自的位置和长度。TIFF 预览整个接在后面，交给 TIFF 解码器。Windows 上的 Illustrator、Photoshop、
-//!   InDesign、CorelDRAW 存 EPS 时选了“TIFF 预览”就是这样。WMF 是矢量的元文件，不解，会说明原因；
+//!   InDesign、CorelDRAW 存 EPS 时选了“TIFF 预览”就是这样。WMF 预览（选了“Windows 图元文件预览”的）
+//!   交给图元文件解码器（见 [`super::metafile`]，只有 Windows 画得了，别的系统会说明原因）；两种都有时先用 TIFF；
 //! - **EPSI**：PostScript 注释 `%%BeginPreview: 宽 高 位深 行数` 与 `%%EndPreview` 之间，每行以 `%` 开头的
 //!   十六进制位图。规范写的是“0 是白、1 是黑”（位深大于 1 时 0 是白、最大值是黑），Ghostscript 的
 //!   `ps2epsi.ps`（位深 8 的灰度）与 netpbm 的 `pbmtoepsi.c`（位深 1）写出来的都是这样；
@@ -24,6 +25,8 @@ mod tests;
 
 use pikna_raster::Bitmap;
 
+#[cfg(feature = "metafile")]
+use super::metafile;
 use super::preview::{adopt, find, xmp_thumbnail};
 use super::{check_size, tiff, Decoded, Error};
 
@@ -36,6 +39,9 @@ const DOS_HEADER: usize = 30;
 const PREVIEW_WITHIN: usize = 1 << 20;
 const BEGIN_PREVIEW: &[u8] = b"%%BeginPreview:";
 const PREVIEW_NOTE: &str = "显示的是文件里存的预览图，不是 EPS 本身的矢量图，没有那么精细";
+#[cfg(feature = "metafile")]
+const METAFILE_NOTE: &str =
+    "显示的是文件里存的预览（Windows 图元文件），不是 EPS 本身画的，可能与实际有出入";
 
 /// 数据像不像 EPS：DOS 二进制头，或者 PostScript 的 `%!PS` 开头。
 pub fn is_eps(data: &[u8]) -> bool {
@@ -49,7 +55,7 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
         Sections {
             postscript: data,
             tiff: None,
-            metafile: false,
+            metafile: None,
         }
     };
     let mut tiff_trouble = None;
@@ -59,19 +65,27 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
             Err(why) => tiff_trouble = Some(why),
         }
     }
+    // 图元文件预览是矢量的，画得出来的话比 EPSI 的小位图好
+    let mut metafile_trouble = None;
+    if let Some(metafile) = sections.metafile {
+        match metafile_preview(metafile) {
+            Ok(decoded) => return Ok(decoded),
+            Err(why) => metafile_trouble = Some(why),
+        }
+    }
     if let Some(decoded) = epsi(sections.postscript)? {
         return Ok(decoded);
     }
     if let Some(decoded) = xmp_thumbnail(data, FORMAT) {
         return Ok(decoded);
     }
-    Err(Error::Failed(match (tiff_trouble, sections.metafile) {
+    Err(Error::Failed(match (tiff_trouble, metafile_trouble) {
         (Some(why), _) => format!("{FORMAT}: 文件里的 TIFF 预览打不开（{why}）"),
-        (None, true) => format!(
-            "{FORMAT}: 文件里的预览是 Windows 图元文件（WMF），打不开；\
+        (None, Some(why)) => format!(
+            "{FORMAT}: 文件里的预览是 Windows 图元文件（WMF），没能画出来（{why}）；\
              EPS 本身是 PostScript 程序，这里没有解释器，画不了。可以先用 Ghostscript 之类转成 PNG 或 PDF"
         ),
-        (None, false) => format!(
+        (None, None) => format!(
             "{FORMAT}: 文件里没有预览图。EPS 是 PostScript 程序，这里没有解释器，画不了，只能显示事先存好的预览\
              （Inkscape、LaTeX、matplotlib 导出的 EPS 多半没有）。可以先用 Ghostscript 之类转成 PNG 或 PDF"
         ),
@@ -86,8 +100,8 @@ fn corrupt(what: &str) -> Error {
 struct Sections<'a> {
     postscript: &'a [u8],
     tiff: Option<&'a [u8]>,
-    /// 有 Windows 图元文件形式的预览（没有 TIFF 的话，只能告诉用户这一点）。
-    metafile: bool,
+    /// Windows 图元文件形式的预览。
+    metafile: Option<&'a [u8]>,
 }
 
 /// 头里的一个小端 u32。
@@ -120,7 +134,8 @@ fn dos_sections(data: &[u8]) -> Result<Sections<'_>, Error> {
     Ok(Sections {
         postscript,
         tiff: part(data, 20)?,
-        metafile: word(data, 16).is_some_and(|len| len > 0),
+        // 这一段记错了不至于让整个文件打不开：别的预览还可能在
+        metafile: part(data, 12).ok().flatten(),
     })
 }
 
@@ -132,6 +147,27 @@ fn tiff_preview(tiff_data: &[u8]) -> Result<Decoded, String> {
         Err(Error::Failed(why)) => Err(why),
         Err(Error::Unrecognized) => Err("不是有效的 TIFF".into()),
     }
+}
+
+/// DOS 头里的图元文件预览。出错时返回原因（已带图元文件解码器的前缀）。
+#[cfg(feature = "metafile")]
+fn metafile_preview(data: &[u8]) -> Result<Decoded, String> {
+    match metafile::decode(data) {
+        Ok(decoded) => {
+            let note = match decoded.note.as_deref() {
+                Some(inner) => format!("{METAFILE_NOTE}；{inner}"),
+                None => METAFILE_NOTE.into(),
+            };
+            Ok(adopt(decoded, FORMAT, &note))
+        }
+        Err(Error::Failed(why)) => Err(why),
+        Err(Error::Unrecognized) => Err("不是有效的 WMF".into()),
+    }
+}
+
+#[cfg(not(feature = "metafile"))]
+fn metafile_preview(_: &[u8]) -> Result<Decoded, String> {
+    Err("这个构建没有图元文件的支持".into())
 }
 
 fn hex_value(c: u8) -> Option<u8> {

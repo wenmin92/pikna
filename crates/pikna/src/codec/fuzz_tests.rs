@@ -27,8 +27,19 @@ fn manifest(path: &str) -> std::path::PathBuf {
 }
 
 /// `tests/fixtures/` 里的全部样本：新放进去的文件自动加入（子目录里的是配置文件，不是图，不算）。
+/// 图元文件除外：它们最终交给系统的绘图代码，不在本进程里做，另有一套（见 `metafile_fuzz`）。
 fn fixtures() -> Vec<Sample> {
-    fuzz::files_in(&manifest("tests/fixtures"), |_| true)
+    fuzz::files_in(&manifest("tests/fixtures"), |name| !is_metafile(name))
+}
+
+#[cfg(feature = "metafile")]
+fn is_metafile(name: &str) -> bool {
+    super::metafile::samples::is_metafile_name(name)
+}
+
+#[cfg(not(feature = "metafile"))]
+fn is_metafile(_: &str) -> bool {
+    false
 }
 
 /// 每个像素颜色都不同的不透明图。
@@ -949,6 +960,130 @@ fn eps_survives_dictionary_mutation() {
     fuzz::campaign_with_words(&samples, 1, EPS_WORDS, &check);
 }
 
+/// 图元文件的模糊测试分两段：
+/// - 交给系统之前的那一步（解压、认格式、筛）是纯数据处理，样本全量地跑，在本进程里做；
+/// - 系统自己画的那一步（GDI+）放进子进程：系统的解析器遇到坏数据可能直接崩，崩在本进程里整个测试就没了。
+///   每次要起一个进程，所以抽样地跑；要挖得深就设 `PIKNA_FUZZ_THIN=1`。
+#[cfg(feature = "metafile")]
+mod metafile_fuzz {
+    use super::{fuzz, Sample};
+    use crate::codec::metafile::samples;
+    #[cfg(windows)]
+    use crate::codec::{
+        isolated::{self, Failure, Limits},
+        metafile::JOB,
+    };
+    #[cfg(windows)]
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    #[cfg(windows)]
+    use std::time::Duration;
+
+    /// EMF、EMF+、WMF 与 gzip 的词汇：记录类型、标志与边界数、EMF+ 的记录与嵌着图元文件的图像头。
+    const WORDS: &[&[u8]] = &[
+        b" EMF",
+        b"EMF+",
+        b"GDIC",
+        b"\x01\0\0\0",
+        b"\x0E\0\0\0\x14\0\0\0",
+        b"\x25\0\0\0",
+        b"\x46\0\0\0",
+        b"\x62\0\0\0",
+        b"\x63\0\0\0",
+        b"\x6A\0\0\0",
+        b"\x70\0\0\0",
+        b"\x08\x40",
+        b"\x03\x40",
+        b"\x04\x40",
+        b"\x01\x40",
+        b"\x1A\x40",
+        b"\x02\x10\xC0\xDB\x02\0\0\0",
+        b"\x01\x10\xC0\xDB\x02\0\0\0",
+        b"\x02\x10\xC0\xDB",
+        b"\x02\0\0\0",
+        b"\0\0\0\0",
+        b"\xFF\xFF\xFF\xFF",
+        b"\xFF\xFF\xFF\x7F",
+        b"\0\0\0\x80",
+        b"\x08\0\0\0",
+        b"\x0C\0\0\0",
+        b"\xD7\xCD\xC6\x9A",
+        b"\x01\0\x09\0\0\x03",
+        b"\x0C\x02",
+        b"\x0B\x02",
+        b"\x26\x06",
+        b"\x03\0\0\0\0\0",
+        b"\x1F\x8B\x08\0",
+    ];
+
+    #[test]
+    fn metafile_front_end_survives_dictionary_mutation() {
+        let samples = samples::files();
+        assert!(samples.len() >= 10, "图元文件样本太少：{}", samples.len());
+        let check = |_: &Sample, data: &[u8]| samples::check_front_end(data);
+        fuzz::campaign_with_words(&samples, 1, WORDS, &check);
+    }
+
+    /// 子进程崩了（系统的解析器出了岔子）不算测试失败：那正是把它放在子进程里的缘故，用户看到的只是一条错误。
+    /// 但要让人知道，并把触发的数据留下，好回头看筛子还能怎么收紧。
+    #[cfg(windows)]
+    static CRASHES: AtomicUsize = AtomicUsize::new(0);
+
+    #[cfg(windows)]
+    fn check_in_child(sample: &Sample, data: &[u8]) -> Result<(), String> {
+        // 前面的筛不过的，不用起进程
+        samples::check_front_end(data)?;
+        let limits = Limits {
+            memory: 1 << 30,
+            timeout: Duration::from_secs(10),
+        };
+        match isolated::run_with(JOB, 0, data, &limits) {
+            Ok(rendered) => {
+                let (w, h) = (rendered.width, rendered.height);
+                if w == 0 || h == 0 || w.max(h) > 4096 || rendered.rgba.len() != w * h * 4 {
+                    return Err(format!(
+                        "画出来的尺寸 {w}×{h} 与像素数 {} 对不上",
+                        rendered.rgba.len()
+                    ));
+                }
+                if rendered.rgba.chunks_exact(4).any(|p| p[3] != 255) {
+                    return Err("画出来的图有透明的像素".into());
+                }
+                Ok(())
+            }
+            Err(Failure::Failed(why)) => {
+                if why.contains("意外结束") && CRASHES.fetch_add(1, Ordering::Relaxed) < 20 {
+                    let path = std::env::temp_dir().join(format!(
+                        "pikna-metafile-crash-{}.bin",
+                        CRASHES.load(Ordering::Relaxed)
+                    ));
+                    let saved = std::fs::write(&path, data).is_ok();
+                    eprintln!(
+                        "图元文件：{}：渲染进程{why}{}",
+                        sample.name,
+                        if saved {
+                            format!("；数据存在 {}", path.display())
+                        } else {
+                            String::new()
+                        }
+                    );
+                }
+                Ok(())
+            }
+            Err(Failure::NoHelper(why)) => Err(format!("没能拉起渲染进程：{why}")),
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn metafile_drawing_in_a_child_process_survives_mutation() {
+        let samples = samples::files();
+        fuzz::campaign_with_words(&samples, 40, WORDS, &check_in_child);
+        let crashes = CRASHES.load(Ordering::Relaxed);
+        if crashes > 0 {
+            eprintln!("图元文件：共有 {crashes} 份数据让渲染进程崩了（都被隔离住了）");
+        }
+    }
+}
 #[test]
 fn generated_samples_are_valid_to_begin_with() {
     for sample in generated() {

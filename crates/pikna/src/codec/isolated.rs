@@ -1,6 +1,6 @@
 //! 把有风险的渲染放到另一个进程里做。
 //!
-//! SVG、PDF 这样的格式给的不是像素，而是一份要“执行”的描述。几十 KB 的文件就能让渲染库递归到
+//! SVG、PDF、图元文件这样的格式给的不是像素，而是一份要“执行”的描述。几十 KB 的文件就能让渲染库递归到
 //! 栈溢出（整个进程直接倒下，`catch_unwind` 兜不住）、申请几十 GB 内存、一算就是几分钟；
 //! 这些不是渲染库的缺陷，是格式本身允许的写法。所以这类格式不在主进程里渲染，而是交给
 //! 本程序自己的另一个实例：
@@ -67,6 +67,8 @@ fn find(job: &str) -> Option<Job> {
         super::svg::JOB => Some(super::svg::job),
         #[cfg(feature = "pdf")]
         super::pdf::JOB => Some(super::pdf::job),
+        #[cfg(feature = "metafile")]
+        super::metafile::JOB => Some(super::metafile::job),
         _ => None,
     }
 }

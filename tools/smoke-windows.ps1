@@ -148,6 +148,28 @@ try {
     Check ($cut.Code -ne 0 -and (($cut.Out + $cut.Err) -match 'Clip Studio')) "a truncated Clip Studio file is refused with a reason (exit $($cut.Code))"
     Remove-Item $projPng, $cutClip -ErrorAction SilentlyContinue
 
+    # 1g. Windows metafiles are drawn by the system's GDI+ in a helper process, on an opaque white ground:
+    #     the (nearly) 2:1 fixtures come out 2048 on the long edge; a header cut short is refused with a reason
+    $emfPng = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-emf.png'
+    foreach ($name in 'quad.emf', 'quad-plus.emf', 'quad.wmf', 'quad.emz') {
+        Remove-Item $emfPng -ErrorAction SilentlyContinue
+        $m = Invoke-Pikna @('convert', (Join-Path $fixtures $name), '-o', $emfPng)
+        Check ($m.Code -eq 0 -and (Test-Path $emfPng)) "convert draws $name (exit $($m.Code))"
+        if (Test-Path $emfPng) {
+            $head = [int[]][IO.File]::ReadAllBytes($emfPng)[0..23]
+            $w = ($head[16] -shl 24) -bor ($head[17] -shl 16) -bor ($head[18] -shl 8) -bor $head[19]
+            $h = ($head[20] -shl 24) -bor ($head[21] -shl 16) -bor ($head[22] -shl 8) -bor $head[23]
+            # the frame System.Drawing wrote is not exactly 2:1 (2048x1022), so a few pixels of slack
+            Check ($w -eq 2048 -and [Math]::Abs($h - 1024) -le 4) "$name came out ${w}x${h} (expected about 2048x1024)"
+        }
+    }
+    Remove-Item $emfPng -ErrorAction SilentlyContinue
+    $cutEmf = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-cut.emf'
+    [IO.File]::WriteAllBytes($cutEmf, [byte[]]([IO.File]::ReadAllBytes((Join-Path $fixtures 'quad.emf'))[0..59]))
+    $cutE = Invoke-Pikna @('convert', $cutEmf, '-o', $emfPng)
+    Check ($cutE.Code -ne 0 -and (($cutE.Out + $cutE.Err) -match 'EMF')) "a truncated EMF is refused with a reason (exit $($cutE.Code))"
+    Remove-Item $emfPng, $cutEmf -ErrorAction SilentlyContinue
+
     # 2. version info, icon, manifest (all embedded by build.rs)
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Exe)
     Check ($info.FileDescription -eq 'pikna - image viewer') "version info: FileDescription = '$($info.FileDescription)'"

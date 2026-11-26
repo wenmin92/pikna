@@ -141,6 +141,14 @@ if [ -f "$fixtures/quad.clip" ]; then
   expect "a truncated Clip Studio file is refused" bash -c "! '$BIN' convert '$tmp/cut.clip' -o '$tmp/cut.png'"
 fi
 
+# 3f. Windows metafiles need the system's GDI+: here they are recognized and refused, and the reason says so
+if [ -f "$fixtures/quad.emf" ]; then
+  expect "an EMF is refused with the reason (needs Windows)" \
+    bash -c "out=\$('$BIN' convert '$fixtures/quad.emf' -o '$tmp/emf.png' 2>&1 || true); [ ! -e '$tmp/emf.png' ] && grep -q Windows <<<\"\$out\""
+else
+  echo "skip  EMF check (no fixture at $fixtures/quad.emf)"
+fi
+
 # 4. the window (only where there is an X server to try it on)
 if command -v Xvfb >/dev/null 2>&1 && command -v xdotool >/dev/null 2>&1 && command -v xprop >/dev/null 2>&1; then
   display=":97"

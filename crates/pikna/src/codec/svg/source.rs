@@ -1,18 +1,17 @@
 //! SVG 的文本：解开 gzip（SVGZ），转成 UTF-8。
 
 use std::borrow::Cow;
-use std::io::Read;
 
-use flate2::read::GzDecoder;
+use super::super::gzip::{self, gunzip};
 
-pub(super) const GZIP: &[u8] = &[0x1F, 0x8B];
+pub(super) const GZIP: &[u8] = gzip::MAGIC;
 /// 解压后的 SVG 文本上限：真实的 SVG 多是几十 KB 到几 MiB，个别地图与插画有几十 MiB。
 pub(super) const MAX_TEXT: u64 = 128 << 20;
 
 /// SVG 的文本：解开 gzip，转成 UTF-8。
 pub(super) fn text_of(data: &[u8]) -> Result<Cow<'_, str>, String> {
     let bytes = if data.starts_with(GZIP) {
-        Cow::Owned(gunzip(data)?)
+        Cow::Owned(gunzip(data, MAX_TEXT)?)
     } else {
         Cow::Borrowed(data)
     };
@@ -26,18 +25,6 @@ pub(super) fn text_of(data: &[u8]) -> Result<Cow<'_, str>, String> {
             Err(e) => other_encoding(e.as_bytes()).map(Cow::Owned),
         },
     }
-}
-
-fn gunzip(data: &[u8]) -> Result<Vec<u8>, String> {
-    let mut plain = Vec::new();
-    GzDecoder::new(data)
-        .take(MAX_TEXT + 1)
-        .read_to_end(&mut plain)
-        .map_err(|e| format!("gzip 解压失败：{e}"))?;
-    if plain.len() as u64 > MAX_TEXT {
-        return Err(format!("解压后超过 {} MiB", MAX_TEXT >> 20));
-    }
-    Ok(plain)
 }
 
 /// 不是 UTF-8 的 SVG：带 BOM 的 UTF-16，或者声明了 Latin-1 / Windows-1252 的老文件（早年的 Illustrator）。

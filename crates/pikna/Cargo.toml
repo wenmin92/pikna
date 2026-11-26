@@ -12,7 +12,7 @@ workspace = true
 # 解码器按格式做成特性开关：默认全开，体积由 tools/size-gate.ps1 盯着（上限见脚本与 CI）。
 # 要最小的成品，就 `--no-default-features` 再挑要的格式。
 [features]
-default = ["gif", "webp", "legacy", "tiff", "jxl", "psd", "hdr", "dds", "jp2", "svg", "svg-text", "pdf", "eps", "projects", "exr", "retro", "raw", "rar", "sevenz"]
+default = ["gif", "webp", "legacy", "tiff", "jxl", "psd", "hdr", "dds", "jp2", "svg", "svg-text", "pdf", "eps", "projects", "exr", "retro", "raw", "metafile", "rar", "sevenz"]
 gif = ["dep:gif"]
 webp = ["dep:image-webp"]
 # BMP / ICO / CUR / TGA / PNM / QOI（交给 image 库），外加自写的 ICNS 与 ANI（无额外依赖）
@@ -36,7 +36,7 @@ rar = ["dep:rar-codec"]
 sevenz = ["dep:lzma-rust2"]
 # JPEG 2000（JP2 / J2K / J2C）：hayro-jpeg2000，纯 Rust、禁用 unsafe、无其他依赖
 jp2 = ["dep:hayro-jpeg2000"]
-# 把有风险的渲染放到另一个进程里做（见 codec/isolated.rs）：SVG 与 PDF 都靠它。
+# 把有风险的渲染放到另一个进程里做（见 codec/isolated.rs）：SVG、PDF 与图元文件都靠它。
 isolated = []
 # SVG / SVGZ 矢量图：resvg（纯 Rust）栅格化。内嵌的位图交给它自带的 PNG / JPEG / GIF / WebP 解码，
 # 这些库我们本来就在用，不额外增加体积。
@@ -45,6 +45,9 @@ svg = ["isolated", "dep:resvg", "dep:imagesize"]
 svg-text = ["svg", "resvg/text", "resvg/system-fonts", "resvg/memmap-fonts"]
 # PDF 与 PDF 兼容的 Illustrator（.ai）文件：hayro（纯 Rust）栅格化，一次一页。
 pdf = ["isolated", "dep:hayro"]
+# Windows 图元文件（EMF / EMF+ / WMF，以及压缩的 EMZ / WMZ）：交给系统自带的 GDI 与 GDI+ 画（运行时才加载 gdiplus.dll），
+# 所以只有 Windows 上打得开；别的系统上这个特性只剩文件头的识别与说明（自写，无额外依赖）。
+metafile = ["isolated"]
 # EPS（及 PostScript 型的老 .ai）：没有 PostScript 解释器，只取文件里存好的预览——DOS 头里的 TIFF（要 tiff 特性）、
 # EPSI 的十六进制位图、Adobe 软件写进 XMP 的缩略图（自写，无额外依赖）。
 eps = ["tiff"]
@@ -129,12 +132,14 @@ windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Graphics_Gdi",
+    "Win32_Graphics_GdiPlus",
     "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_Console",
     "Win32_System_DataExchange",
     "Win32_System_Diagnostics_Debug",
     "Win32_System_JobObjects",
+    "Win32_System_LibraryLoader",
     "Win32_System_Memory",
     "Win32_System_Registry",
     "Win32_System_SystemInformation",
