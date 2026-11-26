@@ -18,13 +18,13 @@ Set-Location (Join-Path $PSScriptRoot "..")
 
 # Name, features to turn on over --no-default-features. "default" rows use the default feature set instead
 # (Minus lists the features to drop from it).
-$singles = "gif", "webp", "legacy", "tiff", "jxl", "psd", "hdr", "dds", "jp2", "svg", "svg-text", "pdf", "eps", "projects", "exr", "retro", "raw", "metafile", "rar", "sevenz"
-$defaults = "gif,webp,legacy,tiff,jxl,psd,hdr,dds,jp2,svg,svg-text,pdf,eps,projects,exr,retro,raw,metafile,rar,sevenz".Split(",")
+$singles = "gif", "webp", "legacy", "tiff", "jxl", "psd", "hdr", "dds", "jp2", "svg", "svg-text", "pdf", "eps", "projects", "exr", "retro", "raw", "metafile", "xcf", "rar", "sevenz"
+$defaults = "gif,webp,legacy,tiff,jxl,psd,hdr,dds,jp2,svg,svg-text,pdf,eps,projects,exr,retro,raw,metafile,xcf,rar,sevenz".Split(",")
 
 $combos = @(@{ Name = "base (png + jpeg)"; Key = "base"; Features = @() })
 foreach ($f in $singles) { $combos += @{ Name = "+ $f"; Key = $f; Features = @($f) } }
 $combos += @{ Name = "all (default)"; Key = "default"; Features = $defaults }
-foreach ($f in "pdf", "eps", "projects", "exr", "metafile", "svg-text", "svg", "jp2", "jxl") {
+foreach ($f in "pdf", "eps", "projects", "exr", "metafile", "xcf", "svg-text", "svg", "jp2", "jxl") {
     $combos += @{ Name = "default minus $f"; Key = "default-minus-$f"; Features = @($defaults | Where-Object { $_ -ne $f -and -not ($f -eq "svg" -and $_ -eq "svg-text") }) }
 }
 

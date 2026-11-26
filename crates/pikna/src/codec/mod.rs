@@ -19,7 +19,7 @@ pub(crate) mod exif;
 mod exr;
 #[cfg(feature = "gif")]
 mod gif;
-#[cfg(any(feature = "svg", feature = "metafile"))]
+#[cfg(any(feature = "svg", feature = "metafile", feature = "xcf"))]
 mod gzip;
 #[cfg(feature = "hdr")]
 mod hdr;
@@ -64,6 +64,8 @@ mod tonemap;
 mod webp;
 #[cfg(windows)]
 mod wic;
+#[cfg(feature = "xcf")]
+mod xcf;
 
 #[cfg(test)]
 mod describe_tests;
@@ -261,6 +263,9 @@ enum Kind {
     /// Windows 图元文件（EMF、WMF，以及压缩的 EMZ、WMZ）：借 Windows 的 GDI+ 画，别的系统只说明画不了。
     #[cfg(feature = "metafile")]
     Metafile,
+    /// GIMP 的 XCF（含压缩的 .xcfgz）：自己把图层合成出来。
+    #[cfg(feature = "xcf")]
+    Xcf,
     /// 设计软件的工程文件（ORA、KRA、Procreate、Sketch、XD、Figma、CorelDRAW、Affinity、Paint.NET、
     /// Clip Studio、InDesign）：只取文件里存好的预览。
     #[cfg(feature = "projects")]
@@ -328,7 +333,7 @@ const PROJECT_EXTS: &[&str] = &[
 /// 某个特性被关掉，对应格式的扩展名就不在里面；HEIF / AVIF 各平台都列（有没有解码器是运行时的事，
 /// 缺什么由打开时的错误提示说明）；Windows 上系统解码器另外带来 JPEG XR 以及全部相机原片格式。
 pub fn image_exts() -> impl Iterator<Item = &'static str> {
-    let groups: [(&[&str], bool); 20] = [
+    let groups: [(&[&str], bool); 21] = [
         // TBI 是淘宝图片：本质是改了后缀的 JPEG，认文件头就能打开，这里只让它进得了文件夹的列表
         (&["png", "apng", "jpg", "jpeg", "jpe", "jfif", "tbi"], true),
         (&["gif"], cfg!(feature = "gif")),
@@ -353,6 +358,7 @@ pub fn image_exts() -> impl Iterator<Item = &'static str> {
             &["emf", "wmf", "emz", "wmz"],
             cfg!(all(windows, feature = "metafile")),
         ),
+        (&["xcf", "xcfgz"], cfg!(feature = "xcf")),
         (PROJECT_EXTS, cfg!(feature = "projects")),
         (RAW_EXTS, cfg!(feature = "raw") || cfg!(windows)),
         (HEIF_EXTS, true),
@@ -538,6 +544,12 @@ fn sniff(data: &[u8], ext: Option<&str>) -> Option<Kind> {
             return Some(Kind::Metafile);
         }
     }
+    #[cfg(feature = "xcf")]
+    {
+        if xcf::is_xcf(data, ext) {
+            return Some(Kind::Xcf);
+        }
+    }
     #[cfg(feature = "projects")]
     {
         if let Some(project) = project::sniff(data, ext) {
@@ -599,6 +611,8 @@ fn decode_hint(data: &[u8], ext: Option<&str>) -> Result<Decoded, Error> {
         Kind::Eps => eps::decode(data),
         #[cfg(feature = "metafile")]
         Kind::Metafile => metafile::decode(data),
+        #[cfg(feature = "xcf")]
+        Kind::Xcf => xcf::decode(data),
         #[cfg(feature = "projects")]
         Kind::Project(project) => project::decode(data, project),
         Kind::System => Err(Error::Unrecognized),

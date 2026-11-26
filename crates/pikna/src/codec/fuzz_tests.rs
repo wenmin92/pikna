@@ -307,10 +307,21 @@ fn generated() -> Vec<Sample> {
     // 设计软件的工程文件：各种 ZIP 型、Affinity、Paint.NET、InDesign、老式 CorelDRAW 与老式 Figma
     #[cfg(feature = "projects")]
     samples.extend(super::project::samples::files());
+    // GIMP 的 XCF：各个版本、精度与压缩，灰度与索引色，图层组、蒙版、浮动选区、滤镜效果、配置文件，以及 gzip 包着的
+    #[cfg(feature = "xcf")]
+    samples.extend(super::xcf::samples::files());
     samples
         .into_iter()
         .map(|(name, data)| Sample::new(name, data))
         .collect()
+}
+
+/// GIMP 自己存的 XCF（`tests/fixtures/xcf/`，在子目录里，不在 `fixtures()` 的范围内）。
+#[cfg(feature = "xcf")]
+fn gimp_files() -> Vec<Sample> {
+    fuzz::files_in(&manifest("tests/fixtures/xcf"), |name| {
+        name.ends_with(".xcf") || name.ends_with(".xcfgz")
+    })
 }
 
 /// 环境变量 `PIKNA_FUZZ_CORPUS` 指着的目录里的真实图片（认得的扩展名）。
@@ -369,6 +380,8 @@ fn check(sample: &Sample, data: &[u8]) -> Result<(), String> {
 fn bundled_samples_survive_mutation() {
     let mut samples = fixtures();
     assert!(samples.len() >= 30, "样本少得不对劲：{}", samples.len());
+    #[cfg(feature = "xcf")]
+    samples.extend(gimp_files());
     samples.extend(real_pictures());
     fuzz::campaign(&samples, &check);
 }
@@ -958,6 +971,109 @@ fn eps_survives_dictionary_mutation() {
         .collect();
     assert!(samples.len() >= 5, "EPS 样本太少：{}", samples.len());
     fuzz::campaign_with_words(&samples, 1, EPS_WORDS, &check);
+}
+
+/// XCF 的词汇（数都是大端的）：文件头与各个版本、gzip 与 zlib 的头、属性编号连同它们的长度、
+/// 精度与图像类型的编号、压缩方式、图层模式与各种空间的编号（含越界的与负的）、边界值整数与指针、
+/// 浮点的特殊值、RLE 的操作码、寄生数据的名字。
+#[cfg(feature = "xcf")]
+const XCF_WORDS: &[&[u8]] = &[
+    b"gimp xcf ",
+    b"file\0",
+    b"v001\0",
+    b"v003\0",
+    b"v004\0",
+    b"v010\0",
+    b"v011\0",
+    b"v012\0",
+    b"v014\0",
+    b"v020\0",
+    b"v022\0",
+    b"v999\0",
+    b"\x1F\x8B\x08\0",
+    b"\x78\x9C",
+    b"\x78\x01",
+    b"\x78\xDA",
+    b"\0\0\0\0\0\0\0\0",
+    b"\0\0\0\x01\0\0\0\x04",
+    b"\0\0\0\x05\0\0\0\x04",
+    b"\0\0\0\x05\0\0\0\x08",
+    b"\0\0\0\x06\0\0\0\x04",
+    b"\0\0\0\x07\0\0\0\x04",
+    b"\0\0\0\x08\0\0\0\x04",
+    b"\0\0\0\x0B\0\0\0\x04",
+    b"\0\0\0\x0F\0\0\0\x08",
+    b"\0\0\0\x11\0\0\0\x01",
+    b"\0\0\0\x15\0\0\0\x20",
+    b"\0\0\0\x1D\0\0\0\0",
+    b"\0\0\0\x1E\0\0\0\x08",
+    b"\0\0\0\x21\0\0\0\x04",
+    b"\0\0\0\x23\0\0\0\x04",
+    b"\0\0\0\x24\0\0\0\x04",
+    b"\0\0\0\x25\0\0\0\x04",
+    b"\0\0\0\0",
+    b"\0\0\0\x01",
+    b"\0\0\0\x02",
+    b"\0\0\0\x03",
+    b"\0\0\0\x04",
+    b"\0\0\0\x05",
+    b"\0\0\0\x40",
+    b"\0\0\x01\0",
+    b"\0\0\x40\0",
+    b"\0\x08\0\0",
+    b"\0\x08\0\x01",
+    b"\x7F\xFF\xFF\xFF",
+    b"\x80\0\0\0",
+    b"\xFF\xFF\xFF\xFF",
+    b"\xFF\xFF\xFF\xFE",
+    b"\x7F\xFF\xFF\xFF\xFF\xFF\xFF\xFF",
+    b"\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF",
+    b"\0\0\0\x01\0\0\0\0",
+    b"\0\0\0\x64",
+    b"\0\0\0\x96",
+    b"\0\0\0\xAF",
+    b"\0\0\0\xC8",
+    b"\0\0\0\xFA",
+    b"\0\0\x01\x2C",
+    b"\0\0\x01\x5E",
+    b"\0\0\x01\xF4",
+    b"\0\0\x02\x26",
+    b"\0\0\x02\x58",
+    b"\0\0\x02\x8A",
+    b"\0\0\x02\xBC",
+    b"\0\0\0\x1C",
+    b"\0\0\0\x3D",
+    b"\0\0\0\x41",
+    b"icc-profile\0",
+    b"gimp-comment\0",
+    b"gimp-text-layer\0",
+    b"mask\0",
+    b"\x3F\x80\0\0",
+    b"\xBF\x80\0\0",
+    b"\x7F\xC0\0\0",
+    b"\x7F\x80\0\0",
+    b"\xFF\x80\0\0",
+    b"\x7F\x7F\xFF\xFF",
+    b"\x7F\xFF",
+    b"\xFC\0",
+    b"\x7F",
+    b"\x80",
+    b"\xFF",
+    b"\x7E\0\0",
+    b"\x7F\xFF\xFF",
+    b"\x80\xFF\xFF",
+];
+
+#[cfg(feature = "xcf")]
+#[test]
+fn xcf_survives_dictionary_mutation() {
+    let mut samples: Vec<Sample> = generated()
+        .into_iter()
+        .filter(|sample| sample.name.ends_with(".xcf") || sample.name.ends_with(".xcfgz"))
+        .collect();
+    samples.extend(gimp_files());
+    assert!(samples.len() >= 25, "XCF 样本太少：{}", samples.len());
+    fuzz::campaign_with_words(&samples, 1, XCF_WORDS, &check);
 }
 
 /// 图元文件的模糊测试分两段：

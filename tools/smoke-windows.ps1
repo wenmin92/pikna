@@ -170,6 +170,52 @@ try {
     Check ($cutE.Code -ne 0 -and (($cutE.Out + $cutE.Err) -match 'EMF')) "a truncated EMF is refused with a reason (exit $($cutE.Code))"
     Remove-Item $emfPng, $cutEmf -ErrorAction SilentlyContinue
 
+    # 1h. GIMP's XCF holds no merged image: the layers are composited in the process itself (blend modes, masks,
+    #     groups, 8/16-bit and half-float precisions, on several threads). Files GIMP 3.2.8 saved, next to the
+    #     picture GIMP itself rendered from each (72x66): the size-optimized build must agree with GIMP to within
+    #     two levels per (premultiplied) channel. A truncated file is refused with a reason.
+    Add-Type -AssemblyName System.Drawing
+    function Get-WorstDifference([string]$First, [string]$Second) {
+        $a = [System.Drawing.Bitmap]::FromFile($First)
+        $b = [System.Drawing.Bitmap]::FromFile($Second)
+        try {
+            if ($a.Width -ne $b.Width -or $a.Height -ne $b.Height) { return 255 }
+            $worst = 0
+            for ($y = 0; $y -lt $a.Height; $y++) {
+                for ($x = 0; $x -lt $a.Width; $x++) {
+                    $p = $a.GetPixel($x, $y)
+                    $q = $b.GetPixel($x, $y)
+                    $d = [Math]::Abs($p.A - $q.A)
+                    foreach ($pair in @(@($p.R, $q.R), @($p.G, $q.G), @($p.B, $q.B))) {
+                        $d = [Math]::Max($d, [Math]::Abs([Math]::Round($pair[0] * $p.A / 255) - [Math]::Round($pair[1] * $q.A / 255)))
+                    }
+                    if ($d -gt $worst) { $worst = $d }
+                }
+            }
+            return $worst
+        } finally {
+            $a.Dispose(); $b.Dispose()
+        }
+    }
+    $xcfDir = Join-Path $fixtures 'xcf'
+    $xcfPng = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-xcf.png'
+    foreach ($name in 'real-basic.xcf', 'real-groups.xcf', 'real-masks.xcf', 'real-half-gamma.xcf', 'real-gz.xcfgz') {
+        Remove-Item $xcfPng -ErrorAction SilentlyContinue
+        $xc = Invoke-Pikna @('convert', (Join-Path $xcfDir $name), '-o', $xcfPng)
+        Check ($xc.Code -eq 0 -and (Test-Path $xcfPng)) "convert composites the layers of $name (exit $($xc.Code))"
+        if (Test-Path $xcfPng) {
+            $reference = Join-Path $xcfDir ([IO.Path]::GetFileNameWithoutExtension($name) + '.png')
+            $worst = Get-WorstDifference $xcfPng $reference
+            Check ($worst -le 2) "$name agrees with GIMP's own rendering (worst difference $worst, allowed 2)"
+        }
+    }
+    Remove-Item $xcfPng -ErrorAction SilentlyContinue
+    $cutXcf = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-cut.xcf'
+    [IO.File]::WriteAllBytes($cutXcf, [byte[]]([IO.File]::ReadAllBytes((Join-Path $xcfDir 'real-basic.xcf'))[0..99]))
+    $cutX = Invoke-Pikna @('convert', $cutXcf, '-o', $xcfPng)
+    Check ($cutX.Code -ne 0 -and (($cutX.Out + $cutX.Err) -match 'XCF')) "a truncated XCF is refused with a reason (exit $($cutX.Code))"
+    Remove-Item $xcfPng, $cutXcf -ErrorAction SilentlyContinue
+
     # 2. version info, icon, manifest (all embedded by build.rs)
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Exe)
     Check ($info.FileDescription -eq 'pikna - image viewer') "version info: FileDescription = '$($info.FileDescription)'"

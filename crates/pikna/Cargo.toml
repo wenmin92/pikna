@@ -12,7 +12,7 @@ workspace = true
 # 解码器按格式做成特性开关：默认全开，体积由 tools/size-gate.ps1 盯着（上限见脚本与 CI）。
 # 要最小的成品，就 `--no-default-features` 再挑要的格式。
 [features]
-default = ["gif", "webp", "legacy", "tiff", "jxl", "psd", "hdr", "dds", "jp2", "svg", "svg-text", "pdf", "eps", "projects", "exr", "retro", "raw", "metafile", "rar", "sevenz"]
+default = ["gif", "webp", "legacy", "tiff", "jxl", "psd", "hdr", "dds", "jp2", "svg", "svg-text", "pdf", "eps", "projects", "exr", "retro", "raw", "metafile", "xcf", "rar", "sevenz"]
 gif = ["dep:gif"]
 webp = ["dep:image-webp"]
 # BMP / ICO / CUR / TGA / PNM / QOI（交给 image 库），外加自写的 ICNS 与 ANI（无额外依赖）
@@ -48,6 +48,9 @@ pdf = ["isolated", "dep:hayro"]
 # Windows 图元文件（EMF / EMF+ / WMF，以及压缩的 EMZ / WMZ）：交给系统自带的 GDI 与 GDI+ 画（运行时才加载 gdiplus.dll），
 # 所以只有 Windows 上打得开；别的系统上这个特性只剩文件头的识别与说明（自写，无额外依赖）。
 metafile = ["isolated"]
+# GIMP 的 XCF（含 gzip 压缩的 .xcfgz）：XCF 里没有合成好的图，自己照 GIMP 的约定把图层、图层组、蒙版与各种混合模式叠出来
+# （纯 Rust，无额外依赖；多线程按条带合成，图块按需解压；与 GIMP 3.2.8 逐像素对照过；Windows 版约 +58 KB）。
+xcf = []
 # EPS（及 PostScript 型的老 .ai）：没有 PostScript 解释器，只取文件里存好的预览——DOS 头里的 TIFF（要 tiff 特性）、
 # EPSI 的十六进制位图、Adobe 软件写进 XMP 的缩略图（自写，无额外依赖）。
 eps = ["tiff"]

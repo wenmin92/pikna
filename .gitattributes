@@ -20,3 +20,6 @@
 # 设计软件工程文件的样本（Clip Studio 的块容器里装着 SQLite 库，页偏移都是字节位置；OpenRaster 是 ZIP）
 *.clip binary
 *.ora binary
+# GIMP 的 XCF 样本（连同 gzip 压缩的）：全是二进制，一个字节都不能被换行符转换动到（参考包是 .gz，已在上面）
+*.xcf binary
+*.xcfgz binary

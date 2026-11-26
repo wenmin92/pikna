@@ -141,6 +141,25 @@ if [ -f "$fixtures/quad.clip" ]; then
   expect "a truncated Clip Studio file is refused" bash -c "! '$BIN' convert '$tmp/cut.clip' -o '$tmp/cut.png'"
 fi
 
+# 3e2. GIMP's XCF holds no merged image: the layers are composited in the process itself (on several threads).
+#      Files GIMP 3.2.8 saved, 72x66 (one of them gzip-wrapped); a truncated one is refused
+for name in real-basic.xcf real-groups.xcf real-gz.xcfgz; do
+  if [ -f "$fixtures/xcf/$name" ]; then
+    expect "the layers of $name are composited" "$BIN" convert "$fixtures/xcf/$name" -o "$tmp/xcf-$name.png"
+    if command -v python3 >/dev/null 2>&1; then
+      expect "$name came out 72x66" python3 -c \
+        "import struct,sys; sys.exit(0 if struct.unpack('>II', open(sys.argv[1], 'rb').read(24)[16:24]) == (72, 66) else 1)" \
+        "$tmp/xcf-$name.png"
+    fi
+  else
+    echo "skip  XCF check (no fixture at $fixtures/xcf/$name)"
+  fi
+done
+if [ -f "$fixtures/xcf/real-basic.xcf" ]; then
+  head -c 100 "$fixtures/xcf/real-basic.xcf" > "$tmp/cut.xcf"
+  expect "a truncated XCF is refused" bash -c "! '$BIN' convert '$tmp/cut.xcf' -o '$tmp/cut-xcf.png'"
+fi
+
 # 3f. Windows metafiles need the system's GDI+: here they are recognized and refused, and the reason says so
 if [ -f "$fixtures/quad.emf" ]; then
   expect "an EMF is refused with the reason (needs Windows)" \
