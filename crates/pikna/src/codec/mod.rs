@@ -593,7 +593,7 @@ fn system(path: &Path) -> Result<Decoded, String> {
     if !ext.as_deref().is_some_and(|e| HEIF_EXTS.contains(&e)) {
         return Err("无法识别的图像格式".into());
     }
-    let data = std::fs::read(path).map_err(|e| format!("读取失败: {e}"))?;
+    let data = read_file(path)?;
     system_bytes(&data, ext.as_deref())
 }
 
@@ -695,6 +695,20 @@ pub fn load(path: &Path) -> Result<Decoded, String> {
     load_as_is(path).map(into_srgb)
 }
 
+/// 把整个文件读进内存。先看装不装得下：装不下，分配失败会让整个程序被直接结束（见 [`crate::memory`]）；
+/// 拿错文件（几 GiB 的视频改了扩展名之类）并不少见，这时候只该说一句内存不足。
+fn read_file(path: &Path) -> Result<Vec<u8>, String> {
+    read_file_within(path, memory::available())
+}
+
+/// [`read_file`] 的内核：可用内存由调用方给，方便测试。
+fn read_file_within(path: &Path, available: Option<u64>) -> Result<Vec<u8>, String> {
+    if let Ok(meta) = std::fs::metadata(path) {
+        memory::check(meta.len(), available, "读入这个文件")?;
+    }
+    std::fs::read(path).map_err(|e| format!("读取失败: {e}"))
+}
+
 fn load_as_is(path: &Path) -> Result<Decoded, String> {
     let ext = path
         .extension()
@@ -707,7 +721,7 @@ fn load_as_is(path: &Path) -> Result<Decoded, String> {
     if ext.is_some_and(is_system_ext) {
         return system(path);
     }
-    let data = std::fs::read(path).map_err(|e| format!("读取失败: {e}"))?;
+    let data = read_file(path)?;
     match decode_hint(&data, ext) {
         Ok(d) => Ok(d),
         Err(first) => match system_fallback(path, &data, ext) {
@@ -842,6 +856,26 @@ mod tests {
         assert!(check_size_within(16384, 16384, Some(3 * gib)).is_ok());
         assert!(check_size_within(16384, 16384, None).is_ok());
         assert!(check_size_within(640, 480, Some(64 << 20)).is_ok());
+    }
+
+    #[test]
+    fn a_file_too_big_for_the_memory_left_is_not_read() {
+        let path = std::env::temp_dir().join(format!("pikna-read-file-{}.bin", std::process::id()));
+        std::fs::write(&path, vec![7u8; 3 << 20]).unwrap();
+        let tight = read_file_within(&path, Some(1 << 20));
+        let roomy = read_file_within(&path, Some(64 << 20));
+        let unknown = read_file_within(&path, None);
+        std::fs::remove_file(&path).unwrap();
+        let why = tight.unwrap_err();
+        assert!(memory::is_shortage(&why) && why.contains("3 MiB"), "{why}");
+        assert_eq!(roomy.unwrap().len(), 3 << 20);
+        assert_eq!(unknown.unwrap().len(), 3 << 20);
+        // 文件不在：说的是读不了，不是内存
+        let gone = read_file_within(&path, Some(1 << 20)).unwrap_err();
+        assert!(
+            gone.starts_with("读取失败") && !memory::is_shortage(&gone),
+            "{gone}"
+        );
     }
 
     /// 把 JPEG 里 SOF 段声称的宽高改掉（逐段走，不会撞上别的段里碰巧出现的 FF Cx）。

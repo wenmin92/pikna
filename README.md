@@ -8,7 +8,7 @@ Pikna 的灵感来自 Windows 上的免费看图软件 Vieas：窗口小、启�
 
 ## 目标
 
-- **小**（尽量控制，但功能优先）：一个可执行文件，Windows 版现在 9.95 MiB；Linux 的天生更大（栈展开信息与重定位表更占地方，又带了 X11 与 Wayland 两套窗口后端），现在是 12.17 MiB；macOS 的体积还没有量过。最初定的 4 MiB 上限后来放宽了：设计师与图形工作者要用的格式（矢量图、PDF、OpenEXR 之类）值得多花体积——SVG 约 +2.2 MiB，PDF 与 AI 约 +3.6 MiB，OpenEXR 约 +0.5 MiB，DDS 的 BC6H 约 +9 KB，EPS 的预览约 +5.5 KB，设计软件工程文件（Clip Studio、Krita 之类）的预览约 +30 KB（Windows）。CI 里的体积门不是目标而是绊线（Windows 11 MiB、Linux 13 MiB），超出就失败，逼着每一次增长都是有意识的决定；重量级的解码器各是一个可选的 Cargo 特性，`tools/size-matrix.ps1` 量得出每个值多少。
+- **小**（尽量控制，但功能优先）：一个可执行文件，Windows 版现在 9.97 MiB；Linux 的天生更大（栈展开信息与重定位表更占地方，又带了 X11 与 Wayland 两套窗口后端），现在是 12.2 MiB；macOS 的体积还没有量过。最初定的 4 MiB 上限后来放宽了：设计师与图形工作者要用的格式（矢量图、PDF、OpenEXR 之类）值得多花体积——SVG 约 +2.2 MiB，PDF 与 AI 约 +3.6 MiB，OpenEXR 约 +0.5 MiB，DDS 的 BC6H 约 +9 KB，EPS 的预览约 +5.5 KB，设计软件工程文件（Clip Studio、Krita 之类）的预览约 +30 KB（Windows）。CI 里的体积门不是目标而是绊线（Windows 11 MiB、Linux 13 MiB），超出就失败，逼着每一次增长都是有意识的决定；重量级的解码器各是一个可选的 Cargo 特性，`tools/size-matrix.ps1` 量得出每个值多少。
 - **快**：解码全在后台线程，翻页时先留着旧图、新图好了再换；相邻的图提前解码；缩放、滤镜这类像素热循环单独按速度优化。
 - **灵活**：每个按键、鼠标动作、滚轮都能重新绑定，还有 8 个外部工具槽；设置有窗口、命令行、配置文件三条路，改的是同一份文件。
 - **强**：格式多、能编辑、能无损保存 JPEG、能批量转换。
