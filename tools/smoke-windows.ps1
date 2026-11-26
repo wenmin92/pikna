@@ -238,6 +238,28 @@ try {
     Check ($cutA.Code -ne 0 -and (($cutA.Out + $cutA.Err) -match 'Aseprite')) "a truncated Aseprite file is refused with a reason (exit $($cutA.Code))"
     Remove-Item $asePng, $cutAse -ErrorAction SilentlyContinue
 
+    # 1j. Blender scenes can't be drawn by anything but Blender: what shows is the thumbnail stored at the very start of
+    #     the file (gzip and zstd compressed files are unpacked only that far). Real files from Blender 2.81 to 4.4,
+    #     trimmed to their first few KB, next to the thumbnail taken out separately by a few lines of Python: the
+    #     size-optimized build must agree with it. A file cut short is refused with a reason.
+    $blendDir = Join-Path $fixtures 'blend'
+    $blendPng = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-blend.png'
+    foreach ($name in 'real-281-gzip', 'real-293-gzip', 'real-303-zstd', 'real-304-zstd', 'real-404-zstd') {
+        Remove-Item $blendPng -ErrorAction SilentlyContinue
+        $bl = Invoke-Pikna @('convert', (Join-Path $blendDir "$name.blend"), '-o', $blendPng)
+        Check ($bl.Code -eq 0 -and (Test-Path $blendPng)) "convert takes the thumbnail out of $name.blend (exit $($bl.Code))"
+        if (Test-Path $blendPng) {
+            $worst = Get-WorstDifference $blendPng (Join-Path $blendDir "$name.png")
+            Check ($worst -le 1) "$name.blend agrees with the thumbnail taken out separately (worst difference $worst, allowed 1)"
+        }
+    }
+    Remove-Item $blendPng -ErrorAction SilentlyContinue
+    $cutBlend = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-cut.blend'
+    [IO.File]::WriteAllBytes($cutBlend, [byte[]]([IO.File]::ReadAllBytes((Join-Path $blendDir 'real-293-gzip.blend'))[0..3999]))
+    $cutB = Invoke-Pikna @('convert', $cutBlend, '-o', $blendPng)
+    Check ($cutB.Code -ne 0 -and (($cutB.Out + $cutB.Err) -match 'Blender')) "a truncated Blender file is refused with a reason (exit $($cutB.Code))"
+    Remove-Item $blendPng, $cutBlend -ErrorAction SilentlyContinue
+
     # 2. version info, icon, manifest (all embedded by build.rs)
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Exe)
     Check ($info.FileDescription -eq 'pikna - image viewer') "version info: FileDescription = '$($info.FileDescription)'"

@@ -71,8 +71,8 @@ const RAW_MIMES: &[&str] = &[
 
 /// 只列进“打开方式”、不去抢成默认程序的类别：PDF、Illustrator 与 EPS 文件，以及设计软件的工程文件
 /// （OpenRaster、Krita、Procreate、Sketch、XD、Figma、CorelDRAW、Affinity、Paint.NET、Clip Studio、InDesign、GIMP、
-/// Aseprite）有它们自己的阅读器与编辑器，pikna 只把 PDF 一页页画成位图，或者只显示文件里事先存好的预览图
-/// （GIMP 的 XCF 与 Aseprite 的文件没有预览图，是自己把图层叠出来的），当预览用，
+/// Aseprite、Blender）有它们自己的阅读器与编辑器，pikna 只把 PDF 一页页画成位图，或者只显示文件里事先存好的预览图
+/// （GIMP 的 XCF 与 Aseprite 的文件没有预览图，是自己把图层叠出来的；Blender 的场景只能显示文件头里存的缩略图），当预览用，
 /// 不该因为用户登记了默认看图软件就把它们的默认程序顶掉；Windows 的动画光标（ANI）是装进系统当鼠标指针的，
 /// 看一眼可以，也不该被抢走默认程序。
 /// 这条只管 Linux / BSD（那里登记就是改默认程序表）；Windows 上默认程序本来就得用户自己在设置页里点选。
@@ -95,6 +95,7 @@ pub const OPEN_WITH_ONLY: &[&str] = &[
     "indd",
     "xcf",
     "aseprite",
+    "blender",
 ];
 
 /// 全部类别。新增格式时要把它的扩展名归到这里的某一类（`every_openable_extension_has_a_family` 会提醒）。
@@ -428,6 +429,13 @@ pub const FAMILIES: &[Family] = &[
         exts: &["ase", "aseprite"],
         // shared-mime-info 里没有登记；同上，首项写成 application/ 开头的别名，名字是照惯例起的
         mimes: &["application/x-aseprite", "image/x-aseprite"],
+    },
+    Family {
+        id: "blender",
+        label: "Blender 场景",
+        exts: &["blend"],
+        // shared-mime-info 里的正式名字就是 application/x-blender
+        mimes: &["application/x-blender"],
     },
     Family {
         id: "raw",

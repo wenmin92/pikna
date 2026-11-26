@@ -182,6 +182,27 @@ if [ -f "$fixtures/aseprite/basic-16x16.aseprite" ]; then
   expect "a truncated Aseprite file is refused" bash -c "! '$BIN' convert '$tmp/cut.aseprite' -o '$tmp/cut-ase.png'"
 fi
 
+# 3e4. Blender scenes can't be drawn by anything but Blender: what shows is the thumbnail stored at the very start of
+#      the file, and gzip / zstd compressed files are unpacked only that far. Real files from Blender 2.81 to 4.4
+#      (trimmed to their first few KB); a file cut short is refused
+for spec in real-281-gzip:128:128 real-293-gzip:128:128 real-303-zstd:128:71 real-304-zstd:128:128 real-404-zstd:128:71; do
+  IFS=: read -r name width height <<< "$spec"
+  if [ -f "$fixtures/blend/$name.blend" ]; then
+    expect "the thumbnail of $name.blend is taken out" "$BIN" convert "$fixtures/blend/$name.blend" -o "$tmp/blend-$name.png"
+    if command -v python3 >/dev/null 2>&1; then
+      expect "$name.blend came out ${width}x${height}" python3 -c \
+        "import struct,sys; sys.exit(0 if struct.unpack('>II', open(sys.argv[1], 'rb').read(24)[16:24]) == ($width, $height) else 1)" \
+        "$tmp/blend-$name.png"
+    fi
+  else
+    echo "skip  Blender check (no fixture at $fixtures/blend/$name.blend)"
+  fi
+done
+if [ -f "$fixtures/blend/real-293-gzip.blend" ]; then
+  head -c 4000 "$fixtures/blend/real-293-gzip.blend" > "$tmp/cut.blend"
+  expect "a truncated Blender file is refused" bash -c "! '$BIN' convert '$tmp/cut.blend' -o '$tmp/cut-blend.png'"
+fi
+
 # 3f. Windows metafiles need the system's GDI+: here they are recognized and refused, and the reason says so
 if [ -f "$fixtures/quad.emf" ]; then
   expect "an EMF is refused with the reason (needs Windows)" \

@@ -11,6 +11,8 @@ mod ani;
 mod anim;
 #[cfg(feature = "aseprite")]
 mod aseprite;
+#[cfg(feature = "blend")]
+mod blend;
 mod comment;
 #[cfg(feature = "dds")]
 mod dds;
@@ -21,7 +23,12 @@ pub(crate) mod exif;
 mod exr;
 #[cfg(feature = "gif")]
 mod gif;
-#[cfg(any(feature = "svg", feature = "metafile", feature = "xcf"))]
+#[cfg(any(
+    feature = "svg",
+    feature = "metafile",
+    feature = "xcf",
+    feature = "blend"
+))]
 mod gzip;
 #[cfg(feature = "hdr")]
 mod hdr;
@@ -68,6 +75,8 @@ mod webp;
 mod wic;
 #[cfg(feature = "xcf")]
 mod xcf;
+#[cfg(feature = "blend")]
+mod zstd;
 
 #[cfg(test)]
 mod describe_tests;
@@ -271,6 +280,9 @@ enum Kind {
     /// Aseprite 的像素画文件：自己把图层合成出来，多帧是动画。
     #[cfg(feature = "aseprite")]
     Aseprite,
+    /// Blender 的场景文件（含 gzip、zstd 压缩的）：场景画不了，只取文件头部存好的缩略图。
+    #[cfg(feature = "blend")]
+    Blend,
     /// 设计软件的工程文件（ORA、KRA、Procreate、Sketch、XD、Figma、CorelDRAW、Affinity、Paint.NET、
     /// Clip Studio、InDesign）：只取文件里存好的预览。
     #[cfg(feature = "projects")]
@@ -338,7 +350,7 @@ const PROJECT_EXTS: &[&str] = &[
 /// 某个特性被关掉，对应格式的扩展名就不在里面；HEIF / AVIF 各平台都列（有没有解码器是运行时的事，
 /// 缺什么由打开时的错误提示说明）；Windows 上系统解码器另外带来 JPEG XR 以及全部相机原片格式。
 pub fn image_exts() -> impl Iterator<Item = &'static str> {
-    let groups: [(&[&str], bool); 22] = [
+    let groups: [(&[&str], bool); 23] = [
         // TBI 是淘宝图片：本质是改了后缀的 JPEG，认文件头就能打开，这里只让它进得了文件夹的列表
         (&["png", "apng", "jpg", "jpeg", "jpe", "jfif", "tbi"], true),
         (&["gif"], cfg!(feature = "gif")),
@@ -365,6 +377,7 @@ pub fn image_exts() -> impl Iterator<Item = &'static str> {
         ),
         (&["xcf", "xcfgz"], cfg!(feature = "xcf")),
         (&["ase", "aseprite"], cfg!(feature = "aseprite")),
+        (&["blend"], cfg!(feature = "blend")),
         (PROJECT_EXTS, cfg!(feature = "projects")),
         (RAW_EXTS, cfg!(feature = "raw") || cfg!(windows)),
         (HEIF_EXTS, true),
@@ -562,6 +575,12 @@ fn sniff(data: &[u8], ext: Option<&str>) -> Option<Kind> {
             return Some(Kind::Aseprite);
         }
     }
+    #[cfg(feature = "blend")]
+    {
+        if blend::is_blend(data, ext) {
+            return Some(Kind::Blend);
+        }
+    }
     #[cfg(feature = "projects")]
     {
         if let Some(project) = project::sniff(data, ext) {
@@ -627,6 +646,8 @@ fn decode_hint(data: &[u8], ext: Option<&str>) -> Result<Decoded, Error> {
         Kind::Xcf => xcf::decode(data),
         #[cfg(feature = "aseprite")]
         Kind::Aseprite => aseprite::decode(data),
+        #[cfg(feature = "blend")]
+        Kind::Blend => blend::decode(data),
         #[cfg(feature = "projects")]
         Kind::Project(project) => project::decode(data, project),
         Kind::System => Err(Error::Unrecognized),
@@ -793,6 +814,16 @@ fn load_as_is(path: &Path) -> Result<Decoded, String> {
     }
     if ext.is_some_and(is_system_ext) {
         return system(path);
+    }
+    // 场景文件可以有几 GiB，要的缩略图却在最前面：直接从文件里读，不整个读进内存
+    #[cfg(feature = "blend")]
+    if ext == Some("blend") {
+        match blend::load(path) {
+            // 开头不是 .blend 的任何一种样子（改了扩展名的别的文件）：往下照常处理
+            Err(Error::Unrecognized) => {}
+            Ok(decoded) => return Ok(decoded),
+            Err(Error::Failed(why)) => return Err(why),
+        }
     }
     let data = read_file(path)?;
     match decode_hint(&data, ext) {

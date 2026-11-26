@@ -313,6 +313,9 @@ fn generated() -> Vec<Sample> {
     // Aseprite：各色深与混合模式、旧式与新式调色板、图层组、链接的图元、图块图层（三种位宽）、配置文件
     #[cfg(feature = "aseprite")]
     samples.extend(super::aseprite::samples::files());
+    // Blender：三种块头、gzip 与 zstd（好几帧的、带索引帧的）
+    #[cfg(feature = "blend")]
+    samples.extend(super::blend::samples::files());
     samples
         .into_iter()
         .map(|(name, data)| Sample::new(name, data))
@@ -333,6 +336,21 @@ fn ase_files() -> Vec<Sample> {
     fuzz::files_in(&manifest("tests/fixtures/aseprite"), |name| {
         name.ends_with(".aseprite")
     })
+}
+
+/// Blender 存的 .blend（`tests/fixtures/blend/`，开头一段，同样在子目录里），
+/// 外加本来就该被拒绝的几份（没有缩略图的、大端的）：它们不在 `generated()` 里，那边要求样本都读得出来。
+#[cfg(feature = "blend")]
+fn blend_files() -> Vec<Sample> {
+    let mut samples = fuzz::files_in(&manifest("tests/fixtures/blend"), |name| {
+        name.ends_with(".blend")
+    });
+    samples.extend(
+        super::blend::samples::rejected()
+            .into_iter()
+            .map(|(name, data)| Sample::new(name, data)),
+    );
+    samples
 }
 
 /// 环境变量 `PIKNA_FUZZ_CORPUS` 指着的目录里的真实图片（认得的扩展名）。
@@ -395,6 +413,8 @@ fn bundled_samples_survive_mutation() {
     samples.extend(gimp_files());
     #[cfg(feature = "aseprite")]
     samples.extend(ase_files());
+    #[cfg(feature = "blend")]
+    samples.extend(blend_files());
     samples.extend(real_pictures());
     fuzz::campaign(&samples, &check);
 }
@@ -1159,6 +1179,62 @@ fn aseprite_survives_dictionary_mutation() {
     samples.extend(ase_files());
     assert!(samples.len() >= 25, "Aseprite 样本太少：{}", samples.len());
     fuzz::campaign_with_words(&samples, 1, ASE_WORDS, &check);
+}
+
+/// Blender 的词汇：文件头的各个部分、块的类型、gzip 与 zstd 的魔数（含 zstd 的“跳过帧”）、
+/// 块头里的长度与缩略图尺寸的边界值（小端）、版本号。
+#[cfg(feature = "blend")]
+const BLEND_WORDS: &[&[u8]] = &[
+    b"BLENDER",
+    b"BLENDER_v",
+    b"BLENDER-v",
+    b"BLENDER17-01v",
+    b"_v",
+    b"-v",
+    b"V",
+    b"v",
+    b"17-01",
+    b"17-02",
+    b"REND",
+    b"TEST",
+    b"GLOB",
+    b"DNA1",
+    b"DATA",
+    b"ENDB",
+    b"249",
+    b"250",
+    b"293",
+    b"0500",
+    b"\x1F\x8B\x08",
+    b"\x28\xB5\x2F\xFD",
+    b"\x5E\x2A\x4D\x18",
+    b"\x50\x2A\x4D\x18",
+    b"\x00\x00\x00\x00",
+    b"\x01\x00\x00\x00",
+    b"\x08\x00\x00\x00",
+    b"\x48\x00\x00\x00",
+    b"\x80\x00\x00\x00",
+    b"\x00\x10\x00\x00",
+    b"\x01\x10\x00\x00",
+    b"\xFF\xFF\xFF\xFF",
+    b"\xFF\xFF\xFF\x7F",
+    b"\x00\x00\x00\x80",
+    b"\x08\x00\x00\x04",
+    b"\x08\x00\x00\x40",
+    b"\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF",
+    b"\x00\x00\x00\x00\x00\x00\x00\x80",
+];
+
+#[cfg(feature = "blend")]
+#[test]
+fn blend_survives_dictionary_mutation() {
+    let mut samples: Vec<Sample> = generated()
+        .into_iter()
+        .filter(|sample| sample.name.ends_with(".blend"))
+        .collect();
+    samples.extend(blend_files());
+    assert!(samples.len() >= 12, "Blender 样本太少：{}", samples.len());
+    fuzz::campaign_with_words(&samples, 1, BLEND_WORDS, &check);
 }
 
 /// 图元文件的模糊测试分两段：

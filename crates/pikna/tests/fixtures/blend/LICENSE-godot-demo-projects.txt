@@ -1,0 +1,35 @@
+The real-*.blend files in this directory are the first few kilobytes (header, render info and the
+thumbnail) of Blender files from the godot-demo-projects repository
+(https://github.com/godotengine/godot-demo-projects), which is licensed under the MIT license below.
+The real-*.png files next to them are the thumbnails of those files, taken out with a separate piece of
+Python (gzip and zstd from its standard library) and flipped upright; they are derived from the same files.
+
+  real-281-gzip   3d/material_testers/models/test_bed/test_bed.blend           (Blender 2.81, gzip)
+  real-293-gzip   3d/global_illumination/cube.blend                            (Blender 2.93, gzip)
+  real-303-zstd   3d/occlusion_culling_mesh_lod/room.blend                      (Blender 3.3, zstd)
+  real-304-zstd   3d/squash_the_creeps/art/player.blend                         (Blender 3.4, zstd)
+  real-404-zstd   3d/soft_body_physics/rounded_cube.blend                       (Blender 4.4, zstd)
+
+------------------------------------------------------------------------------------------------------
+
+Copyright (c) 2014-present Godot Engine contributors.
+Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

@@ -27,3 +27,5 @@
 *.ase binary
 *.aseprite binary
 *.refs binary
+# Blender 的样本：开头一段原样截下来的真文件（gzip、zstd 压缩的），一个字节都不能被换行符转换动到
+*.blend binary

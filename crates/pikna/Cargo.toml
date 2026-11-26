@@ -12,7 +12,7 @@ workspace = true
 # 解码器按格式做成特性开关：默认全开，体积由 tools/size-gate.ps1 盯着（上限见脚本与 CI）。
 # 要最小的成品，就 `--no-default-features` 再挑要的格式。
 [features]
-default = ["gif", "webp", "legacy", "tiff", "jxl", "psd", "hdr", "dds", "jp2", "svg", "svg-text", "pdf", "eps", "projects", "exr", "retro", "raw", "metafile", "xcf", "aseprite", "rar", "sevenz"]
+default = ["gif", "webp", "legacy", "tiff", "jxl", "psd", "hdr", "dds", "jp2", "svg", "svg-text", "pdf", "eps", "projects", "exr", "retro", "raw", "metafile", "xcf", "aseprite", "blend", "rar", "sevenz"]
 gif = ["dep:gif"]
 webp = ["dep:image-webp"]
 # BMP / ICO / CUR / TGA / PNM / QOI（交给 image 库），外加自写的 ICNS 与 ANI（无额外依赖）
@@ -54,6 +54,9 @@ xcf = []
 # Aseprite（.ase / .aseprite）：像素画软件的原生格式，自己把图层、十九种混合模式、图层组与图块图层叠出来，多帧是动画
 # （纯 Rust，无额外依赖；与 Aseprite 导出的 PNG 逐像素对照过）。
 aseprite = []
+# Blender（.blend）：场景本身没法画，只取文件头部存好的缩略图（自写；Blender 3.0 起的压缩文件是 zstd，
+# 解压用 ruzstd：纯 Rust，只要解码，不要编码与校验和）。
+blend = ["dep:ruzstd"]
 # EPS（及 PostScript 型的老 .ai）：没有 PostScript 解释器，只取文件里存好的预览——DOS 头里的 TIFF（要 tiff 特性）、
 # EPSI 的十六进制位图、Adobe 软件写进 XMP 的缩略图（自写，无额外依赖）。
 eps = ["tiff"]
@@ -116,6 +119,8 @@ imagesize = { version = "0.15", optional = true }
 # PDF：自带 14 种标准字体的替代品（Foxit，约 240 KB）与 61 张预定义字符映射表（CJK 的老式编码要用，约 250 KB），
 # 没有它们，没嵌入字体的 PDF 与老式中日韩编码的 PDF 就画不出字。
 hayro = { version = "0.9", default-features = false, features = ["embed-fonts", "embed-cmaps"], optional = true }
+# Zstandard 解压：不要 hash（校验和，要多带 twox-hash；图像文件里的数据坏了在解码时自然会露出来）。
+ruzstd = { version = "0.9", default-features = false, features = ["std"], optional = true }
 # OpenEXR：不要 rayon（默认特性只有它）。
 # vendor/exr：上游 1.74.3 里 DWA 压缩的块头计数直接来自文件，损坏的文件会让解压前的内存预留失败、整个进程中止
 # （模糊测试找到的）；修补后改为按输入最多能膨胀出的大小预留。
