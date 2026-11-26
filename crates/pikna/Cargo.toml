@@ -12,7 +12,7 @@ workspace = true
 # 解码器按格式做成特性开关：默认全开，体积由 tools/size-gate.ps1 盯着（上限见脚本与 CI）。
 # 要最小的成品，就 `--no-default-features` 再挑要的格式。
 [features]
-default = ["gif", "webp", "legacy", "tiff", "jxl", "psd", "hdr", "dds", "jp2", "svg", "svg-text", "pdf", "eps", "projects", "exr", "retro", "raw", "metafile", "xcf", "aseprite", "blend", "rar", "sevenz"]
+default = ["gif", "webp", "legacy", "tiff", "jxl", "psd", "hdr", "dds", "jp2", "svg", "svg-text", "pdf", "eps", "projects", "exr", "retro", "raw", "metafile", "xcf", "aseprite", "blend", "ktx", "rar", "sevenz"]
 gif = ["dep:gif"]
 webp = ["dep:image-webp"]
 # BMP / ICO / CUR / TGA / PNM / QOI（交给 image 库），外加自写的 ICNS 与 ANI（无额外依赖）
@@ -57,6 +57,9 @@ aseprite = []
 # Blender（.blend）：场景本身没法画，只取文件头部存好的缩略图（自写；Blender 3.0 起的压缩文件是 zstd，
 # 解压用 ruzstd：纯 Rust，只要解码，不要编码与校验和）。
 blend = ["dep:ruzstd"]
+# KTX / KTX2（Khronos 的 GPU 贴图容器）：容器与 ETC / EAC 解码自写，BC 系列与整数、浮点像素借 dds 特性里的代码，
+# ASTC 交给 astc-decode（纯 Rust、无依赖），KTX2 里 Zstandard 压缩的数据用 ruzstd，zlib 的用 flate2。
+ktx = ["dds", "dep:ruzstd", "dep:astc-decode"]
 # EPS（及 PostScript 型的老 .ai）：没有 PostScript 解释器，只取文件里存好的预览——DOS 头里的 TIFF（要 tiff 特性）、
 # EPSI 的十六进制位图、Adobe 软件写进 XMP 的缩略图（自写，无额外依赖）。
 eps = ["tiff"]
@@ -121,6 +124,8 @@ imagesize = { version = "0.15", optional = true }
 hayro = { version = "0.9", default-features = false, features = ["embed-fonts", "embed-cmaps"], optional = true }
 # Zstandard 解压：不要 hash（校验和，要多带 twox-hash；图像文件里的数据坏了在解码时自然会露出来）。
 ruzstd = { version = "0.9", default-features = false, features = ["std"], optional = true }
+# ASTC（LDR）解码：纯 Rust、无依赖，只要解一块的函数；HDR 的块它当错误色处理，我们另外在容器层拒绝 HDR 的格式。
+astc-decode = { version = "0.3", optional = true }
 # OpenEXR：不要 rayon（默认特性只有它）。
 # vendor/exr：上游 1.74.3 里 DWA 压缩的块头计数直接来自文件，损坏的文件会让解压前的内存预留失败、整个进程中止
 # （模糊测试找到的）；修补后改为按输入最多能膨胀出的大小预留。
@@ -128,6 +133,10 @@ exr = { path = "../../vendor/exr", default-features = false, optional = true }
 # 构建时给 Windows 可执行文件嵌入图标、版本信息与清单（见 build.rs）；不进成品的代码。
 [build-dependencies]
 embed-resource = "3"
+
+# 只在测试里用，不进成品：纯 Rust 的纹理解码器，当独立的参照核对自写的 ETC / EAC 解码（逐块随机比对）。
+[dev-dependencies]
+texture2ddecoder = "0.1"
 
 # 回收站记录里的本地时间与用户号（winit、x11 等早已把 libc 带进来，不增加体积）
 [target.'cfg(unix)'.dependencies]

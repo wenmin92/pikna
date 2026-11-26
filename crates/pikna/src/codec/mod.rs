@@ -46,6 +46,8 @@ mod jp2;
 pub(crate) mod jpeg;
 #[cfg(feature = "jxl")]
 mod jxl;
+#[cfg(feature = "ktx")]
+mod ktx;
 #[cfg(feature = "legacy")]
 mod legacy;
 #[cfg(feature = "metafile")]
@@ -75,7 +77,7 @@ mod webp;
 mod wic;
 #[cfg(feature = "xcf")]
 mod xcf;
-#[cfg(feature = "blend")]
+#[cfg(any(feature = "blend", feature = "ktx"))]
 mod zstd;
 
 #[cfg(test)]
@@ -257,6 +259,9 @@ enum Kind {
     Hdr,
     #[cfg(feature = "dds")]
     Dds,
+    /// KTX 与 KTX2（Khronos 的 GPU 贴图容器）：只取第一张图的最大那一级。
+    #[cfg(feature = "ktx")]
+    Ktx,
     #[cfg(feature = "exr")]
     Exr,
     #[cfg(feature = "jp2")]
@@ -350,7 +355,7 @@ const PROJECT_EXTS: &[&str] = &[
 /// 某个特性被关掉，对应格式的扩展名就不在里面；HEIF / AVIF 各平台都列（有没有解码器是运行时的事，
 /// 缺什么由打开时的错误提示说明）；Windows 上系统解码器另外带来 JPEG XR 以及全部相机原片格式。
 pub fn image_exts() -> impl Iterator<Item = &'static str> {
-    let groups: [(&[&str], bool); 23] = [
+    let groups: [(&[&str], bool); 24] = [
         // TBI 是淘宝图片：本质是改了后缀的 JPEG，认文件头就能打开，这里只让它进得了文件夹的列表
         (&["png", "apng", "jpg", "jpeg", "jpe", "jfif", "tbi"], true),
         (&["gif"], cfg!(feature = "gif")),
@@ -361,6 +366,7 @@ pub fn image_exts() -> impl Iterator<Item = &'static str> {
         (&["psd", "psb"], cfg!(feature = "psd")),
         (&["hdr", "pic", "pfm"], cfg!(feature = "hdr")),
         (&["dds"], cfg!(feature = "dds")),
+        (&["ktx", "ktx2"], cfg!(feature = "ktx")),
         (&["exr"], cfg!(feature = "exr")),
         (
             &["jp2", "j2k", "j2c", "jpc", "jpf", "jpx"],
@@ -527,6 +533,12 @@ fn sniff(data: &[u8], ext: Option<&str>) -> Option<Kind> {
             return Some(Kind::Dds);
         }
     }
+    #[cfg(feature = "ktx")]
+    {
+        if ktx::is_ktx(data) {
+            return Some(Kind::Ktx);
+        }
+    }
     #[cfg(feature = "exr")]
     {
         if exr::is_exr(data) {
@@ -628,6 +640,8 @@ fn decode_hint(data: &[u8], ext: Option<&str>) -> Result<Decoded, Error> {
         Kind::Hdr => hdr::decode(data),
         #[cfg(feature = "dds")]
         Kind::Dds => dds::decode(data),
+        #[cfg(feature = "ktx")]
+        Kind::Ktx => ktx::decode(data),
         #[cfg(feature = "exr")]
         Kind::Exr => exr::decode(data),
         #[cfg(feature = "jp2")]

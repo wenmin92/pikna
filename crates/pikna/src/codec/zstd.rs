@@ -9,7 +9,8 @@ use std::mem;
 
 use ruzstd::decoding::{FrameDecoder, StreamingDecoder};
 
-/// zstd 帧的魔数（0xFD2FB528，小端）。
+/// zstd 帧的魔数（0xFD2FB528，小端）。Blender 要靠它认出压缩的 .blend；KTX2 里的 zstd 是哪一种由头部的字段说了算，用不着。
+#[cfg(feature = "blend")]
 pub(super) const MAGIC: &[u8] = &[0x28, 0xB5, 0x2F, 0xFD];
 
 /// 一帧的窗口（解码时要留着的历史）至多这么大：常见的压缩工具用几 MiB，更大的多半是损坏的数据，

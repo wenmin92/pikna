@@ -316,6 +316,9 @@ fn generated() -> Vec<Sample> {
     // Blender：三种块头、gzip 与 zstd（好几帧的、带索引帧的）
     #[cfg(feature = "blend")]
     samples.extend(super::blend::samples::files());
+    // KTX 与 KTX2：两种字节序，没压缩的、Zstandard 与 zlib 的，BC、ETC2、EAC、ASTC、整数与浮点的各种像素格式，立方体、数组与三维
+    #[cfg(feature = "ktx")]
+    samples.extend(super::ktx::samples::files());
     samples
         .into_iter()
         .map(|(name, data)| Sample::new(name, data))
@@ -347,6 +350,21 @@ fn blend_files() -> Vec<Sample> {
     });
     samples.extend(
         super::blend::samples::rejected()
+            .into_iter()
+            .map(|(name, data)| Sample::new(name, data)),
+    );
+    samples
+}
+
+/// Khronos 的真实 KTX 与 KTX2（`tests/fixtures/ktx/`，同样在子目录里），
+/// 外加本来就该被拒绝的几份（Basis Universal 的、不认识的格式）：它们不在 `generated()` 里，那边要求样本都读得出来。
+#[cfg(feature = "ktx")]
+fn ktx_files() -> Vec<Sample> {
+    let mut samples = fuzz::files_in(&manifest("tests/fixtures/ktx"), |name| {
+        name.ends_with(".ktx") || name.ends_with(".ktx2")
+    });
+    samples.extend(
+        super::ktx::samples::rejected()
             .into_iter()
             .map(|(name, data)| Sample::new(name, data)),
     );
@@ -415,6 +433,8 @@ fn bundled_samples_survive_mutation() {
     samples.extend(ase_files());
     #[cfg(feature = "blend")]
     samples.extend(blend_files());
+    #[cfg(feature = "ktx")]
+    samples.extend(ktx_files());
     samples.extend(real_pictures());
     fuzz::campaign(&samples, &check);
 }
@@ -1235,6 +1255,91 @@ fn blend_survives_dictionary_mutation() {
     samples.extend(blend_files());
     assert!(samples.len() >= 12, "Blender 样本太少：{}", samples.len());
     fuzz::campaign_with_words(&samples, 1, BLEND_WORDS, &check);
+}
+
+/// KTX 的词汇：两个魔数与字节序标记（两种写法）、键值对里的键与方向的写法、
+/// OpenGL 与 Vulkan 的格式码（小端）、各种长度与偏移的边界值（32 位与 64 位）、超压缩方式与压缩流的魔数、描述符里的颜色模型。
+#[cfg(feature = "ktx")]
+const KTX_WORDS: &[&[u8]] = &[
+    b"\xABKTX 11\xBB\r\n\x1A\n",
+    b"\xABKTX 20\xBB\r\n\x1A\n",
+    b"\xABKTX ",
+    b"\x01\x02\x03\x04",
+    b"\x04\x03\x02\x01",
+    b"KTXorientation",
+    b"KTXwriter",
+    b"S=r,T=d",
+    b"S=l,T=u",
+    b"S=r,T=u,R=i",
+    b"rd",
+    b"ru",
+    b"ld",
+    b"lu",
+    b"rdi",
+    // OpenGL：UNSIGNED_BYTE、UNSIGNED_SHORT、FLOAT、HALF_FLOAT；RGB、RGBA；压缩的内部格式
+    b"\x01\x14\x00\x00",
+    b"\x03\x14\x00\x00",
+    b"\x06\x14\x00\x00",
+    b"\x0B\x14\x00\x00",
+    b"\x07\x19\x00\x00",
+    b"\x08\x19\x00\x00",
+    b"\x78\x92\x00\x00",
+    b"\x72\x92\x00\x00",
+    b"\x8C\x8E\x00\x00",
+    b"\x8E\x8E\x00\x00",
+    b"\xB0\x93\x00\x00",
+    b"\xBD\x93\x00\x00",
+    b"\xC0\x93\x00\x00",
+    b"\x00\x8C\x00\x00",
+    // Vulkan：RGBA8、sRGB、半精度、E5B9G9R9、BC1、BC7、ETC2、EAC、ASTC 的头尾、HDR 的 ASTC
+    b"\x25\x00\x00\x00",
+    b"\x2B\x00\x00\x00",
+    b"\x61\x00\x00\x00",
+    b"\x7B\x00\x00\x00",
+    b"\x83\x00\x00\x00",
+    b"\x91\x00\x00\x00",
+    b"\x97\x00\x00\x00",
+    b"\x9B\x00\x00\x00",
+    b"\x9D\x00\x00\x00",
+    b"\xB8\x00\x00\x00",
+    b"\xD0\xCB\x9B\x3B",
+    b"\xF0\x9C\x9B\x3B",
+    // 边界值：0、1、各种上限（单边 32768）、32 位与 64 位的最大值
+    b"\x00\x00\x00\x00",
+    b"\x01\x00\x00\x00",
+    b"\x02\x00\x00\x00",
+    b"\x03\x00\x00\x00",
+    b"\x06\x00\x00\x00",
+    b"\x00\x80\x00\x00",
+    b"\x01\x80\x00\x00",
+    b"\x00\x00\x01\x00",
+    b"\xFF\xFF\xFF\x7F",
+    b"\xFF\xFF\xFF\xFF",
+    b"\x00\x00\x00\x80",
+    b"\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF",
+    b"\xFF\xFF\xFF\xFF\xFF\xFF\xFF\x7F",
+    b"\x00\x00\x00\x00\x00\x00\x00\x80",
+    // 描述符：总长 28、Basis 的两种颜色模型
+    b"\x1C\x00\x00\x00",
+    b"\xA3\x01\x02\x00",
+    b"\xA6\x01\x02\x01",
+    // 压缩流：Zstandard 的魔数、zlib 的头
+    b"\x28\xB5\x2F\xFD",
+    b"\x78\x9C",
+    b"\x78\x01",
+    b"\x78\xDA",
+];
+
+#[cfg(feature = "ktx")]
+#[test]
+fn ktx_survives_dictionary_mutation() {
+    let mut samples: Vec<Sample> = generated()
+        .into_iter()
+        .filter(|sample| sample.name.ends_with(".ktx") || sample.name.ends_with(".ktx2"))
+        .collect();
+    samples.extend(ktx_files());
+    assert!(samples.len() >= 40, "KTX 样本太少：{}", samples.len());
+    fuzz::campaign_with_words(&samples, 1, KTX_WORDS, &check);
 }
 
 /// 图元文件的模糊测试分两段：

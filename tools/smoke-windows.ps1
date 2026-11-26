@@ -260,6 +260,60 @@ try {
     Check ($cutB.Code -ne 0 -and (($cutB.Out + $cutB.Err) -match 'Blender')) "a truncated Blender file is refused with a reason (exit $($cutB.Code))"
     Remove-Item $blendPng, $cutBlend -ErrorAction SilentlyContinue
 
+    # 1k. KTX and KTX2 (GPU texture containers). Khronos' own test files: the uncompressed ones next to the pictures
+    #     taken out separately by a few lines of Python (Pillow saved the PNG), the ASTC and ETC2 twins of a red square
+    #     against the same picture (ASTC exactly, ETC2 within the lossy encoder's rounding), the two sRGB/linear
+    #     spellings of one ETC2 photo against each other. What cannot be shown (Basis Universal, a damaged Zstandard
+    #     level, a file cut short) is refused with a reason.
+    $ktxDir = Join-Path $fixtures 'ktx'
+    $ktxPng = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-ktx.png'
+    $ktxPng2 = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-ktx2.png'
+    $ktxCases = @(
+        @('unicode.ktx', 'unicode', 1),
+        @('unicode_zstd.ktx2', 'unicode', 1),
+        @('orient_up_metadata.ktx2', 'orient', 1),
+        @('orient_down_metadata.ktx', 'orient', 1),
+        @('l8_unorm_metadata.ktx', 'l8_unorm_metadata', 1),
+        @('r8g8b8_srgb_mip.ktx', 'r8g8b8_srgb_mip', 1),
+        @('r8g8b8a8_srgb_array_7_mip.ktx2', 'array_7_mip', 1),
+        @('r8g8b8a8_srgb_mip_astc.ktx2', 'r8g8b8a8_srgb_mip', 1),
+        @('r8g8b8a8_srgb_mip_etc2.ktx2', 'r8g8b8a8_srgb_mip', 4)
+    )
+    foreach ($case in $ktxCases) {
+        $file, $ref, $allowed = $case
+        Remove-Item $ktxPng -ErrorAction SilentlyContinue
+        $k = Invoke-Pikna @('convert', (Join-Path $ktxDir $file), '-o', $ktxPng)
+        Check ($k.Code -eq 0 -and (Test-Path $ktxPng)) "convert opens $file (exit $($k.Code))"
+        if (Test-Path $ktxPng) {
+            $worst = Get-WorstDifference $ktxPng (Join-Path $ktxDir "reference-$ref.png")
+            Check ($worst -le $allowed) "$file agrees with the picture taken out separately (worst difference $worst, allowed $allowed)"
+        }
+    }
+    foreach ($name in 'etc1.ktx', 'etc2_rgba1.ktx', 'eac_r11.ktx', 'eac_rg11_signed.ktx') {
+        Remove-Item $ktxPng -ErrorAction SilentlyContinue
+        $e = Invoke-Pikna @('convert', (Join-Path $ktxDir $name), '-o', $ktxPng)
+        Check ($e.Code -eq 0 -and (Test-Path $ktxPng)) "convert decodes $name (exit $($e.Code))"
+    }
+    Remove-Item $ktxPng, $ktxPng2 -ErrorAction SilentlyContinue
+    $t1 = Invoke-Pikna @('convert', (Join-Path $ktxDir 'etc2_rgba8.ktx'), '-o', $ktxPng)
+    $t2 = Invoke-Pikna @('convert', (Join-Path $ktxDir 'etc2_srgba8.ktx'), '-o', $ktxPng2)
+    if ($t1.Code -eq 0 -and $t2.Code -eq 0 -and (Test-Path $ktxPng) -and (Test-Path $ktxPng2)) {
+        $worst = Get-WorstDifference $ktxPng $ktxPng2
+        Check ($worst -eq 0) "the linear and sRGB spellings of the ETC2 photo come out the same (worst difference $worst, allowed 0)"
+    } else {
+        Check $false "convert decodes etc2_rgba8.ktx and etc2_srgba8.ktx (exit $($t1.Code), $($t2.Code))"
+    }
+    Remove-Item $ktxPng, $ktxPng2 -ErrorAction SilentlyContinue
+    $cutKtx = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-cut.ktx2'
+    [IO.File]::WriteAllBytes($cutKtx, [byte[]]([IO.File]::ReadAllBytes((Join-Path $ktxDir 'unicode.ktx2'))[0..99]))
+    $cutK = Invoke-Pikna @('convert', $cutKtx, '-o', $ktxPng)
+    Check ($cutK.Code -ne 0 -and (($cutK.Out + $cutK.Err) -match 'KTX')) "a truncated KTX2 file is refused with a reason (exit $($cutK.Code))"
+    $basis = Invoke-Pikna @('convert', (Join-Path $ktxDir 'r8g8b8a8_srgb_mip_blze.ktx2'), '-o', $ktxPng)
+    Check ($basis.Code -ne 0 -and (($basis.Out + $basis.Err) -match 'Basis')) "a Basis Universal file is refused with a reason (exit $($basis.Code))"
+    $badZ = Invoke-Pikna @('convert', (Join-Path $ktxDir 'invalid_zstd_level0_padding.ktx2'), '-o', $ktxPng)
+    Check ($badZ.Code -ne 0 -and (($badZ.Out + $badZ.Err) -match 'KTX')) "a KTX2 file with a damaged Zstandard level is refused with a reason (exit $($badZ.Code))"
+    Remove-Item $ktxPng, $cutKtx -ErrorAction SilentlyContinue
+
     # 2. version info, icon, manifest (all embedded by build.rs)
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Exe)
     Check ($info.FileDescription -eq 'pikna - image viewer') "version info: FileDescription = '$($info.FileDescription)'"

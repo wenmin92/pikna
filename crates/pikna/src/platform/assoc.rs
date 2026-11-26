@@ -244,6 +244,12 @@ pub const FAMILIES: &[Family] = &[
         mimes: &["image/vnd.ms-dds", "image/x-dds"],
     },
     Family {
+        id: "ktx",
+        label: "KTX 贴图",
+        exts: &["ktx", "ktx2"],
+        mimes: &["image/ktx", "image/ktx2"],
+    },
+    Family {
         id: "exr",
         label: "OpenEXR 图像",
         exts: &["exr"],

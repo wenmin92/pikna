@@ -203,6 +203,43 @@ if [ -f "$fixtures/blend/real-293-gzip.blend" ]; then
   expect "a truncated Blender file is refused" bash -c "! '$BIN' convert '$tmp/cut.blend' -o '$tmp/cut-blend.png'"
 fi
 
+# 3e5. KTX and KTX2 (GPU texture containers): Khronos' own test files, taken to PNG next to the picture taken out
+#      separately by a few lines of Python (Pillow saved the reference PNG). Both go through the same PNG encoder,
+#      so identical pixels give identical files. The ASTC twin of a red square is exact too; the ETC2 / EAC files
+#      only have to decode (the two spellings of the ETC2 photo must agree). What cannot be shown is refused
+for spec in unicode.ktx:unicode unicode_zstd.ktx2:unicode orient_up_metadata.ktx2:orient orient_down_metadata.ktx:orient \
+            l8_unorm_metadata.ktx:l8_unorm_metadata r8g8b8_srgb_mip.ktx:r8g8b8_srgb_mip r8g8b8a8_srgb_mip_astc.ktx2:r8g8b8a8_srgb_mip; do
+  file=${spec%%:*}
+  ref=${spec##*:}
+  if [ -f "$fixtures/ktx/$file" ] && [ -f "$fixtures/ktx/reference-$ref.png" ]; then
+    expect "$file is opened" "$BIN" convert "$fixtures/ktx/$file" -o "$tmp/ktx-$file.png"
+    expect "the reference picture of $file is re-encoded" "$BIN" convert "$fixtures/ktx/reference-$ref.png" -o "$tmp/ktx-ref-$file.png"
+    expect "$file agrees with the picture taken out separately" cmp -s "$tmp/ktx-$file.png" "$tmp/ktx-ref-$file.png"
+  else
+    echo "skip  KTX check (no fixture at $fixtures/ktx/$file)"
+  fi
+done
+for name in etc1.ktx etc2_rgba1.ktx eac_r11.ktx eac_rg11_signed.ktx; do
+  if [ -f "$fixtures/ktx/$name" ]; then
+    expect "$name is decoded" "$BIN" convert "$fixtures/ktx/$name" -o "$tmp/ktx-$name.png"
+  else
+    echo "skip  KTX check (no fixture at $fixtures/ktx/$name)"
+  fi
+done
+if [ -f "$fixtures/ktx/etc2_rgba8.ktx" ] && [ -f "$fixtures/ktx/etc2_srgba8.ktx" ]; then
+  expect "the linear ETC2 photo is decoded" "$BIN" convert "$fixtures/ktx/etc2_rgba8.ktx" -o "$tmp/ktx-etc2-linear.png"
+  expect "the sRGB ETC2 photo is decoded" "$BIN" convert "$fixtures/ktx/etc2_srgba8.ktx" -o "$tmp/ktx-etc2-srgb.png"
+  expect "the linear and sRGB spellings of the ETC2 photo come out the same" cmp -s "$tmp/ktx-etc2-linear.png" "$tmp/ktx-etc2-srgb.png"
+fi
+if [ -f "$fixtures/ktx/unicode.ktx2" ]; then
+  head -c 100 "$fixtures/ktx/unicode.ktx2" > "$tmp/cut.ktx2"
+  expect "a truncated KTX2 file is refused" bash -c "! '$BIN' convert '$tmp/cut.ktx2' -o '$tmp/cut-ktx.png'"
+fi
+if [ -f "$fixtures/ktx/r8g8b8a8_srgb_mip_blze.ktx2" ]; then
+  expect "a Basis Universal file is refused with the reason" \
+    bash -c "out=\$('$BIN' convert '$fixtures/ktx/r8g8b8a8_srgb_mip_blze.ktx2' -o '$tmp/basis.png' 2>&1 || true); [ ! -e '$tmp/basis.png' ] && grep -q Basis <<<\"\$out\""
+fi
+
 # 3f. Windows metafiles need the system's GDI+: here they are recognized and refused, and the reason says so
 if [ -f "$fixtures/quad.emf" ]; then
   expect "an EMF is refused with the reason (needs Windows)" \

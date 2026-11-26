@@ -71,9 +71,9 @@ impl Mask {
 
 /// 按位掩码描述的整数像素。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Packed {
+pub(super) struct Packed {
     /// 每个像素占几个字节。
-    bytes: usize,
+    pub(super) bytes: usize,
     r: Mask,
     g: Mask,
     b: Mask,
@@ -85,7 +85,7 @@ struct Packed {
 }
 
 impl Packed {
-    fn color(bytes: usize, r: u64, g: u64, b: u64, a: u64) -> Packed {
+    pub(super) fn color(bytes: usize, r: u64, g: u64, b: u64, a: u64) -> Packed {
         Packed {
             bytes,
             r: Mask::new(r),
@@ -97,14 +97,14 @@ impl Packed {
         }
     }
 
-    fn gray(bytes: usize, v: u64, a: u64) -> Packed {
+    pub(super) fn gray(bytes: usize, v: u64, a: u64) -> Packed {
         Packed {
             luminance: true,
             ..Packed::color(bytes, v, 0, 0, a)
         }
     }
 
-    fn alpha(bytes: usize, a: u64) -> Packed {
+    pub(super) fn alpha(bytes: usize, a: u64) -> Packed {
         Packed {
             alpha_only: true,
             ..Packed::color(bytes, 0, 0, 0, a)
@@ -126,7 +126,7 @@ impl Packed {
 
 /// 块压缩的种类。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Bc {
+pub(super) enum Bc {
     /// DXT1：RGB，可有 1 位透明。
     Bc1,
     /// DXT2/3：RGB 加 4 位透明度。
@@ -147,14 +147,15 @@ enum Bc {
 
 impl Bc {
     /// 一块（4×4 像素）占几个字节。
-    fn bytes(self) -> usize {
+    pub(super) fn bytes(self) -> usize {
         match self {
             Bc::Bc1 | Bc::Bc4 | Bc::SnormBc4 => 8,
             Bc::Bc2 | Bc::Bc3 | Bc::Bc5 | Bc::SnormBc5 | Bc::Bc7 => 16,
         }
     }
 
-    fn texels(self, block: &[u8]) -> [[u8; 4]; 16] {
+    /// 一块解出来的 16 个像素（按行排，RGBA，直通透明度）。
+    pub(super) fn texels(self, block: &[u8]) -> [[u8; 4]; 16] {
         match self {
             Bc::Bc1 => bc1(block, true),
             Bc::Bc2 => {
@@ -303,14 +304,14 @@ fn signed_channel(block: &[u8]) -> [u8; 16] {
 }
 
 /// 法线贴图只存了 x、y：z 由单位长度还原，再摆进 0..=255。
-fn normal_z(x: u8, y: u8) -> u8 {
+pub(super) fn normal_z(x: u8, y: u8) -> u8 {
     let (x, y) = (f32::from(x) / 127.5 - 1.0, f32::from(y) / 127.5 - 1.0);
     let z = (1.0 - x * x - y * y).max(0.0).sqrt();
     ((z * 0.5 + 0.5) * 255.0 + 0.5) as u8
 }
 
 /// 半精度浮点 → f32。
-fn half(bits: u16) -> f32 {
+pub(super) fn half(bits: u16) -> f32 {
     let (exp, frac) = (u32::from(bits >> 10 & 31), u32::from(bits & 0x3FF));
     let v = match exp {
         // 非规格数：frac × 2⁻²⁴，乘以 2 的幂是精确的
@@ -505,6 +506,92 @@ fn u32_at(data: &[u8], at: usize) -> u32 {
     u32::from_le_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]])
 }
 
+// 下面几个把“一整张图”的几种像素排布摆成位图。DDS 与 KTX 的贴图共用：
+// 两种容器装的是同一批 GPU 格式，只是文件头不一样。数据不够整张图时返回 `None`，
+// 由调用方说“数据被截断”；多出来的数据不理会（后面通常是更小的 mipmap）。
+
+/// 块压缩（BC1–BC5、BC7）的整张图，摆成直通透明度的 RGBA8。
+pub(super) fn block_rgba(kind: Bc, w: usize, h: usize, body: &[u8]) -> Option<Vec<u8>> {
+    quad_rgba(w, h, kind.bytes(), body, |block| kind.texels(block))
+}
+
+/// 每块 4×4 像素、`bytes` 字节的块压缩（BC 系列、ETC 系列）的整张图：`texels` 把一块解成 16 个像素（按行排），
+/// 这里负责按块的顺序摆进整张图，边缘的块多出来的像素丢掉。
+pub(super) fn quad_rgba(
+    w: usize,
+    h: usize,
+    bytes: usize,
+    body: &[u8],
+    texels: impl Fn(&[u8]) -> [[u8; 4]; 16],
+) -> Option<Vec<u8>> {
+    let (cols, rows) = (w.div_ceil(4), h.div_ceil(4));
+    let blocks = body.get(..cols * rows * bytes)?;
+    let mut rgba = vec![0; w * h * 4];
+    for (n, block) in blocks.chunks_exact(bytes).enumerate() {
+        let (x0, y0) = (n % cols * 4, n / cols * 4);
+        for (i, texel) in texels(block).iter().enumerate() {
+            let (x, y) = (x0 + i % 4, y0 + i / 4);
+            if x < w && y < h {
+                rgba[(y * w + x) * 4..][..4].copy_from_slice(texel);
+            }
+        }
+    }
+    Some(rgba)
+}
+
+/// BC6H 的整张图。第二个值说明亮度范围是否被压缩过。
+pub(super) fn bc6h_bitmap(w: usize, h: usize, body: &[u8], signed: bool) -> Option<(Bitmap, bool)> {
+    let (cols, rows) = (w.div_ceil(4), h.div_ceil(4));
+    let blocks = body.get(..cols * rows * 16)?;
+    let (px, compressed) = bc6h::render(blocks, w, h, signed);
+    Some((Bitmap::from_argb(w, h, px, true), compressed))
+}
+
+/// 按位掩码描述的整数像素的整张图，摆成直通透明度的 RGBA8。`stride` 是行距（字节），不小于一行；
+/// 比一行大时，行末是补齐的字节。
+pub(super) fn packed_rgba(
+    packed: Packed,
+    w: usize,
+    h: usize,
+    stride: usize,
+    body: &[u8],
+) -> Option<Vec<u8>> {
+    let row = w * packed.bytes;
+    let stride = stride.max(row);
+    let body = body.get(..stride * (h - 1) + row)?;
+    let mut rgba = Vec::with_capacity(w * h * 4);
+    for line in body.chunks(stride) {
+        for px in line[..row].chunks_exact(packed.bytes) {
+            let mut raw = [0; 8];
+            raw[..packed.bytes].copy_from_slice(px);
+            rgba.extend(packed.rgba(u64::from_le_bytes(raw)));
+        }
+    }
+    Some(rgba)
+}
+
+/// 浮点像素的整张图：`pixel(x, y)` 给出线性光的 RGBA。RGB 压缩亮度范围后摆进 8 位；
+/// `translucent` 时 A 不参与压缩，乘进颜色里。第二个值说明亮度范围是否被压缩过。
+pub(super) fn float_bitmap(
+    w: usize,
+    h: usize,
+    translucent: bool,
+    pixel: impl Fn(usize, usize) -> [f32; 4],
+) -> (Bitmap, bool) {
+    let (mut px, compressed) = tonemap::render(w, h, |x, y| {
+        let p = pixel(x, y);
+        [p[0], p[1], p[2]]
+    });
+    if translucent {
+        for (i, p) in px.iter_mut().enumerate() {
+            let a = u32::from(tonemap::unit8(pixel(i % w, i / w)[3]));
+            let c = |shift: u32| ((*p >> shift & 0xFF) * a + 127) / 255;
+            *p = a << 24 | c(16) << 16 | c(8) << 8 | c(0);
+        }
+    }
+    (Bitmap::from_argb(w, h, px, !translucent), compressed)
+}
+
 pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
     if !is_dds(data) {
         return Err(Error::Unrecognized);
@@ -569,20 +656,7 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
             kind,
             premultiplied,
         } => {
-            let (cols, rows) = (w.div_ceil(4), h.div_ceil(4));
-            let blocks = body
-                .get(..cols * rows * kind.bytes())
-                .ok_or_else(truncated)?;
-            let mut rgba = vec![0; w * h * 4];
-            for (n, block) in blocks.chunks_exact(kind.bytes()).enumerate() {
-                let (x0, y0) = (n % cols * 4, n / cols * 4);
-                for (i, texel) in kind.texels(block).iter().enumerate() {
-                    let (x, y) = (x0 + i % 4, y0 + i / 4);
-                    if x < w && y < h {
-                        rgba[(y * w + x) * 4..][..4].copy_from_slice(texel);
-                    }
-                }
-            }
+            let rgba = block_rgba(kind, w, h, body).ok_or_else(truncated)?;
             let bmp = if premultiplied {
                 Bitmap::from_premul_rgba8(w, h, &rgba)
             } else {
@@ -590,12 +664,7 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
             };
             (bmp, false)
         }
-        Format::Bc6h { signed } => {
-            let (cols, rows) = (w.div_ceil(4), h.div_ceil(4));
-            let blocks = body.get(..cols * rows * 16).ok_or_else(truncated)?;
-            let (px, compressed) = bc6h::render(blocks, w, h, signed);
-            (Bitmap::from_argb(w, h, px, true), compressed)
-        }
+        Format::Bc6h { signed } => bc6h_bitmap(w, h, body, signed).ok_or_else(truncated)?,
         Format::Packed(packed) => {
             let row = w * packed.bytes;
             // 头里给了行距就按它走（有的写入器把行补齐到 4 字节）
@@ -604,16 +673,7 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
             } else {
                 row
             };
-            let needed = stride * (h - 1) + row;
-            let body = body.get(..needed).ok_or_else(truncated)?;
-            let mut rgba = Vec::with_capacity(w * h * 4);
-            for line in body.chunks(stride) {
-                for px in line[..row].chunks_exact(packed.bytes) {
-                    let mut raw = [0; 8];
-                    raw[..packed.bytes].copy_from_slice(px);
-                    rgba.extend(packed.rgba(u64::from_le_bytes(raw)));
-                }
-            }
+            let rgba = packed_rgba(packed, w, h, stride, body).ok_or_else(truncated)?;
             (Bitmap::from_rgba8(w, h, &rgba), false)
         }
         Format::Float {
@@ -630,24 +690,15 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
                     f32::from_le_bytes([body[at], body[at + 1], body[at + 2], body[at + 3]])
                 }
             };
-            let (mut px, compressed) = tonemap::render(w, h, |x, y| {
+            float_bitmap(w, h, channels == 4, |x, y| {
                 let i = (y * w + x) * channels;
                 match channels {
-                    1 => [sample(i); 3],
-                    2 => [sample(i), sample(i + 1), 0.0],
-                    _ => [sample(i), sample(i + 1), sample(i + 2)],
+                    1 => [sample(i), sample(i), sample(i), 1.0],
+                    2 => [sample(i), sample(i + 1), 0.0, 1.0],
+                    3 => [sample(i), sample(i + 1), sample(i + 2), 1.0],
+                    _ => [sample(i), sample(i + 1), sample(i + 2), sample(i + 3)],
                 }
-            });
-            // 四个通道的最后一个是透明度：不参与亮度压缩，乘进颜色里
-            let translucent = channels == 4;
-            if translucent {
-                for (i, p) in px.iter_mut().enumerate() {
-                    let a = u32::from(tonemap::unit8(sample(i * 4 + 3)));
-                    let c = |shift: u32| ((*p >> shift & 0xFF) * a + 127) / 255;
-                    *p = a << 24 | c(16) << 16 | c(8) << 8 | c(0);
-                }
-            }
-            (Bitmap::from_argb(w, h, px, !translucent), compressed)
+            })
         }
     };
     if compressed {
