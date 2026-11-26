@@ -25,7 +25,7 @@ jobs:
   # 体积门槛量的也是这一个（本地开发用的同样是它）。
   windows:
     name: Windows (GNU)
-    runs-on: self-hosted
+    runs-on: [self-hosted, Windows]
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -36,6 +36,10 @@ jobs:
         uses: msys2/setup-msys2@v2
         with:
           msystem: MINGW64
+          # 用本机已装好的 C:\msys64：既不下载基础包，也不在 CI 里联网拉 pacman 包
+          # （本机出口带宽仅约 1 MB/s，并行下载会触发 pacman 的 "Operation too slow"）
+          release: false
+          cache: false
           update: false
           install: mingw-w64-x86_64-gcc
 
@@ -46,7 +50,11 @@ jobs:
           rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal --component rustfmt --component clippy
           rustup default stable-x86_64-pc-windows-gnu
 
+      # 自托管 runner 上工具链是常驻的：cache-bin 默认会在保存缓存时，把 ${CARGO_HOME}/bin 里
+      # 原有的文件（rustup 的 cargo / rustc 等代理）全部删掉，下一次运行就找不到 rustup 了
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-bin: false
 
       - name: Toolchain versions
         shell: pwsh
@@ -164,7 +172,7 @@ jobs:
   # macOS 只在 CI 的虚拟机上跑过，还没有在真机上验证过；编译、静态检查与测试都要过。
   macos:
     name: macOS
-    runs-on: self-hosted
+    runs-on: [self-hosted, macOS]
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -174,7 +182,10 @@ jobs:
           rustup toolchain install stable --profile minimal --component clippy
           rustup default stable
 
+      # 同上：自托管 runner，别让 rust-cache 清理 ${CARGO_HOME}/bin
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-bin: false
 
       - name: Clippy (all features)
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
