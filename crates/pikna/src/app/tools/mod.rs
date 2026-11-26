@@ -565,7 +565,9 @@ impl App {
             // 改的是磁盘上的文件名，不碰图，所以没有图（打不开的文件也想改名）、上一步编辑还没做完都不碍事
             ToolKind::Rename => match self.list.current() {
                 Some(Source::File(path)) => rename::open(&source::file_name(path)),
-                Some(Source::Entry { .. } | Source::Pasted(_)) | None => return,
+                Some(Source::Entry { .. } | Source::Pasted(_) | Source::Page { .. }) | None => {
+                    return
+                }
             },
             // 改的是配置文件，与眼前的图无关：没有图也能开
             ToolKind::Settings => settings::open(&self.settings.config),

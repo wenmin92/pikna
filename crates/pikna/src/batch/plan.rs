@@ -255,13 +255,14 @@ impl Names {
                 return self.explicit(path);
             }
             Target::Beside => beside(source),
-            Target::Dir(dir) => match source {
-                Source::File(_) | Source::Pasted(_) => dir.clone(),
+            Target::Dir(dir) => match source.document() {
+                Source::File(_) | Source::Pasted(_) | Source::Page { .. } => dir.clone(),
                 Source::Entry { name, .. } => under(dir, &entry_dir(name)),
             },
         };
-        let stem = match source {
-            Source::File(_) | Source::Pasted(_) => source.stem(),
+        // 文档的某一页的主名是“文档名-页码”，见 `Source::stem`
+        let stem = match source.document() {
+            Source::File(_) | Source::Pasted(_) | Source::Page { .. } => source.stem(),
             Source::Entry { .. } => safe_name(&source.stem()),
         };
         let first = dir.join(format!("{stem}.{ext}"));
@@ -307,6 +308,8 @@ fn beside(source: &Source) -> PathBuf {
         }
         // 粘贴来的图没有“旁边”；批量转换也收不到它（面板只对磁盘上的文件开），稳妥起见放在当前文件夹
         Source::Pasted(_) => PathBuf::from("."),
+        // 页跟着它的文档
+        Source::Page { of, .. } => beside(of),
     }
 }
 

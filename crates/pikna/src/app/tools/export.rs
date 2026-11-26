@@ -237,6 +237,14 @@ pub(super) fn open(
 /// 面板顶上那句：图的尺寸，动画再加帧数，文档再加页数。
 fn about(pic: &Picture) -> String {
     let (w, h) = (pic.w as usize, pic.h as usize);
+    // 逐页渲染的文档只有眼前这一页，说明是第几页、共几页
+    if let Some(doc) = pic.doc {
+        return format!(
+            "{w} × {h} 像素 · 文档第 {} / {} 页",
+            doc.index + 1,
+            doc.count
+        );
+    }
     match (pic.frames.len(), pic.paged) {
         (1, _) => format!("{w} × {h} 像素"),
         (n, false) => format!("{w} × {h} 像素 · {n} 帧动画"),
@@ -549,7 +557,10 @@ impl State {
     fn format_note(&self, setup: &Setup) -> String {
         let format = setup.format;
         if self.pic.paged {
-            return format!("只保存当前这一页（第 {} 页）", self.frame + 1);
+            return format!(
+                "只保存当前这一页（第 {} 页）",
+                self.pic.page_number(self.frame)
+            );
         }
         if self.pic.animated() && !format.animated() {
             return format!("只保存当前这一帧（第 {} 帧）", self.frame + 1);

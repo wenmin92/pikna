@@ -29,6 +29,8 @@ const BUSY_TEXT: &str = "正在处理…";
 pub(super) enum Pending {
     /// 翻页（相对当前位置）。
     Step(isize),
+    /// 文档（PDF、AI）翻页：眼前这份文档里进退若干页。
+    Page(isize),
     First,
     Last,
     Open(PathBuf),
@@ -242,6 +244,7 @@ impl App {
     pub(super) fn perform(&mut self, el: &ActiveEventLoop, what: Pending) {
         match what {
             Pending::Step(delta) => self.step_now(delta),
+            Pending::Page(delta) => self.step_page_now(delta),
             Pending::First => {
                 self.nav_dir = 1;
                 self.list.first();

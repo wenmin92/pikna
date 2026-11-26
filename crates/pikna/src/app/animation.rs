@@ -1,10 +1,12 @@
-//! 动画的暂停与逐帧：把动画停住，或者一帧一帧地看；多页文档（多页 TIFF）也用同一套翻页，只是它不自己播放。
+//! 动画的暂停与逐帧：把动画停住，或者一帧一帧地看；多页文档（多页 TIFF、PDF）也用同一套翻页键，只是它不自己播放。
 //!
 //! 按延时往下播在 `content::advance_frame`；这里只管“停”与“手动换帧”，
 //! 以及各处要“接着播”时统一用的 [`App::restart_animation`]。
 //! 暂停只对眼前这一张有效：换一张图就重新播放；编辑、撤销不改变暂停与否。
 
 use std::time::Instant;
+
+use winit::event_loop::ActiveEventLoop;
 
 use super::{App, DONE_FLASH};
 use crate::picture::frame_word;
@@ -62,7 +64,12 @@ impl App {
     }
 
     /// 退或进若干帧（页）。一帧一帧地看就是停下来看，所以动画同时暂停；走到头就绕回另一头。
-    pub(super) fn step_frame(&mut self, delta: isize) {
+    /// 逐页渲染的文档（PDF、AI）没有“帧”，翻的是它的页，见 [`App::step_page`]。
+    pub(super) fn step_frame(&mut self, el: &ActiveEventLoop, delta: isize) {
+        if self.pic.as_ref().is_some_and(|p| p.doc.is_some()) {
+            self.step_page(el, delta);
+            return;
+        }
         let Some((count, paged)) = self.frame_count() else {
             return;
         };

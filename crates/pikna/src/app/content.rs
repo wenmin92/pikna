@@ -195,23 +195,26 @@ impl App {
         self.loading_shown = false;
     }
 
-    /// 把前后相邻的图排进后台预读队列（已缓存的、太大的文件不排）。
+    /// 把前后相邻的图（文档还有下一页）排进后台预读队列（已缓存的、太大的文件不排）。
     pub(super) fn preload(&mut self) {
-        if self.list.len() < 2 {
+        // 读文档是一页一页往下翻，下一页排在最前
+        let mut queue: Vec<Source> = self.page_ahead().into_iter().collect();
+        if self.list.len() < 2 && queue.is_empty() {
             return;
         }
-        let dir = self.nav_dir;
-        let mut queue: Vec<Source> = Vec::new();
-        for delta in [dir, -dir] {
-            let Some(src) = self.list.peek(delta).cloned() else {
-                continue;
-            };
-            let big = src.byte_len().is_none_or(|n| n > PRELOAD_MAX_FILE);
-            if big || queue.contains(&src) || Some(&src) == self.shown.as_ref() {
-                continue;
-            }
-            if self.cache.get(&src).is_none() {
-                queue.push(src);
+        if self.list.len() >= 2 {
+            let dir = self.nav_dir;
+            for delta in [dir, -dir] {
+                let Some(src) = self.list.peek(delta).cloned() else {
+                    continue;
+                };
+                let big = src.byte_len().is_none_or(|n| n > PRELOAD_MAX_FILE);
+                if big || queue.contains(&src) || Some(&src) == self.shown.as_ref() {
+                    continue;
+                }
+                if self.cache.get(&src).is_none() {
+                    queue.push(src);
+                }
             }
         }
         self.loader.set_background(&queue);
@@ -225,7 +228,9 @@ impl App {
         // 内存不足只和当时的内存有关，不记进缓存：腾出内存之后再翻到这张，应当重新试一次
         if !matches!(&slot, Slot::Failed(why) if memory::is_shortage(why)) {
             let current = self.list.current().cloned();
-            let pinned: Vec<&Source> = [current.as_ref(), self.shown.as_ref()]
+            // 眼前的若是文档的第 2 页起，它在缓存里另有一项，也不能被淘汰
+            let shown = self.shown_page();
+            let pinned: Vec<&Source> = [current.as_ref(), shown.as_ref()]
                 .into_iter()
                 .flatten()
                 .collect();
@@ -234,9 +239,12 @@ impl App {
         }
         if self.wanted.as_ref() == Some(&done.src) {
             self.stop_waiting();
-            match slot {
-                Slot::Ready(pic) => self.present(&done.src, pic),
-                Slot::Failed(why) => self.present_error(&done.src, &why),
+            match (slot, done.src.page_index()) {
+                // 文档的某一页：列表、标题认的是文档本身
+                (Slot::Ready(pic), _) => self.present(done.src.document(), pic),
+                (Slot::Failed(why), 0) => self.present_error(&done.src, &why),
+                // 翻到的那一页渲不出来：文档本身是好的，旧的一页留着，只说明这一页的原因
+                (Slot::Failed(why), page) => self.flash_page_failed(page, &why),
             }
         }
     }

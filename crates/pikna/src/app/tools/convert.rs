@@ -342,6 +342,7 @@ impl State {
             }
             // 面板只对磁盘上的文件开（见 `Look::enabled`），这里只求说得过去
             Some(Source::Pasted(_)) => "转换剪贴板里的图像".to_string(),
+            Some(page @ Source::Page { .. }) => format!("转换 {}", page.label()),
             Some(Source::File(path)) => {
                 let dir = path.parent().filter(|d| !d.as_os_str().is_empty());
                 let name = dir

@@ -172,7 +172,8 @@ impl App {
         let Some(pic) = self.pic.clone() else {
             return;
         };
-        let src = self.shown.clone().or_else(|| self.list.current().cloned());
+        // 文档的第 2 页起默认叫“文档名-页码”，免得一页一页另存时互相覆盖
+        let src = self.shown_page();
         let stem = src.as_ref().map_or_else(|| "image".into(), Source::stem);
         let dir: Option<PathBuf> = src
             .as_ref()

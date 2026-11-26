@@ -82,7 +82,7 @@ impl Row {
         let (name, path) = match &source {
             Source::File(path) => (file_name(path), Some(path)),
             Source::Entry { name, .. } => (name.clone(), None),
-            Source::Pasted(_) => (source.label(), None),
+            Source::Pasted(_) | Source::Page { .. } => (source.label(), None),
         };
         // 读不到（文件刚被删了、没有权限）的当作最旧、最小，排在最前面，不影响别的
         let (modified, size) = match (path, key) {

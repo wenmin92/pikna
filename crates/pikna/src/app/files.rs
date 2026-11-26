@@ -96,10 +96,11 @@ impl App {
         if self.shown.as_ref() == Some(&old) {
             self.shown = Some(new.clone());
         }
-        // 后台正在为旧名字解码：交回来也对不上了，按新名字重新要一次
-        if self.wanted.as_ref() == Some(&old) {
-            self.wanted = Some(new.clone());
-            self.loader.request(&new);
+        // 后台正在为旧名字解码（文档的某一页也算）：交回来也对不上了，按新名字重新要一次
+        if let Some(pending) = self.wanted.clone().filter(|w| w.document() == &old) {
+            let moved = new.page(pending.page_index());
+            self.wanted = Some(moved.clone());
+            self.loader.request(&moved);
         }
         // 眼前是“这个文件打不开”的说明：标题里写着旧名字，按新名字重新写
         if self.pic.is_none() {

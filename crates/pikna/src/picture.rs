@@ -8,7 +8,7 @@ use std::time::Duration;
 use pikna_raster::{Bitmap, Pyramid};
 
 use crate::cache::stamp_of;
-use crate::codec::{self, Decoded};
+use crate::codec::{self, Decoded, DocPage};
 use crate::meta::Metadata;
 use crate::origin::Origin;
 use crate::source::Source;
@@ -23,6 +23,9 @@ pub struct Picture {
     pub frames: Vec<PicFrame>,
     /// 这些帧是多页文档（多页 TIFF）的各页：不自动播放，翻的是页。
     pub paged: bool,
+    /// 逐页渲染的文档（PDF、AI）才有：眼前是第几页、共几页。此时 `frames` 里只有这一页，
+    /// 翻页要去另外加载（见 [`Source::page`]）；多页 TIFF 的各页都在 `frames` 里，不走这里。
+    pub doc: Option<DocPage>,
     pub w: f64,
     pub h: f64,
     /// 格式与尺寸说明，例如“JPEG 6000×4000”“GIF 320×240 · 12 帧”；没有格式可说的（粘贴来的图）只有尺寸。
@@ -61,12 +64,21 @@ impl Picture {
     }
 
     pub fn from_decoded(d: Decoded) -> Picture {
-        Picture::build(d.frames, d.paged, d.format, d.note, Arc::new(d.meta), false)
+        Picture::build(
+            d.frames,
+            d.paged,
+            d.doc,
+            d.format,
+            d.note,
+            Arc::new(d.meta),
+            false,
+        )
     }
 
     fn build(
         frames: Vec<codec::Frame>,
         paged: bool,
+        doc: Option<DocPage>,
         format: &'static str,
         note: Option<String>,
         meta: Arc<Metadata>,
@@ -82,6 +94,9 @@ impl Picture {
         };
         if frames.len() > 1 {
             info.push_str(&format!(" · {} {}", frames.len(), frame_word(paged)));
+        }
+        if let Some(doc) = doc {
+            info.push_str(&format!(" · 第 {} / {} 页", doc.index + 1, doc.count));
         }
         if let Some(note) = &note {
             info.push_str(&format!(" · {note}"));
@@ -100,6 +115,7 @@ impl Picture {
         Picture {
             frames,
             paged,
+            doc,
             w: w as f64,
             h: h as f64,
             info,
@@ -124,6 +140,7 @@ impl Picture {
         Picture::build(
             frames,
             self.paged,
+            self.doc,
             self.format,
             self.note.clone(),
             self.meta.clone(),
@@ -143,6 +160,17 @@ impl Picture {
     /// 不止一帧：动画的帧，或文档的页；都能一帧一帧地翻。
     pub fn multi(&self) -> bool {
         self.frames.len() > 1
+    }
+
+    /// 有帧或页可翻：动画与多页 TIFF 的帧，或逐页渲染的文档（PDF、AI）的页。
+    pub fn flippable(&self) -> bool {
+        self.multi() || self.doc.is_some()
+    }
+
+    /// 第 `frame` 帧（从 0 数起）是文档的第几页（从 1 数起）：逐页渲染的文档以它自己的页码为准，
+    /// 别的按帧号。
+    pub fn page_number(&self, frame: usize) -> usize {
+        self.doc.map_or(frame + 1, |doc| doc.index + 1)
     }
 
     /// 有哪一帧带透明：存成不支持透明的格式时，这些地方会被垫上背景色。
@@ -204,6 +232,51 @@ mod tests {
         assert!(r.paged && r.multi() && !r.animated());
         assert_eq!(r.info, "TIFF 2×2 · 2 页 · 已编辑");
         assert_eq!((frame_word(true), frame_word(false)), ("页", "帧"));
+    }
+
+    #[test]
+    fn a_page_of_a_document_says_which_page_it_is() {
+        let mut d = Decoded::of(
+            vec![codec::Frame {
+                bmp: Bitmap::from_argb(2, 3, vec![0xFFFF_FFFF; 6], true),
+                delay: Duration::ZERO,
+            }],
+            "PDF",
+            None,
+        );
+        d.paged = true;
+        d.doc = Some(DocPage {
+            index: 2,
+            count: 12,
+        });
+        let p = Picture::from_decoded(d);
+        assert_eq!(p.info, "PDF 2×3 · 第 3 / 12 页");
+        // 只有这一页的帧，没得“帧”可翻，但页可以翻
+        assert!(!p.multi() && !p.animated() && p.flippable());
+        assert_eq!(p.page_number(0), 3, "页码是文档里的页码，不是帧号");
+        // 编辑之后仍是这一页
+        let r = p.map_frames(|b| b.rotated_cw());
+        assert_eq!(
+            r.doc,
+            Some(DocPage {
+                index: 2,
+                count: 12
+            })
+        );
+        assert_eq!(r.info, "PDF 3×2 · 第 3 / 12 页 · 已编辑");
+        // 多页 TIFF 与别的图按帧号算，不算“逐页渲染”
+        let tiff = {
+            let frame = || codec::Frame {
+                bmp: Bitmap::from_argb(2, 2, vec![0xFF00_0000; 4], true),
+                delay: Duration::ZERO,
+            };
+            let mut d = Decoded::of(vec![frame(), frame()], "TIFF", None);
+            d.paged = true;
+            Picture::from_decoded(d)
+        };
+        assert!(tiff.flippable() && tiff.doc.is_none());
+        assert_eq!(tiff.page_number(1), 2);
+        assert!(!blank(2, 2).flippable());
     }
 
     #[test]

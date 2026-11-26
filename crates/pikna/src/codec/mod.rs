@@ -97,11 +97,23 @@ pub struct Frame {
     pub delay: Duration,
 }
 
+/// 逐页渲染的文档（PDF、AI）里的一页：文档一次只渲一页，翻页时再去要另一页（见 [`load_page`]）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DocPage {
+    /// 这一页的页码，从 0 数起。
+    pub index: usize,
+    /// 文档一共几页（至少 2：只有一页的文档没有页可翻）。
+    pub count: usize,
+}
+
 pub struct Decoded {
     /// 至少一帧；多于一帧即动画，除非 `paged`。
     pub frames: Vec<Frame>,
     /// 这些帧是文档的各页（多页 TIFF），不是动画：不自动播放，翻页按页算。
     pub paged: bool,
+    /// 逐页渲染的文档才有：这张图是其中的哪一页、共几页（此时 `frames` 里只有这一页，`paged` 也为真）。
+    /// 多页 TIFF 把各页都解出来放进 `frames`，不走这里。
+    pub doc: Option<DocPage>,
     /// 给人看的格式名（“PNG”“JPEG”……）；空串是没有格式可说（粘贴来的图，见 [`crate::source::Source::decode`]）。
     pub format: &'static str,
     /// 需要告知用户的情况（例如动画被截断）。
@@ -120,6 +132,7 @@ impl Decoded {
         Self {
             frames,
             paged: false,
+            doc: None,
             format,
             note,
             meta: Metadata::default(),
@@ -709,11 +722,23 @@ fn read_file_within(path: &Path, available: Option<u64>) -> Result<Vec<u8>, Stri
     std::fs::read(path).map_err(|e| format!("读取失败: {e}"))
 }
 
-fn load_as_is(path: &Path) -> Result<Decoded, String> {
-    let ext = path
-        .extension()
+/// 路径的小写扩展名。
+fn path_ext(path: &Path) -> Option<String> {
+    path.extension()
         .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase);
+        .map(str::to_ascii_lowercase)
+}
+
+/// 条目名（可能带目录，用 `/` 分隔）的小写扩展名。
+fn name_ext(name: &str) -> Option<String> {
+    name.rsplit('/')
+        .next()
+        .and_then(|file| file.rsplit_once('.'))
+        .map(|(_, e)| e.to_ascii_lowercase())
+}
+
+fn load_as_is(path: &Path) -> Result<Decoded, String> {
+    let ext = path_ext(path);
     let ext = ext.as_deref();
     if ext.is_some_and(is_raw_ext) {
         return load_raw(path);
@@ -744,11 +769,7 @@ pub fn load_bytes(data: &[u8], name: &str) -> Result<Decoded, String> {
 }
 
 fn load_bytes_as_is(data: &[u8], name: &str) -> Result<Decoded, String> {
-    let ext = name
-        .rsplit('/')
-        .next()
-        .and_then(|file| file.rsplit_once('.'))
-        .map(|(_, e)| e.to_ascii_lowercase());
+    let ext = name_ext(name);
     let ext = ext.as_deref();
     if ext.is_some_and(is_raw_ext) {
         return load_raw_bytes(data, ext);
@@ -762,6 +783,32 @@ fn load_bytes_as_is(data: &[u8], name: &str) -> Result<Decoded, String> {
             Error::Unrecognized => sys,
             Error::Failed(msg) => msg,
         }),
+    }
+}
+
+/// 读取并解码文档（PDF、AI）的第 `page` 页（从 0 数起）。文档一次只渲一页，翻页就是再要另一页；
+/// 别的格式没有页可翻，当作错误。
+pub fn load_page(path: &Path, page: usize) -> Result<Decoded, String> {
+    let ext = path_ext(path);
+    decode_page(&read_file(path)?, ext.as_deref(), page)
+}
+
+/// 同 [`load_page`]，数据已经在内存里（例如压缩包里读出的条目）；`name` 只用来取扩展名。
+pub fn load_bytes_page(data: &[u8], name: &str, page: usize) -> Result<Decoded, String> {
+    decode_page(data, name_ext(name).as_deref(), page)
+}
+
+fn decode_page(data: &[u8], ext: Option<&str>, page: usize) -> Result<Decoded, String> {
+    match sniff(data, ext) {
+        #[cfg(feature = "pdf")]
+        Some(Kind::Pdf) => pdf::decode(data, ext, page).map_err(|e| match e {
+            Error::Failed(why) => why,
+            Error::Unrecognized => "不是能识别的图像".into(),
+        }),
+        _ => {
+            let _ = (ext, page);
+            Err("这个文件不是分页的文档".into())
+        }
     }
 }
 

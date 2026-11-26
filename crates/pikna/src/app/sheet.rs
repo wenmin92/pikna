@@ -58,7 +58,7 @@ impl SheetView {
         // 粘贴来的图没有文件，也就没有文件大小
         let bytes = match &source {
             Some(Source::File(path)) => std::fs::metadata(path).ok().map(|m| m.len()),
-            Some(Source::Entry { .. } | Source::Pasted(_)) | None => None,
+            Some(Source::Entry { .. } | Source::Pasted(_) | Source::Page { .. }) | None => None,
         };
         let mut view = Self {
             id,

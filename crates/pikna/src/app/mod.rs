@@ -31,6 +31,7 @@ mod handover;
 mod ime;
 mod input;
 mod navigator;
+mod pages;
 mod paste;
 mod picture_file;
 mod popup;

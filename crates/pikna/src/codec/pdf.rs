@@ -1,5 +1,5 @@
 //! PDF，以及 PDF 兼容的 Adobe Illustrator 文件（`.ai`，保存时勾了“创建 PDF 兼容文件”的那种）：
-//! 交给 hayro 栅格化成位图，一次一页。
+//! 交给 hayro 栅格化成位图，一次一页：打开时是第一页，翻页就是再来要另一页（见 [`super::load_page`]）。
 //!
 //! PDF 页面是矢量的，没有“原始像素”，所以先定渲染尺寸：长边不到 [`MIN_EDGE`] 的放大到它，
 //! 超过 [`MAX_EDGE`] 的缩小到它（并说明）；A4 纸大约是 175 dpi，缩放着看、读小字都有余量。
@@ -32,7 +32,7 @@ use hayro::{PixmapSettings, RenderCache, RenderSettings};
 use pikna_raster::Bitmap;
 
 use super::isolated::{self, Failure, Rendered};
-use super::{check_size, Decoded, Error};
+use super::{check_size, Decoded, DocPage, Error};
 
 /// 交给 [`isolated`] 的活的名字。
 pub(super) const JOB: &str = "pdf";
@@ -95,16 +95,17 @@ fn decode_here(data: &[u8], format: &'static str, page: usize) -> Result<Decoded
         .map_err(|why| Error::Failed(format!("{format}: {why}")))
 }
 
-/// 渲染结果变成解码结果。不止一页的文档，说明里写明共几页、眼前是第几页，免得人以为整份文件就这一页。
+/// 渲染结果变成解码结果。不止一页的文档记下共几页、眼前是第几页（界面据此显示“第 N / M 页”并能翻页），
+/// 免得人以为整份文件就这一页。
 fn decoded(rendered: Rendered, format: &'static str, page: usize) -> Decoded {
     let bmp = Bitmap::from_premul_rgba8(rendered.width, rendered.height, &rendered.rgba);
     let mut decoded = Decoded::still(format, bmp);
     decoded.note = rendered.note;
     if rendered.pages > 1 {
-        let which = format!("共 {} 页，只显示第 {} 页", rendered.pages, page + 1);
-        decoded.note = Some(match decoded.note.take() {
-            Some(note) => format!("{which}；{note}"),
-            None => which,
+        decoded.paged = true;
+        decoded.doc = Some(DocPage {
+            index: page,
+            count: rendered.pages,
         });
     }
     decoded

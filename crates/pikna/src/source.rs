@@ -1,6 +1,6 @@
-//! 一张图像从哪里来：磁盘上的文件、压缩包里的一个条目，或剪贴板里粘贴来的一幅图。
+//! 一张图像从哪里来：磁盘上的文件、压缩包里的一个条目、剪贴板里粘贴来的一幅图，或文档的某一页。
 //!
-//! 加载、缓存与预读都以它为键，所以压缩包里的图像、粘贴来的图和普通文件走同一套流程。
+//! 加载、缓存与预读都以它为键，所以压缩包里的图像、粘贴来的图、文档的各页和普通文件走同一套流程。
 
 use std::fmt;
 use std::hash::{Hash, Hasher};
@@ -73,6 +73,12 @@ pub enum Source {
     },
     /// 从剪贴板粘贴来的图：没有文件，也没有同一个文件夹里的邻居。
     Pasted(Pasted),
+    /// 文档（PDF、AI）的第 `page` 页（从 0 数起），翻页时按页要、按页缓存。`of` 是文档本身，不会又是一个 `Page`。
+    /// 只有第一页以外的页才用它：第一页就是文档自己（见 [`Source::page`]）。
+    Page {
+        of: Box<Source>,
+        page: usize,
+    },
 }
 
 impl Source {
@@ -80,12 +86,43 @@ impl Source {
         Source::File(path.into())
     }
 
-    /// 磁盘上真正的那个文件：普通文件本身，或条目所在的压缩包；粘贴来的图没有文件。
+    /// 文档的第 `page` 页（从 0 数起）：第一页就是文档自己，缓存与预读都认同一个键；别的页另有一个键。
+    /// 传进来的若已经是某一页，按它所属的文档算。
+    pub fn page(&self, page: usize) -> Source {
+        let doc = self.document();
+        if page == 0 {
+            doc.clone()
+        } else {
+            Source::Page {
+                of: Box::new(doc.clone()),
+                page,
+            }
+        }
+    }
+
+    /// 这个来源所属的文档：页回到它的文档，别的就是自己。
+    pub fn document(&self) -> &Source {
+        match self {
+            Source::Page { of, .. } => of,
+            other => other,
+        }
+    }
+
+    /// 这是文档的第几页（从 0 数起）；不是页就是第一页。
+    pub fn page_index(&self) -> usize {
+        match self {
+            Source::Page { page, .. } => *page,
+            _ => 0,
+        }
+    }
+
+    /// 磁盘上真正的那个文件：普通文件本身，或条目所在的压缩包；粘贴来的图没有文件；页算文档的。
     pub fn container(&self) -> Option<&Path> {
         match self {
             Source::File(p) => Some(p),
             Source::Entry { archive, .. } => Some(archive),
             Source::Pasted(_) => None,
+            Source::Page { of, .. } => of.container(),
         }
     }
 
@@ -95,15 +132,30 @@ impl Source {
             Source::File(p) => file_name(p),
             Source::Entry { archive, name } => format!("{} › {}", file_name(archive), name),
             Source::Pasted(_) => PASTED_NAME.to_string(),
+            Source::Page { of, page } => format!("{} 第 {} 页", of.label(), page + 1),
         }
     }
 
-    /// 文件名（压缩包条目取路径的最后一段）。
+    /// 文件名（压缩包条目取路径的最后一段）；页在文档名的主名后面加页码（`文档-3.pdf`），
+    /// 另存为时起名、认扩展名都用它。
     fn base_name(&self) -> String {
         match self {
             Source::File(p) => file_name(p),
             Source::Entry { name, .. } => name.rsplit('/').next().unwrap_or(name).to_string(),
             Source::Pasted(_) => PASTED_NAME.to_string(),
+            Source::Page { of, page } => {
+                let name = of.base_name();
+                let path = Path::new(&name);
+                match (path.file_stem(), path.extension()) {
+                    (Some(stem), Some(ext)) => format!(
+                        "{}-{}.{}",
+                        stem.to_string_lossy(),
+                        page + 1,
+                        ext.to_string_lossy()
+                    ),
+                    _ => format!("{name}-{}", page + 1),
+                }
+            }
         }
     }
 
@@ -129,6 +181,7 @@ impl Source {
             Source::File(p) => std::fs::metadata(p).ok().map(|m| m.len()),
             Source::Entry { archive, name } => archive::entry_size(archive, name),
             Source::Pasted(_) => None,
+            Source::Page { of, .. } => of.byte_len(),
         }
     }
 
@@ -143,6 +196,7 @@ impl Source {
             Source::File(path) => std::fs::read(path).map_err(|e| format!("读取失败: {e}")),
             Source::Entry { archive, name } => archive::read(archive, name),
             Source::Pasted(pasted) => Ok(pasted.data.to_vec()),
+            Source::Page { of, .. } => of.read(),
         }
     }
 
@@ -162,6 +216,14 @@ impl Source {
                 decoded.format = "";
                 Ok(decoded)
             }
+            Source::Page { of, page } => match &**of {
+                Source::File(path) => codec::load_page(path, *page),
+                Source::Entry { archive, name } => {
+                    let data = archive::read(archive, name)?;
+                    codec::load_bytes_page(&data, name, *page)
+                }
+                Source::Pasted(_) | Source::Page { .. } => Err("这不是分页的文档".into()),
+            },
         }
     }
 }
@@ -278,6 +340,50 @@ mod tests {
         assert!(src.is_file(&file));
         assert!(!src.is_file(&dir.join("b.jpg")));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_page_is_a_source_of_its_own_except_the_first_which_is_the_document() {
+        let doc = Source::file("dir/book.pdf");
+        assert_eq!(doc.page(0), doc, "第一页就是文档自己：缓存与预读认同一个键");
+        let third = doc.page(2);
+        assert_ne!(third, doc);
+        assert_eq!(third, doc.page(2));
+        assert_ne!(third, doc.page(3));
+        assert_eq!((third.page_index(), doc.page_index()), (2, 0));
+        assert_eq!(third.document(), &doc);
+        assert_eq!(doc.document(), &doc);
+        // 从某一页再要页，算的还是同一份文档的页，不会套上一层又一层
+        assert_eq!(third.page(4), doc.page(4));
+        assert_eq!(third.page(0), doc);
+        // 缓存与加载队列拿它当键
+        let keys: std::collections::HashSet<Source> =
+            [doc.clone(), doc.page(1), doc.page(1), doc.page(2)].into();
+        assert_eq!(keys.len(), 3);
+    }
+
+    #[test]
+    fn a_page_borrows_the_name_and_the_file_of_its_document() {
+        let packed = entry("x/c.zip", "docs/book.pdf").page(2);
+        assert_eq!(packed.label(), "c.zip › docs/book.pdf 第 3 页");
+        assert_eq!(
+            packed.stem(),
+            "book-3",
+            "另存为按页起名，一页页存时互不覆盖"
+        );
+        assert_eq!(packed.ext().as_deref(), Some("pdf"));
+        assert_eq!(packed.container(), Some(Path::new("x/c.zip")));
+        let file = Source::file("dir/book.pdf").page(11);
+        assert_eq!(file.label(), "book.pdf 第 12 页");
+        assert_eq!(file.stem(), "book-12");
+        assert_eq!(file.container(), Some(Path::new("dir/book.pdf")));
+        // 没有扩展名的文档也一样
+        assert_eq!(Source::file("dir/README").page(1).stem(), "README-2");
+        // 页不是文件本身
+        assert!(!file.is_file(Path::new("dir/book.pdf")));
+        // 粘贴来的图不是文档，要它的某一页只会得到一句说明，不会出岔子
+        let why = pasted(b"x").page(3).decode().err().unwrap();
+        assert_eq!(why, "这不是分页的文档");
     }
 
     #[test]

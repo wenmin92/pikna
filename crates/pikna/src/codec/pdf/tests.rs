@@ -1,6 +1,9 @@
 use super::samples::{assemble, pdf, red_corner, soft_masked_image, stream, Page};
 use super::*;
+use crate::archive::testkit::{build, Item, Options};
 use crate::codec::isolated::Limits;
+use crate::codec::{load_bytes_page, load_page};
+use crate::source::Source;
 use std::time::Duration;
 
 fn render_page(data: &[u8], page: usize) -> Rendered {
@@ -101,27 +104,34 @@ fn a_document_with_several_pages_says_how_many_and_which_one_is_shown() {
         Page::new(100.0, 100.0, "0 1 0 rg 0 0 100 100 re f"),
     ]);
     let first = decode(&data, Some("pdf"), 0).unwrap();
-    assert_eq!(first.note.as_deref(), Some("共 3 页，只显示第 1 页"));
+    assert_eq!(first.doc, Some(DocPage { index: 0, count: 3 }));
+    assert!(first.paged, "文档的页不是动画");
+    assert_eq!(first.frames.len(), 1, "一次只渲一页");
+    // 页数在 `doc` 里，不再混进说明
+    assert!(first.note.is_none(), "{:?}", first.note);
     let last = decode(&data, Some("pdf"), 2).unwrap();
-    assert_eq!(last.note.as_deref(), Some("共 3 页，只显示第 3 页"));
+    assert_eq!(last.doc, Some(DocPage { index: 2, count: 3 }));
     assert!(
         matches!(decode(&data, Some("pdf"), 3), Err(Error::Failed(why)) if why.contains("只有 3 页"))
     );
-    // 只有一页的文档没什么好说的
+    // 只有一页的文档没有页可翻，也没什么好说的
     let single = decode(&red_corner(), Some("pdf"), 0).unwrap();
     assert!(single.note.is_none(), "{:?}", single.note);
+    assert_eq!(single.doc, None);
+    assert!(!single.paged);
 }
 
 #[test]
-fn the_page_count_comes_before_the_other_notes() {
-    // 页面超大，既要说缩小渲染，也要说共几页
+fn the_page_count_does_not_displace_the_other_notes() {
+    // 页面超大，要说缩小渲染；共几页另有地方说，不挤掉它
     let data = pdf(&[
         Page::new(14400.0, 7200.0, "0 0 1 rg 0 0 7200 7200 re f"),
         Page::new(100.0, 100.0, ""),
     ]);
-    let note = decode(&data, Some("pdf"), 0).unwrap().note.unwrap();
-    assert!(note.starts_with("共 2 页，只显示第 1 页；"), "{note}");
+    let decoded = decode(&data, Some("pdf"), 0).unwrap();
+    let note = decoded.note.unwrap();
     assert!(note.contains("14400×7200"), "{note}");
+    assert_eq!(decoded.doc, Some(DocPage { index: 0, count: 2 }));
 }
 
 #[test]
@@ -339,4 +349,71 @@ fn the_generated_documents_all_render_and_draw_something() {
         let drawn = r.rgba.chunks_exact(4).any(|p| p[..3] != [255, 255, 255]);
         assert!(drawn, "{name}：整页都是白的");
     }
+}
+
+/// 红、蓝、绿三页，每页铺满一种颜色。
+fn three_pages() -> Vec<u8> {
+    pdf(&[
+        Page::new(100.0, 100.0, "1 0 0 rg 0 0 100 100 re f"),
+        Page::new(100.0, 100.0, "0 0 1 rg 0 0 100 100 re f"),
+        Page::new(100.0, 100.0, "0 1 0 rg 0 0 100 100 re f"),
+    ])
+}
+
+/// 解出来的图左上角的像素（0xAARRGGBB）。
+fn corner(d: &Decoded) -> u32 {
+    d.frames[0].bmp.px[0]
+}
+
+#[test]
+fn a_page_of_a_file_or_an_archive_entry_is_asked_for_by_its_number() {
+    let dir = std::env::temp_dir().join(format!("pikna-pdf-pages-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let book = dir.join("book.pdf");
+    std::fs::write(&book, three_pages()).unwrap();
+
+    // 直接读文件
+    let second = load_page(&book, 1).unwrap();
+    assert_eq!(second.doc, Some(DocPage { index: 1, count: 3 }));
+    assert_eq!(corner(&second), 0xFF00_00FF);
+    // 通过来源：第一页就是文档自己，别的页是另一个来源，各是各的样子
+    let file = Source::file(&book);
+    assert_eq!(corner(&file.decode().unwrap()), 0xFFFF_0000);
+    let third = file.page(2).decode().unwrap();
+    assert_eq!(corner(&third), 0xFF00_FF00);
+    assert_eq!(third.doc, Some(DocPage { index: 2, count: 3 }));
+    assert_eq!(
+        file.page(2).byte_len(),
+        file.byte_len(),
+        "页的大小说的是整份文档"
+    );
+    // 压缩包里的文档
+    let zip = dir.join("books.zip");
+    let packed = build(
+        &[Item::deflated("docs/book.pdf", &three_pages())],
+        &Options::default(),
+    );
+    std::fs::write(&zip, packed).unwrap();
+    let entry = Source::Entry {
+        archive: zip,
+        name: "docs/book.pdf".into(),
+    };
+    assert_eq!(corner(&entry.page(1).decode().unwrap()), 0xFF00_00FF);
+    // 页码越界：说明共有几页
+    let why = file.page(7).decode().err().unwrap();
+    assert!(why.contains("只有 3 页"), "{why}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_file_that_is_not_a_paged_document_has_no_pages_to_ask_for() {
+    let jpeg = include_bytes!("../../../tests/fixtures/gradient.jpg");
+    let why = load_bytes_page(jpeg, "gradient.jpg", 1).err().unwrap();
+    assert_eq!(why, "这个文件不是分页的文档");
+    // 只有一页的文档：第一页照常，没有第二页
+    let one = red_corner();
+    assert!(load_bytes_page(&one, "one.pdf", 0).unwrap().doc.is_none());
+    let why = load_bytes_page(&one, "one.pdf", 1).err().unwrap();
+    assert!(why.contains("只有 1 页，没有第 2 页"), "{why}");
 }
