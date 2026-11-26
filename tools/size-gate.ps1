@@ -27,16 +27,20 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
-# Budgets in bytes. The same code is larger on Linux and macOS than on Windows (ELF carries ~0.8 MiB of unwind
-# tables where PE carries ~0.25 MiB, position-independent code adds a relocation table, and Linux ships both an
-# X11 and a Wayland window backend), so the other platforms get their own, higher, number. The Windows budget
-# covers the code both share; the other one catches what is specific to them.
+# Budgets in bytes. The same code is larger on Linux than on Windows (ELF carries ~0.8 MiB of unwind tables where
+# PE carries ~0.25 MiB, position-independent code adds a relocation table, and Linux ships both an X11 and a
+# Wayland window backend), so Linux gets its own, higher, number. The Windows budget covers the code both share;
+# the Linux one catches what is specific to it. macOS (measured on the arm64 runner: 7.68 MiB, against 9.97 MiB
+# for Windows and 12.19 MiB for Linux) is the smallest: HEIF/AVIF go through the system's ImageIO and there is no
+# window-system pair to carry, so it has its own, lower, number and does not hide growth behind Linux's headroom.
 #
 # History (each raise is a decision, with the measured cost in the commit message):
 #   4 MiB (the original hard goal) -> 6 / 8 MiB (SVG) -> 10 / 12 MiB (PDF/AI: Windows 5.85 -> 9.29 MiB, +3.45 MiB)
 #   -> 11 / 13 MiB (OpenEXR: Windows 9.44 -> 9.90 MiB, +0.46 MiB; the old budget had 0.10 MiB left, and the next
 #   formats (BC6H, EPS previews, project-file previews) need room).
+#   macOS got its own 9 MiB when CI first measured it (7.68 MiB, 1.32 MiB of headroom, like the other two).
 $windowsBudget = 11MB
+$macBudget = 9MB
 $otherBudget = 13MB
 
 # `--remap-path-prefix` for every crates.io index checkout (`$CARGO_HOME/registry/src/index.crates.io-<hash>/`),
@@ -50,7 +54,8 @@ function Get-RemapFlags {
 }
 
 if ($Limit -le 0) {
-    $Limit = if ($env:OS -eq 'Windows_NT') { $windowsBudget } else { $otherBudget }
+    # $IsMacOS exists in PowerShell 7 only; Windows PowerShell 5.1 (Windows only) never gets that far
+    $Limit = if ($env:OS -eq 'Windows_NT') { $windowsBudget } elseif ($IsMacOS) { $macBudget } else { $otherBudget }
 }
 
 if (-not $NoBuild) {

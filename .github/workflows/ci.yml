@@ -194,7 +194,7 @@ jobs:
           PIKNA_FUZZ_HEARTBEAT: "1"
         run: cargo test --locked --workspace
 
-      # 苹果上的成品也量一遍体积（预算与 Linux 共用“其他平台”的那一个数）；
+      # 苹果上的成品也量一遍体积（Apple 芯片的 runner 量得 7.68 MiB，预算 9 MiB 写在脚本里）；
       # runner 上自带 pwsh
       - name: Size gate
         run: pwsh ./tools/size-gate.ps1
