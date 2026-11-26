@@ -25,7 +25,7 @@ jobs:
   # 体积门槛量的也是这一个（本地开发用的同样是它）。
   windows:
     name: Windows (GNU)
-    runs-on: windows-latest
+    runs-on: self-hosted
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
