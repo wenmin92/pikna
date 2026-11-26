@@ -4,12 +4,13 @@
 //! 都先翻成一个 [`Trigger`]，到按键表（见 `crate::keymap`）里查该执行哪个命令，
 //! 所以样样都能在配置里重新映射。拖动是例外：它另有“拖动角色”（移动窗口、滚动图像或不做事）。
 
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use winit::dpi::PhysicalPosition;
 use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta};
 use winit::event_loop::ActiveEventLoop;
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::{Key, NamedKey, PhysicalKey};
 
 use super::{dist, App, Drag, DRAG_THRESHOLD};
 use crate::keymap::{Button, DragRole, Mods, Trigger, Wheel};
@@ -41,6 +42,39 @@ impl AltTap {
     /// Alt 松开：真是单按一下返回真。补发的松开（失去焦点时合成的）不算。
     fn released(&mut self, synthetic: bool) -> bool {
         std::mem::take(&mut self.0) && !synthetic
+    }
+}
+
+/// 哪些键是在本窗口里按下、还没松开的。
+///
+/// 窗口拿到焦点的那一刻，键盘上可能早有键按着：在截图软件里按 Enter 收尾，它关掉自己的画面，
+/// 焦点回到这里时回车还没松手；按 Esc 取消截图，却让这里把程序退了，更糟。资源管理器里按 Enter 打开文件、
+/// 文件对话框里按 Enter 确定，也是一样。这些键是在别处按下的，不是对本窗口的操作。
+/// winit 会把此刻按着的键补发成“按下”（`is_synthetic`），长按时系统接着发的重复按下却没有这个标记，
+/// 所以另外记下哪些键是在这里按下的：补发的、没见过它按下的重复，都不当作操作。
+#[derive(Default)]
+pub(super) struct KeysDown(HashSet<PhysicalKey>);
+
+impl KeysDown {
+    /// 一次“按下”该不该当作用户在本窗口里的操作。
+    fn pressed(&mut self, key: PhysicalKey, repeat: bool, synthetic: bool) -> bool {
+        if synthetic {
+            return false;
+        }
+        if repeat {
+            return self.0.contains(&key);
+        }
+        self.0.insert(key);
+        true
+    }
+
+    fn released(&mut self, key: PhysicalKey) {
+        self.0.remove(&key);
+    }
+
+    /// 得到或失去焦点：之前记的不再作数（松开的消息多半收不到了）。
+    pub(super) fn reset(&mut self) {
+        self.0.clear();
     }
 }
 
@@ -345,7 +379,7 @@ impl App {
     /// 要等松开时看——从按下到松开之间没有碰过别的键、鼠标键与滚轮，才算“单按一下 Alt”，
     /// 这时触发 `Alt` 这个触发（默认弹出菜单），和 Windows 程序里“按一下 Alt 进菜单”一样。
     /// 窗口系统补发的（切换焦点时为按着的键合成的）按下与松开不算，
-    /// 否则 Alt+Tab 切回来、松开 Alt 就会弹出菜单。
+    /// 否则 Alt+Tab 切回来、松开 Alt 就会弹出菜单；别的键同理（见 [`KeysDown`]）。
     pub(super) fn on_key_event(&mut self, el: &ActiveEventLoop, event: &KeyEvent, synthetic: bool) {
         let is_alt = matches!(event.logical_key, Key::Named(NamedKey::Alt));
         match (event.state, is_alt) {
@@ -355,6 +389,13 @@ impl App {
                 self.alt_tap.pressed(event.repeat, synthetic, others);
             }
             (ElementState::Pressed, false) => {
+                // 补发的，以及没见过它按下的重复：不是对本窗口的操作（见 `KeysDown`）
+                if !self
+                    .keys_down
+                    .pressed(event.physical_key, event.repeat, synthetic)
+                {
+                    return;
+                }
                 self.alt_tap.interrupted();
                 self.on_key(el, &event.logical_key);
             }
@@ -363,7 +404,7 @@ impl App {
                     self.on_bare_alt(el);
                 }
             }
-            (ElementState::Released, false) => {}
+            (ElementState::Released, false) => self.keys_down.released(event.physical_key),
         }
     }
 
@@ -415,6 +456,8 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use winit::keyboard::KeyCode;
+
     use super::*;
 
     #[test]
@@ -480,6 +523,64 @@ mod tests {
         assert!(!alt.released(false));
         alt.pressed(false, false, false);
         assert!(alt.released(false));
+    }
+
+    const ENTER: PhysicalKey = PhysicalKey::Code(KeyCode::Enter);
+    const RIGHT: PhysicalKey = PhysicalKey::Code(KeyCode::ArrowRight);
+
+    #[test]
+    fn a_key_pressed_here_counts_and_so_do_its_repeats() {
+        let mut keys = KeysDown::default();
+        assert!(keys.pressed(RIGHT, false, false));
+        // 按住翻页：重复的按下照样算
+        assert!(keys.pressed(RIGHT, true, false));
+        assert!(keys.pressed(RIGHT, true, false));
+        keys.released(RIGHT);
+        // 松开之后再按是新的一次
+        assert!(keys.pressed(RIGHT, false, false));
+    }
+
+    #[test]
+    fn a_key_already_down_when_the_window_got_focus_does_not_count() {
+        // 截图软件里的 Enter 刚关掉它的画面：焦点回到这里时回车还按着
+        let mut keys = KeysDown::default();
+        // 窗口系统在得到焦点时补发的“按下”
+        assert!(!keys.pressed(ENTER, false, true));
+        // 长按时系统接着发的重复按下没有补发的标记，但没见过它在这里按下，同样不算
+        assert!(!keys.pressed(ENTER, true, false));
+        assert!(!keys.pressed(ENTER, true, false));
+        // 松开（真的或补发的）之后再按，才是用户在这里的操作
+        keys.released(ENTER);
+        assert!(keys.pressed(ENTER, false, false));
+        assert!(keys.pressed(ENTER, true, false));
+    }
+
+    #[test]
+    fn keys_are_told_apart() {
+        let mut keys = KeysDown::default();
+        assert!(keys.pressed(RIGHT, false, false));
+        // 按着方向键，不会让别处按下的回车变得算数
+        assert!(!keys.pressed(ENTER, true, false));
+        keys.released(ENTER);
+        assert!(keys.pressed(RIGHT, true, false));
+    }
+
+    #[test]
+    fn a_key_known_only_through_a_synthetic_press_is_not_remembered() {
+        let mut keys = KeysDown::default();
+        assert!(!keys.pressed(ENTER, false, true));
+        // 补发的按下没有记进去：之后的重复仍然不算
+        assert!(!keys.pressed(ENTER, true, false));
+    }
+
+    #[test]
+    fn gaining_or_losing_focus_forgets_what_was_down() {
+        let mut keys = KeysDown::default();
+        assert!(keys.pressed(RIGHT, false, false));
+        keys.reset();
+        // 失去焦点时松开的消息收不到：回来后它按没按着不得而知，重复的按下不算
+        assert!(!keys.pressed(RIGHT, true, false));
+        assert!(keys.pressed(RIGHT, false, false));
     }
 
     #[test]

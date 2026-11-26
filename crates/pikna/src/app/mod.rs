@@ -80,7 +80,7 @@ use self::chrome::Chrome;
 use self::clicks::Clicks;
 use self::dialog::Dialog;
 use self::editing::{Modal, Pending};
-use self::input::AltTap;
+use self::input::{AltTap, KeysDown};
 use self::navigator::Navigator;
 use self::paste::Reading;
 use self::popup::Popup;
@@ -281,6 +281,8 @@ pub struct App {
     wheel_acc: f64,
     /// 单按一下 Alt 的判定（见 [`AltTap`]）。
     alt_tap: AltTap,
+    /// 哪些键是在本窗口里按下的（见 [`KeysDown`]）。
+    keys_down: KeysDown,
     /// 别的进程交来的文件，等对话框关掉再打开（见 [`App::run_queued_open`]）。
     queued_open: Option<PathBuf>,
     /// 窗口的输入法现在开着没有、候选框放在哪（见 [`ime::Plan`]）。
@@ -404,6 +406,7 @@ impl App {
             border: DEFAULT_BORDER,
             wheel_acc: 0.0,
             alt_tap: AltTap::default(),
+            keys_down: KeysDown::default(),
             queued_open: None,
             ime: ime::Plan::default(),
         };
@@ -511,9 +514,14 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::Focused(false) => {
                 self.close_popup();
                 self.alt_tap.interrupted();
+                self.keys_down.reset();
             }
-            // 回来了：用户可能刚在编辑器里改完配置文件
-            WindowEvent::Focused(true) => self.reload_config_if_changed(),
+            // 回来了：用户可能刚在编辑器里改完配置文件；
+            // 此刻按着的键是在别处按下的（截图软件里的 Enter 刚关掉它的画面），不算本窗口的操作
+            WindowEvent::Focused(true) => {
+                self.keys_down.reset();
+                self.reload_config_if_changed();
+            }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 self.scale = scale_factor;
                 self.request_redraw();
