@@ -370,7 +370,7 @@ const LEGACY_EXTS: &[&str] = &[
 /// 经典 Mac 的 PICT（.pict / .pct；.pic 还是 Softimage、Radiance、PC Paint 等一堆格式的扩展名，不列，按内容照样认）。
 const RETRO_EXTS: &[&str] = &[
     "pcx", "dcx", "sgi", "bw", "rgb", "rgba", "ras", "sun", "xbm", "xpm", "wbmp", "xwd", "tim",
-    "msp", "mac", "pntg", "iff", "lbm", "ilbm", "pict", "pct",
+    "msp", "mac", "pntg", "iff", "lbm", "ilbm", "pict", "pct", "pcd",
 ];
 
 /// 设计软件的工程文件（见 [`project`]）：OpenRaster、Krita、Procreate、Sketch、Adobe XD、Figma、CorelDRAW、

@@ -743,6 +743,49 @@ try {
         Remove-Item $pictPng, $cutPict -ErrorAction SilentlyContinue
     }
 
+    # 1x. Kodak Photo CD. hopper.pcd (a real Base-only file from Pillow's tests) must come out as 768x512, and the 96x64 block
+    #     at (224,96) that --crop cuts out of it must be the golden crop an independent implementation computed, pixel for
+    #     pixel. A file cut after a smaller level still opens as that level (192x128 or 384x256; the info bar carries the
+    #     note, the command line does not print it); one cut before even the smallest level is refused with a reason.
+    #     An OVERVIEW.PCD (header PCD_OPA) is refused with an explanation; PCL's point cloud with the same extension is
+    #     not taken for a Photo CD.
+    $pcdPng = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-pcd.png'
+    Remove-Item $pcdPng -ErrorAction SilentlyContinue
+    $pcd = Invoke-Pikna @('convert', (Join-Path $fixtures 'hopper.pcd'), '-o', $pcdPng)
+    Check ($pcd.Code -eq 0 -and (Test-Path $pcdPng) -and (Get-PngSize $pcdPng) -eq '768x512') "convert opens hopper.pcd at 768x512 (exit $($pcd.Code))"
+    Remove-Item $pcdPng -ErrorAction SilentlyContinue
+    $pcdCrop = Invoke-Pikna @('convert', (Join-Path $fixtures 'hopper.pcd'), '-o', $pcdPng, '--crop', '224,96,96,64')
+    Check ($pcdCrop.Code -eq 0 -and (Test-Path $pcdPng)) "convert crops hopper.pcd (exit $($pcdCrop.Code))"
+    if (Test-Path $pcdPng) {
+        $worst = Get-WorstDifference $pcdPng (Join-Path $fixtures 'hopper-pcd-crop.png')
+        Check ($worst -eq 0) "hopper.pcd agrees with the golden crop (worst difference $worst)"
+    }
+    foreach ($case in @(@(196608, '384x256'), @(45056, '192x128'))) {
+        $keep, $size = $case
+        $cutPcd = Join-Path ([IO.Path]::GetTempPath()) "pikna-smoke-cut-$keep.pcd"
+        [IO.File]::WriteAllBytes($cutPcd, [byte[]]([IO.File]::ReadAllBytes((Join-Path $fixtures 'hopper.pcd'))[0..($keep - 1)]))
+        Remove-Item $pcdPng -ErrorAction SilentlyContinue
+        $cutD = Invoke-Pikna @('convert', $cutPcd, '-o', $pcdPng)
+        Check ($cutD.Code -eq 0 -and (Test-Path $pcdPng) -and (Get-PngSize $pcdPng) -eq $size) "hopper.pcd cut to $keep bytes still opens as $size (exit $($cutD.Code))"
+        Remove-Item $pcdPng, $cutPcd -ErrorAction SilentlyContinue
+    }
+    $cutPcd = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-cut-small.pcd'
+    [IO.File]::WriteAllBytes($cutPcd, [byte[]]([IO.File]::ReadAllBytes((Join-Path $fixtures 'hopper.pcd'))[0..19999]))
+    $cutE = Invoke-Pikna @('convert', $cutPcd, '-o', $pcdPng)
+    Check ($cutE.Code -ne 0 -and (($cutE.Out + $cutE.Err) -match 'PCD')) "a Photo CD cut before its smallest level is refused with a reason (exit $($cutE.Code))"
+    Remove-Item $pcdPng, $cutPcd -ErrorAction SilentlyContinue
+    $overview = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-overview.pcd'
+    $overviewBytes = New-Object byte[] 16384
+    [Text.Encoding]::ASCII.GetBytes('PCD_OPA').CopyTo($overviewBytes, 0)
+    [IO.File]::WriteAllBytes($overview, $overviewBytes)
+    $ov = Invoke-Pikna @('convert', $overview, '-o', $pcdPng)
+    Check ($ov.Code -ne 0 -and (($ov.Out + $ov.Err) -match 'OVERVIEW') -and -not (Test-Path $pcdPng)) "an OVERVIEW.PCD is refused with an explanation (exit $($ov.Code))"
+    $cloud = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-cloud.pcd'
+    [IO.File]::WriteAllText($cloud, "# .PCD v0.7 - Point Cloud Data file format`nVERSION 0.7`nFIELDS x y z`n")
+    $pc2 = Invoke-Pikna @('convert', $cloud, '-o', $pcdPng)
+    Check ($pc2.Code -ne 0 -and -not (Test-Path $pcdPng)) "a PCL point cloud named .pcd is not taken for a Photo CD (exit $($pc2.Code))"
+    Remove-Item $pcdPng, $overview, $cloud -ErrorAction SilentlyContinue
+
     # 2. version info, icon, manifest (all embedded by build.rs)
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Exe)
     Check ($info.FileDescription -eq 'pikna - image viewer') "version info: FileDescription = '$($info.FileDescription)'"

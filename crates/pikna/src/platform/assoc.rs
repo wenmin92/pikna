@@ -102,6 +102,7 @@ pub const OPEN_WITH_ONLY: &[&str] = &[
     "msp",
     "macpaint",
     "fits",
+    "pcd",
     "aseprite",
     "blender",
     "ccz",
@@ -379,6 +380,14 @@ pub const FAMILIES: &[Family] = &[
         label: "FITS 天文图像",
         exts: &["fits", "fit", "fts"],
         mimes: &["application/fits", "image/fits", "image/x-fits"],
+    },
+    // 柯达的 Photo CD 只进“打开方式”（见 OPEN_WITH_ONLY）：.pcd 又是 PCL 点云文件的扩展名，不该被抢走默认程序；
+    // 名字是照惯例起的（ImageMagick 的 PCD 用 image/x-photo-cd）
+    Family {
+        id: "pcd",
+        label: "Photo CD 图像",
+        exts: &["pcd"],
+        mimes: &["application/x-photo-cd", "image/x-photo-cd"],
     },
     Family {
         id: "svg",

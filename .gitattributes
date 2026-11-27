@@ -66,3 +66,5 @@
 # Mac PICT：大端的指令流、PackBits 压缩的像素与内嵌的 JPEG，一个字节都不能被换行符转换动到
 *.pict binary
 *.pct binary
+# 柯达 Photo CD：2048 字节一个扇区，像素与哈夫曼码流都不能被换行符转换动到
+*.pcd binary

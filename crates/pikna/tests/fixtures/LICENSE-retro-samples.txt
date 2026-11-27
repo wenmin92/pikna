@@ -24,3 +24,45 @@ quad.pict、quad-jpeg.pict、gradient-24bit.pict、gradient-alpha.pict、quad-ne
   去掉空位的 24 位、带 Alpha 的、黑白位图与第一版的），按规范用小脚本手写；测试（codec/retro/pict/tests.rs）里
   另有一套用 Rust 手拼的。真实的 24 位 PICT（FFmpeg 的 FATE 样本 TRU256.PCT）没有收进来，
   只在本地用 FFmpeg 的解码结果逐像素对过。
+
+hopper.pcd（柯达 Photo CD）
+  原样取自 Pillow 的测试图（Tests/images/hopper.pcd，768x512，只有 Base 一级的 Photo CD），
+  Pillow 按 MIT-CMU 许可证授权，许可证全文附在后面。https://github.com/python-pillow/Pillow
+  这个文件的颜色本来就是花的（Pillow 与 ImageMagick 解出来也一样），不是解码出了错。
+  配套的 hopper-pcd-crop.png 是它在 (224, 96) 起 96x64 的一块，由另写的独立实现（numpy，
+  按柯达的公式算颜色）算出，逐像素比对。
+  4Base 与 16Base 两级的真实文件（sembiance.com 的样本站、Purdue 大学 Brad Lucier 的 Photo CD 页面）
+  没有收进仓库，只在本机逐像素对照过；那两级的测试靠测试代码里自带的编码器造文件。
+
+Pillow 的许可证全文：
+
+The Python Imaging Library (PIL) is
+
+    Copyright © 1997-2011 by Secret Labs AB
+    Copyright © 1995-2011 by Fredrik Lundh and contributors
+
+Pillow is the friendly PIL fork. It is
+
+    Copyright © 2010 by Jeffrey 'Alex' Clark and contributors
+
+Like PIL, Pillow is licensed under the open source MIT-CMU License:
+
+By obtaining, using, and/or copying this software and/or its associated
+documentation, you agree that you have read, understood, and will comply
+with the following terms and conditions:
+
+Permission to use, copy, modify and distribute this software and its
+documentation for any purpose and without fee is hereby granted,
+provided that the above copyright notice appears in all copies, and that
+both that copyright notice and this permission notice appear in supporting
+documentation, and that the name of Secret Labs AB or the author not be
+used in advertising or publicity pertaining to distribution of the software
+without specific, written prior permission.
+
+SECRET LABS AB AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS
+SOFTWARE, INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS.
+IN NO EVENT SHALL SECRET LABS AB OR THE AUTHOR BE LIABLE FOR ANY SPECIAL,
+INDIRECT OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE
+OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+PERFORMANCE OF THIS SOFTWARE.

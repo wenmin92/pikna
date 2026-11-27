@@ -1639,6 +1639,56 @@ fn pict_hand_written_pixel_layouts() {
     }
 }
 
+// ---------- 柯达 Photo CD ----------
+
+#[test]
+#[cfg(feature = "retro")]
+fn photo_cd_base_level_from_pillows_tests() {
+    // Pillow 测试图里的 hopper.pcd：只有 Base 一级（768×512）。颜色本来就是花的，Pillow 与 ImageMagick 解出来也一样。
+    // 参考是另写的独立实现（numpy，按柯达的公式算颜色）算出来的一块：从 (224, 96) 起 96×64，逐像素相同
+    let d = decode(fixture!("hopper.pcd")).unwrap();
+    assert_eq!(d.format, "PCD");
+    assert!(d.note.is_none());
+    let got = still(d);
+    assert_eq!((got.w, got.h), (768, 512));
+    assert!(got.opaque);
+    let want = decode_still(fixture!("hopper-pcd-crop.png"));
+    assert_eq!((want.w, want.h), (96, 64));
+    for y in 0..want.h {
+        let start = (96 + y) * got.w + 224;
+        assert_eq!(
+            got.px[start..start + want.w],
+            want.px[y * want.w..(y + 1) * want.w],
+            "第 {y} 行"
+        );
+    }
+}
+
+#[test]
+#[cfg(feature = "retro")]
+fn photo_cd_cut_short_shows_the_levels_that_are_whole() {
+    // Base/16 从 0x2000 起 192×128×3/2 字节，Base/4 从 0xB800 起 384×256×3/2 字节，Base 从 0x30000 起
+    let data = fixture!("hopper.pcd");
+    for (keep, w, h) in [
+        (0x30000, 384, 256),
+        (0xB800 + 147_456 - 1, 192, 128),
+        (0x2000 + 36_864, 192, 128),
+    ] {
+        let d = decode(&data[..keep]).unwrap();
+        assert!(
+            d.note.as_deref().is_some_and(|n| n.contains("截断")),
+            "{keep}：{:?}",
+            d.note
+        );
+        let b = still(d);
+        assert_eq!((b.w, b.h), (w, h), "{keep}");
+    }
+    // 连最小的一级都不全，或者连旋转的字节都没读到
+    for keep in [0, 100, 0x800, 0xE02, 0x2000, 0x2000 + 36_864 - 1] {
+        assert!(decode(&data[..keep]).is_err(), "{keep}");
+    }
+}
+
 // ---------- SVG ----------
 
 /// 矢量图按长边 2048 渲染：这张 16x8 的图放大 128 倍。

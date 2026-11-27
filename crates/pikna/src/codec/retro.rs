@@ -1,4 +1,4 @@
-//! 老式位图格式：PCX、DCX、SGI、Sun Raster、XBM、XPM、WBMP，以及 XWD、TIM、MSP、MacPaint、Amiga 的 IFF、Mac 的 PICT。
+//! 老式位图格式：PCX、DCX、SGI、Sun Raster、XBM、XPM、WBMP，以及 XWD、TIM、MSP、MacPaint、Amiga 的 IFF、Mac 的 PICT、柯达的 Photo CD。
 //!
 //! 都是自写的解码，没有额外依赖（PICT 里嵌的 QuickTime JPEG 与 PNG 借用本程序已有的解码器）。
 //! 这些格式今天已经很少见，各自只做常见的变体：
@@ -6,12 +6,14 @@
 //! Sun Raster 的 1/8/24/32 位（含调色板与 RLE）；XBM；XPM（只认 XPM3，颜色名只认常见的几个）；
 //! WBMP 的 0 型（黑白）；X 的截图 XWD（见 [`xwd`]）；PlayStation 的贴图 TIM（见 [`tim`]）；
 //! Windows 1.x 与 2.x 的 MSP（见 [`msp`]）；经典 Mac 的 MacPaint（见 [`macpaint`]）；
-//! Amiga 的 IFF 图像，含 HAM 与 EHB（见 [`ilbm`]）；经典 Mac 的 PICT，只画里面的位图（见 [`pict`]）。
+//! Amiga 的 IFF 图像，含 HAM 与 EHB（见 [`ilbm`]）；经典 Mac 的 PICT，只画里面的位图（见 [`pict`]）；
+//! 柯达的 Photo CD，最大的一份 3072×2048（见 [`pcd`]）。
 
 mod dcx;
 mod ilbm;
 mod macpaint;
 mod msp;
+mod pcd;
 mod pict;
 mod tim;
 mod xwd;
@@ -44,6 +46,8 @@ pub enum Format {
     Ilbm,
     /// 经典 Mac 的 PICT：只画里面的位图（含 QuickTime 的 JPEG），矢量绘图指令不画。
     Pict,
+    /// 柯达的 Photo CD：一个文件里有五份清晰度，取最大的一份。
+    Pcd,
 }
 
 /// 按文件头认格式。XBM、WBMP 与 MacPaint 没有可靠的魔数，要扩展名帮忙。
@@ -59,6 +63,8 @@ pub fn sniff(data: &[u8], ext: Option<&str>) -> Option<Format> {
         _ if msp::is_msp(data) => Some(Format::Msp),
         _ if tim::is_tim(data) => Some(Format::Tim),
         _ if xwd::is_xwd(data) => Some(Format::Xwd),
+        // Photo CD 的标记在第二个扇区开头（0x800 处）；同一个扩展名 .pcd 还有 PCL 的点云文本，那个开头是 `# .PCD`
+        _ if pcd::is_pcd(data) => Some(Format::Pcd),
         // PICT 开头有 512 字节留给应用程序的头（常是全零），后面的版本指令也很有特点；第一版要扩展名帮忙
         _ if pict::is_pict(data, ext) => Some(Format::Pict),
         // 从 Mac 传出来的 MacPaint 文件前面常带着 MacBinary 头，里面写着文件类型 PNTG；
@@ -92,6 +98,7 @@ pub fn decode(data: &[u8], format: Format) -> Result<Decoded, Error> {
         Format::MacPaint => macpaint::decode(data),
         Format::Ilbm => ilbm::decode(data),
         Format::Pict => pict::decode(data),
+        Format::Pcd => pcd::decode(data),
     }
 }
 

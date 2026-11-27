@@ -475,6 +475,34 @@ else
   echo "skip  PICT check (no fixture at $fixtures/quad.pict)"
 fi
 
+# 3e16. Kodak Photo CD. hopper.pcd (a real Base-only file from Pillow's tests): the 96x64 block at (224,96) that --crop cuts
+#       out of it must be the very PNG the golden crop is re-encoded to (an independent implementation computed that crop).
+#       A file cut after a smaller level still opens (192x128 or 384x256, checked with python3 when it is there); one cut
+#       before the smallest level is refused; an OVERVIEW.PCD is refused with an explanation.
+if [ -f "$fixtures/hopper.pcd" ]; then
+  expect "hopper.pcd is opened" "$BIN" convert "$fixtures/hopper.pcd" -o "$tmp/pcd-full.png"
+  expect "hopper.pcd is cropped" "$BIN" convert "$fixtures/hopper.pcd" -o "$tmp/pcd-crop.png" --crop 224,96,96,64 --strip
+  expect "the golden crop is re-encoded" "$BIN" convert "$fixtures/hopper-pcd-crop.png" -o "$tmp/pcd-crop-ref.png" --strip
+  expect "hopper.pcd agrees with the golden crop" cmp -s "$tmp/pcd-crop.png" "$tmp/pcd-crop-ref.png"
+  head -c 196608 "$fixtures/hopper.pcd" > "$tmp/cut-base4.pcd"
+  expect "a Photo CD cut after its second level is opened" "$BIN" convert "$tmp/cut-base4.pcd" -o "$tmp/pcd-base4.png"
+  head -c 45056 "$fixtures/hopper.pcd" > "$tmp/cut-base16.pcd"
+  expect "a Photo CD cut after its smallest level is opened" "$BIN" convert "$tmp/cut-base16.pcd" -o "$tmp/pcd-base16.png"
+  if command -v python3 >/dev/null 2>&1; then
+    expect "the Photo CD sizes are 768x512, 384x256 and 192x128" python3 -c \
+      "import struct,sys; d=sys.argv[1]; sizes=[struct.unpack('>II', open(f'{d}/pcd-{n}.png','rb').read(24)[16:24]) for n in ('full','base4','base16')]; sys.exit(0 if sizes == [(768,512),(384,256),(192,128)] else 1)" \
+      "$tmp"
+  fi
+  head -c 20000 "$fixtures/hopper.pcd" > "$tmp/cut-small.pcd"
+  expect "a Photo CD cut before its smallest level is refused" bash -c "! '$BIN' convert '$tmp/cut-small.pcd' -o '$tmp/pcd-small.png'"
+  python3 -c "import sys; open(sys.argv[1], 'wb').write(b'PCD_OPA' + bytes(16377))" "$tmp/overview.pcd" 2>/dev/null \
+    || { printf 'PCD_OPA' > "$tmp/overview.pcd"; head -c 16377 /dev/zero >> "$tmp/overview.pcd"; }
+  expect "an OVERVIEW.PCD is refused with an explanation" \
+    bash -c "out=\$('$BIN' convert '$tmp/overview.pcd' -o '$tmp/overview.png' 2>&1 || true); [ ! -e '$tmp/overview.png' ] && grep -q OVERVIEW <<<\"\$out\""
+else
+  echo "skip  Photo CD check (no fixture at $fixtures/hopper.pcd)"
+fi
+
 # 3f. Windows metafiles need the system's GDI+: here they are recognized and refused, and the reason says so
 if [ -f "$fixtures/quad.emf" ]; then
   expect "an EMF is refused with the reason (needs Windows)" \
