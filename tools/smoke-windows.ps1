@@ -671,6 +671,40 @@ try {
     Check ($zipF.Code -ne 0 -and (($zipF.Out + $zipF.Err) -match 'FITS')) "a tile-compressed FITS is refused with a reason (exit $($zipF.Code))"
     Remove-Item $fitsPng, $cutFits -ErrorAction SilentlyContinue
 
+    # 1v. PVR (PowerVR textures, as the iPhone-era games, cocos2d and the PowerVR SDK use them) and the CCZ cocos2d wraps
+    #     around them. The PVRTC files (both bit rates, PVR 3 and the old header, with and without alpha), the plain RGBA one
+    #     and the CCZ must give the picture an independent reader made of them exactly (the PowerVR SDK's own decompressor
+    #     compiled unchanged, texture2ddecoder, zlib); text-fri.pvr and rocks.pvr say their rows run bottom-up, so they must
+    #     come out turned over. PVRTC2 is refused by name; a truncated PVR and a truncated CCZ are refused with a reason.
+    $pvrDir = Join-Path $fixtures 'ktx\pvr'
+    $pvrPng = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-pvr.png'
+    foreach ($case in @(
+            @('test_image_pvrtc4bpp_v3.pvr', 'reference-pvrtc4bpp.png'), @('test_image_pvrtc2bpp_v3.pvr', 'reference-pvrtc2bpp.png'),
+            @('test_image_pvrtc4bpp.pvr', 'reference-test_image_pvrtc4bpp.png'),
+            @('test_image_pvrtc2bpp.pvr', 'reference-test_image_pvrtc2bpp.png'), @('rocks.pvr', 'reference-rocks.png'),
+            @('text-fri.pvr', 'reference-text-fri.png'), @('fire_rgba8888.pvr', 'reference-fire_rgba8888.png'),
+            @('nonencryptedAtlas.pvr.ccz', 'reference-nonencryptedAtlas.png'))) {
+        $pvr, $reference = $case
+        Remove-Item $pvrPng -ErrorAction SilentlyContinue
+        $p = Invoke-Pikna @('convert', (Join-Path $pvrDir $pvr), '-o', $pvrPng)
+        Check ($p.Code -eq 0 -and (Test-Path $pvrPng)) "convert opens $pvr (exit $($p.Code))"
+        if (Test-Path $pvrPng) {
+            $worst = Get-WorstDifference $pvrPng (Join-Path $pvrDir $reference)
+            Check ($worst -eq 0) "$pvr agrees with $reference (worst difference $worst)"
+        }
+    }
+    Remove-Item $pvrPng -ErrorAction SilentlyContinue
+    $pvr2 = Invoke-Pikna @('convert', (Join-Path $pvrDir 'test_image_pvrtcii2bpp_v3.pvr'), '-o', $pvrPng)
+    Check ($pvr2.Code -ne 0 -and (($pvr2.Out + $pvr2.Err) -match 'PVRTC2')) "a PVRTC2 file is refused by name (exit $($pvr2.Code))"
+    foreach ($cutName in @('test_image_pvrtc4bpp_v3.pvr', 'nonencryptedAtlas.pvr.ccz')) {
+        $cutPvr = Join-Path ([IO.Path]::GetTempPath()) "pikna-smoke-cut-$cutName"
+        [IO.File]::WriteAllBytes($cutPvr, [byte[]]([IO.File]::ReadAllBytes((Join-Path $pvrDir $cutName))[0..99]))
+        Remove-Item $pvrPng -ErrorAction SilentlyContinue
+        $cutP = Invoke-Pikna @('convert', $cutPvr, '-o', $pvrPng)
+        Check ($cutP.Code -ne 0 -and (($cutP.Out + $cutP.Err) -match 'PVR')) "a truncated $cutName is refused with a reason (exit $($cutP.Code))"
+        Remove-Item $pvrPng, $cutPvr -ErrorAction SilentlyContinue
+    }
+
     # 2. version info, icon, manifest (all embedded by build.rs)
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Exe)
     Check ($info.FileDescription -eq 'pikna - image viewer') "version info: FileDescription = '$($info.FileDescription)'"

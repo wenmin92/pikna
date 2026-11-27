@@ -425,6 +425,32 @@ else
   echo "skip  FITS check (no fixture at $fixtures/starfield.fits)"
 fi
 
+# 3e14. PVR (PowerVR textures, as the iPhone-era games, cocos2d and the PowerVR SDK use them) and the CCZ cocos2d wraps
+#       around them. The PVRTC files (both bit rates, PVR 3 and the old header, with and without alpha), the plain RGBA one
+#       and the CCZ must come out as the very picture an independent reader made of them (the PowerVR SDK's own
+#       decompressor compiled unchanged, texture2ddecoder, zlib); text-fri.pvr and rocks.pvr say their rows run bottom-up,
+#       so they must come out turned over. PVRTC2 is refused by name; a truncated PVR and a truncated CCZ are refused.
+if [ -f "$fixtures/ktx/pvr/rocks.pvr" ]; then
+  for pair in test_image_pvrtc4bpp_v3.pvr:reference-pvrtc4bpp.png test_image_pvrtc2bpp_v3.pvr:reference-pvrtc2bpp.png \
+      test_image_pvrtc4bpp.pvr:reference-test_image_pvrtc4bpp.png test_image_pvrtc2bpp.pvr:reference-test_image_pvrtc2bpp.png \
+      rocks.pvr:reference-rocks.png text-fri.pvr:reference-text-fri.png fire_rgba8888.pvr:reference-fire_rgba8888.png \
+      nonencryptedAtlas.pvr.ccz:reference-nonencryptedAtlas.png; do
+    name="${pair%%:*}"
+    reference="${pair##*:}"
+    expect "$name is opened" "$BIN" convert "$fixtures/ktx/pvr/$name" -o "$tmp/pvr-$name.png"
+    expect "the reference picture $reference is re-encoded" "$BIN" convert "$fixtures/ktx/pvr/$reference" -o "$tmp/pvr-ref-$name.png"
+    expect "$name agrees with $reference" cmp -s "$tmp/pvr-$name.png" "$tmp/pvr-ref-$name.png"
+  done
+  expect "a PVRTC2 file is refused by name" \
+    bash -c "out=\$('$BIN' convert '$fixtures/ktx/pvr/test_image_pvrtcii2bpp_v3.pvr' -o '$tmp/pvrtc2.png' 2>&1 || true); [ ! -e '$tmp/pvrtc2.png' ] && grep -q PVRTC2 <<<\"\$out\""
+  head -c 100 "$fixtures/ktx/pvr/test_image_pvrtc4bpp_v3.pvr" > "$tmp/cut.pvr"
+  expect "a truncated PVR is refused" bash -c "! '$BIN' convert '$tmp/cut.pvr' -o '$tmp/cut-pvr.png'"
+  head -c 100 "$fixtures/ktx/pvr/nonencryptedAtlas.pvr.ccz" > "$tmp/cut.pvr.ccz"
+  expect "a truncated CCZ is refused" bash -c "! '$BIN' convert '$tmp/cut.pvr.ccz' -o '$tmp/cut-ccz.png'"
+else
+  echo "skip  PVR check (no fixture at $fixtures/ktx/pvr/rocks.pvr)"
+fi
+
 # 3f. Windows metafiles need the system's GDI+: here they are recognized and refused, and the reason says so
 if [ -f "$fixtures/quad.emf" ]; then
   expect "an EMF is refused with the reason (needs Windows)" \

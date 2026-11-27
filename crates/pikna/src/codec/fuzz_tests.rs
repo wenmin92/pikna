@@ -385,24 +385,27 @@ fn blend_files() -> Vec<Sample> {
     samples
 }
 
-/// 贴图文件的名字：KTX、KTX2，以及单个文件的 ASTC 与 PKM。
+/// 贴图文件的名字：KTX、KTX2，单个文件的 ASTC 与 PKM，以及 PVR 与它的 CCZ 压缩。
 #[cfg(feature = "ktx")]
 fn is_texture_name(name: &str) -> bool {
-    [".ktx", ".ktx2", ".astc", ".pkm"]
+    [".ktx", ".ktx2", ".astc", ".pkm", ".pvr", ".ccz"]
         .iter()
         .any(|ext| name.ends_with(ext))
 }
 
-/// Khronos 的真实 KTX 与 KTX2（`tests/fixtures/ktx/`）、ARM 的参考编码器写的 `.astc`（它下面的 `astc/`），
-/// 外加本来就该被拒绝的几份（Basis Universal 的、不认识的格式、三维的 ASTC、早期的 ETC2 RGBA）：
+/// Khronos 的真实 KTX 与 KTX2（`tests/fixtures/ktx/`）、ARM 的参考编码器写的 `.astc`（它下面的 `astc/`）、
+/// cocos2d-x 与 PowerVR SDK 的真实 PVR（`pvr/`），外加本来就该被拒绝的几份
+/// （Basis Universal 的、PVRTC2、不认识的格式、三维的 ASTC、早期的 ETC2 RGBA、大端的 PVR、加密的 CCZ）：
 /// 它们不在 `generated()` 里，那边要求样本都读得出来。
 #[cfg(feature = "ktx")]
 fn ktx_files() -> Vec<Sample> {
     let mut samples = fuzz::files_in(&manifest("tests/fixtures/ktx"), is_texture_name);
-    samples.extend(fuzz::files_in(
-        &manifest("tests/fixtures/ktx/astc"),
-        is_texture_name,
-    ));
+    for dir in ["astc", "pvr"] {
+        samples.extend(fuzz::files_in(
+            &manifest(&format!("tests/fixtures/ktx/{dir}")),
+            is_texture_name,
+        ));
+    }
     samples.extend(
         super::ktx::samples::rejected()
             .into_iter()

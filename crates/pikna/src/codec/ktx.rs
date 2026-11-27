@@ -8,16 +8,19 @@
 //!   各级的数据按“小的在前”存放，可以再用 Zstandard 或 zlib 压缩（逐级独立）；整数一律小端，像素每行不补齐。
 //!   用 Basis Universal（ETC1S / UASTC）压缩的暂不支持，会说明。
 //!
-//! 认得的像素格式见 [`format`]：BC1–BC7（含 BC6H）、ETC1、ETC2、EAC（见 [`etc`]）、ASTC（LDR）、
+//! 认得的像素格式见 [`format`]：BC1–BC7（含 BC6H）、ETC1、ETC2、EAC（见 [`etc`]）、ASTC（LDR）、PVRTC（第一代，见 [`pvrtc`]）、
 //! 整数的 RGB / RGBA / 灰度、半精度与单精度浮点、B10G11R11 与 E5B9G9R9。浮点与 BC6H 的亮度范围超出屏幕时要压缩后才能显示，并说明。
 //! 立方体贴图、纹理数组与三维纹理只显示第一个面、第一张、第一层，并说明。
 //! 键值对里的 `KTXorientation` 说明数据是不是倒着存的，据此翻正；没写就按“第一行在上面”。
 //!
 //! 单个文件的 ASTC（`.astc`）与 PKM（`.pkm`，ETC）装的是同样的压缩块，没有容器，也只有一张图，见 [`loose`]。
+//! PowerVR 的 PVR（含 cocos2d 的 `.pvr.ccz`）是另一种容器，装的也是这批像素格式，见 [`pvr`]。
 
 mod etc;
 mod format;
 mod loose;
+mod pvr;
+mod pvrtc;
 
 use std::borrow::Cow;
 use std::fmt::Display;
@@ -50,12 +53,14 @@ const MAX_IMAGE_BYTES: usize = 1 << 31;
 const MODEL_ETC1S: u8 = 163;
 const MODEL_UASTC: u8 = 166;
 
-/// 是 KTX 或 KTX2 文件，或者单个文件的 ASTC 与 PKM（见 [`loose`]）。
+/// 是 KTX 或 KTX2 文件，单个文件的 ASTC 与 PKM（见 [`loose`]），或者 PVR 与它的 CCZ 压缩（见 [`pvr`]）。
 pub fn is_ktx(data: &[u8]) -> bool {
     data.starts_with(KTX1_MAGIC)
         || data.starts_with(KTX2_MAGIC)
         || loose::is_astc(data)
         || loose::is_pkm(data)
+        || pvr::is_pvr(data)
+        || pvr::is_ccz(data)
 }
 
 fn bad(why: impl Display) -> Error {
@@ -75,6 +80,10 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
         loose::decode_astc(data)
     } else if loose::is_pkm(data) {
         loose::decode_pkm(data)
+    } else if pvr::is_pvr(data) {
+        pvr::decode(data)
+    } else if pvr::is_ccz(data) {
+        pvr::decode_ccz(data)
     } else {
         Err(Error::Unrecognized)
     }
@@ -117,6 +126,9 @@ impl Texture {
 
     /// 把第一张图的数据解成画面。
     fn finish(mut self, body: &[u8]) -> Result<Decoded, Error> {
+        self.texels
+            .check(self.w, self.h)
+            .map_err(|why| Error::Failed(format!("{}: {why}", self.name)))?;
         let (mut bitmap, compressed) = self
             .texels
             .bitmap(self.w, self.h, self.align, self.premultiplied, body)

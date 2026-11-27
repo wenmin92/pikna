@@ -1,0 +1,51 @@
+The .pvr and .ccz files in this directory come from two MIT-licensed repositories and are copied unchanged
+(the folder prefix of the original path is dropped; nothing else is renamed).
+
+1. cocos2d-x (https://github.com/cocos2d/cocos2d-x, tests/cpp-tests/Resources/Images/):
+
+     test_image.pvr, test_image_pvrtc4bpp.pvr, test_image_pvrtc2bpp.pvr, test_image_pvrtc4bpp_v3.pvr,
+     test_image_pvrtc2bpp_v3.pvr, test_image_pvrtcii2bpp_v3.pvr, test_image_rgba8888_v3.pvr,
+     test_image_bgra8888_v3.pvr, test_image_rgba4444_v3.pvr, test_image_rgba5551_v3.pvr, test_image_rgb565.pvr,
+     test_image_a8_v3.pvr, test_image_ai88_v3.pvr, fire_rgba8888.pvr, nonencryptedAtlas.pvr.ccz
+
+   Copyright (c) 2013-2017 Chukong Technologies
+   Copyright (c) 2010-2012 cocos2d-x community
+   (licenses/LICENSE_cocos2d-x.txt of that repository; the MIT License below.)
+   The Cocos logo in nonencryptedAtlas.pvr.ccz is a trademark of its owner; it is used here only as a 64x64 test picture.
+
+2. PowerVR Native SDK (https://github.com/powervr-graphics/Native_SDK, examples/assets/):
+
+     GnomeHorde/rocks.pvr, GnomeHorde/rocks_astc.pvr,
+     WesternVillage/Ground_Western_Village_roughness.pvr (here: roughness_2x2.pvr),
+     WesternVillage/Ground_Western_Village_roughness_astc.pvr (here: roughness_2x2_astc.pvr),
+     Postprocessing/lut_cool_16.pvr, Postprocessing/lut_cool_16_astc.pvr, UI/text-fri.pvr
+
+   Copyright (c) Imagination Technologies Ltd.
+   (LICENSE.md of that repository; the MIT License below.)
+
+reference-*.png are what independent code makes of the files they are named after: Pillow writing the PNG from
+the raw pixels cut out of the uncompressed files (fire_rgba8888, nonencryptedAtlas after zlib, text-fri turned over
+as its orientation metadata says) or from what the separate PVRTC decoder of the Python package texture2ddecoder
+makes of the compressed ones (rocks turned over as its orientation metadata says). For every PVRTC file here that
+decoder agrees byte for byte with the PowerVR SDK's own PVRTDecompress.cpp (compiled unchanged). They are derived
+from the same files.
+
+The MIT License:
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.

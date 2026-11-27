@@ -6,6 +6,7 @@ use pikna_raster::Bitmap;
 
 use super::super::dds::{bc6h_bitmap, block_rgba, float_bitmap, half, packed_rgba, Bc, Packed};
 use super::etc::Etc;
+use super::pvrtc;
 
 /// 像素怎么存。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,6 +19,8 @@ pub(super) enum Texels {
     Etc(Etc),
     /// ASTC（LDR），块的宽与高；每块 16 字节。
     Astc { block: (usize, usize) },
+    /// PVRTC（第一代，见 [`pvrtc`]）：`two_bpp` 是每像素 2 位的（否则 4 位）；`opaque`：RGB 版，没有透明度。
+    Pvrtc { two_bpp: bool, opaque: bool },
     /// 整数像素，按位掩码取各个通道。
     Packed(Packed),
     /// 半精度或单精度浮点，各通道依次排列。
@@ -71,10 +74,16 @@ fn etc(kind: Etc) -> Result<Texels, String> {
     Ok(Texels::Etc(kind))
 }
 
-fn astc(n: u32) -> Result<Texels, String> {
-    Ok(Texels::Astc {
-        block: ASTC_BLOCKS[n as usize],
-    })
+/// 第 `n` 种块大小的 ASTC（按 OpenGL、Vulkan 与 PVR 共同的顺序，0 是 4×4，13 是 12×12）。
+pub(super) fn astc(n: u32) -> Result<Texels, String> {
+    ASTC_BLOCKS
+        .get(n as usize)
+        .map(|&block| Texels::Astc { block })
+        .ok_or_else(|| why(&format!("ASTC 的块大小编号 {n} 不认识")))
+}
+
+fn pvrtc(two_bpp: bool, opaque: bool) -> Result<Texels, String> {
+    Ok(Texels::Pvrtc { two_bpp, opaque })
 }
 
 /// 块大小为 `bw`×`bh` 的 ASTC（LDR）；二维的块大小只有那十四种，别的组合不是合法的 ASTC。
@@ -105,7 +114,7 @@ fn unsupported(what: &str) -> Result<Texels, String> {
     Err(why(what))
 }
 
-const PVRTC: &str = "PVRTC（PowerVR 的压缩）";
+pub(super) const PVRTC2: &str = "PVRTC2（PowerVR 第二代的压缩）";
 const ATC: &str = "ATC（Adreno 的压缩）";
 const ASTC_HDR: &str = "HDR 的 ASTC";
 const ASTC_3D: &str = "三维的 ASTC";
@@ -139,7 +148,12 @@ fn gl_compressed(code: u32) -> Result<Texels, String> {
         0x93B0..=0x93BD => astc(code - 0x93B0),
         0x93D0..=0x93DD => astc(code - 0x93D0),
         0x93C0..=0x93C9 | 0x93E0..=0x93E9 => unsupported(ASTC_3D),
-        0x8C00..=0x8C03 | 0x9137 | 0x9138 => unsupported(PVRTC),
+        // PVRTC 第一代：RGB 版没有透明度；0x8A54 起的四个是 sRGB 的同类。第二代不支持
+        0x8C00 | 0x8A55 => pvrtc(false, true),
+        0x8C01 | 0x8A54 => pvrtc(true, true),
+        0x8C02 | 0x8A57 => pvrtc(false, false),
+        0x8C03 | 0x8A56 => pvrtc(true, false),
+        0x9137 | 0x9138 => unsupported(PVRTC2),
         0x8C92 | 0x8C93 | 0x87EE => unsupported(ATC),
         _ => unsupported(&format!("压缩格式 0x{code:X} 不认识")),
     }
@@ -258,7 +272,10 @@ pub(super) fn from_vk(code: u32) -> Result<Texels, String> {
         // ASTC LDR：每种块大小两个枚举（UNORM、SRGB）
         157..=184 => astc((code - 157) / 2),
         1_000_066_000..=1_000_066_013 => unsupported(ASTC_HDR),
-        1_000_054_000..=1_000_054_007 => unsupported(PVRTC),
+        // PVRTC：第一代的 2 位与 4 位（UNORM 与 SRGB 各一）；第二代不支持
+        1_000_054_000 | 1_000_054_004 => pvrtc(true, false),
+        1_000_054_001 | 1_000_054_005 => pvrtc(false, false),
+        1_000_054_002 | 1_000_054_003 | 1_000_054_006 | 1_000_054_007 => unsupported(PVRTC2),
         // 挤在 16 位里的：Vulkan 的名字里排第一的通道在最高位
         2 => pixels(2, 0xF000, 0x0F00, 0x00F0, 0x000F),
         3 => pixels(2, 0x00F0, 0x0F00, 0xF000, 0x000F),
@@ -313,6 +330,20 @@ fn stride(row: usize, align: usize) -> usize {
 }
 
 impl Texels {
+    /// 这个尺寸的图这种格式解不解得了（PVRTC 的字按 Morton 序排，边长要是 2 的幂；别的格式什么尺寸都行）。
+    pub(super) fn check(self, w: usize, h: usize) -> Result<(), String> {
+        match self {
+            Texels::Pvrtc { two_bpp, .. } => pvrtc::check(w, h, two_bpp),
+            Texels::Bc { .. }
+            | Texels::Bc6h { .. }
+            | Texels::Etc(_)
+            | Texels::Astc { .. }
+            | Texels::Packed(_)
+            | Texels::Float { .. }
+            | Texels::Shared(_) => Ok(()),
+        }
+    }
+
     /// 第一张图的数据至少要这么多字节；`align` 是未压缩像素每行补齐到几字节的倍数（KTX1 是 4，KTX2 不补）。
     pub(super) fn image_bytes(self, w: usize, h: usize, align: usize) -> usize {
         let blocks = |bw: usize, bh: usize, bytes: usize| w.div_ceil(bw) * h.div_ceil(bh) * bytes;
@@ -322,6 +353,7 @@ impl Texels {
             Texels::Bc6h { .. } => blocks(4, 4, 16),
             Texels::Etc(kind) => blocks(4, 4, kind.bytes()),
             Texels::Astc { block: (bw, bh) } => blocks(bw, bh, 16),
+            Texels::Pvrtc { two_bpp, .. } => pvrtc::data_len(w, h, two_bpp),
             Texels::Packed(packed) => rows(w * packed.bytes),
             Texels::Float { half, channels } => rows(w * channels * if half { 2 } else { 4 }),
             Texels::Shared(_) => rows(w * 4),
@@ -356,6 +388,13 @@ impl Texels {
             Texels::Bc6h { signed } => bc6h_bitmap(w, h, body, signed),
             Texels::Etc(kind) => Some((from_rgba(kind.rgba(w, h, body)?), false)),
             Texels::Astc { block } => Some((from_rgba(astc_rgba(w, h, block, body)?), false)),
+            Texels::Pvrtc { two_bpp, opaque } => {
+                let mut rgba = pvrtc::rgba(w, h, two_bpp, body)?;
+                if opaque {
+                    rgba.chunks_exact_mut(4).for_each(|px| px[3] = 255);
+                }
+                Some((from_rgba(rgba), false))
+            }
             Texels::Packed(packed) => {
                 let rgba = packed_rgba(packed, w, h, stride(w * packed.bytes, align), body)?;
                 Some((from_rgba(rgba), false))

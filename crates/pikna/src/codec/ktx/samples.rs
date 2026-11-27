@@ -370,21 +370,27 @@ pub(in crate::codec) fn files() -> Vec<(&'static str, Vec<u8>)> {
         "etc1.pkm",
         pkm_file(b"10", 0, (4, 4), (0, 0), &noise(8, 27)),
     );
+    // PVRTC（4 位的 RGBA）在 KTX1 里
+    add(
+        "pvrtc.ktx",
+        Ktx1::compressed(0x8C02, 8, 8).build(&noise(32, 22)),
+    );
+    out.extend(super::pvr::samples::files());
     out
 }
 
-/// 另一批种子：本来就该被好好拒绝的（Basis、不认识的格式）。突变之后说不定就读得出来了。
+/// 另一批种子：本来就该被好好拒绝的（Basis、PVRTC2、不认识的格式）。突变之后说不定就读得出来了。
 pub(in crate::codec) fn rejected() -> Vec<(&'static str, Vec<u8>)> {
     let mut basis = Ktx2::new(0, 8, 8);
     basis.model = 166;
     let mut blz = Ktx2::new(0, 8, 8);
     blz.model = 163;
-    vec![
+    let mut out = vec![
         ("basis-uastc.ktx2", basis.build(&noise(64, 20))),
         ("basis-etc1s.ktx2", blz.build(&noise(64, 21))),
         (
-            "pvrtc.ktx",
-            Ktx1::compressed(0x8C02, 8, 8).build(&noise(32, 22)),
+            "pvrtc2.ktx",
+            Ktx1::compressed(0x9137, 8, 8).build(&noise(32, 22)),
         ),
         ("signed.ktx2", Ktx2::new(38, 4, 4).build(&noise(64, 23))),
         // 三维的 ASTC、早期版本的 ETC2 RGBA
@@ -396,5 +402,7 @@ pub(in crate::codec) fn rejected() -> Vec<(&'static str, Vec<u8>)> {
             "old-rgba.pkm",
             pkm_file(b"20", 2, (8, 8), (8, 8), &noise(64, 29)),
         ),
-    ]
+    ];
+    out.extend(super::pvr::samples::rejected());
+    out
 }

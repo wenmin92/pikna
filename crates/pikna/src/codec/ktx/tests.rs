@@ -7,7 +7,7 @@ use super::*;
 use crate::codec::dds::Bc;
 use crate::codec::{self, Kind};
 
-fn opened(data: &[u8]) -> Decoded {
+pub(super) fn opened(data: &[u8]) -> Decoded {
     match decode(data) {
         Ok(decoded) => decoded,
         Err(why) => panic!("应当打得开：{why:?}"),
@@ -15,7 +15,7 @@ fn opened(data: &[u8]) -> Decoded {
 }
 
 /// 打不开的原因（原话）。
-fn refused(data: &[u8]) -> String {
+pub(super) fn refused(data: &[u8]) -> String {
     match decode(data) {
         Err(Error::Failed(why)) => why,
         Err(Error::Unrecognized) => "没认出来".to_string(),
@@ -23,19 +23,19 @@ fn refused(data: &[u8]) -> String {
     }
 }
 
-fn pixels(decoded: &Decoded) -> &[u32] {
+pub(super) fn pixels(decoded: &Decoded) -> &[u32] {
     assert_eq!(decoded.frames.len(), 1);
     &decoded.frames[0].bmp.px
 }
 
 /// 把文件里 `at` 处起的字节换掉。
-fn patched(mut file: Vec<u8>, at: usize, value: &[u8]) -> Vec<u8> {
+pub(super) fn patched(mut file: Vec<u8>, at: usize, value: &[u8]) -> Vec<u8> {
     file[at..at + value.len()].copy_from_slice(value);
     file
 }
 
 /// `w`×`h` 个像素，每个像素的四个通道互不相同：通道错位、哪一行哪一列倒了都看得出来（透明度都在 50 以上）。
-fn picture(w: usize, h: usize) -> Vec<[u8; 4]> {
+pub(super) fn picture(w: usize, h: usize) -> Vec<[u8; 4]> {
     (0..w * h)
         .map(|i| {
             let (x, y) = ((i % w) as u8, (i / w) as u8);
@@ -49,20 +49,20 @@ fn picture(w: usize, h: usize) -> Vec<[u8; 4]> {
         .collect()
 }
 
-fn bytes(pixels: &[[u8; 4]]) -> Vec<u8> {
+pub(super) fn bytes(pixels: &[[u8; 4]]) -> Vec<u8> {
     pixels.iter().flatten().copied().collect()
 }
 
 /// 位图里应有的像素：非预乘的 RGBA 变成预乘的 ARGB。
-fn expected(w: usize, pixels: &[[u8; 4]]) -> Vec<u32> {
+pub(super) fn expected(w: usize, pixels: &[[u8; 4]]) -> Vec<u32> {
     Bitmap::from_rgba8(w, pixels.len() / w, &bytes(pixels)).px
 }
 
-fn upside_down(w: usize, pixels: &[[u8; 4]]) -> Vec<[u8; 4]> {
+pub(super) fn upside_down(w: usize, pixels: &[[u8; 4]]) -> Vec<[u8; 4]> {
     pixels.chunks(w).rev().flatten().copied().collect()
 }
 
-fn mirrored(w: usize, pixels: &[[u8; 4]]) -> Vec<[u8; 4]> {
+pub(super) fn mirrored(w: usize, pixels: &[[u8; 4]]) -> Vec<[u8; 4]> {
     pixels
         .chunks(w)
         .flat_map(|row| row.iter().rev().copied())
@@ -803,13 +803,13 @@ fn opengl_and_vulkan_name_the_same_formats_the_same_way() {
 #[test]
 fn the_formats_that_are_known_but_not_drawn_say_so() {
     let gl = |code: u32| from_gl(code, 0, 0).unwrap_err();
-    assert!(gl(0x8C00).contains("PVRTC") && gl(0x9138).contains("PVRTC"));
+    assert!(gl(0x9137).contains("PVRTC2") && gl(0x9138).contains("PVRTC2"));
     assert!(gl(0x8C92).contains("ATC") && gl(0x87EE).contains("ATC"));
     assert!(gl(0x93C0).contains("三维的 ASTC") && gl(0x93E9).contains("三维的 ASTC"));
     assert!(gl(0xDEAD).contains("0xDEAD"));
     let vk = |code: u32| from_vk(code).unwrap_err();
     assert!(vk(1_000_066_000).contains("HDR 的 ASTC"));
-    assert!(vk(1_000_054_003).contains("PVRTC"));
+    assert!(vk(1_000_054_003).contains("PVRTC2"));
     assert!(vk(38).contains("有符号"));
     assert!(vk(999).contains("999"));
     // 不认识的像素类型
@@ -877,7 +877,7 @@ fn basis_universal_files_are_refused_and_the_reason_is_given() {
 #[test]
 fn unsupported_formats_are_refused_with_the_name_of_the_container() {
     let cases = [
-        Ktx1::compressed(0x8C02, 8, 8).build(&noise(64, 1)),
+        Ktx1::compressed(0x9137, 8, 8).build(&noise(64, 1)),
         Ktx1::compressed(0x93C0, 8, 8).build(&noise(64, 1)),
         Ktx2::new(38, 4, 4).build(&noise(64, 1)),
         Ktx2::new(1_000_066_001, 4, 4).build(&noise(64, 1)),

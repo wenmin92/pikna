@@ -416,8 +416,12 @@ pub fn image_exts() -> impl Iterator<Item = &'static str> {
         // VTF 是 Source 引擎的贴图，BLP 是魔兽争霸 III 与魔兽世界的贴图：都与 DDS 同属 `dds` 特性（共用块解码）；
         // BLP 的扩展名也是 GNOME 的 Blueprint 界面描述文件的，列目录时会混进来，打开时看文件头
         (&["dds", "vtf", "blp"], cfg!(feature = "dds")),
-        // ASTC 与 PKM 是单个文件的 GPU 贴图，与 KTX 同属 `ktx` 特性（共用块解码）
-        (&["ktx", "ktx2", "astc", "pkm"], cfg!(feature = "ktx")),
+        // ASTC、PKM 与 PVR 是别家的 GPU 贴图容器，与 KTX 同属 `ktx` 特性（共用块解码）；
+        // CCZ 是 cocos2d 引擎给 PVR 套的压缩（`.pvr.ccz`），它也套别的资源（`.plist.ccz`、`.tmx.ccz`），列目录时会混进来，打开时看内容
+        (
+            &["ktx", "ktx2", "astc", "pkm", "pvr", "ccz"],
+            cfg!(feature = "ktx"),
+        ),
         (&["exr"], cfg!(feature = "exr")),
         (&["dpx", "cin", "cineon"], cfg!(feature = "film")),
         // .fit 也是 Garmin 运动记录的扩展名，列目录时会混进来，打开时看文件头
