@@ -29,6 +29,9 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+        with:
+          clean: false              # 保留 target/
+          persist-credentials: false
 
       # 链接器要 gcc，嵌入图标与清单要 windres，都由 MinGW-w64 提供
       - name: MinGW-w64
@@ -49,12 +52,6 @@ jobs:
           Add-Content $env:GITHUB_PATH '${{ steps.msys2.outputs.msys2-location }}\mingw64\bin'
           rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal --component rustfmt --component clippy
           rustup default stable-x86_64-pc-windows-gnu
-
-      # 自托管 runner 上工具链是常驻的：cache-bin 默认会在保存缓存时，把 ${CARGO_HOME}/bin 里
-      # 原有的文件（rustup 的 cargo / rustc 等代理）全部删掉，下一次运行就找不到 rustup 了
-      - uses: Swatinem/rust-cache@v2
-        with:
-          cache-bin: false
 
       - name: Toolchain versions
         shell: pwsh
