@@ -22,6 +22,19 @@ const TARGET: &str = if cfg!(windows) { "pikna.exe" } else { "pikna" };
 /// 等一件事最长等多久：机器再忙也够，真出了岔子也不会一直挂着。
 const PATIENCE: Duration = Duration::from_secs(30);
 
+/// 临时的“安装目录”都建在 Cargo 给集成测试备的 target/tmp 里：与被测程序在同一个文件系统上，才好用硬链接
+/// （见 [`place`]）；系统的临时目录有时是另一个文件系统（比如 tmpfs）。
+const BASE: &str = env!("CARGO_TARGET_TMPDIR");
+
+/// 把程序放进测试目录。不用拷贝：拷贝要先以“写”的方式打开目标文件，各个测试并行跑，别的线程恰好在这时起子进程的话，
+/// 子进程在 exec 之前还带着这个写入的文件描述符，新拷出来的程序就会被系统判为“正忙”（ETXTBSY，`Text file busy`），
+/// 启动不了——机器忙的时候真会撞上。硬链接没有“写”这一步；链不了（跨了文件系统）才退回拷贝。
+fn place(from: &str, to: &Path) {
+    if fs::hard_link(from, to).is_err() {
+        fs::copy(from, to).expect("拷程序");
+    }
+}
+
 /// 一个临时的“安装目录”：启动器，旁边的替身，和放口令文件的地方。
 struct Install {
     dir: PathBuf,
@@ -30,20 +43,20 @@ struct Install {
 impl Install {
     fn new() -> Install {
         let install = Install::bare();
-        fs::copy(env!("CARGO_BIN_EXE_fake-pikna"), install.dir.join(TARGET)).expect("拷替身");
+        place(env!("CARGO_BIN_EXE_fake-pikna"), &install.dir.join(TARGET));
         install
     }
 
     /// 只有启动器，旁边没有 pikna.exe。
     fn bare() -> Install {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let dir = std::env::temp_dir().join(format!(
+        let dir = Path::new(BASE).join(format!(
             "pikna-com-test-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir_all(&dir).expect("建临时目录");
-        fs::copy(env!("CARGO_BIN_EXE_pikna-com"), dir.join(LAUNCHER)).expect("拷启动器");
+        place(env!("CARGO_BIN_EXE_pikna-com"), &dir.join(LAUNCHER));
         Install { dir }
     }
 

@@ -13,6 +13,8 @@ mod anim;
 mod aseprite;
 #[cfg(feature = "blend")]
 mod blend;
+#[cfg(feature = "dds")]
+mod blp;
 mod comment;
 #[cfg(feature = "dds")]
 mod dds;
@@ -275,6 +277,9 @@ enum Kind {
     /// Valve 的 VTF（Source 引擎的贴图）：与 DDS 同属 `dds` 特性，共用块解码。
     #[cfg(feature = "dds")]
     Vtf,
+    /// Blizzard 的 BLP（魔兽争霸 III 与魔兽世界的贴图）：同样属于 `dds` 特性。
+    #[cfg(feature = "dds")]
+    Blp,
     /// KTX 与 KTX2（Khronos 的 GPU 贴图容器）：只取第一张图的最大那一级；
     /// 单个文件的 ASTC 与 PKM（ETC）贴图也在这里，它们只有一张图。
     #[cfg(feature = "ktx")]
@@ -400,8 +405,9 @@ pub fn image_exts() -> impl Iterator<Item = &'static str> {
         // PSDT 是 Photoshop 的模板，PDD 是 Adobe PhotoDeluxe 的文档：文件头都和 PSD 一样
         (&["psd", "psb", "psdt", "pdd"], cfg!(feature = "psd")),
         (&["hdr", "pic", "pfm"], cfg!(feature = "hdr")),
-        // VTF 是 Source 引擎的贴图，与 DDS 同属 `dds` 特性（共用块解码）
-        (&["dds", "vtf"], cfg!(feature = "dds")),
+        // VTF 是 Source 引擎的贴图，BLP 是魔兽争霸 III 与魔兽世界的贴图：都与 DDS 同属 `dds` 特性（共用块解码）；
+        // BLP 的扩展名也是 GNOME 的 Blueprint 界面描述文件的，列目录时会混进来，打开时看文件头
+        (&["dds", "vtf", "blp"], cfg!(feature = "dds")),
         // ASTC 与 PKM 是单个文件的 GPU 贴图，与 KTX 同属 `ktx` 特性（共用块解码）
         (&["ktx", "ktx2", "astc", "pkm"], cfg!(feature = "ktx")),
         (&["exr"], cfg!(feature = "exr")),
@@ -581,6 +587,9 @@ fn sniff(data: &[u8], ext: Option<&str>) -> Option<Kind> {
         if vtf::is_vtf(data) {
             return Some(Kind::Vtf);
         }
+        if blp::is_blp(data) {
+            return Some(Kind::Blp);
+        }
     }
     #[cfg(feature = "ktx")]
     {
@@ -697,6 +706,8 @@ fn decode_hint(data: &[u8], ext: Option<&str>) -> Result<Decoded, Error> {
         Kind::Dds => dds::decode(data),
         #[cfg(feature = "dds")]
         Kind::Vtf => vtf::decode(data),
+        #[cfg(feature = "dds")]
+        Kind::Blp => blp::decode(data),
         #[cfg(feature = "ktx")]
         Kind::Ktx => ktx::decode(data),
         #[cfg(feature = "exr")]

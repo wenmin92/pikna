@@ -97,6 +97,7 @@ pub const OPEN_WITH_ONLY: &[&str] = &[
     "gbr",
     "pat",
     "vtf",
+    "blp",
     "aseprite",
     "blender",
 ];
@@ -486,6 +487,14 @@ pub const FAMILIES: &[Family] = &[
         label: "Valve VTF 贴图",
         exts: &["vtf"],
         mimes: &["application/x-vtf", "image/x-vtf"],
+    },
+    // Blizzard 的 BLP（魔兽争霸 III 与魔兽世界的贴图）：同样没有登记，也只进“打开方式”；
+    // 注意 .blp 也是 GNOME 的 Blueprint 界面描述文件的扩展名，更不该抢成默认
+    Family {
+        id: "blp",
+        label: "Blizzard BLP 贴图",
+        exts: &["blp"],
+        mimes: &["application/x-blp", "image/x-blp"],
     },
     Family {
         id: "aseprite",

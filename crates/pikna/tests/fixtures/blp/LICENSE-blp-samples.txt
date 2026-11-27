@@ -1,0 +1,107 @@
+Where the BLP samples come from. Every file is copied unchanged, under its original name.
+
+1. Pillow (https://github.com/python-pillow/Pillow, Tests/images/blp/): blp1_jpeg.blp, blp2_dxt1.blp,
+   blp2_dxt1a.blp, blp2_raw.blp with their reference pictures blp1_jpeg.png, blp2_dxt1.png, blp2_dxt1a.png,
+   blp2_raw.png, and the robustness samples blp1_jpeg2.blp and timeout-*.blp (damaged files that once made
+   Pillow's reader hang). Pillow's licence (MIT-CMU) follows.
+
+2. War3Net (https://github.com/Drake53/War3Net, tests/War3Net.TestTools.UnitTesting/TestData/Blp/):
+   colorJpg75Mip8Blp1.blp, colorPalettedMip8Blp1.blp, colorPalettedMip8Blp2.blp and colorDxtMip8Blp2.blp are the
+   same 128x128 test picture color.png stored as BLP1 JPEG, BLP1 palette, BLP2 palette and BLP2 DXT5; map101.blp
+   is a Warcraft III map preview with its picture map101.png. War3Net's licence (MIT) follows.
+
+3. warcraft-rs (https://github.com/wowemulation-dev/warcraft-rs, file-formats/graphics/wow-blp/test-data/):
+   test_simple_with_alpha.blp, test_simple_without_alpha.blp, test_simple_jpg.blp, test_rect_with_alpha.blp and
+   test_rect_without_alpha.blp are 2x2 and 2x3 pictures written by the image-blp crate, with their sources
+   test_image_source.png, test_image_source_rect.png and test_image_source_rect_no_alpha.png. warcraft-rs is
+   dual-licensed under MIT or Apache-2.0; the MIT licence follows.
+
+Nothing from Blizzard's games is included. Files from the games (icons, textures) were only used to compare Pikna's
+output with other decoders on the developer's machine.
+
+-----
+
+Pillow
+
+The Python Imaging Library (PIL) is
+
+    Copyright © 1997-2011 by Secret Labs AB
+    Copyright © 1995-2011 by Fredrik Lundh and contributors
+
+Pillow is the friendly PIL fork. It is
+
+    Copyright © 2010 by Jeffrey 'Alex' Clark and contributors
+
+Like PIL, Pillow is licensed under the open source MIT-CMU License:
+
+By obtaining, using, and/or copying this software and/or its associated
+documentation, you agree that you have read, understood, and will comply
+with the following terms and conditions:
+
+Permission to use, copy, modify and distribute this software and its
+documentation for any purpose and without fee is hereby granted,
+provided that the above copyright notice appears in all copies, and that
+both that copyright notice and this permission notice appear in supporting
+documentation, and that the name of Secret Labs AB or the author not be
+used in advertising or publicity pertaining to distribution of the software
+without specific, written prior permission.
+
+SECRET LABS AB AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS
+SOFTWARE, INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS.
+IN NO EVENT SHALL SECRET LABS AB OR THE AUTHOR BE LIABLE FOR ANY SPECIAL,
+INDIRECT OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE
+OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+PERFORMANCE OF THIS SOFTWARE.
+
+-----
+
+War3Net
+
+The MIT License (MIT)
+
+Copyright (c) Drake53 and Contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+-----
+
+warcraft-rs
+
+MIT License
+
+Copyright (c) 2023-2026 Daniel S. Reichenbach and WoW Emulation Contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

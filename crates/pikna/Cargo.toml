@@ -24,7 +24,8 @@ psd = []
 # Radiance HDR / PFM：浮点图像，压缩亮度范围后显示（自写，无额外依赖）
 hdr = []
 # DDS（游戏贴图）：BC1–BC5、整数与浮点像素（自写，无额外依赖）
-# Valve 的 VTF（Source 引擎的贴图）也归这一项：像素格式与 DDS 大同小异，块解码共用同一份代码。
+# Valve 的 VTF（Source 引擎的贴图）与 Blizzard 的 BLP（魔兽争霸 III、魔兽世界的贴图）也归这一项：
+# 像素格式与 DDS 大同小异，块解码共用同一份代码（BLP 的 JPEG 型借 jpeg 解码器，那是默认就带的）。
 dds = []
 # 老式位图：PCX / DCX / SGI / Sun Raster / XBM / XPM / WBMP（自写，无额外依赖）
 retro = []

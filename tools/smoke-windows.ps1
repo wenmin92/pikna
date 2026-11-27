@@ -555,6 +555,33 @@ try {
     Check ($cutV.Code -ne 0 -and (($cutV.Out + $cutV.Err) -match 'VTF')) "a truncated VTF is refused with a reason (exit $($cutV.Code))"
     Remove-Item $vtfPng, $cutVtf -ErrorAction SilentlyContinue
 
+    # 1r. Blizzard BLP textures (Warcraft III, World of Warcraft). The samples come from three independent implementations
+    #     (Pillow, War3Net, warcraft-rs), each next to the picture it decoded or was made from. Palette storage and the DXT5
+    #     with solid blocks must come back exactly; JPEG and DXT1 are lossy or rounded differently by other decoders, so
+    #     they get the tolerance their reference needs. A truncated file is refused with a reason.
+    $blpDir = Join-Path $fixtures 'blp'
+    $blpPng = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-blp.png'
+    foreach ($case in @(
+            @('blp2_raw', 'blp2_raw', 0), @('colorPalettedMip8Blp1', 'color', 0), @('colorPalettedMip8Blp2', 'color', 0),
+            @('colorDxtMip8Blp2', 'color', 0), @('test_simple_with_alpha', 'test_image_source', 0),
+            @('test_rect_with_alpha', 'test_image_source_rect', 0), @('blp1_jpeg', 'blp1_jpeg', 3), @('map101', 'map101', 3),
+            @('blp2_dxt1', 'blp2_dxt1', 8), @('blp2_dxt1a', 'blp2_dxt1a', 8))) {
+        $blp, $reference, $allowed = $case
+        Remove-Item $blpPng -ErrorAction SilentlyContinue
+        $b = Invoke-Pikna @('convert', (Join-Path $blpDir "$blp.blp"), '-o', $blpPng)
+        Check ($b.Code -eq 0 -and (Test-Path $blpPng)) "convert opens $blp.blp (exit $($b.Code))"
+        if (Test-Path $blpPng) {
+            $worst = Get-WorstDifference $blpPng (Join-Path $blpDir "$reference.png")
+            Check ($worst -le $allowed) "$blp.blp agrees with $reference.png (worst difference $worst, allowed $allowed)"
+        }
+    }
+    $cutBlp = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-cut.blp'
+    [IO.File]::WriteAllBytes($cutBlp, [byte[]]([IO.File]::ReadAllBytes((Join-Path $blpDir 'blp2_raw.blp'))[0..999]))
+    Remove-Item $blpPng -ErrorAction SilentlyContinue
+    $cutB = Invoke-Pikna @('convert', $cutBlp, '-o', $blpPng)
+    Check ($cutB.Code -ne 0 -and (($cutB.Out + $cutB.Err) -match 'BLP')) "a truncated BLP is refused with a reason (exit $($cutB.Code))"
+    Remove-Item $blpPng, $cutBlp -ErrorAction SilentlyContinue
+
     # 2. version info, icon, manifest (all embedded by build.rs)
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Exe)
     Check ($info.FileDescription -eq 'pikna - image viewer') "version info: FileDescription = '$($info.FileDescription)'"

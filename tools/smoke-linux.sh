@@ -335,6 +335,29 @@ else
   echo "skip  VTF check (no fixtures at $fixtures/vtf)"
 fi
 
+# 3e10. Blizzard BLP textures (Warcraft III, World of Warcraft): samples from Pillow, War3Net and warcraft-rs, each next to the
+#       picture it decoded or was made from. Palette storage and the DXT5 with solid blocks must come out as the very PNG the
+#       reference picture is re-encoded to. The JPEG and DXT1 samples are rounded differently by other decoders, so here they
+#       only have to open (the tolerance comparison lives in the Windows script and the unit tests).
+if [ -f "$fixtures/blp/blp2_raw.blp" ]; then
+  for pair in blp2_raw:blp2_raw colorPalettedMip8Blp1:color colorPalettedMip8Blp2:color colorDxtMip8Blp2:color \
+      test_simple_with_alpha:test_image_source test_rect_with_alpha:test_image_source_rect; do
+    name="${pair%%:*}"
+    reference="${pair##*:}"
+    # --strip: some reference pictures carry text chunks (the software that saved them), which would otherwise travel along
+    expect "$name.blp is opened" "$BIN" convert "$fixtures/blp/$name.blp" -o "$tmp/blp-$name.png" --strip
+    expect "the reference picture $reference.png is re-encoded" "$BIN" convert "$fixtures/blp/$reference.png" -o "$tmp/blp-ref-$name.png" --strip
+    expect "$name.blp agrees with $reference.png" cmp -s "$tmp/blp-$name.png" "$tmp/blp-ref-$name.png"
+  done
+  for name in blp1_jpeg map101 blp2_dxt1 blp2_dxt1a; do
+    expect "$name.blp is opened" "$BIN" convert "$fixtures/blp/$name.blp" -o "$tmp/blp-$name.png"
+  done
+  head -c 1000 "$fixtures/blp/blp2_raw.blp" > "$tmp/cut.blp"
+  expect "a truncated BLP is refused" bash -c "! '$BIN' convert '$tmp/cut.blp' -o '$tmp/cut-blp.png'"
+else
+  echo "skip  BLP check (no fixtures at $fixtures/blp)"
+fi
+
 # 3f. Windows metafiles need the system's GDI+: here they are recognized and refused, and the reason says so
 if [ -f "$fixtures/quad.emf" ]; then
   expect "an EMF is refused with the reason (needs Windows)" \

@@ -353,6 +353,15 @@ fn vtf_files() -> Vec<Sample> {
     })
 }
 
+/// Blizzard 的 BLP：Pillow、War3Net、warcraft-rs 的样本（含 Pillow 为“读取器被拖得停不下来”留的损坏文件），
+/// 各种内容类型都有（`tests/fixtures/blp/`，在子目录里）。
+#[cfg(feature = "dds")]
+fn blp_files() -> Vec<Sample> {
+    fuzz::files_in(&manifest("tests/fixtures/blp"), |name| {
+        name.ends_with(".blp")
+    })
+}
+
 /// Aseprite 做的样本（`tests/fixtures/aseprite/`，取自 asefile 的测试数据，同样在子目录里）。
 #[cfg(feature = "aseprite")]
 fn ase_files() -> Vec<Sample> {
@@ -484,6 +493,8 @@ fn bundled_samples_survive_mutation() {
     samples.extend(gimp_data_files());
     #[cfg(feature = "dds")]
     samples.extend(vtf_files());
+    #[cfg(feature = "dds")]
+    samples.extend(blp_files());
     #[cfg(feature = "aseprite")]
     samples.extend(ase_files());
     #[cfg(feature = "blend")]
@@ -1299,6 +1310,67 @@ fn vtf_survives_dictionary_mutation() {
     let samples = vtf_files();
     assert!(samples.len() >= 30, "VTF 样本太少：{}", samples.len());
     fuzz::campaign_with_words(&samples, 1, VTF_WORDS, &check);
+}
+
+/// BLP 的词汇（数都是小端的）：各版本的魔数、内容类型与编码（含不认识的）、透明度位数（0、1、4、8，含奇怪的 9）、
+/// DXT 变体（0、1、7，含不认识的）、尺寸（含 0 与特大的）、位置表与长度表里的边界值（头的结尾、调色板之后、特大的）、
+/// JPEG 共用头的长度、JPEG 的标记与别的常见字节。
+#[cfg(feature = "dds")]
+const BLP_WORDS: &[&[u8]] = &[
+    b"BLP0",
+    b"BLP1",
+    b"BLP2",
+    b"BLP3",
+    // 内容类型、编码、透明度位数、DXT 变体、有无 mipmap
+    b"\0\0\0\0",
+    b"\x01\0\0\0",
+    b"\x02\0\0\0",
+    b"\x03\0\0\0",
+    b"\x07\0\0\0",
+    b"\x08\0\0\0",
+    b"\x09\0\0\0",
+    b"\x04\0\0\0",
+    b"\0",
+    b"\x01",
+    b"\x02",
+    b"\x03",
+    b"\x04",
+    b"\x07",
+    b"\x08",
+    b"\x09",
+    b"\xFF",
+    // 尺寸：0、小的、2 的幂、特大的
+    b"\x01\0\0\0",
+    b"\x10\0\0\0",
+    b"\0\x01\0\0",
+    b"\0\x40\0\0",
+    b"\xFF\xFF\0\0",
+    b"\0\0\0\x80",
+    b"\xFF\xFF\xFF\xFF",
+    // 位置与长度：BLP1 的调色板之后、BLP2 的调色板之后、JPEG 共用头之后、边界值
+    b"\x9C\0\0\0",
+    b"\xA0\0\0\0",
+    b"\x94\x04\0\0",
+    b"\x9C\x04\0\0",
+    b"\x10\x03\0\0",
+    b"\x70\x02\0\0",
+    b"\xFF\xFF\xFF\xFF",
+    b"\xF0\xFF\xFF\xFF",
+    // JPEG 的标记：SOI、SOF0、DHT、DQT、SOS、EOI
+    b"\xFF\xD8",
+    b"\xFF\xC0",
+    b"\xFF\xC4",
+    b"\xFF\xDB",
+    b"\xFF\xDA",
+    b"\xFF\xD9",
+];
+
+#[cfg(feature = "dds")]
+#[test]
+fn blp_survives_dictionary_mutation() {
+    let samples = blp_files();
+    assert!(samples.len() >= 20, "BLP 样本太少：{}", samples.len());
+    fuzz::campaign_with_words(&samples, 1, BLP_WORDS, &check);
 }
 
 /// Aseprite 的词汇（数都是小端的）：文件与帧的魔数、各种块的类型、色深与位宽、标志位、图层与图元的类型、

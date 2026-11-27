@@ -2,6 +2,8 @@
 
 use zune_jpeg::zune_core::bytestream::ZCursor;
 use zune_jpeg::zune_core::colorspace::ColorSpace;
+#[cfg(feature = "dds")]
+use zune_jpeg::zune_core::options::DecoderOptions;
 use zune_jpeg::JpegDecoder;
 
 use pikna_raster::Bitmap;
@@ -136,6 +138,31 @@ pub fn decode_unrotated(data: &[u8]) -> Result<Unrotated, Error> {
         orientation,
         meta,
     })
+}
+
+/// 取出一个四分量 JPEG 里的原始数据（每个像素四个字节，按文件里分量的次序），不换算成 RGB。
+/// 魔兽争霸 III 的 BLP 把 B、G、R、A 四个通道当作 JPEG 的四个分量存放：要原样拿到
+/// 它们自己处理，走 [`decode_unrotated`] 就被当成 CMYK 换算掉了。返回 `(宽, 高, 像素)`。
+#[cfg(feature = "dds")]
+pub(super) fn decode_four_components(data: &[u8]) -> Result<(usize, usize, Vec<u8>), Error> {
+    let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::CMYK);
+    let mut dec = JpegDecoder::new_with_options(ZCursor::new(data), options);
+    dec.decode_headers().map_err(fail_debug("JPEG"))?;
+    let info = dec
+        .info()
+        .ok_or_else(|| Error::Failed("JPEG: 缺少头信息".into()))?;
+    if info.components != 4 {
+        return Err(Error::Failed(format!(
+            "JPEG: 要四个分量，这个有 {} 个",
+            info.components
+        )));
+    }
+    let (w, h) = (info.width as usize, info.height as usize);
+    check_size(w, h)?;
+    check_plausible(w, h, data.len())?;
+    let pixels = dec.decode().map_err(fail_debug("JPEG"))?;
+    check(w, h, 4, pixels.len())?;
+    Ok((w, h, pixels))
 }
 
 pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
