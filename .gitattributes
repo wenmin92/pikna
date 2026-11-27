@@ -34,4 +34,9 @@
 *.ktx binary
 *.ktx2 binary
 *.astc binary
+*.pkm binary
 *.bmp binary
+# MPO（几张 JPEG 首尾相接）、DPX 与 Cineon 的样本：二进制，头里记着字节偏移
+*.mpo binary
+*.dpx binary
+*.cin binary

@@ -268,6 +268,19 @@ pub const FAMILIES: &[Family] = &[
         exts: &["exr"],
         mimes: &["image/aces", "image/x-exr"],
     },
+    // DPX 与 Cineon：shared-mime-info 里没有登记，名字也是照惯例起的
+    Family {
+        id: "dpx",
+        label: "DPX 图像",
+        exts: &["dpx"],
+        mimes: &["image/x-dpx"],
+    },
+    Family {
+        id: "cineon",
+        label: "Cineon 图像",
+        exts: &["cin", "cineon"],
+        mimes: &["image/x-cineon"],
+    },
     Family {
         id: "pcx",
         label: "PCX 图像",

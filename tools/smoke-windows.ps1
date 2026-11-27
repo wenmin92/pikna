@@ -456,6 +456,35 @@ try {
     Check ($mpo.Code -eq 0 -and (Test-Path $loosePng) -and (Get-PngSize $loosePng) -eq '16x8') "convert shows the first picture of an MPO (exit $($mpo.Code))"
     Remove-Item $loosePng, $twinPng -ErrorAction SilentlyContinue
 
+    # 1o. DPX and Cineon (film stills), each next to a picture taken out independently. ImageMagick wrote the 7x5
+    #     gradients (8/10/12/16-bit, big and little endian, rows that do not end on a 32-bit word) from odd-rgb.png and
+    #     odd-gray.png, so they must come back exactly. nuke-bars.dpx and nuke-alpha.dpx are crops of two 10-bit DPX files
+    #     Nuke wrote (OpenImageIO-images) and checker.cin a crop of a Cineon file from the same place, each next to
+    #     the picture ImageMagick shows for it; ImageMagick rounds 10 bits down to 8 where this rounds to nearest
+    #     (1 level in the alpha file), and its log curve is implemented differently (up to 3 levels).
+    #     A truncated file is refused with a reason.
+    $filmDir = Join-Path $fixtures 'film'
+    $filmPng = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-film.png'
+    foreach ($case in @(
+            @('im-odd8.dpx', 'odd-rgb.png', 0), @('im-odd10.dpx', 'odd-rgb.png', 0), @('im-odd12-le.dpx', 'odd-rgb.png', 0),
+            @('im-odd16.dpx', 'odd-rgb.png', 0), @('im-odd-gray16.dpx', 'odd-gray.png', 0),
+            @('nuke-bars.dpx', 'nuke-bars.png', 0), @('nuke-alpha.dpx', 'nuke-alpha.png', 1), @('checker.cin', 'checker.png', 3))) {
+        $film, $reference, $allowed = $case
+        Remove-Item $filmPng -ErrorAction SilentlyContinue
+        $fm = Invoke-Pikna @('convert', (Join-Path $filmDir $film), '-o', $filmPng)
+        Check ($fm.Code -eq 0 -and (Test-Path $filmPng)) "convert opens $film (exit $($fm.Code))"
+        if (Test-Path $filmPng) {
+            $worst = Get-WorstDifference $filmPng (Join-Path $filmDir $reference)
+            Check ($worst -le $allowed) "$film agrees with the picture taken out separately (worst difference $worst, allowed $allowed)"
+        }
+    }
+    $cutDpx = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-cut.dpx'
+    [IO.File]::WriteAllBytes($cutDpx, [byte[]]([IO.File]::ReadAllBytes((Join-Path $filmDir 'im-odd10.dpx'))[0..8299]))
+    Remove-Item $filmPng -ErrorAction SilentlyContinue
+    $cutF = Invoke-Pikna @('convert', $cutDpx, '-o', $filmPng)
+    Check ($cutF.Code -ne 0 -and (($cutF.Out + $cutF.Err) -match 'DPX')) "a truncated DPX is refused with a reason (exit $($cutF.Code))"
+    Remove-Item $filmPng, $cutDpx -ErrorAction SilentlyContinue
+
     # 2. version info, icon, manifest (all embedded by build.rs)
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Exe)
     Check ($info.FileDescription -eq 'pikna - image viewer') "version info: FileDescription = '$($info.FileDescription)'"

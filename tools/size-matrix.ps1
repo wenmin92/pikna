@@ -21,8 +21,8 @@ Set-Location (Join-Path $PSScriptRoot "..")
 # ("ktx" pulls in "dds" for the shared block decoders, so its single row is "dds + ktx"; the "default minus ktx" row is the real cost.
 # "zstd" is the Zstandard decoder that "blend", "ktx" and .tar.zst archives share: "+ zstd" is what the decoder plus the .tar.zst
 # support cost on their own, and "default minus blend / ktx" keep it, so those rows are the cost of the format code only.)
-$singles = "gif", "webp", "legacy", "tiff", "jxl", "psd", "hdr", "dds", "jp2", "svg", "svg-text", "pdf", "eps", "projects", "exr", "retro", "raw", "metafile", "xcf", "aseprite", "blend", "ktx", "zstd", "rar", "sevenz"
-$defaults = "gif,webp,legacy,tiff,jxl,psd,hdr,dds,jp2,svg,svg-text,pdf,eps,projects,exr,retro,raw,metafile,xcf,aseprite,blend,ktx,zstd,rar,sevenz".Split(",")
+$singles = "gif", "webp", "legacy", "tiff", "jxl", "psd", "hdr", "dds", "jp2", "svg", "svg-text", "pdf", "eps", "projects", "exr", "film", "retro", "raw", "metafile", "xcf", "aseprite", "blend", "ktx", "zstd", "rar", "sevenz"
+$defaults = "gif,webp,legacy,tiff,jxl,psd,hdr,dds,jp2,svg,svg-text,pdf,eps,projects,exr,film,retro,raw,metafile,xcf,aseprite,blend,ktx,zstd,rar,sevenz".Split(",")
 
 $combos = @(@{ Name = "base (png + jpeg)"; Key = "base"; Features = @() })
 foreach ($f in $singles) { $combos += @{ Name = "+ $f"; Key = $f; Features = @($f) } }

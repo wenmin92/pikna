@@ -319,6 +319,9 @@ fn generated() -> Vec<Sample> {
     // KTX 与 KTX2：两种字节序，没压缩的、Zstandard 与 zlib 的，BC、ETC2、EAC、ASTC、整数与浮点的各种像素格式，立方体、数组与三维
     #[cfg(feature = "ktx")]
     samples.extend(super::ktx::samples::files());
+    // DPX 与 Cineon：各种位数、排列、字节序与像素类型，对数与线性的，三通道与单通道的 Cineon
+    #[cfg(feature = "film")]
+    samples.extend(super::film::samples::files());
     samples
         .into_iter()
         .map(|(name, data)| Sample::new(name, data))
@@ -380,6 +383,15 @@ fn ktx_files() -> Vec<Sample> {
             .map(|(name, data)| Sample::new(name, data)),
     );
     samples
+}
+
+/// Nuke 写的 DPX 与 Cineon（裁出的一角）、ImageMagick 写的各种位数与字节序的渐变
+/// （`tests/fixtures/film/`，在子目录里，不在 `fixtures()` 的范围内）。
+#[cfg(feature = "film")]
+fn film_files() -> Vec<Sample> {
+    fuzz::files_in(&manifest("tests/fixtures/film"), |name| {
+        name.ends_with(".dpx") || name.ends_with(".cin")
+    })
 }
 
 /// 环境变量 `PIKNA_FUZZ_CORPUS` 指着的目录里的真实图片（认得的扩展名）。
@@ -446,6 +458,8 @@ fn bundled_samples_survive_mutation() {
     samples.extend(blend_files());
     #[cfg(feature = "ktx")]
     samples.extend(ktx_files());
+    #[cfg(feature = "film")]
+    samples.extend(film_files());
     samples.extend(real_pictures());
     fuzz::campaign(&samples, &check);
 }
@@ -1362,6 +1376,78 @@ fn ktx_survives_dictionary_mutation() {
     samples.extend(ktx_files());
     assert!(samples.len() >= 40, "KTX 样本太少：{}", samples.len());
     fuzz::campaign_with_words(&samples, 1, KTX_WORDS, &check);
+}
+
+/// DPX 与 Cineon 的词汇：两种字节序的魔数、Cineon 的魔数与版本串；
+/// 各字段的值：像素类型（亮度、RGB、RGBA、ABGR，分平面的与 YCbCr 的）、位数（含不支持的）、传递特性、
+/// 排列方式（两个字节，两种字节序）、压缩方式、通道数与交错方式；偏移、尺寸与行尾填充的边界值（四个字节，两种字节序）。
+#[cfg(feature = "film")]
+const FILM_WORDS: &[&[u8]] = &[
+    b"SDPX",
+    b"XPDS",
+    b"\x80\x2A\x5F\xD7",
+    b"V1.0",
+    b"V2.0",
+    b"V4.5",
+    // 像素类型：亮度、RGB、RGBA、ABGR；分平面的红、YCbCr
+    b"\x06",
+    b"\x32",
+    b"\x33",
+    b"\x34",
+    b"\x01",
+    b"\x66",
+    // 位数：8、10、12、16，以及不支持的 9、32、64（1 在上面）；也是 Cineon 的通道数 8
+    b"\x08",
+    b"\x0A",
+    b"\x0C",
+    b"\x10",
+    b"\x09",
+    b"\x20",
+    b"\x40",
+    // 传递特性：线性、对数（也是 Cineon 的通道数 3、16 位的左端对齐）
+    b"\x02",
+    b"\x03",
+    // Cineon 的排列方式：16 位的右端对齐（4）、32 位字的左端、右端对齐（5、6）
+    b"\x04",
+    b"\x05",
+    // 排列方式与压缩方式（两个字节）：紧密、填充 A、填充 B，RLE
+    b"\x00\x00",
+    b"\x00\x01",
+    b"\x00\x02",
+    b"\x01\x00",
+    b"\x02\x00",
+    b"\x00\x03",
+    // 偏移与尺寸：2048、8192、1、65536，0，最大的有符号数与无符号数
+    b"\x00\x00\x08\x00",
+    b"\x00\x08\x00\x00",
+    b"\x00\x00\x20\x00",
+    b"\x00\x20\x00\x00",
+    b"\x00\x00\x00\x01",
+    b"\x01\x00\x00\x00",
+    b"\x00\x01\x00\x00",
+    b"\x00\x00\x01\x00",
+    b"\x00\x00\x00\x00",
+    b"\x7F\xFF\xFF\xFF",
+    b"\xFF\xFF\xFF\x7F",
+    b"\xFF\xFF\xFF\xFF",
+    b"\x80\x00\x00\x00",
+    b"\x00\x00\x00\x80",
+];
+
+#[cfg(feature = "film")]
+#[test]
+fn film_survives_dictionary_mutation() {
+    let mut samples: Vec<Sample> = generated()
+        .into_iter()
+        .filter(|sample| sample.name.ends_with(".dpx") || sample.name.ends_with(".cin"))
+        .collect();
+    samples.extend(film_files());
+    assert!(
+        samples.len() >= 19,
+        "DPX 与 Cineon 样本太少：{}",
+        samples.len()
+    );
+    fuzz::campaign_with_words(&samples, 1, FILM_WORDS, &check);
 }
 
 /// 图元文件的模糊测试分两段：

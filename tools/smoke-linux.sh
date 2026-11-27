@@ -264,6 +264,37 @@ else
   echo "skip  MPO check (no fixture at $fixtures/quad.mpo)"
 fi
 
+# 3e7. DPX and Cineon (film stills). ImageMagick wrote the 7x5 gradients (8/10/12/16-bit, big and little endian, rows that
+#      do not end on a 32-bit word) from odd-rgb.png and odd-gray.png, and nuke-bars.dpx is a crop of a 10-bit file Nuke
+#      wrote (OpenImageIO-images) next to the picture ImageMagick shows for it: each has to come out as the very PNG
+#      its reference picture is re-encoded to. The Cineon crop and the one with alpha agree with ImageMagick only to
+#      within a few levels (different rounding and log curve), which the Windows smoke test checks; here they are
+#      only read (40x24 and 48x32).
+if [ -f "$fixtures/film/im-odd10.dpx" ]; then
+  for spec in im-odd8.dpx:odd-rgb.png im-odd10.dpx:odd-rgb.png im-odd12-le.dpx:odd-rgb.png im-odd16.dpx:odd-rgb.png \
+      im-odd-gray16.dpx:odd-gray.png nuke-bars.dpx:nuke-bars.png; do
+    film=${spec%%:*}
+    ref=${spec##*:}
+    expect "$film is opened" "$BIN" convert "$fixtures/film/$film" -o "$tmp/film-$film.png"
+    expect "the reference picture of $film is re-encoded" "$BIN" convert "$fixtures/film/$ref" -o "$tmp/film-ref-$film.png"
+    expect "$film agrees with the picture taken out separately" cmp -s "$tmp/film-$film.png" "$tmp/film-ref-$film.png"
+  done
+  if command -v python3 >/dev/null 2>&1; then
+    for spec in checker.cin:40x24 nuke-alpha.dpx:48x32; do
+      film=${spec%%:*}
+      size=${spec##*:}
+      expect "$film is opened" "$BIN" convert "$fixtures/film/$film" -o "$tmp/film-$film.png"
+      expect "$film came out $size" python3 -c \
+        "import struct,sys; w,h=struct.unpack('>II', open(sys.argv[1],'rb').read(24)[16:24]); sys.exit(0 if '%dx%d' % (w,h) == sys.argv[2] else 1)" \
+        "$tmp/film-$film.png" "$size"
+    done
+  fi
+  head -c 8300 "$fixtures/film/im-odd10.dpx" > "$tmp/cut.dpx"
+  expect "a truncated DPX is refused" bash -c "! '$BIN' convert '$tmp/cut.dpx' -o '$tmp/cut-dpx.png'"
+else
+  echo "skip  DPX check (no fixtures at $fixtures/film)"
+fi
+
 # 3f. Windows metafiles need the system's GDI+: here they are recognized and refused, and the reason says so
 if [ -f "$fixtures/quad.emf" ]; then
   expect "an EMF is refused with the reason (needs Windows)" \

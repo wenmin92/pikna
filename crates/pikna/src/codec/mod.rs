@@ -21,6 +21,8 @@ mod eps;
 pub(crate) mod exif;
 #[cfg(feature = "exr")]
 mod exr;
+#[cfg(feature = "film")]
+mod film;
 #[cfg(feature = "gif")]
 mod gif;
 #[cfg(any(
@@ -267,6 +269,9 @@ enum Kind {
     Ktx,
     #[cfg(feature = "exr")]
     Exr,
+    /// DPX 与 Cineon（电影行业的静帧，常见于胶片扫描与后期制作）。
+    #[cfg(feature = "film")]
+    Film(film::Format),
     #[cfg(feature = "jp2")]
     Jp2,
     #[cfg(feature = "retro")]
@@ -363,7 +368,7 @@ const PROJECT_EXTS: &[&str] = &[
 /// 某个特性被关掉，对应格式的扩展名就不在里面；HEIF / AVIF 各平台都列（有没有解码器是运行时的事，
 /// 缺什么由打开时的错误提示说明）；Windows 上系统解码器另外带来 JPEG XR 以及全部相机原片格式。
 pub fn image_exts() -> impl Iterator<Item = &'static str> {
-    let groups: [(&[&str], bool); 24] = [
+    let groups: [(&[&str], bool); 25] = [
         // TBI 是淘宝图片：本质是改了后缀的 JPEG，认文件头就能打开，这里只让它进得了文件夹的列表；
         // MPO 是相机拍立体照片的容器（几张 JPEG 首尾相接，第一张是主图），JIF 与 JFI 是 JFIF 的老扩展名
         (
@@ -384,6 +389,7 @@ pub fn image_exts() -> impl Iterator<Item = &'static str> {
         // ASTC 与 PKM 是单个文件的 GPU 贴图，与 KTX 同属 `ktx` 特性（共用块解码）
         (&["ktx", "ktx2", "astc", "pkm"], cfg!(feature = "ktx")),
         (&["exr"], cfg!(feature = "exr")),
+        (&["dpx", "cin", "cineon"], cfg!(feature = "film")),
         (
             &["jp2", "j2k", "j2c", "jpc", "jpf", "jpx"],
             cfg!(feature = "jp2"),
@@ -561,6 +567,12 @@ fn sniff(data: &[u8], ext: Option<&str>) -> Option<Kind> {
             return Some(Kind::Exr);
         }
     }
+    #[cfg(feature = "film")]
+    {
+        if let Some(format) = film::sniff(data) {
+            return Some(Kind::Film(format));
+        }
+    }
     #[cfg(feature = "jp2")]
     {
         if jp2::is_jp2(data) {
@@ -660,6 +672,8 @@ fn decode_hint(data: &[u8], ext: Option<&str>) -> Result<Decoded, Error> {
         Kind::Ktx => ktx::decode(data),
         #[cfg(feature = "exr")]
         Kind::Exr => exr::decode(data),
+        #[cfg(feature = "film")]
+        Kind::Film(format) => film::decode(data, format),
         #[cfg(feature = "jp2")]
         Kind::Jp2 => jp2::decode(data),
         #[cfg(feature = "retro")]

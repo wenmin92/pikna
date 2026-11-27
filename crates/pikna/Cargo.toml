@@ -12,7 +12,7 @@ workspace = true
 # 解码器按格式做成特性开关：默认全开，体积由 tools/size-gate.ps1 盯着（上限见脚本与 CI）。
 # 要最小的成品，就 `--no-default-features` 再挑要的格式。
 [features]
-default = ["gif", "webp", "legacy", "tiff", "jxl", "psd", "hdr", "dds", "jp2", "svg", "svg-text", "pdf", "eps", "projects", "exr", "retro", "raw", "metafile", "xcf", "aseprite", "blend", "ktx", "zstd", "rar", "sevenz"]
+default = ["gif", "webp", "legacy", "tiff", "jxl", "psd", "hdr", "dds", "jp2", "svg", "svg-text", "pdf", "eps", "projects", "exr", "film", "retro", "raw", "metafile", "xcf", "aseprite", "blend", "ktx", "zstd", "rar", "sevenz"]
 gif = ["dep:gif"]
 webp = ["dep:image-webp"]
 # BMP / ICO / CUR / TGA / PNM / QOI（交给 image 库），外加自写的 ICNS 与 ANI（无额外依赖）
@@ -71,6 +71,8 @@ projects = ["legacy"]
 # OpenEXR（VFX 与三维渲染的浮点图像）：exr（纯 Rust）读出线性光的浮点像素，压缩亮度范围后显示。
 # 不开 rayon：多线程解压在这里用不上，线程池要多付体积。
 exr = ["dep:exr"]
+# DPX 与 Cineon（电影行业的静帧：胶片扫描、调色与后期制作）：8 / 10 / 12 / 16 位，对数与线性的样本转成屏幕色（自写，无额外依赖）。
+film = []
 
 [dependencies]
 pikna-raster = { path = "../pikna-raster" }
