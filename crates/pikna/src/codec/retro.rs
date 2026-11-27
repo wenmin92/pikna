@@ -1,12 +1,14 @@
-//! 老式位图格式：PCX、DCX、SGI、Sun Raster、XBM、XPM、WBMP，以及 XWD、TIM、MSP、MacPaint。
+//! 老式位图格式：PCX、DCX、SGI、Sun Raster、XBM、XPM、WBMP，以及 XWD、TIM、MSP、MacPaint、Amiga 的 IFF。
 //!
 //! 都是自写的解码，没有额外依赖。这些格式今天已经很少见，各自只做常见的变体：
 //! PCX 的 1/2/4/8 位、多色面与 256 色调色板；DCX（多页的 PCX，见 [`dcx`]）；SGI 的 8/16 位、原始与 RLE 存储；
 //! Sun Raster 的 1/8/24/32 位（含调色板与 RLE）；XBM；XPM（只认 XPM3，颜色名只认常见的几个）；
 //! WBMP 的 0 型（黑白）；X 的截图 XWD（见 [`xwd`]）；PlayStation 的贴图 TIM（见 [`tim`]）；
-//! Windows 1.x 与 2.x 的 MSP（见 [`msp`]）；经典 Mac 的 MacPaint（见 [`macpaint`]）。
+//! Windows 1.x 与 2.x 的 MSP（见 [`msp`]）；经典 Mac 的 MacPaint（见 [`macpaint`]）；
+//! Amiga 的 IFF 图像，含 HAM 与 EHB（见 [`ilbm`]）。
 
 mod dcx;
+mod ilbm;
 mod macpaint;
 mod msp;
 mod tim;
@@ -36,6 +38,8 @@ pub enum Format {
     Tim,
     Msp,
     MacPaint,
+    /// Amiga 的 IFF：ILBM、PBM，以及 ANIM 的第一帧。
+    Ilbm,
 }
 
 /// 按文件头认格式。XBM、WBMP 与 MacPaint 没有可靠的魔数，要扩展名帮忙。
@@ -47,6 +51,7 @@ pub fn sniff(data: &[u8], ext: Option<&str>) -> Option<Format> {
         [0x01, 0xDA, 0 | 1, 1 | 2, ..] => Some(Format::Sgi),
         [0x59, 0xA6, 0x6A, 0x95, ..] => Some(Format::Sun),
         _ if data.starts_with(&dcx::MAGIC) => Some(Format::Dcx),
+        _ if ilbm::is_iff(data) => Some(Format::Ilbm),
         _ if msp::is_msp(data) => Some(Format::Msp),
         _ if tim::is_tim(data) => Some(Format::Tim),
         _ if xwd::is_xwd(data) => Some(Format::Xwd),
@@ -79,6 +84,7 @@ pub fn decode(data: &[u8], format: Format) -> Result<Decoded, Error> {
         Format::Tim => tim::decode(data),
         Format::Msp => msp::decode(data),
         Format::MacPaint => macpaint::decode(data),
+        Format::Ilbm => ilbm::decode(data),
     }
 }
 

@@ -615,6 +615,37 @@ try {
         Remove-Item $oldPng, $cutOld -ErrorAction SilentlyContinue
     }
 
+    # 1t. Amiga IFF pictures. The plain ones (2-plane palette with and without ByteRun1, 24-bit, PBM from Deluxe Paint on the
+    #     PC, a 4-bit palette stored shifted into the high nibble, the first frame of an ANIM) must give quad.png exactly:
+    #     netpbm's ppmtoilbm wrote the first three, the rest were made by a small script after the specification. HAM6, HAM8,
+    #     Extra Half-Brite and a 13x5 picture are each compared with the picture an independent reader made of it
+    #     (netpbm's ilbmtoppm, or a decoder written separately for HAM). A truncated file is refused with a reason.
+    $iffPng = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-iff.png'
+    foreach ($case in @(
+            @('quad.iff', 'quad.png'), @('quad-raw.iff', 'quad.png'), @('quad-24bit.iff', 'quad.png'),
+            @('quad-pbm.iff', 'quad.png'), @('quad-pbm-raw.iff', 'quad.png'), @('quad-shifted.iff', 'quad.png'),
+            @('frames.anim', 'quad.png'), @('gradient-ham6.iff', 'gradient-ham6-ref.png'),
+            @('gradient-ham8.iff', 'gradient-ham8-ref.png'), @('ham6-hand.iff', 'ham6-hand-ref.png'),
+            @('ehb-all.iff', 'ehb-all-ref.png'), @('odd-width.iff', 'odd-width-ref.png'))) {
+        $iff, $reference = $case
+        Remove-Item $iffPng -ErrorAction SilentlyContinue
+        $i = Invoke-Pikna @('convert', (Join-Path $fixtures $iff), '-o', $iffPng)
+        Check ($i.Code -eq 0 -and (Test-Path $iffPng)) "convert opens $iff (exit $($i.Code))"
+        if (Test-Path $iffPng) {
+            $worst = Get-WorstDifference $iffPng (Join-Path $fixtures $reference)
+            Check ($worst -eq 0) "$iff agrees with $reference (worst difference $worst)"
+        }
+    }
+    foreach ($iff in @('quad.iff', 'quad-pbm.iff')) {
+        $cutIff = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-cut.iff'
+        $iffBytes = [IO.File]::ReadAllBytes((Join-Path $fixtures $iff))
+        [IO.File]::WriteAllBytes($cutIff, [byte[]]($iffBytes[0..($iffBytes.Length - 20)]))
+        Remove-Item $iffPng -ErrorAction SilentlyContinue
+        $cutI = Invoke-Pikna @('convert', $cutIff, '-o', $iffPng)
+        Check ($cutI.Code -ne 0 -and (($cutI.Out + $cutI.Err) -match 'IFF')) "a truncated $iff is refused with a reason (exit $($cutI.Code))"
+        Remove-Item $iffPng, $cutIff -ErrorAction SilentlyContinue
+    }
+
     # 2. version info, icon, manifest (all embedded by build.rs)
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Exe)
     Check ($info.FileDescription -eq 'pikna - image viewer') "version info: FileDescription = '$($info.FileDescription)'"

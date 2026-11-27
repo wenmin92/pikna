@@ -382,6 +382,30 @@ else
   echo "skip  old bitmap check (no fixture at $fixtures/quad.xwd)"
 fi
 
+# 3e12. Amiga IFF pictures. The plain ones (2-plane palette with and without ByteRun1, 24-bit, PBM from Deluxe Paint on the PC,
+#       a 4-bit palette stored shifted into the high nibble, the first frame of an ANIM) must come out as the very PNG quad.png
+#       is re-encoded to: netpbm's ppmtoilbm wrote the first three, the rest were made by a small script after the
+#       specification. HAM6, HAM8, Extra Half-Brite and a 13x5 picture are each compared with the picture an independent reader
+#       made of it (netpbm's ilbmtoppm, or a decoder written separately for HAM).
+if [ -f "$fixtures/quad.iff" ]; then
+  for pair in quad.iff:quad.png quad-raw.iff:quad.png quad-24bit.iff:quad.png quad-pbm.iff:quad.png quad-pbm-raw.iff:quad.png \
+      quad-shifted.iff:quad.png frames.anim:quad.png gradient-ham6.iff:gradient-ham6-ref.png \
+      gradient-ham8.iff:gradient-ham8-ref.png ham6-hand.iff:ham6-hand-ref.png ehb-all.iff:ehb-all-ref.png \
+      odd-width.iff:odd-width-ref.png; do
+    name="${pair%%:*}"
+    reference="${pair##*:}"
+    expect "$name is opened" "$BIN" convert "$fixtures/$name" -o "$tmp/iff-$name.png" --strip
+    expect "the reference picture $reference is re-encoded" "$BIN" convert "$fixtures/$reference" -o "$tmp/iff-ref-$name.png" --strip
+    expect "$name agrees with $reference" cmp -s "$tmp/iff-$name.png" "$tmp/iff-ref-$name.png"
+  done
+  for name in quad.iff quad-pbm.iff; do
+    head -c "$(( $(wc -c < "$fixtures/$name") - 20 ))" "$fixtures/$name" > "$tmp/cut-$name"
+    expect "a truncated $name is refused" bash -c "! '$BIN' convert '$tmp/cut-$name' -o '$tmp/cut-$name.png'"
+  done
+else
+  echo "skip  IFF check (no fixture at $fixtures/quad.iff)"
+fi
+
 # 3f. Windows metafiles need the system's GDI+: here they are recognized and refused, and the reason says so
 if [ -f "$fixtures/quad.emf" ]; then
   expect "an EMF is refused with the reason (needs Windows)" \

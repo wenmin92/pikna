@@ -1,8 +1,10 @@
 老式位图样本的来源与许可
 ==========================
 
-除下面列出的几份真实文件外，本目录里 XWD、TIM、MSP、MacPaint 的样本都是本项目用 netpbm、Pillow、
-Xvfb 的 xwd 或小脚本生成的 16x8 测试图，不涉及第三方版权。
+除下面列出的几份真实文件外，本目录里 XWD、TIM、MSP、MacPaint 与 Amiga IFF（.iff、.anim）的样本都是本项目用
+netpbm、Pillow、Xvfb 的 xwd 或小脚本生成的测试图，不涉及第三方版权（IFF 的 16x8 与 16x4 小图里，quad、quad-raw、
+quad-24bit、gradient-ham6、gradient-ham8 由 netpbm 的 ppmtoilbm 写成，其余按规范用小脚本手写；对照用的参考图
+由 netpbm 的 ilbmtoppm 或另写的独立解码器读出）。
 
 psn00b-ball-4bit.tim、psn00b-tiles-8bit.tim
   取自 PSn00bSDK 的示例（examples/graphics/balls/ball16c.tim 与 examples/graphics/tilesasm/tiles_256.tim），

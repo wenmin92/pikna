@@ -52,3 +52,8 @@
 *.msp binary
 *.mac binary
 *.pntg binary
+# Amiga 的 IFF（ILBM 与 PBM，含 ANIM）：大端的块长度与 ByteRun1 压缩的位面
+*.iff binary
+*.lbm binary
+*.ilbm binary
+*.anim binary

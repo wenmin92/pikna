@@ -1147,6 +1147,395 @@ fn macpaint_needs_its_extension_and_a_plausible_header() {
     assert!(super::decode_hint(&mac[..512], Some("mac")).is_err());
 }
 
+// ---------- Amiga 的 IFF ----------
+
+/// IFF 的块：标识、大端长度、数据，长度是奇数的后面补一个字节。
+#[cfg(feature = "retro")]
+fn iff_chunk(tag: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+    let mut v = tag.to_vec();
+    v.extend((payload.len() as u32).to_be_bytes());
+    v.extend(payload);
+    if payload.len() % 2 == 1 {
+        v.push(0);
+    }
+    v
+}
+
+#[cfg(feature = "retro")]
+type IffChunks = Vec<([u8; 4], Vec<u8>)>;
+
+/// 把一份 `FORM` 拆成类型与各个块（只拆一层）。
+#[cfg(feature = "retro")]
+fn iff_parts(data: &[u8]) -> ([u8; 4], IffChunks) {
+    let kind = data[8..12].try_into().unwrap();
+    let mut chunks = Vec::new();
+    let mut at = 12;
+    while at + 8 <= data.len() {
+        let len = u32::from_be_bytes(data[at + 4..at + 8].try_into().unwrap()) as usize;
+        chunks.push((
+            data[at..at + 4].try_into().unwrap(),
+            data[at + 8..at + 8 + len].to_vec(),
+        ));
+        at += 8 + len + (len & 1);
+    }
+    (kind, chunks)
+}
+
+#[cfg(feature = "retro")]
+fn iff_build(kind: &[u8; 4], chunks: &[([u8; 4], Vec<u8>)]) -> Vec<u8> {
+    let mut body = kind.to_vec();
+    for (tag, payload) in chunks {
+        body.extend(iff_chunk(tag, payload));
+    }
+    let mut v = b"FORM".to_vec();
+    v.extend((body.len() as u32).to_be_bytes());
+    v.extend(body);
+    v
+}
+
+/// 对一份现成的 IFF 里叫 `tag` 的块动手：`edit` 收到块的数据，给出新的数据；给 `None` 就是把这个块去掉。
+#[cfg(feature = "retro")]
+fn iff_edit(data: &[u8], tag: &[u8; 4], edit: impl Fn(&[u8]) -> Option<Vec<u8>>) -> Vec<u8> {
+    let (kind, chunks) = iff_parts(data);
+    let chunks: IffChunks = chunks
+        .into_iter()
+        .filter_map(|(t, payload)| {
+            if &t == tag {
+                edit(&payload).map(|new| (t, new))
+            } else {
+                Some((t, payload))
+            }
+        })
+        .collect();
+    iff_build(&kind, &chunks)
+}
+
+/// 20 个字节的 BMHD。
+#[cfg(feature = "retro")]
+fn iff_bmhd(w: u16, h: u16, planes: u8, masking: u8, compression: u8, aspect: (u8, u8)) -> Vec<u8> {
+    let mut v = Vec::new();
+    v.extend(w.to_be_bytes());
+    v.extend(h.to_be_bytes());
+    v.extend([0; 4]);
+    v.extend([planes, masking, compression, 0]);
+    v.extend([0, 0, aspect.0, aspect.1]);
+    v.extend(w.to_be_bytes());
+    v.extend(h.to_be_bytes());
+    v
+}
+
+/// 解不出来时的原话。
+#[cfg(feature = "retro")]
+fn iff_error(data: &[u8]) -> String {
+    match decode(data) {
+        Err(super::Error::Failed(why)) => why,
+        Err(super::Error::Unrecognized) => panic!("该认得这是 IFF，却说认不出"),
+        Ok(_) => panic!("本该解不出来"),
+    }
+}
+
+#[test]
+#[cfg(feature = "retro")]
+fn ilbm_indexed_with_and_without_compression() {
+    // 两份都是 netpbm 的 ppmtoilbm 写的 2 位面调色板图（一份 ByteRun1 压缩，一份原样），netpbm 的 ilbmtoppm 读回来是这张四象限图
+    for (name, data) in [
+        ("quad.iff", fixture!("quad.iff")),
+        ("quad-raw.iff", fixture!("quad-raw.iff")),
+    ] {
+        let d = decode(data).unwrap();
+        assert_eq!(d.format, "IFF ILBM", "{name}");
+        // 10:11 的像素宽高比（netpbm 的默认）不值得说
+        assert!(d.note.is_none(), "{name}");
+        assert_quads(&still(d), OPAQUE, 0);
+    }
+}
+
+#[test]
+#[cfg(feature = "retro")]
+fn ilbm_true_color_in_24_and_32_planes() {
+    // 24 位的是 netpbm 写的；32 位的（后 8 个位面是透明度：绿 128、白 0）是按规范手写的，netpbm 不认 32 个位面，没有第三方的参照
+    assert_quads(&decode_still(fixture!("quad-24bit.iff")), OPAQUE, 0);
+    let b = decode_still(fixture!("quad-32bit.iff"));
+    assert!(!b.opaque);
+    assert_quads(&b, WITH_ALPHA, 1);
+}
+
+#[test]
+#[cfg(feature = "retro")]
+fn ilbm_ham_in_6_and_8_planes() {
+    // 渐变图是 netpbm 写的 HAM（灰度调色板，靠改分量上色），手写的一份按“高 4 位有值”的调色板、四种动作都用上；
+    // 参考图是另外照规范写的 Python 读法解出来的（6 位的分量按 v*255/63 放大，4 位的按 v*17）。
+    // netpbm 的 ilbmtoppm 读这三份，高 4 位（HAM8 是高 6 位）逐像素相同，只是它的放大办法略有出入
+    for (name, data, reference) in [
+        (
+            "gradient-ham6",
+            fixture!("gradient-ham6.iff"),
+            fixture!("gradient-ham6-ref.png"),
+        ),
+        (
+            "gradient-ham8",
+            fixture!("gradient-ham8.iff"),
+            fixture!("gradient-ham8-ref.png"),
+        ),
+        (
+            "ham6-hand",
+            fixture!("ham6-hand.iff"),
+            fixture!("ham6-hand-ref.png"),
+        ),
+    ] {
+        let d = decode(data).unwrap();
+        assert_eq!(d.format, "IFF ILBM", "{name}");
+        let (got, want) = (still(d), decode_still(reference));
+        assert_eq!((got.w, got.h), (16, 8), "{name}");
+        assert!(got.px == want.px, "{name}: 像素与参考不一样");
+    }
+}
+
+#[test]
+#[cfg(feature = "retro")]
+fn ilbm_extra_half_brite_computes_the_second_half_itself() {
+    // 16×4 的图用满 64 个序号，调色板 32 种颜色；参考图是 netpbm 的 ilbmtoppm 读出来的
+    let ehb = fixture!("ehb-all.iff");
+    let want = decode_still(fixture!("ehb-all-ref.png"));
+    let got = decode_still(ehb);
+    assert_eq!((got.w, got.h), (16, 4));
+    assert!(got.px == want.px, "与 ilbmtoppm 的不一样");
+    // 后一半是前一半的一半亮度（左边两行是前 32 种，右边两行是后 32 种）
+    let channel = |p: u32, shift: u32| (p >> shift) & 0xFF;
+    for i in 0..32 {
+        let (first, second) = (got.px[i], got.px[i + 32]);
+        for shift in [0, 8, 16] {
+            assert_eq!(
+                channel(second, shift),
+                channel(first, shift) >> 1,
+                "序号 {i}"
+            );
+        }
+    }
+    // 有的程序把 64 种颜色都存进了 CMAP，后一半不一定是前一半的一半（这个文件就是），还是以前 32 种为准
+    let padded = iff_edit(ehb, b"CMAP", |palette| {
+        let mut v = palette.to_vec();
+        v.extend([0xFF; 32 * 3]);
+        Some(v)
+    });
+    assert!(decode_still(&padded).px == got.px);
+    // 没有 CAMG 的老文件：6 个位面、调色板只有 32 种，只可能是 EHB
+    let old = iff_edit(ehb, b"CAMG", |_| None);
+    assert!(decode_still(&old).px == got.px);
+    // 同样没有 CAMG 但调色板有 64 种，就是一张普通的 64 色图
+    let plain = iff_edit(&padded, b"CAMG", |_| None);
+    assert!(decode_still(&plain).px != got.px);
+}
+
+#[test]
+#[cfg(feature = "retro")]
+fn ilbm_both_kinds_of_transparency() {
+    // 遮罩位面（1 是不透明）与 BMHD 里的透明色序号，都是右下角的白色不要。
+    // netpbm 的 ilbmtoppm -maskfile 写出来的遮罩与这里的透明像素是同一批
+    for data in [fixture!("quad-mask.iff"), fixture!("quad-transparent.iff")] {
+        let b = decode_still(data);
+        assert!(!b.opaque);
+        assert_quads(&b, [RED, BLUE, GREEN, 0], 0);
+    }
+}
+
+#[test]
+#[cfg(feature = "retro")]
+fn ilbm_pbm_from_deluxe_paint_on_the_pc() {
+    // 逐像素一个字节的 PBM，压缩与原样各一份（按规范手写的；netpbm 的 ilbmtoppm 读出来也是这张四象限图）
+    for data in [fixture!("quad-pbm.iff"), fixture!("quad-pbm-raw.iff")] {
+        let d = decode(data).unwrap();
+        assert_eq!(d.format, "IFF PBM");
+        // 5:6 的像素宽高比（DOS 上 320×200 的常见值）不到值得说的程度
+        assert!(d.note.is_none());
+        assert_quads(&still(d), OPAQUE, 0);
+    }
+    // PBM 一行补到偶数个字节：宽 3，每行 3 个像素 + 1 个补位
+    let pbm = |body: &[u8]| {
+        iff_build(
+            b"PBM ",
+            &[
+                (*b"BMHD", iff_bmhd(3, 2, 8, 0, 0, (1, 1))),
+                (*b"CMAP", [0, 0, 0, 255, 0, 0, 0, 255, 0].to_vec()),
+                (*b"BODY", body.to_vec()),
+            ],
+        )
+    };
+    let b = decode_still(&pbm(&[0, 1, 2, 9, 2, 1, 0, 9]));
+    assert_eq!(b.px, [BLACK, RED, GREEN, GREEN, RED, BLACK]);
+    // 补位的字节少了就是被截断
+    assert!(iff_error(&pbm(&[0, 1, 2, 9, 2, 1, 0])).contains("截断"));
+}
+
+#[test]
+#[cfg(feature = "retro")]
+fn ilbm_widens_a_4bit_palette_only_when_all_of_it_is_shifted() {
+    // 早年的程序把 4 位的颜色存成 0xF0（高 4 位有值），整个调色板都是这样才放大成 0xFF
+    assert_quads(&decode_still(fixture!("quad-shifted.iff")), OPAQUE, 0);
+    // 有一个字节的低 4 位不是 0，说明这是 8 位的调色板，原样用
+    let honest = iff_edit(fixture!("quad-shifted.iff"), b"CMAP", |palette| {
+        let mut v = palette.to_vec();
+        v[11] = 0xF1;
+        Some(v)
+    });
+    let b = decode_still(&honest);
+    assert_eq!(b.px[(6 * b.w) + 2], 0xFF00F000);
+    assert_eq!(b.px[(6 * b.w) + 13], 0xFFF0F0F1);
+}
+
+#[test]
+#[cfg(feature = "retro")]
+fn ilbm_width_that_is_not_a_multiple_of_16_and_the_pixel_aspect_note() {
+    // 宽 13 的 3 位面图（每个位面行补到 2 个字节）；参考图是 netpbm 的 ilbmtoppm 读出来的。
+    // 像素宽高比 44:26，信息条要说明按方形像素显示
+    let d = decode(fixture!("odd-width.iff")).unwrap();
+    let note = d.note.clone().expect("宽高比 44:26 该有说明");
+    assert!(note.contains("44:26"), "{note}");
+    let (got, want) = (still(d), decode_still(fixture!("odd-width-ref.png")));
+    assert_eq!((got.w, got.h), (13, 5));
+    assert!(got.px == want.px);
+}
+
+#[test]
+#[cfg(feature = "retro")]
+fn ilbm_anim_shows_its_first_frame_and_says_so() {
+    // ANIM 的第一帧是完整的 ILBM，后面的帧只是与前一帧的差，不去还原
+    let d = decode(fixture!("frames.anim")).unwrap();
+    assert_eq!(d.frames.len(), 1);
+    assert!(d.note.as_deref().is_some_and(|n| n.contains("第一帧")));
+    assert_quads(&still(d), OPAQUE, 0);
+    // 里面没有 ILBM 的 ANIM
+    let empty = iff_build(b"ANIM", &[(*b"ANHD", vec![0; 4])]);
+    assert!(iff_error(&empty).contains("第一帧"));
+}
+
+#[test]
+#[cfg(feature = "retro")]
+fn ilbm_warns_that_per_line_palettes_are_not_applied() {
+    let d = decode(fixture!("quad-pchg.iff")).unwrap();
+    let note = d.note.clone().expect("PCHG 该有说明");
+    assert!(note.contains("PCHG"), "{note}");
+    assert_quads(&still(d), OPAQUE, 0);
+}
+
+#[test]
+#[cfg(feature = "retro")]
+fn ilbm_survives_the_oddities_real_files_have() {
+    let quad = fixture!("quad.iff");
+    let want = decode_still(quad).px;
+    // 块的长度是奇数、后面补了字节；FORM 的长度比文件小（后面还跟着别的）；文件后面拖着没用的字节
+    let mut odd = iff_parts(quad).1;
+    odd.insert(1, (*b"NAME", b"abc".to_vec()));
+    let mut data = iff_build(b"ILBM", &odd);
+    data[4..8].copy_from_slice(&40u32.to_be_bytes());
+    data.extend([0xAB; 7]);
+    assert!(decode_still(&data).px == want);
+    // BODY 比要用的长（后面多了几个字节）
+    let longer = iff_edit(quad, b"BODY", |body| {
+        let mut v = body.to_vec();
+        v.extend([1, 2, 3]);
+        Some(v)
+    });
+    assert!(decode_still(&longer).px == want);
+    // BODY 在 CMAP 之前也行
+    let (kind, mut chunks) = iff_parts(quad);
+    chunks.reverse();
+    assert!(decode_still(&iff_build(&kind, &chunks)).px == want);
+    // 没有调色板：按序号给一把灰度（0、85、170、255）
+    let gray = iff_edit(fixture!("quad-raw.iff"), b"CMAP", |_| None);
+    let b = decode_still(&gray);
+    assert_eq!(
+        [b.px[0], b.px[15], b.px[6 * b.w], b.px[6 * b.w + 13]],
+        [0xFF000000, 0xFF555555, 0xFFAAAAAA, 0xFFFFFFFF]
+    );
+    // 序号比调色板里的颜色数大：画成黑色
+    let short = iff_edit(fixture!("quad-raw.iff"), b"CMAP", |palette| {
+        Some(palette[..6].to_vec())
+    });
+    let b = decode_still(&short);
+    assert_eq!(
+        [b.px[0], b.px[15], b.px[6 * b.w], b.px[6 * b.w + 13]],
+        [RED, BLUE, BLACK, BLACK]
+    );
+}
+
+#[test]
+#[cfg(feature = "retro")]
+fn ilbm_byte_run_may_run_across_the_end_of_a_row() {
+    // 规范说游程不跨位面行，个别程序写出来的文件会跨：1 个位面、宽 8（一行 2 个字节）、2 行，
+    // 一个游程把 4 个字节都填成 0xFF，两行全是 1
+    let file = |compression: u8, body: &[u8]| {
+        iff_build(
+            b"ILBM",
+            &[
+                (*b"BMHD", iff_bmhd(8, 2, 1, 0, compression, (1, 1))),
+                (*b"CMAP", vec![0, 0, 0, 255, 255, 255]),
+                (*b"BODY", body.to_vec()),
+            ],
+        )
+    };
+    let b = decode_still(&file(1, &[0xFD, 0xFF]));
+    assert!(b.px.iter().all(|&p| p == WHITE));
+    // 控制字节 -128 什么也不做；字节不够就是被截断
+    let b = decode_still(&file(1, &[0x80, 0xFD, 0xFF, 0x80]));
+    assert!(b.px.iter().all(|&p| p == WHITE));
+    assert!(iff_error(&file(1, &[0xFE, 0xFF])).contains("截断"));
+    assert!(iff_error(&file(0, &[0xFF, 0xFF, 0xFF])).contains("截断"));
+}
+
+#[test]
+#[cfg(feature = "retro")]
+fn ilbm_refuses_what_it_cannot_show() {
+    let quad = fixture!("quad.iff");
+    let (kind, chunks) = iff_parts(quad);
+    // ACBM 认得，说明为什么打不开；别的 IFF（声音之类）不是图
+    assert!(iff_error(&iff_build(b"ACBM", &chunks)).contains("ACBM"));
+    assert!(matches!(
+        decode(&iff_build(b"8SVX", &chunks)),
+        Err(super::Error::Unrecognized)
+    ));
+    // 直接色、不认的压缩与遮罩方式、位面数
+    let mut dcol = chunks.clone();
+    dcol.push((*b"DCOL", vec![0; 4]));
+    assert!(iff_error(&iff_build(&kind, &dcol)).contains("DCOL"));
+    let with_bmhd = |edit: &dyn Fn(&mut Vec<u8>)| {
+        iff_edit(quad, b"BMHD", |bmhd| {
+            let mut v = bmhd.to_vec();
+            edit(&mut v);
+            Some(v)
+        })
+    };
+    assert!(iff_error(&with_bmhd(&|v| v[10] = 2)).contains("压缩方式 2"));
+    assert!(iff_error(&with_bmhd(&|v| v[9] = 4)).contains("遮罩方式 4"));
+    assert!(iff_error(&with_bmhd(&|v| v[8] = 12)).contains("12 个位面"));
+    assert!(iff_error(&with_bmhd(&|v| v[8] = 0)).contains("只有调色板"));
+    // 零宽、巨大的尺寸（不能照着它先去占内存，也不能 panic）
+    assert!(decode(&with_bmhd(&|v| v[0..2].fill(0))).is_err());
+    assert!(decode(&with_bmhd(&|v| v[0..4].fill(0xFF))).is_err());
+    // 20000×13000 没超过像素数的上限，可是几十个字节的数据撑不起它：不会先去占内存
+    // （内存紧张的机器上会在更前面就被挡下，所以只看有没有报错）
+    assert!(decode(&with_bmhd(
+        &|v| v[0..4].copy_from_slice(&[0x4E, 0x20, 0x32, 0xC8])
+    ))
+    .is_err());
+    // PBM 每像素只能是 8 位
+    let pbm = iff_edit(fixture!("quad-pbm.iff"), b"BMHD", |bmhd| {
+        let mut v = bmhd.to_vec();
+        v[8] = 4;
+        Some(v)
+    });
+    assert!(iff_error(&pbm).contains("PBM"));
+    // 缺块
+    assert!(iff_error(&iff_edit(quad, b"BMHD", |_| None)).contains("BMHD"));
+    assert!(iff_error(&iff_edit(quad, b"BODY", |_| None)).contains("BODY"));
+    assert!(iff_error(&iff_edit(quad, b"BMHD", |b| Some(b[..19].to_vec()))).contains("BMHD"));
+    // 被截断：BODY 的数据不够、整份只剩一个头
+    let cut = &quad[..quad.len() - 3];
+    assert!(iff_error(cut).contains("截断"));
+    assert!(decode(&quad[..20]).is_err());
+    assert!(decode(&quad[..12]).is_err());
+}
+
 // ---------- SVG ----------
 
 /// 矢量图按长边 2048 渲染：这张 16x8 的图放大 128 倍。

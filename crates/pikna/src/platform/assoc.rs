@@ -338,6 +338,14 @@ pub const FAMILIES: &[Family] = &[
         exts: &["xwd"],
         mimes: &["image/x-xwindowdump", "image/x-xwd"],
     },
+    // Amiga 的 IFF（ILBM 与 PBM 两种图）：shared-mime-info 里的正式名字是 image/x-ilbm（别名 image/x-iff），
+    // 按内容里的 ILBM 或 PBM 认；.iff 也是 IFF 音频等别的 IFF 文件的扩展名，登记成默认程序时系统会先看内容
+    Family {
+        id: "ilbm",
+        label: "Amiga IFF 图像",
+        exts: &["iff", "lbm", "ilbm"],
+        mimes: &["image/x-ilbm", "image/x-iff"],
+    },
     Family {
         id: "svg",
         label: "SVG 矢量图",
