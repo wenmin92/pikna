@@ -323,6 +323,19 @@ if [ -f "$fixtures/pages3.pdf" ] && [ -f "$fixtures/pages3.tif" ]; then
     bash -c "! '$BIN' convert '$fixtures/pages3.pdf' -o '$pages/gone/' --page 2,9 && [ -f '$pages/gone/pages3-2.png' ] && [ ! -e '$pages/gone/pages3-9.png' ]"
   expect "without --page only the first page is written, under the plain name" \
     bash -c "'$BIN' convert '$fixtures/pages3.pdf' -o '$pages/first/' && [ \"\$(ls '$pages/first')\" = 'pages3.png' ]"
+  # A DCX (several PCX pages in one file: 16x8 palette, 7x5 true colour, 24x10 one-bit) is read page by page too.
+  # Each page is compared with the picture Pillow's PCX decoder made of it, both written out by this program
+  if [ -f "$fixtures/pages3.dcx" ]; then
+    expect "every page of a DCX is read with --page all" "$BIN" convert "$fixtures/pages3.dcx" -o "$pages/dcx/" -f png --page all
+    expect "the DCX pages are written as numbered files" \
+      bash -c "[ \"\$(ls '$pages/dcx' | tr '\n' ' ')\" = 'pages3-1.png pages3-2.png pages3-3.png ' ]"
+    for n in 1 2 3; do
+      expect "page $n of the DCX is the picture Pillow decoded from it" \
+        bash -c "'$BIN' convert '$fixtures/pages3-dcx-$n.png' -o '$pages/ref-$n.png' && cmp -s '$pages/ref-$n.png' '$pages/dcx/pages3-$n.png'"
+    done
+  else
+    echo "skip  DCX page checks (no fixture at $fixtures/pages3.dcx)"
+  fi
 else
   echo "skip  page checks (no fixtures at $fixtures/pages3.pdf, pages3.tif)"
 fi

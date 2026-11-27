@@ -287,6 +287,13 @@ pub const FAMILIES: &[Family] = &[
         exts: &["pcx"],
         mimes: &["image/vnd.zbrush.pcx", "image/x-pcx"],
     },
+    // DCX（多页的 PCX，传真软件用的）：shared-mime-info 里没有登记，名字也是照惯例起的
+    Family {
+        id: "dcx",
+        label: "DCX 图像",
+        exts: &["dcx"],
+        mimes: &["image/x-dcx"],
+    },
     Family {
         id: "sgi",
         label: "SGI 图像",

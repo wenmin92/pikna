@@ -75,7 +75,7 @@ pikna config set，或者直接用文本编辑器改。设置的名字：
       --overwrite       允许覆盖已有的输出文件
       --skip-existing   输出已存在的就不转了（中断后可以接着转）
       --strip           不带 EXIF、色彩配置文件与 PNG 的作者、标题等文字（默认会带上，输出格式装得下的话）
-      --page <页码>     转 PDF、AI、多页 TIFF 的哪几页（从 1 数起）：3 | 2-5 | 4- | all | 1,3,5-8，默认只转第一页；
+      --page <页码>     转 PDF、AI、多页 TIFF 与 DCX 的哪几页（从 1 数起）：3 | 2-5 | 4- | all | 1,3,5-8，默认只转第一页；
                         转几页就写几个文件，名字是“文档名-页码”（页码补零，如 book-08.png）；
                         范围超出文档就取到最后一页，点名的页文档里没有则那一页算失败
   -j, --jobs <个数>     同时转几张，默认按处理器核数（最多 8）
@@ -155,7 +155,7 @@ pub struct Job {
     pub png_level: PngLevel,
     pub steps: Vec<Step>,
     pub conflict: Conflict,
-    /// 文档（PDF、AI、多页 TIFF）转哪几页；默认只转第一页。
+    /// 文档（PDF、AI、多页 TIFF、DCX）转哪几页；默认只转第一页。
     pub pages: Pages,
     /// 不把原图的 EXIF、色彩配置文件与 PNG 的别的文字块带进输出。
     pub strip: bool,

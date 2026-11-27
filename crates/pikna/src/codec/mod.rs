@@ -186,7 +186,12 @@ impl Error {
     /// 给人看的原因：解码失败是原话，没认出格式是统一的一句。
     /// 套着别的解码器的格式（ICNS 里的 PNG、ANI 里的图标）拿它把内层的话转述出来；
     /// 按页取文档（PDF、TIFF）时，失败的原因也是这样交给调用方的。
-    #[cfg(any(feature = "legacy", feature = "pdf", feature = "tiff"))]
+    #[cfg(any(
+        feature = "legacy",
+        feature = "pdf",
+        feature = "tiff",
+        feature = "retro"
+    ))]
     pub(crate) fn reason(&self) -> &str {
         match self {
             Error::Failed(text) => text,
@@ -339,9 +344,9 @@ const LEGACY_EXTS: &[&str] = &[
     "pnm", "pam", "qoi",
 ];
 
-/// 老式位图（见 [`retro`]）：PCX、SGI（含 .rgb / .bw）、Sun Raster、XBM、XPM、WBMP。
+/// 老式位图（见 [`retro`]）：PCX 与多页的 DCX、SGI（含 .rgb / .bw）、Sun Raster、XBM、XPM、WBMP。
 const RETRO_EXTS: &[&str] = &[
-    "pcx", "sgi", "bw", "rgb", "rgba", "ras", "sun", "xbm", "xpm", "wbmp",
+    "pcx", "dcx", "sgi", "bw", "rgb", "rgba", "ras", "sun", "xbm", "xpm", "wbmp",
 ];
 
 /// 设计软件的工程文件（见 [`project`]）：OpenRaster、Krita、Procreate、Sketch、Adobe XD、Figma、CorelDRAW、
@@ -909,7 +914,7 @@ fn load_bytes_as_is(data: &[u8], name: &str) -> Result<Decoded, String> {
     }
 }
 
-/// 读取并解码文档（PDF、AI、多页 TIFF）的第 `page` 页（从 0 数起）。PDF 与 AI 一次只渲一页，翻页就是再要另一页；
+/// 读取并解码文档（PDF、AI、多页 TIFF、DCX）的第 `page` 页（从 0 数起）。PDF、AI 与 DCX 一次只解一页，翻页就是再要另一页；
 /// 多页 TIFF 平时是一次载入各页的（见 [`load`]），这里只解要的那一页，画布是那一页自己的大小。
 /// 别的格式没有页可翻，当作错误。
 pub fn load_page(path: &Path, page: usize) -> Result<Decoded, String> {
@@ -922,12 +927,12 @@ pub fn load_bytes_page(data: &[u8], name: &str, page: usize) -> Result<Decoded, 
     decode_page(data, name_ext(name).as_deref(), page)
 }
 
-/// 这个扩展名的文件可能分页：只有 PDF、AI 与 TIFF 有“页”，别的格式（一张图、一段动画）不必去数。
+/// 这个扩展名的文件可能分页：只有 PDF、AI、TIFF 与 DCX 有“页”，别的格式（一张图、一段动画）不必去数。
 pub fn is_paged_ext(ext: &str) -> bool {
-    matches!(ext, "pdf" | "ai" | "tif" | "tiff")
+    matches!(ext, "pdf" | "ai" | "tif" | "tiff" | "dcx")
 }
 
-/// 文件一共几页：PDF、AI 与多页 TIFF 有页，别的格式算 1 页（不读文件）。
+/// 文件一共几页：PDF、AI、多页 TIFF 与 DCX 有页，别的格式算 1 页（不读文件）。
 /// 数不出来（文件坏了、设了打开密码的 PDF……）是 `Err`，附原因。
 pub fn page_count(path: &Path) -> Result<usize, String> {
     let ext = path_ext(path);
@@ -961,6 +966,10 @@ fn count_pages(data: &[u8], ext: Option<&str>) -> Result<usize, String> {
         Some(Kind::Pdf) => pdf::page_count(data),
         #[cfg(feature = "tiff")]
         Some(Kind::Tiff) => tiff::page_count(data).map_err(|e| e.reason().to_owned()),
+        #[cfg(feature = "retro")]
+        Some(Kind::Retro(retro::Format::Dcx)) => {
+            retro::page_count(data).map_err(|e| e.reason().to_owned())
+        }
         _ => Ok(1),
     }
 }
@@ -973,6 +982,10 @@ fn decode_page(data: &[u8], ext: Option<&str>, page: usize) -> Result<Decoded, S
         Some(Kind::Tiff) => tiff::decode_page(data, page)
             .map(into_srgb)
             .map_err(|e| e.reason().to_owned()),
+        #[cfg(feature = "retro")]
+        Some(Kind::Retro(retro::Format::Dcx)) => {
+            retro::decode_page(data, page).map_err(|e| e.reason().to_owned())
+        }
         _ => {
             let _ = page;
             Err("这个文件不是分页的文档".into())

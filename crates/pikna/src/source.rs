@@ -206,7 +206,7 @@ impl Source {
         }
     }
 
-    /// 文档一共几页：PDF、AI 与多页 TIFF 有页，别的图像算 1 页（不读文件）。
+    /// 文档一共几页：PDF、AI、多页 TIFF 与 DCX 有页，别的图像算 1 页（不读文件）。
     /// 页与文档数的是同一个数；数不出来（文件坏了、设了打开密码的 PDF……）是 `Err`，附原因。
     pub fn page_count(&self) -> Result<usize, String> {
         let doc = self.document();

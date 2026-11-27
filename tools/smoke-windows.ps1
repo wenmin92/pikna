@@ -343,6 +343,21 @@ try {
     Check ($pt.Code -eq 0) "convert --page 2- reads the later pages of a multi-page TIFF (exit $($pt.Code))"
     $made = Get-PageFiles "$pageDir\tif"
     Check ($made -eq 'pages3-2.png,pages3-3.png') "the TIFF pages are written as numbered files (got $made)"
+    # A DCX is several PCX pages in one file (16x8 palette, 7x5 true colour, 24x10 one-bit): read page by page, each at
+    # its own size, and each next to the picture Pillow's PCX decoder made of that page
+    $px = Invoke-Pikna @('convert', (Join-Path $fixtures 'pages3.dcx'), '-o', "$pageDir\dcx\", '-f', 'png', '--page', 'all')
+    Check ($px.Code -eq 0) "convert --page all reads every page of a DCX (exit $($px.Code))"
+    $made = Get-PageFiles "$pageDir\dcx"
+    Check ($made -eq 'pages3-1.png,pages3-2.png,pages3-3.png') "the DCX pages are written as numbered files (got $made)"
+    if ($made -eq 'pages3-1.png,pages3-2.png,pages3-3.png') {
+        $sizes = (1, 2, 3 | ForEach-Object { Get-PngSize "$pageDir\dcx\pages3-$_.png" }) -join ','
+        Check ($sizes -eq '16x8,7x5,24x10') "every DCX page came out at its own size (got $sizes)"
+        $worst = 0
+        foreach ($n in 1, 2, 3) {
+            $worst = [Math]::Max($worst, (Get-WorstDifference "$pageDir\dcx\pages3-$n.png" (Join-Path $fixtures "pages3-dcx-$n.png")))
+        }
+        Check ($worst -eq 0) "the DCX pages match what Pillow decoded from them (worst difference $worst)"
+    }
     $pm = Invoke-Pikna @('convert', (Join-Path $fixtures 'pages3.pdf'), '-o', "$pageDir\gone\", '--page', '2,9')
     $made = Get-PageFiles "$pageDir\gone"
     Check ($pm.Code -ne 0 -and (($pm.Out + $pm.Err) -match '9') -and $made -eq 'pages3-2.png') "a page the document does not have fails with a reason, the others are still written (exit $($pm.Code), got $made)"

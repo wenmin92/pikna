@@ -1,9 +1,11 @@
-//! 老式位图格式：PCX、SGI、Sun Raster、XBM、XPM、WBMP。
+//! 老式位图格式：PCX、DCX、SGI、Sun Raster、XBM、XPM、WBMP。
 //!
 //! 都是自写的解码，没有额外依赖。这些格式今天已经很少见，各自只做常见的变体：
-//! PCX 的 1/2/4/8 位、多色面与 256 色调色板；SGI 的 8/16 位、原始与 RLE 存储；
+//! PCX 的 1/2/4/8 位、多色面与 256 色调色板；DCX（多页的 PCX，见 [`dcx`]）；SGI 的 8/16 位、原始与 RLE 存储；
 //! Sun Raster 的 1/8/24/32 位（含调色板与 RLE）；XBM；XPM（只认 XPM3，颜色名只认常见的几个）；
 //! WBMP 的 0 型（黑白）。
+
+mod dcx;
 
 use std::collections::HashMap;
 use std::fmt::Display;
@@ -12,10 +14,14 @@ use pikna_raster::Bitmap;
 
 use super::{check_size, Decoded, Error};
 
+pub use dcx::{decode_page, page_count};
+
 /// 认得的老式格式。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Format {
     Pcx,
+    /// 多页的 PCX：[`decode`] 只交出第一页，别的页用 [`decode_page`] 要。
+    Dcx,
     Sgi,
     Sun,
     Xbm,
@@ -31,6 +37,7 @@ pub fn sniff(data: &[u8], ext: Option<&str>) -> Option<Format> {
         // 魔数 474，存储方式 0/1，每样本字节数 1/2
         [0x01, 0xDA, 0 | 1, 1 | 2, ..] => Some(Format::Sgi),
         [0x59, 0xA6, 0x6A, 0x95, ..] => Some(Format::Sun),
+        _ if data.starts_with(&dcx::MAGIC) => Some(Format::Dcx),
         [0, 0, ..] if ext == Some("wbmp") => Some(Format::Wbmp),
         _ if data.starts_with(b"/* XPM */") => Some(Format::Xpm),
         // 常见写法：开头是 #define，或先有一段 /* 注释 */
@@ -44,6 +51,7 @@ pub fn sniff(data: &[u8], ext: Option<&str>) -> Option<Format> {
 pub fn decode(data: &[u8], format: Format) -> Result<Decoded, Error> {
     match format {
         Format::Pcx => pcx(data),
+        Format::Dcx => dcx::decode_page(data, 0),
         Format::Sgi => sgi(data),
         Format::Sun => sun(data),
         Format::Xbm => xbm(data),
@@ -130,8 +138,14 @@ fn pcx(data: &[u8]) -> Result<Decoded, Error> {
         .flatten()
         .filter(|&at| at >= 128 && data[at] == 0x0C)
         .map(|at| &data[at + 1..]);
-    // 单色图的调色板常常没填：0 当黑、1 当白
-    let unset = bpp == 1 && planes == 1 && head[16..22] == [0; 6];
+    // 单色图（1 位 1 个色面）的调色板常常没填（Pillow 写全 0），或填的是垃圾（Photoshop 写两个差一点的暗灰）：
+    // 两个颜色几乎分不出来，就当没有，按约定 0 黑 1 白；分得出来才照它画（有的软件写成 [白, 黑]，1 是黑墨水）
+    let contrast: u16 = head[16..19]
+        .iter()
+        .zip(&head[19..22])
+        .map(|(a, b)| u16::from(a.abs_diff(*b)))
+        .sum();
+    let unset = bpp == 1 && planes == 1 && contrast < 96;
     let value = |line: &[u8], plane: usize, x: usize| {
         let bit = x * bpp;
         usize::from(line[plane * bpl + bit / 8] >> (8 - bpp - bit % 8)) & ((1 << bpp) - 1)
@@ -737,6 +751,35 @@ mod tests {
         m.extend([0b0100_0000, 0]);
         assert_eq!(
             pixels(&pcx(&m).unwrap()),
+            [rgb(0, 0, 0), rgb(255, 255, 255)]
+        );
+    }
+
+    #[test]
+    fn pcx_monochrome_palette_is_used_only_when_it_tells_the_colors_apart() {
+        let mono = |palette: &[u8]| {
+            let mut f = pcx_head(2, 1, 1, 1, 2, palette);
+            f.extend([0b0100_0000, 0]); // 第一个像素 0，第二个 1
+            pixels(&pcx(&f).unwrap())
+        };
+        // 照常的 [黑, 白]
+        assert_eq!(
+            mono(&[0, 0, 0, 255, 255, 255]),
+            [rgb(0, 0, 0), rgb(255, 255, 255)]
+        );
+        // [白, 黑]：1 是黑墨水，照调色板画（有的软件这样写，ImageMagick 早先的版本也是）
+        assert_eq!(
+            mono(&[255, 255, 255, 0, 0, 0]),
+            [rgb(255, 255, 255), rgb(0, 0, 0)]
+        );
+        // 别的两种颜色也照画
+        assert_eq!(
+            mono(&[10, 20, 30, 200, 190, 180]),
+            [rgb(10, 20, 30), rgb(200, 190, 180)]
+        );
+        // 填的是垃圾：Photoshop 写的两个只差 1 的暗灰，两种颜色分不出来，当没填，0 黑 1 白
+        assert_eq!(
+            mono(&[15, 15, 15, 14, 14, 14]),
             [rgb(0, 0, 0), rgb(255, 255, 255)]
         );
     }

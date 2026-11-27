@@ -36,7 +36,8 @@
 *.astc binary
 *.pkm binary
 *.bmp binary
-# MPO（几张 JPEG 首尾相接）、DPX 与 Cineon 的样本：二进制，头里记着字节偏移
+# MPO（几张 JPEG 首尾相接）、DPX 与 Cineon 的样本：二进制，头里记着字节偏移；DCX 的页偏移表同理
 *.mpo binary
 *.dpx binary
 *.cin binary
+*.dcx binary

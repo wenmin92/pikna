@@ -747,6 +747,43 @@ fn pcx_in_every_layout() {
 
 #[test]
 #[cfg(feature = "retro")]
+fn dcx_pages_one_at_a_time() {
+    // pages3.dcx 的三页是三份 PCX：16×8 的 32 色调色板图与 7×5 的真彩色（ImageMagick 写），24×10 的单色（Pillow 写），
+    // 页偏移表按 DCX 的布局拼；每页另有 Pillow 的 PCX 解码器解出来的参考 PNG（前两页 ImageMagick 读出来也一样）
+    let dcx = fixture!("pages3.dcx");
+    let pages = [
+        (fixture!("pages3-dcx-1.png"), (16, 8)),
+        (fixture!("pages3-dcx-2.png"), (7, 5)),
+        (fixture!("pages3-dcx-3.png"), (24, 10)),
+    ];
+    assert_eq!(super::page_count_bytes(dcx, "x.dcx"), Ok(3));
+    for (n, (reference, size)) in pages.into_iter().enumerate() {
+        let page = super::load_bytes_page(dcx, "x.dcx", n).unwrap();
+        assert_eq!(page.format, "DCX");
+        assert_eq!(page.doc.map(|d| (d.index, d.count)), Some((n, 3)));
+        let (got, want) = (still(page), decode_still(reference));
+        assert_eq!((got.w, got.h), size, "第 {} 页的尺寸", n + 1);
+        assert_eq!((want.w, want.h), size);
+        assert!(got.px == want.px, "第 {} 页的像素与参考不一样", n + 1);
+    }
+    // 整份文件打开看到的是第一页，并知道一共有几页
+    let first = decode(dcx).unwrap();
+    assert!(first.paged);
+    assert_eq!(first.doc.map(|d| (d.index, d.count)), Some((0, 3)));
+    assert_eq!(first.frames.len(), 1);
+    // 页码越界说清一共几页；叫 DCX 的 PCX 不是文档，只有一页
+    let why = super::load_bytes_page(dcx, "x.dcx", 3).err().unwrap();
+    assert_eq!(why, "只有 3 页，没有第 4 页");
+    assert_eq!(
+        super::page_count_bytes(fixture!("quad.pcx"), "x.dcx"),
+        Ok(1)
+    );
+    // 页数按文件头认，扩展名不是 DCX 的不去数
+    assert_eq!(super::page_count_bytes(dcx, "x.png"), Ok(1));
+}
+
+#[test]
+#[cfg(feature = "retro")]
 fn sgi_verbatim_and_run_length() {
     // quad.sgi 与 quad-a-im.sgi 是 ImageMagick 写的（RLE），quad-raw.sgi 与 quad-a.sgi 是 Pillow 写的
     for data in [fixture!("quad.sgi"), fixture!("quad-raw.sgi")] {

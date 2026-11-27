@@ -25,7 +25,7 @@ psd = []
 hdr = []
 # DDS（游戏贴图）：BC1–BC5、整数与浮点像素（自写，无额外依赖）
 dds = []
-# 老式位图：PCX / SGI / Sun Raster / XBM / XPM / WBMP（自写，无额外依赖）
+# 老式位图：PCX / DCX / SGI / Sun Raster / XBM / XPM / WBMP（自写，无额外依赖）
 retro = []
 # 相机原片：取内嵌的 JPEG 预览（无额外依赖）
 raw = []

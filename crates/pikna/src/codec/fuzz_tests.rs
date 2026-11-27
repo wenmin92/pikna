@@ -437,6 +437,17 @@ fn exercise(data: &[u8], ext: Option<&str>) -> Result<(), String> {
     if let Ok(decoded) = super::raw::decode_bytes(data) {
         sane(&decoded)?;
     }
+    // 多页的 DCX 还要数页、逐页解：页偏移表是文件里最不可信的部分（页的位置、重叠、顺序都可能是坏的）
+    #[cfg(feature = "retro")]
+    if ext == Some("dcx") {
+        if let Ok(count) = super::retro::page_count(data) {
+            for page in [0, count / 2, count.saturating_sub(1), count] {
+                if let Ok(decoded) = super::retro::decode_page(data, page) {
+                    sane(&decoded)?;
+                }
+            }
+        }
+    }
     Ok(())
 }
 
