@@ -465,3 +465,7 @@ if ($failures.Count -gt 0) {
 }
 Write-Output ''
 Write-Output 'all smoke checks passed.'
+# Say "success" explicitly. GitHub Actions' pwsh wrapper ends every step with `exit $LASTEXITCODE`, and
+# $LASTEXITCODE keeps the code of the last native command run directly above (1m runs commands that are
+# supposed to fail), which would turn a passing run into a failed step.
+exit 0

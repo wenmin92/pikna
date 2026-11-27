@@ -273,32 +273,57 @@ else
 fi
 
 # 4. the window (only where there is an X server to try it on)
-if command -v Xvfb >/dev/null 2>&1 && command -v xdotool >/dev/null 2>&1 && command -v xprop >/dev/null 2>&1; then
-  display=":97"
-  Xvfb "$display" -screen 0 1280x800x24 >/dev/null 2>&1 &
-  xvfb_pid=$!
-  export DISPLAY=$display
-  unset WAYLAND_DISPLAY
-  for _ in $(seq 1 50); do xprop -root >/dev/null 2>&1 && break; sleep 0.1; done
 
-  # a 1x1 PNG
-  base64 -d >"$tmp/dot.png" <<<'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
-  "$BIN" "$tmp/dot.png" >"$tmp/app.log" 2>&1 &
-  app_pid=$!
-  wid=""
-  for _ in $(seq 1 100); do
-    wid=$(xdotool search --onlyvisible --pid "$app_pid" 2>/dev/null | head -n 1 || true)
-    [ -n "$wid" ] && break
-    sleep 0.1
+# Starts an Xvfb on a display number nobody else is using and exports DISPLAY for it. A fixed number is a trap:
+# two runs of this script on one machine (two runners, or a run that was cut off) fight over it, and a window that
+# tries to open on a server the other run has just shut down fails for no reason of its own. Xvfb exits at once when
+# the number is taken, so a server of our own that is still alive and answering is the proof that the number is ours.
+# (-displayfd would pick the number by itself, but it gives up where /tmp/.X11-unix cannot be written, e.g. WSL.)
+start_xvfb() {
+  local n
+  for n in $(seq 97 130); do
+    Xvfb ":$n" -screen 0 1280x800x24 >/dev/null 2>&1 &
+    xvfb_pid=$!
+    for _ in $(seq 1 50); do
+      kill -0 "$xvfb_pid" 2>/dev/null || break
+      DISPLAY=":$n" xprop -root >/dev/null 2>&1 && break
+      sleep 0.1
+    done
+    if kill -0 "$xvfb_pid" 2>/dev/null && DISPLAY=":$n" xprop -root >/dev/null 2>&1; then
+      export DISPLAY=":$n"
+      return 0
+    fi
+    kill "$xvfb_pid" 2>/dev/null || true
+    wait "$xvfb_pid" 2>/dev/null || true
+    xvfb_pid=""
   done
-  if [ -n "$wid" ]; then
-    ok "the window opens"
-    expect "window class is pikna" bash -c "xprop -id $wid WM_CLASS | grep -q '\"pikna\", \"pikna\"'"
-    # xprop cuts long properties short unless told otherwise
-    expect "window has a 256x256 icon" bash -c "xprop -len 4000000 -id $wid _NET_WM_ICON | grep -q '256 x 256'"
+  return 1
+}
+
+if command -v Xvfb >/dev/null 2>&1 && command -v xdotool >/dev/null 2>&1 && command -v xprop >/dev/null 2>&1; then
+  unset WAYLAND_DISPLAY
+  if start_xvfb; then
+    # a 1x1 PNG
+    base64 -d >"$tmp/dot.png" <<<'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+    "$BIN" "$tmp/dot.png" >"$tmp/app.log" 2>&1 &
+    app_pid=$!
+    wid=""
+    for _ in $(seq 1 100); do
+      wid=$(xdotool search --onlyvisible --pid "$app_pid" 2>/dev/null | head -n 1 || true)
+      [ -n "$wid" ] && break
+      sleep 0.1
+    done
+    if [ -n "$wid" ]; then
+      ok "the window opens"
+      expect "window class is pikna" bash -c "xprop -id $wid WM_CLASS | grep -q '\"pikna\", \"pikna\"'"
+      # xprop cuts long properties short unless told otherwise
+      expect "window has a 256x256 icon" bash -c "xprop -len 4000000 -id $wid _NET_WM_ICON | grep -q '256 x 256'"
+    else
+      bad "the window opens"
+      cat "$tmp/app.log" || true
+    fi
   else
-    bad "the window opens"
-    cat "$tmp/app.log" || true
+    bad "Xvfb starts on a free display number"
   fi
 else
   echo "skip  window checks (need Xvfb, xdotool and xprop)"
