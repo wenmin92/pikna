@@ -1,0 +1,37 @@
+The twenty-four sample_*.vtf files are copied unchanged, under the same names, from the test suite of srctools
+(https://github.com/TeamSpen210/srctools, tests/test_vtf/): one sample texture for each pixel format (the sample
+sample_rgba888.vtf, which has no reference image there, is left out). The sample_*.png files next to them are the
+reference images from the same test suite (stored there as "test_load_python_<format>.png"), re-saved as
+RGBA PNG with Pillow, pixel for pixel the same. For the three bump-map formats the fourth channel is not opacity,
+so sample_uv88.png, sample_uvlx8888.png and sample_uvwq8888.png were re-saved as opaque RGB.
+
+The other .vtf files (anim3, cube6, cube7, cube6-anim2, v73-dxt5, v74-bgr888, v75-dxt1, wide, tiny-2x2) were
+written with srctools 2.7.0 from synthetic data (four coloured quadrants, a different colour set for every frame
+and cube face, so that a reader that picks the wrong picture shows the wrong colours); they contain nothing
+third-party. The .png files next to them are what srctools reads back from them (first frame, first face).
+
+srctools' licence follows verbatim.
+
+-----
+
+MIT License
+
+Copyright (c) 2021 Spencer Brown
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

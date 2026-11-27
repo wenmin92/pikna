@@ -336,6 +336,23 @@ fn gimp_files() -> Vec<Sample> {
     })
 }
 
+/// GIMP 自带的笔刷与图案（`tests/fixtures/gimp-data/`，同样在子目录里）。
+#[cfg(feature = "xcf")]
+fn gimp_data_files() -> Vec<Sample> {
+    fuzz::files_in(&manifest("tests/fixtures/gimp-data"), |name| {
+        name.ends_with(".gbr") || name.ends_with(".pat")
+    })
+}
+
+/// Valve 的 VTF：srctools 自带的每种像素格式一份的样本，加上它写出来的多帧、立方体贴图与各版本资源表的合成文件
+/// （`tests/fixtures/vtf/`，在子目录里）。
+#[cfg(feature = "dds")]
+fn vtf_files() -> Vec<Sample> {
+    fuzz::files_in(&manifest("tests/fixtures/vtf"), |name| {
+        name.ends_with(".vtf")
+    })
+}
+
 /// Aseprite 做的样本（`tests/fixtures/aseprite/`，取自 asefile 的测试数据，同样在子目录里）。
 #[cfg(feature = "aseprite")]
 fn ase_files() -> Vec<Sample> {
@@ -463,6 +480,10 @@ fn bundled_samples_survive_mutation() {
     assert!(samples.len() >= 30, "样本少得不对劲：{}", samples.len());
     #[cfg(feature = "xcf")]
     samples.extend(gimp_files());
+    #[cfg(feature = "xcf")]
+    samples.extend(gimp_data_files());
+    #[cfg(feature = "dds")]
+    samples.extend(vtf_files());
     #[cfg(feature = "aseprite")]
     samples.extend(ase_files());
     #[cfg(feature = "blend")]
@@ -1163,6 +1184,121 @@ fn xcf_survives_dictionary_mutation() {
     samples.extend(gimp_files());
     assert!(samples.len() >= 25, "XCF 样本太少：{}", samples.len());
     fuzz::campaign_with_words(&samples, 1, XCF_WORDS, &check);
+}
+
+/// GIMP 笔刷与图案的词汇（数都是大端的）：两个魔数、版本、每像素字节数（含 CinePaint 的 18）、
+/// 头长度与尺寸里的边界值。
+#[cfg(feature = "xcf")]
+const GIMP_DATA_WORDS: &[&[u8]] = &[
+    b"GIMP",
+    b"GPAT",
+    // 版本 1、2、3 与 0
+    b"\0\0\0\x01",
+    b"\0\0\0\x02",
+    b"\0\0\0\x03",
+    b"\0\0\0\0",
+    // 每像素字节数：2、3、4、18（半精度浮点）、5
+    b"\0\0\0\x03",
+    b"\0\0\0\x04",
+    b"\0\0\0\x12",
+    b"\0\0\0\x05",
+    // 头长度：20、24、28、32 附近，以及很大的与负的
+    b"\0\0\0\x14",
+    b"\0\0\0\x18",
+    b"\0\0\0\x1C",
+    b"\0\0\0\x20",
+    b"\0\0\x01\0",
+    b"\x7F\xFF\xFF\xFF",
+    b"\xFF\xFF\xFF\xFF",
+    b"\x80\0\0\0",
+    // 尺寸：1、65535、65536、很大的
+    b"\0\0\xFF\xFF",
+    b"\0\x01\0\0",
+    b"\0\0\x40\0",
+    b"\x01\0\0\0",
+];
+
+#[cfg(feature = "xcf")]
+#[test]
+fn gimp_data_survives_dictionary_mutation() {
+    let mut samples: Vec<Sample> = fixtures()
+        .into_iter()
+        .filter(|sample| sample.name.ends_with(".gbr") || sample.name.ends_with(".pat"))
+        .collect();
+    samples.extend(gimp_data_files());
+    assert!(
+        samples.len() >= 12,
+        "GIMP 笔刷与图案样本太少：{}",
+        samples.len()
+    );
+    fuzz::campaign_with_words(&samples, 1, GIMP_DATA_WORDS, &check);
+}
+
+/// VTF 的词汇（数都是小端的）：魔数、主次版本号（含不认的）、头长度、尺寸、标志位（含立方体贴图）、帧数与起始帧
+/// （0xFFFF 表示没有球面贴图）、像素格式的编号（含没有的 -1、不支持的与不认识的）、mipmap 级数、层数、
+/// 资源表的项数、标记与位置，边界值都有。
+#[cfg(feature = "dds")]
+const VTF_WORDS: &[&[u8]] = &[
+    b"VTF\0",
+    // 主版本 7 与 6，次版本 0 到 6
+    b"\x07\0\0\0",
+    b"\x06\0\0\0",
+    b"\0\0\0\0",
+    b"\x01\0\0\0",
+    b"\x02\0\0\0",
+    b"\x03\0\0\0",
+    b"\x04\0\0\0",
+    b"\x05\0\0\0",
+    b"\x06\0\0\0",
+    // 头长度：各版本的、特大的
+    b"\x40\0\0\0",
+    b"\x50\0\0\0",
+    b"\x60\0\0\0",
+    b"\x68\0\0\0",
+    b"\xFF\xFF\xFF\xFF",
+    b"\xFF\xFF\xFF\x7F",
+    // 尺寸、帧数、起始帧、层数
+    b"\0\0",
+    b"\x01\0",
+    b"\x04\0",
+    b"\0\x40",
+    b"\0\x10",
+    b"\xFF\xFF",
+    // 标志位：立方体贴图，以及几个别的
+    b"\0\x40\0\0",
+    b"\x00\x41\0\0",
+    b"\x01\0\0\0",
+    // 像素格式的编号：没有、RGBA8888、DXT1、DXT5、半精度浮点、P8、ATI2N 的两种编号、深度缓冲、不认识的
+    b"\xFF\xFF\xFF\xFF",
+    b"\x0D\0\0\0",
+    b"\x0F\0\0\0",
+    b"\x18\0\0\0",
+    b"\x07\0\0\0",
+    b"\x22\0\0\0",
+    b"\x25\0\0\0",
+    b"\x24\0\0\0",
+    b"\x63\0\0\0",
+    // mipmap 级数
+    b"\0",
+    b"\x01",
+    b"\x0D",
+    b"\xFF",
+    // 资源表：项数的边界（上限是 32）、缩略图与大图的标记、CRC 与别的资源的标记、位置的边界值
+    b"\x20\0\0\0",
+    b"\x21\0\0\0",
+    b"\x01\0\0\0",
+    b"\x30\0\0\0",
+    b"CRC\x02",
+    b"\x10\0\0\0",
+    b"\xF0\xFF\xFF\xFF",
+];
+
+#[cfg(feature = "dds")]
+#[test]
+fn vtf_survives_dictionary_mutation() {
+    let samples = vtf_files();
+    assert!(samples.len() >= 30, "VTF 样本太少：{}", samples.len());
+    fuzz::campaign_with_words(&samples, 1, VTF_WORDS, &check);
 }
 
 /// Aseprite 的词汇（数都是小端的）：文件与帧的魔数、各种块的类型、色深与位宽、标志位、图层与图元的类型、

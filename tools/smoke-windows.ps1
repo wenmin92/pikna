@@ -500,6 +500,61 @@ try {
     Check ($cutF.Code -ne 0 -and (($cutF.Out + $cutF.Err) -match 'DPX')) "a truncated DPX is refused with a reason (exit $($cutF.Code))"
     Remove-Item $filmPng, $cutDpx -ErrorAction SilentlyContinue
 
+    # 1p. GIMP brushes (GBR) and patterns (PAT): a block of raw pixels behind a big-endian header. quad.pat and quad-a.pat
+    #     (RGB, RGBA) and quad.gbr and quad-v1.gbr (RGBA, versions 2 and 1) were written from quad.png and quad-a.png to
+    #     GIMP's documentation (Pillow and a pure Python reader, gimpformats, read them back the same); recessed.pat,
+    #     warning.pat and stripes2px.pat (grey, RGB, RGBA) are files GIMP itself ships (gimp-data), each next to what
+    #     gimpformats reads out of it. Every one must come back exactly. A grey brush is a mask, drawn as black ink: only
+    #     its size is checked here (the unit tests check its pixels). A truncated file is refused with a reason.
+    $gimpDir = Join-Path $fixtures 'gimp-data'
+    $gimpPng = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-gimp.png'
+    foreach ($case in @(
+            @($fixtures, 'quad.pat', 'quad.png'), @($fixtures, 'quad-a.pat', 'quad-a.png'),
+            @($fixtures, 'quad.gbr', 'quad-a.png'), @($fixtures, 'quad-v1.gbr', 'quad-a.png'),
+            @($gimpDir, 'recessed.pat', 'recessed.png'), @($gimpDir, 'warning.pat', 'warning.png'),
+            @($gimpDir, 'stripes2px.pat', 'stripes2px.png'))) {
+        $folder, $gimp, $reference = $case
+        Remove-Item $gimpPng -ErrorAction SilentlyContinue
+        $gm = Invoke-Pikna @('convert', (Join-Path $folder $gimp), '-o', $gimpPng)
+        Check ($gm.Code -eq 0 -and (Test-Path $gimpPng)) "convert opens $gimp (exit $($gm.Code))"
+        if (Test-Path $gimpPng) {
+            $worst = Get-WorstDifference $gimpPng (Join-Path $folder $reference)
+            Check ($worst -eq 0) "$gimp agrees with the picture taken out separately (worst difference $worst)"
+        }
+    }
+    Remove-Item $gimpPng -ErrorAction SilentlyContinue
+    $gm = Invoke-Pikna @('convert', (Join-Path $fixtures 'mask.gbr'), '-o', $gimpPng)
+    Check ($gm.Code -eq 0 -and (Test-Path $gimpPng) -and (Get-PngSize $gimpPng) -eq '16x8') "convert opens a grey brush (exit $($gm.Code))"
+    $cutGbr = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-cut.gbr'
+    [IO.File]::WriteAllBytes($cutGbr, [byte[]]([IO.File]::ReadAllBytes((Join-Path $fixtures 'quad.gbr'))[0..299]))
+    Remove-Item $gimpPng -ErrorAction SilentlyContinue
+    $cutG = Invoke-Pikna @('convert', $cutGbr, '-o', $gimpPng)
+    Check ($cutG.Code -ne 0 -and (($cutG.Out + $cutG.Err) -match 'GBR')) "a truncated GBR is refused with a reason (exit $($cutG.Code))"
+    Remove-Item $gimpPng, $cutGbr -ErrorAction SilentlyContinue
+
+    # 1q. Valve VTF textures (Source engine). The sample_*.vtf files are srctools' own samples (one per pixel format, each
+    #     next to the picture its tests expect); the others were written by srctools from four-quadrant pictures: several
+    #     frames, cube maps, resource tables of versions 7.3 to 7.5. Every one must come back exactly (the bump-map formats
+    #     are shown without opacity, and their references say so). A truncated file is refused with a reason.
+    $vtfDir = Join-Path $fixtures 'vtf'
+    $vtfPng = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-vtf.png'
+    foreach ($vtf in 'sample_a8', 'sample_bgr565', 'sample_bgra4444', 'sample_dxt1', 'sample_dxt5', 'sample_ia88',
+        'sample_rgb888_bluescreen', 'sample_uvwq8888', 'anim3', 'cube6', 'cube7', 'v73-dxt5', 'v75-dxt1') {
+        Remove-Item $vtfPng -ErrorAction SilentlyContinue
+        $v = Invoke-Pikna @('convert', (Join-Path $vtfDir "$vtf.vtf"), '-o', $vtfPng)
+        Check ($v.Code -eq 0 -and (Test-Path $vtfPng)) "convert opens $vtf.vtf (exit $($v.Code))"
+        if (Test-Path $vtfPng) {
+            $worst = Get-WorstDifference $vtfPng (Join-Path $vtfDir "$vtf.png")
+            Check ($worst -eq 0) "$vtf.vtf agrees with the reference picture (worst difference $worst)"
+        }
+    }
+    $cutVtf = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-cut.vtf'
+    [IO.File]::WriteAllBytes($cutVtf, [byte[]]([IO.File]::ReadAllBytes((Join-Path $vtfDir 'sample_dxt1.vtf'))[0..999]))
+    Remove-Item $vtfPng -ErrorAction SilentlyContinue
+    $cutV = Invoke-Pikna @('convert', $cutVtf, '-o', $vtfPng)
+    Check ($cutV.Code -ne 0 -and (($cutV.Out + $cutV.Err) -match 'VTF')) "a truncated VTF is refused with a reason (exit $($cutV.Code))"
+    Remove-Item $vtfPng, $cutVtf -ErrorAction SilentlyContinue
+
     # 2. version info, icon, manifest (all embedded by build.rs)
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Exe)
     Check ($info.FileDescription -eq 'pikna - image viewer') "version info: FileDescription = '$($info.FileDescription)'"

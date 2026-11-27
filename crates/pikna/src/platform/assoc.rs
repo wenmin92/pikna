@@ -94,6 +94,9 @@ pub const OPEN_WITH_ONLY: &[&str] = &[
     "clip",
     "indd",
     "xcf",
+    "gbr",
+    "pat",
+    "vtf",
     "aseprite",
     "blender",
 ];
@@ -461,6 +464,28 @@ pub const FAMILIES: &[Family] = &[
         exts: &["xcf", "xcfgz"],
         // shared-mime-info 里的正式名字是 image/x-xcf 与 image/x-compressed-xcf；同上，首项写成 application/ 开头的别名
         mimes: &["application/x-xcf", "image/x-xcf", "image/x-compressed-xcf"],
+    },
+    // GIMP 的笔刷与图案：shared-mime-info 里的正式名字是 image/x-gimp-gbr 与 image/x-gimp-pat；
+    // 同上，只进“打开方式”，首项写成 application/ 开头的别名
+    Family {
+        id: "gbr",
+        label: "GIMP 笔刷",
+        exts: &["gbr"],
+        mimes: &["application/x-gimp-gbr", "image/x-gimp-gbr"],
+    },
+    Family {
+        id: "pat",
+        label: "GIMP 图案",
+        exts: &["pat"],
+        mimes: &["application/x-gimp-pat", "image/x-gimp-pat"],
+    },
+    // Valve 的 VTF（Source 引擎的贴图）：shared-mime-info 里没有登记，名字是照惯例起的；
+    // 同上，只进“打开方式”（做 Source 模组的人有自己的 VTFEdit），首项写成 application/ 开头的别名
+    Family {
+        id: "vtf",
+        label: "Valve VTF 贴图",
+        exts: &["vtf"],
+        mimes: &["application/x-vtf", "image/x-vtf"],
     },
     Family {
         id: "aseprite",

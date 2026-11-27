@@ -41,3 +41,7 @@
 *.dpx binary
 *.cin binary
 *.dcx binary
+# GIMP 的笔刷与图案：大端的头与没有压缩的像素，一个字节都不能被换行符转换动到
+*.gbr binary
+*.pat binary
+*.vtf binary

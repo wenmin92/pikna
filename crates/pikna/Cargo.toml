@@ -24,6 +24,7 @@ psd = []
 # Radiance HDR / PFM：浮点图像，压缩亮度范围后显示（自写，无额外依赖）
 hdr = []
 # DDS（游戏贴图）：BC1–BC5、整数与浮点像素（自写，无额外依赖）
+# Valve 的 VTF（Source 引擎的贴图）也归这一项：像素格式与 DDS 大同小异，块解码共用同一份代码。
 dds = []
 # 老式位图：PCX / DCX / SGI / Sun Raster / XBM / XPM / WBMP（自写，无额外依赖）
 retro = []
@@ -50,6 +51,7 @@ pdf = ["isolated", "dep:hayro"]
 metafile = ["isolated"]
 # GIMP 的 XCF（含 gzip 压缩的 .xcfgz）：XCF 里没有合成好的图，自己照 GIMP 的约定把图层、图层组、蒙版与各种混合模式叠出来
 # （纯 Rust，无额外依赖；多线程按条带合成，图块按需解压；与 GIMP 3.2.8 逐像素对照过；Windows 版约 +58 KB）。
+# 同一项还带上 GIMP 的笔刷（GBR）与图案（PAT）：一小块没有压缩的像素，不值得单设特性。
 xcf = []
 # Aseprite（.ase / .aseprite）：像素画软件的原生格式，自己把图层、十九种混合模式、图层组与图块图层叠出来，多帧是动画
 # （纯 Rust，无额外依赖；与 Aseprite 导出的 PNG 逐像素对照过）。

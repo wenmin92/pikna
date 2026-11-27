@@ -295,6 +295,46 @@ else
   echo "skip  DPX check (no fixtures at $fixtures/film)"
 fi
 
+# 3e8. GIMP brushes (GBR) and patterns (PAT): a small big-endian header and raw pixels. quad.pat / quad-a.pat (RGB,
+#      RGBA) and quad.gbr / quad-v1.gbr (RGBA, version 2 and 1) were written from quad.png and quad-a.png by hand to GIMP's
+#      documentation (Pillow and a pure Python reader read them back the same); recessed, warning and stripes2px are files
+#      GIMP itself ships (gimp-data) next to what that Python reader gets out of them. Each has to come out as the very PNG
+#      its reference picture is re-encoded to. A grey brush is a mask drawn as black ink; the unit tests check its pixels.
+if [ -f "$fixtures/quad.gbr" ]; then
+  for spec in quad.pat:quad.png quad-a.pat:quad-a.png quad.gbr:quad-a.png quad-v1.gbr:quad-a.png \
+      gimp-data/recessed.pat:gimp-data/recessed.png gimp-data/warning.pat:gimp-data/warning.png \
+      gimp-data/stripes2px.pat:gimp-data/stripes2px.png; do
+    file=${spec%%:*}
+    ref=${spec##*:}
+    out=$(echo "$file" | tr '/' '-')
+    expect "$file is opened" "$BIN" convert "$fixtures/$file" -o "$tmp/gimp-$out.png"
+    expect "the reference picture of $file is re-encoded" "$BIN" convert "$fixtures/$ref" -o "$tmp/gimp-ref-$out.png"
+    expect "$file agrees with the picture taken out separately" cmp -s "$tmp/gimp-$out.png" "$tmp/gimp-ref-$out.png"
+  done
+  expect "a grey brush is opened" "$BIN" convert "$fixtures/mask.gbr" -o "$tmp/gimp-mask.png"
+  head -c 300 "$fixtures/quad.gbr" > "$tmp/cut.gbr"
+  expect "a truncated GBR is refused" bash -c "! '$BIN' convert '$tmp/cut.gbr' -o '$tmp/cut-gbr.png'"
+else
+  echo "skip  GBR/PAT check (no fixture at $fixtures/quad.gbr)"
+fi
+
+# 3e9. Valve VTF textures (Source engine). The sample_*.vtf files are srctools' own samples (one per pixel format, each next to
+#      the picture its tests expect); the others were written by srctools from four-quadrant pictures: several frames, cube
+#      maps, resource tables of versions 7.3 to 7.5. Each has to come out as the very PNG its reference picture is re-encoded
+#      to (the bump-map formats are shown without opacity, and their references say so).
+if [ -f "$fixtures/vtf/sample_dxt1.vtf" ]; then
+  for name in sample_a8 sample_bgr565 sample_bgra4444 sample_dxt1 sample_dxt5 sample_ia88 sample_rgb888_bluescreen \
+      sample_uvwq8888 anim3 cube6 cube7 v73-dxt5 v75-dxt1; do
+    expect "$name.vtf is opened" "$BIN" convert "$fixtures/vtf/$name.vtf" -o "$tmp/vtf-$name.png"
+    expect "the reference picture of $name.vtf is re-encoded" "$BIN" convert "$fixtures/vtf/$name.png" -o "$tmp/vtf-ref-$name.png"
+    expect "$name.vtf agrees with the reference picture" cmp -s "$tmp/vtf-$name.png" "$tmp/vtf-ref-$name.png"
+  done
+  head -c 1000 "$fixtures/vtf/sample_dxt1.vtf" > "$tmp/cut.vtf"
+  expect "a truncated VTF is refused" bash -c "! '$BIN' convert '$tmp/cut.vtf' -o '$tmp/cut-vtf.png'"
+else
+  echo "skip  VTF check (no fixtures at $fixtures/vtf)"
+fi
+
 # 3f. Windows metafiles need the system's GDI+: here they are recognized and refused, and the reason says so
 if [ -f "$fixtures/quad.emf" ]; then
   expect "an EMF is refused with the reason (needs Windows)" \

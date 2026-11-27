@@ -25,6 +25,8 @@ mod exr;
 mod film;
 #[cfg(feature = "gif")]
 mod gif;
+#[cfg(feature = "xcf")]
+mod gimpdata;
 #[cfg(any(
     feature = "svg",
     feature = "metafile",
@@ -73,6 +75,8 @@ mod svg;
 mod tiff;
 #[cfg(any(feature = "psd", feature = "hdr", feature = "dds", feature = "exr"))]
 mod tonemap;
+#[cfg(feature = "dds")]
+mod vtf;
 #[cfg(feature = "webp")]
 mod webp;
 #[cfg(windows)]
@@ -268,6 +272,9 @@ enum Kind {
     Hdr,
     #[cfg(feature = "dds")]
     Dds,
+    /// Valve 的 VTF（Source 引擎的贴图）：与 DDS 同属 `dds` 特性，共用块解码。
+    #[cfg(feature = "dds")]
+    Vtf,
     /// KTX 与 KTX2（Khronos 的 GPU 贴图容器）：只取第一张图的最大那一级；
     /// 单个文件的 ASTC 与 PKM（ETC）贴图也在这里，它们只有一张图。
     #[cfg(feature = "ktx")]
@@ -295,6 +302,9 @@ enum Kind {
     /// GIMP 的 XCF（含压缩的 .xcfgz）：自己把图层合成出来。
     #[cfg(feature = "xcf")]
     Xcf,
+    /// GIMP 的笔刷（GBR）与图案（PAT）：一小块没有压缩的像素。
+    #[cfg(feature = "xcf")]
+    GimpData(gimpdata::Format),
     /// Aseprite 的像素画文件：自己把图层合成出来，多帧是动画。
     #[cfg(feature = "aseprite")]
     Aseprite,
@@ -390,7 +400,8 @@ pub fn image_exts() -> impl Iterator<Item = &'static str> {
         // PSDT 是 Photoshop 的模板，PDD 是 Adobe PhotoDeluxe 的文档：文件头都和 PSD 一样
         (&["psd", "psb", "psdt", "pdd"], cfg!(feature = "psd")),
         (&["hdr", "pic", "pfm"], cfg!(feature = "hdr")),
-        (&["dds"], cfg!(feature = "dds")),
+        // VTF 是 Source 引擎的贴图，与 DDS 同属 `dds` 特性（共用块解码）
+        (&["dds", "vtf"], cfg!(feature = "dds")),
         // ASTC 与 PKM 是单个文件的 GPU 贴图，与 KTX 同属 `ktx` 特性（共用块解码）
         (&["ktx", "ktx2", "astc", "pkm"], cfg!(feature = "ktx")),
         (&["exr"], cfg!(feature = "exr")),
@@ -408,7 +419,8 @@ pub fn image_exts() -> impl Iterator<Item = &'static str> {
             &["emf", "wmf", "emz", "wmz"],
             cfg!(all(windows, feature = "metafile")),
         ),
-        (&["xcf", "xcfgz"], cfg!(feature = "xcf")),
+        // GBR 是 GIMP 的笔刷，PAT 是它的图案
+        (&["xcf", "xcfgz", "gbr", "pat"], cfg!(feature = "xcf")),
         (&["ase", "aseprite"], cfg!(feature = "aseprite")),
         (&["blend"], cfg!(feature = "blend")),
         (PROJECT_EXTS, cfg!(feature = "projects")),
@@ -496,6 +508,13 @@ fn sniff(data: &[u8], ext: Option<&str>) -> Option<Kind> {
             return Some(Kind::Webp);
         }
     }
+    // GIMP 的笔刷与图案：头长是第一个字，长到一定程度会像 ICO 的魔数，所以排在 legacy 前面
+    #[cfg(feature = "xcf")]
+    {
+        if let Some(format) = gimpdata::sniff(data, ext) {
+            return Some(Kind::GimpData(format));
+        }
+    }
     #[cfg(feature = "legacy")]
     {
         use legacy::Format;
@@ -558,6 +577,9 @@ fn sniff(data: &[u8], ext: Option<&str>) -> Option<Kind> {
     {
         if dds::is_dds(data) {
             return Some(Kind::Dds);
+        }
+        if vtf::is_vtf(data) {
+            return Some(Kind::Vtf);
         }
     }
     #[cfg(feature = "ktx")]
@@ -673,6 +695,8 @@ fn decode_hint(data: &[u8], ext: Option<&str>) -> Result<Decoded, Error> {
         Kind::Hdr => hdr::decode(data),
         #[cfg(feature = "dds")]
         Kind::Dds => dds::decode(data),
+        #[cfg(feature = "dds")]
+        Kind::Vtf => vtf::decode(data),
         #[cfg(feature = "ktx")]
         Kind::Ktx => ktx::decode(data),
         #[cfg(feature = "exr")]
@@ -693,6 +717,8 @@ fn decode_hint(data: &[u8], ext: Option<&str>) -> Result<Decoded, Error> {
         Kind::Metafile => metafile::decode(data),
         #[cfg(feature = "xcf")]
         Kind::Xcf => xcf::decode(data),
+        #[cfg(feature = "xcf")]
+        Kind::GimpData(format) => gimpdata::decode(data, format),
         #[cfg(feature = "aseprite")]
         Kind::Aseprite => aseprite::decode(data),
         #[cfg(feature = "blend")]
