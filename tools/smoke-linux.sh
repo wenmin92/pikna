@@ -406,6 +406,25 @@ else
   echo "skip  IFF check (no fixture at $fixtures/quad.iff)"
 fi
 
+# 3e13. FITS (astronomy) pictures. The RGB ones (three planes, 16-bit and 8-bit) must come out as the very PNG quad.png is
+#       re-encoded to; the made-up starfield (float32 with noise and a few bright stars, which goes through the automatic
+#       stretch) must match the picture numpy computed on its own from astropy's reading of the file. A truncated file and a
+#       tile-compressed one are refused.
+if [ -f "$fixtures/starfield.fits" ]; then
+  for pair in quad-rgb.fits:quad.png quad-rgb-8bit.fits:quad.png starfield.fits:starfield-ref.png; do
+    name="${pair%%:*}"
+    reference="${pair##*:}"
+    expect "$name is opened" "$BIN" convert "$fixtures/$name" -o "$tmp/fits-$name.png" --strip
+    expect "the reference picture $reference is re-encoded" "$BIN" convert "$fixtures/$reference" -o "$tmp/fits-ref-$name.png" --strip
+    expect "$name agrees with $reference" cmp -s "$tmp/fits-$name.png" "$tmp/fits-ref-$name.png"
+  done
+  head -c 3000 "$fixtures/quad-16bit.fits" > "$tmp/cut-quad-16bit.fits"
+  expect "a truncated FITS is refused" bash -c "! '$BIN' convert '$tmp/cut-quad-16bit.fits' -o '$tmp/cut-fits.png'"
+  expect "a tile-compressed FITS is refused" bash -c "! '$BIN' convert '$fixtures/compressed.fits' -o '$tmp/compressed-fits.png'"
+else
+  echo "skip  FITS check (no fixture at $fixtures/starfield.fits)"
+fi
+
 # 3f. Windows metafiles need the system's GDI+: here they are recognized and refused, and the reason says so
 if [ -f "$fixtures/quad.emf" ]; then
   expect "an EMF is refused with the reason (needs Windows)" \

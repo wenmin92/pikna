@@ -646,6 +646,31 @@ try {
         Remove-Item $iffPng, $cutIff -ErrorAction SilentlyContinue
     }
 
+    # 1u. FITS (astronomy) pictures. The RGB ones (three planes, 16-bit and 8-bit) must give quad.png exactly; the made-up
+    #     starfield (float32 with noise and a few bright stars, which goes through the automatic stretch) must give the
+    #     picture numpy computed on its own from astropy's reading of the file. A truncated file and a tile-compressed one
+    #     are refused with a reason.
+    $fitsPng = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-fits.png'
+    foreach ($case in @(@('quad-rgb.fits', 'quad.png'), @('quad-rgb-8bit.fits', 'quad.png'), @('starfield.fits', 'starfield-ref.png'))) {
+        $fits, $reference = $case
+        Remove-Item $fitsPng -ErrorAction SilentlyContinue
+        $f = Invoke-Pikna @('convert', (Join-Path $fixtures $fits), '-o', $fitsPng)
+        Check ($f.Code -eq 0 -and (Test-Path $fitsPng)) "convert opens $fits (exit $($f.Code))"
+        if (Test-Path $fitsPng) {
+            $worst = Get-WorstDifference $fitsPng (Join-Path $fixtures $reference)
+            Check ($worst -eq 0) "$fits agrees with $reference (worst difference $worst)"
+        }
+    }
+    $cutFits = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-cut.fits'
+    [IO.File]::WriteAllBytes($cutFits, [byte[]]([IO.File]::ReadAllBytes((Join-Path $fixtures 'quad-16bit.fits'))[0..3000]))
+    Remove-Item $fitsPng -ErrorAction SilentlyContinue
+    $cutF = Invoke-Pikna @('convert', $cutFits, '-o', $fitsPng)
+    Check ($cutF.Code -ne 0 -and (($cutF.Out + $cutF.Err) -match 'FITS')) "a truncated FITS is refused with a reason (exit $($cutF.Code))"
+    Remove-Item $fitsPng -ErrorAction SilentlyContinue
+    $zipF = Invoke-Pikna @('convert', (Join-Path $fixtures 'compressed.fits'), '-o', $fitsPng)
+    Check ($zipF.Code -ne 0 -and (($zipF.Out + $zipF.Err) -match 'FITS')) "a tile-compressed FITS is refused with a reason (exit $($zipF.Code))"
+    Remove-Item $fitsPng, $cutFits -ErrorAction SilentlyContinue
+
     # 2. version info, icon, manifest (all embedded by build.rs)
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Exe)
     Check ($info.FileDescription -eq 'pikna - image viewer') "version info: FileDescription = '$($info.FileDescription)'"

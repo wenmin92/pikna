@@ -12,7 +12,7 @@ workspace = true
 # 解码器按格式做成特性开关：默认全开，体积由 tools/size-gate.ps1 盯着（上限见脚本与 CI）。
 # 要最小的成品，就 `--no-default-features` 再挑要的格式。
 [features]
-default = ["gif", "webp", "legacy", "tiff", "jxl", "psd", "hdr", "dds", "jp2", "svg", "svg-text", "pdf", "eps", "projects", "exr", "film", "retro", "raw", "metafile", "xcf", "aseprite", "blend", "ktx", "zstd", "rar", "sevenz"]
+default = ["gif", "webp", "legacy", "tiff", "jxl", "psd", "hdr", "dds", "jp2", "svg", "svg-text", "pdf", "eps", "projects", "exr", "film", "fits", "retro", "raw", "metafile", "xcf", "aseprite", "blend", "ktx", "zstd", "rar", "sevenz"]
 gif = ["dep:gif"]
 webp = ["dep:image-webp"]
 # BMP / ICO / CUR / TGA / PNM / QOI（交给 image 库），外加自写的 ICNS 与 ANI（无额外依赖）
@@ -27,6 +27,8 @@ hdr = []
 # Valve 的 VTF（Source 引擎的贴图）与 Blizzard 的 BLP（魔兽争霸 III、魔兽世界的贴图）也归这一项：
 # 像素格式与 DDS 大同小异，块解码共用同一份代码（BLP 的 JPEG 型借 jpeg 解码器，那是默认就带的）。
 dds = []
+# FITS（天文学的图像格式）：整数与浮点样本，数值范围很宽，自动拉伸亮度后显示（自写，无额外依赖）
+fits = []
 # 老式位图：PCX / DCX / SGI / Sun Raster / XBM / XPM / WBMP / XWD / TIM / MSP / MacPaint / Amiga IFF（自写，无额外依赖）
 retro = []
 # 相机原片：取内嵌的 JPEG 预览（无额外依赖）

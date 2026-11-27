@@ -25,6 +25,8 @@ pub(crate) mod exif;
 mod exr;
 #[cfg(feature = "film")]
 mod film;
+#[cfg(feature = "fits")]
+mod fits;
 #[cfg(feature = "gif")]
 mod gif;
 #[cfg(feature = "xcf")]
@@ -289,6 +291,9 @@ enum Kind {
     /// DPX 与 Cineon（电影行业的静帧，常见于胶片扫描与后期制作）。
     #[cfg(feature = "film")]
     Film(film::Format),
+    /// FITS（天文学的图像格式）：数值范围很宽，自动拉伸亮度后显示。
+    #[cfg(feature = "fits")]
+    Fits,
     #[cfg(feature = "jp2")]
     Jp2,
     #[cfg(feature = "retro")]
@@ -391,7 +396,7 @@ const PROJECT_EXTS: &[&str] = &[
 /// 某个特性被关掉，对应格式的扩展名就不在里面；HEIF / AVIF 各平台都列（有没有解码器是运行时的事，
 /// 缺什么由打开时的错误提示说明）；Windows 上系统解码器另外带来 JPEG XR 以及全部相机原片格式。
 pub fn image_exts() -> impl Iterator<Item = &'static str> {
-    let groups: [(&[&str], bool); 25] = [
+    let groups: [(&[&str], bool); 26] = [
         // TBI 是淘宝图片：本质是改了后缀的 JPEG，认文件头就能打开，这里只让它进得了文件夹的列表；
         // MPO 是相机拍立体照片的容器（几张 JPEG 首尾相接，第一张是主图），JIF 与 JFI 是 JFIF 的老扩展名
         (
@@ -415,6 +420,8 @@ pub fn image_exts() -> impl Iterator<Item = &'static str> {
         (&["ktx", "ktx2", "astc", "pkm"], cfg!(feature = "ktx")),
         (&["exr"], cfg!(feature = "exr")),
         (&["dpx", "cin", "cineon"], cfg!(feature = "film")),
+        // .fit 也是 Garmin 运动记录的扩展名，列目录时会混进来，打开时看文件头
+        (&["fits", "fit", "fts"], cfg!(feature = "fits")),
         (
             &["jp2", "j2k", "j2c", "jpc", "jpf", "jpx"],
             cfg!(feature = "jp2"),
@@ -612,6 +619,12 @@ fn sniff(data: &[u8], ext: Option<&str>) -> Option<Kind> {
             return Some(Kind::Film(format));
         }
     }
+    #[cfg(feature = "fits")]
+    {
+        if fits::is_fits(data) {
+            return Some(Kind::Fits);
+        }
+    }
     #[cfg(feature = "jp2")]
     {
         if jp2::is_jp2(data) {
@@ -717,6 +730,8 @@ fn decode_hint(data: &[u8], ext: Option<&str>) -> Result<Decoded, Error> {
         Kind::Exr => exr::decode(data),
         #[cfg(feature = "film")]
         Kind::Film(format) => film::decode(data, format),
+        #[cfg(feature = "fits")]
+        Kind::Fits => fits::decode(data),
         #[cfg(feature = "jp2")]
         Kind::Jp2 => jp2::decode(data),
         #[cfg(feature = "retro")]

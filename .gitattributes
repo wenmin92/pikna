@@ -57,3 +57,7 @@
 *.lbm binary
 *.ilbm binary
 *.anim binary
+# FITS：2880 字节一块的头与大端的样本，一个字节都不能被换行符转换动到
+*.fits binary
+*.fit binary
+*.fts binary

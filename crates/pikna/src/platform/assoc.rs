@@ -101,6 +101,7 @@ pub const OPEN_WITH_ONLY: &[&str] = &[
     "tim",
     "msp",
     "macpaint",
+    "fits",
     "aseprite",
     "blender",
 ];
@@ -345,6 +346,15 @@ pub const FAMILIES: &[Family] = &[
         label: "Amiga IFF 图像",
         exts: &["iff", "lbm", "ilbm"],
         mimes: &["image/x-ilbm", "image/x-iff"],
+    },
+    // FITS（天文学的图像格式）只进“打开方式”（见 OPEN_WITH_ONLY）：天文软件各有自己的默认程序，pikna 只是把数值
+    // 拉伸成能看的亮度，当预览用；.fit 又和 Garmin 的运动记录撞名。shared-mime-info 里的正式名字就是
+    // application/fits（别名 image/fits、image/x-fits），按文件头的 SIMPLE  = 认，与 pikna 自己的判断一致
+    Family {
+        id: "fits",
+        label: "FITS 天文图像",
+        exts: &["fits", "fit", "fts"],
+        mimes: &["application/fits", "image/fits", "image/x-fits"],
     },
     Family {
         id: "svg",
