@@ -834,6 +834,319 @@ fn xbm_xpm_and_wbmp() {
     );
 }
 
+/// 把 XWD 的头与颜色表改写成小端（几乎没有真文件是这样的，只为验证两种字节序都认）。
+#[cfg(feature = "retro")]
+fn xwd_with_little_endian_header(data: &[u8]) -> Vec<u8> {
+    let word = |at: usize| u32::from_be_bytes(data[at..at + 4].try_into().unwrap()) as usize;
+    let (header_size, colors) = (word(0), word(76));
+    let mut out = data.to_vec();
+    for field in out[..100].chunks_exact_mut(4) {
+        field.reverse();
+    }
+    for entry in out[header_size..header_size + colors * 12].chunks_exact_mut(12) {
+        entry[..4].reverse();
+        for part in [4, 6, 8] {
+            entry[part..part + 2].reverse();
+        }
+    }
+    out
+}
+
+#[test]
+#[cfg(feature = "retro")]
+fn xwd_from_a_real_x_server_and_from_netpbm() {
+    // quad.xwd（24 位 TrueColor）、quad-16.xwd（565）、quad-15.xwd（555）、quad-8.xwd（256 色 PseudoColor）是 Xvfb 开的
+    // 假屏幕上用 xwd 截的；quad-xy.xwd 与 quad-xy-8.xwd 是同样的屏幕用 xwd -xy 截的位平面（XYPixmap）。
+    // quad-direct.xwd（DirectColor）、quad-netpbm.xwd（4 色 PseudoColor）与 bilevel.xwd 是 netpbm 的 pnmtoxwd 写的；
+    // 两个 4 位的是按 Xlib 取像素的规矩手写的（高位先与低位先各一份），netpbm 的 xwdtopnm 读出来与此一致
+    for data in [
+        fixture!("quad.xwd"),
+        fixture!("quad-16.xwd"),
+        fixture!("quad-15.xwd"),
+        fixture!("quad-8.xwd"),
+        fixture!("quad-xy.xwd"),
+        fixture!("quad-xy-8.xwd"),
+        fixture!("quad-direct.xwd"),
+        fixture!("quad-netpbm.xwd"),
+        fixture!("quad-4bit.xwd"),
+        fixture!("quad-4bit-lsb.xwd"),
+    ] {
+        let d = decode(data).unwrap();
+        assert_eq!(d.format, "XWD");
+        assert_quads(&still(d), OPAQUE, 0);
+    }
+    assert_quads(&decode_still(fixture!("bilevel.xwd")), CHECKER, 0);
+    // 同一块屏幕，整像素地截与按位平面地截，看到的是同一幅画
+    for (whole, planes) in [
+        (fixture!("quad.xwd"), fixture!("quad-xy.xwd")),
+        (fixture!("quad-8.xwd"), fixture!("quad-xy-8.xwd")),
+    ] {
+        assert!(decode_still(whole).px == decode_still(planes).px);
+    }
+    // 头是小端的也认
+    for data in [fixture!("quad-netpbm.xwd"), fixture!("quad-direct.xwd")] {
+        let little = xwd_with_little_endian_header(data);
+        assert_eq!(little[4..8], [7, 0, 0, 0]);
+        assert_quads(&decode_still(&little), OPAQUE, 0);
+    }
+}
+
+#[test]
+#[cfg(feature = "retro")]
+fn xwd_a_real_file_from_imagemagicks_tests() {
+    // 70×46 的 24 位 DirectColor，颜色表是空的，每行 212 字节（210 字节的像素补到 32 位的边界），像素按 3 字节一个排；
+    // 参考图是 ImageMagick 6 的 convert 读出来的
+    let (got, want) = (
+        decode_still(fixture!("imagemagick-input.xwd")),
+        decode_still(fixture!("imagemagick-input-xwd-ref.png")),
+    );
+    assert_eq!((got.w, got.h), (70, 46));
+    assert!(got.px == want.px, "像素与 ImageMagick 的不一样");
+}
+
+#[test]
+#[cfg(feature = "retro")]
+fn broken_xwd_files_are_refused() {
+    let whole = fixture!("quad.xwd");
+    // 像素被截掉、尺寸大得离谱、每行的字节数小于一行的像素、位深不认识
+    assert!(decode(&whole[..whole.len() - 1]).is_err());
+    let mut huge = whole.to_vec();
+    huge[16..24].fill(0xFF);
+    assert!(decode(&huge).is_err());
+    let mut short_rows = whole.to_vec();
+    short_rows[48..52].copy_from_slice(&4u32.to_be_bytes());
+    assert!(decode(&short_rows).is_err());
+    let mut odd_depth = whole.to_vec();
+    odd_depth[44..48].copy_from_slice(&7u32.to_be_bytes());
+    assert!(decode(&odd_depth).is_err());
+    // TrueColor 的图没有颜色掩码
+    let mut no_masks = whole.to_vec();
+    no_masks[56..68].fill(0);
+    assert!(decode(&no_masks).is_err());
+}
+
+#[test]
+#[cfg(feature = "retro")]
+fn tim_in_every_depth() {
+    // 四个 TIM 都是按规范用小脚本写的（4 位与 8 位带调色板，16 位直接是 5-5-5 的颜色，24 位是 RGB 字节），
+    // ImageMagick 的 TIM 解码器读出来与此一致
+    for data in [
+        fixture!("quad-4bit.tim"),
+        fixture!("quad-8bit.tim"),
+        fixture!("quad-16bit.tim"),
+        fixture!("quad-24bit.tim"),
+    ] {
+        let d = decode(data).unwrap();
+        assert_eq!(d.format, "TIM");
+        assert_quads(&still(d), OPAQUE, 0);
+    }
+}
+
+#[test]
+#[cfg(feature = "retro")]
+fn tim_two_real_files_from_a_ps1_sdk() {
+    // 取自 PSn00bSDK 的示例：4 位的小球（16×16，球外是 0x0000，也就是透明）与 8 位的图块（256×256，
+    // 标志的高三个字节没清零）。参考图是 ImageMagick 读出来的，它不认 0x0000 的透明，整张不透明：
+    // 不透明的像素必须与它逐点相同，透明的像素是 ImageMagick 画成黑色的那些
+    for (tim, reference, transparent) in [
+        (
+            fixture!("psn00b-ball-4bit.tim"),
+            fixture!("psn00b-ball-4bit-ref.png"),
+            48,
+        ),
+        (
+            fixture!("psn00b-tiles-8bit.tim"),
+            fixture!("psn00b-tiles-8bit-ref.png"),
+            8592,
+        ),
+    ] {
+        let (got, want) = (decode_still(tim), decode_still(reference));
+        assert_eq!((got.w, got.h), (want.w, want.h));
+        let mut clear = 0;
+        for (g, w) in got.px.iter().zip(&want.px) {
+            if *g == 0 {
+                clear += 1;
+                assert_eq!(*w, BLACK, "透明的像素在参考图里应该是黑的");
+            } else {
+                assert_eq!(g, w);
+            }
+        }
+        assert_eq!(clear, transparent);
+    }
+}
+
+/// 拼一个 TIM：`clut` 是（颜色，每套几个），一套之后的都是别的调色板；图像的宽 `words` 以 16 位的字为单位。
+#[cfg(feature = "retro")]
+fn tim_file(flags: u32, clut: Option<(&[u16], u16)>, words: u16, h: u16, pixels: &[u8]) -> Vec<u8> {
+    let mut out = Vec::from(*b"\x10\0\0\0");
+    out.extend(flags.to_le_bytes());
+    if let Some((colors, per_set)) = clut {
+        out.extend((12 + colors.len() as u32 * 2).to_le_bytes());
+        out.extend([0, 0, 0, 0]); // 显存里的位置
+        out.extend(per_set.to_le_bytes());
+        out.extend((colors.len() as u16 / per_set).to_le_bytes());
+        out.extend(colors.iter().flat_map(|c| c.to_le_bytes()));
+    }
+    out.extend((12 + pixels.len() as u32).to_le_bytes());
+    out.extend([0, 0, 0, 0]);
+    out.extend(words.to_le_bytes());
+    out.extend(h.to_le_bytes());
+    out.extend(pixels);
+    out
+}
+
+#[test]
+#[cfg(feature = "retro")]
+fn tim_zero_is_transparent_and_only_the_first_palette_is_used() {
+    // 16 位：0x0000 是透明，0x8000（只有半透明位）是不透明的黑，0x7FFF 是白
+    let direct = tim_file(2, None, 3, 1, &[0, 0, 0, 0x80, 0xFF, 0x7F]);
+    let b = decode_still(&direct);
+    assert_eq!((b.w, b.h), (3, 1));
+    assert_eq!(b.px, [0, BLACK, WHITE]);
+    // 4 位，两套调色板各 16 色：只看第一套（0 号是红），第二套（0 号是蓝）不用
+    let mut colors = vec![0u16; 32];
+    colors[0] = 0x001F; // 红
+    colors[16] = 0x7C00; // 蓝
+    let b = decode_still(&tim_file(8, Some((&colors, 16)), 1, 1, &[0, 0]));
+    assert_eq!((b.w, b.h), (4, 1));
+    assert_eq!(b.px, [RED; 4], "4 个像素都取第一套的 0 号");
+    // 调色板里 0x0000 的那一项也是透明的；调色板之外的编号也是透明的
+    colors[1] = 0;
+    let b = decode_still(&tim_file(8, Some((&colors[..2], 2)), 1, 1, &[0x10, 0x32]));
+    assert_eq!(b.px, [RED, 0, 0, 0]);
+}
+
+#[test]
+#[cfg(feature = "retro")]
+fn tim_flags_above_the_low_byte_are_ignored_and_block_lengths_are_followed() {
+    // 有的工具不清标志的高三个字节（PSn00bSDK 示例里的 tiles_256.tim 就是），索尼的 SDK 也只看低字节
+    let pixels = [0x1F, 0x00, 0xE0, 0x03];
+    let plain = tim_file(2, None, 2, 1, &pixels);
+    let mut junk = plain.clone();
+    junk[5..8].copy_from_slice(&[0xF6, 0x28, 0x00]);
+    assert!(decode_still(&junk).px == decode_still(&plain).px);
+    assert_eq!(decode_still(&plain).px, [RED, GREEN]);
+    // 调色板块的长度比里面的颜色大：下一块从块长指的地方开始，中间多的字节跳过
+    let colors = [0x001Fu16, 0x03E0];
+    let mut padded = tim_file(8, Some((&colors, 2)), 1, 1, &[0x10, 0x10]);
+    let at = 8 + 12 + colors.len() * 2;
+    padded.splice(at..at, [0xEE; 4]);
+    padded[8..12].copy_from_slice(&(12 + colors.len() as u32 * 2 + 4).to_le_bytes());
+    assert_eq!(decode_still(&padded).px, [RED, GREEN, RED, GREEN]);
+    // 块长装不下它说的颜色就是坏文件
+    let mut short = tim_file(8, Some((&colors, 2)), 1, 1, &[0x10, 0x10]);
+    short[8..12].copy_from_slice(&14u32.to_le_bytes());
+    assert!(decode(&short).is_err());
+}
+
+#[test]
+#[cfg(feature = "retro")]
+fn broken_tim_files_are_refused() {
+    let good = fixture!("quad-8bit.tim");
+    assert!(decode(good).is_ok());
+    // 像素被截掉、调色板被截掉
+    assert!(decode(&good[..good.len() - 1]).is_err());
+    assert!(decode(&good[..100]).is_err());
+    // 4 位与 8 位的图没有调色板
+    assert!(decode(&tim_file(1, None, 2, 1, &[0; 4])).is_err());
+    // “混合”的格式（4）与未知的标志不认
+    assert!(decode(&tim_file(4, None, 2, 1, &[0; 4])).is_err());
+    assert!(decode(&tim_file(0x12, None, 2, 1, &[0; 4])).is_err());
+    // 宽或高是 0
+    assert!(decode(&tim_file(2, None, 0, 1, &[])).is_err());
+    assert!(decode(&tim_file(2, None, 1, 0, &[])).is_err());
+}
+
+#[test]
+#[cfg(feature = "retro")]
+fn msp_both_versions() {
+    // bilevel.msp 是 Pillow 写的旧版（DanM，原样的位图）；stripes-rle.msp 是按规范用小脚本写的新版
+    // （LinS，游程压缩，30×10，宽度不是 8 的倍数，最后一行的长度为 0，也就是空白），
+    // 参考图 stripes-rle-msp-ref.png 是 Pillow 的 MSP 解码器读出来的
+    let d = decode(fixture!("bilevel.msp")).unwrap();
+    assert_eq!(d.format, "MSP");
+    assert_quads(&still(d), CHECKER, 0);
+    let (got, want) = (
+        decode_still(fixture!("stripes-rle.msp")),
+        decode_still(fixture!("stripes-rle-msp-ref.png")),
+    );
+    assert_eq!((got.w, got.h), (30, 10));
+    assert!(got.px == want.px, "新版的像素与参考不一样");
+}
+
+#[test]
+#[cfg(feature = "retro")]
+fn broken_msp_files_are_refused() {
+    let v1 = fixture!("bilevel.msp");
+    let v2 = fixture!("stripes-rle.msp");
+    // 旧版少了一行；新版行长表被截掉、行数据被截掉、一行里的游程跑出了行尾
+    assert!(decode(&v1[..v1.len() - 1]).is_err());
+    assert!(decode(&v2[..40]).is_err());
+    assert!(decode(&v2[..v2.len() - 1]).is_err());
+    let mut bad_run = v2.to_vec();
+    // 第一行：行长表后面第一个字节是控制字节，改成要照抄 200 个字节
+    bad_run[32 + 2 * 10] = 200;
+    assert!(decode(&bad_run).is_err());
+    // 头里的宽与高大得离谱：不能先照它预留内存，也不能 panic
+    let mut huge = v1.to_vec();
+    huge[4..8].fill(0xFF);
+    assert!(decode(&huge).is_err());
+}
+
+#[test]
+#[cfg(feature = "retro")]
+fn macpaint_from_netpbm_with_and_without_macbinary() {
+    // 两个 MacPaint 都是 netpbm 的 pbmtomacp 写的（画布 576×720，图摆在正中，其余是白）。
+    // dither.mac 是抖动的渐变加一条黑带与两条斜线，参考图是 netpbm 的 macptopbm 读回来的（ImageMagick 读出来也一样）
+    let mac = fixture!("dither.mac");
+    let d = super::decode_hint(mac, Some("mac")).unwrap();
+    assert_eq!(d.format, "MacPaint");
+    let (got, want) = (still(d), decode_still(fixture!("dither-mac-ref.png")));
+    assert_eq!((got.w, got.h), (576, 720));
+    assert!(got.px == want.px, "像素与 macptopbm 的不一样");
+    // 棋盘：正中 16×8 的四块（左上角在 280,356），其余全白
+    let b = still(super::decode_hint(fixture!("bilevel.mac"), Some("pntg")).unwrap());
+    assert_eq!((b.w, b.h), (576, 720));
+    let at = |x: usize, y: usize| b.px[y * b.w + x];
+    assert_eq!(
+        [at(282, 357), at(293, 357), at(282, 362), at(293, 362)],
+        CHECKER
+    );
+    assert!([
+        (0, 0),
+        (575, 719),
+        (279, 356),
+        (296, 356),
+        (280, 364),
+        (100, 100)
+    ]
+    .into_iter()
+    .all(|(x, y)| at(x, y) == WHITE));
+    // 前面带着 MacBinary 头（文件类型 PNTG）的，不看扩展名也认得
+    let mut wrapped = vec![0u8; 128];
+    wrapped[1] = 4;
+    wrapped[2..6].copy_from_slice(b"test");
+    wrapped[65..69].copy_from_slice(b"PNTG");
+    wrapped[69..73].copy_from_slice(b"MPNT");
+    wrapped[83..87].copy_from_slice(&(mac.len() as u32).to_be_bytes());
+    wrapped.extend(mac);
+    assert!(decode_still(&wrapped).px == want.px);
+}
+
+#[test]
+#[cfg(feature = "retro")]
+fn macpaint_needs_its_extension_and_a_plausible_header() {
+    let mac = fixture!("dither.mac");
+    // 光看内容认不出，不给扩展名就不认
+    assert!(matches!(decode(mac), Err(super::Error::Unrecognized)));
+    // 叫 .mac 的别的东西（Maxima 的脚本、PDP-11 的汇编）不能当画来画
+    let text = b"kill(all);\nf(x) := x^2;\n".repeat(60);
+    assert!(super::decode_hint(&text, Some("mac")).is_err());
+    // 被截断的、只剩头的都报错
+    assert!(super::decode_hint(&mac[..mac.len() - 1], Some("mac")).is_err());
+    assert!(super::decode_hint(&mac[..512], Some("mac")).is_err());
+}
+
 // ---------- SVG ----------
 
 /// 矢量图按长边 2048 渲染：这张 16x8 的图放大 128 倍。

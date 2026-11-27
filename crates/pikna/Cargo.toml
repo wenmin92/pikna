@@ -27,7 +27,7 @@ hdr = []
 # Valve 的 VTF（Source 引擎的贴图）与 Blizzard 的 BLP（魔兽争霸 III、魔兽世界的贴图）也归这一项：
 # 像素格式与 DDS 大同小异，块解码共用同一份代码（BLP 的 JPEG 型借 jpeg 解码器，那是默认就带的）。
 dds = []
-# 老式位图：PCX / DCX / SGI / Sun Raster / XBM / XPM / WBMP（自写，无额外依赖）
+# 老式位图：PCX / DCX / SGI / Sun Raster / XBM / XPM / WBMP / XWD / TIM / MSP / MacPaint（自写，无额外依赖）
 retro = []
 # 相机原片：取内嵌的 JPEG 预览（无额外依赖）
 raw = []

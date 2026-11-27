@@ -98,6 +98,9 @@ pub const OPEN_WITH_ONLY: &[&str] = &[
     "pat",
     "vtf",
     "blp",
+    "tim",
+    "msp",
+    "macpaint",
     "aseprite",
     "blender",
 ];
@@ -328,6 +331,13 @@ pub const FAMILIES: &[Family] = &[
         exts: &["wbmp"],
         mimes: &["image/vnd.wap.wbmp"],
     },
+    // X 窗口的截图：shared-mime-info 里的正式名字是 image/x-xwindowdump
+    Family {
+        id: "xwd",
+        label: "XWD 截图",
+        exts: &["xwd"],
+        mimes: &["image/x-xwindowdump", "image/x-xwd"],
+    },
     Family {
         id: "svg",
         label: "SVG 矢量图",
@@ -495,6 +505,28 @@ pub const FAMILIES: &[Family] = &[
         label: "Blizzard BLP 贴图",
         exts: &["blp"],
         mimes: &["application/x-blp", "image/x-blp"],
+    },
+    // PlayStation 的 TIM（游戏贴图，做 PS1 游戏与模组的人有自己的工具）、Windows 1.x/2.x 的 MSP
+    // （.msp 在 Windows 上更常见的是 Windows Installer 的补丁）与经典 Mac 的 MacPaint
+    // （.mac 也是 Maxima 脚本的扩展名）：都没有在 shared-mime-info 登记（MacPaint 的 image/x-macpaint 除外），
+    // 也都只进“打开方式”，首项写成 application/ 开头的别名，名字是照惯例起的
+    Family {
+        id: "tim",
+        label: "PlayStation TIM 贴图",
+        exts: &["tim"],
+        mimes: &["application/x-tim", "image/x-tim"],
+    },
+    Family {
+        id: "msp",
+        label: "Windows 画图 MSP",
+        exts: &["msp"],
+        mimes: &["application/x-msp-paint", "image/x-msp"],
+    },
+    Family {
+        id: "macpaint",
+        label: "MacPaint 图像",
+        exts: &["mac", "pntg"],
+        mimes: &["application/x-macpaint", "image/x-macpaint"],
     },
     Family {
         id: "aseprite",

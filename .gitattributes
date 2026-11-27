@@ -46,3 +46,9 @@
 *.pat binary
 *.vtf binary
 *.blp binary
+# 老式位图的样本：XWD（大端的头与颜色表）、PlayStation 的 TIM、Windows 的 MSP、MacPaint（PackBits 压缩的）
+*.xwd binary
+*.tim binary
+*.msp binary
+*.mac binary
+*.pntg binary

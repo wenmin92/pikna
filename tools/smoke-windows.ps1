@@ -582,6 +582,39 @@ try {
     Check ($cutB.Code -ne 0 -and (($cutB.Out + $cutB.Err) -match 'BLP')) "a truncated BLP is refused with a reason (exit $($cutB.Code))"
     Remove-Item $blpPng, $cutBlp -ErrorAction SilentlyContinue
 
+    # 1s. Old bitmap formats: XWD (X screenshots), PlayStation TIM, Windows 1/2 MSP, MacPaint. The 16x8 files must give
+    #     quad.png exactly: the XWD files were taken by xwd on an Xvfb screen of each depth (plain and with -xy planes)
+    #     or hand-made after Xlib's rules, the TIM files were written to the specification and read back by ImageMagick.
+    #     imagemagick-input.xwd is ImageMagick's own test file, stripes-rle.msp a hand-made run-length MSP and
+    #     dither.mac a MacPaint file netpbm wrote, each next to the picture an independent reader made of it.
+    #     A truncated file is refused with a reason.
+    $oldPng = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-old.png'
+    foreach ($case in @(
+            @('quad.xwd', 'quad.png'), @('quad-16.xwd', 'quad.png'), @('quad-8.xwd', 'quad.png'), @('quad-xy.xwd', 'quad.png'),
+            @('quad-4bit.xwd', 'quad.png'), @('quad-direct.xwd', 'quad.png'), @('imagemagick-input.xwd', 'imagemagick-input-xwd-ref.png'),
+            @('quad-4bit.tim', 'quad.png'), @('quad-8bit.tim', 'quad.png'), @('quad-16bit.tim', 'quad.png'),
+            @('quad-24bit.tim', 'quad.png'), @('stripes-rle.msp', 'stripes-rle-msp-ref.png'),
+            @('dither.mac', 'dither-mac-ref.png'))) {
+        $old, $reference = $case
+        Remove-Item $oldPng -ErrorAction SilentlyContinue
+        $o = Invoke-Pikna @('convert', (Join-Path $fixtures $old), '-o', $oldPng)
+        Check ($o.Code -eq 0 -and (Test-Path $oldPng)) "convert opens $old (exit $($o.Code))"
+        if (Test-Path $oldPng) {
+            $worst = Get-WorstDifference $oldPng (Join-Path $fixtures $reference)
+            Check ($worst -eq 0) "$old agrees with $reference (worst difference $worst)"
+        }
+    }
+    foreach ($case in @(@('quad.xwd', 'XWD'), @('quad-8bit.tim', 'TIM'), @('stripes-rle.msp', 'MSP'), @('dither.mac', 'MacPaint'))) {
+        $old, $name = $case
+        $cutOld = Join-Path ([IO.Path]::GetTempPath()) "pikna-smoke-cut$([IO.Path]::GetExtension($old))"
+        $oldBytes = [IO.File]::ReadAllBytes((Join-Path $fixtures $old))
+        [IO.File]::WriteAllBytes($cutOld, [byte[]]($oldBytes[0..($oldBytes.Length - 20)]))
+        Remove-Item $oldPng -ErrorAction SilentlyContinue
+        $cutO = Invoke-Pikna @('convert', $cutOld, '-o', $oldPng)
+        Check ($cutO.Code -ne 0 -and (($cutO.Out + $cutO.Err) -match $name)) "a truncated $name file is refused with a reason (exit $($cutO.Code))"
+        Remove-Item $oldPng, $cutOld -ErrorAction SilentlyContinue
+    }
+
     # 2. version info, icon, manifest (all embedded by build.rs)
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Exe)
     Check ($info.FileDescription -eq 'pikna - image viewer') "version info: FileDescription = '$($info.FileDescription)'"

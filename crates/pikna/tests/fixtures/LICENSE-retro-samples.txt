@@ -1,0 +1,16 @@
+老式位图样本的来源与许可
+==========================
+
+除下面列出的几份真实文件外，本目录里 XWD、TIM、MSP、MacPaint 的样本都是本项目用 netpbm、Pillow、
+Xvfb 的 xwd 或小脚本生成的 16x8 测试图，不涉及第三方版权。
+
+psn00b-ball-4bit.tim、psn00b-tiles-8bit.tim
+  取自 PSn00bSDK 的示例（examples/graphics/balls/ball16c.tim 与 examples/graphics/tilesasm/tiles_256.tim），
+  PlayStation 的真实贴图。PSn00bSDK 的示例按 MPL 2.0 授权（见其 LICENSE.md），与本项目的许可证相同。
+  https://github.com/Lameguy64/PSn00bSDK
+  配套的 *-ref.png 是 ImageMagick 的 TIM 解码器读出来的参考图（它不认 0x0000 的透明，整张不透明）。
+
+imagemagick-input.xwd
+  取自 ImageMagick 的测试文件（PerlMagick/t/x11/input.xwd），70x46、24 位 DirectColor 的 XWD。
+  ImageMagick 按它自己的许可证（Apache 2.0 风格）授权：https://imagemagick.org/script/license.php
+  配套的 imagemagick-input-xwd-ref.png 是 ImageMagick 6 的 convert 读出来的参考图。

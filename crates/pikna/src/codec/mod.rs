@@ -359,9 +359,11 @@ const LEGACY_EXTS: &[&str] = &[
     "pnm", "pam", "qoi",
 ];
 
-/// 老式位图（见 [`retro`]）：PCX 与多页的 DCX、SGI（含 .rgb / .bw）、Sun Raster、XBM、XPM、WBMP。
+/// 老式位图（见 [`retro`]）：PCX 与多页的 DCX、SGI（含 .rgb / .bw）、Sun Raster、XBM、XPM、WBMP、
+/// X 的截图 XWD、PlayStation 的 TIM、Windows 1.x 与 2.x 的 MSP、经典 Mac 的 MacPaint（.mac / .pntg）。
 const RETRO_EXTS: &[&str] = &[
-    "pcx", "dcx", "sgi", "bw", "rgb", "rgba", "ras", "sun", "xbm", "xpm", "wbmp",
+    "pcx", "dcx", "sgi", "bw", "rgb", "rgba", "ras", "sun", "xbm", "xpm", "wbmp", "xwd", "tim",
+    "msp", "mac", "pntg",
 ];
 
 /// 设计软件的工程文件（见 [`project`]）：OpenRaster、Krita、Procreate、Sketch、Adobe XD、Figma、CorelDRAW、

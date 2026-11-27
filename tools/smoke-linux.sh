@@ -358,6 +358,30 @@ else
   echo "skip  BLP check (no fixtures at $fixtures/blp)"
 fi
 
+# 3e11. Old bitmap formats: XWD (X screenshots), PlayStation TIM, Windows 1/2 MSP, MacPaint. The 16x8 files must come out as the
+#       very PNG quad.png is re-encoded to: the XWD files were taken by xwd on an Xvfb screen of each depth (plain and with -xy
+#       planes) or hand-made after Xlib's rules, the TIM files were written to the specification and read back by ImageMagick.
+#       imagemagick-input.xwd is ImageMagick's own test file, stripes-rle.msp a hand-made run-length MSP and dither.mac a
+#       MacPaint file netpbm wrote, each next to the picture an independent reader made of it.
+if [ -f "$fixtures/quad.xwd" ]; then
+  for pair in quad.xwd:quad.png quad-16.xwd:quad.png quad-8.xwd:quad.png quad-xy.xwd:quad.png quad-4bit.xwd:quad.png \
+      quad-direct.xwd:quad.png imagemagick-input.xwd:imagemagick-input-xwd-ref.png quad-4bit.tim:quad.png \
+      quad-8bit.tim:quad.png quad-16bit.tim:quad.png quad-24bit.tim:quad.png stripes-rle.msp:stripes-rle-msp-ref.png \
+      dither.mac:dither-mac-ref.png; do
+    name="${pair%%:*}"
+    reference="${pair##*:}"
+    expect "$name is opened" "$BIN" convert "$fixtures/$name" -o "$tmp/old-$name.png" --strip
+    expect "the reference picture $reference is re-encoded" "$BIN" convert "$fixtures/$reference" -o "$tmp/old-ref-$name.png" --strip
+    expect "$name agrees with $reference" cmp -s "$tmp/old-$name.png" "$tmp/old-ref-$name.png"
+  done
+  for name in quad.xwd quad-8bit.tim stripes-rle.msp dither.mac; do
+    head -c "$(( $(wc -c < "$fixtures/$name") - 20 ))" "$fixtures/$name" > "$tmp/cut-$name"
+    expect "a truncated $name is refused" bash -c "! '$BIN' convert '$tmp/cut-$name' -o '$tmp/cut-$name.png'"
+  done
+else
+  echo "skip  old bitmap check (no fixture at $fixtures/quad.xwd)"
+fi
+
 # 3f. Windows metafiles need the system's GDI+: here they are recognized and refused, and the reason says so
 if [ -f "$fixtures/quad.emf" ]; then
   expect "an EMF is refused with the reason (needs Windows)" \
