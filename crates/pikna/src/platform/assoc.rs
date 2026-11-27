@@ -363,6 +363,14 @@ pub const FAMILIES: &[Family] = &[
         exts: &["iff", "lbm", "ilbm"],
         mimes: &["image/x-ilbm", "image/x-iff"],
     },
+    // 经典 Mac 的 PICT：shared-mime-info 里的正式名字是 image/x-pict（扩展名还有 .pict1、.pict2，太冷门，不认）。
+    // pikna 只画里面的位图，纯矢量的 PICT 会说明画不出来；但 Windows 与 Linux 上几乎没有别的看图软件认它，所以照常列成默认
+    Family {
+        id: "pict",
+        label: "Mac PICT 图像",
+        exts: &["pict", "pct"],
+        mimes: &["image/x-pict"],
+    },
     // FITS（天文学的图像格式）只进“打开方式”（见 OPEN_WITH_ONLY）：天文软件各有自己的默认程序，pikna 只是把数值
     // 拉伸成能看的亮度，当预览用；.fit 又和 Garmin 的运动记录撞名。shared-mime-info 里的正式名字就是
     // application/fits（别名 image/fits、image/x-fits），按文件头的 SIMPLE  = 认，与 pikna 自己的判断一致

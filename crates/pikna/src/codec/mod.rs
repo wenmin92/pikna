@@ -366,10 +366,11 @@ const LEGACY_EXTS: &[&str] = &[
 
 /// 老式位图（见 [`retro`]）：PCX 与多页的 DCX、SGI（含 .rgb / .bw）、Sun Raster、XBM、XPM、WBMP、
 /// X 的截图 XWD、PlayStation 的 TIM、Windows 1.x 与 2.x 的 MSP、经典 Mac 的 MacPaint（.mac / .pntg）、
-/// Amiga 的 IFF（.iff / .lbm / .ilbm；ANIM 动画的 .anim 与 Unity 的动画文件撞名，不列，按内容照样认）。
+/// Amiga 的 IFF（.iff / .lbm / .ilbm；ANIM 动画的 .anim 与 Unity 的动画文件撞名，不列，按内容照样认）、
+/// 经典 Mac 的 PICT（.pict / .pct；.pic 还是 Softimage、Radiance、PC Paint 等一堆格式的扩展名，不列，按内容照样认）。
 const RETRO_EXTS: &[&str] = &[
     "pcx", "dcx", "sgi", "bw", "rgb", "rgba", "ras", "sun", "xbm", "xpm", "wbmp", "xwd", "tim",
-    "msp", "mac", "pntg", "iff", "lbm", "ilbm",
+    "msp", "mac", "pntg", "iff", "lbm", "ilbm", "pict", "pct",
 ];
 
 /// 设计软件的工程文件（见 [`project`]）：OpenRaster、Krita、Procreate、Sketch、Adobe XD、Figma、CorelDRAW、

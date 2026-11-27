@@ -29,7 +29,7 @@ hdr = []
 dds = []
 # FITS（天文学的图像格式）：整数与浮点样本，数值范围很宽，自动拉伸亮度后显示（自写，无额外依赖）
 fits = []
-# 老式位图：PCX / DCX / SGI / Sun Raster / XBM / XPM / WBMP / XWD / TIM / MSP / MacPaint / Amiga IFF（自写，无额外依赖）
+# 老式位图：PCX / DCX / SGI / Sun Raster / XBM / XPM / WBMP / XWD / TIM / MSP / MacPaint / Amiga IFF / Mac PICT（自写，无额外依赖；PICT 里的 QuickTime JPEG 与 PNG 借 jpeg 与 png 解码器）
 retro = []
 # 相机原片：取内嵌的 JPEG 预览（无额外依赖）
 raw = []

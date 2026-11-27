@@ -451,6 +451,30 @@ else
   echo "skip  PVR check (no fixture at $fixtures/ktx/pvr/rocks.pvr)"
 fi
 
+# 3e15. Mac PICT pictures. The palette ones (ImageMagick 7 and netpbm's ppmtopict wrote them) and the pixel layouts no tool
+#       writes (2-bit, unpacked 4-bit, wide row counts, 16-bit, raw 32-bit, 24-bit without the pad byte, no 512-byte preface; a
+#       small script made them after the specification) must come out as the very PNG quad.png is re-encoded to; the 24-bit
+#       gradient ImageMagick wrote must match the PNG it was written from. The JPEG one is lossy, so here it only has to open
+#       (the tolerance comparison lives in the Windows script and the unit tests). A truncated file is refused.
+if [ -f "$fixtures/quad.pict" ]; then
+  for pair in quad.pict:quad.png quad-netpbm.pict:quad.png hand-2bit.pict:quad.png hand-4bit-raw.pict:quad.png \
+      hand-8bit-wide.pict:quad.png hand-16bit.pict:quad.png hand-16bit-raw.pict:quad.png hand-32bit-raw.pict:quad.png \
+      hand-24bit-packed.pict:quad.png hand-24bit-nohdr.pict:quad.png gradient-24bit.pict:gradient-pict-ref.png; do
+    name="${pair%%:*}"
+    reference="${pair##*:}"
+    expect "$name is opened" "$BIN" convert "$fixtures/$name" -o "$tmp/pict-$name.png" --strip
+    expect "the reference picture $reference is re-encoded" "$BIN" convert "$fixtures/$reference" -o "$tmp/pict-ref-$name.png" --strip
+    expect "$name agrees with $reference" cmp -s "$tmp/pict-$name.png" "$tmp/pict-ref-$name.png"
+  done
+  expect "quad-jpeg.pict is opened" "$BIN" convert "$fixtures/quad-jpeg.pict" -o "$tmp/pict-quad-jpeg.png"
+  head -c 700 "$fixtures/quad.pict" > "$tmp/cut.pict"
+  expect "a truncated PICT is refused" bash -c "! '$BIN' convert '$tmp/cut.pict' -o '$tmp/cut-pict.png'"
+  head -c 800 "$fixtures/quad-jpeg.pict" > "$tmp/cut-jpeg.pict"
+  expect "a truncated PICT with a JPEG is refused" bash -c "! '$BIN' convert '$tmp/cut-jpeg.pict' -o '$tmp/cut-pict-jpeg.png'"
+else
+  echo "skip  PICT check (no fixture at $fixtures/quad.pict)"
+fi
+
 # 3f. Windows metafiles need the system's GDI+: here they are recognized and refused, and the reason says so
 if [ -f "$fixtures/quad.emf" ]; then
   expect "an EMF is refused with the reason (needs Windows)" \

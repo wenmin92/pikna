@@ -63,3 +63,6 @@
 *.fits binary
 *.fit binary
 *.fts binary
+# Mac PICT：大端的指令流、PackBits 压缩的像素与内嵌的 JPEG，一个字节都不能被换行符转换动到
+*.pict binary
+*.pct binary

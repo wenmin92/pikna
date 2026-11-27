@@ -705,6 +705,44 @@ try {
         Remove-Item $pvrPng, $cutPvr -ErrorAction SilentlyContinue
     }
 
+    # 1w. Mac PICT pictures. The palette ones (ImageMagick 7 and netpbm's ppmtopict wrote them) and the pixel layouts no tool
+    #     writes (2-bit, unpacked 4-bit, wide row counts, 16-bit, raw 32-bit, 24-bit without the pad byte, no 512-byte preface;
+    #     a small script made them after the specification) must give quad.png exactly; the 24-bit gradient ImageMagick wrote
+    #     must give the PNG it was written from. The JPEG one (a QuickTime JPEG followed by a blank bitmap that must not paint
+    #     over it) is lossy, so it only has to land near quad.png. A truncated file is refused with a reason.
+    $pictPng = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-pict.png'
+    foreach ($case in @(
+            @('quad.pict', 'quad.png'), @('quad-netpbm.pict', 'quad.png'), @('hand-2bit.pict', 'quad.png'),
+            @('hand-4bit-raw.pict', 'quad.png'), @('hand-8bit-wide.pict', 'quad.png'), @('hand-16bit.pict', 'quad.png'),
+            @('hand-16bit-raw.pict', 'quad.png'), @('hand-32bit-raw.pict', 'quad.png'),
+            @('hand-24bit-packed.pict', 'quad.png'), @('hand-24bit-nohdr.pict', 'quad.png'),
+            @('gradient-24bit.pict', 'gradient-pict-ref.png'))) {
+        $pict, $reference = $case
+        Remove-Item $pictPng -ErrorAction SilentlyContinue
+        $pc = Invoke-Pikna @('convert', (Join-Path $fixtures $pict), '-o', $pictPng)
+        Check ($pc.Code -eq 0 -and (Test-Path $pictPng)) "convert opens $pict (exit $($pc.Code))"
+        if (Test-Path $pictPng) {
+            $worst = Get-WorstDifference $pictPng (Join-Path $fixtures $reference)
+            Check ($worst -eq 0) "$pict agrees with $reference (worst difference $worst)"
+        }
+    }
+    Remove-Item $pictPng -ErrorAction SilentlyContinue
+    $pj = Invoke-Pikna @('convert', (Join-Path $fixtures 'quad-jpeg.pict'), '-o', $pictPng)
+    Check ($pj.Code -eq 0 -and (Test-Path $pictPng)) "convert opens quad-jpeg.pict (exit $($pj.Code))"
+    if (Test-Path $pictPng) {
+        $worst = Get-WorstDifference $pictPng (Join-Path $fixtures 'quad.png')
+        Check ($worst -le 6) "quad-jpeg.pict is near quad.png, the blank bitmap after the JPEG did not paint over it (worst difference $worst)"
+    }
+    foreach ($case in @(@('quad.pict', 700), @('quad-jpeg.pict', 800))) {
+        $cutName, $keep = $case
+        $cutPict = Join-Path ([IO.Path]::GetTempPath()) "pikna-smoke-cut-$cutName"
+        [IO.File]::WriteAllBytes($cutPict, [byte[]]([IO.File]::ReadAllBytes((Join-Path $fixtures $cutName))[0..($keep - 1)]))
+        Remove-Item $pictPng -ErrorAction SilentlyContinue
+        $cutC = Invoke-Pikna @('convert', $cutPict, '-o', $pictPng)
+        Check ($cutC.Code -ne 0 -and (($cutC.Out + $cutC.Err) -match 'PICT')) "a truncated $cutName is refused with a reason (exit $($cutC.Code))"
+        Remove-Item $pictPng, $cutPict -ErrorAction SilentlyContinue
+    }
+
     # 2. version info, icon, manifest (all embedded by build.rs)
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Exe)
     Check ($info.FileDescription -eq 'pikna - image viewer') "version info: FileDescription = '$($info.FileDescription)'"

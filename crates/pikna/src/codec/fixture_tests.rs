@@ -1536,6 +1536,109 @@ fn ilbm_refuses_what_it_cannot_show() {
     assert!(decode(&quad[..12]).is_err());
 }
 
+// ---------- Mac PICT ----------
+
+#[test]
+#[cfg(feature = "retro")]
+fn pict_written_by_imagemagick_and_netpbm() {
+    // 两份都是只有 4 种颜色的 8 位调色板图（PackBitsRect）：一份 ImageMagick 7 写的，一份 netpbm 的 ppmtopict 写的。
+    // ImageMagick 读自己写的那份、读出来与这里一样
+    for (name, data) in [
+        ("quad.pict", fixture!("quad.pict")),
+        ("quad-netpbm.pict", fixture!("quad-netpbm.pict")),
+    ] {
+        let d = decode(data).unwrap();
+        assert_eq!(d.format, "PICT", "{name}");
+        assert!(d.note.is_none(), "{name}");
+        assert_quads(&still(d), OPAQUE, 0);
+    }
+}
+
+#[test]
+#[cfg(feature = "retro")]
+fn pict_direct_pixels_with_and_without_alpha() {
+    // ImageMagick 7 写的 32×16 渐变图（颜色多于 256 种，所以是 DirectBitsRect、按分量打包），一份不透明、一份带渐变的 Alpha。
+    // ImageMagick 读不了 Alpha，带 Alpha 的这份靠它写出来的结构核对：Alpha 在最前面的一个色面里。
+    // 参考图是写成 PICT 之前的 PNG，一个像素也不差
+    for (name, data, reference) in [
+        (
+            "gradient-24bit",
+            fixture!("gradient-24bit.pict"),
+            fixture!("gradient-pict-ref.png"),
+        ),
+        (
+            "gradient-alpha",
+            fixture!("gradient-alpha.pict"),
+            fixture!("gradient-a-pict-ref.png"),
+        ),
+    ] {
+        let got = decode_still(data);
+        let want = decode_still(reference);
+        assert_eq!((got.w, got.h), (32, 16), "{name}");
+        assert_eq!(got.opaque, want.opaque, "{name}");
+        assert_eq!(got.px, want.px, "{name}");
+    }
+    assert!(!decode_still(fixture!("gradient-alpha.pict")).opaque);
+}
+
+#[test]
+#[cfg(feature = "retro")]
+fn pict_with_a_quicktime_jpeg() {
+    // ImageMagick 的 `-compress JPEG`：先是 QuickTime 的 JPEG（指令 0x8200），后面跟一块像素全是 0 的空白位图，
+    // 给不认 QuickTime 的程序看。这块空白不能盖掉 JPEG；ImageMagick 读这份，像素与这里逐个相同
+    let d = decode(fixture!("quad-jpeg.pict")).unwrap();
+    assert_eq!(d.format, "PICT");
+    assert!(d.note.is_none());
+    assert_quads(&still(d), OPAQUE, 6);
+}
+
+#[test]
+#[cfg(feature = "retro")]
+fn pict_hand_written_pixel_layouts() {
+    // 现成的工具不会写的像素排列，按规范用小脚本手写：2 位调色板、不打包的 4 位（BitsRect）、每行字节数占 2 个字节的 8 位、
+    // 16 位（原样与按字打包）、32 位（原样、去掉空位的 24 位）、没有 512 字节的头的。像素都是那张四象限图
+    for (name, data) in [
+        ("hand-2bit.pict", fixture!("hand-2bit.pict")),
+        ("hand-4bit-raw.pict", fixture!("hand-4bit-raw.pict")),
+        ("hand-8bit-wide.pict", fixture!("hand-8bit-wide.pict")),
+        ("hand-16bit.pict", fixture!("hand-16bit.pict")),
+        ("hand-16bit-raw.pict", fixture!("hand-16bit-raw.pict")),
+        ("hand-32bit-raw.pict", fixture!("hand-32bit-raw.pict")),
+        ("hand-24bit-packed.pict", fixture!("hand-24bit-packed.pict")),
+        ("hand-24bit-nohdr.pict", fixture!("hand-24bit-nohdr.pict")),
+    ] {
+        let d = decode(data).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert_eq!(d.format, "PICT", "{name}");
+        assert!(d.note.is_none(), "{name}");
+        assert_quads(&still(d), OPAQUE, 0);
+    }
+    // 黑白位图（1 是黑）：2×2 一格的棋盘、左上角是黑的；一份 96 宽打包的，一份 16 宽第一版的
+    for (name, data, width) in [
+        ("hand-bilevel.pict", fixture!("hand-bilevel.pict"), 96),
+        ("hand-bilevel-v1.pict", fixture!("hand-bilevel-v1.pict"), 16),
+    ] {
+        let d = decode(data).unwrap();
+        assert_eq!(d.format, "PICT", "{name}");
+        let b = still(d);
+        assert_eq!((b.w, b.h), (width, 8), "{name}");
+        for (i, &p) in b.px.iter().enumerate() {
+            let (x, y) = (i % b.w, i / b.w);
+            let want = if (x / 2 + y / 2) % 2 == 0 {
+                BLACK
+            } else {
+                WHITE
+            };
+            assert_eq!(p, want, "{name}: ({x}, {y})");
+        }
+    }
+    // 带 Alpha 的 32 位：按分量打包（Alpha 的色面在最前）与原样的（每个像素 Alpha、红、绿、蓝）
+    for data in [fixture!("hand-alpha.pict"), fixture!("hand-alpha-raw.pict")] {
+        let b = decode_still(data);
+        assert!(!b.opaque);
+        assert_quads(&b, WITH_ALPHA, 1);
+    }
+}
+
 // ---------- SVG ----------
 
 /// 矢量图按长边 2048 渲染：这张 16x8 的图放大 128 倍。

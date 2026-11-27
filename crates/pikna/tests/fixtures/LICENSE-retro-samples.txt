@@ -16,3 +16,11 @@ imagemagick-input.xwd
   取自 ImageMagick 的测试文件（PerlMagick/t/x11/input.xwd），70x46、24 位 DirectColor 的 XWD。
   ImageMagick 按它自己的许可证（Apache 2.0 风格）授权：https://imagemagick.org/script/license.php
   配套的 imagemagick-input-xwd-ref.png 是 ImageMagick 6 的 convert 读出来的参考图。
+
+quad.pict、quad-jpeg.pict、gradient-24bit.pict、gradient-alpha.pict、quad-netpbm.pict（Mac PICT）
+  都是本项目生成的测试图，不涉及第三方版权：前四份由 ImageMagick 7 写成（quad-jpeg.pict 用的是 -compress JPEG），
+  quad-netpbm.pict 由 netpbm 的 ppmtopict 写成；gradient-pict-ref.png 与 gradient-a-pict-ref.png 是写成 PICT
+  之前的原图，用 Pillow 生成。hand-*.pict 是现成的工具不会写的像素排列（2 位与不打包的 4 位、16 位、原样的 32 位、
+  去掉空位的 24 位、带 Alpha 的、黑白位图与第一版的），按规范用小脚本手写；测试（codec/retro/pict/tests.rs）里
+  另有一套用 Rust 手拼的。真实的 24 位 PICT（FFmpeg 的 FATE 样本 TRU256.PCT）没有收进来，
+  只在本地用 FFmpeg 的解码结果逐像素对过。
