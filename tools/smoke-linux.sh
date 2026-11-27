@@ -235,9 +235,31 @@ if [ -f "$fixtures/ktx/unicode.ktx2" ]; then
   head -c 100 "$fixtures/ktx/unicode.ktx2" > "$tmp/cut.ktx2"
   expect "a truncated KTX2 file is refused" bash -c "! '$BIN' convert '$tmp/cut.ktx2' -o '$tmp/cut-ktx.png'"
 fi
-if [ -f "$fixtures/ktx/r8g8b8a8_srgb_mip_blze.ktx2" ]; then
-  expect "a Basis Universal file is refused with the reason" \
-    bash -c "out=\$('$BIN' convert '$fixtures/ktx/r8g8b8a8_srgb_mip_blze.ktx2' -o '$tmp/basis.png' 2>&1 || true); [ ! -e '$tmp/basis.png' ] && grep -q Basis <<<\"\$out\""
+
+# 3e5b. Basis Universal, in a KTX2 or as a .basis file (ETC1S and UASTC, with and without alpha, mipmaps, a cube, an
+#       array). Khronos' BasisLZ sample is a flat red; the other files were made with Binomial's own encoder from
+#       synthetic pictures. Each must come out as exactly the picture Binomial's own transcoder makes of it (both
+#       go through the same PNG encoder, so identical pixels give identical files). A .basis cut short is refused.
+for spec in ktx/r8g8b8a8_srgb_mip_blze.ktx2:ktx/reference-blze.png \
+            basis/etc1s_rgb.ktx2:basis/reference-etc1s_rgb.png basis/etc1s_rgba_mip.ktx2:basis/reference-etc1s_rgba_mip.png \
+            basis/etc1s_cube.ktx2:basis/reference-etc1s_cube.png basis/uastc_rgb_zstd.ktx2:basis/reference-uastc_rgb_zstd.png \
+            basis/uastc_rgba_raw.ktx2:basis/reference-uastc_rgba_raw.png basis/uastc_la.ktx2:basis/reference-uastc_la.png \
+            basis/uastc_array.ktx2:basis/reference-uastc_array.png basis/etc1s_alpha.basis:basis/reference-etc1s_alpha.png \
+            basis/uastc.basis:basis/reference-uastc.png; do
+  file=${spec%%:*}
+  ref=${spec##*:}
+  base=$(basename "$file")
+  if [ -f "$fixtures/$file" ] && [ -f "$fixtures/$ref" ]; then
+    expect "$file is opened" "$BIN" convert "$fixtures/$file" -o "$tmp/basis-$base.png"
+    expect "the reference picture of $file is re-encoded" "$BIN" convert "$fixtures/$ref" -o "$tmp/basis-ref-$base.png"
+    expect "$file agrees with the Basis Universal transcoder" cmp -s "$tmp/basis-$base.png" "$tmp/basis-ref-$base.png"
+  else
+    echo "skip  Basis Universal check (no fixture at $fixtures/$file)"
+  fi
+done
+if [ -f "$fixtures/basis/uastc.basis" ]; then
+  head -c 1000 "$fixtures/basis/uastc.basis" > "$tmp/cut.basis"
+  expect "a truncated .basis file is refused" bash -c "! '$BIN' convert '$tmp/cut.basis' -o '$tmp/cut-basis.png'"
 fi
 
 # 3e6. Single-file textures and a stereo photo. red.astc and etc1.pkm carry the very blocks of two Khronos test files

@@ -282,8 +282,9 @@ enum Kind {
     /// Blizzard 的 BLP（魔兽争霸 III 与魔兽世界的贴图）：同样属于 `dds` 特性。
     #[cfg(feature = "dds")]
     Blp,
-    /// KTX 与 KTX2（Khronos 的 GPU 贴图容器）：只取第一张图的最大那一级；
-    /// 单个文件的 ASTC 与 PKM（ETC）贴图也在这里，它们只有一张图。
+    /// KTX 与 KTX2（Khronos 的 GPU 贴图容器，含里面的 Basis Universal）：只取第一张图的最大那一级；
+    /// 单个文件的 ASTC、PKM（ETC）、PVR 与 Basis Universal 的 `.basis` 贴图也在这里，它们只有一张图
+    /// （`.basis` 里有好几张的只取第一张）。
     #[cfg(feature = "ktx")]
     Ktx,
     #[cfg(feature = "exr")]
@@ -418,9 +419,10 @@ pub fn image_exts() -> impl Iterator<Item = &'static str> {
         // BLP 的扩展名也是 GNOME 的 Blueprint 界面描述文件的，列目录时会混进来，打开时看文件头
         (&["dds", "vtf", "blp"], cfg!(feature = "dds")),
         // ASTC、PKM 与 PVR 是别家的 GPU 贴图容器，与 KTX 同属 `ktx` 特性（共用块解码）；
-        // CCZ 是 cocos2d 引擎给 PVR 套的压缩（`.pvr.ccz`），它也套别的资源（`.plist.ccz`、`.tmx.ccz`），列目录时会混进来，打开时看内容
+        // CCZ 是 cocos2d 引擎给 PVR 套的压缩（`.pvr.ccz`），它也套别的资源（`.plist.ccz`、`.tmx.ccz`），列目录时会混进来，打开时看内容；
+        // BASIS 是 Basis Universal 的老容器（KTX2 之前的），量子化学里的基组文件也叫 `.basis`，同样打开时看内容
         (
-            &["ktx", "ktx2", "astc", "pkm", "pvr", "ccz"],
+            &["ktx", "ktx2", "astc", "pkm", "pvr", "ccz", "basis"],
             cfg!(feature = "ktx"),
         ),
         (&["exr"], cfg!(feature = "exr")),

@@ -33,6 +33,7 @@
 # KTX 与 KTX2 的样本、ASTC 的块数据与它们的参考位图：一个字节都不能被换行符转换动到
 *.ktx binary
 *.ktx2 binary
+*.basis binary
 *.astc binary
 *.pkm binary
 *.pvr binary

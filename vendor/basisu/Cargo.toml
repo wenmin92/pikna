@@ -1,0 +1,13 @@
+[package]
+name = "basisu"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Basis Universal（.ktx2 与 .basis）的纯 Rust 转码器：basisu 0.1.0 的精简版，只做 ETC1S 与 UASTC LDR 到 RGBA8 的转码（见 README.md）"
+repository = "https://github.com/marcogomez/basisu"
+publish = false
+
+# 不依赖任何别的库：Zstandard 解压由调用方通过 `Inflate` 传进来。
+[lib]
+name = "basisu"
+path = "src/lib.rs"

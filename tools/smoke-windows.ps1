@@ -264,8 +264,8 @@ try {
     # 1k. KTX and KTX2 (GPU texture containers). Khronos' own test files: the uncompressed ones next to the pictures
     #     taken out separately by a few lines of Python (Pillow saved the PNG), the ASTC and ETC2 twins of a red square
     #     against the same picture (ASTC exactly, ETC2 within the lossy encoder's rounding), the two sRGB/linear
-    #     spellings of one ETC2 photo against each other. What cannot be shown (Basis Universal, a damaged Zstandard
-    #     level, a file cut short) is refused with a reason.
+    #     spellings of one ETC2 photo against each other. What cannot be shown (a damaged Zstandard level, a file cut
+    #     short) is refused with a reason.
     $ktxDir = Join-Path $fixtures 'ktx'
     $ktxPng = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-ktx.png'
     $ktxPng2 = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-ktx2.png'
@@ -309,11 +309,37 @@ try {
     [IO.File]::WriteAllBytes($cutKtx, [byte[]]([IO.File]::ReadAllBytes((Join-Path $ktxDir 'unicode.ktx2'))[0..99]))
     $cutK = Invoke-Pikna @('convert', $cutKtx, '-o', $ktxPng)
     Check ($cutK.Code -ne 0 -and (($cutK.Out + $cutK.Err) -match 'KTX')) "a truncated KTX2 file is refused with a reason (exit $($cutK.Code))"
-    $basis = Invoke-Pikna @('convert', (Join-Path $ktxDir 'r8g8b8a8_srgb_mip_blze.ktx2'), '-o', $ktxPng)
-    Check ($basis.Code -ne 0 -and (($basis.Out + $basis.Err) -match 'Basis')) "a Basis Universal file is refused with a reason (exit $($basis.Code))"
     $badZ = Invoke-Pikna @('convert', (Join-Path $ktxDir 'invalid_zstd_level0_padding.ktx2'), '-o', $ktxPng)
     Check ($badZ.Code -ne 0 -and (($badZ.Out + $badZ.Err) -match 'KTX')) "a KTX2 file with a damaged Zstandard level is refused with a reason (exit $($badZ.Code))"
     Remove-Item $ktxPng, $cutKtx -ErrorAction SilentlyContinue
+
+    # 1k2. Basis Universal, in a KTX2 or as a .basis file (ETC1S and UASTC, with and without alpha, mipmaps, a cube,
+    #      an array). Khronos' BasisLZ sample is a flat red; the other files were made with Binomial's own encoder
+    #      from synthetic pictures, and each must come out as exactly the picture Binomial's own transcoder makes
+    #      of it (worst difference 0). A .basis file cut short is refused with a reason.
+    $basisDir = Join-Path $fixtures 'basis'
+    Remove-Item $ktxPng -ErrorAction SilentlyContinue
+    $blz = Invoke-Pikna @('convert', (Join-Path $ktxDir 'r8g8b8a8_srgb_mip_blze.ktx2'), '-o', $ktxPng)
+    Check ($blz.Code -eq 0 -and (Test-Path $ktxPng)) "convert opens the BasisLZ sample (exit $($blz.Code))"
+    if (Test-Path $ktxPng) {
+        $worst = Get-WorstDifference $ktxPng (Join-Path $ktxDir 'reference-blze.png')
+        Check ($worst -eq 0) "the BasisLZ sample agrees with the Basis Universal transcoder (worst difference $worst, allowed 0)"
+    }
+    foreach ($name in 'etc1s_rgb.ktx2', 'etc1s_rgba_mip.ktx2', 'etc1s_cube.ktx2', 'uastc_rgb_zstd.ktx2', 'uastc_rgba_raw.ktx2', 'uastc_la.ktx2', 'uastc_array.ktx2', 'etc1s_alpha.basis', 'uastc.basis') {
+        Remove-Item $ktxPng -ErrorAction SilentlyContinue
+        $bs = Invoke-Pikna @('convert', (Join-Path $basisDir $name), '-o', $ktxPng)
+        Check ($bs.Code -eq 0 -and (Test-Path $ktxPng)) "convert opens $name (exit $($bs.Code))"
+        if (Test-Path $ktxPng) {
+            $worst = Get-WorstDifference $ktxPng (Join-Path $basisDir ('reference-' + [IO.Path]::GetFileNameWithoutExtension($name) + '.png'))
+            Check ($worst -eq 0) "$name agrees with the Basis Universal transcoder (worst difference $worst, allowed 0)"
+        }
+    }
+    Remove-Item $ktxPng -ErrorAction SilentlyContinue
+    $cutBasis = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-cut.basis'
+    [IO.File]::WriteAllBytes($cutBasis, [byte[]]([IO.File]::ReadAllBytes((Join-Path $basisDir 'uastc.basis'))[0..999]))
+    $cutBs = Invoke-Pikna @('convert', $cutBasis, '-o', $ktxPng)
+    Check ($cutBs.Code -ne 0 -and (($cutBs.Out + $cutBs.Err) -match 'Basis')) "a truncated .basis file is refused with a reason (exit $($cutBs.Code))"
+    Remove-Item $ktxPng, $cutBasis -ErrorAction SilentlyContinue
 
     # 1l. Pages of a document: `--page` writes one numbered file per page, each page at its own size. The PDF is
     #     drawn page by page in the helper process (pages of 200x100, 100x200 and 150x150 points, 2048 on the long

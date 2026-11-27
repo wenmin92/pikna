@@ -9,7 +9,7 @@ use ruzstd::encoding::{compress_to_vec, CompressionLevel};
 use super::{KTX1_MAGIC, KTX2_MAGIC};
 
 /// 键值对：每项 4 字节的长度，接着是“键、一个 0、值、一个 0”，补齐到 4 字节的倍数。
-fn pairs_bytes(pairs: &[(&str, &str)], big_endian: bool) -> Vec<u8> {
+pub(in crate::codec) fn pairs_bytes(pairs: &[(&str, &str)], big_endian: bool) -> Vec<u8> {
     let mut out = Vec::new();
     for (key, value) in pairs {
         let mut entry = key.as_bytes().to_vec();
@@ -226,6 +226,43 @@ impl Ktx2 {
     }
 }
 
+/// 把单级、没超压缩的 KTX2 文件改成超压缩的（`scheme` 为 2 是 Zstandard，3 是 zlib），像素一点不变：
+/// 级别索引的第一项改成压缩后的长度与原来的长度，数据换成压缩后的。
+pub(in crate::codec) fn supercompressed(raw: &[u8], scheme: u32) -> Vec<u8> {
+    let word = |at: usize| u64::from_le_bytes(raw[at..at + 8].try_into().unwrap()) as usize;
+    assert_eq!(&raw[40..44], &1u32.to_le_bytes(), "只改单级的");
+    assert_eq!(&raw[44..48], &[0; 4], "已经是超压缩的");
+    let (at, len) = (word(80), word(88));
+    let level = &raw[at..at + len];
+    let packed = match scheme {
+        2 => compress_to_vec(level, CompressionLevel::Fastest),
+        3 => {
+            let mut z = ZlibEncoder::new(Vec::new(), Compression::default());
+            z.write_all(level).unwrap();
+            z.finish().unwrap()
+        }
+        _ => panic!("不是超压缩的方式：{scheme}"),
+    };
+    let mut out = raw[..at].to_vec();
+    out.extend(&packed);
+    out[44..48].copy_from_slice(&scheme.to_le_bytes());
+    out[88..96].copy_from_slice(&(packed.len() as u64).to_le_bytes());
+    out[96..104].copy_from_slice(&(len as u64).to_le_bytes());
+    out
+}
+
+/// Basis Universal 的样本 `tests/fixtures/basis/uastc_rgba_raw.ktx2` 改成 Zstandard 与 zlib 超压缩的两种写法：
+/// 编码器自己只写 Zstandard，zlib 的是规范允许的，所以照规范重新打包。模糊测试用，也给 Basis 的测试用。
+pub(in crate::codec) fn basis_rewrapped() -> Vec<(&'static str, Vec<u8>)> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/basis/uastc_rgba_raw.ktx2");
+    let raw = std::fs::read(&path).unwrap_or_else(|e| panic!("读不了 {}：{e}", path.display()));
+    vec![
+        ("uastc-zstd.ktx2", supercompressed(&raw, 2)),
+        ("uastc-zlib.ktx2", supercompressed(&raw, 3)),
+    ]
+}
+
 /// 一个 `.astc` 文件：魔数、块的宽高深（各 1 字节）、图的宽高深（各 3 字节，小端），后面是 `blocks`。
 pub(in crate::codec) fn astc_file(
     block: (u8, u8, u8),
@@ -379,7 +416,8 @@ pub(in crate::codec) fn files() -> Vec<(&'static str, Vec<u8>)> {
     out
 }
 
-/// 另一批种子：本来就该被好好拒绝的（Basis、PVRTC2、不认识的格式）。突变之后说不定就读得出来了。
+/// 另一批种子：本来就该被好好拒绝的（描述符写着 Basis 却没有像样的数据、PVRTC2、不认识的格式）。
+/// 突变之后说不定就读得出来了。真的 Basis 文件在 `tests/fixtures/basis/`，模糊测试另外读。
 pub(in crate::codec) fn rejected() -> Vec<(&'static str, Vec<u8>)> {
     let mut basis = Ktx2::new(0, 8, 8);
     basis.model = 166;

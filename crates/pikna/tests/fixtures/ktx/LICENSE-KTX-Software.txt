@@ -7,6 +7,9 @@ under their original names (the name prefix of the folder they came from is drop
 
 reference-*.png are what independent code (a few lines of Python parsing the container by hand, and
 Pillow writing the PNG) makes of the uncompressed files next to them; they are derived from the same files.
+The exception is reference-blze.png: r8g8b8a8_srgb_mip_blze.ktx2 is BasisLZ-compressed, so its reference is what
+the transcoder of Binomial's Basis Universal 2.10.0 (`basisu -unpack`) makes of its first level (a flat 64x64
+(253, 0, 0); see ../basis/LICENSE-basis-samples.txt), written as a PNG by Pillow.
 
 The Apache License 2.0 follows.
 

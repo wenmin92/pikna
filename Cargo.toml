@@ -7,6 +7,7 @@ exclude = [
     "vendor/jpeg-encoder",
     "vendor/exr",
     "vendor/hayro-jpeg2000",
+    "vendor/basisu",
 ]
 default-members = ["crates/pikna"]
 

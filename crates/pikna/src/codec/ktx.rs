@@ -6,7 +6,7 @@
 //!   没压缩的像素每行补齐到 4 字节。
 //! * **KTX 2.0**：80 字节的头加一张级别索引（Vulkan 的 `vkFormat`），数据格式描述符（DFD）与键值对在索引之后，
 //!   各级的数据按“小的在前”存放，可以再用 Zstandard 或 zlib 压缩（逐级独立）；整数一律小端，像素每行不补齐。
-//!   用 Basis Universal（ETC1S / UASTC）压缩的暂不支持，会说明。
+//!   `vkFormat` 为 0、描述符里写着 ETC1S 或 UASTC 的是 Basis Universal，见 [`basis`]。
 //!
 //! 认得的像素格式见 [`format`]：BC1–BC7（含 BC6H）、ETC1、ETC2、EAC（见 [`etc`]）、ASTC（LDR）、PVRTC（第一代，见 [`pvrtc`]）、
 //! 整数的 RGB / RGBA / 灰度、半精度与单精度浮点、B10G11R11 与 E5B9G9R9。浮点与 BC6H 的亮度范围超出屏幕时要压缩后才能显示，并说明。
@@ -15,7 +15,9 @@
 //!
 //! 单个文件的 ASTC（`.astc`）与 PKM（`.pkm`，ETC）装的是同样的压缩块，没有容器，也只有一张图，见 [`loose`]。
 //! PowerVR 的 PVR（含 cocos2d 的 `.pvr.ccz`）是另一种容器，装的也是这批像素格式，见 [`pvr`]。
+//! Basis Universal 的 `.basis` 文件是 KTX2 之前的老容器，装的和 KTX2 里的 Basis 一样，也在 [`basis`]。
 
+mod basis;
 mod etc;
 mod format;
 mod loose;
@@ -49,11 +51,8 @@ const MAX_EDGE: usize = 1 << 15;
 /// 第一张图的数据（解压之后）至多这么大：再大的多半是损坏的头，或者存心要人去申请内存的。
 const MAX_IMAGE_BYTES: usize = 1 << 31;
 
-/// 描述符里的颜色模型：Basis Universal 的两种。
-const MODEL_ETC1S: u8 = 163;
-const MODEL_UASTC: u8 = 166;
-
-/// 是 KTX 或 KTX2 文件，单个文件的 ASTC 与 PKM（见 [`loose`]），或者 PVR 与它的 CCZ 压缩（见 [`pvr`]）。
+/// 是 KTX 或 KTX2 文件，单个文件的 ASTC 与 PKM（见 [`loose`]），PVR 与它的 CCZ 压缩（见 [`pvr`]），
+/// 或者 Basis Universal 的 `.basis`（见 [`basis`]）。
 pub fn is_ktx(data: &[u8]) -> bool {
     data.starts_with(KTX1_MAGIC)
         || data.starts_with(KTX2_MAGIC)
@@ -61,6 +60,7 @@ pub fn is_ktx(data: &[u8]) -> bool {
         || loose::is_pkm(data)
         || pvr::is_pvr(data)
         || pvr::is_ccz(data)
+        || basis::is_basis_file(data)
 }
 
 fn bad(why: impl Display) -> Error {
@@ -84,6 +84,8 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
         pvr::decode(data)
     } else if pvr::is_ccz(data) {
         pvr::decode_ccz(data)
+    } else if basis::is_basis_file(data) {
+        basis::decode_file(data)
     } else {
         Err(Error::Unrecognized)
     }
@@ -111,17 +113,22 @@ struct Texture {
     notes: Vec<&'static str>,
 }
 
+/// 立方体贴图、纹理数组、三维纹理：只取第一个，并告知（说明记进 `notes`）。
+fn describe_extent(notes: &mut Vec<&'static str>, cube: bool, array: bool, volume: bool) {
+    if cube {
+        notes.push("立方体贴图，只显示第一个面");
+    } else if array {
+        notes.push("纹理数组，只显示第一张");
+    }
+    if volume {
+        notes.push("三维纹理，只显示第一层");
+    }
+}
+
 impl Texture {
     /// 立方体贴图、纹理数组、三维纹理：只取第一个，并告知。
     fn describe_extent(&mut self, cube: bool, array: bool, volume: bool) {
-        if cube {
-            self.notes.push("立方体贴图，只显示第一个面");
-        } else if array {
-            self.notes.push("纹理数组，只显示第一张");
-        }
-        if volume {
-            self.notes.push("三维纹理，只显示第一层");
-        }
+        describe_extent(&mut self.notes, cube, array, volume);
     }
 
     /// 把第一张图的数据解成画面。
@@ -339,13 +346,12 @@ fn first_image<'a>(
     Ok(Cow::Owned(out))
 }
 
-/// 没有 vkFormat 时，说明是什么压缩。
-fn basis_or_unknown(scheme: u32, model: Option<u8>) -> Error {
-    match model {
-        Some(MODEL_ETC1S) => bad("Basis Universal（ETC1S，BasisLZ）压缩的贴图，暂不支持"),
-        Some(MODEL_UASTC) => bad("Basis Universal（UASTC）压缩的贴图，暂不支持"),
-        _ if scheme == 1 => bad("BasisLZ 压缩的贴图，暂不支持"),
-        _ => bad("文件里没有说明像素格式（vkFormat 为 0）"),
+/// 没有 vkFormat、描述符里也没有 Basis 的颜色模型：说明是怎么回事。
+fn undefined_format(scheme: u32) -> Error {
+    if scheme == 1 {
+        bad("BasisLZ 压缩的贴图，但描述符里的颜色模型不是 ETC1S，认不出")
+    } else {
+        bad("文件里没有说明像素格式（vkFormat 为 0）")
     }
 }
 
@@ -378,11 +384,24 @@ fn decode2(data: &[u8]) -> Result<Decoded, Error> {
     let premultiplied = dfd.get(15).is_some_and(|flags| flags & 1 != 0);
     let pairs = slice(data, kvd_at.into(), kvd_len.into()).unwrap_or_default();
 
+    // Basis Universal 没有 vkFormat，颜色模型在描述符里；它的超压缩方式也有比 0 到 3 更多的几种（新版的 XUASTC），
+    // 所以要赶在检查超压缩方式之前交出去，由它说明
+    if vk == 0 && basis::is_model(model) {
+        return basis::decode_ktx2(
+            data,
+            basis::Ktx2Layout {
+                premultiplied,
+                flip: orientation(pairs, false),
+                cube: faces == 6,
+                array: layers > 0,
+            },
+        );
+    }
     if !matches!(scheme, 0..=3) {
         return Err(bad(format!("不认识的超压缩方式 {scheme}")));
     }
     if vk == 0 {
-        return Err(basis_or_unknown(scheme, model));
+        return Err(undefined_format(scheme));
     }
     if scheme == 1 {
         return Err(bad("BasisLZ 压缩要求像素格式为“未定义”，这个文件自相矛盾"));

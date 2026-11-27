@@ -74,7 +74,7 @@ const RAW_MIMES: &[&str] = &[
 /// Aseprite、Blender）有它们自己的阅读器与编辑器，pikna 只把 PDF 一页页画成位图，或者只显示文件里事先存好的预览图
 /// （GIMP 的 XCF 与 Aseprite 的文件没有预览图，是自己把图层叠出来的；Blender 的场景只能显示文件头里存的缩略图），当预览用，
 /// 不该因为用户登记了默认看图软件就把它们的默认程序顶掉；Windows 的动画光标（ANI）是装进系统当鼠标指针的，
-/// 看一眼可以，也不该被抢走默认程序；CCZ 是游戏引擎给各种资源套的压缩，不都是图片。
+/// 看一眼可以，也不该被抢走默认程序；CCZ 是游戏引擎给各种资源套的压缩，不都是图片；`.basis` 同时是量子化学基组文件的扩展名。
 /// 这条只管 Linux / BSD（那里登记就是改默认程序表）；Windows 上默认程序本来就得用户自己在设置页里点选。
 #[cfg_attr(windows, allow(dead_code))]
 pub const OPEN_WITH_ONLY: &[&str] = &[
@@ -106,6 +106,7 @@ pub const OPEN_WITH_ONLY: &[&str] = &[
     "aseprite",
     "blender",
     "ccz",
+    "basis",
 ];
 
 /// 全部类别。新增格式时要把它的扩展名归到这里的某一类（`every_openable_extension_has_a_family` 会提醒）。
@@ -286,6 +287,14 @@ pub const FAMILIES: &[Family] = &[
         label: "CCZ 压缩贴图",
         exts: &["ccz"],
         mimes: &["application/x-ccz", "image/x-pvr-ccz"],
+    },
+    // Basis Universal 的 .basis（KTX2 之前的老容器）：量子化学的基组文件也叫 .basis，所以同样只进“打开方式”
+    // （见 OPEN_WITH_ONLY），首项写成 application/ 开头的名字；shared-mime-info 里没有登记，名字是照惯例起的
+    Family {
+        id: "basis",
+        label: "Basis Universal 贴图",
+        exts: &["basis"],
+        mimes: &["application/x-basis-universal", "image/x-basis"],
     },
     Family {
         id: "exr",

@@ -842,13 +842,14 @@ fn the_size_of_the_first_image_follows_the_format() {
 // ───────────────────────────── 拒绝 ─────────────────────────────
 
 #[test]
-fn basis_universal_files_are_refused_and_the_reason_is_given() {
-    let mut uastc = Ktx2::new(0, 8, 8);
-    uastc.model = 166;
-    assert!(refused(&uastc.build(&noise(64, 1))).contains("UASTC"));
-    let mut etc1s = Ktx2::new(0, 8, 8);
-    etc1s.model = 163;
-    assert!(refused(&etc1s.build(&noise(64, 1))).contains("ETC1S"));
+fn files_that_claim_to_be_basis_universal_but_are_not_are_refused_and_the_reason_is_given() {
+    // 描述符写着 Basis 的颜色模型，数据却是几个随机字节：交给 Basis 的转码器，由它拒绝（真的 Basis 文件见 `basis`）
+    for model in [163, 166] {
+        let mut fake = Ktx2::new(0, 8, 8);
+        fake.model = model;
+        let why = refused(&fake.build(&noise(64, 1)));
+        assert!(why.starts_with("KTX: Basis Universal："), "{model}：{why}");
+    }
     // 超压缩方式是 BasisLZ（1），描述符里又没有颜色模型
     let blz = patched(
         Ktx2::new(0, 8, 8).build(&noise(64, 1)),

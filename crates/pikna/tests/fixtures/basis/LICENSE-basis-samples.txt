@@ -1,0 +1,28 @@
+Nothing in this directory is copied from another project; every file was made for pikna's tests.
+
+The pictures are synthetic (gradients, a checkerboard, an ellipse and a line, a few letters, an alpha ramp,
+cube faces in six colours), computed by a short Python script, so they carry no third-party copyright.
+
+The .ktx2 and .basis files are what the command-line tool of Binomial's Basis Universal, version 2.10.0
+(https://github.com/BinomialLLC/basis_universal, Apache License 2.0, Copyright (C) 2019-2026 Binomial LLC),
+makes of those pictures, with these options (single-threaded):
+
+  etc1s_rgb.ktx2        -ktx2 -etc1s           64x48, opaque
+  etc1s_rgba_mip.ktx2   -ktx2 -etc1s -mipmap   61x37, with alpha, six mip levels
+  etc1s_cube.ktx2       -ktx2 -etc1s -cubemap  six 16x16 faces
+  uastc_rgb_zstd.ktx2   -ktx2 -uastc           64x48, opaque (the tool's default: Zstandard supercompression)
+  uastc_rgba_raw.ktx2   -ktx2 -uastc -ktx2_no_zstandard         61x37, with alpha
+  uastc_la.ktx2         -ktx2 -uastc           40x24, luminance and alpha (Zstandard)
+  uastc_array.ktx2      -ktx2 -uastc -ktx2_no_zstandard -tex_array   two 32x24 layers
+  etc1s_alpha.basis     -basis -etc1s          61x37, with alpha
+  uastc.basis           -basis -uastc          64x48, opaque
+
+reference-*.png are what the same tool's own transcoder (`basisu -unpack`) makes of those files: level 0, first
+face or layer, to RGBA32. It writes the colour and the alpha plane as two PNG files; they are merged here into one
+RGBA PNG (RGB when the picture is opaque). pikna's decoder, which is the transcoder of vendor/basisu (a trimmed
+fork of the Rust port in the basisu crate, Apache License 2.0; see vendor/basisu/LICENSE and README.md), has to
+produce exactly these pixels.
+
+The Khronos sample of a BasisLZ file in ../ktx/ (r8g8b8a8_srgb_mip_blze.ktx2, from KTX-Software) is checked against
+the same tool in the same way; reference-blze.png there is its level 0 as the tool's transcoder makes it
+(a flat (253, 0, 0): ETC1S is lossy and the encoder stored 255 as 253).

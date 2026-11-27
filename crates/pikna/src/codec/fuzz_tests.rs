@@ -385,18 +385,19 @@ fn blend_files() -> Vec<Sample> {
     samples
 }
 
-/// 贴图文件的名字：KTX、KTX2，单个文件的 ASTC 与 PKM，以及 PVR 与它的 CCZ 压缩。
+/// 贴图文件的名字：KTX、KTX2，单个文件的 ASTC 与 PKM，PVR 与它的 CCZ 压缩，以及 Basis Universal 的 `.basis`。
 #[cfg(feature = "ktx")]
 fn is_texture_name(name: &str) -> bool {
-    [".ktx", ".ktx2", ".astc", ".pkm", ".pvr", ".ccz"]
+    [".ktx", ".ktx2", ".astc", ".pkm", ".pvr", ".ccz", ".basis"]
         .iter()
         .any(|ext| name.ends_with(ext))
 }
 
 /// Khronos 的真实 KTX 与 KTX2（`tests/fixtures/ktx/`）、ARM 的参考编码器写的 `.astc`（它下面的 `astc/`）、
-/// cocos2d-x 与 PowerVR SDK 的真实 PVR（`pvr/`），外加本来就该被拒绝的几份
-/// （Basis Universal 的、PVRTC2、不认识的格式、三维的 ASTC、早期的 ETC2 RGBA、大端的 PVR、加密的 CCZ）：
-/// 它们不在 `generated()` 里，那边要求样本都读得出来。
+/// cocos2d-x 与 PowerVR SDK 的真实 PVR（`pvr/`）、Basis Universal 官方编码器编的 KTX2 与 `.basis`
+/// （`tests/fixtures/basis/`，外加把其中一个改成 Zstandard 与 zlib 超压缩的两种写法），
+/// 外加本来就该被拒绝的几份（描述符写着 Basis 却没有像样的数据、PVRTC2、不认识的格式、三维的 ASTC、
+/// 早期的 ETC2 RGBA、大端的 PVR、加密的 CCZ）：它们不在 `generated()` 里，那边要求样本都读得出来。
 #[cfg(feature = "ktx")]
 fn ktx_files() -> Vec<Sample> {
     let mut samples = fuzz::files_in(&manifest("tests/fixtures/ktx"), is_texture_name);
@@ -406,9 +407,14 @@ fn ktx_files() -> Vec<Sample> {
             is_texture_name,
         ));
     }
+    samples.extend(fuzz::files_in(
+        &manifest("tests/fixtures/basis"),
+        is_texture_name,
+    ));
     samples.extend(
-        super::ktx::samples::rejected()
+        super::ktx::samples::basis_rewrapped()
             .into_iter()
+            .chain(super::ktx::samples::rejected())
             .map(|(name, data)| Sample::new(name, data)),
     );
     samples
@@ -1577,10 +1583,23 @@ const KTX_WORDS: &[&[u8]] = &[
     b"\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF",
     b"\xFF\xFF\xFF\xFF\xFF\xFF\xFF\x7F",
     b"\x00\x00\x00\x00\x00\x00\x00\x80",
-    // 描述符：总长 28、Basis 的两种颜色模型
+    // 描述符：总长 28，以及 Basis 要的 44 与 60；Basis 的颜色模型（ETC1S、UASTC LDR、两种 HDR、XUASTC 的头尾）
     b"\x1C\x00\x00\x00",
+    b"\x2C\x00\x00\x00",
+    b"\x3C\x00\x00\x00",
     b"\xA3\x01\x02\x00",
     b"\xA6\x01\x02\x01",
+    b"\xA7\x01\x02\x00",
+    b"\xA8\x01\x02\x00",
+    b"\xA9\x01\x02\x00",
+    b"\xB6\x01\x02\x00",
+    // .basis 的签名、版本与头长度（77），再加上头里的几个标志与类型：全局码本（8）、ETC1S（1）、视频（3）
+    b"\x73\x42\x13\x00\x4D\x00",
+    b"\x73\x42",
+    b"\x13\x00\x4D\x00",
+    b"\x08\x00",
+    b"\x01\x00",
+    b"\x03\x00\x00",
     // 压缩流：Zstandard 的魔数、zlib 的头
     b"\x28\xB5\x2F\xFD",
     b"\x78\x9C",

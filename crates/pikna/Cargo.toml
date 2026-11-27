@@ -67,7 +67,9 @@ blend = ["zstd"]
 # KTX / KTX2（Khronos 的 GPU 贴图容器，连同单个文件的 ASTC、PKM 与 Imagination 的 PVR，以及 cocos2d 给 PVR 套的 CCZ 压缩）：
 # 容器与 ETC / EAC、PVRTC 解码自写，BC 系列与整数、浮点像素借 dds 特性里的代码，
 # ASTC 交给 astc-decode（纯 Rust、无依赖），KTX2 里 Zstandard 压缩的数据用上面的 zstd，zlib 的（KTX2 与 CCZ）用 flate2。
-ktx = ["dds", "zstd", "dep:astc-decode"]
+# Basis Universal（KTX2 里的 ETC1S 与 UASTC，以及单独的 .basis 文件）交给 vendor/basisu：纯 Rust 的转码器，精简成只剩
+# ETC1S 与 UASTC LDR 转成 RGBA8 这一条路（它的 README.md 记着改了什么），Zstandard 解压由我们这边的 zstd 供给。
+ktx = ["dds", "zstd", "dep:astc-decode", "dep:basisu"]
 # EPS（及 PostScript 型的老 .ai）：没有 PostScript 解释器，只取文件里存好的预览——DOS 头里的 TIFF（要 tiff 特性）、
 # EPSI 的十六进制位图、Adobe 软件写进 XMP 的缩略图（自写，无额外依赖）。
 eps = ["tiff"]
@@ -136,6 +138,9 @@ hayro = { version = "0.9", default-features = false, features = ["embed-fonts", 
 ruzstd = { version = "0.9", default-features = false, features = ["std"], optional = true }
 # ASTC（LDR）解码：纯 Rust、无依赖，只要解一块的函数；HDR 的块它当错误色处理，我们另外在容器层拒绝 HDR 的格式。
 astc-decode = { version = "0.3", optional = true }
+# Basis Universal 转码：vendor/basisu 是上游 basisu 0.1.0 的精简版。上游为了转成十几种 GPU 格式带着约 11 MB 的源码表
+# （编进去要多 0.9 MiB 左右），看图只要 RGBA8，这些全去掉；容器的偏移与长度改成逐项核对，坏文件只会报错、不会崩。
+basisu = { path = "../../vendor/basisu", optional = true }
 # OpenEXR：不要 rayon（默认特性只有它）。
 # vendor/exr：上游 1.74.3 里 DWA 压缩的块头计数直接来自文件，损坏的文件会让解压前的内存预留失败、整个进程中止
 # （模糊测试找到的）；修补后改为按输入最多能膨胀出的大小预留。

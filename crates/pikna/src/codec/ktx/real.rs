@@ -412,10 +412,20 @@ fn open_as(data: &[u8], format: &str, what: &str) -> Bitmap {
 // ───────────────────────────── 拒绝 ─────────────────────────────
 
 #[test]
+fn the_basislz_sample_shows_the_flat_red_its_encoder_stored() {
+    // Khronos 的 BasisLZ（ETC1S）样本：第一级是 64×64 的纯红。ETC1S 是有损的，255 量化成了 253，
+    // Basis Universal 2.10 自己的转码器转出来也是 (253, 0, 0)，透明度 255（`reference-blze.png` 就是它的输出）
+    let decoded = open("r8g8b8a8_srgb_mip_blze.ktx2");
+    assert_eq!((decoded.format, &decoded.note), ("KTX2", &None));
+    let bitmap = still(decoded);
+    assert_eq!((bitmap.w, bitmap.h), (64, 64));
+    assert!(bitmap.opaque);
+    assert!(bitmap.px.iter().all(|&p| p == 0xFFFD_0000));
+    assert_eq!(bitmap.px, reference("blze").px);
+}
+
+#[test]
 fn files_that_cannot_be_shown_are_refused_with_the_reason() {
-    // BasisLZ（ETC1S）
-    let why = refused("r8g8b8a8_srgb_mip_blze.ktx2");
-    assert!(why.contains("Basis") && why.contains("暂不支持"), "{why}");
     // 数据比图需要的短：Khronos 的“不合规”样本之一，不能画出东西来
     let why = refused("invalid_zstd_level0_padding.ktx2");
     assert!(why.contains("短"), "{why}");
