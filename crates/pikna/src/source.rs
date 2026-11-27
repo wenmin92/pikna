@@ -73,8 +73,9 @@ pub enum Source {
     },
     /// 从剪贴板粘贴来的图：没有文件，也没有同一个文件夹里的邻居。
     Pasted(Pasted),
-    /// 文档（PDF、AI）的第 `page` 页（从 0 数起），翻页时按页要、按页缓存。`of` 是文档本身，不会又是一个 `Page`。
-    /// 只有第一页以外的页才用它：第一页就是文档自己（见 [`Source::page`]）。
+    /// 文档（PDF、AI、多页 TIFF）的第 `page` 页（从 0 数起），翻页时按页要、按页缓存。`of` 是文档本身，不会又是一个 `Page`。
+    /// 看图时只有第一页以外的页才用它：第一页就是文档自己（见 [`Source::page`]）；
+    /// 批量转换连第一页也走它（见 [`Source::only_page`]）。
     Page {
         of: Box<Source>,
         page: usize,
@@ -89,14 +90,19 @@ impl Source {
     /// 文档的第 `page` 页（从 0 数起）：第一页就是文档自己，缓存与预读都认同一个键；别的页另有一个键。
     /// 传进来的若已经是某一页，按它所属的文档算。
     pub fn page(&self, page: usize) -> Source {
-        let doc = self.document();
         if page == 0 {
-            doc.clone()
+            self.document().clone()
         } else {
-            Source::Page {
-                of: Box::new(doc.clone()),
-                page,
-            }
+            self.only_page(page)
+        }
+    }
+
+    /// 同 [`Source::page`]，但第一页也单独算一个来源：解码时只取这一页，不把整个文档载入
+    /// （多页 TIFF 平时一次载入各页，并把画布统一成最大的那页；这里是这一页自己的大小）。批量转换按页转时用。
+    pub fn only_page(&self, page: usize) -> Source {
+        Source::Page {
+            of: Box::new(self.document().clone()),
+            page,
         }
     }
 
@@ -197,6 +203,23 @@ impl Source {
             Source::Entry { archive, name } => archive::read(archive, name),
             Source::Pasted(pasted) => Ok(pasted.data.to_vec()),
             Source::Page { of, .. } => of.read(),
+        }
+    }
+
+    /// 文档一共几页：PDF、AI 与多页 TIFF 有页，别的图像算 1 页（不读文件）。
+    /// 页与文档数的是同一个数；数不出来（文件坏了、设了打开密码的 PDF……）是 `Err`，附原因。
+    pub fn page_count(&self) -> Result<usize, String> {
+        let doc = self.document();
+        match doc {
+            Source::File(path) => codec::page_count(path),
+            Source::Entry { archive, name } => {
+                // 先看扩展名：不是分页的格式，就不必把条目解压出来
+                if !doc.ext().as_deref().is_some_and(codec::is_paged_ext) {
+                    return Ok(1);
+                }
+                codec::page_count_bytes(&archive::read(archive, name)?, name)
+            }
+            Source::Pasted(_) | Source::Page { .. } => Ok(1),
         }
     }
 
@@ -360,6 +383,69 @@ mod tests {
         let keys: std::collections::HashSet<Source> =
             [doc.clone(), doc.page(1), doc.page(1), doc.page(2)].into();
         assert_eq!(keys.len(), 3);
+    }
+
+    #[test]
+    fn a_page_asked_for_alone_is_a_source_even_for_the_first_page() {
+        let doc = Source::file("dir/book.pdf");
+        let first = doc.only_page(0);
+        assert_ne!(first, doc, "解码时只取这一页：和整个文档不是同一个键");
+        assert_eq!(first.page_index(), 0);
+        assert_eq!(first.document(), &doc);
+        assert_eq!(first.label(), "book.pdf 第 1 页");
+        assert_eq!(first.stem(), "book-1");
+        // 从某一页再要，算的还是同一份文档的页
+        assert_eq!(doc.page(3).only_page(0), first);
+        assert_eq!(doc.only_page(3), doc.page(3));
+        // 看图时的写法：第一页回到文档自己
+        assert_eq!(first.page(0), doc);
+    }
+
+    #[test]
+    fn the_page_count_comes_from_documents_and_every_other_picture_is_one_page() {
+        let dir = std::env::temp_dir().join(format!("pikna-source-pages-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let tif = include_bytes!("../tests/fixtures/pages3.tif");
+        std::fs::write(dir.join("scan.tif"), tif).unwrap();
+        std::fs::write(
+            dir.join("single.tif"),
+            include_bytes!("../tests/fixtures/lzw.tif"),
+        )
+        .unwrap();
+        std::fs::write(dir.join("broken.tif"), b"II*\0not really").unwrap();
+        let zip = dir.join("pack.zip");
+        std::fs::write(
+            &zip,
+            build(
+                &[
+                    Item::deflated("docs/scan.tif", tif),
+                    Item::deflated("a.png", &[1u8; 10]),
+                ],
+                &Options::default(),
+            ),
+        )
+        .unwrap();
+        let in_zip = |name: &str| entry(zip.to_str().unwrap(), name);
+
+        // 不分页的格式连文件都不读：不在也算 1 页
+        assert_eq!(Source::file(dir.join("missing.png")).page_count(), Ok(1));
+        assert_eq!(Source::file(dir.join("missing.JPG")).page_count(), Ok(1));
+        assert_eq!(in_zip("ghost.png").page_count(), Ok(1));
+        assert_eq!(in_zip("a.png").page_count(), Ok(1));
+        // 分页的格式要读，读不到、读不懂都说原因
+        assert!(Source::file(dir.join("missing.tif")).page_count().is_err());
+        assert!(Source::file(dir.join("broken.tif")).page_count().is_err());
+        assert!(in_zip("ghost.tif").page_count().is_err());
+
+        assert_eq!(Source::file(dir.join("scan.tif")).page_count(), Ok(3));
+        assert_eq!(Source::file(dir.join("single.tif")).page_count(), Ok(1));
+        assert_eq!(in_zip("docs/scan.tif").page_count(), Ok(3));
+        // 页数的是它所属的文档
+        let third = Source::file(dir.join("scan.tif")).page(2);
+        assert_eq!(third.page_count(), Ok(3));
+        assert_eq!(pasted(b"x").page_count(), Ok(1));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

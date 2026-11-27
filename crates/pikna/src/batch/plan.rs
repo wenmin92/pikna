@@ -6,10 +6,16 @@
 //! - 同一批里两个输入转出同一个名字（`a.png` 与 `a.jpg` 都转成 JPEG），后到的改名，覆盖模式下也一样；
 //! - 覆盖模式只盖磁盘上已有的“别人的”文件，不会盖掉这一批里还没读的输入；
 //! - 比较路径不分大小写（Windows 与默认的 macOS 文件系统本来就不分；Linux 上多改个名也无妨）。
+//!
+//! 文档（PDF、AI、多页 TIFF）可以选页（见 [`Pages`]）：转几页就是几个任务，输出名是“文档名-页码”，
+//! 页码补零到最大那页的位数（`book-08.png`、`book-12.png`），按名字排序时页就是顺序的。
+//! 只转第一页（默认）的名字还是文档名，和没有选页时一样。
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use super::pages::{Pages, Selection, MAX_TASKS};
+use crate::codec::Decoded;
 use crate::encode::Format;
 use crate::source::Source;
 
@@ -34,12 +40,41 @@ pub enum Conflict {
     Skip,
 }
 
-/// 一件要做的事：把 `source` 转成 `format`，写到 `output`。
+/// 一件要做的事：把 `source`（文档的话是它的第 `page` 页）转成 `format`，写到 `output`。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Task {
     pub source: Source,
+    /// 转文档的哪一页（从 0 数起）；`None` 是整个文件当一张图转（不分页的输入，或只转第一页）。
+    pub page: Option<usize>,
     pub output: PathBuf,
     pub format: Format,
+    /// 输入的大小算进总账：同一个文档转出好几页，它的大小只记一次。
+    pub counts_input: bool,
+}
+
+impl Task {
+    /// 要解码的那个来源：文档的这一页（连第一页也只取这一页），或文件本身。
+    pub fn input(&self) -> Source {
+        match self.page {
+            Some(page) => self.source.only_page(page),
+            None => self.source.clone(),
+        }
+    }
+
+    /// 读出并解码要转的这张图。整个文件当一张图转时，多页的 TIFF 也只解第一页：
+    /// 各页大小不一，第一页就是它自己的大小，也不必把后面的页都载入。这条路走不通（内置解码器不认、
+    /// 只有系统解码器能解）就照常整个文件解。
+    pub fn decode(&self) -> Result<Decoded, String> {
+        let is_tiff = matches!(self.source.ext().as_deref(), Some("tif" | "tiff"));
+        match self.page {
+            None if is_tiff => self
+                .source
+                .only_page(0)
+                .decode()
+                .or_else(|_| self.source.decode()),
+            _ => self.input().decode(),
+        }
+    }
 }
 
 /// 排好的计划。
@@ -72,8 +107,13 @@ fn choose_format(
 }
 
 /// 排计划。`format` 为 `None` 时各个输入沿用自己的格式（写不出的改成 PNG）。
+///
+/// `counts` 是各输入的页数，与 `sources` 一一对应（见 [`super::pages::count_all`]）；
+/// `pages` 只选一页时用不着页数，给空的就行。
 pub fn plan(
     sources: &[Source],
+    pages: &Pages,
+    counts: &[Option<usize>],
     target: &Target,
     format: Option<Format>,
     conflict: Conflict,
@@ -87,15 +127,34 @@ pub fn plan(
     let mut names = Names::new(sources, conflict);
     let mut tasks = Vec::with_capacity(sources.len());
     let mut skipped = 0;
-    for source in sources {
+    for (index, source) in sources.iter().enumerate() {
         let format = choose_format(format, target, source)?;
-        match names.allocate(source, target, format)? {
-            Some(output) => tasks.push(Task {
-                source: source.clone(),
-                output,
-                format,
-            }),
-            None => skipped += 1,
+        let (list, width) = match pages.select(counts.get(index).copied().flatten()) {
+            Selection::Whole => (vec![None], 1),
+            Selection::Pages { pages, width } => (pages.into_iter().map(Some).collect(), width),
+        };
+        if matches!(target, Target::File(_)) && list.len() > 1 {
+            return Err(format!(
+                "输出指定成了单个文件，不能同时转 {} 页（输出文件夹请以 / 结尾）",
+                list.len()
+            ));
+        }
+        if tasks.len() + list.len() > MAX_TASKS {
+            return Err(format!("要转的页太多了（超过 {MAX_TASKS} 页），请分几次转"));
+        }
+        let mut first = true;
+        for page in list {
+            let numbering = page.map(|page| (page, width));
+            match names.allocate(source, target, format, numbering)? {
+                Some(output) => tasks.push(Task {
+                    source: source.clone(),
+                    page,
+                    output,
+                    format,
+                    counts_input: std::mem::take(&mut first),
+                }),
+                None => skipped += 1,
+            }
         }
     }
     Ok(Planned { tasks, skipped })
@@ -237,11 +296,13 @@ impl Names {
     }
 
     /// 给 `source` 起输出名；`None` 表示这个输入跳过。
+    /// `numbering` 是文档的某一页要带进名字的页码：（页的序号，从 0 数起；补零到几位）。
     fn allocate(
         &mut self,
         source: &Source,
         target: &Target,
         format: Format,
+        numbering: Option<(usize, usize)>,
     ) -> Result<Option<PathBuf>, String> {
         let ext = format.exts()[0];
         let dir = match target {
@@ -260,10 +321,21 @@ impl Names {
                 Source::Entry { name, .. } => under(dir, &entry_dir(name)),
             },
         };
-        // 文档的某一页的主名是“文档名-页码”，见 `Source::stem`
-        let stem = match source.document() {
-            Source::File(_) | Source::Pasted(_) | Source::Page { .. } => source.stem(),
-            Source::Entry { .. } => safe_name(&source.stem()),
+        let stem = match numbering {
+            // 转文档的一页：主名是“文档名-页码”，页码补零，按名字排序时页就是顺序的
+            Some((page, width)) => {
+                let document = source.document();
+                let name = match document {
+                    Source::Entry { .. } => safe_name(&document.stem()),
+                    Source::File(_) | Source::Pasted(_) | Source::Page { .. } => document.stem(),
+                };
+                format!("{name}-{:0width$}", page + 1)
+            }
+            // 来源本身就是文档的某一页时，主名已经是“文档名-页码”，见 `Source::stem`
+            None => match source.document() {
+                Source::File(_) | Source::Pasted(_) | Source::Page { .. } => source.stem(),
+                Source::Entry { .. } => safe_name(&source.stem()),
+            },
         };
         let first = dir.join(format!("{stem}.{ext}"));
         match self.probe(&first, source) {
@@ -319,6 +391,16 @@ mod tests {
 
     use super::*;
 
+    /// 只转第一页（平常的情形）。
+    fn plan_first(
+        sources: &[Source],
+        target: &Target,
+        format: Option<Format>,
+        conflict: Conflict,
+    ) -> Result<Planned, String> {
+        plan(sources, &Pages::first(), &[], target, format, conflict)
+    }
+
     fn temp(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("pikna-plan-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -361,7 +443,7 @@ mod tests {
     fn outputs_sit_beside_their_inputs_and_never_collide() {
         let dir = temp("beside");
         let src = touch(&dir, &["a.png", "a.jpg", "b.png"]);
-        let got = plan(&src, &Target::Beside, Some(Format::Jpeg), Conflict::Rename).unwrap();
+        let got = plan_first(&src, &Target::Beside, Some(Format::Jpeg), Conflict::Rename).unwrap();
         // a.png 想叫 a.jpg，但 a.jpg 已经在了；a.jpg 自己也一样，且 (2) 已被前一个占用
         assert_eq!(outputs(&got, &dir), ["a (2).jpg", "a (3).jpg", "b.jpg"]);
         assert_eq!(got.skipped, 0);
@@ -373,7 +455,7 @@ mod tests {
         let dir = temp("overwrite");
         let src = touch(&dir, &["a.png", "a.jpg", "b.png"]);
         fs::write(dir.join("b.jpg"), b"stale").unwrap();
-        let got = plan(
+        let got = plan_first(
             &src,
             &Target::Beside,
             Some(Format::Jpeg),
@@ -391,7 +473,7 @@ mod tests {
         let dir = temp("skip");
         let src = touch(&dir, &["a.png", "b.png"]);
         fs::write(dir.join("a.jpg"), b"done before").unwrap();
-        let got = plan(&src, &Target::Beside, Some(Format::Jpeg), Conflict::Skip).unwrap();
+        let got = plan_first(&src, &Target::Beside, Some(Format::Jpeg), Conflict::Skip).unwrap();
         assert_eq!(outputs(&got, &dir), ["b.jpg"]);
         assert_eq!(got.skipped, 1);
         let _ = fs::remove_dir_all(&dir);
@@ -406,7 +488,7 @@ mod tests {
             Source::file(dir.join("a.PNG")),
         ];
         for conflict in [Conflict::Rename, Conflict::Overwrite, Conflict::Skip] {
-            let got = plan(
+            let got = plan_first(
                 &src,
                 &Target::Dir(dir.join("out")),
                 Some(Format::Png),
@@ -427,7 +509,7 @@ mod tests {
         let dir = temp("dir");
         let src = touch(&dir, &["a.png", "b.png"]);
         let out = dir.join("not").join("yet");
-        let got = plan(
+        let got = plan_first(
             &src,
             &Target::Dir(out.clone()),
             Some(Format::Bmp),
@@ -444,11 +526,11 @@ mod tests {
         let dir = temp("file");
         let src = touch(&dir, &["a.png", "b.png"]);
         let target = Target::File(dir.join("out.jpg"));
-        let one = plan(&src[..1], &target, None, Conflict::Rename).unwrap();
+        let one = plan_first(&src[..1], &target, None, Conflict::Rename).unwrap();
         assert_eq!(one.tasks[0].output, dir.join("out.jpg"));
         assert_eq!(one.tasks[0].format, Format::Jpeg, "格式取自文件名的扩展名");
         // 没带扩展名：补上
-        let bare = plan(
+        let bare = plan_first(
             &src[..1],
             &Target::File(dir.join("bare")),
             Some(Format::Bmp),
@@ -457,15 +539,15 @@ mod tests {
         .unwrap();
         assert_eq!(bare.tasks[0].output, dir.join("bare.bmp"));
         // 两个输入写一个文件：不行
-        let e = plan(&src, &target, None, Conflict::Rename).unwrap_err();
+        let e = plan_first(&src, &target, None, Conflict::Rename).unwrap_err();
         assert!(e.contains("2 个输入"), "{e}");
         // 已存在：默认报错，覆盖照办，跳过就跳过
         fs::write(dir.join("out.jpg"), b"x").unwrap();
-        let e = plan(&src[..1], &target, None, Conflict::Rename).unwrap_err();
+        let e = plan_first(&src[..1], &target, None, Conflict::Rename).unwrap_err();
         assert!(e.contains("已存在"), "{e}");
-        let over = plan(&src[..1], &target, None, Conflict::Overwrite).unwrap();
+        let over = plan_first(&src[..1], &target, None, Conflict::Overwrite).unwrap();
         assert_eq!(over.tasks.len(), 1);
-        let skip = plan(&src[..1], &target, None, Conflict::Skip).unwrap();
+        let skip = plan_first(&src[..1], &target, None, Conflict::Skip).unwrap();
         assert_eq!((skip.tasks.len(), skip.skipped), (0, 1));
         let _ = fs::remove_dir_all(&dir);
     }
@@ -505,7 +587,8 @@ mod tests {
             entry(&zip, "we:ird?/na*me.png"),
         ];
         // “放在旁边”：压缩包旁边、与压缩包同名的文件夹里
-        let beside = plan(&src, &Target::Beside, Some(Format::Jpeg), Conflict::Rename).unwrap();
+        let beside =
+            plan_first(&src, &Target::Beside, Some(Format::Jpeg), Conflict::Rename).unwrap();
         assert_eq!(
             outputs(&beside, &dir),
             [
@@ -520,7 +603,8 @@ mod tests {
         );
         // 指定文件夹：直接保持条目的目录结构
         let out = dir.join("out");
-        let into = plan(&src[..3], &Target::Dir(out.clone()), None, Conflict::Rename).unwrap();
+        let into =
+            plan_first(&src[..3], &Target::Dir(out.clone()), None, Conflict::Rename).unwrap();
         assert_eq!(
             outputs(&into, &out),
             ["ch1/p01.png", "ch2/p01.png", "cover.jpg"]
@@ -565,5 +649,274 @@ mod tests {
         assert_eq!(a, b);
         assert_ne!(key_of(Path::new("a.png")), key_of(Path::new("b.png")));
         assert_eq!(key_of(Path::new("./a.png")), key_of(Path::new("a.png")));
+    }
+
+    fn pages(text: &str) -> Pages {
+        Pages::parse(text).unwrap()
+    }
+
+    /// 选页转换：`counts` 是各输入的页数。
+    fn plan_pages(
+        sources: &[Source],
+        text: &str,
+        counts: &[Option<usize>],
+        target: &Target,
+        conflict: Conflict,
+    ) -> Result<Planned, String> {
+        plan(sources, &pages(text), counts, target, None, conflict)
+    }
+
+    fn page_of(task: &Task) -> Option<usize> {
+        task.page
+    }
+
+    #[test]
+    fn the_first_page_keeps_the_document_name_and_a_named_page_is_numbered() {
+        let dir = temp("page-named");
+        let book = vec![Source::file(dir.join("book.pdf"))];
+        // 默认只转第一页：名字就是文档名，和选页之前一样
+        let first = plan_pages(&book, "1", &[], &Target::Beside, Conflict::Rename).unwrap();
+        assert_eq!(outputs(&first, &dir), ["book.png"]);
+        assert_eq!(page_of(&first.tasks[0]), None);
+        // 点名别的页：文档名-页码，页码不补零
+        let third = plan_pages(&book, "3", &[], &Target::Beside, Conflict::Rename).unwrap();
+        assert_eq!(outputs(&third, &dir), ["book-3.png"]);
+        assert_eq!(page_of(&third.tasks[0]), Some(2));
+        let twelfth = plan_pages(&book, "12", &[], &Target::Beside, Conflict::Rename).unwrap();
+        assert_eq!(outputs(&twelfth, &dir), ["book-12.png"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn several_pages_are_several_numbered_tasks_padded_to_the_widest_number() {
+        let dir = temp("page-many");
+        let book = vec![Source::file(dir.join("book.pdf"))];
+        let all = plan_pages(&book, "all", &[Some(12)], &Target::Beside, Conflict::Rename).unwrap();
+        let names: Vec<String> = (1..=12).map(|n| format!("book-{n:02}.png")).collect();
+        assert_eq!(outputs(&all, &dir), names);
+        assert_eq!(
+            all.tasks.iter().map(page_of).collect::<Vec<_>>(),
+            (0..12).map(Some).collect::<Vec<_>>()
+        );
+        // 文档的大小只记一次
+        let counted: Vec<bool> = all.tasks.iter().map(|t| t.counts_input).collect();
+        assert_eq!(counted.iter().filter(|&&c| c).count(), 1);
+        assert!(counted[0]);
+        // 位数看选到的最大页码，不是文档的总页数
+        let some = plan_pages(
+            &book,
+            "2-4",
+            &[Some(500)],
+            &Target::Beside,
+            Conflict::Rename,
+        );
+        assert_eq!(
+            outputs(&some.unwrap(), &dir),
+            ["book-2.png", "book-3.png", "book-4.png"]
+        );
+        let from = plan_pages(
+            &book,
+            "98-",
+            &[Some(101)],
+            &Target::Beside,
+            Conflict::Rename,
+        );
+        assert_eq!(
+            outputs(&from.unwrap(), &dir),
+            [
+                "book-098.png",
+                "book-099.png",
+                "book-100.png",
+                "book-101.png"
+            ]
+        );
+        // 范围超出文档就取到最后一页
+        let over = plan_pages(&book, "2-9", &[Some(3)], &Target::Beside, Conflict::Rename);
+        assert_eq!(outputs(&over.unwrap(), &dir), ["book-2.png", "book-3.png"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn plain_images_and_one_page_documents_stay_whole_in_a_mixed_batch() {
+        let dir = temp("page-mixed");
+        let src = touch(&dir, &["photo.png", "book.pdf", "memo.pdf", "scan.tif"]);
+        let counts = [Some(1), Some(2), Some(1), None];
+        let target = Target::Dir(dir.join("out"));
+        let got = plan_pages(&src, "all", &counts, &target, Conflict::Rename).unwrap();
+        // 数不出页数的（坏文件）转它最靠前的一页，让转换时说明原因
+        assert_eq!(
+            outputs(&got, &dir.join("out")),
+            [
+                "photo.png",
+                "book-1.png",
+                "book-2.png",
+                "memo.png",
+                "scan.tif"
+            ]
+        );
+        let pages: Vec<Option<usize>> = got.tasks.iter().map(page_of).collect();
+        assert_eq!(pages, [None, Some(0), Some(1), None, None]);
+        // 每个文档各自记一次大小
+        let counted: Vec<bool> = got.tasks.iter().map(|t| t.counts_input).collect();
+        assert_eq!(counted, [true, true, false, true, true]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_document_that_cannot_be_counted_is_tried_at_its_first_wanted_page() {
+        let dir = temp("page-uncounted");
+        let book = vec![Source::file(dir.join("book.pdf"))];
+        let got = plan_pages(&book, "4-6", &[None], &Target::Beside, Conflict::Rename).unwrap();
+        assert_eq!(outputs(&got, &dir), ["book-4.png"]);
+        assert_eq!(page_of(&got.tasks[0]), Some(3));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn named_pages_beyond_the_end_stay_in_the_plan_so_they_fail_with_a_reason() {
+        let dir = temp("page-beyond");
+        let book = vec![Source::file(dir.join("book.pdf"))];
+        let got = plan_pages(&book, "1,5", &[Some(3)], &Target::Beside, Conflict::Rename);
+        let got = got.unwrap();
+        assert_eq!(outputs(&got, &dir), ["book-1.png", "book-5.png"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pages_of_different_documents_never_collide() {
+        let dir = temp("page-docs");
+        let src = touch(&dir, &["a.pdf", "a.tif", "b.pdf"]);
+        let counts = [Some(2), Some(2), Some(3)];
+        let target = Target::Dir(dir.join("out"));
+        let png = Some(Format::Png);
+        let got = plan(&src, &pages("all"), &counts, &target, png, Conflict::Rename).unwrap();
+        // a.pdf 与 a.tif 转成同一个名字：后到的改名
+        assert_eq!(
+            outputs(&got, &dir.join("out")),
+            [
+                "a-1.png",
+                "a-2.png",
+                "a-1 (2).png",
+                "a-2 (2).png",
+                "b-1.png",
+                "b-2.png",
+                "b-3.png"
+            ]
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pages_that_exist_are_renamed_or_skipped_one_by_one() {
+        let dir = temp("page-exist");
+        let book = touch(&dir, &["book.pdf"]);
+        fs::write(dir.join("book-2.png"), b"done before").unwrap();
+        let counts = [Some(3)];
+        let renamed = plan_pages(&book, "all", &counts, &Target::Beside, Conflict::Rename);
+        assert_eq!(
+            outputs(&renamed.unwrap(), &dir),
+            ["book-1.png", "book-2 (2).png", "book-3.png"]
+        );
+        let skipped = plan_pages(&book, "all", &counts, &Target::Beside, Conflict::Skip).unwrap();
+        assert_eq!(outputs(&skipped, &dir), ["book-1.png", "book-3.png"]);
+        assert_eq!(skipped.skipped, 1);
+        // 第一页的输出已经在了：文档的大小改记在转出来的第一个上
+        let first_exists = touch(&dir, &["memo.pdf"]);
+        fs::write(dir.join("memo-1.png"), b"done before").unwrap();
+        let memo = plan_pages(
+            &first_exists,
+            "all",
+            &[Some(2)],
+            &Target::Beside,
+            Conflict::Skip,
+        );
+        let memo = memo.unwrap();
+        assert_eq!(outputs(&memo, &dir), ["memo-2.png"]);
+        assert!(memo.tasks[0].counts_input);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_single_output_file_takes_one_page_only() {
+        let dir = temp("page-file");
+        let book = touch(&dir, &["book.pdf"]);
+        let target = Target::File(dir.join("page.png"));
+        let one = plan_pages(&book, "3", &[], &target, Conflict::Rename).unwrap();
+        assert_eq!(one.tasks[0].output, dir.join("page.png"));
+        assert_eq!(page_of(&one.tasks[0]), Some(2));
+        let why = plan_pages(&book, "all", &[Some(3)], &target, Conflict::Rename).unwrap_err();
+        assert!(why.contains("3 页") && why.contains("单个文件"), "{why}");
+        // 选了好几页，文档却只有一页：就是一个输出，写进指定的文件
+        let single = plan_pages(&book, "all", &[Some(1)], &target, Conflict::Rename).unwrap();
+        assert_eq!(single.tasks.len(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pages_in_archives_are_numbered_inside_their_folders() {
+        let dir = temp("page-archive");
+        let zip = dir.join("Pack.zip");
+        let src = vec![entry(&zip, "docs/book.pdf"), entry(&zip, "cover.png")];
+        let counts = [Some(2), Some(1)];
+        let got = plan_pages(&src, "all", &counts, &Target::Beside, Conflict::Rename).unwrap();
+        assert_eq!(
+            outputs(&got, &dir),
+            [
+                "Pack/docs/book-1.png",
+                "Pack/docs/book-2.png",
+                "Pack/cover.png"
+            ]
+        );
+        let into = Target::Dir(dir.join("out"));
+        let got = plan_pages(&src[..1], "2", &[], &into, Conflict::Rename).unwrap();
+        assert_eq!(outputs(&got, &dir.join("out")), ["docs/book-2.png"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn asking_for_a_crazy_number_of_pages_is_refused() {
+        let dir = temp("page-crazy");
+        let book = vec![Source::file(dir.join("book.pdf"))];
+        let why = plan_pages(
+            &book,
+            "all",
+            &[Some(MAX_TASKS + 1)],
+            &Target::Beside,
+            Conflict::Rename,
+        )
+        .unwrap_err();
+        assert!(why.contains("页太多"), "{why}");
+        // 正好是上限的放行（覆盖模式不必一个个问磁盘，快）
+        let all = [Some(MAX_TASKS)];
+        let fits = plan_pages(&book, "all", &all, &Target::Beside, Conflict::Overwrite);
+        assert_eq!(fits.unwrap().tasks.len(), MAX_TASKS);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_task_decodes_its_page_of_the_document() {
+        let book = Source::file("dir/book.pdf");
+        let whole = Task {
+            source: book.clone(),
+            page: None,
+            output: PathBuf::from("o.png"),
+            format: Format::Png,
+            counts_input: true,
+        };
+        assert_eq!(whole.input(), book);
+        let third = Task {
+            page: Some(2),
+            ..whole.clone()
+        };
+        assert_eq!(third.input(), book.page(2));
+        let first = Task {
+            page: Some(0),
+            ..whole
+        };
+        // 连第一页也只取这一页，不载入整个文档（看图时第一页才是文档自己）
+        assert_eq!(first.input(), book.only_page(0));
+        assert_ne!(first.input(), book);
+        assert_eq!(first.input().page_index(), 0);
+        assert_eq!(first.input().document(), &book);
     }
 }

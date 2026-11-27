@@ -248,6 +248,30 @@ else
   echo "skip  EMF check (no fixture at $fixtures/quad.emf)"
 fi
 
+# 3g. Pages of a document: `--page` writes one numbered file per page, each page at its own size. The PDF is drawn
+#     page by page in the helper process (pages of 200x100, 100x200 and 150x150 points, 2048 on the long edge),
+#     the multi-page TIFF is read page by page; a page the document does not have fails while the others are written
+if [ -f "$fixtures/pages3.pdf" ] && [ -f "$fixtures/pages3.tif" ]; then
+  pages="$tmp/pages"
+  expect "every page of a PDF is rendered with --page all" "$BIN" convert "$fixtures/pages3.pdf" -o "$pages/all/" --page all
+  expect "the PDF pages are written as numbered files" \
+    bash -c "[ \"\$(ls '$pages/all' | tr '\n' ' ')\" = 'pages3-1.png pages3-2.png pages3-3.png ' ]"
+  if command -v python3 >/dev/null 2>&1; then
+    expect "every PDF page came out at its own size" python3 -c \
+      "import struct,sys; d=sys.argv[1]; sizes=[struct.unpack('>II', open(f'{d}/pages3-{n}.png','rb').read(24)[16:24]) for n in (1,2,3)]; sys.exit(0 if sizes == [(2048,1024),(1024,2048),(2048,2048)] else 1)" \
+      "$pages/all"
+  fi
+  expect "the later pages of a multi-page TIFF are read" "$BIN" convert "$fixtures/pages3.tif" -o "$pages/tif/" -f png --page 2-
+  expect "the TIFF pages are written as numbered files" \
+    bash -c "[ \"\$(ls '$pages/tif' | tr '\n' ' ')\" = 'pages3-2.png pages3-3.png ' ]"
+  expect "a page the document does not have fails but the others are written" \
+    bash -c "! '$BIN' convert '$fixtures/pages3.pdf' -o '$pages/gone/' --page 2,9 && [ -f '$pages/gone/pages3-2.png' ] && [ ! -e '$pages/gone/pages3-9.png' ]"
+  expect "without --page only the first page is written, under the plain name" \
+    bash -c "'$BIN' convert '$fixtures/pages3.pdf' -o '$pages/first/' && [ \"\$(ls '$pages/first')\" = 'pages3.png' ]"
+else
+  echo "skip  page checks (no fixtures at $fixtures/pages3.pdf, pages3.tif)"
+fi
+
 # 4. the window (only where there is an X server to try it on)
 if command -v Xvfb >/dev/null 2>&1 && command -v xdotool >/dev/null 2>&1 && command -v xprop >/dev/null 2>&1; then
   display=":97"

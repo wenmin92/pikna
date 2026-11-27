@@ -318,6 +318,42 @@ fn the_real_helper_process_renders_the_page_and_reports_the_page_count() {
     }
 }
 
+#[test]
+fn the_real_helper_process_counts_the_pages_without_drawing_them() {
+    let data = pdf(&[
+        Page::new(100.0, 100.0, "1 0 0 rg 0 0 100 100 re f"),
+        Page::new(100.0, 100.0, "0 0 1 rg 0 0 100 100 re f"),
+        Page::new(100.0, 100.0, "0 1 0 rg 0 0 100 100 re f"),
+    ]);
+    let counted = match isolated::run_with(COUNT_JOB, 0, &data, &limits(120)) {
+        Ok(r) => r,
+        Err(Failure::Failed(why)) | Err(Failure::NoHelper(why)) => panic!("{why}"),
+    };
+    assert_eq!(counted.pages, 3);
+    // 回复里的图只是个占位，不是渲染出来的页
+    assert_eq!((counted.width, counted.height), (1, 1));
+    // 数不出来：原因是子进程里说的，原样传回来
+    match isolated::run_with(COUNT_JOB, 0, b"%PDF-1.4 broken", &limits(120)) {
+        Err(Failure::Failed(why)) => assert!(why.contains("损坏"), "{why}"),
+        other => panic!("{:?}", other.map(|_| ())),
+    }
+}
+
+#[test]
+fn pages_are_counted_and_the_reason_is_given_when_they_cannot_be() {
+    assert_eq!(page_count(&three_pages()), Ok(3));
+    assert_eq!(page_count(&red_corner()), Ok(1));
+    let locked: &[u8] = include_bytes!("../../../tests/fixtures/locked.pdf");
+    let why = page_count(locked).unwrap_err();
+    assert!(why.contains("打开密码"), "{why}");
+    let none = assemble(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".into(),
+        "<< /Type /Pages /Kids [] /Count 0 >>".into(),
+    ]);
+    assert!(page_count(&none).unwrap_err().contains("没有可显示的页面"));
+    assert!(page_count(b"not a pdf at all").is_err());
+}
+
 /// 取自模糊测试：页面里 JPX 图像的头被改坏，声称是 4096×4096 的画布切成 1×1 的瓦片（一千六百多万个）。
 /// 解码库曾为每个瓦片先备好一份内存，一份一千多字节的 PDF 就能吃掉几十 GiB，
 /// 在 macOS 上（子进程没有内存上限）与整个模糊测试进程一起被系统杀掉。库里现在按规范的上限

@@ -36,6 +36,8 @@ use super::{check_size, Decoded, DocPage, Error};
 
 /// 交给 [`isolated`] 的活的名字。
 pub(super) const JOB: &str = "pdf";
+/// 另一件活：只数页数（批量转换要先知道有几页，才知道该转哪几页）。
+pub(super) const COUNT_JOB: &str = "pdf-pages";
 /// 渲染后长边的下限：尺寸很小的页面放大到这么大再显示。
 const MIN_EDGE: f64 = 2048.0;
 /// 渲染后长边的上限：更大的页面缩小渲染。
@@ -114,6 +116,40 @@ fn decoded(rendered: Rendered, format: &'static str, page: usize) -> Decoded {
 /// [`isolated`] 的子进程里做的活。
 pub(super) fn job(data: &[u8], page: usize) -> Result<Rendered, String> {
     render(data, page)
+}
+
+/// 文件一共几页。只读页面目录、不渲染，但解析 PDF 同样是在处理别人给的“程序”，所以也放进另一个进程。
+/// 失败的原因不带格式名（数不出来的话，转换时渲染那一步会把原因再说一遍）。
+pub fn page_count(data: &[u8]) -> Result<usize, String> {
+    // 测试在本进程里数（隔离本身有专门的测试）
+    if cfg!(test) {
+        return pages_of(data);
+    }
+    match isolated::run(COUNT_JOB, 0, data) {
+        Ok(counted) => Ok(counted.pages),
+        Err(Failure::Failed(why)) => Err(why),
+        // 起不了另一个进程（极少见）：退回本进程里数，放进栈大的线程
+        Err(Failure::NoHelper(_)) => isolated::on_big_stack(|| pages_of(data)),
+    }
+}
+
+/// [`isolated`] 的子进程里数页数的活：回复里要有一张图，就放一个占位的 1×1，页数在 `pages` 里。
+pub(super) fn count_job(data: &[u8], _page: usize) -> Result<Rendered, String> {
+    Ok(Rendered {
+        width: 1,
+        height: 1,
+        rgba: vec![0; 4],
+        note: None,
+        pages: pages_of(data)?,
+    })
+}
+
+fn pages_of(data: &[u8]) -> Result<usize, String> {
+    let pdf = Pdf::new(data.to_vec()).map_err(failure)?;
+    match pdf.pages().len() {
+        0 => Err("文件里没有可显示的页面".into()),
+        count => Ok(count),
+    }
 }
 
 /// 渲染第 `page` 页。失败的原因不带格式名，由调用方加。

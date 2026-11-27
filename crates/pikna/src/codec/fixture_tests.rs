@@ -1097,6 +1097,73 @@ fn tiff_pages() {
     assert_eq!((a.px[0], a.px[16], a.px[8 * 32]), (RED, 0, 0));
     assert!(b.px.iter().all(|&p| p == GREEN));
 }
+
+#[test]
+#[cfg(feature = "tiff")]
+fn tiff_pages_can_be_taken_one_at_a_time() {
+    // 单独取一页：画布是这一页自己的大小（整份载入时才统一成最大的）
+    let mixed = fixture!("pages-mixed.tif");
+    assert_eq!(super::page_count_bytes(mixed, "x.tif"), Ok(2));
+    let first = super::load_bytes_page(mixed, "x.tif", 0).unwrap();
+    let second = super::load_bytes_page(mixed, "x.tif", 1).unwrap();
+    let (a, b) = (&first.frames[0].bmp, &second.frames[0].bmp);
+    assert_eq!((a.w, a.h, b.w, b.h), (16, 8, 32, 24));
+    assert!(a.px.iter().all(|&p| p == RED));
+    assert!(b.px.iter().all(|&p| p == GREEN));
+    assert_eq!(second.doc.map(|d| (d.index, d.count)), Some((1, 2)));
+
+    let firsts = |data: &[u8]| -> Vec<u32> {
+        (0..3)
+            .map(|n| {
+                super::load_bytes_page(data, "x.tif", n).unwrap().frames[0]
+                    .bmp
+                    .px[0]
+            })
+            .collect()
+    };
+    assert_eq!(firsts(fixture!("pages3.tif")), [RED, GREEN, BLUE]);
+    assert_eq!(firsts(fixture!("pages-bilevel.tif")), [BLACK, WHITE, BLACK]);
+
+    // 越界说清一共几页；单页的 TIFF 没有第二页
+    let why = super::load_bytes_page(mixed, "x.tif", 2).err().unwrap();
+    assert_eq!(why, "只有 2 页，没有第 3 页");
+    let single = fixture!("lzw.tif");
+    assert_eq!(super::page_count_bytes(single, "x.tif"), Ok(1));
+    assert!(super::load_bytes_page(single, "x.tif", 0)
+        .unwrap()
+        .doc
+        .is_none());
+    let why = super::load_bytes_page(single, "x.tif", 1).err().unwrap();
+    assert_eq!(why, "只有 1 页，没有第 2 页");
+
+    // 页数按文件头认，不是只看扩展名：叫 TIFF 的 JPEG 就是一页
+    assert_eq!(
+        super::page_count_bytes(fixture!("gradient.jpg"), "x.tif"),
+        Ok(1)
+    );
+    // 扩展名不是分页的格式就不去读它，算 1 页
+    for name in ["x.png", "x.dng", "x.cr2", "x"] {
+        let pages = super::page_count_bytes(fixture!("pages3.tif"), name);
+        assert_eq!(pages, Ok(1), "{name}");
+    }
+    // 交给系统解码的相机原片多半是 TIFF 的壳，不当文档：要不到别的页
+    for name in ["x.dng", "x.cr2"] {
+        let why = super::load_bytes_page(fixture!("pages3.tif"), name, 1);
+        assert_eq!(
+            why.err().as_deref(),
+            Some("这个文件不是分页的文档"),
+            "{name}"
+        );
+    }
+    // 带 ICC 配置文件的页（Display P3）：单独取页同样换成 sRGB，与整份载入的结果一致
+    let whole = super::load_bytes(fixture!("p3.tif"), "x.tif").unwrap();
+    let page = super::load_bytes_page(fixture!("p3.tif"), "x.tif", 0).unwrap();
+    assert_eq!(whole.frames[0].bmp.px, page.frames[0].bmp.px);
+    assert!(
+        page.meta.icc.is_none(),
+        "换成 sRGB 之后不再带原来的配置文件"
+    );
+}
 #[test]
 #[cfg(feature = "tiff")]
 fn tiff_jpeg_compressed() {

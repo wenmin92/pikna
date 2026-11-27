@@ -2,6 +2,8 @@
 //! 灰度 / 调色板 / RGB / RGBA / CMYK）。多页的文件把各页当作一串帧一次载入（见 [`PAGES_BUDGET`]）；
 //! ICC 配置文件、相机与曝光（EXIF）、XMP、IPTC 取第一页的（后三样的取法见 [`super::exif::tiff_file`]）。
 //!
+//! 批量转换一页页地取（[`decode_page`]、[`page_count`]），不必一次载入全部。
+//!
 //! 已知限制：tiff 库不支持浮点 TIFF，这类在 Windows 上由系统解码器兜底。
 //! 调色板 TIFF 库也不认，这里绕过去：读取时把“光度解释 = 调色板”改成“黑为零”，库就肯把它当灰度读出下标，
 //! 颜色另从颜色表标签里取（见 [`Patched`]）。
@@ -16,7 +18,7 @@ use pikna_raster::Bitmap;
 
 use super::exif::{portable, tiff_file};
 use super::icc::MAX_PROFILE;
-use super::{check, check_size, fail, Decoded, Error, Frame, MAX_PIXELS};
+use super::{check, check_size, fail, Decoded, DocPage, Error, Frame, MAX_PIXELS};
 
 // `Limits` 带 #[non_exhaustive]，外部 crate 只能先取默认值再改字段
 #[allow(clippy::field_reassign_with_default)]
@@ -238,22 +240,97 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
     decode_within(data, PAGES_BUDGET)
 }
 
-/// 各页合计最多占 `budget` 字节内存。
-fn decode_within(data: &[u8], budget: usize) -> Result<Decoded, Error> {
-    let chain = chain(data);
+/// 打开解码器，读的是打过补丁的文件（见 [`Patched`]）。
+fn open<'a>(data: &'a [u8], chain: &'a Chain) -> Result<Decoder<Patched<'a>>, Error> {
     let reader = Patched {
         inner: Cursor::new(data),
         patches: &chain.patches,
     };
-    let mut dec = Decoder::new(reader)
+    Ok(Decoder::new(reader)
         .map_err(fail("TIFF"))?
-        .with_limits(limits());
-    // 嵌入的 ICC 配置文件（标签 34675）；读不出或大得离谱就当没有
-    let icc = dec
-        .find_tag_unsigned_vec::<u8>(Tag::IccProfile)
+        .with_limits(limits()))
+}
+
+/// 当前目录的嵌入 ICC 配置文件（标签 34675）；读不出或大得离谱就当没有。
+fn embedded_profile<R: Read + Seek>(dec: &mut Decoder<R>) -> Option<Vec<u8>> {
+    dec.find_tag_unsigned_vec::<u8>(Tag::IccProfile)
         .ok()
         .flatten()
-        .filter(|p| p.len() <= MAX_PROFILE);
+        .filter(|p| p.len() <= MAX_PROFILE)
+}
+
+/// 每一页在目录链里的位置（缩小的副本与透明蒙版不算；第一个目录总是第一页）。只读各目录，不解像素。
+fn page_directories<R: Read + Seek>(dec: &mut Decoder<R>) -> Vec<usize> {
+    let mut found = vec![0];
+    let mut index = 0;
+    while dec.more_images() && index < MAX_IFDS {
+        if dec.next_image().is_err() {
+            break;
+        }
+        index += 1;
+        if !reduced(dec) {
+            found.push(index);
+        }
+    }
+    found
+}
+
+/// 一共几页（数法与 [`decode`] 一致）。只读各页的目录，所以很长的文档也很快。
+pub fn page_count(data: &[u8]) -> Result<usize, Error> {
+    let chain = chain(data);
+    let mut dec = open(data, &chain)?;
+    Ok(page_directories(&mut dec).len())
+}
+
+/// 只解第 `page` 页（从 0 数起），不动别的页：一页页转换长文档时，不必每页都把全部页解一遍，
+/// 也不受 [`PAGES_BUDGET`] 的限制。画布就是这一页自己的大小（[`decode`] 把各页统一成最大的那块，这里不做）；
+/// ICC 配置文件取这一页自己的，相机与曝光、XMP、IPTC 只有第一页的才带。
+pub fn decode_page(data: &[u8], page_number: usize) -> Result<Decoded, Error> {
+    let chain = chain(data);
+    let mut dec = open(data, &chain)?;
+    let directories = page_directories(&mut dec);
+    let count = directories.len();
+    let Some(&index) = directories.get(page_number) else {
+        return Err(Error::Failed(format!(
+            "只有 {count} 页，没有第 {} 页",
+            page_number + 1
+        )));
+    };
+    dec.seek_to_image(index).map_err(fail("TIFF"))?;
+    let icc = embedded_profile(&mut dec);
+    let bmp = page(&mut dec, chain.is_palette(index))?;
+    let frame = Frame {
+        bmp,
+        delay: Duration::ZERO,
+    };
+    let mut d = Decoded::of(vec![frame], "TIFF", None);
+    if count > 1 {
+        d.paged = true;
+        d.doc = Some(DocPage {
+            index: page_number,
+            count,
+        });
+    }
+    d.meta.icc = icc;
+    if page_number == 0 {
+        set_shot_metadata(&mut d, data);
+    }
+    Ok(d)
+}
+
+/// 相机与曝光（EXIF）、XMP、IPTC：像素已按方向摆正，带走的 EXIF 里方向就是 1。
+fn set_shot_metadata(d: &mut Decoded, data: &[u8]) {
+    let found = tiff_file::read(data);
+    d.meta.exif = found.exif.as_deref().and_then(portable);
+    d.meta.xmp = found.xmp;
+    d.meta.iptc = found.iptc;
+}
+
+/// 各页合计最多占 `budget` 字节内存。
+fn decode_within(data: &[u8], budget: usize) -> Result<Decoded, Error> {
+    let chain = chain(data);
+    let mut dec = open(data, &chain)?;
+    let icc = embedded_profile(&mut dec);
     let first = page(&mut dec, chain.is_palette(0))?;
     let mut used = page_cost(first.w, first.h);
     let mut pages = vec![first];
@@ -316,11 +393,7 @@ fn decode_within(data: &[u8], budget: usize) -> Result<Decoded, Error> {
     let mut d = Decoded::of(frames, "TIFF", note);
     d.paged = paged;
     d.meta.icc = icc;
-    // 相机与曝光（EXIF）、XMP、IPTC：像素已按方向摆正，带走的 EXIF 里方向就是 1
-    let found = tiff_file::read(data);
-    d.meta.exif = found.exif.as_deref().and_then(portable);
-    d.meta.xmp = found.xmp;
-    d.meta.iptc = found.iptc;
+    set_shot_metadata(&mut d, data);
     Ok(d)
 }
 
@@ -647,6 +720,97 @@ mod tests {
         assert_eq!(d.frames.len(), 2);
         assert_eq!(d.frames[0].bmp.px, vec![gray(10), gray(20)]);
         assert_eq!(d.frames[1].bmp.px, vec![gray(50), gray(60)]);
+    }
+
+    #[test]
+    fn pages_are_counted_and_decoded_one_at_a_time() {
+        let thumbnail = TestPage {
+            subfile: Some(1),
+            ..TestPage::gray(1, 1, &[99])
+        };
+        let t = tiff_of(&[
+            TestPage::gray(2, 1, &[10, 20]),
+            thumbnail,
+            TestPage::gray(3, 2, &[1, 2, 3, 4, 5, 6]),
+        ]);
+        assert_eq!(page_count(&t).unwrap(), 2, "缩小的副本不算页");
+        let gray = |v: u32| rgb(v, v, v);
+        // 每页是自己的大小，不与别的页统一画布
+        let first = decode_page(&t, 0).unwrap();
+        assert_eq!(first.frames.len(), 1);
+        let bmp = &first.frames[0].bmp;
+        assert_eq!((bmp.w, bmp.h), (2, 1));
+        assert_eq!(bmp.px, vec![gray(10), gray(20)]);
+        assert!(first.paged);
+        assert_eq!(first.doc, Some(DocPage { index: 0, count: 2 }));
+        // 缩小的副本跳过去：第 2 页是最后那一页
+        let second = decode_page(&t, 1).unwrap();
+        let bmp = &second.frames[0].bmp;
+        assert_eq!((bmp.w, bmp.h), (3, 2));
+        assert_eq!(bmp.px[5], gray(6));
+        assert_eq!(second.doc, Some(DocPage { index: 1, count: 2 }));
+        // 越界：说清一共几页
+        match decode_page(&t, 2) {
+            Err(Error::Failed(why)) => assert_eq!(why, "只有 2 页，没有第 3 页"),
+            other => panic!("{:?}", other.map(|_| ())),
+        }
+    }
+
+    #[test]
+    fn a_single_page_has_no_pages_to_turn() {
+        let t = tiff_of(&[TestPage::gray(2, 1, &[10, 20])]);
+        assert_eq!(page_count(&t).unwrap(), 1);
+        let d = decode_page(&t, 0).unwrap();
+        assert!(!d.paged && d.doc.is_none());
+        match decode_page(&t, 1) {
+            Err(Error::Failed(why)) => assert_eq!(why, "只有 1 页，没有第 2 页"),
+            other => panic!("{:?}", other.map(|_| ())),
+        }
+        assert!(page_count(b"not a tiff").is_err());
+        assert!(decode_page(b"not a tiff", 0).is_err());
+    }
+
+    #[test]
+    fn a_page_is_decoded_with_its_own_color_map() {
+        let first = color_map(8, &[[10, 20, 30], [200, 100, 50]], true);
+        let second = color_map(8, &[[1, 2, 3], [4, 5, 6]], true);
+        let t = tiff_of(&[
+            TestPage::gray(2, 1, &[10, 20]),
+            TestPage::palette(2, 1, 8, &[1, 0], &first),
+            TestPage::palette(2, 1, 8, &[1, 0], &second),
+        ]);
+        let gray = |v: u32| rgb(v, v, v);
+        assert_eq!(
+            decode_page(&t, 0).unwrap().frames[0].bmp.px,
+            vec![gray(10), gray(20)]
+        );
+        assert_eq!(
+            decode_page(&t, 1).unwrap().frames[0].bmp.px,
+            vec![rgb(200, 100, 50), rgb(10, 20, 30)]
+        );
+        assert_eq!(
+            decode_page(&t, 2).unwrap().frames[0].bmp.px,
+            vec![rgb(4, 5, 6), rgb(1, 2, 3)]
+        );
+    }
+
+    #[test]
+    fn a_broken_page_does_not_spoil_the_others() {
+        // 第二页是库读不了的像素格式（CIE Lab）：单独取别的页照常
+        let lab = TestPage {
+            photometric: 8,
+            ..TestPage::gray(2, 1, &[1, 2])
+        };
+        let t = tiff_of(&[
+            TestPage::gray(2, 1, &[10, 20]),
+            lab,
+            TestPage::gray(2, 1, &[7, 8]),
+        ]);
+        assert_eq!(page_count(&t).unwrap(), 3);
+        assert!(decode_page(&t, 0).is_ok());
+        assert!(decode_page(&t, 1).is_err());
+        let third = decode_page(&t, 2).unwrap();
+        assert_eq!(third.frames[0].bmp.px[0], rgb(7, 7, 7));
     }
 
     #[test]

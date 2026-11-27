@@ -314,6 +314,41 @@ try {
     Check ($badZ.Code -ne 0 -and (($badZ.Out + $badZ.Err) -match 'KTX')) "a KTX2 file with a damaged Zstandard level is refused with a reason (exit $($badZ.Code))"
     Remove-Item $ktxPng, $cutKtx -ErrorAction SilentlyContinue
 
+    # 1l. Pages of a document: `--page` writes one numbered file per page, each page at its own size. The PDF is
+    #     drawn page by page in the helper process (pages of 200x100, 100x200 and 150x150 points, 2048 on the long
+    #     edge); the multi-page TIFF is read page by page (three pages of 16x8). A page the document doesn't have
+    #     fails with its reason while the other pages are still written; the default is still the first page alone.
+    function Get-PngSize([string]$Path) {
+        $head = [int[]][IO.File]::ReadAllBytes($Path)[0..23]
+        $w = ($head[16] -shl 24) -bor ($head[17] -shl 16) -bor ($head[18] -shl 8) -bor $head[19]
+        $h = ($head[20] -shl 24) -bor ($head[21] -shl 16) -bor ($head[22] -shl 8) -bor $head[23]
+        "${w}x${h}"
+    }
+    function Get-PageFiles([string]$Dir) {
+        $names = @(Get-ChildItem $Dir -Filter *.png -ErrorAction SilentlyContinue | ForEach-Object { $_.Name } | Sort-Object)
+        $names -join ','
+    }
+    $pageDir = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-pages'
+    Remove-Item $pageDir -Recurse -ErrorAction SilentlyContinue
+    $pr = Invoke-Pikna @('convert', (Join-Path $fixtures 'pages3.pdf'), '-o', "$pageDir\all\", '--page', 'all')
+    Check ($pr.Code -eq 0) "convert --page all renders every page of a PDF (exit $($pr.Code))"
+    $made = Get-PageFiles "$pageDir\all"
+    Check ($made -eq 'pages3-1.png,pages3-2.png,pages3-3.png') "the PDF pages are written as numbered files (got $made)"
+    if ($made -eq 'pages3-1.png,pages3-2.png,pages3-3.png') {
+        $sizes = (1, 2, 3 | ForEach-Object { Get-PngSize "$pageDir\all\pages3-$_.png" }) -join ','
+        Check ($sizes -eq '2048x1024,1024x2048,2048x2048') "every PDF page came out at its own size (got $sizes)"
+    }
+    $pt = Invoke-Pikna @('convert', (Join-Path $fixtures 'pages3.tif'), '-o', "$pageDir\tif\", '-f', 'png', '--page', '2-')
+    Check ($pt.Code -eq 0) "convert --page 2- reads the later pages of a multi-page TIFF (exit $($pt.Code))"
+    $made = Get-PageFiles "$pageDir\tif"
+    Check ($made -eq 'pages3-2.png,pages3-3.png') "the TIFF pages are written as numbered files (got $made)"
+    $pm = Invoke-Pikna @('convert', (Join-Path $fixtures 'pages3.pdf'), '-o', "$pageDir\gone\", '--page', '2,9')
+    $made = Get-PageFiles "$pageDir\gone"
+    Check ($pm.Code -ne 0 -and (($pm.Out + $pm.Err) -match '9') -and $made -eq 'pages3-2.png') "a page the document does not have fails with a reason, the others are still written (exit $($pm.Code), got $made)"
+    $pd = Invoke-Pikna @('convert', (Join-Path $fixtures 'pages3.pdf'), '-o', "$pageDir\first\")
+    Check ($pd.Code -eq 0 -and (Get-PageFiles "$pageDir\first") -eq 'pages3.png') "without --page only the first page is written, under the plain name (exit $($pd.Code))"
+    Remove-Item $pageDir -Recurse -ErrorAction SilentlyContinue
+
     # 2. version info, icon, manifest (all embedded by build.rs)
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Exe)
     Check ($info.FileDescription -eq 'pikna - image viewer') "version info: FileDescription = '$($info.FileDescription)'"

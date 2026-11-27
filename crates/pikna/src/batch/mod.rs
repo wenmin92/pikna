@@ -1,12 +1,13 @@
 //! 批量转换：把一批输入按同一套设置转成目标格式，命令行与转换面板共用。
 //!
-//! 流程：[`plan`] 在动手之前排好每个输入的格式与输出路径（单线程、结果确定），
+//! 流程：[`plan`] 在动手之前排好每个输入的格式与输出路径（单线程、结果确定；文档可以选页，见 [`Pages`]），
 //! [`run`] 再用一组线程各做各的。线程之间只共享“下一个任务的序号”和一份内存预算，
 //! 每个任务读自己的输入、写自己的输出，互不相干。
 //!
 //! 中途出错只算那一个任务失败，其余照做；被取消时已经开始的任务做完（写文件是先写临时文件再改名，
 //! 不会留下写了一半的文件），没开始的不做。
 
+mod pages;
 mod plan;
 
 use std::path::PathBuf;
@@ -14,6 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
+pub use self::pages::Pages;
 pub use self::plan::{plan, Conflict, Target, Task};
 use crate::codec::Decoded;
 use crate::convert::{self, Done, Request};
@@ -51,6 +53,8 @@ impl Pool {
 /// 一整批转换要做的事。
 pub struct Job {
     pub sources: Vec<Source>,
+    /// 文档（PDF、AI、多页 TIFF）转哪几页；别的输入算 1 页：转第一页（或 `all`）照常，点名别的页就是那一页没有。
+    pub pages: Pages,
     pub target: Target,
     /// 输出格式；`None` 表示各自沿用输入的格式（写不出的改成 PNG）。
     pub format: Option<Format>,
@@ -74,7 +78,19 @@ pub struct Item {
     /// 在计划里的序号，从 0 起。
     pub index: usize,
     pub source: Source,
+    /// 转的是文档的哪一页（从 0 数起）；`None` 是整个文件当一张图转。
+    pub page: Option<usize>,
     pub result: Result<Converted, String>,
+}
+
+impl Item {
+    /// 给人看的名字：文件名；转的是文档的某一页时带上页码。
+    pub fn label(&self) -> String {
+        match self.page {
+            Some(page) => format!("{} 第 {} 页", self.source.label(), page + 1),
+            None => self.source.label(),
+        }
+    }
 }
 
 /// 一批做完的总账。
@@ -127,7 +143,20 @@ pub fn default_workers() -> usize {
 /// 排计划并执行，进展经 `emit` 报告（可能在多个线程里同时调用）。
 /// `cancel` 变为真之后不再开始新的任务。
 pub fn execute(job: &Job, cancel: &AtomicBool, emit: &(dyn Fn(Event) + Sync)) {
-    let planned = match plan(&job.sources, &job.target, job.format, job.conflict) {
+    // 只转某一页用不着页数；要转好几页，得先知道每个文档有几页
+    let counts = if job.pages.single().is_some() {
+        Vec::new()
+    } else {
+        pages::count_all(&job.sources, job.pool.workers, cancel)
+    };
+    let planned = match plan(
+        &job.sources,
+        &job.pages,
+        &counts,
+        &job.target,
+        job.format,
+        job.conflict,
+    ) {
         Ok(planned) => planned,
         Err(why) => {
             emit(Event::Done(Err(why)));
@@ -212,11 +241,11 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// 做一个任务：向预算要内存 → 解码 → 处理、编码、写盘。
 fn work(index: usize, task: &Task, req: &Request, budget: &Budget) -> Item {
-    let input_bytes = task.source.byte_len().unwrap_or(0);
-    let mut hold = budget.acquire(estimate(input_bytes));
+    let size = task.source.byte_len().unwrap_or(0);
+    let mut hold = budget.acquire(estimate(size));
     // 解码库遇到损坏的文件偶尔会 panic：只算这一个任务失败，同一批里其余的照做
     let result = guard::run_fallible("转换", || {
-        task.source.decode().and_then(|decoded| {
+        task.decode().and_then(|decoded| {
             // 解出来了：按真正的像素数重新记账
             hold.set(cost_of(&decoded));
             convert::convert_decoded(decoded, &task.output, task.format, req)
@@ -225,12 +254,14 @@ fn work(index: usize, task: &Task, req: &Request, budget: &Budget) -> Item {
     .map(|done| Converted {
         output: task.output.clone(),
         done,
-        input_bytes,
+        // 同一个文档转出好几页，它的大小只记一次
+        input_bytes: if task.counts_input { size } else { 0 },
     });
     drop(hold);
     Item {
         index,
         source: task.source.clone(),
+        page: task.page,
         result,
     }
 }
@@ -370,6 +401,7 @@ mod tests {
             .collect();
         Job {
             sources,
+            pages: Pages::default(),
             target: Target::Dir(dir.join("out")),
             format: Some(Format::Jpeg),
             conflict: Conflict::Rename,
@@ -578,6 +610,7 @@ mod tests {
     fn nothing_to_do_is_fine() {
         let job = Job {
             sources: vec![],
+            pages: Pages::default(),
             target: Target::Beside,
             format: None,
             conflict: Conflict::Rename,
@@ -649,5 +682,224 @@ mod tests {
         assert_eq!(estimate(10 << 20), (10 << 20) * EXPANSION as usize);
         assert_eq!(estimate(u64::MAX), MEMORY_BUDGET / 2);
         assert!(default_workers() >= 1 && default_workers() <= 8);
+    }
+
+    // ---------- 文档选页 ----------
+
+    const PAGES3_PDF: &[u8] = include_bytes!("../../tests/fixtures/pages3.pdf");
+    const PAGES3_TIF: &[u8] = include_bytes!("../../tests/fixtures/pages3.tif");
+    const MIXED_TIF: &[u8] = include_bytes!("../../tests/fixtures/pages-mixed.tif");
+    const LOCKED_PDF: &[u8] = include_bytes!("../../tests/fixtures/locked.pdf");
+
+    const RED: u32 = 0xFFFF_0000;
+    const GREEN: u32 = 0xFF00_FF00;
+    const BLUE: u32 = 0xFF00_00FF;
+
+    /// 把样本文档写进 `dir`。
+    fn put(dir: &Path, name: &str, bytes: &[u8]) -> Source {
+        let path = dir.join(name);
+        fs::write(&path, bytes).unwrap();
+        Source::file(path)
+    }
+
+    /// 文档转 PNG，写进 `dir/out`；转哪几页由 `pages` 说。
+    fn document_job(dir: &Path, sources: Vec<Source>, pages: &str) -> Job {
+        Job {
+            sources,
+            pages: Pages::parse(pages).unwrap(),
+            target: Target::Dir(dir.join("out")),
+            format: Some(Format::Png),
+            conflict: Conflict::Rename,
+            request: Request {
+                steps: vec![],
+                options: Options::default(),
+                keep_meta: false,
+                recycle_old: false,
+            },
+            pool: Pool {
+                workers: 2,
+                gentle: false,
+            },
+        }
+    }
+
+    /// 写出来的 PNG 的尺寸与正中央那个像素。
+    fn look_at(path: &Path) -> ((usize, usize), u32) {
+        let decoded = crate::codec::load(path).unwrap();
+        let bmp = &decoded.frames[0].bmp;
+        ((bmp.w, bmp.h), bmp.px[bmp.h / 2 * bmp.w + bmp.w / 2])
+    }
+
+    fn names(dir: &Path) -> Vec<String> {
+        output_files(dir)
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect()
+    }
+
+    fn failures(events: &[Event]) -> Vec<&Item> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Item(item) if item.result.is_err() => Some(item),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_default_is_the_first_page_alone_under_the_plain_name() {
+        let dir = temp("page-default");
+        let doc = put(&dir, "pages3.tif", PAGES3_TIF);
+        let (events, items) = collect(&document_job(&dir, vec![doc], "1"));
+        assert_eq!(items, 1);
+        assert_eq!(summary_of(&events).ok, 1);
+        let out = dir.join("out");
+        assert_eq!(names(&out), ["pages3.png"]);
+        assert_eq!(look_at(&out.join("pages3.png")), ((16, 8), RED));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_first_page_of_a_tiff_is_its_own_size_not_the_biggest_pages() {
+        // 各页大小不一的 TIFF，看图时画布统一成最大的那页；转第一页得到的是这一页自己
+        let dir = temp("page-first-own-size");
+        let doc = put(&dir, "mixed.tif", MIXED_TIF);
+        let (events, _) = collect(&document_job(&dir, vec![doc], "1"));
+        assert_eq!(summary_of(&events).ok, 1);
+        let out = dir.join("out");
+        assert_eq!(names(&out), ["mixed.png"]);
+        assert_eq!(look_at(&out.join("mixed.png")), ((16, 8), RED));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_the_page_route_cannot_open_is_still_converted_the_ordinary_way() {
+        // 按页取走不通（内置解码器不认、只有系统解码器能解之类）时，退回整个文件的解法；
+        // 这里用一个叫 TIFF 的 PNG 代表“按页走不通”
+        let dir = temp("page-first-fallback");
+        write_png(&dir.join("disguised.tif"), 12, 6, 3);
+        let doc = Source::file(dir.join("disguised.tif"));
+        let (events, _) = collect(&document_job(&dir, vec![doc], "1"));
+        assert_eq!(summary_of(&events).ok, 1, "{events:?}");
+        let out = dir.join("out");
+        assert_eq!(names(&out), ["disguised.png"]);
+        assert_eq!(look_at(&out.join("disguised.png")).0, (12, 6));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn every_page_of_a_tiff_is_converted_at_its_own_size() {
+        let dir = temp("page-tiff-all");
+        let doc = put(&dir, "mixed.tif", MIXED_TIF);
+        let (events, items) = collect(&document_job(&dir, vec![doc], "all"));
+        assert_eq!(items, 2);
+        let s = summary_of(&events);
+        assert_eq!((s.ok, s.failed), (2, 0));
+        assert_eq!(s.input_bytes, MIXED_TIF.len() as u64, "文档的大小只记一次");
+        let out = dir.join("out");
+        assert_eq!(names(&out), ["mixed-1.png", "mixed-2.png"]);
+        assert_eq!(look_at(&out.join("mixed-1.png")), ((16, 8), RED));
+        assert_eq!(look_at(&out.join("mixed-2.png")), ((32, 24), GREEN));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_named_page_of_a_tiff_is_converted_alone() {
+        let dir = temp("page-tiff-one");
+        let doc = put(&dir, "pages3.tif", PAGES3_TIF);
+        let (events, items) = collect(&document_job(&dir, vec![doc], "3"));
+        assert_eq!(items, 1);
+        let s = summary_of(&events);
+        assert_eq!((s.ok, s.input_bytes), (1, PAGES3_TIF.len() as u64));
+        let out = dir.join("out");
+        assert_eq!(names(&out), ["pages3-3.png"]);
+        assert_eq!(look_at(&out.join("pages3-3.png")), ((16, 8), BLUE));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_range_of_pdf_pages_is_rendered_page_by_page() {
+        let dir = temp("page-pdf-range");
+        let doc = put(&dir, "pages3.pdf", PAGES3_PDF);
+        let (events, items) = collect(&document_job(&dir, vec![doc], "2-"));
+        assert_eq!(items, 2);
+        assert_eq!(summary_of(&events).ok, 2);
+        let out = dir.join("out");
+        assert_eq!(names(&out), ["pages3-2.png", "pages3-3.png"]);
+        // 各页按自己的页面尺寸渲染（长边 2048）
+        assert_eq!(look_at(&out.join("pages3-2.png")), ((1024, 2048), GREEN));
+        assert_eq!(look_at(&out.join("pages3-3.png")), ((2048, 2048), BLUE));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn named_pages_the_document_does_not_have_fail_one_by_one_with_the_reason() {
+        let dir = temp("page-missing");
+        let doc = put(&dir, "pages3.tif", PAGES3_TIF);
+        let (events, items) = collect(&document_job(&dir, vec![doc], "2,9"));
+        assert_eq!(items, 2);
+        let s = summary_of(&events);
+        assert_eq!((s.ok, s.failed), (1, 1));
+        let failed = failures(&events);
+        assert_eq!(failed.len(), 1);
+        assert_eq!(failed[0].page, Some(8));
+        assert_eq!(
+            failed[0].result.as_ref().unwrap_err(),
+            "只有 3 页，没有第 9 页"
+        );
+        assert!(
+            failed[0].label().ends_with("第 9 页"),
+            "{}",
+            failed[0].label()
+        );
+        assert_eq!(names(&dir.join("out")), ["pages3-2.png"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_document_that_cannot_be_counted_fails_once_with_its_real_reason() {
+        let dir = temp("page-locked");
+        let doc = put(&dir, "locked.pdf", LOCKED_PDF);
+        let (events, items) = collect(&document_job(&dir, vec![doc], "all"));
+        assert_eq!(items, 1);
+        let failed = failures(&events);
+        assert_eq!(failed.len(), 1);
+        assert_eq!(failed[0].page, None);
+        let why = failed[0].result.as_ref().unwrap_err();
+        assert!(why.contains("打开密码"), "{why}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn plain_images_next_to_documents_are_converted_whole_whatever_the_page_choice() {
+        let dir = temp("page-mixed");
+        write_png(&dir.join("photo.png"), 20, 10, 1);
+        let sources = vec![
+            Source::file(dir.join("photo.png")),
+            put(&dir, "pages3.tif", PAGES3_TIF),
+        ];
+        let (events, items) = collect(&document_job(&dir, sources, "all"));
+        assert_eq!(items, 4);
+        let s = summary_of(&events);
+        assert_eq!((s.ok, s.failed), (4, 0));
+        assert_eq!(
+            names(&dir.join("out")),
+            ["pages3-1.png", "pages3-2.png", "pages3-3.png", "photo.png"]
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn item_labels_say_which_page_was_converted() {
+        let item = |page| Item {
+            index: 0,
+            source: Source::file("dir/book.pdf"),
+            page,
+            result: Err(String::new()),
+        };
+        assert_eq!(item(None).label(), "book.pdf");
+        assert_eq!(item(Some(0)).label(), "book.pdf 第 1 页");
+        assert_eq!(item(Some(11)).label(), "book.pdf 第 12 页");
     }
 }

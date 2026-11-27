@@ -144,6 +144,7 @@ fn item(index: usize, name: &str, result: Result<&str, &str>) -> batch::Item {
     batch::Item {
         index,
         source: Source::file(photos().join(name)),
+        page: None,
         result: match result {
             Ok(output) => Ok(Converted {
                 output: photos().join(output),
@@ -1005,4 +1006,175 @@ fn touching_only_the_colour_options_is_enough_to_start_on_the_original_format() 
     assert_eq!(tool.form.button_enabled("start"), Some(true));
     set_colors(&mut tool, 9.0);
     assert_eq!(tool.form.button_enabled("start"), Some(false));
+}
+
+// ---------- 文档选页 ----------
+
+/// 在页码框里写 `text`，并像表单那样报告“这个字段变了”。
+fn type_pages(tool: &mut Tool, text: &str) {
+    tool.form.set_text(PAGES, text);
+    assert!(stays(&tool.on_event(Event::Changed(PAGES))));
+}
+
+#[test]
+fn the_page_box_is_for_batches_with_a_document_in_them() {
+    // 全是一张张的图：页码用不着，框停用
+    let tool = panel(&["a.png", "b.jpg", "c.gif"]);
+    assert!(!tool.form.field_enabled(PAGES));
+    assert_eq!(tool.form.input(PAGES), "");
+    // PDF、AI、TIFF 有页（扩展名不分大小写）：有一个就够
+    for name in ["x.pdf", "x.ai", "x.tif", "x.tiff", "X.PDF", "Scan.TIFF"] {
+        let tool = panel(&["a.png", name]);
+        assert!(tool.form.field_enabled(PAGES), "{name}");
+    }
+    // 压缩包里的文档也一样
+    let pack = photos().join("pack.zip");
+    let entry = |name: &str| Source::Entry {
+        archive: pack.clone(),
+        name: name.to_string(),
+    };
+    let tool = open(
+        vec![entry("a.png"), entry("docs/b.pdf")],
+        false,
+        &ConvertPrefs::default(),
+    );
+    assert!(tool.form.field_enabled(PAGES));
+    let tool = open(
+        vec![entry("a.png"), entry("b.webp")],
+        false,
+        &ConvertPrefs::default(),
+    );
+    assert!(!tool.form.field_enabled(PAGES));
+}
+
+#[test]
+fn the_pages_written_in_the_box_reach_the_job() {
+    let job_for = |text: &str| {
+        let mut tool = panel(&["a.png", "book.pdf"]);
+        choose_format(&mut tool, "png");
+        type_pages(&mut tool, text);
+        let (_, job, _) = started(press(&mut tool, Key::Enter));
+        job
+    };
+    // 不写，或只写空格：默认只转第一页
+    assert_eq!(job_for("").pages, Pages::default());
+    assert_eq!(job_for("   ").pages, Pages::default());
+    assert_eq!(job_for("1").pages, Pages::first());
+    assert_eq!(job_for("2-4,8").pages, Pages::parse("2-4,8").unwrap());
+    assert_eq!(job_for(" all ").pages, Pages::parse("all").unwrap());
+    assert_eq!(job_for("3").pages.single(), Some(2));
+
+    // 这批里没有文档（框停用着）：框里的字不起作用
+    let mut tool = panel(&["a.png"]);
+    choose_format(&mut tool, "png");
+    type_pages(&mut tool, "all");
+    let (_, job, _) = started(press(&mut tool, Key::Enter));
+    assert_eq!(job.pages, Pages::default());
+}
+
+#[test]
+fn a_page_choice_that_makes_no_sense_stops_the_start_and_says_why() {
+    let mut tool = panel(&["a.png", "book.pdf"]);
+    choose_format(&mut tool, "png");
+    assert_eq!(tool.form.button_enabled("start"), Some(true));
+    for (bad, why) in [
+        ("0", "从 1 数起"),
+        ("x", "不是页码"),
+        ("5-3", "起止颠倒"),
+        ("1,,2", "空的一项"),
+    ] {
+        type_pages(&mut tool, bad);
+        assert_eq!(tool.form.button_enabled("start"), Some(false), "{bad}");
+        let note = text_of(&tool, NOTE);
+        assert!(note.starts_with("页码："), "{bad}：{note}");
+        assert!(note.contains(why), "{bad}：{note}");
+        assert_eq!(note.lines().count(), NOTE_LINES, "{bad}：{note:?}");
+        assert!(
+            stays(&press(&mut tool, Key::Enter)),
+            "{bad}：回车也不能开始"
+        );
+        assert!(!tool.converting(), "{bad}");
+    }
+    // 改对了就能开始，提示也回到平常
+    type_pages(&mut tool, "2-3");
+    assert_eq!(tool.form.button_enabled("start"), Some(true));
+    assert!(!text_of(&tool, NOTE).contains("页码："));
+    // 清空：回到默认
+    type_pages(&mut tool, "");
+    assert_eq!(tool.form.button_enabled("start"), Some(true));
+}
+
+#[test]
+fn choosing_pages_alone_is_enough_to_start_on_the_original_format() {
+    // 把一个 PDF 的各页都导出来，不必硬选一种输出格式
+    let mut tool = panel(&["book.pdf"]);
+    assert_eq!(tool.form.button_enabled("start"), Some(false));
+    type_pages(&mut tool, "all");
+    assert_eq!(tool.form.button_enabled("start"), Some(true));
+    let (_, job, _) = started(press(&mut tool, Key::Enter));
+    assert_eq!(job.format, None, "仍是原格式");
+    assert_eq!(job.pages, Pages::parse("all").unwrap());
+    // 写了又擦掉：又回到什么都没选
+    let mut tool = panel(&["book.pdf"]);
+    type_pages(&mut tool, "2");
+    assert_eq!(tool.form.button_enabled("start"), Some(true));
+    type_pages(&mut tool, "");
+    assert_eq!(tool.form.button_enabled("start"), Some(false));
+}
+
+#[test]
+fn the_note_explains_the_names_when_more_than_the_first_page_is_chosen() {
+    let mut tool = panel(&["book.pdf"]);
+    choose_format(&mut tool, "png");
+    let default = text_of(&tool, NOTE);
+    assert!(!default.contains("文档名-页码"), "{default}");
+    for (text, named) in [
+        ("1", false),
+        ("", false),
+        ("2", true),
+        ("all", true),
+        ("1-3", true),
+    ] {
+        type_pages(&mut tool, text);
+        let note = text_of(&tool, NOTE);
+        assert_eq!(note.contains("文档名-页码"), named, "{text}：{note}");
+        assert_eq!(note.lines().count(), NOTE_LINES, "{text}：{note:?}");
+    }
+}
+
+#[test]
+fn the_page_choice_is_not_remembered_for_next_time() {
+    let mut tool = panel(&["book.pdf"]);
+    choose_format(&mut tool, "png");
+    type_pages(&mut tool, "all");
+    let (_, _, _, prefs) = started_with_prefs(press(&mut tool, Key::Enter));
+    let again = open(sources(&["book.pdf"]), false, &prefs);
+    assert_eq!(again.form.input(PAGES), "");
+}
+
+#[test]
+fn a_failed_page_is_named_with_its_page_number_in_the_summary() {
+    let mut tool = panel(&["book.pdf"]);
+    choose_format(&mut tool, "png");
+    type_pages(&mut tool, "2,9");
+    let (id, job, _) = started(press(&mut tool, Key::Enter));
+    assert_eq!(job.pages, Pages::parse("2,9").unwrap());
+    tool.on_convert(id, planned(2));
+    let mut failed = item(1, "book.pdf", Err("只有 3 页，没有第 9 页"));
+    failed.page = Some(8);
+    tool.on_convert(id, batch::Event::Item(failed));
+    assert!(text_of(&tool, RUN_LAST).contains("book.pdf 第 9 页"));
+    tool.on_convert(
+        id,
+        done(Summary {
+            ok: 1,
+            failed: 1,
+            ..Summary::default()
+        }),
+    );
+    let text = text_of(&tool, 0);
+    assert!(
+        text.contains("失败 book.pdf 第 9 页：只有 3 页，没有第 9 页"),
+        "{text}"
+    );
 }

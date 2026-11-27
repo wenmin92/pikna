@@ -182,8 +182,9 @@ pub enum Error {
 
 impl Error {
     /// 给人看的原因：解码失败是原话，没认出格式是统一的一句。
-    /// 套着别的解码器的格式（ICNS 里的 PNG、ANI 里的图标）拿它把内层的话转述出来。
-    #[cfg(feature = "legacy")]
+    /// 套着别的解码器的格式（ICNS 里的 PNG、ANI 里的图标）拿它把内层的话转述出来；
+    /// 按页取文档（PDF、TIFF）时，失败的原因也是这样交给调用方的。
+    #[cfg(any(feature = "legacy", feature = "pdf", feature = "tiff"))]
     pub(crate) fn reason(&self) -> &str {
         match self {
             Error::Failed(text) => text,
@@ -880,7 +881,8 @@ fn load_bytes_as_is(data: &[u8], name: &str) -> Result<Decoded, String> {
     }
 }
 
-/// 读取并解码文档（PDF、AI）的第 `page` 页（从 0 数起）。文档一次只渲一页，翻页就是再要另一页；
+/// 读取并解码文档（PDF、AI、多页 TIFF）的第 `page` 页（从 0 数起）。PDF 与 AI 一次只渲一页，翻页就是再要另一页；
+/// 多页 TIFF 平时是一次载入各页的（见 [`load`]），这里只解要的那一页，画布是那一页自己的大小。
 /// 别的格式没有页可翻，当作错误。
 pub fn load_page(path: &Path, page: usize) -> Result<Decoded, String> {
     let ext = path_ext(path);
@@ -892,15 +894,59 @@ pub fn load_bytes_page(data: &[u8], name: &str, page: usize) -> Result<Decoded, 
     decode_page(data, name_ext(name).as_deref(), page)
 }
 
-fn decode_page(data: &[u8], ext: Option<&str>, page: usize) -> Result<Decoded, String> {
-    match sniff(data, ext) {
+/// 这个扩展名的文件可能分页：只有 PDF、AI 与 TIFF 有“页”，别的格式（一张图、一段动画）不必去数。
+pub fn is_paged_ext(ext: &str) -> bool {
+    matches!(ext, "pdf" | "ai" | "tif" | "tiff")
+}
+
+/// 文件一共几页：PDF、AI 与多页 TIFF 有页，别的格式算 1 页（不读文件）。
+/// 数不出来（文件坏了、设了打开密码的 PDF……）是 `Err`，附原因。
+pub fn page_count(path: &Path) -> Result<usize, String> {
+    let ext = path_ext(path);
+    if !ext.as_deref().is_some_and(is_paged_ext) {
+        return Ok(1);
+    }
+    count_pages(&read_file(path)?, ext.as_deref())
+}
+
+/// 同 [`page_count`]，数据已经在内存里（例如压缩包里读出的条目）；`name` 只用来取扩展名。
+pub fn page_count_bytes(data: &[u8], name: &str) -> Result<usize, String> {
+    let ext = name_ext(name);
+    if !ext.as_deref().is_some_and(is_paged_ext) {
+        return Ok(1);
+    }
+    count_pages(data, ext.as_deref())
+}
+
+/// 只有认得出是分页的文档，才有页：相机原片（多半是 TIFF 的壳）与 HEIF 之类交给系统解码的格式，不是。
+fn paged_kind(data: &[u8], ext: Option<&str>) -> Option<Kind> {
+    if ext.is_some_and(is_system_ext) {
+        None
+    } else {
+        sniff(data, ext)
+    }
+}
+
+fn count_pages(data: &[u8], ext: Option<&str>) -> Result<usize, String> {
+    match paged_kind(data, ext) {
         #[cfg(feature = "pdf")]
-        Some(Kind::Pdf) => pdf::decode(data, ext, page).map_err(|e| match e {
-            Error::Failed(why) => why,
-            Error::Unrecognized => "不是能识别的图像".into(),
-        }),
+        Some(Kind::Pdf) => pdf::page_count(data),
+        #[cfg(feature = "tiff")]
+        Some(Kind::Tiff) => tiff::page_count(data).map_err(|e| e.reason().to_owned()),
+        _ => Ok(1),
+    }
+}
+
+fn decode_page(data: &[u8], ext: Option<&str>, page: usize) -> Result<Decoded, String> {
+    match paged_kind(data, ext) {
+        #[cfg(feature = "pdf")]
+        Some(Kind::Pdf) => pdf::decode(data, ext, page).map_err(|e| e.reason().to_owned()),
+        #[cfg(feature = "tiff")]
+        Some(Kind::Tiff) => tiff::decode_page(data, page)
+            .map(into_srgb)
+            .map_err(|e| e.reason().to_owned()),
         _ => {
-            let _ = (ext, page);
+            let _ = page;
             Err("这个文件不是分页的文档".into())
         }
     }

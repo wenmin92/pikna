@@ -13,7 +13,8 @@ use pikna_raster::Filter;
 
 use super::{color_rows, jpeg_rows};
 use super::{Outcome, Tool};
-use crate::batch::{self, Conflict, Pool, Summary, Target};
+use crate::batch::{self, Conflict, Pages, Pool, Summary, Target};
+use crate::codec;
 use crate::config::{ConvertPrefs, JpegPrefs};
 use crate::convert::{Request, Step};
 use crate::edit::MAX_SIDE;
@@ -31,7 +32,9 @@ const COLORS: usize = JPEG + jpeg_rows::ROWS;
 const SHRINK: usize = COLORS + color_rows::ROWS;
 const LIMIT: usize = SHRINK + 1;
 const META: usize = LIMIT + 1;
-const CONFLICT: usize = META + 1;
+/// 页码框：文档（PDF、AI、多页 TIFF）转哪几页。
+const PAGES: usize = META + 1;
+const CONFLICT: usize = PAGES + 1;
 const TARGET: usize = CONFLICT + 1;
 const NOTE: usize = TARGET + 1;
 
@@ -46,6 +49,8 @@ const NOTE_LINES: usize = 3;
 const MAX_FAILURES_SHOWN: usize = 3;
 /// 路径放进说明区时最多占这么多个汉字宽。
 const PATH_BUDGET: f32 = 17.0;
+/// 页码框最多放多少个字符：写得再细（1,3,5-8,……）也够了。
+const PAGES_CHARS: usize = 60;
 
 /// 重名时怎么办：（选项上的字，对应的做法）。
 const CONFLICTS: [(&str, Conflict); 3] = [
@@ -93,7 +98,7 @@ struct Run {
 impl Run {
     fn record(&mut self, item: batch::Item) {
         self.done += 1;
-        self.last = item.source.label();
+        self.last = item.label();
         match item.result {
             Ok(converted) => {
                 if self
@@ -129,6 +134,8 @@ pub(super) struct State {
     from_archive: bool,
     /// 当前图像有没有未保存的修改（它们不会带进转换，面板里提一句）。
     unsaved: bool,
+    /// 这批里有没有分页的文档（按扩展名看：PDF、AI、TIFF）：没有的话页码框用不着，停用。
+    paged: bool,
     /// 用户选定的输出文件夹。
     folder: Option<PathBuf>,
     /// “浏览…”从哪里开始：输入所在的文件夹。
@@ -143,10 +150,14 @@ pub(super) fn open(sources: Vec<Source>, unsaved: bool, prefs: &ConvertPrefs) ->
         .first()
         .and_then(|s| s.container().and_then(Path::parent))
         .map(Path::to_path_buf);
+    let paged = sources
+        .iter()
+        .any(|s| s.ext().as_deref().is_some_and(codec::is_paged_ext));
     let state = State {
         sources,
         from_archive,
         unsaved,
+        paged,
         // 上次选的输出文件夹还在才接着用
         folder: prefs.folder.clone().filter(|dir| dir.is_dir()),
         start_dir,
@@ -189,13 +200,15 @@ fn jpeg_untouched(form: &Form) -> bool {
         && jpeg_rows::read(form, JPEG) == JpegPrefs::default()
 }
 
-/// 什么都没选：原格式、不缩小、还保留 EXIF、JPEG 与颜色的选项也没动——转出来和原来一样，没有意义。
+/// 什么都没选：原格式、不缩小、还保留 EXIF、JPEG 与颜色的选项也没动、也没点名转哪几页——
+/// 转出来和原来一样，没有意义。
 fn nothing_to_change(form: &Form) -> bool {
     chosen_format(form).is_none()
         && !form.checked(SHRINK)
         && form.checked(META)
         && jpeg_untouched(form)
         && color_rows::untouched(form, COLORS)
+        && form.input(PAGES).trim().is_empty()
 }
 
 /// 路径缩到大约 `budget` 个汉字宽以内：太长就丢掉开头、只留末尾几级，前面补“…”。
@@ -320,6 +333,7 @@ impl State {
                 "px",
             ),
             Field::check("保留 EXIF、色彩配置与说明", prefs.keep_metadata),
+            Field::input("页码", "", PAGES_CHARS).with_hint("默认只转第一页；如 3、2-5、all"),
             Field::choice("重名时", &conflicts, 0),
             Field::choice("输出到", &["原位置", "指定文件夹"], to_folder),
             Field::text(""),
@@ -369,9 +383,25 @@ impl State {
         }
     }
 
+    /// 页码框里写的：空着、或这批里没有分页的文档（框停用着），就是默认的只转第一页；写错了是 `Err`，附原因。
+    fn pages(&self, form: &Form) -> Result<Pages, String> {
+        let text = form.input(PAGES).trim();
+        if !self.paged || text.is_empty() {
+            return Ok(Pages::default());
+        }
+        Pages::parse(text)
+    }
+
     /// 说明区的内容：该先看的在上面，凑足 [`NOTE_LINES`] 行。
     fn note(&self, form: &Form, format: Option<Format>) -> String {
         let mut lines: Vec<String> = Vec::new();
+        match self.pages(form) {
+            Err(why) => lines.push(format!("页码：{why}")),
+            Ok(pages) if pages != Pages::default() => {
+                lines.push("转出多页时，输出名是“文档名-页码”".to_string());
+            }
+            Ok(_) => {}
+        }
         if nothing_to_change(form) {
             lines.push("选一种输出格式，或缩小大图，或改画质选项".to_string());
         }
@@ -390,10 +420,10 @@ impl State {
         lines.join("\n")
     }
 
-    /// 能不能开始：有东西要改，而且选了“指定文件夹”就得已经选好文件夹。
+    /// 能不能开始：有东西要改，页码写得对，而且选了“指定文件夹”就得已经选好文件夹。
     fn ready(&self, form: &Form) -> bool {
         let missing_folder = form.selected(TARGET) == 1 && self.folder.is_none();
-        !nothing_to_change(form) && !missing_folder
+        !nothing_to_change(form) && !missing_folder && self.pages(form).is_ok()
     }
 
     /// 按表单现在的选择刷新：哪些控件有用、按钮能不能点、说明区写什么。
@@ -405,6 +435,7 @@ impl State {
         jpeg_rows::enable(form, JPEG, jpeg);
         color_rows::enable(form, COLORS, format);
         form.set_field_enabled(LIMIT, form.checked(SHRINK));
+        form.set_field_enabled(PAGES, self.paged);
         form.set_enabled("browse", form.selected(TARGET) == 1);
         let ready = self.ready(form);
         form.set_enabled("start", ready);
@@ -454,6 +485,7 @@ impl State {
         color_rows::read(form, COLORS).apply(&mut options);
         batch::Job {
             sources: self.sources.clone(),
+            pages: self.pages(form).unwrap_or_default(),
             target,
             format: chosen_format(form),
             conflict: CONFLICTS[form.selected(CONFLICT).min(CONFLICTS.len() - 1)].1,

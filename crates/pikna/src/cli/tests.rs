@@ -432,6 +432,28 @@ fn batch_options_and_their_defaults() {
 }
 
 #[test]
+fn the_page_option_and_its_default() {
+    assert_eq!(job(&["convert", "a.pdf"]).pages, Pages::default());
+    assert_eq!(
+        job(&["convert", "a.pdf", "--page", "1"]).pages,
+        Pages::first()
+    );
+    let j = job(&["convert", "a.pdf", "--page", "2-4,8"]);
+    assert_eq!(j.pages, Pages::parse("2-4,8").unwrap());
+    assert_eq!(
+        job(&["convert", "a.pdf", "--page=all"]).pages,
+        Pages::parse("all").unwrap()
+    );
+    for bad in ["0", "x", "5-3", "", "1,,2", "-3"] {
+        let why = fails(&["convert", "a.pdf", "--page", bad]);
+        assert!(why.starts_with("--page："), "{bad}: {why}");
+    }
+    assert!(fails(&["convert", "a.pdf", "--page"]).contains("--page"));
+    // 帮助里写了这个选项
+    assert!(HELP.contains("--page <页码>"));
+}
+
+#[test]
 fn jpeg_options_and_their_defaults() {
     let j = job(&["convert", "a.png"]);
     assert_eq!(
@@ -553,6 +575,7 @@ fn results_are_printed_in_input_order_whatever_the_arrival_order() {
     let item = |index| Item {
         index,
         source: Source::file(format!("{index}.png")),
+        page: None,
         result: Err("x".into()),
     };
     let mut report = Report::default();
@@ -652,6 +675,68 @@ fn a_named_output_that_exists_is_an_error_not_a_silent_rename() {
     write_png(&second, 8, 8);
     let second_arg = second.display().to_string();
     assert_eq!(convert(&[second_arg.as_str()]), 2);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// 文档的各页转成什么文件：名字（排好序）。
+fn page_files(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
+#[test]
+fn the_pages_of_a_document_are_written_as_numbered_files() {
+    let dir = std::env::temp_dir().join(format!("pikna-cli-pages-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let tif = dir.join("book.tif");
+    fs::write(&tif, include_bytes!("../../tests/fixtures/pages3.tif")).unwrap();
+    let pdf = dir.join("memo.pdf");
+    fs::write(&pdf, include_bytes!("../../tests/fixtures/pages3.pdf")).unwrap();
+    let (tif_arg, pdf_arg) = (tif.display().to_string(), pdf.display().to_string());
+    let convert = |input: &str, out: &str, extra: &[&str]| {
+        let out_arg = format!("{}/", dir.join(out).display());
+        let mut a = vec!["convert", input, "-o", out_arg.as_str(), "-f", "png"];
+        a.extend_from_slice(extra);
+        convert_all(&job(&a))
+    };
+
+    // 不写 --page：只转第一页，名字就是文档名
+    assert_eq!(convert(&tif_arg, "first", &[]), 0);
+    assert_eq!(page_files(&dir.join("first")), ["book.png"]);
+    // 全部页：文档名-页码
+    assert_eq!(convert(&tif_arg, "all", &["--page", "all"]), 0);
+    assert_eq!(
+        page_files(&dir.join("all")),
+        ["book-1.png", "book-2.png", "book-3.png"]
+    );
+    // 点名几页（PDF 一页页渲）
+    assert_eq!(convert(&pdf_arg, "some", &["--page", "1,3"]), 0);
+    assert_eq!(page_files(&dir.join("some")), ["memo-1.png", "memo-3.png"]);
+    // 点名的页文档里没有：那一页失败，别的页照转，退出码是 1
+    assert_eq!(convert(&tif_arg, "beyond", &["--page", "2,7"]), 1);
+    assert_eq!(page_files(&dir.join("beyond")), ["book-2.png"]);
+    // 范围超出文档：取到最后一页，不算错
+    assert_eq!(convert(&tif_arg, "range", &["--page", "2-9"]), 0);
+    assert_eq!(page_files(&dir.join("range")), ["book-2.png", "book-3.png"]);
+    // 单个输出文件只装得下一页
+    let one = dir.join("page2.png");
+    let one_arg = one.display().to_string();
+    let single = |pages: &str| {
+        let a: [&str; 6] = ["convert", &tif_arg, "-o", &one_arg, "--page", pages];
+        convert_all(&job(&a))
+    };
+    assert_eq!(single("all"), 2, "三页写不进一个文件");
+    assert!(!one.exists());
+    assert_eq!(single("2"), 0);
+    assert!(one.is_file());
     let _ = fs::remove_dir_all(&dir);
 }
 
