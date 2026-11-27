@@ -30,8 +30,8 @@ Set-Location $root
 # Budgets in bytes. The same code is larger on Linux than on Windows (ELF carries ~0.8 MiB of unwind tables where
 # PE carries ~0.25 MiB, position-independent code adds a relocation table, and Linux ships both an X11 and a
 # Wayland window backend), so Linux gets its own, higher, number. The Windows budget covers the code both share;
-# the Linux one catches what is specific to it. macOS (measured on the arm64 runner: 7.68 MiB, against 9.97 MiB
-# for Windows and 12.19 MiB for Linux) is the smallest: HEIF/AVIF go through the system's ImageIO and there is no
+# the Linux one catches what is specific to it. macOS (measured on the arm64 runner: 8.03 MiB, against 10.42 MiB
+# for Windows and 12.70 MiB for Linux x86_64; the arm64 Linux runner measures 10.51 MiB) is the smallest: HEIF/AVIF go through the system's ImageIO and there is no
 # window-system pair to carry, so it has its own, lower, number and does not hide growth behind Linux's headroom.
 #
 # History (each raise is a decision, with the measured cost in the commit message):
