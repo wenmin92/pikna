@@ -240,6 +240,30 @@ if [ -f "$fixtures/ktx/r8g8b8a8_srgb_mip_blze.ktx2" ]; then
     bash -c "out=\$('$BIN' convert '$fixtures/ktx/r8g8b8a8_srgb_mip_blze.ktx2' -o '$tmp/basis.png' 2>&1 || true); [ ! -e '$tmp/basis.png' ] && grep -q Basis <<<\"\$out\""
 fi
 
+# 3e6. Single-file textures and a stereo photo. red.astc and etc1.pkm carry the very blocks of two Khronos test files
+#      (r8g8b8a8_srgb_mip_astc.ktx2, etc1.ktx) under the 16-byte header of their own format, so each has to come out
+#      as the same PNG as its KTX twin. quad.mpo is two JPEGs one after the other: the first is what shows (16x8).
+for spec in red.astc:r8g8b8a8_srgb_mip_astc.ktx2 etc1.pkm:etc1.ktx; do
+  loose=${spec%%:*}
+  twin=${spec##*:}
+  if [ -f "$fixtures/ktx/$loose" ] && [ -f "$fixtures/ktx/$twin" ]; then
+    expect "$loose is opened" "$BIN" convert "$fixtures/ktx/$loose" -o "$tmp/loose-$loose.png"
+    expect "$twin is opened" "$BIN" convert "$fixtures/ktx/$twin" -o "$tmp/loose-twin-$loose.png"
+    expect "$loose shows what $twin shows" cmp -s "$tmp/loose-$loose.png" "$tmp/loose-twin-$loose.png"
+  else
+    echo "skip  single-file texture check (no fixture at $fixtures/ktx/$loose)"
+  fi
+done
+if [ -f "$fixtures/quad.mpo" ]; then
+  expect "the first picture of an MPO is shown" "$BIN" convert "$fixtures/quad.mpo" -o "$tmp/mpo.png"
+  if command -v python3 >/dev/null 2>&1; then
+    expect "the MPO came out 16x8" python3 -c \
+      "import struct,sys; sys.exit(0 if struct.unpack('>II', open(sys.argv[1],'rb').read(24)[16:24]) == (16, 8) else 1)" "$tmp/mpo.png"
+  fi
+else
+  echo "skip  MPO check (no fixture at $fixtures/quad.mpo)"
+fi
+
 # 3f. Windows metafiles need the system's GDI+: here they are recognized and refused, and the reason says so
 if [ -f "$fixtures/quad.emf" ]; then
   expect "an EMF is refused with the reason (needs Windows)" \

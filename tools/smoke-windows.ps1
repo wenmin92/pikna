@@ -175,16 +175,17 @@ try {
     #     picture GIMP itself rendered from each (72x66): the size-optimized build must agree with GIMP to within
     #     two levels per (premultiplied) channel. A truncated file is refused with a reason.
     Add-Type -AssemblyName System.Drawing
-    function Get-WorstDifference([string]$First, [string]$Second) {
+    function Get-WorstDifference([string]$First, [string]$Second, [switch]$FlipSecond) {
         $a = [System.Drawing.Bitmap]::FromFile($First)
         $b = [System.Drawing.Bitmap]::FromFile($Second)
         try {
             if ($a.Width -ne $b.Width -or $a.Height -ne $b.Height) { return 255 }
             $worst = 0
             for ($y = 0; $y -lt $a.Height; $y++) {
+                $rowOfB = if ($FlipSecond) { $b.Height - 1 - $y } else { $y }
                 for ($x = 0; $x -lt $a.Width; $x++) {
                     $p = $a.GetPixel($x, $y)
-                    $q = $b.GetPixel($x, $y)
+                    $q = $b.GetPixel($x, $rowOfB)
                     $d = [Math]::Abs($p.A - $q.A)
                     foreach ($pair in @(@($p.R, $q.R), @($p.G, $q.G), @($p.B, $q.B))) {
                         $d = [Math]::Max($d, [Math]::Abs([Math]::Round($pair[0] * $p.A / 255) - [Math]::Round($pair[1] * $q.A / 255)))
@@ -421,6 +422,39 @@ try {
             Remove-Item $binDir -Recurse -ErrorAction SilentlyContinue
         }
     }
+
+    # 1n. Single-file textures and a stereo photo. red.astc and etc1.pkm carry the very blocks of two Khronos test files
+    #     (r8g8b8a8_srgb_mip_astc.ktx2, etc1.ktx) under the 16-byte header of their own format, so each must show exactly
+    #     what its KTX twin shows. ARM's reference encoder wrote the footprint_*.astc files and its reference decoder the
+    #     BMPs next to them (stored bottom-up, hence the flip; the two decoders round differently, so 1 level is allowed).
+    #     quad.mpo is two JPEGs one after the other: the first is what shows.
+    $loosePng = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-loose.png'
+    $twinPng = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-twin.png'
+    foreach ($case in @(@('red.astc', 'r8g8b8a8_srgb_mip_astc.ktx2'), @('etc1.pkm', 'etc1.ktx'))) {
+        $loose, $twin = $case
+        Remove-Item $loosePng, $twinPng -ErrorAction SilentlyContinue
+        $l = Invoke-Pikna @('convert', (Join-Path $ktxDir $loose), '-o', $loosePng)
+        $t = Invoke-Pikna @('convert', (Join-Path $ktxDir $twin), '-o', $twinPng)
+        if ($l.Code -eq 0 -and $t.Code -eq 0 -and (Test-Path $loosePng) -and (Test-Path $twinPng)) {
+            $worst = Get-WorstDifference $loosePng $twinPng
+            Check ($worst -eq 0) "$loose shows what $twin shows (worst difference $worst, allowed 0)"
+        } else {
+            Check $false "convert opens $loose and $twin (exit $($l.Code), $($t.Code))"
+        }
+    }
+    foreach ($name in 'footprint_4x4', 'footprint_6x5', 'footprint_12x12') {
+        Remove-Item $loosePng -ErrorAction SilentlyContinue
+        $f = Invoke-Pikna @('convert', (Join-Path $ktxDir "astc\$name.astc"), '-o', $loosePng)
+        Check ($f.Code -eq 0 -and (Test-Path $loosePng)) "convert opens $name.astc (exit $($f.Code))"
+        if (Test-Path $loosePng) {
+            $worst = Get-WorstDifference $loosePng (Join-Path $ktxDir "astc\$name.bmp") -FlipSecond
+            Check ($worst -le 1) "$name.astc agrees with ARM's reference decoder (worst difference $worst, allowed 1)"
+        }
+    }
+    Remove-Item $loosePng -ErrorAction SilentlyContinue
+    $mpo = Invoke-Pikna @('convert', (Join-Path $fixtures 'quad.mpo'), '-o', $loosePng)
+    Check ($mpo.Code -eq 0 -and (Test-Path $loosePng) -and (Get-PngSize $loosePng) -eq '16x8') "convert shows the first picture of an MPO (exit $($mpo.Code))"
+    Remove-Item $loosePng, $twinPng -ErrorAction SilentlyContinue
 
     # 2. version info, icon, manifest (all embedded by build.rs)
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Exe)

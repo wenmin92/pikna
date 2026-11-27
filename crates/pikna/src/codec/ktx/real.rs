@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::samples::{Ktx1, Ktx2};
+use super::samples::{pkm_file, Ktx1, Ktx2};
 use super::*;
 use crate::codec::fixture_tests::still;
 use crate::codec::{self, png};
@@ -306,6 +306,10 @@ fn astc_made_by_the_reference_encoder_looks_like_the_reference_decoders_picture(
             .iter()
             .map(|file| still(decode(file).unwrap()))
             .collect();
+        // 原样的 .astc 文件（头里写着块大小与图像尺寸）：与装进容器的块解出来一样
+        let loose = decode(&astc).unwrap();
+        assert_eq!((loose.format, &loose.note), ("ASTC", &None));
+        assert_eq!(still(loose).px, pictures[0].px, "{bw}×{bh} 的 .astc");
         for got in &pictures {
             assert_eq!(got.px, pictures[0].px, "{bw}×{bh}");
             for (i, a) in got.px.iter().enumerate() {
@@ -320,6 +324,89 @@ fn astc_made_by_the_reference_encoder_looks_like_the_reference_decoders_picture(
             }
         }
     }
+}
+
+// ───────────────────────────── PKM：Khronos 样本里的 ETC 块 ─────────────────────────────
+
+/// KTX1 文件里第一级的块（在 64 字节的头、键值对与 4 字节的 imageSize 之后），以及图的宽高。
+fn ktx1_blocks(name: &str) -> (Vec<u8>, (u16, u16)) {
+    let file = read(name);
+    let word = |at: usize| u32::from_le_bytes([file[at], file[at + 1], file[at + 2], file[at + 3]]);
+    let start = 64 + word(60) as usize + 4;
+    let size = word(start - 4) as usize;
+    (
+        file[start..start + size].to_vec(),
+        (word(36) as u16, word(40) as u16),
+    )
+}
+
+#[test]
+fn pkm_files_made_of_the_etc_blocks_of_the_khronos_samples_show_what_those_samples_show() {
+    // 每个 ETC1、ETC2、EAC 样本的块，配上 PKM 的头（格式编号见 etcpack 源码里的表）：
+    // 画面与 KTX 版本一模一样，补齐的边上没有图的那几行几列被裁掉
+    let cases = [
+        ("etc1", 0),
+        ("etc2_rgb", 1),
+        ("etc2_srgb", 9),
+        ("etc2_rgba8", 3),
+        ("etc2_srgba8", 10),
+        ("etc2_rgba1", 4),
+        ("etc2_srgba1", 11),
+        ("eac_r11", 5),
+        ("eac_rg11", 6),
+        ("eac_r11_signed", 7),
+        ("eac_rg11_signed", 8),
+    ];
+    for (name, kind) in cases {
+        let ktx = format!("{name}.ktx");
+        let (blocks, (w, h)) = ktx1_blocks(&ktx);
+        let want = picture(&ktx);
+        assert_eq!((want.w, want.h), (w.into(), h.into()), "{name}");
+
+        let pkm = pkm_file(b"20", kind, (w, h), (w, h), &blocks);
+        let got = open_as(&pkm, "PKM", name);
+        assert_eq!(got.px, want.px, "{name}");
+
+        // 真实的宽高比补齐后的小一点点
+        let (cut_w, cut_h) = (w - 3, h - 2);
+        let cut_pkm = pkm_file(b"20", kind, (w, h), (cut_w, cut_h), &blocks);
+        let cut = open_as(&cut_pkm, "PKM", name);
+        assert_eq!((cut.w, cut.h), (cut_w.into(), cut_h.into()), "{name}");
+        for y in 0..cut.h {
+            assert_eq!(
+                cut.px[y * cut.w..(y + 1) * cut.w],
+                want.px[y * want.w..y * want.w + cut.w],
+                "{name} 第 {y} 行"
+            );
+        }
+    }
+    // ETC1 的老版本头（版本 10，只有 ETC1）也一样
+    let (blocks, (w, h)) = ktx1_blocks("etc1.ktx");
+    let old = pkm_file(b"10", 0, (w, h), (w, h), &blocks);
+    assert_eq!(
+        open_as(&old, "PKM", "etc1 的 10 版").px,
+        picture("etc1.ktx").px
+    );
+}
+
+#[test]
+fn the_loose_files_in_the_fixtures_show_what_their_ktx_twins_show() {
+    // red.astc 与 etc1.pkm 是放在磁盘上的两个单文件（冒烟测试拿它们当真文件用）：块取自 Khronos 的
+    // r8g8b8a8_srgb_mip_astc.ktx2 的第一级与 etc1.ktx，配上 .astc 与 PKM 1.0 的头（各十六个字节）
+    for (loose, format, twin) in [
+        ("red.astc", "ASTC", "r8g8b8a8_srgb_mip_astc.ktx2"),
+        ("etc1.pkm", "PKM", "etc1.ktx"),
+    ] {
+        let got = open_as(&read(loose), format, loose);
+        assert_eq!(got.px, picture(twin).px, "{loose}");
+    }
+}
+
+/// 解码内存里的数据，要求是静态图、格式名与说明都对。
+fn open_as(data: &[u8], format: &str, what: &str) -> Bitmap {
+    let decoded = decode(data).unwrap_or_else(|e| panic!("{what} 应当打得开：{e:?}"));
+    assert_eq!((decoded.format, &decoded.note), (format, &None), "{what}");
+    still(decoded)
 }
 
 // ───────────────────────────── 拒绝 ─────────────────────────────

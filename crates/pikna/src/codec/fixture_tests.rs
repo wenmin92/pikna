@@ -318,6 +318,22 @@ fn tga_raw_and_rle() {
 
 #[test]
 #[cfg(feature = "legacy")]
+fn the_tga_aliases_open_but_only_when_the_extension_says_so() {
+    // ICB、VDA、VST 是 TGA 的别名：同样没有文件头，只能靠扩展名；没有扩展名帮忙就认不出
+    for ext in ["tga", "icb", "vda", "vst"] {
+        assert!(super::is_image_ext(ext), "{ext}");
+        let d = super::decode_hint(fixture!("rle.tga"), Some(ext)).unwrap();
+        assert_eq!(d.format, "TGA");
+        assert_quads(&still(d), OPAQUE, 0);
+    }
+    assert!(matches!(
+        super::decode_hint(fixture!("rle.tga"), Some("dat")),
+        Err(super::Error::Unrecognized)
+    ));
+}
+
+#[test]
+#[cfg(feature = "legacy")]
 fn qoi_with_alpha() {
     let b = decode_still(fixture!("alpha.qoi"));
     assert!(!b.opaque);
@@ -351,6 +367,18 @@ fn psd_raw_packbits_16_bit_and_psb() {
     ] {
         let d = decode(data).unwrap();
         assert_eq!(d.format, format);
+        assert_quads(&still(d), OPAQUE, 0);
+    }
+}
+
+#[test]
+#[cfg(feature = "psd")]
+fn psd_templates_and_photodeluxe_documents_are_psd_files() {
+    // PSDT（Photoshop 模板）与 PDD（Adobe PhotoDeluxe）的文件头与 PSD 相同：认文件头就行，扩展名只管进文件夹的列表
+    for ext in ["psdt", "pdd"] {
+        assert!(super::is_image_ext(ext), "{ext}");
+        let d = super::decode_hint(fixture!("quad.psd"), Some(ext)).unwrap();
+        assert_eq!(d.format, "PSD");
         assert_quads(&still(d), OPAQUE, 0);
     }
 }
@@ -1064,6 +1092,42 @@ fn a_tbi_is_a_jpeg_under_another_name() {
     assert_eq!(d.format, "JPEG");
     assert_eq!((d.frames[0].bmp.w, d.frames[0].bmp.h), (16, 8));
 }
+
+#[test]
+fn an_mpo_shows_its_first_jpeg_and_the_old_jfif_names_open() {
+    // quad.mpo 是 Pillow 写的立体照片：两张 16×8 的 JPEG 首尾相接，第一张（主图）是四象限图，第二张全黑
+    let mpo = fixture!("quad.mpo");
+    assert_eq!(
+        mpo.windows(3).filter(|w| *w == [0xFF, 0xD8, 0xFF]).count(),
+        2
+    );
+    for ext in ["mpo", "jif", "jfi", "jpg"] {
+        assert!(super::is_image_ext(ext), "{ext}");
+        let d = super::decode_hint(mpo, Some(ext)).unwrap();
+        assert_eq!(d.format, "JPEG");
+        // 只显示主图：后面那张全黑的不是第二帧，也不会盖掉主图
+        assert_quads(&still(d), OPAQUE, 8);
+    }
+    // 认的是文件头，不看扩展名
+    assert_quads(&decode_still(mpo), OPAQUE, 8);
+}
+
+#[test]
+fn a_lossless_rotation_of_an_mpo_leaves_one_plain_jpeg() {
+    // MPO 里的“多图索引”记着第二张图的位置，转了第一张之后那些位置就不对了：无损变换要把它扔掉，
+    // 写出来的是单张的普通 JPEG（见 `lossless::meta`），不能留着一个指向别处的索引
+    let out = crate::lossless::transform(fixture!("quad.mpo"), crate::lossless::Orient::ROTATE_CW)
+        .unwrap()
+        .data;
+    assert_eq!(
+        out.windows(3).filter(|w| *w == [0xFF, 0xD8, 0xFF]).count(),
+        1
+    );
+    assert!(!out.windows(4).any(|w| w == b"MPF\0"));
+    let b = decode_still(&out);
+    assert_eq!((b.w, b.h), (8, 16));
+}
+
 #[test]
 #[cfg(feature = "tiff")]
 fn tiff_palette() {

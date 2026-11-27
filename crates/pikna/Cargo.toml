@@ -59,7 +59,7 @@ aseprite = []
 zstd = ["dep:ruzstd"]
 # Blender（.blend）：场景本身没法画，只取文件头部存好的缩略图（自写；压缩过的 .blend 用上面的 zstd 或 gzip）。
 blend = ["zstd"]
-# KTX / KTX2（Khronos 的 GPU 贴图容器）：容器与 ETC / EAC 解码自写，BC 系列与整数、浮点像素借 dds 特性里的代码，
+# KTX / KTX2（Khronos 的 GPU 贴图容器，连同单个文件的 ASTC 与 PKM）：容器与 ETC / EAC 解码自写，BC 系列与整数、浮点像素借 dds 特性里的代码，
 # ASTC 交给 astc-decode（纯 Rust、无依赖），KTX2 里 Zstandard 压缩的数据用上面的 zstd，zlib 的用 flate2。
 ktx = ["dds", "zstd", "dep:astc-decode"]
 # EPS（及 PostScript 型的老 .ai）：没有 PostScript 解释器，只取文件里存好的预览——DOS 头里的 TIFF（要 tiff 特性）、

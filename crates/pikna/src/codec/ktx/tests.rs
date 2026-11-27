@@ -949,8 +949,146 @@ fn the_extensions_and_magic_numbers_are_recognized() {
         }
     }
     assert!(codec::is_image_ext("ktx") && codec::is_image_ext("KTX2"));
+    assert!(codec::is_image_ext("astc") && codec::is_image_ext("PKM"));
     assert!(is_ktx(&one) && is_ktx(&two) && !is_ktx(b"\xABKTX 30\xBB\r\n\x1A\n"));
     // 走总入口一样打得开
     let decoded = codec::load_bytes(&two, "texture.ktx2").unwrap();
     assert_eq!(decoded.format, "KTX2");
+}
+
+// ───────────────────────────── 单个文件的 ASTC 与 PKM ─────────────────────────────
+
+#[test]
+fn an_astc_file_shows_what_the_same_blocks_show_in_a_container() {
+    // 6×5 的块，13×11 的图：横着 3 块、竖着 3 块，边上的块只有一部分在图里。块用随机字节：
+    // 有合法的也有非法的（非法的画成洋红），哪种都得与装进 KTX2 时一模一样
+    let blocks = noise(3 * 3 * 16, 31);
+    let file = samples::astc_file((6, 5, 1), (13, 11, 1), &blocks);
+    let loose = opened(&file);
+    assert_eq!(loose.format, "ASTC");
+    assert_eq!(loose.note, None);
+    // 6×5 是第四种块大小（线性的 Vulkan 枚举 157 起，每种占线性与 sRGB 两个）
+    let boxed = opened(&Ktx2::new(157 + 2 * 3, 13, 11).build(&blocks));
+    assert_eq!(pixels(&loose), pixels(&boxed));
+    assert_eq!(codec::sniff(&file, None), Some(Kind::Ktx));
+    assert_eq!(codec::load_bytes(&file, "x.astc").unwrap().format, "ASTC");
+}
+
+#[test]
+fn an_astc_header_is_checked_before_anything_is_decoded() {
+    let blocks = noise(64, 32);
+    let one = samples::astc_file((4, 4, 1), (4, 4, 1), &blocks[..16]);
+    assert_eq!(opened(&one).frames[0].bmp.w, 4);
+
+    // 三维的（块有深度，或图有深度）
+    for bad in [
+        samples::astc_file((4, 4, 4), (8, 8, 8), &blocks),
+        samples::astc_file((4, 4, 1), (4, 4, 2), &blocks),
+    ] {
+        let why = refused(&bad);
+        assert!(why.starts_with("ASTC") && why.contains("三维"), "{why}");
+    }
+    // 不存在的块大小
+    for block in [(7, 7), (4, 5), (0, 4), (13, 13), (3, 3)] {
+        let why = refused(&samples::astc_file(
+            (block.0, block.1, 1),
+            (8, 8, 1),
+            &blocks,
+        ));
+        assert!(why.contains("块大小"), "{block:?}：{why}");
+    }
+    // 图的尺寸：零、超过边长的上限
+    for size in [
+        (0, 4),
+        (4, 0),
+        (0, 0),
+        (40_000, 4),
+        (4, 40_000),
+        (0xFF_FFFF, 0xFF_FFFF),
+    ] {
+        let why = refused(&samples::astc_file((4, 4, 1), (size.0, size.1, 1), &blocks));
+        assert!(why.contains("尺寸"), "{size:?}：{why}");
+    }
+    // 数据不够：少一块，以及连头都不完整
+    let why = refused(&samples::astc_file((4, 4, 1), (8, 8, 1), &blocks[..48]));
+    assert!(why.contains("截断"), "{why}");
+    for len in 0..16 {
+        assert!(refused(&one[..len]).contains("截断") || len < 4, "{len}");
+    }
+    // 数据多出来一些不碍事（有的写入器会补尾巴）
+    let mut padded = one.clone();
+    padded.extend([0xEE; 5]);
+    assert_eq!(pixels(&opened(&padded)), pixels(&opened(&one)));
+}
+
+#[test]
+fn a_pkm_file_needs_a_version_of_10_or_20_after_the_magic() {
+    let blocks = noise(8, 33);
+    for version in [b"10", b"20"] {
+        let file = samples::pkm_file(version, 0, (4, 4), (4, 4), &blocks);
+        assert!(is_ktx(&file));
+        assert_eq!(codec::sniff(&file, Some("pkm")), Some(Kind::Ktx));
+        assert_eq!(opened(&file).format, "PKM");
+    }
+    for version in [b"30", b"00", b"1 ", b"PK"] {
+        let file = samples::pkm_file(version, 0, (4, 4), (4, 4), &blocks);
+        assert!(!is_ktx(&file), "{version:?}");
+        assert_eq!(codec::sniff(&file, Some("pkm")), None, "{version:?}");
+    }
+}
+
+#[test]
+fn a_pkm_header_is_checked_before_anything_is_decoded() {
+    let blocks = noise(64, 34);
+    let ok = |kind, padded, shown| samples::pkm_file(b"20", kind, padded, shown, &blocks);
+
+    // 格式编号：0 到 11 里 2 是早期版本（说明），12 起不认识
+    for kind in [0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11] {
+        let decoded = opened(&ok(kind, (4, 4), (4, 4)));
+        assert_eq!(
+            (decoded.frames[0].bmp.w, decoded.frames[0].bmp.h),
+            (4, 4),
+            "{kind}"
+        );
+    }
+    let why = refused(&ok(2, (4, 4), (4, 4)));
+    assert!(why.contains("早期") && why.contains("暂不支持"), "{why}");
+    for kind in [12, 13, 255, 0xFFFF] {
+        let why = refused(&ok(kind, (4, 4), (4, 4)));
+        assert!(
+            why.contains("不认识") && why.contains(&kind.to_string()),
+            "{why}"
+        );
+    }
+    // 补齐后的宽高必须是真实宽高补到 4 的倍数：块是按补齐后的排的，对不上就会错位
+    for (padded, shown) in [
+        ((8, 4), (4, 4)),
+        ((4, 4), (5, 4)),
+        ((12, 8), (9, 4)),
+        ((4, 8), (4, 4)),
+        ((5, 4), (5, 4)),
+        ((4, 4), (0, 4)),
+        ((4, 4), (4, 0)),
+    ] {
+        let why = refused(&ok(0, padded, shown));
+        assert!(
+            why.starts_with("PKM") && why.contains("对不上"),
+            "{padded:?} {shown:?}：{why}"
+        );
+    }
+    // 真实的宽高两个都是 0：写入器没填，按补齐后的算
+    let unset = opened(&ok(0, (8, 4), (0, 0)));
+    assert_eq!((unset.frames[0].bmp.w, unset.frames[0].bmp.h), (8, 4));
+    // 补齐前的尺寸不必是 4 的倍数，只要补到 4 的倍数之后与头里的补齐尺寸一致
+    let odd = opened(&ok(0, (12, 8), (9, 5)));
+    assert_eq!((odd.frames[0].bmp.w, odd.frames[0].bmp.h), (9, 5));
+    // 太大的边长（补齐后 65532 没有错，但超过了边长上限），数据不够的，头不全的
+    let why = refused(&ok(0, (65_532, 4), (65_532, 4)));
+    assert!(why.contains("尺寸"), "{why}");
+    let why = refused(&samples::pkm_file(b"20", 0, (64, 64), (64, 64), &blocks));
+    assert!(why.contains("截断"), "{why}");
+    let file = ok(0, (4, 4), (4, 4));
+    for len in 6..16 {
+        assert!(refused(&file[..len]).contains("截断"), "{len}");
+    }
 }

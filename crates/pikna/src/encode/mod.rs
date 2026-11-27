@@ -113,7 +113,7 @@ impl Format {
     pub fn from_ext(ext: &str) -> Option<Format> {
         let ext = ext.to_ascii_lowercase();
         let ext = match ext.as_str() {
-            "jpe" | "jfif" => "jpg",
+            "jpe" | "jfif" | "jif" | "jfi" => "jpg",
             "dib" => "bmp",
             other => other,
         };

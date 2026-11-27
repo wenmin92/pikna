@@ -109,7 +109,7 @@ pub const FAMILIES: &[Family] = &[
     Family {
         id: "jpeg",
         label: "JPEG 图像",
-        exts: &["jpg", "jpeg", "jpe", "jfif", "tbi"],
+        exts: &["jpg", "jpeg", "jpe", "jfif", "jif", "jfi", "mpo", "tbi"],
         mimes: &["image/jpeg"],
     },
     Family {
@@ -157,7 +157,7 @@ pub const FAMILIES: &[Family] = &[
     Family {
         id: "tga",
         label: "TGA 图像",
-        exts: &["tga"],
+        exts: &["tga", "icb", "vda", "vst"],
         mimes: &["image/x-tga", "image/x-targa"],
     },
     Family {
@@ -222,7 +222,7 @@ pub const FAMILIES: &[Family] = &[
     Family {
         id: "psd",
         label: "Photoshop 文档",
-        exts: &["psd", "psb"],
+        exts: &["psd", "psb", "psdt", "pdd"],
         mimes: &[
             "image/vnd.adobe.photoshop",
             "image/x-psd",
@@ -248,6 +248,19 @@ pub const FAMILIES: &[Family] = &[
         label: "KTX 贴图",
         exts: &["ktx", "ktx2"],
         mimes: &["image/ktx", "image/ktx2"],
+    },
+    // 下面两类 shared-mime-info 里没有登记，名字是照惯例起的
+    Family {
+        id: "astc",
+        label: "ASTC 贴图",
+        exts: &["astc"],
+        mimes: &["image/x-astc"],
+    },
+    Family {
+        id: "pkm",
+        label: "PKM 贴图",
+        exts: &["pkm"],
+        mimes: &["image/x-pkm"],
     },
     Family {
         id: "exr",

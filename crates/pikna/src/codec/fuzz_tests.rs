@@ -356,13 +356,24 @@ fn blend_files() -> Vec<Sample> {
     samples
 }
 
-/// Khronos 的真实 KTX 与 KTX2（`tests/fixtures/ktx/`，同样在子目录里），
-/// 外加本来就该被拒绝的几份（Basis Universal 的、不认识的格式）：它们不在 `generated()` 里，那边要求样本都读得出来。
+/// 贴图文件的名字：KTX、KTX2，以及单个文件的 ASTC 与 PKM。
+#[cfg(feature = "ktx")]
+fn is_texture_name(name: &str) -> bool {
+    [".ktx", ".ktx2", ".astc", ".pkm"]
+        .iter()
+        .any(|ext| name.ends_with(ext))
+}
+
+/// Khronos 的真实 KTX 与 KTX2（`tests/fixtures/ktx/`）、ARM 的参考编码器写的 `.astc`（它下面的 `astc/`），
+/// 外加本来就该被拒绝的几份（Basis Universal 的、不认识的格式、三维的 ASTC、早期的 ETC2 RGBA）：
+/// 它们不在 `generated()` 里，那边要求样本都读得出来。
 #[cfg(feature = "ktx")]
 fn ktx_files() -> Vec<Sample> {
-    let mut samples = fuzz::files_in(&manifest("tests/fixtures/ktx"), |name| {
-        name.ends_with(".ktx") || name.ends_with(".ktx2")
-    });
+    let mut samples = fuzz::files_in(&manifest("tests/fixtures/ktx"), is_texture_name);
+    samples.extend(fuzz::files_in(
+        &manifest("tests/fixtures/ktx/astc"),
+        is_texture_name,
+    ));
     samples.extend(
         super::ktx::samples::rejected()
             .into_iter()
@@ -1258,12 +1269,23 @@ fn blend_survives_dictionary_mutation() {
 }
 
 /// KTX 的词汇：两个魔数与字节序标记（两种写法）、键值对里的键与方向的写法、
-/// OpenGL 与 Vulkan 的格式码（小端）、各种长度与偏移的边界值（32 位与 64 位）、超压缩方式与压缩流的魔数、描述符里的颜色模型。
+/// OpenGL 与 Vulkan 的格式码（小端）、各种长度与偏移的边界值（32 位与 64 位）、超压缩方式与压缩流的魔数、描述符里的颜色模型；
+/// 以及单个文件的 ASTC 与 PKM 的魔数、版本和块大小、格式编号（PKM 的字段是大端的）。
 #[cfg(feature = "ktx")]
 const KTX_WORDS: &[&[u8]] = &[
     b"\xABKTX 11\xBB\r\n\x1A\n",
     b"\xABKTX 20\xBB\r\n\x1A\n",
     b"\xABKTX ",
+    b"\x13\xAB\xA1\x5C",
+    b"\x13\xAB\xA1\x5C\x04\x04\x01",
+    b"\x13\xAB\xA1\x5C\x0C\x0C\x01",
+    b"\x13\xAB\xA1\x5C\x04\x04\x04",
+    b"PKM 10",
+    b"PKM 20",
+    b"PKM 20\x00\x03",
+    b"PKM 20\x00\x08",
+    b"PKM 20\x00\x0B",
+    b"PKM 20\x00\x0C",
     b"\x01\x02\x03\x04",
     b"\x04\x03\x02\x01",
     b"KTXorientation",
@@ -1335,7 +1357,7 @@ const KTX_WORDS: &[&[u8]] = &[
 fn ktx_survives_dictionary_mutation() {
     let mut samples: Vec<Sample> = generated()
         .into_iter()
-        .filter(|sample| sample.name.ends_with(".ktx") || sample.name.ends_with(".ktx2"))
+        .filter(|sample| is_texture_name(&sample.name))
         .collect();
     samples.extend(ktx_files());
     assert!(samples.len() >= 40, "KTX 样本太少：{}", samples.len());

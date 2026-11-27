@@ -261,7 +261,8 @@ enum Kind {
     Hdr,
     #[cfg(feature = "dds")]
     Dds,
-    /// KTX 与 KTX2（Khronos 的 GPU 贴图容器）：只取第一张图的最大那一级。
+    /// KTX 与 KTX2（Khronos 的 GPU 贴图容器）：只取第一张图的最大那一级；
+    /// 单个文件的 ASTC 与 PKM（ETC）贴图也在这里，它们只有一张图。
     #[cfg(feature = "ktx")]
     Ktx,
     #[cfg(feature = "exr")]
@@ -324,8 +325,13 @@ fn is_system_ext(ext: &str) -> bool {
     is_raw_ext(ext) || HEIF_EXTS.contains(&ext) || JXR_EXTS.contains(&ext)
 }
 
+/// TGA 没有文件头，要靠扩展名认；ICB、VDA、VST 是 Truevision 各款采集卡用的别名。
+#[cfg(feature = "legacy")]
+const TGA_EXTS: &[&str] = &["tga", "icb", "vda", "vst"];
+
 const LEGACY_EXTS: &[&str] = &[
-    "bmp", "dib", "ico", "cur", "ani", "icns", "tga", "pbm", "pgm", "ppm", "pnm", "pam", "qoi",
+    "bmp", "dib", "ico", "cur", "ani", "icns", "tga", "icb", "vda", "vst", "pbm", "pgm", "ppm",
+    "pnm", "pam", "qoi",
 ];
 
 /// 老式位图（见 [`retro`]）：PCX、SGI（含 .rgb / .bw）、Sun Raster、XBM、XPM、WBMP。
@@ -358,17 +364,25 @@ const PROJECT_EXTS: &[&str] = &[
 /// 缺什么由打开时的错误提示说明）；Windows 上系统解码器另外带来 JPEG XR 以及全部相机原片格式。
 pub fn image_exts() -> impl Iterator<Item = &'static str> {
     let groups: [(&[&str], bool); 24] = [
-        // TBI 是淘宝图片：本质是改了后缀的 JPEG，认文件头就能打开，这里只让它进得了文件夹的列表
-        (&["png", "apng", "jpg", "jpeg", "jpe", "jfif", "tbi"], true),
+        // TBI 是淘宝图片：本质是改了后缀的 JPEG，认文件头就能打开，这里只让它进得了文件夹的列表；
+        // MPO 是相机拍立体照片的容器（几张 JPEG 首尾相接，第一张是主图），JIF 与 JFI 是 JFIF 的老扩展名
+        (
+            &[
+                "png", "apng", "jpg", "jpeg", "jpe", "jfif", "jif", "jfi", "mpo", "tbi",
+            ],
+            true,
+        ),
         (&["gif"], cfg!(feature = "gif")),
         (&["webp"], cfg!(feature = "webp")),
         (LEGACY_EXTS, cfg!(feature = "legacy")),
         (&["tif", "tiff"], cfg!(feature = "tiff")),
         (&["jxl"], cfg!(feature = "jxl")),
-        (&["psd", "psb"], cfg!(feature = "psd")),
+        // PSDT 是 Photoshop 的模板，PDD 是 Adobe PhotoDeluxe 的文档：文件头都和 PSD 一样
+        (&["psd", "psb", "psdt", "pdd"], cfg!(feature = "psd")),
         (&["hdr", "pic", "pfm"], cfg!(feature = "hdr")),
         (&["dds"], cfg!(feature = "dds")),
-        (&["ktx", "ktx2"], cfg!(feature = "ktx")),
+        // ASTC 与 PKM 是单个文件的 GPU 贴图，与 KTX 同属 `ktx` 特性（共用块解码）
+        (&["ktx", "ktx2", "astc", "pkm"], cfg!(feature = "ktx")),
         (&["exr"], cfg!(feature = "exr")),
         (
             &["jp2", "j2k", "j2c", "jpc", "jpf", "jpx"],
@@ -497,7 +511,7 @@ fn sniff(data: &[u8], ext: Option<&str>) -> Option<Kind> {
                 return Some(Kind::Legacy(Format::Pnm));
             }
         }
-        if ext == Some("tga") {
+        if ext.is_some_and(|e| TGA_EXTS.contains(&e)) {
             return Some(Kind::Legacy(Format::Tga));
         }
     }

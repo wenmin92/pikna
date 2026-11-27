@@ -12,9 +12,12 @@
 //! 整数的 RGB / RGBA / 灰度、半精度与单精度浮点、B10G11R11 与 E5B9G9R9。浮点与 BC6H 的亮度范围超出屏幕时要压缩后才能显示，并说明。
 //! 立方体贴图、纹理数组与三维纹理只显示第一个面、第一张、第一层，并说明。
 //! 键值对里的 `KTXorientation` 说明数据是不是倒着存的，据此翻正；没写就按“第一行在上面”。
+//!
+//! 单个文件的 ASTC（`.astc`）与 PKM（`.pkm`，ETC）装的是同样的压缩块，没有容器，也只有一张图，见 [`loose`]。
 
 mod etc;
 mod format;
+mod loose;
 
 use std::borrow::Cow;
 use std::fmt::Display;
@@ -47,9 +50,12 @@ const MAX_IMAGE_BYTES: usize = 1 << 31;
 const MODEL_ETC1S: u8 = 163;
 const MODEL_UASTC: u8 = 166;
 
-/// 是 KTX 或 KTX2 文件。
+/// 是 KTX 或 KTX2 文件，或者单个文件的 ASTC 与 PKM（见 [`loose`]）。
 pub fn is_ktx(data: &[u8]) -> bool {
-    data.starts_with(KTX1_MAGIC) || data.starts_with(KTX2_MAGIC)
+    data.starts_with(KTX1_MAGIC)
+        || data.starts_with(KTX2_MAGIC)
+        || loose::is_astc(data)
+        || loose::is_pkm(data)
 }
 
 fn bad(why: impl Display) -> Error {
@@ -65,6 +71,10 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
         decode2(data)
     } else if data.starts_with(KTX1_MAGIC) {
         decode1(data)
+    } else if loose::is_astc(data) {
+        loose::decode_astc(data)
+    } else if loose::is_pkm(data) {
+        loose::decode_pkm(data)
     } else {
         Err(Error::Unrecognized)
     }

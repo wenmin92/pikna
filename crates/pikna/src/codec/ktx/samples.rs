@@ -226,6 +226,37 @@ impl Ktx2 {
     }
 }
 
+/// 一个 `.astc` 文件：魔数、块的宽高深（各 1 字节）、图的宽高深（各 3 字节，小端），后面是 `blocks`。
+pub(in crate::codec) fn astc_file(
+    block: (u8, u8, u8),
+    size: (u32, u32, u32),
+    blocks: &[u8],
+) -> Vec<u8> {
+    let mut out = vec![0x13, 0xAB, 0xA1, 0x5C, block.0, block.1, block.2];
+    for v in [size.0, size.1, size.2] {
+        out.extend(&v.to_le_bytes()[..3]);
+    }
+    out.extend(blocks);
+    out
+}
+
+/// 一个 `.pkm` 文件：`PKM ` 加版本（`10` 或 `20`），格式、补齐后的宽高、真实的宽高（都是大端的 16 位），后面是 `blocks`。
+pub(in crate::codec) fn pkm_file(
+    version: &[u8; 2],
+    kind: u16,
+    padded: (u16, u16),
+    shown: (u16, u16),
+    blocks: &[u8],
+) -> Vec<u8> {
+    let mut out = b"PKM ".to_vec();
+    out.extend(version);
+    for v in [kind, padded.0, padded.1, shown.0, shown.1] {
+        out.extend(v.to_be_bytes());
+    }
+    out.extend(blocks);
+    out
+}
+
 /// 一串看不出规律的字节，同一个种子给出同一串。
 pub(in crate::codec) fn noise(len: usize, seed: u32) -> Vec<u8> {
     let mut x = seed | 1;
@@ -321,6 +352,24 @@ pub(in crate::codec) fn files() -> Vec<(&'static str, Vec<u8>)> {
     array.faces = 6;
     array.depth = 2;
     add("array-cube-volume.ktx2", array.build(&rgba));
+
+    // 单个文件的 ASTC 与 PKM：块大小、补齐前后的尺寸各取一种“不整齐”的
+    add(
+        "6x5.astc",
+        astc_file((6, 5, 1), (13, 11, 1), &noise(3 * 3 * 16, 24)),
+    );
+    add(
+        "etc2.pkm",
+        pkm_file(b"20", 1, (12, 8), (11, 7), &noise(3 * 2 * 8, 25)),
+    );
+    add(
+        "rgba8.pkm",
+        pkm_file(b"20", 3, (8, 8), (8, 8), &noise(2 * 2 * 16, 26)),
+    );
+    add(
+        "etc1.pkm",
+        pkm_file(b"10", 0, (4, 4), (0, 0), &noise(8, 27)),
+    );
     out
 }
 
@@ -338,5 +387,14 @@ pub(in crate::codec) fn rejected() -> Vec<(&'static str, Vec<u8>)> {
             Ktx1::compressed(0x8C02, 8, 8).build(&noise(32, 22)),
         ),
         ("signed.ktx2", Ktx2::new(38, 4, 4).build(&noise(64, 23))),
+        // 三维的 ASTC、早期版本的 ETC2 RGBA
+        (
+            "volume.astc",
+            astc_file((4, 4, 4), (8, 8, 8), &noise(64, 28)),
+        ),
+        (
+            "old-rgba.pkm",
+            pkm_file(b"20", 2, (8, 8), (8, 8), &noise(64, 29)),
+        ),
     ]
 }

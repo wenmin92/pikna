@@ -77,6 +77,13 @@ fn astc(n: u32) -> Result<Texels, String> {
     })
 }
 
+/// 块大小为 `bw`×`bh` 的 ASTC（LDR）；二维的块大小只有那十四种，别的组合不是合法的 ASTC。
+pub(super) fn astc_block(bw: usize, bh: usize) -> Option<Texels> {
+    ASTC_BLOCKS
+        .contains(&(bw, bh))
+        .then_some(Texels::Astc { block: (bw, bh) })
+}
+
 fn pixels(bytes: usize, r: u64, g: u64, b: u64, a: u64) -> Result<Texels, String> {
     Ok(Texels::Packed(Packed::color(bytes, r, g, b, a)))
 }
