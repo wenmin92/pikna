@@ -349,6 +349,79 @@ try {
     Check ($pd.Code -eq 0 -and (Get-PageFiles "$pageDir\first") -eq 'pages3.png') "without --page only the first page is written, under the plain name (exit $($pd.Code))"
     Remove-Item $pageDir -Recurse -ErrorAction SilentlyContinue
 
+    # 1m. The console launcher (crates/pikna-com, shipped as pikna.com beside pikna.exe). In a terminal it runs the
+    #     command-line verbs and waits for them, passing the output through and handing back the exit code; given a
+    #     picture (or nothing) it opens the window and returns at once. A shell finds it before the exe because .COM
+    #     comes before .EXE in PATHEXT. The tests in crates/pikna-com cover the logic with a stand-in for pikna.exe;
+    #     this is the pair of real files. (Stderr is merged with 2>&1 below, which Windows PowerShell 5.1 turns into
+    #     errors under 'Stop': hence 'Continue' for this block.)
+    $exeDir = Split-Path -Parent $Exe
+    $launcherSrc = @('pikna.com', 'pikna-com.exe' | ForEach-Object { Join-Path $exeDir $_ } | Where-Object { Test-Path $_ }) | Select-Object -First 1
+    Check ($null -ne $launcherSrc) 'the console launcher (pikna.com) sits beside pikna.exe'
+    if ($null -ne $launcherSrc) {
+        $binDir = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-bin'
+        $savedPath = $env:PATH
+        $savedEap = $ErrorActionPreference
+        try {
+            Remove-Item $binDir -Recurse -ErrorAction SilentlyContinue
+            New-Item -ItemType Directory $binDir | Out-Null
+            Copy-Item $Exe (Join-Path $binDir 'pikna.exe')
+            Copy-Item $launcherSrc (Join-Path $binDir 'pikna.com')
+            $env:PATH = "$binDir;$env:PATH"
+            $ErrorActionPreference = 'Continue'
+
+            $found = (Get-Command pikna -ErrorAction SilentlyContinue).Source
+            Check ([bool]($found -and ([IO.Path]::GetFileName($found) -eq 'pikna.com'))) "typing pikna finds the launcher before the exe (got $found)"
+
+            $v = & pikna --version 2>&1
+            Check ($LASTEXITCODE -eq 0 -and ("$v" -match 'pikna')) "pikna --version answers in the terminal (exit $LASTEXITCODE)"
+
+            # a failing command hands back its exit code and its message; output goes through a pipe
+            $gone = Join-Path $binDir 'no-such-picture.png'
+            $failed = & pikna convert $gone -o (Join-Path $binDir 'never.png') 2>&1
+            Check ($LASTEXITCODE -ne 0 -and ("$failed" -match 'no-such-picture')) "a failing command hands back its exit code and message (exit $LASTEXITCODE)"
+            $keyLines = @(& pikna keys | Where-Object { $_ }).Count
+            Check ($keyLines -gt 5) "output goes through a pipe ($keyLines lines of keys)"
+
+            # it waits: the converted file is there the moment the call returns (the exe alone would return at once)
+            $waited = Join-Path $binDir 'waited.png'
+            & pikna convert (Join-Path $fixtures 'quad.svg') -o $waited
+            Check ($LASTEXITCODE -eq 0 -and (Test-Path $waited)) "the launcher waits for a conversion to finish (exit $LASTEXITCODE)"
+
+            # cmd.exe finds it the same way and gets the exit code
+            $viaCmd = cmd /c 'pikna --version' 2>&1
+            Check ($LASTEXITCODE -eq 0 -and ("$viaCmd" -match 'pikna')) "cmd.exe finds the launcher too (exit $LASTEXITCODE)"
+            cmd /c "pikna convert `"$gone`" -o `"$binDir\never.png`"" 2>&1 | Out-Null
+            Check ($LASTEXITCODE -ne 0) "cmd.exe gets the exit code of a failing command (exit $LASTEXITCODE)"
+
+            # given a picture, the launcher returns at once and the window stays open. That needs a desktop session
+            # (a runner installed as a service has none), so it only runs where there is one.
+            if ([Environment]::UserInteractive) {
+                Copy-Item $waited (Join-Path $binDir 'view.png')
+                $p = Start-Process -FilePath (Join-Path $binDir 'pikna.com') -ArgumentList (Join-Path $binDir 'view.png') -PassThru -NoNewWindow
+                $null = $p.Handle
+                $returned = $p.WaitForExit(10000)
+                Check ($returned -and $p.ExitCode -eq 0) 'given a picture, the launcher returns at once while the window stays open'
+                if (-not $returned) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+                $viewer = $null
+                $deadline = (Get-Date).AddSeconds(10)
+                while (-not $viewer -and (Get-Date) -lt $deadline) {
+                    $viewer = Get-Process pikna -ErrorAction SilentlyContinue |
+                        Where-Object { $_.Path -and $_.Path -like '*\pikna-smoke-bin\pikna.exe' } | Select-Object -First 1
+                    if (-not $viewer) { Start-Sleep -Milliseconds 100 }
+                }
+                Check ($null -ne $viewer) 'the window (pikna.exe) is still running after the launcher has gone'
+                if ($viewer) { Stop-Process -Id $viewer.Id -Force -ErrorAction SilentlyContinue; [void]$viewer.WaitForExit(5000) }
+            } else {
+                Write-Output 'skip  window launch check (no desktop session)'
+            }
+        } finally {
+            $env:PATH = $savedPath
+            $ErrorActionPreference = $savedEap
+            Remove-Item $binDir -Recurse -ErrorAction SilentlyContinue
+        }
+    }
+
     # 2. version info, icon, manifest (all embedded by build.rs)
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Exe)
     Check ($info.FileDescription -eq 'pikna - image viewer') "version info: FileDescription = '$($info.FileDescription)'"

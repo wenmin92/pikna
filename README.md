@@ -83,7 +83,7 @@ cargo build --release
 
 ## 已知的限制
 
-- **Windows 的终端与脚本**：发布版是图形程序（不然从资源管理器打开会闪一下黑窗口），cmd 与 PowerShell 不会等它做完。在脚本里调用 `pikna convert` 要等结果的话，PowerShell 里接管道（`| Out-Host`）或用 `Start-Process -Wait -PassThru`，cmd 里用 `start /wait`；用法见使用说明。可行的改进是另附一个很小的控制台程序专门当命令行入口，还没有做。
+- **Windows 的终端与脚本**：发布版的 `pikna.exe` 是图形程序（不然从资源管理器打开会闪一下黑窗口），cmd 与 PowerShell 不会等图形程序做完。所以成品里另附一个只有 324 KiB 的控制台程序 `pikna.com`，要和 `pikna.exe` 放在同一个文件夹：Windows 按 PATHEXT 的顺序找命令，`.com` 排在 `.exe` 前面，在终端里敲 `pikna` 先找到的是它。命令行用法（`convert`、`keys`、`config`、`--help` 等）它交给 `pikna.exe` 并等做完，输出、管道、重定向与退出码（`$LASTEXITCODE`、`%errorlevel%`）都照常；打开图片则让窗口自己去跑，提示符立刻回来。只有 `pikna.exe` 的话（从源码构建时，启动器要另外用 `cargo build --release -p pikna-com` 构建，把 `target/release/pikna-com.exe` 改名为 `pikna.com`），命令不会等结果，办法见使用说明。经 cmd 的 `start pikna 图片` 打开时，控制台窗口会一闪而过；直接写 `pikna 图片` 没有这个现象。
 - **固实压缩包**：7z 与 RAR 常常是固实的，看靠后的一张得从头解压，几百 MiB 的包可能要等几十秒（界面不会卡住）。
 - **大小上限**：单张图最多约 2.7 亿像素；能编辑的最多约 1.2 亿像素、边长不超过 32768；无损 JPEG 变换最多 8000 万像素。
 - **格式**：带密码的压缩包与 bzip2 压缩的 TAR 不支持；GIF 是唯一能保存多帧动画的格式；WebP 只能保存无损的。SVG 渲染成位图后再显示（长边 2048 到 4096 像素），缩放时放大的是这张位图，不会按新的比例重新渲染，也不执行脚本与动画；PDF 与 AI 一次渲染一页（按页翻；批量转换与命令行默认只转第一页，`--page` 与面板里的“页码”可以选页），设了打开密码的打不开，没嵌入文件的字体换成自带的替代字体（里面没有汉字，那些字画不出来，信息条会说明）；没有 PostScript 解释器，所以 EPS 与 PostScript 型的 AI 只能显示文件里事先存好的预览图（位图，放大会糊），没带预览的（Inkscape、LaTeX 导出的多半如此）打不开；EMF/WMF 图元文件靠 Windows 的 GDI 与 GDI+ 才画得准，所以只有 Windows 打得开（别的系统认得出文件，会明说画不了），底色是不透明的白色（图元文件没有透明底的概念），EPS 里的 WMF 预览同理；设计软件的工程文件同样只取文件里存好的预览图，看不到图层：有的只是缩略图（放大会糊，信息条会说明），InDesign 的文件要在首选项里勾了“总是存储文档预览图像”才带预览，老式的二进制 Figma 文件没有预览；SAI、PSP 这类要合成图层才看得到的格式没有做（GIMP 的 XCF 与 Aseprite 做了，限制见下一条）；CAD 图纸没有做。
@@ -95,6 +95,7 @@ cargo build --release
 ```text
 crates/pikna          主程序：窗口与交互、解码、编辑、保存、命令行、设置
 crates/pikna-raster   像素热循环：缩放、绘制、滤镜、量化；不依赖窗口系统
+crates/pikna-com      Windows 的控制台入口 pikna.com：在终端里等 pikna.exe 做完（见“已知的限制”）
 vendor/               修补过的第三方库（jpeg-encoder、jxl-oxide、rar-codec），各自带着许可证
 tools/                体积门、冒烟测试、第三方许可证检查与声明生成
 docs/usage.md         使用说明

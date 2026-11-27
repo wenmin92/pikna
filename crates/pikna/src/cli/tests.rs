@@ -432,6 +432,56 @@ fn batch_options_and_their_defaults() {
 }
 
 #[test]
+fn the_commands_are_the_ones_the_parser_knows_and_nothing_else_is() {
+    // pikna.com（crates/pikna-com）靠这份清单决定等不等 pikna.exe：清单里写了、解析不认，
+    // 或者解析认、清单没写，都会让两边各说各话
+    for name in commands::COMMANDS {
+        assert!(commands::is_command(name), "{name}");
+        // 命令给全没给全是另一回事（convert 没给输入会报别的错），这里只看不会被当成“不认识的命令”
+        if let Err(why) = parse(&[OsString::from(name)]) {
+            assert!(!why.contains("不认识的命令"), "{name}：{why}");
+        }
+    }
+    // 文件路径与别的写法不是命令：要开窗口
+    for other in [
+        "photo.jpg",
+        "C:\\a\\b.png",
+        "convertx",
+        "Convert",
+        "--page",
+        "-",
+        "",
+        "-v",
+    ] {
+        assert!(!commands::is_command(other), "{other}");
+        assert!(run(&[OsString::from(other)]).is_none(), "{other}");
+        assert!(parse(&[OsString::from(other)]).is_err(), "{other}");
+    }
+    // 反过来：解析认得的名字，清单里都得有（从 parse 的源码里把它认的名字摘出来）
+    let source = include_str!("../cli.rs");
+    let start = source
+        .find("pub fn parse(args: &[OsString])")
+        .expect("找不到 parse");
+    let end = start
+        + source[start..]
+            .find("不认识的命令")
+            .expect("找不到 parse 的兜底分支");
+    let known: Vec<&str> = source[start..end]
+        .split('"')
+        .skip(1)
+        .step_by(2)
+        .filter(|name| !name.is_empty())
+        .collect();
+    assert!(
+        known.len() >= 9,
+        "摘到的名字太少，这个测试该修了：{known:?}"
+    );
+    for name in known {
+        assert!(commands::is_command(name), "解析认得 {name}，清单里没有");
+    }
+}
+
+#[test]
 fn the_page_option_and_its_default() {
     assert_eq!(job(&["convert", "a.pdf"]).pages, Pages::default());
     assert_eq!(

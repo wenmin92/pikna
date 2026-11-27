@@ -1763,6 +1763,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "pikna-com"
+version = "0.0.1"
+
+[[package]]
 name = "pikna-raster"
 version = "0.0.1"
 

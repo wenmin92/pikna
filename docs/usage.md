@@ -290,7 +290,13 @@ pikna config set，或者直接用文本编辑器改。设置的名字：
 - **输出**：省略 `-o` 时写在输入文件旁边，不会覆盖已有文件，重名就在文件名后面加 `(2)`。写文件先写临时文件再改名，中途按 `Ctrl+C` 不会留下写了一半的输出。
 - **编辑选项按它们在命令行里出现的顺序依次进行**：先 `--crop` 再 `--resize` 与先 `--resize` 再 `--crop`，结果是两回事。
 - **内存不够时**：这一个文件会报“内存不足”并跳过，其余照常转换，而不是整个进程被系统杀掉（见[第 13 节](#13-内存与大文件)）。
-- **在 Windows 的终端与脚本里**：发布版是图形程序，借用启动它的终端输出（重定向和管道照常），但 cmd 与 PowerShell 不会等图形程序做完。直接写 `pikna convert …`，命令立刻返回，转换还在后台继续，拿不到退出码。要等它做完：PowerShell 里接一个管道（`pikna convert … | Out-Host`，退出码在 `$LASTEXITCODE`），或者用 `Start-Process pikna -ArgumentList … -Wait -PassThru`（退出码在返回对象的 `ExitCode` 里）；cmd 里用 `start /wait "" pikna convert …`（退出码在 `%errorlevel%`）。Linux 与 macOS 没有这个问题。
+- **在 Windows 的终端与脚本里**：发布版的 `pikna.exe` 是图形程序，cmd 与 PowerShell 不会等图形程序做完，所以成品里另附一个很小的控制台程序 `pikna.com`，与 `pikna.exe` 放在同一个文件夹（两个文件要放在一起）。Windows 按 PATHEXT 的顺序找命令，`.com` 排在 `.exe` 前面，在终端里写 `pikna convert …` 先找到的是它：
+  - 命令行用法（`convert`、`keys`、`config`、`register`、`unregister`、`help`、`--help`、`--version`）它原样交给同一个文件夹里的 `pikna.exe`，等它做完；输出照常显示，管道与重定向照常，退出码也照常（PowerShell 里是 `$LASTEXITCODE`，cmd 里是 `%errorlevel%`）。按 `Ctrl+C` 中断的是 `pikna.exe`，`pikna.com` 等它收完场再退出，提示符不会抢在输出前面回来。
+  - 打开图片（`pikna 图.png`）或什么也不写，则让窗口自己去跑，`pikna.com` 马上退出，提示符立刻回来；窗口也不会占着终端的输入输出，`$x = pikna 图.png` 这样的写法不会等到窗口关掉才结束。
+  - 找不到 `pikna.exe`，或它启动不了，`pikna.com` 说明原因并以 127 退出。
+  - 经 cmd 的 `start pikna 图.png` 打开时，控制台窗口会一闪而过（`start` 给控制台程序开新窗口）；直接写 `pikna 图.png`，或用 `start /b`，没有这个现象。资源管理器里双击、文件关联与 `pikna register` 登记的都是 `pikna.exe`，不受影响。
+
+  只有 `pikna.exe`、没有 `pikna.com` 的时候（从源码构建时，启动器要另外用 `cargo build --release -p pikna-com` 构建，再把 `target/release/pikna-com.exe` 改名为 `pikna.com`），直接写 `pikna convert …`，命令立刻返回，转换还在后台继续，拿不到退出码。要等它做完：PowerShell 里接一个管道（`pikna convert … | Out-Host`，退出码在 `$LASTEXITCODE`），或者用 `Start-Process pikna -ArgumentList … -Wait -PassThru`（退出码在返回对象的 `ExitCode` 里）；cmd 里用 `start /wait "" pikna convert …`（退出码在 `%errorlevel%`）。Linux 与 macOS 没有这个问题。
 
 ## 9. 设置
 

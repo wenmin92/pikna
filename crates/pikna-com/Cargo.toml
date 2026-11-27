@@ -1,0 +1,24 @@
+[package]
+name = "pikna-com"
+description = "pikna.com：Windows 终端里的命令行入口，启动同一个文件夹里的 pikna.exe"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+# 随成品发布时改名为 pikna.com（Cargo 给不出 .com 的文件名；CI 与 tools/size-gate.ps1 里做这一步）。
+[[bin]]
+name = "pikna-com"
+path = "src/main.rs"
+
+# 只给 tests/launch.rs 用的替身：假装是 pikna.exe，按命令行里的口令吐字、睡觉、给出退出码。
+[[bin]]
+name = "fake-pikna"
+path = "fake/main.rs"
+test = false
+doc = false

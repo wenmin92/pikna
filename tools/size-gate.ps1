@@ -43,6 +43,12 @@ $windowsBudget = 11MB
 $macBudget = 9MB
 $otherBudget = 13MB
 
+# Windows ships a second, tiny file next to pikna.exe: pikna.com, the console entry point (crates/pikna-com).
+# pikna.exe is a GUI program, so a terminal neither waits for it nor hands back its exit code; the launcher
+# (found first, because .COM comes before .EXE in PATHEXT) runs the command-line verbs in the terminal and
+# waits for them. It is almost all Rust std (measured: 324 KiB); the number is a tripwire against it growing.
+$launcherBudget = 400KB
+
 # `--remap-path-prefix` for every crates.io index checkout (`$CARGO_HOME/registry/src/index.crates.io-<hash>/`),
 # so `...\registry\src\index.crates.io-<hash>\fax-0.2.7\src\maps.rs` becomes `fax-0.2.7\src\maps.rs`.
 function Get-RemapFlags {
@@ -64,6 +70,11 @@ if (-not $NoBuild) {
     if ($flags.Count -gt 0) { $env:CARGO_ENCODED_RUSTFLAGS = $flags -join [char]0x1f }
     cargo build --release
     if ($LASTEXITCODE -ne 0) { throw 'cargo build --release failed' }
+    # not a default member: the launcher is only shipped on Windows
+    if ($env:OS -eq 'Windows_NT') {
+        cargo build --release -p pikna-com
+        if ($LASTEXITCODE -ne 0) { throw 'cargo build --release -p pikna-com failed' }
+    }
 }
 
 $name = if ($env:OS -eq 'Windows_NT') { 'pikna.exe' } else { 'pikna' }
@@ -82,3 +93,16 @@ if ($size -gt $Limit) {
 }
 Write-Output "OK    $line"
 Write-Output ('      headroom {0:N0} bytes ({1})' -f ($Limit - $size), (& $mib ($Limit - $size)))
+
+if ($env:OS -eq 'Windows_NT') {
+    $com = Join-Path $root (Join-Path 'target' (Join-Path 'release' 'pikna-com.exe'))
+    if (-not (Test-Path $com)) { throw "launcher not found: $com" }
+    $comSize = (Get-Item $com).Length
+    $comLine = 'pikna.com: {0:N0} bytes ({1}) / budget {2:N0} bytes ({3})' -f $comSize, (& $mib $comSize), $launcherBudget, (& $mib $launcherBudget)
+    if ($comSize -gt $launcherBudget) {
+        Write-Output "FAIL  $comLine"
+        Write-Output ('      over budget by {0:N0} bytes' -f ($comSize - $launcherBudget))
+        exit 1
+    }
+    Write-Output "OK    $comLine"
+}

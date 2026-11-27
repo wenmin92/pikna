@@ -5,6 +5,7 @@
 //! 与 `--resize … --crop …` 结果不同。色彩校正的几个选项合成一步，放在第一个出现的位置。
 
 mod canvas;
+mod commands;
 mod effects;
 mod settings;
 
@@ -844,19 +845,7 @@ fn version_text() -> String {
 /// 命令行模式的入口：不是命令行用法就返回 `None`（该开窗口了），否则做完事返回退出码。
 pub fn run(args: &[OsString]) -> Option<i32> {
     let first = args.first()?.to_str()?;
-    if !matches!(
-        first,
-        "convert"
-            | "keys"
-            | "config"
-            | "register"
-            | "unregister"
-            | "help"
-            | "-h"
-            | "--help"
-            | "-V"
-            | "--version"
-    ) {
+    if !commands::is_command(first) {
         return None;
     }
     platform::attach_console();
