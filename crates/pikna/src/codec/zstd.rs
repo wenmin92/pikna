@@ -1,12 +1,15 @@
-//! Zstandard 解压（ruzstd，纯 Rust；只管解码，不查校验和）：Blender 3.0 起的压缩 .blend 用它。
+//! Zstandard 解压（ruzstd，纯 Rust；只管解码，不查校验和）：Blender 3.0 起的压缩 .blend、
+//! KTX2 里的超压缩与 `.tar.zst` 压缩包共用。
 //!
-//! 一个 zstd 文件可以是好几帧接在一起——Blender 的压缩文件就是，末尾还跟着一个存各帧位置的“跳过帧”。
-//! ruzstd 的流式解码器一次只管一帧，这里把各帧接成一个字节流。读到哪算哪，不必读完：
+//! 一个 zstd 文件可以是好几帧接在一起——Blender 的压缩文件就是，末尾还跟着一个存各帧位置的“跳过帧”，
+//! pzstd 也是一段一帧。ruzstd 的流式解码器一次只管一帧，这里把各帧接成一个字节流。读到哪算哪，不必读完：
 //! 只要文件头部那一点数据时，后面的帧碰都不碰，几 GiB 的文件也不会被解开。
 
+use std::error::Error;
 use std::io::{self, BufRead, Read};
 use std::mem;
 
+use ruzstd::decoding::errors::FrameDecoderError;
 use ruzstd::decoding::{FrameDecoder, StreamingDecoder};
 
 /// zstd 帧的魔数（0xFD2FB528，小端）。Blender 要靠它认出压缩的 .blend；KTX2 里的 zstd 是哪一种由头部的字段说了算，用不着。
@@ -28,12 +31,12 @@ enum State<R: Read> {
 }
 
 /// 把 `source` 里接连的 zstd 帧当成一个字节流来读（跳过帧里的数据与解压无关，直接略过）。
-pub(super) struct Frames<R: BufRead> {
+pub(crate) struct Frames<R: BufRead> {
     state: State<R>,
 }
 
 impl<R: BufRead> Frames<R> {
-    pub(super) fn new(source: R) -> Self {
+    pub(crate) fn new(source: R) -> Self {
         Self {
             state: State::Between(source),
         }
@@ -43,6 +46,54 @@ impl<R: BufRead> Frames<R> {
 /// 跳过帧的魔数是 0x184D2A50 到 0x184D2A5F（小端）。
 fn is_skippable(head: &[u8]) -> bool {
     matches!(head, [0x50..=0x5F, 0x2A, 0x4D, 0x18, ..])
+}
+
+/// 开一帧失败：窗口太大与要字典是“不支持”（话说清楚），其余是数据坏了。
+fn refuse(error: FrameDecoderError) -> io::Error {
+    match error {
+        // 压缩时用了 --long 之类的选项，或者帧头已经坏了：两种情形没法分，话里都带上
+        FrameDecoderError::WindowSizeTooBig { requested, .. } => io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!(
+                "zstd 数据要的窗口有 {} MiB，超过了 {} MiB 的上限，不支持（压缩时用了 --long 之类的选项，或数据已损坏）",
+                requested >> 20,
+                MAX_WINDOW >> 20
+            ),
+        ),
+        FrameDecoderError::DictNotProvided { .. } => io::Error::new(
+            io::ErrorKind::Unsupported,
+            "zstd 数据是用字典压缩的，不支持",
+        ),
+        other => damaged(other),
+    }
+}
+
+/// 解一帧时出错：ruzstd 的错误一律是 `Other`，认不出是哪一种。
+fn classify(error: io::Error) -> io::Error {
+    if error.kind() == io::ErrorKind::Other {
+        damaged(error)
+    } else {
+        error
+    }
+}
+
+/// ruzstd 的错误分两种：数据到头了还没读完（下载不完整，`UnexpectedEof`），与其余的数据损坏（`InvalidData`）。
+/// 种类放进 `ErrorKind`，上面一层才说得出人话。
+fn damaged(error: impl Error + Send + Sync + 'static) -> io::Error {
+    let mut cut = false;
+    let mut cause: Option<&(dyn Error + 'static)> = Some(&error);
+    while let Some(current) = cause {
+        cut |= current
+            .downcast_ref::<io::Error>()
+            .is_some_and(|inner| inner.kind() == io::ErrorKind::UnexpectedEof);
+        cause = current.source();
+    }
+    let kind = if cut {
+        io::ErrorKind::UnexpectedEof
+    } else {
+        io::ErrorKind::InvalidData
+    };
+    io::Error::new(kind, error)
 }
 
 /// 略过一个跳过帧：魔数之后是 4 字节的数据长度，再往后就是那么多字节的数据。
@@ -72,11 +123,11 @@ impl<R: BufRead> Read for Frames<R> {
                         continue;
                     }
                     let frame = StreamingDecoder::new_with_max_window_size(source, MAX_WINDOW)
-                        .map_err(io::Error::other)?;
+                        .map_err(refuse)?;
                     self.state = State::Inside(Box::new(frame));
                 }
                 State::Inside(mut frame) => {
-                    let read = frame.read(buf)?;
+                    let read = frame.read(buf).map_err(classify)?;
                     if read > 0 || buf.is_empty() {
                         self.state = State::Inside(frame);
                         return Ok(read);
@@ -195,6 +246,40 @@ mod tests {
         // 开头就不对
         assert!(all(&[0x28, 0xB5, 0x2F]).is_err());
         assert!(all(b"not zstd at all").is_err());
+    }
+
+    #[test]
+    fn errors_are_told_apart_by_their_kind() {
+        let data = bytes(60_000, 10);
+        let packed = frame(&data, CompressionLevel::Fastest);
+        // 数据到头了：不完整，不是损坏（下载了一半的压缩包就该这么说）
+        for cut in [10, packed.len() / 2, packed.len() - 1] {
+            let outcome = all(&packed[..cut]).unwrap_err();
+            assert_eq!(
+                outcome.kind(),
+                io::ErrorKind::UnexpectedEof,
+                "{cut}: {outcome}"
+            );
+        }
+        // 第二帧才开头就断了
+        let mut two = packed.clone();
+        two.extend(&packed[..4]);
+        assert_eq!(all(&two).unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+        // 数据不对：损坏（魔数不对；块头用了保留的类型）
+        assert_eq!(
+            all(b"not zstd at all").unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        let reserved_block = [0x28, 0xB5, 0x2F, 0xFD, 0x20, 0x05, 0x07, 0x00, 0x00];
+        assert_eq!(
+            all(&reserved_block).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        // 窗口太大：不支持，而且说出了数字
+        let window = [0x28, 0xB5, 0x2F, 0xFD, 0x00, 0xF8, 0x01, 0x00, 0x00];
+        let outcome = all(&window).unwrap_err();
+        assert_eq!(outcome.kind(), io::ErrorKind::Unsupported);
+        assert!(outcome.to_string().contains("MiB"), "{outcome}");
     }
 
     #[test]

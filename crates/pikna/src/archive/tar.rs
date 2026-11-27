@@ -1,4 +1,5 @@
-//! TAR / CBT 压缩包：纯 TAR，以及 gzip（`.tar.gz`、`.tgz`）与 xz（`.tar.xz`、`.txz`）压缩过的。
+//! TAR / CBT 压缩包：纯 TAR，以及 gzip（`.tar.gz`、`.tgz`）、xz（`.tar.xz`、`.txz`）
+//! 与 zstd（`.tar.zst`、`.tzst`）压缩过的。
 //!
 //! 自写的读取器：认 V7、POSIX ustar、GNU（长名字、大于 8 GiB 的二进制长度）与 pax（扩展头里的路径与长度）。
 //! 链接、目录、设备文件这些不是图像，列清单时直接略过。
@@ -20,6 +21,8 @@ use super::names;
 use super::seq::{explain, Archive, Item, Opened, Packed, Sequential, Source, Streams};
 #[cfg(feature = "sevenz")]
 use super::xz;
+#[cfg(feature = "zstd")]
+use crate::codec::zstd;
 
 /// TAR 的块大小：头占一块，数据补零到块的整数倍。
 const BLOCK: usize = 512;
@@ -91,7 +94,10 @@ impl Streams for Tar {
             #[cfg(not(feature = "sevenz"))]
             Packing::Xz => Err("这个版本不支持 xz 压缩的 TAR".into()),
             Packing::Bzip2 => Err("暂不支持 bzip2 压缩的 TAR，可以先解压成 .tar 再打开".into()),
-            Packing::Zstd => Err("暂不支持 zstd 压缩的 TAR，可以先解压成 .tar 再打开".into()),
+            #[cfg(feature = "zstd")]
+            Packing::Zstd => Ok(Box::new(Sequential(zstd::Frames::new(packed)))),
+            #[cfg(not(feature = "zstd"))]
+            Packing::Zstd => Err("这个版本不支持 zstd 压缩的 TAR".into()),
         }
     }
 }
@@ -367,6 +373,8 @@ fn parse_pax(data: &[u8]) -> Pax {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "zstd")]
+    use super::super::testkit::zstd_frame;
     use super::super::testkit::{
         check_opened, gzip, padded, refresh_checksum, tar, tar_block, TempFile,
     };
@@ -375,7 +383,9 @@ mod tests {
     // 真实工具现做的，内容是几张很小的 BMP（含中文名、深层目录、超过 100 字节的路径）：
     // GNU tar 1.35（`--format=gnu`、`--format=posix`、`--format=ustar`、`--format=v7`）、
     // bsdtar（Windows 自带的 tar.exe）、Python 的 tarfile；gzip 与 xz（`xz -9`，
-    // 以及 `--block-size=1024 --check=crc32` 的多块）压缩过的几份。
+    // 以及 `--block-size=1024 --check=crc32` 的多块）压缩过的几份；
+    // zstd（libzstd 1.5.7）的三份：`-19` 的单帧（帧头里有内容长度）、pzstd 那样每 10 KiB 一帧并带校验和、
+    // 以及 Python 的 tarfile 边压边写（帧头里没有内容长度）。
     const GNU_TAR: &[u8] = include_bytes!("testdata/tar-gnu.tar");
     const PAX_TAR: &[u8] = include_bytes!("testdata/tar-pax.tar");
     const USTAR_TAR: &[u8] = include_bytes!("testdata/tar-ustar.tar");
@@ -387,6 +397,11 @@ mod tests {
     const GNU_TXZ: &[u8] = include_bytes!("testdata/tar-gnu.tar.xz");
     #[cfg(feature = "sevenz")]
     const PAX_TXZ_BLOCKS: &[u8] = include_bytes!("testdata/tar-pax-blocks.tar.xz");
+    const GNU_TZST: &[u8] = include_bytes!("testdata/tar-gnu.tar.zst");
+    #[cfg(feature = "zstd")]
+    const PAX_TZST_FRAMES: &[u8] = include_bytes!("testdata/tar-pax-frames.tar.zst");
+    #[cfg(feature = "zstd")]
+    const PYTHON_TZST: &[u8] = include_bytes!("testdata/tar-python.tar.zst");
 
     fn any(_: &str) -> bool {
         true
@@ -787,19 +802,13 @@ mod tests {
     }
 
     #[test]
-    fn compressed_streams_that_are_unsupported_say_which() {
-        let cases: [(&str, &[u8], &str); 2] = [
-            ("a.tar.bz2", b"BZh91AY&SY", "bzip2"),
-            ("a.tar.zst", &[0x28, 0xB5, 0x2F, 0xFD, 0, 0], "zstd"),
-        ];
-        for (name, head, expect) in cases {
-            let file = TempFile::new(name, head);
-            let error = open_all(&file).unwrap_err();
-            assert!(
-                error.contains(expect) && error.contains("暂不支持"),
-                "{error}"
-            );
-        }
+    fn bzip2_compressed_streams_say_they_are_unsupported() {
+        let file = TempFile::new("a.tar.bz2", b"BZh91AY&SY");
+        let error = open_all(&file).unwrap_err();
+        assert!(
+            error.contains("bzip2") && error.contains("暂不支持"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -910,5 +919,120 @@ mod tests {
     fn xz_compressed_archives_need_the_sevenz_feature() {
         let file = TempFile::new("gnu.tar.xz", GNU_TXZ);
         assert!(open_all(&file).unwrap_err().contains("不支持 xz"));
+    }
+
+    #[cfg(feature = "zstd")]
+    #[test]
+    fn real_zstd_compressed_archives_decode_too() {
+        check_fixture("gnu.tar.zst", GNU_TZST, true);
+        check_fixture("pax-frames.tar.zst", PAX_TZST_FRAMES, true);
+        check_fixture("python.tar.zst", PYTHON_TZST, true);
+    }
+
+    #[cfg(not(feature = "zstd"))]
+    #[test]
+    fn zstd_compressed_archives_need_the_zstd_feature() {
+        let file = TempFile::new("gnu.tar.zst", GNU_TZST);
+        assert!(open_all(&file).unwrap_err().contains("不支持 zstd"));
+    }
+
+    #[cfg(feature = "zstd")]
+    #[test]
+    fn zstd_archives_list_read_in_any_order_and_survive_release() {
+        let bytes = tar(&[
+            ("a.png", b'0', &[1u8; 5000]),
+            ("b.png", b'0', &[2u8; 5000]),
+            ("dir/c.png", b'0', b"cc"),
+        ]);
+        let file = TempFile::new("a.tar.zst", &zstd_frame(&bytes));
+        let opened = open_all(&file).unwrap();
+        assert_eq!(names_of(&opened), ["a.png", "b.png", "dir/c.png"]);
+        for name in ["a.png", "dir/c.png", "b.png", "a.png", "b.png"] {
+            let want: &[u8] = match name {
+                "a.png" => &[1u8; 5000],
+                "b.png" => &[2u8; 5000],
+                _ => b"cc",
+            };
+            assert_eq!(opened.read(name).unwrap(), want, "{name}");
+            opened.release();
+        }
+    }
+
+    #[cfg(feature = "zstd")]
+    #[test]
+    fn zstd_frames_one_after_another_read_as_one_stream() {
+        let bytes = tar(&[("a.png", b'0', b"AAAA"), ("b.png", b'0', b"BBBB")]);
+        let (first, second) = bytes.split_at(1024);
+        let mut joined = zstd_frame(first);
+        joined.extend(zstd_frame(second));
+        // 末尾带一个跳过帧（存各帧位置的索引之类）也不碍事
+        joined.extend([0x50, 0x2A, 0x4D, 0x18, 3, 0, 0, 0, 1, 2, 3]);
+        let file = TempFile::new("multi.tar.zst", &joined);
+        let opened = open_all(&file).unwrap();
+        assert_eq!(names_of(&opened), ["a.png", "b.png"]);
+        assert_eq!(opened.read("b.png").unwrap(), b"BBBB");
+    }
+
+    #[cfg(feature = "zstd")]
+    #[test]
+    fn a_truncated_zstd_lists_what_arrived_and_a_hopeless_one_errors() {
+        let mut entries = Vec::new();
+        for i in 0..40 {
+            // 不可压缩的内容，而且总量要有好几个块（zstd 一块最多 128 KiB，整块到齐才解得出来）
+            let data: Vec<u8> = (0..20_000u32)
+                .map(|k| (k.wrapping_mul(2_654_435_761).wrapping_add(i * 7919) >> 13) as u8)
+                .collect();
+            entries.push((format!("p{i:02}.png"), data));
+        }
+        let refs: Vec<(&str, u8, &[u8])> = entries
+            .iter()
+            .map(|(n, d)| (n.as_str(), b'0', d.as_slice()))
+            .collect();
+        let packed = zstd_frame(&tar(&refs));
+        let file = TempFile::new("cut.tar.zst", &packed[..packed.len() / 2]);
+        let opened = open_all(&file).unwrap();
+        let listed = names_of(&opened);
+        assert!(!listed.is_empty() && listed.len() < 40, "{}", listed.len());
+        assert_eq!(opened.read(&listed[0]).unwrap(), entries[0].1);
+
+        // 开头就断了：是下载不完整，不是数据坏了
+        let file = TempFile::new("hopeless.tar.zst", &packed[..12]);
+        let error = open_all(&file).unwrap_err();
+        assert!(error.contains("不完整"), "{error}");
+        // 数据坏了：压缩流中间改了一段，不报错也行（改到了没压缩的字节上，那是 TAR 头坏了），但不能 panic
+        let mut broken = packed.clone();
+        for b in &mut broken[20..60] {
+            *b ^= 0xFF;
+        }
+        let file = TempFile::new("broken.tar.zst", &broken);
+        assert!(open_all(&file).is_err());
+        // 帧头就不对：说是数据损坏
+        let mut header = vec![0x28, 0xB5, 0x2F, 0xFD];
+        header.extend([0xFF; 24]);
+        let file = TempFile::new("bad-header.tar.zst", &header);
+        let error = open_all(&file).unwrap_err();
+        assert!(error.contains("已损坏"), "{error}");
+    }
+
+    #[cfg(feature = "zstd")]
+    #[test]
+    fn zstd_that_is_not_a_tar_says_so() {
+        let file = TempFile::new("text.tar.zst", &zstd_frame(&[b'x'; 5000]));
+        assert!(open_all(&file).unwrap_err().contains("不是有效的 TAR"));
+    }
+
+    #[cfg(feature = "zstd")]
+    #[test]
+    fn a_zstd_window_beyond_the_limit_is_refused_with_a_reason() {
+        // 帧头：魔数；描述符 0x00（窗口描述符在，没有字典、没有内容长度）；窗口描述符 0xF8（约 2 GiB）
+        let file = TempFile::new(
+            "greedy.tar.zst",
+            &[0x28, 0xB5, 0x2F, 0xFD, 0x00, 0xF8, 0x01, 0x00, 0x00],
+        );
+        let error = open_all(&file).unwrap_err();
+        assert!(
+            error.contains("窗口") && error.contains("不支持"),
+            "{error}"
+        );
     }
 }

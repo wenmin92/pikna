@@ -1,7 +1,7 @@
 //! 压缩包里的图像：列出条目、读取条目。
 //!
-//! 内置 ZIP / CBZ（自写的读取器）、RAR / CBR（`vendor/rar-codec`）、7z / CB7 与 TAR / CBT（含 gzip、xz 压缩的；
-//! 都是自写的读取器，LZMA 交给 `lzma-rust2`）。
+//! 内置 ZIP / CBZ（自写的读取器）、RAR / CBR（`vendor/rar-codec`）、7z / CB7 与 TAR / CBT（含 gzip、xz、zstd 压缩的；
+//! 都是自写的读取器，LZMA 交给 `lzma-rust2`，zstd 交给 `ruzstd`）。
 //!
 //! 三种解码方式：ZIP 的条目各自独立，直接跳过去读；RAR 带固实状态，解码器全进程共用一个，放在 [`rar`]；
 //! 7z 与压缩过的 TAR 是“流里的一段”，用 [`seq`] 里的游标顺着解。
@@ -54,6 +54,10 @@ const EXTS: &[&str] = &[
     "txz",
     #[cfg(feature = "sevenz")]
     "tar.xz",
+    #[cfg(feature = "zstd")]
+    "tzst",
+    #[cfg(feature = "zstd")]
+    "tar.zst",
 ];
 
 /// TAR 的各种写法（含暂不支持的压缩方式：先认出来，打开时才能说清楚为什么不行）。
@@ -318,10 +322,11 @@ mod tests {
             "a.b.tar.gz",
             "x.txz",
             "x.tar.xz",
+            "x.tzst",
+            "x.tar.zst",
             // 暂不支持的压缩方式也要认出来，打开时才能说清楚为什么不行
             "x.tar.bz2",
             "x.tbz2",
-            "x.tar.zst",
         ] {
             assert!(is_archive(Path::new(yes)), "{yes}");
             assert_eq!(by_extension(Path::new(yes)), Kind::Tar, "{yes}");
@@ -410,6 +415,31 @@ mod tests {
                 Some(data.len() as u64),
                 "{name}"
             );
+            assert_eq!(&data[..2], b"BM", "{name}");
+        }
+    }
+
+    #[cfg(feature = "zstd")]
+    #[test]
+    fn a_zstd_tar_opens_by_content_whatever_the_extension() {
+        const TAR_ZST: &[u8] = include_bytes!("testdata/tar-gnu.tar.zst");
+        let mut want: Vec<String> = testkit::fixture_images(true)
+            .into_iter()
+            .map(|(name, ..)| name)
+            .collect();
+        want.sort_by(|a, b| natural_cmp(a, b));
+        for name in [
+            "really-tzst.zip",
+            "really-tzst.cbr",
+            "really-tzst.tar",
+            "really-tzst.tar.gz",
+            "really-tzst.tzst",
+            "no-extension",
+        ] {
+            let file = TempFile::new(name, TAR_ZST);
+            let listed = list_images(file.path()).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(listed, want, "{name}");
+            let data = read(file.path(), &listed[0]).unwrap_or_else(|e| panic!("{name}: {e}"));
             assert_eq!(&data[..2], b"BM", "{name}");
         }
     }

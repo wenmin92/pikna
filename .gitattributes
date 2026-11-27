@@ -10,6 +10,7 @@
 *.tar binary
 *.gz binary
 *.xz binary
+*.zst binary
 # PDF 的交叉引用表记着每个对象的字节偏移，纯 ASCII 的小 PDF 一旦被换行符转换动过就会变成坏文件
 *.pdf binary
 # OpenEXR 与 DDS 样本是二进制，同样不许换行符转换

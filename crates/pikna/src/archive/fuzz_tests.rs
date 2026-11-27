@@ -1,4 +1,4 @@
-//! 压缩包读取器的模糊测试：ZIP、7z、TAR（含 gzip、xz）、RAR 的样本被截断、改字节之后，
+//! 压缩包读取器的模糊测试：ZIP、7z、TAR（含 gzip、xz、zstd）、RAR 的样本被截断、改字节之后，
 //! 列清单、读条目都只能返回错误——不 panic、不跑上很久、不吃掉不成比例的内存，
 //! 读得出来的内容与头里写的大小对得上。
 //!
@@ -11,6 +11,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[cfg(feature = "rar")]
 use super::testkit::rar5;
+#[cfg(feature = "zstd")]
+use super::testkit::zstd_frame;
 use super::testkit::{build, gzip, tar, Item, Options};
 use super::{entry_size, is_archive, list_images, read, release_idle};
 use crate::fuzz::{self, Sample};
@@ -99,10 +101,22 @@ fn tars() -> Vec<Sample> {
         ("link.png", b'2', &[]),
         ("note.txt", b'0', b"hello"),
     ]);
-    vec![
+    let mut out = vec![
         Sample::new("plain.tar", plain.clone()),
         Sample::new("plain.tar.gz", gzip(&plain)),
-    ]
+    ];
+    out.extend(zstd_tars(&plain));
+    out
+}
+
+#[cfg(feature = "zstd")]
+fn zstd_tars(plain: &[u8]) -> Vec<Sample> {
+    vec![Sample::new("plain.tar.zst", zstd_frame(plain))]
+}
+
+#[cfg(not(feature = "zstd"))]
+fn zstd_tars(_plain: &[u8]) -> Vec<Sample> {
+    Vec::new()
 }
 
 #[cfg(feature = "rar")]

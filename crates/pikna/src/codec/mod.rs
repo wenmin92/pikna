@@ -77,8 +77,9 @@ mod webp;
 mod wic;
 #[cfg(feature = "xcf")]
 mod xcf;
-#[cfg(any(feature = "blend", feature = "ktx"))]
-mod zstd;
+/// Zstandard 解压：Blender、KTX2 与 `.tar.zst` 压缩包（见 `archive::tar`）共用。
+#[cfg(feature = "zstd")]
+pub(crate) mod zstd;
 
 #[cfg(test)]
 mod describe_tests;

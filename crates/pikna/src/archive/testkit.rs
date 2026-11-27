@@ -5,6 +5,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+#[cfg(feature = "zstd")]
+use ruzstd::encoding::{compress_to_vec, CompressionLevel};
+
 pub use super::zip::testkit::{build, Item, Options};
 
 /// 临时目录里的真实文件，用完连同文件夹一起删。每个文件独占一个文件夹（测试并行跑，
@@ -181,6 +184,12 @@ pub fn gzip(data: &[u8]) -> Vec<u8> {
     let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
     encoder.write_all(data).unwrap();
     encoder.finish().unwrap()
+}
+
+/// zstd 压缩成一帧（ruzstd 自带的编码器）。
+#[cfg(feature = "zstd")]
+pub fn zstd_frame(data: &[u8]) -> Vec<u8> {
+    compress_to_vec(data, CompressionLevel::Fastest)
 }
 
 /// 那条特意做得很长的路径（超过 100 字节，TAR 的老格式装不下）。
