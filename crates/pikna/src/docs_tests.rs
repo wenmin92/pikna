@@ -1,4 +1,4 @@
-//! 使用说明（`docs/usage.md`）里由程序生成的几段：命令表、命令行说明、设置表。
+//! 使用说明（`docs/usage.md`）里由程序生成的几段：命令表、命令行说明、设置表、默认程序的组合表。
 //!
 //! 这些内容手写进文档，迟早会和程序对不上。所以文档里用标记圈出它们，由本模块的测试生成并比对：
 //! 对不上就失败，并说明怎么更新。标记的写法：
@@ -25,6 +25,7 @@ use crate::cli;
 use crate::codec;
 use crate::config::setting::{show_value, Setting};
 use crate::keymap::{Button, Keymap};
+use crate::platform::assoc::choice::PRESETS;
 use crate::ui::toolbar::Action;
 
 /// 生成段的开头（后面跟名字）与结尾。
@@ -105,6 +106,22 @@ fn settings() -> String {
     out.trim_end().to_string()
 }
 
+/// 一键设为默认时能勾的几组常见格式：名字、说明与成员。
+fn presets() -> String {
+    let mut out = String::from("| 名字 | 组合 | 包括 |\n| --- | --- | --- |\n");
+    for preset in PRESETS {
+        let _ = writeln!(
+            out,
+            "| `{}` | {} | {} |",
+            preset.id, preset.label, preset.members
+        );
+    }
+    out.push_str(
+        "| `all` | 以上全部 | 上面每一组（不含只放进“打开方式”的 PDF、设计软件的工程文件等） |",
+    );
+    out
+}
+
 /// 把文档里每个生成段换成程序现在生成的内容，其余原样保留。
 fn regenerate(text: &str) -> String {
     let mut out = String::new();
@@ -124,7 +141,10 @@ fn regenerate(text: &str) -> String {
             "keys" => keys(),
             "help" => help(),
             "settings" => settings(),
-            other => panic!("文档里有不认识的生成段“{other}”（认得 keys、help、settings）"),
+            "presets" => presets(),
+            other => {
+                panic!("文档里有不认识的生成段“{other}”（认得 keys、help、settings、presets）")
+            }
         };
         loop {
             match lines.next() {

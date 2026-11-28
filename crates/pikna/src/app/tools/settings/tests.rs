@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::config::setting;
+use crate::platform::assoc::choice::PRESETS;
 use crate::ui::form::{Key as FormKey, List, Mods as FormMods};
 
 /// 面板，加上它改的那份配置文本：模拟 `App` 夹在中间做的事（写文件、重读、把结果交回面板）。
@@ -9,6 +10,8 @@ struct Rig {
     tool: Tool,
     text: String,
     closed: bool,
+    /// “默认程序”页交给 `App` 去办的事。
+    jobs: Vec<Job>,
 }
 
 impl Rig {
@@ -17,7 +20,28 @@ impl Rig {
             tool: open(&Config::parse(text)),
             text: text.to_string(),
             closed: false,
+            jobs: Vec::new(),
         }
+    }
+
+    /// 直接停在“默认程序”页的面板；还记着几个扩展名的原默认程序定成 0
+    /// （真机上读的是注册表，测试不能看机器的脸色）。
+    fn defaults(text: &str) -> Rig {
+        let mut rig = Rig {
+            tool: open_defaults(&Config::parse(text)),
+            text: text.to_string(),
+            closed: false,
+            jobs: Vec::new(),
+        };
+        rig.remember(0);
+        rig
+    }
+
+    /// 定下还记着几个扩展名的原默认程序，按钮的可用状态跟着变。
+    fn remember(&mut self, n: usize) {
+        let (state, form) = self.tool.as_settings().expect("这是设置面板");
+        state.restorable = n;
+        state.refresh(form);
     }
 
     fn config(&self) -> Config {
@@ -40,6 +64,7 @@ impl Rig {
             Outcome::Stay => {}
             Outcome::Close => self.closed = true,
             Outcome::Change(ops) => self.write(&ops),
+            Outcome::Defaults(job) => self.jobs.push(job),
             _ => panic!("设置面板不该交出别的结局"),
         }
     }
@@ -159,6 +184,7 @@ impl Rig {
             Page::Tools => return list.items.iter().map(pair).collect(),
             Page::General => Setting::ALL.len(),
             Page::Keys => FIXED.len(),
+            Page::Defaults => panic!("默认程序页没有列表"),
         };
         let mut out = vec![(String::new(), String::new()); total];
         for (item, row) in list.items.iter().zip(state.rows()) {
@@ -215,7 +241,12 @@ fn the_general_page_lists_every_setting_with_its_current_value() {
     let rig = Rig::new("single_instance = true\n[view]\nbackground = \"#102030\"\n");
     let items = rig.items();
     assert_eq!(items.len(), Setting::ALL.len());
-    for (item, setting) in items.iter().zip(Setting::ALL) {
+    // 默认程序有自己的一页，常规页不列它
+    for (item, setting) in items
+        .iter()
+        .zip(Setting::ALL)
+        .filter(|(_, setting)| setting.on_general_page())
+    {
         assert_eq!(item.0, setting.label());
     }
     assert_eq!(items[setting_index(Setting::SingleInstance)].1, "开");
@@ -1011,7 +1042,7 @@ fn every_page_keeps_its_groups_apart_with_rules_and_ends_with_the_buttons() {
 /// 按 `Setting::ALL` 的排法，常规页该有的组名（相邻同组的合成一个）。
 fn group_titles() -> Vec<&'static str> {
     let mut titles: Vec<&'static str> = Vec::new();
-    for setting in Setting::ALL {
+    for setting in Setting::ALL.iter().filter(|s| s.on_general_page()) {
         if titles.last() != Some(&setting.group()) {
             titles.push(setting.group());
         }
@@ -1037,7 +1068,10 @@ fn the_general_page_groups_the_settings_under_headings() {
         assert_eq!(setting.group(), group, "{name} 列在了别的组下面");
         listed += 1;
     }
-    assert_eq!(listed, Setting::ALL.len());
+    assert_eq!(
+        listed,
+        Setting::ALL.iter().filter(|s| s.on_general_page()).count()
+    );
     // 同一组的设置在 `Setting::ALL` 里是连着的，否则同一个标题会出现两次
     let mut titles = group_titles();
     titles.sort_unstable();
@@ -1403,4 +1437,261 @@ fn the_panel_is_compact_and_centered_in_the_window() {
     plain.form.set_compact(false);
     plain.form.layout(1200, 900, 14);
     assert!(rect.h < plain.form.rect().h);
+}
+
+// ───────────── 默认程序 ─────────────
+
+/// 默认程序页上第 `k` 组的勾选框是不是勾着。
+fn preset_on(rig: &Rig, id: &str) -> bool {
+    let k = PRESETS
+        .iter()
+        .position(|p| p.id == id)
+        .unwrap_or_else(|| panic!("没有叫 {id} 的组合"));
+    rig.tool.form.checked(defaults::FIRST + k)
+}
+
+fn tick(rig: &mut Rig, id: &str, on: bool) {
+    let k = PRESETS.iter().position(|p| p.id == id).expect("有这个组合");
+    rig.toggle(defaults::FIRST + k, on);
+}
+
+/// 默认程序页的框与按钮之外，底下那段两行的提示。
+fn defaults_note(rig: &Rig) -> String {
+    rig.text_of(defaults::NOTE)
+}
+
+#[test]
+fn the_defaults_page_exists_in_the_tab_bar_only_where_it_can_work() {
+    assert_eq!(Page::tabs().contains(&Page::Defaults), assoc::CAN_CLAIM);
+    assert_eq!(Page::tabs()[..3], [Page::General, Page::Keys, Page::Tools]);
+    // 不管标签栏里有没有，直接打开它的入口都能建出这一页
+    let rig = Rig::defaults("");
+    assert_eq!(rig.state().page, Page::Defaults);
+}
+
+#[test]
+fn the_defaults_page_shows_the_saved_formats_as_ticks_and_a_box() {
+    let rig = Rig::defaults("");
+    assert!(preset_on(&rig, "photos"), "没写过：默认是常用图片");
+    for other in PRESETS.iter().filter(|p| p.id != "photos") {
+        assert!(!preset_on(&rig, other.id), "{}", other.id);
+    }
+    assert_eq!(rig.tool.form.input(defaults::FIRST + PRESETS.len()), "");
+
+    let rig = Rig::defaults("[default_app]\nformats = \"photos raw svg -gif\"\n");
+    assert!(preset_on(&rig, "photos") && preset_on(&rig, "raw"));
+    assert!(!preset_on(&rig, "modern"));
+    assert_eq!(
+        rig.tool.form.input(defaults::FIRST + PRESETS.len()),
+        "svg -gif",
+        "不是组合名的词原样放进框里"
+    );
+}
+
+#[test]
+fn every_preset_has_its_own_tick_with_its_members_in_the_label() {
+    let rig = Rig::defaults("");
+    for (k, preset) in PRESETS.iter().enumerate() {
+        match rig.tool.form.field(defaults::FIRST + k) {
+            Some(Field::Check(check)) => {
+                assert!(check.label.starts_with(preset.label), "{}", check.label);
+                assert!(check.label.contains(preset.members), "{}", check.label);
+            }
+            other => panic!("{} 的勾选框丢了：{other:?}", preset.id),
+        }
+    }
+}
+
+#[test]
+fn ticking_updates_the_preview_but_leaves_the_file_alone_until_a_button_is_pressed() {
+    let mut rig = Rig::defaults("");
+    let before = defaults_note(&rig);
+    assert!(before.starts_with("将设成 6 种格式"), "{before}");
+    assert_eq!(before.lines().count(), 2, "永远是两行：{before:?}");
+    tick(&mut rig, "raw", true);
+    let after = defaults_note(&rig);
+    assert!(after.starts_with("将设成 7 种格式"), "{after}");
+    assert_eq!(after.lines().count(), 2, "{after:?}");
+    assert!(rig.text.is_empty(), "勾一下不写文件：{}", rig.text);
+    assert!(rig.jobs.is_empty(), "勾一下也不动系统");
+    tick(&mut rig, "photos", false);
+    tick(&mut rig, "raw", false);
+    assert!(
+        defaults_note(&rig).starts_with("还没有选格式"),
+        "{}",
+        defaults_note(&rig)
+    );
+    assert!(!rig.enabled("claim"), "什么也没选，不能设");
+}
+
+#[test]
+fn the_box_takes_any_format_or_extension_and_says_what_is_wrong() {
+    let mut rig = Rig::defaults("");
+    let extra = defaults::FIRST + PRESETS.len();
+    rig.type_in(extra, "heic svg");
+    assert!(rig.enabled("claim"));
+    assert!(
+        defaults_note(&rig).starts_with("将设成 8 种格式"),
+        "{}",
+        defaults_note(&rig)
+    );
+    rig.type_in(extra, "xyzzy");
+    assert!(!rig.enabled("claim"), "不认识的词不能设");
+    let note = defaults_note(&rig);
+    assert!(note.contains("不认识“xyzzy”"), "{note}");
+    assert_eq!(note.lines().count(), 2, "{note:?}");
+    // PDF 之类只进“打开方式”，不会被设成默认
+    rig.type_in(extra, "pdf");
+    assert!(!rig.enabled("claim"));
+    assert!(defaults_note(&rig).contains("不会被设成默认"));
+    // 去掉某个格式
+    rig.type_in(extra, "-gif -jpg");
+    assert!(rig.enabled("claim"));
+    assert!(
+        defaults_note(&rig).starts_with("将设成 4 种格式"),
+        "{}",
+        defaults_note(&rig)
+    );
+}
+
+#[test]
+fn claiming_hands_the_normalized_expression_to_the_app() {
+    let mut rig = Rig::defaults("");
+    rig.press("claim");
+    assert_eq!(rig.jobs, [Job::Claim("photos".into())]);
+    // 勾上别的组合、框里再写几个：组合名在前（照表里的顺序），其余照原样，分隔统一成空格
+    tick(&mut rig, "raw", true);
+    tick(&mut rig, "modern", true);
+    rig.type_in(defaults::FIRST + PRESETS.len(), "svg,  -gif");
+    rig.press("claim");
+    assert_eq!(
+        rig.jobs.last(),
+        Some(&Job::Claim("photos modern raw svg -gif".into()))
+    );
+    assert!(!rig.closed, "面板继续开着，等结果");
+    // 面板自己不写文件：记住选择是 App 办的
+    assert!(rig.text.is_empty(), "{}", rig.text);
+}
+
+#[test]
+fn claiming_an_unreadable_selection_is_refused_by_the_panel_itself() {
+    let mut rig = Rig::defaults("");
+    rig.type_in(defaults::FIRST + PRESETS.len(), "xyzzy");
+    rig.press("claim");
+    assert!(rig.jobs.is_empty(), "读不懂的选择不交给 App");
+    assert!(defaults_note(&rig).contains("不认识"));
+}
+
+#[test]
+fn the_other_buttons_ask_the_app_to_restore_or_to_guide() {
+    let mut rig = Rig::defaults("");
+    assert!(
+        !rig.enabled("restore"),
+        "没有记着的原默认程序，没东西可恢复"
+    );
+    assert!(rig.enabled("guide"));
+    rig.remember(4);
+    assert!(rig.enabled("restore"));
+    rig.press("restore");
+    rig.press("guide");
+    assert_eq!(rig.jobs, [Job::Restore, Job::Guide]);
+}
+
+#[test]
+fn the_claim_button_is_never_the_default_so_enter_cannot_change_the_system() {
+    let rig = Rig::defaults("");
+    let Some(Field::Buttons(buttons)) = rig.tool.form.field(defaults::BUTTONS) else {
+        panic!("最后一行该是按钮");
+    };
+    assert!(
+        buttons.iter().all(|b| b.role != Role::Primary),
+        "回车不该顺手就去改系统的默认程序"
+    );
+    assert_eq!(buttons.last().map(|b| b.role), Some(Role::Cancel));
+    let ids: Vec<&str> = buttons.iter().map(|b| b.id).collect();
+    assert_eq!(ids, ["claim", "restore", "guide", "close"]);
+}
+
+#[test]
+fn the_result_is_shown_in_two_lines_until_the_next_change() {
+    let mut rig = Rig::defaults("");
+    let (state, form) = rig.tool.as_settings().expect("这是设置面板");
+    state.defaults_done(
+        form,
+        "已把 pikna 设成 13 个扩展名的默认程序；另有 2 个本来就是".into(),
+        6,
+    );
+    let note = defaults_note(&rig);
+    assert_eq!(
+        note,
+        "已把 pikna 设成 13 个扩展名的默认程序\n另有 2 个本来就是"
+    );
+    assert!(rig.enabled("restore"), "办完记下了 6 个，可以恢复");
+    // 没有分隔的也是两行
+    let (state, form) = rig.tool.as_settings().expect("这是设置面板");
+    state.defaults_done(form, "没有记着要换回的默认程序".into(), 0);
+    assert_eq!(defaults_note(&rig).lines().count(), 2);
+    assert!(!rig.enabled("restore"));
+    // 再动选择，提示回到预览
+    tick(&mut rig, "raw", true);
+    assert!(
+        defaults_note(&rig).starts_with("将设成"),
+        "{}",
+        defaults_note(&rig)
+    );
+}
+
+#[test]
+fn the_selection_survives_other_changes_but_follows_the_file_when_the_formats_change() {
+    let mut rig = Rig::defaults("");
+    tick(&mut rig, "raw", true);
+    // 配置里别的设置变了：这一页没点“设为默认”的选择还在
+    rig.write(&[Op::set("slideshow.loop", "false")]);
+    assert!(preset_on(&rig, "raw") && preset_on(&rig, "photos"));
+    // 格式本身在文件里变了（命令行或手改）：以文件为准
+    rig.write(&[Op::set("default_app.formats", "design")]);
+    assert!(preset_on(&rig, "design"));
+    assert!(!preset_on(&rig, "raw") && !preset_on(&rig, "photos"));
+    assert_eq!(rig.config().default_formats.as_deref(), Some("design"));
+}
+
+#[test]
+fn the_file_changing_outside_refreshes_the_page() {
+    let mut rig = Rig::defaults("");
+    rig.text = "[default_app]\nformats = \"icons comic\"\n".into();
+    let config = rig.config();
+    rig.tool.settings_synced(&config, None);
+    assert!(preset_on(&rig, "icons") && preset_on(&rig, "comic"));
+    assert!(!preset_on(&rig, "photos"));
+}
+
+#[test]
+fn escape_and_close_leave_the_defaults_page() {
+    let mut rig = Rig::defaults("");
+    rig.press("close");
+    assert!(rig.closed);
+    let mut rig = Rig::defaults("");
+    let ev = rig.tool.form.key(FormKey::Escape, FormMods::default());
+    rig.send(ev);
+    assert!(rig.closed);
+}
+
+#[test]
+fn the_general_page_leaves_the_default_formats_to_their_own_page() {
+    let rig = Rig::new("");
+    let items = rig.items();
+    let at = setting_index(Setting::DefaultFormats);
+    assert_eq!(items[at], (String::new(), String::new()), "常规页不列它");
+    assert!(!rig.headings().contains(&"默认程序".to_string()));
+    assert!(!Setting::DefaultFormats.on_general_page());
+    for setting in Setting::ALL
+        .iter()
+        .filter(|s| **s != Setting::DefaultFormats)
+    {
+        assert!(setting.on_general_page(), "{}", setting.name());
+    }
+    // 但搜它的名字也搜不到：它不在这一页
+    let mut rig = Rig::new("");
+    rig.search("default_app");
+    assert!(!rig.state().has_match());
 }

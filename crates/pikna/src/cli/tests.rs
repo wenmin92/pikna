@@ -1102,6 +1102,62 @@ fn register_and_unregister_take_only_their_few_options() {
 }
 
 #[test]
+fn set_default_takes_formats_or_one_of_a_few_options() {
+    let parsed = |a: &[&str]| match parse(&args(a)) {
+        Ok(Command::SetDefault {
+            action,
+            open_settings,
+        }) => (action, open_settings),
+        other => panic!("{a:?}：{other:?}"),
+    };
+    let claim = |expr: &str| DefaultAction::Claim(Some(expr.into()));
+    assert_eq!(
+        parsed(&["set-default"]),
+        (DefaultAction::Claim(None), true),
+        "不写格式：用配置里的"
+    );
+    assert_eq!(
+        parsed(&["set-default", "photos", "heic"]),
+        (claim("photos heic"), true)
+    );
+    // 带 - 的词是格式（去掉），不是选项；逗号分隔的也行，留下的是规范写法
+    assert_eq!(
+        parsed(&["set-default", "photos,raw", "-gif"]).0,
+        claim("photos raw -gif")
+    );
+    assert_eq!(
+        parsed(&["set-default", "--no-settings"]),
+        (DefaultAction::Claim(None), false)
+    );
+    assert_eq!(parsed(&["set-default", "--undo"]).0, DefaultAction::Undo);
+    assert_eq!(parsed(&["set-default", "--list"]).0, DefaultAction::List);
+    assert!(matches!(
+        parse(&args(&["set-default", "-h"])),
+        Ok(Command::Help)
+    ));
+    // 写错了在解析时就说，不会等到去动系统的时候
+    assert!(fails(&["set-default", "xyzzy"]).contains("不认识“xyzzy”"));
+    assert!(fails(&["set-default", "--bogus"]).contains("--bogus"));
+    assert!(fails(&["set-default", "pdf"]).contains("不会被设成默认"));
+    assert!(fails(&["set-default", "--undo", "png"]).contains("--undo"));
+    assert!(fails(&["set-default", "--list", "png"]).contains("--list"));
+    assert!(fails(&["set-default", "--undo", "--list"]).contains("不能一起用"));
+    assert!(fails(&["set-default", "gif", "-gif"]).contains("一种格式也不剩"));
+}
+
+#[test]
+fn the_help_mentions_set_default_and_its_options() {
+    for word in [
+        "pikna set-default",
+        "--list",
+        "--undo",
+        "default_app.formats",
+    ] {
+        assert!(HELP.contains(word), "{word}");
+    }
+}
+
+#[test]
 fn the_keys_listing_shows_the_defaults_and_the_users_changes() {
     let (dir, settings) = temp_settings(
         "keys",

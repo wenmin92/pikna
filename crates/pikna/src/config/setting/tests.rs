@@ -165,6 +165,38 @@ fn every_setting_names_its_table_and_belongs_to_a_group() {
 }
 
 #[test]
+fn the_default_formats_are_checked_and_stored_in_their_plain_spelling() {
+    // 读得懂才收；写进文件、读回来的都是规范写法（词之间一个空格）
+    let out = one("", set_op("default_app.formats", "photos,  HEIC;\t-gif"));
+    assert!(out.contains("[default_app]"), "{out}");
+    assert!(out.contains("formats = \"photos HEIC -gif\""), "{out}");
+    assert!(cfg(&out).problems.is_empty(), "{out}");
+    assert_eq!(
+        get(&cfg(&out), "default_app.formats").unwrap(),
+        "photos HEIC -gif"
+    );
+    // 没设过：是内置的常用图片
+    assert_eq!(get(&cfg(""), "default_app.formats").unwrap(), "photos");
+    // 写错了不收，原因说清楚
+    for bad in ["xyzzy", "", "pdf", "-gif", "photos -photos"] {
+        assert!(
+            !failure("", set_op("default_app.formats", bad)).is_empty(),
+            "{bad:?}"
+        );
+    }
+    let why = failure("", set_op("default_app.formats", "photos xyzzy"));
+    assert!(why.contains("不认识“xyzzy”"), "{why}");
+    // 取消之后回到默认
+    let back = one(&out, Op::unset("default_app.formats"));
+    assert_eq!(cfg(&back).default_formats, None);
+    assert_eq!(
+        get(&cfg(&back), "default_app.formats").unwrap(),
+        "photos",
+        "{back}"
+    );
+}
+
+#[test]
 fn booleans_accept_the_usual_spellings() {
     for (raw, want) in [
         ("true", true),
@@ -227,6 +259,7 @@ fn every_setting_has_an_example_in_the_template_that_set_just_uncomments() {
             Kind::Color => "#123456".to_string(),
             Kind::Seconds => "7.5".to_string(),
             Kind::Whole => another_whole(setting).to_string(),
+            Kind::Text => "raw svg".to_string(),
         };
         let out = one(&template, set_op(setting.name(), &other));
         assert_eq!(
@@ -568,6 +601,7 @@ fn every_setting_round_trips_through_set_and_get() {
             Kind::Color => "#0a0b0c".to_string(),
             Kind::Seconds => "12.5".to_string(),
             Kind::Whole => another_whole(setting).to_string(),
+            Kind::Text => "raw svg".to_string(),
         };
         let out = one("", set_op(setting.name(), &raw));
         let config = cfg(&out);

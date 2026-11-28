@@ -49,6 +49,45 @@ LICENSE_FILE = re.compile(r"^(licen[cs]e|copying|unlicense|notice)([-_. ].*)?$",
 EMBEDDED_DATA_DIRS = ("assets",)
 EMBEDDED_LICENSE_FILE = re.compile(r"licen[cs]e|copying|notice", re.IGNORECASE)
 
+# Code that was ported into pikna's own source, so no Cargo package carries its notice. `only` keeps the entry
+# to the targets whose triple contains it: the Windows-only UserChoice hash is not in the Linux or macOS binary.
+PORTED = [
+    {
+        "name": "PS-SFTA",
+        "url": "https://github.com/DanysysTeam/PS-SFTA",
+        "only": "windows",
+        "license": "MIT",
+        "used_for": (
+            "the checksum Windows keeps next to a default-app choice, which `pikna set-default` has to write "
+            "(crates/pikna/src/platform/assoc/userchoice.rs is a Rust port of the hash function in SFTA.ps1 1.2.0)"
+        ),
+        "credits": (
+            "Hash algorithm by LMongrain (PureBasic version); the way it works was written up by Christoph Kolbicz, "
+            "https://kolbi.cz/blog/2017/10/25/setuserfta-userchoice-hash-defeated-set-file-type-associations-per-user/"
+        ),
+        "notice": "Copyright (c) 2022 Danysys. <danysys.com>",
+    },
+]
+
+# SPDX's MIT text without the copyright line (each ported entry brings its own).
+MIT_TEXT = """Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE."""
+
 
 def host_triple() -> str:
     out = subprocess.run(["rustc", "-vV"], capture_output=True, text=True, check=True).stdout
@@ -181,9 +220,19 @@ def render(target: str, root: dict, packages: list) -> tuple:
         out.append(f"{package['name']} {package['version']}  --  {license}")
         if package.get("repository"):
             out.append(f"    {package['repository']}")
+    ported = [entry for entry in PORTED if entry["only"] in target]
+    if ported:
+        out += ["", rule, "Code ported into pikna", rule, ""]
+        for entry in ported:
+            out += [f"{entry['name']}  --  {entry['license']}", f"    {entry['url']}"]
+            out += [f"    Used for: {entry['used_for']}", f"    Credits: {entry['credits']}"]
     out += ["", rule, "License texts", rule]
     for text, labels in sorted(groups.items(), key=lambda item: item[1]):
         out += ["", thin, "Used by: " + ", ".join(sorted(set(labels))), thin, "", text]
+    for entry in ported:
+        # every ported entry is under MIT: the text is shared, the copyright line is the entry's own
+        assert entry["license"] == "MIT", entry["name"]
+        out += ["", thin, f"Used by: {entry['name']} (ported code)", thin, "", entry["notice"], "", MIT_TEXT]
     if missing:
         out += ["", rule, "Packages that ship no license file (license as declared by the crate)", rule, ""]
         for package in missing:

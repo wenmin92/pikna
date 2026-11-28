@@ -35,6 +35,7 @@ pub(super) use self::export::Choice as SaveChoice;
 pub(super) use self::filter::Kind as FilterKind;
 pub(super) use self::preview::Preview;
 use self::rotate::Rotation;
+pub(super) use self::settings::Job as DefaultsJob;
 
 use super::dialog::Purpose;
 use super::{save, App, FAILED_FLASH};
@@ -77,6 +78,8 @@ pub(super) enum ToolKind {
     Rename,
     /// 设置：常规、快捷键、外部工具（改的是配置文件，和命令行 `pikna config` 是同一份）。
     Settings,
+    /// 设置面板直接停在“默认程序”页：勾上格式，一键设成默认看图软件（Windows）。
+    DefaultApps,
 }
 
 /// 打开着的工具：一个表单加工具自己的状态。
@@ -128,6 +131,9 @@ enum Outcome {
     Rename(String),
     /// 设置面板要改配置文件里的这几项（要么全改要么都不改）。面板继续开着，写完把结果交回去。
     Change(Vec<Op>),
+    /// “默认程序”页要改系统里的默认程序。面板继续开着，办完把一句话的结果交回去
+    /// （[`Tool::defaults_done`]）。
+    Defaults(DefaultsJob),
 }
 
 impl Tool {
@@ -459,6 +465,13 @@ impl Tool {
         }
     }
 
+    /// 默认程序的事办完了：把结果写在设置面板的提示里；`restorable` 是现在还能恢复几个扩展名的原默认程序。
+    pub(super) fn defaults_done(&mut self, text: String, restorable: usize) {
+        if let Some((state, form)) = self.as_settings() {
+            state.defaults_done(form, text, restorable);
+        }
+    }
+
     /// 配置变了：设置面板照新的内容刷新。`result` 是面板自己要改的设置写完的结果（见 [`Outcome::Change`]），
     /// 配置文件在外面被改过重读了就是 `None`。别的面板不理。
     pub(super) fn settings_synced(
@@ -589,6 +602,7 @@ impl App {
             },
             // 改的是配置文件，与眼前的图无关：没有图也能开
             ToolKind::Settings => settings::open(&self.settings.config),
+            ToolKind::DefaultApps => settings::open_defaults(&self.settings.config),
         };
         // 详细信息面板、操作一览让位：它们与工具面板抢同一片画面
         self.sheet = None;
@@ -598,7 +612,7 @@ impl App {
         // （转换、改名与设置面板不管动画）
         if !matches!(
             kind,
-            ToolKind::Convert | ToolKind::Rename | ToolKind::Settings
+            ToolKind::Convert | ToolKind::Rename | ToolKind::Settings | ToolKind::DefaultApps
         ) {
             self.anim_at = None;
         }
@@ -894,7 +908,11 @@ impl App {
                 self.close_tool();
             }
             Outcome::Rename(name) => self.rename_current_to(&name),
-            Outcome::Change(ops) => self.change_settings(&ops),
+            Outcome::Change(ops) => {
+                // 面板自己会按写完的结果刷新；这里用不着这份结果
+                let _ = self.change_settings(&ops);
+            }
+            Outcome::Defaults(job) => self.defaults_job(job),
         }
         // 面板的大小变了（设置面板换页、列表多出一行）：窗口要还放得下它，否则底下的按钮就被截掉了
         if self

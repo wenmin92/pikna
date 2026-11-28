@@ -1,13 +1,14 @@
-//! 设置面板：在窗口里改 `config.toml` 里的设置——常规（窗口、查看、浏览、幻灯片）、快捷键、外部工具。
+//! 设置面板：在窗口里改 `config.toml` 里的设置——常规（窗口、查看、浏览、幻灯片）、快捷键、外部工具，
+//! 以及（Windows 上）设成默认看图软件的“默认程序”页（见 [`defaults`]）。
 //!
 //! 改的和命令行 `pikna config set …`、手改文件是同一份文件，名字、检查和写法也是同一套
 //! （见 [`crate::config::setting`]）：面板只是把“名字 = 值”换成了列表与输入框。
 //! 真的去写文件由 `App` 做（[`Outcome::Change`]）：写进去、生效，再把结果交回来
 //! （[`State::synced`]）。成了，面板按文件现在的样子刷新；没成，原因写在面板里，输入的内容留着。
 //!
-//! 三页共用最上面的“页”选择（第 0 个字段，下面空一行）。常规与快捷键两页接着是搜索框与按组分层的列表
+//! 各页共用最上面的“页”选择（第 0 个字段，下面空一行）。常规与快捷键两页接着是搜索框与按组分层的列表
 //! （条目多，边打字边筛；列表里每一组有个标题行，见 [`Row`]），外部工具页直接是列表；其余字段各页不同，
-//! 位置见 [`general`]、[`keys`]、[`tools`]。切页整页重建；列表里换选项、改配置时就地改文字，
+//! 位置见 [`general`]、[`keys`]、[`tools`]、[`defaults`]。切页整页重建；列表里换选项、改配置时就地改文字，
 //! 列表滚到的位置不动。
 
 use winit::keyboard::{Key, NamedKey};
@@ -17,8 +18,11 @@ use crate::config::setting::{show_value, Kind, Op, Setting};
 use crate::config::toml::Value;
 use crate::config::{Config, MAX_TOOLS};
 use crate::keymap::{self, KeyName, Keymap, Mods, Trigger, FIXED, GROUPS};
+use crate::platform::assoc;
 use crate::ui::form::{Button, Event, Field, Form, Item, Role};
 use crate::ui::toolbar::Action;
+
+mod defaults;
 
 /// 面板的宽度（字号的倍数，紧凑排布之后的字号）：列表里名字与说明要并排放。
 const WIDTH_EM: f32 = 40.0;
@@ -65,38 +69,60 @@ mod tools {
     pub(super) const BUTTONS: usize = 10;
 }
 
+/// “默认程序”页让 `App` 去办的事（见 [`Outcome::Defaults`]）；办完用 [`State::defaults_done`] 把结果交回来。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::app) enum Job {
+    /// 把这份格式表达式里的格式设成默认程序（实验性）；系统不收，就退回到“登记并打开系统设置页”。
+    Claim(String),
+    /// 换回设成默认之前的程序。
+    Restore,
+    /// 不试实验性的做法：登记并打开系统设置页，由用户点选。
+    Guide,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Page {
     General,
     Keys,
     Tools,
+    /// 设成默认看图软件：只在能一键设默认的系统上（Windows）出现在标签栏里。
+    Defaults,
 }
 
 impl Page {
-    const ALL: [Page; 3] = [Page::General, Page::Keys, Page::Tools];
+    const ALL: [Page; 4] = [Page::General, Page::Keys, Page::Tools, Page::Defaults];
+
+    /// 标签栏里的页，按顺序。
+    fn tabs() -> &'static [Page] {
+        let shown = if assoc::CAN_CLAIM { 4 } else { 3 };
+        &Page::ALL[..shown]
+    }
 
     fn title(self) -> &'static str {
         match self {
             Page::General => "常规",
             Page::Keys => "快捷键",
             Page::Tools => "外部工具",
+            Page::Defaults => "默认程序",
         }
     }
 
     fn index(self) -> usize {
-        Page::ALL.iter().position(|p| *p == self).unwrap_or(0)
+        Page::tabs().iter().position(|p| *p == self).unwrap_or(0)
     }
 
     fn at(i: usize) -> Page {
-        Page::ALL[i.min(Page::ALL.len() - 1)]
+        let tabs = Page::tabs();
+        tabs[i.min(tabs.len() - 1)]
     }
 
-    /// 这一页的列表是第几个字段。
+    /// 这一页的列表是第几个字段（默认程序页没有列表，焦点落回的位置是第一个勾选框）。
     fn list(self) -> usize {
         match self {
             Page::General => general::LIST,
             Page::Keys => keys::LIST,
             Page::Tools => tools::LIST,
+            Page::Defaults => defaults::FIRST,
         }
     }
 
@@ -138,11 +164,26 @@ pub(super) struct State {
     pressed: bool,
     /// 上一次操作的结果：成功时说改了什么，失败时说为什么没改。
     note: String,
+    /// 默认程序页上改过、还没用上（没点“设为默认”）的格式表达式：换到别的页再回来时还在；
+    /// 配置里的格式变了（用上了，或文件在外面被改过）就作废。
+    draft: Option<String>,
+    /// 还记着多少个扩展名的原默认程序（能恢复几个），决定“恢复”按钮能不能点。
+    restorable: usize,
 }
 
-/// 打开设置面板。
+/// 打开设置面板，停在常规页。
 pub(super) fn open(config: &Config) -> Tool {
-    let state = State::new(config);
+    open_at(config, Page::General)
+}
+
+/// 打开设置面板，直接停在“默认程序”页（右键菜单里的“设为默认看图软件”）。
+pub(super) fn open_defaults(config: &Config) -> Tool {
+    open_at(config, Page::Defaults)
+}
+
+fn open_at(config: &Config, page: Page) -> Tool {
+    let mut state = State::new(config);
+    state.page = page;
     let mut form = Form::new("设置", state.fields());
     form.set_width(WIDTH_EM);
     // 条目多：字小一点、行挨紧一点，同样大的面板里能看到更多
@@ -230,6 +271,8 @@ impl State {
             confirm: false,
             pressed: false,
             note: String::new(),
+            draft: None,
+            restorable: assoc::backed_up(),
         }
     }
 
@@ -240,6 +283,9 @@ impl State {
 
     /// 换上新读到的配置。
     fn take(&mut self, config: &Config) {
+        if config.default_formats != self.config.default_formats {
+            self.draft = None;
+        }
         self.config = config.clone();
         self.keymap = Keymap::from_config(config).0;
         self.bound = bound_triggers(&self.keymap);
@@ -263,6 +309,9 @@ impl State {
         let mut rows = Vec::new();
         let mut group = "";
         for (k, setting) in Setting::ALL.iter().enumerate() {
+            if !setting.on_general_page() {
+                continue;
+            }
             let value = value_text(&setting.current(&self.config));
             let hit = self.found_in(&[
                 setting.label(),
@@ -311,7 +360,7 @@ impl State {
         match self.page {
             Page::General => self.general_rows(),
             Page::Keys => self.key_rows(),
-            Page::Tools => Vec::new(),
+            Page::Tools | Page::Defaults => Vec::new(),
         }
     }
 
@@ -321,6 +370,7 @@ impl State {
             Page::General => self.general,
             Page::Keys => self.command,
             Page::Tools => self.tool,
+            Page::Defaults => 0,
         }
     }
 
@@ -344,7 +394,7 @@ impl State {
         if rows.is_empty() {
             let what = match self.page {
                 Page::General => "没有匹配的设置",
-                _ => "没有匹配的命令",
+                Page::Keys | Page::Tools | Page::Defaults => "没有匹配的命令",
             };
             return vec![Item::heading(what)];
         }
@@ -371,13 +421,14 @@ impl State {
     // ───────────── 内容 ─────────────
 
     fn fields(&self) -> Vec<Field> {
-        let pages = Page::ALL.map(Page::title);
+        let pages: Vec<&str> = Page::tabs().iter().map(|p| p.title()).collect();
         // 页选择与下面的内容之间空一行：标签栏不挤在列表上
         let mut fields = vec![Field::choice("", &pages, self.page.index()), Field::Gap];
         fields.extend(match self.page {
             Page::General => self.general_fields(),
             Page::Keys => self.keys_fields(),
             Page::Tools => self.tools_fields(),
+            Page::Defaults => self.defaults_fields(),
         });
         fields
     }
@@ -395,6 +446,7 @@ impl State {
             Kind::Color | Kind::Seconds | Kind::Whole => {
                 Field::input("值", &show_value(&current), 16)
             }
+            Kind::Text => Field::input("值", &show_value(&current), 200),
         };
         let mut buttons = Vec::new();
         if setting.kind() != Kind::Bool {
@@ -556,7 +608,7 @@ impl State {
                 let current = setting.current(&self.config);
                 match setting.kind() {
                     Kind::Bool => form.set_checked(general::EDIT, current == Value::Bool(true)),
-                    Kind::Color | Kind::Seconds | Kind::Whole => {
+                    Kind::Color | Kind::Seconds | Kind::Whole | Kind::Text => {
                         form.set_text(general::EDIT, &show_value(&current));
                     }
                 }
@@ -571,6 +623,7 @@ impl State {
                 form.set_selected(tools::LIST, self.tool);
                 self.fill_tool(form);
             }
+            Page::Defaults => self.show_defaults(form),
         }
         self.refresh(form);
     }
@@ -601,7 +654,7 @@ impl State {
                     self.command = k;
                     form.set_text(keys::NOW, &self.command_now());
                 }
-                Page::Tools => {}
+                Page::Tools | Page::Defaults => {}
             }
         }
         self.show_rows(form);
@@ -616,6 +669,7 @@ impl State {
             Page::General => (self.refresh_general(form), general::NOTE),
             Page::Keys => (self.refresh_keys(form), keys::NOTE),
             Page::Tools => (self.refresh_tools(form), tools::NOTE),
+            Page::Defaults => (self.refresh_defaults(form), defaults::NOTE),
         };
         let note = if self.capturing {
             "请按下要录入的按键（Esc 取消）".to_string()
@@ -640,7 +694,7 @@ impl State {
         );
         let problem = match setting.kind() {
             Kind::Bool => None,
-            Kind::Color | Kind::Seconds | Kind::Whole => {
+            Kind::Color | Kind::Seconds | Kind::Whole | Kind::Text => {
                 setting.parse(form.input(general::EDIT)).err()
             }
         };
@@ -745,6 +799,7 @@ impl State {
                 self.searched(form);
                 Outcome::Stay
             }
+            Event::Changed(_) if self.page == Page::Defaults => self.defaults_edited(form),
             Event::Changed(i) if i == self.page.list() => {
                 self.select(form, form.selected(i));
                 Outcome::Stay
@@ -787,6 +842,7 @@ impl State {
                 self.tool = row;
                 self.fill_tool(form);
             }
+            Page::Defaults => {}
         }
         self.refresh(form);
     }
@@ -821,6 +877,9 @@ impl State {
         // 搜索什么都没找到：下面没有对象可改（按钮已经停用，硬点也不理）
         if id != "close" && self.page.searchable() && !self.has_match() {
             return Outcome::Stay;
+        }
+        if self.page == Page::Defaults {
+            return self.defaults_button(form, id);
         }
         let planned = match (self.page, id) {
             (_, "close") => return Outcome::Close,
@@ -1009,7 +1068,7 @@ impl State {
         let target = match self.page {
             Page::Keys => keys::TRIGGER,
             Page::Tools => tools::KEY,
-            Page::General => return,
+            Page::General | Page::Defaults => return,
         };
         match trigger {
             Some(Trigger::Key(KeyName::Named(NamedKey::Escape), mods)) if mods == Mods::NONE => {

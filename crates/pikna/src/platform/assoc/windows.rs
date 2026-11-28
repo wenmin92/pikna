@@ -19,35 +19,38 @@ use std::path::Path;
 use std::ptr::{null, null_mut};
 
 use windows_sys::Win32::{
-    Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS},
-    System::Registry::{
-        RegCloseKey, RegCreateKeyExW, RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW,
-        RegSetValueExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_SET_VALUE, REG_NONE,
-        REG_OPTION_NON_VOLATILE, REG_SZ, RRF_RT_REG_SZ,
-    },
+    Foundation::ERROR_SUCCESS,
+    System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ},
     UI::{
         Shell::{SHChangeNotify, ShellExecuteW, SHCNE_ASSOCCHANGED, SHCNF_IDLIST},
         WindowsAndMessaging::SW_SHOWNORMAL,
     },
 };
 
+use super::claim;
+use super::regkit::{delete_tree, delete_value, set_value, Data};
 use super::{enabled_families, Family, FAMILIES, OPEN_WITH_ONLY};
 use crate::platform::wide;
 
 /// 在“默认应用”里登记的名字，同时是 `Software\<名字>` 与 `RegisteredApplications` 里的值名。
-const APP_NAME: &str = "pikna";
+pub(super) const APP_NAME: &str = "pikna";
 const DESCRIPTION: &str = "小巧、快速的看图软件";
 
 /// 注册表树的位置（相对 `HKEY_CURRENT_USER`）。
 /// 正式用 `Software`；测试换成一棵私有的子树，免得动到真实的文件关联。
-struct Layout {
+pub(super) struct Layout {
     software: String,
 }
 
 impl Layout {
-    fn real() -> Self {
+    pub(super) fn real() -> Self {
+        Self::under("Software")
+    }
+
+    /// 以 `software` 为根的一棵树（测试用私有的子树）。
+    pub(super) fn under(software: &str) -> Self {
         Self {
-            software: "Software".into(),
+            software: software.into(),
         }
     }
 
@@ -65,9 +68,30 @@ impl Layout {
     fn registered_apps(&self) -> String {
         format!(r"{}\RegisteredApplications", self.software)
     }
+
+    /// 系统记着用户给这个扩展名选了哪个程序的键（带哈希，见 [`super::userchoice`]）。`ext` 不带点。
+    pub(super) fn user_choice(&self, ext: &str) -> String {
+        format!(
+            r"{}\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.{ext}\UserChoice",
+            self.software
+        )
+    }
+
+    /// 系统记着“已经为这个类型提示过用户”的地方；值名 `<ProgID>_.<扩展名>`，值是 0。
+    pub(super) fn toasts(&self) -> String {
+        format!(
+            r"{}\Microsoft\Windows\CurrentVersion\ApplicationAssociationToasts",
+            self.software
+        )
+    }
+
+    /// pikna 把“设成默认之前是哪个程序”记在这里（值名 `.扩展名`，值是 ProgID，空串表示原来没有选过）。
+    pub(super) fn backup(&self) -> String {
+        format!(r"{}\{APP_NAME}\DefaultBackup", self.software)
+    }
 }
 
-fn prog_id(family: &Family) -> String {
+pub(super) fn prog_id(family: &Family) -> String {
     format!("pikna.{}", family.id)
 }
 
@@ -78,7 +102,7 @@ fn offered_as_default(family: &Family) -> bool {
 
 /// 注册表里的一步操作。
 #[derive(Debug, PartialEq, Eq)]
-enum Op {
+pub(super) enum Op {
     /// 字符串值；`name` 为 `None` 是这个键的默认值。
     Text {
         key: String,
@@ -115,7 +139,11 @@ fn marker(key: &str, name: &str) -> Op {
 }
 
 /// 登记要做的全部操作：`families` 是这个构建打得开的类别及其扩展名。
-fn register_plan(layout: &Layout, exe: &Path, families: &[(&Family, Vec<&str>)]) -> Vec<Op> {
+pub(super) fn register_plan(
+    layout: &Layout,
+    exe: &Path,
+    families: &[(&Family, Vec<&str>)],
+) -> Vec<Op> {
     let exe = exe.display().to_string();
     let command = format!("\"{exe}\" \"%1\"");
     let icon = format!("\"{exe}\",0");
@@ -194,89 +222,8 @@ fn unregister_plan(layout: &Layout) -> Vec<Op> {
     ops
 }
 
-/// Win32 错误码。
-type Code = u32;
-
-fn ok_if(code: Code, also_fine: &[Code]) -> Result<(), Code> {
-    if code == ERROR_SUCCESS || also_fine.contains(&code) {
-        Ok(())
-    } else {
-        Err(code)
-    }
-}
-
-/// 要删的东西本来就不存在，不算错。
-const MISSING: [Code; 2] = [ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND];
-
-fn name_ptr(name: &Option<Vec<u16>>) -> *const u16 {
-    name.as_ref().map_or(null(), |n| n.as_ptr())
-}
-
-/// 值的内容：文字，或者没有数据。
-enum Data<'a> {
-    Text(&'a str),
-    None,
-}
-
-/// 创建（已有就打开）键，写一个值。
-fn set_value(key: &str, name: Option<&str>, data: Data) -> Result<(), Code> {
-    let key = wide(key);
-    let name = name.map(wide);
-    let mut hkey: HKEY = null_mut();
-    // SAFETY: 路径以 0 结尾且在调用期间有效；其余指针为空或指向局部变量。
-    let code = unsafe {
-        RegCreateKeyExW(
-            HKEY_CURRENT_USER,
-            key.as_ptr(),
-            0,
-            null(),
-            REG_OPTION_NON_VOLATILE,
-            KEY_SET_VALUE,
-            null(),
-            &mut hkey,
-            null_mut(),
-        )
-    };
-    ok_if(code, &[])?;
-    let code = match data {
-        Data::Text(s) => {
-            let w = wide(s);
-            // SAFETY: `hkey` 刚打开；数据是以 0 结尾的 UTF-16，字节数把结尾的 0 也算上。
-            unsafe {
-                RegSetValueExW(
-                    hkey,
-                    name_ptr(&name),
-                    0,
-                    REG_SZ,
-                    w.as_ptr().cast(),
-                    (w.len() * 2) as u32,
-                )
-            }
-        }
-        // SAFETY: 同上；没有数据，指针为空、长度为 0。
-        Data::None => unsafe { RegSetValueExW(hkey, name_ptr(&name), 0, REG_NONE, null(), 0) },
-    };
-    // SAFETY: `hkey` 是上面成功打开的句柄，只关一次。
-    unsafe { RegCloseKey(hkey) };
-    ok_if(code, &[])
-}
-
-fn delete_value(key: &str, name: &str) -> Result<(), Code> {
-    let (key, name) = (wide(key), wide(name));
-    // SAFETY: 两个字符串都以 0 结尾且在调用期间有效。
-    let code = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr()) };
-    ok_if(code, &MISSING)
-}
-
-fn delete_tree(key: &str) -> Result<(), Code> {
-    let key = wide(key);
-    // SAFETY: 路径以 0 结尾且在调用期间有效。
-    let code = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, key.as_ptr()) };
-    ok_if(code, &MISSING)
-}
-
 /// 逐条执行；遇到第一个失败就停下，说明是哪个键、系统怎么说。
-fn apply(ops: &[Op]) -> Result<(), String> {
+pub(super) fn apply(ops: &[Op]) -> Result<(), String> {
     for op in ops {
         let (key, result) = match op {
             Op::Text { key, name, text } => {
@@ -292,7 +239,7 @@ fn apply(ops: &[Op]) -> Result<(), String> {
 }
 
 /// 告诉资源管理器“文件关联变了”，让它重新读，不必注销或重启。
-fn notify_shell() {
+pub(super) fn notify_shell() {
     // SAFETY: 只发一个全局通知，不带任何指针。
     unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED as i32, SHCNF_IDLIST, null(), null()) };
 }
@@ -397,13 +344,22 @@ pub fn register(exe: &Path) -> Result<String, String> {
 }
 
 /// 撤销登记：删掉 [`register`] 写下的全部内容（没登记过也不算错）。
+/// 用 `set-default` 设过的默认程序先换回原来的：登记一删，备份也跟着没了。
 pub fn unregister() -> Result<String, String> {
+    let restored = claim::restore();
     apply(&unregister_plan(&Layout::real())).map_err(|e| format!("无法清理注册表：{e}"))?;
     notify_shell();
-    Ok("已撤销 pikna 的默认程序登记。\n\
-        如果你曾在“默认应用”里把某些类型设成了 pikna，那些类型现在会回到“请选择应用”，\
-        到设置里重新选一个即可。\n"
-        .into())
+    let mut text = String::from("已撤销 pikna 的默认程序登记。\n");
+    match restored {
+        Ok(done) if !done.is_empty() => text.push_str(&done.report()),
+        Ok(_) => {}
+        Err(why) => text.push_str(&format!("换回原来的默认程序时出错：{why}\n")),
+    }
+    text.push_str(
+        "如果你曾在“默认应用”里自己把某些类型设成了 pikna，那些类型现在会回到“请选择应用”，\
+         到设置里重新选一个即可。\n",
+    );
+    Ok(text)
 }
 
 /// 打开系统设置里 pikna 的“默认应用”页（Windows 11 直接定位到 pikna，Windows 10 打开总页面）。
@@ -435,8 +391,8 @@ pub fn open_settings() -> Result<(), String> {
 mod tests {
     use std::path::PathBuf;
 
-    use windows_sys::Win32::System::Registry::{RegOpenKeyExW, KEY_READ, RRF_RT_ANY};
-
+    use super::super::regkit::{key_exists, read_text, value_exists};
+    use super::super::sandbox::Sandbox;
     use super::*;
 
     fn exe() -> PathBuf {
@@ -685,85 +641,6 @@ mod tests {
     }
 
     // ---------- 真的写注册表：关在一棵私有的子树里，不碰真实的文件关联 ----------
-
-    /// 私有子树；离开作用域时整棵删掉。
-    struct Sandbox(String);
-
-    impl Sandbox {
-        fn new(tag: &str) -> Self {
-            Self(format!(r"Software\pikna-test-{}-{tag}", std::process::id()))
-        }
-
-        fn layout(&self) -> Layout {
-            Layout {
-                software: self.0.clone(),
-            }
-        }
-
-        fn path(&self, rest: &str) -> String {
-            format!(r"{}\{rest}", self.0)
-        }
-    }
-
-    impl Drop for Sandbox {
-        fn drop(&mut self) {
-            let _ = delete_tree(&self.0);
-        }
-    }
-
-    fn key_exists(key: &str) -> bool {
-        let key = wide(key);
-        let mut hkey: HKEY = null_mut();
-        // SAFETY: 路径以 0 结尾；句柄成功才关。
-        unsafe {
-            let code = RegOpenKeyExW(HKEY_CURRENT_USER, key.as_ptr(), 0, KEY_READ, &mut hkey);
-            if code == ERROR_SUCCESS {
-                RegCloseKey(hkey);
-            }
-            code == ERROR_SUCCESS
-        }
-    }
-
-    fn value_exists(key: &str, name: &str) -> bool {
-        let (key, name) = (wide(key), wide(name));
-        // SAFETY: 字符串以 0 结尾；不取数据，只问有没有。
-        let code = unsafe {
-            RegGetValueW(
-                HKEY_CURRENT_USER,
-                key.as_ptr(),
-                name.as_ptr(),
-                RRF_RT_ANY,
-                null_mut(),
-                null_mut(),
-                null_mut(),
-            )
-        };
-        code == ERROR_SUCCESS
-    }
-
-    /// 读字符串值（`name` 为 `None` 读键的默认值）。
-    fn read_text(key: &str, name: Option<&str>) -> Option<String> {
-        let (key, name) = (wide(key), name.map(wide));
-        let mut buf = vec![0u16; 1024];
-        let mut bytes = (buf.len() * 2) as u32;
-        // SAFETY: 缓冲区长度与 `bytes` 一致；字符串以 0 结尾。
-        let code = unsafe {
-            RegGetValueW(
-                HKEY_CURRENT_USER,
-                key.as_ptr(),
-                name_ptr(&name),
-                RRF_RT_REG_SZ,
-                null_mut(),
-                buf.as_mut_ptr().cast(),
-                &mut bytes,
-            )
-        };
-        if code != ERROR_SUCCESS {
-            return None;
-        }
-        let units = (bytes as usize / 2).saturating_sub(1);
-        Some(String::from_utf16_lossy(&buf[..units]))
-    }
 
     #[test]
     fn registering_writes_what_windows_looks_for() {

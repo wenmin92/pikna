@@ -143,6 +143,40 @@ fn the_window_ui_browse_and_cache_settings_are_read() {
 }
 
 #[test]
+fn the_default_app_formats_are_read_checked_and_kept_in_their_plain_spelling() {
+    let cfg = Config::parse("[default_app]\nformats = \"photos,  HEIC; -gif\"\n");
+    assert_eq!(cfg.problems, Vec::<String>::new());
+    assert_eq!(cfg.default_formats.as_deref(), Some("photos HEIC -gif"));
+    assert_eq!(Config::parse("[default_app]\n"), Config::default());
+    // 读不懂的：带行号记一条，不生效
+    for (line, word) in [
+        ("formats = \"xyzzy\"", "不认识“xyzzy”"),
+        ("formats = \"\"", "还没有选格式"),
+        ("formats = \"pdf\"", "不会被设成默认"),
+        ("formats = \"gif -gif\"", "一种格式也不剩"),
+        ("formats = 3", "字符串"),
+        ("format = \"png\"", "format"),
+    ] {
+        let cfg = Config::parse(&format!("[default_app]\n{line}\n"));
+        assert_eq!(cfg.default_formats, None, "{line} 不该生效");
+        assert_eq!(cfg.problems.len(), 1, "{line}: {:?}", cfg.problems);
+        assert!(
+            cfg.problems[0].starts_with("第 2 行"),
+            "{}",
+            cfg.problems[0]
+        );
+        assert!(cfg.problems[0].contains(word), "{}", cfg.problems[0]);
+    }
+    let cfg = Config::parse("[[default_app]]\n");
+    assert_eq!(cfg.problems.len(), 1);
+    assert!(
+        cfg.problems[0].contains("[default_app]"),
+        "{:?}",
+        cfg.problems
+    );
+}
+
+#[test]
 fn bad_whole_number_settings_are_reported_and_ignored() {
     // 过小、过大、小数、写成字符串、写错类型：各记一条带行号的问题，都不生效
     for (table, line, word) in [

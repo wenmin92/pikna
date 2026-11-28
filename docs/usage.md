@@ -197,7 +197,7 @@ Pikna 把整个窗口留给画面：窗口没有标题栏，也没有常驻的�
 | `settings` | 设置面板（常规、快捷键、外部工具） | `Ctrl+,` |
 | `help` | 操作一览：现在生效的快捷键与鼠标操作（新手看这个） | `?` `F1` |
 | `edit-config` | 用文本编辑器打开配置文件 | （没有） |
-| `set-default` | 登记为默认看图软件 | （没有） |
+| `set-default` | 设为默认看图软件 | （没有） |
 | `edit-view` | 编辑视图开关：工具栏换成编辑用的那一套，随时能对比原图 | `Tab` |
 | `compare` | 对比原图：编辑后、原图、左右分屏（拖中间的线调位置）轮流切换 | `D` |
 | `tool1` … `tool8` | 启动对应的外部工具 | （没有） |
@@ -230,6 +230,10 @@ pikna：小巧的看图与转换工具
   pikna register [--no-settings]    登记为默认看图软件，只改当前用户的设置；
                                     Windows 上还会打开设置页让你点选，--no-settings 则不打开
   pikna unregister                  撤销登记，原来的默认程序恢复
+  pikna set-default [格式…]         把这些格式设成默认程序（实验性，仅 Windows）：写组合名、格式名或扩展名，
+                                    如 photos heic -gif（- 是去掉）；不写就用配置里的 default_app.formats。
+                                    系统不收就撤回，退回到 register（--no-settings 则不打开设置页）
+  pikna set-default --list | --undo 列出能写的组合与格式 | 换回设成默认之前的程序
   pikna --help | --version
 
 convert 的输入可以是文件、文件夹（其中所有图像）或带 * ? 的通配符。
@@ -321,7 +325,7 @@ pikna config set，或者直接用文本编辑器改。设置的名字：
 
 有三条路，改的是同一份配置文件，回到窗口就生效：
 
-1. **窗口里**：右键菜单的“设置…”（`Ctrl+,`）。三页：常规（十几项设置，按用途分成“窗口与界面”“查看”“浏览与缓存”“幻灯片”几组，改完马上生效）、快捷键（每个命令按用途分层，可以直接按下想绑的键来录入）、外部工具。常规与快捷键两页顶上有搜索框：按名称、说明、配置里的名字或现在绑的按键找，几个词用空格隔开，要同时对上；焦点在搜索框里按 `Esc` 先清掉搜索，再按一下才关面板。面板排得紧凑些，打开时摆在窗口正中。
+1. **窗口里**：右键菜单的“设置…”（`Ctrl+,`）。三页：常规（十几项设置，按用途分成“窗口与界面”“查看”“浏览与缓存”“幻灯片”几组，改完马上生效）、快捷键（每个命令按用途分层，可以直接按下想绑的键来录入）、外部工具；Windows 上还有第四页“默认程序”（见[第 11 节](#11-登记为默认看图软件)）。常规与快捷键两页顶上有搜索框：按名称、说明、配置里的名字或现在绑的按键找，几个词用空格隔开，要同时对上；焦点在搜索框里按 `Esc` 先清掉搜索，再按一下才关面板。面板排得紧凑些，打开时摆在窗口正中。
 2. **命令行**：`pikna config …`，只改你要改的那一项，文件里你写的注释和排版都留着。
 3. **直接编辑**：`pikna config edit` 用文本编辑器打开它。`pikna config --init` 先生成一份带说明的模板。
 
@@ -354,6 +358,7 @@ pikna config unset keys.Ctrl+G
 | `cache.size` | `512` | 已解码图像占内存的上限，超过了丢最久没看的（64～16384） |
 | `slideshow.interval` | `3` | 幻灯片每张停留几秒（0.5～3600，可带小数） |
 | `slideshow.loop` | `true` | 幻灯片播到最后一张后回到第一张（true 或 false） |
+| `default_app.formats` | `photos` | set-default 与“默认程序”页要设成默认的格式（仅 Windows；组合名、格式名或扩展名，-gif 是去掉） |
 
 <!-- /generated -->
 
@@ -416,12 +421,12 @@ key = "Ctrl+E"      # 可省略
 
 ## 11. 登记为默认看图软件
 
-命令行 `pikna register`，或窗口里右键菜单的“设为默认看图软件”，做的是同一件事。
+命令行 `pikna register`，或窗口里右键菜单的“设为默认看图软件”，做的是同一件事。Windows 上这一项先打开设置面板的“默认程序”页：页面里有[实验性的一键设置](#windows-上一键设为默认实验性)，也有“用系统设置页”按钮，走的就是 `pikna register` 这条路。
 
 - **Windows**：只写当前用户的注册表，不需要管理员权限，也不动系统文件；资源管理器的“类型”一栏仍然显示“PNG 图像”“JPEG 图像”这样的名字，而不是一律写“pikna”。登记的是这个 `pikna.exe` 现在所在的位置，挪了地方要重新登记。
 - **Linux**：照 freedesktop 的规范写三个文件（都在你自己的目录下，不需要 root）：`~/.local/share/applications/pikna.desktop`、图标、`~/.config/mimeapps.list`。是把 pikna 排到各图像类型的最前面，原来的默认程序留在后面当备选。登记完就设好了。
 - **macOS**：没有这条命令。成品是裸的可执行文件、不是 `.app` 应用包，访达的“打开方式”里很可能选不到它（没有人在 Mac 上试过），所以暂时设不了默认程序；在终端里 `pikna 图片` 打开。
-- **撤销**：`pikna unregister`，登记写进去的东西都摘掉，原来的默认程序恢复。
+- **撤销**：`pikna unregister`，登记写进去的东西都摘掉，原来的默认程序恢复（Windows 上用过一键设置的，会先换回原来的默认程序）。
 
 ### Windows 上的最后一步
 
@@ -431,6 +436,65 @@ key = "Ctrl+E"      # 可省略
 - **Windows 11**：设置页会直接定位到 pikna，它名下每种类型一行：点一行，选 pikna 并确认。Windows 11 没有“全部设为默认”的按钮（只有浏览器有），只能逐个来；常用的几种（JPG、PNG、WebP、GIF……）做完就行，其余的用到时右键“打开方式”也能选。
 
 “默认应用”里列给你选的是图片类的格式。PDF、Illustrator 与 EPS 文件、各种设计软件的工程文件（XCF、KRA、CDR……）、动画光标、FITS 等另有它们自己的默认程序，不列在那里：免得你在一长串里翻找，也免得误把它们的默认程序换成 pikna。这些格式在右键“打开方式”里照常有 pikna，要当预览用时从那里选。
+
+### Windows 上一键设为默认（实验性）
+
+“最后一步”要你自己点。设置面板的“默认程序”页（右键菜单的“设为默认看图软件…”直接打开它）有一个实验性的按钮，试着替你办完：
+
+1. **勾上格式**：下面九组常见的组合各是一个勾选框；不在组合里的格式或扩展名写在“其他格式”框里，如 `heic svg`，写 `-gif` 是去掉某个格式。框底下的预览说选了几种格式、共几个扩展名。
+2. **点“设为默认（实验性）”**。结果写在预览的位置：设好了几个扩展名、哪些本来就是、哪些系统没有采用。
+3. **想换回去**：点“恢复原来的”。
+
+<!-- generated:presets -->
+
+| 名字 | 组合 | 包括 |
+| --- | --- | --- |
+| `photos` | 常用图片 | PNG、JPEG、GIF、WebP、BMP、TIFF |
+| `modern` | 较新的压缩格式 | HEIC、AVIF、JPEG XL、JPEG XR、JPEG 2000 |
+| `raw` | 相机原片 | CR2、NEF、ARW、DNG 等各家的 RAW |
+| `design` | 矢量与设计稿 | SVG、PSD、EMF/WMF |
+| `icons` | 图标 | ICO/CUR、ICNS |
+| `pro` | 高动态范围与影视 | OpenEXR、HDR、DPX、Cineon |
+| `game` | 游戏与 3D 贴图 | TGA、DDS、KTX、ASTC、PKM、PVR、QOI |
+| `legacy` | 老格式 | PCX、DCX、PNM、SGI、Sun、XBM、XPM、WBMP、XWD、IFF、PICT |
+| `comic` | 漫画压缩包 | CBZ、CBR、CB7、CBT |
+| `all` | 以上全部 | 上面每一组（不含只放进“打开方式”的 PDF、设计软件的工程文件等） |
+
+<!-- /generated -->
+
+它怎么做，有哪些保险：
+
+- 只在你点了按钮（或运行 `pikna set-default`）时才动，也只动你勾的那些格式。PDF、网页、Office 文档这类系统另有保护的类型不碰；设计软件的工程文件等“只进打开方式”的类别也不碰。
+- Windows 把“某个扩展名用谁打开”记在 `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\<扩展名>\UserChoice` 下，旁边要带一个校验值，对不上就当没这回事。Pikna 按社区公开的算法算出这个值再写进去：只写当前用户的注册表，不需要管理员权限，不动系统文件。
+- 动手之前，把每个扩展名原来的默认程序记在 `HKEY_CURRENT_USER\Software\pikna\DefaultBackup`。
+- 写完立刻问系统“这个扩展名的默认程序现在是谁”：答案不是 Pikna，就把这个扩展名撤回原样。
+- 设不成时（系统不收，或出了别的错），面板里写明原因，随后自动退回到上面的“登记并打开系统设置页”，由你点选；已经写下的都撤回，不会留下半截。
+- **恢复**：点“恢复原来的”，或 `pikna set-default --undo`；`pikna unregister` 也会先换回。设好之后你又自己改过默认程序的扩展名，恢复时不动它。
+
+同样的选择也可以用命令行与配置文件：
+
+```text
+pikna set-default                      用配置里 default_app.formats 的格式（没设过就是 photos）
+pikna set-default photos heic          常用图片再加上 HEIC
+pikna set-default all -raw -comic      除了相机原片与漫画包，全设
+pikna set-default --list               列出能写的组合名与格式名
+pikna set-default --undo               换回设成默认之前的程序
+```
+
+```toml
+[default_app]
+formats = "photos raw -gif"
+```
+
+没能一键设好时，命令行的退出码是 1（并退回到登记；加 `--no-settings` 就不打开系统设置页）；写的格式读不懂时，在动手之前就报错，退出码是 2。
+
+**为什么说是实验性的**：
+
+- 校验算法是对的：用它重算开发机（Windows 10）上系统自己写下的 115 个值，一个不差，也有自动测试守着。但“系统接不接受新写进去的值”只有在真机上运行时才知道，所以每次写完都要问系统，不接受就撤回，不凭想当然。
+- **较新的 Windows 11 会忽略这种写法**：它们另有一套校验（`UserChoiceLatest`，哈希里带机器标识，算法没有公开），旧写法写了也没用。Pikna 先看系统有没有启用这套校验（`HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\SystemProtectedUserData\<SID>\AnyoneRead\AppDefaults` 里的 `HashVersion` 不是 0），启用了就一个字也不写，直接退回到引导；已有的默认设置不受影响。
+- 有些安全软件会盯着默认程序的变化并复原。复原了不会弄坏什么：再点一次，或者走系统设置页。
+
+参考资料：[SetUserFTA 作者对校验的分析](https://kolbi.cz/blog/2017/10/25/setuserfta-userchoice-hash-defeated-set-file-type-associations-per-user/)；[PS-SFTA](https://github.com/DanysysTeam/PS-SFTA)（算法的 MIT 许可实现，Pikna 里的是照它改写的 Rust 版，署名附在随程序发布的 `THIRD-PARTY-NOTICES.txt` 里）；[UserChoiceLatest：微软给文件类型关联加的新保护](https://kolbi.cz/blog/2025/04/20/userchoicelatest-microsofts-new-protection-for-file-type-associations/)。
 
 ## 12. 支持的格式
 

@@ -23,6 +23,7 @@ use std::time::{Duration, SystemTime};
 pub use state::{ColorPrefs, ConvertPrefs, ExportPrefs, JpegPrefs, State};
 
 use self::toml::{Entry, Value};
+use crate::platform::assoc::choice;
 
 /// 外部工具最多几个（和 Vieas 一样是 8 个槽）。
 pub const MAX_TOOLS: usize = 8;
@@ -73,6 +74,9 @@ pub struct Config {
     pub preload: Option<bool>,
     /// `[cache]`：已解码图像缓存的内存上限（MB）。
     pub cache_mb: Option<u32>,
+    /// `[default_app]`：`pikna set-default` 与设置里“默认程序”页要设成默认的格式（格式表达式，
+    /// 见 [`crate::platform::assoc::choice`]；存的是规范写法）。只有 Windows 用得上；没写就用内置的。
+    pub default_formats: Option<String>,
     pub keys: Vec<Binding>,
     pub tools: Vec<ToolSpec>,
     /// 读配置时发现的问题，每条一句话，带行号，给用户看。
@@ -228,6 +232,7 @@ impl Config {
                 ("ui", false) => cfg.read_ui(table, &mut problems),
                 ("browse", false) => cfg.read_browse(table, &mut problems),
                 ("cache", false) => cfg.read_cache(table, &mut problems),
+                ("default_app", false) => cfg.read_default_app(table, &mut problems),
                 ("keys", false) => cfg.read_keys(table, &mut problems),
                 ("tool", true) => cfg.read_tool(table, &mut problems),
                 ("tool", false) => problems.add(
@@ -235,7 +240,8 @@ impl Config {
                     "外部工具要写成 [[tool]]（两层方括号，每个工具一段）",
                 ),
                 (
-                    name @ ("view" | "slideshow" | "window" | "ui" | "browse" | "cache" | "keys"),
+                    name @ ("view" | "slideshow" | "window" | "ui" | "browse" | "cache"
+                    | "default_app" | "keys"),
                     true,
                 ) => problems.add(table.line, format!("应写成 [{name}]（一层方括号）")),
                 (name, true) => problems.add(table.line, format!("不认识的 [[{name}]]")),
@@ -320,6 +326,24 @@ impl Config {
             match e.key.as_str() {
                 "size" => self.cache_mb = problems.whole(e, "缓存上限（MB）", &CACHE_MB),
                 other => problems.add(e.line, format!("[cache] 里不认识的设置“{other}”")),
+            }
+        }
+    }
+
+    fn read_default_app(&mut self, table: &toml::Table, problems: &mut Problems) {
+        for e in &table.entries {
+            match e.key.as_str() {
+                "formats" => {
+                    let Some(text) = problems.want(e, "格式表达式（字符串）", Value::as_str)
+                    else {
+                        continue;
+                    };
+                    match choice::parse(text) {
+                        Ok(_) => self.default_formats = Some(choice::normalize(text)),
+                        Err(why) => problems.add(e.line, format!("[default_app] formats：{why}")),
+                    }
+                }
+                other => problems.add(e.line, format!("[default_app] 里不认识的设置“{other}”")),
             }
         }
     }

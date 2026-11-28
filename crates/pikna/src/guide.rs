@@ -278,7 +278,7 @@ fn tips_group(keymap: &Keymap) -> Group {
 /// 怎么把 pikna 设成默认看图软件；这个系统没有这一项（macOS）就是 `None`。
 fn default_viewer_tip() -> Option<&'static str> {
     if cfg!(windows) {
-        Some("右键菜单里的“设为默认看图软件…”：登记后打开系统的设置页，最后一步在那里点选")
+        Some("右键菜单里的“设为默认看图软件…”：勾上格式点一下；系统不收就退回设置页，在那里点选")
     } else if cfg!(all(unix, not(target_os = "macos"))) {
         Some("右键菜单里的“设为默认看图软件”，点一下就设好")
     } else {

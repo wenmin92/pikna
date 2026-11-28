@@ -14,6 +14,17 @@
     allow(dead_code)
 )]
 
+pub mod choice;
+mod report;
+// 校验哈希是纯函数，各系统上都能测；真正用它的只有 Windows
+#[cfg(windows)]
+mod claim;
+#[cfg(windows)]
+mod regkit;
+#[cfg(all(windows, test))]
+mod sandbox;
+#[cfg(any(windows, test))]
+mod userchoice;
 #[cfg(windows)]
 mod windows;
 // Windows 上这个模块只为让纯函数的测试能在开发机上跑，真正的入口用不到
@@ -21,9 +32,14 @@ mod windows;
 mod xdg;
 
 #[cfg(windows)]
+pub use claim::{backed_up, claim, restore};
+#[cfg(windows)]
 pub use windows::{last_step_hint, open_settings, register, unregister};
 #[cfg(all(unix, not(target_os = "macos")))]
 pub use xdg::{register, unregister};
+
+#[cfg(not(windows))]
+use report::{Claimed, Restored};
 
 use crate::archive;
 use crate::codec;
@@ -688,6 +704,30 @@ pub fn open_settings() -> Result<(), String> {
 #[cfg(not(windows))]
 pub fn last_step_hint() -> Option<String> {
     None
+}
+
+/// 一键设为默认只有 Windows 有（别的系统没有“写一个校验值就算用户选过”这回事）。
+pub const CAN_CLAIM: bool = cfg!(windows);
+
+/// 其他系统没有一键设为默认。
+#[cfg(not(windows))]
+pub fn claim(_exe: &std::path::Path, _chosen: &choice::Selection) -> Result<Claimed, String> {
+    Err(claim_unsupported())
+}
+
+#[cfg(not(windows))]
+pub fn restore() -> Result<Restored, String> {
+    Err(claim_unsupported())
+}
+
+#[cfg(not(windows))]
+pub fn backed_up() -> usize {
+    0
+}
+
+#[cfg(not(windows))]
+fn claim_unsupported() -> String {
+    "一键设为默认只有 Windows 上有".into()
 }
 
 #[cfg(not(any(windows, all(unix, not(target_os = "macos")))))]

@@ -6,6 +6,11 @@
   round-trip through the real registry. Only HKCU\Software\pikna, HKCU\Software\Classes\pikna.* and the
   entries `register` itself writes are touched, and everything is removed again at the end.
 
+  The experimental one-click default (`set-default`) is tried on `.png` alone: it either takes or says why
+  not (newer Windows 11 ignores this kind of write), and `set-default --undo` puts the previous default
+  program back. This writes the real `UserChoice` of `.png`, so run the script on a CI machine, not on a
+  profile whose defaults you care about.
+
   Usage:
     powershell -ExecutionPolicy Bypass -File tools/smoke-windows.ps1
     powershell -ExecutionPolicy Bypass -File tools/smoke-windows.ps1 -Exe path\to\pikna.exe
@@ -900,6 +905,29 @@ try {
     $u = Invoke-Pikna @('unregister')
     Check ($u.Code -eq 0) "unregister succeeds (exit $($u.Code))"
     Check (-not (Test-Registered)) 'nothing of pikna is left after unregister'
+
+    # 4. the experimental one-click default: it takes, or says why not and falls back to `register`.
+    #    Either exit is fine (the machine decides); what must hold is that --undo leaves nothing half done.
+    $userChoice = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.png\UserChoice'
+    $before = (Get-ItemProperty $userChoice -ErrorAction SilentlyContinue).ProgId
+    $list = Invoke-Pikna @('set-default', '--list')
+    Check ($list.Code -eq 0 -and $list.Out -match 'photos' -and $list.Out -match 'comic') "set-default --list names the presets (exit $($list.Code))"
+    $unknown = Invoke-Pikna @('set-default', 'not-a-format', '--no-settings')
+    Check ($unknown.Code -eq 2 -and -not (Test-Registered)) "set-default refuses a format it does not know, before writing anything (exit $($unknown.Code))"
+    $claim = Invoke-Pikna @('set-default', 'png', '--no-settings')
+    Check ($claim.Code -eq 0 -or $claim.Code -eq 1) "set-default png takes, or says why not (exit $($claim.Code))"
+    Write-Output "      set-default png said: $((($claim.Out + $claim.Err) -replace '\s+', ' ').Trim())"
+    if ($claim.Code -eq 0) {
+        $now = (Get-ItemProperty $userChoice -ErrorAction SilentlyContinue).ProgId
+        Check ($now -eq 'pikna.png') ".png's default program is pikna.png after a claim that said it took (is '$now')"
+    }
+    $undo = Invoke-Pikna @('set-default', '--undo')
+    Check ($undo.Code -eq 0) "set-default --undo succeeds (exit $($undo.Code))"
+    $after = (Get-ItemProperty $userChoice -ErrorAction SilentlyContinue).ProgId
+    Check ($after -eq $before) ".png's default program is back to '$before' after --undo (is '$after')"
+    Check ($null -eq (Get-Item 'HKCU:\Software\pikna\DefaultBackup' -ErrorAction SilentlyContinue)) 'no backup is left after --undo'
+    [void](Invoke-Pikna @('unregister'))
+    Check (-not (Test-Registered)) 'nothing of pikna is left after the experimental default'
 } finally {
     # leave the machine as we found it, whatever happened above
     if (Test-Registered) { [void](Invoke-Pikna @('unregister')) }

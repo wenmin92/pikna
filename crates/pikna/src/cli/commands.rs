@@ -6,12 +6,13 @@
 //! 新增命令：这里加一项，`cli::parse` 里加一支（`cli/tests.rs` 里有测试对着这两处）。
 
 /// 命令行用法的第一个参数：认得它就不开窗口，做完事退出。
-pub const COMMANDS: [&str; 10] = [
+pub const COMMANDS: [&str; 11] = [
     "convert",
     "keys",
     "config",
     "register",
     "unregister",
+    "set-default",
     "help",
     "-h",
     "--help",

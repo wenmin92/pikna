@@ -126,7 +126,7 @@ action_names! {
     Settings => ("settings", "设置面板（常规、快捷键、外部工具）"),
     Help => ("help", "操作一览：现在生效的快捷键与鼠标操作（新手看这个）"),
     EditConfig => ("edit-config", "用文本编辑器打开配置文件"),
-    SetDefault => ("set-default", "登记为默认看图软件"),
+    SetDefault => ("set-default", "设为默认看图软件"),
     EditView => ("edit-view", "编辑视图开关：工具栏换成编辑用的那一套，随时能对比原图"),
     Compare => ("compare", "对比原图：编辑后、原图、左右分屏（拖中间的线调位置）轮流切换"),
 }
@@ -995,6 +995,9 @@ pub fn template() -> String {
 [slideshow]
 # interval = 3     # 幻灯片每张停留几秒（0.5～3600，可以带小数）
 # loop = true      # 播到最后一张之后回到第一张；改成 false 就播完即停
+
+[default_app]
+# formats = \"photos\"   # 设成默认看图软件的格式（仅 Windows）：组合名、格式或扩展名，空格隔开，-gif 是去掉
 
 # 按键与鼠标：左边是按键或鼠标动作，右边是命令；命令写成 \"\" 就是取消它原来的绑定。
 # 下面列的是默认设置。按键写法：Ctrl+Shift+Z、Right、Space、F11、+ ……

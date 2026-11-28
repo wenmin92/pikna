@@ -28,7 +28,8 @@ use crate::edit::{EditOp, MAX_SIDE};
 use crate::encode::{Format, Options, PngLevel, Sampling};
 use crate::keymap::{self, Keymap};
 use crate::lossless;
-use crate::platform;
+use crate::platform::assoc::choice;
+use crate::platform::{self, assoc};
 use crate::source::Source;
 
 pub(crate) const HELP: &str = "\
@@ -47,6 +48,10 @@ pikna：小巧的看图与转换工具
   pikna register [--no-settings]    登记为默认看图软件，只改当前用户的设置；
                                     Windows 上还会打开设置页让你点选，--no-settings 则不打开
   pikna unregister                  撤销登记，原来的默认程序恢复
+  pikna set-default [格式…]         把这些格式设成默认程序（实验性，仅 Windows）：写组合名、格式名或扩展名，
+                                    如 photos heic -gif（- 是去掉）；不写就用配置里的 default_app.formats。
+                                    系统不收就撤回，退回到 register（--no-settings 则不打开设置页）
+  pikna set-default --list | --undo 列出能写的组合与格式 | 换回设成默认之前的程序
   pikna --help | --version
 
 convert 的输入可以是文件、文件夹（其中所有图像）或带 * ? 的通配符。
@@ -134,6 +139,23 @@ pub enum Command {
     },
     /// 撤销登记。
     Unregister,
+    /// 把格式设成默认程序（实验性，仅 Windows），或换回去、列出能写的名字。
+    /// `open_settings`：试不成而退回到登记时，要不要打开系统里的设置页。
+    SetDefault {
+        action: DefaultAction,
+        open_settings: bool,
+    },
+}
+
+/// `set-default` 要做的事。
+#[derive(Debug, PartialEq, Eq)]
+pub enum DefaultAction {
+    /// 把这份格式表达式（已规范化）里的格式设成默认程序；`None` 用配置里的 `default_app.formats`。
+    Claim(Option<String>),
+    /// `--undo`：换回设成默认之前的程序。
+    Undo,
+    /// `--list`：列出能写的组合与格式名。
+    List,
 }
 
 /// `convert` 的全部设置。
@@ -438,6 +460,50 @@ fn parse_register_command(name: &str, rest: &[OsString]) -> Result<Command, Stri
     })
 }
 
+/// `set-default` 的参数：格式（组合名、格式名或扩展名，前面加 - 是去掉），或者 `--undo`、`--list`、
+/// `--no-settings`。带 - 的词也是格式，所以只有这几个选项名是选项，别的一律当格式读（读不懂就说不认识）。
+fn parse_set_default_command(rest: &[OsString]) -> Result<Command, String> {
+    let (mut undo, mut list, mut open_settings) = (false, false, true);
+    let mut words: Vec<&str> = Vec::new();
+    for arg in rest {
+        let Some(text) = arg.to_str() else {
+            return Err(format!("set-default：看不懂“{}”", arg.to_string_lossy()));
+        };
+        match text {
+            "-h" | "--help" => return Ok(Command::Help),
+            "--undo" => undo = true,
+            "--list" => list = true,
+            "--no-settings" => open_settings = false,
+            // 格式前面只有一个 -（去掉）；两个 - 的只可能是写错的选项
+            word if word.starts_with("--") => {
+                return Err(format!(
+                    "set-default：不认识的选项“{word}”（词前面一个 - 是去掉某个格式，如 -gif）"
+                ))
+            }
+            word => words.push(word),
+        }
+    }
+    let action = match (undo, list) {
+        (true, true) => return Err("set-default：--undo 与 --list 不能一起用".into()),
+        (true, false) | (false, true) if !words.is_empty() => {
+            let option = if undo { "--undo" } else { "--list" };
+            return Err(format!("set-default：{option} 后面不用写格式"));
+        }
+        (true, false) => DefaultAction::Undo,
+        (false, true) => DefaultAction::List,
+        (false, false) if words.is_empty() => DefaultAction::Claim(None),
+        (false, false) => {
+            let expr = words.join(" ");
+            choice::parse(&expr).map_err(|why| format!("set-default：{why}"))?;
+            DefaultAction::Claim(Some(choice::normalize(&expr)))
+        }
+    };
+    Ok(Command::SetDefault {
+        action,
+        open_settings,
+    })
+}
+
 /// 解析整条命令行（含第一个参数，即子命令）。
 pub fn parse(args: &[OsString]) -> Result<Command, String> {
     match args.first().and_then(|a| a.to_str()) {
@@ -447,6 +513,7 @@ pub fn parse(args: &[OsString]) -> Result<Command, String> {
         Some(name @ ("register" | "unregister")) => {
             return parse_register_command(name, &args[1..])
         }
+        Some("set-default") => return parse_set_default_command(&args[1..]),
         Some("help" | "-h" | "--help") => return Ok(Command::Help),
         Some("-V" | "--version") => return Ok(Command::Version),
         _ => return Err("不认识的命令（用 pikna --help 查看用法）".into()),
@@ -818,6 +885,68 @@ fn register_command(open_settings: bool) -> i32 {
     }
 }
 
+/// `pikna set-default`：见 [`Command::SetDefault`]。
+fn set_default_command(action: DefaultAction, open_settings: bool) -> i32 {
+    match action {
+        DefaultAction::List => {
+            print!("{}", choice::listing());
+            0
+        }
+        DefaultAction::Undo => match assoc::restore() {
+            Ok(done) => {
+                print!("{}", done.report());
+                0
+            }
+            Err(e) => {
+                eprintln!("pikna: {e}");
+                1
+            }
+        },
+        DefaultAction::Claim(formats) => claim_command(formats, open_settings),
+    }
+}
+
+/// 把格式设成默认程序；系统不收（或不是 Windows）就说原因，Windows 上再退回到 `register` 的做法。
+/// 没能一键设好都是退出码 1：脚本里能看出来还差用户点选。
+fn claim_command(formats: Option<String>, open_settings: bool) -> i32 {
+    if !assoc::CAN_CLAIM {
+        eprintln!("pikna: 一键设为默认只有 Windows 上有；这个系统请运行 pikna register");
+        return 1;
+    }
+    let formats = formats.unwrap_or_else(|| {
+        Settings::load()
+            .config
+            .default_formats
+            .unwrap_or_else(|| choice::DEFAULT_FORMATS.to_string())
+    });
+    let chosen = match choice::parse(&formats) {
+        Ok(chosen) => chosen,
+        Err(why) => {
+            eprintln!("pikna: {why}");
+            return 2;
+        }
+    };
+    let exe = match std::env::current_exe() {
+        Ok(exe) => exe,
+        Err(e) => {
+            eprintln!("pikna: 找不到程序自己的位置：{e}");
+            return 1;
+        }
+    };
+    match assoc::claim(&exe, &chosen) {
+        Ok(done) => {
+            print!("{}", done.report());
+            0
+        }
+        Err(why) => {
+            eprintln!("pikna: 实验性做法没成：{why}");
+            eprintln!("退回到登记，由你在系统设置页里点选：");
+            register_command(open_settings);
+            1
+        }
+    }
+}
+
 /// `pikna unregister`：撤销登记。
 fn unregister_command() -> i32 {
     match platform::assoc::unregister() {
@@ -874,6 +1003,10 @@ pub fn run(args: &[OsString]) -> Option<i32> {
         }
         Ok(Command::Register { open_settings }) => register_command(open_settings),
         Ok(Command::Unregister) => unregister_command(),
+        Ok(Command::SetDefault {
+            action,
+            open_settings,
+        }) => set_default_command(action, open_settings),
         Ok(Command::Convert(job)) => convert_all(&job),
         Err(e) => {
             eprintln!("pikna: {e}");

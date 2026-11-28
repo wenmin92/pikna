@@ -2,15 +2,17 @@
 
 use std::path::Path;
 
+use super::tools::DefaultsJob;
 use super::{App, DONE_FLASH, FAILED_FLASH, LAST_STEP_FLASH, PROBLEM_FLASH};
-use crate::config::setting::Op;
+use crate::config::setting::{Op, Setting};
 use crate::config::{
     self, DEFAULT_BACKGROUND, DEFAULT_BORDER, DEFAULT_BORDER_WIDTH, DEFAULT_CACHE_MB,
     DEFAULT_FONT_SIZE, DEFAULT_ON_TOP, DEFAULT_PRELOAD, DEFAULT_WRAP, DEFAULT_ZOOM_STEP,
 };
 use crate::external;
 use crate::keymap::{self, Keymap};
-use crate::platform;
+use crate::platform::assoc::choice;
+use crate::platform::{self, assoc};
 use crate::source::Source;
 use crate::ui::overlay::Tone;
 
@@ -73,15 +75,16 @@ impl App {
 
     /// 设置面板要改配置文件里的几项：写进去、马上生效，再把结果交回面板
     /// （成了没成、文件现在的样子）。文件里本来就有的问题这里不再提：面板改的是别处，
-    /// 每点一下都弹一次只会打扰。
-    pub(super) fn change_settings(&mut self, ops: &[Op]) {
+    /// 每点一下都弹一次只会打扰。返回的就是交给面板的那份结果（文件变了没有，或没写成的原因）。
+    pub(super) fn change_settings(&mut self, ops: &[Op]) -> Result<bool, String> {
         let result = self.settings.change(ops);
         if matches!(result, Ok(true)) {
             self.use_config();
         }
         if let Some(tool) = self.tool.as_mut() {
-            tool.settings_synced(&self.settings.config, Some(result));
+            tool.settings_synced(&self.settings.config, Some(result.clone()));
         }
+        result
     }
 
     /// 窗口回到前台：配置文件被改过就重新载入。
@@ -139,33 +142,94 @@ impl App {
 
     /// 登记为默认看图软件。Windows 上登记完再打开系统的“默认应用”页，最后一步由用户点选；
     /// Linux 上登记就是设好了。macOS 没有这样的做法，直接把该怎么办说出来。
-    pub(super) fn set_default_viewer(&mut self) {
+    /// 结果也在信息条里说了；没成功时返回的是同一句话。
+    pub(super) fn set_default_viewer(&mut self) -> Result<(), String> {
         let exe = match std::env::current_exe() {
             Ok(exe) => exe,
             Err(e) => {
                 let why = format!("找不到程序自己的位置：{e}");
-                self.flash(why, Tone::Error, Some(FAILED_FLASH));
-                return;
+                self.flash(why.clone(), Tone::Error, Some(FAILED_FLASH));
+                return Err(why);
             }
         };
-        match platform::assoc::register(&exe) {
-            Ok(report) => {
-                // 说明的第一行是一句话的结果，其余是给命令行看的细节
-                let summary = report.lines().next().unwrap_or_default();
-                match platform::assoc::open_settings() {
-                    // 设置页盖在窗口前面，回来时还得看得到该怎么点：有最后一步的系统直接说怎么点，留得久一些
-                    Ok(()) => match platform::assoc::last_step_hint() {
-                        Some(hint) => self.flash(hint, Tone::Normal, Some(LAST_STEP_FLASH)),
-                        None => self.flash(summary.into(), Tone::Normal, Some(PROBLEM_FLASH)),
-                    },
-                    Err(why) => {
-                        let text = format!("{summary}{why}");
-                        self.flash(text, Tone::Error, Some(FAILED_FLASH));
-                    }
-                }
+        let report = match assoc::register(&exe) {
+            Ok(report) => report,
+            Err(why) => {
+                self.flash(why.clone(), Tone::Error, Some(FAILED_FLASH));
+                return Err(why);
             }
-            Err(why) => self.flash(why, Tone::Error, Some(FAILED_FLASH)),
+        };
+        // 说明的第一行是一句话的结果，其余是给命令行看的细节
+        let summary = report.lines().next().unwrap_or_default();
+        match assoc::open_settings() {
+            // 设置页盖在窗口前面，回来时还得看得到该怎么点：有最后一步的系统直接说怎么点，留得久一些
+            Ok(()) => match assoc::last_step_hint() {
+                Some(hint) => self.flash(hint, Tone::Normal, Some(LAST_STEP_FLASH)),
+                None => self.flash(summary.into(), Tone::Normal, Some(PROBLEM_FLASH)),
+            },
+            Err(why) => {
+                let text = format!("{summary}{why}");
+                self.flash(text.clone(), Tone::Error, Some(FAILED_FLASH));
+                return Err(text);
+            }
         }
+        Ok(())
+    }
+
+    /// “默认程序”页让办的事：办完把一句话的结果（可以带细节）交回面板。
+    pub(super) fn defaults_job(&mut self, job: DefaultsJob) {
+        let text = match job {
+            DefaultsJob::Claim(formats) => self.claim_formats(&formats),
+            DefaultsJob::Restore => restore_formats(),
+            DefaultsJob::Guide => match self.set_default_viewer() {
+                Ok(()) => "已登记，并打开了系统的“默认应用”设置页：在那里点选 Pikna".to_string(),
+                Err(why) => why,
+            },
+        };
+        let restorable = assoc::backed_up();
+        if let Some(tool) = self.tool.as_mut() {
+            tool.defaults_done(text, restorable);
+        }
+    }
+
+    /// 把 `formats`（格式表达式）里的格式设成默认程序，返回给面板的结果。
+    /// 实验性的做法没成，就退回到登记并打开系统设置页，让用户自己点选。
+    fn claim_formats(&mut self, formats: &str) -> String {
+        let chosen = match choice::parse(formats) {
+            Ok(chosen) => chosen,
+            Err(why) => return why,
+        };
+        let exe = match std::env::current_exe() {
+            Ok(exe) => exe,
+            Err(e) => return format!("找不到程序自己的位置：{e}"),
+        };
+        // 记住这次的选择：下回打开这一页、或命令行 set-default 没写格式时就用它
+        let remembered = self.change_settings(&[Op::set(Setting::DefaultFormats.name(), formats)]);
+        let mut text = match assoc::claim(&exe, &chosen) {
+            Ok(done) => done.summary(),
+            Err(why) => {
+                let guided = match self.set_default_viewer() {
+                    Ok(()) => {
+                        "已退回到登记，并打开了系统的“默认应用”设置页：在那里点选 Pikna".to_string()
+                    }
+                    Err(guide) => guide,
+                };
+                format!("实验性做法没成：{why}。{guided}")
+            }
+        };
+        if let Err(why) = remembered {
+            text.push_str(&format!("（没能记住这次选的格式：{why}）"));
+        }
+        text
+    }
+}
+
+/// 把设成默认的格式换回原来的默认程序，返回给面板的结果。
+fn restore_formats() -> String {
+    match assoc::restore() {
+        Ok(done) if done.is_empty() => "没有记着要换回的默认程序".to_string(),
+        Ok(done) => done.summary(),
+        Err(why) => why,
     }
 }
 
