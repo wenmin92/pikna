@@ -410,6 +410,36 @@ fn state_is_saved_and_comes_back() {
 }
 
 #[test]
+fn the_state_counts_as_saved_only_when_the_file_really_has_it() {
+    let dir = TempDir::new("is-saved");
+    let mut settings = Settings::open(Some(dir.paths()));
+    assert!(settings.state_is_saved(), "没改过：与文件（还没有）一致");
+    settings.state.welcomed = true;
+    assert!(!settings.state_is_saved(), "改了还没写");
+    settings.save_state();
+    assert!(settings.state_is_saved());
+    assert!(Settings::open(Some(dir.paths())).state.welcomed);
+
+    // 没有地方可写：永远存不住
+    let mut nowhere = Settings::open(None);
+    nowhere.state.welcomed = true;
+    nowhere.save_state();
+    assert!(!nowhere.state_is_saved());
+
+    // 路径上有一段是普通文件，建不出目录：写不进去，也算没存住
+    let blocker = dir.path().join("blocker");
+    fs::write(&blocker, "x").unwrap();
+    let paths = Paths {
+        state: blocker.join("state.toml"),
+        ..dir.paths()
+    };
+    let mut stuck = Settings::open(Some(paths));
+    stuck.state.welcomed = true;
+    stuck.save_state();
+    assert!(!stuck.state_is_saved());
+}
+
+#[test]
 fn an_unchanged_state_is_not_rewritten() {
     let dir = TempDir::new("quiet");
     let mut settings = Settings::open(Some(dir.paths()));

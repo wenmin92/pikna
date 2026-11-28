@@ -121,6 +121,7 @@ action_names! {
     Escape => ("escape", "退出全屏；不在全屏时退出程序"),
     ShowMenu => ("menu", "弹出菜单"),
     Settings => ("settings", "设置面板（常规、快捷键、外部工具）"),
+    Help => ("help", "操作一览：现在生效的快捷键与鼠标操作（新手看这个）"),
     EditConfig => ("edit-config", "用文本编辑器打开配置文件"),
     SetDefault => ("set-default", "登记为默认看图软件"),
 }
@@ -217,7 +218,7 @@ impl Mods {
     }
 
     /// 显示时放在键名前面：`Ctrl+Shift+`。
-    fn prefix(self) -> String {
+    pub(crate) fn prefix(self) -> String {
         let logo = if cfg!(target_os = "macos") {
             "Cmd+"
         } else if cfg!(windows) {
@@ -358,7 +359,7 @@ impl Trigger {
     }
 
     /// 给菜单看的写法（`Ctrl+S`、`→`）；只有键盘触发有。
-    fn label(&self) -> Option<String> {
+    pub(crate) fn label(&self) -> Option<String> {
         match self {
             Trigger::Key(key, mods) => Some(format!("{}{}", mods.prefix(), key_label(*key))),
             Trigger::Click(..) | Trigger::DoubleClick(_) | Trigger::Wheel(..) => None,
@@ -675,6 +676,8 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("F2", "rename"),
     ("Q", "exit"),
     ("Mod+,", "settings"),
+    ("F1", "help"),
+    ("?", "help"),
     ("Menu", "menu"),
     ("Shift+F10", "menu"),
     // 单按一下 Alt 默认不绑菜单：别的程序的全局快捷键常带 Alt（截图软件的 Alt+A 之类），
@@ -804,6 +807,11 @@ impl Keymap {
                 .map(|action| action.name().to_string())
                 .unwrap_or_default(),
         })
+    }
+
+    /// 现在生效的全部绑定（触发，动作），按绑定的先后排（拖动不算）。
+    pub fn bindings(&self) -> impl Iterator<Item = (Trigger, Action)> + '_ {
+        self.order.iter().map(|b| (b.trigger, b.action))
     }
 
     /// 这个动作现在绑着的全部触发，按写法排好序（拖动不算）。

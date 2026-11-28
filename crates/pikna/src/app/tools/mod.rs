@@ -572,8 +572,9 @@ impl App {
             // 改的是配置文件，与眼前的图无关：没有图也能开
             ToolKind::Settings => settings::open(&self.settings.config),
         };
-        // 详细信息面板让位：两块面板抢同一片画面
+        // 详细信息面板、操作一览让位：它们与工具面板抢同一片画面
         self.sheet = None;
+        self.close_help();
         self.tool = Some(tool);
         // 动画停在当前这一帧：滤镜、裁剪与另存为都是对着一帧在调，关了面板再接着播
         // （转换、改名与设置面板不管动画）

@@ -12,6 +12,7 @@ use crate::picture::Picture;
 use crate::ui::canvas::Canvas;
 use crate::ui::navigator;
 use crate::ui::overlay::{self, Tone};
+use crate::ui::toolbar::Action;
 
 impl App {
     pub(super) fn zoom_percent(&self) -> String {
@@ -90,7 +91,12 @@ impl App {
             Some(w) => Some(("正在载入".into(), w.label(), overlay::ACCENT_INFO)),
             None => Some((
                 "pikna".into(),
-                "把图片拖进窗口，或按 O 打开。\n指针移到窗口顶边呼出工具栏，右键打开菜单。\nEsc 退出".into(),
+                format!(
+                    "把图片拖进窗口，或按 O 打开。\n指针移到窗口顶边呼出工具栏，右键打开菜单。\n{}Esc 退出",
+                    self.keymap
+                        .hint(Action::Help)
+                        .map_or_else(String::new, |key| format!("{key} 看全部操作，"))
+                ),
                 overlay::ACCENT_INFO,
             )),
         }
@@ -126,6 +132,8 @@ impl App {
         let em = self.em();
         // 面板开着也要让位：改图的面板在用这片画面，图打不开时只有错误说明
         let sheet_shown = self.tool.is_none() && self.error.is_none() && self.pic.is_some();
+        // 操作一览与图无关：没有图的欢迎页、打不开的错误页上也能看
+        let help_shown = self.tool.is_none();
         let (Some(win), Some(surf)) = (self.window.as_ref(), self.surface.as_mut()) else {
             return;
         };
@@ -194,6 +202,9 @@ impl App {
         // 详细信息面板在信息条之下：它给信息条留着位置
         if let Some(view) = self.sheet.as_mut() {
             view.paint(&mut canvas, &mut self.text, em, sheet_shown);
+        }
+        if let Some(view) = self.help.as_mut() {
+            view.paint(&mut canvas, &mut self.text, em, help_shown);
         }
         if let Some((bar, tone)) = bar {
             overlay::info_bar(&mut canvas, &mut self.text, em, &bar, tone);

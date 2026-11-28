@@ -32,6 +32,8 @@ impl App {
         self.keymap = keymap;
         self.bg = cfg.background.unwrap_or(DEFAULT_BACKGROUND);
         self.border = cfg.border.unwrap_or(DEFAULT_BORDER);
+        // 开着的操作一览按新的键位重排
+        self.help_rebuild();
         self.request_redraw();
         problems
     }

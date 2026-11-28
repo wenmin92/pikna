@@ -1,0 +1,279 @@
+//! 操作一览（`F1`）的内容：把现在生效的快捷键与鼠标操作整理成一页清单，给新用户看。
+//!
+//! 清单是照眼下的按键表现算出来的，不是写死的文字：用户改过的键位、拖动的含义，这里跟着变；
+//! 取消了绑定的命令就不出现。格式与“详细信息”面板的清单一样（分组的“名称：内容”，见 [`crate::sheet`]），
+//! 排版、滚动与绘制都交给 [`crate::ui::sheet`]。
+//!
+//! 鼠标放在第一组：新用户最不容易发现的就是它们（比如按住右键拖动可以滚动图像）。
+
+#[cfg(test)]
+mod tests;
+
+use crate::keymap::{Button, DragRole, Keymap, Trigger, Wheel};
+use crate::sheet::{Group, Row, Sheet};
+use crate::ui::toolbar::Action;
+
+/// 键盘上的命令按用途分组：（组名，这一组里的命令）。没有键盘按键的命令不出现。
+const KEY_GROUPS: &[(&str, &[Action])] = &[
+    (
+        "翻页",
+        &[Action::Prev, Action::Next, Action::First, Action::Last],
+    ),
+    (
+        "缩放与视图",
+        &[
+            Action::ZoomIn,
+            Action::ZoomOut,
+            Action::Fit,
+            Action::Actual,
+            Action::Fullscreen,
+            Action::Slideshow,
+            Action::OnTop,
+            Action::Info,
+            Action::Exif,
+        ],
+    ),
+    (
+        "动画与多页",
+        &[Action::Pause, Action::FramePrev, Action::FrameNext],
+    ),
+    (
+        "编辑",
+        &[
+            Action::RotateLeft,
+            Action::RotateRight,
+            Action::RotateAny,
+            Action::FlipH,
+            Action::FlipV,
+            Action::Crop,
+            Action::Resize,
+            Action::Adjust,
+            Action::Undo,
+            Action::Redo,
+        ],
+    ),
+    (
+        "文件",
+        &[
+            Action::Open,
+            Action::Paste,
+            Action::Save,
+            Action::Convert,
+            Action::Copy,
+            Action::CopyFile,
+            Action::Rename,
+            Action::Delete,
+            Action::Print,
+        ],
+    ),
+    (
+        "其他",
+        &[
+            Action::ShowMenu,
+            Action::Settings,
+            Action::Help,
+            Action::Escape,
+            Action::Close,
+        ],
+    ),
+];
+
+/// 清单里各命令的叫法：比命令表里的说明短，两栏排版时名称那一栏才不会被撑宽。
+/// 表里没有的命令（用户给别的命令绑了鼠标）退回命令自己的说明。
+const SHORT: &[(Action, &str)] = &[
+    (Action::Prev, "上一张"),
+    (Action::Next, "下一张"),
+    (Action::First, "第一张"),
+    (Action::Last, "最后一张"),
+    (Action::ZoomIn, "放大"),
+    (Action::ZoomOut, "缩小"),
+    (Action::Fit, "适应窗口 / 实际大小"),
+    (Action::Actual, "实际大小 100%"),
+    (Action::Fullscreen, "全屏"),
+    (Action::Slideshow, "幻灯片"),
+    (Action::OnTop, "窗口置顶"),
+    (Action::Info, "信息条"),
+    (Action::Exif, "详细信息"),
+    (Action::Pause, "暂停 / 继续"),
+    (Action::FramePrev, "上一帧 / 页"),
+    (Action::FrameNext, "下一帧 / 页"),
+    (Action::RotateLeft, "向左旋转"),
+    (Action::RotateRight, "向右旋转"),
+    (Action::RotateAny, "任意角度旋转"),
+    (Action::FlipH, "水平翻转"),
+    (Action::FlipV, "垂直翻转"),
+    (Action::Crop, "裁剪"),
+    (Action::Resize, "缩放图像"),
+    (Action::Adjust, "色彩校正"),
+    (Action::Undo, "撤销"),
+    (Action::Redo, "重做"),
+    (Action::Open, "打开"),
+    (Action::Paste, "从剪贴板打开"),
+    (Action::Save, "另存为"),
+    (Action::Convert, "批量转换"),
+    (Action::Copy, "复制图像"),
+    (Action::CopyFile, "复制文件"),
+    (Action::Rename, "重命名"),
+    (Action::Delete, "删除"),
+    (Action::Print, "打印"),
+    (Action::ShowMenu, "弹出菜单"),
+    (Action::Settings, "设置"),
+    (Action::Help, "这一页"),
+    (Action::Escape, "退出全屏 / 退出程序"),
+    (Action::Close, "退出程序"),
+];
+
+/// 不能在设置里改的鼠标操作（位置触发的界面行为）：（名称，内容）。
+const FIXED_MOUSE: &[(&str, &str)] = &[
+    ("拖进窗口", "文件、文件夹或压缩包：打开它"),
+    ("指针碰到顶边", "露出工具栏，离开后自己收起"),
+    (
+        "指针到右上角",
+        "图比窗口大时弹出导航小窗：在小窗里拖动来滚动，按住右键上下拖动来缩放",
+    ),
+];
+
+fn short(action: Action) -> &'static str {
+    SHORT
+        .iter()
+        .find(|(a, _)| *a == action)
+        .map_or_else(|| action.about(), |&(_, name)| name)
+}
+
+/// 鼠标触发在“鼠标一组”里的排位：先按种类（滚轮在前，然后是左键、双击、右键、中键、侧键），
+/// 同一种里不带修饰键的在前。
+type Rank = (u8, usize);
+
+/// 鼠标触发的叫法；键盘触发不在这里（见 [`Trigger::label`]）。
+fn mouse_name(trigger: &Trigger) -> Option<(Rank, String)> {
+    let (rank, mods, what) = match trigger {
+        Trigger::Key(..) => return None,
+        Trigger::Wheel(Wheel::Up, mods) => (0, mods, "滚轮向上"),
+        Trigger::Wheel(Wheel::Down, mods) => (1, mods, "滚轮向下"),
+        Trigger::Click(Button::Left, mods) => (2, mods, "左键"),
+        Trigger::DoubleClick(mods) => (3, mods, "左键双击"),
+        Trigger::Click(Button::Right, mods) => (4, mods, "右键"),
+        Trigger::Click(Button::Middle, mods) => (5, mods, "中键"),
+        Trigger::Click(Button::Back, mods) => (6, mods, "侧键（后退）"),
+        Trigger::Click(Button::Forward, mods) => (7, mods, "侧键（前进）"),
+    };
+    let held = [mods.ctrl, mods.shift, mods.alt, mods.logo]
+        .into_iter()
+        .filter(|&on| on)
+        .count();
+    Some(((rank, held), format!("{}{what}", mods.prefix())))
+}
+
+/// 拖动的含义；什么也不做的不列。
+fn drag_text(role: DragRole) -> Option<&'static str> {
+    match role {
+        DragRole::MoveWindow => Some("移动窗口（全屏时滚动图像）"),
+        DragRole::Pan => Some("滚动图像（图比窗口大时）"),
+        DragRole::Nothing => None,
+    }
+}
+
+fn row(label: &str, value: String) -> Row {
+    Row {
+        label: label.to_string(),
+        value,
+    }
+}
+
+/// 按下与滚轮：每个命令一行，内容是它的全部鼠标触发。按第一个触发的排位排，同位的保持绑定的先后。
+fn click_rows(keymap: &Keymap) -> Vec<Row> {
+    let mut by_action: Vec<(Action, Vec<(Rank, String)>)> = Vec::new();
+    for (trigger, action) in keymap.bindings() {
+        let Some(name) = mouse_name(&trigger) else {
+            continue;
+        };
+        match by_action.iter_mut().find(|(a, _)| *a == action) {
+            Some((_, names)) => names.push(name),
+            None => by_action.push((action, vec![name])),
+        }
+    }
+    for (_, names) in &mut by_action {
+        names.sort();
+    }
+    by_action.sort_by_key(|(_, names)| names[0].0);
+    by_action
+        .into_iter()
+        .map(|(action, names)| {
+            let names: Vec<String> = names.into_iter().map(|(_, name)| name).collect();
+            row(short(action), names.join("  "))
+        })
+        .collect()
+}
+
+fn mouse_group(keymap: &Keymap) -> Group {
+    let mut rows = Vec::new();
+    for (button, label) in [(Button::Left, "左键拖动"), (Button::Right, "右键拖动")] {
+        if let Some(text) = drag_text(keymap.drag(button)) {
+            rows.push(row(label, text.to_string()));
+        }
+    }
+    rows.extend(click_rows(keymap));
+    rows.extend(
+        FIXED_MOUSE
+            .iter()
+            .map(|(label, value)| row(label, (*value).to_string())),
+    );
+    Group {
+        title: "鼠标",
+        plot: None,
+        rows,
+    }
+}
+
+/// 一组键盘命令：每个命令一行，内容是它的全部按键（按绑定的先后排，默认的几个键里最常用的在前）。
+fn key_group(keymap: &Keymap, title: &'static str, actions: &[Action]) -> Option<Group> {
+    let rows: Vec<Row> = actions
+        .iter()
+        .filter_map(|&action| {
+            let keys: Vec<String> = keymap
+                .bindings()
+                .filter(|&(_, a)| a == action)
+                .filter_map(|(trigger, _)| trigger.label())
+                .collect();
+            (!keys.is_empty()).then(|| row(short(action), keys.join("  ")))
+        })
+        .collect();
+    (!rows.is_empty()).then_some(Group {
+        title,
+        plot: None,
+        rows,
+    })
+}
+
+/// 最后一组：怎么再看这一页、怎么关、键位在哪里改。
+fn tips_group(keymap: &Keymap) -> Group {
+    let again = match keymap.hint(Action::Help) {
+        Some(key) => format!("按 {key}，或右键菜单里的“操作一览”"),
+        None => "右键菜单里的“操作一览”".to_string(),
+    };
+    let settings = match keymap.hint(Action::Settings) {
+        Some(key) => format!("按 {key} 打开设置，在“快捷键”页里改（鼠标的写法也在那里）"),
+        None => "右键菜单里的“设置…”，在“快捷键”页里改（鼠标的写法也在那里）".to_string(),
+    };
+    Group {
+        title: "提示",
+        plot: None,
+        rows: vec![
+            row("再看这一页", again),
+            row("关闭", "Esc".to_string()),
+            row("改键位", settings),
+        ],
+    }
+}
+
+/// 操作一览的清单，照 `keymap` 现在的样子排。
+pub fn sheet(keymap: &Keymap) -> Sheet {
+    let mut groups = vec![mouse_group(keymap)];
+    groups.extend(
+        KEY_GROUPS
+            .iter()
+            .filter_map(|(title, actions)| key_group(keymap, title, actions)),
+    );
+    groups.push(tips_group(keymap));
+    Sheet { groups }
+}

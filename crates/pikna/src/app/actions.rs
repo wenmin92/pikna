@@ -120,6 +120,7 @@ const MENU: &[Item] = &[
     Item::Tools,
     Item::Sep,
     Item::Act(Action::Settings, "设置…"),
+    Item::Act(Action::Help, "操作一览"),
     Item::Act(Action::EditConfig, "编辑配置文件…"),
     #[cfg(any(windows, all(unix, not(target_os = "macos"))))]
     Item::Act(Action::SetDefault, SET_DEFAULT_LABEL),
@@ -232,6 +233,7 @@ impl App {
         Look {
             info_on: self.show_info,
             exif_on: self.sheet_is_open(),
+            help_on: self.help_is_open(),
             fullscreen_on: self.fullscreen,
             slideshow_on: self.slideshow.is_some(),
             animated: self.pic.as_ref().is_some_and(|p| p.flippable()),
@@ -315,6 +317,7 @@ impl App {
                 self.request_redraw();
             }
             Action::Exif => self.toggle_sheet(),
+            Action::Help => self.toggle_help(),
             Action::Fullscreen => self.toggle_fullscreen(),
             Action::Slideshow => self.toggle_slideshow(),
             Action::Pause => self.toggle_pause(),
@@ -340,10 +343,10 @@ impl App {
             Action::First => self.attempt(el, Pending::First),
             Action::Last => self.attempt(el, Pending::Last),
             Action::Escape => {
-                // 一层层退：先停幻灯片，再收起详细信息面板，然后退出全屏，最后才退出程序
+                // 一层层退：先停幻灯片，再收起面板（操作一览、详细信息），然后退出全屏，最后才退出程序
                 if self.slideshow.is_some() {
                     self.stop_slideshow();
-                } else if self.close_sheet() {
+                } else if self.close_help() || self.close_sheet() {
                     // 面板收起来就是这一下 Esc 的全部
                 } else if self.fullscreen {
                     self.toggle_fullscreen();

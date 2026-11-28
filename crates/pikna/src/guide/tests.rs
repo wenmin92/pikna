@@ -1,0 +1,333 @@
+use super::*;
+use crate::config::Config;
+
+/// 各系统的主修饰键在清单里的写法（默认键位里的 `Mod+` 就是它）。
+fn primary() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Cmd+"
+    } else {
+        "Ctrl+"
+    }
+}
+
+/// 按配置文件的写法排出的键位（默认键位再加上文件里写的）。
+fn keymap_of(config: &str) -> Keymap {
+    let cfg = Config::parse(config);
+    assert_eq!(cfg.problems, Vec::<String>::new(), "测试里的配置要写对");
+    let (keymap, problems) = Keymap::from_config(&cfg);
+    assert_eq!(problems, Vec::<String>::new());
+    keymap
+}
+
+fn group<'a>(list: &'a Sheet, title: &str) -> &'a Group {
+    list.groups
+        .iter()
+        .find(|g| g.title == title)
+        .unwrap_or_else(|| panic!("没有“{title}”这一组：{:?}", titles(list)))
+}
+
+fn titles(list: &Sheet) -> Vec<&str> {
+    list.groups.iter().map(|g| g.title).collect()
+}
+
+/// 这一组里叫 `label` 的那一行的内容。
+fn value<'a>(group: &'a Group, label: &str) -> Option<&'a str> {
+    group
+        .rows
+        .iter()
+        .find(|r| r.label == label)
+        .map(|r| r.value.as_str())
+}
+
+#[test]
+fn the_mouse_comes_first_because_it_is_what_new_users_miss() {
+    let list = sheet(&Keymap::defaults());
+    assert_eq!(list.groups[0].title, "鼠标");
+    assert_eq!(
+        titles(&list),
+        [
+            "鼠标",
+            "翻页",
+            "缩放与视图",
+            "动画与多页",
+            "编辑",
+            "文件",
+            "其他",
+            "提示"
+        ]
+    );
+}
+
+#[test]
+fn the_default_mouse_group_says_what_every_button_does() {
+    let list = sheet(&Keymap::defaults());
+    let mouse = group(&list, "鼠标");
+    // 按住右键拖动可以滚动图像：最容易被错过的一条，必须写明
+    assert_eq!(value(mouse, "右键拖动"), Some("滚动图像（图比窗口大时）"));
+    assert_eq!(value(mouse, "左键拖动"), Some("移动窗口（全屏时滚动图像）"));
+    assert_eq!(
+        value(mouse, "放大"),
+        Some(format!("滚轮向上  {}滚轮向上", primary()).as_str()),
+        "不带修饰键的写在前面"
+    );
+    assert_eq!(
+        value(mouse, "缩小"),
+        Some(format!("滚轮向下  {}滚轮向下", primary()).as_str())
+    );
+    assert_eq!(value(mouse, "退出全屏 / 退出程序"), Some("左键双击"));
+    assert_eq!(value(mouse, "弹出菜单"), Some("右键"));
+    assert_eq!(value(mouse, "适应窗口 / 实际大小"), Some("中键"));
+    assert_eq!(value(mouse, "上一张"), Some("侧键（后退）"));
+    assert_eq!(value(mouse, "下一张"), Some("侧键（前进）"));
+}
+
+#[test]
+fn the_mouse_rows_run_from_the_wheel_through_the_buttons_to_the_screen_edges() {
+    let list = sheet(&Keymap::defaults());
+    let labels: Vec<&str> = group(&list, "鼠标")
+        .rows
+        .iter()
+        .map(|r| r.label.as_str())
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            "左键拖动",
+            "右键拖动",
+            "放大",
+            "缩小",
+            "退出全屏 / 退出程序",
+            "弹出菜单",
+            "适应窗口 / 实际大小",
+            "上一张",
+            "下一张",
+            "拖进窗口",
+            "指针碰到顶边",
+            "指针到右上角"
+        ]
+    );
+}
+
+#[test]
+fn keys_are_listed_in_the_order_they_were_bound_so_the_usual_one_comes_first() {
+    let list = sheet(&Keymap::defaults());
+    let go = group(&list, "翻页");
+    assert_eq!(value(go, "上一张"), Some("←  PgUp  Backspace"));
+    assert_eq!(value(go, "下一张"), Some("→  PgDn  Space"));
+    assert_eq!(value(go, "第一张"), Some("Home"));
+    assert_eq!(value(go, "最后一张"), Some("End"));
+    let view = group(&list, "缩放与视图");
+    assert_eq!(value(view, "全屏"), Some("Enter  F11"));
+}
+
+#[test]
+fn only_the_keyboard_goes_in_the_keyboard_groups() {
+    let list = sheet(&Keymap::defaults());
+    for title in ["翻页", "缩放与视图", "动画与多页", "编辑", "文件", "其他"] {
+        for row in &group(&list, title).rows {
+            assert!(
+                !row.value.contains("滚轮") && !row.value.contains("左键"),
+                "“{}”：{}",
+                row.label,
+                row.value
+            );
+        }
+    }
+    // 退出全屏的 Esc 在“其他”里，它的鼠标写法（左键双击）在“鼠标”里
+    assert_eq!(
+        value(group(&list, "其他"), "退出全屏 / 退出程序"),
+        Some("Esc")
+    );
+}
+
+#[test]
+fn a_rebound_key_shows_up_and_the_key_it_took_over_no_longer_does() {
+    // 把 G 绑给裁剪，把 Space 从“下一张”上拿走
+    let map = keymap_of("[keys]\n\"G\" = \"crop\"\n\"Space\" = \"\"\n");
+    let list = sheet(&map);
+    assert_eq!(
+        value(group(&list, "编辑"), "裁剪"),
+        Some("C  G"),
+        "默认的 C 还在，新绑的接在后面"
+    );
+    assert_eq!(
+        value(group(&list, "翻页"), "下一张"),
+        Some("→  PgDn"),
+        "取消了绑定的键不再列出"
+    );
+}
+
+#[test]
+fn a_command_without_any_key_leaves_the_list() {
+    let map = keymap_of("[keys]\n\"Mod+P\" = \"\"\n");
+    let list = sheet(&map);
+    let files = group(&list, "文件");
+    assert_eq!(value(files, "打印"), None);
+    assert!(value(files, "另存为").is_some(), "别的命令不受影响");
+}
+
+#[test]
+fn a_group_whose_commands_all_lost_their_keys_goes_too() {
+    let map =
+        keymap_of("[keys]\n\"P\" = \"\"\n\",\" = \"\"\n\"<\" = \"\"\n\".\" = \"\"\n\">\" = \"\"\n");
+    let list = sheet(&map);
+    assert!(
+        !titles(&list).contains(&"动画与多页"),
+        "{:?}",
+        titles(&list)
+    );
+    assert_eq!(list.groups.first().map(|g| g.title), Some("鼠标"));
+    assert_eq!(list.groups.last().map(|g| g.title), Some("提示"));
+}
+
+#[test]
+fn swapped_or_disabled_drags_are_described_as_they_are() {
+    let map = keymap_of(
+        "[keys]\n\"mouse:left-drag\" = \"pan\"\n\"mouse:right-drag\" = \"move-window\"\n",
+    );
+    let list = sheet(&map);
+    let mouse = group(&list, "鼠标");
+    assert_eq!(value(mouse, "左键拖动"), Some("滚动图像（图比窗口大时）"));
+    assert_eq!(value(mouse, "右键拖动"), Some("移动窗口（全屏时滚动图像）"));
+
+    let map = keymap_of("[keys]\n\"mouse:left-drag\" = \"none\"\n");
+    let list = sheet(&map);
+    let mouse = group(&list, "鼠标");
+    assert_eq!(value(mouse, "左键拖动"), None, "什么也不做的拖动不列");
+    assert!(value(mouse, "右键拖动").is_some());
+}
+
+#[test]
+fn a_mouse_binding_for_any_command_is_listed_in_that_commands_own_words() {
+    let map = keymap_of("[keys]\n\"Ctrl+mouse:left\" = \"crop\"\n\"mouse:left\" = \"sepia\"\n");
+    let list = sheet(&map);
+    let mouse = group(&list, "鼠标");
+    assert_eq!(
+        value(mouse, "裁剪"),
+        Some(format!("{}左键", primary()).as_str())
+    );
+    // 清单里没有专门写法的命令，退回命令表里的说明
+    assert_eq!(value(mouse, Action::Sepia.about()), Some("左键"));
+    // 左键排在滚轮之后、双击之前
+    let labels: Vec<&str> = mouse.rows.iter().map(|r| r.label.as_str()).collect();
+    let at = |label: &str| labels.iter().position(|l| *l == label).unwrap();
+    assert!(at("缩小") < at(Action::Sepia.about()));
+    assert!(at(Action::Sepia.about()) < at("退出全屏 / 退出程序"));
+}
+
+#[test]
+fn the_tips_name_the_keys_the_user_really_has() {
+    let list = sheet(&Keymap::defaults());
+    let tips = group(&list, "提示");
+    assert_eq!(
+        value(tips, "再看这一页"),
+        Some("按 F1，或右键菜单里的“操作一览”")
+    );
+    assert_eq!(value(tips, "关闭"), Some("Esc"));
+    assert!(
+        value(tips, "改键位").unwrap().starts_with("按 "),
+        "{:?}",
+        value(tips, "改键位")
+    );
+
+    // 用户把这一页绑到了自己的键上：说的是那个键
+    let list = sheet_for("[keys]\n\"G\" = \"help\"\n");
+    assert_eq!(
+        value(group(&list, "提示"), "再看这一页"),
+        Some("按 G，或右键菜单里的“操作一览”")
+    );
+    // 键都取消了：只剩菜单这条路，不能说“按”什么
+    let list = sheet_for("[keys]\n\"F1\" = \"\"\n\"?\" = \"\"\n\"Mod+,\" = \"\"\n");
+    let tips = group(&list, "提示");
+    assert_eq!(value(tips, "再看这一页"), Some("右键菜单里的“操作一览”"));
+    assert!(value(tips, "改键位")
+        .unwrap()
+        .starts_with("右键菜单里的“设置…”"));
+}
+
+fn sheet_for(config: &str) -> Sheet {
+    sheet(&keymap_of(config))
+}
+
+#[test]
+fn no_row_is_empty_and_no_group_is_empty() {
+    let list = sheet(&Keymap::defaults());
+    for group in &list.groups {
+        assert!(!group.rows.is_empty(), "“{}”是空的", group.title);
+        assert!(group.plot.is_none());
+        for row in &group.rows {
+            assert!(
+                !row.label.trim().is_empty(),
+                "{group:?}",
+                group = group.title
+            );
+            assert!(
+                !row.value.trim().is_empty(),
+                "“{}”那一行没有内容",
+                row.label
+            );
+        }
+    }
+}
+
+#[test]
+fn every_command_the_list_names_exists_and_has_a_deliberate_short_name() {
+    for (_, actions) in KEY_GROUPS {
+        for &action in *actions {
+            assert!(
+                SHORT.iter().any(|(a, _)| *a == action),
+                "{}：清单里没有专门的叫法，会露出命令表里那句长说明",
+                action.name()
+            );
+        }
+    }
+    for (action, name) in SHORT {
+        assert!(
+            name.chars().count() <= 11,
+            "“{name}”（{}）太长：会把名称那一栏撑宽，挤占内容",
+            action.name()
+        );
+    }
+}
+
+#[test]
+fn a_command_is_listed_in_one_keyboard_group_only() {
+    let mut seen = Vec::new();
+    for (title, actions) in KEY_GROUPS {
+        for &action in *actions {
+            assert!(
+                !seen.contains(&action),
+                "{}在“{title}”之前已经列过了",
+                action.name()
+            );
+            seen.push(action);
+        }
+    }
+}
+
+#[test]
+fn the_only_default_keys_left_off_the_list_are_the_rare_ones() {
+    // 默认有键盘按键的命令里，没进清单的只能是故意不列的（冷门命令）
+    let keymap = Keymap::defaults();
+    let list = sheet(&keymap);
+    let listed: Vec<&str> = list
+        .groups
+        .iter()
+        .flat_map(|g| g.rows.iter().map(|r| r.label.as_str()))
+        .collect();
+    let named: Vec<Action> = KEY_GROUPS
+        .iter()
+        .flat_map(|(_, actions)| actions.iter().copied())
+        .collect();
+    let left_out: Vec<&str> = Action::all()
+        .filter(|a| !named.contains(a))
+        .filter(|a| keymap.hint(*a).is_some())
+        .map(Action::name)
+        .collect();
+    // 想加新命令的默认键时，到这里看看要不要让新手知道
+    assert_eq!(
+        left_out,
+        ["blur", "sharpen"],
+        "这些命令有默认键，却没有进清单；{listed:?}"
+    );
+}

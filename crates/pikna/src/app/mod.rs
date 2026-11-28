@@ -28,6 +28,7 @@ mod draw;
 mod editing;
 mod files;
 mod handover;
+mod help;
 mod ime;
 mod input;
 mod navigator;
@@ -82,6 +83,7 @@ use self::chrome::Chrome;
 use self::clicks::Clicks;
 use self::dialog::Dialog;
 use self::editing::{Modal, Pending};
+use self::help::HelpView;
 use self::input::{AltTap, KeysDown};
 use self::navigator::Navigator;
 use self::paste::Reading;
@@ -233,6 +235,8 @@ pub struct App {
     sheet: Option<SheetView>,
     /// 最近一块面板的编号（每块新面板加一）。
     sheet_serial: u64,
+    /// 操作一览（`F1`）：列出现在生效的快捷键与鼠标操作；第一次启动时自己弹出一次。
+    help: Option<HelpView>,
     /// 后台正在往剪贴板里放东西。
     copying: bool,
     /// 后台正在读剪贴板（Ctrl+V）。
@@ -380,6 +384,7 @@ impl App {
             on_top: false,
             sheet: None,
             sheet_serial: 0,
+            help: None,
             copying: false,
             reading: None,
             paste_ticket: 0,
@@ -417,6 +422,7 @@ impl App {
             ime: ime::Plan::default(),
         };
         app.apply_config(false);
+        app.welcome();
         app
     }
 

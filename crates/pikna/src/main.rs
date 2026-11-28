@@ -18,6 +18,7 @@ mod folder;
 #[cfg(test)]
 mod fuzz;
 mod guard;
+mod guide;
 mod instance;
 mod jobs;
 mod keymap;

@@ -441,6 +441,11 @@ impl Settings {
         Ok(changed)
     }
 
+    /// 眼下的状态已经写进了状态文件（或者本来就没有变）。没有地方写、写不进去时是假。
+    pub fn state_is_saved(&self) -> bool {
+        State::parse(&self.saved) == self.state
+    }
+
     /// 状态有变化才写；写失败不打扰用户，下次还会再试。
     pub fn save_state(&mut self) {
         let Some(paths) = &self.paths else {
@@ -448,7 +453,7 @@ impl Settings {
         };
         let text = self.state.render();
         // 读回来的旧文本可能排版不同，按解析结果比，免得白写
-        if State::parse(&self.saved) == self.state {
+        if self.state_is_saved() {
             return;
         }
         match write_atomically(&paths.state, &text) {

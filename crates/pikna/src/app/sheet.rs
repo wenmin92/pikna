@@ -34,12 +34,7 @@ pub(super) struct SheetView {
     /// 颜色统计数到哪了。
     tally: Tally,
     sheet: Sheet,
-    /// 第一行是第几行。
-    top: usize,
-    /// 滚轮攒下还没凑够一行的量（正数往下）。
-    wheel: f64,
-    /// 最近一次画出来的样子（没画出来，比如正在改图，就没有）：指针在不在面板上看它。
-    seen: Option<Layout>,
+    scroll: Scroll,
     /// 后台统计看着这面旗：面板没了（关了、换图了、退出了）就不用数完。
     stop: Arc<AtomicBool>,
 }
@@ -68,9 +63,7 @@ impl SheetView {
             bytes,
             tally: Tally::Pending,
             sheet: Sheet::default(),
-            top: 0,
-            wheel: 0.0,
-            seen: None,
+            scroll: Scroll::default(),
             stop: Arc::new(AtomicBool::new(false)),
         };
         view.rebuild();
@@ -136,16 +129,55 @@ impl SheetView {
 
     /// 画面板。`shown` 为假（正在改图、图打不开）时不画，也不接管指针。
     pub fn paint(&mut self, c: &mut Canvas, text: &mut Text, em: u32, shown: bool) {
+        self.scroll.paint(c, text, em, &self.sheet, shown);
+    }
+}
+
+/// 浮在画面上的清单面板的滚动状态（详细信息与操作一览共用）：
+/// 第一行是第几行、滚轮攒下的零头，以及最近一次画出来的样子。
+#[derive(Default)]
+pub(super) struct Scroll {
+    /// 第一行是第几行。
+    top: usize,
+    /// 滚轮攒下还没凑够一行的量（正数往下）。
+    wheel: f64,
+    /// 最近一次画出来的样子（没画出来，比如正在改图，就没有）：指针在不在面板上看它。
+    seen: Option<Layout>,
+}
+
+impl Scroll {
+    /// 把 `sheet` 画成面板，第一行是滚到的那一行。`shown` 为假时不画，也不接管指针。
+    pub fn paint(&mut self, c: &mut Canvas, text: &mut Text, em: u32, sheet: &Sheet, shown: bool) {
         self.seen = None;
         if !shown {
             return;
         }
-        let Some(lay) = panel::layout(text, em, &self.sheet, (c.w as i32, c.h as i32)) else {
+        let Some(lay) = panel::layout(text, em, sheet, (c.w as i32, c.h as i32)) else {
             return;
         };
         self.top = self.top.min(lay.max_top());
         panel::draw(c, text, &lay, self.top);
         self.seen = Some(lay);
+    }
+
+    /// 指针（窗口内的位置）此刻在不在面板上；面板没画出来就不在。
+    pub fn contains(&self, at: (f64, f64)) -> bool {
+        let (x, y) = (at.0 as i32, at.1 as i32);
+        self.seen
+            .as_ref()
+            .is_some_and(|lay| lay.panel().contains(x, y))
+    }
+
+    /// 滚轮滚了 `steps` 格（正数往上）：面板跟着滚。返回面板有没有真的动了。
+    pub fn scroll(&mut self, steps: f64) -> bool {
+        let Some(lay) = &self.seen else {
+            return false;
+        };
+        let by = wheel_lines(&mut self.wheel, steps);
+        let top = lay.scrolled(self.top, by);
+        let moved = top != self.top;
+        self.top = top;
+        moved
     }
 }
 
@@ -172,6 +204,8 @@ impl App {
         if self.sheet.is_some() {
             self.sheet = None;
         } else {
+            // 两块面板位置相同，不同时开
+            self.close_help();
             self.sheet = self.new_sheet();
         }
         self.request_redraw();
@@ -241,10 +275,10 @@ impl App {
         if Arc::ptr_eq(&view.pic, pic) && view.source.as_ref() == source {
             return;
         }
-        let (same_file, top) = (view.source.as_ref() == source, view.top);
+        let (same_file, top) = (view.source.as_ref() == source, view.scroll.top);
         if let Some(mut fresh) = self.new_sheet() {
             if same_file {
-                fresh.top = top;
+                fresh.scroll.top = top;
             }
             self.sheet = Some(fresh);
         }
@@ -252,29 +286,18 @@ impl App {
 
     /// 指针此刻在不在面板上。
     fn pointer_on_sheet(&self) -> bool {
-        let (x, y) = (self.cursor.0 as i32, self.cursor.1 as i32);
         self.sheet
             .as_ref()
-            .and_then(|view| view.seen.as_ref())
-            .is_some_and(|lay| lay.panel().contains(x, y))
+            .is_some_and(|view| view.scroll.contains(self.cursor))
     }
 
     /// 滚轮：指针在面板上就滚面板并返回真（画面不再跟着缩放），不在就不管。
     pub(super) fn sheet_wheel(&mut self, steps: f64) -> bool {
-        if !self.pointer_on_sheet() {
-            return false;
-        }
-        let Some(view) = self.sheet.as_mut() else {
+        let at = self.cursor;
+        let Some(view) = self.sheet.as_mut().filter(|view| view.scroll.contains(at)) else {
             return false;
         };
-        let Some(lay) = &view.seen else {
-            return false;
-        };
-        let by = wheel_lines(&mut view.wheel, steps);
-        let top = lay.scrolled(view.top, by);
-        let moved = top != view.top;
-        view.top = top;
-        if moved {
+        if view.scroll.scroll(steps) {
             self.request_redraw();
         }
         true
@@ -302,6 +325,7 @@ mod tests {
     use super::*;
     use crate::archive::testkit::{build, Item, Options};
     use crate::codec::{self, Decoded};
+    use crate::keymap::Keymap;
     use crate::picture;
 
     #[test]
@@ -351,6 +375,49 @@ mod tests {
     }
 
     #[test]
+    fn a_panel_that_was_never_painted_has_no_place_and_does_not_scroll() {
+        let mut scroll = Scroll::default();
+        assert!(!scroll.contains((10.0, 10.0)));
+        assert!(!scroll.scroll(-3.0));
+        assert_eq!(scroll.top, 0);
+    }
+
+    #[test]
+    fn a_painted_panel_knows_where_it_is_and_scrolls_with_the_wheel() {
+        let mut text = Text::new();
+        if !text.available() {
+            eprintln!("没有找到系统字体，跳过");
+            return;
+        }
+        let list = crate::guide::sheet(&Keymap::defaults());
+        let (w, h) = (480usize, 300usize);
+        let mut buf = vec![0xFF000000u32; w * h];
+        let mut scroll = Scroll::default();
+        scroll.paint(&mut Canvas::new(&mut buf, w, h), &mut text, 14, &list, true);
+        assert!(scroll.contains((20.0, 20.0)), "面板贴着左上角");
+        assert!(!scroll.contains((470.0, 290.0)), "右下角不是面板");
+
+        // 滚轮向下一格：第一行往后走三行；清单比窗口长，滚得动
+        assert!(scroll.scroll(-1.0));
+        assert_eq!(scroll.top, 3);
+        // 往回滚到头，再往回滚就没有动静了
+        assert!(scroll.scroll(1.0));
+        assert_eq!(scroll.top, 0);
+        assert!(!scroll.scroll(1.0));
+
+        // 不画（正在改图）：不再认指针，也滚不动
+        scroll.paint(
+            &mut Canvas::new(&mut buf, w, h),
+            &mut text,
+            14,
+            &list,
+            false,
+        );
+        assert!(!scroll.contains((20.0, 20.0)));
+        assert!(!scroll.scroll(-1.0));
+    }
+
+    #[test]
     fn the_list_starts_with_the_file_the_picture_came_from() {
         let dir = std::env::temp_dir().join(format!("pikna-sheet-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -374,8 +441,8 @@ mod tests {
                 ("大小", "1.2 KB")
             ]
         );
-        assert_eq!(view.top, 0);
-        assert!(view.seen.is_none(), "没画过，就没有位置可言");
+        assert_eq!(view.scroll.top, 0);
+        assert!(view.scroll.seen.is_none(), "没画过，就没有位置可言");
 
         // 压缩包里的条目：量不了大小也不去量（不在界面线程上读压缩包）
         let entry = Source::Entry {

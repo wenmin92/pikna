@@ -109,6 +109,9 @@ pub enum Action {
     /// 设置面板：在窗口里改配置文件里的设置、快捷键与外部工具（和命令行 `pikna config` 改的是同一份文件）。
     /// 没有工具栏按钮，只出现在右键菜单与快捷键里。
     Settings,
+    /// 操作一览：把现在生效的快捷键与鼠标操作列成一页，给新用户看（第一次启动时自己弹出一次）。
+    /// 没有工具栏按钮，只出现在右键菜单与快捷键里。
+    Help,
     /// 用系统的文本编辑器打开配置文件（没有就先建一份带说明的）。
     EditConfig,
     /// 登记为默认看图软件。没有工具栏按钮，只出现在右键菜单里（macOS 上没有这一项）。
@@ -224,6 +227,8 @@ pub struct Look {
     pub info_on: bool,
     /// 详细信息面板开着。
     pub exif_on: bool,
+    /// 操作一览开着。
+    pub help_on: bool,
     /// 全屏中（“全屏”按钮高亮）。
     pub fullscreen_on: bool,
     /// 幻灯片播放中。
@@ -309,6 +314,8 @@ impl Look {
             Action::OnTop => self.can_pin,
             // 面板开着时让位（设置面板自己占着窗口，也不与别的面板同时开）
             Action::Settings => !self.tool_open,
+            // 开着的永远能关；要打开不能正在改图（面板与工具面板抢地方）
+            Action::Help => self.help_on || !self.tool_open,
             Action::Open
             | Action::Info
             | Action::Fullscreen
@@ -326,6 +333,7 @@ impl Look {
         match a {
             Action::Info => self.info_on,
             Action::Exif => self.exif_on,
+            Action::Help => self.help_on,
             Action::Fullscreen => self.fullscreen_on,
             Action::Slideshow => self.slideshow_on,
             Action::Pause => self.paused,
@@ -748,6 +756,27 @@ mod tests {
             ..none
         };
         assert!(broken.enabled(Action::Exif));
+    }
+
+    #[test]
+    fn the_help_is_there_without_a_picture_and_can_always_be_closed() {
+        let none = Look::default();
+        assert!(
+            none.enabled(Action::Help) && !none.active(Action::Help),
+            "欢迎页上也要能看"
+        );
+        // 改图的面板开着：不让再开（两块面板抢地方）
+        let editing = Look {
+            tool_open: true,
+            ..none
+        };
+        assert!(!editing.enabled(Action::Help));
+        // 已经开着的，随时能关
+        let open = Look {
+            help_on: true,
+            ..editing
+        };
+        assert!(open.enabled(Action::Help) && open.active(Action::Help));
     }
 
     #[test]

@@ -268,8 +268,8 @@ impl App {
         if self.nav_pressed(Button::Left) {
             return;
         }
-        // 按在详细信息面板上：吃掉，也不参与图像拖动与双击判定
-        if self.sheet_pressed() {
+        // 按在详细信息面板、操作一览上：吃掉，也不参与图像拖动与双击判定
+        if self.sheet_pressed() || self.help_pressed() {
             return;
         }
         // 画面上的编辑交互（裁剪框）
@@ -343,6 +343,7 @@ impl App {
             || self.popup_wheel(steps)
             || self.tool_wheel(steps)
             || self.sheet_wheel(steps)
+            || self.help_wheel(steps)
         {
             return;
         }

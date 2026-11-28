@@ -196,6 +196,8 @@ impl Default for ExportPrefs {
 pub struct State {
     /// 常驻信息条开着。
     pub info: bool,
+    /// 第一次启动时的操作一览已经弹出过了：只弹一次，以后要看自己按键（见 [`crate::guide`]）。
+    pub welcomed: bool,
     /// 翻页的顺序：按什么排、倒不倒序。
     pub sort: Order,
     pub convert: ConvertPrefs,
@@ -217,6 +219,9 @@ impl State {
         let mut state = State::default();
         if let Some(Value::Bool(b)) = get(doc.root(), "info") {
             state.info = b;
+        }
+        if let Some(Value::Bool(b)) = get(doc.root(), "welcomed") {
+            state.welcomed = b;
         }
         if let Some(Value::Str(text)) = get(doc.root(), "sort") {
             if let Some(key) = SortKey::parse(&text) {
@@ -276,6 +281,7 @@ impl State {
     pub fn render(&self) -> String {
         let mut out = String::from("# pikna 自己记的状态，不用手改；要改设置请编辑 config.toml\n");
         put(&mut out, "info", Value::Bool(self.info));
+        put(&mut out, "welcomed", Value::Bool(self.welcomed));
         put(
             &mut out,
             "sort",
@@ -332,6 +338,7 @@ mod tests {
     fn a_full_state_survives_a_round_trip() {
         let state = State {
             info: true,
+            welcomed: true,
             sort: Order {
                 key: SortKey::Modified,
                 reverse: true,
@@ -555,6 +562,25 @@ mod tests {
         assert!(state.sort.reverse, "好的那一项照常采用");
         let state = State::parse("sort = 3\nsort_reverse = \"yes\"\n");
         assert_eq!(state.sort, Order::default());
+    }
+
+    #[test]
+    fn the_first_run_guide_is_remembered_once_it_has_been_shown() {
+        assert!(!State::default().welcomed, "没有状态文件就是第一次启动");
+        // 老版本写下的状态里没有这一项：当作还没看过，弹一次
+        assert!(!State::parse("info = true\n").welcomed);
+        assert!(State::parse("welcomed = true\n").welcomed);
+        assert!(!State::parse("welcomed = false\n").welcomed);
+        assert!(
+            !State::parse("welcomed = \"yes\"\n").welcomed,
+            "类型不对当没写"
+        );
+        // 写出去再读回来还是看过了
+        let seen = State {
+            welcomed: true,
+            ..State::default()
+        };
+        assert!(State::parse(&seen.render()).welcomed);
     }
 
     #[test]
