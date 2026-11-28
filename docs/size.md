@@ -14,13 +14,13 @@ Pikna 想小，但**功能优先**：设计师与图形工作者要用的格式�
 
 | 平台 | 文件 | 大小 | 预算 |
 | --- | --- | --- | --- |
-| Windows x86_64 | `pikna.exe` | 10.77 MiB | 11 MiB |
+| Windows x86_64 | `pikna.exe` | 10.77 MiB | 12 MiB |
 | Windows 终端入口 | `pikna.com` | 322 KiB | 400 KB |
-| Linux x86_64 | `pikna` | 约 13.03 MiB（本机量的，已略超预算） | 13 MiB |
-| Linux ARM64 | `pikna` | 10.76 MiB | 13 MiB |
+| Linux x86_64 | `pikna` | 约 13.03 MiB（本机量的） | 14 MiB |
+| Linux ARM64 | `pikna` | 10.76 MiB | 14 MiB |
 | macOS（Apple 芯片） | `pikna` | 8.36 MiB | 9 MiB |
 
-Windows、Linux ARM64、macOS 的数字是 CI 的体积门量到的。Linux x86_64 的数字是在 WSL 里本机构建量的（按体积门的办法重映射了源码路径，13,659,680 字节），而它那一路 CI 还没有成功跑过，所以带着“约”字。Linux 的预算（13 MiB）是照 x86_64 定的，这一个现在超出了约 28 KB：那一路 CI 一恢复，体积门会先拦下它，到时按“抬预算要写明量到的成本”的规矩抬一档。ARM64 的成品小两 MiB 多，余地有 2.2 MiB。Windows 只剩 0.23 MiB，macOS 剩 0.64 MiB，再加功能多半要先抬预算。
+Windows、Linux ARM64、macOS 的数字是 CI 的体积门量到的。Linux x86_64 的数字是在 WSL 里本机构建量的（按体积门的办法重映射了源码路径，13,659,680 字节），而它那一路 CI 还没有成功跑过，所以带着“约”字。Linux 的预算（14 MiB）是照 x86_64 定的：它先是超出了旧预算（13 MiB）约 28 KB，所以抬了一档，现在余地约 1 MiB；ARM64 的成品小两 MiB 多，余地有 3.2 MiB。Windows 余地 1.2 MiB，macOS 余地 0.64 MiB（它的预算没动）。
 
 “预算”是[体积门](#体积门)的上限，不是目标。成品都是一个文件：不需要安装程序，不需要运行库，也不带数据文件（界面文字用系统字体）。Windows 上另有一个只做终端入口的小程序 `pikna.com`，原因见[已知的限制](limitations.md#终端与脚本windows)。
 
@@ -112,8 +112,8 @@ CI 每次推送都在三个平台上构建发布版并量一遍，超出预算�
 
 | 平台 | 预算 |
 | --- | --- |
-| Windows | 11 MiB |
-| Linux | 13 MiB |
+| Windows | 12 MiB |
+| Linux | 14 MiB |
 | macOS | 9 MiB |
 | `pikna.com` | 400 KB |
 
@@ -123,6 +123,7 @@ CI 每次推送都在三个平台上构建发布版并量一遍，超出预算�
 - → 10、12 MiB：PDF 与 AI（Windows 上 5.85 → 9.29 MiB，多 3.45 MiB）。
 - → 11、13 MiB：OpenEXR（Windows 上 9.44 → 9.90 MiB，多 0.46 MiB；原来的预算只剩 0.10 MiB）。
 - macOS 单独定为 9 MiB：CI 第一次量它时是 7.68 MiB，和另两个平台一样留了约 1.3 MiB 的余地。
+- → 12、14 MiB：设置面板、编辑视图、文字识别、一键默认与贴图一起（Windows 上 10.52 → 10.77 MiB，多 0.25 MiB，只剩 0.23 MiB；Linux x86_64 本机量 12.79 → 13.03 MiB，超了旧预算 28 KB）。接下来的逐字选字与贴图补全还要用空间，门已经红了或几乎红了，只会挡路。
 
 ## 为什么各平台不一样大
 

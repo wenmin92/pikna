@@ -71,7 +71,7 @@ cargo test --locked --workspace
 
 成品是一个可执行文件，体积是软目标：功能优先，但每一次增长都应该是有意识的决定。
 
-- CI 里有体积门：Windows 11 MiB、Linux 13 MiB、macOS 9 MiB，超出就失败。预算写在 [`tools/size-gate.ps1`](tools/size-gate.ps1)。
+- CI 里有体积门：Windows 12 MiB、Linux 14 MiB、macOS 9 MiB，超出就失败。预算写在 [`tools/size-gate.ps1`](tools/size-gate.ps1)。
 - 重量级的解码器各是一个可选的 Cargo 特性，[`tools/size-matrix.ps1`](tools/size-matrix.ps1) 能量出每个格式多花多少。
 - 需要抬高预算时，在同一个提交里改数字，并在提交信息里写明量到的代价与换来了什么。
 

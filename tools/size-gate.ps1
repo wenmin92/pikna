@@ -34,17 +34,20 @@ Set-Location $root
 # 10.76 MiB on the arm64 Linux runner) is the smallest: HEIF/AVIF go through the system's ImageIO and there is no
 # window-system pair to carry, so it has its own, lower, number and does not hide growth behind Linux's headroom.
 # The Linux budget was set for x86_64, which measured 12.70 MiB on CI before the hosted runner's quota ran out and
-# 13.03 MiB in a local WSL build (with the remap) after OCR, the edit view, the one-click default and pin: 28 KB over.
-# It is not raised yet because that job is parked; raise it, and say why, when the job comes back.
+# 13.03 MiB in a local WSL build (with the remap) after OCR, the edit view, the one-click default and pin; the arm64
+# runner measures 10.76 MiB, so it is the x86_64 number that decides this budget.
 #
 # History (each raise is a decision, with the measured cost in the commit message):
 #   4 MiB (the original hard goal) -> 6 / 8 MiB (SVG) -> 10 / 12 MiB (PDF/AI: Windows 5.85 -> 9.29 MiB, +3.45 MiB)
 #   -> 11 / 13 MiB (OpenEXR: Windows 9.44 -> 9.90 MiB, +0.46 MiB; the old budget had 0.10 MiB left, and the next
 #   formats (BC6H, EPS previews, project-file previews) need room).
 #   macOS got its own 9 MiB when CI first measured it (7.68 MiB, 1.32 MiB of headroom, like the other two).
-$windowsBudget = 11MB
+#   -> 12 / 14 MiB (the settings panel, edit view, OCR, one-click default and pin together: Windows 10.52 -> 10.77 MiB,
+#   +0.25 MiB, 0.23 MiB left; Linux x86_64 12.79 -> 13.03 MiB, 28 KB over; character-level OCR selection and the next
+#   pin features need room, and a gate that is already red or nearly so only gets in their way).
+$windowsBudget = 12MB
 $macBudget = 9MB
-$otherBudget = 13MB
+$otherBudget = 14MB
 
 # Windows ships a second, tiny file next to pikna.exe: pikna.com, the console entry point (crates/pikna-com).
 # pikna.exe is a GUI program, so a terminal neither waits for it nor hands back its exit code; the launcher
