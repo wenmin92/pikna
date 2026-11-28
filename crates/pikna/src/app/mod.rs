@@ -114,6 +114,8 @@ const DONE_FLASH: Duration = Duration::from_millis(1600);
 const FAILED_FLASH: Duration = Duration::from_millis(7000);
 /// 需要读一段话的提示（配置文件的问题、打开了哪个文件）停留多久。
 const PROBLEM_FLASH: Duration = Duration::from_secs(9);
+/// 登记默认看图软件之后，系统设置页盖在窗口前面：用户在那边点完回来，该怎么点还得看得到。
+const LAST_STEP_FLASH: Duration = Duration::from_secs(40);
 /// 界面正文字号（100% 缩放下的像素数）。
 const BASE_EM: f64 = 14.0;
 

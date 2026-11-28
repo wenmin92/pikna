@@ -21,7 +21,7 @@ mod windows;
 mod xdg;
 
 #[cfg(windows)]
-pub use windows::{open_settings, register, unregister};
+pub use windows::{last_step_hint, open_settings, register, unregister};
 #[cfg(all(unix, not(target_os = "macos")))]
 pub use xdg::{register, unregister};
 
@@ -75,8 +75,8 @@ const RAW_MIMES: &[&str] = &[
 /// （GIMP 的 XCF 与 Aseprite 的文件没有预览图，是自己把图层叠出来的；Blender 的场景只能显示文件头里存的缩略图），当预览用，
 /// 不该因为用户登记了默认看图软件就把它们的默认程序顶掉；Windows 的动画光标（ANI）是装进系统当鼠标指针的，
 /// 看一眼可以，也不该被抢走默认程序；CCZ 是游戏引擎给各种资源套的压缩，不都是图片；`.basis` 同时是量子化学基组文件的扩展名。
-/// 这条只管 Linux / BSD（那里登记就是改默认程序表）；Windows 上默认程序本来就得用户自己在设置页里点选。
-#[cfg_attr(windows, allow(dead_code))]
+/// 两个系统都照这张表办：Linux / BSD 不把它们排进默认程序表，Windows 不把它们写进 `Capabilities`
+/// （设置“默认应用”里 pikna 名下的类型少了这些，要逐个去点的也就少了）；“打开方式”里它们照常都有。
 pub const OPEN_WITH_ONLY: &[&str] = &[
     "ani",
     "pdf",
@@ -657,6 +657,13 @@ pub fn unregister() -> Result<String, String> {
 #[cfg(not(windows))]
 pub fn open_settings() -> Result<(), String> {
     Ok(())
+}
+
+/// 登记完、设置页打开之后，信息条上该说的那一句：最后一步怎么点。
+/// 只有 Windows 有这一步，其他系统登记就是设好了，返回 `None`。
+#[cfg(not(windows))]
+pub fn last_step_hint() -> Option<String> {
+    None
 }
 
 #[cfg(not(any(windows, all(unix, not(target_os = "macos")))))]

@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use super::{App, DONE_FLASH, FAILED_FLASH, PROBLEM_FLASH};
+use super::{App, DONE_FLASH, FAILED_FLASH, LAST_STEP_FLASH, PROBLEM_FLASH};
 use crate::config::setting::Op;
 use crate::config::{self, DEFAULT_BACKGROUND, DEFAULT_BORDER};
 use crate::external;
@@ -135,7 +135,11 @@ impl App {
                 // 说明的第一行是一句话的结果，其余是给命令行看的细节
                 let summary = report.lines().next().unwrap_or_default();
                 match platform::assoc::open_settings() {
-                    Ok(()) => self.flash(summary.into(), Tone::Normal, Some(PROBLEM_FLASH)),
+                    // 设置页盖在窗口前面，回来时还得看得到该怎么点：有最后一步的系统直接说怎么点，留得久一些
+                    Ok(()) => match platform::assoc::last_step_hint() {
+                        Some(hint) => self.flash(hint, Tone::Normal, Some(LAST_STEP_FLASH)),
+                        None => self.flash(summary.into(), Tone::Normal, Some(PROBLEM_FLASH)),
+                    },
                     Err(why) => {
                         let text = format!("{summary}{why}");
                         self.flash(text, Tone::Error, Some(FAILED_FLASH));

@@ -255,14 +255,30 @@ fn tips_group(keymap: &Keymap) -> Group {
         Some(key) => format!("按 {key} 打开设置，在“快捷键”页里改（鼠标的写法也在那里）"),
         None => "右键菜单里的“设置…”，在“快捷键”页里改（鼠标的写法也在那里）".to_string(),
     };
+    let mut rows = vec![
+        row("再看这一页", again),
+        row("关闭", "Esc".to_string()),
+        row("改键位", settings),
+    ];
+    // 设为默认看图软件：macOS 没有这一项，别的系统各有各的说法
+    if let Some(how) = default_viewer_tip() {
+        rows.push(row("默认看图软件", how.to_string()));
+    }
     Group {
         title: "提示",
         plot: None,
-        rows: vec![
-            row("再看这一页", again),
-            row("关闭", "Esc".to_string()),
-            row("改键位", settings),
-        ],
+        rows,
+    }
+}
+
+/// 怎么把 pikna 设成默认看图软件；这个系统没有这一项（macOS）就是 `None`。
+fn default_viewer_tip() -> Option<&'static str> {
+    if cfg!(windows) {
+        Some("右键菜单里的“设为默认看图软件…”：登记后打开系统的设置页，最后一步在那里点选")
+    } else if cfg!(all(unix, not(target_os = "macos"))) {
+        Some("右键菜单里的“设为默认看图软件”，点一下就设好")
+    } else {
+        None
     }
 }
 
