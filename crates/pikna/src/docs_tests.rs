@@ -12,7 +12,7 @@
 //! 更新：`PIKNA_UPDATE_DOCS=1 cargo test docs_tests`（PowerShell 里先 `$env:PIKNA_UPDATE_DOCS = 1`），
 //! 之后把文档的改动一并提交。
 //!
-//! 生成的内容以 Windows 版为准（默认键位里的 `Mod` 是 Ctrl，单按 Alt 弹菜单只有非 macOS 才有），
+//! 生成的内容以 Windows 版为准（默认键位里的 `Mod` 是 Ctrl），
 //! 所以只在 Windows 上比对；别的系统有差别的地方写在文档的正文里。
 //! 另外一条检查在所有系统上都做：程序能打开的每一种扩展名，文档的“支持的格式”一节都得提到。
 

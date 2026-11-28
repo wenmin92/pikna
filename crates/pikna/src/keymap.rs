@@ -677,9 +677,9 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("Mod+,", "settings"),
     ("Menu", "menu"),
     ("Shift+F10", "menu"),
-    // 单按一下 Alt 弹出菜单（Windows、Linux 程序的习惯；macOS 的 Option 另有用途，不绑）
-    #[cfg(not(target_os = "macos"))]
-    ("Alt", "menu"),
+    // 单按一下 Alt 默认不绑菜单：别的程序的全局快捷键常带 Alt（截图软件的 Alt+A 之类），
+    // 系统把字母键直接交给了那个程序，这里只看到孤零零的 Alt 按下又松开，认不出那是组合键；
+    // 误判成单按，弹出的菜单还会抢走那个程序刚拿到的焦点。想要的话在配置里写 "Alt" = "menu"。
     ("mouse:left-double", "escape"),
     ("mouse:right", "menu"),
     ("mouse:middle", "fit"),

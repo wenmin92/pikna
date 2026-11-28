@@ -377,7 +377,9 @@ impl App {
 
     /// 键盘事件。按下的键交给 [`App::on_key`]；Alt 例外：它自己按下时什么也不做，
     /// 要等松开时看——从按下到松开之间没有碰过别的键、鼠标键与滚轮，才算“单按一下 Alt”，
-    /// 这时触发 `Alt` 这个触发（默认弹出菜单），和 Windows 程序里“按一下 Alt 进菜单”一样。
+    /// 这时触发 `Alt` 这个触发（默认没绑，写 `"Alt" = "menu"` 就和 Windows 程序里“按一下 Alt 进菜单”一样）。
+    /// 默认不绑是因为这个判定骗得过：别的程序的全局快捷键（Alt+A 之类）吞掉了字母键，
+    /// 这里只会看到 Alt 按下又松开，分不出那是组合键。
     /// 窗口系统补发的（切换焦点时为按着的键合成的）按下与松开不算，
     /// 否则 Alt+Tab 切回来、松开 Alt 就会弹出菜单；别的键同理（见 [`KeysDown`]）。
     pub(super) fn on_key_event(&mut self, el: &ActiveEventLoop, event: &KeyEvent, synthetic: bool) {

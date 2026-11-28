@@ -58,10 +58,10 @@ use windows_sys::Win32::{
         Input::KeyboardAndMouse::GetDoubleClickTime,
         Shell::ShellExecuteW,
         WindowsAndMessaging::{
-            AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, MessageBoxW, PostMessageW,
-            SetForegroundWindow, TrackPopupMenuEx, HMENU, MB_ICONERROR, MB_OK, MF_CHECKED,
-            MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, SW_SHOWNORMAL, TPM_RETURNCMD,
-            TPM_RIGHTBUTTON, WM_NULL,
+            AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, GetForegroundWindow,
+            MessageBoxW, PostMessageW, SetForegroundWindow, TrackPopupMenuEx, HMENU, MB_ICONERROR,
+            MB_OK, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, SW_SHOWNORMAL,
+            TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_NULL,
         },
     },
 };
@@ -529,11 +529,17 @@ unsafe fn append_entries(menu: HMENU, entries: &[MenuEntry]) {
 }
 
 /// 在屏幕坐标 `at` 处弹出原生右键菜单，返回选中项的 `id`；点到菜单外面返回 `None`。
+///
+/// 本窗口不在前台时不弹（返回 `None`）：弹菜单要先 `SetForegroundWindow`，窗口不在前台时这一下
+/// 会从别的程序手里抢焦点——比如刚被某个全局快捷键叫出来的截图画面。
 #[cfg(windows)]
 pub fn popup_menu(window: &Window, at: (i32, i32), entries: &[MenuEntry]) -> Option<u32> {
     let owner = hwnd_of(window)?;
     // SAFETY: 菜单句柄由本函数创建并在返回前销毁；传给 API 的字符串缓冲区在调用期间有效。
     unsafe {
+        if GetForegroundWindow() != owner {
+            return None;
+        }
         let menu = CreatePopupMenu();
         if menu.is_null() {
             return None;

@@ -138,22 +138,22 @@ fn pressing_alt_itself_never_fires_anything_by_key_press() {
     assert_ne!(pressed, Trigger::bare_alt());
 }
 
-#[cfg(not(target_os = "macos"))]
 #[test]
-fn a_bare_alt_pops_up_the_menu_by_default_except_on_macos() {
-    let keymap = Keymap::defaults();
-    assert_eq!(keymap.get(&Trigger::bare_alt()), Some(Action::ShowMenu));
-    // 想取消的话和别的绑定一样，命令写成空串
-    let mut problems = Vec::new();
-    let keymap = Keymap::configured(&[binding("Alt", "", 1)], &[], &mut problems);
-    assert!(problems.is_empty(), "{problems:?}");
-    assert_eq!(keymap.get(&Trigger::bare_alt()), None);
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn macos_leaves_the_option_key_alone() {
+fn a_bare_alt_is_left_alone_by_default_on_every_system_but_can_be_bound() {
+    // 别的程序的全局快捷键（Alt+A 之类）会让这里只看到 Alt 按下又松开：默认不能拿它弹菜单
     assert_eq!(Keymap::defaults().get(&Trigger::bare_alt()), None);
+    // 想要的话和别的绑定一样，写进配置
+    let mut problems = Vec::new();
+    let keymap = Keymap::configured(&[binding("Alt", "menu", 1)], &[], &mut problems);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(keymap.get(&Trigger::bare_alt()), Some(Action::ShowMenu));
+    // 绑过又想取消，命令写成空串
+    let keymap = Keymap::configured(
+        &[binding("Alt", "menu", 1), binding("Alt", "", 2)],
+        &[],
+        &mut problems,
+    );
+    assert_eq!(keymap.get(&Trigger::bare_alt()), None);
 }
 
 #[test]
