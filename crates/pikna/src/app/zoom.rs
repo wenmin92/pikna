@@ -51,8 +51,10 @@ impl App {
         else {
             return;
         };
-        let z = target.clamp(view::MIN_ZOOM, view::MAX_ZOOM);
+        let z = view::snap_to_actual(target.clamp(view::MIN_ZOOM, view::MAX_ZOOM));
         if (z - self.view.zoom).abs() < 1e-9 {
+            // 没有要动的：顺手把差了一丁点的 100% 修成正好的（不影响画面），免得误差一直带着走
+            self.view.zoom = view::snap_to_actual(self.view.zoom);
             return;
         }
         let size = win.inner_size();

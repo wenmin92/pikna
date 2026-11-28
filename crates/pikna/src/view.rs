@@ -37,9 +37,27 @@ pub fn initial_zoom(img: (f64, f64), area: (f64, f64)) -> f64 {
     }
 }
 
+/// 与 100% 相差不到这么多的缩放就当作正好 100%：连续乘上、除以 1.1 之后回到 100% 附近，
+/// 浮点误差会让结果落在 1.0000000000000002 或 0.9999999999999998 这样的值上。
+const ACTUAL_SIZE_EPS: f64 = 1e-9;
+
+/// 把几乎等于 100% 的缩放换成正好的 100%。
+pub fn snap_to_actual(zoom: f64) -> f64 {
+    if (zoom - 1.0).abs() < ACTUAL_SIZE_EPS {
+        1.0
+    } else {
+        zoom
+    }
+}
+
 /// 滚轮缩放：每格 ±10%（乘性）。穿过 100% 时吸附到 100%。
+///
+/// 起点与终点都先过一遍 [`snap_to_actual`]：否则放大几格再缩回来，缩放会停在比 100% 大一点点的值上，
+/// 下一格“穿过 100%”吸附出来的 1.0 与它相差不到 `zoom_to` 的判断阈值，被当成没有变化，
+/// 之后每一格都是这样，缩小不动了（放大同理，卡在比 100% 小一点点的值上）。
 pub fn step_zoom(zoom: f64, steps: f64) -> f64 {
-    let z = (zoom * 1.1_f64.powf(steps)).clamp(MIN_ZOOM, MAX_ZOOM);
+    let zoom = snap_to_actual(zoom);
+    let z = snap_to_actual((zoom * 1.1_f64.powf(steps)).clamp(MIN_ZOOM, MAX_ZOOM));
     if (zoom - 1.0) * (z - 1.0) < 0.0 {
         1.0
     } else {
@@ -174,6 +192,101 @@ mod tests {
     fn step_zoom_is_clamped() {
         assert_eq!(step_zoom(MAX_ZOOM, 5.0), MAX_ZOOM);
         assert_eq!(step_zoom(MIN_ZOOM, -5.0), MIN_ZOOM);
+    }
+
+    /// 与 `App::zoom_to` 一样：目标与当前相差不到 1e-9 就算没有变化。
+    fn moves(from: f64, to: f64) -> bool {
+        (to - from).abs() >= 1e-9
+    }
+
+    #[test]
+    fn step_zoom_leaves_a_zoom_a_hair_off_100_percent() {
+        // 放大几格再缩回来，浮点误差留下的就是这样的值（见下面的往返测试）
+        for off in [2.2e-16, 6.7e-16, 1.6e-15, 1e-12] {
+            let above = 1.0 + off;
+            assert!(moves(above, step_zoom(above, -1.0)), "{above:?} 缩不动了");
+            assert!((step_zoom(above, -1.0) - 1.0 / 1.1).abs() < 1e-12);
+            assert!(moves(above, step_zoom(above, 1.0)));
+            let below = 1.0 - off;
+            assert!(moves(below, step_zoom(below, 1.0)), "{below:?} 放不动了");
+            assert!((step_zoom(below, 1.0) - 1.1).abs() < 1e-12);
+            assert!(moves(below, step_zoom(below, -1.0)));
+        }
+    }
+
+    #[test]
+    fn zooming_in_and_back_out_never_gets_stuck_at_100_percent() {
+        // 先放大 n 格再缩小 n 格，回到 100% 附近之后每一格都得真的动
+        // （1.1 的 35 次方约 28，还没碰到 32 倍的上限；碰到上限后放不动是应该的）
+        for n in 1..=35 {
+            let mut zoom = 1.0;
+            for _ in 0..n {
+                let next = step_zoom(zoom, 1.0);
+                assert!(moves(zoom, next), "放大 {n} 格：{zoom:?} 放不动了");
+                zoom = next;
+            }
+            for _ in 0..n {
+                let next = step_zoom(zoom, -1.0);
+                assert!(moves(zoom, next), "缩小 {n} 格：{zoom:?} 缩不动了");
+                zoom = next;
+            }
+            // 回到了 100%（正好，或差一丁点）；再缩小一格、再放大一格都要动
+            assert!((zoom - 1.0).abs() < 1e-9, "n = {n}: {zoom:?}");
+            let smaller = step_zoom(zoom, -1.0);
+            assert!(moves(zoom, smaller), "n = {n}: 在 {zoom:?} 缩小不动");
+            assert!(smaller < 1.0);
+            let bigger = step_zoom(zoom, 1.0);
+            assert!(moves(zoom, bigger), "n = {n}: 在 {zoom:?} 放大不动");
+            assert!(bigger > 1.0);
+        }
+    }
+
+    #[test]
+    fn zooming_out_from_a_fitted_view_through_100_percent_and_back_keeps_moving() {
+        // 从“适应窗口”的各种缩放起步，放大穿过 100%，再一路缩回去
+        for start in [0.02, 0.1, 0.2, 0.26, 0.5, 0.9] {
+            let mut zoom = start;
+            for _ in 0..40 {
+                let next = step_zoom(zoom, 1.0);
+                assert!(next >= zoom);
+                zoom = next;
+            }
+            let mut steps = 0;
+            while zoom > start * 1.0001 && steps < 200 {
+                let next = step_zoom(zoom, -1.0);
+                assert!(moves(zoom, next), "起点 {start}：在 {zoom:?} 缩不动了");
+                zoom = next;
+                steps += 1;
+            }
+            assert!(steps < 200, "起点 {start}：一直缩不回去");
+        }
+    }
+
+    #[test]
+    fn small_wheel_steps_cross_100_percent_without_sticking() {
+        // 触摸板的小幅滚动：每次零点几格
+        let mut zoom = 0.7;
+        for _ in 0..200 {
+            let next = step_zoom(zoom, 0.13);
+            assert!(next >= zoom);
+            zoom = next;
+        }
+        let mut guard = 0;
+        while zoom > 0.7001 && guard < 500 {
+            let next = step_zoom(zoom, -0.13);
+            assert!(moves(zoom, next), "在 {zoom:?} 缩不动了");
+            zoom = next;
+            guard += 1;
+        }
+        assert!(guard < 500);
+    }
+
+    #[test]
+    fn snap_to_actual_only_touches_values_within_the_epsilon() {
+        assert_eq!(snap_to_actual(1.0000000000000007), 1.0);
+        assert_eq!(snap_to_actual(0.9999999999999996), 1.0);
+        assert_eq!(snap_to_actual(1.0000001), 1.0000001);
+        assert_eq!(snap_to_actual(0.5), 0.5);
     }
 
     #[test]
