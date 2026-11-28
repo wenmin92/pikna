@@ -27,7 +27,7 @@ Pikna 还没有发布正式版本，所以暂时没有安装包。现在有两�
 说明：
 
 - 下载产物要登录 GitHub，并且对仓库有读取权限（仓库目前是私有的）。产物有保存期限（默认 90 天），过期了要重新跑一次 CI。
-- **Linux 64 位（x86_64）** 的产物在另一个工作流里：打开 [“CI (Linux x86_64)”](https://github.com/wenmin92/pikna/actions/workflows/ci-linux-x86_64.yml)，点进最近一次成功的运行，下载 `pikna-linux-x86_64`（里面也是 `pikna`、`LICENSE`、`THIRD-PARTY-NOTICES.txt`）。它不是每次推送都跑：GitHub 托管的 runner 计入免费额度，所以每天凌晨构建一次，想要最新的，在那个页面点 “Run workflow” 现跑一次（十来分钟）。
+- **Linux 64 位（x86_64）** 的产物在另一个工作流里：打开 [“CI (Linux x86_64)”](https://github.com/wenmin92/pikna/actions/workflows/ci-linux-x86_64.yml)，点进最近一次成功的运行，下载 `pikna-linux-x86_64`（里面也是 `pikna`、`LICENSE`、`THIRD-PARTY-NOTICES.txt`）。它不是每次推送都跑：GitHub 托管的 runner 计入免费额度，所以每天凌晨构建一次，想要最新的，在那个页面点 “Run workflow” 现跑一次（十来分钟）。这条工作流还没有成功跑完过一次（GitHub 托管 runner 的额度暂时用完了，job 起不来）；在那之前，Linux x86_64 请[自己编译](#自己编译)。
 - macOS 暂时没有现成的产物，请[自己编译](#自己编译)。
 - 成品没有代码签名。Windows 上第一次运行时，SmartScreen 可能提示“Windows 已保护你的电脑”，点“更多信息”，再点“仍要运行”。
 
