@@ -30,6 +30,7 @@ mod meta;
 mod ocr;
 mod origin;
 mod picture;
+mod pin;
 mod platform;
 mod rename;
 mod sheet;
@@ -77,6 +78,10 @@ fn main() -> ExitCode {
         .collect();
     // 被主进程拉起来替它渲染 SVG 之类有风险的文件：做完就退出，不碰配置、不开窗口
     if let Some(code) = codec::serve_isolated(&args) {
+        std::process::exit(code);
+    }
+    // 被拉起来贴图：窗口开着就一直在，最后一张关掉才退出
+    if let Some(code) = pin::serve(&args) {
         std::process::exit(code);
     }
     // `pikna convert …` 之类的命令行用法：做完事就退出，不开窗口

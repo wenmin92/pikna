@@ -21,7 +21,7 @@ use super::{
     parse_color, write_atomically, Config, ToolSpec, BORDER_WIDTH, CACHE_MB, DEFAULT_BACKGROUND,
     DEFAULT_BORDER, DEFAULT_BORDER_WIDTH, DEFAULT_CACHE_MB, DEFAULT_FONT_SIZE, DEFAULT_ON_TOP,
     DEFAULT_PRELOAD, DEFAULT_SLIDESHOW_INTERVAL, DEFAULT_SLIDESHOW_LOOP, DEFAULT_WRAP,
-    DEFAULT_ZOOM_STEP, FONT_SIZE, MAX_TOOLS, SLIDESHOW_SECS, ZOOM_STEP,
+    DEFAULT_ZOOM_STEP, FONT_SIZE, MAX_TOOLS, PIN_OPACITY, SLIDESHOW_SECS, ZOOM_STEP,
 };
 use crate::keymap::{self, Keymap};
 use crate::ocr::{langs, Engine};
@@ -58,11 +58,14 @@ pub enum Setting {
     OcrEngine,
     OcrLanguages,
     OcrTesseract,
+    PinOpacity,
+    PinBorder,
+    PinOnTop,
     DefaultFormats,
 }
 
 impl Setting {
-    pub const ALL: [Setting; 16] = [
+    pub const ALL: [Setting; 19] = [
         Setting::SingleInstance,
         Setting::OnTop,
         Setting::FontSize,
@@ -78,6 +81,9 @@ impl Setting {
         Setting::OcrEngine,
         Setting::OcrLanguages,
         Setting::OcrTesseract,
+        Setting::PinOpacity,
+        Setting::PinBorder,
+        Setting::PinOnTop,
         Setting::DefaultFormats,
     ];
 
@@ -99,6 +105,9 @@ impl Setting {
             Setting::OcrEngine => "ocr.engine",
             Setting::OcrLanguages => "ocr.languages",
             Setting::OcrTesseract => "ocr.tesseract",
+            Setting::PinOpacity => "pin.opacity",
+            Setting::PinBorder => "pin.border",
+            Setting::PinOnTop => "pin.on_top",
             Setting::DefaultFormats => "default_app.formats",
         }
     }
@@ -113,6 +122,7 @@ impl Setting {
             Setting::Wrap | Setting::Preload | Setting::CacheSize => "浏览与缓存",
             Setting::SlideshowInterval | Setting::SlideshowLoop => "幻灯片",
             Setting::OcrEngine | Setting::OcrLanguages | Setting::OcrTesseract => "文字识别",
+            Setting::PinOpacity | Setting::PinBorder | Setting::PinOnTop => "贴图",
             Setting::DefaultFormats => "默认程序",
         }
     }
@@ -135,6 +145,9 @@ impl Setting {
             Setting::OcrEngine => "识别引擎",
             Setting::OcrLanguages => "识别语言",
             Setting::OcrTesseract => "tesseract 的位置",
+            Setting::PinOpacity => "贴图的不透明度（%）",
+            Setting::PinBorder => "贴图画边框",
+            Setting::PinOnTop => "贴图总在最前",
             Setting::DefaultFormats => "要设成默认的格式",
         }
     }
@@ -159,6 +172,15 @@ impl Setting {
             Setting::OcrTesseract => {
                 "tesseract 程序的位置（不写就自己找：先看 PATH，再看常见的安装位置）"
             }
+            Setting::PinOpacity => {
+                "贴图刚贴出来的不透明度，100 是完全不透明（10～100，贴出来后按住 Ctrl 滚滚轮可再调）"
+            }
+            Setting::PinBorder => {
+                "贴图的最外一圈画一道细边框，图和背景颜色相近时靠它找得到边（true 或 false）"
+            }
+            Setting::PinOnTop => {
+                "贴图总在别的窗口前面；贴出来之后按 T 可以单张切换（true 或 false）"
+            }
             Setting::DefaultFormats => {
                 "set-default 与“默认程序”页要设成默认的格式（仅 Windows；组合名、格式名或扩展名，-gif 是去掉）"
             }
@@ -171,16 +193,20 @@ impl Setting {
             | Setting::OnTop
             | Setting::Wrap
             | Setting::Preload
-            | Setting::SlideshowLoop => Kind::Bool,
+            | Setting::SlideshowLoop
+            | Setting::PinBorder
+            | Setting::PinOnTop => Kind::Bool,
             Setting::Background | Setting::Border => Kind::Color,
             Setting::SlideshowInterval => Kind::Seconds,
             Setting::OcrEngine
             | Setting::OcrLanguages
             | Setting::OcrTesseract
             | Setting::DefaultFormats => Kind::Text,
-            Setting::FontSize | Setting::BorderWidth | Setting::ZoomStep | Setting::CacheSize => {
-                Kind::Whole
-            }
+            Setting::FontSize
+            | Setting::BorderWidth
+            | Setting::ZoomStep
+            | Setting::CacheSize
+            | Setting::PinOpacity => Kind::Whole,
         }
     }
 
@@ -191,6 +217,7 @@ impl Setting {
             Setting::BorderWidth => Some(BORDER_WIDTH),
             Setting::ZoomStep => Some(ZOOM_STEP),
             Setting::CacheSize => Some(CACHE_MB),
+            Setting::PinOpacity => Some(PIN_OPACITY),
             Setting::SingleInstance
             | Setting::OnTop
             | Setting::Background
@@ -202,6 +229,8 @@ impl Setting {
             | Setting::OcrEngine
             | Setting::OcrLanguages
             | Setting::OcrTesseract
+            | Setting::PinBorder
+            | Setting::PinOnTop
             | Setting::DefaultFormats => None,
         }
     }
@@ -216,6 +245,7 @@ impl Setting {
     /// 开关是 `Bool`，颜色是 `Str("#rrggbb")`，秒数是 `Float`，整数是 `Int`。
     pub fn current(self, cfg: &Config) -> Value {
         let whole = |n: Option<u32>, default: u32| Value::Int(i64::from(n.unwrap_or(default)));
+        let pin = cfg.pin_options();
         match self {
             Setting::SingleInstance => Value::Bool(cfg.single_instance),
             Setting::OnTop => Value::Bool(cfg.on_top.unwrap_or(DEFAULT_ON_TOP)),
@@ -243,6 +273,9 @@ impl Setting {
                     .map(|path| path.display().to_string())
                     .unwrap_or_default(),
             ),
+            Setting::PinOpacity => Value::Int(i64::from(pin.opacity)),
+            Setting::PinBorder => Value::Bool(pin.border),
+            Setting::PinOnTop => Value::Bool(pin.on_top),
             Setting::DefaultFormats => Value::Str(
                 cfg.default_formats
                     .clone()
@@ -329,7 +362,10 @@ impl Setting {
                 | Setting::Preload
                 | Setting::CacheSize
                 | Setting::SlideshowInterval
-                | Setting::SlideshowLoop => Err(format!("“{}”不是文字设置", self.name())),
+                | Setting::SlideshowLoop
+                | Setting::PinOpacity
+                | Setting::PinBorder
+                | Setting::PinOnTop => Err(format!("“{}”不是文字设置", self.name())),
             },
         }
     }

@@ -11,6 +11,8 @@ pub mod com;
 mod dialogs;
 #[cfg(windows)]
 mod folder;
+pub mod opacity;
+pub mod popup;
 // macOS：访达交来的文件（见该模块）
 #[cfg(target_os = "macos")]
 pub mod openfiles;

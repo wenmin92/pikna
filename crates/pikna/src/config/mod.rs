@@ -24,6 +24,7 @@ pub use state::{ColorPrefs, ConvertPrefs, ExportPrefs, JpegPrefs, State};
 
 use self::toml::{Entry, Value};
 use crate::ocr::{self, langs, Engine};
+use crate::pin;
 use crate::platform::assoc::choice;
 
 /// 外部工具最多几个（和 Vieas 一样是 8 个槽）。
@@ -83,6 +84,11 @@ pub struct Config {
     pub ocr_engine: Option<Engine>,
     pub ocr_languages: Option<Vec<String>>,
     pub ocr_tesseract: Option<PathBuf>,
+    /// `[pin]`：贴图刚贴出来时的不透明度（百分数）、画不画边框、是不是总在最前；
+    /// 没写就是完全不透明、画边框、总在最前。
+    pub pin_opacity: Option<u32>,
+    pub pin_border: Option<bool>,
+    pub pin_on_top: Option<bool>,
     pub keys: Vec<Binding>,
     pub tools: Vec<ToolSpec>,
     /// 读配置时发现的问题，每条一句话，带行号，给用户看。
@@ -98,6 +104,8 @@ pub const FONT_SIZE: std::ops::RangeInclusive<i64> = 10..=24;
 pub const BORDER_WIDTH: std::ops::RangeInclusive<i64> = 0..=8;
 pub const ZOOM_STEP: std::ops::RangeInclusive<i64> = 2..=50;
 pub const CACHE_MB: std::ops::RangeInclusive<i64> = 64..=16384;
+/// 贴图的不透明度能填多少（百分数；再淡就找不到了）。
+pub const PIN_OPACITY: std::ops::RangeInclusive<i64> = 10..=100;
 
 /// 没写的设置用什么：画布底色与边框色（不透明 ARGB）、幻灯片每张停留多久、播完要不要回到第一张，
 /// 以及其余的开关与数值。
@@ -240,6 +248,7 @@ impl Config {
                 ("cache", false) => cfg.read_cache(table, &mut problems),
                 ("default_app", false) => cfg.read_default_app(table, &mut problems),
                 ("ocr", false) => cfg.read_ocr(table, &mut problems),
+                ("pin", false) => cfg.read_pin(table, &mut problems),
                 ("keys", false) => cfg.read_keys(table, &mut problems),
                 ("tool", true) => cfg.read_tool(table, &mut problems),
                 ("tool", false) => problems.add(
@@ -248,7 +257,7 @@ impl Config {
                 ),
                 (
                     name @ ("view" | "slideshow" | "window" | "ui" | "browse" | "cache"
-                    | "default_app" | "ocr" | "keys"),
+                    | "default_app" | "ocr" | "pin" | "keys"),
                     true,
                 ) => problems.add(table.line, format!("应写成 [{name}]（一层方括号）")),
                 (name, true) => problems.add(table.line, format!("不认识的 [[{name}]]")),
@@ -395,6 +404,39 @@ impl Config {
             engine: self.ocr_engine.unwrap_or_default(),
             languages: self.ocr_languages.clone().unwrap_or_default(),
             tesseract: self.ocr_tesseract.clone(),
+        }
+    }
+
+    fn read_pin(&mut self, table: &toml::Table, problems: &mut Problems) {
+        for e in &table.entries {
+            let slot = match e.key.as_str() {
+                "opacity" => {
+                    self.pin_opacity = problems.whole(e, "贴图的不透明度", &PIN_OPACITY);
+                    continue;
+                }
+                "border" => &mut self.pin_border,
+                "on_top" => &mut self.pin_on_top,
+                other => {
+                    problems.add(e.line, format!("[pin] 里不认识的设置“{other}”"));
+                    continue;
+                }
+            };
+            if let Some(v) = problems.want(e, "true 或 false", Value::as_bool) {
+                *slot = Some(v);
+            }
+        }
+    }
+
+    /// 贴图的设置（没写的用默认，见 [`pin::Options::default`]）。
+    pub fn pin_options(&self) -> pin::Options {
+        let default = pin::Options::default();
+        pin::Options {
+            opacity: self
+                .pin_opacity
+                .and_then(|n| u8::try_from(n).ok())
+                .unwrap_or(default.opacity),
+            border: self.pin_border.unwrap_or(default.border),
+            on_top: self.pin_on_top.unwrap_or(default.on_top),
         }
     }
 

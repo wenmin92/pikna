@@ -146,6 +146,8 @@ enum Outcome {
     },
     /// 识别文字面板要把这段文字存成文本文件：弹出保存对话框选位置。面板继续开着：取消了还能接着选。
     SaveText(String),
+    /// 裁剪面板要把框出的这一块（图像里的左边、上边、宽、高，像素）钉在屏幕上，不裁。面板继续开着。
+    Pin((usize, usize, usize, usize)),
 }
 
 impl Tool {
@@ -270,6 +272,23 @@ impl Tool {
             | State::Crop(_)
             | State::Filter(_)
             | State::Convert(_)
+            | State::Rename(_)
+            | State::Settings(_)
+            | State::Ocr(_) => None,
+        }
+    }
+
+    /// 裁剪面板开着时它框出的这一块：图像里的左边、上边、宽与高（像素）；没框就是整张图。
+    /// 开着的不是裁剪面板就是 `None`。贴图（[`App::pin_picture`]）用它：边裁剪边把框出的部分钉出来对照。
+    pub(super) fn crop_selection(&self) -> Option<(usize, usize, usize, usize)> {
+        match &self.state {
+            State::Crop(s) => Some(s.rect()),
+            State::Resize(_)
+            | State::Expand(_)
+            | State::Rotate(_)
+            | State::Filter(_)
+            | State::Convert(_)
+            | State::Export(_)
             | State::Rename(_)
             | State::Settings(_)
             | State::Ocr(_) => None,
@@ -967,6 +986,7 @@ impl App {
             Outcome::Defaults(job) => self.defaults_job(job),
             Outcome::CopyText { text, lines } => self.copy_text(&text, lines),
             Outcome::SaveText(text) => self.ask_text_destination(text),
+            Outcome::Pin(region) => self.pin_region(Some(region)),
         }
         // 面板的大小变了（设置面板换页、列表多出一行）：窗口要还放得下它，否则底下的按钮就被截掉了
         if self

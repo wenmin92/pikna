@@ -8,6 +8,7 @@ mod canvas;
 mod commands;
 mod effects;
 mod ocr;
+mod pin;
 mod settings;
 
 pub use settings::ConfigCmd;
@@ -40,6 +41,7 @@ pikna：小巧的看图与转换工具
   pikna [图像或压缩包]              打开窗口看图
   pikna convert [选项] <输入>...    转换格式，可顺带编辑
   pikna ocr [选项] <图像>...        识别图里的文字并打印出来（用系统自带的识别，或已装的 tesseract）
+  pikna pin [选项] <图像>...        把图钉在屏幕最上层（贴图），也可以贴剪贴板里的（--clipboard）
   pikna keys                        列出每个命令现在绑定的按键与鼠标动作
   pikna config [--init]             显示配置文件的位置并检查内容；--init 在还没有时建一份带说明的
   pikna config list                 列出每个设置现在的值，以及你写的按键与外部工具
@@ -127,6 +129,18 @@ pikna config set，或者直接用文本编辑器改。设置的名字：
       --list-languages  列出各引擎能认的语言
   识别的结果在退出码里：0 全部识别了，1 有图没能识别或引擎用不了，2 用法不对。
 
+贴图（pikna pin；输入同 convert，一次最多 32 张）：
+  -c, --clipboard       贴剪贴板里的图（截图、网页上“复制图片”，或文件管理器里复制的图像文件），可以和文件一起写
+      --page <页码>     贴 PDF、AI、多页 TIFF 与 DCX 的哪一页（从 1 数起），默认第 1 页
+      --at <x,y>        窗口左上角在屏幕上的位置（像素，副屏在左边或上边时可以是负数）；
+                        省略则放在屏幕中间，好几张时依次错开
+      --zoom <百分数>   倍率，如 50 或 150%（2～3200）；省略则原大小，屏幕放不下就缩到放得下
+      --opacity <10-100> 不透明度（百分数）；省略则按设置 pin.opacity
+      --border | --no-border   画不画边框；省略则按设置 pin.border
+      --top | --no-top         总不总在最前；省略则按设置 pin.on_top
+  贴出来之后命令就返回，贴图在单独的进程里，一直开着直到你把它关掉：左键拖动、滚轮缩放、
+  Ctrl+滚轮调不透明度、双击或 Esc 关掉；全部按键见文档。退出码：0 全部贴了，1 有图没能贴，2 用法不对。
+
 示例：
   pikna convert photo.png -o photo.jpg -q 85
   pikna convert photo.png -o photo.jpg --max-size 300k --progressive
@@ -138,6 +152,8 @@ pikna config set，或者直接用文本编辑器改。设置的名字：
   pikna ocr screenshot.png
   pikna ocr scan.png -l zh-Hans,en -o scan.txt
   pikna ocr shots\\ --json
+  pikna pin screenshot.png --zoom 50 --at 100,100
+  pikna pin --clipboard --opacity 80
 ";
 
 /// 解析出的命令。
@@ -148,6 +164,8 @@ pub enum Command {
     Convert(Job),
     /// 识别图里的文字。
     Ocr(ocr::Job),
+    /// 把图钉在屏幕最上层。
+    Pin(pin::Job),
     /// 列出命令与按键绑定。
     Keys,
     /// 查看、修改配置文件。
@@ -528,6 +546,7 @@ pub fn parse(args: &[OsString]) -> Result<Command, String> {
     match args.first().and_then(|a| a.to_str()) {
         Some("convert") => {}
         Some("ocr") => return ocr::parse(&args[1..]),
+        Some("pin") => return pin::parse(&args[1..]),
         Some("keys") => return parse_keys_command(&args[1..]),
         Some("config") => return settings::parse(&args[1..]),
         Some(name @ ("register" | "unregister")) => {
@@ -1029,6 +1048,7 @@ pub fn run(args: &[OsString]) -> Option<i32> {
         }) => set_default_command(action, open_settings),
         Ok(Command::Convert(job)) => convert_all(&job),
         Ok(Command::Ocr(job)) => ocr::run(&job, Settings::load().config.ocr_prefs()),
+        Ok(Command::Pin(job)) => pin::run(&job, Settings::load().config.pin_options()),
         Err(e) => {
             eprintln!("pikna: {e}");
             2

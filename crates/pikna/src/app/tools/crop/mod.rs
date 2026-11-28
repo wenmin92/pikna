@@ -91,6 +91,7 @@ fn build(img: (usize, usize)) -> (State, Form) {
             Field::text(""),
             Field::buttons(vec![
                 Button::new("ok", "裁剪", Role::Primary),
+                Button::new("pin", "贴图", Role::Normal),
                 Button::new("cancel", "取消", Role::Cancel),
             ]),
         ],
@@ -166,11 +167,18 @@ impl State {
                     None => Outcome::Stay,
                 };
             }
+            // 不裁，只把框出的这一块（没框就是整张）钉在屏幕上，面板留着接着调
+            Event::Button("pin") => return Outcome::Pin(self.rect()),
             Event::Button(_) => {}
             Event::Changed(i) => self.read_form(form, i),
         }
         self.refresh(form);
         Outcome::Stay
+    }
+
+    /// 选区：图像里的左边、上边、宽与高（像素）。
+    pub(super) fn rect(&self) -> (usize, usize, usize, usize) {
+        (self.sel.x, self.sel.y, self.sel.w, self.sel.h)
     }
 
     /// 表单里的值变了：据此改选区。

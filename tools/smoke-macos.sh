@@ -93,6 +93,15 @@ else
   echo "note: $ocr_fixture not found; skipping the text recognition check"
 fi
 
+# A pin is a window of its own, kept by a second process (the binary started with a hidden argument). No window is opened
+# here: only the refusals that come before any window are checked, wrong usage is exit 2.
+expect "pin with nothing to pin is a usage error" \
+  bash -c '"$1" pin </dev/null >/dev/null 2>&1; [ $? -eq 2 ]' _ "$exe"
+expect "pin with an opacity out of range is a usage error" \
+  bash -c '"$1" pin --opacity 5 "$2" </dev/null >/dev/null 2>&1; [ $? -eq 2 ]' _ "$exe" "$tmp/no-such-picture.png"
+expect "pin of a file that is not there is a usage error" \
+  bash -c '"$1" pin "$2" </dev/null >/dev/null 2>&1; [ $? -eq 2 ]' _ "$exe" "$tmp/no-such-picture.png"
+
 if [ "$failures" -gt 0 ]; then
   echo
   echo "$failures check(s) failed."

@@ -308,6 +308,7 @@ impl App {
                 Finished::Copied(result) => self.on_copied(result),
                 Finished::Pasted { ticket, result } => self.on_pasted(el, ticket, result),
                 Finished::Printed(result) => self.on_printed(result),
+                Finished::Pinned(result) => self.on_pinned(result),
                 Finished::Wallpaper(result) => self.on_wallpaper(result),
                 Finished::Stats { id, stats } => self.on_stats(id, stats),
                 Finished::SourceSize { id, bytes } => self.on_source_size(id, bytes),

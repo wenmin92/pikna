@@ -459,6 +459,24 @@ try {
                 }
                 Check ($null -ne $viewer) 'the window (pikna.exe) is still running after the launcher has gone'
                 if ($viewer) { Stop-Process -Id $viewer.Id -Force -ErrorAction SilentlyContinue; [void]$viewer.WaitForExit(5000) }
+
+                # A pin through the launcher: the command returns once the pin is up, and a pipe that captures its output is
+                # not held by the pin process. (A handle the child inherited would make `$x = pikna pin ...` wait until the
+                # pin is closed, hence the job with a time limit: a hang must fail the check, not the whole run.)
+                $pinJob = Start-Job -ArgumentList $binDir, (Join-Path $binDir 'view.png') -ScriptBlock {
+                    param($dir, $picture)
+                    $env:PATH = "$dir;$env:PATH"
+                    $said = & pikna pin $picture --at 40,40 2>&1
+                    "$LASTEXITCODE"
+                }
+                $pinDone = Wait-Job $pinJob -Timeout 30
+                $pinCode = if ($pinDone) { Receive-Job $pinJob | Select-Object -Last 1 } else { 'timed out' }
+                Check ($null -ne $pinDone -and "$pinCode" -eq '0') "pin through the launcher returns with its output in a pipe ($pinCode)"
+                Remove-Job $pinJob -Force -ErrorAction SilentlyContinue
+                $pinHost = @(Get-CimInstance Win32_Process -Filter "Name='pikna.exe'" -ErrorAction SilentlyContinue |
+                    Where-Object { $_.CommandLine -like '*__pin*' -and $_.ExecutablePath -like '*\pikna-smoke-bin\pikna.exe' })
+                Check ($pinHost.Count -ge 1) 'the pin (pikna.exe __pin) is still running after the command has returned'
+                $pinHost | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
             } else {
                 Write-Output 'skip  window launch check (no desktop session)'
             }
@@ -898,6 +916,17 @@ try {
     $ocrAfter = @(Get-ChildItem $ocrTemp -Directory -Filter 'pikna-ocr-*' -ErrorAction SilentlyContinue | ForEach-Object Name)
     $ocrLeft = @($ocrAfter | Where-Object { $ocrBefore -notcontains $_ })
     Check ($ocrLeft.Count -eq 0) "ocr leaves no temporary folder behind ($($ocrLeft.Count) left)"
+
+    # 1za. a pin is a window of its own, kept by a second process (this exe started with a hidden argument). What can be
+    #      checked without a desktop are the refusals that come before any window: wrong usage is exit 2. (The pin itself
+    #      is checked with the launcher in 1m, where there is a desktop session.)
+    $pinGone = Join-Path $ocrTemp 'pikna-smoke-no-such-image.png'
+    $pinNone = Invoke-Pikna @('pin')
+    Check ($pinNone.Code -eq 2 -and $pinNone.Err -match 'pikna:') "pin with nothing to pin is a usage error (exit $($pinNone.Code))"
+    $pinOpacity = Invoke-Pikna @('pin', '--opacity', '5', $pinGone)
+    Check ($pinOpacity.Code -eq 2) "pin with an opacity out of range is a usage error (exit $($pinOpacity.Code))"
+    $pinMissing = Invoke-Pikna @('pin', $pinGone)
+    Check ($pinMissing.Code -eq 2) "pin of a file that is not there is a usage error (exit $($pinMissing.Code))"
 
     # 2. version info, icon, manifest (all embedded by build.rs)
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Exe)

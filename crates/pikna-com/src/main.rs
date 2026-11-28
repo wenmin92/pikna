@@ -74,6 +74,9 @@ fn run(target: &Path, args: &[OsString]) -> i32 {
 /// 命令行用法：参数原样交过去，输入输出沿用自己的，等它做完，用它的退出码。
 fn forward(target: &Path, args: &[OsString]) -> i32 {
     ignore_interrupts();
+    // `pikna pin` 会留下比 pikna.exe 活得久的贴图进程。`Stdio::inherit` 交给 pikna.exe 的是复制出来的句柄，
+    // 终端交给我们的原件若还可继承，pikna.exe 又会连原件一起带给贴图进程，管道就被攥住了
+    keep_terminal_handles_private();
     match Command::new(target).args(args).status() {
         // 被信号杀掉（只有非 Windows 上才有）没有退出码，按失败算
         Ok(status) => status.code().unwrap_or(1),
@@ -105,6 +108,7 @@ fn fail(why: &str) -> i32 {
 /// 只把标准输入输出设成 `Stdio::null()` 还不够：Windows 上启动子进程会把父进程所有“可继承”的句柄都带过去
 /// （Rust 的标准库没有改用句柄清单），终端交给启动器的管道句柄一般就是可继承的，窗口程序便悄悄攥住了
 /// 管道的另一头，`$x = pikna 图.png` 要等窗口关掉才结束。先把自己的这三个句柄设成不可继承。
+/// 转交命令行用法时也要这样，理由见 [`forward`]。
 #[cfg(windows)]
 fn keep_terminal_handles_private() {
     // 这三个是 Win32 里 (DWORD)-10、-11、-12 的约定值

@@ -5,7 +5,8 @@
 #
 # - `register` / `unregister` round-trip with XDG_DATA_HOME / XDG_CONFIG_HOME pointed at a temp
 #   directory (the real home is never touched). The default-programs list must come back byte for byte.
-# - If Xvfb, xdotool and xprop are installed: the window opens, its class is "pikna" and it has an icon.
+# - If Xvfb, xdotool and xprop are installed: the window opens, its class is "pikna" and it has an icon; a pin
+#   (`pikna pin`) comes up with the picture's size at the place asked for, half see-through, and obeys its keys.
 set -euo pipefail
 
 BIN=${1:-target/release/pikna}
@@ -14,9 +15,11 @@ BIN=$(readlink -f "$BIN")
 
 tmp=$(mktemp -d)
 app_pid=""
+pin_pid=""
 xvfb_pid=""
 cleanup() {
   [ -n "$app_pid" ] && kill "$app_pid" 2>/dev/null || true
+  [ -n "$pin_pid" ] && kill "$pin_pid" 2>/dev/null || true
   [ -n "$xvfb_pid" ] && kill "$xvfb_pid" 2>/dev/null || true
   rm -rf "$tmp"
 }
@@ -647,6 +650,22 @@ else
   echo "skip  OCR checks (no fixture at $fixtures/ocr-hello.png)"
 fi
 
+# 3i. A pin is a window of its own, kept by a second process (this binary started with a hidden argument). Without a screen
+#     what can be checked is the refusals: wrong usage is exit 2, and with no display at all the command says so and returns 1
+#     instead of hanging (a pin process that held on to the caller would show up here as a timeout).
+expect "pin with nothing to pin is a usage error" \
+  bash -c "'$BIN' pin </dev/null >/dev/null 2>&1; [ \$? -eq 2 ]"
+expect "pin with an opacity out of range is a usage error" \
+  bash -c "'$BIN' pin --opacity 5 '$tmp/no-such-picture.png' </dev/null >/dev/null 2>&1; [ \$? -eq 2 ]"
+expect "pin of a file that is not there is a usage error" \
+  bash -c "'$BIN' pin '$tmp/no-such-picture.png' </dev/null >/dev/null 2>&1; [ \$? -eq 2 ]"
+if [ -f "$fixtures/ocr-hello.png" ]; then
+  expect "pin without a display says so and returns 1 instead of hanging" \
+    bash -c "env -u DISPLAY -u WAYLAND_DISPLAY -u WAYLAND_SOCKET timeout 30 '$BIN' pin '$fixtures/ocr-hello.png' </dev/null >/dev/null 2>&1; [ \$? -eq 1 ]"
+else
+  echo "skip  pin without a display (no fixture at $fixtures/ocr-hello.png)"
+fi
+
 # 4. the window (only where there is an X server to try it on)
 
 # Starts an Xvfb on a display number nobody else is using and exports DISPLAY for it. A fixed number is a trap:
@@ -696,6 +715,90 @@ if command -v Xvfb >/dev/null 2>&1 && command -v xdotool >/dev/null 2>&1 && comm
     else
       bad "the window opens"
       cat "$tmp/app.log" || true
+    fi
+
+    # 4b. A pin: the command comes back once the window is up (with its output in a pipe, which the pin process must not
+    #     hold on to: the pipeline runs in the background so that a hang fails this check instead of the whole run), the
+    #     window stays after it, it is the picture's size at the place it was told, and it is half see-through. No window
+    #     manager runs on the Xvfb, so the position is not moved by a frame.
+    if [ -f "$fixtures/ocr-hello.png" ]; then
+      rm -f "$tmp/pin.done"
+      (
+        set +e
+        timeout 30 "$BIN" pin "$fixtures/ocr-hello.png" --opacity 50 --at 40,40 2>&1 | cat >"$tmp/pin.log"
+        echo "${PIPESTATUS[0]}" >"$tmp/pin.done"
+      ) &
+      for _ in $(seq 1 150); do
+        [ -e "$tmp/pin.done" ] && break
+        sleep 0.1
+      done
+      if [ -e "$tmp/pin.done" ] && [ "$(cat "$tmp/pin.done")" = 0 ]; then
+        ok "pin returns once the window is up, and does not hold on to a pipe"
+      else
+        bad "pin returns once the window is up, and does not hold on to a pipe"
+        cat "$tmp/pin.log" 2>/dev/null || true
+      fi
+      # the pattern [_]_pin matches the hidden argument but not the line of this very script
+      pin_pid=$(pgrep -n -f '[_]_pin' || true)
+      pin_wid=""
+      if [ -n "$pin_pid" ]; then
+        for _ in $(seq 1 50); do
+          pin_wid=$(xdotool search --onlyvisible --pid "$pin_pid" 2>/dev/null | head -n 1 || true)
+          [ -n "$pin_wid" ] && break
+          sleep 0.1
+        done
+      fi
+      if [ -n "$pin_wid" ]; then
+        ok "the pin window is still there after the command has gone"
+        expect "the pin window class is pikna, instance pikna-pin" \
+          bash -c "xprop -id $pin_wid WM_CLASS | grep -q '\"pikna-pin\", \"pikna\"'"
+        expect "the pin window is the size of the picture (328x152)" \
+          bash -c "xdotool getwindowgeometry $pin_wid | grep -q 'Geometry: 328x152'"
+        expect "the pin window is where it was told to be" \
+          bash -c "xdotool getwindowgeometry $pin_wid | grep -q 'Position: 40,40'"
+        expect "the pin window is half see-through" \
+          bash -c "xprop -id $pin_wid _NET_WM_WINDOW_OPACITY | grep -q '= 2147483648'"
+
+        # Keys reach the pin once it has the focus (a window manager would give it on a click; here it is given by hand):
+        # = zooms in, 0 is back to actual size, [ turns it more see-through, Escape closes it and its process ends.
+        pin_width() { xdotool getwindowgeometry --shell "$pin_wid" | sed -n 's/^WIDTH=//p'; }
+        # a process nobody has reaped yet (a zombie) is gone for our purposes
+        pin_alive() { [ -d "/proc/$pin_pid" ] && ! grep -q '^State:[[:space:]]*Z' "/proc/$pin_pid/status" 2>/dev/null; }
+        xdotool mousemove 120 100 windowfocus "$pin_wid"
+        xdotool key equal
+        pin_zoomed=""
+        for _ in $(seq 1 30); do
+          [ "$(pin_width)" -gt 328 ] && pin_zoomed=yes && break
+          sleep 0.1
+        done
+        expect "the = key zooms the pin in" test -n "$pin_zoomed"
+        xdotool key 0
+        pin_back=""
+        for _ in $(seq 1 30); do
+          [ "$(pin_width)" -eq 328 ] && pin_back=yes && break
+          sleep 0.1
+        done
+        expect "the 0 key brings it back to actual size" test -n "$pin_back"
+        xdotool key bracketleft bracketleft
+        pin_dimmer=""
+        for _ in $(seq 1 30); do
+          xprop -id "$pin_wid" _NET_WM_WINDOW_OPACITY 2>/dev/null | grep -q '= 1717986918' && pin_dimmer=yes && break
+          sleep 0.1
+        done
+        expect "the [ key twice takes 50% opacity down to 40%" test -n "$pin_dimmer"
+        xdotool key Escape
+        for _ in $(seq 1 30); do
+          pin_alive || break
+          sleep 0.1
+        done
+        if pin_alive; then bad "Escape closes the pin and its process ends"; else ok "Escape closes the pin and its process ends"; fi
+      else
+        bad "the pin window is still there after the command has gone"
+      fi
+      [ -n "$pin_pid" ] && kill "$pin_pid" 2>/dev/null || true
+      pin_pid=""
+    else
+      echo "skip  pin window checks (no fixture at $fixtures/ocr-hello.png)"
     fi
   else
     bad "Xvfb starts on a free display number"

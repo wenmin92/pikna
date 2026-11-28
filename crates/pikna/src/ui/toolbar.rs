@@ -35,6 +35,11 @@ pub enum Action {
     /// 识别文字：认出当前图像（含还没保存的修改）里的文字，在图上框出每一行，选好复制或存成文本。
     /// 没有工具栏按钮，只出现在右键菜单与快捷键里。
     Ocr,
+    /// 贴图：把正在看的图（裁剪面板开着又框了选区时是选区）钉在屏幕最上层，位置与大小都是它此刻的样子，
+    /// 可以拖到别处、缩放、调不透明度，边做事边对照。没有工具栏按钮，只出现在右键菜单与快捷键里。
+    Pin,
+    /// 把剪贴板里的图（截图、复制的图像文件）钉在屏幕最上层。同样没有工具栏按钮。
+    PinClipboard,
     /// 旋转、翻转：没有工具栏按钮，只出现在右键菜单与快捷键里。
     RotateLeft,
     RotateRight,
@@ -175,6 +180,8 @@ impl Action {
             | Action::Save
             | Action::Convert
             | Action::Ocr
+            | Action::Pin
+            | Action::PinClipboard
             | Action::Info
             | Action::Exif
             | Action::Fullscreen
@@ -498,6 +505,9 @@ impl Look {
             Action::Convert => self.has_file && !self.tool_open,
             // 要有图，面板开着时让位：识别的是此刻的画面，面板里调着的东西还没生效
             Action::Ocr => self.has_picture && !self.tool_open,
+            // 贴的是此刻的画面；裁剪面板开着时贴它框出的选区，所以面板开着也行。剪贴板里有没有图要读了才知道
+            Action::Pin => self.has_picture,
+            Action::PinClipboard => true,
             // 播放中永远能停；要开始得有的翻，而且不能正在改图
             Action::Slideshow => self.slideshow_on || (self.can_navigate && !self.tool_open),
             // 动画才有得停、有帧可看，文档的页只有得翻；面板开着时动画本来就停在当前这一帧，帧号不能再动

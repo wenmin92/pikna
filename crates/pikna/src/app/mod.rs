@@ -36,6 +36,7 @@ mod navigator;
 mod pages;
 mod paste;
 mod picture_file;
+mod pin;
 mod popup;
 mod print;
 mod recognize;
@@ -249,6 +250,8 @@ pub struct App {
     paste_ticket: u64,
     /// 后台正在把图交给系统去打印。
     printing: bool,
+    /// 后台正在把图交给贴图进程。
+    pinning: bool,
     /// 后台正在把图设成桌面壁纸。
     wallpapering: bool,
     /// 视图还没被用户缩放或平移过：窗口大小变化（例如刚进入全屏）时可以放心重新居中。
@@ -411,6 +414,7 @@ impl App {
             reading: None,
             paste_ticket: 0,
             printing: false,
+            pinning: false,
             wallpapering: false,
             view_pristine: true,
             chrome: Chrome::default(),

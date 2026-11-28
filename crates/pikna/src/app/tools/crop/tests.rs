@@ -216,6 +216,40 @@ fn clicking_the_buttons_applies_or_cancels() {
 }
 
 #[test]
+fn the_pin_button_hands_over_the_selection_and_keeps_the_panel_open() {
+    let (mut st, mut form) = setup();
+    // 什么都没框：贴整张图（就算“没有可裁的”，贴图照样能用）
+    assert!(matches!(
+        click(&mut st, &mut form, "pin"),
+        Outcome::Pin((0, 0, 200, 100))
+    ));
+    // 框了一块：贴这一块，选区与输入框原样留着，接着还能调、能裁
+    st.sel = sel(40, 30, 100, 50);
+    st.refresh(&mut form);
+    assert!(matches!(
+        click(&mut st, &mut form, "pin"),
+        Outcome::Pin((40, 30, 100, 50))
+    ));
+    assert_eq!(st.sel, sel(40, 30, 100, 50));
+    assert_eq!(fields(&form), (40, 30, 100, 50));
+}
+
+#[test]
+fn only_the_crop_panel_offers_its_selection_for_pinning() {
+    let pic = crate::picture::blank(200, 100);
+    let mut crop = open(&pic);
+    assert_eq!(crop.crop_selection(), Some((0, 0, 200, 100)));
+    // 在面板里改了选区，贴的就是改后的
+    match &mut crop.state {
+        super::super::State::Crop(state) => state.sel = sel(40, 30, 100, 50),
+        _ => panic!("打开的应该是裁剪面板"),
+    }
+    assert_eq!(crop.crop_selection(), Some((40, 30, 100, 50)));
+    // 别的面板没有“框出的一块”：贴整张
+    assert_eq!(super::super::rotate::open(&pic).crop_selection(), None);
+}
+
+#[test]
 fn dragging_on_the_picture_makes_a_selection_and_updates_the_numbers() {
     let (mut st, mut form) = setup();
     let v = view();

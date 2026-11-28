@@ -75,6 +75,8 @@ action_names! {
     Save => ("save", "另存为"),
     Convert => ("convert", "批量转换"),
     Ocr => ("ocr", "识别文字（认出图里的字，在图上框出来，选好复制或存成文本）"),
+    Pin => ("pin", "贴图：把正在看的图（裁剪时是框出的选区）钉在屏幕最上层，可拖动、缩放、调透明度"),
+    PinClipboard => ("pin-clipboard", "贴图：把剪贴板里的图（截图、复制的图像文件）钉在屏幕最上层"),
     RotateLeft => ("rotate-left", "向左旋转"),
     RotateRight => ("rotate-right", "向右旋转"),
     FlipH => ("flip-h", "水平翻转"),
@@ -229,6 +231,8 @@ pub const GROUPS: &[(&str, &[Action])] = &[
             Action::Save,
             Action::Convert,
             Action::Ocr,
+            Action::Pin,
+            Action::PinClipboard,
             Action::Copy,
             Action::CopyFile,
             Action::Reveal,
@@ -758,6 +762,8 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("Mod+P", "print"),
     ("T", "convert"),
     ("Mod+Shift+T", "ocr"),
+    ("F3", "pin"),
+    ("Shift+F3", "pin-clipboard"),
     ("L", "rotate-left"),
     ("R", "rotate-right"),
     ("Shift+R", "rotate-any"),
@@ -1003,6 +1009,11 @@ pub fn template() -> String {
 # engine = \"auto\"       # 文字识别用的引擎：auto（系统自带的优先，不行换 tesseract）、system、tesseract
 # languages = \"zh-Hans,en\"   # 要识别的语言，先写的优先；不写就按系统的语言（也认 chi_sim,eng 这样的 tesseract 名字）
 # tesseract = \"\"        # tesseract 程序的位置；不写就自己找（先看 PATH，再看常见的安装位置）
+
+[pin]
+# opacity = 100    # 贴图刚贴出来时的不透明度（10～100）；贴出来之后按住 Ctrl 滚滚轮可以再调
+# border = true    # 贴图的最外一圈画一道细边框，图和背景颜色相近时靠它找得到边
+# on_top = true    # 贴图总在别的窗口前面；贴出来之后按 T 可以单张切换
 
 [default_app]
 # formats = \"photos\"   # 设成默认看图软件的格式（仅 Windows）：组合名、格式或扩展名，空格隔开，-gif 是去掉
