@@ -1753,6 +1753,7 @@ dependencies = [
  "libc",
  "lzma-rust2",
  "memmap2",
+ "objc2 0.5.3",
  "pikna-raster",
  "png",
  "rar-codec",

@@ -157,6 +157,11 @@ texture2ddecoder = "0.1"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# macOS：访达交来的文件要靠往 winit 的应用代理上补一个方法（见 platform/openfiles.rs）。
+# winit 本来就带着同一份 objc2，所以不增加体积。
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.5"
+
 # Linux / BSD：X11 与 Wayland 两套后端都带上，库在运行时才动态加载（不依赖安装了哪个）。
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }

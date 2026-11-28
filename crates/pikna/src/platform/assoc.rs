@@ -2,18 +2,22 @@
 //!
 //! 各系统的办法不同，见各自的子模块：Windows 写当前用户的注册表（[`windows`]），
 //! Linux / BSD 写当前用户的桌面入口与默认程序表（[`xdg`]）。
-//! macOS 的默认程序要靠应用包，这里不做，只告诉用户在访达里怎么设置。
+//! macOS 的“打开方式”靠应用包里的 `Info.plist` 声明（见 [`bundle`]），默认程序归访达管，
+//! 这里只告诉用户在访达里怎么设置。
 //!
 //! 文件类型按“类别”分组（[`FAMILIES`]）：同一类别的几个扩展名共用一个 ProgID 与显示名，
 //! 所以 pikna 成了默认程序之后，资源管理器的“类型”一栏仍写“PNG 图像”“JPEG 图像”，而不是千篇一律的“pikna”。
 //! Linux 不看扩展名而看 MIME 类型，每个类别也带着自己的那几个。
 
-// macOS 上没有登记的做法（见 `unsupported`），下面的类别表在那里用不上
+// macOS 上没有登记的做法（`Info.plist` 由类别表生成，只在测试里），下面的类别表在那里用不上
 #![cfg_attr(
     not(any(windows, all(unix, not(target_os = "macos")))),
     allow(dead_code)
 )]
 
+// macOS 应用包的 Info.plist 由这张类别表生成并由测试核对（见该模块）
+#[cfg(test)]
+mod bundle;
 pub mod choice;
 mod report;
 // 校验哈希是纯函数，各系统上都能测；真正用它的只有 Windows
@@ -682,13 +686,28 @@ pub fn enabled_families() -> Vec<(&'static Family, Vec<&'static str>)> {
         .collect()
 }
 
-/// macOS 与其他没有对应做法的系统：登记与撤销都不支持。
-#[cfg(not(any(windows, all(unix, not(target_os = "macos")))))]
+/// 访达在“打开方式”里认的是应用包，不是可执行文件，所以没有什么要登记的；默认程序也是用户在访达里选。
+/// 这里把怎么选说出来（登记成功返回的第一行是一句话的结果）。
+#[cfg(target_os = "macos")]
+pub fn register(exe: &std::path::Path) -> Result<String, String> {
+    Ok(format!("{}\n", finder_steps(exe)))
+}
+
+#[cfg(target_os = "macos")]
+pub fn unregister() -> Result<String, String> {
+    Ok(
+        "macOS 上没有登记过什么，也就没有要撤销的；要换回原来的默认程序，在访达里重新选一遍。\n"
+            .to_string(),
+    )
+}
+
+/// 其他没有对应做法的系统：登记与撤销都不支持。
+#[cfg(not(any(windows, unix)))]
 pub fn register(_exe: &std::path::Path) -> Result<String, String> {
     Err(unsupported())
 }
 
-#[cfg(not(any(windows, all(unix, not(target_os = "macos")))))]
+#[cfg(not(any(windows, unix)))]
 pub fn unregister() -> Result<String, String> {
     Err(unsupported())
 }
@@ -700,10 +719,15 @@ pub fn open_settings() -> Result<(), String> {
 }
 
 /// 登记完、设置页打开之后，信息条上该说的那一句：最后一步怎么点。
-/// 只有 Windows 有这一步，其他系统登记就是设好了，返回 `None`。
-#[cfg(not(windows))]
+/// Windows 与 macOS 有这一步（macOS 是在访达里点），Linux 等登记就是设好了，返回 `None`。
+#[cfg(all(not(windows), not(target_os = "macos")))]
 pub fn last_step_hint() -> Option<String> {
     None
+}
+
+#[cfg(target_os = "macos")]
+pub fn last_step_hint() -> Option<String> {
+    std::env::current_exe().ok().map(|exe| finder_steps(&exe))
 }
 
 /// 一键设为默认只有 Windows 有（别的系统没有“写一个校验值就算用户选过”这回事）。
@@ -730,12 +754,42 @@ fn claim_unsupported() -> String {
     "一键设为默认只有 Windows 上有".into()
 }
 
-#[cfg(not(any(windows, all(unix, not(target_os = "macos")))))]
+#[cfg(not(any(windows, unix)))]
 fn unsupported() -> String {
-    if cfg!(target_os = "macos") {
-        "macOS 上请在访达里选中一张图片，“显示简介”→“打开方式”选 pikna，再点“全部更改”".into()
+    "这个系统暂不支持登记默认程序".into()
+}
+
+/// 可执行文件所在的应用包（`X.app/Contents/MacOS/pikna` 里的 `X.app`）；不在应用包里是 `None`。
+#[cfg(any(target_os = "macos", test))]
+fn bundle_of(exe: &std::path::Path) -> Option<&std::path::Path> {
+    let macos = exe.parent()?;
+    let contents = macos.parent()?;
+    let bundle = contents.parent()?;
+    (macos.file_name()? == "MacOS"
+        && contents.file_name()? == "Contents"
+        && bundle.extension()? == "app")
+        .then_some(bundle)
+}
+
+/// macOS 上怎么把 pikna 设成默认看图软件：默认程序归访达管，pikna 没法替用户选。
+#[cfg(any(target_os = "macos", all(test, unix)))]
+fn finder_steps(exe: &std::path::Path) -> String {
+    // 从 /usr/local/bin/pikna 这样指向应用包里的符号链接启动时，要看链接指到哪里：
+    // macOS 上 `current_exe` 给的是启动时用的那个路径，不会替我们解开链接
+    let real = std::fs::canonicalize(exe).unwrap_or_else(|_| exe.to_path_buf());
+    steps(bundle_of(&real).is_some())
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn steps(in_bundle: bool) -> String {
+    const STEPS: &str =
+        "在访达里选中一张图片，按 ⌘I 打开“显示简介”，把“打开方式”选成 Pikna，再点“全部更改…”";
+    if in_bundle {
+        format!("macOS 的默认程序由访达来设：{STEPS}")
     } else {
-        "这个系统暂不支持登记默认程序".into()
+        format!(
+            "现在运行的是裸的可执行文件，访达的“打开方式”里没有它；要先用应用包（见安装指南），再{STEPS}"
+        )
     }
 }
 
@@ -790,6 +844,56 @@ mod tests {
         for ext in ["zip", "rar", "7z", "tar", "tgz", "txz"] {
             assert!(!listed.contains(ext), "{ext}");
         }
+    }
+
+    #[test]
+    fn the_bundle_is_found_only_when_the_exe_sits_in_one() {
+        use std::path::Path;
+        assert_eq!(
+            bundle_of(Path::new("/Applications/Pikna.app/Contents/MacOS/pikna")),
+            Some(Path::new("/Applications/Pikna.app"))
+        );
+        for bare in [
+            "/usr/local/bin/pikna",
+            "/Users/me/pikna",
+            "/Applications/Pikna.app/pikna",
+            "/Applications/Pikna.app/Contents/pikna",
+            "/Applications/Pikna/Contents/MacOS/pikna",
+            "pikna",
+        ] {
+            assert_eq!(bundle_of(Path::new(bare)), None, "{bare}");
+        }
+    }
+
+    #[test]
+    fn the_finder_steps_differ_for_a_bundle_and_a_bare_binary() {
+        let inside = steps(true);
+        let bare = steps(false);
+        for text in [&inside, &bare] {
+            assert!(text.contains("⌘I") && text.contains("全部更改"), "{text}");
+            assert!(!text.contains('\n'), "要能放进一行信息条：{text}");
+        }
+        assert!(!inside.contains("裸的"), "{inside}");
+        assert!(bare.contains("裸的") && bare.contains("应用包"), "{bare}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_into_the_bundle_counts_as_being_in_it() {
+        let root = std::env::temp_dir().join(format!("pikna-assoc-link-{}", std::process::id()));
+        let macos = root.join("Pikna.app/Contents/MacOS");
+        let bin = root.join("bin");
+        std::fs::create_dir_all(&macos).unwrap();
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(macos.join("pikna"), b"").unwrap();
+        std::os::unix::fs::symlink(macos.join("pikna"), bin.join("pikna")).unwrap();
+
+        let through_link = finder_steps(&bin.join("pikna"));
+        let nowhere = finder_steps(&root.join("nowhere/pikna"));
+        std::fs::remove_dir_all(&root).ok();
+
+        assert!(!through_link.contains("裸的"), "{through_link}");
+        assert!(nowhere.contains("裸的"), "{nowhere}");
     }
 
     #[test]

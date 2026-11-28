@@ -264,10 +264,8 @@ fn tips_group(keymap: &Keymap) -> Group {
         row("关闭", "Esc".to_string()),
         row("改键位", settings),
     ];
-    // 设为默认看图软件：macOS 没有这一项，别的系统各有各的说法
-    if let Some(how) = default_viewer_tip() {
-        rows.push(row("默认看图软件", how.to_string()));
-    }
+    // 设为默认看图软件：各系统有各系统的说法
+    rows.push(row("默认看图软件", default_viewer_tip().to_string()));
     Group {
         title: "提示",
         plot: None,
@@ -275,14 +273,14 @@ fn tips_group(keymap: &Keymap) -> Group {
     }
 }
 
-/// 怎么把 pikna 设成默认看图软件；这个系统没有这一项（macOS）就是 `None`。
-fn default_viewer_tip() -> Option<&'static str> {
+/// 怎么把 pikna 设成默认看图软件。
+fn default_viewer_tip() -> &'static str {
     if cfg!(windows) {
-        Some("右键菜单里的“设为默认看图软件…”：勾上格式点一下；系统不收就退回设置页，在那里点选")
-    } else if cfg!(all(unix, not(target_os = "macos"))) {
-        Some("右键菜单里的“设为默认看图软件”，点一下就设好")
+        "右键菜单里的“设为默认看图软件…”：勾上格式点一下；系统不收就退回设置页，在那里点选"
+    } else if cfg!(target_os = "macos") {
+        "右键菜单里的“设为默认看图软件”会说明在访达里怎么设（默认程序归访达管）"
     } else {
-        None
+        "右键菜单里的“设为默认看图软件”，点一下就设好"
     }
 }
 

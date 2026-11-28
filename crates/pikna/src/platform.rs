@@ -11,6 +11,9 @@ pub mod com;
 mod dialogs;
 #[cfg(windows)]
 mod folder;
+// macOS：访达交来的文件（见该模块）
+#[cfg(target_os = "macos")]
+pub mod openfiles;
 pub mod printing;
 #[cfg(any(not(windows), test))]
 mod reveal;

@@ -172,7 +172,8 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # macOS 跑在一台真实的 Mac 上，但只编译、做静态检查与跑测试，没有人在上面用过图形界面；这三样都要过。
+  # macOS 跑在一台真实的 Mac 上：编译、静态检查、跑测试，再打成应用包并检查结构。
+  # 没有人在上面用过图形界面，也没有驱动窗口的冒烟测试（CI 的 Mac 上有人的桌面，不开窗口）。
   macos:
     name: macOS
     runs-on: [self-hosted, macOS]
@@ -212,3 +213,23 @@ jobs:
       # runner 上自带 pwsh
       - name: Size gate
         run: pwsh ./tools/size-gate.ps1
+
+      # 应用包 Pikna.app：Info.plist（文档类型由格式表生成）、图标、临时签名；再检查一遍结构，
+      # 并让包里的程序转一张图（不启动图形界面）。成品是 zip：upload-artifact 不保留文件权限，
+      # 直接传 .app 目录的话，解压后里面的程序就不能执行了。
+      - name: App bundle
+        run: |
+          bash ./tools/make-macos-app.sh
+          bash ./tools/smoke-macos.sh target/macos/Pikna.app
+
+      - name: Stage the artifact
+        run: |
+          mkdir -p stage
+          cp target/macos/Pikna-macos-*.zip LICENSE target/THIRD-PARTY-NOTICES.txt stage/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pikna-macos-aarch64
+          path: stage/*
+          if-no-files-found: error
+          retention-days: 1

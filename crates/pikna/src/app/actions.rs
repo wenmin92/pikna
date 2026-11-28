@@ -173,7 +173,6 @@ const MENU: &[Item] = &[
     Item::Act(Action::Settings, "设置…"),
     Item::Act(Action::Help, "操作一览"),
     Item::Act(Action::EditConfig, "编辑配置文件…"),
-    #[cfg(any(windows, all(unix, not(target_os = "macos"))))]
     Item::Act(Action::SetDefault, SET_DEFAULT_LABEL),
     Item::Act(Action::Close, "退出"),
 ];
@@ -192,8 +191,8 @@ const DELETE_LABEL: &str = if cfg!(target_os = "macos") {
     "删除（放进回收站）"
 };
 
-/// Windows 上最后一步要到系统设置页里点选（所以有省略号）；Linux 上点一下就设好了。
-#[cfg(any(windows, all(unix, not(target_os = "macos"))))]
+/// Windows 上要打开“默认程序”页、最后一步到系统设置页里点选（所以有省略号）；
+/// Linux 上点一下就设好了；macOS 上点一下是说明在访达里怎么设（默认程序归访达管）。
 const SET_DEFAULT_LABEL: &str = if cfg!(windows) {
     "设为默认看图软件…"
 } else {

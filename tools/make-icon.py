@@ -1,13 +1,15 @@
 """生成 pikna 的图标：crates/pikna/resources/pikna.ico（Windows 可执行文件内嵌）与 pikna-256.png，
-以及给 README 用的矢量版 docs/images/logo.svg。
+macOS 应用包用的 pikna.icns，以及给 README 用的矢量版 docs/images/logo.svg。
 
 图案是一只蝴蝶，全部用代码画出来，想改外观就改这里再运行一遍：
 
     python tools/make-icon.py            # 写入 resources/ 与 docs/images/
-    python tools/make-icon.py --svg      # 只写矢量版（不碰 ico 与 png）
+    python tools/make-icon.py --svg      # 只写矢量版（不碰别的）
+    python tools/make-icon.py --icns     # 只写 macOS 的 pikna.icns（不碰别的）
     python tools/make-icon.py --preview  # 另存各尺寸的预览拼图到临时目录
 
-依赖 Pillow。ICO 由本脚本自己打包：每个尺寸都是 PNG 压缩的条目（Windows Vista 及以后都认）。
+依赖 Pillow。ICO 与 ICNS 都由本脚本自己打包：每个尺寸都是 PNG 压缩的条目（Windows Vista 及以后、macOS 10.7 及以后都认）。
+ICNS 不进可执行文件，只放在 macOS 应用包的 Resources 里（见 tools/make-macos-app.sh），所以尺寸给全。
 图标要进可执行文件，每个字节都算在成品体积里，所以只留外壳真正会用到的尺寸
 （16 / 24 / 32 / 48 / 256；其余尺寸 Windows 会从相近的缩放）。
 大图用 BOX（面积平均）缩小：Lanczos 在边缘会产生振铃，让 256 像素那张大出近一倍；
@@ -23,6 +25,23 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 SIZES = (16, 24, 32, 48, 256)
+# macOS 的 ICNS：(元素类型, 边长)。类型名是苹果定的：icp4/icp5 是 16 与 32 像素，ic07 到 ic10 是 128 到 1024，
+# ic11 到 ic14 是 16 到 256 点的两倍图。边长相同的（如 ic08 与 ic13）各存一份，系统按点数与缩放倍数找。
+ICNS_TYPES = (
+    ("icp4", 16),
+    ("icp5", 32),
+    ("ic07", 128),
+    ("ic08", 256),
+    ("ic09", 512),
+    ("ic10", 1024),
+    ("ic11", 32),
+    ("ic12", 64),
+    ("ic13", 256),
+    ("ic14", 512),
+)
+# 苹果的图标规范：图案占画布约八成、四周留白，放进 Dock 才和别的图标一样大。
+# 母版里的圆角方块已经留了 3.5% 的边（占 93%），再缩到 86.6% 就是 80.5%（824 / 1024）。
+MAC_SCALE = 0.866
 MASTER = 1024
 SUPER = 2  # 先在 2 倍大的画布上画，缩小后边缘才平滑
 
@@ -208,6 +227,29 @@ def pack_ico(images):
     return header + entries + blobs
 
 
+def mac_canvas(master):
+    """macOS 用的母版：整张画布不变，图案缩小后摆在中间。"""
+    side = round(MASTER * MAC_SCALE)
+    canvas = Image.new("RGBA", (MASTER, MASTER), (0, 0, 0, 0))
+    offset = (MASTER - side) // 2
+    canvas.alpha_composite(master.resize((side, side), Image.LANCZOS), (offset, offset))
+    return canvas
+
+
+def pack_icns(entries):
+    """entries: [(元素类型, PNG 字节)]。容器：'icns' 加总长，每个元素是类型、含头的长度（大端）与数据。"""
+    body = b"".join(kind.encode("ascii") + struct.pack(">I", 8 + len(data)) + data for kind, data in entries)
+    return b"icns" + struct.pack(">I", 8 + len(body)) + body
+
+
+def write_icns(out_dir, master):
+    canvas = mac_canvas(master)
+    entries = [(kind, png_bytes(frame(canvas, size))) for kind, size in ICNS_TYPES]
+    icns = pack_icns(entries)
+    (out_dir / "pikna.icns").write_bytes(icns)
+    print(f"pikna.icns: {len(icns):,} 字节；", ", ".join(f"{k}={len(d):,}" for k, d in entries))
+
+
 def write_svg(root):
     path = root / "docs" / "images" / "logo.svg"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -225,6 +267,9 @@ def main():
     out_dir.mkdir(parents=True, exist_ok=True)
 
     master = draw_master()
+    if "--icns" in sys.argv:
+        write_icns(out_dir, master)
+        return
     frames = {size: frame(master, size) for size in SIZES}
     blobs = [(size, png_bytes(frames[size])) for size in SIZES]
 
@@ -232,6 +277,7 @@ def main():
     (out_dir / "pikna.ico").write_bytes(ico)
     (out_dir / "pikna-256.png").write_bytes(blobs[-1][1])
     print(f"pikna.ico: {len(ico):,} 字节；各尺寸 PNG：", ", ".join(f"{s}px={len(b):,}" for s, b in blobs))
+    write_icns(out_dir, master)
     write_svg(root)
 
     if "--preview" in sys.argv:

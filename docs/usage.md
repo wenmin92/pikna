@@ -425,8 +425,8 @@ key = "Ctrl+E"      # 可省略
 
 - **Windows**：只写当前用户的注册表，不需要管理员权限，也不动系统文件；资源管理器的“类型”一栏仍然显示“PNG 图像”“JPEG 图像”这样的名字，而不是一律写“pikna”。登记的是这个 `pikna.exe` 现在所在的位置，挪了地方要重新登记。
 - **Linux**：照 freedesktop 的规范写三个文件（都在你自己的目录下，不需要 root）：`~/.local/share/applications/pikna.desktop`、图标、`~/.config/mimeapps.list`。是把 pikna 排到各图像类型的最前面，原来的默认程序留在后面当备选。登记完就设好了。
-- **macOS**：没有这条命令。成品是裸的可执行文件、不是 `.app` 应用包，访达的“打开方式”里很可能选不到它（没有人在 Mac 上试过），所以暂时设不了默认程序；在终端里 `pikna 图片` 打开。
-- **撤销**：`pikna unregister`，登记写进去的东西都摘掉，原来的默认程序恢复（Windows 上用过一键设置的，会先换回原来的默认程序）。
+- **macOS**：默认程序归访达管，Pikna 替你选不了，这条命令只是把怎么选说一遍：在访达里选中一张图片，按 `⌘I` 打开“显示简介”，把“打开方式”选成 Pikna，再点“全部更改…”（[Apple 的说明](https://support.apple.com/guide/mac-help/choose-an-app-to-open-a-file-on-mac-mh35597/mac)）。前提是用应用包 `Pikna.app`，见[安装指南](install.md#macos-上第一次打开)；裸的可执行文件不在访达的“打开方式”里。应用包里每一种能读的格式都声明了，等级是“备选”，装上之后不会自己顶掉“预览”这类原来的默认程序。没有人在真实的桌面上走过这条路，见[已知的限制](limitations.md#默认程序与应用包macos)。
+- **撤销**：`pikna unregister`，登记写进去的东西都摘掉，原来的默认程序恢复（Windows 上用过一键设置的，会先换回原来的默认程序）。macOS 上没有登记过什么，要换回去，在访达里重新选一遍。
 
 ### Windows 上的最后一步
 

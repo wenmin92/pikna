@@ -247,17 +247,13 @@ fn the_tips_name_the_keys_the_user_really_has() {
 }
 
 #[test]
-fn the_tips_say_how_to_make_pikna_the_default_viewer_where_the_system_allows_it() {
+fn the_tips_say_how_to_make_pikna_the_default_viewer() {
     let list = sheet(&Keymap::defaults());
-    let tip = value(group(&list, "提示"), "默认看图软件");
-    if cfg!(target_os = "macos") {
-        assert_eq!(tip, None, "macOS 的右键菜单里没有这一项");
-    } else {
-        let tip = tip.expect("Windows 与 Linux 的右键菜单里都有这一项");
-        assert!(tip.contains("设为默认看图软件"), "{tip}");
-        // Windows 上最后一步在系统设置页里，要说在哪里点；Linux 上点一下就设好了
-        assert_eq!(tip.contains("设置页"), cfg!(windows), "{tip}");
-    }
+    let tip = value(group(&list, "提示"), "默认看图软件").expect("三个系统的右键菜单里都有这一项");
+    assert!(tip.contains("设为默认看图软件"), "{tip}");
+    // Windows 上最后一步在系统设置页里，要说在哪里点；macOS 上归访达管，要说是访达；Linux 上点一下就设好了
+    assert_eq!(tip.contains("设置页"), cfg!(windows), "{tip}");
+    assert_eq!(tip.contains("访达"), cfg!(target_os = "macos"), "{tip}");
 }
 
 fn sheet_for(config: &str) -> Sheet {

@@ -36,7 +36,7 @@ mod source;
 mod ui;
 mod view;
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -63,9 +63,17 @@ fn missing_library_hint(why: &str) -> &'static str {
     }
 }
 
+/// 旧版 macOS 从访达启动应用时会多塞一个 `-psn_0_12345` 的参数（进程序列号），不是用户给的。
+fn is_process_serial(arg: &OsStr) -> bool {
+    arg.to_str().is_some_and(|arg| arg.starts_with("-psn_"))
+}
+
 fn main() -> ExitCode {
     guard::install_hook();
-    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    let args: Vec<OsString> = std::env::args_os()
+        .skip(1)
+        .filter(|arg| !(cfg!(target_os = "macos") && is_process_serial(arg)))
+        .collect();
     // 被主进程拉起来替它渲染 SVG 之类有风险的文件：做完就退出，不碰配置、不开窗口
     if let Some(code) = codec::serve_isolated(&args) {
         std::process::exit(code);
@@ -101,6 +109,16 @@ fn main() -> ExitCode {
         }
     };
     let proxy = event_loop.create_proxy();
+    // macOS：访达的“打开方式”与拖到 Dock 图标上的文件不走命令行而是事件，得在 run_app 之前接上
+    #[cfg(target_os = "macos")]
+    {
+        let proxy = proxy.clone();
+        if let Err(why) = platform::openfiles::watch(move |file| {
+            proxy.send_event(app::UserEvent::Open(Some(file))).is_ok()
+        }) {
+            eprintln!("pikna: 接不上访达交来的文件，“打开方式”与拖到 Dock 图标上会打不开：{why}");
+        }
+    }
     // 窗口还在、事件循环没停，才算收下别的进程交来的文件
     let registration = single.and_then(|single| {
         let proxy = proxy.clone();
@@ -133,7 +151,17 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::missing_library_hint;
+    use std::ffi::OsStr;
+
+    use super::{is_process_serial, missing_library_hint};
+
+    #[test]
+    fn the_finders_process_serial_is_told_from_real_arguments() {
+        assert!(is_process_serial(OsStr::new("-psn_0_12345")));
+        for real in ["-psn", "psn_0_1", "照片.jpg", "--help", "convert", "-p"] {
+            assert!(!is_process_serial(OsStr::new(real)), "{real}");
+        }
+    }
 
     #[test]
     fn a_missing_keyboard_library_names_the_packages_to_install() {
