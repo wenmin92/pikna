@@ -28,6 +28,12 @@ const PRIMARY_BG: u32 = 0xFF3367D6;
 const PRIMARY_HOVER: u32 = 0xFF4A7BE8;
 const SEGMENT_ON: u32 = 0xFF3B5FA8;
 const ROW_FOCUS: u32 = 0x14FFFFFF;
+/// 标题栏的底色：比正文区略亮，不透明（几次叠画也不会变）。
+const TITLE_BG: u32 = 0xFF2C2D30;
+/// 分隔线：白色的一层薄薄的。
+const RULE: u32 = 0x33FFFFFF;
+/// 列表里相邻两行之间的细线：比分隔线更淡。
+const ROW_RULE: u32 = 0x14FFFFFF;
 /// 盖在停用字段上的一层：面板底色，六成不透明。
 const DIMMED: u32 = 0x99242424;
 
@@ -74,6 +80,17 @@ impl Form {
         let p = self.panel;
         let radius = (em as f32 * 0.5).round() as i32;
         fill(c, p, radius, PANEL_BG);
+        // 标题栏：一条比正文略亮的底，底下一道细线，把标题和下面的内容分开
+        let band = Rect::new(p.x + 1, p.y + 1, p.w - 2, self.m.title_h - 1);
+        fill(c, band, radius - 1, TITLE_BG);
+        c.fill_rect(
+            band.x,
+            band.y + band.h / 2,
+            u(band.w),
+            u(band.h - band.h / 2),
+            TITLE_BG,
+        );
+        c.fill_rect(band.x, band.bottom() - 1, u(band.w), 1, RULE);
         outline(c, p, radius, 1, PANEL_EDGE);
         let lh = text.line_height(em);
         let title = text.ellipsize(&self.title, em, self.m.content_w());
@@ -96,6 +113,7 @@ impl Form {
                 Field::Text(s) => self.draw_text(c, text, em, s, false, *row),
                 Field::Lead(s) => self.draw_text(c, text, em, s, true, *row),
                 Field::Gap => {}
+                Field::Rule => c.fill_rect(row.x, row.y + row.h / 2, u(row.w), 1, RULE),
                 Field::Slider(s) => self.draw_slider(c, text, em, i, s, *row),
                 Field::Number(n) => self.draw_number(c, text, em, i, n, *row),
                 Field::Input(t) => self.draw_input(c, text, em, i, t, *row),
@@ -357,15 +375,32 @@ impl Form {
     ) {
         let m = &self.m;
         let lh = text.line_height(em);
+        // 列表像一个凹下去的框：比面板暗一层，带细边，跟上下的内容分得开（左右与别的控件对齐，上下比行多出 3 像素）
+        let well = Rect::new(row.x, row.y - 3, row.w, row.h + 6);
+        fill(c, well, m.radius(), FIELD_BG);
+        outline(c, well, m.radius(), 1, FIELD_EDGE);
         let body = list_body(row, list.scrollable(), m);
         let top = list.top();
         for k in 0..list.shown() {
             let Some(entry) = list.items.get(top + k) else {
                 break;
             };
-            let item = list_item(body, k, m);
+            // 行只是画得往里缩了 2 像素，别紧贴着框的边；点哪一行仍按整行算
+            let at = list_item(body, k, m);
+            let item = Rect::new(at.x + 2, at.y, at.w - 4, at.h);
             let on = top + k == list.selected;
             let hovered = self.hover.is_some_and(|h| h.field == i && h.sub == top + k);
+            // 相邻两行之间一道细线（选中的那行自己有底色，不画）；最后一行底下就是框的边
+            let last = k + 1 == list.shown() || top + k + 1 == list.items.len();
+            if !on && !last && top + k + 1 != list.selected {
+                c.fill_rect(
+                    item.x + m.em / 2,
+                    item.bottom() - 1,
+                    u(item.w - m.em),
+                    1,
+                    ROW_RULE,
+                );
+            }
             if on {
                 fill(c, item, m.radius(), SEGMENT_ON);
                 if self.is_focused(i) {
@@ -398,7 +433,7 @@ impl Form {
             }
         }
         if list.scrollable() {
-            let track = scroll_track(row, m);
+            let track = scroll_track(row, m).offset(-2, 0);
             fill(c, track, track.w / 2, TRACK);
             let thumb = scroll_thumb(track, list.items.len(), list.shown(), top);
             let held = matches!(self.drag, Some(Drag::Scroll(f)) if f == i);
@@ -666,6 +701,57 @@ mod tests {
         assert_eq!(glow(&lead, second), glow(&plain, second), "第二行不该变");
     }
 
+    #[test]
+    fn a_rule_is_a_one_pixel_line_across_the_row_and_nothing_else() {
+        let (w, h) = (500usize, 400usize);
+        let mut text = Text::new();
+        let mut f = Form::new("t", vec![Field::Rule]);
+        f.layout(w as i32, h as i32, 14);
+        let mut buf = vec![0xFF000000u32; w * h];
+        f.draw(&mut Canvas::new(&mut buf, w, h), &mut text, 14);
+        let row = f.rows[0];
+        let at = |x: i32, y: i32| buf[y as usize * w + x as usize];
+        let mid = row.y + row.h / 2;
+        let (x0, panel) = (row.x + row.w / 2, at(row.x + 2, row.y + 1));
+        let line = at(x0, mid);
+        assert_ne!(line, panel, "正中该有一条线");
+        for x in row.x..row.right() {
+            assert_eq!(at(x, mid), line, "线要铺满整行，第 {x} 列断了");
+        }
+        for y in (row.y..row.bottom()).filter(|&y| y != mid) {
+            assert_eq!(at(x0, y), panel, "线只有 1 像素粗，第 {y} 行不该有东西");
+        }
+    }
+
+    #[test]
+    fn a_list_sits_in_a_darker_well_with_a_rim() {
+        let (w, h) = (500usize, 400usize);
+        let mut text = Text::new();
+        let mut f = Form::new("t", vec![Field::list(&["甲", "乙", "丙"], 2)]);
+        f.layout(w as i32, h as i32, 14);
+        let mut buf = vec![0xFF000000u32; w * h];
+        f.draw(&mut Canvas::new(&mut buf, w, h), &mut text, 14);
+        let row = f.rows[0];
+        let at = |x: i32, y: i32| buf[y as usize * w + x as usize];
+        // 第一行（没选中）最左边的一个像素：是框底色，比框外的面板暗
+        let y = row.y + row.h / 6;
+        let sum = |c: u32| ((c >> 16) & 0xFF) + ((c >> 8) & 0xFF) + (c & 0xFF);
+        assert_eq!(at(row.x + 1, y), FIELD_BG, "框里是比面板暗的底色");
+        assert!(
+            sum(at(row.x + 1, y)) < sum(at(row.x - 8, y)),
+            "框要比外面的面板暗"
+        );
+        // 框的边在行上方 3 像素，亮于框里也亮于面板
+        let rim = at(row.x + row.w / 2, row.y - 3);
+        assert!(sum(rim) > sum(FIELD_BG), "上沿该有一圈浅色的边");
+        // 左右与别的控件对齐，不比行宽
+        assert_eq!(at(row.x - 1, y), at(row.x - 8, y), "框不该比行向左伸出去");
+        assert_eq!(
+            at(row.right(), y),
+            at(row.right() + 8, y),
+            "框不该比行向右伸出去"
+        );
+    }
     #[test]
     fn selected_and_focused_states_look_different() {
         let mut text = Text::new();

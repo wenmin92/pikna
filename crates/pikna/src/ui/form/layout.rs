@@ -68,7 +68,7 @@ impl Metrics {
             em,
             pad: f(1.0),
             panel_w: f(PANEL_EM),
-            title_h: f(2.2),
+            title_h: f(2.6),
             row: f(2.1),
             line: f(1.45),
             item: f(1.9),

@@ -340,6 +340,8 @@ pub enum Field {
     Lead(String),
     /// 与上一行拉开一点距离。
     Gap,
+    /// 一条分隔线（上下各留一点空）：把面板分成几块，每块各管一件事。
+    Rule,
     Slider(Slider),
     Number(Number),
     /// 横排分段的单选，选项少而短时用。
@@ -833,7 +835,8 @@ impl Form {
                         v.push(Focus { field: i, sub: k });
                     }
                 }
-                Field::Text(_) | Field::Lead(_) | Field::Gap | Field::Progress(_) => {}
+                Field::Text(_) | Field::Lead(_) | Field::Gap | Field::Rule | Field::Progress(_) => {
+                }
             }
         }
         v
@@ -881,6 +884,7 @@ fn row_height(f: &Field, m: &Metrics) -> i32 {
     match f {
         Field::Text(s) | Field::Lead(s) => m.line * s.lines().count().max(1) as i32,
         Field::Gap => m.gap,
+        Field::Rule => m.gap * 2,
         Field::Slider(_)
         | Field::Number(_)
         | Field::Input(_)

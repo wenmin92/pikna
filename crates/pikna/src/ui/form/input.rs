@@ -219,7 +219,9 @@ impl Form {
                     _ => Event::None,
                 }
             }
-            Field::Text(_) | Field::Lead(_) | Field::Gap | Field::Progress(_) => Event::None,
+            Field::Text(_) | Field::Lead(_) | Field::Gap | Field::Rule | Field::Progress(_) => {
+                Event::None
+            }
         }
     }
 
@@ -472,7 +474,9 @@ impl Form {
                         .position(|r| r.contains(x, y))
                         .map(|sub| Focus { field: i, sub })
                 }
-                Field::Text(_) | Field::Lead(_) | Field::Gap | Field::Progress(_) => None,
+                Field::Text(_) | Field::Lead(_) | Field::Gap | Field::Rule | Field::Progress(_) => {
+                    None
+                }
             };
         }
         None
@@ -546,6 +550,7 @@ impl Form {
             | Field::Text(_)
             | Field::Lead(_)
             | Field::Gap
+            | Field::Rule
             | Field::Progress(_) => Event::None,
         };
         if ev == Event::None {
@@ -746,6 +751,7 @@ impl Form {
             | Field::Text(_)
             | Field::Lead(_)
             | Field::Gap
+            | Field::Rule
             | Field::Progress(_) => Event::None,
         }
     }

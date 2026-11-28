@@ -5,7 +5,7 @@
 //! 真的去写文件由 `App` 做（[`Outcome::Change`]）：写进去、生效，再把结果交回来
 //! （[`State::synced`]）。成了，面板按文件现在的样子刷新；没成，原因写在面板里，输入的内容留着。
 //!
-//! 三页共用最上面的“页”选择与紧接着的列表（第 0、1 个字段），其余字段各页不同，位置见
+//! 三页共用最上面的“页”选择与它下面的列表（第 0、2 个字段，中间空一行），其余字段各页不同，位置见
 //! [`general`]、[`keys`]、[`tools`]。切页、常规页换选项时整页重建；快捷键与外部工具两页的列表很长，
 //! 换选项时就地改文字，列表滚到的位置不动。
 
@@ -22,33 +22,33 @@ use crate::ui::toolbar::Action;
 /// 面板的宽度（字号的倍数）：列表里名字与说明要并排放。
 const WIDTH_EM: f32 = 36.0;
 
-/// 页选择与列表在每一页里都是前两个字段。
+/// 页选择在每一页里都是第 0 个字段，空一行（第 1 个），接着是列表（第 2 个）。
 const PAGES: usize = 0;
-const LIST: usize = 1;
+const LIST: usize = 2;
 
-/// 常规页其余字段的位置（第 2 个是选中那项的说明）。
+/// 常规页其余字段的位置（列表之后空一行，第 4 个是选中那项的说明，再隔一条分隔线才是编辑的地方）。
 mod general {
-    pub(super) const EDIT: usize = 3;
-    pub(super) const NOTE: usize = 4;
+    pub(super) const EDIT: usize = 6;
+    pub(super) const NOTE: usize = 7;
 }
 
-/// 快捷键页其余字段的位置（第 4 个是用法说明）。
+/// 快捷键页其余字段的位置（第 5 个是分隔线，第 7 个是用法说明）。
 mod keys {
-    pub(super) const NOW: usize = 2;
-    pub(super) const TRIGGER: usize = 3;
-    pub(super) const NOTE: usize = 5;
+    pub(super) const NOW: usize = 4;
+    pub(super) const TRIGGER: usize = 6;
+    pub(super) const NOTE: usize = 8;
     #[cfg(test)]
-    pub(super) const BUTTONS: usize = 6;
+    pub(super) const BUTTONS: usize = 10;
 }
 
-/// 外部工具页其余字段的位置（第 5 个是命令行写法的说明）。
+/// 外部工具页其余字段的位置（第 7 个是命令行写法的说明）。
 mod tools {
-    pub(super) const NAME: usize = 2;
-    pub(super) const RUN: usize = 3;
-    pub(super) const KEY: usize = 4;
-    pub(super) const NOTE: usize = 6;
+    pub(super) const NAME: usize = 4;
+    pub(super) const RUN: usize = 5;
+    pub(super) const KEY: usize = 6;
+    pub(super) const NOTE: usize = 8;
     #[cfg(test)]
-    pub(super) const BUTTONS: usize = 7;
+    pub(super) const BUTTONS: usize = 10;
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -192,7 +192,8 @@ impl State {
 
     fn fields(&self) -> Vec<Field> {
         let pages = Page::ALL.map(Page::title);
-        let mut fields = vec![Field::choice("", &pages, self.page.index())];
+        // 页选择与下面的内容之间空一行：标签栏不挤在列表上
+        let mut fields = vec![Field::choice("", &pages, self.page.index()), Field::Gap];
         fields.extend(match self.page {
             Page::General => self.general_fields(),
             Page::Keys => self.keys_fields(),
@@ -230,9 +231,12 @@ impl State {
         buttons.push(Button::new("close", "关闭", Role::Cancel));
         vec![
             Field::list_of(self.general_items(), self.general, Setting::ALL.len()),
+            Field::Gap,
             Field::text(about),
+            Field::Rule,
             edit,
             Field::lead(""),
+            Field::Rule,
             Field::buttons(buttons),
         ]
     }
@@ -259,13 +263,16 @@ impl State {
     fn keys_fields(&self) -> Vec<Field> {
         vec![
             Field::list_of(self.command_items(), self.command, 7),
+            Field::Gap,
             Field::text(&self.command_now()),
+            Field::Rule,
             Field::input("按键", "", 40).with_hint("如 Ctrl+K、F9、mouse:middle，不分大小写"),
             Field::text(
                 "写下按键（或点“录入”再按一下），点“绑定”给这个命令。\n\
                  “解除”清掉框里的按键；框空着就清掉这个命令的全部按键。",
             ),
             Field::lead(""),
+            Field::Rule,
             Field::buttons(vec![
                 Button::new("capture", "录入", Role::Normal),
                 Button::new("bind", "绑定", Role::Primary),
@@ -313,6 +320,7 @@ impl State {
         let (name, run, key) = self.tool_texts();
         vec![
             Field::list_of(self.tool_items(), self.tool, 5),
+            Field::Gap,
             Field::input("名称", &name, 40).with_hint("菜单里显示的名字，如 画图"),
             Field::input("命令行", &run, 400).with_hint("如 mspaint.exe \"%f\""),
             Field::input("快捷键", &key, 40).with_hint("可以不填，如 Ctrl+E"),
@@ -321,6 +329,7 @@ impl State {
                  没有 % 时，路径加在命令行最后；路径含反斜杠时用单引号括起来。",
             ),
             Field::lead(""),
+            Field::Rule,
             Field::buttons(vec![
                 Button::new("capture", "录入", Role::Normal),
                 Button::new("save", "保存", Role::Primary),

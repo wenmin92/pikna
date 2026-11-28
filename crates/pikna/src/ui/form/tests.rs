@@ -1741,3 +1741,29 @@ fn a_text_box_scrolls_only_when_the_caret_leaves_the_box() {
     paint(&f, &mut text, 900, 700);
     assert_eq!(first(&f), 0);
 }
+
+#[test]
+fn a_rule_takes_room_and_never_takes_focus_or_clicks() {
+    let mut f = Form::new(
+        "t",
+        vec![
+            Field::check("上", false),
+            Field::Rule,
+            Field::check("下", false),
+        ],
+    );
+    f.layout(900, 700, 14);
+    // 两倍的空隙那么高，上下各留一点空，线画在正中
+    assert_eq!(f.rows[1].h, f.m.gap * 2);
+    assert_eq!(f.rows[0].bottom(), f.rows[1].y);
+    assert_eq!(f.rows[1].bottom(), f.rows[2].y);
+    // Tab 从上面的复选框直接到下面的，不停在分隔线上
+    f.focus = Some(Focus { field: 0, sub: 0 });
+    press(&mut f, Key::Tab);
+    assert_eq!(f.focus.map(|x| x.field), Some(2));
+    // 点在分隔线上什么也不发生：焦点不动、不触发事件
+    let (x, y) = center(&f, 1);
+    assert_eq!(f.mouse_down(x, y), Event::None);
+    assert_eq!(f.focus.map(|x| x.field), Some(2));
+    assert_eq!(f.mouse_up(x, y), Event::None);
+}

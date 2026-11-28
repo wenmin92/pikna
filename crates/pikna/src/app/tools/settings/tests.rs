@@ -895,3 +895,48 @@ fn the_panel_is_wider_than_an_ordinary_one() {
     plain.layout(1200, 900, 14);
     assert!(wide.rect().w > plain.rect().w);
 }
+
+#[test]
+fn every_page_keeps_its_groups_apart_with_rules_and_ends_with_the_buttons() {
+    for page in [Page::General, Page::Keys, Page::Tools] {
+        let mut rig = Rig::new("");
+        rig.page(page);
+        let form = &rig.tool.form;
+        let fields: Vec<&Field> = (0..).map_while(|i| form.field(i)).collect();
+        assert!(
+            matches!(fields[PAGES], Field::Choice(_)),
+            "{page:?}：最上面是分页条"
+        );
+        assert!(
+            matches!(fields[PAGES + 1], Field::Gap),
+            "{page:?}：分页条和列表之间要留空"
+        );
+        assert!(
+            matches!(fields[LIST], Field::List(_)),
+            "{page:?}：分页条下面是列表"
+        );
+        assert!(
+            matches!(fields.last(), Some(Field::Buttons(_))),
+            "{page:?}：最后一行是按钮"
+        );
+        assert!(
+            matches!(fields[fields.len() - 2], Field::Rule),
+            "{page:?}：按钮上面要有一条分隔线"
+        );
+        // 列表带着说明（挑一项）、编辑区（改这一项）、按钮：三块之间隔着两条线；
+        // 外部工具页的列表下面直接是输入框，没有说明可隔，列表自己的框就是边界，只剩按钮上面那一条
+        let rules = fields.iter().filter(|f| matches!(f, Field::Rule)).count();
+        let want = if page == Page::Tools { 1 } else { 2 };
+        assert_eq!(rules, want, "{page:?}：分隔线的数量");
+        // 分隔线不抢焦点：整页 Tab 一圈，停靠点上没有一个落在分隔线上
+        let inert: Vec<bool> = fields
+            .iter()
+            .map(|f| matches!(f, Field::Rule | Field::Gap))
+            .collect();
+        for _ in 0..inert.len() * 2 {
+            rig.tool.form.key(FormKey::Tab, FormMods::default());
+            let at = rig.tool.form.focused().expect("Tab 之后总有焦点");
+            assert!(!inert[at], "{page:?}：焦点落在了第 {at} 行的分隔线或空隙上");
+        }
+    }
+}
