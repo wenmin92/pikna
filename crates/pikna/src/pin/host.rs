@@ -305,6 +305,7 @@ fn open_one(
         surface,
         pyramid: Pyramid::new(pin.bitmap),
         zoom,
+        thumbnail: None,
         opacity,
         on_top: options.on_top,
         focused: false,
@@ -330,6 +331,8 @@ struct Shown {
     /// 图本身（旋转、翻转之后的样子）。
     pyramid: Pyramid,
     zoom: f64,
+    /// 缩成缩略图之前的倍率；`Some` 就是现在正是缩略图（再切一次回到这个倍率，自己改了倍率就不再是缩略图）。
+    thumbnail: Option<f64>,
     /// 不透明度（百分数）。
     opacity: u8,
     on_top: bool,
@@ -395,6 +398,8 @@ impl Shown {
             Cmd::CloseAll => return Act::CloseAll,
             Cmd::Zoom(notches) => self.zoom_by(notches, self.centre()),
             Cmd::ActualSize => self.zoom_to(1.0, self.centre()),
+            Cmd::Reset => self.reset(self.centre()),
+            Cmd::Thumbnail => self.toggle_thumbnail(self.centre()),
             Cmd::Opacity(steps) => self.change_opacity(steps),
             Cmd::Nudge(dx, dy) => self.nudge(dx, dy),
             Cmd::Rotate(clockwise) => self.reshape(|bitmap| {
@@ -441,6 +446,11 @@ impl Shown {
                         && dist(from, self.cursor) <= DOUBLE_CLICK_SLOP
                 });
                 if double {
+                    // Shift+双击不是关，是缩成缩略图（再来一次放回去）
+                    if self.mods.shift_key() {
+                        self.toggle_thumbnail(self.cursor);
+                        return Act::Stay;
+                    }
                     return Act::Close;
                 }
                 self.press = Some(self.cursor);
@@ -451,7 +461,7 @@ impl Shown {
                     self.last_click = Some((Instant::now(), self.cursor));
                 }
             }
-            (MouseButton::Middle, ElementState::Pressed) => return Act::Close,
+            (MouseButton::Middle, ElementState::Pressed) => self.reset(self.cursor),
             _ => {}
         }
         Act::Stay
@@ -490,6 +500,11 @@ impl Shown {
 
     /// 缩放到 `zoom`：窗口改大小，同时挪位置，让 `anchor`（窗口内的点）下的画面不动。
     fn zoom_to(&mut self, zoom: f64, anchor: (f64, f64)) {
+        self.zoom_within(zoom, anchor, false);
+    }
+
+    /// 同 [`Self::zoom_to`]；`in_view` 为真时再把窗口挪回它所在那块屏的工作区里（放大之后别有一截在屏幕外面）。
+    fn zoom_within(&mut self, zoom: f64, anchor: (f64, f64), in_view: bool) {
         let natural = self.natural();
         let zoom = geom::clamp_zoom(natural, zoom);
         if (zoom - self.zoom).abs() < 1e-9 {
@@ -498,14 +513,43 @@ impl Shown {
         let old = self.window.inner_size();
         let new = geom::window_size(natural, zoom);
         self.zoom = zoom;
+        // 自己改了倍率，就不再是缩略图了
+        self.thumbnail = None;
         if let Ok(pos) = self.window.outer_position() {
-            let at = geom::anchored((pos.x, pos.y), (old.width, old.height), new, anchor);
+            let mut at = geom::anchored((pos.x, pos.y), (old.width, old.height), new, anchor);
+            if in_view {
+                let area = platform::work_area(self.window.current_monitor());
+                at = geom::keep_inside(at, new, area);
+            }
             self.window
                 .set_outer_position(PhysicalPosition::new(at.0, at.1));
         }
         let _ = self
             .window
             .request_inner_size(PhysicalSize::new(new.0, new.1));
+    }
+
+    /// 复位：回到 100% 的大小（`anchor` 下的画面不动）与完全不透明。
+    fn reset(&mut self, anchor: (f64, f64)) {
+        self.zoom_to(1.0, anchor);
+        self.opacity = 100;
+        self.apply_opacity();
+    }
+
+    /// 缩成缩略图（长边 [`geom::THUMBNAIL_SIDE`] 像素），再来一次放回缩之前的倍率。
+    /// 已经没有缩略图那么大的小图，缩不动，什么也不做。
+    fn toggle_thumbnail(&mut self, anchor: (f64, f64)) {
+        match self.thumbnail.take() {
+            Some(before) => self.zoom_within(before, anchor, true),
+            None => {
+                let before = self.zoom;
+                let small = geom::thumbnail_zoom(self.natural(), before);
+                if small < before - 1e-9 {
+                    self.zoom_within(small, anchor, false);
+                    self.thumbnail = Some(before);
+                }
+            }
+        }
     }
 
     fn nudge(&mut self, dx: i32, dy: i32) {

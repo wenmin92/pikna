@@ -13,6 +13,10 @@ pub enum Cmd {
     Zoom(f64),
     /// 回到 100%。
     ActualSize,
+    /// 复位：回到 100%，也回到完全不透明（Snipaste 里的鼠标中键）。
+    Reset,
+    /// 缩成缩略图，再来一次回到原来的大小。
+    Thumbnail,
     /// 不透明度加这么多格（负数是减）。
     Opacity(i32),
     /// 窗口挪动这么多像素（横、纵）。
@@ -55,6 +59,7 @@ pub fn command_for(key: &Key<&str>, mods: ModifiersState) -> Option<Cmd> {
                 "h" if plain => Some(Cmd::Flip(true)),
                 "v" if plain => Some(Cmd::Flip(false)),
                 "t" if plain => Some(Cmd::ToggleTop),
+                "m" if plain => Some(Cmd::Thumbnail),
                 _ => None,
             }
         }
@@ -77,6 +82,7 @@ fn named_command(key: NamedKey, shift: bool, alt: bool) -> Option<Cmd> {
         NamedKey::PageUp => Some(Cmd::Opacity(1)),
         NamedKey::PageDown => Some(Cmd::Opacity(-1)),
         NamedKey::Home => Some(Cmd::ActualSize),
+        NamedKey::Backspace => Some(Cmd::Reset),
         _ => None,
     }
 }

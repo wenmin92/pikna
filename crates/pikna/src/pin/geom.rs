@@ -17,6 +17,9 @@ const CASCADE: i32 = 32;
 /// 错开几张之后回到起点。
 const CASCADE_TURNS: usize = 8;
 
+/// 缩略图的长边（像素）：能认出是哪一张，又不占地方。
+pub const THUMBNAIL_SIDE: f64 = 160.0;
+
 /// 不透明度的下限：再淡就找不到了。
 pub const MIN_OPACITY: u8 = 10;
 /// 调不透明度的一格（百分点）。
@@ -48,6 +51,13 @@ pub fn clamp_zoom(natural: (usize, usize), zoom: f64) -> f64 {
 pub fn window_size(natural: (usize, usize), zoom: f64) -> (u32, u32) {
     let side = |n: usize| (n as f64 * zoom).round().clamp(1.0, MAX_SIDE) as u32;
     (side(natural.0), side(natural.1))
+}
+
+/// 缩成缩略图的倍率：长边缩到 [`THUMBNAIL_SIDE`]。现在的倍率已经更小就不变（缩略图只会更小，不把小图放大）；
+/// 细长的图受窗口短边下限的限制，缩不到那么小，也照 [`clamp_zoom`] 的范围来。
+pub fn thumbnail_zoom(natural: (usize, usize), zoom: f64) -> f64 {
+    let long = natural.0.max(natural.1).max(1) as f64;
+    clamp_zoom(natural, zoom.min(THUMBNAIL_SIDE / long))
 }
 
 /// 刚好放进 `area` 的最大倍率（宽与高各占 [`SCREEN_SHARE`]）。

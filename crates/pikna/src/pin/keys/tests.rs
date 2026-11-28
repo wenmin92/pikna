@@ -81,6 +81,19 @@ fn r_rotates_h_and_v_flip_and_t_toggles_the_top() {
 }
 
 #[test]
+fn backspace_resets_and_m_toggles_the_thumbnail() {
+    assert_eq!(named(NamedKey::Backspace, NONE), Some(Cmd::Reset));
+    assert_eq!(typed("m", NONE), Some(Cmd::Thumbnail));
+    // 大写（Caps Lock 或 Shift）一样
+    assert_eq!(typed("M", ModifiersState::SHIFT), Some(Cmd::Thumbnail));
+    // 配着 Ctrl（Cmd）或 Alt 的 M 是别的组合键，不抢
+    assert_eq!(typed("m", ModifiersState::CONTROL), None);
+    assert_eq!(typed("m", ModifiersState::SUPER), None);
+    assert_eq!(typed("m", ModifiersState::ALT), None);
+    assert_eq!(named(NamedKey::Backspace, ModifiersState::ALT), None);
+}
+
+#[test]
 fn ctrl_c_copies_and_a_bare_c_does_not() {
     assert_eq!(typed("c", ModifiersState::CONTROL), Some(Cmd::Copy));
     assert_eq!(typed("C", ModifiersState::SUPER), Some(Cmd::Copy));

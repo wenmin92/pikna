@@ -45,6 +45,47 @@ fn a_zoom_is_always_brought_into_the_range() {
 }
 
 #[test]
+fn a_thumbnail_is_the_image_shrunk_until_its_long_side_is_160_pixels() {
+    // 1600×1000 原大小：长边 1600 缩到 160，倍率 0.1
+    let z = thumbnail_zoom((1600, 1000), 1.0);
+    assert!(close(z, 0.1), "{z}");
+    assert_eq!(window_size((1600, 1000), z), (160, 100));
+    // 竖着的图一样看长边
+    let z = thumbnail_zoom((1000, 2000), 1.0);
+    assert_eq!(window_size((1000, 2000), z), (80, 160));
+    // 已经放大着或缩小着的：缩略图的大小只跟图有关，跟现在的倍率无关
+    assert_eq!(thumbnail_zoom((1600, 1000), 3.0), z_of((1600, 1000)));
+    assert_eq!(thumbnail_zoom((1600, 1000), 0.5), z_of((1600, 1000)));
+}
+
+fn z_of(natural: (usize, usize)) -> f64 {
+    thumbnail_zoom(natural, 1.0)
+}
+
+#[test]
+fn a_window_already_smaller_than_a_thumbnail_is_left_alone() {
+    // 100×100 的图自己就比缩略图小：不放大它
+    assert_eq!(thumbnail_zoom((100, 100), 1.0), 1.0);
+    // 缩小着的更不动：缩略图只会更小
+    let z = thumbnail_zoom((1600, 1000), 0.05);
+    assert!(close(z, 0.05), "{z}");
+    // 不是数的倍率不出岔子，也在范围里
+    let (lo, hi) = zoom_limits((1600, 1000));
+    let z = thumbnail_zoom((1600, 1000), f64::NAN);
+    assert!((lo..=hi).contains(&z), "{z}");
+}
+
+#[test]
+fn a_very_long_picture_cannot_be_shrunk_below_the_short_side_limit() {
+    // 4000×40：长边缩到 160 时短边只有 1.6 像素，窗口的短边下限（24 像素）说了算
+    let natural = (4000, 40);
+    let z = thumbnail_zoom(natural, 1.0);
+    let (lo, _) = zoom_limits(natural);
+    assert!(close(z, lo), "{z} {lo}");
+    assert_eq!(window_size(natural, z).1, 24);
+}
+
+#[test]
 fn the_window_is_the_image_times_the_zoom_in_whole_pixels() {
     assert_eq!(window_size((800, 600), 1.0), (800, 600));
     assert_eq!(window_size((800, 600), 0.5), (400, 300));
