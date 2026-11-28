@@ -425,23 +425,31 @@ impl App {
         self.request_redraw();
     }
 
-    /// 窗口置顶开关：开着时总在别的窗口前面。只在这次运行里有效。
+    /// 窗口置顶开关：开着时总在别的窗口前面。只在这次运行里有效（要每次启动都这样，改配置里的
+    /// `window.on_top`）。
     fn toggle_on_top(&mut self) {
-        let Some(win) = self.window.clone() else {
+        if self.window.is_none() {
             return;
-        };
-        self.on_top = !self.on_top;
-        win.set_window_level(if self.on_top {
-            WindowLevel::AlwaysOnTop
-        } else {
-            WindowLevel::Normal
-        });
+        }
+        self.set_on_top(!self.on_top);
         let text = if self.on_top {
             "窗口已置顶"
         } else {
             "已取消置顶"
         };
         self.flash(text.into(), Tone::Normal, Some(DONE_FLASH));
+    }
+
+    /// 让窗口总在最前（或取消）。窗口还没建出来就只记下来，建窗口时照办。
+    pub(super) fn set_on_top(&mut self, on: bool) {
+        self.on_top = on;
+        if let Some(win) = &self.window {
+            win.set_window_level(if on {
+                WindowLevel::AlwaysOnTop
+            } else {
+                WindowLevel::Normal
+            });
+        }
     }
 
     /// 进出全屏。进入时窗口铺满当前显示器并重新适应；退出时按图像重新排布窗口。

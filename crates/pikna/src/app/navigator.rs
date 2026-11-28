@@ -266,7 +266,7 @@ impl App {
         let s = win.inner_size();
         let win_size = (s.width as f64, s.height as f64);
         let mut next = self.view;
-        let target = view::step_zoom(next.zoom, steps);
+        let target = view::step_zoom_by(next.zoom, steps, self.zoom_factor);
         next.zoom_about((win_size.0 / 2.0, win_size.1 / 2.0), target, img, win_size);
         self.apply_nav_view(next);
         self.toast(ToastKind::Zoom);

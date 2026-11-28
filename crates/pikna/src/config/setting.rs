@@ -3,8 +3,8 @@
 //! 不冲掉用户写的注释，改完立刻读回来核对，对不上就一个字也不写。
 //!
 //! 每个设置有一个名字：
-//! - 普通设置：`single_instance`、`view.background`、`view.border`、
-//!   `slideshow.interval`、`slideshow.loop`，见 [`Setting`]；
+//! - 普通设置：`single_instance`、`view.background`、`slideshow.interval` 等，
+//!   全部见 [`Setting::ALL`]；
 //! - 按键与鼠标：`keys.<触发>`，值是命令名（写成 `""` 是取消它原来的绑定）；
 //! - 外部工具：`tool.<第几个>.name`、`.run`、`.key`（第几个从 1 数起），
 //!   `tool.<第几个>` 指整个工具。
@@ -18,8 +18,10 @@ use std::time::Duration;
 use super::edit::{self, At, Place};
 use super::toml::Value;
 use super::{
-    parse_color, write_atomically, Config, ToolSpec, DEFAULT_BACKGROUND, DEFAULT_BORDER,
-    DEFAULT_SLIDESHOW_INTERVAL, DEFAULT_SLIDESHOW_LOOP, MAX_TOOLS, SLIDESHOW_SECS,
+    parse_color, write_atomically, Config, ToolSpec, BORDER_WIDTH, CACHE_MB, DEFAULT_BACKGROUND,
+    DEFAULT_BORDER, DEFAULT_BORDER_WIDTH, DEFAULT_CACHE_MB, DEFAULT_FONT_SIZE, DEFAULT_ON_TOP,
+    DEFAULT_PRELOAD, DEFAULT_SLIDESHOW_INTERVAL, DEFAULT_SLIDESHOW_LOOP, DEFAULT_WRAP,
+    DEFAULT_ZOOM_STEP, FONT_SIZE, MAX_TOOLS, SLIDESHOW_SECS, ZOOM_STEP,
 };
 use crate::keymap::{self, Keymap};
 
@@ -29,23 +31,39 @@ pub enum Kind {
     Bool,
     Color,
     Seconds,
+    /// 一个整数，范围见 [`Setting::whole_range`]。
+    Whole,
 }
 
-/// 五个普通设置。
+/// 普通设置，按设置面板上的顺序排。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Setting {
     SingleInstance,
+    OnTop,
+    FontSize,
     Background,
     Border,
+    BorderWidth,
+    ZoomStep,
+    Wrap,
+    Preload,
+    CacheSize,
     SlideshowInterval,
     SlideshowLoop,
 }
 
 impl Setting {
-    pub const ALL: [Setting; 5] = [
+    pub const ALL: [Setting; 12] = [
         Setting::SingleInstance,
+        Setting::OnTop,
+        Setting::FontSize,
         Setting::Background,
         Setting::Border,
+        Setting::BorderWidth,
+        Setting::ZoomStep,
+        Setting::Wrap,
+        Setting::Preload,
+        Setting::CacheSize,
         Setting::SlideshowInterval,
         Setting::SlideshowLoop,
     ];
@@ -54,10 +72,29 @@ impl Setting {
     pub fn name(self) -> &'static str {
         match self {
             Setting::SingleInstance => "single_instance",
+            Setting::OnTop => "window.on_top",
+            Setting::FontSize => "ui.font_size",
             Setting::Background => "view.background",
             Setting::Border => "view.border",
+            Setting::BorderWidth => "view.border_width",
+            Setting::ZoomStep => "view.zoom_step",
+            Setting::Wrap => "browse.wrap",
+            Setting::Preload => "browse.preload",
+            Setting::CacheSize => "cache.size",
             Setting::SlideshowInterval => "slideshow.interval",
             Setting::SlideshowLoop => "slideshow.loop",
+        }
+    }
+
+    /// 设置面板上给设置分的组：同一组的挨着排。
+    pub fn group(self) -> &'static str {
+        match self {
+            Setting::SingleInstance | Setting::OnTop | Setting::FontSize => "窗口与界面",
+            Setting::Background | Setting::Border | Setting::BorderWidth | Setting::ZoomStep => {
+                "查看"
+            }
+            Setting::Wrap | Setting::Preload | Setting::CacheSize => "浏览与缓存",
+            Setting::SlideshowInterval | Setting::SlideshowLoop => "幻灯片",
         }
     }
 
@@ -65,8 +102,15 @@ impl Setting {
     pub fn label(self) -> &'static str {
         match self {
             Setting::SingleInstance => "只开一个窗口",
+            Setting::OnTop => "窗口总在最前",
+            Setting::FontSize => "界面字号（像素）",
             Setting::Background => "画布底色",
             Setting::Border => "边框颜色",
+            Setting::BorderWidth => "边框宽度（像素）",
+            Setting::ZoomStep => "滚轮每格缩放（%）",
+            Setting::Wrap => "翻到头后接着翻",
+            Setting::Preload => "预读相邻的图",
+            Setting::CacheSize => "解码缓存上限（MB）",
             Setting::SlideshowInterval => "幻灯片间隔（秒）",
             Setting::SlideshowLoop => "幻灯片循环播放",
         }
@@ -76,8 +120,15 @@ impl Setting {
     pub fn about(self) -> &'static str {
         match self {
             Setting::SingleInstance => "再次启动时把文件交给已经开着的窗口（true 或 false）",
+            Setting::OnTop => "窗口总在别的窗口前面，命令 on-top 可以临时切换（true 或 false）",
+            Setting::FontSize => "界面正文的字号，100% 缩放下的像素数（10～24）",
             Setting::Background => "画布底色（#rrggbb）",
             Setting::Border => "鼠标进入窗口时的边框色（#rrggbb）",
+            Setting::BorderWidth => "鼠标进入窗口时边框的宽度，0 是不画（0～8）",
+            Setting::ZoomStep => "滚轮滚一格放大或缩小百分之几（2～50）",
+            Setting::Wrap => "翻到最后一张再往后翻，回到第一张（true 或 false）",
+            Setting::Preload => "提前解码前后相邻的图，翻页更快、多占内存（true 或 false）",
+            Setting::CacheSize => "已解码图像占内存的上限，超过了丢最久没看的（64～16384）",
             Setting::SlideshowInterval => "幻灯片每张停留几秒（0.5～3600，可带小数）",
             Setting::SlideshowLoop => "幻灯片播到最后一张后回到第一张（true 或 false）",
         }
@@ -85,9 +136,34 @@ impl Setting {
 
     pub fn kind(self) -> Kind {
         match self {
-            Setting::SingleInstance | Setting::SlideshowLoop => Kind::Bool,
+            Setting::SingleInstance
+            | Setting::OnTop
+            | Setting::Wrap
+            | Setting::Preload
+            | Setting::SlideshowLoop => Kind::Bool,
             Setting::Background | Setting::Border => Kind::Color,
             Setting::SlideshowInterval => Kind::Seconds,
+            Setting::FontSize | Setting::BorderWidth | Setting::ZoomStep | Setting::CacheSize => {
+                Kind::Whole
+            }
+        }
+    }
+
+    /// 整数设置能填的范围；别的类型的设置没有。
+    pub fn whole_range(self) -> Option<std::ops::RangeInclusive<i64>> {
+        match self {
+            Setting::FontSize => Some(FONT_SIZE),
+            Setting::BorderWidth => Some(BORDER_WIDTH),
+            Setting::ZoomStep => Some(ZOOM_STEP),
+            Setting::CacheSize => Some(CACHE_MB),
+            Setting::SingleInstance
+            | Setting::OnTop
+            | Setting::Background
+            | Setting::Border
+            | Setting::Wrap
+            | Setting::Preload
+            | Setting::SlideshowInterval
+            | Setting::SlideshowLoop => None,
         }
     }
 
@@ -98,12 +174,20 @@ impl Setting {
     }
 
     /// 现在生效的值（文件里没写就是默认值），统一成 [`Kind`] 对应的写法：
-    /// 开关是 `Bool`，颜色是 `Str("#rrggbb")`，秒数是 `Float`。
+    /// 开关是 `Bool`，颜色是 `Str("#rrggbb")`，秒数是 `Float`，整数是 `Int`。
     pub fn current(self, cfg: &Config) -> Value {
+        let whole = |n: Option<u32>, default: u32| Value::Int(i64::from(n.unwrap_or(default)));
         match self {
             Setting::SingleInstance => Value::Bool(cfg.single_instance),
+            Setting::OnTop => Value::Bool(cfg.on_top.unwrap_or(DEFAULT_ON_TOP)),
+            Setting::FontSize => whole(cfg.font_size, DEFAULT_FONT_SIZE),
             Setting::Background => color_value(cfg.background.unwrap_or(DEFAULT_BACKGROUND)),
             Setting::Border => color_value(cfg.border.unwrap_or(DEFAULT_BORDER)),
+            Setting::BorderWidth => whole(cfg.border_width, DEFAULT_BORDER_WIDTH),
+            Setting::ZoomStep => whole(cfg.zoom_step, DEFAULT_ZOOM_STEP),
+            Setting::Wrap => Value::Bool(cfg.wrap.unwrap_or(DEFAULT_WRAP)),
+            Setting::Preload => Value::Bool(cfg.preload.unwrap_or(DEFAULT_PRELOAD)),
+            Setting::CacheSize => whole(cfg.cache_mb, DEFAULT_CACHE_MB),
             Setting::SlideshowInterval => {
                 seconds_value(cfg.slideshow_interval.unwrap_or(DEFAULT_SLIDESHOW_INTERVAL))
             }
@@ -126,6 +210,21 @@ impl Setting {
                 "false" | "off" | "no" | "0" => Ok(Value::Bool(false)),
                 _ => Err(format!("“{raw}”不是开关，应写 true 或 false")),
             },
+            Kind::Whole => {
+                let range = self.whole_range().unwrap_or(0..=i64::MAX);
+                let n: i64 = raw.parse().map_err(|_| {
+                    format!("“{raw}”不是整数（范围 {}～{}）", range.start(), range.end())
+                })?;
+                if range.contains(&n) {
+                    Ok(Value::Int(n))
+                } else {
+                    Err(format!(
+                        "{n} 不合适，应在 {}～{} 之间",
+                        range.start(),
+                        range.end()
+                    ))
+                }
+            }
             Kind::Color => {
                 // 命令行里 # 开头的词常被当成注释吃掉，所以不写 # 也认
                 let hex = if raw.starts_with('#') {

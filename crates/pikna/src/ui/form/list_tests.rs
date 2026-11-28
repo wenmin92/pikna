@@ -369,3 +369,235 @@ fn a_scrollable_list_draws_a_bar_and_a_short_one_does_not() {
     };
     assert_eq!(probe(1), probe(2));
 }
+
+// ───────────── 标题行（列表分组） ─────────────
+
+/// 三组：0 是标题，1～3 甲组；4 是标题，5、6 乙组；7 是标题，8 丙组。
+fn grouped() -> Vec<Item> {
+    vec![
+        Item::heading("甲"),
+        Item::new("a1", "1"),
+        Item::new("a2", "2"),
+        Item::new("a3", "3"),
+        Item::heading("乙"),
+        Item::new("b1", "4"),
+        Item::new("b2", "5"),
+        Item::heading("丙"),
+        Item::new("c1", "6"),
+    ]
+}
+
+/// 一个放着 [`grouped`] 的列表（最多露 `rows` 行）。
+fn grouped_form(rows: usize) -> Form {
+    let mut f = Form::new(
+        "分组",
+        vec![
+            Field::text("说明"),
+            Field::list_of(grouped(), 0, rows),
+            Field::buttons(vec![Button::new("ok", "好", Role::Primary)]),
+        ],
+    );
+    f.layout(900, 700, 14);
+    f
+}
+
+#[test]
+fn the_selection_never_rests_on_a_heading() {
+    let mut f = grouped_form(9);
+    assert_eq!(f.selected(LIST), 1, "起初选的是 0 号标题：挪到第一项");
+    for (ask, got) in [(4, 5), (7, 8), (0, 1), (99, 8), (6, 6), (8, 8)] {
+        f.set_selected(LIST, ask);
+        assert_eq!(f.selected(LIST), got, "要选 {ask}");
+    }
+    // 换了内容：选中项落在标题上，也挪到最近的一项
+    f.set_selected(LIST, 6);
+    let mut items = grouped();
+    items.insert(5, Item::heading("加"));
+    f.set_items(LIST, items);
+    assert!(!list(&f).items[f.selected(LIST)].heading);
+    // 一项都选不中（全是标题）：不出错，选中的留在原处
+    f.set_items(LIST, vec![Item::heading("没有匹配的设置")]);
+    assert_eq!(f.selected(LIST), 0);
+    for key in [
+        Key::Down,
+        Key::Up,
+        Key::PageDown,
+        Key::PageUp,
+        Key::Home,
+        Key::End,
+    ] {
+        assert_eq!(press(&mut f, key), Event::None);
+    }
+    f.set_items(LIST, Vec::new());
+    assert_eq!(f.selected(LIST), 0);
+}
+
+#[test]
+fn the_arrow_keys_step_over_the_headings_and_stop_at_both_ends() {
+    let mut f = grouped_form(9);
+    let mut path = vec![f.selected(LIST)];
+    loop {
+        match press(&mut f, Key::Down) {
+            Event::Changed(LIST) => path.push(f.selected(LIST)),
+            Event::None => break,
+            other => panic!("不该有 {other:?}"),
+        }
+    }
+    assert_eq!(path, [1, 2, 3, 5, 6, 8], "标题 4 与 7 被跨过去");
+    let mut back = vec![f.selected(LIST)];
+    while press(&mut f, Key::Up) == Event::Changed(LIST) {
+        back.push(f.selected(LIST));
+    }
+    assert_eq!(
+        back,
+        [8, 6, 5, 3, 2, 1],
+        "到第一项就停，不会停在 0 号标题上"
+    );
+    // 首尾也是项，不是标题
+    press(&mut f, Key::End);
+    assert_eq!(f.selected(LIST), 8);
+    press(&mut f, Key::Home);
+    assert_eq!(f.selected(LIST), 1);
+}
+
+#[test]
+fn page_keys_land_on_an_item_when_the_jump_ends_on_a_heading() {
+    // 一页 4 行：1 → 5 → 8，再回来 8 → 5 → 1
+    let mut f = grouped_form(4);
+    assert_eq!(f.selected(LIST), 1);
+    press(&mut f, Key::PageDown);
+    assert_eq!(f.selected(LIST), 5);
+    press(&mut f, Key::PageDown);
+    assert_eq!(f.selected(LIST), 8);
+    press(&mut f, Key::PageUp);
+    assert_eq!(f.selected(LIST), 5);
+    press(&mut f, Key::PageUp);
+    assert_eq!(f.selected(LIST), 1);
+    // 一页 3 行：1 往下 3 行是 4 号标题，改落在它前面的 3 号
+    let mut f = grouped_form(3);
+    press(&mut f, Key::PageDown);
+    assert_eq!(f.selected(LIST), 3);
+    // 从 5 往上一页（3 行）是 2
+    f.set_selected(LIST, 5);
+    press(&mut f, Key::PageUp);
+    assert_eq!(f.selected(LIST), 2);
+}
+
+#[test]
+fn a_click_on_a_heading_does_nothing_and_a_click_on_an_item_picks_it() {
+    let mut f = grouped_form(9);
+    let (x, y) = at_row(&f, 4);
+    assert_eq!(f.mouse_down(x, y), Event::None, "4 号是标题");
+    f.mouse_up(x, y);
+    assert_eq!(f.selected(LIST), 1);
+    let (x, y) = at_row(&f, 6);
+    assert_eq!(f.mouse_down(x, y), Event::Changed(LIST));
+    f.mouse_up(x, y);
+    assert_eq!(f.selected(LIST), 6);
+    // 另一个标题也一样
+    let (x, y) = at_row(&f, 7);
+    assert_eq!(f.mouse_down(x, y), Event::None);
+    f.mouse_up(x, y);
+    assert_eq!(f.selected(LIST), 6);
+}
+
+#[test]
+fn the_wheel_of_a_list_with_nothing_to_scroll_steps_over_the_headings() {
+    let mut f = grouped_form(9);
+    assert!(!list(&f).scrollable());
+    f.set_selected(LIST, 3);
+    let (x, y) = at_row(&f, 2);
+    assert_eq!(f.wheel(x, y, -1.0), Event::Changed(LIST));
+    assert_eq!(f.selected(LIST), 5, "下一项隔着标题");
+    assert_eq!(f.wheel(x, y, 1.0), Event::Changed(LIST));
+    assert_eq!(f.selected(LIST), 3);
+    // 两头到了就不动
+    f.set_selected(LIST, 1);
+    assert_eq!(f.wheel(x, y, 1.0), Event::None);
+}
+
+/// 三组各六项：0、7、14 是标题。
+fn long_groups() -> Vec<Item> {
+    let mut items = Vec::new();
+    for g in 0..3 {
+        items.push(Item::heading(&format!("组{g}")));
+        for k in 0..6 {
+            items.push(Item::new(&format!("项{g}.{k}"), ""));
+        }
+    }
+    items
+}
+
+#[test]
+fn the_first_item_of_a_group_is_shown_together_with_its_heading() {
+    let mut f = Form::new(
+        "分组",
+        vec![Field::text("说明"), Field::list_of(long_groups(), 0, 5)],
+    );
+    f.layout(900, 700, 14);
+    // 起初顶上就是第一组的标题
+    assert_eq!(state(&f), (1, 0));
+    f.set_selected(LIST, 20);
+    assert_eq!(state(&f), (20, 16), "往下走：选中的是最后一行");
+    // 往上回到一组的第一项：连标题一起露出来
+    f.set_selected(LIST, 15);
+    assert_eq!(state(&f), (15, 14), "14 号标题在最上面一行");
+    f.set_selected(LIST, 8);
+    f.set_selected(LIST, 1);
+    assert_eq!(state(&f), (1, 0));
+    // 一组中间的项：不必露出标题
+    f.set_selected(LIST, 20);
+    f.set_selected(LIST, 17);
+    assert_eq!(state(&f), (17, 16));
+}
+
+#[test]
+fn a_list_can_ask_to_keep_its_full_height_however_few_items_it_has() {
+    let mut f = Form::new(
+        "分组",
+        vec![
+            Field::text("说明"),
+            Field::list_of(items(3), 0, 7).with_full_height(),
+        ],
+    );
+    f.layout(900, 700, 14);
+    assert_eq!(list(&f).shown(), 7);
+    assert_eq!(f.rows[LIST].h, f.m.item * 7);
+    assert!(!list(&f).scrollable());
+    // 少了也不缩，多了才滚
+    f.set_items(LIST, items(1));
+    assert_eq!(f.rows[LIST].h, f.m.item * 7);
+    f.set_items(LIST, items(30));
+    assert_eq!(f.rows[LIST].h, f.m.item * 7);
+    assert!(list(&f).scrollable());
+    f.set_items(LIST, Vec::new());
+    assert_eq!(f.rows[LIST].h, f.m.item * 7, "空了也占着，面板不跳");
+    // 不要求占满的列表照旧只占需要的行
+    let mut g = form_of(3, 7);
+    g.set_items(LIST, items(1));
+    assert_eq!(g.rows[LIST].h, g.m.item);
+}
+
+#[test]
+fn a_heading_row_is_drawn_apart_from_the_items() {
+    let mut text = Text::new();
+    if !text.available() {
+        return;
+    }
+    let with_headings = paint(&grouped_form(9), &mut text, 900, 700);
+    // 同样多的行，标题换成普通项：画面不同
+    let mut plain_items = grouped();
+    for item in &mut plain_items {
+        item.heading = false;
+    }
+    let mut plain = Form::new(
+        "分组",
+        vec![
+            Field::text("说明"),
+            Field::list_of(plain_items, 0, 9),
+            Field::buttons(vec![Button::new("ok", "好", Role::Primary)]),
+        ],
+    );
+    plain.layout(900, 700, 14);
+    assert_ne!(with_headings, paint(&plain, &mut text, 900, 700));
+}

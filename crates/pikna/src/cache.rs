@@ -83,6 +83,17 @@ impl Cache {
                 used: self.tick,
             },
         );
+        self.evict(pinned);
+    }
+
+    /// 改内存上限；已经超出新上限的，淘汰最久没用的（`pinned` 照旧不动）。
+    pub fn set_budget(&mut self, budget_bytes: usize, pinned: &[&Source]) {
+        self.budget = budget_bytes;
+        self.evict(pinned);
+    }
+
+    /// 淘汰最久没用的条目，直到不超预算（或只剩 `pinned`）。
+    fn evict(&mut self, pinned: &[&Source]) {
         while self.total > self.budget {
             let victim = self
                 .map
@@ -264,6 +275,40 @@ mod tests {
         put_ready(&mut c, files[1].src(), 100, 100, &[&files[0].src()]);
         assert!(is_ready(c.get(&files[0].src())));
         assert!(c.get(&files[1].src()).is_none(), "新放入的未被钉住，被淘汰");
+    }
+
+    #[test]
+    fn lowering_the_budget_drops_the_least_recently_used_but_never_the_pinned() {
+        let files: Vec<TempFile> = (0..4)
+            .map(|i| TempFile::new(&format!("budget{i}.png"), b"x"))
+            .collect();
+        let one = blank(100, 100).bytes;
+        let mut c = Cache::new(one * 4);
+        for f in &files {
+            put_ready(&mut c, f.src(), 100, 100, &[]);
+        }
+        assert_eq!(c.len(), 4);
+        // 摸一下 0：它不再是最久没用的，1 才是
+        assert!(is_ready(c.get(&files[0].src())));
+        // 上限降到只够两张：丢掉最久没用的 1、2；3 是钉住的，0 刚用过
+        c.set_budget(one * 2, &[&files[3].src()]);
+        assert_eq!(c.len(), 2);
+        assert!(is_ready(c.get(&files[0].src())));
+        assert!(is_ready(c.get(&files[3].src())));
+        assert!(c.get(&files[1].src()).is_none());
+        assert!(c.get(&files[2].src()).is_none());
+        assert_eq!(c.total, one * 2, "丢掉的内存都退还了");
+        // 钉住的比上限还大：留着它，别的都丢
+        c.set_budget(1, &[&files[3].src()]);
+        assert_eq!(c.len(), 1);
+        assert!(is_ready(c.get(&files[3].src())));
+        // 上限调高：不会凭空多出什么，之后放得下更多
+        c.set_budget(one * 4, &[]);
+        assert_eq!(c.len(), 1);
+        for f in &files[..3] {
+            put_ready(&mut c, f.src(), 100, 100, &[]);
+        }
+        assert_eq!(c.len(), 4);
     }
 
     #[test]

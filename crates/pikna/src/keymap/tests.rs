@@ -75,6 +75,32 @@ fn names_ignore_case_and_surrounding_spaces() {
     assert_eq!(Action::from_name("tool9"), None);
 }
 
+#[test]
+fn every_fixed_command_is_in_exactly_one_group() {
+    let mut seen: Vec<Action> = Vec::new();
+    for (title, actions) in GROUPS {
+        assert!(!title.is_empty());
+        assert!(!actions.is_empty(), "{title} 是空的");
+        for action in *actions {
+            assert!(
+                !seen.contains(action),
+                "{} 出现在不止一个组里",
+                action.name()
+            );
+            seen.push(*action);
+        }
+    }
+    for action in FIXED {
+        assert!(seen.contains(action), "{} 没有归到任何组", action.name());
+    }
+    assert_eq!(seen.len(), FIXED.len());
+    // 组名彼此不同，设置面板里才分得清
+    let mut titles: Vec<&str> = GROUPS.iter().map(|(t, _)| *t).collect();
+    titles.sort_unstable();
+    titles.dedup();
+    assert_eq!(titles.len(), GROUPS.len());
+}
+
 // ---------- 写法 ----------
 
 #[test]

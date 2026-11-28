@@ -9,8 +9,8 @@ use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event_loop::ActiveEventLoop;
 
 use super::{
-    open_failed_title, App, Pending, ToastKind, CATCH_UP_LIMIT, EMPTY_WIN, LOADING_HINT_DELAY,
-    MIN_WIN, PRELOAD_MAX_FILE,
+    open_failed_title, App, Pending, ToastKind, CATCH_UP_LIMIT, DONE_FLASH, EMPTY_WIN,
+    LOADING_HINT_DELAY, MIN_WIN, PRELOAD_MAX_FILE,
 };
 use crate::cache::Slot;
 use crate::folder::FileList;
@@ -19,6 +19,7 @@ use crate::memory;
 use crate::picture::Picture;
 use crate::platform;
 use crate::source::Source;
+use crate::ui::overlay::Tone;
 use crate::view::{self, Rect, View};
 
 impl App {
@@ -197,6 +198,11 @@ impl App {
 
     /// 把前后相邻的图（文档还有下一页）排进后台预读队列（已缓存的、太大的文件不排）。
     pub(super) fn preload(&mut self) {
+        // 用户关了预读：只管眼前这一张（后台队列清空，已排的也不再解）
+        if !self.preload {
+            self.loader.set_background(&[]);
+            return;
+        }
         // 读文档是一页一页往下翻，下一页排在最前
         let mut queue: Vec<Source> = self.page_ahead().into_iter().collect();
         if self.list.len() < 2 && queue.is_empty() {
@@ -205,6 +211,10 @@ impl App {
         if self.list.len() >= 2 {
             let dir = self.nav_dir;
             for delta in [dir, -dir] {
+                // 头尾不绕圈时，那一头没有下一张
+                if !self.wrap && !self.list.reaches(delta) {
+                    continue;
+                }
                 let Some(src) = self.list.peek(delta).cloned() else {
                     continue;
                 };
@@ -280,7 +290,22 @@ impl App {
         self.attempt(el, Pending::Step(delta));
     }
 
+    /// 翻页。配置里关了“翻到头后接着翻”，到了头尾就停在原地并说一声。
     pub(super) fn step_now(&mut self, delta: isize) {
+        if !self.wrap && !self.list.reaches(delta) && self.list.len() >= 2 {
+            let text = if delta > 0 {
+                "已经是最后一张"
+            } else {
+                "已经是第一张"
+            };
+            self.flash(text.into(), Tone::Normal, Some(DONE_FLASH));
+            return;
+        }
+        self.step_through(delta);
+    }
+
+    /// 翻页，不管首尾（幻灯片循环播放要靠它绕回第一张）。
+    pub(super) fn step_through(&mut self, delta: isize) {
         if self.list.len() < 2 {
             return;
         }

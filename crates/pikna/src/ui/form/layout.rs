@@ -80,6 +80,25 @@ impl Metrics {
         }
     }
 
+    /// 紧凑的一套：字号小一成，行高、间距与留白也收紧。内容多的面板（设置）用它，
+    /// 同样大的面板里能放下更多行。
+    pub fn compact(em: u32) -> Self {
+        let base = Self::new(((em as f32 * 0.9).round() as u32).max(10));
+        let f = |k: f32| (base.em as f32 * k).round() as i32;
+        Self {
+            pad: f(0.9),
+            title_h: f(2.2),
+            row: f(1.8),
+            line: f(1.35),
+            item: f(1.65),
+            button_h: f(2.0),
+            gap: f(0.5),
+            label_w: f(5.6),
+            margin: f(0.8),
+            ..base
+        }
+    }
+
     /// 正文区的宽度。
     pub fn content_w(&self) -> i32 {
         self.panel_w - 2 * self.pad

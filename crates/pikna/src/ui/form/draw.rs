@@ -76,6 +76,8 @@ impl Form {
         if !text.available() {
             return;
         }
+        // 紧凑排布的字号是排布时算好的那个，不是调用方给的
+        let em = if self.compact { self.m.em as u32 } else { em };
         self.caret_at.set(None);
         let p = self.panel;
         let radius = (em as f32 * 0.5).round() as i32;
@@ -388,10 +390,19 @@ impl Form {
             // 行只是画得往里缩了 2 像素，别紧贴着框的边；点哪一行仍按整行算
             let at = list_item(body, k, m);
             let item = Rect::new(at.x + 2, at.y, at.w - 4, at.h);
+            // 一组的标题：强调色的字，底下一道线；不悬停、不高亮
+            if entry.heading {
+                let inner = Rect::new(item.x + m.em / 2, item.y, item.w - m.em, item.h);
+                let name = text.ellipsize(&entry.name, em, inner.w);
+                text.draw(c, inner.x, item.y + (item.h - lh) / 2, &name, em, ACCENT);
+                c.fill_rect(inner.x, item.bottom() - 1, u(inner.w), 1, RULE);
+                continue;
+            }
             let on = top + k == list.selected;
             let hovered = self.hover.is_some_and(|h| h.field == i && h.sub == top + k);
             // 相邻两行之间一道细线（选中的那行自己有底色，不画）；最后一行底下就是框的边
-            let last = k + 1 == list.shown() || top + k + 1 == list.items.len();
+            let next = list.items.get(top + k + 1);
+            let last = k + 1 == list.shown() || next.is_none() || next.is_some_and(|n| n.heading);
             if !on && !last && top + k + 1 != list.selected {
                 c.fill_rect(
                     item.x + m.em / 2,

@@ -142,6 +142,107 @@ impl Action {
     }
 }
 
+/// 命令按用途分的组：设置面板的“快捷键”页照它分层。每个固定命令（[`FIXED`]）恰好在一组里
+/// （有测试保证）；组内的顺序就是列表里的顺序。
+pub const GROUPS: &[(&str, &[Action])] = &[
+    (
+        "翻页与排序",
+        &[
+            Action::Prev,
+            Action::Next,
+            Action::First,
+            Action::Last,
+            Action::SortName,
+            Action::SortDate,
+            Action::SortSize,
+            Action::SortReverse,
+        ],
+    ),
+    (
+        "缩放与视图",
+        &[
+            Action::ZoomIn,
+            Action::ZoomOut,
+            Action::Fit,
+            Action::Actual,
+            Action::Fullscreen,
+            Action::Slideshow,
+            Action::OnTop,
+            Action::Info,
+            Action::Exif,
+        ],
+    ),
+    (
+        "动画与多页",
+        &[Action::Pause, Action::FramePrev, Action::FrameNext],
+    ),
+    (
+        "编辑",
+        &[
+            Action::RotateLeft,
+            Action::RotateRight,
+            Action::RotateAny,
+            Action::FlipH,
+            Action::FlipV,
+            Action::Crop,
+            Action::Resize,
+            Action::Expand,
+            Action::Undo,
+            Action::Redo,
+        ],
+    ),
+    (
+        "滤镜与调色",
+        &[
+            Action::Adjust,
+            Action::Blur,
+            Action::Sharpen,
+            Action::Mosaic,
+            Action::Posterize,
+            Action::Denoise,
+            Action::SoftFocus,
+            Action::Diffuse,
+            Action::OilPaint,
+            Action::ColorFilter,
+            Action::ReplaceColor,
+            Action::Grayscale,
+            Action::Sepia,
+            Action::Invert,
+            Action::Emboss,
+            Action::Edges,
+            Action::Equalize,
+        ],
+    ),
+    (
+        "文件",
+        &[
+            Action::Open,
+            Action::Paste,
+            Action::Save,
+            Action::Convert,
+            Action::Copy,
+            Action::CopyFile,
+            Action::Reveal,
+            Action::Rename,
+            Action::Delete,
+            Action::Print,
+            Action::Wallpaper,
+        ],
+    ),
+    (
+        "程序",
+        &[
+            Action::ShowMenu,
+            Action::Settings,
+            Action::Help,
+            Action::EditConfig,
+            Action::SetDefault,
+            Action::Escape,
+            Action::Close,
+        ],
+    ),
+];
+
 /// 拖动鼠标时发生什么。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DragRole {
@@ -863,9 +964,24 @@ pub fn template() -> String {
 # 再次启动 pikna 时，把文件交给已经开着的窗口，而不是另开一个（下次启动起生效）
 # single_instance = true
 
+[window]
+# on_top = false   # 窗口总在别的窗口前面；命令 on-top 可以临时切换
+
+[ui]
+# font_size = 14   # 界面正文的字号，100% 缩放下的像素数（10～24）
+
 [view]
 # background = \"#1b1b1b\"   # 画布底色
 # border = \"#4c9aff\"       # 鼠标进入窗口时的边框色
+# border_width = 2         # 边框宽度（像素），0 是不画（0～8）
+# zoom_step = 10           # 滚轮滚一格放大或缩小百分之几（2～50）
+
+[browse]
+# wrap = true      # 翻到最后一张再往后翻，回到第一张；改成 false 就停在头尾
+# preload = true   # 提前解码前后相邻的图，翻页更快、多占些内存
+
+[cache]
+# size = 512       # 已解码图像占内存的上限（MB，64～16384），超过了丢最久没看的
 
 [slideshow]
 # interval = 3     # 幻灯片每张停留几秒（0.5～3600，可以带小数）

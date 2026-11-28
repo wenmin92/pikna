@@ -132,11 +132,15 @@ enum Outcome {
 
 impl Tool {
     fn new(form: Form, state: State) -> Self {
-        Self {
+        let mut tool = Self {
             form,
             state,
             grown: None,
-        }
+        };
+        // 不用对着图调的面板（缩放、转换、改名、设置……）摆在窗口正中；要对着图调的靠在一侧，
+        // 把图让出来。两种都可以拖开，拖过之后记着位置
+        tool.form.set_centered(!tool.needs_picture());
+        tool
     }
 
     /// 画出工具：先画画面上的叠加层（裁剪框），再按窗口大小排布面板并盖在上面。

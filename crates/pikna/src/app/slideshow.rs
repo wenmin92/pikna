@@ -184,7 +184,8 @@ impl App {
         };
         let verdict = self.slideshow.as_mut().map(|show| show.tick(now, scene));
         match verdict {
-            Some(Verdict::Next) => self.step_now(1),
+            // 循环播放要能绕回第一张，不受“翻到头后接着翻”的限制
+            Some(Verdict::Next) => self.step_through(1),
             Some(Verdict::Stop) => self.stop_slideshow(),
             Some(Verdict::Wait) | None => {}
         }

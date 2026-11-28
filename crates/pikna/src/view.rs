@@ -50,14 +50,23 @@ pub fn snap_to_actual(zoom: f64) -> f64 {
     }
 }
 
-/// 滚轮缩放：每格 ±10%（乘性）。穿过 100% 时吸附到 100%。
+/// 默认的一格：放大或缩小 10%（乘性）。
+pub const ZOOM_FACTOR: f64 = 1.1;
+
+/// 滚轮缩放，每格按默认的 [`ZOOM_FACTOR`]（±10%）。
+#[cfg(test)]
+pub fn step_zoom(zoom: f64, steps: f64) -> f64 {
+    step_zoom_by(zoom, steps, ZOOM_FACTOR)
+}
+
+/// 滚轮缩放：每格乘上（或除以）`factor`。穿过 100% 时吸附到 100%。
 ///
 /// 起点与终点都先过一遍 [`snap_to_actual`]：否则放大几格再缩回来，缩放会停在比 100% 大一点点的值上，
 /// 下一格“穿过 100%”吸附出来的 1.0 与它相差不到 `zoom_to` 的判断阈值，被当成没有变化，
 /// 之后每一格都是这样，缩小不动了（放大同理，卡在比 100% 小一点点的值上）。
-pub fn step_zoom(zoom: f64, steps: f64) -> f64 {
+pub fn step_zoom_by(zoom: f64, steps: f64, factor: f64) -> f64 {
     let zoom = snap_to_actual(zoom);
-    let z = snap_to_actual((zoom * 1.1_f64.powf(steps)).clamp(MIN_ZOOM, MAX_ZOOM));
+    let z = snap_to_actual((zoom * factor.powf(steps)).clamp(MIN_ZOOM, MAX_ZOOM));
     if (zoom - 1.0) * (z - 1.0) < 0.0 {
         1.0
     } else {
@@ -186,6 +195,27 @@ mod tests {
         assert_eq!(step_zoom(1.05, -1.0), 1.0);
         assert!((step_zoom(1.0, 1.0) - 1.1).abs() < 1e-12);
         assert!((step_zoom(1.0, -1.0) - 1.0 / 1.1).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_different_step_size_scales_each_notch_and_still_snaps_through_100() {
+        for percent in [2.0, 10.0, 25.0, 50.0] {
+            let factor = 1.0 + percent / 100.0;
+            assert!((step_zoom_by(1.0, 1.0, factor) - factor).abs() < 1e-12);
+            assert!((step_zoom_by(1.0, -1.0, factor) - 1.0 / factor).abs() < 1e-12);
+            // 两格就是平方，缩回来是逆运算
+            let up = step_zoom_by(1.0, 2.0, factor);
+            assert!((up - factor * factor).abs() < 1e-12);
+            assert!((step_zoom_by(up, -2.0, factor) - 1.0).abs() < 1e-12);
+        }
+        // 步子小：离 100% 一格之内就吸附过去
+        assert_eq!(step_zoom_by(0.99, 1.0, 1.05), 1.0);
+        assert_eq!(step_zoom_by(1.04, -1.0, 1.05), 1.0);
+        // 不改步长时与默认的一样
+        assert_eq!(step_zoom_by(0.5, 3.0, ZOOM_FACTOR), step_zoom(0.5, 3.0));
+        // 步子再大也不越界
+        assert_eq!(step_zoom_by(MAX_ZOOM, 1.0, 1.5), MAX_ZOOM);
+        assert_eq!(step_zoom_by(MIN_ZOOM, -1.0, 1.5), MIN_ZOOM);
     }
 
     #[test]

@@ -82,6 +82,133 @@ fn layout_puts_the_panel_on_the_right_and_keeps_it_inside_small_windows() {
 }
 
 #[test]
+fn a_centered_panel_sits_in_the_middle_of_the_window_until_it_is_dragged() {
+    let mut f = sample();
+    f.set_centered(true);
+    f.layout(900, 700, 14);
+    let r = f.rect();
+    assert_eq!(r.x, (900 - r.w) / 2, "水平居中：{r:?}");
+    assert_eq!(r.y, (700 - r.h) / 2, "垂直居中：{r:?}");
+    // 窗口的大小变了，仍在正中
+    f.layout(1400, 900, 14);
+    assert_eq!(f.rect().x, (1400 - f.rect().w) / 2);
+    assert_eq!(f.rect().y, (900 - f.rect().h) / 2);
+    // 窗口比面板小：贴着左上角，不出现负坐标
+    f.layout(100, 100, 14);
+    assert_eq!((f.rect().x, f.rect().y), (0, 0));
+    // 拖过之后保持用户放的位置，换成居中也不再回去
+    f.layout(900, 700, 14);
+    let before = f.rect();
+    let (tx, ty) = (before.x + 20, before.y + 4);
+    f.mouse_down(tx, ty);
+    f.mouse_move(tx - 100, ty + 30);
+    f.mouse_up(tx - 100, ty + 30);
+    f.layout(900, 700, 14);
+    assert_eq!(f.rect().x, before.x - 100);
+    f.set_centered(false);
+    assert_eq!(f.rect().x, before.x - 100, "拖过的位置不受居中与否影响");
+    // 没拖过的：居中与靠右只差在水平方向
+    let mut a = sample();
+    a.set_centered(true);
+    a.layout(900, 700, 14);
+    let mut b = sample();
+    b.set_centered(false);
+    b.layout(900, 700, 14);
+    assert!(a.rect().x < b.rect().x);
+    assert_eq!(a.rect().y, b.rect().y);
+    assert_eq!(a.rect().w, b.rect().w);
+}
+
+#[test]
+fn a_compact_form_has_smaller_type_and_tighter_rows() {
+    let normal = Metrics::new(14);
+    let compact = Metrics::compact(14);
+    assert!(compact.em < normal.em, "字小一些");
+    for (name, tight, loose) in [
+        ("pad", compact.pad, normal.pad),
+        ("title_h", compact.title_h, normal.title_h),
+        ("row", compact.row, normal.row),
+        ("line", compact.line, normal.line),
+        ("item", compact.item, normal.item),
+        ("button_h", compact.button_h, normal.button_h),
+        ("gap", compact.gap, normal.gap),
+        ("label_w", compact.label_w, normal.label_w),
+        ("margin", compact.margin, normal.margin),
+    ] {
+        assert!(
+            tight < loose,
+            "{name}：紧凑的 {tight} 该比普通的 {loose} 小"
+        );
+    }
+    // 小到不能再小：字号 10 像素封底，行高仍装得下一行字
+    let tiny = Metrics::compact(8);
+    assert_eq!(tiny.em, 10);
+    assert!(tiny.item >= tiny.em && tiny.row >= tiny.em && tiny.line >= tiny.em);
+    // 字号加倍，各项也加倍
+    let big = Metrics::compact(28);
+    assert!((big.row - 2 * compact.row).abs() <= 2);
+
+    // 同样的字段，紧凑的面板更矮；宽度按紧凑之后的字号算
+    let mut a = sample();
+    a.layout(1200, 900, 14);
+    let mut b = sample();
+    b.set_compact(true);
+    b.layout(1200, 900, 14);
+    assert!(b.rect().h < a.rect().h);
+    b.set_width(40.0);
+    assert_eq!(b.rect().w, compact.em * 40);
+    // 换回普通排布：恢复原样
+    b.set_compact(false);
+    b.set_width(layout::PANEL_EM);
+    assert_eq!(b.rect(), a.rect());
+}
+
+#[test]
+fn a_compact_form_still_works_with_keys_and_the_pointer() {
+    let mut f = sample();
+    f.set_compact(true);
+    f.layout(900, 700, 14);
+    // 指针在滑块那一行上滚一下：值跟着变
+    let (x, y) = center(&f, BRIGHT);
+    assert_eq!(f.wheel(x, y, 1.0), Event::Changed(BRIGHT));
+    assert_eq!(f.slider(BRIGHT), 1.0);
+    // 行都在面板里，从上到下互不重叠
+    let r = f.rect();
+    for w in f.rows.windows(2) {
+        assert_eq!(w[0].bottom(), w[1].y);
+    }
+    assert!(f
+        .rows
+        .iter()
+        .all(|row| row.x >= r.x && row.right() <= r.right() && row.bottom() <= r.bottom()));
+    // 键盘照旧
+    assert_eq!(press(&mut f, Key::Tab), Event::None);
+}
+
+#[test]
+fn a_compact_form_paints_inside_its_panel() {
+    let mut text = Text::new();
+    if !text.available() {
+        return;
+    }
+    let mut f = sample();
+    f.set_compact(true);
+    f.layout(900, 700, 14);
+    let mut buf = vec![0xFF00_0000u32; 900 * 700];
+    f.draw(&mut Canvas::new(&mut buf, 900, 700), &mut text, 14);
+    assert!(buf.iter().any(|&px| px != 0xFF00_0000), "画出了东西");
+    let panel = f.rect();
+    let stray = buf
+        .iter()
+        .enumerate()
+        .filter(|(i, px)| {
+            !panel.contains((i % 900) as i32, (i / 900) as i32) && **px != 0xFF00_0000
+        })
+        .count();
+    assert_eq!(stray, 0, "面板外画了东西");
+}
+
+#[test]
 fn tab_walks_every_control_and_wraps_around() {
     let mut f = sample();
     let mut seen = Vec::new();

@@ -109,6 +109,80 @@ fn bad_slideshow_settings_are_reported_and_ignored() {
 }
 
 #[test]
+fn the_window_ui_browse_and_cache_settings_are_read() {
+    let cfg = Config::parse(
+        "[window]\non_top = true\n\
+         [ui]\nfont_size = 18\n\
+         [view]\nborder_width = 0\nzoom_step = 25\n\
+         [browse]\nwrap = false\npreload = false\n\
+         [cache]\nsize = 2048\n",
+    );
+    assert_eq!(cfg.problems, Vec::<String>::new());
+    assert_eq!(cfg.on_top, Some(true));
+    assert_eq!(cfg.font_size, Some(18));
+    assert_eq!(cfg.border_width, Some(0));
+    assert_eq!(cfg.zoom_step, Some(25));
+    assert_eq!(cfg.wrap, Some(false));
+    assert_eq!(cfg.preload, Some(false));
+    assert_eq!(cfg.cache_mb, Some(2048));
+    // 不写就是没设（用程序内置的）
+    let cfg = Config::parse("[window]\n[ui]\n[browse]\n[cache]\n");
+    assert_eq!(cfg, Config::default());
+    // 范围的两端都行
+    for (table, key, ok) in [
+        ("ui", "font_size", [10, 24]),
+        ("view", "border_width", [0, 8]),
+        ("view", "zoom_step", [2, 50]),
+        ("cache", "size", [64, 16384]),
+    ] {
+        for n in ok {
+            let cfg = Config::parse(&format!("[{table}]\n{key} = {n}\n"));
+            assert_eq!(cfg.problems, Vec::<String>::new(), "{table}.{key} = {n}");
+        }
+    }
+}
+
+#[test]
+fn bad_whole_number_settings_are_reported_and_ignored() {
+    // 过小、过大、小数、写成字符串、写错类型：各记一条带行号的问题，都不生效
+    for (table, line, word) in [
+        ("ui", "font_size = 9", "10"),
+        ("ui", "font_size = 25", "24"),
+        ("ui", "font_size = 12.5", "整数"),
+        ("ui", "font_size = \"14\"", "整数"),
+        ("view", "border_width = 9", "8"),
+        ("view", "zoom_step = 1", "50"),
+        ("cache", "size = 63", "16384"),
+        ("browse", "wrap = 1", "true 或 false"),
+        ("window", "on_top = \"yes\"", "true 或 false"),
+        ("browse", "loop = true", "loop"),
+    ] {
+        let cfg = Config::parse(&format!("[{table}]\n{line}\n"));
+        assert_eq!(
+            Config {
+                problems: Vec::new(),
+                ..cfg.clone()
+            },
+            Config::default(),
+            "{line} 不该生效"
+        );
+        assert_eq!(cfg.problems.len(), 1, "{line}: {:?}", cfg.problems);
+        assert!(
+            cfg.problems[0].starts_with("第 2 行"),
+            "{}",
+            cfg.problems[0]
+        );
+        assert!(cfg.problems[0].contains(word), "{}", cfg.problems[0]);
+    }
+    // 方括号写成两层
+    for table in ["window", "ui", "browse", "cache"] {
+        let cfg = Config::parse(&format!("[[{table}]]\n"));
+        assert_eq!(cfg.problems.len(), 1, "{table}");
+        assert!(cfg.problems[0].contains(&format!("[{table}]")), "{table}");
+    }
+}
+
+#[test]
 fn binding_lines_remember_where_they_were_written() {
     let cfg = Config::parse("[keys]\n\"A\" = \"info\"\n\n\"B\" = \"open\"\n");
     let lines: Vec<usize> = cfg.keys.iter().map(|b| b.line).collect();

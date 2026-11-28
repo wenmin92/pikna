@@ -63,10 +63,13 @@ use winit::keyboard::ModifiersState;
 use winit::platform::windows::WindowAttributesExtWindows;
 #[cfg(all(unix, not(target_os = "macos")))]
 use winit::platform::{wayland::WindowAttributesExtWayland, x11::WindowAttributesExtX11};
-use winit::window::{CursorIcon, Window, WindowId};
+use winit::window::{CursorIcon, Window, WindowId, WindowLevel};
 
 use crate::cache::Cache;
-use crate::config::{Settings, DEFAULT_BACKGROUND, DEFAULT_BORDER};
+use crate::config::{
+    Settings, DEFAULT_BACKGROUND, DEFAULT_BORDER, DEFAULT_BORDER_WIDTH, DEFAULT_CACHE_MB,
+    DEFAULT_FONT_SIZE, DEFAULT_ON_TOP, DEFAULT_PRELOAD, DEFAULT_WRAP,
+};
 use crate::edit::{EditOp, History};
 use crate::folder::{kind_of, FileList, Kind};
 use crate::jobs::Jobs;
@@ -77,7 +80,7 @@ use crate::platform;
 use crate::source::{self, Source};
 use crate::ui::overlay::Tone;
 use crate::ui::text::Text;
-use crate::view::View;
+use crate::view::{self, View};
 
 use self::chrome::Chrome;
 use self::clicks::Clicks;
@@ -93,15 +96,12 @@ use self::slideshow::Slideshow;
 use self::tools::{Preview, Tool};
 use self::vector::Tiles;
 
-const BORDER_WIDTH: usize = 2;
 const HQ_DELAY: Duration = Duration::from_millis(140);
 /// 动画落后于计划超过这个时间就放弃追赶，从当前时刻重新计时。
 const CATCH_UP_LIMIT: Duration = Duration::from_millis(500);
 const DRAG_THRESHOLD: f64 = 4.0;
 const MIN_WIN: (f64, f64) = (160.0, 120.0);
 const EMPTY_WIN: (f64, f64) = (640.0, 480.0);
-/// 已解码图像缓存的内存上限。
-const CACHE_BUDGET: usize = 512 << 20;
 /// 超过这个大小的文件不预读（解出来动辄几百 MB）。
 const PRELOAD_MAX_FILE: u64 = 48 << 20;
 /// 解码超过这个时间还没好，就告诉用户在载入。
@@ -116,9 +116,6 @@ const FAILED_FLASH: Duration = Duration::from_millis(7000);
 const PROBLEM_FLASH: Duration = Duration::from_secs(9);
 /// 登记默认看图软件之后，系统设置页盖在窗口前面：用户在那边点完回来，该怎么点还得看得到。
 const LAST_STEP_FLASH: Duration = Duration::from_secs(40);
-/// 界面正文字号（100% 缩放下的像素数）。
-const BASE_EM: f64 = 14.0;
-
 /// 后台线程通过事件循环代理通知主线程。
 #[derive(Debug)]
 pub enum UserEvent {
@@ -231,8 +228,10 @@ pub struct App {
     fullscreen: bool,
     /// 幻灯片播放中。
     slideshow: Option<Slideshow>,
-    /// 窗口置顶中（只在这次运行里有效，不写进状态文件）。
+    /// 窗口置顶中。命令 `on-top` 的切换只在这次运行里有效；配置里的 `window.on_top` 一改，
+    /// 就照它来（`on_top_config` 记着配置上次是什么，没改就不去动用户临时切换的结果）。
     on_top: bool,
+    on_top_config: bool,
     /// 详细信息面板（`E` 键切换）；开着时跟着当前这张图更新。
     sheet: Option<SheetView>,
     /// 最近一块面板的编号（每块新面板加一）。
@@ -285,9 +284,18 @@ pub struct App {
     settings: Settings,
     /// 按键、鼠标与滚轮动作对应的命令，按配置生成。
     keymap: Keymap,
-    /// 画布底色与鼠标进入时的边框色。
+    /// 画布底色与鼠标进入时的边框色、边框宽度（像素）。
     bg: u32,
     border: u32,
+    border_width: usize,
+    /// 滚轮每格缩放乘的倍数（默认 1.1）。
+    zoom_factor: f64,
+    /// 界面正文的字号（100% 缩放下的像素数）。
+    font_px: u32,
+    /// 翻到头之后接着从另一头翻。
+    wrap: bool,
+    /// 提前解码相邻的图。
+    preload: bool,
     /// 滚轮攒下还没触发动作的格数（触摸板的零碎滚动先攒够一格）。
     wheel_acc: f64,
     /// 单按一下 Alt 的判定（见 [`AltTap`]）。
@@ -368,7 +376,7 @@ impl App {
             dialog: None,
             dialog_ids: 0,
             after_save: None,
-            cache: Cache::new(CACHE_BUDGET),
+            cache: Cache::new((DEFAULT_CACHE_MB as usize) << 20),
             pic: None,
             shown: None,
             frame: 0,
@@ -383,7 +391,8 @@ impl App {
             },
             fullscreen: false,
             slideshow: None,
-            on_top: false,
+            on_top: DEFAULT_ON_TOP,
+            on_top_config: DEFAULT_ON_TOP,
             sheet: None,
             sheet_serial: 0,
             help: None,
@@ -417,6 +426,11 @@ impl App {
             keymap: Keymap::defaults(),
             bg: DEFAULT_BACKGROUND,
             border: DEFAULT_BORDER,
+            border_width: DEFAULT_BORDER_WIDTH as usize,
+            zoom_factor: view::ZOOM_FACTOR,
+            font_px: DEFAULT_FONT_SIZE,
+            wrap: DEFAULT_WRAP,
+            preload: DEFAULT_PRELOAD,
             wheel_acc: 0.0,
             alt_tap: AltTap::default(),
             keys_down: KeysDown::default(),
@@ -429,7 +443,7 @@ impl App {
     }
 
     fn em(&self) -> u32 {
-        (BASE_EM * self.scale).round().max(10.0) as u32
+        (f64::from(self.font_px) * self.scale).round().max(10.0) as u32
     }
 }
 
@@ -485,6 +499,10 @@ impl ApplicationHandler<UserEvent> for App {
             }
         };
         self.scale = window.scale_factor();
+        // 配置里写了总在最前：窗口一建好就是（窗口还没有的时候 use_config 只能先记下来）
+        if self.on_top {
+            window.set_window_level(WindowLevel::AlwaysOnTop);
+        }
         self.window = Some(window);
         self.surface = Some(surface);
         self.quality = Quality::Good;

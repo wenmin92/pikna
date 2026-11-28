@@ -1,6 +1,7 @@
 use winit::keyboard::{Key, NamedKey, SmolStr};
 
 use super::*;
+use crate::picture::blank;
 
 #[test]
 fn the_keys_a_form_understands_come_through() {
@@ -132,4 +133,31 @@ fn cmd_is_the_command_key_on_macos_only() {
             ..form::Mods::default()
         }
     );
+}
+
+#[test]
+fn panels_that_leave_the_picture_alone_open_in_the_middle_and_the_others_beside_it() {
+    let pic = blank(200, 100);
+    let mut centered = vec![
+        ("设置", settings::open(&Config::default())),
+        ("重命名", rename::open("a.png")),
+        ("缩放", resize::open(&pic)),
+        ("扩展画布", expand::open(&pic)),
+    ];
+    for (name, tool) in &mut centered {
+        assert!(!tool.needs_picture(), "{name}");
+        tool.form.layout(1200, 900, 14);
+        let r = tool.form.rect();
+        assert_eq!(r.x, (1200 - r.w) / 2, "{name}：该在正中 {r:?}");
+        assert_eq!(r.y, (900 - r.h) / 2, "{name}：该在正中 {r:?}");
+    }
+    // 对着图调的：靠右，图露在旁边
+    let mut beside = vec![("旋转", rotate::open(&pic)), ("裁剪", crop::open(&pic))];
+    for (name, tool) in &mut beside {
+        assert!(tool.needs_picture(), "{name}");
+        tool.form.layout(1200, 900, 14);
+        let r = tool.form.rect();
+        assert!(r.x > (1200 - r.w) / 2, "{name}：该靠右 {r:?}");
+        assert!(r.right() <= 1200, "{name}");
+    }
 }

@@ -228,6 +228,8 @@ pub struct Choice {
 pub struct Item {
     pub name: String,
     pub hint: String,
+    /// 是一组项目的标题，不是项目：占一行、画得不一样，选不中（键盘、鼠标、滚轮都绕开它）。
+    pub heading: bool,
 }
 
 impl Item {
@@ -235,6 +237,16 @@ impl Item {
         Item {
             name: name.into(),
             hint: hint.into(),
+            heading: false,
+        }
+    }
+
+    /// 一组项目的标题行。
+    pub fn heading(name: &str) -> Item {
+        Item {
+            name: name.into(),
+            hint: String::new(),
+            heading: true,
         }
     }
 }
@@ -247,14 +259,21 @@ pub struct List {
     pub selected: usize,
     /// 最多同时露出几行。
     pub rows: usize,
+    /// 项目不够也占满 `rows` 行（见 [`Field::with_full_height`]）。
+    full: bool,
     /// 露出的第一项。
     top: usize,
 }
 
 impl List {
-    /// 实际露出几行：项目不够就少露，至少一行（空列表也占一行的地方）。
+    /// 实际露出几行：项目不够就少露，至少一行（空列表也占一行的地方）；
+    /// 要求占满的列表一直是 `rows` 行。
     fn shown(&self) -> usize {
-        self.rows.min(self.items.len()).max(1)
+        if self.full {
+            self.rows
+        } else {
+            self.rows.min(self.items.len()).max(1)
+        }
     }
 
     /// 项目比露出的行数多，要用滚动条。
@@ -271,16 +290,47 @@ impl List {
         self.top.min(self.max_top())
     }
 
-    /// 让选中的那一项落在露出的行里（已经在里面就不动）。
+    /// 让选中的那一项落在露出的行里（已经在里面就不动）。选中的是一组的第一项时，
+    /// 连它头上的标题一起露出来：翻到这一组，总要看得见它叫什么。
     fn reveal(&mut self) {
         let shown = self.shown();
         self.top = self.top();
-        if self.selected < self.top {
-            self.top = self.selected;
+        let head = self
+            .selected
+            .checked_sub(1)
+            .filter(|&k| self.items.get(k).is_some_and(|item| item.heading))
+            .unwrap_or(self.selected);
+        if head < self.top {
+            self.top = head;
         } else if self.selected >= self.top + shown {
             self.top = self.selected + 1 - shown;
         }
         self.top = self.top.min(self.max_top());
+    }
+
+    /// 第 `k` 项选得中吗（标题行选不中）。
+    fn selectable(&self, k: usize) -> bool {
+        self.items.get(k).is_some_and(|item| !item.heading)
+    }
+
+    /// 从第 `from` 项起朝 `dir`（1 往后，-1 往前）找第一个选得中的；找不到是 `None`。
+    fn seek(&self, from: isize, dir: isize) -> Option<usize> {
+        let mut k = from;
+        while (0..self.items.len() as isize).contains(&k) {
+            if self.selectable(k as usize) {
+                return Some(k as usize);
+            }
+            k += dir;
+        }
+        None
+    }
+
+    /// 离第 `k` 项最近的选得中的一项：先往后找，后面没有了往前找；一项也选不中就是 `k` 自己。
+    fn nearest(&self, k: usize) -> usize {
+        let k = k.min(self.items.len().saturating_sub(1));
+        self.seek(k as isize, 1)
+            .or_else(|| self.seek(k as isize, -1))
+            .unwrap_or(k)
     }
 
     /// 露出的范围往下（正数）或往上（负数）挪 `by` 行；真挪动了返回真。
@@ -431,10 +481,22 @@ impl Field {
             selected: selected.min(items.len().saturating_sub(1)),
             items,
             rows: rows.max(1),
+            full: false,
             top: 0,
         };
+        list.selected = list.nearest(list.selected);
         list.reveal();
         Field::List(list)
+    }
+
+    /// 列表一直占满它的行数，项目不够就留空行：边搜边筛的列表用它，面板的高度才不会
+    /// 随筛出来的条数忽高忽低。别的字段原样返回。
+    pub fn with_full_height(mut self) -> Field {
+        if let Field::List(l) = &mut self {
+            l.full = true;
+            l.reveal();
+        }
+        self
     }
 
     pub fn check(label: &str, on: bool) -> Field {
@@ -503,8 +565,13 @@ pub struct Form {
     focus: Option<Focus>,
     hover: Option<Focus>,
     drag: Option<Drag>,
-    /// 用户拖动后面板左上角的位置；没拖过就用默认位置（窗口右侧居中）。
+    /// 用户拖动后面板左上角的位置；没拖过就用默认位置（默认靠窗口右侧、上下居中，
+    /// 见 [`Form::set_centered`]）。
     moved: Option<(i32, i32)>,
+    /// 面板默认摆在窗口正中，而不是靠右。
+    centered: bool,
+    /// 用紧凑的尺寸排布（见 [`Form::set_compact`]）。
+    compact: bool,
     /// 面板的宽度，单位是 em（见 [`Form::set_width`]）。
     width_em: f32,
     m: Metrics,
@@ -528,6 +595,8 @@ impl Form {
             hover: None,
             drag: None,
             moved: None,
+            centered: false,
+            compact: false,
             width_em: layout::PANEL_EM,
             m: Metrics::new(14),
             rows: Vec::new(),
@@ -607,20 +676,22 @@ impl Form {
         match self.fields.get_mut(i) {
             Some(Field::Choice(c)) => c.selected = k.min(c.options.len().saturating_sub(1)),
             Some(Field::List(l)) => {
-                l.selected = k.min(l.items.len().saturating_sub(1));
+                l.selected = l.nearest(k);
                 l.reveal();
             }
             _ => {}
         }
     }
 
-    /// 换掉列表的内容（比如某一项右边的补充文字变了）：选中项与露出的位置尽量不动。
+    /// 换掉列表的内容（比如某一项右边的补充文字变了）：选中项与露出的位置尽量不动
+    /// （选中项落在标题行上，就挪到最近的一项）。
     pub fn set_items(&mut self, i: usize, items: Vec<Item>) {
         let Some(Field::List(l)) = self.fields.get_mut(i) else {
             return;
         };
         l.selected = l.selected.min(items.len().saturating_sub(1));
         l.items = items;
+        l.selected = l.nearest(l.selected);
         l.reveal();
         // 项目数变了，列表占的行数可能跟着变，面板的高度也就变了
         let (w, h, em) = self.last_layout;
@@ -630,6 +701,22 @@ impl Form {
     /// 面板宽 `em_units` 个字号（默认见 [`layout::PANEL_EM`]）：内容多的面板要放宽些。
     pub fn set_width(&mut self, em_units: f32) {
         self.width_em = em_units;
+        let (w, h, em) = self.last_layout;
+        self.layout(w, h, em);
+    }
+
+    /// 紧凑排布：字小一成，行距与留白收紧（见 [`Metrics::compact`]）。内容多的面板用它。
+    /// 宽度（[`Form::set_width`]）按紧凑之后的字号算。
+    pub fn set_compact(&mut self, on: bool) {
+        self.compact = on;
+        let (w, h, em) = self.last_layout;
+        self.layout(w, h, em);
+    }
+
+    /// 没拖动过的面板默认摆在窗口正中（`true`），还是靠右、上下居中（`false`，
+    /// 要对着图调的面板这样摆，图才露在旁边）。
+    pub fn set_centered(&mut self, on: bool) {
+        self.centered = on;
         let (w, h, em) = self.last_layout;
         self.layout(w, h, em);
     }
@@ -661,6 +748,22 @@ impl Form {
         if let Some(Field::Check(c)) = self.fields.get_mut(i) {
             c.on = on;
         }
+    }
+
+    /// 把第 `i` 个字段整个换成 `field`（换了一项设置，编辑区从开关变成输入框）；
+    /// 别的字段、列表滚动的位置都不动。
+    pub fn set_field(&mut self, i: usize, field: Field) {
+        let Some(slot) = self.fields.get_mut(i) else {
+            return;
+        };
+        *slot = field;
+        // 悬停在被换掉的字段上：旧的部件编号对新字段未必有意义
+        if self.hover.is_some_and(|h| h.field == i) {
+            self.hover = None;
+        }
+        self.fix_focus();
+        let (w, h, em) = self.last_layout;
+        self.layout(w, h, em);
     }
 
     pub fn set_text(&mut self, i: usize, s: &str) {
@@ -759,15 +862,22 @@ impl Form {
     /// 按窗口大小与字号重新排布。窗口比面板小就贴着左上角，由调用方决定要不要撑大窗口。
     pub fn layout(&mut self, win_w: i32, win_h: i32, em: u32) {
         self.last_layout = (win_w, win_h, em);
-        self.m = Metrics::new(em);
+        self.m = if self.compact {
+            Metrics::compact(em)
+        } else {
+            Metrics::new(em)
+        };
         self.m.panel_w = (self.m.em as f32 * self.width_em).round() as i32;
         let m = self.m;
         let heights: Vec<i32> = self.fields.iter().map(|f| row_height(f, &m)).collect();
         let h = m.title_h + heights.iter().sum::<i32>() + m.pad;
         let w = m.panel_w;
-        let (x, y) = self
-            .moved
-            .unwrap_or((win_w - w - m.margin, (win_h - h) / 2));
+        let home_x = if self.centered {
+            (win_w - w) / 2
+        } else {
+            win_w - w - m.margin
+        };
+        let (x, y) = self.moved.unwrap_or((home_x, (win_h - h) / 2));
         let x = x.clamp(0, (win_w - w).max(0));
         let y = y.clamp(0, (win_h - h).max(0));
         self.panel = Rect::new(x, y, w, h);

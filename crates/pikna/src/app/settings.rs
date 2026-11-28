@@ -4,7 +4,10 @@ use std::path::Path;
 
 use super::{App, DONE_FLASH, FAILED_FLASH, LAST_STEP_FLASH, PROBLEM_FLASH};
 use crate::config::setting::Op;
-use crate::config::{self, DEFAULT_BACKGROUND, DEFAULT_BORDER};
+use crate::config::{
+    self, DEFAULT_BACKGROUND, DEFAULT_BORDER, DEFAULT_BORDER_WIDTH, DEFAULT_CACHE_MB,
+    DEFAULT_FONT_SIZE, DEFAULT_ON_TOP, DEFAULT_PRELOAD, DEFAULT_WRAP, DEFAULT_ZOOM_STEP,
+};
 use crate::external;
 use crate::keymap::{self, Keymap};
 use crate::platform;
@@ -24,14 +27,29 @@ fn problem_text(problems: &[String]) -> Option<String> {
 }
 
 impl App {
-    /// 读进来的配置用起来：按键表、颜色按它来（外部工具每次用的时候才去读，不用在这里管）。
-    /// 返回配置里读不懂的地方。
+    /// 读进来的配置用起来：按键表、颜色、字号、缓存上限等按它来
+    /// （外部工具每次用的时候才去读，不用在这里管）。返回配置里读不懂的地方。
     fn use_config(&mut self) -> Vec<String> {
         let cfg = &self.settings.config;
         let (keymap, problems) = Keymap::from_config(cfg);
         self.keymap = keymap;
         self.bg = cfg.background.unwrap_or(DEFAULT_BACKGROUND);
         self.border = cfg.border.unwrap_or(DEFAULT_BORDER);
+        self.border_width = cfg.border_width.unwrap_or(DEFAULT_BORDER_WIDTH) as usize;
+        self.zoom_factor = 1.0 + f64::from(cfg.zoom_step.unwrap_or(DEFAULT_ZOOM_STEP)) / 100.0;
+        self.font_px = cfg.font_size.unwrap_or(DEFAULT_FONT_SIZE);
+        self.wrap = cfg.wrap.unwrap_or(DEFAULT_WRAP);
+        self.preload = cfg.preload.unwrap_or(DEFAULT_PRELOAD);
+        let budget = (cfg.cache_mb.unwrap_or(DEFAULT_CACHE_MB) as usize) << 20;
+        let on_top = cfg.on_top.unwrap_or(DEFAULT_ON_TOP);
+        // 屏幕上的这张不能被淘汰
+        let shown: Vec<&Source> = self.shown.iter().collect();
+        self.cache.set_budget(budget, &shown);
+        // 只在配置里的值变了才去动窗口：命令 on-top 临时切换的结果，不该被无关的设置改动冲掉
+        if on_top != self.on_top_config {
+            self.on_top_config = on_top;
+            self.set_on_top(on_top);
+        }
         // 开着的操作一览按新的键位重排
         self.help_rebuild();
         self.request_redraw();

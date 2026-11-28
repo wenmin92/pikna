@@ -19,6 +19,16 @@ fn failure(text: &str, op: Op) -> String {
     apply(text, &[op]).unwrap_err()
 }
 
+/// 整数设置里一个合法、又和默认值不同的数。
+fn another_whole(setting: Setting) -> i64 {
+    let range = setting.whole_range().expect("整数设置有范围");
+    match setting.default_value() {
+        Value::Int(n) if n == *range.start() => n + 1,
+        Value::Int(_) => *range.start(),
+        other => panic!("{}：{other:?} 不是整数", setting.name()),
+    }
+}
+
 fn temp_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("pikna-setting-{tag}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
@@ -83,6 +93,78 @@ fn slideshow_seconds_are_written_as_integers_when_whole_and_range_checked() {
 }
 
 #[test]
+fn whole_numbers_are_written_as_integers_and_range_checked() {
+    let out = one("", set_op("ui.font_size", "16"));
+    assert!(out.contains("font_size = 16\n"), "{out}");
+    assert_eq!(cfg(&out).font_size, Some(16));
+    // 两端的边界值行，范围之外、小数、不是数字的都不行
+    for good in ["10", "24", " 12 "] {
+        assert!(
+            apply("", &[set_op("ui.font_size", good)]).is_ok(),
+            "{good:?}"
+        );
+    }
+    for bad in ["9", "25", "1.5", "abc", "", "-3", "1e1"] {
+        assert!(
+            apply("", &[set_op("ui.font_size", bad)]).is_err(),
+            "{bad:?} 应当被拒绝"
+        );
+    }
+    // 说明范围，免得用户猜
+    let why = failure("", set_op("ui.font_size", "99"));
+    assert!(why.contains("10") && why.contains("24"), "{why}");
+    let why = failure("", set_op("cache.size", "many"));
+    assert!(why.contains("整数") && why.contains("64"), "{why}");
+}
+
+#[test]
+fn the_newer_settings_each_live_in_their_own_table() {
+    for (name, value, table, key) in [
+        ("window.on_top", "true", "window", "on_top"),
+        ("ui.font_size", "18", "ui", "font_size"),
+        ("view.border_width", "4", "view", "border_width"),
+        ("view.zoom_step", "25", "view", "zoom_step"),
+        ("browse.wrap", "false", "browse", "wrap"),
+        ("browse.preload", "false", "browse", "preload"),
+        ("cache.size", "1024", "cache", "size"),
+    ] {
+        let out = one("", set_op(name, value));
+        assert!(out.contains(&format!("[{table}]")), "{name}: {out}");
+        assert!(out.contains(&format!("{key} = {value}")), "{name}: {out}");
+        assert!(cfg(&out).problems.is_empty(), "{name}: {out}");
+        assert_eq!(get(&cfg(&out), name).unwrap(), value, "{name}");
+    }
+}
+
+#[test]
+fn every_setting_names_its_table_and_belongs_to_a_group() {
+    for setting in Setting::ALL {
+        assert!(
+            setting.name().contains('.') || setting.name() == "single_instance",
+            "{}",
+            setting.name()
+        );
+        assert!(!setting.group().is_empty(), "{}", setting.name());
+        assert!(!setting.label().is_empty(), "{}", setting.name());
+        assert!(!setting.about().is_empty(), "{}", setting.name());
+        // 整数设置才有范围，范围得把默认值包进去
+        match setting.default_value() {
+            Value::Int(n) => assert!(
+                setting.whole_range().is_some_and(|r| r.contains(&n)),
+                "{}：默认值 {n} 不在范围里",
+                setting.name()
+            ),
+            _ => assert!(setting.whole_range().is_none(), "{}", setting.name()),
+        }
+    }
+    // 名字不重复
+    let mut names: Vec<&str> = Setting::ALL.iter().map(|s| s.name()).collect();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), Setting::ALL.len());
+}
+
+#[test]
 fn booleans_accept_the_usual_spellings() {
     for (raw, want) in [
         ("true", true),
@@ -140,12 +222,13 @@ fn every_setting_has_an_example_in_the_template_that_set_just_uncomments() {
     let template = keymap::template();
     for setting in Setting::ALL {
         let other = match setting.kind() {
-            Kind::Bool if setting.default_value() == Value::Bool(true) => "false",
-            Kind::Bool => "true",
-            Kind::Color => "#123456",
-            Kind::Seconds => "7.5",
+            Kind::Bool if setting.default_value() == Value::Bool(true) => "false".to_string(),
+            Kind::Bool => "true".to_string(),
+            Kind::Color => "#123456".to_string(),
+            Kind::Seconds => "7.5".to_string(),
+            Kind::Whole => another_whole(setting).to_string(),
         };
-        let out = one(&template, set_op(setting.name(), other));
+        let out = one(&template, set_op(setting.name(), &other));
         assert_eq!(
             out.lines().count(),
             template.lines().count(),
@@ -458,6 +541,9 @@ fn get_and_list_show_what_is_in_effect() {
     assert!(get(&config, "tool.1").is_err());
 
     let listing = list(&config);
+    for setting in Setting::ALL {
+        assert!(listing.contains(setting.name()), "{listing}");
+    }
     assert!(listing.contains("view.background"), "{listing}");
     assert!(
         listing.contains("#202020") && listing.contains("（默认 #1b1b1b）"),
@@ -478,11 +564,12 @@ fn get_and_list_show_what_is_in_effect() {
 fn every_setting_round_trips_through_set_and_get() {
     for setting in Setting::ALL {
         let raw = match setting.kind() {
-            Kind::Bool => "false",
-            Kind::Color => "#0a0b0c",
-            Kind::Seconds => "12.5",
+            Kind::Bool => "false".to_string(),
+            Kind::Color => "#0a0b0c".to_string(),
+            Kind::Seconds => "12.5".to_string(),
+            Kind::Whole => another_whole(setting).to_string(),
         };
-        let out = one("", set_op(setting.name(), raw));
+        let out = one("", set_op(setting.name(), &raw));
         let config = cfg(&out);
         assert_eq!(config.problems, Vec::<String>::new(), "{out}");
         let shown = get(&config, setting.name()).unwrap();

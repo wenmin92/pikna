@@ -188,13 +188,18 @@ impl Form {
             Field::List(l) => {
                 let n = l.items.len();
                 let (at, page) = (l.selected, l.shown());
+                // 标题行选不中：每个方向都落在最近的一项上，一项也找不到就留在原处
+                let up = |from: isize| l.seek(from, -1).unwrap_or(at);
+                let down = |from: isize| l.seek(from, 1).unwrap_or(at);
                 let target = match key {
-                    Key::Left | Key::Up => at.saturating_sub(1),
-                    Key::Right | Key::Down => (at + 1).min(n.saturating_sub(1)),
-                    Key::PageUp => at.saturating_sub(page),
-                    Key::PageDown => (at + page).min(n.saturating_sub(1)),
-                    Key::Home => 0,
-                    Key::End => n.saturating_sub(1),
+                    Key::Left | Key::Up => up(at as isize - 1),
+                    Key::Right | Key::Down => down(at as isize + 1),
+                    Key::PageUp => l.seek(at.saturating_sub(page) as isize, 1).unwrap_or(at),
+                    Key::PageDown => l
+                        .seek((at + page).min(n.saturating_sub(1)) as isize, -1)
+                        .unwrap_or(at),
+                    Key::Home => down(0),
+                    Key::End => up(n as isize - 1),
                     _ => at,
                 };
                 self.pick(i, target)
@@ -465,7 +470,8 @@ impl Form {
                         return None;
                     }
                     let sub = l.top() + ((y - row.y) / m.item.max(1)) as usize;
-                    (sub < l.items.len()).then_some(Focus { field: i, sub })
+                    // 标题行点不中
+                    l.selectable(sub).then_some(Focus { field: i, sub })
                 }
                 Field::Buttons(bs) => {
                     let labels: Vec<&str> = bs.iter().map(|b| b.label.as_str()).collect();
@@ -742,8 +748,10 @@ impl Form {
                 self.pick(i, to as usize)
             }
             Field::List(l) => {
-                let to = (l.selected as i64 - dir).clamp(0, l.items.len() as i64 - 1);
-                self.pick(i, to as usize)
+                // 往上滚是上一项：跨过标题行去找最近的一项，没有就不动
+                let from = l.selected as isize - dir as isize;
+                let to = l.seek(from, -(dir as isize)).unwrap_or(l.selected);
+                self.pick(i, to)
             }
             Field::Check(_)
             | Field::Input(_)

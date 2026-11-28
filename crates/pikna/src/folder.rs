@@ -187,6 +187,14 @@ impl FileList {
         self.idx
     }
 
+    /// 相对当前位置偏移 `delta` 的那一项还在列表里（不绕圈）：往后翻已经在最后一张、
+    /// 往前翻已经在第一张就不在。
+    pub fn reaches(&self, delta: isize) -> bool {
+        self.idx
+            .checked_add_signed(delta)
+            .is_some_and(|i| i < self.items.len())
+    }
+
     /// 前进/后退 `delta` 张，首尾循环。
     pub fn step(&mut self, delta: isize) -> Option<&Source> {
         if self.items.is_empty() {
@@ -352,6 +360,30 @@ mod tests {
         assert_eq!(label_of(l.step(-1)).as_deref(), Some("c"));
         assert_eq!(label_of(l.step(1)).as_deref(), Some("a"));
         assert_eq!(label_of(l.step(4)).as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn reaches_says_whether_a_step_stays_inside_the_list_without_wrapping() {
+        let mut l = list_of(&["a", "b", "c"]);
+        // 在第一张：往前翻到不了，往后可以
+        assert!(!l.reaches(-1));
+        assert!(l.reaches(1) && l.reaches(2));
+        assert!(!l.reaches(3), "再多一张就出界了");
+        assert!(l.reaches(0));
+        l.step(1);
+        assert!(l.reaches(-1) && l.reaches(1));
+        assert!(!l.reaches(-2));
+        l.last();
+        assert!(!l.reaches(1), "已经在最后一张");
+        assert!(l.reaches(-2) && !l.reaches(-3));
+        // 步子很大也不溢出
+        assert!(!l.reaches(isize::MAX) && !l.reaches(isize::MIN));
+        // 空表什么都够不到
+        let empty = list_of(&[]);
+        assert!(!empty.reaches(0) && !empty.reaches(1) && !empty.reaches(-1));
+        // 一张：怎么翻都在原地
+        let one = list_of(&["a"]);
+        assert!(one.reaches(0) && !one.reaches(1) && !one.reaches(-1));
     }
 
     #[test]

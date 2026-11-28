@@ -103,7 +103,7 @@ impl App {
     }
 
     pub(super) fn zoom_steps(&mut self, steps: f64, anchor: (f64, f64)) {
-        let target = view::step_zoom(self.view.zoom, steps);
+        let target = view::step_zoom_by(self.view.zoom, steps, self.zoom_factor);
         self.zoom_to(target, anchor);
     }
 

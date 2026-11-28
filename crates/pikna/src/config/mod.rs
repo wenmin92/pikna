@@ -58,9 +58,21 @@ pub struct Config {
     /// 画布底色与鼠标进入时的边框色（不透明 ARGB）；没写就用内置的。
     pub background: Option<u32>,
     pub border: Option<u32>,
+    /// 边框宽度（像素，0 是不画）与滚轮每格缩放的百分比；没写就用内置的。
+    pub border_width: Option<u32>,
+    pub zoom_step: Option<u32>,
     /// `[slideshow]`：每张停留多久、播到最后一张之后要不要回到第一张；没写就用内置的。
     pub slideshow_interval: Option<Duration>,
     pub slideshow_loop: Option<bool>,
+    /// `[window]`：窗口是不是总在别的窗口前面。
+    pub on_top: Option<bool>,
+    /// `[ui]`：界面正文字号（100% 缩放下的像素数）。
+    pub font_size: Option<u32>,
+    /// `[browse]`：翻到头之后接着从另一头翻；提前解码相邻的图。
+    pub wrap: Option<bool>,
+    pub preload: Option<bool>,
+    /// `[cache]`：已解码图像缓存的内存上限（MB）。
+    pub cache_mb: Option<u32>,
     pub keys: Vec<Binding>,
     pub tools: Vec<ToolSpec>,
     /// 读配置时发现的问题，每条一句话，带行号，给用户看。
@@ -70,11 +82,26 @@ pub struct Config {
 /// 幻灯片每张停留的秒数能填多少（太短翻得人头晕，太长没有意义）。
 pub const SLIDESHOW_SECS: std::ops::RangeInclusive<f64> = 0.5..=3600.0;
 
-/// 没写的设置用什么：画布底色与边框色（不透明 ARGB）、幻灯片每张停留多久、播完要不要回到第一张。
+/// 整数设置能填多少：字号（再小看不清，再大一屏放不下多少）、边框宽度、滚轮每格缩放的百分比、
+/// 缓存上限（MB；最小留够缓存一张大图，最大 16 GiB）。
+pub const FONT_SIZE: std::ops::RangeInclusive<i64> = 10..=24;
+pub const BORDER_WIDTH: std::ops::RangeInclusive<i64> = 0..=8;
+pub const ZOOM_STEP: std::ops::RangeInclusive<i64> = 2..=50;
+pub const CACHE_MB: std::ops::RangeInclusive<i64> = 64..=16384;
+
+/// 没写的设置用什么：画布底色与边框色（不透明 ARGB）、幻灯片每张停留多久、播完要不要回到第一张，
+/// 以及其余的开关与数值。
 pub const DEFAULT_BACKGROUND: u32 = 0xFF1B_1B1B;
 pub const DEFAULT_BORDER: u32 = 0xFF4C_9AFF;
+pub const DEFAULT_BORDER_WIDTH: u32 = 2;
+pub const DEFAULT_ZOOM_STEP: u32 = 10;
 pub const DEFAULT_SLIDESHOW_INTERVAL: Duration = Duration::from_secs(3);
 pub const DEFAULT_SLIDESHOW_LOOP: bool = true;
+pub const DEFAULT_ON_TOP: bool = false;
+pub const DEFAULT_FONT_SIZE: u32 = 14;
+pub const DEFAULT_WRAP: bool = true;
+pub const DEFAULT_PRELOAD: bool = true;
+pub const DEFAULT_CACHE_MB: u32 = 512;
 
 /// 收集问题：先带着行号攒着，最后按行号排好、写成一句话。
 #[derive(Default)]
@@ -104,6 +131,38 @@ impl Problems {
             );
         }
         got
+    }
+
+    /// 取出 `entry` 的值，要求是 `range` 里的整数；类型不对或超出范围就记一条问题。
+    fn whole(
+        &mut self,
+        entry: &Entry,
+        what: &str,
+        range: &std::ops::RangeInclusive<i64>,
+    ) -> Option<u32> {
+        let Value::Int(n) = entry.value else {
+            self.add(
+                entry.line,
+                format!(
+                    "“{}”应该是整数，这里写的是{}",
+                    entry.key,
+                    entry.value.kind()
+                ),
+            );
+            return None;
+        };
+        if let Some(n) = range.contains(&n).then(|| u32::try_from(n).ok()).flatten() {
+            return Some(n);
+        }
+        self.add(
+            entry.line,
+            format!(
+                "{what} {n} 不合适，应在 {}～{} 之间",
+                range.start(),
+                range.end()
+            ),
+        );
+        None
     }
 
     fn finish(mut self) -> Vec<String> {
@@ -165,15 +224,20 @@ impl Config {
             match (table.name.as_str(), table.repeated) {
                 ("view", false) => cfg.read_view(table, &mut problems),
                 ("slideshow", false) => cfg.read_slideshow(table, &mut problems),
+                ("window", false) => cfg.read_window(table, &mut problems),
+                ("ui", false) => cfg.read_ui(table, &mut problems),
+                ("browse", false) => cfg.read_browse(table, &mut problems),
+                ("cache", false) => cfg.read_cache(table, &mut problems),
                 ("keys", false) => cfg.read_keys(table, &mut problems),
                 ("tool", true) => cfg.read_tool(table, &mut problems),
                 ("tool", false) => problems.add(
                     table.line,
                     "外部工具要写成 [[tool]]（两层方括号，每个工具一段）",
                 ),
-                (name @ ("view" | "slideshow" | "keys"), true) => {
-                    problems.add(table.line, format!("应写成 [{name}]（一层方括号）"))
-                }
+                (
+                    name @ ("view" | "slideshow" | "window" | "ui" | "browse" | "cache" | "keys"),
+                    true,
+                ) => problems.add(table.line, format!("应写成 [{name}]（一层方括号）")),
                 (name, true) => problems.add(table.line, format!("不认识的 [[{name}]]")),
                 (name, false) => problems.add(table.line, format!("不认识的 [{name}]")),
             }
@@ -187,6 +251,14 @@ impl Config {
             let slot = match e.key.as_str() {
                 "background" => &mut self.background,
                 "border" => &mut self.border,
+                "border_width" => {
+                    self.border_width = problems.whole(e, "边框宽度", &BORDER_WIDTH);
+                    continue;
+                }
+                "zoom_step" => {
+                    self.zoom_step = problems.whole(e, "滚轮每格缩放的百分比", &ZOOM_STEP);
+                    continue;
+                }
                 other => {
                     problems.add(e.line, format!("[view] 里不认识的设置“{other}”"));
                     continue;
@@ -201,6 +273,53 @@ impl Config {
                     e.line,
                     format!("“{text}”不是颜色，应写成 \"#rrggbb\" 或 \"#rgb\""),
                 ),
+            }
+        }
+    }
+
+    fn read_window(&mut self, table: &toml::Table, problems: &mut Problems) {
+        for e in &table.entries {
+            match e.key.as_str() {
+                "on_top" => {
+                    if let Some(v) = problems.want(e, "true 或 false", Value::as_bool) {
+                        self.on_top = Some(v);
+                    }
+                }
+                other => problems.add(e.line, format!("[window] 里不认识的设置“{other}”")),
+            }
+        }
+    }
+
+    fn read_ui(&mut self, table: &toml::Table, problems: &mut Problems) {
+        for e in &table.entries {
+            match e.key.as_str() {
+                "font_size" => self.font_size = problems.whole(e, "字号", &FONT_SIZE),
+                other => problems.add(e.line, format!("[ui] 里不认识的设置“{other}”")),
+            }
+        }
+    }
+
+    fn read_browse(&mut self, table: &toml::Table, problems: &mut Problems) {
+        for e in &table.entries {
+            let slot = match e.key.as_str() {
+                "wrap" => &mut self.wrap,
+                "preload" => &mut self.preload,
+                other => {
+                    problems.add(e.line, format!("[browse] 里不认识的设置“{other}”"));
+                    continue;
+                }
+            };
+            if let Some(v) = problems.want(e, "true 或 false", Value::as_bool) {
+                *slot = Some(v);
+            }
+        }
+    }
+
+    fn read_cache(&mut self, table: &toml::Table, problems: &mut Problems) {
+        for e in &table.entries {
+            match e.key.as_str() {
+                "size" => self.cache_mb = problems.whole(e, "缓存上限（MB）", &CACHE_MB),
+                other => problems.add(e.line, format!("[cache] 里不认识的设置“{other}”")),
             }
         }
     }

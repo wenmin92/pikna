@@ -5,9 +5,7 @@ use std::time::{Duration, Instant};
 
 use pikna_raster::Placement;
 
-use super::{
-    App, Flash, Modal, Toast, ToastKind, BORDER_WIDTH, INFO_TOAST, LOADING_HINT_DELAY, ZOOM_TOAST,
-};
+use super::{App, Flash, Modal, Toast, ToastKind, INFO_TOAST, LOADING_HINT_DELAY, ZOOM_TOAST};
 use crate::picture::Picture;
 use crate::ui::canvas::Canvas;
 use crate::ui::navigator;
@@ -220,9 +218,9 @@ impl App {
         if let Some(popup) = &self.popup {
             popup.menu.draw(&mut canvas, &mut self.text, em);
         }
-        // 全屏时窗口边缘就是屏幕边缘，不画边框
-        if self.inside && !self.fullscreen {
-            canvas.border(BORDER_WIDTH, self.border);
+        // 全屏时窗口边缘就是屏幕边缘，不画边框；宽度 0 是用户不要边框
+        if self.inside && !self.fullscreen && self.border_width > 0 {
+            canvas.border(self.border_width, self.border);
         }
         let _ = buf.present();
         // 矢量图的视图停下来之后，再去渲清晰的一块
