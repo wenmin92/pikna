@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="Pikna">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3b82f6"/>
+      <stop offset="1" stop-color="#7c3aed"/>
+    </linearGradient>
+  </defs>
+  <rect x="35.84" y="35.84" width="952.32" height="952.32" rx="225.28" fill="url(#tile)"/>
+  <ellipse cx="640" cy="655.36" rx="153.6" ry="107.52" transform="rotate(32 640 655.36)" fill="#fde08b"/>
+  <ellipse cx="384" cy="655.36" rx="153.6" ry="107.52" transform="rotate(-32 384 655.36)" fill="#fde08b"/>
+  <ellipse cx="670.72" cy="394.24" rx="220.16" ry="148.48" transform="rotate(-38 670.72 394.24)" fill="#ffffff"/>
+  <ellipse cx="353.28" cy="394.24" rx="220.16" ry="148.48" transform="rotate(38 353.28 394.24)" fill="#ffffff"/>
+  <circle cx="706.56" cy="343.04" r="51.2" fill="#b296f6"/>
+  <circle cx="706.56" cy="343.04" r="22.53" fill="#ffffff"/>
+  <circle cx="317.44" cy="343.04" r="51.2" fill="#b296f6"/>
+  <circle cx="317.44" cy="343.04" r="22.53" fill="#ffffff"/>
+  <rect x="489.47" y="353.28" width="45.06" height="440.32" rx="22.53" fill="#312e81"/>
+  <circle cx="512" cy="343.04" r="34.82" fill="#312e81"/>
+  <polyline points="499.71,317.44 471.04,245.76 424.96,189.44" fill="none" stroke="#312e81" stroke-width="13.31" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="424.96" cy="189.44" r="13.31" fill="#312e81"/>
+  <polyline points="524.29,317.44 552.96,245.76 599.04,189.44" fill="none" stroke="#312e81" stroke-width="13.31" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="599.04" cy="189.44" r="13.31" fill="#312e81"/>
+</svg>

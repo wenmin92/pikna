@@ -1,0 +1,45 @@
+name: 功能建议
+description: 想要的新功能、新格式，或者让某个操作更顺手的想法
+title: "[建议] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        谢谢你的想法。Pikna 想保持“小而专”：图库与相册管理、AI 修图、内置播放器不做（理由见[已知的限制](https://github.com/wenmin92/pikna/blob/main/docs/limitations.md#不做的事)）。
+        还在琢磨、想先听听别人怎么看的想法，欢迎先发到[讨论区](https://github.com/wenmin92/pikna/discussions/categories/ideas)。
+  - type: textarea
+    id: problem
+    attributes:
+      label: 想解决什么问题
+      description: 你现在遇到了什么不方便？先说问题，再说办法。
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: 你设想的做法
+      description: 希望它怎么工作？有参考的软件或截图也可以贴在这里。
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 现在是怎么凑合的
+      description: 有没有变通的办法，或者你考虑过的其他做法。
+  - type: dropdown
+    id: area
+    attributes:
+      label: 属于哪一类
+      options:
+        - 看图与操作手感
+        - 新的图像格式
+        - 编辑与滤镜
+        - 保存与转换
+        - 设置、快捷键与外部工具
+        - 命令行
+        - 安装、默认看图软件
+        - 其他
+  - type: textarea
+    id: sample
+    attributes:
+      label: 格式样本（只有请求新格式时需要）
+      description: 这种格式的真实文件，或者能下载到它的链接，以及它的规范文档在哪里。请注意版权。

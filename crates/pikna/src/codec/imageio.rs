@@ -7,7 +7,7 @@
 //! 画进一块 sRGB 的位图：颜色由系统换算成 sRGB，位图里的像素与常规图像一致，不带 ICC。
 //! ImageIO 不提供原始的 EXIF 字节，所以不带元数据（和 Windows 的系统解码器一样）。
 //!
-//! 这份代码只在 CI 的 macOS 虚拟机上跑过测试，还没有在真机上验证过。
+//! 这份代码只在 CI 的 Mac 上跑过测试（解码确实跑了），没有人在窗口里用它打开过 HEIF / AVIF 文件。
 
 use std::ffi::c_void;
 use std::ptr;

@@ -6,7 +6,7 @@
 //! - Linux：照 freedesktop.org 的回收站规范自己做——文件在家目录所在的文件系统上就挪进
 //!   `$XDG_DATA_HOME/Trash`，在别的文件系统（外接磁盘）上就挪进那块盘根目录下的
 //!   `.Trash-<uid>`；文件管理器都认这两处，在里面能看到、能还原。
-//! - macOS：请 Finder 删除（`osascript`）。没有在真机上验证过。
+//! - macOS：请 Finder 删除（`osascript`）。没有人在 Mac 上验证过。
 
 use std::io;
 use std::path::Path;

@@ -169,7 +169,7 @@ jobs:
           path: stage/*
           if-no-files-found: error
 
-  # macOS 只在 CI 的虚拟机上跑过，还没有在真机上验证过；编译、静态检查与测试都要过。
+  # macOS 跑在一台真实的 Mac 上，但只编译、做静态检查与跑测试，没有人在上面用过图形界面；这三样都要过。
   macos:
     name: macOS
     runs-on: [self-hosted, macOS]

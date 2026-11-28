@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 提问与求助
+    url: https://github.com/wenmin92/pikna/discussions/categories/q-a
+    about: 不知道怎么做、拿不准是不是缺陷，请先到讨论区问。
+  - name: 想法与建议
+    url: https://github.com/wenmin92/pikna/discussions/categories/ideas
+    about: 还在琢磨的想法，先在讨论区聊聊，成熟了再提功能建议。
+  - name: 使用说明
+    url: https://github.com/wenmin92/pikna/blob/main/docs/usage.md
+    about: 按键、命令行、设置、支持的格式，先在使用说明里找找。
