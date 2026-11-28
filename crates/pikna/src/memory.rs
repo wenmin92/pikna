@@ -4,7 +4,8 @@
 //! OOM killer 杀掉），连没保存的修改一起丢；照片再大也只该是“打不开，原因是内存不足”。
 //! 解码器各自读到图像尺寸之后、动手申请缓冲区之前，调用 [`ensure`]。
 //!
-//! 只在读得到可用内存的平台上检查（Windows、Linux）；读不到就当够用，和以前一样。
+//! 只在读得到可用内存的平台上检查（Windows、Linux、macOS）；读不到就当够用，和以前一样。
+//! macOS 上没有 Linux 那样现成的“可用内存”，估得宽松（见 [`macos_room`]）：拿不准时放行。
 
 /// 解码并显示一张图的内存峰值，约每像素这么多字节。
 ///
@@ -52,6 +53,36 @@ pub(crate) fn check(need: u64, available: Option<u64>, what: &str) -> Result<(),
 /// 腾出内存之后再翻到这张图，应当重新试一次。
 pub(crate) fn is_shortage(why: &str) -> bool {
     why.contains(SHORTAGE)
+}
+
+/// 内核的内存统计里，与“还能再要多少”有关的几类页（单位：页）。
+#[cfg(any(test, target_os = "macos"))]
+struct VmPages {
+    /// 空闲页（内核把推测性预读的页也记在这里）。
+    free: u64,
+    /// 不活跃页：很久没碰过，要用时可以丢掉（文件缓存）或压缩、换出（程序的内存）。
+    inactive: u64,
+    /// 程序声明了“可以清除”的页。
+    purgeable: u64,
+    /// 文件缓存页：要用时直接丢掉就行。
+    external: u64,
+}
+
+/// macOS 上眼下还能再要多少内存（字节）的估计。
+///
+/// macOS 没有 Linux 的 `MemAvailable`，而且内存总是被文件缓存占得满满的：空闲页常常只剩一点点，
+/// 但这不等于不够用，内核会把缓存丢掉，把不活跃的内存压缩或换出去。所以这里估得宽松：
+/// 空闲、不活跃、可清除、文件缓存四类页都算作能腾出来的。后几类互有重叠，只会多算，不会少算；
+/// 调用方再拿装着的内存当上限。拿不准的时候放行：偶尔放过一张其实有点吃紧的图（系统会换页，只是慢），
+/// 好过拦下一张本来打得开的图。没有量过各种内存压力下准不准，只靠 macOS 的 CI 检查读得到、不会比装着的内存还多。
+#[cfg(any(test, target_os = "macos"))]
+fn macos_room(pages: &VmPages, page_size: u64) -> u64 {
+    pages
+        .free
+        .saturating_add(pages.inactive)
+        .saturating_add(pages.purgeable)
+        .saturating_add(pages.external)
+        .saturating_mul(page_size)
 }
 
 /// 进程 `pid` 眼下实际占着多少内存（字节）；读不到（进程没了、不是自己的）就是 `None`。
@@ -153,15 +184,76 @@ mod imp {
 
 #[cfg(not(any(windows, target_os = "linux")))]
 mod imp {
-    #[cfg(all(target_os = "macos", any(test, feature = "isolated")))]
+    #[cfg(target_os = "macos")]
     use std::mem::MaybeUninit;
+    #[cfg(target_os = "macos")]
+    use std::sync::OnceLock;
 
+    // 这两个自己声明：`libc` 里的 `mach_host_self` 已标为过时（推荐另加 `mach2` 这个依赖，为两个函数不值得），
+    // `host_page_size` 它没有
+    #[cfg(target_os = "macos")]
+    extern "C" {
+        /// `<mach/mach_init.h>`：本机的主机端口。
+        fn mach_host_self() -> libc::mach_port_t;
+        /// `<mach/mach_host.h>`：内核的页大小，内核统计里的页数就是按它数的（Apple 芯片上是 16 KiB）。
+        /// 不用 `sysconf(_SC_PAGESIZE)`：它量到的是进程的页大小，Rosetta 下的 x86_64 进程是 4 KiB，与统计里的页对不上。
+        fn host_page_size(
+            host: libc::host_t,
+            out_page_size: *mut libc::vm_size_t,
+        ) -> libc::kern_return_t;
+    }
+
+    /// 眼下还能再要多少内存，见 [`super::macos_room`]；读不到就是 `None`（那就不拦）。
+    #[cfg(target_os = "macos")]
+    pub(super) fn available() -> Option<u64> {
+        static HOST: OnceLock<libc::mach_port_t> = OnceLock::new();
+        // SAFETY: `mach_host_self` 没有前提条件；它每调用一次就给端口多记一次引用，所以只调一次，把端口记下来。
+        let host = *HOST.get_or_init(|| unsafe { mach_host_self() });
+
+        let mut page_size: libc::vm_size_t = 0;
+        // SAFETY: `page_size` 放得下一个 `vm_size_t`；`host` 是本机的主机端口。
+        if unsafe { host_page_size(host, &mut page_size) } != libc::KERN_SUCCESS {
+            return None;
+        }
+        let page_size = u64::try_from(page_size).ok().filter(|&bytes| bytes > 0)?;
+
+        let mut stats = MaybeUninit::<libc::vm_statistics64>::uninit();
+        let mut count = libc::HOST_VM_INFO64_COUNT;
+        // SAFETY: `stats` 够放一份 `vm_statistics64`，`count` 写明了它能放多少个 `integer_t`（正是这份结构的大小）；
+        // 失败时不去读它。
+        let status = unsafe {
+            libc::host_statistics64(
+                host,
+                libc::HOST_VM_INFO64,
+                stats.as_mut_ptr().cast::<libc::integer_t>(),
+                &mut count,
+            )
+        };
+        if status != libc::KERN_SUCCESS {
+            return None;
+        }
+        // SAFETY: 调用成功，内核已经把整份结构填好。
+        let stats = unsafe { stats.assume_init() };
+        let room = super::macos_room(
+            &super::VmPages {
+                free: u64::from(stats.free_count),
+                inactive: u64::from(stats.inactive_count),
+                purgeable: u64::from(stats.purgeable_count),
+                external: u64::from(stats.external_page_count),
+            },
+            page_size,
+        );
+        // 几类页有重叠，加起来可能比装着的内存还多：装着多少就是上限
+        Some(total().map_or(room, |installed| room.min(installed)))
+    }
+
+    #[cfg(not(target_os = "macos"))]
     pub(super) fn available() -> Option<u64> {
         None
     }
 
     /// `hw.memsize`：装着多少物理内存。
-    #[cfg(all(test, target_os = "macos"))]
+    #[cfg(target_os = "macos")]
     pub(super) fn total() -> Option<u64> {
         let mut bytes = 0_u64;
         let mut size = std::mem::size_of::<u64>();
@@ -246,12 +338,51 @@ mod tests {
         assert!(footprint(u32::MAX).is_none());
     }
 
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     fn this_machine_tells_how_much_memory_is_left() {
         // 跑得起测试的机器上，至少还有几十 MiB 可用
-        let room = available().expect("Windows 与 Linux 应当读得到");
+        let room = available().expect("Windows、Linux 与 macOS 应当读得到");
         assert!(room > 32 << 20, "{room}");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_never_claims_more_room_than_the_installed_memory() {
+        // 几类页有重叠，估出来的数得被装着的内存封住
+        let room = available().expect("macOS 应当读得到");
+        assert!(room <= total().expect("macOS 读得到装着多少内存"), "{room}");
+    }
+
+    #[test]
+    fn macos_counts_every_kind_of_reclaimable_page_in_pages_of_the_kernel() {
+        let pages = VmPages {
+            free: 10,
+            inactive: 20,
+            purgeable: 3,
+            external: 7,
+        };
+        // 四类相加，再乘页大小：Apple 芯片上一页 16 KiB，Intel 上 4 KiB
+        assert_eq!(macos_room(&pages, 16384), 40 * 16384);
+        assert_eq!(macos_room(&pages, 4096), 40 * 4096);
+        let none = VmPages {
+            free: 0,
+            inactive: 0,
+            purgeable: 0,
+            external: 0,
+        };
+        assert_eq!(macos_room(&none, 16384), 0);
+    }
+
+    #[test]
+    fn macos_room_saturates_instead_of_wrapping() {
+        let huge = VmPages {
+            free: u64::MAX,
+            inactive: 1,
+            purgeable: 1,
+            external: 1,
+        };
+        assert_eq!(macos_room(&huge, 16384), u64::MAX);
     }
 
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
