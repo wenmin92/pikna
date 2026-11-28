@@ -1007,6 +1007,27 @@ pub fn load_bytes_page(data: &[u8], name: &str, page: usize) -> Result<Decoded, 
     decode_page(data, name_ext(name).as_deref(), page)
 }
 
+/// 读一张图的第一帧（命令行上的识别、贴图这类只要一幅画面的用处）。`page` 是文档的哪一页
+/// （从 0 数起；没有页的格式只认第一页，`None` 也是第一页）。
+pub fn load_first_frame(path: &Path, page: Option<usize>) -> Result<Bitmap, String> {
+    let paged = path_ext(path).as_deref().is_some_and(is_paged_ext);
+    let decoded = match page {
+        Some(page) if paged || page > 0 => load_page(path, page)?,
+        _ => load(path)?,
+    };
+    first_frame(decoded)
+}
+
+/// 解码结果里的第一帧；一帧也没有（不该发生）当作错误。
+pub fn first_frame(decoded: Decoded) -> Result<Bitmap, String> {
+    decoded
+        .frames
+        .into_iter()
+        .next()
+        .map(|frame| frame.bmp)
+        .ok_or_else(|| "图里没有画面".to_string())
+}
+
 /// 这个扩展名的文件可能分页：只有 PDF、AI、TIFF 与 DCX 有“页”，别的格式（一张图、一段动画）不必去数。
 pub fn is_paged_ext(ext: &str) -> bool {
     matches!(ext, "pdf" | "ai" | "tif" | "tiff" | "dcx")

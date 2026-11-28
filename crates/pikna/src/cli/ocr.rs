@@ -9,8 +9,6 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
-use pikna_raster::Bitmap;
-
 use super::{as_text, expand_inputs, integer, take, Command};
 use crate::codec;
 use crate::ocr::{self, langs, layout, Engine, Prefs, Recognized};
@@ -188,7 +186,7 @@ fn execute(
     let many = inputs.len() > 1;
     let mut failed = false;
     for path in &inputs {
-        let bitmap = match read(path, job.page) {
+        let bitmap = match codec::load_first_frame(path, job.page) {
             Ok(bitmap) => bitmap,
             Err(why) => {
                 let _ = writeln!(err, "pikna: {}：{why}", path.display());
@@ -226,24 +224,6 @@ fn execute(
         }
     }
     i32::from(failed)
-}
-
-/// 读一张图的第一帧；`page` 是文档的哪一页（没有页的格式只认第一页）。
-fn read(path: &Path, page: Option<usize>) -> Result<Bitmap, String> {
-    let paged = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| codec::is_paged_ext(&e.to_ascii_lowercase()));
-    let decoded = match page {
-        Some(page) if paged || page > 0 => codec::load_page(path, page)?,
-        _ => codec::load(path)?,
-    };
-    decoded
-        .frames
-        .into_iter()
-        .next()
-        .map(|frame| frame.bmp)
-        .ok_or_else(|| "图里没有可识别的画面".to_string())
 }
 
 /// 纯文字的输出：一行一行，或并成一段；识别了好几张图时每张前面带一行 `==> 文件 <==`。

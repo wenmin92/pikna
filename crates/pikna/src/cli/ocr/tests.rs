@@ -370,9 +370,9 @@ fn a_stopped_run_says_so_and_stops() {
 #[test]
 fn only_paged_formats_have_a_second_page() {
     // 没有页的格式：第 1 页就是图本身；要第 2 页是错
-    assert!(read(Path::new(FIXTURE), Some(0)).is_ok());
-    assert!(read(Path::new(FIXTURE), None).is_ok());
-    assert!(read(Path::new(FIXTURE), Some(1)).is_err());
+    assert!(codec::load_first_frame(Path::new(FIXTURE), Some(0)).is_ok());
+    assert!(codec::load_first_frame(Path::new(FIXTURE), None).is_ok());
+    assert!(codec::load_first_frame(Path::new(FIXTURE), Some(1)).is_err());
 }
 
 // ---- 语言清单 ----
