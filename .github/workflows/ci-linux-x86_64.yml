@@ -1,0 +1,80 @@
+name: CI (Linux x86_64)
+
+# Linux x86_64 是用户最多的一种，而自托管的几台机器里只有 ARM64 的 Linux，所以这一路跑在 GitHub 托管的 runner 上。
+#
+# 它不挂在 ci.yml 每次推送的那一批里，是因为托管 runner 的用时计入账号的免费额度：11 月 26 日额度用完，
+# 托管的任务一启动就失败（“The job was not started because recent account payments have failed or your spending
+# limit needs to be increased”），之后才把 Windows、macOS、Linux 都改成了自托管。这一路只跑 Linux，一次十来分钟
+# （缓存热的时候），每天一次加手动与合并请求，足够盯住 x86_64 上才会暴露的问题，额度用完了也不会
+# 把每次推送的 ci.yml 拖红。仓库公开之后托管 runner 免费，在下面的 `on:` 里加上 `push` 就是每次推送都跑。
+#
+# 它补上 arm64 那一路给不了的两样：体积门量到的是 x86_64 成品的真实体积（Linux 的预算就是照它定的，
+# 比 arm64 的大两 MiB 左右），测试跑在 x86_64 上（解码库在两种处理器上走的 SIMD 路径不一样）。
+# 静态检查与 arm64 那一路是同一份代码，不重复跑。
+
+on:
+  schedule:
+    - cron: "0 19 * * *"        # 每天 19:00 UTC，也就是 UTC+8 的凌晨 3 点
+  workflow_dispatch:
+  pull_request:
+
+concurrency:
+  group: ci-linux-x86_64-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  linux-x86_64:
+    name: Linux (x86_64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      # 与 arm64 那一路自托管的机器上装好的是同一批：HEIC / AVIF 的库与两种解码插件、汉字字体（测试里缺了就失败，
+      # 见下面的两个环境变量）、冒烟测试要的虚拟显示器与小工具。
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libheif1 libheif-plugin-aomdec libheif-plugin-libde265 fonts-wqy-microhei xvfb x11-utils xdotool desktop-file-utils libxkbcommon-x11-0
+
+      - name: Test
+        env:
+          PIKNA_REQUIRE_HEIF: "1"
+          PIKNA_REQUIRE_CJK_FONT: "1"
+        run: cargo test --locked --workspace
+
+      # 预算写在 tools/size-gate.ps1 里；runner 上自带 pwsh
+      - name: Size gate
+        run: pwsh ./tools/size-gate.ps1
+
+      # 窗口检查要一个 X 服务器（脚本自己起 Xvfb）；桌面入口检查用 desktop-file-validate
+      - name: Smoke test
+        run: bash ./tools/smoke-linux.sh target/release/pikna
+
+      - name: Third-party notices
+        run: python3 tools/gen-notices.py
+
+      - name: Stage the artifact
+        run: |
+          mkdir -p stage
+          cp target/release/pikna LICENSE target/THIRD-PARTY-NOTICES.txt stage/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pikna-linux-x86_64
+          path: stage/*
+          if-no-files-found: error
