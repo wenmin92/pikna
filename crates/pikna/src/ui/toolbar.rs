@@ -116,14 +116,120 @@ pub enum Action {
     EditConfig,
     /// 登记为默认看图软件。没有工具栏按钮，只出现在右键菜单里（macOS 上没有这一项）。
     SetDefault,
+    /// 编辑视图：工具栏换成编辑用的那一套（撤销与重做、变换、调色、滤镜，随时能对比原图）。
+    /// 再按一次回到看图。
+    EditView,
+    /// 对比原图：编辑后 → 原图 → 左右分屏（中间的线可以拖），轮流切换。
+    Compare,
+    /// 编辑视图工具栏上的下拉菜单（第 n 个，从 0 数起）。只出现在工具栏上，没有名字，不能绑键。
+    EditMenu(u8),
     /// 启动第 n 个外部工具（从 0 数起）。
     Tool(u8),
+}
+
+impl Action {
+    /// 这个动作是对着当前这张图改的（做一步编辑、开编辑面板、撤销重做）。
+    /// 编辑视图里改图的面板开着时点这样的按钮，会先收起面板再做新的，不必先去点“取消”。
+    pub fn edits_picture(self) -> bool {
+        match self {
+            Action::RotateLeft
+            | Action::RotateRight
+            | Action::FlipH
+            | Action::FlipV
+            | Action::RotateAny
+            | Action::Crop
+            | Action::Resize
+            | Action::Expand
+            | Action::Adjust
+            | Action::Blur
+            | Action::Sharpen
+            | Action::Mosaic
+            | Action::Posterize
+            | Action::Denoise
+            | Action::SoftFocus
+            | Action::Diffuse
+            | Action::OilPaint
+            | Action::ColorFilter
+            | Action::ReplaceColor
+            | Action::Grayscale
+            | Action::Sepia
+            | Action::Invert
+            | Action::Emboss
+            | Action::Edges
+            | Action::Equalize
+            | Action::Undo
+            | Action::Redo => true,
+            Action::Prev
+            | Action::Next
+            | Action::First
+            | Action::Last
+            | Action::ZoomOut
+            | Action::ZoomIn
+            | Action::Fit
+            | Action::Actual
+            | Action::Open
+            | Action::Paste
+            | Action::Save
+            | Action::Convert
+            | Action::Info
+            | Action::Exif
+            | Action::Fullscreen
+            | Action::Slideshow
+            | Action::Pause
+            | Action::FramePrev
+            | Action::FrameNext
+            | Action::OnTop
+            | Action::Copy
+            | Action::CopyFile
+            | Action::Reveal
+            | Action::Wallpaper
+            | Action::Print
+            | Action::SortName
+            | Action::SortDate
+            | Action::SortSize
+            | Action::SortReverse
+            | Action::Delete
+            | Action::Rename
+            | Action::Close
+            | Action::Escape
+            | Action::ShowMenu
+            | Action::Settings
+            | Action::Help
+            | Action::EditConfig
+            | Action::SetDefault
+            | Action::EditView
+            | Action::Compare
+            // 下拉菜单自己不改图：选中的那一项才改，到时候再收起面板
+            | Action::EditMenu(_)
+            | Action::Tool(_) => false,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
 enum Face {
     Icon(Icon),
     Label(&'static str),
+    /// 点开下拉菜单的按钮：文字加一个小三角。
+    Menu(&'static str),
+}
+
+/// 工具栏有两套按钮：平时看图用的，和编辑视图里编辑用的。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Bar {
+    #[default]
+    View,
+    Edit,
+}
+
+impl Bar {
+    /// 从左到右的按钮，以及单独靠右的最后一个。
+    fn buttons(self) -> (&'static [(Action, Face)], (Action, Face)) {
+        match self {
+            Bar::View => (BUTTONS, CLOSE),
+            Bar::Edit => (EDIT_BUTTONS, EDIT_BACK),
+        }
+    }
 }
 
 /// 从左到右的按钮；关闭按钮单独靠右。
@@ -136,10 +242,27 @@ const BUTTONS: &[(Action, Face)] = &[
     (Action::Actual, Face::Label("1:1")),
     (Action::Open, Face::Icon(Icon::Open)),
     (Action::Save, Face::Icon(Icon::Save)),
+    (Action::EditView, Face::Icon(Icon::Edit)),
     (Action::Info, Face::Icon(Icon::Info)),
     (Action::Fullscreen, Face::Icon(Icon::Fullscreen)),
 ];
 const CLOSE: (Action, Face) = (Action::Close, Face::Icon(Icon::Close));
+
+/// 编辑视图的按钮：窗口窄了从右往左丢，所以最要紧的排在前面（撤销重做、对比、常用变换）。
+/// “返回”单独靠右。
+const EDIT_BUTTONS: &[(Action, Face)] = &[
+    (Action::Undo, Face::Icon(Icon::Undo)),
+    (Action::Redo, Face::Icon(Icon::Redo)),
+    (Action::Compare, Face::Label("对比")),
+    (Action::EditMenu(0), Face::Menu("旋转")),
+    (Action::Crop, Face::Label("裁剪")),
+    (Action::Resize, Face::Label("缩放")),
+    (Action::Expand, Face::Label("画布")),
+    (Action::EditMenu(1), Face::Menu("调色")),
+    (Action::EditMenu(2), Face::Menu("滤镜")),
+    (Action::Save, Face::Icon(Icon::Save)),
+];
+const EDIT_BACK: (Action, Face) = (Action::EditView, Face::Label("返回"));
 
 const BAR_BG: u32 = 0xEB1E1E1E;
 const HOVER_BG: u32 = 0xFF3E3E3E;
@@ -190,32 +313,69 @@ pub fn hot_zone(em: u32) -> i32 {
     (em as f32 * 0.7).round().max(4.0) as i32
 }
 
-/// 窗口宽 `width` 时的排布：放不下的按钮从右往左丢弃，关闭按钮始终保留（窗口够宽时）。
-pub fn layout(width: i32, em: u32) -> Layout {
-    let cell = bar_height(em);
-    let mut cells = Vec::new();
-    if width < cell {
-        return Layout { bar_h: cell, cells };
+/// 文字按钮的宽度估算：汉字等宽，占一个字号；西文与数字约六成。
+/// 排布不去量真正的字形（没有字体时也排得出来，测试也不依赖字体）。
+fn label_width(label: &str, em: u32) -> i32 {
+    let units: f32 = label
+        .chars()
+        .map(|c| if c.is_ascii() { 0.6 } else { 1.0 })
+        .sum();
+    (units * em as f32).ceil() as i32
+}
+
+/// 一个按钮占的宽度：图标按钮是个正方形，文字按钮按字数加左右留白，下拉按钮再加三角的位置。
+fn cell_width(face: Face, em: u32) -> i32 {
+    let pad = (em as f32 * 1.4).round() as i32;
+    match face {
+        Face::Icon(_) => bar_height(em),
+        Face::Label(s) => label_width(s, em) + pad,
+        Face::Menu(s) => label_width(s, em) + pad + arrow_room(em),
     }
-    let close_x = width - cell;
+}
+
+/// 下拉按钮里，文字右边留给小三角（含它与文字的间隔）的宽度。
+fn arrow_room(em: u32) -> i32 {
+    let (half, gap) = arrow_metrics(em);
+    gap + 2 * half + 1
+}
+
+/// 窗口宽 `width` 时看图工具栏的排布：放不下的按钮从右往左丢弃，关闭按钮始终保留（窗口够宽时）。
+/// 程序里按当前是哪一套按钮走 [`layout_for`]；这个是测试里省事的写法。
+#[cfg(test)]
+pub fn layout(width: i32, em: u32) -> Layout {
+    layout_for(Bar::View, width, em)
+}
+
+/// 窗口宽 `width` 时 `bar` 这一套按钮的排布：放不下的按钮从右往左丢弃，
+/// 最右边那个（看图时是关闭，编辑视图里是返回）始终保留（窗口够宽时）。
+pub fn layout_for(bar: Bar, width: i32, em: u32) -> Layout {
+    let bar_h = bar_height(em);
+    let (buttons, last) = bar.buttons();
+    let last_w = cell_width(last.1, em);
+    let mut cells = Vec::new();
+    if width < last_w {
+        return Layout { bar_h, cells };
+    }
+    let last_x = width - last_w;
     let mut x = 0;
-    for (action, _) in BUTTONS {
-        if x + cell > close_x {
+    for (action, face) in buttons {
+        let w = cell_width(*face, em);
+        if x + w > last_x {
             break;
         }
         cells.push(Cell {
             action: *action,
             x,
-            w: cell,
+            w,
         });
-        x += cell;
+        x += w;
     }
     cells.push(Cell {
-        action: CLOSE.0,
-        x: close_x,
-        w: cell,
+        action: last.0,
+        x: last_x,
+        w: last_w,
     });
-    Layout { bar_h: cell, cells }
+    Layout { bar_h, cells }
 }
 
 /// 绘制时需要的状态；也决定哪些动作当前可用（工具栏与右键菜单共用）。
@@ -257,9 +417,32 @@ pub struct Look {
     pub tool_count: usize,
     /// 列表现在的排序方式。
     pub sort: Order,
+    /// 编辑视图开着：工具栏是编辑用的那一套。
+    pub edit_view: bool,
+    /// 眼前看的不是“编辑后”：正在对比（看原图，或左右分屏）。
+    pub compare_on: bool,
+    /// 有原图可对比：这张图改过，撤销历史里留着改之前的样子。
+    pub has_original: bool,
+    /// 编辑视图里开着一块对着这张图改的面板（缩放、裁剪、滤镜……）：
+    /// 点别的编辑按钮可以直接换过去，不必先取消它。
+    pub tool_switchable: bool,
 }
 
 impl Look {
+    /// 工具栏现在用哪一套按钮。
+    pub fn bar(&self) -> Bar {
+        if self.edit_view {
+            Bar::Edit
+        } else {
+            Bar::View
+        }
+    }
+
+    /// 能不能动手改图：没有面板开着，或者面板是编辑视图里对着这张图改的（那就换过去）。
+    fn free_to_edit(&self) -> bool {
+        !self.tool_open || self.tool_switchable
+    }
+
     pub fn enabled(&self, a: Action) -> bool {
         match a {
             Action::Prev | Action::Next | Action::First | Action::Last => self.can_navigate,
@@ -290,9 +473,14 @@ impl Look {
             | Action::Invert
             | Action::Emboss
             | Action::Edges
-            | Action::Equalize => self.has_picture && !self.tool_open,
-            Action::Undo => self.can_undo && !self.tool_open,
-            Action::Redo => self.can_redo && !self.tool_open,
+            | Action::Equalize => self.has_picture && self.free_to_edit(),
+            Action::Undo => self.can_undo && self.free_to_edit(),
+            Action::Redo => self.can_redo && self.free_to_edit(),
+            // 开着的永远能退出；要进得有图，而且不能正在用别的面板（设置、转换、改名……）
+            Action::EditView => self.edit_view || (self.has_picture && !self.tool_open),
+            // 要有改动前的样子可看；面板开着时画面是面板的预览，对比让位
+            Action::Compare => self.has_original && !self.tool_open,
+            Action::EditMenu(_) => self.has_picture && self.free_to_edit(),
             // 没有图也能粘贴（欢迎页上直接 Ctrl+V）；面板开着时让位，免得顺手一按丢了调了一半的参数
             Action::Paste => !self.tool_open,
             Action::Reveal => self.has_file,
@@ -332,6 +520,8 @@ impl Look {
     pub fn active(&self, a: Action) -> bool {
         match a {
             Action::Info => self.info_on,
+            Action::EditView => self.edit_view,
+            Action::Compare => self.compare_on,
             Action::Exif => self.exif_on,
             Action::Help => self.help_on,
             Action::Fullscreen => self.fullscreen_on,
@@ -364,7 +554,8 @@ impl Toolbar {
     pub fn draw(&mut self, c: &mut Canvas, text: &mut Text, em: u32, lay: &Layout, look: &Look) {
         c.fill_rect(0, 0, c.w, lay.bar_h as usize, BAR_BG);
         let icon_size = (em as f32 * 1.35).round() as usize;
-        let all = BUTTONS.iter().chain(std::iter::once(&CLOSE));
+        let (buttons, last) = look.bar().buttons();
+        let all = buttons.iter().chain(std::iter::once(&last));
         for (action, face) in all {
             let Some(cell) = lay.cells.iter().find(|c| c.action == *action) else {
                 continue;
@@ -401,8 +592,34 @@ impl Toolbar {
                     let y = (lay.bar_h - text.line_height(em)) / 2;
                     text.draw(c, x, y, s, em, color);
                 }
+                Face::Menu(s) => {
+                    let (half, gap) = arrow_metrics(em);
+                    let arrow_w = 2 * half + 1;
+                    let w = text.width(s, em);
+                    let x = cell.x + (cell.w - (w + gap + arrow_w)) / 2;
+                    let lh = text.line_height(em);
+                    let y = (lay.bar_h - lh) / 2;
+                    text.draw(c, x, y, s, em, color);
+                    // 小三角朝下，贴着字的中线
+                    let top = y + lh / 2 - half / 2;
+                    draw_arrow(c, x + w + gap, top, half, color);
+                }
             }
         }
+    }
+}
+
+/// 下拉按钮里小三角的半宽，以及它与文字的间隔（像素）。
+fn arrow_metrics(em: u32) -> (i32, i32) {
+    let half = ((em as f32 * 0.28).round() as i32).max(2);
+    let gap = ((em as f32 * 0.3).round() as i32).max(2);
+    (half, gap)
+}
+
+/// 画一个朝下的小三角：左上角在 `(x, y)`，上边宽 `2 * half + 1`，高 `half + 1`。
+fn draw_arrow(c: &mut Canvas, x: i32, y: i32, half: i32, color: u32) {
+    for i in 0..=half {
+        c.fill_rect(x + i, y + i, (2 * (half - i) + 1) as usize, 1, color);
     }
 }
 
@@ -849,5 +1066,426 @@ mod tests {
             },
         );
         assert_eq!(d[w + corner], none[w + corner]);
+    }
+
+    // ---------- 编辑视图的那一套按钮 ----------
+
+    fn edit_layout(width: i32) -> Layout {
+        layout_for(Bar::Edit, width, 14)
+    }
+
+    #[test]
+    fn the_view_bar_is_the_default_and_layout_is_layout_for_the_view_bar() {
+        assert_eq!(Bar::default(), Bar::View);
+        assert_eq!(layout(900, 14), layout_for(Bar::View, 900, 14));
+        assert_eq!(Look::default().bar(), Bar::View);
+        let editing = Look {
+            edit_view: true,
+            ..Look::default()
+        };
+        assert_eq!(editing.bar(), Bar::Edit);
+    }
+
+    #[test]
+    fn the_view_bar_has_a_button_that_enters_the_edit_view() {
+        let l = layout(4000, 14);
+        assert!(l.cells.iter().any(|c| c.action == Action::EditView));
+        // 紧挨在“另存为”之后、“信息”之前
+        let at = |a| l.cells.iter().position(|c| c.action == a).unwrap();
+        assert_eq!(at(Action::EditView), at(Action::Save) + 1);
+        assert_eq!(at(Action::Info), at(Action::EditView) + 1);
+    }
+
+    #[test]
+    fn the_edit_bar_lists_its_buttons_left_to_right_with_back_at_the_right_edge() {
+        let l = edit_layout(1200);
+        let names: Vec<Action> = l.cells.iter().map(|c| c.action).collect();
+        assert_eq!(
+            names,
+            vec![
+                Action::Undo,
+                Action::Redo,
+                Action::Compare,
+                Action::EditMenu(0),
+                Action::Crop,
+                Action::Resize,
+                Action::Expand,
+                Action::EditMenu(1),
+                Action::EditMenu(2),
+                Action::Save,
+                Action::EditView,
+            ]
+        );
+        let last = l.cells.last().unwrap();
+        assert_eq!(last.x + last.w, 1200, "“返回”贴着右边");
+        assert_eq!(l.cells[0].x, 0);
+        for pair in l.cells.windows(2) {
+            assert!(pair[0].x + pair[0].w <= pair[1].x, "按钮不重叠");
+        }
+        assert!(l.cells.iter().all(|c| c.w > 0));
+        assert_eq!(l.bar_h, bar_height(14), "两套按钮一样高");
+    }
+
+    #[test]
+    fn text_buttons_are_wider_than_icons_and_a_drop_down_is_wider_than_its_label() {
+        let l = edit_layout(1200);
+        let width = |a: Action| l.cells.iter().find(|c| c.action == a).unwrap().w;
+        let icon = bar_height(14);
+        assert_eq!(width(Action::Undo), icon);
+        assert_eq!(width(Action::Save), icon);
+        // 两个汉字的文字按钮：比正方形宽，放得下字
+        assert!(width(Action::Crop) > icon);
+        assert!(width(Action::Crop) >= label_width("裁剪", 14));
+        // 同样两个字的下拉按钮多一个小三角
+        assert_eq!(
+            width(Action::EditMenu(0)) - width(Action::Crop),
+            arrow_room(14)
+        );
+        // 字号大了，按钮跟着变宽
+        let big = layout_for(Bar::Edit, 2400, 28);
+        let crop = |l: &Layout| l.cells.iter().find(|c| c.action == Action::Crop).unwrap().w;
+        assert!(crop(&big) > crop(&l) * 3 / 2);
+    }
+
+    #[test]
+    fn label_widths_count_a_cjk_character_as_one_em_and_latin_as_less() {
+        assert_eq!(label_width("", 14), 0);
+        assert_eq!(label_width("裁剪", 14), 28);
+        assert!(label_width("1:1", 14) < label_width("裁剪", 14));
+        assert_eq!(label_width("ab", 20), 24);
+    }
+
+    #[test]
+    fn a_narrow_edit_bar_drops_buttons_from_the_right_but_keeps_back() {
+        let wide = edit_layout(1200);
+        let back = wide.cells.last().unwrap().w;
+        // 只放得下返回与撤销：其余的从右往左丢
+        let h = bar_height(14);
+        let l = edit_layout(back + h);
+        let names: Vec<Action> = l.cells.iter().map(|c| c.action).collect();
+        assert_eq!(names, vec![Action::Undo, Action::EditView]);
+        // 再窄一点：只剩返回
+        let l = edit_layout(back + h - 1);
+        assert_eq!(
+            l.cells.iter().map(|c| c.action).collect::<Vec<_>>(),
+            vec![Action::EditView]
+        );
+        let l = edit_layout(back);
+        assert_eq!(l.cells.len(), 1);
+        assert_eq!(l.cells[0].x, 0);
+        // 连返回都放不下：什么也没有
+        assert!(edit_layout(back - 1).cells.is_empty());
+        // 丢的是右边的：每一档留下的都是前面的一段
+        let mut kept = 0;
+        for width in (back..1200).step_by(7) {
+            let n = edit_layout(width).cells.len();
+            assert!(n >= kept, "窗口变宽按钮只会多不会少");
+            kept = n;
+        }
+        assert_eq!(kept, wide.cells.len(), "够宽时按钮一个不少");
+    }
+
+    #[test]
+    fn hit_testing_works_on_the_edit_bar_too() {
+        let l = edit_layout(1200);
+        let at = |a: Action| l.cells.iter().find(|c| c.action == a).unwrap();
+        let crop = at(Action::Crop);
+        assert_eq!(l.hit(crop.x + 2, 3), Some(Action::Crop));
+        assert_eq!(l.hit(crop.x + crop.w - 1, 3), Some(Action::Crop));
+        assert_eq!(l.hit(crop.x + crop.w, 3), Some(Action::Resize));
+        assert_eq!(l.hit(1199, 3), Some(Action::EditView));
+        assert_eq!(l.hit(crop.x + 2, l.bar_h), None);
+        // 返回与最后一个按钮之间的空白不触发任何动作
+        let save = at(Action::Save);
+        assert_eq!(l.hit(save.x + save.w + 2, 3), None);
+    }
+
+    #[test]
+    fn the_buttons_of_each_bar_are_not_listed_twice() {
+        for bar in [Bar::View, Bar::Edit] {
+            let l = layout_for(bar, 4000, 14);
+            for (i, a) in l.cells.iter().enumerate() {
+                assert!(
+                    l.cells[..i].iter().all(|b| b.action != a.action),
+                    "{:?} 在 {bar:?} 里排了两次",
+                    a.action
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_edit_view_is_entered_with_a_picture_and_no_panel_and_can_always_be_left() {
+        let none = Look::default();
+        assert!(!none.enabled(Action::EditView), "没有图，没什么可编辑的");
+        let picture = Look {
+            has_picture: true,
+            ..none
+        };
+        assert!(picture.enabled(Action::EditView) && !picture.active(Action::EditView));
+        // 别的面板（设置、转换……）开着：先不进
+        let busy = Look {
+            tool_open: true,
+            ..picture
+        };
+        assert!(!busy.enabled(Action::EditView));
+        // 已经在编辑视图里：随时能退出，哪怕图没了或面板开着
+        let inside = Look {
+            edit_view: true,
+            ..busy
+        };
+        assert!(inside.enabled(Action::EditView) && inside.active(Action::EditView));
+        let gone = Look {
+            edit_view: true,
+            has_picture: false,
+            ..none
+        };
+        assert!(gone.enabled(Action::EditView));
+    }
+
+    #[test]
+    fn comparing_needs_an_original_and_no_panel() {
+        let none = Look::default();
+        assert!(!none.enabled(Action::Compare));
+        let edited = Look {
+            has_picture: true,
+            has_original: true,
+            ..none
+        };
+        assert!(edited.enabled(Action::Compare) && !edited.active(Action::Compare));
+        // 面板开着时画面是面板的预览：对比让位
+        let busy = Look {
+            tool_open: true,
+            tool_switchable: true,
+            ..edited
+        };
+        assert!(!busy.enabled(Action::Compare));
+        // 正在对比的会高亮
+        let on = Look {
+            compare_on: true,
+            ..edited
+        };
+        assert!(on.active(Action::Compare));
+        // 没改过的图没得对比（哪怕有图）
+        let fresh = Look {
+            has_picture: true,
+            ..none
+        };
+        assert!(!fresh.enabled(Action::Compare));
+    }
+
+    #[test]
+    fn the_drop_down_buttons_need_a_picture_and_yield_to_a_foreign_panel() {
+        let none = Look::default();
+        assert!(!none.enabled(Action::EditMenu(0)));
+        let picture = Look {
+            has_picture: true,
+            ..none
+        };
+        for n in 0..3 {
+            assert!(picture.enabled(Action::EditMenu(n)));
+        }
+        let busy = Look {
+            tool_open: true,
+            ..picture
+        };
+        assert!(!busy.enabled(Action::EditMenu(1)));
+        // 编辑视图里改图的面板开着：可以换着开别的
+        let swapping = Look {
+            tool_switchable: true,
+            ..busy
+        };
+        assert!(swapping.enabled(Action::EditMenu(1)));
+    }
+
+    #[test]
+    fn an_open_edit_panel_yields_to_other_edits_only_when_it_may_be_swapped() {
+        let base = Look {
+            has_picture: true,
+            has_file: true,
+            loose_file: true,
+            can_undo: true,
+            can_redo: true,
+            can_navigate: true,
+            has_original: true,
+            tool_open: true,
+            ..Look::default()
+        };
+        let swappable = Look {
+            tool_switchable: true,
+            ..base
+        };
+        for action in Action::all() {
+            if action.edits_picture() {
+                assert!(!base.enabled(action), "{action:?}：面板开着时该让位");
+                assert!(
+                    swappable.enabled(action),
+                    "{action:?}：编辑视图里该能换过去"
+                );
+            } else {
+                // 能不能换面板只对改图的动作有影响
+                assert_eq!(
+                    base.enabled(action),
+                    swappable.enabled(action),
+                    "{action:?} 不是改图的动作，不该受影响"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn exactly_the_editing_actions_are_marked_as_editing() {
+        let editing = [
+            Action::RotateLeft,
+            Action::RotateRight,
+            Action::FlipH,
+            Action::FlipV,
+            Action::RotateAny,
+            Action::Crop,
+            Action::Resize,
+            Action::Expand,
+            Action::Adjust,
+            Action::Blur,
+            Action::Sharpen,
+            Action::Mosaic,
+            Action::Posterize,
+            Action::Denoise,
+            Action::SoftFocus,
+            Action::Diffuse,
+            Action::OilPaint,
+            Action::ColorFilter,
+            Action::ReplaceColor,
+            Action::Grayscale,
+            Action::Sepia,
+            Action::Invert,
+            Action::Emboss,
+            Action::Edges,
+            Action::Equalize,
+            Action::Undo,
+            Action::Redo,
+        ];
+        for action in Action::all() {
+            assert_eq!(
+                action.edits_picture(),
+                editing.contains(&action),
+                "{action:?}"
+            );
+        }
+        // 保存、对比、进出编辑视图、下拉菜单本身都不算（它们不改图，或自己决定改什么）
+        for action in [
+            Action::Save,
+            Action::Compare,
+            Action::EditView,
+            Action::EditMenu(0),
+        ] {
+            assert!(!action.edits_picture(), "{action:?}");
+        }
+    }
+
+    #[test]
+    fn the_edit_bar_draws_its_icons_labels_and_drop_down_arrows() {
+        let mut text = Text::new();
+        let mut tb = Toolbar::default();
+        let em = 14;
+        let (w, h) = (900usize, 60usize);
+        let l = layout_for(Bar::Edit, w as i32, em);
+        let paint = |tb: &mut Toolbar, text: &mut Text, look: Look| {
+            let mut buf = vec![0xFF000000u32; w * h];
+            tb.draw(&mut Canvas::new(&mut buf, w, h), text, em, &l, &look);
+            buf
+        };
+        let base = Look {
+            edit_view: true,
+            has_picture: true,
+            can_undo: true,
+            ..Look::default()
+        };
+        let on = paint(&mut tb, &mut text, base);
+        // 条内被涂，条外保持原样
+        assert_ne!(on[2 * w + 2], 0xFF000000);
+        assert_eq!(on[(l.bar_h as usize + 2) * w + 5], 0xFF000000);
+        // 撤销可用与不可用，图标的颜色不同
+        let off = paint(
+            &mut tb,
+            &mut text,
+            Look {
+                can_undo: false,
+                ..base
+            },
+        );
+        let undo = l.cells[0];
+        let cell_pixels = |buf: &[u32]| -> Vec<u32> {
+            (0..l.bar_h as usize)
+                .flat_map(|y| {
+                    (undo.x as usize..(undo.x + undo.w) as usize)
+                        .map(move |x| (y, x))
+                        .collect::<Vec<_>>()
+                })
+                .map(|(y, x)| buf[y * w + x])
+                .collect()
+        };
+        assert_ne!(cell_pixels(&on), cell_pixels(&off));
+        // 按钮之间的空白处就是条的底色；下拉按钮里（至少有小三角）必须画出了东西，没有字体时也一样
+        let save = l.cells.iter().find(|c| c.action == Action::Save).unwrap();
+        let bg = on[2 * w + (save.x + save.w + 10) as usize];
+        let rotate = l
+            .cells
+            .iter()
+            .find(|c| c.action == Action::EditMenu(0))
+            .unwrap();
+        let ink = (0..l.bar_h as usize).any(|y| {
+            (rotate.x as usize..(rotate.x + rotate.w) as usize).any(|x| on[y * w + x] != bg)
+        });
+        assert!(ink, "下拉按钮里什么也没画出来");
+    }
+
+    #[test]
+    fn the_drop_down_arrow_points_down_and_is_symmetric() {
+        for em in [10, 14, 20, 28] {
+            let (half, gap) = arrow_metrics(em);
+            assert!(half >= 2 && gap >= 2, "字号 {em}");
+            let (w, h) = (2 * half as usize + 5, half as usize + 5);
+            let mut buf = vec![0u32; w * h];
+            draw_arrow(&mut Canvas::new(&mut buf, w, h), 2, 2, half, 0xFFFFFFFF);
+            let row = |y: usize| (0..w).filter(|&x| buf[y * w + x] != 0).count();
+            // 上边最宽，每往下一行两边各收一格，最下面一行只有一个点
+            assert_eq!(row(2), 2 * half as usize + 1, "字号 {em}");
+            assert_eq!(row(2 + half as usize), 1, "字号 {em}");
+            for i in 0..half as usize {
+                assert_eq!(row(2 + i) - row(3 + i), 2, "字号 {em}");
+            }
+            assert_eq!(row(1), 0);
+            assert_eq!(row(3 + half as usize), 0);
+            // 左右对称
+            for y in 2..=2 + half as usize {
+                for x in 0..w {
+                    assert_eq!(buf[y * w + x], buf[y * w + (w - 1 - x)], "字号 {em} 行 {y}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_room_a_drop_down_leaves_for_its_arrow_matches_what_is_drawn() {
+        for em in [10, 14, 20, 28, 40] {
+            let (half, gap) = arrow_metrics(em);
+            assert_eq!(arrow_room(em), gap + 2 * half + 1, "字号 {em}");
+        }
+    }
+
+    #[test]
+    fn the_back_button_is_highlighted_while_the_edit_view_is_on() {
+        let inside = Look {
+            edit_view: true,
+            has_picture: true,
+            ..Look::default()
+        };
+        assert!(inside.active(Action::EditView));
+        // 看图的那套里，进入编辑视图的按钮同样会亮着
+        assert!(Look {
+            edit_view: true,
+            ..Look::default()
+        }
+        .active(Action::EditView));
     }
 }

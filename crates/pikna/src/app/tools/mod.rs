@@ -174,6 +174,20 @@ impl Tool {
         }
     }
 
+    /// 这是对着当前这张图改的面板（缩放、裁剪、旋转、滤镜……）：
+    /// 编辑视图里点别的编辑按钮，可以直接换成别的面板。转换、另存为、改名、设置不算：
+    /// 它们要做的事和“改这张图”无关，不该被顺手点掉。
+    pub(super) fn edits_picture(&self) -> bool {
+        match &self.state {
+            State::Resize(_)
+            | State::Expand(_)
+            | State::Rotate(_)
+            | State::Crop(_)
+            | State::Filter(_) => true,
+            State::Convert(_) | State::Export(_) | State::Rename(_) | State::Settings(_) => false,
+        }
+    }
+
     /// 工具要对着图来调吗：要的话开面板时会把窗口撑得让图露在面板旁边。
     fn needs_picture(&self) -> bool {
         match &self.state {
@@ -620,7 +634,7 @@ impl App {
     }
 
     /// 换光标；没变就不去打扰窗口系统。
-    fn set_cursor_icon(&mut self, icon: CursorIcon) {
+    pub(super) fn set_cursor_icon(&mut self, icon: CursorIcon) {
         if self.cursor_icon == icon {
             return;
         }

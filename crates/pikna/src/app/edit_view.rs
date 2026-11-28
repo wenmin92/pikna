@@ -1,0 +1,317 @@
+//! 编辑视图：工具栏换成编辑用的那一套，随时能对比原图。
+//!
+//! 进出用 `edit-view`（默认 `Tab`）。在编辑视图里：
+//!
+//! - 工具栏（指针碰顶边呼出）是撤销与重做、对比、旋转、裁剪、缩放、画布、调色、滤镜、另存为，
+//!   编辑用的按钮都摆在手边，不必在右键菜单里一层层找；
+//! - 对着这张图改的面板（缩放、裁剪、滤镜……）开着，点别的编辑按钮就直接换过去，不必先点“取消”；
+//! - `compare`（默认 `D`）轮流看编辑后、原图、左右分屏。分屏是同一个视图：缩放、拖动画面时两边一起动，
+//!   同一处细节左右总是对得上；中间的分界线可以拖。
+//!
+//! 原图是撤销历史里最早留着的那一版（见 [`crate::edit::History::original`]），所以只有改过的图才有得对比。
+//! 本模块管状态的进出、分界线的拖动与对比的绘制；按钮的排布与可用性在 [`crate::ui::toolbar`]，
+//! 计算（原图该摆在哪、分界线的位置）在 [`crate::compare`]。
+
+use std::time::{Duration, Instant};
+
+use pikna_raster::{Placement, Pyramid, Quality};
+use winit::window::CursorIcon;
+
+use super::tools::Tool;
+use super::{App, Drag, DONE_FLASH};
+use crate::compare::{self, Compare};
+use crate::picture::Picture;
+use crate::ui::canvas::Canvas;
+use crate::ui::overlay::{self, Tone};
+use crate::ui::text::Text;
+use crate::ui::toolbar::{bar_height, Action, Bar};
+use crate::view::View;
+
+/// 进入编辑视图时，工具栏先亮这么久，让人看见它换了一套。
+const REVEAL_ENTER: Duration = Duration::from_millis(2600);
+/// 退出时按钮又换回来，也亮一小会儿。
+const REVEAL_LEAVE: Duration = Duration::from_millis(1200);
+/// 进入编辑视图的提示停留多久。
+const ENTER_FLASH: Duration = Duration::from_millis(4500);
+
+impl App {
+    /// 工具栏现在用的那一套按钮。
+    pub(super) fn toolbar_bar(&self) -> Bar {
+        if self.edit_view {
+            Bar::Edit
+        } else {
+            Bar::View
+        }
+    }
+
+    /// 有原图可对比：这张图改过，撤销历史里留着改之前的样子。
+    pub(super) fn has_original(&self) -> bool {
+        self.pic.is_some() && self.history.original().is_some()
+    }
+
+    /// 眼前实际在看什么（见 [`compare::effective`]）。
+    pub(super) fn compare_mode(&self) -> Compare {
+        compare::effective(self.compare, self.has_original(), self.tool.is_some())
+    }
+
+    /// 不能再对比了（图撤销回了原样、开了面板）就退回“编辑后”，也不再拖着分界线。
+    /// 每次重绘前收拾一遍，免得过期的对比状态在下一次编辑之后又冒出来。
+    pub(super) fn edit_view_sync(&mut self) {
+        if self.compare != Compare::After && self.compare_mode() == Compare::After {
+            self.compare = Compare::After;
+        }
+        if self.divider_drag && self.compare != Compare::Split {
+            self.divider_drag = false;
+        }
+    }
+
+    /// 换了一张图：对比从头来。
+    pub(super) fn reset_compare(&mut self) {
+        self.compare = Compare::After;
+        self.split = compare::DEFAULT_SPLIT;
+        self.divider_drag = false;
+    }
+
+    /// 进出编辑视图。
+    pub(super) fn toggle_edit_view(&mut self) {
+        if self.edit_view {
+            self.leave_edit_view();
+        } else {
+            self.enter_edit_view();
+        }
+    }
+
+    fn enter_edit_view(&mut self) {
+        self.edit_view = true;
+        self.chrome.reveal_for(Instant::now(), REVEAL_ENTER);
+        let leave = match self.keymap.hint(Action::EditView) {
+            Some(key) => format!("{key} 或 Esc 退出"),
+            None => "Esc 退出".to_string(),
+        };
+        self.flash(
+            format!("编辑视图：指针移到窗口顶边呼出编辑工具栏，{leave}"),
+            Tone::Normal,
+            Some(ENTER_FLASH),
+        );
+    }
+
+    /// 退出编辑视图；本来就没在里面返回 `false`。对着这张图改的面板还开着就收起它（等于点了“取消”），
+    /// 对比也一并收起。
+    pub(super) fn leave_edit_view(&mut self) -> bool {
+        if !self.edit_view {
+            return false;
+        }
+        self.edit_view = false;
+        if self.tool.as_ref().is_some_and(Tool::edits_picture) {
+            self.close_tool();
+        }
+        self.reset_compare();
+        self.chrome.reveal_for(Instant::now(), REVEAL_LEAVE);
+        self.flash("已回到看图".into(), Tone::Normal, Some(DONE_FLASH));
+        self.request_redraw();
+        true
+    }
+
+    /// 对比：编辑后 → 原图 → 分屏 → 编辑后。
+    pub(super) fn cycle_compare(&mut self) {
+        if !self.has_original() {
+            return;
+        }
+        let next = self.compare_mode().next();
+        self.compare = next;
+        self.divider_drag = false;
+        self.flash(next.flash().into(), Tone::Normal, Some(DONE_FLASH));
+        self.request_redraw();
+    }
+
+    /// 收起对比，回到“编辑后”；本来就没在对比返回 `false`。
+    pub(super) fn close_compare(&mut self) -> bool {
+        if !self.compare_mode().is_comparing() {
+            return false;
+        }
+        self.compare = Compare::After;
+        self.divider_drag = false;
+        self.request_redraw();
+        true
+    }
+
+    /// 动作点了没反应（灰着）时，说一声为什么——只有“对比”值得说：
+    /// 其余灰着的按钮，原因从界面上就看得出。
+    pub(super) fn explain_disabled(&mut self, action: Action) {
+        let look = self.toolbar_look();
+        if action == Action::Compare && look.has_picture && !look.tool_open && !look.has_original {
+            self.flash(
+                "这张图还没有改动，没有可对比的".into(),
+                Tone::Normal,
+                Some(DONE_FLASH),
+            );
+        }
+    }
+
+    // ---------- 分屏的分界线 ----------
+
+    /// 分界线在窗口里的横坐标；眼前不是分屏就是 `None`。
+    fn divider_x(&self) -> Option<i32> {
+        if self.compare_mode() != Compare::Split {
+            return None;
+        }
+        let width = self.window.as_ref()?.inner_size().width as i32;
+        Some(compare::split_x(self.split, width))
+    }
+
+    /// 指针在分界线上（离它不到抓取范围）。
+    fn over_divider(&self) -> bool {
+        let reach = compare::grab_reach(self.em());
+        self.divider_x()
+            .is_some_and(|x| compare::near_divider(self.cursor.0, x, reach))
+    }
+
+    /// 左键按在分界线上：开始拖它，返回真表示已处理（不再当作拖动图像或双击）。
+    pub(super) fn divider_pressed(&mut self) -> bool {
+        if !self.over_divider() {
+            return false;
+        }
+        self.divider_drag = true;
+        self.last_click = None;
+        self.drag = Drag::Idle;
+        self.set_cursor_icon(CursorIcon::ColResize);
+        self.request_redraw();
+        true
+    }
+
+    /// 指针移动：拖着分界线就让它跟着走（返回真，这次移动到此为止）；
+    /// 没拖时，指针在线上换成左右拖的光标，离开了换回来。
+    pub(super) fn divider_moved(&mut self) -> bool {
+        let Some(width) = self.window.as_ref().map(|w| w.inner_size().width as i32) else {
+            return false;
+        };
+        if self.divider_drag {
+            self.split = compare::split_at(self.cursor.0, width);
+            self.request_redraw();
+            return true;
+        }
+        if self.over_divider() {
+            self.set_cursor_icon(CursorIcon::ColResize);
+        } else if self.cursor_icon == CursorIcon::ColResize {
+            self.set_cursor_icon(CursorIcon::Default);
+        }
+        false
+    }
+
+    /// 左键松开：拖着分界线就放手，返回真表示已处理。
+    pub(super) fn divider_released(&mut self) -> bool {
+        if !self.divider_drag {
+            return false;
+        }
+        self.divider_drag = false;
+        self.request_redraw();
+        true
+    }
+}
+
+// ---------- 绘制 ----------
+
+/// 分界线的颜色：亮线加一圈淡淡的暗边，亮图暗图上都看得见。
+const LINE: u32 = 0xF2FFFFFF;
+const LINE_EDGE: u32 = 0x70000000;
+/// 线中间的握柄，以及柄上左右箭头的颜色。
+const KNOB: u32 = 0xF2FFFFFF;
+const KNOB_ARROW: u32 = 0xFF2B2B2B;
+
+/// 对比的两边：编辑后的图与原图，各带一个帧号（两张图的帧数不一定一样，超出的按最后一帧算）。
+pub(super) struct Sides<'a> {
+    pub after: (&'a Picture, usize),
+    pub before: (&'a Picture, usize),
+}
+
+/// 图的第 `frame` 帧的金字塔；帧号超出的按最后一帧算。
+fn frame_pyramid(pic: &Picture, frame: usize) -> &Pyramid {
+    &pic.frames[frame.min(pic.frames.len() - 1)].pyr
+}
+
+/// 把两边按 `mode` 画进 `w`×`h` 的缓冲 `buf`：编辑后的图按 `view` 摆；原图摆在同一块屏幕范围里
+/// （见 [`compare::original_view`]），所以改过尺寸的图也能对得上。`split_x` 是分屏的分界线横坐标：
+/// 线左边是原图，右边是编辑后。
+pub(super) fn paint_compare(
+    buf: &mut [u32],
+    (w, h): (usize, usize),
+    sides: &Sides,
+    mode: Compare,
+    split_x: i32,
+    view: View,
+    quality: Quality,
+) {
+    let (after, after_frame) = sides.after;
+    let (before, before_frame) = sides.before;
+    let place = |v: View| Placement {
+        ox: v.ox,
+        oy: v.oy,
+        zoom: v.zoom,
+    };
+    let after_pyr = frame_pyramid(after, after_frame);
+    let before_pyr = frame_pyramid(before, before_frame);
+    let before_view = compare::original_view(view, after.size(), before.size());
+    match mode {
+        Compare::After => pikna_raster::draw(buf, w, h, after_pyr, place(view), quality),
+        Compare::Original => pikna_raster::draw(buf, w, h, before_pyr, place(before_view), quality),
+        Compare::Split => {
+            let at = split_x.clamp(0, w as i32) as usize;
+            pikna_raster::draw_clipped(buf, w, h, 0..at, before_pyr, place(before_view), quality);
+            pikna_raster::draw_clipped(buf, w, h, at..w, after_pyr, place(view), quality);
+        }
+    }
+}
+
+/// 对比时画面上的标记：看原图时角上一枚“原图”；分屏时中间的分界线（带握柄），
+/// 线两边各一枚“原图”“编辑后”（放不下就不画）。标签摆在工具栏那一条的下面，
+/// 这样工具栏露出来时不会盖住它们，也不会因为工具栏收起而跳动。
+pub(super) fn paint_marks(c: &mut Canvas, text: &mut Text, em: u32, mode: Compare, split_x: i32) {
+    let margin = (em as f32 * 0.6).round() as i32;
+    let top = bar_height(em) + margin;
+    match mode {
+        Compare::After => {}
+        Compare::Original => overlay::chip(c, text, em, margin, top, "原图"),
+        Compare::Split => {
+            draw_divider(c, em, split_x);
+            let (left_w, _) = overlay::chip_size(text, em, "原图");
+            let (right_w, _) = overlay::chip_size(text, em, "编辑后");
+            if split_x >= left_w + 2 * margin {
+                overlay::chip(c, text, em, margin, top, "原图");
+            }
+            let room = c.w as i32 - split_x;
+            if room >= right_w + 2 * margin {
+                overlay::chip(c, text, em, c.w as i32 - margin - right_w, top, "编辑后");
+            }
+        }
+    }
+}
+
+/// 竖着贯穿画面的分界线，正中一个带左右小箭头的握柄（提示它能拖）。
+fn draw_divider(c: &mut Canvas, em: u32, x: i32) {
+    let height = c.h;
+    c.fill_rect(x - 1, 0, 4, height, LINE_EDGE);
+    c.fill_rect(x, 0, 2, height, LINE);
+    let half = ((em as f32 * 0.25).round() as i32).max(2);
+    let knob_w = ((em as f32 * 1.5).round() as i32).max(2 * half + 9);
+    let knob_h = (em as f32 * 2.6).round() as i32;
+    let top = (height as i32 - knob_h) / 2;
+    let left = x + 1 - knob_w / 2;
+    c.fill_round_rect(
+        left,
+        top,
+        knob_w as usize,
+        knob_h as usize,
+        (knob_w / 2) as usize,
+        KNOB,
+    );
+    let mid = top + knob_h / 2;
+    // 向左的小箭头：尖在左，底在线的左边；向右的反过来
+    for col in 0..=half {
+        let tall = (2 * col + 1) as usize;
+        c.fill_rect(x - 2 - half + col, mid - col, 1, tall, KNOB_ARROW);
+        c.fill_rect(x + 3 + half - col, mid - col, 1, tall, KNOB_ARROW);
+    }
+}
+
+#[cfg(test)]
+mod tests;

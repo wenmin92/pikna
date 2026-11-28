@@ -5,7 +5,9 @@ use std::time::{Duration, Instant};
 
 use pikna_raster::Placement;
 
+use super::edit_view::{self, Sides};
 use super::{App, Flash, Modal, Toast, ToastKind, INFO_TOAST, LOADING_HINT_DELAY, ZOOM_TOAST};
+use crate::compare;
 use crate::picture::Picture;
 use crate::ui::canvas::Canvas;
 use crate::ui::navigator;
@@ -122,12 +124,21 @@ impl App {
         self.nav_validate();
         // 翻页、编辑之后详细信息面板要换成新的这张图的
         self.sheet_refresh();
+        // 不能再对比了（图撤销回了原样、开了面板）就退回编辑后
+        self.edit_view_sync();
         // 先备好要叠加的文字与小窗（只读 self），再去借画布
         let nav = self.nav_paint();
         let bar = self.bar();
         let notice = self.notice_content();
         let look = self.toolbar_look();
         let em = self.em();
+        // 对比原图：看原图或分屏时备一份原图（撤销历史里最老的一版）
+        let mode = self.compare_mode();
+        let before = if mode.is_comparing() {
+            self.history.original().cloned()
+        } else {
+            None
+        };
         // 面板开着也要让位：改图的面板在用这片画面，图打不开时只有错误说明
         let sheet_shown = self.tool.is_none() && self.error.is_none() && self.pic.is_some();
         // 操作一览与图无关：没有图的欢迎页、打不开的错误页上也能看
@@ -146,6 +157,7 @@ impl App {
             return;
         };
         let (w, h) = (w.get() as usize, h.get() as usize);
+        let split_x = compare::split_x(self.split, w as i32);
         buf.fill(self.bg);
         if let Some(pic) = &self.pic {
             let frame = self.frame.min(pic.frames.len() - 1);
@@ -163,6 +175,25 @@ impl App {
             match live {
                 Some((proxy, place)) => {
                     pikna_raster::draw(&mut buf, w, h, proxy, place, self.quality)
+                }
+                // 对比：同一个视图里看原图，或左边原图右边编辑后（矢量图的补渲瓦片不参与）
+                None if before.is_some() => {
+                    if let Some(before) = &before {
+                        let after: &Picture = pic;
+                        let sides = Sides {
+                            after: (after, frame),
+                            before: (before, frame),
+                        };
+                        edit_view::paint_compare(
+                            &mut buf,
+                            (w, h),
+                            &sides,
+                            mode,
+                            split_x,
+                            self.view,
+                            self.quality,
+                        );
+                    }
                 }
                 None => {
                     // 另存为面板开着且打开了预览：换成压缩之后的样子（尺寸与原图相同，视图照旧）
@@ -194,6 +225,10 @@ impl App {
             }
         }
         let mut canvas = Canvas::new(&mut buf, w, h);
+        // 对比时画面上的标记：角上的“原图”，分屏的分界线与两边的标签
+        if before.is_some() {
+            edit_view::paint_marks(&mut canvas, &mut self.text, em, mode, split_x);
+        }
         if let Some((title, body, accent)) = notice {
             overlay::notice(&mut canvas, &mut self.text, em, &title, &body, accent);
         }

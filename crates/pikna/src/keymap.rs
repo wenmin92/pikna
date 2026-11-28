@@ -41,6 +41,8 @@ macro_rules! action_names {
                 match self {
                     $(Action::$variant => $name,)*
                     Action::Tool(n) => TOOL_NAMES.get(usize::from(n)).copied().unwrap_or("tool"),
+                    // 只出现在编辑视图的工具栏上，没有配置里的名字（不在 `all()` 里，认不出、绑不了）
+                    Action::EditMenu(_) => "edit-menu",
                 }
             }
 
@@ -49,6 +51,7 @@ macro_rules! action_names {
                 match self {
                     $(Action::$variant => $about,)*
                     Action::Tool(_) => "启动对应的外部工具",
+                    Action::EditMenu(_) => "编辑视图工具栏上的下拉菜单",
                 }
             }
         }
@@ -124,6 +127,8 @@ action_names! {
     Help => ("help", "操作一览：现在生效的快捷键与鼠标操作（新手看这个）"),
     EditConfig => ("edit-config", "用文本编辑器打开配置文件"),
     SetDefault => ("set-default", "登记为默认看图软件"),
+    EditView => ("edit-view", "编辑视图开关：工具栏换成编辑用的那一套，随时能对比原图"),
+    Compare => ("compare", "对比原图：编辑后、原图、左右分屏（拖中间的线调位置）轮流切换"),
 }
 
 impl Action {
@@ -179,6 +184,8 @@ pub const GROUPS: &[(&str, &[Action])] = &[
     (
         "编辑",
         &[
+            Action::EditView,
+            Action::Compare,
             Action::RotateLeft,
             Action::RotateRight,
             Action::RotateAny,
@@ -755,6 +762,8 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("V", "flip-v"),
     ("C", "crop"),
     ("Mod+R", "resize"),
+    ("Tab", "edit-view"),
+    ("D", "compare"),
     ("A", "adjust"),
     ("B", "blur"),
     ("S", "sharpen"),

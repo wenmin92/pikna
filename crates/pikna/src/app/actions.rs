@@ -8,7 +8,7 @@ use winit::event_loop::ActiveEventLoop;
 use winit::window::{Fullscreen, WindowLevel};
 
 use super::dialog::Purpose;
-use super::tools::{FilterKind, ToolKind};
+use super::tools::{FilterKind, Tool, ToolKind};
 use super::{App, Drag, Modal, Pending, DONE_FLASH};
 use crate::archive;
 use crate::codec;
@@ -32,8 +32,11 @@ enum Item {
     Sep,
 }
 
-/// “编辑”子菜单：变换、撤销与带参数的编辑工具。
+/// “编辑”子菜单：编辑视图与对比，变换、撤销与带参数的编辑工具。
 const EDIT_MENU: &[Item] = &[
+    Item::Act(Action::EditView, "编辑视图"),
+    Item::Act(Action::Compare, "对比原图"),
+    Item::Sep,
     Item::Act(Action::RotateLeft, "向左旋转"),
     Item::Act(Action::RotateRight, "向右旋转"),
     Item::Act(Action::FlipH, "水平翻转"),
@@ -72,6 +75,54 @@ const EFFECT_MENU: &[Item] = &[
     Item::Act(Action::Diffuse, "扩散…"),
     Item::Act(Action::SoftFocus, "柔焦…"),
 ];
+
+/// 编辑视图工具栏上“旋转”按钮的下拉菜单。
+const ROTATE_MENU: &[Item] = &[
+    Item::Act(Action::RotateLeft, "向左旋转"),
+    Item::Act(Action::RotateRight, "向右旋转"),
+    Item::Act(Action::FlipH, "水平翻转"),
+    Item::Act(Action::FlipV, "垂直翻转"),
+    Item::Sep,
+    Item::Act(Action::RotateAny, "任意角度旋转…"),
+];
+
+/// “调色”按钮的下拉菜单：改颜色的编辑。
+const COLOR_MENU: &[Item] = &[
+    Item::Act(Action::Adjust, "色彩校正…"),
+    Item::Act(Action::ColorFilter, "颜色滤镜…"),
+    Item::Act(Action::ReplaceColor, "替换颜色…"),
+    Item::Sep,
+    Item::Act(Action::Grayscale, "黑白"),
+    Item::Act(Action::Sepia, "棕褐色"),
+    Item::Act(Action::Invert, "反色"),
+    Item::Act(Action::Equalize, "均衡化"),
+];
+
+/// “滤镜”按钮的下拉菜单：改质感与风格的编辑。
+const FILTER_MENU: &[Item] = &[
+    Item::Act(Action::Blur, "模糊…"),
+    Item::Act(Action::Sharpen, "锐化…"),
+    Item::Act(Action::Denoise, "降噪…"),
+    Item::Sep,
+    Item::Act(Action::Emboss, "浮雕"),
+    Item::Act(Action::Edges, "提取边缘"),
+    Item::Sep,
+    Item::Act(Action::Mosaic, "马赛克…"),
+    Item::Act(Action::Posterize, "色调分离…"),
+    Item::Act(Action::OilPaint, "油画…"),
+    Item::Act(Action::Diffuse, "扩散…"),
+    Item::Act(Action::SoftFocus, "柔焦…"),
+];
+
+/// 编辑视图工具栏上第 `n` 个下拉按钮（见 [`Action::EditMenu`]）的菜单。
+fn bar_menu(n: u8) -> Option<&'static [Item]> {
+    match n {
+        0 => Some(ROTATE_MENU),
+        1 => Some(COLOR_MENU),
+        2 => Some(FILTER_MENU),
+        _ => None,
+    }
+}
 
 /// “排序”子菜单：翻页的顺序。
 const SORT_MENU: &[Item] = &[
@@ -251,6 +302,10 @@ impl App {
             tool_open: self.tool.is_some(),
             tool_count: self.settings.config.tools.len().min(MAX_TOOLS),
             sort: self.list.order(),
+            edit_view: self.edit_view,
+            compare_on: self.compare_mode().is_comparing(),
+            has_original: self.has_original(),
+            tool_switchable: self.edit_view && self.tool.as_ref().is_some_and(Tool::edits_picture),
             ..Look::default()
         }
     }
@@ -269,7 +324,12 @@ impl App {
             return;
         }
         if !self.toolbar_look().enabled(action) {
+            self.explain_disabled(action);
             return;
+        }
+        // 编辑视图里改图的面板开着，又点了别的编辑：先收起面板（等于点了它的“取消”），再做新的
+        if action.edits_picture() && self.tool.as_ref().is_some_and(Tool::edits_picture) {
+            self.close_tool();
         }
         match action {
             Action::Prev => self.step_file(el, -1),
@@ -309,6 +369,9 @@ impl App {
             Action::Equalize => self.edit(EditOp::Effect(Fx::Equalize)),
             Action::Undo => self.undo(),
             Action::Redo => self.redo(),
+            Action::EditView => self.toggle_edit_view(),
+            Action::Compare => self.cycle_compare(),
+            Action::EditMenu(n) => self.show_bar_menu(el, n),
             Action::Info => {
                 self.show_info = !self.show_info;
                 // 下次启动还是这样
@@ -343,11 +406,14 @@ impl App {
             Action::First => self.attempt(el, Pending::First),
             Action::Last => self.attempt(el, Pending::Last),
             Action::Escape => {
-                // 一层层退：先停幻灯片，再收起面板（操作一览、详细信息），然后退出全屏，最后才退出程序
+                // 一层层退：先停幻灯片，再收起面板（操作一览、详细信息），然后收起对比、退出编辑视图，
+                // 再退出全屏，最后才退出程序
                 if self.slideshow.is_some() {
                     self.stop_slideshow();
                 } else if self.close_help() || self.close_sheet() {
                     // 面板收起来就是这一下 Esc 的全部
+                } else if self.close_compare() || self.leave_edit_view() {
+                    // 对比、编辑视图收起来同理
                 } else if self.fullscreen {
                     self.toggle_fullscreen();
                 } else {
@@ -384,6 +450,7 @@ impl App {
     /// 菜单或对话框开着的时候鼠标事件都被吃掉了，别留下过期的悬停与按下状态。
     pub(super) fn forget_pointer_state(&mut self) {
         self.drag = Drag::Idle;
+        self.divider_drag = false;
         self.chrome.release();
     }
 
@@ -391,6 +458,29 @@ impl App {
     /// 原生菜单（Windows）会等到选完才返回，选中的项马上执行；
     /// 窗口内的菜单（其他平台）弹出就返回，选中的项由 `popup` 模块在之后执行。
     pub(super) fn show_menu(&mut self, el: &ActiveEventLoop) {
+        let anchor = if self.inside {
+            self.cursor
+        } else {
+            self.window_center()
+        };
+        self.pop_menu(el, MENU, anchor);
+    }
+
+    /// 编辑视图工具栏上第 `n` 个下拉按钮被点了：在按钮正下方弹出它的菜单。
+    pub(super) fn show_bar_menu(&mut self, el: &ActiveEventLoop, n: u8) {
+        let Some(items) = bar_menu(n) else {
+            return;
+        };
+        let lay = self.toolbar_layout();
+        let Some(cell) = lay.cells.iter().find(|c| c.action == Action::EditMenu(n)) else {
+            return;
+        };
+        let anchor = (f64::from(cell.x), f64::from(lay.bar_h));
+        self.pop_menu(el, items, anchor);
+    }
+
+    /// 在窗口内的 `anchor` 处弹出 `items` 这份菜单（做法见 [`App::show_menu`]）。
+    fn pop_menu(&mut self, el: &ActiveEventLoop, items: &[Item], anchor: (f64, f64)) {
         let Some(win) = self.window.clone() else {
             return;
         };
@@ -402,12 +492,7 @@ impl App {
             tools: &tools,
         };
         let mut actions = Vec::new();
-        let entries = build_menu(MENU, &cx, &mut actions);
-        let anchor = if self.inside {
-            self.cursor
-        } else {
-            self.window_center()
-        };
+        let entries = build_menu(items, &cx, &mut actions);
         if !platform::native_menu() {
             self.forget_pointer_state();
             self.open_popup(&entries, actions, (anchor.0 as i32, anchor.1 as i32));
@@ -485,20 +570,36 @@ mod tests {
         }
     }
 
-    /// 菜单（含子菜单）里所有固定的动作，按出现的顺序。
-    fn menu_actions() -> Vec<Action> {
-        fn walk(items: &[Item], out: &mut Vec<Action>) {
-            for item in items {
-                match item {
-                    Item::Act(a, _) => out.push(*a),
-                    Item::Sub(_, sub) => walk(sub, out),
-                    Item::Tools | Item::Sep => {}
-                }
+    /// `items` 里（含子菜单）所有固定的动作，按出现的顺序。
+    fn actions_in(items: &[Item]) -> Vec<Action> {
+        let mut out = Vec::new();
+        for item in items {
+            match item {
+                Item::Act(a, _) => out.push(*a),
+                Item::Sub(_, sub) => out.extend(actions_in(sub)),
+                Item::Tools | Item::Sep => {}
             }
         }
-        let mut out = Vec::new();
-        walk(MENU, &mut out);
         out
+    }
+
+    /// 右键菜单（含子菜单）里所有固定的动作，按出现的顺序。
+    fn menu_actions() -> Vec<Action> {
+        actions_in(MENU)
+    }
+
+    /// 分隔线不在最前、最后，也不连着出现；子菜单同理。
+    fn assert_tidy(items: &[Item]) {
+        assert!(matches!(items.first(), Some(i) if !matches!(i, Item::Sep)));
+        assert!(matches!(items.last(), Some(i) if !matches!(i, Item::Sep)));
+        assert!(items
+            .windows(2)
+            .all(|w| !(matches!(w[0], Item::Sep) && matches!(w[1], Item::Sep))));
+        for item in items {
+            if let Item::Sub(_, sub) = item {
+                assert_tidy(sub);
+            }
+        }
     }
 
     fn build(
@@ -566,19 +667,12 @@ mod tests {
 
     #[test]
     fn menu_separators_are_never_leading_trailing_or_doubled() {
-        fn check(items: &[Item]) {
-            assert!(matches!(items.first(), Some(i) if !matches!(i, Item::Sep)));
-            assert!(matches!(items.last(), Some(i) if !matches!(i, Item::Sep)));
-            assert!(items
-                .windows(2)
-                .all(|w| !(matches!(w[0], Item::Sep) && matches!(w[1], Item::Sep))));
-            for item in items {
-                if let Item::Sub(_, sub) = item {
-                    check(sub);
-                }
+        assert_tidy(MENU);
+        for n in 0..=u8::MAX {
+            if let Some(items) = bar_menu(n) {
+                assert_tidy(items);
             }
         }
-        check(MENU);
     }
 
     #[test]
@@ -616,6 +710,59 @@ mod tests {
                 actions.contains(&cell.action),
                 "{:?} 只有按钮没有菜单项",
                 cell.action
+            );
+        }
+    }
+
+    #[test]
+    fn every_edit_bar_button_has_a_menu_entry_and_every_drop_down_a_menu() {
+        let main = menu_actions();
+        let lay = toolbar::layout_for(toolbar::Bar::Edit, 4000, 14);
+        assert!(
+            lay.cells.len() >= 10,
+            "编辑视图的按钮该排得下：{:?}",
+            lay.cells
+        );
+        for cell in lay.cells {
+            match cell.action {
+                Action::EditMenu(n) => assert!(bar_menu(n).is_some(), "下拉按钮 {n} 没有菜单"),
+                other => assert!(main.contains(&other), "{other:?} 只有按钮没有菜单项"),
+            }
+        }
+        assert!(bar_menu(u8::MAX).is_none());
+    }
+
+    #[test]
+    fn the_drop_down_menus_hold_only_what_the_main_menu_has_and_each_thing_once() {
+        let main = menu_actions();
+        let mut seen: Vec<Action> = Vec::new();
+        for n in 0..=u8::MAX {
+            let Some(items) = bar_menu(n) else {
+                continue;
+            };
+            for a in actions_in(items) {
+                assert!(main.contains(&a), "{a:?} 在下拉菜单里，右键菜单里却没有");
+                assert!(!seen.contains(&a), "{a:?} 在几个下拉菜单里重复了");
+                seen.push(a);
+            }
+        }
+        assert!(!seen.is_empty());
+    }
+
+    #[test]
+    fn everything_in_the_edit_menu_can_be_reached_from_the_edit_bar() {
+        let lay = toolbar::layout_for(toolbar::Bar::Edit, 4000, 14);
+        let mut reachable: Vec<Action> = Vec::new();
+        for cell in &lay.cells {
+            reachable.push(cell.action);
+            if let Action::EditMenu(n) = cell.action {
+                reachable.extend(actions_in(bar_menu(n).unwrap()));
+            }
+        }
+        for a in actions_in(EDIT_MENU) {
+            assert!(
+                reachable.contains(&a),
+                "{a:?} 在“编辑”菜单里，编辑视图的工具栏上却够不着"
             );
         }
     }

@@ -331,6 +331,13 @@ impl History {
         self.current != self.saved
     }
 
+    /// 能拿来对比的“原图”：撤销栈里最老的一版，通常就是刚打开时的样子
+    /// （步数或内存超限而被丢掉的老版本不算，这时是留得住的最老的一版）。
+    /// 撤销栈是空的——一步也没改过，或者全撤销回去了——当前这张就是最老的，没有可对比的。
+    pub fn original(&self) -> Option<&Arc<Picture>> {
+        self.undo.first().map(|s| &s.pic)
+    }
+
     /// 撤销栈与重做栈里的图（当前图之外的）。
     pub fn pictures(&self) -> impl Iterator<Item = &Arc<Picture>> {
         self.undo.iter().chain(&self.redo).map(|s| &s.pic)
@@ -762,6 +769,41 @@ mod tests {
         let mut widths: Vec<u32> = h.pictures().map(width).collect();
         widths.sort_unstable();
         assert_eq!(widths, [10, 12]);
+    }
+
+    #[test]
+    fn the_original_is_the_oldest_picture_still_on_the_undo_stack() {
+        let mut h = History::default();
+        assert!(h.original().is_none(), "一步也没改过：没有可对比的");
+        // 10 --编辑--> 11 --编辑--> 12（当前）
+        h.push(pic(10));
+        h.push(pic(11));
+        assert_eq!(width(h.original().unwrap()), 10);
+        // 撤销一步：当前是 11，原图仍是 10
+        let back = h.undo(pic(12)).unwrap();
+        assert_eq!(width(h.original().unwrap()), 10);
+        // 全撤销回去：当前就是原图，没有可对比的（重做栈里的是改过的版本，不是原图）
+        let first = h.undo(back).unwrap();
+        assert_eq!(width(&first), 10);
+        assert!(h.original().is_none());
+        assert!(h.can_redo());
+        // 重做回来又有了
+        let again = h.redo(first).unwrap();
+        assert_eq!(width(&again), 11);
+        assert_eq!(width(h.original().unwrap()), 10);
+        // 换了一张图：从头来
+        h.reset();
+        assert!(h.original().is_none());
+    }
+
+    #[test]
+    fn the_original_is_the_oldest_one_that_survived_trimming() {
+        let mut h = History::default();
+        for i in 0..(MAX_STEPS as u32 + 5) {
+            h.push(pic(10 + i));
+        }
+        // 最老的几步被丢了：留得住的最老的一版当原图
+        assert_eq!(width(h.original().unwrap()), 10 + 5);
     }
 
     #[test]

@@ -90,6 +90,39 @@ pub fn info_bar(c: &mut Canvas, text: &mut Text, em: u32, s: &str, tone: Tone) {
     }
 }
 
+/// 画面一角的小标签（“原图”“编辑后”这类）占的宽与高。
+pub fn chip_size(text: &mut Text, em: u32, s: &str) -> (i32, i32) {
+    (
+        text.width(s, em) + 2 * scaled(em, BAR_PAD_X),
+        text.line_height(em) + 2 * scaled(em, BAR_PAD_Y),
+    )
+}
+
+/// 在 `(x, y)`（标签的左上角）画一枚小标签：圆角深底、浅色字，和信息条一个样子。
+/// 没有可用字体时什么也不画。
+pub fn chip(c: &mut Canvas, text: &mut Text, em: u32, x: i32, y: i32, s: &str) {
+    if s.is_empty() || !text.available() {
+        return;
+    }
+    let (w, h) = chip_size(text, em, s);
+    c.fill_round_rect(
+        x,
+        y,
+        w as usize,
+        h as usize,
+        scaled(em, 0.35) as usize,
+        BAR_BG,
+    );
+    text.draw(
+        c,
+        x + scaled(em, BAR_PAD_X),
+        y + scaled(em, BAR_PAD_Y),
+        s,
+        em,
+        BAR_FG,
+    );
+}
+
 /// 窗口正中的说明面板：一行标题（强调色）加折行的正文。
 pub fn notice(c: &mut Canvas, text: &mut Text, em: u32, title: &str, body: &str, accent: u32) {
     if !text.available() {
@@ -275,5 +308,62 @@ mod tests {
                 ACCENT_INFO,
             );
         }
+    }
+
+    #[test]
+    fn a_chip_is_a_small_box_at_the_given_corner_and_nothing_outside_it() {
+        let mut text = Text::new();
+        if !text.available() {
+            eprintln!("没有找到系统字体，跳过");
+            return;
+        }
+        let (w, h) = (200usize, 100usize);
+        let (cw, ch) = chip_size(&mut text, 14, "原图");
+        assert!(cw > text.width("原图", 14), "两边有内边距");
+        assert!(ch > text.line_height(14), "上下有内边距");
+        let mut buf = vec![0xFF000000u32; w * h];
+        chip(
+            &mut Canvas::new(&mut buf, w, h),
+            &mut text,
+            14,
+            30,
+            20,
+            "原图",
+        );
+        let inside = |x: usize, y: usize| {
+            (30..30 + cw as usize).contains(&x) && (20..20 + ch as usize).contains(&y)
+        };
+        let mut drawn = 0;
+        for y in 0..h {
+            for x in 0..w {
+                if buf[y * w + x] != 0xFF000000 {
+                    drawn += 1;
+                    assert!(inside(x, y), "标签之外的像素被画了：({x},{y})");
+                }
+            }
+        }
+        assert!(drawn > (cw * ch) as usize / 2, "底色铺满了标签");
+        // 角落的像素有圆角：不是整块矩形
+        assert_eq!(buf[20 * w + 30], 0xFF000000);
+        // 放在窗口之外、空字符串：什么也不画也不出错
+        let mut buf = vec![0xFF000000u32; w * h];
+        chip(
+            &mut Canvas::new(&mut buf, w, h),
+            &mut text,
+            14,
+            -500,
+            -500,
+            "原图",
+        );
+        chip(
+            &mut Canvas::new(&mut buf, w, h),
+            &mut text,
+            14,
+            5000,
+            5000,
+            "原图",
+        );
+        chip(&mut Canvas::new(&mut buf, w, h), &mut text, 14, 10, 10, "");
+        assert_eq!(lit(&buf), 0);
     }
 }

@@ -98,11 +98,21 @@ impl Chrome {
         self.pressed.take()
     }
 
+    /// 不等指针碰顶边，先把工具栏亮出来，`stay` 之后收起（指针移到条上就一直留着）。
+    /// 换了一套按钮（进出编辑视图）时用：让人看见它变成了什么。
+    pub fn reveal_for(&mut self, now: Instant, stay: Duration) {
+        self.visible = true;
+        self.hide_at = Some(now + stay);
+        // 按钮换了一套，原来悬停与按下的那个按钮已经不在了
+        self.hover = None;
+        self.pressed = None;
+    }
+
     pub fn draw(&mut self, c: &mut Canvas, text: &mut Text, em: u32, base: Look) {
         if !self.visible {
             return;
         }
-        let lay = toolbar::layout(c.w as i32, em);
+        let lay = toolbar::layout_for(base.bar(), c.w as i32, em);
         let look = Look {
             hover: self.hover,
             pressed: self.pressed,
@@ -200,6 +210,50 @@ mod tests {
         assert_eq!(c.release(), Some(Action::Prev));
         assert_eq!(c.release(), None);
         assert!(c.tick(now + HIDE_DELAY * 3));
+    }
+
+    #[test]
+    fn revealing_shows_the_bar_for_a_while_then_it_hides_again() {
+        let (mut c, now) = (Chrome::default(), Instant::now());
+        let stay = Duration::from_secs(3);
+        c.reveal_for(now, stay);
+        assert!(c.visible);
+        assert_eq!(c.wake_at(), Some(now + stay));
+        assert!(!c.tick(now + stay / 2), "时间没到不收");
+        assert!(c.tick(now + stay));
+        assert!(!c.visible);
+    }
+
+    #[test]
+    fn revealing_forgets_the_old_hover_and_pressed_buttons_of_the_other_bar() {
+        let (mut c, now) = (Chrome::default(), Instant::now());
+        let l = lay();
+        c.on_move((5, 1), &l, HOT, true, now);
+        c.press(Action::Prev);
+        assert_eq!(c.hover, Some(Action::Prev));
+        c.reveal_for(now, HIDE_DELAY);
+        assert_eq!(c.hover, None);
+        assert_eq!(c.release(), None);
+    }
+
+    #[test]
+    fn a_pointer_resting_on_the_revealed_bar_keeps_it_open() {
+        let (mut c, now) = (Chrome::default(), Instant::now());
+        let l = lay();
+        c.reveal_for(now, Duration::from_secs(2));
+        // 指针移到条上：取消定时收起
+        c.on_move((5, 5), &l, HOT, true, now + Duration::from_secs(1));
+        assert_eq!(c.wake_at(), None);
+        assert!(!c.tick(now + Duration::from_secs(60)));
+        // 离开条之后照常稍等片刻收起
+        c.on_move(
+            (5, l.bar_h + 40),
+            &l,
+            HOT,
+            true,
+            now + Duration::from_secs(61),
+        );
+        assert!(c.tick(now + Duration::from_secs(62)));
     }
 
     #[test]

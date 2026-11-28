@@ -15,6 +15,11 @@ pub enum Icon {
     Close,
     /// 对勾：表单里的复选框。
     Check,
+    /// 撤销、重做：箭头拐个弯指回去（重做是它的镜像）。
+    Undo,
+    Redo,
+    /// 铅笔：进入编辑视图。
+    Edit,
 }
 
 #[derive(Clone, Copy)]
@@ -95,6 +100,44 @@ const CLOSE: &[Shape] = &[
     Poly(&[p(12.0, 4.0), p(4.0, 12.0)]),
 ];
 const CHECK: &[Shape] = &[Poly(&[p(3.0, 8.5), p(6.5, 12.0), p(13.0, 4.5)])];
+/// 箭头拐个弯指回左边：撤销
+const UNDO: &[Shape] = &[
+    Poly(&[p(5.5, 2.5), p(2.5, 5.5), p(5.5, 8.5)]),
+    Poly(&[
+        p(2.5, 5.5),
+        p(9.0, 5.5),
+        p(12.0, 6.6),
+        p(13.5, 9.0),
+        p(12.8, 11.8),
+        p(10.5, 13.5),
+        p(7.0, 13.5),
+    ]),
+];
+/// 撤销的左右镜像：重做
+const REDO: &[Shape] = &[
+    Poly(&[p(10.5, 2.5), p(13.5, 5.5), p(10.5, 8.5)]),
+    Poly(&[
+        p(13.5, 5.5),
+        p(7.0, 5.5),
+        p(4.0, 6.6),
+        p(2.5, 9.0),
+        p(3.2, 11.8),
+        p(5.5, 13.5),
+        p(9.0, 13.5),
+    ]),
+];
+/// 铅笔：编辑
+const EDIT: &[Shape] = &[
+    Poly(&[
+        p(2.5, 13.5),
+        p(3.2, 10.2),
+        p(11.0, 2.4),
+        p(13.6, 5.0),
+        p(5.8, 12.8),
+        p(2.5, 13.5),
+    ]),
+    Poly(&[p(9.4, 4.0), p(12.0, 6.6)]),
+];
 
 fn shapes(icon: Icon) -> &'static [Shape] {
     match icon {
@@ -109,6 +152,9 @@ fn shapes(icon: Icon) -> &'static [Shape] {
         Icon::Info => INFO,
         Icon::Close => CLOSE,
         Icon::Check => CHECK,
+        Icon::Undo => UNDO,
+        Icon::Redo => REDO,
+        Icon::Edit => EDIT,
     }
 }
 
@@ -159,7 +205,7 @@ pub fn render(icon: Icon, size: usize) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 11] = [
+    const ALL: [Icon; 14] = [
         Icon::Prev,
         Icon::Next,
         Icon::ZoomOut,
@@ -171,6 +217,9 @@ mod tests {
         Icon::Info,
         Icon::Close,
         Icon::Check,
+        Icon::Undo,
+        Icon::Redo,
+        Icon::Edit,
     ];
 
     fn at(mask: &[u8], size: usize, x: usize, y: usize) -> u8 {
@@ -204,6 +253,18 @@ mod tests {
                 let a = at(&m, s, x, y) as i32;
                 assert!((a - at(&m, s, s - 1 - x, y) as i32).abs() <= 1, "({x},{y})");
                 assert!((a - at(&m, s, x, s - 1 - y) as i32).abs() <= 1, "({x},{y})");
+            }
+        }
+    }
+
+    #[test]
+    fn redo_is_the_left_right_mirror_of_undo() {
+        let s = 32;
+        let (undo, redo) = (render(Icon::Undo, s), render(Icon::Redo, s));
+        for y in 0..s {
+            for x in 0..s {
+                let (a, b) = (at(&undo, s, x, y) as i32, at(&redo, s, s - 1 - x, y) as i32);
+                assert!((a - b).abs() <= 1, "({x},{y}): {a} 对 {b}");
             }
         }
     }

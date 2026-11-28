@@ -7,6 +7,7 @@ mod cache;
 mod cancel;
 mod cli;
 mod codec;
+mod compare;
 mod config;
 mod convert;
 #[cfg(test)]

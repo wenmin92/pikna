@@ -62,6 +62,7 @@ impl App {
         self.history.reset();
         self.abandon_edit();
         self.close_tool();
+        self.reset_compare();
         self.modal = None;
         self.after_save = None;
     }

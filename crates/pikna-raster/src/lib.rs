@@ -302,6 +302,21 @@ struct Col {
 
 /// 把金字塔按 `p` 绘制到 `dst`（`dw`×`dh`，0xAARRGGBB）。图像之外的像素保持不变。
 pub fn draw(dst: &mut [u32], dw: usize, dh: usize, pyr: &Pyramid, p: Placement, q: Quality) {
+    draw_clipped(dst, dw, dh, 0..dw, pyr, p, q);
+}
+
+/// 同 [`draw`]，但只写 `cols`（目标缓冲的列范围，含头不含尾）之内的像素，范围之外一点不碰。
+/// 范围内每个像素的值与不裁剪时完全一样（取样只看它在图像里的位置，与裁剪范围无关），
+/// 所以同一视图下，把两张图分别裁在分界线的两侧，拼出来的画面在线上是对得上的。
+pub fn draw_clipped(
+    dst: &mut [u32],
+    dw: usize,
+    dh: usize,
+    cols: std::ops::Range<usize>,
+    pyr: &Pyramid,
+    p: Placement,
+    q: Quality,
+) {
     if dw == 0 || dh == 0 || p.zoom.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
         return;
     }
@@ -317,6 +332,8 @@ pub fn draw(dst: &mut [u32], dw: usize, dh: usize, pyr: &Pyramid, p: Placement, 
     };
     let (x0, x1) = span(p.ox, sw, dw);
     let (y0, y1) = span(p.oy, sh, dh);
+    // 再与要写的列范围取交集
+    let (x0, x1) = (x0.max(cols.start), x1.min(cols.end));
     if x1 <= x0 || y1 <= y0 {
         return;
     }
@@ -652,6 +669,98 @@ mod tests {
             },
             Quality::Good,
         );
+    }
+
+    /// 在 `w`×`h` 的黑底上按 `p` 画 `img`，只写 `cols` 之内的列。
+    fn drawn_in(
+        img: &Bitmap,
+        (w, h): (usize, usize),
+        cols: std::ops::Range<usize>,
+        p: Placement,
+        q: Quality,
+    ) -> Vec<u32> {
+        let pyr = Pyramid::new(img.clone());
+        let mut dst = vec![0xFF000000u32; w * h];
+        draw_clipped(&mut dst, w, h, cols, &pyr, p, q);
+        dst
+    }
+
+    #[test]
+    fn a_clipped_draw_writes_only_its_columns_and_matches_the_full_draw_there() {
+        let img = ramp(40, 30);
+        // 放大、缩小、带偏移，最近邻与双线性都试一遍
+        for (zoom, ox, oy) in [(1.0, 3.0, 2.0), (0.5, -4.0, 1.5), (2.5, -10.0, -7.25)] {
+            for q in [Quality::Fast, Quality::Good] {
+                let p = Placement { ox, oy, zoom };
+                let full = drawn_in(&img, (50, 40), 0..50, p, q);
+                let part = drawn_in(&img, (50, 40), 12..31, p, q);
+                for y in 0..40 {
+                    for x in 0..50 {
+                        let i = y * 50 + x;
+                        if (12..31).contains(&x) {
+                            assert_eq!(part[i], full[i], "列 {x} 行 {y}，zoom {zoom}");
+                        } else {
+                            assert_eq!(part[i], 0xFF000000, "裁剪范围之外不该被写：列 {x}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn two_clipped_halves_make_the_same_picture_as_one_full_draw() {
+        let img = ramp(37, 29);
+        let p = Placement {
+            ox: 2.0,
+            oy: 3.0,
+            zoom: 1.0,
+        };
+        let full = drawn_in(&img, (45, 36), 0..45, p, Quality::Good);
+        let pyr = Pyramid::new(img.clone());
+        let mut dst = vec![0xFF000000u32; 45 * 36];
+        draw_clipped(&mut dst, 45, 36, 0..20, &pyr, p, Quality::Good);
+        draw_clipped(&mut dst, 45, 36, 20..45, &pyr, p, Quality::Good);
+        assert_eq!(dst, full, "分界线两侧不该有缝");
+    }
+
+    #[test]
+    fn a_clip_wider_than_the_buffer_or_empty_is_harmless() {
+        let img = ramp(8, 6);
+        let p = Placement {
+            ox: 0.0,
+            oy: 0.0,
+            zoom: 1.0,
+        };
+        // 超出缓冲宽度的部分按缓冲宽度算，与不裁剪一样
+        let full = drawn_in(&img, (8, 6), 0..8, p, Quality::Good);
+        assert_eq!(drawn_in(&img, (8, 6), 0..1000, p, Quality::Good), full);
+        // 空范围、倒置的范围、整个在缓冲右边的范围：什么也不写
+        let nothing = vec![0xFF000000u32; 8 * 6];
+        assert_eq!(drawn_in(&img, (8, 6), 3..3, p, Quality::Good), nothing);
+        #[allow(clippy::reversed_empty_ranges)]
+        let backwards = 5..2;
+        assert_eq!(drawn_in(&img, (8, 6), backwards, p, Quality::Good), nothing);
+        assert_eq!(drawn_in(&img, (8, 6), 20..30, p, Quality::Good), nothing);
+    }
+
+    #[test]
+    fn a_translucent_picture_keeps_the_same_checkerboard_when_clipped() {
+        // 带透明的图垫在按缓冲坐标排的棋盘格上：裁剪不能让棋盘格错位
+        let px = vec![0x80402000u32; 24 * 24];
+        let img = Bitmap::from_argb(24, 24, px, false);
+        let p = Placement {
+            ox: 0.0,
+            oy: 0.0,
+            zoom: 1.0,
+        };
+        let full = drawn_in(&img, (24, 24), 0..24, p, Quality::Good);
+        let part = drawn_in(&img, (24, 24), 7..19, p, Quality::Good);
+        for y in 0..24 {
+            for x in 7..19 {
+                assert_eq!(part[y * 24 + x], full[y * 24 + x]);
+            }
+        }
     }
 
     #[test]

@@ -106,9 +106,10 @@ impl App {
         (self.cursor.0 as i32, self.cursor.1 as i32)
     }
 
-    fn toolbar_layout(&self) -> Layout {
+    /// 工具栏现在（看图的，或编辑视图的那一套）的排布。
+    pub(super) fn toolbar_layout(&self) -> Layout {
         let width = self.window.as_ref().map_or(0, |w| w.inner_size().width);
-        toolbar::layout(width as i32, self.em())
+        toolbar::layout_for(self.toolbar_bar(), width as i32, self.em())
     }
 
     /// 此刻按着的修饰键。
@@ -132,6 +133,10 @@ impl App {
         }
         // 导航小窗：指针碰到右上角就弹出；正拖着小窗时图像跟着滚动或缩放
         if self.nav_moved() {
+            return;
+        }
+        // 对比分屏的分界线：正拖着它就跟着指针走；指针在线上换成左右拖的光标
+        if self.divider_moved() {
             return;
         }
         // 拖动图像时指针扫过顶边不该弹出工具栏
@@ -264,6 +269,10 @@ impl App {
             }
             return;
         }
+        // 按在对比分屏的分界线上：拖动归它，不参与图像拖动与双击判定
+        if self.divider_pressed() {
+            return;
+        }
         // 按在导航小窗上：拖动归小窗，不参与图像拖动与双击判定
         if self.nav_pressed(Button::Left) {
             return;
@@ -294,7 +303,7 @@ impl App {
     }
 
     fn left_released(&mut self, el: &ActiveEventLoop) {
-        if self.tool_released() || self.nav_released(Button::Left) {
+        if self.tool_released() || self.divider_released() || self.nav_released(Button::Left) {
             return;
         }
         if let Some(action) = self.chrome.release() {

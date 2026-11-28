@@ -40,6 +40,8 @@ const KEY_GROUPS: &[(&str, &[Action])] = &[
     (
         "编辑",
         &[
+            Action::EditView,
+            Action::Compare,
             Action::RotateLeft,
             Action::RotateRight,
             Action::RotateAny,
@@ -97,6 +99,8 @@ const SHORT: &[(Action, &str)] = &[
     (Action::Pause, "暂停 / 继续"),
     (Action::FramePrev, "上一帧 / 页"),
     (Action::FrameNext, "下一帧 / 页"),
+    (Action::EditView, "编辑视图"),
+    (Action::Compare, "对比原图"),
     (Action::RotateLeft, "向左旋转"),
     (Action::RotateRight, "向右旋转"),
     (Action::RotateAny, "任意角度旋转"),

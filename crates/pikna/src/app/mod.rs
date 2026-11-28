@@ -25,6 +25,7 @@ mod clipboard;
 mod content;
 mod dialog;
 mod draw;
+mod edit_view;
 mod editing;
 mod files;
 mod handover;
@@ -66,6 +67,7 @@ use winit::platform::{wayland::WindowAttributesExtWayland, x11::WindowAttributes
 use winit::window::{CursorIcon, Window, WindowId, WindowLevel};
 
 use crate::cache::Cache;
+use crate::compare::{self, Compare};
 use crate::config::{
     Settings, DEFAULT_BACKGROUND, DEFAULT_BORDER, DEFAULT_BORDER_WIDTH, DEFAULT_CACHE_MB,
     DEFAULT_FONT_SIZE, DEFAULT_ON_TOP, DEFAULT_PRELOAD, DEFAULT_WRAP,
@@ -252,6 +254,14 @@ pub struct App {
     view_pristine: bool,
     /// 自动隐藏的工具栏。
     chrome: Chrome,
+    /// 编辑视图开着：工具栏换成编辑用的那一套（见 [`edit_view`]）。
+    edit_view: bool,
+    /// 眼前看的是编辑后、原图，还是左右分屏（见 [`crate::compare`]）。
+    compare: Compare,
+    /// 分屏时分界线在窗口宽度的几分之几。
+    split: f32,
+    /// 正拖着分屏的分界线。
+    divider_drag: bool,
     /// 图比窗口大时，右上角弹出的导航小窗。
     nav: Navigator,
     cursor: (f64, f64),
@@ -403,6 +413,10 @@ impl App {
             wallpapering: false,
             view_pristine: true,
             chrome: Chrome::default(),
+            edit_view: false,
+            compare: Compare::default(),
+            split: compare::DEFAULT_SPLIT,
+            divider_drag: false,
             nav: Navigator::default(),
             cursor: (0.0, 0.0),
             inside: false,
