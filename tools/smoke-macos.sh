@@ -77,6 +77,22 @@ else
   echo "note: $fixture not found; skipping the conversion check"
 fi
 
+# Text recognition goes through Apple's Vision framework (a JavaScript for Automation script run by osascript, so no
+# window and no extra install): the sample of big block letters must come out as the word it spells. Nothing may be
+# left behind in the temporary folder either.
+ocr_fixture=$root/crates/pikna/tests/fixtures/ocr-hello.png
+if [ -f "$ocr_fixture" ]; then
+  ocr_before=$(ls -d "${TMPDIR:-/tmp}"/pikna-ocr-* 2>/dev/null | sort || true)
+  expect "Vision reads the block letters of the OCR sample" \
+    bash -c 'out=$("$1" ocr "$2" --engine system) && [ "$(printf %s "$out" | tr a-z A-Z)" = HELLO ]' _ "$exe" "$ocr_fixture"
+  expect "... and its JSON names the engine and the box" \
+    bash -c '"$1" ocr "$2" --engine system --json | grep -q "\"engine\":.*\"lines\":\[{\"text\":\"[Hh][Ee][Ll][Ll][Oo]\",\"x\":"' _ "$exe" "$ocr_fixture"
+  ocr_after=$(ls -d "${TMPDIR:-/tmp}"/pikna-ocr-* 2>/dev/null | sort || true)
+  expect "text recognition leaves no temporary folder behind" test "$ocr_before" = "$ocr_after"
+else
+  echo "note: $ocr_fixture not found; skipping the text recognition check"
+fi
+
 if [ "$failures" -gt 0 ]; then
   echo
   echo "$failures check(s) failed."

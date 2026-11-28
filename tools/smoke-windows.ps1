@@ -875,6 +875,30 @@ try {
     Check ($walLonely.Code -ne 0 -and (($walLonely.Out + $walLonely.Err) -match 'colormap\.pcx') -and -not (Test-Path $walPng)) "a WAL with no palette near it is refused, and the reason names colormap.pcx (exit $($walLonely.Code))"
     Remove-Item $walPng, $q2, $q2Lonely -Recurse -ErrorAction SilentlyContinue
 
+    # 1z. text recognition: the system engine runs in a helper (Windows PowerShell 5.1) and reads a sample of
+    #     big block letters. A machine with no OCR language installed refuses with exit 1 -- the installer
+    #     of the runner decides that, not us -- so then only the refusal itself is checked. Nothing may be
+    #     left behind in the temp folder either way.
+    $ocrSample = Join-Path $fixtures 'ocr-hello.png'
+    $ocrTemp = [IO.Path]::GetTempPath()
+    $ocrBefore = @(Get-ChildItem $ocrTemp -Directory -Filter 'pikna-ocr-*' -ErrorAction SilentlyContinue | ForEach-Object Name)
+    $ocrLangs = Invoke-Pikna @('ocr', '--list-languages', '--engine', 'system')
+    if ($ocrLangs.Code -eq 0) {
+        $ocrRead = Invoke-Pikna @('ocr', $ocrSample, '--engine', 'system', '--json')
+        Check ($ocrRead.Code -eq 0 -and $ocrRead.Out -match '"text":"hello"') "ocr reads the block letters of ocr-hello.png (exit $($ocrRead.Code))"
+        $ocrPlain = Invoke-Pikna @('ocr', $ocrSample, '--engine', 'system')
+        Check ($ocrPlain.Code -eq 0 -and $ocrPlain.Out.Trim() -eq 'HELLO') "ocr prints the text alone when asked for plain output (got '$($ocrPlain.Out.Trim())')"
+    } else {
+        Check ($ocrLangs.Code -eq 1 -and $ocrLangs.Err -match 'pikna:') "ocr --list-languages says why this machine cannot read text (exit $($ocrLangs.Code))"
+        $ocrRefused = Invoke-Pikna @('ocr', $ocrSample, '--engine', 'system')
+        Check ($ocrRefused.Code -eq 1 -and $ocrRefused.Out.Trim() -eq '') "ocr without an OCR language refuses and prints nothing (exit $($ocrRefused.Code))"
+    }
+    $ocrNone = Invoke-Pikna @('ocr', (Join-Path $ocrTemp 'pikna-smoke-no-such-image.png'))
+    Check ($ocrNone.Code -eq 2) "ocr of a file that is not there is a usage error (exit $($ocrNone.Code))"
+    $ocrAfter = @(Get-ChildItem $ocrTemp -Directory -Filter 'pikna-ocr-*' -ErrorAction SilentlyContinue | ForEach-Object Name)
+    $ocrLeft = @($ocrAfter | Where-Object { $ocrBefore -notcontains $_ })
+    Check ($ocrLeft.Count -eq 0) "ocr leaves no temporary folder behind ($($ocrLeft.Count) left)"
+
     # 2. version info, icon, manifest (all embedded by build.rs)
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Exe)
     Check ($info.FileDescription -eq 'pikna - image viewer') "version info: FileDescription = '$($info.FileDescription)'"

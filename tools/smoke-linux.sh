@@ -610,6 +610,43 @@ else
   echo "skip  page checks (no fixtures at $fixtures/pages3.pdf, pages3.tif)"
 fi
 
+# 3h. Text recognition runs through an outside tesseract. The runner has none (and its language data would be one more moving
+#     part), so a stand-in script plays it: it answers --list-langs, insists on being handed a PNG that is really there, and
+#     prints the TSV a real one prints for the sample. That walks the whole path with the shipped binary: find the program,
+#     write the temporary picture, run it, read its output, clean up. A tesseract that is not there is said so, with how to
+#     get one.
+if [ -f "$fixtures/ocr-hello.png" ]; then
+  mkdir -p "$tmp/fake-tess"
+  cat >"$tmp/fake-tess/tesseract" <<'EOF'
+#!/bin/sh
+if [ "$1" = "--list-langs" ]; then
+  printf 'List of available languages in "/usr/share/tessdata/" (2):\neng\nosd\n'
+  exit 0
+fi
+# the picture it is handed has to be a PNG that is still there
+[ "$(head -c 4 "$1" | tail -c 3)" = "PNG" ] || { echo "not a PNG: $1" >&2; exit 1; }
+printf 'level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n'
+printf '5\t1\t1\t1\t1\t1\t48\t48\t232\t56\t96.0\tHELLO\n'
+EOF
+  chmod +x "$tmp/fake-tess/tesseract"
+  ocr_tmp=${TMPDIR:-/tmp}
+  ocr_before=$(ls -d "$ocr_tmp"/pikna-ocr-* 2>/dev/null | sort || true)
+  expect "ocr prints the text tesseract found" \
+    bash -c "[ \"\$('$BIN' ocr '$fixtures/ocr-hello.png' --engine tesseract --tesseract '$tmp/fake-tess/tesseract')\" = HELLO ]"
+  expect "ocr --json names the engine and the box" \
+    bash -c "'$BIN' ocr '$fixtures/ocr-hello.png' --engine tesseract --tesseract '$tmp/fake-tess/tesseract' --json | grep -q '\"lines\":\[{\"text\":\"HELLO\",\"x\":48,\"y\":48,\"w\":232,\"h\":56}]'"
+  expect "ocr --list-languages lists what tesseract has installed" \
+    bash -c "'$BIN' ocr --list-languages --engine tesseract --tesseract '$tmp/fake-tess/tesseract' | grep -q eng"
+  expect "ocr says so when the tesseract it was told about is not there" \
+    bash -c "out=\$('$BIN' ocr '$fixtures/ocr-hello.png' --engine tesseract --tesseract '$tmp/no-such-tesseract' 2>&1 >/dev/null); [ \$? -eq 1 ] && grep -q ocr.tesseract <<<\"\$out\""
+  expect "ocr of a file that is not there is a usage error" \
+    bash -c "'$BIN' ocr '$tmp/no-such-picture.png' >/dev/null 2>&1; [ \$? -eq 2 ]"
+  ocr_after=$(ls -d "$ocr_tmp"/pikna-ocr-* 2>/dev/null | sort || true)
+  expect "ocr leaves no temporary folder behind" test "$ocr_before" = "$ocr_after"
+else
+  echo "skip  OCR checks (no fixture at $fixtures/ocr-hello.png)"
+fi
+
 # 4. the window (only where there is an X server to try it on)
 
 # Starts an Xvfb on a display number nobody else is using and exports DISPLAY for it. A fixed number is a trap:
