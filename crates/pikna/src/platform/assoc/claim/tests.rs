@@ -358,7 +358,14 @@ fn the_real_system_can_be_asked_without_changing_anything() {
     let _com = Apartment::enter();
     let sid = current_sid().unwrap();
     assert!(sid.starts_with("S-1-5-"), "{sid}");
-    assert!(Real.knows("txtfile"), "每台 Windows 都登记着 txtfile");
+    // 不能认定 `txtfile` 一定在：较新的 Windows（CI 的 runner 是 26300）把文本文件的 ProgID 改叫
+    // `txtfilelegacy` 了，`.txt` 指向的是它。批处理文件的 `batfile` 每台 Windows 都有，另两个兜底。
+    assert!(
+        ["batfile", "txtfile", "txtfilelegacy"]
+            .iter()
+            .any(|id| Real.knows(id)),
+        "每台 Windows 都至少登记着 batfile、txtfile、txtfilelegacy 里的一个"
+    );
     assert!(!Real.knows(r"Applications\pikna-no-such-program.exe"));
     // 文本文件在每台 Windows 上都有默认程序可问
     assert!(Real.effective_default("txt").is_ok());
