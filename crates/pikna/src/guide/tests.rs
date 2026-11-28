@@ -199,7 +199,8 @@ fn swapped_or_disabled_drags_are_described_as_they_are() {
 
 #[test]
 fn a_mouse_binding_for_any_command_is_listed_in_that_commands_own_words() {
-    let map = keymap_of("[keys]\n\"Ctrl+mouse:left\" = \"crop\"\n\"mouse:left\" = \"sepia\"\n");
+    // 写 `Mod+`（各系统的主修饰键）而不是 `Ctrl+`：macOS 上写明的 Ctrl 清单里就是 Ctrl，不是 Cmd
+    let map = keymap_of("[keys]\n\"Mod+mouse:left\" = \"crop\"\n\"mouse:left\" = \"sepia\"\n");
     let list = sheet(&map);
     let mouse = group(&list, "鼠标");
     assert_eq!(
