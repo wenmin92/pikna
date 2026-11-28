@@ -71,15 +71,11 @@ impl App {
         self.request_redraw();
     }
 
-    /// 把识别出的文字放进剪贴板，并在信息条里说一声。
-    pub(super) fn copy_text(&mut self, text: &str, lines: usize) {
+    /// 把识别出的文字放进剪贴板，并在信息条里说一声（`amount` 是复制了多少，如“3 行文字”）。
+    pub(super) fn copy_text(&mut self, text: &str, amount: &str) {
         let owner = self.owner_handle();
         match clipboard::put_text(owner, text) {
-            Ok(()) => self.flash(
-                format!("已复制 {lines} 行文字"),
-                Tone::Normal,
-                Some(DONE_FLASH),
-            ),
+            Ok(()) => self.flash(format!("已复制 {amount}"), Tone::Normal, Some(DONE_FLASH)),
             Err(why) => self.flash(
                 format!("无法复制文字：{why}"),
                 Tone::Error,

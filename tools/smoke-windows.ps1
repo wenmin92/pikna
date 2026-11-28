@@ -904,6 +904,7 @@ try {
     if ($ocrLangs.Code -eq 0) {
         $ocrRead = Invoke-Pikna @('ocr', $ocrSample, '--engine', 'system', '--json')
         Check ($ocrRead.Code -eq 0 -and $ocrRead.Out -match '"text":"hello"') "ocr reads the block letters of ocr-hello.png (exit $($ocrRead.Code))"
+        Check ($ocrRead.Out -match '"words":\[\{"text":"hello","x":') "ocr --json gives the box of each word, so single characters can be picked"
         $ocrPlain = Invoke-Pikna @('ocr', $ocrSample, '--engine', 'system')
         Check ($ocrPlain.Code -eq 0 -and $ocrPlain.Out.Trim() -eq 'HELLO') "ocr prints the text alone when asked for plain output (got '$($ocrPlain.Out.Trim())')"
     } else {

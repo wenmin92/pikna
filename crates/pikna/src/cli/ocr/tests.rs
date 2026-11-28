@@ -265,7 +265,7 @@ fn single_joins_the_lines_into_one_paragraph() {
 }
 
 #[test]
-fn json_has_the_text_the_engine_and_every_line_with_its_box() {
+fn json_has_the_text_the_engine_and_every_line_with_its_box_and_words() {
     let fake = FakeTesseract::new("cli-json", &["eng"], &sample());
     let (code, out, err) = go(&job(&[FIXTURE, "--json"]), prefs(&fake));
     assert_eq!((code, err.as_str()), (0, ""));
@@ -277,9 +277,14 @@ fn json_has_the_text_the_engine_and_every_line_with_its_box() {
     let expected = format!(
         "{{\"file\":{file},\"engine\":\"tesseract\",\"language\":\"eng\",\
          \"text\":\"Hello world\\nSecond\\n你好\",\"lines\":[\
-         {{\"text\":\"Hello world\",\"x\":10,\"y\":20,\"w\":120,\"h\":16}},\
-         {{\"text\":\"Second\",\"x\":10,\"y\":50,\"w\":90,\"h\":12}},\
-         {{\"text\":\"你好\",\"x\":10,\"y\":100,\"w\":65,\"h\":20}}]}}\n"
+         {{\"text\":\"Hello world\",\"x\":10,\"y\":20,\"w\":120,\"h\":16,\"words\":[\
+         {{\"text\":\"Hello\",\"x\":10,\"y\":20,\"w\":50,\"h\":12}},\
+         {{\"text\":\"world\",\"x\":70,\"y\":22,\"w\":60,\"h\":14}}]}},\
+         {{\"text\":\"Second\",\"x\":10,\"y\":50,\"w\":90,\"h\":12,\"words\":[\
+         {{\"text\":\"Second\",\"x\":10,\"y\":50,\"w\":90,\"h\":12}}]}},\
+         {{\"text\":\"你好\",\"x\":10,\"y\":100,\"w\":65,\"h\":20,\"words\":[\
+         {{\"text\":\"你\",\"x\":10,\"y\":100,\"w\":30,\"h\":20}},\
+         {{\"text\":\"好\",\"x\":45,\"y\":100,\"w\":30,\"h\":20}}]}}]}}\n"
     );
     assert_eq!(out, expected);
 }

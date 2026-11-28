@@ -87,6 +87,13 @@ if [ -f "$ocr_fixture" ]; then
     bash -c 'out=$("$1" ocr "$2" --engine system) && [ "$(printf %s "$out" | tr a-z A-Z)" = HELLO ]' _ "$exe" "$ocr_fixture"
   expect "... and its JSON names the engine and the box" \
     bash -c '"$1" ocr "$2" --engine system --json | grep -q "\"engine\":.*\"lines\":\[{\"text\":\"[Hh][Ee][Ll][Ll][Oo]\",\"x\":"' _ "$exe" "$ocr_fixture"
+  # The box of every word is what lets single characters be picked on the picture. Vision only gives it when asked for
+  # the box of a range of the text, which is not something this check can insist on: say what happened, do not fail.
+  if "$exe" ocr "$ocr_fixture" --engine system --json | grep -q "\"words\":\[{\"text\":\"[Hh][Ee][Ll][Ll][Oo]\",\"x\":"; then
+    echo "ok    ... and gives the box of the word, so single characters can be picked"
+  else
+    echo "note: Vision gave no word boxes; characters are then placed by spreading the line evenly"
+  fi
   ocr_after=$(ls -d "${TMPDIR:-/tmp}"/pikna-ocr-* 2>/dev/null | sort || true)
   expect "text recognition leaves no temporary folder behind" test "$ocr_before" = "$ocr_after"
 else

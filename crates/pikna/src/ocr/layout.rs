@@ -51,6 +51,32 @@ pub fn tidy(text: &str) -> String {
     out
 }
 
+/// 把一行里的词接成这一行的文字，并交回每个词在文字里的字符范围 `(起, 止)`（数的是字符，不是字节）。
+///
+/// 接法和 [`tidy`] 一样：两个中日文字之间不加空格，别处隔一个空格。空的词不收，也不占位，
+/// 所以交回的范围一个对一个词（空的除外）。
+pub fn join_words<'a>(words: impl IntoIterator<Item = &'a str>) -> (String, Vec<(usize, usize)>) {
+    let mut text = String::new();
+    let mut count = 0;
+    let mut spans = Vec::new();
+    for word in words {
+        let Some(first) = word.chars().next() else {
+            continue;
+        };
+        if let Some(last) = text.chars().next_back() {
+            if !(is_cjk(last) && is_cjk(first)) {
+                text.push(' ');
+                count += 1;
+            }
+        }
+        let start = count;
+        text.push_str(word);
+        count += word.chars().count();
+        spans.push((start, count));
+    }
+    (text, spans)
+}
+
 /// 把各行接成文字。
 ///
 /// 默认一行一行（换行符分隔）；`single` 为真时去掉换行、并成一段：两行相接处有中日文字就直接连上，

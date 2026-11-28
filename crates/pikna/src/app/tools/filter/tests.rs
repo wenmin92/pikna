@@ -491,13 +491,16 @@ fn dragging_a_slider_with_the_keyboard_moves_it_by_its_step() {
 fn pressing_on_the_picture_picks_that_pixels_hue_for_replace_color() {
     let mut tool = super::open(Kind::ReplaceColor, &swatches(), 0);
     let view = view_at_100_percent();
-    assert!(tool.canvas_press(at(1), &view, 14), "点在绿色上，取色");
+    assert!(
+        tool.canvas_press(at(1), &view, 14, 1, false),
+        "点在绿色上，取色"
+    );
     assert_eq!(tool.form.slider(TARGET_HUE), 120.0);
     assert!(tool.canvas_dragging());
     assert!(tool.canvas_release(), "松开时结束取色");
     assert!(!tool.canvas_dragging());
     // 红色的色相是 0
-    assert!(tool.canvas_press(at(0), &view, 14));
+    assert!(tool.canvas_press(at(0), &view, 14, 1, false));
     assert_eq!(tool.form.slider(TARGET_HUE), 0.0);
     // 取色只改目标色相，不改别的，也不会替自己“应用”
     assert!(fx_of(&tool).is_noop());
@@ -510,7 +513,10 @@ fn picking_a_gray_or_clear_pixel_is_absorbed_but_changes_nothing() {
     let view = view_at_100_percent();
     set(&mut tool, TARGET_HUE, 200.0);
     for i in [2, 3] {
-        assert!(tool.canvas_press(at(i), &view, 14), "第 {i} 个像素");
+        assert!(
+            tool.canvas_press(at(i), &view, 14, 1, false),
+            "第 {i} 个像素"
+        );
         assert_eq!(tool.form.slider(TARGET_HUE), 200.0, "第 {i} 个像素没有色相");
         tool.canvas_release();
     }
@@ -520,7 +526,7 @@ fn picking_a_gray_or_clear_pixel_is_absorbed_but_changes_nothing() {
 fn dragging_keeps_picking_and_leaving_the_picture_keeps_the_last_color() {
     let mut tool = super::open(Kind::ReplaceColor, &swatches(), 0);
     let view = view_at_100_percent();
-    assert!(tool.canvas_press(at(0), &view, 14));
+    assert!(tool.canvas_press(at(0), &view, 14, 1, false));
     assert!(tool.canvas_drag(at(1), &view), "按着拖，接着取");
     assert_eq!(tool.form.slider(TARGET_HUE), 120.0);
     assert!(
@@ -538,12 +544,15 @@ fn dragging_keeps_picking_and_leaving_the_picture_keeps_the_last_color() {
 fn clicks_outside_the_picture_and_other_filters_are_left_alone() {
     let view = view_at_100_percent();
     let mut tool = super::open(Kind::ReplaceColor, &swatches(), 0);
-    assert!(!tool.canvas_press((50.0, 0.5), &view, 14), "图外不接手");
-    assert!(!tool.canvas_press((0.5, 5.0), &view, 14));
+    assert!(
+        !tool.canvas_press((50.0, 0.5), &view, 14, 1, false),
+        "图外不接手"
+    );
+    assert!(!tool.canvas_press((0.5, 5.0), &view, 14, 1, false));
     assert!(!tool.canvas_dragging());
     for kind in KINDS.into_iter().filter(|k| *k != Kind::ReplaceColor) {
         let mut tool = super::open(kind, &swatches(), 0);
-        assert!(!tool.canvas_press(at(0), &view, 14), "{kind:?}");
+        assert!(!tool.canvas_press(at(0), &view, 14, 1, false), "{kind:?}");
         assert!(!tool.canvas_dragging(), "{kind:?}");
         assert_eq!(tool.cursor(at(0), &view, 14), CursorIcon::Default);
     }
@@ -572,7 +581,7 @@ fn the_cursor_is_a_crosshair_only_over_the_picture_while_picking_a_color() {
 fn the_picked_hue_makes_the_replacement_apply_to_that_color() {
     let mut tool = super::open(Kind::ReplaceColor, &swatches(), 0);
     let view = view_at_100_percent();
-    tool.canvas_press(at(1), &view, 14);
+    tool.canvas_press(at(1), &view, 14, 1, false);
     tool.canvas_release();
     set(&mut tool, 2, 120.0);
     let Some(fx) = preview_of(&tool) else {
@@ -598,11 +607,11 @@ fn only_the_current_frame_of_an_animation_is_sampled() {
     let view = view_at_100_percent();
     for (frame, hue) in [(0, 0.0), (1, 240.0)] {
         let mut tool = super::open(Kind::ReplaceColor, &pic, frame);
-        assert!(tool.canvas_press(at(0), &view, 14));
+        assert!(tool.canvas_press(at(0), &view, 14, 1, false));
         assert_eq!(tool.form.slider(TARGET_HUE), hue, "第 {frame} 帧");
     }
     // 帧号越界也不出错：落在最后一帧
     let mut tool = super::open(Kind::ReplaceColor, &pic, 99);
-    assert!(tool.canvas_press(at(0), &view, 14));
+    assert!(tool.canvas_press(at(0), &view, 14, 1, false));
     assert_eq!(tool.form.slider(TARGET_HUE), 240.0);
 }

@@ -9,13 +9,15 @@
 //! line   <第几张> <x> <y> <宽> <高> <第几遍> <文字>
 //!                                         同上；每种语言各认一遍的时候，说明这一行是哪一遍认的
 //!                                         （从 0 数起，对应第几条 lang；不说就是第一遍）
+//! word   <x> <y> <宽> <高> <文字>           紧跟在一条 line 后面：那一行里的一个词与它的外框（同一张图的像素），
+//!                                         按从前到后的顺序，一行有几个词就几条；没有就是引擎没给词的位置
 //! error  <类别> <说明>                     出错了；类别是 nolang（没有可用的语言，说明里是已有的）或 other
 //! ```
 //!
 //! 不认得的行（以后加的、或脚本之外的杂音）一律跳过。
 
 use super::merge::{self, Pass};
-use super::{exec, Error, Line, Output, Rect};
+use super::{exec, Error, Line, Output, Rect, Word};
 
 /// 脚本说它出了什么错。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,6 +53,8 @@ pub struct Report {
 pub fn parse(text: &str) -> Report {
     let mut report = Report::default();
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    // 上一条 line 读懂了没有：没读懂的那一行的词不能挂到更早的行上
+    let mut attach = false;
     for raw in text.split('\n') {
         let row = raw.strip_suffix('\r').unwrap_or(raw);
         let mut fields = row.splitn(8, '\t');
@@ -59,8 +63,19 @@ pub fn parse(text: &str) -> Report {
             Some("langs") => report.languages.extend(pair(&mut fields)),
             Some("line") => {
                 let rest: Vec<&str> = fields.collect();
-                if let Some(entry) = line(&rest) {
+                let entry = line(&rest);
+                attach = entry.is_some();
+                if let Some(entry) = entry {
                     report.lines.push(entry);
+                }
+            }
+            Some("word") => {
+                let rest: Vec<&str> = fields.collect();
+                // 词跟在它那一行后面；前面没有行（或那一行没读懂）的词无处可挂，跳过
+                if let (true, Some(last), Some(entry)) =
+                    (attach, report.lines.last_mut(), word(&rest))
+                {
+                    last.line.words.push(entry);
                 }
             }
             Some("error") => {
@@ -174,19 +189,36 @@ fn line(fields: &[&str]) -> Option<Found> {
         [] => return None,
         text => (0, text.join("\t")),
     };
+    Some(Found {
+        image: index.trim().parse().ok()?,
+        pass,
+        line: Line::plain(text, rect_of(x, y, w, h)?),
+    })
+}
+
+/// `word` 记录去掉记录名之后的字段：x、y、宽、高，文字（文字里的制表符接回去）。文字是空的不算。
+fn word(fields: &[&str]) -> Option<Word> {
+    let [x, y, w, h, text @ ..] = fields else {
+        return None;
+    };
+    let text = text.join("\t");
+    (!text.trim().is_empty()).then_some(())?;
+    Some(Word {
+        text,
+        rect: rect_of(x, y, w, h)?,
+    })
+}
+
+/// 四个数（像素，可以带小数）围成的框；有读不懂的数就不算。
+fn rect_of(x: &str, y: &str, w: &str, h: &str) -> Option<Rect> {
     let number = |s: &str| s.trim().parse::<f64>().ok().filter(|v| v.is_finite());
     let to_px = |v: f64| v.round().clamp(-1e9, 1e9) as i32;
-    let rect = Rect {
+    Some(Rect {
         x: to_px(number(x)?),
         y: to_px(number(y)?),
         // 引擎偶尔给出零宽、零高的框：至少一个像素，免得点不中、画不出
         w: to_px(number(w)?).max(1),
         h: to_px(number(h)?).max(1),
-    };
-    Some(Found {
-        image: index.trim().parse().ok()?,
-        pass,
-        line: Line { text, rect },
     })
 }
 

@@ -11,7 +11,7 @@ use std::sync::atomic::AtomicBool;
 
 use super::{as_text, expand_inputs, integer, take, Command};
 use crate::codec;
-use crate::ocr::{self, langs, layout, Engine, Prefs, Recognized};
+use crate::ocr::{self, langs, layout, Engine, Prefs, Recognized, Rect};
 
 /// `ocr` 的全部设置。
 #[derive(Debug, PartialEq, Eq)]
@@ -240,20 +240,35 @@ fn plain(path: &Path, done: &Recognized, single: bool, many: bool) -> String {
     }
 }
 
-/// 一张图一行 JSON：文件、引擎、语言、全文，以及每一行的文字与外框。
+/// 带外框的文字的几个字段（不含花括号）：`"text":…,"x":…,"y":…,"w":…,"h":…`。
+fn box_fields(text: &str, rect: &Rect) -> String {
+    format!(
+        "\"text\":{},\"x\":{},\"y\":{},\"w\":{},\"h\":{}",
+        json_string(text),
+        rect.x,
+        rect.y,
+        rect.w,
+        rect.h
+    )
+}
+
+/// 一张图一行 JSON：文件、引擎、语言、全文，以及每一行的文字与外框；
+/// 每一行里还有 `words`：引擎给了各个词的外框时，每个词的文字与外框（没给就是空的）。
 fn json_line(path: &Path, done: &Recognized) -> String {
     let lines: Vec<&str> = done.lines.iter().map(|l| l.text.as_str()).collect();
     let boxes: Vec<String> = done
         .lines
         .iter()
         .map(|l| {
+            let words: Vec<String> = l
+                .words
+                .iter()
+                .map(|w| format!("{{{}}}", box_fields(&w.text, &w.rect)))
+                .collect();
             format!(
-                "{{\"text\":{},\"x\":{},\"y\":{},\"w\":{},\"h\":{}}}",
-                json_string(&l.text),
-                l.rect.x,
-                l.rect.y,
-                l.rect.w,
-                l.rect.h
+                "{{{},\"words\":[{}]}}",
+                box_fields(&l.text, &l.rect),
+                words.join(",")
             )
         })
         .collect();

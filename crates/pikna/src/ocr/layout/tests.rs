@@ -58,3 +58,28 @@ fn lines_are_joined_by_line_breaks_or_into_one_paragraph() {
     assert_eq!(join(&["end", "", "  ", "of line"], true), "end of line");
     assert_eq!(join(&[], true), "");
 }
+
+#[test]
+fn words_are_joined_like_tidy_and_report_their_character_ranges() {
+    let (text, spans) = join_words(["Hello", "世", "界", "ok", ""]);
+    assert_eq!(text, "Hello 世界 ok");
+    // 数的是字符：空词不占位，词与词之间的空格不属于任何词
+    assert_eq!(spans, [(0, 5), (6, 7), (7, 8), (9, 11)]);
+    // 与 tidy 对同一句话的整理一致
+    assert_eq!(tidy("Hello 世 界 ok"), text);
+    // 什么词也没有
+    assert_eq!(join_words([]), (String::new(), Vec::new()));
+    assert_eq!(join_words(["", ""]), (String::new(), Vec::new()));
+}
+
+#[test]
+fn word_ranges_count_characters_not_bytes() {
+    let (text, spans) = join_words(["héllo", "wörld"]);
+    assert_eq!(text, "héllo wörld");
+    assert_eq!(spans, [(0, 5), (6, 11)]);
+    let chars: Vec<char> = text.chars().collect();
+    assert_eq!(
+        chars[spans[1].0..spans[1].1].iter().collect::<String>(),
+        "wörld"
+    );
+}

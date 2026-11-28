@@ -5,13 +5,15 @@
 //! 这些引擎都是外挂的程序，由 [`exec`] 启动：一张图先落成临时的 PNG 文件
 //! （大图按 [`tiles`] 切成几块，各块分别识别再拼回来），识别完临时文件随 [`Staged`] 一起删掉。
 //!
-//! 这里只管“图进、行出”，不管界面怎么展示、文字存到哪去。
+//! 这里只管“图进、行出”（行里再有词、有每个字的位置），不管界面怎么展示、文字存到哪去。
 
 mod exec;
+pub mod glyphs;
 pub mod langs;
 pub mod layout;
 mod merge;
 mod protocol;
+pub mod select;
 mod tesseract;
 #[cfg(test)]
 pub mod testing;
@@ -50,11 +52,57 @@ impl Rect {
     }
 }
 
+/// 一行里的一个词，和它在图里的外框。词怎么分由引擎定：英文多是一个单词，中文往往一个字一个词。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Word {
+    pub text: String,
+    pub rect: Rect,
+}
+
 /// 识别出来的一行字，和它在图里的位置。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
     pub text: String,
     pub rect: Rect,
+    /// 引擎交回的各个词与它们的外框，接起来正是 `text`；引擎没给（或对不上）就是空的，
+    /// 这时逐字的位置只能按整行的外框匀着估（见 [`glyphs`]）。
+    pub words: Vec<Word>,
+}
+
+impl Line {
+    /// 只有整行文字与外框、没有逐词位置的一行。
+    pub fn plain(text: impl Into<String>, rect: Rect) -> Line {
+        Line {
+            text: text.into(),
+            rect,
+            words: Vec::new(),
+        }
+    }
+
+    /// 整理文字（见 [`layout::tidy`]）。带着逐词位置的，核对词接起来确是这行字（只差空白）：
+    /// 对得上就让文字与词一字不差地对上（逐字定位靠它），对不上就丢掉词，文字以引擎说的整行为准。
+    /// 整理完一个字也不剩的行不要。
+    fn tidied(mut self) -> Option<Line> {
+        self.words.retain(|word| !word.text.trim().is_empty());
+        for word in &mut self.words {
+            word.text = word.text.trim().to_string();
+        }
+        self.text = layout::tidy(&self.text);
+        if !self.words.is_empty() {
+            let (joined, _) = layout::join_words(self.words.iter().map(|word| word.text.as_str()));
+            if without_space(&joined) == without_space(&self.text) {
+                self.text = joined;
+            } else {
+                self.words.clear();
+            }
+        }
+        (!self.text.is_empty()).then_some(self)
+    }
+}
+
+/// 去掉所有空白之后的文字：比较两种接法是不是同一句话。
+fn without_space(text: &str) -> String {
+    text.chars().filter(|c| !c.is_whitespace()).collect()
 }
 
 /// 用哪个引擎。
@@ -306,16 +354,13 @@ fn both_failed(first: Error, second: &Error) -> Error {
     }
 }
 
-/// 把各块的识别结果放回整张图：每一行换成整图的坐标，不归这一块管的丢掉，文字整理干净，空行不要。
+/// 把各块的识别结果放回整张图：每一行（连同各词）换成整图的坐标，不归这一块管的丢掉，
+/// 文字整理干净，空行不要。
 fn assemble(tiles: &[Tile], found: Vec<Vec<Line>>) -> Vec<Line> {
     let mut lines = Vec::new();
     for (tile, found) in tiles.iter().zip(found) {
         for line in found {
-            let Some(mut placed) = tile.place(line) else {
-                continue;
-            };
-            placed.text = layout::tidy(&placed.text);
-            if !placed.text.is_empty() {
+            if let Some(placed) = tile.place(line).and_then(Line::tidied) {
                 lines.push(placed);
             }
         }

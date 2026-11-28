@@ -252,3 +252,68 @@ fn half_a_result_from_a_script_that_died_is_not_taken_for_a_success() {
     };
     assert!(text.contains("一半") && text.ends_with("：boom"), "{text}");
 }
+
+#[test]
+fn word_records_attach_to_the_line_before_them() {
+    let out = "lang\ten-US\tEnglish\n\
+               line\t0\t10\t20\t120\t16\tHello world\n\
+               word\t10\t20\t50\t12\tHello\n\
+               word\t70.4\t22\t60\t14\tworld\n\
+               line\t0\t10\t50\t90\t12\tSecond\n\
+               line\t0\t10\t80\t90\t12\tNo words here\n";
+    let report = parse(out);
+    assert_eq!(report.lines.len(), 3);
+    let first = &report.lines[0].line;
+    assert_eq!(first.text, "Hello world");
+    assert_eq!(
+        first.words,
+        [
+            Word {
+                text: "Hello".to_string(),
+                rect: rect(10, 20, 50, 12)
+            },
+            Word {
+                text: "world".to_string(),
+                rect: rect(70, 22, 60, 14)
+            },
+        ]
+    );
+    // 没有 word 记录的行：词是空的，逐字位置只能按整行估
+    assert!(report.lines[1].line.words.is_empty());
+    assert!(report.lines[2].line.words.is_empty());
+}
+
+#[test]
+fn a_word_record_that_cannot_be_read_or_has_no_line_is_skipped() {
+    // 开头就来了个词：前面没有行，无处可挂
+    let out = "word\t1\t2\t3\t4\tOrphan\n\
+               line\t0\t0\t0\t100\t10\tAB CD\n\
+               word\t0\t0\t40\t10\tAB\n\
+               word\tx\t0\t40\t10\tbad number\n\
+               word\t50\t0\t40\n\
+               word\t50\t0\t40\t10\t \n\
+               word\t50\t0\t40\t10\tCD\n";
+    let report = parse(out);
+    assert_eq!(report.lines.len(), 1);
+    let texts: Vec<&str> = report.lines[0]
+        .line
+        .words
+        .iter()
+        .map(|w| w.text.as_str())
+        .collect();
+    assert_eq!(texts, ["AB", "CD"]);
+    // 一条没读懂的 line 后面跟着的词，不会挂到更早的那一行上
+    let out = "line\t0\t0\t0\t100\t10\tGood\n\
+               line\t0\toops\t0\t100\t10\tBroken\n\
+               word\t0\t0\t10\t10\tstray\n";
+    let report = parse(out);
+    assert_eq!(report.lines.len(), 1);
+    assert!(report.lines[0].line.words.is_empty());
+}
+
+#[test]
+fn a_word_box_is_at_least_one_pixel_wide_and_tall() {
+    let out = "line\t0\t0\t0\t100\t10\tx\nword\t5\t5\t0\t0\tx\n";
+    let report = parse(out);
+    assert_eq!(report.lines[0].line.words[0].rect, rect(5, 5, 1, 1));
+}

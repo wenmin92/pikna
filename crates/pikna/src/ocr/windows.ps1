@@ -14,6 +14,7 @@
 #   langs <tag> <name>                 an installed language (PIKNA_OCR_LIST)
 #   lang <tag> <name>                  a language that was used (one record per pass, in pass order)
 #   line <image> <x> <y> <w> <h> <pass> <text>
+#   word <x> <y> <w> <h> <text>        a word of the line just above, with its own box (one record per word)
 #   error <nolang|other> <message>
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -146,6 +147,13 @@ try {
                         $left.ToString('0.#', $invariant), $top.ToString('0.#', $invariant),
                         ($right - $left).ToString('0.#', $invariant), ($bottom - $top).ToString('0.#', $invariant),
                         $pass, $line.Text)
+                    foreach ($word in $words) {
+                        $r = $word.BoundingRect
+                        Emit 'word' @(
+                            $r.X.ToString('0.#', $invariant), $r.Y.ToString('0.#', $invariant),
+                            $r.Width.ToString('0.#', $invariant), $r.Height.ToString('0.#', $invariant),
+                            $word.Text)
+                    }
                 }
             }
         } finally {

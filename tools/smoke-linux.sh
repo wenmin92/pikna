@@ -636,8 +636,8 @@ EOF
   ocr_before=$(ls -d "$ocr_tmp"/pikna-ocr-* 2>/dev/null | sort || true)
   expect "ocr prints the text tesseract found" \
     bash -c "[ \"\$('$BIN' ocr '$fixtures/ocr-hello.png' --engine tesseract --tesseract '$tmp/fake-tess/tesseract')\" = HELLO ]"
-  expect "ocr --json names the engine and the box" \
-    bash -c "'$BIN' ocr '$fixtures/ocr-hello.png' --engine tesseract --tesseract '$tmp/fake-tess/tesseract' --json | grep -q '\"lines\":\[{\"text\":\"HELLO\",\"x\":48,\"y\":48,\"w\":232,\"h\":56}]'"
+  expect "ocr --json names the engine, the box and the box of each word" \
+    bash -c "'$BIN' ocr '$fixtures/ocr-hello.png' --engine tesseract --tesseract '$tmp/fake-tess/tesseract' --json | grep -q '\"lines\":\[{\"text\":\"HELLO\",\"x\":48,\"y\":48,\"w\":232,\"h\":56,\"words\":\[{\"text\":\"HELLO\",\"x\":48,\"y\":48,\"w\":232,\"h\":56}]}]'"
   expect "ocr --list-languages lists what tesseract has installed" \
     bash -c "'$BIN' ocr --list-languages --engine tesseract --tesseract '$tmp/fake-tess/tesseract' | grep -q eng"
   expect "ocr says so when the tesseract it was told about is not there" \

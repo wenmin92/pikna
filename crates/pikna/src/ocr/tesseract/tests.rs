@@ -116,6 +116,30 @@ fn words_on_one_line_are_joined_and_their_boxes_merged() {
 }
 
 #[test]
+fn every_word_keeps_its_own_box_on_its_line() {
+    let rect = |x, y, w, h| Rect { x, y, w, h };
+    let words: Vec<Vec<(String, Rect)>> = parse_tsv(SAMPLE_TSV)
+        .into_iter()
+        .map(|line| line.words.into_iter().map(|w| (w.text, w.rect)).collect())
+        .collect();
+    let word = |text: &str, r: Rect| (text.to_string(), r);
+    assert_eq!(
+        words,
+        [
+            vec![
+                word("Hello", rect(10, 20, 50, 12)),
+                word("world", rect(70, 22, 60, 14))
+            ],
+            vec![word("Second", rect(10, 50, 90, 12))],
+            vec![
+                word("你", rect(10, 200, 30, 20)),
+                word("好", rect(45, 200, 30, 20))
+            ],
+        ]
+    );
+}
+
+#[test]
 fn rows_that_are_not_words_or_have_no_text_are_ignored() {
     // 只有层级 1 到 4 的行、空词、缺列的行、不是数字的坐标
     let tsv = "level\tpage_num\n\

@@ -275,6 +275,8 @@ pub struct App {
     last_click: Option<(Instant, (f64, f64))>,
     /// 在工具面板上连着按了几下（文字框里双击选词、三击选整行）。
     panel_clicks: Clicks,
+    /// 在画面上连着按了几下（识别文字时，双击选词、三击选整行）。
+    canvas_clicks: Clicks,
     /// 面板的文字框里拖着选字、指针停在框外时，下一次把选区往外延伸的时刻。
     autoscroll_at: Option<Instant>,
     quality: Quality,
@@ -429,6 +431,7 @@ impl App {
             drag: Drag::Idle,
             last_click: None,
             panel_clicks: Clicks::default(),
+            canvas_clicks: Clicks::default(),
             autoscroll_at: None,
             quality: Quality::Good,
             hq_at: None,

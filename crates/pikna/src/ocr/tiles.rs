@@ -5,7 +5,7 @@
 //! 每块又只“管”自己那一半重叠区以内的范围（见 [`Tile::place`]），一行字只算在管着它中心的那块名下，
 //! 重叠区里两块都读到的那一行就不会出现两次。
 
-use super::{Line, Rect};
+use super::{Line, Rect, Word};
 
 /// 一块的边长上限（像素）。
 pub const MAX_SIDE: usize = 6000;
@@ -53,18 +53,28 @@ impl Tile {
         }
     }
 
-    /// 把这块里的一行（坐标相对于块）放回整张图的坐标；中心不在这块管的范围里就不要（别的块会收它）。
+    /// 把这块里的一行（坐标相对于块，连同各词的外框）放回整张图的坐标；
+    /// 中心不在这块管的范围里就不要（别的块会收它）。
     pub fn place(&self, line: Line) -> Option<Line> {
-        let rect = Rect {
-            x: line.rect.x + self.x as i32,
-            y: line.rect.y + self.y as i32,
-            w: line.rect.w,
-            h: line.rect.h,
+        let shift = |rect: Rect| Rect {
+            x: rect.x + self.x as i32,
+            y: rect.y + self.y as i32,
+            w: rect.w,
+            h: rect.h,
         };
+        let rect = shift(line.rect);
         let (cx, cy) = rect.centre();
-        (self.own_x.contains(i64::from(cx)) && self.own_y.contains(i64::from(cy))).then_some(Line {
+        (self.own_x.contains(i64::from(cx)) && self.own_y.contains(i64::from(cy))).then(|| Line {
             text: line.text,
             rect,
+            words: line
+                .words
+                .into_iter()
+                .map(|word| Word {
+                    text: word.text,
+                    rect: shift(word.rect),
+                })
+                .collect(),
         })
     }
 }

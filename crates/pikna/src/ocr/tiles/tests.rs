@@ -1,10 +1,7 @@
 use super::*;
 
 fn line(x: i32, y: i32, w: i32, h: i32) -> Line {
-    Line {
-        text: "字".into(),
-        rect: Rect { x, y, w, h },
-    }
+    Line::plain("字", Rect { x, y, w, h })
 }
 
 /// 点 `(cx, cy)`（整张图的坐标）归哪几块管。
@@ -142,6 +139,47 @@ fn a_line_goes_back_to_whole_picture_coordinates_only_in_the_tile_that_owns_it()
     let beyond = line(5, cut as i32 + 100, 80, 30);
     assert_eq!(first.place(beyond), None);
     assert_eq!(first.place(line(5, 40, 80, 30)), Some(line(5, 40, 80, 30)));
+}
+
+#[test]
+fn the_words_of_a_line_move_with_it() {
+    let tiles = plan(100, 11_000);
+    let second = &tiles[1];
+    let mut late = line(5, 2_000, 80, 30);
+    late.words = vec![
+        Word {
+            text: "字".to_string(),
+            rect: Rect {
+                x: 5,
+                y: 2_001,
+                w: 40,
+                h: 28,
+            },
+        },
+        Word {
+            text: "字".to_string(),
+            rect: Rect {
+                x: 45,
+                y: 2_001,
+                w: 40,
+                h: 28,
+            },
+        },
+    ];
+    let placed = second.place(late).expect("这一行归第二块");
+    let dy = second.y as i32;
+    let ys: Vec<i32> = placed.words.iter().map(|w| w.rect.y).collect();
+    let xs: Vec<i32> = placed.words.iter().map(|w| w.rect.x).collect();
+    assert_eq!(ys, [2_001 + dy, 2_001 + dy]);
+    assert_eq!(xs, [5, 45], "横向没有挪");
+    assert_eq!(placed.words[0].rect.h, 28);
+    // 不归这一块管的行，词也一起丢掉
+    let mut early = line(5, 10, 80, 30);
+    early.words = vec![Word {
+        text: "字".to_string(),
+        rect: early.rect,
+    }];
+    assert_eq!(second.place(early), None);
 }
 
 #[test]

@@ -139,10 +139,11 @@ enum Outcome {
     /// “默认程序”页要改系统里的默认程序。面板继续开着，办完把一句话的结果交回去
     /// （[`Tool::defaults_done`]）。
     Defaults(DefaultsJob),
-    /// 识别文字面板要把这段文字放进剪贴板（`lines` 是几行，用来在信息条里说一声）。面板继续开着。
+    /// 识别文字面板要把这段文字放进剪贴板（`amount` 是复制了多少，如“3 行文字”，用来在信息条里说一声）。
+    /// 面板继续开着。
     CopyText {
         text: String,
-        lines: usize,
+        amount: String,
     },
     /// 识别文字面板要把这段文字存成文本文件：弹出保存对话框选位置。面板继续开着：取消了还能接着选。
     SaveText(String),
@@ -332,8 +333,10 @@ impl Tool {
         }
     }
 
-    /// 在面板之外的画面上按下左键：在画面上交互的工具（裁剪、替换颜色的取色）接手，返回是否接手。
-    fn canvas_press(&mut self, p: (f64, f64), view: &View, em: u32) -> bool {
+    /// 在面板之外的画面上按下左键：在画面上交互的工具（裁剪、替换颜色的取色、识别文字）接手，返回是否接手。
+    /// `clicks` 是这一下连着的第几下（识别文字时双击选词、三击选整行），`alt` 是这时是不是按着 Alt
+    /// （识别文字时拖动变成框选）。
+    fn canvas_press(&mut self, p: (f64, f64), view: &View, em: u32, clicks: u8, alt: bool) -> bool {
         match &mut self.state {
             State::Resize(_)
             | State::Expand(_)
@@ -343,7 +346,7 @@ impl Tool {
             | State::Rename(_)
             | State::Settings(_) => false,
             State::Filter(s) => s.press(p, view, &mut self.form),
-            State::Ocr(s) => s.press(p, view, &mut self.form),
+            State::Ocr(s) => s.press(p, view, &mut self.form, clicks, alt),
             State::Crop(s) => {
                 s.press(p, view, em);
                 true
@@ -898,13 +901,22 @@ impl App {
         }
     }
 
-    /// 左键按在面板之外的画面上：在画面上交互的工具（裁剪）接手，返回真表示已处理。
+    /// 左键按在面板之外的画面上：在画面上交互的工具（裁剪、识别文字）接手，返回真表示已处理。
     pub(super) fn tool_canvas_pressed(&mut self) -> bool {
+        if self.tool.is_none() {
+            return false;
+        }
         let (p, view, em) = (self.cursor, self.view, self.em());
+        // 连着按了几下：识别文字时双击选词、三击选整行
+        let interval = Duration::from_millis(platform::double_click_ms());
+        let clicks = self
+            .canvas_clicks
+            .press(Instant::now(), self.cursor, interval);
+        let alt = self.mods.alt_key();
         let Some(tool) = self.tool.as_mut() else {
             return false;
         };
-        let taken = tool.canvas_press(p, &view, em);
+        let taken = tool.canvas_press(p, &view, em, clicks, alt);
         if taken {
             self.request_redraw();
         }
@@ -984,7 +996,7 @@ impl App {
                 let _ = self.change_settings(&ops);
             }
             Outcome::Defaults(job) => self.defaults_job(job),
-            Outcome::CopyText { text, lines } => self.copy_text(&text, lines),
+            Outcome::CopyText { text, amount } => self.copy_text(&text, &amount),
             Outcome::SaveText(text) => self.ask_text_destination(text),
             Outcome::Pin(region) => self.pin_region(Some(region)),
         }

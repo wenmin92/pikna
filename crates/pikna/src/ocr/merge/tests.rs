@@ -1,10 +1,7 @@
 use super::*;
 
 fn line(text: &str, x: i32, y: i32, w: i32, h: i32) -> Line {
-    Line {
-        text: text.to_string(),
-        rect: Rect { x, y, w, h },
-    }
+    Line::plain(text, Rect { x, y, w, h })
 }
 
 fn pass(tag: &str, lines: Vec<Line>) -> Pass {
@@ -215,19 +212,7 @@ fn absurd_boxes_do_not_overflow() {
     assert!(same_place(&huge, &huge));
     assert!(!same_place(&huge, &r(i32::MAX - 1, i32::MAX - 1, 1, 1)));
     let _ = combine(vec![
-        pass(
-            "en-US",
-            vec![Line {
-                text: "x".into(),
-                rect: huge,
-            }],
-        ),
-        pass(
-            "zh",
-            vec![Line {
-                text: "字".into(),
-                rect: huge,
-            }],
-        ),
+        pass("en-US", vec![Line::plain("x", huge)]),
+        pass("zh", vec![Line::plain("字", huge)]),
     ]);
 }

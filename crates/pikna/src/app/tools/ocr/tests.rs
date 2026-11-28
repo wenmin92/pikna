@@ -72,11 +72,36 @@ fn items(form: &Form) -> Vec<(String, String)> {
     }
 }
 
-fn copied(outcome: Outcome) -> (String, usize) {
+/// 复制要交出的文字，和信息条里说的“复制了多少”。
+fn copied(outcome: Outcome) -> (String, String) {
     match outcome {
-        Outcome::CopyText { text, lines } => (text, lines),
+        Outcome::CopyText { text, amount } => (text, amount),
         _ => panic!("应当要复制文字"),
     }
+}
+
+/// 各行是不是整行选中了。
+fn chosen(st: &State) -> Vec<bool> {
+    (0..st.lines.len()).map(|i| st.pick.is_whole(i)).collect()
+}
+
+/// 各行选中的那一段字 `[起, 止)`。
+fn ranges(st: &State) -> Vec<Option<(usize, usize)>> {
+    (0..st.lines.len()).map(|i| st.pick.range(i)).collect()
+}
+
+/// 按下、拖到、松开：一次完整的拖选（图像坐标）。
+fn drag(st: &mut State, form: &mut Form, from: (f64, f64), to: (f64, f64), frame: bool) {
+    let v = view();
+    assert!(st.press(at(from.0, from.1), &v, form, 1, frame));
+    assert!(st.drag_to(at(to.0, to.1), &v, form));
+    assert!(st.release(form));
+}
+
+/// 在图像坐标 `p` 处按一下（`clicks` 是连着的第几下）再松开。
+fn tap(st: &mut State, form: &mut Form, p: (f64, f64), clicks: u8) {
+    assert!(st.press(at(p.0, p.1), &view(), form, clicks, false));
+    assert!(st.release(form));
 }
 
 fn saved(outcome: Outcome) -> String {
@@ -88,13 +113,6 @@ fn saved(outcome: Outcome) -> String {
 
 fn click(st: &mut State, form: &mut Form, id: &'static str) -> Outcome {
     st.on_event(form, Event::Button(id))
-}
-
-fn line(x: i32, y: i32, w: i32, h: i32) -> Line {
-    Line {
-        text: String::new(),
-        rect: Rect { x, y, w, h },
-    }
 }
 
 // ───────────── 开面板、出结果 ─────────────
@@ -115,7 +133,7 @@ fn opens_waiting_for_a_recognition_with_nothing_to_copy() {
     // 还没有结果：复制、另存为什么也不做，画面上的鼠标也不接手
     assert!(matches!(click(&mut st, &mut form, "copy"), Outcome::Stay));
     assert!(matches!(click(&mut st, &mut form, "save"), Outcome::Stay));
-    assert!(!st.press(at(55.0, 56.0), &view(), &mut form));
+    assert!(!st.press(at(55.0, 56.0), &view(), &mut form, 1, false));
     assert!(!st.dragging());
 }
 
@@ -124,7 +142,7 @@ fn a_finished_recognition_lists_every_line_with_all_of_them_chosen() {
     let fake = fake();
     let (st, form) = ready(&fake);
     assert_eq!(st.lines.len(), 3);
-    assert_eq!(st.chosen, [true; 3]);
+    assert_eq!(chosen(&st), [true; 3]);
     let list = items(&form);
     let names: Vec<&str> = list.iter().map(|(name, _)| name.as_str()).collect();
     assert_eq!(names, ["Hello world", "Second", "你好"]);
@@ -161,7 +179,7 @@ fn finding_no_text_says_so_and_leaves_nothing_to_copy() {
     assert_eq!(form.button_enabled("again"), Some(true), "可以换个引擎再试");
     assert!(matches!(click(&mut st, &mut form, "copy"), Outcome::Stay));
     // 没有可选的东西，画面上的鼠标也就不接手
-    assert!(!st.press(at(55.0, 56.0), &view(), &mut form));
+    assert!(!st.press(at(55.0, 56.0), &view(), &mut form, 1, false));
 }
 
 /// 说明文字按宽度折了行（折在空格处或汉字之间）：把空白全去掉再比。
@@ -208,8 +226,11 @@ fn missing_language_data_says_what_is_missing_and_what_to_do() {
 fn copy_gives_all_the_lines_by_default_and_only_the_chosen_ones_after_a_pick() {
     let fake = fake();
     let (mut st, mut form) = ready(&fake);
-    let (text, lines) = copied(click(&mut st, &mut form, "copy"));
-    assert_eq!((text.as_str(), lines), ("Hello world\nSecond\n你好", 3));
+    let (text, amount) = copied(click(&mut st, &mut form, "copy"));
+    assert_eq!(
+        (text.as_str(), amount.as_str()),
+        ("Hello world\nSecond\n你好", "3 行文字")
+    );
 
     // 在列表里点第二行：只选它
     form.set_selected(LIST, 1);
@@ -217,16 +238,16 @@ fn copy_gives_all_the_lines_by_default_and_only_the_chosen_ones_after_a_pick() {
         st.on_event(&mut form, Event::Changed(LIST)),
         Outcome::Stay
     ));
-    assert_eq!(st.chosen, [false, true, false]);
+    assert_eq!(chosen(&st), [false, true, false]);
     let hints: Vec<String> = items(&form).into_iter().map(|(_, hint)| hint).collect();
     assert_eq!(hints, ["", "已选", ""]);
     assert!(text_of(&form, PICKED).contains("已选 1 行（共 3 行）"));
-    let (text, lines) = copied(click(&mut st, &mut form, "copy"));
-    assert_eq!((text.as_str(), lines), ("Second", 1));
+    let (text, amount) = copied(click(&mut st, &mut form, "copy"));
+    assert_eq!((text.as_str(), amount.as_str()), ("Second", "1 行文字"));
 
     // Ctrl+A：回到全选
     click(&mut st, &mut form, "all");
-    assert_eq!(st.chosen, [true; 3]);
+    assert_eq!(chosen(&st), [true; 3]);
     assert!(text_of(&form, PICKED).contains("已选全部 3 行"));
 }
 
@@ -272,17 +293,17 @@ fn clicking_a_line_picks_it_and_clicking_blank_space_picks_everything_again() {
     let fake = fake();
     let (mut st, mut form) = ready(&fake);
     // 第二行（Second）的中心在图像坐标 (55, 56)
-    assert!(st.press(at(55.0, 56.0), &view(), &mut form));
-    assert_eq!(st.chosen, [false, true, false]);
+    assert!(st.press(at(55.0, 56.0), &view(), &mut form, 1, false));
+    assert_eq!(chosen(&st), [false, true, false]);
     assert_eq!(form.selected(LIST), 1, "列表里的高亮跟着走");
     assert!(st.release(&mut form));
-    assert_eq!(st.chosen, [false, true, false], "点在行上，松开不改");
+    assert_eq!(chosen(&st), [false, true, false], "点在行上，松开不改");
 
     // 点在空白处：松开时回到全选
-    assert!(st.press(at(300.0, 300.0), &view(), &mut form));
-    assert_eq!(st.chosen, [false, true, false], "按下时先不动");
+    assert!(st.press(at(300.0, 300.0), &view(), &mut form, 1, false));
+    assert_eq!(chosen(&st), [false, true, false], "按下时先不动");
     assert!(st.release(&mut form));
-    assert_eq!(st.chosen, [true; 3]);
+    assert_eq!(chosen(&st), [true; 3]);
     // 没有按着的时候松开：没有事
     assert!(!st.release(&mut form));
 }
@@ -291,53 +312,192 @@ fn clicking_a_line_picks_it_and_clicking_blank_space_picks_everything_again() {
 fn a_wiggle_under_the_slop_is_still_a_click() {
     let fake = fake();
     let (mut st, mut form) = ready(&fake);
-    st.press(at(55.0, 56.0), &view(), &mut form);
+    st.press(at(55.0, 56.0), &view(), &mut form, 1, false);
     st.release(&mut form);
-    assert_eq!(st.chosen, [false, true, false]);
+    assert_eq!(chosen(&st), [false, true, false]);
 
     let start = at(300.0, 300.0);
-    assert!(st.press(start, &view(), &mut form));
+    assert!(st.press(start, &view(), &mut form, 1, false));
     assert!(st.drag_to((start.0 + 2.0, start.1 + 1.0), &view(), &mut form));
-    assert!(st.band.is_none(), "没走出几个像素不算拖框");
+    assert!(st.band.is_none(), "没走出几个像素不算拖");
     assert!(st.release(&mut form));
-    assert_eq!(st.chosen, [true; 3]);
+    assert_eq!(chosen(&st), [true; 3]);
 }
 
 #[test]
-fn dragging_a_frame_picks_the_lines_whose_centre_it_covers() {
+fn dragging_along_a_line_picks_the_characters_between_the_press_and_the_pointer() {
     let fake = fake();
     let (mut st, mut form) = ready(&fake);
-    // 从图像 (0,0) 拖到 (140,60)：盖住第一、二行的中心 (70,28)、(55,56)，够不着第三行 (42,210)
-    assert!(st.press(at(0.0, 0.0), &view(), &mut form));
-    assert!(st.drag_to(at(140.0, 60.0), &view(), &mut form));
+    let v = view();
+    // 第三行“你好”：你在 x 10–40，好在 x 45–75。在你的左半边按下，拖到两个字之间：只选了“你”
+    assert!(st.press(at(12.0, 210.0), &v, &mut form, 1, false));
+    assert!(st.drag_to(at(42.0, 210.0), &v, &mut form));
+    assert!(st.dragging());
+    assert!(st.band.is_none(), "逐字选不画框");
+    assert_eq!(ranges(&st), [None, None, Some((0, 1))]);
+    assert_eq!(form.selected(LIST), 2, "高亮落在选了字的那一行上");
+    assert!(flat(&text_of(&form, PICKED)).contains("已选1个字（1行，共3行）"));
+    let hints: Vec<String> = items(&form).into_iter().map(|(_, hint)| hint).collect();
+    assert_eq!(hints, ["", "", "部分"]);
+
+    // 再拖过好的右半边：两个字都选了，也就是整行
+    assert!(st.drag_to(at(100.0, 210.0), &v, &mut form));
+    assert_eq!(ranges(&st), [None, None, Some((0, 2))]);
+    assert!(text_of(&form, PICKED).contains("已选 1 行（共 3 行）"));
+    let hints: Vec<String> = items(&form).into_iter().map(|(_, hint)| hint).collect();
+    assert_eq!(hints, ["", "", "已选"]);
+
+    // 拖回按下的地方：什么也没选，复制与另存为停用
+    assert!(st.drag_to(at(12.0, 210.0), &v, &mut form));
+    assert_eq!(ranges(&st), [None; 3]);
+    assert!(text_of(&form, PICKED).contains("没有选中任何文字"));
+    assert_eq!(form.button_enabled("copy"), Some(false));
+    assert!(matches!(click(&mut st, &mut form, "copy"), Outcome::Stay));
+
+    // 拖到“你”的右边松手：留下了“你”
+    assert!(st.drag_to(at(42.0, 210.0), &v, &mut form));
+    assert!(st.release(&mut form));
+    assert!(!st.dragging());
+    assert_eq!(
+        ranges(&st),
+        [None, None, Some((0, 1))],
+        "拖出来的选择松手后留着"
+    );
+    assert_eq!(form.button_enabled("copy"), Some(true));
+    let (text, amount) = copied(click(&mut st, &mut form, "copy"));
+    assert_eq!((text.as_str(), amount.as_str()), ("你", "1 个字"));
+    assert_eq!(saved(click(&mut st, &mut form, "save")), "你");
+}
+
+#[test]
+fn dragging_in_a_latin_line_cuts_in_the_middle_of_a_word() {
+    let fake = fake();
+    let (mut st, mut form) = ready(&fake);
+    // “Hello world”：world 在 x 70–130，w、o、r、l、d 按字宽分。拖到 o 与 r 之间（x=100）：选了“Hello wo”
+    drag(&mut st, &mut form, (12.0, 28.0), (100.0, 28.0), false);
+    assert_eq!(ranges(&st), [Some((0, 8)), None, None]);
+    let (text, amount) = copied(click(&mut st, &mut form, "copy"));
+    assert_eq!((text.as_str(), amount.as_str()), ("Hello wo", "7 个字"));
+}
+
+#[test]
+fn dragging_into_the_next_line_picks_the_rest_of_the_first_and_the_start_of_the_second() {
+    let fake = fake();
+    let (mut st, mut form) = ready(&fake);
+    // 从 Hello 的 H 与 e 之间，拖到 Second 的 S 与 e 之间
+    drag(&mut st, &mut form, (26.0, 28.0), (30.0, 56.0), false);
+    assert_eq!(ranges(&st), [Some((1, 11)), Some((0, 1)), None]);
+    let (text, _) = copied(click(&mut st, &mut form, "copy"));
+    assert_eq!(text, "ello world\nS");
+    assert!(flat(&text_of(&form, PICKED)).contains("已选10个字（2行，共3行）"));
+
+    // 反着拖，选的一样
+    drag(&mut st, &mut form, (30.0, 56.0), (26.0, 28.0), false);
+    assert_eq!(ranges(&st), [Some((1, 11)), Some((0, 1)), None]);
+
+    // 从图下面的空白处拖到第一行开头：从最后一个字到第一个字，全选
+    drag(&mut st, &mut form, (300.0, 300.0), (12.0, 28.0), false);
+    assert!(st.pick.is_all());
+    assert!(text_of(&form, PICKED).contains("已选全部 3 行"));
+}
+
+#[test]
+fn dragging_from_blank_space_beside_a_line_starts_at_its_nearest_end() {
+    let fake = fake();
+    let (mut st, mut form) = ready(&fake);
+    // 从“Second”左边的空白处（x=0）按下，拖到它中间：选的是行首到那里
+    drag(&mut st, &mut form, (0.0, 56.0), (40.0, 56.0), false);
+    assert_eq!(ranges(&st), [None, Some((0, 2)), None]);
+    // 拖了一下、没选到字就松手也是拖过，不会回到全选
+    drag(&mut st, &mut form, (300.0, 300.0), (300.0, 310.0), false);
+    assert_eq!(ranges(&st), [None; 3]);
+}
+
+#[test]
+fn double_click_picks_a_word_and_triple_click_the_line() {
+    let fake = fake();
+    let (mut st, mut form) = ready(&fake);
+    // 双击 Hello 的 e（x=30）：选这个词，不连着空格
+    tap(&mut st, &mut form, (30.0, 28.0), 1);
+    tap(&mut st, &mut form, (30.0, 28.0), 2);
+    assert_eq!(ranges(&st), [Some((0, 5)), None, None]);
+    let (text, amount) = copied(click(&mut st, &mut form, "copy"));
+    assert_eq!((text.as_str(), amount.as_str()), ("Hello", "5 个字"));
+    // 双击 world 里（x=100）：选后一个词
+    tap(&mut st, &mut form, (100.0, 28.0), 2);
+    assert_eq!(ranges(&st), [Some((6, 11)), None, None]);
+    // 三击：整行
+    tap(&mut st, &mut form, (100.0, 28.0), 3);
+    assert_eq!(ranges(&st), [Some((0, 11)), None, None]);
+    let (text, amount) = copied(click(&mut st, &mut form, "copy"));
+    assert_eq!(
+        (text.as_str(), amount.as_str()),
+        ("Hello world", "1 行文字")
+    );
+
+    // 双击中文：汉字连成的一段，也就是“你好”
+    tap(&mut st, &mut form, (60.0, 210.0), 2);
+    assert_eq!(ranges(&st), [None, None, Some((0, 2))]);
+
+    // 双击之后按着拖：选区不再变
+    let v = view();
+    assert!(st.press(at(30.0, 28.0), &v, &mut form, 2, false));
+    assert!(st.drag_to(at(100.0, 56.0), &v, &mut form));
+    assert_eq!(ranges(&st), [Some((0, 5)), None, None]);
+    assert!(st.release(&mut form));
+
+    // 双击空白处和单击一样：回到全选
+    tap(&mut st, &mut form, (300.0, 300.0), 2);
+    assert!(st.pick.is_all());
+}
+
+#[test]
+fn an_alt_frame_over_whole_lines_picks_them_and_an_empty_frame_picks_nothing() {
+    let fake = fake();
+    let (mut st, mut form) = ready(&fake);
+    let v = view();
+    // 按着 Alt 从图像 (0,0) 拖到 (140,60)：盖住第一、二行所有字的中心，够不着第三行
+    assert!(st.press(at(0.0, 0.0), &v, &mut form, 1, true));
+    assert!(st.drag_to(at(140.0, 60.0), &v, &mut form));
     assert!(st.dragging());
     assert!(st.band.is_some());
-    assert_eq!(st.chosen, [true, true, false]);
+    assert_eq!(chosen(&st), [true, true, false]);
     assert_eq!(form.selected(LIST), 0, "高亮落在第一个选中的行上");
     assert!(text_of(&form, PICKED).contains("已选 2 行（共 3 行）"));
     assert!(st.release(&mut form));
     assert!(!st.dragging());
     assert!(st.band.is_none());
-    assert_eq!(st.chosen, [true, true, false], "拖出来的选择松手后留着");
-    let (text, lines) = copied(click(&mut st, &mut form, "copy"));
-    assert_eq!((text.as_str(), lines), ("Hello world\nSecond", 2));
+    assert_eq!(chosen(&st), [true, true, false], "拖出来的选择松手后留着");
+    let (text, amount) = copied(click(&mut st, &mut form, "copy"));
+    assert_eq!(
+        (text.as_str(), amount.as_str()),
+        ("Hello world\nSecond", "2 行文字")
+    );
 
-    // 反方向拖也一样；框里一行也没有就什么也没选，复制与另存为停用
-    assert!(st.press(at(500.0, 150.0), &view(), &mut form));
-    assert!(st.drag_to(at(400.0, 100.0), &view(), &mut form));
-    assert!(st.release(&mut form));
-    assert_eq!(st.chosen, [false; 3]);
-    assert!(text_of(&form, PICKED).contains("没有选中任何一行"));
+    // 反方向拖也一样；框里一个字也没有就什么也没选，复制与另存为停用
+    drag(&mut st, &mut form, (500.0, 150.0), (400.0, 100.0), true);
+    assert_eq!(ranges(&st), [None; 3]);
+    assert!(text_of(&form, PICKED).contains("没有选中任何文字"));
     assert_eq!(form.button_enabled("copy"), Some(false));
     assert_eq!(form.button_enabled("save"), Some(false));
     assert!(matches!(click(&mut st, &mut form, "copy"), Outcome::Stay));
     assert!(matches!(click(&mut st, &mut form, "save"), Outcome::Stay));
 
     // 点一下空白处回到全选，按钮也回来
-    st.press(at(300.0, 300.0), &view(), &mut form);
-    st.release(&mut form);
-    assert_eq!(st.chosen, [true; 3]);
+    tap(&mut st, &mut form, (300.0, 300.0), 1);
+    assert_eq!(chosen(&st), [true; 3]);
     assert_eq!(form.button_enabled("copy"), Some(true));
+}
+
+#[test]
+fn an_alt_frame_can_pick_part_of_a_line() {
+    let fake = fake();
+    let (mut st, mut form) = ready(&fake);
+    // 按着 Alt 从 (0,195) 拖到 (42,225)：框住了第三行“你”的中心 (25,210)，“好”的中心 (60,210) 在框外
+    drag(&mut st, &mut form, (0.0, 195.0), (42.0, 225.0), true);
+    assert_eq!(ranges(&st), [None, None, Some((0, 1))]);
+    let (text, amount) = copied(click(&mut st, &mut form, "copy"));
+    assert_eq!((text.as_str(), amount.as_str()), ("你", "1 个字"));
 }
 
 #[test]
@@ -345,7 +505,7 @@ fn dragging_without_pressing_does_nothing() {
     let fake = fake();
     let (mut st, mut form) = ready(&fake);
     assert!(!st.drag_to(at(100.0, 100.0), &view(), &mut form));
-    assert_eq!(st.chosen, [true; 3]);
+    assert_eq!(chosen(&st), [true; 3]);
 }
 
 #[test]
@@ -356,34 +516,16 @@ fn the_cursor_is_text_over_a_line_and_a_cross_elsewhere() {
     finish(&mut st, &mut form);
     assert_eq!(st.cursor(at(55.0, 56.0), &view()), CursorIcon::Text);
     assert_eq!(st.cursor(at(300.0, 300.0), &view()), CursorIcon::Crosshair);
-    // 拖框的时候一直是十字，哪怕指针正压着一行
-    st.press(at(0.0, 0.0), &view(), &mut form);
+    // 逐字拖选的时候一直是文字的光标，哪怕指针已经拖到了空白处
+    st.press(at(12.0, 28.0), &view(), &mut form, 1, false);
+    st.drag_to(at(100.0, 28.0), &view(), &mut form);
+    assert_eq!(st.cursor(at(300.0, 300.0), &view()), CursorIcon::Text);
+    st.release(&mut form);
+    // 框选的时候一直是十字，哪怕指针正压着一行
+    st.press(at(0.0, 0.0), &view(), &mut form, 1, true);
     st.drag_to(at(140.0, 60.0), &view(), &mut form);
     assert_eq!(st.cursor(at(55.0, 56.0), &view()), CursorIcon::Crosshair);
 }
-
-#[test]
-fn overlapping_boxes_pick_the_smallest_and_the_slack_widens_every_edge() {
-    let lines = [line(0, 0, 100, 100), line(10, 10, 20, 20)];
-    assert_eq!(line_at(&lines, (15.0, 15.0), 0.0), Some(1), "叠着的取小的");
-    assert_eq!(line_at(&lines, (60.0, 60.0), 0.0), Some(0));
-    assert_eq!(line_at(&lines, (101.0, 50.0), 0.0), None);
-    assert_eq!(line_at(&lines, (101.0, 50.0), 1.5), Some(0));
-    assert_eq!(line_at(&lines, (50.0, -1.0), 1.5), Some(0));
-    assert_eq!(line_at(&[], (0.0, 0.0), 5.0), None);
-}
-
-#[test]
-fn a_frame_catches_the_lines_whose_centre_is_inside_it_whichever_way_it_was_dragged() {
-    let lines = [line(0, 0, 10, 10), line(100, 0, 10, 10)];
-    assert_eq!(lines_in(&lines, (0.0, 0.0), (50.0, 50.0)), [true, false]);
-    assert_eq!(lines_in(&lines, (50.0, 50.0), (0.0, 0.0)), [true, false]);
-    assert_eq!(lines_in(&lines, (0.0, 50.0), (200.0, 0.0)), [true, true]);
-    // 框缩成中心点也算盖住
-    assert_eq!(lines_in(&lines, (5.0, 5.0), (5.0, 5.0)), [true, false]);
-    assert_eq!(lines_in(&[], (0.0, 0.0), (1.0, 1.0)), Vec::<bool>::new());
-}
-
 // ───────────── 重新识别 ─────────────
 
 #[test]
@@ -392,7 +534,7 @@ fn recognizing_again_reads_the_boxes_and_drops_the_old_result() {
     let (mut st, mut form) = ready(&fake);
     form.set_text(LANGS, "zh-Hans, en");
     click(&mut st, &mut form, "again");
-    assert!(st.lines.is_empty() && st.chosen.is_empty());
+    assert!(st.lines.is_empty() && st.pick.pieces().is_empty());
     assert!(items(&form).is_empty());
     assert!(text_of(&form, STATUS).starts_with("正在识别文字"));
     assert_eq!(
@@ -510,6 +652,31 @@ fn text_of_tool(tool: &Tool, i: usize) -> String {
 }
 
 #[test]
+fn the_tool_passes_the_click_count_and_alt_on_to_the_selection() {
+    let fake = fake();
+    let mut tool = open(&pic(), 0, prefs(&fake));
+    let job = tool.next_ocr().expect("开面板就排上了一次识别");
+    assert!(tool.on_ocr(job.ticket, job.run()));
+    let v = view();
+    // 双击 Hello：选了这个词
+    assert!(tool.canvas_press(at(30.0, 28.0), &v, 14, 2, false));
+    assert!(tool.canvas_release());
+    let (text, amount) = copied(tool.on_event(Event::Button("copy")));
+    assert_eq!((text.as_str(), amount.as_str()), ("Hello", "5 个字"));
+    // 按着 Alt 拖：框选，只框住“你”
+    assert!(tool.canvas_press(at(0.0, 195.0), &v, 14, 1, true));
+    assert!(tool.canvas_drag(at(42.0, 225.0), &v));
+    assert!(tool.canvas_release());
+    let (text, _) = copied(tool.on_event(Event::Button("copy")));
+    assert_eq!(text, "你");
+    // 单击、没按 Alt：点中一行就是选整行
+    assert!(tool.canvas_press(at(55.0, 56.0), &v, 14, 1, false));
+    assert!(tool.canvas_release());
+    let (text, amount) = copied(tool.on_event(Event::Button("copy")));
+    assert_eq!((text.as_str(), amount.as_str()), ("Second", "1 行文字"));
+}
+
+#[test]
 fn ctrl_c_and_ctrl_a_are_the_panels_own_shortcuts_unless_a_text_box_has_the_keyboard() {
     let fake = fake();
     let mut tool = open(&pic(), 0, prefs(&fake));
@@ -581,7 +748,7 @@ fn every_line_gets_a_box_on_the_picture_and_the_chosen_ones_are_deeper() {
     );
 
     // 只选第二行：它比没选的深
-    st.press(at(55.0, 56.0), &v, &mut form);
+    st.press(at(55.0, 56.0), &v, &mut form, 1, false);
     st.release(&mut form);
     let one = paint(&st, &v);
     assert!(away(one[132 * CW + 100]) > away(one[76 * CW + 100]) * 3);
@@ -589,11 +756,29 @@ fn every_line_gets_a_box_on_the_picture_and_the_chosen_ones_are_deeper() {
 }
 
 #[test]
-fn the_frame_being_dragged_is_drawn_and_painting_never_panics_off_screen() {
+fn a_half_picked_line_lights_up_only_the_picked_characters() {
     let fake = fake();
     let (mut st, mut form) = ready(&fake);
     let v = view();
-    st.press(at(0.0, 0.0), &v, &mut form);
+    // 只选第三行的“你”：窗口里“你”在 x 30–90，“好”在 x 100–160，y 420–460
+    drag(&mut st, &mut form, (12.0, 210.0), (42.0, 210.0), false);
+    assert_eq!(ranges(&st), [None, None, Some((0, 1))]);
+    let buf = paint(&st, &v);
+    let (picked, other) = (buf[440 * CW + 60], buf[440 * CW + 130]);
+    assert!(away(picked) > away(other) * 3, "选中的字比同一行里没选的深");
+    assert_ne!(other, BASE, "没选的字所在的行也还看得见");
+    // 整行选中时，高亮盖满整行
+    tap(&mut st, &mut form, (60.0, 210.0), 3);
+    let buf = paint(&st, &v);
+    assert_eq!(buf[440 * CW + 60], buf[440 * CW + 130]);
+}
+
+#[test]
+fn the_alt_frame_being_dragged_is_drawn_and_painting_never_panics_off_screen() {
+    let fake = fake();
+    let (mut st, mut form) = ready(&fake);
+    let v = view();
+    st.press(at(0.0, 0.0), &v, &mut form, 1, true);
     st.drag_to(at(140.0, 60.0), &v, &mut form);
     let buf = paint(&st, &v);
     // 框的边线是白的：在 (10,20)–(290,140) 的上边

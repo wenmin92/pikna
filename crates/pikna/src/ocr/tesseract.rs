@@ -10,7 +10,7 @@ use std::process::Command;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use super::{exec, langs, Error, Line, Output, Rect};
+use super::{exec, langs, Error, Line, Output, Rect, Word};
 
 /// 列出语言只是问一句话，不该花多久。
 const LIST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -274,17 +274,22 @@ fn read_one(
 }
 
 /// tesseract 的 TSV 输出：第一行是列名，之后一行一个块、段、行或词（第一列是层级，词是 5）。
-/// 同一行（同一页、块、段、行号）的词拼成一行，外框是各词外框的并集。
+/// 同一行（同一页、块、段、行号）的词拼成一行，外框是各词外框的并集；每个词的外框也留着（逐字划选用）。
 fn parse_tsv(text: &str) -> Vec<Line> {
     struct Building {
         key: [i64; 4],
-        words: Vec<String>,
+        words: Vec<Word>,
         // 左、上、右、下
         bounds: [i32; 4],
     }
     impl Building {
         fn finish(self) -> Option<Line> {
-            let text = self.words.join(" ");
+            let text = self
+                .words
+                .iter()
+                .map(|word| word.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
             (!text.trim().is_empty()).then(|| Line {
                 text,
                 rect: Rect {
@@ -293,6 +298,7 @@ fn parse_tsv(text: &str) -> Vec<Line> {
                     w: (self.bounds[2] - self.bounds[0]).max(1),
                     h: (self.bounds[3] - self.bounds[1]).max(1),
                 },
+                words: self.words,
             })
         }
     }
@@ -327,6 +333,15 @@ fn parse_tsv(text: &str) -> Vec<Line> {
             clamp(i64::from(top) + height.max(0)),
         );
         let key = [page, block, par, line];
+        let word = Word {
+            text: word,
+            rect: Rect {
+                x: left,
+                y: top,
+                w: (right - left).max(1),
+                h: (bottom - top).max(1),
+            },
+        };
         match current.as_mut() {
             Some(open) if open.key == key => {
                 open.words.push(word);

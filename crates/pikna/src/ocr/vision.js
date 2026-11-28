@@ -13,6 +13,8 @@
 //   langs <tag> <name>                   (list mode) a language Vision can recognise
 //   lang <tag> <name>                    the languages that were used
 //   line <image> <x> <y> <w> <h> <text>  a line of text and its box in pixels, origin top left
+//   word <x> <y> <w> <h> <text>          a word of the line just above and its own box (best effort,
+//                                        left out when Vision cannot give the box of a range)
 //   error nolang <installed tags>        none of the wanted languages is available
 //   error other <reason>
 //
@@ -116,6 +118,8 @@
           continue;
         }
         var box = observation.boundingBox;
+        var candidate = top.objectAtIndex(0);
+        var text = ObjC.unwrap(candidate.string);
         // Vision's boxes are fractions of the image with the origin at the bottom left
         emit(
           'line',
@@ -124,8 +128,31 @@
           ((1 - box.origin.y - box.size.height) * size.h).toFixed(1),
           (box.size.width * size.w).toFixed(1),
           (box.size.height * size.h).toFixed(1),
-          ObjC.unwrap(top.objectAtIndex(0).string)
+          text
         );
+        // The box of every run of non-blank characters, so that single characters can be picked on the
+        // picture. Best effort: if Vision refuses, the line simply has no word records. The offsets of a
+        // JavaScript string are UTF-16 units, the same units NSString ranges use.
+        var words = [];
+        try {
+          var run = /\S+/g;
+          var hit;
+          while ((hit = run.exec(text)) !== null) {
+            var range = { location: hit.index, length: hit[0].length };
+            var part = candidate.boundingBoxForRangeError(range, Ref());
+            var wb = part.boundingBox;
+            words.push([
+              (wb.origin.x * size.w).toFixed(1),
+              ((1 - wb.origin.y - wb.size.height) * size.h).toFixed(1),
+              (wb.size.width * size.w).toFixed(1),
+              (wb.size.height * size.h).toFixed(1),
+              hit[0]
+            ]);
+          }
+        } catch (e) {
+          words = [];
+        }
+        words.forEach(function (w) { emit('word', w[0], w[1], w[2], w[3], w[4]); });
       }
     }
     return result();

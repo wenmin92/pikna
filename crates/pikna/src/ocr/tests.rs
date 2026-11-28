@@ -8,10 +8,7 @@ fn rect(x: i32, y: i32, w: i32, h: i32) -> Rect {
 }
 
 fn line(text: &str, r: Rect) -> Line {
-    Line {
-        text: text.to_string(),
-        rect: r,
-    }
+    Line::plain(text, r)
 }
 
 fn output(tiles: Vec<Vec<Line>>) -> Output {
@@ -105,6 +102,74 @@ fn spaces_between_chinese_characters_are_tidied_and_blank_lines_dropped() {
     ]];
     let texts: Vec<String> = assemble(&plan, found).into_iter().map(|l| l.text).collect();
     assert_eq!(texts, ["你好世界", "Hello world"]);
+}
+
+fn word(text: &str, x: i32) -> Word {
+    Word {
+        text: text.to_string(),
+        rect: rect(x, 0, 10, 10),
+    }
+}
+
+#[test]
+fn tidying_keeps_the_words_in_step_with_the_text() {
+    // 引擎一个字一个词，输出时字与字之间带空格：整理后文字去掉空格，词原样留着
+    let spaced = Line {
+        text: "你 好 world".to_string(),
+        rect: rect(0, 0, 100, 10),
+        words: vec![word("你", 0), word("好", 10), word("world", 30)],
+    };
+    let tidy = spaced.tidied().expect("有字");
+    assert_eq!(tidy.text, "你好 world");
+    assert_eq!(tidy.words.len(), 3);
+    // 词里的空白不留，空词不要
+    let loose = Line {
+        text: "ab cd".to_string(),
+        rect: rect(0, 0, 50, 10),
+        words: vec![word(" ab ", 0), word("  ", 20), word("cd", 30)],
+    };
+    let tidy = loose.tidied().unwrap();
+    let texts: Vec<&str> = tidy.words.iter().map(|w| w.text.as_str()).collect();
+    assert_eq!(texts, ["ab", "cd"]);
+    assert_eq!(tidy.text, "ab cd");
+}
+
+#[test]
+fn words_that_do_not_spell_the_line_are_dropped_and_the_engines_text_wins() {
+    let odd = Line {
+        text: "Hello world".to_string(),
+        rect: rect(0, 0, 100, 10),
+        words: vec![word("Hello", 0), word("there", 50)],
+    };
+    let tidy = odd.tidied().unwrap();
+    assert_eq!(tidy.text, "Hello world");
+    assert!(tidy.words.is_empty());
+}
+
+#[test]
+fn a_line_with_nothing_left_after_tidying_is_dropped() {
+    assert_eq!(Line::plain("   ", rect(0, 0, 10, 10)).tidied(), None);
+    let blank_words = Line {
+        text: " ".to_string(),
+        rect: rect(0, 0, 10, 10),
+        words: vec![word(" ", 0)],
+    };
+    assert_eq!(blank_words.tidied(), None);
+}
+
+#[test]
+fn assembling_moves_the_words_into_whole_picture_coordinates_too() {
+    let plan = tiles::plan(100, 100);
+    let found = vec![vec![Line {
+        text: "你 好".to_string(),
+        rect: rect(10, 20, 80, 20),
+        words: vec![word("你", 10), word("好", 50)],
+    }]];
+    let lines = assemble(&plan, found);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].text, "你好");
+    assert_eq!(lines[0].words.len(), 2);
+    assert_eq!(lines[0].words[1].rect, rect(50, 0, 10, 10));
 }
 
 // ---- 引擎的挑选与退路 ----
@@ -381,6 +446,15 @@ fn a_whole_recognition_goes_through_tesseract_and_cleans_up() {
     // 中文的字间空格已经去掉
     assert_eq!(texts, ["Hello world", "Second", "你好"]);
     assert_eq!(done.lines[0].rect, rect(10, 20, 120, 16));
+    // 每个词的外框也跟着回来了，文字与词一字不差地对上（逐字划选靠它）
+    let words: Vec<&str> = done.lines[0]
+        .words
+        .iter()
+        .map(|w| w.text.as_str())
+        .collect();
+    assert_eq!(words, ["Hello", "world"]);
+    assert_eq!(done.lines[2].words.len(), 2);
+    assert_eq!(done.lines[2].words[1].rect, rect(45, 200, 30, 20));
     // 假的 tesseract 收到的是一个确实存在过的 PNG 路径，识别完已经删了
     let calls = fake.calls();
     assert_eq!(calls.len(), 1);

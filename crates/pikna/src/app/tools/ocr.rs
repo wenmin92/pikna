@@ -1,11 +1,12 @@
 //! 识别文字工具：把眼前这张图交给识别引擎（见 [`crate::ocr`]），在图上框出每一行字，
-//! 再选出要的几行，复制或存成文本文件。
+//! 再选出要的字，复制或存成文本文件。
 //!
 //! 识别在后台做（大图要好几秒）：面板先显示“正在识别”，结果回来再换成列表。
 //! 引擎与语言一开始取自设置（`ocr.*`）；面板上改的只管这一次，改不了设置本身。
 //!
-//! 选择的规矩：默认选中全部；点一行（图上或列表里）只选那一行；在图上拖出一个框，选中中心落在框里的行；
-//! 点一下图上的空白处回到全选。复制与另存为用的就是选中的行。
+//! 选择的规矩（选区本身的算法在 [`crate::ocr::select`]）：默认选中全部；在图上按下拖动，逐字地选，
+//! 按阅读的顺序从按下的地方选到指针那里；点一行（图上或列表里）选那一整行；双击选一个词，三击选整行；
+//! 按着 Alt 拖动是框选，选中心落在框里的字；点一下图上的空白处回到全选。复制与另存为用的就是选中的字。
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -14,7 +15,9 @@ use winit::window::CursorIcon;
 
 use super::{Outcome, Tool};
 use crate::guard;
-use crate::ocr::{self, langs, layout, Engine, Line, Prefs, Recognized, Rect};
+use crate::ocr::glyphs::Glyph;
+use crate::ocr::select::{Caret, Picker};
+use crate::ocr::{self, langs, layout, Engine, Line, Prefs, Recognized};
 use crate::picture::Picture;
 use crate::ui::canvas::Canvas;
 use crate::ui::form::layout::wrapped;
@@ -43,7 +46,7 @@ const CLICK_SLOP: f64 = 3.0;
 const HIT_SLACK: f64 = 3.0;
 
 /// 面板底下一直放着的提示。
-const NOTE_TEXT: &str = "语言写成 zh-Hans, en 这样，先写的优先\n默认的语言与引擎在“设置”里改";
+const NOTE_TEXT: &str = "在图上拖动选字，双击选词，三击选整行\nAlt+拖动是框选（选框里的字）\n语言写成 zh-Hans, en 这样，先写的优先\n默认的语言与引擎在“设置”里改";
 
 /// 识别的编号：全程序唯一，上一个面板留下的迟到结果不会被下一个面板当成自己的。
 static NEXT_TICKET: AtomicU64 = AtomicU64::new(1);
@@ -86,16 +89,28 @@ enum Run {
     Failed(String),
 }
 
+/// 在图上按下左键之后，拖动要做什么。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mode {
+    /// 逐字选：从按下处的插入点，按阅读的顺序选到指针那里。
+    Text(Caret),
+    /// 框选（按着 Alt）：选中心落在框里的字。
+    Frame,
+    /// 双击、三击已经选好了词与整行：这一次的拖动不再改选区。
+    Fixed,
+}
+
 /// 在图上按下左键之后的拖动。
 #[derive(Clone, Copy, Debug)]
 struct Drag {
     /// 按下的位置：图像坐标，和窗口坐标。
     anchor: (f64, f64),
     from: (f64, f64),
-    /// 指针已经走出了几个像素：这是在拖框，不是点一下。
+    /// 指针已经走出了几个像素：这是在拖，不是点一下。
     live: bool,
     /// 按下时点中了一行：不拖就松开，选的就是它；没点中（空白处），不拖就松开是回到全选。
     on_line: bool,
+    mode: Mode,
 }
 
 pub(super) struct State {
@@ -107,10 +122,10 @@ pub(super) struct State {
     engines: Vec<Engine>,
     run: Run,
     lines: Vec<Line>,
-    /// 与 `lines` 一一对应：这一行选中了没有。
-    chosen: Vec<bool>,
+    /// 选中了哪些字（与 `lines` 一一对应的各行）。
+    pick: Picker,
     drag: Option<Drag>,
-    /// 正拖着的框（两个对角，图像坐标）。
+    /// 正拖着的框选的框（两个对角，图像坐标）。
     band: Option<((f64, f64), (f64, f64))>,
     /// 叫停这一次识别：面板关了、或换了一次新的就置位。
     stop: Arc<AtomicBool>,
@@ -165,7 +180,7 @@ fn build(pic: &Arc<Picture>, frame: usize, prefs: Prefs) -> (State, Form) {
         engines,
         run: Run::Queued,
         lines: Vec::new(),
-        chosen: Vec::new(),
+        pick: Picker::new(&[]),
         drag: None,
         band: None,
         stop: Arc::new(AtomicBool::new(false)),
@@ -174,43 +189,14 @@ fn build(pic: &Arc<Picture>, frame: usize, prefs: Prefs) -> (State, Form) {
     (state, form)
 }
 
-/// 行的框在窗口里的矩形 `(x0, y0, x1, y1)`。
-fn screen_rect(rect: Rect, v: &View) -> (f64, f64, f64, f64) {
+/// 图里的一个框在窗口里的矩形 `(x0, y0, x1, y1)`。
+fn screen_box(g: &Glyph, v: &View) -> (f64, f64, f64, f64) {
     (
-        v.ox + f64::from(rect.x) * v.zoom,
-        v.oy + f64::from(rect.y) * v.zoom,
-        v.ox + f64::from(rect.x.saturating_add(rect.w)) * v.zoom,
-        v.oy + f64::from(rect.y.saturating_add(rect.h)) * v.zoom,
+        v.ox + g.x0 * v.zoom,
+        v.oy + g.y0 * v.zoom,
+        v.ox + g.x1 * v.zoom,
+        v.oy + g.y1 * v.zoom,
     )
-}
-
-/// 图像坐标 `at` 落在哪一行的框里（框向四周放宽 `slack` 个像素）；几行叠在一起时取面积最小的。
-fn line_at(lines: &[Line], at: (f64, f64), slack: f64) -> Option<usize> {
-    lines
-        .iter()
-        .enumerate()
-        .filter(|(_, line)| {
-            let r = line.rect;
-            at.0 >= f64::from(r.x) - slack
-                && at.0 <= f64::from(r.x.saturating_add(r.w)) + slack
-                && at.1 >= f64::from(r.y) - slack
-                && at.1 <= f64::from(r.y.saturating_add(r.h)) + slack
-        })
-        .min_by_key(|(_, line)| i64::from(line.rect.w) * i64::from(line.rect.h))
-        .map(|(i, _)| i)
-}
-
-/// 中心点落在 `a`、`b` 两点围出的矩形里的行。
-fn lines_in(lines: &[Line], a: (f64, f64), b: (f64, f64)) -> Vec<bool> {
-    let (x0, x1) = (a.0.min(b.0), a.0.max(b.0));
-    let (y0, y1) = (a.1.min(b.1), a.1.max(b.1));
-    lines
-        .iter()
-        .map(|line| {
-            let (cx, cy) = line.rect.centre();
-            (x0..=x1).contains(&f64::from(cx)) && (y0..=y1).contains(&f64::from(cy))
-        })
-        .collect()
 }
 
 impl State {
@@ -242,7 +228,7 @@ impl State {
         }
         match result {
             Ok(done) => {
-                self.chosen = vec![true; done.lines.len()];
+                self.pick = Picker::new(&done.lines);
                 self.lines = done.lines;
                 self.run = Run::Done {
                     engine: done.engine,
@@ -264,13 +250,13 @@ impl State {
             Event::Button("again") => self.again(form),
             // Ctrl+A（见 `Tool::shortcut`）
             Event::Button("all") => {
-                self.chosen = vec![true; self.lines.len()];
+                self.pick.select_all();
                 self.refresh(form);
             }
             Event::Button(_) => {}
             // 列表里点了一行：只选它
             Event::Changed(LIST) => {
-                self.choose_only(form.selected(LIST));
+                self.pick.select_line(form.selected(LIST));
                 self.refresh(form);
             }
             Event::Changed(_) => self.refresh(form),
@@ -278,31 +264,20 @@ impl State {
         Outcome::Stay
     }
 
-    fn all_chosen(&self) -> bool {
-        self.chosen.iter().all(|&on| on)
-    }
-
-    fn chosen_count(&self) -> usize {
-        self.chosen.iter().filter(|&&on| on).count()
-    }
-
-    fn choose_only(&mut self, i: usize) {
-        self.chosen = vec![false; self.lines.len()];
-        if let Some(slot) = self.chosen.get_mut(i) {
-            *slot = true;
-        }
-    }
-
-    /// 选中的行连成的文字（按“并成一段”的勾选决定要不要保留换行）。
+    /// 选中的文字：一行一段连成的（按“并成一段”的勾选决定要不要保留换行）。
     fn picked_text(&self, form: &Form) -> String {
-        let texts: Vec<&str> = self
-            .lines
-            .iter()
-            .zip(&self.chosen)
-            .filter(|(_, &on)| on)
-            .map(|(line, _)| line.text.as_str())
-            .collect();
+        let pieces = self.pick.pieces();
+        let texts: Vec<&str> = pieces.iter().map(String::as_str).collect();
         layout::join(&texts, form.checked(SINGLE))
+    }
+
+    /// 选中了多少，写给人看：选的都是整行就数行，不然数字。
+    fn amount(&self) -> String {
+        if self.pick.only_whole_lines() {
+            format!("{} 行文字", self.pick.pieces().len())
+        } else {
+            format!("{} 个字", self.pick.picked_chars())
+        }
     }
 
     fn copy(&self, form: &Form) -> Outcome {
@@ -312,7 +287,7 @@ impl State {
         }
         Outcome::CopyText {
             text,
-            lines: self.chosen_count(),
+            amount: self.amount(),
         }
     }
 
@@ -345,7 +320,7 @@ impl State {
         self.stop.store(true, Ordering::SeqCst);
         self.stop = Arc::new(AtomicBool::new(false));
         self.lines.clear();
-        self.chosen.clear();
+        self.pick = Picker::new(&[]);
         self.drag = None;
         self.band = None;
         self.run = Run::Queued;
@@ -368,25 +343,44 @@ impl State {
         }
     }
 
-    /// 选中了几行，以及复制、另存为用的是哪些。
+    /// 选中了多少，以及复制、另存为用的是哪些。
     fn picked_note(&self) -> String {
-        let (n, k) = (self.lines.len(), self.chosen_count());
-        let text = match (n, k) {
-            (0, _) => return String::new(),
-            (_, 0) => "没有选中任何一行：点一下图上的空白处回到全选".to_string(),
-            _ if k == n => format!("已选全部 {n} 行：复制与另存为用全部"),
-            _ => format!("已选 {k} 行（共 {n} 行）：复制与另存为只用所选的"),
+        let n = self.lines.len();
+        if n == 0 {
+            return String::new();
+        }
+        let lines = self.pick.pieces().len();
+        let text = if self.pick.picked_chars() == 0 {
+            "没有选中任何文字：点一下图上的空白处回到全选".to_string()
+        } else if self.pick.is_all() {
+            format!("已选全部 {n} 行：复制与另存为用全部")
+        } else if self.pick.only_whole_lines() {
+            format!("已选 {lines} 行（共 {n} 行）：复制与另存为只用所选的")
+        } else {
+            let chars = self.pick.picked_chars();
+            format!("已选 {chars} 个字（{lines} 行，共 {n} 行）\n复制与另存为只用所选的")
         };
         wrapped(&text, WRAP_EM)
     }
 
-    /// 列表的各行：没选全的时候，选中的行右边写“已选”。
+    /// 列表的各行：没选全的时候，整行选中的行右边写“已选”，只选了一部分的写“部分”。
     fn items(&self) -> Vec<Item> {
-        let partial = !self.all_chosen();
+        let partial = !self.pick.is_all();
         self.lines
             .iter()
-            .zip(&self.chosen)
-            .map(|(line, &on)| Item::new(&line.text, if partial && on { "已选" } else { "" }))
+            .enumerate()
+            .map(|(i, line)| {
+                let tag = if !partial {
+                    ""
+                } else if self.pick.is_whole(i) {
+                    "已选"
+                } else if self.pick.range(i).is_some() {
+                    "部分"
+                } else {
+                    ""
+                };
+                Item::new(&line.text, tag)
+            })
             .collect()
     }
 
@@ -395,7 +389,7 @@ impl State {
         form.set_text(STATUS, &self.status());
         form.set_text(PICKED, &self.picked_note());
         form.set_text(NOTE, NOTE_TEXT);
-        let usable = matches!(self.run, Run::Done { .. }) && self.chosen_count() > 0;
+        let usable = matches!(self.run, Run::Done { .. }) && self.pick.picked_chars() > 0;
         form.set_enabled("copy", usable);
         form.set_enabled("save", usable);
         form.set_enabled("again", !matches!(self.run, Run::Queued | Run::Running(_)));
@@ -406,28 +400,51 @@ impl State {
 
     // ───────────── 画面上的鼠标 ─────────────
 
-    /// 在画面上按下左键：点中一行就选它，并开始拖框。没有识别出东西时不接手（图像照常拖动）。
-    pub(super) fn press(&mut self, p: (f64, f64), view: &View, form: &mut Form) -> bool {
+    /// 在画面上按下左键：点中一行就选它（双击选词，三击选整行），并开始拖选。
+    /// 没有识别出东西时不接手（图像照常拖动）。
+    /// `clicks` 是这一下是连着的第几下，`frame` 是不是按着 Alt（框选）。
+    pub(super) fn press(
+        &mut self,
+        p: (f64, f64),
+        view: &View,
+        form: &mut Form,
+        clicks: u8,
+        frame: bool,
+    ) -> bool {
         if self.lines.is_empty() {
             return false;
         }
         let at = view.to_image(p);
-        let hit = line_at(&self.lines, at, HIT_SLACK / view.zoom);
+        let hit = self.pick.line_at(at, HIT_SLACK / view.zoom);
         if let Some(i) = hit {
-            self.choose_only(i);
-            form.set_selected(LIST, i);
+            if clicks == 2 {
+                self.pick.select_word_at(at);
+            } else {
+                self.pick.select_line(i);
+            }
+            if let Some(first) = self.pick.first_picked() {
+                form.set_selected(LIST, first);
+            }
             self.refresh(form);
         }
+        let mode = if hit.is_some() && clicks >= 2 {
+            Mode::Fixed
+        } else if frame {
+            Mode::Frame
+        } else {
+            self.pick.caret_at(at).map_or(Mode::Fixed, Mode::Text)
+        };
         self.drag = Some(Drag {
             anchor: at,
             from: p,
             live: false,
             on_line: hit.is_some(),
+            mode,
         });
         true
     }
 
-    /// 拖动中：框住的行就是选中的行。返回是否正在拖。
+    /// 拖动中：按阅读的顺序从按下处选到指针那里（框选则是框住的字）。返回是否正在拖。
     pub(super) fn drag_to(&mut self, p: (f64, f64), view: &View, form: &mut Form) -> bool {
         let Some(mut drag) = self.drag else {
             return false;
@@ -438,11 +455,19 @@ impl State {
         }
         if drag.live {
             let at = view.to_image(p);
-            self.band = Some((drag.anchor, at));
-            let chosen = lines_in(&self.lines, drag.anchor, at);
-            if chosen != self.chosen {
-                self.chosen = chosen;
-                if let Some(first) = self.chosen.iter().position(|&on| on) {
+            let changed = match drag.mode {
+                Mode::Text(start) => self
+                    .pick
+                    .caret_at(at)
+                    .is_some_and(|end| self.pick.select_between(start, end)),
+                Mode::Frame => {
+                    self.band = Some((drag.anchor, at));
+                    self.pick.select_in(drag.anchor, at)
+                }
+                Mode::Fixed => false,
+            };
+            if changed {
+                if let Some(first) = self.pick.first_picked() {
                     form.set_selected(LIST, first);
                 }
                 self.refresh(form);
@@ -458,7 +483,7 @@ impl State {
         };
         self.band = None;
         if !drag.live && !drag.on_line {
-            self.chosen = vec![true; self.lines.len()];
+            self.pick.select_all();
             self.refresh(form);
         }
         true
@@ -468,42 +493,63 @@ impl State {
         self.drag.is_some()
     }
 
-    /// 指针在窗口 `p` 处该显示的光标：压着一行是文字的光标，别处是十字。
+    /// 指针在窗口 `p` 处该显示的光标：压着一行是文字的光标，别处是十字；拖选字时一直是文字的光标。
     pub(super) fn cursor(&self, p: (f64, f64), view: &View) -> CursorIcon {
         if self.lines.is_empty() {
             return CursorIcon::Default;
         }
-        let over = line_at(&self.lines, view.to_image(p), HIT_SLACK / view.zoom).is_some();
-        if over && !self.drag.is_some_and(|d| d.live) {
-            CursorIcon::Text
-        } else {
-            CursorIcon::Crosshair
+        let over = self
+            .pick
+            .line_at(view.to_image(p), HIT_SLACK / view.zoom)
+            .is_some();
+        match self.drag {
+            Some(d) if d.live && d.mode != Mode::Frame => CursorIcon::Text,
+            Some(d) if d.live => CursorIcon::Crosshair,
+            _ if over => CursorIcon::Text,
+            _ => CursorIcon::Crosshair,
         }
     }
 
     // ───────────── 绘制 ─────────────
 
-    /// 在图上画每一行的框：全选时一样深；挑了几行之后，选中的深、没选的浅。拖着的框另画。
+    /// 在图上画每一行的框：全选时一样深；挑了一部分之后，没选的行浅，选中的那一段（整行或半行）深。框选的框另画。
     pub(super) fn paint(&self, c: &mut Canvas, view: &View) {
         const ACCENT: u32 = 0x008A_B4F8;
-        let all = self.all_chosen();
-        for (line, &on) in self.lines.iter().zip(&self.chosen) {
-            let (fill, edge): (u32, u32) = match (all, on) {
-                (true, _) => (0x2E, 0xCC),
-                (false, true) => (0x66, 0xFF),
-                (false, false) => (0x10, 0x66),
+        let all = self.pick.is_all();
+        for (i, line) in self.lines.iter().enumerate() {
+            let (fill, edge): (u32, u32) = if all { (0x2E, 0xCC) } else { (0x10, 0x66) };
+            let frame = Glyph::of_rect(line.rect);
+            outlined(
+                c,
+                screen_box(&frame, view),
+                (fill << 24) | ACCENT,
+                (edge << 24) | ACCENT,
+            );
+            if all {
+                continue;
+            }
+            let lit = if self.pick.is_whole(i) {
+                Some(frame)
+            } else {
+                self.pick.highlight(i)
             };
-            let rect = screen_rect(line.rect, view);
-            outlined(c, rect, (fill << 24) | ACCENT, (edge << 24) | ACCENT);
+            if let Some(lit) = lit {
+                outlined(
+                    c,
+                    screen_box(&lit, view),
+                    (0x66 << 24) | ACCENT,
+                    (0xFF << 24) | ACCENT,
+                );
+            }
         }
         if let Some((a, b)) = self.band {
-            let rect = (
-                view.ox + a.0.min(b.0) * view.zoom,
-                view.oy + a.1.min(b.1) * view.zoom,
-                view.ox + a.0.max(b.0) * view.zoom,
-                view.oy + a.1.max(b.1) * view.zoom,
-            );
-            outlined(c, rect, 0x22FF_FFFF, 0xFFFF_FFFF);
+            let band = Glyph {
+                x0: a.0.min(b.0),
+                y0: a.1.min(b.1),
+                x1: a.0.max(b.0),
+                y1: a.1.max(b.1),
+            };
+            outlined(c, screen_box(&band, view), 0x22FF_FFFF, 0xFFFF_FFFF);
         }
     }
 }
