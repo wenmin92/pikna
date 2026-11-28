@@ -30,11 +30,12 @@ Set-Location $root
 # Budgets in bytes. The same code is larger on Linux than on Windows (ELF carries ~0.8 MiB of unwind tables where
 # PE carries ~0.25 MiB, position-independent code adds a relocation table, and Linux ships both an X11 and a
 # Wayland window backend), so Linux gets its own, higher, number. The Windows budget covers the code both share;
-# the Linux one catches what is specific to it. macOS (8.17 MiB on the CI Mac, against 10.52 MiB for Windows and
-# 10.58 MiB on the arm64 Linux runner; Linux x86_64 measured 12.70 MiB on CI before the hosted runner's quota ran
-# out and 12.79 MiB in a local WSL build without the path remap) is the smallest: HEIF/AVIF go through the system's
-# ImageIO and there is no window-system pair to carry, so it has its own, lower, number and does not hide growth
-# behind Linux's headroom.
+# the Linux one catches what is specific to it. macOS (8.36 MiB on the CI Mac, against 10.77 MiB for Windows and
+# 10.76 MiB on the arm64 Linux runner) is the smallest: HEIF/AVIF go through the system's ImageIO and there is no
+# window-system pair to carry, so it has its own, lower, number and does not hide growth behind Linux's headroom.
+# The Linux budget was set for x86_64, which measured 12.70 MiB on CI before the hosted runner's quota ran out and
+# 13.03 MiB in a local WSL build (with the remap) after OCR, the edit view, the one-click default and pin: 28 KB over.
+# It is not raised yet because that job is parked; raise it, and say why, when the job comes back.
 #
 # History (each raise is a decision, with the measured cost in the commit message):
 #   4 MiB (the original hard goal) -> 6 / 8 MiB (SVG) -> 10 / 12 MiB (PDF/AI: Windows 5.85 -> 9.29 MiB, +3.45 MiB)
