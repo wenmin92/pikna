@@ -86,6 +86,67 @@ opt-level = 3
 [profile.release.package.kurbo]
 opt-level = 3
 
+# 常见格式的解码（JPEG、PNG、WebP、GIF、TIFF，以及 BMP / TGA 等交给 image 的那批，连同它们用的 deflate、LZW、校验和）：
+# 这些库按体积优化时，解码慢得让人等：24 MP 的相机 JPEG 要 0.7 秒，12 MP 的 WebP 要 1.5 秒，192 MP 的大图要 5 秒。
+# 按速度优化后是 0.22 秒、0.45 秒、1.5 秒（快 2 到 3 倍），十二个库合起来体积只多约 57 KB——
+# “打开图片要好几秒”的根子在这里，不是这些格式本来就慢。
+# （i7-7700，命令行解码并缩小输出，取三次里最快的。）
+[profile.release.package.zune-jpeg]
+opt-level = 3
+
+[profile.release.package.zune-core]
+opt-level = 3
+
+[profile.release.package.png]
+opt-level = 3
+
+[profile.release.package.fdeflate]
+opt-level = 3
+
+[profile.release.package.miniz_oxide]
+opt-level = 3
+
+[profile.release.package.simd-adler32]
+opt-level = 3
+
+[profile.release.package.crc32fast]
+opt-level = 3
+
+[profile.release.package.image-webp]
+opt-level = 3
+
+[profile.release.package.weezl]
+opt-level = 3
+
+[profile.release.package.gif]
+opt-level = 3
+
+[profile.release.package.tiff]
+opt-level = 3
+
+[profile.release.package.image]
+opt-level = 3
+
+# JPEG 2000 与 OpenEXR 的解码（连同它们用的 half、lebe、zune-inflate）：按速度优化后 12 MP 的 JP2 由 1.4 秒降到 1.0 秒，
+# 24 MP 的由 2.7 秒降到 2.0 秒（快 26%），体积多约 57 KB。
+[profile.release.package.hayro-jpeg2000]
+opt-level = 3
+
+[profile.release.package.exr]
+opt-level = 3
+
+[profile.release.package.half]
+opt-level = 3
+
+[profile.release.package.lebe]
+opt-level = 3
+
+[profile.release.package.zune-inflate]
+opt-level = 3
+
+# JPEG XL（vendor/jxl-oxide 的 jxl-render、jxl-vardct、jxl-modular、jxl-coding、jxl-grid 等）也试过：快约 27%，
+# 却要多 0.5 MiB（这几个库代码量大），而 JXL 文件远比 JPEG、PNG 少见，所以仍按体积优化。
+
 # 调试版与测试里，第三方库（解码器、压缩库）与像素热循环也按速度优化：图像解码在未优化的版本里
 # 要慢几十倍，模糊测试要解几万份数据，不优化的话光一个 JPEG XL 样本就要跑近一分钟。
 # 其余自己的代码仍保持 opt-level=0，方便调试；溢出检查等断言也照旧开着。
