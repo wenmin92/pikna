@@ -102,6 +102,8 @@ jobs:
           name: pikna-windows-x86_64
           path: stage/*
           if-no-files-found: error
+          # 只留 1 天：产物按次累积，仓库的存储额度有限（免费账号 500 MB），要旧版本就从对应提交重新编译
+          retention-days: 1
 
   linux:
     name: Linux (arm64)
@@ -168,6 +170,7 @@ jobs:
           name: pikna-linux-aarch64
           path: stage/*
           if-no-files-found: error
+          retention-days: 1
 
   # macOS 跑在一台真实的 Mac 上，但只编译、做静态检查与跑测试，没有人在上面用过图形界面；这三样都要过。
   macos:
