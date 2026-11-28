@@ -17,8 +17,7 @@ pub mod openfiles;
 pub mod printing;
 #[cfg(any(not(windows), test))]
 mod reveal;
-#[cfg(any(not(windows), test))]
-mod runner;
+pub mod runner;
 pub mod trash;
 pub mod wallpaper;
 

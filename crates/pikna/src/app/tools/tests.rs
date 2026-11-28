@@ -152,7 +152,12 @@ fn panels_that_leave_the_picture_alone_open_in_the_middle_and_the_others_beside_
         assert_eq!(r.y, (900 - r.h) / 2, "{name}：该在正中 {r:?}");
     }
     // 对着图调的：靠右，图露在旁边
-    let mut beside = vec![("旋转", rotate::open(&pic)), ("裁剪", crop::open(&pic))];
+    let shared = std::sync::Arc::new(blank(200, 100));
+    let mut beside = vec![
+        ("旋转", rotate::open(&pic)),
+        ("裁剪", crop::open(&pic)),
+        ("识别文字", ocr::open(&shared, 0, Default::default())),
+    ];
     for (name, tool) in &mut beside {
         assert!(tool.needs_picture(), "{name}");
         tool.form.layout(1200, 900, 14);

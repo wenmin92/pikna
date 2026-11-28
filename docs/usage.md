@@ -116,6 +116,29 @@ Pikna 把整个窗口留给画面：窗口没有标题栏，也没有常驻的�
 
 同样的能力在命令行里是 `pikna convert`，见下一节。
 
+### 识别文字（`Ctrl+Shift+T`）
+
+把图里的字认出来，在图上框出每一行，选好后复制，或存成文本文件。右键菜单的“识别文字…”，或 `Ctrl+Shift+T`（macOS 上是 `Cmd+Shift+T`）；有图就能用，认的是眼前这张图的画面，包括还没保存的修改（多页的文档、动画认的是眼前这一页、这一帧）。识别在本机做，不联网；在后台跑，面板先写着“正在识别文字…”，大图要好几秒。
+
+- **结果摆在图上**：认出的每一行在图上画一个框，面板里按阅读的先后列成清单，上面写着用的是哪个引擎、哪些语言。
+- **选哪几行**：一开始全选，复制与另存为用全部。点图上的一行，或点清单里的一行，就只选它；在图上拖出一个框，选中心落在框里的各行；在图上点一下没有字的地方，回到全选。没选全的时候，选中的框颜色深、没选的浅，清单里选中的行右边写着“已选”。
+- **复制**：“复制”按钮或 `Ctrl+C`，所选的各行一行一行放进剪贴板，信息条说一声。勾上“并成一段，不保留换行”，各行接成一段：汉字、假名、谚文挨着时不加空格，别的文字之间加一个空格。`Ctrl+A` 回到全选。焦点在“语言”框里时，这两个键归文字框。
+- **另存为…**：弹出系统的保存对话框，把文字存成 UTF-8 的文本文件（文件名取自图的名字，不与已有的重名；你写了别的扩展名就照你写的）。要顶替已有的文件时，旧文件先放进回收站。弹不出对话框的系统（Linux 上没装 `zenity` 与 `kdialog`）就直接存在图的旁边。
+- **换引擎、换语言**：面板里的“引擎”与“语言”只管这一次，改了点“重新识别”。平时用什么由设置里的 `ocr.engine`、`ocr.languages`、`ocr.tesseract` 定（见[第 9 节](#9-设置)），命令行 `pikna ocr` 读的也是它们，`-l`、`--engine` 临时盖过。语言写 `zh-Hans, en` 这样的 BCP-47 名字（tesseract 的 `chi_sim+eng` 也认），先写的优先；不写就按系统的语言。
+- **没有识别出字，或者认错了**：识别的结果不会十全十美，复制出去之前扫一眼。清晰、对比强、字不太小的图认得准；换一种语言或引擎再试，往往有用。图的背景太花、字太小、手写体、艺术字，都会认得差。
+
+用什么识别：
+
+| 系统 | “自动”时用的引擎 | 要先装什么 |
+| --- | --- | --- |
+| Windows | 系统自带的 `Windows.Media.Ocr` | 要认的语言的“光学字符识别”（OCR）语言功能，见[安装指南](install.md#文字识别ocr需要的东西) |
+| macOS | 系统自带的 Vision | 不用装；能认哪些语言随系统版本而定 |
+| Linux | tesseract | 装 tesseract 和要用的语言的数据 |
+
+“自动”是系统自带的先试，不行（没装语言、跑不起来）再换 tesseract（装了的话）；Linux 上没有系统自带的，就是 tesseract。`pikna ocr --list-languages` 列出现在各引擎能认哪些语言。
+
+Windows 自带的引擎一次只认一种语言，所以每种要认的语言（最多三种）各认一遍，再按位置合成一份：同一处有几种读法时，认出汉字、假名、带音标的字母等更多的那一种胜出，只有英文数字的就取英文引擎的读法，中英混排的图用不着自己挑语言。语言不写的时候，认的是 Windows 语言列表里装了 OCR 的那几种。
+
 ## 6. 剪贴板、壁纸、打印、重命名与删除
 
 - **复制图像**：`Ctrl+C` 或 `Ctrl+Insert`。**复制文件**：`Ctrl+Shift+C`（粘贴到文件管理器里就是复制了这个文件）。Linux 上这两个操作靠 `wl-copy`（Wayland）或 `xclip`（X11），macOS 靠系统自带的 `osascript`。
@@ -145,6 +168,7 @@ Pikna 把整个窗口留给画面：窗口没有标题栏，也没有常驻的�
 | `paste` | 从剪贴板打开（里面是文件就打开文件，是图像就直接看图） | `Ctrl+V` `Shift+Insert` |
 | `save` | 另存为 | `Ctrl+S` |
 | `convert` | 批量转换 | `T` |
+| `ocr` | 识别文字（认出图里的字，在图上框出来，选好复制或存成文本） | `Ctrl+Shift+T` |
 | `rotate-left` | 向左旋转 | `L` |
 | `rotate-right` | 向右旋转 | `R` |
 | `flip-h` | 水平翻转 | `H` |
@@ -220,6 +244,7 @@ pikna：小巧的看图与转换工具
 用法：
   pikna [图像或压缩包]              打开窗口看图
   pikna convert [选项] <输入>...    转换格式，可顺带编辑
+  pikna ocr [选项] <图像>...        识别图里的文字并打印出来（用系统自带的识别，或已装的 tesseract）
   pikna keys                        列出每个命令现在绑定的按键与鼠标动作
   pikna config [--init]             显示配置文件的位置并检查内容；--init 在还没有时建一份带说明的
   pikna config list                 列出每个设置现在的值，以及你写的按键与外部工具
@@ -295,6 +320,18 @@ pikna config set，或者直接用文本编辑器改。设置的名字：
                                 替换颜色：色相 0..360、范围 1..180、色相偏移 -180..180（度），
                                 饱和度与明度 -100..100，偏移、饱和度、明度至少改一项
 
+识别文字（pikna ocr；输入同 convert，识别好几张时每张前面带一行 ==> 文件 <==）：
+  -l, --lang <语言>     认哪些语言，先写的优先：zh-Hans,en（tesseract 的 chi_sim+eng 也行）；
+                        省略则按设置 ocr.languages，再按系统的语言
+      --engine <引擎>   auto（系统自带的优先，不行换 tesseract）、system、tesseract；省略则按设置 ocr.engine
+      --tesseract <路径>  tesseract 的位置；省略则按设置 ocr.tesseract，再到 PATH 与常见的安装位置里找
+      --page <页码>     识别 PDF、AI、多页 TIFF 与 DCX 的哪一页（从 1 数起），默认第 1 页
+      --single          各行并成一段，不保留换行
+      --json            每张图一行 JSON：文件、引擎、语言、全文，以及每一行的文字与外框（x、y、w、h，像素）
+  -o, --output <文件>   结果写进这个文件而不是打印；已有的文件要加 --overwrite 才覆盖
+      --list-languages  列出各引擎能认的语言
+  识别的结果在退出码里：0 全部识别了，1 有图没能识别或引擎用不了，2 用法不对。
+
 示例：
   pikna convert photo.png -o photo.jpg -q 85
   pikna convert photo.png -o photo.jpg --max-size 300k --progressive
@@ -303,6 +340,9 @@ pikna config set，或者直接用文本编辑器改。设置的名字：
   pikna convert shots\ -o small\ --fit 1920 -f jpg --strip
   pikna convert report.pdf -o pages\ --page all -f jpg
   pikna convert *.png --gray --blur 1.5
+  pikna ocr screenshot.png
+  pikna ocr scan.png -l zh-Hans,en -o scan.txt
+  pikna ocr shots\ --json
 ```
 
 <!-- /generated -->
@@ -358,6 +398,9 @@ pikna config unset keys.Ctrl+G
 | `cache.size` | `512` | 已解码图像占内存的上限，超过了丢最久没看的（64～16384） |
 | `slideshow.interval` | `3` | 幻灯片每张停留几秒（0.5～3600，可带小数） |
 | `slideshow.loop` | `true` | 幻灯片播到最后一张后回到第一张（true 或 false） |
+| `ocr.engine` | `auto` | 文字识别用哪个引擎（auto、system 或 tesseract：auto 先用系统自带的） |
+| `ocr.languages` | `` | 要识别的语言，先写的优先（如 zh-Hans,en；不写就按系统语言） |
+| `ocr.tesseract` | `` | tesseract 程序的位置（不写就自己找：先看 PATH，再看常见的安装位置） |
 | `default_app.formats` | `photos` | set-default 与“默认程序”页要设成默认的格式（仅 Windows；组合名、格式名或扩展名，-gif 是去掉） |
 
 <!-- /generated -->

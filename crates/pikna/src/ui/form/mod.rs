@@ -261,6 +261,8 @@ pub struct List {
     pub rows: usize,
     /// 项目不够也占满 `rows` 行（见 [`Field::with_full_height`]）。
     full: bool,
+    /// 点在已经选着的那一项上也报一次变化（见 [`Field::with_repeat_clicks`]）。
+    repeat: bool,
     /// 露出的第一项。
     top: usize,
 }
@@ -482,6 +484,7 @@ impl Field {
             items,
             rows: rows.max(1),
             full: false,
+            repeat: false,
             top: 0,
         };
         list.selected = list.nearest(list.selected);
@@ -495,6 +498,16 @@ impl Field {
         if let Field::List(l) = &mut self {
             l.full = true;
             l.reveal();
+        }
+        self
+    }
+
+    /// 用鼠标点在已经选着的那一项上，也报一次变化（默认不报：选中的项没变）。
+    /// 选中哪一项并不代表列表之外的状态时用：识别文字的列表高亮着一行，
+    /// 而真正选了几行是另一回事，点这一行就是要“只选它”。别的字段原样返回。
+    pub fn with_repeat_clicks(mut self) -> Field {
+        if let Field::List(l) = &mut self {
+            l.repeat = true;
         }
         self
     }
@@ -717,6 +730,13 @@ impl Form {
     /// 要对着图调的面板这样摆，图才露在旁边）。
     pub fn set_centered(&mut self, on: bool) {
         self.centered = on;
+        let (w, h, em) = self.last_layout;
+        self.layout(w, h, em);
+    }
+
+    /// 说明文字换了、行数跟着变之后，按上一次的窗口与字号重排（文字的行数决定那一行有多高；
+    /// [`Form::set_text`] 只换字，不重排）。
+    pub fn relayout(&mut self) {
         let (w, h, em) = self.last_layout;
         self.layout(w, h, em);
     }

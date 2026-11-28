@@ -1,14 +1,16 @@
-//! 借系统里现成的命令行程序干活（Windows 以外）：启动、喂标准输入、等它退出。
+//! 借系统里现成的命令行程序干活：启动、喂标准输入、等它退出。
 //!
 //! 剪贴板（wl-copy、wl-paste、xclip、osascript、pbcopy、pbpaste）、
 //! 桌面壁纸（gsettings、plasma-apply-wallpaperimage、feh）与打印（lp）都不绑定窗口系统的库，
 //! 而是把活儿交给这些程序；它们都很快就该退出，所以等得有限。
+//! 文字识别（PowerShell、osascript、tesseract）要等得久些，还要能中途叫停，见 [`run_collect`]。
 
-// Windows 上这个模块只为让测试能在开发机上跑
+// Windows 上除了 `run_collect`（文字识别用），其余只为让测试能在开发机上跑
 #![cfg_attr(windows, allow(dead_code))]
 
 use std::io::{Read, Write};
 use std::process::{Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -21,6 +23,8 @@ const POLL: Duration = Duration::from_millis(15);
 const REASON_WAIT: Duration = Duration::from_millis(300);
 /// 错误输出只留开头这么多字节：够读出原因了。
 const REASON_BYTES: usize = 2048;
+/// 程序已经退出了，再等它的输出收完最多多久（输出有几兆时读完要一会儿）。
+const OUTPUT_WAIT: Duration = Duration::from_secs(5);
 /// 带进错误信息里的原因最多这么多个字。
 const REASON_CHARS: usize = 200;
 
@@ -74,6 +78,77 @@ pub fn run_capture(
                 return Err(format!("{program} 迟迟没有结束"));
             }
             Err(e) => return Err(format!("等 {program} 时出错：{e}")),
+        }
+    }
+}
+
+/// 外部程序跑完留下的东西。
+#[derive(Debug)]
+pub struct Captured {
+    pub status: ExitStatus,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
+/// 外部程序没有跑完。
+#[derive(Debug, PartialEq, Eq)]
+pub enum Stopped {
+    /// 没能启动（程序不存在、没有权限）：附原因。
+    Start(String),
+    /// 超过了时限，已经杀掉。
+    Timeout,
+    /// 被叫停（`cancel` 变真），已经杀掉。
+    Cancelled,
+    /// 等它的时候出了错：附原因。
+    Wait(String),
+}
+
+/// 运行 `cmd`（不喂标准输入），等它退出，把标准输出与错误输出各收下开头 `limit` 个字节。
+///
+/// 和 [`run_capture`] 不同：不管退出状态都把输出交回（由调用方看状态），而且 `cancel` 变真时马上杀掉
+/// 程序、不必等到时限——识别一张大图要好几秒，用户关了面板就该停手。
+pub fn run_collect(
+    cmd: &mut Command,
+    timeout: Duration,
+    cancel: &AtomicBool,
+    limit: usize,
+) -> Result<Captured, Stopped> {
+    let program = cmd.get_program().to_string_lossy().into_owned();
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| Stopped::Start(format!("无法启动 {program}：{e}")))?;
+    // 两路输出都得有人边读边收：管道写满了，程序就会卡在写它的那一步
+    let stdout = child.stdout.take().map(|pipe| collect(pipe, limit));
+    let stderr = child.stderr.take().map(|pipe| collect(pipe, limit));
+    let start = Instant::now();
+    loop {
+        if cancel.load(Ordering::SeqCst) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Stopped::Cancelled);
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let take = |rx: Option<Receiver<Vec<u8>>>| {
+                    rx.and_then(|rx| rx.recv_timeout(OUTPUT_WAIT).ok())
+                        .unwrap_or_default()
+                };
+                return Ok(Captured {
+                    status,
+                    stdout: take(stdout),
+                    stderr: take(stderr),
+                });
+            }
+            Ok(None) if start.elapsed() < timeout => thread::sleep(POLL),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(Stopped::Timeout);
+            }
+            Err(e) => return Err(Stopped::Wait(format!("等 {program} 时出错：{e}"))),
         }
     }
 }

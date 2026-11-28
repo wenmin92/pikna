@@ -14,6 +14,7 @@ mod expand;
 mod export;
 mod filter;
 mod jpeg_rows;
+mod ocr;
 mod preview;
 mod rename;
 mod resize;
@@ -80,6 +81,8 @@ pub(super) enum ToolKind {
     Settings,
     /// 设置面板直接停在“默认程序”页：勾上格式，一键设成默认看图软件（Windows）。
     DefaultApps,
+    /// 识别文字：把当前这张图交给识别引擎，在图上框出每一行字，选好复制或存成文本。
+    Ocr,
 }
 
 /// 打开着的工具：一个表单加工具自己的状态。
@@ -102,6 +105,8 @@ enum State {
     Rename(rename::State),
     /// 带着一份配置与按键表的快照，也装箱。
     Settings(Box<settings::State>),
+    /// 带着识别出的每一行与它们的位置，装箱。
+    Ocr(Box<ocr::State>),
 }
 
 /// 工具对一次表单事件的决定。
@@ -134,6 +139,13 @@ enum Outcome {
     /// “默认程序”页要改系统里的默认程序。面板继续开着，办完把一句话的结果交回去
     /// （[`Tool::defaults_done`]）。
     Defaults(DefaultsJob),
+    /// 识别文字面板要把这段文字放进剪贴板（`lines` 是几行，用来在信息条里说一声）。面板继续开着。
+    CopyText {
+        text: String,
+        lines: usize,
+    },
+    /// 识别文字面板要把这段文字存成文本文件：弹出保存对话框选位置。面板继续开着：取消了还能接着选。
+    SaveText(String),
 }
 
 impl Tool {
@@ -161,6 +173,7 @@ impl Tool {
             | State::Rename(_)
             | State::Settings(_) => {}
             State::Crop(s) => s.paint(c, view, em),
+            State::Ocr(s) => s.paint(c, view),
         }
         self.form.layout(c.w as i32, c.h as i32, em);
         self.form.draw(c, text, em);
@@ -177,6 +190,7 @@ impl Tool {
             State::Export(s) => s.on_event(&mut self.form, ev),
             State::Rename(s) => s.on_event(&mut self.form, ev),
             State::Settings(s) => s.on_event(&mut self.form, ev),
+            State::Ocr(s) => s.on_event(&mut self.form, ev),
         }
     }
 
@@ -190,7 +204,11 @@ impl Tool {
             | State::Rotate(_)
             | State::Crop(_)
             | State::Filter(_) => true,
-            State::Convert(_) | State::Export(_) | State::Rename(_) | State::Settings(_) => false,
+            State::Convert(_)
+            | State::Export(_)
+            | State::Rename(_)
+            | State::Settings(_)
+            | State::Ocr(_) => false,
         }
     }
 
@@ -202,7 +220,11 @@ impl Tool {
             | State::Convert(_)
             | State::Rename(_)
             | State::Settings(_) => false,
-            State::Rotate(_) | State::Crop(_) | State::Filter(_) | State::Export(_) => true,
+            State::Rotate(_)
+            | State::Crop(_)
+            | State::Filter(_)
+            | State::Export(_)
+            | State::Ocr(_) => true,
         }
     }
 
@@ -217,7 +239,8 @@ impl Tool {
             | State::Convert(_)
             | State::Export(_)
             | State::Rename(_)
-            | State::Settings(_) => None,
+            | State::Settings(_)
+            | State::Ocr(_) => None,
         }
     }
 
@@ -232,7 +255,8 @@ impl Tool {
             | State::Convert(_)
             | State::Export(_)
             | State::Rename(_)
-            | State::Settings(_) => None,
+            | State::Settings(_)
+            | State::Ocr(_) => None,
         }
     }
 
@@ -247,7 +271,8 @@ impl Tool {
             | State::Filter(_)
             | State::Convert(_)
             | State::Rename(_)
-            | State::Settings(_) => None,
+            | State::Settings(_)
+            | State::Ocr(_) => None,
         }
     }
 
@@ -267,7 +292,8 @@ impl Tool {
             | State::Filter(_)
             | State::Convert(_)
             | State::Rename(_)
-            | State::Settings(_) => None,
+            | State::Settings(_)
+            | State::Ocr(_) => None,
         }
     }
 
@@ -282,7 +308,8 @@ impl Tool {
             | State::Filter(_)
             | State::Convert(_)
             | State::Rename(_)
-            | State::Settings(_) => false,
+            | State::Settings(_)
+            | State::Ocr(_) => false,
         }
     }
 
@@ -297,6 +324,7 @@ impl Tool {
             | State::Rename(_)
             | State::Settings(_) => false,
             State::Filter(s) => s.press(p, view, &mut self.form),
+            State::Ocr(s) => s.press(p, view, &mut self.form),
             State::Crop(s) => {
                 s.press(p, view, em);
                 true
@@ -315,6 +343,7 @@ impl Tool {
             | State::Rename(_)
             | State::Settings(_) => false,
             State::Filter(s) => s.drag_to(p, view, &mut self.form),
+            State::Ocr(s) => s.drag_to(p, view, &mut self.form),
             State::Crop(s) => s.drag_to(p, view, &mut self.form),
         }
     }
@@ -330,6 +359,7 @@ impl Tool {
             | State::Rename(_)
             | State::Settings(_) => false,
             State::Filter(s) => s.release(),
+            State::Ocr(s) => s.release(&mut self.form),
             State::Crop(s) => s.release(&mut self.form),
         }
     }
@@ -344,6 +374,7 @@ impl Tool {
             | State::Rename(_)
             | State::Settings(_) => false,
             State::Filter(s) => s.dragging(),
+            State::Ocr(s) => s.dragging(),
             State::Crop(s) => s.dragging(),
         }
     }
@@ -359,6 +390,7 @@ impl Tool {
             | State::Rename(_)
             | State::Settings(_) => CursorIcon::Default,
             State::Filter(s) => s.cursor(p, view),
+            State::Ocr(s) => s.cursor(p, view),
             State::Crop(s) => s.cursor(p, view, em),
         }
     }
@@ -374,7 +406,8 @@ impl Tool {
             | State::Filter(_)
             | State::Export(_)
             | State::Rename(_)
-            | State::Settings(_) => {}
+            | State::Settings(_)
+            | State::Ocr(_) => {}
         }
     }
 
@@ -389,7 +422,8 @@ impl Tool {
             | State::Filter(_)
             | State::Export(_)
             | State::Rename(_)
-            | State::Settings(_) => false,
+            | State::Settings(_)
+            | State::Ocr(_) => false,
         }
     }
 
@@ -404,7 +438,8 @@ impl Tool {
             | State::Filter(_)
             | State::Export(_)
             | State::Rename(_)
-            | State::Settings(_) => false,
+            | State::Settings(_)
+            | State::Ocr(_) => false,
         }
     }
 
@@ -419,7 +454,8 @@ impl Tool {
             | State::Filter(_)
             | State::Export(_)
             | State::Rename(_)
-            | State::Settings(_) => {}
+            | State::Settings(_)
+            | State::Ocr(_) => {}
         }
     }
 
@@ -434,7 +470,8 @@ impl Tool {
             | State::Filter(_)
             | State::Convert(_)
             | State::Export(_)
-            | State::Settings(_) => {}
+            | State::Settings(_)
+            | State::Ocr(_) => {}
         }
     }
 
@@ -449,7 +486,8 @@ impl Tool {
             | State::Filter(_)
             | State::Convert(_)
             | State::Export(_)
-            | State::Rename(_) => None,
+            | State::Rename(_)
+            | State::Ocr(_) => None,
         }
     }
 
@@ -603,6 +641,14 @@ impl App {
             // 改的是配置文件，与眼前的图无关：没有图也能开
             ToolKind::Settings => settings::open(&self.settings.config),
             ToolKind::DefaultApps => settings::open_defaults(&self.settings.config),
+            // 识别的是眼前这张图的这一帧（含还没保存的编辑）：上一步编辑还在后台做时不开
+            ToolKind::Ocr => match self.picture_for_tool() {
+                Some(pic) => {
+                    let frame = self.frame.min(pic.frames.len().saturating_sub(1));
+                    ocr::open(&pic, frame, self.settings.config.ocr_prefs())
+                }
+                None => return,
+            },
         };
         // 详细信息面板、操作一览让位：它们与工具面板抢同一片画面
         self.sheet = None;
@@ -618,6 +664,7 @@ impl App {
         }
         self.make_room_for_tool();
         self.pump_estimate();
+        self.pump_ocr();
         self.request_redraw();
     }
 
@@ -660,7 +707,7 @@ impl App {
 
     /// 窗口至少要放得下面板，否则面板会被截掉：设最小尺寸，必要时撑大窗口、挪回工作区内；
     /// 要对着图调的工具还要让图（居中）露在面板旁边，不被面板盖住。
-    fn make_room_for_tool(&mut self) {
+    pub(super) fn make_room_for_tool(&mut self) {
         let em = self.em();
         let picture_w = self.pic.as_ref().map_or(0.0, |p| p.w * self.view.zoom);
         let (Some(win), Some(tool)) = (self.window.clone(), self.tool.as_mut()) else {
@@ -716,6 +763,11 @@ impl App {
         let Some(tool) = self.tool.as_mut() else {
             return;
         };
+        // 识别文字面板：Ctrl+C 复制、Ctrl+A 全选，当作按了对应的按钮
+        if let Some(id) = tool.shortcut(k, mods) {
+            self.tool_event(Event::Button(id));
+            return;
+        }
         match tool.form.key_with(k, mods, &mut clipboard) {
             Ok(ev) => self.tool_event(ev),
             Err(why) => self.flash(
@@ -913,6 +965,8 @@ impl App {
                 let _ = self.change_settings(&ops);
             }
             Outcome::Defaults(job) => self.defaults_job(job),
+            Outcome::CopyText { text, lines } => self.copy_text(&text, lines),
+            Outcome::SaveText(text) => self.ask_text_destination(text),
         }
         // 面板的大小变了（设置面板换页、列表多出一行）：窗口要还放得下它，否则底下的按钮就被截掉了
         if self
@@ -922,8 +976,9 @@ impl App {
         {
             self.make_room_for_tool();
         }
-        // 选项变了：另存为面板要按新的选项重新量
+        // 选项变了：另存为面板要按新的选项重新量；点了“重新识别”：识别文字面板重新开工
         self.pump_estimate();
+        self.pump_ocr();
         self.request_redraw();
     }
 

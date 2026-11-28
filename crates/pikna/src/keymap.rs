@@ -74,6 +74,7 @@ action_names! {
     Paste => ("paste", "从剪贴板打开（里面是文件就打开文件，是图像就直接看图）"),
     Save => ("save", "另存为"),
     Convert => ("convert", "批量转换"),
+    Ocr => ("ocr", "识别文字（认出图里的字，在图上框出来，选好复制或存成文本）"),
     RotateLeft => ("rotate-left", "向左旋转"),
     RotateRight => ("rotate-right", "向右旋转"),
     FlipH => ("flip-h", "水平翻转"),
@@ -227,6 +228,7 @@ pub const GROUPS: &[(&str, &[Action])] = &[
             Action::Paste,
             Action::Save,
             Action::Convert,
+            Action::Ocr,
             Action::Copy,
             Action::CopyFile,
             Action::Reveal,
@@ -755,6 +757,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("Mod+S", "save"),
     ("Mod+P", "print"),
     ("T", "convert"),
+    ("Mod+Shift+T", "ocr"),
     ("L", "rotate-left"),
     ("R", "rotate-right"),
     ("Shift+R", "rotate-any"),
@@ -995,6 +998,11 @@ pub fn template() -> String {
 [slideshow]
 # interval = 3     # 幻灯片每张停留几秒（0.5～3600，可以带小数）
 # loop = true      # 播到最后一张之后回到第一张；改成 false 就播完即停
+
+[ocr]
+# engine = \"auto\"       # 文字识别用的引擎：auto（系统自带的优先，不行换 tesseract）、system、tesseract
+# languages = \"zh-Hans,en\"   # 要识别的语言，先写的优先；不写就按系统的语言（也认 chi_sim,eng 这样的 tesseract 名字）
+# tesseract = \"\"        # tesseract 程序的位置；不写就自己找（先看 PATH，再看常见的安装位置）
 
 [default_app]
 # formats = \"photos\"   # 设成默认看图软件的格式（仅 Windows）：组合名、格式或扩展名，空格隔开，-gif 是去掉

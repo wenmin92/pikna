@@ -27,6 +27,7 @@ mod loader;
 mod lossless;
 mod memory;
 mod meta;
+mod ocr;
 mod origin;
 mod picture;
 mod platform;

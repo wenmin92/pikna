@@ -1,5 +1,7 @@
 //! 表单面板的几何：各种尺寸都从 `em`（正文字号的像素数）换算，随 DPI 一起缩放。
 
+use crate::ui::text::wrap_lines;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Rect {
     pub x: i32,
@@ -118,6 +120,14 @@ pub fn text_width(s: &str, em: i32) -> i32 {
         .map(|c| if c.is_ascii() { 0.56 } else { 1.0 })
         .sum();
     (units * em as f32).ceil() as i32
+}
+
+/// 把一段话折成适合面板宽度的几行（说明文字自己不会换行）：优先在空格处断开，中文在字间断开。
+/// `width_em` 是一行最多多少个字号宽，估算方法同 [`text_width`]。
+pub fn wrapped(s: &str, width_em: f32) -> String {
+    // 一个字号按 100 算：中日韩字符 100，其余 56
+    let advance = |c: char| if c.is_ascii() { 56 } else { 100 };
+    wrap_lines(s, (width_em * 100.0).round() as i32, &mut |c| advance(c)).join("\n")
 }
 
 /// 滑块行：（标签区，轨道区，数值区）。
@@ -300,6 +310,40 @@ mod tests {
         assert_eq!(text_width("取消", 14), 28);
         assert_eq!(text_width("OK", 14), 16);
         assert_eq!(text_width("", 14), 0);
+    }
+
+    /// `wrapped` 量字宽的办法：中日韩 100，其余 56（一个字号按 100 算）。
+    fn width_of(line: &str) -> i32 {
+        line.chars()
+            .map(|c| if c.is_ascii() { 56 } else { 100 })
+            .sum()
+    }
+
+    #[test]
+    fn wrapped_text_stays_within_the_width_and_loses_nothing() {
+        let text = "Windows 没有装可用的识别语言：请先在系统设置里添加，然后重新识别 English (United States)";
+        for width in [8.0f32, 12.0, 24.0] {
+            let lines = wrapped(text, width);
+            for line in lines.lines() {
+                assert!(width_of(line) <= (width * 100.0) as i32, "{width}：{line}");
+            }
+            // 折行只动空白：去掉空白与换行之后和原文一样
+            let squeeze = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+            assert_eq!(squeeze(&lines), squeeze(text), "{width}");
+        }
+        // 够短就原样
+        assert_eq!(wrapped("没有识别出文字", 24.0), "没有识别出文字");
+        assert_eq!(wrapped("", 24.0), "");
+    }
+
+    #[test]
+    fn wrapped_text_breaks_at_spaces_and_between_chinese_characters() {
+        // 英文在空格处断开，词不会被劈开
+        assert_eq!(wrapped("alpha beta gamma", 5.0), "alpha\nbeta\ngamma");
+        // 中文在字间断开：每行 4 个字
+        assert_eq!(wrapped("一二三四五六七八九", 4.0), "一二三四\n五六七八\n九");
+        // 原有的换行保留
+        assert_eq!(wrapped("第一行\n第二行", 24.0), "第一行\n第二行");
     }
 
     fn inside(inner: Rect, outer: Rect) -> bool {

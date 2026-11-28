@@ -1,4 +1,5 @@
 use std::process::Command;
+use std::sync::Arc;
 use std::time::Duration;
 
 use super::*;
@@ -124,6 +125,83 @@ fn a_tool_that_fails_has_no_output_but_a_missing_or_stuck_one_is_an_error() {
     let err = run_capture(&mut lingering(), Duration::from_millis(200), 100).unwrap_err();
     assert!(err.contains("迟迟"), "{err}");
     assert!(started.elapsed() < secs, "到点就该杀掉它");
+}
+
+/// 往标准输出与错误输出各说一句话，再以失败状态退出的命令。
+fn talking() -> Command {
+    let mut c = Command::new(if cfg!(windows) { "cmd" } else { "sh" });
+    c.args(if cfg!(windows) {
+        ["/c", "echo said-out& echo said-err 1>&2& exit 3"]
+    } else {
+        ["-c", "echo said-out; echo said-err >&2; exit 3"]
+    });
+    c
+}
+
+#[test]
+fn a_collected_run_hands_back_both_outputs_and_the_status_whatever_it_was() {
+    let secs = Duration::from_secs(5);
+    let never = AtomicBool::new(false);
+    let done = run_collect(&mut talking(), secs, &never, 1000).unwrap();
+    assert_eq!(done.status.code(), Some(3));
+    assert_eq!(String::from_utf8_lossy(&done.stdout).trim(), "said-out");
+    assert_eq!(String::from_utf8_lossy(&done.stderr).trim(), "said-err");
+    // 只留开头 `limit` 个字节（两路各自算），多出来的照读不误
+    let cut = run_collect(&mut talking(), secs, &never, 4).unwrap();
+    assert_eq!(cut.stdout, b"said");
+    assert_eq!(cut.stderr, b"said");
+    assert!(run_collect(&mut succeeding(), secs, &never, 10)
+        .unwrap()
+        .status
+        .success());
+}
+
+#[test]
+fn a_collected_run_that_cannot_start_or_never_ends_is_an_error() {
+    let never = AtomicBool::new(false);
+    let secs = Duration::from_secs(5);
+    let Err(Stopped::Start(why)) = run_collect(
+        &mut Command::new("pikna-no-such-external-tool"),
+        secs,
+        &never,
+        10,
+    ) else {
+        panic!("找不到的程序应当是启动失败");
+    };
+    assert!(why.contains("pikna-no-such-external-tool"), "{why}");
+
+    let started = std::time::Instant::now();
+    let stopped = run_collect(&mut lingering(), Duration::from_millis(200), &never, 10);
+    assert_eq!(stopped.unwrap_err(), Stopped::Timeout);
+    assert!(started.elapsed() < secs, "到点就该杀掉它");
+}
+
+#[test]
+fn a_collected_run_stops_at_once_when_told_to() {
+    let secs = Duration::from_secs(30);
+    // 一开始就叫停：连等都不用等
+    let stopped = AtomicBool::new(true);
+    let started = std::time::Instant::now();
+    assert_eq!(
+        run_collect(&mut lingering(), secs, &stopped, 10).unwrap_err(),
+        Stopped::Cancelled
+    );
+    assert!(started.elapsed() < Duration::from_secs(4));
+
+    // 跑到一半被叫停
+    let flag = Arc::new(AtomicBool::new(false));
+    let setter = flag.clone();
+    let handle = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(150));
+        setter.store(true, Ordering::SeqCst);
+    });
+    let started = std::time::Instant::now();
+    assert_eq!(
+        run_collect(&mut lingering(), secs, &flag, 10).unwrap_err(),
+        Stopped::Cancelled
+    );
+    handle.join().unwrap();
+    assert!(started.elapsed() < Duration::from_secs(4), "叫停就该杀掉它");
 }
 
 #[test]

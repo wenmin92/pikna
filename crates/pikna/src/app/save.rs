@@ -312,6 +312,7 @@ impl App {
                 Finished::Stats { id, stats } => self.on_stats(id, stats),
                 Finished::SourceSize { id, bytes } => self.on_source_size(id, bytes),
                 Finished::Tile { ticket, result } => self.on_tile(ticket, result),
+                Finished::Ocr { ticket, result } => self.on_ocr(ticket, result),
             }
         }
     }

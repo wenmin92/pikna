@@ -88,7 +88,9 @@ fn picked_start(outcome: Outcome) -> Option<PathBuf> {
         | Outcome::Abandon
         | Outcome::Rename(_)
         | Outcome::Change(_)
-        | Outcome::Defaults(_) => panic!("应当去选文件夹"),
+        | Outcome::Defaults(_)
+        | Outcome::CopyText { .. }
+        | Outcome::SaveText(_) => panic!("应当去选文件夹"),
     }
 }
 
@@ -115,7 +117,9 @@ fn started_with_prefs(outcome: Outcome) -> (u64, batch::Job, Arc<AtomicBool>, Co
         | Outcome::Abandon
         | Outcome::Rename(_)
         | Outcome::Change(_)
-        | Outcome::Defaults(_) => panic!("应当开始转换"),
+        | Outcome::Defaults(_)
+        | Outcome::CopyText { .. }
+        | Outcome::SaveText(_) => panic!("应当开始转换"),
     }
 }
 
@@ -131,7 +135,9 @@ fn revealed(outcome: Outcome) -> PathBuf {
         | Outcome::Abandon
         | Outcome::Rename(_)
         | Outcome::Change(_)
-        | Outcome::Defaults(_) => panic!("应当去文件管理器里选中"),
+        | Outcome::Defaults(_)
+        | Outcome::CopyText { .. }
+        | Outcome::SaveText(_) => panic!("应当去文件管理器里选中"),
     }
 }
 

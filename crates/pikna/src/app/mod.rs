@@ -38,6 +38,7 @@ mod paste;
 mod picture_file;
 mod popup;
 mod print;
+mod recognize;
 mod save;
 mod settings;
 mod sheet;

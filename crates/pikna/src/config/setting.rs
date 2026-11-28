@@ -24,6 +24,7 @@ use super::{
     DEFAULT_ZOOM_STEP, FONT_SIZE, MAX_TOOLS, SLIDESHOW_SECS, ZOOM_STEP,
 };
 use crate::keymap::{self, Keymap};
+use crate::ocr::{langs, Engine};
 use crate::platform::assoc::choice;
 
 /// 设置的值是什么类型（设置面板据此选开关、颜色框还是数字框）。
@@ -34,7 +35,8 @@ pub enum Kind {
     Seconds,
     /// 一个整数，范围见 [`Setting::whole_range`]。
     Whole,
-    /// 一段文字（目前只有要设成默认的格式表达式）。
+    /// 一段文字：要设成默认的格式表达式、识别引擎的名字、识别语言的清单、tesseract 的位置
+    /// （各自怎么检查见 [`Setting::parse`]）。
     Text,
 }
 
@@ -53,11 +55,14 @@ pub enum Setting {
     CacheSize,
     SlideshowInterval,
     SlideshowLoop,
+    OcrEngine,
+    OcrLanguages,
+    OcrTesseract,
     DefaultFormats,
 }
 
 impl Setting {
-    pub const ALL: [Setting; 13] = [
+    pub const ALL: [Setting; 16] = [
         Setting::SingleInstance,
         Setting::OnTop,
         Setting::FontSize,
@@ -70,6 +75,9 @@ impl Setting {
         Setting::CacheSize,
         Setting::SlideshowInterval,
         Setting::SlideshowLoop,
+        Setting::OcrEngine,
+        Setting::OcrLanguages,
+        Setting::OcrTesseract,
         Setting::DefaultFormats,
     ];
 
@@ -88,6 +96,9 @@ impl Setting {
             Setting::CacheSize => "cache.size",
             Setting::SlideshowInterval => "slideshow.interval",
             Setting::SlideshowLoop => "slideshow.loop",
+            Setting::OcrEngine => "ocr.engine",
+            Setting::OcrLanguages => "ocr.languages",
+            Setting::OcrTesseract => "ocr.tesseract",
             Setting::DefaultFormats => "default_app.formats",
         }
     }
@@ -101,6 +112,7 @@ impl Setting {
             }
             Setting::Wrap | Setting::Preload | Setting::CacheSize => "浏览与缓存",
             Setting::SlideshowInterval | Setting::SlideshowLoop => "幻灯片",
+            Setting::OcrEngine | Setting::OcrLanguages | Setting::OcrTesseract => "文字识别",
             Setting::DefaultFormats => "默认程序",
         }
     }
@@ -120,6 +132,9 @@ impl Setting {
             Setting::CacheSize => "解码缓存上限（MB）",
             Setting::SlideshowInterval => "幻灯片间隔（秒）",
             Setting::SlideshowLoop => "幻灯片循环播放",
+            Setting::OcrEngine => "识别引擎",
+            Setting::OcrLanguages => "识别语言",
+            Setting::OcrTesseract => "tesseract 的位置",
             Setting::DefaultFormats => "要设成默认的格式",
         }
     }
@@ -139,6 +154,11 @@ impl Setting {
             Setting::CacheSize => "已解码图像占内存的上限，超过了丢最久没看的（64～16384）",
             Setting::SlideshowInterval => "幻灯片每张停留几秒（0.5～3600，可带小数）",
             Setting::SlideshowLoop => "幻灯片播到最后一张后回到第一张（true 或 false）",
+            Setting::OcrEngine => "文字识别用哪个引擎（auto、system 或 tesseract：auto 先用系统自带的）",
+            Setting::OcrLanguages => "要识别的语言，先写的优先（如 zh-Hans,en；不写就按系统语言）",
+            Setting::OcrTesseract => {
+                "tesseract 程序的位置（不写就自己找：先看 PATH，再看常见的安装位置）"
+            }
             Setting::DefaultFormats => {
                 "set-default 与“默认程序”页要设成默认的格式（仅 Windows；组合名、格式名或扩展名，-gif 是去掉）"
             }
@@ -154,7 +174,10 @@ impl Setting {
             | Setting::SlideshowLoop => Kind::Bool,
             Setting::Background | Setting::Border => Kind::Color,
             Setting::SlideshowInterval => Kind::Seconds,
-            Setting::DefaultFormats => Kind::Text,
+            Setting::OcrEngine
+            | Setting::OcrLanguages
+            | Setting::OcrTesseract
+            | Setting::DefaultFormats => Kind::Text,
             Setting::FontSize | Setting::BorderWidth | Setting::ZoomStep | Setting::CacheSize => {
                 Kind::Whole
             }
@@ -176,6 +199,9 @@ impl Setting {
             | Setting::Preload
             | Setting::SlideshowInterval
             | Setting::SlideshowLoop
+            | Setting::OcrEngine
+            | Setting::OcrLanguages
+            | Setting::OcrTesseract
             | Setting::DefaultFormats => None,
         }
     }
@@ -207,6 +233,16 @@ impl Setting {
             Setting::SlideshowLoop => {
                 Value::Bool(cfg.slideshow_loop.unwrap_or(DEFAULT_SLIDESHOW_LOOP))
             }
+            Setting::OcrEngine => Value::Str(cfg.ocr_engine.unwrap_or_default().key().to_string()),
+            Setting::OcrLanguages => {
+                Value::Str(cfg.ocr_languages.as_deref().unwrap_or_default().join(","))
+            }
+            Setting::OcrTesseract => Value::Str(
+                cfg.ocr_tesseract
+                    .as_ref()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_default(),
+            ),
             Setting::DefaultFormats => Value::Str(
                 cfg.default_formats
                     .clone()
@@ -267,11 +303,34 @@ impl Setting {
                 }
                 Ok(seconds_value(Duration::from_secs_f64(secs)))
             }
-            Kind::Text => {
-                // 读得懂才收；存规范写法，读回来才对得上
-                choice::parse(raw)?;
-                Ok(Value::Str(choice::normalize(raw)))
-            }
+            // 读得懂才收；存规范写法，读回来才对得上
+            Kind::Text => match self {
+                Setting::OcrEngine => Engine::from_key(raw)
+                    .map(|engine| Value::Str(engine.key().to_string()))
+                    .ok_or_else(|| format!("“{raw}”不是识别引擎，应写 auto、system 或 tesseract")),
+                // 空的是“按系统语言”
+                Setting::OcrLanguages => {
+                    langs::parse_list(raw).map(|list| Value::Str(list.join(",")))
+                }
+                // 空的是“自己去找”；位置对不对到用的时候才知道（文件可以之后再装）
+                Setting::OcrTesseract => Ok(Value::Str(raw.to_string())),
+                Setting::DefaultFormats => {
+                    choice::parse(raw)?;
+                    Ok(Value::Str(choice::normalize(raw)))
+                }
+                Setting::SingleInstance
+                | Setting::OnTop
+                | Setting::FontSize
+                | Setting::Background
+                | Setting::Border
+                | Setting::BorderWidth
+                | Setting::ZoomStep
+                | Setting::Wrap
+                | Setting::Preload
+                | Setting::CacheSize
+                | Setting::SlideshowInterval
+                | Setting::SlideshowLoop => Err(format!("“{}”不是文字设置", self.name())),
+            },
         }
     }
 

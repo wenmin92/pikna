@@ -16,6 +16,7 @@ use pikna_raster::{Bitmap, Stats};
 use crate::batch;
 use crate::edit::EditOp;
 use crate::encode::{Measured, Written};
+use crate::ocr::{self, Recognized};
 use crate::picture::Picture;
 use crate::platform::clipboard::Content;
 use crate::platform::Answer;
@@ -74,6 +75,12 @@ pub enum Finished {
     Tile {
         ticket: u64,
         result: Result<Bitmap, String>,
+    },
+    /// 识别文字面板要的一次识别的结果。`ticket` 是这一次识别的编号：面板已经关了、
+    /// 或点了“重新识别”，迟到的结果编号对不上，直接丢掉。
+    Ocr {
+        ticket: u64,
+        result: Result<Recognized, ocr::Error>,
     },
 }
 

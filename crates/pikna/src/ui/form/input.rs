@@ -532,7 +532,17 @@ impl Form {
                 self.drag = Some(Drag::Slider(target.field));
                 self.slide_to(target.field, x)
             }
-            Field::Choice(_) | Field::List(_) => self.pick(target.field, target.sub),
+            Field::Choice(_) => self.pick(target.field, target.sub),
+            Field::List(l) => {
+                let repeat = l.repeat;
+                let ev = self.pick(target.field, target.sub);
+                // 点的是已经选着的那一项：要求重报的列表也报一次
+                if repeat && ev == Event::None {
+                    Event::Changed(target.field)
+                } else {
+                    ev
+                }
+            }
             Field::Check(c) => {
                 let on = !c.on;
                 self.set_checked(target.field, on);

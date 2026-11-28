@@ -29,6 +29,17 @@ fn another_whole(setting: Setting) -> i64 {
     }
 }
 
+/// 文字设置里一个合法、又和默认值不同的写法。
+fn another_text(setting: Setting) -> &'static str {
+    match setting {
+        Setting::DefaultFormats => "raw svg",
+        Setting::OcrEngine => "tesseract",
+        Setting::OcrLanguages => "zh-Hans,en",
+        Setting::OcrTesseract => "C:/Tools/tesseract.exe",
+        other => panic!("{}不是文字设置", other.name()),
+    }
+}
+
 fn temp_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("pikna-setting-{tag}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
@@ -165,6 +176,91 @@ fn every_setting_names_its_table_and_belongs_to_a_group() {
 }
 
 #[test]
+fn the_ocr_engine_is_one_of_three_and_stored_by_its_key() {
+    let out = one("", set_op("ocr.engine", " Tesseract "));
+    assert!(out.contains("[ocr]"), "{out}");
+    assert!(out.contains("engine = \"tesseract\""), "{out}");
+    assert_eq!(cfg(&out).ocr_engine, Some(Engine::Tesseract));
+    assert_eq!(get(&cfg(&out), "ocr.engine").unwrap(), "tesseract");
+    // 中文名也认，存的还是 key
+    let out = one("", set_op("ocr.engine", "系统自带"));
+    assert!(out.contains("engine = \"system\""), "{out}");
+    // 没设过：自动
+    assert_eq!(get(&cfg(""), "ocr.engine").unwrap(), "auto");
+    for bad in ["bing", "", "windows"] {
+        let why = failure("", set_op("ocr.engine", bad));
+        assert!(
+            why.contains("auto") && why.contains("tesseract"),
+            "{bad:?}: {why}"
+        );
+    }
+    let back = one(&out, Op::unset("ocr.engine"));
+    assert_eq!(cfg(&back).ocr_engine, None);
+    assert_eq!(get(&cfg(&back), "ocr.engine").unwrap(), "auto");
+}
+
+#[test]
+fn ocr_languages_are_stored_as_tags_in_the_order_given() {
+    // 逗号、分号、空白、加号都能隔开；tesseract 的名字与下划线写法换成标签；重复的去掉
+    let out = one("", set_op("ocr.languages", "zh_CN; en-us chi_tra+EN-US"));
+    assert!(
+        out.contains("languages = \"zh-Hans,en-US,zh-Hant\""),
+        "{out}"
+    );
+    assert_eq!(
+        cfg(&out).ocr_languages,
+        Some(vec![
+            "zh-Hans".to_string(),
+            "en-US".to_string(),
+            "zh-Hant".to_string()
+        ])
+    );
+    assert_eq!(
+        get(&cfg(&out), "ocr.languages").unwrap(),
+        "zh-Hans,en-US,zh-Hant"
+    );
+    // 空的是“按系统语言”：和没设过读回来一样
+    let out = one("", set_op("ocr.languages", ""));
+    assert_eq!(get(&cfg(&out), "ocr.languages").unwrap(), "");
+    assert_eq!(get(&cfg(""), "ocr.languages").unwrap(), "");
+    // 不像语言的拒绝，并说清楚怎么写
+    let why = failure("", set_op("ocr.languages", "en, 火星语"));
+    assert!(why.contains("火星语") && why.contains("zh-Hans"), "{why}");
+}
+
+#[test]
+fn the_tesseract_location_is_kept_as_written_even_with_backslashes_and_spaces() {
+    let path = r"C:\Program Files\Tesseract-OCR\tesseract.exe";
+    let out = one("", set_op("ocr.tesseract", path));
+    assert!(cfg(&out).problems.is_empty(), "{out}");
+    assert_eq!(cfg(&out).ocr_tesseract, Some(PathBuf::from(path)), "{out}");
+    assert_eq!(get(&cfg(&out), "ocr.tesseract").unwrap(), path);
+    // 空的是“自己去找”
+    let out = one(&out, set_op("ocr.tesseract", "  "));
+    assert_eq!(cfg(&out).ocr_tesseract, None, "{out}");
+    assert_eq!(get(&cfg(&out), "ocr.tesseract").unwrap(), "");
+}
+
+#[test]
+fn the_ocr_settings_make_up_a_group_of_their_own() {
+    let ocr: Vec<Setting> = Setting::ALL
+        .into_iter()
+        .filter(|s| s.group() == "文字识别")
+        .collect();
+    assert_eq!(
+        ocr,
+        [
+            Setting::OcrEngine,
+            Setting::OcrLanguages,
+            Setting::OcrTesseract
+        ]
+    );
+    // 同一组挨着排，面板上才不会出现两个同名的标题
+    let first = Setting::ALL.iter().position(|s| *s == ocr[0]).unwrap();
+    assert!(Setting::ALL[first..first + 3] == ocr[..]);
+}
+
+#[test]
 fn the_default_formats_are_checked_and_stored_in_their_plain_spelling() {
     // 读得懂才收；写进文件、读回来的都是规范写法（词之间一个空格）
     let out = one("", set_op("default_app.formats", "photos,  HEIC;\t-gif"));
@@ -259,7 +355,7 @@ fn every_setting_has_an_example_in_the_template_that_set_just_uncomments() {
             Kind::Color => "#123456".to_string(),
             Kind::Seconds => "7.5".to_string(),
             Kind::Whole => another_whole(setting).to_string(),
-            Kind::Text => "raw svg".to_string(),
+            Kind::Text => another_text(setting).to_string(),
         };
         let out = one(&template, set_op(setting.name(), &other));
         assert_eq!(
@@ -601,7 +697,7 @@ fn every_setting_round_trips_through_set_and_get() {
             Kind::Color => "#0a0b0c".to_string(),
             Kind::Seconds => "12.5".to_string(),
             Kind::Whole => another_whole(setting).to_string(),
-            Kind::Text => "raw svg".to_string(),
+            Kind::Text => another_text(setting).to_string(),
         };
         let out = one("", set_op(setting.name(), &raw));
         let config = cfg(&out);

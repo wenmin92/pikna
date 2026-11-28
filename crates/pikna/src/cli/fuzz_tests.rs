@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use pikna_raster::Bitmap;
 
+use super::ocr::Job as OcrJob;
 use super::{parse, wildcard_match, Command};
 use crate::codec::{Decoded, Frame};
 use crate::config::JpegPrefs;
@@ -38,6 +39,10 @@ const WORDS: &[&[u8]] = &[
     b"\n--max-size\n",
     b"\n--sharpen\n",
     b"\n--replace-color\n",
+    b"\n--lang\n",
+    b"\n--engine\n",
+    b"\n--page\n",
+    b"\n--tesseract\n",
     b"=",
     b":",
     b",",
@@ -209,6 +214,21 @@ fn seeds() -> Vec<Sample> {
             "config",
             lines(&["config", "set", "view.background", "#202020"]),
         ),
+        (
+            "ocr",
+            lines(&[
+                "ocr",
+                "scan.png",
+                "-l",
+                "zh-Hans,en",
+                "--engine=tesseract",
+                "--page",
+                "2",
+                "--json",
+                "-o",
+                "scan.json",
+            ]),
+        ),
         ("keys", lines(&["config", "set", "keys.Ctrl+G", "fit"])),
         ("unset", lines(&["config", "unset", "tool.1"])),
         ("get", lines(&["config", "get", "slideshow.interval"])),
@@ -238,11 +258,33 @@ fn tiny() -> Bitmap {
 /// 处理之后超过这么多像素，就不再往下编码了：再往后只是在比谁的压缩慢，与解析无关。
 const BIG: usize = 2_000_000;
 
+/// 读懂了的 `ocr` 命令：要么列语言，要么有图可认；页码在说好的范围里；语言都是规范的写法。
+fn check_ocr(job: &OcrJob) -> Result<(), String> {
+    // 列语言就不该有图；不列语言就该有图
+    if job.list_languages != job.inputs.is_empty() {
+        return Err("既没有输入又不是列语言（或者两样都有）却解析成功了".to_string());
+    }
+    if job.json && job.single {
+        return Err("--json 与 --single 同时有效".to_string());
+    }
+    if job.page.is_some_and(|page| page >= 100_000) {
+        return Err(format!("页码 {:?} 超出范围", job.page));
+    }
+    for tag in job.languages.iter().flatten() {
+        if tag.is_empty() || tag.contains(char::is_whitespace) {
+            return Err(format!("语言“{tag}”不是规范的写法"));
+        }
+    }
+    Ok(())
+}
+
 fn check(_: &Sample, data: &[u8]) -> Result<(), String> {
     let text = String::from_utf8_lossy(data);
     let args: Vec<OsString> = text.split('\n').map(OsString::from).collect();
-    let Ok(Command::Convert(job)) = parse(&args) else {
-        return Ok(());
+    let job = match parse(&args) {
+        Ok(Command::Convert(job)) => job,
+        Ok(Command::Ocr(job)) => return check_ocr(&job),
+        _ => return Ok(()),
     };
     // 读懂了的命令，各项数值都在说好的范围里
     if !(1..=100).contains(&job.quality) {

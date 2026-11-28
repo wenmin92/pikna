@@ -23,6 +23,7 @@ use std::time::{Duration, SystemTime};
 pub use state::{ColorPrefs, ConvertPrefs, ExportPrefs, JpegPrefs, State};
 
 use self::toml::{Entry, Value};
+use crate::ocr::{self, langs, Engine};
 use crate::platform::assoc::choice;
 
 /// 外部工具最多几个（和 Vieas 一样是 8 个槽）。
@@ -77,6 +78,11 @@ pub struct Config {
     /// `[default_app]`：`pikna set-default` 与设置里“默认程序”页要设成默认的格式（格式表达式，
     /// 见 [`crate::platform::assoc::choice`]；存的是规范写法）。只有 Windows 用得上；没写就用内置的。
     pub default_formats: Option<String>,
+    /// `[ocr]`：文字识别用哪个引擎、认哪些语言（BCP-47 标签，先写的优先）、tesseract 在哪；
+    /// 没写就是自动挑引擎、按系统的语言认、自己去找 tesseract。
+    pub ocr_engine: Option<Engine>,
+    pub ocr_languages: Option<Vec<String>>,
+    pub ocr_tesseract: Option<PathBuf>,
     pub keys: Vec<Binding>,
     pub tools: Vec<ToolSpec>,
     /// 读配置时发现的问题，每条一句话，带行号，给用户看。
@@ -233,6 +239,7 @@ impl Config {
                 ("browse", false) => cfg.read_browse(table, &mut problems),
                 ("cache", false) => cfg.read_cache(table, &mut problems),
                 ("default_app", false) => cfg.read_default_app(table, &mut problems),
+                ("ocr", false) => cfg.read_ocr(table, &mut problems),
                 ("keys", false) => cfg.read_keys(table, &mut problems),
                 ("tool", true) => cfg.read_tool(table, &mut problems),
                 ("tool", false) => problems.add(
@@ -241,7 +248,7 @@ impl Config {
                 ),
                 (
                     name @ ("view" | "slideshow" | "window" | "ui" | "browse" | "cache"
-                    | "default_app" | "keys"),
+                    | "default_app" | "ocr" | "keys"),
                     true,
                 ) => problems.add(table.line, format!("应写成 [{name}]（一层方括号）")),
                 (name, true) => problems.add(table.line, format!("不认识的 [[{name}]]")),
@@ -345,6 +352,49 @@ impl Config {
                 }
                 other => problems.add(e.line, format!("[default_app] 里不认识的设置“{other}”")),
             }
+        }
+    }
+
+    fn read_ocr(&mut self, table: &toml::Table, problems: &mut Problems) {
+        for e in &table.entries {
+            let key = e.key.as_str();
+            if !matches!(key, "engine" | "languages" | "tesseract") {
+                problems.add(e.line, format!("[ocr] 里不认识的设置“{key}”"));
+                continue;
+            }
+            let Some(text) = problems.want(e, "字符串", Value::as_str) else {
+                continue;
+            };
+            match key {
+                "engine" => match Engine::from_key(text) {
+                    Some(engine) => self.ocr_engine = Some(engine),
+                    None => problems.add(
+                        e.line,
+                        format!(
+                            "[ocr] engine：“{text}”不是识别引擎，应写 auto、system 或 tesseract"
+                        ),
+                    ),
+                },
+                "languages" => match langs::parse_list(text) {
+                    Ok(list) => self.ocr_languages = Some(list),
+                    Err(why) => problems.add(e.line, format!("[ocr] languages：{why}")),
+                },
+                // 空串是“自己去找”
+                _ => {
+                    self.ocr_tesseract = Some(text.trim())
+                        .filter(|t| !t.is_empty())
+                        .map(PathBuf::from);
+                }
+            }
+        }
+    }
+
+    /// 识别文字时的偏好（没写的用默认：自动挑引擎、按系统语言、自己找 tesseract）。
+    pub fn ocr_prefs(&self) -> ocr::Prefs {
+        ocr::Prefs {
+            engine: self.ocr_engine.unwrap_or_default(),
+            languages: self.ocr_languages.clone().unwrap_or_default(),
+            tesseract: self.ocr_tesseract.clone(),
         }
     }
 

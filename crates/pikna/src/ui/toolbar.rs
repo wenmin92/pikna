@@ -32,6 +32,9 @@ pub enum Action {
     /// 批量转换：把当前文件夹（或压缩包）里的全部图像转成别的格式。
     /// 没有工具栏按钮，只出现在右键菜单与快捷键里。
     Convert,
+    /// 识别文字：认出当前图像（含还没保存的修改）里的文字，在图上框出每一行，选好复制或存成文本。
+    /// 没有工具栏按钮，只出现在右键菜单与快捷键里。
+    Ocr,
     /// 旋转、翻转：没有工具栏按钮，只出现在右键菜单与快捷键里。
     RotateLeft,
     RotateRight,
@@ -171,6 +174,7 @@ impl Action {
             | Action::Paste
             | Action::Save
             | Action::Convert
+            | Action::Ocr
             | Action::Info
             | Action::Exif
             | Action::Fullscreen
@@ -492,6 +496,8 @@ impl Look {
             Action::Copy | Action::Wallpaper | Action::Print => self.has_picture,
             Action::CopyFile => self.loose_file,
             Action::Convert => self.has_file && !self.tool_open,
+            // 要有图，面板开着时让位：识别的是此刻的画面，面板里调着的东西还没生效
+            Action::Ocr => self.has_picture && !self.tool_open,
             // 播放中永远能停；要开始得有的翻，而且不能正在改图
             Action::Slideshow => self.slideshow_on || (self.can_navigate && !self.tool_open),
             // 动画才有得停、有帧可看，文档的页只有得翻；面板开着时动画本来就停在当前这一帧，帧号不能再动

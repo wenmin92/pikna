@@ -177,6 +177,68 @@ fn the_default_app_formats_are_read_checked_and_kept_in_their_plain_spelling() {
 }
 
 #[test]
+fn the_ocr_table_is_read_and_turned_into_preferences() {
+    let cfg = Config::parse(
+        "[ocr]\nengine = \"System\"\nlanguages = \"zh_CN, en\"\ntesseract = \"C:\\\\Tools\\\\tesseract.exe\"\n",
+    );
+    assert_eq!(cfg.problems, Vec::<String>::new());
+    assert_eq!(cfg.ocr_engine, Some(Engine::System));
+    assert_eq!(
+        cfg.ocr_languages,
+        Some(vec!["zh-Hans".to_string(), "en".to_string()])
+    );
+    assert_eq!(
+        cfg.ocr_tesseract,
+        Some(PathBuf::from("C:\\Tools\\tesseract.exe"))
+    );
+    assert_eq!(
+        cfg.ocr_prefs(),
+        crate::ocr::Prefs {
+            engine: Engine::System,
+            languages: vec!["zh-Hans".to_string(), "en".to_string()],
+            tesseract: Some(PathBuf::from("C:\\Tools\\tesseract.exe")),
+        }
+    );
+    // 什么也没写：自动、系统语言、自己找
+    assert_eq!(Config::parse("[ocr]\n"), Config::default());
+    assert_eq!(Config::default().ocr_prefs(), crate::ocr::Prefs::default());
+    // 空的 tesseract 位置就是“自己找”
+    assert_eq!(
+        Config::parse("[ocr]\ntesseract = \"  \"\n").ocr_tesseract,
+        None
+    );
+}
+
+#[test]
+fn bad_ocr_settings_are_reported_with_their_line_and_ignored() {
+    for (line, word) in [
+        ("engine = \"bing\"", "不是识别引擎"),
+        ("engine = 1", "字符串"),
+        ("languages = \"en, 火星语\"", "火星语"),
+        ("languages = true", "字符串"),
+        ("tesseract = 7", "字符串"),
+        ("engines = \"auto\"", "engines"),
+    ] {
+        let cfg = Config::parse(&format!("[ocr]\n{line}\n"));
+        assert_eq!(
+            cfg.ocr_prefs(),
+            crate::ocr::Prefs::default(),
+            "{line} 不该生效"
+        );
+        assert_eq!(cfg.problems.len(), 1, "{line}: {:?}", cfg.problems);
+        assert!(
+            cfg.problems[0].starts_with("第 2 行"),
+            "{}",
+            cfg.problems[0]
+        );
+        assert!(cfg.problems[0].contains(word), "{}", cfg.problems[0]);
+    }
+    let cfg = Config::parse("[[ocr]]\n");
+    assert_eq!(cfg.problems.len(), 1);
+    assert!(cfg.problems[0].contains("[ocr]"), "{:?}", cfg.problems);
+}
+
+#[test]
 fn bad_whole_number_settings_are_reported_and_ignored() {
     // 过小、过大、小数、写成字符串、写错类型：各记一条带行号的问题，都不生效
     for (table, line, word) in [

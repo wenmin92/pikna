@@ -184,6 +184,34 @@ fn a_click_picks_the_item_under_the_pointer_wherever_the_list_is_scrolled_to() {
 }
 
 #[test]
+fn a_list_built_to_repeat_clicks_also_reports_a_click_on_the_selected_item() {
+    let mut f = Form::new(
+        "列表",
+        vec![
+            Field::text("说明"),
+            Field::list_of(items(5), 0, 7).with_repeat_clicks(),
+            Field::buttons(vec![Button::new("ok", "好", Role::Primary)]),
+        ],
+    );
+    f.layout(900, 700, 14);
+    let (x, y) = at_row(&f, 0);
+    assert_eq!(
+        f.mouse_down(x, y),
+        Event::Changed(LIST),
+        "第一项本来就选着，点它也报"
+    );
+    f.mouse_up(x, y);
+    assert_eq!(f.selected(LIST), 0);
+    // 键盘照旧：没动就不报
+    assert_eq!(press(&mut f, Key::Up), Event::None);
+    // 点别的项：照常报，只报这一次
+    let (x, y) = at_row(&f, 2);
+    assert_eq!(f.mouse_down(x, y), Event::Changed(LIST));
+    f.mouse_up(x, y);
+    assert_eq!(f.selected(LIST), 2);
+}
+
+#[test]
 fn the_one_empty_row_of_an_empty_list_cannot_be_picked() {
     let mut f = form_of(0, 7);
     let r = f.rows[LIST];
