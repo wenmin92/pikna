@@ -525,6 +525,46 @@ else
   echo "skip  Photo CD check (no fixture at $fixtures/hopper.pcd)"
 fi
 
+# 3e17. Autodesk FLIC animations and Quake II WAL textures. convert writes the first frame of an animation, so each FLIC is
+#       compared with the first frame of its reference strip (the frames side by side, drawn by the generating script, not by
+#       a decoder). A FLIC cut inside its last frame still opens, one cut inside its first frame is refused. A WAL has no
+#       palette of its own: next to colormap.pcx (a made-up one here: indices 1 to 4 are red, blue, green and white) or inside
+#       a Quake II folder tree it must give quad.png exactly, and with no palette near it is refused with a reason that names
+#       colormap.pcx.
+if [ -f "$fixtures/delta-lc.fli" ]; then
+  for triple in delta-lc.fli:delta-lc-fli-ref.png:0,0,40,12 delta-ss2.flc:delta-ss2-flc-ref.png:0,0,37,9; do
+    name="${triple%%:*}"
+    rest="${triple#*:}"
+    strip="${rest%%:*}"
+    first="${rest#*:}"
+    expect "$name is opened" "$BIN" convert "$fixtures/$name" -o "$tmp/flic-$name.png" --strip
+    expect "the first frame is cut out of $strip" "$BIN" convert "$fixtures/$strip" -o "$tmp/flic-ref-$name.png" --strip --crop "$first"
+    expect "$name agrees with the first frame of $strip" cmp -s "$tmp/flic-$name.png" "$tmp/flic-ref-$name.png"
+  done
+  head -c "$(( $(wc -c < "$fixtures/delta-lc.fli") - 20 ))" "$fixtures/delta-lc.fli" > "$tmp/cut-late.fli"
+  expect "a FLIC cut inside its last frame still opens" "$BIN" convert "$tmp/cut-late.fli" -o "$tmp/flic-cut-late.png"
+  head -c 140 "$fixtures/delta-lc.fli" > "$tmp/cut-first.fli"
+  expect "a FLIC cut inside its first frame is refused" bash -c "! '$BIN' convert '$tmp/cut-first.fli' -o '$tmp/flic-cut-first.png'"
+else
+  echo "skip  FLIC check (no fixture at $fixtures/delta-lc.fli)"
+fi
+if [ -f "$fixtures/quad.wal" ] && [ -f "$fixtures/colormap.pcx" ]; then
+  expect "quad.wal is opened next to its colormap.pcx" "$BIN" convert "$fixtures/quad.wal" -o "$tmp/wal.png" --strip
+  expect "quad.png is re-encoded" "$BIN" convert "$fixtures/quad.png" -o "$tmp/wal-ref.png" --strip
+  expect "quad.wal agrees with quad.png" cmp -s "$tmp/wal.png" "$tmp/wal-ref.png"
+  mkdir -p "$tmp/q2/baseq2/pics" "$tmp/q2/baseq2/textures/e1u1" "$tmp/q2-lonely"
+  cp "$fixtures/colormap.pcx" "$tmp/q2/baseq2/pics/colormap.pcx"
+  cp "$fixtures/quad.wal" "$tmp/q2/baseq2/textures/e1u1/quad.wal"
+  cp "$fixtures/quad.wal" "$tmp/q2-lonely/quad.wal"
+  expect "a WAL in a Quake II folder tree finds the palette in baseq2/pics" \
+    "$BIN" convert "$tmp/q2/baseq2/textures/e1u1/quad.wal" -o "$tmp/wal-tree.png" --strip
+  expect "the WAL in the folder tree agrees with quad.png" cmp -s "$tmp/wal-tree.png" "$tmp/wal-ref.png"
+  expect "a WAL with no palette near it is refused, and the reason names colormap.pcx" \
+    bash -c "out=\$('$BIN' convert '$tmp/q2-lonely/quad.wal' -o '$tmp/wal-lonely.png' 2>&1 || true); [ ! -e '$tmp/wal-lonely.png' ] && grep -q colormap.pcx <<<\"\$out\""
+else
+  echo "skip  WAL check (no fixtures at $fixtures/quad.wal and $fixtures/colormap.pcx)"
+fi
+
 # 3f. Windows metafiles need the system's GDI+: here they are recognized and refused, and the reason says so
 if [ -f "$fixtures/quad.emf" ]; then
   expect "an EMF is refused with the reason (needs Windows)" \

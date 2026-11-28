@@ -74,7 +74,8 @@ const RAW_MIMES: &[&str] = &[
 /// Aseprite、Blender）有它们自己的阅读器与编辑器，pikna 只把 PDF 一页页画成位图，或者只显示文件里事先存好的预览图
 /// （GIMP 的 XCF 与 Aseprite 的文件没有预览图，是自己把图层叠出来的；Blender 的场景只能显示文件头里存的缩略图），当预览用，
 /// 不该因为用户登记了默认看图软件就把它们的默认程序顶掉；Windows 的动画光标（ANI）是装进系统当鼠标指针的，
-/// 看一眼可以，也不该被抢走默认程序；CCZ 是游戏引擎给各种资源套的压缩，不都是图片；`.basis` 同时是量子化学基组文件的扩展名。
+/// 看一眼可以，也不该被抢走默认程序；FLI 与 FLC 是动画，视频播放器也认；WAL 贴图要靠旁边的 Quake II 调色板才显示得出来；
+/// CCZ 是游戏引擎给各种资源套的压缩，不都是图片；`.basis` 同时是量子化学基组文件的扩展名。
 /// 两个系统都照这张表办：Linux / BSD 不把它们排进默认程序表，Windows 不把它们写进 `Capabilities`
 /// （设置“默认应用”里 pikna 名下的类型少了这些，要逐个去点的也就少了）；“打开方式”里它们照常都有。
 pub const OPEN_WITH_ONLY: &[&str] = &[
@@ -101,6 +102,8 @@ pub const OPEN_WITH_ONLY: &[&str] = &[
     "tim",
     "msp",
     "macpaint",
+    "flic",
+    "wal",
     "fits",
     "pcd",
     "aseprite",
@@ -587,6 +590,27 @@ pub const FAMILIES: &[Family] = &[
         label: "MacPaint 图像",
         exts: &["mac", "pntg"],
         mimes: &["application/x-macpaint", "image/x-macpaint"],
+    },
+    // Autodesk 的 FLI 与 FLC 动画：视频播放器也认，所以只进“打开方式”；shared-mime-info 里的正式名字是 video/x-flic，
+    // 同上，首项写成 application/ 开头的别名（video/x-fli 与 video/x-flc 是常见的旧写法）
+    Family {
+        id: "flic",
+        label: "Autodesk FLIC 动画",
+        exts: &["fli", "flc"],
+        mimes: &[
+            "application/x-flic",
+            "video/x-flic",
+            "video/x-fli",
+            "video/x-flc",
+        ],
+    },
+    // Quake II 的 WAL 贴图：没有登记过的名字，照惯例起的；贴图不带调色板（要到旁边找 Quake II 的 colormap.pcx），
+    // 只进“打开方式”
+    Family {
+        id: "wal",
+        label: "Quake II WAL 贴图",
+        exts: &["wal"],
+        mimes: &["application/x-quake2-wal", "image/x-quake2-wal"],
     },
     Family {
         id: "aseprite",

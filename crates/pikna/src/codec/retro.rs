@@ -1,4 +1,4 @@
-//! 老式位图格式：PCX、DCX、SGI、Sun Raster、XBM、XPM、WBMP，以及 XWD、TIM、MSP、MacPaint、Amiga 的 IFF、Mac 的 PICT、柯达的 Photo CD。
+//! 老式位图格式：PCX、DCX、SGI、Sun Raster、XBM、XPM、WBMP，以及 XWD、TIM、MSP、MacPaint、Amiga 的 IFF、Mac 的 PICT、柯达的 Photo CD、Autodesk 的 FLI 与 FLC 动画、Quake II 的 WAL 贴图。
 //!
 //! 都是自写的解码，没有额外依赖（PICT 里嵌的 QuickTime JPEG 与 PNG 借用本程序已有的解码器）。
 //! 这些格式今天已经很少见，各自只做常见的变体：
@@ -7,15 +7,18 @@
 //! WBMP 的 0 型（黑白）；X 的截图 XWD（见 [`xwd`]）；PlayStation 的贴图 TIM（见 [`tim`]）；
 //! Windows 1.x 与 2.x 的 MSP（见 [`msp`]）；经典 Mac 的 MacPaint（见 [`macpaint`]）；
 //! Amiga 的 IFF 图像，含 HAM 与 EHB（见 [`ilbm`]）；经典 Mac 的 PICT，只画里面的位图（见 [`pict`]）；
-//! 柯达的 Photo CD，最大的一份 3072×2048（见 [`pcd`]）。
+//! 柯达的 Photo CD，最大的一份 3072×2048（见 [`pcd`]）；Autodesk Animator 的 FLI 与 Animator Pro 的 FLC 动画，每帧一整幅（见 [`flic`]）；
+//! Quake II 的 WAL 贴图，调色板不在文件里，要到旁边找 Quake II 的 colormap.pcx（见 [`wal`]）。
 
 mod dcx;
+mod flic;
 mod ilbm;
 mod macpaint;
 mod msp;
 mod pcd;
 mod pict;
 mod tim;
+mod wal;
 mod xwd;
 
 use std::collections::HashMap;
@@ -26,6 +29,10 @@ use pikna_raster::Bitmap;
 use super::{check_size, Decoded, Error};
 
 pub use dcx::{decode_page, page_count};
+pub use wal::load as load_wal;
+/// 模糊测试要直接拿一份调色板去解 WAL 的像素（按字节解码的通路找不到调色板，到不了那一步）。
+#[cfg(test)]
+pub(crate) use wal::{decode as decode_wal, Palette};
 
 /// 认得的老式格式。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -48,11 +55,17 @@ pub enum Format {
     Pict,
     /// 柯达的 Photo CD：一个文件里有五份清晰度，取最大的一份。
     Pcd,
+    /// Autodesk 的 FLI 与 FLC 动画（8 位调色板的差分压缩）：每一帧是一整幅画面。
+    Flic,
+    /// Quake II 的 WAL 贴图：调色板不在文件里。按路径打开才找得到旁边的 colormap.pcx（见 [`load_wal`]），只有字节时说明白缺什么。
+    Wal,
 }
 
 /// 按文件头认格式。XBM、WBMP 与 MacPaint 没有可靠的魔数，要扩展名帮忙。
 pub fn sniff(data: &[u8], ext: Option<&str>) -> Option<Format> {
     match data {
+        // FLIC 的魔数在偏移 4 处，开头是文件长度；长度的几个字节碰巧会像 PCX 的开头，所以先认 FLIC（它的检查严得多）
+        _ if flic::is_flic(data) => Some(Format::Flic),
         // 厂商标志 0x0A，版本 0/2/3/4/5，编码 0/1，每色面位数 1/2/4/8
         [0x0A, 0 | 2..=5, 0 | 1, 1 | 2 | 4 | 8, ..] if data.len() >= 128 => Some(Format::Pcx),
         // 魔数 474，存储方式 0/1，每样本字节数 1/2
@@ -63,6 +76,8 @@ pub fn sniff(data: &[u8], ext: Option<&str>) -> Option<Format> {
         _ if msp::is_msp(data) => Some(Format::Msp),
         _ if tim::is_tim(data) => Some(Format::Tim),
         _ if xwd::is_xwd(data) => Some(Format::Xwd),
+        // WAL 没有魔数，要扩展名帮忙，再看头像不像
+        _ if wal::is_wal(data, ext) => Some(Format::Wal),
         // Photo CD 的标记在第二个扇区开头（0x800 处）；同一个扩展名 .pcd 还有 PCL 的点云文本，那个开头是 `# .PCD`
         _ if pcd::is_pcd(data) => Some(Format::Pcd),
         // PICT 开头有 512 字节留给应用程序的头（常是全零），后面的版本指令也很有特点；第一版要扩展名帮忙
@@ -99,6 +114,8 @@ pub fn decode(data: &[u8], format: Format) -> Result<Decoded, Error> {
         Format::Ilbm => ilbm::decode(data),
         Format::Pict => pict::decode(data),
         Format::Pcd => pcd::decode(data),
+        Format::Flic => flic::decode(data),
+        Format::Wal => wal::decode_alone(data),
     }
 }
 

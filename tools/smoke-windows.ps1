@@ -812,6 +812,64 @@ try {
     Check ($pc2.Code -ne 0 -and -not (Test-Path $pcdPng)) "a PCL point cloud named .pcd is not taken for a Photo CD (exit $($pc2.Code))"
     Remove-Item $pcdPng, $overview, $cloud -ErrorAction SilentlyContinue
 
+    # 1y. Autodesk FLIC animations and Quake II WAL textures. convert writes the first frame of an animation, so each FLIC is
+    #     compared with the first frame of its reference strip (the frames side by side, drawn by the generating script, not by
+    #     a decoder). A FLIC cut inside its last frame still opens, one cut inside its first frame is refused with a reason.
+    #     A WAL has no palette of its own: next to colormap.pcx (a made-up one here: indices 1 to 4 are red, blue, green and
+    #     white) or inside a Quake II folder tree it must give quad.png exactly, and with no palette near it is refused with
+    #     a reason that names colormap.pcx.
+    $flicPng = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-flic.png'
+    $flicRef = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-flic-ref.png'
+    foreach ($case in @(@('delta-lc.fli', 'delta-lc-fli-ref.png', '0,0,40,12'), @('delta-ss2.flc', 'delta-ss2-flc-ref.png', '0,0,37,9'))) {
+        $flic, $strip, $first = $case
+        Remove-Item $flicPng, $flicRef -ErrorAction SilentlyContinue
+        $f = Invoke-Pikna @('convert', (Join-Path $fixtures $flic), '-o', $flicPng)
+        Check ($f.Code -eq 0 -and (Test-Path $flicPng)) "convert opens $flic (exit $($f.Code))"
+        $r = Invoke-Pikna @('convert', (Join-Path $fixtures $strip), '-o', $flicRef, '--crop', $first)
+        Check ($r.Code -eq 0 -and (Test-Path $flicRef)) "convert cuts the first frame out of $strip (exit $($r.Code))"
+        if ((Test-Path $flicPng) -and (Test-Path $flicRef)) {
+            $worst = Get-WorstDifference $flicPng $flicRef
+            Check ($worst -eq 0) "$flic agrees with the first frame of $strip (worst difference $worst)"
+        }
+    }
+    $flicBytes = [IO.File]::ReadAllBytes((Join-Path $fixtures 'delta-lc.fli'))
+    $cutFlic = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-cut.fli'
+    [IO.File]::WriteAllBytes($cutFlic, [byte[]]($flicBytes[0..($flicBytes.Length - 21)]))
+    Remove-Item $flicPng -ErrorAction SilentlyContinue
+    $cutLate = Invoke-Pikna @('convert', $cutFlic, '-o', $flicPng)
+    Check ($cutLate.Code -eq 0 -and (Test-Path $flicPng)) "a FLIC cut inside its last frame still opens (exit $($cutLate.Code))"
+    [IO.File]::WriteAllBytes($cutFlic, [byte[]]($flicBytes[0..139]))
+    Remove-Item $flicPng -ErrorAction SilentlyContinue
+    $cutEarly = Invoke-Pikna @('convert', $cutFlic, '-o', $flicPng)
+    Check ($cutEarly.Code -ne 0 -and (($cutEarly.Out + $cutEarly.Err) -match 'FLIC') -and -not (Test-Path $flicPng)) "a FLIC cut inside its first frame is refused with a reason (exit $($cutEarly.Code))"
+    Remove-Item $flicPng, $flicRef, $cutFlic -ErrorAction SilentlyContinue
+    $walPng = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-wal.png'
+    Remove-Item $walPng -ErrorAction SilentlyContinue
+    $wal = Invoke-Pikna @('convert', (Join-Path $fixtures 'quad.wal'), '-o', $walPng)
+    Check ($wal.Code -eq 0 -and (Test-Path $walPng)) "convert opens quad.wal next to its colormap.pcx (exit $($wal.Code))"
+    if (Test-Path $walPng) {
+        $worst = Get-WorstDifference $walPng (Join-Path $fixtures 'quad.png')
+        Check ($worst -eq 0) "quad.wal agrees with quad.png (worst difference $worst)"
+    }
+    $q2 = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-q2'
+    $q2Lonely = Join-Path ([IO.Path]::GetTempPath()) 'pikna-smoke-q2-lonely'
+    Remove-Item $q2, $q2Lonely -Recurse -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path (Join-Path $q2 'baseq2\pics'), (Join-Path $q2 'baseq2\textures\e1u1'), $q2Lonely | Out-Null
+    Copy-Item (Join-Path $fixtures 'colormap.pcx') (Join-Path $q2 'baseq2\pics\colormap.pcx')
+    Copy-Item (Join-Path $fixtures 'quad.wal') (Join-Path $q2 'baseq2\textures\e1u1\quad.wal')
+    Copy-Item (Join-Path $fixtures 'quad.wal') (Join-Path $q2Lonely 'quad.wal')
+    Remove-Item $walPng -ErrorAction SilentlyContinue
+    $walTree = Invoke-Pikna @('convert', (Join-Path $q2 'baseq2\textures\e1u1\quad.wal'), '-o', $walPng)
+    Check ($walTree.Code -eq 0 -and (Test-Path $walPng)) "a WAL in a Quake II folder tree finds the palette in baseq2\pics (exit $($walTree.Code))"
+    if (Test-Path $walPng) {
+        $worst = Get-WorstDifference $walPng (Join-Path $fixtures 'quad.png')
+        Check ($worst -eq 0) "the WAL in the folder tree agrees with quad.png (worst difference $worst)"
+    }
+    Remove-Item $walPng -ErrorAction SilentlyContinue
+    $walLonely = Invoke-Pikna @('convert', (Join-Path $q2Lonely 'quad.wal'), '-o', $walPng)
+    Check ($walLonely.Code -ne 0 -and (($walLonely.Out + $walLonely.Err) -match 'colormap\.pcx') -and -not (Test-Path $walPng)) "a WAL with no palette near it is refused, and the reason names colormap.pcx (exit $($walLonely.Code))"
+    Remove-Item $walPng, $q2, $q2Lonely -Recurse -ErrorAction SilentlyContinue
+
     # 2. version info, icon, manifest (all embedded by build.rs)
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Exe)
     Check ($info.FileDescription -eq 'pikna - image viewer') "version info: FileDescription = '$($info.FileDescription)'"

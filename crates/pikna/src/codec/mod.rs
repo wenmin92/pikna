@@ -375,10 +375,11 @@ const LEGACY_EXTS: &[&str] = &[
 /// 老式位图（见 [`retro`]）：PCX 与多页的 DCX、SGI（含 .rgb / .bw）、Sun Raster、XBM、XPM、WBMP、
 /// X 的截图 XWD、PlayStation 的 TIM、Windows 1.x 与 2.x 的 MSP、经典 Mac 的 MacPaint（.mac / .pntg）、
 /// Amiga 的 IFF（.iff / .lbm / .ilbm；ANIM 动画的 .anim 与 Unity 的动画文件撞名，不列，按内容照样认）、
-/// 经典 Mac 的 PICT（.pict / .pct；.pic 还是 Softimage、Radiance、PC Paint 等一堆格式的扩展名，不列，按内容照样认）。
+/// 经典 Mac 的 PICT（.pict / .pct；.pic 还是 Softimage、Radiance、PC Paint 等一堆格式的扩展名，不列，按内容照样认）、
+/// Autodesk 的 FLI 与 FLC 动画、Quake II 的 WAL 贴图（WAL 没有魔数，只认文件头像样的 .wal，列目录时可能混进同名的别的文件）。
 const RETRO_EXTS: &[&str] = &[
     "pcx", "dcx", "sgi", "bw", "rgb", "rgba", "ras", "sun", "xbm", "xpm", "wbmp", "xwd", "tim",
-    "msp", "mac", "pntg", "iff", "lbm", "ilbm", "pict", "pct", "pcd",
+    "msp", "mac", "pntg", "iff", "lbm", "ilbm", "pict", "pct", "pcd", "fli", "flc", "wal",
 ];
 
 /// 设计软件的工程文件（见 [`project`]）：OpenRaster、Krita、Procreate、Sketch、Adobe XD、Figma、CorelDRAW、
@@ -938,6 +939,16 @@ fn load_as_is(path: &Path) -> Result<Decoded, String> {
     if ext == Some("blend") {
         match blend::load(path) {
             // 开头不是 .blend 的任何一种样子（改了扩展名的别的文件）：往下照常处理
+            Err(Error::Unrecognized) => {}
+            Ok(decoded) => return Ok(decoded),
+            Err(Error::Failed(why)) => return Err(why),
+        }
+    }
+    // Quake II 的 WAL 不带调色板，要到文件周围去找 colormap.pcx，所以得知道文件在哪儿，不走按字节解码的通路
+    #[cfg(feature = "retro")]
+    if ext == Some("wal") {
+        match retro::load_wal(path) {
+            // 内容不像 WAL（改了扩展名的别的文件）：往下照常处理
             Err(Error::Unrecognized) => {}
             Ok(decoded) => return Ok(decoded),
             Err(Error::Failed(why)) => return Err(why),

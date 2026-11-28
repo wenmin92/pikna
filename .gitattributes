@@ -69,3 +69,7 @@
 *.pct binary
 # 柯达 Photo CD：2048 字节一个扇区，像素与哈夫曼码流都不能被换行符转换动到
 *.pcd binary
+# Autodesk 的 FLI 与 FLC 动画（小端的块长度与差分压缩的画面）、Quake II 的 WAL 贴图（100 字节的头与原样的像素）：二进制
+*.fli binary
+*.flc binary
+*.wal binary

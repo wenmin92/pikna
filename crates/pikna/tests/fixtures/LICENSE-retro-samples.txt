@@ -25,6 +25,21 @@ quad.pict、quad-jpeg.pict、gradient-24bit.pict、gradient-alpha.pict、quad-ne
   另有一套用 Rust 手拼的。真实的 24 位 PICT（FFmpeg 的 FATE 样本 TRU256.PCT）没有收进来，
   只在本地用 FFmpeg 的解码结果逐像素对过。
 
+delta-lc.fli、delta-ss2.flc（Autodesk 的 FLIC 动画）与 delta-lc-fli-ref.png、delta-ss2-flc-ref.png
+  都是本项目生成的测试图，不涉及第三方版权：用一个小的 Python 编码器按规格手写，各十帧。delta-lc.fli（40x12）有
+  6 位调色板、整幅的行程压缩、LC 增量、只改调色板的一帧、没有任何块的一帧、整幅涂黑与整幅原样，末尾还有一帧回环帧；
+  delta-ss2.flc（37x9，宽度是奇数）有前缀块、8 位调色板、缩略图块、不认识的块与 SS2 增量（含整行跳过与奇数宽度
+  的最后一个字节）。参考图是各帧横着排成的一长条，由生成脚本直接画出，不经过任何解码器；另做了一份去掉
+  Pillow 不会处理的块（清零块、前缀块、不认识的块）的变体让 Pillow 读：SS2 的十帧与 LC 的前六帧与参考图逐像素
+  一致，其余的靠另写的参照解码器核对。
+  FFmpeg 样本站（https://samples.ffmpeg.org/fli-flc/）上的 11 个真实文件没有收进仓库（授权不明），
+  只在本机逐帧对照过另写的参照解码器，见 codec/retro/flic/tests.rs 末尾被忽略的那个测试。
+
+quad.wal、colormap.pcx（Quake II 的 WAL 贴图与它要用的调色板）
+  也是本项目生成的：quad.wal 按规格手写，16x8 的四象限（1 到 4 号索引，带四级缩小图）；colormap.pcx 是一份假的
+  调色板文件（1 到 4 号是红、蓝、绿、白，其余各是一级灰），只为让 quad.wal 在本目录里打得开，不是 Quake II 的
+  调色板。真正的 pics/colormap.pcx 是 id Software 的游戏数据，不放进仓库，也不内置进程序。
+
 hopper.pcd（柯达 Photo CD）
   原样取自 Pillow 的测试图（Tests/images/hopper.pcd，768x512，只有 Base 一级的 Photo CD），
   Pillow 按 MIT-CMU 许可证授权，许可证全文附在后面。https://github.com/python-pillow/Pillow

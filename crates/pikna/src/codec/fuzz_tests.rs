@@ -472,6 +472,14 @@ fn exercise(data: &[u8], ext: Option<&str>) -> Result<(), String> {
     if let Ok(decoded) = super::raw::decode_bytes(data) {
         sane(&decoded)?;
     }
+    // WAL 的像素要有调色板才解得出来，按字节解码的通路没处找，到不了那一步：这里直接配一份调色板去解
+    #[cfg(feature = "retro")]
+    if ext == Some("wal") {
+        let palette: super::retro::Palette = std::array::from_fn(|i| i as u8);
+        if let Ok(decoded) = super::retro::decode_wal(data, &palette) {
+            sane(&decoded)?;
+        }
+    }
     // 多页的 DCX 还要数页、逐页解：页偏移表是文件里最不可信的部分（页的位置、重叠、顺序都可能是坏的）
     #[cfg(feature = "retro")]
     if ext == Some("dcx") {
