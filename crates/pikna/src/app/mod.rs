@@ -42,6 +42,7 @@ mod sheet;
 mod slideshow;
 mod sorting;
 mod tools;
+mod vector;
 mod wallpaper;
 mod zoom;
 
@@ -88,6 +89,7 @@ use self::popup::Popup;
 use self::sheet::SheetView;
 use self::slideshow::Slideshow;
 use self::tools::{Preview, Tool};
+use self::vector::Tiles;
 
 const BORDER_WIDTH: usize = 2;
 const HQ_DELAY: Duration = Duration::from_millis(140);
@@ -258,6 +260,8 @@ pub struct App {
     autoscroll_at: Option<Instant>,
     quality: Quality,
     hq_at: Option<Instant>,
+    /// 矢量图放大之后补渲的清晰瓦片（见 [`vector`]）。
+    tiles: Tiles,
     /// 动画下一帧的计划显示时刻；静态图像为 `None`，用户暂停了也是 `None`。
     anim_at: Option<Instant>,
     /// 用户把眼前的动画停住了（换一张图就清掉）。
@@ -393,6 +397,7 @@ impl App {
             autoscroll_at: None,
             quality: Quality::Good,
             hq_at: None,
+            tiles: Tiles::default(),
             anim_at: None,
             anim_paused: false,
             nav_dir: 1,
@@ -571,6 +576,9 @@ impl ApplicationHandler<UserEvent> for App {
             self.quality = Quality::Good;
             self.redraw();
         }
+        if self.tile_due().is_some_and(|t| now >= t) {
+            self.on_tile_due();
+        }
         if self.toast.is_some_and(|t| now >= t.until) {
             self.toast = None;
             self.request_redraw();
@@ -598,10 +606,11 @@ impl ApplicationHandler<UserEvent> for App {
             self.on_slideshow_due(now);
         }
         self.tick_autoscroll(now);
-        // 动画、停手后的高质量重绘、提示条到期、载入提示、幻灯片翻页、文字框拖选的延伸、
-        // 工具栏收起共用一个唤醒点
+        // 动画、停手后的高质量重绘、矢量图补渲清晰的一块、提示条到期、载入提示、幻灯片翻页、
+        // 文字框拖选的延伸、工具栏收起共用一个唤醒点
         let next = [
             self.hq_at,
+            self.tile_due(),
             self.anim_at,
             self.toast.map(|t| t.until),
             self.flash_until(),

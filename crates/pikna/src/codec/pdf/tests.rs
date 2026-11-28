@@ -453,3 +453,150 @@ fn a_file_that_is_not_a_paged_document_has_no_pages_to_ask_for() {
     let why = load_bytes_page(&one, "one.pdf", 1).err().unwrap();
     assert!(why.contains("只有 1 页，没有第 2 页"), "{why}");
 }
+
+// ---------- 瓦片：按当前的缩放比补渲清晰的一块 ----------
+
+/// 一页 200×100 点的纸（打开时 2048×1024，一个点约 10.24 个像素）：一块红色，边落在不是整像素的位置上
+/// （右边在 60.3 点），再加一条细蓝线。
+fn ruled() -> Vec<u8> {
+    pdf(&[Page::new(
+        200.0,
+        100.0,
+        "1 0 0 rg 10 10 50.3 50.2 re f 0 0 1 RG 0.1 w 10 10 m 190 90 l S",
+    )])
+}
+
+fn tile_of(zoom: f64, ox: f64, oy: f64, w: u32, h: u32) -> Tile {
+    Tile { zoom, ox, oy, w, h }
+}
+
+fn is_near(a: [u8; 4], b: [u8; 4], tolerance: u8) -> bool {
+    a.iter().zip(b).all(|(&x, y)| x.abs_diff(y) <= tolerance)
+}
+
+#[test]
+fn a_tile_at_the_opening_scale_is_the_opening_page() {
+    let data = ruled();
+    let base = render_page(&data, 0);
+    let (w, h) = (base.width as u32, base.height as u32);
+    let tile = render_tile(&data, 0, tile_of(1.0, 0.0, 0.0, w, h)).unwrap();
+    assert_eq!((tile.width, tile.height), (base.width, base.height));
+    assert!(
+        tile.rgba == base.rgba,
+        "同一个倍数、同一个位置，渲出来该一模一样"
+    );
+    assert_eq!(tile.pages, 1);
+}
+
+#[test]
+fn a_rotated_page_gets_its_tile_the_right_way_up_too() {
+    // 旋转 90°：打开时是 1024×2048，红块在右下
+    let page = Page {
+        media: [0.0, 0.0, 200.0, 100.0],
+        rotate: 90,
+        content: "1 0 0 rg 0 0 100 50 re f 0 0 1 rg 150 70 30 20 re f".into(),
+    };
+    let data = pdf(&[page]);
+    let base = render_page(&data, 0);
+    assert_eq!((base.width, base.height), (1024, 2048));
+    let tile = render_tile(&data, 0, tile_of(1.0, 0.0, 0.0, 1024, 2048)).unwrap();
+    assert!(tile.rgba == base.rgba);
+}
+
+#[test]
+fn a_tile_is_the_matching_crop_of_a_bigger_render() {
+    let data = ruled();
+    // 放大 2 倍（一个点 ≈ 20.5 个像素），渲放大后 x 在 1000 到 2000、y 在 600 到 1600 的一块：
+    // 红块的右边（60.3 点处，放大后 x ≈ 1235）与上边（y ≈ 815）都在里面
+    let big = render_tile(&data, 0, tile_of(2.0, -1000.0, -600.0, 1000, 1000)).unwrap();
+    // 同一个倍数，渲 x 从 1150、y 从 700 起的 200×200：就是上面那张里从 (150, 100) 起的一块
+    let small = render_tile(&data, 0, tile_of(2.0, -1150.0, -700.0, 200, 200)).unwrap();
+    assert_eq!((small.width, small.height), (200, 200));
+    let mut worst = 0u8;
+    let mut red = 0;
+    for y in 0..200 {
+        for x in 0..200 {
+            let (a, b) = (px(&small, x, y), px(&big, 150 + x, 100 + y));
+            worst = worst.max(a.iter().zip(b).map(|(&p, q)| p.abs_diff(q)).max().unwrap());
+            red += usize::from(is_near(a, [255, 0, 0, 255], 0));
+        }
+    }
+    assert!(worst <= 4, "裁下来的一块与单独渲的差了 {worst}");
+    assert!(red > 1000, "这一块里该有一大片红色：{red}");
+}
+
+#[test]
+fn a_tile_keeps_the_edges_crisp_where_enlarging_the_opening_page_blurs_them() {
+    let data = ruled();
+    let base = render_page(&data, 0);
+    // 放大 8 倍，看红块的右边（x = 60.3 点，打开时 ≈ 617.5 像素，放大后 ≈ 4940）：
+    // 取 y = 30 点附近的一行，从放大后的 x = 4840 起 200 个像素
+    let (zoom, left, top, row_y) = (8.0, 4840usize, 5732usize, 2usize);
+    let tile = render_tile(
+        &data,
+        0,
+        tile_of(zoom, -(left as f64), -(top as f64), 200, 5),
+    )
+    .unwrap();
+    let (white, red) = ([255, 255, 255, 255], [255, 0, 0, 255]);
+    let crisp: Vec<[u8; 4]> = (0..200).map(|x| px(&tile, x, row_y)).collect();
+    assert!(crisp.contains(&red) && crisp.contains(&white));
+    // 只放大打开时那张位图（最近邻，放大 3 倍以上就是这么画的）：同一行，同样的位置
+    let magnified: Vec<[u8; 4]> = (0..200)
+        .map(|x| px(&base, (left + x) / 8, (top + row_y) / 8))
+        .collect();
+    let blurred = |row: &[[u8; 4]]| {
+        row.iter()
+            .filter(|&&p| !is_near(p, white, 3) && !is_near(p, red, 3))
+            .count()
+    };
+    assert!(blurred(&crisp) <= 2, "补渲的这一块，边缘只该有一个过渡像素");
+    assert!(
+        blurred(&magnified) >= 8,
+        "放大的位图一个过渡像素被放成了 8 个：{}",
+        blurred(&magnified)
+    );
+}
+
+#[test]
+fn a_tile_comes_from_the_page_that_was_asked_for() {
+    let data = pdf(&[
+        Page::new(100.0, 100.0, "1 0 0 rg 0 0 100 100 re f"),
+        Page::new(100.0, 100.0, "0 1 0 rg 0 0 100 100 re f"),
+    ]);
+    let tile = tile_of(1.0, 0.0, 0.0, 16, 16);
+    let first = render_tile(&data, 0, tile).unwrap();
+    let second = render_tile(&data, 1, tile).unwrap();
+    assert_eq!(px(&first, 5, 5), [255, 0, 0, 255]);
+    assert_eq!(px(&second, 5, 5), [0, 255, 0, 255]);
+    assert_eq!(second.pages, 2, "回复里也说文档共几页");
+    let why = render_tile(&data, 5, tile).unwrap_err();
+    assert!(why.contains("只有 2 页，没有第 6 页"), "{why}");
+}
+
+#[test]
+fn the_decoded_page_keeps_the_file_and_its_page_number_for_tiles() {
+    let data = pdf(&[
+        Page::new(100.0, 100.0, "1 0 0 rg 0 0 100 100 re f"),
+        Page::new(100.0, 100.0, "0 1 0 rg 0 0 100 100 re f"),
+    ]);
+    let second = decode(&data, None, 1).unwrap();
+    let vector = second.vector.expect("PDF 要留着内容供放大后补渲");
+    assert_eq!(vector.bytes(), data.len());
+    // 另一个进程里按保存的页码渲：是第二页的绿色
+    let bmp = vector.render(&tile_of(1.0, 0.0, 0.0, 16, 16)).unwrap();
+    assert_eq!(bmp.px[5 * 16 + 5], 0xFF00_FF00);
+}
+
+#[test]
+fn the_tile_job_refuses_requests_that_make_no_sense() {
+    let data = ruled();
+    assert!(tile_job(b"%PDF-", 0).is_err(), "连瓦片的说明都没有");
+    let huge = tile_of(1.0, 0.0, 0.0, 20000, 20000).encode(&data);
+    assert!(tile_job(&huge, 0).is_err());
+    let broken = tile_of(1.0, 0.0, 0.0, 8, 8).encode(b"%PDF-1.4 broken");
+    assert_eq!(
+        tile_job(&broken, 0).unwrap_err(),
+        render(b"%PDF-1.4 broken", 0).unwrap_err()
+    );
+}

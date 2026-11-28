@@ -77,6 +77,7 @@ mod retro;
 mod svg;
 #[cfg(feature = "tiff")]
 mod tiff;
+mod tile;
 #[cfg(any(feature = "psd", feature = "hdr", feature = "dds", feature = "exr"))]
 mod tonemap;
 #[cfg(feature = "dds")]
@@ -106,6 +107,8 @@ use pikna_raster::Bitmap;
 
 use crate::memory;
 use crate::meta::Metadata;
+
+pub use tile::{Tile, Vector};
 
 /// 单张图像像素数上限，防止损坏文件申请超大内存（约 2.7 亿像素）。
 pub(crate) const MAX_PIXELS: usize = 1 << 28;
@@ -154,6 +157,9 @@ pub struct Decoded {
     /// 存回 JPEG 时可以不经过像素，直接在系数上重做（见 [`crate::lossless`]）。
     /// 别的格式、系统解码器解的 JPEG 都是 `None`。
     pub jpeg_orientation: Option<u8>,
+    /// 这些像素是矢量内容（SVG、PDF）按一个固定尺寸渲出来的：留着内容，放大之后好按当前倍率再渲清晰的一块
+    /// （见 `codec/tile.rs`）。别的格式、太大的文件是 `None`。
+    pub vector: Option<Vector>,
 }
 
 impl Decoded {
@@ -167,6 +173,7 @@ impl Decoded {
             note,
             meta: Metadata::default(),
             jpeg_orientation: None,
+            vector: None,
         }
     }
 

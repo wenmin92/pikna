@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use pikna_raster::Stats;
+use pikna_raster::{Bitmap, Stats};
 
 use crate::batch;
 use crate::edit::EditOp;
@@ -69,6 +69,12 @@ pub enum Finished {
     /// 压缩包里一个条目解压后的大小（详细信息面板“文件”一组里的“大小”）：量它要读压缩包的目录，放在后台。
     /// `id` 是要它的那块面板的编号，对不上的结果直接丢掉；`None` 是量不到（压缩包打不开、头里没写大小）。
     SourceSize { id: u64, bytes: Option<u64> },
+    /// 矢量图（SVG、PDF）按当前倍率补渲的一块清晰的瓦片。`ticket` 是发出这次请求时取的编号：
+    /// 视图又动了、图换了，编号就对不上，结果直接丢掉。
+    Tile {
+        ticket: u64,
+        result: Result<Bitmap, String>,
+    },
 }
 
 type Wake = Arc<dyn Fn() + Send + Sync>;

@@ -429,3 +429,157 @@ fn a_picture_that_wants_far_too_much_memory_is_stopped_at_the_ceiling() {
     // 这个进程毫发无损，接着画
     assert!(decode_apart(rect(8, 8, "red").as_bytes()).is_ok());
 }
+
+// ---------- 瓦片：按当前的缩放比补渲清晰的一块 ----------
+
+/// 100×100 的画布（打开时长边 2048，一个单位约 20.48 像素），米色底，一圈细红线，一条细蓝曲线。
+fn drawing() -> String {
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\" viewBox=\"0 0 100 100\">\
+     <rect width=\"100\" height=\"100\" fill=\"#fffbe6\"/>\
+     <circle cx=\"50\" cy=\"50\" r=\"30\" fill=\"none\" stroke=\"#c0392b\" stroke-width=\"0.2\"/>\
+     <path d=\"M10 90 C 30 10, 70 10, 90 90\" fill=\"none\" stroke=\"#2c3e50\" stroke-width=\"0.3\"/>\
+     </svg>"
+        .into()
+}
+
+fn tile_of(zoom: f64, ox: f64, oy: f64, w: u32, h: u32) -> Tile {
+    Tile { zoom, ox, oy, w, h }
+}
+
+/// 一个像素的 RGBA 四个字节。
+fn pixel(rendered: &Rendered, x: usize, y: usize) -> [u8; 4] {
+    let at = (y * rendered.width + x) * 4;
+    [
+        rendered.rgba[at],
+        rendered.rgba[at + 1],
+        rendered.rgba[at + 2],
+        rendered.rgba[at + 3],
+    ]
+}
+
+fn close(a: [u8; 4], b: [u8; 4], tolerance: u8) -> bool {
+    a.iter().zip(b).all(|(&x, y)| x.abs_diff(y) <= tolerance)
+}
+
+#[test]
+fn a_tile_at_the_opening_scale_is_the_opening_picture() {
+    let svg = drawing();
+    let base = render(svg.as_bytes()).unwrap();
+    let (w, h) = (base.width as u32, base.height as u32);
+    let tile = render_tile(svg.as_bytes(), tile_of(1.0, 0.0, 0.0, w, h)).unwrap();
+    assert_eq!((tile.width, tile.height), (base.width, base.height));
+    assert!(
+        tile.rgba == base.rgba,
+        "同一个倍数、同一个位置，渲出来该一模一样"
+    );
+}
+
+#[test]
+fn a_tile_is_the_matching_crop_of_a_bigger_render() {
+    let svg = drawing();
+    // 放大 2 倍（一个单位 ≈ 41 个像素），渲放大后 x 在 400 到 1424、y 在 1500 到 2524 的一块：
+    // 圆的左边那一段线（x = 20 处，放大后在 x ≈ 819）正好穿过它
+    let big = render_tile(svg.as_bytes(), tile_of(2.0, -400.0, -1500.0, 1024, 1024)).unwrap();
+    // 同一个倍数，渲 x 从 700、y 从 1900 起的 256×300：就是上面那张里从 (300, 400) 起的一块
+    let small = render_tile(svg.as_bytes(), tile_of(2.0, -700.0, -1900.0, 256, 300)).unwrap();
+    assert_eq!((small.width, small.height), (256, 300));
+    // 线条的边缘不会逐像素一样：tiny-skia 抗锯齿时每个像素只取 4×4 个样点，视窗不同，被裁开的曲线
+    // 分段也不同，边缘的像素覆盖率会差一档（四分之一，对本图的颜色就是 49 左右）。
+    // 而位置若错了半个像素，差距会大得多（九十以上），整整错一个像素则接近一百九。
+    let (mut worst, mut off, mut inked) = (0u8, 0, 0);
+    for y in 0..300 {
+        for x in 0..256 {
+            let (a, b) = (pixel(&small, x, y), pixel(&big, 300 + x, 400 + y));
+            let gap = a.iter().zip(b).map(|(&p, q)| p.abs_diff(q)).max().unwrap();
+            worst = worst.max(gap);
+            off += usize::from(gap > 4);
+            inked += usize::from(!close(a, [0xFF, 0xFB, 0xE6, 0xFF], 6));
+        }
+    }
+    assert!(inked > 100, "这一块里该有线条（{inked} 个像素不是底色）");
+    assert!(
+        worst <= 56,
+        "裁下来的一块与单独渲的位置对不上：最大差 {worst}"
+    );
+    assert!(
+        off * 4 <= inked,
+        "差得超过抗锯齿噪声的像素太多：{off}/{inked}"
+    );
+}
+
+/// 一行里不是底色也不是线色的像素有几个：边缘的抗锯齿像素，越少边越利落。
+fn blurred_pixels(row: &[[u8; 4]], background: [u8; 4], ink: [u8; 4]) -> usize {
+    row.iter()
+        .filter(|&&p| !close(p, background, 6) && !close(p, ink, 6))
+        .count()
+}
+
+#[test]
+fn a_tile_keeps_the_edges_crisp_where_enlarging_the_opening_picture_blurs_them() {
+    let svg = drawing();
+    let base = render(svg.as_bytes()).unwrap();
+    // 放大 8 倍，看圆的左边那一段线（x = 20）：一个单位是 20.48 × 8 ≈ 164 个像素，线宽 0.2 个单位 ≈ 33 个像素。
+    // 取画布 y = 50 处的一行，从放大后的 x = 3177 起 200 个像素
+    let (zoom, left, top, row_y) = (8.0, 3177usize, 8190usize, 2usize);
+    let tile = render_tile(
+        svg.as_bytes(),
+        tile_of(zoom, -(left as f64), -(top as f64), 200, 5),
+    )
+    .unwrap();
+    let background = [0xFF, 0xFB, 0xE6, 0xFF];
+    let ink = [0xC0, 0x39, 0x2B, 0xFF];
+    let crisp: Vec<[u8; 4]> = (0..200).map(|x| pixel(&tile, x, row_y)).collect();
+    assert!(crisp.iter().any(|&p| close(p, ink, 6)), "这一行该穿过红线");
+    // 只放大打开时那张位图（最近邻，放大 3 倍以上就是这么画的）：同一行，同样的位置
+    let magnified: Vec<[u8; 4]> = (0..200)
+        .map(|x| pixel(&base, (left + x) / 8, (top + row_y) / 8))
+        .collect();
+    let (sharp, soft) = (
+        blurred_pixels(&crisp, background, ink),
+        blurred_pixels(&magnified, background, ink),
+    );
+    assert!(
+        sharp <= 4,
+        "补渲的这一块，边缘的过渡像素该只有一两个：{sharp}"
+    );
+    assert!(
+        soft >= 8,
+        "放大的位图一个过渡像素被放成了 8 个：{soft}（{sharp}）"
+    );
+}
+
+#[test]
+fn the_decoded_picture_keeps_the_file_for_tiles() {
+    let svg = drawing();
+    let d = decoded(&svg);
+    let vector = d.vector.expect("SVG 要留着内容供放大后补渲");
+    assert_eq!(vector.bytes(), svg.len());
+}
+
+#[test]
+fn a_tile_rendered_in_another_process_matches_the_one_made_here() {
+    let svg = drawing();
+    let vector = Vector::keep(TILE_JOB, 0, svg.as_bytes()).unwrap();
+    let tile = tile_of(3.5, -1500.25, -900.5, 120, 90);
+    let apart = vector.render(&tile).unwrap_or_else(|why| panic!("{why}"));
+    let here = render_tile(svg.as_bytes(), tile).unwrap();
+    assert_eq!((apart.w, apart.h), (120, 90));
+    assert_eq!(apart.px, Bitmap::from_premul_rgba8(120, 90, &here.rgba).px);
+}
+
+#[test]
+fn the_tile_job_refuses_requests_that_make_no_sense() {
+    let svg = drawing();
+    // 说明都没有
+    assert!(tile_job(b"<svg/>", 0).is_err());
+    // 太大：一块渲不了这么多像素
+    let huge = tile_of(1.0, 0.0, 0.0, 20000, 20000).encode(svg.as_bytes());
+    assert!(tile_job(&huge, 0).is_err());
+    // 文件内容坏了，原因和打开时一样
+    let broken = tile_of(1.0, 0.0, 0.0, 8, 8).encode(b"<svg width=\"5\" height=\"5\"><rect>");
+    let why = tile_job(&broken, 0).unwrap_err();
+    assert_eq!(
+        why,
+        render(b"<svg width=\"5\" height=\"5\"><rect>").unwrap_err()
+    );
+}

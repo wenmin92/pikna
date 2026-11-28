@@ -1,8 +1,8 @@
 //! SVG / SVGZ 矢量图：交给 resvg 栅格化成位图再显示。
 //!
 //! 矢量图没有“原始像素”，所以先定渲染尺寸：长边不到 [`MIN_EDGE`] 的放大到它（图标放大后也清晰，
-//! 看图时缩放有余量），超过 [`MAX_EDGE`] 的缩小到它（并说明）。想看得比这更大更清楚，
-//! 得按当前的缩放比重新栅格化，眼下做不到。
+//! 看图时缩放有余量），超过 [`MAX_EDGE`] 的缩小到它（并说明）。放大到超过这个分辨率之后，
+//! 界面按当前的缩放比再渲一次眼前的那一块（见 [`render_tile`]、[`super::tile`]），放多大都清楚。
 //!
 //! SVG 是别人给的文本，按不可信的数据对待：
 //! - 渲染在另一个进程里做（[`super::isolated`]）：几十 KB 的 SVG 就能让渲染库递归到栈溢出、
@@ -35,12 +35,14 @@ use resvg::usvg::{
 };
 
 use super::isolated::{self, Failure, Rendered};
-use super::{check_size, Decoded, Error};
+use super::{check_size, Decoded, Error, Tile, Vector};
 
 pub use sniff::is_svg;
 
 /// 交给 [`isolated`] 的活的名字。
 pub(super) const JOB: &str = "svg";
+/// 另一件活：按当前的缩放比只渲一块（瓦片，见 [`super::tile`]）。
+pub(super) const TILE_JOB: &str = "svg-tile";
 /// 渲染后长边的下限：小图标放大到这么大再显示。
 const MIN_EDGE: f32 = 2048.0;
 /// 渲染后长边的上限：更大的画布缩小渲染。
@@ -62,7 +64,7 @@ fn decode_apart(data: &[u8]) -> Result<Decoded, Error> {
     match isolated::run(JOB, 0, data) {
         Ok(rendered) => {
             check_size(rendered.width, rendered.height)?;
-            Ok(decoded(rendered))
+            Ok(decoded(rendered, data))
         }
         Err(Failure::Failed(why)) => Err(Error::Failed(format!("SVG: {why}"))),
         Err(Failure::NoHelper(why)) => {
@@ -87,14 +89,16 @@ fn decode_here(data: &[u8]) -> Result<Decoded, Error> {
         isolated::on_big_stack(|| render(data))
     };
     rendered
-        .map(decoded)
+        .map(|rendered| decoded(rendered, data))
         .map_err(|why| Error::Failed(format!("SVG: {why}")))
 }
 
-fn decoded(rendered: Rendered) -> Decoded {
+/// 渲染结果变成解码结果，并留下文件内容：放大之后好再渲清晰的一块。
+fn decoded(rendered: Rendered, data: &[u8]) -> Decoded {
     let bmp = Bitmap::from_premul_rgba8(rendered.width, rendered.height, &rendered.rgba);
     let mut decoded = Decoded::still("SVG", bmp);
     decoded.note = rendered.note;
+    decoded.vector = Vector::keep(TILE_JOB, 0, data);
     decoded
 }
 
@@ -103,18 +107,35 @@ pub(super) fn job(data: &[u8], _page: usize) -> Result<Rendered, String> {
     render(data)
 }
 
-/// 渲染。失败的原因不带格式名，由调用方加。
-fn render(data: &[u8]) -> Result<Rendered, String> {
+/// [`isolated`] 的子进程里做的另一件活：输入是瓦片的说明加文件内容。
+pub(super) fn tile_job(input: &[u8], _page: usize) -> Result<Rendered, String> {
+    let (tile, data) = Tile::split(input)?;
+    render_tile(data, tile)
+}
+
+/// 文件解析成树。失败的原因不带格式名，由调用方加。
+fn parse(data: &[u8]) -> Result<Tree, String> {
     let text = source::text_of(data)?;
     let text = text.strip_prefix('\u{FEFF}').unwrap_or(&text);
-    let tree = Tree::from_str(text, &options(text)).map_err(|e| failure(&e))?;
-    let size = tree.size();
+    Tree::from_str(text, &options(text)).map_err(|e| failure(&e))
+}
+
+/// 打开时渲成多大（像素），以及画布上的一个单位对应几个像素。瓦片以这个倍数为基准。
+fn base_of(size: Size) -> Result<(usize, usize, f32, f32), String> {
     let (w, h) = render_size(size);
-    check_size(w, h).map_err(plain)?;
     let (sx, sy) = (w as f32 / size.width(), h as f32 / size.height());
     if !sx.is_finite() || !sy.is_finite() {
         return Err("画布小得没法放大".into());
     }
+    Ok((w, h, sx, sy))
+}
+
+/// 渲染。失败的原因不带格式名，由调用方加。
+fn render(data: &[u8]) -> Result<Rendered, String> {
+    let tree = parse(data)?;
+    let size = tree.size();
+    let (w, h, sx, sy) = base_of(size)?;
+    check_size(w, h).map_err(plain)?;
     let mut pixmap = Pixmap::new(w as u32, h as u32).ok_or("画布尺寸不对")?;
     resvg::render(&tree, Transform::from_scale(sx, sy), &mut pixmap.as_mut());
     let note = (size.width().max(size.height()) > MAX_EDGE).then(|| {
@@ -129,6 +150,33 @@ fn render(data: &[u8]) -> Result<Rendered, String> {
         height: h,
         rgba: pixmap.take(),
         note,
+        pages: 1,
+    })
+}
+
+/// 瓦片：按视图当前的缩放比，只渲露出来的那一块。
+///
+/// 画布到屏幕的映射就是打开时那张位图的映射（见 [`base_of`]）再乘上视图的倍数、挪到瓦片里的位置，
+/// 所以叠在那张位图上严丝合缝，只是更清楚。失败的原因不带格式名。
+fn render_tile(data: &[u8], tile: Tile) -> Result<Rendered, String> {
+    let tree = parse(data)?;
+    let (_, _, sx, sy) = base_of(tree.size())?;
+    let zoom = tile.zoom as f32;
+    let transform = Transform::from_row(
+        sx * zoom,
+        0.0,
+        0.0,
+        sy * zoom,
+        tile.ox as f32,
+        tile.oy as f32,
+    );
+    let mut pixmap = Pixmap::new(tile.w, tile.h).ok_or("画布尺寸不对")?;
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
+    Ok(Rendered {
+        width: tile.w as usize,
+        height: tile.h as usize,
+        rgba: pixmap.take(),
+        note: None,
         pages: 1,
     })
 }

@@ -2,16 +2,20 @@
 //!
 //! 金字塔在解码线程里建好，主线程拿到就能画。
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use pikna_raster::{Bitmap, Pyramid};
 
 use crate::cache::stamp_of;
-use crate::codec::{self, Decoded, DocPage};
+use crate::codec::{self, Decoded, DocPage, Vector};
 use crate::meta::Metadata;
 use crate::origin::Origin;
 use crate::source::Source;
+
+/// 下一张图的编号。
+static NEXT_SERIAL: AtomicU64 = AtomicU64::new(1);
 
 pub struct PicFrame {
     pub pyr: Pyramid,
@@ -39,6 +43,11 @@ pub struct Picture {
     pub meta: Arc<Metadata>,
     /// 这张图若是一个 JPEG 文件只经过旋转、翻转得来的，这里记着怎么回头无损地重做它（见 [`Origin`]）。
     pub origin: Option<Origin>,
+    /// 这张图的编号：每造出一张加一，不会重复。按“眼前是哪张图”记账的东西（补渲的矢量瓦片）靠它认出图换了没有。
+    pub serial: u64,
+    /// 这些像素是矢量内容（SVG、PDF）按一个固定尺寸渲出来的：留着内容，放大之后好按当前倍率补渲清晰的一块。
+    /// 编辑过的图是新造的，没有这份内容（像素已经不是矢量渲出来的了）。
+    pub vector: Option<Vector>,
 }
 
 /// 多张里的每一张叫什么：动画的“帧”，文档（多页 TIFF）的“页”。
@@ -64,7 +73,7 @@ impl Picture {
     }
 
     pub fn from_decoded(d: Decoded) -> Picture {
-        Picture::build(
+        let mut pic = Picture::build(
             d.frames,
             d.paged,
             d.doc,
@@ -72,7 +81,11 @@ impl Picture {
             d.note,
             Arc::new(d.meta),
             false,
-        )
+        );
+        // 留着的文件内容也占内存，缓存按总数记账
+        pic.bytes += d.vector.as_ref().map_or(0, Vector::bytes);
+        pic.vector = d.vector;
+        pic
     }
 
     fn build(
@@ -124,6 +137,8 @@ impl Picture {
             note,
             meta,
             origin: None,
+            serial: NEXT_SERIAL.fetch_add(1, Ordering::Relaxed),
+            vector: None,
         }
     }
 

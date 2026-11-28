@@ -3,8 +3,8 @@
 //!
 //! PDF 页面是矢量的，没有“原始像素”，所以先定渲染尺寸：长边不到 [`MIN_EDGE`] 的放大到它，
 //! 超过 [`MAX_EDGE`] 的缩小到它（并说明）；A4 纸大约是 175 dpi，缩放着看、读小字都有余量。
-//! 想看得比这更大更清楚，得按当前的缩放比重新栅格化，眼下做不到。底色是纸白，不透明——
-//! 和所有 PDF 阅读器一样，否则黑字在深色背景上就看不见了。
+//! 放大到超过这个分辨率之后，界面按当前的缩放比再渲一次眼前的那一块（见 [`render_tile`]、[`super::tile`]），
+//! 放多大都清楚。底色是纸白，不透明——和所有 PDF 阅读器一样，否则黑字在深色背景上就看不见了。
 //!
 //! PDF 是别人给的“程序”，和 SVG 一样按不可信的数据对待：
 //! - 渲染在另一个进程里做（[`super::isolated`]）：嵌套很深的表单、没完没了的透明度分组、压缩炸弹
@@ -25,17 +25,23 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use hayro::hayro_interpret::font::FontQuery;
+use hayro::hayro_interpret::TransformExt;
 use hayro::hayro_interpret::{InterpreterSettings, InterpreterWarning};
+use hayro::hayro_syntax::page::Page;
 use hayro::hayro_syntax::{DecryptionError, LoadPdfError, Pdf};
+use hayro::kurbo::Affine;
 use hayro::vello_cpu::color::palette::css::WHITE;
+use hayro::vello_cpu::{Pixmap, RasterizerSettings, RenderContext, Resources, TargetInit};
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
 use pikna_raster::Bitmap;
 
 use super::isolated::{self, Failure, Rendered};
-use super::{check_size, Decoded, DocPage, Error};
+use super::{check_size, Decoded, DocPage, Error, Tile, Vector};
 
 /// 交给 [`isolated`] 的活的名字。
 pub(super) const JOB: &str = "pdf";
+/// 另一件活：按当前的缩放比只渲一块（瓦片，见 [`super::tile`]）。
+pub(super) const TILE_JOB: &str = "pdf-tile";
 /// 另一件活：只数页数（批量转换要先知道有几页，才知道该转哪几页）。
 pub(super) const COUNT_JOB: &str = "pdf-pages";
 /// 渲染后长边的下限：尺寸很小的页面放大到这么大再显示。
@@ -68,7 +74,7 @@ fn decode_apart(data: &[u8], format: &'static str, page: usize) -> Result<Decode
     match isolated::run(JOB, page, data) {
         Ok(rendered) => {
             check_size(rendered.width, rendered.height)?;
-            Ok(decoded(rendered, format, page))
+            Ok(decoded(rendered, format, page, data))
         }
         Err(Failure::Failed(why)) => Err(Error::Failed(format!("{format}: {why}"))),
         Err(Failure::NoHelper(why)) => {
@@ -93,16 +99,17 @@ fn decode_here(data: &[u8], format: &'static str, page: usize) -> Result<Decoded
         isolated::on_big_stack(|| render(data, page))
     };
     rendered
-        .map(|rendered| decoded(rendered, format, page))
+        .map(|rendered| decoded(rendered, format, page, data))
         .map_err(|why| Error::Failed(format!("{format}: {why}")))
 }
 
 /// 渲染结果变成解码结果。不止一页的文档记下共几页、眼前是第几页（界面据此显示“第 N / M 页”并能翻页），
-/// 免得人以为整份文件就这一页。
-fn decoded(rendered: Rendered, format: &'static str, page: usize) -> Decoded {
+/// 免得人以为整份文件就这一页。文件内容留一份：放大之后好再渲清晰的一块。
+fn decoded(rendered: Rendered, format: &'static str, page: usize, data: &[u8]) -> Decoded {
     let bmp = Bitmap::from_premul_rgba8(rendered.width, rendered.height, &rendered.rgba);
     let mut decoded = Decoded::still(format, bmp);
     decoded.note = rendered.note;
+    decoded.vector = Vector::keep(TILE_JOB, page, data);
     if rendered.pages > 1 {
         decoded.paged = true;
         decoded.doc = Some(DocPage {
@@ -152,6 +159,44 @@ fn pages_of(data: &[u8]) -> Result<usize, String> {
     }
 }
 
+/// 页面（单位是点）打开时渲成多大的位图：长边夹在 [`MIN_EDGE`]、[`MAX_EDGE`] 之间，比例不变。
+/// 瓦片以这个倍数为基准，所以叠在那张位图上严丝合缝。
+struct Base {
+    /// 页面的宽高（点）。
+    w: f64,
+    h: f64,
+    /// 位图的宽高（像素）。
+    out_w: usize,
+    out_h: usize,
+}
+
+impl Base {
+    fn of(page: &Page<'_>) -> Result<Base, String> {
+        let (width, height) = page.render_dimensions();
+        let (w, h) = (f64::from(width), f64::from(height));
+        let long = w.max(h);
+        if !long.is_finite() || long <= 0.0 {
+            return Err("页面的尺寸不对".into());
+        }
+        let scale = long.clamp(MIN_EDGE, MAX_EDGE) / long;
+        Ok(Base {
+            w,
+            h,
+            out_w: ((w * scale).round() as usize).max(1),
+            out_h: ((h * scale).round() as usize).max(1),
+        })
+    }
+
+    /// 一个点渲成多少像素（横、纵）。渲染库按“页宽 × 倍数”向下取整定画布；
+    /// 多给 0.01 个像素，免得 2048.0 算成 2047.9999 而少一像素。
+    fn scales(&self) -> (f32, f32) {
+        (
+            ((self.out_w as f64 + 0.01) / self.w) as f32,
+            ((self.out_h as f64 + 0.01) / self.h) as f32,
+        )
+    }
+}
+
 /// 渲染第 `page` 页。失败的原因不带格式名，由调用方加。
 fn render(data: &[u8], page: usize) -> Result<Rendered, String> {
     let pdf = Pdf::new(data.to_vec()).map_err(failure)?;
@@ -163,30 +208,20 @@ fn render(data: &[u8], page: usize) -> Result<Rendered, String> {
     let Some(target) = pages.get(page) else {
         return Err(format!("只有 {count} 页，没有第 {} 页", page + 1));
     };
-    let (width, height) = target.render_dimensions();
-    let (w, h) = (f64::from(width), f64::from(height));
-    let long = w.max(h);
-    if !long.is_finite() || long <= 0.0 {
-        return Err("页面的尺寸不对".into());
-    }
-    let scale = long.clamp(MIN_EDGE, MAX_EDGE) / long;
-    let (out_w, out_h) = (
-        ((w * scale).round() as usize).max(1),
-        ((h * scale).round() as usize).max(1),
-    );
-    check_size(out_w, out_h).map_err(plain)?;
+    let base = Base::of(target)?;
+    check_size(base.out_w, base.out_h).map_err(plain)?;
 
     let trouble = Trouble::default();
     let settings = trouble.settings();
+    let (x_scale, y_scale) = base.scales();
     let pixmap = hayro::render(
         target,
         &RenderCache::new(),
         &settings,
         &RenderSettings::default(),
-        // 渲染库按“页宽 × 倍数”向下取整定画布；多给 0.01 个像素，免得 2048.0 算成 2047.9999 而少一像素
         &PixmapSettings {
-            x_scale: ((out_w as f64 + 0.01) / w) as f32,
-            y_scale: ((out_h as f64 + 0.01) / h) as f32,
+            x_scale,
+            y_scale,
             bg_color: WHITE,
         },
     );
@@ -196,11 +231,11 @@ fn render(data: &[u8], page: usize) -> Result<Rendered, String> {
     }
 
     let mut notes = Vec::new();
-    if long > MAX_EDGE {
+    if base.w.max(base.h) > MAX_EDGE {
         notes.push(format!(
             "页面有 {}×{} 点这么大，按 {done_w}×{done_h} 渲染",
-            w.round(),
-            h.round()
+            base.w.round(),
+            base.h.round()
         ));
     }
     notes.extend(trouble.report().into_iter().map(String::from));
@@ -210,6 +245,59 @@ fn render(data: &[u8], page: usize) -> Result<Rendered, String> {
         rgba: pixmap.data_as_u8_slice().to_vec(),
         note: (!notes.is_empty()).then(|| notes.join("；")),
         pages: count,
+    })
+}
+
+/// [`isolated`] 的子进程里做的另一件活：输入是瓦片的说明加文件内容，渲的是第 `page` 页。
+pub(super) fn tile_job(input: &[u8], page: usize) -> Result<Rendered, String> {
+    let (tile, data) = Tile::split(input)?;
+    render_tile(data, page, tile)
+}
+
+/// 瓦片：按视图当前的缩放比，只渲第 `page` 页露出来的那一块。失败的原因不带格式名。
+///
+/// 页面到屏幕的映射就是打开时那张位图的映射（见 [`Base::scales`]）再乘上视图的倍数、挪到瓦片里的位置。
+/// 渲染库的 `render` 只会从页面的左上角起按一个倍数渲整页；这里改用能指定任意变换的 `render_into`，
+/// 画布只有瓦片那么大，页面的其余部分渲染库自己裁掉，所以放大多少倍花的像素都一样。
+fn render_tile(data: &[u8], page: usize, tile: Tile) -> Result<Rendered, String> {
+    let pdf = Pdf::new(data.to_vec()).map_err(failure)?;
+    let pages = pdf.pages();
+    let Some(target) = pages.get(page) else {
+        return Err(format!("只有 {} 页，没有第 {} 页", pages.len(), page + 1));
+    };
+    let (x_scale, y_scale) = Base::of(target)?.scales();
+    let transform = Affine::translate((tile.ox, tile.oy))
+        * Affine::scale_non_uniform(
+            f64::from(x_scale) * tile.zoom,
+            f64::from(y_scale) * tile.zoom,
+        )
+        * target.initial_transform(true).to_kurbo();
+    // 瓦片的边长不超过 16384（见 `Tile::check`），装得进画布的 16 位
+    let mut ctx = RenderContext::new(tile.w as u16, tile.h as u16);
+    hayro::render_into(
+        target,
+        &RenderCache::new(),
+        &Trouble::default().settings(),
+        &RenderSettings::default(),
+        &mut ctx,
+        transform,
+    );
+    ctx.flush();
+    let mut pixmap = Pixmap::new(ctx.width(), ctx.height());
+    ctx.render_with(
+        &mut pixmap,
+        &mut Resources::default(),
+        RasterizerSettings {
+            target_init: TargetInit::Clear(WHITE),
+            ..Default::default()
+        },
+    );
+    Ok(Rendered {
+        width: usize::from(pixmap.width()),
+        height: usize::from(pixmap.height()),
+        rgba: pixmap.data_as_u8_slice().to_vec(),
+        note: None,
+        pages: pages.len(),
     })
 }
 

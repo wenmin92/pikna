@@ -219,6 +219,17 @@ fn composite(s: u32, bg: u32) -> u32 {
 const CHECK_A: u32 = 0xFF30_3030;
 const CHECK_B: u32 = 0xFF3C_3C3C;
 
+/// 透明像素垫在目标坐标 (`x`, `y`) 处的棋盘格底色：16 像素一格，格子按目标的坐标定，
+/// 所以不同的绘制方式画出来的透明区域接得上。
+#[inline(always)]
+fn checker(x: usize, y: usize) -> u32 {
+    if ((x >> 4) ^ (y >> 4)) & 1 == 0 {
+        CHECK_A
+    } else {
+        CHECK_B
+    }
+}
+
 /// 多级金字塔（每级为上一级的一半），用于缩小显示时的高质量采样。
 pub struct Pyramid {
     levels: Vec<Bitmap>,
@@ -368,13 +379,7 @@ pub fn draw(dst: &mut [u32], dw: usize, dh: usize, pyr: &Pyramid, p: Placement, 
             *o = if src_opaque {
                 s
             } else {
-                let x = x0 + i;
-                let bg = if ((x >> 4) ^ (y >> 4)) & 1 == 0 {
-                    CHECK_A
-                } else {
-                    CHECK_B
-                };
-                composite(s, bg)
+                composite(s, checker(x0 + i, y))
             };
         }
     };
@@ -404,6 +409,35 @@ pub fn draw(dst: &mut [u32], dw: usize, dh: usize, pyr: &Pyramid, p: Placement, 
                 });
             }
         });
+    }
+}
+
+/// 把 `src` 原样（不缩放）摆到 `dst`（`dw`×`dh`，0xAARRGGBB）的 (`x`, `y`) 处，替换掉底下的像素；
+/// 超出 `dst` 的部分裁掉。
+///
+/// 带透明的位图垫在与 [`draw`] 相同的棋盘格上，所以盖在 [`draw`] 画出来的同一块图像上，边缘接得上。
+/// 矢量图放大之后按屏幕像素重新渲的那一块就是这样盖到放大的位图上的。
+pub fn blit(dst: &mut [u32], dw: usize, dh: usize, src: &Bitmap, x: i64, y: i64) {
+    assert!(dst.len() >= dw * dh, "目标缓冲过小");
+    // 裁到目标之内的范围（目标坐标）
+    let (x0, x1) = (x.max(0), (x + src.w as i64).min(dw as i64));
+    let (y0, y1) = (y.max(0), (y + src.h as i64).min(dh as i64));
+    if x1 <= x0 || y1 <= y0 {
+        return;
+    }
+    let (from, n) = ((x0 - x) as usize, (x1 - x0) as usize);
+    for dy in y0..y1 {
+        let row = (dy - y) as usize * src.w;
+        let s = &src.px[row + from..row + from + n];
+        let at = dy as usize * dw + x0 as usize;
+        let d = &mut dst[at..at + n];
+        if src.opaque {
+            d.copy_from_slice(s);
+        } else {
+            for (i, (o, &p)) in d.iter_mut().zip(s).enumerate() {
+                *o = composite(p, checker(x0 as usize + i, dy as usize));
+            }
+        }
     }
 }
 
@@ -618,6 +652,90 @@ mod tests {
             },
             Quality::Good,
         );
+    }
+
+    #[test]
+    fn blit_replaces_the_pixels_under_it_and_nothing_else() {
+        let tile = Bitmap::from_argb(
+            2,
+            2,
+            vec![0xFF010101, 0xFF020202, 0xFF030303, 0xFF040404],
+            true,
+        );
+        let mut dst = vec![0xFF000000u32; 5 * 4];
+        blit(&mut dst, 5, 4, &tile, 2, 1);
+        let mut want = vec![0xFF000000u32; 5 * 4];
+        want[5 + 2..5 + 4].copy_from_slice(&[0xFF010101, 0xFF020202]);
+        want[10 + 2..10 + 4].copy_from_slice(&[0xFF030303, 0xFF040404]);
+        assert_eq!(dst, want);
+    }
+
+    #[test]
+    fn blit_clips_on_every_side_without_going_out_of_bounds() {
+        let tile = Bitmap::from_argb(3, 3, (1..=9).map(|n| 0xFF00_0000 | n).collect(), true);
+        // 左上角伸出去：只剩右下的 2×2（5 6 / 8 9）
+        let mut dst = vec![0u32; 4 * 4];
+        blit(&mut dst, 4, 4, &tile, -1, -1);
+        assert_eq!(dst[0], 0xFF00_0005);
+        assert_eq!(dst[1], 0xFF00_0006);
+        assert_eq!(dst[4], 0xFF00_0008);
+        assert_eq!(dst[5], 0xFF00_0009);
+        assert_eq!(dst.iter().filter(|&&p| p != 0).count(), 4);
+        // 右下角伸出去：只剩左上的 1×1
+        let mut dst = vec![0u32; 4 * 4];
+        blit(&mut dst, 4, 4, &tile, 3, 3);
+        assert_eq!(dst[15], 0xFF00_0001);
+        assert_eq!(dst.iter().filter(|&&p| p != 0).count(), 1);
+        // 整块在外面：什么也不动，也不会因为坐标极端而出事
+        for (x, y) in [
+            (4, 0),
+            (0, 4),
+            (-3, 0),
+            (0, -3),
+            (i64::MAX / 2, 0),
+            (i64::MIN / 2, 0),
+        ] {
+            let mut dst = vec![0u32; 4 * 4];
+            blit(&mut dst, 4, 4, &tile, x, y);
+            assert!(dst.iter().all(|&p| p == 0), "({x}, {y})");
+        }
+    }
+
+    #[test]
+    fn a_translucent_blit_sits_on_the_same_checkerboard_draw_uses() {
+        // 半透明的红：画出来的与 draw 在同一位置、同一倍数下画出来的逐像素相同，
+        // 盖在 draw 画的同一块图像上才接得上
+        let (w, h) = (40, 36);
+        let px = (0..w * h)
+            .map(|i| match i % 3 {
+                0 => 0,
+                1 => 0x8080_0000,
+                _ => 0xFFC0_2010,
+            })
+            .collect();
+        let img = Bitmap::from_argb(w, h, px, false);
+        let pyr = Pyramid::new(img.clone());
+        let (dw, dh) = (70, 60);
+        let mut drawn = vec![0xFF11_2233u32; dw * dh];
+        let place = Placement {
+            ox: 13.0,
+            oy: 9.0,
+            zoom: 1.0,
+        };
+        draw(&mut drawn, dw, dh, &pyr, place, Quality::Fast);
+        let mut blitted = vec![0xFF11_2233u32; dw * dh];
+        blit(&mut blitted, dw, dh, &img, 13, 9);
+        assert_eq!(blitted, drawn);
+    }
+
+    #[test]
+    fn an_empty_target_or_tile_is_a_no_op() {
+        let tile = Bitmap::from_argb(1, 1, vec![0xFF010203], true);
+        blit(&mut [], 0, 0, &tile, 0, 0);
+        let empty = Bitmap::from_argb(0, 0, Vec::new(), true);
+        let mut dst = vec![7u32; 4];
+        blit(&mut dst, 2, 2, &empty, 0, 0);
+        assert_eq!(dst, [7; 4]);
     }
 
     #[test]

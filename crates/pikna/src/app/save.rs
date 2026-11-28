@@ -311,6 +311,7 @@ impl App {
                 Finished::Wallpaper(result) => self.on_wallpaper(result),
                 Finished::Stats { id, stats } => self.on_stats(id, stats),
                 Finished::SourceSize { id, bytes } => self.on_source_size(id, bytes),
+                Finished::Tile { ticket, result } => self.on_tile(ticket, result),
             }
         }
     }

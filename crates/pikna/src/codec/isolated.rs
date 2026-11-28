@@ -65,8 +65,12 @@ fn find(job: &str) -> Option<Job> {
     match job {
         #[cfg(feature = "svg")]
         super::svg::JOB => Some(super::svg::job),
+        #[cfg(feature = "svg")]
+        super::svg::TILE_JOB => Some(super::svg::tile_job),
         #[cfg(feature = "pdf")]
         super::pdf::JOB => Some(super::pdf::job),
+        #[cfg(feature = "pdf")]
+        super::pdf::TILE_JOB => Some(super::pdf::tile_job),
         #[cfg(feature = "pdf")]
         super::pdf::COUNT_JOB => Some(super::pdf::count_job),
         #[cfg(feature = "metafile")]

@@ -178,7 +178,12 @@ impl App {
                         &shown.frames[frame].pyr,
                         place,
                         self.quality,
-                    )
+                    );
+                    // 矢量图放大之后，按当前倍率补渲的清晰一块盖在放大的位图上；
+                    // 编辑面板开着时画面是它的预览，不是这张图
+                    if self.tool.is_none() && pic.vector.is_some() {
+                        self.tiles.paint(&mut buf, w, h, self.view, pic.serial);
+                    }
                 }
             }
         }
@@ -209,6 +214,8 @@ impl App {
             canvas.border(BORDER_WIDTH, self.border);
         }
         let _ = buf.present();
+        // 矢量图的视图停下来之后，再去渲清晰的一块
+        self.tile_observe();
         // 面板里的文字框刚画好：输入法的开关与候选框的位置跟着它走
         self.sync_ime();
     }
