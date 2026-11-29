@@ -79,7 +79,9 @@ fn keys() -> String {
     }
     let _ = write!(
         out,
-        "\n拖动的默认命令：`mouse:left-drag` 是 `{}`，`mouse:right-drag` 是 `{}`。",
+        "\n拖动的默认命令：`mouse:left-drag` 是 `{}`，`mouse:right-drag` 是 `{}`；\
+         可选的有 `move-window`、`pan`、`zoom-region`（拖出一个框，放大到框里的区域）和 `none`。\
+         另外按住 `Ctrl`（macOS 是 `Cmd`）拖左键，总是拖框放大，不用配置。",
         keymap.drag(Button::Left).name(),
         keymap.drag(Button::Right).name()
     );

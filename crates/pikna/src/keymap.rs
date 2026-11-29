@@ -13,7 +13,8 @@
 //!   `"mouse:back"`、`"mouse:forward"`；前面可以加修饰键，如 `"Ctrl+mouse:left"`。
 //! - 滚轮：`"wheel:up"`、`"wheel:down"`，同样可以加修饰键。
 //! - 拖动：`"mouse:left-drag"`、`"mouse:right-drag"`，命令是 `move-window`（移动窗口）、
-//!   `pan`（滚动图像）或 `none`。
+//!   `pan`（滚动图像）、`zoom-region`（拖出一个框，放大到框里的区域）或 `none`。
+//!   此外按住主修饰键拖动左键，总是 `zoom-region`，不用配置。
 //! - 命令见 [`action_names!`] 列的名字；写成 `""` 就是取消这个触发原有的绑定。
 
 use std::collections::HashMap;
@@ -263,6 +264,8 @@ pub enum DragRole {
     MoveWindow,
     /// 滚动图像。
     Pan,
+    /// 拖出一个框，放大到框里的区域。
+    ZoomRegion,
     /// 什么也不做。
     Nothing,
 }
@@ -273,6 +276,7 @@ impl DragRole {
         match self {
             DragRole::MoveWindow => "move-window",
             DragRole::Pan => "pan",
+            DragRole::ZoomRegion => "zoom-region",
             DragRole::Nothing => "none",
         }
     }
@@ -281,6 +285,7 @@ impl DragRole {
         match name.trim().to_ascii_lowercase().as_str() {
             "move-window" => Some(DragRole::MoveWindow),
             "pan" => Some(DragRole::Pan),
+            "zoom-region" => Some(DragRole::ZoomRegion),
             "none" | "" => Some(DragRole::Nothing),
             _ => None,
         }
@@ -308,7 +313,7 @@ impl Mods {
     };
 
     /// 各系统的主修饰键：macOS 是 Cmd，其余是 Ctrl。
-    const fn primary() -> Mods {
+    pub(crate) const fn primary() -> Mods {
         if cfg!(target_os = "macos") {
             Mods {
                 logo: true,
@@ -692,8 +697,9 @@ enum Parsed {
 fn parse_binding(spec: &str, command: &str) -> Result<Parsed, String> {
     match parse_spec(spec)? {
         Spec::Drag(button) => {
-            let role = DragRole::from_name(command)
-                .ok_or_else(|| format!("拖动的命令“{command}”应是 move-window、pan 或 none"))?;
+            let role = DragRole::from_name(command).ok_or_else(|| {
+                format!("拖动的命令“{command}”应是 move-window、pan、zoom-region 或 none")
+            })?;
             Ok(Parsed::Drag(button, role))
         }
         Spec::Trigger(trigger) if command.trim().is_empty() => Ok(Parsed::Clear(trigger)),
@@ -917,7 +923,7 @@ impl Keymap {
         self.map.get(trigger).copied()
     }
 
-    /// 这个触发现在对应的命令名：没有绑定是空串；拖动的触发是 move-window、pan 或 none。
+    /// 这个触发现在对应的命令名：没有绑定是空串；拖动的触发是 move-window、pan、zoom-region 或 none。
     pub fn command_of(&self, spec: &str) -> Result<String, String> {
         Ok(match parse_spec(spec)? {
             Spec::Drag(button) => self.drag(button).name().to_string(),
@@ -1023,7 +1029,8 @@ pub fn template() -> String {
 # 下面列的是默认设置。按键写法：Ctrl+Shift+Z、Right、Space、F11、+ ……
 # （Mod 在 macOS 上是 Cmd，其余是 Ctrl；单独按一下 Alt、中间不碰别的键就写 Alt）；鼠标：mouse:left-double、mouse:right、
 # mouse:middle、mouse:back、mouse:forward；滚轮：wheel:up、wheel:down；
-# 拖动：mouse:left-drag、mouse:right-drag（命令是 move-window、pan 或 none）。
+# 拖动：mouse:left-drag、mouse:right-drag（命令是 move-window、pan、zoom-region 或 none；
+# 另外按住 Mod 拖动左键，总是拖出一个框、放大到框里的区域）。
 [keys]
 ",
     );

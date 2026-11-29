@@ -40,6 +40,7 @@ mod pin;
 mod popup;
 mod print;
 mod recognize;
+mod region;
 mod resize;
 mod save;
 mod settings;
@@ -178,6 +179,13 @@ enum Drag {
         button: Button,
         /// 按下时指针在窗口里的位置；窗口跟着挪，这个点始终该在指针下面。
         grab: (f64, f64),
+    },
+    /// 拖动中：拖出一个框，松开后放大到框里的区域（见 [`region`]）。
+    Zooming {
+        button: Button,
+        /// 框的一角（按下的位置）与另一角（指针现在的位置），都在窗口之内。
+        start: (f64, f64),
+        now: (f64, f64),
     },
 }
 
@@ -580,8 +588,9 @@ impl ApplicationHandler<UserEvent> for App {
                 self.close_popup();
                 self.alt_tap.interrupted();
                 self.keys_down.reset();
-                // 拖着角时被抢走了焦点：拖动到此为止
+                // 拖着角、拖着框时被抢走了焦点：拖动到此为止（松开的消息收不到了）
                 self.finish_corner_resize();
+                self.cancel_band();
             }
             // 回来了：用户可能刚在编辑器里改完配置文件；
             // 此刻按着的键是在别处按下的（截图软件里的 Enter 刚关掉它的画面），不算本窗口的操作

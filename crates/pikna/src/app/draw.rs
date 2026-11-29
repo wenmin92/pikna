@@ -128,6 +128,7 @@ impl App {
         self.edit_view_sync();
         // 先备好要叠加的文字与小窗（只读 self），再去借画布
         let nav = self.nav_paint();
+        let band = self.band_look();
         let bar = self.bar();
         let notice = self.notice_content();
         let look = self.toolbar_look();
@@ -228,6 +229,10 @@ impl App {
         // 对比时画面上的标记：角上的“原图”，分屏的分界线与两边的标签
         if before.is_some() {
             edit_view::paint_marks(&mut canvas, &mut self.text, em, mode, split_x);
+        }
+        // 拖出来的框盖在图上
+        if let Some(band) = &band {
+            band.paint(&mut canvas);
         }
         if let Some((title, body, accent)) = notice {
             overlay::notice(&mut canvas, &mut self.text, em, &title, &body, accent);

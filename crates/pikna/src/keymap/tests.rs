@@ -583,6 +583,50 @@ fn drag_roles_can_be_swapped() {
 }
 
 #[test]
+fn a_drag_can_be_made_to_zoom_into_a_region() {
+    let (map, problems) = configured(&[
+        binding("mouse:left-drag", "zoom-region", 1),
+        binding("mouse:right-drag", "Zoom-Region", 2),
+    ]);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(map.drag(Button::Left), DragRole::ZoomRegion);
+    assert_eq!(map.drag(Button::Right), DragRole::ZoomRegion, "不分大小写");
+    assert_eq!(DragRole::ZoomRegion.name(), "zoom-region");
+    // 名字能原样读回来
+    assert_eq!(
+        DragRole::from_name(DragRole::ZoomRegion.name()),
+        Some(DragRole::ZoomRegion)
+    );
+}
+
+#[test]
+fn a_bad_drag_command_names_the_roles_that_exist() {
+    let (_, problems) = configured(&[binding("mouse:left-drag", "fly", 6)]);
+    assert_eq!(problems.len(), 1, "{problems:#?}");
+    for name in ["move-window", "pan", "zoom-region", "none"] {
+        assert!(problems[0].contains(name), "{}", problems[0]);
+    }
+}
+
+#[test]
+fn the_primary_modifier_is_what_the_region_drag_waits_for() {
+    assert_eq!(
+        Mods::primary(),
+        if cfg!(target_os = "macos") {
+            Mods {
+                logo: true,
+                ..Mods::NONE
+            }
+        } else {
+            Mods {
+                ctrl: true,
+                ..Mods::NONE
+            }
+        }
+    );
+}
+
+#[test]
 fn problems_name_the_line_and_the_bad_part_and_the_rest_still_applies() {
     let (map, problems) = configured(&[
         binding("Banana", "next", 4),

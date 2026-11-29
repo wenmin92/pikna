@@ -87,6 +87,8 @@ enum DragStart {
     SystemMove,
     /// 自己让窗口跟着指针走。
     ManualMove,
+    /// 拖出一个框，松开后放大到框里的区域。
+    ZoomRegion,
     Nothing,
 }
 
@@ -97,6 +99,7 @@ fn drag_start(role: DragRole, button: Button, fullscreen: bool) -> DragStart {
         (DragRole::Pan, _) | (DragRole::MoveWindow, true) => DragStart::Pan,
         (DragRole::MoveWindow, false) if button == Button::Left => DragStart::SystemMove,
         (DragRole::MoveWindow, false) => DragStart::ManualMove,
+        (DragRole::ZoomRegion, _) => DragStart::ZoomRegion,
         (DragRole::Nothing, _) => DragStart::Nothing,
     }
 }
@@ -139,8 +142,8 @@ impl App {
         if self.divider_moved() {
             return;
         }
-        // 拖动图像时指针扫过顶边不该弹出工具栏；奔着窗口的角去的时候也不该
-        let panning = matches!(self.drag, Drag::Panning { .. });
+        // 拖动图像、拖框时指针扫过顶边不该弹出工具栏；奔着窗口的角去的时候也不该
+        let panning = matches!(self.drag, Drag::Panning { .. } | Drag::Zooming { .. });
         let at_corner = self.corner_under_cursor().is_some();
         let (lay, hot) = (self.toolbar_layout(), toolbar::hot_zone(self.em()));
         if self.chrome.on_move(
@@ -165,6 +168,7 @@ impl App {
                 self.pan_by(pos.0 - last.0, pos.1 - last.1);
             }
             Drag::Moving { grab, .. } => self.move_window(pos, grab),
+            Drag::Zooming { .. } => self.band_moved(pos),
         }
     }
 
@@ -172,7 +176,13 @@ impl App {
     fn begin_drag(&mut self, button: Button, start: (f64, f64), pos: (f64, f64)) {
         // 拖动不是双击的第一下（窗口跟着指针走，松手后指针在窗口里还在老地方）
         self.last_click = None;
-        match drag_start(self.keymap.drag(button), button, self.fullscreen) {
+        // 按住主修饰键拖左键，总是拖框放大，不用配置（框不出东西时让位给配置里的角色）
+        let role = if button == Button::Left && self.region_key_held() && self.can_zoom_region() {
+            DragRole::ZoomRegion
+        } else {
+            self.keymap.drag(button)
+        };
+        match drag_start(role, button, self.fullscreen) {
             DragStart::Pan => {
                 self.drag = Drag::Panning {
                     button,
@@ -194,7 +204,9 @@ impl App {
                 };
                 self.on_cursor_moved(pos);
             }
-            DragStart::Nothing => self.drag = Drag::Idle,
+            DragStart::ZoomRegion if self.can_zoom_region() => self.begin_band(button, start, pos),
+            // 面板开着或没有图：框不出东西
+            DragStart::ZoomRegion | DragStart::Nothing => self.drag = Drag::Idle,
         }
     }
 
@@ -342,7 +354,19 @@ impl App {
             Drag::Panning { button: b, .. } | Drag::Moving { button: b, .. } if b == button => {
                 self.drag = Drag::Idle;
             }
-            Drag::Idle | Drag::Pending { .. } | Drag::Panning { .. } | Drag::Moving { .. } => {}
+            Drag::Zooming {
+                button: b,
+                start,
+                now,
+            } if b == button => {
+                self.drag = Drag::Idle;
+                self.zoom_to_region(start, now);
+            }
+            Drag::Idle
+            | Drag::Pending { .. }
+            | Drag::Panning { .. }
+            | Drag::Moving { .. }
+            | Drag::Zooming { .. } => {}
         }
     }
 
@@ -630,6 +654,18 @@ mod tests {
                 assert_eq!(
                     drag_start(DragRole::Nothing, button, fullscreen),
                     DragStart::Nothing
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn dragging_a_region_does_not_depend_on_the_button_or_the_screen_mode() {
+        for button in [Button::Left, Button::Right] {
+            for fullscreen in [false, true] {
+                assert_eq!(
+                    drag_start(DragRole::ZoomRegion, button, fullscreen),
+                    DragStart::ZoomRegion
                 );
             }
         }

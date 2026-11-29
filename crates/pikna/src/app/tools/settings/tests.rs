@@ -432,7 +432,7 @@ fn a_trigger_that_cannot_be_read_explains_itself_and_cannot_be_bound() {
     assert!(!rig.enabled("bind"));
     assert!(!rig.enabled("unbind"));
     assert!(rig.note(keys::NOTE).contains("Banana"));
-    // 拖动只能配 move-window、pan 或 none，配不了普通命令；但可以解除
+    // 拖动只能配 move-window、pan、zoom-region 或 none，配不了普通命令；但可以解除
     rig.type_in(keys::TRIGGER, "mouse:left-drag");
     assert!(!rig.enabled("bind"));
     assert!(rig.enabled("unbind"));

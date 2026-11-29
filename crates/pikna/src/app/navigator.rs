@@ -199,7 +199,7 @@ impl App {
     pub(super) fn nav_moved(&mut self) -> bool {
         let lay = self.nav_layout();
         let pos = (self.cursor.0 as i32, self.cursor.1 as i32);
-        let panning = matches!(self.drag, Drag::Panning { .. });
+        let panning = matches!(self.drag, Drag::Panning { .. } | Drag::Zooming { .. });
         if self
             .nav
             .on_move(pos, lay.as_ref(), !panning, Instant::now())

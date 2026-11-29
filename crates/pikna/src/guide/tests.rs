@@ -89,22 +89,51 @@ fn the_mouse_rows_run_from_the_wheel_through_the_buttons_to_the_screen_edges() {
         .iter()
         .map(|r| r.label.as_str())
         .collect();
+    let region = format!("{}左键拖动", primary());
+    let mut expected = vec![
+        "左键拖动",
+        "右键拖动",
+        region.as_str(),
+        "放大",
+        "缩小",
+        "退出全屏 / 退出程序",
+        "弹出菜单",
+        "适应窗口 / 实际大小",
+        "上一张",
+        "下一张",
+        "拖进窗口",
+        "指针碰到顶边",
+        "指针到右上角",
+    ];
+    // 拖窗口的角来缩放：macOS 上没有
+    if cfg!(not(target_os = "macos")) {
+        expected.push("拖窗口的角");
+    }
+    assert_eq!(labels, expected);
+}
+
+#[test]
+fn dragging_a_region_with_the_primary_key_is_listed_even_though_it_is_not_configurable() {
+    let list = sheet(&Keymap::defaults());
+    let mouse = group(&list, "鼠标");
+    let label = format!("{}左键拖动", primary());
+    let text = value(mouse, &label).expect("按住主修饰键拖左键是内置的");
+    assert!(text.contains("放大到框里的区域"), "{text}");
+    assert!(text.contains("Esc"), "取消的办法要写明：{text}");
+}
+
+#[test]
+fn a_left_drag_bound_to_zoom_region_is_not_listed_twice() {
+    let list = sheet_for("[keys]\n\"mouse:left-drag\" = \"zoom-region\"\n");
+    let mouse = group(&list, "鼠标");
     assert_eq!(
-        labels,
-        [
-            "左键拖动",
-            "右键拖动",
-            "放大",
-            "缩小",
-            "退出全屏 / 退出程序",
-            "弹出菜单",
-            "适应窗口 / 实际大小",
-            "上一张",
-            "下一张",
-            "拖进窗口",
-            "指针碰到顶边",
-            "指针到右上角"
-        ]
+        value(mouse, "左键拖动"),
+        Some("拖出一个框，放大到框里的区域（拖的时候按 Esc 取消）")
+    );
+    assert_eq!(
+        value(mouse, &format!("{}左键拖动", primary())),
+        None,
+        "同一句话不必说两遍"
     );
 }
 

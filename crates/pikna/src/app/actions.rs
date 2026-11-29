@@ -411,9 +411,11 @@ impl App {
             Action::First => self.attempt(el, Pending::First),
             Action::Last => self.attempt(el, Pending::Last),
             Action::Escape => {
-                // 一层层退：先停幻灯片，再收起面板（操作一览、详细信息），然后收起对比、退出编辑视图，
-                // 再退出全屏，最后才退出程序
-                if self.slideshow.is_some() {
+                // 一层层退：先放下拖到一半的框，再停幻灯片，再收起面板（操作一览、详细信息），
+                // 然后收起对比、退出编辑视图，再退出全屏，最后才退出程序
+                if self.cancel_band() {
+                    // 框收起来就是这一下 Esc 的全部
+                } else if self.slideshow.is_some() {
                     self.stop_slideshow();
                 } else if self.close_help() || self.close_sheet() {
                     // 面板收起来就是这一下 Esc 的全部

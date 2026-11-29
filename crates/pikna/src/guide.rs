@@ -9,7 +9,7 @@
 #[cfg(test)]
 mod tests;
 
-use crate::keymap::{Button, DragRole, Keymap, Trigger, Wheel};
+use crate::keymap::{Button, DragRole, Keymap, Mods, Trigger, Wheel};
 use crate::sheet::{Group, Row, Sheet};
 use crate::ui::toolbar::Action;
 
@@ -174,11 +174,15 @@ fn mouse_name(trigger: &Trigger) -> Option<(Rank, String)> {
     Some(((rank, held), format!("{}{what}", mods.prefix())))
 }
 
+/// 拖框放大的说法（配置里的拖动角色与按住主修饰键的拖动都用它）。
+const ZOOM_REGION_TEXT: &str = "拖出一个框，放大到框里的区域（拖的时候按 Esc 取消）";
+
 /// 拖动的含义；什么也不做的不列。
 fn drag_text(role: DragRole) -> Option<&'static str> {
     match role {
         DragRole::MoveWindow => Some("移动窗口（全屏时滚动图像）"),
         DragRole::Pan => Some("滚动图像（图比窗口大时）"),
+        DragRole::ZoomRegion => Some(ZOOM_REGION_TEXT),
         DragRole::Nothing => None,
     }
 }
@@ -222,12 +226,24 @@ fn mouse_group(keymap: &Keymap) -> Group {
             rows.push(row(label, text.to_string()));
         }
     }
+    // 按住主修饰键拖左键，总是拖框放大，不在配置里；左键拖动本来就是它时不再重复
+    if keymap.drag(Button::Left) != DragRole::ZoomRegion {
+        let label = format!("{}左键拖动", Mods::primary().prefix());
+        rows.push(row(&label, ZOOM_REGION_TEXT.to_string()));
+    }
     rows.extend(click_rows(keymap));
     rows.extend(
         FIXED_MOUSE
             .iter()
             .map(|(label, value)| row(label, (*value).to_string())),
     );
+    // 拖窗口的角来缩放：macOS 上没有这项功能
+    if cfg!(not(target_os = "macos")) {
+        rows.push(row(
+            "拖窗口的角",
+            "图跟着缩放，松手后窗口收成图的形状（设置里可关）".to_string(),
+        ));
+    }
     Group {
         title: "鼠标",
         plot: None,
