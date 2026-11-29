@@ -139,15 +139,20 @@ impl App {
         if self.divider_moved() {
             return;
         }
-        // 拖动图像时指针扫过顶边不该弹出工具栏
+        // 拖动图像时指针扫过顶边不该弹出工具栏；奔着窗口的角去的时候也不该
         let panning = matches!(self.drag, Drag::Panning { .. });
+        let at_corner = self.corner_under_cursor().is_some();
         let (lay, hot) = (self.toolbar_layout(), toolbar::hot_zone(self.em()));
-        if self
-            .chrome
-            .on_move(self.cursor_px(), &lay, hot, !panning, Instant::now())
-        {
+        if self.chrome.on_move(
+            self.cursor_px(),
+            &lay,
+            hot,
+            !panning && !at_corner,
+            Instant::now(),
+        ) {
             self.request_redraw();
         }
+        self.corner_hover();
         match self.drag {
             Drag::Idle => {}
             Drag::Pending { button, start } => {
@@ -285,6 +290,10 @@ impl App {
         if self.tool_canvas_pressed() {
             return;
         }
+        // 按在窗口的角上：交给系统拖，图跟着缩放
+        if self.corner_pressed() {
+            return;
+        }
         let now = Instant::now();
         let interval = Duration::from_millis(platform::double_click_ms());
         let is_double = self
@@ -303,6 +312,11 @@ impl App {
     }
 
     fn left_released(&mut self, el: &ActiveEventLoop) {
+        // 拖角的系统循环结束时，Windows 会补发这一下松开：拖完了
+        if self.resizing.is_some() {
+            self.finish_corner_resize();
+            return;
+        }
         if self.tool_released() || self.divider_released() || self.nav_released(Button::Left) {
             return;
         }

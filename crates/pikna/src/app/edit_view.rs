@@ -160,7 +160,7 @@ impl App {
     }
 
     /// 指针在分界线上（离它不到抓取范围）。
-    fn over_divider(&self) -> bool {
+    pub(super) fn over_divider(&self) -> bool {
         let reach = compare::grab_reach(self.em());
         self.divider_x()
             .is_some_and(|x| compare::near_divider(self.cursor.0, x, reach))

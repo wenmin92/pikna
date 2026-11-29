@@ -15,6 +15,10 @@ impl App {
     }
 
     pub(super) fn on_resized(&mut self) {
+        // 正拖着窗口的角：图随窗口实时适应，不做别的
+        if self.corner_resized() {
+            return;
+        }
         if self.fullscreen && self.view_pristine {
             // 刚进入全屏：窗口变成了整块显示器，按新尺寸重新适应
             self.refit_to_window();

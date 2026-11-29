@@ -132,6 +132,7 @@ fn whole_numbers_are_written_as_integers_and_range_checked() {
 fn the_newer_settings_each_live_in_their_own_table() {
     for (name, value, table, key) in [
         ("window.on_top", "true", "window", "on_top"),
+        ("window.corner_zoom", "false", "window", "corner_zoom"),
         ("ui.font_size", "18", "ui", "font_size"),
         ("view.border_width", "4", "view", "border_width"),
         ("view.zoom_step", "25", "view", "zoom_step"),

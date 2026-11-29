@@ -40,6 +40,7 @@ mod pin;
 mod popup;
 mod print;
 mod recognize;
+mod resize;
 mod save;
 mod settings;
 mod sheet;
@@ -72,7 +73,7 @@ use crate::cache::Cache;
 use crate::compare::{self, Compare};
 use crate::config::{
     Settings, DEFAULT_BACKGROUND, DEFAULT_BORDER, DEFAULT_BORDER_WIDTH, DEFAULT_CACHE_MB,
-    DEFAULT_FONT_SIZE, DEFAULT_ON_TOP, DEFAULT_PRELOAD, DEFAULT_WRAP,
+    DEFAULT_CORNER_ZOOM, DEFAULT_FONT_SIZE, DEFAULT_ON_TOP, DEFAULT_PRELOAD, DEFAULT_WRAP,
 };
 use crate::edit::{EditOp, History};
 use crate::folder::{kind_of, FileList, Kind};
@@ -95,6 +96,7 @@ use self::input::{AltTap, KeysDown};
 use self::navigator::Navigator;
 use self::paste::Reading;
 use self::popup::Popup;
+use self::resize::CornerResize;
 use self::sheet::SheetView;
 use self::slideshow::Slideshow;
 use self::tools::{Preview, Tool};
@@ -236,6 +238,12 @@ pub struct App {
     /// 就照它来（`on_top_config` 记着配置上次是什么，没改就不去动用户临时切换的结果）。
     on_top: bool,
     on_top_config: bool,
+    /// 拖窗口的四个角能不能改缩放（`window.corner_zoom`）。
+    corner_zoom: bool,
+    /// 正拖着窗口的角（见 [`resize`]）。
+    resizing: Option<CornerResize>,
+    /// 光标现在是角上的斜向箭头。
+    corner_cursor: bool,
     /// 详细信息面板（`E` 键切换）；开着时跟着当前这张图更新。
     sheet: Option<SheetView>,
     /// 最近一块面板的编号（每块新面板加一）。
@@ -409,6 +417,9 @@ impl App {
             slideshow: None,
             on_top: DEFAULT_ON_TOP,
             on_top_config: DEFAULT_ON_TOP,
+            corner_zoom: DEFAULT_CORNER_ZOOM,
+            resizing: None,
+            corner_cursor: false,
             sheet: None,
             sheet_serial: 0,
             help: None,
@@ -569,6 +580,8 @@ impl ApplicationHandler<UserEvent> for App {
                 self.close_popup();
                 self.alt_tap.interrupted();
                 self.keys_down.reset();
+                // 拖着角时被抢走了焦点：拖动到此为止
+                self.finish_corner_resize();
             }
             // 回来了：用户可能刚在编辑器里改完配置文件；
             // 此刻按着的键是在别处按下的（截图软件里的 Enter 刚关掉它的画面），不算本窗口的操作
@@ -586,6 +599,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
             WindowEvent::CursorLeft { .. } => {
                 self.inside = false;
+                self.corner_left();
                 self.chrome.on_leave(Instant::now());
                 self.nav.on_leave(Instant::now());
                 self.request_redraw();
@@ -627,6 +641,9 @@ impl ApplicationHandler<UserEvent> for App {
         if self.tile_due().is_some_and(|t| now >= t) {
             self.on_tile_due();
         }
+        if self.corner_resize_due().is_some_and(|t| now >= t) {
+            self.finish_corner_resize();
+        }
         if self.toast.is_some_and(|t| now >= t.until) {
             self.toast = None;
             self.request_redraw();
@@ -659,6 +676,7 @@ impl ApplicationHandler<UserEvent> for App {
         let next = [
             self.hq_at,
             self.tile_due(),
+            self.corner_resize_due(),
             self.anim_at,
             self.toast.map(|t| t.until),
             self.flash_until(),

@@ -19,9 +19,9 @@ use super::edit::{self, At, Place};
 use super::toml::Value;
 use super::{
     parse_color, write_atomically, Config, ToolSpec, BORDER_WIDTH, CACHE_MB, DEFAULT_BACKGROUND,
-    DEFAULT_BORDER, DEFAULT_BORDER_WIDTH, DEFAULT_CACHE_MB, DEFAULT_FONT_SIZE, DEFAULT_ON_TOP,
-    DEFAULT_PRELOAD, DEFAULT_SLIDESHOW_INTERVAL, DEFAULT_SLIDESHOW_LOOP, DEFAULT_WRAP,
-    DEFAULT_ZOOM_STEP, FONT_SIZE, MAX_TOOLS, PIN_OPACITY, SLIDESHOW_SECS, ZOOM_STEP,
+    DEFAULT_BORDER, DEFAULT_BORDER_WIDTH, DEFAULT_CACHE_MB, DEFAULT_CORNER_ZOOM, DEFAULT_FONT_SIZE,
+    DEFAULT_ON_TOP, DEFAULT_PRELOAD, DEFAULT_SLIDESHOW_INTERVAL, DEFAULT_SLIDESHOW_LOOP,
+    DEFAULT_WRAP, DEFAULT_ZOOM_STEP, FONT_SIZE, MAX_TOOLS, PIN_OPACITY, SLIDESHOW_SECS, ZOOM_STEP,
 };
 use crate::keymap::{self, Keymap};
 use crate::ocr::{langs, Engine};
@@ -45,6 +45,7 @@ pub enum Kind {
 pub enum Setting {
     SingleInstance,
     OnTop,
+    CornerZoom,
     FontSize,
     Background,
     Border,
@@ -65,9 +66,10 @@ pub enum Setting {
 }
 
 impl Setting {
-    pub const ALL: [Setting; 19] = [
+    pub const ALL: [Setting; 20] = [
         Setting::SingleInstance,
         Setting::OnTop,
+        Setting::CornerZoom,
         Setting::FontSize,
         Setting::Background,
         Setting::Border,
@@ -92,6 +94,7 @@ impl Setting {
         match self {
             Setting::SingleInstance => "single_instance",
             Setting::OnTop => "window.on_top",
+            Setting::CornerZoom => "window.corner_zoom",
             Setting::FontSize => "ui.font_size",
             Setting::Background => "view.background",
             Setting::Border => "view.border",
@@ -115,7 +118,9 @@ impl Setting {
     /// 设置面板上给设置分的组：同一组的挨着排。
     pub fn group(self) -> &'static str {
         match self {
-            Setting::SingleInstance | Setting::OnTop | Setting::FontSize => "窗口与界面",
+            Setting::SingleInstance | Setting::OnTop | Setting::CornerZoom | Setting::FontSize => {
+                "窗口与界面"
+            }
             Setting::Background | Setting::Border | Setting::BorderWidth | Setting::ZoomStep => {
                 "查看"
             }
@@ -132,6 +137,7 @@ impl Setting {
         match self {
             Setting::SingleInstance => "只开一个窗口",
             Setting::OnTop => "窗口总在最前",
+            Setting::CornerZoom => "拖窗口的角来缩放",
             Setting::FontSize => "界面字号（像素）",
             Setting::Background => "画布底色",
             Setting::Border => "边框颜色",
@@ -157,6 +163,9 @@ impl Setting {
         match self {
             Setting::SingleInstance => "再次启动时把文件交给已经开着的窗口（true 或 false）",
             Setting::OnTop => "窗口总在别的窗口前面，命令 on-top 可以临时切换（true 或 false）",
+            Setting::CornerZoom => {
+                "拖窗口的四个角，图跟着缩放，松手后窗口收成图的形状（macOS 上没有；true 或 false）"
+            }
             Setting::FontSize => "界面正文的字号，100% 缩放下的像素数（10～24）",
             Setting::Background => "画布底色（#rrggbb）",
             Setting::Border => "鼠标进入窗口时的边框色（#rrggbb）",
@@ -191,6 +200,7 @@ impl Setting {
         match self {
             Setting::SingleInstance
             | Setting::OnTop
+            | Setting::CornerZoom
             | Setting::Wrap
             | Setting::Preload
             | Setting::SlideshowLoop
@@ -220,6 +230,7 @@ impl Setting {
             Setting::PinOpacity => Some(PIN_OPACITY),
             Setting::SingleInstance
             | Setting::OnTop
+            | Setting::CornerZoom
             | Setting::Background
             | Setting::Border
             | Setting::Wrap
@@ -249,6 +260,7 @@ impl Setting {
         match self {
             Setting::SingleInstance => Value::Bool(cfg.single_instance),
             Setting::OnTop => Value::Bool(cfg.on_top.unwrap_or(DEFAULT_ON_TOP)),
+            Setting::CornerZoom => Value::Bool(cfg.corner_zoom.unwrap_or(DEFAULT_CORNER_ZOOM)),
             Setting::FontSize => whole(cfg.font_size, DEFAULT_FONT_SIZE),
             Setting::Background => color_value(cfg.background.unwrap_or(DEFAULT_BACKGROUND)),
             Setting::Border => color_value(cfg.border.unwrap_or(DEFAULT_BORDER)),
@@ -353,6 +365,7 @@ impl Setting {
                 }
                 Setting::SingleInstance
                 | Setting::OnTop
+                | Setting::CornerZoom
                 | Setting::FontSize
                 | Setting::Background
                 | Setting::Border

@@ -111,7 +111,7 @@ fn bad_slideshow_settings_are_reported_and_ignored() {
 #[test]
 fn the_window_ui_browse_and_cache_settings_are_read() {
     let cfg = Config::parse(
-        "[window]\non_top = true\n\
+        "[window]\non_top = true\ncorner_zoom = false\n\
          [ui]\nfont_size = 18\n\
          [view]\nborder_width = 0\nzoom_step = 25\n\
          [browse]\nwrap = false\npreload = false\n\
@@ -119,6 +119,7 @@ fn the_window_ui_browse_and_cache_settings_are_read() {
     );
     assert_eq!(cfg.problems, Vec::<String>::new());
     assert_eq!(cfg.on_top, Some(true));
+    assert_eq!(cfg.corner_zoom, Some(false));
     assert_eq!(cfg.font_size, Some(18));
     assert_eq!(cfg.border_width, Some(0));
     assert_eq!(cfg.zoom_step, Some(25));
@@ -251,6 +252,7 @@ fn bad_whole_number_settings_are_reported_and_ignored() {
         ("cache", "size = 63", "16384"),
         ("browse", "wrap = 1", "true 或 false"),
         ("window", "on_top = \"yes\"", "true 或 false"),
+        ("window", "corner_zoom = 1", "true 或 false"),
         ("browse", "loop = true", "loop"),
     ] {
         let cfg = Config::parse(&format!("[{table}]\n{line}\n"));

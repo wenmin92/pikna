@@ -984,6 +984,7 @@ pub fn template() -> String {
 
 [window]
 # on_top = false   # 窗口总在别的窗口前面；命令 on-top 可以临时切换
+# corner_zoom = true   # 拖窗口的四个角，图跟着缩放，松手后窗口收成图的形状（macOS 上没有）
 
 [ui]
 # font_size = 14   # 界面正文的字号，100% 缩放下的像素数（10～24）

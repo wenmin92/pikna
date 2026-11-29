@@ -67,8 +67,9 @@ pub struct Config {
     /// `[slideshow]`：每张停留多久、播到最后一张之后要不要回到第一张；没写就用内置的。
     pub slideshow_interval: Option<Duration>,
     pub slideshow_loop: Option<bool>,
-    /// `[window]`：窗口是不是总在别的窗口前面。
+    /// `[window]`：窗口是不是总在别的窗口前面；拖窗口的四个角能不能改缩放。
     pub on_top: Option<bool>,
+    pub corner_zoom: Option<bool>,
     /// `[ui]`：界面正文字号（100% 缩放下的像素数）。
     pub font_size: Option<u32>,
     /// `[browse]`：翻到头之后接着从另一头翻；提前解码相邻的图。
@@ -116,6 +117,7 @@ pub const DEFAULT_ZOOM_STEP: u32 = 10;
 pub const DEFAULT_SLIDESHOW_INTERVAL: Duration = Duration::from_secs(3);
 pub const DEFAULT_SLIDESHOW_LOOP: bool = true;
 pub const DEFAULT_ON_TOP: bool = false;
+pub const DEFAULT_CORNER_ZOOM: bool = true;
 pub const DEFAULT_FONT_SIZE: u32 = 14;
 pub const DEFAULT_WRAP: bool = true;
 pub const DEFAULT_PRELOAD: bool = true;
@@ -301,13 +303,16 @@ impl Config {
 
     fn read_window(&mut self, table: &toml::Table, problems: &mut Problems) {
         for e in &table.entries {
-            match e.key.as_str() {
-                "on_top" => {
-                    if let Some(v) = problems.want(e, "true 或 false", Value::as_bool) {
-                        self.on_top = Some(v);
-                    }
+            let slot = match e.key.as_str() {
+                "on_top" => &mut self.on_top,
+                "corner_zoom" => &mut self.corner_zoom,
+                other => {
+                    problems.add(e.line, format!("[window] 里不认识的设置“{other}”"));
+                    continue;
                 }
-                other => problems.add(e.line, format!("[window] 里不认识的设置“{other}”")),
+            };
+            if let Some(v) = problems.want(e, "true 或 false", Value::as_bool) {
+                *slot = Some(v);
             }
         }
     }
