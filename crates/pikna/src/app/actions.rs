@@ -136,6 +136,7 @@ const SORT_MENU: &[Item] = &[
 const MENU: &[Item] = &[
     Item::Act(Action::Open, "打开…"),
     Item::Act(Action::Paste, "从剪贴板打开"),
+    Item::Act(Action::Reload, "重新载入"),
     Item::Act(Action::Save, "另存为…"),
     Item::Act(Action::Print, PRINT_LABEL),
     Item::Act(Action::Convert, "批量转换…"),
@@ -162,11 +163,13 @@ const MENU: &[Item] = &[
     Item::Act(Action::FramePrev, "上一帧 / 上一页"),
     Item::Act(Action::FrameNext, "下一帧 / 下一页"),
     Item::Act(Action::OnTop, "窗口置顶"),
+    Item::Act(Action::CenterWindow, "窗口居中"),
     Item::Act(Action::Info, "显示信息"),
     Item::Act(Action::Exif, "详细信息（EXIF）"),
     Item::Sep,
     Item::Act(Action::Copy, "复制图像"),
     Item::Act(Action::CopyFile, "复制文件"),
+    Item::Act(Action::CopyPath, "复制文件路径"),
     Item::Act(Action::Reveal, "在文件管理器中显示"),
     Item::Act(Action::Wallpaper, "设为桌面壁纸"),
     Item::Act(Action::Rename, "重命名…"),
@@ -394,6 +397,9 @@ impl App {
             Action::OnTop => self.toggle_on_top(),
             Action::Copy => self.copy_image(),
             Action::CopyFile => self.copy_file(),
+            Action::CopyPath => self.copy_path(),
+            Action::Reload => self.reload(el),
+            Action::CenterWindow => self.center_window(),
             Action::Reveal => {
                 if let Some(file) = self.list.current().and_then(Source::container) {
                     platform::reveal_in_file_manager(file);

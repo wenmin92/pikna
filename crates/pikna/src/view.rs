@@ -167,6 +167,14 @@ pub fn plan_window(
     }
 }
 
+/// 大小为 `size` 的窗口放在工作区 `wa` 正中时的左上角；比工作区还大的窗口贴着工作区的左上角，
+/// 不会把标题栏（左上角）挪到屏幕外面去。
+pub fn centered_in(wa: Rect, size: (f64, f64)) -> (i32, i32) {
+    let x = wa.x + ((wa.w - size.0) / 2.0).max(0.0);
+    let y = wa.y + ((wa.h - size.1) / 2.0).max(0.0);
+    (x.round() as i32, y.round() as i32)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -409,5 +417,35 @@ mod tests {
         );
         assert!(p.pos.0 as f64 + p.size.0 as f64 <= WA.w + 0.5);
         assert!(p.pos.1 as f64 + p.size.1 as f64 <= WA.h + 0.5);
+    }
+
+    #[test]
+    fn a_window_is_centred_in_the_work_area() {
+        // 1920×1040 的工作区里放 800×600：左右各留 560，上下各留 220
+        assert_eq!(centered_in(WA, (800.0, 600.0)), (560, 220));
+        // 奇数的余量四舍五入，不会差出一个像素以上
+        assert_eq!(centered_in(WA, (801.0, 601.0)), (560, 220));
+        // 工作区不从原点开始（任务栏在上边或左边、或副屏在主屏右边）：位置要带上它的偏移
+        let second = Rect {
+            x: 1920.0,
+            y: 40.0,
+            w: 1280.0,
+            h: 680.0,
+        };
+        assert_eq!(centered_in(second, (800.0, 600.0)), (2160, 80));
+    }
+
+    #[test]
+    fn a_window_as_big_as_the_work_area_sits_on_its_corner() {
+        assert_eq!(centered_in(WA, (1920.0, 1040.0)), (0, 0));
+        // 比工作区还大：贴着左上角，标题栏不会被挪到屏幕外
+        assert_eq!(centered_in(WA, (2400.0, 1300.0)), (0, 0));
+        let second = Rect {
+            x: -1280.0,
+            y: 0.0,
+            w: 1280.0,
+            h: 720.0,
+        };
+        assert_eq!(centered_in(second, (1600.0, 900.0)), (-1280, 0));
     }
 }

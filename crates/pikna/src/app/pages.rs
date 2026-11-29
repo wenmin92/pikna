@@ -47,7 +47,7 @@ impl App {
     }
 
     /// 显示文档 `file` 的第 `page` 页（从 0 数起）。
-    fn show_page(&mut self, file: &Source, page: usize) {
+    pub(super) fn show_page(&mut self, file: &Source, page: usize) {
         let key = file.page(page);
         match self.cache.get(&key) {
             Some(Slot::Ready(pic)) => {

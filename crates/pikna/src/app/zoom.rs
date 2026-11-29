@@ -5,8 +5,9 @@ use std::time::Instant;
 use pikna_raster::Quality;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 
-use super::{App, ToastKind, HQ_DELAY, MIN_WIN};
+use super::{App, ToastKind, DONE_FLASH, HQ_DELAY, MIN_WIN};
 use crate::platform;
+use crate::ui::overlay::Tone;
 use crate::view::{self, View};
 
 impl App {
@@ -141,5 +142,32 @@ impl App {
         self.quality = Quality::Fast;
         win.request_redraw();
         self.schedule_hq();
+    }
+
+    /// 把窗口挪到所在屏幕工作区的正中，大小不变。全屏时窗口就是整块屏幕，没有位置可挪；
+    /// 有的窗口系统（Wayland）不让程序自己挪窗口，这时说一声，而不是毫无反应。
+    pub(super) fn center_window(&mut self) {
+        let Some(win) = self.window.clone() else {
+            return;
+        };
+        if self.fullscreen {
+            return;
+        }
+        let Ok(old) = win.outer_position() else {
+            self.flash(
+                "这个窗口系统不让程序自己挪窗口".into(),
+                Tone::Normal,
+                Some(DONE_FLASH),
+            );
+            return;
+        };
+        let size = win.outer_size();
+        let wa = platform::work_area(win.current_monitor());
+        let (x, y) = view::centered_in(wa, (f64::from(size.width), f64::from(size.height)));
+        win.set_outer_position(PhysicalPosition::new(x, y));
+        // 窗口动了，光标的窗口内坐标随之改变；与 `zoom_to` 一样先按位移修正，
+        // 不等系统补发的移动消息
+        self.cursor.0 -= f64::from(x - old.x);
+        self.cursor.1 -= f64::from(y - old.y);
     }
 }

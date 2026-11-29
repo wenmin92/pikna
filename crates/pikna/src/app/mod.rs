@@ -41,6 +41,7 @@ mod popup;
 mod print;
 mod recognize;
 mod region;
+mod reload;
 mod resize;
 mod save;
 mod settings;
@@ -272,6 +273,9 @@ pub struct App {
     wallpapering: bool,
     /// 视图还没被用户缩放或平移过：窗口大小变化（例如刚进入全屏）时可以放心重新居中。
     view_pristine: bool,
+    /// 重新载入时记下的（文件，图的大小，视图）：重新解出来的图大小没变，就让视图保持原样，
+    /// 不像刚打开那样重置缩放（见 [`reload`]）。
+    keep_view: Option<(Source, (f64, f64), View)>,
     /// 自动隐藏的工具栏。
     chrome: Chrome,
     /// 编辑视图开着：工具栏换成编辑用的那一套（见 [`edit_view`]）。
@@ -438,6 +442,7 @@ impl App {
             pinning: false,
             wallpapering: false,
             view_pristine: true,
+            keep_view: None,
             chrome: Chrome::default(),
             edit_view: false,
             compare: Compare::default(),

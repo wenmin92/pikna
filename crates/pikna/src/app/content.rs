@@ -9,7 +9,7 @@ use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event_loop::ActiveEventLoop;
 
 use super::{
-    open_failed_title, App, Pending, ToastKind, CATCH_UP_LIMIT, DONE_FLASH, EMPTY_WIN,
+    open_failed_title, reload, App, Pending, ToastKind, CATCH_UP_LIMIT, DONE_FLASH, EMPTY_WIN,
     LOADING_HINT_DELAY, MIN_WIN, PRELOAD_MAX_FILE,
 };
 use crate::cache::Slot;
@@ -105,11 +105,16 @@ impl App {
         self.error = None;
         self.frame = 0;
         self.anim_paused = false;
+        // 重新载入出来的图和原来一样大：窗口与视图都不动
+        let kept = reload::reusable(self.keep_view.take(), src, pic.size());
         self.pic = Some(pic);
         self.restart_animation();
         self.shown = Some(src.clone());
         self.forget_edits();
-        self.relayout();
+        match kept {
+            Some(view) => self.view = view,
+            None => self.relayout(),
+        }
         self.quality = Quality::Good;
         self.hq_at = None;
         self.toast(ToastKind::Info);
@@ -126,6 +131,7 @@ impl App {
     pub(super) fn fail(&mut self, title: String, why: String) {
         self.pic = None;
         self.shown = None;
+        self.keep_view = None;
         self.anim_at = None;
         self.frame = 0;
         self.toast = None;
@@ -157,6 +163,7 @@ impl App {
         self.waiting_since = None;
         self.pic = None;
         self.shown = None;
+        self.keep_view = None;
         self.error = None;
         self.forget_edits();
         self.relayout();

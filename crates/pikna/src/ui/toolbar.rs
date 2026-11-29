@@ -92,8 +92,16 @@ pub enum Action {
     Copy,
     /// 把当前文件放进剪贴板，像在文件管理器里复制一样。同样没有工具栏按钮。
     CopyFile,
+    /// 把当前文件的路径（文字）放进剪贴板。同样没有工具栏按钮。
+    CopyPath,
     /// 在文件管理器里显示当前文件。没有工具栏按钮，只出现在右键菜单里。
     Reveal,
+    /// 重新载入：重新读一遍文件夹，再从文件里重新解码眼前这一张（文件在别处改过、
+    /// 文件夹里多了或少了文件之后用）；没存的修改会被放弃，所以要先问一声。
+    /// 没有工具栏按钮，只出现在右键菜单与快捷键里。
+    Reload,
+    /// 把窗口挪到屏幕工作区的正中。同样没有工具栏按钮。
+    CenterWindow,
     /// 把当前图像设为桌面壁纸。没有工具栏按钮，只出现在右键菜单里。
     Wallpaper,
     /// 打印当前图像（含还没保存的修改）：Windows 打开系统的“打印图片”向导，
@@ -192,7 +200,10 @@ impl Action {
             | Action::OnTop
             | Action::Copy
             | Action::CopyFile
+            | Action::CopyPath
             | Action::Reveal
+            | Action::Reload
+            | Action::CenterWindow
             | Action::Wallpaper
             | Action::Print
             | Action::SortName
@@ -495,6 +506,12 @@ impl Look {
             // 没有图也能粘贴（欢迎页上直接 Ctrl+V）；面板开着时让位，免得顺手一按丢了调了一半的参数
             Action::Paste => !self.tool_open,
             Action::Reveal => self.has_file,
+            // 文件里来的才有路径可复制、才有东西可重新读；粘贴来的图没有。面板开着时让位：
+            // 重新载入会换掉眼前的图，面板正对着它改
+            Action::CopyPath => self.loose_file,
+            Action::Reload => self.has_file && !self.tool_open,
+            // 全屏时窗口占满整块屏幕，没有位置可挪
+            Action::CenterWindow => !self.fullscreen_on,
             Action::Delete | Action::Rename => self.loose_file && !self.tool_open,
             // 换顺序要有列表，而且不能正在改图或批量转换（面板是对着这份列表开的）；
             // 压缩包里的图只有名字可排，改不了依据，倒序照样可以
@@ -1026,6 +1043,50 @@ mod tests {
             ..can
         };
         assert!(pinned.active(Action::OnTop));
+    }
+
+    #[test]
+    fn a_path_and_a_reload_need_a_file_on_disk() {
+        let none = Look::default();
+        assert!(!none.enabled(Action::CopyPath) && !none.enabled(Action::Reload));
+        // 压缩包里的一页：有压缩包可重新读，却没有自己的路径可复制
+        let page = Look {
+            has_picture: true,
+            has_file: true,
+            ..none
+        };
+        assert!(page.enabled(Action::Reload) && !page.enabled(Action::CopyPath));
+        // 普通文件两样都行
+        let loose = Look {
+            loose_file: true,
+            ..page
+        };
+        assert!(loose.enabled(Action::Reload) && loose.enabled(Action::CopyPath));
+        // 打不开的文件没有画面，照样能重新读（也许是文件刚被修好），路径照样能复制
+        let broken = Look {
+            has_picture: false,
+            ..loose
+        };
+        assert!(broken.enabled(Action::Reload) && broken.enabled(Action::CopyPath));
+        // 面板开着：重新载入会换掉面板正对着的图，让位；路径与画面无关
+        let panel = Look {
+            tool_open: true,
+            ..loose
+        };
+        assert!(!panel.enabled(Action::Reload) && panel.enabled(Action::CopyPath));
+    }
+
+    #[test]
+    fn centring_the_window_needs_a_window_that_can_move() {
+        assert!(
+            Look::default().enabled(Action::CenterWindow),
+            "没有图也能把窗口挪到正中"
+        );
+        let full = Look {
+            fullscreen_on: true,
+            ..Look::default()
+        };
+        assert!(!full.enabled(Action::CenterWindow), "全屏时没有位置可挪");
     }
 
     #[test]

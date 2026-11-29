@@ -66,6 +66,15 @@ impl App {
         });
     }
 
+    /// 复制当前文件的路径（文字）：贴进聊天、终端、别的程序的地址栏里用。
+    /// 文字这么短，当场放进剪贴板，不必像图像那样放到后台。
+    pub(super) fn copy_path(&mut self) {
+        let Some(Source::File(path)) = self.list.current().cloned() else {
+            return;
+        };
+        self.copy_text(&path.display().to_string(), "文件路径");
+    }
+
     /// 主窗口的系统句柄（Windows 的剪贴板要靠它当主人）；还没有窗口就是 0。
     pub(super) fn owner_handle(&self) -> usize {
         self.window.as_deref().map_or(0, platform::native_handle)

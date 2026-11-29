@@ -36,6 +36,8 @@ pub(super) enum Pending {
     Open(PathBuf),
     /// 显示从剪贴板粘贴来的图（来源是 [`Source::Pasted`]）。
     Paste(Source),
+    /// 重新载入眼前这一张（见 [`App::reload_now`]）。
+    Reload,
     Exit,
 }
 
@@ -258,6 +260,7 @@ impl App {
             }
             Pending::Open(path) => self.open_now(&path),
             Pending::Paste(src) => self.open_pasted(src),
+            Pending::Reload => self.reload_now(),
             Pending::Exit => {
                 // 后台的转换与外部的对话框先叫停：程序退出时要等后台作业收工，不叫停就得等
                 // 整批转完、等用户把对话框操作完
