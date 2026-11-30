@@ -7,8 +7,11 @@
 //! 窗口里的画面也回到原来的位置。
 //! 缩略图与缩略图条用同一套后台生成和缓存（见 [`super::thumbhub`]），只是边长不同。
 
+use std::ops::Range;
+use std::sync::Arc;
 use std::time::Instant;
 
+use pikna_raster::Filter;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::{Key, NamedKey};
@@ -16,16 +19,23 @@ use winit::window::CursorIcon;
 
 use super::strip::{face_of, side_px};
 use super::tools::room::{self, Grown, Placement};
-use super::{App, Drag};
-use crate::config::{DEFAULT_GALLERY_NAMES, DEFAULT_GALLERY_SIZE};
-use crate::keymap::{Button, DragRole};
+use super::{App, Drag, DONE_FLASH};
+use crate::config::{DEFAULT_GALLERY_NAMES, DEFAULT_GALLERY_SIZE, GALLERY_SIZE};
+use crate::keymap::{Button, DragRole, Mods, Trigger, Wheel};
 use crate::platform;
 use crate::source::Source;
+use crate::thumbs::Slot;
 use crate::ui::gallery::{step, Cell, Footer, Grid, Lay, Move};
+use crate::ui::overlay::Tone;
+use crate::ui::strip::Face;
+use crate::ui::toolbar::Action;
 use crate::view::{Rect, View};
 
 /// 画廊想要的窗口大小占工作区的比例（宽与高各自）。
 const WANT: f64 = 0.8;
+
+/// 缩略图的边长：滚轮每滚一格（或按一下“放大”“缩小”）变这么多像素。
+const SIZE_STEP: f64 = 16.0;
 
 /// 画廊的设置（`ui.gallery_size`、`ui.gallery_names`）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,6 +83,8 @@ pub(super) struct Gallery {
     grown: Option<Grown>,
     /// 打开时画面的位置：窗口撑大又缩回之后，画面不该跟着挪。
     view: View,
+    /// 调缩略图大小时还没攒够一像素的零头（触摸板一次只滚一点点），见 [`resized`]。
+    carry: f64,
 }
 
 impl Gallery {
@@ -86,6 +98,7 @@ impl Gallery {
             held: None,
             grown,
             view,
+            carry: 0.0,
         }
     }
 
@@ -166,6 +179,93 @@ pub(super) fn drag_role(fullscreen: bool) -> DragRole {
     } else {
         DragRole::MoveWindow
     }
+}
+
+/// 缩略图边长 `size` 滚了 `steps` 格（正是放大，负是缩小）之后是多少，夹在设置允许的范围里
+/// （`ui.gallery_size`）。`carry` 是前几次没用掉的零头：触摸板一次只滚一点点，攒够一像素才变，
+/// 不然小幅的滚动都被取整吃掉了。返回（新的边长，新的零头）；顶到头就不攒了（再滚也过不去）。
+fn resized(size: u32, carry: f64, steps: f64) -> (u32, f64) {
+    let want = carry + steps * SIZE_STEP;
+    // 离谱的滚动量（无穷、非数）当没滚，零头也别带坏
+    let want = if want.is_finite() { want } else { 0.0 };
+    let whole = want.trunc() as i64;
+    let free = i64::from(size).saturating_add(whole);
+    let to = free.clamp(*GALLERY_SIZE.start(), *GALLERY_SIZE.end());
+    (to as u32, if to == free { want.fract() } else { 0.0 })
+}
+
+/// 滚轮这一下是不是调缩略图的大小：按着修饰键（`held`）、而且这样的滚轮绑给了“放大”或“缩小”（`bound`）才是，
+/// 返回调几格（放大为正；用绑的命令定正负，不看滚的方向——改绑成“往上滚是缩小”也跟着走）。
+/// 不带修饰键的滚轮是滚墙，不管它绑了什么。
+fn zoom_of_wheel(held: Mods, bound: Option<Action>, steps: f64) -> Option<f64> {
+    if held == Mods::NONE {
+        return None;
+    }
+    match bound {
+        Some(Action::ZoomIn) => Some(steps.abs()),
+        Some(Action::ZoomOut) => Some(-steps.abs()),
+        _ => None,
+    }
+}
+
+/// 应用配置时缩略图的大小用哪个：配置里的值变了（`config_now` 不同于上一次的 `config_before`）就用新的；
+/// 没变，就沿用现在的 `session`（可能是在画廊里临时调过的），不让无关的设置改动把它冲回去。
+fn adopted_size(config_now: u32, config_before: u32, session: u32) -> u32 {
+    if config_now == config_before {
+        session
+    } else {
+        config_now
+    }
+}
+
+/// 缩略图已经顶到头、还往那个方向调时该说的话（没顶到头是 `None`）。
+fn at_limit(size: u32, steps: f64) -> Option<String> {
+    let (min, max) = (*GALLERY_SIZE.start(), *GALLERY_SIZE.end());
+    let size = i64::from(size);
+    if steps > 0.0 && size >= max {
+        Some(format!("缩略图已经最大了（{max} 像素）"))
+    } else if steps < 0.0 && size <= min {
+        Some(format!("缩略图已经最小了（{min} 像素）"))
+    } else {
+        None
+    }
+}
+
+/// 调缩略图大小时让哪一张留在原处：指针下的；指针不在格子上就是选中的那一张（它得看得见）；
+/// 再不然是最上面看得见的那一张（`seen` 是看得见的那些）。一张也没有是 `None`。
+fn anchor_for(under: Option<usize>, sel: usize, seen: &Range<usize>) -> Option<usize> {
+    under
+        .or_else(|| seen.contains(&sel).then_some(sel))
+        .or_else(|| (!seen.is_empty()).then_some(seen.start))
+}
+
+/// 新大小的缩略图还没做好时拿别的大小的顶一下（`other` 是它按多大的边长做的）：缩放到最长边 `side`，
+/// 做好了就被换掉。图本来就比做它时的边长小的（没缩过），顶多放到它自己的大小，不放大到比真的还大。
+/// 没得顶（或者别的大小也没做成）就还是“正在做”。
+fn stand_in(other: Option<(usize, &Slot)>, side: usize) -> Face {
+    let Some((made_for, Slot::Ready(bmp))) = other else {
+        return Face::Pending;
+    };
+    let long = bmp.w.max(bmp.h);
+    if long == 0 {
+        return Face::Pending;
+    }
+    let side = side.max(1);
+    let want = if long < made_for {
+        side.min(long)
+    } else {
+        side
+    };
+    if want == long {
+        return Face::Ready(Arc::clone(bmp));
+    }
+    let scale = want as f64 / long as f64;
+    let fit = |len: usize| ((len as f64 * scale).round() as usize).clamp(1, want);
+    Face::Ready(Arc::new(bmp.resized(
+        fit(bmp.w),
+        fit(bmp.h),
+        Filter::Bilinear,
+    )))
 }
 
 impl App {
@@ -338,7 +438,11 @@ impl App {
                 let src = &sources[i];
                 Cell {
                     at: grid.pos(i),
-                    face: face_of(self.thumbs.peek(src, side)),
+                    // 这个大小的还没做好（刚调过大小）：先拿别的大小的顶着，不让墙一下子空掉
+                    face: match self.thumbs.peek(src, side) {
+                        Some(slot) => face_of(Some(slot)),
+                        None => stand_in(self.thumbs.nearest(src, side), side),
+                    },
                     name: names.then(|| src.base_name()),
                     selected: i == sel,
                     hover: hover == Some(i),
@@ -388,10 +492,18 @@ impl App {
         true
     }
 
-    /// 滚轮：把整面墙往上或往下滚。返回真表示这一下归画廊了（开着时画面是看不见的，不该缩放它）。
+    /// 滚轮：把整面墙往上或往下滚；带着修饰键、又绑给“放大”“缩小”的滚轮（默认是 Ctrl+滚轮）改缩略图的大小，
+    /// 不滚墙。返回真表示这一下归画廊了（开着时画面是看不见的，不该缩放它）。
     pub(super) fn gallery_wheel(&mut self, steps: f64) -> bool {
         if self.gallery.is_none() {
             return false;
+        }
+        let held = self.held();
+        let dir = if steps > 0.0 { Wheel::Up } else { Wheel::Down };
+        let bound = self.keymap.get(&Trigger::Wheel(dir, held));
+        if let Some(zoom) = zoom_of_wheel(held, bound, steps) {
+            self.gallery_zoom(zoom);
+            return true;
         }
         if let Some(grid) = self.gallery_grid() {
             let top = grid.scrolled(wheel_px(steps, grid.lay.row_pitch()));
@@ -401,6 +513,48 @@ impl App {
             self.request_redraw();
         }
         true
+    }
+
+    /// 缩略图变大（`steps` 为正）或变小：一格 [`SIZE_STEP`] 像素，夹在设置允许的范围里。
+    /// 只管这一次开着的程序，常用的大小在设置里定（`ui.gallery_size`）。指针下的那一张
+    /// （见 [`anchor_for`]）尽量留在原来的高度上，不被整面墙带跑；缩略图按新的大小重做，
+    /// 做好之前先拿旧的缩放着顶（见 [`stand_in`]）。
+    pub(super) fn gallery_zoom(&mut self, steps: f64) {
+        let Some(carry) = self.gallery.as_ref().map(|g| g.carry) else {
+            return;
+        };
+        let was = self.gallery_prefs.size;
+        let (size, carry) = resized(was, carry, steps);
+        if let Some(gallery) = self.gallery.as_mut() {
+            gallery.carry = carry;
+        }
+        if size == was {
+            // 小幅的滚动还没攒够一像素不用吭声；已经顶到头了就说一声
+            if let Some(edge) = at_limit(was, steps) {
+                self.flash(edge, Tone::Normal, Some(DONE_FLASH));
+            }
+            return;
+        }
+        // 先在旧的排法里看哪一张该留在原处、它现在在窗口里多高
+        let anchor = self.gallery_grid().and_then(|grid| {
+            let cursor = (self.cursor.0.floor() as i32, self.cursor.1.floor() as i32);
+            let under = if self.inside { grid.hit(cursor) } else { None };
+            let sel = self.gallery.as_ref().map_or(0, |g| g.sel);
+            anchor_for(under, sel, &grid.visible()).map(|i| (i, grid.pos(i).1))
+        });
+        self.gallery_prefs.size = size;
+        if let Some((i, y)) = anchor {
+            let top = self.gallery_grid_at(0).anchored(i, y);
+            if let Some(gallery) = self.gallery.as_mut() {
+                gallery.scroll_to(top);
+            }
+        }
+        self.flash(
+            format!("缩略图 {size} 像素"),
+            Tone::Normal,
+            Some(DONE_FLASH),
+        );
+        self.request_redraw();
     }
 
     /// 指针移动：停在哪一格上；停在格子上换成手形光标，移开换回来。
@@ -481,14 +635,57 @@ impl App {
         self.gallery_select(sel);
     }
 
-    /// 设置里的画廊选项变了：版面按新的重排。
+    /// 配置里的画廊选项（`prefs`，每次应用配置都会送来）：版面按新的重排。
+    /// 缩略图的大小只在配置里的值变了才去改：画廊里临时调的大小（Ctrl+滚轮），
+    /// 不该被无关的设置改动冲掉（同缩略图条的开关）。
     pub(super) fn set_gallery_prefs(&mut self, prefs: Prefs) {
-        if prefs == self.gallery_prefs {
+        let size = adopted_size(
+            prefs.size,
+            self.gallery_config.size,
+            self.gallery_prefs.size,
+        );
+        self.gallery_config = prefs;
+        let now = Prefs {
+            size,
+            names: prefs.names,
+        };
+        if now == self.gallery_prefs {
             return;
         }
-        self.gallery_prefs = prefs;
+        self.gallery_prefs = now;
         self.gallery_resized();
         self.request_redraw();
+    }
+
+    /// 命令行上的 `--gallery`：一开始就开画廊。开不了的（粘贴来的图、编辑视图里、放着幻灯片……）
+    /// 说明原因，不闷声不响；已经开着的就不动。
+    fn start_gallery(&mut self) {
+        if self.gallery.is_some() {
+            return;
+        }
+        if self.toolbar_look().enabled(Action::Gallery) {
+            self.open_gallery();
+        } else {
+            self.explain_disabled(Action::Gallery);
+        }
+    }
+
+    /// 起始参数里有 `--gallery`（见 [`App::apply_start`]）：图都准备好了就开；第一张图还在载入就记下来，
+    /// 等它显示出来（或打不开）再开（见 [`App::open_gallery_when_ready`]），不然它一到，
+    /// 窗口就缩成它的大小，把撑大了的画廊压回去。
+    pub(super) fn open_gallery_at_start(&mut self) {
+        if self.wanted.is_some() {
+            self.gallery_when_ready = true;
+        } else {
+            self.start_gallery();
+        }
+    }
+
+    /// 等的那张图显示出来了（或打不开了）：要是命令行要求一开始就开画廊，现在开。
+    pub(super) fn open_gallery_when_ready(&mut self) {
+        if std::mem::take(&mut self.gallery_when_ready) {
+            self.start_gallery();
+        }
     }
 }
 

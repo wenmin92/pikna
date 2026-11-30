@@ -87,6 +87,11 @@ impl Hub {
         self.cache.peek(src, side)
     }
 
+    /// 别的大小里最接近 `side` 的、做好了的那一张，连同它是按多大的边长做的（见 [`Cache::nearest`]）。
+    pub fn nearest(&self, src: &Source, side: usize) -> Option<(usize, &Slot)> {
+        self.cache.nearest(src, side)
+    }
+
     /// 改内存上限（设置里改了）。
     pub fn set_budget(&mut self, budget_bytes: usize, pinned: &[&Source]) {
         self.cache.set_budget(budget_bytes, pinned);

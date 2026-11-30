@@ -256,8 +256,11 @@ pub struct App {
     strip: Strip,
     /// 画廊：整个窗口排成一面缩略图墙，开着时盖住画面（见 [`gallery`]）。
     gallery: Option<Gallery>,
-    /// 设置里的画廊选项（缩略图大小、要不要写名字）。
+    /// 画廊现在用的选项（缩略图大小、要不要写名字）：缩略图的大小可以在画廊里临时调（Ctrl+滚轮）。
     gallery_prefs: GalleryPrefs,
+    /// 配置里画廊选项上一次的样子：只在配置里的值变了才去改 `gallery_prefs`，
+    /// 临时调的大小不该被无关的设置改动冲掉（同条的开关，见 [`App::set_gallery_prefs`]）。
+    gallery_config: GalleryPrefs,
     pic: Option<Arc<Picture>>,
     /// 屏幕上显示的图像（缓存淘汰时要留着它）。
     shown: Option<Source>,
@@ -421,6 +424,9 @@ pub struct App {
     rename_undo: Option<Vec<RenameMove>>,
     /// 命令行上的起始参数，窗口一建好就照办（见 [`App::apply_start`]）。
     start: Start,
+    /// `--gallery` 来的时候第一张图还在载入：等它显示出来（或打不开）再开画廊，
+    /// 免得它一到，窗口就缩成它的大小、把撑大了的画廊压回去（见 [`App::open_gallery_when_ready`]）。
+    gallery_when_ready: bool,
     /// 这个窗口是别的窗口开出来的（`--new-window`）：第一次摆放时往右下错开一点，免得盖得严严实实。
     cascade: bool,
     /// 刚跳到的文件夹（或压缩包）的名字，以及是不是绕了一圈回来的：它的第一张图一显示出来，
@@ -514,6 +520,7 @@ impl App {
             strip: Strip::new(DEFAULT_STRIP_SIZE),
             gallery: None,
             gallery_prefs: GalleryPrefs::default(),
+            gallery_config: GalleryPrefs::default(),
             pic: None,
             shown: None,
             frame: 0,
@@ -608,6 +615,7 @@ impl App {
             arrival: None,
             dates: DateScan::default(),
             start,
+            gallery_when_ready: false,
             ime: ime::Plan::default(),
         };
         app.apply_config(false);

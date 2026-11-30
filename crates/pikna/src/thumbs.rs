@@ -147,6 +147,18 @@ impl Cache {
             .map(|e| &e.slot)
     }
 
+    /// 同一张图别的大小里最接近 `side` 的、做好了的那一张（没有就是 `None`；做失败的不算）：
+    /// 要的大小还没做好时拿它先顶着，做好了再换。返回（它是按多大的边长做的，它）；
+    /// 同样不核对文件、不算使用（见 [`Cache::peek`]）。
+    pub fn nearest(&self, src: &Source, side: usize) -> Option<(usize, &Slot)> {
+        self.map
+            .get(src)?
+            .iter()
+            .filter(|e| matches!(e.slot, Slot::Ready(_)))
+            .min_by_key(|e| e.side.abs_diff(side))
+            .map(|e| (e.side, &e.slot))
+    }
+
     /// 收下一张做好的，随后淘汰最久没用的直到不超预算；`pinned` 是眼前正在画的几张，不会被淘汰。
     /// 同一张图同样大小的旧结果被它顶替；文件已经换了样子（指纹对不上）的别种大小也一并丢掉。
     pub fn put(&mut self, done: Done, pinned: &[&Source]) {

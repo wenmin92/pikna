@@ -47,9 +47,10 @@ impl App {
         }
     }
 
-    /// 命令行上的起始参数：一开始就全屏、放幻灯片或进编辑视图。
+    /// 命令行上的起始参数：一开始就全屏、放幻灯片、进编辑视图或开画廊。
     /// “开”的意思是已经那样了就不动——单实例交来的参数不能把本来就在全屏的窗口切回去。
-    /// 幻灯片自己会进全屏；要放幻灯片就不进编辑视图了（一开始编辑，幻灯片就结束）。
+    /// 幻灯片自己会进全屏；要放幻灯片就不进编辑视图了（一开始编辑，幻灯片就结束），画廊也不开了。
+    /// 编辑视图与画廊各占一整屏，同时要的话编辑视图先到，画廊不开了（省得两样叠在一起）。
     pub(super) fn apply_start(&mut self, start: Start) {
         if start.slideshow {
             if self.slideshow.is_none() {
@@ -62,6 +63,9 @@ impl App {
         }
         if start.edit && !self.edit_view {
             self.toggle_edit_view();
+        }
+        if start.gallery && !start.edit {
+            self.open_gallery_at_start();
         }
     }
 }

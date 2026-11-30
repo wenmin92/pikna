@@ -250,6 +250,39 @@ fn one_picture_keeps_each_size_apart() {
 }
 
 #[test]
+fn a_size_not_made_yet_can_borrow_the_nearest_one_that_is() {
+    let mut cache = Cache::new(1 << 20);
+    let src = file("a.png");
+    // 什么都没有：没得借
+    assert!(cache.nearest(&src, 160).is_none());
+    cache.put(done(&src, 64, ready(64, 48)), &[]);
+    cache.put(done(&src, 160, ready(160, 120)), &[]);
+    // 要的大小有现成的：就是它（连同它是按多大的边长做的）
+    assert!(matches!(cache.nearest(&src, 160), Some((160, Slot::Ready(b))) if b.w == 160));
+    // 没有：取差得最少的那一种（两头各偏一点，看谁近）
+    assert!(matches!(cache.nearest(&src, 176), Some((160, Slot::Ready(b))) if b.w == 160));
+    assert!(matches!(cache.nearest(&src, 80), Some((64, Slot::Ready(b))) if b.w == 64));
+    assert!(matches!(cache.nearest(&src, 4000), Some((160, Slot::Ready(b))) if b.w == 160));
+    // 借不会算一次使用，也不核对文件：什么都没变
+    assert_eq!(cache.len(), 2);
+    assert_eq!(cache.bytes(), cost(64, 48) + cost(160, 120));
+}
+
+#[test]
+fn a_failure_is_not_worth_borrowing() {
+    let mut cache = Cache::new(1 << 20);
+    let src = file("bad.png");
+    cache.put(done(&src, 64, Slot::Failed("坏了".into())), &[]);
+    assert!(cache.nearest(&src, 64).is_none());
+    assert!(cache.nearest(&src, 160).is_none());
+    // 别的大小做成了就借那一个，不管离得多远
+    cache.put(done(&src, 256, ready(256, 256)), &[]);
+    assert!(matches!(cache.nearest(&src, 64), Some((256, Slot::Ready(b))) if b.w == 256));
+    // 别的图的不借
+    assert!(cache.nearest(&file("other.png"), 64).is_none());
+}
+
+#[test]
 fn a_file_changed_after_its_thumbnail_was_made_makes_the_thumbnail_stale() {
     let dir = TempDir::new("stale");
     let path = dir.write("a.png", b"first version");

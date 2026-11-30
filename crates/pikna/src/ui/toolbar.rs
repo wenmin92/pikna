@@ -353,12 +353,14 @@ impl Action {
     }
 
     /// 画廊开着时还能用的动作：开关本身、退出、窗口的摆放、弹出菜单、设置与命令面板这些和“这一张”无关的，
-    /// 以及换排序（画廊里选中的那一张跟着文件走）。别的一概停用：画廊盖住了画面，
-    /// 对着看不见的那张图删、改、复制，一不留神就出事。
+    /// 换排序（画廊里选中的那一张跟着文件走），以及“放大”“缩小”（这时调的是缩略图的大小，不是画面）。
+    /// 别的一概停用：画廊盖住了画面，对着看不见的那张图删、改、复制，一不留神就出事。
     pub fn in_gallery(self) -> bool {
         matches!(
             self,
             Action::Gallery
+                | Action::ZoomIn
+                | Action::ZoomOut
                 | Action::Escape
                 | Action::Close
                 | Action::Fullscreen
@@ -655,9 +657,9 @@ impl Look {
             Action::PrevFolder | Action::NextFolder => self.has_file && !self.tool_open,
             // 要有别的图可转到；面板开着时让位（它是对着这份列表开的，也不与别的面板同时开）
             Action::FileList => self.can_navigate && !self.tool_open,
-            Action::ZoomOut
-            | Action::ZoomIn
-            | Action::Fit
+            // 画廊开着时调的是缩略图的大小，不看画面：眼前的图打不开也照样能调
+            Action::ZoomOut | Action::ZoomIn => self.has_picture || self.gallery_on,
+            Action::Fit
             | Action::Actual
             | Action::FitWidth
             | Action::FitHeight
@@ -2224,6 +2226,26 @@ mod tests {
             Action::SortReverse,
         ] {
             assert!(open.enabled(action), "{action:?}：画廊开着时该能用");
+        }
+        // “放大”“缩小”调的是缩略图的大小，不看画面：眼前的图打不开（没有画面）时也能用；
+        // 画廊关着就还是看画面的，没有画面时灰着
+        let blind = Look {
+            has_picture: false,
+            ..open
+        };
+        for action in [Action::ZoomIn, Action::ZoomOut] {
+            assert!(
+                blind.enabled(action),
+                "{action:?}：画廊里没有画面也能调缩略图"
+            );
+            let shut = Look {
+                gallery_on: false,
+                ..blind
+            };
+            assert!(
+                !shut.enabled(action),
+                "{action:?}：没开画廊时没有画面就灰着"
+            );
         }
         // 画廊关着，这个限制就不在
         let shut = Look {

@@ -9,7 +9,31 @@ fn never(_: &OsStr) -> bool {
 }
 
 #[test]
-fn the_three_options_can_stand_before_or_after_the_path() {
+fn the_gallery_option_is_read_and_handed_to_the_window_that_is_already_open() {
+    let (start, paths) = split_with(&args(&["a.jpg", "--gallery"]), false, never).unwrap();
+    assert_eq!(
+        start,
+        Start {
+            gallery: true,
+            ..Start::default()
+        }
+    );
+    assert_eq!(paths, args(&["a.jpg"]));
+    // 同别的选项一起也行
+    let (start, _) = split_with(&args(&["--gallery", "--fullscreen", "a"]), false, never).unwrap();
+    assert!(start.gallery && start.fullscreen && !start.edit);
+    // 单实例开着时，它和别的起始参数一样交给已经开着的窗口，读回来还是它
+    let wire = start.to_wire();
+    assert_eq!(wire, "fullscreen,gallery");
+    assert_eq!(Start::from_wire(&wire), start);
+    // Vieas 没有这个选项：斜杠写法里没有它，当路径
+    let (start, paths) = split_with(&args(&["/g"]), true, never).unwrap();
+    assert_eq!(start, Start::default());
+    assert_eq!(paths, args(&["/g"]));
+}
+
+#[test]
+fn the_options_can_stand_before_or_after_the_path() {
     let (start, paths) = split_with(&args(&["--fullscreen", "a.jpg"]), false, never).unwrap();
     assert_eq!(
         start,
@@ -53,9 +77,10 @@ fn the_new_window_option_is_read_and_is_never_handed_to_another_process() {
         fullscreen: true,
         slideshow: true,
         edit: true,
+        gallery: true,
         new_window: true,
     };
-    assert_eq!(all.to_wire(), "fullscreen,slideshow,edit");
+    assert_eq!(all.to_wire(), "fullscreen,slideshow,edit,gallery");
     assert!(!Start::from_wire("new-window,new_window,fullscreen").new_window);
     assert_eq!(Start::default().to_wire(), "");
     // 路径本身叫 --new-window 时，写在 -- 之后
@@ -123,17 +148,19 @@ fn vieas_switches_work_only_in_dos_style_and_only_when_no_file_has_that_name() {
 
 #[test]
 fn the_wire_form_round_trips_and_ignores_what_it_does_not_know() {
-    for (fullscreen, slideshow, edit) in [
-        (false, false, false),
-        (true, false, false),
-        (false, true, false),
-        (false, false, true),
-        (true, true, true),
+    for (fullscreen, slideshow, edit, gallery) in [
+        (false, false, false, false),
+        (true, false, false, false),
+        (false, true, false, false),
+        (false, false, true, false),
+        (false, false, false, true),
+        (true, true, true, true),
     ] {
         let start = Start {
             fullscreen,
             slideshow,
             edit,
+            gallery,
             ..Start::default()
         };
         assert_eq!(Start::from_wire(&start.to_wire()), start);

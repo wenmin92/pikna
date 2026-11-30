@@ -20,6 +20,8 @@ pub struct Start {
     pub slideshow: bool,
     /// 一开始就进编辑视图。
     pub edit: bool,
+    /// 一开始就开画廊（缩略图墙）。
+    pub gallery: bool,
     /// 另开一个窗口：开着单实例时也不交给已经开着的那一个，自己也不登记成“那一个”。
     /// 只管这一次启动，不会交给别的进程（见 [`Start::to_wire`]）。
     pub new_window: bool,
@@ -28,10 +30,15 @@ pub struct Start {
 impl Start {
     /// 协议里各项的写法，也是命令行上选项的名字（去掉 `--`）。`new_window` 不在其中：
     /// 它是对自己说的，没有谁可交。
-    const NAMES: [&'static str; 3] = ["fullscreen", "slideshow", "edit"];
+    const NAMES: [&'static str; 4] = ["fullscreen", "slideshow", "edit", "gallery"];
 
-    fn flags(&mut self) -> [&mut bool; 3] {
-        [&mut self.fullscreen, &mut self.slideshow, &mut self.edit]
+    fn flags(&mut self) -> [&mut bool; 4] {
+        [
+            &mut self.fullscreen,
+            &mut self.slideshow,
+            &mut self.edit,
+            &mut self.gallery,
+        ]
     }
 
     /// 交给别的进程时的写法：开着的项用逗号隔开，一项也没有就是空的。
@@ -40,11 +47,12 @@ impl Start {
             fullscreen,
             slideshow,
             edit,
+            gallery,
             new_window: _,
         } = self;
         Self::NAMES
             .iter()
-            .zip([fullscreen, slideshow, edit])
+            .zip([fullscreen, slideshow, edit, gallery])
             .filter_map(|(name, on)| on.then_some(*name))
             .collect::<Vec<_>>()
             .join(",")
@@ -85,6 +93,7 @@ fn split_with(
             "--fullscreen" => start.fullscreen = true,
             "--slideshow" => start.slideshow = true,
             "--edit" => start.edit = true,
+            "--gallery" => start.gallery = true,
             "--new-window" => start.new_window = true,
             long if long.starts_with("--") => {
                 return Err(format!("不认识的选项 {long}（用 pikna --help 查看用法）"));

@@ -410,7 +410,7 @@ pub(super) fn disabled_reason(action: Action, look: &Look) -> Option<&'static st
 
 impl App {
     /// 动作点了没反应（灰着）时，说一声为什么（见 [`disabled_reason`]）。
-    fn explain_disabled(&mut self, action: Action) {
+    pub(super) fn explain_disabled(&mut self, action: Action) {
         if let Some(why) = disabled_reason(action, &self.toolbar_look()) {
             self.flash(why.into(), Tone::Normal, Some(DONE_FLASH));
         }
@@ -478,6 +478,9 @@ impl App {
         match action {
             Action::Prev => self.step_file(el, -1),
             Action::Next => self.step_file(el, 1),
+            // 画廊开着时画面看不见，“放大”“缩小”调的是缩略图的大小
+            Action::ZoomOut if self.gallery.is_some() => self.gallery_zoom(-1.0),
+            Action::ZoomIn if self.gallery.is_some() => self.gallery_zoom(1.0),
             Action::ZoomOut => self.zoom_steps(-1.0, anchor),
             Action::ZoomIn => self.zoom_steps(1.0, anchor),
             Action::Fit => self.toggle_fit(anchor),
@@ -1562,6 +1565,9 @@ mod tests {
         // 画廊里还能用的命令不说这句；它们自己该说的话照旧
         assert_eq!(disabled_reason(Action::Escape, &open), None);
         assert_eq!(disabled_reason(Action::SortName, &open), None);
+        // “放大”“缩小”在画廊里调缩略图的大小，不在停着的命令里
+        assert_eq!(disabled_reason(Action::ZoomIn, &open), None);
+        assert_eq!(disabled_reason(Action::ZoomOut, &open), None);
         let shuffled = Look {
             sort: Order {
                 key: SortKey::Random,

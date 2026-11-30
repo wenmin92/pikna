@@ -195,6 +195,212 @@ fn selecting_follows_the_cursor_and_scrolling_lets_go_of_it() {
 }
 
 #[test]
+fn a_notch_changes_the_thumbnails_by_sixteen_pixels_and_stays_inside_the_range() {
+    // 一格 16 像素；往上滚（正）放大，往下滚（负）缩小
+    assert_eq!(resized(160, 0.0, 1.0), (176, 0.0));
+    assert_eq!(resized(160, 0.0, -1.0), (144, 0.0));
+    assert_eq!(resized(160, 0.0, 3.0), (208, 0.0));
+    assert_eq!(resized(160, 0.0, 0.0), (160, 0.0));
+    // 夹在设置允许的范围里，顶到头不攒零头
+    let (min, max) = (
+        *crate::config::GALLERY_SIZE.start() as u32,
+        *crate::config::GALLERY_SIZE.end() as u32,
+    );
+    assert_eq!(resized(max - 8, 0.0, 1.0), (max, 0.0));
+    assert_eq!(resized(max, 0.5, 4.0), (max, 0.0));
+    assert_eq!(resized(min + 8, 0.0, -1.0), (min, 0.0));
+    assert_eq!(resized(min, -0.5, -4.0), (min, 0.0));
+    // 再大的（有限的）滚动量也不溢出，顶到头为止
+    assert_eq!(resized(160, 0.0, f64::from(f32::MAX)), (max, 0.0));
+    assert_eq!(resized(160, 0.0, f64::from(f32::MIN)), (min, 0.0));
+    // 乘上一格的像素数就溢出成无穷的、非数：当没滚，也不留下非数的零头把以后的都带坏
+    assert_eq!(resized(160, 0.0, f64::MAX), (160, 0.0));
+    assert_eq!(resized(160, 0.0, f64::NAN), (160, 0.0));
+    assert_eq!(resized(160, f64::NAN, 1.0), (160, 0.0));
+    assert_eq!(resized(160, 0.0, f64::INFINITY), (160, 0.0));
+}
+
+#[test]
+fn a_touchpad_nudge_adds_up_until_it_is_a_whole_pixel() {
+    // 每次只滚 0.03 格 = 0.48 像素：前两次攒着，第三次凑够一像素才变
+    let (size, carry) = resized(160, 0.0, 0.03);
+    assert_eq!(size, 160);
+    assert!((carry - 0.48).abs() < 1e-9, "{carry}");
+    let (size, carry) = resized(size, carry, 0.03);
+    assert_eq!(size, 160);
+    assert!((carry - 0.96).abs() < 1e-9, "{carry}");
+    let (size, carry) = resized(size, carry, 0.03);
+    assert_eq!(size, 161);
+    assert!((carry - 0.44).abs() < 1e-9, "{carry}");
+    // 往回滚同理，零头带着符号
+    let (size, carry) = resized(160, 0.0, -0.03);
+    assert_eq!(size, 160);
+    assert!((carry + 0.48).abs() < 1e-9, "{carry}");
+    let (size, carry) = resized(size, carry, -0.06);
+    assert_eq!(size, 159);
+    assert!((carry + 0.44).abs() < 1e-9, "{carry}");
+}
+
+#[test]
+fn only_a_wheel_with_a_modifier_that_is_bound_to_zoom_resizes_the_thumbnails() {
+    let ctrl = Mods {
+        ctrl: true,
+        ..Mods::NONE
+    };
+    // 默认：Ctrl+滚轮往上是放大、往下是缩小（滚的格数取绝对值，正负由绑的命令定）
+    assert_eq!(zoom_of_wheel(ctrl, Some(Action::ZoomIn), 2.0), Some(2.0));
+    assert_eq!(zoom_of_wheel(ctrl, Some(Action::ZoomOut), -3.0), Some(-3.0));
+    // 改绑成反的（往上滚是缩小）：跟着绑的命令走
+    assert_eq!(zoom_of_wheel(ctrl, Some(Action::ZoomOut), 1.5), Some(-1.5));
+    assert_eq!(zoom_of_wheel(ctrl, Some(Action::ZoomIn), -1.5), Some(1.5));
+    // 不带修饰键的滚轮是滚墙，哪怕默认它也绑着“放大”
+    assert_eq!(zoom_of_wheel(Mods::NONE, Some(Action::ZoomIn), 1.0), None);
+    assert_eq!(zoom_of_wheel(Mods::NONE, Some(Action::ZoomOut), -1.0), None);
+    // 带着修饰键但没绑给缩放（没绑，或绑了别的）：也是滚墙
+    assert_eq!(zoom_of_wheel(ctrl, None, 1.0), None);
+    assert_eq!(zoom_of_wheel(ctrl, Some(Action::Next), 1.0), None);
+    let shift = Mods {
+        shift: true,
+        ..Mods::NONE
+    };
+    assert_eq!(zoom_of_wheel(shift, Some(Action::Prev), -1.0), None);
+}
+
+#[test]
+fn the_configured_size_only_wins_when_the_config_changed() {
+    // 配置里的值没动：沿用画廊里临时调的
+    assert_eq!(adopted_size(160, 160, 208), 208);
+    assert_eq!(adopted_size(200, 200, 96), 96);
+    // 配置里改了：用新的，把临时调的盖掉
+    assert_eq!(adopted_size(200, 160, 208), 200);
+    assert_eq!(adopted_size(64, 160, 64), 64);
+    // 临时调的和配置一样：怎么算都是它
+    assert_eq!(adopted_size(160, 160, 160), 160);
+}
+
+#[test]
+fn hitting_either_end_says_so_and_only_in_the_direction_that_is_stuck() {
+    let (min, max) = (
+        *crate::config::GALLERY_SIZE.start() as u32,
+        *crate::config::GALLERY_SIZE.end() as u32,
+    );
+    let big = at_limit(max, 1.0).unwrap();
+    assert!(
+        big.contains("最大") && big.contains(&max.to_string()),
+        "{big}"
+    );
+    let small = at_limit(min, -1.0).unwrap();
+    assert!(
+        small.contains("最小") && small.contains(&min.to_string()),
+        "{small}"
+    );
+    // 在最大处往小调、在最小处往大调：没卡住
+    assert_eq!(at_limit(max, -1.0), None);
+    assert_eq!(at_limit(min, 1.0), None);
+    // 中间的、或者没滚动：不说
+    assert_eq!(at_limit(160, 1.0), None);
+    assert_eq!(at_limit(160, -1.0), None);
+    assert_eq!(at_limit(max, 0.0), None);
+}
+
+#[test]
+fn the_cell_that_stays_put_is_the_one_under_the_pointer_then_the_selected_then_the_top() {
+    // 指针压在格子上：就是它（哪怕选中的在别处）
+    assert_eq!(anchor_for(Some(14), 3, &(0..30)), Some(14));
+    // 指针不在格子上：选中的那一张（看得见才算）
+    assert_eq!(anchor_for(None, 7, &(0..30)), Some(7));
+    // 选中的在屏幕外：最上面看得见的那一张
+    assert_eq!(anchor_for(None, 90, &(12..30)), Some(12));
+    assert_eq!(anchor_for(None, 3, &(12..30)), Some(12));
+    // 看得见的范围是半开的：末端那一个不算
+    assert_eq!(anchor_for(None, 30, &(12..30)), Some(12));
+    // 一张也看不见：没有哪一张可留
+    assert_eq!(anchor_for(None, 0, &(0..0)), None);
+}
+
+#[test]
+fn a_stand_in_is_the_old_size_scaled_to_the_new_one() {
+    let thumb = |w: usize, h: usize| {
+        Slot::Ready(Arc::new(Bitmap::from_argb(
+            w,
+            h,
+            vec![0xFF33_6699; w * h],
+            true,
+        )))
+    };
+    let size_of = |face: Face| match face {
+        Face::Ready(bmp) => Some((bmp.w, bmp.h)),
+        Face::Pending | Face::Failed => None,
+    };
+    // 96 的缩略图（96×64）顶 160 的：最长边放到 160，比例不变
+    assert_eq!(
+        size_of(stand_in(Some((96, &thumb(96, 64))), 160)),
+        Some((160, 107))
+    );
+    // 反过来 160 的顶 96 的：缩小
+    assert_eq!(
+        size_of(stand_in(Some((160, &thumb(160, 120))), 96)),
+        Some((96, 72))
+    );
+    // 竖的也一样：最长边是高
+    assert_eq!(
+        size_of(stand_in(Some((96, &thumb(48, 96))), 192)),
+        Some((96, 192))
+    );
+    // 大小正好一样：原样给，不再缩放（同一块内存）
+    let same = Slot::Ready(Arc::new(Bitmap::from_argb(
+        96,
+        64,
+        vec![0xFF00_0000; 96 * 64],
+        true,
+    )));
+    let Slot::Ready(original) = &same else {
+        unreachable!()
+    };
+    match stand_in(Some((96, &same)), 96) {
+        Face::Ready(shown) => assert!(Arc::ptr_eq(&shown, original)),
+        other => panic!("该原样给：{:?}", size_of(other)),
+    }
+}
+
+#[test]
+fn a_picture_smaller_than_its_thumbnail_size_is_never_stood_in_bigger_than_itself() {
+    let icon = Slot::Ready(Arc::new(Bitmap::from_argb(
+        40,
+        30,
+        vec![0xFF33_6699; 40 * 30],
+        true,
+    )));
+    let size_of = |face: Face| match face {
+        Face::Ready(bmp) => Some((bmp.w, bmp.h)),
+        Face::Pending | Face::Failed => None,
+    };
+    // 它按 96 做的时候就没缩（40 < 96）：到 160 还是 40，真的做出来也是这样
+    assert_eq!(size_of(stand_in(Some((96, &icon)), 160)), Some((40, 30)));
+    // 缩到比它自己还小的大小就缩（做出来也会缩）
+    assert_eq!(size_of(stand_in(Some((96, &icon)), 20)), Some((20, 15)));
+}
+
+#[test]
+fn nothing_to_stand_in_with_is_still_pending() {
+    assert!(matches!(stand_in(None, 160), Face::Pending));
+    // 别的大小也没做成：没得顶
+    let failed = Slot::Failed("坏了".into());
+    assert!(matches!(stand_in(Some((96, &failed)), 160), Face::Pending));
+    // 空图（宽或高为 0）：没得顶，也不除零
+    let empty = Slot::Ready(Arc::new(Bitmap::from_argb(0, 0, Vec::new(), true)));
+    assert!(matches!(stand_in(Some((96, &empty)), 160), Face::Pending));
+    // 要的边长是 0 之类离谱的值：不出错
+    let thumb = Slot::Ready(Arc::new(Bitmap::from_argb(
+        8,
+        8,
+        vec![0xFF00_0000; 64],
+        true,
+    )));
+    assert!(matches!(stand_in(Some((96, &thumb)), 0), Face::Ready(_)));
+}
+
+#[test]
 fn a_cell_shows_the_thumbnail_the_failure_or_nothing_yet() {
     let ready = Arc::new(Bitmap::from_argb(1, 1, vec![0xFF00_0000], true));
     assert!(matches!(face_of(Some(&Slot::Ready(ready))), Face::Ready(_)));

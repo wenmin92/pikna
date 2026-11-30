@@ -303,6 +303,8 @@ impl App {
                 // 翻到的那一页渲不出来：文档本身是好的，旧的一页留着，只说明这一页的原因
                 (Slot::Failed(why), page) => self.flash_page_failed(page, &why),
             }
+            // 命令行要求一开始就开画廊：等的这张图显示出来（或打不开）了，现在开
+            self.open_gallery_when_ready();
         }
     }
 

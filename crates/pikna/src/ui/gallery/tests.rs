@@ -254,6 +254,35 @@ fn centering_puts_the_row_in_the_middle_and_stops_at_the_ends() {
 }
 
 #[test]
+fn anchoring_puts_the_row_back_at_the_height_it_had() {
+    // 100 张、每行 6 格、窗口高 400：滚过三行之后，第 5 行（序号 24）的上沿在窗口里 14 + 4·134 - 402
+    let before = grid(100, (800, 400), 3 * 134);
+    let (_, y) = before.pos(24);
+    assert_eq!(y, 14 + 4 * 134 - 3 * 134);
+    // 同一面墙：回到同一个滚动量
+    assert_eq!(before.anchored(24, y), 3 * 134);
+    // 换成大一号的格子再排：那一张所在行的上沿还落在原来的高度
+    let bigger = Grid::new(Lay::new(160, 14, 18, true), 100, (800, 400), 0);
+    let top = bigger.anchored(24, y);
+    let after = Grid::new(bigger.lay, 100, (800, 400), top);
+    assert_eq!(after.pos(24).1, y, "上沿没动");
+    // 窗口外的高度也行：只要夹得进能滚的范围
+    assert_eq!(bigger.anchored(24, -50), bigger.row_span(24).0 + 50);
+}
+
+#[test]
+fn anchoring_stops_at_the_ends_of_the_wall() {
+    let g = grid(100, (800, 400), 0);
+    // 想让第一行落在比留白更低的地方：墙不能往下拉，停在最上面
+    assert_eq!(g.anchored(0, 200), 0);
+    // 想让最后一行落在窗口最上面：墙到底了，停在能滚的最大处
+    assert_eq!(g.anchored(99, 0), g.max_top());
+    assert_eq!(g.anchored(10_000, 0), g.max_top(), "序号越界当作最后一张");
+    // 一张也没有：哪儿也不去
+    assert_eq!(grid(0, (800, 400), 0).anchored(0, 30), 0);
+}
+
+#[test]
 fn a_page_is_as_many_whole_rows_as_the_window_holds() {
     // 排缩略图那块 567：(567 - 28 + 10) / 134 = 4 行
     assert_eq!(grid(100, (800, 600), 0).page_rows(), 4);

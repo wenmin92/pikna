@@ -250,6 +250,13 @@ impl Grid {
         ((y0 + y1) / 2 - i64::from(self.view_h) / 2).clamp(0, self.max_top())
     }
 
+    /// 让第 `i` 张所在行的上沿落在窗口里 `y` 处，滚动量该是多少（夹进能滚的范围）：
+    /// 换了缩略图的大小之后，让指针下的那一张尽量留在原处，不被整面墙带跑。
+    pub fn anchored(&self, i: usize, y: i32) -> i64 {
+        let (y0, _) = self.row_span(i);
+        (y0 - i64::from(y)).clamp(0, self.max_top())
+    }
+
     /// 第 `i` 张所在的行在内容坐标里的上沿与下沿。
     fn row_span(&self, i: usize) -> (i64, i64) {
         let row = (i.min(self.count.saturating_sub(1)) / self.cols.max(1)) as i64;
