@@ -42,6 +42,7 @@ const EDIT_MENU: &[Item] = &[
     Item::Act(Action::FlipH, "水平翻转"),
     Item::Act(Action::FlipV, "垂直翻转"),
     Item::Act(Action::RotateAny, "任意角度旋转…"),
+    Item::Act(Action::Perspective, "透视校正…"),
     Item::Sep,
     Item::Act(Action::Crop, "裁剪…"),
     Item::Act(Action::Resize, "缩放…"),
@@ -88,6 +89,7 @@ const ROTATE_MENU: &[Item] = &[
     Item::Act(Action::FlipV, "垂直翻转"),
     Item::Sep,
     Item::Act(Action::RotateAny, "任意角度旋转…"),
+    Item::Act(Action::Perspective, "透视校正…"),
 ];
 
 /// “调色”按钮的下拉菜单：改颜色的编辑。
@@ -408,6 +410,7 @@ impl App {
             Action::FlipH => self.edit(EditOp::FlipH),
             Action::FlipV => self.edit(EditOp::FlipV),
             Action::RotateAny => self.open_tool(ToolKind::Rotate),
+            Action::Perspective => self.open_tool(ToolKind::Perspective),
             Action::Crop => self.open_tool(ToolKind::Crop),
             Action::Resize => self.open_tool(ToolKind::Resize),
             Action::Expand => self.open_tool(ToolKind::Expand),

@@ -27,15 +27,15 @@ struct Plan {
     h: usize,
 }
 
-/// 转过的整张图（在某一级上）摆在屏幕上的位置。
-struct Spot {
+/// 转过的整张图（在某一级上）摆在屏幕上的位置。透视校正的预览（见 [`super::perspective`]）也用它。
+pub(super) struct Spot {
     /// 左上角的窗口坐标。
-    left: f64,
-    top: f64,
+    pub(super) left: f64,
+    pub(super) top: f64,
     /// 这一级的一个像素在屏幕上占几个像素。
-    size: f64,
+    pub(super) size: f64,
     /// 转过的整张图在这一级上的画布大小。
-    canvas: (usize, usize),
+    pub(super) canvas: (usize, usize),
 }
 
 fn spot(pyr: &Pyramid, view: View, turn: Rotation, level: usize) -> Spot {
@@ -55,7 +55,7 @@ fn spot(pyr: &Pyramid, view: View, turn: Rotation, level: usize) -> Spot {
 }
 
 /// 窗口 `win`（像素）里露出转过的图的哪一块（向外取整）；整张图都在窗口之外就没有。
-fn visible(spot: &Spot, win: (usize, usize)) -> Option<(usize, usize, usize, usize)> {
+pub(super) fn visible(spot: &Spot, win: (usize, usize)) -> Option<(usize, usize, usize, usize)> {
     let axis = |origin: f64, win: usize, len: usize| {
         let lo = (-origin / spot.size).floor().max(0.0);
         let hi = ((win as f64 - origin) / spot.size).ceil().min(len as f64);

@@ -162,10 +162,13 @@ impl App {
         buf.fill(self.bg);
         if let Some(pic) = &self.pic {
             let frame = self.frame.min(pic.frames.len() - 1);
-            // 滤镜或旋转面板开着且打开了预览：画面上显示它的效果（只算露出的那一块），而不是原图
+            // 滤镜、旋转或透视校正面板开着且打开了预览：画面上显示它的效果（只算露出的那一块），而不是原图
             let live = self.tool.as_ref().and_then(|t| {
                 if let Some(fx) = t.preview_fx() {
                     self.preview.render(pic, frame, self.view, (w, h), fx)
+                } else if let Some(warp) = t.preview_warp() {
+                    self.preview
+                        .render_warp(pic, frame, self.view, (w, h), warp)
                 } else {
                     t.preview_rotation().and_then(|turn| {
                         self.preview

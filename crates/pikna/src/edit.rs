@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use pikna_raster::{Bitmap, Extent, Fill, Filter, Fx};
+use pikna_raster::{Bitmap, Corners, Extent, Fill, Filter, Fx};
 
 use crate::lossless::Orient;
 use crate::picture::Picture;
@@ -104,8 +104,34 @@ pub enum EditOp {
         fill: Fill,
         filter: Filter,
     },
+    /// 透视校正：整张图的四个角（依次是左上、右上、右下、左下）挪到 `corners`，图随之拉成四边形，
+    /// 画布大小不变，四边形之外按 `fill` 填，取样用 `filter`。角的位置是图宽、图高的
+    /// [`CORNER_UNIT`] 分之几（用整数，编辑才能比较是否相同）；是几分之几而不是像素，
+    /// 动画的各帧、大小不同的页做出来是同一个形状。
+    Perspective {
+        corners: [(i32, i32); 4],
+        fill: Fill,
+        filter: Filter,
+    },
     /// 滤镜：色彩校正、模糊、锐化、换色、降噪与各种效果。
     Effect(Fx),
+}
+
+/// 透视校正里角的位置的单位：图宽（图高）的 1/65536。
+pub const CORNER_UNIT: i32 = 1 << 16;
+
+/// 透视校正的四个角都在原处。
+pub const CORNERS_IN_PLACE: [(i32, i32); 4] = [
+    (0, 0),
+    (CORNER_UNIT, 0),
+    (CORNER_UNIT, CORNER_UNIT),
+    (0, CORNER_UNIT),
+];
+
+/// 整数的角位置换成光栅库用的“图宽、图高的几分之几”。
+pub fn corner_fractions(corners: [(i32, i32); 4]) -> Corners {
+    let unit = f64::from(CORNER_UNIT);
+    corners.map(|(x, y)| (f64::from(x) / unit, f64::from(y) / unit))
 }
 
 /// 滤镜做完之后给用户看的一句话。
@@ -159,6 +185,11 @@ impl EditOp {
                 fill,
                 filter,
             } => bmp.rotated_by(f64::from(centi) / 100.0, extent, fill, filter),
+            EditOp::Perspective {
+                corners,
+                fill,
+                filter,
+            } => bmp.warped(&corner_fractions(corners), fill, filter),
             EditOp::Effect(fx) => bmp.filtered(fx, 1.0),
         }
     }
@@ -227,6 +258,7 @@ impl EditOp {
                 let side = if centi < 0 { "左" } else { "右" };
                 format!("已向{side}旋转 {}°", degrees_text(centi.unsigned_abs()))
             }
+            EditOp::Perspective { .. } => "已校正透视".into(),
             EditOp::Effect(fx) => effect_done_text(fx).into(),
         }
     }
@@ -369,7 +401,7 @@ impl History {
 mod tests {
     use super::*;
     use crate::picture;
-    use pikna_raster::{Adjust, Channel};
+    use pikna_raster::{Adjust, Channel, UPRIGHT};
 
     fn pic(tag: u32) -> Arc<Picture> {
         // 用宽度区分不同的图
@@ -730,6 +762,76 @@ mod tests {
         assert!(canvas_too_big((MAX_SIDE, MAX_SIDE))
             .unwrap()
             .contains("百万像素"));
+    }
+
+    /// 右上角往左拉了一截的四个角：梯形。
+    fn trapezoid() -> [(i32, i32); 4] {
+        [
+            (0, 0),
+            (CORNER_UNIT * 3 / 4, CORNER_UNIT / 8),
+            (CORNER_UNIT, CORNER_UNIT),
+            (0, CORNER_UNIT),
+        ]
+    }
+
+    fn warp_of(corners: [(i32, i32); 4]) -> EditOp {
+        EditOp::Perspective {
+            corners,
+            fill: Fill::WHITE,
+            filter: Filter::Bilinear,
+        }
+    }
+
+    #[test]
+    fn corners_are_stored_as_fractions_of_the_picture_and_convert_exactly() {
+        assert_eq!(corner_fractions(CORNERS_IN_PLACE), UPRIGHT);
+        let half = corner_fractions([(CORNER_UNIT / 2, CORNER_UNIT / 4); 4]);
+        assert_eq!(half, [(0.5, 0.25); 4]);
+        // 单位是 2 的幂：整数与小数来回换不丢精度
+        assert_eq!(CORNER_UNIT, 65_536);
+    }
+
+    #[test]
+    fn a_perspective_edit_warps_with_the_raster_warp_and_keeps_the_canvas() {
+        let p = picture::blank(40, 20);
+        let corners = trapezoid();
+        let out = warp_of(corners).apply_to(&p);
+        assert_eq!((out.w, out.h), (40.0, 20.0), "画布不变");
+        assert!(out.info.ends_with("已编辑"), "{}", out.info);
+        assert_eq!((p.w, p.h), (40.0, 20.0), "原图不受影响");
+        // 与光栅库直接做的一样
+        let bmp = Bitmap::from_argb(
+            4,
+            3,
+            (0..12).map(|i| 0xFF00_0000 | (i * 0x0001_0101)).collect(),
+            true,
+        );
+        let direct = bmp.warped(&corner_fractions(corners), Fill::WHITE, Filter::Bilinear);
+        let done = warp_of(corners).apply(&bmp);
+        assert_eq!((done.w, done.h, &done.px), (direct.w, direct.h, &direct.px));
+        // 四个角都在原处：原样
+        assert_eq!(warp_of(CORNERS_IN_PLACE).apply(&bmp).px, bmp.px);
+        // 梯形之外补白：右上角（原图右上角那一点）已经被拉进去了
+        let top_right = warp_of(corners).apply(&picture_bitmap(40, 20));
+        assert_eq!(top_right.px[39], 0xFFFF_FFFF);
+    }
+
+    /// 全是同一个灰色的不透明图。
+    fn picture_bitmap(w: usize, h: usize) -> Bitmap {
+        Bitmap::from_argb(w, h, vec![0xFF80_8080; w * h], true)
+    }
+
+    #[test]
+    fn a_perspective_edit_resamples_so_it_is_no_lossless_orientation() {
+        assert!(Orient::of_edit(warp_of(trapezoid())).is_none());
+        assert!(Orient::of_edit(warp_of(CORNERS_IN_PLACE)).is_none());
+        assert_eq!(warp_of(trapezoid()).done_text(), "已校正透视");
+    }
+
+    #[test]
+    fn the_memory_a_perspective_edit_needs_is_that_of_the_same_size_picture() {
+        let p = picture::blank(1000, 500);
+        assert_eq!(warp_of(trapezoid()).memory_needed(&p), 500_000 * 10);
     }
 
     #[test]

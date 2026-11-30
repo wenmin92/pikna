@@ -58,7 +58,7 @@ impl Orient {
         self.0
     }
 
-    /// 一步编辑对应的变换；缩放、裁剪、扩展画布、滤镜、任意角度旋转（恰好落在 90° 的整倍数上、
+    /// 一步编辑对应的变换；缩放、裁剪、扩展画布、透视校正、滤镜、任意角度旋转（恰好落在 90° 的整倍数上、
     /// 只挪动像素的几种除外，见 [`of_rotation`]）不是这一类，返回 `None`。
     pub fn of_edit(op: EditOp) -> Option<Orient> {
         match op {
@@ -70,6 +70,7 @@ impl Orient {
             EditOp::Resize { .. }
             | EditOp::Crop { .. }
             | EditOp::Expand { .. }
+            | EditOp::Perspective { .. }
             | EditOp::Effect(_) => None,
         }
     }

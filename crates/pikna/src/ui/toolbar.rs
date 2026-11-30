@@ -54,6 +54,9 @@ pub enum Action {
     /// 任意角度旋转：打开面板调角度、画布与空白处的填法，画面上实时预览。
     /// 没有工具栏按钮，只出现在右键菜单与快捷键里。
     RotateAny,
+    /// 透视校正：打开面板，拖图上的四个角把拍歪的建筑、文档拉正，画面上实时预览。
+    /// 没有工具栏按钮，只出现在右键菜单与快捷键里。
+    Perspective,
     /// 裁剪、缩放与扩展画布：打开面板调参数。没有工具栏按钮，只出现在右键菜单与快捷键里。
     Crop,
     Resize,
@@ -168,6 +171,7 @@ impl Action {
             | Action::FlipH
             | Action::FlipV
             | Action::RotateAny
+            | Action::Perspective
             | Action::Crop
             | Action::Resize
             | Action::Expand
@@ -505,6 +509,7 @@ impl Look {
             | Action::FlipH
             | Action::FlipV
             | Action::RotateAny
+            | Action::Perspective
             | Action::Crop
             | Action::Resize
             | Action::Expand
@@ -1570,6 +1575,7 @@ mod tests {
             Action::FlipH,
             Action::FlipV,
             Action::RotateAny,
+            Action::Perspective,
             Action::Crop,
             Action::Resize,
             Action::Expand,

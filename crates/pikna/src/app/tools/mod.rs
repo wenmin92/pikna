@@ -16,6 +16,7 @@ mod files;
 mod filter;
 mod jpeg_rows;
 mod ocr;
+mod perspective;
 mod preview;
 mod rename;
 mod resize;
@@ -35,6 +36,7 @@ use winit::window::CursorIcon;
 
 pub(super) use self::export::{remembered_choice as remembered_save_choice, Choice as SaveChoice};
 pub(super) use self::filter::Kind as FilterKind;
+use self::perspective::Warp;
 pub(super) use self::preview::Preview;
 use self::rotate::Rotation;
 pub(super) use self::settings::Job as DefaultsJob;
@@ -72,6 +74,8 @@ pub(super) enum ToolKind {
     Filter(FilterKind),
     /// 任意角度旋转：先转 90° 的倍数，再微调角度，拉直歪了的照片。
     Rotate,
+    /// 透视校正：拖图上的四个角，把拍歪了的建筑、文档拉正。
+    Perspective,
     /// 批量转换当前文件夹（或压缩包）里的全部图像。
     Convert,
     /// 另存为：选格式与参数，保存前预览效果与文件大小。
@@ -100,6 +104,7 @@ enum State {
     Resize(resize::State),
     Expand(expand::State),
     Rotate(rotate::State),
+    Perspective(perspective::State),
     Crop(crop::State),
     Filter(filter::State),
     Convert(convert::State),
@@ -182,6 +187,7 @@ impl Tool {
             | State::Files(_)
             | State::Settings(_) => {}
             State::Rotate(s) => s.paint(c, em),
+            State::Perspective(s) => s.paint(c, view, em, &self.form),
             State::Crop(s) => s.paint(c, view, em),
             State::Ocr(s) => s.paint(c, view),
         }
@@ -194,6 +200,7 @@ impl Tool {
             State::Resize(s) => s.on_event(&mut self.form, ev),
             State::Expand(s) => s.on_event(&mut self.form, ev),
             State::Rotate(s) => s.on_event(&mut self.form, ev),
+            State::Perspective(s) => s.on_event(&mut self.form, ev),
             State::Crop(s) => s.on_event(&mut self.form, ev),
             State::Filter(s) => s.on_event(&mut self.form, ev),
             State::Convert(s) => s.on_event(&mut self.form, ev),
@@ -213,6 +220,7 @@ impl Tool {
             State::Resize(_)
             | State::Expand(_)
             | State::Rotate(_)
+            | State::Perspective(_)
             | State::Crop(_)
             | State::Filter(_) => true,
             State::Convert(_)
@@ -234,6 +242,7 @@ impl Tool {
             | State::Files(_)
             | State::Settings(_) => false,
             State::Rotate(_)
+            | State::Perspective(_)
             | State::Crop(_)
             | State::Filter(_)
             | State::Export(_)
@@ -248,6 +257,7 @@ impl Tool {
             State::Resize(_)
             | State::Expand(_)
             | State::Rotate(_)
+            | State::Perspective(_)
             | State::Crop(_)
             | State::Convert(_)
             | State::Export(_)
@@ -264,6 +274,25 @@ impl Tool {
             State::Rotate(s) => s.preview(&self.form),
             State::Resize(_)
             | State::Expand(_)
+            | State::Perspective(_)
+            | State::Crop(_)
+            | State::Filter(_)
+            | State::Convert(_)
+            | State::Export(_)
+            | State::Rename(_)
+            | State::Files(_)
+            | State::Settings(_)
+            | State::Ocr(_) => None,
+        }
+    }
+
+    /// 面板里正调着的透视校正：开着“预览”、而且真的挪动过角时有值，画面上就显示校正过的样子。
+    pub(super) fn preview_warp(&self) -> Option<Warp> {
+        match &self.state {
+            State::Perspective(s) => s.preview(&self.form),
+            State::Resize(_)
+            | State::Expand(_)
+            | State::Rotate(_)
             | State::Crop(_)
             | State::Filter(_)
             | State::Convert(_)
@@ -282,6 +311,7 @@ impl Tool {
             State::Resize(_)
             | State::Expand(_)
             | State::Rotate(_)
+            | State::Perspective(_)
             | State::Crop(_)
             | State::Filter(_)
             | State::Convert(_)
@@ -300,6 +330,7 @@ impl Tool {
             State::Resize(_)
             | State::Expand(_)
             | State::Rotate(_)
+            | State::Perspective(_)
             | State::Filter(_)
             | State::Convert(_)
             | State::Export(_)
@@ -322,6 +353,7 @@ impl Tool {
             State::Resize(_)
             | State::Expand(_)
             | State::Rotate(_)
+            | State::Perspective(_)
             | State::Crop(_)
             | State::Filter(_)
             | State::Convert(_)
@@ -339,6 +371,7 @@ impl Tool {
             State::Resize(_)
             | State::Expand(_)
             | State::Rotate(_)
+            | State::Perspective(_)
             | State::Crop(_)
             | State::Filter(_)
             | State::Convert(_)
@@ -349,8 +382,8 @@ impl Tool {
         }
     }
 
-    /// 在面板之外的画面上按下左键：在画面上交互的工具（裁剪、旋转的拉线、替换颜色的取色、识别文字）
-    /// 接手，返回是否接手。
+    /// 在面板之外的画面上按下左键：在画面上交互的工具（裁剪、旋转的拉线、透视校正的四个角、
+    /// 替换颜色的取色、识别文字）接手，返回是否接手。
     /// `clicks` 是这一下连着的第几下（识别文字时双击选词、三击选整行），`alt` 是这时是不是按着 Alt
     /// （识别文字时拖动变成框选）。
     fn canvas_press(&mut self, p: (f64, f64), view: &View, em: u32, clicks: u8, alt: bool) -> bool {
@@ -366,6 +399,7 @@ impl Tool {
                 s.press(p);
                 true
             }
+            State::Perspective(s) => s.press(p, view, em),
             State::Filter(s) => s.press(p, view, &mut self.form),
             State::Ocr(s) => s.press(p, view, &mut self.form, clicks, alt),
             State::Crop(s) => {
@@ -386,6 +420,7 @@ impl Tool {
             | State::Files(_)
             | State::Settings(_) => false,
             State::Rotate(s) => s.drag_to(p, &mut self.form),
+            State::Perspective(s) => s.drag_to(p, view, &mut self.form),
             State::Filter(s) => s.drag_to(p, view, &mut self.form),
             State::Ocr(s) => s.drag_to(p, view, &mut self.form),
             State::Crop(s) => s.drag_to(p, view, &mut self.form),
@@ -403,6 +438,7 @@ impl Tool {
             | State::Files(_)
             | State::Settings(_) => false,
             State::Rotate(s) => s.release(&mut self.form),
+            State::Perspective(s) => s.release(),
             State::Filter(s) => s.release(),
             State::Ocr(s) => s.release(&mut self.form),
             State::Crop(s) => s.release(&mut self.form),
@@ -419,6 +455,7 @@ impl Tool {
             | State::Files(_)
             | State::Settings(_) => false,
             State::Rotate(s) => s.dragging(),
+            State::Perspective(s) => s.dragging(),
             State::Filter(s) => s.dragging(),
             State::Ocr(s) => s.dragging(),
             State::Crop(s) => s.dragging(),
@@ -437,6 +474,7 @@ impl Tool {
             | State::Settings(_) => CursorIcon::Default,
             // 拉线：整个画面上都是十字
             State::Rotate(_) => CursorIcon::Crosshair,
+            State::Perspective(s) => s.cursor(p, view, em),
             State::Filter(s) => s.cursor(p, view),
             State::Ocr(s) => s.cursor(p, view),
             State::Crop(s) => s.cursor(p, view, em),
@@ -450,6 +488,7 @@ impl Tool {
             State::Resize(_)
             | State::Expand(_)
             | State::Rotate(_)
+            | State::Perspective(_)
             | State::Crop(_)
             | State::Filter(_)
             | State::Export(_)
@@ -467,6 +506,7 @@ impl Tool {
             State::Resize(_)
             | State::Expand(_)
             | State::Rotate(_)
+            | State::Perspective(_)
             | State::Crop(_)
             | State::Filter(_)
             | State::Export(_)
@@ -484,6 +524,7 @@ impl Tool {
             State::Resize(_)
             | State::Expand(_)
             | State::Rotate(_)
+            | State::Perspective(_)
             | State::Crop(_)
             | State::Filter(_)
             | State::Export(_)
@@ -501,6 +542,7 @@ impl Tool {
             State::Resize(_)
             | State::Expand(_)
             | State::Rotate(_)
+            | State::Perspective(_)
             | State::Crop(_)
             | State::Filter(_)
             | State::Export(_)
@@ -518,6 +560,7 @@ impl Tool {
             State::Resize(_)
             | State::Expand(_)
             | State::Rotate(_)
+            | State::Perspective(_)
             | State::Crop(_)
             | State::Filter(_)
             | State::Convert(_)
@@ -535,6 +578,7 @@ impl Tool {
             State::Resize(_)
             | State::Expand(_)
             | State::Rotate(_)
+            | State::Perspective(_)
             | State::Crop(_)
             | State::Filter(_)
             | State::Convert(_)
@@ -651,6 +695,10 @@ impl App {
             },
             ToolKind::Rotate => match self.picture_for_tool() {
                 Some(pic) => rotate::open(&pic),
+                None => return,
+            },
+            ToolKind::Perspective => match self.picture_for_tool() {
+                Some(pic) => perspective::open(&pic),
                 None => return,
             },
             ToolKind::Crop => match self.picture_for_tool() {
