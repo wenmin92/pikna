@@ -33,7 +33,7 @@ impl Drop for TempDir {
     }
 }
 
-const KEYS: [SortKey; 6] = SortKey::ALL;
+const KEYS: [SortKey; 7] = SortKey::ALL;
 
 fn names(items: &[Source]) -> Vec<String> {
     items.iter().map(Source::label).collect()
@@ -238,6 +238,89 @@ fn sorting_real_files_by_creation_time_is_deterministic() {
             .into_iter()
             .rev()
             .collect::<Vec<_>>()
+    );
+}
+
+/// 在 `dir` 里建一个文件，定下它的修改时间（1970 年后第 `secs` 秒），并把拍摄日期 `taken`
+/// 记进缓存（`None` 是读过了、没有），就像后台已经读过它一样。
+fn photo(dir: &TempDir, name: &str, secs: u64, taken: Option<&str>) -> Source {
+    let source = dir.add(name, 1, secs);
+    let Source::File(path) = &source else {
+        unreachable!("add 建的是文件")
+    };
+    taken::seed(path, taken);
+    source
+}
+
+#[test]
+fn taken_orders_early_to_late_and_files_without_a_date_are_always_last() {
+    let dir = TempDir::new("taken");
+    let items = vec![
+        photo(&dir, "a.jpg", 100, Some("2021:05:01 10:00:00")),
+        photo(&dir, "b.jpg", 100, Some("2019:12:31 23:59:59")),
+        // 读过了，没有日期
+        photo(&dir, "c.jpg", 300, None),
+        // 压根没读过（缓存里没有它）：同样没有日期
+        dir.add("d.jpg", 1, 200),
+        photo(&dir, "e.jpg", 100, Some("2020:02:29 08:00:00")),
+    ];
+    // 早的在前；没有日期的排在最后，它们之间按修改时间（d 比 c 早）
+    assert_eq!(
+        names(&sorted(items.clone(), by(SortKey::Taken, false))),
+        ["b.jpg", "e.jpg", "a.jpg", "d.jpg", "c.jpg"]
+    );
+    // 倒序：晚的在前；没有日期的仍然在最后（而不是冲到最前面），它们之间也倒过来
+    assert_eq!(
+        names(&sorted(items, by(SortKey::Taken, true))),
+        ["a.jpg", "e.jpg", "b.jpg", "c.jpg", "d.jpg"]
+    );
+}
+
+#[test]
+fn a_burst_inside_one_second_is_told_apart_by_the_sub_second_digits() {
+    let early = Taken::parse("2024:05:01 12:34:56", Some("05")).unwrap();
+    let middle = Taken::parse("2024:05:01 12:34:56", Some("5")).unwrap();
+    let late = Taken::parse("2024:05:01 12:34:56", Some("500001")).unwrap();
+    let next = Taken::parse("2024:05:01 12:34:57", None).unwrap();
+    assert!(early < middle && middle < late && late < next);
+    // “5” 是 0.5 秒，不是 0.000005 秒
+    assert_eq!(
+        middle,
+        Taken::parse("2024:05:01 12:34:56", Some("500000")).unwrap()
+    );
+}
+
+#[test]
+fn equal_dates_fall_back_to_modification_time_and_then_to_the_name() {
+    let dir = TempDir::new("taken-ties");
+    let when = Some("2020:01:01 00:00:00");
+    let items = vec![
+        photo(&dir, "z.jpg", 10, when),
+        photo(&dir, "b.jpg", 20, when),
+        photo(&dir, "a.jpg", 20, when),
+    ];
+    assert_eq!(
+        names(&sorted(items, by(SortKey::Taken, false))),
+        ["z.jpg", "a.jpg", "b.jpg"]
+    );
+}
+
+#[test]
+fn a_date_read_for_an_older_version_of_the_file_does_not_count() {
+    let dir = TempDir::new("taken-stale");
+    let items = vec![
+        photo(&dir, "late.jpg", 100, Some("2022:01:01 00:00:00")),
+        photo(&dir, "early.jpg", 100, Some("2018:01:01 00:00:00")),
+    ];
+    assert_eq!(
+        names(&sorted(items.clone(), by(SortKey::Taken, false))),
+        ["early.jpg", "late.jpg"]
+    );
+    // early.jpg 被改写了（大小变了）：缓存里那份日期是旧版本的，作废，它就排到没有日期的一边去
+    dir.add("early.jpg", 5, 100);
+    assert_eq!(
+        names(&sorted(items, by(SortKey::Taken, false))),
+        ["late.jpg", "early.jpg"]
     );
 }
 

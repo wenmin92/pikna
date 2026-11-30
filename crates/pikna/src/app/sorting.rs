@@ -2,6 +2,7 @@
 //!
 //! 排序方式是用户的偏好，存在状态文件里，下次启动还是这样；
 //! 打开新的文件夹时按它排，看着看着换顺序则当前这一张不变。
+//! 按拍摄日期排要读文件头里的 EXIF，放在后台读，见 [`super::dates`]。
 
 use super::{App, DONE_FLASH};
 use crate::folder::{reshuffle, Order, SortKey};
@@ -33,13 +34,19 @@ impl App {
         self.settings.state.sort = order;
         self.settings.save_state();
         self.list.resort(order);
-        // 当前这张没变，序号与邻居变了：窗口标题里的“第几张”、预读都要跟着换
+        self.reordered();
+        // 压缩包里只有名字可排，提示说实际用上的
+        let text = self.list.order().describe().to_owned();
+        self.flash(text, Tone::Normal, Some(DONE_FLASH));
+        // 按拍摄日期排：还没读的日期到后台去读，读完再排一次
+        self.scan_dates(true);
+    }
+
+    /// 列表重排之后：当前这张没变，序号与邻居变了，窗口标题里的“第几张”、预读都要跟着换。
+    pub(super) fn reordered(&mut self) {
         if let Some(win) = &self.window {
             win.set_title(&self.title());
         }
         self.preload();
-        // 压缩包里只有名字可排，提示说实际用上的
-        let text = self.list.order().describe().to_owned();
-        self.flash(text, Tone::Normal, Some(DONE_FLASH));
     }
 }

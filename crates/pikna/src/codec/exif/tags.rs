@@ -101,6 +101,44 @@ pub fn parse(exif: &[u8]) -> Option<Tags> {
     })
 }
 
+/// Exif 子表里的拍摄时间与数字化时间，以及各自的亚秒。
+const ORIGINAL: u16 = 0x9003;
+const DIGITIZED: u16 = 0x9004;
+const ORIGINAL_SUB: u16 = 0x9291;
+const DIGITIZED_SUB: u16 = 0x9292;
+
+/// 按拍摄日期排序要的几个字段：原样的字符串，怎么解释是用的人的事（见 `crate::folder::taken`）。
+#[derive(Default, Debug, PartialEq, Eq)]
+pub struct Stamps {
+    /// 拍摄时间（DateTimeOriginal）：快门按下的那一刻。
+    pub original: Option<String>,
+    /// 拍摄时间的亚秒（SubSecTimeOriginal）：连拍时同一秒里的几张靠它分先后。
+    pub original_sub: Option<String>,
+    /// 数字化时间（DateTimeDigitized）：没有拍摄时间时的退路。
+    pub digitized: Option<String>,
+    pub digitized_sub: Option<String>,
+}
+
+/// 只读拍摄日期这几项：比 [`parse`] 少读 GPS 与 MakerNote，一个文件夹里几千张图过一遍时快得多。
+/// `exif` 可以带 `Exif\0\0` 前缀；不是合法的 TIFF 数据返回 `None`。
+pub fn stamps(exif: &[u8]) -> Option<Stamps> {
+    let r = Reader::new(tiff_data(exif))?;
+    if r.u16(2)? != 42 {
+        return None;
+    }
+    let main = r.ifd(r.u32(4)? as usize);
+    let sub = main
+        .number(EXIF_IFD)
+        .map_or_else(Ifd::default, |at| r.ifd(at as usize));
+    let own = |tag: u16| sub.text(tag).map(str::to_owned);
+    Some(Stamps {
+        original: own(ORIGINAL),
+        original_sub: own(ORIGINAL_SUB),
+        digitized: own(DIGITIZED),
+        digitized_sub: own(DIGITIZED_SUB),
+    })
+}
+
 /// ASCII 类型的字段里，实际放的多半是 UTF-8，也常有按 Windows-1252 写的西欧文字
 /// （版权符号 `©` 是 0xA9）：合法的 UTF-8 照原样，否则逐字节按 Windows-1252 读。
 fn decode_text(bytes: &[u8]) -> String {

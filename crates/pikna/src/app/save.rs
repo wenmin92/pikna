@@ -366,6 +366,7 @@ impl App {
         }
         // 换了文件夹，前后相邻的是哪几张也跟着换了
         self.preload();
+        self.scan_dates(false);
         self.request_redraw();
     }
 
@@ -403,6 +404,12 @@ impl App {
                     name,
                     result,
                 } => self.on_reference(ticket, name, result),
+                Finished::DatesProgress {
+                    ticket,
+                    done,
+                    total,
+                } => self.on_dates_progress(ticket, done, total),
+                Finished::Dates { ticket } => self.on_dates(ticket),
             }
         }
     }
@@ -419,7 +426,7 @@ impl App {
             Ok(written) => {
                 self.history.mark_saved(version);
                 // 存进了当前目录的话，新文件马上就能翻到
-                self.list.refresh();
+                self.refresh_list();
                 self.flash(
                     format!("已保存 {name}（{}）", source::human_size(written.bytes)),
                     Tone::Normal,

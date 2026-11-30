@@ -326,6 +326,8 @@ impl App {
                 self.list = list;
                 self.arrival = arrival;
                 self.show_current();
+                // 按拍摄日期排着的话，这个文件夹里还没读的日期到后台去读
+                self.scan_dates(false);
             }
             Err(why) => {
                 self.arrival = None;

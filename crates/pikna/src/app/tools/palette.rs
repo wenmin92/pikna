@@ -219,6 +219,7 @@ fn why_not(action: Action, look: &Look) -> String {
         | Action::SortSize
         | Action::SortExt
         | Action::SortCreated
+        | Action::SortTaken
         | Action::SortRandom => "压缩包里的页、粘贴来的图不是磁盘上的独立文件",
         _ => UNSPECIFIC_WHY,
     };

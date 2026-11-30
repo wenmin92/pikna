@@ -389,6 +389,7 @@ fn convert(profile: &[u8]) -> Result<(), String> {
 /// EXIF 的各种用法：面板、MakerNote、带走（方向摆正）、改尺寸。
 fn exercise_exif(data: &[u8]) -> Result<(), String> {
     let _ = tags::parse(data);
+    let _ = tags::stamps(data);
     let _ = exif::orientation(data);
     if let Some(portable) = exif::portable(data) {
         if portable.len() > data.len() {

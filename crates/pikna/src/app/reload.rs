@@ -38,7 +38,7 @@ impl App {
             .filter(|shown| shown.document() == &file)
             .map_or(0, |shown| shown.page_index());
         // 磁盘上多了、少了的文件进出列表；当前项不变。压缩包里的列表不会因此变化
-        self.list.refresh();
+        self.refresh_list();
         // 缓存里的这一份作废，才会真的重新解码（缓存认不出大小与时间都没变的改动）
         self.cache.remove(&file.page(page));
         self.keep_view = self.kept_view(&file);

@@ -25,6 +25,7 @@ mod chrome;
 mod clicks;
 mod clipboard;
 mod content;
+mod dates;
 mod dialog;
 mod draw;
 mod edit_view;
@@ -104,6 +105,7 @@ use crate::view::{self, OpenZoom, View};
 
 use self::chrome::Chrome;
 use self::clicks::Clicks;
+use self::dates::DateScan;
 use self::dialog::Dialog;
 use self::editing::{Modal, Pending};
 use self::frame::Frame;
@@ -408,6 +410,8 @@ pub struct App {
     /// 刚跳到的文件夹（或压缩包）的名字，以及是不是绕了一圈回来的：它的第一张图一显示出来，
     /// 就在信息条里说一声到了哪里（见 [`App::announce_arrival`]）。
     arrival: Option<(String, bool)>,
+    /// 按拍摄日期排序时，后台读各文件拍摄日期的进展（见 [`App::scan_dates`]）。
+    dates: DateScan,
     /// 窗口的输入法现在开着没有、候选框放在哪（见 [`ime::Plan`]）。
     ime: ime::Plan,
 }
@@ -575,11 +579,14 @@ impl App {
             rename_undo: None,
             cascade: start.new_window,
             arrival: None,
+            dates: DateScan::default(),
             start,
             ime: ime::Plan::default(),
         };
         app.apply_config(false);
         app.welcome();
+        // 上次退出时是按拍摄日期排的：这一次的日期缓存是空的，到后台去读
+        app.scan_dates(false);
         app
     }
 

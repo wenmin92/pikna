@@ -95,6 +95,16 @@ pub enum Finished {
         name: String,
         result: Result<Picture, String>,
     },
+    /// 按拍摄日期排序时，后台读各文件日期的进展：读完了 `done` 个，共 `total` 个。`ticket` 是这一轮读的编号：
+    /// 后来又发起了新的一轮，迟到的进展编号对不上，直接丢掉。
+    DatesProgress {
+        ticket: u64,
+        done: usize,
+        total: usize,
+    },
+    /// 一轮读拍摄日期做完了：日期已经进了缓存（见 [`crate::folder::read_dates`]），主线程据此重排列表。
+    /// 编号对不上的（后来又发起了新的一轮，这一轮是半路被叫停的）直接丢掉。
+    Dates { ticket: u64 },
 }
 
 type Wake = Arc<dyn Fn() + Send + Sync>;
@@ -168,10 +178,20 @@ impl Jobs {
         name: &str,
         work: impl FnOnce() -> Finished + Send + 'static,
     ) -> io::Result<()> {
+        self.spawn_detached_streaming(name, move |out| out.send(work()))
+    }
+
+    /// 同 [`Jobs::spawn_detached`]，期间可以经 [`Emitter`] 陆续交回结果（读一个文件夹的拍摄日期：
+    /// 一路报进度，最后交总的）。退出时同样不等它。
+    pub fn spawn_detached_streaming(
+        &self,
+        name: &str,
+        work: impl FnOnce(&Emitter) + Send + 'static,
+    ) -> io::Result<()> {
         let out = self.emitter();
         thread::Builder::new()
             .name(name.into())
-            .spawn(move || out.send(work()))
+            .spawn(move || work(&out))
             .map(|_| ())
     }
 

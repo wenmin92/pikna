@@ -1349,7 +1349,7 @@ impl App {
     pub(super) fn on_convert(&mut self, id: u64, event: batch::Event) {
         // 一批做完了：磁盘上多了新文件，列表重读一遍，新文件马上就能翻到
         if matches!(event, batch::Event::Done(_)) {
-            self.list.refresh();
+            self.refresh_list();
         }
         if let Some(tool) = self.tool.as_mut() {
             tool.on_convert(id, event);

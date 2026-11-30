@@ -3,6 +3,7 @@
 
 mod order;
 mod siblings;
+mod taken;
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -11,6 +12,7 @@ use std::path::{Path, PathBuf};
 use self::order::sorted;
 pub use self::order::{reshuffle, Order, SortKey};
 pub use self::siblings::{hop, is_archive_list, Way};
+pub use self::taken::fill as read_dates;
 use crate::archive;
 use crate::codec;
 use crate::guard;
@@ -177,12 +179,46 @@ impl FileList {
                 }
             }
         }
+        // 读过的拍摄日期跟着文件走：改了名的文件内容没变，重排时不必再读一遍
+        taken::moved(moves);
         self.resort(self.order);
     }
 
     /// 列表里的全部条目，按翻页的顺序。
     pub fn sources(&self) -> &[Source] {
         &self.items
+    }
+
+    /// 列表里的文件（压缩包里的条目、粘贴来的图没有路径，不在其内）。
+    fn files(&self) -> impl Iterator<Item = &Path> {
+        self.items.iter().filter_map(|item| match item {
+            Source::File(path) => Some(path.as_path()),
+            _ => None,
+        })
+    }
+
+    /// 按拍摄日期排着、而有的文件还没读过日期（或读过之后文件变了）时，这些文件的路径，
+    /// 好交给后台去读（见 [`read_dates`]）；读完再 [`resort`](FileList::resort) 一次，顺序才对。
+    /// 别的排法、压缩包里的列表，永远是空的。
+    pub fn dates_to_read(&self) -> Vec<PathBuf> {
+        if self.order.key != SortKey::Taken {
+            return Vec::new();
+        }
+        self.files()
+            .filter(|path| !taken::is_known(path))
+            .map(Path::to_path_buf)
+            .collect()
+    }
+
+    /// 按拍摄日期排着时，排在最后的、没有拍摄日期的文件有几个（没有 EXIF、格式不带、读不出来）。
+    /// 别的排法下是 0。
+    pub fn undated(&self) -> usize {
+        if self.order.key != SortKey::Taken {
+            return 0;
+        }
+        self.files()
+            .filter(|path| taken::known_date(path).is_none())
+            .count()
     }
 
     /// 相对当前位置偏移 `delta` 的那一项（首尾循环），不移动当前位置。
@@ -300,6 +336,7 @@ mod tests {
 
     use super::*;
     use crate::archive::testkit::{build, Item, Options};
+    use crate::source::file_name;
 
     /// 临时目录，离开作用域即删除。
     struct TempDir(PathBuf);
@@ -796,5 +833,82 @@ mod tests {
         assert_eq!(l.order(), by(SortKey::Name, true));
         assert_eq!(label_of(l.current()).as_deref(), Some("book.cbz › p2.png"));
         assert_eq!(l.position(), 1, "p10 p2 p1");
+        // 拍摄日期同理：压缩包里没有可读的文件，也就没有日期要读
+        let l = FileList::open(&zip, by(SortKey::Taken, false)).unwrap();
+        assert_eq!(l.order(), by(SortKey::Name, false));
+        assert!(l.dates_to_read().is_empty());
+        assert_eq!(l.undated(), 0);
+    }
+
+    /// 排序按拍摄日期的列表里，要去读日期的文件的名字（排过序）。
+    fn wanted(l: &FileList) -> Vec<String> {
+        let mut names: Vec<String> = l.dates_to_read().iter().map(|p| file_name(p)).collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn dates_are_only_wanted_while_sorting_by_taken_and_only_for_files_not_read_yet() {
+        let dir = TempDir::new("dates-wanted");
+        let a = dir.add("a.jpg", b"x");
+        let b = dir.add("b.jpg", b"xx");
+        let c = dir.add("c.jpg", b"xxx");
+        // 别的排法用不着日期
+        let by_name = FileList::open(&b, Order::default()).unwrap();
+        assert!(by_name.dates_to_read().is_empty());
+        assert_eq!(by_name.undated(), 0);
+        // 按拍摄日期排：一个都没读过，三个都要读；还没读到的都算没有日期
+        let mut l = FileList::open(&b, by(SortKey::Taken, false)).unwrap();
+        assert_eq!(wanted(&l), ["a.jpg", "b.jpg", "c.jpg"]);
+        assert_eq!(l.undated(), 3);
+        // 读过 a（有日期）、b（读过了，没有日期）：只剩 c；没有日期的是 b 与 c
+        taken::seed(&a, Some("2020:01:01 10:00:00"));
+        taken::seed(&b, None);
+        assert_eq!(wanted(&l), ["c.jpg"]);
+        assert_eq!(l.undated(), 2);
+        // 全读过了：没有要读的；重排之后有日期的在前
+        taken::seed(&c, Some("2019:01:01 10:00:00"));
+        assert!(l.dates_to_read().is_empty());
+        l.resort(by(SortKey::Taken, false));
+        let order: Vec<String> = l.sources().iter().map(Source::label).collect();
+        assert_eq!(order, ["c.jpg", "a.jpg", "b.jpg"], "2019、2020、没有日期的");
+        assert_eq!(l.undated(), 1);
+    }
+
+    #[test]
+    fn a_file_that_changed_after_its_date_was_read_is_wanted_again() {
+        let dir = TempDir::new("dates-changed");
+        let a = dir.add("a.jpg", b"x");
+        let b = dir.add("b.jpg", b"x");
+        let l = FileList::open(&a, by(SortKey::Taken, false)).unwrap();
+        taken::seed(&a, Some("2020:01:01 10:00:00"));
+        taken::seed(&b, Some("2020:01:02 10:00:00"));
+        assert!(l.dates_to_read().is_empty());
+        // a 被改写（大小变了）：缓存里那一份日期作废，要重读
+        dir.add("a.jpg", b"xxxxx");
+        assert_eq!(wanted(&l), ["a.jpg"]);
+        assert_eq!(l.undated(), 1, "在重读之前先当作没有日期");
+    }
+
+    #[test]
+    fn renaming_files_carries_their_dates_so_the_order_does_not_flicker() {
+        let dir = TempDir::new("dates-renamed");
+        let a = dir.add("a.jpg", b"x");
+        let b = dir.add("b.jpg", b"xx");
+        taken::seed(&a, Some("2020:01:01 10:00:00"));
+        taken::seed(&b, Some("2019:01:01 10:00:00"));
+        let mut l = FileList::open(&a, by(SortKey::Taken, false)).unwrap();
+        let first = |l: &FileList| l.sources().iter().map(Source::label).collect::<Vec<_>>();
+        assert_eq!(first(&l), ["b.jpg", "a.jpg"]);
+        // 磁盘上改了名，再告诉列表（和程序里的做法一样）；对调着改：a↔b 的新路径正是对方的旧路径
+        let tmp = dir.0.join("tmp.jpg");
+        fs::rename(&a, &tmp).unwrap();
+        fs::rename(&b, &a).unwrap();
+        fs::rename(&tmp, &b).unwrap();
+        l.rename_many(&[(a.clone(), b.clone()), (b.clone(), a.clone())]);
+        // 日期跟着文件走：原来的 a（2020）现在叫 b，原来的 b（2019）现在叫 a
+        assert_eq!(first(&l), ["a.jpg", "b.jpg"]);
+        assert!(l.dates_to_read().is_empty(), "不必重读");
+        assert_eq!(l.undated(), 0);
     }
 }

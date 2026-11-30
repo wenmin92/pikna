@@ -1,7 +1,7 @@
 //! 列表的排序：按什么排、正序还是倒序，以及怎样比较两个条目。
 //!
 //! 名字永远参与比较（依据相同时用名字定先后），所以排出来的顺序总是确定的。
-//! 压缩包里的图像只有名字可排：依据选了修改时间、大小、创建时间或随机，也一样按名字排
+//! 压缩包里的图像只有名字可排：依据选了修改时间、大小、创建时间、拍摄日期或随机，也一样按名字排
 //! （扩展名在压缩包里倒是读得到，但列表整个只按名字排，见 [`super::FileList::resort`]）。
 
 use std::cmp::Ordering;
@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering as Atomic};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::natural_cmp;
+use super::taken::{self, Stamp, Taken};
 use crate::source::{file_name, Source};
 
 /// 按什么排。
@@ -28,18 +29,23 @@ pub enum SortKey {
     Extension,
     /// 创建时间。有的文件系统不记，读不到的当作最旧。
     Created,
+    /// 拍摄日期（EXIF 里的拍摄时间，见 [`super::taken`]）。排序本身不读文件，只查已经读好的缓存，
+    /// 缓存里没有日期的（没有 EXIF、格式不带、还没读到）一律排在最后，不论正序倒序，它们之间按修改时间；
+    /// 缺的日期由后台补上，补完再排一次。
+    Taken,
     /// 随机：每选一次重新洗牌（[`reshuffle`]），洗好之后列表重排（改名、重新载入）顺序不变。
     Random,
 }
 
 impl SortKey {
     /// 全部的排序依据，按菜单上的顺序。
-    pub const ALL: [SortKey; 6] = [
+    pub const ALL: [SortKey; 7] = [
         SortKey::Name,
         SortKey::Modified,
         SortKey::Size,
         SortKey::Extension,
         SortKey::Created,
+        SortKey::Taken,
         SortKey::Random,
     ];
 
@@ -51,6 +57,7 @@ impl SortKey {
             SortKey::Size => "size",
             SortKey::Extension => "ext",
             SortKey::Created => "created",
+            SortKey::Taken => "taken",
             SortKey::Random => "random",
         }
     }
@@ -67,7 +74,7 @@ impl SortKey {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Order {
     pub key: SortKey,
-    /// 倒序：名字 Z→A、新的在前、大的在前。随机排序没有顺序可倒，这一位对它只是把洗好的牌整个翻过来。
+    /// 倒序：名字 Z→A、新的（晚的）在前、大的在前。随机排序没有顺序可倒，这一位对它只是把洗好的牌整个翻过来。
     pub reverse: bool,
 }
 
@@ -93,6 +100,8 @@ impl Order {
             (SortKey::Extension, true) => "按扩展名排序（Z → A）",
             (SortKey::Created, false) => "按创建时间排序（旧的在前）",
             (SortKey::Created, true) => "按创建时间排序（新的在前）",
+            (SortKey::Taken, false) => "按拍摄日期排序（早的在前）",
+            (SortKey::Taken, true) => "按拍摄日期排序（晚的在前）",
             (SortKey::Random, _) => "随机排序（再选一次重新洗牌）",
         }
     }
@@ -130,6 +139,8 @@ struct Row {
     modified: Option<SystemTime>,
     created: Option<SystemTime>,
     size: u64,
+    /// 缓存里的拍摄日期；没有（没读到、没有 EXIF、压缩包里的条目）是 `None`。
+    taken: Option<Taken>,
     /// 洗牌后的名次：同一个种子下每个文件有固定的一个数。
     shuffled: u64,
 }
@@ -146,13 +157,19 @@ impl Row {
             .map(|e| e.to_string_lossy().to_lowercase())
             .unwrap_or_default();
         // 读不到（文件刚被删了、没有权限）的当作最旧、最小，排在最前面，不影响别的
-        let (modified, created, size) = match (path, key) {
-            (Some(path), SortKey::Modified | SortKey::Size | SortKey::Created) => {
-                std::fs::metadata(path)
-                    .map(|m| (m.modified().ok(), m.created().ok(), m.len()))
-                    .unwrap_or((None, None, 0))
+        let meta = match (path, key) {
+            (Some(path), SortKey::Modified | SortKey::Size | SortKey::Created | SortKey::Taken) => {
+                std::fs::metadata(path).ok()
             }
-            _ => (None, None, 0),
+            _ => None,
+        };
+        let (modified, created, size) = meta.as_ref().map_or((None, None, 0), |m| {
+            (m.modified().ok(), m.created().ok(), m.len())
+        });
+        // 拍摄日期只查缓存（读文件头是后台的事，见 `super::taken`），查不到的当作没有
+        let taken = match (path, &meta, key) {
+            (Some(path), Some(meta), SortKey::Taken) => taken::lookup(path, &Stamp::of(meta)),
+            _ => None,
         };
         // 压缩包里的条目没有“洗牌”可言（整个列表只按名字排）：都算 0，落到按名字排
         let shuffled = match (path, key) {
@@ -171,6 +188,7 @@ impl Row {
             modified,
             created,
             size,
+            taken,
             shuffled,
         }
     }
@@ -183,6 +201,11 @@ fn compare(a: &Row, b: &Row, key: SortKey) -> Ordering {
         SortKey::Size => a.size.cmp(&b.size),
         SortKey::Extension => a.ext.cmp(&b.ext),
         SortKey::Created => a.created.cmp(&b.created),
+        // 同一时刻（相机连拍时亚秒位也没记、或者都没有日期）的先看修改时间，再看名字
+        SortKey::Taken => a
+            .taken
+            .cmp(&b.taken)
+            .then_with(|| a.modified.cmp(&b.modified)),
         SortKey::Random => a.shuffled.cmp(&b.shuffled),
     };
     by_key.then_with(|| natural_cmp(&a.name, &b.name))
@@ -207,6 +230,11 @@ fn sorted_with(items: Vec<Source>, order: Order, seed: u64) -> Vec<Source> {
     rows.sort_by(|a, b| compare(a, b, order.key));
     if order.reverse {
         rows.reverse();
+    }
+    if order.key == SortKey::Taken {
+        // 没有拍摄日期的没有“早晚”可言：不论正序倒序都排在最后，倒序时也不该冲到最前面
+        // （稳定排序，两组各自的先后不变）
+        rows.sort_by_key(|row| row.taken.is_none());
     }
     rows.into_iter().map(|r| r.source).collect()
 }

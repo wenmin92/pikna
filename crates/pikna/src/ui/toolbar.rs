@@ -168,13 +168,15 @@ pub enum Action {
     /// 打印当前图像（含还没保存的修改）：Windows 打开系统的“打印图片”向导，
     /// 其他系统送到默认打印机。没有工具栏按钮，只出现在右键菜单与快捷键里。
     Print,
-    /// 翻页的顺序：按名称、修改时间、大小、扩展名、创建时间排，随机洗牌，以及倒序。没有工具栏按钮，
+    /// 翻页的顺序：按名称、修改时间、大小、扩展名、创建时间、拍摄日期排，随机洗牌，以及倒序。没有工具栏按钮，
     /// 只出现在右键菜单的“排序”子菜单里。
     SortName,
     SortDate,
     SortSize,
     SortExt,
     SortCreated,
+    /// 拍摄日期（EXIF 的拍摄时间）：日期要到后台去读，读好了才排得准；没有日期的排在最后。
+    SortTaken,
     /// 随机：每选一次重新洗牌。
     SortRandom,
     SortReverse,
@@ -316,6 +318,7 @@ impl Action {
             | Action::SortSize
             | Action::SortExt
             | Action::SortCreated
+            | Action::SortTaken
             | Action::SortRandom
             | Action::SortReverse
             | Action::Delete
@@ -705,6 +708,7 @@ impl Look {
             | Action::SortSize
             | Action::SortExt
             | Action::SortCreated
+            | Action::SortTaken
             | Action::SortRandom => self.loose_file && !self.tool_open,
             Action::Copy | Action::Wallpaper | Action::Print => self.has_picture,
             Action::CopyFile | Action::CutFile => self.loose_file,
@@ -762,6 +766,7 @@ impl Look {
             Action::SortSize => self.sort.key == SortKey::Size,
             Action::SortExt => self.sort.key == SortKey::Extension,
             Action::SortCreated => self.sort.key == SortKey::Created,
+            Action::SortTaken => self.sort.key == SortKey::Taken,
             Action::SortRandom => self.sort.key == SortKey::Random,
             Action::SortReverse => self.sort.reverse && self.sort.key != SortKey::Random,
             Action::OnTop => self.on_top_on,
@@ -1135,12 +1140,13 @@ mod tests {
 
     #[test]
     fn the_browsing_order_needs_a_list_and_archives_only_sort_by_name() {
-        const ALL: [Action; 7] = [
+        const ALL: [Action; 8] = [
             Action::SortName,
             Action::SortDate,
             Action::SortSize,
             Action::SortExt,
             Action::SortCreated,
+            Action::SortTaken,
             Action::SortRandom,
             Action::SortReverse,
         ];
@@ -1158,6 +1164,7 @@ mod tests {
             Action::SortSize,
             Action::SortExt,
             Action::SortCreated,
+            Action::SortTaken,
             Action::SortRandom,
         ] {
             assert!(!archive.enabled(a), "{a:?}");
@@ -1215,6 +1222,7 @@ mod tests {
         for (key, action) in [
             (SortKey::Extension, Action::SortExt),
             (SortKey::Created, Action::SortCreated),
+            (SortKey::Taken, Action::SortTaken),
             (SortKey::Random, Action::SortRandom),
         ] {
             let look = Look {
@@ -1230,6 +1238,7 @@ mod tests {
                 Action::SortSize,
                 Action::SortExt,
                 Action::SortCreated,
+                Action::SortTaken,
                 Action::SortRandom,
             ] {
                 assert_eq!(look.active(other), other == action, "{key:?} {other:?}");
