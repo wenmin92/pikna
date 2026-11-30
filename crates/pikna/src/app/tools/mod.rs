@@ -760,9 +760,10 @@ impl App {
                 files::open(names, self.list.position())
             }
         };
-        // 详细信息面板、操作一览让位：它们与工具面板抢同一片画面
+        // 详细信息面板、操作一览让位：它们与工具面板抢同一片画面；取色也退出（画面成了面板的预览）
         self.sheet = None;
         self.close_help();
+        self.pick_off();
         self.tool = Some(tool);
         // 动画停在当前这一帧：滤镜、裁剪与另存为都是对着一帧在调，关了面板再接着播
         // （转换、改名、设置与文件列表面板不管动画）

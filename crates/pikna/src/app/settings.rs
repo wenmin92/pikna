@@ -51,6 +51,7 @@ impl App {
             self.nav.cancel();
         }
         self.open_zoom = cfg.open_zoom.unwrap_or_default();
+        self.pick_format = cfg.pick_format.unwrap_or_default();
         let budget = (cfg.cache_mb.unwrap_or(DEFAULT_CACHE_MB) as usize) << 20;
         let on_top = cfg.on_top.unwrap_or(DEFAULT_ON_TOP);
         // 屏幕上的这张不能被淘汰

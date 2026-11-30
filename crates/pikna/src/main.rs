@@ -29,6 +29,7 @@ mod memory;
 mod meta;
 mod ocr;
 mod origin;
+mod pick;
 mod picture;
 mod pin;
 mod platform;

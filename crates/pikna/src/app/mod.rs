@@ -35,6 +35,7 @@ mod input;
 mod navigator;
 mod pages;
 mod paste;
+mod pick;
 mod picture_file;
 mod pin;
 mod popup;
@@ -83,6 +84,7 @@ use crate::folder::{kind_of, FileList, Kind};
 use crate::jobs::Jobs;
 use crate::keymap::{Button, Keymap};
 use crate::loader::Loader;
+use crate::pick::Format as PickFormat;
 use crate::picture::Picture;
 use crate::platform;
 use crate::source::{self, Source};
@@ -256,6 +258,10 @@ pub struct App {
     navigator_on: bool,
     /// 新打开一张图时怎么定缩放（`view.open_zoom`）。
     open_zoom: OpenZoom,
+    /// 取色开着（见 [`pick`]）：指针下那一点的颜色显示在信息条里，点一下复制。
+    picker: bool,
+    /// 取色点一下复制哪种写法（`view.pick_format`）。
+    pick_format: PickFormat,
     /// 正拖着窗口的角（见 [`resize`]）。
     resizing: Option<CornerResize>,
     /// 光标现在是角上的斜向箭头。
@@ -446,6 +452,8 @@ impl App {
             corner_zoom: DEFAULT_CORNER_ZOOM,
             navigator_on: DEFAULT_NAVIGATOR,
             open_zoom: OpenZoom::default(),
+            picker: false,
+            pick_format: PickFormat::default(),
             resizing: None,
             corner_cursor: false,
             sheet: None,

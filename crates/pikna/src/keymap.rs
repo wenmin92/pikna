@@ -119,6 +119,7 @@ action_names! {
     Redo => ("redo", "重做"),
     Info => ("info", "常驻信息条开关"),
     Exif => ("exif", "详细信息面板开关（EXIF、色彩配置、文件里夹带的文字）"),
+    PickColor => ("pick-color", "取色开关：指针下那一点的颜色显示在信息条里，点一下复制颜色值（写法见 view.pick_format）"),
     Fullscreen => ("fullscreen", "全屏开关"),
     Slideshow => ("slideshow", "幻灯片开关（自动翻页，会进入全屏）"),
     Pause => ("pause", "动画暂停 / 继续播放"),
@@ -206,6 +207,7 @@ pub const GROUPS: &[(&str, &[Action])] = &[
             Action::CenterWindow,
             Action::Info,
             Action::Exif,
+            Action::PickColor,
         ],
     ),
     (
@@ -824,6 +826,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("Mod+Shift+Z", "redo"),
     ("I", "info"),
     ("E", "exif"),
+    ("K", "pick-color"),
     ("F5", "slideshow"),
     ("P", "pause"),
     (",", "frame-prev"),
@@ -1043,6 +1046,7 @@ pub fn template() -> String {
 # zoom_step = 10           # 滚轮滚一格放大或缩小百分之几（2～50）
 # open_zoom = \"auto\"       # 打开图片时的缩放：auto 放得下 100%、放不下缩小；actual 总是 100%；fit 总是适应窗口；
 #                          # fit-width 宽占满（长图从上看起）；fit-height 高占满；fill 盖满窗口；keep 沿用上一张
+# pick_format = \"hex\"      # 取色点一下复制的写法：hex 如 #3a7bd5；rgb 如 rgb(58, 123, 213)；hsl 如 hsl(215, 65%, 53%)
 
 [browse]
 # wrap = true      # 翻到最后一张再往后翻，回到第一张；改成 false 就停在头尾

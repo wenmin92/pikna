@@ -123,6 +123,42 @@ pub fn chip(c: &mut Canvas, text: &mut Text, em: u32, x: i32, y: i32, s: &str) {
     );
 }
 
+/// 取色时跟在指针旁的色卡：`side` 见方，镶一圈白一圈黑的边（深浅的底上都看得清）。
+/// `color` 是（不带不透明度的 `0xFFRRGGBB`，不透明度）：半透明的颜色，左半边是颜色本身，
+/// 右半边是它盖在 `behind`（窗口底色）上的样子。
+pub fn swatch(c: &mut Canvas, at: (i32, i32), side: usize, color: (u32, u8), behind: u32) {
+    // 两圈边加上里面至少要剩一点颜色
+    if side < 6 {
+        return;
+    }
+    let (x, y) = at;
+    let (solid, alpha) = color;
+    c.fill_rect(x, y, side, side, 0xFFFF_FFFF);
+    c.fill_rect(x + 1, y + 1, side - 2, side - 2, 0xFF00_0000);
+    let (ix, iy, inner) = (x + 2, y + 2, side - 4);
+    if alpha == 255 {
+        c.fill_rect(ix, iy, inner, inner, solid);
+        return;
+    }
+    let left = inner / 2;
+    c.fill_rect(ix, iy, left, inner, solid);
+    let right = (ix + left as i32, inner - left);
+    c.fill_rect(
+        right.0,
+        iy,
+        right.1,
+        inner,
+        0xFF00_0000 | behind & 0x00FF_FFFF,
+    );
+    c.fill_rect(
+        right.0,
+        iy,
+        right.1,
+        inner,
+        u32::from(alpha) << 24 | solid & 0x00FF_FFFF,
+    );
+}
+
 /// 窗口正中的说明面板：一行标题（强调色）加折行的正文。
 pub fn notice(c: &mut Canvas, text: &mut Text, em: u32, title: &str, body: &str, accent: u32) {
     if !text.available() {
@@ -365,5 +401,99 @@ mod tests {
         );
         chip(&mut Canvas::new(&mut buf, w, h), &mut text, 14, 10, 10, "");
         assert_eq!(lit(&buf), 0);
+    }
+
+    const SWATCH_BG: u32 = 0xFF20_4060;
+
+    fn swatch_buf(w: usize, h: usize) -> Vec<u32> {
+        vec![0xFF00_0000; w * h]
+    }
+
+    #[test]
+    fn an_opaque_swatch_is_the_colour_in_a_white_and_black_frame() {
+        let (w, h) = (40usize, 40usize);
+        let mut buf = swatch_buf(w, h);
+        swatch(
+            &mut Canvas::new(&mut buf, w, h),
+            (10, 12),
+            20,
+            (0xFF3A_7BD5, 255),
+            SWATCH_BG,
+        );
+        let at = |x: usize, y: usize| buf[y * w + x];
+        // 最外一圈白、再一圈黑、里面整块是颜色
+        assert_eq!(at(10, 12), 0xFFFF_FFFF);
+        assert_eq!(at(29, 31), 0xFFFF_FFFF);
+        assert_eq!(at(11, 13), 0xFF00_0000);
+        assert_eq!(at(12, 14), 0xFF3A_7BD5);
+        assert_eq!(at(27, 29), 0xFF3A_7BD5);
+        assert_eq!(at(28, 30), 0xFF00_0000);
+        // 色卡之外一个像素也没动
+        for y in 0..h {
+            for x in 0..w {
+                if !((10..30).contains(&x) && (12..32).contains(&y)) {
+                    assert_eq!(at(x, y), 0xFF00_0000, "({x},{y})");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_translucent_swatch_shows_the_colour_and_what_it_looks_like_over_the_background() {
+        let (w, h) = (40usize, 40usize);
+        let mut buf = swatch_buf(w, h);
+        // 半透明的纯红盖在窗口底色上
+        swatch(
+            &mut Canvas::new(&mut buf, w, h),
+            (0, 0),
+            20,
+            (0xFFFF_0000, 128),
+            SWATCH_BG,
+        );
+        let at = |x: usize, y: usize| buf[y * w + x];
+        // 内部从 (2,2) 到 (17,17)，宽 16：左半（2..10）是颜色本身，右半（10..18）是盖在底色上的
+        assert_eq!(at(2, 2), 0xFFFF_0000);
+        assert_eq!(at(9, 17), 0xFFFF_0000);
+        let over = at(10, 2);
+        assert_eq!(over, at(17, 17), "右半边是同一种颜色");
+        assert_ne!(over, 0xFFFF_0000);
+        assert_ne!(over, SWATCH_BG);
+        // 红通道在底色（0x20）与纯红（0xFF）之间，绿蓝两个通道比底色（0x40、0x60）暗
+        let (r, g, b) = ((over >> 16) & 0xFF, (over >> 8) & 0xFF, over & 0xFF);
+        assert!(r > 0x20 && r < 0xFF, "{r:#x}");
+        assert!(g < 0x40 && b < 0x60, "{g:#x} {b:#x}");
+        assert_eq!(over >> 24, 0xFF, "画出来的永远不透明");
+    }
+
+    #[test]
+    fn a_swatch_too_small_for_its_frame_or_off_the_canvas_draws_nothing_wrong() {
+        let (w, h) = (40usize, 40usize);
+        let mut buf = swatch_buf(w, h);
+        // 连两圈边都放不下
+        swatch(
+            &mut Canvas::new(&mut buf, w, h),
+            (5, 5),
+            5,
+            (0xFFFF_FFFF, 255),
+            SWATCH_BG,
+        );
+        assert_eq!(lit(&buf), 0);
+        // 压着窗口边缘、整个在窗口外：不越界、不出错
+        for at in [(-10, -10), (35, 35), (-500, 20), (20, 5000)] {
+            swatch(
+                &mut Canvas::new(&mut buf, w, h),
+                at,
+                20,
+                (0xFF3A_7BD5, 255),
+                SWATCH_BG,
+            );
+            swatch(
+                &mut Canvas::new(&mut buf, w, h),
+                at,
+                20,
+                (0xFF3A_7BD5, 10),
+                SWATCH_BG,
+            );
+        }
     }
 }

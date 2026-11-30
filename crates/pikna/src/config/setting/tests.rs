@@ -34,6 +34,7 @@ fn another_text(setting: Setting) -> &'static str {
     match setting {
         Setting::DefaultFormats => "raw svg",
         Setting::OpenZoom => "keep",
+        Setting::PickFormat => "hsl",
         Setting::OcrEngine => "tesseract",
         Setting::OcrLanguages => "zh-Hans,en",
         Setting::OcrTesseract => "C:/Tools/tesseract.exe",
@@ -216,6 +217,46 @@ fn the_open_zoom_is_one_of_seven_words_stored_in_lowercase() {
     let back = one(&out, Op::unset("view.open_zoom"));
     assert_eq!(cfg(&back).open_zoom, None);
     assert_eq!(get(&cfg(&back), "view.open_zoom").unwrap(), "auto");
+}
+
+#[test]
+fn the_pick_format_is_one_of_three_words_stored_in_lowercase() {
+    let out = one("", set_op("view.pick_format", " HSL "));
+    assert!(out.contains("[view]"), "{out}");
+    assert!(out.contains("pick_format = \"hsl\""), "{out}");
+    assert!(cfg(&out).problems.is_empty(), "{out}");
+    assert_eq!(cfg(&out).pick_format, Some(PickFormat::Hsl));
+    assert_eq!(get(&cfg(&out), "view.pick_format").unwrap(), "hsl");
+    for format in PickFormat::ALL {
+        let out = one("", set_op("view.pick_format", format.key()));
+        assert_eq!(cfg(&out).pick_format, Some(format), "{format:?}");
+    }
+    // 没设过：hex
+    assert_eq!(get(&cfg(""), "view.pick_format").unwrap(), "hex");
+    // 写错了不收，并把可以写的都列出来
+    for bad in ["css", "", "#fff"] {
+        let why = failure("", set_op("view.pick_format", bad));
+        for format in PickFormat::ALL {
+            assert!(
+                why.contains(format.key()),
+                "{bad:?} 的提示里没有 {format:?}：{why}"
+            );
+        }
+    }
+    // 文件里写错了：说清是哪一行、哪个设置，别的设置照常
+    let broken = cfg("[view]\nzoom_step = 20\npick_format = \"css\"\n");
+    assert_eq!(broken.pick_format, None);
+    assert_eq!(broken.zoom_step, Some(20));
+    assert_eq!(broken.problems.len(), 1, "{:?}", broken.problems);
+    assert!(
+        broken.problems[0].contains("第 3 行"),
+        "{:?}",
+        broken.problems
+    );
+    // 取消之后回到默认
+    let back = one(&out, Op::unset("view.pick_format"));
+    assert_eq!(cfg(&back).pick_format, None);
+    assert_eq!(get(&cfg(&back), "view.pick_format").unwrap(), "hex");
 }
 
 #[test]

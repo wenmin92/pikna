@@ -24,6 +24,7 @@ pub use state::{ColorPrefs, ConvertPrefs, ExportPrefs, JpegPrefs, State};
 
 use self::toml::{Entry, Value};
 use crate::ocr::{self, langs, Engine};
+use crate::pick::Format as PickFormat;
 use crate::pin;
 use crate::platform::assoc::choice;
 use crate::view::OpenZoom;
@@ -67,6 +68,8 @@ pub struct Config {
     pub zoom_step: Option<u32>,
     /// 新打开一张图时怎么定缩放；没写就是 [`OpenZoom::Auto`]。
     pub open_zoom: Option<OpenZoom>,
+    /// 取色（`pick-color`）点一下复制哪种写法的颜色值；没写就是 [`PickFormat::Hex`]。
+    pub pick_format: Option<PickFormat>,
     /// `[slideshow]`：每张停留多久、播到最后一张之后要不要回到第一张；没写就用内置的。
     pub slideshow_interval: Option<Duration>,
     pub slideshow_loop: Option<bool>,
@@ -300,6 +303,21 @@ impl Config {
                                 format!(
                                     "[view] open_zoom：“{text}”不是打开时的缩放方式，\
                                      应写 auto、actual、fit、fit-width、fit-height、fill 或 keep"
+                                ),
+                            ),
+                        }
+                    }
+                    continue;
+                }
+                "pick_format" => {
+                    if let Some(text) = problems.want(e, "字符串", Value::as_str) {
+                        match PickFormat::from_key(text) {
+                            Some(format) => self.pick_format = Some(format),
+                            None => problems.add(
+                                e.line,
+                                format!(
+                                    "[view] pick_format：“{text}”不是颜色值的写法，\
+                                     应写 hex、rgb 或 hsl"
                                 ),
                             ),
                         }

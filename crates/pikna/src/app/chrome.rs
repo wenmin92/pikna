@@ -107,6 +107,11 @@ impl Chrome {
         }
     }
 
+    /// 指针在已经弹出的工具栏的条上（有按钮的地方与空白处都算：条盖住了下面的画面）。
+    pub fn covers(&self, pos: (i32, i32), lay: &Layout) -> bool {
+        self.visible && lay.contains(pos.1)
+    }
+
     pub fn press(&mut self, action: Action) {
         self.pressed = Some(action);
     }
@@ -307,5 +312,18 @@ mod tests {
         c.on_move((5, 1), &l, HOT, true, now);
         assert_eq!(c.hit((5, 5), &l), Some(Action::Prev));
         assert_eq!(c.hit((5, l.bar_h + 5), &l), None);
+    }
+
+    #[test]
+    fn a_visible_bar_covers_its_whole_strip_buttons_or_not() {
+        let (mut c, now) = (Chrome::default(), Instant::now());
+        let l = lay();
+        let empty = l.cells.last().map_or(0, |cell| cell.x + cell.w) + 20;
+        assert!(!c.covers((5, 5), &l), "没弹出来时它盖不住任何地方");
+        c.on_move((5, 1), &l, HOT, true, now);
+        assert!(c.covers((5, 5), &l));
+        assert_eq!(c.hit((empty, 5), &l), None, "测试点要落在没有按钮的空白处");
+        assert!(c.covers((empty, 5), &l), "空白处也盖着画面");
+        assert!(!c.covers((5, l.bar_h), &l), "条下沿以下是画面");
     }
 }

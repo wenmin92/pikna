@@ -53,6 +53,10 @@ impl App {
         if let (true, Some(w)) = (loading, &self.wanted) {
             return Some(format!("正在载入 {}…", w.label()));
         }
+        // 取色开着：指针下那一点的颜色顶替平时的文件信息
+        if let Some(text) = self.pick_bar() {
+            return Some(text);
+        }
         let info = self.show_info || self.toast.is_some_and(|t| t.kind == ToastKind::Info);
         if info {
             let src = self.shown.as_ref().or(self.list.current())?;
@@ -129,6 +133,7 @@ impl App {
         // 先备好要叠加的文字与小窗（只读 self），再去借画布
         let nav = self.nav_paint();
         let band = self.band_look();
+        let swatch = self.pick_swatch();
         let bar = self.bar();
         let notice = self.notice_content();
         let look = self.toolbar_look();
@@ -236,6 +241,11 @@ impl App {
         // 拖出来的框盖在图上
         if let Some(band) = &band {
             band.paint(&mut canvas);
+        }
+        // 取色：指针旁的色卡（半透明的颜色另一半是它盖在窗口底色上的样子）
+        if let Some(sw) = &swatch {
+            let (rgb, alpha) = (sw.pixel.solid(), sw.pixel.a);
+            overlay::swatch(&mut canvas, (sw.x, sw.y), sw.side, (rgb, alpha), self.bg);
         }
         if let Some((title, body, accent)) = notice {
             overlay::notice(&mut canvas, &mut self.text, em, &title, &body, accent);

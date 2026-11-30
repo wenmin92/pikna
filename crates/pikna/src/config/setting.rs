@@ -26,6 +26,7 @@ use super::{
 };
 use crate::keymap::{self, Keymap};
 use crate::ocr::{langs, Engine};
+use crate::pick::Format as PickFormat;
 use crate::platform::assoc::choice;
 use crate::view::OpenZoom;
 
@@ -56,6 +57,7 @@ pub enum Setting {
     BorderWidth,
     ZoomStep,
     OpenZoom,
+    PickFormat,
     Wrap,
     Preload,
     CacheSize,
@@ -71,7 +73,7 @@ pub enum Setting {
 }
 
 impl Setting {
-    pub const ALL: [Setting; 23] = [
+    pub const ALL: [Setting; 24] = [
         Setting::SingleInstance,
         Setting::OnTop,
         Setting::CornerZoom,
@@ -83,6 +85,7 @@ impl Setting {
         Setting::BorderWidth,
         Setting::ZoomStep,
         Setting::OpenZoom,
+        Setting::PickFormat,
         Setting::Wrap,
         Setting::Preload,
         Setting::CacheSize,
@@ -111,6 +114,7 @@ impl Setting {
             Setting::BorderWidth => "view.border_width",
             Setting::ZoomStep => "view.zoom_step",
             Setting::OpenZoom => "view.open_zoom",
+            Setting::PickFormat => "view.pick_format",
             Setting::Wrap => "browse.wrap",
             Setting::Preload => "browse.preload",
             Setting::CacheSize => "cache.size",
@@ -139,7 +143,8 @@ impl Setting {
             | Setting::Border
             | Setting::BorderWidth
             | Setting::ZoomStep
-            | Setting::OpenZoom => "查看",
+            | Setting::OpenZoom
+            | Setting::PickFormat => "查看",
             Setting::Wrap | Setting::Preload | Setting::CacheSize => "浏览与缓存",
             Setting::SlideshowInterval | Setting::SlideshowLoop => "幻灯片",
             Setting::OcrEngine | Setting::OcrLanguages | Setting::OcrTesseract => "文字识别",
@@ -162,6 +167,7 @@ impl Setting {
             Setting::BorderWidth => "边框宽度（像素）",
             Setting::ZoomStep => "滚轮每格缩放（%）",
             Setting::OpenZoom => "打开图片时的缩放",
+            Setting::PickFormat => "取色时复制的写法",
             Setting::Wrap => "翻到头后接着翻",
             Setting::Preload => "预读相邻的图",
             Setting::CacheSize => "解码缓存上限（MB）",
@@ -197,6 +203,9 @@ impl Setting {
             Setting::OpenZoom => {
                 "打开时的缩放：auto 小图原大、大图适应；actual 原大；fit 小图也放大\
                  （fit-width/fit-height 宽/高占满；fill 盖满窗口；keep 沿用上一张）"
+            }
+            Setting::PickFormat => {
+                "取色点一下复制的写法：hex #3a7bd5；rgb rgb(58, 123, 213)（hsl hsl(215, 65%, 53%)）"
             }
             Setting::Wrap => "翻到最后一张再往后翻，回到第一张（true 或 false）",
             Setting::Preload => "提前解码前后相邻的图，翻页更快、多占内存（true 或 false）",
@@ -238,6 +247,7 @@ impl Setting {
             Setting::Background | Setting::Border => Kind::Color,
             Setting::SlideshowInterval => Kind::Seconds,
             Setting::OpenZoom
+            | Setting::PickFormat
             | Setting::OcrEngine
             | Setting::OcrLanguages
             | Setting::OcrTesseract
@@ -268,6 +278,7 @@ impl Setting {
             | Setting::Wrap
             | Setting::Preload
             | Setting::OpenZoom
+            | Setting::PickFormat
             | Setting::SlideshowInterval
             | Setting::SlideshowLoop
             | Setting::OcrEngine
@@ -302,6 +313,9 @@ impl Setting {
             Setting::BorderWidth => whole(cfg.border_width, DEFAULT_BORDER_WIDTH),
             Setting::ZoomStep => whole(cfg.zoom_step, DEFAULT_ZOOM_STEP),
             Setting::OpenZoom => Value::Str(cfg.open_zoom.unwrap_or_default().key().to_string()),
+            Setting::PickFormat => {
+                Value::Str(cfg.pick_format.unwrap_or_default().key().to_string())
+            }
             Setting::Wrap => Value::Bool(cfg.wrap.unwrap_or(DEFAULT_WRAP)),
             Setting::Preload => Value::Bool(cfg.preload.unwrap_or(DEFAULT_PRELOAD)),
             Setting::CacheSize => whole(cfg.cache_mb, DEFAULT_CACHE_MB),
@@ -394,6 +408,9 @@ impl Setting {
                              应写 auto、actual、fit、fit-width、fit-height、fill 或 keep"
                         )
                     }),
+                Setting::PickFormat => PickFormat::from_key(raw)
+                    .map(|format| Value::Str(format.key().to_string()))
+                    .ok_or_else(|| format!("“{raw}”不是颜色值的写法，应写 hex、rgb 或 hsl")),
                 Setting::OcrEngine => Engine::from_key(raw)
                     .map(|engine| Value::Str(engine.key().to_string()))
                     .ok_or_else(|| format!("“{raw}”不是识别引擎，应写 auto、system 或 tesseract")),

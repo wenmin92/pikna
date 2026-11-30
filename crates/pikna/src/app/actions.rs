@@ -198,6 +198,7 @@ const MENU: &[Item] = &[
     Item::Act(Action::CenterWindow, "窗口居中"),
     Item::Act(Action::Info, "显示信息"),
     Item::Act(Action::Exif, "详细信息（EXIF）"),
+    Item::Act(Action::PickColor, "取色"),
     Item::Sep,
     Item::Act(Action::Copy, "复制图像"),
     Item::Act(Action::CopyFile, "复制文件"),
@@ -318,7 +319,7 @@ fn build_menu(items: &[Item], cx: &MenuCx, actions: &mut Vec<Action>) -> Vec<Men
 /// 动作灰着、又被点了（或按了快捷键）时该说的话。只有从界面上看不出原因的才说：
 /// “对比”要等图有了改动；路径、重新载入与覆盖保存只对磁盘上的文件有用，
 /// 压缩包里的图与粘贴来的图不行，覆盖保存还要有改动可存；
-/// 随机排序时倒序没有意义；只有一张图时没有别的可转到（文件列表）。
+/// 随机排序时倒序没有意义；只有一张图时没有别的可转到（文件列表）；对比原图时取不了色。
 /// 其余灰着的按钮（面板开着、没有图……），原因一眼就看得出，什么也不说（`None`）。
 fn disabled_reason(action: Action, look: &Look) -> Option<&'static str> {
     if !look.has_picture {
@@ -341,6 +342,10 @@ fn disabled_reason(action: Action, look: &Look) -> Option<&'static str> {
         }
         Action::FileList if !look.tool_open && !look.can_navigate => {
             Some("这里只有一张图，没有别的可转到")
+        }
+        // 对比时画面上的不是现在这张的像素；面板开着时原因看得见（先关面板）
+        Action::PickColor if !look.tool_open && look.compare_on => {
+            Some("对比原图时取不了色，先切回编辑后的画面")
         }
         _ => None,
     }
@@ -380,6 +385,7 @@ impl App {
             sort: self.list.order(),
             edit_view: self.edit_view,
             compare_on: self.compare_mode().is_comparing(),
+            pick_on: self.picker,
             has_original: self.has_original(),
             tool_switchable: self.edit_view && self.tool.as_ref().is_some_and(Tool::edits_picture),
             ..Look::default()
@@ -463,7 +469,11 @@ impl App {
             Action::Undo => self.undo(),
             Action::Redo => self.redo(),
             Action::EditView => self.toggle_edit_view(),
-            Action::Compare => self.cycle_compare(),
+            Action::Compare => {
+                // 对比时看的不是现在这张的像素，取色让位
+                self.pick_off();
+                self.cycle_compare();
+            }
             Action::EditMenu(n) => self.show_bar_menu(el, n),
             Action::Info => {
                 self.show_info = !self.show_info;
@@ -473,6 +483,7 @@ impl App {
                 self.request_redraw();
             }
             Action::Exif => self.toggle_sheet(),
+            Action::PickColor => self.toggle_pick(),
             Action::Help => self.toggle_help(),
             Action::Fullscreen => self.toggle_fullscreen(),
             Action::Slideshow => self.toggle_slideshow(),
@@ -506,10 +517,10 @@ impl App {
             Action::Last => self.attempt(el, Pending::Last),
             Action::FileList => self.open_tool(ToolKind::Files),
             Action::Escape => {
-                // 一层层退：先放下拖到一半的框，再停幻灯片，再收起面板（操作一览、详细信息），
+                // 一层层退：先放下拖到一半的框，再退出取色，再停幻灯片，再收起面板（操作一览、详细信息），
                 // 然后收起对比、退出编辑视图，再退出全屏，最后才退出程序
-                if self.cancel_band() {
-                    // 框收起来就是这一下 Esc 的全部
+                if self.cancel_band() || self.pick_off() {
+                    // 框、取色收起来就是这一下 Esc 的全部
                 } else if self.slideshow.is_some() {
                     self.stop_slideshow();
                 } else if self.close_help() || self.close_sheet() {
@@ -859,6 +870,70 @@ mod tests {
     }
 
     #[test]
+    fn the_colour_picker_needs_a_picture_and_an_open_one_can_always_be_closed() {
+        let picture = Look {
+            has_picture: true,
+            ..Look::default()
+        };
+        let usable = |look: Look| look.enabled(Action::PickColor);
+        assert!(!usable(Look::default()), "没有图没东西可取");
+        assert!(usable(picture));
+        // 面板开着（画面是它的预览）、对比原图时不能开
+        assert!(!usable(Look {
+            tool_open: true,
+            ..picture
+        }));
+        assert!(!usable(Look {
+            compare_on: true,
+            ..picture
+        }));
+        // 已经开着的，什么时候都关得掉
+        let opened = [
+            Look {
+                pick_on: true,
+                ..Look::default()
+            },
+            Look {
+                pick_on: true,
+                tool_open: true,
+                ..picture
+            },
+            Look {
+                pick_on: true,
+                compare_on: true,
+                ..picture
+            },
+        ];
+        for (n, look) in opened.into_iter().enumerate() {
+            assert!(usable(look), "第 {n} 种开着的状态关不掉");
+        }
+        // 菜单项上打勾，跟着开关走
+        assert!(!picture.active(Action::PickColor));
+        assert!(Look {
+            pick_on: true,
+            ..picture
+        }
+        .active(Action::PickColor));
+        // 右键菜单里有它：有图时能点，没有图时灰着；默认键是 K
+        let (entries, actions) = build(&picture, &Keymap::defaults(), &[]);
+        let id = actions
+            .iter()
+            .position(|a| *a == Action::PickColor)
+            .expect("右键菜单里要有“取色”") as u32
+            + 1;
+        assert_eq!(find(&entries, id).map(|(_, on)| on), Some(true));
+        let (entries, _) = build(&Look::default(), &Keymap::defaults(), &[]);
+        assert_eq!(find(&entries, id).map(|(_, on)| on), Some(false));
+        let (entries, _) = build(&picture, &Keymap::defaults(), &[]);
+        let (label, _) = find(&entries, id).unwrap();
+        assert!(
+            label.starts_with("取色\t"),
+            "标签后面该接着快捷键提示：{label:?}"
+        );
+        assert!(label.ends_with('K'), "{label:?}");
+    }
+
+    #[test]
     fn every_toolbar_button_has_a_menu_entry() {
         let actions = menu_actions();
         for cell in toolbar::layout(4000, 14).cells {
@@ -1182,6 +1257,16 @@ mod tests {
         };
         assert_eq!(disabled_reason(Action::FileList, &several), None);
         assert_eq!(disabled_reason(Action::FileList, &panel), None);
+        // 取色：对比原图时说一声；平时能开、面板开着时原因看得见，不说
+        let comparing = Look {
+            compare_on: true,
+            has_original: true,
+            ..picture
+        };
+        let why = disabled_reason(Action::PickColor, &comparing).unwrap();
+        assert!(why.contains("对比") && why.contains("编辑后"), "{why}");
+        assert_eq!(disabled_reason(Action::PickColor, &picture), None);
+        assert_eq!(disabled_reason(Action::PickColor, &panel), None);
         // 没有图：什么都不说
         for action in [
             Action::Compare,
@@ -1189,6 +1274,7 @@ mod tests {
             Action::Reload,
             Action::SaveOver,
             Action::FileList,
+            Action::PickColor,
         ] {
             assert_eq!(
                 disabled_reason(action, &Look::default()),

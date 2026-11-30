@@ -189,6 +189,12 @@ impl App {
         )
     }
 
+    /// 指针在已经弹出的小窗上（小窗没弹出时，那块地方还是画面）。
+    pub(super) fn pointer_on_nav(&self) -> bool {
+        let pos = (self.cursor.0 as i32, self.cursor.1 as i32);
+        self.nav.shown() && self.nav_layout().is_some_and(|lay| lay.contains(pos))
+    }
+
     /// 缩放、换图、改窗口大小之后，图可能不再需要导航：别让过时的小窗留在那里。
     pub(super) fn nav_validate(&mut self) {
         if self.nav.shown() && self.nav_layout().is_none() {

@@ -36,6 +36,9 @@ pub enum Action {
     /// 缩放到固定的一档（25%、50%、100%、200%、400%、800%，[`crate::view::ZOOM_PRESETS`]
     /// 里的第几档）。只出现在右键菜单的“缩放到”里，没有配置里的名字。
     ZoomTo(u8),
+    /// 取色：开着时指针下那一点的颜色显示在信息条里，点一下复制它的颜色值；再按一次或按 Esc 退出。
+    /// 没有工具栏按钮，只出现在右键菜单与快捷键里。
+    PickColor,
     Open,
     /// 从剪贴板打开：里面是文件（文件管理器里复制的）就打开它，是图像（截图、网页上“复制图片”）
     /// 就当作一张没有文件的图来看。没有工具栏按钮，只出现在右键菜单与快捷键里。
@@ -221,6 +224,7 @@ impl Action {
             | Action::FitHeight
             | Action::Fill
             | Action::ZoomTo(_)
+            | Action::PickColor
             | Action::Open
             | Action::Paste
             | Action::Save
@@ -488,6 +492,8 @@ pub struct Look {
     pub edit_view: bool,
     /// 眼前看的不是“编辑后”：正在对比（看原图，或左右分屏）。
     pub compare_on: bool,
+    /// 取色开着（菜单上打勾；开着的永远能关掉）。
+    pub pick_on: bool,
     /// 有原图可对比：这张图改过，撤销历史里留着改之前的样子。
     pub has_original: bool,
     /// 编辑视图里开着一块对着这张图改的面板（缩放、裁剪、滤镜……）：
@@ -524,6 +530,11 @@ impl Look {
             | Action::Fill
             | Action::ZoomTo(_)
             | Action::Save => self.has_picture,
+            // 对着画面上的像素取色：面板开着（画面是它的预览）与对比（看的未必是现在这张）时让位；
+            // 开着的永远能关掉
+            Action::PickColor => {
+                self.pick_on || (self.has_picture && !self.tool_open && !self.compare_on)
+            }
             Action::RotateLeft
             | Action::RotateRight
             | Action::FlipH
@@ -627,6 +638,7 @@ impl Look {
             Action::Compare => self.compare_on,
             Action::Exif => self.exif_on,
             Action::Help => self.help_on,
+            Action::PickColor => self.pick_on,
             Action::Fullscreen => self.fullscreen_on,
             Action::Slideshow => self.slideshow_on,
             Action::Pause => self.paused,

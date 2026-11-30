@@ -156,6 +156,7 @@ impl App {
             self.request_redraw();
         }
         self.corner_hover();
+        self.pick_hover();
         match self.drag {
             Drag::Idle => {}
             Drag::Pending { button, start } => {
@@ -313,7 +314,8 @@ impl App {
             .take()
             .is_some_and(|(t, p)| now.duration_since(t) <= interval && dist(p, self.cursor) <= 4.0);
         // 双击没绑命令就当作又一次普通的按下
-        if is_double && self.fire(el, Trigger::DoubleClick(self.held())) {
+        // 取色开着：双击也只是取色（两下各取一次），不触发双击绑的命令
+        if is_double && !self.picker && self.fire(el, Trigger::DoubleClick(self.held())) {
             return;
         }
         self.last_click = Some((now, self.cursor));
@@ -349,6 +351,10 @@ impl App {
         match self.drag {
             Drag::Pending { button: b, .. } if b == button => {
                 self.drag = Drag::Idle;
+                // 取色开着：左键点一下就是取色，不再触发绑定的点击命令
+                if button == Button::Left && self.pick_click() {
+                    return;
+                }
                 self.fire(el, Trigger::Click(button, self.held()));
             }
             Drag::Panning { button: b, .. } | Drag::Moving { button: b, .. } if b == button => {
