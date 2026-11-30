@@ -20,8 +20,9 @@ use super::toml::Value;
 use super::{
     parse_color, write_atomically, Config, ToolSpec, BORDER_WIDTH, CACHE_MB, DEFAULT_BACKGROUND,
     DEFAULT_BORDER, DEFAULT_BORDER_WIDTH, DEFAULT_CACHE_MB, DEFAULT_CORNER_ZOOM, DEFAULT_FONT_SIZE,
-    DEFAULT_ON_TOP, DEFAULT_PRELOAD, DEFAULT_SLIDESHOW_INTERVAL, DEFAULT_SLIDESHOW_LOOP,
-    DEFAULT_WRAP, DEFAULT_ZOOM_STEP, FONT_SIZE, MAX_TOOLS, PIN_OPACITY, SLIDESHOW_SECS, ZOOM_STEP,
+    DEFAULT_NAVIGATOR, DEFAULT_ON_TOP, DEFAULT_PRELOAD, DEFAULT_SLIDESHOW_INTERVAL,
+    DEFAULT_SLIDESHOW_LOOP, DEFAULT_TOOLBAR, DEFAULT_WRAP, DEFAULT_ZOOM_STEP, FONT_SIZE, MAX_TOOLS,
+    PIN_OPACITY, SLIDESHOW_SECS, ZOOM_STEP,
 };
 use crate::keymap::{self, Keymap};
 use crate::ocr::{langs, Engine};
@@ -47,6 +48,8 @@ pub enum Setting {
     SingleInstance,
     OnTop,
     CornerZoom,
+    Toolbar,
+    Navigator,
     FontSize,
     Background,
     Border,
@@ -68,10 +71,12 @@ pub enum Setting {
 }
 
 impl Setting {
-    pub const ALL: [Setting; 21] = [
+    pub const ALL: [Setting; 23] = [
         Setting::SingleInstance,
         Setting::OnTop,
         Setting::CornerZoom,
+        Setting::Toolbar,
+        Setting::Navigator,
         Setting::FontSize,
         Setting::Background,
         Setting::Border,
@@ -98,6 +103,8 @@ impl Setting {
             Setting::SingleInstance => "single_instance",
             Setting::OnTop => "window.on_top",
             Setting::CornerZoom => "window.corner_zoom",
+            Setting::Toolbar => "ui.toolbar",
+            Setting::Navigator => "ui.navigator",
             Setting::FontSize => "ui.font_size",
             Setting::Background => "view.background",
             Setting::Border => "view.border",
@@ -122,9 +129,12 @@ impl Setting {
     /// 设置面板上给设置分的组：同一组的挨着排。
     pub fn group(self) -> &'static str {
         match self {
-            Setting::SingleInstance | Setting::OnTop | Setting::CornerZoom | Setting::FontSize => {
-                "窗口与界面"
-            }
+            Setting::SingleInstance
+            | Setting::OnTop
+            | Setting::CornerZoom
+            | Setting::Toolbar
+            | Setting::Navigator
+            | Setting::FontSize => "窗口与界面",
             Setting::Background
             | Setting::Border
             | Setting::BorderWidth
@@ -144,6 +154,8 @@ impl Setting {
             Setting::SingleInstance => "只开一个窗口",
             Setting::OnTop => "窗口总在最前",
             Setting::CornerZoom => "拖窗口的角来缩放",
+            Setting::Toolbar => "碰到顶边弹出工具栏",
+            Setting::Navigator => "碰到右上角弹出导航小窗",
             Setting::FontSize => "界面字号（像素）",
             Setting::Background => "画布底色",
             Setting::Border => "边框颜色",
@@ -173,6 +185,10 @@ impl Setting {
             Setting::CornerZoom => {
                 "拖窗口的四个角，图跟着缩放，松手后窗口收成图的形状（macOS 上没有；true 或 false）"
             }
+            Setting::Toolbar => {
+                "指针碰到窗口顶边时弹出工具栏；关掉就不弹，改用快捷键与右键菜单（true 或 false）"
+            }
+            Setting::Navigator => "图比窗口大时，指针移到右上角弹出导航小窗（true 或 false）",
             Setting::FontSize => "界面正文的字号，100% 缩放下的像素数（10～24）",
             Setting::Background => "画布底色（#rrggbb）",
             Setting::Border => "鼠标进入窗口时的边框色（#rrggbb）",
@@ -212,6 +228,8 @@ impl Setting {
             Setting::SingleInstance
             | Setting::OnTop
             | Setting::CornerZoom
+            | Setting::Toolbar
+            | Setting::Navigator
             | Setting::Wrap
             | Setting::Preload
             | Setting::SlideshowLoop
@@ -243,6 +261,8 @@ impl Setting {
             Setting::SingleInstance
             | Setting::OnTop
             | Setting::CornerZoom
+            | Setting::Toolbar
+            | Setting::Navigator
             | Setting::Background
             | Setting::Border
             | Setting::Wrap
@@ -274,6 +294,8 @@ impl Setting {
             Setting::SingleInstance => Value::Bool(cfg.single_instance),
             Setting::OnTop => Value::Bool(cfg.on_top.unwrap_or(DEFAULT_ON_TOP)),
             Setting::CornerZoom => Value::Bool(cfg.corner_zoom.unwrap_or(DEFAULT_CORNER_ZOOM)),
+            Setting::Toolbar => Value::Bool(cfg.toolbar.unwrap_or(DEFAULT_TOOLBAR)),
+            Setting::Navigator => Value::Bool(cfg.navigator.unwrap_or(DEFAULT_NAVIGATOR)),
             Setting::FontSize => whole(cfg.font_size, DEFAULT_FONT_SIZE),
             Setting::Background => color_value(cfg.background.unwrap_or(DEFAULT_BACKGROUND)),
             Setting::Border => color_value(cfg.border.unwrap_or(DEFAULT_BORDER)),
@@ -385,6 +407,8 @@ impl Setting {
                 Setting::SingleInstance
                 | Setting::OnTop
                 | Setting::CornerZoom
+                | Setting::Toolbar
+                | Setting::Navigator
                 | Setting::FontSize
                 | Setting::Background
                 | Setting::Border

@@ -88,8 +88,13 @@ impl App {
             Some(key) => format!("{key} 或 Esc 退出"),
             None => "Esc 退出".to_string(),
         };
+        let how = if self.chrome.enabled() {
+            "指针移到窗口顶边呼出编辑工具栏"
+        } else {
+            "工具栏在设置里关着，编辑请用右键菜单"
+        };
         self.flash(
-            format!("编辑视图：指针移到窗口顶边呼出编辑工具栏，{leave}"),
+            format!("编辑视图：{how}，{leave}"),
             Tone::Normal,
             Some(ENTER_FLASH),
         );

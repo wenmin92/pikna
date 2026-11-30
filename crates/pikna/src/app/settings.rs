@@ -7,8 +7,8 @@ use super::{App, DONE_FLASH, FAILED_FLASH, LAST_STEP_FLASH, PROBLEM_FLASH};
 use crate::config::setting::{Op, Setting};
 use crate::config::{
     self, DEFAULT_BACKGROUND, DEFAULT_BORDER, DEFAULT_BORDER_WIDTH, DEFAULT_CACHE_MB,
-    DEFAULT_CORNER_ZOOM, DEFAULT_FONT_SIZE, DEFAULT_ON_TOP, DEFAULT_PRELOAD, DEFAULT_WRAP,
-    DEFAULT_ZOOM_STEP,
+    DEFAULT_CORNER_ZOOM, DEFAULT_FONT_SIZE, DEFAULT_NAVIGATOR, DEFAULT_ON_TOP, DEFAULT_PRELOAD,
+    DEFAULT_TOOLBAR, DEFAULT_WRAP, DEFAULT_ZOOM_STEP,
 };
 use crate::external;
 use crate::keymap::{self, Keymap};
@@ -44,6 +44,12 @@ impl App {
         self.wrap = cfg.wrap.unwrap_or(DEFAULT_WRAP);
         self.preload = cfg.preload.unwrap_or(DEFAULT_PRELOAD);
         self.corner_zoom = cfg.corner_zoom.unwrap_or(DEFAULT_CORNER_ZOOM);
+        self.navigator_on = cfg.navigator.unwrap_or(DEFAULT_NAVIGATOR);
+        self.chrome
+            .set_enabled(cfg.toolbar.unwrap_or(DEFAULT_TOOLBAR));
+        if !self.navigator_on {
+            self.nav.cancel();
+        }
         self.open_zoom = cfg.open_zoom.unwrap_or_default();
         let budget = (cfg.cache_mb.unwrap_or(DEFAULT_CACHE_MB) as usize) << 20;
         let on_top = cfg.on_top.unwrap_or(DEFAULT_ON_TOP);

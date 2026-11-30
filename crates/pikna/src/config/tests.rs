@@ -112,7 +112,7 @@ fn bad_slideshow_settings_are_reported_and_ignored() {
 fn the_window_ui_browse_and_cache_settings_are_read() {
     let cfg = Config::parse(
         "[window]\non_top = true\ncorner_zoom = false\n\
-         [ui]\nfont_size = 18\n\
+         [ui]\nfont_size = 18\ntoolbar = false\nnavigator = false\n\
          [view]\nborder_width = 0\nzoom_step = 25\nopen_zoom = \"fit\"\n\
          [browse]\nwrap = false\npreload = false\n\
          [cache]\nsize = 2048\n",
@@ -121,6 +121,7 @@ fn the_window_ui_browse_and_cache_settings_are_read() {
     assert_eq!(cfg.on_top, Some(true));
     assert_eq!(cfg.corner_zoom, Some(false));
     assert_eq!(cfg.font_size, Some(18));
+    assert_eq!((cfg.toolbar, cfg.navigator), (Some(false), Some(false)));
     assert_eq!(cfg.border_width, Some(0));
     assert_eq!(cfg.zoom_step, Some(25));
     assert_eq!(cfg.open_zoom, Some(OpenZoom::Fit));
@@ -248,6 +249,8 @@ fn bad_whole_number_settings_are_reported_and_ignored() {
         ("ui", "font_size = 25", "24"),
         ("ui", "font_size = 12.5", "整数"),
         ("ui", "font_size = \"14\"", "整数"),
+        ("ui", "toolbar = 0", "true 或 false"),
+        ("ui", "navigator = \"off\"", "true 或 false"),
         ("view", "border_width = 9", "8"),
         ("view", "zoom_step = 1", "50"),
         ("cache", "size = 63", "16384"),

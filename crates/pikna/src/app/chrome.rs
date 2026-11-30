@@ -16,6 +16,8 @@ const LEAVE_DELAY: Duration = Duration::from_millis(150);
 #[derive(Default)]
 pub(super) struct Chrome {
     toolbar: Toolbar,
+    /// 设置里关了工具栏（`ui.toolbar`）：碰顶边不弹，进出编辑视图也不亮。
+    off: bool,
     visible: bool,
     hide_at: Option<Instant>,
     hover: Option<Action>,
@@ -23,6 +25,22 @@ pub(super) struct Chrome {
 }
 
 impl Chrome {
+    /// 设置里有没有关掉工具栏（`ui.toolbar`）。
+    pub fn enabled(&self) -> bool {
+        !self.off
+    }
+
+    /// 设置里开关工具栏：关了就马上收起来，也不会再弹。
+    pub fn set_enabled(&mut self, on: bool) {
+        self.off = !on;
+        if self.off {
+            self.visible = false;
+            self.hide_at = None;
+            self.hover = None;
+            self.pressed = None;
+        }
+    }
+
     /// 指针移到 `pos`（窗口坐标）。`reveal` 为假时（例如正在拖动）不会因为碰到顶边而弹出。
     /// 返回外观是否变了（需要重绘）。
     pub fn on_move(
@@ -41,7 +59,7 @@ impl Chrome {
             } else if self.hide_at.is_none() {
                 self.hide_at = Some(now + HIDE_DELAY);
             }
-        } else if reveal && (0..hot).contains(&pos.1) {
+        } else if reveal && !self.off && (0..hot).contains(&pos.1) {
             self.visible = true;
             self.hide_at = None;
         }
@@ -101,6 +119,9 @@ impl Chrome {
     /// 不等指针碰顶边，先把工具栏亮出来，`stay` 之后收起（指针移到条上就一直留着）。
     /// 换了一套按钮（进出编辑视图）时用：让人看见它变成了什么。
     pub fn reveal_for(&mut self, now: Instant, stay: Duration) {
+        if self.off {
+            return;
+        }
         self.visible = true;
         self.hide_at = Some(now + stay);
         // 按钮换了一套，原来悬停与按下的那个按钮已经不在了
@@ -142,6 +163,28 @@ mod tests {
         );
         assert!(!c.visible);
         assert!(c.on_move((300, 3), &lay(), HOT, true, now));
+        assert!(c.visible);
+    }
+
+    #[test]
+    fn a_bar_turned_off_in_settings_never_comes_up_and_goes_away_at_once() {
+        let (mut c, now) = (Chrome::default(), Instant::now());
+        // 碰顶边弹出来，按着一个按钮
+        c.on_move((5, 1), &lay(), HOT, true, now);
+        c.press(Action::Prev);
+        assert!(c.visible);
+        c.set_enabled(false);
+        assert!(!c.enabled());
+        assert!(!c.visible && c.hover.is_none() && c.release().is_none());
+        assert_eq!(c.wake_at(), None);
+        // 关着：碰顶边、进出编辑视图都不亮
+        assert!(!c.on_move((300, 0), &lay(), HOT, true, now));
+        c.reveal_for(now, Duration::from_secs(1));
+        assert!(!c.visible && c.hit((5, 1), &lay()).is_none());
+        // 再开回来：照旧
+        c.set_enabled(true);
+        assert!(c.enabled());
+        assert!(c.on_move((300, 0), &lay(), HOT, true, now));
         assert!(c.visible);
     }
 

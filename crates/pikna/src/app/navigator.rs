@@ -165,9 +165,11 @@ fn thumbnail(pyr: &Pyramid, lay: &Layout) -> Vec<u32> {
 }
 
 impl App {
-    /// 小窗此刻该在的位置。对话框、菜单、提问、编辑面板开着，或没有图像时都不弹。
+    /// 小窗此刻该在的位置。设置里关了（`ui.navigator`）、对话框、菜单、提问、编辑面板开着，
+    /// 或没有图像时都不弹。
     fn nav_layout(&self) -> Option<Layout> {
-        if self.tool.is_some()
+        if !self.navigator_on
+            || self.tool.is_some()
             || self.modal.is_some()
             || self.popup.is_some()
             || self.dialog_open()

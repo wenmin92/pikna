@@ -75,7 +75,8 @@ use crate::cache::Cache;
 use crate::compare::{self, Compare};
 use crate::config::{
     Settings, DEFAULT_BACKGROUND, DEFAULT_BORDER, DEFAULT_BORDER_WIDTH, DEFAULT_CACHE_MB,
-    DEFAULT_CORNER_ZOOM, DEFAULT_FONT_SIZE, DEFAULT_ON_TOP, DEFAULT_PRELOAD, DEFAULT_WRAP,
+    DEFAULT_CORNER_ZOOM, DEFAULT_FONT_SIZE, DEFAULT_NAVIGATOR, DEFAULT_ON_TOP, DEFAULT_PRELOAD,
+    DEFAULT_WRAP,
 };
 use crate::edit::{EditOp, History};
 use crate::folder::{kind_of, FileList, Kind};
@@ -85,8 +86,8 @@ use crate::loader::Loader;
 use crate::picture::Picture;
 use crate::platform;
 use crate::source::{self, Source};
-use crate::ui::overlay::Tone;
 use crate::startup::Start;
+use crate::ui::overlay::Tone;
 use crate::ui::text::Text;
 use crate::view::{self, OpenZoom, View};
 
@@ -250,6 +251,9 @@ pub struct App {
     on_top_config: bool,
     /// 拖窗口的四个角能不能改缩放（`window.corner_zoom`）。
     corner_zoom: bool,
+    /// 图比窗口大时指针移到右上角弹不弹导航小窗（`ui.navigator`）；
+    /// 工具栏的开关在 [`Chrome`] 里（`ui.toolbar`）。
+    navigator_on: bool,
     /// 新打开一张图时怎么定缩放（`view.open_zoom`）。
     open_zoom: OpenZoom,
     /// 正拖着窗口的角（见 [`resize`]）。
@@ -343,14 +347,14 @@ pub struct App {
     keys_down: KeysDown,
     /// 别的进程交来的文件，等对话框关掉再打开（见 [`App::run_queued_open`]）。
     queued_open: Option<PathBuf>,
-    /// 窗口的输入法现在开着没有、候选框放在哪（见 [`ime::Plan`]）。
-    ime: ime::Plan,
-}
-
     /// 随 `queued_open` 一起交来的起始参数，文件打开时照办。
     queued_start: Start,
     /// 命令行上的起始参数，窗口一建好就照办（见 [`App::apply_start`]）。
     start: Start,
+    /// 窗口的输入法现在开着没有、候选框放在哪（见 [`ime::Plan`]）。
+    ime: ime::Plan,
+}
+
 fn dist(a: (f64, f64), b: (f64, f64)) -> f64 {
     ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
 }
@@ -363,11 +367,11 @@ fn open_failed_title(path: &Path) -> String {
 impl App {
     pub fn new(
         path: Option<PathBuf>,
+        start: Start,
         proxy: EventLoopProxy<UserEvent>,
         settings: Settings,
     ) -> Self {
         let jobs_proxy = proxy.clone();
-        start: Start,
         let loader = Loader::new(move || {
             let _ = proxy.send_event(UserEvent::Decoded);
         });
@@ -438,6 +442,7 @@ impl App {
             on_top: DEFAULT_ON_TOP,
             on_top_config: DEFAULT_ON_TOP,
             corner_zoom: DEFAULT_CORNER_ZOOM,
+            navigator_on: DEFAULT_NAVIGATOR,
             open_zoom: OpenZoom::default(),
             resizing: None,
             corner_cursor: false,
@@ -490,13 +495,13 @@ impl App {
             alt_tap: AltTap::default(),
             keys_down: KeysDown::default(),
             queued_open: None,
+            queued_start: Start::default(),
+            start,
             ime: ime::Plan::default(),
         };
         app.apply_config(false);
         app.welcome();
         app
-            queued_start: Start::default(),
-            start,
     }
 
     fn em(&self) -> u32 {
@@ -565,14 +570,14 @@ impl ApplicationHandler<UserEvent> for App {
         self.quality = Quality::Good;
         // 窗口建好之前后台可能已经解完了
         self.drain_loader();
+        // 命令行上要求一开始就全屏、放幻灯片或进编辑视图
+        let start = std::mem::take(&mut self.start);
+        self.apply_start(start);
         if self.wanted.is_none() && self.pic.is_none() {
             if self.error.is_some() {
                 // 命令行给的文件夹或压缩包打不开：直接把原因亮出来
                 self.relayout();
                 self.finish_present();
-        // 命令行上要求一开始就全屏、放幻灯片或进编辑视图
-        let start = std::mem::take(&mut self.start);
-        self.apply_start(start);
             } else {
                 self.show_empty();
             }

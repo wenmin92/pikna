@@ -73,7 +73,10 @@ pub struct Config {
     /// `[window]`：窗口是不是总在别的窗口前面；拖窗口的四个角能不能改缩放。
     pub on_top: Option<bool>,
     pub corner_zoom: Option<bool>,
-    /// `[ui]`：界面正文字号（100% 缩放下的像素数）。
+    /// `[ui]`：指针碰到窗口顶边时弹不弹工具栏；图比窗口大时指针移到右上角弹不弹导航小窗；
+    /// 界面正文字号（100% 缩放下的像素数）。
+    pub toolbar: Option<bool>,
+    pub navigator: Option<bool>,
     pub font_size: Option<u32>,
     /// `[browse]`：翻到头之后接着从另一头翻；提前解码相邻的图。
     pub wrap: Option<bool>,
@@ -121,6 +124,8 @@ pub const DEFAULT_SLIDESHOW_INTERVAL: Duration = Duration::from_secs(3);
 pub const DEFAULT_SLIDESHOW_LOOP: bool = true;
 pub const DEFAULT_ON_TOP: bool = false;
 pub const DEFAULT_CORNER_ZOOM: bool = true;
+pub const DEFAULT_TOOLBAR: bool = true;
+pub const DEFAULT_NAVIGATOR: bool = true;
 pub const DEFAULT_FONT_SIZE: u32 = 14;
 pub const DEFAULT_WRAP: bool = true;
 pub const DEFAULT_PRELOAD: bool = true;
@@ -337,9 +342,20 @@ impl Config {
 
     fn read_ui(&mut self, table: &toml::Table, problems: &mut Problems) {
         for e in &table.entries {
-            match e.key.as_str() {
-                "font_size" => self.font_size = problems.whole(e, "字号", &FONT_SIZE),
-                other => problems.add(e.line, format!("[ui] 里不认识的设置“{other}”")),
+            let slot = match e.key.as_str() {
+                "font_size" => {
+                    self.font_size = problems.whole(e, "字号", &FONT_SIZE);
+                    continue;
+                }
+                "toolbar" => &mut self.toolbar,
+                "navigator" => &mut self.navigator,
+                other => {
+                    problems.add(e.line, format!("[ui] 里不认识的设置“{other}”"));
+                    continue;
+                }
+            };
+            if let Some(v) = problems.want(e, "true 或 false", Value::as_bool) {
+                *slot = Some(v);
             }
         }
     }

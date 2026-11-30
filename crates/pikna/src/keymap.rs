@@ -1004,6 +1004,8 @@ pub fn template() -> String {
 # corner_zoom = true   # 拖窗口的四个角，图跟着缩放，松手后窗口收成图的形状（macOS 上没有）
 
 [ui]
+# toolbar = true   # 指针碰到窗口顶边时弹出工具栏；关掉就不弹，改用快捷键与右键菜单
+# navigator = true   # 图比窗口大时，指针移到右上角弹出导航小窗
 # font_size = 14   # 界面正文的字号，100% 缩放下的像素数（10～24）
 
 [view]
