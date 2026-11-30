@@ -1095,7 +1095,8 @@ pub fn template() -> String {
 # pan_step = 10            # 键盘平移（Alt+方向键）一下看窗口宽（上下是高）的百分之几（1～100）
 # open_zoom = \"auto\"       # 打开图片时的缩放：auto 放得下 100%、放不下缩小；actual 总是 100%；fit 总是适应窗口；
 #                          # fit-width 宽占满（长图从上看起）；fit-height 高占满；fill 盖满窗口；keep 沿用上一张
-# pick_format = \"hex\"      # 取色点一下复制的写法：hex 如 #3a7bd5；rgb 如 rgb(58, 123, 213)；hsl 如 hsl(215, 65%, 53%)
+# pick_format = \"hex\"      # 取色点一下复制的写法：hex 如 #3a7bd5；rgb 如 rgb(58, 123, 213)；hsl 如 hsl(215, 65%, 53%)；
+#                          # hsv 如 hsv(215, 73%, 84%)；cmyk 如 cmyk(73%, 42%, 0%, 16%)
 
 [browse]
 # wrap = true      # 翻到最后一张再往后翻，回到第一张；改成 false 就停在头尾

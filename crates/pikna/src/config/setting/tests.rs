@@ -264,7 +264,7 @@ fn the_open_zoom_is_one_of_seven_words_stored_in_lowercase() {
 }
 
 #[test]
-fn the_pick_format_is_one_of_three_words_stored_in_lowercase() {
+fn the_pick_format_is_one_of_five_words_stored_in_lowercase() {
     let out = one("", set_op("view.pick_format", " HSL "));
     assert!(out.contains("[view]"), "{out}");
     assert!(out.contains("pick_format = \"hsl\""), "{out}");

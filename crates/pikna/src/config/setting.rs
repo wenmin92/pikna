@@ -301,7 +301,8 @@ impl Setting {
                  （fit-width/fit-height 宽/高占满；fill 盖满窗口；keep 沿用上一张）"
             }
             Setting::PickFormat => {
-                "取色点一下复制的写法：hex #3a7bd5；rgb rgb(58, 123, 213)（hsl hsl(215, 65%, 53%)）"
+                "取色点一下复制的写法：hex #3a7bd5；rgb rgb(58, 123, 213)\
+                 （还有 hsl、hsv、cmyk，如 cmyk(73%, 42%, 0%, 16%)）"
             }
             Setting::Wrap => "翻到最后一张再往后翻，回到第一张（true 或 false）",
             Setting::Preload => "提前解码前后相邻的图，翻页更快、多占内存（true 或 false）",
@@ -585,7 +586,9 @@ impl Setting {
                     }),
                 Setting::PickFormat => PickFormat::from_key(raw)
                     .map(|format| Value::Str(format.key().to_string()))
-                    .ok_or_else(|| format!("“{raw}”不是颜色值的写法，应写 hex、rgb 或 hsl")),
+                    .ok_or_else(|| {
+                        format!("“{raw}”不是颜色值的写法，应写 hex、rgb、hsl、hsv 或 cmyk")
+                    }),
                 // 空的当作 {name}（名字原样不动，只靠查找替换或扩展名大小写来改）
                 Setting::RenamePattern => {
                     batch::check_pattern(raw)?;

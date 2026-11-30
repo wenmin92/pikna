@@ -1,5 +1,5 @@
 //! 取色（`pick-color`，默认键 `K`，也在右键菜单里）：开着时，指针下那一点的颜色显示在信息条里
-//! （位置、十六进制、RGB、HSL），指针旁跟着一块色卡，光标换成十字；点一下把颜色值按
+//! （位置、十六进制、RGB、HSL、HSV、CMYK），指针旁跟着一块色卡，光标换成十字；点一下把颜色值按
 //! `view.pick_format` 的写法复制到剪贴板。再按一次 `K` 或按 Esc 退出。
 //!
 //! 取的是正显示的这一帧的原图像素（编辑过的图就是编辑后的颜色），不是屏幕上缩放、抗锯齿之后的颜色，
@@ -12,7 +12,8 @@ use winit::window::CursorIcon;
 
 use super::{App, DONE_FLASH};
 use crate::pick::{self, Pixel};
-use crate::ui::overlay::Tone;
+use crate::ui::form::layout::text_width;
+use crate::ui::overlay::{self, Tone};
 
 /// 刚打开取色时信息条里说明用法的时间（比一般的提示长：要读完一句话）。
 const HINT_FLASH: Duration = Duration::from_millis(3500);
@@ -102,12 +103,22 @@ impl App {
     }
 
     /// 取色开着时信息条里的字：指针下那一点的位置与颜色；指针不在图上就说怎么用。
+    /// 颜色按点一下复制的写法排在最前，窗口宽的话后面再接几种，窄了就少写几种。
     pub(super) fn pick_bar(&self) -> Option<String> {
         if !self.picker {
             return None;
         }
         Some(match self.pick_sample() {
-            Some(s) => s.pixel.readout(s.at.0, s.at.1),
+            Some(s) => {
+                let em = self.em();
+                // 没有窗口（测试里）就当放得下
+                let room = self.window.as_ref().map_or(i32::MAX, |win| {
+                    overlay::bar_text_room(win.inner_size().width as i32, em)
+                });
+                s.pixel.readout(s.at.0, s.at.1, self.pick_format, |line| {
+                    text_width(line, em as i32) <= room
+                })
+            }
             None => format!(
                 "取色：把指针移到图上，点一下复制颜色值（{}），Esc 退出",
                 self.pick_format.key()

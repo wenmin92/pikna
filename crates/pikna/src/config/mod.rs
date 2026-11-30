@@ -378,7 +378,7 @@ impl Config {
                                 e.line,
                                 format!(
                                     "[view] pick_format：“{text}”不是颜色值的写法，\
-                                     应写 hex、rgb 或 hsl"
+                                     应写 hex、rgb、hsl、hsv 或 cmyk"
                                 ),
                             ),
                         }

@@ -38,14 +38,18 @@ fn a_clear_pixel_has_no_colour() {
 }
 
 #[test]
-fn the_three_writings_of_an_opaque_colour() {
+fn the_five_writings_of_an_opaque_colour() {
     let p = px(58, 123, 213, 255);
     assert_eq!(p.hex(), "#3a7bd5");
     assert_eq!(p.rgb(), "rgb(58, 123, 213)");
     assert_eq!(p.hsl(), "hsl(215, 65%, 53%)");
+    assert_eq!(p.hsv(), "hsv(215, 73%, 84%)");
+    assert_eq!(p.cmyk(), "cmyk(73%, 42%, 0%, 16%)");
     assert_eq!(p.text(Format::Hex), p.hex());
     assert_eq!(p.text(Format::Rgb), p.rgb());
     assert_eq!(p.text(Format::Hsl), p.hsl());
+    assert_eq!(p.text(Format::Hsv), p.hsv());
+    assert_eq!(p.text(Format::Cmyk), p.cmyk());
     // 黑白两端补足位数
     assert_eq!(px(0, 0, 0, 255).hex(), "#000000");
     assert_eq!(px(255, 255, 255, 255).hex(), "#ffffff");
@@ -82,12 +86,77 @@ fn the_primary_colours_land_on_the_textbook_hsl() {
 }
 
 #[test]
+fn the_primary_colours_land_on_the_textbook_hsv() {
+    for (c, want) in [
+        ((255, 0, 0), (0, 100, 100)),
+        ((255, 255, 0), (60, 100, 100)),
+        ((0, 255, 0), (120, 100, 100)),
+        ((0, 255, 255), (180, 100, 100)),
+        ((0, 0, 255), (240, 100, 100)),
+        ((255, 0, 255), (300, 100, 100)),
+        ((255, 165, 0), (39, 100, 100)),
+        // 暗一点的红：饱和度仍是满的，明度跟着掉
+        ((128, 0, 0), (0, 100, 50)),
+        // 灰色没有色相与饱和度，明度就是亮度
+        ((0, 0, 0), (0, 0, 0)),
+        ((255, 255, 255), (0, 0, 100)),
+        ((128, 128, 128), (0, 0, 50)),
+    ] {
+        assert_eq!(px(c.0, c.1, c.2, 255).hsv_parts(), want, "{c:?}");
+    }
+    // 色相与 HSL 里的是同一个，也不会写出 360
+    for r in (0..=255).step_by(15) {
+        for g in (0..=255).step_by(15) {
+            for b in (0..=255).step_by(15) {
+                let p = px(r, g, b, 255);
+                let (h, s, v) = p.hsv_parts();
+                assert!(h < 360 && s <= 100 && v <= 100, "{r},{g},{b}");
+                assert_eq!(h, p.hsl_parts().0, "{r},{g},{b}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_primary_colours_land_on_the_textbook_cmyk() {
+    for (c, want) in [
+        // 纯黑只有黑墨；白纸什么墨也没有
+        ((0, 0, 0), (0, 0, 0, 100)),
+        ((255, 255, 255), (0, 0, 0, 0)),
+        ((255, 0, 0), (0, 100, 100, 0)),
+        ((0, 255, 0), (100, 0, 100, 0)),
+        ((0, 0, 255), (100, 100, 0, 0)),
+        ((0, 255, 255), (100, 0, 0, 0)),
+        ((255, 0, 255), (0, 100, 0, 0)),
+        ((255, 255, 0), (0, 0, 100, 0)),
+        // 灰色只靠黑墨
+        ((128, 128, 128), (0, 0, 0, 50)),
+        // 暗红：黑墨拿走一半，剩下的红满墨
+        ((128, 0, 0), (0, 100, 100, 50)),
+    ] {
+        assert_eq!(px(c.0, c.1, c.2, 255).cmyk_parts(), want, "{c:?}");
+    }
+    // 任何颜色的四个数都在 0～100，浮点误差不会冒出负数或 101
+    for r in (0..=255).step_by(5) {
+        for g in (0..=255).step_by(5) {
+            for b in (0..=255).step_by(5) {
+                let (c, m, y, k) = px(r, g, b, 255).cmyk_parts();
+                assert!(c <= 100 && m <= 100 && y <= 100 && k <= 100, "{r},{g},{b}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_translucent_colour_carries_its_opacity_in_every_writing() {
     let p = px(255, 0, 128, 128);
     assert_eq!(p.hex(), "#ff008080");
     assert_eq!(p.rgb(), "rgba(255, 0, 128, 0.5)");
     let hsl = p.hsl();
     assert!(hsl.starts_with("hsla(") && hsl.ends_with(", 0.5)"), "{hsl}");
+    let hsv = p.hsv();
+    assert!(hsv.starts_with("hsva(") && hsv.ends_with(", 0.5)"), "{hsv}");
+    assert_eq!(p.cmyk(), "cmyka(0%, 100%, 50%, 0%, 0.5)");
     // 不透明度最多两位小数，不带多余的零
     assert_eq!(px(1, 2, 3, 64).rgb(), "rgba(1, 2, 3, 0.25)");
     assert_eq!(px(1, 2, 3, 1).rgb(), "rgba(1, 2, 3, 0)");
@@ -101,28 +170,66 @@ fn the_format_is_a_lowercase_word_read_back_loosely() {
     }
     assert_eq!(Format::from_key("  HSL "), Some(Format::Hsl));
     assert_eq!(Format::from_key("Hex"), Some(Format::Hex));
+    assert_eq!(Format::from_key("HSV"), Some(Format::Hsv));
+    assert_eq!(Format::from_key(" Cmyk"), Some(Format::Cmyk));
     assert_eq!(Format::from_key("css"), None);
     assert_eq!(Format::from_key(""), None);
     assert_eq!(Format::default(), Format::Hex);
 }
 
 #[test]
-fn the_readout_names_the_position_and_all_three_writings() {
+fn the_readout_names_the_position_and_all_five_writings_when_there_is_room() {
     let p = px(58, 123, 213, 255);
     assert_eq!(
-        p.readout(12, 345),
-        "12, 345 · #3a7bd5 · rgb(58, 123, 213) · hsl(215, 65%, 53%)"
+        p.readout(12, 345, Format::Hex, |_| true),
+        "12, 345 · #3a7bd5 · rgb(58, 123, 213) · hsl(215, 65%, 53%) · hsv(215, 73%, 84%) \
+         · cmyk(73%, 42%, 0%, 16%)"
     );
     // 半透明的写法各自带上不透明度
-    let glass = px(255, 0, 128, 128).readout(0, 0);
+    let glass = px(255, 0, 128, 128).readout(0, 0, Format::Hex, |_| true);
     assert!(
         glass.starts_with("0, 0 · #ff008080 · rgba(255, 0, 128, 0.5) · hsla("),
         "{glass}"
     );
+    assert!(
+        glass.contains(" · hsva(") && glass.contains(" · cmyka("),
+        "{glass}"
+    );
     // 全透明的没有颜色可说，也不能让人以为是黑色
-    let clear = px(0, 0, 0, 0).readout(7, 8);
+    let clear = px(0, 0, 0, 0).readout(7, 8, Format::Hex, |_| true);
     assert!(clear.starts_with("7, 8 · 透明"), "{clear}");
     assert!(!clear.contains('#') && !clear.contains("rgb"), "{clear}");
+}
+
+#[test]
+fn the_writing_a_click_copies_comes_first_and_the_rest_keep_their_order() {
+    let p = px(58, 123, 213, 255);
+    assert_eq!(
+        p.readout(1, 2, Format::Cmyk, |_| true),
+        "1, 2 · cmyk(73%, 42%, 0%, 16%) · #3a7bd5 · rgb(58, 123, 213) · hsl(215, 65%, 53%) \
+         · hsv(215, 73%, 84%)"
+    );
+    assert_eq!(
+        p.readout(1, 2, Format::Hsl, |_| true),
+        "1, 2 · hsl(215, 65%, 53%) · #3a7bd5 · rgb(58, 123, 213) · hsv(215, 73%, 84%) \
+         · cmyk(73%, 42%, 0%, 16%)"
+    );
+}
+
+#[test]
+fn a_narrow_bar_gets_fewer_writings_instead_of_a_line_cut_in_the_middle() {
+    let p = px(58, 123, 213, 255);
+    // 放得下 40 个字符：位置加两种写法是 "1, 2 · #3a7bd5 · rgb(58, 123, 213)" 共 34 个，再加一种就超了
+    let room = |line: &str| line.chars().count() <= 40;
+    assert_eq!(
+        p.readout(1, 2, Format::Hex, room),
+        "1, 2 · #3a7bd5 · rgb(58, 123, 213)"
+    );
+    // 点一下复制的那种排在最前，再窄也留着（长了由信息条自己省略）
+    assert_eq!(
+        p.readout(1, 2, Format::Cmyk, |_| false),
+        "1, 2 · cmyk(73%, 42%, 0%, 16%)"
+    );
 }
 
 #[test]

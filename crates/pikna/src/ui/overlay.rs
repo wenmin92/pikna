@@ -32,6 +32,11 @@ pub fn bar_clearance(em: u32, line_h: i32) -> i32 {
     scaled(em, BAR_MARGIN) + line_h + 2 * scaled(em, BAR_PAD_Y)
 }
 
+/// 信息条里一行字最多有多少像素：窗口宽 `window_w` 去掉两边的空隙与内边距。
+pub fn bar_text_room(window_w: i32, em: u32) -> i32 {
+    window_w - 2 * (scaled(em, BAR_MARGIN) + scaled(em, BAR_PAD_X))
+}
+
 /// 信息条的语气：平时的说明，或出了问题。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tone {
@@ -57,7 +62,7 @@ pub fn info_bar(c: &mut Canvas, text: &mut Text, em: u32, s: &str, tone: Tone) {
         scaled(em, BAR_PAD_X),
         scaled(em, BAR_PAD_Y),
     );
-    let max_w = c.w as i32 - 2 * (margin + pad_x);
+    let max_w = bar_text_room(c.w as i32, em);
     if max_w <= 0 {
         return;
     }

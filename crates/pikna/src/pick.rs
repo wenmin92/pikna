@@ -1,4 +1,5 @@
-//! 取色（`pick-color`）：把指针下的一个像素说成常见的几种写法。纯计算，不依赖窗口，便于测试。
+//! 取色（`pick-color`）：把指针下的一个像素说成常见的五种写法（十六进制、RGB、HSL、HSV、CMYK）。
+//! 纯计算，不依赖窗口，便于测试。
 
 use pikna_raster::Bitmap;
 
@@ -14,10 +15,21 @@ pub enum Format {
     Rgb,
     /// `hsl(215, 65%, 53%)`；半透明的是 `hsla(215, 65%, 53%, 0.5)`。
     Hsl,
+    /// `hsv(215, 73%, 84%)`（色相、饱和度、明度，设计软件里常叫 HSB）；半透明的是 `hsva(215, 73%, 84%, 0.5)`。
+    Hsv,
+    /// `cmyk(73%, 42%, 0%, 16%)`（青、品红、黄、黑）；半透明的是 `cmyka(73%, 42%, 0%, 16%, 0.5)`。
+    /// 按公式从红绿蓝直接换算，没有经过印刷用的色彩配置。
+    Cmyk,
 }
 
 impl Format {
-    pub const ALL: [Format; 3] = [Format::Hex, Format::Rgb, Format::Hsl];
+    pub const ALL: [Format; 5] = [
+        Format::Hex,
+        Format::Rgb,
+        Format::Hsl,
+        Format::Hsv,
+        Format::Cmyk,
+    ];
 
     /// 在配置里的写法。
     pub fn key(self) -> &'static str {
@@ -25,6 +37,8 @@ impl Format {
             Format::Hex => "hex",
             Format::Rgb => "rgb",
             Format::Hsl => "hsl",
+            Format::Hsv => "hsv",
+            Format::Cmyk => "cmyk",
         }
     }
 
@@ -90,31 +104,27 @@ impl Pixel {
         }
     }
 
+    /// 红、绿、蓝各自换成 0～1。
+    fn unit_rgb(self) -> (f64, f64, f64) {
+        let unit = |c: u8| f64::from(c) / 255.0;
+        (unit(self.r), unit(self.g), unit(self.b))
+    }
+
     /// 色相（度，0～359）、饱和度与亮度（百分数），都四舍五入到整数。
     pub fn hsl_parts(self) -> (u16, u8, u8) {
-        let unit = |c: u8| f64::from(c) / 255.0;
-        let (r, g, b) = (unit(self.r), unit(self.g), unit(self.b));
+        let (r, g, b) = self.unit_rgb();
         let (max, min) = (r.max(g).max(b), r.min(g).min(b));
         let lightness = (max + min) / 2.0;
         let span = max - min;
-        let (hue, saturation) = if span == 0.0 {
-            (0.0, 0.0)
+        let saturation = if span == 0.0 {
+            0.0
         } else {
-            let saturation = span / (1.0 - (2.0 * lightness - 1.0).abs());
-            let sector = if max == r {
-                ((g - b) / span).rem_euclid(6.0)
-            } else if max == g {
-                (b - r) / span + 2.0
-            } else {
-                (r - g) / span + 4.0
-            };
-            (sector * 60.0, saturation)
+            span / (1.0 - (2.0 * lightness - 1.0).abs())
         };
         (
-            // 359.6 度四舍五入成 360，就是 0 度
-            (hue.round() as u16) % 360,
-            (saturation * 100.0).round() as u8,
-            (lightness * 100.0).round() as u8,
+            round_hue(hue_degrees(r, g, b, max, span)),
+            percent(saturation),
+            percent(lightness),
         )
     }
 
@@ -128,12 +138,61 @@ impl Pixel {
         }
     }
 
+    /// 色相（度，0～359，与 HSL 的同一个）、饱和度与明度（百分数），都四舍五入到整数。
+    pub fn hsv_parts(self) -> (u16, u8, u8) {
+        let (r, g, b) = self.unit_rgb();
+        let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+        let span = max - min;
+        let saturation = if max == 0.0 { 0.0 } else { span / max };
+        (
+            round_hue(hue_degrees(r, g, b, max, span)),
+            percent(saturation),
+            percent(max),
+        )
+    }
+
+    /// `hsv(h, s%, v%)`；半透明的是 `hsva(h, s%, v%, 不透明度)`。
+    pub fn hsv(self) -> String {
+        let (h, s, v) = self.hsv_parts();
+        if self.a == 255 {
+            format!("hsv({h}, {s}%, {v}%)")
+        } else {
+            format!("hsva({h}, {s}%, {v}%, {})", self.alpha_text())
+        }
+    }
+
+    /// 青、品红、黄、黑（百分数），四舍五入到整数。
+    /// 按公式从红绿蓝直接换算：黑取最亮那个通道的补数，其余三色是各通道扣掉黑之后剩下的；
+    /// 没有经过印刷用的色彩配置，所以和设计软件按 ICC 配置分色出来的数不会一样。
+    pub fn cmyk_parts(self) -> (u8, u8, u8, u8) {
+        let (r, g, b) = self.unit_rgb();
+        let black = 1.0 - r.max(g).max(b);
+        if black >= 1.0 {
+            // 纯黑：只有黑墨，三色没有可算的（分母是 0）
+            return (0, 0, 0, 100);
+        }
+        let ink = |c: f64| percent((1.0 - c - black) / (1.0 - black));
+        (ink(r), ink(g), ink(b), percent(black))
+    }
+
+    /// `cmyk(c%, m%, y%, k%)`；半透明的是 `cmyka(c%, m%, y%, k%, 不透明度)`。
+    pub fn cmyk(self) -> String {
+        let (c, m, y, k) = self.cmyk_parts();
+        if self.a == 255 {
+            format!("cmyk({c}%, {m}%, {y}%, {k}%)")
+        } else {
+            format!("cmyka({c}%, {m}%, {y}%, {k}%, {})", self.alpha_text())
+        }
+    }
+
     /// 按 `format` 写成文字。
     pub fn text(self, format: Format) -> String {
         match format {
             Format::Hex => self.hex(),
             Format::Rgb => self.rgb(),
             Format::Hsl => self.hsl(),
+            Format::Hsv => self.hsv(),
+            Format::Cmyk => self.cmyk(),
         }
     }
 
@@ -142,23 +201,55 @@ impl Pixel {
         self.a == 0
     }
 
-    /// 信息条里的一行：图上的位置（从 0 数起，与“详细信息”里的尺寸同一套坐标）与三种写法。
-    pub fn readout(self, x: u32, y: u32) -> String {
+    /// 信息条里的一行：图上的位置（从 0 数起，与“详细信息”里的尺寸同一套坐标）与几种写法。
+    ///
+    /// `first` 排在最前，点一下复制的就是它；后面按十六进制、RGB、HSL、HSV、CMYK 的顺序接着排，
+    /// 能放下几种放几种：`fits` 回答“这么长的一行放得下吗”，放不下的就不再往后接，
+    /// 免得整行被信息条从中间一刀省略，连写法的名字都吃掉了一半。第一种不管放不放得下都留着。
+    pub fn readout(self, x: u32, y: u32, first: Format, fits: impl Fn(&str) -> bool) -> String {
         if self.is_clear() {
             return format!("{x}, {y} · 透明（这一点没有颜色）");
         }
-        format!(
-            "{x}, {y} · {} · {} · {}",
-            self.hex(),
-            self.rgb(),
-            self.hsl()
-        )
+        let mut line = format!("{x}, {y} · {}", self.text(first));
+        for format in Format::ALL.into_iter().filter(|&f| f != first) {
+            let longer = format!("{line} · {}", self.text(format));
+            if !fits(&longer) {
+                break;
+            }
+            line = longer;
+        }
+        line
     }
 
     /// 不带不透明度的 `0xFFRRGGBB`：色卡里的“颜色本身”。
     pub fn solid(self) -> u32 {
         0xFF00_0000 | u32::from(self.r) << 16 | u32::from(self.g) << 8 | u32::from(self.b)
     }
+}
+
+/// 色相（度，还没取整）：`max` 是红绿蓝里最大的，`span` 是最大与最小的差；灰色没有色相，算 0。
+fn hue_degrees(r: f64, g: f64, b: f64, max: f64, span: f64) -> f64 {
+    if span == 0.0 {
+        return 0.0;
+    }
+    let sector = if max == r {
+        ((g - b) / span).rem_euclid(6.0)
+    } else if max == g {
+        (b - r) / span + 2.0
+    } else {
+        (r - g) / span + 4.0
+    };
+    sector * 60.0
+}
+
+/// 色相四舍五入到整数度：359.6 度进成 360，就是 0 度。
+fn round_hue(degrees: f64) -> u16 {
+    (degrees.round() as u16) % 360
+}
+
+/// 0～1 的比例写成四舍五入的百分数（浮点误差带来的微小负数当 0）。
+fn percent(ratio: f64) -> u8 {
+    (ratio * 100.0).round() as u8
 }
 
 /// 窗口里 `p` 处对着的原图像素：位置（从 0 数起）与颜色。指在图外就没有。
