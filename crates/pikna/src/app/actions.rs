@@ -402,14 +402,14 @@ impl App {
         }
     }
 
-    /// 执行动作；缩放类动作以窗口中心为不动点（键盘与工具栏触发）。
+    /// 执行动作；缩放类动作以窗口里画面那一块的中心为不动点（键盘与工具栏触发；平时就是窗口中心）。
     pub(super) fn run(&mut self, el: &ActiveEventLoop, action: Action) {
-        let center = self.window_center();
+        let center = self.area_center();
         self.run_at(el, action, center);
     }
 
     /// 执行动作；缩放类动作以 `anchor`（窗口内的位置）为不动点：
-    /// 鼠标与滚轮触发的用指针所在处，别的用窗口中心。
+    /// 鼠标与滚轮触发的用指针所在处，别的用画面那一块的中心。
     pub(super) fn run_at(&mut self, el: &ActiveEventLoop, action: Action, anchor: (f64, f64)) {
         // 提问开着时只认提问自己的按键；窗口的关闭按钮例外（等于再提一次退出）
         if matches!(self.modal, Some(Modal::Unsaved(_))) && action != Action::Close {
@@ -601,7 +601,7 @@ impl App {
         let anchor = if self.inside {
             self.cursor
         } else {
-            self.window_center()
+            self.area_center()
         };
         self.pop_menu(el, MENU, anchor);
     }

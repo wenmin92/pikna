@@ -365,6 +365,16 @@ impl History {
         !self.redo.is_empty()
     }
 
+    /// 能撤销几步（编辑视图的状态栏上写给人看）。
+    pub fn undo_steps(&self) -> usize {
+        self.undo.len()
+    }
+
+    /// 能重做几步。
+    pub fn redo_steps(&self) -> usize {
+        self.redo.len()
+    }
+
     /// 当前图的内容编号（保存时记下来，保存完成后交给 [`History::mark_saved`]）。
     pub fn current_id(&self) -> u64 {
         self.current
@@ -894,6 +904,22 @@ mod tests {
         assert!(h.can_redo());
         h.push(back);
         assert!(!h.can_redo());
+    }
+
+    #[test]
+    fn the_stacks_say_how_many_steps_can_be_undone_and_redone() {
+        let mut h = History::default();
+        assert_eq!((h.undo_steps(), h.redo_steps()), (0, 0));
+        h.push(pic(10));
+        h.push(pic(11));
+        assert_eq!((h.undo_steps(), h.redo_steps()), (2, 0));
+        let back = h.undo(pic(12)).unwrap();
+        assert_eq!((h.undo_steps(), h.redo_steps()), (1, 1));
+        // 新的编辑让重做作废，撤销的步数照常往上加
+        h.push(back);
+        assert_eq!((h.undo_steps(), h.redo_steps()), (2, 0));
+        h.reset();
+        assert_eq!((h.undo_steps(), h.redo_steps()), (0, 0));
     }
 
     #[test]

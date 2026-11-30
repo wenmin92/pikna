@@ -97,9 +97,12 @@ pub struct Config {
     pub preload_max: Option<u32>,
     /// `[cache]`：已解码图像缓存的内存上限（MB）。
     pub cache_mb: Option<u32>,
-    /// `[edit]`：撤销历史最多保留多少步、最多占多少内存（MB）。
+    /// `[edit]`：撤销历史最多保留多少步、最多占多少内存（MB）；编辑视图里参数面板钉在右边一列
+    /// 还是浮在画面上、底部要不要状态栏。
     pub undo_steps: Option<u32>,
     pub undo_memory: Option<u32>,
+    pub edit_dock: Option<bool>,
+    pub edit_status: Option<bool>,
     /// `[default_app]`：`pikna set-default` 与设置里“默认程序”页要设成默认的格式（格式表达式，
     /// 见 [`crate::platform::assoc::choice`]；存的是规范写法）。只有 Windows 用得上；没写就用内置的。
     pub default_formats: Option<String>,
@@ -165,6 +168,8 @@ pub const DEFAULT_PAN_STEP: u32 = 10;
 pub const DEFAULT_PRELOAD_MAX_MB: u32 = 48;
 pub const DEFAULT_UNDO_STEPS: u32 = 32;
 pub const DEFAULT_UNDO_MB: u32 = 768;
+pub const DEFAULT_EDIT_DOCK: bool = true;
+pub const DEFAULT_EDIT_STATUS: bool = true;
 pub const DEFAULT_SLIDESHOW_FULLSCREEN: bool = true;
 
 /// 收集问题：先带着行号攒着，最后按行号排好、写成一句话。
@@ -471,6 +476,16 @@ impl Config {
                 }
                 "undo_memory" => {
                     self.undo_memory = problems.whole(e, "撤销占内存的上限（MB）", &UNDO_MB);
+                }
+                "dock_panels" => {
+                    if let Some(v) = problems.want(e, "true 或 false", Value::as_bool) {
+                        self.edit_dock = Some(v);
+                    }
+                }
+                "status_bar" => {
+                    if let Some(v) = problems.want(e, "true 或 false", Value::as_bool) {
+                        self.edit_status = Some(v);
+                    }
                 }
                 other => problems.add(e.line, format!("[edit] 里不认识的设置“{other}”")),
             }

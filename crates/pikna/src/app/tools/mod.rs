@@ -180,8 +180,17 @@ impl Tool {
         tool
     }
 
-    /// 画出工具：先画画面上的叠加层（裁剪框），再按窗口大小排布面板并盖在上面。
+    /// 画出工具：先画画面上的叠加层，再按窗口大小排布面板并盖在上面（面板浮着，不钉在栏里）。
+    /// 主窗口的编辑视图要在叠加层与面板之间画窗口的几条栏，分开调 [`Tool::paint_overlay`] 与
+    /// [`Tool::paint_form`]；别的窗口（设置窗口）没有栏，用这一个。
     pub(super) fn paint(&mut self, c: &mut Canvas, text: &mut Text, em: u32, view: &View) {
+        self.paint_overlay(c, em, view);
+        self.paint_form(c, text, em, None);
+    }
+
+    /// 画出工具在画面上的叠加层（裁剪框、透视校正的四个角、旋转的参考线、识别出的文字框……）。
+    /// 编辑视图里它先画，工具栏、状态栏与右边那一列随后不透明地盖上来，叠加层就不会画到栏上。
+    pub(super) fn paint_overlay(&mut self, c: &mut Canvas, em: u32, view: &View) {
         match &self.state {
             State::Resize(_)
             | State::Expand(_)
@@ -197,8 +206,26 @@ impl Tool {
             State::Crop(s) => s.paint(c, view, em),
             State::Ocr(s) => s.paint(c, view),
         }
+    }
+
+    /// 画出面板：按窗口大小排布后盖在最上面。`column` 是面板钉在窗口右边那一列时那一列的位置
+    /// （编辑视图里，见 [`Form::set_column`]）；浮着的面板是 `None`。
+    pub(super) fn paint_form(
+        &mut self,
+        c: &mut Canvas,
+        text: &mut Text,
+        em: u32,
+        column: Option<form::Rect>,
+    ) {
+        self.form.set_column(column);
         self.form.layout(c.w as i32, c.h as i32, em);
         self.form.draw(c, text, em);
+    }
+
+    /// 编辑视图里这块面板钉在窗口右边那一列上：它是对着这张图调的（改图的、另存为、识别文字），
+    /// 要边看图边调。转换、改名、文件列表、命令面板、设置与画面无关，仍浮在窗口正中。
+    pub(super) fn docks(&self) -> bool {
+        self.edits_picture() || self.needs_picture()
     }
 
     fn on_event(&mut self, ev: Event) -> Outcome {
@@ -826,15 +853,25 @@ impl App {
         self.request_redraw();
     }
 
-    /// 关掉工具面板：窗口的最小尺寸放开；窗口若是为面板撑大的、之后没人动过，就缩回原来的大小。
+    /// 关掉工具面板：窗口的最小尺寸放开；窗口若是为面板撑大的、之后没人动过，就缩回原来的大小；
+    /// 钉在编辑视图右边那一列上的面板关了，那一列也还给画面（窗口缩回去）。
     pub(super) fn close_tool(&mut self) {
+        if self.close_tool_in_place() {
+            self.sync_frame();
+        }
+    }
+
+    /// 关掉工具面板，但不重排窗口：换了一张图时用——紧接着窗口要按新图重新排一遍（见 [`App::relayout`]），
+    /// 先按旧图缩一次窗口只会让它偏离原位。真关了一个面板返回 `true`。
+    pub(super) fn close_tool_in_place(&mut self) -> bool {
         let Some(tool) = self.tool.take() else {
-            return;
+            return false;
         };
         self.preview.clear();
         self.restart_animation();
+        // 面板为自己定的最小尺寸放开（编辑视图里换回它自己的下限）
+        self.apply_min_size();
         if let Some(win) = &self.window {
-            win.set_min_inner_size(None::<PhysicalSize<u32>>);
             if let (Some(g), false) = (tool.grown, self.fullscreen) {
                 // 只撤销自己做过的：窗口被用户改过大小就不管，被挪过位置就不挪回去
                 let size = win.inner_size();
@@ -850,6 +887,7 @@ impl App {
         }
         self.set_cursor_icon(CursorIcon::Default);
         self.request_redraw();
+        true
     }
 
     /// 换光标；没变就不去打扰窗口系统。
@@ -866,18 +904,31 @@ impl App {
     /// 窗口至少要放得下面板，否则面板会被截掉：设最小尺寸，必要时撑大窗口、挪回工作区内；
     /// 要对着图调的工具还要让图（居中）露在面板旁边，不被面板盖住。
     pub(super) fn make_room_for_tool(&mut self) {
+        // 钉在编辑视图右边那一列上的面板：窗口按“图 + 留的边”重排（边里含这一列），不用另外腾地方
+        if self.docked_tool() {
+            self.arrange_tool();
+            self.sync_frame();
+            return;
+        }
         let em = self.em();
         let picture_w = self.pic.as_ref().map_or(0.0, |p| p.w * self.view.zoom);
+        // 编辑视图里窗口还得放得下工具栏的全部按钮
+        let edit_min = self.edit_view.then(|| self.frame_min());
         let (Some(win), Some(tool)) = (self.window.clone(), self.tool.as_mut()) else {
             return;
         };
         let size = win.inner_size();
+        tool.form.set_column(None);
         tool.form.layout(size.width as i32, size.height as i32, em);
         if self.fullscreen {
             return;
         }
         let (min_w, min_h) = tool.form.min_window();
         let min = (min_w.max(1) as u32, min_h.max(1) as u32);
+        let min = match edit_min {
+            Some((w, h)) => (min.0.max(w.ceil() as u32), min.1.max(h.ceil() as u32)),
+            None => min,
+        };
         win.set_min_inner_size(Some(PhysicalSize::new(min.0, min.1)));
         let want_w = if tool.needs_picture() {
             (picture_w.ceil() as i64 + 2 * i64::from(tool.form.beside_width())).max(0) as u32
@@ -1002,6 +1053,15 @@ impl App {
             self.tool_event(ev);
             return true;
         }
+        // 指针压在编辑视图的工具栏、状态栏或右边那一列的空白处：不是对着画面，工具不必理会
+        // （正在画面上拖着东西时除外：拖出画面一点也还是那一下拖动）
+        if self.over_frame(self.cursor) && !self.tool.as_ref().is_some_and(Tool::canvas_dragging) {
+            if let Some(tool) = self.tool.as_mut() {
+                tool.form.mouse_leave();
+            }
+            self.set_cursor_icon(CursorIcon::Default);
+            return false;
+        }
         let (p, view, em) = (self.cursor, self.view, self.em());
         let Some(tool) = self.tool.as_mut() else {
             return false;
@@ -1057,7 +1117,7 @@ impl App {
 
     /// 左键按在面板之外的画面上：在画面上交互的工具（裁剪、识别文字）接手，返回真表示已处理。
     pub(super) fn tool_canvas_pressed(&mut self) -> bool {
-        if self.tool.is_none() {
+        if self.tool.is_none() || self.over_frame(self.cursor) {
             return false;
         }
         let (p, view, em) = (self.cursor, self.view, self.em());

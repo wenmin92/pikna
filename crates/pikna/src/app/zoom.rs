@@ -6,7 +6,7 @@ use pikna_raster::Quality;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::window::Window;
 
-use super::{App, ToastKind, DONE_FLASH, HQ_DELAY, MIN_WIN};
+use super::{App, ToastKind, DONE_FLASH, HQ_DELAY};
 use crate::platform;
 use crate::ui::overlay::Tone;
 use crate::view::{self, OpenZoom, Side, View};
@@ -24,29 +24,27 @@ impl App {
         if self.fullscreen && self.view_pristine {
             // 刚进入全屏：窗口变成了整块显示器，按新尺寸重新适应
             self.refit_to_window();
-        } else if let (Some(win), Some(pic)) = (&self.window, &self.pic) {
-            let s = win.inner_size();
-            self.view
-                .clamp(pic.size(), (s.width as f64, s.height as f64));
+        } else if let Some(img) = self.pic.as_ref().map(|p| p.size()) {
+            let area = self.pic_area();
+            self.view.clamp_in(img, area);
         }
         self.request_redraw();
     }
 
     /// 窗口大小固定时（全屏）重置视图：缩放按 `view.open_zoom` 定（默认放得下 100%、放不下缩小到装得下），
-    /// 图像居中。
+    /// 图像在画面能用的那一块里居中（编辑视图里那一块要去掉工具栏、状态栏与右边的参数面板）。
     pub(super) fn refit_to_window(&mut self) {
-        let Some(win) = &self.window else {
+        if self.window.is_none() {
             return;
-        };
-        let s = win.inner_size();
-        let size = (s.width as f64, s.height as f64);
+        }
+        let area = self.pic_area();
         let kept = self.kept_zoom();
         self.view = match &self.pic {
-            Some(p) => View::at_open(
+            Some(p) => View::at_open_in(
                 self.open_zoom,
                 p.size(),
-                size,
-                view::opening_zoom(self.open_zoom, p.size(), size, kept),
+                area,
+                view::opening_zoom(self.open_zoom, p.size(), (area.w, area.h), kept),
             ),
             None => View {
                 zoom: 1.0,
@@ -55,6 +53,7 @@ impl App {
             },
         };
         self.view_pristine = kept.is_none();
+        self.laid_frame = self.frame();
     }
 
     /// 缩放到 `target`，保持 `anchor`（窗口坐标）下的图像点不动；
@@ -70,16 +69,16 @@ impl App {
             self.view.zoom = view::snap_to_actual(self.view.zoom);
             return;
         }
-        let size = win.inner_size();
-        let win_size = (size.width as f64, size.height as f64);
+        let area = self.pic_area();
         let anchor_img = self.view.to_image(anchor);
+        let (insets, min) = (self.insets(), self.frame_min());
         let planned = if !self.fullscreen {
             win.outer_position().ok().map(|pos| {
                 let wa = platform::work_area(win.current_monitor());
                 let anchor_screen = (pos.x as f64 + anchor.0, pos.y as f64 + anchor.1);
                 (
                     pos,
-                    view::plan_window(img, z, anchor_img, anchor_screen, wa, MIN_WIN),
+                    view::plan_window_in(img, z, anchor_img, anchor_screen, wa, min, insets),
                 )
             })
         } else {
@@ -95,7 +94,7 @@ impl App {
                 self.cursor.1 -= (plan.pos.1 - old_pos.y) as f64;
                 self.view = plan.view;
             }
-            None => self.view.zoom_about(anchor, z, img, win_size),
+            None => self.view.zoom_about_in(anchor, z, img, area),
         }
         self.quality = Quality::Fast;
         self.view_pristine = false;
@@ -103,16 +102,6 @@ impl App {
         // 窗口大小刚变，同步重绘以免闪烁
         self.redraw();
         self.schedule_hq();
-    }
-
-    pub(super) fn window_center(&self) -> (f64, f64) {
-        match &self.window {
-            Some(w) => {
-                let s = w.inner_size();
-                (s.width as f64 / 2.0, s.height as f64 / 2.0)
-            }
-            None => (0.0, 0.0),
-        }
     }
 
     pub(super) fn zoom_steps(&mut self, steps: f64, anchor: (f64, f64)) {
@@ -141,14 +130,16 @@ impl App {
         self.toggle_fit(self.cursor);
     }
 
-    /// “适应”要对着的那块面积：全屏时是整个窗口，窗口随图走时是所在屏幕的工作区。
+    /// “适应”要对着的那块面积：全屏时是整个窗口，窗口随图走时是所在屏幕的工作区；
+    /// 编辑视图里都要去掉给工具栏、状态栏与右边的参数面板留的边。
     fn fit_area(&self, win: &Window) -> (f64, f64) {
         if self.fullscreen {
-            let s = win.inner_size();
-            (f64::from(s.width), f64::from(s.height))
+            let area = self.pic_area();
+            (area.w, area.h)
         } else {
             let wa = platform::work_area(win.current_monitor());
-            (wa.w, wa.h)
+            let ins = self.insets();
+            (wa.w - ins.horizontal(), wa.h - ins.vertical())
         }
     }
 
@@ -175,7 +166,7 @@ impl App {
         };
         let area = self.fit_area(&win);
         let target = view::opening_zoom(mode, img, area, None);
-        let anchor = view::fit_anchor(mode, img, target, area, self.window_center());
+        let anchor = view::fit_anchor(mode, img, target, area, self.area_center());
         self.zoom_to(target, anchor);
     }
 
@@ -184,9 +175,8 @@ impl App {
         else {
             return;
         };
-        let s = win.inner_size();
-        self.view
-            .pan(dx, dy, img, (s.width as f64, s.height as f64));
+        let area = self.pic_area();
+        self.view.pan_in(dx, dy, img, area);
         self.view_panned(&win);
     }
 
@@ -197,13 +187,12 @@ impl App {
         else {
             return;
         };
-        let s = win.inner_size();
-        let size = (f64::from(s.width), f64::from(s.height));
+        let area = self.pic_area();
         let mut view = self.view;
         if to_edge {
-            view.pan_to_edge(side, img, size);
+            view.pan_to_edge_in(side, img, area);
         } else {
-            view.pan_toward(side, self.pan_step, img, size);
+            view.pan_toward_in(side, self.pan_step, img, area);
         }
         if view == self.view {
             return;

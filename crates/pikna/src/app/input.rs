@@ -397,6 +397,8 @@ impl App {
             || self.tool_wheel(steps)
             || self.sheet_wheel(steps)
             || self.help_wheel(steps)
+            // 压在编辑视图的工具栏、状态栏或右边那一列上：不是对着画面，不缩放也不翻页
+            || self.over_frame(self.cursor)
         {
             return;
         }

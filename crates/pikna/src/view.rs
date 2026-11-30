@@ -13,6 +13,68 @@ pub struct Rect {
     pub h: f64,
 }
 
+impl Rect {
+    /// 从窗口左上角起、`size` 那么大的一块：整个窗口。
+    pub fn of(size: (f64, f64)) -> Rect {
+        Rect {
+            x: 0.0,
+            y: 0.0,
+            w: size.0,
+            h: size.1,
+        }
+    }
+
+    /// 这一块的中心。
+    pub fn center(self) -> (f64, f64) {
+        (self.x + self.w / 2.0, self.y + self.h / 2.0)
+    }
+
+    /// 点 `p` 在这一块里（左、上边算，右、下边不算）。
+    pub fn contains(self, p: (f64, f64)) -> bool {
+        p.0 >= self.x && p.0 < self.x + self.w && p.1 >= self.y && p.1 < self.y + self.h
+    }
+}
+
+/// 窗口里留给常驻的工具栏、状态栏与参数面板的边（物理像素）：画面只在窗口去掉这些边之后剩下的
+/// 那一块里摆放、缩放与平移。只有编辑视图有；平时四边都是 0，画面占满整个窗口。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Insets {
+    pub left: f64,
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+}
+
+impl Insets {
+    /// 没有留边：画面占满整个窗口。
+    pub const NONE: Insets = Insets {
+        left: 0.0,
+        top: 0.0,
+        right: 0.0,
+        bottom: 0.0,
+    };
+
+    /// 左右两边加起来占的宽。
+    pub fn horizontal(self) -> f64 {
+        self.left + self.right
+    }
+
+    /// 上下两边加起来占的高。
+    pub fn vertical(self) -> f64 {
+        self.top + self.bottom
+    }
+
+    /// 大小为 `win` 的窗口里画面能用的那一块（窗口坐标）；窗口小得盖不住这些边时宽或高是 0。
+    pub fn area(self, win: (f64, f64)) -> Rect {
+        Rect {
+            x: self.left,
+            y: self.top,
+            w: (win.0 - self.horizontal()).max(0.0),
+            h: (win.1 - self.vertical()).max(0.0),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct View {
     pub zoom: f64,
@@ -219,34 +281,39 @@ pub fn step_zoom_by(zoom: f64, steps: f64, factor: f64) -> f64 {
 impl View {
     /// 图像在窗口内居中。
     pub fn centered(img: (f64, f64), win: (f64, f64), zoom: f64) -> View {
+        View::centered_in(img, Rect::of(win), zoom)
+    }
+
+    /// 图像在 `area`（窗口里画面能用的那一块）里居中；放不下的轴贴着那一块的左（上）边。
+    pub fn centered_in(img: (f64, f64), area: Rect, zoom: f64) -> View {
         let mut v = View {
             zoom,
-            ox: 0.0,
-            oy: 0.0,
+            ox: area.x,
+            oy: area.y,
         };
-        v.clamp(img, win);
+        v.clamp_in(img, area);
         v
     }
 
-    /// 图像的中心对着窗口的中心：比窗口大的那条轴也居中（露出中间的一块），
-    /// [`View::centered`] 则是贴着左上角。
-    pub fn middle(img: (f64, f64), win: (f64, f64), zoom: f64) -> View {
+    /// 图像的中心对着 `area` 的中心：比它大的那条轴也居中（露出中间的一块），
+    /// [`View::centered_in`] 则是贴着左上角。
+    pub fn middle_in(img: (f64, f64), area: Rect, zoom: f64) -> View {
         let mut v = View {
             zoom,
-            ox: (win.0 - img.0 * zoom) / 2.0,
-            oy: (win.1 - img.1 * zoom) / 2.0,
+            ox: area.x + (area.w - img.0 * zoom) / 2.0,
+            oy: area.y + (area.h - img.1 * zoom) / 2.0,
         };
-        v.clamp(img, win);
+        v.clamp_in(img, area);
         v
     }
 
     /// 刚打开一张图时的视图：放得下的轴居中；放不下的轴，适应宽度、适应高度从开头看起
     /// （[`OpenZoom::reads_from_start`]），别的方式露出正中间的一块。
-    pub fn at_open(mode: OpenZoom, img: (f64, f64), win: (f64, f64), zoom: f64) -> View {
+    pub fn at_open_in(mode: OpenZoom, img: (f64, f64), area: Rect, zoom: f64) -> View {
         if mode.reads_from_start() {
-            View::centered(img, win, zoom)
+            View::centered_in(img, area, zoom)
         } else {
-            View::middle(img, win, zoom)
+            View::middle_in(img, area, zoom)
         }
     }
 
@@ -255,56 +322,90 @@ impl View {
         ((p.0 - self.ox) / self.zoom, (p.1 - self.oy) / self.zoom)
     }
 
-    /// 小于窗口的轴居中；大于窗口的轴不允许露出空白。
-    pub fn clamp(&mut self, img: (f64, f64), win: (f64, f64)) {
-        let axis = |o: f64, size: f64, win: f64| {
-            if size <= win {
-                (win - size) / 2.0
+    /// 小于 `area` 的轴居中；大于它的轴不允许露出空白。
+    pub fn clamp_in(&mut self, img: (f64, f64), area: Rect) {
+        let axis = |o: f64, size: f64, lo: f64, len: f64| {
+            if size <= len {
+                lo + (len - size) / 2.0
             } else {
-                o.clamp(win - size, 0.0)
+                o.clamp(lo + len - size, lo)
             }
         };
-        self.ox = axis(self.ox, img.0 * self.zoom, win.0);
-        self.oy = axis(self.oy, img.1 * self.zoom, win.1);
+        self.ox = axis(self.ox, img.0 * self.zoom, area.x, area.w);
+        self.oy = axis(self.oy, img.1 * self.zoom, area.y, area.h);
     }
 
     /// 缩放到 `zoom`，保持 `anchor`（窗口坐标）下的图像点不动。
-    pub fn zoom_about(&mut self, anchor: (f64, f64), zoom: f64, img: (f64, f64), win: (f64, f64)) {
+    pub fn zoom_about_in(&mut self, anchor: (f64, f64), zoom: f64, img: (f64, f64), area: Rect) {
         let (ix, iy) = self.to_image(anchor);
         self.zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
         self.ox = anchor.0 - ix * self.zoom;
         self.oy = anchor.1 - iy * self.zoom;
-        self.clamp(img, win);
+        self.clamp_in(img, area);
     }
 
-    pub fn pan(&mut self, dx: f64, dy: f64, img: (f64, f64), win: (f64, f64)) {
+    pub fn pan_in(&mut self, dx: f64, dy: f64, img: (f64, f64), area: Rect) {
         self.ox += dx;
         self.oy += dy;
-        self.clamp(img, win);
+        self.clamp_in(img, area);
     }
 
-    /// 往 `side` 那边看一段：看着的地方挪过去，一段是窗口宽（上下是高）的 `fraction`。
-    /// 没超出窗口的那条轴本来就居中，不动；挪到图的边上就停住。
-    pub fn pan_toward(&mut self, side: Side, fraction: f64, img: (f64, f64), win: (f64, f64)) {
+    /// 往 `side` 那边看一段：看着的地方挪过去，一段是 `area` 宽（上下是高）的 `fraction`。
+    /// 没超出 `area` 的那条轴本来就居中，不动；挪到图的边上就停住。
+    pub fn pan_toward_in(&mut self, side: Side, fraction: f64, img: (f64, f64), area: Rect) {
         // 看着的地方往左，画面就往右走：位移与方向相反
         let (dx, dy) = match side {
-            Side::Left => (win.0 * fraction, 0.0),
-            Side::Right => (-win.0 * fraction, 0.0),
-            Side::Top => (0.0, win.1 * fraction),
-            Side::Bottom => (0.0, -win.1 * fraction),
+            Side::Left => (area.w * fraction, 0.0),
+            Side::Right => (-area.w * fraction, 0.0),
+            Side::Top => (0.0, area.h * fraction),
+            Side::Bottom => (0.0, -area.h * fraction),
         };
-        self.pan(dx, dy, img, win);
+        self.pan_in(dx, dy, img, area);
     }
 
-    /// 一口气看到 `side` 那一边的边缘：图的那条边贴着窗口的同一条边。没超出窗口的轴不动。
-    pub fn pan_to_edge(&mut self, side: Side, img: (f64, f64), win: (f64, f64)) {
+    /// 一口气看到 `side` 那一边的边缘：图的那条边贴着 `area` 的同一条边。没超出 `area` 的轴不动。
+    pub fn pan_to_edge_in(&mut self, side: Side, img: (f64, f64), area: Rect) {
         match side {
-            Side::Left => self.ox = 0.0,
-            Side::Right => self.ox = win.0 - img.0 * self.zoom,
-            Side::Top => self.oy = 0.0,
-            Side::Bottom => self.oy = win.1 - img.1 * self.zoom,
+            Side::Left => self.ox = area.x,
+            Side::Right => self.ox = area.x + area.w - img.0 * self.zoom,
+            Side::Top => self.oy = area.y,
+            Side::Bottom => self.oy = area.y + area.h - img.1 * self.zoom,
         }
-        self.clamp(img, win);
+        self.clamp_in(img, area);
+    }
+
+    // 下面是没有留边（画面占满整个窗口 `win`）时的写法，等于 `Rect::of(win)` 上的 `_in` 版本。
+
+    /// 小于窗口的轴居中；大于窗口的轴不允许露出空白。
+    #[cfg(test)]
+    pub fn clamp(&mut self, img: (f64, f64), win: (f64, f64)) {
+        self.clamp_in(img, Rect::of(win));
+    }
+
+    /// 缩放到 `zoom`，保持 `anchor`（窗口坐标）下的图像点不动。
+    #[cfg(test)]
+    pub fn zoom_about(&mut self, anchor: (f64, f64), zoom: f64, img: (f64, f64), win: (f64, f64)) {
+        self.zoom_about_in(anchor, zoom, img, Rect::of(win));
+    }
+
+    #[cfg(test)]
+    pub fn pan_toward(&mut self, side: Side, fraction: f64, img: (f64, f64), win: (f64, f64)) {
+        self.pan_toward_in(side, fraction, img, Rect::of(win));
+    }
+
+    #[cfg(test)]
+    pub fn pan_to_edge(&mut self, side: Side, img: (f64, f64), win: (f64, f64)) {
+        self.pan_to_edge_in(side, img, Rect::of(win));
+    }
+
+    #[cfg(test)]
+    pub fn middle(img: (f64, f64), win: (f64, f64), zoom: f64) -> View {
+        View::middle_in(img, Rect::of(win), zoom)
+    }
+
+    #[cfg(test)]
+    pub fn at_open(mode: OpenZoom, img: (f64, f64), win: (f64, f64), zoom: f64) -> View {
+        View::at_open_in(mode, img, Rect::of(win), zoom)
     }
 }
 
@@ -325,10 +426,8 @@ pub struct Plan {
     pub view: View,
 }
 
-/// - `anchor_img`：缩放锚点对应的图像坐标；
-/// - `anchor_screen`：锚点当前的屏幕坐标（缩放后它仍应停在原处）；
-/// - `wa`：可用工作区（屏幕去掉任务栏）；
-/// - `min`：窗口最小尺寸。
+/// 窗口里没有留边（画面占满整个窗口）时的 [`plan_window_in`]。
+#[cfg(test)]
 pub fn plan_window(
     img: (f64, f64),
     zoom: f64,
@@ -337,26 +436,65 @@ pub fn plan_window(
     wa: Rect,
     min: (f64, f64),
 ) -> Plan {
+    plan_window_in(img, zoom, anchor_img, anchor_screen, wa, min, Insets::NONE)
+}
+
+/// 窗口随图缩放：窗口是“缩放后的图加上 `insets` 留的边”，不小于 `min`，也不超出工作区 `wa`。
+///
+/// - `anchor_img`：缩放锚点对应的图像坐标；
+/// - `anchor_screen`：锚点当前的屏幕坐标（缩放后它仍应停在原处）；
+/// - `wa`：可用工作区（屏幕去掉任务栏）；
+/// - `min`：窗口最小尺寸；
+/// - `insets`：窗口里给工具栏、状态栏、参数面板留的边（编辑视图才有），图只在剩下的那一块里摆。
+pub fn plan_window_in(
+    img: (f64, f64),
+    zoom: f64,
+    anchor_img: (f64, f64),
+    anchor_screen: (f64, f64),
+    wa: Rect,
+    min: (f64, f64),
+    insets: Insets,
+) -> Plan {
     let zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
     let (sw, sh) = (img.0 * zoom, img.1 * zoom);
-    let w = sw.round().max(min.0).min(wa.w);
-    let h = sh.round().max(min.1).min(wa.h);
+    let w = (sw + insets.horizontal()).round().max(min.0).min(wa.w);
+    let h = (sh + insets.vertical()).round().max(min.1).min(wa.h);
+    let area = insets.area((w, h));
 
-    // 假定图像在窗口内居中（放得下的轴）或贴边（放不下的轴），反推窗口左上角
-    let place = |s: f64, win: f64, anchor_i: f64, anchor_s: f64, lo: f64, span: f64| {
-        let o = if s <= win { (win - s) / 2.0 } else { 0.0 };
+    // 假定图像在画面可用的那一块里居中（放得下的轴）或贴着它的起点（放不下的轴），反推窗口左上角
+    let place = |s: f64,
+                 win: f64,
+                 (lo_in, len): (f64, f64),
+                 anchor_i: f64,
+                 anchor_s: f64,
+                 (lo, span): (f64, f64)| {
+        let o = lo_in + if s <= len { (len - s) / 2.0 } else { 0.0 };
         let p = anchor_s - o - anchor_i * zoom;
         p.clamp(lo, (lo + span - win).max(lo))
     };
-    let px = place(sw, w, anchor_img.0, anchor_screen.0, wa.x, wa.w);
-    let py = place(sh, h, anchor_img.1, anchor_screen.1, wa.y, wa.h);
+    let px = place(
+        sw,
+        w,
+        (area.x, area.w),
+        anchor_img.0,
+        anchor_screen.0,
+        (wa.x, wa.w),
+    );
+    let py = place(
+        sh,
+        h,
+        (area.y, area.h),
+        anchor_img.1,
+        anchor_screen.1,
+        (wa.y, wa.h),
+    );
 
     let mut view = View {
         zoom,
         ox: anchor_screen.0 - px - anchor_img.0 * zoom,
         oy: anchor_screen.1 - py - anchor_img.1 * zoom,
     };
-    view.clamp(img, (w, h));
+    view.clamp_in(img, area);
     Plan {
         size: (w as u32, h as u32),
         pos: (px.round() as i32, py.round() as i32),
@@ -970,5 +1108,163 @@ mod tests {
         let before = v;
         v.pan_to_edge(Side::Bottom, img, win);
         assert_eq!(v, before);
+    }
+
+    /// 编辑视图的留边：上面一条工具栏、下面一条状态栏、右边一列参数面板。
+    const EDIT_INSETS: Insets = Insets {
+        left: 0.0,
+        top: 36.0,
+        right: 364.0,
+        bottom: 27.0,
+    };
+
+    #[test]
+    fn insets_leave_the_rest_of_the_window_to_the_picture() {
+        let area = EDIT_INSETS.area((1000.0, 700.0));
+        assert_eq!(
+            area,
+            Rect {
+                x: 0.0,
+                y: 36.0,
+                w: 636.0,
+                h: 637.0
+            }
+        );
+        assert_eq!(area.center(), (318.0, 354.5));
+        assert!(area.contains((0.0, 36.0)) && area.contains((635.0, 672.0)));
+        assert!(!area.contains((636.0, 100.0)) && !area.contains((10.0, 35.0)));
+        assert!(!area.contains((10.0, 673.0)));
+        // 没留边：整个窗口
+        assert_eq!(Insets::NONE.area((300.0, 200.0)), Rect::of((300.0, 200.0)));
+        // 窗口小得盖不住这些边：画面那一块没有了，但不会是负数
+        let squeezed = EDIT_INSETS.area((100.0, 40.0));
+        assert_eq!((squeezed.w, squeezed.h), (0.0, 0.0));
+    }
+
+    #[test]
+    fn a_picture_is_centered_and_clamped_inside_the_area_not_the_window() {
+        let area = EDIT_INSETS.area((1000.0, 700.0));
+        // 小图：在那一块里居中（不是在整个窗口里）
+        let small = View::centered_in((100.0, 100.0), area, 1.0);
+        assert_eq!((small.ox, small.oy), (268.0, 36.0 + (637.0 - 100.0) / 2.0));
+        // 大图：贴着那一块的左上角，往哪边拖都不能让那一块露出空白
+        let img = (2000.0, 1500.0);
+        let mut v = View::centered_in(img, area, 1.0);
+        assert_eq!((v.ox, v.oy), (0.0, 36.0));
+        v.pan_in(500.0, 500.0, img, area);
+        assert_eq!((v.ox, v.oy), (0.0, 36.0));
+        v.pan_in(-5000.0, -5000.0, img, area);
+        assert_eq!((v.ox, v.oy), (636.0 - 2000.0, 36.0 + 637.0 - 1500.0));
+        // 缩放以光标处为不动点：缩小一半之后还是比那一块大，光标下的还是原来那一点
+        let mut v = View::middle_in(img, area, 1.0);
+        let anchor = (300.0, 300.0);
+        let before = v.to_image(anchor);
+        v.zoom_about_in(anchor, 0.5, img, area);
+        let after = v.to_image(anchor);
+        assert!((before.0 - after.0).abs() < 1e-9 && (before.1 - after.1).abs() < 1e-9);
+        // 缩得比那一块还小：居中，不再认光标
+        v.zoom_about_in(anchor, 0.25, img, area);
+        assert_eq!(v.ox, (636.0 - 500.0) / 2.0);
+        assert_eq!(v.oy, 36.0 + (637.0 - 375.0) / 2.0);
+    }
+
+    #[test]
+    fn the_open_view_uses_the_area_too() {
+        let area = EDIT_INSETS.area((1000.0, 700.0));
+        let img = (3000.0, 400.0);
+        // 适应宽度：从开头（那一块的上边）看起
+        let zoom = fit_width_zoom(img, (area.w, area.h));
+        let v = View::at_open_in(OpenZoom::FitWidth, img, area, zoom);
+        assert!(v.ox.abs() < 1e-9, "ox = {}", v.ox);
+        assert!((v.oy - (36.0 + (637.0 - 400.0 * zoom) / 2.0)).abs() < 1e-9);
+        // 别的方式：中间的一块对着那一块的中心
+        let v = View::at_open_in(OpenZoom::Actual, img, area, 1.0);
+        assert_eq!(v.ox, (636.0 - 3000.0) / 2.0);
+        assert_eq!(v.oy, 36.0 + (637.0 - 400.0) / 2.0);
+    }
+
+    #[test]
+    fn keyboard_panning_moves_by_the_area_not_the_window() {
+        let area = EDIT_INSETS.area((1000.0, 700.0));
+        let img = (3000.0, 3000.0);
+        let mut v = View::middle_in(img, area, 1.0);
+        let at = v;
+        v.pan_toward_in(Side::Right, 0.25, img, area);
+        assert_eq!((v.ox - at.ox, v.oy - at.oy), (-636.0 * 0.25, 0.0));
+        v.pan_toward_in(Side::Top, 0.5, img, area);
+        assert_eq!(v.oy - at.oy, 637.0 * 0.5);
+        // 一口气到边：图的边贴着那一块的边（不是窗口的边）
+        v.pan_to_edge_in(Side::Left, img, area);
+        v.pan_to_edge_in(Side::Top, img, area);
+        assert_eq!((v.ox, v.oy), (0.0, 36.0));
+        v.pan_to_edge_in(Side::Right, img, area);
+        v.pan_to_edge_in(Side::Bottom, img, area);
+        assert_eq!((v.ox, v.oy), (636.0 - 3000.0, 36.0 + 637.0 - 3000.0));
+    }
+
+    #[test]
+    fn the_window_grows_by_the_insets_and_the_picture_stays_where_it_was() {
+        // 800×600 的图 100% 显示在窗口里，窗口左上角在屏幕 (500, 300)，锚点是图的中心
+        let img = (800.0, 600.0);
+        let anchor_img = (400.0, 300.0);
+        let anchor_screen = (500.0 + 400.0, 300.0 + 300.0);
+        let min = (160.0, 120.0);
+        let p = plan_window_in(img, 1.0, anchor_img, anchor_screen, WA, min, EDIT_INSETS);
+        // 窗口 = 图 + 留的边
+        assert_eq!(p.size, (800 + 364, 600 + 36 + 27));
+        // 图在屏幕上没动：左边还在 500；上边还在 300（窗口往上长出了工具栏那么高）
+        assert_eq!(p.pos, (500, 300 - 36));
+        assert_eq!((p.view.ox, p.view.oy), (0.0, 36.0));
+        let on_screen = (p.pos.0 as f64 + p.view.ox, p.pos.1 as f64 + p.view.oy);
+        assert_eq!(on_screen, (500.0, 300.0));
+        // 留边收掉：窗口缩回，图还是在原处
+        let back = plan_window_in(img, 1.0, anchor_img, anchor_screen, WA, min, Insets::NONE);
+        assert_eq!((back.size, back.pos), ((800, 600), (500, 300)));
+    }
+
+    #[test]
+    fn a_window_that_would_leave_the_work_area_is_kept_inside_it() {
+        let img = (800.0, 600.0);
+        let min = (160.0, 120.0);
+        // 贴着右下角的小窗：加了留边之后整个窗口往左上挪回工作区里
+        let anchor_screen = (1900.0, 1000.0);
+        let p = plan_window_in(
+            img,
+            1.0,
+            (400.0, 300.0),
+            anchor_screen,
+            WA,
+            min,
+            EDIT_INSETS,
+        );
+        assert_eq!(p.size, (1164, 663));
+        assert_eq!(p.pos, (1920 - 1164, 1040 - 663));
+        // 图比工作区还大：窗口就是工作区，图只露出留边之外的一块
+        let big = plan_window_in(
+            (6000.0, 4000.0),
+            1.0,
+            (3000.0, 2000.0),
+            (960.0, 520.0),
+            WA,
+            min,
+            EDIT_INSETS,
+        );
+        assert_eq!(big.size, (1920, 1040));
+        let area = EDIT_INSETS.area((1920.0, 1040.0));
+        let (ox, oy) = (big.view.ox, big.view.oy);
+        assert!(ox <= area.x && ox + 6000.0 >= area.x + area.w, "ox = {ox}");
+        assert!(oy <= area.y && oy + 4000.0 >= area.y + area.h, "oy = {oy}");
+    }
+
+    #[test]
+    fn a_small_picture_is_centered_in_the_area_of_a_window_held_up_by_the_minimum() {
+        // 最小尺寸大于“图 + 留边”：窗口按最小的来，图在可用的那一块里居中
+        let img = (100.0, 80.0);
+        let min = (560.0, 300.0);
+        let p = plan_window_in(img, 1.0, (50.0, 40.0), (700.0, 500.0), WA, min, EDIT_INSETS);
+        assert_eq!(p.size, (560, 300));
+        let area = EDIT_INSETS.area((560.0, 300.0));
+        assert_eq!(p.view.ox, area.x + (area.w - 100.0) / 2.0);
+        assert_eq!(p.view.oy, area.y + (area.h - 80.0) / 2.0);
     }
 }

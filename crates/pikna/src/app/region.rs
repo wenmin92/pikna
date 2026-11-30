@@ -7,7 +7,7 @@ use pikna_raster::Quality;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::window::CursorIcon;
 
-use super::{App, Drag, ToastKind, DRAG_THRESHOLD, MIN_WIN};
+use super::{App, Drag, ToastKind, DRAG_THRESHOLD};
 use crate::keymap::{Button, Mods};
 use crate::platform;
 use crate::ui::canvas::Canvas;
@@ -163,27 +163,32 @@ impl App {
         let Some(region) = region_in_image(self.view, img, a, b, MIN_BAND_PX) else {
             return;
         };
-        let size = win.inner_size();
-        let win_size = (f64::from(size.width), f64::from(size.height));
+        let (ins, pic_area) = (self.insets(), self.pic_area());
         let wa = platform::work_area(win.current_monitor());
         // 窗口随图、又知道窗口在屏幕上的位置：让这一块占满工作区，窗口也变成那么大；
-        // 全屏，或系统不让程序知道窗口在哪儿（Wayland）：窗口大小不动，让这一块占满现在的窗口
+        // 全屏，或系统不让程序知道窗口在哪儿（Wayland）：窗口大小不动，让这一块占满现在的窗口。
+        // 编辑视图里两种都要去掉给工具栏、状态栏与参数面板留的边
         let old_pos = if self.fullscreen {
             None
         } else {
             win.outer_position().ok()
         };
-        let area = if old_pos.is_some() {
-            (wa.w, wa.h)
+        let room = if old_pos.is_some() {
+            (wa.w - ins.horizontal(), wa.h - ins.vertical())
         } else {
-            win_size
+            (pic_area.w, pic_area.h)
         };
-        let (zoom, center) = zoom_for(region, area);
+        let (zoom, center) = zoom_for(region, room);
         match old_pos {
             Some(old_pos) => {
-                // 框的中心放在工作区正中；窗口大小、位置与视图一起定
-                let anchor_screen = (wa.x + wa.w / 2.0, wa.y + wa.h / 2.0);
-                let plan = view::plan_window(img, zoom, center, anchor_screen, wa, MIN_WIN);
+                // 框的中心放在可用那一块的正中（窗口占满工作区时，那一块要让开留的边）；
+                // 窗口大小、位置与视图一起定
+                let anchor_screen = (
+                    wa.x + ins.left + room.0 / 2.0,
+                    wa.y + ins.top + room.1 / 2.0,
+                );
+                let min = self.frame_min();
+                let plan = view::plan_window_in(img, zoom, center, anchor_screen, wa, min, ins);
                 let _ = win.request_inner_size(PhysicalSize::new(plan.size.0, plan.size.1));
                 win.set_outer_position(PhysicalPosition::new(plan.pos.0, plan.pos.1));
                 // 窗口挪了之后，指针的窗口内坐标随之改变；系统补发的移动消息可能晚到，先按位移修正
@@ -192,13 +197,14 @@ impl App {
                 self.view = plan.view;
             }
             None => {
-                // 框的中心放在窗口正中，再把空白收掉
+                // 框的中心放在画面那一块的正中，再把空白收掉
+                let mid = pic_area.center();
                 self.view = View {
                     zoom,
-                    ox: win_size.0 / 2.0 - center.0 * zoom,
-                    oy: win_size.1 / 2.0 - center.1 * zoom,
+                    ox: mid.0 - center.0 * zoom,
+                    oy: mid.1 - center.1 * zoom,
                 };
-                self.view.clamp(img, win_size);
+                self.view.clamp_in(img, pic_area);
             }
         }
         self.quality = Quality::Fast;

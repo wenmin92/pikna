@@ -1,10 +1,12 @@
-//! 编辑视图：工具栏换成编辑用的那一套，随时能对比原图。
+//! 编辑视图：一个专门用来改图的窗口布局，随时能对比原图。
 //!
 //! 进出用 `edit-view`（默认 `Tab`）。在编辑视图里：
 //!
-//! - 工具栏（指针碰顶边呼出）是撤销与重做、对比、旋转、裁剪、缩放、画布、调色、滤镜、另存为，
-//!   编辑用的按钮都摆在手边，不必在右键菜单里一层层找；
-//! - 对着这张图改的面板（缩放、裁剪、滤镜……）开着，点别的编辑按钮就直接换过去，不必先点“取消”；
+//! - 窗口顶上常驻着编辑工具栏（撤销与重做、对比、旋转、裁剪、缩放、画布、调色、滤镜、另存为），
+//!   窗口底下是状态栏（改没改、能撤销几步、在对比什么）。它们都不盖在图上：窗口是图加上这些栏，
+//!   进出时图在屏幕上不动（见 [`super::frame`]）；
+//! - 对着这张图改的面板（缩放、裁剪、滤镜、另存为、识别文字……）钉在窗口右边的一列里，
+//!   不再盖在图上，窗口随之长出一列；开着它，点别的编辑按钮就直接换过去，不必先点“取消”；
 //! - `compare`（默认 `D`）轮流看编辑后、原图、左右分屏。分屏是同一个视图：缩放、拖动画面时两边一起动，
 //!   同一处细节左右总是对得上；中间的分界线可以拖。
 //!
@@ -22,14 +24,13 @@ use super::{App, Drag, DONE_FLASH};
 use crate::compare::{self, Compare};
 use crate::picture::Picture;
 use crate::ui::canvas::Canvas;
+use crate::ui::form;
 use crate::ui::overlay::{self, Tone};
 use crate::ui::text::Text;
 use crate::ui::toolbar::{bar_height, Action, Bar};
-use crate::view::View;
+use crate::view::{Insets, View};
 
-/// 进入编辑视图时，工具栏先亮这么久，让人看见它换了一套。
-const REVEAL_ENTER: Duration = Duration::from_millis(2600);
-/// 退出时按钮又换回来，也亮一小会儿。
+/// 退出编辑视图时，看图的那一套按钮换回来，亮一小会儿让人看见。
 const REVEAL_LEAVE: Duration = Duration::from_millis(1200);
 /// 进入编辑视图的提示停留多久。
 const ENTER_FLASH: Duration = Duration::from_millis(4500);
@@ -81,27 +82,30 @@ impl App {
         }
     }
 
+    /// 进入编辑视图：工具栏钉在窗口顶上，窗口给它、状态栏与（开着面板时）右边那一列长出地方，
+    /// 图在屏幕上不动。
     fn enter_edit_view(&mut self) {
         self.edit_view = true;
-        self.chrome.reveal_for(Instant::now(), REVEAL_ENTER);
+        self.chrome.set_pinned(true);
+        self.sync_frame();
         let leave = match self.keymap.hint(Action::EditView) {
             Some(key) => format!("{key} 或 Esc 退出"),
             None => "Esc 退出".to_string(),
         };
-        let how = if self.chrome.enabled() {
-            "指针移到窗口顶边呼出编辑工具栏"
-        } else {
-            "工具栏在设置里关着，编辑请用右键菜单"
-        };
         self.flash(
-            format!("编辑视图：{how}，{leave}"),
+            format!("编辑视图：{leave}"),
             Tone::Normal,
             Some(ENTER_FLASH),
         );
+        // 开着的面板（进来之前就开着的缩放、另存为……）这时才有了右边那一列，钉过去
+        if self.tool.is_some() {
+            self.make_room_for_tool();
+        }
+        self.request_redraw();
     }
 
     /// 退出编辑视图；本来就没在里面返回 `false`。对着这张图改的面板还开着就收起它（等于点了“取消”），
-    /// 对比也一并收起。
+    /// 对比也一并收起；窗口收回成只有图，看图的工具栏回到“碰顶边才弹”。
     pub(super) fn leave_edit_view(&mut self) -> bool {
         if !self.edit_view {
             return false;
@@ -111,7 +115,14 @@ impl App {
             self.close_tool();
         }
         self.reset_compare();
+        self.chrome.set_pinned(false);
         self.chrome.reveal_for(Instant::now(), REVEAL_LEAVE);
+        // 没有面板可收时窗口还留着那几条栏，这里收回来（有面板时 `close_tool` 已经收过，这一句什么也不做）
+        self.sync_frame();
+        // 还开着的别的面板（对着画面的另存为、识别文字，原来钉在右边的那一列）这下浮回画面里，要有地方放
+        if self.tool.is_some() {
+            self.make_room_for_tool();
+        }
         self.flash("已回到看图".into(), Tone::Normal, Some(DONE_FLASH));
         self.request_redraw();
         true
@@ -140,22 +151,55 @@ impl App {
         true
     }
 
-    // ---------- 分屏的分界线 ----------
+    // ---------- 窗口的几条栏 ----------
 
-    /// 分界线在窗口里的横坐标；眼前不是分屏就是 `None`。
+    /// 编辑视图里画窗口的几条栏要用的东西；不在编辑视图是 `None`（那时画面占满整个窗口）。
+    /// 重绘前（还没借画布时）调用。
+    pub(super) fn bars(&self) -> Option<Bars> {
+        if !self.edit_view {
+            return None;
+        }
+        Some(Bars {
+            insets: self.insets(),
+            column: self.dock_column(self.inner_size_f64()),
+            status: self.edit_status,
+            left: self.status_left(),
+            right: self.edit_state().text(),
+        })
+    }
+
+    /// 状态栏右边写的编辑状态。
+    fn edit_state(&self) -> EditState {
+        EditState {
+            busy: self.editing(),
+            dirty: self.history.dirty(),
+            undo: self.history.undo_steps(),
+            redo: self.history.redo_steps(),
+            compare: self.compare_mode(),
+        }
+    }
+
+    /// 分界线在窗口里的横坐标；眼前不是分屏就是 `None`。分界线是在画面那一块里按比例摆的
+    /// （编辑视图里画面那一块比窗口窄，右边还有参数面板，见 [`App::pic_area`]）。
     fn divider_x(&self) -> Option<i32> {
         if self.compare_mode() != Compare::Split {
             return None;
         }
-        let width = self.window.as_ref()?.inner_size().width as i32;
-        Some(compare::split_x(self.split, width))
+        self.window.as_ref()?;
+        let area = self.pic_area();
+        Some(area.x.round() as i32 + compare::split_x(self.split, area.w.round() as i32))
     }
 
-    /// 指针在分界线上（离它不到抓取范围）。
+    /// 指针在分界线上（离它不到抓取范围）。编辑视图里线只画在画面那一块里，
+    /// 压在工具栏或状态栏上的不算。
     pub(super) fn over_divider(&self) -> bool {
         let reach = compare::grab_reach(self.em());
-        self.divider_x()
-            .is_some_and(|x| compare::near_divider(self.cursor.0, x, reach))
+        let area = self.pic_area();
+        let inside = (area.y..area.y + area.h).contains(&self.cursor.1);
+        inside
+            && self
+                .divider_x()
+                .is_some_and(|x| compare::near_divider(self.cursor.0, x, reach))
     }
 
     /// 左键按在分界线上：开始拖它，返回真表示已处理（不再当作拖动图像或双击）。
@@ -174,11 +218,12 @@ impl App {
     /// 指针移动：拖着分界线就让它跟着走（返回真，这次移动到此为止）；
     /// 没拖时，指针在线上换成左右拖的光标，离开了换回来。
     pub(super) fn divider_moved(&mut self) -> bool {
-        let Some(width) = self.window.as_ref().map(|w| w.inner_size().width as i32) else {
+        if self.window.is_none() {
             return false;
-        };
+        }
         if self.divider_drag {
-            self.split = compare::split_at(self.cursor.0, width);
+            let area = self.pic_area();
+            self.split = compare::split_at(self.cursor.0 - area.x, area.w.round() as i32);
             self.request_redraw();
             return true;
         }
@@ -198,6 +243,64 @@ impl App {
         self.divider_drag = false;
         self.request_redraw();
         true
+    }
+}
+
+// ---------- 状态栏 ----------
+
+/// 编辑视图里画窗口的几条栏要用的东西。
+pub(super) struct Bars {
+    /// 窗口里留的边。
+    pub insets: Insets,
+    /// 钉在右边那一列的参数面板占的位置；没有钉着的面板是 `None`。
+    pub column: Option<form::Rect>,
+    /// 要不要状态栏（`edit.status_bar`）；没有的话消息仍用平时的信息条。
+    pub status: bool,
+    /// 状态栏左边：消息或这张图的信息，与语气。
+    pub left: Option<(String, Tone)>,
+    /// 状态栏右边：编辑状态。
+    pub right: String,
+}
+
+/// 状态栏右边写的编辑状态：改没改、能撤销几步、在对比什么。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct EditState {
+    /// 改图的作业还在后台做。
+    pub busy: bool,
+    /// 有没存盘的修改。
+    pub dirty: bool,
+    /// 能撤销、能重做几步。
+    pub undo: usize,
+    pub redo: usize,
+    /// 眼前在看什么。
+    pub compare: Compare,
+}
+
+impl EditState {
+    /// 写成一句话，各段用“ · ”隔开；总有第一段（改没改），后面几段有才写。
+    pub(super) fn text(self) -> String {
+        let first = if self.busy {
+            "正在处理…"
+        } else if self.dirty {
+            "有未保存的修改"
+        } else if self.undo > 0 {
+            "改动已保存"
+        } else {
+            "未改动"
+        };
+        let mut parts = vec![first.to_string()];
+        if self.undo > 0 {
+            parts.push(format!("可撤销 {} 步", self.undo));
+        }
+        if self.redo > 0 {
+            parts.push(format!("可重做 {} 步", self.redo));
+        }
+        match self.compare {
+            Compare::After => {}
+            Compare::Original => parts.push("对比：原图".to_string()),
+            Compare::Split => parts.push("对比：分屏".to_string()),
+        }
+        parts.join(" · ")
     }
 }
 
@@ -254,12 +357,46 @@ pub(super) fn paint_compare(
     }
 }
 
+/// 标记画在哪里：画布从哪里起，到哪里止。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Field {
+    /// 标签离画布顶要避开的一条：平时的看图，工具栏弹出来会盖住窗口顶上那一条，标签摆在它下面，
+    /// 工具栏收起时标签也不跳。编辑视图里画布本来就在工具栏下面，是 0。
+    pub clear_top: i32,
+    /// 画面那一块有多宽：右边的标签靠着它的右边，不是画布的右边（编辑视图里右边还有参数面板）。
+    pub width: i32,
+}
+
+impl Field {
+    /// 平时的看图：画布是整个窗口，顶上要给弹出的工具栏让开一条。
+    pub(super) fn window(width: i32, em: u32) -> Field {
+        Field {
+            clear_top: bar_height(em),
+            width,
+        }
+    }
+
+    /// 编辑视图：画布是工具栏下面、状态栏上面的那一块，宽是画面那一块的宽。
+    pub(super) fn picture(width: i32) -> Field {
+        Field {
+            clear_top: 0,
+            width,
+        }
+    }
+}
+
 /// 对比时画面上的标记：看原图时角上一枚“原图”；分屏时中间的分界线（带握柄），
-/// 线两边各一枚“原图”“编辑后”（放不下就不画）。标签摆在工具栏那一条的下面，
-/// 这样工具栏露出来时不会盖住它们，也不会因为工具栏收起而跳动。
-pub(super) fn paint_marks(c: &mut Canvas, text: &mut Text, em: u32, mode: Compare, split_x: i32) {
+/// 线两边各一枚“原图”“编辑后”（放不下就不画）。`split_x` 是分界线在画布里的横坐标。
+pub(super) fn paint_marks(
+    c: &mut Canvas,
+    text: &mut Text,
+    em: u32,
+    mode: Compare,
+    split_x: i32,
+    field: Field,
+) {
     let margin = (em as f32 * 0.6).round() as i32;
-    let top = bar_height(em) + margin;
+    let top = field.clear_top + margin;
     match mode {
         Compare::After => {}
         Compare::Original => overlay::chip(c, text, em, margin, top, "原图"),
@@ -270,9 +407,9 @@ pub(super) fn paint_marks(c: &mut Canvas, text: &mut Text, em: u32, mode: Compar
             if split_x >= left_w + 2 * margin {
                 overlay::chip(c, text, em, margin, top, "原图");
             }
-            let room = c.w as i32 - split_x;
+            let room = field.width - split_x;
             if room >= right_w + 2 * margin {
-                overlay::chip(c, text, em, c.w as i32 - margin - right_w, top, "编辑后");
+                overlay::chip(c, text, em, field.width - margin - right_w, top, "编辑后");
             }
         }
     }

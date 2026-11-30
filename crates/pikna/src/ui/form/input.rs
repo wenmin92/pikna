@@ -508,10 +508,13 @@ impl Form {
             return Event::None;
         }
         if self.title_rect().contains(x, y) {
-            self.drag = Some(Drag::Panel {
-                dx: x - self.panel.x,
-                dy: y - self.panel.y,
-            });
+            // 钉在一列上的面板不跟着鼠标走：点在标题上只是点在面板上
+            if self.column.is_none() {
+                self.drag = Some(Drag::Panel {
+                    dx: x - self.panel.x,
+                    dy: y - self.panel.y,
+                });
+            }
             return Event::None;
         }
         if let Some(i) = self.scrollbar_at(x, y) {

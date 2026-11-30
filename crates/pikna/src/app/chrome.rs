@@ -18,6 +18,9 @@ pub(super) struct Chrome {
     toolbar: Toolbar,
     /// 设置里关了工具栏（`ui.toolbar`）：碰顶边不弹，进出编辑视图也不亮。
     off: bool,
+    /// 钉住：常驻在窗口顶上，不收起（编辑视图里的编辑工具栏，窗口里给它留着位置）。
+    /// 它是编辑视图的一部分，不受 `ui.toolbar` 管，那个设置只管看图时碰顶边弹出的那一条。
+    pinned: bool,
     /// 设置里改过的收起等待（`ui.toolbar_delay`）；没改就是 [`HIDE_DELAY`]。
     hide_delay: Option<Duration>,
     visible: bool,
@@ -28,6 +31,7 @@ pub(super) struct Chrome {
 
 impl Chrome {
     /// 设置里有没有关掉工具栏（`ui.toolbar`）。
+    #[cfg(test)]
     pub fn enabled(&self) -> bool {
         !self.off
     }
@@ -48,15 +52,31 @@ impl Chrome {
         LEAVE_DELAY.min(self.hide_delay())
     }
 
-    /// 设置里开关工具栏：关了就马上收起来，也不会再弹。
+    /// 设置里开关工具栏：关了就马上收起来，也不会再弹（钉住的那一条不收：它是编辑视图的一部分）。
     pub fn set_enabled(&mut self, on: bool) {
         self.off = !on;
         if self.off {
-            self.visible = false;
+            self.visible = self.pinned;
             self.hide_at = None;
             self.hover = None;
             self.pressed = None;
         }
+    }
+
+    /// 钉住（`true`，进编辑视图）或放开（`false`，退出）工具栏：钉住的亮着不收，按钮换了一套，
+    /// 原来悬停与按下的那个按钮已经不在了；放开时先收起来，要不要再亮一小会儿由调用方用 [`Chrome::reveal_for`] 定。
+    pub fn set_pinned(&mut self, on: bool) {
+        self.pinned = on;
+        self.visible = on;
+        self.hide_at = None;
+        self.hover = None;
+        self.pressed = None;
+    }
+
+    /// 钉住着（编辑视图里）。
+    #[cfg(test)]
+    pub fn pinned(&self) -> bool {
+        self.pinned
     }
 
     /// 指针移到 `pos`（窗口坐标）。`reveal` 为假时（例如正在拖动）不会因为碰到顶边而弹出。
@@ -74,7 +94,7 @@ impl Chrome {
         if self.visible {
             if over_bar {
                 self.hide_at = None;
-            } else if self.hide_at.is_none() {
+            } else if self.hide_at.is_none() && !self.pinned {
                 self.hide_at = Some(now + self.hide_delay());
             }
         } else if reveal && !self.off && (0..hot).contains(&pos.1) {
@@ -92,7 +112,7 @@ impl Chrome {
     /// 指针离开了窗口。
     pub fn on_leave(&mut self, now: Instant) -> bool {
         let changed = self.hover.take().is_some();
-        if self.visible {
+        if self.visible && !self.pinned {
             let due = now + self.leave_delay();
             self.hide_at = Some(self.hide_at.map_or(due, |t| t.min(due)));
         }
@@ -102,7 +122,7 @@ impl Chrome {
     /// 到点收起。返回是否真的收起了。
     pub fn tick(&mut self, now: Instant) -> bool {
         // 按住按钮期间不收，免得松手前条先没了
-        if self.pressed.is_some() || !self.hide_at.is_some_and(|t| now >= t) {
+        if self.pinned || self.pressed.is_some() || !self.hide_at.is_some_and(|t| now >= t) {
             return false;
         }
         self.visible = false;
@@ -142,7 +162,7 @@ impl Chrome {
     /// 不等指针碰顶边，先把工具栏亮出来，`stay` 之后收起（指针移到条上就一直留着）。
     /// 换了一套按钮（进出编辑视图）时用：让人看见它变成了什么。
     pub fn reveal_for(&mut self, now: Instant, stay: Duration) {
-        if self.off {
+        if self.off || self.pinned {
             return;
         }
         self.visible = true;
@@ -385,5 +405,63 @@ mod tests {
         assert_eq!(c.hit((empty, 5), &l), None, "测试点要落在没有按钮的空白处");
         assert!(c.covers((empty, 5), &l), "空白处也盖着画面");
         assert!(!c.covers((5, l.bar_h), &l), "条下沿以下是画面");
+    }
+
+    #[test]
+    fn a_pinned_bar_is_always_up_and_never_hides_by_itself() {
+        let (mut c, now) = (Chrome::default(), Instant::now());
+        let l = lay();
+        c.set_pinned(true);
+        assert!(c.pinned() && c.visible);
+        assert_eq!(c.wake_at(), None, "没有要收起的时刻，事件循环不必为它醒来");
+        // 指针在窗口中部、离开窗口、过了很久：都不收
+        c.on_move((300, 300), &l, HOT, true, now);
+        assert_eq!(c.wake_at(), None);
+        assert!(!c.on_leave(now));
+        assert_eq!(c.wake_at(), None);
+        assert!(!c.tick(now + Duration::from_secs(600)));
+        assert!(c.visible);
+        // 悬停与按下照常
+        assert!(c.on_move((5, 5), &l, HOT, true, now));
+        assert_eq!(c.hover, Some(Action::Prev));
+        assert_eq!(c.hit((5, 5), &l), Some(Action::Prev));
+        assert!(c.covers((300, 5), &l));
+        c.press(Action::Prev);
+        assert_eq!(c.release(), Some(Action::Prev));
+    }
+
+    #[test]
+    fn a_pinned_bar_ignores_the_toolbar_setting_and_the_reveal_timer() {
+        let (mut c, now) = (Chrome::default(), Instant::now());
+        // 设置里关了工具栏：看图时不弹，但钉住的编辑工具栏照样在
+        c.set_enabled(false);
+        c.set_pinned(true);
+        assert!(c.visible && !c.enabled());
+        c.set_enabled(false);
+        assert!(c.visible, "钉住的不归这个设置管");
+        // 进出编辑视图的“亮一下”对钉住的不起作用（它本来就亮着，也不能被定时收掉）
+        c.reveal_for(now, Duration::from_secs(1));
+        assert_eq!(c.wake_at(), None);
+        assert!(!c.tick(now + Duration::from_secs(5)));
+        assert!(c.visible);
+    }
+
+    #[test]
+    fn unpinning_folds_the_bar_away_and_forgets_the_buttons_of_the_edit_set() {
+        let (mut c, now) = (Chrome::default(), Instant::now());
+        let l = lay();
+        c.set_pinned(true);
+        c.on_move((5, 5), &l, HOT, true, now);
+        c.press(Action::Prev);
+        assert_eq!(c.hover, Some(Action::Prev));
+        c.set_pinned(false);
+        assert!(!c.pinned() && !c.visible);
+        assert_eq!((c.hover, c.release()), (None, None));
+        // 放开之后又是平常的样子：碰顶边弹出，离开稍等收起
+        assert!(c.on_move((300, 3), &l, HOT, true, now));
+        assert!(c.visible);
+        c.on_move((300, l.bar_h + 50), &l, HOT, true, now);
+        assert_eq!(c.wake_at(), Some(now + HIDE_DELAY));
+        assert!(c.tick(now + HIDE_DELAY));
     }
 }

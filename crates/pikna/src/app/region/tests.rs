@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::MIN_WIN;
 use crate::view::Rect;
 
 const IMG: (f64, f64) = (1000.0, 500.0);

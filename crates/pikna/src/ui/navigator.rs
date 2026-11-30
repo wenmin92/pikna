@@ -5,7 +5,7 @@
 
 use super::canvas::Canvas;
 use super::overlay::ACCENT_INFO;
-use crate::view::View;
+use crate::view::{Rect, View};
 
 /// 缩略图长边的上限（em）。
 const MAX_EDGE_EM: f64 = 11.0;
@@ -122,6 +122,17 @@ impl Layout {
         p.0 >= self.corner.0 && (0..self.corner.1).contains(&p.1)
     }
 
+    /// 整个小窗平移 `(dx, dy)`：编辑视图里画面那一块（见 `view::Insets`）不是从窗口的 (0, 0) 起的，
+    /// 小窗按那一块的大小排好之后再平移到位。
+    pub fn shifted(self, dx: i32, dy: i32) -> Layout {
+        Layout {
+            x: self.x + dx,
+            y: self.y + dy,
+            corner: (self.corner.0 + dx, self.corner.1 + dy),
+            ..self
+        }
+    }
+
     /// 缩略图上的窗口坐标 `p` 对应的图像坐标（可以落在图像外）。
     fn to_image(self, p: (f64, f64)) -> (f64, f64) {
         (
@@ -131,11 +142,11 @@ impl Layout {
     }
 }
 
-/// 此刻窗口里看到的那一块，在窗口坐标里的矩形：落在缩略图之内，至少 1×1，边界向外取整，
-/// 这样放得很大时也有一个看得见的小框。
-pub fn viewport(view: &View, win: (f64, f64), img: (f64, f64), lay: &Layout) -> Viewport {
-    let (ix0, iy0) = view.to_image((0.0, 0.0));
-    let (ix1, iy1) = view.to_image(win);
+/// 此刻画面那一块（`area`，平时是整个窗口）里看到的图，在窗口坐标里的矩形：落在缩略图之内，至少 1×1，
+/// 边界向外取整，这样放得很大时也有一个看得见的小框。
+pub fn viewport(view: &View, area: Rect, img: (f64, f64), lay: &Layout) -> Viewport {
+    let (ix0, iy0) = view.to_image((area.x, area.y));
+    let (ix1, iy1) = view.to_image((area.x + area.w, area.y + area.h));
     let span = |a: f64, b: f64, size: f64, thumb: usize| {
         let lo = (a.clamp(0.0, size) * lay.scale)
             .floor()
@@ -150,22 +161,18 @@ pub fn viewport(view: &View, win: (f64, f64), img: (f64, f64), lay: &Layout) -> 
     (lay.x + dx, lay.y + dy, w, h)
 }
 
-/// 让窗口中心落到缩略图上 `p`（窗口坐标）所指的图像点；缩放不变，不会露出图外的空白。
-pub fn center_on(
-    view: &View,
-    p: (f64, f64),
-    win: (f64, f64),
-    img: (f64, f64),
-    lay: &Layout,
-) -> View {
+/// 让画面那一块（`area`，平时是整个窗口）的中心落到缩略图上 `p`（窗口坐标）所指的图像点；
+/// 缩放不变，不会露出图外的空白。
+pub fn center_on(view: &View, p: (f64, f64), area: Rect, img: (f64, f64), lay: &Layout) -> View {
     let (ix, iy) = lay.to_image(p);
     let (ix, iy) = (ix.clamp(0.0, img.0), iy.clamp(0.0, img.1));
+    let center = area.center();
     let mut v = View {
         zoom: view.zoom,
-        ox: win.0 / 2.0 - ix * view.zoom,
-        oy: win.1 / 2.0 - iy * view.zoom,
+        ox: center.0 - ix * view.zoom,
+        oy: center.1 - iy * view.zoom,
     };
-    v.clamp(img, win);
+    v.clamp_in(img, area);
     v
 }
 
@@ -225,6 +232,11 @@ mod tests {
         (WIN.0 as f64, WIN.1 as f64)
     }
 
+    /// 平时画面那一块就是整个窗口。
+    fn area() -> Rect {
+        Rect::of(win_f())
+    }
+
     #[test]
     fn only_needed_when_the_picture_is_bigger_than_the_window() {
         assert!(needed(IMG, 1.0, win_f()));
@@ -273,7 +285,7 @@ mod tests {
         assert_eq!(l.w, 154);
         assert!(l.h >= 1);
         let v = View::centered((20000.0, 500.0), win_f(), 1.0);
-        let (_, _, w, h) = viewport(&v, win_f(), (20000.0, 500.0), &l);
+        let (_, _, w, h) = viewport(&v, area(), (20000.0, 500.0), &l);
         assert!(w >= 1 && h >= 1 && h <= l.h);
     }
 
@@ -302,7 +314,7 @@ mod tests {
             ox: 0.0,
             oy: 0.0,
         };
-        let (x, y, w, h) = viewport(&v, win_f(), IMG, &l);
+        let (x, y, w, h) = viewport(&v, area(), IMG, &l);
         assert_eq!((x, y), (l.x, l.y));
         // 800 × 0.0385 = 30.8 → 31；600 × 0.0385 = 23.1 → 24（向外取整）
         assert_eq!((w, h), (31, 24));
@@ -313,7 +325,7 @@ mod tests {
             ox: win_f().0 - IMG.0,
             oy: win_f().1 - IMG.1,
         };
-        let (x, y, w, h) = viewport(&v, win_f(), IMG, &l);
+        let (x, y, w, h) = viewport(&v, area(), IMG, &l);
         assert_eq!(x + w as i32, l.x + l.w as i32);
         assert_eq!(y + h as i32, l.y + l.h as i32);
     }
@@ -327,7 +339,7 @@ mod tests {
             ox: -1000.0,
             oy: -800.0,
         };
-        let (x, y, w, h) = viewport(&v, win_f(), (4000.0, 3000.0), &l);
+        let (x, y, w, h) = viewport(&v, area(), (4000.0, 3000.0), &l);
         assert!(w >= 1 && h >= 1);
         assert!(x >= l.x && y >= l.y && x + w as i32 <= l.x + l.w as i32);
         assert!(y + h as i32 <= l.y + l.h as i32);
@@ -337,7 +349,7 @@ mod tests {
             ox: 500.0,
             oy: 500.0,
         };
-        let (x, y, w, h) = viewport(&v, win_f(), IMG, &l);
+        let (x, y, w, h) = viewport(&v, area(), IMG, &l);
         assert!(x >= l.x && y >= l.y && w >= 1 && h >= 1);
     }
 
@@ -346,7 +358,7 @@ mod tests {
         let l = lay();
         let v0 = View::centered(IMG, win_f(), 1.0);
         let mid = (l.x as f64 + l.w as f64 / 2.0, l.y as f64 + l.h as f64 / 2.0);
-        let v = center_on(&v0, mid, win_f(), IMG, &l);
+        let v = center_on(&v0, mid, area(), IMG, &l);
         let want = View {
             zoom: 1.0,
             ox: 400.0 - 2000.0,
@@ -366,16 +378,10 @@ mod tests {
         let l = lay();
         let v0 = View::centered(IMG, win_f(), 1.0);
         // 缩略图的左上角（甚至更外面）：视图贴着图像左上角
-        let v = center_on(
-            &v0,
-            (l.x as f64 - 50.0, l.y as f64 - 50.0),
-            win_f(),
-            IMG,
-            &l,
-        );
+        let v = center_on(&v0, (l.x as f64 - 50.0, l.y as f64 - 50.0), area(), IMG, &l);
         assert_eq!((v.ox, v.oy), (0.0, 0.0));
         // 右下角：贴着图像右下角，不露出空白
-        let v = center_on(&v0, (9999.0, 9999.0), win_f(), IMG, &l);
+        let v = center_on(&v0, (9999.0, 9999.0), area(), IMG, &l);
         assert_eq!((v.ox, v.oy), (win_f().0 - IMG.0, win_f().1 - IMG.1));
     }
 
@@ -384,8 +390,8 @@ mod tests {
         let l = lay();
         let v0 = View::centered(IMG, win_f(), 1.0);
         let p = (l.x as f64 + 70.0, l.y as f64 + 40.0);
-        let v = center_on(&v0, p, win_f(), IMG, &l);
-        let (x, y, w, h) = viewport(&v, win_f(), IMG, &l);
+        let v = center_on(&v0, p, area(), IMG, &l);
+        let (x, y, w, h) = viewport(&v, area(), IMG, &l);
         let (cx, cy) = (x as f64 + w as f64 / 2.0, y as f64 + h as f64 / 2.0);
         assert!(
             (cx - p.0).abs() <= 1.0 && (cy - p.1).abs() <= 1.0,
@@ -417,5 +423,77 @@ mod tests {
         assert_ne!(at(l.x - 1, l.y + 5), 0xFF000000);
         // 窗口别处没被碰
         assert_eq!(at(10, 300), 0xFF000000);
+    }
+
+    /// 编辑视图里画面那一块：窗口去掉上面 40 的工具栏、下面 27 的状态栏。
+    const BAR: (i32, i32) = (40, 27);
+
+    fn picture_area() -> Rect {
+        Rect {
+            x: 0.0,
+            y: BAR.0 as f64,
+            w: WIN.0 as f64,
+            h: WIN.1 as f64 - f64::from(BAR.0 + BAR.1),
+        }
+    }
+
+    #[test]
+    fn shifting_moves_the_thumbnail_and_its_hot_corner_together() {
+        let l = lay();
+        let s = l.shifted(0, 40);
+        assert_eq!((s.x, s.y), (l.x, l.y + 40));
+        assert_eq!((s.w, s.h, s.scale), (l.w, l.h, l.scale));
+        // 触发区、命中与“还在附近”都跟着挪
+        assert!(s.in_corner((WIN.0 as i32 - 2, 40 + TOP)));
+        assert!(s.contains((s.x + 3, s.y + 3)));
+        assert!(!s.contains((l.x + 3, l.y - 1)), "原来的位置往上，在小窗外");
+        assert!(s.near((s.x - 1, s.y + 3)));
+        assert_eq!(l.shifted(0, 0), l);
+    }
+
+    #[test]
+    fn in_the_edit_view_the_box_follows_the_picture_area_and_not_the_whole_window() {
+        let area = picture_area();
+        // 画面那一块只有 533 高：它排的小窗比整个窗口的小一点，再平移到工具栏下面
+        let l = layout((area.w as usize, area.h as usize), IMG, 1.0, EM, 0)
+            .expect("有小窗")
+            .shifted(0, area.y as i32);
+        assert!(f64::from(l.y) >= area.y, "在工具栏下面");
+        // 100% 显示左上角，图像 (0, 0) 在画面那一块的左上角：框里是图像 (0,0)–(800,533)
+        let v = View {
+            zoom: 1.0,
+            ox: 0.0,
+            oy: area.y,
+        };
+        let (x, y, w, h) = viewport(&v, area, IMG, &l);
+        assert_eq!((x, y), (l.x, l.y));
+        let want_h = (area.h * l.scale).ceil() as usize;
+        assert_eq!(h, want_h, "高度按画面那一块算，不含工具栏与状态栏");
+        assert_eq!(w, (area.w * l.scale).ceil() as usize);
+    }
+
+    #[test]
+    fn centering_uses_the_middle_of_the_picture_area() {
+        let area = picture_area();
+        let l = layout((area.w as usize, area.h as usize), IMG, 1.0, EM, 0)
+            .expect("有小窗")
+            .shifted(0, area.y as i32);
+        let v0 = View::centered_in(IMG, area, 1.0);
+        let mid = (l.x as f64 + l.w as f64 / 2.0, l.y as f64 + l.h as f64 / 2.0);
+        let v = center_on(&v0, mid, area, IMG, &l);
+        // 图像中点落在画面那一块的中心（不是整个窗口的中心）
+        let (cx, cy) = area.center();
+        let (ix, iy) = v.to_image((cx, cy));
+        let tol = 1.0 / l.scale;
+        assert!((ix - IMG.0 / 2.0).abs() <= tol && (iy - IMG.1 / 2.0).abs() <= tol);
+        // 贴到左上角：图像左上角在画面那一块的左上角
+        let v = center_on(&v0, (-999.0, -999.0), area, IMG, &l);
+        assert_eq!((v.ox, v.oy), (0.0, area.y));
+        // 贴到右下角：图像右下角在画面那一块的右下角
+        let v = center_on(&v0, (9999.0, 9999.0), area, IMG, &l);
+        assert_eq!(
+            (v.ox + IMG.0, v.oy + IMG.1),
+            (area.x + area.w, area.y + area.h)
+        );
     }
 }

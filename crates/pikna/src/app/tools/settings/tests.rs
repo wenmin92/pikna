@@ -397,6 +397,38 @@ fn the_edit_group_and_the_new_numbers_are_found_by_searching() {
 }
 
 #[test]
+fn the_edit_view_switches_start_on_are_found_by_searching_and_toggle_like_any_bool() {
+    let mut rig = Rig::new("");
+    for (setting, word) in [(Setting::EditDock, "钉在"), (Setting::EditStatus, "状态栏")] {
+        rig.search(word);
+        let got: Vec<String> = rig.rows().into_iter().map(|(_, name)| name).collect();
+        assert!(
+            got.contains(&setting.label().to_string()),
+            "搜“{word}”应找到“{}”：{got:?}",
+            setting.label()
+        );
+    }
+    rig.search("");
+    // 两个开关默认都开着；拨掉就写进 [edit]，恢复默认就从文件里去掉
+    rig.select(setting_index(Setting::EditDock));
+    assert!(rig.tool.form.checked(general::EDIT), "默认是开着的");
+    rig.toggle(general::EDIT, false);
+    assert_eq!(rig.config().edit_dock, Some(false));
+    assert!(rig.text.contains("dock_panels = false"), "{}", rig.text);
+    rig.select(setting_index(Setting::EditStatus));
+    rig.toggle(general::EDIT, false);
+    assert_eq!(rig.config().edit_status, Some(false));
+    assert!(
+        rig.config().problems.is_empty(),
+        "{:?}",
+        rig.config().problems
+    );
+    rig.press("default");
+    assert_eq!(rig.config().edit_status, None);
+    assert_eq!(rig.config().edit_dock, Some(false), "另一项不受影响");
+}
+
+#[test]
 fn restoring_the_default_drops_the_setting_and_is_unavailable_when_already_default() {
     let mut rig = Rig::new("[view]\nborder = \"#123456\"\n");
     rig.select(setting_index(Setting::Border));

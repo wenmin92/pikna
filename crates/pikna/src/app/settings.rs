@@ -7,8 +7,9 @@ use super::{App, DONE_FLASH, FAILED_FLASH, LAST_STEP_FLASH, PROBLEM_FLASH};
 use crate::config::setting::{Op, Setting};
 use crate::config::{
     self, DEFAULT_BACKGROUND, DEFAULT_BORDER, DEFAULT_BORDER_WIDTH, DEFAULT_CACHE_MB,
-    DEFAULT_CORNER_ZOOM, DEFAULT_FONT_SIZE, DEFAULT_NAVIGATOR, DEFAULT_ON_TOP, DEFAULT_PRELOAD,
-    DEFAULT_TOOLBAR, DEFAULT_WRAP, DEFAULT_ZOOM_STEP,
+    DEFAULT_CORNER_ZOOM, DEFAULT_EDIT_DOCK, DEFAULT_EDIT_STATUS, DEFAULT_FONT_SIZE,
+    DEFAULT_NAVIGATOR, DEFAULT_ON_TOP, DEFAULT_PRELOAD, DEFAULT_TOOLBAR, DEFAULT_WRAP,
+    DEFAULT_ZOOM_STEP,
 };
 use crate::external;
 use crate::keymap::{self, Keymap};
@@ -49,6 +50,8 @@ impl App {
         self.corner_zoom = cfg.corner_zoom.unwrap_or(DEFAULT_CORNER_ZOOM);
         self.corner_reach = cfg.corner_reach_px();
         self.navigator_on = cfg.navigator.unwrap_or(DEFAULT_NAVIGATOR);
+        self.edit_dock = cfg.edit_dock.unwrap_or(DEFAULT_EDIT_DOCK);
+        self.edit_status = cfg.edit_status.unwrap_or(DEFAULT_EDIT_STATUS);
         self.chrome
             .set_enabled(cfg.toolbar.unwrap_or(DEFAULT_TOOLBAR));
         self.chrome.set_hide_delay(cfg.toolbar_hide_delay());
@@ -72,6 +75,13 @@ impl App {
         }
         // 开着的操作一览按新的键位重排
         self.help_rebuild();
+        // 编辑视图开着：面板钉还是浮、状态栏要不要都会改变窗口里留的边，窗口跟着重排
+        if self.edit_view {
+            self.sync_frame();
+            if self.tool.is_some() {
+                self.make_room_for_tool();
+            }
+        }
         self.request_redraw();
         problems
     }

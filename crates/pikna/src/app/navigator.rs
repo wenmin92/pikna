@@ -195,16 +195,24 @@ impl App {
         {
             return None;
         }
-        let (win, pic) = (self.window.as_ref()?, self.pic.as_ref()?);
-        let s = win.inner_size();
-        let em = self.em();
+        self.window.as_ref()?;
+        let pic = self.pic.as_ref()?;
+        // 对着画面那一块排：平时它就是整个窗口，小窗让出工具栏弹出时的那一条；
+        // 编辑视图里那一块已经在常驻的工具栏下面，排好再平移过去
+        let (area, em) = (self.pic_area(), self.em());
+        let top = if self.edit_view {
+            0
+        } else {
+            toolbar::bar_height(em)
+        };
         navigator::layout(
-            (s.width as usize, s.height as usize),
+            (area.w as usize, area.h as usize),
             pic.size(),
             self.view.zoom,
             em,
-            toolbar::bar_height(em),
+            top,
         )
+        .map(|lay| lay.shifted(area.x as i32, area.y as i32))
     }
 
     /// 指针在已经弹出的小窗上（小窗没弹出时，那块地方还是画面）。
@@ -268,20 +276,16 @@ impl App {
     }
 
     fn nav_scroll(&mut self, lay: &Layout) {
-        let (Some(win), Some(img)) = (self.window.as_ref(), self.pic.as_ref().map(|p| p.size()))
-        else {
+        let Some(img) = self.pic.as_ref().map(|p| p.size()) else {
             return;
         };
-        let s = win.inner_size();
-        let win_size = (s.width as f64, s.height as f64);
-        let next = navigator::center_on(&self.view, self.cursor, win_size, img, lay);
+        let next = navigator::center_on(&self.view, self.cursor, self.pic_area(), img, lay);
         self.apply_nav_view(next);
     }
 
-    /// 窗口大小不变，以窗口中心为不动点缩放：往上拖放大，往下拖缩小。
+    /// 窗口大小不变，以画面那一块的中心为不动点缩放：往上拖放大，往下拖缩小。
     fn nav_zoom(&mut self, last_y: f64) {
-        let (Some(win), Some(img)) = (self.window.as_ref(), self.pic.as_ref().map(|p| p.size()))
-        else {
+        let Some(img) = self.pic.as_ref().map(|p| p.size()) else {
             return;
         };
         let steps = (last_y - self.cursor.1) / ZOOM_PX_PER_STEP;
@@ -289,11 +293,10 @@ impl App {
             return;
         }
         self.nav.track_zoom(self.cursor.1);
-        let s = win.inner_size();
-        let win_size = (s.width as f64, s.height as f64);
+        let area = self.pic_area();
         let mut next = self.view;
         let target = view::step_zoom_by(next.zoom, steps, self.zoom_factor);
-        next.zoom_about((win_size.0 / 2.0, win_size.1 / 2.0), target, img, win_size);
+        next.zoom_about_in(area.center(), target, img, area);
         self.apply_nav_view(next);
         self.toast(ToastKind::Zoom);
     }
@@ -316,14 +319,8 @@ impl App {
         }
         let lay = self.nav_layout()?;
         let pic = self.pic.as_ref()?;
-        let s = self.window.as_ref()?.inner_size();
         let frame = self.frame.min(pic.frames.len() - 1);
-        let vp = navigator::viewport(
-            &self.view,
-            (s.width as f64, s.height as f64),
-            pic.size(),
-            &lay,
-        );
+        let vp = navigator::viewport(&self.view, self.pic_area(), pic.size(), &lay);
         Some(NavPaint {
             lay,
             vp,

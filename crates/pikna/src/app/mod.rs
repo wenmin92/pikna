@@ -28,6 +28,7 @@ mod draw;
 mod edit_view;
 mod editing;
 mod files;
+mod frame;
 mod frames;
 mod handover;
 mod help;
@@ -77,9 +78,9 @@ use crate::cache::Cache;
 use crate::compare::{self, Compare};
 use crate::config::{
     Settings, DEFAULT_BACKGROUND, DEFAULT_BORDER, DEFAULT_BORDER_WIDTH, DEFAULT_CACHE_MB,
-    DEFAULT_CORNER_REACH, DEFAULT_CORNER_ZOOM, DEFAULT_FLASH_TIME, DEFAULT_FONT_SIZE,
-    DEFAULT_NAVIGATOR, DEFAULT_ON_TOP, DEFAULT_PAN_STEP, DEFAULT_PRELOAD, DEFAULT_PRELOAD_MAX_MB,
-    DEFAULT_WRAP,
+    DEFAULT_CORNER_REACH, DEFAULT_CORNER_ZOOM, DEFAULT_EDIT_DOCK, DEFAULT_EDIT_STATUS,
+    DEFAULT_FLASH_TIME, DEFAULT_FONT_SIZE, DEFAULT_NAVIGATOR, DEFAULT_ON_TOP, DEFAULT_PAN_STEP,
+    DEFAULT_PRELOAD, DEFAULT_PRELOAD_MAX_MB, DEFAULT_WRAP,
 };
 use crate::edit::{EditOp, History};
 use crate::folder::{kind_of, FileList, Kind};
@@ -100,6 +101,7 @@ use self::chrome::Chrome;
 use self::clicks::Clicks;
 use self::dialog::Dialog;
 use self::editing::{Modal, Pending};
+use self::frame::Frame;
 use self::help::HelpView;
 use self::input::{AltTap, KeysDown};
 use self::navigator::Navigator;
@@ -261,6 +263,10 @@ pub struct App {
     /// 图比窗口大时指针移到右上角弹不弹导航小窗（`ui.navigator`）；
     /// 工具栏的开关在 [`Chrome`] 里（`ui.toolbar`）。
     navigator_on: bool,
+    /// 编辑视图里对着图调的参数面板钉在窗口右边一列（`edit.dock_panels`），关了就浮在画面上；
+    /// 底部的状态栏要不要（`edit.status_bar`）。
+    edit_dock: bool,
+    edit_status: bool,
     /// 新打开一张图时怎么定缩放（`view.open_zoom`）。
     open_zoom: OpenZoom,
     /// 取色开着（见 [`pick`]）：指针下那一点的颜色显示在信息条里，点一下复制。
@@ -298,8 +304,11 @@ pub struct App {
     keep_view: Option<(Source, (f64, f64), View)>,
     /// 自动隐藏的工具栏。
     chrome: Chrome,
-    /// 编辑视图开着：工具栏换成编辑用的那一套（见 [`edit_view`]）。
+    /// 编辑视图开着：工具栏换成编辑用的那一套，窗口里留出常驻的工具栏、状态栏与右边的参数面板
+    /// （见 [`edit_view`]、[`frame`]）。
     edit_view: bool,
+    /// 窗口现在的大小是按哪个框架（留的边、最小尺寸）排出来的：框架变了窗口就要重排（见 [`frame`]）。
+    laid_frame: Frame,
     /// 眼前看的是编辑后、原图，还是左右分屏（见 [`crate::compare`]）。
     compare: Compare,
     /// 分屏时分界线在窗口宽度的几分之几。
@@ -468,6 +477,8 @@ impl App {
             corner_zoom: DEFAULT_CORNER_ZOOM,
             corner_reach: f64::from(DEFAULT_CORNER_REACH),
             navigator_on: DEFAULT_NAVIGATOR,
+            edit_dock: DEFAULT_EDIT_DOCK,
+            edit_status: DEFAULT_EDIT_STATUS,
             open_zoom: OpenZoom::default(),
             picker: false,
             pick_format: PickFormat::default(),
@@ -487,6 +498,7 @@ impl App {
             keep_view: None,
             chrome: Chrome::default(),
             edit_view: false,
+            laid_frame: Frame::default(),
             compare: Compare::default(),
             split: compare::DEFAULT_SPLIT,
             divider_drag: false,

@@ -63,7 +63,8 @@ impl App {
     pub(super) fn forget_edits(&mut self) {
         self.history.reset();
         self.abandon_edit();
-        self.close_tool();
+        // 面板关了，窗口不在这里重排：接着要按新图排一遍（见 `relayout`）
+        self.close_tool_in_place();
         self.reset_compare();
         self.modal = None;
         self.after_save = None;

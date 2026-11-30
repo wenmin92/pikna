@@ -288,12 +288,12 @@ impl App {
     fn pointer_on_sheet(&self) -> bool {
         self.sheet
             .as_ref()
-            .is_some_and(|view| view.scroll.contains(self.cursor))
+            .is_some_and(|view| view.scroll.contains(self.overlay_cursor()))
     }
 
     /// 滚轮：指针在面板上就滚面板并返回真（画面不再跟着缩放），不在就不管。
     pub(super) fn sheet_wheel(&mut self, steps: f64) -> bool {
-        let at = self.cursor;
+        let at = self.overlay_cursor();
         let Some(view) = self.sheet.as_mut().filter(|view| view.scroll.contains(at)) else {
             return false;
         };

@@ -84,7 +84,7 @@ impl App {
 
     /// 滚轮：指针在面板上就滚面板并返回真（画面不再跟着缩放），不在就不管。
     pub(super) fn help_wheel(&mut self, steps: f64) -> bool {
-        let at = self.cursor;
+        let at = self.overlay_cursor();
         let Some(view) = self.help.as_mut().filter(|view| view.scroll.contains(at)) else {
             return false;
         };
@@ -98,7 +98,7 @@ impl App {
     pub(super) fn help_pressed(&self) -> bool {
         self.help
             .as_ref()
-            .is_some_and(|view| view.scroll.contains(self.cursor))
+            .is_some_and(|view| view.scroll.contains(self.overlay_cursor()))
     }
 
     /// 第一次启动：自动打开操作一览，并在信息条上说一声怎么关、怎么再看。

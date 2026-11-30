@@ -10,7 +10,7 @@ use winit::event_loop::ActiveEventLoop;
 
 use super::{
     open_failed_title, reload, App, Pending, ToastKind, CATCH_UP_LIMIT, DONE_FLASH, EMPTY_WIN,
-    LOADING_HINT_DELAY, MIN_WIN,
+    LOADING_HINT_DELAY,
 };
 use crate::cache::Slot;
 use crate::folder::FileList;
@@ -60,15 +60,21 @@ impl App {
     /// 为当前内容计算窗口大小与位置（保持现有窗口中心），并重置视图。
     pub(super) fn layout_for_picture(&mut self, wa: Rect) -> ((u32, u32), (i32, i32)) {
         let kept = self.kept_zoom();
+        // 窗口随图：窗口 = 图 + 给工具栏、状态栏与参数面板留的边（编辑视图才有），图只在剩下的那一块里摆
+        let (ins, min) = (self.insets(), self.frame_min());
+        let room = (wa.w - ins.horizontal(), wa.h - ins.vertical());
         let (img, zoom) = match &self.pic {
             Some(p) => (
                 p.size(),
-                view::opening_zoom(self.open_zoom, p.size(), (wa.w, wa.h), kept),
+                view::opening_zoom(self.open_zoom, p.size(), room, kept),
             ),
             None => (EMPTY_WIN, 1.0),
         };
-        let w = (img.0 * zoom).round().max(MIN_WIN.0).min(wa.w);
-        let h = (img.1 * zoom).round().max(MIN_WIN.1).min(wa.h);
+        let w = (img.0 * zoom + ins.horizontal())
+            .round()
+            .max(min.0)
+            .min(wa.w);
+        let h = (img.1 * zoom + ins.vertical()).round().max(min.1).min(wa.h);
         let (cx, cy) = match self
             .window
             .as_ref()
@@ -83,9 +89,10 @@ impl App {
         };
         let x = (cx - w / 2.0).clamp(wa.x, (wa.x + wa.w - w).max(wa.x));
         let y = (cy - h / 2.0).clamp(wa.y, (wa.y + wa.h - h).max(wa.y));
-        self.view = View::at_open(self.open_zoom, img, (w, h), zoom);
+        self.view = View::at_open_in(self.open_zoom, img, ins.area((w, h)), zoom);
         // 沿用上一张的缩放时，这个缩放仍算手动调出来的：再下一张也接着沿用
         self.view_pristine = kept.is_none();
+        self.laid_frame = self.frame();
         ((w as u32, h as u32), (x.round() as i32, y.round() as i32))
     }
 
@@ -108,6 +115,8 @@ impl App {
         }
         let wa = platform::work_area(win.current_monitor());
         let ((w, h), (x, y)) = self.layout_for_picture(wa);
+        // 编辑视图里窗口不能小过工具栏的按钮与参数面板要的大小
+        self.apply_min_size();
         let _ = win.request_inner_size(PhysicalSize::new(w, h));
         win.set_outer_position(PhysicalPosition::new(x, y));
     }
@@ -124,7 +133,11 @@ impl App {
         self.shown = Some(src.clone());
         self.forget_edits();
         match kept {
-            Some(view) => self.view = view,
+            Some(view) => {
+                self.view = view;
+                // 重新载入关掉了钉在编辑视图右边的参数面板：那一列还给画面
+                self.sync_frame();
+            }
             None => self.relayout(),
         }
         self.quality = Quality::Good;

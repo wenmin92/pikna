@@ -436,6 +436,16 @@ fn arrow_room(em: u32) -> i32 {
     gap + 2 * half + 1
 }
 
+/// `bar` 这一套按钮一个不丢地排下需要的宽度：常驻在窗口顶上的编辑工具栏，窗口至少要这么宽。
+pub fn bar_width(bar: Bar, em: u32) -> i32 {
+    let (buttons, last) = bar.buttons();
+    buttons
+        .iter()
+        .chain(std::iter::once(&last))
+        .map(|(_, face)| cell_width(*face, em))
+        .sum()
+}
+
 /// 窗口宽 `width` 时看图工具栏的排布：放不下的按钮从右往左丢弃，关闭按钮始终保留（窗口够宽时）。
 /// 程序里按当前是哪一套按钮走 [`layout_for`]；这个是测试里省事的写法。
 #[cfg(test)]
@@ -1473,6 +1483,24 @@ mod tests {
         }
         assert!(l.cells.iter().all(|c| c.w > 0));
         assert_eq!(l.bar_h, bar_height(14), "两套按钮一样高");
+    }
+
+    #[test]
+    fn a_bar_exactly_as_wide_as_its_bar_width_shows_every_button_and_one_less_pixel_drops_one() {
+        for (bar, em) in [(Bar::Edit, 14), (Bar::Edit, 20), (Bar::View, 14)] {
+            let need = bar_width(bar, em);
+            let (buttons, _) = bar.buttons();
+            let all = layout_for(bar, need, em);
+            assert_eq!(all.cells.len(), buttons.len() + 1, "{bar:?} {em}：一个不丢");
+            let fewer = layout_for(bar, need - 1, em);
+            assert_eq!(
+                fewer.cells.len(),
+                buttons.len(),
+                "{bar:?} {em}：少一像素丢一个"
+            );
+        }
+        // 字号大了要的宽度也跟着大
+        assert!(bar_width(Bar::Edit, 28) > bar_width(Bar::Edit, 14) * 3 / 2);
     }
 
     #[test]

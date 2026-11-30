@@ -1098,6 +1098,8 @@ pub fn template() -> String {
 [edit]
 # undo_steps = 32    # 撤销历史最多保留多少步，超过了丢最老的（1～200）
 # undo_memory = 768  # 撤销历史占内存的上限（MB，64～16384），大图编辑得多时先丢最老的；最近一步总是留着
+# dock_panels = true # 编辑视图（Tab）里，缩放、裁剪、滤镜这些面板钉在窗口右边一列、不盖住图；改成 false 就浮在图上
+# status_bar = true  # 编辑视图底部的状态栏（这张图的信息、改没改、能撤销几步）；改成 false 就不要
 
 [slideshow]
 # interval = 3     # 幻灯片每张停留几秒（0.5～3600，可以带小数）

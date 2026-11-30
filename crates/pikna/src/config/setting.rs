@@ -20,13 +20,13 @@ use super::toml::Value;
 use super::{
     parse_color, write_atomically, Config, ToolSpec, BORDER_WIDTH, CACHE_MB, CORNER_REACH,
     DEFAULT_BACKGROUND, DEFAULT_BORDER, DEFAULT_BORDER_WIDTH, DEFAULT_CACHE_MB,
-    DEFAULT_CORNER_REACH, DEFAULT_CORNER_ZOOM, DEFAULT_FLASH_TIME, DEFAULT_FONT_SIZE,
-    DEFAULT_NAVIGATOR, DEFAULT_NAVIGATOR_DELAY_MS, DEFAULT_ON_TOP, DEFAULT_PAN_STEP,
-    DEFAULT_PRELOAD, DEFAULT_PRELOAD_MAX_MB, DEFAULT_SLIDESHOW_FULLSCREEN,
-    DEFAULT_SLIDESHOW_INTERVAL, DEFAULT_SLIDESHOW_LOOP, DEFAULT_TOOLBAR, DEFAULT_TOOLBAR_DELAY_MS,
-    DEFAULT_UNDO_MB, DEFAULT_UNDO_STEPS, DEFAULT_WRAP, DEFAULT_ZOOM_STEP, FLASH_TIME, FONT_SIZE,
-    HIDE_DELAY_MS, MAX_TOOLS, PAN_STEP, PIN_OPACITY, PRELOAD_MAX_MB, SLIDESHOW_SECS, UNDO_MB,
-    UNDO_STEPS, ZOOM_STEP,
+    DEFAULT_CORNER_REACH, DEFAULT_CORNER_ZOOM, DEFAULT_EDIT_DOCK, DEFAULT_EDIT_STATUS,
+    DEFAULT_FLASH_TIME, DEFAULT_FONT_SIZE, DEFAULT_NAVIGATOR, DEFAULT_NAVIGATOR_DELAY_MS,
+    DEFAULT_ON_TOP, DEFAULT_PAN_STEP, DEFAULT_PRELOAD, DEFAULT_PRELOAD_MAX_MB,
+    DEFAULT_SLIDESHOW_FULLSCREEN, DEFAULT_SLIDESHOW_INTERVAL, DEFAULT_SLIDESHOW_LOOP,
+    DEFAULT_TOOLBAR, DEFAULT_TOOLBAR_DELAY_MS, DEFAULT_UNDO_MB, DEFAULT_UNDO_STEPS, DEFAULT_WRAP,
+    DEFAULT_ZOOM_STEP, FLASH_TIME, FONT_SIZE, HIDE_DELAY_MS, MAX_TOOLS, PAN_STEP, PIN_OPACITY,
+    PRELOAD_MAX_MB, SLIDESHOW_SECS, UNDO_MB, UNDO_STEPS, ZOOM_STEP,
 };
 use crate::keymap::{self, Keymap};
 use crate::ocr::{langs, Engine};
@@ -73,6 +73,8 @@ pub enum Setting {
     CacheSize,
     UndoSteps,
     UndoMemory,
+    EditDock,
+    EditStatus,
     SlideshowInterval,
     SlideshowLoop,
     SlideshowFullscreen,
@@ -86,7 +88,7 @@ pub enum Setting {
 }
 
 impl Setting {
-    pub const ALL: [Setting; 33] = [
+    pub const ALL: [Setting; 35] = [
         Setting::SingleInstance,
         Setting::OnTop,
         Setting::CornerZoom,
@@ -110,6 +112,8 @@ impl Setting {
         Setting::CacheSize,
         Setting::UndoSteps,
         Setting::UndoMemory,
+        Setting::EditDock,
+        Setting::EditStatus,
         Setting::SlideshowInterval,
         Setting::SlideshowLoop,
         Setting::SlideshowFullscreen,
@@ -148,6 +152,8 @@ impl Setting {
             Setting::CacheSize => "cache.size",
             Setting::UndoSteps => "edit.undo_steps",
             Setting::UndoMemory => "edit.undo_memory",
+            Setting::EditDock => "edit.dock_panels",
+            Setting::EditStatus => "edit.status_bar",
             Setting::SlideshowInterval => "slideshow.interval",
             Setting::SlideshowLoop => "slideshow.loop",
             Setting::SlideshowFullscreen => "slideshow.fullscreen",
@@ -184,7 +190,9 @@ impl Setting {
             Setting::Wrap | Setting::Preload | Setting::PreloadMax | Setting::CacheSize => {
                 "浏览与缓存"
             }
-            Setting::UndoSteps | Setting::UndoMemory => "编辑",
+            Setting::UndoSteps | Setting::UndoMemory | Setting::EditDock | Setting::EditStatus => {
+                "编辑"
+            }
             Setting::SlideshowInterval | Setting::SlideshowLoop | Setting::SlideshowFullscreen => {
                 "幻灯片"
             }
@@ -220,6 +228,8 @@ impl Setting {
             Setting::CacheSize => "解码缓存上限（MB）",
             Setting::UndoSteps => "撤销的步数",
             Setting::UndoMemory => "撤销占内存的上限（MB）",
+            Setting::EditDock => "编辑面板钉在窗口右边",
+            Setting::EditStatus => "编辑视图里显示状态栏",
             Setting::SlideshowInterval => "幻灯片间隔（秒）",
             Setting::SlideshowLoop => "幻灯片循环播放",
             Setting::SlideshowFullscreen => "幻灯片进入全屏",
@@ -274,6 +284,12 @@ impl Setting {
             Setting::UndoMemory => {
                 "撤销历史占内存的上限，超了先丢最老的（64～16384 MB，最近一步总留着）"
             }
+            Setting::EditDock => {
+                "编辑视图里的面板钉在窗口右边一列、不盖住图；关掉就浮在图上（true 或 false）"
+            }
+            Setting::EditStatus => {
+                "编辑视图底部的状态栏：这张图的信息、改没改、能撤销几步、在对比什么（true 或 false）"
+            }
             Setting::SlideshowInterval => "幻灯片每张停留几秒（0.5～3600，可带小数）",
             Setting::SlideshowLoop => "幻灯片播到最后一张后回到第一张（true 或 false）",
             Setting::SlideshowFullscreen => {
@@ -310,6 +326,8 @@ impl Setting {
             | Setting::Preload
             | Setting::SlideshowLoop
             | Setting::SlideshowFullscreen
+            | Setting::EditDock
+            | Setting::EditStatus
             | Setting::PinBorder
             | Setting::PinOnTop => Kind::Bool,
             Setting::Background | Setting::Border => Kind::Color,
@@ -365,6 +383,8 @@ impl Setting {
             | Setting::SlideshowInterval
             | Setting::SlideshowLoop
             | Setting::SlideshowFullscreen
+            | Setting::EditDock
+            | Setting::EditStatus
             | Setting::OcrEngine
             | Setting::OcrLanguages
             | Setting::OcrTesseract
@@ -411,6 +431,8 @@ impl Setting {
             Setting::CacheSize => whole(cfg.cache_mb, DEFAULT_CACHE_MB),
             Setting::UndoSteps => whole(cfg.undo_steps, DEFAULT_UNDO_STEPS),
             Setting::UndoMemory => whole(cfg.undo_memory, DEFAULT_UNDO_MB),
+            Setting::EditDock => Value::Bool(cfg.edit_dock.unwrap_or(DEFAULT_EDIT_DOCK)),
+            Setting::EditStatus => Value::Bool(cfg.edit_status.unwrap_or(DEFAULT_EDIT_STATUS)),
             Setting::SlideshowInterval => {
                 seconds_value(cfg.slideshow_interval.unwrap_or(DEFAULT_SLIDESHOW_INTERVAL))
             }
@@ -541,6 +563,8 @@ impl Setting {
                 | Setting::CacheSize
                 | Setting::UndoSteps
                 | Setting::UndoMemory
+                | Setting::EditDock
+                | Setting::EditStatus
                 | Setting::SlideshowInterval
                 | Setting::SlideshowLoop
                 | Setting::SlideshowFullscreen

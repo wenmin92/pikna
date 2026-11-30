@@ -267,6 +267,7 @@ fn nothing_is_drawn_on_the_edited_view_and_the_original_gets_a_label_when_there_
         14,
         Compare::After,
         80,
+        Field::window(w as i32, 14),
     );
     assert!(buf.iter().all(|&p| p == BLACK), "编辑后什么标记也没有");
     if !text.available() {
@@ -279,6 +280,7 @@ fn nothing_is_drawn_on_the_edited_view_and_the_original_gets_a_label_when_there_
         14,
         Compare::Original,
         80,
+        Field::window(w as i32, 14),
     );
     let lit = buf.iter().filter(|&&p| p != BLACK).count();
     assert!(lit > 100, "左上角有一枚“原图”标签");
@@ -308,6 +310,7 @@ fn a_split_view_labels_both_sides_but_drops_a_label_that_does_not_fit() {
             14,
             Compare::Split,
             split_x,
+            Field::window(w as i32, 14),
         );
         // 标签所在的一条（工具栏那一条的下面）里，线之外亮起来的像素分在线的左边还是右边
         let top = bar_height(14) as usize;
@@ -330,4 +333,72 @@ fn a_split_view_labels_both_sides_but_drops_a_label_that_does_not_fit() {
     let (left, right) = labelled(w as i32 - 20);
     assert!(left > 50);
     assert_eq!(right, 0);
+}
+
+#[test]
+fn in_the_edit_view_the_labels_start_at_the_top_and_the_right_one_stays_inside_the_picture() {
+    let mut text = Text::new();
+    if !text.available() {
+        eprintln!("没有找到系统字体，跳过");
+        return;
+    }
+    // 画布 400 宽，其中画面那一块 300 宽（右边 100 是参数面板，随后盖在上面）
+    let (w, h, picture_w) = (400usize, 120usize, 300i32);
+    let mut buf = vec![BLACK; w * h];
+    paint_marks(
+        &mut Canvas::new(&mut buf, w, h),
+        &mut text,
+        14,
+        Compare::Split,
+        150,
+        Field::picture(picture_w),
+    );
+    let lit = |x: usize, y: usize| buf[y * w + x] != BLACK;
+    let side = |range: std::ops::Range<usize>| {
+        (0..30)
+            .flat_map(|y| range.clone().map(move |x| (x, y)))
+            .filter(|&(x, y)| lit(x, y) && (x as i32 - 150).abs() > 12)
+            .count()
+    };
+    assert!(side(0..150) > 50, "线左边有“原图”");
+    let right = side(150..picture_w as usize);
+    assert!(right > 50, "线右边有“编辑后”，靠着画面那一块的右边");
+    assert_eq!(side(picture_w as usize..w), 0, "不会画到画面那一块之外去");
+    // 标签就在画布顶上不远处，没有给工具栏让开一条（画布本来就在工具栏下面）
+    assert!(
+        (0..bar_height(14) as usize).any(|y| (0..w).any(|x| lit(x, y))),
+        "标签从画布顶上起"
+    );
+}
+
+#[test]
+fn the_edit_state_reads_as_one_short_line() {
+    let line = |busy, dirty, undo, redo, compare| {
+        EditState {
+            busy,
+            dirty,
+            undo,
+            redo,
+            compare,
+        }
+        .text()
+    };
+    assert_eq!(line(false, false, 0, 0, Compare::After), "未改动");
+    assert_eq!(
+        line(false, true, 3, 0, Compare::After),
+        "有未保存的修改 · 可撤销 3 步"
+    );
+    assert_eq!(
+        line(false, false, 2, 1, Compare::After),
+        "改动已保存 · 可撤销 2 步 · 可重做 1 步"
+    );
+    assert_eq!(
+        line(true, true, 1, 0, Compare::Original),
+        "正在处理… · 可撤销 1 步 · 对比：原图"
+    );
+    // 全撤销回去了：没有可撤销的，但有可重做的，也没有没存的修改
+    assert_eq!(
+        line(false, false, 0, 2, Compare::Split),
+        "未改动 · 可重做 2 步 · 对比：分屏"
+    );
 }

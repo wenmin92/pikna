@@ -278,6 +278,8 @@ fn bad_whole_number_settings_are_reported_and_ignored() {
         ("edit", "undo_memory = 63", "64～16384"),
         ("edit", "undo_memory = 16385", "64～16384"),
         ("edit", "undo = 5", "undo"),
+        ("edit", "dock_panels = 1", "true 或 false"),
+        ("edit", "status_bar = \"no\"", "true 或 false"),
         ("slideshow", "fullscreen = 1", "true 或 false"),
     ] {
         let cfg = Config::parse(&format!("[{table}]\n{line}\n"));
@@ -312,7 +314,7 @@ fn the_tuning_settings_are_read_and_turned_into_working_values() {
          [ui]\ntoolbar_delay = 0\nnavigator_delay = 1500\nflash_time = 250\n\
          [view]\npan_step = 25\n\
          [browse]\npreload_max = 200\n\
-         [edit]\nundo_steps = 64\nundo_memory = 2048\n\
+         [edit]\nundo_steps = 64\nundo_memory = 2048\ndock_panels = false\nstatus_bar = false\n\
          [slideshow]\nfullscreen = false\n",
     );
     assert_eq!(cfg.problems, Vec::<String>::new());
@@ -323,6 +325,7 @@ fn the_tuning_settings_are_read_and_turned_into_working_values() {
     assert_eq!(cfg.pan_fraction(), 0.25);
     assert_eq!(cfg.preload_max_bytes(), 200 << 20);
     assert_eq!(cfg.undo_limits(), (64, 2048 << 20));
+    assert_eq!((cfg.edit_dock, cfg.edit_status), (Some(false), Some(false)));
     assert!(!cfg.slideshow_goes_fullscreen());
     // 一个都不写：就是这些设置出现之前写死的值
     let plain = Config::default();
@@ -333,6 +336,7 @@ fn the_tuning_settings_are_read_and_turned_into_working_values() {
     assert_eq!(plain.pan_fraction(), 0.1);
     assert_eq!(plain.preload_max_bytes(), 48 << 20);
     assert_eq!(plain.undo_limits(), (32, 768 << 20));
+    assert_eq!((plain.edit_dock, plain.edit_status), (None, None));
     assert!(plain.slideshow_goes_fullscreen());
     // 空表什么也不改
     assert_eq!(Config::parse("[edit]\n"), Config::default());

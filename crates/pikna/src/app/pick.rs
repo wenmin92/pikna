@@ -68,7 +68,7 @@ impl App {
     }
 
     /// 指针此刻归画面吗：在窗口里，且没落在对话框、菜单、提问、面板上，
-    /// 也没落在工具栏、导航小窗、详细信息与操作一览、对比的分界线、拖角的地方。
+    /// 也没落在工具栏、编辑视图的状态栏、导航小窗、详细信息与操作一览、对比的分界线、拖角的地方。
     fn pointer_on_picture(&self) -> bool {
         if !self.inside
             || self.dialog_open()
@@ -82,6 +82,7 @@ impl App {
         }
         let at = (self.cursor.0 as i32, self.cursor.1 as i32);
         !(self.chrome.covers(at, &self.toolbar_layout())
+            || self.over_frame(self.cursor)
             || self.pointer_on_nav()
             || self.sheet_pressed()
             || self.help_pressed()

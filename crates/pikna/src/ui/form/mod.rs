@@ -646,6 +646,9 @@ pub struct Form {
     moved: Option<(i32, i32)>,
     /// 面板默认摆在窗口正中，而不是靠右。
     centered: bool,
+    /// 面板钉在窗口里的一列上（编辑视图右边那一列，见 [`Form::set_column`]）：贴着这一列的上沿、
+    /// 左右各留一份边距，不能拖开；`None` 是平常浮在窗口里、能拖着走的面板。
+    column: Option<Rect>,
     /// 用紧凑的尺寸排布（见 [`Form::set_compact`]）。
     compact: bool,
     /// 面板的宽度，单位是 em（见 [`Form::set_width`]）。
@@ -682,6 +685,7 @@ impl Form {
             drag: None,
             moved: None,
             centered: false,
+            column: None,
             compact: false,
             width_em: layout::PANEL_EM,
             m: Metrics::new(14),
@@ -830,6 +834,30 @@ impl Form {
         self.centered = on;
         let (w, h, em) = self.last_layout;
         self.layout(w, h, em);
+    }
+
+    /// 把面板钉在窗口里 `column` 那一列上（`None` 是放开，回到浮在窗口里的样子）：面板贴着这一列的
+    /// 上沿、左右各留一份边距，标题栏不再是拖动的把手。编辑视图里对着图改的面板这样排在窗口右边，
+    /// 不盖在图上。列宽按 [`Form::column_width`] 留，窗口不够高时由调用方撑大窗口
+    /// （最矮多少见 [`Form::min_window`]）。
+    pub fn set_column(&mut self, column: Option<Rect>) {
+        if self.column == column {
+            return;
+        }
+        self.column = column;
+        let (w, h, em) = self.last_layout;
+        self.layout(w, h, em);
+    }
+
+    /// 面板钉在一列上时，这一列要多宽：面板的宽度加两边的边距。字号 `em` 下的值，
+    /// 不用先排布过——窗口留多宽的边要在排布之前就知道。
+    pub fn column_width(&self, em: u32) -> i32 {
+        let m = if self.compact {
+            Metrics::compact(em)
+        } else {
+            Metrics::new(em)
+        };
+        (m.em as f32 * self.width_em).round() as i32 + 2 * m.margin
     }
 
     /// 说明文字换了、行数跟着变之后，按上一次的窗口与字号重排（文字的行数决定那一行有多高；
@@ -999,7 +1027,10 @@ impl Form {
         } else {
             win_w - w - m.margin
         };
-        let (x, y) = self.moved.unwrap_or((home_x, (win_h - h) / 2));
+        let (x, y) = match self.column {
+            Some(col) => (col.x + m.margin, col.y + m.margin),
+            None => self.moved.unwrap_or((home_x, (win_h - h) / 2)),
+        };
         let x = x.clamp(0, (win_w - w).max(0));
         let y = y.clamp(0, (win_h - h).max(0));
         self.panel = Rect::new(x, y, w, h);
@@ -1263,6 +1294,8 @@ fn row_height(f: &Field, m: &Metrics) -> i32 {
     }
 }
 
+#[cfg(test)]
+mod column_tests;
 #[cfg(test)]
 mod dock_tests;
 #[cfg(test)]

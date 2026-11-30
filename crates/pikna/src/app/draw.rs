@@ -1,18 +1,32 @@
 //! 绘制：画面、提示文字与各种叠加层。
 
 use std::num::NonZeroU32;
+use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use pikna_raster::Placement;
 
 use super::edit_view::{self, Sides};
+use super::frame;
 use super::{App, Flash, Modal, Toast, ToastKind, INFO_TOAST, LOADING_HINT_DELAY, ZOOM_TOAST};
 use crate::compare;
 use crate::picture::Picture;
 use crate::ui::canvas::Canvas;
 use crate::ui::navigator;
 use crate::ui::overlay::{self, Tone};
+use crate::ui::status;
 use crate::ui::toolbar::Action;
+use crate::view::Rect;
+
+/// 缓冲里 `rows` 这几行整宽的一块当画布：编辑视图里画面那一块（去掉了上面的工具栏、下面的状态栏），
+/// 往上画的叠加层坐标就是相对它的；平时 `rows` 是整个窗口。
+fn rows_of<'a>(buf: &'a mut [u32], w: usize, rows: &Range<usize>) -> Canvas<'a> {
+    Canvas::new(
+        &mut buf[rows.start * w..rows.end * w],
+        w,
+        rows.end - rows.start,
+    )
+}
 
 impl App {
     pub(super) fn zoom_percent(&self) -> String {
@@ -53,11 +67,8 @@ impl App {
         if self.error.is_some() || self.pic.is_none() {
             return None;
         }
-        let loading = self
-            .waiting_since
-            .is_some_and(|t| t.elapsed() >= LOADING_HINT_DELAY);
-        if let (true, Some(w)) = (loading, &self.wanted) {
-            return Some(format!("正在载入 {}…", w.label()));
+        if let Some(text) = self.loading_text() {
+            return Some(text);
         }
         // 取色开着：指针下那一点的颜色顶替平时的文件信息
         if let Some(text) = self.pick_bar() {
@@ -65,20 +76,52 @@ impl App {
         }
         let info = self.show_info || self.toast.is_some_and(|t| t.kind == ToastKind::Info);
         if info {
-            let src = self.shown.as_ref().or(self.list.current())?;
-            let pic = self.pic.as_ref()?;
-            return Some(format!(
-                "{} · {}/{} · {} · {}",
-                src.label(),
-                self.list.position() + 1,
-                self.list.len(),
-                pic.info,
-                self.zoom_percent()
-            ));
+            return self.info_text();
         }
         self.toast
             .is_some_and(|t| t.kind == ToastKind::Zoom)
             .then(|| self.zoom_percent())
+    }
+
+    /// “正在载入……”：等了一会儿还没载完才出现。
+    fn loading_text(&self) -> Option<String> {
+        let loading = self
+            .waiting_since
+            .is_some_and(|t| t.elapsed() >= LOADING_HINT_DELAY);
+        match (loading, &self.wanted) {
+            (true, Some(w)) => Some(format!("正在载入 {}…", w.label())),
+            _ => None,
+        }
+    }
+
+    /// 这张图的信息：文件名、第几张、格式与尺寸、缩放比。
+    fn info_text(&self) -> Option<String> {
+        let src = self.shown.as_ref().or(self.list.current())?;
+        let pic = self.pic.as_ref()?;
+        Some(format!(
+            "{} · {}/{} · {} · {}",
+            src.label(),
+            self.list.position() + 1,
+            self.list.len(),
+            pic.info,
+            self.zoom_percent()
+        ))
+    }
+
+    /// 编辑视图状态栏左边的内容与语气：刚发生的事（消息、载入中、取色）优先，其次是这张图的信息。
+    /// 状态栏是常驻的，信息条那种“要看才出现”的信息在这里一直都在（缩放比随缩放实时变）。
+    pub(super) fn status_left(&self) -> Option<(String, Tone)> {
+        if let Some(f) = &self.flash {
+            return Some((f.text.clone(), f.tone));
+        }
+        if self.error.is_some() || self.pic.is_none() {
+            return None;
+        }
+        let text = self
+            .loading_text()
+            .or_else(|| self.pick_bar())
+            .or_else(|| self.info_text())?;
+        Some((text, Tone::Normal))
     }
 
     /// 窗口正中的说明面板：（标题，正文，强调色）。
@@ -130,6 +173,9 @@ impl App {
     }
 
     pub(super) fn redraw(&mut self) {
+        // 窗口里留的边（编辑视图的工具栏、状态栏、右边的面板）与窗口大小不一致了就先对齐：
+        // 字号、面板的开合这些都会改变留边，不能让画面按旧的边画一帧
+        self.sync_frame();
         // 缩放、换图之后图可能不再需要导航：先收掉过时的小窗
         self.nav_validate();
         // 翻页、编辑之后详细信息面板要换成新的这张图的
@@ -144,6 +190,8 @@ impl App {
         let notice = self.notice_content();
         let look = self.toolbar_look();
         let em = self.em();
+        // 编辑视图：窗口的几条栏（上面的工具栏、下面的状态栏、右边的参数面板）要画的东西
+        let bars = self.bars();
         // 对比原图：看原图或分屏时备一份原图（撤销历史里最老的一版）
         let mode = self.compare_mode();
         let before = if mode.is_comparing() {
@@ -169,7 +217,20 @@ impl App {
             return;
         };
         let (w, h) = (w.get() as usize, h.get() as usize);
-        let split_x = compare::split_x(self.split, w as i32);
+        // 画面那一块：平时是整个窗口，编辑视图里去掉了上面的工具栏、下面的状态栏与右边的面板。
+        // 分屏的分界线、各种居中或靠边的叠加层都对着它（`rows` 是它占的行）
+        let area = bars.as_ref().map_or_else(
+            || Rect::of((w as f64, h as f64)),
+            |b| b.insets.area((w as f64, h as f64)),
+        );
+        let rows = {
+            let top = (area.y.round() as usize).min(h);
+            top..((area.y + area.h).round() as usize).clamp(top, h)
+        };
+        let area_w = area.w.round() as i32;
+        let split_local = compare::split_x(self.split, area_w);
+        // 画进整个窗口缓冲时的分界线横坐标
+        let split_x = area.x.round() as i32 + split_local;
         buf.fill(self.bg);
         if let Some(pic) = &self.pic {
             let frame = self.frame.min(pic.frames.len() - 1);
@@ -239,35 +300,67 @@ impl App {
                 }
             }
         }
-        let mut canvas = Canvas::new(&mut buf, w, h);
-        // 对比时画面上的标记：角上的“原图”，分屏的分界线与两边的标签
+        // 对比时画面上的标记：角上的“原图”，分屏的分界线与两边的标签（对着画面那一块画）
         if before.is_some() {
-            edit_view::paint_marks(&mut canvas, &mut self.text, em, mode, split_x);
+            let field = match &bars {
+                Some(_) => edit_view::Field::picture(area_w),
+                None => edit_view::Field::window(w as i32, em),
+            };
+            let mut canvas = rows_of(&mut buf, w, &rows);
+            edit_view::paint_marks(&mut canvas, &mut self.text, em, mode, split_local, field);
         }
-        // 拖出来的框盖在图上
-        if let Some(band) = &band {
-            band.paint(&mut canvas);
+        // 跟着窗口坐标走的：拖出来的框、取色的色卡
+        {
+            let mut canvas = Canvas::new(&mut buf, w, h);
+            if let Some(band) = &band {
+                band.paint(&mut canvas);
+            }
+            // 取色：指针旁的色卡（半透明的颜色另一半是它盖在窗口底色上的样子）
+            if let Some(sw) = &swatch {
+                let (rgb, alpha) = (sw.pixel.solid(), sw.pixel.a);
+                overlay::swatch(&mut canvas, (sw.x, sw.y), sw.side, (rgb, alpha), self.bg);
+            }
         }
-        // 取色：指针旁的色卡（半透明的颜色另一半是它盖在窗口底色上的样子）
-        if let Some(sw) = &swatch {
-            let (rgb, alpha) = (sw.pixel.solid(), sw.pixel.a);
-            overlay::swatch(&mut canvas, (sw.x, sw.y), sw.side, (rgb, alpha), self.bg);
+        // 居中或靠边的说明、面板与信息条：对着画面那一块画，编辑视图里就不会跑到工具栏或状态栏底下去
+        {
+            let mut canvas = rows_of(&mut buf, w, &rows);
+            if let Some((title, body, accent)) = notice {
+                overlay::notice(&mut canvas, &mut self.text, em, &title, &body, accent);
+            }
+            // 详细信息面板在信息条之下：它给信息条留着位置
+            if let Some(view) = self.sheet.as_mut() {
+                view.paint(&mut canvas, &mut self.text, em, sheet_shown);
+            }
+            if let Some(view) = self.help.as_mut() {
+                view.paint(&mut canvas, &mut self.text, em, help_shown);
+            }
+            // 编辑视图里信息与消息都在状态栏上（设置里关了状态栏就还是平时的信息条）
+            let on_status = bars.as_ref().is_some_and(|b| b.status);
+            if let (Some((bar, tone)), false) = (bar, on_status) {
+                overlay::info_bar(&mut canvas, &mut self.text, em, &bar, tone);
+            }
         }
-        if let Some((title, body, accent)) = notice {
-            overlay::notice(&mut canvas, &mut self.text, em, &title, &body, accent);
+        let mut canvas = Canvas::new(&mut buf, w, h);
+        // 工具在画面上的叠加层（裁剪框、参考线……）跟着画面的坐标走；编辑视图里栏随后盖上来
+        if let Some(tool) = self.tool.as_mut() {
+            tool.paint_overlay(&mut canvas, em, &self.view);
         }
-        // 详细信息面板在信息条之下：它给信息条留着位置
-        if let Some(view) = self.sheet.as_mut() {
-            view.paint(&mut canvas, &mut self.text, em, sheet_shown);
-        }
-        if let Some(view) = self.help.as_mut() {
-            view.paint(&mut canvas, &mut self.text, em, help_shown);
-        }
-        if let Some((bar, tone)) = bar {
-            overlay::info_bar(&mut canvas, &mut self.text, em, &bar, tone);
+        // 编辑视图的几条栏：不透明地盖在画面上；参数面板在右边那一列里
+        if let Some(bars) = &bars {
+            frame::paint_bands(&mut canvas, bars.insets);
+            if bars.status {
+                let line = status::Line {
+                    left: bars.left.as_ref().map_or("", |(text, _)| text.as_str()),
+                    tone: bars.left.as_ref().map_or(Tone::Normal, |&(_, tone)| tone),
+                    right: &bars.right,
+                };
+                let y = h as i32 - status::height(em);
+                status::draw(&mut canvas, &mut self.text, em, (y, w as i32), &line);
+            }
         }
         if let Some(tool) = self.tool.as_mut() {
-            tool.paint(&mut canvas, &mut self.text, em, &self.view);
+            let column = bars.as_ref().and_then(|b| b.column);
+            tool.paint_form(&mut canvas, &mut self.text, em, column);
         }
         if let Some(nav) = &nav {
             navigator::draw(&mut canvas, &nav.lay, &nav.thumb, nav.vp, em);
