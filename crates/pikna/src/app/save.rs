@@ -11,8 +11,9 @@ use std::time::Duration;
 use winit::event_loop::ActiveEventLoop;
 
 use super::dialog::Purpose;
-use super::tools::{SaveChoice, ToolKind};
+use super::tools::{remembered_save_choice, SaveChoice, ToolKind};
 use super::{App, FAILED_FLASH};
+use crate::config::ExportPrefs;
 use crate::encode::{self, Encoded, Format, Options, Written};
 use crate::folder::FileList;
 use crate::guard;
@@ -115,6 +116,36 @@ fn pasted_was_saved(
     matches!(shown, Some(Source::Pasted(_))) && shown == listed && current == version
 }
 
+/// 覆盖保存要写的文件：眼前这张图对应的普通文件，而且文件列表也还停在它身上。
+/// 翻页的载入还没完成时眼前是旧图、列表已经指向新文件，那时不能把旧图写进新文件。
+fn over_target<'a>(shown: Option<&'a Source>, listed: Option<&Source>) -> Option<&'a Path> {
+    match shown {
+        Some(Source::File(path)) if shown == listed => Some(path),
+        _ => None,
+    }
+}
+
+/// 覆盖保存存成什么格式：认原文件的扩展名。写回去不能悄悄丢东西——格式写不出的、
+/// 动画写进存不下动画的格式只剩一帧、多页文档只存得下眼前这一页，都拒绝并说明原因，
+/// 请用“另存为”自己选。
+fn over_format(pic: &Picture, path: &Path) -> Result<Format, String> {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let Some(format) = Format::from_ext(ext) else {
+        return Err(if ext.is_empty() {
+            "没有扩展名的文件认不出格式，请用“另存为”".into()
+        } else {
+            format!("这种格式（.{ext}）只能看、写不回去，请用“另存为”换个格式")
+        });
+    };
+    if pic.paged {
+        return Err("多页文档写回去只剩眼前这一页，会丢掉别的页，请用“另存为”".into());
+    }
+    if pic.animated() && !format.animated() {
+        return Err("这个格式存不下动画，写回去只剩一帧，请用“另存为”".into());
+    }
+    Ok(format)
+}
+
 /// 弹出保存对话框时的上下文：答案回来时据此定下目标并开始保存。
 pub(super) struct SaveContext {
     pic: Arc<Picture>,
@@ -164,6 +195,54 @@ impl App {
                 }
             }
         }
+    }
+
+    /// 覆盖保存：不问位置、不开面板，把改过的图直接写回原文件。格式认原文件的扩展名，
+    /// 质量等选项照另存为面板上次的（见 [`remembered_save_choice`]），只有 EXIF 与色彩配置
+    /// 一律带着——覆盖的是这张图本身，不能因为上次导出瘦身版时取消了勾选就把它们丢了。
+    /// 原文件先进回收站，留条后路（见 [`trash::before_overwrite_safely`]）；
+    /// 编码成功了才动旧文件，编码失败时原文件原样不动。
+    ///
+    /// 存不了的情形（见 [`over_format`]）不悄悄变通，说明原因，请用“另存为”。
+    pub(super) fn save_over(&mut self) {
+        if self.editing() {
+            self.flash(
+                "正在处理，请稍候再保存".into(),
+                Tone::Normal,
+                Some(SAVED_FLASH),
+            );
+            return;
+        }
+        let Some(pic) = self.pic.clone() else {
+            return;
+        };
+        let Some(path) =
+            over_target(self.shown.as_ref(), self.list.current()).map(Path::to_path_buf)
+        else {
+            self.flash(
+                "正在载入别的图，请稍候再保存".into(),
+                Tone::Normal,
+                Some(SAVED_FLASH),
+            );
+            return;
+        };
+        let format = match over_format(&pic, &path) {
+            Ok(format) => format,
+            Err(why) => {
+                self.flash(why, Tone::Normal, Some(FAILED_FLASH));
+                return;
+            }
+        };
+        let prefs = ExportPrefs {
+            keep_metadata: true,
+            ..self.settings.state.export.clone()
+        };
+        let choice = remembered_save_choice(pic.clone(), self.frame, format, &prefs);
+        // 没有保存对话框，用户没点过“替换”：旧文件放不进回收站（又没人答应永久删除）就不覆盖
+        let owner = self.owner_handle();
+        self.start_save(path, choice.format, pic, choice.opts, move |old| {
+            trash::before_overwrite_safely(old, owner)
+        });
     }
 
     /// 另存为面板上按了“保存…”：按选定的格式弹出保存对话框选位置，选定后在后台编码写盘
@@ -216,19 +295,23 @@ impl App {
             }
         };
         // 开始写了，面板的使命就完成了；没开始（线程都开不出来，原因已经在信息条上）就留着面板
-        if self.start_save(path, format, pic, opts)
+        // 要覆盖已有的文件时（系统的保存对话框里用户已经点过“替换”），旧文件先进回收站
+        if self.start_save(path, format, pic, opts, trash::before_overwrite)
             && self.tool.as_ref().is_some_and(|t| t.is_export())
         {
             self.close_tool();
         }
     }
 
+    /// 在后台把 `pic` 编码成 `format` 写到 `path`。`before_replace` 在顶替已有的文件之前调用
+    /// （见 [`save_picture`]）。线程都开不出来时返回 `false`，原因已经在信息条上。
     fn start_save(
         &mut self,
         path: PathBuf,
         format: Format,
         pic: Arc<Picture>,
         opts: Options,
+        before_replace: impl FnOnce(&Path) -> io::Result<()> + Send + 'static,
     ) -> bool {
         let frame = self.frame;
         let version = self.history.current_id();
@@ -237,8 +320,7 @@ impl App {
         // 编码器出了岔子（panic）也要交回一个失败的结果，否则界面会一直停在“正在保存”
         let job = move || Finished::Saved {
             result: guard::run_fallible("保存", || {
-                // 要覆盖已有的文件时（系统的保存对话框里用户已经点过“替换”），旧文件先进回收站
-                save_tracked(&pic, frame, format, &opts, &target, trash::before_overwrite)
+                save_tracked(&pic, frame, format, &opts, &target, before_replace)
             }),
             path: target,
             version,
@@ -417,6 +499,48 @@ mod tests {
         // 普通文件的“另存为”是复制一份，不改它自己的名字
         assert!(!pasted_was_saved(Some(&file), Some(&file), 7, 7));
         assert!(!pasted_was_saved(None, None, 7, 7));
+    }
+
+    #[test]
+    fn saving_over_only_writes_the_file_that_is_both_shown_and_listed() {
+        let a = Source::file("a.png");
+        let b = Source::file("b.png");
+        let pasted = Source::Pasted(Pasted::new(vec![1], "png"));
+        assert_eq!(over_target(Some(&a), Some(&a)), Some(Path::new("a.png")));
+        // 翻页的载入还没完成：眼前是 a，列表已经指向 b——写进 b 就是把旧图盖在新文件上
+        assert_eq!(over_target(Some(&a), Some(&b)), None);
+        assert_eq!(over_target(Some(&a), None), None);
+        // 粘贴来的图、压缩包里的图、什么也没显示：没有“原文件”可写
+        assert_eq!(over_target(Some(&pasted), Some(&pasted)), None);
+        assert_eq!(over_target(None, None), None);
+    }
+
+    #[test]
+    fn saving_over_keeps_the_files_own_format_and_refuses_what_would_lose_content() {
+        let still = picture::blank(8, 6);
+        assert_eq!(over_format(&still, Path::new("a.png")), Ok(Format::Png));
+        assert_eq!(over_format(&still, Path::new("a.JPG")), Ok(Format::Jpeg));
+        assert_eq!(over_format(&still, Path::new("a.jfif")), Ok(Format::Jpeg));
+        assert_eq!(over_format(&still, Path::new("a.bmp")), Ok(Format::Bmp));
+        // 写不出的格式：说清是哪种，不偷偷换成别的格式
+        let heic = over_format(&still, Path::new("a.heic")).unwrap_err();
+        assert!(heic.contains(".heic") && heic.contains("另存为"), "{heic}");
+        let bare = over_format(&still, Path::new("README")).unwrap_err();
+        assert!(bare.contains("扩展名"), "{bare}");
+        // 动画写进存不下动画的格式只剩一帧：拒绝
+        let movie = animation();
+        let flat = over_format(&movie, Path::new("a.png")).unwrap_err();
+        assert!(flat.contains("动画") && flat.contains("另存为"), "{flat}");
+        #[cfg(feature = "gif")]
+        assert_eq!(over_format(&movie, Path::new("a.gif")), Ok(Format::Gif));
+        // 多页文档只存得下眼前这一页：拒绝，哪怕格式本身写得出
+        let mut book = animation();
+        book.paged = true;
+        let pages = over_format(&book, Path::new("a.png")).unwrap_err();
+        assert!(
+            pages.contains("多页") && pages.contains("另存为"),
+            "{pages}"
+        );
     }
 
     #[test]

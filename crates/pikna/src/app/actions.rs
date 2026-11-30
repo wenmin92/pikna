@@ -138,6 +138,7 @@ const MENU: &[Item] = &[
     Item::Act(Action::Paste, "从剪贴板打开"),
     Item::Act(Action::Reload, "重新载入"),
     Item::Act(Action::Save, "另存为…"),
+    Item::Act(Action::SaveOver, "覆盖保存"),
     Item::Act(Action::Print, PRINT_LABEL),
     Item::Act(Action::Convert, "批量转换…"),
     Item::Act(Action::Ocr, "识别文字…"),
@@ -283,7 +284,37 @@ fn build_menu(items: &[Item], cx: &MenuCx, actions: &mut Vec<Action>) -> Vec<Men
     out
 }
 
+/// 动作灰着、又被点了（或按了快捷键）时该说的话。只有从界面上看不出原因的才说：
+/// “对比”要等图有了改动；路径、重新载入与覆盖保存只对磁盘上的文件有用，
+/// 压缩包里的图与粘贴来的图不行，覆盖保存还要有改动可存。
+/// 其余灰着的按钮（面板开着、没有图……），原因一眼就看得出，什么也不说（`None`）。
+fn disabled_reason(action: Action, look: &Look) -> Option<&'static str> {
+    if !look.has_picture {
+        return None;
+    }
+    match action {
+        Action::Compare if !look.tool_open && !look.has_original => {
+            Some("这张图还没有改动，没有可对比的")
+        }
+        Action::CopyPath if look.has_file => Some("压缩包里的图没有单独的文件路径"),
+        Action::CopyPath | Action::Reload if !look.has_file => Some("粘贴来的图没有对应的文件"),
+        // 面板开着时灰着的原因看得见：先关面板
+        Action::SaveOver if look.tool_open => None,
+        Action::SaveOver if !look.has_file => Some("粘贴来的图还没有文件，请用“另存为”"),
+        Action::SaveOver if !look.loose_file => Some("压缩包里的图不能改写，请用“另存为”"),
+        Action::SaveOver if !look.unsaved => Some("这张图还没有改动，没有可存的"),
+        _ => None,
+    }
+}
+
 impl App {
+    /// 动作点了没反应（灰着）时，说一声为什么（见 [`disabled_reason`]）。
+    fn explain_disabled(&mut self, action: Action) {
+        if let Some(why) = disabled_reason(action, &self.toolbar_look()) {
+            self.flash(why.into(), Tone::Normal, Some(DONE_FLASH));
+        }
+    }
+
     /// 各动作当前是否可用、哪些处于开启状态（悬停与按下由工具栏自己补上）。
     pub(super) fn toolbar_look(&self) -> Look {
         Look {
@@ -304,6 +335,7 @@ impl App {
             loose_file: matches!(self.list.current(), Some(Source::File(_))),
             can_undo: self.history.can_undo() && !self.editing(),
             can_redo: self.history.can_redo() && !self.editing(),
+            unsaved: self.has_unsaved(),
             tool_open: self.tool.is_some(),
             tool_count: self.settings.config.tools.len().min(MAX_TOOLS),
             sort: self.list.order(),
@@ -346,6 +378,7 @@ impl App {
             Action::Open => self.open_dialog(),
             Action::Paste => self.paste_open(),
             Action::Save => self.save_as(),
+            Action::SaveOver => self.save_over(),
             Action::Convert => self.open_tool(ToolKind::Convert),
             Action::Ocr => self.open_tool(ToolKind::Ocr),
             Action::Pin => self.pin_picture(),
@@ -906,7 +939,9 @@ mod tests {
     fn the_print_item_follows_save_shows_its_key_and_needs_only_a_picture() {
         let (entries, actions) = build(&Look::default(), &Keymap::defaults(), &[]);
         let at = |a: Action| actions.iter().position(|x| *x == a).unwrap();
-        assert_eq!(at(Action::Print), at(Action::Save) + 1);
+        // 另存为、覆盖保存挨着，打印紧跟在这一对后面
+        assert_eq!(at(Action::SaveOver), at(Action::Save) + 1);
+        assert_eq!(at(Action::Print), at(Action::SaveOver) + 1);
         let id = at(Action::Print) as u32 + 1;
         let mod_key = if cfg!(target_os = "macos") {
             "Cmd"
@@ -924,6 +959,117 @@ mod tests {
         };
         let (entries, _) = build(&look, &Keymap::defaults(), &[]);
         assert_eq!(find(&entries, id).map(|(_, on)| on), Some(true));
+    }
+
+    #[test]
+    fn the_save_over_item_needs_a_changed_loose_file_and_shows_its_key() {
+        let (entries, actions) = build(&Look::default(), &Keymap::defaults(), &[]);
+        let id = actions.iter().position(|a| *a == Action::SaveOver).unwrap() as u32 + 1;
+        let mod_key = if cfg!(target_os = "macos") {
+            "Cmd"
+        } else {
+            "Ctrl"
+        };
+        let label = format!("覆盖保存\t{mod_key}+Alt+S");
+        assert_eq!(find(&entries, id), Some((label.clone(), false)));
+        let edited = Look {
+            has_picture: true,
+            has_file: true,
+            loose_file: true,
+            unsaved: true,
+            ..Look::default()
+        };
+        let (entries, _) = build(&edited, &Keymap::defaults(), &[]);
+        assert_eq!(find(&entries, id), Some((label.clone(), true)));
+        // 没有改动：灰着
+        let clean = Look {
+            unsaved: false,
+            ..edited
+        };
+        let (entries, _) = build(&clean, &Keymap::defaults(), &[]);
+        assert_eq!(find(&entries, id), Some((label, false)));
+    }
+
+    #[test]
+    fn a_greyed_out_action_says_why_only_when_the_screen_does_not_show_it() {
+        let picture = Look {
+            has_picture: true,
+            has_file: true,
+            loose_file: true,
+            ..Look::default()
+        };
+        let pasted = Look {
+            has_file: false,
+            loose_file: false,
+            ..picture
+        };
+        let in_archive = Look {
+            loose_file: false,
+            ..picture
+        };
+        // 对比：图还没改过
+        assert!(disabled_reason(Action::Compare, &picture).is_some());
+        let compared = Look {
+            has_original: true,
+            ..picture
+        };
+        assert_eq!(disabled_reason(Action::Compare, &compared), None);
+        // 路径：压缩包里的与粘贴来的各有说法
+        let in_archive_why = disabled_reason(Action::CopyPath, &in_archive).unwrap();
+        let pasted_why = disabled_reason(Action::CopyPath, &pasted).unwrap();
+        assert!(in_archive_why.contains("压缩包"), "{in_archive_why}");
+        assert!(pasted_why.contains("粘贴"), "{pasted_why}");
+        // 重新载入：压缩包里的图是能重新读的（读压缩包），只有粘贴来的不行
+        assert_eq!(disabled_reason(Action::Reload, &in_archive), None);
+        assert_eq!(disabled_reason(Action::Reload, &pasted), Some(pasted_why));
+        // 覆盖保存：三种原因说得不一样，都指向“另存为”或说明没改动
+        let clean = disabled_reason(Action::SaveOver, &picture).unwrap();
+        let pasted = disabled_reason(Action::SaveOver, &pasted).unwrap();
+        let archived = disabled_reason(Action::SaveOver, &in_archive).unwrap();
+        assert!(clean.contains("没有改动"), "{clean}");
+        assert!(
+            pasted.contains("粘贴") && pasted.contains("另存为"),
+            "{pasted}"
+        );
+        assert!(
+            archived.contains("压缩包") && archived.contains("另存为"),
+            "{archived}"
+        );
+        // 有改动、是普通文件：本来就是能存的，没有什么要解释
+        let edited = Look {
+            unsaved: true,
+            ..picture
+        };
+        assert_eq!(disabled_reason(Action::SaveOver, &edited), None);
+        // 面板开着：原因看得见（先关面板），不啰嗦
+        let panel = Look {
+            tool_open: true,
+            ..picture
+        };
+        assert_eq!(disabled_reason(Action::SaveOver, &panel), None);
+        // 没有图：什么都不说
+        for action in [
+            Action::Compare,
+            Action::CopyPath,
+            Action::Reload,
+            Action::SaveOver,
+        ] {
+            assert_eq!(
+                disabled_reason(action, &Look::default()),
+                None,
+                "{action:?}"
+            );
+        }
+        // 与这几件事无关的动作不说话
+        assert_eq!(disabled_reason(Action::Delete, &pasted_look()), None);
+    }
+
+    /// 粘贴来的一张图的样子：有画面，没有文件。
+    fn pasted_look() -> Look {
+        Look {
+            has_picture: true,
+            ..Look::default()
+        }
     }
 
     #[test]

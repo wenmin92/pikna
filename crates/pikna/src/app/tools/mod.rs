@@ -32,7 +32,7 @@ use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::keyboard::{Key, NamedKey};
 use winit::window::CursorIcon;
 
-pub(super) use self::export::Choice as SaveChoice;
+pub(super) use self::export::{remembered_choice as remembered_save_choice, Choice as SaveChoice};
 pub(super) use self::filter::Kind as FilterKind;
 pub(super) use self::preview::Preview;
 use self::rotate::Rotation;

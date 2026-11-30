@@ -114,6 +114,7 @@ action_names! {
     FrameNext => ("frame-next", "动画进一帧（会暂停）；多页文档进一页"),
     OnTop => ("on-top", "窗口置顶开关"),
     Copy => ("copy", "复制图像到剪贴板"),
+    SaveOver => ("save-over", "覆盖保存：把改过的图写回原文件，格式与质量照另存为上次的选项（原文件先进回收站）"),
     CopyFile => ("copy-file", "复制文件到剪贴板"),
     CopyPath => ("copy-path", "复制文件路径到剪贴板（文字）"),
     Reveal => ("reveal", "在文件管理器中显示"),
@@ -235,6 +236,7 @@ pub const GROUPS: &[(&str, &[Action])] = &[
             Action::Paste,
             Action::Reload,
             Action::Save,
+            Action::SaveOver,
             Action::Convert,
             Action::Ocr,
             Action::Pin,
@@ -771,6 +773,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("Mod+V", "paste"),
     ("Shift+Insert", "paste"),
     ("Mod+S", "save"),
+    ("Mod+Alt+S", "save-over"),
     ("Mod+P", "print"),
     ("T", "convert"),
     ("Mod+Shift+T", "ocr"),
@@ -1008,10 +1011,10 @@ pub fn template() -> String {
 # border = \"#4c9aff\"       # 鼠标进入窗口时的边框色
 # border_width = 2         # 边框宽度（像素），0 是不画（0～8）
 # zoom_step = 10           # 滚轮滚一格放大或缩小百分之几（2～50）
+# open_zoom = \"auto\"       # 打开图片时的缩放：auto 放得下 100%、放不下缩小；actual 总是 100%；fit 总是适应窗口；keep 沿用上一张
 
 [browse]
 # wrap = true      # 翻到最后一张再往后翻，回到第一张；改成 false 就停在头尾
-# open_zoom = \"auto\"       # 打开图片时的缩放：auto 放得下 100%、放不下缩小；actual 总是 100%；fit 总是适应窗口；keep 沿用上一张
 # preload = true   # 提前解码前后相邻的图，翻页更快、多占些内存
 
 [cache]

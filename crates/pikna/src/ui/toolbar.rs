@@ -29,6 +29,9 @@ pub enum Action {
     Paste,
     /// 另存为：转换格式、保存编辑结果。
     Save,
+    /// 覆盖保存：把改过的图写回原文件，格式、质量等照另存为面板上次的选项；
+    /// 原文件先放进回收站，留条后路。没有工具栏按钮，只出现在右键菜单与快捷键里。
+    SaveOver,
     /// 批量转换：把当前文件夹（或压缩包）里的全部图像转成别的格式。
     /// 没有工具栏按钮，只出现在右键菜单与快捷键里。
     Convert,
@@ -186,6 +189,7 @@ impl Action {
             | Action::Open
             | Action::Paste
             | Action::Save
+            | Action::SaveOver
             | Action::Convert
             | Action::Ocr
             | Action::Pin
@@ -433,6 +437,8 @@ pub struct Look {
     /// 撤销栈、重做栈里还有东西。
     pub can_undo: bool,
     pub can_redo: bool,
+    /// 有还没存盘的修改（包括还在后台做的）。
+    pub unsaved: bool,
     /// 编辑工具的面板开着：改动图像的动作先让位给面板。
     pub tool_open: bool,
     /// 配置了几个外部工具。
@@ -506,6 +512,11 @@ impl Look {
             // 没有图也能粘贴（欢迎页上直接 Ctrl+V）；面板开着时让位，免得顺手一按丢了调了一半的参数
             Action::Paste => !self.tool_open,
             Action::Reveal => self.has_file,
+            // 要写回去得是磁盘上的独立文件（压缩包里的、粘贴来的都没有可改写的原件），
+            // 而且有改动可存；面板开着时让位（另存为与各工具面板有自己的保存流程）
+            Action::SaveOver => {
+                self.loose_file && self.has_picture && self.unsaved && !self.tool_open
+            }
             // 文件里来的才有路径可复制、才有东西可重新读；粘贴来的图没有。面板开着时让位：
             // 重新载入会换掉眼前的图，面板正对着它改
             Action::CopyPath => self.loose_file,
@@ -1074,6 +1085,46 @@ mod tests {
             ..loose
         };
         assert!(!panel.enabled(Action::Reload) && panel.enabled(Action::CopyPath));
+    }
+
+    #[test]
+    fn saving_over_needs_a_loose_file_with_something_to_save() {
+        let none = Look::default();
+        assert!(!none.enabled(Action::SaveOver));
+        // 普通文件、有图、有没存的修改：行
+        let edited = Look {
+            has_picture: true,
+            has_file: true,
+            loose_file: true,
+            unsaved: true,
+            ..none
+        };
+        assert!(edited.enabled(Action::SaveOver));
+        // 没有改动：没有可存的
+        let clean = Look {
+            unsaved: false,
+            ..edited
+        };
+        assert!(!clean.enabled(Action::SaveOver));
+        // 压缩包里的页、粘贴来的图：没有可改写的原件
+        let page = Look {
+            loose_file: false,
+            ..edited
+        };
+        assert!(!page.enabled(Action::SaveOver));
+        let pasted = Look {
+            has_file: false,
+            ..page
+        };
+        assert!(!pasted.enabled(Action::SaveOver));
+        // 面板开着时让位
+        let panel = Look {
+            tool_open: true,
+            ..edited
+        };
+        assert!(!panel.enabled(Action::SaveOver));
+        // 它自己不改图，不受“面板能不能换”的影响
+        assert!(!Action::SaveOver.edits_picture());
     }
 
     #[test]

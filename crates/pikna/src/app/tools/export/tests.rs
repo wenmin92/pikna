@@ -1100,6 +1100,49 @@ fn the_remembered_preference_decides_the_starting_state() {
 }
 
 #[test]
+fn a_remembered_choice_is_what_the_untouched_panel_would_hand_over() {
+    let prefs = ExportPrefs {
+        quality: 77,
+        keep_metadata: false,
+        lossless: true,
+        ..ExportPrefs::default()
+    };
+    let cases = [
+        (from_jpeg(40, 30), Format::Jpeg),
+        (tagged(40, 30), Format::Jpeg),
+        (tagged(40, 30), Format::Png),
+        (captioned(40, 30), Format::Png),
+        (tagged(40, 30), Format::Bmp),
+    ];
+    for (pic, format) in cases {
+        let mut tool = open(pic.clone(), 0, format, None, &prefs);
+        let panel = save_choice(&mut tool);
+        let direct = remembered_choice(pic, 0, format, &prefs);
+        assert_eq!(direct.format, panel.format, "{format:?}");
+        assert_eq!(direct.prefs, panel.prefs, "{format:?}");
+        assert_eq!(
+            direct.opts.jpeg_quality, panel.opts.jpeg_quality,
+            "{format:?}"
+        );
+        assert_eq!(direct.opts.lossless, panel.opts.lossless, "{format:?}");
+        assert_eq!(
+            direct.opts.meta.is_some(),
+            panel.opts.meta.is_some(),
+            "{format:?}"
+        );
+        assert_eq!(direct.opts.comment, panel.opts.comment, "{format:?}");
+    }
+    // 记着的选项真的起作用：这张图来自 JPEG，默认无损；偏好改成重新压缩，就按质量 77 压
+    let recompress = ExportPrefs {
+        lossless: false,
+        ..prefs.clone()
+    };
+    let direct = remembered_choice(from_jpeg(40, 30), 0, Format::Jpeg, &recompress);
+    assert!(!direct.opts.lossless);
+    assert_eq!(direct.opts.jpeg_quality, 77);
+}
+
+#[test]
 fn when_lossless_fails_it_falls_back_to_recompression_and_says_why() {
     let mut tool = open_with(from_jpeg(40, 30), Format::Jpeg, None);
     let est = ask(&mut tool).unwrap();

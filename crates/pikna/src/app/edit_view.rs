@@ -135,26 +135,6 @@ impl App {
         true
     }
 
-    /// 动作点了没反应（灰着）时，说一声为什么——只有从界面上看不出原因的才说：
-    /// “对比”要等图有了改动，路径与重新载入只对磁盘上的文件有用；
-    /// 其余灰着的按钮（面板开着、没有图……），原因一眼就看得出。
-    pub(super) fn explain_disabled(&mut self, action: Action) {
-        let look = self.toolbar_look();
-        let why = match action {
-            Action::Compare if look.has_picture && !look.tool_open && !look.has_original => {
-                "这张图还没有改动，没有可对比的"
-            }
-            Action::CopyPath if look.has_picture && look.has_file => {
-                "压缩包里的图没有单独的文件路径"
-            }
-            Action::CopyPath | Action::Reload if look.has_picture && !look.has_file => {
-                "粘贴来的图没有对应的文件"
-            }
-            _ => return,
-        };
-        self.flash(why.into(), Tone::Normal, Some(DONE_FLASH));
-    }
-
     // ---------- 分屏的分界线 ----------
 
     /// 分界线在窗口里的横坐标；眼前不是分屏就是 `None`。

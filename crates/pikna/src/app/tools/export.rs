@@ -180,6 +180,31 @@ pub(super) fn open(
     original: Option<u64>,
     prefs: &ExportPrefs,
 ) -> Tool {
+    let (mut form, state) = build(pic, frame, default, original, prefs);
+    state.refresh(&mut form);
+    Tool::new(form, super::State::Export(Box::new(state)))
+}
+
+/// 不开面板、直接按记下的选项存时用的选择（覆盖保存）：和“打开面板、什么也不动、按‘保存…’”
+/// 交出来的是同一份，格式取 `format`，别的照 `prefs`。
+pub(in crate::app) fn remembered_choice(
+    pic: Arc<Picture>,
+    frame: usize,
+    format: Format,
+    prefs: &ExportPrefs,
+) -> Choice {
+    let (form, state) = build(pic, frame, format, None, prefs);
+    state.choice(&form)
+}
+
+/// 面板的表单与它的状态；还没按选项刷新各控件的可用状态。
+fn build(
+    pic: Arc<Picture>,
+    frame: usize,
+    default: Format,
+    original: Option<u64>,
+    prefs: &ExportPrefs,
+) -> (Form, State) {
     let names: Vec<String> = Format::ALL.iter().map(|&f| short_name(f)).collect();
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let selected = Format::ALL.iter().position(|&f| f == default).unwrap_or(0);
@@ -217,7 +242,7 @@ pub(super) fn open(
             Button::new("cancel", "取消", Role::Cancel),
         ]),
     ]);
-    let mut form = Form::new("另存为", fields);
+    let form = Form::new("另存为", fields);
     let state = State {
         translucent: pic.translucent(),
         rows,
@@ -230,8 +255,7 @@ pub(super) fn open(
         running: None,
         done: None,
     };
-    state.refresh(&mut form);
-    Tool::new(form, super::State::Export(Box::new(state)))
+    (form, state)
 }
 
 /// 面板顶上那句：图的尺寸，动画再加帧数，文档再加页数。

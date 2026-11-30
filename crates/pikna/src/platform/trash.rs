@@ -32,21 +32,70 @@ pub fn delete(path: &Path, owner: usize) -> Result<(), Failure> {
     imp::to_trash(path, owner, true)
 }
 
+/// 回收站这个地方在各系统上叫什么。
+const BIN: &str = if cfg!(target_os = "macos") {
+    "废纸篓"
+} else {
+    "回收站"
+};
+
 /// 覆盖旧文件之前给它留后路，供 [`crate::encode::write_file_with`] 在顶替之前调用。
 /// 不弹任何提问（批量覆盖时不能一张问一次）；没有回收站的位置照常覆盖——
 /// 用户已经答应过覆盖了——别的原因放不进去（没有权限、被占用）就别覆盖，免得旧内容丢了没有后路。
 pub fn before_overwrite(old: &Path) -> io::Result<()> {
-    match imp::to_trash(old, 0, false) {
-        Ok(()) | Err(Failure::Unavailable) => Ok(()),
-        Err(Failure::Declined) => Err(io::Error::other("已取消")),
-        Err(Failure::Failed(why)) => Err(io::Error::other(format!(
-            "无法把旧文件放进{}：{why}",
-            if cfg!(target_os = "macos") {
-                "废纸篓"
-            } else {
-                "回收站"
-            }
+    keep_old(imp::to_trash(old, 0, false), true)
+}
+
+/// 覆盖保存（不经保存对话框，用户没有点过“替换”）之前给旧文件留后路。与 [`before_overwrite`]
+/// 不同，这一回用户没有答应过覆盖，所以不能悄悄丢了旧内容：Windows 上放不进回收站时
+/// 由系统问一声“要不要永久删除”（`owner` 是主窗口的句柄，提问挂在它上面），选“否”就不覆盖；
+/// Linux 上没有回收站的位置（只读的外接盘、网络共享）直接不覆盖。
+pub fn before_overwrite_safely(old: &Path, owner: usize) -> io::Result<()> {
+    keep_old(imp::to_trash(old, owner, true), false)
+}
+
+/// 把“旧文件放进回收站”的结果读成覆盖能不能继续。`lenient` 时，没有回收站的位置当作没事。
+fn keep_old(result: Result<(), Failure>, lenient: bool) -> io::Result<()> {
+    match result {
+        Ok(()) => Ok(()),
+        Err(Failure::Unavailable) if lenient => Ok(()),
+        Err(Failure::Unavailable) => Err(io::Error::other(format!(
+            "这个位置没有{BIN}，覆盖了旧文件就找不回来，请用“另存为”"
         ))),
+        Err(Failure::Declined) => Err(io::Error::other("已取消")),
+        Err(Failure::Failed(why)) => Err(io::Error::other(format!("无法把旧文件放进{BIN}：{why}"))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overwriting_without_a_bin_goes_ahead_only_when_the_user_already_agreed() {
+        // 保存对话框里点过“替换”：没有回收站也照常覆盖
+        assert!(keep_old(Err(Failure::Unavailable), true).is_ok());
+        // 覆盖保存没问过用户：没有回收站就不覆盖，免得旧内容丢了没有后路，并指向“另存为”
+        let why = keep_old(Err(Failure::Unavailable), false)
+            .unwrap_err()
+            .to_string();
+        assert!(why.contains(BIN) && why.contains("另存为"), "{why}");
+    }
+
+    #[test]
+    fn whatever_else_goes_wrong_the_old_file_stays_where_it_is() {
+        for lenient in [true, false] {
+            assert!(keep_old(Ok(()), lenient).is_ok());
+            let declined = keep_old(Err(Failure::Declined), lenient).unwrap_err();
+            assert_eq!(declined.to_string(), "已取消");
+            let failed = keep_old(Err(Failure::Failed("没有权限".into())), lenient)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                failed.contains(BIN) && failed.contains("没有权限"),
+                "{failed}"
+            );
+        }
     }
 }
 
