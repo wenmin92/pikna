@@ -88,6 +88,13 @@ pub enum Finished {
         ticket: u64,
         result: Result<Recognized, ocr::Error>,
     },
+    /// 对比参照图的解码结果：`name` 是它的文件名（给提示用）。`ticket` 是发起这次载入时取的编号：
+    /// 后来又换了参照或取消了，迟到的结果编号对不上，直接丢掉。
+    Reference {
+        ticket: u64,
+        name: String,
+        result: Result<Picture, String>,
+    },
 }
 
 type Wake = Arc<dyn Fn() + Send + Sync>;

@@ -195,13 +195,20 @@ impl App {
         let em = self.em();
         // 编辑视图：窗口的几条栏（上面的工具栏、下面的状态栏、右边的参数面板）要画的东西
         let bars = self.bars();
-        // 对比原图：看原图或分屏时备一份原图（撤销历史里最老的一版）
+        // 对比：不是只看这张图时备一份另一幅（定着参照就是参照图，否则是撤销历史里最老的一版），
+        // 连同画面上两个标签的字
         let mode = self.compare_mode();
         let before = if mode.is_comparing() {
-            self.history.original().cloned()
+            self.baseline()
         } else {
             None
         };
+        let (other_name, this_name) = if before.is_some() {
+            self.compare_labels()
+        } else {
+            Default::default()
+        };
+        let (bg, gain) = (self.bg, self.diff_gain);
         // 只看一个通道（对比时让位：那时画面是原图或分屏）
         let shown_plane = self.channel.filter(|_| before.is_none());
         // 面板开着也要让位：改图的面板在用这片画面，图打不开时只有错误说明
@@ -264,6 +271,8 @@ impl App {
                         let sides = Sides {
                             after: (after, frame),
                             before: (before, frame),
+                            bg,
+                            gain,
                         };
                         edit_view::paint_compare(
                             &mut buf,
@@ -323,7 +332,15 @@ impl App {
             };
             let mut canvas = rows_of(&mut buf, w, &rows);
             if before.is_some() {
-                edit_view::paint_marks(&mut canvas, &mut self.text, em, mode, split_local, field);
+                let marks = edit_view::Marks {
+                    mode,
+                    split_x: split_local,
+                    field,
+                    other: &other_name,
+                    this: &this_name,
+                    gain,
+                };
+                edit_view::paint_marks(&mut canvas, &mut self.text, em, &marks);
             }
             if let Some(plane) = tagged {
                 let label = channel::chip(plane);

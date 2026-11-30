@@ -31,6 +31,8 @@ pub(super) enum Purpose {
     Text(TextTarget),
     /// 导出全部帧要放进哪个文件夹：答案回来后开始导出。
     Frames(FramesTarget),
+    /// 挑一个图像文件当对比参照：答案回来后载入它，立刻左右分屏对比。
+    Reference,
 }
 
 /// 屏幕上正开着的对话框。
@@ -132,6 +134,8 @@ impl App {
             Purpose::Text(_) => {}
             // 没选文件夹就是不导了
             Purpose::Frames(_) => {}
+            // 没挑文件就是不比了
+            Purpose::Reference => {}
         }
         self.request_redraw();
     }
@@ -172,6 +176,11 @@ impl App {
             }
             Purpose::Text(target) => self.finish_text_dialog(answer, target),
             Purpose::Frames(target) => self.finish_frames_dialog(answer, target),
+            Purpose::Reference => match answer {
+                Answer::Path(path) => self.load_reference(path),
+                Answer::Unavailable(why) => self.dialog_failed(&why),
+                Answer::Save { .. } | Answer::Cancelled => {}
+            },
         }
         // 模态对话框期间窗口可能被遮挡过
         self.request_redraw();

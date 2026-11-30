@@ -21,7 +21,7 @@ use winit::window::CursorIcon;
 
 use super::tools::Tool;
 use super::{App, Drag, DONE_FLASH};
-use crate::compare::{self, Compare};
+use crate::compare::{self, Base, Compare};
 use crate::picture::Picture;
 use crate::ui::canvas::Canvas;
 use crate::ui::form;
@@ -52,10 +52,10 @@ impl App {
 
     /// 眼前实际在看什么（见 [`compare::effective`]）。
     pub(super) fn compare_mode(&self) -> Compare {
-        compare::effective(self.compare, self.has_original(), self.tool.is_some())
+        compare::effective(self.compare, self.can_compare(), self.tool.is_some())
     }
 
-    /// 不能再对比了（图撤销回了原样、开了面板）就退回“编辑后”，也不再拖着分界线。
+    /// 不能再对比了（图撤销回了原样又没有参照、开了面板）就退回“这张图”，也不再拖着分界线。
     /// 每次重绘前收拾一遍，免得过期的对比状态在下一次编辑之后又冒出来。
     pub(super) fn edit_view_sync(&mut self) {
         if self.compare != Compare::After && self.compare_mode() == Compare::After {
@@ -66,11 +66,21 @@ impl App {
         }
     }
 
-    /// 换了一张图：对比从头来。
+    /// 对比从头来：回到这张图，分界线回到正中。
     pub(super) fn reset_compare(&mut self) {
         self.compare = Compare::After;
         self.split = compare::DEFAULT_SPLIT;
         self.divider_drag = false;
+    }
+
+    /// 换了一张图：对比从头来；定着对比参照时不用——参照就是为了翻到别的图上去比的，
+    /// 对比的看法（连同分界线的位置）接着用，翻页时不必每张都再切一遍。
+    pub(super) fn compare_for_new_picture(&mut self) {
+        if self.reference.is_some() {
+            self.divider_drag = false;
+        } else {
+            self.reset_compare();
+        }
     }
 
     /// 进出编辑视图。
@@ -128,15 +138,16 @@ impl App {
         true
     }
 
-    /// 对比：编辑后 → 原图 → 分屏 → 编辑后。
+    /// 对比：这张图 → 原图（或参照图）→ 分屏 → 差异 → 这张图。
     pub(super) fn cycle_compare(&mut self) {
-        if !self.has_original() {
+        if !self.can_compare() {
             return;
         }
         let next = self.compare_mode().next();
         self.compare = next;
         self.divider_drag = false;
-        self.flash(next.flash().into(), Tone::Normal, Some(DONE_FLASH));
+        let said = next.flash(self.compare_base(), self.diff_gain);
+        self.flash(said, Tone::Normal, Some(DONE_FLASH));
         self.request_redraw();
     }
 
@@ -176,6 +187,7 @@ impl App {
             undo: self.history.undo_steps(),
             redo: self.history.redo_steps(),
             compare: self.compare_mode(),
+            base: self.compare_base(),
         }
     }
 
@@ -274,6 +286,8 @@ pub(super) struct EditState {
     pub redo: usize,
     /// 眼前在看什么。
     pub compare: Compare,
+    /// 拿什么在比（原图还是参照图）。
+    pub base: Base,
 }
 
 impl EditState {
@@ -297,8 +311,9 @@ impl EditState {
         }
         match self.compare {
             Compare::After => {}
-            Compare::Original => parts.push("对比：原图".to_string()),
+            Compare::Original => parts.push(format!("对比：{}", self.base.other_name())),
             Compare::Split => parts.push("对比：分屏".to_string()),
+            Compare::Difference => parts.push("对比：差异".to_string()),
         }
         parts.join(" · ")
     }
@@ -313,10 +328,15 @@ const LINE_EDGE: u32 = 0x70000000;
 const KNOB: u32 = 0xF2FFFFFF;
 const KNOB_ARROW: u32 = 0xFF2B2B2B;
 
-/// 对比的两边：编辑后的图与原图，各带一个帧号（两张图的帧数不一定一样，超出的按最后一帧算）。
+/// 对比的两边：眼前这张图（改过的就是编辑后的）与另一幅（原图或参照图），各带一个帧号
+/// （两张图的帧数不一定一样，超出的按最后一帧算）。
 pub(super) struct Sides<'a> {
     pub after: (&'a Picture, usize),
     pub before: (&'a Picture, usize),
+    /// 窗口的底色：看差异时两幅画面都要先画在它上面（透明的地方垫的是它），再相减。
+    pub bg: u32,
+    /// 差异的放大倍数。
+    pub gain: u32,
 }
 
 /// 图的第 `frame` 帧的金字塔；帧号超出的按最后一帧算。
@@ -324,9 +344,10 @@ fn frame_pyramid(pic: &Picture, frame: usize) -> &Pyramid {
     &pic.frames[frame.min(pic.frames.len() - 1)].pyr
 }
 
-/// 把两边按 `mode` 画进 `w`×`h` 的缓冲 `buf`：编辑后的图按 `view` 摆；原图摆在同一块屏幕范围里
-/// （见 [`compare::original_view`]），所以改过尺寸的图也能对得上。`split_x` 是分屏的分界线横坐标：
-/// 线左边是原图，右边是编辑后。
+/// 把两边按 `mode` 画进 `w`×`h` 的缓冲 `buf`（调用前已经铺好底色 `sides.bg`）：眼前这张图按 `view` 摆；
+/// 另一幅摆在同一块屏幕范围里（见 [`compare::original_view`]），所以尺寸不同的图也能对得上。
+/// `split_x` 是分屏的分界线横坐标：线左边是另一幅，右边是这张。
+/// 差异：两幅各自画好之后逐点相减（见 [`pikna_raster::difference`]）。
 pub(super) fn paint_compare(
     buf: &mut [u32],
     (w, h): (usize, usize),
@@ -353,6 +374,13 @@ pub(super) fn paint_compare(
             let at = split_x.clamp(0, w as i32) as usize;
             pikna_raster::draw_clipped(buf, w, h, 0..at, before_pyr, place(before_view), quality);
             pikna_raster::draw_clipped(buf, w, h, at..w, after_pyr, place(view), quality);
+        }
+        Compare::Difference => {
+            pikna_raster::draw(buf, w, h, after_pyr, place(view), quality);
+            // 另一幅画在同样底色的另一块缓冲上：两边透明的地方、图之外的地方垫的底一样，相减才是黑的
+            let mut other = vec![sides.bg; w * h];
+            pikna_raster::draw(&mut other, w, h, before_pyr, place(before_view), quality);
+            pikna_raster::difference(buf, w, &other, sides.gain);
         }
     }
 }
@@ -385,34 +413,73 @@ impl Field {
     }
 }
 
-/// 对比时画面上的标记：看原图时角上一枚“原图”；分屏时中间的分界线（带握柄），
-/// 线两边各一枚“原图”“编辑后”（放不下就不画）。`split_x` 是分界线在画布里的横坐标。
-pub(super) fn paint_marks(
-    c: &mut Canvas,
-    text: &mut Text,
-    em: u32,
-    mode: Compare,
-    split_x: i32,
-    field: Field,
-) {
+/// 对比时画面上要画的标记，以及画它们要用的东西。
+pub(super) struct Marks<'a> {
+    /// 眼前看的是哪一种。
+    pub mode: Compare,
+    /// 分界线在画布里的横坐标。
+    pub split_x: i32,
+    /// 画在哪里。
+    pub field: Field,
+    /// 另一幅叫什么（原图，或参照图的名字）；整个画面是它、或分界线左边是它时标在角上。
+    pub other: &'a str,
+    /// 这张图叫什么（编辑后，或这张图的名字）；分界线右边标它。
+    pub this: &'a str,
+    /// 差异的放大倍数（标签上写出来）。
+    pub gain: u32,
+}
+
+/// 对比时画面上的标记：看另一幅时角上一枚它的名字；分屏时中间的分界线（带握柄），
+/// 线两边各一枚标签（名字太长就从中间省略，窄得放不下就不画）；差异时角上一枚“差异 ×N”。
+pub(super) fn paint_marks(c: &mut Canvas, text: &mut Text, em: u32, marks: &Marks) {
     let margin = (em as f32 * 0.6).round() as i32;
-    let top = field.clear_top + margin;
-    match mode {
+    let top = marks.field.clear_top + margin;
+    match marks.mode {
         Compare::After => {}
-        Compare::Original => overlay::chip(c, text, em, margin, top, "原图"),
-        Compare::Split => {
-            draw_divider(c, em, split_x);
-            let (left_w, _) = overlay::chip_size(text, em, "原图");
-            let (right_w, _) = overlay::chip_size(text, em, "编辑后");
-            if split_x >= left_w + 2 * margin {
-                overlay::chip(c, text, em, margin, top, "原图");
+        Compare::Original => {
+            let room = marks.field.width - 2 * margin;
+            if let Some(label) = fit_label(text, em, marks.other, room) {
+                overlay::chip(c, text, em, margin, top, &label);
             }
-            let room = field.width - split_x;
-            if room >= right_w + 2 * margin {
-                overlay::chip(c, text, em, field.width - margin - right_w, top, "编辑后");
+        }
+        Compare::Split => {
+            draw_divider(c, em, marks.split_x);
+            // 线左边的标签靠着画面左边，右边的靠着画面那一块的右边；名字再长也不越过分界线
+            let left_room = marks.split_x - 2 * margin;
+            if let Some(label) = fit_label(text, em, marks.other, left_room) {
+                overlay::chip(c, text, em, margin, top, &label);
+            }
+            let right_room = marks.field.width - marks.split_x - 2 * margin;
+            if let Some(label) = fit_label(text, em, marks.this, right_room) {
+                let (w, _) = overlay::chip_size(text, em, &label);
+                overlay::chip(c, text, em, marks.field.width - margin - w, top, &label);
+            }
+        }
+        Compare::Difference => {
+            let room = marks.field.width - 2 * margin;
+            let label = format!("差异 ×{}", marks.gain);
+            if let Some(label) = fit_label(text, em, &label, room) {
+                overlay::chip(c, text, em, margin, top, &label);
             }
         }
     }
+}
+
+/// 标签上的字放进 `room` 这么宽的地方（标签的内边距也算在里面）：放得下原样用，
+/// 放不下就从中间省略；窄得连几个字都留不下就不画（`None`）。
+fn fit_label(text: &mut Text, em: u32, label: &str, room: i32) -> Option<String> {
+    let inner = room - overlay::chip_size(text, em, "").0;
+    if inner <= 0 {
+        return None;
+    }
+    if text.width(label, em) <= inner {
+        return Some(label.to_string());
+    }
+    if inner < 3 * em as i32 {
+        return None;
+    }
+    let fitted = text.ellipsize(label, em, inner);
+    (!fitted.is_empty()).then_some(fitted)
 }
 
 /// 画面左上角的一枚小标签（看通道时的“红色通道”之类），位置与对比时的“原图”一样。

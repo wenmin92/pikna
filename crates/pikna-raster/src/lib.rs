@@ -4,6 +4,7 @@
 //! 本 crate 不依赖窗口系统，便于单元测试与基准测试。
 
 mod color;
+mod difference;
 mod expand;
 mod fx;
 mod par;
@@ -18,6 +19,7 @@ mod straight;
 mod transform;
 
 pub use color::{Curve, ToSrgb};
+pub use difference::difference;
 pub use expand::Fill;
 pub use fx::{auto_range, hue_of, Adjust, Channel, Fx};
 pub use perspective::{is_valid_quad, Corners, UPRIGHT};

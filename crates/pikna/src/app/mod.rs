@@ -44,6 +44,7 @@ mod pin;
 mod popup;
 mod print;
 mod recognize;
+mod reference;
 mod region;
 mod reload;
 mod resize;
@@ -79,9 +80,10 @@ use crate::cache::Cache;
 use crate::compare::{self, Compare};
 use crate::config::{
     Settings, DEFAULT_BACKGROUND, DEFAULT_BORDER, DEFAULT_BORDER_WIDTH, DEFAULT_CACHE_MB,
-    DEFAULT_CHANNEL_COLOR, DEFAULT_CORNER_REACH, DEFAULT_CORNER_ZOOM, DEFAULT_EDIT_DOCK,
-    DEFAULT_EDIT_STATUS, DEFAULT_FLASH_TIME, DEFAULT_FONT_SIZE, DEFAULT_NAVIGATOR, DEFAULT_ON_TOP,
-    DEFAULT_PAN_STEP, DEFAULT_PASTE_PATH, DEFAULT_PRELOAD, DEFAULT_PRELOAD_MAX_MB, DEFAULT_WRAP,
+    DEFAULT_CHANNEL_COLOR, DEFAULT_CORNER_REACH, DEFAULT_CORNER_ZOOM, DEFAULT_DIFF_GAIN,
+    DEFAULT_EDIT_DOCK, DEFAULT_EDIT_STATUS, DEFAULT_FLASH_TIME, DEFAULT_FONT_SIZE,
+    DEFAULT_NAVIGATOR, DEFAULT_ON_TOP, DEFAULT_PAN_STEP, DEFAULT_PASTE_PATH, DEFAULT_PRELOAD,
+    DEFAULT_PRELOAD_MAX_MB, DEFAULT_WRAP,
 };
 use crate::edit::{EditOp, History};
 use crate::folder::{kind_of, FileList, Kind};
@@ -317,12 +319,18 @@ pub struct App {
     edit_view: bool,
     /// 窗口现在的大小是按哪个框架（留的边、最小尺寸）排出来的：框架变了窗口就要重排（见 [`frame`]）。
     laid_frame: Frame,
-    /// 眼前看的是编辑后、原图，还是左右分屏（见 [`crate::compare`]）。
+    /// 眼前看的是这张图、另一幅（原图或参照图）、左右分屏，还是两幅的差异（见 [`crate::compare`]）。
     compare: Compare,
     /// 分屏时分界线在窗口宽度的几分之几。
     split: f32,
     /// 正拖着分屏的分界线。
     divider_drag: bool,
+    /// 定着的对比参照（见 [`reference`]）；没有就只能和这张图改动之前的原图比。
+    reference: Option<reference::Reference>,
+    /// 载入对比参照的编号：每次定参照、取消、开始载入都加一，迟到的载入结果对不上就丢掉。
+    reference_ticket: u64,
+    /// 差异看法的放大倍数（`view.diff_gain`）。
+    diff_gain: u32,
     /// 图比窗口大时，右上角弹出的导航小窗。
     nav: Navigator,
     cursor: (f64, f64),
@@ -516,6 +524,9 @@ impl App {
             compare: Compare::default(),
             split: compare::DEFAULT_SPLIT,
             divider_drag: false,
+            reference: None,
+            reference_ticket: 0,
+            diff_gain: DEFAULT_DIFF_GAIN,
             nav: Navigator::default(),
             cursor: (0.0, 0.0),
             inside: false,

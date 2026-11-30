@@ -75,6 +75,8 @@ pub struct Config {
     pub pick_format: Option<PickFormat>,
     /// 颜色通道查看（`channel-next`）里红、绿、蓝用各自的颜色画，而不是灰度；没写就是灰度。
     pub channel_color: Option<bool>,
+    /// 对比的“差异”看法（`compare` 切到差异）把差别放大几倍再画；没写就是 8 倍。
+    pub diff_gain: Option<u32>,
     /// `[slideshow]`：每张停留多久、播到最后一张之后要不要回到第一张、开始时进不进全屏；
     /// 没写就用内置的。
     pub slideshow_interval: Option<Duration>,
@@ -146,6 +148,8 @@ pub const ZOOM_STEP: std::ops::RangeInclusive<i64> = 2..=50;
 pub const CACHE_MB: std::ops::RangeInclusive<i64> = 64..=16384;
 /// 贴图的不透明度能填多少（百分数；再淡就找不到了）。
 pub const PIN_OPACITY: std::ops::RangeInclusive<i64> = 10..=100;
+/// 对比的差异看法能放大几倍：1 是原样（差得少的地方几乎全黑），再大也没有意义（差 4 就已经全亮）。
+pub const DIFF_GAIN: std::ops::RangeInclusive<i64> = 1..=64;
 /// 拖角的判定范围（像素；再小点不中，再大会吃掉窗口边上的操作）、工具栏与导航小窗收起前的等待
 /// （毫秒；0 是指针一离开就收）、提示停留时间的倍数（百分数）、键盘平移一下看窗口的百分之几。
 pub const CORNER_REACH: std::ops::RangeInclusive<i64> = 4..=40;
@@ -187,6 +191,7 @@ pub const DEFAULT_UNDO_MB: u32 = 768;
 pub const DEFAULT_EDIT_DOCK: bool = true;
 pub const DEFAULT_EDIT_STATUS: bool = true;
 pub const DEFAULT_CHANNEL_COLOR: bool = false;
+pub const DEFAULT_DIFF_GAIN: u32 = 8;
 pub const DEFAULT_PASTE_PATH: bool = true;
 pub const DEFAULT_RENAME_START: u32 = batch::DEFAULT_START;
 pub const DEFAULT_RENAME_DIGITS: u32 = batch::DEFAULT_DIGITS;
@@ -392,6 +397,10 @@ impl Config {
                     if let Some(v) = problems.want(e, "true 或 false", Value::as_bool) {
                         self.channel_color = Some(v);
                     }
+                    continue;
+                }
+                "diff_gain" => {
+                    self.diff_gain = problems.whole(e, "差异的放大倍数", &DIFF_GAIN);
                     continue;
                 }
                 other => {

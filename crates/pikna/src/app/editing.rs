@@ -65,7 +65,7 @@ impl App {
         self.abandon_edit();
         // 面板关了，窗口不在这里重排：接着要按新图排一遍（见 `relayout`）
         self.close_tool_in_place();
-        self.reset_compare();
+        self.compare_for_new_picture();
         self.modal = None;
         self.after_save = None;
     }

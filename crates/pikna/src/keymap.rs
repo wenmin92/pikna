@@ -167,7 +167,10 @@ action_names! {
     EditConfig => ("edit-config", "用文本编辑器打开配置文件"),
     SetDefault => ("set-default", "设为默认看图软件"),
     EditView => ("edit-view", "编辑视图开关：工具栏换成编辑用的那一套，随时能对比原图"),
-    Compare => ("compare", "对比原图：编辑后、原图、左右分屏（拖中间的线调位置）轮流切换"),
+    Compare => ("compare", "对比：这张图、原图（定着参照时是参照图）、左右分屏（拖中间的线调位置）、差异轮流切换"),
+    SetReference => ("set-reference", "把眼前这张图定为对比参照：翻到别的图上也留着，按对比的键就能和它比"),
+    ClearReference => ("clear-reference", "取消对比参照：对比又只和这张图改动之前的原图比"),
+    CompareWith => ("compare-with", "与另一张图对比：挑一个图像文件定为对比参照，立刻左右分屏"),
 }
 
 impl Action {
@@ -249,6 +252,9 @@ pub const GROUPS: &[(&str, &[Action])] = &[
         &[
             Action::EditView,
             Action::Compare,
+            Action::SetReference,
+            Action::ClearReference,
+            Action::CompareWith,
             Action::RotateLeft,
             Action::RotateRight,
             Action::RotateAny,
@@ -861,6 +867,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("Mod+R", "resize"),
     ("Tab", "edit-view"),
     ("D", "compare"),
+    ("Shift+D", "set-reference"),
     ("A", "adjust"),
     ("B", "blur"),
     ("S", "sharpen"),
@@ -1104,6 +1111,7 @@ pub fn template() -> String {
 # pick_format = \"hex\"      # 取色点一下复制的写法：hex 如 #3a7bd5；rgb 如 rgb(58, 123, 213)；hsl 如 hsl(215, 65%, 53%)；
 #                          # hsv 如 hsv(215, 73%, 84%)；cmyk 如 cmyk(73%, 42%, 0%, 16%)
 # channel_color = false    # 颜色通道查看（按 X）里红、绿、蓝用各自的颜色画；false 是灰度（透明度总是灰度）
+# diff_gain = 8            # 对比的“差异”看法（按 D 切到）把差别放大几倍再画（1～64）；越大越容易看出细微的不同
 
 [browse]
 # wrap = true      # 翻到最后一张再往后翻，回到第一张；改成 false 就停在头尾

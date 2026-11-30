@@ -36,7 +36,7 @@ enum Item {
 /// “编辑”子菜单：编辑视图与对比，变换、撤销与带参数的编辑工具。
 const EDIT_MENU: &[Item] = &[
     Item::Act(Action::EditView, "编辑视图"),
-    Item::Act(Action::Compare, "对比原图"),
+    Item::Act(Action::Compare, "对比"),
     Item::Sep,
     Item::Act(Action::RotateLeft, "向左旋转"),
     Item::Act(Action::RotateRight, "向右旋转"),
@@ -147,6 +147,13 @@ const SORT_MENU: &[Item] = &[
     Item::Act(Action::SortReverse, "倒序"),
 ];
 
+/// “对比参照”子菜单：拿一张图去比各张图（见 [`super::reference`]）。平时的“对比”在“编辑”菜单里。
+const REFERENCE_MENU: &[Item] = &[
+    Item::Act(Action::SetReference, "把这张图定为参照"),
+    Item::Act(Action::CompareWith, "与另一张图对比…"),
+    Item::Act(Action::ClearReference, "取消对比参照"),
+];
+
 /// “缩放到”子菜单：固定的几档倍率（序号对着 [`ZOOM_PRESETS`]，见 [`Action::ZoomTo`]），
 /// 再加三种按窗口算的缩放。
 const ZOOM_MENU: &[Item] = &[
@@ -201,6 +208,7 @@ const MENU: &[Item] = &[
     Item::Act(Action::Exif, "详细信息（EXIF）"),
     Item::Act(Action::PickColor, "取色"),
     Item::Act(Action::ChannelNext, "颜色通道"),
+    Item::Sub("对比参照", REFERENCE_MENU),
     Item::Sep,
     Item::Act(Action::Copy, "复制图像"),
     Item::Act(Action::CopyFile, "复制文件"),
@@ -330,18 +338,20 @@ fn build_menu(items: &[Item], cx: &MenuCx, actions: &mut Vec<Action>) -> Vec<Men
 }
 
 /// 动作灰着、又被点了（或按了快捷键）时该说的话。只有从界面上看不出原因的才说：
-/// “对比”要等图有了改动；路径、重新载入与覆盖保存只对磁盘上的文件有用，
+/// “对比”要等图有了改动或定了对比参照，取消参照要有参照才行；路径、重新载入与覆盖保存只对磁盘上的文件有用，
 /// 压缩包里的图与粘贴来的图不行，覆盖保存还要有改动可存；
-/// 随机排序时倒序没有意义；只有一张图时没有别的可转到（文件列表）；对比原图时取不了色。
+/// 随机排序时倒序没有意义；只有一张图时没有别的可转到（文件列表）；对比时取不了色、看不了通道。
 /// 其余灰着的按钮（面板开着、没有图……），原因一眼就看得出，什么也不说（`None`）。
 pub(super) fn disabled_reason(action: Action, look: &Look) -> Option<&'static str> {
     if !look.has_picture {
         return None;
     }
     match action {
-        Action::Compare if !look.tool_open && !look.has_original => {
-            Some("这张图还没有改动，没有可对比的")
+        Action::Compare if !look.tool_open && !look.has_original && !look.has_reference => {
+            Some("没有可对比的：没改过，也没定对比参照")
         }
+        // 取消参照：没有参照就没得取消（面板开着时也能取消，所以这里不看面板）
+        Action::ClearReference if !look.has_reference => Some("没有定着对比参照"),
         Action::CopyPath if look.has_file => Some("压缩包里的图没有单独的文件路径"),
         Action::CopyPath | Action::Reload if !look.has_file => Some("粘贴来的图没有对应的文件"),
         // 面板开着时灰着的原因看得见：先关面板
@@ -358,11 +368,11 @@ pub(super) fn disabled_reason(action: Action, look: &Look) -> Option<&'static st
         }
         // 对比时画面上的不是现在这张的像素；面板开着时原因看得见（先关面板）
         Action::PickColor if !look.tool_open && look.compare_on => {
-            Some("对比原图时取不了色，先切回编辑后的画面")
+            Some("对比时取不了色，先切回这张图自己的画面")
         }
-        // 同理：对比时画面是原图或分屏，看通道换的是这张图自己的画面
+        // 同理：对比时画面是另一幅、分屏或差异，看通道换的是这张图自己的画面
         Action::ChannelNext | Action::ChannelPrev if !look.tool_open && look.compare_on => {
-            Some("对比原图时看不了通道，先切回编辑后的画面")
+            Some("对比时看不了通道，先切回这张图自己的画面")
         }
         // 多页文档（多页 TIFF、PDF……）的页有批量转换管着；单张的图没有帧可导。
         // 面板开着时原因看得见（先关面板）
@@ -413,6 +423,7 @@ impl App {
             pick_on: self.picker,
             channel_on: self.channel.is_some(),
             has_original: self.has_original(),
+            has_reference: self.reference.is_some(),
             tool_switchable: self.edit_view && self.tool.as_ref().is_some_and(Tool::edits_picture),
             ..Look::default()
         }
@@ -509,6 +520,9 @@ impl App {
                 self.channel_off();
                 self.cycle_compare();
             }
+            Action::SetReference => self.set_reference(),
+            Action::ClearReference => self.clear_reference(),
+            Action::CompareWith => self.compare_with(),
             Action::EditMenu(n) => self.show_bar_menu(el, n),
             Action::Info => {
                 self.show_info = !self.show_info;
@@ -1357,13 +1371,24 @@ mod tests {
             loose_file: false,
             ..picture
         };
-        // 对比：图还没改过
-        assert!(disabled_reason(Action::Compare, &picture).is_some());
+        // 对比：图还没改过、也没定参照；改过了或者定了参照才有得比。话要短：小窗口里信息条只放得下一行
+        let why = disabled_reason(Action::Compare, &picture).unwrap();
+        assert!(why.contains("没改过") && why.contains("对比参照"), "{why}");
+        assert!(why.chars().count() <= 18, "信息条在小窗口里放不下：{why}");
         let compared = Look {
             has_original: true,
             ..picture
         };
         assert_eq!(disabled_reason(Action::Compare, &compared), None);
+        let referenced = Look {
+            has_reference: true,
+            ..picture
+        };
+        assert_eq!(disabled_reason(Action::Compare, &referenced), None);
+        // 取消参照：没有参照才没得取消；有就能取消，也没什么好说的
+        let why = disabled_reason(Action::ClearReference, &picture).unwrap();
+        assert!(why.contains("参照"), "{why}");
+        assert_eq!(disabled_reason(Action::ClearReference, &referenced), None);
         // 路径：压缩包里的与粘贴来的各有说法
         let in_archive_why = disabled_reason(Action::CopyPath, &in_archive).unwrap();
         let pasted_why = disabled_reason(Action::CopyPath, &pasted).unwrap();
@@ -1427,14 +1452,14 @@ mod tests {
         };
         assert_eq!(disabled_reason(Action::FileList, &several), None);
         assert_eq!(disabled_reason(Action::FileList, &panel), None);
-        // 取色：对比原图时说一声；平时能开、面板开着时原因看得见，不说
+        // 取色：对比时说一声；平时能开、面板开着时原因看得见，不说
         let comparing = Look {
             compare_on: true,
             has_original: true,
             ..picture
         };
         let why = disabled_reason(Action::PickColor, &comparing).unwrap();
-        assert!(why.contains("对比") && why.contains("编辑后"), "{why}");
+        assert!(why.contains("对比") && why.contains("这张图"), "{why}");
         assert_eq!(disabled_reason(Action::PickColor, &picture), None);
         assert_eq!(disabled_reason(Action::PickColor, &panel), None);
         // 导出全部帧：单张的图说“不是动画”，多页文档指到批量转换；动画本身没有什么要解释，面板开着时不说

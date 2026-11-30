@@ -1,10 +1,13 @@
-//! 对比：在同一个视图里看编辑前（原图）与编辑后的样子。
+//! 对比：在同一个视图里，把眼前这张图和另一幅画面放在一起看。
 //!
-//! 三种看法轮流切换：编辑后（平常的样子）、原图、左右分屏——分界线左边是原图，右边是编辑后，
-//! 线可以用鼠标拖。分屏用的是同一个视图（同样的缩放与位置），缩放、拖动画面时两边一起动，
+//! 四种看法轮流切换：这张图（平常的样子）、另一幅、左右分屏、差异。分屏的分界线左边是另一幅，
+//! 右边是这张，线可以用鼠标拖；差异是两幅画面逐点相减，一样的地方是黑的，差得越多越亮。
+//! 用的都是同一个视图（同样的缩放与位置），缩放、拖动画面时两边一起动，
 //! 同一处细节左右总是对得上，比两张图各占半个窗口更容易看出差别。
 //!
-//! 原图指撤销历史里最早留着的那一版（通常就是刚打开时的样子，见 [`crate::edit::History::original`]）。
+//! “另一幅”有两种（见 [`Base`]）：一是这张图改动之前的样子，即撤销历史里最早留着的那一版
+//! （通常就是刚打开时的样子，见 [`crate::edit::History::original`]）；
+//! 二是用户另外定下的一张图（对比参照），翻到别的图上也一直留着，拿它去比各张图。
 //! 本模块只放不碰窗口的计算，画与拖的事在 `app` 里做。
 
 use crate::view::View;
@@ -12,44 +15,80 @@ use crate::view::View;
 /// 眼前显示什么。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Compare {
-    /// 编辑后：平常的样子。
+    /// 这张图：平常的样子。
     #[default]
     After,
-    /// 整个窗口都看原图。
+    /// 整个窗口都看另一幅（原图或参照图）。
     Original,
-    /// 左边原图、右边编辑后，中间一条可拖动的分界线。
+    /// 左边另一幅、右边这张，中间一条可拖动的分界线。
     Split,
+    /// 两幅逐点相减：一样的地方是黑的，差得越多越亮。
+    Difference,
+}
+
+/// 拿什么和这张图比。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Base {
+    /// 这张图改动之前的样子（撤销历史里最早留着的那一版）。
+    #[default]
+    Original,
+    /// 用户另外定下的一张图。
+    Reference,
+}
+
+impl Base {
+    /// 另一幅叫什么。
+    pub fn other_name(self) -> &'static str {
+        match self {
+            Base::Original => "原图",
+            Base::Reference => "参照图",
+        }
+    }
+
+    /// 这张图叫什么：改过的图叫编辑后；和参照图比的就是眼前这张。
+    pub fn this_name(self) -> &'static str {
+        match self {
+            Base::Original => "编辑后",
+            Base::Reference => "这张图",
+        }
+    }
 }
 
 impl Compare {
-    /// 切到下一种看法：编辑后 → 原图 → 分屏 → 编辑后。
+    /// 切到下一种看法：这张图 → 另一幅 → 分屏 → 差异 → 这张图。
     pub fn next(self) -> Compare {
         match self {
             Compare::After => Compare::Original,
             Compare::Original => Compare::Split,
-            Compare::Split => Compare::After,
+            Compare::Split => Compare::Difference,
+            Compare::Difference => Compare::After,
         }
     }
 
-    /// 正在对比（眼前不是平常的编辑后）。
+    /// 正在对比（眼前不是平常的这张图）。
     pub fn is_comparing(self) -> bool {
         self != Compare::After
     }
 
-    /// 切过去之后告诉用户的一句话。
-    pub fn flash(self) -> &'static str {
+    /// 切过去之后告诉用户的一句话；`gain` 是差异的放大倍数。
+    pub fn flash(self, base: Base, gain: u32) -> String {
         match self {
-            Compare::After => "对比：编辑后",
-            Compare::Original => "对比：原图",
-            Compare::Split => "对比：左边原图，右边编辑后（拖中间的线可以调位置）",
+            Compare::After => format!("对比：{}", base.this_name()),
+            Compare::Original => format!("对比：{}", base.other_name()),
+            Compare::Split => format!(
+                "对比：左边{}，右边{}（拖中间的线可以调位置）",
+                base.other_name(),
+                base.this_name()
+            ),
+            Compare::Difference => format!("对比：差异（放大 {gain} 倍，越亮差得越多）"),
         }
     }
 }
 
-/// 眼前实际该看什么：想看的是 `wanted`，但得有原图可比；开着面板时画面是面板的预览，
-/// 对比也让位。这两样不满足就只能看编辑后。
-pub fn effective(wanted: Compare, has_original: bool, panel_open: bool) -> Compare {
-    if has_original && !panel_open {
+/// 眼前实际该看什么：想看的是 `wanted`，但得有另一幅可比（原图或参照）；开着面板时画面是面板的预览，
+/// 对比也让位。这两样不满足就只能看这张图。
+pub fn effective(wanted: Compare, can_compare: bool, panel_open: bool) -> Compare {
+    if can_compare && !panel_open {
         wanted
     } else {
         Compare::After

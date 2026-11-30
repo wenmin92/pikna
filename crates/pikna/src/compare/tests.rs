@@ -13,12 +13,19 @@ fn close(a: f64, b: f64) -> bool {
     (a - b).abs() < 1e-9
 }
 
+const ALL: [Compare; 4] = [
+    Compare::After,
+    Compare::Original,
+    Compare::Split,
+    Compare::Difference,
+];
+
 #[test]
-fn the_three_ways_of_looking_take_turns_and_come_back_round() {
+fn the_four_ways_of_looking_take_turns_and_come_back_round() {
     let mut c = Compare::default();
     assert_eq!(c, Compare::After);
     assert!(!c.is_comparing());
-    let seen: Vec<Compare> = (0..4)
+    let seen: Vec<Compare> = (0..5)
         .map(|_| {
             c = c.next();
             c
@@ -29,18 +36,21 @@ fn the_three_ways_of_looking_take_turns_and_come_back_round() {
         [
             Compare::Original,
             Compare::Split,
+            Compare::Difference,
             Compare::After,
             Compare::Original
         ]
     );
-    assert!(Compare::Original.is_comparing() && Compare::Split.is_comparing());
+    for c in ALL {
+        assert_eq!(c.is_comparing(), c != Compare::After, "{c:?}");
+    }
 }
 
 #[test]
-fn what_is_shown_needs_an_original_and_no_open_panel() {
-    for wanted in [Compare::After, Compare::Original, Compare::Split] {
+fn what_is_shown_needs_something_to_compare_with_and_no_open_panel() {
+    for wanted in ALL {
         assert_eq!(effective(wanted, true, false), wanted);
-        // 没有原图可比：只能看编辑后
+        // 没有可比的（没改过、也没定参照）：只能看这张图
         assert_eq!(effective(wanted, false, false), Compare::After);
         // 面板开着：画面是面板的预览，对比让位
         assert_eq!(effective(wanted, true, true), Compare::After);
@@ -50,13 +60,29 @@ fn what_is_shown_needs_an_original_and_no_open_panel() {
 
 #[test]
 fn every_way_of_looking_says_what_it_is() {
-    for c in [Compare::After, Compare::Original, Compare::Split] {
-        assert!(c.flash().starts_with("对比："), "{c:?}");
+    for base in [Base::Original, Base::Reference] {
+        for c in ALL {
+            let said = c.flash(base, 8);
+            assert!(said.starts_with("对比："), "{c:?} {said}");
+        }
+        let split = Compare::Split.flash(base, 8);
+        assert!(split.contains("拖"), "分屏要告诉用户线能拖：{split}");
+        assert!(
+            split.contains(base.other_name()) && split.contains(base.this_name()),
+            "分屏说清左右各是什么：{split}"
+        );
     }
-    assert!(
-        Compare::Split.flash().contains("拖"),
-        "分屏要告诉用户线能拖"
-    );
+    // 差异要说放大了几倍：差得少的地方才知道为什么也亮着
+    assert!(Compare::Difference.flash(Base::Original, 12).contains("12"));
+}
+
+#[test]
+fn the_other_side_is_named_after_what_it_is() {
+    assert_eq!(Base::default(), Base::Original);
+    assert_eq!(Base::Original.other_name(), "原图");
+    assert_eq!(Base::Original.this_name(), "编辑后");
+    assert_eq!(Base::Reference.other_name(), "参照图");
+    assert_eq!(Base::Reference.this_name(), "这张图");
 }
 
 #[test]

@@ -199,8 +199,14 @@ pub enum Action {
     /// 编辑视图：工具栏换成编辑用的那一套（撤销与重做、变换、调色、滤镜，随时能对比原图）。
     /// 再按一次回到看图。
     EditView,
-    /// 对比原图：编辑后 → 原图 → 左右分屏（中间的线可以拖），轮流切换。
+    /// 对比：这张图 → 另一幅（原图，定着参照时是参照图）→ 左右分屏（中间的线可以拖）→ 差异，轮流切换。
     Compare,
+    /// 把眼前这张图定为对比参照：翻到别的图上也留着，拿它去比各张图。没有工具栏按钮。
+    SetReference,
+    /// 取消对比参照，以后又只和改动之前的原图比。没有工具栏按钮。
+    ClearReference,
+    /// 挑一个图像文件定为对比参照，立刻左右分屏对比。没有工具栏按钮。
+    CompareWith,
     /// 编辑视图工具栏上的下拉菜单（第 n 个，从 0 数起）。只出现在工具栏上，没有名字，不能绑键。
     EditMenu(u8),
     /// 启动第 n 个外部工具（从 0 数起）。
@@ -315,6 +321,9 @@ impl Action {
             | Action::SetDefault
             | Action::EditView
             | Action::Compare
+            | Action::SetReference
+            | Action::ClearReference
+            | Action::CompareWith
             // 下拉菜单自己不改图：选中的那一项才改，到时候再收起面板
             | Action::EditMenu(_)
             | Action::Tool(_) => false,
@@ -559,6 +568,8 @@ pub struct Look {
     pub channel_on: bool,
     /// 有原图可对比：这张图改过，撤销历史里留着改之前的样子。
     pub has_original: bool,
+    /// 定着对比参照：翻到别的图上也有它可比（取消参照要它在）。
+    pub has_reference: bool,
     /// 编辑视图里开着一块对着这张图改的面板（缩放、裁剪、滤镜……）：
     /// 点别的编辑按钮可以直接换过去，不必先取消它。
     pub tool_switchable: bool,
@@ -645,8 +656,14 @@ impl Look {
             Action::Redo => self.can_redo && self.free_to_edit(),
             // 开着的永远能退出；要进得有图，而且不能正在用别的面板（设置、转换、改名……）
             Action::EditView => self.edit_view || (self.has_picture && !self.tool_open),
-            // 要有改动前的样子可看；面板开着时画面是面板的预览，对比让位
-            Action::Compare => self.has_original && !self.tool_open,
+            // 要有可比的：改动前的样子，或定着的参照；面板开着时画面是面板的预览，对比让位
+            Action::Compare => {
+                self.has_picture && (self.has_original || self.has_reference) && !self.tool_open
+            }
+            // 定参照与挑参照都是对着眼前这张图：面板开着时让位，免得顺手一按打断调了一半的参数
+            Action::SetReference | Action::CompareWith => self.has_picture && !self.tool_open,
+            // 有参照才有得取消（面板开着时也行：只是丢掉一个记着的图）
+            Action::ClearReference => self.has_reference,
             Action::EditMenu(_) => self.has_picture && self.free_to_edit(),
             // 没有图也能粘贴（欢迎页上直接 Ctrl+V）；面板开着时让位，免得顺手一按丢了调了一半的参数
             Action::Paste => !self.tool_open,
@@ -1739,6 +1756,51 @@ mod tests {
             ..none
         };
         assert!(!fresh.enabled(Action::Compare));
+    }
+
+    #[test]
+    fn a_reference_makes_comparing_possible_and_is_set_only_while_no_panel_is_open() {
+        let none = Look::default();
+        for action in [
+            Action::SetReference,
+            Action::CompareWith,
+            Action::ClearReference,
+        ] {
+            assert!(!none.enabled(action), "{action:?}：什么都没有时不可用");
+        }
+        // 没改过的图也能定参照、挑参照；只是还没有参照可取消，也没得对比
+        let fresh = Look {
+            has_picture: true,
+            ..none
+        };
+        assert!(fresh.enabled(Action::SetReference) && fresh.enabled(Action::CompareWith));
+        assert!(!fresh.enabled(Action::ClearReference) && !fresh.enabled(Action::Compare));
+        // 定着参照：没改过的图也能和它对比，也能取消；对比开着时高亮
+        let referenced = Look {
+            has_reference: true,
+            ..fresh
+        };
+        assert!(referenced.enabled(Action::Compare) && !referenced.active(Action::Compare));
+        assert!(referenced.enabled(Action::ClearReference));
+        let on = Look {
+            compare_on: true,
+            ..referenced
+        };
+        assert!(on.active(Action::Compare));
+        // 面板开着：对比、定参照、挑参照让位；取消参照只是丢掉一个记着的图，照常能用
+        let busy = Look {
+            tool_open: true,
+            ..referenced
+        };
+        assert!(!busy.enabled(Action::Compare));
+        assert!(!busy.enabled(Action::SetReference) && !busy.enabled(Action::CompareWith));
+        assert!(busy.enabled(Action::ClearReference));
+        // 眼前没有图（比如打开了空文件夹）：没有可对比的；参照还记着，要取消照样能取消
+        let empty = Look {
+            has_picture: false,
+            ..referenced
+        };
+        assert!(!empty.enabled(Action::Compare) && empty.enabled(Action::ClearReference));
     }
 
     #[test]

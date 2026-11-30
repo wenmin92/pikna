@@ -47,16 +47,36 @@ fn paint(
     view: View,
 ) -> Vec<u32> {
     let mut buf = vec![BLACK; w * h];
-    paint_compare(
-        &mut buf,
-        (w, h),
-        &Sides { after, before },
+    let sides = Sides {
+        after,
+        before,
+        bg: BLACK,
+        gain: GAIN,
+    };
+    paint_compare(&mut buf, (w, h), &sides, mode, split_x, view, Quality::Good);
+    buf
+}
+
+/// 测试里差异的放大倍数。
+const GAIN: u32 = 4;
+
+/// 在一块黑底上把标记画一遍，返回画出来的像素。
+fn marked(w: usize, h: usize, text: &mut Text, marks: &Marks) -> Vec<u32> {
+    let mut buf = vec![BLACK; w * h];
+    paint_marks(&mut Canvas::new(&mut buf, w, h), text, 14, marks);
+    buf
+}
+
+/// 画标记要用的东西，两边的名字用平时的“原图”“编辑后”。
+fn marks(mode: Compare, split_x: i32, field: Field) -> Marks<'static> {
+    Marks {
         mode,
         split_x,
-        view,
-        Quality::Good,
-    );
-    buf
+        field,
+        other: "原图",
+        this: "编辑后",
+        gain: GAIN,
+    }
 }
 
 #[test]
@@ -256,32 +276,215 @@ fn the_knob_carries_two_arrows_pointing_away_from_each_other() {
     assert_eq!(height_at(left_base), height_at(right_base));
 }
 
+/// 左半一种颜色、右半另一种颜色的图。
+fn halves(w: usize, h: usize, left: u32, right: u32) -> Picture {
+    let px = (0..w * h)
+        .map(|i| if i % w < w / 2 { left } else { right })
+        .collect();
+    Picture::from_decoded(Decoded::of(
+        vec![codec::Frame {
+            bmp: Bitmap::from_argb(w, h, px, true),
+            delay: Duration::ZERO,
+        }],
+        "TEST",
+        None,
+    ))
+}
+
+#[test]
+fn the_difference_is_black_where_the_pictures_agree_and_bright_where_they_do_not() {
+    let (w, h) = (20usize, 10usize);
+    // 左半一样，右半红对绿：每个通道差的绝对值是 255、255、0，放大后封顶在 255
+    let (after, before) = (halves(w, h, BLUE, RED), halves(w, h, BLUE, GREEN));
+    let buf = paint(
+        (w, h),
+        (&after, 0),
+        (&before, 0),
+        Compare::Difference,
+        0,
+        ACTUAL,
+    );
+    for row in buf.chunks(w) {
+        assert!(row[..w / 2].iter().all(|&p| p == BLACK), "{row:?}");
+        assert!(row[w / 2..].iter().all(|&p| p == 0xFFFF_FF00), "{row:?}");
+    }
+    // 两张一模一样的图：全黑
+    let same = paint(
+        (w, h),
+        (&after, 0),
+        (&after, 0),
+        Compare::Difference,
+        0,
+        ACTUAL,
+    );
+    assert!(same.iter().all(|&p| p == BLACK));
+}
+
+#[test]
+fn the_difference_is_amplified_by_the_gain_and_never_wraps_around() {
+    // 每个通道差 2：放大 4 倍是 8
+    let (after, before) = (solid(6, 3, 0xFF10_1010), solid(6, 3, 0xFF12_1212));
+    let buf = paint(
+        (6, 3),
+        (&after, 0),
+        (&before, 0),
+        Compare::Difference,
+        0,
+        ACTUAL,
+    );
+    assert!(buf.iter().all(|&p| p == 0xFF08_0808), "{buf:08x?}");
+    // 谁减谁都一样
+    let flipped = paint(
+        (6, 3),
+        (&before, 0),
+        (&after, 0),
+        Compare::Difference,
+        0,
+        ACTUAL,
+    );
+    assert_eq!(buf, flipped);
+    // 差得再大也封顶在 255，不会绕回去变暗
+    let (white, black) = (solid(6, 3, 0xFFFF_FFFF), solid(6, 3, BLACK));
+    let buf = paint(
+        (6, 3),
+        (&white, 0),
+        (&black, 0),
+        Compare::Difference,
+        0,
+        ACTUAL,
+    );
+    assert!(buf.iter().all(|&p| p == 0xFFFF_FFFF));
+}
+
+#[test]
+fn the_difference_of_a_resized_picture_lines_up_and_the_background_cancels_out() {
+    // 一样的图缩小一半：摆在同一块范围里，差异是黑的
+    let (after, before) = (solid(20, 10, RED), solid(40, 20, RED));
+    let buf = paint(
+        (20, 10),
+        (&after, 0),
+        (&before, 0),
+        Compare::Difference,
+        0,
+        ACTUAL,
+    );
+    assert!(buf.iter().all(|&p| p == BLACK), "{buf:08x?}");
+    // 图比窗口小：图之外两边垫的是同一个底色，差异也是黑的，只有图里不一样的地方亮
+    let (after, before) = (solid(4, 4, RED), solid(4, 4, BLUE));
+    let view = View {
+        zoom: 1.0,
+        ox: 6.0,
+        oy: 6.0,
+    };
+    let bg = 0xFF33_6699;
+    let mut buf = vec![bg; 16 * 16];
+    let sides = Sides {
+        after: (&after, 0),
+        before: (&before, 0),
+        bg,
+        gain: 1,
+    };
+    let mode = Compare::Difference;
+    paint_compare(&mut buf, (16, 16), &sides, mode, 0, view, Quality::Good);
+    let at = |x: usize, y: usize| buf[y * 16 + x];
+    assert_eq!(
+        at(7, 7),
+        0xFFFF_00FF,
+        "图里：红对蓝，红、蓝两个通道各差 255"
+    );
+    assert_eq!(at(0, 0), BLACK, "图之外");
+    assert_eq!(at(15, 15), BLACK, "图之外");
+    assert_eq!(at(5, 8), BLACK, "图之外");
+}
+
+#[test]
+fn the_difference_gets_a_label_with_its_gain_when_there_is_a_font() {
+    let (w, h) = (300usize, 90usize);
+    let mut text = Text::new();
+    if !text.available() {
+        eprintln!("没有找到系统字体，跳过");
+        return;
+    }
+    let field = Field::window(w as i32, 14);
+    let buf = marked(w, h, &mut text, &marks(Compare::Difference, 150, field));
+    let lit = buf.iter().filter(|&&p| p != BLACK).count();
+    assert!(lit > 100, "左上角有一枚“差异”标签：{lit}");
+    // 只有这一枚标签：没有分界线，右边半幅是空的
+    let mut right_half = (0..h).flat_map(|y| (w / 2..w).map(move |x| (x, y)));
+    assert!(right_half.all(|(x, y)| buf[y * w + x] == BLACK));
+    // 窄得放不下就不画
+    let narrow = Field::window(30, 14);
+    let buf = marked(30, h, &mut text, &marks(Compare::Difference, 15, narrow));
+    assert!(buf.iter().all(|&p| p == BLACK));
+}
+
+#[test]
+fn a_long_file_name_is_shortened_to_fit_and_a_tiny_room_draws_nothing() {
+    let mut text = Text::new();
+    if !text.available() {
+        eprintln!("没有找到系统字体，跳过");
+        return;
+    }
+    let em = 14;
+    let chip = overlay::chip_size(&mut text, em, "").0;
+    // 放得下就原样
+    assert_eq!(
+        fit_label(&mut text, em, "原图", 400).as_deref(),
+        Some("原图")
+    );
+    // 放不下就从中间省略，省略后的字（加上标签的内边距）塞得进去
+    let long = "参照图：一个非常非常非常长的文件名 2024-05-17 final (copy 3).png";
+    let room = chip + 8 * em as i32;
+    let fitted = fit_label(&mut text, em, long, room).expect("还放得下几个字");
+    assert_ne!(fitted, long);
+    assert!(fitted.contains('…'), "{fitted}");
+    assert!(chip + text.width(&fitted, em) <= room, "{fitted}");
+    // 窄得连几个字都留不下，或者连内边距都放不下：不画
+    assert_eq!(fit_label(&mut text, em, long, chip + em as i32), None);
+    assert_eq!(fit_label(&mut text, em, long, chip), None);
+    assert_eq!(fit_label(&mut text, em, "原图", -50), None);
+}
+
+#[test]
+fn a_split_view_against_a_reference_puts_each_name_on_its_own_side() {
+    let mut text = Text::new();
+    if !text.available() {
+        eprintln!("没有找到系统字体，跳过");
+        return;
+    }
+    let (w, h) = (500usize, 120usize);
+    let field = Field::window(w as i32, 14);
+    let named = Marks {
+        other: "参照图：a-very-long-reference-name-which-never-fits-at-all.png",
+        this: "now.png",
+        ..marks(Compare::Split, 300, field)
+    };
+    let buf = marked(w, h, &mut text, &named);
+    let top = bar_height(14) as usize;
+    let side = |range: std::ops::Range<usize>| {
+        (top..top + 30)
+            .flat_map(|y| range.clone().map(move |x| (x, y)))
+            .filter(|&(x, y)| buf[y * w + x] != BLACK && (x as i32 - 300).abs() > 12)
+            .count()
+    };
+    assert!(side(0..300) > 50, "线左边有参照图的名字");
+    assert!(side(300..w) > 50, "线右边有这张图的名字");
+    // 右边那一枚靠着画面右边：线和它之间是空的，参照图那么长的名字没有越过线溢到这里来
+    assert_eq!(side(300..380), 0, "左边的名字被截在线之内");
+}
+
 #[test]
 fn nothing_is_drawn_on_the_edited_view_and_the_original_gets_a_label_when_there_is_a_font() {
     let (w, h) = (160usize, 90usize);
     let mut text = Text::new();
-    let mut buf = vec![BLACK; w * h];
-    paint_marks(
-        &mut Canvas::new(&mut buf, w, h),
-        &mut text,
-        14,
-        Compare::After,
-        80,
-        Field::window(w as i32, 14),
-    );
+    let field = Field::window(w as i32, 14);
+    let buf = marked(w, h, &mut text, &marks(Compare::After, 80, field));
     assert!(buf.iter().all(|&p| p == BLACK), "编辑后什么标记也没有");
     if !text.available() {
         eprintln!("没有找到系统字体，跳过标签");
         return;
     }
-    paint_marks(
-        &mut Canvas::new(&mut buf, w, h),
-        &mut text,
-        14,
-        Compare::Original,
-        80,
-        Field::window(w as i32, 14),
-    );
+    let buf = marked(w, h, &mut text, &marks(Compare::Original, 80, field));
     let lit = buf.iter().filter(|&&p| p != BLACK).count();
     assert!(lit > 100, "左上角有一枚“原图”标签");
     // 标签只在左上角，而且在工具栏那一条的下面（工具栏露出来时不会盖住它）
@@ -303,15 +506,9 @@ fn a_split_view_labels_both_sides_but_drops_a_label_that_does_not_fit() {
     }
     let (w, h) = (400usize, 120usize);
     let labelled = |split_x: i32| {
-        let mut buf = vec![BLACK; w * h];
-        paint_marks(
-            &mut Canvas::new(&mut buf, w, h),
-            &mut Text::new(),
-            14,
-            Compare::Split,
-            split_x,
-            Field::window(w as i32, 14),
-        );
+        let field = Field::window(w as i32, 14);
+        let marks = marks(Compare::Split, split_x, field);
+        let buf = marked(w, h, &mut Text::new(), &marks);
         // 标签所在的一条（工具栏那一条的下面）里，线之外亮起来的像素分在线的左边还是右边
         let top = bar_height(14) as usize;
         let band = |range: std::ops::Range<usize>| {
@@ -344,15 +541,8 @@ fn in_the_edit_view_the_labels_start_at_the_top_and_the_right_one_stays_inside_t
     }
     // 画布 400 宽，其中画面那一块 300 宽（右边 100 是参数面板，随后盖在上面）
     let (w, h, picture_w) = (400usize, 120usize, 300i32);
-    let mut buf = vec![BLACK; w * h];
-    paint_marks(
-        &mut Canvas::new(&mut buf, w, h),
-        &mut text,
-        14,
-        Compare::Split,
-        150,
-        Field::picture(picture_w),
-    );
+    let marks = marks(Compare::Split, 150, Field::picture(picture_w));
+    let buf = marked(w, h, &mut text, &marks);
     let lit = |x: usize, y: usize| buf[y * w + x] != BLACK;
     let side = |range: std::ops::Range<usize>| {
         (0..30)
@@ -380,6 +570,7 @@ fn the_edit_state_reads_as_one_short_line() {
             undo,
             redo,
             compare,
+            base: Base::Original,
         }
         .text()
     };

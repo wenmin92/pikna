@@ -7,9 +7,9 @@ use super::{App, DONE_FLASH, FAILED_FLASH, LAST_STEP_FLASH, PROBLEM_FLASH};
 use crate::config::setting::{Op, Setting};
 use crate::config::{
     self, DEFAULT_BACKGROUND, DEFAULT_BORDER, DEFAULT_BORDER_WIDTH, DEFAULT_CACHE_MB,
-    DEFAULT_CHANNEL_COLOR, DEFAULT_CORNER_ZOOM, DEFAULT_EDIT_DOCK, DEFAULT_EDIT_STATUS,
-    DEFAULT_FONT_SIZE, DEFAULT_NAVIGATOR, DEFAULT_ON_TOP, DEFAULT_PASTE_PATH, DEFAULT_PRELOAD,
-    DEFAULT_TOOLBAR, DEFAULT_WRAP, DEFAULT_ZOOM_STEP,
+    DEFAULT_CHANNEL_COLOR, DEFAULT_CORNER_ZOOM, DEFAULT_DIFF_GAIN, DEFAULT_EDIT_DOCK,
+    DEFAULT_EDIT_STATUS, DEFAULT_FONT_SIZE, DEFAULT_NAVIGATOR, DEFAULT_ON_TOP, DEFAULT_PASTE_PATH,
+    DEFAULT_PRELOAD, DEFAULT_TOOLBAR, DEFAULT_WRAP, DEFAULT_ZOOM_STEP,
 };
 use crate::external;
 use crate::keymap::{self, Keymap};
@@ -65,6 +65,7 @@ impl App {
         self.open_zoom = cfg.open_zoom.unwrap_or_default();
         self.pick_format = cfg.pick_format.unwrap_or_default();
         self.channel_tinted = cfg.channel_color.unwrap_or(DEFAULT_CHANNEL_COLOR);
+        self.diff_gain = cfg.diff_gain.unwrap_or(DEFAULT_DIFF_GAIN);
         let budget = (cfg.cache_mb.unwrap_or(DEFAULT_CACHE_MB) as usize) << 20;
         let on_top = cfg.on_top.unwrap_or(DEFAULT_ON_TOP);
         // 屏幕上的这张不能被淘汰
