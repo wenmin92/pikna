@@ -174,6 +174,9 @@ pub enum Action {
     /// 操作一览：把现在生效的快捷键与鼠标操作列成一页，给新用户看（第一次启动时自己弹出一次）。
     /// 没有工具栏按钮，只出现在右键菜单与快捷键里。
     Help,
+    /// 命令面板：把全部命令列成一张表，键入几个字就筛，回车执行（和 VS Code、Windows Terminal 里的一样）。
+    /// 没有工具栏按钮，只出现在右键菜单与快捷键里。
+    Palette,
     /// 用系统的文本编辑器打开配置文件（没有就先建一份带说明的）。
     EditConfig,
     /// 登记为默认看图软件（macOS 上是说明在访达里怎么设）。没有工具栏按钮，只出现在右键菜单里。
@@ -287,6 +290,7 @@ impl Action {
             | Action::ShowMenu
             | Action::Settings
             | Action::Help
+            | Action::Palette
             | Action::EditConfig
             | Action::SetDefault
             | Action::EditView
@@ -653,6 +657,8 @@ impl Look {
             Action::OnTop => self.can_pin,
             // 面板开着时让位（设置面板自己占着窗口，也不与别的面板同时开）
             Action::Settings => !self.tool_open,
+            // 命令面板是面板：开着别的面板时让位（命令面板开着时再按它的键是关掉，由面板自己处理）
+            Action::Palette => !self.tool_open,
             // 开着的永远能关；要打开不能正在改图（面板与工具面板抢地方）
             Action::Help => self.help_on || !self.tool_open,
             Action::Open

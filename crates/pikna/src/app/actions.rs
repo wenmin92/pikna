@@ -210,6 +210,7 @@ const MENU: &[Item] = &[
     Item::Act(Action::Delete, DELETE_LABEL),
     Item::Tools,
     Item::Sep,
+    Item::Act(Action::Palette, "命令面板…"),
     Item::Act(Action::Settings, "设置…"),
     Item::Act(Action::Help, "操作一览"),
     Item::Act(Action::EditConfig, "编辑配置文件…"),
@@ -322,7 +323,7 @@ fn build_menu(items: &[Item], cx: &MenuCx, actions: &mut Vec<Action>) -> Vec<Men
 /// 压缩包里的图与粘贴来的图不行，覆盖保存还要有改动可存；
 /// 随机排序时倒序没有意义；只有一张图时没有别的可转到（文件列表）；对比原图时取不了色。
 /// 其余灰着的按钮（面板开着、没有图……），原因一眼就看得出，什么也不说（`None`）。
-fn disabled_reason(action: Action, look: &Look) -> Option<&'static str> {
+pub(super) fn disabled_reason(action: Action, look: &Look) -> Option<&'static str> {
     if !look.has_picture {
         return None;
     }
@@ -553,6 +554,7 @@ impl App {
             }
             Action::ShowMenu => self.show_menu(el),
             Action::Settings => self.open_tool(ToolKind::Settings),
+            Action::Palette => self.open_tool(ToolKind::Palette),
             Action::EditConfig => self.edit_config(),
             // Windows 上有一页专门挑格式、一键设成默认；别的系统登记一下就是了
             Action::SetDefault if assoc::CAN_CLAIM => self.open_tool(ToolKind::DefaultApps),

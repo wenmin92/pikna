@@ -230,6 +230,8 @@ pub struct Item {
     pub hint: String,
     /// 是一组项目的标题，不是项目：占一行、画得不一样，选不中（键盘、鼠标、滚轮都绕开它）。
     pub heading: bool,
+    /// 现在用不了的项目：字画得更暗，其余与别的项目一样（照样选得中，选中了再说明为什么用不了）。
+    pub dim: bool,
 }
 
 impl Item {
@@ -238,6 +240,15 @@ impl Item {
             name: name.into(),
             hint: hint.into(),
             heading: false,
+            dim: false,
+        }
+    }
+
+    /// 灰着的一项（见 [`Item::dim`]）。
+    pub fn dimmed(name: &str, hint: &str) -> Item {
+        Item {
+            dim: true,
+            ..Item::new(name, hint)
         }
     }
 
@@ -247,6 +258,7 @@ impl Item {
             name: name.into(),
             hint: String::new(),
             heading: true,
+            dim: false,
         }
     }
 }

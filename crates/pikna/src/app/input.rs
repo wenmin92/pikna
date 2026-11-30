@@ -116,7 +116,7 @@ impl App {
     }
 
     /// 此刻按着的修饰键。
-    fn held(&self) -> Mods {
+    pub(super) fn held(&self) -> Mods {
         Mods::from(self.mods)
     }
 

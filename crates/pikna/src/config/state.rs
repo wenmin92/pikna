@@ -200,8 +200,22 @@ pub struct State {
     pub welcomed: bool,
     /// 翻页的顺序：按什么排、倒不倒序。
     pub sort: Order,
+    /// 命令面板里最近执行过的命令（配置文件里的命令名），最近的在前，至多 [`MAX_RECENT`] 个。
+    pub recent: Vec<String>,
     pub convert: ConvertPrefs,
     pub export: ExportPrefs,
+}
+
+/// 命令面板记住最近执行过的几个命令。
+pub const MAX_RECENT: usize = 8;
+
+impl State {
+    /// 记下刚执行了命令 `name`：排到最前，已经记过的不重复，只留最近的 [`MAX_RECENT`] 个。
+    pub fn remember_command(&mut self, name: &str) {
+        self.recent.retain(|n| n != name);
+        self.recent.insert(0, name.to_string());
+        self.recent.truncate(MAX_RECENT);
+    }
 }
 
 /// 最长边的上限：再大的数也没意义，别让坏文件塞进来离谱的值。
@@ -230,6 +244,14 @@ impl State {
         }
         if let Some(Value::Bool(b)) = get(doc.root(), "sort_reverse") {
             state.sort.reverse = b;
+        }
+        if let Some(Value::Str(list)) = get(doc.root(), "recent_commands") {
+            // 逗号隔开；坏文件里的重复与超长都收拾掉
+            for name in list.split(',').map(str::trim).filter(|n| !n.is_empty()) {
+                if !state.recent.iter().any(|n| n == name) && state.recent.len() < MAX_RECENT {
+                    state.recent.push(name.to_string());
+                }
+            }
         }
         if let Some(t) = doc.table("convert") {
             let c = &mut state.convert;
@@ -288,6 +310,13 @@ impl State {
             Value::Str(self.sort.key.key().to_string()),
         );
         put(&mut out, "sort_reverse", Value::Bool(self.sort.reverse));
+        if !self.recent.is_empty() {
+            put(
+                &mut out,
+                "recent_commands",
+                Value::Str(self.recent.join(",")),
+            );
+        }
         out.push_str("\n[convert]\n");
         let c = &self.convert;
         if let Some(format) = &c.format {
@@ -343,6 +372,7 @@ mod tests {
                 key: SortKey::Modified,
                 reverse: true,
             },
+            recent: vec!["crop".into(), "settings".into(), "print".into()],
             convert: ConvertPrefs {
                 format: Some("webp".into()),
                 quality: 73,
@@ -380,6 +410,33 @@ mod tests {
             },
         };
         assert_eq!(State::parse(&state.render()), state);
+    }
+
+    #[test]
+    fn the_recent_commands_go_to_the_front_without_repeats_and_stop_at_the_limit() {
+        let mut state = State::default();
+        for name in ["a", "b", "c", "a"] {
+            state.remember_command(name);
+        }
+        assert_eq!(state.recent, ["a", "c", "b"], "再用一次的排到最前，不重复");
+        for n in 0..20 {
+            state.remember_command(&format!("cmd{n}"));
+        }
+        assert_eq!(state.recent.len(), MAX_RECENT);
+        assert_eq!(state.recent[0], "cmd19");
+        assert_eq!(state.recent[MAX_RECENT - 1], "cmd12");
+    }
+
+    #[test]
+    fn a_damaged_recent_list_is_cleaned_up_when_read() {
+        let state = State::parse("recent_commands = \" a ,b,,a, c ,\"\n");
+        assert_eq!(state.recent, ["a", "b", "c"]);
+        let long: Vec<String> = (0..50).map(|n| format!("c{n}")).collect();
+        let text = format!("recent_commands = \"{}\"\n", long.join(","));
+        assert_eq!(State::parse(&text).recent.len(), MAX_RECENT);
+        // 没写：空的；空的不写进文件
+        assert!(State::parse("info = true\n").recent.is_empty());
+        assert!(!State::default().render().contains("recent_commands"));
     }
 
     #[test]

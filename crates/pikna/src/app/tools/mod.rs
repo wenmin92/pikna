@@ -16,6 +16,7 @@ mod files;
 mod filter;
 mod jpeg_rows;
 mod ocr;
+mod palette;
 mod perspective;
 mod preview;
 mod rename;
@@ -58,6 +59,7 @@ use crate::ui::canvas::Canvas;
 use crate::ui::form::{self, Event, Form};
 use crate::ui::overlay::Tone;
 use crate::ui::text::Text;
+use crate::ui::toolbar::Action;
 use crate::view::View;
 
 /// 文字框里拖着选字、指针停在框外时，选区每隔这么久往外延伸一步。
@@ -90,6 +92,8 @@ pub(super) enum ToolKind {
     Ocr,
     /// 文件列表：列出当前文件夹（或压缩包）里的全部图像，按名字筛，选一张转到它。
     Files,
+    /// 命令面板：搜索全部命令，选一条执行。
+    Palette,
 }
 
 /// 打开着的工具：一个表单加工具自己的状态。
@@ -116,6 +120,7 @@ enum State {
     /// 带着识别出的每一行与它们的位置，装箱。
     Ocr(Box<ocr::State>),
     Files(files::State),
+    Palette(palette::State),
 }
 
 /// 工具对一次表单事件的决定。
@@ -160,6 +165,8 @@ enum Outcome {
     Pin((usize, usize, usize, usize)),
     /// 文件列表选定了翻页顺序里的第几项（从 0 数起）：关掉面板，转到它。
     Goto(usize),
+    /// 命令面板选定了这条命令：关掉面板，执行它。
+    Run(Action),
 }
 
 impl Tool {
@@ -185,6 +192,7 @@ impl Tool {
             | State::Export(_)
             | State::Rename(_)
             | State::Files(_)
+            | State::Palette(_)
             | State::Settings(_) => {}
             State::Rotate(s) => s.paint(c, em),
             State::Perspective(s) => s.paint(c, view, em, &self.form),
@@ -209,6 +217,7 @@ impl Tool {
             State::Settings(s) => s.on_event(&mut self.form, ev),
             State::Ocr(s) => s.on_event(&mut self.form, ev),
             State::Files(s) => s.on_event(&mut self.form, ev),
+            State::Palette(s) => s.on_event(&mut self.form, ev),
         }
     }
 
@@ -227,6 +236,7 @@ impl Tool {
             | State::Export(_)
             | State::Rename(_)
             | State::Files(_)
+            | State::Palette(_)
             | State::Settings(_)
             | State::Ocr(_) => false,
         }
@@ -240,6 +250,7 @@ impl Tool {
             | State::Convert(_)
             | State::Rename(_)
             | State::Files(_)
+            | State::Palette(_)
             | State::Settings(_) => false,
             State::Rotate(_)
             | State::Perspective(_)
@@ -263,6 +274,7 @@ impl Tool {
             | State::Export(_)
             | State::Rename(_)
             | State::Files(_)
+            | State::Palette(_)
             | State::Settings(_)
             | State::Ocr(_) => None,
         }
@@ -281,6 +293,7 @@ impl Tool {
             | State::Export(_)
             | State::Rename(_)
             | State::Files(_)
+            | State::Palette(_)
             | State::Settings(_)
             | State::Ocr(_) => None,
         }
@@ -299,6 +312,7 @@ impl Tool {
             | State::Export(_)
             | State::Rename(_)
             | State::Files(_)
+            | State::Palette(_)
             | State::Settings(_)
             | State::Ocr(_) => None,
         }
@@ -317,6 +331,7 @@ impl Tool {
             | State::Convert(_)
             | State::Rename(_)
             | State::Files(_)
+            | State::Palette(_)
             | State::Settings(_)
             | State::Ocr(_) => None,
         }
@@ -336,6 +351,7 @@ impl Tool {
             | State::Export(_)
             | State::Rename(_)
             | State::Files(_)
+            | State::Palette(_)
             | State::Settings(_)
             | State::Ocr(_) => None,
         }
@@ -359,6 +375,7 @@ impl Tool {
             | State::Convert(_)
             | State::Rename(_)
             | State::Files(_)
+            | State::Palette(_)
             | State::Settings(_)
             | State::Ocr(_) => None,
         }
@@ -377,6 +394,7 @@ impl Tool {
             | State::Convert(_)
             | State::Rename(_)
             | State::Files(_)
+            | State::Palette(_)
             | State::Settings(_)
             | State::Ocr(_) => false,
         }
@@ -394,6 +412,7 @@ impl Tool {
             | State::Export(_)
             | State::Rename(_)
             | State::Files(_)
+            | State::Palette(_)
             | State::Settings(_) => false,
             State::Rotate(s) => {
                 s.press(p);
@@ -418,6 +437,7 @@ impl Tool {
             | State::Export(_)
             | State::Rename(_)
             | State::Files(_)
+            | State::Palette(_)
             | State::Settings(_) => false,
             State::Rotate(s) => s.drag_to(p, &mut self.form),
             State::Perspective(s) => s.drag_to(p, view, &mut self.form),
@@ -436,6 +456,7 @@ impl Tool {
             | State::Export(_)
             | State::Rename(_)
             | State::Files(_)
+            | State::Palette(_)
             | State::Settings(_) => false,
             State::Rotate(s) => s.release(&mut self.form),
             State::Perspective(s) => s.release(),
@@ -453,6 +474,7 @@ impl Tool {
             | State::Export(_)
             | State::Rename(_)
             | State::Files(_)
+            | State::Palette(_)
             | State::Settings(_) => false,
             State::Rotate(s) => s.dragging(),
             State::Perspective(s) => s.dragging(),
@@ -471,6 +493,7 @@ impl Tool {
             | State::Export(_)
             | State::Rename(_)
             | State::Files(_)
+            | State::Palette(_)
             | State::Settings(_) => CursorIcon::Default,
             // 拉线：整个画面上都是十字
             State::Rotate(_) => CursorIcon::Crosshair,
@@ -494,6 +517,7 @@ impl Tool {
             | State::Export(_)
             | State::Rename(_)
             | State::Files(_)
+            | State::Palette(_)
             | State::Settings(_)
             | State::Ocr(_) => {}
         }
@@ -512,6 +536,7 @@ impl Tool {
             | State::Export(_)
             | State::Rename(_)
             | State::Files(_)
+            | State::Palette(_)
             | State::Settings(_)
             | State::Ocr(_) => false,
         }
@@ -530,6 +555,7 @@ impl Tool {
             | State::Export(_)
             | State::Rename(_)
             | State::Files(_)
+            | State::Palette(_)
             | State::Settings(_)
             | State::Ocr(_) => false,
         }
@@ -548,6 +574,7 @@ impl Tool {
             | State::Export(_)
             | State::Rename(_)
             | State::Files(_)
+            | State::Palette(_)
             | State::Settings(_)
             | State::Ocr(_) => {}
         }
@@ -567,7 +594,8 @@ impl Tool {
             | State::Export(_)
             | State::Settings(_)
             | State::Ocr(_)
-            | State::Files(_) => {}
+            | State::Files(_)
+            | State::Palette(_) => {}
         }
     }
 
@@ -585,6 +613,7 @@ impl Tool {
             | State::Export(_)
             | State::Rename(_)
             | State::Files(_)
+            | State::Palette(_)
             | State::Ocr(_) => None,
         }
     }
@@ -759,6 +788,22 @@ impl App {
                 let names = self.list.sources().iter().map(files::name_of).collect();
                 files::open(names, self.list.position())
             }
+            // 要在面板打开之前看一眼哪些命令现在能用：面板一开，大多数命令都会因“有面板开着”而灰掉
+            ToolKind::Palette => {
+                let entries = palette::entries(
+                    &self.toolbar_look(),
+                    &self.keymap,
+                    &self.settings.config.tools,
+                );
+                let recent = self
+                    .settings
+                    .state
+                    .recent
+                    .iter()
+                    .filter_map(|name| Action::from_name(name))
+                    .collect();
+                palette::open(entries, recent)
+            }
         };
         // 详细信息面板、操作一览让位：它们与工具面板抢同一片画面；取色也退出（画面成了面板的预览）
         self.sheet = None;
@@ -774,6 +819,7 @@ impl App {
                 | ToolKind::Settings
                 | ToolKind::DefaultApps
                 | ToolKind::Files
+                | ToolKind::Palette
         ) {
             self.anim_at = None;
         }
@@ -863,6 +909,14 @@ impl App {
                 tool.capture_key(key, trigger);
             }
             self.request_redraw();
+            return;
+        }
+        // 命令面板开着时再按它的快捷键是收起它（像 VS Code 里那样），不用伸手去按 Esc
+        if self.tool.as_ref().is_some_and(Tool::is_palette)
+            && Trigger::from_key(key, self.held()).and_then(|trigger| self.keymap.get(&trigger))
+                == Some(Action::Palette)
+        {
+            self.close_tool();
             return;
         }
         let Some(k) = form_key(key) else { return };
@@ -1106,6 +1160,17 @@ impl App {
                 // 换图要先问有没有未保存的修改（要事件循环），留到这一轮事件处理完再做
                 self.close_tool();
                 self.queued_goto = Some(index);
+            }
+            Outcome::Run(action) => {
+                // 执行命令要事件循环（退出、全屏、弹对话框……），也留到这一轮事件处理完再做；
+                // 面板要先收起：命令按“没有面板开着”来判断能不能用，自己也许要开别的面板
+                self.close_tool();
+                // 记下来供下次排在前面；固定缩放档这类没有命令名可认的不记
+                if Action::from_name(action.name()) == Some(action) {
+                    self.settings.state.remember_command(action.name());
+                    self.settings.save_state();
+                }
+                self.queued_run = Some(action);
             }
         }
         // 面板的大小变了（设置面板换页、列表多出一行）：窗口要还放得下它，否则底下的按钮就被截掉了

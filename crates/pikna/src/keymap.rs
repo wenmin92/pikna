@@ -158,6 +158,7 @@ action_names! {
     ShowMenu => ("menu", "弹出菜单"),
     Settings => ("settings", "设置面板（常规、快捷键、外部工具）"),
     Help => ("help", "操作一览：现在生效的快捷键与鼠标操作（新手看这个）"),
+    Palette => ("palette", "命令面板：搜索全部命令（名称、说明、命令名、按键都能搜），回车执行"),
     EditConfig => ("edit-config", "用文本编辑器打开配置文件"),
     SetDefault => ("set-default", "设为默认看图软件"),
     EditView => ("edit-view", "编辑视图开关：工具栏换成编辑用的那一套，随时能对比原图"),
@@ -306,6 +307,7 @@ pub const GROUPS: &[(&str, &[Action])] = &[
         "程序",
         &[
             Action::ShowMenu,
+            Action::Palette,
             Action::Settings,
             Action::Help,
             Action::EditConfig,
@@ -874,6 +876,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("F2", "rename"),
     ("Q", "exit"),
     ("Mod+,", "settings"),
+    ("Mod+Shift+P", "palette"),
     ("F1", "help"),
     ("?", "help"),
     ("Menu", "menu"),

@@ -431,16 +431,17 @@ impl Form {
             let gap = if hint_w > 0 { m.em } else { 0 };
             let name = text.ellipsize(&entry.name, em, inner.w - hint_w - gap);
             let y = item.y + (item.h - lh) / 2;
-            text.draw(c, inner.x, y, &name, em, if on { TEXT } else { MUTED });
+            // 灰着的项：字比同样状态下的普通项暗一档（选中的那行底色是蓝的，太暗的字在上面看不清，
+            // 所以选中时用普通的暗字）
+            let (name_color, hint_color) = match (on, entry.dim) {
+                (true, false) => (TEXT, TEXT),
+                (false, false) => (MUTED, DISABLED),
+                (true, true) => (MUTED, MUTED),
+                (false, true) => (DISABLED, DISABLED),
+            };
+            text.draw(c, inner.x, y, &name, em, name_color);
             if hint_w > 0 {
-                text.draw(
-                    c,
-                    inner.right() - hint_w,
-                    y,
-                    &hint,
-                    em,
-                    if on { TEXT } else { DISABLED },
-                );
+                text.draw(c, inner.right() - hint_w, y, &hint, em, hint_color);
             }
         }
         if list.scrollable() {

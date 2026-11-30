@@ -93,6 +93,7 @@ const KEY_GROUPS: &[(&str, &[Action])] = &[
         "其他",
         &[
             Action::ShowMenu,
+            Action::Palette,
             Action::Settings,
             Action::Help,
             Action::Escape,
@@ -158,6 +159,7 @@ const SHORT: &[(Action, &str)] = &[
     (Action::Delete, "删除"),
     (Action::Print, "打印"),
     (Action::ShowMenu, "弹出菜单"),
+    (Action::Palette, "命令面板"),
     (Action::Settings, "设置"),
     (Action::Help, "这一页"),
     (Action::Escape, "退出全屏 / 退出程序"),
@@ -175,10 +177,15 @@ const FIXED_MOUSE: &[(&str, &str)] = &[
 ];
 
 fn short(action: Action) -> &'static str {
+    short_name(action).unwrap_or_else(|| action.about())
+}
+
+/// 这个命令在清单里的短名；没有的是 `None`（命令面板另有办法起名）。
+pub(crate) fn short_name(action: Action) -> Option<&'static str> {
     SHORT
         .iter()
         .find(|(a, _)| *a == action)
-        .map_or_else(|| action.about(), |&(_, name)| name)
+        .map(|&(_, name)| name)
 }
 
 /// 鼠标触发在“鼠标一组”里的排位：先按种类（滚轮在前，然后是左键、双击、右键、中键、侧键），

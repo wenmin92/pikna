@@ -92,6 +92,7 @@ use crate::source::{self, Source};
 use crate::startup::Start;
 use crate::ui::overlay::Tone;
 use crate::ui::text::Text;
+use crate::ui::toolbar::Action;
 use crate::view::{self, OpenZoom, View};
 
 use self::chrome::Chrome;
@@ -360,6 +361,8 @@ pub struct App {
     queued_start: Start,
     /// 文件列表面板选定、等这一轮事件处理完再转过去的那一项（见 [`App::goto_file`]）。
     queued_goto: Option<usize>,
+    /// 命令面板选定、等这一轮事件处理完再执行的命令（见 [App::run]）。
+    queued_run: Option<Action>,
     /// 命令行上的起始参数，窗口一建好就照办（见 [`App::apply_start`]）。
     start: Start,
     /// 窗口的输入法现在开着没有、候选框放在哪（见 [`ime::Plan`]）。
@@ -511,6 +514,7 @@ impl App {
             queued_open: None,
             queued_start: Start::default(),
             queued_goto: None,
+            queued_run: None,
             start,
             ime: ime::Plan::default(),
         };
@@ -681,6 +685,9 @@ impl ApplicationHandler<UserEvent> for App {
         self.run_queued_open(el);
         if let Some(index) = self.queued_goto.take() {
             self.goto_file(el, index);
+        }
+        if let Some(action) = self.queued_run.take() {
+            self.run(el, action);
         }
         let now = Instant::now();
         if self.anim_at.is_some_and(|t| now >= t) {

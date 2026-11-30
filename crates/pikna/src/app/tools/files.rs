@@ -192,14 +192,17 @@ impl State {
 
 impl Tool {
     /// 焦点在名字框里时，上下键与翻页键挪动下面的列表（名字框是一行字，本来用不着这几个键）。
-    /// 返回挪动引起的事件；这一下不是它的事（别的面板、焦点不在名字框里、别的按键）是 `None`。
+    /// 文件列表与命令面板都是    /// 返回挪动引起的事件；这一下不是它的事（别的面板、焦点不在名字框里、别的按键）是 `None`。
     pub(super) fn steer(&mut self, key: form::Key, mods: form::Mods) -> Option<Event> {
-        let on_files = matches!(self.state, super::State::Files(_));
+        let on_picker = matches!(
+            self.state,
+            super::State::Files(_) | super::State::Palette(_)
+        );
         let moves = matches!(
             key,
             form::Key::Up | form::Key::Down | form::Key::PageUp | form::Key::PageDown
         );
-        if !on_files || !moves || mods.ctrl || mods.alt || self.form.focused() != Some(QUERY) {
+        if !on_picker || !moves || mods.ctrl || mods.alt || self.form.focused() != Some(QUERY) {
             return None;
         }
         // 借一下列表的焦点让它自己处理按键（标题行、滚动、到头不动都已经有了），再还给名字框
@@ -210,9 +213,12 @@ impl Tool {
     }
 
     /// 在窗口里 `part`（见 [`Form::part_at`]）处连着按了两下左键，这就是要转到的意思吗：
-    /// 文件列表里双击一行转到它。
+    /// 文件列表里双击一行转到它，命令面板里双击一行执行它。
     pub(super) fn double_click_acts(&self, part: Option<(usize, usize)>) -> bool {
-        matches!(self.state, super::State::Files(_)) && part.is_some_and(|(field, _)| field == LIST)
+        matches!(
+            self.state,
+            super::State::Files(_) | super::State::Palette(_)
+        ) && part.is_some_and(|(field, _)| field == LIST)
     }
 }
 
