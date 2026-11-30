@@ -28,6 +28,7 @@ mod draw;
 mod edit_view;
 mod editing;
 mod files;
+mod frames;
 mod handover;
 mod help;
 mod ime;
@@ -280,6 +281,8 @@ pub struct App {
     paste_ticket: u64,
     /// 后台正在把图交给系统去打印。
     printing: bool,
+    /// 后台正在把动画的各帧写成文件（导出全部帧）。
+    exporting_frames: bool,
     /// 后台正在把图交给贴图进程。
     pinning: bool,
     /// 后台正在把图设成桌面壁纸。
@@ -463,6 +466,7 @@ impl App {
             reading: None,
             paste_ticket: 0,
             printing: false,
+            exporting_frames: false,
             pinning: false,
             wallpapering: false,
             view_pristine: true,

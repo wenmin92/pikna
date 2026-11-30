@@ -66,6 +66,8 @@ pub enum Finished {
     Pinned(Result<String, String>),
     /// 设成桌面壁纸的结果：失败时是给用户看的原因。
     Wallpaper(Result<(), String>),
+    /// 导出全部帧的结果：成功了是给用户看的一句话（“已把 12 帧导出到……”），没导成是原因。
+    Frames(Result<String, String>),
     /// 一张图的颜色统计（详细信息面板里的直方图与颜色数）。`id` 是要它的那块面板的编号：
     /// 面板已经关了或换成别的图了，编号对不上的结果直接丢掉。`None` 是没数完（半路被叫停）。
     Stats { id: u64, stats: Option<Box<Stats>> },

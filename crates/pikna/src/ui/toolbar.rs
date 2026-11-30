@@ -124,6 +124,10 @@ pub enum Action {
     Pause,
     FramePrev,
     FrameNext,
+    /// 导出全部帧：问一个文件夹，把动画的每一帧各存成一个 PNG，放进它里面新建的“名字-frames”文件夹。
+    /// 只有会自己播放的动画用得上；多页文档的页用批量转换导出（页码写 `all`）。
+    /// 没有工具栏按钮，只出现在右键菜单里，也可以绑键。
+    ExportFrames,
     /// 窗口置顶（总在别的窗口前面）。同样没有工具栏按钮。
     OnTop,
     /// 把当前图像（含还没保存的修改）放进剪贴板。没有工具栏按钮，只出现在右键菜单与快捷键里。
@@ -259,6 +263,7 @@ impl Action {
             | Action::Pause
             | Action::FramePrev
             | Action::FrameNext
+            | Action::ExportFrames
             | Action::OnTop
             | Action::Copy
             | Action::CopyFile
@@ -485,6 +490,9 @@ pub struct Look {
     pub animated: bool,
     pub paged: bool,
     pub paused: bool,
+    /// 眼前是会自己播放的多帧动画（GIF、APNG、动画 WebP……）：多页文档的页、PDF 的页不算，
+    /// 它们的“帧”是页，不能导出成一组图。
+    pub is_animation: bool,
     /// 窗口置顶中，以及这个窗口系统能不能置顶（Wayland 不让程序自己置顶）。
     pub on_top_on: bool,
     pub can_pin: bool,
@@ -638,6 +646,8 @@ impl Look {
             // 动画才有得停、有帧可看，文档的页只有得翻；面板开着时动画本来就停在当前这一帧，帧号不能再动
             Action::Pause => self.animated && !self.paged && !self.tool_open,
             Action::FramePrev | Action::FrameNext => self.animated && !self.tool_open,
+            // 导出的是眼前这段动画的各帧；面板开着时让位（画面是面板的预览，帧号也不能再动）
+            Action::ExportFrames => self.is_animation && !self.tool_open,
             // 开着的永远能关；要打开得有图，而且不能正在改图（面板与工具面板抢地方）
             Action::Exif => self.exif_on || (self.has_picture && !self.tool_open),
             Action::OnTop => self.can_pin,
@@ -969,6 +979,46 @@ mod tests {
         };
         assert!(stopped.active(Action::Pause) && !moving.active(Action::Pause));
         assert!(!stopped.active(Action::FramePrev) && !stopped.active(Action::FrameNext));
+    }
+
+    #[test]
+    fn exporting_frames_needs_a_real_animation_and_no_panel() {
+        let still = Look {
+            has_picture: true,
+            ..Look::default()
+        };
+        assert!(!still.enabled(Action::ExportFrames), "静态图像没有帧");
+        // 多页文档与 PDF 的“帧”是页：能翻，但不是动画，导不成一组图
+        let pages = Look {
+            animated: true,
+            paged: true,
+            ..still
+        };
+        assert!(!pages.enabled(Action::ExportFrames));
+        let document = Look {
+            animated: true,
+            ..still
+        };
+        assert!(!document.enabled(Action::ExportFrames));
+        let moving = Look {
+            animated: true,
+            is_animation: true,
+            ..still
+        };
+        assert!(moving.enabled(Action::ExportFrames));
+        // 停住的动画照样能导
+        let stopped = Look {
+            paused: true,
+            ..moving
+        };
+        assert!(stopped.enabled(Action::ExportFrames));
+        let editing = Look {
+            tool_open: true,
+            ..moving
+        };
+        assert!(!editing.enabled(Action::ExportFrames), "面板开着时让位");
+        assert!(!moving.active(Action::ExportFrames), "它不是开关");
+        assert!(!Action::ExportFrames.edits_picture());
     }
 
     #[test]

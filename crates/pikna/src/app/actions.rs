@@ -194,6 +194,7 @@ const MENU: &[Item] = &[
     Item::Act(Action::Pause, "暂停动画"),
     Item::Act(Action::FramePrev, "上一帧 / 上一页"),
     Item::Act(Action::FrameNext, "下一帧 / 下一页"),
+    Item::Act(Action::ExportFrames, "导出全部帧…"),
     Item::Act(Action::OnTop, "窗口置顶"),
     Item::Act(Action::CenterWindow, "窗口居中"),
     Item::Act(Action::Info, "显示信息"),
@@ -347,6 +348,13 @@ fn disabled_reason(action: Action, look: &Look) -> Option<&'static str> {
         Action::PickColor if !look.tool_open && look.compare_on => {
             Some("对比原图时取不了色，先切回编辑后的画面")
         }
+        // 多页文档（多页 TIFF、PDF……）的页有批量转换管着；单张的图没有帧可导。
+        // 面板开着时原因看得见（先关面板）
+        Action::ExportFrames if !look.tool_open && !look.is_animation => Some(if look.animated {
+            "多页文档的页请用“批量转换”导出，页码写 all"
+        } else {
+            "这张图不是动画，没有帧可导出"
+        }),
         _ => None,
     }
 }
@@ -369,6 +377,7 @@ impl App {
             slideshow_on: self.slideshow.is_some(),
             animated: self.pic.as_ref().is_some_and(|p| p.flippable()),
             paged: self.pic.as_ref().is_some_and(|p| p.paged),
+            is_animation: self.pic.as_ref().is_some_and(|p| p.animated()),
             paused: self.anim_paused,
             on_top_on: self.on_top,
             can_pin: self.window.as_deref().is_some_and(platform::can_pin),
@@ -498,6 +507,7 @@ impl App {
             Action::Pause => self.toggle_pause(),
             Action::FramePrev => self.step_frame(el, -1),
             Action::FrameNext => self.step_frame(el, 1),
+            Action::ExportFrames => self.export_frames(),
             Action::OnTop => self.toggle_on_top(),
             Action::Copy => self.copy_image(),
             Action::CopyFile => self.copy_file(),
@@ -1275,6 +1285,22 @@ mod tests {
         assert!(why.contains("对比") && why.contains("编辑后"), "{why}");
         assert_eq!(disabled_reason(Action::PickColor, &picture), None);
         assert_eq!(disabled_reason(Action::PickColor, &panel), None);
+        // 导出全部帧：单张的图说“不是动画”，多页文档指到批量转换；动画本身没有什么要解释，面板开着时不说
+        let why = disabled_reason(Action::ExportFrames, &picture).unwrap();
+        assert!(why.contains("不是动画"), "{why}");
+        let document = Look {
+            animated: true,
+            ..picture
+        };
+        let why = disabled_reason(Action::ExportFrames, &document).unwrap();
+        assert!(why.contains("批量转换") && why.contains("all"), "{why}");
+        let animation = Look {
+            animated: true,
+            is_animation: true,
+            ..picture
+        };
+        assert_eq!(disabled_reason(Action::ExportFrames, &animation), None);
+        assert_eq!(disabled_reason(Action::ExportFrames, &panel), None);
         // 没有图：什么都不说
         for action in [
             Action::Compare,
@@ -1283,6 +1309,7 @@ mod tests {
             Action::SaveOver,
             Action::FileList,
             Action::PickColor,
+            Action::ExportFrames,
         ] {
             assert_eq!(
                 disabled_reason(action, &Look::default()),

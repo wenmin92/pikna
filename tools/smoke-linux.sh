@@ -666,6 +666,27 @@ else
   echo "skip  pin without a display (no fixture at $fixtures/ocr-hello.png)"
 fi
 
+# 3j. Every frame of an animation as a file of its own: anim.gif has three 8x8 frames, so a folder "spin-frames" appears next
+#     to the copy holding spin-1.png to spin-3.png. A second run opens "spin-frames (2)" instead of writing into the first
+#     one, and a still picture is skipped (nothing exported at all is exit 1, and no folder is made for it).
+if [ -f "$fixtures/anim.gif" ] && [ -f "$fixtures/still.gif" ]; then
+  cp "$fixtures/anim.gif" "$tmp/spin.gif"
+  expect "frames exports an animated GIF" "$BIN" frames "$tmp/spin.gif"
+  expect "the frames are written as numbered files" \
+    bash -c "[ \"\$(ls '$tmp/spin-frames' | tr '\n' ' ')\" = 'spin-1.png spin-2.png spin-3.png ' ]"
+  if command -v python3 >/dev/null 2>&1; then
+    expect "every frame came out 8x8" python3 -c \
+      "import struct,sys; sys.exit(0 if all(struct.unpack('>II', open(p, 'rb').read(24)[16:24]) == (8, 8) for p in sys.argv[1:]) else 1)" \
+      "$tmp/spin-frames/spin-1.png" "$tmp/spin-frames/spin-2.png" "$tmp/spin-frames/spin-3.png"
+  fi
+  expect "a second run goes into a new folder and leaves the first alone" \
+    bash -c "'$BIN' frames '$tmp/spin.gif' >/dev/null && [ \"\$(ls '$tmp/spin-frames (2)' | wc -l)\" -eq 3 ] && [ \"\$(ls '$tmp/spin-frames' | wc -l)\" -eq 3 ]"
+  expect "a still picture is skipped, and with nothing exported the exit code is 1" \
+    bash -c "'$BIN' frames '$fixtures/still.gif' -o '$tmp/still' >/dev/null 2>&1; [ \$? -eq 1 ] && [ ! -e '$tmp/still' ]"
+else
+  echo "skip  frames checks (no fixtures at $fixtures/anim.gif)"
+fi
+
 # 4. the window (only where there is an X server to try it on)
 
 # Starts an Xvfb on a display number nobody else is using and exports DISPLAY for it. A fixed number is a trap:

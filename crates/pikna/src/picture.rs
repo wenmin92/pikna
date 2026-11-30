@@ -182,6 +182,11 @@ impl Picture {
         self.multi() || self.doc.is_some()
     }
 
+    /// 解码器留的附注（“动画过大，仅载入前 12 帧”“文件不完整……”之类）；没有话说就是 `None`。
+    pub fn note(&self) -> Option<&str> {
+        self.note.as_deref()
+    }
+
     /// 第 `frame` 帧（从 0 数起）是文档的第几页（从 1 数起）：逐页渲染的文档以它自己的页码为准，
     /// 别的按帧号。
     pub fn page_number(&self, frame: usize) -> usize {

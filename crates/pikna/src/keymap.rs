@@ -133,6 +133,7 @@ action_names! {
     Pause => ("pause", "动画暂停 / 继续播放"),
     FramePrev => ("frame-prev", "动画退一帧（会暂停）；多页文档退一页"),
     FrameNext => ("frame-next", "动画进一帧（会暂停）；多页文档进一页"),
+    ExportFrames => ("export-frames", "导出全部帧：把动画的每一帧各存成一个 PNG，放进所选文件夹里新建的“名字-frames”文件夹"),
     OnTop => ("on-top", "窗口置顶开关"),
     Copy => ("copy", "复制图像到剪贴板"),
     SaveOver => ("save-over", "覆盖保存：把改过的图写回原文件，格式与质量照另存为上次的选项（原文件先进回收站）"),
@@ -228,7 +229,12 @@ pub const GROUPS: &[(&str, &[Action])] = &[
     ),
     (
         "动画与多页",
-        &[Action::Pause, Action::FramePrev, Action::FrameNext],
+        &[
+            Action::Pause,
+            Action::FramePrev,
+            Action::FrameNext,
+            Action::ExportFrames,
+        ],
     ),
     (
         "编辑",

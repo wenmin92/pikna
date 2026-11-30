@@ -16,6 +16,7 @@ mod edit;
 mod encode;
 mod external;
 mod folder;
+mod frames;
 #[cfg(test)]
 mod fuzz;
 mod guard;

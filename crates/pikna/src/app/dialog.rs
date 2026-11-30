@@ -10,6 +10,7 @@ use std::sync::Arc;
 use winit::event_loop::ActiveEventLoop;
 
 use super::editing::Pending;
+use super::frames::FramesTarget;
 use super::recognize::TextTarget;
 use super::save::SaveContext;
 use super::{App, FAILED_FLASH};
@@ -28,6 +29,8 @@ pub(super) enum Purpose {
     Folder,
     /// 识别文字面板里的“另存为…”：答案回来后把文字写成文本文件。
     Text(TextTarget),
+    /// 导出全部帧要放进哪个文件夹：答案回来后开始导出。
+    Frames(FramesTarget),
 }
 
 /// 屏幕上正开着的对话框。
@@ -127,6 +130,8 @@ impl App {
             }
             // 文字没存成：面板还开着，用户接着选、接着复制都行
             Purpose::Text(_) => {}
+            // 没选文件夹就是不导了
+            Purpose::Frames(_) => {}
         }
         self.request_redraw();
     }
@@ -166,6 +171,7 @@ impl App {
                 }
             }
             Purpose::Text(target) => self.finish_text_dialog(answer, target),
+            Purpose::Frames(target) => self.finish_frames_dialog(answer, target),
         }
         // 模态对话框期间窗口可能被遮挡过
         self.request_redraw();

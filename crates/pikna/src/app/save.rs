@@ -392,6 +392,7 @@ impl App {
                 Finished::Printed(result) => self.on_printed(result),
                 Finished::Pinned(result) => self.on_pinned(result),
                 Finished::Wallpaper(result) => self.on_wallpaper(result),
+                Finished::Frames(result) => self.on_frames_exported(result),
                 Finished::Stats { id, stats } => self.on_stats(id, stats),
                 Finished::SourceSize { id, bytes } => self.on_source_size(id, bytes),
                 Finished::Tile { ticket, result } => self.on_tile(ticket, result),

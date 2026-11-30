@@ -929,6 +929,29 @@ try {
     $pinMissing = Invoke-Pikna @('pin', $pinGone)
     Check ($pinMissing.Code -eq 2) "pin of a file that is not there is a usage error (exit $($pinMissing.Code))"
 
+    # 1zb. every frame of an animation as a file of its own: anim.gif has three 8x8 frames, so a folder spin-frames appears
+    #      next to the copy holding spin-1.png to spin-3.png. A second run opens 'spin-frames (2)' instead of writing into
+    #      the first one, and a still picture is skipped (nothing exported at all is exit 1, and no folder is made for it).
+    $frameDir = Join-Path $ocrTemp 'pikna-smoke-frames'
+    Remove-Item $frameDir -Recurse -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Path $frameDir | Out-Null
+    Copy-Item (Join-Path $fixtures 'anim.gif') (Join-Path $frameDir 'spin.gif')
+    $frameRun = Invoke-Pikna @('frames', (Join-Path $frameDir 'spin.gif'))
+    Check ($frameRun.Code -eq 0) "frames exports an animated GIF (exit $($frameRun.Code))"
+    $made = Get-PageFiles "$frameDir\spin-frames"
+    Check ($made -eq 'spin-1.png,spin-2.png,spin-3.png') "the frames are written as numbered files (got $made)"
+    if ($made -eq 'spin-1.png,spin-2.png,spin-3.png') {
+        $sizes = (1, 2, 3 | ForEach-Object { Get-PngSize "$frameDir\spin-frames\spin-$_.png" }) -join ','
+        Check ($sizes -eq '8x8,8x8,8x8') "every frame came out at the size of the animation (got $sizes)"
+    }
+    $frameAgain = Invoke-Pikna @('frames', (Join-Path $frameDir 'spin.gif'))
+    $madeFirst = Get-PageFiles "$frameDir\spin-frames"
+    $madeSecond = Get-PageFiles "$frameDir\spin-frames (2)"
+    Check ($frameAgain.Code -eq 0 -and $madeFirst -eq 'spin-1.png,spin-2.png,spin-3.png' -and $madeSecond -eq 'spin-1.png,spin-2.png,spin-3.png') "a second run goes into a new folder and leaves the first alone (exit $($frameAgain.Code), first $madeFirst, second $madeSecond)"
+    $frameStill = Invoke-Pikna @('frames', (Join-Path $fixtures 'still.gif'), '-o', "$frameDir\still")
+    Check ($frameStill.Code -eq 1 -and -not (Test-Path "$frameDir\still")) "a still picture is skipped, and with nothing exported the exit code is 1 (exit $($frameStill.Code))"
+    Remove-Item $frameDir -Recurse -ErrorAction SilentlyContinue
+
     # 2. version info, icon, manifest (all embedded by build.rs)
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Exe)
     Check ($info.FileDescription -eq 'pikna - image viewer') "version info: FileDescription = '$($info.FileDescription)'"
