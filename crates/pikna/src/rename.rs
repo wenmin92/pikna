@@ -4,6 +4,8 @@
 //! 要等到真改的那一刻才查（见 [`apply`]）。规矩按当前系统来：Windows 的最严
 //! （一排不能用的字符、系统保留的设备名、不能以句点结尾），别的系统只有路径分隔符与空字符不行。
 
+pub mod batch;
+
 use std::fmt;
 use std::fs;
 use std::io;
@@ -140,23 +142,37 @@ pub fn apply(from: &Path, name: &str) -> Result<PathBuf, String> {
     Ok(to)
 }
 
-/// 文件 `from` 已经被改成了 `to`（见 [`apply`]）：让各处记着的名字都跟上。
-/// - 翻页的列表：当前项换成新路径，并按新名字重新排位；
+/// 一个或一批文件已经被改了名（见 [`apply`]、[`batch::execute`]；`moves` 是每个文件的旧路径与新路径）：
+/// 让各处记着的名字都跟上。
+/// - 翻页的列表：条目换成新路径，并按新名字重新排位，当前位置随它的文件走；
 /// - 解码缓存：条目改挂到新名字下，翻回来时不必重新解码；
 /// - 图里记着的 JPEG 来源：无损保存要回头读原文件，得知道它现在叫什么。
 ///   `pictures` 是还在用的那些图（当前图与撤销历史里的各步）。
-pub fn follow<'a>(
-    from: &Path,
-    to: &Path,
+///
+/// 对调（a↔b）、首尾相接的改名里，一个文件的新路径正是别的文件的旧路径，
+/// 所以列表与缓存都是整批一起换的，不是一项项换。
+///
+/// `current` 是改名之前列表里当前那个文件的路径：`pictures` 都来自它，
+/// 它们记着的 JPEG 来源只跟着它自己那一项走，不能再按别的项各告知一遍（对调时会又被换回去）。
+pub fn follow_many<'a>(
+    moves: &[batch::Move],
+    current: Option<&Path>,
     list: &mut FileList,
     cache: &mut Cache,
     pictures: impl Iterator<Item = &'a Arc<Picture>>,
 ) {
-    let (old, new) = (Source::file(from), Source::file(to));
-    list.rename_current(to.to_path_buf());
-    cache.rekey(&old, new.clone());
-    for origin in pictures.filter_map(|pic| pic.origin.as_ref()) {
-        origin.moved(&old, &new);
+    let pairs: Vec<(Source, Source)> = moves
+        .iter()
+        .map(|(from, to)| (Source::file(from), Source::file(to)))
+        .collect();
+    list.rename_many(moves);
+    cache.rekey_many(&pairs);
+    let own = current.and_then(|cur| moves.iter().find(|(from, _)| from == cur));
+    if let Some((from, to)) = own {
+        let (old, new) = (Source::file(from), Source::file(to));
+        for origin in pictures.filter_map(|pic| pic.origin.as_ref()) {
+            origin.moved(&old, &new);
+        }
     }
 }
 
@@ -177,6 +193,8 @@ fn explain(e: &io::Error) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, SystemTime};
+
     use super::*;
     use crate::cache::{stamp_of, Slot};
     use crate::edit::EditOp;
@@ -411,7 +429,13 @@ mod tests {
         let turned = Arc::new(EditOp::RotateRight.apply_to(&pic));
 
         let to = apply(&a, "z.jpg").unwrap();
-        follow(&a, &to, &mut list, &mut cache, [&pic, &turned].into_iter());
+        follow_many(
+            &[(a.clone(), to.clone())],
+            Some(&a),
+            &mut list,
+            &mut cache,
+            [&pic, &turned].into_iter(),
+        );
 
         // 列表：当前项是新名字，按名字排到了 b 的后面
         assert_eq!(list.current(), Some(&Source::file(&to)));
@@ -430,5 +454,102 @@ mod tests {
             out.data,
             lossless::transform(JPEG, Orient::ROTATE_CW).unwrap().data
         );
+    }
+
+    #[test]
+    fn a_swap_of_two_names_is_followed_everywhere_without_flipping_back() {
+        let dir = Dir::new("follow-swap");
+        let a = dir.add("a.jpg", JPEG);
+        let b = dir.add("b.jpg", JPEG);
+        // 两个文件内容一样，修改时间错开：来源是不是跟对了，要靠修改时间才分得出
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&b)
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(1000))
+            .unwrap();
+        let mut list = FileList::open(&a, Order::default()).unwrap();
+        let (old_a, old_b) = (Source::file(&a), Source::file(&b));
+        let pic_a = Arc::new(Picture::load(&old_a).unwrap());
+        let pic_b = Arc::new(Picture::load(&old_b).unwrap());
+        let mut cache = Cache::new(1 << 26);
+        cache.put(
+            old_a.clone(),
+            stamp_of(&old_a),
+            Slot::Ready(pic_a.clone()),
+            &[],
+        );
+        cache.put(
+            old_b.clone(),
+            stamp_of(&old_b),
+            Slot::Ready(pic_b.clone()),
+            &[],
+        );
+        let turned = Arc::new(EditOp::RotateRight.apply_to(&pic_a));
+
+        let moves = vec![(a.clone(), b.clone()), (b.clone(), a.clone())];
+        batch::execute(&moves).unwrap();
+        follow_many(
+            &moves,
+            Some(&a),
+            &mut list,
+            &mut cache,
+            [&pic_a, &turned].into_iter(),
+        );
+
+        // 列表：当前项是原来的 a 文件，现在叫 b.jpg，排在第二
+        assert_eq!(list.current(), Some(&old_b));
+        assert_eq!((list.position(), list.len()), (1, 2));
+        // 缓存：各条目跟着自己的文件走了
+        let held = |cache: &mut Cache, src: &Source| match cache.get(src) {
+            Some(Slot::Ready(pic)) => Some(pic),
+            _ => None,
+        };
+        assert!(Arc::ptr_eq(&held(&mut cache, &old_b).unwrap(), &pic_a));
+        assert!(Arc::ptr_eq(&held(&mut cache, &old_a).unwrap(), &pic_b));
+        // 来源：旋转过的那张认的是改名后的 b.jpg（原来的 a 文件），能无损地重做出来
+        let shown = (turned.w as usize, turned.h as usize);
+        let origin = turned.origin.as_ref().expect("旋转之后还认得来源");
+        assert!(origin.render(shown).is_ok(), "来源被又换了回去");
+    }
+
+    #[test]
+    fn a_batch_of_renames_leaves_unrelated_entries_alone() {
+        let dir = Dir::new("follow-rest");
+        let a = dir.add("a.jpg", JPEG);
+        let b = dir.add("b.jpg", JPEG);
+        let c = dir.add("c.jpg", JPEG);
+        let mut list = FileList::open(&c, Order::default()).unwrap();
+        let (old_a, old_b, old_c) = (Source::file(&a), Source::file(&b), Source::file(&c));
+        let pic_c = Arc::new(Picture::load(&old_c).unwrap());
+        let mut cache = Cache::new(1 << 26);
+        for src in [&old_a, &old_c] {
+            cache.put(src.clone(), stamp_of(src), Slot::Ready(pic_c.clone()), &[]);
+        }
+
+        // 只改 a；当前项 c 与没缓存的 b 都不受影响，也不会被当成要改的
+        let to = dir.0.join("z.jpg");
+        let moves = vec![(a.clone(), to.clone())];
+        batch::execute(&moves).unwrap();
+        follow_many(
+            &moves,
+            Some(&c),
+            &mut list,
+            &mut cache,
+            [&pic_c].into_iter(),
+        );
+
+        assert_eq!(list.current(), Some(&old_c));
+        let names: Vec<String> = list.sources().iter().map(Source::label).collect();
+        assert_eq!(names, ["b.jpg", "c.jpg", "z.jpg"]);
+        assert!(cache.get(&old_a).is_none());
+        assert!(matches!(
+            cache.get(&Source::file(&to)),
+            Some(Slot::Ready(_))
+        ));
+        assert!(matches!(cache.get(&old_c), Some(Slot::Ready(_))));
+        assert!(cache.get(&old_b).is_none());
+        // 当前图的来源还指着自己的文件
+        assert!(pic_c.origin.as_ref().is_none_or(|o| o.is_unchanged()));
     }
 }

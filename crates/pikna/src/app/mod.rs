@@ -90,6 +90,7 @@ use crate::loader::Loader;
 use crate::pick::Format as PickFormat;
 use crate::picture::Picture;
 use crate::platform;
+use crate::rename::batch::Move as RenameMove;
 use crate::source::{self, Source};
 use crate::startup::Start;
 use crate::ui::overlay::Tone;
@@ -383,6 +384,9 @@ pub struct App {
     queued_goto: Option<usize>,
     /// 命令面板选定、等这一轮事件处理完再执行的命令（见 [App::run]）。
     queued_run: Option<Action>,
+    /// 上一批批量改名做了哪些（旧路径与新路径），批量重命名面板上的“撤销”按钮用它改回去；
+    /// 只记最近一批，也只在这次运行里记着（见 [`App::batch_rename_to`]）。
+    rename_undo: Option<Vec<RenameMove>>,
     /// 命令行上的起始参数，窗口一建好就照办（见 [`App::apply_start`]）。
     start: Start,
     /// 窗口的输入法现在开着没有、候选框放在哪（见 [`ime::Plan`]）。
@@ -544,6 +548,7 @@ impl App {
             queued_start: Start::default(),
             queued_goto: None,
             queued_run: None,
+            rename_undo: None,
             start,
             ime: ime::Plan::default(),
         };

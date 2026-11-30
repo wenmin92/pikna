@@ -397,6 +397,8 @@ impl App {
             | Outcome::SaveTo(_)
             | Outcome::Abandon
             | Outcome::Rename(_)
+            | Outcome::BatchRename(_)
+            | Outcome::BatchUndo
             | Outcome::CopyText { .. }
             | Outcome::SaveText(_)
             | Outcome::Pin(_)

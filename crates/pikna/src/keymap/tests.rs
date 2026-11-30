@@ -534,6 +534,24 @@ fn the_defaults_keep_the_original_hand_feel() {
 }
 
 #[test]
+fn rename_is_f2_and_batch_rename_is_shift_f2() {
+    let map = Keymap::defaults();
+    let shift = Mods {
+        shift: true,
+        ..Mods::NONE
+    };
+    assert_eq!(
+        map.get(&named(NamedKey::F2, Mods::NONE)),
+        Some(Action::Rename)
+    );
+    assert_eq!(
+        map.get(&named(NamedKey::F2, shift)),
+        Some(Action::BatchRename)
+    );
+    assert_eq!(map.hint(Action::BatchRename).as_deref(), Some("Shift+F2"));
+}
+
+#[test]
 fn every_default_trigger_reads_back_from_its_own_spec() {
     let map = Keymap::defaults();
     assert!(!map.order.is_empty());

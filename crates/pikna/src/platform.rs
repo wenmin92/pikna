@@ -6,6 +6,7 @@
 pub mod appicon;
 pub mod assoc;
 pub mod clipboard;
+pub mod clock;
 #[cfg(windows)]
 pub mod com;
 mod dialogs;

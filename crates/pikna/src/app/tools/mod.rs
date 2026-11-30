@@ -7,6 +7,7 @@
 //! 每个工具是一个小状态机：[`resize`] 这样的子模块负责建表单、响应表单事件，
 //! 返回 [`Outcome`]；本模块负责把键盘、鼠标、绘制接到表单上，以及开关面板时的窗口处理。
 
+mod batch_rename;
 mod color_rows;
 mod convert;
 mod crop;
@@ -45,7 +46,7 @@ pub(super) use self::settings::{Job as DefaultsJob, Landing as SettingsLanding};
 pub(super) use self::settings_window::SettingsWindow;
 
 use super::dialog::Purpose;
-use super::{save, App, FAILED_FLASH};
+use super::{save, App, RenameMove, FAILED_FLASH};
 use crate::batch;
 use crate::config::setting::Op;
 use crate::config::{Config, ConvertPrefs};
@@ -86,6 +87,8 @@ pub(super) enum ToolKind {
     Export,
     /// 给当前文件改名。
     Rename,
+    /// 批量重命名：按一条规则（模板、查找替换、序号……）给当前文件夹里的全部图像改名，先预览。
+    BatchRename,
     /// 识别文字：把当前这张图交给识别引擎，在图上框出每一行字，选好复制或存成文本。
     Ocr,
     /// 文件列表：列出当前文件夹（或压缩包）里的全部图像，按名字筛，选一张转到它。
@@ -113,6 +116,7 @@ enum State {
     /// 另存为的状态最大（量过的几份选项、预览……），装箱免得整个枚举都跟着变大。
     Export(Box<export::State>),
     Rename(rename::State),
+    BatchRename(batch_rename::State),
     /// 带着一份配置与按键表的快照，也装箱。
     Settings(Box<settings::State>),
     /// 带着识别出的每一行与它们的位置，装箱。
@@ -146,6 +150,11 @@ enum Outcome {
     Abandon,
     /// 把当前文件改成这个名字（已经查过合不合规矩）。改成了面板就关；没改成，原因交回面板，面板留着。
     Rename(String),
+    /// 按预览里的计划批量改名（每一项是旧路径与新路径，已经查过合不合规矩、会不会撞名）。
+    /// 改成了面板就关；没改成，原因交回面板，面板留着。
+    BatchRename(Vec<RenameMove>),
+    /// 撤销上一批批量改名。改回去了面板就关；没改成，原因交回面板，面板留着。
+    BatchUndo,
     /// 设置窗口要改配置文件里的这几项（要么全改要么都不改）。面板继续开着，写完把结果交回去。
     Change(Vec<Op>),
     /// “默认程序”页要改系统里的默认程序。面板继续开着，办完把一句话的结果交回去
@@ -198,6 +207,7 @@ impl Tool {
             | State::Convert(_)
             | State::Export(_)
             | State::Rename(_)
+            | State::BatchRename(_)
             | State::Files(_)
             | State::Palette(_)
             | State::Settings(_) => {}
@@ -239,6 +249,7 @@ impl Tool {
             State::Convert(s) => s.on_event(&mut self.form, ev),
             State::Export(s) => s.on_event(&mut self.form, ev),
             State::Rename(s) => s.on_event(&mut self.form, ev),
+            State::BatchRename(s) => s.on_event(&mut self.form, ev),
             State::Settings(s) => s.on_event(&mut self.form, ev),
             State::Ocr(s) => s.on_event(&mut self.form, ev),
             State::Files(s) => s.on_event(&mut self.form, ev),
@@ -260,6 +271,7 @@ impl Tool {
             State::Convert(_)
             | State::Export(_)
             | State::Rename(_)
+            | State::BatchRename(_)
             | State::Files(_)
             | State::Palette(_)
             | State::Settings(_)
@@ -274,6 +286,7 @@ impl Tool {
             | State::Expand(_)
             | State::Convert(_)
             | State::Rename(_)
+            | State::BatchRename(_)
             | State::Files(_)
             | State::Palette(_)
             | State::Settings(_) => false,
@@ -298,6 +311,7 @@ impl Tool {
             | State::Convert(_)
             | State::Export(_)
             | State::Rename(_)
+            | State::BatchRename(_)
             | State::Files(_)
             | State::Palette(_)
             | State::Settings(_)
@@ -317,6 +331,7 @@ impl Tool {
             | State::Convert(_)
             | State::Export(_)
             | State::Rename(_)
+            | State::BatchRename(_)
             | State::Files(_)
             | State::Palette(_)
             | State::Settings(_)
@@ -336,6 +351,7 @@ impl Tool {
             | State::Convert(_)
             | State::Export(_)
             | State::Rename(_)
+            | State::BatchRename(_)
             | State::Files(_)
             | State::Palette(_)
             | State::Settings(_)
@@ -355,6 +371,7 @@ impl Tool {
             | State::Filter(_)
             | State::Convert(_)
             | State::Rename(_)
+            | State::BatchRename(_)
             | State::Files(_)
             | State::Palette(_)
             | State::Settings(_)
@@ -375,6 +392,7 @@ impl Tool {
             | State::Convert(_)
             | State::Export(_)
             | State::Rename(_)
+            | State::BatchRename(_)
             | State::Files(_)
             | State::Palette(_)
             | State::Settings(_)
@@ -399,6 +417,7 @@ impl Tool {
             | State::Filter(_)
             | State::Convert(_)
             | State::Rename(_)
+            | State::BatchRename(_)
             | State::Files(_)
             | State::Palette(_)
             | State::Settings(_)
@@ -418,6 +437,7 @@ impl Tool {
             | State::Filter(_)
             | State::Convert(_)
             | State::Rename(_)
+            | State::BatchRename(_)
             | State::Files(_)
             | State::Palette(_)
             | State::Settings(_)
@@ -436,6 +456,7 @@ impl Tool {
             | State::Convert(_)
             | State::Export(_)
             | State::Rename(_)
+            | State::BatchRename(_)
             | State::Files(_)
             | State::Palette(_)
             | State::Settings(_) => false,
@@ -461,6 +482,7 @@ impl Tool {
             | State::Convert(_)
             | State::Export(_)
             | State::Rename(_)
+            | State::BatchRename(_)
             | State::Files(_)
             | State::Palette(_)
             | State::Settings(_) => false,
@@ -480,6 +502,7 @@ impl Tool {
             | State::Convert(_)
             | State::Export(_)
             | State::Rename(_)
+            | State::BatchRename(_)
             | State::Files(_)
             | State::Palette(_)
             | State::Settings(_) => false,
@@ -498,6 +521,7 @@ impl Tool {
             | State::Convert(_)
             | State::Export(_)
             | State::Rename(_)
+            | State::BatchRename(_)
             | State::Files(_)
             | State::Palette(_)
             | State::Settings(_) => false,
@@ -517,6 +541,7 @@ impl Tool {
             | State::Convert(_)
             | State::Export(_)
             | State::Rename(_)
+            | State::BatchRename(_)
             | State::Files(_)
             | State::Palette(_)
             | State::Settings(_) => CursorIcon::Default,
@@ -541,6 +566,7 @@ impl Tool {
             | State::Filter(_)
             | State::Export(_)
             | State::Rename(_)
+            | State::BatchRename(_)
             | State::Files(_)
             | State::Palette(_)
             | State::Settings(_)
@@ -560,6 +586,7 @@ impl Tool {
             | State::Filter(_)
             | State::Export(_)
             | State::Rename(_)
+            | State::BatchRename(_)
             | State::Files(_)
             | State::Palette(_)
             | State::Settings(_)
@@ -579,6 +606,7 @@ impl Tool {
             | State::Filter(_)
             | State::Export(_)
             | State::Rename(_)
+            | State::BatchRename(_)
             | State::Files(_)
             | State::Palette(_)
             | State::Settings(_)
@@ -598,6 +626,7 @@ impl Tool {
             | State::Filter(_)
             | State::Export(_)
             | State::Rename(_)
+            | State::BatchRename(_)
             | State::Files(_)
             | State::Palette(_)
             | State::Settings(_)
@@ -605,10 +634,11 @@ impl Tool {
         }
     }
 
-    /// 去改名没有成功：原因写在改名面板里，面板留着让人接着改。别的面板不理。
+    /// 去改名没有成功（改一个，或者批量改）：原因写在改名面板里，面板留着让人接着改。别的面板不理。
     pub(super) fn rename_failed(&mut self, why: &str) {
         match &self.state {
             State::Rename(_) => rename::show_failure(&mut self.form, why),
+            State::BatchRename(_) => batch_rename::show_failure(&mut self.form, why),
             State::Resize(_)
             | State::Expand(_)
             | State::Rotate(_)
@@ -637,6 +667,7 @@ impl Tool {
             | State::Convert(_)
             | State::Export(_)
             | State::Rename(_)
+            | State::BatchRename(_)
             | State::Files(_)
             | State::Palette(_)
             | State::Ocr(_) => None,
@@ -801,6 +832,13 @@ impl App {
                     return
                 }
             },
+            // 同上：改的是当前文件夹里全部图像的文件名，不碰图
+            ToolKind::BatchRename => match self.batch_rename_inputs() {
+                Some((paths, others, undoable)) => {
+                    batch_rename::open(paths, others, &self.settings.config.rename_rule(), undoable)
+                }
+                None => return,
+            },
             // 识别的是眼前这张图的这一帧（含还没保存的编辑）：上一步编辑还在后台做时不开
             ToolKind::Ocr => match self.picture_for_tool() {
                 Some(pic) => {
@@ -843,7 +881,11 @@ impl App {
         // （转换、改名与文件列表、命令面板不管动画）
         if !matches!(
             kind,
-            ToolKind::Convert | ToolKind::Rename | ToolKind::Files | ToolKind::Palette
+            ToolKind::Convert
+                | ToolKind::Rename
+                | ToolKind::BatchRename
+                | ToolKind::Files
+                | ToolKind::Palette
         ) {
             self.anim_at = None;
         }
@@ -1205,6 +1247,8 @@ impl App {
                 self.close_tool();
             }
             Outcome::Rename(name) => self.rename_current_to(&name),
+            Outcome::BatchRename(moves) => self.batch_rename_to(moves),
+            Outcome::BatchUndo => self.undo_batch_rename(),
             Outcome::Change(ops) => {
                 // 面板自己会按写完的结果刷新；这里用不着这份结果
                 let _ = self.change_settings(&ops);

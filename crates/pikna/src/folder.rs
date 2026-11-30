@@ -4,6 +4,7 @@
 mod order;
 
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use self::order::sorted;
@@ -158,13 +159,22 @@ impl FileList {
         Some(removed)
     }
 
-    /// 当前项的文件被改了名：列表里换成新路径，并按新名字重新排——名字变了，
-    /// 它在翻页顺序里的位置多半也跟着变，当前位置随它走。压缩包里的条目没有路径可改，什么也不做。
-    pub fn rename_current(&mut self, to: PathBuf) {
-        let Some(slot @ Source::File(_)) = self.items.get_mut(self.idx) else {
-            return;
-        };
-        *slot = Source::File(to);
+    /// 一个或一批文件被改了名（每项是旧路径与新路径）：列表里的条目换成新路径，
+    /// 按新名字重新排——名字变了，它在翻页顺序里的位置多半也跟着变，当前位置随它的文件走。
+    /// 不在这批里的条目与压缩包里的条目（没有路径可改）不动。
+    /// 对调（a↔b）这样的改名里新路径正是别项的旧路径，所以是整批一起换，而不是一项项换。
+    pub fn rename_many(&mut self, moves: &[(PathBuf, PathBuf)]) {
+        let target: HashMap<&Path, &PathBuf> = moves
+            .iter()
+            .map(|(from, to)| (from.as_path(), to))
+            .collect();
+        for item in &mut self.items {
+            if let Source::File(path) = item {
+                if let Some(to) = target.get(path.as_path()) {
+                    *path = (*to).clone();
+                }
+            }
+        }
         self.resort(self.order);
     }
 
@@ -217,10 +227,12 @@ impl FileList {
 }
 
 /// 目录里所有受支持的图像文件，按 `order` 排。目录读不了就是空表。
+/// 名字看着像图的文件夹（比如叫 `trip.jpg`）不算：它打不开，也不能当文件去改名。
 fn list_folder(dir: &Path, order: Order) -> Vec<Source> {
     let files: Vec<Source> = std::fs::read_dir(dir)
         .map(|rd| {
             rd.filter_map(Result::ok)
+                .filter(|e| !e.file_type().is_ok_and(|kind| kind.is_dir()))
                 .map(|e| e.path())
                 .filter(|p| is_supported(p))
                 .map(Source::File)
@@ -429,14 +441,14 @@ mod tests {
         assert_eq!(l.position(), 1);
 
         // 改成排在最后的名字：当前项还是它，位置跟着名字走
-        l.rename_current(dir.0.join("z.png"));
+        l.rename_many(&[(dir.0.join("b.png"), dir.0.join("z.png"))]);
         assert_eq!(label_of(l.current()).as_deref(), Some("z.png"));
         assert_eq!((l.position(), l.len()), (2, 3));
         assert_eq!(label_of(l.peek(-1)).as_deref(), Some("c.png"));
         assert_eq!(label_of(l.peek(1)).as_deref(), Some("a.png"));
 
         // 改成排在最前的名字
-        l.rename_current(dir.0.join("0.png"));
+        l.rename_many(&[(dir.0.join("z.png"), dir.0.join("0.png"))]);
         assert_eq!(label_of(l.current()).as_deref(), Some("0.png"));
         assert_eq!(l.position(), 0);
     }
@@ -453,14 +465,50 @@ mod tests {
         );
         let mut book = open(&zip).unwrap();
         let before = book.current().cloned();
-        book.rename_current(dir.0.join("other.png"));
+        book.rename_many(&[(zip.clone(), dir.0.join("other.png"))]);
         assert_eq!(book.current().cloned(), before);
         assert!(matches!(book.current(), Some(Source::Entry { .. })));
         assert_eq!(book.len(), 2);
 
         let mut empty = FileList::default();
-        empty.rename_current(dir.0.join("x.png"));
+        empty.rename_many(&[(dir.0.join("x.png"), dir.0.join("y.png"))]);
         assert_eq!(empty.len(), 0);
+    }
+
+    #[test]
+    fn a_batch_rename_replaces_names_all_at_once_and_the_position_follows_the_file() {
+        let dir = TempDir::new("rename-many");
+        dir.add("a.png", b"x");
+        let b = dir.add("b.png", b"x");
+        dir.add("c.png", b"x");
+        dir.add("d.png", b"x");
+        let mut l = open(&b).unwrap();
+        assert_eq!(l.position(), 1);
+
+        // a、b 对调，c 改成 z，d 不在这批里
+        l.rename_many(&[
+            (dir.0.join("a.png"), dir.0.join("b.png")),
+            (dir.0.join("b.png"), dir.0.join("a.png")),
+            (dir.0.join("c.png"), dir.0.join("z.png")),
+        ]);
+        let names: Vec<String> = l.sources().iter().map(Source::label).collect();
+        assert_eq!(names, ["a.png", "b.png", "d.png", "z.png"]);
+        // 当前项还是原来的那个文件（现在叫 a.png），位置随名字走
+        assert_eq!(label_of(l.current()).as_deref(), Some("a.png"));
+        assert_eq!(l.position(), 0);
+
+        // 空的一批什么也不改；压缩包里的条目不受影响
+        l.rename_many(&[]);
+        assert_eq!(l.len(), 4);
+        assert_eq!(label_of(l.current()).as_deref(), Some("a.png"));
+        let zip = dir.add(
+            "book.cbz",
+            &build(&[Item::stored("p1.png", b"x")], &Options::default()),
+        );
+        let mut book = open(&zip).unwrap();
+        let before = book.current().cloned();
+        book.rename_many(&[(dir.0.join("p1.png"), dir.0.join("q.png"))]);
+        assert_eq!(book.current().cloned(), before);
     }
 
     #[test]
@@ -476,7 +524,7 @@ mod tests {
         // 重新排序、刷新、改名都不会动它（它没有文件）
         l.resort(by(SortKey::Name, false));
         l.refresh();
-        l.rename_current(PathBuf::from("x.png"));
+        l.rename_many(&[(PathBuf::from("x.png"), PathBuf::from("y.png"))]);
         assert_eq!(l.current(), Some(&pasted));
         assert_eq!(l.order(), by(SortKey::Name, false));
     }
@@ -560,6 +608,16 @@ mod tests {
         let l = open(&odd).unwrap();
         assert_eq!(l.len(), 2);
         assert_eq!(label_of(l.current()).as_deref(), Some("photo.xyz"));
+    }
+
+    #[test]
+    fn a_folder_named_like_a_picture_is_not_a_picture() {
+        let dir = TempDir::new("odd-folder");
+        dir.add("a.png", b"x");
+        fs::create_dir(dir.0.join("trip.jpg")).unwrap();
+        let l = open(&dir.0).unwrap();
+        assert_eq!(l.len(), 1);
+        assert_eq!(label_of(l.current()).as_deref(), Some("a.png"));
     }
 
     #[test]

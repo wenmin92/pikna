@@ -282,6 +282,14 @@ fn bad_whole_number_settings_are_reported_and_ignored() {
         ("edit", "status_bar = \"no\"", "true 或 false"),
         ("files", "paste_path = \"yes\"", "true 或 false"),
         ("files", "paste = true", "paste"),
+        ("files", "rename_start = 1000000", "0～999999"),
+        ("files", "rename_start = -1", "0～999999"),
+        ("files", "rename_digits = 0", "1～9"),
+        ("files", "rename_digits = 10", "1～9"),
+        ("files", "rename_pattern = 5", "字符串"),
+        ("files", "rename_pattern = \"a{b}\"", "不认识"),
+        ("files", "rename_ext = \"Title\"", "keep"),
+        ("files", "rename_ext = 3", "字符串"),
         ("slideshow", "fullscreen = 1", "true 或 false"),
     ] {
         let cfg = Config::parse(&format!("[{table}]\n{line}\n"));

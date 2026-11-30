@@ -155,6 +155,7 @@ action_names! {
     SortReverse => ("sort-reverse", "翻页顺序：倒序开关"),
     Delete => ("delete", "删除当前文件（放进回收站）"),
     Rename => ("rename", "重命名当前文件"),
+    BatchRename => ("batch-rename", "批量重命名：按规则给这个文件夹里的全部图像改名，先预览，改完可撤销"),
     Close => ("exit", "退出程序"),
     Escape => ("escape", "退出全屏；不在全屏时退出程序"),
     ShowMenu => ("menu", "弹出菜单"),
@@ -302,6 +303,7 @@ pub const GROUPS: &[(&str, &[Action])] = &[
             Action::Reveal,
             Action::Properties,
             Action::Rename,
+            Action::BatchRename,
             Action::Delete,
             Action::Print,
             Action::Wallpaper,
@@ -881,6 +883,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("Mod+Shift+R", "reload"),
     ("Delete", "delete"),
     ("F2", "rename"),
+    ("Shift+F2", "batch-rename"),
     ("Q", "exit"),
     ("Mod+,", "settings"),
     ("Mod+Shift+P", "palette"),
@@ -1104,6 +1107,10 @@ pub fn template() -> String {
 
 [files]
 # paste_path = true   # Ctrl+V 时，剪贴板里没有图像与文件、但有一段文字是已有文件或文件夹的路径（可带引号，也认 file:// 地址），就打开它
+# rename_pattern = \"{name}\"   # 批量重命名（Shift+F2、pikna rename）新名字的模板：{name} 原名、{n} 序号、{date} {time} 修改日期与时间、{folder} 文件夹名；花括号本身写成 {{ 与 }}
+# rename_start = 1       # 批量重命名时序号从几开始（0～999999）
+# rename_digits = 3      # 序号补零到几位（1～9），3 位是 001
+# rename_ext = \"keep\"    # 扩展名的大小写：keep 照原样、lower 小写、upper 大写
 
 [edit]
 # undo_steps = 32    # 撤销历史最多保留多少步，超过了丢最老的（1～200）

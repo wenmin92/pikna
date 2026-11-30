@@ -35,6 +35,8 @@ fn another_text(setting: Setting) -> &'static str {
         Setting::DefaultFormats => "raw svg",
         Setting::OpenZoom => "keep",
         Setting::PickFormat => "hsl",
+        Setting::RenamePattern => "trip-{n}_{date}",
+        Setting::RenameExt => "upper",
         Setting::OcrEngine => "tesseract",
         Setting::OcrLanguages => "zh-Hans,en",
         Setting::OcrTesseract => "C:/Tools/tesseract.exe",
@@ -141,6 +143,8 @@ fn the_tuning_numbers_are_range_checked_at_both_ends() {
         ("browse.preload_max", 1, 1024),
         ("edit.undo_steps", 1, 200),
         ("edit.undo_memory", 64, 16384),
+        ("files.rename_start", 0, 999_999),
+        ("files.rename_digits", 1, 9),
     ] {
         for n in [low, high] {
             let out = one("", set_op(name, &n.to_string()));
@@ -180,6 +184,8 @@ fn the_newer_settings_each_live_in_their_own_table() {
         ("edit.dock_panels", "false", "edit", "dock_panels"),
         ("edit.status_bar", "false", "edit", "status_bar"),
         ("files.paste_path", "false", "files", "paste_path"),
+        ("files.rename_start", "20", "files", "rename_start"),
+        ("files.rename_digits", "5", "files", "rename_digits"),
         ("slideshow.fullscreen", "false", "slideshow", "fullscreen"),
     ] {
         let out = one("", set_op(name, value));
@@ -295,6 +301,91 @@ fn the_pick_format_is_one_of_three_words_stored_in_lowercase() {
     let back = one(&out, Op::unset("view.pick_format"));
     assert_eq!(cfg(&back).pick_format, None);
     assert_eq!(get(&cfg(&back), "view.pick_format").unwrap(), "hex");
+}
+
+#[test]
+fn the_rename_pattern_is_checked_before_it_is_stored() {
+    let out = one("", set_op("files.rename_pattern", " trip-{n}_{DATE} "));
+    assert!(out.contains("[files]"), "{out}");
+    assert!(
+        out.contains("rename_pattern = \"trip-{n}_{DATE}\""),
+        "两头的空白不存：{out}"
+    );
+    assert!(cfg(&out).problems.is_empty(), "{out}");
+    assert_eq!(cfg(&out).rename_pattern.as_deref(), Some("trip-{n}_{DATE}"));
+    assert_eq!(
+        get(&cfg(&out), "files.rename_pattern").unwrap(),
+        "trip-{n}_{DATE}"
+    );
+    // 没设过：名字原样
+    assert_eq!(get(&cfg(""), "files.rename_pattern").unwrap(), "{name}");
+    // 空的也收（当作 {name}）
+    let empty = one("", set_op("files.rename_pattern", ""));
+    assert_eq!(cfg(&empty).rename_pattern.as_deref(), Some(""));
+    assert!(cfg(&empty).problems.is_empty(), "{empty}");
+    // 写错的模板说清毛病，也不写进文件
+    for (bad, hint) in [
+        ("a{oops}b", "不认识"),
+        ("a{name", "没有配对"),
+        ("a}b", "多出"),
+    ] {
+        let why = failure("", set_op("files.rename_pattern", bad));
+        assert!(why.contains(hint), "{bad:?}：{why}");
+    }
+    // 文件里写错了：说清是哪一行，别的设置照常
+    let broken = cfg("[files]\nrename_start = 7\nrename_pattern = \"x{y}\"\n");
+    assert_eq!(broken.rename_pattern, None);
+    assert_eq!(broken.rename_start, Some(7));
+    assert_eq!(broken.problems.len(), 1, "{:?}", broken.problems);
+    assert!(
+        broken.problems[0].contains("第 3 行") && broken.problems[0].contains("rename_pattern"),
+        "{:?}",
+        broken.problems
+    );
+    let back = one(&out, Op::unset("files.rename_pattern"));
+    assert_eq!(cfg(&back).rename_pattern, None);
+}
+
+#[test]
+fn the_rename_extension_case_is_one_of_three_words_stored_in_lowercase() {
+    let out = one("", set_op("files.rename_ext", " LOWER "));
+    assert!(out.contains("rename_ext = \"lower\""), "{out}");
+    assert_eq!(cfg(&out).rename_ext, Some(ExtCase::Lower));
+    for case in ExtCase::ALL {
+        let out = one("", set_op("files.rename_ext", case.key()));
+        assert_eq!(cfg(&out).rename_ext, Some(case), "{case:?}");
+        assert_eq!(get(&cfg(&out), "files.rename_ext").unwrap(), case.key());
+    }
+    assert_eq!(get(&cfg(""), "files.rename_ext").unwrap(), "keep");
+    for bad in ["", "title", "uppercase"] {
+        let why = failure("", set_op("files.rename_ext", bad));
+        for case in ExtCase::ALL {
+            assert!(why.contains(case.key()), "{bad:?}：{why}");
+        }
+    }
+    let broken = cfg("[files]\nrename_ext = \"title\"\n");
+    assert_eq!(broken.rename_ext, None);
+    assert_eq!(broken.problems.len(), 1, "{:?}", broken.problems);
+}
+
+#[test]
+fn the_four_rename_settings_make_up_the_rule_and_default_to_the_plain_one() {
+    let plain = cfg("").rename_rule();
+    assert_eq!(plain, batch::Rule::default());
+    assert_eq!(plain.pattern, "{name}");
+    assert_eq!((plain.start, plain.digits), (1, 3));
+    assert!(plain.find.is_empty() && plain.replace.is_empty());
+    let text = "[files]\nrename_pattern = \"{folder}-{n}\"\nrename_start = 10\n\
+                rename_digits = 4\nrename_ext = \"lower\"\n";
+    let rule = cfg(text).rename_rule();
+    assert_eq!(rule.pattern, "{folder}-{n}");
+    assert_eq!((rule.start, rule.digits), (10, 4));
+    assert_eq!(rule.ext, ExtCase::Lower);
+    // 查找与替换不进配置，永远是空的
+    assert!(rule.find.is_empty() && rule.replace.is_empty());
+    // 写错了的项退回默认，别的项照常
+    let rule = cfg("[files]\nrename_start = 5\nrename_digits = 99\n").rename_rule();
+    assert_eq!((rule.start, rule.digits), (5, 3));
 }
 
 #[test]

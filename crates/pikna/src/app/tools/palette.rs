@@ -214,6 +214,7 @@ fn why_not(action: Action, look: &Look) -> String {
         | Action::CutFile
         | Action::Delete
         | Action::Rename
+        | Action::BatchRename
         | Action::SortDate
         | Action::SortSize
         | Action::SortExt

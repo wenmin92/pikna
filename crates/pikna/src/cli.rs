@@ -10,6 +10,7 @@ mod effects;
 mod frames;
 mod ocr;
 mod pin;
+mod rename;
 mod settings;
 
 pub use settings::ConfigCmd;
@@ -44,6 +45,7 @@ pikna：小巧的看图与转换工具
   pikna ocr [选项] <图像>...        识别图里的文字并打印出来（用系统自带的识别，或已装的 tesseract）
   pikna frames [选项] <动画>...     把动画（GIF、APNG、动画 WebP 等）的每一帧各存成一个文件
   pikna pin [选项] <图像>...        把图钉在屏幕最上层（贴图），也可以贴剪贴板里的（--clipboard）
+  pikna rename [选项] <输入>...     批量改名（规则同窗口里的“批量重命名”；--dry-run 只预览不改）
   pikna keys                        列出每个命令现在绑定的按键与鼠标动作
   pikna config [--init]             显示配置文件的位置并检查内容；--init 在还没有时建一份带说明的
   pikna config list                 列出每个设置现在的值，以及你写的按键与外部工具
@@ -167,6 +169,21 @@ pikna config set，或者直接用文本编辑器改。设置的名字：
   贴出来之后命令就返回，贴图在单独的进程里，一直开着直到你把它关掉：左键拖动、滚轮缩放、
   Ctrl+滚轮调不透明度、中键复位、M 变缩略图、双击或 Esc 关掉；全部按键见文档。退出码：0 全部贴了，1 有图没能贴，2 用法不对。
 
+批量改名（pikna rename；输入同 convert，按所在文件夹分批、各批的序号各自从头数）：
+      --pattern <模板>  新名字的模板：{name} 原名、{n} 序号、{date} {time} 文件的修改日期与时间、
+                        {folder} 所在文件夹的名字，要写花括号本身就写成 {{ 或 }}；
+                        省略则按设置 files.rename_pattern（默认 {name}，即原名不动）
+      --find <文字>     先把原名里的这段文字（只看扩展名之前的部分，分大小写）……
+      --replace <文字>  ……换成这段；省略就是删掉（写 --replace= 也是空）
+      --start <数>      序号从几开始，0..999999；省略则按设置 files.rename_start（默认 1）
+      --digits <位数>   序号补零到几位，1..9；省略则按设置 files.rename_digits（默认 3）
+      --ext <写法>      扩展名的大小写：keep（照旧）lower（小写）upper（大写）；
+                        省略则按设置 files.rename_ext（默认 keep）
+  -n, --dry-run         只列出每个文件会改成什么，不动文件
+  文件夹与通配符展开出来的按名字的自然顺序排（img2 在 img10 前面），点名的文件保持你写的顺序。
+  新名字撞了别的文件、不合规矩，就一个也不改；从不覆盖已有的文件，两个文件对调名字、首尾相接也行。
+  退出码：0 改了（或没有要改的，或只是预览），1 有文件改不了、一个也没改，2 用法不对。
+
 示例：
   pikna convert photo.png -o photo.jpg -q 85
   pikna convert photo.png -o photo.jpg --max-size 300k --progressive
@@ -182,6 +199,9 @@ pikna config set，或者直接用文本编辑器改。设置的名字：
   pikna frames *.gif -o frames\\ -f jpg -q 85
   pikna pin screenshot.png --zoom 50 --at 100,100
   pikna pin --clipboard --opacity 80
+  pikna rename shots\\ --pattern \"trip-{n}\" --dry-run
+  pikna rename *.jpg --pattern \"{date}_{n}\" --digits 4
+  pikna rename shots\\ --find IMG_ --replace holiday- --ext lower
 ";
 
 /// 解析出的命令。
@@ -196,6 +216,8 @@ pub enum Command {
     Frames(frames::Job),
     /// 把图钉在屏幕最上层。
     Pin(pin::Job),
+    /// 批量改名。
+    Rename(rename::Job),
     /// 列出命令与按键绑定。
     Keys,
     /// 查看、修改配置文件。
@@ -578,6 +600,7 @@ pub fn parse(args: &[OsString]) -> Result<Command, String> {
         Some("ocr") => return ocr::parse(&args[1..]),
         Some("frames") => return frames::parse(&args[1..]),
         Some("pin") => return pin::parse(&args[1..]),
+        Some("rename") => return rename::parse(&args[1..]),
         Some("keys") => return parse_keys_command(&args[1..]),
         Some("config") => return settings::parse(&args[1..]),
         Some(name @ ("register" | "unregister")) => {
@@ -1108,6 +1131,7 @@ pub fn run(args: &[OsString]) -> Option<i32> {
         Ok(Command::Ocr(job)) => ocr::run(&job, Settings::load().config.ocr_prefs()),
         Ok(Command::Frames(job)) => frames::run(&job),
         Ok(Command::Pin(job)) => pin::run(&job, Settings::load().config.pin_options()),
+        Ok(Command::Rename(job)) => rename::run(&job, &Settings::load().config.rename_rule()),
         Err(e) => {
             eprintln!("pikna: {e}");
             2

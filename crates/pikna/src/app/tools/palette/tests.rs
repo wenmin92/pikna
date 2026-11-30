@@ -537,6 +537,17 @@ fn the_go_button_runs_the_selected_command() {
 }
 
 #[test]
+fn batch_rename_is_found_by_name_and_does_not_push_the_plain_rename_down() {
+    let mut tool = sample();
+    type_in(&mut tool, "批量重命名");
+    assert_eq!(selected_action(&tool), Some(Action::BatchRename));
+    assert!(matches!(
+        tool.on_event(Event::Button("go")),
+        Outcome::Run(Action::BatchRename)
+    ));
+}
+
+#[test]
 fn a_dimmed_command_does_not_run_even_if_asked_to() {
     let mut tool = open_with(&Look::default(), &[], Vec::new());
     type_in(&mut tool, "crop");

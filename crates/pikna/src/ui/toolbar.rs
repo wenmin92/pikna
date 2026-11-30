@@ -170,6 +170,9 @@ pub enum Action {
     Delete,
     /// 给当前文件改名：打开一个面板，在文件夹里直接改。没有工具栏按钮，只出现在右键菜单与快捷键里。
     Rename,
+    /// 批量重命名：按一条规则（名字模板、查找替换、序号、扩展名大小写）给这个文件夹里的全部图像改名，
+    /// 改之前先预览，永不覆盖别的文件，改完可以撤销。没有工具栏按钮，只出现在右键菜单与快捷键里。
+    BatchRename,
     Close,
     /// “后退一步”：全屏时退出全屏，不在全屏时退出程序（Esc 与双击的默认动作）。
     Escape,
@@ -294,6 +297,7 @@ impl Action {
             | Action::SortReverse
             | Action::Delete
             | Action::Rename
+            | Action::BatchRename
             | Action::Close
             | Action::Escape
             | Action::ShowMenu
@@ -644,7 +648,9 @@ impl Look {
             Action::Reload => self.has_file && !self.tool_open,
             // 全屏时窗口占满整块屏幕，没有位置可挪
             Action::CenterWindow => !self.fullscreen_on,
-            Action::Delete | Action::Rename => self.loose_file && !self.tool_open,
+            Action::Delete | Action::Rename | Action::BatchRename => {
+                self.loose_file && !self.tool_open
+            }
             // 换顺序要有列表，而且不能正在改图或批量转换（面板是对着这份列表开的）；
             // 压缩包里的图只有名字可排，改不了依据，倒序照样可以；随机洗出来的牌没有顺序可倒
             Action::SortName => self.has_file && !self.tool_open,
@@ -906,6 +912,40 @@ mod tests {
             ..file
         };
         assert!(!busy.enabled(Action::Rename));
+    }
+
+    #[test]
+    fn batch_rename_is_there_exactly_when_rename_is() {
+        let none = Look::default();
+        let file = Look {
+            loose_file: true,
+            has_file: true,
+            ..none
+        };
+        // 压缩包里的一页：没有自己的文件，也就没有一个文件夹的文件可批量改
+        let page = Look {
+            loose_file: false,
+            has_file: true,
+            ..none
+        };
+        let busy = Look {
+            tool_open: true,
+            ..file
+        };
+        for (what, look) in [
+            ("没图", none),
+            ("文件", file),
+            ("页", page),
+            ("面板开着", busy),
+        ] {
+            assert_eq!(
+                look.enabled(Action::BatchRename),
+                look.enabled(Action::Rename),
+                "{what}"
+            );
+        }
+        assert!(file.enabled(Action::BatchRename));
+        assert!(!file.has_picture, "打不开的文件也能批量改名");
     }
 
     #[test]

@@ -23,15 +23,17 @@ use super::{
     DEFAULT_CORNER_REACH, DEFAULT_CORNER_ZOOM, DEFAULT_EDIT_DOCK, DEFAULT_EDIT_STATUS,
     DEFAULT_FLASH_TIME, DEFAULT_FONT_SIZE, DEFAULT_NAVIGATOR, DEFAULT_NAVIGATOR_DELAY_MS,
     DEFAULT_ON_TOP, DEFAULT_PAN_STEP, DEFAULT_PASTE_PATH, DEFAULT_PRELOAD, DEFAULT_PRELOAD_MAX_MB,
-    DEFAULT_SLIDESHOW_FULLSCREEN, DEFAULT_SLIDESHOW_INTERVAL, DEFAULT_SLIDESHOW_LOOP,
-    DEFAULT_TOOLBAR, DEFAULT_TOOLBAR_DELAY_MS, DEFAULT_UNDO_MB, DEFAULT_UNDO_STEPS, DEFAULT_WRAP,
-    DEFAULT_ZOOM_STEP, FLASH_TIME, FONT_SIZE, HIDE_DELAY_MS, MAX_TOOLS, PAN_STEP, PIN_OPACITY,
-    PRELOAD_MAX_MB, SLIDESHOW_SECS, UNDO_MB, UNDO_STEPS, ZOOM_STEP,
+    DEFAULT_RENAME_DIGITS, DEFAULT_RENAME_START, DEFAULT_SLIDESHOW_FULLSCREEN,
+    DEFAULT_SLIDESHOW_INTERVAL, DEFAULT_SLIDESHOW_LOOP, DEFAULT_TOOLBAR, DEFAULT_TOOLBAR_DELAY_MS,
+    DEFAULT_UNDO_MB, DEFAULT_UNDO_STEPS, DEFAULT_WRAP, DEFAULT_ZOOM_STEP, FLASH_TIME, FONT_SIZE,
+    HIDE_DELAY_MS, MAX_TOOLS, PAN_STEP, PIN_OPACITY, PRELOAD_MAX_MB, RENAME_DIGITS, RENAME_START,
+    SLIDESHOW_SECS, UNDO_MB, UNDO_STEPS, ZOOM_STEP,
 };
 use crate::keymap::{self, Keymap};
 use crate::ocr::{langs, Engine};
 use crate::pick::Format as PickFormat;
 use crate::platform::assoc::choice;
+use crate::rename::batch::{self, ExtCase};
 use crate::view::OpenZoom;
 
 /// 设置的值是什么类型（设置窗口据此选开关、颜色框还是数字框）。
@@ -42,8 +44,8 @@ pub enum Kind {
     Seconds,
     /// 一个整数，范围见 [`Setting::whole_range`]。
     Whole,
-    /// 一段文字：要设成默认的格式表达式、识别引擎的名字、识别语言的清单、tesseract 的位置
-    /// （各自怎么检查见 [`Setting::parse`]）。
+    /// 一段文字：要设成默认的格式表达式、识别引擎的名字、识别语言的清单、tesseract 的位置、
+    /// 批量重命名的模板与扩展名写法（各自怎么检查见 [`Setting::parse`]）。
     Text,
 }
 
@@ -72,6 +74,10 @@ pub enum Setting {
     PreloadMax,
     CacheSize,
     PastePath,
+    RenamePattern,
+    RenameStart,
+    RenameDigits,
+    RenameExt,
     UndoSteps,
     UndoMemory,
     EditDock,
@@ -89,7 +95,7 @@ pub enum Setting {
 }
 
 impl Setting {
-    pub const ALL: [Setting; 36] = [
+    pub const ALL: [Setting; 40] = [
         Setting::SingleInstance,
         Setting::OnTop,
         Setting::CornerZoom,
@@ -112,6 +118,10 @@ impl Setting {
         Setting::PreloadMax,
         Setting::CacheSize,
         Setting::PastePath,
+        Setting::RenamePattern,
+        Setting::RenameStart,
+        Setting::RenameDigits,
+        Setting::RenameExt,
         Setting::UndoSteps,
         Setting::UndoMemory,
         Setting::EditDock,
@@ -153,6 +163,10 @@ impl Setting {
             Setting::PreloadMax => "browse.preload_max",
             Setting::CacheSize => "cache.size",
             Setting::PastePath => "files.paste_path",
+            Setting::RenamePattern => "files.rename_pattern",
+            Setting::RenameStart => "files.rename_start",
+            Setting::RenameDigits => "files.rename_digits",
+            Setting::RenameExt => "files.rename_ext",
             Setting::UndoSteps => "edit.undo_steps",
             Setting::UndoMemory => "edit.undo_memory",
             Setting::EditDock => "edit.dock_panels",
@@ -193,7 +207,11 @@ impl Setting {
             Setting::Wrap | Setting::Preload | Setting::PreloadMax | Setting::CacheSize => {
                 "浏览与缓存"
             }
-            Setting::PastePath => "文件",
+            Setting::PastePath
+            | Setting::RenamePattern
+            | Setting::RenameStart
+            | Setting::RenameDigits
+            | Setting::RenameExt => "文件",
             Setting::UndoSteps | Setting::UndoMemory | Setting::EditDock | Setting::EditStatus => {
                 "编辑"
             }
@@ -231,6 +249,10 @@ impl Setting {
             Setting::PreloadMax => "不预读的文件大小（MB）",
             Setting::CacheSize => "解码缓存上限（MB）",
             Setting::PastePath => "粘贴时认文字里的路径",
+            Setting::RenamePattern => "批量重命名的模板",
+            Setting::RenameStart => "批量重命名的起始序号",
+            Setting::RenameDigits => "批量重命名的序号位数",
+            Setting::RenameExt => "批量重命名的扩展名",
             Setting::UndoSteps => "撤销的步数",
             Setting::UndoMemory => "撤销占内存的上限（MB）",
             Setting::EditDock => "编辑面板钉在窗口右边",
@@ -288,6 +310,14 @@ impl Setting {
             Setting::PastePath => {
                 "Ctrl+V 时，文字是已有文件的路径也打开它（含引号与 file:// 地址；true 或 false）"
             }
+            Setting::RenamePattern => {
+                "批量重命名时新名字的模板（{name} 原名 {n} 序号 {date} {time} 修改时间 {folder} 文件夹）"
+            }
+            Setting::RenameStart => "批量重命名时序号从几开始（0～999999，就是模板里的 {n}）",
+            Setting::RenameDigits => "批量重命名时序号补零到几位（1～9，3 位是 001，号码更长就照写）",
+            Setting::RenameExt => {
+                "批量重命名时扩展名的大小写（keep 照原样、lower 小写、upper 大写）"
+            }
             Setting::UndoSteps => "撤销历史最多保留多少步，超过了丢最老的（1～200）",
             Setting::UndoMemory => {
                 "撤销历史占内存的上限，超了先丢最老的（64～16384 MB，最近一步总留着）"
@@ -343,6 +373,8 @@ impl Setting {
             Setting::SlideshowInterval => Kind::Seconds,
             Setting::OpenZoom
             | Setting::PickFormat
+            | Setting::RenamePattern
+            | Setting::RenameExt
             | Setting::OcrEngine
             | Setting::OcrLanguages
             | Setting::OcrTesseract
@@ -357,6 +389,8 @@ impl Setting {
             | Setting::PanStep
             | Setting::PreloadMax
             | Setting::CacheSize
+            | Setting::RenameStart
+            | Setting::RenameDigits
             | Setting::UndoSteps
             | Setting::UndoMemory
             | Setting::PinOpacity => Kind::Whole,
@@ -375,6 +409,8 @@ impl Setting {
             Setting::PanStep => Some(PAN_STEP),
             Setting::PreloadMax => Some(PRELOAD_MAX_MB),
             Setting::CacheSize => Some(CACHE_MB),
+            Setting::RenameStart => Some(RENAME_START),
+            Setting::RenameDigits => Some(RENAME_DIGITS),
             Setting::UndoSteps => Some(UNDO_STEPS),
             Setting::UndoMemory => Some(UNDO_MB),
             Setting::PinOpacity => Some(PIN_OPACITY),
@@ -388,6 +424,8 @@ impl Setting {
             | Setting::Wrap
             | Setting::Preload
             | Setting::PastePath
+            | Setting::RenamePattern
+            | Setting::RenameExt
             | Setting::OpenZoom
             | Setting::PickFormat
             | Setting::SlideshowInterval
@@ -440,6 +478,14 @@ impl Setting {
             Setting::PreloadMax => whole(cfg.preload_max, DEFAULT_PRELOAD_MAX_MB),
             Setting::CacheSize => whole(cfg.cache_mb, DEFAULT_CACHE_MB),
             Setting::PastePath => Value::Bool(cfg.paste_path.unwrap_or(DEFAULT_PASTE_PATH)),
+            Setting::RenamePattern => Value::Str(
+                cfg.rename_pattern
+                    .clone()
+                    .unwrap_or_else(|| batch::DEFAULT_PATTERN.to_string()),
+            ),
+            Setting::RenameStart => whole(cfg.rename_start, DEFAULT_RENAME_START),
+            Setting::RenameDigits => whole(cfg.rename_digits, DEFAULT_RENAME_DIGITS),
+            Setting::RenameExt => Value::Str(cfg.rename_ext.unwrap_or_default().key().to_string()),
             Setting::UndoSteps => whole(cfg.undo_steps, DEFAULT_UNDO_STEPS),
             Setting::UndoMemory => whole(cfg.undo_memory, DEFAULT_UNDO_MB),
             Setting::EditDock => Value::Bool(cfg.edit_dock.unwrap_or(DEFAULT_EDIT_DOCK)),
@@ -540,6 +586,14 @@ impl Setting {
                 Setting::PickFormat => PickFormat::from_key(raw)
                     .map(|format| Value::Str(format.key().to_string()))
                     .ok_or_else(|| format!("“{raw}”不是颜色值的写法，应写 hex、rgb 或 hsl")),
+                // 空的当作 {name}（名字原样不动，只靠查找替换或扩展名大小写来改）
+                Setting::RenamePattern => {
+                    batch::check_pattern(raw)?;
+                    Ok(Value::Str(raw.to_string()))
+                }
+                Setting::RenameExt => ExtCase::parse(raw)
+                    .map(|case| Value::Str(case.key().to_string()))
+                    .ok_or_else(|| format!("“{raw}”不是扩展名的写法，应写 keep、lower 或 upper")),
                 Setting::OcrEngine => Engine::from_key(raw)
                     .map(|engine| Value::Str(engine.key().to_string()))
                     .ok_or_else(|| format!("“{raw}”不是识别引擎，应写 auto、system 或 tesseract")),
@@ -573,6 +627,8 @@ impl Setting {
                 | Setting::PreloadMax
                 | Setting::CacheSize
                 | Setting::PastePath
+                | Setting::RenameStart
+                | Setting::RenameDigits
                 | Setting::UndoSteps
                 | Setting::UndoMemory
                 | Setting::EditDock

@@ -1,16 +1,18 @@
-//! 文件操作：删除当前文件，给当前文件改名，看当前文件的属性。
+//! 文件操作：删除当前文件，给当前文件改名（一个或整个文件夹批量改），看当前文件的属性。
 //!
 //! “删除”只是放进回收站，随时找得回来，所以不再多问一句；这和翻看大量照片时随手清理的节奏相配。
 //! 回收站放不下时（外接磁盘上没有）绝不悄悄永久删除：说明情况，文件原样留着。
 //!
 //! 改名不动画面：看到的图、缩放与位置、没保存的修改都原样留着，只有各处记着的名字换成新的。
 
-use super::{App, DONE_FLASH, FAILED_FLASH};
+use std::path::PathBuf;
+
+use super::{App, RenameMove, DONE_FLASH, FAILED_FLASH};
 use crate::cache::Slot;
 use crate::guard;
 use crate::jobs::Finished;
 use crate::platform::{self, properties, trash};
-use crate::rename;
+use crate::rename::{self, batch};
 use crate::source::{self, Source};
 use crate::ui::overlay::Tone;
 
@@ -87,27 +89,53 @@ impl App {
             }
         };
         self.close_tool();
-        rename::follow(
-            &from,
-            &to,
+        self.follow_renames(&[(from, to)]);
+        self.flash(format!("已重命名为 {name}"), Tone::Normal, Some(DONE_FLASH));
+        self.request_redraw();
+    }
+
+    /// 一个或一批文件已经改了名（`moves` 是每个文件的旧路径与新路径）：让各处记着名字的地方都跟上。
+    /// 列表、缓存、图里记的 JPEG 来源交给 [`rename::follow_many`]；这里再改自己记着的：
+    /// 正显示的是哪个文件、后台正在为哪个文件解码、眼前若是“打不开”的说明、窗口标题、前后相邻的预读。
+    fn follow_renames(&mut self, moves: &[RenameMove]) {
+        let current = match self.list.current() {
+            Some(Source::File(path)) => Some(path.clone()),
+            _ => None,
+        };
+        rename::follow_many(
+            moves,
+            current.as_deref(),
             &mut self.list,
             &mut self.cache,
             self.pic.iter().chain(self.history.pictures()),
         );
-        let (old, new) = (Source::File(from), Source::File(to));
-        if self.shown.as_ref() == Some(&old) {
-            self.shown = Some(new.clone());
+        // 一个来源改名之后的样子（文档的某一页也算）；这批里没有它是 `None`。
+        // 要对着改名之前的路径一字不差地比：对调之后，旧路径指向的已经是另一个文件了
+        let renamed = |src: &Source| -> Option<Source> {
+            let Source::File(path) = src.document() else {
+                return None;
+            };
+            let (_, to) = moves.iter().find(|(from, _)| from == path)?;
+            Some(Source::file(to).page(src.page_index()))
+        };
+        if let Some(new) = self.shown.as_ref().and_then(renamed) {
+            self.shown = Some(new);
         }
-        // 后台正在为旧名字解码（文档的某一页也算）：交回来也对不上了，按新名字重新要一次
-        if let Some(pending) = self.wanted.clone().filter(|w| w.document() == &old) {
-            let moved = new.page(pending.page_index());
+        // 后台正在为旧名字解码：交回来也对不上了，按新名字重新要一次
+        if let Some(moved) = self.wanted.as_ref().and_then(renamed) {
             self.wanted = Some(moved.clone());
             self.loader.request(&moved);
         }
         // 眼前是“这个文件打不开”的说明：标题里写着旧名字，按新名字重新写
         if self.pic.is_none() {
-            if let Some(Slot::Failed(why)) = self.cache.get(&new) {
-                self.present_error(&new, &why);
+            let now = current.as_ref().and_then(|cur| {
+                let (_, to) = moves.iter().find(|(from, _)| from == cur)?;
+                Some(Source::file(to))
+            });
+            if let Some(new) = now {
+                if let Some(Slot::Failed(why)) = self.cache.get(&new) {
+                    self.present_error(&new, &why);
+                }
             }
         }
         if let Some(win) = &self.window {
@@ -115,7 +143,83 @@ impl App {
         }
         // 名字变了，前后相邻的是哪几张也可能跟着变
         self.preload();
-        self.flash(format!("已重命名为 {name}"), Tone::Normal, Some(DONE_FLASH));
+    }
+
+    /// 批量重命名面板要用的东西：要改名的文件（当前文件所在文件夹里、列表中的全部图像，
+    /// 按翻页的顺序）、那个文件夹里别的东西的名字（新名字不能和它们重）、
+    /// 上一批改名在这个文件夹里还能撤销几个。当前不是磁盘上的文件时是 `None`。
+    pub(super) fn batch_rename_inputs(&self) -> Option<(Vec<PathBuf>, Vec<String>, Option<usize>)> {
+        let Some(Source::File(current)) = self.list.current() else {
+            return None;
+        };
+        let folder = current.parent()?;
+        let paths: Vec<PathBuf> = self
+            .list
+            .sources()
+            .iter()
+            .filter_map(|src| match src {
+                Source::File(path) if path.parent() == Some(folder) => Some(path.clone()),
+                _ => None,
+            })
+            .collect();
+        let others = batch::others_in(folder, &paths);
+        // 撤销只管改在这个文件夹里的那一批：换了个文件夹还摆着“撤销”会让人摸不着头脑
+        let undoable = self
+            .rename_undo
+            .as_ref()
+            .filter(|done| batch::happened_in(done, folder))
+            .map(Vec::len);
+        Some((paths, others, undoable))
+    }
+
+    /// 批量重命名面板定下了要做的改名（每项是旧路径与新路径，已经查过名字合不合规矩、会不会撞名）：
+    /// 真去改。改成了就关掉面板，各处记着的名字都跟上，并记下来供撤销；
+    /// 没改成（文件被别的程序占着、面板开着时被人动过……）已经改的会退回原样，
+    /// 原因写回面板，面板留着让人接着改。
+    pub(super) fn batch_rename_to(&mut self, moves: Vec<RenameMove>) {
+        if let Err(why) = batch::execute(&moves) {
+            if let Some(tool) = self.tool.as_mut() {
+                tool.rename_failed(&why);
+            }
+            return;
+        }
+        self.close_tool();
+        self.follow_renames(&moves);
+        let count = moves.len();
+        self.rename_undo = Some(moves);
+        self.flash(
+            format!("已重命名 {count} 个文件（批量重命名面板里可以撤销）"),
+            Tone::Normal,
+            Some(DONE_FLASH),
+        );
+        self.request_redraw();
+    }
+
+    /// 撤销上一批批量改名：每个文件改回原来的名字。改不回去（有文件在这之后被动过）就一个也不动，
+    /// 原因写回面板，面板留着，上一批仍然记着。
+    pub(super) fn undo_batch_rename(&mut self) {
+        let Some(done) = self.rename_undo.take() else {
+            self.close_tool();
+            return;
+        };
+        let back: Vec<RenameMove> = done
+            .iter()
+            .map(|(from, to)| (to.clone(), from.clone()))
+            .collect();
+        if let Err(why) = batch::execute(&back) {
+            self.rename_undo = Some(done);
+            if let Some(tool) = self.tool.as_mut() {
+                tool.rename_failed(&why);
+            }
+            return;
+        }
+        self.close_tool();
+        self.follow_renames(&back);
+        self.flash(
+            format!("已撤销：{} 个文件改回了原来的名字", back.len()),
+            Tone::Normal,
+            Some(DONE_FLASH),
+        );
         self.request_redraw();
     }
 

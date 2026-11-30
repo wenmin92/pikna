@@ -115,18 +115,28 @@ impl Cache {
         }
     }
 
-    /// 文件改了名：旧名字下的条目改挂到新名字下。改名不动文件的内容，修改时间与长度照旧，
-    /// 条目照样有效，翻回来时不必把整张图重新解码一遍；图里记着的 JPEG 来源也跟着认新名字。
+    /// 文件改了名（一个或一批，每项是旧名字与新名字）：旧名字下的条目改挂到新名字下。
+    /// 改名不动文件的内容，修改时间与长度照旧，条目照样有效，翻回来时不必把整张图重新解码一遍；
+    /// 图里记着的 JPEG 来源也跟着认新名字。
     /// 新名字下原有的条目（只可能是同名旧文件留下的）被顶掉；旧名字下本来没有条目就什么也不留。
-    pub fn rekey(&mut self, from: &Source, to: Source) {
-        self.remove(&to);
-        if let Some(entry) = self.map.remove(from) {
+    ///
+    /// 对调（a↔b）、首尾相接（a→b、b→c）的改名里，一个文件的新名字正是另一个文件的旧名字，
+    /// 一项项地改会让后一项顶掉前一项刚放好的条目，所以先把要搬的条目全取下来，再按新名字放回去。
+    pub fn rekey_many(&mut self, moves: &[(Source, Source)]) {
+        let taken: Vec<(Entry, &Source, &Source)> = moves
+            .iter()
+            .filter_map(|(from, to)| Some((self.map.remove(from)?, from, to)))
+            .collect();
+        for (_, to) in moves {
+            self.remove(to);
+        }
+        for (entry, from, to) in taken {
             if let Slot::Ready(pic) = &entry.slot {
                 if let Some(origin) = &pic.origin {
-                    origin.moved(from, &to);
+                    origin.moved(from, to);
                 }
             }
-            self.map.insert(to, entry);
+            self.map.insert(to.clone(), entry);
         }
     }
 
@@ -328,7 +338,7 @@ mod tests {
         let once = c.total;
 
         fs::rename(&f.path, &to).unwrap();
-        c.rekey(&f.src(), Source::file(&to));
+        c.rekey_many(&[(f.src(), Source::file(&to))]);
         assert!(c.get(&f.src()).is_none(), "旧名字下不该再有");
         assert!(is_ready(c.get(&Source::file(&to))), "条目跟着文件走了");
         assert_eq!(c.len(), 1);
@@ -347,14 +357,60 @@ mod tests {
         let one = blank(10, 10).bytes;
 
         // b 的位置上现在是另一个文件（a 改成了 b 的名字）：留下的旧条目让位
-        c.rekey(&a.src(), b.src());
+        c.rekey_many(&[(a.src(), b.src())]);
         assert_eq!(c.len(), 1);
         assert_eq!(c.total, one, "被顶掉的条目要退还内存");
 
         // 旧名字下没有条目：新名字下也不会留着别的文件的条目
-        c.rekey(&a.src(), b.src());
+        c.rekey_many(&[(a.src(), b.src())]);
         assert_eq!(c.len(), 0);
         assert_eq!(c.total, 0);
+    }
+
+    /// 某个名字下放着的条目是不是 `w`×`h` 的那一张（直接看内部，不经指纹检查：
+    /// 测试里的文件并没有真的改名）。
+    fn holds(c: &Cache, src: &Source, w: usize, h: usize) -> bool {
+        c.map
+            .get(src)
+            .is_some_and(|e| e.slot.bytes() == blank(w, h).bytes)
+    }
+
+    #[test]
+    fn a_batch_of_renames_can_swap_names_and_chain() {
+        let (a, b, c3) = (
+            TempFile::new("a.png", b"aaaa"),
+            TempFile::new("b.png", b"bbbb"),
+            TempFile::new("c.png", b"cccc"),
+        );
+        let mut c = Cache::new(1 << 20);
+        put_ready(&mut c, a.src(), 10, 10, &[]);
+        put_ready(&mut c, b.src(), 20, 20, &[]);
+        let total = c.total;
+
+        // 对调：一项项改的话，第二项会把第一项刚放好的条目顶掉
+        c.rekey_many(&[(a.src(), b.src()), (b.src(), a.src())]);
+        assert!(holds(&c, &b.src(), 10, 10), "a 的条目到了 b 的名字下");
+        assert!(holds(&c, &a.src(), 20, 20), "b 的条目到了 a 的名字下");
+        assert_eq!(c.len(), 2);
+        assert_eq!(c.total, total, "只是换名字，内存不变");
+
+        // 首尾相接：a→b、b→c（c 下面原有一条别的文件留下的旧条目，让位并退还内存）
+        let mut c = Cache::new(1 << 20);
+        put_ready(&mut c, a.src(), 10, 10, &[]);
+        put_ready(&mut c, b.src(), 20, 20, &[]);
+        put_ready(&mut c, c3.src(), 30, 30, &[]);
+        c.rekey_many(&[(a.src(), b.src()), (b.src(), c3.src())]);
+        assert!(holds(&c, &b.src(), 10, 10));
+        assert!(holds(&c, &c3.src(), 20, 20));
+        assert!(!c.map.contains_key(&a.src()), "a 的名字空出来了");
+        assert_eq!(c.len(), 2);
+        assert_eq!(c.total, blank(10, 10).bytes + blank(20, 20).bytes);
+
+        // 旧名字下没有条目：新名字下也不会留着别的文件的条目
+        c.rekey_many(&[(a.src(), c3.src())]);
+        assert!(!c.map.contains_key(&c3.src()));
+        assert_eq!(c.len(), 1);
+        assert_eq!(c.total, blank(10, 10).bytes);
     }
 
     #[test]

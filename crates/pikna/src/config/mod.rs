@@ -27,6 +27,7 @@ use crate::ocr::{self, langs, Engine};
 use crate::pick::Format as PickFormat;
 use crate::pin;
 use crate::platform::assoc::choice;
+use crate::rename::batch::{self, ExtCase};
 use crate::view::OpenZoom;
 
 /// 外部工具最多几个（和 Vieas 一样是 8 个槽）。
@@ -106,6 +107,13 @@ pub struct Config {
     /// `[files]`：粘贴（Ctrl+V）时，剪贴板里没有图像、也没有文件，但有一段文字是已有文件或文件夹的路径
     /// （可带引号，也认 `file://` 地址），要不要把它打开；没写就是要。
     pub paste_path: Option<bool>,
+    /// `[files]`：批量重命名（`Shift+F2`、`pikna rename`）的规则里能预先定好的四项：新名字的模板、
+    /// 序号从几开始、补零到几位、扩展名的大小写；没写就是 [`batch::Rule::default`]。
+    /// 查找与替换每次现填，不进配置。
+    pub rename_pattern: Option<String>,
+    pub rename_start: Option<u32>,
+    pub rename_digits: Option<u32>,
+    pub rename_ext: Option<ExtCase>,
     /// `[default_app]`：`pikna set-default` 与设置里“默认程序”页要设成默认的格式（格式表达式，
     /// 见 [`crate::platform::assoc::choice`]；存的是规范写法）。只有 Windows 用得上；没写就用内置的。
     pub default_formats: Option<String>,
@@ -146,6 +154,9 @@ pub const PAN_STEP: std::ops::RangeInclusive<i64> = 1..=100;
 pub const PRELOAD_MAX_MB: std::ops::RangeInclusive<i64> = 1..=1024;
 pub const UNDO_STEPS: std::ops::RangeInclusive<i64> = 1..=200;
 pub const UNDO_MB: std::ops::RangeInclusive<i64> = 64..=16384;
+/// 批量重命名的序号：从几开始、补零到几位。
+pub const RENAME_START: std::ops::RangeInclusive<i64> = 0..=batch::MAX_START as i64;
+pub const RENAME_DIGITS: std::ops::RangeInclusive<i64> = 1..=batch::MAX_DIGITS as i64;
 
 /// 没写的设置用什么：画布底色与边框色（不透明 ARGB）、幻灯片每张停留多久、播完要不要回到第一张，
 /// 以及其余的开关与数值。
@@ -174,6 +185,8 @@ pub const DEFAULT_UNDO_MB: u32 = 768;
 pub const DEFAULT_EDIT_DOCK: bool = true;
 pub const DEFAULT_EDIT_STATUS: bool = true;
 pub const DEFAULT_PASTE_PATH: bool = true;
+pub const DEFAULT_RENAME_START: u32 = batch::DEFAULT_START;
+pub const DEFAULT_RENAME_DIGITS: u32 = batch::DEFAULT_DIGITS;
 pub const DEFAULT_SLIDESHOW_FULLSCREEN: bool = true;
 
 /// 收集问题：先带着行号攒着，最后按行号排好、写成一句话。
@@ -505,8 +518,53 @@ impl Config {
                         self.paste_path = Some(v);
                     }
                 }
+                "rename_pattern" => {
+                    let Some(text) = problems.want(e, "字符串", Value::as_str) else {
+                        continue;
+                    };
+                    match batch::check_pattern(text) {
+                        Ok(()) => self.rename_pattern = Some(text.trim().to_string()),
+                        Err(why) => {
+                            problems.add(e.line, format!("[files] rename_pattern：{why}"));
+                        }
+                    }
+                }
+                "rename_start" => {
+                    self.rename_start = problems.whole(e, "批量重命名的起始序号", &RENAME_START);
+                }
+                "rename_digits" => {
+                    self.rename_digits = problems.whole(e, "批量重命名的序号位数", &RENAME_DIGITS);
+                }
+                "rename_ext" => {
+                    let Some(text) = problems.want(e, "字符串", Value::as_str) else {
+                        continue;
+                    };
+                    match ExtCase::parse(text) {
+                        Some(case) => self.rename_ext = Some(case),
+                        None => problems.add(
+                            e.line,
+                            format!(
+                                "[files] rename_ext：“{text}”不是扩展名的写法，\
+                                 应写 keep、lower 或 upper"
+                            ),
+                        ),
+                    }
+                }
                 other => problems.add(e.line, format!("[files] 里不认识的设置“{other}”")),
             }
+        }
+    }
+
+    /// 批量重命名的规则（没写的用默认，见 [`batch::Rule::default`]）；
+    /// 查找与替换不进配置，这里是空的，由面板与命令行各自去填。
+    pub fn rename_rule(&self) -> batch::Rule {
+        let default = batch::Rule::default();
+        batch::Rule {
+            pattern: self.rename_pattern.clone().unwrap_or(default.pattern),
+            start: self.rename_start.map_or(default.start, u64::from),
+            digits: self.rename_digits.map_or(default.digits, |n| n as usize),
+            ext: self.rename_ext.unwrap_or(default.ext),
+            ..default
         }
     }
 
