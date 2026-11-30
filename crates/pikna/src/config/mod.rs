@@ -66,26 +66,40 @@ pub struct Config {
     /// 边框宽度（像素，0 是不画）与滚轮每格缩放的百分比；没写就用内置的。
     pub border_width: Option<u32>,
     pub zoom_step: Option<u32>,
+    /// 键盘平移一下看窗口的百分之几；没写就用内置的。
+    pub pan_step: Option<u32>,
     /// 新打开一张图时怎么定缩放；没写就是 [`OpenZoom::Auto`]。
     pub open_zoom: Option<OpenZoom>,
     /// 取色（`pick-color`）点一下复制哪种写法的颜色值；没写就是 [`PickFormat::Hex`]。
     pub pick_format: Option<PickFormat>,
-    /// `[slideshow]`：每张停留多久、播到最后一张之后要不要回到第一张；没写就用内置的。
+    /// `[slideshow]`：每张停留多久、播到最后一张之后要不要回到第一张、开始时进不进全屏；
+    /// 没写就用内置的。
     pub slideshow_interval: Option<Duration>,
     pub slideshow_loop: Option<bool>,
-    /// `[window]`：窗口是不是总在别的窗口前面；拖窗口的四个角能不能改缩放。
+    pub slideshow_fullscreen: Option<bool>,
+    /// `[window]`：窗口是不是总在别的窗口前面；拖窗口的四个角能不能改缩放；
+    /// 窗口的角往里多大一块算“在角上”（100% 缩放下的像素数）。
     pub on_top: Option<bool>,
     pub corner_zoom: Option<bool>,
+    pub corner_reach: Option<u32>,
     /// `[ui]`：指针碰到窗口顶边时弹不弹工具栏；图比窗口大时指针移到右上角弹不弹导航小窗；
-    /// 界面正文字号（100% 缩放下的像素数）。
+    /// 界面正文字号（100% 缩放下的像素数）；工具栏与导航小窗在指针离开后多久收起（毫秒）；
+    /// 信息条上提示停留时间的倍数（百分数）。
     pub toolbar: Option<bool>,
     pub navigator: Option<bool>,
     pub font_size: Option<u32>,
-    /// `[browse]`：翻到头之后接着从另一头翻；提前解码相邻的图。
+    pub toolbar_delay: Option<u32>,
+    pub navigator_delay: Option<u32>,
+    pub flash_time: Option<u32>,
+    /// `[browse]`：翻到头之后接着从另一头翻；提前解码相邻的图；超过多大（MB）的文件不预读。
     pub wrap: Option<bool>,
     pub preload: Option<bool>,
+    pub preload_max: Option<u32>,
     /// `[cache]`：已解码图像缓存的内存上限（MB）。
     pub cache_mb: Option<u32>,
+    /// `[edit]`：撤销历史最多保留多少步、最多占多少内存（MB）。
+    pub undo_steps: Option<u32>,
+    pub undo_memory: Option<u32>,
     /// `[default_app]`：`pikna set-default` 与设置里“默认程序”页要设成默认的格式（格式表达式，
     /// 见 [`crate::platform::assoc::choice`]；存的是规范写法）。只有 Windows 用得上；没写就用内置的。
     pub default_formats: Option<String>,
@@ -116,6 +130,16 @@ pub const ZOOM_STEP: std::ops::RangeInclusive<i64> = 2..=50;
 pub const CACHE_MB: std::ops::RangeInclusive<i64> = 64..=16384;
 /// 贴图的不透明度能填多少（百分数；再淡就找不到了）。
 pub const PIN_OPACITY: std::ops::RangeInclusive<i64> = 10..=100;
+/// 拖角的判定范围（像素；再小点不中，再大会吃掉窗口边上的操作）、工具栏与导航小窗收起前的等待
+/// （毫秒；0 是指针一离开就收）、提示停留时间的倍数（百分数）、键盘平移一下看窗口的百分之几。
+pub const CORNER_REACH: std::ops::RangeInclusive<i64> = 4..=40;
+pub const HIDE_DELAY_MS: std::ops::RangeInclusive<i64> = 0..=5000;
+pub const FLASH_TIME: std::ops::RangeInclusive<i64> = 25..=400;
+pub const PAN_STEP: std::ops::RangeInclusive<i64> = 1..=100;
+/// 不预读的文件大小（MB，下限留出一张普通照片，上限 1 GiB）、撤销的步数、撤销占内存的上限（MB）。
+pub const PRELOAD_MAX_MB: std::ops::RangeInclusive<i64> = 1..=1024;
+pub const UNDO_STEPS: std::ops::RangeInclusive<i64> = 1..=200;
+pub const UNDO_MB: std::ops::RangeInclusive<i64> = 64..=16384;
 
 /// 没写的设置用什么：画布底色与边框色（不透明 ARGB）、幻灯片每张停留多久、播完要不要回到第一张，
 /// 以及其余的开关与数值。
@@ -133,6 +157,15 @@ pub const DEFAULT_FONT_SIZE: u32 = 14;
 pub const DEFAULT_WRAP: bool = true;
 pub const DEFAULT_PRELOAD: bool = true;
 pub const DEFAULT_CACHE_MB: u32 = 512;
+pub const DEFAULT_CORNER_REACH: u32 = 14;
+pub const DEFAULT_TOOLBAR_DELAY_MS: u32 = 500;
+pub const DEFAULT_NAVIGATOR_DELAY_MS: u32 = 400;
+pub const DEFAULT_FLASH_TIME: u32 = 100;
+pub const DEFAULT_PAN_STEP: u32 = 10;
+pub const DEFAULT_PRELOAD_MAX_MB: u32 = 48;
+pub const DEFAULT_UNDO_STEPS: u32 = 32;
+pub const DEFAULT_UNDO_MB: u32 = 768;
+pub const DEFAULT_SLIDESHOW_FULLSCREEN: bool = true;
 
 /// 收集问题：先带着行号攒着，最后按行号排好、写成一句话。
 #[derive(Default)]
@@ -259,6 +292,7 @@ impl Config {
                 ("ui", false) => cfg.read_ui(table, &mut problems),
                 ("browse", false) => cfg.read_browse(table, &mut problems),
                 ("cache", false) => cfg.read_cache(table, &mut problems),
+                ("edit", false) => cfg.read_edit(table, &mut problems),
                 ("default_app", false) => cfg.read_default_app(table, &mut problems),
                 ("ocr", false) => cfg.read_ocr(table, &mut problems),
                 ("pin", false) => cfg.read_pin(table, &mut problems),
@@ -269,7 +303,7 @@ impl Config {
                     "外部工具要写成 [[tool]]（两层方括号，每个工具一段）",
                 ),
                 (
-                    name @ ("view" | "slideshow" | "window" | "ui" | "browse" | "cache"
+                    name @ ("view" | "slideshow" | "window" | "ui" | "browse" | "cache" | "edit"
                     | "default_app" | "ocr" | "pin" | "keys"),
                     true,
                 ) => problems.add(table.line, format!("应写成 [{name}]（一层方括号）")),
@@ -292,6 +326,10 @@ impl Config {
                 }
                 "zoom_step" => {
                     self.zoom_step = problems.whole(e, "滚轮每格缩放的百分比", &ZOOM_STEP);
+                    continue;
+                }
+                "pan_step" => {
+                    self.pan_step = problems.whole(e, "键盘平移一下看窗口的百分比", &PAN_STEP);
                     continue;
                 }
                 "open_zoom" => {
@@ -347,6 +385,10 @@ impl Config {
             let slot = match e.key.as_str() {
                 "on_top" => &mut self.on_top,
                 "corner_zoom" => &mut self.corner_zoom,
+                "corner_reach" => {
+                    self.corner_reach = problems.whole(e, "拖角的判定范围（像素）", &CORNER_REACH);
+                    continue;
+                }
                 other => {
                     problems.add(e.line, format!("[window] 里不认识的设置“{other}”"));
                     continue;
@@ -363,6 +405,20 @@ impl Config {
             let slot = match e.key.as_str() {
                 "font_size" => {
                     self.font_size = problems.whole(e, "字号", &FONT_SIZE);
+                    continue;
+                }
+                "toolbar_delay" => {
+                    self.toolbar_delay =
+                        problems.whole(e, "工具栏收起前的等待（毫秒）", &HIDE_DELAY_MS);
+                    continue;
+                }
+                "navigator_delay" => {
+                    self.navigator_delay =
+                        problems.whole(e, "导航小窗收起前的等待（毫秒）", &HIDE_DELAY_MS);
+                    continue;
+                }
+                "flash_time" => {
+                    self.flash_time = problems.whole(e, "提示停留时间的倍数（%）", &FLASH_TIME);
                     continue;
                 }
                 "toolbar" => &mut self.toolbar,
@@ -383,6 +439,10 @@ impl Config {
             let slot = match e.key.as_str() {
                 "wrap" => &mut self.wrap,
                 "preload" => &mut self.preload,
+                "preload_max" => {
+                    self.preload_max = problems.whole(e, "不预读的文件大小（MB）", &PRELOAD_MAX_MB);
+                    continue;
+                }
                 other => {
                     problems.add(e.line, format!("[browse] 里不认识的设置“{other}”"));
                     continue;
@@ -399,6 +459,20 @@ impl Config {
             match e.key.as_str() {
                 "size" => self.cache_mb = problems.whole(e, "缓存上限（MB）", &CACHE_MB),
                 other => problems.add(e.line, format!("[cache] 里不认识的设置“{other}”")),
+            }
+        }
+    }
+
+    fn read_edit(&mut self, table: &toml::Table, problems: &mut Problems) {
+        for e in &table.entries {
+            match e.key.as_str() {
+                "undo_steps" => {
+                    self.undo_steps = problems.whole(e, "撤销的步数", &UNDO_STEPS);
+                }
+                "undo_memory" => {
+                    self.undo_memory = problems.whole(e, "撤销占内存的上限（MB）", &UNDO_MB);
+                }
+                other => problems.add(e.line, format!("[edit] 里不认识的设置“{other}”")),
             }
         }
     }
@@ -484,6 +558,50 @@ impl Config {
         }
     }
 
+    /// 窗口的角往里多大一块算“在角上”（`window.corner_reach`，100% 缩放下的像素数）。
+    pub fn corner_reach_px(&self) -> f64 {
+        f64::from(self.corner_reach.unwrap_or(DEFAULT_CORNER_REACH))
+    }
+
+    /// 工具栏（`ui.toolbar_delay`）与导航小窗（`ui.navigator_delay`）在指针离开后多久收起。
+    pub fn toolbar_hide_delay(&self) -> Duration {
+        let ms = self.toolbar_delay.unwrap_or(DEFAULT_TOOLBAR_DELAY_MS);
+        Duration::from_millis(u64::from(ms))
+    }
+
+    pub fn navigator_hide_delay(&self) -> Duration {
+        let ms = self.navigator_delay.unwrap_or(DEFAULT_NAVIGATOR_DELAY_MS);
+        Duration::from_millis(u64::from(ms))
+    }
+
+    /// 信息条上提示停留时间的倍数（`ui.flash_time`，1.0 是原样）。
+    pub fn flash_scale(&self) -> f64 {
+        f64::from(self.flash_time.unwrap_or(DEFAULT_FLASH_TIME)) / 100.0
+    }
+
+    /// 键盘平移一下看窗口的几分之几（`view.pan_step`，0.1 是十分之一）。
+    pub fn pan_fraction(&self) -> f64 {
+        f64::from(self.pan_step.unwrap_or(DEFAULT_PAN_STEP)) / 100.0
+    }
+
+    /// 超过多少字节的文件不预读（`browse.preload_max`）。
+    pub fn preload_max_bytes(&self) -> u64 {
+        u64::from(self.preload_max.unwrap_or(DEFAULT_PRELOAD_MAX_MB)) << 20
+    }
+
+    /// 撤销历史最多多少步、最多占多少字节（`edit.undo_steps`、`edit.undo_memory`）。
+    pub fn undo_limits(&self) -> (usize, usize) {
+        let steps = self.undo_steps.unwrap_or(DEFAULT_UNDO_STEPS) as usize;
+        let bytes = (self.undo_memory.unwrap_or(DEFAULT_UNDO_MB) as usize) << 20;
+        (steps, bytes)
+    }
+
+    /// 开始幻灯片时进不进全屏（`slideshow.fullscreen`）。
+    pub fn slideshow_goes_fullscreen(&self) -> bool {
+        self.slideshow_fullscreen
+            .unwrap_or(DEFAULT_SLIDESHOW_FULLSCREEN)
+    }
+
     /// 贴图的设置（没写的用默认，见 [`pin::Options::default`]）。
     pub fn pin_options(&self) -> pin::Options {
         let default = pin::Options::default();
@@ -521,6 +639,11 @@ impl Config {
                 "loop" => {
                     if let Some(v) = problems.want(e, "true 或 false", Value::as_bool) {
                         self.slideshow_loop = Some(v);
+                    }
+                }
+                "fullscreen" => {
+                    if let Some(v) = problems.want(e, "true 或 false", Value::as_bool) {
+                        self.slideshow_fullscreen = Some(v);
                     }
                 }
                 other => problems.add(e.line, format!("[slideshow] 里不认识的设置“{other}”")),

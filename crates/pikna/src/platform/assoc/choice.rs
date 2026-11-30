@@ -1,6 +1,6 @@
 //! 要设成默认程序的格式：几组常见的组合，加上用户自己写的任意格式。
 //!
-//! 一份“格式表达式”是一串用空格、逗号或分号隔开的词，三条路（设置面板、`pikna set-default`、配置文件里的
+//! 一份“格式表达式”是一串用空格、逗号或分号隔开的词，三条路（设置窗口、`pikna set-default`、配置文件里的
 //! `default_app.formats`）写的都是这同一种东西。每个词是：
 //! - 一组常见的组合的名字（[`PRESETS`]，如 `photos`），或者 `all`（pikna 愿意当默认程序的全部格式）；
 //! - 一种格式的名字（[`Family::id`]，如 `jpeg`、`heif`）；
@@ -12,7 +12,7 @@
 
 use super::{enabled_families, Family, FAMILIES, OPEN_WITH_ONLY};
 
-/// 一组常见的组合：命令行与配置里写它的名字，设置面板里是一个勾选框。
+/// 一组常见的组合：命令行与配置里写它的名字，设置窗口里是一个勾选框。
 pub struct Preset {
     /// 写在表达式里的名字（小写字母）。
     pub id: &'static str,
@@ -250,7 +250,7 @@ pub fn parse(expr: &str) -> Result<Selection, String> {
     Ok(Selection { ids })
 }
 
-/// 把表达式拆成设置面板上的两部分：勾上的组合（[`PRESETS`] 的下标），与不是组合名的其余的词
+/// 把表达式拆成设置窗口上的两部分：勾上的组合（[`PRESETS`] 的下标），与不是组合名的其余的词
 /// （格式、扩展名、带 `-` 的，原样用空格连起来）。词重复了只算一次。
 pub fn split(expr: &str) -> (Vec<usize>, String) {
     let mut checked = Vec::new();

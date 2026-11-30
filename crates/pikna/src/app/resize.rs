@@ -18,9 +18,6 @@ use super::{App, Drag, ToastKind, MIN_WIN};
 use crate::platform;
 use crate::view::{self, Plan, Rect, View};
 
-/// 窗口的角往里多大一块算“在角上”（100% 缩放下的像素数）。
-const CORNER_REACH: f64 = 14.0;
-
 /// 没有“松手”事件的系统：窗口大小变过之后，这么久没有新的变化，就当拖完了。
 #[cfg(not(windows))]
 const IDLE_BEFORE_DONE: Duration = Duration::from_millis(450);
@@ -157,7 +154,8 @@ impl App {
             return None;
         }
         let size = self.window.as_ref()?.inner_size();
-        let reach = (CORNER_REACH * self.scale).round();
+        // 窗口的角往里多大一块算“在角上”：设置里的像素数（`window.corner_reach`）按缩放比放大
+        let reach = (self.corner_reach * self.scale).round();
         let corner = corner_at(
             self.cursor,
             (f64::from(size.width), f64::from(size.height)),

@@ -1,4 +1,4 @@
-//! 幻灯片：隔几秒自动翻到下一张，开始时进入全屏。
+//! 幻灯片：隔几秒自动翻到下一张，开始时进入全屏（设置 `slideshow.fullscreen` 可以关掉）。
 //!
 //! 计时从“这一张显示出来”才开始：解码慢的图不会还没看见就被翻走；手动翻页也让计时重来。
 //! 菜单、对话框开着时不翻；一开始改这张图（打开面板、有了未保存的修改），幻灯片就结束——
@@ -130,7 +130,8 @@ impl App {
             .unwrap_or(DEFAULT_SLIDESHOW_INTERVAL);
         let looped = config.slideshow_loop.unwrap_or(DEFAULT_SLIDESHOW_LOOP);
         // 窗口跟着图的大小走，不适合放幻灯片：先进全屏，停下时再退出去
-        let entered_fullscreen = !self.fullscreen;
+        // （设置里关了就留在当前窗口里放；本来就在全屏时当然留着，也不是幻灯片进的，停下时不退）
+        let entered_fullscreen = config.slideshow_goes_fullscreen() && !self.fullscreen;
         if entered_fullscreen {
             self.toggle_fullscreen();
         }

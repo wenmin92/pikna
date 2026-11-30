@@ -139,7 +139,6 @@ fn cmd_is_the_command_key_on_macos_only() {
 fn panels_that_leave_the_picture_alone_open_in_the_middle_and_the_others_beside_it() {
     let pic = blank(200, 100);
     let mut centered = vec![
-        ("设置", settings::open(&Config::default())),
         ("重命名", rename::open("a.png")),
         ("缩放", resize::open(&pic)),
         ("扩展画布", expand::open(&pic)),

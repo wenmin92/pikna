@@ -11,9 +11,6 @@ use crate::platform;
 use crate::ui::overlay::Tone;
 use crate::view::{self, OpenZoom, Side, View};
 
-/// 键盘平移一下看的一段：窗口宽（上下是高）的十分之一，长按时连着滚。
-const PAN_STEP: f64 = 0.1;
-
 impl App {
     pub(super) fn schedule_hq(&mut self) {
         self.hq_at = Some(Instant::now() + HQ_DELAY);
@@ -193,8 +190,8 @@ impl App {
         self.view_panned(&win);
     }
 
-    /// 键盘平移：往 `side` 那边看一段（`to_edge` 是一口气看到那一边的边缘）。
-    /// 图没超出窗口的方向、或已经在边上时视图不变，什么也不做。
+    /// 键盘平移：往 `side` 那边看一段（窗口宽或高的 `view.pan_step`，默认十分之一，长按时连着滚；
+    /// `to_edge` 是一口气看到那一边的边缘）。图没超出窗口的方向、或已经在边上时视图不变，什么也不做。
     pub(super) fn pan_side(&mut self, side: Side, to_edge: bool) {
         let (Some(win), Some(img)) = (self.window.clone(), self.pic.as_ref().map(|p| p.size()))
         else {
@@ -206,7 +203,7 @@ impl App {
         if to_edge {
             view.pan_to_edge(side, img, size);
         } else {
-            view.pan_toward(side, PAN_STEP, img, size);
+            view.pan_toward(side, self.pan_step, img, size);
         }
         if view == self.view {
             return;

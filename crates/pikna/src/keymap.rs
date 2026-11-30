@@ -49,7 +49,7 @@ macro_rules! action_names {
                 }
             }
 
-            /// 一句话说明：列命令表、设置面板里的命令清单都用它。
+            /// 一句话说明：列命令表、设置窗口里的命令清单都用它。
             pub fn about(self) -> &'static str {
                 match self {
                     $(Action::$variant => $about,)*
@@ -156,7 +156,7 @@ action_names! {
     Close => ("exit", "退出程序"),
     Escape => ("escape", "退出全屏；不在全屏时退出程序"),
     ShowMenu => ("menu", "弹出菜单"),
-    Settings => ("settings", "设置面板（常规、快捷键、外部工具）"),
+    Settings => ("settings", "设置窗口（常规、快捷键、外部工具）"),
     Help => ("help", "操作一览：现在生效的快捷键与鼠标操作（新手看这个）"),
     Palette => ("palette", "命令面板：搜索全部命令（名称、说明、命令名、按键都能搜），回车执行"),
     EditConfig => ("edit-config", "用文本编辑器打开配置文件"),
@@ -181,7 +181,7 @@ impl Action {
     }
 }
 
-/// 命令按用途分的组：设置面板的“快捷键”页照它分层。每个固定命令（[`FIXED`]）恰好在一组里
+/// 命令按用途分的组：设置窗口的“快捷键”页照它分层。每个固定命令（[`FIXED`]）恰好在一组里
 /// （有测试保证）；组内的顺序就是列表里的顺序。
 pub const GROUPS: &[(&str, &[Action])] = &[
     (
@@ -1067,17 +1067,22 @@ pub fn template() -> String {
 [window]
 # on_top = false   # 窗口总在别的窗口前面；命令 on-top 可以临时切换
 # corner_zoom = true   # 拖窗口的四个角，图跟着缩放，松手后窗口收成图的形状（macOS 上没有）
+# corner_reach = 14   # 窗口的角往里多大一块算“在角上”，100% 缩放下的像素数（4～40）
 
 [ui]
 # toolbar = true   # 指针碰到窗口顶边时弹出工具栏；关掉就不弹，改用快捷键与右键菜单
+# toolbar_delay = 500   # 指针离开工具栏后多久收起，毫秒；0 是一离开就收（0～5000）
 # navigator = true   # 图比窗口大时，指针移到右上角弹出导航小窗
+# navigator_delay = 400   # 指针离开导航小窗后多久收起，毫秒；0 是一离开就收（0～5000）
 # font_size = 14   # 界面正文的字号，100% 缩放下的像素数（10～24）
+# flash_time = 100   # 信息条上各种提示停留时间的倍数，百分数：200 是停留两倍久，50 是一半（25～400）
 
 [view]
 # background = \"#1b1b1b\"   # 画布底色
 # border = \"#4c9aff\"       # 鼠标进入窗口时的边框色
 # border_width = 2         # 边框宽度（像素），0 是不画（0～8）
 # zoom_step = 10           # 滚轮滚一格放大或缩小百分之几（2～50）
+# pan_step = 10            # 键盘平移（Alt+方向键）一下看窗口宽（上下是高）的百分之几（1～100）
 # open_zoom = \"auto\"       # 打开图片时的缩放：auto 放得下 100%、放不下缩小；actual 总是 100%；fit 总是适应窗口；
 #                          # fit-width 宽占满（长图从上看起）；fit-height 高占满；fill 盖满窗口；keep 沿用上一张
 # pick_format = \"hex\"      # 取色点一下复制的写法：hex 如 #3a7bd5；rgb 如 rgb(58, 123, 213)；hsl 如 hsl(215, 65%, 53%)
@@ -1085,13 +1090,19 @@ pub fn template() -> String {
 [browse]
 # wrap = true      # 翻到最后一张再往后翻，回到第一张；改成 false 就停在头尾
 # preload = true   # 提前解码前后相邻的图，翻页更快、多占些内存
+# preload_max = 48   # 超过这个大小（MB）的文件不预读，免得翻页时白白吃掉内存（1～1024）
 
 [cache]
 # size = 512       # 已解码图像占内存的上限（MB，64～16384），超过了丢最久没看的
 
+[edit]
+# undo_steps = 32    # 撤销历史最多保留多少步，超过了丢最老的（1～200）
+# undo_memory = 768  # 撤销历史占内存的上限（MB，64～16384），大图编辑得多时先丢最老的；最近一步总是留着
+
 [slideshow]
 # interval = 3     # 幻灯片每张停留几秒（0.5～3600，可以带小数）
 # loop = true      # 播到最后一张之后回到第一张；改成 false 就播完即停
+# fullscreen = true   # 开始幻灯片时进入全屏、停下时退出；改成 false 就在当前窗口里放
 
 [ocr]
 # engine = \"auto\"       # 文字识别用的引擎：auto（系统自带的优先，不行换 tesseract）、system、tesseract

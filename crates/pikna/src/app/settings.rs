@@ -43,13 +43,21 @@ impl App {
         self.font_px = cfg.font_size.unwrap_or(DEFAULT_FONT_SIZE);
         self.wrap = cfg.wrap.unwrap_or(DEFAULT_WRAP);
         self.preload = cfg.preload.unwrap_or(DEFAULT_PRELOAD);
+        self.preload_max = cfg.preload_max_bytes();
+        self.pan_step = cfg.pan_fraction();
+        self.flash_scale = cfg.flash_scale();
         self.corner_zoom = cfg.corner_zoom.unwrap_or(DEFAULT_CORNER_ZOOM);
+        self.corner_reach = cfg.corner_reach_px();
         self.navigator_on = cfg.navigator.unwrap_or(DEFAULT_NAVIGATOR);
         self.chrome
             .set_enabled(cfg.toolbar.unwrap_or(DEFAULT_TOOLBAR));
+        self.chrome.set_hide_delay(cfg.toolbar_hide_delay());
+        self.nav.set_hide_delay(cfg.navigator_hide_delay());
         if !self.navigator_on {
             self.nav.cancel();
         }
+        let (steps, bytes) = cfg.undo_limits();
+        self.history.set_limits(steps, bytes);
         self.open_zoom = cfg.open_zoom.unwrap_or_default();
         self.pick_format = cfg.pick_format.unwrap_or_default();
         let budget = (cfg.cache_mb.unwrap_or(DEFAULT_CACHE_MB) as usize) << 20;
@@ -72,10 +80,8 @@ impl App {
     /// 其余照常生效。`reloaded` 为真表示是用户改了文件之后重读的，没问题时也说一声。
     pub(super) fn apply_config(&mut self, reloaded: bool) {
         let problems = self.use_config();
-        // 设置面板开着：文件是在外面改的，面板照新的内容刷新
-        if let Some(tool) = self.tool.as_mut() {
-            tool.settings_synced(&self.settings.config, None);
-        }
+        // 设置窗口开着：文件是在外面改的，窗口照新的内容刷新
+        self.sync_settings_window(None);
         match problem_text(&problems) {
             Some(text) => self.flash(text, Tone::Error, Some(PROBLEM_FLASH)),
             None if reloaded => self.flash("已重新载入配置".into(), Tone::Normal, Some(DONE_FLASH)),
@@ -83,17 +89,15 @@ impl App {
         }
     }
 
-    /// 设置面板要改配置文件里的几项：写进去、马上生效，再把结果交回面板
-    /// （成了没成、文件现在的样子）。文件里本来就有的问题这里不再提：面板改的是别处，
-    /// 每点一下都弹一次只会打扰。返回的就是交给面板的那份结果（文件变了没有，或没写成的原因）。
+    /// 设置窗口要改配置文件里的几项：写进去、马上生效，再把结果交回窗口
+    /// （成了没成、文件现在的样子）。文件里本来就有的问题这里不再提：窗口改的是别处，
+    /// 每点一下都弹一次只会打扰。返回的就是交给窗口的那份结果（文件变了没有，或没写成的原因）。
     pub(super) fn change_settings(&mut self, ops: &[Op]) -> Result<bool, String> {
         let result = self.settings.change(ops);
         if matches!(result, Ok(true)) {
             self.use_config();
         }
-        if let Some(tool) = self.tool.as_mut() {
-            tool.settings_synced(&self.settings.config, Some(result.clone()));
-        }
+        self.sync_settings_window(Some(result.clone()));
         result
     }
 
@@ -186,7 +190,7 @@ impl App {
         Ok(())
     }
 
-    /// “默认程序”页让办的事：办完把一句话的结果（可以带细节）交回面板。
+    /// “默认程序”页让办的事：办完把一句话的结果（可以带细节）交回设置窗口。
     pub(super) fn defaults_job(&mut self, job: DefaultsJob) {
         let text = match job {
             DefaultsJob::Claim(formats) => self.claim_formats(&formats),
@@ -197,9 +201,7 @@ impl App {
             },
         };
         let restorable = assoc::backed_up();
-        if let Some(tool) = self.tool.as_mut() {
-            tool.defaults_done(text, restorable);
-        }
+        self.settings_defaults_done(text, restorable);
     }
 
     /// 把 `formats`（格式表达式）里的格式设成默认程序，返回给面板的结果。

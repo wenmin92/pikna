@@ -13,6 +13,10 @@ use crate::ui::icons::{self, Icon};
 use crate::ui::text::Text;
 
 const PANEL_BG: u32 = 0xF5242424;
+/// 停靠布局（独立窗口）的底色：不透明，窗口后面没有图要透出来。
+const DOCK_BG: u32 = 0xFF242424;
+/// 停靠布局里侧栏的底色：比正文略深。
+const SIDE_BG: u32 = 0xFF1D1E20;
 const PANEL_EDGE: u32 = 0x55FFFFFF;
 const ACCENT: u32 = 0xFF8AB4F8;
 const TEXT: u32 = 0xFFE8EAED;
@@ -80,35 +84,44 @@ impl Form {
         let em = if self.compact { self.m.em as u32 } else { em };
         self.caret_at.set(None);
         let p = self.panel;
-        let radius = (em as f32 * 0.5).round() as i32;
-        fill(c, p, radius, PANEL_BG);
-        // 标题栏：一条比正文略亮的底，底下一道细线，把标题和下面的内容分开
-        let band = Rect::new(p.x + 1, p.y + 1, p.w - 2, self.m.title_h - 1);
-        fill(c, band, radius - 1, TITLE_BG);
-        c.fill_rect(
-            band.x,
-            band.y + band.h / 2,
-            u(band.w),
-            u(band.h - band.h / 2),
-            TITLE_BG,
-        );
-        c.fill_rect(band.x, band.bottom() - 1, u(band.w), 1, RULE);
-        outline(c, p, radius, 1, PANEL_EDGE);
-        let lh = text.line_height(em);
-        let title = text.ellipsize(&self.title, em, self.m.content_w());
-        text.draw(
-            c,
-            p.x + self.m.pad,
-            p.y + (self.m.title_h - lh) / 2,
-            &title,
-            em,
-            ACCENT,
-        );
+        if self.dock.is_some() {
+            self.draw_dock_back(c);
+        } else {
+            let radius = (em as f32 * 0.5).round() as i32;
+            fill(c, p, radius, PANEL_BG);
+            // 标题栏：一条比正文略亮的底，底下一道细线，把标题和下面的内容分开
+            let band = Rect::new(p.x + 1, p.y + 1, p.w - 2, self.m.title_h - 1);
+            fill(c, band, radius - 1, TITLE_BG);
+            c.fill_rect(
+                band.x,
+                band.y + band.h / 2,
+                u(band.w),
+                u(band.h - band.h / 2),
+                TITLE_BG,
+            );
+            c.fill_rect(band.x, band.bottom() - 1, u(band.w), 1, RULE);
+            outline(c, p, radius, 1, PANEL_EDGE);
+            let lh = text.line_height(em);
+            let title = text.ellipsize(&self.title, em, self.m.content_w());
+            text.draw(
+                c,
+                p.x + self.m.pad,
+                p.y + (self.m.title_h - lh) / 2,
+                &title,
+                em,
+                ACCENT,
+            );
+        }
         for (i, (field, row)) in self.fields.iter().zip(&self.rows).enumerate() {
-            // 焦点所在的行：淡淡的底色和左侧一道强调色
-            if self.focus.is_some_and(|f| f.field == i) && !matches!(field, Field::Buttons(_)) {
+            // 焦点所在的行：淡淡的底色和左侧一道强调色（贴着这一行所在那一栏的左缘）；
+            // 铺满窗口的布局里列表占的是一整栏，焦点落在哪一项上列表自己画着，不再另加底色与强调条
+            let whole_column = self.dock.is_some() && matches!(field, Field::List(_));
+            if self.focus.is_some_and(|f| f.field == i)
+                && !matches!(field, Field::Buttons(_))
+                && !whole_column
+            {
                 fill(c, *row, self.m.radius(), ROW_FOCUS);
-                let bar = Rect::new(p.x + 3, row.y + 4, 2, (row.h - 8).max(2));
+                let bar = Rect::new(row.x - self.m.pad + 3, row.y + 4, 2, (row.h - 8).max(2));
                 fill(c, bar, 1, ACCENT);
             }
             match field {
@@ -129,6 +142,20 @@ impl Form {
             if self.off.contains(&i) {
                 c.fill_rect(row.x, row.y, u(row.w), u(row.h), DIMMED);
             }
+        }
+    }
+
+    /// 停靠布局的底：整个窗口一层不透明的底色，侧栏比正文略深、与正文之间一道细线，
+    /// 顶栏之下也有一道细线。
+    fn draw_dock_back(&self, c: &mut Canvas) {
+        let p = self.panel;
+        c.fill_rect(p.x, p.y, u(p.w), u(p.h), DOCK_BG);
+        if let Some(side) = self.side_back {
+            c.fill_rect(side.x, side.y, u(side.w), u(side.h), SIDE_BG);
+            c.fill_rect(side.right() - 1, side.y, 1, u(side.h), RULE);
+        }
+        if let Some(y) = self.top_rule {
+            c.fill_rect(p.x, y, u(p.w), 1, RULE);
         }
     }
 
@@ -378,11 +405,15 @@ impl Form {
         let m = &self.m;
         let lh = text.line_height(em);
         // 列表像一个凹下去的框：比面板暗一层，带细边，跟上下的内容分得开（左右与别的控件对齐，上下比行多出 3 像素）
-        let well = Rect::new(row.x, row.y - 3, row.w, row.h + 6);
-        fill(c, well, m.radius(), FIELD_BG);
-        outline(c, well, m.radius(), 1, FIELD_EDGE);
+        if !list.plain {
+            let well = Rect::new(row.x, row.y - 3, row.w, row.h + 6);
+            fill(c, well, m.radius(), FIELD_BG);
+            outline(c, well, m.radius(), 1, FIELD_EDGE);
+        }
         let body = list_body(row, list.scrollable(), m);
         let top = list.top();
+        // 有缩进的项就当树画：顶层的字亮一点，子项往里缩
+        let tree = list.items.iter().any(|entry| entry.depth > 0);
         for k in 0..list.shown() {
             let Some(entry) = list.items.get(top + k) else {
                 break;
@@ -403,7 +434,7 @@ impl Form {
             // 相邻两行之间一道细线（选中的那行自己有底色，不画）；最后一行底下就是框的边
             let next = list.items.get(top + k + 1);
             let last = k + 1 == list.shown() || next.is_none() || next.is_some_and(|n| n.heading);
-            if !on && !last && top + k + 1 != list.selected {
+            if !on && !last && !list.plain && top + k + 1 != list.selected {
                 c.fill_rect(
                     item.x + m.em / 2,
                     item.bottom() - 1,
@@ -420,7 +451,13 @@ impl Form {
             } else if hovered {
                 fill(c, item, m.radius(), BUTTON_BG);
             }
-            let inner = Rect::new(item.x + m.em / 2, item.y, item.w - m.em, item.h);
+            let indent = m.em * i32::from(entry.depth);
+            let inner = Rect::new(
+                item.x + m.em / 2 + indent,
+                item.y,
+                item.w - m.em - indent,
+                item.h,
+            );
             // 补充文字先量好，名字用剩下的地方
             let hint = text.ellipsize(&entry.hint, em, inner.w * 2 / 5);
             let hint_w = if hint.is_empty() {
@@ -435,6 +472,7 @@ impl Form {
             // 所以选中时用普通的暗字）
             let (name_color, hint_color) = match (on, entry.dim) {
                 (true, false) => (TEXT, TEXT),
+                (false, false) if tree && entry.depth == 0 => (TEXT, DISABLED),
                 (false, false) => (MUTED, DISABLED),
                 (true, true) => (MUTED, MUTED),
                 (false, true) => (DISABLED, DISABLED),

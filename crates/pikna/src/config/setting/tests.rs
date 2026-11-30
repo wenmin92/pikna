@@ -131,6 +131,32 @@ fn whole_numbers_are_written_as_integers_and_range_checked() {
 }
 
 #[test]
+fn the_tuning_numbers_are_range_checked_at_both_ends() {
+    for (name, low, high) in [
+        ("window.corner_reach", 4, 40),
+        ("ui.toolbar_delay", 0, 5000),
+        ("ui.navigator_delay", 0, 5000),
+        ("ui.flash_time", 25, 400),
+        ("view.pan_step", 1, 100),
+        ("browse.preload_max", 1, 1024),
+        ("edit.undo_steps", 1, 200),
+        ("edit.undo_memory", 64, 16384),
+    ] {
+        for n in [low, high] {
+            let out = one("", set_op(name, &n.to_string()));
+            assert_eq!(get(&cfg(&out), name).unwrap(), n.to_string(), "{name}");
+        }
+        for n in [low - 1, high + 1] {
+            let why = failure("", set_op(name, &n.to_string()));
+            assert!(
+                why.contains(&format!("{low}～{high}")),
+                "{name} = {n}：{why}"
+            );
+        }
+    }
+}
+
+#[test]
 fn the_newer_settings_each_live_in_their_own_table() {
     for (name, value, table, key) in [
         ("window.on_top", "true", "window", "on_top"),
@@ -143,6 +169,15 @@ fn the_newer_settings_each_live_in_their_own_table() {
         ("browse.wrap", "false", "browse", "wrap"),
         ("browse.preload", "false", "browse", "preload"),
         ("cache.size", "1024", "cache", "size"),
+        ("window.corner_reach", "20", "window", "corner_reach"),
+        ("ui.toolbar_delay", "0", "ui", "toolbar_delay"),
+        ("ui.navigator_delay", "900", "ui", "navigator_delay"),
+        ("ui.flash_time", "200", "ui", "flash_time"),
+        ("view.pan_step", "25", "view", "pan_step"),
+        ("browse.preload_max", "128", "browse", "preload_max"),
+        ("edit.undo_steps", "50", "edit", "undo_steps"),
+        ("edit.undo_memory", "1024", "edit", "undo_memory"),
+        ("slideshow.fullscreen", "false", "slideshow", "fullscreen"),
     ] {
         let out = one("", set_op(name, value));
         assert!(out.contains(&format!("[{table}]")), "{name}: {out}");

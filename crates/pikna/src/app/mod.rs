@@ -77,7 +77,8 @@ use crate::cache::Cache;
 use crate::compare::{self, Compare};
 use crate::config::{
     Settings, DEFAULT_BACKGROUND, DEFAULT_BORDER, DEFAULT_BORDER_WIDTH, DEFAULT_CACHE_MB,
-    DEFAULT_CORNER_ZOOM, DEFAULT_FONT_SIZE, DEFAULT_NAVIGATOR, DEFAULT_ON_TOP, DEFAULT_PRELOAD,
+    DEFAULT_CORNER_REACH, DEFAULT_CORNER_ZOOM, DEFAULT_FLASH_TIME, DEFAULT_FONT_SIZE,
+    DEFAULT_NAVIGATOR, DEFAULT_ON_TOP, DEFAULT_PAN_STEP, DEFAULT_PRELOAD, DEFAULT_PRELOAD_MAX_MB,
     DEFAULT_WRAP,
 };
 use crate::edit::{EditOp, History};
@@ -107,7 +108,7 @@ use self::popup::Popup;
 use self::resize::CornerResize;
 use self::sheet::SheetView;
 use self::slideshow::Slideshow;
-use self::tools::{Preview, Tool};
+use self::tools::{Preview, SettingsWindow, Tool};
 use self::vector::Tiles;
 
 const HQ_DELAY: Duration = Duration::from_millis(140);
@@ -116,8 +117,6 @@ const CATCH_UP_LIMIT: Duration = Duration::from_millis(500);
 const DRAG_THRESHOLD: f64 = 4.0;
 const MIN_WIN: (f64, f64) = (160.0, 120.0);
 const EMPTY_WIN: (f64, f64) = (640.0, 480.0);
-/// 超过这个大小的文件不预读（解出来动辄几百 MB）。
-const PRELOAD_MAX_FILE: u64 = 48 << 20;
 /// 解码超过这个时间还没好，就告诉用户在载入。
 const LOADING_HINT_DELAY: Duration = Duration::from_millis(250);
 const INFO_TOAST: Duration = Duration::from_millis(2200);
@@ -225,6 +224,8 @@ pub struct App {
     dialog_ids: u64,
     /// 打开着的编辑工具面板（缩放等）；开着时键盘与指针先给面板。
     tool: Option<Tool>,
+    /// 打开着的设置窗口：它是自己的系统窗口，开着时主窗口照常使用。
+    settings_win: Option<SettingsWindow>,
     /// 滤镜面板开着时，画面上按它预览的那一块（见 [`tools::Preview`]）。
     preview: Preview,
     /// 窗口现在用的光标（只有编辑工具会换）。
@@ -255,6 +256,8 @@ pub struct App {
     on_top_config: bool,
     /// 拖窗口的四个角能不能改缩放（`window.corner_zoom`）。
     corner_zoom: bool,
+    /// 窗口的角往里多大一块算“在角上”（`window.corner_reach`，100% 缩放下的像素数）。
+    corner_reach: f64,
     /// 图比窗口大时指针移到右上角弹不弹导航小窗（`ui.navigator`）；
     /// 工具栏的开关在 [`Chrome`] 里（`ui.toolbar`）。
     navigator_on: bool,
@@ -349,6 +352,12 @@ pub struct App {
     wrap: bool,
     /// 提前解码相邻的图。
     preload: bool,
+    /// 超过这么多字节的文件不预读（`browse.preload_max`；解出来动辄几百 MB）。
+    preload_max: u64,
+    /// 键盘平移一下看窗口的几分之几（`view.pan_step`，0.1 是十分之一）。
+    pan_step: f64,
+    /// 信息条上提示停留时间的倍数（`ui.flash_time`，1.0 是原样）。
+    flash_scale: f64,
     /// 滚轮攒下还没触发动作的格数（触摸板的零碎滚动先攒够一格）。
     wheel_acc: f64,
     /// 单按一下 Alt 的判定（见 [`AltTap`]）。
@@ -429,6 +438,7 @@ impl App {
             edit_busy: None,
             edit_ticket: 0,
             tool: None,
+            settings_win: None,
             preview: Preview::default(),
             cursor_icon: CursorIcon::Default,
             busy_hinted: false,
@@ -456,6 +466,7 @@ impl App {
             on_top: DEFAULT_ON_TOP,
             on_top_config: DEFAULT_ON_TOP,
             corner_zoom: DEFAULT_CORNER_ZOOM,
+            corner_reach: f64::from(DEFAULT_CORNER_REACH),
             navigator_on: DEFAULT_NAVIGATOR,
             open_zoom: OpenZoom::default(),
             picker: false,
@@ -508,6 +519,9 @@ impl App {
             font_px: DEFAULT_FONT_SIZE,
             wrap: DEFAULT_WRAP,
             preload: DEFAULT_PRELOAD,
+            preload_max: u64::from(DEFAULT_PRELOAD_MAX_MB) << 20,
+            pan_step: f64::from(DEFAULT_PAN_STEP) / 100.0,
+            flash_scale: f64::from(DEFAULT_FLASH_TIME) / 100.0,
             wheel_acc: 0.0,
             alt_tap: AltTap::default(),
             keys_down: KeysDown::default(),
@@ -611,7 +625,12 @@ impl ApplicationHandler<UserEvent> for App {
         }
     }
 
-    fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, el: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        // 设置窗口是自己的窗口，事件不进主窗口的处理
+        if self.is_settings_window(id) {
+            self.settings_window_event(event);
+            return;
+        }
         match event {
             WindowEvent::CloseRequested => {
                 self.close_popup();
@@ -731,6 +750,7 @@ impl ApplicationHandler<UserEvent> for App {
             self.on_slideshow_due(now);
         }
         self.tick_autoscroll(now);
+        self.tick_settings_autoscroll(now);
         // 动画、停手后的高质量重绘、矢量图补渲清晰的一块、提示条到期、载入提示、幻灯片翻页、
         // 文字框拖选的延伸、工具栏收起共用一个唤醒点
         let next = [
@@ -745,6 +765,7 @@ impl ApplicationHandler<UserEvent> for App {
             self.reading_due(),
             self.slideshow_due(),
             self.autoscroll_at,
+            self.settings_autoscroll_at(),
             self.chrome.wake_at(),
             self.nav.wake_at(),
         ]

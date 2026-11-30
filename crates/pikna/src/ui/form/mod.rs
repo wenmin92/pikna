@@ -232,6 +232,9 @@ pub struct Item {
     pub heading: bool,
     /// 现在用不了的项目：字画得更暗，其余与别的项目一样（照样选得中，选中了再说明为什么用不了）。
     pub dim: bool,
+    /// 树形列表里缩进几层：0 是顶层，子项比父项多一层。列表里只要有一项缩进了，
+    /// 就当树画（顶层的字亮一点，子项往里缩）。
+    pub depth: u8,
 }
 
 impl Item {
@@ -241,6 +244,7 @@ impl Item {
             hint: hint.into(),
             heading: false,
             dim: false,
+            depth: 0,
         }
     }
 
@@ -255,11 +259,15 @@ impl Item {
     /// 一组项目的标题行。
     pub fn heading(name: &str) -> Item {
         Item {
-            name: name.into(),
-            hint: String::new(),
             heading: true,
-            dim: false,
+            ..Item::new(name, "")
         }
+    }
+
+    /// 缩进 `depth` 层（见 [`Item::depth`]）。
+    pub fn nested(mut self, depth: u8) -> Item {
+        self.depth = depth;
+        self
     }
 }
 
@@ -275,6 +283,11 @@ pub struct List {
     full: bool,
     /// 点在已经选着的那一项上也报一次变化（见 [`Field::with_repeat_clicks`]）。
     repeat: bool,
+    /// 跟着窗口高度伸缩（见 [`Field::with_flex`]）：最少露出这么多行，0 是不伸缩。
+    /// 伸缩的列表 `rows` 是排布时按窗口剩下的地方算出来的。
+    flex: usize,
+    /// 不画凹下去的框与行间的细线（见 [`Field::with_plain`]）。
+    plain: bool,
     /// 露出的第一项。
     top: usize,
 }
@@ -497,6 +510,8 @@ impl Field {
             rows: rows.max(1),
             full: false,
             repeat: false,
+            flex: 0,
+            plain: false,
             top: 0,
         };
         list.selected = list.nearest(list.selected);
@@ -510,6 +525,28 @@ impl Field {
         if let Field::List(l) = &mut self {
             l.full = true;
             l.reveal();
+        }
+        self
+    }
+
+    /// 列表跟着窗口的高度伸缩：它所在的那一栏里，别的字段占完之后剩下的地方都归它，
+    /// 至少露出 `min_rows` 行（只在铺满窗口的停靠布局里有用，见 [`Form::set_dock`]）；
+    /// 同时占满露出的行，项目不够就留空行。别的字段原样返回。
+    pub fn with_flex(mut self, min_rows: usize) -> Field {
+        if let Field::List(l) = &mut self {
+            l.flex = min_rows.max(1);
+            l.rows = l.flex;
+            l.full = true;
+            l.reveal();
+        }
+        self
+    }
+
+    /// 列表不画凹下去的框与行间的细线：直接坐在窗口的底上，导航树这样的列表用它。
+    /// 别的字段原样返回。
+    pub fn with_plain(mut self) -> Field {
+        if let Field::List(l) = &mut self {
+            l.plain = true;
         }
         self
     }
@@ -584,6 +621,20 @@ enum Drag {
     },
 }
 
+/// 铺满窗口的停靠布局（见 [`Form::set_dock`]）里，一个字段放在窗口的哪一块。
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Slot {
+    /// 窗口顶上通栏的一条（全局的搜索框）。
+    Top,
+    /// 顶栏之下、左边的一栏（导航树）。
+    Side,
+    /// 顶栏之下、侧栏之右的其余地方（页面本身）。没有侧栏字段时它占满整个宽度。
+    #[default]
+    Body,
+    /// 正文那一栏的最底下，贴着窗口下缘（按钮条）：页面内容再少，它也在窗口底部。
+    Foot,
+}
+
 pub struct Form {
     title: String,
     fields: Vec<Field>,
@@ -609,6 +660,16 @@ pub struct Form {
     off: Vec<usize>,
     /// 焦点所在的文字框里，光标在窗口中的位置（上一次绘制时量的，见 [`Form::caret_rect`]）。
     caret_at: Cell<Option<Rect>>,
+    /// 铺满窗口的停靠布局（见 [`Form::set_dock`]）：侧栏的宽度（em）；`None` 是平常浮在窗口里的面板。
+    dock: Option<f32>,
+    /// 停靠布局里各字段放在窗口的哪一块；没记的字段在 [`Slot::Body`]。
+    slots: Vec<Slot>,
+    /// 停靠布局里窗口至少要多大：伸缩的列表只留最少的行数时的样子。
+    dock_min: (i32, i32),
+    /// 停靠布局里侧栏的底：从窗口左缘到分隔线，没有侧栏字段是 `None`（绘制用）。
+    side_back: Option<Rect>,
+    /// 停靠布局里顶栏之下的那条分隔线（绘制用）：顶栏是空的是 `None`。
+    top_rule: Option<i32>,
 }
 
 impl Form {
@@ -629,6 +690,11 @@ impl Form {
             last_layout: (0, 0, 14),
             off: Vec::new(),
             caret_at: Cell::new(None),
+            dock: None,
+            slots: Vec::new(),
+            dock_min: (0, 0),
+            side_back: None,
+            top_rule: None,
         };
         form.focus = form.initial_focus();
         form.layout(0, 0, 14);
@@ -640,8 +706,28 @@ impl Form {
     pub fn replace(&mut self, title: &str, fields: Vec<Field>) {
         self.title = title.into();
         self.fields = fields;
+        self.slots.clear();
         self.off.clear();
         self.focus = self.initial_focus();
+        self.hover = None;
+        self.drag = None;
+        let (w, h, em) = self.last_layout;
+        self.layout(w, h, em);
+    }
+
+    /// 只换第 `keep` 个字段之后的内容：前面的字段（停靠布局里的顶栏、侧栏）连同它们的位置、
+    /// 停用状态、键盘焦点（焦点在它们上面时）都不动——搜索框里的字、导航树滚到的位置都留着；
+    /// 换掉的部分按 [`Form::replace`] 的规矩处理：悬停与拖动的状态清掉，字段全部恢复启用，
+    /// 焦点原本在被换掉的部分里，就重新落位。
+    pub fn replace_after(&mut self, keep: usize, fields: Vec<Field>) {
+        let keep = keep.min(self.fields.len());
+        self.fields.truncate(keep);
+        self.fields.extend(fields);
+        self.slots.truncate(keep);
+        self.off.retain(|&i| i < keep);
+        if self.focus.is_none_or(|f| f.field >= keep) {
+            self.focus = self.initial_focus();
+        }
         self.hover = None;
         self.drag = None;
         let (w, h, em) = self.last_layout;
@@ -899,6 +985,10 @@ impl Form {
         } else {
             Metrics::new(em)
         };
+        if let Some(side_em) = self.dock {
+            self.layout_docked(win_w, win_h, side_em);
+            return;
+        }
         self.m.panel_w = (self.m.em as f32 * self.width_em).round() as i32;
         let m = self.m;
         let heights: Vec<i32> = self.fields.iter().map(|f| row_height(f, &m)).collect();
@@ -924,6 +1014,110 @@ impl Form {
             .collect();
     }
 
+    /// 铺满窗口的停靠布局：面板就是整个窗口，没有标题栏、不能拖动；字段按 [`Slot`] 分在顶栏、侧栏、
+    /// 正文与正文底部的按钮条四块（见 [`Form::set_slot`]），顶栏通栏，侧栏宽 `side_em` 个字号，
+    /// 正文与按钮条占其余的宽度；跟着窗口伸缩的列表（[`Field::with_flex`]）把各栏剩下的高度占满。
+    /// [`Form::set_width`] 在这里指的是正文至少要多宽。窗口至少多大见 [`Form::min_window`]。
+    pub fn set_dock(&mut self, side_em: f32) {
+        self.dock = Some(side_em);
+        self.relayout();
+    }
+
+    /// 停靠布局里把第 `i` 个字段放到 `slot` 那一块。
+    pub fn set_slot(&mut self, i: usize, slot: Slot) {
+        if self.slots.len() <= i {
+            self.slots.resize(i + 1, Slot::Body);
+        }
+        self.slots[i] = slot;
+        self.relayout();
+    }
+
+    /// 第 `i` 个字段放在停靠布局的哪一块（没记的在正文）。
+    pub fn slot_of(&self, i: usize) -> Slot {
+        self.slots.get(i).copied().unwrap_or_default()
+    }
+
+    /// 现在有多少个字段。
+    pub fn field_count(&self) -> usize {
+        self.fields.len()
+    }
+
+    /// 停靠布局的排布：算出各栏的位置，并把伸缩的列表撑到刚好占满各栏。
+    fn layout_docked(&mut self, win_w: i32, win_h: i32, side_em: f32) {
+        self.m.panel_w = win_w;
+        // 没有标题栏：也就没有可拖动的把手
+        self.m.title_h = 0;
+        let m = self.m;
+        let n = self.fields.len();
+        let slots: Vec<Slot> = (0..n).map(|i| self.slot_of(i)).collect();
+        let column = |slot: Slot| -> Vec<usize> { (0..n).filter(|&i| slots[i] == slot).collect() };
+        let (top, side, body, foot) = (
+            column(Slot::Top),
+            column(Slot::Side),
+            column(Slot::Body),
+            column(Slot::Foot),
+        );
+        // 伸缩的列表先按最少的行数算，各栏最矮要多高由此而来
+        for f in &mut self.fields {
+            if let Field::List(l) = f {
+                if l.flex > 0 {
+                    l.rows = l.flex;
+                }
+            }
+        }
+        let mut heights: Vec<i32> = self.fields.iter().map(|f| row_height(f, &m)).collect();
+        let total =
+            |idx: &[usize], heights: &[i32]| -> i32 { idx.iter().map(|&i| heights[i]).sum() };
+
+        let top_h = total(&top, &heights);
+        let below_top = m.pad + top_h + if top.is_empty() { 0 } else { m.gap };
+        let spare = (win_h - m.pad - below_top).max(0);
+        // 底部的按钮条占的高度从正文能伸缩的高度里扣掉
+        let foot_h = total(&foot, &heights);
+        let body_spare = spare.saturating_sub(foot_h);
+        let side_w = if side.is_empty() {
+            0
+        } else {
+            (side_em * m.em as f32).round() as i32
+        };
+        let body_x = if side.is_empty() {
+            m.pad
+        } else {
+            m.pad + side_w + m.pad
+        };
+        let body_min_w = (m.em as f32 * self.width_em).round() as i32;
+        let side_min = total(&side, &heights);
+        let body_min = total(&body, &heights) + foot_h;
+        self.dock_min = (
+            body_x + body_min_w + m.pad,
+            below_top + side_min.max(body_min) + m.pad,
+        );
+        stretch(&mut self.fields, &mut heights, &side, spare, &m);
+        stretch(&mut self.fields, &mut heights, &body, body_spare, &m);
+        // 按钮条贴着窗口下缘；窗口矮得不够放时顺着正文往下排，不压在它上面
+        let body_end = below_top + total(&body, &heights);
+        let foot_y = (win_h - m.pad - foot_h).max(body_end);
+
+        self.rows = vec![Rect::default(); n];
+        let mut stack = |idx: &[usize], x: i32, y: i32, w: i32| {
+            let mut at = y;
+            for &i in idx {
+                self.rows[i] = Rect::new(x, at, w, heights[i]);
+                at += heights[i];
+            }
+        };
+        stack(&top, m.pad, m.pad, (win_w - 2 * m.pad).max(0));
+        stack(&side, m.pad, below_top, side_w);
+        let body_w = (win_w - body_x - m.pad).max(0);
+        stack(&body, body_x, below_top, body_w);
+        stack(&foot, body_x, foot_y, body_w);
+        self.panel = Rect::new(0, 0, win_w, win_h);
+        // 侧栏的底一直铺到窗口下缘，右边留出一半的空隙放分隔线
+        self.side_back = (!side.is_empty())
+            .then(|| Rect::new(0, below_top - m.pad / 2, m.pad + side_w + m.pad / 2, win_h));
+        self.top_rule = (!top.is_empty()).then_some(m.pad + top_h + m.gap / 2);
+    }
+
     /// 面板占的位置（只有测试要核对）。
     #[cfg(test)]
     pub fn rect(&self) -> Rect {
@@ -931,7 +1125,11 @@ impl Form {
     }
 
     /// 窗口至少要这么大才放得下面板（含四周的空隙）。
+    /// 停靠布局里是伸缩的列表只留最少行数时，各栏放得下的最小窗口。
     pub fn min_window(&self) -> (i32, i32) {
+        if self.dock.is_some() {
+            return self.dock_min;
+        }
         (
             self.panel.w + 2 * self.m.margin,
             self.panel.h + 2 * self.m.margin,
@@ -1022,6 +1220,33 @@ impl Form {
     }
 }
 
+/// 停靠布局里，在 `idx` 这一栏中把伸缩的列表撑到占满栏高 `spare`：别的字段占完之后剩下的地方
+/// 平分给伸缩的列表，每个至少露出它最少的行数；不满一行的零头留在栏底。
+fn stretch(fields: &mut [Field], heights: &mut [i32], idx: &[usize], spare: i32, m: &Metrics) {
+    let flexible: Vec<usize> = idx
+        .iter()
+        .copied()
+        .filter(|&i| matches!(&fields[i], Field::List(l) if l.flex > 0))
+        .collect();
+    if flexible.is_empty() {
+        return;
+    }
+    let fixed: i32 = idx
+        .iter()
+        .filter(|i| !flexible.contains(i))
+        .map(|&i| heights[i])
+        .sum();
+    let each = (spare - fixed).max(0) / flexible.len() as i32;
+    for i in flexible {
+        let Field::List(l) = &mut fields[i] else {
+            continue;
+        };
+        l.rows = ((each / m.item.max(1)) as usize).max(l.flex);
+        l.reveal();
+        heights[i] = m.item * l.rows as i32;
+    }
+}
+
 fn row_height(f: &Field, m: &Metrics) -> i32 {
     match f {
         Field::Text(s) | Field::Lead(s) => m.line * s.lines().count().max(1) as i32,
@@ -1038,6 +1263,8 @@ fn row_height(f: &Field, m: &Metrics) -> i32 {
     }
 }
 
+#[cfg(test)]
+mod dock_tests;
 #[cfg(test)]
 mod list_tests;
 #[cfg(test)]

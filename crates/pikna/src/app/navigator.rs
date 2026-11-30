@@ -14,7 +14,7 @@ use crate::ui::navigator::{self, Layout, Viewport, THUMB_BG};
 use crate::ui::toolbar;
 use crate::view::{self, View};
 
-/// 指针离开小窗后多久收起。
+/// 指针离开小窗后多久收起（设置里没改时）。
 const HIDE_DELAY: Duration = Duration::from_millis(400);
 /// 指针离开窗口后多久收起。
 const LEAVE_DELAY: Duration = Duration::from_millis(150);
@@ -33,6 +33,8 @@ pub(super) enum Grab {
 #[derive(Default)]
 pub(super) struct Navigator {
     shown: bool,
+    /// 设置里改过的收起等待（`ui.navigator_delay`）；没改就是 [`HIDE_DELAY`]。
+    hide_delay: Option<Duration>,
     hide_at: Option<Instant>,
     grab: Option<Grab>,
 }
@@ -40,6 +42,22 @@ pub(super) struct Navigator {
 impl Navigator {
     pub fn shown(&self) -> bool {
         self.shown
+    }
+
+    /// 设置里改指针离开小窗之后的等待（`ui.navigator_delay`）。只影响下一次离开：
+    /// 已经在倒计时的收起时刻不动。
+    pub fn set_hide_delay(&mut self, delay: Duration) {
+        self.hide_delay = Some(delay);
+    }
+
+    /// 指针离开小窗后多久收起。
+    fn hide_delay(&self) -> Duration {
+        self.hide_delay.unwrap_or(HIDE_DELAY)
+    }
+
+    /// 指针离开窗口后多久收起：照例比离开小窗时短，但等待设得更短时听设置的。
+    fn leave_delay(&self) -> Duration {
+        LEAVE_DELAY.min(self.hide_delay())
     }
 
     pub fn grab(&self) -> Option<Grab> {
@@ -64,7 +82,7 @@ impl Navigator {
             if self.grab.is_some() || lay.near(pos) || lay.in_corner(pos) {
                 self.hide_at = None;
             } else if self.hide_at.is_none() {
-                self.hide_at = Some(now + HIDE_DELAY);
+                self.hide_at = Some(now + self.hide_delay());
             }
         } else if reveal && lay.in_corner(pos) {
             self.shown = true;
@@ -76,7 +94,7 @@ impl Navigator {
     /// 指针离开了窗口。
     pub fn on_leave(&mut self, now: Instant) {
         if self.shown && self.grab.is_none() {
-            let due = now + LEAVE_DELAY;
+            let due = now + self.leave_delay();
             self.hide_at = Some(self.hide_at.map_or(due, |t| t.min(due)));
         }
     }
@@ -317,6 +335,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Config;
 
     const EM: u32 = 14;
 
@@ -395,6 +414,37 @@ mod tests {
         assert!(n.tick(now + HIDE_DELAY * 4));
         assert!(!n.shown());
         assert_eq!(n.wake_at(), None);
+    }
+
+    #[test]
+    fn the_wait_before_hiding_follows_the_setting() {
+        // 没改过：就是设置里的默认值（两边不会各说各的）
+        assert_eq!(HIDE_DELAY, Config::default().navigator_hide_delay());
+        let (now, l) = (Instant::now(), lay());
+        let long = Duration::from_millis(2500);
+        let mut n = shown(now);
+        n.set_hide_delay(long);
+        n.on_move(MIDDLE, Some(&l), true, now);
+        assert_eq!(n.wake_at(), Some(now + long));
+        assert!(!n.tick(now + long - Duration::from_millis(1)));
+        assert!(n.tick(now + long));
+        // 0：指针一离开，下一次检查就收
+        let mut n = shown(now);
+        n.set_hide_delay(Duration::ZERO);
+        n.on_move(MIDDLE, Some(&l), true, now);
+        assert_eq!(n.wake_at(), Some(now));
+        assert!(n.tick(now));
+        // 离开窗口：等待设得比默认的“离开窗口”还短时听设置的，更长时还是那一小会儿
+        let (short, longer) = (Duration::from_millis(30), Duration::from_secs(3));
+        assert!(short < LEAVE_DELAY);
+        let mut n = shown(now);
+        n.set_hide_delay(short);
+        n.on_leave(now);
+        assert_eq!(n.wake_at(), Some(now + short));
+        let mut n = shown(now);
+        n.set_hide_delay(longer);
+        n.on_leave(now);
+        assert_eq!(n.wake_at(), Some(now + LEAVE_DELAY));
     }
 
     #[test]

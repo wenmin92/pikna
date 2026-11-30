@@ -10,7 +10,7 @@ use winit::event_loop::ActiveEventLoop;
 
 use super::{
     open_failed_title, reload, App, Pending, ToastKind, CATCH_UP_LIMIT, DONE_FLASH, EMPTY_WIN,
-    LOADING_HINT_DELAY, MIN_WIN, PRELOAD_MAX_FILE,
+    LOADING_HINT_DELAY, MIN_WIN,
 };
 use crate::cache::Slot;
 use crate::folder::FileList;
@@ -237,7 +237,7 @@ impl App {
                 let Some(src) = self.list.peek(delta).cloned() else {
                     continue;
                 };
-                let big = src.byte_len().is_none_or(|n| n > PRELOAD_MAX_FILE);
+                let big = src.byte_len().is_none_or(|n| n > self.preload_max);
                 if big || queue.contains(&src) || Some(&src) == self.shown.as_ref() {
                     continue;
                 }

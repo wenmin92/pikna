@@ -8,7 +8,7 @@ use crate::ui::canvas::Canvas;
 use crate::ui::text::Text;
 use crate::ui::toolbar::{self, Action, Layout, Look, Toolbar};
 
-/// 指针离开工具栏后多久收起。
+/// 指针离开工具栏后多久收起（设置里没改时）。
 const HIDE_DELAY: Duration = Duration::from_millis(500);
 /// 指针离开窗口后多久收起（比离开工具栏时短）。
 const LEAVE_DELAY: Duration = Duration::from_millis(150);
@@ -18,6 +18,8 @@ pub(super) struct Chrome {
     toolbar: Toolbar,
     /// 设置里关了工具栏（`ui.toolbar`）：碰顶边不弹，进出编辑视图也不亮。
     off: bool,
+    /// 设置里改过的收起等待（`ui.toolbar_delay`）；没改就是 [`HIDE_DELAY`]。
+    hide_delay: Option<Duration>,
     visible: bool,
     hide_at: Option<Instant>,
     hover: Option<Action>,
@@ -28,6 +30,22 @@ impl Chrome {
     /// 设置里有没有关掉工具栏（`ui.toolbar`）。
     pub fn enabled(&self) -> bool {
         !self.off
+    }
+
+    /// 设置里改指针离开工具栏之后的等待（`ui.toolbar_delay`）。只影响下一次离开：
+    /// 已经在倒计时的收起时刻不动。
+    pub fn set_hide_delay(&mut self, delay: Duration) {
+        self.hide_delay = Some(delay);
+    }
+
+    /// 指针离开工具栏后多久收起。
+    fn hide_delay(&self) -> Duration {
+        self.hide_delay.unwrap_or(HIDE_DELAY)
+    }
+
+    /// 指针离开窗口后多久收起：照例比离开工具栏时短，但等待设得更短时听设置的。
+    fn leave_delay(&self) -> Duration {
+        LEAVE_DELAY.min(self.hide_delay())
     }
 
     /// 设置里开关工具栏：关了就马上收起来，也不会再弹。
@@ -57,7 +75,7 @@ impl Chrome {
             if over_bar {
                 self.hide_at = None;
             } else if self.hide_at.is_none() {
-                self.hide_at = Some(now + HIDE_DELAY);
+                self.hide_at = Some(now + self.hide_delay());
             }
         } else if reveal && !self.off && (0..hot).contains(&pos.1) {
             self.visible = true;
@@ -75,7 +93,7 @@ impl Chrome {
     pub fn on_leave(&mut self, now: Instant) -> bool {
         let changed = self.hover.take().is_some();
         if self.visible {
-            let due = now + LEAVE_DELAY;
+            let due = now + self.leave_delay();
             self.hide_at = Some(self.hide_at.map_or(due, |t| t.min(due)));
         }
         changed
@@ -151,6 +169,7 @@ impl Chrome {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Config;
 
     const EM: u32 = 14;
     const HOT: i32 = 10;
@@ -245,6 +264,47 @@ mod tests {
         c.on_move((5, 200), &l, HOT, true, now);
         c.on_leave(now + Duration::from_millis(480));
         assert_eq!(c.wake_at(), Some(now + HIDE_DELAY));
+    }
+
+    #[test]
+    fn the_wait_before_hiding_follows_the_setting() {
+        // 没改过：就是设置里的默认值（两边不会各说各的）
+        assert_eq!(HIDE_DELAY, Config::default().toolbar_hide_delay());
+        let (mut c, now) = (Chrome::default(), Instant::now());
+        let l = lay();
+        let long = Duration::from_millis(2000);
+        c.set_hide_delay(long);
+        c.on_move((5, 1), &l, HOT, true, now);
+        c.on_move((5, l.bar_h + 40), &l, HOT, true, now);
+        assert_eq!(c.wake_at(), Some(now + long));
+        assert!(!c.tick(now + long - Duration::from_millis(1)));
+        assert!(c.tick(now + long));
+        assert!(!c.visible);
+        // 0：指针一离开条，下一次检查就收
+        c.set_hide_delay(Duration::ZERO);
+        c.on_move((5, 1), &l, HOT, true, now);
+        c.on_move((5, l.bar_h + 40), &l, HOT, true, now);
+        assert_eq!(c.wake_at(), Some(now));
+        assert!(c.tick(now));
+    }
+
+    #[test]
+    fn leaving_the_window_never_waits_longer_than_the_setting() {
+        let (mut c, now) = (Chrome::default(), Instant::now());
+        let l = lay();
+        // 等待设得比“离开窗口”的默认等待还短：听设置的
+        let short = Duration::from_millis(40);
+        assert!(short < LEAVE_DELAY);
+        c.set_hide_delay(short);
+        c.on_move((5, 1), &l, HOT, true, now);
+        c.on_leave(now);
+        assert_eq!(c.wake_at(), Some(now + short));
+        // 设得更长：离开窗口还是只等默认的那一小会儿
+        c.tick(now + short);
+        c.set_hide_delay(Duration::from_secs(3));
+        c.on_move((5, 1), &l, HOT, true, now);
+        c.on_leave(now);
+        assert_eq!(c.wake_at(), Some(now + LEAVE_DELAY));
     }
 
     #[test]

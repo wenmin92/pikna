@@ -8,7 +8,7 @@ use winit::event_loop::ActiveEventLoop;
 use winit::window::{Fullscreen, WindowLevel};
 
 use super::dialog::Purpose;
-use super::tools::{FilterKind, Tool, ToolKind};
+use super::tools::{FilterKind, SettingsLanding, Tool, ToolKind};
 use super::{App, Drag, Modal, Pending, DONE_FLASH};
 use crate::archive;
 use crate::codec;
@@ -553,11 +553,13 @@ impl App {
                 }
             }
             Action::ShowMenu => self.show_menu(el),
-            Action::Settings => self.open_tool(ToolKind::Settings),
+            Action::Settings => self.open_settings(el, SettingsLanding::General),
             Action::Palette => self.open_tool(ToolKind::Palette),
             Action::EditConfig => self.edit_config(),
             // Windows 上有一页专门挑格式、一键设成默认；别的系统登记一下就是了
-            Action::SetDefault if assoc::CAN_CLAIM => self.open_tool(ToolKind::DefaultApps),
+            Action::SetDefault if assoc::CAN_CLAIM => {
+                self.open_settings(el, SettingsLanding::DefaultApps)
+            }
             Action::SetDefault => {
                 // 结果已经在信息条里说了
                 let _ = self.set_default_viewer();

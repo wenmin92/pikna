@@ -57,7 +57,7 @@ pub(super) struct KeysDown(HashSet<PhysicalKey>);
 
 impl KeysDown {
     /// 一次“按下”该不该当作用户在本窗口里的操作。
-    fn pressed(&mut self, key: PhysicalKey, repeat: bool, synthetic: bool) -> bool {
+    pub(super) fn pressed(&mut self, key: PhysicalKey, repeat: bool, synthetic: bool) -> bool {
         if synthetic {
             return false;
         }
@@ -68,7 +68,7 @@ impl KeysDown {
         true
     }
 
-    fn released(&mut self, key: PhysicalKey) {
+    pub(super) fn released(&mut self, key: PhysicalKey) {
         self.0.remove(&key);
     }
 

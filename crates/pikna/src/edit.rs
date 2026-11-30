@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use pikna_raster::{Bitmap, Corners, Extent, Fill, Filter, Fx};
 
+use crate::config::{DEFAULT_UNDO_MB, DEFAULT_UNDO_STEPS};
 use crate::lossless::Orient;
 use crate::picture::Picture;
 
@@ -63,10 +64,10 @@ pub fn ratio_margins(
     }
 }
 
-/// 撤销历史最多保留多少步。
-const MAX_STEPS: usize = 32;
-/// 撤销历史占用的内存上限（字节）：大图编辑得多时先丢最老的。
-const HISTORY_BUDGET: usize = 768 << 20;
+/// 撤销历史最多保留多少步（设置里没改时；`edit.undo_steps`）。
+const MAX_STEPS: usize = DEFAULT_UNDO_STEPS as usize;
+/// 撤销历史占用的内存上限（字节；设置里没改时；`edit.undo_memory`）：大图编辑得多时先丢最老的。
+const HISTORY_BUDGET: usize = (DEFAULT_UNDO_MB as usize) << 20;
 
 /// 一步编辑。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -279,6 +280,9 @@ pub struct History {
     /// 最近一次保存下来的内容编号。
     saved: u64,
     next: u64,
+    /// 最多保留多少步、最多占多少字节（设置里的 `edit.undo_steps`、`edit.undo_memory`）。
+    max_steps: usize,
+    budget: usize,
 }
 
 impl Default for History {
@@ -289,12 +293,14 @@ impl Default for History {
             current: 0,
             saved: 0,
             next: 1,
+            max_steps: MAX_STEPS,
+            budget: HISTORY_BUDGET,
         }
     }
 }
 
 impl History {
-    /// 换了一张图：历史与保存状态都从头开始。内容编号不回头，
+    /// 换了一张图：历史与保存状态都从头开始（步数与内存的限额不变）。内容编号不回头，
     /// 所以上一张图的保存作业晚到时，编号在新历史里认不出来，不会误改保存状态。
     pub fn reset(&mut self) {
         let fresh = self.next;
@@ -304,7 +310,17 @@ impl History {
             current: fresh,
             saved: fresh,
             next: fresh + 1,
+            max_steps: self.max_steps,
+            budget: self.budget,
         };
+    }
+
+    /// 设置里改了撤销的限额：马上按新的限额丢掉超出的老步骤（调小了就会丢，丢掉的撤销不回去了）。
+    /// 步数至少留 1 步；内存再小也保留最近的一步（见 [`History::trim`]）。
+    pub fn set_limits(&mut self, steps: usize, bytes: usize) {
+        self.max_steps = steps.max(1);
+        self.budget = bytes;
+        self.trim();
     }
 
     /// 即将用新图取代 `prev` 时调用：把 `prev` 记入撤销栈，重做栈作废，当前内容换新编号。
@@ -390,7 +406,8 @@ impl History {
 
     /// 超过步数或内存预算就从最老的开始丢。丢掉的步数撤销不回去了，但绝不丢最近的一步。
     fn trim(&mut self) {
-        while self.undo.len() > MAX_STEPS || (self.undo.len() > 1 && self.bytes() > HISTORY_BUDGET)
+        while self.undo.len() > self.max_steps
+            || (self.undo.len() > 1 && self.bytes() > self.budget)
         {
             self.undo.remove(0);
         }
@@ -1011,5 +1028,72 @@ mod tests {
         huge.bytes = HISTORY_BUDGET * 2;
         h.push(Arc::new(huge));
         assert_eq!(h.undo.len(), 1);
+    }
+
+    #[test]
+    fn the_defaults_are_what_the_settings_say_they_are() {
+        let (steps, bytes) = crate::config::Config::default().undo_limits();
+        assert_eq!((steps, bytes), (MAX_STEPS, HISTORY_BUDGET));
+        let h = History::default();
+        assert_eq!((h.max_steps, h.budget), (MAX_STEPS, HISTORY_BUDGET));
+    }
+
+    #[test]
+    fn the_step_limit_from_settings_applies_at_once_and_survives_a_new_picture() {
+        let mut h = History::default();
+        h.set_limits(3, usize::MAX);
+        for i in 0..10u32 {
+            h.push(pic(10 + i));
+        }
+        assert_eq!(h.undo.len(), 3, "只留最近三步");
+        assert_eq!(width(&h.undo[0].pic), 10 + 7);
+        assert_eq!(width(&h.undo[2].pic), 10 + 9);
+        // 换了一张图：限额还在，历史是新的
+        h.reset();
+        assert_eq!(h.undo.len(), 0);
+        for i in 0..10u32 {
+            h.push(pic(i + 1));
+        }
+        assert_eq!(h.undo.len(), 3);
+        // 调小：马上丢掉多出的老步骤；调大：丢掉的找不回来，只是以后能留得多些
+        h.set_limits(2, usize::MAX);
+        assert_eq!(h.undo.len(), 2);
+        assert_eq!(width(&h.undo[1].pic), 10);
+        h.set_limits(50, usize::MAX);
+        assert_eq!(h.undo.len(), 2);
+        h.push(pic(99));
+        assert_eq!(h.undo.len(), 3);
+        // 步数至少留一步
+        h.set_limits(0, usize::MAX);
+        assert_eq!(h.undo.len(), 1);
+        assert_eq!(width(&h.undo[0].pic), 99);
+    }
+
+    #[test]
+    fn the_memory_limit_from_settings_applies_at_once_and_still_keeps_the_latest_step() {
+        let mut h = History::default();
+        let fat = |w: u32| {
+            let mut p = picture::blank(w as usize, 2);
+            p.bytes = 100;
+            Arc::new(p)
+        };
+        for w in 10..15 {
+            h.push(fat(w));
+        }
+        assert_eq!(h.undo.len(), 5, "默认的限额远没到");
+        // 限额收到只放得下两张
+        h.set_limits(32, 250);
+        assert_eq!(h.undo.len(), 2);
+        assert_eq!(width(&h.undo[0].pic), 13);
+        // 收到比一张还小：最近的一步总是留着
+        h.set_limits(32, 1);
+        assert_eq!(h.undo.len(), 1);
+        assert_eq!(width(&h.undo[0].pic), 14);
+        // 限额跟着换了图也还在
+        h.reset();
+        h.push(fat(20));
+        h.push(fat(21));
+        assert_eq!(h.undo.len(), 1);
+        assert_eq!(width(&h.undo[0].pic), 21);
     }
 }

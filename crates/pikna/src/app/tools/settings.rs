@@ -1,15 +1,17 @@
-//! 设置面板：在窗口里改 `config.toml` 里的设置——常规（窗口、查看、浏览、幻灯片）、快捷键、外部工具，
-//! 以及（Windows 上）设成默认看图软件的“默认程序”页（见 [`defaults`]）。
+//! 设置窗口里的内容：在窗口里改 `config.toml` 里的设置——常规（窗口、查看、浏览、幻灯片……）、快捷键、
+//! 外部工具，以及（Windows 上）设成默认看图软件的“默认程序”页（见 [`defaults`]）。
 //!
 //! 改的和命令行 `pikna config set …`、手改文件是同一份文件，名字、检查和写法也是同一套
-//! （见 [`crate::config::setting`]）：面板只是把“名字 = 值”换成了列表与输入框。
+//! （见 [`crate::config::setting`]）：窗口只是把“名字 = 值”换成了列表与输入框。
 //! 真的去写文件由 `App` 做（[`Outcome::Change`]）：写进去、生效，再把结果交回来
-//! （[`State::synced`]）。成了，面板按文件现在的样子刷新；没成，原因写在面板里，输入的内容留着。
+//! （[`State::synced`]）。成了，窗口按文件现在的样子刷新；没成，原因写在窗口里，输入的内容留着。
 //!
-//! 各页共用最上面的“页”选择（第 0 个字段，下面空一行）。常规与快捷键两页接着是搜索框与按组分层的列表
-//! （条目多，边打字边筛；列表里每一组有个标题行，见 [`Row`]），外部工具页直接是列表；其余字段各页不同，
-//! 位置见 [`general`]、[`keys`]、[`tools`]、[`defaults`]。切页整页重建；列表里换选项、改配置时就地改文字，
-//! 列表滚到的位置不动。
+//! 窗口是铺满的停靠布局（见 [`Form::set_dock`]）：顶栏通栏的搜索框（第 [`SEARCH`] 个字段）、左边的导航树
+//! （第 [`NAV`] 个字段：一页一个节点，常规与快捷键两页下面还有按组分的子节点，见 [`Node`]），
+//! 其余字段是右边正文，各页不同，位置见 [`general`]、[`keys`]、[`tools`]、[`defaults`]。
+//! 搜索框管所有页：搜到的条目才列在常规与快捷键两页的列表里（列表里每一组有个标题行，见 [`Row`]），
+//! 导航树上每个节点写着命中几处、没命中的变暗，当前这一节没结果就自动跳到第一个有结果的节。
+//! 换页只换正文；列表里换选项、改配置时就地改文字，列表滚到的位置不动。
 
 use winit::keyboard::{Key, NamedKey};
 
@@ -19,46 +21,53 @@ use crate::config::toml::Value;
 use crate::config::{Config, MAX_TOOLS};
 use crate::keymap::{self, KeyName, Keymap, Mods, Trigger, FIXED, GROUPS};
 use crate::platform::assoc;
-use crate::ui::form::{Button, Event, Field, Form, Item, Role};
+use crate::ui::form::{Button, Event, Field, Form, Item, Role, Slot};
 use crate::ui::toolbar::Action;
 
 mod defaults;
 
-/// 面板的宽度（字号的倍数，紧凑排布之后的字号）：列表里名字与说明要并排放。
+/// 正文的最小宽度（字号的倍数，紧凑排布之后的字号）：列表里名字与说明要并排放。
 const WIDTH_EM: f32 = 40.0;
+/// 导航树的宽度（同上）：放得下“快捷键”“外部工具”这样的名字和右边的命中数。
+const NAV_EM: f32 = 12.0;
 
-/// 页选择在每一页里都是第 0 个字段，空一行（第 1 个）。
-const PAGES: usize = 0;
-/// 常规与快捷键两页：空行之后第 2 个字段是搜索框，第 3 个是列表。
-const SEARCH: usize = 2;
+/// 各页共用的两个字段：顶栏的搜索框与左边的导航树；每页自己的内容接在它们后面。
+const SEARCH: usize = 0;
+const NAV: usize = 1;
+/// 共用字段的个数：正文从这一位开始。
+const SHARED: usize = 2;
+/// 正文最后几个字段（分隔线与按钮）放在窗口底部的按钮条里，页面内容再少，按钮也贴着窗口下缘。
+const FOOT: usize = 2;
 
-/// 常规与快捷键两页的列表同时露出几行（常规页分组之后有十几行，快捷键页有七十多行）。
-const GENERAL_ROWS: usize = 9;
-const KEYS_ROWS: usize = 10;
+/// 各列表至少露出几行：窗口再矮也不会比这少（窗口高了，列表多露的行是排布时按窗口算出来的）。
+const GENERAL_ROWS: usize = 6;
+const KEYS_ROWS: usize = 6;
+const TOOLS_ROWS: usize = 5;
+const NAV_ROWS: usize = 8;
 
-/// 选中项的说明处在没有对象可说时的内容：两行空的，面板的高度才不会跟着跳。
+/// 选中项的说明处在没有对象可说时的内容：两行空的，窗口里的布局才不会跟着跳。
 const BLANK: &str = "\n ";
 
-/// 常规页其余字段的位置（列表之后空一行，第 5 个是选中那项的说明，再隔一条分隔线才是编辑的地方）。
+/// 常规页正文的字段位置（列表之后空一行，第 4 个是选中那项的说明，再隔一条分隔线才是编辑的地方）。
 mod general {
-    pub(super) const LIST: usize = 3;
-    pub(super) const ABOUT: usize = 5;
-    pub(super) const EDIT: usize = 7;
+    pub(super) const LIST: usize = 2;
+    pub(super) const ABOUT: usize = 4;
+    pub(super) const EDIT: usize = 6;
+    pub(super) const NOTE: usize = 7;
+    pub(super) const BUTTONS: usize = 9;
+}
+
+/// 快捷键页正文的字段位置（第 5 个是分隔线，第 7 个是用法说明）。
+mod keys {
+    pub(super) const LIST: usize = 2;
+    pub(super) const NOW: usize = 4;
+    pub(super) const TRIGGER: usize = 6;
     pub(super) const NOTE: usize = 8;
+    #[cfg(test)]
     pub(super) const BUTTONS: usize = 10;
 }
 
-/// 快捷键页其余字段的位置（第 6 个是分隔线，第 8 个是用法说明）。
-mod keys {
-    pub(super) const LIST: usize = 3;
-    pub(super) const NOW: usize = 5;
-    pub(super) const TRIGGER: usize = 7;
-    pub(super) const NOTE: usize = 9;
-    #[cfg(test)]
-    pub(super) const BUTTONS: usize = 11;
-}
-
-/// 外部工具页其余字段的位置（第 7 个是命令行写法的说明）。
+/// 外部工具页正文的字段位置（第 7 个是命令行写法的说明）。
 mod tools {
     pub(super) const LIST: usize = 2;
     pub(super) const NAME: usize = 4;
@@ -92,8 +101,8 @@ enum Page {
 impl Page {
     const ALL: [Page; 4] = [Page::General, Page::Keys, Page::Tools, Page::Defaults];
 
-    /// 标签栏里的页，按顺序。
-    fn tabs() -> &'static [Page] {
+    /// 导航树里出现的页，按顺序（“默认程序”只在能一键设默认的系统上有）。
+    fn shown() -> &'static [Page] {
         let shown = if assoc::CAN_CLAIM { 4 } else { 3 };
         &Page::ALL[..shown]
     }
@@ -107,15 +116,6 @@ impl Page {
         }
     }
 
-    fn index(self) -> usize {
-        Page::tabs().iter().position(|p| *p == self).unwrap_or(0)
-    }
-
-    fn at(i: usize) -> Page {
-        let tabs = Page::tabs();
-        tabs[i.min(tabs.len() - 1)]
-    }
-
     /// 这一页的列表是第几个字段（默认程序页没有列表，焦点落回的位置是第一个勾选框）。
     fn list(self) -> usize {
         match self {
@@ -126,10 +126,69 @@ impl Page {
         }
     }
 
-    /// 这一页的列表上面有搜索框吗。
-    fn searchable(self) -> bool {
+    /// 这一页的列表是按搜索框里的词筛的（外部工具页的列表一项不少，只把没命中的变暗）。
+    fn filtered(self) -> bool {
         matches!(self, Page::General | Page::Keys)
     }
+}
+
+/// 导航树里的一个节点：一整页，或常规、快捷键两页里的一组（正文只列这一组）。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Node {
+    Page(Page),
+    Group(Page, &'static str),
+}
+
+impl Node {
+    fn page(self) -> Page {
+        match self {
+            Node::Page(page) | Node::Group(page, _) => page,
+        }
+    }
+
+    fn group(self) -> Option<&'static str> {
+        match self {
+            Node::Page(_) => None,
+            Node::Group(_, group) => Some(group),
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            Node::Page(page) => page.title(),
+            Node::Group(_, group) => group,
+        }
+    }
+
+    /// 树里缩进几层：页是顶层，组是页的子项。
+    fn depth(self) -> u8 {
+        match self {
+            Node::Page(_) => 0,
+            Node::Group(..) => 1,
+        }
+    }
+}
+
+/// 导航树里的全部节点，按从上到下的顺序：每页之后跟着它的各组。
+/// 常规页的组是设置的分组（[`Setting::group`]），快捷键页的组是命令的分组（[`GROUPS`]）。
+fn nodes() -> Vec<Node> {
+    let mut nodes = Vec::new();
+    for &page in Page::shown() {
+        nodes.push(Node::Page(page));
+        match page {
+            Page::General => {
+                for setting in Setting::ALL.iter().filter(|s| s.on_general_page()) {
+                    let node = Node::Group(page, setting.group());
+                    if !nodes.contains(&node) {
+                        nodes.push(node);
+                    }
+                }
+            }
+            Page::Keys => nodes.extend(GROUPS.iter().map(|&(title, _)| Node::Group(page, title))),
+            Page::Tools | Page::Defaults => {}
+        }
+    }
+    nodes
 }
 
 /// 常规页与快捷键页列表里的一行：一组的标题，或者一个条目
@@ -141,7 +200,9 @@ enum Row {
 }
 
 pub(super) struct State {
+    /// 正文现在是哪一页，以及（常规与快捷键两页）只列哪一组：合起来就是导航树里选中的节点（[`State::node`]）。
     page: Page,
+    group: Option<&'static str>,
     /// 配置现在的样子（改完文件、或者文件在外面被改过，都要换成新读的）。
     config: Config,
     /// 按这份配置生成的按键表：问“这个按键现在是谁的”要用。
@@ -153,14 +214,14 @@ pub(super) struct State {
     general: usize,
     command: usize,
     tool: usize,
-    /// 搜索框里的词（常规与快捷键两页用，换页清空）。
+    /// 搜索框里的词（各页共用，换页不清空）。
     query: String,
     /// 正等着录一个按键：下一下按键不进表单，而是填进输入框（见 [`State::capture`]）。
     capturing: bool,
     /// 点过一次“删除”，等着再点一次确认。
     confirm: bool,
     /// 刚才的事件是一次按钮点击，而且要改设置：改完之后按钮可能因为“用完了”（绑好了、保存了）停用，
-    /// 表单会把焦点送回最上面的页选择；这时改送到列表上，接着挑下一项才顺手（见 [`State::settle_focus`]）。
+    /// 表单会把焦点送回最前面的搜索框；这时改送到列表上，接着挑下一项才顺手（见 [`State::settle_focus`]）。
     pressed: bool,
     /// 上一次操作的结果：成功时说改了什么，失败时说为什么没改。
     note: String,
@@ -171,25 +232,51 @@ pub(super) struct State {
     restorable: usize,
 }
 
-/// 打开设置面板，停在常规页。
-pub(super) fn open(config: &Config) -> Tool {
-    open_at(config, Page::General)
+/// 设置窗口打开时停在哪一页。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(in crate::app) enum Landing {
+    /// 常规页（菜单里的“设置…”）。
+    General,
+    /// “默认程序”页（右键菜单里的“设为默认看图软件”）。
+    DefaultApps,
 }
 
-/// 打开设置面板，直接停在“默认程序”页（右键菜单里的“设为默认看图软件”）。
-pub(super) fn open_defaults(config: &Config) -> Tool {
-    open_at(config, Page::Defaults)
+impl Landing {
+    fn page(self) -> Page {
+        match self {
+            Landing::General => Page::General,
+            Landing::DefaultApps => Page::Defaults,
+        }
+    }
 }
 
-fn open_at(config: &Config, page: Page) -> Tool {
+/// 做出设置窗口里的内容：铺满整个窗口的表单（停靠布局，见 [`Form::set_dock`]），停在 `landing` 那一页。
+pub(super) fn open(config: &Config, landing: Landing) -> Tool {
     let mut state = State::new(config);
-    state.page = page;
+    state.page = landing.page();
     let mut form = Form::new("设置", state.fields());
+    dock(&mut form);
     form.set_width(WIDTH_EM);
-    // 条目多：字小一点、行挨紧一点，同样大的面板里能看到更多
+    // 条目多：字小一点、行挨紧一点，同样大的窗口里能看到更多
     form.set_compact(true);
+    form.set_dock(NAV_EM);
+    state.show_nav(&mut form);
     state.refresh(&mut form);
+    if landing == Landing::DefaultApps {
+        // 冲着设默认来的：键盘直接落在第一个勾选框上
+        form.focus_on(state.page.list());
+    }
     Tool::new(form, super::State::Settings(Box::new(state)))
+}
+
+/// 把窗口里的字段分到停靠布局的各块：搜索框在顶栏，导航树在侧栏，正文最后的分隔线与按钮在底部的按钮条里。
+fn dock(form: &mut Form) {
+    form.set_slot(SEARCH, Slot::Top);
+    form.set_slot(NAV, Slot::Side);
+    let n = form.field_count();
+    for i in n.saturating_sub(FOOT).max(SHARED)..n {
+        form.set_slot(i, Slot::Foot);
+    }
 }
 
 /// 开关显示成“开”“关”，别的照 `show_value`。
@@ -260,6 +347,7 @@ impl State {
         let keymap = Keymap::from_config(config).0;
         State {
             page: Page::General,
+            group: None,
             config: config.clone(),
             bound: bound_triggers(&keymap),
             keymap,
@@ -304,12 +392,13 @@ impl State {
             .all(|term| hay.iter().any(|h| h.contains(term)))
     }
 
-    /// 常规页现在列出的行：按组分层，搜索筛掉的条目不列，空了的组连标题一起去掉。
-    fn general_rows(&self) -> Vec<Row> {
+    /// 常规页列出的行：按组分层，搜索筛掉的条目不列，空了的组连标题一起去掉；
+    /// 只看某一组（`only`）时那一组的标题也不列（导航树里已经选着它了）。
+    fn general_rows(&self, only: Option<&str>) -> Vec<Row> {
         let mut rows = Vec::new();
         let mut group = "";
         for (k, setting) in Setting::ALL.iter().enumerate() {
-            if !setting.on_general_page() {
+            if !setting.on_general_page() || only.is_some_and(|g| g != setting.group()) {
                 continue;
             }
             let value = value_text(&setting.current(&self.config));
@@ -323,7 +412,7 @@ impl State {
             if !hit {
                 continue;
             }
-            if setting.group() != group {
+            if only.is_none() && setting.group() != group {
                 group = setting.group();
                 rows.push(Row::Heading(group));
             }
@@ -332,12 +421,18 @@ impl State {
         rows
     }
 
-    /// 快捷键页现在列出的行：按 [`GROUPS`] 分层；搜索认命令的说明、名字、所在的组与它现在的按键。
-    fn key_rows(&self) -> Vec<Row> {
+    /// 快捷键页列出的行：按 [`GROUPS`] 分层；搜索认命令的说明、名字、所在的组与它现在的按键；
+    /// 只看某一组（`only`）时那一组的标题也不列。
+    fn key_rows(&self, only: Option<&str>) -> Vec<Row> {
         let mut rows = Vec::new();
         for (title, actions) in GROUPS {
+            if only.is_some_and(|g| g != *title) {
+                continue;
+            }
             let start = rows.len();
-            rows.push(Row::Heading(title));
+            if only.is_none() {
+                rows.push(Row::Heading(title));
+            }
             for action in *actions {
                 let Some(k) = command_slot(*action) else {
                     continue;
@@ -348,7 +443,7 @@ impl State {
                     rows.push(Row::Entry(k));
                 }
             }
-            if rows.len() == start + 1 {
+            if only.is_none() && rows.len() == start + 1 {
                 rows.pop();
             }
         }
@@ -358,10 +453,70 @@ impl State {
     /// 当前这一页列表里的行（外部工具页没有分组，用不着）。
     fn rows(&self) -> Vec<Row> {
         match self.page {
-            Page::General => self.general_rows(),
-            Page::Keys => self.key_rows(),
+            Page::General => self.general_rows(self.group),
+            Page::Keys => self.key_rows(self.group),
             Page::Tools | Page::Defaults => Vec::new(),
         }
+    }
+
+    /// 外部工具里命中搜索的（序号），没有搜索词就是全部。
+    fn tool_hits(&self) -> Vec<usize> {
+        self.config
+            .tools
+            .iter()
+            .take(MAX_TOOLS)
+            .enumerate()
+            .filter(|(_, tool)| {
+                self.found_in(&[&tool.name, &tool.run, tool.key.as_deref().unwrap_or("")])
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// 导航树里选中的节点。
+    fn node(&self) -> Node {
+        match self.group {
+            Some(group) => Node::Group(self.page, group),
+            None => Node::Page(self.page),
+        }
+    }
+
+    /// 搜索在 `node` 下命中几处。
+    fn hits(&self, node: Node) -> usize {
+        let entries = |rows: Vec<Row>| rows.iter().filter(|r| matches!(r, Row::Entry(_))).count();
+        match (node.page(), node.group()) {
+            (Page::General, group) => entries(self.general_rows(group)),
+            (Page::Keys, group) => entries(self.key_rows(group)),
+            (Page::Tools, _) => self.tool_hits().len(),
+            (Page::Defaults, _) => usize::from(self.defaults_hit()),
+        }
+    }
+
+    /// 导航树里的各项：缩进成树；搜索框里有词时，右边写命中几处，没命中的节点变暗。
+    fn nav_items(&self) -> Vec<Item> {
+        let searching = !self.query.trim().is_empty();
+        nodes()
+            .into_iter()
+            .map(|node| {
+                let hits = if searching { self.hits(node) } else { 1 };
+                let item = match hits {
+                    0 => Item::dimmed(node.title(), ""),
+                    n if searching => Item::new(node.title(), &n.to_string()),
+                    _ => Item::new(node.title(), ""),
+                };
+                item.nested(node.depth())
+            })
+            .collect()
+    }
+
+    /// 导航树换成现在的样子（命中数、选中的节点）。
+    fn show_nav(&self, form: &mut Form) {
+        let at = nodes()
+            .iter()
+            .position(|n| *n == self.node())
+            .unwrap_or_default();
+        form.set_items(NAV, self.nav_items());
+        form.set_selected(NAV, at);
     }
 
     /// 当前页选中的条目。
@@ -420,21 +575,32 @@ impl State {
 
     // ───────────── 内容 ─────────────
 
+    /// 窗口里的全部字段：顶栏的搜索框、左边的导航树（里面的内容由 [`State::show_nav`] 填），再是正文。
     fn fields(&self) -> Vec<Field> {
-        let pages: Vec<&str> = Page::tabs().iter().map(|p| p.title()).collect();
-        // 页选择与下面的内容之间空一行：标签栏不挤在列表上
-        let mut fields = vec![Field::choice("", &pages, self.page.index()), Field::Gap];
-        fields.extend(match self.page {
+        let mut fields = vec![
+            self.search_field(),
+            Field::list_of(Vec::new(), 0, NAV_ROWS)
+                .with_flex(NAV_ROWS)
+                .with_plain(),
+        ];
+        debug_assert_eq!(fields.len(), SHARED);
+        fields.extend(self.body_fields());
+        fields
+    }
+
+    /// 正文的字段（每页不同，位置见各页的常量模块）。
+    fn body_fields(&self) -> Vec<Field> {
+        match self.page {
             Page::General => self.general_fields(),
             Page::Keys => self.keys_fields(),
             Page::Tools => self.tools_fields(),
             Page::Defaults => self.defaults_fields(),
-        });
-        fields
+        }
     }
 
     fn search_field(&self) -> Field {
-        Field::input("搜索", &self.query, 60).with_hint("名称、说明或按键，如 缩放、字号、Ctrl")
+        Field::input("搜索", &self.query, 60)
+            .with_hint("在所有设置、快捷键、外部工具里找，如 缩放、字号、Ctrl")
     }
 
     /// 选中的那项设置：（说明，编辑它的字段，底下的按钮）。
@@ -458,16 +624,15 @@ impl State {
     }
 
     fn general_fields(&self) -> Vec<Field> {
-        let rows = self.general_rows();
+        let rows = self.rows();
         let (about, edit, buttons) = self.general_detail();
         vec![
-            self.search_field(),
             Field::list_of(
                 self.list_items(&rows),
                 Self::selected_row(&rows, self.general),
                 GENERAL_ROWS,
             )
-            .with_full_height(),
+            .with_flex(GENERAL_ROWS),
             Field::Gap,
             Field::text(&about),
             Field::Rule,
@@ -488,15 +653,14 @@ impl State {
     }
 
     fn keys_fields(&self) -> Vec<Field> {
-        let rows = self.key_rows();
+        let rows = self.rows();
         vec![
-            self.search_field(),
             Field::list_of(
                 self.list_items(&rows),
                 Self::selected_row(&rows, self.command),
                 KEYS_ROWS,
             )
-            .with_full_height(),
+            .with_flex(KEYS_ROWS),
             Field::Gap,
             Field::text(&self.command_now()),
             Field::Rule,
@@ -519,13 +683,22 @@ impl State {
 
     /// 外部工具的列表：已有的几个，没满的话最后加一项“新建”。
     fn tool_items(&self) -> Vec<Item> {
+        let hits = self.tool_hits();
         let mut items: Vec<Item> = self
             .config
             .tools
             .iter()
             .take(MAX_TOOLS)
             .enumerate()
-            .map(|(i, tool)| Item::new(&format!("{}. {}", i + 1, tool.name), &tool.run))
+            .map(|(i, tool)| {
+                let name = format!("{}. {}", i + 1, tool.name);
+                // 搜索着的时候没命中的变暗（一项不少地列着：序号就是配置里的序号）
+                if hits.contains(&i) {
+                    Item::new(&name, &tool.run)
+                } else {
+                    Item::dimmed(&name, &tool.run)
+                }
+            })
             .collect();
         if items.len() < MAX_TOOLS {
             items.push(Item::new("＋ 新建外部工具", ""));
@@ -553,7 +726,7 @@ impl State {
     fn tools_fields(&self) -> Vec<Field> {
         let (name, run, key) = self.tool_texts();
         vec![
-            Field::list_of(self.tool_items(), self.tool, 5),
+            Field::list_of(self.tool_items(), self.tool, TOOLS_ROWS).with_flex(TOOLS_ROWS),
             Field::Gap,
             Field::input("名称", &name, 40).with_hint("菜单里显示的名字，如 画图"),
             Field::input("命令行", &run, 400).with_hint("如 mspaint.exe \"%f\""),
@@ -573,13 +746,16 @@ impl State {
         ]
     }
 
-    /// 整页重建（切页）；`focus` 是重建后键盘焦点放哪个字段，没说就留在原来的字段。
+    /// 正文整个重建（换页）：搜索框与导航树不动（框里的字、树滚到的位置都留着），
+    /// `focus` 是重建后键盘焦点放哪个字段，没说就留在原来的字段。
     fn rebuild(&self, form: &mut Form, focus: Option<usize>) {
         let focus = focus.or_else(|| form.focused());
-        form.replace("设置", self.fields());
+        form.replace_after(SHARED, self.body_fields());
+        dock(form);
         if let Some(i) = focus {
             form.focus_on(i);
         }
+        self.show_nav(form);
         self.refresh(form);
     }
 
@@ -625,6 +801,8 @@ impl State {
             }
             Page::Defaults => self.show_defaults(form),
         }
+        // 值变了，搜索命中的条目也可能跟着变
+        self.show_nav(form);
         self.refresh(form);
     }
 
@@ -636,29 +814,79 @@ impl State {
         form.set_selected(list, Self::selected_row(&rows, self.entry()));
     }
 
-    /// 搜索的词变了：按它重新列，选中的条目被筛掉了就改选第一个留下的，说明与编辑区跟着换。
-    fn refilter(&mut self, form: &mut Form) {
-        let rows = self.rows();
-        let kept = rows.contains(&Row::Entry(self.entry()));
-        let first = rows.iter().find_map(|r| match r {
-            Row::Entry(k) => Some(*k),
-            Row::Heading(_) => None,
-        });
-        if let (false, Some(k)) = (kept, first) {
-            match self.page {
-                Page::General => {
+    /// 选中的条目不在现在列出的行里（被搜索、被所在的组筛掉了）：改选第一个留下的；返回选中的有没有换。
+    /// 外部工具页的列表一项不少：搜索着，选中的没命中而别的命中了，就改选第一个命中的。
+    fn settle_entry(&mut self) -> bool {
+        match self.page {
+            Page::General | Page::Keys => {
+                let rows = self.rows();
+                if rows.contains(&Row::Entry(self.entry())) {
+                    return false;
+                }
+                let first = rows.iter().find_map(|r| match r {
+                    Row::Entry(k) => Some(*k),
+                    Row::Heading(_) => None,
+                });
+                let Some(k) = first else { return false };
+                if self.page == Page::General {
                     self.general = k;
-                    self.show_general(form);
-                }
-                Page::Keys => {
+                } else {
                     self.command = k;
-                    form.set_text(keys::NOW, &self.command_now());
                 }
-                Page::Tools | Page::Defaults => {}
+                true
+            }
+            Page::Tools => {
+                let hits = self.tool_hits();
+                if self.query.trim().is_empty() || hits.contains(&self.tool) {
+                    return false;
+                }
+                let Some(&first) = hits.first() else {
+                    return false;
+                };
+                self.tool = first;
+                true
+            }
+            Page::Defaults => false,
+        }
+    }
+
+    /// 搜索的词变了、或换了一组：按它重新列，选中的条目被筛掉了就改选第一个留下的，
+    /// 说明与编辑区跟着换；导航树上的命中数也跟着换。
+    fn refilter(&mut self, form: &mut Form) {
+        if self.settle_entry() {
+            match self.page {
+                Page::General => self.show_general(form),
+                Page::Keys => form.set_text(keys::NOW, &self.command_now()),
+                Page::Tools => self.fill_tool(form),
+                Page::Defaults => {}
             }
         }
-        self.show_rows(form);
+        match self.page {
+            Page::General | Page::Keys => self.show_rows(form),
+            Page::Tools => {
+                form.set_items(tools::LIST, self.tool_items());
+                form.set_selected(tools::LIST, self.tool);
+            }
+            Page::Defaults => {}
+        }
+        self.show_nav(form);
         self.refresh(form);
+    }
+
+    /// 导航树里选了 `node`，或者搜索把窗口带到了它：换到那一页、那一组。同一页里换组只重列列表，
+    /// 换了页正文整个重建；`focus` 是换页之后键盘焦点放哪个字段。
+    fn go(&mut self, form: &mut Form, node: Node, focus: usize) {
+        let new_page = node.page() != self.page;
+        self.page = node.page();
+        self.group = node.group();
+        self.note.clear();
+        self.capturing = false;
+        if new_page {
+            self.settle_entry();
+            self.rebuild(form, Some(focus));
+        } else {
+            self.refilter(form);
+        }
     }
 
     // ───────────── 提示与按钮的可用状态 ─────────────
@@ -787,15 +1015,13 @@ impl State {
             Event::None => Outcome::Stay,
             Event::Cancel => Outcome::Close,
             Event::Button(id) => self.on_button(form, id, confirming),
-            Event::Changed(PAGES) => {
-                self.page = Page::at(form.selected(PAGES));
-                self.note.clear();
-                self.query.clear();
-                self.capturing = false;
-                self.rebuild(form, Some(PAGES));
+            Event::Changed(NAV) => {
+                if let Some(node) = nodes().get(form.selected(NAV)).copied() {
+                    self.go(form, node, NAV);
+                }
                 Outcome::Stay
             }
-            Event::Changed(i) if self.page.searchable() && i == SEARCH => {
+            Event::Changed(SEARCH) => {
                 self.searched(form);
                 Outcome::Stay
             }
@@ -808,7 +1034,17 @@ impl State {
         }
     }
 
-    /// 搜索框里改了字。
+    /// 窗口已经开着，又要求停在 `landing` 那一页（右键菜单里的“设为默认看图软件”）：换过去；
+    /// 本来就在那一页就不动。
+    pub(super) fn land(&mut self, form: &mut Form, landing: Landing) {
+        let page = landing.page();
+        if self.page == page {
+            return;
+        }
+        self.go(form, Node::Page(page), page.list());
+    }
+
+    /// 搜索框里改了字。这一节没有结果而别的节有，就跳到树里第一个有结果的节：打字的人不用先猜结果在哪一页。
     fn searched(&mut self, form: &mut Form) {
         let query = form.input(SEARCH).to_string();
         if query == self.query {
@@ -817,6 +1053,11 @@ impl State {
         self.query = query;
         self.note.clear();
         self.capturing = false;
+        if !self.query.trim().is_empty() && self.hits(self.node()) == 0 {
+            if let Some(node) = nodes().into_iter().find(|n| self.hits(*n) > 0) {
+                return self.go(form, node, SEARCH);
+            }
+        }
         self.refilter(form);
     }
 
@@ -863,9 +1104,9 @@ impl State {
         Outcome::Stay
     }
 
-    /// 焦点在有字的搜索框里：这时按 Esc 或“关闭”是清掉搜索，而不是关面板。
+    /// 焦点在有字的搜索框里：这时按 Esc 或“关闭”是清掉搜索，而不是关窗口。
     fn clearing_search(&self, form: &Form) -> bool {
-        self.page.searchable() && form.focused() == Some(SEARCH) && !form.input(SEARCH).is_empty()
+        form.focused() == Some(SEARCH) && !form.input(SEARCH).is_empty()
     }
 
     fn on_button(&mut self, form: &mut Form, id: &'static str, confirming: bool) -> Outcome {
@@ -875,7 +1116,7 @@ impl State {
             return Outcome::Stay;
         }
         // 搜索什么都没找到：下面没有对象可改（按钮已经停用，硬点也不理）
-        if id != "close" && self.page.searchable() && !self.has_match() {
+        if id != "close" && self.page.filtered() && !self.has_match() {
             return Outcome::Stay;
         }
         if self.page == Page::Defaults {
@@ -1119,10 +1360,10 @@ impl State {
         self.settle_focus(form);
     }
 
-    /// 点按钮改完设置之后：那个按钮要是因为“用完了”停用了，表单已经把焦点送回了页选择；
+    /// 点按钮改完设置之后：那个按钮要是因为“用完了”停用了，表单已经把焦点送回了最前面的搜索框；
     /// 改送到列表上（键盘接着往下挑一项）。焦点本来就在别处的（如输入框、没停用的按钮）不动。
     fn settle_focus(&mut self, form: &mut Form) {
-        if std::mem::take(&mut self.pressed) && form.focused() == Some(PAGES) {
+        if std::mem::take(&mut self.pressed) && form.focused() == Some(SEARCH) {
             form.focus_on(self.page.list());
         }
     }

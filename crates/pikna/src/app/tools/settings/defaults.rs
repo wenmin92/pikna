@@ -1,4 +1,4 @@
-//! 设置面板的“默认程序”页（Windows）：勾上要设成默认看图软件的格式，一键设成默认。
+//! 设置窗口的“默认程序”页（Windows）：勾上要设成默认看图软件的格式，一键设成默认。
 //!
 //! 勾的是几组常见的组合（[`PRESETS`]），底下再有一个框自己写别的格式或扩展名；写法与命令行
 //! `pikna set-default`、配置里的 `default_app.formats` 是同一种格式表达式（见 [`choice`]），
@@ -12,9 +12,9 @@ use super::{Job, Outcome, State, BLANK};
 use crate::platform::assoc::choice::{self, PRESETS};
 use crate::ui::form::{Button, Field, Form, Role};
 
-/// 这一页的字段位置（接在页选择与空行之后）：开头一段说明，接着每组一个勾选框，
+/// 这一页的字段位置（接在搜索框与导航树之后）：开头一段说明，接着每组一个勾选框，
 /// 然后是写其余格式的输入框、一段两行的提示、分隔线与按钮。
-const INTRO: usize = 2;
+const INTRO: usize = super::SHARED;
 pub(super) const FIRST: usize = INTRO + 1;
 const EXTRA: usize = FIRST + PRESETS.len();
 pub(super) const NOTE: usize = EXTRA + 1;
@@ -35,6 +35,16 @@ fn two_lines(text: &str) -> String {
 }
 
 impl State {
+    /// 搜索框里的词在这一页里找得到吗：页名、说明、每组格式的名字与成员都算。
+    pub(super) fn defaults_hit(&self) -> bool {
+        let mut haystacks = vec!["默认程序", "默认看图软件", "格式", "扩展名", INTRO_TEXT];
+        for preset in PRESETS {
+            haystacks.push(preset.label);
+            haystacks.push(preset.members);
+        }
+        self.found_in(&haystacks)
+    }
+
     /// 这一页现在显示的格式表达式：这趟改过还没用上的，没有就是配置里的。
     fn defaults_expr(&self) -> String {
         self.draft.clone().unwrap_or_else(|| {

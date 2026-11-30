@@ -29,6 +29,33 @@ pub(super) fn room_for(now: Placement, min: (u32, u32), want_w: u32, wa: Rect) -
     )
 }
 
+/// 设置窗口一开始的宽与高（单位是字号）。
+const SETTINGS_W_EM: f64 = 68.0;
+const SETTINGS_H_EM: f64 = 46.0;
+
+/// 设置窗口一开始多大（像素）：宽高各是 [`SETTINGS_W_EM`]、[`SETTINGS_H_EM`] 个字号，
+/// 不超过工作区的九成，也不小于表单放得下的最小尺寸 `min`（工作区太小时，放得下表单优先）。
+pub(super) fn settings_size(em: u32, min: (u32, u32), wa: Rect) -> (u32, u32) {
+    let side = |units: f64, floor: u32, room: f64| -> u32 {
+        let wanted = (units * f64::from(em)).round() as u32;
+        wanted.min((room * 0.9).max(0.0) as u32).max(floor)
+    };
+    (
+        side(SETTINGS_W_EM, min.0, wa.w),
+        side(SETTINGS_H_EM, min.1, wa.h),
+    )
+}
+
+/// 把 `size`（外框）大小的窗口居中放在 `over`（另一个窗口的外框：大小与左上角）上，
+/// 再挪回工作区 `wa` 之内；放不下时贴着工作区的左上角。设置窗口就这样出现：
+/// 正压在主窗口当中，但不会有半截在屏幕外面。
+pub(super) fn centered_over(over: Placement, size: (u32, u32), wa: Rect) -> (i32, i32) {
+    let ((ow, oh), (ox, oy)) = over;
+    let x = i64::from(ox) + (i64::from(ow) - i64::from(size.0)) / 2;
+    let y = i64::from(oy) + (i64::from(oh) - i64::from(size.1)) / 2;
+    (inside(x, size.0, wa.x, wa.w), inside(y, size.1, wa.y, wa.h))
+}
+
 /// 把 `[pos, pos + len)` 挪进 `[lo, lo + room)`；放不下时贴着起点。
 fn inside(pos: i64, len: u32, lo: f64, room: f64) -> i32 {
     let lo = lo.round() as i64;
@@ -114,6 +141,68 @@ mod tests {
         // 本来就伸出去的窗口（比如挪到了屏幕外）也被拉回来
         let (_, pos) = room_for(((800, 600), (-300, -40)), PANEL, 0, WA);
         assert_eq!(pos, (0, 0));
+    }
+
+    #[test]
+    fn the_settings_window_opens_dead_center_on_the_main_window() {
+        // 主窗口 800×600，左上角 (100, 50)：外框 640×480 的窗口正压在它当中
+        let at = centered_over(((800, 600), (100, 50)), (640, 480), WA);
+        assert_eq!(at, (100 + (800 - 640) / 2, 50 + (600 - 480) / 2));
+        // 比主窗口还大也居中（伸出主窗口，只要还在工作区里）
+        let at = centered_over(((400, 300), (800, 400)), (640, 480), WA);
+        assert_eq!(at, (800 - 120, 400 - 90));
+    }
+
+    #[test]
+    fn the_settings_window_is_pulled_back_into_the_work_area() {
+        // 主窗口贴着右下角：居中之后会伸出屏幕，挪回来
+        let at = centered_over(((300, 200), (1700, 900)), (640, 480), WA);
+        assert_eq!(at, (1920 - 640, 1040 - 480));
+        // 主窗口有一部分在屏幕外面
+        let at = centered_over(((300, 200), (-250, -150)), (640, 480), WA);
+        assert_eq!(at, (0, 0));
+        // 另一块显示器（工作区不从 0 开始）
+        let right = Rect {
+            x: 1920.0,
+            y: 0.0,
+            w: 1280.0,
+            h: 1024.0,
+        };
+        let at = centered_over(((300, 200), (3000, 700)), (640, 480), right);
+        assert_eq!(at, (3200 - 640, 1024 - 480));
+        // 工作区比窗口还小：贴着左上角，不乱跑
+        let tiny = Rect {
+            x: 10.0,
+            y: 20.0,
+            w: 300.0,
+            h: 200.0,
+        };
+        assert_eq!(
+            centered_over(((800, 600), (0, 0)), (640, 480), tiny),
+            (10, 20)
+        );
+        // 极端的坐标不会溢出
+        let _ = centered_over(((u32::MAX, u32::MAX), (i32::MAX, i32::MIN)), (640, 480), WA);
+    }
+
+    #[test]
+    fn the_settings_window_is_big_enough_but_fits_the_screen() {
+        let min = (500, 300);
+        // 字号 13：68×13 = 884，46×13 = 598
+        assert_eq!(settings_size(13, min, WA), (884, 598));
+        // 字号大了窗口跟着大，但不超过工作区的九成（1920×0.9、1040×0.9）
+        assert_eq!(settings_size(20, min, WA), (1360, 920));
+        assert_eq!(settings_size(26, min, WA), (1728, 936));
+        // 工作区小：不超过九成
+        let small = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 800.0,
+            h: 600.0,
+        };
+        assert_eq!(settings_size(13, min, small), (720, 540));
+        // 九成还不够放下表单：表单优先
+        assert_eq!(settings_size(13, (780, 580), small), (780, 580));
     }
 
     #[test]

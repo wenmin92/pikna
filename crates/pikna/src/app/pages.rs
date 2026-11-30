@@ -9,7 +9,7 @@ use std::time::Instant;
 use winit::event_loop::ActiveEventLoop;
 
 use super::animation::stepped;
-use super::{App, Pending, FAILED_FLASH, PRELOAD_MAX_FILE};
+use super::{App, Pending, FAILED_FLASH};
 use crate::cache::Slot;
 use crate::source::Source;
 use crate::ui::overlay::Tone;
@@ -94,7 +94,7 @@ impl App {
     pub(super) fn page_ahead(&mut self) -> Option<Source> {
         let doc = self.pic.as_ref()?.doc?;
         let file = self.shown.as_ref()?;
-        if file.byte_len().is_none_or(|n| n > PRELOAD_MAX_FILE) {
+        if file.byte_len().is_none_or(|n| n > self.preload_max) {
             return None;
         }
         let next = file.page(stepped(doc.index, self.nav_dir, doc.count));

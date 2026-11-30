@@ -168,7 +168,7 @@ pub enum Action {
     Escape,
     /// 在光标处弹出右键菜单（鼠标右键、菜单键的默认动作）。
     ShowMenu,
-    /// 设置面板：在窗口里改配置文件里的设置、快捷键与外部工具（和命令行 `pikna config` 改的是同一份文件）。
+    /// 设置窗口：在窗口里改配置文件里的设置、快捷键与外部工具（和命令行 `pikna config` 改的是同一份文件）。
     /// 没有工具栏按钮，只出现在右键菜单与快捷键里。
     Settings,
     /// 操作一览：把现在生效的快捷键与鼠标操作列成一页，给新用户看（第一次启动时自己弹出一次）。
@@ -655,8 +655,6 @@ impl Look {
             // 开着的永远能关；要打开得有图，而且不能正在改图（面板与工具面板抢地方）
             Action::Exif => self.exif_on || (self.has_picture && !self.tool_open),
             Action::OnTop => self.can_pin,
-            // 面板开着时让位（设置面板自己占着窗口，也不与别的面板同时开）
-            Action::Settings => !self.tool_open,
             // 命令面板是面板：开着别的面板时让位（命令面板开着时再按它的键是关掉，由面板自己处理）
             Action::Palette => !self.tool_open,
             // 开着的永远能关；要打开不能正在改图（面板与工具面板抢地方）
@@ -668,6 +666,8 @@ impl Look {
             | Action::Escape
             | Action::ShowMenu
             | Action::EditConfig
+            // 设置是自己的窗口，不与面板抢画面，什么时候都能开
+            | Action::Settings
             | Action::SetDefault => true,
             Action::Tool(n) => self.has_file && usize::from(n) < self.tool_count,
         }

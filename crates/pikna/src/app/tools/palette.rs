@@ -419,7 +419,7 @@ impl State {
                     }
                 }
             }
-            // 词还在名字框里时，Esc 先把它清掉，再按一下才关面板（和文件列表、设置面板的搜索框一样）
+            // 词还在名字框里时，Esc 先把它清掉，再按一下才关面板（和文件列表、设置窗口的搜索框一样）
             Event::Cancel | Event::Button("close") => {
                 if form.focused() == Some(QUERY) && !form.input(QUERY).is_empty() {
                     form.set_text(QUERY, "");

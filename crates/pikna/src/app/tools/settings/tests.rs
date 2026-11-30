@@ -17,7 +17,7 @@ struct Rig {
 impl Rig {
     fn new(text: &str) -> Rig {
         Rig {
-            tool: open(&Config::parse(text)),
+            tool: open(&Config::parse(text), Landing::General),
             text: text.to_string(),
             closed: false,
             jobs: Vec::new(),
@@ -28,7 +28,7 @@ impl Rig {
     /// （真机上读的是注册表，测试不能看机器的脸色）。
     fn defaults(text: &str) -> Rig {
         let mut rig = Rig {
-            tool: open_defaults(&Config::parse(text)),
+            tool: open(&Config::parse(text), Landing::DefaultApps),
             text: text.to_string(),
             closed: false,
             jobs: Vec::new(),
@@ -39,7 +39,7 @@ impl Rig {
 
     /// 定下还记着几个扩展名的原默认程序，按钮的可用状态跟着变。
     fn remember(&mut self, n: usize) {
-        let (state, form) = self.tool.as_settings().expect("这是设置面板");
+        let (state, form) = self.tool.as_settings().expect("这是设置窗口");
         state.restorable = n;
         state.refresh(form);
     }
@@ -65,7 +65,7 @@ impl Rig {
             Outcome::Close => self.closed = true,
             Outcome::Change(ops) => self.write(&ops),
             Outcome::Defaults(job) => self.jobs.push(job),
-            _ => panic!("设置面板不该交出别的结局"),
+            _ => panic!("设置窗口不该交出别的结局"),
         }
     }
 
@@ -79,16 +79,38 @@ impl Rig {
         self.tool.settings_synced(&config, Some(result));
     }
 
+    /// 在导航树里点一个页。
     fn page(&mut self, page: Page) {
-        self.tool.form.set_selected(PAGES, page.index());
-        self.send(Event::Changed(PAGES));
+        self.node(Node::Page(page));
+    }
+
+    /// 在导航树里点一个节点（一页，或常规、快捷键页里的一组）。
+    fn node(&mut self, node: Node) {
+        let at = nodes()
+            .iter()
+            .position(|n| *n == node)
+            .expect("树里有这个节点");
+        self.tool.form.set_selected(NAV, at);
+        self.send(Event::Changed(NAV));
+    }
+
+    /// 导航树里现在的各行：（名字，右边的命中数，是不是变暗了，缩进几层）。
+    fn nav(&self) -> Vec<(String, String, bool, u8)> {
+        match self.tool.form.field(NAV) {
+            Some(Field::List(list)) => list
+                .items
+                .iter()
+                .map(|i| (i.name.clone(), i.hint.clone(), i.dim, i.depth))
+                .collect(),
+            other => panic!("导航树丢了：{other:?}"),
+        }
     }
 
     /// 面板自己的状态。
     fn state(&self) -> &State {
         match &self.tool.state {
             super::super::State::Settings(state) => state,
-            _ => panic!("这不是设置面板"),
+            _ => panic!("这不是设置窗口"),
         }
     }
 
@@ -322,6 +344,59 @@ fn a_value_out_of_range_is_refused_before_anything_is_written() {
 }
 
 #[test]
+fn the_tuning_settings_are_edited_in_the_window_like_the_older_ones() {
+    let mut rig = Rig::new("");
+    // 数字：不合适的不让应用，合适的写进文件（连表也一并建出来）
+    rig.select(setting_index(Setting::UndoSteps));
+    assert_eq!(rig.tool.form.input(general::EDIT), "32");
+    rig.type_in(general::EDIT, "500");
+    assert!(!rig.enabled("apply"));
+    assert!(rig.note(general::NOTE).contains("1～200"));
+    rig.type_in(general::EDIT, "64");
+    rig.press("apply");
+    assert_eq!(rig.config().undo_steps, Some(64));
+    assert!(rig.text.contains("[edit]"), "{}", rig.text);
+    assert_eq!(rig.items()[setting_index(Setting::UndoSteps)].1, "64");
+    // 零也是合法的值（工具栏一离开就收）
+    rig.select(setting_index(Setting::ToolbarDelay));
+    rig.type_in(general::EDIT, "0");
+    rig.press("apply");
+    assert_eq!(rig.config().toolbar_delay, Some(0));
+    // 开关：默认开着的拨掉
+    rig.select(setting_index(Setting::SlideshowFullscreen));
+    assert!(rig.tool.form.checked(general::EDIT), "默认是开着的");
+    rig.toggle(general::EDIT, false);
+    assert_eq!(rig.config().slideshow_fullscreen, Some(false));
+    assert!(!rig.config().slideshow_goes_fullscreen());
+    // 恢复默认：这一行从文件里去掉
+    rig.press("default");
+    assert_eq!(rig.config().slideshow_fullscreen, None);
+    assert!(rig.config().slideshow_goes_fullscreen());
+}
+
+#[test]
+fn the_edit_group_and_the_new_numbers_are_found_by_searching() {
+    let mut rig = Rig::new("");
+    rig.search("撤销");
+    let got: Vec<String> = rig.rows().into_iter().map(|(_, name)| name).collect();
+    let want: Vec<String> = [Setting::UndoSteps, Setting::UndoMemory]
+        .iter()
+        .map(|s| s.label().to_string())
+        .collect();
+    assert!(
+        want.iter().all(|w| got.contains(w)),
+        "搜“撤销”应找到撤销的两项设置：{got:?}"
+    );
+    // 用设置的名字搜：英文名也认
+    rig.search("corner_reach");
+    let got: Vec<String> = rig.rows().into_iter().map(|(_, name)| name).collect();
+    assert!(
+        got.contains(&Setting::CornerReach.label().to_string()),
+        "{got:?}"
+    );
+}
+
+#[test]
 fn restoring_the_default_drops_the_setting_and_is_unavailable_when_already_default() {
     let mut rig = Rig::new("[view]\nborder = \"#123456\"\n");
     rig.select(setting_index(Setting::Border));
@@ -374,7 +449,7 @@ fn the_keys_page_lists_each_command_with_its_keys() {
 
 #[test]
 fn a_commands_keys_are_told_apart_by_two_spaces_so_a_comma_key_stays_readable() {
-    // 设置面板默认绑在 Mod+, 上；再给它加一个 F9：逗号这个键和分隔符不能混在一起
+    // 设置窗口默认绑在 Mod+, 上；再给它加一个 F9：逗号这个键和分隔符不能混在一起
     let mut rig = Rig::new("[keys]\n\"F9\" = \"settings\"\n");
     rig.page(Page::Keys);
     let hint = rig.items()[command_index(Action::Settings)].1.clone();
@@ -765,16 +840,17 @@ fn the_new_slot_is_gone_when_all_the_slots_are_taken() {
 // ───────────── 页、焦点、出错与外部改动 ─────────────
 
 #[test]
-fn switching_pages_rebuilds_the_panel_and_keeps_the_focus_on_the_page_chooser() {
+fn switching_pages_rebuilds_the_body_and_keeps_the_focus_on_the_tree() {
     let mut rig = Rig::new("");
-    assert_eq!(rig.tool.form.selected(PAGES), Page::General.index());
+    assert_eq!(rig.state().node(), Node::Page(Page::General));
+    assert_eq!(rig.tool.form.selected(NAV), 0);
     rig.page(Page::Keys);
-    assert_eq!(rig.tool.form.focused(), Some(PAGES));
+    assert_eq!(rig.tool.form.focused(), Some(NAV));
     assert_eq!(rig.items().len(), FIXED.len());
     rig.page(Page::Tools);
-    assert_eq!(rig.tool.form.focused(), Some(PAGES));
+    assert_eq!(rig.tool.form.focused(), Some(NAV));
     rig.page(Page::General);
-    assert_eq!(rig.tool.form.focused(), Some(PAGES));
+    assert_eq!(rig.tool.form.focused(), Some(NAV));
     assert_eq!(rig.items().len(), Setting::ALL.len());
 }
 
@@ -795,8 +871,8 @@ fn focus_button(rig: &mut Rig, row: usize, id: &'static str) {
 }
 
 #[test]
-fn a_button_that_used_itself_up_hands_the_focus_to_the_list_not_the_page_chooser() {
-    // 快捷键页：键盘落在“绑定”上，绑好之后框清空了，“绑定”停用；表单会把焦点送回最上面的页选择，
+fn a_button_that_used_itself_up_hands_the_focus_to_the_list_not_the_search_box() {
+    // 快捷键页：键盘落在“绑定”上，绑好之后框清空了，“绑定”停用；表单会把焦点送回最前面的搜索框，
     // 面板把它改送到列表上
     let mut rig = Rig::new("");
     rig.page(Page::Keys);
@@ -854,18 +930,14 @@ fn the_focus_stays_where_it_was_when_nothing_got_disabled() {
 }
 
 #[test]
-fn the_page_chooser_keeps_the_focus_when_the_file_changes_underneath_it() {
+fn the_tree_keeps_the_focus_when_the_file_changes_underneath_it() {
     let mut rig = Rig::new("");
     rig.page(Page::Keys);
-    assert_eq!(rig.tool.form.focused(), Some(PAGES));
+    assert_eq!(rig.tool.form.focused(), Some(NAV));
     rig.text = "[keys]\n\"F10\" = \"prev\"\n".to_string();
     let config = rig.config();
     rig.tool.settings_synced(&config, None);
-    assert_eq!(
-        rig.tool.form.focused(),
-        Some(PAGES),
-        "不是按钮点出来的，不动"
-    );
+    assert_eq!(rig.tool.form.focused(), Some(NAV), "不是按钮点出来的，不动");
 }
 
 #[test]
@@ -978,12 +1050,13 @@ fn close_and_escape_close_the_panel() {
 }
 
 #[test]
-fn the_panel_is_wider_than_an_ordinary_one() {
-    let mut wide = open(&Config::default()).form;
+fn the_window_cannot_be_narrower_than_an_ordinary_panel() {
+    let mut wide = open(&Config::default(), Landing::General).form;
     wide.layout(1200, 900, 14);
     let mut plain = Form::new("普通", vec![Field::text("")]);
     plain.layout(1200, 900, 14);
-    assert!(wide.rect().w > plain.rect().w);
+    // 名字与右边的值要并排放得下：最小宽度比普通面板宽
+    assert!(wide.min_window().0 > plain.min_window().0);
 }
 
 #[test]
@@ -994,22 +1067,18 @@ fn every_page_keeps_its_groups_apart_with_rules_and_ends_with_the_buttons() {
         let form = &rig.tool.form;
         let fields: Vec<&Field> = (0..).map_while(|i| form.field(i)).collect();
         assert!(
-            matches!(fields[PAGES], Field::Choice(_)),
-            "{page:?}：最上面是分页条"
+            matches!(fields[SEARCH], Field::Input(_)) && form.slot_of(SEARCH) == Slot::Top,
+            "{page:?}：最上面通栏的是搜索框"
         );
         assert!(
-            matches!(fields[PAGES + 1], Field::Gap),
-            "{page:?}：分页条和列表之间要留空"
+            matches!(fields[NAV], Field::List(_)) && form.slot_of(NAV) == Slot::Side,
+            "{page:?}：左边是导航树"
         );
         assert!(
-            matches!(fields[page.list()], Field::List(_)),
-            "{page:?}：列表在 {} 号字段",
+            matches!(fields[page.list()], Field::List(_))
+                && form.slot_of(page.list()) == Slot::Body,
+            "{page:?}：正文里的列表在 {} 号字段",
             page.list()
-        );
-        assert_eq!(
-            matches!(fields[SEARCH], Field::Input(_)) && page != Page::Tools,
-            page.searchable(),
-            "{page:?}：搜索框只在有搜索的页上，就在列表上面"
         );
         assert!(
             matches!(fields.last(), Some(Field::Buttons(_))),
@@ -1018,6 +1087,16 @@ fn every_page_keeps_its_groups_apart_with_rules_and_ends_with_the_buttons() {
         assert!(
             matches!(fields[fields.len() - 2], Field::Rule),
             "{page:?}：按钮上面要有一条分隔线"
+        );
+        let n = fields.len();
+        assert!(
+            form.slot_of(n - 1) == Slot::Foot && form.slot_of(n - 2) == Slot::Foot,
+            "{page:?}：分隔线与按钮在窗口底部的按钮条里"
+        );
+        assert_eq!(
+            form.slot_of(n - 3),
+            Slot::Body,
+            "{page:?}：别的字段在正文里"
         );
         // 列表带着说明（挑一项）、编辑区（改这一项）、按钮：三块之间隔着两条线；
         // 外部工具页的列表下面直接是输入框，没有说明可隔，列表自己的框就是边界，只剩按钮上面那一条
@@ -1298,17 +1377,19 @@ fn a_search_also_finds_a_setting_by_its_current_value_and_its_config_name() {
 }
 
 #[test]
-fn the_search_box_starts_empty_on_every_page_and_changing_pages_clears_it() {
+fn the_search_box_belongs_to_every_page_and_changing_pages_keeps_what_was_typed() {
     let mut rig = Rig::new("");
+    rig.search("zoom");
     rig.page(Page::Keys);
-    rig.search("blur");
+    assert_eq!(rig.tool.form.input(SEARCH), "zoom");
+    // 快捷键页的列表按它筛着
+    let kept = rig.rows().iter().filter(|(heading, _)| !heading).count();
+    assert!(kept > 0 && kept < FIXED.len(), "筛出来 {kept} 个");
     rig.page(Page::General);
-    assert_eq!(rig.tool.form.input(SEARCH), "");
-    assert_eq!(rig.headings(), group_titles());
-    rig.search("字号");
+    assert_eq!(rig.tool.form.input(SEARCH), "zoom");
+    rig.search("");
     rig.page(Page::Keys);
-    assert_eq!(rig.tool.form.input(SEARCH), "");
-    assert_eq!(rig.headings().len(), GROUPS.len());
+    assert_eq!(rig.headings().len(), GROUPS.len(), "清掉搜索，整张表回来");
 }
 
 #[test]
@@ -1335,18 +1416,300 @@ fn escape_in_a_filled_search_box_clears_it_before_the_panel_closes() {
 }
 
 #[test]
-fn a_list_that_is_filtered_keeps_its_height_so_the_panel_does_not_jump() {
+fn a_list_that_is_filtered_keeps_its_height_so_the_window_does_not_jump() {
     let mut rig = Rig::new("");
     rig.page(Page::Keys);
-    let height = |rig: &mut Rig| {
+    let rows = |rig: &mut Rig| {
         rig.tool.form.layout(1200, 900, 14);
-        rig.tool.form.rect().h
+        (rig.list().rows, rig.tool.form.min_window())
     };
-    let all = height(&mut rig);
+    let all = rows(&mut rig);
     rig.search("zoom");
-    assert_eq!(height(&mut rig), all);
+    assert_eq!(rows(&mut rig), all);
     rig.search("zzz不存在");
-    assert_eq!(height(&mut rig), all);
+    assert_eq!(rows(&mut rig), all);
+}
+
+// ───────────── 导航树 ─────────────
+
+/// 导航树里的（名字，缩进）。
+fn nav_names(rig: &Rig) -> Vec<(String, u8)> {
+    rig.nav()
+        .into_iter()
+        .map(|(name, _, _, depth)| (name, depth))
+        .collect()
+}
+
+/// 列表里现在列着多少个条目（不算标题）。
+fn listed(rig: &Rig) -> usize {
+    rig.rows().iter().filter(|(heading, _)| !heading).count()
+}
+
+#[test]
+fn the_tree_has_each_page_with_its_groups_one_level_below() {
+    let rig = Rig::new("");
+    let mut want: Vec<(String, u8)> = vec![("常规".to_string(), 0)];
+    want.extend(group_titles().into_iter().map(|g| (g.to_string(), 1)));
+    want.push(("快捷键".to_string(), 0));
+    want.extend(GROUPS.iter().map(|(title, _)| ((*title).to_string(), 1)));
+    want.push(("外部工具".to_string(), 0));
+    if assoc::CAN_CLAIM {
+        want.push(("默认程序".to_string(), 0));
+    }
+    assert_eq!(nav_names(&rig), want);
+    // 没搜索的时候没有命中数，也没有变暗的
+    assert!(rig
+        .nav()
+        .iter()
+        .all(|(_, hint, dim, _)| hint.is_empty() && !dim));
+    assert_eq!(rig.tool.form.selected(NAV), 0, "打开时停在常规页");
+    assert_eq!(rig.state().node(), Node::Page(Page::General));
+}
+
+#[test]
+fn choosing_a_group_lists_only_that_group_without_its_heading() {
+    let mut rig = Rig::new("");
+    let group = Setting::FontSize.group();
+    rig.node(Node::Group(Page::General, group));
+    assert!(
+        rig.headings().is_empty(),
+        "树里已经选着这一组，不再重复标题"
+    );
+    let want: Vec<String> = Setting::ALL
+        .iter()
+        .filter(|s| s.on_general_page() && s.group() == group)
+        .map(|s| s.label().to_string())
+        .collect();
+    let got: Vec<String> = rig.rows().into_iter().map(|(_, name)| name).collect();
+    assert_eq!(got, want);
+    assert_eq!(
+        rig.tool.form.selected(NAV),
+        nodes()
+            .iter()
+            .position(|n| *n == rig.state().node())
+            .unwrap()
+    );
+    // 选中的设置在这一组里，说明与编辑区跟着是它的
+    let setting = Setting::ALL[rig.selected()];
+    assert_eq!(setting.group(), group);
+    assert!(rig
+        .text_of(general::ABOUT)
+        .starts_with(about_lines(setting).lines().next().unwrap()));
+    // 点回整页：标题回来，每一组都在
+    rig.page(Page::General);
+    assert_eq!(rig.headings(), group_titles());
+
+    // 快捷键页一样
+    let (title, actions) = GROUPS[1];
+    rig.node(Node::Group(Page::Keys, title));
+    assert!(rig.headings().is_empty());
+    let got: Vec<String> = rig.rows().into_iter().map(|(_, name)| name).collect();
+    let want: Vec<String> = actions.iter().map(|a| a.about().to_string()).collect();
+    assert_eq!(got, want);
+    assert!(actions.contains(&FIXED[rig.selected()]));
+    rig.page(Page::Keys);
+    assert_eq!(rig.headings().len(), GROUPS.len());
+}
+
+#[test]
+fn the_selected_entry_stays_when_it_belongs_to_the_chosen_group() {
+    let mut rig = Rig::new("");
+    rig.select(setting_index(Setting::ZoomStep));
+    rig.node(Node::Group(Page::General, Setting::ZoomStep.group()));
+    assert_eq!(rig.selected(), setting_index(Setting::ZoomStep));
+    // 换到别的组：选中的跟着去那一组的第一项
+    rig.node(Node::Group(Page::General, Setting::FontSize.group()));
+    assert_eq!(
+        Setting::ALL[rig.selected()].group(),
+        Setting::FontSize.group()
+    );
+    assert_ne!(rig.selected(), setting_index(Setting::ZoomStep));
+}
+
+#[test]
+fn a_group_and_a_search_narrow_the_list_together() {
+    let mut rig = Rig::new("");
+    rig.node(Node::Group(Page::General, Setting::ZoomStep.group()));
+    let in_group = listed(&rig);
+    rig.search("zoom_step");
+    assert_eq!(listed(&rig), 1);
+    assert_eq!(rig.selected(), setting_index(Setting::ZoomStep));
+    assert_eq!(
+        rig.state().node(),
+        Node::Group(Page::General, Setting::ZoomStep.group()),
+        "这一组里有结果，不跳走"
+    );
+    rig.search("");
+    assert_eq!(listed(&rig), in_group);
+}
+
+#[test]
+fn a_search_writes_the_hits_beside_each_node_and_dims_the_nodes_without_any() {
+    let mut rig = Rig::new("");
+    rig.search("zoom_step");
+    let nav = rig.nav();
+    for (name, hint, dim, _) in &nav {
+        assert_eq!(hint.is_empty(), *dim, "{name}：没命中才变暗，命中了才写数");
+    }
+    let hint_of = |name: &str, depth: u8| {
+        nav.iter()
+            .find(|(n, _, _, d)| n == name && *d == depth)
+            .map(|(_, hint, _, _)| hint.clone())
+            .unwrap_or_else(|| panic!("树里没有 {name}"))
+    };
+    // 只有设置的配置名里有 zoom_step：常规页与它所在的那一组各命中 1 处
+    assert_eq!(hint_of("常规", 0), "1");
+    assert_eq!(hint_of(Setting::ZoomStep.group(), 1), "1");
+    assert_eq!(hint_of(Setting::FontSize.group(), 1), "");
+    assert_eq!(hint_of("快捷键", 0), "");
+    assert_eq!(hint_of("外部工具", 0), "");
+    // 页的命中数是它各组命中数的和
+    for (title, _) in GROUPS {
+        assert_eq!(hint_of(title, 1), "");
+    }
+    // 清掉搜索，命中数与变暗都没了，选中的节点不动
+    let node = rig.state().node();
+    rig.search("");
+    assert!(rig
+        .nav()
+        .iter()
+        .all(|(_, hint, dim, _)| hint.is_empty() && !dim));
+    assert_eq!(rig.state().node(), node);
+}
+
+#[test]
+fn a_page_counts_the_hits_of_all_its_groups() {
+    let mut rig = Rig::new("");
+    rig.search("缩放");
+    let nav = rig.nav();
+    let count = |hint: &str| hint.parse::<usize>().unwrap_or(0);
+    for page in ["常规", "快捷键"] {
+        let at = nav.iter().position(|n| n.0 == page && n.3 == 0).unwrap();
+        let sum: usize = nav[at + 1..]
+            .iter()
+            .take_while(|n| n.3 == 1)
+            .map(|n| count(&n.1))
+            .sum();
+        assert_eq!(count(&nav[at].1), sum, "{page}");
+        assert!(sum > 0, "{page}里该有“缩放”");
+    }
+    // 点进去，列出来的正是写着的那个数
+    rig.page(Page::General);
+    let shown = count(&rig.nav()[0].1);
+    assert_eq!(listed(&rig), shown);
+}
+
+#[test]
+fn a_search_with_nothing_here_jumps_to_the_first_node_that_has_something() {
+    // 外部工具页里没有 zoom_step：跳到常规页
+    let mut rig = Rig::new("");
+    rig.page(Page::Tools);
+    rig.search("zoom_step");
+    assert_eq!(rig.state().node(), Node::Page(Page::General));
+    assert_eq!(rig.tool.form.selected(NAV), 0);
+    assert_eq!(rig.selected(), setting_index(Setting::ZoomStep));
+    assert_eq!(rig.tool.form.focused(), Some(SEARCH), "打字的人接着打字");
+    assert_eq!(rig.tool.form.input(SEARCH), "zoom_step", "框里的字不动");
+
+    // 快捷键页某一组里没有：树里排在前面的节点优先，整页比其中一组更靠前
+    let mut rig = Rig::new("");
+    rig.node(Node::Group(Page::Keys, GROUPS[0].0));
+    rig.search("blur");
+    assert_eq!(rig.state().node(), Node::Page(Page::Keys));
+    assert_eq!(rig.selected(), command_index(Action::Blur));
+
+    // 这一节里有，就不动，哪怕前面的节点也有
+    let mut rig = Rig::new("");
+    rig.page(Page::Keys);
+    rig.search("zoom");
+    assert_eq!(rig.state().node(), Node::Page(Page::Keys));
+
+    // 哪儿都没有：留在原处，列表说没有匹配的
+    let mut rig = Rig::new("");
+    rig.node(Node::Group(Page::Keys, GROUPS[0].0));
+    rig.search("zzz不存在");
+    assert_eq!(rig.state().node(), Node::Group(Page::Keys, GROUPS[0].0));
+    assert_eq!(rig.rows(), [(true, "没有匹配的命令".to_string())]);
+    assert!(rig.nav().iter().all(|(_, _, dim, _)| *dim));
+}
+
+#[test]
+fn the_tools_page_dims_the_tools_that_do_not_match_and_picks_the_first_match() {
+    let text = format!(
+        "{ONE_TOOL}\n[[tool]]\nname = \"算\"\nrun = \"calc\"\n\n[[tool]]\nname = \"记事本\"\nrun = \"notepad\"\n"
+    );
+    let mut rig = Rig::new(&text);
+    rig.search("calc");
+    assert_eq!(
+        rig.state().node(),
+        Node::Page(Page::Tools),
+        "只有外部工具里有 calc"
+    );
+    let items = rig.list().items.clone();
+    let dims: Vec<bool> = items.iter().map(|i| i.dim).collect();
+    assert_eq!(
+        dims,
+        [true, false, true, false],
+        "新建那一项不变暗：{items:?}"
+    );
+    assert_eq!(rig.selected(), 1, "选中第一个命中的");
+    assert_eq!(rig.tool.form.input(tools::NAME), "算");
+    let hint = rig.nav().into_iter().find(|n| n.0 == "外部工具").unwrap().1;
+    assert_eq!(hint, "1");
+    // 名字、命令行、快捷键都认
+    rig.search("画图");
+    assert_eq!(rig.selected(), 0);
+    rig.search("");
+    assert!(rig.list().items.iter().all(|i| !i.dim));
+}
+
+#[test]
+fn the_defaults_page_is_found_by_its_words() {
+    let rig = Rig::new("");
+    let state = rig.state();
+    let mut state = State::new(&state.config);
+    for query in ["默认程序", "扩展名", "实验性"] {
+        state.query = query.to_string();
+        assert!(state.defaults_hit(), "{query}");
+        assert_eq!(state.hits(Node::Page(Page::Defaults)), 1);
+    }
+    state.query = PRESETS[0].label.to_string();
+    assert!(state.defaults_hit(), "组合的名字也算");
+    state.query = "zzz不存在".to_string();
+    assert!(!state.defaults_hit());
+    assert_eq!(state.hits(Node::Page(Page::Defaults)), 0);
+}
+
+#[test]
+fn changing_pages_keeps_the_search_text_and_the_focus_in_the_search_box() {
+    let mut rig = Rig::new("");
+    rig.search("zoom");
+    rig.tool.form.focus_on(SEARCH);
+    rig.page(Page::Keys);
+    assert_eq!(rig.tool.form.input(SEARCH), "zoom");
+    // 点树的时候焦点在树上；回到搜索框接着打，框里的字还在
+    rig.tool.form.focus_on(SEARCH);
+    rig.search("zoom i");
+    assert_eq!(rig.tool.form.input(SEARCH), "zoom i");
+    assert_eq!(rig.tool.form.focused(), Some(SEARCH));
+    assert_eq!(rig.state().node(), Node::Page(Page::Keys));
+}
+
+#[test]
+fn landing_on_the_defaults_page_puts_the_keyboard_on_its_first_tick() {
+    let rig = Rig::defaults("");
+    assert_eq!(rig.tool.form.focused(), Some(defaults::FIRST));
+    // 窗口已经开着，又要求落在默认程序页：换过去，键盘同样落在勾选框上
+    let mut rig = Rig::new("");
+    let (state, form) = rig.tool.as_settings().expect("这是设置窗口");
+    state.land(form, Landing::DefaultApps);
+    assert_eq!(rig.state().page, Page::Defaults);
+    assert_eq!(rig.tool.form.focused(), Some(defaults::FIRST));
+    // 已经在那一页，不动
+    let (state, form) = rig.tool.as_settings().expect("这是设置窗口");
+    form.focus_on(defaults::FIRST + 1);
+    state.land(form, Landing::DefaultApps);
+    assert_eq!(rig.tool.form.focused(), Some(defaults::FIRST + 1));
 }
 
 // ───────────── 说明与新设置 ─────────────
@@ -1422,21 +1785,51 @@ fn the_new_switches_take_effect_at_once_and_land_in_their_own_tables() {
 }
 
 #[test]
-fn the_panel_is_compact_and_centered_in_the_window() {
-    let mut tool = open(&Config::default());
-    tool.form.layout(1200, 900, 14);
-    let rect = tool.form.rect();
-    let centered = (1200 - rect.w) / 2;
-    assert!(
-        (rect.x - centered).abs() <= 1,
-        "水平居中：x={} 该是 {centered}",
-        rect.x
+fn the_settings_fill_their_own_window_and_are_compact() {
+    let mut tool = open(&Config::default(), Landing::General);
+    tool.form.layout(1000, 700, 14);
+    assert_eq!(
+        tool.form.rect(),
+        crate::ui::form::Rect::new(0, 0, 1000, 700),
+        "整个窗口就是表单，没有浮在窗口里的面板，也没有标题栏"
     );
-    // 比同样字号下的普通面板更矮：行挨得紧
-    let mut plain = open(&Config::default());
+    // 行挨得紧：同样大的窗口里，紧凑的比不紧凑的多露几行
+    let rows = |tool: &Tool| {
+        let list = tool.form.field(general::LIST).expect("有列表");
+        match list {
+            Field::List(l) => l.rows,
+            other => panic!("不是列表：{other:?}"),
+        }
+    };
+    let compact_rows = rows(&tool);
+    let mut plain = open(&Config::default(), Landing::General);
     plain.form.set_compact(false);
-    plain.form.layout(1200, 900, 14);
-    assert!(rect.h < plain.form.rect().h);
+    plain.form.layout(1000, 700, 14);
+    assert!(
+        compact_rows > rows(&plain),
+        "{compact_rows} 行对 {}",
+        rows(&plain)
+    );
+}
+
+#[test]
+fn the_lists_grow_with_the_window_and_keep_a_minimum() {
+    let mut tool = open(&Config::default(), Landing::General);
+    let rows = |tool: &Tool| match tool.form.field(general::LIST) {
+        Some(Field::List(l)) => l.rows,
+        other => panic!("不是列表：{other:?}"),
+    };
+    tool.form.layout(1000, 900, 14);
+    let tall = rows(&tool);
+    tool.form.layout(1000, 600, 14);
+    let short = rows(&tool);
+    assert!(tall > short, "窗口高了列表多露行：{short} → {tall}");
+    tool.form.layout(1000, 100, 14);
+    assert_eq!(rows(&tool), GENERAL_ROWS, "再矮也不少于最少的行数");
+    // 最小尺寸正好放得下最少的行数
+    let (w, h) = tool.form.min_window();
+    tool.form.layout(w, h, 14);
+    assert_eq!(rows(&tool), GENERAL_ROWS);
 }
 
 // ───────────── 默认程序 ─────────────
@@ -1461,10 +1854,14 @@ fn defaults_note(rig: &Rig) -> String {
 }
 
 #[test]
-fn the_defaults_page_exists_in_the_tab_bar_only_where_it_can_work() {
-    assert_eq!(Page::tabs().contains(&Page::Defaults), assoc::CAN_CLAIM);
-    assert_eq!(Page::tabs()[..3], [Page::General, Page::Keys, Page::Tools]);
-    // 不管标签栏里有没有，直接打开它的入口都能建出这一页
+fn the_defaults_page_is_in_the_tree_only_where_it_can_work() {
+    assert_eq!(Page::shown().contains(&Page::Defaults), assoc::CAN_CLAIM);
+    assert_eq!(Page::shown()[..3], [Page::General, Page::Keys, Page::Tools]);
+    assert_eq!(
+        nodes().contains(&Node::Page(Page::Defaults)),
+        assoc::CAN_CLAIM
+    );
+    // 不管树里有没有，直接打开它的入口都能建出这一页
     let rig = Rig::defaults("");
     assert_eq!(rig.state().page, Page::Defaults);
 }
@@ -1615,7 +2012,7 @@ fn the_claim_button_is_never_the_default_so_enter_cannot_change_the_system() {
 #[test]
 fn the_result_is_shown_in_two_lines_until_the_next_change() {
     let mut rig = Rig::defaults("");
-    let (state, form) = rig.tool.as_settings().expect("这是设置面板");
+    let (state, form) = rig.tool.as_settings().expect("这是设置窗口");
     state.defaults_done(
         form,
         "已把 pikna 设成 13 个扩展名的默认程序；另有 2 个本来就是".into(),
@@ -1628,7 +2025,7 @@ fn the_result_is_shown_in_two_lines_until_the_next_change() {
     );
     assert!(rig.enabled("restore"), "办完记下了 6 个，可以恢复");
     // 没有分隔的也是两行
-    let (state, form) = rig.tool.as_settings().expect("这是设置面板");
+    let (state, form) = rig.tool.as_settings().expect("这是设置窗口");
     state.defaults_done(form, "没有记着要换回的默认程序".into(), 0);
     assert_eq!(defaults_note(&rig).lines().count(), 2);
     assert!(!rig.enabled("restore"));

@@ -19,12 +19,18 @@ impl App {
         format!("{}%", (self.view.zoom * 100.0).round())
     }
 
+    /// 提示该停留多久：各处写的基准时长乘上设置里的倍数（`ui.flash_time`）。
+    pub(super) fn linger(&self, base: Duration) -> Duration {
+        base.mul_f64(self.flash_scale)
+    }
+
     /// 在信息条上留一条消息；`ttl` 为 `None` 时一直留到被下一条替换。
+    /// `ttl` 是基准时长，实际停留的时间按 [`App::linger`] 折算。
     pub(super) fn flash(&mut self, text: String, tone: Tone, ttl: Option<Duration>) {
         self.flash = Some(Flash {
             text,
             tone,
-            until: ttl.map(|d| Instant::now() + d),
+            until: ttl.map(|d| Instant::now() + self.linger(d)),
         });
         self.request_redraw();
     }
@@ -113,7 +119,7 @@ impl App {
         };
         self.toast = Some(Toast {
             kind,
-            until: Instant::now() + dur,
+            until: Instant::now() + self.linger(dur),
         });
     }
 

@@ -94,7 +94,7 @@ fn every_fixed_command_is_in_exactly_one_group() {
         assert!(seen.contains(action), "{} 没有归到任何组", action.name());
     }
     assert_eq!(seen.len(), FIXED.len());
-    // 组名彼此不同，设置面板里才分得清
+    // 组名彼此不同，设置窗口里才分得清
     let mut titles: Vec<&str> = GROUPS.iter().map(|(t, _)| *t).collect();
     titles.sort_unstable();
     titles.dedup();

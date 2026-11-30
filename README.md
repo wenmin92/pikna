@@ -57,7 +57,7 @@ Pikna 想让“看一张图”回到本来的样子：双击，图就出来；�
   </tr>
   <tr>
     <td width="50%"><img src="docs/images/convert.jpg" alt="批量转换面板：格式、质量、色度采样、大小上限等选项"><br><sub><b>批量转换</b>：按 <code>T</code>，整个文件夹一次转完。</sub></td>
-    <td width="50%"><img src="docs/images/settings.jpg" alt="设置面板：常规、快捷键、外部工具三页"><br><sub><b>设置</b>：<code>Ctrl+,</code>；窗口、命令行、配置文件三条路改的是同一份。</sub></td>
+    <td width="50%"><img src="docs/images/settings.jpg" alt="设置窗口：左边是导航树，顶上的搜索框键入 ctrl，每一页、每一组右边写着命中几项，右边的列表按组分着标题，每个命令后面是它现在绑的键"><br><sub><b>设置</b>：<code>Ctrl+,</code>，独立的窗口，左边导航、顶上搜索；窗口、命令行、配置文件三条路改的是同一份。</sub></td>
   </tr>
   <tr>
     <td width="50%"><img src="docs/images/palette.jpg" alt="命令面板：键入 rot，只剩向左旋转、向右旋转、任意角度旋转，右边是各自的快捷键"><br><sub><b>命令面板</b>：<code>Ctrl+Shift+P</code>，键入几个字筛命令，回车执行。</sub></td>

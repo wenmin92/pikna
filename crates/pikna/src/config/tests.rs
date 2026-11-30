@@ -260,6 +260,25 @@ fn bad_whole_number_settings_are_reported_and_ignored() {
         ("view", "open_zoom = 100", "字符串"),
         ("view", "open_zoom = \"huge\"", "keep"),
         ("browse", "loop = true", "loop"),
+        ("window", "corner_reach = 3", "4～40"),
+        ("window", "corner_reach = 41", "4～40"),
+        ("window", "corner_reach = 14.5", "整数"),
+        ("ui", "toolbar_delay = -1", "0～5000"),
+        ("ui", "toolbar_delay = 5001", "0～5000"),
+        ("ui", "navigator_delay = \"fast\"", "整数"),
+        ("ui", "navigator_delay = 5001", "0～5000"),
+        ("ui", "flash_time = 24", "25～400"),
+        ("ui", "flash_time = 401", "25～400"),
+        ("view", "pan_step = 0", "1～100"),
+        ("view", "pan_step = 101", "1～100"),
+        ("browse", "preload_max = 0", "1～1024"),
+        ("browse", "preload_max = 1025", "1～1024"),
+        ("edit", "undo_steps = 0", "1～200"),
+        ("edit", "undo_steps = 201", "1～200"),
+        ("edit", "undo_memory = 63", "64～16384"),
+        ("edit", "undo_memory = 16385", "64～16384"),
+        ("edit", "undo = 5", "undo"),
+        ("slideshow", "fullscreen = 1", "true 或 false"),
     ] {
         let cfg = Config::parse(&format!("[{table}]\n{line}\n"));
         assert_eq!(
@@ -279,10 +298,59 @@ fn bad_whole_number_settings_are_reported_and_ignored() {
         assert!(cfg.problems[0].contains(word), "{}", cfg.problems[0]);
     }
     // 方括号写成两层
-    for table in ["window", "ui", "browse", "cache"] {
+    for table in ["window", "ui", "browse", "cache", "edit"] {
         let cfg = Config::parse(&format!("[[{table}]]\n"));
         assert_eq!(cfg.problems.len(), 1, "{table}");
         assert!(cfg.problems[0].contains(&format!("[{table}]")), "{table}");
+    }
+}
+
+#[test]
+fn the_tuning_settings_are_read_and_turned_into_working_values() {
+    let cfg = Config::parse(
+        "[window]\ncorner_reach = 24\n\
+         [ui]\ntoolbar_delay = 0\nnavigator_delay = 1500\nflash_time = 250\n\
+         [view]\npan_step = 25\n\
+         [browse]\npreload_max = 200\n\
+         [edit]\nundo_steps = 64\nundo_memory = 2048\n\
+         [slideshow]\nfullscreen = false\n",
+    );
+    assert_eq!(cfg.problems, Vec::<String>::new());
+    assert_eq!(cfg.corner_reach_px(), 24.0);
+    assert_eq!(cfg.toolbar_hide_delay(), Duration::ZERO);
+    assert_eq!(cfg.navigator_hide_delay(), Duration::from_millis(1500));
+    assert_eq!(cfg.flash_scale(), 2.5);
+    assert_eq!(cfg.pan_fraction(), 0.25);
+    assert_eq!(cfg.preload_max_bytes(), 200 << 20);
+    assert_eq!(cfg.undo_limits(), (64, 2048 << 20));
+    assert!(!cfg.slideshow_goes_fullscreen());
+    // 一个都不写：就是这些设置出现之前写死的值
+    let plain = Config::default();
+    assert_eq!(plain.corner_reach_px(), 14.0);
+    assert_eq!(plain.toolbar_hide_delay(), Duration::from_millis(500));
+    assert_eq!(plain.navigator_hide_delay(), Duration::from_millis(400));
+    assert_eq!(plain.flash_scale(), 1.0);
+    assert_eq!(plain.pan_fraction(), 0.1);
+    assert_eq!(plain.preload_max_bytes(), 48 << 20);
+    assert_eq!(plain.undo_limits(), (32, 768 << 20));
+    assert!(plain.slideshow_goes_fullscreen());
+    // 空表什么也不改
+    assert_eq!(Config::parse("[edit]\n"), Config::default());
+    // 范围的两端都行
+    for (table, key, ok) in [
+        ("window", "corner_reach", [4, 40]),
+        ("ui", "toolbar_delay", [0, 5000]),
+        ("ui", "navigator_delay", [0, 5000]),
+        ("ui", "flash_time", [25, 400]),
+        ("view", "pan_step", [1, 100]),
+        ("browse", "preload_max", [1, 1024]),
+        ("edit", "undo_steps", [1, 200]),
+        ("edit", "undo_memory", [64, 16384]),
+    ] {
+        for n in ok {
+            let cfg = Config::parse(&format!("[{table}]\n{key} = {n}\n"));
+            assert_eq!(cfg.problems, Vec::<String>::new(), "{table}.{key} = {n}");
+        }
     }
 }
 

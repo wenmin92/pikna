@@ -24,6 +24,7 @@ mod resize;
 mod room;
 mod rotate;
 mod settings;
+mod settings_window;
 
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
@@ -40,7 +41,8 @@ pub(super) use self::filter::Kind as FilterKind;
 use self::perspective::Warp;
 pub(super) use self::preview::Preview;
 use self::rotate::Rotation;
-pub(super) use self::settings::Job as DefaultsJob;
+pub(super) use self::settings::{Job as DefaultsJob, Landing as SettingsLanding};
+pub(super) use self::settings_window::SettingsWindow;
 
 use super::dialog::Purpose;
 use super::{save, App, FAILED_FLASH};
@@ -84,10 +86,6 @@ pub(super) enum ToolKind {
     Export,
     /// 给当前文件改名。
     Rename,
-    /// 设置：常规、快捷键、外部工具（改的是配置文件，和命令行 `pikna config` 是同一份）。
-    Settings,
-    /// 设置面板直接停在“默认程序”页：勾上格式，一键设成默认看图软件（Windows）。
-    DefaultApps,
     /// 识别文字：把当前这张图交给识别引擎，在图上框出每一行字，选好复制或存成文本。
     Ocr,
     /// 文件列表：列出当前文件夹（或压缩包）里的全部图像，按名字筛，选一张转到它。
@@ -148,7 +146,7 @@ enum Outcome {
     Abandon,
     /// 把当前文件改成这个名字（已经查过合不合规矩）。改成了面板就关；没改成，原因交回面板，面板留着。
     Rename(String),
-    /// 设置面板要改配置文件里的这几项（要么全改要么都不改）。面板继续开着，写完把结果交回去。
+    /// 设置窗口要改配置文件里的这几项（要么全改要么都不改）。面板继续开着，写完把结果交回去。
     Change(Vec<Op>),
     /// “默认程序”页要改系统里的默认程序。面板继续开着，办完把一句话的结果交回去
     /// （[`Tool::defaults_done`]）。
@@ -599,7 +597,7 @@ impl Tool {
         }
     }
 
-    /// 这是设置面板：取出它的状态与表单。
+    /// 这是设置窗口：取出它的状态与表单。
     fn as_settings(&mut self) -> Option<(&mut settings::State, &mut Form)> {
         match &mut self.state {
             State::Settings(s) => Some((s.as_mut(), &mut self.form)),
@@ -618,7 +616,7 @@ impl Tool {
         }
     }
 
-    /// 设置面板正等着录一个按键：下一下按键不进表单，交给 [`Tool::capture_key`]。
+    /// 设置窗口正等着录一个按键：下一下按键不进表单，交给 [`Tool::capture_key`]。
     fn capturing(&self) -> bool {
         matches!(&self.state, State::Settings(s) if s.capturing())
     }
@@ -630,14 +628,14 @@ impl Tool {
         }
     }
 
-    /// 默认程序的事办完了：把结果写在设置面板的提示里；`restorable` 是现在还能恢复几个扩展名的原默认程序。
+    /// 默认程序的事办完了：把结果写在设置窗口的提示里；`restorable` 是现在还能恢复几个扩展名的原默认程序。
     pub(super) fn defaults_done(&mut self, text: String, restorable: usize) {
         if let Some((state, form)) = self.as_settings() {
             state.defaults_done(form, text, restorable);
         }
     }
 
-    /// 配置变了：设置面板照新的内容刷新。`result` 是面板自己要改的设置写完的结果（见 [`Outcome::Change`]），
+    /// 配置变了：设置窗口照新的内容刷新。`result` 是面板自己要改的设置写完的结果（见 [`Outcome::Change`]），
     /// 配置文件在外面被改过重读了就是 `None`。别的面板不理。
     pub(super) fn settings_synced(
         &mut self,
@@ -646,6 +644,13 @@ impl Tool {
     ) {
         if let Some((state, form)) = self.as_settings() {
             state.synced(form, config, result);
+        }
+    }
+
+    /// 设置窗口已经开着，又要求停在 `landing` 那一页：换过去。别的面板不理。
+    fn settings_land(&mut self, landing: SettingsLanding) {
+        if let Some((state, form)) = self.as_settings() {
+            state.land(form, landing);
         }
     }
 }
@@ -769,9 +774,6 @@ impl App {
                     return
                 }
             },
-            // 改的是配置文件，与眼前的图无关：没有图也能开
-            ToolKind::Settings => settings::open(&self.settings.config),
-            ToolKind::DefaultApps => settings::open_defaults(&self.settings.config),
             // 识别的是眼前这张图的这一帧（含还没保存的编辑）：上一步编辑还在后台做时不开
             ToolKind::Ocr => match self.picture_for_tool() {
                 Some(pic) => {
@@ -811,15 +813,10 @@ impl App {
         self.pick_off();
         self.tool = Some(tool);
         // 动画停在当前这一帧：滤镜、裁剪与另存为都是对着一帧在调，关了面板再接着播
-        // （转换、改名、设置与文件列表面板不管动画）
+        // （转换、改名与文件列表、命令面板不管动画）
         if !matches!(
             kind,
-            ToolKind::Convert
-                | ToolKind::Rename
-                | ToolKind::Settings
-                | ToolKind::DefaultApps
-                | ToolKind::Files
-                | ToolKind::Palette
+            ToolKind::Convert | ToolKind::Rename | ToolKind::Files | ToolKind::Palette
         ) {
             self.anim_at = None;
         }
@@ -902,7 +899,7 @@ impl App {
 
     /// 键盘交给面板。
     pub(super) fn tool_key(&mut self, key: &Key) {
-        // 设置面板正等着录一个按键：这一下不进表单，而是录下来（连 Esc、Tab 也是，Esc 是放弃）
+        // 设置窗口正等着录一个按键：这一下不进表单，而是录下来（连 Esc、Tab 也是，Esc 是放弃）
         if self.tool.as_ref().is_some_and(Tool::capturing) {
             let trigger = Trigger::from_key(key, keymap::Mods::from(self.mods));
             if let Some(tool) = self.tool.as_mut() {
@@ -1173,7 +1170,7 @@ impl App {
                 self.queued_run = Some(action);
             }
         }
-        // 面板的大小变了（设置面板换页、列表多出一行）：窗口要还放得下它，否则底下的按钮就被截掉了
+        // 面板的大小变了（设置窗口换页、列表多出一行）：窗口要还放得下它，否则底下的按钮就被截掉了
         if self
             .tool
             .as_ref()

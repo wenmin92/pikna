@@ -1,4 +1,4 @@
-//! 设置的统一入口：命令行（`pikna config set …`）、设置面板与手改文件，读写的是同一份
+//! 设置的统一入口：命令行（`pikna config set …`）、设置窗口与手改文件，读写的是同一份
 //! `config.toml`。前两条路走这里，改的时候只动要改的那几行（见 [`super::edit`]），
 //! 不冲掉用户写的注释，改完立刻读回来核对，对不上就一个字也不写。
 //!
@@ -18,11 +18,15 @@ use std::time::Duration;
 use super::edit::{self, At, Place};
 use super::toml::Value;
 use super::{
-    parse_color, write_atomically, Config, ToolSpec, BORDER_WIDTH, CACHE_MB, DEFAULT_BACKGROUND,
-    DEFAULT_BORDER, DEFAULT_BORDER_WIDTH, DEFAULT_CACHE_MB, DEFAULT_CORNER_ZOOM, DEFAULT_FONT_SIZE,
-    DEFAULT_NAVIGATOR, DEFAULT_ON_TOP, DEFAULT_PRELOAD, DEFAULT_SLIDESHOW_INTERVAL,
-    DEFAULT_SLIDESHOW_LOOP, DEFAULT_TOOLBAR, DEFAULT_WRAP, DEFAULT_ZOOM_STEP, FONT_SIZE, MAX_TOOLS,
-    PIN_OPACITY, SLIDESHOW_SECS, ZOOM_STEP,
+    parse_color, write_atomically, Config, ToolSpec, BORDER_WIDTH, CACHE_MB, CORNER_REACH,
+    DEFAULT_BACKGROUND, DEFAULT_BORDER, DEFAULT_BORDER_WIDTH, DEFAULT_CACHE_MB,
+    DEFAULT_CORNER_REACH, DEFAULT_CORNER_ZOOM, DEFAULT_FLASH_TIME, DEFAULT_FONT_SIZE,
+    DEFAULT_NAVIGATOR, DEFAULT_NAVIGATOR_DELAY_MS, DEFAULT_ON_TOP, DEFAULT_PAN_STEP,
+    DEFAULT_PRELOAD, DEFAULT_PRELOAD_MAX_MB, DEFAULT_SLIDESHOW_FULLSCREEN,
+    DEFAULT_SLIDESHOW_INTERVAL, DEFAULT_SLIDESHOW_LOOP, DEFAULT_TOOLBAR, DEFAULT_TOOLBAR_DELAY_MS,
+    DEFAULT_UNDO_MB, DEFAULT_UNDO_STEPS, DEFAULT_WRAP, DEFAULT_ZOOM_STEP, FLASH_TIME, FONT_SIZE,
+    HIDE_DELAY_MS, MAX_TOOLS, PAN_STEP, PIN_OPACITY, PRELOAD_MAX_MB, SLIDESHOW_SECS, UNDO_MB,
+    UNDO_STEPS, ZOOM_STEP,
 };
 use crate::keymap::{self, Keymap};
 use crate::ocr::{langs, Engine};
@@ -30,7 +34,7 @@ use crate::pick::Format as PickFormat;
 use crate::platform::assoc::choice;
 use crate::view::OpenZoom;
 
-/// 设置的值是什么类型（设置面板据此选开关、颜色框还是数字框）。
+/// 设置的值是什么类型（设置窗口据此选开关、颜色框还是数字框）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Bool,
@@ -43,26 +47,35 @@ pub enum Kind {
     Text,
 }
 
-/// 普通设置，按设置面板上的顺序排。
+/// 普通设置，按设置窗口上的顺序排。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Setting {
     SingleInstance,
     OnTop,
     CornerZoom,
+    CornerReach,
     Toolbar,
+    ToolbarDelay,
     Navigator,
+    NavigatorDelay,
     FontSize,
+    FlashTime,
     Background,
     Border,
     BorderWidth,
     ZoomStep,
+    PanStep,
     OpenZoom,
     PickFormat,
     Wrap,
     Preload,
+    PreloadMax,
     CacheSize,
+    UndoSteps,
+    UndoMemory,
     SlideshowInterval,
     SlideshowLoop,
+    SlideshowFullscreen,
     OcrEngine,
     OcrLanguages,
     OcrTesseract,
@@ -73,24 +86,33 @@ pub enum Setting {
 }
 
 impl Setting {
-    pub const ALL: [Setting; 24] = [
+    pub const ALL: [Setting; 33] = [
         Setting::SingleInstance,
         Setting::OnTop,
         Setting::CornerZoom,
+        Setting::CornerReach,
         Setting::Toolbar,
+        Setting::ToolbarDelay,
         Setting::Navigator,
+        Setting::NavigatorDelay,
         Setting::FontSize,
+        Setting::FlashTime,
         Setting::Background,
         Setting::Border,
         Setting::BorderWidth,
         Setting::ZoomStep,
+        Setting::PanStep,
         Setting::OpenZoom,
         Setting::PickFormat,
         Setting::Wrap,
         Setting::Preload,
+        Setting::PreloadMax,
         Setting::CacheSize,
+        Setting::UndoSteps,
+        Setting::UndoMemory,
         Setting::SlideshowInterval,
         Setting::SlideshowLoop,
+        Setting::SlideshowFullscreen,
         Setting::OcrEngine,
         Setting::OcrLanguages,
         Setting::OcrTesseract,
@@ -106,20 +128,29 @@ impl Setting {
             Setting::SingleInstance => "single_instance",
             Setting::OnTop => "window.on_top",
             Setting::CornerZoom => "window.corner_zoom",
+            Setting::CornerReach => "window.corner_reach",
             Setting::Toolbar => "ui.toolbar",
+            Setting::ToolbarDelay => "ui.toolbar_delay",
             Setting::Navigator => "ui.navigator",
+            Setting::NavigatorDelay => "ui.navigator_delay",
             Setting::FontSize => "ui.font_size",
+            Setting::FlashTime => "ui.flash_time",
             Setting::Background => "view.background",
             Setting::Border => "view.border",
             Setting::BorderWidth => "view.border_width",
             Setting::ZoomStep => "view.zoom_step",
+            Setting::PanStep => "view.pan_step",
             Setting::OpenZoom => "view.open_zoom",
             Setting::PickFormat => "view.pick_format",
             Setting::Wrap => "browse.wrap",
             Setting::Preload => "browse.preload",
+            Setting::PreloadMax => "browse.preload_max",
             Setting::CacheSize => "cache.size",
+            Setting::UndoSteps => "edit.undo_steps",
+            Setting::UndoMemory => "edit.undo_memory",
             Setting::SlideshowInterval => "slideshow.interval",
             Setting::SlideshowLoop => "slideshow.loop",
+            Setting::SlideshowFullscreen => "slideshow.fullscreen",
             Setting::OcrEngine => "ocr.engine",
             Setting::OcrLanguages => "ocr.languages",
             Setting::OcrTesseract => "ocr.tesseract",
@@ -130,49 +161,68 @@ impl Setting {
         }
     }
 
-    /// 设置面板上给设置分的组：同一组的挨着排。
+    /// 设置窗口上给设置分的组：同一组的挨着排。
     pub fn group(self) -> &'static str {
         match self {
             Setting::SingleInstance
             | Setting::OnTop
             | Setting::CornerZoom
+            | Setting::CornerReach
             | Setting::Toolbar
+            | Setting::ToolbarDelay
             | Setting::Navigator
-            | Setting::FontSize => "窗口与界面",
+            | Setting::NavigatorDelay
+            | Setting::FontSize
+            | Setting::FlashTime => "窗口与界面",
             Setting::Background
             | Setting::Border
             | Setting::BorderWidth
             | Setting::ZoomStep
+            | Setting::PanStep
             | Setting::OpenZoom
             | Setting::PickFormat => "查看",
-            Setting::Wrap | Setting::Preload | Setting::CacheSize => "浏览与缓存",
-            Setting::SlideshowInterval | Setting::SlideshowLoop => "幻灯片",
+            Setting::Wrap | Setting::Preload | Setting::PreloadMax | Setting::CacheSize => {
+                "浏览与缓存"
+            }
+            Setting::UndoSteps | Setting::UndoMemory => "编辑",
+            Setting::SlideshowInterval | Setting::SlideshowLoop | Setting::SlideshowFullscreen => {
+                "幻灯片"
+            }
             Setting::OcrEngine | Setting::OcrLanguages | Setting::OcrTesseract => "文字识别",
             Setting::PinOpacity | Setting::PinBorder | Setting::PinOnTop => "贴图",
             Setting::DefaultFormats => "默认程序",
         }
     }
 
-    /// 设置面板上的标签。
+    /// 设置窗口上的标签。
     pub fn label(self) -> &'static str {
         match self {
             Setting::SingleInstance => "只开一个窗口",
             Setting::OnTop => "窗口总在最前",
             Setting::CornerZoom => "拖窗口的角来缩放",
+            Setting::CornerReach => "拖角的判定范围（像素）",
             Setting::Toolbar => "碰到顶边弹出工具栏",
+            Setting::ToolbarDelay => "工具栏收起的等待（毫秒）",
             Setting::Navigator => "碰到右上角弹出导航小窗",
+            Setting::NavigatorDelay => "导航小窗收起的等待（毫秒）",
             Setting::FontSize => "界面字号（像素）",
+            Setting::FlashTime => "提示停留的时间（%）",
             Setting::Background => "画布底色",
             Setting::Border => "边框颜色",
             Setting::BorderWidth => "边框宽度（像素）",
             Setting::ZoomStep => "滚轮每格缩放（%）",
+            Setting::PanStep => "键盘平移的幅度（%）",
             Setting::OpenZoom => "打开图片时的缩放",
             Setting::PickFormat => "取色时复制的写法",
             Setting::Wrap => "翻到头后接着翻",
             Setting::Preload => "预读相邻的图",
+            Setting::PreloadMax => "不预读的文件大小（MB）",
             Setting::CacheSize => "解码缓存上限（MB）",
+            Setting::UndoSteps => "撤销的步数",
+            Setting::UndoMemory => "撤销占内存的上限（MB）",
             Setting::SlideshowInterval => "幻灯片间隔（秒）",
             Setting::SlideshowLoop => "幻灯片循环播放",
+            Setting::SlideshowFullscreen => "幻灯片进入全屏",
             Setting::OcrEngine => "识别引擎",
             Setting::OcrLanguages => "识别语言",
             Setting::OcrTesseract => "tesseract 的位置",
@@ -194,12 +244,21 @@ impl Setting {
             Setting::Toolbar => {
                 "指针碰到窗口顶边时弹出工具栏；关掉就不弹，改用快捷键与右键菜单（true 或 false）"
             }
+            Setting::CornerReach => {
+                "窗口的角往里多大一块算在角上（4～40 像素，100% 缩放下；太大会吃掉边上的操作）"
+            }
+            Setting::ToolbarDelay => "指针离开工具栏后多久收起（0～5000 毫秒，0 是一离开就收）",
             Setting::Navigator => "图比窗口大时，指针移到右上角弹出导航小窗（true 或 false）",
+            Setting::NavigatorDelay => {
+                "指针离开导航小窗后多久收起（0～5000 毫秒，0 是一离开就收）"
+            }
             Setting::FontSize => "界面正文的字号，100% 缩放下的像素数（10～24）",
+            Setting::FlashTime => "信息条上各种提示停留时间的倍数（25～400，100 是默认，200 是两倍久）",
             Setting::Background => "画布底色（#rrggbb）",
             Setting::Border => "鼠标进入窗口时的边框色（#rrggbb）",
             Setting::BorderWidth => "鼠标进入窗口时边框的宽度，0 是不画（0～8）",
             Setting::ZoomStep => "滚轮滚一格放大或缩小百分之几（2～50）",
+            Setting::PanStep => "键盘平移一下看窗口宽或高的百分之几（1～100，Alt+方向键，长按连着滚）",
             Setting::OpenZoom => {
                 "打开时的缩放：auto 小图原大、大图适应；actual 原大；fit 小图也放大\
                  （fit-width/fit-height 宽/高占满；fill 盖满窗口；keep 沿用上一张）"
@@ -209,9 +268,17 @@ impl Setting {
             }
             Setting::Wrap => "翻到最后一张再往后翻，回到第一张（true 或 false）",
             Setting::Preload => "提前解码前后相邻的图，翻页更快、多占内存（true 或 false）",
+            Setting::PreloadMax => "超过这个大小的文件不预读，免得白白吃掉内存（1～1024 MB）",
             Setting::CacheSize => "已解码图像占内存的上限，超过了丢最久没看的（64～16384）",
+            Setting::UndoSteps => "撤销历史最多保留多少步，超过了丢最老的（1～200）",
+            Setting::UndoMemory => {
+                "撤销历史占内存的上限，超了先丢最老的（64～16384 MB，最近一步总留着）"
+            }
             Setting::SlideshowInterval => "幻灯片每张停留几秒（0.5～3600，可带小数）",
             Setting::SlideshowLoop => "幻灯片播到最后一张后回到第一张（true 或 false）",
+            Setting::SlideshowFullscreen => {
+                "开始幻灯片时进入全屏、停下时退出；关掉就在当前窗口里放（true 或 false）"
+            }
             Setting::OcrEngine => "文字识别用哪个引擎（auto、system 或 tesseract：auto 先用系统自带的）",
             Setting::OcrLanguages => "要识别的语言，先写的优先（如 zh-Hans,en；不写就按系统语言）",
             Setting::OcrTesseract => {
@@ -242,6 +309,7 @@ impl Setting {
             | Setting::Wrap
             | Setting::Preload
             | Setting::SlideshowLoop
+            | Setting::SlideshowFullscreen
             | Setting::PinBorder
             | Setting::PinOnTop => Kind::Bool,
             Setting::Background | Setting::Border => Kind::Color,
@@ -252,10 +320,18 @@ impl Setting {
             | Setting::OcrLanguages
             | Setting::OcrTesseract
             | Setting::DefaultFormats => Kind::Text,
-            Setting::FontSize
+            Setting::CornerReach
+            | Setting::ToolbarDelay
+            | Setting::NavigatorDelay
+            | Setting::FontSize
+            | Setting::FlashTime
             | Setting::BorderWidth
             | Setting::ZoomStep
+            | Setting::PanStep
+            | Setting::PreloadMax
             | Setting::CacheSize
+            | Setting::UndoSteps
+            | Setting::UndoMemory
             | Setting::PinOpacity => Kind::Whole,
         }
     }
@@ -263,10 +339,17 @@ impl Setting {
     /// 整数设置能填的范围；别的类型的设置没有。
     pub fn whole_range(self) -> Option<std::ops::RangeInclusive<i64>> {
         match self {
+            Setting::CornerReach => Some(CORNER_REACH),
+            Setting::ToolbarDelay | Setting::NavigatorDelay => Some(HIDE_DELAY_MS),
             Setting::FontSize => Some(FONT_SIZE),
+            Setting::FlashTime => Some(FLASH_TIME),
             Setting::BorderWidth => Some(BORDER_WIDTH),
             Setting::ZoomStep => Some(ZOOM_STEP),
+            Setting::PanStep => Some(PAN_STEP),
+            Setting::PreloadMax => Some(PRELOAD_MAX_MB),
             Setting::CacheSize => Some(CACHE_MB),
+            Setting::UndoSteps => Some(UNDO_STEPS),
+            Setting::UndoMemory => Some(UNDO_MB),
             Setting::PinOpacity => Some(PIN_OPACITY),
             Setting::SingleInstance
             | Setting::OnTop
@@ -281,6 +364,7 @@ impl Setting {
             | Setting::PickFormat
             | Setting::SlideshowInterval
             | Setting::SlideshowLoop
+            | Setting::SlideshowFullscreen
             | Setting::OcrEngine
             | Setting::OcrLanguages
             | Setting::OcrTesseract
@@ -306,25 +390,37 @@ impl Setting {
             Setting::OnTop => Value::Bool(cfg.on_top.unwrap_or(DEFAULT_ON_TOP)),
             Setting::CornerZoom => Value::Bool(cfg.corner_zoom.unwrap_or(DEFAULT_CORNER_ZOOM)),
             Setting::Toolbar => Value::Bool(cfg.toolbar.unwrap_or(DEFAULT_TOOLBAR)),
+            Setting::CornerReach => whole(cfg.corner_reach, DEFAULT_CORNER_REACH),
+            Setting::ToolbarDelay => whole(cfg.toolbar_delay, DEFAULT_TOOLBAR_DELAY_MS),
             Setting::Navigator => Value::Bool(cfg.navigator.unwrap_or(DEFAULT_NAVIGATOR)),
+            Setting::NavigatorDelay => whole(cfg.navigator_delay, DEFAULT_NAVIGATOR_DELAY_MS),
             Setting::FontSize => whole(cfg.font_size, DEFAULT_FONT_SIZE),
+            Setting::FlashTime => whole(cfg.flash_time, DEFAULT_FLASH_TIME),
             Setting::Background => color_value(cfg.background.unwrap_or(DEFAULT_BACKGROUND)),
             Setting::Border => color_value(cfg.border.unwrap_or(DEFAULT_BORDER)),
             Setting::BorderWidth => whole(cfg.border_width, DEFAULT_BORDER_WIDTH),
             Setting::ZoomStep => whole(cfg.zoom_step, DEFAULT_ZOOM_STEP),
+            Setting::PanStep => whole(cfg.pan_step, DEFAULT_PAN_STEP),
             Setting::OpenZoom => Value::Str(cfg.open_zoom.unwrap_or_default().key().to_string()),
             Setting::PickFormat => {
                 Value::Str(cfg.pick_format.unwrap_or_default().key().to_string())
             }
             Setting::Wrap => Value::Bool(cfg.wrap.unwrap_or(DEFAULT_WRAP)),
             Setting::Preload => Value::Bool(cfg.preload.unwrap_or(DEFAULT_PRELOAD)),
+            Setting::PreloadMax => whole(cfg.preload_max, DEFAULT_PRELOAD_MAX_MB),
             Setting::CacheSize => whole(cfg.cache_mb, DEFAULT_CACHE_MB),
+            Setting::UndoSteps => whole(cfg.undo_steps, DEFAULT_UNDO_STEPS),
+            Setting::UndoMemory => whole(cfg.undo_memory, DEFAULT_UNDO_MB),
             Setting::SlideshowInterval => {
                 seconds_value(cfg.slideshow_interval.unwrap_or(DEFAULT_SLIDESHOW_INTERVAL))
             }
             Setting::SlideshowLoop => {
                 Value::Bool(cfg.slideshow_loop.unwrap_or(DEFAULT_SLIDESHOW_LOOP))
             }
+            Setting::SlideshowFullscreen => Value::Bool(
+                cfg.slideshow_fullscreen
+                    .unwrap_or(DEFAULT_SLIDESHOW_FULLSCREEN),
+            ),
             Setting::OcrEngine => Value::Str(cfg.ocr_engine.unwrap_or_default().key().to_string()),
             Setting::OcrLanguages => {
                 Value::Str(cfg.ocr_languages.as_deref().unwrap_or_default().join(","))
@@ -427,18 +523,27 @@ impl Setting {
                 Setting::SingleInstance
                 | Setting::OnTop
                 | Setting::CornerZoom
+                | Setting::CornerReach
                 | Setting::Toolbar
+                | Setting::ToolbarDelay
                 | Setting::Navigator
+                | Setting::NavigatorDelay
                 | Setting::FontSize
+                | Setting::FlashTime
                 | Setting::Background
                 | Setting::Border
                 | Setting::BorderWidth
                 | Setting::ZoomStep
+                | Setting::PanStep
                 | Setting::Wrap
                 | Setting::Preload
+                | Setting::PreloadMax
                 | Setting::CacheSize
+                | Setting::UndoSteps
+                | Setting::UndoMemory
                 | Setting::SlideshowInterval
                 | Setting::SlideshowLoop
+                | Setting::SlideshowFullscreen
                 | Setting::PinOpacity
                 | Setting::PinBorder
                 | Setting::PinOnTop => Err(format!("“{}”不是文字设置", self.name())),
@@ -446,7 +551,7 @@ impl Setting {
         }
     }
 
-    /// 设置面板的“常规”页要不要列它：默认程序有自己的一页（只在 Windows 上有），常规页不重复列。
+    /// 设置窗口的“常规”页要不要列它：默认程序有自己的一页（只在 Windows 上有），常规页不重复列。
     pub fn on_general_page(self) -> bool {
         self != Setting::DefaultFormats
     }
