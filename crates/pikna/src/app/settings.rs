@@ -9,7 +9,8 @@ use crate::config::{
     self, DEFAULT_BACKGROUND, DEFAULT_BORDER, DEFAULT_BORDER_WIDTH, DEFAULT_CACHE_MB,
     DEFAULT_CHANNEL_COLOR, DEFAULT_CORNER_ZOOM, DEFAULT_DIFF_GAIN, DEFAULT_EDIT_DOCK,
     DEFAULT_EDIT_STATUS, DEFAULT_FONT_SIZE, DEFAULT_NAVIGATOR, DEFAULT_ON_TOP, DEFAULT_PASTE_PATH,
-    DEFAULT_PRELOAD, DEFAULT_TOOLBAR, DEFAULT_WRAP, DEFAULT_ZOOM_STEP,
+    DEFAULT_PRELOAD, DEFAULT_STRIP, DEFAULT_STRIP_SIZE, DEFAULT_TOOLBAR, DEFAULT_WRAP,
+    DEFAULT_ZOOM_STEP,
 };
 use crate::external;
 use crate::keymap::{self, Keymap};
@@ -68,9 +69,26 @@ impl App {
         self.diff_gain = cfg.diff_gain.unwrap_or(DEFAULT_DIFF_GAIN);
         let budget = (cfg.cache_mb.unwrap_or(DEFAULT_CACHE_MB) as usize) << 20;
         let on_top = cfg.on_top.unwrap_or(DEFAULT_ON_TOP);
+        let strip_on = cfg.strip.unwrap_or(DEFAULT_STRIP);
+        let strip_size = cfg.strip_size.unwrap_or(DEFAULT_STRIP_SIZE);
+        let thumb_budget = cfg.thumb_cache_bytes();
         // 屏幕上的这张不能被淘汰
         let shown: Vec<&Source> = self.shown.iter().collect();
         self.cache.set_budget(budget, &shown);
+        // 缩略图的内存上限也一样：条上露着的那几张不能被淘汰
+        let on_strip = self.strip_pinned();
+        let pinned: Vec<&Source> = on_strip.iter().collect();
+        self.thumbs.set_budget(thumb_budget, &pinned);
+        // 缩略图的边长变了：条按新的高度重排，缩略图按新的边长重做
+        if strip_size != self.strip.size {
+            self.strip.size = strip_size;
+            self.strip.restart();
+        }
+        // 只在配置里的值变了才去开关条：命令 strip 临时切换的结果，不该被无关的设置改动冲掉
+        if strip_on != self.strip.config {
+            self.strip.config = strip_on;
+            self.set_strip(strip_on);
+        }
         // 只在配置里的值变了才去动窗口：命令 on-top 临时切换的结果，不该被无关的设置改动冲掉
         if on_top != self.on_top_config {
             self.on_top_config = on_top;
@@ -78,12 +96,10 @@ impl App {
         }
         // 开着的操作一览按新的键位重排
         self.help_rebuild();
-        // 编辑视图开着：面板钉还是浮、状态栏要不要都会改变窗口里留的边，窗口跟着重排
-        if self.edit_view {
-            self.sync_frame();
-            if self.tool.is_some() {
-                self.make_room_for_tool();
-            }
+        // 留的边变了窗口跟着重排：编辑视图里面板钉还是浮、状态栏要不要，缩略图条的开关与大小
+        self.sync_frame();
+        if self.edit_view && self.tool.is_some() {
+            self.make_room_for_tool();
         }
         self.request_redraw();
         problems

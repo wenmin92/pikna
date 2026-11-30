@@ -128,6 +128,9 @@ pub enum Action {
     /// 详细信息面板：EXIF（相机、拍摄参数、GPS）、色彩配置，以及文件里夹带的文字。
     /// 没有工具栏按钮，只出现在右键菜单与快捷键里。
     Exif,
+    /// 缩略图条：窗口底部一排缩略图，点哪张看哪张，在条上滚滚轮是翻页。窗口随之长高一条，图在屏幕上不动。
+    /// 没有工具栏按钮，只出现在右键菜单与快捷键里。
+    Strip,
     Fullscreen,
     /// 幻灯片：隔几秒自动翻页，开始时进入全屏。没有工具栏按钮，只出现在右键菜单与快捷键里。
     Slideshow,
@@ -296,6 +299,7 @@ impl Action {
             | Action::PinClipboard
             | Action::Info
             | Action::Exif
+            | Action::Strip
             | Action::Fullscreen
             | Action::Slideshow
             | Action::Pause
@@ -538,6 +542,8 @@ pub struct Look {
     pub exif_on: bool,
     /// 操作一览开着。
     pub help_on: bool,
+    /// 缩略图条开着（菜单上打勾）。
+    pub strip_on: bool,
     /// 全屏中（“全屏”按钮高亮）。
     pub fullscreen_on: bool,
     /// 幻灯片播放中。
@@ -727,6 +733,8 @@ impl Look {
             Action::ExportFrames => self.is_animation && !self.tool_open,
             // 开着的永远能关；要打开得有图，而且不能正在改图（面板与工具面板抢地方）
             Action::Exif => self.exif_on || (self.has_picture && !self.tool_open),
+            // 条一开一关窗口就要跟着重排，面板开着时（它也在窗口里占地方）让位
+            Action::Strip => !self.tool_open,
             Action::OnTop => self.can_pin,
             // 命令面板是面板：开着别的面板时让位（命令面板开着时再按它的键是关掉，由面板自己处理）
             Action::Palette => !self.tool_open,
@@ -755,6 +763,7 @@ impl Look {
             Action::EditView => self.edit_view,
             Action::Compare => self.compare_on,
             Action::Exif => self.exif_on,
+            Action::Strip => self.strip_on,
             Action::Help => self.help_on,
             Action::PickColor => self.pick_on,
             Action::ChannelNext | Action::ChannelPrev => self.channel_on,

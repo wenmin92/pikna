@@ -101,6 +101,8 @@ impl App {
     pub(super) fn refresh_list(&mut self) {
         self.list.refresh();
         self.scan_dates(false);
+        // 磁盘上动过文件（存回、转换出新图……）：缩略图条上的缩略图下次要用时重新核对
+        self.thumbs.touch();
     }
 
     /// 后台读拍摄日期的进展：信息条里说读到哪了。编号对不上的（这一轮已经作废）直接丢掉。

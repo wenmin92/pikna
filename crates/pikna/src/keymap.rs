@@ -130,6 +130,7 @@ action_names! {
     Redo => ("redo", "重做"),
     Info => ("info", "常驻信息条开关"),
     Exif => ("exif", "详细信息面板开关（EXIF、色彩配置、文件里夹带的文字）"),
+    Strip => ("strip", "缩略图条开关：窗口底部一排缩略图，点哪张看哪张，在条上滚滚轮是翻页"),
     PickColor => ("pick-color", "取色开关：指针下那一点的颜色显示在信息条里，点一下复制颜色值（写法见 view.pick_format）"),
     ChannelNext => ("channel-next", "颜色通道：依次只看红、绿、蓝（有透明度的图再加透明度），再按一次回到彩色；只是换个看法，不改图"),
     ChannelPrev => ("channel-prev", "上一个颜色通道：倒着切，从彩色回到最后一个通道"),
@@ -206,6 +207,7 @@ pub const GROUPS: &[(&str, &[Action])] = &[
             Action::PrevFolder,
             Action::NextFolder,
             Action::FileList,
+            Action::Strip,
             Action::SortName,
             Action::SortDate,
             Action::SortSize,
@@ -835,6 +837,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("Mod+PageUp", "prev-folder"),
     ("Mod+PageDown", "next-folder"),
     ("G", "file-list"),
+    ("Shift+T", "strip"),
     ("+", "zoom-in"),
     ("=", "zoom-in"),
     ("Up", "zoom-in"),
@@ -1111,6 +1114,8 @@ pub fn template() -> String {
 # navigator_delay = 400   # 指针离开导航小窗后多久收起，毫秒；0 是一离开就收（0～5000）
 # font_size = 14   # 界面正文的字号，100% 缩放下的像素数（10～24）
 # flash_time = 100   # 信息条上各种提示停留时间的倍数，百分数：200 是停留两倍久，50 是一半（25～400）
+# strip = false   # 窗口底部的缩略图条一启动就开着；命令 strip（Shift+T）随时可以切
+# strip_size = 96   # 缩略图条上缩略图的最长边，100% 缩放下的像素数（48～256）；越大看得越清，条也越高
 
 [view]
 # background = \"#1b1b1b\"   # 画布底色
@@ -1132,6 +1137,7 @@ pub fn template() -> String {
 
 [cache]
 # size = 512       # 已解码图像占内存的上限（MB，64～16384），超过了丢最久没看的
+# thumbs = 128     # 缩略图占内存的上限（MB，16～2048），超过了丢最久没看的；只存在内存里，关掉程序就没了
 
 [files]
 # paste_path = true   # Ctrl+V 时，剪贴板里没有图像与文件、但有一段文字是已有文件或文件夹的路径（可带引号，也认 file:// 地址），就打开它

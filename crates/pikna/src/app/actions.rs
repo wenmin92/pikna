@@ -192,6 +192,7 @@ const MENU: &[Item] = &[
     Item::Act(Action::PrevFolder, "上一个文件夹"),
     Item::Act(Action::NextFolder, "下一个文件夹"),
     Item::Act(Action::FileList, "文件列表…"),
+    Item::Act(Action::Strip, "缩略图条"),
     Item::Sub("排序", SORT_MENU),
     Item::Sep,
     Item::Act(Action::ZoomIn, "放大"),
@@ -407,6 +408,7 @@ impl App {
             info_on: self.show_info,
             exif_on: self.sheet_is_open(),
             help_on: self.help_is_open(),
+            strip_on: self.strip.on,
             fullscreen_on: self.fullscreen,
             slideshow_on: self.slideshow.is_some(),
             animated: self.pic.as_ref().is_some_and(|p| p.flippable()),
@@ -543,6 +545,7 @@ impl App {
                 self.request_redraw();
             }
             Action::Exif => self.toggle_sheet(),
+            Action::Strip => self.toggle_strip(),
             Action::PickColor => self.toggle_pick(),
             Action::ChannelNext => self.step_channel(1),
             Action::ChannelPrev => self.step_channel(-1),

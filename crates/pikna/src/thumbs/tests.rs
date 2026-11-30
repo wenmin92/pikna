@@ -1,0 +1,596 @@
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant, SystemTime};
+
+use super::*;
+use crate::encode::{self, Format, Frame, Options};
+
+// ---------- 零件 ----------
+
+fn solid(w: usize, h: usize, argb: u32) -> Bitmap {
+    Bitmap::from_argb(w, h, vec![argb; w * h], argb >> 24 == 0xFF)
+}
+
+fn size_of(bmp: &Bitmap) -> (usize, usize) {
+    (bmp.w, bmp.h)
+}
+
+fn file(name: &str) -> Source {
+    Source::file(name)
+}
+
+fn ready(w: usize, h: usize) -> Slot {
+    Slot::Ready(Arc::new(solid(w, h, 0xFF336699)))
+}
+
+fn done(src: &Source, side: usize, slot: Slot) -> Done {
+    Done {
+        src: src.clone(),
+        stamp: None,
+        side,
+        slot,
+    }
+}
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(tag: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("pikna-thumbs-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+
+    fn write(&self, name: &str, data: &[u8]) -> PathBuf {
+        let path = self.0.join(name);
+        fs::write(&path, data).unwrap();
+        path
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+// ---------- 缩小 ----------
+
+#[test]
+fn a_big_picture_is_scaled_so_its_long_side_is_the_asked_one() {
+    assert_eq!(
+        size_of(&shrink(solid(1000, 500, 0xFF000000), 100)),
+        (100, 50)
+    );
+    assert_eq!(
+        size_of(&shrink(solid(500, 1000, 0xFF000000), 100)),
+        (50, 100)
+    );
+    assert_eq!(size_of(&shrink(solid(300, 300, 0xFF000000), 64)), (64, 64));
+    // 缩得不多（不到 4 倍）与缩得很多，走的滤波不同，尺寸的规矩一样
+    assert_eq!(size_of(&shrink(solid(150, 90, 0xFF000000), 100)), (100, 60));
+    assert_eq!(
+        size_of(&shrink(solid(6000, 4000, 0xFF000000), 150)),
+        (150, 100)
+    );
+}
+
+#[test]
+fn a_picture_that_is_not_bigger_is_left_as_it_is() {
+    for (w, h) in [(80, 60), (100, 60), (100, 100), (1, 1), (60, 80)] {
+        let kept = shrink(solid(w, h, 0xFF123456), 100);
+        assert_eq!(size_of(&kept), (w, h), "{w}×{h}");
+        assert!(kept.px.iter().all(|&p| p == 0xFF123456));
+    }
+}
+
+#[test]
+fn extreme_shapes_keep_at_least_one_pixel_on_the_short_side() {
+    assert_eq!(size_of(&shrink(solid(4000, 10, 0xFF000000), 100)), (100, 1));
+    assert_eq!(size_of(&shrink(solid(10, 4000, 0xFF000000), 100)), (1, 100));
+}
+
+#[test]
+fn an_empty_picture_does_not_divide_by_zero() {
+    let empty = Bitmap::from_argb(0, 0, Vec::new(), true);
+    assert_eq!(size_of(&shrink(empty, 64)), (0, 0));
+}
+
+#[test]
+fn a_solid_colour_stays_exactly_that_colour() {
+    for side in [40, 64, 150] {
+        let small = shrink(solid(640, 480, 0xFF336699), side);
+        assert!(
+            small.px.iter().all(|&p| p == 0xFF336699),
+            "边长 {side} 缩出了别的颜色"
+        );
+        assert!(small.opaque);
+    }
+}
+
+#[test]
+fn transparency_survives_the_shrinking() {
+    // 预乘的半透明像素：缩小之后还是同一个值，也还记着“不是全不透明”
+    let px = 0x80402010;
+    let small = shrink(solid(400, 400, px), 50);
+    assert_eq!(size_of(&small), (50, 50));
+    assert!(small.px.iter().all(|&p| p == px));
+    assert!(!small.opaque);
+}
+
+#[test]
+fn the_asked_side_is_kept_within_sane_limits() {
+    // 小得没法看：按下限算
+    assert_eq!(
+        size_of(&shrink(solid(100, 100, 0xFF000000), 1)),
+        (MIN_SIDE, MIN_SIDE)
+    );
+    // 大得离谱：按上限算，小图原样
+    assert_eq!(
+        size_of(&shrink(solid(100, 100, 0xFF000000), 1 << 30)),
+        (100, 100)
+    );
+    let huge = shrink(solid(MAX_SIDE + 500, 10, 0xFF000000), 1 << 30);
+    assert_eq!(huge.w, MAX_SIDE);
+}
+
+// ---------- 真正去解码 ----------
+
+/// 左上红、右上绿、左下蓝、右下白的 `w`×`h` 的 PNG。
+fn quadrants_png(w: usize, h: usize) -> Vec<u8> {
+    let mut px = Vec::with_capacity(w * h);
+    for y in 0..h {
+        for x in 0..w {
+            px.push(match (x < w / 2, y < h / 2) {
+                (true, true) => 0xFFFF0000,
+                (false, true) => 0xFF00FF00,
+                (true, false) => 0xFF0000FF,
+                (false, false) => 0xFFFFFFFF,
+            });
+        }
+    }
+    let bmp = Bitmap::from_argb(w, h, px, true);
+    let frame = Frame {
+        bmp: &bmp,
+        delay: Duration::ZERO,
+    };
+    encode::encode(&[frame], Format::Png, &Options::default()).unwrap()
+}
+
+#[test]
+fn a_real_picture_becomes_a_small_one_with_the_same_look() {
+    let dir = TempDir::new("real");
+    let path = dir.write("quad.png", &quadrants_png(400, 200));
+    let thumb = make(&Source::file(&path), 50).unwrap();
+    assert_eq!(size_of(&thumb), (50, 25));
+    // 四块的中心还是各自的颜色
+    let at = |x: usize, y: usize| thumb.px[y * thumb.w + x];
+    assert_eq!(at(12, 6), 0xFFFF0000);
+    assert_eq!(at(37, 6), 0xFF00FF00);
+    assert_eq!(at(12, 18), 0xFF0000FF);
+    assert_eq!(at(37, 18), 0xFFFFFFFF);
+}
+
+#[test]
+fn a_picture_that_is_missing_or_not_a_picture_is_an_error_not_a_panic() {
+    let dir = TempDir::new("bad");
+    let missing = dir.0.join("nothing.png");
+    assert!(make(&Source::file(&missing), 64).is_err());
+    let text = dir.write("fake.png", b"this is not a picture at all");
+    assert!(make(&Source::file(&text), 64).is_err());
+    let empty = dir.write("empty.png", b"");
+    assert!(make(&Source::file(&empty), 64).is_err());
+}
+
+// ---------- 缓存 ----------
+
+const SIDE: usize = 64;
+
+/// 一条缩略图占的记账字节数（`w`×`h` 的位图）。
+fn cost(w: usize, h: usize) -> usize {
+    ready(w, h).bytes()
+}
+
+/// 指纹取自真实文件的一份结果。
+fn done_for_file(src: &Source, side: usize) -> Done {
+    let mut result = done(src, side, ready(8, 8));
+    result.stamp = stamp_of(src);
+    assert!(result.stamp.is_some(), "{src:?} 该有指纹");
+    result
+}
+
+#[test]
+fn a_stored_thumbnail_can_be_looked_at_and_is_fresh() {
+    let mut cache = Cache::new(1 << 20);
+    let src = file("a.png");
+    assert!(cache.peek(&src, SIDE).is_none());
+    assert!(!cache.fresh(&src, SIDE));
+    cache.put(done(&src, SIDE, ready(40, 30)), &[]);
+    assert!(matches!(cache.peek(&src, SIDE), Some(Slot::Ready(bmp)) if size_of(bmp) == (40, 30)));
+    // 不来自文件的图（指纹是 None）永远有效
+    assert!(cache.fresh(&src, SIDE));
+    assert_eq!(cache.len(), 1);
+    assert_eq!(cache.bytes(), cost(40, 30));
+}
+
+#[test]
+fn failures_are_remembered_too() {
+    let mut cache = Cache::new(1 << 20);
+    let src = file("bad.png");
+    cache.put(done(&src, SIDE, Slot::Failed("坏了".into())), &[]);
+    assert!(matches!(cache.peek(&src, SIDE), Some(Slot::Failed(why)) if why == "坏了"));
+    assert!(cache.fresh(&src, SIDE));
+}
+
+#[test]
+fn one_picture_keeps_each_size_apart() {
+    let mut cache = Cache::new(1 << 20);
+    let src = file("a.png");
+    cache.put(done(&src, 64, ready(64, 48)), &[]);
+    cache.put(done(&src, 160, ready(160, 120)), &[]);
+    assert_eq!(cache.len(), 2);
+    assert_eq!(cache.bytes(), cost(64, 48) + cost(160, 120));
+    assert!(matches!(cache.peek(&src, 64), Some(Slot::Ready(b)) if b.w == 64));
+    assert!(matches!(cache.peek(&src, 160), Some(Slot::Ready(b)) if b.w == 160));
+    // 没做过的大小就是没有
+    assert!(cache.peek(&src, 96).is_none());
+    assert!(!cache.fresh(&src, 96));
+    // 同一种大小再来一份：顶替，不重复记账
+    cache.put(done(&src, 64, ready(32, 24)), &[]);
+    assert_eq!(cache.len(), 2);
+    assert_eq!(cache.bytes(), cost(32, 24) + cost(160, 120));
+    // 丢一个文件，各种大小一起丢
+    cache.remove(&src);
+    assert_eq!((cache.len(), cache.bytes()), (0, 0));
+    // 没有的再删一次：什么也不发生
+    cache.remove(&src);
+    assert_eq!(cache.bytes(), 0);
+}
+
+#[test]
+fn a_file_changed_after_its_thumbnail_was_made_makes_the_thumbnail_stale() {
+    let dir = TempDir::new("stale");
+    let path = dir.write("a.png", b"first version");
+    let src = Source::file(&path);
+    let mut cache = Cache::new(1 << 20);
+    cache.put(done_for_file(&src, SIDE), &[]);
+    assert!(cache.fresh(&src, SIDE));
+
+    // 长度变了
+    fs::write(&path, b"a longer second version").unwrap();
+    assert!(!cache.fresh(&src, SIDE), "文件变了，缩略图该作废");
+    assert!(cache.peek(&src, SIDE).is_none(), "作废的要丢掉");
+    assert_eq!(cache.bytes(), 0);
+}
+
+#[test]
+fn a_new_modification_time_alone_also_makes_it_stale() {
+    let dir = TempDir::new("mtime");
+    let path = dir.write("a.png", b"same length");
+    let src = Source::file(&path);
+    let mut cache = Cache::new(1 << 20);
+    cache.put(done_for_file(&src, SIDE), &[]);
+
+    let later = SystemTime::now() + Duration::from_secs(3600);
+    let handle = fs::File::options().write(true).open(&path).unwrap();
+    handle.set_modified(later).unwrap();
+    drop(handle);
+    assert!(!cache.fresh(&src, SIDE));
+}
+
+#[test]
+fn a_stale_picture_takes_every_size_with_it() {
+    let dir = TempDir::new("sizes");
+    let path = dir.write("a.png", b"first version");
+    let src = Source::file(&path);
+    let mut cache = Cache::new(1 << 20);
+    cache.put(done_for_file(&src, 64), &[]);
+    fs::write(&path, b"second, longer version").unwrap();
+    // 文件变了之后做的新一份（另一种大小）进来：旧文件的那份不能留着
+    cache.put(done_for_file(&src, 160), &[]);
+    assert!(cache.peek(&src, 64).is_none(), "旧版本的缩略图该一并丢掉");
+    assert!(cache.peek(&src, 160).is_some());
+    assert_eq!(cache.len(), 1);
+}
+
+#[test]
+fn the_longest_unused_go_first_when_over_budget() {
+    let each = cost(10, 10);
+    let mut cache = Cache::new(each * 3);
+    let (a, b, c, d) = (file("a.png"), file("b.png"), file("c.png"), file("d.png"));
+    for src in [&a, &b, &c] {
+        cache.put(done(src, SIDE, ready(10, 10)), &[]);
+    }
+    assert_eq!(cache.len(), 3);
+    // 用一下 a：最久没用的成了 b
+    assert!(cache.fresh(&a, SIDE));
+    cache.put(done(&d, SIDE, ready(10, 10)), &[]);
+    assert_eq!(cache.len(), 3);
+    assert!(cache.peek(&b, SIDE).is_none(), "最久没用的 b 该被淘汰");
+    for kept in [&a, &c, &d] {
+        assert!(cache.peek(kept, SIDE).is_some());
+    }
+    assert!(cache.bytes() <= each * 3);
+}
+
+#[test]
+fn eviction_looks_at_every_size_of_every_picture() {
+    let each = cost(10, 10);
+    let mut cache = Cache::new(each * 2);
+    let (a, b) = (file("a.png"), file("b.png"));
+    cache.put(done(&a, 64, ready(10, 10)), &[]);
+    cache.put(done(&a, 160, ready(10, 10)), &[]);
+    // 超了：最久没用的是 a 的 64 那份，a 的 160 与 b 留下
+    cache.put(done(&b, 64, ready(10, 10)), &[]);
+    assert!(cache.peek(&a, 64).is_none());
+    assert!(cache.peek(&a, 160).is_some());
+    assert!(cache.peek(&b, 64).is_some());
+    assert_eq!(cache.len(), 2);
+}
+
+#[test]
+fn pinned_thumbnails_are_never_evicted() {
+    let each = cost(10, 10);
+    let mut cache = Cache::new(each * 2);
+    let (a, b, c) = (file("a.png"), file("b.png"), file("c.png"));
+    cache.put(done(&a, SIDE, ready(10, 10)), &[]);
+    cache.put(done(&b, SIDE, ready(10, 10)), &[]);
+    // a 是最久没用的，但眼前正画着它
+    cache.put(done(&c, SIDE, ready(10, 10)), &[&a]);
+    assert!(cache.peek(&a, SIDE).is_some(), "正在画的不能淘汰");
+    assert!(cache.peek(&b, SIDE).is_none());
+    assert!(cache.peek(&c, SIDE).is_some());
+}
+
+#[test]
+fn everything_pinned_may_go_over_budget_rather_than_vanish() {
+    let each = cost(10, 10);
+    let mut cache = Cache::new(each);
+    let (a, b) = (file("a.png"), file("b.png"));
+    cache.put(done(&a, SIDE, ready(10, 10)), &[]);
+    cache.put(done(&b, SIDE, ready(10, 10)), &[&a, &b]);
+    assert_eq!(cache.len(), 2);
+}
+
+#[test]
+fn lowering_the_budget_evicts_at_once() {
+    let each = cost(10, 10);
+    let mut cache = Cache::new(each * 4);
+    let names = ["a.png", "b.png", "c.png", "d.png"].map(file);
+    for src in &names {
+        cache.put(done(src, SIDE, ready(10, 10)), &[]);
+    }
+    cache.set_budget(each * 2, &[&names[0]]);
+    assert!(cache.bytes() <= each * 2);
+    assert!(cache.peek(&names[0], SIDE).is_some(), "钉着的留下");
+    assert!(cache.peek(&names[3], SIDE).is_some(), "最近放进来的留下");
+    assert_eq!(cache.len(), 2);
+}
+
+#[test]
+fn putting_the_same_picture_again_replaces_it_without_double_counting() {
+    let mut cache = Cache::new(1 << 20);
+    let src = file("a.png");
+    cache.put(done(&src, SIDE, ready(10, 10)), &[]);
+    cache.put(done(&src, SIDE, ready(20, 20)), &[]);
+    assert_eq!(cache.len(), 1);
+    assert_eq!(cache.bytes(), cost(20, 20));
+}
+
+// ---------- 后台线程 ----------
+
+/// 解码器调用记录：（名字，边长）。
+static CALLS: Mutex<Vec<(String, usize)>> = Mutex::new(Vec::new());
+/// 已放行的“门”。各测试用自己的前缀，互不干扰。
+static OPEN_GATES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn open_gate(prefix: &str) {
+    OPEN_GATES.lock().unwrap().push(prefix.to_owned());
+}
+
+fn gate_is_open(name: &str) -> bool {
+    let prefix = name.split("-gate").next().unwrap_or("");
+    OPEN_GATES.lock().unwrap().iter().any(|g| g == prefix)
+}
+
+/// 记录调用；名字含 `-gate` 的要等对应前缀被放行；含 `bad` 的失败；`boom-` 开头的 panic。
+fn fake(src: &Source, side: usize) -> Result<Bitmap, String> {
+    let name = src.label();
+    CALLS.lock().unwrap().push((name.clone(), side));
+    let started = Instant::now();
+    while name.contains("-gate")
+        && !gate_is_open(&name)
+        && started.elapsed() < Duration::from_secs(5)
+    {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    if name.starts_with("boom-") {
+        panic!("{name} 炸了");
+    }
+    if name.contains("bad") {
+        return Err(format!("{name} 坏了"));
+    }
+    Ok(solid(side.min(8), 3, 0xFF112233))
+}
+
+fn calls_of(prefix: &str) -> Vec<(String, usize)> {
+    CALLS
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(name, _)| name.starts_with(prefix))
+        .cloned()
+        .collect()
+}
+
+fn wait_until_called(prefix: &str) {
+    let started = Instant::now();
+    // 线程的优先级调低了：整个工作区的测试一起跑、CPU 吃满时，它可能好几秒轮不到
+    while calls_of(prefix).is_empty() && started.elapsed() < Duration::from_secs(30) {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(!calls_of(prefix).is_empty(), "{prefix} 没有开始做");
+}
+
+fn engine(workers: usize) -> (Thumbs, Arc<AtomicUsize>) {
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let counted = wakes.clone();
+    let thumbs = Thumbs::with_maker(
+        move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+        },
+        fake,
+        workers,
+    );
+    (thumbs, wakes)
+}
+
+fn collect(thumbs: &Thumbs, want: usize) -> Vec<Done> {
+    let started = Instant::now();
+    let mut got = Vec::new();
+    while got.len() < want && started.elapsed() < Duration::from_secs(30) {
+        got.extend(thumbs.poll());
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    got
+}
+
+fn names(done: &[Done]) -> Vec<String> {
+    done.iter().map(|d| d.src.label()).collect()
+}
+
+#[test]
+fn results_come_back_with_their_side_and_wake_the_main_thread() {
+    let (thumbs, wakes) = engine(2);
+    thumbs.want(&[file("deliver-ok.png"), file("deliver-bad.png")], 96);
+    let mut got = collect(&thumbs, 2);
+    assert_eq!(got.len(), 2);
+    got.sort_by_key(|d| d.src.label());
+    assert_eq!(names(&got), ["deliver-bad.png", "deliver-ok.png"]);
+    assert!(got.iter().all(|d| d.side == 96));
+    assert!(matches!(&got[0].slot, Slot::Failed(why) if why == "deliver-bad.png 坏了"));
+    assert!(matches!(&got[1].slot, Slot::Ready(bmp) if size_of(bmp) == (8, 3)));
+    assert!(wakes.load(Ordering::SeqCst) >= 2);
+}
+
+#[test]
+fn the_files_fingerprint_is_taken_before_making() {
+    let dir = TempDir::new("stamp");
+    let path = dir.write("stamp-a.png", b"whatever");
+    let (thumbs, _) = engine(1);
+    thumbs.want(&[Source::file(&path)], 64);
+    let got = collect(&thumbs, 1);
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].stamp, stamp_of(&Source::file(&path)));
+    assert!(got[0].stamp.is_some());
+}
+
+#[test]
+fn a_panicking_maker_fails_that_file_only_and_the_worker_lives_on() {
+    let (thumbs, _) = engine(1);
+    thumbs.want(&[file("boom-1.png"), file("after-boom-1.png")], 64);
+    let got = collect(&thumbs, 2);
+    assert_eq!(got.len(), 2, "panic 之后线程没有继续");
+    let boom = got.iter().find(|d| d.src.label() == "boom-1.png").unwrap();
+    assert!(
+        matches!(&boom.slot, Slot::Failed(why) if why.contains("boom-1.png 炸了")),
+        "panic 应变成这一张的失败原因"
+    );
+    let after = got
+        .iter()
+        .find(|d| d.src.label() == "after-boom-1.png")
+        .unwrap();
+    assert!(matches!(after.slot, Slot::Ready(_)));
+}
+
+#[test]
+fn one_worker_goes_through_the_list_in_the_order_given() {
+    let (thumbs, _) = engine(1);
+    let order: Vec<Source> = (0..6).map(|i| file(&format!("order-{i}.png"))).collect();
+    thumbs.want(&order, 64);
+    let got = collect(&thumbs, 6);
+    assert_eq!(
+        names(&got),
+        (0..6).map(|i| format!("order-{i}.png")).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn a_new_list_replaces_the_one_that_has_not_started() {
+    let (thumbs, _) = engine(1);
+    // 唯一的线程先被门卡住，随后排进去的名单可以被整体替换
+    thumbs.want(&[file("swap-gate.png")], 64);
+    wait_until_called("swap-gate");
+    thumbs.want(&[file("swap-old1.png"), file("swap-old2.png")], 64);
+    thumbs.want(&[file("swap-new.png")], 64);
+    open_gate("swap");
+    let got = collect(&thumbs, 2);
+    let done = names(&got);
+    assert!(done.contains(&"swap-gate.png".to_string()), "{done:?}");
+    assert!(done.contains(&"swap-new.png".to_string()), "{done:?}");
+    assert!(calls_of("swap-old").is_empty(), "被换掉的名单不该去做");
+}
+
+#[test]
+fn a_file_being_made_is_not_queued_again() {
+    let (thumbs, _) = engine(2);
+    thumbs.want(&[file("dup-gate.png")], 64);
+    wait_until_called("dup-gate");
+    // 正在做的又出现在新名单里：不重复排
+    thumbs.want(&[file("dup-gate.png"), file("dup-next.png")], 64);
+    open_gate("dup");
+    let got = collect(&thumbs, 2);
+    assert_eq!(got.len(), 2);
+    std::thread::sleep(Duration::from_millis(60));
+    assert!(thumbs.poll().is_empty(), "不应有多余的结果");
+    assert_eq!(calls_of("dup-gate").len(), 1);
+}
+
+#[test]
+fn the_side_asked_for_last_is_the_one_used_for_files_not_started() {
+    let (thumbs, _) = engine(1);
+    thumbs.want(&[file("side-gate.png")], 64);
+    wait_until_called("side-gate");
+    thumbs.want(&[file("side-later.png")], 200);
+    open_gate("side");
+    let got = collect(&thumbs, 2);
+    assert_eq!(got.len(), 2);
+    let side_of = |name: &str| got.iter().find(|d| d.src.label() == name).unwrap().side;
+    assert_eq!(side_of("side-gate.png"), 64, "已经开始的按开始时的边长");
+    assert_eq!(side_of("side-later.png"), 200);
+    assert_eq!(
+        calls_of("side-later"),
+        [("side-later.png".to_string(), 200)]
+    );
+}
+
+#[test]
+fn an_empty_list_clears_the_queue() {
+    let (thumbs, _) = engine(1);
+    thumbs.want(&[file("clear-gate.png")], 64);
+    wait_until_called("clear-gate");
+    thumbs.want(&[file("clear-a.png"), file("clear-b.png")], 64);
+    thumbs.want(&[], 64);
+    open_gate("clear");
+    let got = collect(&thumbs, 1);
+    assert_eq!(names(&got), ["clear-gate.png"]);
+    std::thread::sleep(Duration::from_millis(60));
+    assert!(calls_of("clear-a").is_empty() && calls_of("clear-b").is_empty());
+}
+
+#[test]
+fn dropping_the_engine_lets_the_workers_go() {
+    let (thumbs, _) = engine(2);
+    thumbs.want(&[file("drop-ok.png")], 64);
+    assert_eq!(collect(&thumbs, 1).len(), 1);
+    // 不该卡住，也不该 panic
+    drop(thumbs);
+}
+
+#[test]
+fn the_default_worker_count_is_small_but_never_zero() {
+    let n = workers();
+    assert!((2..=4).contains(&n), "{n}");
+}

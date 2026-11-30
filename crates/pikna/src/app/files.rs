@@ -45,6 +45,7 @@ impl App {
             Ok(()) => {
                 let gone = Source::File(path);
                 self.cache.remove(&gone);
+                self.thumbs.forget(&gone);
                 self.list.remove_current();
                 // 正在等的那张可能就是它：别再等了，按新的当前项重新显示
                 self.stop_waiting();

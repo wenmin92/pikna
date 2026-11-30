@@ -606,8 +606,8 @@ fn the_close_button_closes_even_with_words_in_the_box() {
 #[test]
 fn the_arrow_keys_in_the_box_move_the_list_and_skip_the_group_headings() {
     let mut tool = sample();
-    // 翻页与排序一组有 15 条，选中的是第一条；再往下 15 次越过“缩放与视图”的标题，落在它下面的第一条
-    for _ in 0..15 {
+    // 翻页与排序一组有 16 条，选中的是第一条；再往下 16 次越过“缩放与视图”的标题，落在它下面的第一条
+    for _ in 0..16 {
         let ev = tool.steer(Key::Down, Mods::default()).unwrap();
         tool.on_event(ev);
     }
@@ -617,6 +617,26 @@ fn the_arrow_keys_in_the_box_move_the_list_and_skip_the_group_headings() {
     let ev = tool.steer(Key::Up, Mods::default()).unwrap();
     tool.on_event(ev);
     assert_eq!(selected_action(&tool), Some(Action::SortReverse));
+}
+
+#[test]
+fn the_strip_command_is_listed_among_the_page_turning_ones_and_can_be_found_by_name() {
+    let mut tool = sample();
+    let rows = listed(&tool);
+    let strip = rows
+        .iter()
+        .position(|r| !r.2 && r.0 == "缩略图条")
+        .expect("命令面板里要有缩略图条");
+    let files = rows
+        .iter()
+        .position(|r| !r.2 && r.0 == "文件列表")
+        .expect("文件列表也在");
+    assert_eq!(strip, files + 1, "和文件列表挨着，都在翻页那一组");
+    type_in(&mut tool, "strip");
+    assert_eq!(selected_action(&tool), Some(Action::Strip));
+    let mut by_word = sample();
+    type_in(&mut by_word, "缩略图");
+    assert_eq!(selected_action(&by_word), Some(Action::Strip));
 }
 
 #[test]

@@ -956,8 +956,8 @@ impl App {
         }
         let em = self.em();
         let picture_w = self.pic.as_ref().map_or(0.0, |p| p.w * self.view.zoom);
-        // 编辑视图里窗口还得放得下工具栏的全部按钮
-        let edit_min = self.edit_view.then(|| self.frame_min());
+        // 留着边的时候（编辑视图、缩略图条）窗口还得放得下它们：工具栏的全部按钮、条底下的一块画面
+        let framed_min = self.framed().then(|| self.frame_min());
         let (Some(win), Some(tool)) = (self.window.clone(), self.tool.as_mut()) else {
             return;
         };
@@ -969,7 +969,7 @@ impl App {
         }
         let (min_w, min_h) = tool.form.min_window();
         let min = (min_w.max(1) as u32, min_h.max(1) as u32);
-        let min = match edit_min {
+        let min = match framed_min {
             Some((w, h)) => (min.0.max(w.ceil() as u32), min.1.max(h.ceil() as u32)),
             None => min,
         };

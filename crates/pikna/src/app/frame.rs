@@ -1,8 +1,9 @@
-//! 编辑视图的框架：窗口里给常驻的工具栏、状态栏与右边的参数面板留的边，画面能用的那一块，
-//! 以及这些边变了（进出编辑视图、参数面板开合）之后窗口与画面怎么跟着重排。
+//! 窗口的框架：窗口里给编辑视图常驻的工具栏、状态栏、右边的参数面板与底部的缩略图条留的边，
+//! 画面能用的那一块，以及这些边变了（进出编辑视图、参数面板开合、缩略图条开关）之后
+//! 窗口与画面怎么跟着重排。
 //!
 //! 窗口随图缩放：窗口 = 图 + 这些边。画面（[`crate::view::View`]）仍用整个窗口的坐标、照旧铺满整个窗口，
-//! 工具栏、状态栏与右边的一列不透明地盖在上面；只有摆放、居中、缩放、平移与“适应”的计算
+//! 工具栏、状态栏、缩略图条与右边的一列不透明地盖在上面；只有摆放、居中、缩放、平移与“适应”的计算
 //! 对着去掉这些边之后剩下的那一块（见 [`App::pic_area`]）。平时没有留边，那一块就是整个窗口。
 
 use pikna_raster::Quality;
@@ -68,10 +69,15 @@ impl App {
     }
 
     /// 窗口里留的边（物理像素）：编辑视图里上面一条工具栏、下面一条状态栏（设置里可以关），
-    /// 有参数面板钉着时右边再留一列；别处都没有，画面占满整个窗口。
+    /// 有参数面板钉着时右边再留一列；开着缩略图条时最底下再加上它那一条（编辑视图里在状态栏上面）；
+    /// 别处都没有，画面占满整个窗口。
     pub(super) fn insets(&self) -> Insets {
+        let strip = f64::from(self.strip_height());
         if !self.edit_view {
-            return Insets::NONE;
+            return Insets {
+                bottom: strip,
+                ..Insets::NONE
+            };
         }
         let em = self.em();
         let dock = match &self.tool {
@@ -87,7 +93,7 @@ impl App {
             left: 0.0,
             top: f64::from(toolbar::bar_height(em)),
             right: f64::from(dock),
-            bottom: f64::from(status),
+            bottom: f64::from(status) + strip,
         }
     }
 
@@ -125,14 +131,18 @@ impl App {
         Some(form::Rect::new(w - right, top, right, h - top - bottom))
     }
 
-    /// 窗口随图缩放时最小能多小：平时是 [`MIN_WIN`]。编辑视图里，工具栏的按钮一个不丢要多宽、
-    /// 画面那一块至少有 [`MIN_WIN`] 大，右边那列参数面板放得下要多高，窗口至少就得有多大。
+    /// 窗口随图缩放时最小能多小：平时是 [`MIN_WIN`]。留着边的时候，画面那一块至少有 [`MIN_WIN`] 大；
+    /// 编辑视图里，工具栏的按钮一个不丢要多宽、右边那列参数面板放得下要多高，窗口至少就得有多大。
     pub(super) fn frame_min(&self) -> (f64, f64) {
-        if !self.edit_view {
+        if !self.framed() {
             return MIN_WIN;
         }
         let (em, ins) = (self.em(), self.insets());
-        let bar = f64::from(toolbar::bar_width(Bar::Edit, em));
+        let bar = if self.edit_view {
+            f64::from(toolbar::bar_width(Bar::Edit, em))
+        } else {
+            0.0
+        };
         let mut min = (
             bar.max(ins.horizontal() + MIN_WIN.0),
             ins.vertical() + MIN_WIN.1,
@@ -156,13 +166,14 @@ impl App {
         }
     }
 
-    /// 编辑视图里窗口至少要有的大小：这样工具栏的按钮不会被丢掉、参数面板不会被截断。
-    /// 平时没有这个限制（面板自己撑大窗口的另有一套，见 [`App::make_room_for_tool`]）。
+    /// 留着边的时候窗口至少要有的大小：这样工具栏的按钮不会被丢掉、参数面板不会被截断、
+    /// 缩略图条底下总还剩一块画面。平时没有这个限制（面板自己撑大窗口的另有一套，
+    /// 见 [`App::make_room_for_tool`]）。
     pub(super) fn apply_min_size(&self) {
         let Some(win) = &self.window else {
             return;
         };
-        let min = (self.edit_view && !self.fullscreen).then(|| self.frame_min());
+        let min = (self.framed() && !self.fullscreen).then(|| self.frame_min());
         win.set_min_inner_size(
             min.map(|(w, h)| PhysicalSize::new(w.ceil() as u32, h.ceil() as u32)),
         );
@@ -250,9 +261,9 @@ impl App {
         self.request_redraw();
     }
 
-    /// 窗口里这一点在“画面能用的那一块”之外：压在工具栏、状态栏或右边那一列上。
+    /// 窗口里这一点在“画面能用的那一块”之外：压在工具栏、状态栏、缩略图条或右边那一列上。
     pub(super) fn over_frame(&self, p: (f64, f64)) -> bool {
-        self.edit_view && !self.pic_area().contains(p)
+        self.framed() && !self.pic_area().contains(p)
     }
 }
 

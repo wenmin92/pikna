@@ -18,8 +18,8 @@ use crate::ui::canvas::Canvas;
 use crate::ui::navigator;
 use crate::ui::overlay::{self, Tone};
 use crate::ui::status;
+use crate::ui::strip::draw as draw_strip;
 use crate::ui::toolbar::Action;
-use crate::view::Rect;
 
 /// 缓冲里 `rows` 这几行整宽的一块当画布：编辑视图里画面那一块（去掉了上面的工具栏、下面的状态栏），
 /// 往上画的叠加层坐标就是相对它的；平时 `rows` 是整个窗口。
@@ -195,6 +195,9 @@ impl App {
         let em = self.em();
         // 编辑视图：窗口的几条栏（上面的工具栏、下面的状态栏、右边的参数面板）要画的东西
         let bars = self.bars();
+        // 窗口里留的边（含底部的缩略图条）；缩略图条要画的格子（顺便把要的缩略图报给后台）
+        let ins = self.insets();
+        let strip_row = self.strip_prepare();
         // 对比：不是只看这张图时备一份另一幅（定着参照就是参照图，否则是撤销历史里最老的一版），
         // 连同画面上两个标签的字
         let mode = self.compare_mode();
@@ -229,12 +232,9 @@ impl App {
             return;
         };
         let (w, h) = (w.get() as usize, h.get() as usize);
-        // 画面那一块：平时是整个窗口，编辑视图里去掉了上面的工具栏、下面的状态栏与右边的面板。
-        // 分屏的分界线、各种居中或靠边的叠加层都对着它（`rows` 是它占的行）
-        let area = bars.as_ref().map_or_else(
-            || Rect::of((w as f64, h as f64)),
-            |b| b.insets.area((w as f64, h as f64)),
-        );
+        // 画面那一块：平时是整个窗口，编辑视图里去掉了上面的工具栏、下面的状态栏与右边的面板，
+        // 开着缩略图条时再去掉底下那一条。分屏的分界线、各种居中或靠边的叠加层都对着它（`rows` 是它占的行）
+        let area = ins.area((w as f64, h as f64));
         let rows = {
             let top = (area.y.round() as usize).min(h);
             top..((area.y + area.h).round() as usize).clamp(top, h)
@@ -395,6 +395,18 @@ impl App {
                 let y = h as i32 - status::height(em);
                 status::draw(&mut canvas, &mut self.text, em, (y, w as i32), &line);
             }
+        }
+        // 底部的缩略图条（编辑视图里在状态栏上面）
+        if let Some(row) = &strip_row {
+            let y = h as i32 - row.below - row.lay.height;
+            draw_strip(
+                &mut canvas,
+                &mut self.text,
+                em,
+                &row.lay,
+                (y, w as i32),
+                &row.cells,
+            );
         }
         if let Some(tool) = self.tool.as_mut() {
             let column = bars.as_ref().and_then(|b| b.column);

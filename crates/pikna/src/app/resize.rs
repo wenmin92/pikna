@@ -135,14 +135,14 @@ pub(super) struct CornerResize {
 
 impl App {
     /// 角上的拖动现在能用吗：设置里开着、系统能拖，而且窗口没被别的东西占着
-    /// （按着 Ctrl 时角归拖框，见 [`super::region`]；编辑视图里窗口还带着工具栏与状态栏，这里的
-    /// 缩放与吸附只管图，不用——见 `docs/limitations.md`）。
+    /// （按着 Ctrl 时角归拖框，见 [`super::region`]；编辑视图与缩略图条让窗口带着工具栏、状态栏或条，
+    /// 这里的缩放与吸附只管图，不用——见 `docs/limitations.md`）。
     fn corner_zoom_ready(&self) -> bool {
         self.corner_zoom
             && cfg!(not(target_os = "macos"))
             && !self.region_key_held()
             && !self.fullscreen
-            && !self.edit_view
+            && !self.framed()
             && self.tool.is_none()
             && self.modal.is_none()
             && self.popup.is_none()

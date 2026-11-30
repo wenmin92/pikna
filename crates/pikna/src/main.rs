@@ -38,6 +38,7 @@ mod rename;
 mod sheet;
 mod source;
 mod startup;
+mod thumbs;
 mod ui;
 mod view;
 

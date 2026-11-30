@@ -25,10 +25,11 @@ use super::{
     DEFAULT_NAVIGATOR, DEFAULT_NAVIGATOR_DELAY_MS, DEFAULT_ON_TOP, DEFAULT_PAN_STEP,
     DEFAULT_PASTE_PATH, DEFAULT_PRELOAD, DEFAULT_PRELOAD_MAX_MB, DEFAULT_RENAME_DIGITS,
     DEFAULT_RENAME_START, DEFAULT_SLIDESHOW_FULLSCREEN, DEFAULT_SLIDESHOW_INTERVAL,
-    DEFAULT_SLIDESHOW_LOOP, DEFAULT_TOOLBAR, DEFAULT_TOOLBAR_DELAY_MS, DEFAULT_UNDO_MB,
-    DEFAULT_UNDO_STEPS, DEFAULT_WRAP, DEFAULT_ZOOM_STEP, DIFF_GAIN, FLASH_TIME, FONT_SIZE,
-    HIDE_DELAY_MS, MAX_TOOLS, PAN_STEP, PIN_OPACITY, PRELOAD_MAX_MB, RENAME_DIGITS, RENAME_START,
-    SLIDESHOW_SECS, UNDO_MB, UNDO_STEPS, ZOOM_STEP,
+    DEFAULT_SLIDESHOW_LOOP, DEFAULT_STRIP, DEFAULT_STRIP_SIZE, DEFAULT_THUMB_CACHE_MB,
+    DEFAULT_TOOLBAR, DEFAULT_TOOLBAR_DELAY_MS, DEFAULT_UNDO_MB, DEFAULT_UNDO_STEPS, DEFAULT_WRAP,
+    DEFAULT_ZOOM_STEP, DIFF_GAIN, FLASH_TIME, FONT_SIZE, HIDE_DELAY_MS, MAX_TOOLS, PAN_STEP,
+    PIN_OPACITY, PRELOAD_MAX_MB, RENAME_DIGITS, RENAME_START, SLIDESHOW_SECS, STRIP_SIZE,
+    THUMB_CACHE_MB, UNDO_MB, UNDO_STEPS, ZOOM_STEP,
 };
 use crate::keymap::{self, Keymap};
 use crate::ocr::{langs, Engine};
@@ -61,6 +62,8 @@ pub enum Setting {
     ToolbarDelay,
     Navigator,
     NavigatorDelay,
+    Strip,
+    StripSize,
     FontSize,
     FlashTime,
     Background,
@@ -76,6 +79,7 @@ pub enum Setting {
     Preload,
     PreloadMax,
     CacheSize,
+    ThumbCache,
     PastePath,
     RenamePattern,
     RenameStart,
@@ -98,7 +102,7 @@ pub enum Setting {
 }
 
 impl Setting {
-    pub const ALL: [Setting; 42] = [
+    pub const ALL: [Setting; 45] = [
         Setting::SingleInstance,
         Setting::OnTop,
         Setting::CornerZoom,
@@ -107,6 +111,8 @@ impl Setting {
         Setting::ToolbarDelay,
         Setting::Navigator,
         Setting::NavigatorDelay,
+        Setting::Strip,
+        Setting::StripSize,
         Setting::FontSize,
         Setting::FlashTime,
         Setting::Background,
@@ -122,6 +128,7 @@ impl Setting {
         Setting::Preload,
         Setting::PreloadMax,
         Setting::CacheSize,
+        Setting::ThumbCache,
         Setting::PastePath,
         Setting::RenamePattern,
         Setting::RenameStart,
@@ -154,6 +161,8 @@ impl Setting {
             Setting::ToolbarDelay => "ui.toolbar_delay",
             Setting::Navigator => "ui.navigator",
             Setting::NavigatorDelay => "ui.navigator_delay",
+            Setting::Strip => "ui.strip",
+            Setting::StripSize => "ui.strip_size",
             Setting::FontSize => "ui.font_size",
             Setting::FlashTime => "ui.flash_time",
             Setting::Background => "view.background",
@@ -169,6 +178,7 @@ impl Setting {
             Setting::Preload => "browse.preload",
             Setting::PreloadMax => "browse.preload_max",
             Setting::CacheSize => "cache.size",
+            Setting::ThumbCache => "cache.thumbs",
             Setting::PastePath => "files.paste_path",
             Setting::RenamePattern => "files.rename_pattern",
             Setting::RenameStart => "files.rename_start",
@@ -202,6 +212,8 @@ impl Setting {
             | Setting::ToolbarDelay
             | Setting::Navigator
             | Setting::NavigatorDelay
+            | Setting::Strip
+            | Setting::StripSize
             | Setting::FontSize
             | Setting::FlashTime => "窗口与界面",
             Setting::Background
@@ -213,9 +225,11 @@ impl Setting {
             | Setting::PickFormat
             | Setting::ChannelColor
             | Setting::DiffGain => "查看",
-            Setting::Wrap | Setting::Preload | Setting::PreloadMax | Setting::CacheSize => {
-                "浏览与缓存"
-            }
+            Setting::Wrap
+            | Setting::Preload
+            | Setting::PreloadMax
+            | Setting::CacheSize
+            | Setting::ThumbCache => "浏览与缓存",
             Setting::PastePath
             | Setting::RenamePattern
             | Setting::RenameStart
@@ -244,6 +258,8 @@ impl Setting {
             Setting::ToolbarDelay => "工具栏收起的等待（毫秒）",
             Setting::Navigator => "碰到右上角弹出导航小窗",
             Setting::NavigatorDelay => "导航小窗收起的等待（毫秒）",
+            Setting::Strip => "启动时显示缩略图条",
+            Setting::StripSize => "缩略图条的缩略图大小（像素）",
             Setting::FontSize => "界面字号（像素）",
             Setting::FlashTime => "提示停留的时间（%）",
             Setting::Background => "画布底色",
@@ -259,6 +275,7 @@ impl Setting {
             Setting::Preload => "预读相邻的图",
             Setting::PreloadMax => "不预读的文件大小（MB）",
             Setting::CacheSize => "解码缓存上限（MB）",
+            Setting::ThumbCache => "缩略图缓存上限（MB）",
             Setting::PastePath => "粘贴时认文字里的路径",
             Setting::RenamePattern => "批量重命名的模板",
             Setting::RenameStart => "批量重命名的起始序号",
@@ -300,6 +317,12 @@ impl Setting {
             Setting::NavigatorDelay => {
                 "指针离开导航小窗后多久收起（0～5000 毫秒，0 是一离开就收）"
             }
+            Setting::Strip => {
+                "窗口底部的缩略图条一启动就开着，点哪张看哪张（true 或 false；命令 strip 随时可切）"
+            }
+            Setting::StripSize => {
+                "缩略图条上缩略图的最长边，100% 缩放下的像素数（48～256；越大看得越清，条也越高）"
+            }
             Setting::FontSize => "界面正文的字号，100% 缩放下的像素数（10～24）",
             Setting::FlashTime => "信息条上各种提示停留时间的倍数（25～400，100 是默认，200 是两倍久）",
             Setting::Background => "画布底色（#rrggbb）",
@@ -325,6 +348,9 @@ impl Setting {
             Setting::Preload => "提前解码前后相邻的图，翻页更快、多占内存（true 或 false）",
             Setting::PreloadMax => "超过这个大小的文件不预读，免得白白吃掉内存（1～1024 MB）",
             Setting::CacheSize => "已解码图像占内存的上限，超过了丢最久没看的（64～16384）",
+            Setting::ThumbCache => {
+                "缩略图占内存的上限，超过了丢最久没看的；只存在内存里，关掉程序就没了（16～2048）"
+            }
             Setting::PastePath => {
                 "Ctrl+V 时，文字是已有文件的路径也打开它（含引号与 file:// 地址；true 或 false）"
             }
@@ -378,6 +404,7 @@ impl Setting {
             | Setting::CornerZoom
             | Setting::Toolbar
             | Setting::Navigator
+            | Setting::Strip
             | Setting::Wrap
             | Setting::Preload
             | Setting::PastePath
@@ -401,6 +428,7 @@ impl Setting {
             Setting::CornerReach
             | Setting::ToolbarDelay
             | Setting::NavigatorDelay
+            | Setting::StripSize
             | Setting::FontSize
             | Setting::FlashTime
             | Setting::BorderWidth
@@ -408,6 +436,7 @@ impl Setting {
             | Setting::PanStep
             | Setting::PreloadMax
             | Setting::CacheSize
+            | Setting::ThumbCache
             | Setting::RenameStart
             | Setting::RenameDigits
             | Setting::UndoSteps
@@ -422,6 +451,7 @@ impl Setting {
         match self {
             Setting::CornerReach => Some(CORNER_REACH),
             Setting::ToolbarDelay | Setting::NavigatorDelay => Some(HIDE_DELAY_MS),
+            Setting::StripSize => Some(STRIP_SIZE),
             Setting::FontSize => Some(FONT_SIZE),
             Setting::FlashTime => Some(FLASH_TIME),
             Setting::BorderWidth => Some(BORDER_WIDTH),
@@ -429,6 +459,7 @@ impl Setting {
             Setting::PanStep => Some(PAN_STEP),
             Setting::PreloadMax => Some(PRELOAD_MAX_MB),
             Setting::CacheSize => Some(CACHE_MB),
+            Setting::ThumbCache => Some(THUMB_CACHE_MB),
             Setting::RenameStart => Some(RENAME_START),
             Setting::RenameDigits => Some(RENAME_DIGITS),
             Setting::UndoSteps => Some(UNDO_STEPS),
@@ -440,6 +471,7 @@ impl Setting {
             | Setting::CornerZoom
             | Setting::Toolbar
             | Setting::Navigator
+            | Setting::Strip
             | Setting::Background
             | Setting::Border
             | Setting::Wrap
@@ -484,6 +516,8 @@ impl Setting {
             Setting::ToolbarDelay => whole(cfg.toolbar_delay, DEFAULT_TOOLBAR_DELAY_MS),
             Setting::Navigator => Value::Bool(cfg.navigator.unwrap_or(DEFAULT_NAVIGATOR)),
             Setting::NavigatorDelay => whole(cfg.navigator_delay, DEFAULT_NAVIGATOR_DELAY_MS),
+            Setting::Strip => Value::Bool(cfg.strip.unwrap_or(DEFAULT_STRIP)),
+            Setting::StripSize => whole(cfg.strip_size, DEFAULT_STRIP_SIZE),
             Setting::FontSize => whole(cfg.font_size, DEFAULT_FONT_SIZE),
             Setting::FlashTime => whole(cfg.flash_time, DEFAULT_FLASH_TIME),
             Setting::Background => color_value(cfg.background.unwrap_or(DEFAULT_BACKGROUND)),
@@ -503,6 +537,7 @@ impl Setting {
             Setting::Preload => Value::Bool(cfg.preload.unwrap_or(DEFAULT_PRELOAD)),
             Setting::PreloadMax => whole(cfg.preload_max, DEFAULT_PRELOAD_MAX_MB),
             Setting::CacheSize => whole(cfg.cache_mb, DEFAULT_CACHE_MB),
+            Setting::ThumbCache => whole(cfg.thumb_cache_mb, DEFAULT_THUMB_CACHE_MB),
             Setting::PastePath => Value::Bool(cfg.paste_path.unwrap_or(DEFAULT_PASTE_PATH)),
             Setting::RenamePattern => Value::Str(
                 cfg.rename_pattern
@@ -643,6 +678,8 @@ impl Setting {
                 | Setting::ToolbarDelay
                 | Setting::Navigator
                 | Setting::NavigatorDelay
+                | Setting::Strip
+                | Setting::StripSize
                 | Setting::FontSize
                 | Setting::FlashTime
                 | Setting::Background
@@ -654,6 +691,7 @@ impl Setting {
                 | Setting::Preload
                 | Setting::PreloadMax
                 | Setting::CacheSize
+                | Setting::ThumbCache
                 | Setting::PastePath
                 | Setting::RenameStart
                 | Setting::RenameDigits

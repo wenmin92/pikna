@@ -157,6 +157,7 @@ impl App {
         }
         self.corner_hover();
         self.pick_hover();
+        self.strip_moved();
         match self.drag {
             Drag::Idle => {}
             Drag::Pending { button, start } => {
@@ -307,6 +308,10 @@ impl App {
         if self.corner_pressed() {
             return;
         }
+        // 按在缩略图条上：点中哪一格就转到哪一张；不参与图像拖动与双击判定
+        if self.strip_pressed(el) {
+            return;
+        }
         let now = Instant::now();
         let interval = Duration::from_millis(platform::double_click_ms());
         let is_double = self
@@ -397,6 +402,8 @@ impl App {
             || self.tool_wheel(steps)
             || self.sheet_wheel(steps)
             || self.help_wheel(steps)
+            // 滚在缩略图条上：翻页（不是缩放）
+            || self.strip_wheel(el, steps)
             // 压在编辑视图的工具栏、状态栏或右边那一列上：不是对着画面，不缩放也不翻页
             || self.over_frame(self.cursor)
         {
@@ -415,7 +422,7 @@ impl App {
         }
     }
 
-    fn wheel_notches(&mut self, el: &ActiveEventLoop, action: Action, steps: f64) {
+    pub(super) fn wheel_notches(&mut self, el: &ActiveEventLoop, action: Action, steps: f64) {
         // 换了方向就重新攒
         if self.wheel_acc * steps < 0.0 {
             self.wheel_acc = 0.0;

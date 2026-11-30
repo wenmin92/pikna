@@ -8,5 +8,6 @@ pub mod navigator;
 pub mod overlay;
 pub mod sheet;
 pub mod status;
+pub mod strip;
 pub mod text;
 pub mod toolbar;

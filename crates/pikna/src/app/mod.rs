@@ -55,6 +55,8 @@ mod settings;
 mod sheet;
 mod slideshow;
 mod sorting;
+mod strip;
+mod thumbhub;
 mod tools;
 mod vector;
 mod wallpaper;
@@ -85,7 +87,7 @@ use crate::config::{
     DEFAULT_CHANNEL_COLOR, DEFAULT_CORNER_REACH, DEFAULT_CORNER_ZOOM, DEFAULT_DIFF_GAIN,
     DEFAULT_EDIT_DOCK, DEFAULT_EDIT_STATUS, DEFAULT_FLASH_TIME, DEFAULT_FONT_SIZE,
     DEFAULT_NAVIGATOR, DEFAULT_ON_TOP, DEFAULT_PAN_STEP, DEFAULT_PASTE_PATH, DEFAULT_PRELOAD,
-    DEFAULT_PRELOAD_MAX_MB, DEFAULT_WRAP,
+    DEFAULT_PRELOAD_MAX_MB, DEFAULT_STRIP_SIZE, DEFAULT_THUMB_CACHE_MB, DEFAULT_WRAP,
 };
 use crate::edit::{EditOp, History};
 use crate::folder::{kind_of, FileList, Kind};
@@ -117,6 +119,8 @@ use self::popup::Popup;
 use self::resize::CornerResize;
 use self::sheet::SheetView;
 use self::slideshow::Slideshow;
+use self::strip::Strip;
+use self::thumbhub::Hub;
 use self::tools::{Preview, SettingsWindow, Tool};
 use self::vector::Tiles;
 
@@ -145,6 +149,8 @@ pub enum UserEvent {
     Decoded,
     /// 有后台作业（保存、转换）做完了。
     JobDone,
+    /// 有缩略图做好了（见 [`thumbhub`]）。
+    Thumbs,
     /// 另一个 pikna 进程把文件交过来了（单实例，见 [`crate::instance`]）；
     /// `None` 是只要把窗口带到前面。后面是它命令行上的起始参数。
     Open(Option<PathBuf>, Start),
@@ -242,6 +248,10 @@ pub struct App {
     /// 保存成功后要接着做的事（提问里选了“保存”）。
     after_save: Option<Pending>,
     cache: Cache,
+    /// 缩略图的后台生成与内存缓存（缩略图条用，见 [`thumbhub`]）。
+    thumbs: Hub,
+    /// 窗口底部的缩略图条（见 [`strip`]）。
+    strip: Strip,
     pic: Option<Arc<Picture>>,
     /// 屏幕上显示的图像（缓存淘汰时要留着它）。
     shown: Option<Source>,
@@ -433,12 +443,19 @@ impl App {
         settings: Settings,
     ) -> Self {
         let jobs_proxy = proxy.clone();
+        let thumbs_proxy = proxy.clone();
         let loader = Loader::new(move || {
             let _ = proxy.send_event(UserEvent::Decoded);
         });
         let jobs = Jobs::new(move || {
             let _ = jobs_proxy.send_event(UserEvent::JobDone);
         });
+        let thumbs = Hub::new(
+            move || {
+                let _ = thumbs_proxy.send_event(UserEvent::Thumbs);
+            },
+            (DEFAULT_THUMB_CACHE_MB as usize) << 20,
+        );
         let path = path.map(|p| std::path::absolute(&p).unwrap_or(p));
         // 单个图像文件：先发出解码请求，再去列目录、建窗口，解码与窗口创建并行进行
         let early = path
@@ -487,6 +504,8 @@ impl App {
             dialog_ids: 0,
             after_save: None,
             cache: Cache::new((DEFAULT_CACHE_MB as usize) << 20),
+            thumbs,
+            strip: Strip::new(DEFAULT_STRIP_SIZE),
             pic: None,
             shown: None,
             frame: 0,
@@ -674,6 +693,7 @@ impl ApplicationHandler<UserEvent> for App {
         match event {
             UserEvent::Decoded => self.drain_loader(),
             UserEvent::JobDone => self.drain_jobs(el),
+            UserEvent::Thumbs => self.drain_thumbs(),
             UserEvent::Open(file, start) => self.on_handover(el, file, start),
         }
     }
@@ -712,6 +732,7 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::Focused(true) => {
                 self.keys_down.reset();
                 self.reload_config_if_changed();
+                self.strip_refocused();
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 self.scale = scale_factor;
