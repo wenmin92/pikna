@@ -5,7 +5,8 @@
 //! 只有当前目录里没有叫这个名字的文件时才当选项读。
 //!
 //! 单实例开着时，这些参数连同文件一起交给已经开着的窗口（见 [`crate::instance`]），
-//! 所以带参数再开一次，已有的窗口也会照办。
+//! 所以带参数再开一次，已有的窗口也会照办。唯独 `--new-window` 反过来：它就是要另开一个窗口，
+//! 不交给任何别的进程（窗口里的“新窗口”命令就是这样启动新进程的）。
 
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
@@ -19,10 +20,14 @@ pub struct Start {
     pub slideshow: bool,
     /// 一开始就进编辑视图。
     pub edit: bool,
+    /// 另开一个窗口：开着单实例时也不交给已经开着的那一个，自己也不登记成“那一个”。
+    /// 只管这一次启动，不会交给别的进程（见 [`Start::to_wire`]）。
+    pub new_window: bool,
 }
 
 impl Start {
-    /// 协议里各项的写法，也是命令行上选项的名字（去掉 `--`）。
+    /// 协议里各项的写法，也是命令行上选项的名字（去掉 `--`）。`new_window` 不在其中：
+    /// 它是对自己说的，没有谁可交。
     const NAMES: [&'static str; 3] = ["fullscreen", "slideshow", "edit"];
 
     fn flags(&mut self) -> [&mut bool; 3] {
@@ -35,6 +40,7 @@ impl Start {
             fullscreen,
             slideshow,
             edit,
+            new_window: _,
         } = self;
         Self::NAMES
             .iter()
@@ -79,6 +85,7 @@ fn split_with(
             "--fullscreen" => start.fullscreen = true,
             "--slideshow" => start.slideshow = true,
             "--edit" => start.edit = true,
+            "--new-window" => start.new_window = true,
             long if long.starts_with("--") => {
                 return Err(format!("不认识的选项 {long}（用 pikna --help 查看用法）"));
             }

@@ -606,8 +606,8 @@ fn the_close_button_closes_even_with_words_in_the_box() {
 #[test]
 fn the_arrow_keys_in_the_box_move_the_list_and_skip_the_group_headings() {
     let mut tool = sample();
-    // 翻页与排序一组有 12 条，选中的是第一条；再往下 12 次越过“缩放与视图”的标题，落在它下面的第一条
-    for _ in 0..12 {
+    // 翻页与排序一组有 14 条，选中的是第一条；再往下 14 次越过“缩放与视图”的标题，落在它下面的第一条
+    for _ in 0..14 {
         let ev = tool.steer(Key::Down, Mods::default()).unwrap();
         tool.on_event(ev);
     }

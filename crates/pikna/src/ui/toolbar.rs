@@ -19,6 +19,10 @@ pub enum Action {
     /// 跳到第一张、最后一张。没有工具栏按钮。
     First,
     Last,
+    /// 跳到上一个、下一个同级的文件夹（跳过没有图像的），打开它的第一张；眼前是压缩包时，
+    /// 在同一个文件夹里的压缩包之间跳。没有工具栏按钮，只出现在右键菜单与快捷键里。
+    PrevFolder,
+    NextFolder,
     /// 文件列表：列出当前文件夹（或压缩包）里的全部图像，按名字筛，选一张转到它。
     /// 工具栏上有“列表”按钮。
     FileList,
@@ -56,6 +60,9 @@ pub enum Action {
     /// 倒着切通道。没有工具栏按钮，也不在右键菜单里，只有快捷键。
     ChannelPrev,
     Open,
+    /// 新窗口：再开一个 pikna 窗口，打开眼前这张图所在的文件夹（开着单实例时也不交给已经开着的窗口），
+    /// 两边各看各的。没有工具栏按钮，只出现在右键菜单与快捷键里。
+    NewWindow,
     /// 从剪贴板打开：里面是文件（文件管理器里复制的）就打开它，是图像（截图、网页上“复制图片”）
     /// 就当作一张没有文件的图来看。没有工具栏按钮，只出现在右键菜单与快捷键里。
     Paste,
@@ -254,6 +261,8 @@ impl Action {
             | Action::Next
             | Action::First
             | Action::Last
+            | Action::PrevFolder
+            | Action::NextFolder
             | Action::FileList
             | Action::ZoomOut
             | Action::ZoomIn
@@ -275,6 +284,7 @@ impl Action {
             | Action::ChannelNext
             | Action::ChannelPrev
             | Action::Open
+            | Action::NewWindow
             | Action::Paste
             | Action::Save
             | Action::SaveOver
@@ -593,6 +603,9 @@ impl Look {
     pub fn enabled(&self, a: Action) -> bool {
         match a {
             Action::Prev | Action::Next | Action::First | Action::Last => self.can_navigate,
+            // 要有文件夹（或压缩包）可站，同级有没有别的要去看了才知道（没有就在信息条里说）；
+            // 面板开着时让位（面板是对着这份列表开的，换了文件夹它就作废了）
+            Action::PrevFolder | Action::NextFolder => self.has_file && !self.tool_open,
             // 要有别的图可转到；面板开着时让位（它是对着这份列表开的，也不与别的面板同时开）
             Action::FileList => self.can_navigate && !self.tool_open,
             Action::ZoomOut
@@ -715,7 +728,9 @@ impl Look {
             Action::Palette => !self.tool_open,
             // 开着的永远能关；要打开不能正在改图（面板与工具面板抢地方）
             Action::Help => self.help_on || !self.tool_open,
+            // 新开的是另一个进程，和这个窗口里的面板、修改互不相干
             Action::Open
+            | Action::NewWindow
             | Action::Info
             | Action::Fullscreen
             | Action::Close

@@ -33,6 +33,38 @@ fn the_three_options_can_stand_before_or_after_the_path() {
 }
 
 #[test]
+fn the_new_window_option_is_read_and_is_never_handed_to_another_process() {
+    let (start, paths) = split_with(&args(&["--new-window", "--", "a.jpg"]), false, never).unwrap();
+    assert_eq!(
+        start,
+        Start {
+            new_window: true,
+            ..Start::default()
+        }
+    );
+    assert_eq!(paths, args(&["a.jpg"]));
+    // 同别的选项一起也行，放在路径后面也行
+    let (start, paths) =
+        split_with(&args(&["a.jpg", "--edit", "--new-window"]), false, never).unwrap();
+    assert!(start.new_window && start.edit && !start.fullscreen);
+    assert_eq!(paths, args(&["a.jpg"]));
+    // 它是对自己说的：交给别的进程的写法里没有它，读回来也不会冒出来
+    let all = Start {
+        fullscreen: true,
+        slideshow: true,
+        edit: true,
+        new_window: true,
+    };
+    assert_eq!(all.to_wire(), "fullscreen,slideshow,edit");
+    assert!(!Start::from_wire("new-window,new_window,fullscreen").new_window);
+    assert_eq!(Start::default().to_wire(), "");
+    // 路径本身叫 --new-window 时，写在 -- 之后
+    let (start, paths) = split_with(&args(&["--", "--new-window"]), false, never).unwrap();
+    assert_eq!(start, Start::default());
+    assert_eq!(paths, args(&["--new-window"]));
+}
+
+#[test]
 fn no_options_leaves_everything_as_it_was() {
     let (start, paths) = split_with(&args(&["a.jpg", "b.jpg"]), false, never).unwrap();
     assert_eq!(start, Start::default());
@@ -102,6 +134,7 @@ fn the_wire_form_round_trips_and_ignores_what_it_does_not_know() {
             fullscreen,
             slideshow,
             edit,
+            ..Start::default()
         };
         assert_eq!(Start::from_wire(&start.to_wire()), start);
     }

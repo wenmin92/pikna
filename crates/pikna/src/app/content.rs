@@ -22,6 +22,9 @@ use crate::source::Source;
 use crate::ui::overlay::Tone;
 use crate::view::{self, OpenZoom, Rect, View};
 
+/// “新窗口”开出来的窗口，相对第一个窗口的位置往右下错开多少（100% 缩放下的像素数）。
+const CASCADE_SHIFT: f64 = 36.0;
+
 impl App {
     pub(super) fn title(&self) -> String {
         if let Some((title, why)) = &self.error {
@@ -85,7 +88,15 @@ impl App {
                 p.x as f64 + s.width as f64 / 2.0,
                 p.y as f64 + s.height as f64 / 2.0,
             ),
-            None => (wa.x + wa.w / 2.0, wa.y + wa.h / 2.0),
+            // 还没显示出来：摆在工作区正中；“新窗口”开出来的往右下错开一点，才看得出是另一个
+            None => {
+                let shift = if self.cascade {
+                    CASCADE_SHIFT * self.scale
+                } else {
+                    0.0
+                };
+                (wa.x + wa.w / 2.0 + shift, wa.y + wa.h / 2.0 + shift)
+            }
         };
         let x = (cx - w / 2.0).clamp(wa.x, (wa.x + wa.w - w).max(wa.x));
         let y = (cy - h / 2.0).clamp(wa.y, (wa.y + wa.h - h).max(wa.y));
@@ -145,6 +156,7 @@ impl App {
         self.quality = Quality::Good;
         self.hq_at = None;
         self.toast(ToastKind::Info);
+        self.announce_arrival();
         self.finish_present();
         self.preload();
     }
@@ -162,6 +174,7 @@ impl App {
         self.anim_at = None;
         self.frame = 0;
         self.toast = None;
+        self.arrival = None;
         self.forget_edits();
         self.error = Some((title, why));
         if !self.visible {
@@ -302,13 +315,20 @@ impl App {
     /// 打开图像文件、文件夹或压缩包。文件夹与压缩包打不开时列表保持原样，窗口里说明原因。
     /// （有未保存的修改时要先问用户，见 `attempt`；这里是问过之后真正去做。）
     pub(super) fn open_now(&mut self, path: &Path) {
+        self.open_listed(path, None);
+    }
+
+    /// `open_now`，另带一句“到了哪里”（见 [`App::open_folder_now`]），第一张图显示出来时说。
+    pub(super) fn open_listed(&mut self, path: &Path, arrival: Option<(String, bool)>) {
         let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
         match FileList::open(&path, self.settings.state.sort) {
             Ok(list) => {
                 self.list = list;
+                self.arrival = arrival;
                 self.show_current();
             }
             Err(why) => {
+                self.arrival = None;
                 // 之前请求的图就算解完了也不该顶掉这条说明
                 self.stop_waiting();
                 self.fail(open_failed_title(&path), why);

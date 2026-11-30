@@ -14,7 +14,7 @@ use crate::archive;
 use crate::codec;
 use crate::config::{ToolSpec, MAX_TOOLS};
 use crate::edit::EditOp;
-use crate::folder::SortKey;
+use crate::folder::{SortKey, Way};
 use crate::keymap::Keymap;
 use crate::platform::{self, assoc, FileFilter, MenuEntry, Request};
 use crate::source::Source;
@@ -171,6 +171,7 @@ const ZOOM_MENU: &[Item] = &[
 
 const MENU: &[Item] = &[
     Item::Act(Action::Open, "打开…"),
+    Item::Act(Action::NewWindow, "新窗口"),
     Item::Act(Action::Paste, "从剪贴板打开"),
     Item::Act(Action::Reload, "重新载入"),
     Item::Act(Action::Save, "另存为…"),
@@ -187,6 +188,8 @@ const MENU: &[Item] = &[
     Item::Act(Action::Next, "下一张"),
     Item::Act(Action::First, "第一张"),
     Item::Act(Action::Last, "最后一张"),
+    Item::Act(Action::PrevFolder, "上一个文件夹"),
+    Item::Act(Action::NextFolder, "下一个文件夹"),
     Item::Act(Action::FileList, "文件列表…"),
     Item::Sub("排序", SORT_MENU),
     Item::Sep,
@@ -366,6 +369,10 @@ pub(super) fn disabled_reason(action: Action, look: &Look) -> Option<&'static st
         Action::FileList if !look.tool_open && !look.can_navigate => {
             Some("这里只有一张图，没有别的可转到")
         }
+        // 粘贴来的图不站在哪个文件夹里；面板开着时原因看得见（先关面板）
+        Action::PrevFolder | Action::NextFolder if !look.tool_open && !look.has_file => {
+            Some("粘贴来的图不在文件夹里")
+        }
         // 对比时画面上的不是现在这张的像素；面板开着时原因看得见（先关面板）
         Action::PickColor if !look.tool_open && look.compare_on => {
             Some("对比时取不了色，先切回这张图自己的画面")
@@ -474,6 +481,9 @@ impl App {
                 }
             }
             Action::Open => self.open_dialog(),
+            Action::NewWindow => self.new_window(),
+            Action::PrevFolder => self.hop_folder(el, Way::Previous),
+            Action::NextFolder => self.hop_folder(el, Way::Next),
             Action::Paste => self.paste_open(),
             Action::Save => self.save_as(),
             Action::SaveOver => self.save_over(),

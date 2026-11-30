@@ -48,12 +48,13 @@ use std::process::ExitCode;
 use winit::event_loop::EventLoop;
 
 /// 配置里开了单实例：先试着把文件（与起始参数）交给已经开着的 pikna（或者登记成“那一个”）。
+/// 要新窗口（`--new-window`）时不走这一步：自己开窗口，也不抢着登记成“那一个”。
 fn claim_instance(
     settings: &config::Settings,
     file: Option<&Path>,
     start: startup::Start,
 ) -> Option<instance::Claim> {
-    if !settings.config.single_instance {
+    if !settings.config.single_instance || start.new_window {
         return None;
     }
     settings

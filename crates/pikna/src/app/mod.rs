@@ -19,6 +19,7 @@
 
 mod actions;
 mod animation;
+mod browse;
 mod channel;
 mod chrome;
 mod clicks;
@@ -402,6 +403,11 @@ pub struct App {
     rename_undo: Option<Vec<RenameMove>>,
     /// 命令行上的起始参数，窗口一建好就照办（见 [`App::apply_start`]）。
     start: Start,
+    /// 这个窗口是别的窗口开出来的（`--new-window`）：第一次摆放时往右下错开一点，免得盖得严严实实。
+    cascade: bool,
+    /// 刚跳到的文件夹（或压缩包）的名字，以及是不是绕了一圈回来的：它的第一张图一显示出来，
+    /// 就在信息条里说一声到了哪里（见 [`App::announce_arrival`]）。
+    arrival: Option<(String, bool)>,
     /// 窗口的输入法现在开着没有、候选框放在哪（见 [`ime::Plan`]）。
     ime: ime::Plan,
 }
@@ -567,6 +573,8 @@ impl App {
             queued_goto: None,
             queued_run: None,
             rename_undo: None,
+            cascade: start.new_window,
+            arrival: None,
             start,
             ime: ime::Plan::default(),
         };

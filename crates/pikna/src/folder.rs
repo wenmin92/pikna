@@ -2,6 +2,7 @@
 //! 或倒过来排，见 [`Order`]），支持前后翻页（首尾循环）。
 
 mod order;
+mod siblings;
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -9,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use self::order::sorted;
 pub use self::order::{reshuffle, Order, SortKey};
+pub use self::siblings::{hop, is_archive_list, Way};
 use crate::archive;
 use crate::codec;
 use crate::guard;

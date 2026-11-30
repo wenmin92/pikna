@@ -34,6 +34,12 @@ pub(super) enum Pending {
     First,
     Last,
     Open(PathBuf),
+    /// 跳到同级的另一个文件夹（或压缩包）：同 `Open`，打开之后还要在信息条里说一声到了哪里
+    /// （`wrapped` 是从另一头绕过来的，见 [`App::hop_folder`]）。
+    Folder {
+        path: PathBuf,
+        wrapped: bool,
+    },
     /// 显示从剪贴板粘贴来的图（来源是 [`Source::Pasted`]）。
     Paste(Source),
     /// 重新载入眼前这一张（见 [`App::reload_now`]）。
@@ -260,6 +266,7 @@ impl App {
                 self.show_current();
             }
             Pending::Open(path) => self.open_now(&path),
+            Pending::Folder { path, wrapped } => self.open_folder_now(&path, wrapped),
             Pending::Paste(src) => self.open_pasted(src),
             Pending::Reload => self.reload_now(),
             Pending::Exit => {
