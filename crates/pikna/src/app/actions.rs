@@ -976,12 +976,12 @@ mod tests {
     fn the_save_over_item_needs_a_changed_loose_file_and_shows_its_key() {
         let (entries, actions) = build(&Look::default(), &Keymap::defaults(), &[]);
         let id = actions.iter().position(|a| *a == Action::SaveOver).unwrap() as u32 + 1;
-        let mod_key = if cfg!(target_os = "macos") {
-            "Cmd"
+        // 提示里修饰键的次序是 Ctrl、Shift、Alt、Cmd，所以 macOS 上写成 Alt+Cmd+S
+        let label = if cfg!(target_os = "macos") {
+            "覆盖保存\tAlt+Cmd+S".to_owned()
         } else {
-            "Ctrl"
+            "覆盖保存\tCtrl+Alt+S".to_owned()
         };
-        let label = format!("覆盖保存\t{mod_key}+Alt+S");
         assert_eq!(find(&entries, id), Some((label.clone(), false)));
         let edited = Look {
             has_picture: true,
