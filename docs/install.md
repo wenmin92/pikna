@@ -21,6 +21,7 @@ Pikna 还没有发布正式版本，所以暂时没有安装包。现在有两�
    | 系统 | 产物 | 里面有什么 |
    | --- | --- | --- |
    | Windows 64 位 | `pikna-windows-x86_64` | `pikna.exe`、`pikna.com`、`LICENSE`、`THIRD-PARTY-NOTICES.txt` |
+   | Linux 64 位（x86_64） | `pikna-linux-x86_64` | `pikna`、`LICENSE`、`THIRD-PARTY-NOTICES.txt` |
    | Linux ARM64 | `pikna-linux-aarch64` | `pikna`、`LICENSE`、`THIRD-PARTY-NOTICES.txt` |
    | macOS（Apple 芯片） | `pikna-macos-aarch64` | `Pikna-macos-aarch64.zip`（里面是应用包 `Pikna.app`）、`LICENSE`、`THIRD-PARTY-NOTICES.txt` |
 
@@ -30,7 +31,6 @@ Pikna 还没有发布正式版本，所以暂时没有安装包。现在有两�
 
 - 下载产物要登录 GitHub，并且对仓库有读取权限（仓库目前是私有的）。
 - 产物只保留 **1 天**（GitHub 免费账号的存储额度只有 500 MB，每次构建都存会很快占满）。过期之后运行页面下面就没有 Artifacts 了：在 Actions 页面点 “Run workflow” 现跑一次（Linux ARM64 那份要二十几分钟），或者[自己编译](#自己编译)。
-- **Linux 64 位（x86_64）** 的产物在另一个工作流里：打开 [“CI (Linux x86_64)”](https://github.com/wenmin92/pikna/actions/workflows/ci-linux-x86_64.yml)，点进最近一次成功的运行，下载 `pikna-linux-x86_64`（里面也是 `pikna`、`LICENSE`、`THIRD-PARTY-NOTICES.txt`）。它不是每次推送都跑：GitHub 托管的 runner 计入免费额度，所以每天凌晨构建一次，想要最新的，在那个页面点 “Run workflow” 现跑一次（十来分钟）。这条工作流还没有成功跑完过一次（GitHub 托管 runner 的额度暂时用完了，job 起不来）；在那之前，Linux x86_64 请[自己编译](#自己编译)。
 - **macOS** 只有 Apple 芯片（M 系列）的一份，没有 Intel Mac 的；Intel Mac 请[自己编译](#自己编译)。
 - 成品没有代码签名。Windows 上第一次运行时，SmartScreen 可能提示“Windows 已保护你的电脑”，点“更多信息”，再点“仍要运行”；macOS 的办法见下一节。
 

@@ -97,13 +97,27 @@ jobs:
           # 终端里的入口，与 pikna.exe 放在同一层：PATHEXT 里 .COM 排在 .EXE 前面，敲 pikna 先找到它
           Copy-Item target/release/pikna-com.exe stage/pikna.com
 
+      # 上传是要在这条网络上往返的最后一步，它出过 ECONNRESET（连接被重置），十几分钟的编译白跑。
+      # upload-artifact 没有重试选项：第一次失败就再传一次（overwrite 先清掉可能只传了一半的那份）。
       - uses: actions/upload-artifact@v4
+        id: upload
+        continue-on-error: true
         with:
           name: pikna-windows-x86_64
           path: stage/*
           if-no-files-found: error
           # 只留 1 天：产物按次累积，仓库的存储额度有限（免费账号 500 MB），要旧版本就从对应提交重新编译
           retention-days: 1
+
+      - name: Upload the artifact again
+        if: steps.upload.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pikna-windows-x86_64
+          path: stage/*
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
 
   linux:
     name: Linux (arm64)
@@ -171,6 +185,109 @@ jobs:
           path: stage/*
           if-no-files-found: error
           retention-days: 1
+
+  # Linux x86_64 是用户最多的一种。它跑在 Windows 那台机器的 WSL 里：同一台物理机，两个 runner 共用
+  # 一条总共只有约 1 MB/s 的网络（还有同一批 CPU 与内存），所以：
+  #   - 排在 windows 之后跑。两边同时下载、上传，各剩一半带宽，上传产物时更容易被重置连接；编译还要抢 CPU。
+  #     先后跑，整次运行也不会更慢：arm64 那一路本来就要二十多分钟。
+  #   - 不用 rust-cache（在这条网络上还原不成功、保存要十几分钟），做法同 windows 任务：让 target/ 留在
+  #     本机磁盘上。稳定之后每次联网的只有取 rustup 清单、git 增量和上传产物，加起来几 MB；
+  #     Rust 出新版（一百多 MB）或 Cargo.lock 变了，才会多下一些。
+  #
+  # 它补上 arm64 那一路给不了的两样：体积门量到的是 x86_64 成品的真实体积（Linux 的预算就是照它定的，
+  # 比 arm64 的大两 MiB 左右），测试跑在 x86_64 上（解码库在两种处理器上走的 SIMD 路径不一样）。
+  # 静态检查与 arm64 那一路是同一份代码，不重复跑。
+  linux-x86_64:
+    name: Linux (x86_64)
+    needs: windows
+    # windows 失败了这一路也照跑（两边各管各的结果）；只有整次运行被取消（比如又推了新提交）才跳过
+    if: ${{ !cancelled() }}
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          clean: false              # 保留 target/
+          persist-credentials: false
+
+      - name: Rust
+        run: |
+          # runner 作为服务启动时，PATH 里未必有 rustup 所在的目录
+          export PATH="$HOME/.cargo/bin:$PATH"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      # 同 arm64 那一路：自托管 runner 是常驻机器，这些东西要在机器上一次性装好，这里只确认它们都在，
+      # 缺了就在这一步点名失败，免得编译、测试跑了十几分钟才在体积门或冒烟测试里暴露。
+      # 缺系统包的话，在 runner 上装一次（Debian 13 / Ubuntu 24.04 的包名）：
+      #   sudo apt-get install -y --no-install-recommends libheif1 libheif-plugin-aomdec libheif-plugin-libde265 \
+      #     fonts-wqy-microhei xvfb x11-utils xdotool desktop-file-utils libxkbcommon-x11-0
+      # 另外要 PowerShell 7（pwsh，体积门用）、python3、C 编译器（cc，链接要用）与 rustup。
+      - name: Check system packages
+        run: |
+          dpkg -s libheif1 libheif-plugin-aomdec libheif-plugin-libde265 fonts-wqy-microhei xvfb x11-utils xdotool desktop-file-utils libxkbcommon-x11-0 > /dev/null
+          for tool in cc pwsh python3; do
+            command -v "$tool" > /dev/null || { echo "::error::runner 上没有 $tool"; exit 1; }
+          done
+
+      # 保留 target/ 的代价：cargo 不清理旧产物，每推一次都多留几百 MB（测试程序带着调试信息）。
+      # 超过界限就清空，下一次运行重新编译；界限按那台机器的硬盘大小调。
+      - name: Trim target/
+        run: |
+          limit_gib=20
+          used_kb=$(du -sk target 2>/dev/null | cut -f1 || true)
+          used_kb=${used_kb:-0}
+          echo "target/: $(( used_kb / 1048576 )) GiB (界限 ${limit_gib} GiB)"
+          if [ "$used_kb" -ge $(( limit_gib * 1048576 )) ]; then
+            cargo clean
+          fi
+
+      - name: Test
+        env:
+          PIKNA_REQUIRE_HEIF: "1"
+          PIKNA_REQUIRE_CJK_FONT: "1"
+        run: cargo test --locked --workspace
+
+      # 预算写在 tools/size-gate.ps1 里（Linux 的那个数是照这一路的成品定的）
+      - name: Size gate
+        run: pwsh ./tools/size-gate.ps1
+
+      # 窗口检查要一个 X 服务器：脚本自己起 Xvfb 并改用它（WSL 里也一样），不碰 WSLg 的显示；
+      # 桌面入口检查用 desktop-file-validate
+      - name: Smoke test
+        run: bash ./tools/smoke-linux.sh target/release/pikna
+
+      - name: Third-party notices
+        run: python3 tools/gen-notices.py
+
+      # clean: false 让 stage/ 也留在磁盘上：先清掉，将来不再打包某个文件时，旧文件才不会被一起传上去
+      - name: Stage the artifact
+        run: |
+          rm -rf stage
+          mkdir -p stage
+          cp target/release/pikna LICENSE target/THIRD-PARTY-NOTICES.txt stage/
+
+      # 上传是要在这条网络上往返的最后一步，它出过 ECONNRESET（连接被重置），十几分钟的编译白跑。
+      # upload-artifact 没有重试选项：第一次失败就再传一次（overwrite 先清掉可能只传了一半的那份）。
+      - uses: actions/upload-artifact@v4
+        id: upload
+        continue-on-error: true
+        with:
+          name: pikna-linux-x86_64
+          path: stage/*
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Upload the artifact again
+        if: steps.upload.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pikna-linux-x86_64
+          path: stage/*
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
 
   # macOS 跑在一台真实的 Mac 上：编译、静态检查、跑测试，再打成应用包并检查结构。
   # 没有人在上面用过图形界面，也没有驱动窗口的冒烟测试（CI 的 Mac 上有人的桌面，不开窗口）。
