@@ -299,7 +299,7 @@ impl Config {
                                 e.line,
                                 format!(
                                     "[view] open_zoom：“{text}”不是打开时的缩放方式，\
-                                     应写 auto、actual、fit 或 keep"
+                                     应写 auto、actual、fit、fit-width、fit-height、fill 或 keep"
                                 ),
                             ),
                         }

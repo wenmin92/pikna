@@ -195,8 +195,8 @@ impl Setting {
             Setting::BorderWidth => "鼠标进入窗口时边框的宽度，0 是不画（0～8）",
             Setting::ZoomStep => "滚轮滚一格放大或缩小百分之几（2～50）",
             Setting::OpenZoom => {
-                "打开图片时的缩放：auto 小图原大、大图适应\
-                 （actual 总是原大；fit 小图也放大到适应；keep 沿用上一张手动调的缩放）"
+                "打开时的缩放：auto 小图原大、大图适应；actual 原大；fit 小图也放大\
+                 （fit-width/fit-height 宽/高占满；fill 盖满窗口；keep 沿用上一张）"
             }
             Setting::Wrap => "翻到最后一张再往后翻，回到第一张（true 或 false）",
             Setting::Preload => "提前解码前后相邻的图，翻页更快、多占内存（true 或 false）",
@@ -389,7 +389,10 @@ impl Setting {
                 Setting::OpenZoom => OpenZoom::from_key(raw)
                     .map(|mode| Value::Str(mode.key().to_string()))
                     .ok_or_else(|| {
-                        format!("“{raw}”不是打开时的缩放方式，应写 auto、actual、fit 或 keep")
+                        format!(
+                            "“{raw}”不是打开时的缩放方式，\
+                             应写 auto、actual、fit、fit-width、fit-height、fill 或 keep"
+                        )
                     }),
                 Setting::OcrEngine => Engine::from_key(raw)
                     .map(|engine| Value::Str(engine.key().to_string()))

@@ -44,6 +44,8 @@ macro_rules! action_names {
                     Action::Tool(n) => TOOL_NAMES.get(usize::from(n)).copied().unwrap_or("tool"),
                     // 只出现在编辑视图的工具栏上，没有配置里的名字（不在 `all()` 里，认不出、绑不了）
                     Action::EditMenu(_) => "edit-menu",
+                    // 同样：只出现在右键菜单的“缩放到”里
+                    Action::ZoomTo(_) => "zoom-to",
                 }
             }
 
@@ -53,6 +55,7 @@ macro_rules! action_names {
                     $(Action::$variant => $about,)*
                     Action::Tool(_) => "启动对应的外部工具",
                     Action::EditMenu(_) => "编辑视图工具栏上的下拉菜单",
+                    Action::ZoomTo(_) => "缩放到固定的一档（右键菜单“缩放到”里的各项）",
                 }
             }
         }
@@ -72,6 +75,9 @@ action_names! {
     ZoomIn => ("zoom-in", "放大"),
     Fit => ("fit", "适应窗口，再按一次回到实际大小"),
     Actual => ("actual", "实际大小 (100%)"),
+    FitWidth => ("fit-width", "适应宽度：宽刚好占满窗口，长图往下拖着看"),
+    FitHeight => ("fit-height", "适应高度：高刚好占满窗口，宽图往右拖着看"),
+    Fill => ("fill", "填满窗口：缩到不留空白，图的一条轴会超出去"),
     Open => ("open", "打开文件、文件夹或压缩包"),
     Paste => ("paste", "从剪贴板打开（里面是文件就打开文件，是图像就直接看图）"),
     Save => ("save", "另存为"),
@@ -191,6 +197,9 @@ pub const GROUPS: &[(&str, &[Action])] = &[
             Action::ZoomOut,
             Action::Fit,
             Action::Actual,
+            Action::FitWidth,
+            Action::FitHeight,
+            Action::Fill,
             Action::Fullscreen,
             Action::Slideshow,
             Action::OnTop,
@@ -1032,7 +1041,8 @@ pub fn template() -> String {
 # border = \"#4c9aff\"       # 鼠标进入窗口时的边框色
 # border_width = 2         # 边框宽度（像素），0 是不画（0～8）
 # zoom_step = 10           # 滚轮滚一格放大或缩小百分之几（2～50）
-# open_zoom = \"auto\"       # 打开图片时的缩放：auto 放得下 100%、放不下缩小；actual 总是 100%；fit 总是适应窗口；keep 沿用上一张
+# open_zoom = \"auto\"       # 打开图片时的缩放：auto 放得下 100%、放不下缩小；actual 总是 100%；fit 总是适应窗口；
+#                          # fit-width 宽占满（长图从上看起）；fit-height 高占满；fill 盖满窗口；keep 沿用上一张
 
 [browse]
 # wrap = true      # 翻到最后一张再往后翻，回到第一张；改成 false 就停在头尾

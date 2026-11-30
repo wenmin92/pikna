@@ -28,6 +28,57 @@ pub fn fit_zoom(img: (f64, f64), area: (f64, f64)) -> f64 {
         .clamp(MIN_ZOOM, MAX_ZOOM)
 }
 
+/// 图像的宽刚好占满 `area` 的宽所需的缩放；高放不下就留着让人拖着看（长图、网页截图）。
+pub fn fit_width_zoom(img: (f64, f64), area: (f64, f64)) -> f64 {
+    (area.0 / img.0).clamp(MIN_ZOOM, MAX_ZOOM)
+}
+
+/// 图像的高刚好占满 `area` 的高所需的缩放；宽放不下就留着让人拖着看。
+pub fn fit_height_zoom(img: (f64, f64), area: (f64, f64)) -> f64 {
+    (area.1 / img.1).clamp(MIN_ZOOM, MAX_ZOOM)
+}
+
+/// 把 `area` 完全盖住所需的最小缩放：不留空白，图的一条轴会超出去（与 [`fit_zoom`] 相反）。
+pub fn fill_zoom(img: (f64, f64), area: (f64, f64)) -> f64 {
+    (area.0 / img.0)
+        .max(area.1 / img.1)
+        .clamp(MIN_ZOOM, MAX_ZOOM)
+}
+
+/// 一次性的“适应宽度 / 适应高度 / 填满窗口”（缩到 `zoom`）以窗口里的哪一点为不动点（窗口坐标）。
+///
+/// 读长图用的两种（[`OpenZoom::reads_from_start`]）：缩完之后图放不下 `area` 的那条轴，取窗口的上（左）边，
+/// 接着眼下看着的地方看；放得下的那条轴没有内容要保，取窗口中心 `center`，窗口随图缩放时
+/// 就围着自己的中心变大变小，不会缩到屏幕的一角去。填满与其他方式：两条轴都取 `center`。
+pub fn fit_anchor(
+    mode: OpenZoom,
+    img: (f64, f64),
+    zoom: f64,
+    area: (f64, f64),
+    center: (f64, f64),
+) -> (f64, f64) {
+    if !mode.reads_from_start() {
+        return center;
+    }
+    // 差半个像素以内算刚好放下（窗口的大小是取整的）
+    let overflows = |size: f64, room: f64| size > room + 0.5;
+    (
+        if overflows(img.0 * zoom, area.0) {
+            0.0
+        } else {
+            center.0
+        },
+        if overflows(img.1 * zoom, area.1) {
+            0.0
+        } else {
+            center.1
+        },
+    )
+}
+
+/// 缩放菜单里的几档固定倍率（`Action::ZoomTo(n)` 的 `n` 是这里的序号）。
+pub const ZOOM_PRESETS: [f64; 6] = [0.25, 0.5, 1.0, 2.0, 4.0, 8.0];
+
 /// 打开图像时的初始缩放：放得下就 100%，放不下就缩小到刚好放下。
 pub fn initial_zoom(img: (f64, f64), area: (f64, f64)) -> f64 {
     if img.0 <= area.0 && img.1 <= area.1 {
@@ -47,15 +98,24 @@ pub enum OpenZoom {
     Actual,
     /// 总是适应窗口（窗口随图时就是屏幕的工作区）：小图也放大到占满。
     Fit,
+    /// 宽度总是刚好占满窗口：长图（网页截图、条漫）从上边看起，往下拖着看。
+    FitWidth,
+    /// 高度总是刚好占满窗口：宽图（全景、横向的长卷）从左边看起，往右拖着看。
+    FitHeight,
+    /// 总是把窗口盖满、不留空白：图的一条轴会超出去，露出正中间的一块。
+    Fill,
     /// 沿用上一张的缩放。只认手动调过的：从没缩放过就和 `Auto` 一样。
     Keep,
 }
 
 impl OpenZoom {
-    pub const ALL: [OpenZoom; 4] = [
+    pub const ALL: [OpenZoom; 7] = [
         OpenZoom::Auto,
         OpenZoom::Actual,
         OpenZoom::Fit,
+        OpenZoom::FitWidth,
+        OpenZoom::FitHeight,
+        OpenZoom::Fill,
         OpenZoom::Keep,
     ];
 
@@ -65,7 +125,21 @@ impl OpenZoom {
             OpenZoom::Auto => "auto",
             OpenZoom::Actual => "actual",
             OpenZoom::Fit => "fit",
+            OpenZoom::FitWidth => "fit-width",
+            OpenZoom::FitHeight => "fit-height",
+            OpenZoom::Fill => "fill",
             OpenZoom::Keep => "keep",
+        }
+    }
+
+    /// 图放不下的那条轴，是从开头（上边、左边）看起，而不是露出正中间：适应宽度、适应高度是读长图用的，
+    /// 总得从头读起。
+    pub fn reads_from_start(self) -> bool {
+        match self {
+            OpenZoom::FitWidth | OpenZoom::FitHeight => true,
+            OpenZoom::Auto | OpenZoom::Actual | OpenZoom::Fit | OpenZoom::Fill | OpenZoom::Keep => {
+                false
+            }
         }
     }
 
@@ -85,6 +159,9 @@ pub fn opening_zoom(mode: OpenZoom, img: (f64, f64), area: (f64, f64), kept: Opt
         OpenZoom::Auto => initial_zoom(img, area),
         OpenZoom::Actual => 1.0,
         OpenZoom::Fit => fit_zoom(img, area),
+        OpenZoom::FitWidth => fit_width_zoom(img, area),
+        OpenZoom::FitHeight => fit_height_zoom(img, area),
+        OpenZoom::Fill => fill_zoom(img, area),
         OpenZoom::Keep => match kept {
             Some(zoom) => zoom.clamp(MIN_ZOOM, MAX_ZOOM),
             None => initial_zoom(img, area),
@@ -151,6 +228,16 @@ impl View {
         };
         v.clamp(img, win);
         v
+    }
+
+    /// 刚打开一张图时的视图：放得下的轴居中；放不下的轴，适应宽度、适应高度从开头看起
+    /// （[`OpenZoom::reads_from_start`]），别的方式露出正中间的一块。
+    pub fn at_open(mode: OpenZoom, img: (f64, f64), win: (f64, f64), zoom: f64) -> View {
+        if mode.reads_from_start() {
+            View::centered(img, win, zoom)
+        } else {
+            View::middle(img, win, zoom)
+        }
     }
 
     /// 窗口坐标 → 图像坐标。
@@ -520,6 +607,24 @@ mod tests {
             1040.0 / 600.0
         ));
         assert!(near(opening_zoom(OpenZoom::Fit, big, area, None), 0.26));
+        // fit-width / fit-height：只看一条轴，另一条轴放不下也不管
+        let tall = (1000.0, 8000.0);
+        assert!(near(
+            opening_zoom(OpenZoom::FitWidth, tall, area, None),
+            1.92
+        ));
+        assert!(near(
+            opening_zoom(OpenZoom::FitHeight, tall, area, None),
+            1040.0 / 8000.0
+        ));
+        assert!(near(
+            opening_zoom(OpenZoom::FitWidth, small, area, None),
+            2.4
+        ));
+        // fill：盖满，两条轴里要放得更大的那条说了算
+        assert!(near(opening_zoom(OpenZoom::Fill, small, area, None), 2.4));
+        assert!(near(opening_zoom(OpenZoom::Fill, tall, area, None), 1.92));
+        assert!(near(opening_zoom(OpenZoom::Fill, big, area, None), 0.32));
         // keep：有上一张手动调出来的就沿用（压在合法范围里），没有就像 auto
         assert_eq!(opening_zoom(OpenZoom::Keep, big, area, Some(2.5)), 2.5);
         assert_eq!(
@@ -529,13 +634,149 @@ mod tests {
         assert_eq!(opening_zoom(OpenZoom::Keep, small, area, None), 1.0);
         assert!(near(opening_zoom(OpenZoom::Keep, big, area, None), 0.26));
         // 其余的方式不看上一张
-        for mode in [OpenZoom::Auto, OpenZoom::Actual, OpenZoom::Fit] {
+        for mode in OpenZoom::ALL {
+            if mode == OpenZoom::Keep {
+                continue;
+            }
             assert_eq!(
                 opening_zoom(mode, small, area, Some(7.0)),
                 opening_zoom(mode, small, area, None),
                 "{mode:?}"
             );
         }
+    }
+
+    #[test]
+    fn the_window_fitting_zooms_are_clamped_and_fill_never_leaves_a_gap() {
+        let area = (1920.0, 1040.0);
+        // 极端的长图、细条：缩放压在合法范围里
+        assert_eq!(fit_width_zoom((10.0, 100_000.0), area), MAX_ZOOM);
+        assert_eq!(fit_height_zoom((100_000.0, 10.0), area), MAX_ZOOM);
+        assert_eq!(fit_width_zoom((400_000.0, 10.0), area), MIN_ZOOM);
+        assert_eq!(fit_height_zoom((10.0, 400_000.0), area), MIN_ZOOM);
+        // 填满：不比适应小，而且宽高至少有一条刚好占满、另一条不短于窗口
+        for img in [
+            (800.0, 600.0),
+            (6000.0, 4000.0),
+            (1000.0, 8000.0),
+            (8000.0, 1000.0),
+            (1920.0, 1040.0),
+        ] {
+            let z = fill_zoom(img, area);
+            assert!(z >= fit_zoom(img, area) - 1e-12, "{img:?}");
+            assert!(
+                img.0 * z >= area.0 - 1e-6 && img.1 * z >= area.1 - 1e-6,
+                "{img:?}"
+            );
+            assert!(
+                (img.0 * z - area.0).abs() < 1e-6 || (img.1 * z - area.1).abs() < 1e-6,
+                "{img:?}：该有一条轴刚好占满"
+            );
+        }
+        // 图的比例和窗口一样：三种适应、填满是同一个缩放
+        let same = (960.0, 520.0);
+        let z = fit_zoom(same, area);
+        for other in [
+            fit_width_zoom(same, area),
+            fit_height_zoom(same, area),
+            fill_zoom(same, area),
+        ] {
+            assert!((other - z).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn the_fit_anchor_keeps_the_start_of_an_overflowing_axis_and_the_centre_of_the_rest() {
+        let area = (1920.0, 1040.0);
+        let center = (960.0, 520.0);
+        // 长图适应宽度：横向刚好占满（取中心），纵向放不下（取上边）
+        let tall = (1000.0, 8000.0);
+        let z = fit_width_zoom(tall, area);
+        assert_eq!(
+            fit_anchor(OpenZoom::FitWidth, tall, z, area, center),
+            (960.0, 0.0)
+        );
+        // 宽图适应高度：横向放不下（取左边），纵向刚好占满（取中心）
+        let wide = (8000.0, 1000.0);
+        let z = fit_height_zoom(wide, area);
+        assert_eq!(
+            fit_anchor(OpenZoom::FitHeight, wide, z, area, center),
+            (0.0, 520.0)
+        );
+        // 缩完两条轴都放得下（小图、或者适应的是放大了也放得下的那条轴）：都取中心
+        let small = (800.0, 300.0);
+        let z = fit_width_zoom(small, area);
+        assert_eq!(
+            fit_anchor(OpenZoom::FitWidth, small, z, area, center),
+            center
+        );
+        let z = fit_height_zoom(tall, area);
+        assert_eq!(
+            fit_anchor(OpenZoom::FitHeight, tall, z, area, center),
+            center
+        );
+        // 填满等不是读长图用的方式：一律取中心
+        for mode in [
+            OpenZoom::Fill,
+            OpenZoom::Fit,
+            OpenZoom::Actual,
+            OpenZoom::Auto,
+            OpenZoom::Keep,
+        ] {
+            assert_eq!(
+                fit_anchor(mode, tall, 1.0, area, center),
+                center,
+                "{mode:?}"
+            );
+        }
+        // 差不到半个像素算刚好放下，超过了才算放不下
+        let just = (1000.0, 1040.3);
+        assert_eq!(
+            fit_anchor(OpenZoom::FitWidth, just, 1.0, area, center),
+            center
+        );
+        let over = (1000.0, 1041.0);
+        assert_eq!(
+            fit_anchor(OpenZoom::FitWidth, over, 1.0, area, center),
+            (960.0, 0.0)
+        );
+    }
+
+    #[test]
+    fn at_open_reads_a_long_picture_from_its_start_and_centres_the_rest() {
+        let win = (400.0, 300.0);
+        // 800×1200 的长图适应宽度：宽 400 刚好，高 600 放不下，从上边看起（oy = 0）
+        let z = fit_width_zoom((800.0, 1200.0), win);
+        let v = View::at_open(OpenZoom::FitWidth, (800.0, 1200.0), win, z);
+        assert_eq!((v.ox, v.oy), (0.0, 0.0));
+        // 宽图适应高度：从左边看起
+        let z = fit_height_zoom((1600.0, 600.0), win);
+        let v = View::at_open(OpenZoom::FitHeight, (1600.0, 600.0), win, z);
+        assert_eq!((v.ox, v.oy), (0.0, 0.0));
+        // 填满与 100%：露出正中间的一块
+        let z = fill_zoom((800.0, 1200.0), win);
+        let v = View::at_open(OpenZoom::Fill, (800.0, 1200.0), win, z);
+        assert_eq!(v.ox, 0.0);
+        assert_eq!(v.oy, (300.0 - 1200.0 * z) / 2.0);
+        let v = View::at_open(OpenZoom::Actual, (800.0, 600.0), win, 1.0);
+        assert_eq!((v.ox, v.oy), (-200.0, -150.0));
+        // 小得放得下的轴，哪种方式都居中
+        let v = View::at_open(OpenZoom::FitWidth, (200.0, 50.0), win, 1.0);
+        assert_eq!((v.ox, v.oy), (100.0, 125.0));
+        // 只有适应宽度、适应高度从头看起
+        for mode in OpenZoom::ALL {
+            let expected = matches!(mode, OpenZoom::FitWidth | OpenZoom::FitHeight);
+            assert_eq!(mode.reads_from_start(), expected, "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn the_zoom_presets_are_ascending_include_100_and_stay_in_range() {
+        assert!(ZOOM_PRESETS.windows(2).all(|w| w[0] < w[1]));
+        assert!(ZOOM_PRESETS.contains(&1.0));
+        assert!(ZOOM_PRESETS
+            .iter()
+            .all(|z| (MIN_ZOOM..=MAX_ZOOM).contains(z)));
     }
 
     #[test]

@@ -83,7 +83,7 @@ impl App {
         };
         let x = (cx - w / 2.0).clamp(wa.x, (wa.x + wa.w - w).max(wa.x));
         let y = (cy - h / 2.0).clamp(wa.y, (wa.y + wa.h - h).max(wa.y));
-        self.view = View::middle(img, (w, h), zoom);
+        self.view = View::at_open(self.open_zoom, img, (w, h), zoom);
         // 沿用上一张的缩放时，这个缩放仍算手动调出来的：再下一张也接着沿用
         self.view_pristine = kept.is_none();
         ((w as u32, h as u32), (x.round() as i32, y.round() as i32))

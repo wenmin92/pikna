@@ -180,7 +180,7 @@ fn every_setting_names_its_table_and_belongs_to_a_group() {
 }
 
 #[test]
-fn the_open_zoom_is_one_of_four_words_stored_in_lowercase() {
+fn the_open_zoom_is_one_of_seven_words_stored_in_lowercase() {
     let out = one("", set_op("view.open_zoom", " Keep "));
     assert!(out.contains("[view]"), "{out}");
     assert!(out.contains("open_zoom = \"keep\""), "{out}");
@@ -191,22 +191,27 @@ fn the_open_zoom_is_one_of_four_words_stored_in_lowercase() {
         ("auto", OpenZoom::Auto),
         ("ACTUAL", OpenZoom::Actual),
         ("fit", OpenZoom::Fit),
+        ("Fit-Width", OpenZoom::FitWidth),
+        (" fit-height ", OpenZoom::FitHeight),
+        ("fill", OpenZoom::Fill),
     ] {
         let out = one("", set_op("view.open_zoom", raw));
         assert_eq!(cfg(&out).open_zoom, Some(mode), "{raw}");
+        assert!(cfg(&out).problems.is_empty(), "{raw}: {out}");
+        // 存的是规范写法，读回来对得上
+        assert_eq!(get(&cfg(&out), "view.open_zoom").unwrap(), mode.key());
     }
     // 没设过：auto
     assert_eq!(get(&cfg(""), "view.open_zoom").unwrap(), "auto");
-    // 写错了不收，并把可以写的都列出来
-    for bad in ["100%", "", "full"] {
+    // 写错了不收，并把可以写的都列出来（一个不少）
+    for bad in ["100%", "", "full", "fit_width"] {
         let why = failure("", set_op("view.open_zoom", bad));
-        assert!(
-            why.contains("auto")
-                && why.contains("actual")
-                && why.contains("fit")
-                && why.contains("keep"),
-            "{bad:?}: {why}"
-        );
+        for mode in OpenZoom::ALL {
+            assert!(
+                why.contains(mode.key()),
+                "{bad:?} 的提示里没有 {mode:?}：{why}"
+            );
+        }
     }
     let back = one(&out, Op::unset("view.open_zoom"));
     assert_eq!(cfg(&back).open_zoom, None);

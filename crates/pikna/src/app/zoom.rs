@@ -4,11 +4,12 @@ use std::time::Instant;
 
 use pikna_raster::Quality;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
+use winit::window::Window;
 
 use super::{App, ToastKind, DONE_FLASH, HQ_DELAY, MIN_WIN};
 use crate::platform;
 use crate::ui::overlay::Tone;
-use crate::view::{self, View};
+use crate::view::{self, OpenZoom, View};
 
 impl App {
     pub(super) fn schedule_hq(&mut self) {
@@ -41,7 +42,8 @@ impl App {
         let size = (s.width as f64, s.height as f64);
         let kept = self.kept_zoom();
         self.view = match &self.pic {
-            Some(p) => View::middle(
+            Some(p) => View::at_open(
+                self.open_zoom,
                 p.size(),
                 size,
                 view::opening_zoom(self.open_zoom, p.size(), size, kept),
@@ -118,6 +120,17 @@ impl App {
         self.zoom_to(target, anchor);
     }
 
+    /// “适应”要对着的那块面积：全屏时是整个窗口，窗口随图走时是所在屏幕的工作区。
+    fn fit_area(&self, win: &Window) -> (f64, f64) {
+        if self.fullscreen {
+            let s = win.inner_size();
+            (f64::from(s.width), f64::from(s.height))
+        } else {
+            let wa = platform::work_area(win.current_monitor());
+            (wa.w, wa.h)
+        }
+    }
+
     /// 100% 与适应屏幕之间切换。
     pub(super) fn toggle_fit(&mut self, anchor: (f64, f64)) {
         let (Some(win), Some(img)) = (self.window.clone(), self.pic.as_ref().map(|p| p.size()))
@@ -126,13 +139,22 @@ impl App {
         };
         let target = if (self.view.zoom - 1.0).abs() > 1e-6 {
             1.0
-        } else if self.fullscreen {
-            let s = win.inner_size();
-            view::fit_zoom(img, (s.width as f64, s.height as f64))
         } else {
-            let wa = platform::work_area(win.current_monitor());
-            view::fit_zoom(img, (wa.w, wa.h))
+            view::fit_zoom(img, self.fit_area(&win))
         };
+        self.zoom_to(target, anchor);
+    }
+
+    /// 按 `mode` 里的缩放方式（适应宽度、适应高度、填满窗口）缩放这一张图，面积的算法同 [`App::toggle_fit`]。
+    /// 不动点怎么选见 [`view::fit_anchor`]：长图从眼下看着的地方接着看。
+    pub(super) fn fit_to(&mut self, mode: OpenZoom) {
+        let (Some(win), Some(img)) = (self.window.clone(), self.pic.as_ref().map(|p| p.size()))
+        else {
+            return;
+        };
+        let area = self.fit_area(&win);
+        let target = view::opening_zoom(mode, img, area, None);
+        let anchor = view::fit_anchor(mode, img, target, area, self.window_center());
         self.zoom_to(target, anchor);
     }
 

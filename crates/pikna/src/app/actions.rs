@@ -20,6 +20,7 @@ use crate::platform::{self, assoc, FileFilter, MenuEntry, Request};
 use crate::source::Source;
 use crate::ui::overlay::Tone;
 use crate::ui::toolbar::{Action, Look};
+use crate::view::{OpenZoom, ZOOM_PRESETS};
 
 /// 右键菜单的一项。
 enum Item {
@@ -146,6 +147,21 @@ const SORT_MENU: &[Item] = &[
     Item::Act(Action::SortReverse, "倒序"),
 ];
 
+/// “缩放到”子菜单：固定的几档倍率（序号对着 [`ZOOM_PRESETS`]，见 [`Action::ZoomTo`]），
+/// 再加三种按窗口算的缩放。
+const ZOOM_MENU: &[Item] = &[
+    Item::Act(Action::ZoomTo(0), "25%"),
+    Item::Act(Action::ZoomTo(1), "50%"),
+    Item::Act(Action::ZoomTo(2), "100%"),
+    Item::Act(Action::ZoomTo(3), "200%"),
+    Item::Act(Action::ZoomTo(4), "400%"),
+    Item::Act(Action::ZoomTo(5), "800%"),
+    Item::Sep,
+    Item::Act(Action::FitWidth, "适应宽度"),
+    Item::Act(Action::FitHeight, "适应高度"),
+    Item::Act(Action::Fill, "填满窗口"),
+];
+
 const MENU: &[Item] = &[
     Item::Act(Action::Open, "打开…"),
     Item::Act(Action::Paste, "从剪贴板打开"),
@@ -171,6 +187,7 @@ const MENU: &[Item] = &[
     Item::Act(Action::ZoomOut, "缩小"),
     Item::Act(Action::Fit, "适应屏幕"),
     Item::Act(Action::Actual, "实际大小 (100%)"),
+    Item::Sub("缩放到", ZOOM_MENU),
     Item::Sep,
     Item::Act(Action::Fullscreen, "全屏"),
     Item::Act(Action::Slideshow, "幻灯片"),
@@ -397,6 +414,14 @@ impl App {
             Action::ZoomIn => self.zoom_steps(1.0, anchor),
             Action::Fit => self.toggle_fit(anchor),
             Action::Actual => self.zoom_to(1.0, anchor),
+            Action::FitWidth => self.fit_to(OpenZoom::FitWidth),
+            Action::FitHeight => self.fit_to(OpenZoom::FitHeight),
+            Action::Fill => self.fit_to(OpenZoom::Fill),
+            Action::ZoomTo(n) => {
+                if let Some(zoom) = ZOOM_PRESETS.get(usize::from(n)) {
+                    self.zoom_to(*zoom, anchor);
+                }
+            }
             Action::Open => self.open_dialog(),
             Action::Paste => self.paste_open(),
             Action::Save => self.save_as(),
@@ -783,6 +808,54 @@ mod tests {
             submenu(&entries, "外部工具").is_none(),
             "没配置工具就没有这一项"
         );
+    }
+
+    #[test]
+    fn the_zoom_to_submenu_has_one_item_per_preset_labelled_with_its_percent() {
+        let mut next = 0;
+        for item in ZOOM_MENU {
+            if let Item::Act(Action::ZoomTo(n), label) = item {
+                assert_eq!(usize::from(*n), next, "序号该按档位依次排");
+                let zoom = ZOOM_PRESETS[usize::from(*n)];
+                assert_eq!(
+                    *label,
+                    format!("{}%", zoom * 100.0),
+                    "第 {n} 档的标签对不上倍率"
+                );
+                next += 1;
+            }
+        }
+        assert_eq!(next, ZOOM_PRESETS.len(), "每一档都要有菜单项");
+        assert!(menu_actions().contains(&Action::ZoomTo(0)));
+        // 越界的序号没有倍率可对：什么也不做（见 `run_at`）
+        assert!(ZOOM_PRESETS.get(usize::from(u8::MAX)).is_none());
+    }
+
+    #[test]
+    fn the_zoom_to_submenu_is_greyed_out_without_a_picture_and_usable_with_one() {
+        let enabled_in = |look: &Look| {
+            let (entries, actions) = build(look, &Keymap::defaults(), &[]);
+            let items = submenu(&entries, "缩放到").expect("主菜单里有“缩放到”");
+            let mut states = Vec::new();
+            for action in [
+                Action::ZoomTo(0),
+                Action::ZoomTo(2),
+                Action::FitWidth,
+                Action::FitHeight,
+                Action::Fill,
+            ] {
+                let id = actions.iter().position(|a| *a == action).unwrap() as u32 + 1;
+                assert!(find(items, id).is_some(), "{action:?} 该在“缩放到”里");
+                states.push(find(items, id).unwrap().1);
+            }
+            states
+        };
+        assert_eq!(enabled_in(&Look::default()), [false; 5]);
+        let with_picture = Look {
+            has_picture: true,
+            ..Look::default()
+        };
+        assert_eq!(enabled_in(&with_picture), [true; 5]);
     }
 
     #[test]

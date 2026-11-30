@@ -26,6 +26,16 @@ pub enum Action {
     ZoomIn,
     Fit,
     Actual,
+    /// 适应宽度：宽刚好占满窗口（窗口随图走时是屏幕的工作区），长图往下拖着看。
+    /// 没有工具栏按钮，只出现在右键菜单与快捷键里。
+    FitWidth,
+    /// 适应高度：高刚好占满窗口，宽图往右拖着看。没有工具栏按钮。
+    FitHeight,
+    /// 填满窗口：缩到把窗口盖满、不留空白，图的一条轴会超出去。没有工具栏按钮。
+    Fill,
+    /// 缩放到固定的一档（25%、50%、100%、200%、400%、800%，[`crate::view::ZOOM_PRESETS`]
+    /// 里的第几档）。只出现在右键菜单的“缩放到”里，没有配置里的名字。
+    ZoomTo(u8),
     Open,
     /// 从剪贴板打开：里面是文件（文件管理器里复制的）就打开它，是图像（截图、网页上“复制图片”）
     /// 就当作一张没有文件的图来看。没有工具栏按钮，只出现在右键菜单与快捷键里。
@@ -207,6 +217,10 @@ impl Action {
             | Action::ZoomIn
             | Action::Fit
             | Action::Actual
+            | Action::FitWidth
+            | Action::FitHeight
+            | Action::Fill
+            | Action::ZoomTo(_)
             | Action::Open
             | Action::Paste
             | Action::Save
@@ -501,9 +515,15 @@ impl Look {
             Action::Prev | Action::Next | Action::First | Action::Last => self.can_navigate,
             // 要有别的图可转到；面板开着时让位（它是对着这份列表开的，也不与别的面板同时开）
             Action::FileList => self.can_navigate && !self.tool_open,
-            Action::ZoomOut | Action::ZoomIn | Action::Fit | Action::Actual | Action::Save => {
-                self.has_picture
-            }
+            Action::ZoomOut
+            | Action::ZoomIn
+            | Action::Fit
+            | Action::Actual
+            | Action::FitWidth
+            | Action::FitHeight
+            | Action::Fill
+            | Action::ZoomTo(_)
+            | Action::Save => self.has_picture,
             Action::RotateLeft
             | Action::RotateRight
             | Action::FlipH
