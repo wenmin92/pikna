@@ -309,6 +309,17 @@ impl App {
         self.attempt(el, Pending::Step(delta));
     }
 
+    /// 直接转到翻页顺序里的第 `index` 项（从 0 数起；文件列表面板选定的）。已经在那一张、
+    /// 或列表在这之间变短了就什么也不做；有未保存的修改时和翻页一样先问用户。
+    pub(super) fn goto_file(&mut self, el: &ActiveEventLoop, index: usize) {
+        if index >= self.list.len() || index == self.list.position() {
+            return;
+        }
+        // 相对当前位置走过去：翻页走的是同一条路（问过用户之后再换图、预读照常跟着方向走）
+        let delta = index as isize - self.list.position() as isize;
+        self.attempt(el, Pending::Step(delta));
+    }
+
     /// 翻页。配置里关了“翻到头后接着翻”，到了头尾就停在原地并说一声。
     pub(super) fn step_now(&mut self, delta: isize) {
         if !self.wrap && !self.list.reaches(delta) && self.list.len() >= 2 {

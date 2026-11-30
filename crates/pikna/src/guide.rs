@@ -17,7 +17,13 @@ use crate::ui::toolbar::Action;
 const KEY_GROUPS: &[(&str, &[Action])] = &[
     (
         "翻页",
-        &[Action::Prev, Action::Next, Action::First, Action::Last],
+        &[
+            Action::Prev,
+            Action::Next,
+            Action::First,
+            Action::Last,
+            Action::FileList,
+        ],
     ),
     (
         "缩放与视图",
@@ -94,6 +100,7 @@ const SHORT: &[(Action, &str)] = &[
     (Action::Next, "下一张"),
     (Action::First, "第一张"),
     (Action::Last, "最后一张"),
+    (Action::FileList, "文件列表"),
     (Action::ZoomIn, "放大"),
     (Action::ZoomOut, "缩小"),
     (Action::Fit, "适应窗口 / 实际大小"),

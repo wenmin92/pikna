@@ -466,6 +466,7 @@ fn the_defaults_keep_the_original_hand_feel() {
         ('e', none, Action::Exif),
         ('o', none, Action::Open),
         ('o', PRIMARY, Action::Open),
+        ('g', none, Action::FileList),
         ('q', none, Action::Close),
     ] {
         assert_eq!(at(key(c, mods)), Some(action), "{c:?} {mods:?}");

@@ -12,6 +12,7 @@ mod convert;
 mod crop;
 mod expand;
 mod export;
+mod files;
 mod filter;
 mod jpeg_rows;
 mod ocr;
@@ -83,6 +84,8 @@ pub(super) enum ToolKind {
     DefaultApps,
     /// 识别文字：把当前这张图交给识别引擎，在图上框出每一行字，选好复制或存成文本。
     Ocr,
+    /// 文件列表：列出当前文件夹（或压缩包）里的全部图像，按名字筛，选一张转到它。
+    Files,
 }
 
 /// 打开着的工具：一个表单加工具自己的状态。
@@ -107,6 +110,7 @@ enum State {
     Settings(Box<settings::State>),
     /// 带着识别出的每一行与它们的位置，装箱。
     Ocr(Box<ocr::State>),
+    Files(files::State),
 }
 
 /// 工具对一次表单事件的决定。
@@ -149,6 +153,8 @@ enum Outcome {
     SaveText(String),
     /// 裁剪面板要把框出的这一块（图像里的左边、上边、宽、高，像素）钉在屏幕上，不裁。面板继续开着。
     Pin((usize, usize, usize, usize)),
+    /// 文件列表选定了翻页顺序里的第几项（从 0 数起）：关掉面板，转到它。
+    Goto(usize),
 }
 
 impl Tool {
@@ -174,6 +180,7 @@ impl Tool {
             | State::Convert(_)
             | State::Export(_)
             | State::Rename(_)
+            | State::Files(_)
             | State::Settings(_) => {}
             State::Crop(s) => s.paint(c, view, em),
             State::Ocr(s) => s.paint(c, view),
@@ -194,6 +201,7 @@ impl Tool {
             State::Rename(s) => s.on_event(&mut self.form, ev),
             State::Settings(s) => s.on_event(&mut self.form, ev),
             State::Ocr(s) => s.on_event(&mut self.form, ev),
+            State::Files(s) => s.on_event(&mut self.form, ev),
         }
     }
 
@@ -210,6 +218,7 @@ impl Tool {
             State::Convert(_)
             | State::Export(_)
             | State::Rename(_)
+            | State::Files(_)
             | State::Settings(_)
             | State::Ocr(_) => false,
         }
@@ -222,6 +231,7 @@ impl Tool {
             | State::Expand(_)
             | State::Convert(_)
             | State::Rename(_)
+            | State::Files(_)
             | State::Settings(_) => false,
             State::Rotate(_)
             | State::Crop(_)
@@ -242,6 +252,7 @@ impl Tool {
             | State::Convert(_)
             | State::Export(_)
             | State::Rename(_)
+            | State::Files(_)
             | State::Settings(_)
             | State::Ocr(_) => None,
         }
@@ -258,6 +269,7 @@ impl Tool {
             | State::Convert(_)
             | State::Export(_)
             | State::Rename(_)
+            | State::Files(_)
             | State::Settings(_)
             | State::Ocr(_) => None,
         }
@@ -274,6 +286,7 @@ impl Tool {
             | State::Filter(_)
             | State::Convert(_)
             | State::Rename(_)
+            | State::Files(_)
             | State::Settings(_)
             | State::Ocr(_) => None,
         }
@@ -291,6 +304,7 @@ impl Tool {
             | State::Convert(_)
             | State::Export(_)
             | State::Rename(_)
+            | State::Files(_)
             | State::Settings(_)
             | State::Ocr(_) => None,
         }
@@ -312,6 +326,7 @@ impl Tool {
             | State::Filter(_)
             | State::Convert(_)
             | State::Rename(_)
+            | State::Files(_)
             | State::Settings(_)
             | State::Ocr(_) => None,
         }
@@ -328,6 +343,7 @@ impl Tool {
             | State::Filter(_)
             | State::Convert(_)
             | State::Rename(_)
+            | State::Files(_)
             | State::Settings(_)
             | State::Ocr(_) => false,
         }
@@ -344,6 +360,7 @@ impl Tool {
             | State::Convert(_)
             | State::Export(_)
             | State::Rename(_)
+            | State::Files(_)
             | State::Settings(_) => false,
             State::Filter(s) => s.press(p, view, &mut self.form),
             State::Ocr(s) => s.press(p, view, &mut self.form, clicks, alt),
@@ -363,6 +380,7 @@ impl Tool {
             | State::Convert(_)
             | State::Export(_)
             | State::Rename(_)
+            | State::Files(_)
             | State::Settings(_) => false,
             State::Filter(s) => s.drag_to(p, view, &mut self.form),
             State::Ocr(s) => s.drag_to(p, view, &mut self.form),
@@ -379,6 +397,7 @@ impl Tool {
             | State::Convert(_)
             | State::Export(_)
             | State::Rename(_)
+            | State::Files(_)
             | State::Settings(_) => false,
             State::Filter(s) => s.release(),
             State::Ocr(s) => s.release(&mut self.form),
@@ -394,6 +413,7 @@ impl Tool {
             | State::Convert(_)
             | State::Export(_)
             | State::Rename(_)
+            | State::Files(_)
             | State::Settings(_) => false,
             State::Filter(s) => s.dragging(),
             State::Ocr(s) => s.dragging(),
@@ -410,6 +430,7 @@ impl Tool {
             | State::Convert(_)
             | State::Export(_)
             | State::Rename(_)
+            | State::Files(_)
             | State::Settings(_) => CursorIcon::Default,
             State::Filter(s) => s.cursor(p, view),
             State::Ocr(s) => s.cursor(p, view),
@@ -428,6 +449,7 @@ impl Tool {
             | State::Filter(_)
             | State::Export(_)
             | State::Rename(_)
+            | State::Files(_)
             | State::Settings(_)
             | State::Ocr(_) => {}
         }
@@ -444,6 +466,7 @@ impl Tool {
             | State::Filter(_)
             | State::Export(_)
             | State::Rename(_)
+            | State::Files(_)
             | State::Settings(_)
             | State::Ocr(_) => false,
         }
@@ -460,6 +483,7 @@ impl Tool {
             | State::Filter(_)
             | State::Export(_)
             | State::Rename(_)
+            | State::Files(_)
             | State::Settings(_)
             | State::Ocr(_) => false,
         }
@@ -476,6 +500,7 @@ impl Tool {
             | State::Filter(_)
             | State::Export(_)
             | State::Rename(_)
+            | State::Files(_)
             | State::Settings(_)
             | State::Ocr(_) => {}
         }
@@ -493,7 +518,8 @@ impl Tool {
             | State::Convert(_)
             | State::Export(_)
             | State::Settings(_)
-            | State::Ocr(_) => {}
+            | State::Ocr(_)
+            | State::Files(_) => {}
         }
     }
 
@@ -509,6 +535,7 @@ impl Tool {
             | State::Convert(_)
             | State::Export(_)
             | State::Rename(_)
+            | State::Files(_)
             | State::Ocr(_) => None,
         }
     }
@@ -671,16 +698,28 @@ impl App {
                 }
                 None => return,
             },
+            // 只是挑一张去看：不碰当前这张图，没有图（打不开的文件）、上一步编辑还没做完都不碍事
+            ToolKind::Files => {
+                if self.list.len() < 2 {
+                    return;
+                }
+                let names = self.list.sources().iter().map(files::name_of).collect();
+                files::open(names, self.list.position())
+            }
         };
         // 详细信息面板、操作一览让位：它们与工具面板抢同一片画面
         self.sheet = None;
         self.close_help();
         self.tool = Some(tool);
         // 动画停在当前这一帧：滤镜、裁剪与另存为都是对着一帧在调，关了面板再接着播
-        // （转换、改名与设置面板不管动画）
+        // （转换、改名、设置与文件列表面板不管动画）
         if !matches!(
             kind,
-            ToolKind::Convert | ToolKind::Rename | ToolKind::Settings | ToolKind::DefaultApps
+            ToolKind::Convert
+                | ToolKind::Rename
+                | ToolKind::Settings
+                | ToolKind::DefaultApps
+                | ToolKind::Files
         ) {
             self.anim_at = None;
         }
@@ -790,6 +829,11 @@ impl App {
             self.tool_event(Event::Button(id));
             return;
         }
+        // 文件列表面板：焦点在名字框里时，上下键与翻页键挪动下面的列表
+        if let Some(ev) = tool.steer(k, mods) {
+            self.tool_event(ev);
+            return;
+        }
         match tool.form.key_with(k, mods, &mut clipboard) {
             Ok(ev) => self.tool_event(ev),
             Err(why) => self.flash(
@@ -879,8 +923,13 @@ impl App {
         let Some(tool) = self.tool.as_mut() else {
             return false;
         };
+        // 点之前先看清压着的是什么：文件列表里双击一行就是转到它
+        let confirms = clicks >= 2 && tool.double_click_acts(tool.form.part_at(x, y));
         let ev = tool.form.mouse_down_n(x, y, clicks);
         self.tool_event(ev);
+        if confirms {
+            self.tool_event(Event::Button("go"));
+        }
         true
     }
 
@@ -999,6 +1048,11 @@ impl App {
             Outcome::CopyText { text, amount } => self.copy_text(&text, &amount),
             Outcome::SaveText(text) => self.ask_text_destination(text),
             Outcome::Pin(region) => self.pin_region(Some(region)),
+            Outcome::Goto(index) => {
+                // 换图要先问有没有未保存的修改（要事件循环），留到这一轮事件处理完再做
+                self.close_tool();
+                self.queued_goto = Some(index);
+            }
         }
         // 面板的大小变了（设置面板换页、列表多出一行）：窗口要还放得下它，否则底下的按钮就被截掉了
         if self

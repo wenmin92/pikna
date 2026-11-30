@@ -154,6 +154,7 @@ const MENU: &[Item] = &[
     Item::Act(Action::Next, "下一张"),
     Item::Act(Action::First, "第一张"),
     Item::Act(Action::Last, "最后一张"),
+    Item::Act(Action::FileList, "文件列表…"),
     Item::Sub("排序", SORT_MENU),
     Item::Sep,
     Item::Act(Action::ZoomIn, "放大"),
@@ -289,7 +290,8 @@ fn build_menu(items: &[Item], cx: &MenuCx, actions: &mut Vec<Action>) -> Vec<Men
 
 /// 动作灰着、又被点了（或按了快捷键）时该说的话。只有从界面上看不出原因的才说：
 /// “对比”要等图有了改动；路径、重新载入与覆盖保存只对磁盘上的文件有用，
-/// 压缩包里的图与粘贴来的图不行，覆盖保存还要有改动可存。
+/// 压缩包里的图与粘贴来的图不行，覆盖保存还要有改动可存；
+/// 随机排序时倒序没有意义；只有一张图时没有别的可转到（文件列表）。
 /// 其余灰着的按钮（面板开着、没有图……），原因一眼就看得出，什么也不说（`None`）。
 fn disabled_reason(action: Action, look: &Look) -> Option<&'static str> {
     if !look.has_picture {
@@ -309,6 +311,9 @@ fn disabled_reason(action: Action, look: &Look) -> Option<&'static str> {
         // 洗出来的牌没有正倒之分：别让人以为是坏了
         Action::SortReverse if !look.tool_open && look.sort.key == SortKey::Random => {
             Some("随机排序没有顺序可倒，要倒序请先换一种排序")
+        }
+        Action::FileList if !look.tool_open && !look.can_navigate => {
+            Some("这里只有一张图，没有别的可转到")
         }
         _ => None,
     }
@@ -459,6 +464,7 @@ impl App {
             Action::Close => self.attempt(el, Pending::Exit),
             Action::First => self.attempt(el, Pending::First),
             Action::Last => self.attempt(el, Pending::Last),
+            Action::FileList => self.open_tool(ToolKind::Files),
             Action::Escape => {
                 // 一层层退：先放下拖到一半的框，再停幻灯片，再收起面板（操作一览、详细信息），
                 // 然后收起对比、退出编辑视图，再退出全屏，最后才退出程序
@@ -1079,12 +1085,22 @@ mod tests {
             ),
             None
         );
+        // 文件列表：只有一张图时没有别的可转到，说一声；有的翻、或面板开着时不说
+        let why = disabled_reason(Action::FileList, &picture).unwrap();
+        assert!(why.contains("只有一张"), "{why}");
+        let several = Look {
+            can_navigate: true,
+            ..picture
+        };
+        assert_eq!(disabled_reason(Action::FileList, &several), None);
+        assert_eq!(disabled_reason(Action::FileList, &panel), None);
         // 没有图：什么都不说
         for action in [
             Action::Compare,
             Action::CopyPath,
             Action::Reload,
             Action::SaveOver,
+            Action::FileList,
         ] {
             assert_eq!(
                 disabled_reason(action, &Look::default()),

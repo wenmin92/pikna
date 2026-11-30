@@ -349,6 +349,8 @@ pub struct App {
     queued_open: Option<PathBuf>,
     /// 随 `queued_open` 一起交来的起始参数，文件打开时照办。
     queued_start: Start,
+    /// 文件列表面板选定、等这一轮事件处理完再转过去的那一项（见 [`App::goto_file`]）。
+    queued_goto: Option<usize>,
     /// 命令行上的起始参数，窗口一建好就照办（见 [`App::apply_start`]）。
     start: Start,
     /// 窗口的输入法现在开着没有、候选框放在哪（见 [`ime::Plan`]）。
@@ -496,6 +498,7 @@ impl App {
             keys_down: KeysDown::default(),
             queued_open: None,
             queued_start: Start::default(),
+            queued_goto: None,
             start,
             ime: ime::Plan::default(),
         };
@@ -662,6 +665,9 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         self.run_queued_open(el);
+        if let Some(index) = self.queued_goto.take() {
+            self.goto_file(el, index);
+        }
         let now = Instant::now();
         if self.anim_at.is_some_and(|t| now >= t) {
             self.advance_frame(now);

@@ -19,6 +19,9 @@ pub enum Action {
     /// 跳到第一张、最后一张。没有工具栏按钮。
     First,
     Last,
+    /// 文件列表：列出当前文件夹（或压缩包）里的全部图像，按名字筛，选一张转到它。
+    /// 工具栏上有“列表”按钮。
+    FileList,
     ZoomOut,
     ZoomIn,
     Fit,
@@ -186,6 +189,7 @@ impl Action {
             | Action::Next
             | Action::First
             | Action::Last
+            | Action::FileList
             | Action::ZoomOut
             | Action::ZoomIn
             | Action::Fit
@@ -274,6 +278,7 @@ const BUTTONS: &[(Action, Face)] = &[
     (Action::Fit, Face::Icon(Icon::Fit)),
     (Action::Actual, Face::Label("1:1")),
     (Action::Open, Face::Icon(Icon::Open)),
+    (Action::FileList, Face::Label("列表")),
     (Action::Save, Face::Icon(Icon::Save)),
     (Action::EditView, Face::Icon(Icon::Edit)),
     (Action::Info, Face::Icon(Icon::Info)),
@@ -481,6 +486,8 @@ impl Look {
     pub fn enabled(&self, a: Action) -> bool {
         match a {
             Action::Prev | Action::Next | Action::First | Action::Last => self.can_navigate,
+            // 要有别的图可转到；面板开着时让位（它是对着这份列表开的，也不与别的面板同时开）
+            Action::FileList => self.can_navigate && !self.tool_open,
             Action::ZoomOut | Action::ZoomIn | Action::Fit | Action::Actual | Action::Save => {
                 self.has_picture
             }
@@ -1283,6 +1290,26 @@ mod tests {
         let at = |a| l.cells.iter().position(|c| c.action == a).unwrap();
         assert_eq!(at(Action::EditView), at(Action::Save) + 1);
         assert_eq!(at(Action::Info), at(Action::EditView) + 1);
+    }
+
+    #[test]
+    fn the_view_bar_has_a_file_list_button_right_after_open() {
+        let l = layout(4000, 14);
+        let at = |a| l.cells.iter().position(|c| c.action == a).unwrap();
+        assert_eq!(at(Action::FileList), at(Action::Open) + 1);
+        // 要有别的图可转到；面板开着时让位
+        let several = Look {
+            can_navigate: true,
+            ..Look::default()
+        };
+        assert!(several.enabled(Action::FileList));
+        assert!(!Look::default().enabled(Action::FileList));
+        assert!(!Look {
+            tool_open: true,
+            ..several
+        }
+        .enabled(Action::FileList));
+        assert!(!several.active(Action::FileList), "它不是开关");
     }
 
     #[test]

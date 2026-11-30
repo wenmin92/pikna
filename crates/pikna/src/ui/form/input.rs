@@ -488,6 +488,13 @@ impl Form {
         None
     }
 
+    /// 窗口里 `(x, y)` 处压着的部件：（第几个字段，字段里的第几项——列表的一行、选项的一格、一个按钮）。
+    /// 压在别处（标题、说明文字、列表的滚动条、停用的字段……）是 `None`。
+    /// 工具要在点击之前先知道点的是什么时用（例如双击列表里的一行）。
+    pub fn part_at(&self, x: i32, y: i32) -> Option<(usize, usize)> {
+        self.locate(x, y).map(|f| (f.field, f.sub))
+    }
+
     /// 按下左键（单击）。点在标题上开始拖动面板；点在控件上操作它。
     #[cfg(test)]
     pub fn mouse_down(&mut self, x: i32, y: i32) -> Event {

@@ -184,6 +184,29 @@ fn a_click_picks_the_item_under_the_pointer_wherever_the_list_is_scrolled_to() {
 }
 
 #[test]
+fn part_at_names_the_row_under_the_pointer_and_nothing_for_the_bar_or_plain_text() {
+    let mut f = form_of(20, 7);
+    let (x, y) = at_row(&f, 2);
+    assert_eq!(f.part_at(x, y), Some((LIST, 2)));
+    // 滚动之后，露出的第三行是第 6 项
+    f.wheel(x, y, -1.0);
+    let (x, y) = at_row(&f, 2);
+    assert_eq!(f.part_at(x, y), Some((LIST, 5)));
+    // 滚动条不是哪一项，说明文字更不是
+    let track = scroll_track(f.rows[LIST], &f.m);
+    assert_eq!(
+        f.part_at(track.x + track.w / 2, track.y + track.h / 2),
+        None
+    );
+    let text = f.rows[0];
+    assert_eq!(f.part_at(text.x + 2, text.y + 2), None);
+    // 面板之外
+    assert_eq!(f.part_at(-5, -5), None);
+    // 只看不动：问过之后选中的还是原来那一项
+    assert_eq!(f.selected(LIST), 0);
+}
+
+#[test]
 fn a_list_built_to_repeat_clicks_also_reports_a_click_on_the_selected_item() {
     let mut f = Form::new(
         "列表",
