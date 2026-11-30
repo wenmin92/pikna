@@ -123,6 +123,27 @@ impl App {
         self.zoom_to(target, anchor);
     }
 
+    /// 触控板的捏合（只有 macOS 会送来）：`delta` 是这一下放大（正）或缩小（负）的比例，
+    /// 以指针所在处为不动点；菜单与对话框开着时让给它们，同滚轮缩放。
+    pub(super) fn on_pinch(&mut self, delta: f64) {
+        if self.dialog_open() || self.popup.is_some() {
+            return;
+        }
+        self.alt_tap.interrupted();
+        if let Some(target) = view::pinch_zoom(self.view.zoom, delta) {
+            self.zoom_to(target, self.cursor);
+        }
+    }
+
+    /// 触控板上两指双击（macOS 的“智能缩放”）：在适应窗口与实际大小之间切换，同按 `F`。
+    pub(super) fn on_smart_zoom(&mut self) {
+        if self.dialog_open() || self.popup.is_some() {
+            return;
+        }
+        self.alt_tap.interrupted();
+        self.toggle_fit(self.cursor);
+    }
+
     /// “适应”要对着的那块面积：全屏时是整个窗口，窗口随图走时是所在屏幕的工作区。
     fn fit_area(&self, win: &Window) -> (f64, f64) {
         if self.fullscreen {

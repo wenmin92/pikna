@@ -185,6 +185,16 @@ pub fn snap_to_actual(zoom: f64) -> f64 {
 /// 默认的一格：放大或缩小 10%（乘性）。
 pub const ZOOM_FACTOR: f64 = 1.1;
 
+/// 触控板捏合一下之后的缩放：`delta` 是这一下放大（正）或缩小（负）的比例（0.05 是放大 5%）。
+/// 不是有限的数、或没有变化的算没动（`None`）；单次最多放大一倍、缩到一半，
+/// 免得一个异常的值把图甩出去。
+pub fn pinch_zoom(zoom: f64, delta: f64) -> Option<f64> {
+    if !delta.is_finite() || delta == 0.0 {
+        return None;
+    }
+    Some((zoom * (1.0 + delta).clamp(0.5, 2.0)).clamp(MIN_ZOOM, MAX_ZOOM))
+}
+
 /// 滚轮缩放，每格按默认的 [`ZOOM_FACTOR`]（±10%）。
 #[cfg(test)]
 pub fn step_zoom(zoom: f64, steps: f64) -> f64 {
@@ -854,6 +864,23 @@ mod tests {
             h: 720.0,
         };
         assert_eq!(centered_in(second, (1600.0, 900.0)), (-1280, 0));
+    }
+
+    #[test]
+    fn a_pinch_scales_by_the_fraction_and_ignores_nonsense() {
+        assert_eq!(pinch_zoom(1.0, 0.25), Some(1.25));
+        assert_eq!(pinch_zoom(2.0, -0.5), Some(1.0));
+        // 没有变化、不是数：算没动
+        assert_eq!(pinch_zoom(1.0, 0.0), None);
+        assert_eq!(pinch_zoom(1.0, f64::NAN), None);
+        assert_eq!(pinch_zoom(1.0, f64::INFINITY), None);
+        // 一下最多放大一倍、缩到一半（缩得干净了的 -1 也只缩到一半）
+        assert_eq!(pinch_zoom(1.0, 10.0), Some(2.0));
+        assert_eq!(pinch_zoom(1.0, -1.0), Some(0.5));
+        assert_eq!(pinch_zoom(1.0, -10.0), Some(0.5));
+        // 不越出缩放范围
+        assert_eq!(pinch_zoom(MAX_ZOOM, 0.5), Some(MAX_ZOOM));
+        assert_eq!(pinch_zoom(MIN_ZOOM, -0.5), Some(MIN_ZOOM));
     }
 
     #[test]

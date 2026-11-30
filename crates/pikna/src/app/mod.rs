@@ -653,6 +653,8 @@ impl ApplicationHandler<UserEvent> for App {
             }
             WindowEvent::MouseInput { state, button, .. } => self.on_mouse(el, state, button),
             WindowEvent::MouseWheel { delta, .. } => self.on_wheel(el, delta),
+            WindowEvent::PinchGesture { delta, .. } => self.on_pinch(delta),
+            WindowEvent::DoubleTapGesture { .. } => self.on_smart_zoom(),
             WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
             WindowEvent::Ime(event) => self.on_ime(event),
             WindowEvent::KeyboardInput {
