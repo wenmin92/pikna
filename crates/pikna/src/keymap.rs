@@ -131,6 +131,7 @@ action_names! {
     Info => ("info", "常驻信息条开关"),
     Exif => ("exif", "详细信息面板开关（EXIF、色彩配置、文件里夹带的文字）"),
     Strip => ("strip", "缩略图条开关：窗口底部一排缩略图，点哪张看哪张，在条上滚滚轮是翻页"),
+    Gallery => ("gallery", "画廊开关：整个窗口排成一面缩略图墙，方向键选、回车或点一下打开，Esc 回到看图"),
     PickColor => ("pick-color", "取色开关：指针下那一点的颜色显示在信息条里，点一下复制颜色值（写法见 view.pick_format）"),
     ChannelNext => ("channel-next", "颜色通道：依次只看红、绿、蓝（有透明度的图再加透明度），再按一次回到彩色；只是换个看法，不改图"),
     ChannelPrev => ("channel-prev", "上一个颜色通道：倒着切，从彩色回到最后一个通道"),
@@ -208,6 +209,7 @@ pub const GROUPS: &[(&str, &[Action])] = &[
             Action::NextFolder,
             Action::FileList,
             Action::Strip,
+            Action::Gallery,
             Action::SortName,
             Action::SortDate,
             Action::SortSize,
@@ -838,6 +840,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("Mod+PageDown", "next-folder"),
     ("G", "file-list"),
     ("Shift+T", "strip"),
+    ("Shift+G", "gallery"),
     ("+", "zoom-in"),
     ("=", "zoom-in"),
     ("Up", "zoom-in"),
@@ -1116,6 +1119,8 @@ pub fn template() -> String {
 # flash_time = 100   # 信息条上各种提示停留时间的倍数，百分数：200 是停留两倍久，50 是一半（25～400）
 # strip = false   # 窗口底部的缩略图条一启动就开着；命令 strip（Shift+T）随时可以切
 # strip_size = 96   # 缩略图条上缩略图的最长边，100% 缩放下的像素数（48～256）；越大看得越清，条也越高
+# gallery_size = 160   # 画廊里缩略图的最长边，100% 缩放下的像素数（64～384）；越大一屏放得越少
+# gallery_names = true   # 画廊里每张缩略图下面写文件名；命令 gallery（Shift+G）打开画廊
 
 [view]
 # background = \"#1b1b1b\"   # 画布底色

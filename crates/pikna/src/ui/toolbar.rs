@@ -131,6 +131,10 @@ pub enum Action {
     /// 缩略图条：窗口底部一排缩略图，点哪张看哪张，在条上滚滚轮是翻页。窗口随之长高一条，图在屏幕上不动。
     /// 没有工具栏按钮，只出现在右键菜单与快捷键里。
     Strip,
+    /// 画廊：整个窗口排成一面缩略图墙，方向键选、回车或点一下打开，Esc 回到看图。窗口小了会先撑大，
+    /// 关掉时缩回。开着时对着“这一张”的操作都停用（见 [`Action::in_gallery`]）。
+    /// 没有工具栏按钮，只出现在右键菜单与快捷键里。
+    Gallery,
     Fullscreen,
     /// 幻灯片：隔几秒自动翻页，开始时进入全屏。没有工具栏按钮，只出现在右键菜单与快捷键里。
     Slideshow,
@@ -300,6 +304,7 @@ impl Action {
             | Action::Info
             | Action::Exif
             | Action::Strip
+            | Action::Gallery
             | Action::Fullscreen
             | Action::Slideshow
             | Action::Pause
@@ -345,6 +350,33 @@ impl Action {
             | Action::EditMenu(_)
             | Action::Tool(_) => false,
         }
+    }
+
+    /// 画廊开着时还能用的动作：开关本身、退出、窗口的摆放、弹出菜单、设置与命令面板这些和“这一张”无关的，
+    /// 以及换排序（画廊里选中的那一张跟着文件走）。别的一概停用：画廊盖住了画面，
+    /// 对着看不见的那张图删、改、复制，一不留神就出事。
+    pub fn in_gallery(self) -> bool {
+        matches!(
+            self,
+            Action::Gallery
+                | Action::Escape
+                | Action::Close
+                | Action::Fullscreen
+                | Action::OnTop
+                | Action::CenterWindow
+                | Action::ShowMenu
+                | Action::Palette
+                | Action::Settings
+                | Action::EditConfig
+                | Action::SortName
+                | Action::SortDate
+                | Action::SortSize
+                | Action::SortExt
+                | Action::SortCreated
+                | Action::SortTaken
+                | Action::SortRandom
+                | Action::SortReverse
+        )
     }
 }
 
@@ -544,6 +576,8 @@ pub struct Look {
     pub help_on: bool,
     /// 缩略图条开着（菜单上打勾）。
     pub strip_on: bool,
+    /// 画廊开着（菜单上打勾）：只有 [`Action::in_gallery`] 的动作还能用。
+    pub gallery_on: bool,
     /// 全屏中（“全屏”按钮高亮）。
     pub fullscreen_on: bool,
     /// 幻灯片播放中。
@@ -610,6 +644,10 @@ impl Look {
     }
 
     pub fn enabled(&self, a: Action) -> bool {
+        // 画廊盖着画面：对着“这一张”的操作都停，免得对着看不见的图误删误改
+        if self.gallery_on && !a.in_gallery() {
+            return false;
+        }
         match a {
             Action::Prev | Action::Next | Action::First | Action::Last => self.can_navigate,
             // 要有文件夹（或压缩包）可站，同级有没有别的要去看了才知道（没有就在信息条里说）；
@@ -735,6 +773,16 @@ impl Look {
             Action::Exif => self.exif_on || (self.has_picture && !self.tool_open),
             // 条一开一关窗口就要跟着重排，面板开着时（它也在窗口里占地方）让位
             Action::Strip => !self.tool_open,
+            // 开着的永远能关；要打开得站在文件夹（或压缩包）里，而且别的大块的东西都不在：
+            // 面板（抢地方）、编辑视图（它有自己的栏）、幻灯片（自己在翻）、对比（画面是另一幅）
+            Action::Gallery => {
+                self.gallery_on
+                    || (self.has_file
+                        && !self.tool_open
+                        && !self.edit_view
+                        && !self.slideshow_on
+                        && !self.compare_on)
+            }
             Action::OnTop => self.can_pin,
             // 命令面板是面板：开着别的面板时让位（命令面板开着时再按它的键是关掉，由面板自己处理）
             Action::Palette => !self.tool_open,
@@ -764,6 +812,7 @@ impl Look {
             Action::Compare => self.compare_on,
             Action::Exif => self.exif_on,
             Action::Strip => self.strip_on,
+            Action::Gallery => self.gallery_on,
             Action::Help => self.help_on,
             Action::PickColor => self.pick_on,
             Action::ChannelNext | Action::ChannelPrev => self.channel_on,
@@ -2054,5 +2103,133 @@ mod tests {
             ..Look::default()
         }
         .active(Action::EditView));
+    }
+
+    #[test]
+    fn the_gallery_needs_a_folder_to_stand_in_and_no_other_full_screen_thing() {
+        let none = Look::default();
+        assert!(!none.enabled(Action::Gallery), "什么都没打开，没有图可排");
+        let viewing = Look {
+            has_picture: true,
+            has_file: true,
+            loose_file: true,
+            can_navigate: true,
+            ..none
+        };
+        assert!(viewing.enabled(Action::Gallery) && !viewing.active(Action::Gallery));
+        // 粘贴来的图没有文件夹可排
+        let pasted = Look {
+            has_file: false,
+            loose_file: false,
+            ..viewing
+        };
+        assert!(!pasted.enabled(Action::Gallery));
+        // 面板、编辑视图、幻灯片、对比各占一整屏，画廊不叠上去
+        for (look, why) in [
+            (
+                Look {
+                    tool_open: true,
+                    ..viewing
+                },
+                "面板开着",
+            ),
+            (
+                Look {
+                    edit_view: true,
+                    ..viewing
+                },
+                "编辑视图",
+            ),
+            (
+                Look {
+                    slideshow_on: true,
+                    ..viewing
+                },
+                "幻灯片",
+            ),
+            (
+                Look {
+                    compare_on: true,
+                    ..viewing
+                },
+                "对比",
+            ),
+        ] {
+            assert!(!look.enabled(Action::Gallery), "{why}时不该能开画廊");
+        }
+        // 开着的永远能关，而且菜单上打着勾；哪怕眼前的文件没了
+        let open = Look {
+            gallery_on: true,
+            ..viewing
+        };
+        assert!(open.enabled(Action::Gallery) && open.active(Action::Gallery));
+        let gone = Look {
+            gallery_on: true,
+            has_file: false,
+            has_picture: false,
+            ..none
+        };
+        assert!(gone.enabled(Action::Gallery));
+    }
+
+    #[test]
+    fn while_the_gallery_is_open_only_what_does_not_touch_the_picture_still_works() {
+        let open = Look {
+            gallery_on: true,
+            has_picture: true,
+            has_file: true,
+            loose_file: true,
+            can_navigate: true,
+            can_undo: true,
+            can_redo: true,
+            unsaved: true,
+            has_original: true,
+            can_pin: true,
+            ..Look::default()
+        };
+        // 灰着的都不在白名单里，白名单里的在这样一份“什么都具备”的处境里都能用
+        for action in Action::all() {
+            assert_eq!(
+                open.enabled(action),
+                action.in_gallery(),
+                "{action:?}：画廊开着时的可用与否该和白名单一致"
+            );
+        }
+        // 对着这一张的几样要紧的：删、改、存、复制都不能碰
+        for action in [
+            Action::Delete,
+            Action::Rename,
+            Action::Save,
+            Action::SaveOver,
+            Action::Copy,
+            Action::Crop,
+            Action::Undo,
+            Action::Next,
+            Action::Prev,
+            Action::Strip,
+        ] {
+            assert!(!open.enabled(action), "{action:?}：画廊开着时该灰");
+        }
+        // 弹出菜单、命令面板、设置、退出与窗口的摆放不在此列
+        for action in [
+            Action::ShowMenu,
+            Action::Palette,
+            Action::Settings,
+            Action::Escape,
+            Action::Close,
+            Action::Fullscreen,
+            Action::OnTop,
+            Action::CenterWindow,
+            Action::SortName,
+            Action::SortReverse,
+        ] {
+            assert!(open.enabled(action), "{action:?}：画廊开着时该能用");
+        }
+        // 画廊关着，这个限制就不在
+        let shut = Look {
+            gallery_on: false,
+            ..open
+        };
+        assert!(shut.enabled(Action::Delete) && shut.enabled(Action::Next));
     }
 }

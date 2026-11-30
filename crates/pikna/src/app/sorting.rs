@@ -48,5 +48,7 @@ impl App {
             win.set_title(&self.title());
         }
         self.preload();
+        // 画廊开着：格子的顺序变了，游标凭文件找回它原来那一张
+        self.gallery_resync();
     }
 }

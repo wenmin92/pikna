@@ -143,8 +143,8 @@ impl Source {
     }
 
     /// 文件名（压缩包条目取路径的最后一段）；页在文档名的主名后面加页码（`文档-3.pdf`），
-    /// 另存为时起名、认扩展名都用它。
-    fn base_name(&self) -> String {
+    /// 另存为时起名、认扩展名都用它，画廊里缩略图下面的名字也是它（格子窄，写不下“压缩包名 › 条目路径”）。
+    pub fn base_name(&self) -> String {
         match self {
             Source::File(p) => file_name(p),
             Source::Entry { name, .. } => name.rsplit('/').next().unwrap_or(name).to_string(),

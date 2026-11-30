@@ -15,6 +15,7 @@ use super::{
 use crate::compare;
 use crate::picture::Picture;
 use crate::ui::canvas::Canvas;
+use crate::ui::gallery::draw as draw_gallery;
 use crate::ui::navigator;
 use crate::ui::overlay::{self, Tone};
 use crate::ui::status;
@@ -197,7 +198,13 @@ impl App {
         let bars = self.bars();
         // 窗口里留的边（含底部的缩略图条）；缩略图条要画的格子（顺便把要的缩略图报给后台）
         let ins = self.insets();
-        let strip_row = self.strip_prepare();
+        // 画廊开着：整个窗口都是它，缩略图条与画面一起不画（也就不替它们去要缩略图）
+        let gallery_row = self.gallery_prepare();
+        let strip_row = if gallery_row.is_some() {
+            None
+        } else {
+            self.strip_prepare()
+        };
         // 对比：不是只看这张图时备一份另一幅（定着参照就是参照图，否则是撤销历史里最老的一版），
         // 连同画面上两个标签的字
         let mode = self.compare_mode();
@@ -232,6 +239,41 @@ impl App {
             return;
         };
         let (w, h) = (w.get() as usize, h.get() as usize);
+        // 画廊盖住整个窗口：只有刚发生的事（信息条）、命令面板、右键菜单与边框还盖在它上面
+        if let Some(paint) = &gallery_row {
+            {
+                let mut canvas = Canvas::new(&mut buf, w, h);
+                draw_gallery(
+                    &mut canvas,
+                    &mut self.text,
+                    em,
+                    &paint.lay,
+                    &paint.cells,
+                    &paint.footer,
+                );
+            }
+            // 刚发生的事（命令为什么灰着、换了排序、出了错……）压在底栏上面；
+            // 平时的文件信息、缩放比在这里没有意义，不画
+            if let (Some((note, tone)), true) = (&bar, self.flash.is_some()) {
+                let above = h.saturating_sub(paint.lay.footer.max(0) as usize);
+                let mut grid = rows_of(&mut buf, w, &(0..above));
+                overlay::info_bar(&mut grid, &mut self.text, em, note, *tone);
+            }
+            let mut canvas = Canvas::new(&mut buf, w, h);
+            if let Some(tool) = self.tool.as_mut() {
+                tool.paint_form(&mut canvas, &mut self.text, em, None);
+            }
+            if let Some(popup) = &self.popup {
+                popup.menu.draw(&mut canvas, &mut self.text, em);
+            }
+            if self.inside && !self.fullscreen && self.border_width > 0 {
+                canvas.border(self.border_width, self.border);
+            }
+            let _ = buf.present();
+            // 命令面板里的文字框刚画好：输入法的候选框跟着它走
+            self.sync_ime();
+            return;
+        }
         // 画面那一块：平时是整个窗口，编辑视图里去掉了上面的工具栏、下面的状态栏与右边的面板，
         // 开着缩略图条时再去掉底下那一条。分屏的分界线、各种居中或靠边的叠加层都对着它（`rows` 是它占的行）
         let area = ins.area((w as f64, h as f64));

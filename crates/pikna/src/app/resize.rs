@@ -143,6 +143,7 @@ impl App {
             && !self.region_key_held()
             && !self.fullscreen
             && !self.framed()
+            && self.gallery.is_none()
             && self.tool.is_none()
             && self.modal.is_none()
             && self.popup.is_none()

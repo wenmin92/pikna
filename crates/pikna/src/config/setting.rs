@@ -22,14 +22,14 @@ use super::{
     DEFAULT_BACKGROUND, DEFAULT_BORDER, DEFAULT_BORDER_WIDTH, DEFAULT_CACHE_MB,
     DEFAULT_CHANNEL_COLOR, DEFAULT_CORNER_REACH, DEFAULT_CORNER_ZOOM, DEFAULT_DIFF_GAIN,
     DEFAULT_EDIT_DOCK, DEFAULT_EDIT_STATUS, DEFAULT_FLASH_TIME, DEFAULT_FONT_SIZE,
-    DEFAULT_NAVIGATOR, DEFAULT_NAVIGATOR_DELAY_MS, DEFAULT_ON_TOP, DEFAULT_PAN_STEP,
-    DEFAULT_PASTE_PATH, DEFAULT_PRELOAD, DEFAULT_PRELOAD_MAX_MB, DEFAULT_RENAME_DIGITS,
-    DEFAULT_RENAME_START, DEFAULT_SLIDESHOW_FULLSCREEN, DEFAULT_SLIDESHOW_INTERVAL,
-    DEFAULT_SLIDESHOW_LOOP, DEFAULT_STRIP, DEFAULT_STRIP_SIZE, DEFAULT_THUMB_CACHE_MB,
-    DEFAULT_TOOLBAR, DEFAULT_TOOLBAR_DELAY_MS, DEFAULT_UNDO_MB, DEFAULT_UNDO_STEPS, DEFAULT_WRAP,
-    DEFAULT_ZOOM_STEP, DIFF_GAIN, FLASH_TIME, FONT_SIZE, HIDE_DELAY_MS, MAX_TOOLS, PAN_STEP,
-    PIN_OPACITY, PRELOAD_MAX_MB, RENAME_DIGITS, RENAME_START, SLIDESHOW_SECS, STRIP_SIZE,
-    THUMB_CACHE_MB, UNDO_MB, UNDO_STEPS, ZOOM_STEP,
+    DEFAULT_GALLERY_NAMES, DEFAULT_GALLERY_SIZE, DEFAULT_NAVIGATOR, DEFAULT_NAVIGATOR_DELAY_MS,
+    DEFAULT_ON_TOP, DEFAULT_PAN_STEP, DEFAULT_PASTE_PATH, DEFAULT_PRELOAD, DEFAULT_PRELOAD_MAX_MB,
+    DEFAULT_RENAME_DIGITS, DEFAULT_RENAME_START, DEFAULT_SLIDESHOW_FULLSCREEN,
+    DEFAULT_SLIDESHOW_INTERVAL, DEFAULT_SLIDESHOW_LOOP, DEFAULT_STRIP, DEFAULT_STRIP_SIZE,
+    DEFAULT_THUMB_CACHE_MB, DEFAULT_TOOLBAR, DEFAULT_TOOLBAR_DELAY_MS, DEFAULT_UNDO_MB,
+    DEFAULT_UNDO_STEPS, DEFAULT_WRAP, DEFAULT_ZOOM_STEP, DIFF_GAIN, FLASH_TIME, FONT_SIZE,
+    GALLERY_SIZE, HIDE_DELAY_MS, MAX_TOOLS, PAN_STEP, PIN_OPACITY, PRELOAD_MAX_MB, RENAME_DIGITS,
+    RENAME_START, SLIDESHOW_SECS, STRIP_SIZE, THUMB_CACHE_MB, UNDO_MB, UNDO_STEPS, ZOOM_STEP,
 };
 use crate::keymap::{self, Keymap};
 use crate::ocr::{langs, Engine};
@@ -64,6 +64,8 @@ pub enum Setting {
     NavigatorDelay,
     Strip,
     StripSize,
+    GallerySize,
+    GalleryNames,
     FontSize,
     FlashTime,
     Background,
@@ -102,7 +104,7 @@ pub enum Setting {
 }
 
 impl Setting {
-    pub const ALL: [Setting; 45] = [
+    pub const ALL: [Setting; 47] = [
         Setting::SingleInstance,
         Setting::OnTop,
         Setting::CornerZoom,
@@ -113,6 +115,8 @@ impl Setting {
         Setting::NavigatorDelay,
         Setting::Strip,
         Setting::StripSize,
+        Setting::GallerySize,
+        Setting::GalleryNames,
         Setting::FontSize,
         Setting::FlashTime,
         Setting::Background,
@@ -163,6 +167,8 @@ impl Setting {
             Setting::NavigatorDelay => "ui.navigator_delay",
             Setting::Strip => "ui.strip",
             Setting::StripSize => "ui.strip_size",
+            Setting::GallerySize => "ui.gallery_size",
+            Setting::GalleryNames => "ui.gallery_names",
             Setting::FontSize => "ui.font_size",
             Setting::FlashTime => "ui.flash_time",
             Setting::Background => "view.background",
@@ -214,6 +220,8 @@ impl Setting {
             | Setting::NavigatorDelay
             | Setting::Strip
             | Setting::StripSize
+            | Setting::GallerySize
+            | Setting::GalleryNames
             | Setting::FontSize
             | Setting::FlashTime => "窗口与界面",
             Setting::Background
@@ -260,6 +268,8 @@ impl Setting {
             Setting::NavigatorDelay => "导航小窗收起的等待（毫秒）",
             Setting::Strip => "启动时显示缩略图条",
             Setting::StripSize => "缩略图条的缩略图大小（像素）",
+            Setting::GallerySize => "画廊的缩略图大小（像素）",
+            Setting::GalleryNames => "画廊里缩略图下面写名字",
             Setting::FontSize => "界面字号（像素）",
             Setting::FlashTime => "提示停留的时间（%）",
             Setting::Background => "画布底色",
@@ -322,6 +332,12 @@ impl Setting {
             }
             Setting::StripSize => {
                 "缩略图条上缩略图的最长边，100% 缩放下的像素数（48～256；越大看得越清，条也越高）"
+            }
+            Setting::GallerySize => {
+                "画廊里缩略图的最长边，100% 缩放下的像素数（64～384；越大一屏放得越少，看得越清）"
+            }
+            Setting::GalleryNames => {
+                "画廊里每张缩略图下面写文件名（true 或 false；底栏里总写着选中那张的名字）"
             }
             Setting::FontSize => "界面正文的字号，100% 缩放下的像素数（10～24）",
             Setting::FlashTime => "信息条上各种提示停留时间的倍数（25～400，100 是默认，200 是两倍久）",
@@ -405,6 +421,7 @@ impl Setting {
             | Setting::Toolbar
             | Setting::Navigator
             | Setting::Strip
+            | Setting::GalleryNames
             | Setting::Wrap
             | Setting::Preload
             | Setting::PastePath
@@ -429,6 +446,7 @@ impl Setting {
             | Setting::ToolbarDelay
             | Setting::NavigatorDelay
             | Setting::StripSize
+            | Setting::GallerySize
             | Setting::FontSize
             | Setting::FlashTime
             | Setting::BorderWidth
@@ -452,6 +470,7 @@ impl Setting {
             Setting::CornerReach => Some(CORNER_REACH),
             Setting::ToolbarDelay | Setting::NavigatorDelay => Some(HIDE_DELAY_MS),
             Setting::StripSize => Some(STRIP_SIZE),
+            Setting::GallerySize => Some(GALLERY_SIZE),
             Setting::FontSize => Some(FONT_SIZE),
             Setting::FlashTime => Some(FLASH_TIME),
             Setting::BorderWidth => Some(BORDER_WIDTH),
@@ -472,6 +491,7 @@ impl Setting {
             | Setting::Toolbar
             | Setting::Navigator
             | Setting::Strip
+            | Setting::GalleryNames
             | Setting::Background
             | Setting::Border
             | Setting::Wrap
@@ -518,6 +538,10 @@ impl Setting {
             Setting::NavigatorDelay => whole(cfg.navigator_delay, DEFAULT_NAVIGATOR_DELAY_MS),
             Setting::Strip => Value::Bool(cfg.strip.unwrap_or(DEFAULT_STRIP)),
             Setting::StripSize => whole(cfg.strip_size, DEFAULT_STRIP_SIZE),
+            Setting::GallerySize => whole(cfg.gallery_size, DEFAULT_GALLERY_SIZE),
+            Setting::GalleryNames => {
+                Value::Bool(cfg.gallery_names.unwrap_or(DEFAULT_GALLERY_NAMES))
+            }
             Setting::FontSize => whole(cfg.font_size, DEFAULT_FONT_SIZE),
             Setting::FlashTime => whole(cfg.flash_time, DEFAULT_FLASH_TIME),
             Setting::Background => color_value(cfg.background.unwrap_or(DEFAULT_BACKGROUND)),
@@ -680,6 +704,8 @@ impl Setting {
                 | Setting::NavigatorDelay
                 | Setting::Strip
                 | Setting::StripSize
+                | Setting::GallerySize
+                | Setting::GalleryNames
                 | Setting::FontSize
                 | Setting::FlashTime
                 | Setting::Background

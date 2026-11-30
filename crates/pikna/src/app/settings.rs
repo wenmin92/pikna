@@ -3,14 +3,14 @@
 use std::path::Path;
 
 use super::tools::DefaultsJob;
-use super::{App, DONE_FLASH, FAILED_FLASH, LAST_STEP_FLASH, PROBLEM_FLASH};
+use super::{App, GalleryPrefs, DONE_FLASH, FAILED_FLASH, LAST_STEP_FLASH, PROBLEM_FLASH};
 use crate::config::setting::{Op, Setting};
 use crate::config::{
     self, DEFAULT_BACKGROUND, DEFAULT_BORDER, DEFAULT_BORDER_WIDTH, DEFAULT_CACHE_MB,
     DEFAULT_CHANNEL_COLOR, DEFAULT_CORNER_ZOOM, DEFAULT_DIFF_GAIN, DEFAULT_EDIT_DOCK,
-    DEFAULT_EDIT_STATUS, DEFAULT_FONT_SIZE, DEFAULT_NAVIGATOR, DEFAULT_ON_TOP, DEFAULT_PASTE_PATH,
-    DEFAULT_PRELOAD, DEFAULT_STRIP, DEFAULT_STRIP_SIZE, DEFAULT_TOOLBAR, DEFAULT_WRAP,
-    DEFAULT_ZOOM_STEP,
+    DEFAULT_EDIT_STATUS, DEFAULT_FONT_SIZE, DEFAULT_GALLERY_NAMES, DEFAULT_GALLERY_SIZE,
+    DEFAULT_NAVIGATOR, DEFAULT_ON_TOP, DEFAULT_PASTE_PATH, DEFAULT_PRELOAD, DEFAULT_STRIP,
+    DEFAULT_STRIP_SIZE, DEFAULT_TOOLBAR, DEFAULT_WRAP, DEFAULT_ZOOM_STEP,
 };
 use crate::external;
 use crate::keymap::{self, Keymap};
@@ -71,14 +71,21 @@ impl App {
         let on_top = cfg.on_top.unwrap_or(DEFAULT_ON_TOP);
         let strip_on = cfg.strip.unwrap_or(DEFAULT_STRIP);
         let strip_size = cfg.strip_size.unwrap_or(DEFAULT_STRIP_SIZE);
+        let gallery = GalleryPrefs {
+            size: cfg.gallery_size.unwrap_or(DEFAULT_GALLERY_SIZE),
+            names: cfg.gallery_names.unwrap_or(DEFAULT_GALLERY_NAMES),
+        };
         let thumb_budget = cfg.thumb_cache_bytes();
         // 屏幕上的这张不能被淘汰
         let shown: Vec<&Source> = self.shown.iter().collect();
         self.cache.set_budget(budget, &shown);
-        // 缩略图的内存上限也一样：条上露着的那几张不能被淘汰
-        let on_strip = self.strip_pinned();
-        let pinned: Vec<&Source> = on_strip.iter().collect();
+        // 缩略图的内存上限也一样：条上与画廊里露着的那几张不能被淘汰
+        let mut on_screen = self.strip_pinned();
+        on_screen.extend(self.gallery_pinned());
+        let pinned: Vec<&Source> = on_screen.iter().collect();
         self.thumbs.set_budget(thumb_budget, &pinned);
+        // 画廊的缩略图大小、名字显不显示变了：开着的画廊按新的重排
+        self.set_gallery_prefs(gallery);
         // 缩略图的边长变了：条按新的高度重排，缩略图按新的边长重做
         if strip_size != self.strip.size {
             self.strip.size = strip_size;

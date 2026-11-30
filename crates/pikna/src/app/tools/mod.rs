@@ -22,7 +22,7 @@ mod perspective;
 mod preview;
 mod rename;
 mod resize;
-mod room;
+pub(super) mod room;
 mod rotate;
 mod settings;
 mod settings_window;
@@ -918,15 +918,7 @@ impl App {
         if let Some(win) = &self.window {
             if let (Some(g), false) = (tool.grown, self.fullscreen) {
                 // 只撤销自己做过的：窗口被用户改过大小就不管，被挪过位置就不挪回去
-                let size = win.inner_size();
-                let at = win.outer_position().ok();
-                let size_untouched = (size.width, size.height) == g.to.0;
-                if size_untouched {
-                    let _ = win.request_inner_size(PhysicalSize::new(g.from.0 .0, g.from.0 .1));
-                    if at.is_some_and(|p| (p.x, p.y) == g.to.1) && g.from.1 != g.to.1 {
-                        win.set_outer_position(PhysicalPosition::new(g.from.1 .0, g.from.1 .1));
-                    }
-                }
+                room::shrink_back(win, g);
             }
         }
         self.set_cursor_icon(CursorIcon::Default);

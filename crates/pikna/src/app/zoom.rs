@@ -28,6 +28,8 @@ impl App {
             let area = self.pic_area();
             self.view.clamp_in(img, area);
         }
+        // 画廊开着：窗口大小变了，选中的那一格要还露在窗口里
+        self.gallery_resized();
         self.request_redraw();
     }
 

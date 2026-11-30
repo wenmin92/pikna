@@ -16,12 +16,12 @@ use super::text::Text;
 
 /// 条上沿与画面之间那一道细线。
 const RULE: u32 = 0xFF3A3A3A;
-/// 每一格的底色：比条本身亮一点，透明的缩略图垫在上面。
-const CELL_BG: u32 = 0xFF2B2B2B;
+/// 每一格的底色：比条本身亮一点，透明的缩略图垫在上面（画廊里的格子也用它）。
+pub(super) const CELL_BG: u32 = 0xFF2B2B2B;
 /// 指针停着的那一格的框。
 const HOVER: u32 = 0xFF9A9A9A;
-/// 占位格上的字。
-const DIM: u32 = 0xFF8A8A8A;
+/// 占位格上的字（画廊里的格子与底栏也用它）。
+pub(super) const DIM: u32 = 0xFF8A8A8A;
 
 /// 条上“正在做”的格子留白之外，往两侧多备几格的数量下限：翻页时前后的缩略图已经好了。
 const MIN_AHEAD: usize = 4;
@@ -250,7 +250,7 @@ fn over(src: u32, bg: u32) -> u32 {
 }
 
 /// 把缩略图放在 `(x, y)`（左上角），透明的部分垫着 `bg`；超出画布的部分裁掉。
-fn blit(c: &mut Canvas, x: i32, y: i32, bmp: &Bitmap, bg: u32) {
+pub(super) fn blit(c: &mut Canvas, x: i32, y: i32, bmp: &Bitmap, bg: u32) {
     for row in 0..bmp.h {
         let py = i64::from(y) + row as i64;
         if py < 0 || py >= c.h as i64 {

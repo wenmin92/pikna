@@ -26,6 +26,7 @@ const KEY_GROUPS: &[(&str, &[Action])] = &[
             Action::NextFolder,
             Action::FileList,
             Action::Strip,
+            Action::Gallery,
         ],
     ),
     (
@@ -122,6 +123,7 @@ const SHORT: &[(Action, &str)] = &[
     (Action::NextFolder, "下一个文件夹"),
     (Action::FileList, "文件列表"),
     (Action::Strip, "缩略图条"),
+    (Action::Gallery, "画廊"),
     (Action::ZoomIn, "放大"),
     (Action::ZoomOut, "缩小"),
     (Action::Fit, "适应窗口 / 实际大小"),

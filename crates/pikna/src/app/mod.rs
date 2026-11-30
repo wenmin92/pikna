@@ -33,6 +33,7 @@ mod editing;
 mod files;
 mod frame;
 mod frames;
+mod gallery;
 mod handover;
 mod help;
 mod ime;
@@ -111,6 +112,7 @@ use self::dates::DateScan;
 use self::dialog::Dialog;
 use self::editing::{Modal, Pending};
 use self::frame::Frame;
+use self::gallery::{Gallery, Prefs as GalleryPrefs};
 use self::help::HelpView;
 use self::input::{AltTap, KeysDown};
 use self::navigator::Navigator;
@@ -252,6 +254,10 @@ pub struct App {
     thumbs: Hub,
     /// 窗口底部的缩略图条（见 [`strip`]）。
     strip: Strip,
+    /// 画廊：整个窗口排成一面缩略图墙，开着时盖住画面（见 [`gallery`]）。
+    gallery: Option<Gallery>,
+    /// 设置里的画廊选项（缩略图大小、要不要写名字）。
+    gallery_prefs: GalleryPrefs,
     pic: Option<Arc<Picture>>,
     /// 屏幕上显示的图像（缓存淘汰时要留着它）。
     shown: Option<Source>,
@@ -506,6 +512,8 @@ impl App {
             cache: Cache::new((DEFAULT_CACHE_MB as usize) << 20),
             thumbs,
             strip: Strip::new(DEFAULT_STRIP_SIZE),
+            gallery: None,
+            gallery_prefs: GalleryPrefs::default(),
             pic: None,
             shown: None,
             frame: 0,

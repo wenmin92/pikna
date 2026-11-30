@@ -606,8 +606,8 @@ fn the_close_button_closes_even_with_words_in_the_box() {
 #[test]
 fn the_arrow_keys_in_the_box_move_the_list_and_skip_the_group_headings() {
     let mut tool = sample();
-    // 翻页与排序一组有 16 条，选中的是第一条；再往下 16 次越过“缩放与视图”的标题，落在它下面的第一条
-    for _ in 0..16 {
+    // 翻页与排序一组有 17 条，选中的是第一条；再往下 17 次越过“缩放与视图”的标题，落在它下面的第一条
+    for _ in 0..17 {
         let ev = tool.steer(Key::Down, Mods::default()).unwrap();
         tool.on_event(ev);
     }
@@ -637,6 +637,97 @@ fn the_strip_command_is_listed_among_the_page_turning_ones_and_can_be_found_by_n
     let mut by_word = sample();
     type_in(&mut by_word, "缩略图");
     assert_eq!(selected_action(&by_word), Some(Action::Strip));
+}
+
+#[test]
+fn the_gallery_command_follows_the_strip_one_and_can_be_found_by_name() {
+    let mut tool = sample();
+    let rows = listed(&tool);
+    let strip = rows
+        .iter()
+        .position(|r| !r.2 && r.0 == "缩略图条")
+        .expect("命令面板里要有缩略图条");
+    let gallery = rows
+        .iter()
+        .position(|r| !r.2 && r.0 == "画廊")
+        .expect("命令面板里要有画廊");
+    assert_eq!(gallery, strip + 1, "和缩略图条挨着，都在翻页那一组");
+    type_in(&mut tool, "gallery");
+    assert_eq!(selected_action(&tool), Some(Action::Gallery));
+    let mut by_word = sample();
+    type_in(&mut by_word, "画廊");
+    assert_eq!(selected_action(&by_word), Some(Action::Gallery));
+}
+
+#[test]
+fn while_the_gallery_is_open_the_commands_for_this_picture_say_so() {
+    let open = Look {
+        gallery_on: true,
+        ..busy_look()
+    };
+    // 对着“这一张”的命令都灰着，原因是同一句，不泛泛地说“用不了”
+    for action in [Action::Next, Action::Delete, Action::Crop, Action::Strip] {
+        let why = why_not(action, &open);
+        assert!(why.contains("画廊开着"), "{action:?}：{why}");
+    }
+    for entry in entries(&open, &Keymap::defaults(), &[]) {
+        match &entry.unavailable {
+            Some(why) => assert_ne!(why, UNSPECIFIC_WHY, "“{}”灰着却说不出为什么", entry.title),
+            None => assert!(entry.action.in_gallery(), "“{}”该灰着", entry.title),
+        }
+    }
+    // 开关本身、退出、设置与命令面板、排序这些和“这一张”无关的照常能用
+    for action in [
+        Action::Gallery,
+        Action::Escape,
+        Action::Settings,
+        Action::Palette,
+        Action::SortName,
+    ] {
+        assert!(open.enabled(action), "{action:?}");
+    }
+}
+
+#[test]
+fn the_gallery_cannot_be_opened_in_the_views_that_have_their_own_screen() {
+    let plain = busy_look();
+    assert!(plain.enabled(Action::Gallery));
+    // 编辑视图、幻灯片、对比、面板开着、粘贴来的图：灰着，除面板外都有具体的原因
+    for (what, look) in [
+        (
+            "编辑视图",
+            Look {
+                edit_view: true,
+                ..plain
+            },
+        ),
+        (
+            "幻灯片",
+            Look {
+                slideshow_on: true,
+                ..plain
+            },
+        ),
+        (
+            "对比",
+            Look {
+                compare_on: true,
+                has_original: true,
+                ..plain
+            },
+        ),
+        (
+            "粘贴来的图",
+            Look {
+                has_file: false,
+                loose_file: false,
+                ..plain
+            },
+        ),
+    ] {
+        assert!(!look.enabled(Action::Gallery), "{what}");
+        assert_ne!(why_not(Action::Gallery, &look), UNSPECIFIC_WHY, "{what}");
+    }
 }
 
 #[test]

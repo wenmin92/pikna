@@ -99,6 +99,9 @@ pub struct Config {
     /// `[ui]`：窗口底部的缩略图条一启动就开着没有；条上缩略图的最长边（100% 缩放下的像素数）。
     pub strip: Option<bool>,
     pub strip_size: Option<u32>,
+    /// `[ui]`：画廊里缩略图的最长边（100% 缩放下的像素数）；每张缩略图下面要不要写名字。
+    pub gallery_size: Option<u32>,
+    pub gallery_names: Option<bool>,
     /// `[browse]`：翻到头之后接着从另一头翻；提前解码相邻的图；超过多大（MB）的文件不预读。
     pub wrap: Option<bool>,
     pub preload: Option<bool>,
@@ -163,9 +166,11 @@ pub const PAN_STEP: std::ops::RangeInclusive<i64> = 1..=100;
 /// 不预读的文件大小（MB，下限留出一张普通照片，上限 1 GiB）、撤销的步数、撤销占内存的上限（MB）。
 pub const PRELOAD_MAX_MB: std::ops::RangeInclusive<i64> = 1..=1024;
 /// 缩略图条上缩略图的最长边（100% 缩放下的像素数；再小认不出是哪张，再大一条就占去大半个窗口）、
-/// 缩略图缓存的内存上限（MB；96 像素的缩略图一张不到 40 KB，大一点的格子才吃内存）。
+/// 缩略图缓存的内存上限（MB；96 像素的缩略图一张不到 40 KB，大一点的格子才吃内存）、
+/// 画廊里缩略图的最长边（再小认不出是哪张；再大一屏只放得下几张，也就失去了“墙”的意思）。
 pub const STRIP_SIZE: std::ops::RangeInclusive<i64> = 48..=256;
 pub const THUMB_CACHE_MB: std::ops::RangeInclusive<i64> = 16..=2048;
+pub const GALLERY_SIZE: std::ops::RangeInclusive<i64> = 64..=384;
 pub const UNDO_STEPS: std::ops::RangeInclusive<i64> = 1..=200;
 pub const UNDO_MB: std::ops::RangeInclusive<i64> = 64..=16384;
 /// 批量重命名的序号：从几开始、补零到几位。
@@ -196,6 +201,8 @@ pub const DEFAULT_PAN_STEP: u32 = 10;
 pub const DEFAULT_PRELOAD_MAX_MB: u32 = 48;
 pub const DEFAULT_STRIP: bool = false;
 pub const DEFAULT_STRIP_SIZE: u32 = 96;
+pub const DEFAULT_GALLERY_SIZE: u32 = 160;
+pub const DEFAULT_GALLERY_NAMES: bool = true;
 pub const DEFAULT_THUMB_CACHE_MB: u32 = 128;
 pub const DEFAULT_UNDO_STEPS: u32 = 32;
 pub const DEFAULT_UNDO_MB: u32 = 768;
@@ -477,9 +484,15 @@ impl Config {
                     self.strip_size = problems.whole(e, "缩略图的最长边（像素）", &STRIP_SIZE);
                     continue;
                 }
+                "gallery_size" => {
+                    self.gallery_size =
+                        problems.whole(e, "画廊缩略图的最长边（像素）", &GALLERY_SIZE);
+                    continue;
+                }
                 "toolbar" => &mut self.toolbar,
                 "navigator" => &mut self.navigator,
                 "strip" => &mut self.strip,
+                "gallery_names" => &mut self.gallery_names,
                 other => {
                     problems.add(e.line, format!("[ui] 里不认识的设置“{other}”"));
                     continue;

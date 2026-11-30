@@ -182,7 +182,7 @@ impl Entry {
 /// 说不出具体原因时的泛泛一句（各命令的条件见 [`Look::enabled`]，常见的都在 [`why_not`] 里各有说法）。
 const UNSPECIFIC_WHY: &str = "这张图现在用不了它（不适用于这个文件）";
 
-/// 命令用不了时该说的原因：先用界面上已有的说法（见 [`disabled_reason`]），
+/// 命令用不了时该说的原因：先用界面上已有的说法（见 [`disabled_reason`]，画廊开着时也在里面），
 /// 没有的就按命令各自的条件说（条件见 [`Look::enabled`]），实在对不上才泛泛地说。
 fn why_not(action: Action, look: &Look) -> String {
     if let Some(why) = disabled_reason(action, look) {

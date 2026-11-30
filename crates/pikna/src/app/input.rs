@@ -12,7 +12,7 @@ use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta};
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::{Key, NamedKey, PhysicalKey};
 
-use super::{dist, App, Drag, DRAG_THRESHOLD};
+use super::{dist, gallery, App, Drag, DRAG_THRESHOLD};
 use crate::keymap::{Button, DragRole, Mods, Trigger, Wheel};
 use crate::platform;
 use crate::ui::toolbar::{self, Action, Layout};
@@ -142,22 +142,27 @@ impl App {
         if self.divider_moved() {
             return;
         }
-        // 拖动图像、拖框时指针扫过顶边不该弹出工具栏；奔着窗口的角去的时候也不该
-        let panning = matches!(self.drag, Drag::Panning { .. } | Drag::Zooming { .. });
-        let at_corner = self.corner_under_cursor().is_some();
-        let (lay, hot) = (self.toolbar_layout(), toolbar::hot_zone(self.em()));
-        if self.chrome.on_move(
-            self.cursor_px(),
-            &lay,
-            hot,
-            !panning && !at_corner,
-            Instant::now(),
-        ) {
-            self.request_redraw();
+        if self.gallery.is_some() {
+            // 画廊盖着整个窗口：工具栏、窗口的角、取色与缩略图条都不在，只管哪一格亮着
+            self.gallery_moved();
+        } else {
+            // 拖动图像、拖框时指针扫过顶边不该弹出工具栏；奔着窗口的角去的时候也不该
+            let panning = matches!(self.drag, Drag::Panning { .. } | Drag::Zooming { .. });
+            let at_corner = self.corner_under_cursor().is_some();
+            let (lay, hot) = (self.toolbar_layout(), toolbar::hot_zone(self.em()));
+            if self.chrome.on_move(
+                self.cursor_px(),
+                &lay,
+                hot,
+                !panning && !at_corner,
+                Instant::now(),
+            ) {
+                self.request_redraw();
+            }
+            self.corner_hover();
+            self.pick_hover();
+            self.strip_moved();
         }
-        self.corner_hover();
-        self.pick_hover();
-        self.strip_moved();
         match self.drag {
             Drag::Idle => {}
             Drag::Pending { button, start } => {
@@ -178,8 +183,12 @@ impl App {
     fn begin_drag(&mut self, button: Button, start: (f64, f64), pos: (f64, f64)) {
         // 拖动不是双击的第一下（窗口跟着指针走，松手后指针在窗口里还在老地方）
         self.last_click = None;
-        // 按住主修饰键拖左键，总是拖框放大，不用配置（框不出东西时让位给配置里的角色）
-        let role = if button == Button::Left && self.region_key_held() && self.can_zoom_region() {
+        // 画廊开着：拖动只是挪窗口（画面是看不见的，不滚也不框），拖起来了就不是点击。
+        // 否则按住主修饰键拖左键，总是拖框放大，不用配置（框不出东西时让位给配置里的角色）
+        let role = if self.gallery.is_some() {
+            self.gallery_dragged();
+            gallery::drag_role(self.fullscreen)
+        } else if button == Button::Left && self.region_key_held() && self.can_zoom_region() {
             DragRole::ZoomRegion
         } else {
             self.keymap.drag(button)
@@ -279,6 +288,12 @@ impl App {
         if self.tool_form_pressed() {
             return;
         }
+        // 画廊盖着整个窗口：工具栏、小窗、画面都不在。按在哪一格上就选中它（松开时还在才打开），
+        // 按着拖出去是挪窗口
+        if self.gallery.is_some() {
+            self.gallery_pressed();
+            return;
+        }
         // 按在工具栏按钮上：同样不参与拖动与双击判定
         let lay = self.toolbar_layout();
         if let Some(action) = self.chrome.hit(self.cursor_px(), &lay) {
@@ -356,6 +371,11 @@ impl App {
         match self.drag {
             Drag::Pending { button: b, .. } if b == button => {
                 self.drag = Drag::Idle;
+                // 画廊开着：左键点一下是打开按下的那一格，不是画面上的点击命令
+                if button == Button::Left && self.gallery.is_some() {
+                    self.gallery_clicked(el);
+                    return;
+                }
                 // 取色开着：左键点一下就是取色，不再触发绑定的点击命令
                 if button == Button::Left && self.pick_click() {
                     return;
@@ -400,6 +420,8 @@ impl App {
             || self.dialog_open()
             || self.popup_wheel(steps)
             || self.tool_wheel(steps)
+            // 画廊开着：滚轮是滚整面墙（画面看不见，不缩放也不翻页）
+            || self.gallery_wheel(steps)
             || self.sheet_wheel(steps)
             || self.help_wheel(steps)
             // 滚在缩略图条上：翻页（不是缩放）
@@ -508,6 +530,10 @@ impl App {
         // 工具面板开着时键盘归它（Esc 取消、回车应用）
         if self.tool.is_some() {
             self.tool_key(key);
+            return;
+        }
+        // 画廊开着：方向键、翻页键、Home、End 挪游标，回车打开；别的键照常走快捷键
+        if self.gallery_key(el, key) {
             return;
         }
         let Some(trigger) = Trigger::from_key(key, self.held()) else {

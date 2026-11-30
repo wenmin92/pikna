@@ -1,22 +1,64 @@
 //! 打开面板时窗口的腾挪：窗口得放得下面板，需要边看图边调的工具还要让图露在面板旁边，
 //! 而且整个窗口不能伸出工作区之外；关面板时按记下的前后状态原样缩回去。
+//! 画廊（整个窗口排成一面缩略图墙）也借这套办法把小窗口撑大、关掉时缩回。
+
+use winit::dpi::{PhysicalPosition, PhysicalSize};
+use winit::window::Window;
 
 use crate::view::Rect;
 
 /// 窗口的大小与左上角位置（像素）。
-pub(super) type Placement = ((u32, u32), (i32, i32));
+pub(in crate::app) type Placement = ((u32, u32), (i32, i32));
 
 /// 为放下面板腾过地方：腾之前与腾之后的窗口状态。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Grown {
+pub(in crate::app) struct Grown {
     pub from: Placement,
     pub to: Placement,
+}
+
+/// 撤销一次腾挪要做的事：缩回的大小，以及要挪回的位置（不用挪是 `None`）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) struct Undo {
+    pub size: (u32, u32),
+    pub at: Option<(i32, i32)>,
+}
+
+/// 撤销一次腾挪：`size`、`at` 是窗口此刻的大小与左上角位置（位置问不到是 `None`）。
+/// 只撤销自己做过的：窗口大小还是腾完之后的样子才缩回原来的大小（用户改过大小就不管）；
+/// 位置也还在腾完之后的地方、而且当初确实挪过，才挪回原位（用户挪过窗口就不管）。
+/// 什么都不用做是 `None`。
+pub(in crate::app) fn undo(g: Grown, size: (u32, u32), at: Option<(i32, i32)>) -> Option<Undo> {
+    if size != g.to.0 {
+        return None;
+    }
+    Some(Undo {
+        size: g.from.0,
+        at: (at == Some(g.to.1) && g.from.1 != g.to.1).then_some(g.from.1),
+    })
+}
+
+/// 按 [`undo`] 的规矩把窗口缩回 `g.from`。
+pub(in crate::app) fn shrink_back(win: &Window, g: Grown) {
+    let size = win.inner_size();
+    let at = win.outer_position().ok().map(|p| (p.x, p.y));
+    if let Some(back) = undo(g, (size.width, size.height), at) {
+        let _ = win.request_inner_size(PhysicalSize::new(back.size.0, back.size.1));
+        if let Some((x, y)) = back.at {
+            win.set_outer_position(PhysicalPosition::new(x, y));
+        }
+    }
 }
 
 /// 窗口现在是 `now`：算出放得下面板（至少 `min`）、宽度尽量达到 `want_w`、
 /// 且不伸出工作区 `wa` 的大小与位置。只会撑大，不会缩小；工作区放不下时以工作区为限。
 /// 窗口绕自己的中心长大，窗口里居中的图在屏幕上就不动；碰到工作区边缘再往回挪。
-pub(super) fn room_for(now: Placement, min: (u32, u32), want_w: u32, wa: Rect) -> Placement {
+pub(in crate::app) fn room_for(
+    now: Placement,
+    min: (u32, u32),
+    want_w: u32,
+    wa: Rect,
+) -> Placement {
     let ((w, h), (x, y)) = now;
     // 想要的宽度受工作区限制，但面板自己的最小宽度优先（放不下面板就没法用）
     let new_w = w.max(want_w.min(wa.w.max(0.0) as u32)).max(min.0);
@@ -203,6 +245,56 @@ mod tests {
         assert_eq!(settings_size(13, min, small), (720, 540));
         // 九成还不够放下表单：表单优先
         assert_eq!(settings_size(13, (780, 580), small), (780, 580));
+    }
+
+    #[test]
+    fn undoing_a_grow_puts_back_the_size_and_the_place() {
+        let g = Grown {
+            from: ((800, 600), (100, 50)),
+            to: ((1200, 900), (0, 0)),
+        };
+        // 腾完之后没人动过：大小与位置都还原
+        assert_eq!(
+            undo(g, (1200, 900), Some((0, 0))),
+            Some(Undo {
+                size: (800, 600),
+                at: Some((100, 50))
+            })
+        );
+    }
+
+    #[test]
+    fn undoing_leaves_alone_what_the_user_changed_since() {
+        let g = Grown {
+            from: ((800, 600), (100, 50)),
+            to: ((1200, 900), (0, 0)),
+        };
+        // 用户改过大小：什么都不动（包括位置）
+        assert_eq!(undo(g, (1000, 900), Some((0, 0))), None);
+        // 用户挪过窗口：缩回大小，位置不动
+        let size_only = Some(Undo {
+            size: (800, 600),
+            at: None,
+        });
+        assert_eq!(undo(g, (1200, 900), Some((30, 20))), size_only);
+        // 位置问不到：同样只缩大小
+        assert_eq!(undo(g, (1200, 900), None), size_only);
+    }
+
+    #[test]
+    fn undoing_does_not_move_a_window_that_never_moved() {
+        // 窗口当初没有挪过（只是长高、长宽但左上角没变）：不必挪回
+        let g = Grown {
+            from: ((800, 600), (0, 0)),
+            to: ((1200, 900), (0, 0)),
+        };
+        assert_eq!(
+            undo(g, (1200, 900), Some((0, 0))),
+            Some(Undo {
+                size: (800, 600),
+                at: None
+            })
+        );
     }
 
     #[test]

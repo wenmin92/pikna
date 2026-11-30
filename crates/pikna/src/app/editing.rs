@@ -233,6 +233,8 @@ impl App {
 
     /// 要做的事会离开当前图：有未保存的修改就先问用户，没有就直接做。
     pub(super) fn attempt(&mut self, el: &ActiveEventLoop, what: Pending) {
+        // 要换图、换文件夹或退出了：画廊盖着画面，先收起来，后面的提示与提问才看得见
+        self.close_gallery();
         // 批量转换进行中：换图会把转换面板关掉、把整批叫停，不能悄悄做；退出则照常放行
         if self.converting() && what != Pending::Exit {
             self.flash(

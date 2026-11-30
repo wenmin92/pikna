@@ -193,6 +193,7 @@ const MENU: &[Item] = &[
     Item::Act(Action::NextFolder, "下一个文件夹"),
     Item::Act(Action::FileList, "文件列表…"),
     Item::Act(Action::Strip, "缩略图条"),
+    Item::Act(Action::Gallery, "画廊"),
     Item::Sub("排序", SORT_MENU),
     Item::Sep,
     Item::Act(Action::ZoomIn, "放大"),
@@ -346,12 +347,25 @@ fn build_menu(items: &[Item], cx: &MenuCx, actions: &mut Vec<Action>) -> Vec<Men
 /// “对比”要等图有了改动或定了对比参照，取消参照要有参照才行；路径、重新载入与覆盖保存只对磁盘上的文件有用，
 /// 压缩包里的图与粘贴来的图不行，覆盖保存还要有改动可存；
 /// 随机排序时倒序没有意义；只有一张图时没有别的可转到（文件列表）；对比时取不了色、看不了通道。
+/// 画廊开着时灰着的命令（见 [`Action::in_gallery`]）的原因：画廊盖着画面，对着“这一张”的命令都停着。
+pub(super) const GALLERY_WHY: &str = "画廊开着：先打开一张图，或按 Esc 回到看图";
+
+/// 画廊开着时，对着“这一张”的命令都停着：按了没反应的，说一声原因（画廊的底栏上面留得出信息条的位置）。
 /// 其余灰着的按钮（面板开着、没有图……），原因一眼就看得出，什么也不说（`None`）。
 pub(super) fn disabled_reason(action: Action, look: &Look) -> Option<&'static str> {
+    if look.gallery_on && !action.in_gallery() {
+        return Some(GALLERY_WHY);
+    }
     if !look.has_picture {
         return None;
     }
     match action {
+        // 画廊要站在文件夹里，而且编辑视图、幻灯片与对比都不在；面板开着时原因看得见（先关面板）
+        Action::Gallery if look.tool_open => None,
+        Action::Gallery if !look.has_file => Some("粘贴来的图不在文件夹里，排不成画廊"),
+        Action::Gallery if look.edit_view => Some("编辑视图里不开画廊，先回到看图"),
+        Action::Gallery if look.slideshow_on => Some("放映幻灯片时不开画廊，先停下来"),
+        Action::Gallery if look.compare_on => Some("对比时不开画廊，先切回这张图自己的画面"),
         Action::Compare if !look.tool_open && !look.has_original && !look.has_reference => {
             Some("没有可对比的：没改过，也没定对比参照")
         }
@@ -409,6 +423,7 @@ impl App {
             exif_on: self.sheet_is_open(),
             help_on: self.help_is_open(),
             strip_on: self.strip.on,
+            gallery_on: self.gallery.is_some(),
             fullscreen_on: self.fullscreen,
             slideshow_on: self.slideshow.is_some(),
             animated: self.pic.as_ref().is_some_and(|p| p.flippable()),
@@ -546,6 +561,7 @@ impl App {
             }
             Action::Exif => self.toggle_sheet(),
             Action::Strip => self.toggle_strip(),
+            Action::Gallery => self.toggle_gallery(),
             Action::PickColor => self.toggle_pick(),
             Action::ChannelNext => self.step_channel(1),
             Action::ChannelPrev => self.step_channel(-1),
@@ -587,10 +603,15 @@ impl App {
             Action::Last => self.attempt(el, Pending::Last),
             Action::FileList => self.open_tool(ToolKind::Files),
             Action::Escape => {
-                // 一层层退：先放下拖到一半的框，再退出取色、回到彩色（看通道），再停幻灯片，
-                // 再收起面板（操作一览、详细信息），然后收起对比、退出编辑视图，再退出全屏，最后才退出程序
-                if self.cancel_band() || self.pick_off() || self.channel_off() {
-                    // 框、取色、通道收起来就是这一下 Esc 的全部
+                // 一层层退：画廊盖在最上面，先收它；再放下拖到一半的框，再退出取色、回到彩色（看通道），
+                // 再停幻灯片，再收起面板（操作一览、详细信息），然后收起对比、退出编辑视图，再退出全屏，
+                // 最后才退出程序
+                if self.close_gallery()
+                    || self.cancel_band()
+                    || self.pick_off()
+                    || self.channel_off()
+                {
+                    // 画廊、框、取色、通道收起来就是这一下 Esc 的全部
                 } else if self.slideshow.is_some() {
                     self.stop_slideshow();
                 } else if self.close_help() || self.close_sheet() {
@@ -1511,6 +1532,52 @@ mod tests {
         }
         // 与这几件事无关的动作不说话
         assert_eq!(disabled_reason(Action::Delete, &pasted_look()), None);
+    }
+
+    #[test]
+    fn while_the_gallery_is_open_the_commands_it_stops_say_so_and_the_others_keep_their_own_words()
+    {
+        let open = Look {
+            gallery_on: true,
+            has_picture: true,
+            has_file: true,
+            loose_file: true,
+            ..Look::default()
+        };
+        // 对着“这一张”的命令停着：说是画廊的缘故（底栏上面的信息条里看得见）
+        for action in [
+            Action::Delete,
+            Action::Next,
+            Action::Crop,
+            Action::Copy,
+            Action::Strip,
+        ] {
+            assert_eq!(
+                disabled_reason(action, &open),
+                Some(GALLERY_WHY),
+                "{action:?}"
+            );
+        }
+        assert!(GALLERY_WHY.contains("画廊") && GALLERY_WHY.contains("Esc"));
+        // 画廊里还能用的命令不说这句；它们自己该说的话照旧
+        assert_eq!(disabled_reason(Action::Escape, &open), None);
+        assert_eq!(disabled_reason(Action::SortName, &open), None);
+        let shuffled = Look {
+            sort: Order {
+                key: SortKey::Random,
+                reverse: false,
+            },
+            ..open
+        };
+        let why = disabled_reason(Action::SortReverse, &shuffled).unwrap();
+        assert!(why.contains("随机"), "{why}");
+        // 画廊关着：这句话不会冒出来
+        let shut = Look {
+            gallery_on: false,
+            ..open
+        };
+        assert_eq!(disabled_reason(Action::Delete, &shut), None);
+        assert_eq!(disabled_reason(Action::Next, &shut), None);
     }
 
     /// 粘贴来的一张图的样子：有画面，没有文件。

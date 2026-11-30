@@ -192,6 +192,7 @@ impl App {
             || self.popup.is_some()
             || self.dialog_open()
             || self.error.is_some()
+            || self.gallery.is_some()
         {
             return None;
         }

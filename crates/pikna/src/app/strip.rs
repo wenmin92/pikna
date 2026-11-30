@@ -64,10 +64,19 @@ pub(super) struct Paint {
 }
 
 /// 缩略图的最长边（物理像素）：设置里的像素数（100% 缩放下）按缩放比放大，
-/// 再夹在引擎能做的范围里。
-fn side_px(size: u32, scale: f64) -> usize {
+/// 再夹在引擎能做的范围里。画廊的缩略图也按这个算。
+pub(super) fn side_px(size: u32, scale: f64) -> usize {
     let px = (f64::from(size) * scale).round();
     (px as usize).clamp(thumbs::MIN_SIDE, thumbs::MAX_SIDE)
+}
+
+/// 缓存里的一格该画什么：做好了画缩略图，做不出来画“无法预览”，还没做先空着。条与画廊共用。
+pub(super) fn face_of(slot: Option<&Slot>) -> Face {
+    match slot {
+        Some(Slot::Ready(bmp)) => Face::Ready(bmp.clone()),
+        Some(Slot::Failed(_)) => Face::Failed,
+        None => Face::Pending,
+    }
 }
 
 /// 条在窗口里占的纵向范围（上沿，下沿）：窗口高 `window`，条自己高 `bar`，下面还垫着 `below`。
@@ -137,9 +146,9 @@ impl App {
             .is_some_and(|rows| inside(rows, self.inner_size_f64(), p))
     }
 
-    /// 条这会儿听指针的：面板或提问开着时它只是摆着（键盘上翻页也是这样不理的）。
+    /// 条这会儿听指针的：面板或提问开着时它只是摆着（键盘上翻页也是这样不理的）；画廊盖着它时更是。
     fn strip_live(&self) -> bool {
-        self.tool.is_none() && self.modal.is_none()
+        self.tool.is_none() && self.modal.is_none() && self.gallery.is_none()
     }
 
     /// 窗口里这一点在条上的哪一格。
@@ -171,16 +180,12 @@ impl App {
 
     /// 第 `i` 格画什么。
     fn strip_face(&self, i: usize, side: usize) -> Face {
-        let slot = self
-            .list
-            .sources()
-            .get(i)
-            .and_then(|src| self.thumbs.peek(src, side));
-        match slot {
-            Some(Slot::Ready(bmp)) => Face::Ready(bmp.clone()),
-            Some(Slot::Failed(_)) => Face::Failed,
-            None => Face::Pending,
-        }
+        face_of(
+            self.list
+                .sources()
+                .get(i)
+                .and_then(|src| self.thumbs.peek(src, side)),
+        )
     }
 
     /// 重绘前：让条滚到该在的地方，把要的缩略图报给后台，备好要画的格。没开条是 `None`。
@@ -235,11 +240,12 @@ impl App {
             .unwrap_or_default()
     }
 
-    /// 后台做好了几张缩略图：收进缓存，条上露着的格子换成真的。
+    /// 后台做好了几张缩略图：收进缓存，条上与画廊里露着的格子换成真的。
     pub(super) fn drain_thumbs(&mut self) {
-        let pinned = self.strip_pinned();
+        let mut pinned = self.strip_pinned();
+        pinned.extend(self.gallery_pinned());
         let pinned: Vec<&Source> = pinned.iter().collect();
-        if self.thumbs.drain(&pinned) && self.strip_shown() {
+        if self.thumbs.drain(&pinned) && (self.strip_shown() || self.gallery.is_some()) {
             self.request_redraw();
         }
     }
@@ -247,7 +253,7 @@ impl App {
     /// 窗口回到前台：文件可能在别处改过，缩略图下次要用时重新核对一遍。
     pub(super) fn strip_refocused(&mut self) {
         self.thumbs.touch();
-        if self.strip_shown() {
+        if self.strip_shown() || self.gallery.is_some() {
             self.request_redraw();
         }
     }
