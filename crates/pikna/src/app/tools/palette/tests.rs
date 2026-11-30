@@ -188,10 +188,11 @@ fn the_shortcut_is_written_at_the_right_of_each_row() {
         hint_of("命令面板"),
         Keymap::defaults().hint(Action::Palette).unwrap()
     );
+    // 主修饰键各平台的写法不同（Ctrl 或 Cmd），Shift 与 P 是一样的
+    let palette_hint = hint_of("命令面板");
     assert!(
-        hint_of("命令面板").contains("Shift+P"),
-        "{}",
-        hint_of("命令面板")
+        palette_hint.contains("Shift") && palette_hint.ends_with('P'),
+        "{palette_hint}"
     );
     assert_eq!(
         hint_of("裁剪"),
@@ -289,9 +290,10 @@ fn typing_filters_by_name_description_command_name_group_and_key() {
         !listed_names.contains(&"裁剪".to_string()),
         "{listed_names:?}"
     );
-    // 按键：Ctrl+S 是另存为（不分大小写）
+    // 按键：另存为的键（不分大小写；Windows、Linux 上是 Ctrl+S，macOS 上是 Cmd+S，所以按这个平台上的写法键入）
+    let save_key = Keymap::defaults().hint(Action::Save).unwrap();
     let mut by_key = sample();
-    type_in(&mut by_key, "ctrl+s");
+    type_in(&mut by_key, &save_key.to_uppercase());
     assert!(
         names(&by_key).contains(&"另存为".to_string()),
         "{:?}",
