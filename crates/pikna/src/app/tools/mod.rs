@@ -175,13 +175,13 @@ impl Tool {
         match &self.state {
             State::Resize(_)
             | State::Expand(_)
-            | State::Rotate(_)
             | State::Filter(_)
             | State::Convert(_)
             | State::Export(_)
             | State::Rename(_)
             | State::Files(_)
             | State::Settings(_) => {}
+            State::Rotate(s) => s.paint(c, em),
             State::Crop(s) => s.paint(c, view, em),
             State::Ocr(s) => s.paint(c, view),
         }
@@ -349,19 +349,23 @@ impl Tool {
         }
     }
 
-    /// 在面板之外的画面上按下左键：在画面上交互的工具（裁剪、替换颜色的取色、识别文字）接手，返回是否接手。
+    /// 在面板之外的画面上按下左键：在画面上交互的工具（裁剪、旋转的拉线、替换颜色的取色、识别文字）
+    /// 接手，返回是否接手。
     /// `clicks` 是这一下连着的第几下（识别文字时双击选词、三击选整行），`alt` 是这时是不是按着 Alt
     /// （识别文字时拖动变成框选）。
     fn canvas_press(&mut self, p: (f64, f64), view: &View, em: u32, clicks: u8, alt: bool) -> bool {
         match &mut self.state {
             State::Resize(_)
             | State::Expand(_)
-            | State::Rotate(_)
             | State::Convert(_)
             | State::Export(_)
             | State::Rename(_)
             | State::Files(_)
             | State::Settings(_) => false,
+            State::Rotate(s) => {
+                s.press(p);
+                true
+            }
             State::Filter(s) => s.press(p, view, &mut self.form),
             State::Ocr(s) => s.press(p, view, &mut self.form, clicks, alt),
             State::Crop(s) => {
@@ -376,12 +380,12 @@ impl Tool {
         match &mut self.state {
             State::Resize(_)
             | State::Expand(_)
-            | State::Rotate(_)
             | State::Convert(_)
             | State::Export(_)
             | State::Rename(_)
             | State::Files(_)
             | State::Settings(_) => false,
+            State::Rotate(s) => s.drag_to(p, &mut self.form),
             State::Filter(s) => s.drag_to(p, view, &mut self.form),
             State::Ocr(s) => s.drag_to(p, view, &mut self.form),
             State::Crop(s) => s.drag_to(p, view, &mut self.form),
@@ -393,12 +397,12 @@ impl Tool {
         match &mut self.state {
             State::Resize(_)
             | State::Expand(_)
-            | State::Rotate(_)
             | State::Convert(_)
             | State::Export(_)
             | State::Rename(_)
             | State::Files(_)
             | State::Settings(_) => false,
+            State::Rotate(s) => s.release(&mut self.form),
             State::Filter(s) => s.release(),
             State::Ocr(s) => s.release(&mut self.form),
             State::Crop(s) => s.release(&mut self.form),
@@ -409,12 +413,12 @@ impl Tool {
         match &self.state {
             State::Resize(_)
             | State::Expand(_)
-            | State::Rotate(_)
             | State::Convert(_)
             | State::Export(_)
             | State::Rename(_)
             | State::Files(_)
             | State::Settings(_) => false,
+            State::Rotate(s) => s.dragging(),
             State::Filter(s) => s.dragging(),
             State::Ocr(s) => s.dragging(),
             State::Crop(s) => s.dragging(),
@@ -426,12 +430,13 @@ impl Tool {
         match &self.state {
             State::Resize(_)
             | State::Expand(_)
-            | State::Rotate(_)
             | State::Convert(_)
             | State::Export(_)
             | State::Rename(_)
             | State::Files(_)
             | State::Settings(_) => CursorIcon::Default,
+            // 拉线：整个画面上都是十字
+            State::Rotate(_) => CursorIcon::Crosshair,
             State::Filter(s) => s.cursor(p, view),
             State::Ocr(s) => s.cursor(p, view),
             State::Crop(s) => s.cursor(p, view, em),

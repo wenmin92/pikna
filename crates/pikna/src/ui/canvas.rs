@@ -201,6 +201,55 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// 从 `from` 到 `to` 画一条粗 `thickness` 像素的直线（两头都含）：沿着长的那条轴一格一格走，
+    /// 每格盖一个 `thickness`×`thickness` 的方块，斜线也不会断。只走落在画布（连同线的粗细）里的
+    /// 那一段，端点离画布再远也不会卡。`color` 要不透明：半透明的话相邻方块重叠的地方会叠深。
+    pub fn line(&mut self, from: (i32, i32), to: (i32, i32), thickness: usize, color: u32) {
+        let t = thickness.max(1);
+        let margin = t as f64;
+        let (x0, y0) = (f64::from(from.0), f64::from(from.1));
+        let (dx, dy) = (f64::from(to.0) - x0, f64::from(to.1) - y0);
+        // Liang–Barsky：把线段（参数 0..=1）裁到画布外扩一圈粗细的矩形里
+        let (mut lo, mut hi) = (0.0_f64, 1.0_f64);
+        let edges = [
+            (-dx, x0 + margin),
+            (dx, self.w as f64 + margin - x0),
+            (-dy, y0 + margin),
+            (dy, self.h as f64 + margin - y0),
+        ];
+        for (p, q) in edges {
+            if p == 0.0 {
+                if q < 0.0 {
+                    return;
+                }
+                continue;
+            }
+            let r = q / p;
+            if p < 0.0 {
+                lo = lo.max(r);
+            } else {
+                hi = hi.min(r);
+            }
+            if lo > hi {
+                return;
+            }
+        }
+        let (ax, ay) = (x0 + dx * lo, y0 + dy * lo);
+        let (sx, sy) = (dx * (hi - lo), dy * (hi - lo));
+        let steps = sx.abs().max(sy.abs()).round() as usize;
+        let half = (t / 2) as i32;
+        for i in 0..=steps {
+            let f = if steps == 0 {
+                0.0
+            } else {
+                i as f64 / steps as f64
+            };
+            let x = (ax + sx * f).round() as i32;
+            let y = (ay + sy * f).round() as i32;
+            self.fill_rect(x - half, y - half, t, t, color);
+        }
+    }
+
     /// 沿画布边缘描一圈 `thickness` 像素的线。
     pub fn border(&mut self, thickness: usize, color: u32) {
         let t = thickness.min(self.w / 2).min(self.h / 2);
@@ -349,6 +398,99 @@ mod tests {
         c.add_rect(0, 0, 0, 3, 0x00000080);
         let lit: Vec<usize> = (0..buf.len()).filter(|&i| buf[i] != 0xFF000000).collect();
         assert_eq!(lit, [0, 1, 6, 7, 23], "左上角两列两行，与右下角一个像素");
+    }
+
+    /// 画布里亮着的像素（`x, y`），按行排。
+    fn lit(buf: &[u32], w: usize) -> Vec<(usize, usize)> {
+        (0..buf.len())
+            .filter(|&i| buf[i] != BG)
+            .map(|i| (i % w, i / w))
+            .collect()
+    }
+
+    #[test]
+    fn a_line_is_continuous_and_includes_both_ends() {
+        let mut buf = vec![BG; 12 * 8];
+        Canvas::new(&mut buf, 12, 8).line((1, 1), (10, 6), 1, 0xFFFFFFFF);
+        let on = lit(&buf, 12);
+        assert!(on.contains(&(1, 1)) && on.contains(&(10, 6)));
+        // 沿着长轴（x）每一列都有，且相邻两列的 y 最多差一格：没有断口
+        for x in 1..=10 {
+            assert!(on.iter().any(|&(px, _)| px == x), "第 {x} 列断了");
+        }
+        let mut last = 1;
+        for x in 1..=10 {
+            let y = on.iter().find(|&&(px, _)| px == x).unwrap().1;
+            assert!(y >= last && y - last <= 1, "第 {x} 列跳了：{last} → {y}");
+            last = y;
+        }
+        // 一像素粗：每列只有一个
+        assert_eq!(on.len(), 10);
+    }
+
+    #[test]
+    fn horizontal_vertical_and_reversed_lines() {
+        let mut buf = vec![BG; 10 * 6];
+        Canvas::new(&mut buf, 10, 6).line((2, 3), (7, 3), 1, 0xFFFFFFFF);
+        assert_eq!(
+            lit(&buf, 10),
+            [(2, 3), (3, 3), (4, 3), (5, 3), (6, 3), (7, 3)]
+        );
+        let mut buf = vec![BG; 10 * 6];
+        Canvas::new(&mut buf, 10, 6).line((4, 1), (4, 4), 1, 0xFFFFFFFF);
+        assert_eq!(lit(&buf, 10), [(4, 1), (4, 2), (4, 3), (4, 4)]);
+        // 起点终点换过来画出同样的线
+        let mut a = vec![BG; 10 * 6];
+        let mut b = vec![BG; 10 * 6];
+        Canvas::new(&mut a, 10, 6).line((1, 0), (8, 5), 1, 0xFFFFFFFF);
+        Canvas::new(&mut b, 10, 6).line((8, 5), (1, 0), 1, 0xFFFFFFFF);
+        assert_eq!(lit(&a, 10), lit(&b, 10));
+    }
+
+    #[test]
+    fn a_dot_and_a_thick_line() {
+        let mut buf = vec![BG; 9 * 9];
+        Canvas::new(&mut buf, 9, 9).line((4, 4), (4, 4), 3, 0xFFFFFFFF);
+        assert_eq!(lit(&buf, 9).len(), 9, "一个点就是一个 3×3 的方块");
+        let mut buf = vec![BG; 9 * 9];
+        Canvas::new(&mut buf, 9, 9).line((1, 4), (7, 4), 3, 0xFFFFFFFF);
+        let on = lit(&buf, 9);
+        assert!(on.contains(&(1, 3)) && on.contains(&(1, 5)) && on.contains(&(7, 3)));
+        assert!(
+            !on.contains(&(4, 2)) && !on.contains(&(4, 6)),
+            "只有三像素粗"
+        );
+        // 粗细 0 当 1
+        let mut buf = vec![BG; 9 * 9];
+        Canvas::new(&mut buf, 9, 9).line((1, 4), (7, 4), 0, 0xFFFFFFFF);
+        assert_eq!(lit(&buf, 9).len(), 7);
+    }
+
+    #[test]
+    fn a_line_leaving_the_canvas_is_clipped_and_far_ends_do_not_hang() {
+        let mut buf = vec![BG; 10 * 6];
+        // 一头在画布外面：只画落在里面的那段
+        Canvas::new(&mut buf, 10, 6).line((-5, 2), (4, 2), 1, 0xFFFFFFFF);
+        assert_eq!(lit(&buf, 10), [(0, 2), (1, 2), (2, 2), (3, 2), (4, 2)]);
+        // 完全在外面：什么也不画
+        let mut buf = vec![BG; 10 * 6];
+        let mut c = Canvas::new(&mut buf, 10, 6);
+        c.line((-20, -20), (-3, -9), 1, 0xFFFFFFFF);
+        c.line((30, 0), (30, 50), 1, 0xFFFFFFFF);
+        c.line((0, -8), (9, -8), 1, 0xFFFFFFFF);
+        assert!(lit(&buf, 10).is_empty());
+        // 端点在几十亿开外，穿过画布：很快画完，对角线上有像素
+        let mut buf = vec![BG; 10 * 6];
+        Canvas::new(&mut buf, 10, 6).line(
+            (-2_000_000_000, -2_000_000_000),
+            (2_000_000_000, 2_000_000_000),
+            3,
+            0xFFFFFFFF,
+        );
+        assert!(lit(&buf, 10).contains(&(3, 3)));
+        // 画布是空的也不 panic
+        let mut empty: Vec<u32> = Vec::new();
+        Canvas::new(&mut empty, 0, 0).line((0, 0), (5, 5), 3, 0xFFFFFFFF);
     }
 
     #[test]

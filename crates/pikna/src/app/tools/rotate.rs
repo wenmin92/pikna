@@ -1,6 +1,9 @@
 //! 任意角度旋转工具：先按 90° 的倍数转到大致的方向，再用滑块在 ±45° 里微调（拉直歪了的照片），
 //! 选画布怎么定、转出来的空白怎么填、取样用哪种算法。参数一动，画面上就实时显示转过的样子
 //! （见 [`super::preview`]），按“旋转”才真正动手。
+//!
+//! 也可以在图上沿着本该水平或竖直的地方（地平线、楼的边）按住左键拖一条线，松手就按这条线算出
+//! 要转的角度，填进“先转”与滑块（拉线校正）。
 
 use pikna_raster::{rotated_size, Extent, Fill, Filter};
 
@@ -8,6 +11,7 @@ use super::expand::FILLS;
 use super::{Outcome, Tool};
 use crate::edit::{canvas_too_big, EditOp};
 use crate::picture::Picture;
+use crate::ui::canvas::Canvas;
 use crate::ui::form::{Button, Event, Field, Fmt, Form, Role};
 
 // 表单里各字段的位置（第 0 行是“原图尺寸”说明，第 6 行是空隙）。
@@ -69,10 +73,63 @@ impl Rotation {
     }
 }
 
+/// 线比这短（窗口像素）就量不准角度，当作只是点了一下。
+const MIN_LINE: f64 = 12.0;
+
+/// 没有角度可显示时结果行里的话（说明文字不换行，写到一行放得下）。
+const HINT: &str = "拖动角度，或在图上沿着水平、竖直处拖一条线";
+
+/// 在图上拉的一条线：起点与现在的终点（窗口坐标）。
+#[derive(Clone, Copy)]
+struct Line {
+    from: (f64, f64),
+    to: (f64, f64),
+}
+
 pub(super) struct State {
     /// 原图尺寸。
     w0: usize,
     h0: usize,
+    /// 正在图上拉的线；没在拉就是 `None`。
+    line: Option<Line>,
+}
+
+/// 沿着本该水平或竖直的地方拉的线 `from`→`to`（窗口坐标，y 向下）：要再顺时针转多少度才端正。
+/// 接近水平的线转到水平，接近竖直的转到竖直，所以总在 ±45° 之内（顺时针为正）。
+/// 线太短、量不准时是 `None`。线没有箭头，从哪头拉起结果都一样。
+fn straighten(from: (f64, f64), to: (f64, f64)) -> Option<f64> {
+    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+    if dx.hypot(dy) < MIN_LINE {
+        return None;
+    }
+    // 线的方向角：y 向下，所以正好是顺时针；折到 (-90°, 90°]
+    let mut theta = dy.atan2(dx).to_degrees();
+    if theta > 90.0 {
+        theta -= 180.0;
+    } else if theta <= -90.0 {
+        theta += 180.0;
+    }
+    // 离水平近的转到水平，离竖直近的转到竖直：偏了多少，就反着转多少
+    let off = if theta > 45.0 {
+        theta - 90.0
+    } else if theta < -45.0 {
+        theta + 90.0
+    } else {
+        theta
+    };
+    Some(-off)
+}
+
+/// 把总共要转的角度（百分之一度）拆成“先转”里最近的一档（[`TURNS`] 里的序号）
+/// 与在 ±45° 里的微调（度）。
+fn split(total: i32) -> (usize, f64) {
+    let t = total.rem_euclid(36_000);
+    let turn = ((t + 4_500) / 9_000) as usize % TURNS.len();
+    let mut fine = t - turn as i32 * 9_000;
+    if fine >= 4_500 {
+        fine -= 36_000;
+    }
+    (turn, f64::from(fine) / 100.0)
 }
 
 pub(super) fn open(pic: &Picture) -> Tool {
@@ -107,7 +164,7 @@ pub(super) fn open(pic: &Picture) -> Tool {
             ]),
         ],
     );
-    let state = State { w0, h0 };
+    let state = State { w0, h0, line: None };
     state.refresh(&mut form);
     Tool::new(form, super::State::Rotate(state))
 }
@@ -170,7 +227,7 @@ impl State {
         let turn = Self::rotation(form);
         let (w, h) = turn.canvas((self.w0, self.h0));
         let (note, ok) = if turn.centi == 0 {
-            ("拖动角度，或选一个方向".to_string(), false)
+            (HINT.to_string(), false)
         } else if let Some(why) = canvas_too_big((w, h)) {
             (why, false)
         } else {
@@ -183,6 +240,84 @@ impl State {
             form.selected(TURN) != 0 || form.slider(ANGLE).abs() > 1e-9,
         );
         form.set_field_enabled(FILL, turn.extent != Extent::Crop);
+    }
+
+    /// 在画面上按下左键：从这里开始拉一条线。
+    pub(super) fn press(&mut self, p: (f64, f64)) {
+        self.line = Some(Line { from: p, to: p });
+    }
+
+    /// 眼前的画面已经转了多少（百分之一度）：预览开着，画面上就是转过的样子；预览关着是原图。
+    /// 拉的线是画在这个画面上的，量出来的角度要加在它上面。
+    fn shown(form: &Form) -> i32 {
+        if form.checked(PREVIEW) {
+            Self::rotation(form).centi
+        } else {
+            0
+        }
+    }
+
+    /// 按着左键移到 `p`：线的终点跟过来，结果行说松手会怎么转；返回是否正在拉线。
+    pub(super) fn drag_to(&mut self, p: (f64, f64), form: &mut Form) -> bool {
+        let Some(line) = &mut self.line else {
+            return false;
+        };
+        line.to = p;
+        let again = if Self::shown(form) != 0 { "再" } else { "" };
+        let note = match straighten(line.from, line.to) {
+            Some(deg) if deg.abs() >= 0.05 => format!(
+                "松手：{again}向{}转 {:.1}°",
+                if deg > 0.0 { "右" } else { "左" },
+                deg.abs()
+            ),
+            Some(_) => "松手：这条线已经是端正的".to_string(),
+            None => HINT.to_string(),
+        };
+        form.set_text(RESULT, &note);
+        true
+    }
+
+    /// 松开左键：拉了够长的一条线就按它定角度；返回之前是不是在拉线。
+    /// 线是画在眼前的画面上的，所以在眼前已经转的角度上再补转（预览关着时眼前是原图，就从头算）。
+    pub(super) fn release(&mut self, form: &mut Form) -> bool {
+        let Some(line) = self.line.take() else {
+            return false;
+        };
+        if let Some(deg) = straighten(line.from, line.to) {
+            let extra = (deg * 10.0).round() as i32 * 10;
+            let (turn, fine) = split(Self::shown(form) + extra);
+            form.set_selected(TURN, turn);
+            form.set_slider(ANGLE, fine);
+        }
+        self.refresh(form);
+        true
+    }
+
+    pub(super) fn dragging(&self) -> bool {
+        self.line.is_some()
+    }
+
+    /// 画出正在拉的线：外面一圈深色保证在什么颜色的图上都看得见，里面一条白线，两头各一个小方块。
+    pub(super) fn paint(&self, c: &mut Canvas, em: u32) {
+        const SHADOW: u32 = 0xFF000000;
+        const LINE: u32 = 0xFFFFFFFF;
+        let Some(line) = self.line else {
+            return;
+        };
+        let px = |v: f64| v.round().clamp(-1e6, 1e6) as i32;
+        let (a, b) = (
+            (px(line.from.0), px(line.from.1)),
+            (px(line.to.0), px(line.to.1)),
+        );
+        let t = (em / 14).max(1) as usize;
+        c.line(a, b, 2 * t + 1, SHADOW);
+        c.line(a, b, t, LINE);
+        for (x, y) in [a, b] {
+            for (side, color) in [(4 * t + 3, SHADOW), (2 * t + 1, LINE)] {
+                let at = (side / 2) as i32;
+                c.fill_rect(x - at, y - at, side, side, color);
+            }
+        }
     }
 }
 
