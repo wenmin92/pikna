@@ -38,7 +38,7 @@ pub(crate) const HELP: &str = "\
 pikna：小巧的看图与转换工具
 
 用法：
-  pikna [图像或压缩包]              打开窗口看图
+  pikna [选项] [图像或压缩包]       打开窗口看图（选项见下面的“看图的选项”）
   pikna convert [选项] <输入>...    转换格式，可顺带编辑
   pikna ocr [选项] <图像>...        识别图里的文字并打印出来（用系统自带的识别，或已装的 tesseract）
   pikna pin [选项] <图像>...        把图钉在屏幕最上层（贴图），也可以贴剪贴板里的（--clipboard）
@@ -66,6 +66,13 @@ pikna config set，或者直接用文本编辑器改。设置的名字：
   keys.<按键或鼠标动作>   值是命令名（pikna keys 可查），写 \"\" 是取消默认绑定
   tool.<序号>.name|run|key  外部工具（序号从 1 数起，unset tool.<序号> 删掉整个工具）
 例：pikna config set view.background '#202020'   pikna config set keys.Ctrl+G grayscale
+
+看图的选项（放在路径前后都行；路径本身以 -- 开头时，写在单独的 -- 之后）：
+      --fullscreen      一开始就全屏
+      --slideshow       一开始就放幻灯片（自己会进全屏；文件夹里至少要有两张图）
+      --edit            一开始就进编辑视图
+                        开着单实例（single_instance）时，选项也会交给已经开着的窗口。
+                        Windows 上还认 Vieas 的写法：/f 全屏、/a 幻灯片、/s 编辑、/v 普通窗口
 
 输出：
   -o, --output <路径>   输出文件（只转一张时）或输出文件夹（以 / 结尾或已存在的文件夹）；

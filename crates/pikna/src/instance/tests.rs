@@ -39,11 +39,16 @@ fn primary(claim: Claim) -> Instance {
     }
 }
 
+/// 不带起始参数地认领。
+fn claim(lock: &Path, file: Option<&Path>) -> Claim {
+    super::claim(lock, file, Start::default())
+}
+
 /// 让实例开始收请求，收到的文件从返回的通道里取。
 fn serve_collecting(instance: Instance) -> (Registration, Receiver<Option<PathBuf>>) {
     let (tx, rx) = mpsc::channel();
     let registration = instance
-        .serve(move |file| tx.send(file).is_ok())
+        .serve(move |file, _| tx.send(file).is_ok())
         .expect("线程起得来");
     (registration, rx)
 }
@@ -82,6 +87,86 @@ fn without_a_file_the_first_is_only_asked_to_come_forward() {
     let (_registration, rx) = serve_collecting(primary(claim(&lock, None)));
     assert!(matches!(claim(&lock, None), Claim::HandedOver));
     assert_eq!(rx.recv_timeout(WAIT).unwrap(), None);
+}
+
+#[test]
+fn the_start_options_travel_with_the_file_and_default_to_none() {
+    let dir = TempDir::new("start");
+    let lock = dir.lock();
+    let (tx, rx) = mpsc::channel();
+    let _registration = primary(claim(&lock, None))
+        .serve(move |file, start| tx.send((file, start)).is_ok())
+        .expect("线程起得来");
+    let file = dir.0.join("b.png");
+    let slideshow = Start {
+        slideshow: true,
+        ..Start::default()
+    };
+    assert!(matches!(
+        super::claim(&lock, Some(&file), slideshow),
+        Claim::HandedOver
+    ));
+    assert_eq!(
+        rx.recv_timeout(WAIT).unwrap(),
+        (Some(file.clone()), slideshow)
+    );
+    // 不带参数的一次：收到的是“没有参数”，不会沿用上一次的
+    assert!(matches!(claim(&lock, Some(&file)), Claim::HandedOver));
+    assert_eq!(
+        rx.recv_timeout(WAIT).unwrap(),
+        (Some(file), Start::default())
+    );
+    // 没有文件、只要窗口到前面，参数照样带到
+    let fullscreen = Start {
+        fullscreen: true,
+        ..Start::default()
+    };
+    assert!(matches!(
+        super::claim(&lock, None, fullscreen),
+        Claim::HandedOver
+    ));
+    assert_eq!(rx.recv_timeout(WAIT).unwrap(), (None, fullscreen));
+}
+
+#[test]
+fn the_request_carries_the_start_options_on_its_third_line() {
+    let both = Start {
+        fullscreen: true,
+        edit: true,
+        ..Start::default()
+    };
+    assert_eq!(
+        request_text("tok", None, both).unwrap(),
+        "pikna-open 1 tok\n\nfullscreen,edit\n"
+    );
+    assert_eq!(
+        request_text("tok", None, Start::default()).unwrap(),
+        "pikna-open 1 tok\n\n\n"
+    );
+}
+
+#[test]
+fn a_request_without_the_third_line_still_works_with_no_options() {
+    let dir = TempDir::new("older");
+    let lock = dir.lock();
+    let (tx, rx) = mpsc::channel();
+    let _registration = primary(claim(&lock, None))
+        .serve(move |file, start| tx.send((file, start)).is_ok())
+        .expect("线程起得来");
+    let (port, token) = registered(&lock);
+    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    stream
+        .write_all(format!("{GREETING} {token}\nC:\\a.png\n").as_bytes())
+        .unwrap();
+    // 老版本发完就等回答：用关掉发送方向代替等超时
+    stream.shutdown(std::net::Shutdown::Write).unwrap();
+    let mut reply = String::new();
+    BufReader::new(&stream).read_line(&mut reply).unwrap();
+    assert_eq!(reply.trim_end(), "ok");
+    assert_eq!(
+        rx.recv_timeout(WAIT).unwrap(),
+        (Some(PathBuf::from("C:\\a.png")), Start::default())
+    );
 }
 
 #[test]
@@ -205,7 +290,7 @@ fn an_instance_that_never_answers_is_left_alone() {
     fs::write(&lock, &theirs).unwrap();
 
     let started = Instant::now();
-    let claimed = claim_within(&lock, None, Duration::from_millis(200));
+    let claimed = claim_within(&lock, None, Start::default(), Duration::from_millis(200));
     assert!(matches!(claimed, Claim::Primary(None)));
     assert!(started.elapsed() < Duration::from_secs(3));
     assert_eq!(
@@ -234,7 +319,7 @@ fn a_window_that_is_closing_does_not_answer_so_the_newcomer_opens_itself() {
     let dir = TempDir::new("closing");
     let lock = dir.lock();
     let registration = primary(claim(&lock, None))
-        .serve(|_| false)
+        .serve(|_, _| false)
         .expect("线程起得来");
     let started = Instant::now();
     assert!(matches!(claim(&lock, None), Claim::Primary(None)));
@@ -263,7 +348,7 @@ fn processes_starting_together_end_up_with_one_primary() {
                 match claim(&lock, Some(&file)) {
                     // 登记成了的，马上开始收请求，其余的在等它
                     Claim::Primary(Some(instance)) => {
-                        let forward = move |f: Option<PathBuf>| tx.send(f).is_ok();
+                        let forward = move |f: Option<PathBuf>, _: Start| tx.send(f).is_ok();
                         (true, instance.serve(forward))
                     }
                     Claim::Primary(None) => (false, None),
@@ -316,10 +401,14 @@ fn the_registration_text_round_trips_and_garbage_is_refused() {
 
 #[test]
 fn only_paths_that_fit_on_one_line_are_sent() {
-    assert_eq!(request_text("t", None).unwrap(), "pikna-open 1 t\n\n");
-    assert!(request_text("t", Some(Path::new("a\nb.png"))).is_none());
-    assert!(request_text("t", Some(Path::new("a\rb.png"))).is_none());
-    let text = request_text("t", Some(Path::new("rel.png"))).unwrap();
+    let none = Start::default();
+    assert_eq!(
+        request_text("t", None, none).unwrap(),
+        "pikna-open 1 t\n\n\n"
+    );
+    assert!(request_text("t", Some(Path::new("a\nb.png")), none).is_none());
+    assert!(request_text("t", Some(Path::new("a\rb.png")), none).is_none());
+    let text = request_text("t", Some(Path::new("rel.png")), none).unwrap();
     let absolute = std::path::absolute("rel.png").unwrap();
-    assert_eq!(text, format!("pikna-open 1 t\n{}\n", absolute.display()));
+    assert_eq!(text, format!("pikna-open 1 t\n{}\n\n", absolute.display()));
 }

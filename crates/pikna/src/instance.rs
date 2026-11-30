@@ -23,10 +23,13 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::startup::Start;
+
 #[cfg(test)]
 mod tests;
 
 /// 请求的第一行：问候语、协议版本，然后是口令。第二行是文件的绝对路径（可以为空）。
+/// 第三行是起始参数（见 [`Start::to_wire`]，可以为空；老版本发来的请求没有这一行）。
 const GREETING: &str = "pikna-open 1";
 /// 回环地址上连不上就是没有人在听；用不着等久。
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(400);
@@ -58,13 +61,13 @@ pub struct Registration {
     token: String,
 }
 
-/// 试着把 `file`（没有文件就只是请对方把窗口带到前面）交给已经开着的实例；
+/// 试着把 `file`（没有文件就只是请对方把窗口带到前面）连同起始参数 `start` 交给已经开着的实例；
 /// 没有的话就自己登记成那一个。
-pub fn claim(lock: &Path, file: Option<&Path>) -> Claim {
-    claim_within(lock, file, REPLY_TIMEOUT)
+pub fn claim(lock: &Path, file: Option<&Path>, start: Start) -> Claim {
+    claim_within(lock, file, start, REPLY_TIMEOUT)
 }
 
-fn claim_within(lock: &Path, file: Option<&Path>, reply_timeout: Duration) -> Claim {
+fn claim_within(lock: &Path, file: Option<&Path>, start: Start, reply_timeout: Duration) -> Claim {
     let Ok(listener) = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)) else {
         return Claim::Primary(None);
     };
@@ -98,7 +101,7 @@ fn claim_within(lock: &Path, file: Option<&Path>, reply_timeout: Duration) -> Cl
             continue;
         };
         if let Some((other_port, other_token)) = parse_lock(&existing) {
-            match deliver(other_port, other_token, file, reply_timeout) {
+            match deliver(other_port, other_token, file, start, reply_timeout) {
                 Delivery::Delivered => return Claim::HandedOver,
                 Delivery::Alive => return Claim::Primary(None),
                 Delivery::Absent => {}
@@ -114,13 +117,13 @@ fn claim_within(lock: &Path, file: Option<&Path>, reply_timeout: Duration) -> Cl
 }
 
 impl Instance {
-    /// 开始收请求：每来一个就调用 `forward`（要打开的文件；`None` 是只要把窗口带到前面）。
-    /// `forward` 返回假（窗口已经在关了）就不回答，对方会自己去开。
+    /// 开始收请求：每来一个就调用 `forward`（要打开的文件，`None` 是只要把窗口带到前面；
+    /// 以及起始参数）。`forward` 返回假（窗口已经在关了）就不回答，对方会自己去开。
     ///
     /// 返回的 [`Registration`] 留到程序要退出时再丢；起不来线程就取消登记，返回 `None`。
     pub fn serve(
         self,
-        forward: impl Fn(Option<PathBuf>) -> bool + Send + 'static,
+        forward: impl Fn(Option<PathBuf>, Start) -> bool + Send + 'static,
     ) -> Option<Registration> {
         let Instance {
             listener,
@@ -147,7 +150,11 @@ impl Drop for Registration {
 
 // ---------- 服务端 ----------
 
-fn accept_loop(listener: &TcpListener, token: &str, forward: &dyn Fn(Option<PathBuf>) -> bool) {
+fn accept_loop(
+    listener: &TcpListener,
+    token: &str,
+    forward: &dyn Fn(Option<PathBuf>, Start) -> bool,
+) {
     for stream in listener.incoming() {
         match stream {
             Ok(stream) => answer(&stream, token, forward),
@@ -157,19 +164,19 @@ fn accept_loop(listener: &TcpListener, token: &str, forward: &dyn Fn(Option<Path
     }
 }
 
-fn answer(stream: &TcpStream, token: &str, forward: &dyn Fn(Option<PathBuf>) -> bool) {
-    let Some(file) = read_request(stream, token) else {
+fn answer(stream: &TcpStream, token: &str, forward: &dyn Fn(Option<PathBuf>, Start) -> bool) {
+    let Some((file, start)) = read_request(stream, token) else {
         return;
     };
-    if forward(file) {
+    if forward(file, start) {
         let mut out = stream;
         let _ = out.write_all(b"ok\n");
     }
 }
 
 /// 读一个请求：问候语与口令对得上，才算数。外层 `None` 是请求不合格；
-/// 里面的 `None` 是请求合格但没有文件。
-fn read_request(stream: &TcpStream, token: &str) -> Option<Option<PathBuf>> {
+/// 里面的文件是 `None` 是请求合格但没有文件。
+fn read_request(stream: &TcpStream, token: &str) -> Option<(Option<PathBuf>, Start)> {
     stream.set_read_timeout(Some(SERVE_TIMEOUT)).ok()?;
     stream.set_write_timeout(Some(SERVE_TIMEOUT)).ok()?;
     let mut reader = BufReader::new(stream.take(MAX_REQUEST));
@@ -181,8 +188,14 @@ fn read_request(stream: &TcpStream, token: &str) -> Option<Option<PathBuf>> {
     if sent != token {
         return None;
     }
+    // 起始参数这一行是后加的：没有（老版本发来的）或读不出来都当没有参数
+    let mut options = String::new();
+    let _ = reader.read_line(&mut options);
     let file = file.trim_end_matches(['\r', '\n']);
-    Some((!file.is_empty()).then(|| PathBuf::from(file)))
+    Some((
+        (!file.is_empty()).then(|| PathBuf::from(file)),
+        Start::from_wire(options.trim_end()),
+    ))
 }
 
 // ---------- 客户端 ----------
@@ -196,12 +209,18 @@ enum Delivery {
     Absent,
 }
 
-fn deliver(port: u16, token: &str, file: Option<&Path>, reply_timeout: Duration) -> Delivery {
+fn deliver(
+    port: u16,
+    token: &str,
+    file: Option<&Path>,
+    start: Start,
+    reply_timeout: Duration,
+) -> Delivery {
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let Ok(mut stream) = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT) else {
         return Delivery::Absent;
     };
-    let Some(request) = request_text(token, file) else {
+    let Some(request) = request_text(token, file, start) else {
         return Delivery::Alive;
     };
     if stream.set_read_timeout(Some(reply_timeout)).is_err()
@@ -218,7 +237,7 @@ fn deliver(port: u16, token: &str, file: Option<&Path>, reply_timeout: Duration)
 }
 
 /// 要发出去的请求；文件的路径得是合法的 Unicode 且不含换行，否则这一行协议装不下。
-fn request_text(token: &str, file: Option<&Path>) -> Option<String> {
+fn request_text(token: &str, file: Option<&Path>, start: Start) -> Option<String> {
     let path = match file {
         None => String::new(),
         Some(file) => {
@@ -231,7 +250,7 @@ fn request_text(token: &str, file: Option<&Path>) -> Option<String> {
             text.to_string()
         }
     };
-    Some(format!("{GREETING} {token}\n{path}\n"))
+    Some(format!("{GREETING} {token}\n{path}\n{}\n", start.to_wire()))
 }
 
 // ---------- 登记文件 ----------

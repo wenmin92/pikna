@@ -1,4 +1,5 @@
-//! 单实例：别的 pikna 进程把要打开的文件交过来时怎么办（见 [`crate::instance`]）。
+//! 单实例：别的 pikna 进程把要打开的文件交过来时怎么办（见 [`crate::instance`]）；
+//! 以及命令行上的起始参数（`--fullscreen` 之类，见 [`crate::startup`]）怎么照办。
 
 use std::path::PathBuf;
 
@@ -6,11 +7,18 @@ use winit::event_loop::ActiveEventLoop;
 
 use super::editing::Pending;
 use super::App;
+use crate::startup::Start;
 
 impl App {
     /// 先把窗口带到前面（最小化的还原），再按拖放文件同样的办法打开：
-    /// 有未保存的修改照样先问，批量转换进行中照样拦着。
-    pub(super) fn on_handover(&mut self, el: &ActiveEventLoop, file: Option<PathBuf>) {
+    /// 有未保存的修改照样先问，批量转换进行中照样拦着。交来的起始参数在文件打开时照办；
+    /// 没有文件就马上照办。
+    pub(super) fn on_handover(
+        &mut self,
+        el: &ActiveEventLoop,
+        file: Option<PathBuf>,
+        start: Start,
+    ) {
         if let Some(window) = &self.window {
             window.set_minimized(false);
             window.focus_window();
@@ -18,7 +26,10 @@ impl App {
         if file.is_some() {
             // 排着还没打开的那个就不要了，以最新的为准
             self.queued_open = file;
+            self.queued_start = start;
             self.run_queued_open(el);
+        } else {
+            self.apply_start(start);
         }
     }
 
@@ -31,6 +42,26 @@ impl App {
         if let Some(file) = self.queued_open.take() {
             self.close_popup();
             self.attempt(el, Pending::Open(file));
+            let start = std::mem::take(&mut self.queued_start);
+            self.apply_start(start);
+        }
+    }
+
+    /// 命令行上的起始参数：一开始就全屏、放幻灯片或进编辑视图。
+    /// “开”的意思是已经那样了就不动——单实例交来的参数不能把本来就在全屏的窗口切回去。
+    /// 幻灯片自己会进全屏；要放幻灯片就不进编辑视图了（一开始编辑，幻灯片就结束）。
+    pub(super) fn apply_start(&mut self, start: Start) {
+        if start.slideshow {
+            if self.slideshow.is_none() {
+                self.start_slideshow();
+            }
+            return;
+        }
+        if start.fullscreen && !self.fullscreen {
+            self.toggle_fullscreen();
+        }
+        if start.edit && !self.edit_view {
+            self.toggle_edit_view();
         }
     }
 }

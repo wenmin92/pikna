@@ -112,7 +112,7 @@ impl App {
         }
     }
 
-    fn start_slideshow(&mut self) {
+    pub(super) fn start_slideshow(&mut self) {
         if self.list.len() < 2 {
             return;
         }

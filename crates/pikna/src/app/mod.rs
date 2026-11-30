@@ -86,6 +86,7 @@ use crate::picture::Picture;
 use crate::platform;
 use crate::source::{self, Source};
 use crate::ui::overlay::Tone;
+use crate::startup::Start;
 use crate::ui::text::Text;
 use crate::view::{self, OpenZoom, View};
 
@@ -132,8 +133,8 @@ pub enum UserEvent {
     /// 有后台作业（保存、转换）做完了。
     JobDone,
     /// 另一个 pikna 进程把文件交过来了（单实例，见 [`crate::instance`]）；
-    /// `None` 是只要把窗口带到前面。
-    Open(Option<PathBuf>),
+    /// `None` 是只要把窗口带到前面。后面是它命令行上的起始参数。
+    Open(Option<PathBuf>, Start),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -346,6 +347,10 @@ pub struct App {
     ime: ime::Plan,
 }
 
+    /// 随 `queued_open` 一起交来的起始参数，文件打开时照办。
+    queued_start: Start,
+    /// 命令行上的起始参数，窗口一建好就照办（见 [`App::apply_start`]）。
+    start: Start,
 fn dist(a: (f64, f64), b: (f64, f64)) -> f64 {
     ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
 }
@@ -362,6 +367,7 @@ impl App {
         settings: Settings,
     ) -> Self {
         let jobs_proxy = proxy.clone();
+        start: Start,
         let loader = Loader::new(move || {
             let _ = proxy.send_event(UserEvent::Decoded);
         });
@@ -489,6 +495,8 @@ impl App {
         app.apply_config(false);
         app.welcome();
         app
+            queued_start: Start::default(),
+            start,
     }
 
     fn em(&self) -> u32 {
@@ -562,6 +570,9 @@ impl ApplicationHandler<UserEvent> for App {
                 // 命令行给的文件夹或压缩包打不开：直接把原因亮出来
                 self.relayout();
                 self.finish_present();
+        // 命令行上要求一开始就全屏、放幻灯片或进编辑视图
+        let start = std::mem::take(&mut self.start);
+        self.apply_start(start);
             } else {
                 self.show_empty();
             }
@@ -572,7 +583,7 @@ impl ApplicationHandler<UserEvent> for App {
         match event {
             UserEvent::Decoded => self.drain_loader(),
             UserEvent::JobDone => self.drain_jobs(el),
-            UserEvent::Open(file) => self.on_handover(el, file),
+            UserEvent::Open(file, start) => self.on_handover(el, file, start),
         }
     }
 

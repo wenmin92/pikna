@@ -35,6 +35,7 @@ mod platform;
 mod rename;
 mod sheet;
 mod source;
+mod startup;
 mod ui;
 mod view;
 
@@ -44,14 +45,18 @@ use std::process::ExitCode;
 
 use winit::event_loop::EventLoop;
 
-/// 配置里开了单实例：先试着把文件交给已经开着的 pikna（或者登记成“那一个”）。
-fn claim_instance(settings: &config::Settings, file: Option<&Path>) -> Option<instance::Claim> {
+/// 配置里开了单实例：先试着把文件（与起始参数）交给已经开着的 pikna（或者登记成“那一个”）。
+fn claim_instance(
+    settings: &config::Settings,
+    file: Option<&Path>,
+    start: startup::Start,
+) -> Option<instance::Claim> {
     if !settings.config.single_instance {
         return None;
     }
     settings
         .instance_path()
-        .map(|lock| instance::claim(lock, file))
+        .map(|lock| instance::claim(lock, file, start))
 }
 
 /// 窗口系统的客户端库（键盘用的 libxkbcommon，X11 桌面还要 libxkbcommon-x11）是运行时才加载的，
@@ -88,10 +93,19 @@ fn main() -> ExitCode {
     if let Some(code) = cli::run(&args) {
         std::process::exit(code);
     }
-    let path = args.first().map(PathBuf::from);
+    // 看图的起始参数（--fullscreen 之类）；剩下的是要打开的路径，只看第一个
+    let (start, paths) = match startup::split(&args) {
+        Ok(split) => split,
+        Err(why) => {
+            platform::attach_console();
+            eprintln!("pikna: {why}");
+            return ExitCode::from(2);
+        }
+    };
+    let path = paths.first().map(PathBuf::from);
     let settings = config::Settings::load();
     // 文件交出去了就不用开窗口了
-    let single = match claim_instance(&settings, path.as_deref()) {
+    let single = match claim_instance(&settings, path.as_deref(), start) {
         Some(instance::Claim::HandedOver) => return ExitCode::SUCCESS,
         Some(instance::Claim::Primary(single)) => single,
         None => None,
@@ -120,7 +134,9 @@ fn main() -> ExitCode {
     {
         let proxy = proxy.clone();
         if let Err(why) = platform::openfiles::watch(move |file| {
-            proxy.send_event(app::UserEvent::Open(Some(file))).is_ok()
+            proxy
+                .send_event(app::UserEvent::Open(Some(file), startup::Start::default()))
+                .is_ok()
         }) {
             eprintln!("pikna: 接不上访达交来的文件，“打开方式”与拖到 Dock 图标上会打不开：{why}");
         }
@@ -128,9 +144,9 @@ fn main() -> ExitCode {
     // 窗口还在、事件循环没停，才算收下别的进程交来的文件
     let registration = single.and_then(|single| {
         let proxy = proxy.clone();
-        single.serve(move |file| proxy.send_event(app::UserEvent::Open(file)).is_ok())
+        single.serve(move |file, start| proxy.send_event(app::UserEvent::Open(file, start)).is_ok())
     });
-    let mut app = app::App::new(path, proxy, settings);
+    let mut app = app::App::new(path, start, proxy, settings);
     // 事件循环里没被兜住的 panic 是界面代码自己的缺陷：先让用户看到原因再退出，
     // 别让窗口无声无息地消失
     let outcome = guard::run("运行", || event_loop.run_app(&mut app));
