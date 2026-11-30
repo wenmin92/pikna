@@ -46,9 +46,23 @@ pub enum Kind {
     Seconds,
     /// 一个整数，范围见 [`Setting::whole_range`]。
     Whole,
-    /// 一段文字：要设成默认的格式表达式、识别引擎的名字、识别语言的清单、tesseract 的位置、
-    /// 批量重命名的模板与扩展名写法（各自怎么检查见 [`Setting::parse`]）。
+    /// 一段文字：要设成默认的格式表达式、识别语言的清单、tesseract 的位置、
+    /// 批量重命名的模板（各自怎么检查见 [`Setting::parse`]）。
     Text,
+    /// 几个固定写法里选一个（打开时的缩放、取色的写法、扩展名的大小写、识别引擎）：
+    /// 都有哪些见 [`Setting::choices`]；文件与命令行里写的仍是文字（各自怎么检查同样见 [`Setting::parse`]）。
+    Choice,
+}
+
+/// [`Kind::Choice`] 的一个选项。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Choice {
+    /// 配置文件与命令行里的写法。
+    pub key: &'static str,
+    /// 设置窗口里的名字。
+    pub label: &'static str,
+    /// 设置窗口里的一句话说明。
+    pub about: &'static str,
 }
 
 /// 普通设置，按设置窗口上的顺序排。
@@ -347,12 +361,12 @@ impl Setting {
             Setting::ZoomStep => "滚轮滚一格放大或缩小百分之几（2～50）",
             Setting::PanStep => "键盘平移一下看窗口宽或高的百分之几（1～100，Alt+方向键，长按连着滚）",
             Setting::OpenZoom => {
-                "打开时的缩放：auto 小图原大、大图适应；actual 原大；fit 小图也放大\
-                 （fit-width/fit-height 宽/高占满；fill 盖满窗口；keep 沿用上一张）"
+                "打开一张图时怎么定缩放（auto 小图原大、大图适应；actual 原大；fit 小图也放大；\
+                 fit-width/fit-height 宽/高占满；fill 盖满窗口；keep 沿用上一张）"
             }
             Setting::PickFormat => {
-                "取色点一下复制的写法：hex #3a7bd5；rgb rgb(58, 123, 213)\
-                 （还有 hsl、hsv、cmyk，如 cmyk(73%, 42%, 0%, 16%)）"
+                "取色点一下复制的颜色写法（hex 如 #3a7bd5；rgb 如 rgb(58, 123, 213)；\
+                 还有 hsl、hsv、cmyk）"
             }
             Setting::ChannelColor => {
                 "颜色通道查看里，红、绿、蓝用各自的颜色画，不画成灰度（true 或 false；透明度总是灰度）"
@@ -434,11 +448,10 @@ impl Setting {
             | Setting::PinOnTop => Kind::Bool,
             Setting::Background | Setting::Border => Kind::Color,
             Setting::SlideshowInterval => Kind::Seconds,
-            Setting::OpenZoom
-            | Setting::PickFormat
-            | Setting::RenamePattern
-            | Setting::RenameExt
-            | Setting::OcrEngine
+            Setting::OpenZoom | Setting::PickFormat | Setting::RenameExt | Setting::OcrEngine => {
+                Kind::Choice
+            }
+            Setting::RenamePattern
             | Setting::OcrLanguages
             | Setting::OcrTesseract
             | Setting::DefaultFormats => Kind::Text,
@@ -461,6 +474,46 @@ impl Setting {
             | Setting::UndoMemory
             | Setting::DiffGain
             | Setting::PinOpacity => Kind::Whole,
+        }
+    }
+
+    /// [`Kind::Choice`] 设置的各个选项，按设置窗口里排的顺序；别的类型的设置没有选项（空的）。
+    pub fn choices(self) -> Vec<Choice> {
+        match self {
+            Setting::OpenZoom => OpenZoom::ALL
+                .iter()
+                .map(|mode| Choice {
+                    key: mode.key(),
+                    label: mode.label(),
+                    about: mode.about(),
+                })
+                .collect(),
+            Setting::PickFormat => PickFormat::ALL
+                .iter()
+                .map(|format| Choice {
+                    key: format.key(),
+                    label: format.label(),
+                    about: format.about(),
+                })
+                .collect(),
+            Setting::RenameExt => ExtCase::ALL
+                .iter()
+                .map(|case| Choice {
+                    key: case.key(),
+                    label: case.label(),
+                    about: case.about(),
+                })
+                .collect(),
+            Setting::OcrEngine => Engine::ALL
+                .iter()
+                .map(|engine| Choice {
+                    key: engine.key(),
+                    label: engine.label(),
+                    about: engine.about(),
+                })
+                .collect(),
+            // 新添的选项类设置要在这里加一行（`kind()` 说它是 `Choice` 而这里没有选项，测试会拦住）
+            _ => Vec::new(),
         }
     }
 
@@ -659,7 +712,7 @@ impl Setting {
                 Ok(seconds_value(Duration::from_secs_f64(secs)))
             }
             // 读得懂才收；存规范写法，读回来才对得上
-            Kind::Text => match self {
+            Kind::Choice | Kind::Text => match self {
                 Setting::OpenZoom => OpenZoom::from_key(raw)
                     .map(|mode| Value::Str(mode.key().to_string()))
                     .ok_or_else(|| {

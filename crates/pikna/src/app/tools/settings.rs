@@ -288,6 +288,28 @@ fn value_text(value: &Value) -> String {
     }
 }
 
+/// 选项类设置的值排在选项里第几个（值不在选项里，或不是选项类设置，就是第一个）。
+fn choice_at(setting: Setting, value: &Value) -> usize {
+    let Value::Str(key) = value else { return 0 };
+    setting
+        .choices()
+        .iter()
+        .position(|choice| choice.key == key)
+        .unwrap_or(0)
+}
+
+/// 列表右边与提示里写的值：选项类写选项的名字（“实际大小”，不是 `actual`），别的同 [`value_text`]。
+fn shown_value(setting: Setting, value: &Value) -> String {
+    match (setting.kind(), value) {
+        (Kind::Choice, Value::Str(key)) => setting
+            .choices()
+            .iter()
+            .find(|choice| choice.key == key)
+            .map_or_else(|| key.clone(), |choice| choice.label.to_string()),
+        _ => value_text(value),
+    }
+}
+
 /// 每个命令现在绑着的触发（键盘与鼠标，写成配置里的样子）。
 fn bound_triggers(keymap: &Keymap) -> Vec<Vec<String>> {
     FIXED
@@ -331,14 +353,23 @@ fn is_modifier(key: &Key) -> bool {
 }
 
 /// 一条说明拆成两行：括号之前是它的意思，括号里（范围、默认值）放第二行；开关的括号里只是
-/// 写给命令行的“true 或 false”，第二行换成面板上的用法。永远是两行，面板的高度才不会跟着选中的项跳。
-fn about_lines(setting: Setting) -> String {
+/// 写给命令行的“true 或 false”，第二行换成面板上的用法；选项类的括号里是各个选项的写法，
+/// 第二行换成选中的那个选项（第 `picked` 个）的说明。永远是两行，面板的高度才不会跟着选中的项跳。
+fn about_lines(setting: Setting, picked: usize) -> String {
     let about = setting.about();
     let (what, rest) = about.split_once('（').unwrap_or((about, ""));
-    if setting.kind() == Kind::Bool {
-        format!("{what}\n拨一下开关就生效")
-    } else {
-        format!("{what}\n{}", rest.trim_end_matches('）'))
+    match setting.kind() {
+        Kind::Bool => format!("{what}\n拨一下开关就生效"),
+        Kind::Choice => {
+            let line = setting
+                .choices()
+                .get(picked)
+                .map_or("选一个就生效", |choice| choice.about);
+            format!("{what}\n{line}")
+        }
+        Kind::Color | Kind::Seconds | Kind::Whole | Kind::Text => {
+            format!("{what}\n{}", rest.trim_end_matches('）'))
+        }
     }
 }
 
@@ -401,13 +432,17 @@ impl State {
             if !setting.on_general_page() || only.is_some_and(|g| g != setting.group()) {
                 continue;
             }
-            let value = value_text(&setting.current(&self.config));
+            let current = setting.current(&self.config);
+            let value = shown_value(*setting, &current);
+            // 选项类写的是名字（“实际大小”），文件里写的是 `actual`：两种都要搜得到
+            let written = show_value(&current);
             let hit = self.found_in(&[
                 setting.label(),
                 setting.about(),
                 setting.name(),
                 setting.group(),
                 &value,
+                &written,
             ]);
             if !hit {
                 continue;
@@ -559,7 +594,10 @@ impl State {
                 Row::Entry(k) => match self.page {
                     Page::General => {
                         let setting = Setting::ALL[k];
-                        Item::new(setting.label(), &value_text(&setting.current(&self.config)))
+                        Item::new(
+                            setting.label(),
+                            &shown_value(setting, &setting.current(&self.config)),
+                        )
                     }
                     // 按键之间隔两个空格（同 `pikna keys`）：用逗号隔会和按键本身的逗号混在一起（`Ctrl+,`）
                     _ => Item::new(FIXED[k].about(), &self.bound[k].join("  ")),
@@ -607,20 +645,27 @@ impl State {
     fn general_detail(&self) -> (String, Field, Field) {
         let setting = Setting::ALL[self.general];
         let current = setting.current(&self.config);
+        let picked = choice_at(setting, &current);
         let edit = match setting.kind() {
             Kind::Bool => Field::check("开启", current == Value::Bool(true)),
             Kind::Color | Kind::Seconds | Kind::Whole => {
                 Field::input("值", &show_value(&current), 16)
             }
             Kind::Text => Field::input("值", &show_value(&current), 200),
+            Kind::Choice => {
+                let choices = setting.choices();
+                let names: Vec<&str> = choices.iter().map(|choice| choice.label).collect();
+                Field::choice("值", &names, picked)
+            }
         };
         let mut buttons = Vec::new();
-        if setting.kind() != Kind::Bool {
+        // 开关与选项一拨、一选就生效，用不着“应用”
+        if !matches!(setting.kind(), Kind::Bool | Kind::Choice) {
             buttons.push(Button::new("apply", "应用", Role::Primary));
         }
         buttons.push(Button::new("default", "恢复默认", Role::Normal));
         buttons.push(Button::new("close", "关闭", Role::Cancel));
-        (about_lines(setting), edit, Field::buttons(buttons))
+        (about_lines(setting, picked), edit, Field::buttons(buttons))
     }
 
     fn general_fields(&self) -> Vec<Field> {
@@ -784,6 +829,9 @@ impl State {
                 let current = setting.current(&self.config);
                 match setting.kind() {
                     Kind::Bool => form.set_checked(general::EDIT, current == Value::Bool(true)),
+                    Kind::Choice => {
+                        form.set_selected(general::EDIT, choice_at(setting, &current));
+                    }
                     Kind::Color | Kind::Seconds | Kind::Whole | Kind::Text => {
                         form.set_text(general::EDIT, &show_value(&current));
                     }
@@ -915,13 +963,14 @@ impl State {
         form.set_text(
             general::ABOUT,
             &if any {
-                about_lines(setting)
+                // 选项类的第二行是选中的那个选项的说明，跟着编辑区里选着的走
+                about_lines(setting, form.selected(general::EDIT))
             } else {
                 BLANK.into()
             },
         );
         let problem = match setting.kind() {
-            Kind::Bool => None,
+            Kind::Bool | Kind::Choice => None,
             Kind::Color | Kind::Seconds | Kind::Whole | Kind::Text => {
                 setting.parse(form.input(general::EDIT)).err()
             }
@@ -936,7 +985,7 @@ impl State {
         }
         problem.unwrap_or_else(|| {
             if self.note.is_empty() {
-                format!("默认值：{}", value_text(&setting.default_value()))
+                format!("默认值：{}", shown_value(setting, &setting.default_value()))
             } else {
                 self.note.clone()
             }
@@ -1093,11 +1142,19 @@ impl State {
         self.note.clear();
         if self.page == Page::General {
             let setting = Setting::ALL[self.general];
-            // 开关一拨就生效，用不着再点“应用”
+            // 开关一拨、选项一选就生效，用不着再点“应用”
             if setting.kind() == Kind::Bool {
                 let on = form.checked(general::EDIT);
                 self.note = format!("{}已{}", setting.label(), if on { "开启" } else { "关闭" });
                 return Outcome::Change(vec![Op::set(setting.name(), on.to_string())]);
+            }
+            if setting.kind() == Kind::Choice {
+                let Some(picked) = setting.choices().get(form.selected(general::EDIT)).copied()
+                else {
+                    return Outcome::Stay;
+                };
+                self.note = format!("{}已改为 {}", setting.label(), picked.label);
+                return Outcome::Change(vec![Op::set(setting.name(), picked.key)]);
             }
         }
         self.refresh(form);

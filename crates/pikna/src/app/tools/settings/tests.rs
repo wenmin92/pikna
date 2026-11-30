@@ -3,7 +3,9 @@ use std::time::Duration;
 use super::*;
 use crate::config::setting;
 use crate::platform::assoc::choice::PRESETS;
+use crate::rename::batch::ExtCase;
 use crate::ui::form::{Key as FormKey, List, Mods as FormMods};
+use crate::view::OpenZoom;
 
 /// 面板，加上它改的那份配置文本：模拟 `App` 夹在中间做的事（写文件、重读、把结果交回面板）。
 struct Rig {
@@ -166,6 +168,12 @@ impl Rig {
 
     fn toggle(&mut self, field: usize, on: bool) {
         self.tool.form.set_checked(field, on);
+        self.send(Event::Changed(field));
+    }
+
+    /// 在一排选项里选第 `k` 个（像用户点了它那样，交给面板）。
+    fn pick(&mut self, field: usize, k: usize) {
+        self.tool.form.set_selected(field, k);
         self.send(Event::Changed(field));
     }
 
@@ -1553,7 +1561,7 @@ fn choosing_a_group_lists_only_that_group_without_its_heading() {
     assert_eq!(setting.group(), group);
     assert!(rig
         .text_of(general::ABOUT)
-        .starts_with(about_lines(setting).lines().next().unwrap()));
+        .starts_with(about_lines(setting, 0).lines().next().unwrap()));
     // 点回整页：标题回来，每一组都在
     rig.page(Page::General);
     assert_eq!(rig.headings(), group_titles());
@@ -1783,19 +1791,22 @@ fn em_width(text: &str) -> f32 {
 #[test]
 fn every_settings_description_is_two_short_lines() {
     for setting in Setting::ALL {
-        let text = about_lines(setting);
-        assert_eq!(text.lines().count(), 2, "{}：{text:?}", setting.name());
-        for line in text.lines() {
-            assert!(
-                !line.trim().is_empty(),
-                "{}：有空行 {text:?}",
-                setting.name()
-            );
-            assert!(
-                em_width(line) < WIDTH_EM - 4.0,
-                "{}：“{line}”放不进一行",
-                setting.name()
-            );
+        // 选项类的第二行随选中的选项换，每个选项的说明都得放得下
+        for picked in 0..setting.choices().len().max(1) {
+            let text = about_lines(setting, picked);
+            assert_eq!(text.lines().count(), 2, "{}：{text:?}", setting.name());
+            for line in text.lines() {
+                assert!(
+                    !line.trim().is_empty(),
+                    "{}：有空行 {text:?}",
+                    setting.name()
+                );
+                assert!(
+                    em_width(line) < WIDTH_EM - 4.0,
+                    "{}：“{line}”放不进一行",
+                    setting.name()
+                );
+            }
         }
     }
 }
@@ -1823,6 +1834,164 @@ fn a_whole_number_setting_is_edited_like_a_value_and_range_checked() {
     assert!(rig.text.contains("[view]") && rig.text.contains("zoom_step = 25"));
     rig.press("default");
     assert_eq!(rig.config().zoom_step, None);
+}
+
+/// 选项类设置在编辑区里现在的一排选项：（各个名字，选中的是第几个）。
+fn row_of_options(rig: &Rig) -> (Vec<String>, usize) {
+    match rig.tool.form.field(general::EDIT) {
+        Some(Field::Choice(choice)) => (choice.options.clone(), choice.selected),
+        other => panic!("编辑区里该是一排选项：{other:?}"),
+    }
+}
+
+#[test]
+fn a_setting_with_a_few_fixed_spellings_is_picked_from_a_row_and_takes_effect_at_once() {
+    let mut rig = Rig::new("");
+    let at = setting_index(Setting::OpenZoom);
+    rig.select(at);
+    // 一排选项，选中的是默认的“自动”；没有“应用”：选一下就生效
+    let (names, selected) = row_of_options(&rig);
+    assert_eq!(names.len(), OpenZoom::ALL.len());
+    assert_eq!(names[selected], OpenZoom::Auto.label());
+    assert!(rig.tool.form.button_enabled("apply").is_none());
+    // 列表右边写的是名字，不是文件里的 `auto`
+    assert_eq!(rig.items()[at].1, OpenZoom::Auto.label());
+    assert_eq!(
+        rig.note(general::NOTE),
+        format!("默认值：{}", OpenZoom::Auto.label())
+    );
+    let fit_width = OpenZoom::ALL
+        .iter()
+        .position(|mode| *mode == OpenZoom::FitWidth)
+        .unwrap();
+    rig.pick(general::EDIT, fit_width);
+    assert_eq!(rig.config().open_zoom, Some(OpenZoom::FitWidth));
+    assert!(
+        rig.text.contains("open_zoom = \"fit-width\""),
+        "文件里存的是配置里的写法：{}",
+        rig.text
+    );
+    assert_eq!(rig.items()[at].1, OpenZoom::FitWidth.label());
+    assert_eq!(
+        rig.note(general::NOTE),
+        format!(
+            "{}已改为 {}",
+            Setting::OpenZoom.label(),
+            OpenZoom::FitWidth.label()
+        )
+    );
+    // 恢复默认：选中的跳回默认的那个
+    assert!(rig.enabled("default"));
+    rig.press("default");
+    assert_eq!(rig.config().open_zoom, None);
+    assert_eq!(row_of_options(&rig).1, 0);
+    assert_eq!(rig.items()[at].1, OpenZoom::Auto.label());
+}
+
+#[test]
+fn every_setting_with_fixed_spellings_offers_exactly_its_choices() {
+    for setting in Setting::ALL {
+        if setting.kind() != Kind::Choice {
+            continue;
+        }
+        let mut rig = Rig::new("");
+        rig.select(setting_index(setting));
+        let choices = setting.choices();
+        let (names, _) = row_of_options(&rig);
+        let labels: Vec<&str> = choices.iter().map(|choice| choice.label).collect();
+        assert_eq!(names, labels, "{}", setting.name());
+        assert!(
+            rig.tool.form.button_enabled("apply").is_none(),
+            "{} 选一下就生效，不该有“应用”",
+            setting.name()
+        );
+        // 逐个选一遍：文件里存的就是这个选项的写法，窗口里选中的也跟着
+        for (k, choice) in choices.iter().enumerate() {
+            rig.pick(general::EDIT, k);
+            assert_eq!(
+                show_value(&setting.current(&rig.config())),
+                choice.key,
+                "{}",
+                setting.name()
+            );
+            assert_eq!(row_of_options(&rig).1, k, "{}", setting.name());
+            assert_eq!(
+                rig.items()[setting_index(setting)].1,
+                choice.label,
+                "{}",
+                setting.name()
+            );
+        }
+    }
+}
+
+#[test]
+fn the_second_line_of_the_description_is_about_the_selected_option() {
+    let mut rig = Rig::new("");
+    rig.select(setting_index(Setting::OpenZoom));
+    let second = |rig: &Rig| {
+        rig.text_of(general::ABOUT)
+            .lines()
+            .nth(1)
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(second(&rig), OpenZoom::Auto.about());
+    rig.pick(general::EDIT, 1);
+    assert_eq!(second(&rig), OpenZoom::ALL[1].about());
+    rig.pick(general::EDIT, OpenZoom::ALL.len() - 1);
+    assert_eq!(second(&rig), OpenZoom::Keep.about());
+    // 第一行是整个设置的意思，选项怎么换都不变
+    assert!(rig
+        .text_of(general::ABOUT)
+        .starts_with(Setting::OpenZoom.about().split('（').next().unwrap()));
+}
+
+#[test]
+fn an_option_is_found_by_its_name_and_by_its_spelling_in_the_file() {
+    let mut rig = Rig::new("[view]\nopen_zoom = \"fit-height\"\n");
+    let at = setting_index(Setting::OpenZoom);
+    rig.search(OpenZoom::FitHeight.label());
+    assert!(rig.state().rows().contains(&Row::Entry(at)), "按名字搜");
+    rig.search("fit-height");
+    assert!(
+        rig.state().rows().contains(&Row::Entry(at)),
+        "按文件里的写法搜"
+    );
+    assert_eq!(rig.state().page, Page::General);
+}
+
+#[test]
+fn an_option_that_could_not_be_saved_says_so_and_keeps_the_pick() {
+    let mut rig = Rig::new("");
+    rig.select(setting_index(Setting::PickFormat));
+    rig.tool.form.set_selected(general::EDIT, 2);
+    let config = rig.config();
+    // 面板交出了改动，但写文件失败了
+    let ev = Event::Changed(general::EDIT);
+    assert!(matches!(rig.tool.on_event(ev), Outcome::Change(_)));
+    rig.tool.settings_synced(
+        &config,
+        Some(Err("写不了 config.toml：拒绝访问".to_string())),
+    );
+    assert!(rig.note(general::NOTE).starts_with("没有保存：写不了"));
+    assert_eq!(row_of_options(&rig).1, 2, "选的留着，不悄悄跳回去");
+    assert_eq!(rig.config().pick_format, None, "文件没动");
+}
+
+#[test]
+fn a_change_made_outside_moves_the_pick_in_the_row() {
+    let mut rig = Rig::new("");
+    rig.select(setting_index(Setting::RenameExt));
+    assert_eq!(row_of_options(&rig).1, 0);
+    rig.text = "[files]\nrename_ext = \"upper\"\n".to_string();
+    let config = rig.config();
+    rig.tool.settings_synced(&config, None);
+    let upper = ExtCase::ALL
+        .iter()
+        .position(|case| *case == ExtCase::Upper)
+        .unwrap();
+    assert_eq!(row_of_options(&rig).1, upper);
 }
 
 #[test]

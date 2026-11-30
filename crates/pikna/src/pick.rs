@@ -42,6 +42,28 @@ impl Format {
         }
     }
 
+    /// 设置窗口里的名字。
+    pub fn label(self) -> &'static str {
+        match self {
+            Format::Hex => "HEX",
+            Format::Rgb => "RGB",
+            Format::Hsl => "HSL",
+            Format::Hsv => "HSV",
+            Format::Cmyk => "CMYK",
+        }
+    }
+
+    /// 设置窗口里的一句话说明（两行说明的第二行，放得下一行）。
+    pub fn about(self) -> &'static str {
+        match self {
+            Format::Hex => "如 #3a7bd5，半透明的带上不透明度",
+            Format::Rgb => "如 rgb(58, 123, 213)",
+            Format::Hsl => "如 hsl(215, 65%, 53%)",
+            Format::Hsv => "如 hsv(215, 73%, 84%)，设计软件里常叫 HSB",
+            Format::Cmyk => "如 cmyk(73%, 42%, 0%, 16%)，按公式换算，不是印刷分色",
+        }
+    }
+
     /// 读配置里的写法：不分大小写、不计前后空白；不认识的是 `None`。
     pub fn from_key(text: &str) -> Option<Format> {
         let text = text.trim().to_ascii_lowercase();

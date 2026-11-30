@@ -568,7 +568,7 @@ fn every_setting_has_an_example_in_the_template_that_set_just_uncomments() {
             Kind::Color => "#123456".to_string(),
             Kind::Seconds => "7.5".to_string(),
             Kind::Whole => another_whole(setting).to_string(),
-            Kind::Text => another_text(setting).to_string(),
+            Kind::Text | Kind::Choice => another_text(setting).to_string(),
         };
         let out = one(&template, set_op(setting.name(), &other));
         assert_eq!(
@@ -903,6 +903,57 @@ fn get_and_list_show_what_is_in_effect() {
 }
 
 #[test]
+fn only_choice_settings_have_choices_and_each_choice_reads_back_as_itself() {
+    for setting in Setting::ALL {
+        let choices = setting.choices();
+        if setting.kind() != Kind::Choice {
+            assert!(
+                choices.is_empty(),
+                "{} 不是选项类设置，不该有选项",
+                setting.name()
+            );
+            continue;
+        }
+        assert!(
+            choices.len() >= 2,
+            "{} 至少要有两个选项才算“选”",
+            setting.name()
+        );
+        for (k, choice) in choices.iter().enumerate() {
+            // 窗口里选一下，文件里存的就是这个写法：写进去读出来要还是它自己
+            assert_eq!(
+                setting.parse(choice.key).unwrap(),
+                Value::Str(choice.key.to_string()),
+                "{}：{}",
+                setting.name(),
+                choice.key
+            );
+            assert!(
+                !choice.label.is_empty() && !choice.about.is_empty(),
+                "{}：{} 缺名字或说明",
+                setting.name(),
+                choice.key
+            );
+            // 写法与名字各不相同，选项才分得开
+            for other in &choices[k + 1..] {
+                assert_ne!(choice.key, other.key, "{}", setting.name());
+                assert_ne!(choice.label, other.label, "{}", setting.name());
+            }
+        }
+        let default = setting.default_value();
+        assert!(
+            choices
+                .iter()
+                .any(|choice| Value::Str(choice.key.to_string()) == default),
+            "{} 的默认值 {default:?} 不在选项里",
+            setting.name()
+        );
+        // 不在选项里的写法照旧被拒绝
+        assert!(setting.parse("没有这一项").is_err(), "{}", setting.name());
+    }
+}
+
+#[test]
 fn every_setting_round_trips_through_set_and_get() {
     for setting in Setting::ALL {
         let raw = match setting.kind() {
@@ -910,7 +961,7 @@ fn every_setting_round_trips_through_set_and_get() {
             Kind::Color => "#0a0b0c".to_string(),
             Kind::Seconds => "12.5".to_string(),
             Kind::Whole => another_whole(setting).to_string(),
-            Kind::Text => another_text(setting).to_string(),
+            Kind::Text | Kind::Choice => another_text(setting).to_string(),
         };
         let out = one("", set_op(setting.name(), &raw));
         let config = cfg(&out);

@@ -65,6 +65,15 @@ impl ExtCase {
         }
     }
 
+    /// 设置窗口里的一句话说明（两行说明的第二行，放得下一行）。
+    pub fn about(self) -> &'static str {
+        match self {
+            ExtCase::Keep => "扩展名照原样，不改大小写",
+            ExtCase::Lower => "扩展名全改成小写，如 .JPG 变成 .jpg",
+            ExtCase::Upper => "扩展名全改成大写，如 .jpg 变成 .JPG",
+        }
+    }
+
     /// 认 [`ExtCase::key`] 的写法（不分大小写），认不出是 `None`。
     pub fn parse(text: &str) -> Option<ExtCase> {
         let text = text.trim();

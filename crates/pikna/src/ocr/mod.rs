@@ -145,6 +145,15 @@ impl Engine {
             Engine::Tesseract => "tesseract",
         }
     }
+
+    /// 设置窗口里的一句话说明（两行说明的第二行，放得下一行）。
+    pub fn about(self) -> &'static str {
+        match self {
+            Engine::Auto => "系统自带的先试，不行再换 tesseract",
+            Engine::System => "只用系统自带的（Windows 与 macOS 上才有）",
+            Engine::Tesseract => "只用 tesseract（要另外装，位置在下一项设）",
+        }
+    }
 }
 
 /// 一个引擎认得的语言，一项是（标签，给人看的名字）。
