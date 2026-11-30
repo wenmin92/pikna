@@ -20,7 +20,7 @@ use crate::picture::Picture;
 use crate::platform;
 use crate::source::Source;
 use crate::ui::overlay::Tone;
-use crate::view::{self, Rect, View};
+use crate::view::{self, OpenZoom, Rect, View};
 
 impl App {
     pub(super) fn title(&self) -> String {
@@ -59,8 +59,12 @@ impl App {
 
     /// 为当前内容计算窗口大小与位置（保持现有窗口中心），并重置视图。
     pub(super) fn layout_for_picture(&mut self, wa: Rect) -> ((u32, u32), (i32, i32)) {
+        let kept = self.kept_zoom();
         let (img, zoom) = match &self.pic {
-            Some(p) => (p.size(), view::initial_zoom(p.size(), (wa.w, wa.h))),
+            Some(p) => (
+                p.size(),
+                view::opening_zoom(self.open_zoom, p.size(), (wa.w, wa.h), kept),
+            ),
             None => (EMPTY_WIN, 1.0),
         };
         let w = (img.0 * zoom).round().max(MIN_WIN.0).min(wa.w);
@@ -79,9 +83,17 @@ impl App {
         };
         let x = (cx - w / 2.0).clamp(wa.x, (wa.x + wa.w - w).max(wa.x));
         let y = (cy - h / 2.0).clamp(wa.y, (wa.y + wa.h - h).max(wa.y));
-        self.view = View::centered(img, (w, h), zoom);
-        self.view_pristine = true;
+        self.view = View::middle(img, (w, h), zoom);
+        // 沿用上一张的缩放时，这个缩放仍算手动调出来的：再下一张也接着沿用
+        self.view_pristine = kept.is_none();
         ((w as u32, h as u32), (x.round() as i32, y.round() as i32))
+    }
+
+    /// “沿用上一张的缩放”（`view.open_zoom = "keep"`）时，上一张手动调出来的缩放；
+    /// 别的方式、或者从没缩放过，就是 `None`。
+    pub(super) fn kept_zoom(&self) -> Option<f64> {
+        (self.open_zoom == OpenZoom::Keep && !self.view_pristine && self.pic.is_some())
+            .then_some(self.view.zoom)
     }
 
     /// 按当前内容重新排布窗口（全屏时只重新适应视图）。

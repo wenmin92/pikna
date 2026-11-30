@@ -26,6 +26,7 @@ use super::{
 use crate::keymap::{self, Keymap};
 use crate::ocr::{langs, Engine};
 use crate::platform::assoc::choice;
+use crate::view::OpenZoom;
 
 /// 设置的值是什么类型（设置面板据此选开关、颜色框还是数字框）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,6 +52,7 @@ pub enum Setting {
     Border,
     BorderWidth,
     ZoomStep,
+    OpenZoom,
     Wrap,
     Preload,
     CacheSize,
@@ -66,7 +68,7 @@ pub enum Setting {
 }
 
 impl Setting {
-    pub const ALL: [Setting; 20] = [
+    pub const ALL: [Setting; 21] = [
         Setting::SingleInstance,
         Setting::OnTop,
         Setting::CornerZoom,
@@ -75,6 +77,7 @@ impl Setting {
         Setting::Border,
         Setting::BorderWidth,
         Setting::ZoomStep,
+        Setting::OpenZoom,
         Setting::Wrap,
         Setting::Preload,
         Setting::CacheSize,
@@ -100,6 +103,7 @@ impl Setting {
             Setting::Border => "view.border",
             Setting::BorderWidth => "view.border_width",
             Setting::ZoomStep => "view.zoom_step",
+            Setting::OpenZoom => "view.open_zoom",
             Setting::Wrap => "browse.wrap",
             Setting::Preload => "browse.preload",
             Setting::CacheSize => "cache.size",
@@ -121,9 +125,11 @@ impl Setting {
             Setting::SingleInstance | Setting::OnTop | Setting::CornerZoom | Setting::FontSize => {
                 "窗口与界面"
             }
-            Setting::Background | Setting::Border | Setting::BorderWidth | Setting::ZoomStep => {
-                "查看"
-            }
+            Setting::Background
+            | Setting::Border
+            | Setting::BorderWidth
+            | Setting::ZoomStep
+            | Setting::OpenZoom => "查看",
             Setting::Wrap | Setting::Preload | Setting::CacheSize => "浏览与缓存",
             Setting::SlideshowInterval | Setting::SlideshowLoop => "幻灯片",
             Setting::OcrEngine | Setting::OcrLanguages | Setting::OcrTesseract => "文字识别",
@@ -143,6 +149,7 @@ impl Setting {
             Setting::Border => "边框颜色",
             Setting::BorderWidth => "边框宽度（像素）",
             Setting::ZoomStep => "滚轮每格缩放（%）",
+            Setting::OpenZoom => "打开图片时的缩放",
             Setting::Wrap => "翻到头后接着翻",
             Setting::Preload => "预读相邻的图",
             Setting::CacheSize => "解码缓存上限（MB）",
@@ -171,6 +178,10 @@ impl Setting {
             Setting::Border => "鼠标进入窗口时的边框色（#rrggbb）",
             Setting::BorderWidth => "鼠标进入窗口时边框的宽度，0 是不画（0～8）",
             Setting::ZoomStep => "滚轮滚一格放大或缩小百分之几（2～50）",
+            Setting::OpenZoom => {
+                "打开图片时的缩放：auto 小图原大、大图适应\
+                 （actual 总是原大；fit 小图也放大到适应；keep 沿用上一张手动调的缩放）"
+            }
             Setting::Wrap => "翻到最后一张再往后翻，回到第一张（true 或 false）",
             Setting::Preload => "提前解码前后相邻的图，翻页更快、多占内存（true 或 false）",
             Setting::CacheSize => "已解码图像占内存的上限，超过了丢最久没看的（64～16384）",
@@ -208,7 +219,8 @@ impl Setting {
             | Setting::PinOnTop => Kind::Bool,
             Setting::Background | Setting::Border => Kind::Color,
             Setting::SlideshowInterval => Kind::Seconds,
-            Setting::OcrEngine
+            Setting::OpenZoom
+            | Setting::OcrEngine
             | Setting::OcrLanguages
             | Setting::OcrTesseract
             | Setting::DefaultFormats => Kind::Text,
@@ -235,6 +247,7 @@ impl Setting {
             | Setting::Border
             | Setting::Wrap
             | Setting::Preload
+            | Setting::OpenZoom
             | Setting::SlideshowInterval
             | Setting::SlideshowLoop
             | Setting::OcrEngine
@@ -266,6 +279,7 @@ impl Setting {
             Setting::Border => color_value(cfg.border.unwrap_or(DEFAULT_BORDER)),
             Setting::BorderWidth => whole(cfg.border_width, DEFAULT_BORDER_WIDTH),
             Setting::ZoomStep => whole(cfg.zoom_step, DEFAULT_ZOOM_STEP),
+            Setting::OpenZoom => Value::Str(cfg.open_zoom.unwrap_or_default().key().to_string()),
             Setting::Wrap => Value::Bool(cfg.wrap.unwrap_or(DEFAULT_WRAP)),
             Setting::Preload => Value::Bool(cfg.preload.unwrap_or(DEFAULT_PRELOAD)),
             Setting::CacheSize => whole(cfg.cache_mb, DEFAULT_CACHE_MB),
@@ -350,6 +364,11 @@ impl Setting {
             }
             // 读得懂才收；存规范写法，读回来才对得上
             Kind::Text => match self {
+                Setting::OpenZoom => OpenZoom::from_key(raw)
+                    .map(|mode| Value::Str(mode.key().to_string()))
+                    .ok_or_else(|| {
+                        format!("“{raw}”不是打开时的缩放方式，应写 auto、actual、fit 或 keep")
+                    }),
                 Setting::OcrEngine => Engine::from_key(raw)
                     .map(|engine| Value::Str(engine.key().to_string()))
                     .ok_or_else(|| format!("“{raw}”不是识别引擎，应写 auto、system 或 tesseract")),

@@ -113,7 +113,7 @@ fn the_window_ui_browse_and_cache_settings_are_read() {
     let cfg = Config::parse(
         "[window]\non_top = true\ncorner_zoom = false\n\
          [ui]\nfont_size = 18\n\
-         [view]\nborder_width = 0\nzoom_step = 25\n\
+         [view]\nborder_width = 0\nzoom_step = 25\nopen_zoom = \"fit\"\n\
          [browse]\nwrap = false\npreload = false\n\
          [cache]\nsize = 2048\n",
     );
@@ -123,6 +123,7 @@ fn the_window_ui_browse_and_cache_settings_are_read() {
     assert_eq!(cfg.font_size, Some(18));
     assert_eq!(cfg.border_width, Some(0));
     assert_eq!(cfg.zoom_step, Some(25));
+    assert_eq!(cfg.open_zoom, Some(OpenZoom::Fit));
     assert_eq!(cfg.wrap, Some(false));
     assert_eq!(cfg.preload, Some(false));
     assert_eq!(cfg.cache_mb, Some(2048));
@@ -253,6 +254,8 @@ fn bad_whole_number_settings_are_reported_and_ignored() {
         ("browse", "wrap = 1", "true 或 false"),
         ("window", "on_top = \"yes\"", "true 或 false"),
         ("window", "corner_zoom = 1", "true 或 false"),
+        ("view", "open_zoom = 100", "字符串"),
+        ("view", "open_zoom = \"huge\"", "keep"),
         ("browse", "loop = true", "loop"),
     ] {
         let cfg = Config::parse(&format!("[{table}]\n{line}\n"));

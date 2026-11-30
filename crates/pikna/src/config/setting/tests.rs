@@ -33,6 +33,7 @@ fn another_whole(setting: Setting) -> i64 {
 fn another_text(setting: Setting) -> &'static str {
     match setting {
         Setting::DefaultFormats => "raw svg",
+        Setting::OpenZoom => "keep",
         Setting::OcrEngine => "tesseract",
         Setting::OcrLanguages => "zh-Hans,en",
         Setting::OcrTesseract => "C:/Tools/tesseract.exe",
@@ -174,6 +175,40 @@ fn every_setting_names_its_table_and_belongs_to_a_group() {
     names.sort_unstable();
     names.dedup();
     assert_eq!(names.len(), Setting::ALL.len());
+}
+
+#[test]
+fn the_open_zoom_is_one_of_four_words_stored_in_lowercase() {
+    let out = one("", set_op("view.open_zoom", " Keep "));
+    assert!(out.contains("[view]"), "{out}");
+    assert!(out.contains("open_zoom = \"keep\""), "{out}");
+    assert!(cfg(&out).problems.is_empty(), "{out}");
+    assert_eq!(cfg(&out).open_zoom, Some(OpenZoom::Keep));
+    assert_eq!(get(&cfg(&out), "view.open_zoom").unwrap(), "keep");
+    for (raw, mode) in [
+        ("auto", OpenZoom::Auto),
+        ("ACTUAL", OpenZoom::Actual),
+        ("fit", OpenZoom::Fit),
+    ] {
+        let out = one("", set_op("view.open_zoom", raw));
+        assert_eq!(cfg(&out).open_zoom, Some(mode), "{raw}");
+    }
+    // 没设过：auto
+    assert_eq!(get(&cfg(""), "view.open_zoom").unwrap(), "auto");
+    // 写错了不收，并把可以写的都列出来
+    for bad in ["100%", "", "full"] {
+        let why = failure("", set_op("view.open_zoom", bad));
+        assert!(
+            why.contains("auto")
+                && why.contains("actual")
+                && why.contains("fit")
+                && why.contains("keep"),
+            "{bad:?}: {why}"
+        );
+    }
+    let back = one(&out, Op::unset("view.open_zoom"));
+    assert_eq!(cfg(&back).open_zoom, None);
+    assert_eq!(get(&cfg(&back), "view.open_zoom").unwrap(), "auto");
 }
 
 #[test]

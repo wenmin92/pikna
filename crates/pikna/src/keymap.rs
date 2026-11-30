@@ -1011,6 +1011,7 @@ pub fn template() -> String {
 
 [browse]
 # wrap = true      # 翻到最后一张再往后翻，回到第一张；改成 false 就停在头尾
+# open_zoom = \"auto\"       # 打开图片时的缩放：auto 放得下 100%、放不下缩小；actual 总是 100%；fit 总是适应窗口；keep 沿用上一张
 # preload = true   # 提前解码前后相邻的图，翻页更快、多占些内存
 
 [cache]

@@ -37,6 +37,61 @@ pub fn initial_zoom(img: (f64, f64), area: (f64, f64)) -> f64 {
     }
 }
 
+/// 打开一张新图时怎么定缩放（`view.open_zoom`）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OpenZoom {
+    /// 放得下就 100%，放不下缩小到刚好放下（默认）。
+    #[default]
+    Auto,
+    /// 总是 100%：大图只露出中间的一块，小图也不放大。
+    Actual,
+    /// 总是适应窗口（窗口随图时就是屏幕的工作区）：小图也放大到占满。
+    Fit,
+    /// 沿用上一张的缩放。只认手动调过的：从没缩放过就和 `Auto` 一样。
+    Keep,
+}
+
+impl OpenZoom {
+    pub const ALL: [OpenZoom; 4] = [
+        OpenZoom::Auto,
+        OpenZoom::Actual,
+        OpenZoom::Fit,
+        OpenZoom::Keep,
+    ];
+
+    /// 在配置里的写法。
+    pub fn key(self) -> &'static str {
+        match self {
+            OpenZoom::Auto => "auto",
+            OpenZoom::Actual => "actual",
+            OpenZoom::Fit => "fit",
+            OpenZoom::Keep => "keep",
+        }
+    }
+
+    /// 读配置里的写法（不分大小写，两边的空白不要紧）。
+    pub fn from_key(text: &str) -> Option<OpenZoom> {
+        let text = text.trim();
+        Self::ALL
+            .into_iter()
+            .find(|mode| mode.key().eq_ignore_ascii_case(text))
+    }
+}
+
+/// 打开一张 `img` 大小的图，在 `area` 大小的地方（窗口随图时是工作区）里用多大的缩放。
+/// `kept` 是上一张手动调出来的缩放，只有 [`OpenZoom::Keep`] 用它。
+pub fn opening_zoom(mode: OpenZoom, img: (f64, f64), area: (f64, f64), kept: Option<f64>) -> f64 {
+    match mode {
+        OpenZoom::Auto => initial_zoom(img, area),
+        OpenZoom::Actual => 1.0,
+        OpenZoom::Fit => fit_zoom(img, area),
+        OpenZoom::Keep => match kept {
+            Some(zoom) => zoom.clamp(MIN_ZOOM, MAX_ZOOM),
+            None => initial_zoom(img, area),
+        },
+    }
+}
+
 /// 与 100% 相差不到这么多的缩放就当作正好 100%：连续乘上、除以 1.1 之后回到 100% 附近，
 /// 浮点误差会让结果落在 1.0000000000000002 或 0.9999999999999998 这样的值上。
 const ACTUAL_SIZE_EPS: f64 = 1e-9;
@@ -81,6 +136,18 @@ impl View {
             zoom,
             ox: 0.0,
             oy: 0.0,
+        };
+        v.clamp(img, win);
+        v
+    }
+
+    /// 图像的中心对着窗口的中心：比窗口大的那条轴也居中（露出中间的一块），
+    /// [`View::centered`] 则是贴着左上角。
+    pub fn middle(img: (f64, f64), win: (f64, f64), zoom: f64) -> View {
+        let mut v = View {
+            zoom,
+            ox: (win.0 - img.0 * zoom) / 2.0,
+            oy: (win.1 - img.1 * zoom) / 2.0,
         };
         v.clamp(img, win);
         v
@@ -433,6 +500,72 @@ mod tests {
             h: 680.0,
         };
         assert_eq!(centered_in(second, (800.0, 600.0)), (2160, 80));
+    }
+
+    #[test]
+    fn the_open_zoom_mode_decides_the_first_zoom_of_a_new_picture() {
+        let area = (1920.0, 1040.0);
+        let small = (800.0, 600.0);
+        let big = (6000.0, 4000.0);
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        // auto：放得下 100%，放不下缩到刚好
+        assert_eq!(opening_zoom(OpenZoom::Auto, small, area, None), 1.0);
+        assert!(near(opening_zoom(OpenZoom::Auto, big, area, None), 0.26));
+        // actual：总是 100%，大图也不缩
+        assert_eq!(opening_zoom(OpenZoom::Actual, small, area, None), 1.0);
+        assert_eq!(opening_zoom(OpenZoom::Actual, big, area, None), 1.0);
+        // fit：小图放大、大图缩小，都刚好占满
+        assert!(near(
+            opening_zoom(OpenZoom::Fit, small, area, None),
+            1040.0 / 600.0
+        ));
+        assert!(near(opening_zoom(OpenZoom::Fit, big, area, None), 0.26));
+        // keep：有上一张手动调出来的就沿用（压在合法范围里），没有就像 auto
+        assert_eq!(opening_zoom(OpenZoom::Keep, big, area, Some(2.5)), 2.5);
+        assert_eq!(
+            opening_zoom(OpenZoom::Keep, big, area, Some(500.0)),
+            MAX_ZOOM
+        );
+        assert_eq!(opening_zoom(OpenZoom::Keep, small, area, None), 1.0);
+        assert!(near(opening_zoom(OpenZoom::Keep, big, area, None), 0.26));
+        // 其余的方式不看上一张
+        for mode in [OpenZoom::Auto, OpenZoom::Actual, OpenZoom::Fit] {
+            assert_eq!(
+                opening_zoom(mode, small, area, Some(7.0)),
+                opening_zoom(mode, small, area, None),
+                "{mode:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_open_zoom_mode_is_a_lowercase_word_and_is_read_back_loosely() {
+        for mode in OpenZoom::ALL {
+            assert_eq!(OpenZoom::from_key(mode.key()), Some(mode));
+        }
+        assert_eq!(OpenZoom::from_key("  Keep "), Some(OpenZoom::Keep));
+        assert_eq!(OpenZoom::from_key("FIT"), Some(OpenZoom::Fit));
+        assert_eq!(OpenZoom::from_key("100%"), None);
+        assert_eq!(OpenZoom::from_key(""), None);
+        assert_eq!(OpenZoom::default(), OpenZoom::Auto);
+    }
+
+    #[test]
+    fn middle_centres_an_oversize_axis_where_centered_sticks_to_the_corner() {
+        let win = (400.0, 300.0);
+        // 800×600 放 100%，两条轴都比窗口大：centered 贴左上角，middle 露出正中间那块
+        let v = View::centered((800.0, 600.0), win, 1.0);
+        assert_eq!((v.ox, v.oy), (0.0, 0.0));
+        let v = View::middle((800.0, 600.0), win, 1.0);
+        assert_eq!((v.ox, v.oy), (-200.0, -150.0));
+        // 小于窗口的轴两种做法一样：居中
+        assert_eq!(
+            View::centered((100.0, 50.0), win, 1.0),
+            View::middle((100.0, 50.0), win, 1.0)
+        );
+        // 一条轴大、一条轴小
+        let v = View::middle((800.0, 100.0), win, 1.0);
+        assert_eq!((v.ox, v.oy), (-200.0, 100.0));
     }
 
     #[test]

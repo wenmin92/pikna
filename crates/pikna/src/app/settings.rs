@@ -44,6 +44,7 @@ impl App {
         self.wrap = cfg.wrap.unwrap_or(DEFAULT_WRAP);
         self.preload = cfg.preload.unwrap_or(DEFAULT_PRELOAD);
         self.corner_zoom = cfg.corner_zoom.unwrap_or(DEFAULT_CORNER_ZOOM);
+        self.open_zoom = cfg.open_zoom.unwrap_or_default();
         let budget = (cfg.cache_mb.unwrap_or(DEFAULT_CACHE_MB) as usize) << 20;
         let on_top = cfg.on_top.unwrap_or(DEFAULT_ON_TOP);
         // 屏幕上的这张不能被淘汰

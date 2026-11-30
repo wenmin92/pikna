@@ -87,7 +87,7 @@ use crate::platform;
 use crate::source::{self, Source};
 use crate::ui::overlay::Tone;
 use crate::ui::text::Text;
-use crate::view::{self, View};
+use crate::view::{self, OpenZoom, View};
 
 use self::chrome::Chrome;
 use self::clicks::Clicks;
@@ -249,6 +249,8 @@ pub struct App {
     on_top_config: bool,
     /// 拖窗口的四个角能不能改缩放（`window.corner_zoom`）。
     corner_zoom: bool,
+    /// 新打开一张图时怎么定缩放（`view.open_zoom`）。
+    open_zoom: OpenZoom,
     /// 正拖着窗口的角（见 [`resize`]）。
     resizing: Option<CornerResize>,
     /// 光标现在是角上的斜向箭头。
@@ -430,6 +432,7 @@ impl App {
             on_top: DEFAULT_ON_TOP,
             on_top_config: DEFAULT_ON_TOP,
             corner_zoom: DEFAULT_CORNER_ZOOM,
+            open_zoom: OpenZoom::default(),
             resizing: None,
             corner_cursor: false,
             sheet: None,

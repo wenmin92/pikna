@@ -31,22 +31,28 @@ impl App {
         self.request_redraw();
     }
 
-    /// 窗口大小固定时（全屏）重置视图：图像居中，比窗口大才缩小到装得下。
+    /// 窗口大小固定时（全屏）重置视图：缩放按 `view.open_zoom` 定（默认放得下 100%、放不下缩小到装得下），
+    /// 图像居中。
     pub(super) fn refit_to_window(&mut self) {
         let Some(win) = &self.window else {
             return;
         };
         let s = win.inner_size();
         let size = (s.width as f64, s.height as f64);
+        let kept = self.kept_zoom();
         self.view = match &self.pic {
-            Some(p) => View::centered(p.size(), size, view::initial_zoom(p.size(), size)),
+            Some(p) => View::middle(
+                p.size(),
+                size,
+                view::opening_zoom(self.open_zoom, p.size(), size, kept),
+            ),
             None => View {
                 zoom: 1.0,
                 ox: 0.0,
                 oy: 0.0,
             },
         };
-        self.view_pristine = true;
+        self.view_pristine = kept.is_none();
     }
 
     /// 缩放到 `target`，保持 `anchor`（窗口坐标）下的图像点不动；

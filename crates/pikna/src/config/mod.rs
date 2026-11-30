@@ -26,6 +26,7 @@ use self::toml::{Entry, Value};
 use crate::ocr::{self, langs, Engine};
 use crate::pin;
 use crate::platform::assoc::choice;
+use crate::view::OpenZoom;
 
 /// 外部工具最多几个（和 Vieas 一样是 8 个槽）。
 pub const MAX_TOOLS: usize = 8;
@@ -64,6 +65,8 @@ pub struct Config {
     /// 边框宽度（像素，0 是不画）与滚轮每格缩放的百分比；没写就用内置的。
     pub border_width: Option<u32>,
     pub zoom_step: Option<u32>,
+    /// 新打开一张图时怎么定缩放；没写就是 [`OpenZoom::Auto`]。
+    pub open_zoom: Option<OpenZoom>,
     /// `[slideshow]`：每张停留多久、播到最后一张之后要不要回到第一张；没写就用内置的。
     pub slideshow_interval: Option<Duration>,
     pub slideshow_loop: Option<bool>,
@@ -281,6 +284,21 @@ impl Config {
                 }
                 "zoom_step" => {
                     self.zoom_step = problems.whole(e, "滚轮每格缩放的百分比", &ZOOM_STEP);
+                    continue;
+                }
+                "open_zoom" => {
+                    if let Some(text) = problems.want(e, "字符串", Value::as_str) {
+                        match OpenZoom::from_key(text) {
+                            Some(mode) => self.open_zoom = Some(mode),
+                            None => problems.add(
+                                e.line,
+                                format!(
+                                    "[view] open_zoom：“{text}”不是打开时的缩放方式，\
+                                     应写 auto、actual、fit 或 keep"
+                                ),
+                            ),
+                        }
+                    }
                     continue;
                 }
                 other => {
