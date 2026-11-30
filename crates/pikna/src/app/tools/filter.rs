@@ -146,8 +146,9 @@ const CHANNELS: [(&str, Channel); 4] = [
 ];
 
 /// 色阶面板滑块下面的提示（“自动”之后没有范围可拉时会换成别的话，重置时换回来）。
-const LEVELS_NOTE: &str = "“自动”按这张图的直方图定黑点与白点，两头各舍掉 0.5%";
-const LEVELS_NO_RANGE: &str = "没有范围可拉：图里这个通道的值都一样";
+/// 说明文字不换行，都写到一行放得下。
+const LEVELS_NOTE: &str = "“自动”按直方图定黑白点，两头各舍 0.5%";
+const LEVELS_NO_RANGE: &str = "没有范围可拉：这个通道的值都一样";
 
 impl Kind {
     fn title(self) -> &'static str {

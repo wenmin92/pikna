@@ -35,6 +35,14 @@ impl Rect {
 /// 面板默认的宽度（单位是 em，即正文字号的倍数）。
 pub const PANEL_EM: f32 = 24.0;
 
+/// 一句固定的说明文字在默认宽度的面板里是否放得下一行（正文区 22 em，留一个字的余量）。
+/// 说明文字自己不换行，写长了会被从中间省略掉；固定的说明写短到这里放得下，
+/// 随内容变的长话用 [`wrapped`] 折行。供各面板的测试把关。
+#[cfg(test)]
+pub fn fits_a_note_line(s: &str) -> bool {
+    text_width(s, 100) <= ((PANEL_EM - 3.0) * 100.0) as i32
+}
+
 /// 一套随 `em` 缩放的尺寸。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Metrics {

@@ -6,6 +6,7 @@ use winit::window::CursorIcon;
 use super::*;
 use crate::codec::{Decoded, Frame};
 use crate::picture;
+use crate::ui::form::layout::fits_a_note_line;
 use crate::ui::form::{Key, Mods};
 
 const KINDS: [Kind; 14] = [
@@ -678,6 +679,19 @@ fn note_of(tool: &Tool) -> &str {
 /// 色阶的黑点、白点现在的位置。
 fn ends_of(tool: &Tool) -> (f64, f64) {
     (slider(tool, BLACK), slider(tool, WHITE))
+}
+
+#[test]
+fn every_fixed_note_fits_on_one_line_of_the_panel() {
+    // 说明文字自己不换行，写长了会被从中间省略掉
+    for kind in KINDS {
+        if let Some(note) = kind.note() {
+            assert!(fits_a_note_line(note), "{kind:?}：{note}");
+        }
+    }
+    for note in [LEVELS_NOTE, LEVELS_NO_RANGE] {
+        assert!(fits_a_note_line(note), "{note}");
+    }
 }
 
 #[test]
