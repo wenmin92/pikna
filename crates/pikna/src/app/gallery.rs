@@ -23,8 +23,9 @@ use super::{App, Drag, DONE_FLASH};
 use crate::config::{DEFAULT_GALLERY_NAMES, DEFAULT_GALLERY_SIZE, GALLERY_SIZE};
 use crate::keymap::{Button, DragRole, Mods, Trigger, Wheel};
 use crate::platform;
-use crate::source::Source;
-use crate::thumbs::Slot;
+use crate::platform::clock::local_civil;
+use crate::source::{human_size, Source};
+use crate::thumbs::{About, Slot};
 use crate::ui::gallery::{step, Cell, Footer, Grid, Lay, Move};
 use crate::ui::overlay::Tone;
 use crate::ui::strip::Face;
@@ -164,12 +165,31 @@ fn resynced(found: Option<usize>, old: usize, count: usize) -> usize {
     found.unwrap_or_else(|| old.min(count.saturating_sub(1)))
 }
 
-/// 底栏上的字：左边是选中那张的名字，右边是第几张与操作提示。
-fn footer(name: String, sel: usize, count: usize) -> Footer {
+/// 底栏上的字：左边是选中那张的名字，后面淡淡地跟着它的详情（见 [`detail_of`]），
+/// 右边是第几张与操作提示。
+fn footer(name: String, detail: String, sel: usize, count: usize) -> Footer {
     Footer {
         left: name,
+        detail,
         right: format!("{} / {}   Enter 打开   Esc 返回", sel + 1, count),
     }
+}
+
+/// 选中那张的详情：原图的像素尺寸、文件大小与修改时间（本地时间，精确到分），用 “ · ” 隔开。
+/// 尺寸是缩略图做好时才记下的，没做好（或做不出来）就什么也不写；
+/// 大小与时间只有磁盘上的文件才有——压缩包里的条目取到的是压缩包本身的，不是它的，不写。
+fn detail_of(src: &Source, about: Option<About>) -> String {
+    let Some(about) = about else {
+        return String::new();
+    };
+    let mut parts = vec![format!("{}×{}", about.from.0, about.from.1)];
+    if let (Source::File(_), Some((modified, len))) = (src, about.stamp) {
+        parts.push(human_size(len));
+        if let Some(civil) = local_civil(modified) {
+            parts.push(civil.to_minute());
+        }
+    }
+    parts.join(" · ")
 }
 
 /// 画廊里拖动按下的键做什么：挪窗口；全屏时窗口动不了，也没有画面可滚，什么也不做。
@@ -450,10 +470,14 @@ impl App {
             })
             .collect();
         let name = sources.get(sel).map(Source::label).unwrap_or_default();
+        let detail = sources
+            .get(sel)
+            .map(|src| detail_of(src, self.thumbs.about(src)))
+            .unwrap_or_default();
         Some(Paint {
             lay: grid.lay,
             cells,
-            footer: footer(name, sel, grid.count),
+            footer: footer(name, detail, sel, grid.count),
         })
     }
 

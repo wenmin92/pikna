@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 
 use pikna_raster::Bitmap;
 
@@ -143,12 +144,56 @@ fn the_cursor_follows_its_file_when_the_list_changes() {
 
 #[test]
 fn the_footer_names_the_file_and_counts_from_one() {
-    let bar = footer("风景.jpg".into(), 0, 340);
+    let bar = footer("风景.jpg".into(), "4000×3000".into(), 0, 340);
     assert_eq!(bar.left, "风景.jpg");
+    assert_eq!(bar.detail, "4000×3000");
     assert!(bar.right.starts_with("1 / 340"), "{}", bar.right);
     assert!(bar.right.contains("Enter") && bar.right.contains("Esc"));
-    let last = footer(String::new(), 339, 340);
+    let last = footer(String::new(), String::new(), 339, 340);
     assert!(last.right.starts_with("340 / 340"), "{}", last.right);
+}
+
+fn about(w: usize, h: usize, stamp: Option<(SystemTime, u64)>) -> Option<About> {
+    Some(About {
+        from: (w, h),
+        stamp,
+    })
+}
+
+#[test]
+fn the_details_are_the_pixel_size_the_bytes_and_the_minute_it_was_saved() {
+    let saved = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    let src = Source::file("trip/a.jpg");
+    let detail = detail_of(&src, about(4000, 3000, Some((saved, 2_411_724))));
+    let minute = local_civil(saved).expect("本机能给出本地时间").to_minute();
+    assert_eq!(detail, format!("4000×3000 · 2.3 MB · {minute}"));
+    // 三段用 “ · ” 隔开，和信息条里一样
+    assert_eq!(detail.matches(" · ").count(), 2);
+}
+
+#[test]
+fn nothing_is_written_until_the_thumbnail_has_told_the_pixel_size() {
+    let src = Source::file("trip/a.jpg");
+    assert_eq!(detail_of(&src, None), "");
+}
+
+#[test]
+fn a_picture_inside_an_archive_gets_its_pixel_size_only_because_the_stamp_is_the_archives() {
+    let saved = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    let entry = Source::Entry {
+        archive: "trip.zip".into(),
+        name: "day1/a.jpg".into(),
+    };
+    assert_eq!(
+        detail_of(&entry, about(640, 427, Some((saved, 9_999_999)))),
+        "640×427"
+    );
+}
+
+#[test]
+fn a_file_whose_stamp_could_not_be_read_still_gets_its_pixel_size() {
+    let src = Source::file("trip/a.jpg");
+    assert_eq!(detail_of(&src, about(1, 2, None)), "1×2");
 }
 
 #[test]

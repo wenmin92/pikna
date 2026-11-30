@@ -3,7 +3,7 @@
 //! 本模块只管版面（几列、哪一格在哪、点到了哪一格、该先做哪几张）、键盘怎么挪与绘制；
 //! 缩略图从哪来、打开了怎么翻页由 [`crate::app`] 里的 `gallery` 管。
 //! 排法：一格是方形的缩略图框，开着“显示名字”时下面再带一行名字；每行放得下几格就放几格，
-//! 整排在窗口里居中；窗口底部留一条底栏（名字、第几张、操作提示）；
+//! 整排在窗口里居中；窗口底部留一条底栏（名字与详情、第几张、操作提示）；
 //! 内容比窗口高时竖向滚动，滚动量是内容坐标里的像素数（0 是最顶上）。
 
 use std::ops::Range;
@@ -26,6 +26,9 @@ const NAME_ON: u32 = 0xFFFFFFFF;
 
 /// 看得见的行之外，上下各多备几行缩略图的行数下限：滚过去时那几行已经好了。
 const MIN_AHEAD_ROWS: usize = 2;
+
+/// 底栏上名字至少留这么多个字宽，才值得把详情挤到它后面（见 `draw_footer`）。
+const NAME_KEEP_EM: i32 = 12;
 
 /// 画廊的尺寸（物理像素）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -355,6 +358,8 @@ pub struct Cell {
 pub struct Footer {
     /// 左边：名字。
     pub left: String,
+    /// 名字后面淡淡的一段：尺寸、文件大小、修改时间之类；没有就是空串。
+    pub detail: String,
     /// 右边：第几张、操作提示。
     pub right: String,
 }
@@ -433,7 +438,9 @@ pub fn draw(c: &mut Canvas, text: &mut Text, em: u32, lay: &Lay, cells: &[Cell],
     draw_footer(c, text, em, lay, footer);
 }
 
-/// 窗口底部的底栏：左边名字，右边第几张与操作提示。
+/// 窗口底部的底栏：左边名字，名字后面淡淡地跟着详情，右边第几张与操作提示。
+/// 窗口窄了先让详情：把名字挤到只剩 [`NAME_KEEP_EM`] 个字宽（名字本来就短的，是它自己的宽度）
+/// 还是放不下详情，就不写详情，名字照旧占满。
 fn draw_footer(c: &mut Canvas, text: &mut Text, em: u32, lay: &Lay, footer: &Footer) {
     let (w, h) = (c.w as i32, c.h as i32);
     let y = h - lay.footer;
@@ -446,6 +453,17 @@ fn draw_footer(c: &mut Canvas, text: &mut Text, em: u32, lay: &Lay, footer: &Foo
     let right = text.width(&footer.right, em);
     text.draw(c, w - lay.pad - right, ty, &footer.right, em, DIM);
     let room = (w - 3 * lay.pad - right).max(0);
+    if !footer.detail.is_empty() {
+        let gap = em as i32 * 2;
+        let name_room = room - gap - text.width(&footer.detail, em);
+        let need = text.width(&footer.left, em).min(NAME_KEEP_EM * em as i32);
+        if name_room >= need {
+            let left = text.ellipsize(&footer.left, em, name_room);
+            let shown = text.draw(c, lay.pad, ty, &left, em, NAME_ON);
+            text.draw(c, lay.pad + shown + gap, ty, &footer.detail, em, DIM);
+            return;
+        }
+    }
     let left = text.ellipsize(&footer.left, em, room);
     text.draw(c, lay.pad, ty, &left, em, NAME_ON);
 }

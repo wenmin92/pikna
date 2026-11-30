@@ -4,7 +4,8 @@
 //!   所以放在几条低优先级的后台线程里做，主线程只收结果；只做眼前用得上的——
 //!   要看的那几张（见 [`Thumbs::want`]），名单一换，还没开始的就作废；
 //! - 缓存：按最近使用淘汰，总内存有上限；做不出来的也记下来，不会一遍遍重试；
-//!   条目带文件的修改时间与长度，文件被改过就视为过期（做法同 [`crate::cache`]）；
+//!   条目带文件的修改时间与长度，文件被改过就视为过期（做法同 [`crate::cache`]），
+//!   还带着原图的像素尺寸（缩小之后就没处知道了，画廊的底栏要写）；
 //! - 缩略图只缩小、不放大：本来就比格子小的图保持原样，由画的人居中；
 //! - 不存盘：关掉程序就没了，下次再看要重新生成。
 
@@ -50,10 +51,14 @@ pub fn shrink(bmp: Bitmap, side: usize) -> Bitmap {
     bmp.resized(fit(bmp.w), fit(bmp.h), filter)
 }
 
-/// 解出 `src` 的第一帧（动画只取头一幅，多页文档只取第一页），缩成缩略图。
-fn make(src: &Source, side: usize) -> Result<Bitmap, String> {
+/// 缩略图，连同原图的像素尺寸（宽，高）：缩小之后就不知道了，只有解码的这一刻看得到。
+type Made = (Bitmap, (usize, usize));
+
+/// 解出 `src` 的第一帧（动画只取头一幅，多页文档只取第一页），缩成缩略图，并交回原图有多大。
+fn make(src: &Source, side: usize) -> Result<Made, String> {
     let first = codec::first_frame(src.decode()?)?;
-    Ok(shrink(first, side))
+    let from = (first.w, first.h);
+    Ok((shrink(first, side), from))
 }
 
 /// 一张图的缩略图：做好了，或者做不出来（附原因，画占位符时用）。
@@ -81,6 +86,18 @@ pub struct Done {
     /// 这一张是按多大的边长做的。
     pub side: usize,
     pub slot: Slot,
+    /// 原图的像素尺寸（宽，高）；做不出来的是 `(0, 0)`。
+    pub from: (usize, usize),
+}
+
+/// 缩略图顺带记下的原图的情况，画廊的底栏用（见 [`Cache::about`]）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct About {
+    /// 原图的像素尺寸（宽，高）。
+    pub from: (usize, usize),
+    /// 开始做时文件的修改时间与长度；不来自磁盘的图是 `None`。
+    /// 压缩包里的条目取到的是压缩包本身的，别当成条目的。
+    pub stamp: Stamp,
 }
 
 struct Entry {
@@ -88,6 +105,7 @@ struct Entry {
     side: usize,
     stamp: Stamp,
     slot: Slot,
+    from: (usize, usize),
     used: u64,
 }
 
@@ -147,6 +165,19 @@ impl Cache {
             .map(|e| &e.slot)
     }
 
+    /// 这张图做好了的缩略图顺带记下的情况（不论哪种大小）；还没做好、做失败的是 `None`。
+    /// 同样不核对文件、不算使用（见 [`Cache::peek`]）。
+    pub fn about(&self, src: &Source) -> Option<About> {
+        self.map
+            .get(src)?
+            .iter()
+            .find(|e| matches!(e.slot, Slot::Ready(_)))
+            .map(|e| About {
+                from: e.from,
+                stamp: e.stamp,
+            })
+    }
+
     /// 同一张图别的大小里最接近 `side` 的、做好了的那一张（没有就是 `None`；做失败的不算）：
     /// 要的大小还没做好时拿它先顶着，做好了再换。返回（它是按多大的边长做的，它）；
     /// 同样不核对文件、不算使用（见 [`Cache::peek`]）。
@@ -175,6 +206,7 @@ impl Cache {
             stamp: done.stamp,
             used: self.tick,
             slot: done.slot,
+            from: done.from,
         };
         self.total += entry.slot.bytes();
         let entries = self.map.entry(done.src).or_default();
@@ -240,7 +272,7 @@ impl Cache {
     }
 }
 
-type Make = fn(&Source, usize) -> Result<Bitmap, String>;
+type Make = fn(&Source, usize) -> Result<Made, String>;
 type Wake = Arc<dyn Fn() + Send + Sync>;
 
 #[derive(Default)]
@@ -349,9 +381,9 @@ fn worker(shared: &Arc<Shared>, tx: &Sender<Done>, wake: &Wake, make: Make) {
         };
         let stamp = stamp_of(&src);
         // 解码库遇到损坏的文件偶尔会 panic：只算这一张做不出来，线程要接着干活
-        let slot = match guard::run_fallible("生成缩略图", || make(&src, side)) {
-            Ok(bmp) => Slot::Ready(Arc::new(bmp)),
-            Err(why) => Slot::Failed(why),
+        let (slot, from) = match guard::run_fallible("生成缩略图", || make(&src, side)) {
+            Ok((bmp, from)) => (Slot::Ready(Arc::new(bmp)), from),
+            Err(why) => (Slot::Failed(why), (0, 0)),
         };
         let idle = {
             let mut q = shared.lock();
@@ -368,6 +400,7 @@ fn worker(shared: &Arc<Shared>, tx: &Sender<Done>, wake: &Wake, make: Make) {
                 stamp,
                 side,
                 slot,
+                from,
             })
             .is_err()
         {

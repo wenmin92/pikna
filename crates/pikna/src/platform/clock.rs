@@ -26,6 +26,14 @@ impl Civil {
     pub fn time(&self) -> String {
         format!("{:02}{:02}{:02}", self.hour, self.minute, self.second)
     }
+
+    /// 给人看的写法，精确到分：`2026-11-30 14:25`。
+    pub fn to_minute(self) -> String {
+        format!(
+            "{:04}-{:02}-{:02} {:02}:{:02}",
+            self.year, self.month, self.day, self.hour, self.minute
+        )
+    }
 }
 
 /// UTC 的“距 1970-01-01 零点多少秒”换成公历（负数是 1970 年以前）。

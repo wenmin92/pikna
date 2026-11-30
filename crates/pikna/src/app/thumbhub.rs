@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use crate::source::Source;
-use crate::thumbs::{Cache, Slot, Thumbs, MIN_SIDE};
+use crate::thumbs::{About, Cache, Slot, Thumbs, MIN_SIDE};
 
 /// 缩略图服务。
 pub(super) struct Hub {
@@ -85,6 +85,11 @@ impl Hub {
     /// 取现成的缩略图；没做好（或还没人要过）就是 `None`。
     pub fn peek(&self, src: &Source, side: usize) -> Option<&Slot> {
         self.cache.peek(src, side)
+    }
+
+    /// 这张图做好了的缩略图顺带记下的情况（原图多大、文件的指纹）；没做好是 `None`（见 [`Cache::about`]）。
+    pub fn about(&self, src: &Source) -> Option<About> {
+        self.cache.about(src)
     }
 
     /// 别的大小里最接近 `side` 的、做好了的那一张，连同它是按多大的边长做的（见 [`Cache::nearest`]）。

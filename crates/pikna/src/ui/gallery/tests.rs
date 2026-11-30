@@ -446,9 +446,22 @@ fn cell(at: (i32, i32), face: Face) -> Cell {
 fn footer() -> Footer {
     Footer {
         left: "a.png".into(),
+        detail: String::new(),
         right: "1 / 3".into(),
     }
 }
+
+/// 只画底栏（没有格子），交回整块画布。
+fn drawn_footer(text: &mut Text, w: usize, h: usize, footer: &Footer) -> Vec<u32> {
+    let mut buf = Vec::new();
+    {
+        let mut c = canvas(&mut buf, w, h);
+        draw(&mut c, text, 14, &lay(), &[], footer);
+    }
+    buf
+}
+
+const DETAIL: &str = "4000×3000 · 2.3 MB · 2026-11-30 14:25";
 
 #[test]
 fn drawing_covers_the_window_with_the_background_and_a_footer_at_the_bottom() {
@@ -587,6 +600,105 @@ fn names_and_the_footer_are_written_when_a_font_is_available() {
     };
     assert!(inked(l.pad, 100), "底栏左边是名字");
     assert!(inked(w as i32 - 80, w as i32 - l.pad), "底栏右边是第几张");
+}
+
+#[test]
+fn the_details_follow_the_name_in_the_footer_when_there_is_room() {
+    let mut text = Text::new();
+    if !text.available() {
+        eprintln!("没有找到系统字体，跳过");
+        return;
+    }
+    let l = lay();
+    let name_w = text.width("a.png", 14);
+    let right_w = text.width("1 / 3", 14);
+    let detail_w = text.width(DETAIL, 14);
+    let gap = 2 * 14;
+    let w = (3 * l.pad + right_w + gap + detail_w + name_w + 20) as usize;
+    let h = 100usize;
+    let plain = drawn_footer(&mut text, w, h, &footer());
+    let mut with = footer();
+    with.detail = DETAIL.into();
+    let detailed = drawn_footer(&mut text, w, h, &with);
+    assert_ne!(plain, detailed, "详情要写出来");
+    // 名字原样在原处；多出来的字都在名字与空隙的右边
+    let y0 = h as i32 - l.footer + 1;
+    let differs_at = |x: i32| (y0..h as i32).any(|y| px(&plain, w, x, y) != px(&detailed, w, x, y));
+    let first = (0..w as i32)
+        .find(|&x| differs_at(x))
+        .expect("总有不一样的地方");
+    assert!(
+        first >= l.pad + name_w + gap - 3,
+        "详情从名字后面空出一段才开始：第 {first} 列，名字到第 {} 列",
+        l.pad + name_w
+    );
+    // 最右边那一块（第几张）一点没动
+    let last = (0..w as i32)
+        .rev()
+        .find(|&x| differs_at(x))
+        .expect("总有不一样的地方");
+    assert!(last < w as i32 - l.pad - right_w, "第几张不被详情压住");
+}
+
+#[test]
+fn the_details_give_way_when_the_footer_is_too_narrow_for_them() {
+    let mut text = Text::new();
+    if !text.available() {
+        eprintln!("没有找到系统字体，跳过");
+        return;
+    }
+    let l = lay();
+    let right_w = text.width("1 / 3", 14);
+    let name_w = text.width("a.png", 14);
+    // 名字加上右边的字刚好放得下、详情放不下
+    let w = (3 * l.pad + right_w + name_w + 10) as usize;
+    let h = 100usize;
+    let mut with = footer();
+    with.detail = DETAIL.into();
+    assert_eq!(
+        drawn_footer(&mut text, w, h, &footer()),
+        drawn_footer(&mut text, w, h, &with),
+        "挤不下就只写名字，和没有详情时一模一样"
+    );
+}
+
+#[test]
+fn a_long_name_is_cut_to_make_room_for_the_details_down_to_a_floor() {
+    let mut text = Text::new();
+    if !text.available() {
+        eprintln!("没有找到系统字体，跳过");
+        return;
+    }
+    let l = lay();
+    let long = "a-very-long-file-name-that-keeps-going-and-going-and-going-and-going.png";
+    let name_w = text.width(long, 14);
+    let right_w = text.width("1 / 3", 14);
+    let detail_w = text.width(DETAIL, 14);
+    let gap = 2 * 14;
+    let floor = NAME_KEEP_EM * 14;
+    assert!(name_w > floor + 40, "测试用的名字够长");
+    let h = 100usize;
+    let y0 = h as i32 - l.footer + 1;
+    let bar = |detail: &str| Footer {
+        left: long.into(),
+        detail: detail.into(),
+        right: "1 / 3".into(),
+    };
+    // 名字被挤到刚好比下限宽一点：详情照样写在它后面
+    let squeezed = (3 * l.pad + right_w + gap + detail_w + floor + 4) as usize;
+    let buf = drawn_footer(&mut text, squeezed, h, &bar(DETAIL));
+    let from = l.pad + floor + 4 + gap;
+    assert!(
+        (from..from + detail_w / 2).any(|x| (y0..h as i32).any(|y| px(&buf, squeezed, x, y) != BG)),
+        "名字只剩下限那么宽时详情还写着"
+    );
+    // 再窄一点，名字就要低于下限了：详情让位，名字占满
+    let cramped = (3 * l.pad + right_w + gap + detail_w + floor - 20) as usize;
+    assert_eq!(
+        drawn_footer(&mut text, cramped, h, &bar("")),
+        drawn_footer(&mut text, cramped, h, &bar(DETAIL)),
+        "名字比下限还窄就不写详情"
+    );
 }
 
 #[test]

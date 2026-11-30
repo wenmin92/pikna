@@ -97,6 +97,15 @@ fn the_date_and_time_are_written_without_separators_and_padded() {
 }
 
 #[test]
+fn the_minute_form_for_people_has_separators_and_drops_the_seconds() {
+    assert_eq!(
+        civil(2026, 11, 30, 14, 25, 59).to_minute(),
+        "2026-11-30 14:25"
+    );
+    assert_eq!(civil(987, 1, 2, 3, 4, 5).to_minute(), "0987-01-02 03:04");
+}
+
+#[test]
 fn local_time_is_a_whole_time_zone_away_from_utc() {
     let now = SystemTime::now();
     let local = local_civil(now).expect("本机能给出本地时间");

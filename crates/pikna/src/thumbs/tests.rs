@@ -30,6 +30,7 @@ fn done(src: &Source, side: usize, slot: Slot) -> Done {
         stamp: None,
         side,
         slot,
+        from: (0, 0),
     }
 }
 
@@ -163,8 +164,9 @@ fn quadrants_png(w: usize, h: usize) -> Vec<u8> {
 fn a_real_picture_becomes_a_small_one_with_the_same_look() {
     let dir = TempDir::new("real");
     let path = dir.write("quad.png", &quadrants_png(400, 200));
-    let thumb = make(&Source::file(&path), 50).unwrap();
+    let (thumb, from) = make(&Source::file(&path), 50).unwrap();
     assert_eq!(size_of(&thumb), (50, 25));
+    assert_eq!(from, (400, 200), "原图的尺寸是缩小之前的");
     // 四块的中心还是各自的颜色
     let at = |x: usize, y: usize| thumb.px[y * thumb.w + x];
     assert_eq!(at(12, 6), 0xFFFF0000);
@@ -213,6 +215,59 @@ fn a_stored_thumbnail_can_be_looked_at_and_is_fresh() {
     assert!(cache.fresh(&src, SIDE));
     assert_eq!(cache.len(), 1);
     assert_eq!(cache.bytes(), cost(40, 30));
+}
+
+#[test]
+fn what_the_thumbnail_learned_about_the_original_stays_with_it() {
+    let mut cache = Cache::new(1 << 20);
+    let src = file("a.png");
+    assert_eq!(cache.about(&src), None, "还没做");
+    let mut first = done(&src, SIDE, ready(40, 30));
+    first.from = (4000, 3000);
+    cache.put(first, &[]);
+    let known = About {
+        from: (4000, 3000),
+        stamp: None,
+    };
+    assert_eq!(cache.about(&src), Some(known));
+    // 别的大小也做好了：说的还是同一张原图
+    let mut second = done(&src, 160, ready(160, 120));
+    second.from = (4000, 3000);
+    cache.put(second, &[]);
+    assert_eq!(cache.about(&src), Some(known));
+    cache.remove(&src);
+    assert_eq!(cache.about(&src), None, "缩略图丢了，记着的也一起没了");
+}
+
+#[test]
+fn a_failure_has_nothing_to_say_about_the_original_but_a_success_of_another_size_does() {
+    let mut cache = Cache::new(1 << 20);
+    let src = file("odd.png");
+    cache.put(done(&src, 64, Slot::Failed("坏了".into())), &[]);
+    assert_eq!(cache.about(&src), None);
+    let mut good = done(&src, 160, ready(160, 120));
+    good.from = (1600, 1200);
+    cache.put(good, &[]);
+    assert_eq!(cache.about(&src).map(|a| a.from), Some((1600, 1200)));
+}
+
+#[test]
+fn the_files_fingerprint_comes_back_with_the_original_size() {
+    let dir = TempDir::new("about");
+    let path = dir.write("about.png", b"x");
+    let src = Source::file(&path);
+    let mut cache = Cache::new(1 << 20);
+    let mut result = done_for_file(&src, SIDE);
+    result.from = (8, 8);
+    let stamp = result.stamp;
+    cache.put(result, &[]);
+    assert_eq!(
+        cache.about(&src),
+        Some(About {
+            from: (8, 8),
+            stamp
+        })
+    );
 }
 
 #[test]
@@ -429,7 +484,7 @@ fn gate_is_open(name: &str) -> bool {
 }
 
 /// 记录调用；名字含 `-gate` 的要等对应前缀被放行；含 `bad` 的失败；`boom-` 开头的 panic。
-fn fake(src: &Source, side: usize) -> Result<Bitmap, String> {
+fn fake(src: &Source, side: usize) -> Result<Made, String> {
     let name = src.label();
     CALLS.lock().unwrap().push((name.clone(), side));
     let started = Instant::now();
@@ -445,8 +500,11 @@ fn fake(src: &Source, side: usize) -> Result<Bitmap, String> {
     if name.contains("bad") {
         return Err(format!("{name} 坏了"));
     }
-    Ok(solid(side.min(8), 3, 0xFF112233))
+    Ok((solid(side.min(8), 3, 0xFF112233), FAKE_ORIGINAL))
 }
+
+/// `fake` 声称原图有多大。
+const FAKE_ORIGINAL: (usize, usize) = (640, 480);
 
 fn calls_of(prefix: &str) -> Vec<(String, usize)> {
     CALLS
@@ -505,6 +563,8 @@ fn results_come_back_with_their_side_and_wake_the_main_thread() {
     assert!(got.iter().all(|d| d.side == 96));
     assert!(matches!(&got[0].slot, Slot::Failed(why) if why == "deliver-bad.png 坏了"));
     assert!(matches!(&got[1].slot, Slot::Ready(bmp) if size_of(bmp) == (8, 3)));
+    assert_eq!(got[1].from, FAKE_ORIGINAL, "做好的带着原图的尺寸");
+    assert_eq!(got[0].from, (0, 0), "做不出来的没有尺寸可报");
     assert!(wakes.load(Ordering::SeqCst) >= 2);
 }
 
