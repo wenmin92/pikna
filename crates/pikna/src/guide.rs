@@ -46,6 +46,7 @@ const KEY_GROUPS: &[(&str, &[Action])] = &[
             Action::Info,
             Action::Exif,
             Action::PickColor,
+            Action::ChannelNext,
         ],
     ),
     (
@@ -131,6 +132,7 @@ const SHORT: &[(Action, &str)] = &[
     (Action::Info, "信息条"),
     (Action::Exif, "详细信息"),
     (Action::PickColor, "取色"),
+    (Action::ChannelNext, "颜色通道"),
     (Action::Pause, "暂停 / 继续"),
     (Action::FramePrev, "上一帧 / 页"),
     (Action::FrameNext, "下一帧 / 页"),

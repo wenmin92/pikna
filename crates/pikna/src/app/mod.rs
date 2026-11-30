@@ -19,6 +19,7 @@
 
 mod actions;
 mod animation;
+mod channel;
 mod chrome;
 mod clicks;
 mod clipboard;
@@ -62,7 +63,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use pikna_raster::Quality;
+use pikna_raster::{Plane, Quality};
 use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::WindowEvent;
@@ -78,9 +79,9 @@ use crate::cache::Cache;
 use crate::compare::{self, Compare};
 use crate::config::{
     Settings, DEFAULT_BACKGROUND, DEFAULT_BORDER, DEFAULT_BORDER_WIDTH, DEFAULT_CACHE_MB,
-    DEFAULT_CORNER_REACH, DEFAULT_CORNER_ZOOM, DEFAULT_EDIT_DOCK, DEFAULT_EDIT_STATUS,
-    DEFAULT_FLASH_TIME, DEFAULT_FONT_SIZE, DEFAULT_NAVIGATOR, DEFAULT_ON_TOP, DEFAULT_PAN_STEP,
-    DEFAULT_PASTE_PATH, DEFAULT_PRELOAD, DEFAULT_PRELOAD_MAX_MB, DEFAULT_WRAP,
+    DEFAULT_CHANNEL_COLOR, DEFAULT_CORNER_REACH, DEFAULT_CORNER_ZOOM, DEFAULT_EDIT_DOCK,
+    DEFAULT_EDIT_STATUS, DEFAULT_FLASH_TIME, DEFAULT_FONT_SIZE, DEFAULT_NAVIGATOR, DEFAULT_ON_TOP,
+    DEFAULT_PAN_STEP, DEFAULT_PASTE_PATH, DEFAULT_PRELOAD, DEFAULT_PRELOAD_MAX_MB, DEFAULT_WRAP,
 };
 use crate::edit::{EditOp, History};
 use crate::folder::{kind_of, FileList, Kind};
@@ -276,6 +277,10 @@ pub struct App {
     picker: bool,
     /// 取色点一下复制哪种写法（`view.pick_format`）。
     pick_format: PickFormat,
+    /// 正在只看一个颜色通道（见 [`channel`]）；`None` 是看彩色的原样。
+    channel: Option<Plane>,
+    /// 看通道时红、绿、蓝用各自的颜色画，而不是灰度（`view.channel_color`）。
+    channel_tinted: bool,
     /// 正拖着窗口的角（见 [`resize`]）。
     resizing: Option<CornerResize>,
     /// 光标现在是角上的斜向箭头。
@@ -489,6 +494,8 @@ impl App {
             open_zoom: OpenZoom::default(),
             picker: false,
             pick_format: PickFormat::default(),
+            channel: None,
+            channel_tinted: DEFAULT_CHANNEL_COLOR,
             resizing: None,
             corner_cursor: false,
             sheet: None,

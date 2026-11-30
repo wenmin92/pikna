@@ -73,6 +73,8 @@ pub struct Config {
     pub open_zoom: Option<OpenZoom>,
     /// 取色（`pick-color`）点一下复制哪种写法的颜色值；没写就是 [`PickFormat::Hex`]。
     pub pick_format: Option<PickFormat>,
+    /// 颜色通道查看（`channel-next`）里红、绿、蓝用各自的颜色画，而不是灰度；没写就是灰度。
+    pub channel_color: Option<bool>,
     /// `[slideshow]`：每张停留多久、播到最后一张之后要不要回到第一张、开始时进不进全屏；
     /// 没写就用内置的。
     pub slideshow_interval: Option<Duration>,
@@ -184,6 +186,7 @@ pub const DEFAULT_UNDO_STEPS: u32 = 32;
 pub const DEFAULT_UNDO_MB: u32 = 768;
 pub const DEFAULT_EDIT_DOCK: bool = true;
 pub const DEFAULT_EDIT_STATUS: bool = true;
+pub const DEFAULT_CHANNEL_COLOR: bool = false;
 pub const DEFAULT_PASTE_PATH: bool = true;
 pub const DEFAULT_RENAME_START: u32 = batch::DEFAULT_START;
 pub const DEFAULT_RENAME_DIGITS: u32 = batch::DEFAULT_DIGITS;
@@ -382,6 +385,12 @@ impl Config {
                                 ),
                             ),
                         }
+                    }
+                    continue;
+                }
+                "channel_color" => {
+                    if let Some(v) = problems.want(e, "true 或 false", Value::as_bool) {
+                        self.channel_color = Some(v);
                     }
                     continue;
                 }

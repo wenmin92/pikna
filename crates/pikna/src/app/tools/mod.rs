@@ -40,7 +40,7 @@ use winit::window::CursorIcon;
 pub(super) use self::export::{remembered_choice as remembered_save_choice, Choice as SaveChoice};
 pub(super) use self::filter::Kind as FilterKind;
 use self::perspective::Warp;
-pub(super) use self::preview::Preview;
+pub(super) use self::preview::{Effect, Preview};
 use self::rotate::Rotation;
 pub(super) use self::settings::{Job as DefaultsJob, Landing as SettingsLanding};
 pub(super) use self::settings_window::SettingsWindow;
@@ -877,8 +877,9 @@ impl App {
         self.close_help();
         self.pick_off();
         self.tool = Some(tool);
-        // 动画停在当前这一帧：滤镜、裁剪与另存为都是对着一帧在调，关了面板再接着播
-        // （转换、改名与文件列表、命令面板不管动画）
+        // 动画停在当前这一帧：滤镜、裁剪与另存为都是对着一帧在调，关了面板再接着播；
+        // 只看一个通道的也回到彩色：面板调的、识别的都是图本身，画面得是它的样子
+        // （转换、改名与文件列表、命令面板不管动画，也不碍着看通道）
         if !matches!(
             kind,
             ToolKind::Convert
@@ -888,6 +889,7 @@ impl App {
                 | ToolKind::Palette
         ) {
             self.anim_at = None;
+            self.channel_off();
         }
         self.make_room_for_tool();
         self.pump_estimate();

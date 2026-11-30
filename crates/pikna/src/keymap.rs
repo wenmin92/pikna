@@ -128,6 +128,8 @@ action_names! {
     Info => ("info", "常驻信息条开关"),
     Exif => ("exif", "详细信息面板开关（EXIF、色彩配置、文件里夹带的文字）"),
     PickColor => ("pick-color", "取色开关：指针下那一点的颜色显示在信息条里，点一下复制颜色值（写法见 view.pick_format）"),
+    ChannelNext => ("channel-next", "颜色通道：依次只看红、绿、蓝（有透明度的图再加透明度），再按一次回到彩色；只是换个看法，不改图"),
+    ChannelPrev => ("channel-prev", "上一个颜色通道：倒着切，从彩色回到最后一个通道"),
     Fullscreen => ("fullscreen", "全屏开关"),
     Slideshow => ("slideshow", "幻灯片开关（自动翻页，会进入全屏）"),
     Pause => ("pause", "动画暂停 / 继续播放"),
@@ -229,6 +231,8 @@ pub const GROUPS: &[(&str, &[Action])] = &[
             Action::Info,
             Action::Exif,
             Action::PickColor,
+            Action::ChannelNext,
+            Action::ChannelPrev,
         ],
     ),
     (
@@ -866,6 +870,8 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("I", "info"),
     ("E", "exif"),
     ("K", "pick-color"),
+    ("X", "channel-next"),
+    ("Shift+X", "channel-prev"),
     ("F5", "slideshow"),
     ("P", "pause"),
     (",", "frame-prev"),
@@ -1097,6 +1103,7 @@ pub fn template() -> String {
 #                          # fit-width 宽占满（长图从上看起）；fit-height 高占满；fill 盖满窗口；keep 沿用上一张
 # pick_format = \"hex\"      # 取色点一下复制的写法：hex 如 #3a7bd5；rgb 如 rgb(58, 123, 213)；hsl 如 hsl(215, 65%, 53%)；
 #                          # hsv 如 hsv(215, 73%, 84%)；cmyk 如 cmyk(73%, 42%, 0%, 16%)
+# channel_color = false    # 颜色通道查看（按 X）里红、绿、蓝用各自的颜色画；false 是灰度（透明度总是灰度）
 
 [browse]
 # wrap = true      # 翻到最后一张再往后翻，回到第一张；改成 false 就停在头尾

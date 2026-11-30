@@ -50,6 +50,11 @@ pub enum Action {
     /// 取色：开着时指针下那一点的颜色显示在信息条里，点一下复制它的颜色值；再按一次或按 Esc 退出。
     /// 没有工具栏按钮，只出现在右键菜单与快捷键里。
     PickColor,
+    /// 颜色通道：依次只看红、绿、蓝（图有透明度再加一档透明度），再按一次回到彩色；
+    /// 只是换个看法，不改图。没有工具栏按钮，只出现在右键菜单与快捷键里。
+    ChannelNext,
+    /// 倒着切通道。没有工具栏按钮，也不在右键菜单里，只有快捷键。
+    ChannelPrev,
     Open,
     /// 从剪贴板打开：里面是文件（文件管理器里复制的）就打开它，是图像（截图、网页上“复制图片”）
     /// 就当作一张没有文件的图来看。没有工具栏按钮，只出现在右键菜单与快捷键里。
@@ -261,6 +266,8 @@ impl Action {
             | Action::PanToBottom
             | Action::ZoomTo(_)
             | Action::PickColor
+            | Action::ChannelNext
+            | Action::ChannelPrev
             | Action::Open
             | Action::Paste
             | Action::Save
@@ -548,6 +555,8 @@ pub struct Look {
     pub compare_on: bool,
     /// 取色开着（菜单上打勾；开着的永远能关掉）。
     pub pick_on: bool,
+    /// 正在只看一个通道（菜单上打勾；开着的永远能关掉）。
+    pub channel_on: bool,
     /// 有原图可对比：这张图改过，撤销历史里留着改之前的样子。
     pub has_original: bool,
     /// 编辑视图里开着一块对着这张图改的面板（缩放、裁剪、滤镜……）：
@@ -596,6 +605,11 @@ impl Look {
             // 开着的永远能关掉
             Action::PickColor => {
                 self.pick_on || (self.has_picture && !self.tool_open && !self.compare_on)
+            }
+            // 看通道换的是画面本身：对比（画面是原图或分屏）与面板开着（画面是面板的预览）时让位；
+            // 开着的永远能退回彩色
+            Action::ChannelNext | Action::ChannelPrev => {
+                self.channel_on || (self.has_picture && !self.tool_open && !self.compare_on)
             }
             Action::RotateLeft
             | Action::RotateRight
@@ -707,6 +721,7 @@ impl Look {
             Action::Exif => self.exif_on,
             Action::Help => self.help_on,
             Action::PickColor => self.pick_on,
+            Action::ChannelNext | Action::ChannelPrev => self.channel_on,
             Action::Fullscreen => self.fullscreen_on,
             Action::Slideshow => self.slideshow_on,
             Action::Pause => self.paused,

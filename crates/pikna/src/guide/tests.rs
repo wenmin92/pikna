@@ -373,7 +373,8 @@ fn the_only_default_keys_left_off_the_list_are_the_rare_ones() {
             "pan-to-top",
             "pan-to-bottom",
             "blur",
-            "sharpen"
+            "sharpen",
+            "channel-prev"
         ],
         "这些命令有默认键，却没有进清单；{listed:?}"
     );

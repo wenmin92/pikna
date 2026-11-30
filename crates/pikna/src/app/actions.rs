@@ -200,6 +200,7 @@ const MENU: &[Item] = &[
     Item::Act(Action::Info, "显示信息"),
     Item::Act(Action::Exif, "详细信息（EXIF）"),
     Item::Act(Action::PickColor, "取色"),
+    Item::Act(Action::ChannelNext, "颜色通道"),
     Item::Sep,
     Item::Act(Action::Copy, "复制图像"),
     Item::Act(Action::CopyFile, "复制文件"),
@@ -359,6 +360,10 @@ pub(super) fn disabled_reason(action: Action, look: &Look) -> Option<&'static st
         Action::PickColor if !look.tool_open && look.compare_on => {
             Some("对比原图时取不了色，先切回编辑后的画面")
         }
+        // 同理：对比时画面是原图或分屏，看通道换的是这张图自己的画面
+        Action::ChannelNext | Action::ChannelPrev if !look.tool_open && look.compare_on => {
+            Some("对比原图时看不了通道，先切回编辑后的画面")
+        }
         // 多页文档（多页 TIFF、PDF……）的页有批量转换管着；单张的图没有帧可导。
         // 面板开着时原因看得见（先关面板）
         Action::ExportFrames if !look.tool_open && !look.is_animation => Some(if look.animated {
@@ -406,6 +411,7 @@ impl App {
             edit_view: self.edit_view,
             compare_on: self.compare_mode().is_comparing(),
             pick_on: self.picker,
+            channel_on: self.channel.is_some(),
             has_original: self.has_original(),
             tool_switchable: self.edit_view && self.tool.as_ref().is_some_and(Tool::edits_picture),
             ..Look::default()
@@ -498,8 +504,9 @@ impl App {
             Action::Redo => self.redo(),
             Action::EditView => self.toggle_edit_view(),
             Action::Compare => {
-                // 对比时看的不是现在这张的像素，取色让位
+                // 对比时看的不是现在这张的像素，取色、看通道都让位
                 self.pick_off();
+                self.channel_off();
                 self.cycle_compare();
             }
             Action::EditMenu(n) => self.show_bar_menu(el, n),
@@ -512,6 +519,8 @@ impl App {
             }
             Action::Exif => self.toggle_sheet(),
             Action::PickColor => self.toggle_pick(),
+            Action::ChannelNext => self.step_channel(1),
+            Action::ChannelPrev => self.step_channel(-1),
             Action::Help => self.toggle_help(),
             Action::Fullscreen => self.toggle_fullscreen(),
             Action::Slideshow => self.toggle_slideshow(),
@@ -549,10 +558,10 @@ impl App {
             Action::Last => self.attempt(el, Pending::Last),
             Action::FileList => self.open_tool(ToolKind::Files),
             Action::Escape => {
-                // 一层层退：先放下拖到一半的框，再退出取色，再停幻灯片，再收起面板（操作一览、详细信息），
-                // 然后收起对比、退出编辑视图，再退出全屏，最后才退出程序
-                if self.cancel_band() || self.pick_off() {
-                    // 框、取色收起来就是这一下 Esc 的全部
+                // 一层层退：先放下拖到一半的框，再退出取色、回到彩色（看通道），再停幻灯片，
+                // 再收起面板（操作一览、详细信息），然后收起对比、退出编辑视图，再退出全屏，最后才退出程序
+                if self.cancel_band() || self.pick_off() || self.channel_off() {
+                    // 框、取色、通道收起来就是这一下 Esc 的全部
                 } else if self.slideshow.is_some() {
                     self.stop_slideshow();
                 } else if self.close_help() || self.close_sheet() {
@@ -966,6 +975,91 @@ mod tests {
             "标签后面该接着快捷键提示：{label:?}"
         );
         assert!(label.ends_with('K'), "{label:?}");
+    }
+
+    #[test]
+    fn the_channel_view_needs_a_picture_and_an_open_one_can_always_be_left() {
+        let picture = Look {
+            has_picture: true,
+            ..Look::default()
+        };
+        for action in [Action::ChannelNext, Action::ChannelPrev] {
+            let usable = |look: Look| look.enabled(action);
+            assert!(!usable(Look::default()), "没有图没东西可看");
+            assert!(usable(picture));
+            // 面板开着（画面是它的预览）、对比原图时不能开
+            assert!(!usable(Look {
+                tool_open: true,
+                ..picture
+            }));
+            assert!(!usable(Look {
+                compare_on: true,
+                ..picture
+            }));
+            // 已经开着的，什么时候都退得回彩色
+            for (n, look) in [
+                Look {
+                    channel_on: true,
+                    ..Look::default()
+                },
+                Look {
+                    channel_on: true,
+                    tool_open: true,
+                    ..picture
+                },
+                Look {
+                    channel_on: true,
+                    compare_on: true,
+                    ..picture
+                },
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                assert!(usable(look), "{action:?} 第 {n} 种开着的状态退不回去");
+            }
+            // 菜单项上打勾，跟着开关走
+            assert!(!picture.active(action));
+            assert!(Look {
+                channel_on: true,
+                ..picture
+            }
+            .active(action));
+        }
+        // 对比时灰着，原因说得清；面板开着时原因看得见（先关面板），不用说
+        let comparing = Look {
+            compare_on: true,
+            ..picture
+        };
+        let why = disabled_reason(Action::ChannelNext, &comparing).expect("对比时该说原因");
+        assert!(why.contains("对比"), "{why}");
+        assert_eq!(disabled_reason(Action::ChannelNext, &picture), None);
+        let panel = Look {
+            tool_open: true,
+            ..picture
+        };
+        assert_eq!(disabled_reason(Action::ChannelPrev, &panel), None);
+        // 右键菜单里有“颜色通道”（下一个），倒着切的只有快捷键；默认键是 X 与 Shift+X
+        let (entries, actions) = build(&picture, &Keymap::defaults(), &[]);
+        let id = actions
+            .iter()
+            .position(|a| *a == Action::ChannelNext)
+            .expect("右键菜单里要有“颜色通道”") as u32
+            + 1;
+        assert!(
+            !actions.contains(&Action::ChannelPrev),
+            "倒着切不进右键菜单"
+        );
+        let (label, enabled) = find(&entries, id).unwrap();
+        assert!(enabled);
+        assert!(
+            label.starts_with("颜色通道\t") && label.ends_with('X'),
+            "标签后面该接着快捷键提示：{label:?}"
+        );
+        let keys = Keymap::defaults();
+        assert_eq!(keys.hint(Action::ChannelPrev).as_deref(), Some("Shift+X"));
+        let (entries, _) = build(&Look::default(), &Keymap::defaults(), &[]);
+        assert_eq!(find(&entries, id).map(|(_, on)| on), Some(false));
     }
 
     #[test]

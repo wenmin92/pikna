@@ -415,6 +415,12 @@ pub(super) fn paint_marks(
     }
 }
 
+/// 画面左上角的一枚小标签（看通道时的“红色通道”之类），位置与对比时的“原图”一样。
+pub(super) fn paint_chip(c: &mut Canvas, text: &mut Text, em: u32, field: Field, label: &str) {
+    let margin = (em as f32 * 0.6).round() as i32;
+    overlay::chip(c, text, em, margin, field.clear_top + margin, label);
+}
+
 /// 竖着贯穿画面的分界线，正中一个带左右小箭头的握柄（提示它能拖）。
 fn draw_divider(c: &mut Canvas, em: u32, x: i32) {
     let height = c.h;

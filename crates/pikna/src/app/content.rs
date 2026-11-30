@@ -129,6 +129,8 @@ impl App {
         // 重新载入出来的图和原来一样大：窗口与视图都不动
         let kept = reload::reusable(self.keep_view.take(), src, pic.size());
         self.pic = Some(pic);
+        // 只看着某个通道翻到这张图：它没有的通道（透明度）就退回彩色
+        self.channel_fit();
         self.restart_animation();
         self.shown = Some(src.clone());
         self.forget_edits();

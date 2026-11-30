@@ -8,7 +8,10 @@ use pikna_raster::Placement;
 
 use super::edit_view::{self, Sides};
 use super::frame;
-use super::{App, Flash, Modal, Toast, ToastKind, INFO_TOAST, LOADING_HINT_DELAY, ZOOM_TOAST};
+use super::tools::Effect;
+use super::{
+    channel, App, Flash, Modal, Toast, ToastKind, INFO_TOAST, LOADING_HINT_DELAY, ZOOM_TOAST,
+};
 use crate::compare;
 use crate::picture::Picture;
 use crate::ui::canvas::Canvas;
@@ -199,6 +202,8 @@ impl App {
         } else {
             None
         };
+        // 只看一个通道（对比时让位：那时画面是原图或分屏）
+        let shown_plane = self.channel.filter(|_| before.is_none());
         // 面板开着也要让位：改图的面板在用这片画面，图打不开时只有错误说明
         let sheet_shown = self.tool.is_none() && self.error.is_none() && self.pic.is_some();
         // 操作一览与图无关：没有图的欢迎页、打不开的错误页上也能看
@@ -273,41 +278,57 @@ impl App {
                 }
                 None => {
                     // 另存为面板开着且打开了预览：换成压缩之后的样子（尺寸与原图相同，视图照旧）
-                    let shown: &Picture = self
-                        .tool
-                        .as_ref()
-                        .and_then(|t| t.preview_picture())
-                        .unwrap_or(pic);
+                    let preview = self.tool.as_ref().and_then(|t| t.preview_picture());
+                    let shown: &Picture = preview.unwrap_or(pic);
                     let frame = frame.min(shown.frames.len() - 1);
-                    let place = Placement {
-                        ox: self.view.ox,
-                        oy: self.view.oy,
-                        zoom: self.view.zoom,
-                    };
-                    pikna_raster::draw(
-                        &mut buf,
-                        w,
-                        h,
-                        &shown.frames[frame].pyr,
-                        place,
-                        self.quality,
-                    );
-                    // 矢量图放大之后，按当前倍率补渲的清晰一块盖在放大的位图上；
-                    // 编辑面板开着时画面是它的预览，不是这张图
-                    if self.tool.is_none() && pic.vector.is_some() {
-                        self.tiles.paint(&mut buf, w, h, self.view, pic.serial);
+                    // 只看一个通道：画通道的那一块（只算露出的部分），不画原图；压缩预览优先
+                    let tinted = self.channel_tinted;
+                    let plane = shown_plane.filter(|_| preview.is_none());
+                    let seen = plane.and_then(|plane| {
+                        let effect = Effect::Plane { plane, tinted };
+                        self.preview.render(pic, frame, self.view, (w, h), effect)
+                    });
+                    if let Some((proxy, place)) = seen {
+                        pikna_raster::draw(&mut buf, w, h, proxy, place, self.quality);
+                    } else {
+                        let place = Placement {
+                            ox: self.view.ox,
+                            oy: self.view.oy,
+                            zoom: self.view.zoom,
+                        };
+                        pikna_raster::draw(
+                            &mut buf,
+                            w,
+                            h,
+                            &shown.frames[frame].pyr,
+                            place,
+                            self.quality,
+                        );
+                        // 矢量图放大之后，按当前倍率补渲的清晰一块盖在放大的位图上；
+                        // 编辑面板开着时画面是它的预览，不是这张图
+                        if self.tool.is_none() && pic.vector.is_some() {
+                            self.tiles.paint(&mut buf, w, h, self.view, pic.serial);
+                        }
                     }
                 }
             }
         }
-        // 对比时画面上的标记：角上的“原图”，分屏的分界线与两边的标签（对着画面那一块画）
-        if before.is_some() {
+        // 对比时画面上的标记：角上的“原图”，分屏的分界线与两边的标签；只看一个通道时角上的
+        // “红色通道”之类（都对着画面那一块画）
+        let tagged = shown_plane.filter(|_| self.pic.is_some());
+        if before.is_some() || tagged.is_some() {
             let field = match &bars {
                 Some(_) => edit_view::Field::picture(area_w),
                 None => edit_view::Field::window(w as i32, em),
             };
             let mut canvas = rows_of(&mut buf, w, &rows);
-            edit_view::paint_marks(&mut canvas, &mut self.text, em, mode, split_local, field);
+            if before.is_some() {
+                edit_view::paint_marks(&mut canvas, &mut self.text, em, mode, split_local, field);
+            }
+            if let Some(plane) = tagged {
+                let label = channel::chip(plane);
+                edit_view::paint_chip(&mut canvas, &mut self.text, em, field, &label);
+            }
         }
         // 跟着窗口坐标走的：拖出来的框、取色的色卡
         {

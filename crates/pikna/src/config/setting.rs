@@ -20,14 +20,14 @@ use super::toml::Value;
 use super::{
     parse_color, write_atomically, Config, ToolSpec, BORDER_WIDTH, CACHE_MB, CORNER_REACH,
     DEFAULT_BACKGROUND, DEFAULT_BORDER, DEFAULT_BORDER_WIDTH, DEFAULT_CACHE_MB,
-    DEFAULT_CORNER_REACH, DEFAULT_CORNER_ZOOM, DEFAULT_EDIT_DOCK, DEFAULT_EDIT_STATUS,
-    DEFAULT_FLASH_TIME, DEFAULT_FONT_SIZE, DEFAULT_NAVIGATOR, DEFAULT_NAVIGATOR_DELAY_MS,
-    DEFAULT_ON_TOP, DEFAULT_PAN_STEP, DEFAULT_PASTE_PATH, DEFAULT_PRELOAD, DEFAULT_PRELOAD_MAX_MB,
-    DEFAULT_RENAME_DIGITS, DEFAULT_RENAME_START, DEFAULT_SLIDESHOW_FULLSCREEN,
-    DEFAULT_SLIDESHOW_INTERVAL, DEFAULT_SLIDESHOW_LOOP, DEFAULT_TOOLBAR, DEFAULT_TOOLBAR_DELAY_MS,
-    DEFAULT_UNDO_MB, DEFAULT_UNDO_STEPS, DEFAULT_WRAP, DEFAULT_ZOOM_STEP, FLASH_TIME, FONT_SIZE,
-    HIDE_DELAY_MS, MAX_TOOLS, PAN_STEP, PIN_OPACITY, PRELOAD_MAX_MB, RENAME_DIGITS, RENAME_START,
-    SLIDESHOW_SECS, UNDO_MB, UNDO_STEPS, ZOOM_STEP,
+    DEFAULT_CHANNEL_COLOR, DEFAULT_CORNER_REACH, DEFAULT_CORNER_ZOOM, DEFAULT_EDIT_DOCK,
+    DEFAULT_EDIT_STATUS, DEFAULT_FLASH_TIME, DEFAULT_FONT_SIZE, DEFAULT_NAVIGATOR,
+    DEFAULT_NAVIGATOR_DELAY_MS, DEFAULT_ON_TOP, DEFAULT_PAN_STEP, DEFAULT_PASTE_PATH,
+    DEFAULT_PRELOAD, DEFAULT_PRELOAD_MAX_MB, DEFAULT_RENAME_DIGITS, DEFAULT_RENAME_START,
+    DEFAULT_SLIDESHOW_FULLSCREEN, DEFAULT_SLIDESHOW_INTERVAL, DEFAULT_SLIDESHOW_LOOP,
+    DEFAULT_TOOLBAR, DEFAULT_TOOLBAR_DELAY_MS, DEFAULT_UNDO_MB, DEFAULT_UNDO_STEPS, DEFAULT_WRAP,
+    DEFAULT_ZOOM_STEP, FLASH_TIME, FONT_SIZE, HIDE_DELAY_MS, MAX_TOOLS, PAN_STEP, PIN_OPACITY,
+    PRELOAD_MAX_MB, RENAME_DIGITS, RENAME_START, SLIDESHOW_SECS, UNDO_MB, UNDO_STEPS, ZOOM_STEP,
 };
 use crate::keymap::{self, Keymap};
 use crate::ocr::{langs, Engine};
@@ -69,6 +69,7 @@ pub enum Setting {
     PanStep,
     OpenZoom,
     PickFormat,
+    ChannelColor,
     Wrap,
     Preload,
     PreloadMax,
@@ -95,7 +96,7 @@ pub enum Setting {
 }
 
 impl Setting {
-    pub const ALL: [Setting; 40] = [
+    pub const ALL: [Setting; 41] = [
         Setting::SingleInstance,
         Setting::OnTop,
         Setting::CornerZoom,
@@ -113,6 +114,7 @@ impl Setting {
         Setting::PanStep,
         Setting::OpenZoom,
         Setting::PickFormat,
+        Setting::ChannelColor,
         Setting::Wrap,
         Setting::Preload,
         Setting::PreloadMax,
@@ -158,6 +160,7 @@ impl Setting {
             Setting::PanStep => "view.pan_step",
             Setting::OpenZoom => "view.open_zoom",
             Setting::PickFormat => "view.pick_format",
+            Setting::ChannelColor => "view.channel_color",
             Setting::Wrap => "browse.wrap",
             Setting::Preload => "browse.preload",
             Setting::PreloadMax => "browse.preload_max",
@@ -203,7 +206,8 @@ impl Setting {
             | Setting::ZoomStep
             | Setting::PanStep
             | Setting::OpenZoom
-            | Setting::PickFormat => "查看",
+            | Setting::PickFormat
+            | Setting::ChannelColor => "查看",
             Setting::Wrap | Setting::Preload | Setting::PreloadMax | Setting::CacheSize => {
                 "浏览与缓存"
             }
@@ -244,6 +248,7 @@ impl Setting {
             Setting::PanStep => "键盘平移的幅度（%）",
             Setting::OpenZoom => "打开图片时的缩放",
             Setting::PickFormat => "取色时复制的写法",
+            Setting::ChannelColor => "看通道时用本色画",
             Setting::Wrap => "翻到头后接着翻",
             Setting::Preload => "预读相邻的图",
             Setting::PreloadMax => "不预读的文件大小（MB）",
@@ -303,6 +308,9 @@ impl Setting {
             Setting::PickFormat => {
                 "取色点一下复制的写法：hex #3a7bd5；rgb rgb(58, 123, 213)\
                  （还有 hsl、hsv、cmyk，如 cmyk(73%, 42%, 0%, 16%)）"
+            }
+            Setting::ChannelColor => {
+                "颜色通道查看里，红、绿、蓝用各自的颜色画，不画成灰度（true 或 false；透明度总是灰度）"
             }
             Setting::Wrap => "翻到最后一张再往后翻，回到第一张（true 或 false）",
             Setting::Preload => "提前解码前后相邻的图，翻页更快、多占内存（true 或 false）",
@@ -368,6 +376,7 @@ impl Setting {
             | Setting::SlideshowFullscreen
             | Setting::EditDock
             | Setting::EditStatus
+            | Setting::ChannelColor
             | Setting::PinBorder
             | Setting::PinOnTop => Kind::Bool,
             Setting::Background | Setting::Border => Kind::Color,
@@ -434,6 +443,7 @@ impl Setting {
             | Setting::SlideshowFullscreen
             | Setting::EditDock
             | Setting::EditStatus
+            | Setting::ChannelColor
             | Setting::OcrEngine
             | Setting::OcrLanguages
             | Setting::OcrTesseract
@@ -473,6 +483,9 @@ impl Setting {
             Setting::OpenZoom => Value::Str(cfg.open_zoom.unwrap_or_default().key().to_string()),
             Setting::PickFormat => {
                 Value::Str(cfg.pick_format.unwrap_or_default().key().to_string())
+            }
+            Setting::ChannelColor => {
+                Value::Bool(cfg.channel_color.unwrap_or(DEFAULT_CHANNEL_COLOR))
             }
             Setting::Wrap => Value::Bool(cfg.wrap.unwrap_or(DEFAULT_WRAP)),
             Setting::Preload => Value::Bool(cfg.preload.unwrap_or(DEFAULT_PRELOAD)),
@@ -636,6 +649,7 @@ impl Setting {
                 | Setting::UndoMemory
                 | Setting::EditDock
                 | Setting::EditStatus
+                | Setting::ChannelColor
                 | Setting::SlideshowInterval
                 | Setting::SlideshowLoop
                 | Setting::SlideshowFullscreen

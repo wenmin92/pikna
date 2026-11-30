@@ -7,13 +7,16 @@
 //! 以像素计的参数（模糊半径、马赛克方块）按取用那一级的比例换算，看上去与“应用”之后是同一回事；
 //! 放大看（≥100%）时取的就是原图，块里的每个像素都与整幅图上算出来的一致（块的四周带着滤镜
 //! 需要的余量，见 [`Fx::margin`]）。块太大跟不上手时才退到更小的一级，画面会略软一点。
+//!
+//! 颜色通道查看（只看红、绿、蓝或透明度）也走这条路：算的不是滤镜而是 [`Effect::Plane`]，
+//! 同样只算露出的那一块，放大到再大的图也不会为它多占一整份内存。
 
 mod perspective;
 mod rotation;
 
 use std::sync::Arc;
 
-use pikna_raster::{Fx, Placement, Pyramid};
+use pikna_raster::{Bitmap, Fx, Placement, Plane, Pyramid};
 
 use self::perspective::Warped;
 use self::rotation::Turned;
@@ -22,6 +25,59 @@ use crate::view::View;
 
 /// 预览一次最多处理这么多像素：拖滑块时每动一下都要重算，再大就跟不上手了。
 const MAX_PIXELS: usize = 3_000_000;
+
+/// 看通道时一次最多处理这么多像素：它只在平移、缩放时才重算，每个像素又只取一个分量，
+/// 放宽到 4K 甚至 5K 的整屏也跟得上；这样放大到 100% 看时不会退到更小的一级而发软。
+const MAX_PLANE_PIXELS: usize = 16_000_000;
+
+/// 预览块上算的是什么。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(in crate::app) enum Effect {
+    /// 滤镜面板里调着的滤镜。
+    Fx(Fx),
+    /// 只看 `plane` 通道；`tinted` 是红、绿、蓝用各自的颜色画而不是灰度（见 [`Bitmap::plane`]）。
+    Plane { plane: Plane, tinted: bool },
+}
+
+impl From<Fx> for Effect {
+    fn from(fx: Fx) -> Effect {
+        Effect::Fx(fx)
+    }
+}
+
+impl Effect {
+    /// 取块四周要多带的像素数（见 [`Fx::margin`]）；通道是逐像素的，用不着。
+    fn margin(self, scale: f64) -> usize {
+        match self {
+            Effect::Fx(fx) => fx.margin(scale),
+            Effect::Plane { .. } => 0,
+        }
+    }
+
+    /// 取块要对齐的格子边长（见 [`Fx::grid`]）；通道没有格子。
+    fn grid(self, scale: f64) -> usize {
+        match self {
+            Effect::Fx(fx) => fx.grid(scale),
+            Effect::Plane { .. } => 1,
+        }
+    }
+
+    /// 一次最多处理多少像素，超了就退到更小的一级。
+    fn cap(self) -> usize {
+        match self {
+            Effect::Fx(_) => MAX_PIXELS,
+            Effect::Plane { .. } => MAX_PLANE_PIXELS,
+        }
+    }
+
+    /// 在 `bmp`（相对原图的缩放比是 `scale`）上算出结果。
+    fn apply(self, bmp: &Bitmap, scale: f64) -> Bitmap {
+        match self {
+            Effect::Fx(fx) => fx.apply(bmp, scale),
+            Effect::Plane { plane, tinted } => bmp.plane(plane, tinted),
+        }
+    }
+}
 
 /// 取哪一块来算。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -40,12 +96,19 @@ fn level_scale(level: usize) -> f64 {
     1.0 / (1u64 << level) as f64
 }
 
-/// 窗口 `win`（像素）里要显示这张图时，该取哪一块来算滤镜 `fx`。
-fn plan(pyr: &Pyramid, view: View, win: (usize, usize), fx: Fx) -> Plan {
-    plan_within(pyr, view, win, fx, MAX_PIXELS)
+/// 窗口 `win`（像素）里要显示这张图时，该取哪一块来算 `effect`。
+fn plan(pyr: &Pyramid, view: View, win: (usize, usize), effect: Effect) -> Plan {
+    plan_within(pyr, view, win, effect, effect.cap())
 }
 
-fn plan_within(pyr: &Pyramid, view: View, win: (usize, usize), fx: Fx, cap: usize) -> Plan {
+fn plan_within(
+    pyr: &Pyramid,
+    view: View,
+    win: (usize, usize),
+    effect: impl Into<Effect>,
+    cap: usize,
+) -> Plan {
+    let effect = effect.into();
     let base = pyr.base();
     // 窗口里露出的那一块，用图像坐标表示，限制在图内
     let shown = |origin: f64, win: usize, len: usize| {
@@ -61,21 +124,21 @@ fn plan_within(pyr: &Pyramid, view: View, win: (usize, usize), fx: Fx, cap: usiz
         0
     };
     let first = drawn.min(pyr.levels() - 1);
-    let mut plan = at_level(pyr, first, x, y, fx);
+    let mut plan = at_level(pyr, first, x, y, effect);
     for level in first + 1..pyr.levels() {
         if plan.w * plan.h <= cap {
             break;
         }
-        plan = at_level(pyr, level, x, y, fx);
+        plan = at_level(pyr, level, x, y, effect);
     }
     plan
 }
 
 /// 在第 `level` 级上取框：`x`、`y` 是露出部分在原图上的范围。
-fn at_level(pyr: &Pyramid, level: usize, x: (f64, f64), y: (f64, f64), fx: Fx) -> Plan {
+fn at_level(pyr: &Pyramid, level: usize, x: (f64, f64), y: (f64, f64), effect: Effect) -> Plan {
     let bmp = pyr.level(level);
     let scale = level_scale(level);
-    let (margin, grid) = (fx.margin(scale), fx.grid(scale));
+    let (margin, grid) = (effect.margin(scale), effect.grid(scale));
     // 一条轴上：露出的部分向外取整、再向外带上余量，起点往前、终点往后对齐到格子（到图边为止）
     let axis = |(a, b): (f64, f64), len: usize| {
         let lo = ((a * scale).floor() as usize).saturating_sub(margin) / grid * grid;
@@ -87,12 +150,12 @@ fn at_level(pyr: &Pyramid, level: usize, x: (f64, f64), y: (f64, f64), fx: Fx) -
     Plan { level, x, y, w, h }
 }
 
-/// 算好的预览块：记着是为哪张图、哪一帧、哪个取框与哪个滤镜算的，条件没变就不重算。
+/// 算好的预览块：记着是为哪张图、哪一帧、哪个取框与哪个滤镜（或通道）算的，条件没变就不重算。
 struct Cached {
     pic: Arc<Picture>,
     frame: usize,
     plan: Plan,
-    fx: Fx,
+    effect: Effect,
     proxy: Pyramid,
 }
 
@@ -106,32 +169,34 @@ pub(in crate::app) struct Preview {
 }
 
 impl Preview {
-    /// 把滤镜 `fx` 施加在窗口 `win` 里露出的那一块上。返回算好的块，以及把它画回画面所用的摆放。
-    /// 条件与上一次相同就直接用上一次的结果（鼠标划过面板这类只需要重绘的时候）。
+    /// 把滤镜（或通道，见 [`Effect`]）施加在窗口 `win` 里露出的那一块上。返回算好的块，
+    /// 以及把它画回画面所用的摆放。条件与上一次相同就直接用上一次的结果
+    /// （鼠标划过面板这类只需要重绘的时候）。
     pub(in crate::app) fn render(
         &mut self,
         pic: &Arc<Picture>,
         frame: usize,
         view: View,
         win: (usize, usize),
-        fx: Fx,
+        effect: impl Into<Effect>,
     ) -> Option<(&Pyramid, Placement)> {
+        let effect = effect.into();
         let frame = frame.min(pic.frames.len().checked_sub(1)?);
         let pyr = &pic.frames[frame].pyr;
-        let plan = plan(pyr, view, win, fx);
+        let plan = plan(pyr, view, win, effect);
         let fresh = self.cached.as_ref().is_some_and(|c| {
-            Arc::ptr_eq(&c.pic, pic) && c.frame == frame && c.plan == plan && c.fx == fx
+            Arc::ptr_eq(&c.pic, pic) && c.frame == frame && c.plan == plan && c.effect == effect
         });
         if !fresh {
             let tile = pyr
                 .level(plan.level)
                 .cropped(plan.x, plan.y, plan.w, plan.h)?;
-            let proxy = Pyramid::flat(fx.apply(&tile, level_scale(plan.level)));
+            let proxy = Pyramid::flat(effect.apply(&tile, level_scale(plan.level)));
             self.cached = Some(Cached {
                 pic: pic.clone(),
                 frame,
                 plan,
-                fx,
+                effect,
                 proxy,
             });
         }
@@ -480,7 +545,10 @@ mod tests {
             id(&mut preview, &pic, 0, v, blur(10)),
             "滤镜变了：重算"
         );
-        assert!(preview.cached.as_ref().is_some_and(|c| c.fx == blur(10)));
+        assert!(preview
+            .cached
+            .as_ref()
+            .is_some_and(|c| c.effect == Effect::Fx(blur(10))));
         let before = preview.cached.as_ref().map(|c| c.plan);
         // 平移之后取框不同
         id(&mut preview, &pic, 0, view(1.0, -10.0, 0.0), blur(10));
@@ -523,5 +591,112 @@ mod tests {
         // 模糊把透明与不透明的像素混在一起：不再全是 255，也不会因此被当成不透明图
         assert!(!proxy.base().opaque);
         assert!(proxy.base().px.iter().any(|&p| p >> 24 < 255));
+    }
+
+    // ---------- 只看一个通道 ----------
+
+    fn plane(plane: Plane, tinted: bool) -> Effect {
+        Effect::Plane { plane, tinted }
+    }
+
+    #[test]
+    fn a_channel_block_has_no_margin_and_no_grid() {
+        let pyr = Pyramid::new(pattern(1000, 800));
+        let p = plan_within(
+            &pyr,
+            view(1.0, -100.0, -50.0),
+            (400, 300),
+            plane(Plane::Red, false),
+            MAX_PLANE_PIXELS,
+        );
+        assert_eq!(
+            p,
+            Plan {
+                level: 0,
+                x: 100,
+                y: 50,
+                w: 400,
+                h: 300
+            }
+        );
+    }
+
+    #[test]
+    fn a_channel_is_taken_at_full_resolution_where_a_filter_would_already_step_down() {
+        // 3.6 MP 的一屏：滤镜超过 3 MP 的上限，退到第 1 级；通道放得下，仍取原图
+        let pyr = Pyramid::new(pattern(2400, 1500));
+        let v = view(1.0, 0.0, 0.0);
+        let win = (2400, 1500);
+        assert_eq!(plan(&pyr, v, win, invert().into()).level, 1);
+        assert_eq!(plan(&pyr, v, win, plane(Plane::Blue, false)).level, 0);
+    }
+
+    #[test]
+    fn at_100_percent_a_channel_is_the_plane_of_the_picture_pixel_for_pixel() {
+        let rgba: Vec<u8> = (0..300 * 200)
+            .flat_map(|i| {
+                let i = i as u32;
+                [
+                    (i % 251) as u8,
+                    (i / 7 % 256) as u8,
+                    (i / 300 % 256) as u8,
+                    if i % 5 == 0 { 120 } else { 255 },
+                ]
+            })
+            .collect();
+        let pic = picture_of(vec![Bitmap::from_rgba8(300, 200, &rgba)]);
+        let win = (160usize, 120usize);
+        let v = view(1.0, -40.0, -30.0);
+        let mut preview = Preview::default();
+        for which in Plane::ALL {
+            for tinted in [false, true] {
+                let effect = plane(which, tinted);
+                let after = screen_of(&pic, preview.render(&pic, 0, v, win, effect), v, win);
+                let whole = pic.frames[0].pyr.base().plane(which, tinted);
+                let want = screen_of(&picture_of(vec![whole]), None, v, win);
+                assert!(after == want, "{which:?} 本色 {tinted}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_channel_view_is_opaque_even_over_a_transparent_picture() {
+        let rgba: Vec<u8> = (0..60 * 40)
+            .flat_map(|i| [(i % 251) as u8, 90, 200, if i % 3 == 0 { 0 } else { 255 }])
+            .collect();
+        let pic = picture_of(vec![Bitmap::from_rgba8(60, 40, &rgba)]);
+        let mut preview = Preview::default();
+        for which in Plane::ALL {
+            let (proxy, _) = preview
+                .render(&pic, 0, view(1.0, 0.0, 0.0), (60, 40), plane(which, false))
+                .unwrap();
+            assert!(proxy.base().opaque, "{which:?}");
+        }
+    }
+
+    #[test]
+    fn switching_the_channel_or_its_colouring_recomputes_the_block() {
+        let pic = picture_of(vec![pattern(120, 90)]);
+        let win = (80usize, 60usize);
+        let v = view(1.0, 0.0, 0.0);
+        let mut preview = Preview::default();
+        // 只拿前后两次比：重算会换新缓冲（旧的这时还没放掉），所以地址相同就是没重算
+        let mut at = |effect: Effect| -> usize {
+            preview
+                .render(&pic, 0, v, win, effect)
+                .unwrap()
+                .0
+                .base()
+                .px
+                .as_ptr() as usize
+        };
+        let red = at(plane(Plane::Red, false));
+        assert_eq!(red, at(plane(Plane::Red, false)), "没变：不重算");
+        let green = at(plane(Plane::Green, false));
+        assert_ne!(red, green, "换了通道：重算");
+        let tinted = at(plane(Plane::Green, true));
+        assert_ne!(green, tinted, "换了画法：重算");
+        let filter = at(Effect::Fx(invert()));
+        assert_ne!(tinted, filter, "从通道换成滤镜：重算");
     }
 }
