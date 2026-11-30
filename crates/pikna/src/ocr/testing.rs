@@ -74,7 +74,30 @@ fn install_script(dir: &Path) -> PathBuf {
         cat \"$here/output.tsv\"\n";
     fs::write(&exe, script).unwrap();
     fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
+    wait_until_runnable(&exe);
     exe
+}
+
+/// 刚写好的脚本，别的测试线程恰好在这时 fork 的话，那个子进程在 exec 之前还攥着这个文件的写句柄，
+/// 此时执行脚本会得到 ETXTBSY（Text file busy）。测试是并行跑的，别的线程一直在起进程，这样的巧合
+/// 偶尔会有。先试跑到不再忙为止：写句柄在上面已经关掉，不会再有新的子进程带上它，
+/// 之后真正的调用就不会撞上了。
+#[cfg(unix)]
+fn wait_until_runnable(exe: &Path) {
+    for _ in 0..500 {
+        let tried = std::process::Command::new(exe)
+            .arg("--list-langs")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+        match tried {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            // 跑起来了（或者别的原因跑不起来，那由用到它的测试去报）
+            _ => return,
+        }
+    }
 }
 
 #[cfg(not(unix))]

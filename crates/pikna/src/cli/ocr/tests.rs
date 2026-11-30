@@ -258,8 +258,8 @@ fn several_images_each_get_a_heading() {
 #[test]
 fn single_joins_the_lines_into_one_paragraph() {
     let fake = FakeTesseract::new("cli-single", &["eng"], &sample());
-    let (code, out, _) = go(&job(&[FIXTURE, "--single"]), prefs(&fake));
-    assert_eq!(code, 0);
+    let (code, out, err) = go(&job(&[FIXTURE, "--single"]), prefs(&fake));
+    assert_eq!(code, 0, "{err}");
     // 英文的行之间隔一个空格，碰到汉字就直接连上
     assert_eq!(out, "Hello world Second你好\n");
 }
