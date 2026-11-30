@@ -132,7 +132,8 @@ pub enum Action {
     /// 没有工具栏按钮，只出现在右键菜单与快捷键里。
     Strip,
     /// 画廊：整个窗口排成一面缩略图墙，方向键选、回车或点一下打开，Esc 回到看图。窗口小了会先撑大，
-    /// 关掉时缩回。开着时对着“这一张”的操作都停用（见 [`Action::in_gallery`]）。
+    /// 关掉时缩回。开着时对着画面的操作都停用，删除、属性、复制路径这类文件类命令改对着选中的那一格
+    /// （见 [`Action::in_gallery`]）。
     /// 没有工具栏按钮，只出现在右键菜单与快捷键里。
     Gallery,
     Fullscreen,
@@ -353,8 +354,10 @@ impl Action {
     }
 
     /// 画廊开着时还能用的动作：开关本身、退出、窗口的摆放、弹出菜单、设置与命令面板这些和“这一张”无关的，
-    /// 换排序（画廊里选中的那一张跟着文件走），以及“放大”“缩小”（这时调的是缩略图的大小，不是画面）。
-    /// 别的一概停用：画廊盖住了画面，对着看不见的那张图删、改、复制，一不留神就出事。
+    /// 换排序（画廊里选中的那一张跟着文件走），“放大”“缩小”（这时调的是缩略图的大小，不是画面），
+    /// 还有只要有个文件路径就能做的文件类命令：删除、在文件管理器里显示、属性、复制路径、复制与剪切文件——
+    /// 这时它们对着的是选中的那一格（摆在眼前、带着亮框），不是看不见的那张图（见 `App::file_target`）。
+    /// 别的一概停用：画廊盖住了画面，对着看不见的那张图改、存、复制像素，一不留神就出事。
     pub fn in_gallery(self) -> bool {
         matches!(
             self,
@@ -370,6 +373,12 @@ impl Action {
                 | Action::Palette
                 | Action::Settings
                 | Action::EditConfig
+                | Action::Delete
+                | Action::Reveal
+                | Action::Properties
+                | Action::CopyPath
+                | Action::CopyFile
+                | Action::CutFile
                 | Action::SortName
                 | Action::SortDate
                 | Action::SortSize
@@ -2197,10 +2206,10 @@ mod tests {
                 "{action:?}：画廊开着时的可用与否该和白名单一致"
             );
         }
-        // 对着这一张的几样要紧的：删、改、存、复制都不能碰
+        // 对着画面的几样要紧的：改、存、复制像素都不能碰；改名要跟着重排，画廊里暂时不做
         for action in [
-            Action::Delete,
             Action::Rename,
+            Action::BatchRename,
             Action::Save,
             Action::SaveOver,
             Action::Copy,
@@ -2212,7 +2221,7 @@ mod tests {
         ] {
             assert!(!open.enabled(action), "{action:?}：画廊开着时该灰");
         }
-        // 弹出菜单、命令面板、设置、退出与窗口的摆放不在此列
+        // 弹出菜单、命令面板、设置、退出与窗口的摆放不在此列；文件类命令对着选中的那一格，也能用
         for action in [
             Action::ShowMenu,
             Action::Palette,
@@ -2224,6 +2233,12 @@ mod tests {
             Action::CenterWindow,
             Action::SortName,
             Action::SortReverse,
+            Action::Delete,
+            Action::Reveal,
+            Action::Properties,
+            Action::CopyPath,
+            Action::CopyFile,
+            Action::CutFile,
         ] {
             assert!(open.enabled(action), "{action:?}：画廊开着时该能用");
         }
@@ -2253,5 +2268,66 @@ mod tests {
             ..open
         };
         assert!(shut.enabled(Action::Delete) && shut.enabled(Action::Next));
+    }
+
+    #[test]
+    fn in_the_gallery_the_file_commands_follow_the_selected_file_not_the_picture() {
+        // `has_file` 与 `loose_file` 在画廊里说的是选中的那一格（见 `App::file_target`）
+        let file_commands = [
+            Action::Delete,
+            Action::Reveal,
+            Action::Properties,
+            Action::CopyPath,
+            Action::CopyFile,
+            Action::CutFile,
+        ];
+        let on_disk = Look {
+            gallery_on: true,
+            has_file: true,
+            loose_file: true,
+            ..Look::default()
+        };
+        // 眼前的图打不开（没有画面）也不碍事：对着的是文件，不是像素
+        assert!(!on_disk.has_picture);
+        for action in file_commands {
+            assert!(on_disk.enabled(action), "{action:?}：选中的是磁盘上的文件");
+        }
+        // 选中的是压缩包里的一格：有压缩包可显示、可看属性，但没有单独的文件可删、可复制
+        let in_archive = Look {
+            loose_file: false,
+            ..on_disk
+        };
+        for action in [Action::Reveal, Action::Properties] {
+            assert!(in_archive.enabled(action), "{action:?}：压缩包本身是文件");
+        }
+        for action in [
+            Action::Delete,
+            Action::CopyPath,
+            Action::CopyFile,
+            Action::CutFile,
+        ] {
+            assert!(
+                !in_archive.enabled(action),
+                "{action:?}：压缩包里的一格没有单独的文件"
+            );
+        }
+        // 有面板开着（比如设置）时，删除让位：免得顺手一按删了面板正对着的东西
+        let busy = Look {
+            tool_open: true,
+            ..on_disk
+        };
+        assert!(!busy.enabled(Action::Delete));
+        // 画廊里的菜单上，文件类命令是亮的，对着画面的命令是灰的
+        for action in file_commands {
+            assert!(action.in_gallery(), "{action:?}");
+        }
+        for action in [
+            Action::Rename,
+            Action::Copy,
+            Action::Save,
+            Action::Wallpaper,
+        ] {
+            assert!(!action.in_gallery(), "{action:?}");
+        }
     }
 }

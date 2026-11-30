@@ -216,9 +216,11 @@ fn the_default_options_are_the_ones_in_the_config() {
 #[test]
 fn a_new_gallery_starts_centered_on_the_current_picture_with_nothing_pressed() {
     let src = Source::file("a.png");
-    let gallery = Gallery::new(3, Some(src.clone()), None, view());
+    let gallery = Gallery::new(3, Some(src.clone()), Some(src.clone()), None, view());
     assert_eq!(gallery.sel, 3);
-    assert_eq!(gallery.sel_src, Some(src));
+    assert_eq!(gallery.sel_src, Some(src.clone()));
+    // 记着打开时窗口里摆的是哪一张：游标挪走之后也还是它
+    assert_eq!(gallery.opened_on, Some(src));
     assert_eq!(gallery.top, 0);
     assert_eq!(gallery.follow, Follow::Center);
     assert!(gallery.hover.is_none() && gallery.held.is_none() && gallery.grown.is_none());
@@ -226,11 +228,12 @@ fn a_new_gallery_starts_centered_on_the_current_picture_with_nothing_pressed() {
 
 #[test]
 fn selecting_follows_the_cursor_and_scrolling_lets_go_of_it() {
-    let mut gallery = Gallery::new(0, None, None, view());
+    let mut gallery = Gallery::new(0, None, Some(Source::file("a.png")), None, view());
     gallery.follow = Follow::Stay;
     gallery.select(5, Some(Source::file("b.png")));
     assert_eq!(gallery.sel, 5);
     assert_eq!(gallery.sel_src, Some(Source::file("b.png")));
+    assert_eq!(gallery.opened_on, Some(Source::file("a.png")));
     assert_eq!(gallery.follow, Follow::Reveal);
     // 滚轮滚了：停在滚到的地方，选中的那一格不把它拉回去
     gallery.scroll_to(420);

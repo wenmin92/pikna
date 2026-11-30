@@ -24,11 +24,16 @@ const TRASH_NAME: &str = if cfg!(target_os = "macos") {
 };
 
 impl App {
-    /// 删除当前文件：放进回收站，从列表里去掉，接着显示相邻的一张（删的是最后一张就退到前一张，
-    /// 没有图了就回到欢迎页）。压缩包里的页不能单独删；批量转换正在读这个文件夹时也不删。
-    /// 当前图有未保存的修改也不用问：文件都送走了，修改没有地方可存。
-    pub(super) fn delete_current(&mut self) {
-        let Some(Source::File(path)) = self.list.current().cloned() else {
+    /// 删除“这一张”（见 [`App::file_target`]）：放进回收站，从列表里去掉。平时删的是当前文件，
+    /// 接着显示相邻的一张（删的是最后一张就退到前一张，没有图了就回到欢迎页）；画廊开着时删的是选中的那一格，
+    /// 游标落在顶替它的那一格上，眼前那张图只要不是它就不动。压缩包里的页不能单独删；
+    /// 批量转换正在读这个文件夹时也不删。删的是当前图时有未保存的修改也不用问：
+    /// 文件都送走了，修改没有地方可存。
+    pub(super) fn delete_target(&mut self) {
+        let Some(at) = self.target_at() else {
+            return;
+        };
+        let Some(Source::File(path)) = self.list.sources().get(at).cloned() else {
             return;
         };
         if self.converting() {
@@ -43,13 +48,7 @@ impl App {
         let owner = self.window.as_deref().map_or(0, platform::native_handle);
         match trash::delete(&path, owner) {
             Ok(()) => {
-                let gone = Source::File(path);
-                self.cache.remove(&gone);
-                self.thumbs.forget(&gone);
-                self.list.remove_current();
-                // 正在等的那张可能就是它：别再等了，按新的当前项重新显示
-                self.stop_waiting();
-                self.show_current();
+                self.forget_deleted(at, &Source::File(path));
                 self.flash(
                     format!("已删除 {name}（在{TRASH_NAME}里找得回来）"),
                     Tone::Normal,
@@ -70,6 +69,28 @@ impl App {
                 Some(FAILED_FLASH),
             ),
         }
+    }
+
+    /// 列表里第 `at` 项（`gone`）的文件已经进了回收站：缓存、缩略图、列表里都忘掉它。
+    /// 删的是眼前这张：改显示相邻的一张（正在等的那张可能就是它，别再等了，按新的当前项重新显示）；
+    /// 画廊开着删的是别的一格：眼前这张不动，只是前后相邻的是哪几张可能变了。
+    /// 画廊开着时游标凭文件找回来：文件没了就落在顶替它的那一格上，列表空了就收起画廊。
+    fn forget_deleted(&mut self, at: usize, gone: &Source) {
+        self.cache.remove(gone);
+        self.thumbs.forget(gone);
+        let shown = at == self.list.position();
+        self.list.remove_at(at);
+        if shown {
+            self.stop_waiting();
+            self.show_current();
+        } else {
+            self.preload();
+            // 标题里写着“第几张（共几张）”，眼前这张的位置、总数都可能变了
+            if let Some(win) = &self.window {
+                win.set_title(&self.title());
+            }
+        }
+        self.gallery_resync();
     }
 
     /// 把当前文件改成 `name`（改名面板已经查过名字合不合规矩）。
@@ -224,10 +245,10 @@ impl App {
         self.request_redraw();
     }
 
-    /// 打开系统自带的属性窗口看当前文件（图在压缩包里时看的是压缩包本身）。
+    /// 打开系统自带的属性窗口看“这一张”的文件（见 [`App::file_target`]；图在压缩包里时看的是压缩包本身）。
     /// 窗口弹出来就是回应，不另外说话；弹不出来（没有文件管理器服务……）才在信息条里说原因。
     pub(super) fn show_properties(&mut self) {
-        let Some(file) = self.list.current().and_then(Source::container) else {
+        let Some(file) = self.file_target().and_then(Source::container) else {
             return;
         };
         let file = file.to_path_buf();

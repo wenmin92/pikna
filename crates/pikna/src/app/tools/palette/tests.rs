@@ -665,8 +665,8 @@ fn while_the_gallery_is_open_the_commands_for_this_picture_say_so() {
         gallery_on: true,
         ..busy_look()
     };
-    // 对着“这一张”的命令都灰着，原因是同一句，不泛泛地说“用不了”
-    for action in [Action::Next, Action::Delete, Action::Crop, Action::Strip] {
+    // 对着画面的命令都灰着，原因是同一句，不泛泛地说“用不了”
+    for action in [Action::Next, Action::Rename, Action::Crop, Action::Strip] {
         let why = why_not(action, &open);
         assert!(why.contains("画廊开着"), "{action:?}：{why}");
     }
@@ -676,13 +676,17 @@ fn while_the_gallery_is_open_the_commands_for_this_picture_say_so() {
             None => assert!(entry.action.in_gallery(), "“{}”该灰着", entry.title),
         }
     }
-    // 开关本身、退出、设置与命令面板、排序这些和“这一张”无关的照常能用
+    // 开关本身、退出、设置与命令面板、排序这些和“这一张”无关的照常能用；
+    // 删除、属性这类文件类命令对着选中的那一格，也能用
     for action in [
         Action::Gallery,
         Action::Escape,
         Action::Settings,
         Action::Palette,
         Action::SortName,
+        Action::Delete,
+        Action::Reveal,
+        Action::Properties,
     ] {
         assert!(open.enabled(action), "{action:?}");
     }

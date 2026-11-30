@@ -376,6 +376,10 @@ impl App {
                     self.gallery_clicked(el);
                     return;
                 }
+                // 画廊开着、右键点在某一格上：先选中它，菜单里对着“这一张”的命令才对着它
+                if button == Button::Right && self.gallery.is_some() {
+                    self.gallery_right_clicked();
+                }
                 // 取色开着：左键点一下就是取色，不再触发绑定的点击命令
                 if button == Button::Left && self.pick_click() {
                     return;

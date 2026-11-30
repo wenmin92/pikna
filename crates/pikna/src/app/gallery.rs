@@ -84,12 +84,21 @@ pub(super) struct Gallery {
     grown: Option<Grown>,
     /// 打开时画面的位置：窗口撑大又缩回之后，画面不该跟着挪。
     view: View,
+    /// 打开时窗口里摆着的是哪一张（`App` 的 `shown`）：关掉时画面上换成了别的（开着时删掉了眼前这张），
+    /// 窗口就不缩回原样，而是按现在这张重排（见 [`App::close_gallery`]）。
+    opened_on: Option<Source>,
     /// 调缩略图大小时还没攒够一像素的零头（触摸板一次只滚一点点），见 [`resized`]。
     carry: f64,
 }
 
 impl Gallery {
-    fn new(sel: usize, src: Option<Source>, grown: Option<Grown>, view: View) -> Self {
+    fn new(
+        sel: usize,
+        src: Option<Source>,
+        opened_on: Option<Source>,
+        grown: Option<Grown>,
+        view: View,
+    ) -> Self {
         Self {
             sel,
             sel_src: src,
@@ -99,6 +108,7 @@ impl Gallery {
             held: None,
             grown,
             view,
+            opened_on,
             carry: 0.0,
         }
     }
@@ -346,20 +356,26 @@ impl App {
         let grown = self.grow_for_gallery();
         let sel = self.list.position();
         let src = self.list.current().cloned();
-        self.gallery = Some(Gallery::new(sel, src, grown, self.view));
+        self.gallery = Some(Gallery::new(sel, src, self.shown.clone(), grown, self.view));
         // 工具栏盖不到画廊上：要是正弹着，让它照常收起
         self.chrome.on_leave(Instant::now());
         self.request_redraw();
     }
 
     /// 关掉画廊：窗口撑大过就缩回去，画面回到原来的位置。真关了一个返回 `true`。
+    /// 开着时眼前那张换了（删掉了它，或者开画廊时它还没载完）：窗口与画面都是按旧的那张摆的，
+    /// 缩回去、放回去都不对，改按现在这张重排（画廊开着时窗口归它管，见 [`App::relayout`]）。
     pub(super) fn close_gallery(&mut self) -> bool {
         let Some(gallery) = self.gallery.take() else {
             return false;
         };
         // 缩略图条（要是开着）接着自己的名单去做
         self.thumbs.stop();
-        if let (Some(grown), Some(win), false) = (gallery.grown, &self.window, self.fullscreen) {
+        if self.shown != gallery.opened_on {
+            self.relayout();
+        } else if let (Some(grown), Some(win), false) =
+            (gallery.grown, &self.window, self.fullscreen)
+        {
             room::shrink_back(win, grown);
             // 画面是按原来的窗口摆的：窗口缩回之后原样放回去，不让撑大时的重新居中把它带偏
             self.view = gallery.view;
@@ -398,6 +414,22 @@ impl App {
     fn open_from_gallery(&mut self, el: &ActiveEventLoop, i: usize) {
         self.close_gallery();
         self.goto_file(el, i);
+    }
+
+    /// 文件类命令（删除、属性、复制路径、复制或剪切文件、在文件管理器里显示）对着列表里的哪一项：
+    /// 画廊开着是选中的那一格（它摆在眼前、带着亮框，底栏写着它的名字），否则是当前这一张。
+    /// 列表空了（没有这一项）是 `None`。
+    pub(super) fn target_at(&self) -> Option<usize> {
+        let at = self
+            .gallery
+            .as_ref()
+            .map_or_else(|| self.list.position(), |gallery| gallery.sel);
+        (at < self.list.len()).then_some(at)
+    }
+
+    /// [`App::target_at`] 那一项。
+    pub(super) fn file_target(&self) -> Option<&Source> {
+        self.list.sources().get(self.target_at()?)
     }
 
     /// 选中第 `i` 张。
@@ -614,6 +646,14 @@ impl App {
             button: Button::Left,
             start: self.cursor,
         };
+    }
+
+    /// 右键点在某一格上：先选中它，再弹菜单——菜单里的“删除”“属性”……对着的是选中的那一格，
+    /// 不能是点之前选着的另一格。点在空白处不动选中的那一格。
+    pub(super) fn gallery_right_clicked(&mut self) {
+        if let Some(i) = self.gallery_cell_at(self.cursor) {
+            self.gallery_select(i);
+        }
     }
 
     /// 按着的键拖出了阈值：这一下不是点击了。

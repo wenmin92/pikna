@@ -343,18 +343,26 @@ fn build_menu(items: &[Item], cx: &MenuCx, actions: &mut Vec<Action>) -> Vec<Men
     out
 }
 
-/// 动作灰着、又被点了（或按了快捷键）时该说的话。只有从界面上看不出原因的才说：
-/// “对比”要等图有了改动或定了对比参照，取消参照要有参照才行；路径、重新载入与覆盖保存只对磁盘上的文件有用，
-/// 压缩包里的图与粘贴来的图不行，覆盖保存还要有改动可存；
-/// 随机排序时倒序没有意义；只有一张图时没有别的可转到（文件列表）；对比时取不了色、看不了通道。
-/// 画廊开着时灰着的命令（见 [`Action::in_gallery`]）的原因：画廊盖着画面，对着“这一张”的命令都停着。
+/// 画廊开着时灰着的命令（见 [`Action::in_gallery`]）的原因：画廊盖着画面，对着画面的命令都停着。
 pub(super) const GALLERY_WHY: &str = "画廊开着：先打开一张图，或按 Esc 回到看图";
 
-/// 画廊开着时，对着“这一张”的命令都停着：按了没反应的，说一声原因（画廊的底栏上面留得出信息条的位置）。
+/// 动作灰着、又被点了（或按了快捷键）时该说的话。只有从界面上看不出原因的才说：
+/// “对比”要等图有了改动或定了对比参照，取消参照要有参照才行；路径、重新载入与覆盖保存只对磁盘上的文件有用，
+/// 压缩包里的图与粘贴来的图不行，覆盖保存还要有改动可存，删除与复制文件也要是磁盘上的独立文件；
+/// 随机排序时倒序没有意义；只有一张图时没有别的可转到（文件列表）；对比时取不了色、看不了通道。
+/// 画廊开着时，对着画面的命令都停着：按了没反应的，说一声原因（画廊的底栏上面留得出信息条的位置）。
 /// 其余灰着的按钮（面板开着、没有图……），原因一眼就看得出，什么也不说（`None`）。
 pub(super) fn disabled_reason(action: Action, look: &Look) -> Option<&'static str> {
     if look.gallery_on && !action.in_gallery() {
         return Some(GALLERY_WHY);
+    }
+    // 压缩包里的一张只是压缩包里的一份，没有单独的文件可删、可复制（画廊里选中的是压缩包里的一格时也一样）
+    if look.has_file && !look.loose_file {
+        match action {
+            Action::Delete => return Some("压缩包里的图不能单独删除"),
+            Action::CopyFile | Action::CutFile => return Some("压缩包里的图没有单独的文件可复制"),
+            _ => {}
+        }
     }
     if !look.has_picture {
         return None;
@@ -434,9 +442,10 @@ impl App {
             can_pin: self.window.as_deref().is_some_and(platform::can_pin),
             can_navigate: self.list.len() > 1,
             has_picture: self.pic.is_some(),
+            // 文件类命令对着的那一项（画廊开着是选中的那一格，见 [`App::file_target`]）：
             // 磁盘上有它的文件（或压缩包）；粘贴来的图没有
-            has_file: self.list.current().is_some_and(|s| s.container().is_some()),
-            loose_file: matches!(self.list.current(), Some(Source::File(_))),
+            has_file: self.file_target().is_some_and(|s| s.container().is_some()),
+            loose_file: matches!(self.file_target(), Some(Source::File(_))),
             can_undo: self.history.can_undo() && !self.editing(),
             can_redo: self.history.can_redo() && !self.editing(),
             unsaved: self.has_unsaved(),
@@ -584,13 +593,13 @@ impl App {
             Action::Reload => self.reload(el),
             Action::CenterWindow => self.center_window(),
             Action::Reveal => {
-                if let Some(file) = self.list.current().and_then(Source::container) {
+                if let Some(file) = self.file_target().and_then(Source::container) {
                     platform::reveal_in_file_manager(file);
                 }
             }
             Action::Print => self.print(),
             Action::Wallpaper => self.set_wallpaper(),
-            Action::Delete => self.delete_current(),
+            Action::Delete => self.delete_target(),
             Action::Rename => self.open_tool(ToolKind::Rename),
             Action::BatchRename => self.open_tool(ToolKind::BatchRename),
             Action::SortName => self.sort_by(SortKey::Name),
@@ -1547,9 +1556,9 @@ mod tests {
             loose_file: true,
             ..Look::default()
         };
-        // 对着“这一张”的命令停着：说是画廊的缘故（底栏上面的信息条里看得见）
+        // 对着画面的命令停着：说是画廊的缘故（底栏上面的信息条里看得见）
         for action in [
-            Action::Delete,
+            Action::Rename,
             Action::Next,
             Action::Crop,
             Action::Copy,
@@ -1565,6 +1574,10 @@ mod tests {
         // 画廊里还能用的命令不说这句；它们自己该说的话照旧
         assert_eq!(disabled_reason(Action::Escape, &open), None);
         assert_eq!(disabled_reason(Action::SortName, &open), None);
+        // 文件类命令对着选中的那一格，能用就什么也不说
+        for action in [Action::Delete, Action::Reveal, Action::Properties] {
+            assert_eq!(disabled_reason(action, &open), None, "{action:?}");
+        }
         // “放大”“缩小”在画廊里调缩略图的大小，不在停着的命令里
         assert_eq!(disabled_reason(Action::ZoomIn, &open), None);
         assert_eq!(disabled_reason(Action::ZoomOut, &open), None);
@@ -1584,6 +1597,48 @@ mod tests {
         };
         assert_eq!(disabled_reason(Action::Delete, &shut), None);
         assert_eq!(disabled_reason(Action::Next, &shut), None);
+    }
+
+    #[test]
+    fn a_picture_inside_an_archive_cannot_be_deleted_or_copied_as_a_file_and_says_so() {
+        // 平时看压缩包里的一张，和画廊里选中的是压缩包里的一格，是同一回事
+        for gallery_on in [false, true] {
+            let in_archive = Look {
+                gallery_on,
+                has_picture: true,
+                has_file: true,
+                loose_file: false,
+                ..Look::default()
+            };
+            let why = disabled_reason(Action::Delete, &in_archive).unwrap();
+            assert!(why.contains("压缩包") && why.contains("删除"), "{why}");
+            for action in [Action::CopyFile, Action::CutFile] {
+                let why = disabled_reason(action, &in_archive).unwrap();
+                assert!(why.contains("压缩包") && why.contains("复制"), "{why}");
+            }
+            // 路径同理（原有的说法）；压缩包本身有文件，看属性与显示位置没什么要解释的
+            let why = disabled_reason(Action::CopyPath, &in_archive).unwrap();
+            assert!(why.contains("压缩包"), "{why}");
+            assert_eq!(disabled_reason(Action::Reveal, &in_archive), None);
+            assert_eq!(disabled_reason(Action::Properties, &in_archive), None);
+            // 没有图（眼前的打不开）时，选中的仍是压缩包里的一格，同样要说
+            let blind = Look {
+                has_picture: false,
+                ..in_archive
+            };
+            assert!(disabled_reason(Action::Delete, &blind).is_some());
+        }
+        // 磁盘上的文件、粘贴来的图：删除、复制文件用不着解释（后者根本没有文件，原因一眼看得出）
+        let on_disk = Look {
+            has_picture: true,
+            has_file: true,
+            loose_file: true,
+            ..Look::default()
+        };
+        for action in [Action::Delete, Action::CopyFile, Action::CutFile] {
+            assert_eq!(disabled_reason(action, &on_disk), None, "{action:?}");
+            assert_eq!(disabled_reason(action, &pasted_look()), None, "{action:?}");
+        }
     }
 
     /// 粘贴来的一张图的样子：有画面，没有文件。

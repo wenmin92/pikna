@@ -115,10 +115,15 @@ impl App {
     }
 
     /// 按当前内容重新排布窗口（全屏时只重新适应视图）。
+    /// 画廊开着时不排：窗口归它管（撑大了的窗口里排着缩略图墙），画面也看不见。这时换了图
+    /// （删掉了眼前这张、开画廊时图才载完）窗口都不动，等画廊关了再按现在的图排（见 [`App::close_gallery`]）。
     pub(super) fn relayout(&mut self) {
         let Some(win) = self.window.clone() else {
             return;
         };
+        if self.gallery.is_some() {
+            return;
+        }
         if self.fullscreen {
             // 全屏时窗口大小固定，只重新适应视图
             self.refit_to_window();

@@ -55,19 +55,20 @@ impl App {
         });
     }
 
-    /// 复制当前文件本身（不是文件内容）：可以粘贴到文件管理器、邮件与聊天窗口。
+    /// 复制“这一张”的文件本身（不是文件内容；“这一张”见 [`App::file_target`]）：
+    /// 可以粘贴到文件管理器、邮件与聊天窗口。
     pub(super) fn copy_file(&mut self) {
         self.put_file(Effect::Copy);
     }
 
-    /// 剪切当前文件：和复制一样放进剪贴板，只是标明“移动”；到文件管理器里粘贴时才真的搬走，
+    /// 剪切“这一张”的文件：和复制一样放进剪贴板，只是标明“移动”；到文件管理器里粘贴时才真的搬走，
     /// 这里不动文件（所以粘贴之前改了主意，什么也没发生）。
     pub(super) fn cut_file(&mut self) {
         self.put_file(Effect::Move);
     }
 
     fn put_file(&mut self, effect: Effect) {
-        let Some(Source::File(path)) = self.list.current().cloned() else {
+        let Some(Source::File(path)) = self.file_target().cloned() else {
             return;
         };
         let owner = self.owner_handle();
@@ -81,10 +82,10 @@ impl App {
         });
     }
 
-    /// 复制当前文件的路径（文字）：贴进聊天、终端、别的程序的地址栏里用。
+    /// 复制“这一张”的文件路径（文字）：贴进聊天、终端、别的程序的地址栏里用。
     /// 文字这么短，当场放进剪贴板，不必像图像那样放到后台。
     pub(super) fn copy_path(&mut self) {
-        let Some(Source::File(path)) = self.list.current().cloned() else {
+        let Some(Source::File(path)) = self.file_target().cloned() else {
             return;
         };
         self.copy_text(&path.display().to_string(), "文件路径");

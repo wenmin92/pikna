@@ -152,13 +152,18 @@ impl FileList {
         self.items.len()
     }
 
-    /// 把当前项从列表里去掉（它的文件被删了），返回被去掉的那一项。
-    /// 当前位置落在原来的下一项上；原来是最后一项，就落在新的最后一项上。
-    pub fn remove_current(&mut self) -> Option<Source> {
-        if self.idx >= self.items.len() {
+    /// 把第 `i` 项从列表里去掉（它的文件被删了），返回被去掉的那一项；`i` 越界是 `None`。
+    /// 当前位置跟着当前那一项走：去掉的在它前面，位置往前挪一格，当前项不变；
+    /// 去掉的在它后面，位置不动；去掉的正是当前项，当前位置落在原来的下一项上，
+    /// 原来是最后一项，就落在新的最后一项上。
+    pub fn remove_at(&mut self, i: usize) -> Option<Source> {
+        if i >= self.items.len() {
             return None;
         }
-        let removed = self.items.remove(self.idx);
+        let removed = self.items.remove(i);
+        if i < self.idx {
+            self.idx -= 1;
+        }
         self.idx = self.idx.min(self.items.len().saturating_sub(1));
         Some(removed)
     }
@@ -441,7 +446,7 @@ mod tests {
     fn removing_the_current_item_lands_on_the_next_one() {
         let mut l = list_of(&["a", "b", "c", "d"]);
         l.step(1);
-        let gone = l.remove_current();
+        let gone = l.remove_at(l.position());
         assert_eq!(label_of(gone.as_ref()).as_deref(), Some("b"));
         assert_eq!(label_of(l.current()).as_deref(), Some("c"));
         assert_eq!(l.position(), 1);
@@ -452,7 +457,8 @@ mod tests {
     fn removing_the_last_item_lands_on_the_new_last_one() {
         let mut l = list_of(&["a", "b", "c"]);
         l.last();
-        assert_eq!(label_of(l.remove_current().as_ref()).as_deref(), Some("c"));
+        let gone = l.remove_at(l.position());
+        assert_eq!(label_of(gone.as_ref()).as_deref(), Some("c"));
         assert_eq!(label_of(l.current()).as_deref(), Some("b"));
         assert_eq!(l.position(), 1);
     }
@@ -460,14 +466,62 @@ mod tests {
     #[test]
     fn removing_everything_leaves_an_empty_list() {
         let mut l = list_of(&["a", "b"]);
-        assert!(l.remove_current().is_some());
-        assert!(l.remove_current().is_some());
+        assert!(l.remove_at(l.position()).is_some());
+        assert!(l.remove_at(l.position()).is_some());
         assert!(l.current().is_none());
         assert_eq!(l.len(), 0);
         // 空了再删：什么也没有，也不会 panic
-        assert!(l.remove_current().is_none());
-        assert!(FileList::default().remove_current().is_none());
+        assert!(l.remove_at(l.position()).is_none());
+        assert!(FileList::default().remove_at(0).is_none());
         assert!(l.step(1).is_none());
+    }
+
+    #[test]
+    fn removing_one_before_the_current_item_keeps_the_current_item() {
+        let mut l = list_of(&["a", "b", "c", "d"]);
+        l.step(2);
+        assert_eq!(label_of(l.current()).as_deref(), Some("c"));
+        let gone = l.remove_at(0);
+        assert_eq!(label_of(gone.as_ref()).as_deref(), Some("a"));
+        // 当前还是 c，只是排到了第 2 位
+        assert_eq!(label_of(l.current()).as_deref(), Some("c"));
+        assert_eq!(l.position(), 1);
+        assert_eq!(l.len(), 3);
+    }
+
+    #[test]
+    fn removing_one_after_the_current_item_leaves_the_position_alone() {
+        let mut l = list_of(&["a", "b", "c", "d"]);
+        l.step(1);
+        assert_eq!(label_of(l.remove_at(3).as_ref()).as_deref(), Some("d"));
+        assert_eq!(label_of(l.current()).as_deref(), Some("b"));
+        assert_eq!(l.position(), 1);
+        assert_eq!(label_of(l.remove_at(2).as_ref()).as_deref(), Some("c"));
+        assert_eq!(label_of(l.current()).as_deref(), Some("b"));
+        assert_eq!(l.len(), 2);
+    }
+
+    #[test]
+    fn removing_a_position_that_is_not_there_does_nothing() {
+        let mut l = list_of(&["a", "b"]);
+        l.step(1);
+        assert!(l.remove_at(2).is_none() && l.remove_at(usize::MAX).is_none());
+        assert_eq!(l.len(), 2);
+        assert_eq!(l.position(), 1);
+        assert!(FileList::default().remove_at(0).is_none());
+    }
+
+    #[test]
+    fn removing_the_ones_before_the_current_one_by_one_never_loses_it() {
+        // 画廊里从前往后一张张删：眼前这张（最后一张 e）始终是当前项
+        let mut l = list_of(&["a", "b", "c", "d", "e"]);
+        l.last();
+        for expected_len in (1..5).rev() {
+            assert!(l.remove_at(0).is_some());
+            assert_eq!(l.len(), expected_len);
+            assert_eq!(label_of(l.current()).as_deref(), Some("e"));
+            assert_eq!(l.position(), expected_len - 1);
+        }
     }
 
     #[test]
