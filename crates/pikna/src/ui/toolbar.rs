@@ -110,11 +110,15 @@ pub enum Action {
     /// 打印当前图像（含还没保存的修改）：Windows 打开系统的“打印图片”向导，
     /// 其他系统送到默认打印机。没有工具栏按钮，只出现在右键菜单与快捷键里。
     Print,
-    /// 翻页的顺序：按名称、修改时间、大小排，以及倒序。没有工具栏按钮，只出现在右键菜单的
-    /// “排序”子菜单里。
+    /// 翻页的顺序：按名称、修改时间、大小、扩展名、创建时间排，随机洗牌，以及倒序。没有工具栏按钮，
+    /// 只出现在右键菜单的“排序”子菜单里。
     SortName,
     SortDate,
     SortSize,
+    SortExt,
+    SortCreated,
+    /// 随机：每选一次重新洗牌。
+    SortRandom,
     SortReverse,
     /// 删除当前文件（放进回收站）。没有工具栏按钮：删东西的按钮不该离鼠标那么近。
     Delete,
@@ -213,6 +217,9 @@ impl Action {
             | Action::SortName
             | Action::SortDate
             | Action::SortSize
+            | Action::SortExt
+            | Action::SortCreated
+            | Action::SortRandom
             | Action::SortReverse
             | Action::Delete
             | Action::Rename
@@ -525,9 +532,16 @@ impl Look {
             Action::CenterWindow => !self.fullscreen_on,
             Action::Delete | Action::Rename => self.loose_file && !self.tool_open,
             // 换顺序要有列表，而且不能正在改图或批量转换（面板是对着这份列表开的）；
-            // 压缩包里的图只有名字可排，改不了依据，倒序照样可以
-            Action::SortName | Action::SortReverse => self.has_file && !self.tool_open,
-            Action::SortDate | Action::SortSize => self.loose_file && !self.tool_open,
+            // 压缩包里的图只有名字可排，改不了依据，倒序照样可以；随机洗出来的牌没有顺序可倒
+            Action::SortName => self.has_file && !self.tool_open,
+            Action::SortReverse => {
+                self.has_file && !self.tool_open && self.sort.key != SortKey::Random
+            }
+            Action::SortDate
+            | Action::SortSize
+            | Action::SortExt
+            | Action::SortCreated
+            | Action::SortRandom => self.loose_file && !self.tool_open,
             Action::Copy | Action::Wallpaper | Action::Print => self.has_picture,
             Action::CopyFile => self.loose_file,
             Action::Convert => self.has_file && !self.tool_open,
@@ -574,7 +588,10 @@ impl Look {
             Action::SortName => self.sort.key == SortKey::Name,
             Action::SortDate => self.sort.key == SortKey::Modified,
             Action::SortSize => self.sort.key == SortKey::Size,
-            Action::SortReverse => self.sort.reverse,
+            Action::SortExt => self.sort.key == SortKey::Extension,
+            Action::SortCreated => self.sort.key == SortKey::Created,
+            Action::SortRandom => self.sort.key == SortKey::Random,
+            Action::SortReverse => self.sort.reverse && self.sort.key != SortKey::Random,
             Action::OnTop => self.on_top_on,
             _ => false,
         }
@@ -872,10 +889,13 @@ mod tests {
 
     #[test]
     fn the_browsing_order_needs_a_list_and_archives_only_sort_by_name() {
-        const ALL: [Action; 4] = [
+        const ALL: [Action; 7] = [
             Action::SortName,
             Action::SortDate,
             Action::SortSize,
+            Action::SortExt,
+            Action::SortCreated,
+            Action::SortRandom,
             Action::SortReverse,
         ];
         for a in ALL {
@@ -887,7 +907,15 @@ mod tests {
             ..Look::default()
         };
         assert!(archive.enabled(Action::SortName) && archive.enabled(Action::SortReverse));
-        assert!(!archive.enabled(Action::SortDate) && !archive.enabled(Action::SortSize));
+        for a in [
+            Action::SortDate,
+            Action::SortSize,
+            Action::SortExt,
+            Action::SortCreated,
+            Action::SortRandom,
+        ] {
+            assert!(!archive.enabled(a), "{a:?}");
+        }
         let folder = Look {
             loose_file: true,
             ..archive
@@ -895,6 +923,16 @@ mod tests {
         for a in ALL {
             assert!(folder.enabled(a));
         }
+        // 随机洗出来的牌没有顺序可倒：倒序灰着，也不亮
+        let shuffled = Look {
+            sort: Order {
+                key: SortKey::Random,
+                reverse: true,
+            },
+            ..folder
+        };
+        assert!(!shuffled.enabled(Action::SortReverse) && !shuffled.active(Action::SortReverse));
+        assert!(shuffled.enabled(Action::SortRandom), "再选一次就是重新洗牌");
         // 面板开着：列表正被用着，先别动
         let editing = Look {
             tool_open: true,
@@ -928,6 +966,29 @@ mod tests {
             ..plain
         };
         assert!(biggest_first.active(Action::SortSize) && !biggest_first.active(Action::SortDate));
+        for (key, action) in [
+            (SortKey::Extension, Action::SortExt),
+            (SortKey::Created, Action::SortCreated),
+            (SortKey::Random, Action::SortRandom),
+        ] {
+            let look = Look {
+                sort: Order {
+                    key,
+                    reverse: false,
+                },
+                ..plain
+            };
+            for other in [
+                Action::SortName,
+                Action::SortDate,
+                Action::SortSize,
+                Action::SortExt,
+                Action::SortCreated,
+                Action::SortRandom,
+            ] {
+                assert_eq!(look.active(other), other == action, "{key:?} {other:?}");
+            }
+        }
     }
 
     #[test]

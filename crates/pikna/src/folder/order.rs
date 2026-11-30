@@ -1,10 +1,15 @@
 //! 列表的排序：按什么排、正序还是倒序，以及怎样比较两个条目。
 //!
 //! 名字永远参与比较（依据相同时用名字定先后），所以排出来的顺序总是确定的。
-//! 压缩包里的图像只有名字可排：依据选了修改时间或大小，也一样按名字排。
+//! 压缩包里的图像只有名字可排：依据选了修改时间、大小、创建时间或随机，也一样按名字排
+//! （扩展名在压缩包里倒是读得到，但列表整个只按名字排，见 [`super::FileList::resort`]）。
 
 use std::cmp::Ordering;
-use std::time::SystemTime;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering as Atomic};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::natural_cmp;
 use crate::source::{file_name, Source};
@@ -19,21 +24,40 @@ pub enum SortKey {
     Modified,
     /// 文件大小。
     Size,
+    /// 扩展名（不分大小写）：同一种格式排在一起，同一种里再按名字排；没有扩展名的排在最前。
+    Extension,
+    /// 创建时间。有的文件系统不记，读不到的当作最旧。
+    Created,
+    /// 随机：每选一次重新洗牌（[`reshuffle`]），洗好之后列表重排（改名、重新载入）顺序不变。
+    Random,
 }
 
 impl SortKey {
+    /// 全部的排序依据，按菜单上的顺序。
+    pub const ALL: [SortKey; 6] = [
+        SortKey::Name,
+        SortKey::Modified,
+        SortKey::Size,
+        SortKey::Extension,
+        SortKey::Created,
+        SortKey::Random,
+    ];
+
     /// 状态文件里的写法。
     pub fn key(self) -> &'static str {
         match self {
             SortKey::Name => "name",
             SortKey::Modified => "date",
             SortKey::Size => "size",
+            SortKey::Extension => "ext",
+            SortKey::Created => "created",
+            SortKey::Random => "random",
         }
     }
 
     /// 读状态文件里的写法（不分大小写）；不认识就是 `None`。
     pub fn parse(text: &str) -> Option<SortKey> {
-        [SortKey::Name, SortKey::Modified, SortKey::Size]
+        SortKey::ALL
             .into_iter()
             .find(|k| k.key().eq_ignore_ascii_case(text.trim()))
     }
@@ -43,7 +67,7 @@ impl SortKey {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Order {
     pub key: SortKey,
-    /// 倒序：名字 Z→A、新的在前、大的在前。
+    /// 倒序：名字 Z→A、新的在前、大的在前。随机排序没有顺序可倒，这一位对它只是把洗好的牌整个翻过来。
     pub reverse: bool,
 }
 
@@ -65,37 +89,89 @@ impl Order {
             (SortKey::Modified, true) => "按修改时间排序（新的在前）",
             (SortKey::Size, false) => "按大小排序（小的在前）",
             (SortKey::Size, true) => "按大小排序（大的在前）",
+            (SortKey::Extension, false) => "按扩展名排序（A → Z）",
+            (SortKey::Extension, true) => "按扩展名排序（Z → A）",
+            (SortKey::Created, false) => "按创建时间排序（旧的在前）",
+            (SortKey::Created, true) => "按创建时间排序（新的在前）",
+            (SortKey::Random, _) => "随机排序（再选一次重新洗牌）",
         }
     }
 }
 
-/// 排序要用的信息：名字总有，修改时间与大小只在需要时才去读文件。
+/// 随机排序用的种子：同一个种子排出来的顺序是确定的，所以列表重排时顺序不会又洗一遍；
+/// 只有 [`reshuffle`] 才换种子。0 是还没定。
+static SEED: AtomicU64 = AtomicU64::new(0);
+
+/// 眼下的种子；第一次用到时按时间定一个。
+fn seed() -> u64 {
+    match SEED.load(Atomic::Relaxed) {
+        0 => reshuffle(),
+        seed => seed,
+    }
+}
+
+/// 换一个新种子：下一次按随机排，就是另一种顺序。
+pub fn reshuffle() -> u64 {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(1, |d| d.as_nanos() as u64);
+    // 连着换两次、时钟又粗的话时间可能一样：混进上一个种子，保证每次都不同；种子不能是 0
+    let next = (nanos ^ SEED.load(Atomic::Relaxed).rotate_left(17)).max(1);
+    SEED.store(next, Atomic::Relaxed);
+    next
+}
+
+/// 排序要用的信息：名字总有，别的只在需要时才去读文件（或算）。
 struct Row {
     source: Source,
     name: String,
+    /// 小写的扩展名，没有就是空串。
+    ext: String,
     modified: Option<SystemTime>,
+    created: Option<SystemTime>,
     size: u64,
+    /// 洗牌后的名次：同一个种子下每个文件有固定的一个数。
+    shuffled: u64,
 }
 
 impl Row {
-    fn new(source: Source, key: SortKey) -> Row {
+    fn new(source: Source, key: SortKey, seed: u64) -> Row {
         let (name, path) = match &source {
             Source::File(path) => (file_name(path), Some(path)),
             Source::Entry { name, .. } => (name.clone(), None),
             Source::Pasted(_) | Source::Page { .. } => (source.label(), None),
         };
+        let ext = Path::new(&name)
+            .extension()
+            .map(|e| e.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
         // 读不到（文件刚被删了、没有权限）的当作最旧、最小，排在最前面，不影响别的
-        let (modified, size) = match (path, key) {
-            (Some(path), SortKey::Modified | SortKey::Size) => std::fs::metadata(path)
-                .map(|m| (m.modified().ok(), m.len()))
-                .unwrap_or((None, 0)),
-            _ => (None, 0),
+        let (modified, created, size) = match (path, key) {
+            (Some(path), SortKey::Modified | SortKey::Size | SortKey::Created) => {
+                std::fs::metadata(path)
+                    .map(|m| (m.modified().ok(), m.created().ok(), m.len()))
+                    .unwrap_or((None, None, 0))
+            }
+            _ => (None, None, 0),
+        };
+        // 压缩包里的条目没有“洗牌”可言（整个列表只按名字排）：都算 0，落到按名字排
+        let shuffled = match (path, key) {
+            (Some(_), SortKey::Random) => {
+                let mut hasher = DefaultHasher::new();
+                seed.hash(&mut hasher);
+                source.hash(&mut hasher);
+                hasher.finish()
+            }
+            _ => 0,
         };
         Row {
             source,
             name,
+            ext,
             modified,
+            created,
             size,
+            shuffled,
         }
     }
 }
@@ -105,14 +181,29 @@ fn compare(a: &Row, b: &Row, key: SortKey) -> Ordering {
         SortKey::Name => Ordering::Equal,
         SortKey::Modified => a.modified.cmp(&b.modified),
         SortKey::Size => a.size.cmp(&b.size),
+        SortKey::Extension => a.ext.cmp(&b.ext),
+        SortKey::Created => a.created.cmp(&b.created),
+        SortKey::Random => a.shuffled.cmp(&b.shuffled),
     };
     by_key.then_with(|| natural_cmp(&a.name, &b.name))
 }
 
-/// 把 `items` 按 `order` 排好。压缩包里的条目没有修改时间与大小，比到依据那一步就算相等，
+/// 把 `items` 按 `order` 排好。压缩包里的条目没有修改时间、大小与创建时间，比到依据那一步就算相等，
 /// 自然落到按名字排。
 pub(super) fn sorted(items: Vec<Source>, order: Order) -> Vec<Source> {
-    let mut rows: Vec<Row> = items.into_iter().map(|s| Row::new(s, order.key)).collect();
+    let seed = match order.key {
+        SortKey::Random => seed(),
+        _ => 0,
+    };
+    sorted_with(items, order, seed)
+}
+
+/// 同 [`sorted`]，随机排序用给定的种子（测试要用确定的种子）。
+fn sorted_with(items: Vec<Source>, order: Order, seed: u64) -> Vec<Source> {
+    let mut rows: Vec<Row> = items
+        .into_iter()
+        .map(|s| Row::new(s, order.key, seed))
+        .collect();
     rows.sort_by(|a, b| compare(a, b, order.key));
     if order.reverse {
         rows.reverse();

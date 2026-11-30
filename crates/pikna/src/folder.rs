@@ -7,7 +7,7 @@ use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
 use self::order::sorted;
-pub use self::order::{Order, SortKey};
+pub use self::order::{reshuffle, Order, SortKey};
 use crate::archive;
 use crate::codec;
 use crate::guard;

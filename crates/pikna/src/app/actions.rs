@@ -129,6 +129,9 @@ const SORT_MENU: &[Item] = &[
     Item::Act(Action::SortName, "名称"),
     Item::Act(Action::SortDate, "修改时间"),
     Item::Act(Action::SortSize, "大小"),
+    Item::Act(Action::SortExt, "扩展名"),
+    Item::Act(Action::SortCreated, "创建时间"),
+    Item::Act(Action::SortRandom, "随机（再选重新洗牌）"),
     Item::Sep,
     Item::Act(Action::SortReverse, "倒序"),
 ];
@@ -303,6 +306,10 @@ fn disabled_reason(action: Action, look: &Look) -> Option<&'static str> {
         Action::SaveOver if !look.has_file => Some("粘贴来的图还没有文件，请用“另存为”"),
         Action::SaveOver if !look.loose_file => Some("压缩包里的图不能改写，请用“另存为”"),
         Action::SaveOver if !look.unsaved => Some("这张图还没有改动，没有可存的"),
+        // 洗出来的牌没有正倒之分：别让人以为是坏了
+        Action::SortReverse if !look.tool_open && look.sort.key == SortKey::Random => {
+            Some("随机排序没有顺序可倒，要倒序请先换一种排序")
+        }
         _ => None,
     }
 }
@@ -445,6 +452,9 @@ impl App {
             Action::SortName => self.sort_by(SortKey::Name),
             Action::SortDate => self.sort_by(SortKey::Modified),
             Action::SortSize => self.sort_by(SortKey::Size),
+            Action::SortExt => self.sort_by(SortKey::Extension),
+            Action::SortCreated => self.sort_by(SortKey::Created),
+            Action::SortRandom => self.sort_by(SortKey::Random),
             Action::SortReverse => self.reverse_sort(),
             Action::Close => self.attempt(el, Pending::Exit),
             Action::First => self.attempt(el, Pending::First),
@@ -610,6 +620,7 @@ impl App {
 mod tests {
     use super::*;
     use crate::config::Binding;
+    use crate::folder::Order;
     use crate::ui::toolbar;
 
     fn tool(name: &str) -> ToolSpec {
@@ -1047,6 +1058,27 @@ mod tests {
             ..picture
         };
         assert_eq!(disabled_reason(Action::SaveOver, &panel), None);
+        // 倒序：随机洗出来的牌没有正倒之分，说一声；别的排序倒序是能用的，面板开着时原因看得见
+        let shuffled = Look {
+            sort: Order {
+                key: SortKey::Random,
+                reverse: false,
+            },
+            ..picture
+        };
+        let why = disabled_reason(Action::SortReverse, &shuffled).unwrap();
+        assert!(why.contains("随机") && why.contains("换一种"), "{why}");
+        assert_eq!(disabled_reason(Action::SortReverse, &picture), None);
+        assert_eq!(
+            disabled_reason(
+                Action::SortReverse,
+                &Look {
+                    tool_open: true,
+                    ..shuffled
+                }
+            ),
+            None
+        );
         // 没有图：什么都不说
         for action in [
             Action::Compare,

@@ -4,12 +4,15 @@
 //! 打开新的文件夹时按它排，看着看着换顺序则当前这一张不变。
 
 use super::{App, DONE_FLASH};
-use crate::folder::{Order, SortKey};
+use crate::folder::{reshuffle, Order, SortKey};
 use crate::ui::overlay::Tone;
 
 impl App {
-    /// 换排序依据，方向不变。
+    /// 换排序依据，方向不变。选随机时每次都重新洗牌（已经是随机也洗），别的依据选了又选没有新意。
     pub(super) fn sort_by(&mut self, key: SortKey) {
+        if key == SortKey::Random {
+            reshuffle();
+        }
         let order = Order {
             key,
             ..self.settings.state.sort
