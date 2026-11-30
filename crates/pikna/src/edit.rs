@@ -112,6 +112,10 @@ pub enum EditOp {
 fn effect_done_text(fx: Fx) -> &'static str {
     match fx {
         Fx::Adjust(_) => "已校正色彩",
+        Fx::Levels { .. } => "已调整色阶",
+        Fx::AutoLevels => "已自动色阶",
+        Fx::Tone { .. } => "已调整明暗域",
+        Fx::Balance { .. } => "已调整色彩平衡",
         Fx::Blur { .. } => "已模糊",
         Fx::Sharpen { .. } => "已锐化",
         Fx::Grayscale => "已转为黑白",
@@ -365,7 +369,7 @@ impl History {
 mod tests {
     use super::*;
     use crate::picture;
-    use pikna_raster::Adjust;
+    use pikna_raster::{Adjust, Channel};
 
     fn pic(tag: u32) -> Arc<Picture> {
         // 用宽度区分不同的图
@@ -590,6 +594,22 @@ mod tests {
                 h: 4,
             },
             EditOp::Effect(Fx::Adjust(Adjust::NEUTRAL)),
+            EditOp::Effect(Fx::Levels {
+                channel: Channel::All,
+                black: 10,
+                white: 240,
+                gamma: 100,
+            }),
+            EditOp::Effect(Fx::AutoLevels),
+            EditOp::Effect(Fx::Tone {
+                shadows: 20,
+                highlights: -20,
+            }),
+            EditOp::Effect(Fx::Balance {
+                red: 5,
+                green: 0,
+                blue: -5,
+            }),
             EditOp::Effect(Fx::Blur { radius: 10 }),
             EditOp::Effect(Fx::Sharpen {
                 amount: 100,

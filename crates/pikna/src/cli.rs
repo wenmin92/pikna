@@ -109,6 +109,14 @@ pikna config set，或者直接用文本编辑器改。设置的名字：
       --flip <h|v>      水平 | 垂直翻转
       --brightness <-100..100>  --contrast <-100..100>  --gamma <0.1..3>
       --saturation <-100..100>  --hue <-180..180>
+      --levels <黑点,白点[,伽马[,通道]]>
+                                色阶：黑点 0..254、白点 1..255（黑点要比白点小），伽马 0.1..3（默认 1），
+                                通道写 all red green blue（也可写 a r g b，默认 all），各通道可以分开调
+      --auto-levels             自动色阶：红、绿、蓝各自把最暗与最亮的 0.5% 以外的范围拉满，偏色一并纠正
+      --shadows <-100..100>  --highlights <-100..100>
+                                明暗域：分别调暗部与亮部的明度，正数提亮、负数压暗
+      --balance <青红[,洋红绿[,黄蓝]]>
+                                色彩平衡：各项 -100..100（默认 0），正数偏红、偏绿、偏蓝，至少改一项
       --blur <半径>             0.1..50 像素
       --sharpen <数量[,半径[,阈值]]>   数量 1..500（%），半径默认 1.0，阈值默认 0
       --gray  --sepia  --invert  --emboss  --edges
@@ -587,6 +595,9 @@ pub fn parse(args: &[OsString]) -> Result<Command, String> {
     // 色彩校正的各选项合成一步，占第一个出现的位置
     let mut adjust = Adjust::NEUTRAL;
     let mut adjust_at: Option<usize> = None;
+    // 明暗域的两个选项（阴影、高光）同样合成一步
+    let (mut shadows, mut highlights) = (0, 0);
+    let mut tone_at: Option<usize> = None;
     let mut at = 1;
     let mut only_inputs = false;
     while at < args.len() {
@@ -685,11 +696,35 @@ pub fn parse(args: &[OsString]) -> Result<Command, String> {
             "--oil-paint" => job.steps.push(effects::parse_oil_paint(&arg_text!())?),
             "--tint" => job.steps.push(effects::parse_tint(&arg_text!())?),
             "--replace-color" => job.steps.push(effects::parse_replace_color(&arg_text!())?),
+            "--levels" => job.steps.push(effects::parse_levels(&arg_text!())?),
+            "--auto-levels" => job.steps.push(effect(Fx::AutoLevels)),
+            "--shadows" | "--highlights" => {
+                let v = integer(name, &arg_text!(), -100, 100)? as i32;
+                if name == "--shadows" {
+                    shadows = v;
+                } else {
+                    highlights = v;
+                }
+                if tone_at.is_none() {
+                    tone_at = Some(job.steps.len());
+                    job.steps.push(effect(Fx::Tone {
+                        shadows: 0,
+                        highlights: 0,
+                    }));
+                }
+            }
+            "--balance" => job.steps.push(effects::parse_balance(&arg_text!())?),
             other => return Err(format!("不认识的选项 {other}（用 pikna --help 查看用法）")),
         }
     }
     if let Some(i) = adjust_at {
         job.steps[i] = effect(Fx::Adjust(adjust));
+    }
+    if let Some(i) = tone_at {
+        job.steps[i] = effect(Fx::Tone {
+            shadows,
+            highlights,
+        });
     }
     job.conflict = match (overwrite, skip_existing) {
         (true, true) => return Err("--overwrite 与 --skip-existing 不能同时使用".into()),

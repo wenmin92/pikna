@@ -1,6 +1,6 @@
 use std::ffi::OsString;
 
-use pikna_raster::Fx;
+use pikna_raster::{Channel, Fx};
 
 use super::super::{effect, parse, Command};
 use crate::convert::Step;
@@ -173,6 +173,186 @@ fn replace_color_needs_three_items_and_a_change() {
             fails(&["--replace-color", bad]).contains("--replace-color"),
             "{bad}"
         );
+    }
+}
+
+#[test]
+fn levels_takes_two_points_then_an_optional_gamma_and_channel() {
+    assert_eq!(
+        steps(&["--levels", "20,230"]),
+        [effect(Fx::Levels {
+            channel: Channel::All,
+            black: 20,
+            white: 230,
+            gamma: 100
+        })]
+    );
+    assert_eq!(
+        steps(&["--levels=10,240,1.4,green"]),
+        [effect(Fx::Levels {
+            channel: Channel::Green,
+            black: 10,
+            white: 240,
+            gamma: 140
+        })]
+    );
+    // 只调伽马：黑点白点留在原位
+    assert_eq!(
+        steps(&["--levels", "0,255,0.8"]),
+        [effect(Fx::Levels {
+            channel: Channel::All,
+            black: 0,
+            white: 255,
+            gamma: 80
+        })]
+    );
+    // 只拉某一个通道（白点收到 200）也行
+    assert!(run(&["--levels", "0,200,1,blue"]).is_ok());
+    // 通道可以只写首字母，不分大小写，两边的空白不要紧
+    for (text, want) in [
+        ("a", Channel::All),
+        ("R", Channel::Red),
+        ("g", Channel::Green),
+        ("BLUE", Channel::Blue),
+        (" b ", Channel::Blue),
+    ] {
+        assert_eq!(
+            steps(&["--levels", &format!("5,250,1,{text}")]),
+            [effect(Fx::Levels {
+                channel: want,
+                black: 5,
+                white: 250,
+                gamma: 100
+            })],
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn levels_rejects_points_out_of_order_or_range_and_a_do_nothing_setting() {
+    for bad in [
+        "",
+        "20",
+        "255,255",
+        "-1,200",
+        "0,256",
+        "255,1",
+        "100,100",
+        "101,100",
+        "20,230,0.09",
+        "20,230,3.1",
+        "20,230,x",
+        "20,230,1,alpha",
+        "20,230,1,",
+        "20,230,1,red,1",
+        // 三项都在原位：当作写错了
+        "0,255",
+        "0,255,1",
+        "0,255,1,red",
+    ] {
+        assert!(fails(&["--levels", bad]).contains("--levels"), "{bad}");
+    }
+    assert!(fails(&["--levels"]).contains("缺少参数"));
+}
+
+#[test]
+fn auto_levels_is_a_plain_flag_that_keeps_its_place_in_the_order() {
+    assert_eq!(steps(&["--auto-levels"]), [effect(Fx::AutoLevels)]);
+    assert_eq!(
+        steps(&["--denoise", "1", "--auto-levels", "--gray"]),
+        [
+            effect(Fx::Denoise {
+                radius: 1,
+                amount: 100
+            }),
+            effect(Fx::AutoLevels),
+            effect(Fx::Grayscale),
+        ]
+    );
+}
+
+#[test]
+fn shadows_and_highlights_merge_into_one_step_at_the_first_one() {
+    assert_eq!(
+        steps(&["--shadows", "30"]),
+        [effect(Fx::Tone {
+            shadows: 30,
+            highlights: 0
+        })]
+    );
+    assert_eq!(
+        steps(&["--highlights=-45"]),
+        [effect(Fx::Tone {
+            shadows: 0,
+            highlights: -45
+        })]
+    );
+    assert_eq!(
+        steps(&[
+            "--gray",
+            "--highlights",
+            "-20",
+            "--blur",
+            "2",
+            "--shadows=40"
+        ]),
+        [
+            effect(Fx::Grayscale),
+            effect(Fx::Tone {
+                shadows: 40,
+                highlights: -20
+            }),
+            effect(Fx::Blur { radius: 20 }),
+        ]
+    );
+    for bad in ["101", "-101", "x", "1.5", ""] {
+        assert!(fails(&["--shadows", bad]).contains("--shadows"), "{bad}");
+        assert!(
+            fails(&["--highlights", bad]).contains("--highlights"),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn balance_takes_up_to_three_items_and_needs_a_change() {
+    assert_eq!(
+        steps(&["--balance", "20"]),
+        [effect(Fx::Balance {
+            red: 20,
+            green: 0,
+            blue: 0
+        })]
+    );
+    assert_eq!(
+        steps(&["--balance=-10,30"]),
+        [effect(Fx::Balance {
+            red: -10,
+            green: 30,
+            blue: 0
+        })]
+    );
+    assert_eq!(
+        steps(&["--balance", "0,0,-100"]),
+        [effect(Fx::Balance {
+            red: 0,
+            green: 0,
+            blue: -100
+        })]
+    );
+    assert_eq!(
+        steps(&["--balance", "100,-100,100"]),
+        [effect(Fx::Balance {
+            red: 100,
+            green: -100,
+            blue: 100
+        })]
+    );
+    for bad in [
+        "", "0", "0,0,0", "101", "0,-101", "0,0,101", "1,2,3,4", "x", "1.5",
+    ] {
+        assert!(fails(&["--balance", bad]).contains("--balance"), "{bad}");
     }
 }
 

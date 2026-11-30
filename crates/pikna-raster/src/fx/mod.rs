@@ -1,4 +1,4 @@
-//! 滤镜：色彩校正、模糊、锐化、换色、降噪与几种效果。
+//! 滤镜：色彩校正、色阶、明暗域、色彩平衡、模糊、锐化、换色、降噪与几种效果。
 //!
 //! 参数全是整数：[`Fx`] 可以复制、比较，直接当作一步编辑存进历史。以像素计的参数
 //! （模糊半径、马赛克方块、降噪半径……）都是按原图算的；滤镜作用在缩小的预览代理上时，由 `scale`
@@ -10,6 +10,7 @@
 
 mod blur;
 mod conv;
+mod curves;
 mod pointwise;
 mod recolor;
 mod window;
@@ -20,6 +21,13 @@ mod tests;
 pub use recolor::hue_of;
 
 use crate::Bitmap;
+
+/// 自动色阶给 `channel` 通道定的（黑点，白点）：直方图两头各舍掉 0.5% 剩下的范围。
+/// [`Channel::All`] 看三个通道加在一起的直方图，三个通道用同一对。图里没有像素、
+/// 或这个通道只有一种值（没有范围可拉）时是 `None`。色阶面板的“自动”按钮用它。
+pub fn auto_range(bmp: &Bitmap, channel: Channel) -> Option<(u32, u32)> {
+    curves::auto_range(bmp, channel)
+}
 
 /// 预乘 ARGB 里四个通道（A、R、G、B）的移位。
 const SHIFTS: [u32; 4] = [24, 16, 8, 0];
@@ -49,10 +57,46 @@ impl Adjust {
     };
 }
 
+/// 色阶改哪个通道。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Channel {
+    /// 红、绿、蓝三个通道一起。
+    All,
+    Red,
+    Green,
+    Blue,
+}
+
+impl Channel {
+    pub const ALL: [Channel; 4] = [Channel::All, Channel::Red, Channel::Green, Channel::Blue];
+}
+
 /// 一个滤镜及其参数。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Fx {
     Adjust(Adjust),
+    /// 色阶：`channel` 通道里 `black`（0..=254）及以下的压成黑、`white`（1..=255）及以上的拉成白，
+    /// 中间按 `gamma`（100 倍，10..=300，同 [`Adjust::gamma`]）重新分配。
+    Levels {
+        channel: Channel,
+        black: u32,
+        white: u32,
+        gamma: u32,
+    },
+    /// 自动色阶：红、绿、蓝各自把最暗与最亮的 0.5% 以外的范围拉满，偏色也一起纠正。
+    AutoLevels,
+    /// 明暗域：`shadows`、`highlights`（−100..=100）分别调暗部与亮部的明度，正数提亮、负数压暗。
+    Tone {
+        shadows: i32,
+        highlights: i32,
+    },
+    /// 色彩平衡：红、绿、蓝三个通道各偏 −100..=100，正数多一些，负数少一些
+    /// （少红是多青，少绿是多洋红，少蓝是多黄）；偏得最多的是中间调，纯黑与纯白不动。
+    Balance {
+        red: i32,
+        green: i32,
+        blue: i32,
+    },
     /// 高斯模糊：`radius` 是标准差，单位十分之一像素。
     Blur {
         radius: u32,
@@ -123,6 +167,19 @@ impl Fx {
     pub fn is_noop(&self) -> bool {
         match *self {
             Fx::Adjust(a) => a == Adjust::NEUTRAL,
+            Fx::Levels {
+                black,
+                white,
+                gamma,
+                ..
+            } => black == 0 && white >= 255 && gamma == 100,
+            Fx::Tone {
+                shadows,
+                highlights,
+            } => shadows.clamp(-100, 100) == 0 && highlights.clamp(-100, 100) == 0,
+            Fx::Balance { red, green, blue } => [red, green, blue]
+                .into_iter()
+                .all(|v| v.clamp(-100, 100) == 0),
             Fx::Blur { radius } => radius == 0,
             Fx::Sharpen { amount, radius, .. }
             | Fx::Denoise { radius, amount }
@@ -138,7 +195,13 @@ impl Fx {
                 lightness,
                 ..
             } => shift.clamp(-180, 180) == 0 && saturation == 0 && lightness == 0,
-            Fx::Grayscale | Fx::Sepia | Fx::Invert | Fx::Emboss | Fx::Edges | Fx::Equalize => false,
+            Fx::Grayscale
+            | Fx::Sepia
+            | Fx::Invert
+            | Fx::Emboss
+            | Fx::Edges
+            | Fx::Equalize
+            | Fx::AutoLevels => false,
         }
     }
 
@@ -151,6 +214,18 @@ impl Fx {
         let scale = sane(scale);
         match *self {
             Fx::Adjust(a) => pointwise::adjust(bmp, a),
+            Fx::Levels {
+                channel,
+                black,
+                white,
+                gamma,
+            } => curves::levels(bmp, channel, black, white, gamma),
+            Fx::AutoLevels => curves::auto_levels(bmp),
+            Fx::Tone {
+                shadows,
+                highlights,
+            } => curves::tone(bmp, shadows, highlights),
+            Fx::Balance { red, green, blue } => curves::balance(bmp, red, green, blue),
             Fx::Blur { radius } => blur::gaussian(bmp, sigma(radius, scale)),
             Fx::Sharpen {
                 amount,
@@ -201,6 +276,10 @@ impl Fx {
             // 扩散的随机数只看块内的坐标：块里的结果与整幅图上的不是同一批，但分布一样，预览够用
             Fx::Diffuse { distance } => scaled(distance, scale, conv::MAX_DIFFUSE),
             Fx::Adjust(_)
+            | Fx::Levels { .. }
+            | Fx::AutoLevels
+            | Fx::Tone { .. }
+            | Fx::Balance { .. }
             | Fx::Grayscale
             | Fx::Sepia
             | Fx::Invert
@@ -218,6 +297,10 @@ impl Fx {
         match *self {
             Fx::Pixelate { block } => block_side(block, sane(scale)),
             Fx::Adjust(_)
+            | Fx::Levels { .. }
+            | Fx::AutoLevels
+            | Fx::Tone { .. }
+            | Fx::Balance { .. }
             | Fx::Blur { .. }
             | Fx::Sharpen { .. }
             | Fx::Grayscale

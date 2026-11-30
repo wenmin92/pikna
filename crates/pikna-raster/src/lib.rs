@@ -16,7 +16,7 @@ mod transform;
 
 pub use color::{Curve, ToSrgb};
 pub use expand::Fill;
-pub use fx::{hue_of, Adjust, Fx};
+pub use fx::{auto_range, hue_of, Adjust, Channel, Fx};
 pub use quantize::Quantized;
 pub use resize::Filter;
 pub use rotate::{rotated_size, Extent};

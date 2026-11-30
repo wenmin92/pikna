@@ -1,13 +1,16 @@
-//! 滤镜工具：色彩校正、模糊、锐化、马赛克、色调分离，以及降噪、柔焦、扩散、油画、颜色滤镜、替换颜色。
+//! 滤镜工具：色彩校正、色阶、明暗域、色彩平衡、模糊、锐化、马赛克、色调分离，
+//! 以及降噪、柔焦、扩散、油画、颜色滤镜、替换颜色。
 //!
 //! 面板是几根参数滑块加一个“预览”开关：拖动时画面上实时显示效果（见 [`super::preview`]），
-//! 按“应用”才真正对整幅图动手。没有参数的效果（黑白、反色、均衡化……）不开面板，菜单里一点即用。
+//! 按“应用”才真正对整幅图动手。没有参数的效果（黑白、反色、均衡化、自动色阶……）不开面板，
+//! 菜单里一点即用。
 //!
 //! 替换颜色还接管画面：在图上按下（可以按着拖）就取那个像素的色相当作“目标色相”。
+//! 色阶多一个“通道”选项（全部、红、绿、蓝各调各的）和一个“自动”按钮：按这张图的直方图定下黑点与白点。
 
 use std::sync::Arc;
 
-use pikna_raster::{hue_of, Adjust, Fx};
+use pikna_raster::{auto_range, hue_of, Adjust, Bitmap, Channel, Fx};
 use winit::window::CursorIcon;
 
 use super::{Outcome, Tool};
@@ -24,6 +27,12 @@ mod tests;
 pub(in crate::app) enum Kind {
     /// 亮度、对比度、伽马、饱和度、色相。
     Adjust,
+    /// 色阶：通道、黑点、白点、伽马；“自动”按直方图取黑点与白点。
+    Levels,
+    /// 明暗域：分别调暗部与亮部的明度。
+    Tone,
+    /// 色彩平衡：青—红、洋红—绿、黄—蓝。
+    Balance,
     Blur,
     Sharpen,
     Mosaic,
@@ -75,6 +84,20 @@ const ADJUST: [Param; 5] = [
     param("饱和度", -100.0, 100.0, 1.0, 0.0, Fmt::Signed),
     param("色相", -180.0, 180.0, 1.0, 0.0, Fmt::Degrees),
 ];
+const LEVELS: [Param; 3] = [
+    param("黑点", 0.0, 254.0, 1.0, 0.0, Fmt::Int),
+    param("白点", 1.0, 255.0, 1.0, 255.0, Fmt::Int),
+    param("伽马", 0.1, 3.0, 0.01, 1.0, Fmt::Fixed(2)),
+];
+const TONE: [Param; 2] = [
+    param("阴影", -100.0, 100.0, 1.0, 0.0, Fmt::Signed),
+    param("高光", -100.0, 100.0, 1.0, 0.0, Fmt::Signed),
+];
+const BALANCE: [Param; 3] = [
+    param("青—红", -100.0, 100.0, 1.0, 0.0, Fmt::Signed),
+    param("洋红—绿", -100.0, 100.0, 1.0, 0.0, Fmt::Signed),
+    param("黄—蓝", -100.0, 100.0, 1.0, 0.0, Fmt::Signed),
+];
 const BLUR: [Param; 1] = [param("半径", 0.0, 50.0, 0.1, 2.0, Fmt::Fixed(1))];
 const SHARPEN: [Param; 3] = [
     param("数量", 0.0, 500.0, 5.0, 100.0, Fmt::Percent),
@@ -107,13 +130,32 @@ const REPLACE_COLOR: [Param; 5] = [
     param("饱和度", -100.0, 100.0, 1.0, 0.0, Fmt::Signed),
     param("明度", -100.0, 100.0, 1.0, 0.0, Fmt::Signed),
 ];
-/// 替换颜色里“目标色相”那根滑块的位置：在图上点选的结果写到这里。
+/// 替换颜色里“目标色相”那根滑块在 [`Kind::params`] 里的次序：在图上点选的结果写到这里。
 const TARGET_HUE: usize = 0;
+
+/// 色阶里“黑点”“白点”两根滑块在 [`Kind::params`] 里的次序。
+const BLACK: usize = 0;
+const WHITE: usize = 1;
+
+/// 色阶面板里“通道”选项的各项。
+const CHANNELS: [(&str, Channel); 4] = [
+    ("全部", Channel::All),
+    ("红", Channel::Red),
+    ("绿", Channel::Green),
+    ("蓝", Channel::Blue),
+];
+
+/// 色阶面板滑块下面的提示（“自动”之后没有范围可拉时会换成别的话，重置时换回来）。
+const LEVELS_NOTE: &str = "“自动”按这张图的直方图定黑点与白点，两头各舍掉 0.5%";
+const LEVELS_NO_RANGE: &str = "没有范围可拉：图里这个通道的值都一样";
 
 impl Kind {
     fn title(self) -> &'static str {
         match self {
             Kind::Adjust => "色彩校正",
+            Kind::Levels => "色阶",
+            Kind::Tone => "明暗域",
+            Kind::Balance => "色彩平衡",
             Kind::Blur => "模糊",
             Kind::Sharpen => "锐化",
             Kind::Mosaic => "马赛克",
@@ -130,6 +172,9 @@ impl Kind {
     fn params(self) -> &'static [Param] {
         match self {
             Kind::Adjust => &ADJUST,
+            Kind::Levels => &LEVELS,
+            Kind::Tone => &TONE,
+            Kind::Balance => &BALANCE,
             Kind::Blur => &BLUR,
             Kind::Sharpen => &SHARPEN,
             Kind::Mosaic => &MOSAIC,
@@ -143,11 +188,34 @@ impl Kind {
         }
     }
 
+    /// 滑块前面还有几个别的字段（色阶的“通道”选项）。
+    fn lead(self) -> usize {
+        match self {
+            Kind::Levels => 1,
+            Kind::Adjust
+            | Kind::Tone
+            | Kind::Balance
+            | Kind::Blur
+            | Kind::Sharpen
+            | Kind::Mosaic
+            | Kind::Posterize
+            | Kind::Denoise
+            | Kind::SoftFocus
+            | Kind::Diffuse
+            | Kind::OilPaint
+            | Kind::ColorFilter
+            | Kind::ReplaceColor => 0,
+        }
+    }
+
     /// 滑块下面的一行提示（没有就不加这一行）。
     fn note(self) -> Option<&'static str> {
         match self {
             Kind::ReplaceColor => Some("在图上点选要替换的颜色"),
+            Kind::Levels => Some(LEVELS_NOTE),
+            Kind::Tone => Some("正数提亮，负数压暗"),
             Kind::Adjust
+            | Kind::Balance
             | Kind::Blur
             | Kind::Sharpen
             | Kind::Mosaic
@@ -161,19 +229,21 @@ impl Kind {
     }
 }
 
-/// 替换颜色点选颜色用的：那张图与正显示的那一帧。
-struct Pick {
+/// 面板要读像素的那张图与正显示的那一帧：替换颜色从中取色，色阶从中取“自动”的范围。
+struct Source {
     pic: Arc<Picture>,
     frame: usize,
-    /// 左键正按在画面上（按着拖也在取色）。
-    held: bool,
 }
 
-impl Pick {
+impl Source {
+    fn bitmap(&self) -> &Bitmap {
+        self.pic.frames[self.frame].pyr.base()
+    }
+
     /// 窗口里 `p` 处对着的原图像素（预乘 ARGB）；指在图外就没有。
     fn pixel_at(&self, p: (f64, f64), view: &View) -> Option<u32> {
         let (x, y) = view.to_image(p);
-        let bmp = self.pic.frames[self.frame].pyr.base();
+        let bmp = self.bitmap();
         let inside = x >= 0.0 && y >= 0.0 && x < bmp.w as f64 && y < bmp.h as f64;
         inside.then(|| bmp.px[y as usize * bmp.w + x as usize])
     }
@@ -181,35 +251,50 @@ impl Pick {
 
 pub(super) struct State {
     kind: Kind,
-    /// 只有替换颜色用得着；别的滤镜不占着这张图。
-    pick: Option<Pick>,
+    /// 只有替换颜色与色阶用得着；别的滤镜不占着这张图。
+    source: Option<Source>,
+    /// 替换颜色：左键正按在画面上（按着拖也在取色）。
+    picking: bool,
 }
 
-/// 打开滤镜面板。`pic` 与 `frame` 是正在看的图与当前帧（替换颜色要从中取色）。
+/// 打开滤镜面板。`pic` 与 `frame` 是正在看的图与当前帧
+/// （替换颜色要从中取色，色阶要从中取“自动”的范围）。
 pub(super) fn open(kind: Kind, pic: &Arc<Picture>, frame: usize) -> Tool {
-    let mut fields: Vec<Field> = kind
-        .params()
-        .iter()
-        .map(|p| Field::slider(p.label, p.min, p.max, p.step, p.default, p.fmt))
-        .collect();
+    let mut fields: Vec<Field> = Vec::new();
+    if kind == Kind::Levels {
+        let channels: Vec<&str> = CHANNELS.iter().map(|&(label, _)| label).collect();
+        fields.push(Field::choice("通道", &channels, 0));
+    }
+    fields.extend(
+        kind.params()
+            .iter()
+            .map(|p| Field::slider(p.label, p.min, p.max, p.step, p.default, p.fmt)),
+    );
     fields.extend(kind.note().map(Field::text));
+    let mut buttons = vec![
+        Button::new("reset", "重置", Role::Normal),
+        Button::new("ok", "应用", Role::Primary),
+        Button::new("cancel", "取消", Role::Cancel),
+    ];
+    if kind == Kind::Levels {
+        buttons.insert(0, Button::new("auto", "自动", Role::Normal));
+    }
     fields.extend([
         Field::Gap,
         Field::check("预览", true),
         Field::Gap,
-        Field::buttons(vec![
-            Button::new("reset", "重置", Role::Normal),
-            Button::new("ok", "应用", Role::Primary),
-            Button::new("cancel", "取消", Role::Cancel),
-        ]),
+        Field::buttons(buttons),
     ]);
     let mut form = Form::new(kind.title(), fields);
-    let pick = (kind == Kind::ReplaceColor).then(|| Pick {
+    let source = matches!(kind, Kind::ReplaceColor | Kind::Levels).then(|| Source {
         pic: Arc::clone(pic),
         frame: frame.min(pic.frames.len().saturating_sub(1)),
-        held: false,
     });
-    let state = State { kind, pick };
+    let state = State {
+        kind,
+        source,
+        picking: false,
+    };
     state.refresh(&mut form);
     Tool::new(form, super::State::Filter(state))
 }
@@ -220,14 +305,29 @@ fn tenths(pixels: f64) -> u32 {
 }
 
 impl State {
+    /// 第 `i` 根滑块（[`Kind::params`] 里的次序）在表单里的位置：色阶的滑块前面还有“通道”选项。
+    fn slider_at(&self, i: usize) -> usize {
+        self.kind.lead() + i
+    }
+
+    /// 滑块下面那行提示在表单里的位置（没有提示的滤镜用不着）。
+    fn note_field(&self) -> usize {
+        self.slider_at(self.kind.params().len())
+    }
+
     /// “预览”开关在表单里的位置：紧接在滑块、提示和一行空隙之后。
     fn preview_field(&self) -> usize {
-        self.kind.params().len() + usize::from(self.kind.note().is_some()) + 1
+        self.note_field() + usize::from(self.kind.note().is_some()) + 1
+    }
+
+    /// 色阶面板上选的通道。
+    fn channel(&self, form: &Form) -> Channel {
+        CHANNELS[form.selected(0).min(CHANNELS.len() - 1)].1
     }
 
     /// 表单里现在调出来的滤镜。
     fn fx(&self, form: &Form) -> Fx {
-        let v = |i: usize| form.slider(i);
+        let v = |i: usize| form.slider(self.slider_at(i));
         let int = |i: usize| v(i).round() as i32;
         let uint = |i: usize| v(i).round() as u32;
         match self.kind {
@@ -238,6 +338,21 @@ impl State {
                 saturation: int(3),
                 hue: int(4),
             }),
+            Kind::Levels => Fx::Levels {
+                channel: self.channel(form),
+                black: uint(BLACK),
+                white: uint(WHITE),
+                gamma: (v(2) * 100.0).round() as u32,
+            },
+            Kind::Tone => Fx::Tone {
+                shadows: int(0),
+                highlights: int(1),
+            },
+            Kind::Balance => Fx::Balance {
+                red: int(0),
+                green: int(1),
+                blue: int(2),
+            },
             Kind::Blur => Fx::Blur {
                 radius: tenths(v(0)),
             },
@@ -287,12 +402,16 @@ impl State {
             .params()
             .iter()
             .enumerate()
-            .any(|(i, p)| (form.slider(i) - p.default).abs() > 1e-9)
+            .any(|(i, p)| (form.slider(self.slider_at(i)) - p.default).abs() > 1e-9)
     }
 
+    /// 滑块都放回初始位置。色阶选的通道不动：换通道是想改另一个通道，不是想重来。
     fn reset(&self, form: &mut Form) {
         for (i, p) in self.kind.params().iter().enumerate() {
-            form.set_slider(i, p.default);
+            form.set_slider(self.slider_at(i), p.default);
+        }
+        if self.kind == Kind::Levels {
+            form.set_text(self.note_field(), LEVELS_NOTE);
         }
     }
 
@@ -302,26 +421,66 @@ impl State {
         form.set_enabled("reset", self.touched(form));
     }
 
+    /// 色阶的“自动”：按这张图的直方图定当前通道的黑点与白点（两头各舍掉 0.5%）。
+    /// 没有范围可拉（这个通道里的值都一样）就在提示行里说一声，滑块不动。
+    fn auto(&self, form: &mut Form) {
+        if self.kind != Kind::Levels {
+            return;
+        }
+        let Some(source) = &self.source else {
+            return;
+        };
+        let note = self.note_field();
+        match auto_range(source.bitmap(), self.channel(form)) {
+            Some((black, white)) => {
+                form.set_slider(self.slider_at(BLACK), f64::from(black));
+                form.set_slider(self.slider_at(WHITE), f64::from(white));
+                form.set_text(note, LEVELS_NOTE);
+            }
+            None => form.set_text(note, LEVELS_NO_RANGE),
+        }
+    }
+
+    /// 色阶的黑点必须比白点小：拨到相撞时，把另一头推开一档。
+    fn keep_apart(&self, form: &mut Form, moved: usize) {
+        if self.kind != Kind::Levels {
+            return;
+        }
+        let (black, white) = (self.slider_at(BLACK), self.slider_at(WHITE));
+        let (b, w) = (form.slider(black).round(), form.slider(white).round());
+        if b < w {
+            return;
+        }
+        if moved == white {
+            form.set_slider(black, w - 1.0);
+        } else if moved == black {
+            form.set_slider(white, b + 1.0);
+        }
+    }
+
     /// 取 `p` 处像素的色相当作目标色相。灰色的、透明的没有色相，不理。
     fn pick_at(&mut self, p: (f64, f64), view: &View, form: &mut Form) {
-        let Some(px) = self.pick.as_ref().and_then(|pick| pick.pixel_at(p, view)) else {
+        let Some(px) = self.source.as_ref().and_then(|s| s.pixel_at(p, view)) else {
             return;
         };
         if let Some(hue) = hue_of(px) {
-            form.set_slider(TARGET_HUE, f64::from(hue));
+            form.set_slider(self.slider_at(TARGET_HUE), f64::from(hue));
             self.refresh(form);
         }
     }
 
     /// 在画面上 `p` 处按下左键：替换颜色在图内取色并接手，返回是否接手（别的滤镜、点在图外都不接手）。
     pub(super) fn press(&mut self, p: (f64, f64), view: &View, form: &mut Form) -> bool {
-        let Some(pick) = &mut self.pick else {
-            return false;
-        };
-        if pick.pixel_at(p, view).is_none() {
+        if self.kind != Kind::ReplaceColor {
             return false;
         }
-        pick.held = true;
+        let Some(source) = &self.source else {
+            return false;
+        };
+        if source.pixel_at(p, view).is_none() {
+            return false;
+        }
+        self.picking = true;
         self.pick_at(p, view, form);
         true
     }
@@ -337,19 +496,21 @@ impl State {
 
     /// 松开左键：返回之前是不是在取色。
     pub(super) fn release(&mut self) -> bool {
-        self.pick
-            .as_mut()
-            .is_some_and(|pick| std::mem::take(&mut pick.held))
+        std::mem::take(&mut self.picking)
     }
 
     pub(super) fn dragging(&self) -> bool {
-        self.pick.as_ref().is_some_and(|pick| pick.held)
+        self.picking
     }
 
-    /// 指针在画面上 `p` 处的光标：能取色的地方是十字。
+    /// 指针在画面上 `p` 处的光标：替换颜色时，能取色的地方是十字。
     pub(super) fn cursor(&self, p: (f64, f64), view: &View) -> CursorIcon {
-        match &self.pick {
-            Some(pick) if pick.pixel_at(p, view).is_some() => CursorIcon::Crosshair,
+        match &self.source {
+            Some(source)
+                if self.kind == Kind::ReplaceColor && source.pixel_at(p, view).is_some() =>
+            {
+                CursorIcon::Crosshair
+            }
             _ => CursorIcon::Default,
         }
     }
@@ -367,8 +528,11 @@ impl State {
                 };
             }
             Event::Button("reset") => self.reset(form),
-            // 别的按钮这里没有；滑块与“预览”开关变了，只需要刷新按钮、重绘
-            Event::Button(_) | Event::Changed(_) => {}
+            Event::Button("auto") => self.auto(form),
+            // 滑块与“预览”开关变了，只需要刷新按钮、重绘（色阶的黑点白点另要保持先后）
+            Event::Changed(field) => self.keep_apart(form, field),
+            // 别的按钮这里没有
+            Event::Button(_) => {}
         }
         self.refresh(form);
         Outcome::Stay

@@ -1,5 +1,5 @@
 use super::blur::{self, box_radius, BoxPass};
-use super::{Adjust, Fx, SHIFTS};
+use super::{Adjust, Channel, Fx, SHIFTS};
 use crate::Bitmap;
 
 // ---------- 测试用的图与断言 ----------
@@ -122,13 +122,29 @@ fn every_effect() -> Vec<Fx> {
             saturation: 20,
             lightness: -10,
         },
+        Fx::Levels {
+            channel: Channel::Green,
+            black: 30,
+            white: 220,
+            gamma: 140,
+        },
+        Fx::AutoLevels,
+        Fx::Tone {
+            shadows: 40,
+            highlights: -30,
+        },
+        Fx::Balance {
+            red: 30,
+            green: -20,
+            blue: 50,
+        },
     ]
 }
 
-/// 取一块来算、结果与整幅图上不一致的滤镜：扩散的随机数只看块内坐标，均衡化要看全图的直方图。
-/// 它们不走实时预览（均衡化没有参数，扩散的预览只求分布一样），逐像素比较没有意义。
+/// 取一块来算、结果与整幅图上不一致的滤镜：扩散的随机数只看块内坐标，均衡化与自动色阶要看全图的直方图。
+/// 它们不走实时预览（没有参数，扩散的预览只求分布一样），逐像素比较没有意义。
 fn is_not_tileable(fx: Fx) -> bool {
-    matches!(fx, Fx::Diffuse { .. } | Fx::Equalize)
+    matches!(fx, Fx::Diffuse { .. } | Fx::Equalize | Fx::AutoLevels)
 }
 
 /// 会改 alpha 的滤镜：模糊与马赛克把邻居的 alpha 混了进来，扩散与油画把像素整个挪走。
@@ -191,6 +207,28 @@ fn neutral_parameters_change_nothing() {
             shift: 0,
             saturation: 0,
             lightness: 0,
+        },
+        Fx::Levels {
+            channel: Channel::All,
+            black: 0,
+            white: 255,
+            gamma: 100,
+        },
+        // 白点超出 255 照 255 算，也就是没有改动
+        Fx::Levels {
+            channel: Channel::Blue,
+            black: 0,
+            white: 4000,
+            gamma: 100,
+        },
+        Fx::Tone {
+            shadows: 0,
+            highlights: 0,
+        },
+        Fx::Balance {
+            red: 0,
+            green: 0,
+            blue: 0,
         },
     ] {
         assert!(fx.is_noop(), "{fx:?}");
@@ -868,6 +906,22 @@ fn margins_follow_the_effect_and_the_scale() {
         Fx::Posterize { levels: 4 },
         Fx::Pixelate { block: 8 },
         Fx::Equalize,
+        Fx::AutoLevels,
+        Fx::Levels {
+            channel: Channel::Red,
+            black: 10,
+            white: 240,
+            gamma: 120,
+        },
+        Fx::Tone {
+            shadows: 50,
+            highlights: -50,
+        },
+        Fx::Balance {
+            red: 10,
+            green: 20,
+            blue: 30,
+        },
         Fx::Tint {
             hue: 20,
             density: 50,

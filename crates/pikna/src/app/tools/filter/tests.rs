@@ -8,8 +8,11 @@ use crate::codec::{Decoded, Frame};
 use crate::picture;
 use crate::ui::form::{Key, Mods};
 
-const KINDS: [Kind; 11] = [
+const KINDS: [Kind; 14] = [
     Kind::Adjust,
+    Kind::Levels,
+    Kind::Tone,
+    Kind::Balance,
     Kind::Blur,
     Kind::Sharpen,
     Kind::Mosaic,
@@ -68,10 +71,16 @@ fn preview_of(tool: &Tool) -> Option<Fx> {
     tool.preview_fx()
 }
 
-/// 把第 `i` 根滑块拨到 `v`，并通知工具。
+/// 把第 `i` 根滑块（按 `Kind::params` 的次序数）拨到 `v`，并通知工具。
 fn set(tool: &mut Tool, i: usize, v: f64) -> Outcome {
-    tool.form.set_slider(i, v);
-    tool.on_event(Event::Changed(i))
+    let at = state(tool).slider_at(i);
+    tool.form.set_slider(at, v);
+    tool.on_event(Event::Changed(at))
+}
+
+/// 第 `i` 根滑块现在的值。
+fn slider(tool: &Tool, i: usize) -> f64 {
+    tool.form.slider(state(tool).slider_at(i))
 }
 
 fn click(tool: &mut Tool, id: &'static str) -> Outcome {
@@ -83,10 +92,9 @@ fn press(tool: &mut Tool, key: Key) -> Outcome {
     tool.on_event(ev)
 }
 
-/// 面板最下面那一行按钮。
+/// 面板最下面那一行按钮：在“预览”开关后面隔一行空隙。
 fn buttons(tool: &Tool) -> &[Button] {
-    let kind = state(tool).kind;
-    let at = kind.params().len() + usize::from(kind.note().is_some()) + 3;
+    let at = state(tool).preview_field() + 2;
     match tool.form.field(at) {
         Some(Field::Buttons(bs)) => bs,
         _ => panic!("按钮行不在预期的位置"),
@@ -104,8 +112,17 @@ fn enabled(tool: &Tool, id: &str) -> bool {
 fn every_panel_has_its_sliders_then_the_preview_switch_then_the_buttons() {
     for kind in KINDS {
         let tool = open(kind);
+        // 色阶的滑块前面有一个“通道”选项，别的面板直接从滑块起
+        let lead = kind.lead();
+        assert_eq!(lead, usize::from(kind == Kind::Levels), "{kind:?}");
+        for i in 0..lead {
+            assert!(
+                matches!(tool.form.field(i), Some(Field::Choice(_))),
+                "{kind:?} 第 {i} 项"
+            );
+        }
         let n = kind.params().len();
-        for i in 0..n {
+        for i in lead..lead + n {
             assert!(
                 matches!(tool.form.field(i), Some(Field::Slider(_))),
                 "{kind:?} 第 {i} 项"
@@ -114,20 +131,27 @@ fn every_panel_has_its_sliders_then_the_preview_switch_then_the_buttons() {
         // 有提示的话紧跟在滑块后面，然后是空隙
         let gap = if kind.note().is_some() {
             assert!(
-                matches!(tool.form.field(n), Some(Field::Text(_))),
+                matches!(tool.form.field(lead + n), Some(Field::Text(_))),
                 "{kind:?}"
             );
-            n + 1
+            lead + n + 1
         } else {
-            n
+            lead + n
         };
         assert!(matches!(tool.form.field(gap), Some(Field::Gap)), "{kind:?}");
         assert!(tool.form.checked(gap + 1), "{kind:?}：预览默认开着");
         assert_eq!(state(&tool).preview_field(), gap + 1);
-        assert_eq!(buttons(&tool).len(), 3, "{kind:?}");
+        // 色阶多一个“自动”按钮
+        let want: &[&str] = if kind == Kind::Levels {
+            &["auto", "reset", "ok", "cancel"]
+        } else {
+            &["reset", "ok", "cancel"]
+        };
+        let ids: Vec<&str> = buttons(&tool).iter().map(|b| b.id).collect();
+        assert_eq!(ids, want, "{kind:?}");
         // 每根滑块从初始值起步，且初始值落在范围里
         for (i, p) in kind.params().iter().enumerate() {
-            assert_eq!(tool.form.slider(i), p.default, "{kind:?} {}", p.label);
+            assert_eq!(slider(&tool, i), p.default, "{kind:?} {}", p.label);
             assert!(
                 p.min <= p.default && p.default <= p.max,
                 "{kind:?} {}",
@@ -396,7 +420,7 @@ fn reset_puts_every_slider_back_and_is_only_offered_when_something_moved() {
         assert!(enabled(&tool, "reset"), "{kind:?}");
         assert!(matches!(click(&mut tool, "reset"), Outcome::Stay));
         for (i, p) in kind.params().iter().enumerate() {
-            assert_eq!(tool.form.slider(i), p.default, "{kind:?} {}", p.label);
+            assert_eq!(slider(&tool, i), p.default, "{kind:?} {}", p.label);
         }
         assert!(!enabled(&tool, "reset"), "{kind:?}");
     }
@@ -614,4 +638,346 @@ fn only_the_current_frame_of_an_animation_is_sampled() {
     let mut tool = super::open(Kind::ReplaceColor, &pic, 99);
     assert!(tool.canvas_press(at(0), &view, 14, 1, false));
     assert_eq!(tool.form.slider(TARGET_HUE), 240.0);
+}
+
+// ---------- 色阶、明暗域、色彩平衡 ----------
+
+/// 一条 200 像素的渐变：红 20..=219，绿一律 100（没有范围），蓝反过来 255..=56。
+fn ramp() -> Arc<Picture> {
+    let px: Vec<u32> = (0..200u32)
+        .map(|i| 0xFF00_0000 | ((20 + i) << 16) | (100 << 8) | (255 - i))
+        .collect();
+    Arc::new(Picture::from_decoded(Decoded::of(
+        vec![Frame {
+            bmp: Bitmap::from_argb(200, 1, px, false),
+            delay: Duration::ZERO,
+        }],
+        "TEST",
+        None,
+    )))
+}
+
+/// 在色阶面板里选通道，并通知工具。
+fn choose(tool: &mut Tool, channel: Channel) {
+    let k = CHANNELS
+        .iter()
+        .position(|&(_, c)| c == channel)
+        .expect("通道在选项里");
+    tool.form.set_selected(0, k);
+    tool.on_event(Event::Changed(0));
+}
+
+/// 滑块下面那行提示现在写的是什么。
+fn note_of(tool: &Tool) -> &str {
+    match tool.form.field(state(tool).note_field()) {
+        Some(Field::Text(t)) => t,
+        _ => panic!("提示行不在预期的位置"),
+    }
+}
+
+/// 色阶的黑点、白点现在的位置。
+fn ends_of(tool: &Tool) -> (f64, f64) {
+    (slider(tool, BLACK), slider(tool, WHITE))
+}
+
+#[test]
+fn levels_start_neutral_on_every_channel_with_nothing_to_apply() {
+    let mut tool = open(Kind::Levels);
+    assert_eq!(
+        fx_of(&tool),
+        Fx::Levels {
+            channel: Channel::All,
+            black: 0,
+            white: 255,
+            gamma: 100
+        }
+    );
+    assert!(!enabled(&tool, "ok") && !enabled(&tool, "reset"));
+    assert!(enabled(&tool, "auto"), "“自动”随时能点");
+    assert_eq!(preview_of(&tool), None);
+    assert!(matches!(click(&mut tool, "ok"), Outcome::Stay));
+    assert_eq!(note_of(&tool), LEVELS_NOTE);
+}
+
+#[test]
+fn each_levels_control_maps_to_its_own_field() {
+    let mut tool = open(Kind::Levels);
+    choose(&mut tool, Channel::Green);
+    set(&mut tool, BLACK, 20.0);
+    set(&mut tool, WHITE, 230.0);
+    set(&mut tool, 2, 1.4);
+    assert_eq!(
+        fx_of(&tool),
+        Fx::Levels {
+            channel: Channel::Green,
+            black: 20,
+            white: 230,
+            gamma: 140
+        }
+    );
+    assert!(enabled(&tool, "ok") && enabled(&tool, "reset"));
+    assert_eq!(preview_of(&tool), Some(fx_of(&tool)));
+    // 黑点白点拉回去，只剩伽马没回 1.00，也算改动
+    set(&mut tool, BLACK, 0.0);
+    set(&mut tool, WHITE, 255.0);
+    assert!(enabled(&tool, "ok"), "伽马还没回 1.00");
+    set(&mut tool, 2, 1.0);
+    assert!(!enabled(&tool, "ok"), "回到原样就没什么可应用的");
+}
+
+#[test]
+fn choosing_a_channel_alone_changes_nothing() {
+    let mut tool = open(Kind::Levels);
+    choose(&mut tool, Channel::Blue);
+    assert_eq!(
+        fx_of(&tool),
+        Fx::Levels {
+            channel: Channel::Blue,
+            black: 0,
+            white: 255,
+            gamma: 100
+        }
+    );
+    assert!(!enabled(&tool, "ok"));
+    assert!(
+        !enabled(&tool, "reset"),
+        "通道不是滑块，滑块没动就没什么可重置"
+    );
+    assert_eq!(preview_of(&tool), None);
+}
+
+#[test]
+fn the_black_point_always_stays_below_the_white_point() {
+    let mut tool = open(Kind::Levels);
+    set(&mut tool, WHITE, 50.0);
+    set(&mut tool, BLACK, 80.0);
+    assert_eq!(ends_of(&tool), (80.0, 81.0), "黑点推着白点走");
+    set(&mut tool, WHITE, 40.0);
+    assert_eq!(ends_of(&tool), (39.0, 40.0), "白点推着黑点走");
+    // 两头到顶也不越界
+    set(&mut tool, BLACK, 254.0);
+    assert_eq!(ends_of(&tool), (254.0, 255.0));
+    set(&mut tool, WHITE, 1.0);
+    assert_eq!(ends_of(&tool), (0.0, 1.0));
+    // 手里总是一条有效的色阶
+    assert!(!fx_of(&tool).is_noop());
+    // 伽马滑块不牵动黑白点
+    set(&mut tool, 2, 2.0);
+    assert_eq!(ends_of(&tool), (0.0, 1.0));
+}
+
+#[test]
+fn auto_takes_the_ends_of_the_histogram_of_the_chosen_channel() {
+    let pic = ramp();
+    let bmp = pic.frames[0].pyr.base().clone();
+    let mut tool = super::open(Kind::Levels, &pic, 0);
+    // 红是 20..=219 的渐变：两头各舍掉一点
+    choose(&mut tool, Channel::Red);
+    assert!(matches!(click(&mut tool, "auto"), Outcome::Stay));
+    let (black, white) = auto_range(&bmp, Channel::Red).expect("红有范围");
+    assert!((20..=40).contains(&black) && (200..=219).contains(&white));
+    assert_eq!(ends_of(&tool), (f64::from(black), f64::from(white)));
+    assert_eq!(
+        fx_of(&tool),
+        Fx::Levels {
+            channel: Channel::Red,
+            black,
+            white,
+            gamma: 100
+        }
+    );
+    assert!(enabled(&tool, "ok") && enabled(&tool, "reset"));
+    assert_eq!(note_of(&tool), LEVELS_NOTE);
+    // 蓝反着走：范围在另一头，同样取得到
+    choose(&mut tool, Channel::Blue);
+    click(&mut tool, "auto");
+    let (black, white) = auto_range(&bmp, Channel::Blue).expect("蓝有范围");
+    assert!((56..=76).contains(&black) && (235..=255).contains(&white));
+    assert_eq!(ends_of(&tool), (f64::from(black), f64::from(white)));
+    // 三个通道加在一起看，也取得到
+    choose(&mut tool, Channel::All);
+    click(&mut tool, "auto");
+    let (black, white) = auto_range(&bmp, Channel::All).expect("整体有范围");
+    assert_eq!(ends_of(&tool), (f64::from(black), f64::from(white)));
+    assert!(black < white);
+}
+
+#[test]
+fn auto_says_so_when_the_channel_has_no_range_and_leaves_the_sliders_alone() {
+    let mut tool = super::open(Kind::Levels, &ramp(), 0);
+    set(&mut tool, BLACK, 30.0);
+    set(&mut tool, WHITE, 200.0);
+    choose(&mut tool, Channel::Green);
+    assert!(matches!(click(&mut tool, "auto"), Outcome::Stay));
+    assert_eq!(ends_of(&tool), (30.0, 200.0), "绿一律 100，没有范围可拉");
+    assert_eq!(note_of(&tool), LEVELS_NO_RANGE);
+    // 换个有范围的通道再点，提示换回来
+    choose(&mut tool, Channel::Red);
+    click(&mut tool, "auto");
+    assert_eq!(note_of(&tool), LEVELS_NOTE);
+    assert_ne!(ends_of(&tool), (30.0, 200.0));
+}
+
+#[test]
+fn auto_on_a_picture_with_nothing_visible_has_no_range_either() {
+    // 全透明的像素不算数
+    let pic = Arc::new(Picture::from_decoded(Decoded::of(
+        vec![Frame {
+            bmp: Bitmap::from_argb(4, 4, vec![0; 16], false),
+            delay: Duration::ZERO,
+        }],
+        "TEST",
+        None,
+    )));
+    let mut tool = super::open(Kind::Levels, &pic, 0);
+    click(&mut tool, "auto");
+    assert_eq!(ends_of(&tool), (0.0, 255.0));
+    assert_eq!(note_of(&tool), LEVELS_NO_RANGE);
+    assert!(!enabled(&tool, "ok"));
+}
+
+#[test]
+fn levels_reset_brings_back_the_sliders_and_the_note_but_keeps_the_channel() {
+    let mut tool = super::open(Kind::Levels, &ramp(), 0);
+    choose(&mut tool, Channel::Green);
+    click(&mut tool, "auto");
+    assert_eq!(note_of(&tool), LEVELS_NO_RANGE);
+    choose(&mut tool, Channel::Red);
+    click(&mut tool, "auto");
+    set(&mut tool, 2, 1.8);
+    assert!(enabled(&tool, "reset"));
+    choose(&mut tool, Channel::Green);
+    click(&mut tool, "auto");
+    assert_eq!(note_of(&tool), LEVELS_NO_RANGE);
+    assert!(matches!(click(&mut tool, "reset"), Outcome::Stay));
+    assert_eq!(ends_of(&tool), (0.0, 255.0));
+    assert_eq!(slider(&tool, 2), 1.0);
+    assert_eq!(note_of(&tool), LEVELS_NOTE);
+    assert_eq!(tool.form.selected(0), 2, "通道还停在绿上");
+    assert!(!enabled(&tool, "reset"));
+}
+
+#[test]
+fn only_the_levels_panel_has_an_auto_button() {
+    for kind in KINDS {
+        let mut tool = open(kind);
+        let had = enabled(&tool, "auto");
+        assert_eq!(had, kind == Kind::Levels, "{kind:?}");
+        // 别的面板没有“自动”按钮：就算收到这个事件也什么都不动
+        let before = fx_of(&tool);
+        click(&mut tool, "auto");
+        assert_eq!(fx_of(&tool), before, "{kind:?}");
+    }
+}
+
+#[test]
+fn tone_maps_its_two_sliders_and_starts_neutral() {
+    let mut tool = open(Kind::Tone);
+    assert_eq!(
+        fx_of(&tool),
+        Fx::Tone {
+            shadows: 0,
+            highlights: 0
+        }
+    );
+    assert!(!enabled(&tool, "ok") && !enabled(&tool, "reset"));
+    assert_eq!(preview_of(&tool), None);
+    set(&mut tool, 0, 40.0);
+    assert_eq!(
+        fx_of(&tool),
+        Fx::Tone {
+            shadows: 40,
+            highlights: 0
+        }
+    );
+    assert!(enabled(&tool, "ok") && enabled(&tool, "reset"));
+    set(&mut tool, 1, -30.0);
+    assert_eq!(
+        fx_of(&tool),
+        Fx::Tone {
+            shadows: 40,
+            highlights: -30
+        }
+    );
+    assert_eq!(preview_of(&tool), Some(fx_of(&tool)));
+    set(&mut tool, 0, 0.0);
+    assert!(enabled(&tool, "ok"), "只动高光也算改动");
+    assert_eq!(note_of(&tool), "正数提亮，负数压暗");
+}
+
+#[test]
+fn balance_maps_its_three_sliders_and_starts_neutral() {
+    let mut tool = open(Kind::Balance);
+    assert_eq!(
+        fx_of(&tool),
+        Fx::Balance {
+            red: 0,
+            green: 0,
+            blue: 0
+        }
+    );
+    assert!(!enabled(&tool, "ok") && !enabled(&tool, "reset"));
+    for (i, v) in [(0, 25.0), (1, -40.0), (2, 70.0)] {
+        let mut tool = open(Kind::Balance);
+        set(&mut tool, i, v);
+        assert!(enabled(&tool, "ok"), "第 {i} 项");
+        assert!(preview_of(&tool).is_some());
+    }
+    set(&mut tool, 0, 25.0);
+    set(&mut tool, 1, -40.0);
+    set(&mut tool, 2, 70.0);
+    assert_eq!(
+        fx_of(&tool),
+        Fx::Balance {
+            red: 25,
+            green: -40,
+            blue: 70
+        }
+    );
+    assert!(matches!(
+        click(&mut tool, "ok"),
+        Outcome::Apply(EditOp::Effect(Fx::Balance { red: 25, .. }))
+    ));
+}
+
+#[test]
+fn levels_tone_and_balance_are_valid_across_their_whole_range() {
+    // 范围的两头都是有效的参数；只有恰好落在初始值上的才等于没动
+    for kind in [Kind::Levels, Kind::Tone, Kind::Balance] {
+        for (i, p) in kind.params().iter().enumerate() {
+            for v in [p.min, p.max] {
+                let mut tool = open(kind);
+                set(&mut tool, i, v);
+                assert_eq!(
+                    fx_of(&tool).is_noop(),
+                    v == p.default,
+                    "{kind:?} {} = {v}",
+                    p.label
+                );
+                assert_eq!(enabled(&tool, "ok"), v != p.default, "{kind:?} {}", p.label);
+            }
+        }
+    }
+}
+
+#[test]
+fn applying_levels_hands_over_exactly_the_panel_settings() {
+    let mut tool = super::open(Kind::Levels, &ramp(), 0);
+    choose(&mut tool, Channel::Red);
+    click(&mut tool, "auto");
+    let Fx::Levels { black, white, .. } = fx_of(&tool) else {
+        panic!("该是色阶")
+    };
+    match click(&mut tool, "ok") {
+        Outcome::Apply(EditOp::Effect(fx)) => assert_eq!(
+            fx,
+            Fx::Levels {
+                channel: Channel::Red,
+                black,
+                white,
+                gamma: 100
+            }
+        ),
+        _ => panic!("应当执行色阶"),
+    }
 }

@@ -58,9 +58,12 @@ pub enum Action {
     Crop,
     Resize,
     Expand,
-    /// 色彩校正、模糊、锐化、马赛克、色调分离，以及降噪、柔焦、扩散、油画、颜色滤镜、替换颜色：
-    /// 打开面板调参数，画面上实时预览。同样没有工具栏按钮。
+    /// 色彩校正、色阶、明暗域、色彩平衡、模糊、锐化、马赛克、色调分离，以及降噪、柔焦、扩散、油画、
+    /// 颜色滤镜、替换颜色：打开面板调参数，画面上实时预览。同样没有工具栏按钮。
     Adjust,
+    Levels,
+    Tone,
+    Balance,
     Blur,
     Sharpen,
     Mosaic,
@@ -78,6 +81,8 @@ pub enum Action {
     Emboss,
     Edges,
     Equalize,
+    /// 自动色阶：红、绿、蓝各自把最暗与最亮的 0.5% 以外的范围拉满，一点即用。
+    AutoLevels,
     Undo,
     Redo,
     Info,
@@ -167,6 +172,9 @@ impl Action {
             | Action::Resize
             | Action::Expand
             | Action::Adjust
+            | Action::Levels
+            | Action::Tone
+            | Action::Balance
             | Action::Blur
             | Action::Sharpen
             | Action::Mosaic
@@ -183,6 +191,7 @@ impl Action {
             | Action::Emboss
             | Action::Edges
             | Action::Equalize
+            | Action::AutoLevels
             | Action::Undo
             | Action::Redo => true,
             Action::Prev
@@ -500,6 +509,9 @@ impl Look {
             | Action::Resize
             | Action::Expand
             | Action::Adjust
+            | Action::Levels
+            | Action::Tone
+            | Action::Balance
             | Action::Blur
             | Action::Sharpen
             | Action::Mosaic
@@ -515,7 +527,8 @@ impl Look {
             | Action::Invert
             | Action::Emboss
             | Action::Edges
-            | Action::Equalize => self.has_picture && self.free_to_edit(),
+            | Action::Equalize
+            | Action::AutoLevels => self.has_picture && self.free_to_edit(),
             Action::Undo => self.can_undo && self.free_to_edit(),
             Action::Redo => self.can_redo && self.free_to_edit(),
             // 开着的永远能退出；要进得有图，而且不能正在用别的面板（设置、转换、改名……）
@@ -1561,6 +1574,9 @@ mod tests {
             Action::Resize,
             Action::Expand,
             Action::Adjust,
+            Action::Levels,
+            Action::Tone,
+            Action::Balance,
             Action::Blur,
             Action::Sharpen,
             Action::Mosaic,
@@ -1577,6 +1593,7 @@ mod tests {
             Action::Emboss,
             Action::Edges,
             Action::Equalize,
+            Action::AutoLevels,
             Action::Undo,
             Action::Redo,
         ];

@@ -1,7 +1,7 @@
-//! 命令行里降噪、柔焦、扩散、油画、颜色滤镜与替换颜色这几个选项的解析：
+//! 命令行里色阶、色彩平衡、降噪、柔焦、扩散、油画、颜色滤镜与替换颜色这几个选项的解析：
 //! 参数写成逗号分隔的几项，靠后的可以省略，省略的取界面里面板的初始值。
 
-use pikna_raster::Fx;
+use pikna_raster::{Channel, Fx};
 
 use super::{effect, integer, number};
 use crate::convert::Step;
@@ -26,6 +26,64 @@ fn int_or(
         Some(text) => integer(name, text, lo, hi),
         None => Ok(default),
     }
+}
+
+/// 色阶的通道：`all`、`red`、`green`、`blue`，也可以只写首字母（不分大小写）。
+fn parse_channel(text: &str) -> Result<Channel, String> {
+    match text.trim().to_ascii_lowercase().as_str() {
+        "all" | "a" => Ok(Channel::All),
+        "red" | "r" => Ok(Channel::Red),
+        "green" | "g" => Ok(Channel::Green),
+        "blue" | "b" => Ok(Channel::Blue),
+        _ => Err(format!(
+            "--levels 通道：不认识“{text}”（可用：all red green blue，或写 a r g b）"
+        )),
+    }
+}
+
+/// `--levels 黑点,白点[,伽马[,通道]]`：黑点 0..254、白点 1..255（黑点要比白点小），
+/// 伽马 0.1..3（默认 1），通道默认 all。三项都在原位（0、255、1）等于没改，当作写错了。
+pub(super) fn parse_levels(spec: &str) -> Result<Step, String> {
+    const NAME: &str = "--levels";
+    let parts = split(NAME, spec, 4, "黑点,白点,伽马,通道")?;
+    if parts.len() < 2 {
+        return Err(format!("{NAME}：“{spec}”至少要写两项：黑点,白点"));
+    }
+    let black = integer("--levels 黑点", parts[0], 0, 254)? as u32;
+    let white = integer("--levels 白点", parts[1], 1, 255)? as u32;
+    if black >= white {
+        return Err(format!("{NAME}：黑点（{black}）要比白点（{white}）小"));
+    }
+    let gamma = match parts.get(2) {
+        Some(text) => (number("--levels 伽马", text, 0.1, 3.0)? * 100.0).round() as u32,
+        None => 100,
+    };
+    let channel = match parts.get(3) {
+        Some(text) => parse_channel(text)?,
+        None => Channel::All,
+    };
+    if black == 0 && white == 255 && gamma == 100 {
+        return Err(format!("{NAME}：黑点 0、白点 255、伽马 1 等于没改动"));
+    }
+    Ok(effect(Fx::Levels {
+        channel,
+        black,
+        white,
+        gamma,
+    }))
+}
+
+/// `--balance 青红[,洋红绿[,黄蓝]]`：各项 −100..100（默认 0），正数偏红、偏绿、偏蓝，至少要改一项。
+pub(super) fn parse_balance(spec: &str) -> Result<Step, String> {
+    const NAME: &str = "--balance";
+    let parts = split(NAME, spec, 3, "青红,洋红绿,黄蓝")?;
+    let red = integer("--balance 青—红", parts[0], -100, 100)? as i32;
+    let green = int_or("--balance 洋红—绿", parts.get(1), (-100, 100), 0)? as i32;
+    let blue = int_or("--balance 黄—蓝", parts.get(2), (-100, 100), 0)? as i32;
+    if red == 0 && green == 0 && blue == 0 {
+        return Err(format!("{NAME}：三项都是 0，什么也不会变"));
+    }
+    Ok(effect(Fx::Balance { red, green, blue }))
 }
 
 /// `--denoise 半径[,强度]`：半径 1..16 像素，强度 1..100（%，默认 100）。
