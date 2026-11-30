@@ -9,7 +9,10 @@ use winit::window::Window;
 use super::{App, ToastKind, DONE_FLASH, HQ_DELAY, MIN_WIN};
 use crate::platform;
 use crate::ui::overlay::Tone;
-use crate::view::{self, OpenZoom, View};
+use crate::view::{self, OpenZoom, Side, View};
+
+/// 键盘平移一下看的一段：窗口宽（上下是高）的十分之一，长按时连着滚。
+const PAN_STEP: f64 = 0.1;
 
 impl App {
     pub(super) fn schedule_hq(&mut self) {
@@ -166,6 +169,33 @@ impl App {
         let s = win.inner_size();
         self.view
             .pan(dx, dy, img, (s.width as f64, s.height as f64));
+        self.view_panned(&win);
+    }
+
+    /// 键盘平移：往 `side` 那边看一段（`to_edge` 是一口气看到那一边的边缘）。
+    /// 图没超出窗口的方向、或已经在边上时视图不变，什么也不做。
+    pub(super) fn pan_side(&mut self, side: Side, to_edge: bool) {
+        let (Some(win), Some(img)) = (self.window.clone(), self.pic.as_ref().map(|p| p.size()))
+        else {
+            return;
+        };
+        let s = win.inner_size();
+        let size = (f64::from(s.width), f64::from(s.height));
+        let mut view = self.view;
+        if to_edge {
+            view.pan_to_edge(side, img, size);
+        } else {
+            view.pan_toward(side, PAN_STEP, img, size);
+        }
+        if view == self.view {
+            return;
+        }
+        self.view = view;
+        self.view_panned(&win);
+    }
+
+    /// 视图被平移之后的收尾：不再是刚适应好的样子；先用快的画法，歇一会儿再补高质量的。
+    fn view_panned(&mut self, win: &Window) {
         self.view_pristine = false;
         self.quality = Quality::Fast;
         win.request_redraw();

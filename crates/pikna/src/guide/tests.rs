@@ -367,7 +367,14 @@ fn the_only_default_keys_left_off_the_list_are_the_rare_ones() {
     // 想加新命令的默认键时，到这里看看要不要让新手知道
     assert_eq!(
         left_out,
-        ["blur", "sharpen"],
+        [
+            "pan-to-left",
+            "pan-to-right",
+            "pan-to-top",
+            "pan-to-bottom",
+            "blur",
+            "sharpen"
+        ],
         "这些命令有默认键，却没有进清单；{listed:?}"
     );
 }

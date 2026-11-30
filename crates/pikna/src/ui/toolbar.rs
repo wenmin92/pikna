@@ -33,6 +33,17 @@ pub enum Action {
     FitHeight,
     /// 填满窗口：缩到把窗口盖满、不留空白，图的一条轴会超出去。没有工具栏按钮。
     Fill,
+    /// 键盘平移：图比窗口大时往左、右、上、下看一段（窗口宽或高的十分之一），长按连续滚动；
+    /// 没超出窗口的方向不动。没有工具栏按钮，也不在右键菜单里，只有快捷键。
+    PanLeft,
+    PanRight,
+    PanUp,
+    PanDown,
+    /// 一口气平移到最左、最右、最上、最下：长图从头看起、看到结尾。同样只有快捷键。
+    PanToLeft,
+    PanToRight,
+    PanToTop,
+    PanToBottom,
     /// 缩放到固定的一档（25%、50%、100%、200%、400%、800%，[`crate::view::ZOOM_PRESETS`]
     /// 里的第几档）。只出现在右键菜单的“缩放到”里，没有配置里的名字。
     ZoomTo(u8),
@@ -223,6 +234,14 @@ impl Action {
             | Action::FitWidth
             | Action::FitHeight
             | Action::Fill
+            | Action::PanLeft
+            | Action::PanRight
+            | Action::PanUp
+            | Action::PanDown
+            | Action::PanToLeft
+            | Action::PanToRight
+            | Action::PanToTop
+            | Action::PanToBottom
             | Action::ZoomTo(_)
             | Action::PickColor
             | Action::Open
@@ -528,6 +547,14 @@ impl Look {
             | Action::FitWidth
             | Action::FitHeight
             | Action::Fill
+            | Action::PanLeft
+            | Action::PanRight
+            | Action::PanUp
+            | Action::PanDown
+            | Action::PanToLeft
+            | Action::PanToRight
+            | Action::PanToTop
+            | Action::PanToBottom
             | Action::ZoomTo(_)
             | Action::Save => self.has_picture,
             // 对着画面上的像素取色：面板开着（画面是它的预览）与对比（看的未必是现在这张）时让位；

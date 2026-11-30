@@ -392,6 +392,45 @@ fn mouse_buttons_translate() {
 // ---------- 默认设置 ----------
 
 #[test]
+fn alt_with_an_arrow_pans_and_adding_the_primary_key_goes_all_the_way() {
+    let map = Keymap::defaults();
+    let alt = Mods {
+        alt: true,
+        ..Mods::NONE
+    };
+    let primary_alt = Mods {
+        alt: true,
+        ..PRIMARY
+    };
+    for (key, step, edge) in [
+        (NamedKey::ArrowLeft, Action::PanLeft, Action::PanToLeft),
+        (NamedKey::ArrowRight, Action::PanRight, Action::PanToRight),
+        (NamedKey::ArrowUp, Action::PanUp, Action::PanToTop),
+        (NamedKey::ArrowDown, Action::PanDown, Action::PanToBottom),
+    ] {
+        assert_eq!(map.get(&named(key, alt)), Some(step), "{key:?}");
+        assert_eq!(map.get(&named(key, primary_alt)), Some(edge), "{key:?}");
+        // 单按方向键还是翻页与缩放，不受影响
+        assert!(
+            matches!(
+                map.get(&named(key, Mods::NONE)),
+                Some(Action::Prev | Action::Next | Action::ZoomIn | Action::ZoomOut)
+            ),
+            "{key:?}"
+        );
+        // 两个键都说得出来（菜单、设置里的快捷键页要显示）
+        assert!(map.hint(step).is_some(), "{step:?}");
+        assert!(map.hint(edge).is_some(), "{edge:?}");
+    }
+    // 命令名也读得回来：配置里写 pan-down 就是向下平移
+    assert_eq!(Action::from_name("pan-down"), Some(Action::PanDown));
+    assert_eq!(
+        Action::from_name("pan-to-bottom"),
+        Some(Action::PanToBottom)
+    );
+}
+
+#[test]
 fn the_defaults_keep_the_original_hand_feel() {
     let map = Keymap::defaults();
     let at = |t: Trigger| map.get(&t);

@@ -272,6 +272,39 @@ impl View {
         self.oy += dy;
         self.clamp(img, win);
     }
+
+    /// 往 `side` 那边看一段：看着的地方挪过去，一段是窗口宽（上下是高）的 `fraction`。
+    /// 没超出窗口的那条轴本来就居中，不动；挪到图的边上就停住。
+    pub fn pan_toward(&mut self, side: Side, fraction: f64, img: (f64, f64), win: (f64, f64)) {
+        // 看着的地方往左，画面就往右走：位移与方向相反
+        let (dx, dy) = match side {
+            Side::Left => (win.0 * fraction, 0.0),
+            Side::Right => (-win.0 * fraction, 0.0),
+            Side::Top => (0.0, win.1 * fraction),
+            Side::Bottom => (0.0, -win.1 * fraction),
+        };
+        self.pan(dx, dy, img, win);
+    }
+
+    /// 一口气看到 `side` 那一边的边缘：图的那条边贴着窗口的同一条边。没超出窗口的轴不动。
+    pub fn pan_to_edge(&mut self, side: Side, img: (f64, f64), win: (f64, f64)) {
+        match side {
+            Side::Left => self.ox = 0.0,
+            Side::Right => self.ox = win.0 - img.0 * self.zoom,
+            Side::Top => self.oy = 0.0,
+            Side::Bottom => self.oy = win.1 - img.1 * self.zoom,
+        }
+        self.clamp(img, win);
+    }
+}
+
+/// 平移时看向图的哪一边（键盘平移的四个方向）：`Left` 是看图的左边，画面随之往右走。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+    Top,
+    Bottom,
 }
 
 /// “窗口随图像缩放”模式下，一次缩放后窗口的目标大小、位置与视图。
@@ -821,5 +854,94 @@ mod tests {
             h: 720.0,
         };
         assert_eq!(centered_in(second, (1600.0, 900.0)), (-1280, 0));
+    }
+
+    #[test]
+    fn panning_toward_a_side_looks_that_way_and_stops_at_the_edge() {
+        let win = (400.0, 300.0);
+        let img = (1000.0, 900.0);
+        // 先看正中间那块
+        let mid = View::middle(img, win, 1.0);
+        assert_eq!((mid.ox, mid.oy), (-300.0, -300.0));
+        // 看左边：画面往右走，露出图左边的部分
+        let mut v = mid;
+        v.pan_toward(Side::Left, 0.125, img, win);
+        assert_eq!((v.ox, v.oy), (-250.0, -300.0));
+        // 看右边、上边、下边同理
+        let mut v = mid;
+        v.pan_toward(Side::Right, 0.125, img, win);
+        assert_eq!((v.ox, v.oy), (-350.0, -300.0));
+        let mut v = mid;
+        v.pan_toward(Side::Top, 0.125, img, win);
+        assert_eq!((v.ox, v.oy), (-300.0, -262.5));
+        let mut v = mid;
+        v.pan_toward(Side::Bottom, 0.125, img, win);
+        assert_eq!((v.ox, v.oy), (-300.0, -337.5));
+        // 一路看下去，停在图的边上，不会露出空白
+        let mut v = mid;
+        for _ in 0..100 {
+            v.pan_toward(Side::Bottom, 0.125, img, win);
+            v.pan_toward(Side::Right, 0.125, img, win);
+        }
+        assert_eq!((v.ox, v.oy), (win.0 - img.0, win.1 - img.1));
+        for _ in 0..100 {
+            v.pan_toward(Side::Top, 0.125, img, win);
+            v.pan_toward(Side::Left, 0.125, img, win);
+        }
+        assert_eq!((v.ox, v.oy), (0.0, 0.0));
+    }
+
+    #[test]
+    fn panning_leaves_an_axis_that_fits_the_window_where_it_is() {
+        let win = (400.0, 300.0);
+        // 宽放得下（居中），高放不下
+        let img = (200.0, 900.0);
+        let mid = View::middle(img, win, 1.0);
+        assert_eq!(mid.ox, 100.0);
+        for side in [Side::Left, Side::Right] {
+            let mut v = mid;
+            v.pan_toward(side, 0.5, img, win);
+            assert_eq!(v, mid, "{side:?}：放得下的轴不动");
+            v.pan_to_edge(side, img, win);
+            assert_eq!(v, mid, "{side:?}：放得下的轴不动");
+        }
+        // 另一条轴照常动
+        let mut v = mid;
+        v.pan_toward(Side::Bottom, 0.5, img, win);
+        assert_eq!((v.ox, v.oy), (100.0, mid.oy - 150.0));
+        // 整张图都放得下：什么方向都不动
+        let small = (100.0, 50.0);
+        let still = View::middle(small, win, 1.0);
+        for side in [Side::Left, Side::Right, Side::Top, Side::Bottom] {
+            let mut v = still;
+            v.pan_toward(side, 0.3, small, win);
+            assert_eq!(v, still, "{side:?}");
+            v.pan_to_edge(side, small, win);
+            assert_eq!(v, still, "{side:?}");
+        }
+    }
+
+    #[test]
+    fn panning_to_an_edge_puts_that_edge_of_the_picture_on_the_window_edge() {
+        let win = (400.0, 300.0);
+        let img = (1000.0, 900.0);
+        let zoom = 2.0;
+        // 放大到 200%：图在窗口里是 2000×1800
+        let mid = View::middle(img, win, zoom);
+        let mut v = mid;
+        v.pan_to_edge(Side::Left, img, win);
+        assert_eq!((v.ox, v.oy), (0.0, mid.oy));
+        v.pan_to_edge(Side::Top, img, win);
+        assert_eq!((v.ox, v.oy), (0.0, 0.0));
+        v.pan_to_edge(Side::Right, img, win);
+        assert_eq!((v.ox, v.oy), (win.0 - 2000.0, 0.0));
+        v.pan_to_edge(Side::Bottom, img, win);
+        assert_eq!((v.ox, v.oy), (win.0 - 2000.0, win.1 - 1800.0));
+        // 缩放没被动过
+        assert_eq!(v.zoom, zoom);
+        // 已经在那一边了，再来一次没有变化
+        let before = v;
+        v.pan_to_edge(Side::Bottom, img, win);
+        assert_eq!(v, before);
     }
 }

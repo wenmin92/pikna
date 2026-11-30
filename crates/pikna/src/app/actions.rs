@@ -20,7 +20,7 @@ use crate::platform::{self, assoc, FileFilter, MenuEntry, Request};
 use crate::source::Source;
 use crate::ui::overlay::Tone;
 use crate::ui::toolbar::{Action, Look};
-use crate::view::{OpenZoom, ZOOM_PRESETS};
+use crate::view::{OpenZoom, Side, ZOOM_PRESETS};
 
 /// 右键菜单的一项。
 enum Item {
@@ -423,6 +423,14 @@ impl App {
             Action::FitWidth => self.fit_to(OpenZoom::FitWidth),
             Action::FitHeight => self.fit_to(OpenZoom::FitHeight),
             Action::Fill => self.fit_to(OpenZoom::Fill),
+            Action::PanLeft => self.pan_side(Side::Left, false),
+            Action::PanRight => self.pan_side(Side::Right, false),
+            Action::PanUp => self.pan_side(Side::Top, false),
+            Action::PanDown => self.pan_side(Side::Bottom, false),
+            Action::PanToLeft => self.pan_side(Side::Left, true),
+            Action::PanToRight => self.pan_side(Side::Right, true),
+            Action::PanToTop => self.pan_side(Side::Top, true),
+            Action::PanToBottom => self.pan_side(Side::Bottom, true),
             Action::ZoomTo(n) => {
                 if let Some(zoom) = ZOOM_PRESETS.get(usize::from(n)) {
                     self.zoom_to(*zoom, anchor);
