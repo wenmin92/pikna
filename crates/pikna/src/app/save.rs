@@ -390,6 +390,7 @@ impl App {
                 Finished::Copied(result) => self.on_copied(result),
                 Finished::Pasted { ticket, result } => self.on_pasted(el, ticket, result),
                 Finished::Printed(result) => self.on_printed(result),
+                Finished::Properties(result) => self.on_properties(result),
                 Finished::Pinned(result) => self.on_pinned(result),
                 Finished::Wallpaper(result) => self.on_wallpaper(result),
                 Finished::Frames(result) => self.on_frames_exported(result),

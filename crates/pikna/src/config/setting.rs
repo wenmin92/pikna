@@ -22,7 +22,7 @@ use super::{
     DEFAULT_BACKGROUND, DEFAULT_BORDER, DEFAULT_BORDER_WIDTH, DEFAULT_CACHE_MB,
     DEFAULT_CORNER_REACH, DEFAULT_CORNER_ZOOM, DEFAULT_EDIT_DOCK, DEFAULT_EDIT_STATUS,
     DEFAULT_FLASH_TIME, DEFAULT_FONT_SIZE, DEFAULT_NAVIGATOR, DEFAULT_NAVIGATOR_DELAY_MS,
-    DEFAULT_ON_TOP, DEFAULT_PAN_STEP, DEFAULT_PRELOAD, DEFAULT_PRELOAD_MAX_MB,
+    DEFAULT_ON_TOP, DEFAULT_PAN_STEP, DEFAULT_PASTE_PATH, DEFAULT_PRELOAD, DEFAULT_PRELOAD_MAX_MB,
     DEFAULT_SLIDESHOW_FULLSCREEN, DEFAULT_SLIDESHOW_INTERVAL, DEFAULT_SLIDESHOW_LOOP,
     DEFAULT_TOOLBAR, DEFAULT_TOOLBAR_DELAY_MS, DEFAULT_UNDO_MB, DEFAULT_UNDO_STEPS, DEFAULT_WRAP,
     DEFAULT_ZOOM_STEP, FLASH_TIME, FONT_SIZE, HIDE_DELAY_MS, MAX_TOOLS, PAN_STEP, PIN_OPACITY,
@@ -71,6 +71,7 @@ pub enum Setting {
     Preload,
     PreloadMax,
     CacheSize,
+    PastePath,
     UndoSteps,
     UndoMemory,
     EditDock,
@@ -88,7 +89,7 @@ pub enum Setting {
 }
 
 impl Setting {
-    pub const ALL: [Setting; 35] = [
+    pub const ALL: [Setting; 36] = [
         Setting::SingleInstance,
         Setting::OnTop,
         Setting::CornerZoom,
@@ -110,6 +111,7 @@ impl Setting {
         Setting::Preload,
         Setting::PreloadMax,
         Setting::CacheSize,
+        Setting::PastePath,
         Setting::UndoSteps,
         Setting::UndoMemory,
         Setting::EditDock,
@@ -150,6 +152,7 @@ impl Setting {
             Setting::Preload => "browse.preload",
             Setting::PreloadMax => "browse.preload_max",
             Setting::CacheSize => "cache.size",
+            Setting::PastePath => "files.paste_path",
             Setting::UndoSteps => "edit.undo_steps",
             Setting::UndoMemory => "edit.undo_memory",
             Setting::EditDock => "edit.dock_panels",
@@ -190,6 +193,7 @@ impl Setting {
             Setting::Wrap | Setting::Preload | Setting::PreloadMax | Setting::CacheSize => {
                 "浏览与缓存"
             }
+            Setting::PastePath => "文件",
             Setting::UndoSteps | Setting::UndoMemory | Setting::EditDock | Setting::EditStatus => {
                 "编辑"
             }
@@ -226,6 +230,7 @@ impl Setting {
             Setting::Preload => "预读相邻的图",
             Setting::PreloadMax => "不预读的文件大小（MB）",
             Setting::CacheSize => "解码缓存上限（MB）",
+            Setting::PastePath => "粘贴时认文字里的路径",
             Setting::UndoSteps => "撤销的步数",
             Setting::UndoMemory => "撤销占内存的上限（MB）",
             Setting::EditDock => "编辑面板钉在窗口右边",
@@ -280,6 +285,9 @@ impl Setting {
             Setting::Preload => "提前解码前后相邻的图，翻页更快、多占内存（true 或 false）",
             Setting::PreloadMax => "超过这个大小的文件不预读，免得白白吃掉内存（1～1024 MB）",
             Setting::CacheSize => "已解码图像占内存的上限，超过了丢最久没看的（64～16384）",
+            Setting::PastePath => {
+                "Ctrl+V 时，文字是已有文件的路径也打开它（含引号与 file:// 地址；true 或 false）"
+            }
             Setting::UndoSteps => "撤销历史最多保留多少步，超过了丢最老的（1～200）",
             Setting::UndoMemory => {
                 "撤销历史占内存的上限，超了先丢最老的（64～16384 MB，最近一步总留着）"
@@ -324,6 +332,7 @@ impl Setting {
             | Setting::Navigator
             | Setting::Wrap
             | Setting::Preload
+            | Setting::PastePath
             | Setting::SlideshowLoop
             | Setting::SlideshowFullscreen
             | Setting::EditDock
@@ -378,6 +387,7 @@ impl Setting {
             | Setting::Border
             | Setting::Wrap
             | Setting::Preload
+            | Setting::PastePath
             | Setting::OpenZoom
             | Setting::PickFormat
             | Setting::SlideshowInterval
@@ -429,6 +439,7 @@ impl Setting {
             Setting::Preload => Value::Bool(cfg.preload.unwrap_or(DEFAULT_PRELOAD)),
             Setting::PreloadMax => whole(cfg.preload_max, DEFAULT_PRELOAD_MAX_MB),
             Setting::CacheSize => whole(cfg.cache_mb, DEFAULT_CACHE_MB),
+            Setting::PastePath => Value::Bool(cfg.paste_path.unwrap_or(DEFAULT_PASTE_PATH)),
             Setting::UndoSteps => whole(cfg.undo_steps, DEFAULT_UNDO_STEPS),
             Setting::UndoMemory => whole(cfg.undo_memory, DEFAULT_UNDO_MB),
             Setting::EditDock => Value::Bool(cfg.edit_dock.unwrap_or(DEFAULT_EDIT_DOCK)),
@@ -561,6 +572,7 @@ impl Setting {
                 | Setting::Preload
                 | Setting::PreloadMax
                 | Setting::CacheSize
+                | Setting::PastePath
                 | Setting::UndoSteps
                 | Setting::UndoMemory
                 | Setting::EditDock

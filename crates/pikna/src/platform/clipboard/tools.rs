@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 
 use super::super::dialogs::{applescript_quote, is_program, on_path};
 use super::super::reveal::file_uri;
+use super::text_paths::path_from_uri;
+use super::Effect;
 
 /// 借来写剪贴板的程序（Linux）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -154,36 +156,6 @@ pub fn parse_uri_list(text: &str) -> Vec<PathBuf> {
         .collect()
 }
 
-fn path_from_uri(uri: &str) -> Option<PathBuf> {
-    let rest = uri
-        .get(..7)
-        .filter(|scheme| scheme.eq_ignore_ascii_case("file://"))
-        .map(|_| &uri[7..])?;
-    // `file:///路径`（主机留空）与 `file://localhost/路径`；别的主机上的文件打不开
-    let path = rest.strip_prefix("localhost").unwrap_or(rest);
-    if !path.starts_with('/') {
-        return None;
-    }
-    let bytes = percent_decode(path)?;
-    Some(PathBuf::from(String::from_utf8_lossy(&bytes).into_owned()))
-}
-
-/// `%XX` 还原成字节；`%` 后面不是两个十六进制数字就是坏地址。
-fn percent_decode(text: &str) -> Option<Vec<u8>> {
-    let mut out = Vec::with_capacity(text.len());
-    let mut bytes = text.bytes();
-    while let Some(b) = bytes.next() {
-        if b != b'%' {
-            out.push(b);
-            continue;
-        }
-        let hi = char::from(bytes.next()?).to_digit(16)?;
-        let lo = char::from(bytes.next()?).to_digit(16)?;
-        out.push((hi * 16 + lo) as u8);
-    }
-    Some(out)
-}
-
 /// xclip 报的格式清单里有没有 UTF-8 文字。只认 UTF8_STRING：现在的图形程序都提供它，
 /// 只有老旧的 STRING（Latin-1）就当没有文字，免得把字读成乱码。
 pub fn offers_text(listing: &str) -> bool {
@@ -230,17 +202,33 @@ pub fn installed() -> Result<Tool, String> {
 }
 
 /// 要放进剪贴板的文件列表：（类型，内容）。KDE 的文件管理器认 `text/uri-list`；
-/// GNOME 系（Nautilus、Nemo、Caja、Thunar、PCManFM 等）认 `x-special/gnome-copied-files`。
-pub fn file_payload(desktop: &str, paths: &[PathBuf]) -> (&'static str, String) {
+/// GNOME 系（Nautilus、Nemo、Caja、Thunar、PCManFM 等）认 `x-special/gnome-copied-files`，
+/// 第一行写着“copy”或“cut”，粘贴时据此是复制还是移动。
+///
+/// KDE 另靠一个单独的类型（`application/x-kde-cutselection`）认“剪切”，而这里的程序一次只放一种类型，
+/// 剪切在 KDE 上做不了，如实说明（`Err`），别悄悄变成复制：粘贴出来原文件还在，用户会以为坏了。
+pub fn file_payload(
+    desktop: &str,
+    paths: &[PathBuf],
+    effect: Effect,
+) -> Result<(&'static str, String), String> {
     let uris: Vec<String> = paths.iter().map(|p| file_uri(p)).collect();
     if desktop.to_ascii_lowercase().contains("kde") {
-        ("text/uri-list", uris.join("\r\n") + "\r\n")
-    } else {
-        (
-            "x-special/gnome-copied-files",
-            format!("copy\n{}", uris.join("\n")),
-        )
+        return match effect {
+            Effect::Copy => Ok(("text/uri-list", uris.join("\r\n") + "\r\n")),
+            Effect::Move => Err("KDE 的文件管理器不认这里能放的“剪切”，请用复制文件、\
+                 粘贴后再删除原文件"
+                .to_string()),
+        };
     }
+    let verb = match effect {
+        Effect::Copy => "copy",
+        Effect::Move => "cut",
+    };
+    Ok((
+        "x-special/gnome-copied-files",
+        format!("{verb}\n{}", uris.join("\n")),
+    ))
 }
 
 /// macOS：把 PNG 文件的内容放进剪贴板的脚本。

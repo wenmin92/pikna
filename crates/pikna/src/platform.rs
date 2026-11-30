@@ -17,6 +17,7 @@ pub mod popup;
 #[cfg(target_os = "macos")]
 pub mod openfiles;
 pub mod printing;
+pub mod properties;
 #[cfg(any(not(windows), test))]
 mod reveal;
 pub mod runner;

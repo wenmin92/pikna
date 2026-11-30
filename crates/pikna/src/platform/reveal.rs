@@ -26,23 +26,29 @@ pub fn file_uri(path: &Path) -> String {
     out
 }
 
-/// 请 D-Bus 上的文件管理器选中 `path` 的 `dbus-send` 参数。
-fn show_items_args(path: &Path) -> Vec<OsString> {
+/// 请 D-Bus 上的文件管理器（`org.freedesktop.FileManager1`）对 `path` 做 `method`
+/// （`ShowItems` 是选中它，`ShowItemProperties` 是显示它的属性）的 `dbus-send` 参数。
+pub(super) fn file_manager_args(method: &str, path: &Path) -> Vec<OsString> {
     [
-        "--session",
-        "--print-reply",
-        "--reply-timeout=3000",
-        "--dest=org.freedesktop.FileManager1",
-        "/org/freedesktop/FileManager1",
-        "org.freedesktop.FileManager1.ShowItems",
+        "--session".to_string(),
+        "--print-reply".to_string(),
+        "--reply-timeout=3000".to_string(),
+        "--dest=org.freedesktop.FileManager1".to_string(),
+        "/org/freedesktop/FileManager1".to_string(),
+        format!("org.freedesktop.FileManager1.{method}"),
     ]
-    .iter()
+    .into_iter()
     .map(OsString::from)
     .chain([
         OsString::from(format!("array:string:{}", file_uri(path))),
         OsString::from("string:"),
     ])
     .collect()
+}
+
+/// 请 D-Bus 上的文件管理器选中 `path` 的 `dbus-send` 参数。
+fn show_items_args(path: &Path) -> Vec<OsString> {
+    file_manager_args("ShowItems", path)
 }
 
 /// 跑一条命令，输出一概丢掉；成功退出才返回真。

@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use pikna_raster::Bitmap;
 
 use super::tools::{self, MacClip};
-use super::{bmp_from_dib, dib_24, text_from_utf16, BMP_FILE_HEADER};
+use super::{bmp_from_dib, dib_24, text_from_utf16, Effect, BMP_FILE_HEADER};
 use crate::codec;
 use crate::fuzz::{self, Sample};
 
@@ -226,7 +226,7 @@ fn check_paths(data: &[u8]) -> Result<(), String> {
         .map(|line| PathBuf::from(format!("/home/用户/{line}")))
         .collect();
     for desktop in ["GNOME", "KDE"] {
-        let (_, payload) = tools::file_payload(desktop, &paths);
+        let (_, payload) = tools::file_payload(desktop, &paths, Effect::Copy).unwrap();
         let back = tools::parse_uri_list(&payload);
         if back != paths {
             return Err(format!(

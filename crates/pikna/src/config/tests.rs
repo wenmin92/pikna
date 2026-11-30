@@ -280,6 +280,8 @@ fn bad_whole_number_settings_are_reported_and_ignored() {
         ("edit", "undo = 5", "undo"),
         ("edit", "dock_panels = 1", "true 或 false"),
         ("edit", "status_bar = \"no\"", "true 或 false"),
+        ("files", "paste_path = \"yes\"", "true 或 false"),
+        ("files", "paste = true", "paste"),
         ("slideshow", "fullscreen = 1", "true 或 false"),
     ] {
         let cfg = Config::parse(&format!("[{table}]\n{line}\n"));
@@ -300,7 +302,7 @@ fn bad_whole_number_settings_are_reported_and_ignored() {
         assert!(cfg.problems[0].contains(word), "{}", cfg.problems[0]);
     }
     // 方括号写成两层
-    for table in ["window", "ui", "browse", "cache", "edit"] {
+    for table in ["window", "ui", "browse", "cache", "edit", "files"] {
         let cfg = Config::parse(&format!("[[{table}]]\n"));
         assert_eq!(cfg.problems.len(), 1, "{table}");
         assert!(cfg.problems[0].contains(&format!("[{table}]")), "{table}");
@@ -315,9 +317,11 @@ fn the_tuning_settings_are_read_and_turned_into_working_values() {
          [view]\npan_step = 25\n\
          [browse]\npreload_max = 200\n\
          [edit]\nundo_steps = 64\nundo_memory = 2048\ndock_panels = false\nstatus_bar = false\n\
+         [files]\npaste_path = false\n\
          [slideshow]\nfullscreen = false\n",
     );
     assert_eq!(cfg.problems, Vec::<String>::new());
+    assert_eq!(cfg.paste_path, Some(false));
     assert_eq!(cfg.corner_reach_px(), 24.0);
     assert_eq!(cfg.toolbar_hide_delay(), Duration::ZERO);
     assert_eq!(cfg.navigator_hide_delay(), Duration::from_millis(1500));
@@ -337,6 +341,7 @@ fn the_tuning_settings_are_read_and_turned_into_working_values() {
     assert_eq!(plain.preload_max_bytes(), 48 << 20);
     assert_eq!(plain.undo_limits(), (32, 768 << 20));
     assert_eq!((plain.edit_dock, plain.edit_status), (None, None));
+    assert_eq!(plain.paste_path, None);
     assert!(plain.slideshow_goes_fullscreen());
     // 空表什么也不改
     assert_eq!(Config::parse("[edit]\n"), Config::default());

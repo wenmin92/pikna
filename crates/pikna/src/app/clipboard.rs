@@ -1,10 +1,11 @@
-//! 复制到剪贴板：图像（含还没保存的修改）或文件。
+//! 复制到剪贴板：图像（含还没保存的修改）或文件（还能剪切文件）。
 //!
 //! 大图编码要几秒，所以放进剪贴板的整件事都在后台做，做完在信息条里说一声。
 
 use super::{App, DONE_FLASH, FAILED_FLASH};
 use crate::guard;
 use crate::jobs::Finished;
+use crate::platform::clipboard::Effect;
 use crate::platform::{self, clipboard};
 use crate::source::{self, Source};
 use crate::ui::form;
@@ -56,13 +57,27 @@ impl App {
 
     /// 复制当前文件本身（不是文件内容）：可以粘贴到文件管理器、邮件与聊天窗口。
     pub(super) fn copy_file(&mut self) {
+        self.put_file(Effect::Copy);
+    }
+
+    /// 剪切当前文件：和复制一样放进剪贴板，只是标明“移动”；到文件管理器里粘贴时才真的搬走，
+    /// 这里不动文件（所以粘贴之前改了主意，什么也没发生）。
+    pub(super) fn cut_file(&mut self) {
+        self.put_file(Effect::Move);
+    }
+
+    fn put_file(&mut self, effect: Effect) {
         let Some(Source::File(path)) = self.list.current().cloned() else {
             return;
         };
         let owner = self.owner_handle();
-        self.start_copy("复制文件", move || {
-            clipboard::put_files(owner, std::slice::from_ref(&path))?;
-            Ok(format!("已复制文件 {}", source::file_name(&path)))
+        let what = match effect {
+            Effect::Copy => "复制文件",
+            Effect::Move => "剪切文件",
+        };
+        self.start_copy(what, move || {
+            clipboard::put_files(owner, std::slice::from_ref(&path), effect)?;
+            Ok(put_file_done(&source::file_name(&path), effect))
         });
     }
 
@@ -117,10 +132,42 @@ impl App {
         match result {
             Ok(text) => self.flash(text, Tone::Normal, Some(DONE_FLASH)),
             Err(why) => self.flash(
-                format!("无法复制到剪贴板：{why}"),
+                format!("无法放进剪贴板：{why}"),
                 Tone::Error,
                 Some(FAILED_FLASH),
             ),
+        }
+    }
+}
+
+/// 文件放进剪贴板之后在信息条里说的话。剪切要把“到哪里才算数”说清楚：粘贴之前文件原地不动；
+/// macOS 的访达没有剪切，放进去的是复制，得在目的地用“移动到这里”（Option+Command+V）。
+fn put_file_done(name: &str, effect: Effect) -> String {
+    match effect {
+        Effect::Copy => format!("已复制文件 {name}"),
+        Effect::Move if cfg!(target_os = "macos") => {
+            format!("已复制文件 {name}（访达没有剪切：到目的地按 Option+Command+V 才是移动）")
+        }
+        Effect::Move => format!("已剪切文件 {name}（到目的地粘贴时才会移动）"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_said_after_putting_a_file_on_the_clipboard_depends_on_copy_or_cut() {
+        assert_eq!(put_file_done("a.png", Effect::Copy), "已复制文件 a.png");
+        let cut = put_file_done("a.png", Effect::Move);
+        assert!(cut.contains("a.png"), "{cut}");
+        if cfg!(target_os = "macos") {
+            assert!(cut.contains("Option+Command+V"), "{cut}");
+        } else {
+            assert!(
+                cut.starts_with("已剪切文件") && cut.contains("粘贴"),
+                "{cut}"
+            );
         }
     }
 }

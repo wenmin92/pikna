@@ -192,7 +192,8 @@ impl State {
 
 impl Tool {
     /// 焦点在名字框里时，上下键与翻页键挪动下面的列表（名字框是一行字，本来用不着这几个键）。
-    /// 文件列表与命令面板都是    /// 返回挪动引起的事件；这一下不是它的事（别的面板、焦点不在名字框里、别的按键）是 `None`。
+    /// 文件列表与命令面板都是“上面一个名字框、下面一个列表”，在名字框里按这几个键就挪列表。
+    /// 返回挪动引起的事件；这一下不是它的事（别的面板、焦点不在名字框里、别的按键）是 `None`。
     pub(super) fn steer(&mut self, key: form::Key, mods: form::Mods) -> Option<Event> {
         let on_picker = matches!(
             self.state,

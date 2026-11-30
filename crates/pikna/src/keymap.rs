@@ -138,8 +138,10 @@ action_names! {
     Copy => ("copy", "复制图像到剪贴板"),
     SaveOver => ("save-over", "覆盖保存：把改过的图写回原文件，格式与质量照另存为上次的选项（原文件先进回收站）"),
     CopyFile => ("copy-file", "复制文件到剪贴板"),
+    CutFile => ("cut-file", "剪切文件：放进剪贴板，到文件管理器里粘贴时才移动（macOS 是复制，访达里按 Option+Command+V 移动）"),
     CopyPath => ("copy-path", "复制文件路径到剪贴板（文字）"),
     Reveal => ("reveal", "在文件管理器中显示"),
+    Properties => ("properties", "文件属性：打开系统自带的属性窗口（Windows 的“属性”、macOS 的“显示简介”）"),
     Reload => ("reload", "重新载入：重新读文件夹，再从文件里重新解码这一张（文件在别处改过之后用，没存的修改会放弃）"),
     CenterWindow => ("center-window", "把窗口挪到屏幕工作区的正中"),
     Wallpaper => ("wallpaper", "把正在看的图设为桌面壁纸（没改动过的 JPEG、PNG、BMP 原样拷一份用，其余转成 PNG）"),
@@ -295,8 +297,10 @@ pub const GROUPS: &[(&str, &[Action])] = &[
             Action::PinClipboard,
             Action::Copy,
             Action::CopyFile,
+            Action::CutFile,
             Action::CopyPath,
             Action::Reveal,
+            Action::Properties,
             Action::Rename,
             Action::Delete,
             Action::Print,
@@ -870,7 +874,10 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("Mod+C", "copy"),
     ("Mod+Insert", "copy"),
     ("Mod+Shift+C", "copy-file"),
+    ("Mod+X", "cut-file"),
     ("Mod+L", "copy-path"),
+    ("Alt+Enter", "properties"),
+    ("Mod+I", "properties"),
     ("Mod+Shift+R", "reload"),
     ("Delete", "delete"),
     ("F2", "rename"),
@@ -1094,6 +1101,9 @@ pub fn template() -> String {
 
 [cache]
 # size = 512       # 已解码图像占内存的上限（MB，64～16384），超过了丢最久没看的
+
+[files]
+# paste_path = true   # Ctrl+V 时，剪贴板里没有图像与文件、但有一段文字是已有文件或文件夹的路径（可带引号，也认 file:// 地址），就打开它
 
 [edit]
 # undo_steps = 32    # 撤销历史最多保留多少步，超过了丢最老的（1～200）

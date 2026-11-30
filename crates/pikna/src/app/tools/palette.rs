@@ -204,12 +204,14 @@ fn why_not(action: Action, look: &Look) -> String {
         Action::CenterWindow => "全屏时窗口占满整块屏幕，没有位置可挪",
         // 要有磁盘上的文件：粘贴来的图没有
         Action::Reveal
+        | Action::Properties
         | Action::Convert
         | Action::SortName
         | Action::SortReverse
         | Action::Tool(_) => "粘贴来的图没有对应的文件，请先“另存为”",
         // 要是磁盘上的独立文件：压缩包里的页、粘贴来的图都不是
         Action::CopyFile
+        | Action::CutFile
         | Action::Delete
         | Action::Rename
         | Action::SortDate

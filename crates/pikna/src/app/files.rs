@@ -1,4 +1,4 @@
-//! 文件操作：删除当前文件，给当前文件改名。
+//! 文件操作：删除当前文件，给当前文件改名，看当前文件的属性。
 //!
 //! “删除”只是放进回收站，随时找得回来，所以不再多问一句；这和翻看大量照片时随手清理的节奏相配。
 //! 回收站放不下时（外接磁盘上没有）绝不悄悄永久删除：说明情况，文件原样留着。
@@ -7,7 +7,9 @@
 
 use super::{App, DONE_FLASH, FAILED_FLASH};
 use crate::cache::Slot;
-use crate::platform::{self, trash};
+use crate::guard;
+use crate::jobs::Finished;
+use crate::platform::{self, properties, trash};
 use crate::rename;
 use crate::source::{self, Source};
 use crate::ui::overlay::Tone;
@@ -115,5 +117,39 @@ impl App {
         self.preload();
         self.flash(format!("已重命名为 {name}"), Tone::Normal, Some(DONE_FLASH));
         self.request_redraw();
+    }
+
+    /// 打开系统自带的属性窗口看当前文件（图在压缩包里时看的是压缩包本身）。
+    /// 窗口弹出来就是回应，不另外说话；弹不出来（没有文件管理器服务……）才在信息条里说原因。
+    pub(super) fn show_properties(&mut self) {
+        let Some(file) = self.list.current().and_then(Source::container) else {
+            return;
+        };
+        let file = file.to_path_buf();
+        let owner = self.owner_handle();
+        if !properties::IN_BACKGROUND {
+            self.on_properties(properties::show(owner, &file));
+            return;
+        }
+        // 借外部命令的系统要等它跑完：放到后台，出了岔子（panic）也要交回结果
+        let spawned = self.jobs.spawn("pikna-properties", move || {
+            Finished::Properties(guard::run_fallible("显示属性", move || {
+                properties::show(owner, &file)
+            }))
+        });
+        if let Err(e) = spawned {
+            self.on_properties(Err(format!("无法开始：{e}")));
+        }
+    }
+
+    /// 属性窗口的结果：失败时说原因。
+    pub(super) fn on_properties(&mut self, result: Result<(), String>) {
+        if let Err(why) = result {
+            self.flash(
+                format!("无法显示属性：{why}"),
+                Tone::Error,
+                Some(FAILED_FLASH),
+            );
+        }
     }
 }

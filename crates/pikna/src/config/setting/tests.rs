@@ -179,6 +179,7 @@ fn the_newer_settings_each_live_in_their_own_table() {
         ("edit.undo_memory", "1024", "edit", "undo_memory"),
         ("edit.dock_panels", "false", "edit", "dock_panels"),
         ("edit.status_bar", "false", "edit", "status_bar"),
+        ("files.paste_path", "false", "files", "paste_path"),
         ("slideshow.fullscreen", "false", "slideshow", "fullscreen"),
     ] {
         let out = one("", set_op(name, value));

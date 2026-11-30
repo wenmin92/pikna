@@ -429,6 +429,33 @@ fn the_edit_view_switches_start_on_are_found_by_searching_and_toggle_like_any_bo
 }
 
 #[test]
+fn the_paste_path_switch_is_in_its_own_group_and_toggles_like_any_bool() {
+    let mut rig = Rig::new("");
+    assert_eq!(Setting::PastePath.group(), "文件");
+    rig.search("粘贴");
+    let got: Vec<String> = rig.rows().into_iter().map(|(_, name)| name).collect();
+    assert!(
+        got.contains(&Setting::PastePath.label().to_string()),
+        "搜“粘贴”应找到“{}”：{got:?}",
+        Setting::PastePath.label()
+    );
+    rig.search("");
+    // 默认开着；拨掉就写进 [files]，恢复默认就从文件里去掉
+    rig.select(setting_index(Setting::PastePath));
+    assert!(rig.tool.form.checked(general::EDIT), "默认是开着的");
+    rig.toggle(general::EDIT, false);
+    assert_eq!(rig.config().paste_path, Some(false));
+    assert!(rig.text.contains("[files]") && rig.text.contains("paste_path = false"));
+    assert!(
+        rig.config().problems.is_empty(),
+        "{:?}",
+        rig.config().problems
+    );
+    rig.press("default");
+    assert_eq!(rig.config().paste_path, None);
+}
+
+#[test]
 fn restoring_the_default_drops_the_setting_and_is_unavailable_when_already_default() {
     let mut rig = Rig::new("[view]\nborder = \"#123456\"\n");
     rig.select(setting_index(Setting::Border));

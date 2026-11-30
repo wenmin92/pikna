@@ -162,7 +162,9 @@ fn verbatim_prefixes_are_removed_from_dropped_paths() {
 
 #[test]
 fn copying_no_files_is_an_error() {
-    assert!(put_files(0, &[]).is_err());
+    assert!(put_files(0, &[], Effect::Copy).is_err());
+    let why = put_files(0, &[], Effect::Move).unwrap_err();
+    assert!(why.contains("剪切"), "剪切时别说“复制”：{why}");
 }
 
 // ---------- 文字 ----------
@@ -311,14 +313,14 @@ fn files_go_in_the_flavour_the_file_manager_understands() {
         PathBuf::from("/home/u/a b.png"),
         PathBuf::from("/home/u/图.jpg"),
     ];
-    let (mime, data) = file_payload("KDE", &paths);
+    let (mime, data) = file_payload("KDE", &paths, Effect::Copy).unwrap();
     assert_eq!(mime, "text/uri-list");
     assert_eq!(
         data,
         "file:///home/u/a%20b.png\r\nfile:///home/u/%E5%9B%BE.jpg\r\n"
     );
     for desktop in ["GNOME", "X-Cinnamon", "XFCE", ""] {
-        let (mime, data) = file_payload(desktop, &paths);
+        let (mime, data) = file_payload(desktop, &paths, Effect::Copy).unwrap();
         assert_eq!(mime, "x-special/gnome-copied-files", "{desktop:?}");
         assert_eq!(
             data,
@@ -326,7 +328,43 @@ fn files_go_in_the_flavour_the_file_manager_understands() {
         );
     }
     // 桌面的名字不分大小写
-    assert_eq!(file_payload("plasma:kde", &paths).0, "text/uri-list");
+    assert_eq!(
+        file_payload("plasma:kde", &paths, Effect::Copy).unwrap().0,
+        "text/uri-list"
+    );
+}
+
+#[test]
+fn cutting_files_marks_the_list_with_cut_for_gnome_style_file_managers() {
+    let paths = [
+        PathBuf::from("/home/u/a b.png"),
+        PathBuf::from("/home/u/图.jpg"),
+    ];
+    for desktop in ["GNOME", "X-Cinnamon", "XFCE", ""] {
+        let (mime, data) = file_payload(desktop, &paths, Effect::Move).unwrap();
+        assert_eq!(mime, "x-special/gnome-copied-files", "{desktop:?}");
+        assert_eq!(
+            data, "cut\nfile:///home/u/a%20b.png\nfile:///home/u/%E5%9B%BE.jpg",
+            "第一行是“cut”，粘贴时文件管理器才移动文件"
+        );
+        // 读回来时那一行“cut”被略过，路径还是原来的
+        assert_eq!(parse_uri_list(&data), paths, "{desktop:?}");
+    }
+}
+
+#[test]
+fn cutting_files_on_kde_is_refused_instead_of_quietly_copying() {
+    let paths = [PathBuf::from("/home/u/a.png")];
+    let why = file_payload("KDE", &paths, Effect::Move).unwrap_err();
+    assert!(why.contains("KDE") && why.contains("复制"), "{why}");
+    // 复制照常
+    assert!(file_payload("KDE", &paths, Effect::Copy).is_ok());
+}
+
+#[test]
+fn the_windows_drop_effect_tells_copy_from_move() {
+    assert_eq!(drop_effect(Effect::Copy), 1);
+    assert_eq!(drop_effect(Effect::Move), 2);
 }
 
 #[test]
@@ -581,7 +619,7 @@ fn file_addresses_become_local_paths() {
         PathBuf::from("/tmp/图 (1).jpg"),
     ];
     for desktop in ["KDE", "GNOME"] {
-        let (_, data) = file_payload(desktop, &paths);
+        let (_, data) = file_payload(desktop, &paths, Effect::Copy).unwrap();
         assert_eq!(parse_uri_list(&data), paths, "{desktop}");
     }
 }
@@ -687,9 +725,9 @@ mod linux_clipboard {
         assert_eq!(pixels[7], 0, "第二个像素全透明");
 
         let files = [PathBuf::from("/tmp/a b.png"), PathBuf::from("/tmp/图.jpg")];
-        put_files(0, &files).unwrap();
+        put_files(0, &files, Effect::Copy).unwrap();
         let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
-        let (mime, data) = file_payload(&desktop, &files);
+        let (mime, data) = file_payload(&desktop, &files, Effect::Copy).unwrap();
         assert_eq!(read(tool, mime), data.as_bytes());
     }
 
@@ -712,7 +750,7 @@ mod linux_clipboard {
         }
         // 文件：路径原样回来，顺序不变
         let files = [PathBuf::from("/tmp/a b.png"), PathBuf::from("/tmp/图.jpg")];
-        put_files(0, &files).unwrap();
+        put_files(0, &files, Effect::Copy).unwrap();
         match crate::platform::clipboard::read(0).unwrap() {
             Some(Content::Files(got)) => assert_eq!(got, files),
             other => panic!("读到的不是文件：{other:?}"),
@@ -811,7 +849,7 @@ mod windows_clipboard {
         assert!(read(registered("PNG")).is_none(), "上次的 PNG 要一并清掉");
         // 文件：HDROP 加“复制”的效果
         let files = [PathBuf::from(r"C:\Windows\notepad.exe")];
-        put_files(owner(), &files).unwrap();
+        put_files(owner(), &files, Effect::Copy).unwrap();
         assert_eq!(read(15), Some(hdrop_for(&files)));
         assert_eq!(
             read(registered("Preferred DropEffect")),
@@ -858,7 +896,7 @@ mod windows_clipboard {
             PathBuf::from(r"C:\Windows\notepad.exe"),
             PathBuf::from(r"C:\Windows\System32\drivers\etc\hosts"),
         ];
-        put_files(owner(), &files).unwrap();
+        put_files(owner(), &files, Effect::Copy).unwrap();
         match read_back() {
             Some(Content::Files(got)) => assert_eq!(got, files),
             other => panic!("读到的不是文件：{other:?}"),

@@ -21,6 +21,9 @@
 #[cfg(any(not(windows), test))]
 mod tools;
 
+mod text_paths;
+pub use text_paths::paths_in_text;
+
 use std::fmt;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -279,12 +282,36 @@ pub fn get_text(owner: usize) -> Result<Option<String>, String> {
     sys::get_text(owner)
 }
 
-/// 把文件（不是文件内容）放进剪贴板，像在文件管理器里复制一样。
-pub fn put_files(owner: usize, paths: &[PathBuf]) -> Result<(), String> {
-    if paths.is_empty() {
-        return Err("没有要复制的文件".into());
+/// 文件放进剪贴板时标明的用意：到别处粘贴，是复制一份，还是把原文件移过去（剪切）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Effect {
+    Copy,
+    Move,
+}
+
+/// Windows 剪贴板里“Preferred DropEffect”的值：1 是复制、2 是移动（剪切）。
+#[cfg(any(windows, test))]
+fn drop_effect(effect: Effect) -> u32 {
+    match effect {
+        Effect::Copy => 1,
+        Effect::Move => 2,
     }
-    sys::put_files(owner, paths)
+}
+
+/// 把文件（不是文件内容）放进剪贴板，像在文件管理器里复制（或剪切）一样；
+/// 剪切时粘贴的那一头才真的移动文件，这里什么也不动。
+///
+/// macOS 的访达没有“剪切文件”，只有复制之后在目的地选“移动到这里”（Option+Command+V）：
+/// 所以那里放进去的就是复制，由调用方告诉用户怎么移。
+pub fn put_files(owner: usize, paths: &[PathBuf], effect: Effect) -> Result<(), String> {
+    if paths.is_empty() {
+        return Err(match effect {
+            Effect::Copy => "没有要复制的文件",
+            Effect::Move => "没有要剪切的文件",
+        }
+        .into());
+    }
+    sys::put_files(owner, paths, effect)
 }
 
 #[cfg(windows)]
@@ -307,14 +334,13 @@ mod sys {
     use windows_sys::Win32::UI::Shell::DragQueryFileW;
 
     use super::{
-        bmp_from_dib, hdrop_for, text_from_utf16, utf16_bytes, Content, Image, MAX_IMAGE, MAX_TEXT,
+        bmp_from_dib, drop_effect, hdrop_for, text_from_utf16, utf16_bytes, Content, Effect, Image,
+        MAX_IMAGE, MAX_TEXT,
     };
 
     const CF_DIB: u32 = 8;
     const CF_UNICODETEXT: u32 = 13;
     const CF_HDROP: u32 = 15;
-    /// “Preferred DropEffect”的值：复制（而不是剪切）。
-    const DROPEFFECT_COPY: u32 = 1;
     /// 剪贴板里复制了成千上万个文件时，只看头这么多个：粘贴只会打开其中一个。
     const MAX_FILES: u32 = 256;
     /// 别的程序（剪贴板管理器、远程桌面）正好占着剪贴板时，最多重试几次、每次隔多久。
@@ -416,12 +442,12 @@ mod sys {
         Ok(())
     }
 
-    pub fn put_files(owner: usize, paths: &[PathBuf]) -> Result<(), String> {
+    pub fn put_files(owner: usize, paths: &[PathBuf], effect: Effect) -> Result<(), String> {
         let _open = open(owner)?;
         set(CF_HDROP, &hdrop_for(paths))?;
         set(
             registered("Preferred DropEffect")?,
-            &DROPEFFECT_COPY.to_le_bytes(),
+            &drop_effect(effect).to_le_bytes(),
         )
     }
 
@@ -555,7 +581,7 @@ mod sys {
         self, file_payload, macos_answer, macos_files_script, macos_image_script,
         macos_read_script, MacClip, Offer,
     };
-    use super::{Content, Image, MAX_IMAGE, MAX_TEXT};
+    use super::{Content, Effect, Image, MAX_IMAGE, MAX_TEXT};
     use crate::platform::runner::{run_capture, run_with_input, TOOL_TIMEOUT};
 
     /// 文字这么一点点，程序该立刻就好；等得比图像短，免得它卡住时界面跟着卡。
@@ -594,12 +620,13 @@ mod sys {
         result
     }
 
-    pub fn put_files(_owner: usize, paths: &[PathBuf]) -> Result<(), String> {
+    pub fn put_files(_owner: usize, paths: &[PathBuf], effect: Effect) -> Result<(), String> {
         if cfg!(target_os = "macos") {
+            // 访达没有“剪切”，放进去的就是复制（见 `super::put_files`）
             return osascript(macos_files_script(paths));
         }
         let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
-        let (mime, data) = file_payload(&desktop, paths);
+        let (mime, data) = file_payload(&desktop, paths, effect)?;
         linux_put(mime, data.as_bytes())
     }
 

@@ -8,8 +8,8 @@ use crate::config::setting::{Op, Setting};
 use crate::config::{
     self, DEFAULT_BACKGROUND, DEFAULT_BORDER, DEFAULT_BORDER_WIDTH, DEFAULT_CACHE_MB,
     DEFAULT_CORNER_ZOOM, DEFAULT_EDIT_DOCK, DEFAULT_EDIT_STATUS, DEFAULT_FONT_SIZE,
-    DEFAULT_NAVIGATOR, DEFAULT_ON_TOP, DEFAULT_PRELOAD, DEFAULT_TOOLBAR, DEFAULT_WRAP,
-    DEFAULT_ZOOM_STEP,
+    DEFAULT_NAVIGATOR, DEFAULT_ON_TOP, DEFAULT_PASTE_PATH, DEFAULT_PRELOAD, DEFAULT_TOOLBAR,
+    DEFAULT_WRAP, DEFAULT_ZOOM_STEP,
 };
 use crate::external;
 use crate::keymap::{self, Keymap};
@@ -52,6 +52,7 @@ impl App {
         self.navigator_on = cfg.navigator.unwrap_or(DEFAULT_NAVIGATOR);
         self.edit_dock = cfg.edit_dock.unwrap_or(DEFAULT_EDIT_DOCK);
         self.edit_status = cfg.edit_status.unwrap_or(DEFAULT_EDIT_STATUS);
+        self.paste_path = cfg.paste_path.unwrap_or(DEFAULT_PASTE_PATH);
         self.chrome
             .set_enabled(cfg.toolbar.unwrap_or(DEFAULT_TOOLBAR));
         self.chrome.set_hide_delay(cfg.toolbar_hide_delay());

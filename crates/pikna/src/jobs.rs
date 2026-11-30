@@ -62,6 +62,8 @@ pub enum Finished {
     },
     /// 交给系统去打印的结果：失败时是给用户看的原因。
     Printed(Result<(), String>),
+    /// 请系统的文件管理器显示文件属性的结果：失败时是给用户看的原因。
+    Properties(Result<(), String>),
     /// 贴图的结果：贴出来了是给用户看的一句话（“已贴图（800×600）”），没贴成是原因。
     Pinned(Result<String, String>),
     /// 设成桌面壁纸的结果：失败时是给用户看的原因。

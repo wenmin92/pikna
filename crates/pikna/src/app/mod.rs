@@ -80,7 +80,7 @@ use crate::config::{
     Settings, DEFAULT_BACKGROUND, DEFAULT_BORDER, DEFAULT_BORDER_WIDTH, DEFAULT_CACHE_MB,
     DEFAULT_CORNER_REACH, DEFAULT_CORNER_ZOOM, DEFAULT_EDIT_DOCK, DEFAULT_EDIT_STATUS,
     DEFAULT_FLASH_TIME, DEFAULT_FONT_SIZE, DEFAULT_NAVIGATOR, DEFAULT_ON_TOP, DEFAULT_PAN_STEP,
-    DEFAULT_PRELOAD, DEFAULT_PRELOAD_MAX_MB, DEFAULT_WRAP,
+    DEFAULT_PASTE_PATH, DEFAULT_PRELOAD, DEFAULT_PRELOAD_MAX_MB, DEFAULT_WRAP,
 };
 use crate::edit::{EditOp, History};
 use crate::folder::{kind_of, FileList, Kind};
@@ -267,6 +267,8 @@ pub struct App {
     /// 底部的状态栏要不要（`edit.status_bar`）。
     edit_dock: bool,
     edit_status: bool,
+    /// 粘贴时剪贴板里的文字是已有文件的路径也打开它（`files.paste_path`）。
+    paste_path: bool,
     /// 新打开一张图时怎么定缩放（`view.open_zoom`）。
     open_zoom: OpenZoom,
     /// 取色开着（见 [`pick`]）：指针下那一点的颜色显示在信息条里，点一下复制。
@@ -479,6 +481,7 @@ impl App {
             navigator_on: DEFAULT_NAVIGATOR,
             edit_dock: DEFAULT_EDIT_DOCK,
             edit_status: DEFAULT_EDIT_STATUS,
+            paste_path: DEFAULT_PASTE_PATH,
             open_zoom: OpenZoom::default(),
             picker: false,
             pick_format: PickFormat::default(),

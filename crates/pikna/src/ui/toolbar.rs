@@ -134,10 +134,17 @@ pub enum Action {
     Copy,
     /// 把当前文件放进剪贴板，像在文件管理器里复制一样。同样没有工具栏按钮。
     CopyFile,
+    /// 剪切当前文件：放进剪贴板并标明“移动”，到文件管理器里粘贴时才真的把它搬过去，
+    /// 这里不动文件（macOS 的访达没有剪切，放进去的是复制，到目的地按 Option+Command+V 才是移动）。
+    /// 同样没有工具栏按钮。
+    CutFile,
     /// 把当前文件的路径（文字）放进剪贴板。同样没有工具栏按钮。
     CopyPath,
     /// 在文件管理器里显示当前文件。没有工具栏按钮，只出现在右键菜单里。
     Reveal,
+    /// 打开系统自带的文件属性窗口（Windows 的“属性”、macOS 访达的“显示简介”、Linux 文件管理器的属性）。
+    /// 压缩包里的图看的是压缩包本身。没有工具栏按钮，只出现在右键菜单与快捷键里。
+    Properties,
     /// 重新载入：重新读一遍文件夹，再从文件里重新解码眼前这一张（文件在别处改过、
     /// 文件夹里多了或少了文件之后用）；没存的修改会被放弃，所以要先问一声。
     /// 没有工具栏按钮，只出现在右键菜单与快捷键里。
@@ -270,8 +277,10 @@ impl Action {
             | Action::OnTop
             | Action::Copy
             | Action::CopyFile
+            | Action::CutFile
             | Action::CopyPath
             | Action::Reveal
+            | Action::Properties
             | Action::Reload
             | Action::CenterWindow
             | Action::Wallpaper
@@ -623,7 +632,7 @@ impl Look {
             Action::EditMenu(_) => self.has_picture && self.free_to_edit(),
             // 没有图也能粘贴（欢迎页上直接 Ctrl+V）；面板开着时让位，免得顺手一按丢了调了一半的参数
             Action::Paste => !self.tool_open,
-            Action::Reveal => self.has_file,
+            Action::Reveal | Action::Properties => self.has_file,
             // 要写回去得是磁盘上的独立文件（压缩包里的、粘贴来的都没有可改写的原件），
             // 而且有改动可存；面板开着时让位（另存为与各工具面板有自己的保存流程）
             Action::SaveOver => {
@@ -648,7 +657,7 @@ impl Look {
             | Action::SortCreated
             | Action::SortRandom => self.loose_file && !self.tool_open,
             Action::Copy | Action::Wallpaper | Action::Print => self.has_picture,
-            Action::CopyFile => self.loose_file,
+            Action::CopyFile | Action::CutFile => self.loose_file,
             Action::Convert => self.has_file && !self.tool_open,
             // 要有图，面板开着时让位：识别的是此刻的画面，面板里调着的东西还没生效
             Action::Ocr => self.has_picture && !self.tool_open,
@@ -1172,6 +1181,32 @@ mod tests {
             ..loose
         };
         assert!(panel.enabled(Action::Copy) && panel.enabled(Action::CopyFile));
+    }
+
+    #[test]
+    fn cutting_the_file_follows_copying_it_and_properties_need_any_file() {
+        let none = Look::default();
+        assert!(!none.enabled(Action::CutFile) && !none.enabled(Action::Properties));
+        // 压缩包里的一页：没有自己的文件可剪，但压缩包本身有属性可看
+        let in_archive = Look {
+            has_picture: true,
+            has_file: true,
+            ..none
+        };
+        assert!(!in_archive.enabled(Action::CutFile));
+        assert!(in_archive.enabled(Action::Properties));
+        let loose = Look {
+            loose_file: true,
+            ..in_archive
+        };
+        assert!(loose.enabled(Action::CutFile) && loose.enabled(Action::Properties));
+        // 打不开的图也是个文件；面板开着也行：剪切不动文件，属性窗口是系统的
+        let panel = Look {
+            has_picture: false,
+            tool_open: true,
+            ..loose
+        };
+        assert!(panel.enabled(Action::CutFile) && panel.enabled(Action::Properties));
     }
 
     #[test]

@@ -103,6 +103,9 @@ pub struct Config {
     pub undo_memory: Option<u32>,
     pub edit_dock: Option<bool>,
     pub edit_status: Option<bool>,
+    /// `[files]`：粘贴（Ctrl+V）时，剪贴板里没有图像、也没有文件，但有一段文字是已有文件或文件夹的路径
+    /// （可带引号，也认 `file://` 地址），要不要把它打开；没写就是要。
+    pub paste_path: Option<bool>,
     /// `[default_app]`：`pikna set-default` 与设置里“默认程序”页要设成默认的格式（格式表达式，
     /// 见 [`crate::platform::assoc::choice`]；存的是规范写法）。只有 Windows 用得上；没写就用内置的。
     pub default_formats: Option<String>,
@@ -170,6 +173,7 @@ pub const DEFAULT_UNDO_STEPS: u32 = 32;
 pub const DEFAULT_UNDO_MB: u32 = 768;
 pub const DEFAULT_EDIT_DOCK: bool = true;
 pub const DEFAULT_EDIT_STATUS: bool = true;
+pub const DEFAULT_PASTE_PATH: bool = true;
 pub const DEFAULT_SLIDESHOW_FULLSCREEN: bool = true;
 
 /// 收集问题：先带着行号攒着，最后按行号排好、写成一句话。
@@ -298,6 +302,7 @@ impl Config {
                 ("browse", false) => cfg.read_browse(table, &mut problems),
                 ("cache", false) => cfg.read_cache(table, &mut problems),
                 ("edit", false) => cfg.read_edit(table, &mut problems),
+                ("files", false) => cfg.read_files(table, &mut problems),
                 ("default_app", false) => cfg.read_default_app(table, &mut problems),
                 ("ocr", false) => cfg.read_ocr(table, &mut problems),
                 ("pin", false) => cfg.read_pin(table, &mut problems),
@@ -309,7 +314,7 @@ impl Config {
                 ),
                 (
                     name @ ("view" | "slideshow" | "window" | "ui" | "browse" | "cache" | "edit"
-                    | "default_app" | "ocr" | "pin" | "keys"),
+                    | "files" | "default_app" | "ocr" | "pin" | "keys"),
                     true,
                 ) => problems.add(table.line, format!("应写成 [{name}]（一层方括号）")),
                 (name, true) => problems.add(table.line, format!("不认识的 [[{name}]]")),
@@ -488,6 +493,19 @@ impl Config {
                     }
                 }
                 other => problems.add(e.line, format!("[edit] 里不认识的设置“{other}”")),
+            }
+        }
+    }
+
+    fn read_files(&mut self, table: &toml::Table, problems: &mut Problems) {
+        for e in &table.entries {
+            match e.key.as_str() {
+                "paste_path" => {
+                    if let Some(v) = problems.want(e, "true 或 false", Value::as_bool) {
+                        self.paste_path = Some(v);
+                    }
+                }
+                other => problems.add(e.line, format!("[files] 里不认识的设置“{other}”")),
             }
         }
     }

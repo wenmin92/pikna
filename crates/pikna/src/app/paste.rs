@@ -1,5 +1,7 @@
 //! 从剪贴板打开（Ctrl+V）：剪贴板里是文件（文件管理器里复制的）就打开那个文件，
-//! 是图像（截图、网页上“复制图片”）就当作一张没有文件的图来看——能缩放、编辑，要留下就另存为。
+//! 是图像（截图、网页上“复制图片”）就当作一张没有文件的图来看——能缩放、编辑，要留下就另存为；
+//! 两样都没有，剪贴板里的文字是已有文件或文件夹的路径（终端、聊天窗口里复制来的，
+//! 资源管理器的“复制为路径”带引号也行）也照样打开，这一条可以用设置 `files.paste_path` 关掉。
 //!
 //! 读剪贴板可能被别的程序拖住（远程桌面、迟迟不交数据的程序），所以在后台做，
 //! 慢了才在信息条里说一声；退出时不等它（见 [`crate::jobs::Jobs::spawn_detached`]）。
@@ -54,10 +56,11 @@ impl App {
         self.paste_ticket += 1;
         let ticket = self.paste_ticket;
         let owner = self.owner_handle();
+        let text_paths = self.paste_path;
         // 出了岔子（panic）也要交回结果，否则界面会一直停在“正在读取”
         let job = move || Finished::Pasted {
             ticket,
-            result: guard::run_fallible("读取剪贴板", || clipboard::read(owner)),
+            result: guard::run_fallible("读取剪贴板", || read_clipboard(owner, text_paths)),
         };
         match self.jobs.spawn_detached("pikna-paste", job) {
             Ok(()) => {
@@ -97,7 +100,7 @@ impl App {
                 Some(FAILED_FLASH),
             ),
             Ok(None) => self.flash(
-                "剪贴板里没有图像，也没有图像文件".into(),
+                nothing_to_open(self.paste_path).into(),
                 Tone::Normal,
                 Some(NOTHING_FLASH),
             ),
@@ -137,6 +140,37 @@ impl App {
             reading.hinted = true;
             self.flash(READING.into(), Tone::Normal, None);
         }
+    }
+}
+
+/// 读剪贴板里能打开的东西：文件与图像先看；两样都没有，又开着“认文字里的路径”
+/// （`files.paste_path`），就看文字是不是已有文件或文件夹的路径——从终端、聊天窗口、
+/// 资源管理器的“复制为路径”里复制来的。读文字与查磁盘都在这个后台线程里做。
+fn read_clipboard(owner: usize, text_paths: bool) -> Result<Option<Content>, String> {
+    if let Some(content) = clipboard::read(owner)? {
+        return Ok(Some(content));
+    }
+    if !text_paths {
+        return Ok(None);
+    }
+    Ok(clipboard::get_text(owner)?.and_then(|text| content_from_text(&text)))
+}
+
+/// 文字里一行一个的路径，还在的那些当作复制来的文件；一个也不在（或根本不是路径）就是 `None`。
+fn content_from_text(text: &str) -> Option<Content> {
+    let paths: Vec<PathBuf> = clipboard::paths_in_text(text)
+        .into_iter()
+        .filter(|path| path.exists())
+        .collect();
+    (!paths.is_empty()).then_some(Content::Files(paths))
+}
+
+/// 剪贴板里什么都打不开时说的话。
+fn nothing_to_open(text_paths: bool) -> &'static str {
+    if text_paths {
+        "剪贴板里没有图像或图像文件，文字也不是已有文件的路径"
+    } else {
+        "剪贴板里没有图像，也没有图像文件"
     }
 }
 
@@ -193,5 +227,68 @@ mod tests {
         assert_eq!(pick_file(vec![gone]), None);
         assert_eq!(pick_file(Vec::new()), None);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn files(content: Option<Content>) -> Vec<PathBuf> {
+        match content {
+            Some(Content::Files(paths)) => paths,
+            _ => panic!("应该读出文件"),
+        }
+    }
+
+    #[test]
+    fn text_that_is_the_path_of_an_existing_file_opens_that_file() {
+        let dir = temp("text");
+        let photo = dir.join("my photo.png");
+        let other = dir.join("other.jpg");
+        for f in [&photo, &other] {
+            fs::write(f, b"x").unwrap();
+        }
+        // 光秃秃的一行、资源管理器“复制为路径”那种带引号的、前后带空白的
+        assert_eq!(
+            files(content_from_text(&photo.display().to_string())),
+            std::slice::from_ref(&photo)
+        );
+        assert_eq!(
+            files(content_from_text(&format!("\"{}\"", photo.display()))),
+            std::slice::from_ref(&photo)
+        );
+        assert_eq!(
+            files(content_from_text(&format!("  {}  \n", photo.display()))),
+            std::slice::from_ref(&photo)
+        );
+        // 好几个路径：都还在的按原顺序，不在的那一行略过
+        let text = format!(
+            "\"{}\"\r\n\"{}\"\r\n\"{}\"",
+            other.display(),
+            dir.join("gone.png").display(),
+            photo.display()
+        );
+        assert_eq!(files(content_from_text(&text)), [other, photo]);
+        // 文件夹也是路径
+        assert_eq!(
+            files(content_from_text(&dir.display().to_string())),
+            std::slice::from_ref(&dir)
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn text_that_is_not_the_path_of_something_that_exists_opens_nothing() {
+        let dir = temp("text-none");
+        assert!(content_from_text("").is_none());
+        assert!(content_from_text("今天的照片放哪了？").is_none());
+        assert!(
+            content_from_text("pictures/a.png").is_none(),
+            "相对路径没有起点"
+        );
+        assert!(content_from_text(&dir.join("gone.png").display().to_string()).is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_nothing_to_open_message_mentions_text_only_when_text_is_read() {
+        assert!(nothing_to_open(true).contains("文字"));
+        assert!(!nothing_to_open(false).contains("文字"));
     }
 }

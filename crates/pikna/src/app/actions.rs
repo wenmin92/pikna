@@ -203,8 +203,10 @@ const MENU: &[Item] = &[
     Item::Sep,
     Item::Act(Action::Copy, "复制图像"),
     Item::Act(Action::CopyFile, "复制文件"),
+    Item::Act(Action::CutFile, "剪切文件"),
     Item::Act(Action::CopyPath, "复制文件路径"),
     Item::Act(Action::Reveal, "在文件管理器中显示"),
+    Item::Act(Action::Properties, PROPERTIES_LABEL),
     Item::Act(Action::Wallpaper, "设为桌面壁纸"),
     Item::Act(Action::Rename, "重命名…"),
     Item::Act(Action::Delete, DELETE_LABEL),
@@ -223,6 +225,13 @@ const PRINT_LABEL: &str = if cfg!(windows) {
     "打印…"
 } else {
     "打印（默认打印机）"
+};
+
+/// 属性这一项在菜单里的字：macOS 的访达里叫“显示简介”；别处点开的是系统的对话框（所以有省略号）。
+const PROPERTIES_LABEL: &str = if cfg!(target_os = "macos") {
+    "显示简介"
+} else {
+    "属性…"
 };
 
 /// 删除这一项在菜单里的字：说明文件去了哪里。
@@ -512,7 +521,9 @@ impl App {
             Action::OnTop => self.toggle_on_top(),
             Action::Copy => self.copy_image(),
             Action::CopyFile => self.copy_file(),
+            Action::CutFile => self.cut_file(),
             Action::CopyPath => self.copy_path(),
+            Action::Properties => self.show_properties(),
             Action::Reload => self.reload(el),
             Action::CenterWindow => self.center_window(),
             Action::Reveal => {
@@ -1138,6 +1149,47 @@ mod tests {
     }
 
     #[test]
+    fn the_cut_and_properties_items_show_their_keys_and_follow_the_file_state() {
+        let command = if cfg!(target_os = "macos") {
+            "Cmd"
+        } else {
+            "Ctrl"
+        };
+        let properties = if cfg!(target_os = "macos") {
+            "显示简介"
+        } else {
+            "属性…"
+        };
+        let at = |look: &Look| {
+            let (entries, actions) = build(look, &Keymap::defaults(), &[]);
+            let place = |a: Action| actions.iter().position(|x| *x == a).unwrap();
+            // 剪切紧跟在复制文件后面，属性在“在文件管理器中显示”后面
+            assert_eq!(place(Action::CutFile), place(Action::CopyFile) + 1);
+            assert_eq!(place(Action::Properties), place(Action::Reveal) + 1);
+            let find_one = |a: Action| find(&entries, place(a) as u32 + 1).unwrap();
+            (find_one(Action::CutFile), find_one(Action::Properties))
+        };
+        let (cut, props) = at(&Look {
+            has_picture: true,
+            has_file: true,
+            loose_file: true,
+            ..Look::default()
+        });
+        assert_eq!(cut, (format!("剪切文件\t{command}+X"), true));
+        assert_eq!(props, (format!("{properties}\tAlt+Enter"), true));
+        // 压缩包里的一页：没有自己的文件可剪，属性看的是压缩包
+        let (cut, props) = at(&Look {
+            has_picture: true,
+            has_file: true,
+            ..Look::default()
+        });
+        assert!(!cut.1 && props.1);
+        // 什么也没打开：都灰着
+        let (cut, props) = at(&Look::default());
+        assert!(!cut.1 && !props.1);
+    }
+
+    #[test]
     fn the_print_item_follows_save_shows_its_key_and_needs_only_a_picture() {
         let (entries, actions) = build(&Look::default(), &Keymap::defaults(), &[]);
         let at = |a: Action| actions.iter().position(|x| *x == a).unwrap();
@@ -1337,7 +1389,9 @@ mod tests {
     fn the_wallpaper_item_follows_the_file_manager_one_and_is_greyed_out_without_a_picture() {
         let (entries, actions) = build(&Look::default(), &Keymap::defaults(), &[]);
         let at = |a: Action| actions.iter().position(|x| *x == a).unwrap();
-        assert_eq!(at(Action::Wallpaper), at(Action::Reveal) + 1);
+        // 文件管理器、属性、壁纸三项挨着：都是“对着磁盘上这个文件做的事”
+        assert_eq!(at(Action::Properties), at(Action::Reveal) + 1);
+        assert_eq!(at(Action::Wallpaper), at(Action::Properties) + 1);
         let id = at(Action::Wallpaper) as u32 + 1;
         assert_eq!(
             find(&entries, id),

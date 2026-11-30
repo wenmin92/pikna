@@ -468,6 +468,9 @@ fn the_defaults_keep_the_original_hand_feel() {
     assert_eq!(at(named(NamedKey::Insert, shift)), Some(Action::Paste));
     assert_eq!(at(named(NamedKey::Insert, PRIMARY)), Some(Action::Copy));
     assert_eq!(at(named(NamedKey::Insert, none)), None);
+    // 属性：Alt+Enter（资源管理器的习惯），与单按 Enter 的全屏各管各的
+    let alt = Mods { alt: true, ..none };
+    assert_eq!(at(named(NamedKey::Enter, alt)), Some(Action::Properties));
     assert_eq!(at(named(NamedKey::ArrowUp, none)), Some(Action::ZoomIn));
     assert_eq!(at(named(NamedKey::ArrowDown, none)), Some(Action::ZoomOut));
     let primary_shift = Mods {
@@ -480,6 +483,8 @@ fn the_defaults_keep_the_original_hand_feel() {
         ('t', PRIMARY, Action::OnTop),
         ('c', PRIMARY, Action::Copy),
         ('c', primary_shift, Action::CopyFile),
+        ('x', PRIMARY, Action::CutFile),
+        ('i', PRIMARY, Action::Properties),
         // 与单按的 V（上下翻转）各管各的
         ('v', PRIMARY, Action::Paste),
         ('z', primary_shift, Action::Redo),
