@@ -6,7 +6,7 @@ fn one(argb: u32) -> Bitmap {
 }
 
 fn grey(v: u32) -> u32 {
-    0xFF00_0000 | v * 0x0001_0101
+    0xFF00_0000 | (v * 0x0001_0101)
 }
 
 #[test]

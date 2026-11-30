@@ -640,7 +640,7 @@ mod tests {
                     (i % 251) as u8,
                     (i / 7 % 256) as u8,
                     (i / 300 % 256) as u8,
-                    if i % 5 == 0 { 120 } else { 255 },
+                    if i.is_multiple_of(5) { 120 } else { 255 },
                 ]
             })
             .collect();
