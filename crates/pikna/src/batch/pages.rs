@@ -14,10 +14,11 @@ use std::sync::{Mutex, PoisonError};
 use std::thread;
 
 use crate::guard;
+use crate::i18n::{n_, tr, tr_fmt, Msg};
 use crate::source::Source;
 
 /// 写法的提示，放进出错的话里。
-const SYNTAX: &str = "写 3、2-5、4-、all，可以用逗号连起来";
+const SYNTAX: Msg = n_("写 3、2-5、4-、all，可以用逗号连起来");
 
 /// 一次最多排多少个任务：选的页再多，也不该排出几十万个文件来。
 pub(super) const MAX_TASKS: usize = 1 << 17;
@@ -144,9 +145,11 @@ fn digits(n: usize) -> usize {
 
 fn parse_span(item: &str) -> Result<Span, String> {
     if item.is_empty() {
-        return Err(format!("页码里有空的一项（{SYNTAX}）"));
+        return Err(tr_fmt!("页码里有空的一项（{SYNTAX}）", SYNTAX = SYNTAX));
     }
-    if item.eq_ignore_ascii_case("all") || item == "*" || item == "全部" {
+    // 中文的“全部”在哪种界面语言下都认：这是输入的写法，不是给人看的话
+    let all = item.eq_ignore_ascii_case("all") || item == "*" || item == "全部"; // i18n: keep
+    if all {
         return Ok(Span {
             first: 0,
             last: None,
@@ -165,7 +168,7 @@ fn parse_span(item: &str) -> Result<Span, String> {
     }
     let last = page_number(to.trim())?;
     if last < first {
-        return Err(format!("“{item}”的起止颠倒了，应当小的在前"));
+        return Err(tr_fmt!("“{item}”的起止颠倒了，应当小的在前", item = item));
     }
     Ok(Span {
         first,
@@ -176,9 +179,13 @@ fn parse_span(item: &str) -> Result<Span, String> {
 /// 一个页码，换成从 0 数起的序号。
 fn page_number(text: &str) -> Result<usize, String> {
     match text.parse::<usize>() {
-        Ok(0) => Err("页码从 1 数起，没有第 0 页".into()),
+        Ok(0) => Err(tr("页码从 1 数起，没有第 0 页").into()),
         Ok(n) => Ok(n - 1),
-        Err(_) => Err(format!("“{text}”不是页码（{SYNTAX}）")),
+        Err(_) => Err(tr_fmt!(
+            "“{text}”不是页码（{SYNTAX}）",
+            text = text,
+            SYNTAX = SYNTAX
+        )),
     }
 }
 
@@ -219,7 +226,7 @@ pub fn count_all(sources: &[Source], workers: usize, cancel: &AtomicBool) -> Vec
             return;
         }
         // 解析 PDF、TIFF 的库偶尔会 panic：数不出来就当不知道，转换时会说明真正的原因
-        let count = guard::run_fallible("数页数", || source.page_count()).ok();
+        let count = guard::run_fallible(tr("数页数"), || source.page_count()).ok();
         counts.lock().unwrap_or_else(PoisonError::into_inner)[index] = count;
     };
     let helpers = workers.clamp(1, sources.len().max(1)) - 1;
@@ -238,6 +245,7 @@ pub fn count_all(sources: &[Source], workers: usize, cancel: &AtomicBool) -> Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::{with_lang, Lang};
 
     fn pages(text: &str) -> Pages {
         Pages::parse(text).unwrap_or_else(|why| panic!("{text}：{why}"))
@@ -328,6 +336,26 @@ mod tests {
         assert!(bad("99999999999999999999999").contains("不是页码"));
         // 每条错误都带着写法的提示
         assert!(bad("x").contains("2-5"));
+    }
+
+    #[test]
+    fn bad_notation_is_explained_in_english_when_asked_to() {
+        with_lang(Lang::En, || {
+            let hint = "write 3, 2-5, 4- or all, and join several with commas";
+            let bad = |text: &str| Pages::parse(text).unwrap_err();
+            assert_eq!(
+                bad("1,,2"),
+                format!("The page numbers contain an empty item ({hint})")
+            );
+            assert_eq!(bad("0"), "Pages are numbered from 1; there is no page 0");
+            assert_eq!(bad("x"), format!("“x” is not a page number ({hint})"));
+            assert_eq!(
+                bad("5-3"),
+                "“5-3” runs backwards; the smaller page must come first"
+            );
+            // 写法是输入，不随界面语言变：中文的“全部”照样认
+            assert_eq!(picked("全部", 2), [0, 1]);
+        });
     }
 
     #[test]

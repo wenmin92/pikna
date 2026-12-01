@@ -2412,3 +2412,30 @@ Windows 自带的识别	Windows built-in recognition
 现在一种也没有	none available at the moment
 现在有：{}	currently available: {}
 Windows 里没有装“{want}”的文字识别（{have}）。到“设置 → 时间和语言 → 语言和区域”添加这种语言，并勾上它的“光学字符识别”（OCR）功能；或者把设置 ocr.languages 改成已有的语言，也可以装 tesseract 来识别	Windows has no text recognition for “{want}” ({have}). Go to “Settings → Time & language → Language & region”, add that language and turn on its “Optical character recognition” (OCR) feature; or change the setting ocr.languages to a language that is already available, or install tesseract to do the recognition
+模板太长了（最多 {MAX_PATTERN_CHARS} 个字符）	The template is too long (at most {MAX_PATTERN_CHARS} characters)
+多出一个“}}”（花括号本身要写成 }}}}）	There is an extra “}}” (to write a brace itself, use }}}})
+“{{”没有配对的“}}”（花括号本身要写成 {{{{）	“{{” has no matching “}}” (to write a brace itself, use {{{{)
+不认识“{{{word}}}”（可用：{TOKENS}）	Unknown “{{{word}}}” (available: {TOKENS})
+读不出这个文件的修改时间	Cannot read this file’s modified time
+和别的文件改出来的名字重了	Same new name as another file
+文件夹里已经有叫这个名字的文件	A file with this name already exists in the folder
+找不到“{}”，一个也没有改	Cannot find “{}”. Nothing was renamed
+有两个文件都要改成“{}”，一个也没有改	Two files would both be renamed to “{}”. Nothing was renamed
+这个文件夹里已经有叫“{}”的文件了，一个也没有改	A file named “{}” already exists in this folder. Nothing was renamed
+已经有叫“{}”的文件了	A file named “{}” already exists
+“{from}”改不成“{to}”：{why}	Cannot rename “{from}” to “{to}”: {why}
+{head}。一个也没有改	{head}. Nothing was renamed
+{head}。已经改了的都退回了原来的名字	{head}. The files already renamed were put back under their old names
+{head}。有 {count} 个没能退回原来的名字，现在叫：{shown}……	{head}. {count} files could not be put back under their old names; they are now called: {shown}…
+{head}。有 {count} 个没能退回原来的名字，现在叫：{shown}	{head}. {count} file could not be put back under its old name; it is now called: {shown}|{head}. {count} files could not be put back under their old names; they are now called: {shown}
+写 3、2-5、4-、all，可以用逗号连起来	write 3, 2-5, 4- or all, and join several with commas
+页码里有空的一项（{SYNTAX}）	The page numbers contain an empty item ({SYNTAX})
+“{item}”的起止颠倒了，应当小的在前	“{item}” runs backwards; the smaller page must come first
+页码从 1 数起，没有第 0 页	Pages are numbered from 1; there is no page 0
+“{text}”不是页码（{SYNTAX}）	“{text}” is not a page number ({SYNTAX})
+数页数	Count pages
+-f 与 -o 文件的扩展名不一致	-f does not match the extension of the -o file
+输出指定成了单个文件，不能同时转换 {} 个输入（输出文件夹请以 / 结尾）	The output is a single file, so {} inputs cannot be converted at once (end the output folder with /)
+输出指定成了单个文件，不能同时转 {} 页（输出文件夹请以 / 结尾）	The output is a single file, so {} pages cannot be converted at once (end the output folder with /)
+要转的页太多了（超过 {MAX_TASKS} 页），请分几次转	Too many pages to convert (more than {MAX_TASKS}); please convert them in several runs
+{} 已存在（要覆盖请加 --overwrite）	{} already exists (add --overwrite to overwrite it)

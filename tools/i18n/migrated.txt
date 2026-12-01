@@ -137,3 +137,5 @@ crates/pikna/src/encode
 crates/pikna/src/guard.rs
 crates/pikna/src/memory.rs
 crates/pikna/src/ocr
+crates/pikna/src/rename
+crates/pikna/src/batch

@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use super::pages::{Pages, Selection, MAX_TASKS};
 use crate::codec::Decoded;
 use crate::encode::Format;
+use crate::i18n::{tr, tr_fmt};
 use crate::source::Source;
 
 /// 输出放哪儿。
@@ -97,7 +98,7 @@ fn choose_format(
     };
     if let (Some(a), Some(b)) = (explicit, from_file) {
         if a != b {
-            return Err("-f 与 -o 文件的扩展名不一致".into());
+            return Err(tr("-f 与 -o 文件的扩展名不一致").into());
         }
     }
     Ok(explicit
@@ -119,7 +120,7 @@ pub fn plan(
     conflict: Conflict,
 ) -> Result<Planned, String> {
     if matches!(target, Target::File(_)) && sources.len() > 1 {
-        return Err(format!(
+        return Err(tr_fmt!(
             "输出指定成了单个文件，不能同时转换 {} 个输入（输出文件夹请以 / 结尾）",
             sources.len()
         ));
@@ -134,13 +135,16 @@ pub fn plan(
             Selection::Pages { pages, width } => (pages.into_iter().map(Some).collect(), width),
         };
         if matches!(target, Target::File(_)) && list.len() > 1 {
-            return Err(format!(
+            return Err(tr_fmt!(
                 "输出指定成了单个文件，不能同时转 {} 页（输出文件夹请以 / 结尾）",
                 list.len()
             ));
         }
         if tasks.len() + list.len() > MAX_TASKS {
-            return Err(format!("要转的页太多了（超过 {MAX_TASKS} 页），请分几次转"));
+            return Err(tr_fmt!(
+                "要转的页太多了（超过 {MAX_TASKS} 页），请分几次转",
+                MAX_TASKS = MAX_TASKS
+            ));
         }
         let mut first = true;
         for page in list {
@@ -355,7 +359,7 @@ impl Names {
         if path.exists() {
             match self.conflict {
                 Conflict::Rename => {
-                    return Err(format!(
+                    return Err(tr_fmt!(
                         "{} 已存在（要覆盖请加 --overwrite）",
                         path.display()
                     ))
@@ -390,6 +394,7 @@ mod tests {
     use std::fs;
 
     use super::*;
+    use crate::i18n::{with_lang, Lang};
 
     /// 只转第一页（平常的情形）。
     fn plan_first(
@@ -890,6 +895,66 @@ mod tests {
         let all = [Some(MAX_TASKS)];
         let fits = plan_pages(&book, "all", &all, &Target::Beside, Conflict::Overwrite);
         assert_eq!(fits.unwrap().tasks.len(), MAX_TASKS);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn what_cannot_be_planned_is_explained_in_english_when_asked_to() {
+        let dir = temp("english");
+        let src = touch(&dir, &["a.png", "b.png"]);
+        let book = touch(&dir, &["book.pdf"]);
+        let file = Target::File(dir.join("out.jpg"));
+        with_lang(Lang::En, || {
+            // 两个输入写一个文件
+            assert_eq!(
+                plan_first(&src, &file, None, Conflict::Rename).unwrap_err(),
+                "The output is a single file, so 2 inputs cannot be converted at once \
+                 (end the output folder with /)"
+            );
+            // 输出文件已经在了
+            fs::write(dir.join("out.jpg"), b"x").unwrap();
+            let exists = plan_first(&src[..1], &file, None, Conflict::Rename).unwrap_err();
+            assert!(exists.contains("out.jpg"), "{exists}");
+            assert!(
+                exists.ends_with(" already exists (add --overwrite to overwrite it)"),
+                "{exists}"
+            );
+            // -f 与 -o 的扩展名对不上
+            assert_eq!(
+                plan_first(&src[..1], &file, Some(Format::Png), Conflict::Rename).unwrap_err(),
+                "-f does not match the extension of the -o file"
+            );
+            // 一个文件装不下好几页
+            let several = plan_pages(
+                &book,
+                "all",
+                &[Some(3)],
+                &Target::File(dir.join("page.png")),
+                Conflict::Rename,
+            )
+            .unwrap_err();
+            assert_eq!(
+                several,
+                "The output is a single file, so 3 pages cannot be converted at once \
+                 (end the output folder with /)"
+            );
+            // 页数多得离谱
+            let crazy = plan_pages(
+                &book,
+                "all",
+                &[Some(MAX_TASKS + 1)],
+                &Target::Beside,
+                Conflict::Rename,
+            )
+            .unwrap_err();
+            assert_eq!(
+                crazy,
+                format!(
+                    "Too many pages to convert (more than {MAX_TASKS}); \
+                     please convert them in several runs"
+                )
+            );
+        });
         let _ = fs::remove_dir_all(&dir);
     }
 

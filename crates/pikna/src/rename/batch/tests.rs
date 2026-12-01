@@ -1,6 +1,8 @@
 use std::fs;
 
 use super::*;
+use crate::i18n::tests::has_cjk;
+use crate::i18n::{with_lang, Lang};
 
 /// 按 Windows、macOS 的脾气：名字不分大小写，规矩按 Windows 的来。
 const WINDOWS: Fs = Fs {
@@ -656,6 +658,174 @@ fn moves_that_change_nothing_are_skipped() {
     execute_as(&[(a.clone(), a)], LINUX).unwrap();
     execute_as(&[], LINUX).unwrap();
     assert_eq!(dir.listing(), ["a.jpg"]);
+}
+
+// ---------- 英文界面 ----------
+
+#[test]
+fn a_badly_written_pattern_is_explained_in_english_when_asked_to() {
+    with_lang(Lang::En, || {
+        // 花括号本身在说明里照常显示（不是占位符）
+        assert_eq!(
+            parse_pattern("a{n").unwrap_err(),
+            "“{” has no matching “}” (to write a brace itself, use {{)"
+        );
+        assert_eq!(
+            parse_pattern("a}b").unwrap_err(),
+            "There is an extra “}” (to write a brace itself, use }})"
+        );
+        let unknown = parse_pattern("a{nmae}b").unwrap_err();
+        assert_eq!(unknown, format!("Unknown “{{nmae}}” (available: {TOKENS})"));
+        let long = parse_pattern(&"x".repeat(MAX_PATTERN_CHARS + 1)).unwrap_err();
+        assert_eq!(
+            long,
+            format!("The template is too long (at most {MAX_PATTERN_CHARS} characters)")
+        );
+    });
+    // 中文照旧
+    assert!(parse_pattern("a{n").unwrap_err().contains("没有配对"));
+    assert!(parse_pattern("a}b").unwrap_err().contains("多出一个"));
+}
+
+#[test]
+fn what_stops_a_rename_is_explained_in_english_when_asked_to() {
+    with_lang(Lang::En, || {
+        assert_eq!(
+            Verdict::NoTime.explain(),
+            "Cannot read this file’s modified time"
+        );
+        assert_eq!(
+            Verdict::Duplicate.explain(),
+            "Same new name as another file"
+        );
+        assert_eq!(
+            Verdict::Taken.explain(),
+            "A file with this name already exists in the folder"
+        );
+        assert_eq!(Verdict::Ready.explain(), "");
+    });
+}
+
+#[test]
+fn a_batch_that_cannot_be_done_says_so_in_english_when_asked_to() {
+    let dir = Dir::new("english");
+    let a = dir.add("a.jpg");
+    let b = dir.add("b.jpg");
+    let c = dir.add("c.jpg");
+    dir.add("keep.jpg");
+    with_lang(Lang::En, || {
+        // 动手之前就查出来的三种毛病
+        assert_eq!(
+            execute_as(
+                &[
+                    (a.clone(), dir.at("x.jpg")),
+                    (b.clone(), dir.at("keep.jpg"))
+                ],
+                LINUX
+            )
+            .unwrap_err(),
+            "A file named “keep.jpg” already exists in this folder. Nothing was renamed"
+        );
+        assert_eq!(
+            execute_as(
+                &[
+                    (a.clone(), dir.at("same.jpg")),
+                    (b.clone(), dir.at("same.jpg"))
+                ],
+                LINUX
+            )
+            .unwrap_err(),
+            "Two files would both be renamed to “same.jpg”. Nothing was renamed"
+        );
+        assert_eq!(
+            execute_as(&[(dir.at("gone.jpg"), dir.at("x.jpg"))], LINUX).unwrap_err(),
+            "Cannot find “gone.jpg”. Nothing was renamed"
+        );
+        // 做到一半失败，已经做的退回原样（原因是系统给的，随系统的语言，这里只看两头）
+        let why = execute_as(
+            &[
+                (a, dir.at("one.jpg")),
+                (b, dir.at("two.jpg")),
+                (c, dir.at("no-such-folder").join("three.jpg")),
+            ],
+            LINUX,
+        )
+        .unwrap_err();
+        assert!(
+            why.starts_with("Cannot rename “c.jpg” to “three.jpg”: "),
+            "{why}"
+        );
+        assert!(
+            why.ends_with(". The files already renamed were put back under their old names"),
+            "{why}"
+        );
+        // 动手之前查过、动手时又被别的东西占了的一步：直接问 step
+        let mv = (dir.at("keep.jpg"), dir.at("a.jpg"));
+        assert_eq!(
+            step(&mv.0, &mv.1, &mv, &mut Vec::new()).unwrap_err(),
+            "Cannot rename “keep.jpg” to “a.jpg”: A file named “a.jpg” already exists. \
+             Nothing was renamed"
+        );
+    });
+    assert_eq!(dir.listing(), ["a.jpg", "b.jpg", "c.jpg", "keep.jpg"]);
+}
+
+#[test]
+fn files_that_cannot_be_put_back_are_listed_in_english_when_asked_to() {
+    let dir = Dir::new("stuck");
+    let wanted = (dir.at("c.jpg"), dir.at("c2.jpg"));
+    // 已经做了的几步：新名字的文件不存在，退回就会失败
+    let done = |count: usize| -> Vec<Move> {
+        (0..count)
+            .map(|i| {
+                (
+                    dir.at(&format!("old-{i}.jpg")),
+                    dir.at(&format!("new-{i}.jpg")),
+                )
+            })
+            .collect()
+    };
+    with_lang(Lang::En, || {
+        let head = "Cannot rename “c.jpg” to “c2.jpg”: disk full";
+        assert_eq!(
+            failure(&wanted, "disk full", &[]),
+            format!("{head}. Nothing was renamed")
+        );
+        assert_eq!(
+            failure(&wanted, "disk full", &done(1)),
+            format!(
+                "{head}. 1 file could not be put back under its old name; \
+                 it is now called: new-0.jpg"
+            )
+        );
+        assert_eq!(
+            failure(&wanted, "disk full", &done(2)),
+            format!(
+                "{head}. 2 files could not be put back under their old names; \
+                 they are now called: new-1.jpg, new-0.jpg"
+            )
+        );
+        // 名单只列前 5 个，后面用省略号
+        let many = failure(&wanted, "disk full", &done(7));
+        assert_eq!(
+            many,
+            format!(
+                "{head}. 7 files could not be put back under their old names; they are now \
+                 called: new-6.jpg, new-5.jpg, new-4.jpg, new-3.jpg, new-2.jpg…"
+            )
+        );
+        assert!(!has_cjk(&many), "{many}");
+    });
+    // 中文照旧
+    let said = failure(&wanted, "disk full", &done(2));
+    assert!(
+        said.contains("有 2 个没能退回原来的名字，现在叫：new-1.jpg、new-0.jpg"),
+        "{said}"
+    );
+    assert!(
+        failure(&wanted, "disk full", &done(7)).ends_with("new-2.jpg……"),
+        "{said}"
+    );
 }
 
 #[test]
