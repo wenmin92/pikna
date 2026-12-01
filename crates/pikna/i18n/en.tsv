@@ -592,6 +592,14 @@ run 是外部工具必不可少的一项；不要这个工具了，用 unset too
 正在载入	Loading
 把图片拖进窗口，或按 O 打开。\n指针移到窗口顶边呼出工具栏，右键打开菜单。\n{key} 看全部操作，Esc 退出	Drag a picture into the window, or press O to open one.\nMove the pointer to the top edge of the window for the toolbar, or right-click for the menu.\n{key} shows all controls, Esc quits
 把图片拖进窗口，或按 O 打开。\n指针移到窗口顶边呼出工具栏，右键打开菜单。\nEsc 退出	Drag a picture into the window, or press O to open one.\nMove the pointer to the top edge of the window for the toolbar, or right-click for the menu.\nEsc quits
+把图片、文件夹或压缩包拖进窗口，或者	Drag an image, folder or archive into the window, or
+打开图片…	Open an image…
+{key}：{what}	{key}: {what}
+移动窗口	Move window
+平移图像	Pan image
+框选放大	Zoom to a box
+菜单	Menu
+工具栏	Toolbar
 正在处理…	Working…
 正在处理，请稍候	Working, please wait
 这一步编辑	this edit	内存不足提示里的主语：“…: this edit needs about N MiB…”

@@ -108,6 +108,26 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// 把带透明度的像素块（`w`×`h`，`0xAARRGGBB`，alpha 是不透明度、非预乘）合成到 `(x, y)`，
+    /// 超出画布的部分裁掉。图标这类边缘半透明的图用它，不能像 [`Canvas::blit`] 那样原样拷。
+    pub fn blit_alpha(&mut self, x: i32, y: i32, w: usize, h: usize, px: &[u32]) {
+        debug_assert!(px.len() >= w * h);
+        let Some((x0, y0, x1, y1)) = self.clip(x, y, w, h) else {
+            return;
+        };
+        let sx = (x0 as i64 - x as i64) as usize;
+        for py in y0..y1 {
+            let sy = (py as i64 - y as i64) as usize;
+            let src = &px[sy * w + sx..sy * w + sx + (x1 - x0)];
+            for (d, &s) in self.buf[py * self.w + x0..py * self.w + x1]
+                .iter_mut()
+                .zip(src)
+            {
+                *d = blend(*d, s, 255);
+            }
+        }
+    }
+
     pub fn fill_rect(&mut self, x: i32, y: i32, w: usize, h: usize, color: u32) {
         let Some((x0, y0, x1, y1)) = self.clip(x, y, w, h) else {
             return;
@@ -294,6 +314,40 @@ mod tests {
         assert_eq!(buf[buf.len() - 1], 0xFFFFFFFF);
         assert_eq!(buf[5], BG);
         assert_eq!(buf[2 * 6 + 3], BG);
+    }
+
+    #[test]
+    fn blit_alpha_composites_each_pixel_by_its_own_opacity_and_clips() {
+        // 4 列 × 2 行：全透明、半透明的白、不透明的红，再一个全透明
+        let block = [
+            0x00FF_FFFF,
+            0x80FF_FFFF,
+            0xFFFF_0000,
+            0x0000_0000,
+            0xFFFF_FFFF,
+            0xFFFF_FFFF,
+            0xFFFF_FFFF,
+            0xFFFF_FFFF,
+        ];
+        let mut buf = vec![0xFF00_0000; 6 * 4];
+        let mut c = Canvas::new(&mut buf, 6, 4);
+        c.blit_alpha(1, 1, 4, 2, &block);
+        assert_eq!(buf[6 + 1], 0xFF00_0000, "全透明的像素不改变目标");
+        assert_eq!(buf[6 + 2] & 0xFF, 128, "半透明的白叠在黑上是半灰");
+        assert_eq!(buf[6 + 3], 0xFFFF_0000, "不透明的像素盖住目标");
+        assert_eq!(buf[2 * 6 + 1], 0xFFFF_FFFF);
+        assert_eq!(buf[0], 0xFF00_0000, "块外面的像素不动");
+
+        // 左上角超出画布：落在画布里的部分仍对得上块里的像素
+        let mut buf = vec![0xFF00_0000; 6 * 4];
+        let mut c = Canvas::new(&mut buf, 6, 4);
+        c.blit_alpha(-2, -1, 4, 2, &block);
+        // 完全在外面：什么也不改
+        c.blit_alpha(100, 100, 4, 2, &block);
+        assert_eq!(buf[0], 0xFFFF_FFFF, "块的 (2,1) 落在画布的 (0,0)");
+        assert_eq!(buf[1], 0xFFFF_FFFF, "块的 (3,1) 落在画布的 (1,0)");
+        assert_eq!(buf[2], 0xFF00_0000, "再往右没有块的像素");
+        assert_eq!(buf[2 * 6], 0xFF00_0000);
     }
 
     #[test]

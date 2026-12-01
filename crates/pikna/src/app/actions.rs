@@ -688,6 +688,7 @@ impl App {
     pub(super) fn forget_pointer_state(&mut self) {
         self.drag = Drag::Idle;
         self.divider_drag = false;
+        self.welcome.forget_pointer();
         self.chrome.release();
     }
 

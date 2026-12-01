@@ -61,6 +61,7 @@ mod thumbhub;
 mod tools;
 mod vector;
 mod wallpaper;
+mod welcome;
 mod zoom;
 
 use std::collections::VecDeque;
@@ -236,6 +237,8 @@ pub struct App {
     modal: Option<Modal>,
     /// 窗口内的右键菜单（只在没有原生菜单的平台上用）；开着时键盘与指针都归它。
     popup: Option<Popup>,
+    /// 空窗口里的欢迎卡片：指针的悬停与按下、上次画出来的排布、缩好的图标。
+    welcome: welcome::State,
     /// 开着的文件对话框；开着时窗口不响应指针与键盘（和原生的模态对话框一样）。
     dialog: Option<Dialog>,
     /// 最近一次弹出的对话框的编号；只有编号对得上的答案才会被采用。
@@ -515,6 +518,7 @@ impl App {
             edit_queue: VecDeque::new(),
             modal: None,
             popup: None,
+            welcome: welcome::State::default(),
             dialog: None,
             dialog_ids: 0,
             after_save: None,
@@ -741,6 +745,7 @@ impl ApplicationHandler<UserEvent> for App {
             // 切走时 Alt 往往还按着（Alt+Tab），松开不会再发给本窗口，这次也不算“单按”
             WindowEvent::Focused(false) => {
                 self.close_popup();
+                self.welcome.forget_pointer();
                 self.alt_tap.interrupted();
                 self.keys_down.reset();
                 // 拖着角、拖着框时被抢走了焦点：拖动到此为止（松开的消息收不到了）
@@ -764,6 +769,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
             WindowEvent::CursorLeft { .. } => {
                 self.inside = false;
+                self.welcome.forget_pointer();
                 self.corner_left();
                 self.chrome.on_leave(Instant::now());
                 self.nav.on_leave(Instant::now());

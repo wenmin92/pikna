@@ -12,3 +12,4 @@ pub mod status;
 pub mod strip;
 pub mod text;
 pub mod toolbar;
+pub mod welcome;

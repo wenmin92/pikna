@@ -4,7 +4,6 @@
 //! 图标里各档尺寸都是单独画好的，不靠缩放。Linux 的 X11 靠窗口属性带图标，用内嵌的 PNG；
 //! Wayland 不收窗口图标，靠桌面入口文件（见 `assoc`）认出程序。macOS 的图标属于应用包，这里不管。
 
-#[cfg(any(all(unix, not(target_os = "macos")), test))]
 use std::io::Cursor;
 
 #[cfg(windows)]
@@ -31,8 +30,8 @@ pub struct Icons {
 #[cfg(windows)]
 const RESOURCE_ID: u16 = 1;
 
-/// 256 像素的图标（`tools/make-icon.py` 生成），Linux 拿它当窗口图标，也装进用户的图标目录。
-#[cfg(any(all(unix, not(target_os = "macos")), test))]
+/// 256 像素的图标（`tools/make-icon.py` 生成）：Linux 拿它当窗口图标，也装进用户的图标目录；
+/// 各系统的空窗口里，欢迎卡片上的图标也是它缩出来的（见 [`pixels`]）。
 pub const PNG: &[u8] = include_bytes!("../../resources/pikna-256.png");
 
 /// 取程序图标；取不到（资源缺失等）就没有图标，不影响使用。
@@ -63,8 +62,52 @@ pub fn load() -> Icons {
     Icons::default()
 }
 
+/// 程序图标缩成 `side`×`side` 的像素（`0xAARRGGBB`，alpha 是不透明度、非预乘），给界面里画图标用；
+/// 内嵌的图标解不开就没有。比 256 小的边长按面积平均缩，边缘的半透明也算数，不会发黑；
+/// 比 256 大的只是放大（用不到那么大的图标）。
+pub fn pixels(side: usize) -> Option<Vec<u32>> {
+    if side == 0 {
+        return None;
+    }
+    let (rgba, w, h) = decode(PNG)?;
+    Some(shrink(&rgba, w as usize, h as usize, side))
+}
+
+/// 8 位 RGBA（非预乘）的 `w`×`h` 图缩成 `side`×`side`：每个目标像素取它盖住的那一块源像素按透明度加权的平均。
+fn shrink(rgba: &[u8], w: usize, h: usize, side: usize) -> Vec<u32> {
+    let mut out = Vec::with_capacity(side * side);
+    for oy in 0..side {
+        let y0 = oy * h / side;
+        let y1 = ((oy + 1) * h / side).max(y0 + 1).min(h);
+        for ox in 0..side {
+            let x0 = ox * w / side;
+            let x1 = ((ox + 1) * w / side).max(x0 + 1).min(w);
+            let (mut r, mut g, mut b, mut a) = (0u32, 0u32, 0u32, 0u32);
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let p = &rgba[(y * w + x) * 4..][..4];
+                    let alpha = u32::from(p[3]);
+                    r += u32::from(p[0]) * alpha;
+                    g += u32::from(p[1]) * alpha;
+                    b += u32::from(p[2]) * alpha;
+                    a += alpha;
+                }
+            }
+            let n = ((y1 - y0) * (x1 - x0)) as u32;
+            let alpha = (a + n / 2) / n;
+            let px = if a == 0 {
+                0
+            } else {
+                let avg = |sum: u32| (sum + a / 2) / a;
+                alpha << 24 | avg(r) << 16 | avg(g) << 8 | avg(b)
+            };
+            out.push(px);
+        }
+    }
+    out
+}
+
 /// PNG 解成窗口库要的 8 位 RGBA（非预乘）；不是 RGBA 的 PNG 不收。
-#[cfg(any(all(unix, not(target_os = "macos")), test))]
 fn decode(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
     let mut decoder = png::Decoder::new(Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
@@ -108,5 +151,50 @@ mod tests {
             writer.write_image_data(&[0, 85, 170, 255]).unwrap();
         }
         assert!(decode(&gray).is_none());
+    }
+
+    #[test]
+    fn the_icon_shrinks_to_any_side_keeping_its_transparent_corners() {
+        for side in [32usize, 50, 64, 100] {
+            let px = pixels(side).expect("内嵌的图标应当能缩");
+            assert_eq!(px.len(), side * side);
+            assert_eq!(px[0] >> 24, 0, "左上角应当透明（边长 {side}）");
+            assert_eq!(
+                px[(side / 2) * side + side / 2] >> 24,
+                0xFF,
+                "中心应当不透明"
+            );
+        }
+        assert!(pixels(0).is_none());
+    }
+
+    #[test]
+    fn shrinking_to_the_same_size_changes_nothing() {
+        let (rgba, w, h) = decode(PNG).unwrap();
+        let same = shrink(&rgba, w as usize, h as usize, 256);
+        let expect: Vec<u32> = rgba
+            .chunks_exact(4)
+            .map(|p| {
+                if p[3] == 0 {
+                    0
+                } else {
+                    u32::from(p[3]) << 24
+                        | u32::from(p[0]) << 16
+                        | u32::from(p[1]) << 8
+                        | u32::from(p[2])
+                }
+            })
+            .collect();
+        assert_eq!(same, expect);
+    }
+
+    #[test]
+    fn a_half_transparent_edge_does_not_darken_when_shrunk() {
+        // 2×2：左列两个不透明的白像素，右列两个全透明（颜色是黑的）。缩成 1×1 应当是半透明的白，不是灰
+        let rgba = [
+            255, 255, 255, 255, 0, 0, 0, 0, //
+            255, 255, 255, 255, 0, 0, 0, 0,
+        ];
+        assert_eq!(shrink(&rgba, 2, 2, 1), vec![0x80FF_FFFF]);
     }
 }

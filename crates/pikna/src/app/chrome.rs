@@ -30,8 +30,7 @@ pub(super) struct Chrome {
 }
 
 impl Chrome {
-    /// 设置里有没有关掉工具栏（`ui.toolbar`）。
-    #[cfg(test)]
+    /// 设置里有没有开着工具栏（`ui.toolbar`）。
     pub fn enabled(&self) -> bool {
         !self.off
     }

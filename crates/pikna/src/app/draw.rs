@@ -197,6 +197,13 @@ impl App {
         let swatch = self.pick_swatch();
         let bar = self.bar();
         let notice = self.notice_content();
+        // 空窗口：中间是欢迎卡片（窗口小得画不下时退回上面那段只有文字的说明）
+        let card = self
+            .welcome_words()
+            .map(|words| (words, self.welcome_live()));
+        if card.is_none() {
+            self.welcome.hide();
+        }
         let look = self.toolbar_look();
         let em = self.em();
         // 编辑视图：窗口的几条栏（上面的工具栏、下面的状态栏、右边的参数面板）要画的东西
@@ -409,7 +416,11 @@ impl App {
         // 居中或靠边的说明、面板与信息条：对着画面那一块画，编辑视图里就不会跑到工具栏或状态栏底下去
         {
             let mut canvas = rows_of(&mut buf, w, &rows);
-            if let Some((title, body, accent)) = notice {
+            let carded = card.as_ref().is_some_and(|(words, live)| {
+                self.welcome
+                    .paint(&mut canvas, &mut self.text, em, words, *live)
+            });
+            if let (false, Some((title, body, accent))) = (carded, notice) {
                 overlay::notice(&mut canvas, &mut self.text, em, &title, &body, accent);
             }
             // 详细信息面板在信息条之下：它给信息条留着位置

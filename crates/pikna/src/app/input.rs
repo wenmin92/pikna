@@ -105,7 +105,7 @@ fn drag_start(role: DragRole, button: Button, fullscreen: bool) -> DragStart {
 }
 
 impl App {
-    fn cursor_px(&self) -> (i32, i32) {
+    pub(super) fn cursor_px(&self) -> (i32, i32) {
         (self.cursor.0 as i32, self.cursor.1 as i32)
     }
 
@@ -162,6 +162,7 @@ impl App {
             self.corner_hover();
             self.pick_hover();
             self.strip_moved();
+            self.welcome_moved();
         }
         match self.drag {
             Drag::Idle => {}
@@ -315,6 +316,10 @@ impl App {
         if self.sheet_pressed() || self.help_pressed() {
             return;
         }
+        // 按在空窗口欢迎卡片的按钮上：同样不参与拖动与双击判定，松开时指针还在上面才算点击
+        if self.welcome_pressed() {
+            return;
+        }
         // 画面上的编辑交互（裁剪框）
         if self.tool_canvas_pressed() {
             return;
@@ -352,6 +357,9 @@ impl App {
             return;
         }
         if self.tool_released() || self.divider_released() || self.nav_released(Button::Left) {
+            return;
+        }
+        if self.welcome_released(el) {
             return;
         }
         if let Some(action) = self.chrome.release() {
