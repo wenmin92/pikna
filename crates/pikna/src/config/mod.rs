@@ -23,6 +23,7 @@ use std::time::{Duration, SystemTime};
 pub use state::{ColorPrefs, ConvertPrefs, ExportPrefs, JpegPrefs, State};
 
 use self::toml::{Entry, Value};
+use crate::i18n::{self, tr_fmt, Pref};
 use crate::ocr::{self, langs, Engine};
 use crate::pick::Format as PickFormat;
 use crate::pin;
@@ -96,6 +97,8 @@ pub struct Config {
     pub toolbar_delay: Option<u32>,
     pub navigator_delay: Option<u32>,
     pub flash_time: Option<u32>,
+    /// `[ui]`：界面用哪种语言；没写就是 [`Pref::Auto`]（跟着系统）。
+    pub language: Option<Pref>,
     /// `[ui]`：窗口底部的缩略图条一启动就开着没有；条上缩略图的最长边（100% 缩放下的像素数）。
     pub strip: Option<bool>,
     pub strip_size: Option<u32>,
@@ -478,6 +481,21 @@ impl Config {
                 }
                 "flash_time" => {
                     self.flash_time = problems.whole(e, "提示停留时间的倍数（%）", &FLASH_TIME);
+                    continue;
+                }
+                "language" => {
+                    if let Some(text) = problems.want(e, "字符串", Value::as_str) {
+                        match Pref::from_key(text) {
+                            Some(pref) => self.language = Some(pref),
+                            None => problems.add(
+                                e.line,
+                                tr_fmt!(
+                                    "[ui] language：“{text}”不是界面语言，应写 auto、zh 或 en",
+                                    text = text
+                                ),
+                            ),
+                        }
+                    }
                     continue;
                 }
                 "strip_size" => {
@@ -933,9 +951,11 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// 按环境找到文件并读进来。
+    /// 按环境找到文件并读进来，界面语言也按配置里写的定下来。
     pub fn load() -> Settings {
-        Settings::open(Paths::locate())
+        let settings = Settings::open(Paths::locate());
+        i18n::configure(settings.config.language);
+        settings
     }
 
     /// 读 `paths` 指的文件；`None` 表示不读不写（全用默认）。
@@ -989,6 +1009,8 @@ impl Settings {
             let (config, stamp) = read_config(&paths.config);
             self.config = config;
             self.stamp = stamp;
+            // 配置里的界面语言改了（或删了）立刻生效；界面上随语言排的东西由调用的一方去重排
+            i18n::configure(self.config.language);
         }
     }
 

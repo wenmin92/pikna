@@ -89,12 +89,71 @@ fn language_tags_are_read_by_their_first_part() {
 }
 
 #[test]
-fn a_locale_we_do_not_know_gets_english_not_chinese() {
-    assert_eq!(Lang::from_locale("zh_CN.UTF-8"), Lang::Zh);
-    assert_eq!(Lang::from_locale("fr_FR.UTF-8"), Lang::En);
-    assert_eq!(Lang::from_locale("C"), Lang::En);
-    assert_eq!(Lang::from_locale("POSIX"), Lang::En);
-    assert_eq!(Lang::from_locale(""), Lang::En);
+fn the_setting_is_read_from_its_key_and_written_back_the_same() {
+    assert_eq!(Pref::from_key("auto"), Some(Pref::Auto));
+    assert_eq!(Pref::from_key(" AUTO "), Some(Pref::Auto));
+    assert_eq!(Pref::from_key("zh"), Some(Pref::Fixed(Lang::Zh)));
+    assert_eq!(Pref::from_key("zh-CN"), Some(Pref::Fixed(Lang::Zh)));
+    assert_eq!(Pref::from_key("en_US"), Some(Pref::Fixed(Lang::En)));
+    assert_eq!(Pref::from_key("fr"), None);
+    assert_eq!(Pref::from_key(""), None);
+    assert_eq!(Pref::default(), Pref::Auto);
+    for pref in Pref::ALL {
+        assert_eq!(Pref::from_key(pref.key()), Some(pref), "{pref:?}");
+    }
+}
+
+#[test]
+fn a_language_is_named_in_itself_whatever_the_interface_language_is() {
+    for lang in [Lang::Zh, Lang::En] {
+        with_lang(lang, || {
+            assert_eq!(Pref::Fixed(Lang::Zh).label(), "中文");
+            assert_eq!(Pref::Fixed(Lang::En).label(), "English");
+        });
+    }
+    // 其余的名字与说明要译：英文界面里不能剩汉字
+    with_lang(Lang::En, || {
+        for pref in Pref::ALL {
+            if pref != Pref::Fixed(Lang::Zh) {
+                assert!(!has_han(pref.label()), "{pref:?}：{}", pref.label());
+            }
+            assert!(!has_han(pref.about()), "{pref:?}：{}", pref.about());
+        }
+    });
+}
+
+#[test]
+fn the_environment_beats_the_setting_which_beats_the_system() {
+    let system = || Lang::En;
+    // 环境变量压过设置，不管设置是固定的还是自动
+    assert_eq!(choose(Some("zh"), Pref::Fixed(Lang::En), system), Lang::Zh);
+    assert_eq!(choose(Some("en_US"), Pref::Auto, || Lang::Zh), Lang::En);
+    // 环境变量认不出来（或没设）就当它不存在
+    assert_eq!(choose(Some("fr"), Pref::Fixed(Lang::Zh), system), Lang::Zh);
+    assert_eq!(choose(Some(""), Pref::Fixed(Lang::Zh), system), Lang::Zh);
+    assert_eq!(choose(None, Pref::Fixed(Lang::Zh), system), Lang::Zh);
+    // 设置固定了，就不去问系统
+    assert_eq!(
+        choose(None, Pref::Fixed(Lang::En), || panic!("不该问系统")),
+        Lang::En
+    );
+    // 自动才问系统
+    assert_eq!(choose(None, Pref::Auto, || Lang::Zh), Lang::Zh);
+    assert_eq!(choose(None, Pref::Auto, system), Lang::En);
+}
+
+#[test]
+fn configuring_says_whether_the_language_changed() {
+    // 测试里“自动”是中文，也不看环境变量（结果不随机器变）
+    assert!(!configure(None));
+    assert_eq!(lang(), Lang::Zh);
+    assert!(configure(Some(Pref::Fixed(Lang::En))));
+    assert_eq!(lang(), Lang::En);
+    assert!(!configure(Some(Pref::Fixed(Lang::En))));
+    assert!(configure(Some(Pref::Auto)), "回到自动：测试里就是中文");
+    assert_eq!(lang(), Lang::Zh);
+    init();
+    assert_eq!(lang(), Lang::Zh);
 }
 
 #[test]

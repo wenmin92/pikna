@@ -13,11 +13,13 @@ use crate::config::{
     DEFAULT_STRIP_SIZE, DEFAULT_TOOLBAR, DEFAULT_WRAP, DEFAULT_ZOOM_STEP,
 };
 use crate::external;
+use crate::i18n;
 use crate::keymap::{self, Keymap};
 use crate::platform::assoc::choice;
 use crate::platform::{self, assoc};
 use crate::source::Source;
 use crate::ui::overlay::Tone;
+use crate::ui::text::Text;
 
 /// 配置文件里的问题在信息条上怎么说：一条就直说，多条说第一条和总数。
 fn problem_text(problems: &[String]) -> Option<String> {
@@ -35,6 +37,11 @@ impl App {
     /// 读进来的配置用起来：按键表、颜色、字号、缓存上限等按它来
     /// （外部工具每次用的时候才去读，不用在这里管）。返回配置里读不懂的地方。
     fn use_config(&mut self) -> Vec<String> {
+        // 界面语言变了：中日韩字体与西文字体谁先谁后跟着变，字体表连同画好的字形重来一份
+        if i18n::lang() != self.text_lang {
+            self.text_lang = i18n::lang();
+            self.text = Text::new();
+        }
         let cfg = &self.settings.config;
         let (keymap, problems) = Keymap::from_config(cfg);
         self.keymap = keymap;

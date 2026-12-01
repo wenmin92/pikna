@@ -2,6 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use super::*;
+use crate::i18n::Lang;
 
 fn set_op(name: &str, value: &str) -> Op {
     Op::set(name, value)
@@ -33,6 +34,7 @@ fn another_whole(setting: Setting) -> i64 {
 fn another_text(setting: Setting) -> &'static str {
     match setting {
         Setting::DefaultFormats => "raw svg",
+        Setting::Language => "en",
         Setting::OpenZoom => "keep",
         Setting::PickFormat => "hsl",
         Setting::RenamePattern => "trip-{n}_{date}",
@@ -261,6 +263,42 @@ fn the_open_zoom_is_one_of_seven_words_stored_in_lowercase() {
     let back = one(&out, Op::unset("view.open_zoom"));
     assert_eq!(cfg(&back).open_zoom, None);
     assert_eq!(get(&cfg(&back), "view.open_zoom").unwrap(), "auto");
+}
+
+#[test]
+fn the_interface_language_is_auto_or_one_of_the_languages_stored_in_lowercase() {
+    let out = one("", set_op("ui.language", " EN "));
+    assert!(out.contains("[ui]"), "{out}");
+    assert!(out.contains("language = \"en\""), "{out}");
+    assert!(cfg(&out).problems.is_empty(), "{out}");
+    assert_eq!(cfg(&out).language, Some(Pref::Fixed(Lang::En)));
+    assert_eq!(get(&cfg(&out), "ui.language").unwrap(), "en");
+    for (raw, pref) in [
+        ("auto", Pref::Auto),
+        ("zh", Pref::Fixed(Lang::Zh)),
+        ("zh-CN", Pref::Fixed(Lang::Zh)),
+        ("en_US", Pref::Fixed(Lang::En)),
+    ] {
+        let out = one("", set_op("ui.language", raw));
+        assert_eq!(cfg(&out).language, Some(pref), "{raw}");
+        // 存的是规范写法，读回来对得上
+        assert_eq!(get(&cfg(&out), "ui.language").unwrap(), pref.key());
+    }
+    // 没设过：auto
+    assert_eq!(get(&cfg(""), "ui.language").unwrap(), "auto");
+    // 写错了不收，并把可以写的都列出来；不会悄悄猜成英文
+    for bad in ["fr", "", "chinese", "中文"] {
+        let why = failure("", set_op("ui.language", bad));
+        for pref in Pref::ALL {
+            assert!(
+                why.contains(pref.key()),
+                "{bad:?} 的提示里没有 {pref:?}：{why}"
+            );
+        }
+    }
+    let back = one(&out, Op::unset("ui.language"));
+    assert_eq!(cfg(&back).language, None);
+    assert_eq!(get(&cfg(&back), "ui.language").unwrap(), "auto");
 }
 
 #[test]

@@ -92,6 +92,7 @@ use crate::config::{
 };
 use crate::edit::{EditOp, History};
 use crate::folder::{kind_of, FileList, Kind};
+use crate::i18n::{self, Lang};
 use crate::jobs::Jobs;
 use crate::keymap::{Button, Keymap};
 use crate::loader::Loader;
@@ -377,6 +378,8 @@ pub struct App {
     /// 最近一次翻页的方向，预读先照顾这一侧。
     nav_dir: isize,
     text: Text,
+    /// `text` 的字体表是按哪种界面语言排的（语言一变就得重排，见 `use_config`）。
+    text_lang: Lang,
     scale: f64,
     toast: Option<Toast>,
     /// 保存进度与结果的提示。
@@ -587,6 +590,7 @@ impl App {
             anim_paused: false,
             nav_dir: 1,
             text: Text::new(),
+            text_lang: i18n::lang(),
             scale: 1.0,
             toast: None,
             flash: None,

@@ -1111,6 +1111,7 @@ pub fn template() -> String {
 # corner_reach = 14   # 窗口的角往里多大一块算“在角上”，100% 缩放下的像素数（4～40）
 
 [ui]
+# language = \"auto\"   # 界面用哪种语言：auto 跟着系统；zh 中文；en 英文。改了马上生效
 # toolbar = true   # 指针碰到窗口顶边时弹出工具栏；关掉就不弹，改用快捷键与右键菜单
 # toolbar_delay = 500   # 指针离开工具栏后多久收起，毫秒；0 是一离开就收（0～5000）
 # navigator = true   # 图比窗口大时，指针移到右上角弹出导航小窗

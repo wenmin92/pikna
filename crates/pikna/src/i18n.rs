@@ -28,6 +28,7 @@
 //!
 //! 数字都是小端。哈希是 FNV-1a（32 位）；`build.rs` 遇到两条原文哈希相同就停下，所以查到的一定是对的那条。
 
+mod system;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -49,7 +50,7 @@ pub enum Lang {
 }
 
 impl Lang {
-    #[allow(dead_code)] // 原型里还没人用；留给设置页与命令行
+    /// 配置文件与环境变量里的写法。
     pub const fn code(self) -> &'static str {
         match self {
             Lang::Zh => "zh",
@@ -71,13 +72,7 @@ impl Lang {
         }
     }
 
-    /// 系统环境里的语言（`zh_CN.UTF-8`、`en_US`、`C`……）该用哪种界面：中文用中文，其余一律英文。
-    /// 面向全球：认不出的语言，英文总比中文看得懂。
-    #[allow(dead_code)] // 原型里还没接系统语言的探测；规则先写在这里，测试守着
-    pub fn from_locale(locale: &str) -> Lang {
-        Lang::parse(locale).unwrap_or(Lang::En)
-    }
-
+    #[cfg_attr(test, allow(dead_code))] // 测试里换语言只动本线程的覆盖，不写全局的
     fn to_u8(self) -> u8 {
         match self {
             Lang::Zh => 0,
@@ -110,18 +105,100 @@ pub fn lang() -> Lang {
     Lang::from_u8(LANG.load(Ordering::Relaxed))
 }
 
-pub fn set_lang(lang: Lang) {
+/// 换界面语言。测试里只换本线程的（见 [`with_lang`]），不连累同时在跑的别的测试。
+fn set_lang(lang: Lang) {
+    #[cfg(test)]
+    OVERRIDE.with(|o| o.set(Some(lang)));
+    #[cfg(not(test))]
     LANG.store(lang.to_u8(), Ordering::Relaxed);
 }
 
-/// 启动时调一次：环境变量 `PIKNA_LANG=zh|en` 指定语言，没指定就是中文（和以前一样）。
-pub fn init() {
-    if let Some(lang) = std::env::var("PIKNA_LANG")
-        .ok()
-        .and_then(|value| Lang::parse(&value))
-    {
-        set_lang(lang);
+/// 设置里的“界面语言”：跟着系统，或者固定用某一种。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pref {
+    #[default]
+    Auto,
+    Fixed(Lang),
+}
+
+impl Pref {
+    /// 设置里能选的，按显示的顺序。
+    pub const ALL: [Pref; 3] = [Pref::Auto, Pref::Fixed(Lang::Zh), Pref::Fixed(Lang::En)];
+
+    /// 配置文件与命令行里的写法。
+    pub const fn key(self) -> &'static str {
+        match self {
+            Pref::Auto => "auto",
+            Pref::Fixed(lang) => lang.code(),
+        }
     }
+
+    /// 读 `auto`、`zh`、`en`（也认 `zh-CN`、`en_US` 这样的写法）；认不出的是 `None`。
+    pub fn from_key(text: &str) -> Option<Pref> {
+        if text.trim().eq_ignore_ascii_case("auto") {
+            Some(Pref::Auto)
+        } else {
+            Lang::parse(text).map(Pref::Fixed)
+        }
+    }
+
+    /// 设置窗口里的名字。语言自己的名字用它自己的语言写，不随界面语言变：
+    /// 找错了语言的人才认得出要点哪一项。
+    pub fn label(self) -> &'static str {
+        match self {
+            Pref::Auto => tr("自动"),
+            Pref::Fixed(Lang::Zh) => "中文",    // i18n: keep
+            Pref::Fixed(Lang::En) => "English", // i18n: keep
+        }
+    }
+
+    /// 设置窗口里的一句话说明。
+    pub fn about(self) -> &'static str {
+        match self {
+            Pref::Auto => tr("跟着系统的显示语言走；系统是中文就用中文，其余用英文"),
+            Pref::Fixed(Lang::Zh) => tr("总是用中文"),
+            Pref::Fixed(Lang::En) => tr("总是用英文"),
+        }
+    }
+}
+
+/// 语言由谁定：环境变量 `PIKNA_LANG`（`zh`、`en`）压过一切，方便临时换一种语言看看；
+/// 其次是设置里固定的；设置是“自动”就问系统。
+fn choose(env: Option<&str>, pref: Pref, system: impl FnOnce() -> Lang) -> Lang {
+    if let Some(lang) = env.and_then(Lang::parse) {
+        return lang;
+    }
+    match pref {
+        Pref::Fixed(lang) => lang,
+        Pref::Auto => system(),
+    }
+}
+
+/// 这个进程现在该用哪种语言。测试里不看环境变量与系统（结果不能随机器变），“自动”就是中文。
+fn resolve(pref: Pref) -> Lang {
+    #[cfg(test)]
+    {
+        choose(None, pref, || Lang::Zh)
+    }
+    #[cfg(not(test))]
+    {
+        let env = std::env::var("PIKNA_LANG").ok();
+        choose(env.as_deref(), pref, || system::pick(&system::tags()))
+    }
+}
+
+/// 按设置里的“界面语言”定下现在的语言（没写就是自动）。启动时、配置重新读进来之后调用；
+/// 返回语言有没有变（变了的话，按语言排的东西，比如字体的先后，要重来一遍）。
+pub fn configure(pref: Option<Pref>) -> bool {
+    let before = lang();
+    set_lang(resolve(pref.unwrap_or_default()));
+    lang() != before
+}
+
+/// 启动时先调一次：语言按环境变量与系统定下来，这样读配置时出的提示也是对的语言；
+/// 读完配置再用 [`configure`] 按设置里写的改一次。
+pub fn init() {
+    configure(None);
 }
 
 /// 只在测试里：在 `f` 期间让本线程用 `lang`（出来时恢复，`f` 里 panic 也一样）。

@@ -31,6 +31,7 @@ use super::{
     GALLERY_SIZE, HIDE_DELAY_MS, MAX_TOOLS, PAN_STEP, PIN_OPACITY, PRELOAD_MAX_MB, RENAME_DIGITS,
     RENAME_START, SLIDESHOW_SECS, STRIP_SIZE, THUMB_CACHE_MB, UNDO_MB, UNDO_STEPS, ZOOM_STEP,
 };
+use crate::i18n::{tr, tr_fmt, Pref};
 use crate::keymap::{self, Keymap};
 use crate::ocr::{langs, Engine};
 use crate::pick::Format as PickFormat;
@@ -68,6 +69,7 @@ pub struct Choice {
 /// 普通设置，按设置窗口上的顺序排。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Setting {
+    Language,
     SingleInstance,
     OnTop,
     CornerZoom,
@@ -118,7 +120,8 @@ pub enum Setting {
 }
 
 impl Setting {
-    pub const ALL: [Setting; 47] = [
+    pub const ALL: [Setting; 48] = [
+        Setting::Language,
         Setting::SingleInstance,
         Setting::OnTop,
         Setting::CornerZoom,
@@ -171,6 +174,7 @@ impl Setting {
     /// 命令行里的名字（也是它在配置文件里的位置：`表.键`，根表的没有表名）。
     pub fn name(self) -> &'static str {
         match self {
+            Setting::Language => "ui.language",
             Setting::SingleInstance => "single_instance",
             Setting::OnTop => "window.on_top",
             Setting::CornerZoom => "window.corner_zoom",
@@ -224,7 +228,8 @@ impl Setting {
     /// 设置窗口上给设置分的组：同一组的挨着排。
     pub fn group(self) -> &'static str {
         match self {
-            Setting::SingleInstance
+            Setting::Language
+            | Setting::SingleInstance
             | Setting::OnTop
             | Setting::CornerZoom
             | Setting::CornerReach
@@ -272,6 +277,7 @@ impl Setting {
     /// 设置窗口上的标签。
     pub fn label(self) -> &'static str {
         match self {
+            Setting::Language => tr("界面语言"),
             Setting::SingleInstance => "只开一个窗口",
             Setting::OnTop => "窗口总在最前",
             Setting::CornerZoom => "拖窗口的角来缩放",
@@ -325,6 +331,7 @@ impl Setting {
     /// 一句话说明。
     pub fn about(self) -> &'static str {
         match self {
+            Setting::Language => tr("界面用哪种语言（auto 跟着系统；zh 中文；en 英文），改了马上生效"),
             Setting::SingleInstance => "再次启动时把文件交给已经开着的窗口（true 或 false）",
             Setting::OnTop => "窗口总在别的窗口前面，命令 on-top 可以临时切换（true 或 false）",
             Setting::CornerZoom => {
@@ -448,9 +455,11 @@ impl Setting {
             | Setting::PinOnTop => Kind::Bool,
             Setting::Background | Setting::Border => Kind::Color,
             Setting::SlideshowInterval => Kind::Seconds,
-            Setting::OpenZoom | Setting::PickFormat | Setting::RenameExt | Setting::OcrEngine => {
-                Kind::Choice
-            }
+            Setting::Language
+            | Setting::OpenZoom
+            | Setting::PickFormat
+            | Setting::RenameExt
+            | Setting::OcrEngine => Kind::Choice,
             Setting::RenamePattern
             | Setting::OcrLanguages
             | Setting::OcrTesseract
@@ -480,6 +489,14 @@ impl Setting {
     /// [`Kind::Choice`] 设置的各个选项，按设置窗口里排的顺序；别的类型的设置没有选项（空的）。
     pub fn choices(self) -> Vec<Choice> {
         match self {
+            Setting::Language => Pref::ALL
+                .iter()
+                .map(|pref| Choice {
+                    key: pref.key(),
+                    label: pref.label(),
+                    about: pref.about(),
+                })
+                .collect(),
             Setting::OpenZoom => OpenZoom::ALL
                 .iter()
                 .map(|mode| Choice {
@@ -538,7 +555,8 @@ impl Setting {
             Setting::UndoMemory => Some(UNDO_MB),
             Setting::PinOpacity => Some(PIN_OPACITY),
             Setting::DiffGain => Some(DIFF_GAIN),
-            Setting::SingleInstance
+            Setting::Language
+            | Setting::SingleInstance
             | Setting::OnTop
             | Setting::CornerZoom
             | Setting::Toolbar
@@ -581,6 +599,7 @@ impl Setting {
         let whole = |n: Option<u32>, default: u32| Value::Int(i64::from(n.unwrap_or(default)));
         let pin = cfg.pin_options();
         match self {
+            Setting::Language => Value::Str(cfg.language.unwrap_or_default().key().to_string()),
             Setting::SingleInstance => Value::Bool(cfg.single_instance),
             Setting::OnTop => Value::Bool(cfg.on_top.unwrap_or(DEFAULT_ON_TOP)),
             Setting::CornerZoom => Value::Bool(cfg.corner_zoom.unwrap_or(DEFAULT_CORNER_ZOOM)),
@@ -713,6 +732,9 @@ impl Setting {
             }
             // 读得懂才收；存规范写法，读回来才对得上
             Kind::Choice | Kind::Text => match self {
+                Setting::Language => Pref::from_key(raw)
+                    .map(|pref| Value::Str(pref.key().to_string()))
+                    .ok_or_else(|| tr_fmt!("“{raw}”不是界面语言，应写 auto、zh 或 en", raw = raw)),
                 Setting::OpenZoom => OpenZoom::from_key(raw)
                     .map(|mode| Value::Str(mode.key().to_string()))
                     .ok_or_else(|| {

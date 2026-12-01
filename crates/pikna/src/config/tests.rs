@@ -1,6 +1,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
+use crate::i18n::Lang;
 
 // ---------- 读配置 ----------
 
@@ -143,6 +144,57 @@ fn the_window_ui_browse_and_cache_settings_are_read() {
             assert_eq!(cfg.problems, Vec::<String>::new(), "{table}.{key} = {n}");
         }
     }
+}
+
+#[test]
+fn the_interface_language_is_read_and_a_wrong_one_is_reported_not_guessed() {
+    for (text, want) in [
+        ("auto", Pref::Auto),
+        ("zh", Pref::Fixed(Lang::Zh)),
+        ("zh-CN", Pref::Fixed(Lang::Zh)),
+        ("en", Pref::Fixed(Lang::En)),
+        ("en_US", Pref::Fixed(Lang::En)),
+    ] {
+        let cfg = Config::parse(&format!("[ui]\nlanguage = \"{text}\"\n"));
+        assert_eq!(cfg.problems, Vec::<String>::new(), "{text}");
+        assert_eq!(cfg.language, Some(want), "{text}");
+    }
+    // 不写就是没设（跟着系统）
+    assert_eq!(Config::parse("[ui]\n").language, None);
+    // 没有这种界面：带行号记一条，不生效，也不猜成别的语言
+    for line in ["language = \"fr\"", "language = \"\"", "language = 3"] {
+        let cfg = Config::parse(&format!("[ui]\n{line}\n"));
+        assert_eq!(cfg.language, None, "{line} 不该生效");
+        assert_eq!(cfg.problems.len(), 1, "{line}: {:?}", cfg.problems);
+        assert!(
+            cfg.problems[0].starts_with("第 2 行"),
+            "{}",
+            cfg.problems[0]
+        );
+    }
+    let cfg = Config::parse("[ui]\nlanguage = \"fr\"\n");
+    assert!(
+        cfg.problems[0].contains("“fr”") && cfg.problems[0].contains("auto、zh 或 en"),
+        "{}",
+        cfg.problems[0]
+    );
+}
+
+#[test]
+fn rereading_the_config_switches_the_interface_language_and_dropping_the_line_switches_back() {
+    let dir = TempDir::new("lang");
+    fs::write(&dir.paths().config, "[ui]\nlanguage = \"en\"\n").unwrap();
+    let mut settings = Settings::open(Some(dir.paths()));
+    assert_eq!(settings.config.language, Some(Pref::Fixed(Lang::En)));
+    // `open` 只读不改语言：它是测试与别处共用的；改语言的是 `load` 与重新读
+    assert_eq!(i18n::lang(), Lang::Zh);
+    settings.reread_config();
+    assert_eq!(i18n::lang(), Lang::En);
+    // 文件里去掉这一行：回到“自动”，测试里自动就是中文
+    fs::write(&dir.paths().config, "[ui]\n").unwrap();
+    settings.reread_config();
+    assert_eq!(settings.config.language, None);
+    assert_eq!(i18n::lang(), Lang::Zh);
 }
 
 #[test]

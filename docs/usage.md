@@ -652,6 +652,7 @@ pikna config unset keys.Ctrl+G
 
 | 名字 | 默认值 | 说明 |
 | --- | --- | --- |
+| `ui.language` | `auto` | 界面用哪种语言（auto 跟着系统；zh 中文；en 英文），改了马上生效 |
 | `single_instance` | `false` | 再次启动时把文件交给已经开着的窗口（true 或 false） |
 | `window.on_top` | `false` | 窗口总在别的窗口前面，命令 on-top 可以临时切换（true 或 false） |
 | `window.corner_zoom` | `true` | 拖窗口的四个角，图跟着缩放，松手后窗口收成图的形状（macOS 上没有；true 或 false） |

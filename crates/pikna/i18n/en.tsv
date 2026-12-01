@@ -117,3 +117,11 @@
 右键菜单里的“{menu}”会说明在访达里怎么设（默认程序归访达管）	“{menu}” in the right-click menu explains how to set it in Finder (Finder manages default apps)
 设为默认看图软件	Set as default viewer
 右键菜单里的“{menu}”，点一下就设好	Use “{menu}” in the right-click menu: one click and it’s done
+界面语言	Interface language
+界面用哪种语言（auto 跟着系统；zh 中文；en 英文），改了马上生效	Which language the interface uses (auto follows the system; zh is Chinese; en is English). Changes take effect at once
+自动	Automatic
+跟着系统的显示语言走；系统是中文就用中文，其余用英文	Follows the system’s display language: Chinese if the system is Chinese, English otherwise
+总是用中文	Always use Chinese
+总是用英文	Always use English
+[ui] language：“{text}”不是界面语言，应写 auto、zh 或 en	[ui] language: “{text}” is not an interface language; write auto, zh or en
+“{raw}”不是界面语言，应写 auto、zh 或 en	“{raw}” is not an interface language; write auto, zh or en

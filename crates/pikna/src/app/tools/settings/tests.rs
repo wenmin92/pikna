@@ -479,6 +479,7 @@ fn changing_a_setting_keeps_the_comments_the_user_wrote() {
     let template = keymap::template();
     let mut rig = Rig::new(&template);
     assert!(!rig.config().single_instance);
+    rig.select(setting_index(Setting::SingleInstance));
     rig.toggle(general::EDIT, true);
     assert!(rig.config().single_instance);
     let lost: Vec<&str> = template
