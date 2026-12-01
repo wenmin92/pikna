@@ -1,0 +1,55 @@
+# AGENTS.md
+
+给在这个仓库里干活的 AI 助手，也给新来的人：先读这一页。
+
+## 这是什么
+
+Pikna 是一款小而快、不挡路的看图与格式转换软件，Rust 写的，Windows、Linux、macOS 三个系统一个体验。灵感来自 Windows 上的 Vieas，但是独立重写，与 Vieas 的作者无关。MPL-2.0，现在是 0.0.1，仓库（`wenmin92/pikna`）私有，还没有发布。
+
+**项目叫 pikna，不叫 vieas。** `E:\GitHub\vieas` 是另一个仓库（看图软件的调研资料）：只读参考，不在那里改东西，也不在那里推进 Pikna 的开发。对话从 `E:\GitHub\pikna` 里开始。
+
+## 接下来做什么
+
+先读 [`docs/roadmap.md`](docs/roadmap.md)：方向、里程碑、0.1.0 的发布门槛、待决事项。具体待办在 GitHub 的里程碑与 Issue 里，需要维护者拍板的带 `needs-decision` 标签。
+
+受众已定：**面向全球用户公开发布**，所以英文界面与文档在 0.1.0 的范围内。
+
+## 硬约束
+
+- 体积是软目标，但 CI 有体积门：Windows 12 MiB、Linux 14 MiB、macOS 9 MiB（`tools/size-gate.ps1`），余量很薄，现状见 [`docs/size.md`](docs/size.md)。会让成品变大的改动要量一下，写进提交说明。
+- 渲染是纯 CPU（winit + softbuffer，没有 GPU），界面全部自绘（`ab_glyph` + 系统字体），没有界面框架。
+- 文件按不可信的数据对待：先核对尺寸再申请内存（`memory` 模块），解码器要接进模糊测试。
+- 尽量不用 `unsafe`；不增加不必要的依赖（`default-features = false`）；许可证要在白名单里（`python tools/gen-notices.py`）。
+- 最低支持 Rust 1.92：不用 let-chains。
+- 没有人在真机上用过的，就如实写“没有验证过”。macOS 与 Linux 的图形界面至今如此。
+
+## 构建与测试（Windows，PowerShell）
+
+- 工具链是 GNU：`stable-x86_64-pc-windows-gnu`，另需 MinGW-w64（`C:\msys64\mingw64\bin` 在 `PATH` 里）。
+- PowerShell 里用 `;` 串联命令，不用 `&&`；带引号的参数当心被拆开。
+- 提交之前把 CI 会跑的几项在本地过一遍。全量测试在维护者那台 Windows 上约六分钟（模糊测试占大头，不含首次编译），平时先跑相关的：
+
+  ```text
+  cargo fmt --all -- --check
+  cargo clippy --locked --workspace --all-targets -- -D warnings
+  cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings
+  cargo test --locked --workspace
+  cargo test --locked -p pikna --bins -- 名字里的字
+  ```
+
+- 改了命令、按键、设置或命令行帮助：使用说明里三段由程序生成的内容要重新生成：`$env:PIKNA_UPDATE_DOCS = 1; cargo test -p pikna --bins -- docs_tests`，再看一眼 diff。
+- 改了界面：用最新代码实际启动一次、截图验证，别只凭读代码。试用时用独立的配置目录（环境变量 `PIKNA_CONFIG_DIR`），不要动 `%APPDATA%\pikna` 里的真实配置；用完把自己启动的进程关掉（维护者自己的 `target\release\pikna.exe` 可能正开着，别误杀）。
+
+## 提交约定
+
+- 直接提交到 `main`（目前没有分支与合并请求的流程）。提交信息：`类型(模块): 中文说明`，比如 `feat(gallery): ……`、`docs(readme): ……`；一个提交只做一件事，正文写“为什么这样改”和“验证到了哪一步”。有对应的 Issue 就在正文里写 `Refs #N` 或 `Closes #N`。
+- 注释与给用户看的提示语目前是中文；英文化的做法见路线图的待决事项，别自己另起炉灶。
+- 测试放在模块旁边的 `tests.rs` 里；样本放进 `crates/pikna/tests/fixtures/`，并带许可说明。
+- 不要自己新建总结、说明、修复之类的文档；要写文档先问。
+
+## 机器与 CI
+
+- CI 全部跑在自托管的 runner 上：Windows（GNU 工具链）、Linux arm64、Linux x86_64（在 Windows 那台电脑的 WSL 里）、macOS（Apple 芯片）。Windows 与 WSL 是**同一台电脑**，出口带宽总共约 1 MB/s：别设计需要大量下载的流程，也别让这两个任务同时跑。
+- 公开仓库之前，必须先处理“自托管 runner 加 `pull_request` 触发”的安全问题，见路线图。`ci.yml` 里已经让分叉来的合并请求不上 runner，但这只是第一步，公开前的清单在 GitHub 的 Issue 里。
+- 两个 Linux runner 的系统很新（成品的 `.comment` 段显示 Ubuntu 26.04），成品要求 glibc 2.43，在 Ubuntu 24.04 上起不来（已实测）。在这个问题解决之前，别把 CI 的 Linux 成品当成能分发的包，也别让构建环境悄悄再升一档。
+- 产物只留 1 天；仓库私有，下载要登录。
