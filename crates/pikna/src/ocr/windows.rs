@@ -14,8 +14,12 @@ use std::sync::atomic::AtomicBool;
 
 use super::protocol::{self, Problem};
 use super::{exec, Error, Languages, Output};
+use crate::i18n::{list_sep, n_, tr, tr_fmt, Msg};
 
 const SCRIPT: &str = include_str!("windows.ps1");
+
+/// 这个引擎叫什么（给人看的名字，经 [`Msg::tr`] 取）。
+pub const NAME: Msg = n_("Windows 自带的识别");
 
 /// 脚本里每张图最多认几遍（一种语言一遍，见 `windows.ps1` 的 `$MaxEngines`）：算超时用。
 const MAX_PASSES: usize = 3;
@@ -36,7 +40,7 @@ pub fn recognize(
         cancel,
     )?;
     protocol::parse(&String::from_utf8_lossy(&done.stdout)).into_output(
-        "Windows 自带的识别",
+        NAME.tr(),
         "PowerShell",
         done.status.success(),
         &done.stderr,
@@ -52,15 +56,15 @@ pub fn languages(cancel: &AtomicBool) -> Result<Languages, Error> {
     let done = exec::run(&mut cmd, exec::timeout_for(1), cancel)?;
     let report = protocol::parse(&String::from_utf8_lossy(&done.stdout));
     match report.error {
-        Some(Problem::Other(why) | Problem::NoLanguage(why)) => {
-            Err(Error::Failed(format!("Windows 自带的识别出了错：{why}")))
-        }
+        Some(Problem::Other(why) | Problem::NoLanguage(why)) => Err(Error::Failed(tr_fmt!(
+            "{engine}出了错：{why}",
+            engine = NAME.tr(),
+            why = why
+        ))),
         None if report.languages.is_empty() && !done.status.success() => {
-            Err(Error::Failed(format!(
-                "PowerShell 没有交回结果{}",
-                exec::first_complaint(&done.stderr)
-                    .map(|s| format!("：{s}"))
-                    .unwrap_or_default()
+            Err(Error::Failed(exec::with_detail(
+                tr_fmt!("{host} 没有交回结果", host = "PowerShell"),
+                exec::first_complaint(&done.stderr),
             )))
         }
         None => Ok(report.languages),
@@ -70,19 +74,21 @@ pub fn languages(cancel: &AtomicBool) -> Result<Languages, Error> {
 /// 没有可用的识别语言：说清想要什么、已有什么、怎么装。
 fn no_language(wanted: &[String], installed: &str) -> String {
     let want = if wanted.is_empty() {
-        "你的 Windows 语言列表里的语言".to_string()
+        tr("你的 Windows 语言列表里的语言").to_string()
     } else {
-        wanted.join("、")
+        wanted.join(list_sep())
     };
     let have = if installed.is_empty() {
-        "现在一种也没有".to_string()
+        tr("现在一种也没有").to_string()
     } else {
-        format!("现在有：{}", installed.replace(',', "、"))
+        tr_fmt!("现在有：{}", installed.replace(',', list_sep()))
     };
-    format!(
+    tr_fmt!(
         "Windows 里没有装“{want}”的文字识别（{have}）。\
          到“设置 → 时间和语言 → 语言和区域”添加这种语言，并勾上它的“光学字符识别”（OCR）功能；\
-         或者把设置 ocr.languages 改成已有的语言，也可以装 tesseract 来识别"
+         或者把设置 ocr.languages 改成已有的语言，也可以装 tesseract 来识别",
+        want = want,
+        have = have
     )
 }
 

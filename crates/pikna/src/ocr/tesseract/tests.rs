@@ -2,6 +2,8 @@ use std::ffi::OsString;
 use std::fs;
 
 use super::*;
+use crate::i18n::tests::has_cjk;
+use crate::i18n::{with_lang, Lang};
 use crate::ocr::testing::{FakeTesseract, SAMPLE_TSV};
 
 fn strings(items: &[&str]) -> Vec<String> {
@@ -322,4 +324,90 @@ fn language_data_that_will_not_load_is_taken_for_a_missing_language() {
     )
     .unwrap_err();
     assert!(matches!(err, Error::Unavailable(_)), "{err:?}");
+}
+
+#[test]
+fn what_is_missing_is_told_in_english_when_asked_to() {
+    with_lang(Lang::En, || {
+        let what_to_do = "Install the data for that language (on Debian and Ubuntu the package is called tesseract-ocr-<language>; Homebrew’s tesseract-lang has them all), or change the setting ocr.languages to a language that is installed";
+        // 语言数据缺了：缺什么、有什么、怎么办
+        assert_eq!(
+            no_data(
+                &strings(&["jpn", "kor"]),
+                &strings(&["eng", "osd", "fra", "script/Han"])
+            ),
+            format!(
+                "Language data for “jpn, kor” is not installed in tesseract (installed: eng, fra). {what_to_do}"
+            )
+        );
+        assert_eq!(
+            no_data(&[], &[]),
+            format!(
+                "No usable language data is installed in tesseract (no language data at all). {what_to_do}"
+            )
+        );
+
+        // 设置里写的位置不是文件
+        let dir = scratch("english");
+        let missing = dir.join("missing");
+        let Error::Unavailable(text) = find(Some(&missing), None, &[]).unwrap_err() else {
+            panic!("找不到应当是“不可用”");
+        };
+        assert_eq!(
+            text,
+            format!(
+                "The path in the setting ocr.tesseract, “{}”, is not a file",
+                missing.display()
+            )
+        );
+        // 哪儿都没找到：各系统的装法不一样
+        let Error::Unavailable(text) = find(None, None, &[dir.join("none")]).unwrap_err() else {
+            panic!("找不到应当是“不可用”");
+        };
+        let how = if cfg!(windows) {
+            "Install it with winget install UB-Mannheim.TesseractOCR or scoop install tesseract"
+        } else if cfg!(target_os = "macos") {
+            "Install it with brew install tesseract (to recognize Chinese, also run brew install tesseract-lang)"
+        } else {
+            "Install it with your system’s package manager (on Debian and Ubuntu: sudo apt install tesseract-ocr, then the languages you need, such as tesseract-ocr-chi-sim)"
+        };
+        assert_eq!(
+            text,
+            format!(
+                "Cannot find tesseract. {how}; if it is installed elsewhere, put its location in the setting ocr.tesseract"
+            )
+        );
+        let _ = fs::remove_dir_all(&dir);
+
+        // 问不出装了哪些语言
+        let never = AtomicBool::new(false);
+        let silent = FakeTesseract::new("english-silent", &[], "");
+        assert_eq!(
+            installed_languages(&silent.exe, &never).unwrap_err(),
+            Error::Failed("Cannot tell which languages tesseract has installed".to_string())
+        );
+
+        // 认图失败：引用 tesseract 的原话
+        let failing =
+            FakeTesseract::failing("english-fail", &["eng"], "Cannot open input file: x.png\n");
+        let image = [failing.dir.join("x.png")];
+        assert_eq!(
+            recognize(&failing.exe, &image, &strings(&["en"]), &never).unwrap_err(),
+            Error::Failed(
+                "Recognition with tesseract failed: Cannot open input file: x.png".to_string()
+            )
+        );
+        // 要的语言没装：同样说英文
+        let err = recognize(&failing.exe, &image, &strings(&["ja"]), &never).unwrap_err();
+        let Error::Unavailable(text) = err else {
+            panic!("{err:?}");
+        };
+        assert!(
+            text.starts_with(
+                "Language data for “jpn” is not installed in tesseract (installed: eng). "
+            ),
+            "{text}"
+        );
+        assert!(!has_cjk(&text), "{text}");
+    });
 }

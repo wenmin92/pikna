@@ -136,6 +136,15 @@ pub fn comma_sep() -> &'static str {
     }
 }
 
+/// 一句话后面接上细节（外部程序说的原话、系统给的原因）时的分隔：中文是全角冒号，英文是冒号加空格。
+/// 同 [`list_sep`]：这是各语言的标点习惯，不进语言包。
+pub fn detail_sep() -> &'static str {
+    match lang() {
+        Lang::Zh => "：", // i18n: keep
+        Lang::En => ": ",
+    }
+}
+
 /// 换界面语言。测试里只换本线程的（见 [`with_lang`]），不连累同时在跑的别的测试。
 fn set_lang(lang: Lang) {
     #[cfg(test)]

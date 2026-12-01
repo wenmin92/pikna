@@ -18,6 +18,7 @@
 
 use super::merge::{self, Pass};
 use super::{exec, Error, Line, Output, Rect, Word};
+use crate::i18n::{list_sep, tr_fmt};
 
 /// 脚本说它出了什么错。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -110,31 +111,30 @@ impl Report {
         images: usize,
         no_language: impl FnOnce(&str) -> String,
     ) -> Result<Output, Error> {
-        let complaint = || {
-            exec::first_complaint(stderr)
-                .map(|s| format!("：{s}"))
-                .unwrap_or_default()
-        };
         match self.error {
             Some(Problem::NoLanguage(installed)) => {
                 return Err(Error::Unavailable(no_language(&installed)))
             }
             Some(Problem::Other(why)) => {
-                return Err(Error::Failed(format!("{engine}出了错：{why}")))
+                return Err(Error::Failed(tr_fmt!(
+                    "{engine}出了错：{why}",
+                    engine = engine,
+                    why = why
+                )))
             }
             None => {}
         }
         if self.used.is_empty() {
             // 脚本连“用了哪种语言”都没来得及说就结束了
-            return Err(Error::Failed(format!(
-                "{host} 没有交回识别结果{}",
-                complaint()
+            return Err(Error::Failed(exec::with_detail(
+                tr_fmt!("{host} 没有交回识别结果", host = host),
+                exec::first_complaint(stderr),
             )));
         }
         if !success {
-            return Err(Error::Failed(format!(
-                "{host} 在识别到一半时退出了{}",
-                complaint()
+            return Err(Error::Failed(exec::with_detail(
+                tr_fmt!("{host} 在识别到一半时退出了", host = host),
+                exec::first_complaint(stderr),
             )));
         }
         let language = self
@@ -142,7 +142,7 @@ impl Report {
             .iter()
             .map(|(_, name)| name.as_str())
             .collect::<Vec<_>>()
-            .join("、");
+            .join(list_sep());
         // 每张图、每一遍各一份行
         let mut found = vec![vec![Vec::new(); self.used.len()]; images];
         for Found { image, pass, line } in self.lines {

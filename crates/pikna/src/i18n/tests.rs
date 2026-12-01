@@ -210,12 +210,15 @@ fn items_and_clauses_are_joined_the_way_each_language_does() {
     assert_eq!(["甲", "乙", "丙"].join(list_sep()), "甲、乙、丙");
     assert_eq!(["甲", "乙"].join(clause_sep()), "甲；乙");
     assert_eq!(["甲", "乙"].join(comma_sep()), "甲，乙");
+    assert_eq!(["甲", "乙"].join(detail_sep()), "甲：乙");
     with_lang(Lang::En, || {
         assert_eq!(["a", "b", "c"].join(list_sep()), "a, b, c");
         assert_eq!(["a", "b"].join(clause_sep()), "a; b");
         assert_eq!(["a", "b"].join(comma_sep()), "a, b");
+        assert_eq!(["a", "b"].join(detail_sep()), "a: b");
         // 英文里不许混进全角的标点
         assert!(!has_cjk(list_sep()) && !has_cjk(clause_sep()) && !has_cjk(comma_sep()));
+        assert!(!has_cjk(detail_sep()));
     });
 }
 

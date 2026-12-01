@@ -2,6 +2,8 @@ use std::fs;
 
 use super::testing::{block_text, FakeTesseract, SAMPLE_TSV};
 use super::*;
+use crate::i18n::tests::has_cjk;
+use crate::i18n::{with_lang, Lang};
 
 fn rect(x: i32, y: i32, w: i32, h: i32) -> Rect {
     Rect { x, y, w, h }
@@ -47,6 +49,98 @@ fn errors_say_what_happened() {
     assert_eq!(Error::Failed("坏了".to_string()).to_string(), "坏了");
     assert_eq!(Error::Unavailable("没装".to_string()).to_string(), "没装");
     assert_eq!(Error::Cancelled.to_string(), "已取消");
+}
+
+#[test]
+fn the_reasons_are_given_in_english_when_asked_to() {
+    with_lang(Lang::En, || {
+        assert_eq!(Error::Cancelled.to_string(), "Cancelled");
+        let never = AtomicBool::new(false);
+
+        // 空图
+        let empty = Bitmap::from_argb(0, 0, Vec::new(), true);
+        assert_eq!(
+            recognize(&empty, &Prefs::default(), &never).unwrap_err(),
+            Error::Failed("The image is empty".to_string())
+        );
+
+        // 自带的与 tesseract 都没成：两边的原因都说
+        let got = choose(
+            Engine::Auto,
+            true,
+            || Err(Error::Unavailable("Not installed".to_string())),
+            || true,
+            || Err(Error::Failed("It crashed".to_string())),
+        );
+        assert_eq!(
+            got.unwrap_err(),
+            Error::Unavailable(
+                "Not installed\nSwitching to tesseract did not work either: It crashed".to_string()
+            )
+        );
+        let got = choose(
+            Engine::Auto,
+            true,
+            || Err(Error::Failed("Script disabled".to_string())),
+            || true,
+            || Err(Error::Failed("It crashed".to_string())),
+        );
+        assert_eq!(
+            got.unwrap_err(),
+            Error::Failed(
+                "Script disabled\nSwitching to tesseract did not work either: It crashed"
+                    .to_string()
+            )
+        );
+
+        // 临时文件夹建不成：说在哪儿（原因是系统给的，随系统的语言）
+        let parent = base("english");
+        let Err(Error::Failed(text)) = make_dir(&parent.join("absent")) else {
+            panic!("上一级不存在，建不成才对");
+        };
+        assert!(
+            text.starts_with("Cannot create temporary folder "),
+            "{text}"
+        );
+        assert!(text.contains(DIR_PREFIX), "{text}");
+        let _ = fs::remove_dir_all(&parent);
+    });
+}
+
+/// 自带引擎的名字随界面语言变。
+#[test]
+fn the_system_engine_has_a_name_in_every_language() {
+    let (zh, en) = if cfg!(windows) {
+        ("Windows 自带的识别", "Windows built-in recognition")
+    } else if cfg!(target_os = "macos") {
+        ("macOS 自带的识别", "macOS built-in recognition")
+    } else {
+        ("系统自带的识别", "System built-in recognition")
+    };
+    assert_eq!(SYSTEM.tr(), zh);
+    with_lang(Lang::En, || {
+        assert_eq!(SYSTEM.tr(), en);
+        assert!(!has_cjk(SYSTEM.tr()));
+    });
+}
+
+/// 没有自带引擎的系统（Linux 等）：说清没有，并指给 tesseract。
+#[cfg(not(any(windows, target_os = "macos")))]
+#[test]
+fn a_system_without_its_own_engine_says_so_in_each_language() {
+    assert_eq!(
+        no_system(),
+        Error::Unavailable("这个系统没有自带的文字识别，请安装 tesseract".to_string())
+    );
+    with_lang(Lang::En, || {
+        assert_eq!(
+            no_system(),
+            Error::Unavailable(
+                "This system has no built-in text recognition; please install tesseract"
+                    .to_string()
+            )
+        );
+    });
 }
 
 #[test]
@@ -220,7 +314,7 @@ fn auto_uses_the_system_engine_and_stays_with_it_when_it_works() {
         || panic!("用不着问 tesseract 在不在"),
         || panic!("用不着 tesseract"),
     );
-    assert_eq!(got.unwrap().1, SYSTEM);
+    assert_eq!(got.unwrap().1, SYSTEM.tr());
 }
 
 #[test]
@@ -542,7 +636,7 @@ fn the_system_engine_reads_big_block_letters() {
     let picture = block_text("HELLO", 8);
     match recognize(&picture, &prefs, &never) {
         Ok(done) => {
-            assert_eq!(done.engine, SYSTEM);
+            assert_eq!(done.engine, SYSTEM.tr());
             assert_eq!(done.lines.len(), 1, "{:?}", done.lines);
             let found = &done.lines[0];
             assert_eq!(found.text.to_uppercase(), "HELLO");

@@ -13,8 +13,12 @@ use std::sync::atomic::AtomicBool;
 
 use super::protocol::{self, Problem};
 use super::{exec, Error, Languages, Output};
+use crate::i18n::{list_sep, n_, tr, tr_fmt, Msg};
 
 const SCRIPT: &str = include_str!("vision.js");
+
+/// 这个引擎叫什么（给人看的名字，经 [`Msg::tr`] 取）。
+pub const NAME: Msg = n_("macOS 自带的识别");
 
 /// 识别 `images`（每张是一个 PNG 文件，`sizes` 是它们的宽高，像素）。
 /// `wanted` 是想用的语言（BCP-47 标签，依次试），空就用系统设置里的偏好语言。
@@ -30,7 +34,7 @@ pub fn recognize(
         .env("PIKNA_OCR_LANGS", wanted.join(","));
     let done = exec::run(&mut cmd, exec::timeout_for(images.len()), cancel)?;
     protocol::parse(&String::from_utf8_lossy(&done.stdout)).into_output(
-        "macOS 自带的识别",
+        NAME.tr(),
         "osascript",
         done.status.success(),
         &done.stderr,
@@ -46,15 +50,15 @@ pub fn languages(cancel: &AtomicBool) -> Result<Languages, Error> {
     let done = exec::run(&mut cmd, exec::timeout_for(1), cancel)?;
     let report = protocol::parse(&String::from_utf8_lossy(&done.stdout));
     match report.error {
-        Some(Problem::Other(why) | Problem::NoLanguage(why)) => {
-            Err(Error::Failed(format!("macOS 自带的识别出了错：{why}")))
-        }
+        Some(Problem::Other(why) | Problem::NoLanguage(why)) => Err(Error::Failed(tr_fmt!(
+            "{engine}出了错：{why}",
+            engine = NAME.tr(),
+            why = why
+        ))),
         None if report.languages.is_empty() && !done.status.success() => {
-            Err(Error::Failed(format!(
-                "osascript 没有交回结果{}",
-                exec::first_complaint(&done.stderr)
-                    .map(|s| format!("：{s}"))
-                    .unwrap_or_default()
+            Err(Error::Failed(exec::with_detail(
+                tr_fmt!("{host} 没有交回结果", host = "osascript"),
+                exec::first_complaint(&done.stderr),
             )))
         }
         None => Ok(report.languages),
@@ -64,14 +68,15 @@ pub fn languages(cancel: &AtomicBool) -> Result<Languages, Error> {
 /// 想要的语言 Vision 一种也不认：说清想要什么、认哪些。
 fn no_language(wanted: &[String], supported: &str) -> String {
     let have = if supported.is_empty() {
-        "这个系统版本没有告诉我们它认哪些语言".to_string()
+        tr("这个系统版本没有告诉我们它认哪些语言").to_string()
     } else {
-        format!("它认的有：{}", supported.replace(',', "、"))
+        tr_fmt!("它认的有：{}", supported.replace(',', list_sep()))
     };
-    format!(
-        "macOS 自带的识别不认“{}”（{have}）。\
+    tr_fmt!(
+        "macOS 自带的识别不认“{wanted}”（{have}）。\
          把设置 ocr.languages 改成它认得的语言，或者装 tesseract 来识别",
-        wanted.join("、")
+        wanted = wanted.join(list_sep()),
+        have = have
     )
 }
 

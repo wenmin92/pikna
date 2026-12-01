@@ -1,4 +1,6 @@
 use super::*;
+use crate::i18n::tests::has_cjk;
+use crate::i18n::{with_lang, Lang};
 
 #[test]
 fn base64_matches_the_rfc_4648_test_vectors() {
@@ -73,6 +75,32 @@ fn a_missing_language_says_what_was_wanted_what_exists_and_what_to_do() {
     let text = no_language(&[], "");
     assert!(text.contains("一种也没有"), "{text}");
     assert!(text.contains("你的 Windows 语言列表"), "{text}");
+}
+
+#[test]
+fn a_missing_language_is_explained_in_english_when_asked_to() {
+    with_lang(Lang::En, || {
+        let wanted = vec!["ja".to_string(), "ko".to_string()];
+        let how_to_fix = "Go to “Settings → Time & language → Language & region”, add that language and turn on its “Optical character recognition” (OCR) feature; or change the setting ocr.languages to a language that is already available, or install tesseract to do the recognition";
+        let text = no_language(&wanted, "en-US,zh-Hans-CN");
+        assert_eq!(
+            text,
+            format!("Windows has no text recognition for “ja, ko” (currently available: en-US, zh-Hans-CN). {how_to_fix}")
+        );
+        assert!(!has_cjk(&text), "{text}");
+
+        // 一种也没有、也没指定语言
+        let text = no_language(&[], "");
+        assert_eq!(
+            text,
+            format!("Windows has no text recognition for “the languages in your Windows language list” (none available at the moment). {how_to_fix}")
+        );
+        assert!(!has_cjk(&text), "{text}");
+
+        // 引擎的名字也随界面语言
+        assert_eq!(NAME.tr(), "Windows built-in recognition");
+    });
+    assert_eq!(NAME.tr(), "Windows 自带的识别");
 }
 
 /// 这台机器上真的跑一遍脚本：Windows 自带 PowerShell 5.1，不论有没有装识别语言都该有个明确的结果

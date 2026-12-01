@@ -7,6 +7,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use super::Error;
+use crate::i18n::{detail_sep, tr_fmt};
 use crate::platform::runner::{self, Captured, Stopped};
 
 /// 每一路输出最多收这么多字节：一张密密麻麻的整页文字也用不到几兆，再多就是出了岔子。
@@ -37,7 +38,7 @@ pub fn run(cmd: &mut Command, timeout: Duration, cancel: &AtomicBool) -> Result<
     hide_window(cmd);
     runner::run_collect(cmd, timeout, cancel, OUTPUT_LIMIT).map_err(|stopped| match stopped {
         Stopped::Start(why) => Error::Unavailable(why),
-        Stopped::Timeout => Error::Failed(format!(
+        Stopped::Timeout => Error::Failed(tr_fmt!(
             "识别用了太久（超过 {} 秒），已经停掉",
             timeout.as_secs()
         )),
@@ -66,6 +67,15 @@ pub fn first_complaint(stderr: &[u8]) -> Option<String> {
         // PowerShell 把错误包成 CLIXML 写出来，那一行对人没有用
         .find(|line| !line.is_empty() && !line.starts_with("#< CLIXML") && !line.starts_with('<'))
         .map(|line| line.chars().take(300).collect())
+}
+
+/// 在 `what` 后面接上细节（中间用 [`detail_sep`]）；没有细节就是 `what` 本身。
+/// 细节多半是程序留在错误输出里的头一句话（见 [`first_complaint`]）：它是程序的原话，不翻译。
+pub fn with_detail(what: String, detail: Option<String>) -> String {
+    match detail {
+        Some(detail) => format!("{what}{}{detail}", detail_sep()),
+        None => what,
+    }
 }
 
 #[cfg(test)]

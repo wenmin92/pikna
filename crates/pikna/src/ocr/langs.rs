@@ -4,6 +4,8 @@
 //! tesseract 用自己的三个字母（`eng`、`chi_sim`）。配置里与命令行上两种都收，
 //! 内部统一成 BCP-47，再按引擎换回它认的写法。
 
+use crate::i18n::{tr, tr_fmt};
+
 /// BCP-47 的语言（或带文字的语言）与 tesseract 的名字，一一对应。
 /// 只收有人用得上的常见语言；表里没有的，用户直接写 tesseract 的名字照样能用（原样透传）。
 const TESSERACT: &[(&str, &str)] = &[
@@ -64,14 +66,17 @@ const HANT_REGIONS: [&str; 3] = ["TW", "HK", "MO"];
 pub fn normalize(raw: &str) -> Result<String, String> {
     let token = raw.trim();
     if token.is_empty() {
-        return Err("语言的名字是空的".to_string());
+        return Err(tr("语言的名字是空的").to_string());
     }
     let lower = token.to_ascii_lowercase();
     if let Some((tag, _)) = TESSERACT.iter().find(|(_, code)| *code == lower) {
         return Ok((*tag).to_string());
     }
     let bad = || {
-        format!("“{token}”不像语言：应写成 en、en-US、zh-Hans、zh-TW 这样的标签，或 eng、chi_sim 这样的 tesseract 名字")
+        tr_fmt!(
+            "“{token}”不像语言：应写成 en、en-US、zh-Hans、zh-TW 这样的标签，或 eng、chi_sim 这样的 tesseract 名字",
+            token = token
+        )
     };
     let parts: Vec<&str> = lower.split(['-', '_']).collect();
     let language = parts[0];

@@ -136,3 +136,4 @@ crates/pikna/src/lossless
 crates/pikna/src/encode
 crates/pikna/src/guard.rs
 crates/pikna/src/memory.rs
+crates/pikna/src/ocr

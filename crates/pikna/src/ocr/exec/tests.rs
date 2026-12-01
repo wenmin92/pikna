@@ -1,6 +1,7 @@
 use std::time::Instant;
 
 use super::*;
+use crate::i18n::{with_lang, Lang};
 
 #[test]
 fn image_paths_are_handed_over_one_per_line() {
@@ -37,6 +38,17 @@ fn only_the_first_real_sentence_the_program_said_is_kept() {
     );
     let long = "x".repeat(1000);
     assert_eq!(first_complaint(long.as_bytes()).map(|s| s.len()), Some(300));
+}
+
+#[test]
+fn a_detail_follows_the_sentence_with_each_languages_own_colon() {
+    let said = || Some("boom".to_string());
+    assert_eq!(with_detail("没成".to_string(), None), "没成");
+    assert_eq!(with_detail("没成".to_string(), said()), "没成：boom");
+    with_lang(Lang::En, || {
+        assert_eq!(with_detail("Failed".to_string(), None), "Failed");
+        assert_eq!(with_detail("Failed".to_string(), said()), "Failed: boom");
+    });
 }
 
 #[test]
@@ -81,4 +93,17 @@ fn a_run_that_takes_too_long_is_a_failure_that_says_so() {
         panic!("超时是失败，不是不可用");
     };
     assert!(why.contains("太久"), "{why}");
+}
+
+#[test]
+fn a_timeout_is_explained_in_english_when_asked_to() {
+    with_lang(Lang::En, || {
+        let never = AtomicBool::new(false);
+        let err = run(&mut lingering(), Duration::from_millis(200), &never).unwrap_err();
+        // 这里的时限不到一秒，所以写的是 0 秒；真正用的时限最短也有一百秒（见 timeout_for）
+        assert_eq!(
+            err,
+            Error::Failed("Recognition took too long (over 0 seconds) and was stopped".to_string())
+        );
+    });
 }

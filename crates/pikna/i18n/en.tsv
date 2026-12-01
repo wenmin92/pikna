@@ -2376,3 +2376,39 @@ JPEG: 无法写入注释：{e}	JPEG: can’t write the comment: {e}
 这张图不是只经过旋转、翻转的 JPEG	this image isn’t a JPEG that has only been rotated or flipped
 无法写入注释：{e}	can’t write the comment: {e}
 WebP 最大 {MAX_EDGE}×{MAX_EDGE}，这张图是 {w}×{h}	WebP images can be at most {MAX_EDGE}×{MAX_EDGE}, but this one is {w}×{h}
+识别用了太久（超过 {} 秒），已经停掉	Recognition took too long (over {} seconds) and was stopped
+语言的名字是空的	The language name is empty
+“{token}”不像语言：应写成 en、en-US、zh-Hans、zh-TW 这样的标签，或 eng、chi_sim 这样的 tesseract 名字	“{token}” does not look like a language: write a tag such as en, en-US, zh-Hans or zh-TW, or a tesseract name such as eng or chi_sim
+系统自带的识别	System built-in recognition
+图像是空的	The image is empty
+这个系统没有自带的文字识别，请安装 tesseract	This system has no built-in text recognition; please install tesseract
+{a}\n改用 tesseract 也不行：{second}	{a}\nSwitching to tesseract did not work either: {second}
+切不出要识别的那一块图	Cannot cut out the part of the image to recognize
+写不了临时文件 {path}：{e}	Cannot write temporary file {path}: {e}
+建不了临时文件夹 {dir}：{e}	Cannot create temporary folder {dir}: {e}
+建不了临时文件夹：名字都被占了	Cannot create a temporary folder: every name is taken
+{engine}出了错：{why}	{engine} reported an error: {why}
+{host} 没有交回识别结果	No recognition result came back from {host}
+{host} 在识别到一半时退出了	Recognition stopped halfway because {host} exited
+设置 ocr.tesseract 写的“{}”不是一个文件	The path in the setting ocr.tesseract, “{}”, is not a file
+用 winget install UB-Mannheim.TesseractOCR 或 scoop install tesseract 安装	Install it with winget install UB-Mannheim.TesseractOCR or scoop install tesseract
+用 brew install tesseract 安装（要认中文再 brew install tesseract-lang）	Install it with brew install tesseract (to recognize Chinese, also run brew install tesseract-lang)
+用系统的软件包管理器安装（Debian 与 Ubuntu 是 sudo apt install tesseract-ocr，再装需要的语言，如 tesseract-ocr-chi-sim）	Install it with your system’s package manager (on Debian and Ubuntu: sudo apt install tesseract-ocr, then the languages you need, such as tesseract-ocr-chi-sim)
+没有找到 tesseract。{how}；装在别处就把它的位置写进设置 ocr.tesseract	Cannot find tesseract. {how}; if it is installed elsewhere, put its location in the setting ocr.tesseract
+tesseract 没有说出它装了哪些语言	Cannot tell which languages tesseract has installed
+一种语言的数据也没有	no language data at all
+装了的有：{}	installed: {}
+tesseract 没有可用的语言数据	No usable language data is installed in tesseract
+tesseract 没有装“{}”的语言数据	Language data for “{}” is not installed in tesseract
+{want}（{have}）。装上这种语言的数据（Debian 与 Ubuntu 的包叫 tesseract-ocr-<语言>，Homebrew 的 tesseract-lang 里有全部），或者把设置 ocr.languages 改成已有的语言	{want} ({have}). Install the data for that language (on Debian and Ubuntu the package is called tesseract-ocr-<language>; Homebrew’s tesseract-lang has them all), or change the setting ocr.languages to a language that is installed
+tesseract 没有识别成功	Recognition with tesseract failed
+macOS 自带的识别	macOS built-in recognition
+{host} 没有交回结果	No result came back from {host}
+这个系统版本没有告诉我们它认哪些语言	this system version did not say which languages it supports
+它认的有：{}	it supports: {}
+macOS 自带的识别不认“{wanted}”（{have}）。把设置 ocr.languages 改成它认得的语言，或者装 tesseract 来识别	macOS built-in recognition does not support “{wanted}” ({have}). Change the setting ocr.languages to a language it supports, or install tesseract to do the recognition
+Windows 自带的识别	Windows built-in recognition
+你的 Windows 语言列表里的语言	the languages in your Windows language list
+现在一种也没有	none available at the moment
+现在有：{}	currently available: {}
+Windows 里没有装“{want}”的文字识别（{have}）。到“设置 → 时间和语言 → 语言和区域”添加这种语言，并勾上它的“光学字符识别”（OCR）功能；或者把设置 ocr.languages 改成已有的语言，也可以装 tesseract 来识别	Windows has no text recognition for “{want}” ({have}). Go to “Settings → Time & language → Language & region”, add that language and turn on its “Optical character recognition” (OCR) feature; or change the setting ocr.languages to a language that is already available, or install tesseract to do the recognition

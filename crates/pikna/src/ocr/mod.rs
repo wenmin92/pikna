@@ -31,7 +31,7 @@ use std::time::{Duration, SystemTime};
 use pikna_raster::Bitmap;
 
 use crate::encode::{self, Format, Frame, Options, PngLevel};
-use crate::i18n::{n_, tr, Msg};
+use crate::i18n::{n_, tr, tr_fmt, Msg};
 use tiles::Tile;
 
 /// 图里的一个矩形（像素；原点在图的左上角）。
@@ -190,7 +190,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Unavailable(why) | Error::Failed(why) => f.write_str(why),
-            Error::Cancelled => f.write_str("已取消"),
+            Error::Cancelled => f.write_str(tr("已取消")),
         }
     }
 }
@@ -219,13 +219,13 @@ struct Output {
 
 const TESSERACT: &str = "tesseract";
 
-/// 系统自带的引擎叫什么。
+/// 系统自带的引擎叫什么（给人看的名字要经 [`Msg::tr`] 取：它随界面语言变）。
 #[cfg(windows)]
-const SYSTEM: &str = "Windows 自带的识别";
+const SYSTEM: Msg = windows::NAME;
 #[cfg(target_os = "macos")]
-const SYSTEM: &str = "macOS 自带的识别";
+const SYSTEM: Msg = vision::NAME;
 #[cfg(not(any(windows, target_os = "macos")))]
-const SYSTEM: &str = "系统自带的识别";
+const SYSTEM: Msg = n_("系统自带的识别");
 
 /// 这个系统有没有自带的识别引擎。
 pub const HAS_SYSTEM: bool = cfg!(any(windows, target_os = "macos"));
@@ -233,7 +233,7 @@ pub const HAS_SYSTEM: bool = cfg!(any(windows, target_os = "macos"));
 /// 认出 `bitmap` 里的字。`cancel` 变成真就尽快停下（[`Error::Cancelled`]）。
 pub fn recognize(bitmap: &Bitmap, prefs: &Prefs, cancel: &AtomicBool) -> Result<Recognized, Error> {
     if bitmap.w == 0 || bitmap.h == 0 {
-        return Err(Error::Failed("图像是空的".to_string()));
+        return Err(Error::Failed(tr("图像是空的").to_string()));
     }
     let staged = Staged::new(bitmap, cancel)?;
     let (output, engine) = run_engines(&staged, prefs, cancel)?;
@@ -251,7 +251,7 @@ pub fn list_languages(
 ) -> Vec<(&'static str, Result<Languages, Error>)> {
     let mut out = Vec::new();
     if HAS_SYSTEM && prefs.engine != Engine::Tesseract {
-        out.push((SYSTEM, system_languages(cancel)));
+        out.push((SYSTEM.tr(), system_languages(cancel)));
     }
     if prefs.engine != Engine::System {
         let found = tesseract::locate(prefs.tesseract.as_deref()).and_then(|exe| {
@@ -303,7 +303,7 @@ fn system(_: &Staged, _: &[String], _: &AtomicBool) -> Result<Output, Error> {
 
 #[cfg(not(any(windows, target_os = "macos")))]
 fn no_system() -> Error {
-    Error::Unavailable("这个系统没有自带的文字识别，请安装 tesseract".to_string())
+    Error::Unavailable(tr("这个系统没有自带的文字识别，请安装 tesseract").to_string())
 }
 
 fn with_tesseract(staged: &Staged, prefs: &Prefs, cancel: &AtomicBool) -> Result<Output, Error> {
@@ -337,11 +337,11 @@ fn choose(
     tesseract: impl FnOnce() -> Result<Output, Error>,
 ) -> Result<(Output, &'static str), Error> {
     match engine {
-        Engine::System => system().map(|out| (out, SYSTEM)),
+        Engine::System => system().map(|out| (out, SYSTEM.tr())),
         Engine::Tesseract => tesseract().map(|out| (out, TESSERACT)),
         Engine::Auto if !has_system => tesseract().map(|out| (out, TESSERACT)),
         Engine::Auto => match system() {
-            Ok(out) => Ok((out, SYSTEM)),
+            Ok(out) => Ok((out, SYSTEM.tr())),
             Err(Error::Cancelled) => Err(Error::Cancelled),
             // 自带的不行：有 tesseract 就换它试；没有就照实说自带的怎么了
             Err(first) => {
@@ -361,10 +361,16 @@ fn choose(
 /// 自带的引擎与 tesseract 都没成：两边的原因都说。自带的是“不可用”（缺语言），整体就还是“不可用”。
 fn both_failed(first: Error, second: &Error) -> Error {
     match first {
-        Error::Unavailable(a) => {
-            Error::Unavailable(format!("{a}\n改用 tesseract 也不行：{second}"))
-        }
-        Error::Failed(a) => Error::Failed(format!("{a}\n改用 tesseract 也不行：{second}")),
+        Error::Unavailable(a) => Error::Unavailable(tr_fmt!(
+            "{a}\n改用 tesseract 也不行：{second}",
+            a = a,
+            second = second
+        )),
+        Error::Failed(a) => Error::Failed(tr_fmt!(
+            "{a}\n改用 tesseract 也不行：{second}",
+            a = a,
+            second = second
+        )),
         Error::Cancelled => Error::Cancelled,
     }
 }
@@ -437,7 +443,7 @@ impl Staged {
             } else {
                 cropped = opaque
                     .cropped(tile.x, tile.y, tile.w, tile.h)
-                    .ok_or_else(|| Error::Failed("切不出要识别的那一块图".to_string()))?;
+                    .ok_or_else(|| Error::Failed(tr("切不出要识别的那一块图").to_string()))?;
                 &cropped
             };
             let frame = Frame {
@@ -446,8 +452,13 @@ impl Staged {
             };
             let png = encode::encode(&[frame], Format::Png, &options).map_err(Error::Failed)?;
             let path = staged.dir.join(format!("tile-{i}.png"));
-            fs::write(&path, png)
-                .map_err(|e| Error::Failed(format!("写不了临时文件 {}：{e}", path.display())))?;
+            fs::write(&path, png).map_err(|e| {
+                Error::Failed(tr_fmt!(
+                    "写不了临时文件 {path}：{e}",
+                    path = path.display(),
+                    e = e
+                ))
+            })?;
             staged.files.push(path);
             staged.sizes.push((part.w, part.h));
         }
@@ -467,14 +478,17 @@ fn make_dir(base: &Path) -> Result<PathBuf, Error> {
             Ok(()) => return Ok(dir),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) => {
-                return Err(Error::Failed(format!(
-                    "建不了临时文件夹 {}：{e}",
-                    dir.display()
+                return Err(Error::Failed(tr_fmt!(
+                    "建不了临时文件夹 {dir}：{e}",
+                    dir = dir.display(),
+                    e = e
                 )))
             }
         }
     }
-    Err(Error::Failed("建不了临时文件夹：名字都被占了".to_string()))
+    Err(Error::Failed(
+        tr("建不了临时文件夹：名字都被占了").to_string(),
+    ))
 }
 
 /// 清掉 `base` 里过期的识别临时文件夹（程序上次被强行结束时落下的）。

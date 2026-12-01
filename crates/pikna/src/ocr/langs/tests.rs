@@ -1,4 +1,5 @@
 use super::*;
+use crate::i18n::{with_lang, Lang};
 
 fn tag(raw: &str) -> String {
     normalize(raw).unwrap_or_else(|why| panic!("{raw}：{why}"))
@@ -58,6 +59,23 @@ fn things_that_are_not_languages_are_refused_with_a_hint() {
     }
     let why = normalize("english").unwrap_err();
     assert!(why.contains("english") && why.contains("zh-Hans"), "{why}");
+}
+
+#[test]
+fn the_hints_are_given_in_english_when_asked_to() {
+    with_lang(Lang::En, || {
+        assert_eq!(normalize("   ").unwrap_err(), "The language name is empty");
+        // 引用的是用户写的原样（去掉两头的空白），不是整理过的
+        assert_eq!(
+            normalize(" english ").unwrap_err(),
+            "“english” does not look like a language: write a tag such as en, en-US, zh-Hans or zh-TW, or a tesseract name such as eng or chi_sim"
+        );
+        // 列表里有一个读不懂，整个报错，说的也是英文
+        assert_eq!(
+            parse_list("en,中文").unwrap_err(),
+            "“中文” does not look like a language: write a tag such as en, en-US, zh-Hans or zh-TW, or a tesseract name such as eng or chi_sim"
+        );
+    });
 }
 
 #[test]

@@ -1,4 +1,6 @@
 use super::*;
+use crate::i18n::tests::has_cjk;
+use crate::i18n::{with_lang, Lang};
 
 fn rect(x: i32, y: i32, w: i32, h: i32) -> Rect {
     Rect { x, y, w, h }
@@ -251,6 +253,61 @@ fn half_a_result_from_a_script_that_died_is_not_taken_for_a_success() {
         panic!()
     };
     assert!(text.contains("一半") && text.ends_with("：boom"), "{text}");
+}
+
+#[test]
+fn what_went_wrong_is_told_in_english_when_asked_to() {
+    with_lang(Lang::En, || {
+        let finish = |text: &str, success: bool, stderr: &[u8]| {
+            parse(text).into_output(
+                "The engine",
+                "scripthost",
+                success,
+                stderr,
+                1,
+                |installed| format!("missing ({installed})"),
+            )
+        };
+        let why = |result: Result<Output, Error>| result.expect_err("本该失败").to_string();
+        let half = "lang\ten-US\tEnglish\nline\t0\t1\t2\t3\t4\thalf\n";
+        let told = [
+            (
+                why(finish("error\tother\tfile not found\n", false, b"")),
+                "The engine reported an error: file not found",
+            ),
+            (
+                why(finish("", false, b"")),
+                "No recognition result came back from scripthost",
+            ),
+            (
+                why(finish("", false, b"\nThe term 'x' is not recognized\n")),
+                "No recognition result came back from scripthost: The term 'x' is not recognized",
+            ),
+            (
+                why(finish(half, false, b"boom")),
+                "Recognition stopped halfway because scripthost exited: boom",
+            ),
+            (
+                why(finish(half, false, b"")),
+                "Recognition stopped halfway because scripthost exited",
+            ),
+        ];
+        for (got, want) in told {
+            assert_eq!(got, want);
+            assert!(!has_cjk(&got), "{got}");
+        }
+        // 缺语言的说明是调用方写的，原样带回来
+        assert_eq!(
+            finish("error\tnolang\ten-US,de\n", false, b"").unwrap_err(),
+            Error::Unavailable("missing (en-US,de)".to_string())
+        );
+        // 几种语言一起认：显示名之间用英文的逗号
+        let out = "lang\ten-US\tEnglish (United States)\nlang\tde\tDeutsch\n";
+        assert_eq!(
+            finish(out, true, b"").unwrap().language,
+            "English (United States), Deutsch"
+        );
+    });
 }
 
 #[test]

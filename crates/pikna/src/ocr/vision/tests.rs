@@ -1,4 +1,6 @@
 use super::*;
+use crate::i18n::tests::has_cjk;
+use crate::i18n::{with_lang, Lang};
 
 #[test]
 fn the_script_is_plain_ascii_and_prints_its_result_as_the_last_expression() {
@@ -49,6 +51,30 @@ fn an_unknown_language_says_what_was_wanted_and_what_vision_knows() {
     assert!(text.contains("en-US、zh-Hans"), "{text}");
     assert!(text.contains("ocr.languages"), "{text}");
     assert!(no_language(&wanted, "").contains("没有告诉我们"));
+}
+
+#[test]
+fn an_unknown_language_is_explained_in_english_when_asked_to() {
+    with_lang(Lang::En, || {
+        let wanted = vec!["xx".to_string(), "yy".to_string()];
+        let what_to_do = "Change the setting ocr.languages to a language it supports, or install tesseract to do the recognition";
+        let text = no_language(&wanted, "en-US,zh-Hans");
+        assert_eq!(
+            text,
+            format!("macOS built-in recognition does not support “xx, yy” (it supports: en-US, zh-Hans). {what_to_do}")
+        );
+        assert!(!has_cjk(&text), "{text}");
+        let text = no_language(&wanted, "");
+        assert_eq!(
+            text,
+            format!("macOS built-in recognition does not support “xx, yy” (this system version did not say which languages it supports). {what_to_do}")
+        );
+        assert!(!has_cjk(&text), "{text}");
+
+        // 引擎的名字也随界面语言
+        assert_eq!(NAME.tr(), "macOS built-in recognition");
+    });
+    assert_eq!(NAME.tr(), "macOS 自带的识别");
 }
 
 /// 在真的 macOS 上跑一遍：列出语言要么成功、要么有明确的原因。
