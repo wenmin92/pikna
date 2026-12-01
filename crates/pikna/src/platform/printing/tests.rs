@@ -2,6 +2,8 @@ use std::ffi::OsString;
 use std::path::Path;
 
 use super::*;
+use crate::i18n::tests::has_cjk;
+use crate::i18n::{with_lang, Lang};
 
 #[test]
 fn the_types_the_system_prints_directly_depend_on_who_prints() {
@@ -72,4 +74,58 @@ fn a_missing_file_is_reported_before_the_system_is_bothered() {
     // 文件夹不是文件
     let err = print(&std::env::temp_dir(), "x").unwrap_err();
     assert!(err.starts_with("找不到文件"), "{err}");
+}
+
+#[test]
+fn in_english_the_reason_lp_gives_is_followed_by_what_to_do_about_it() {
+    with_lang(Lang::En, || {
+        let missing = explain_lp("Can’t start lp: No such file or directory (os error 2)");
+        assert!(
+            missing.starts_with("Can’t start lp: No such file or directory (os error 2). Printing"),
+            "{missing}"
+        );
+        assert!(missing.contains("cups-client"), "{missing}");
+
+        let none =
+            explain_lp("lp failed (exit status: 1): lp: Error - no default destination available.");
+        assert!(
+            none.contains("available. Please add a printer"),
+            "原话的句点不重复：{none}"
+        );
+        assert!(none.ends_with("set it as the default printer"), "{none}");
+        assert!(!has_cjk(&none) && !has_cjk(&missing), "{none}｜{missing}");
+
+        // 别的原因原样给，不乱加建议
+        let other = "lp failed (exit status: 1): lp: The printer or class does not exist.";
+        assert_eq!(explain_lp(other), other);
+        assert_eq!(
+            explain_lp("lp is taking too long to finish"),
+            "lp is taking too long to finish"
+        );
+    });
+}
+
+#[test]
+fn in_english_shell_execute_error_codes_are_put_into_words() {
+    with_lang(Lang::En, || {
+        for code in [0, 2, 3, 5, 8, 27, 30, 31] {
+            assert!(!has_cjk(&shell_error(code)), "{code}");
+        }
+        assert_eq!(shell_error(2), "The file to print can’t be found");
+        assert_eq!(shell_error(5), "No permission to read this file");
+        assert_eq!(
+            shell_error(31),
+            "There is no program on the system that can print pictures"
+        );
+        assert_eq!(shell_error(0), "The system is out of memory or resources");
+        assert_eq!(
+            shell_error(30),
+            "The system didn’t accept the print job (error code 30)"
+        );
+        // 文件不在：先于打印报
+        let gone =
+            std::env::temp_dir().join(format!("pikna-print-gone-{}.png", std::process::id()));
+        let err = print(&gone, "x").unwrap_err();
+        assert!(err.starts_with("File not found: "), "{err}");
+    });
 }

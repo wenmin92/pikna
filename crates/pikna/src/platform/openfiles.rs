@@ -15,6 +15,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
+use crate::i18n::tr;
 use objc2::ffi::{class_addMethod, objc_class, objc_object, object_getClass};
 use objc2::runtime::{AnyObject, Bool, Sel};
 use objc2::{class, msg_send, sel};
@@ -99,7 +100,7 @@ unsafe fn add_open_files(delegate: *mut AnyObject) -> Result<(), String> {
         if responds.as_bool() {
             Ok(())
         } else {
-            Err("应用代理没能接上“打开文件”的方法".to_string())
+            Err(tr("应用代理没能接上“打开文件”的方法").to_string())
         }
     }
 }
@@ -109,14 +110,14 @@ unsafe fn add_open_files(delegate: *mut AnyObject) -> Result<(), String> {
 pub fn watch(forward: impl Fn(PathBuf) -> bool + Send + Sync + 'static) -> Result<(), String> {
     FORWARD
         .set(Box::new(forward))
-        .map_err(|_| "已经在接收了".to_string())?;
+        .map_err(|_| tr("已经在接收了").to_string())?;
     // SAFETY: 在主线程上、窗口系统建好之后调用（见上）；`NSApplication` 与它的 `delegate` 都是 AppKit 的标准方法，
     // 代理对象由 NSApplication 持有，下面只借用。
     unsafe {
         let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
         let delegate: *mut AnyObject = msg_send![app, delegate];
         if delegate.is_null() {
-            return Err("窗口系统的应用代理还没有建好".to_string());
+            return Err(tr("窗口系统的应用代理还没有建好").to_string());
         }
         add_open_files(delegate)?;
         // 重新交一次代理：AppKit 在设置代理时会看它实现了哪些方法，补的方法要让它重新看一遍

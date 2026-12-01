@@ -3,6 +3,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::*;
+use crate::i18n::tests::has_cjk;
+use crate::i18n::{with_lang, Lang};
 
 /// 一个会失败退出的命令、一个迟迟不退出的命令（各平台各自的写法）。
 fn failing() -> Command {
@@ -211,6 +213,57 @@ fn the_ordinary_runner_does_not_collect_what_a_tool_says() {
         err.contains("没有成功") && !err.contains("no printer"),
         "{err}"
     );
+}
+
+#[test]
+fn a_start_failure_is_recognized_whatever_the_language_it_was_said_in() {
+    for lang in [Lang::Zh, Lang::En] {
+        with_lang(lang, || {
+            let why = start_failure("lp", "No such file or directory");
+            assert!(is_start_failure(&why), "{lang:?}：{why}");
+            // 别的话不算：卡住、没成功、空话
+            for other in [
+                tr_fmt!("{program} 迟迟没有结束", program = "lp"),
+                tr_fmt!("{program} 没有成功（{status}）", program = "lp", status = 1),
+                String::new(),
+            ] {
+                assert!(!is_start_failure(&other), "{lang:?}：{other}");
+            }
+        });
+    }
+    // 话里的程序名不影响认：程序名只是接在固定的开头后面
+    with_lang(Lang::En, || {
+        assert_eq!(
+            start_failure("dbus-send", "gone"),
+            "Can’t start dbus-send: gone"
+        );
+        assert!(is_start_failure("Can’t start anything at all"));
+    });
+}
+
+#[test]
+fn in_english_the_runner_reports_in_english() {
+    with_lang(Lang::En, || {
+        let secs = Duration::from_secs(5);
+        let err = run_with_input(&mut failing(), b"x", secs).unwrap_err();
+        assert!(err.contains(" failed (") && !has_cjk(&err), "{err}");
+
+        // 说了什么就带什么：状态在括号里，原话接在冒号后面
+        let err = run_explaining(&mut complaining(), secs).unwrap_err();
+        assert!(err.ends_with("): no printer"), "{err}");
+        assert!(!has_cjk(&err), "{err}");
+
+        // 系统自己的报错可能是本地语言，所以只看我们说的那一头
+        let err =
+            run_explaining(&mut Command::new("pikna-no-such-external-tool"), secs).unwrap_err();
+        assert!(
+            err.starts_with("Can’t start pikna-no-such-external-tool: "),
+            "{err}"
+        );
+
+        let err = run_with_input(&mut lingering(), b"", Duration::from_millis(200)).unwrap_err();
+        assert!(err.ends_with(" is taking too long to finish"), "{err}");
+    });
 }
 
 #[test]

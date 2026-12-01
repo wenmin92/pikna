@@ -9,6 +9,7 @@ use std::path::Path;
 
 use super::super::dialogs::applescript_quote;
 use super::super::reveal::file_uri;
+use crate::i18n::{tr, tr_fmt};
 
 /// 一条要运行的命令。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,14 +127,15 @@ pub fn macos_script(path: &Path) -> String {
 pub fn explain(desktop: Desktop, name: &str, why: &str) -> String {
     match desktop {
         Desktop::Kde => {
-            format!("{why}（需要 KDE Plasma 5.25 或更新版本自带的 plasma-apply-wallpaperimage）")
+            tr_fmt!(
+                "{why}（需要 KDE Plasma 5.25 或更新版本自带的 plasma-apply-wallpaperimage）",
+                why = why
+            )
         }
         Desktop::Other => {
-            let name = if name.is_empty() { "未知" } else { name };
-            format!(
-                "{why}。这个桌面环境（{name}）没有内置的办法，请安装 feh（例如 sudo apt install feh），\
-                 或者在系统设置里手动选这张图"
-            )
+            let name = if name.is_empty() { tr("未知") } else { name };
+            tr_fmt!("{why}。这个桌面环境（{name}）没有内置的办法，请安装 feh（例如 sudo apt install feh），\
+                 或者在系统设置里手动选这张图", why = why, name = name)
         }
         Desktop::Gnome | Desktop::Cinnamon | Desktop::Mate => why.to_string(),
     }

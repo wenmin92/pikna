@@ -9,6 +9,12 @@
 
 use std::path::Path;
 
+#[cfg(any(all(not(windows), not(target_os = "macos")), test))]
+use crate::i18n::tr;
+use crate::i18n::tr_fmt;
+#[cfg(any(all(not(windows), not(target_os = "macos")), test))]
+use crate::platform::runner::is_start_failure;
+
 /// 调用 [`show`] 该不该放进后台线程：Windows 上当场叫出窗口就返回，要在界面线程上做；
 /// 其他系统要等外部命令跑完（最久几秒），放进后台线程免得卡住界面。
 pub const IN_BACKGROUND: bool = cfg!(not(windows));
@@ -28,12 +34,14 @@ fn macos_script(path: &Path) -> String {
 /// D-Bus 上没有文件管理器服务时给用户的说明；`why` 是 runner 报的原因。
 #[cfg(any(all(not(windows), not(target_os = "macos")), test))]
 fn explain_dbus(why: &str) -> String {
-    if why.starts_with("无法启动") {
-        format!("{why}。这要靠 dbus-send 命令（Linux 上请安装 dbus 工具，例如 sudo apt install dbus-bin）")
+    if is_start_failure(why) {
+        tr_fmt!("{why}。这要靠 dbus-send 命令（Linux 上请安装 dbus 工具，例如 sudo apt install dbus-bin）", why = why)
     } else if why.contains("ServiceUnknown") || why.contains("NameHasNoOwner") {
-        "没有找到支持“属性”的文件管理器：它得提供 D-Bus 接口 org.freedesktop.FileManager1\
-         （Nautilus、Dolphin、Nemo、Thunar 都有）"
-            .to_string()
+        tr(
+            "没有找到支持“属性”的文件管理器：它得提供 D-Bus 接口 org.freedesktop.FileManager1\
+         （Nautilus、Dolphin、Nemo、Thunar 都有）",
+        )
+        .to_string()
     } else {
         why.to_string()
     }
@@ -42,10 +50,15 @@ fn explain_dbus(why: &str) -> String {
 /// 显示 `path` 的属性窗口；窗口弹出来就算成功，不等它关掉。`owner` 是主窗口的系统句柄
 /// （Windows 上属性窗口归它所有，随它一起最小化；别的系统用不上）。
 pub fn show(owner: usize, path: &Path) -> Result<(), String> {
-    let full = std::path::absolute(path)
-        .map_err(|e| format!("无法确定 {} 的完整路径：{e}", path.display()))?;
+    let full = std::path::absolute(path).map_err(|e| {
+        tr_fmt!(
+            "无法确定 {path} 的完整路径：{e}",
+            path = path.display(),
+            e = e
+        )
+    })?;
     if !full.exists() {
-        return Err(format!("找不到 {}", full.display()));
+        return Err(tr_fmt!("找不到 {}", full.display()));
     }
     sys::show(owner, &full)
 }
@@ -60,6 +73,7 @@ mod sys {
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
+    use crate::i18n::tr_fmt;
     use crate::platform::com::Apartment;
     use crate::platform::{wide, wide_path};
 
@@ -83,7 +97,7 @@ mod sys {
         if ok {
             Ok(())
         } else {
-            Err(format!(
+            Err(tr_fmt!(
                 "系统没有打开属性窗口：{}",
                 std::io::Error::last_os_error()
             ))

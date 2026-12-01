@@ -1034,7 +1034,7 @@ JPG 质量	JPG quality
 竖向（交换宽高比）	Portrait (swap width and height)
 选区与原图相同	The selection equals the whole image
 保留  {} × {} 像素（{}%）	Keep  {} × {} px ({}%)
-勾上要设成默认看图软件的格式，再点“设为默认”。\n实验性做法：直接写系统的“用户选择”；系统不收就撤回，\n退回到登记并打开系统设置页，由你点选。原来的默认程序会记下。	Tick the formats to make Pikna the default viewer for, then click “Set as default”.\nExperimental: it writes the system’s “user choice” directly; if the system rejects it, the change is undone,\nfalling back to registering and opening the system settings page for you to pick. The previous default app is remembered.
+勾上要设成默认看图软件的格式，再点“设为默认”。\n实验性做法：直接写系统的“用户选择”；系统不收就撤回，\n退回到登记并打开系统设置页，由你点选。原来的默认程序会记下。	Tick the formats to make Pikna the default viewer for, then click “Set as default”.\nExperimental: it writes the system’s “user choice” directly. If the system rejects it,\nthe change is undone and Pikna falls back to registering itself and opening\nthe system settings page for you to pick. The previous default app is remembered.
 格式	Format
 {}（{}）	{} ({})
 其他格式	Other formats
@@ -1299,3 +1299,234 @@ Velvia（鲜艳）	Velvia (vivid)
 这个位置是只读的，不能改名	This location is read-only, so it can’t be renamed
 文件正被别的程序占用着，关掉那个程序再试	The file is in use by another program; close that program and try again
 改名没有成功：{e}	Rename failed: {e}
+PNG 图像	PNG image
+JPEG 图像	JPEG image
+GIF 图像	GIF image
+WebP 图像	WebP image
+BMP 图像	BMP image
+图标与光标	Icons and cursors
+macOS 图标	macOS icon
+动画光标	Animated cursor
+TGA 图像	TGA image
+PNM 图像	PNM image
+QOI 图像	QOI image
+TIFF 图像	TIFF image
+JPEG XL 图像	JPEG XL image
+HEIF 图像	HEIF image
+AVIF 图像	AVIF image
+JPEG XR 图像	JPEG XR image
+JPEG 2000 图像	JPEG 2000 image
+Photoshop 文档	Photoshop document
+HDR 图像	HDR image
+DDS 贴图	DDS texture
+KTX 贴图	KTX texture
+ASTC 贴图	ASTC texture
+PKM 贴图	PKM texture
+PVR 贴图	PVR texture
+CCZ 压缩贴图	CCZ compressed texture
+Basis Universal 贴图	Basis Universal texture
+OpenEXR 图像	OpenEXR image
+DPX 图像	DPX image
+Cineon 图像	Cineon image
+PCX 图像	PCX image
+DCX 图像	DCX image
+SGI 图像	SGI image
+Sun 光栅图像	Sun raster image
+XBM 图像	XBM image
+XPM 图像	XPM image
+WBMP 图像	WBMP image
+XWD 截图	XWD screenshot
+Amiga IFF 图像	Amiga IFF image
+Mac PICT 图像	Mac PICT image
+FITS 天文图像	FITS astronomical image
+Photo CD 图像	Photo CD image
+SVG 矢量图	SVG vector image
+Windows 图元文件	Windows metafile
+PDF 文档	PDF document
+Illustrator 文档	Illustrator document
+EPS 图像	EPS image
+OpenRaster 图像	OpenRaster image
+Krita 文档	Krita document
+Procreate 作品	Procreate artwork
+Sketch 文档	Sketch document
+Adobe XD 文档	Adobe XD document
+Figma 文档	Figma document
+CorelDRAW 文档	CorelDRAW document
+Affinity 文档	Affinity document
+Paint.NET 图像	Paint.NET image
+Clip Studio 文档	Clip Studio document
+InDesign 文档	InDesign document
+GIMP 图像	GIMP image
+GIMP 笔刷	GIMP brush
+GIMP 图案	GIMP pattern
+Valve VTF 贴图	Valve VTF texture
+Blizzard BLP 贴图	Blizzard BLP texture
+PlayStation TIM 贴图	PlayStation TIM texture
+Windows 画图 MSP	Windows Paint MSP
+MacPaint 图像	MacPaint image
+Autodesk FLIC 动画	Autodesk FLIC animation
+Quake II WAL 贴图	Quake II WAL texture
+Aseprite 像素画	Aseprite pixel art
+Blender 场景	Blender scene
+相机原片	Camera RAW	Windows 资源管理器“类型”一栏的名字，也是设置里默认程序页的一组
+漫画压缩包	Comic book archive	同上
+macOS 上没有登记过什么，也就没有要撤销的；要换回原来的默认程序，在访达里重新选一遍。\n	Nothing was registered on macOS, so there is nothing to undo. To go back to the previous default app, choose it again in Finder.\n
+一键设为默认只有 Windows 上有	One-click “Set as default” is only available on Windows
+这个系统暂不支持登记默认程序	Registering a default app isn’t supported on this system yet
+在访达里选中一张图片，按 ⌘I 打开“显示简介”，把“打开方式”选成 Pikna，再点“全部更改…”	select an image in Finder, press ⌘I to open “Get Info”, set “Open with” to Pikna, then click “Change All…”	接在冒号或“then”后面的一句，小写开头
+macOS 的默认程序由访达来设：{STEPS}	On macOS the default app is set in Finder: {STEPS}
+现在运行的是裸的可执行文件，访达的“打开方式”里没有它；要先用应用包（见安装指南），再{STEPS}	You’re running a bare executable, which Finder’s “Open with” doesn’t list; use the app bundle first (see the install guide), then {STEPS}
+常用图片	Common images
+PNG、JPEG、GIF、WebP、BMP、TIFF	PNG, JPEG, GIF, WebP, BMP, TIFF
+较新的压缩格式	Newer compressed formats
+HEIC、AVIF、JPEG XL、JPEG XR、JPEG 2000	HEIC, AVIF, JPEG XL, JPEG XR, JPEG 2000
+CR2、NEF、ARW、DNG 等各家的 RAW	CR2, NEF, ARW, DNG and other RAW formats
+矢量与设计稿	Vector and design files
+SVG、PSD、EMF/WMF	SVG, PSD, EMF/WMF
+图标	Icons
+ICO/CUR、ICNS	ICO/CUR, ICNS
+高动态范围与影视	HDR and film
+OpenEXR、HDR、DPX、Cineon	OpenEXR, HDR, DPX, Cineon
+游戏与 3D 贴图	Game and 3D textures
+TGA、DDS、KTX、ASTC、PKM、PVR、QOI	TGA, DDS, KTX, ASTC, PKM, PVR, QOI
+老格式	Old formats
+PCX、DCX、PNM、SGI、Sun、XBM、XPM、WBMP、XWD、IFF、PICT	PCX, DCX, PNM, SGI, Sun, XBM, XPM, WBMP, XWD, IFF, PICT
+CBZ、CBR、CB7、CBT	CBZ, CBR, CB7, CBT
+{} 等	{} and more
+{formats}（{exts}）：{shown}	{formats} ({exts}): {shown}
+{count} 种格式	{count} format|{count} formats
+{count} 个扩展名	{count} extension|{count} extensions
+不认识“{word}”：可以写组合名（{presets}、all）、格式名（如 jpeg、heif）或扩展名（如 jpg、heic）	Unknown word “{word}”: use a group name ({presets}, all), a format name (like jpeg, heif) or an extension (like jpg, heic)
+“{word}”不会被设成默认：{family}另有自己的默认程序，pikna 只把它放进右键“打开方式”	“{word}” can’t be set as the default: its type ({family}) has its own default app, and pikna only adds it to the right-click “Open with” list
+组合（写它的名字，就是选了这一组）：\n	Groups (write a group’s name to pick the whole group):\n
+  {}{}：{}\n	  {}{}: {}\n
+  {ALL}以上全部（不含只放进“打开方式”的 PDF、设计软件的工程文件等）\n\n	  {ALL}Everything above (but not PDF, design-app project files, etc.,\n          which only go into “Open with”)\n\n
+也可以直接写格式名或扩展名（写 jpg 与写 jpeg 一样，指它所在的整类格式，不分大小写、点可有可无）；\n词前面加 - 是去掉，写的先后不碍事：\n  photos heic -gif\n\n格式名：\n	You can also write a format name or an extension directly (jpg and jpeg\nare the same: each means the whole family it belongs to; case does not\nmatter and the dot is optional).\nPut - in front of a word to remove it; the order does not matter:\n  photos heic -gif\n\nFormat names:\n
+“-”后面要写要去掉的格式，如 -gif	Write the format to remove after “-”, such as -gif
+还没有选格式：写组合名（如 photos）或格式（如 jpg heic）	No format chosen yet: write a group name (such as photos) or formats (such as jpg heic)
+只写了要去掉的格式：先写要设成默认的，如 photos -gif	Only formats to remove were given: write the ones to set as default first, such as photos -gif
+去掉之后一种格式也不剩	No format is left after removing
+这台电脑的 Windows 已改用新版的默认程序校验（HashVersion={version}），旧的写法会被系统整个忽略，而新算法没有公开，所以不能替你设	This computer’s Windows has switched to the newer default-app check (HashVersion={version}); the old way would be ignored by the system entirely, and the new algorithm isn’t public, so pikna can’t set it for you
+没能向系统询问默认程序：{e}	Couldn’t ask the system for the default app: {e}
+没能取得当前用户的身份：{}	Couldn’t get the current user’s identity: {}
+没能取得当前用户的身份（{what}）：{error}	Couldn’t get the current user’s identity ({what}): {error}
+令牌信息	token information	放在括号里，说明取身份的哪一步出了错
+{key}：{error}	{key}: {error}
+{key}：写入时时间一直在跨分钟，没能写出有效的校验值，请稍后再试	{key}: the time kept crossing a minute boundary while writing, so a valid check value couldn’t be produced; try again in a moment
+.{ext}：{why}	.{ext}: {why}
+{why}；已撤回刚才改的	{why}; the change just made has been rolled back
+{why}；撤回时又出错：{stuck}	{why}; rolling back also failed: {stuck}
+这个构建打不开所选的格式，没有可设的	This build can’t open the chosen formats, so there is nothing to set
+无法写入注册表：{e}	Can’t write to the registry: {e}
+没有默认程序	no default app	接在“The system still has”后面
+系统认的仍是 {shown}	The system still has {shown}
+.{ext}（{why}）	.{ext} ({why})
+系统没有采用写进去的设置，已撤回：{}。这是实验性做法，在这台电脑上行不通	The system didn’t accept the settings that were written, so they were rolled back: {}. This approach is experimental and doesn’t work on this computer
+；撤回时又出错：{}	; rolling back also failed: {}
+已把 pikna 设成 {count} 个扩展名的默认程序	pikna is now the default app for {count} extension|pikna is now the default app for {count} extensions
+已把 pikna 设成 {count} 个扩展名的默认程序（另有 {already} 个本来就是）	pikna is now the default app for {count} extension ({already} more already were)|pikna is now the default app for {count} extensions ({already} more already were)
+{count} 个系统没有采用，已撤回	{count} wasn’t accepted by the system and was rolled back|{count} weren’t accepted by the system and were rolled back
+{count} 个撤回时出错，请到系统设置里看一眼	{count} couldn’t be rolled back (please check system settings)
+已把 pikna 设成 {count} 个扩展名的默认程序（系统已确认）：{list}\n	pikna is now the default app for {count} extension (confirmed by the system): {list}\n|pikna is now the default app for {count} extensions (confirmed by the system): {list}\n
+本来就是 pikna、没有动的 {count} 个：{list}\n	Already pikna, left alone ({count}): {list}\n
+系统没有采用、已撤回的 {count} 个（请在“设置 → 应用 → 默认应用”里手动选）：\n	Not accepted by the system and rolled back ({count}; please choose them by hand in “Settings → Apps → Default apps”):\n
+  .{ext}：{why}\n	  .{ext}: {why}\n
+撤回时又出了错，这些扩展名现在的默认程序可能不对，请到系统设置里看一眼：\n	Rolling back failed too; the default apps for these extensions may now be wrong, please check system settings:\n
+原来的默认程序已记下；想换回去，运行 pikna set-default --undo\n	The previous default apps have been noted; to switch back, run pikna set-default --undo\n
+没有要恢复的：pikna 还没帮你设过默认程序，或者已经恢复过了	Nothing to restore: pikna hasn’t set any default apps for you yet, or they have already been restored
+已把 {count} 个扩展名换回原来的默认程序	Restored the previous default app for {count} extension|Restored the previous default app for {count} extensions
+{count} 个你后来自己改过，没有动	{count} changed by you since, left alone
+{count} 个原来的程序已经不在了，请到系统设置里重新选	{count} previous app is gone (please choose again in system settings)|{count} previous apps are gone (please choose again in system settings)
+{count} 个没能恢复	{count} couldn’t be restored
+已换回原来的默认程序（{count} 个）：{list}\n	Restored the previous default app ({count}): {list}\n
+设成 pikna 之后你自己又改过，所以没有动（{count} 个）：{list}\n	Changed by you after being set to pikna, so left alone ({count}): {list}\n
+原来的程序已经不在了（{count} 个），请到“设置 → 应用 → 默认应用”里重新选：\n	The previous app is gone ({count}); please choose again in “Settings → Apps → Default apps”:\n
+  .{ext}（原来是 {was}）\n	  .{ext} (was {was})\n
+没能恢复的 {count} 个：\n	Couldn’t be restored ({count}):\n
+{list} … 共 {count} 个	{list} … {count} in total
+小巧、快速的看图软件	A tiny, fast image viewer	写进注册表的应用说明，与桌面入口里的英文说明一致
+已登记。设置页里把 .jpg、.png 等格式逐个点一下，选成 pikna	Registered. In the settings page, click each of .jpg, .png and the other formats and pick pikna
+已登记。设置页里点“照片查看器”选 pikna，常见格式大多一次就换好	Registered. In the settings page, click “Photo Viewer” and pick pikna; most common formats switch in one go
+请在“设置 → 应用 → 默认应用 → pikna”里，点某种类型（如 .jpg）那一行，在列表里选 pikna 并确认；常用的几种做完就行，其余的用到时右键“打开方式”也能选。Windows 11 没有“全部设为默认”的按钮（只有浏览器有），只能逐个来。\n	In “Settings → Apps → Default apps → pikna”, click the row of a file type (such as .jpg), pick pikna in the list and confirm; doing the common ones is enough, and for the rest you can pick it from the right-click “Open with” when needed. Windows 11 has no “Set all as default” button (only browsers get one), so it has to be done one by one.\n
+请在“设置 → 应用 → 默认应用”里点“照片查看器”，在列表里选 pikna：JPG、PNG、BMP、GIF、TIFF 等常见格式大多一次就换好；没换到的，再点同一页最下面的“按文件类型选择默认应用”逐个选。\n	In “Settings → Apps → Default apps”, click “Photo Viewer” and pick pikna in the list: most common formats such as JPG, PNG, BMP, GIF and TIFF switch in one go; for any that didn’t, click “Choose default apps by file type” at the bottom of the same page and pick them one by one.\n
+已把 pikna 登记为可选的默认看图软件（只改了当前用户的注册表，没有动系统文件）。\n程序：{exe}\n“默认应用”里可选的类型：{count} 种（{list}）\n	pikna has been registered as a selectable default image viewer (only the current user’s registry was changed; no system files were touched).\nProgram: {exe}\nTypes selectable in “Default apps”: {count} ({list})\n
+只放进右键“打开方式”的类型：{count} 种（{list}），它们另有自己的默认程序，不去抢\n	Types only added to the right-click “Open with”: {count} ({list}); they have their own default apps, so pikna doesn’t take them over\n
+还差最后一步：Windows 不允许程序替你决定默认程序，要你自己点一下。\n	One last step: Windows doesn’t let a program decide the default app for you, so you need to click it yourself.\n
+无法清理注册表：{e}	Can’t clean up the registry: {e}
+已撤销 pikna 的默认程序登记。\n	pikna’s default-app registration has been removed.\n
+换回原来的默认程序时出错：{why}\n	Error while restoring the previous default apps: {why}\n
+如果你曾在“默认应用”里自己把某些类型设成了 pikna，那些类型现在会回到“请选择应用”，到设置里重新选一个即可。\n	If you had set some types to pikna yourself in “Default apps”, those types now go back to “Choose an app”; just pick another app in Settings.\n
+没能自动打开设置页，请手动打开“设置 → 应用 → 默认应用”	Couldn’t open the settings page automatically; please open “Settings → Apps → Default apps” by hand
+找不到存放文件的位置：{name} 与 HOME 都没有可用的值	Can’t find a place to put files: neither {name} nor HOME has a usable value
+程序所在的路径不是合法的文字，没法写进桌面入口文件	The program’s path isn’t valid text, so it can’t be written into the desktop entry file
+程序所在的路径里有换行，没法写进桌面入口文件	The program’s path contains a line break, so it can’t be written into the desktop entry file
+{what} {path}：{error}	{what} {path}: {error}
+无法创建目录	Can’t create directory	接在后面写路径：“Can’t create directory /path: error”
+无法写入	Can’t write
+无法读取	Can’t read
+无法删除	Can’t delete
+只列进“打开方式”、没有改默认：{list}（pikna 只把 PDF 一页页画成位图、EPS 里存的预览图，当预览用）\n	Only listed under “Open with”, default not changed: {list} (pikna only draws PDF pages as bitmaps and shows the preview image stored in EPS files, as a preview)\n
+已把 pikna 设为默认看图软件（只改了你自己的文件，没有动系统）。\n程序：{exe}\n类型：{count} 种扩展名（{list}）\n{open_with}桌面入口：{desktop}\n默认程序表：{mimeapps}\n想恢复原样：pikna unregister\n	pikna has been set as the default image viewer (only your own files were changed; nothing in the system was touched).\nProgram: {exe}\nExtensions: {count} ({list})\n{open_with}Desktop entry: {desktop}\nDefault apps list: {mimeapps}\nTo undo: pikna unregister\n
+已撤销 pikna 的默认程序登记，原来的默认程序已恢复。\n	pikna’s default-app registration has been removed and the previous default apps are back.\n
+图像太大（{}×{}），放不进剪贴板	The image is too large ({}×{}) to fit on the clipboard
+剪贴板里的位图数据不完整	The bitmap data on the clipboard is incomplete
+不认得的位图格式（信息头 {header} 字节）	Unrecognized bitmap format (header of {header} bytes)
+没有要复制的文件	No files to copy
+没有要剪切的文件	No files to cut
+无法清空剪贴板：{}	Can’t empty the clipboard: {}
+别的程序正占用着剪贴板，请稍后再试	Another program is using the clipboard; try again in a moment
+无法登记剪贴板格式 {name}：{error}	Can’t register clipboard format {name}: {error}
+内存不够，放不进剪贴板	Not enough memory to put it on the clipboard
+写入剪贴板失败：{why}	Couldn’t write to the clipboard: {why}
+没有可复制的图像数据	No image data to copy
+无法读取剪贴板里的文字	Can’t read the text on the clipboard
+剪贴板里的数据太大（{} MB）	The data on the clipboard is too large ({} MB)
+无法读取剪贴板里的数据	Can’t read the data on the clipboard
+无法写临时文件：{e}	Can’t write a temporary file: {e}
+无法读取剪贴板里的图像：{e}	Can’t read the image on the clipboard: {e}
+没有图形会话（没有 WAYLAND_DISPLAY 或 DISPLAY），无法使用剪贴板	No graphical session (neither WAYLAND_DISPLAY nor DISPLAY is set), so the clipboard can’t be used
+没有找到 wl-copy 或 xclip，无法使用剪贴板：请安装其中一个（例如 sudo apt install wl-clipboard xclip）	Neither wl-copy nor xclip was found, so the clipboard can’t be used: please install one of them (for example sudo apt install wl-clipboard xclip)
+KDE 的文件管理器不认这里能放的“剪切”，请用复制文件、粘贴后再删除原文件	KDE’s file manager doesn’t recognize the “cut” that can be put here; copy the files, paste them, and then delete the originals
+这个位置没有{BIN}，覆盖了旧文件就找不回来，请用“另存为”	There is no {BIN} at this location, so an overwritten file couldn’t be recovered; use “Save as” instead
+已取消	Cancelled
+无法把旧文件放进{BIN}：{why}	Can’t move the old file to the {BIN}: {why}
+找不到这个文件	File not found
+没有权限	No permission
+文件正被其他程序使用	The file is in use by another program
+系统错误 0x{other}	System error 0x{other}
+没有文件名	No file name
+无法启动 osascript：{e}	Can’t start osascript: {e}
+Finder 没有照办	Finder didn’t do it
+{program} 迟迟没有结束	{program} is taking too long to finish
+等 {program} 时出错：{e}	Error while waiting for {program}: {e}
+{program} 没有成功（{status}）：{reason}	{program} failed ({status}): {reason}
+{program} 没有成功（{status}）	{program} failed ({status})
+无法启动 {program}：{error}	Can’t start {program}: {error}
+无法确定 {path} 的完整路径：{e}	Can’t determine the full path of {path}: {e}
+找不到文件 {}	File not found: {}
+{said}。打印要靠 CUPS 的 lp 命令（Linux 上请安装 cups-client，例如 sudo apt install cups-client）	{said}. Printing relies on CUPS’s lp command (on Linux, please install cups-client, for example sudo apt install cups-client)
+{said}。请先在系统设置里添加打印机，并把它设为默认打印机	{said}. Please add a printer in system settings first and set it as the default printer
+系统的内存或资源不足	The system is out of memory or resources
+找不到要打印的文件	The file to print can’t be found
+没有权限读这个文件	No permission to read this file
+系统里没有可以打印图片的程序	There is no program on the system that can print pictures
+系统没有受理打印（错误代码 {code}）	The system didn’t accept the print job (error code {code})
+打开图像或压缩包	Open an image or archive
+选择文件夹	Choose a folder
+找不到 osascript，无法弹出文件对话框	osascript not found, so the file dialog can’t be shown
+没有找到 zenity 或 kdialog，无法弹出文件对话框：请安装其中一个（例如 sudo apt install zenity），或者直接把文件拖进窗口	Neither zenity nor kdialog was found, so the file dialog can’t be shown: please install one of them (for example sudo apt install zenity), or just drag the file into the window
+无法启动 {backend}：{e}	Can’t start {backend}: {e}
+{why}。这要靠 dbus-send 命令（Linux 上请安装 dbus 工具，例如 sudo apt install dbus-bin）	{why}. This relies on the dbus-send command (on Linux, please install the dbus tools, for example sudo apt install dbus-bin)
+没有找到支持“属性”的文件管理器：它得提供 D-Bus 接口 org.freedesktop.FileManager1（Nautilus、Dolphin、Nemo、Thunar 都有）	No file manager that supports “Properties” was found: it has to provide the D-Bus interface org.freedesktop.FileManager1 (Nautilus, Dolphin, Nemo and Thunar all do)
+找不到 {}	Can’t find {}
+系统没有打开属性窗口：{}	The system didn’t open the properties window: {}
+无法打开桌面设置（错误 {code}）	Can’t open the desktop settings (error {code})
+无法写入桌面设置 {name}（错误 {code}）	Can’t write the desktop setting {name} (error {code})
+系统没有接受这张图：{}	The system didn’t accept this picture: {}
+{why}（需要 KDE Plasma 5.25 或更新版本自带的 plasma-apply-wallpaperimage）	{why} (requires plasma-apply-wallpaperimage, which comes with KDE Plasma 5.25 or newer)
+未知	unknown	接在“desktop environment (…)”的括号里
+{why}。这个桌面环境（{name}）没有内置的办法，请安装 feh（例如 sudo apt install feh），或者在系统设置里手动选这张图	{why}. This desktop environment ({name}) has no built-in way; please install feh (for example sudo apt install feh), or pick this picture by hand in system settings
+应用代理没能接上“打开文件”的方法	The app delegate couldn’t hook up the “open files” method
+已经在接收了	Already receiving
+窗口系统的应用代理还没有建好	The window system’s app delegate isn’t ready yet
+选择输出文件夹	Choose the output folder

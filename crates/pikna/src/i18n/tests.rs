@@ -206,6 +206,18 @@ fn chinese_gets_the_original_back_untouched() {
 }
 
 #[test]
+fn items_and_clauses_are_joined_the_way_each_language_does() {
+    assert_eq!(["甲", "乙", "丙"].join(list_sep()), "甲、乙、丙");
+    assert_eq!(["甲", "乙"].join(clause_sep()), "甲；乙");
+    with_lang(Lang::En, || {
+        assert_eq!(["a", "b", "c"].join(list_sep()), "a, b, c");
+        assert_eq!(["a", "b"].join(clause_sep()), "a; b");
+        // 英文里不许混进全角的标点
+        assert!(!has_cjk(list_sep()) && !has_cjk(clause_sep()));
+    });
+}
+
+#[test]
 fn a_sentence_without_a_translation_falls_back_to_the_original() {
     with_lang(Lang::En, || {
         assert_eq!(tr("语言包里肯定没有这一句"), "语言包里肯定没有这一句");

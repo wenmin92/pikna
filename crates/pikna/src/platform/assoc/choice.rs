@@ -11,14 +11,15 @@
 //! 与词写的先后无关。[`OPEN_WITH_ONLY`] 里的类别（PDF、设计软件的工程文件……）不会被设成默认，写了就说明为什么不行。
 
 use super::{enabled_families, Family, FAMILIES, OPEN_WITH_ONLY};
+use crate::i18n::{list_sep, n_, tr, tr_fmt, trn, Msg};
 
 /// 一组常见的组合：命令行与配置里写它的名字，设置窗口里是一个勾选框。
 pub struct Preset {
     /// 写在表达式里的名字（小写字母）。
     pub id: &'static str,
-    pub label: &'static str,
+    pub label: Msg,
     /// 面板上写在名字后面的成员（给人看的写法）。
-    pub members: &'static str,
+    pub members: Msg,
     /// 组里的类别（[`Family::id`]）。
     pub families: &'static [&'static str],
 }
@@ -27,58 +28,58 @@ pub struct Preset {
 pub const PRESETS: &[Preset] = &[
     Preset {
         id: "photos",
-        label: "常用图片",
-        members: "PNG、JPEG、GIF、WebP、BMP、TIFF",
+        label: n_("常用图片"),
+        members: n_("PNG、JPEG、GIF、WebP、BMP、TIFF"),
         families: &["png", "jpeg", "gif", "webp", "bmp", "tiff"],
     },
     Preset {
         id: "modern",
-        label: "较新的压缩格式",
-        members: "HEIC、AVIF、JPEG XL、JPEG XR、JPEG 2000",
+        label: n_("较新的压缩格式"),
+        members: n_("HEIC、AVIF、JPEG XL、JPEG XR、JPEG 2000"),
         families: &["heif", "avif", "jxl", "jxr", "jpx"],
     },
     Preset {
         id: "raw",
-        label: "相机原片",
-        members: "CR2、NEF、ARW、DNG 等各家的 RAW",
+        label: n_("相机原片"),
+        members: n_("CR2、NEF、ARW、DNG 等各家的 RAW"),
         families: &["raw"],
     },
     Preset {
         id: "design",
-        label: "矢量与设计稿",
-        members: "SVG、PSD、EMF/WMF",
+        label: n_("矢量与设计稿"),
+        members: n_("SVG、PSD、EMF/WMF"),
         families: &["svg", "psd", "emf"],
     },
     Preset {
         id: "icons",
-        label: "图标",
-        members: "ICO/CUR、ICNS",
+        label: n_("图标"),
+        members: n_("ICO/CUR、ICNS"),
         families: &["ico", "icns"],
     },
     Preset {
         id: "pro",
-        label: "高动态范围与影视",
-        members: "OpenEXR、HDR、DPX、Cineon",
+        label: n_("高动态范围与影视"),
+        members: n_("OpenEXR、HDR、DPX、Cineon"),
         families: &["exr", "hdr", "dpx", "cineon"],
     },
     Preset {
         id: "game",
-        label: "游戏与 3D 贴图",
-        members: "TGA、DDS、KTX、ASTC、PKM、PVR、QOI",
+        label: n_("游戏与 3D 贴图"),
+        members: n_("TGA、DDS、KTX、ASTC、PKM、PVR、QOI"),
         families: &["tga", "dds", "ktx", "astc", "pkm", "pvr", "qoi"],
     },
     Preset {
         id: "legacy",
-        label: "老格式",
-        members: "PCX、DCX、PNM、SGI、Sun、XBM、XPM、WBMP、XWD、IFF、PICT",
+        label: n_("老格式"),
+        members: n_("PCX、DCX、PNM、SGI、Sun、XBM、XPM、WBMP、XWD、IFF、PICT"),
         families: &[
             "pcx", "dcx", "pnm", "sgi", "sun", "xbm", "xpm", "wbmp", "xwd", "ilbm", "pict",
         ],
     },
     Preset {
         id: "comic",
-        label: "漫画压缩包",
-        members: "CBZ、CBR、CB7、CBT",
+        label: n_("漫画压缩包"),
+        members: n_("CBZ、CBR、CB7、CBT"),
         families: &["comic"],
     },
 ];
@@ -117,7 +118,7 @@ impl Selection {
             .ids
             .iter()
             .filter_map(|id| family_named(id))
-            .map(|f| f.label)
+            .map(|f| f.label.tr())
             .collect();
         let exts: usize = enabled_families()
             .iter()
@@ -125,11 +126,17 @@ impl Selection {
             .map(|(_, exts)| exts.len())
             .sum();
         let shown = if labels.len() > NAMES_SHOWN {
-            format!("{} 等", labels[..NAMES_SHOWN].join("、"))
+            tr_fmt!("{} 等", labels[..NAMES_SHOWN].join(list_sep()))
         } else {
-            labels.join("、")
+            labels.join(list_sep())
         };
-        format!("{} 种格式（{exts} 个扩展名）：{shown}", labels.len())
+        // 两个数各分单复数，所以数量各写一句，外面的框架再套一句
+        tr_fmt!(
+            "{formats}（{exts}）：{shown}",
+            formats = trn!(labels.len(), "{count} 种格式", count = labels.len()),
+            exts = trn!(exts, "{count} 个扩展名", count = exts),
+            shown = shown
+        )
     }
 }
 
@@ -168,36 +175,37 @@ fn resolve(word: &str) -> Result<Vec<&'static Family>, String> {
         .or_else(|| FAMILIES.iter().find(|f| f.exts.contains(&name.as_str())))
         .ok_or_else(|| {
             let presets: Vec<&str> = PRESETS.iter().map(|p| p.id).collect();
-            format!(
-                "不认识“{word}”：可以写组合名（{}、all）、格式名（如 jpeg、heif）或扩展名（如 jpg、heic）",
-                presets.join("、")
-            )
+            tr_fmt!("不认识“{word}”：可以写组合名（{presets}、all）、格式名（如 jpeg、heif）或扩展名（如 jpg、heic）", presets = presets.join(list_sep()), word = word)
         })?;
     if offered(family) {
         Ok(vec![family])
     } else {
-        Err(format!(
-            "“{word}”不会被设成默认：{}另有自己的默认程序，pikna 只把它放进右键“打开方式”",
-            family.label
+        Err(tr_fmt!(
+            "“{word}”不会被设成默认：{family}另有自己的默认程序，pikna 只把它放进右键“打开方式”",
+            family = family.label,
+            word = word
         ))
     }
 }
 
 /// `pikna set-default --list` 的输出：能写的组合、格式名与写法。
 pub fn listing() -> String {
-    let mut out = String::from("组合（写它的名字，就是选了这一组）：\n");
+    let mut out = String::from(tr("组合（写它的名字，就是选了这一组）：\n"));
     for preset in PRESETS {
-        out.push_str(&format!(
-            "  {:<8}{}：{}\n",
-            preset.id, preset.label, preset.members
+        out.push_str(&tr_fmt!(
+            "  {}{}：{}\n",
+            format!("{:<8}", preset.id),
+            preset.label,
+            preset.members
         ));
     }
-    out.push_str(&format!(
-        "  {ALL:<8}以上全部（不含只放进“打开方式”的 PDF、设计软件的工程文件等）\n\n"
+    out.push_str(&tr_fmt!(
+        "  {ALL}以上全部（不含只放进“打开方式”的 PDF、设计软件的工程文件等）\n\n",
+        ALL = format!("{:<8}", ALL)
     ));
     out.push_str(
-        "也可以直接写格式名或扩展名（写 jpg 与写 jpeg 一样，指它所在的整类格式，不分大小写、点可有可无）；\n\
-         词前面加 - 是去掉，写的先后不碍事：\n  photos heic -gif\n\n格式名：\n",
+        tr("也可以直接写格式名或扩展名（写 jpg 与写 jpeg 一样，指它所在的整类格式，不分大小写、点可有可无）；\n\
+         词前面加 - 是去掉，写的先后不碍事：\n  photos heic -gif\n\n格式名：\n"),
     );
     let mut line = String::from(" ");
     for family in FAMILIES.iter().filter(|f| offered(f)) {
@@ -227,16 +235,16 @@ pub fn parse(expr: &str) -> Result<Selection, String> {
     let (mut added, mut removed) = (Vec::new(), Vec::new());
     for word in words(expr) {
         match word.strip_prefix('-') {
-            Some("") => return Err("“-”后面要写要去掉的格式，如 -gif".into()),
+            Some("") => return Err(tr("“-”后面要写要去掉的格式，如 -gif").into()),
             Some(rest) => removed.extend(resolve(rest)?),
             None => added.extend(resolve(word)?),
         }
     }
     if added.is_empty() {
         return Err(if removed.is_empty() {
-            "还没有选格式：写组合名（如 photos）或格式（如 jpg heic）".into()
+            tr("还没有选格式：写组合名（如 photos）或格式（如 jpg heic）").into()
         } else {
-            "只写了要去掉的格式：先写要设成默认的，如 photos -gif".into()
+            tr("只写了要去掉的格式：先写要设成默认的，如 photos -gif").into()
         });
     }
     let ids: Vec<&'static str> = FAMILIES
@@ -245,7 +253,7 @@ pub fn parse(expr: &str) -> Result<Selection, String> {
         .map(|f| f.id)
         .collect();
     if ids.is_empty() {
-        return Err("去掉之后一种格式也不剩".into());
+        return Err(tr("去掉之后一种格式也不剩").into());
     }
     Ok(Selection { ids })
 }
@@ -287,6 +295,8 @@ mod tests {
     use std::collections::HashSet;
 
     use super::*;
+    use crate::i18n::tests::has_cjk;
+    use crate::i18n::{with_lang, Lang};
 
     fn ids(expr: &str) -> Vec<&'static str> {
         parse(expr)
@@ -299,7 +309,7 @@ mod tests {
     fn every_family_that_can_be_a_default_is_in_exactly_one_preset() {
         let mut seen = HashSet::new();
         for preset in PRESETS {
-            assert!(!preset.members.is_empty() && !preset.label.is_empty());
+            assert!(!preset.members.zh().is_empty() && !preset.label.zh().is_empty());
             for id in preset.families {
                 let family = family_named(id).unwrap_or_else(|| panic!("{id} 不是个类别"));
                 assert!(offered(family), "{id} 不该被设成默认，不能放进组合");
@@ -485,7 +495,7 @@ mod tests {
         let text = listing();
         for preset in PRESETS {
             assert!(
-                text.contains(preset.id) && text.contains(preset.label),
+                text.contains(preset.id) && text.contains(preset.label.zh()),
                 "{}",
                 preset.id
             );
@@ -523,5 +533,93 @@ mod tests {
         );
         assert!(text.ends_with(" 等"), "{text}");
         assert_eq!(text.matches('、').count(), NAMES_SHOWN - 1, "{text}");
+    }
+
+    #[test]
+    fn in_english_a_selection_describes_itself_with_the_right_plural() {
+        with_lang(Lang::En, || {
+            let one = parse("png").unwrap().describe();
+            assert!(one.starts_with("1 format ("), "{one}");
+            assert!(one.ends_with("): PNG image"), "{one}");
+            assert!(!one.contains("(0 extensions)"), "{one}");
+            let two = parse("png jpg").unwrap().describe();
+            assert!(two.starts_with("2 formats ("), "{two}");
+            assert!(two.ends_with("): PNG image, JPEG image"), "{two}");
+            // 名字太多只列前几个，格式的种数照实说
+            let many = parse("all").unwrap();
+            let text = many.describe();
+            assert!(
+                text.starts_with(&format!("{} formats (", many.len())),
+                "{text}"
+            );
+            assert!(text.ends_with(" and more"), "{text}");
+            assert_eq!(text.matches(", ").count(), NAMES_SHOWN - 1, "{text}");
+            assert!(!has_cjk(&text), "{text}");
+        });
+    }
+
+    #[test]
+    fn in_english_the_mistakes_in_an_expression_are_explained_in_english() {
+        with_lang(Lang::En, || {
+            let err = |expr: &str| parse(expr).unwrap_err();
+            assert!(err("").starts_with("No format chosen yet"));
+            assert!(err("-gif").starts_with("Only formats to remove"));
+            assert!(err("-").contains("“-”"));
+            assert!(err("gif -gif").contains("No format is left"));
+            let unknown = err("photos xyzzy");
+            assert!(unknown.contains("Unknown word “xyzzy”"), "{unknown}");
+            assert!(unknown.contains("photos"), "要列出能写的组合名：{unknown}");
+            // 只进“打开方式”的类别：说明为什么不行，类别的名字也是英文的
+            let pdf = err("pdf");
+            assert!(pdf.contains("“pdf” can’t be set as the default"), "{pdf}");
+            assert!(pdf.contains("(PDF document)"), "{pdf}");
+            assert!(pdf.contains("“Open with”"), "{pdf}");
+            for why in [unknown, pdf] {
+                assert!(!has_cjk(&why), "{why}");
+            }
+        });
+    }
+
+    #[test]
+    fn in_english_the_listing_names_every_preset_and_keeps_to_the_width_of_a_terminal() {
+        with_lang(Lang::En, || {
+            let text = listing();
+            assert!(!has_cjk(&text), "{text}");
+            assert!(text.starts_with("Groups ("), "{text}");
+            assert!(text.contains("Everything above"), "{text}");
+            assert!(text.contains("Format names:"), "{text}");
+            for preset in PRESETS {
+                assert!(
+                    text.contains(preset.id)
+                        && text.contains(preset.label.tr())
+                        && text.contains(preset.members.tr()),
+                    "{}",
+                    preset.id
+                );
+            }
+            // 中文一个字占两格，字数不多也不会超；英文一个字母一格，所以按终端的宽度折行
+            for line in text.lines() {
+                assert!(line.chars().count() <= 80, "{line}");
+            }
+        });
+    }
+
+    #[test]
+    fn every_preset_and_family_has_an_english_name_without_chinese_in_it() {
+        with_lang(Lang::En, || {
+            for preset in PRESETS {
+                for text in [preset.label.tr(), preset.members.tr()] {
+                    assert!(!text.is_empty() && !has_cjk(text), "{}：{text}", preset.id);
+                }
+            }
+            for family in FAMILIES.iter() {
+                let label = family.label.tr();
+                assert!(
+                    !label.is_empty() && !has_cjk(label),
+                    "{}：{label}",
+                    family.id
+                );
+            }
+        });
     }
 }

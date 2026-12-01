@@ -51,8 +51,8 @@ impl State {
             INTRO_TEXT.tr(),
         ];
         for preset in PRESETS {
-            haystacks.push(preset.label);
-            haystacks.push(preset.members);
+            haystacks.push(preset.label.tr());
+            haystacks.push(preset.members.tr());
         }
         self.found_in(&haystacks)
     }

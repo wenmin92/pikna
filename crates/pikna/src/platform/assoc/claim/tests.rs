@@ -7,6 +7,8 @@ use super::super::choice;
 use super::super::regkit::{key_exists, value_exists};
 use super::super::sandbox::Sandbox;
 use super::*;
+use crate::i18n::tests::has_cjk;
+use crate::i18n::{with_lang, Lang};
 
 const SID: &str = "S-1-5-21-1004336348-1177238915-682003330-1001";
 const OTHER: &str = r"Applications\Other.exe";
@@ -349,6 +351,73 @@ fn a_written_choice_is_a_progid_and_a_twelve_character_hash() {
     // 校验值按键最后写入的时间（精确到分钟）算：时间对得上才是系统认的
     let time = last_write(&key).unwrap();
     assert_eq!(hash, userchoice::hash(".heic", SID, "pikna.heif", time));
+}
+
+// ---------- 英文界面 ----------
+
+#[test]
+fn in_english_a_system_that_ignores_the_write_says_so_in_english() {
+    let sandbox = Sandbox::new("deaf-en");
+    let layout = sandbox.layout();
+    let mut sys = Fake::new(&sandbox);
+    write_choice(&layout, SID, "png", OTHER).unwrap();
+    sys.deaf = true;
+
+    let err = with_lang(Lang::En, || claim_in(&layout, &sys, "png gif")).unwrap_err();
+
+    assert!(
+        err.starts_with("The system didn’t accept the settings that were written"),
+        "{err}"
+    );
+    assert!(err.contains(".png (The system still has pngfile)"), "{err}");
+    assert!(
+        err.contains(", .gif (The system still has giffile)"),
+        "{err}"
+    );
+    assert!(err.ends_with("doesn’t work on this computer"), "{err}");
+    assert!(!has_cjk(&err), "{err}");
+}
+
+#[test]
+fn in_english_what_goes_wrong_while_rolling_back_is_never_hidden() {
+    with_lang(Lang::En, || {
+        let result = Claimed {
+            refused: vec![("gif".into(), "The system still has giffile".into())],
+            stuck: vec![".bmp: access denied".into(), ".tif: access denied".into()],
+            ..Claimed::default()
+        };
+        let text = refused_everything(&result);
+        assert!(
+            text.ends_with(
+                "doesn’t work on this computer; \
+                 rolling back also failed: .bmp: access denied; .tif: access denied"
+            ),
+            "{text}"
+        );
+        assert!(!has_cjk(&text), "{text}");
+
+        // 中途出错：没有什么要撤回的，就只说已撤回
+        let sandbox = Sandbox::new("abort-en");
+        let (layout, sys) = (sandbox.layout(), Fake::new(&sandbox));
+        let said = abort(&layout, &sys, SID, &[], "boom".into());
+        assert_eq!(said, "boom; the change just made has been rolled back");
+    });
+}
+
+#[test]
+fn in_english_nothing_this_build_can_open_is_explained_too() {
+    let sandbox = Sandbox::new("nothing-en");
+    let (layout, sys) = (sandbox.layout(), Fake::new(&sandbox));
+
+    let err = with_lang(Lang::En, || {
+        claim_with(&layout, &sys, &exe(), &[], &select("png"))
+    })
+    .unwrap_err();
+
+    assert_eq!(
+        err,
+        "This build can’t open the chosen formats, so there is nothing to set"
+    );
 }
 
 // ---------- 真的系统：只读，不改任何东西 ----------

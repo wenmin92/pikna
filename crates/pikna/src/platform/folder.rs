@@ -4,7 +4,7 @@ use std::ffi::OsString;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
-use windows::core::{w, PCWSTR};
+use windows::core::PCWSTR;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::{
     CoCreateInstance, CoTaskMemFree, IBindCtx, CLSCTX_INPROC_SERVER,
@@ -15,6 +15,8 @@ use windows::Win32::UI::Shell::{
 };
 
 use super::com::Apartment;
+use super::wide;
+use crate::i18n::tr;
 
 /// 弹出对话框让用户选一个文件夹，从 `start` 开始浏览；取消或出错返回 `None`。
 pub fn pick(owner: HWND, start: Option<&Path>) -> Option<PathBuf> {
@@ -32,7 +34,8 @@ unsafe fn create(start: Option<&Path>) -> windows::core::Result<IFileOpenDialog>
     // 保留系统默认的选项，只加上：选文件夹、必须是真正的文件系统路径（不要库、回收站这类虚拟位置）
     let options = dialog.GetOptions()?;
     dialog.SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST)?;
-    dialog.SetTitle(w!("选择输出文件夹"))?;
+    let title = wide(tr("选择输出文件夹"));
+    dialog.SetTitle(PCWSTR(title.as_ptr()))?;
     if let Some(dir) = start {
         let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
         // 起始位置不存在、不可访问都不要紧：对话框会用它自己记得的位置

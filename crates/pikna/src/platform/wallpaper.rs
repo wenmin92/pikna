@@ -12,6 +12,8 @@ mod tests;
 
 use std::path::Path;
 
+use crate::i18n::tr_fmt;
+
 /// 系统直接认的壁纸文件类型：三大系统都读得了，用它们的原文件就不必再转一遍。
 pub fn accepts(path: &Path) -> bool {
     const TYPES: [&str; 4] = ["jpg", "jpeg", "png", "bmp"];
@@ -22,10 +24,15 @@ pub fn accepts(path: &Path) -> bool {
 
 /// 把 `path`（已经存在的图像文件）换成桌面壁纸。
 pub fn set(path: &Path) -> Result<(), String> {
-    let full = std::path::absolute(path)
-        .map_err(|e| format!("无法确定 {} 的完整路径：{e}", path.display()))?;
+    let full = std::path::absolute(path).map_err(|e| {
+        tr_fmt!(
+            "无法确定 {path} 的完整路径：{e}",
+            path = path.display(),
+            e = e
+        )
+    })?;
     if !full.is_file() {
-        return Err(format!("找不到文件 {}", full.display()));
+        return Err(tr_fmt!("找不到文件 {}", full.display()));
     }
     sys::set(&full)
 }
@@ -44,6 +51,7 @@ mod sys {
         SystemParametersInfoW, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SPI_SETDESKWALLPAPER,
     };
 
+    use crate::i18n::tr_fmt;
     use crate::platform::clipboard::drop_path;
     use crate::platform::wide;
 
@@ -69,7 +77,7 @@ mod sys {
             )
         };
         if code != 0 {
-            return Err(format!("无法打开桌面设置（错误 {code}）"));
+            return Err(tr_fmt!("无法打开桌面设置（错误 {code}）", code = code));
         }
         let mut result = Ok(());
         for (name, value) in FILL {
@@ -86,7 +94,11 @@ mod sys {
                 )
             };
             if code != 0 {
-                result = Err(format!("无法写入桌面设置 {name}（错误 {code}）"));
+                result = Err(tr_fmt!(
+                    "无法写入桌面设置 {name}（错误 {code}）",
+                    name = name,
+                    code = code
+                ));
                 break;
             }
         }
@@ -109,7 +121,7 @@ mod sys {
             )
         };
         if ok == 0 {
-            Err(format!(
+            Err(tr_fmt!(
                 "系统没有接受这张图：{}",
                 io::Error::last_os_error()
             ))

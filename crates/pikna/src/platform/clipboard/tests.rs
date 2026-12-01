@@ -7,6 +7,8 @@ use super::tools::{
     missing_hint, offers, offers_text, parse_uri_list, pick, MacClip, Offer, Tool,
 };
 use super::*;
+use crate::i18n::tests::has_cjk;
+use crate::i18n::{with_lang, Lang};
 
 fn u32_at(bytes: &[u8], at: usize) -> u32 {
     u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
@@ -490,6 +492,52 @@ fn a_damaged_or_unknown_dib_is_refused_not_guessed_at() {
     // 颜色数大得离谱，也不能让偏移算溢出
     let why = bmp_from_dib(&dib_header(40, 24, 0, u32::MAX)).unwrap_err();
     assert!(why.contains("不完整"), "{why}");
+}
+
+#[test]
+fn in_english_the_clipboard_failures_are_explained_in_english() {
+    with_lang(Lang::En, || {
+        assert_eq!(
+            bmp_from_dib(&dib_header(40, 24, 0, u32::MAX)).unwrap_err(),
+            "The bitmap data on the clipboard is incomplete"
+        );
+        let mut core = dib_header(40, 24, 0, 0);
+        core[..4].copy_from_slice(&12u32.to_le_bytes());
+        assert_eq!(
+            bmp_from_dib(&core).unwrap_err(),
+            "Unrecognized bitmap format (header of 12 bytes)"
+        );
+        let big = Bitmap {
+            w: 20_000,
+            h: 20_000,
+            px: Vec::new(),
+            opaque: true,
+        };
+        assert_eq!(
+            dib_24(&big).unwrap_err(),
+            "The image is too large (20000×20000) to fit on the clipboard"
+        );
+        // 没有要复制的文件：剪切时别说“复制”
+        assert_eq!(
+            put_files(0, &[], Effect::Copy).unwrap_err(),
+            "No files to copy"
+        );
+        assert_eq!(
+            put_files(0, &[], Effect::Move).unwrap_err(),
+            "No files to cut"
+        );
+        // Linux 上找不到剪贴板程序的说明
+        let hints = [
+            missing_hint(true, false),
+            missing_hint(false, true),
+            missing_hint(false, false),
+        ];
+        assert!(hints[0].contains("wl-copy") && hints[1].contains("xclip"));
+        assert!(hints[2].starts_with("No graphical session"), "{}", hints[2]);
+        for hint in &hints {
+            assert!(!has_cjk(hint), "{hint}");
+        }
+    });
 }
 
 // ---------- 读：Linux 的类型清单与文件地址 ----------

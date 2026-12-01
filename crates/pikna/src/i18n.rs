@@ -115,6 +115,15 @@ pub fn list_sep() -> &'static str {
     }
 }
 
+/// 并列几句话（比并列几项松一档，每一项自己带着逗号或说明）时的分隔：中文是分号，英文是分号加空格。
+/// 同 [`list_sep`]：这是各语言的标点习惯，不进语言包。
+pub fn clause_sep() -> &'static str {
+    match lang() {
+        Lang::Zh => "；", // i18n: keep
+        Lang::En => "; ",
+    }
+}
+
 /// 换界面语言。测试里只换本线程的（见 [`with_lang`]），不连累同时在跑的别的测试。
 fn set_lang(lang: Lang) {
     #[cfg(test)]

@@ -14,6 +14,8 @@ use super::Lang;
 mod tests;
 
 /// 系统界面语言的清单，偏好的在前；问不出来就是空的。
+// 测试里不问系统（结果不能随机器变，见 `resolve`），只有 Windows 的测试直接叫它
+#[cfg_attr(all(test, not(windows)), allow(dead_code))]
 pub(super) fn tags() -> Vec<String> {
     #[cfg(windows)]
     {

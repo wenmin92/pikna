@@ -1,6 +1,8 @@
 use std::path::Path;
 
 use super::*;
+use crate::i18n::tests::has_cjk;
+use crate::i18n::{with_lang, Lang};
 use crate::platform::reveal::file_manager_args;
 
 #[test]
@@ -53,6 +55,36 @@ fn a_missing_dbus_service_or_tool_is_explained() {
     );
     // 别的失败原样交出去
     assert_eq!(explain_dbus("超时了"), "超时了");
+}
+
+#[test]
+fn in_english_a_missing_dbus_service_or_tool_is_explained_in_english() {
+    with_lang(Lang::En, || {
+        let tool = explain_dbus("Can’t start dbus-send: No such file or directory");
+        assert!(
+            tool.starts_with("Can’t start dbus-send: No such file or directory. This relies on"),
+            "{tool}"
+        );
+        assert!(
+            tool.contains("dbus-send") && tool.contains("install"),
+            "{tool}"
+        );
+        let service = explain_dbus(
+            "Error org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.FileManager1 \
+             was not provided by any .service files",
+        );
+        assert!(
+            service.starts_with("No file manager that supports “Properties”")
+                && service.contains("FileManager1"),
+            "{service}"
+        );
+        assert!(!has_cjk(&tool) && !has_cjk(&service), "{tool}｜{service}");
+        // 别的失败原样交出去
+        assert_eq!(explain_dbus("timed out"), "timed out");
+        // 文件不在：不开任何窗口
+        let why = show(0, Path::new("/definitely/not/here/a.png")).unwrap_err();
+        assert!(why.starts_with("Can’t find "), "{why}");
+    });
 }
 
 #[test]

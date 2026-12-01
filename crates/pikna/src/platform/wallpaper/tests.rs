@@ -2,6 +2,8 @@ use std::path::{Path, PathBuf};
 
 use super::plan::{explain, gvariant_string, macos_script, steps, Desktop, Step};
 use super::*;
+use crate::i18n::tests::has_cjk;
+use crate::i18n::{with_lang, Lang};
 
 /// 把一条命令写成一行，好整齐地比对。
 fn line(step: &Step) -> String {
@@ -164,4 +166,41 @@ fn failures_say_what_to_install_where_that_helps() {
         "{other}"
     );
     assert!(explain(Desktop::Other, "", "x").contains("未知"));
+}
+
+#[test]
+fn in_english_failures_say_what_to_install_where_that_helps() {
+    with_lang(Lang::En, || {
+        assert_eq!(
+            explain(Desktop::Gnome, "GNOME", "gsettings failed"),
+            "gsettings failed"
+        );
+        let kde = explain(
+            Desktop::Kde,
+            "KDE",
+            "Can’t start plasma-apply-wallpaperimage",
+        );
+        assert!(
+            kde.starts_with("Can’t start plasma-apply-wallpaperimage (requires")
+                && kde.contains("Plasma 5.25"),
+            "{kde}"
+        );
+        let other = explain(Desktop::Other, "XFCE", "Can’t start feh: not found");
+        assert!(
+            other.contains("(XFCE)") && other.contains("feh") && other.contains("by hand"),
+            "{other}"
+        );
+        let unknown = explain(Desktop::Other, "", "x");
+        assert!(unknown.contains("(unknown)"), "{unknown}");
+        for text in [&kde, &other, &unknown] {
+            assert!(!has_cjk(text), "{text}");
+        }
+        // 文件不在：先于任何改动报
+        let missing = std::env::temp_dir().join(format!(
+            "pikna-no-such-wallpaper-{}.png",
+            std::process::id()
+        ));
+        let err = set(&missing).unwrap_err();
+        assert!(err.starts_with("File not found: "), "{err}");
+    });
 }

@@ -11,6 +11,8 @@
 use std::io;
 use std::path::Path;
 
+use crate::i18n::{n_, tr, tr_fmt, Msg};
+
 /// 放不进回收站的原因。
 #[derive(Debug, PartialEq, Eq)]
 pub enum Failure {
@@ -33,10 +35,10 @@ pub fn delete(path: &Path, owner: usize) -> Result<(), Failure> {
 }
 
 /// 回收站这个地方在各系统上叫什么。
-const BIN: &str = if cfg!(target_os = "macos") {
-    "废纸篓"
+const BIN: Msg = if cfg!(target_os = "macos") {
+    n_("废纸篓")
 } else {
-    "回收站"
+    n_("回收站")
 };
 
 /// 覆盖旧文件之前给它留后路，供 [`crate::encode::write_file_with`] 在顶替之前调用。
@@ -59,17 +61,24 @@ fn keep_old(result: Result<(), Failure>, lenient: bool) -> io::Result<()> {
     match result {
         Ok(()) => Ok(()),
         Err(Failure::Unavailable) if lenient => Ok(()),
-        Err(Failure::Unavailable) => Err(io::Error::other(format!(
-            "这个位置没有{BIN}，覆盖了旧文件就找不回来，请用“另存为”"
+        Err(Failure::Unavailable) => Err(io::Error::other(tr_fmt!(
+            "这个位置没有{BIN}，覆盖了旧文件就找不回来，请用“另存为”",
+            BIN = BIN
         ))),
-        Err(Failure::Declined) => Err(io::Error::other("已取消")),
-        Err(Failure::Failed(why)) => Err(io::Error::other(format!("无法把旧文件放进{BIN}：{why}"))),
+        Err(Failure::Declined) => Err(io::Error::other(tr("已取消"))),
+        Err(Failure::Failed(why)) => Err(io::Error::other(tr_fmt!(
+            "无法把旧文件放进{BIN}：{why}",
+            BIN = BIN,
+            why = why
+        ))),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::tests::has_cjk;
+    use crate::i18n::{with_lang, Lang};
 
     #[test]
     fn overwriting_without_a_bin_goes_ahead_only_when_the_user_already_agreed() {
@@ -79,7 +88,7 @@ mod tests {
         let why = keep_old(Err(Failure::Unavailable), false)
             .unwrap_err()
             .to_string();
-        assert!(why.contains(BIN) && why.contains("另存为"), "{why}");
+        assert!(why.contains(BIN.zh()) && why.contains("另存为"), "{why}");
     }
 
     #[test]
@@ -92,10 +101,32 @@ mod tests {
                 .unwrap_err()
                 .to_string();
             assert!(
-                failed.contains(BIN) && failed.contains("没有权限"),
+                failed.contains(BIN.zh()) && failed.contains("没有权限"),
                 "{failed}"
             );
         }
+    }
+
+    #[test]
+    fn in_english_the_bin_has_its_english_name_and_the_advice_reads_in_english() {
+        with_lang(Lang::En, || {
+            let bin = BIN.tr();
+            assert!(bin == "Recycle Bin" || bin == "Trash", "{bin}");
+            let why = keep_old(Err(Failure::Unavailable), false)
+                .unwrap_err()
+                .to_string();
+            assert!(why.contains(bin) && why.contains("“Save as”"), "{why}");
+            let declined = keep_old(Err(Failure::Declined), true).unwrap_err();
+            assert_eq!(declined.to_string(), "Cancelled");
+            let failed = keep_old(Err(Failure::Failed("No permission".into())), false)
+                .unwrap_err()
+                .to_string();
+            assert_eq!(
+                failed,
+                format!("Can’t move the old file to the {bin}: No permission")
+            );
+            assert!(!has_cjk(&why) && !has_cjk(&failed), "{why}｜{failed}");
+        });
     }
 }
 
@@ -113,6 +144,7 @@ mod windows {
     };
 
     use super::Failure;
+    use crate::i18n::{tr, tr_fmt};
 
     pub fn to_trash(path: &Path, owner: usize, ask: bool) -> Result<(), Failure> {
         // pFrom 是以两个 0 结尾的路径列表：一个路径后面跟两个 0
@@ -147,18 +179,19 @@ mod windows {
         match code {
             // ERROR_FILE_NOT_FOUND、ERROR_PATH_NOT_FOUND、DE_INVALIDFILES、DE_FILENAMETOOLONG
             // 与“路径无效”的未知错误
-            0x2 | 0x3 | 0x7C | 0x402 => "找不到这个文件".to_string(),
+            0x2 | 0x3 | 0x7C | 0x402 => tr("找不到这个文件").to_string(),
             // ERROR_ACCESS_DENIED、DE_ACCESSDENIEDSRC
-            0x5 | 0x78 => "没有权限".to_string(),
+            0x5 | 0x78 => tr("没有权限").to_string(),
             // ERROR_SHARING_VIOLATION、ERROR_LOCK_VIOLATION
-            0x20 | 0x21 => "文件正被其他程序使用".to_string(),
-            other => format!("系统错误 0x{other:X}"),
+            0x20 | 0x21 => tr("文件正被其他程序使用").to_string(),
+            other => tr_fmt!("系统错误 0x{other}", other = format!("{:X}", other)),
         }
     }
 
     #[cfg(test)]
     mod tests {
         use super::*;
+        use crate::i18n::{with_lang, Lang};
 
         #[test]
         fn a_missing_file_is_a_readable_failure_and_nothing_else_happens() {
@@ -177,6 +210,16 @@ mod windows {
             assert_eq!(describe(0x20), "文件正被其他程序使用");
             assert_eq!(describe(0x1234), "系统错误 0x1234");
         }
+
+        #[test]
+        fn in_english_the_known_codes_read_as_plain_english_too() {
+            with_lang(Lang::En, || {
+                assert_eq!(describe(0x7C), "File not found");
+                assert_eq!(describe(0x78), "No permission");
+                assert_eq!(describe(0x20), "The file is in use by another program");
+                assert_eq!(describe(0x1234), "System error 0x1234");
+            });
+        }
     }
 }
 
@@ -191,6 +234,7 @@ mod xdg {
     use std::path::{Path, PathBuf};
 
     use super::Failure;
+    use crate::i18n::tr;
     use crate::platform::reveal::file_uri;
 
     pub fn to_trash(path: &Path, _owner: usize, _ask: bool) -> Result<(), Failure> {
@@ -298,7 +342,7 @@ mod xdg {
     pub(super) fn trash_into(path: &Path, root: &Path, recorded: &Path) -> Result<(), Trouble> {
         let name = path
             .file_name()
-            .ok_or_else(|| Trouble::Failed("没有文件名".to_string()))?
+            .ok_or_else(|| Trouble::Failed(tr("没有文件名").to_string()))?
             .to_string_lossy()
             .into_owned();
         // 文件不在了就别建一堆目录
@@ -354,8 +398,8 @@ mod xdg {
     /// 系统错误读成一句话。
     fn plain(e: &io::Error) -> String {
         match e.kind() {
-            io::ErrorKind::NotFound => "找不到这个文件".to_string(),
-            io::ErrorKind::PermissionDenied => "没有权限".to_string(),
+            io::ErrorKind::NotFound => tr("找不到这个文件").to_string(),
+            io::ErrorKind::PermissionDenied => tr("没有权限").to_string(),
             _ => e.to_string(),
         }
     }
@@ -547,6 +591,7 @@ mod mac {
     use std::process::{Command, Stdio};
 
     use super::Failure;
+    use crate::i18n::{tr, tr_fmt};
 
     pub fn to_trash(path: &Path, _owner: usize, _ask: bool) -> Result<(), Failure> {
         let path = std::path::absolute(path).map_err(|e| Failure::Failed(e.to_string()))?;
@@ -555,13 +600,16 @@ mod mac {
             .arg(script(&path))
             .stdin(Stdio::null())
             .output()
-            .map_err(|e| Failure::Failed(format!("无法启动 osascript：{e}")))?;
+            .map_err(|e| Failure::Failed(tr_fmt!("无法启动 osascript：{e}", e = e)))?;
         if output.status.success() {
             return Ok(());
         }
         let why = String::from_utf8_lossy(&output.stderr);
         Err(Failure::Failed(
-            why.lines().next().unwrap_or("Finder 没有照办").to_string(),
+            why.lines()
+                .next()
+                .unwrap_or(tr("Finder 没有照办"))
+                .to_string(),
         ))
     }
 

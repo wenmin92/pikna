@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use super::{enabled_families, Family, OPEN_WITH_ONLY};
+use crate::i18n::{tr, tr_fmt};
 use crate::platform::appicon;
 
 /// 桌面入口文件的名字，同时也是它在默认程序表里的 id。
@@ -62,9 +63,12 @@ impl Layout {
             if let Some(dir) = var(name).map(PathBuf::from).filter(|dir| dir.is_absolute()) {
                 return Ok(dir);
             }
-            let home = home
-                .as_ref()
-                .ok_or_else(|| format!("找不到存放文件的位置：{name} 与 HOME 都没有可用的值"))?;
+            let home = home.as_ref().ok_or_else(|| {
+                tr_fmt!(
+                    "找不到存放文件的位置：{name} 与 HOME 都没有可用的值",
+                    name = name
+                )
+            })?;
             Ok(fallback
                 .iter()
                 .fold(home.clone(), |dir, part| dir.join(part)))
@@ -107,9 +111,9 @@ fn exec_arg(arg: &str) -> String {
 fn desktop_entry(exe: &Path, mimes: &[&str]) -> Result<String, String> {
     let exe = exe
         .to_str()
-        .ok_or("程序所在的路径不是合法的文字，没法写进桌面入口文件")?;
+        .ok_or_else(|| tr("程序所在的路径不是合法的文字，没法写进桌面入口文件"))?;
     if exe.contains(['\n', '\r']) {
-        return Err("程序所在的路径里有换行，没法写进桌面入口文件".into());
+        return Err(tr("程序所在的路径里有换行，没法写进桌面入口文件").into());
     }
     let mime_list: String = mimes.iter().map(|m| format!("{m};")).collect();
     Ok(format!(
@@ -128,7 +132,7 @@ fn desktop_entry(exe: &Path, mimes: &[&str]) -> Result<String, String> {
          StartupNotify=false\n\
          StartupWMClass=pikna\n\
          Categories=Graphics;Viewer;\n\
-         MimeType={mime_list}\n",
+         MimeType={mime_list}\n", // i18n: keep（桌面入口文件自带各语言的字段，不随界面语言变）
         exec = exec_arg(exe),
         // TryExec 指向的文件没了，桌面环境就会把这个入口藏起来：删了程序不会留下点不开的菜单项
         try_exec = exe.replace('\\', "\\\\"),
@@ -240,14 +244,19 @@ fn remove_id(text: &str, id: &str) -> String {
 // ---------- 写文件 ----------
 
 fn describe(what: &str, path: &Path, e: &io::Error) -> String {
-    format!("{what} {}：{e}", path.display())
+    tr_fmt!(
+        "{what} {path}：{error}",
+        what = what,
+        path = path.display(),
+        error = e
+    )
 }
 
 fn write_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).map_err(|e| describe("无法创建目录", dir, &e))?;
+        fs::create_dir_all(dir).map_err(|e| describe(tr("无法创建目录"), dir, &e))?;
     }
-    fs::write(path, bytes).map_err(|e| describe("无法写入", path, &e))
+    fs::write(path, bytes).map_err(|e| describe(tr("无法写入"), path, &e))
 }
 
 /// 读文本文件；还没有这个文件就当空的。
@@ -255,7 +264,7 @@ fn read_or_empty(path: &Path) -> Result<String, String> {
     match fs::read_to_string(path) {
         Ok(text) => Ok(text),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(String::new()),
-        Err(e) => Err(describe("无法读取", path, &e)),
+        Err(e) => Err(describe(tr("无法读取"), path, &e)),
     }
 }
 
@@ -263,7 +272,7 @@ fn remove_if_exists(path: &Path) -> Result<(), String> {
     match fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(describe("无法删除", path, &e)),
+        Err(e) => Err(describe(tr("无法删除"), path, &e)),
     }
 }
 
@@ -340,24 +349,25 @@ pub fn register(exe: &Path) -> Result<String, String> {
     let open_with = if open_with.is_empty() {
         String::new()
     } else {
-        format!(
-            "只列进“打开方式”、没有改默认：{}（pikna 只把 PDF 一页页画成位图、EPS 里存的预览图，当预览用）\n",
-            open_with.join(" ")
+        tr_fmt!(
+            "只列进“打开方式”、没有改默认：{list}（pikna 只把 PDF 一页页画成位图、EPS 里存的预览图，当预览用）\n",
+            list = open_with.join(" ")
         )
     };
-    Ok(format!(
+    Ok(tr_fmt!(
         "已把 pikna 设为默认看图软件（只改了你自己的文件，没有动系统）。\n\
-         程序：{}\n\
-         类型：{} 种扩展名（{}）\n\
+         程序：{exe}\n\
+         类型：{count} 种扩展名（{list}）\n\
          {open_with}\
-         桌面入口：{}\n\
-         默认程序表：{}\n\
+         桌面入口：{desktop}\n\
+         默认程序表：{mimeapps}\n\
          想恢复原样：pikna unregister\n",
-        exe.display(),
-        exts.len(),
-        exts.join(" "),
-        layout.desktop_file().display(),
-        layout.mimeapps.display(),
+        exe = exe.display(),
+        count = exts.len(),
+        list = exts.join(" "),
+        open_with = open_with,
+        desktop = layout.desktop_file().display(),
+        mimeapps = layout.mimeapps.display()
     ))
 }
 
@@ -366,7 +376,7 @@ pub fn unregister() -> Result<String, String> {
     let layout = real_layout()?;
     unregister_in(&layout)?;
     refresh(&layout);
-    Ok("已撤销 pikna 的默认程序登记，原来的默认程序已恢复。\n".into())
+    Ok(tr("已撤销 pikna 的默认程序登记，原来的默认程序已恢复。\n").into())
 }
 
 #[cfg(test)]
@@ -374,6 +384,8 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
+    use crate::i18n::tests::has_cjk;
+    use crate::i18n::{with_lang, Lang};
 
     /// 测试用的临时目录，用完删掉。
     struct TempDir(PathBuf);
@@ -507,6 +519,37 @@ mod tests {
         let data_only =
             |name: &str| (name == "XDG_DATA_HOME").then(|| std::env::temp_dir().into_os_string());
         assert!(Layout::from_env(data_only).is_err());
+    }
+
+    #[test]
+    fn in_english_the_trouble_with_a_location_a_path_or_a_file_is_explained_in_english() {
+        with_lang(Lang::En, || {
+            let nothing = |_: &str| None;
+            let why = Layout::from_env(nothing).unwrap_err();
+            assert!(
+                why.starts_with("Can’t find a place to put files: neither ")
+                    && why.ends_with(" nor HOME has a usable value"),
+                "{why}"
+            );
+            let why = desktop_entry(Path::new("/x/a\nb"), PNG_MIMES).unwrap_err();
+            assert_eq!(
+                why,
+                "The program’s path contains a line break, \
+                 so it can’t be written into the desktop entry file"
+            );
+            assert!(!has_cjk(&why), "{why}");
+
+            // 出错的文件操作：先说做什么，再是路径，最后是系统的原话（可能是本地语言，不查）
+            let temp = TempDir::new("english-errors");
+            let blocker = temp.0.join("blocker");
+            fs::write(&blocker, b"x").unwrap();
+            let why = write_file(&blocker.join("sub").join("file"), b"").unwrap_err();
+            assert!(why.starts_with("Can’t create directory "), "{why}");
+            let why = read_or_empty(&temp.0).unwrap_err();
+            assert!(why.starts_with("Can’t read "), "{why}");
+            let why = remove_if_exists(&temp.0).unwrap_err();
+            assert!(why.starts_with("Can’t delete "), "{why}");
+        });
     }
 
     #[test]

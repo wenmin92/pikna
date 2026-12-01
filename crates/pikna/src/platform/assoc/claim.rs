@@ -45,6 +45,7 @@ use super::report::{Claimed, Restored};
 use super::userchoice;
 use super::windows::{apply, notify_shell, prog_id, register_plan, Layout};
 use super::{choice::Selection, enabled_families, Family};
+use crate::i18n::{clause_sep, list_sep, tr, tr_fmt};
 use crate::platform::com::Apartment;
 use crate::platform::wide;
 
@@ -77,9 +78,10 @@ struct Real;
 impl System for Real {
     fn refusal(&self, sid: &str) -> Option<String> {
         match hash_version(sid) {
-            Some(version) if version != 0 => Some(format!(
+            Some(version) if version != 0 => Some(tr_fmt!(
                 "这台电脑的 Windows 已改用新版的默认程序校验（HashVersion={version}），\
-                 旧的写法会被系统整个忽略，而新算法没有公开，所以不能替你设"
+                 旧的写法会被系统整个忽略，而新算法没有公开，所以不能替你设",
+                version = version
             )),
             _ => None,
         }
@@ -99,7 +101,7 @@ impl System for Real {
                 None,
                 CLSCTX_INPROC_SERVER,
             )
-            .map_err(|e| format!("没能向系统询问默认程序：{e}"))?;
+            .map_err(|e| tr_fmt!("没能向系统询问默认程序：{e}", e = e))?;
             match registration.QueryCurrentDefault(
                 PCWSTR(query.as_ptr()),
                 AT_FILEEXTENSION,
@@ -111,7 +113,7 @@ impl System for Real {
                     Ok(text)
                 }
                 Err(e) if e.code().0 == NO_ASSOCIATION => Ok(String::new()),
-                Err(e) => Err(format!("没能向系统询问默认程序：{e}")),
+                Err(e) => Err(tr_fmt!("没能向系统询问默认程序：{e}", e = e)),
             }
         }
     }
@@ -163,7 +165,7 @@ fn current_sid() -> Result<String, String> {
     // SAFETY: 只取当前进程自己的令牌；成功拿到的句柄在 `token_sid` 之后关掉，只关一次。
     unsafe {
         if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
-            return Err(format!(
+            return Err(tr_fmt!(
                 "没能取得当前用户的身份：{}",
                 std::io::Error::last_os_error()
             ));
@@ -178,16 +180,17 @@ fn current_sid() -> Result<String, String> {
 /// `token` 必须是有 `TOKEN_QUERY` 权限的有效令牌句柄。
 unsafe fn token_sid(token: HANDLE) -> Result<String, String> {
     let broken = |what: &str| {
-        format!(
-            "没能取得当前用户的身份（{what}）：{}",
-            std::io::Error::last_os_error()
+        tr_fmt!(
+            "没能取得当前用户的身份（{what}）：{error}",
+            what = what,
+            error = std::io::Error::last_os_error()
         )
     };
     // 先问要多大的缓冲区；这一问按约定是失败的，只为拿到 `needed`
     let mut needed = 0u32;
     GetTokenInformation(token, TokenUser, null_mut(), 0, &mut needed);
     if needed == 0 {
-        return Err(broken("令牌信息"));
+        return Err(broken(tr("令牌信息")));
     }
     // TOKEN_USER 里有指针，缓冲区要按 8 字节对齐，所以用 u64 来装
     let mut buf = vec![0u64; (needed as usize).div_ceil(8)];
@@ -199,7 +202,7 @@ unsafe fn token_sid(token: HANDLE) -> Result<String, String> {
         &mut needed,
     ) == 0
     {
-        return Err(broken("令牌信息"));
+        return Err(broken(tr("令牌信息")));
     }
     let user = &*buf.as_ptr().cast::<TOKEN_USER>();
     let mut text = null_mut();
@@ -216,7 +219,11 @@ unsafe fn token_sid(token: HANDLE) -> Result<String, String> {
 }
 
 fn fail(key: &str, code: Code) -> String {
-    format!("{key}：{}", std::io::Error::from_raw_os_error(code as i32))
+    tr_fmt!(
+        "{key}：{error}",
+        key = key,
+        error = std::io::Error::from_raw_os_error(code as i32)
+    )
 }
 
 /// 把某个扩展名的默认程序写成 `prog_id`，附上系统要的校验值。
@@ -237,8 +244,9 @@ fn write_choice(layout: &Layout, sid: &str, ext: &str, prog_id: &str) -> Result<
         }
         stamp = now;
     }
-    Err(format!(
-        "{key}：写入时时间一直在跨分钟，没能写出有效的校验值，请稍后再试"
+    Err(tr_fmt!(
+        "{key}：写入时时间一直在跨分钟，没能写出有效的校验值，请稍后再试",
+        key = key
     ))
 }
 
@@ -292,7 +300,7 @@ fn roll_back(layout: &Layout, sys: &dyn System, sid: &str, done: &[Undo]) -> Vec
         .filter_map(|undo| {
             put_back(layout, sys, sid, undo)
                 .err()
-                .map(|why| format!(".{}：{why}", undo.ext))
+                .map(|why| tr_fmt!(".{ext}：{why}", ext = undo.ext, why = why))
         })
         .collect();
     tidy_backup(layout);
@@ -304,9 +312,13 @@ fn roll_back(layout: &Layout, sys: &dyn System, sid: &str, done: &[Undo]) -> Vec
 fn abort(layout: &Layout, sys: &dyn System, sid: &str, done: &[Undo], why: String) -> String {
     let stuck = roll_back(layout, sys, sid, done);
     if stuck.is_empty() {
-        format!("{why}；已撤回刚才改的")
+        tr_fmt!("{why}；已撤回刚才改的", why = why)
     } else {
-        format!("{why}；撤回时又出错：{}", stuck.join("；"))
+        tr_fmt!(
+            "{why}；撤回时又出错：{stuck}",
+            why = why,
+            stuck = stuck.join(clause_sep())
+        )
     }
 }
 
@@ -330,10 +342,11 @@ pub(super) fn claim_with(
         .filter(|(family, _)| chosen.contains(family.id))
         .collect();
     if picks.is_empty() {
-        return Err("这个构建打不开所选的格式，没有可设的".into());
+        return Err(tr("这个构建打不开所选的格式，没有可设的").into());
     }
     // ProgID 与“可选的默认程序”条目得先在，系统才认
-    apply(&register_plan(layout, exe, enabled)).map_err(|e| format!("无法写入注册表：{e}"))?;
+    apply(&register_plan(layout, exe, enabled))
+        .map_err(|e| tr_fmt!("无法写入注册表：{e}", e = e))?;
 
     let mut result = Claimed::default();
     let mut done: Vec<Undo> = Vec::new();
@@ -389,13 +402,14 @@ pub(super) fn claim_with(
             Ok(now) if now.eq_ignore_ascii_case(&undo.ours) => result.set.push(undo.ext),
             Ok(now) => {
                 let shown = if now.is_empty() {
-                    "没有默认程序"
+                    tr("没有默认程序")
                 } else {
                     &now
                 };
-                result
-                    .refused
-                    .push((undo.ext.clone(), format!("系统认的仍是 {shown}")));
+                result.refused.push((
+                    undo.ext.clone(),
+                    tr_fmt!("系统认的仍是 {shown}", shown = shown),
+                ));
                 rejected.push(undo);
             }
             Err(why) => {
@@ -423,14 +437,17 @@ fn refused_everything(result: &Claimed) -> String {
         .refused
         .iter()
         .take(3)
-        .map(|(ext, why)| format!(".{ext}（{why}）"))
+        .map(|(ext, why)| tr_fmt!(".{ext}（{why}）", ext = ext, why = why))
         .collect();
-    let mut text = format!(
+    let mut text = tr_fmt!(
         "系统没有采用写进去的设置，已撤回：{}。这是实验性做法，在这台电脑上行不通",
-        shown.join("、")
+        shown.join(list_sep())
     );
     if !result.stuck.is_empty() {
-        text.push_str(&format!("；撤回时又出错：{}", result.stuck.join("；")));
+        text.push_str(&tr_fmt!(
+            "；撤回时又出错：{}",
+            result.stuck.join(clause_sep())
+        ));
     }
     text
 }

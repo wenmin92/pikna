@@ -3,6 +3,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use super::*;
+use crate::i18n::tests::has_cjk;
+use crate::i18n::{with_lang, Lang};
 
 fn filter(label: &str, exts: &[&str]) -> FileFilter {
     FileFilter::new(label, exts)
@@ -290,6 +292,28 @@ fn the_missing_program_hint_says_what_to_install() {
             "{hint}"
         );
     }
+}
+
+#[test]
+fn the_dialog_titles_and_the_missing_program_hint_read_in_english_too() {
+    with_lang(Lang::En, || {
+        assert_eq!(open_request().title(), "Open an image or archive");
+        assert_eq!(save_request(None).title(), "Save as");
+        assert_eq!(Request::Folder { start: None }.title(), "Choose a folder");
+        // 标题是写进外部程序的命令行的
+        let args = strings(zenity_args(&open_request(), None));
+        assert_eq!(args[1], "--title=Open an image or archive");
+        let hint = missing_hint();
+        assert!(!has_cjk(&hint), "{hint}");
+        if !cfg!(target_os = "macos") {
+            assert!(
+                hint.contains("zenity")
+                    && hint.contains("kdialog")
+                    && hint.contains("drag the file into the window"),
+                "{hint}"
+            );
+        }
+    });
 }
 
 /// 一条在当前平台上能跑的“输出一行字”的命令。

@@ -47,14 +47,20 @@ use report::{Claimed, Restored};
 
 use crate::archive;
 use crate::codec;
+#[cfg(not(windows))]
+use crate::i18n::tr;
+#[cfg(any(target_os = "macos", test))]
+use crate::i18n::tr_fmt;
+use crate::i18n::{n_, Msg};
 
 /// 一类文件：共用同一个 ProgID（`pikna.<id>`）与显示名的几个扩展名。
 pub struct Family {
     #[cfg_attr(not(windows), allow(dead_code))]
     pub id: &'static str,
     /// 资源管理器“类型”一栏显示的名字。只有 Windows 用得上。
+    /// 登记（写进注册表）时按当时的界面语言取字；之后换了语言，要重新登记才会跟着变。
     #[cfg_attr(not(windows), allow(dead_code))]
-    pub label: &'static str,
+    pub label: Msg,
     /// 小写、不含点；包含当前构建不一定打得开的（登记时会筛掉，撤销时要全部清掉）。
     pub exts: &'static [&'static str],
     /// 这一类文件的 MIME 类型：shared-mime-info 里的正式名字，加上常见的旧别名。
@@ -136,37 +142,37 @@ pub const OPEN_WITH_ONLY: &[&str] = &[
 pub const FAMILIES: &[Family] = &[
     Family {
         id: "png",
-        label: "PNG 图像",
+        label: n_("PNG 图像"),
         exts: &["png", "apng"],
         mimes: &["image/png", "image/apng"],
     },
     Family {
         id: "jpeg",
-        label: "JPEG 图像",
+        label: n_("JPEG 图像"),
         exts: &["jpg", "jpeg", "jpe", "jfif", "jif", "jfi", "mpo", "tbi"],
         mimes: &["image/jpeg"],
     },
     Family {
         id: "gif",
-        label: "GIF 图像",
+        label: n_("GIF 图像"),
         exts: &["gif"],
         mimes: &["image/gif"],
     },
     Family {
         id: "webp",
-        label: "WebP 图像",
+        label: n_("WebP 图像"),
         exts: &["webp"],
         mimes: &["image/webp"],
     },
     Family {
         id: "bmp",
-        label: "BMP 图像",
+        label: n_("BMP 图像"),
         exts: &["bmp", "dib"],
         mimes: &["image/bmp", "image/x-bmp"],
     },
     Family {
         id: "ico",
-        label: "图标与光标",
+        label: n_("图标与光标"),
         exts: &["ico", "cur"],
         mimes: &[
             "image/vnd.microsoft.icon",
@@ -176,7 +182,7 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         id: "icns",
-        label: "macOS 图标",
+        label: n_("macOS 图标"),
         exts: &["icns"],
         mimes: &["image/x-icns"],
     },
@@ -184,19 +190,19 @@ pub const FAMILIES: &[Family] = &[
     // 所以首项写成 application/ 开头的名字（同名测试用“首项是 image/”来认图片类别）
     Family {
         id: "ani",
-        label: "动画光标",
+        label: n_("动画光标"),
         exts: &["ani"],
         mimes: &["application/x-navi-animation"],
     },
     Family {
         id: "tga",
-        label: "TGA 图像",
+        label: n_("TGA 图像"),
         exts: &["tga", "icb", "vda", "vst"],
         mimes: &["image/x-tga", "image/x-targa"],
     },
     Family {
         id: "pnm",
-        label: "PNM 图像",
+        label: n_("PNM 图像"),
         exts: &["pbm", "pgm", "ppm", "pnm", "pam"],
         mimes: &[
             "image/x-portable-anymap",
@@ -208,25 +214,25 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         id: "qoi",
-        label: "QOI 图像",
+        label: n_("QOI 图像"),
         exts: &["qoi"],
         mimes: &["image/qoi", "image/x-qoi"],
     },
     Family {
         id: "tiff",
-        label: "TIFF 图像",
+        label: n_("TIFF 图像"),
         exts: &["tif", "tiff"],
         mimes: &["image/tiff"],
     },
     Family {
         id: "jxl",
-        label: "JPEG XL 图像",
+        label: n_("JPEG XL 图像"),
         exts: &["jxl"],
         mimes: &["image/jxl"],
     },
     Family {
         id: "heif",
-        label: "HEIF 图像",
+        label: n_("HEIF 图像"),
         exts: &["heic", "heif", "hif"],
         mimes: &[
             "image/heic",
@@ -237,25 +243,25 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         id: "avif",
-        label: "AVIF 图像",
+        label: n_("AVIF 图像"),
         exts: &["avif", "avifs"],
         mimes: &["image/avif", "image/avif-sequence"],
     },
     Family {
         id: "jxr",
-        label: "JPEG XR 图像",
+        label: n_("JPEG XR 图像"),
         exts: &["jxr", "wdp", "hdp"],
         mimes: &["image/jxr", "image/vnd.ms-photo"],
     },
     Family {
         id: "jpx",
-        label: "JPEG 2000 图像",
+        label: n_("JPEG 2000 图像"),
         exts: &["jp2", "j2k", "j2c", "jpc", "jpf", "jpx"],
         mimes: &["image/jp2", "image/jpx", "image/x-jp2-codestream"],
     },
     Family {
         id: "psd",
-        label: "Photoshop 文档",
+        label: n_("Photoshop 文档"),
         exts: &["psd", "psb", "psdt", "pdd"],
         mimes: &[
             "image/vnd.adobe.photoshop",
@@ -267,39 +273,39 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         id: "hdr",
-        label: "HDR 图像",
+        label: n_("HDR 图像"),
         exts: &["hdr", "pic", "pfm"],
         mimes: &["image/vnd.radiance", "image/x-hdr", "image/x-pfm"],
     },
     Family {
         id: "dds",
-        label: "DDS 贴图",
+        label: n_("DDS 贴图"),
         exts: &["dds"],
         mimes: &["image/vnd.ms-dds", "image/x-dds"],
     },
     Family {
         id: "ktx",
-        label: "KTX 贴图",
+        label: n_("KTX 贴图"),
         exts: &["ktx", "ktx2"],
         mimes: &["image/ktx", "image/ktx2"],
     },
     // 下面两类 shared-mime-info 里没有登记，名字是照惯例起的
     Family {
         id: "astc",
-        label: "ASTC 贴图",
+        label: n_("ASTC 贴图"),
         exts: &["astc"],
         mimes: &["image/x-astc"],
     },
     Family {
         id: "pkm",
-        label: "PKM 贴图",
+        label: n_("PKM 贴图"),
         exts: &["pkm"],
         mimes: &["image/x-pkm"],
     },
     // PVR（PowerVR 的贴图容器）：shared-mime-info 里没有登记，名字也是照惯例起的
     Family {
         id: "pvr",
-        label: "PVR 贴图",
+        label: n_("PVR 贴图"),
         exts: &["pvr"],
         mimes: &["image/x-pvr"],
     },
@@ -307,7 +313,7 @@ pub const FAMILIES: &[Family] = &[
     // 扩展名不专属于图片，所以只进“打开方式”（见 OPEN_WITH_ONLY），首项写成 application/ 开头的名字
     Family {
         id: "ccz",
-        label: "CCZ 压缩贴图",
+        label: n_("CCZ 压缩贴图"),
         exts: &["ccz"],
         mimes: &["application/x-ccz", "image/x-pvr-ccz"],
     },
@@ -315,76 +321,76 @@ pub const FAMILIES: &[Family] = &[
     // （见 OPEN_WITH_ONLY），首项写成 application/ 开头的名字；shared-mime-info 里没有登记，名字是照惯例起的
     Family {
         id: "basis",
-        label: "Basis Universal 贴图",
+        label: n_("Basis Universal 贴图"),
         exts: &["basis"],
         mimes: &["application/x-basis-universal", "image/x-basis"],
     },
     Family {
         id: "exr",
-        label: "OpenEXR 图像",
+        label: n_("OpenEXR 图像"),
         exts: &["exr"],
         mimes: &["image/aces", "image/x-exr"],
     },
     // DPX 与 Cineon：shared-mime-info 里没有登记，名字也是照惯例起的
     Family {
         id: "dpx",
-        label: "DPX 图像",
+        label: n_("DPX 图像"),
         exts: &["dpx"],
         mimes: &["image/x-dpx"],
     },
     Family {
         id: "cineon",
-        label: "Cineon 图像",
+        label: n_("Cineon 图像"),
         exts: &["cin", "cineon"],
         mimes: &["image/x-cineon"],
     },
     Family {
         id: "pcx",
-        label: "PCX 图像",
+        label: n_("PCX 图像"),
         exts: &["pcx"],
         mimes: &["image/vnd.zbrush.pcx", "image/x-pcx"],
     },
     // DCX（多页的 PCX，传真软件用的）：shared-mime-info 里没有登记，名字也是照惯例起的
     Family {
         id: "dcx",
-        label: "DCX 图像",
+        label: n_("DCX 图像"),
         exts: &["dcx"],
         mimes: &["image/x-dcx"],
     },
     Family {
         id: "sgi",
-        label: "SGI 图像",
+        label: n_("SGI 图像"),
         exts: &["sgi", "bw", "rgb", "rgba"],
         mimes: &["image/x-sgi", "image/sgi", "image/x-rgb"],
     },
     Family {
         id: "sun",
-        label: "Sun 光栅图像",
+        label: n_("Sun 光栅图像"),
         exts: &["ras", "sun"],
         mimes: &["image/x-cmu-raster", "image/x-sun-raster"],
     },
     Family {
         id: "xbm",
-        label: "XBM 图像",
+        label: n_("XBM 图像"),
         exts: &["xbm"],
         mimes: &["image/x-xbitmap", "image/x-xbm"],
     },
     Family {
         id: "xpm",
-        label: "XPM 图像",
+        label: n_("XPM 图像"),
         exts: &["xpm"],
         mimes: &["image/x-xpixmap", "image/x-xpm"],
     },
     Family {
         id: "wbmp",
-        label: "WBMP 图像",
+        label: n_("WBMP 图像"),
         exts: &["wbmp"],
         mimes: &["image/vnd.wap.wbmp"],
     },
     // X 窗口的截图：shared-mime-info 里的正式名字是 image/x-xwindowdump
     Family {
         id: "xwd",
-        label: "XWD 截图",
+        label: n_("XWD 截图"),
         exts: &["xwd"],
         mimes: &["image/x-xwindowdump", "image/x-xwd"],
     },
@@ -392,7 +398,7 @@ pub const FAMILIES: &[Family] = &[
     // 按内容里的 ILBM 或 PBM 认；.iff 也是 IFF 音频等别的 IFF 文件的扩展名，登记成默认程序时系统会先看内容
     Family {
         id: "ilbm",
-        label: "Amiga IFF 图像",
+        label: n_("Amiga IFF 图像"),
         exts: &["iff", "lbm", "ilbm"],
         mimes: &["image/x-ilbm", "image/x-iff"],
     },
@@ -400,7 +406,7 @@ pub const FAMILIES: &[Family] = &[
     // pikna 只画里面的位图，纯矢量的 PICT 会说明画不出来；但 Windows 与 Linux 上几乎没有别的看图软件认它，所以照常列成默认
     Family {
         id: "pict",
-        label: "Mac PICT 图像",
+        label: n_("Mac PICT 图像"),
         exts: &["pict", "pct"],
         mimes: &["image/x-pict"],
     },
@@ -409,7 +415,7 @@ pub const FAMILIES: &[Family] = &[
     // application/fits（别名 image/fits、image/x-fits），按文件头的 SIMPLE  = 认，与 pikna 自己的判断一致
     Family {
         id: "fits",
-        label: "FITS 天文图像",
+        label: n_("FITS 天文图像"),
         exts: &["fits", "fit", "fts"],
         mimes: &["application/fits", "image/fits", "image/x-fits"],
     },
@@ -417,20 +423,20 @@ pub const FAMILIES: &[Family] = &[
     // 名字是照惯例起的（ImageMagick 的 PCD 用 image/x-photo-cd）
     Family {
         id: "pcd",
-        label: "Photo CD 图像",
+        label: n_("Photo CD 图像"),
         exts: &["pcd"],
         mimes: &["application/x-photo-cd", "image/x-photo-cd"],
     },
     Family {
         id: "svg",
-        label: "SVG 矢量图",
+        label: n_("SVG 矢量图"),
         exts: &["svg", "svgz"],
         mimes: &["image/svg+xml", "image/svg+xml-compressed"],
     },
     // 只有 Windows 打得开（借系统的 GDI+），别的系统上这一类不会登记
     Family {
         id: "emf",
-        label: "Windows 图元文件",
+        label: n_("Windows 图元文件"),
         exts: &["emf", "wmf", "emz", "wmz"],
         mimes: &[
             "image/emf",
@@ -444,13 +450,13 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         id: "pdf",
-        label: "PDF 文档",
+        label: n_("PDF 文档"),
         exts: &["pdf"],
         mimes: &["application/pdf", "application/x-pdf"],
     },
     Family {
         id: "ai",
-        label: "Illustrator 文档",
+        label: n_("Illustrator 文档"),
         exts: &["ai"],
         mimes: &[
             "application/illustrator",
@@ -459,7 +465,7 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         id: "eps",
-        label: "EPS 图像",
+        label: n_("EPS 图像"),
         exts: &["eps", "epsf", "epsi"],
         // 这一类只进“打开方式”（见 OPEN_WITH_ONLY），所以首项写成 application/ 开头的别名：
         // 同名测试用“首项是 image/”来认图片类别，EPS 不算在内
@@ -474,43 +480,43 @@ pub const FAMILIES: &[Family] = &[
     // 同名测试用“首项是 image/”来认图片类别，它们不算在内。shared-mime-info 里没有登记的，名字是照惯例起的
     Family {
         id: "ora",
-        label: "OpenRaster 图像",
+        label: n_("OpenRaster 图像"),
         exts: &["ora"],
         mimes: &["application/x-openraster", "image/openraster"],
     },
     Family {
         id: "kra",
-        label: "Krita 文档",
+        label: n_("Krita 文档"),
         exts: &["kra"],
         mimes: &["application/x-krita", "application/vnd.krita"],
     },
     Family {
         id: "procreate",
-        label: "Procreate 作品",
+        label: n_("Procreate 作品"),
         exts: &["procreate"],
         mimes: &["application/x-procreate", "application/vnd.procreate"],
     },
     Family {
         id: "sketch",
-        label: "Sketch 文档",
+        label: n_("Sketch 文档"),
         exts: &["sketch"],
         mimes: &["application/x-sketch", "application/vnd.sketch"],
     },
     Family {
         id: "xd",
-        label: "Adobe XD 文档",
+        label: n_("Adobe XD 文档"),
         exts: &["xd"],
         mimes: &["application/vnd.adobe.xd", "application/x-adobe-xd"],
     },
     Family {
         id: "fig",
-        label: "Figma 文档",
+        label: n_("Figma 文档"),
         exts: &["fig"],
         mimes: &["application/x-figma", "application/vnd.figma"],
     },
     Family {
         id: "cdr",
-        label: "CorelDRAW 文档",
+        label: n_("CorelDRAW 文档"),
         exts: &["cdr", "cdt"],
         mimes: &[
             "application/vnd.corel-draw",
@@ -523,7 +529,7 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         id: "affinity",
-        label: "Affinity 文档",
+        label: n_("Affinity 文档"),
         exts: &["afphoto", "afdesign", "afpub"],
         mimes: &[
             "application/x-affinity-photo",
@@ -533,13 +539,13 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         id: "pdn",
-        label: "Paint.NET 图像",
+        label: n_("Paint.NET 图像"),
         exts: &["pdn"],
         mimes: &["application/x-paintdotnet", "image/x-paintnet"],
     },
     Family {
         id: "clip",
-        label: "Clip Studio 文档",
+        label: n_("Clip Studio 文档"),
         exts: &["clip"],
         mimes: &[
             "application/x-clip-studio-paint",
@@ -548,13 +554,13 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         id: "indd",
-        label: "InDesign 文档",
+        label: n_("InDesign 文档"),
         exts: &["indd", "indt"],
         mimes: &["application/x-indesign", "application/vnd.adobe.indesign"],
     },
     Family {
         id: "xcf",
-        label: "GIMP 图像",
+        label: n_("GIMP 图像"),
         exts: &["xcf", "xcfgz"],
         // shared-mime-info 里的正式名字是 image/x-xcf 与 image/x-compressed-xcf；同上，首项写成 application/ 开头的别名
         mimes: &["application/x-xcf", "image/x-xcf", "image/x-compressed-xcf"],
@@ -563,13 +569,13 @@ pub const FAMILIES: &[Family] = &[
     // 同上，只进“打开方式”，首项写成 application/ 开头的别名
     Family {
         id: "gbr",
-        label: "GIMP 笔刷",
+        label: n_("GIMP 笔刷"),
         exts: &["gbr"],
         mimes: &["application/x-gimp-gbr", "image/x-gimp-gbr"],
     },
     Family {
         id: "pat",
-        label: "GIMP 图案",
+        label: n_("GIMP 图案"),
         exts: &["pat"],
         mimes: &["application/x-gimp-pat", "image/x-gimp-pat"],
     },
@@ -577,7 +583,7 @@ pub const FAMILIES: &[Family] = &[
     // 同上，只进“打开方式”（做 Source 模组的人有自己的 VTFEdit），首项写成 application/ 开头的别名
     Family {
         id: "vtf",
-        label: "Valve VTF 贴图",
+        label: n_("Valve VTF 贴图"),
         exts: &["vtf"],
         mimes: &["application/x-vtf", "image/x-vtf"],
     },
@@ -585,7 +591,7 @@ pub const FAMILIES: &[Family] = &[
     // 注意 .blp 也是 GNOME 的 Blueprint 界面描述文件的扩展名，更不该抢成默认
     Family {
         id: "blp",
-        label: "Blizzard BLP 贴图",
+        label: n_("Blizzard BLP 贴图"),
         exts: &["blp"],
         mimes: &["application/x-blp", "image/x-blp"],
     },
@@ -595,19 +601,19 @@ pub const FAMILIES: &[Family] = &[
     // 也都只进“打开方式”，首项写成 application/ 开头的别名，名字是照惯例起的
     Family {
         id: "tim",
-        label: "PlayStation TIM 贴图",
+        label: n_("PlayStation TIM 贴图"),
         exts: &["tim"],
         mimes: &["application/x-tim", "image/x-tim"],
     },
     Family {
         id: "msp",
-        label: "Windows 画图 MSP",
+        label: n_("Windows 画图 MSP"),
         exts: &["msp"],
         mimes: &["application/x-msp-paint", "image/x-msp"],
     },
     Family {
         id: "macpaint",
-        label: "MacPaint 图像",
+        label: n_("MacPaint 图像"),
         exts: &["mac", "pntg"],
         mimes: &["application/x-macpaint", "image/x-macpaint"],
     },
@@ -615,7 +621,7 @@ pub const FAMILIES: &[Family] = &[
     // 同上，首项写成 application/ 开头的别名（video/x-fli 与 video/x-flc 是常见的旧写法）
     Family {
         id: "flic",
-        label: "Autodesk FLIC 动画",
+        label: n_("Autodesk FLIC 动画"),
         exts: &["fli", "flc"],
         mimes: &[
             "application/x-flic",
@@ -628,33 +634,33 @@ pub const FAMILIES: &[Family] = &[
     // 只进“打开方式”
     Family {
         id: "wal",
-        label: "Quake II WAL 贴图",
+        label: n_("Quake II WAL 贴图"),
         exts: &["wal"],
         mimes: &["application/x-quake2-wal", "image/x-quake2-wal"],
     },
     Family {
         id: "aseprite",
-        label: "Aseprite 像素画",
+        label: n_("Aseprite 像素画"),
         exts: &["ase", "aseprite"],
         // shared-mime-info 里没有登记；同上，首项写成 application/ 开头的别名，名字是照惯例起的
         mimes: &["application/x-aseprite", "image/x-aseprite"],
     },
     Family {
         id: "blender",
-        label: "Blender 场景",
+        label: n_("Blender 场景"),
         exts: &["blend"],
         // shared-mime-info 里的正式名字就是 application/x-blender
         mimes: &["application/x-blender"],
     },
     Family {
         id: "raw",
-        label: "相机原片",
+        label: n_("相机原片"),
         exts: codec::RAW_EXTS,
         mimes: RAW_MIMES,
     },
     Family {
         id: "comic",
-        label: "漫画压缩包",
+        label: n_("漫画压缩包"),
         exts: &["cbz", "cbr", "cb7", "cbt"],
         mimes: &[
             "application/vnd.comicbook+zip",
@@ -696,7 +702,7 @@ pub fn register(exe: &std::path::Path) -> Result<String, String> {
 #[cfg(target_os = "macos")]
 pub fn unregister() -> Result<String, String> {
     Ok(
-        "macOS 上没有登记过什么，也就没有要撤销的；要换回原来的默认程序，在访达里重新选一遍。\n"
+        tr("macOS 上没有登记过什么，也就没有要撤销的；要换回原来的默认程序，在访达里重新选一遍。\n")
             .to_string(),
     )
 }
@@ -751,12 +757,12 @@ pub fn backed_up() -> usize {
 
 #[cfg(not(windows))]
 fn claim_unsupported() -> String {
-    "一键设为默认只有 Windows 上有".into()
+    tr("一键设为默认只有 Windows 上有").into()
 }
 
 #[cfg(not(any(windows, unix)))]
 fn unsupported() -> String {
-    "这个系统暂不支持登记默认程序".into()
+    tr("这个系统暂不支持登记默认程序").into()
 }
 
 /// 可执行文件所在的应用包（`X.app/Contents/MacOS/pikna` 里的 `X.app`）；不在应用包里是 `None`。
@@ -782,14 +788,12 @@ fn finder_steps(exe: &std::path::Path) -> String {
 
 #[cfg(any(target_os = "macos", test))]
 fn steps(in_bundle: bool) -> String {
-    const STEPS: &str =
-        "在访达里选中一张图片，按 ⌘I 打开“显示简介”，把“打开方式”选成 Pikna，再点“全部更改…”";
+    const STEPS: Msg =
+        n_("在访达里选中一张图片，按 ⌘I 打开“显示简介”，把“打开方式”选成 Pikna，再点“全部更改…”");
     if in_bundle {
-        format!("macOS 的默认程序由访达来设：{STEPS}")
+        tr_fmt!("macOS 的默认程序由访达来设：{STEPS}", STEPS = STEPS)
     } else {
-        format!(
-            "现在运行的是裸的可执行文件，访达的“打开方式”里没有它；要先用应用包（见安装指南），再{STEPS}"
-        )
+        tr_fmt!("现在运行的是裸的可执行文件，访达的“打开方式”里没有它；要先用应用包（见安装指南），再{STEPS}", STEPS = STEPS)
     }
 }
 
@@ -798,6 +802,8 @@ mod tests {
     use std::collections::HashSet;
 
     use super::*;
+    use crate::i18n::tests::has_cjk;
+    use crate::i18n::{with_lang, Lang};
 
     #[test]
     fn every_openable_extension_has_a_family() {
@@ -819,7 +825,7 @@ mod tests {
                 "ProgID 后缀要用小写字母：{}",
                 family.id
             );
-            assert!(!family.label.is_empty());
+            assert!(!family.label.zh().is_empty());
             for ext in family.exts {
                 assert!(exts.insert(*ext), "扩展名 {ext} 出现在不止一个类别里");
                 assert!(
@@ -875,6 +881,46 @@ mod tests {
         }
         assert!(!inside.contains("裸的"), "{inside}");
         assert!(bare.contains("裸的") && bare.contains("应用包"), "{bare}");
+    }
+
+    #[test]
+    fn the_finder_steps_read_in_english_too() {
+        with_lang(Lang::En, || {
+            let inside = steps(true);
+            let bare = steps(false);
+            for text in [&inside, &bare] {
+                assert!(text.contains("⌘I") && text.contains("Change All"), "{text}");
+                assert!(!text.contains('\n'), "要能放进一行信息条：{text}");
+                assert!(!has_cjk(text), "{text}");
+            }
+            assert!(
+                inside.starts_with("On macOS the default app is set in Finder: select an image"),
+                "{inside}"
+            );
+            assert!(!inside.contains("bare"), "{inside}");
+            assert!(
+                bare.contains("bare executable") && bare.contains("app bundle"),
+                "{bare}"
+            );
+            // 两句里的步骤是同一句，接在不同的前半句后面
+            assert!(bare.ends_with("click “Change All…”"), "{bare}");
+        });
+    }
+
+    #[test]
+    fn every_family_has_its_own_english_name_without_chinese_in_it() {
+        with_lang(Lang::En, || {
+            let mut seen = HashSet::new();
+            for family in FAMILIES {
+                let label = family.label.tr();
+                assert!(
+                    !label.is_empty() && !has_cjk(label),
+                    "{}：{label}",
+                    family.id
+                );
+                assert!(seen.insert(label), "英文名重复：{label}");
+            }
+        });
     }
 
     #[cfg(unix)]

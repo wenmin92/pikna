@@ -118,7 +118,8 @@ fn info_plist() -> String {
     out.push_str("  <key>CFBundleDocumentTypes</key>\n  <array>\n");
     document_type(&mut out, "图像", "Alternate", &[], &["public.image"]);
     for Family { label, exts, .. } in FAMILIES {
-        document_type(&mut out, label, "Alternate", exts, &[]);
+        // 提交在仓库里的 Info.plist 是中文类型名，生成时取中文原文（不随界面语言变）
+        document_type(&mut out, label.zh(), "Alternate", exts, &[]);
     }
     let archives = archive_extensions();
     document_type(&mut out, "压缩包", "None", &archives, &[]);

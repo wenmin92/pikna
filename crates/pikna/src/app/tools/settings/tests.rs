@@ -2127,8 +2127,12 @@ fn every_preset_has_its_own_tick_with_its_members_in_the_label() {
     for (k, preset) in PRESETS.iter().enumerate() {
         match rig.tool.form.field(defaults::FIRST + k) {
             Some(Field::Check(check)) => {
-                assert!(check.label.starts_with(preset.label), "{}", check.label);
-                assert!(check.label.contains(preset.members), "{}", check.label);
+                assert!(
+                    check.label.starts_with(preset.label.zh()),
+                    "{}",
+                    check.label
+                );
+                assert!(check.label.contains(preset.members.zh()), "{}", check.label);
             }
             other => panic!("{} 的勾选框丢了：{other:?}", preset.id),
         }
@@ -2378,12 +2382,41 @@ fn the_general_keys_and_tools_pages_read_in_english_without_chinese_left_over() 
             let left = lines_with_chinese(&rig);
             assert!(left.is_empty(), "{page:?}：{left:#?}");
         }
-        // 每一组也一样。“默认程序”页的格式名与说明在 `platform::assoc` 里，还没迁移（见 #9），先不查
-        for node in nodes().into_iter().filter(|n| n.page() != Page::Defaults) {
+        // 每一组也一样（“默认程序”页在 Windows 的导航树里，也在这里查）
+        for node in nodes() {
             rig.node(node);
             let left = lines_with_chinese(&rig);
             assert!(left.is_empty(), "{node:?}：{left:#?}");
         }
+        // 这一页在哪个系统上都建得出来，不只在有它的系统上查
+        for text in ["", "[default_app]\nformats = \"photos raw svg -gif\"\n"] {
+            let rig = Rig::defaults(text);
+            let left = lines_with_chinese(&rig);
+            assert!(left.is_empty(), "默认程序页 {text:?}：{left:#?}");
+        }
+    });
+}
+
+#[test]
+fn the_defaults_page_reads_in_english_with_each_group_and_what_is_in_it() {
+    with_lang(Lang::En, || {
+        let rig = Rig::defaults("");
+        for (k, preset) in PRESETS.iter().enumerate() {
+            match rig.tool.form.field(defaults::FIRST + k) {
+                Some(Field::Check(check)) => {
+                    assert_eq!(
+                        check.label,
+                        format!("{} ({})", preset.label.tr(), preset.members.tr())
+                    );
+                    assert!(!has_cjk(&check.label), "{}", check.label);
+                }
+                other => panic!("{} 的勾选框丢了：{other:?}", preset.id),
+            }
+        }
+        // 底下的提示：按这一回勾了几种说，永远两行
+        let note = defaults_note(&rig);
+        assert!(note.starts_with("Will be set to 6 formats ("), "{note}");
+        assert_eq!(note.lines().count(), 2, "{note:?}");
     });
 }
 

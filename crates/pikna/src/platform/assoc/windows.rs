@@ -30,11 +30,12 @@ use windows_sys::Win32::{
 use super::claim;
 use super::regkit::{delete_tree, delete_value, set_value, Data};
 use super::{enabled_families, Family, FAMILIES, OPEN_WITH_ONLY};
+use crate::i18n::{n_, tr, tr_fmt, Msg};
 use crate::platform::wide;
 
 /// 在“默认应用”里登记的名字，同时是 `Software\<名字>` 与 `RegisteredApplications` 里的值名。
 pub(super) const APP_NAME: &str = "pikna";
-const DESCRIPTION: &str = "小巧、快速的看图软件";
+const DESCRIPTION: Msg = n_("小巧、快速的看图软件");
 
 /// 注册表树的位置（相对 `HKEY_CURRENT_USER`）。
 /// 正式用 `Software`；测试换成一棵私有的子树，免得动到真实的文件关联。
@@ -158,7 +159,7 @@ pub(super) fn register_plan(
         text(&format!(r"{app}\shell\open\command"), None, &command),
         // 设置“默认应用”列表里的条目
         text(&caps, Some("ApplicationName"), APP_NAME),
-        text(&caps, Some("ApplicationDescription"), DESCRIPTION),
+        text(&caps, Some("ApplicationDescription"), DESCRIPTION.tr()),
         text(&caps, Some("ApplicationIcon"), &icon),
         text(&layout.registered_apps(), Some(APP_NAME), &caps),
         // 先清掉上一次登记留下的类型：这一次要列哪些以现在的构建与名单为准，旧的不该赖着
@@ -169,7 +170,7 @@ pub(super) fn register_plan(
     for (family, exts) in families {
         let id = prog_id(family);
         let class = format!(r"{classes}\{id}");
-        ops.push(text(&class, None, family.label));
+        ops.push(text(&class, None, family.label.tr()));
         ops.push(text(&format!(r"{class}\DefaultIcon"), None, &icon));
         ops.push(text(
             &format!(r"{class}\shell\open\command"),
@@ -233,7 +234,13 @@ pub(super) fn apply(ops: &[Op]) -> Result<(), String> {
             Op::DeleteValue { key, name } => (key, delete_value(key, name)),
             Op::DeleteTree { key } => (key, delete_tree(key)),
         };
-        result.map_err(|code| format!("{key}：{}", io::Error::from_raw_os_error(code as i32)))?;
+        result.map_err(|code| {
+            tr_fmt!(
+                "{key}：{error}",
+                key = key,
+                error = io::Error::from_raw_os_error(code as i32)
+            )
+        })?;
     }
     Ok(())
 }
@@ -280,22 +287,24 @@ fn is_windows_11(build: Option<u32>) -> bool {
 /// 登记完、设置页打开之后，信息条上那一句：最后一步怎么点最省事。
 fn hint_for(build: Option<u32>) -> &'static str {
     if is_windows_11(build) {
-        "已登记。设置页里把 .jpg、.png 等格式逐个点一下，选成 pikna"
+        tr("已登记。设置页里把 .jpg、.png 等格式逐个点一下，选成 pikna")
     } else {
-        "已登记。设置页里点“照片查看器”选 pikna，常见格式大多一次就换好"
+        tr("已登记。设置页里点“照片查看器”选 pikna，常见格式大多一次就换好")
     }
 }
 
 /// 同一件事给命令行看的完整说法，包括为什么不能一键全设。
 fn steps_for(build: Option<u32>) -> &'static str {
     if is_windows_11(build) {
-        "请在“设置 → 应用 → 默认应用 → pikna”里，点某种类型（如 .jpg）那一行，在列表里选 pikna 并确认；\
+        tr("请在“设置 → 应用 → 默认应用 → pikna”里，点某种类型（如 .jpg）那一行，在列表里选 pikna 并确认；\
          常用的几种做完就行，其余的用到时右键“打开方式”也能选。\
-         Windows 11 没有“全部设为默认”的按钮（只有浏览器有），只能逐个来。\n"
+         Windows 11 没有“全部设为默认”的按钮（只有浏览器有），只能逐个来。\n")
     } else {
-        "请在“设置 → 应用 → 默认应用”里点“照片查看器”，在列表里选 pikna：\
+        tr(
+            "请在“设置 → 应用 → 默认应用”里点“照片查看器”，在列表里选 pikna：\
          JPG、PNG、BMP、GIF、TIFF 等常见格式大多一次就换好；\
-         没换到的，再点同一页最下面的“按文件类型选择默认应用”逐个选。\n"
+         没换到的，再点同一页最下面的“按文件类型选择默认应用”逐个选。\n",
+        )
     }
 }
 
@@ -314,22 +323,24 @@ fn report(exe: &Path, families: &[(&Family, Vec<&str>)], build: Option<u32>) -> 
             .collect()
     };
     let (offered, open_only) = (names(true), names(false));
-    let mut text = format!(
+    let mut text = tr_fmt!(
         "已把 pikna 登记为可选的默认看图软件（只改了当前用户的注册表，没有动系统文件）。\n\
-         程序：{}\n\
-         “默认应用”里可选的类型：{} 种（{}）\n",
-        exe.display(),
-        offered.len(),
-        offered.join(" ")
+         程序：{exe}\n\
+         “默认应用”里可选的类型：{count} 种（{list}）\n",
+        exe = exe.display(),
+        count = offered.len(),
+        list = offered.join(" ")
     );
     if !open_only.is_empty() {
-        text.push_str(&format!(
-            "只放进右键“打开方式”的类型：{} 种（{}），它们另有自己的默认程序，不去抢\n",
-            open_only.len(),
-            open_only.join(" ")
+        text.push_str(&tr_fmt!(
+            "只放进右键“打开方式”的类型：{count} 种（{list}），它们另有自己的默认程序，不去抢\n",
+            count = open_only.len(),
+            list = open_only.join(" ")
         ));
     }
-    text.push_str("还差最后一步：Windows 不允许程序替你决定默认程序，要你自己点一下。\n");
+    text.push_str(tr(
+        "还差最后一步：Windows 不允许程序替你决定默认程序，要你自己点一下。\n",
+    ));
     text.push_str(steps_for(build));
     text
 }
@@ -338,7 +349,7 @@ fn report(exe: &Path, families: &[(&Family, Vec<&str>)], build: Option<u32>) -> 
 pub fn register(exe: &Path) -> Result<String, String> {
     let families = enabled_families();
     apply(&register_plan(&Layout::real(), exe, &families))
-        .map_err(|e| format!("无法写入注册表：{e}"))?;
+        .map_err(|e| tr_fmt!("无法写入注册表：{e}", e = e))?;
     notify_shell();
     Ok(report(exe, &families, windows_build()))
 }
@@ -347,18 +358,18 @@ pub fn register(exe: &Path) -> Result<String, String> {
 /// 用 `set-default` 设过的默认程序先换回原来的：登记一删，备份也跟着没了。
 pub fn unregister() -> Result<String, String> {
     let restored = claim::restore();
-    apply(&unregister_plan(&Layout::real())).map_err(|e| format!("无法清理注册表：{e}"))?;
+    apply(&unregister_plan(&Layout::real())).map_err(|e| tr_fmt!("无法清理注册表：{e}", e = e))?;
     notify_shell();
-    let mut text = String::from("已撤销 pikna 的默认程序登记。\n");
+    let mut text = String::from(tr("已撤销 pikna 的默认程序登记。\n"));
     match restored {
         Ok(done) if !done.is_empty() => text.push_str(&done.report()),
         Ok(_) => {}
-        Err(why) => text.push_str(&format!("换回原来的默认程序时出错：{why}\n")),
+        Err(why) => text.push_str(&tr_fmt!("换回原来的默认程序时出错：{why}\n", why = why)),
     }
-    text.push_str(
+    text.push_str(tr(
         "如果你曾在“默认应用”里自己把某些类型设成了 pikna，那些类型现在会回到“请选择应用”，\
          到设置里重新选一个即可。\n",
-    );
+    ));
     Ok(text)
 }
 
@@ -383,7 +394,7 @@ pub fn open_settings() -> Result<(), String> {
     if handle as isize > 32 {
         Ok(())
     } else {
-        Err("没能自动打开设置页，请手动打开“设置 → 应用 → 默认应用”".into())
+        Err(tr("没能自动打开设置页，请手动打开“设置 → 应用 → 默认应用”").into())
     }
 }
 
@@ -394,6 +405,8 @@ mod tests {
     use super::super::regkit::{key_exists, read_text, value_exists};
     use super::super::sandbox::Sandbox;
     use super::*;
+    use crate::i18n::tests::has_cjk;
+    use crate::i18n::{with_lang, Lang};
 
     fn exe() -> PathBuf {
         PathBuf::from(r"C:\Program Files\pikna\pikna.exe")
@@ -454,7 +467,7 @@ mod tests {
             let id = format!("pikna.{}", family.id);
             assert_eq!(
                 text_at(&plan, &format!(r"Software\Classes\{id}"), None),
-                Some(family.label)
+                Some(family.label.tr())
             );
             for ext in exts {
                 let key = format!(r"Software\Classes\.{ext}\OpenWithProgids");
@@ -500,7 +513,7 @@ mod tests {
         assert_eq!(text_at(&plan, caps, Some("ApplicationName")), Some("pikna"));
         assert_eq!(
             text_at(&plan, caps, Some("ApplicationDescription")),
-            Some(DESCRIPTION)
+            Some(DESCRIPTION.tr())
         );
         assert!(text_at(&plan, caps, Some("ApplicationIcon")).is_some_and(|i| i.ends_with(",0")));
     }
@@ -583,6 +596,53 @@ mod tests {
     }
 
     #[test]
+    fn in_english_the_last_step_is_explained_for_the_systems_version() {
+        with_lang(Lang::En, || {
+            for build in [Some(19045), None] {
+                assert!(hint_for(build).contains("“Photo Viewer”"), "{build:?}");
+                assert!(steps_for(build).contains("“Photo Viewer”"), "{build:?}");
+            }
+            for build in [Some(22000), Some(26100)] {
+                assert!(!hint_for(build).contains("Photo Viewer"), "{build:?}");
+                assert!(hint_for(build).contains("click each of .jpg"), "{build:?}");
+                assert!(
+                    steps_for(build).contains("no “Set all as default” button"),
+                    "{build:?}"
+                );
+            }
+            assert!(!hint_for(Some(19045)).contains('\n'));
+            for build in [Some(19045), Some(26100)] {
+                assert!(steps_for(build).ends_with(".\n"), "{build:?}");
+                for text in [hint_for(build), steps_for(build)] {
+                    assert!(!has_cjk(text), "{text}");
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn the_registered_names_follow_the_language_at_registration_time() {
+        let caps = r"Software\pikna\Capabilities";
+        let png = r"Software\Classes\pikna.png";
+        let zh = real_plan();
+        assert_eq!(text_at(&zh, png, None), Some("PNG 图像"));
+        assert_eq!(
+            text_at(&zh, caps, Some("ApplicationDescription")),
+            Some("小巧、快速的看图软件")
+        );
+        with_lang(Lang::En, || {
+            let en = real_plan();
+            assert_eq!(text_at(&en, png, None), Some("PNG image"));
+            assert_eq!(
+                text_at(&en, caps, Some("ApplicationDescription")),
+                Some("A tiny, fast image viewer")
+            );
+            // 程序名不翻译
+            assert_eq!(text_at(&en, caps, Some("ApplicationName")), Some("pikna"));
+        });
+    }
+
+    #[test]
     fn the_system_version_can_be_read_here() {
         // 能跑 Rust 程序的 Windows 都不早于 Windows 10 的 10240
         assert!(windows_build().is_some_and(|build| build >= 10_240));
@@ -611,6 +671,30 @@ mod tests {
             .filter(|(family, _)| offered_as_default(family))
             .collect();
         assert!(!report(&exe(), &photos, Some(26100)).contains("“打开方式”的类型"));
+    }
+
+    #[test]
+    fn the_report_reads_in_english_too() {
+        with_lang(Lang::En, || {
+            let families = every_family();
+            let text = report(&exe(), &families, Some(19045));
+            assert!(
+                text.starts_with("pikna has been registered as a selectable default image viewer"),
+                "{text}"
+            );
+            assert!(text.contains(r"C:\Program Files\pikna\pikna.exe"), "{text}");
+            assert!(
+                text.contains("Types selectable in “Default apps”: "),
+                "{text}"
+            );
+            assert!(
+                text.contains("Types only added to the right-click “Open with”: "),
+                "{text}"
+            );
+            assert!(text.contains("One last step"), "{text}");
+            assert!(text.contains("“Photo Viewer”"), "{text}");
+            assert!(!has_cjk(&text), "{text}");
+        });
     }
 
     /// 撤销要覆盖登记写下的每一处：要么整棵树删掉，要么把那个值删掉。
