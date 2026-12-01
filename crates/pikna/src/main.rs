@@ -21,6 +21,7 @@ mod frames;
 mod fuzz;
 mod guard;
 mod guide;
+mod i18n;
 mod instance;
 mod jobs;
 mod keymap;
@@ -81,6 +82,7 @@ fn is_process_serial(arg: &OsStr) -> bool {
 
 fn main() -> ExitCode {
     guard::install_hook();
+    i18n::init();
     let args: Vec<OsString> = std::env::args_os()
         .skip(1)
         .filter(|arg| !(cfg!(target_os = "macos") && is_process_serial(arg)))

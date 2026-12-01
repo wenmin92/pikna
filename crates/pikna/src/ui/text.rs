@@ -4,6 +4,7 @@
 //!   映射后只有用到的页才会被系统调入（实测解析 < 1 ms，常驻增量不到 1 MB）。
 //! - 第一次需要某个字体时才打开它；一直不画文字（多数时候都是）就不会碰字体文件。
 //! - 候选字体按优先级排列，缺字的字符依次往后找，所有字体都没有才画第一个字体的“缺字框”。
+//!   界面是中文时中日韩字体排在前面，其他语言则先用西文字体（原因见 `ordered`）。
 //! - 排版只做最简单的从左到右：字形原点取整，不做字距调整、连字与双向文字。
 
 use std::collections::HashMap;
@@ -15,6 +16,7 @@ use ab_glyph::{point, Font, FontRef, GlyphId, PxScale, ScaleFont};
 use memmap2::Mmap;
 
 use super::canvas::Canvas;
+use crate::i18n::{lang, Lang};
 
 enum Slot {
     Pending(PathBuf, u32),
@@ -220,19 +222,31 @@ fn candidates() -> Vec<(PathBuf, u32)> {
         .or_else(|| std::env::var_os("windir"))
         .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
     let dir = root.join("Fonts");
-    // 微软雅黑兼顾拉丁文与简体中文；其后依次补日文、韩文、繁体、宋体，最后是纯西文字体
-    [
-        "msyh.ttc",
-        "YuGothM.ttc",
-        "malgun.ttf",
-        "msjh.ttc",
-        "simsun.ttc",
-        "segoeui.ttf",
-        "arial.ttf",
-    ]
-    .iter()
-    .map(|f| (dir.join(f), 0))
-    .collect()
+    let files = |names: &[&str]| -> Vec<(PathBuf, u32)> {
+        names.iter().map(|f| (dir.join(f), 0)).collect()
+    };
+    // 微软雅黑兼顾拉丁文与简体中文；其后依次补日文、韩文、繁体、宋体。纯西文字体另放
+    ordered(
+        files(&[
+            "msyh.ttc",
+            "YuGothM.ttc",
+            "malgun.ttf",
+            "msjh.ttc",
+            "simsun.ttc",
+        ]),
+        files(&["segoeui.ttf", "arial.ttf"]),
+    )
+}
+
+/// 界面语言决定先用哪一类字体。中文界面先用中日韩字体（它们兼顾拉丁文）；其他语言先用西文字体：
+/// 中日韩字体里的弯引号与撇号是全角的，英文句子里会出现“image’ s”那样的大空隙。
+/// 汉字照旧由后面的字体补，所以文件名里的汉字不受影响。
+fn ordered(cjk: Vec<(PathBuf, u32)>, latin: Vec<(PathBuf, u32)>) -> Vec<(PathBuf, u32)> {
+    if lang() == Lang::Zh {
+        [cjk, latin].concat()
+    } else {
+        [latin, cjk].concat()
+    }
 }
 
 /// 候选字体（文件，字体集合内序号），按优先级排列。
@@ -240,22 +254,22 @@ fn candidates() -> Vec<(PathBuf, u32)> {
 /// 非 Windows 的路径来自各发行版的常见位置，尚未在实机上验证；找不到字体时界面只是不显示文字。
 #[cfg(not(windows))]
 fn candidates() -> Vec<(PathBuf, u32)> {
-    let lang = ["LC_ALL", "LC_MESSAGES", "LANG"]
+    let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
         .iter()
         .find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()))
         .unwrap_or_default()
         .to_ascii_lowercase();
     // Noto CJK 的字体集合里依次是：日、韩、简、繁、港
-    let noto = if lang.starts_with("ja") {
+    let noto = if locale.starts_with("ja") {
         0
-    } else if lang.starts_with("ko") {
+    } else if locale.starts_with("ko") {
         1
-    } else if lang.starts_with("zh_tw") || lang.starts_with("zh_hk") {
+    } else if locale.starts_with("zh_tw") || locale.starts_with("zh_hk") {
         3
     } else {
         2
     };
-    let mut list: Vec<(PathBuf, u32)> = [
+    let mut cjk: Vec<(PathBuf, u32)> = [
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
@@ -264,7 +278,7 @@ fn candidates() -> Vec<(PathBuf, u32)> {
     .iter()
     .map(|p| (PathBuf::from(p), noto))
     .collect();
-    list.extend(
+    cjk.extend(
         [
             "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
             "/usr/share/fonts/wenquanyi/wqy-microhei/wqy-microhei.ttc",
@@ -272,16 +286,21 @@ fn candidates() -> Vec<(PathBuf, u32)> {
             "/System/Library/Fonts/PingFang.ttc",
             "/System/Library/Fonts/Hiragino Sans GB.ttc",
             "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
-            "/System/Library/Fonts/Helvetica.ttc",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-            "/usr/share/fonts/TTF/DejaVuSans.ttf",
-            "/usr/share/fonts/dejavu/DejaVuSans.ttf",
-            "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
         ]
         .iter()
         .map(|p| (PathBuf::from(p), 0)),
     );
-    list
+    let latin: Vec<(PathBuf, u32)> = [
+        "/System/Library/Fonts/Helvetica.ttc",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans.ttf",
+        "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
+    ]
+    .iter()
+    .map(|p| (PathBuf::from(p), 0))
+    .collect();
+    ordered(cjk, latin)
 }
 
 /// 折行的纯逻辑：`adv` 给出字符的像素宽度。

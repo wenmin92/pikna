@@ -145,9 +145,11 @@ basisu = { path = "../../vendor/basisu", optional = true }
 # vendor/exr：上游 1.74.3 里 DWA 压缩的块头计数直接来自文件，损坏的文件会让解压前的内存预留失败、整个进程中止
 # （模糊测试找到的）；修补后改为按输入最多能膨胀出的大小预留。
 exr = { path = "../../vendor/exr", default-features = false, optional = true }
-# 构建时给 Windows 可执行文件嵌入图标、版本信息与清单（见 build.rs）；不进成品的代码。
+# 构建时给 Windows 可执行文件嵌入图标、版本信息与清单、把语言包压缩好（见 build.rs）；不进成品的代码。
+# flate2 与上面的运行时依赖是同一份（miniz_oxide 后端）：压缩在构建时做，成品里只有解压。
 [build-dependencies]
 embed-resource = "3"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 
 # 只在测试里用，不进成品：纯 Rust 的纹理解码器，当独立的参照核对自写的 ETC / EAC 解码（逐块随机比对）。
 [dev-dependencies]
