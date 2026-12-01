@@ -215,8 +215,8 @@ pub(crate) fn short_name(action: Action) -> Option<&'static str> {
 /// 同一种里不带修饰键的在前。
 type Rank = (u8, usize);
 
-/// 鼠标触发的叫法；键盘触发不在这里（见 [`Trigger::label`]）。
-fn mouse_name(trigger: &Trigger) -> Option<(Rank, String)> {
+/// 鼠标触发是哪一种、带着哪些修饰键、叫什么（不含修饰键）；键盘触发不在这里（见 [`Trigger::label`]）。
+fn mouse_kind(trigger: &Trigger) -> Option<(Rank, Mods, &'static str)> {
     let (rank, mods, what) = match trigger {
         Trigger::Key(..) => return None,
         Trigger::Wheel(Wheel::Up, mods) => (0, mods, tr("滚轮向上")),
@@ -232,7 +232,56 @@ fn mouse_name(trigger: &Trigger) -> Option<(Rank, String)> {
         .into_iter()
         .filter(|&on| on)
         .count();
-    Some(((rank, held), format!("{}{what}", mods.prefix())))
+    Some(((rank, held), *mods, what))
+}
+
+/// 鼠标触发的叫法（带修饰键，如“Ctrl+滚轮向上”）与排位；键盘触发不在这里。
+fn mouse_name(trigger: &Trigger) -> Option<(Rank, String)> {
+    let (rank, mods, what) = mouse_kind(trigger)?;
+    Some((rank, format!("{}{what}", mods.prefix())))
+}
+
+/// 触发带着修饰键吗（Ctrl、Shift、Alt、Win/Cmd）。
+fn modified(trigger: &Trigger) -> bool {
+    let (Trigger::Key(_, mods)
+    | Trigger::Click(_, mods)
+    | Trigger::DoubleClick(mods)
+    | Trigger::Wheel(_, mods)) = trigger;
+    *mods != Mods::NONE
+}
+
+/// 一个命令的全部触发，按给人看的顺序排好：不带修饰键的在前、带的在后；各自之内鼠标与滚轮在前
+/// （滚轮、左键、双击、右键、中键、侧键的顺序），键盘的按键在后（照绑定的先后）。
+/// 地方不够只放得下前几个时，露出来的是最直接的那几种（滚轮缩放、一个字母键），不是 Ctrl+ 的变体。
+pub(crate) fn ordered(triggers: &[Trigger]) -> Vec<Trigger> {
+    let place = |trigger: &Trigger| {
+        let rank = mouse_kind(trigger).map_or((0, 0), |(rank, _, _)| rank);
+        (modified(trigger), matches!(trigger, Trigger::Key(..)), rank)
+    };
+    // 一个命令至多十来个触发，一个一个插进该在的位置就够了（稳定：同一档里保持绑定的先后）
+    let mut sorted: Vec<Trigger> = Vec::with_capacity(triggers.len());
+    for &trigger in triggers {
+        let key = place(&trigger);
+        let at = sorted
+            .iter()
+            .rposition(|other| place(other) <= key)
+            .map_or(0, |i| i + 1);
+        sorted.insert(at, trigger);
+    }
+    sorted
+}
+
+/// 一个命令的全部触发，写成给人看的样子（顺序见 [`ordered`]）。设置窗口的“快捷键”页与命令面板都用它，
+/// 不让 `mouse:middle`、`Ctrl+wheel:up` 这样的配置写法露到界面上。
+pub(crate) fn trigger_names(triggers: &[Trigger]) -> Vec<String> {
+    ordered(triggers)
+        .iter()
+        .filter_map(|trigger| {
+            mouse_name(trigger)
+                .map(|(_, name)| name)
+                .or_else(|| trigger.label())
+        })
+        .collect()
 }
 
 /// 拖框放大的说法（配置里的拖动角色与按住主修饰键的拖动都用它）。

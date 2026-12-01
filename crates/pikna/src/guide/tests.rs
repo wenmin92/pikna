@@ -152,6 +152,45 @@ fn keys_are_listed_in_the_order_they_were_bound_so_the_usual_one_comes_first() {
 }
 
 #[test]
+fn trigger_names_put_the_plain_ones_first_and_the_ones_with_modifier_keys_after() {
+    // 地方不够时露出来的是最直接的几种：滚轮缩放、+ 与 =，不是 Ctrl+ 的变体
+    let keymap = Keymap::defaults();
+    let names = trigger_names(&keymap.triggers_of(Action::ZoomIn));
+    assert_eq!(&names[..3], ["滚轮向上", "+", "="], "{names:?}");
+    let held = format!("{}滚轮向上", primary());
+    let at = |name: &str| names.iter().position(|n| n == name);
+    assert!(at(&held) > at("="), "{names:?}");
+    assert!(at(&held).is_some(), "{names:?}");
+    // 配置里的写法一处也不露出来
+    assert!(
+        names
+            .iter()
+            .all(|n| !n.contains("wheel:") && !n.contains("mouse:")),
+        "{names:?}"
+    );
+    // 后来加的、不带修饰键的键，也排在带修饰键的前面；各档之内：鼠标在前，键盘照绑定的先后
+    // （用户自己绑的在默认的前面，同别处一样）
+    let keymap = keymap_of(
+        "[keys]\n\"Ctrl+K\" = \"blur\"\n\"mouse:middle\" = \"blur\"\n\"Ctrl+mouse:left\" = \"blur\"\n\"F9\" = \"blur\"\n",
+    );
+    assert_eq!(
+        trigger_names(&keymap.triggers_of(Action::Blur)),
+        ["中键", "F9", "B", "Ctrl+左键", "Ctrl+K"]
+    );
+    // 配置里的写法也按同一个顺序排：第几个名字对第几个写法
+    let specs: Vec<String> = ordered(&keymap.triggers_of(Action::Blur))
+        .iter()
+        .map(Trigger::spec)
+        .collect();
+    assert_eq!(specs.len(), 5, "{specs:?}");
+    assert_eq!(specs[0], "mouse:middle");
+    assert_eq!(specs[1], "F9");
+    assert!(specs[3].ends_with("mouse:left"), "{specs:?}");
+    // 没有绑的命令：什么也没有
+    assert!(trigger_names(&[]).is_empty());
+}
+
+#[test]
 fn only_the_keyboard_goes_in_the_keyboard_groups() {
     let list = sheet(&Keymap::defaults());
     for title in ["翻页", "缩放与视图", "动画与多页", "编辑", "文件", "其他"] {

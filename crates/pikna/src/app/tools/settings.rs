@@ -15,13 +15,16 @@
 
 use winit::keyboard::{Key, NamedKey};
 
+use super::palette::{beyond_name, name_of};
 use super::{Outcome, Tool};
 use crate::config::setting::{show_value, Kind, Op, Setting};
 use crate::config::toml::Value;
 use crate::config::{Config, MAX_TOOLS};
-use crate::i18n::{lang, tr, tr_fmt, Lang, Msg};
+use crate::guide;
+use crate::i18n::{lang, list_sep, tr, tr_fmt, Lang, Msg};
 use crate::keymap::{self, KeyName, Keymap, Mods, Trigger, FIXED, GROUPS};
 use crate::platform::assoc;
+use crate::ui::form::layout::{listed, text_width, wrapped};
 use crate::ui::form::{Button, Event, Field, Form, Item, Role, Slot};
 use crate::ui::toolbar::Action;
 
@@ -48,6 +51,19 @@ const NAV_ROWS: usize = 8;
 
 /// 选中项的说明处在没有对象可说时的内容：两行空的，窗口里的布局才不会跟着跳。
 const BLANK: &str = "\n ";
+
+/// 快捷键页里选中的命令的说明区固定占几行：按键、这条命令做什么、命令名与配置里的写法。
+const NOW_LINES: usize = 4;
+/// 同上，没有对象可说时的内容。
+const NOW_BLANK: &str = "\n \n \n ";
+/// 说明区里一行放多宽（字号的倍数）才折行：正文最窄（[`WIDTH_EM`]）时也放得下，宽了只是多留些空，
+/// 行数就不会随窗口宽窄变。
+const NOW_WRAP_EM: f32 = WIDTH_EM - 4.0;
+/// 按键最多占几行：写得再多，剩下的用“…”代替（列表右边也是，全部的按键在这里）。
+const NOW_KEY_LINES: usize = 2;
+/// 列表右边放按键的宽度（字号的倍数的一百倍，量字宽的单位）：窗口最窄时右边那一栏
+/// （占正文宽度的五分之二）也放得下。
+const HINT_BUDGET: i32 = 1500;
 
 /// 常规页正文的字段位置（列表之后空一行，第 4 个是选中那项的说明，再隔一条分隔线才是编辑的地方）。
 mod general {
@@ -210,6 +226,9 @@ pub(super) struct State {
     keymap: Keymap,
     /// 每个命令（顺序同 [`FIXED`]）现在绑着的触发，写成配置里的样子。
     bound: Vec<Vec<String>>,
+    /// 同上，写成给人看的样子（“滚轮向上”“Ctrl+S”，见 [`guide::trigger_names`]）：列表与说明里露出来的是它，
+    /// 配置里的写法只在“高级”那一行里。
+    named: Vec<Vec<String>>,
     /// 三页各自选中的是第几项（常规页是 [`Setting::ALL`] 的下标，快捷键页是 [`FIXED`] 的下标；
     /// 外部工具页最后一项是“新建”）。
     general: usize,
@@ -325,6 +344,48 @@ fn bound_triggers(keymap: &Keymap) -> Vec<Vec<String>> {
         .collect()
 }
 
+/// 每个命令现在绑着的触发，写成给人看的样子（顺序同 [`FIXED`]）。
+fn named_triggers(keymap: &Keymap) -> Vec<Vec<String>> {
+    FIXED
+        .iter()
+        .map(|action| guide::trigger_names(&keymap.triggers_of(*action)))
+        .collect()
+}
+
+/// 列表一行右边放的按键：从头放到放不下为止，剩下的用“…”代替（全部的在下面的说明里）。
+fn keys_hint(names: &[String]) -> String {
+    let mut out = String::new();
+    for name in names {
+        let next = if out.is_empty() {
+            name.clone()
+        } else {
+            format!("{out}  {name}")
+        };
+        if !out.is_empty() && text_width(&next, 100) > HINT_BUDGET {
+            out.push_str("  …");
+            break;
+        }
+        out = next;
+    }
+    out
+}
+
+/// 一段话（一句说明，不是一串按键）折成不超过 `lines` 行；还有剩的，最后一行末尾用“…”代替。
+fn clipped(text: &str, lines: usize) -> Vec<String> {
+    let all: Vec<String> = wrapped(text, NOW_WRAP_EM)
+        .lines()
+        .map(str::to_string)
+        .collect();
+    let more = all.len() > lines;
+    let mut kept: Vec<String> = all.into_iter().take(lines).collect();
+    if more {
+        if let Some(last) = kept.last_mut() {
+            last.push('…');
+        }
+    }
+    kept
+}
+
 /// 命令在 [`FIXED`] 里排第几。
 fn command_slot(action: Action) -> Option<usize> {
     FIXED.iter().position(|a| *a == action)
@@ -390,6 +451,7 @@ impl State {
             group: None,
             config: config.clone(),
             bound: bound_triggers(&keymap),
+            named: named_triggers(&keymap),
             keymap,
             general: 0,
             command: 0,
@@ -417,6 +479,7 @@ impl State {
         self.config = config.clone();
         self.keymap = Keymap::from_config(config).0;
         self.bound = bound_triggers(&self.keymap);
+        self.named = named_triggers(&self.keymap);
         // 删了工具之后，选中的那一位可能没有了
         self.tool = self.tool.min(self.tool_items().len() - 1);
     }
@@ -465,7 +528,8 @@ impl State {
         rows
     }
 
-    /// 快捷键页列出的行：按 [`GROUPS`] 分层；搜索认命令的说明、名字、所在的组与它现在的按键；
+    /// 快捷键页列出的行：按 [`GROUPS`] 分层；搜索认命令的叫法、说明、命令名、所在的组与它现在的按键
+    /// （给人看的叫法与配置里的写法都认）；
     /// 只看某一组（`only`）时那一组的标题也不列。
     fn key_rows(&self, only: Option<Msg>) -> Vec<Row> {
         let mut rows = Vec::new();
@@ -481,8 +545,10 @@ impl State {
                 let Some(k) = command_slot(*action) else {
                     continue;
                 };
-                let mut haystacks = vec![action.about(), action.name(), title.tr()];
+                let short = name_of(*action);
+                let mut haystacks = vec![short.as_str(), action.about(), action.name(), title.tr()];
                 haystacks.extend(self.bound[k].iter().map(String::as_str));
+                haystacks.extend(self.named[k].iter().map(String::as_str));
                 if self.found_in(&haystacks) {
                     rows.push(Row::Entry(k));
                 }
@@ -587,7 +653,8 @@ impl State {
             .unwrap_or(0)
     }
 
-    /// 把 `rows` 做成列表里的项：标题、名字加上右边的现状（常规页是值，快捷键页是按键）。
+    /// 把 `rows` 做成列表里的项：标题、名字加上右边的现状（常规页是值，快捷键页是按键：
+    /// 命令的叫法同命令面板里的，按键写成人话，放得下几个写几个）。
     /// 一行也没有（搜索什么都没找到）时放一行说明。
     fn list_items(&self, rows: &[Row]) -> Vec<Item> {
         if rows.is_empty() {
@@ -609,7 +676,7 @@ impl State {
                         )
                     }
                     // 按键之间隔两个空格（同 `pikna keys`）：用逗号隔会和按键本身的逗号混在一起（`Ctrl+,`）
-                    _ => Item::new(FIXED[k].about(), &self.bound[k].join("  ")),
+                    _ => Item::new(&name_of(FIXED[k]), &keys_hint(&self.named[k])),
                 },
             })
             .collect()
@@ -697,17 +764,40 @@ impl State {
         ]
     }
 
-    /// 选中的命令的名字与现在的全部按键（列表右边放不下那么多）；永远是两行，面板的高度才不会跟着跳。
+    /// 选中的命令的说明区：现在的全部按键（列表右边放不下那么多）、这条命令做什么，
+    /// 最后一行才是写配置文件的人用得上的命令名与按键的写法（“高级”）。
+    /// 永远是 [`NOW_LINES`] 行，窗口的布局才不会跟着选中的命令跳。
     fn command_now(&self) -> String {
-        let keys = match self.bound[self.command].as_slice() {
-            [] => tr("（没有按键）").to_string(),
-            triggers => triggers.join("  "),
+        let action = FIXED[self.command];
+        let names = &self.named[self.command];
+        let mut lines = if names.is_empty() {
+            vec![tr("这个命令还没有按键").to_string()]
+        } else {
+            // 行首的“按键：”照语言的写法（英文冒号后有个空格）取出来，条目一个个排，不让一串按键被拆坏
+            let lead = tr_fmt!("按键：{keys}", keys = "");
+            listed(&lead, names, list_sep(), NOW_WRAP_EM, NOW_KEY_LINES)
         };
-        tr_fmt!(
-            "命令 {command}\n按键 {keys}",
-            command = FIXED[self.command].name(),
-            keys = keys
-        )
+        // 配置里的写法，排得与上面的按键一样（第几个对第几个），一行放不下，丢的是后面的
+        let specs: Vec<String> = guide::ordered(&self.keymap.triggers_of(action))
+            .iter()
+            .map(Trigger::spec)
+            .collect();
+        let advanced = if specs.is_empty() {
+            tr_fmt!("高级：命令名 {command}", command = action.name())
+        } else {
+            tr_fmt!(
+                "高级：命令名 {command}；配置文件里写作 {specs}",
+                command = action.name(),
+                specs = specs.join("  ")
+            )
+        };
+        // 说明里与名称重复的开头（“上一个文件夹：”）不再念一遍；整句就是名称（“放大”）就没有说明
+        let what = beyond_name(&name_of(action), action.about());
+        lines.extend(clipped(&what, NOW_LINES - 1 - lines.len()));
+        // 空行补在说明与“高级”之间：“高级”永远是最后一行，找起来有个固定的位置，也和上面隔开
+        lines.resize(NOW_LINES - 1, " ".to_string());
+        lines.extend(clipped(&advanced, 1));
+        lines.join("\n")
     }
 
     fn keys_fields(&self) -> Vec<Field> {
@@ -720,7 +810,7 @@ impl State {
             )
             .with_flex(KEYS_ROWS),
             Field::Gap,
-            Field::text(&self.command_now()),
+            Field::lead(&self.command_now()),
             Field::Rule,
             Field::input(tr("按键"), "", 40)
                 .with_hint(tr("如 Ctrl+K、F9、mouse:middle，不分大小写")),
@@ -1011,7 +1101,7 @@ impl State {
             &if any {
                 self.command_now()
             } else {
-                BLANK.into()
+                NOW_BLANK.into()
             },
         );
         form.set_field_enabled(keys::TRIGGER, any);
@@ -1251,14 +1341,14 @@ impl State {
             Some(owner) if owner != action => {
                 tr_fmt!(
                     "{spec} 原来是“{owner}”，现在改成“{action}”",
-                    owner = owner.about(),
-                    action = action.about(),
+                    owner = name_of(owner),
+                    action = name_of(action),
                     spec = spec
                 )
             }
             _ => tr_fmt!(
                 "{spec} 现在是“{action}”",
-                action = action.about(),
+                action = name_of(action),
                 spec = spec
             ),
         };
@@ -1275,7 +1365,7 @@ impl State {
             vec![typed.clone()]
         };
         if specs.is_empty() {
-            return Err(tr_fmt!("“{}”现在没有按键", action.about()));
+            return Err(tr_fmt!("“{}”现在没有按键", name_of(action)));
         }
         let defaults = Keymap::defaults();
         let mut ops = Vec::new();
@@ -1299,7 +1389,7 @@ impl State {
             });
         }
         self.note = if typed.is_empty() {
-            tr_fmt!("“{}”的按键已全部清掉", action.about())
+            tr_fmt!("“{}”的按键已全部清掉", name_of(action))
         } else {
             tr_fmt!("{typed} 已解除", typed = typed)
         };
@@ -1321,7 +1411,7 @@ impl State {
             .chain(&defaults)
             .map(|spec| Op::unset(format!("keys.{spec}")))
             .collect();
-        self.note = tr_fmt!("“{}”已恢复默认按键", action.about());
+        self.note = tr_fmt!("“{}”已恢复默认按键", name_of(action));
         Ok(ops)
     }
 

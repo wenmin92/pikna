@@ -18,7 +18,7 @@ use crate::config::{ToolSpec, MAX_TOOLS};
 use crate::guide;
 use crate::i18n::{lang, list_sep, n_, tr, tr_fmt, Lang, Msg};
 use crate::keymap::{Keymap, GROUPS};
-use crate::ui::form::layout::wrapped;
+use crate::ui::form::layout::{fits, listed, wrapped};
 use crate::ui::form::{Button, Event, Field, Form, Item, Role};
 use crate::ui::toolbar::{Action, Look};
 use crate::view::ZOOM_PRESETS;
@@ -61,7 +61,7 @@ pub(super) struct Entry {
     command: &'static str,
     /// 一句话说明。
     about: String,
-    /// 绑着的全部键盘触发，显示用的写法（`Ctrl+S`）。
+    /// 绑着的全部触发，显示用的写法（`Ctrl+S`、滚轮向上）：不带修饰键的在前，其中鼠标与滚轮在键盘前（见 [`guide::trigger_names`]）。
     keys: Vec<String>,
     /// 列表右边显示的那个快捷键（菜单里显示的也是它）。
     hint: String,
@@ -90,8 +90,8 @@ impl Entry {
         keymap: &Keymap,
     ) -> Entry {
         let triggers = keymap.triggers_of(action);
-        let keys: Vec<String> = triggers.iter().filter_map(|t| t.label()).collect();
-        // 鼠标与滚轮的触发也能搜（写法同配置文件：`mouse:middle`），只是不显示在行尾
+        let keys = guide::trigger_names(&triggers);
+        // 鼠标与滚轮的触发也能按配置文件里的写法搜（`mouse:middle`）
         let searchable: Vec<String> = triggers
             .iter()
             .flat_map(|t| t.label().into_iter().chain([t.spec()]))
@@ -154,28 +154,32 @@ impl Entry {
         Some(total)
     }
 
-    /// 选中这条命令时说明区的内容：来历（组、命令名、按键），再是一句话说明或用不了的原因；
-    /// 凑足 [`DETAIL_LINES`] 行。
+    /// 说明区的头一行，永远只占一行：组、按键，最后才是命令名。按键用“、”隔开（有的键本身就是“←”“→”，
+    /// 用空格隔开会读成“A ← B”），放不下的用“…”代替；命令名是写配置文件的人才用得上的，整个放得下才放。
+    fn head(&self) -> String {
+        let head = if self.keys.is_empty() {
+            self.group.to_string()
+        } else {
+            let lead = format!("{} · ", self.group);
+            listed(&lead, &self.keys, list_sep(), WRAP_EM, 1).remove(0)
+        };
+        let with_command = format!("{head} · {}", self.command);
+        if self.command.is_empty() || head.ends_with('…') || !fits(&with_command, WRAP_EM) {
+            head
+        } else {
+            with_command
+        }
+    }
+
+    /// 选中这条命令时说明区的内容：来历（组、按键、命令名），再是一句话说明或用不了的原因；
+    /// 凑足 [`DETAIL_LINES`] 行。命令名是写配置文件的人才用得上的，排在最后：行放不下时先被截掉。
     fn detail(&self) -> String {
-        let mut head = self.group.to_string();
-        if !self.command.is_empty() {
-            head.push_str(" · ");
-            head.push_str(self.command);
-        }
-        if !self.keys.is_empty() {
-            head.push_str(" · ");
-            // 有的键本身就是“←”“→”，用空格隔开会读成“A ← B”
-            head.push_str(&self.keys.join(list_sep()));
-        }
+        let mut lines: Vec<String> = vec![self.head()];
         let body = match &self.unavailable {
             Some(why) => tr_fmt!("现在不能用：{why}", why = why),
-            None => self.about.clone(),
+            None => beyond_name(&self.title, &self.about),
         };
-        let mut lines: Vec<String> = vec![wrapped(&head, WRAP_EM)];
         lines.extend(wrapped(&body, WRAP_EM).lines().map(str::to_string));
-        // 来历那行太长折成了几行也只留头一行（多出来的是按键太多）
-        let first = lines.remove(0);
-        lines.insert(0, first.lines().next().unwrap_or_default().to_string());
         lines.truncate(DETAIL_LINES);
         lines.resize(DETAIL_LINES, " ".to_string());
         lines.join("\n")
@@ -249,12 +253,37 @@ fn title_of(about: &str) -> String {
     about[..cut].trim().to_string()
 }
 /// 命令在列表里的名称：清单（操作一览）里有短名就用它，否则从说明里取。
-fn name_of(action: Action) -> String {
+/// 设置窗口的“快捷键”页也用它，同一个命令在两处的叫法一样。
+pub(super) fn name_of(action: Action) -> String {
     // 清单里它叫“这一页”（指清单本身），在这里要说清是什么
     if action == Action::Help {
         return tr("操作一览").to_string();
     }
     guide::short_name(action).map_or_else(|| title_of(action.about()), str::to_string)
+}
+
+/// 一句话说明里名称没有说到的部分：说明多半写成“标题：详情”，名称取的是标题，名称旁边再念一遍标题只是占地方；
+/// 整句就是名称（“放大”）的，没有什么可补充，返回空；别的情况原样返回。
+pub(super) fn beyond_name(name: &str, about: &str) -> String {
+    let Some(rest) = about.strip_prefix(name) else {
+        return about.to_string();
+    };
+    if rest.is_empty() {
+        return String::new();
+    }
+    // 名称后面紧跟冒号、逗号、分号，才是“标题：详情”；紧跟别的（括号、字）不动
+    let Some(detail) = rest.strip_prefix(['：', '，', ':', ',', ';']) else {
+        return about.to_string();
+    };
+    let detail = detail.trim_start();
+    // 英文的详情接在冒号后面是小写开头，单拎出来要大写
+    let mut chars = detail.chars();
+    match chars.next() {
+        Some(first) if first.is_ascii_lowercase() => {
+            format!("{}{}", first.to_ascii_uppercase(), chars.as_str())
+        }
+        _ => detail.to_string(),
+    }
 }
 
 /// 全部命令，按命令表的分组排好；`look` 是打开面板之前的现状（面板一开，大多数命令都会因“有面板开着”而灰掉）。

@@ -159,6 +159,68 @@ pub fn wrapped(s: &str, width_em: f32) -> String {
     wrap_lines(s, (width_em * 100.0).round() as i32, &mut |c| advance(c)).join("\n")
 }
 
+/// 一行文字有多宽，单位是百分之一个字号（中日韩字符 100，其余 58）：面板折行用的估算
+/// （见 [`text_paragraphs`]），比 [`text_width`] 给英文字母多留一点余量。
+fn text_units(s: &str) -> i32 {
+    s.chars().map(|c| if c.is_ascii() { 58 } else { 100 }).sum()
+}
+
+/// 这一行放得进 `width_em` 个字号宽吗（量法同 [`listed`]，面板不会把它再折一遍）。
+pub fn fits(s: &str, width_em: f32) -> bool {
+    text_units(s) <= (width_em * 100.0).round() as i32
+}
+
+/// 把一串条目接在 `lead` 后面、用 `sep` 隔开，排成不超过 `lines` 行、每行不超过 `width_em` 个字号宽的几行
+/// （字宽的估算同 [`text_paragraphs`]，面板不会再把排好的行折一遍）：一行放不下就换行，条目本身不拆开；
+/// 还有放不下的条目，最后一行的末尾用“…”代替。
+///
+/// 给按键、扩展名这类一串短条目用：[`wrapped`] 只在空格处与汉字之间断，中文里用“、”隔开的一串里没有空格，
+/// 会被当成断不开的一个词，整串挪到下一行，上一行只剩个开头。
+pub fn listed(lead: &str, items: &[String], sep: &str, width_em: f32, lines: usize) -> Vec<String> {
+    let max = (width_em * 100.0).round() as i32;
+    // 第 `row` 行放着 `picked` 这几个条目时的样子（只有第一行有行首）
+    let text_of = |row: usize, picked: &[&String]| -> String {
+        let body: Vec<&str> = picked.iter().map(|item| item.as_str()).collect();
+        let lead = if row == 0 { lead } else { "" };
+        format!("{lead}{}", body.join(sep))
+    };
+    // 先把条目分到各行：每行至少一个，再放就超宽了才换行
+    let mut rows: Vec<Vec<&String>> = vec![Vec::new()];
+    for item in items {
+        let at = rows.len() - 1;
+        let mut with = rows[at].clone();
+        with.push(item);
+        if rows[at].is_empty() || text_units(&text_of(at, &with)) <= max {
+            rows[at] = with;
+        } else {
+            rows.push(vec![item]);
+        }
+    }
+    let more = rows.len() > lines.max(1);
+    rows.truncate(lines.max(1));
+    if more {
+        // 最后一行：丢到“…”也放得下为止（行末的“…”不能把一整行再顶出去）
+        let at = rows.len() - 1;
+        while rows[at].len() > 1 && text_units(&text_of(at, &rows[at])) + text_units("…") > max {
+            rows[at].pop();
+        }
+    }
+    let count = rows.len();
+    rows.iter()
+        .enumerate()
+        .map(|(at, row)| {
+            let mut text = text_of(at, row);
+            if more && at + 1 == count {
+                text.push('…');
+            } else if at + 1 < count {
+                // 一行排满换到下一行：行末留着隔开用的标点（英文的“, ”不留空格）
+                text.push_str(sep.trim_end());
+            }
+            text
+        })
+        .collect()
+}
+
 /// 把一块说明文字按段排成一行一行，面板的高度与绘制用的都是它：本来就有的换行分段，
 /// 装不下的段在空格处（中文在字间）折成几行，装得下的原样不动；每段至少一行。
 /// `width` 是放字的宽度（像素），`em` 是字号。字宽估算同 [`text_width`]，只是英文字母多留一点余量：
@@ -415,6 +477,60 @@ mod tests {
         assert_eq!(wrapped("一二三四五六七八九", 4.0), "一二三四\n五六七八\n九");
         // 原有的换行保留
         assert_eq!(wrapped("第一行\n第二行", 24.0), "第一行\n第二行");
+    }
+
+    fn names(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn a_list_goes_on_one_line_when_it_fits_and_never_splits_an_item() {
+        let keys = names(&["滚轮向上", "+", "=", "Ctrl+滚轮向上"]);
+        assert_eq!(
+            listed("按键：", &keys, "、", 20.0, 2),
+            ["按键：滚轮向上、+、=、Ctrl+滚轮向上"]
+        );
+        // 放不下就换行：行末留着隔开用的“、”，下一行从条目开始，条目不被劈开
+        let rows = listed("按键：", &keys, "、", 8.0, 3);
+        assert_eq!(rows, ["按键：滚轮向上、", "+、=、", "Ctrl+滚轮向上"]);
+        // 英文的隔开是“, ”：行末不留空格
+        let keys = names(&["Wheel up", "Ctrl+Wheel up", "+"]);
+        assert_eq!(
+            listed("Keys: ", &keys, ", ", 14.0, 3),
+            ["Keys: Wheel up,", "Ctrl+Wheel up, +"]
+        );
+        // 没有条目：只有行首
+        assert_eq!(listed("按键：", &[], "、", 9.0, 2), ["按键："]);
+    }
+
+    #[test]
+    fn a_list_that_runs_out_of_lines_ends_with_an_ellipsis_and_no_dangling_separator() {
+        let keys: Vec<String> = (1..=9).map(|n| format!("Alt+{n}")).collect();
+        let rows = listed("", &keys, "、", 8.0, 2);
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert!(
+            rows[1].ends_with('…') && !rows[1].ends_with("、…"),
+            "{rows:?}"
+        );
+        assert!(rows[0].ends_with('、'), "{rows:?}");
+        // 每一行都放得下，面板不会再折一遍
+        for row in &rows {
+            assert!(fits(row, 8.0), "{row}");
+        }
+        // 第一个条目再长也留着，不拆
+        let long = names(&["Ctrl+Alt+Shift+Win+PageDown", "x"]);
+        assert_eq!(
+            listed("", &long, "、", 4.0, 1),
+            ["Ctrl+Alt+Shift+Win+PageDown…"]
+        );
+    }
+
+    #[test]
+    fn fits_measures_with_the_margin_the_panel_uses() {
+        // 中日韩 100，其余 58：十个字母 5.8 个字号
+        assert!(fits("abcdefghij", 5.8) && !fits("abcdefghij", 5.7));
+        assert!(fits("一二三", 3.0) && !fits("一二三四", 3.0));
+        assert!(fits("", 0.0));
     }
 
     #[test]

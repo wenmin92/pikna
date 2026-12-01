@@ -195,7 +195,7 @@ impl Rig {
     /// 一段说明文字现在写的是什么。
     fn text_of(&self, field: usize) -> String {
         match self.tool.form.field(field) {
-            Some(Field::Text(text)) => text.clone(),
+            Some(Field::Text(text) | Field::Lead(text)) => text.clone(),
             other => panic!("说明丢了：{other:?}"),
         }
     }
@@ -510,8 +510,9 @@ fn the_keys_page_lists_each_command_with_its_keys() {
     let items = rig.items();
     assert_eq!(items.len(), FIXED.len());
     let next = &items[command_index(Action::Next)];
-    assert_eq!(next.0, Action::Next.about());
-    for key in ["Right", "PageDown", "Space"] {
+    assert_eq!(next.0, name_of(Action::Next));
+    // 右边放得下的几个（全部的在下面的说明里）
+    for key in ["→", "PgDn"] {
         assert!(next.1.contains(key), "{key} 在 {:?} 里", next.1);
     }
     assert_eq!(rig.selected(), 0, "一进来选的是第一个命令");
@@ -534,6 +535,182 @@ fn a_commands_keys_are_told_apart_by_two_spaces_so_a_comma_key_stays_readable() 
 }
 
 #[test]
+fn the_keys_page_names_a_command_the_short_way_and_writes_its_keys_in_plain_words() {
+    let mut rig = Rig::new("");
+    rig.page(Page::Keys);
+    let items = rig.items();
+    // 一整句说明收成了名字，同命令面板里的叫法
+    let folder = &items[command_index(Action::PrevFolder)];
+    assert_eq!(folder.0, name_of(Action::PrevFolder));
+    assert!(folder.0.chars().count() <= 14, "{}", folder.0);
+    // 鼠标与滚轮在前，写成人话
+    let zoom = &items[command_index(Action::ZoomIn)];
+    assert!(zoom.1.starts_with("滚轮向上"), "{}", zoom.1);
+    assert!(
+        items[command_index(Action::Fit)].1.contains("中键"),
+        "{}",
+        items[command_index(Action::Fit)].1
+    );
+    // 配置里的写法一处也不露出来
+    for (name, hint) in &items {
+        assert!(
+            !hint.contains("wheel:") && !hint.contains("mouse:"),
+            "{name}：{hint}"
+        );
+    }
+}
+
+#[test]
+fn the_hint_beside_a_command_keeps_what_fits_and_ends_with_an_ellipsis() {
+    let few: Vec<String> = ["滚轮向上", "+"].map(String::from).to_vec();
+    assert_eq!(keys_hint(&few), "滚轮向上  +");
+    assert_eq!(keys_hint(&[]), "");
+    let many: Vec<String> = (1..=12).map(|n| format!("Alt+{n}")).collect();
+    let hint = keys_hint(&many);
+    assert!(hint.starts_with("Alt+1  Alt+2  Alt+3"), "{hint}");
+    assert!(hint.ends_with("  …"), "{hint}");
+    assert!(!hint.contains("Alt+12"), "{hint}");
+    assert!(text_width(&hint, 100) <= HINT_BUDGET + 300, "{hint}");
+    // 第一个再长也留着，不能一个都不剩
+    let long = vec!["Ctrl+Alt+Shift+Win+PageDown".repeat(3)];
+    assert_eq!(keys_hint(&long), long[0]);
+}
+
+#[test]
+fn the_detail_of_a_command_lists_every_key_then_what_it_does_then_the_config_words() {
+    let mut rig = Rig::new("");
+    rig.page(Page::Keys);
+    rig.select(command_index(Action::ZoomIn));
+    let now = rig.text_of(keys::NOW);
+    let lines: Vec<&str> = now.lines().collect();
+    assert_eq!(lines.len(), NOW_LINES, "{now:?}");
+    // 全部的按键：不带修饰键的在前，其中鼠标在前；Ctrl+ 的变体排在后面
+    assert!(lines[0].starts_with("按键：滚轮向上、+、=、"), "{now}");
+    assert!(lines[0].contains("、Ctrl+滚轮向上、"), "{now}");
+    // 命令名与配置里的写法只在最后一行（高级）
+    let last = lines[NOW_LINES - 1];
+    assert!(
+        last.starts_with("高级：命令名 zoom-in；配置文件里写作 "),
+        "{last}"
+    );
+    assert!(last.contains("wheel:"), "{last}");
+    assert!(
+        !lines[..NOW_LINES - 1]
+            .iter()
+            .any(|l| l.contains("wheel:") || l.contains("zoom-in")),
+        "{now}"
+    );
+    // “放大”本身就是它的说明，不重复；有话可说的命令，说明写在按键与高级之间
+    assert_eq!(lines[1].trim(), "", "{now:?}");
+    rig.select(command_index(Action::PrevFolder));
+    let now = rig.text_of(keys::NOW);
+    let lines: Vec<&str> = now.lines().collect();
+    assert_eq!(lines.len(), NOW_LINES, "{now:?}");
+    // 开头与名称重复的“上一个文件夹：”不再念一遍
+    assert!(lines[1].starts_with("跳到同级"), "{now}");
+    assert!(lines[NOW_LINES - 1].starts_with("高级：命令名 prev-folder"));
+    // 列表右边放不下的，说明里全有（“下一个”有四个按键，“Space”是最后一个）
+    rig.select(command_index(Action::Next));
+    let now = rig.text_of(keys::NOW);
+    assert!(
+        now.starts_with("按键：") && now.lines().next().unwrap().contains("Space"),
+        "{now}"
+    );
+}
+
+#[test]
+fn a_command_without_keys_says_so_and_its_advanced_line_has_no_config_words() {
+    let mut rig = Rig::new("");
+    rig.page(Page::Keys);
+    rig.select(command_index(Action::Mosaic));
+    let now = rig.text_of(keys::NOW);
+    let lines: Vec<&str> = now.lines().collect();
+    assert_eq!(lines.len(), NOW_LINES, "{now:?}");
+    assert_eq!(lines[0], "这个命令还没有按键");
+    assert_eq!(lines[NOW_LINES - 1], "高级：命令名 mosaic");
+    // 绑上一个就变了
+    rig.type_in(keys::TRIGGER, "mouse:middle");
+    rig.press("bind");
+    let now = rig.text_of(keys::NOW);
+    assert!(now.starts_with("按键：中键"), "{now}");
+    assert!(
+        now.lines()
+            .last()
+            .unwrap()
+            .ends_with("配置文件里写作 mouse:middle"),
+        "{now}"
+    );
+}
+
+#[test]
+fn a_command_with_a_great_many_keys_is_cut_to_two_lines_with_an_ellipsis() {
+    let spec: String = (1..=12)
+        .map(|n| format!("\"Ctrl+Shift+F{n}\" = \"blur\"\n"))
+        .collect();
+    let mut rig = Rig::new(&format!("[keys]\n{spec}"));
+    rig.page(Page::Keys);
+    rig.select(command_index(Action::Blur));
+    let now = rig.text_of(keys::NOW);
+    let lines: Vec<&str> = now.lines().collect();
+    assert_eq!(lines.len(), NOW_LINES, "{now:?}");
+    assert!(lines[0].starts_with("按键：B、Ctrl+Shift+F1、"), "{now}");
+    assert!(lines[1].ends_with('…'), "{now}");
+    assert!(
+        lines[NOW_LINES - 1].starts_with("高级：命令名 blur"),
+        "{now}"
+    );
+}
+
+#[test]
+fn the_keys_page_finds_a_command_by_what_its_keys_are_called_in_plain_words() {
+    let mut rig = Rig::new("");
+    rig.page(Page::Keys);
+    rig.search("滚轮");
+    let found: Vec<String> = rig
+        .rows()
+        .into_iter()
+        .filter(|(heading, _)| !heading)
+        .map(|(_, name)| name)
+        .collect();
+    for action in [Action::ZoomIn, Action::ZoomOut] {
+        assert!(found.contains(&name_of(action)), "{found:?}");
+    }
+    // 命令的短名也认（“上一个文件夹”是短名，说明里没有这几个字连着）
+    rig.search("上一个文件夹");
+    assert!(rig
+        .rows()
+        .iter()
+        .any(|(heading, name)| !heading && *name == name_of(Action::PrevFolder)));
+}
+
+#[test]
+fn the_keys_detail_reads_in_english() {
+    with_lang(Lang::En, || {
+        let mut rig = Rig::new("");
+        rig.page(Page::Keys);
+        rig.select(command_index(Action::ZoomIn));
+        let now = rig.text_of(keys::NOW);
+        assert!(now.starts_with("Keys: Wheel up, +, =, "), "{now}");
+        assert!(
+            now.lines()
+                .last()
+                .unwrap()
+                .starts_with("Advanced: command name zoom-in; config file: wheel:up  +  = "),
+            "{now}"
+        );
+        assert!(!has_cjk(&now), "{now}");
+        rig.select(command_index(Action::Mosaic));
+        let now = rig.text_of(keys::NOW);
+        assert!(now.starts_with("This command has no keys yet"), "{now}");
+        assert!(!has_cjk(&now), "{now}");
+        // 列表里也是：叫法、按键都是英文
+        for (name, hint) in rig.items() {
+            assert!(!has_cjk(&name) && !has_cjk(&hint), "{name}：{hint}");
+        }
+    });
+}
+
+#[test]
 fn binding_a_key_writes_it_and_says_who_had_it() {
     let mut rig = Rig::new("");
     rig.page(Page::Keys);
@@ -546,14 +723,14 @@ fn binding_a_key_writes_it_and_says_who_had_it() {
         rig.note(keys::NOTE),
         format!(
             "Right 原来是“{}”，现在改成“{}”",
-            Action::Next.about(),
-            Action::Blur.about()
+            name_of(Action::Next),
+            name_of(Action::Blur)
         )
     );
     // 用完了：框清空，列表里这个命令多了一个键，原来的命令少了一个
     assert_eq!(rig.tool.form.input(keys::TRIGGER), "");
-    assert!(rig.items()[command_index(Action::Blur)].1.contains("Right"));
-    assert!(!rig.items()[command_index(Action::Next)].1.contains("Right"));
+    assert!(rig.items()[command_index(Action::Blur)].1.contains("→"));
+    assert!(!rig.items()[command_index(Action::Next)].1.contains("→"));
 }
 
 #[test]
@@ -566,7 +743,7 @@ fn binding_a_key_nobody_had_just_says_so() {
     assert_eq!(rig.command_of("Ctrl+K"), "blur");
     assert_eq!(
         rig.note(keys::NOTE),
-        format!("Ctrl+K 现在是“{}”", Action::Blur.about())
+        format!("Ctrl+K 现在是“{}”", name_of(Action::Blur))
     );
 }
 
@@ -631,7 +808,7 @@ fn unbinding_with_an_empty_box_clears_every_key_of_the_command() {
     assert_eq!(rig.items()[command_index(Action::Prev)].1, "");
     assert_eq!(
         rig.note(keys::NOTE),
-        format!("“{}”的按键已全部清掉", Action::Prev.about())
+        format!("“{}”的按键已全部清掉", name_of(Action::Prev))
     );
     assert!(rig.text_of(keys::NOW).contains("没有按键"));
 }
@@ -1076,10 +1253,10 @@ fn an_outside_change_refreshes_the_keys_page_too() {
     rig.text = "[keys]\n\"Ctrl+K\" = \"blur\"\n".to_string();
     let config = rig.config();
     rig.tool.settings_synced(&config, None);
-    // 列表里写的是配置里的写法（字母键小写，与 `pikna keys` 一致）
+    // 列表里写的是给人看的写法（字母键大写，同菜单里的），不是配置里的 `Ctrl+k`
     assert!(rig.items()[command_index(Action::Blur)]
         .1
-        .contains("Ctrl+k"));
+        .contains("Ctrl+K"));
 }
 
 #[test]
@@ -1237,7 +1414,7 @@ fn the_keys_page_is_layered_by_use_and_lists_every_command_once() {
     let mut want: Vec<(bool, String)> = Vec::new();
     for (title, actions) in GROUPS {
         want.push((true, (*title).to_string()));
-        want.extend(actions.iter().map(|a| (false, a.about().to_string())));
+        want.extend(actions.iter().map(|a| (false, name_of(*a))));
     }
     assert_eq!(rig.rows(), want);
     let entries = rig.rows().iter().filter(|(heading, _)| !heading).count();
@@ -1288,8 +1465,8 @@ fn searching_the_keys_page_keeps_only_the_matches_and_drops_the_empty_groups() {
         rig.rows(),
         vec![
             (true, "缩放与视图".to_string()),
-            (false, Action::ZoomIn.about().to_string()),
-            (false, Action::ZoomOut.about().to_string()),
+            (false, name_of(Action::ZoomIn)),
+            (false, name_of(Action::ZoomOut)),
         ]
     );
     // 不分大小写，前后的空格不算
@@ -1313,10 +1490,10 @@ fn a_search_looks_in_the_description_the_command_name_the_group_and_the_keys() {
     };
     // 说明里的字
     rig.search("模糊");
-    assert!(names(&rig).contains(&Action::Blur.about().to_string()));
+    assert!(names(&rig).contains(&name_of(Action::Blur)));
     // 命令的名字
     rig.search("frame-next");
-    assert_eq!(names(&rig), [Action::FrameNext.about()]);
+    assert_eq!(names(&rig), [name_of(Action::FrameNext)]);
     // 组名：整组都在
     rig.search("滤镜与调色");
     let group = GROUPS
@@ -1327,15 +1504,15 @@ fn a_search_looks_in_the_description_the_command_name_the_group_and_the_keys() {
     assert_eq!(names(&rig).len(), group.len());
     // 现在绑的按键
     rig.search("PageDown");
-    assert!(names(&rig).contains(&Action::Next.about().to_string()));
-    assert!(!names(&rig).contains(&Action::Prev.about().to_string()));
+    assert!(names(&rig).contains(&name_of(Action::Next)));
+    assert!(!names(&rig).contains(&name_of(Action::Prev)));
     // 新绑上的按键立刻能搜到
     rig.search("");
     rig.select(command_index(Action::Blur));
     rig.type_in(keys::TRIGGER, "Ctrl+F9");
     rig.press("bind");
     rig.search("ctrl+f9");
-    assert_eq!(names(&rig), [Action::Blur.about()]);
+    assert_eq!(names(&rig), [name_of(Action::Blur)]);
 }
 
 #[test]
@@ -1349,7 +1526,7 @@ fn every_word_of_a_search_has_to_match() {
         .filter(|(heading, _)| !heading)
         .map(|(_, name)| name)
         .collect();
-    assert_eq!(names, [Action::ZoomIn.about()]);
+    assert_eq!(names, [name_of(Action::ZoomIn)]);
 }
 
 #[test]
@@ -1382,9 +1559,12 @@ fn a_search_that_finds_nothing_says_so_and_switches_off_what_would_edit() {
     assert!(!rig.tool.form.field_enabled(keys::TRIGGER));
     assert!(rig.enabled("close"));
     assert!(rig.note(keys::NOTE).contains("换个词再搜"));
-    // 选中项的说明清空了，但还占着两行
+    // 选中项的说明清空了，但还占着四行
     let now = rig.text_of(keys::NOW);
-    assert!(now.trim().is_empty() && now.lines().count() == 2, "{now:?}");
+    assert!(
+        now.trim().is_empty() && now.lines().count() == NOW_LINES,
+        "{now:?}"
+    );
     // 硬点也不会写
     rig.press("bind");
     assert_eq!(rig.text, "");
@@ -1580,7 +1760,7 @@ fn choosing_a_group_lists_only_that_group_without_its_heading() {
     rig.node(Node::Group(Page::Keys, title));
     assert!(rig.headings().is_empty());
     let got: Vec<String> = rig.rows().into_iter().map(|(_, name)| name).collect();
-    let want: Vec<String> = actions.iter().map(|a| a.about().to_string()).collect();
+    let want: Vec<String> = actions.iter().map(|a| name_of(*a)).collect();
     assert_eq!(got, want);
     assert!(actions.contains(&FIXED[rig.selected()]));
     rig.page(Page::Keys);

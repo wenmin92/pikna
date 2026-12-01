@@ -997,8 +997,10 @@ JPG 质量	JPG quality
 开启	Enabled	设置窗口里开关类设置的勾选框
 值	Value
 恢复默认	Restore default
-（没有按键）	(no keys)
-命令 {command}\n按键 {keys}	Command {command}\nKeys {keys}
+这个命令还没有按键	This command has no keys yet
+按键：{keys}	Keys: {keys}
+高级：命令名 {command}	Advanced: command name {command}
+高级：命令名 {command}；配置文件里写作 {specs}	Advanced: command name {command}; config file: {specs}
 按键	Key
 如 Ctrl+K、F9、mouse:middle，不分大小写	e.g. Ctrl+K, F9, mouse:middle; not case-sensitive
 写下按键（或点“录入”再按一下），点“绑定”给这个命令。\n“解除”清掉框里的按键；框空着就清掉这个命令的全部按键。	Type a key (or click “Capture” and press one), then click “Bind” to give it to this command.\n“Unbind” clears the key in the box; with the box empty it clears all keys of this command.

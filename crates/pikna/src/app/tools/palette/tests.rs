@@ -158,6 +158,41 @@ fn titles_are_cut_from_the_description_unless_the_whole_thing_is_short() {
 }
 
 #[test]
+fn a_description_does_not_repeat_the_name_it_starts_with() {
+    // “标题：详情”：名称取的是标题，详情才是名称没说到的
+    assert_eq!(
+        beyond_name(
+            "上一个文件夹",
+            "上一个文件夹：跳到同级的上一个装着图像的文件夹"
+        ),
+        "跳到同级的上一个装着图像的文件夹"
+    );
+    // 整句就是名称：没有可补充的
+    assert_eq!(beyond_name("放大", "放大"), "");
+    assert_eq!(beyond_name("翻页顺序：按名称排", "翻页顺序：按名称排"), "");
+    // 名称是另起的短名，同说明的开头对不上：原样
+    assert_eq!(
+        beyond_name("适应窗口 / 实际大小", "适应窗口，再按一次回到实际大小"),
+        "适应窗口，再按一次回到实际大小"
+    );
+    // 名称后面跟的不是冒号、逗号、分号（括号、接着的字）：不动
+    assert_eq!(beyond_name("降噪", "降噪（中值滤波）"), "降噪（中值滤波）");
+    assert_eq!(beyond_name("放大", "放大到固定比例"), "放大到固定比例");
+    // 英文：详情单拎出来，首字母大写
+    assert_eq!(
+        beyond_name(
+            "Previous folder",
+            "Previous folder: jump to the previous sibling folder"
+        ),
+        "Jump to the previous sibling folder"
+    );
+    assert_eq!(
+        beyond_name("Sort order: by name", "Sort order: by name"),
+        ""
+    );
+}
+
+#[test]
 fn it_opens_with_the_commands_grouped_and_a_command_selected() {
     let tool = sample();
     let rows = listed(&tool);
@@ -573,12 +608,35 @@ fn selecting_a_row_updates_the_detail_and_always_keeps_the_same_height() {
             detail(&tool)
         );
     }
-    // 说明里有来历：组、命令名，以及按键
+    // 说明里有来历：组、按键，最后才是命令名
     let mut crop = sample();
     type_in(&mut crop, "crop");
     let text = detail(&crop);
-    assert!(text.starts_with("编辑 · crop"), "{text}");
-    assert!(text.contains("crop · C"), "{text}");
+    assert!(text.starts_with("编辑 · C · crop"), "{text}");
+}
+
+#[test]
+fn the_detail_names_mouse_and_wheel_triggers_in_plain_words_before_the_command_name() {
+    let mut zoom = sample();
+    type_in(&mut zoom, "放大");
+    let text = detail(&zoom);
+    let head = text.lines().next().unwrap();
+    // 不带修饰键的在前，其中鼠标在键盘前面；按键用了一整行，不是只剩个组名
+    assert!(head.starts_with("缩放与视图 · 滚轮向上、+、="), "{head}");
+    assert!(
+        !head.contains("wheel:") && !head.contains("mouse:"),
+        "配置里的写法不露出来：{head}"
+    );
+    // 命令名排在最后，行放不下时先被截掉；放不下的按键用“…”代替
+    assert!(
+        !head.contains("zoom-in") || head.ends_with("zoom-in"),
+        "{head}"
+    );
+    assert!(fits(head, WRAP_EM), "头一行只占一行：{head}");
+    // 按键少的命令，命令名放得下就放
+    let mut crop = sample();
+    type_in(&mut crop, "crop");
+    assert!(detail(&crop).starts_with("编辑 · C · crop"));
 }
 
 #[test]
