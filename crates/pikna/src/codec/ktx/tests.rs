@@ -641,7 +641,7 @@ fn dynamic_range_beyond_the_screen_is_compressed_and_said() {
     let bright = Ktx2::new(97, 1, 1).build(&half_bytes(&[8.0, 0.5, 0.25, 1.0]));
     assert_eq!(
         opened(&bright).note.as_deref(),
-        Some(tonemap::COMPRESSED_NOTE)
+        Some(tonemap::COMPRESSED_NOTE.tr())
     );
 }
 

@@ -19,6 +19,7 @@ use std::fmt::Display;
 use pikna_raster::Bitmap;
 
 use super::{check_size, Decoded, Error};
+use crate::i18n::{clause_sep, n_, tr, tr_fmt, trn, Msg};
 
 const NAME: &str = "FITS";
 
@@ -42,7 +43,7 @@ const MAD_TO_SIGMA: f64 = 1.4826;
 /// 拉伸后背景（中位数）的亮度。
 const TARGET_BACKGROUND: f64 = 0.25;
 
-const STRETCHED_NOTE: &str = "数值范围很宽，已自动拉伸亮度后显示，看到的不是原始数值";
+const STRETCHED_NOTE: Msg = n_("数值范围很宽，已自动拉伸亮度后显示，看到的不是原始数值");
 
 /// 头里值得给人看的卡片：显示在图像信息的“文字”一栏。
 const NOTE_KEYS: [&str; 22] = [
@@ -63,7 +64,7 @@ fn bad(why: impl Display) -> Error {
 }
 
 fn truncated() -> Error {
-    bad("文件被截断")
+    bad(tr("文件被截断"))
 }
 
 // ───────────────────────────── 头 ─────────────────────────────
@@ -394,9 +395,9 @@ fn survey(data: &[u8]) -> Result<Survey<'_>, Error> {
         let len = dims.as_deref().and_then(|d| header.data_len(d));
         let (Some(dims), Some(len)) = (dims, len) else {
             if index == 0 {
-                return Err(bad(
+                return Err(bad(tr(
                     "头里的 BITPIX 或 NAXIS 不对（BITPIX 只认 8、16、32、64、-32、-64）",
-                ));
+                )));
             }
             break;
         };
@@ -443,11 +444,11 @@ fn survey(data: &[u8]) -> Result<Survey<'_>, Error> {
 
 fn no_image(found: &Survey) -> Error {
     bad(if found.compressed {
-        "图像是分块压缩的（Rice、GZIP 之类，常见于 .fz 文件），不支持"
+        tr("图像是分块压缩的（Rice、GZIP 之类，常见于 .fz 文件），不支持")
     } else if found.one_dimensional {
-        "只有一维的数据（光谱之类），不是图像"
+        tr("只有一维的数据（光谱之类），不是图像")
     } else {
-        "文件里没有图像（只有表格，或没有数据）"
+        tr("文件里没有图像（只有表格，或没有数据）")
     })
 }
 
@@ -656,7 +657,7 @@ fn shade_for(samples: &Samples, total: usize, width: usize) -> Result<Shade, Err
         }
     }
     if lo > hi {
-        return Err(bad("整幅图都没有有效的数值（全是 NaN 或 BLANK）"));
+        return Err(bad(tr("整幅图都没有有效的数值（全是 NaN 或 BLANK）")));
     }
     if lo == hi {
         return Ok(Shade::Flat(lo));
@@ -684,12 +685,12 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
     let kind = header
         .bitpix
         .and_then(Sample::from_bitpix)
-        .ok_or_else(|| bad("BITPIX 不对"))?;
+        .ok_or_else(|| bad(tr("BITPIX 不对")))?;
     let per_plane = w * h;
     let total = per_plane * planes;
     let needed = total
         .checked_mul(kind.bytes())
-        .ok_or_else(|| bad("图像尺寸过大"))?;
+        .ok_or_else(|| bad(tr("图像尺寸过大")))?;
     if hdu.data.len() < needed {
         return Err(truncated());
     }
@@ -735,29 +736,31 @@ fn describe(found: &Survey, hdu: &Hdu, rgb: bool, shade: &Shade) -> Option<Strin
     let mut notes = Vec::new();
     match shade {
         Shade::Direct => {}
-        Shade::Flat(v) => notes.push(format!("整幅图的数值都是 {v}")),
-        Shade::Stretch(_) => notes.push(STRETCHED_NOTE.to_owned()),
+        Shade::Flat(v) => notes.push(tr_fmt!("整幅图的数值都是 {v}", v = v)),
+        Shade::Stretch(_) => notes.push(STRETCHED_NOTE.tr().to_owned()),
     }
     if let Some(pattern) = hdu.header.bayer.as_deref().filter(|_| !rgb) {
-        notes.push(format!(
-            "相机的原始数据，没有去马赛克（BAYERPAT={pattern}），按灰度显示"
+        notes.push(tr_fmt!(
+            "相机的原始数据，没有去马赛克（BAYERPAT={pattern}），按灰度显示",
+            pattern = pattern
         ));
     }
     let layers: usize = hdu.dims[2..].iter().product();
     if !rgb && layers > 1 {
         notes.push(if hdu.dims.len() == 3 {
-            format!("三维数据，共 {layers} 层，只显示第一层")
+            tr_fmt!("三维数据，共 {layers} 层，只显示第一层", layers = layers)
         } else {
-            format!("{} 维数据，只显示第一个二维切片", hdu.dims.len())
+            tr_fmt!("{} 维数据，只显示第一个二维切片", hdu.dims.len())
         });
     }
     if found.images > 1 {
-        notes.push(format!(
-            "文件里还有 {} 个图像，只显示第一个",
-            found.images - 1
+        notes.push(trn!(
+            found.images - 1,
+            "文件里还有 {count} 个图像，只显示第一个",
+            count = found.images - 1
         ));
     }
-    (!notes.is_empty()).then(|| notes.join("；"))
+    (!notes.is_empty()).then(|| notes.join(clause_sep()))
 }
 
 /// 图像信息里的“文字”：图像所在头里的卡片，缺的拿主头里的补。

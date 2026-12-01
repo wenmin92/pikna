@@ -6,6 +6,7 @@ use super::samples::{files, noise, Cineon, Dpx};
 use super::{sniff, Format};
 use crate::codec::fixture_tests::still;
 use crate::codec::{self, Decoded, Error, Kind};
+use crate::i18n::{with_lang, Lang};
 
 /// 走完整的入口（认格式、再解码），与用户打开文件时一样。
 fn opened(file: &[u8]) -> Decoded {
@@ -207,6 +208,27 @@ fn what_was_changed_on_the_way_is_said() {
     spec.orientation = 2;
     let note = opened(&spec.build(&samples)).note.unwrap();
     assert!(note.contains("朝向 2"), "{note}");
+}
+
+#[test]
+fn several_things_to_say_are_joined_in_the_language_of_the_window() {
+    let mut spec = Dpx::new(2, 2, 50, 8);
+    spec.transfer = 3;
+    spec.elements = 3;
+    spec.orientation = 2;
+    let file = spec.build(&noise(12, 8, 5));
+    assert_eq!(
+        opened(&file).note.unwrap(),
+        "对数编码，已转成屏幕色；文件里还有 2 个图像元素，只显示了第一个；文件头标着朝向 2，没有按它摆正"
+    );
+    with_lang(Lang::En, || {
+        assert_eq!(
+            opened(&file).note.unwrap(),
+            "logarithmic encoding, converted to screen colors; \
+             the file has 2 more image elements, only the first is shown; \
+             the header says orientation 2, which wasn’t applied"
+        );
+    });
 }
 
 /// DPX 里各字段的位置（文件头里的）。

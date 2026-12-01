@@ -7,6 +7,7 @@ use pikna_raster::Bitmap;
 use super::super::dds::{bc6h_bitmap, block_rgba, float_bitmap, half, packed_rgba, Bc, Packed};
 use super::etc::Etc;
 use super::pvrtc;
+use crate::i18n::{n_, tr_fmt, Msg};
 
 /// 像素怎么存。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,7 +80,7 @@ pub(super) fn astc(n: u32) -> Result<Texels, String> {
     ASTC_BLOCKS
         .get(n as usize)
         .map(|&block| Texels::Astc { block })
-        .ok_or_else(|| why(&format!("ASTC 的块大小编号 {n} 不认识")))
+        .ok_or_else(|| why(&tr_fmt!("ASTC 的块大小编号 {n} 不认识", n = n)))
 }
 
 fn pvrtc(two_bpp: bool, opaque: bool) -> Result<Texels, String> {
@@ -107,17 +108,17 @@ fn floats(half: bool, channels: usize) -> Result<Texels, String> {
 
 /// 不认识的、或者认识但还画不了的格式，说一句人话。
 fn why(what: &str) -> String {
-    format!("{what}，暂不支持")
+    tr_fmt!("{what}，暂不支持", what = what)
 }
 
 fn unsupported(what: &str) -> Result<Texels, String> {
     Err(why(what))
 }
 
-pub(super) const PVRTC2: &str = "PVRTC2（PowerVR 第二代的压缩）";
-const ATC: &str = "ATC（Adreno 的压缩）";
-const ASTC_HDR: &str = "HDR 的 ASTC";
-const ASTC_3D: &str = "三维的 ASTC";
+pub(super) const PVRTC2: Msg = n_("PVRTC2（PowerVR 第二代的压缩）");
+const ATC: Msg = n_("ATC（Adreno 的压缩）");
+const ASTC_HDR: Msg = n_("HDR 的 ASTC");
+const ASTC_3D: Msg = n_("三维的 ASTC");
 
 /// KTX1 里的压缩格式（`glType` 为 0 时看 `glInternalFormat`）。
 fn gl_compressed(code: u32) -> Result<Texels, String> {
@@ -147,15 +148,18 @@ fn gl_compressed(code: u32) -> Result<Texels, String> {
         // ASTC：线性与 sRGB 各十四种块大小
         0x93B0..=0x93BD => astc(code - 0x93B0),
         0x93D0..=0x93DD => astc(code - 0x93D0),
-        0x93C0..=0x93C9 | 0x93E0..=0x93E9 => unsupported(ASTC_3D),
+        0x93C0..=0x93C9 | 0x93E0..=0x93E9 => unsupported(ASTC_3D.tr()),
         // PVRTC 第一代：RGB 版没有透明度；0x8A54 起的四个是 sRGB 的同类。第二代不支持
         0x8C00 | 0x8A55 => pvrtc(false, true),
         0x8C01 | 0x8A54 => pvrtc(true, true),
         0x8C02 | 0x8A57 => pvrtc(false, false),
         0x8C03 | 0x8A56 => pvrtc(true, false),
-        0x9137 | 0x9138 => unsupported(PVRTC2),
-        0x8C92 | 0x8C93 | 0x87EE => unsupported(ATC),
-        _ => unsupported(&format!("压缩格式 0x{code:X} 不认识")),
+        0x9137 | 0x9138 => unsupported(PVRTC2.tr()),
+        0x8C92 | 0x8C93 | 0x87EE => unsupported(ATC.tr()),
+        _ => unsupported(&tr_fmt!(
+            "压缩格式 0x{code} 不认识",
+            code = format!("{:X}", code)
+        )),
     }
 }
 
@@ -242,8 +246,10 @@ pub(super) fn from_gl(internal: u32, format: u32, ty: u32) -> Result<Texels, Str
         return gl_compressed(internal);
     }
     gl_plain(format, ty).ok_or_else(|| {
-        why(&format!(
-            "像素类型 0x{ty:X}（glFormat 0x{format:X}）不认识或还画不了"
+        why(&tr_fmt!(
+            "像素类型 0x{ty}（glFormat 0x{format}）不认识或还画不了",
+            ty = format!("{:X}", ty),
+            format = format!("{:X}", format)
         ))
     })
 }
@@ -271,11 +277,11 @@ pub(super) fn from_vk(code: u32) -> Result<Texels, String> {
         156 => etc(Etc::Rg11 { signed: true }),
         // ASTC LDR：每种块大小两个枚举（UNORM、SRGB）
         157..=184 => astc((code - 157) / 2),
-        1_000_066_000..=1_000_066_013 => unsupported(ASTC_HDR),
+        1_000_066_000..=1_000_066_013 => unsupported(ASTC_HDR.tr()),
         // PVRTC：第一代的 2 位与 4 位（UNORM 与 SRGB 各一）；第二代不支持
         1_000_054_000 | 1_000_054_004 => pvrtc(true, false),
         1_000_054_001 | 1_000_054_005 => pvrtc(false, false),
-        1_000_054_002 | 1_000_054_003 | 1_000_054_006 | 1_000_054_007 => unsupported(PVRTC2),
+        1_000_054_002 | 1_000_054_003 | 1_000_054_006 | 1_000_054_007 => unsupported(PVRTC2.tr()),
         // 挤在 16 位里的：Vulkan 的名字里排第一的通道在最高位
         2 => pixels(2, 0xF000, 0x0F00, 0x00F0, 0x000F),
         3 => pixels(2, 0x00F0, 0x0F00, 0xF000, 0x000F),
@@ -317,10 +323,11 @@ pub(super) fn from_vk(code: u32) -> Result<Texels, String> {
         122 => Ok(Texels::Shared(Shared::B10G11R11)),
         123 => Ok(Texels::Shared(Shared::E5B9G9R9)),
         // 其余的整数格式：有符号归一化、不归一化（缩放）、纯整数，都没有统一的看法
-        1..=123 => unsupported(&format!(
-            "VkFormat {code}（有符号、整数或缩放型的像素）没有可以直接看的样子"
+        1..=123 => unsupported(&tr_fmt!(
+            "VkFormat {code}（有符号、整数或缩放型的像素）没有可以直接看的样子",
+            code = code
         )),
-        _ => unsupported(&format!("VkFormat {code} 不认识")),
+        _ => unsupported(&tr_fmt!("VkFormat {code} 不认识", code = code)),
     }
 }
 

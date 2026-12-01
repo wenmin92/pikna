@@ -37,6 +37,7 @@ use pikna_raster::Bitmap;
 
 use super::isolated::{self, Failure, Rendered};
 use super::{check_size, Decoded, DocPage, Error, Tile, Vector};
+use crate::i18n::{clause_sep, tr, tr_fmt, trn};
 
 /// 交给 [`isolated`] 的活的名字。
 pub(super) const JOB: &str = "pdf";
@@ -80,9 +81,9 @@ fn decode_apart(data: &[u8], format: &'static str, page: usize) -> Result<Decode
         Err(Failure::NoHelper(why)) => {
             // 起不了另一个进程（极少见）：退回本进程里做，并让用户知道少了一层保护
             let mut fallback = decode_here(data, format, page)?;
-            let warning = format!("没能另起进程渲染（{why}），改在本进程里画的");
+            let warning = tr_fmt!("没能另起进程渲染（{why}），改在本进程里画的", why = why);
             fallback.note = Some(match fallback.note.take() {
-                Some(note) => format!("{note}；{warning}"),
+                Some(note) => format!("{note}{}{warning}", clause_sep()),
                 None => warning,
             });
             Ok(fallback)
@@ -154,7 +155,7 @@ pub(super) fn count_job(data: &[u8], _page: usize) -> Result<Rendered, String> {
 fn pages_of(data: &[u8]) -> Result<usize, String> {
     let pdf = Pdf::new(data.to_vec()).map_err(failure)?;
     match pdf.pages().len() {
-        0 => Err("文件里没有可显示的页面".into()),
+        0 => Err(tr("文件里没有可显示的页面").into()),
         count => Ok(count),
     }
 }
@@ -176,7 +177,7 @@ impl Base {
         let (w, h) = (f64::from(width), f64::from(height));
         let long = w.max(h);
         if !long.is_finite() || long <= 0.0 {
-            return Err("页面的尺寸不对".into());
+            return Err(tr("页面的尺寸不对").into());
         }
         let scale = long.clamp(MIN_EDGE, MAX_EDGE) / long;
         Ok(Base {
@@ -203,10 +204,15 @@ fn render(data: &[u8], page: usize) -> Result<Rendered, String> {
     let pages = pdf.pages();
     let count = pages.len();
     if count == 0 {
-        return Err("文件里没有可显示的页面".into());
+        return Err(tr("文件里没有可显示的页面").into());
     }
     let Some(target) = pages.get(page) else {
-        return Err(format!("只有 {count} 页，没有第 {} 页", page + 1));
+        return Err(trn!(
+            count,
+            "只有 {count} 页，没有第 {page} 页",
+            page = page + 1,
+            count = count
+        ));
     };
     let base = Base::of(target)?;
     check_size(base.out_w, base.out_h).map_err(plain)?;
@@ -227,15 +233,17 @@ fn render(data: &[u8], page: usize) -> Result<Rendered, String> {
     );
     let (done_w, done_h) = (usize::from(pixmap.width()), usize::from(pixmap.height()));
     if done_w == 0 || done_h == 0 {
-        return Err("页面渲染出来是空的".into());
+        return Err(tr("页面渲染出来是空的").into());
     }
 
     let mut notes = Vec::new();
     if base.w.max(base.h) > MAX_EDGE {
-        notes.push(format!(
-            "页面有 {}×{} 点这么大，按 {done_w}×{done_h} 渲染",
-            base.w.round(),
-            base.h.round()
+        notes.push(tr_fmt!(
+            "页面有 {page_w}×{page_h} 点这么大，按 {done_w}×{done_h} 渲染",
+            page_w = base.w.round(),
+            page_h = base.h.round(),
+            done_w = done_w,
+            done_h = done_h
         ));
     }
     notes.extend(trouble.report().into_iter().map(String::from));
@@ -243,7 +251,7 @@ fn render(data: &[u8], page: usize) -> Result<Rendered, String> {
         width: done_w,
         height: done_h,
         rgba: pixmap.data_as_u8_slice().to_vec(),
-        note: (!notes.is_empty()).then(|| notes.join("；")),
+        note: (!notes.is_empty()).then(|| notes.join(clause_sep())),
         pages: count,
     })
 }
@@ -263,7 +271,12 @@ fn render_tile(data: &[u8], page: usize, tile: Tile) -> Result<Rendered, String>
     let pdf = Pdf::new(data.to_vec()).map_err(failure)?;
     let pages = pdf.pages();
     let Some(target) = pages.get(page) else {
-        return Err(format!("只有 {} 页，没有第 {} 页", pages.len(), page + 1));
+        return Err(trn!(
+            pages.len(),
+            "只有 {count} 页，没有第 {page} 页",
+            count = pages.len(),
+            page = page + 1
+        ));
     };
     let (x_scale, y_scale) = Base::of(target)?.scales();
     let transform = Affine::translate((tile.ox, tile.oy))
@@ -304,20 +317,20 @@ fn render_tile(data: &[u8], page: usize, tile: Tile) -> Result<Rendered, String>
 fn plain(e: Error) -> String {
     match e {
         Error::Failed(why) => why,
-        Error::Unrecognized => "不是能识别的图像".into(),
+        Error::Unrecognized => tr("不是能识别的图像").into(),
     }
 }
 
 fn failure(e: LoadPdfError) -> String {
     match e {
         LoadPdfError::Decryption(DecryptionError::PasswordProtected) => {
-            "文件设了打开密码，没法打开".into()
+            tr("文件设了打开密码，没法打开").into()
         }
         LoadPdfError::Decryption(DecryptionError::UnsupportedAlgorithm) => {
-            "文件用了不支持的加密方式".into()
+            tr("文件用了不支持的加密方式").into()
         }
-        LoadPdfError::Decryption(_) => "文件的加密信息有问题".into(),
-        LoadPdfError::Invalid => "文件损坏，或者没有可显示的页面".into(),
+        LoadPdfError::Decryption(_) => tr("文件的加密信息有问题").into(),
+        LoadPdfError::Invalid => tr("文件损坏，或者没有可显示的页面").into(),
     }
 }
 
@@ -369,13 +382,13 @@ impl Trouble {
     /// 要告诉用户的话，每种情况一句。
     fn report(&self) -> Vec<&'static str> {
         [
-            (&self.font, "有的字体没能加载，那些文字没画出来"),
+            (&self.font, tr("有的字体没能加载，那些文字没画出来")),
             (
                 &self.substituted,
-                "有的字体没嵌入文件，只能用自带的替代字体，里面没有的字（如汉字）画不出来",
+                tr("有的字体没嵌入文件，只能用自带的替代字体，里面没有的字（如汉字）画不出来"),
             ),
-            (&self.image, "有的图像没能解码，没画出来"),
-            (&self.annotation, "有的批注没能画出来"),
+            (&self.image, tr("有的图像没能解码，没画出来")),
+            (&self.annotation, tr("有的批注没能画出来")),
         ]
         .into_iter()
         .filter(|(seen, _)| seen.load(Ordering::Relaxed))

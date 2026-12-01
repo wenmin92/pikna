@@ -8,6 +8,7 @@ use hayro_jpeg2000::{ColorSpace, DecodeSettings, DecoderContext, Image};
 use pikna_raster::Bitmap;
 
 use super::{check, check_size, fail, Decoded, Error};
+use crate::i18n::tr_fmt;
 use crate::memory;
 
 /// JP2 容器开头的签名盒子（`jP  `）。
@@ -71,14 +72,17 @@ fn tile_count(data: &[u8]) -> Option<u64> {
 fn check_plausible(data: &[u8], w: usize, h: usize, channels: u64) -> Result<(), Error> {
     let bytes = data.len() as u64;
     if let Some(tiles) = tile_count(data).filter(|&n| n > bytes / MIN_TILE_BYTES + 1) {
-        return Err(Error::Failed(format!(
-            "JPEG 2000 文件已损坏：声称有 {tiles} 个瓦片，这点数据装不下"
+        return Err(Error::Failed(tr_fmt!(
+            "JPEG 2000 文件已损坏：声称有 {tiles} 个瓦片，这点数据装不下",
+            tiles = tiles
         )));
     }
     let samples = (w as u64).saturating_mul(h as u64).saturating_mul(channels);
     if samples > FREE_SAMPLES.saturating_add(bytes.saturating_mul(SAMPLES_PER_BYTE)) {
-        return Err(Error::Failed(format!(
-            "JPEG 2000 文件已损坏：数据太少，对不上声称的 {w}×{h} 画面"
+        return Err(Error::Failed(tr_fmt!(
+            "JPEG 2000 文件已损坏：数据太少，对不上声称的 {w}×{h} 画面",
+            w = w,
+            h = h
         )));
     }
     Ok(())
@@ -94,7 +98,7 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
     check_plausible(data, w, h, planes)?; // 解码时每个分量是一张 f32 的平面，再加上交错后的 8 位样本、解码过程中的中间缓冲与最终的位图
     memory::ensure(
         (w * h) as u64 * (8 * planes + 4),
-        &format!("打开这张 {w}×{h} 的图"),
+        &tr_fmt!("打开这张 {w}×{h} 的图", w = w, h = h),
     )
     .map_err(Error::Failed)?;
 
@@ -144,8 +148,10 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
             false,
             4,
         ) => check(w, h, 4, samples.len()).map(|_| Bitmap::from_rgb8(w, h, &cmyk_to_rgb(&samples))),
-        _ => Err(Error::Failed(format!(
-            "JPEG 2000: 不支持的通道组合（{components} 个通道，色彩空间 {space:?}）"
+        _ => Err(Error::Failed(tr_fmt!(
+            "JPEG 2000: 不支持的通道组合（{components} 个通道，色彩空间 {space}）",
+            components = components,
+            space = format!("{:?}", space)
         ))),
     }?;
 

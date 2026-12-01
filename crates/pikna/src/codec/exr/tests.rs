@@ -72,7 +72,7 @@ fn a_range_far_above_one_is_squeezed_into_the_screen_and_says_so() {
         (v, v, v)
     });
     let d = decoded(&data);
-    assert_eq!(d.note.as_deref(), Some(tonemap::COMPRESSED_NOTE));
+    assert_eq!(d.note.as_deref(), Some(tonemap::COMPRESSED_NOTE.tr()));
     let row = &d.frames[0].bmp.px[..8];
     let level = |p: u32| p & 0xFF;
     assert!(

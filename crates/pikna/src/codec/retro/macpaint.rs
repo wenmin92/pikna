@@ -6,6 +6,7 @@
 
 use super::{bad, finish, truncated};
 use crate::codec::{Decoded, Error};
+use crate::i18n::tr;
 
 const NAME: &str = "MacPaint";
 
@@ -78,7 +79,7 @@ fn unpack_row(data: &[u8], at: &mut usize, out: &mut [u8; ROW]) -> Result<(), Er
 pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
     let mut at = body_at(data);
     if data.len() <= at {
-        return Err(bad(NAME, "文件里没有图像数据"));
+        return Err(bad(NAME, tr("文件里没有图像数据")));
     }
     let mut rgba = Vec::with_capacity(WIDTH * HEIGHT * 4);
     let mut row = [0u8; ROW];

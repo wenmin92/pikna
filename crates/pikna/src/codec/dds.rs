@@ -17,6 +17,7 @@ use std::fmt::Display;
 use pikna_raster::Bitmap;
 
 use super::{check_size, tonemap, Decoded, Error};
+use crate::i18n::{clause_sep, tr, tr_fmt};
 
 const MAGIC: &[u8] = b"DDS ";
 /// 魔数 + 头（124）。
@@ -36,7 +37,7 @@ fn bad(why: impl Display) -> Error {
 }
 
 fn truncated() -> Error {
-    bad("文件被截断")
+    bad(tr("文件被截断"))
 }
 
 /// 一个颜色通道在整数像素里的位置。
@@ -356,7 +357,7 @@ fn plain(kind: Bc) -> Result<Format, Error> {
 }
 
 fn unsupported(what: impl Display) -> Error {
-    bad(format!("不支持的像素格式：{what}"))
+    bad(tr_fmt!("不支持的像素格式：{what}", what = what))
 }
 
 /// 老式头：FourCC 或位掩码。
@@ -388,7 +389,7 @@ fn legacy_format(
             b"ATI2" | b"BC5U" => plain(Bc::Bc5),
             b"BC4S" => plain(Bc::SnormBc4),
             b"BC5S" => plain(Bc::SnormBc5),
-            b"DX10" => Err(bad("DX10 扩展头的位置不对")),
+            b"DX10" => Err(bad(tr("DX10 扩展头的位置不对"))),
             // 老式 D3DFMT 的数字代号
             _ => match u32::from_le_bytes(fourcc) {
                 36 => Ok(Format::Packed(Packed::color(
@@ -430,7 +431,7 @@ fn legacy_format(
         };
     }
     if !(8..=64).contains(&bits) || !bits.is_multiple_of(8) {
-        return Err(unsupported(format!("{bits} 位的像素")));
+        return Err(unsupported(tr_fmt!("{bits} 位的像素", bits = bits)));
     }
     let bytes = (bits / 8) as usize;
     let [r, g, b, a] = masks.map(u64::from);
@@ -442,7 +443,10 @@ fn legacy_format(
     } else if pf_flags & ALPHA != 0 {
         Ok(Format::Packed(Packed::alpha(bytes, masks[3].into())))
     } else {
-        Err(unsupported(format!("标志 {pf_flags:#X}（YUV 等）")))
+        Err(unsupported(tr_fmt!(
+            "标志 {pf_flags}（YUV 等）",
+            pf_flags = format!("{:#X}", pf_flags)
+        )))
     }
 }
 
@@ -499,7 +503,7 @@ fn dxgi_format(code: u32) -> Result<Format, Error> {
         94 | 95 => Ok(Format::Bc6h { signed: false }),
         96 => Ok(Format::Bc6h { signed: true }),
         97..=99 => plain(Bc::Bc7),
-        _ => Err(unsupported(format!("DXGI 格式 {code}"))),
+        _ => Err(unsupported(tr_fmt!("DXGI 格式 {code}", code = code))),
     }
 }
 fn u32_at(data: &[u8], at: usize) -> u32 {
@@ -600,7 +604,7 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
         return Err(truncated());
     }
     if u32_at(data, 4) != 124 || u32_at(data, 76) != 32 {
-        return Err(bad("文件头的大小不对"));
+        return Err(bad(tr("文件头的大小不对")));
     }
     let flags = u32_at(data, 8);
     let (h, w) = (u32_at(data, 12) as usize, u32_at(data, 16) as usize);
@@ -611,7 +615,7 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
     let masks = [92, 96, 100, 104].map(|at| u32_at(data, at));
     let caps2 = u32_at(data, 112);
     if !(1..=MAX_EDGE).contains(&w) || !(1..=MAX_EDGE).contains(&h) {
-        return Err(bad(format!("图像尺寸 {w}×{h} 不对")));
+        return Err(bad(tr_fmt!("图像尺寸 {w}×{h} 不对", w = w, h = h)));
     }
 
     let mut notes = Vec::new();
@@ -626,9 +630,9 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
             u32_at(data, HEADER_END + 16),
         );
         if misc & 4 != 0 {
-            notes.push("立方体贴图，只显示第一个面");
+            notes.push(tr("立方体贴图，只显示第一个面"));
         } else if array_size > 1 {
-            notes.push("纹理数组，只显示第一张");
+            notes.push(tr("纹理数组，只显示第一张"));
         }
         let mut format = dxgi_format(dxgi)?;
         // 透明度模式 2：预乘
@@ -638,7 +642,7 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
         (format, HEADER_END + DX10_LEN)
     } else {
         if caps2 & 0x200 != 0 {
-            notes.push("立方体贴图，只显示第一个面");
+            notes.push(tr("立方体贴图，只显示第一个面"));
         }
         (
             legacy_format(pf_flags, fourcc, u32_at(data, 88), masks)?,
@@ -646,7 +650,7 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
         )
     };
     if caps2 & 0x20_0000 != 0 && depth > 1 {
-        notes.push("体积纹理，只显示第一层");
+        notes.push(tr("体积纹理，只显示第一层"));
     }
     check_size(w, h)?;
     let body = &data[body_at..];
@@ -702,11 +706,11 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
         }
     };
     if compressed {
-        notes.push(tonemap::COMPRESSED_NOTE);
+        notes.push(tonemap::COMPRESSED_NOTE.tr());
     }
     let mut decoded = Decoded::still("DDS", bitmap);
     if !notes.is_empty() {
-        decoded.note = Some(notes.join("；"));
+        decoded.note = Some(notes.join(clause_sep()));
     }
     Ok(decoded)
 }
@@ -979,7 +983,7 @@ mod tests {
         // 满幅的白（65504）远超普通范围：压缩后显示，并说明
         let white = (0b00011 | 1023u128 << 5 | 1023 << 15 | 1023 << 25).to_le_bytes();
         let d = decoded(&dx10(4, 4, 95, 0, 1, 0, &white));
-        assert_eq!(d.note.as_deref(), Some(tonemap::COMPRESSED_NOTE));
+        assert_eq!(d.note.as_deref(), Some(tonemap::COMPRESSED_NOTE.tr()));
         // 有符号（SF16）的版本：保留的模式（低 5 位 10011）解成黑
         let mut reserved = [0xFF; 16];
         reserved[0] = 0b1111_0011;
@@ -1207,7 +1211,7 @@ mod tests {
             data.extend(v.to_le_bytes());
         }
         let d = decoded(&compressed(4, 1, &114u32.to_le_bytes(), &data));
-        assert_eq!(d.note.as_deref(), Some(tonemap::COMPRESSED_NOTE));
+        assert_eq!(d.note.as_deref(), Some(tonemap::COMPRESSED_NOTE.tr()));
         let gray: Vec<u32> = pixels(&d).iter().map(|p| p & 0xFF).collect();
         assert!(gray.windows(2).all(|w| w[0] < w[1]), "{gray:?}");
 

@@ -11,6 +11,7 @@ use pikna_raster::Bitmap;
 #[cfg(feature = "jp2")]
 use super::jp2;
 use super::{png, Decoded, Error, PNG_MAGIC};
+use crate::i18n::{tr, tr_fmt};
 
 const NAME: &str = "ICNS";
 
@@ -98,9 +99,9 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
         .filter_map(|e| Some((edge(&e.kind)?, e)))
         .collect();
     if pictures.is_empty() {
-        return Err(failed(
+        return Err(failed(tr(
             "里面没有能显示的图像（只有 Mac OS 9 以前的调色板或单色图标，或者是空的）",
-        ));
+        )));
     }
     // 最大的先试；一样大的，文件里靠前的先试（排序是稳定的）
     pictures.sort_by_key(|&(edge, _)| std::cmp::Reverse(edge));
@@ -109,7 +110,11 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
         match decode_element(&all, element, edge) {
             Ok(decoded) => {
                 let note = skipped.map(|(larger, why)| {
-                    format!("图标里最大的 {larger}×{larger} 没能解开（{why}），显示的是更小的一张")
+                    tr_fmt!(
+                        "图标里最大的 {larger}×{larger} 没能解开（{why}），显示的是更小的一张",
+                        larger = larger,
+                        why = why
+                    )
                 });
                 return Ok(Decoded {
                     format: NAME,
@@ -139,7 +144,7 @@ fn reason(error: &Error) -> String {
 }
 
 fn truncated() -> Error {
-    failed("图像数据不完整")
+    failed(tr("图像数据不完整"))
 }
 
 fn decode_element(
@@ -160,7 +165,7 @@ fn decode_element(
         return Ok(Decoded::still(NAME, bitmap(edge, [&r, &g, &b], Some(&a))));
     }
     let Some(mask_kind) = mask_kind(edge).filter(|_| is_rgb(&element.kind)) else {
-        return Err(failed("这个元素里的图像不是认识的编码"));
+        return Err(failed(tr("这个元素里的图像不是认识的编码")));
     };
     // `it32` 的正文以 4 个零字节开头（别的类型没有）
     let planes = if &element.kind == b"it32" {
@@ -216,9 +221,9 @@ fn jpeg_2000(image: &[u8]) -> Result<Decoded, Error> {
 
 #[cfg(not(feature = "jp2"))]
 fn jpeg_2000(_image: &[u8]) -> Result<Decoded, Error> {
-    Err(failed(
+    Err(failed(tr(
         "这张图是 JPEG 2000 编码的，这个版本没有带 JPEG 2000 解码器",
-    ))
+    )))
 }
 
 /// 苹果的 PackBits 变体：控制字节小于 0x80，后面跟 n+1 个原样的字节；不小于 0x80，后面跟一个字节，

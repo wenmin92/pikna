@@ -10,6 +10,7 @@ use pikna_raster::Bitmap;
 use super::anim::Sink;
 use super::legacy::decode_icon;
 use super::{Decoded, Error};
+use crate::i18n::{tr, tr_fmt};
 
 const NAME: &str = "ANI";
 
@@ -101,8 +102,8 @@ fn parse(data: &[u8]) -> Parts<'_> {
                 Some(b"INFO") => {
                     for item in chunks(&chunk.body[4..]) {
                         let label = match &item.id {
-                            b"INAM" => "标题",
-                            b"IART" => "作者",
+                            b"INAM" => tr("标题"),
+                            b"IART" => tr("作者"),
                             _ => continue,
                         };
                         let text = text_of(item.body);
@@ -148,12 +149,12 @@ fn fit(bmp: Bitmap, w: usize, h: usize) -> Bitmap {
 pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
     let fail = |why: &str| Error::Failed(format!("{NAME}: {why}"));
     let parts = parse(data);
-    let header = parts.header.ok_or_else(|| fail("缺少文件头"))?;
+    let header = parts.header.ok_or_else(|| fail(tr("缺少文件头")))?;
     if header.flags & FLAG_ICON == 0 {
-        return Err(fail("帧是原始位图，不是图标数据，不支持"));
+        return Err(fail(tr("帧是原始位图，不是图标数据，不支持")));
     }
     if parts.frames.is_empty() {
-        return Err(fail("里面没有帧"));
+        return Err(fail(tr("里面没有帧")));
     }
     let has_sequence = header.flags & FLAG_SEQUENCE != 0 && !parts.sequence.is_empty();
     let steps = if has_sequence {
@@ -182,10 +183,10 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
             Ok(decoded) => decoded.frames.into_iter().next().map(|f| f.bmp),
             Err(e) => {
                 if sink.is_empty() {
-                    return Err(fail(&format!(
-                        "第 {} 步的帧解不开（{}）",
-                        step + 1,
-                        e.reason()
+                    return Err(fail(&tr_fmt!(
+                        "第 {step} 步的帧解不开（{reason}）",
+                        step = step + 1,
+                        reason = e.reason()
                     )));
                 }
                 sink.mark_incomplete();
@@ -201,7 +202,7 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
     }
     let mut decoded = sink
         .finish(NAME)
-        .ok_or_else(|| fail("没有一步指向能显示的帧"))?;
+        .ok_or_else(|| fail(tr("没有一步指向能显示的帧")))?;
     decoded.meta.notes = parts.notes;
     Ok(decoded)
 }

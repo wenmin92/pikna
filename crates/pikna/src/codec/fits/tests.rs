@@ -157,7 +157,7 @@ fn the_notes_of_the_header_are_kept_for_the_info_sheet() {
             "{key}: {notes:?}"
         );
     }
-    assert_eq!(note(&d), STRETCHED_NOTE);
+    assert_eq!(note(&d), STRETCHED_NOTE.tr());
 }
 
 #[test]

@@ -18,6 +18,7 @@ use std::fmt::Display;
 use pikna_raster::Bitmap;
 
 use super::{check_size, exif, jpeg, tonemap, Decoded, Error};
+use crate::i18n::{n_, tr, tr_fmt, Msg};
 use crate::meta::{iptc, Metadata, MAX_IPTC_BYTES, MAX_XMP_BYTES};
 
 /// 图像边长的上限（PSB 的规定；PSD 其实只到 3 万，更大的由 `check_size` 按像素总数挡）。
@@ -40,7 +41,7 @@ fn bad(why: impl Display) -> Error {
 }
 
 fn truncated() -> Error {
-    bad("文件被截断")
+    bad(tr("文件被截断"))
 }
 
 /// 顺着字节串往后读。
@@ -105,13 +106,13 @@ impl Mode {
 
     fn name(self) -> &'static str {
         match self {
-            Mode::Bitmap => "位图",
-            Mode::Gray => "灰度",
-            Mode::Indexed => "索引色",
+            Mode::Bitmap => tr("位图"),
+            Mode::Gray => tr("灰度"),
+            Mode::Indexed => tr("索引色"),
             Mode::Rgb => "RGB",
             Mode::Cmyk => "CMYK",
-            Mode::Multichannel => "多通道",
-            Mode::Duotone => "双色调",
+            Mode::Multichannel => tr("多通道"),
+            Mode::Duotone => tr("双色调"),
             Mode::Lab => "Lab",
         }
     }
@@ -187,21 +188,27 @@ fn header(r: &mut Reader) -> Result<Header, Error> {
     let wide = match r.u16()? {
         1 => false,
         2 => true,
-        v => return Err(bad(format!("不认识的版本 {v}"))),
+        version => return Err(bad(tr_fmt!("不认识的版本 {version}", version = version))),
     };
     r.take(6)?; // 保留
     let channels = usize::from(r.u16()?);
     let h = r.u32()? as usize;
     let w = r.u32()? as usize;
     let (depth, mode) = (r.u16()?, r.u16()?);
-    let mode = Mode::from_code(mode).ok_or_else(|| bad(format!("不支持的颜色模式 {mode}")))?;
-    let depth = Depth::of(depth, mode)
-        .ok_or_else(|| bad(format!("{}模式没有 {depth} 位的图像", mode.name())))?;
+    let mode = Mode::from_code(mode)
+        .ok_or_else(|| bad(tr_fmt!("不支持的颜色模式 {mode}", mode = mode)))?;
+    let depth = Depth::of(depth, mode).ok_or_else(|| {
+        bad(tr_fmt!(
+            "{mode}模式没有 {depth} 位的图像",
+            mode = mode.name(),
+            depth = depth
+        ))
+    })?;
     if !(1..=MAX_CHANNELS).contains(&channels) || channels < mode.colors() {
-        return Err(bad(format!("通道数 {channels} 不对")));
+        return Err(bad(tr_fmt!("通道数 {channels} 不对", channels = channels)));
     }
     if !(1..=MAX_EDGE).contains(&w) || !(1..=MAX_EDGE).contains(&h) {
-        return Err(bad(format!("图像尺寸 {w}×{h} 不对")));
+        return Err(bad(tr_fmt!("图像尺寸 {w}×{h} 不对", w = w, h = h)));
     }
     check_size(w, h)?;
     Ok(Header {
@@ -332,8 +339,8 @@ impl<'a> Source<'a> {
                     used: 0,
                 }
             }
-            2 | 3 => return Err(bad("合成图用了 ZIP 压缩，暂不支持")),
-            n => return Err(bad(format!("不认识的压缩方式 {n}"))),
+            2 | 3 => return Err(bad(tr("合成图用了 ZIP 压缩，暂不支持"))),
+            n => return Err(bad(tr_fmt!("不认识的压缩方式 {n}", n = n))),
         };
         Ok(Self { h: hdr.h, packing })
     }
@@ -373,7 +380,7 @@ impl<'a> Source<'a> {
 /// PackBits：控制字节 n（按有符号数）：0..=127 是后面跟 n+1 个原样字节，-127..=-1 是后面一个字节重复 1-n 次，
 /// -128 不做事。超出这一行的部分丢掉，不够这一行的算数据残缺。
 fn unpack(mut src: &[u8], out: &mut [u8]) -> Result<(), Error> {
-    let short = || bad("行压缩的数据不完整");
+    let short = || bad(tr("行压缩的数据不完整"));
     let mut at = 0;
     while at < out.len() {
         let (&control, rest) = src.split_first().ok_or_else(short)?;
@@ -541,15 +548,17 @@ fn colorize(px: &mut [u32], mode: Mode, palette: &[u32; 256], transparent: Optio
 /// 没有合成图像的文件：退而求其次，给图像资源里的缩略图（Photoshop 默认都会存，长边只有一百多像素），
 /// 并在信息条里说清楚这是缩略图、文档本身多大。连缩略图也没有（或解不开）才说“无法预览”。
 fn thumbnail_instead(hdr: &Header, res: Resources<'_>) -> Result<Decoded, Error> {
-    const WHY: &str = "文件里没有合成图像（Photoshop 保存时没有勾选“最大兼容”）";
+    const WHY: Msg = n_("文件里没有合成图像（Photoshop 保存时没有勾选“最大兼容”）");
     let mut d = res
         .thumbnail
         .and_then(|jpeg_bytes| jpeg::decode(jpeg_bytes).ok())
-        .ok_or_else(|| bad(format!("{WHY}，无法预览")))?;
+        .ok_or_else(|| bad(tr_fmt!("{why}，无法预览", why = WHY)))?;
     d.format = if hdr.wide { "PSB" } else { "PSD" };
-    d.note = Some(format!(
-        "{WHY}，显示的是文件里存的缩略图；文档本身是 {}×{}",
-        hdr.w, hdr.h
+    d.note = Some(tr_fmt!(
+        "{why}，显示的是文件里存的缩略图；文档本身是 {w}×{h}",
+        w = hdr.w,
+        h = hdr.h,
+        why = WHY
     ));
     // 不能当作能无损存回去的 JPEG；文档自己的 EXIF、XMP、IPTC 照给，色彩配置文件不给：
     // 缩略图是 Photoshop 另外生成的，没有说明它按哪个配置文件算的
@@ -596,8 +605,8 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
     let mut d = Decoded::still(if hdr.wide { "PSB" } else { "PSD" }, bmp);
     d.meta = res.meta;
     d.note = match hdr.mode {
-        Mode::Duotone => Some("双色调图像按灰度显示".into()),
-        Mode::Multichannel => Some("多通道图像只显示第一个通道".into()),
+        Mode::Duotone => Some(tr("双色调图像按灰度显示").into()),
+        Mode::Multichannel => Some(tr("多通道图像只显示第一个通道").into()),
         Mode::Bitmap | Mode::Gray | Mode::Indexed | Mode::Rgb | Mode::Cmyk | Mode::Lab => None,
     };
     Ok(d)

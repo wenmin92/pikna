@@ -25,6 +25,7 @@ use pikna_raster::Bitmap;
 
 use super::anim::{check_canvas, Sink};
 use super::{Decoded, Error};
+use crate::i18n::{clause_sep, tr, trn};
 use file::{bad, Sprite};
 use render::{Renderer, Stop};
 
@@ -49,7 +50,7 @@ pub(super) fn decode(data: &[u8]) -> Result<Decoded, Error> {
             // 第一帧就画不出来是错误；后面的帧画不出来，前面画好的照常给
             Err(Stop::Memory(why)) if shown == 0 => return Err(Error::Failed(why)),
             Err(Stop::Work) if shown == 0 => {
-                return Err(bad("图层太多、画布太大，合成不过来"));
+                return Err(bad(tr("图层太多、画布太大，合成不过来")));
             }
             Err(stop) => {
                 out_of_work = matches!(stop, Stop::Work);
@@ -62,7 +63,9 @@ pub(super) fn decode(data: &[u8]) -> Result<Decoded, Error> {
         }
         shown += 1;
     }
-    let mut decoded = sink.finish("Aseprite").ok_or_else(|| bad("不含任何帧"))?;
+    let mut decoded = sink
+        .finish("Aseprite")
+        .ok_or_else(|| bad(tr("不含任何帧")))?;
     decoded.meta.icc = sprite
         .icc
         .clone()
@@ -81,27 +84,37 @@ fn notes(
     let report = &sprite.report;
     let mut notes: Vec<String> = earlier.into_iter().collect();
     if report.cut {
-        notes.push("文件被截断了，能画多少画多少".to_string());
+        notes.push(tr("文件被截断了，能画多少画多少").to_string());
     }
     if report.broken > 0 {
-        notes.push(format!("{} 块图层数据已损坏，没有画出来", report.broken));
+        notes.push(trn!(
+            report.broken,
+            "{count} 块图层数据已损坏，没有画出来",
+            count = report.broken
+        ));
     }
     if report.unknown_mode {
         notes.push(
-            "有图层用了 Pikna 不认识的混合模式（多半来自更新的 Aseprite），按“普通”画".to_string(),
+            tr("有图层用了 Pikna 不认识的混合模式（多半来自更新的 Aseprite），按“普通”画")
+                .to_string(),
         );
     }
     if report.external_tileset {
-        notes.push("有图块集存放在别的文件里，没有读，用到它的图块图层是空的".to_string());
+        notes.push(tr("有图块集存放在别的文件里，没有读，用到它的图块图层是空的").to_string());
     }
     if report.over_budget {
-        notes.push(format!(
-            "图层的像素太多，只读了前 {} 帧",
-            sprite.frames.len()
+        notes.push(trn!(
+            sprite.frames.len(),
+            "图层的像素太多，只读了前 {count} 帧",
+            count = sprite.frames.len()
         ));
     }
     if out_of_work {
-        notes.push(format!("合成量太大，只载入前 {shown} 帧"));
+        notes.push(trn!(
+            shown,
+            "合成量太大，只载入前 {shown} 帧",
+            shown = shown
+        ));
     }
-    (!notes.is_empty()).then(|| notes.join("；"))
+    (!notes.is_empty()).then(|| notes.join(clause_sep()))
 }

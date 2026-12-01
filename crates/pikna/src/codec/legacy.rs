@@ -7,6 +7,7 @@ use ::image::{DynamicImage, ImageFormat};
 use pikna_raster::Bitmap;
 
 use super::{check_size, fail, png, Decoded, Error, PNG_MAGIC};
+use crate::i18n::tr;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Format {
@@ -93,15 +94,15 @@ fn le32(b: &[u8], at: usize) -> u32 {
 fn icon_entries(data: &[u8]) -> Result<impl Iterator<Item = IconEntry<'_>>, Error> {
     let fail_dir = |why: &str| Error::Failed(format!("ICO: {why}"));
     if data.len() < ICON_DIR_LEN || le16(data, 0) != 0 || !ICON_TYPES.contains(&le16(data, 2)) {
-        return Err(fail_dir("图标文件头不对"));
+        return Err(fail_dir(tr("图标文件头不对")));
     }
     let count = usize::from(le16(data, 4));
     if count == 0 {
-        return Err(fail_dir("没有图像"));
+        return Err(fail_dir(tr("没有图像")));
     }
     let dir = data
         .get(ICON_DIR_LEN..ICON_DIR_LEN + count * ICON_ENTRY_LEN)
-        .ok_or_else(|| fail_dir("目录被截断"))?;
+        .ok_or_else(|| fail_dir(tr("目录被截断")))?;
     Ok(dir.chunks_exact(ICON_ENTRY_LEN).filter_map(move |raw| {
         let size = le32(raw, 8) as usize;
         let at = le32(raw, 12) as usize;
@@ -128,7 +129,7 @@ fn icon_entries(data: &[u8]) -> Result<impl Iterator<Item = IconEntry<'_>>, Erro
 pub(super) fn decode_icon(data: &[u8]) -> Result<Decoded, Error> {
     let best = icon_entries(data)?
         .max_by_key(|e| (e.w * e.h, e.bits))
-        .ok_or_else(|| Error::Failed("ICO: 目录里的图像数据都不在文件里".into()))?;
+        .ok_or_else(|| Error::Failed(tr("ICO: 目录里的图像数据都不在文件里").into()))?;
     if best.image.starts_with(PNG_MAGIC) {
         let png = png::decode(best.image)?;
         return Ok(Decoded {

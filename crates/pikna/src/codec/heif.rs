@@ -20,6 +20,7 @@ use std::sync::OnceLock;
 use pikna_raster::Bitmap;
 
 use super::{check_size, exif, Decoded, Error, HeifCodec};
+use crate::i18n::{n_, tr, tr_fmt, Msg};
 use crate::meta::Metadata;
 
 /// 依次尝试的库文件名：带版本号的是各发行版装的运行库，不带的通常只在装了开发包时才有。
@@ -28,8 +29,8 @@ const LIBRARY_NAMES: [&str; 2] = ["libheif.so.1", "libheif.so"];
 /// 用户指定库文件的环境变量。
 const OVERRIDE_VAR: &str = "PIKNA_LIBHEIF";
 
-const NOT_INSTALLED: &str = "没有找到 libheif：打开 HEIC / AVIF 要靠它解码\
-（Debian / Ubuntu：sudo apt install libheif1；Fedora：sudo dnf install libheif）";
+const NOT_INSTALLED: Msg = n_("没有找到 libheif：打开 HEIC / AVIF 要靠它解码\
+（Debian / Ubuntu：sudo apt install libheif1；Fedora：sudo dnf install libheif）");
 
 /// 元数据（EXIF、ICC）的大小上限：超过的当作不存在，防止损坏的文件申请巨量内存。
 const MAX_METADATA: usize = 16 << 20;
@@ -142,9 +143,11 @@ fn api() -> Result<&'static Api, Failure> {
 fn open_library(requested: Option<&OsStr>) -> Result<*mut c_void, String> {
     if let Some(path) = requested {
         return dlopen(path).map_err(|why| {
-            format!(
-                "{OVERRIDE_VAR} 指定的 {} 打不开：{why}",
-                Path::new(path).display()
+            tr_fmt!(
+                "{var} 指定的 {path} 打不开：{why}",
+                path = Path::new(path).display(),
+                var = OVERRIDE_VAR,
+                why = why
             )
         });
     }
@@ -155,7 +158,7 @@ fn open_library(requested: Option<&OsStr>) -> Result<*mut c_void, String> {
 }
 
 fn dlopen(name: &OsStr) -> Result<*mut c_void, String> {
-    let name = CString::new(name.as_bytes()).map_err(|_| "路径里有 NUL 字符".to_string())?;
+    let name = CString::new(name.as_bytes()).map_err(|_| tr("路径里有 NUL 字符").to_string())?;
     // SAFETY: `name` 是以 NUL 结尾的有效字符串；dlopen 对任何这样的输入都是安全的。
     let lib = unsafe { libc::dlopen(name.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
     if lib.is_null() {
@@ -169,7 +172,7 @@ fn dlerror() -> String {
     unsafe {
         let text = libc::dlerror();
         if text.is_null() {
-            "未知错误".to_string()
+            tr("未知错误").to_string()
         } else {
             CStr::from_ptr(text).to_string_lossy().into_owned()
         }
@@ -182,7 +185,7 @@ fn symbol<T: Copy>(lib: *mut c_void, name: &CStr) -> Result<T, String> {
     // SAFETY: `lib` 是 dlopen 返回的有效句柄，`name` 以 NUL 结尾。
     let found = unsafe { libc::dlsym(lib, name.as_ptr()) };
     if found.is_null() {
-        return Err(format!("libheif 版本太旧，缺少 {}", name.to_string_lossy()));
+        return Err(tr_fmt!("libheif 版本太旧，缺少 {}", name.to_string_lossy()));
     }
     // SAFETY: 调用处保证 `T` 是该符号的函数指针类型；大小已在上面断言与数据指针相同。
     Ok(unsafe { std::mem::transmute_copy::<*mut c_void, T>(&found) })
@@ -256,19 +259,23 @@ impl Drop for Owned {
 fn missing_decoder(codec: HeifCodec) -> String {
     let (problem, hint) = match codec {
         HeifCodec::Hevc => (
-            "libheif 缺少 HEVC 解码插件，打不开 HEIC",
-            "Debian / Ubuntu：sudo apt install libheif-plugin-libde265；Fedora：从 RPM Fusion 装 libheif-freeworld",
+            tr("libheif 缺少 HEVC 解码插件，打不开 HEIC"),
+            tr("Debian / Ubuntu：sudo apt install libheif-plugin-libde265；Fedora：从 RPM Fusion 装 libheif-freeworld"),
         ),
         HeifCodec::Av1 => (
-            "libheif 缺少 AV1 解码插件，打不开 AVIF",
-            "Debian / Ubuntu：sudo apt install libheif-plugin-aomdec 或 libheif-plugin-dav1d",
+            tr("libheif 缺少 AV1 解码插件，打不开 AVIF"),
+            tr("Debian / Ubuntu：sudo apt install libheif-plugin-aomdec 或 libheif-plugin-dav1d"),
         ),
         HeifCodec::Other => (
-            "libheif 缺少解码这种图像编码的插件",
-            "到系统的软件仓库里找 libheif 的对应插件",
+            tr("libheif 缺少解码这种图像编码的插件"),
+            tr("到系统的软件仓库里找 libheif 的对应插件"),
         ),
     };
-    format!("{problem}（{hint}；装好后要重新打开 pikna）")
+    tr_fmt!(
+        "{problem}（{hint}；装好后要重新打开 pikna）",
+        problem = problem,
+        hint = hint
+    )
 }
 
 /// 把 libheif 的错误翻成给用户看的话。
@@ -278,10 +285,15 @@ fn classify(code: c_int, subcode: c_int, message: &str, codec: HeifCodec) -> Fai
         | (ERR_PLUGIN_LOADING, SUB_NO_MATCHING_DECODER) => {
             Failure::NoDecoder(missing_decoder(codec))
         }
-        (ERR_UNSUPPORTED_FILETYPE, _) => Failure::Other("无法识别的图像格式".into()),
-        (ERR_INVALID_INPUT, _) => Failure::Other("文件已损坏或不完整".into()),
-        (ERR_MEMORY, _) => Failure::Other("内存不足，无法解码这张图像".into()),
-        _ => Failure::Other(format!("HEIF: {}（错误 {code}.{subcode}）", message.trim())),
+        (ERR_UNSUPPORTED_FILETYPE, _) => Failure::Other(tr("无法识别的图像格式").into()),
+        (ERR_INVALID_INPUT, _) => Failure::Other(tr("文件已损坏或不完整").into()),
+        (ERR_MEMORY, _) => Failure::Other(tr("内存不足，无法解码这张图像").into()),
+        _ => Failure::Other(tr_fmt!(
+            "HEIF: {message}（错误 {code}.{subcode}）",
+            message = message.trim(),
+            code = code,
+            subcode = subcode
+        )),
     }
 }
 
@@ -304,7 +316,7 @@ fn check(err: HeifError, codec: HeifCodec) -> Result<(), Failure> {
 /// 尺寸不合理（零、过大）时的失败。
 fn refuse(e: Error) -> Failure {
     Failure::Other(match e {
-        Error::Unrecognized => "无法识别的图像格式".into(),
+        Error::Unrecognized => tr("无法识别的图像格式").into(),
         Error::Failed(msg) => msg,
     })
 }
@@ -317,7 +329,7 @@ fn run(api: &Api, data: &[u8], codec: HeifCodec) -> Result<Decoded, Failure> {
     // SAFETY（本函数里的 unsafe 块）：指针都来自 libheif 刚交出来的对象，并由 `Owned` 在离开
     // 作用域时按相反的顺序释放；`data` 在整个解码期间有效（libheif 不复制，只借用，`ctx` 先于它释放）。
     let ctx = unsafe { Owned::new((api.context_alloc)(), api.context_free) }
-        .ok_or_else(|| Failure::Other("内存不足，无法解码这张图像".into()))?;
+        .ok_or_else(|| Failure::Other(tr("内存不足，无法解码这张图像").into()))?;
     check(
         unsafe { (api.read_from_memory)(ctx.ptr, data.as_ptr().cast(), data.len(), ptr::null()) },
         codec,
@@ -325,7 +337,7 @@ fn run(api: &Api, data: &[u8], codec: HeifCodec) -> Result<Decoded, Failure> {
     let mut raw = ptr::null_mut();
     check(unsafe { (api.primary_handle)(ctx.ptr, &mut raw) }, codec)?;
     let handle = Owned::new(raw, api.handle_release)
-        .ok_or_else(|| Failure::Other("文件里没有主图像".into()))?;
+        .ok_or_else(|| Failure::Other(tr("文件里没有主图像").into()))?;
 
     // 先看尺寸再解码：libheif 自己的上限比我们宽得多，不拦的话一个畸形文件能要走几个 GB。
     let (w, h) = unsafe {
@@ -348,7 +360,7 @@ fn run(api: &Api, data: &[u8], codec: HeifCodec) -> Result<Decoded, Failure> {
     };
     check(decoded, codec)?;
     let image = Owned::new(raw, api.image_release)
-        .ok_or_else(|| Failure::Other("解码没有产生图像".into()))?;
+        .ok_or_else(|| Failure::Other(tr("解码没有产生图像").into()))?;
     let (w, h) = unsafe {
         (
             dimension((api.image_width)(image.ptr, CHANNEL_INTERLEAVED)),
@@ -361,13 +373,13 @@ fn run(api: &Api, data: &[u8], codec: HeifCodec) -> Result<Decoded, Failure> {
     let plane = unsafe { (api.image_plane)(image.ptr, CHANNEL_INTERLEAVED, &mut stride) };
     let stride = dimension(stride);
     if plane.is_null() || stride < w * 4 {
-        return Err(Failure::Other("解码结果缺少像素数据".into()));
+        return Err(Failure::Other(tr("解码结果缺少像素数据").into()));
     }
     // 最后一行后面的补齐字节不一定属于这块内存，所以只借到最后一行的像素末尾。
     let len = stride
         .checked_mul(h - 1)
         .and_then(|rows| rows.checked_add(w * 4))
-        .ok_or_else(|| Failure::Other("图像尺寸过大".into()))?;
+        .ok_or_else(|| Failure::Other(tr("图像尺寸过大").into()))?;
     // SAFETY: libheif 给的平面至少有 `stride * (h - 1) + w * 4` 字节，在 `image` 释放之前有效。
     let rgba = unsafe { std::slice::from_raw_parts(plane, len) };
     let premultiplied = api

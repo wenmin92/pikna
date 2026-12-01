@@ -1702,3 +1702,511 @@ pikna: 配置文件有问题：{p}\n	pikna: problem in the config file: {p}\n
 读取正常\n	Read OK\n
 发现 {count} 处问题：\n	Found {count} problem:\n|Found {count} problems:\n
 找不到 {path}	can’t find {path}
+缺少文件头	missing file header
+帧是原始位图，不是图标数据，不支持	the frames are raw bitmaps rather than icon data, which isn’t supported
+里面没有帧	it contains no frames
+第 {step} 步的帧解不开（{reason}）	can’t decode the frame for step {step} ({reason})
+没有一步指向能显示的帧	no step points to a frame that can be shown
+动画画布 {w}×{h} 过大	the animation canvas ({w}×{h}) is too large
+动画过大，仅载入前 {count} 帧	animation too large, so only {count} frame was loaded|animation too large, so only the first {count} frames were loaded
+文件不完整，仅载入前 {count} 帧	the file is incomplete, so only {count} frame was loaded|the file is incomplete, so only the first {count} frames were loaded
+图层太多、画布太大，合成不过来	too many layers on a canvas too large to composite
+不含任何帧	contains no frames
+文件被截断了，能画多少画多少	the file is truncated, so only the part that could be read is drawn
+{count} 块图层数据已损坏，没有画出来	{count} layer data block is damaged and wasn’t drawn|{count} layer data blocks are damaged and weren’t drawn
+有图层用了 Pikna 不认识的混合模式（多半来自更新的 Aseprite），按“普通”画	some layers use a blend mode Pikna doesn’t recognize (probably from a newer Aseprite) and are drawn as “Normal”
+有图块集存放在别的文件里，没有读，用到它的图块图层是空的	some tilesets are stored in other files and weren’t read, so tilemap layers that use them are empty
+图层的像素太多，只读了前 {count} 帧	the layers have too many pixels, so only {count} frame was read|the layers have too many pixels, so only the first {count} frames were read
+合成量太大，只载入前 {shown} 帧	too much to composite, so only {shown} frame was loaded|too much to composite, so only the first {shown} frames were loaded
+文件被截断了	the file is truncated
+读不下去，数据可能已损坏（{error}）	can’t read any further, the data may be damaged ({error})
+解开后不是 Blender 文件	not a Blender file once decompressed
+是大端字节序的文件（很老的 PowerPC 版 Blender 存的），读不了	the file is big-endian (saved by a very old PowerPC build of Blender) and can’t be read
+文件头不对	the file header is wrong
+文件头里的版本号不对	the version number in the file header is wrong
+文件格式比 Pikna 认得的新（Blender {}），读不了	the file format is newer than Pikna knows (Blender {}) and can’t be read
+有一块的长度不对	one of the blocks has a wrong length
+2.5 以前的老文件没有缩略图	old files from before 2.5 have no thumbnail
+存盘时没有带缩略图	it was saved without a thumbnail
+文件里没有缩略图（{reason}），场景本身 Pikna 画不出来	the file has no thumbnail ({reason}), and Pikna can’t draw the scene itself
+缩略图的数据块太短	the thumbnail’s data block is too short
+缩略图的尺寸不对	the thumbnail’s size is wrong
+缩略图的尺寸与数据块的长度对不上	the thumbnail’s size doesn’t match the length of its data block
+显示的是 Blender {header} 存在文件里的缩略图（{w}×{h}），不是场景本身	showing the thumbnail that Blender {header} stored in the file ({w}×{h}), not the scene itself
+文件被截断	the file is truncated
+头里的数太大	a number in the header is too large
+不认识的内容类型 {other}	unrecognized content type {other}
+BLP2 的类型 0（JPEG）没见过实物，读不了	BLP2 type 0 (JPEG) hasn’t been seen in a real file, so it can’t be read
+不认识的类型 {other}	unrecognized type {other}
+不认识的 DXT 变体 {other}	unrecognized DXT variant {other}
+不认识的编码 {other}	unrecognized encoding {other}
+调色板型的透明度位数 {other} 不支持	an alpha depth of {other} bits in a palette image isn’t supported
+头里写的尺寸是 {head_w}×{head_h}，JPEG 里的是 {w}×{h}，按 JPEG 里的显示	the header says {head_w}×{head_h} but the JPEG says {w}×{h}; showing the JPEG’s size
+BLP0（魔兽争霸 III 的测试版）把各级 mipmap 放在旁边的 .b00 等文件里，单个文件读不了	BLP0 (the Warcraft III beta) keeps its mipmap levels in separate .b00 and similar files, so a single file can’t be read
+不支持的像素格式：{what}	unsupported pixel format: {what}
+DX10 扩展头的位置不对	the DX10 extension header is in the wrong place
+{bits} 位的像素	{bits}-bit pixels
+标志 {pf_flags}（YUV 等）	flags {pf_flags} (YUV and others)
+DXGI 格式 {code}	DXGI format {code}
+文件头的大小不对	the file header has the wrong size
+图像尺寸 {w}×{h} 不对	invalid image size {w}×{h}
+立方体贴图，只显示第一个面	cube map, showing only the first face
+纹理数组，只显示第一张	texture array, showing only the first one
+体积纹理，只显示第一层	volume texture, showing only the first layer
+显示的是文件里存的预览图，不是 EPS 本身的矢量图，没有那么精细	showing the preview stored in the file, not the EPS’s vector artwork, so it’s less detailed
+显示的是文件里存的预览（Windows 图元文件），不是 EPS 本身画的，可能与实际有出入	showing the preview stored in the file (a Windows metafile), not what the EPS itself draws, so it may differ from the real thing
+{format}: 文件里的 TIFF 预览打不开（{why}）	{format}: the TIFF preview in the file can’t be opened ({why})
+{format}: 文件里的预览是 Windows 图元文件（WMF），没能画出来（{why}）；EPS 本身是 PostScript 程序，这里没有解释器，画不了。可以先用 Ghostscript 之类转成 PNG 或 PDF	{format}: the preview in the file is a Windows metafile (WMF) that couldn’t be drawn ({why}); the EPS itself is a PostScript program, and there is no interpreter here to draw it. Try converting it to PNG or PDF with something like Ghostscript first
+{format}: 文件里没有预览图。EPS 是 PostScript 程序，这里没有解释器，画不了，只能显示事先存好的预览（Inkscape、LaTeX、matplotlib 导出的 EPS 多半没有）。可以先用 Ghostscript 之类转成 PNG 或 PDF	{format}: there is no preview image in the file. EPS is a PostScript program and there is no interpreter here to draw it, so only a preview saved in advance can be shown (EPS files exported from Inkscape, LaTeX or matplotlib usually have none). Try converting it to PNG or PDF with something like Ghostscript first
+文件头不完整	the file header is incomplete
+文件头里记的位置超出了文件，文件不完整	a position recorded in the header lies beyond the end of the file, so the file is incomplete
+不是有效的 TIFF	not a valid TIFF
+不是有效的 WMF	not a valid WMF
+这个构建没有图元文件的支持	this build has no metafile support
+预览的头（%%BeginPreview）缺宽、高或位深	the preview header (%%BeginPreview) lacks the width, height or bit depth
+预览的位深是 {depth}，只认 1、2、4、8	the preview’s bit depth is {depth}; only 1, 2, 4 and 8 are supported
+预览的数据不完整（{width}×{height}、位深 {depth} 需要 {wanted} 字节，文件里只有 {bytes}）	the preview data is incomplete ({width}×{height} at a bit depth of {depth} needs {wanted} bytes, but the file has only {bytes})
+只有深度（deep）数据，不支持	it holds only deep data, which isn’t supported
+文件里没有通道	the file has no channels
+已中止	aborted
+用了不支持的特性（{what}）	uses an unsupported feature ({what})
+文件有问题（{what}）	there is a problem with the file ({what})
+打开这张 {w}×{h} 的 EXR	opening this {w}×{h} EXR image
+文件头声称一块数据有 {} MiB，不合常理，文件应该是坏了	the header claims a single data block of {} MiB, which makes no sense, so the file must be damaged
+解压这张 {w}×{h} 的 EXR 的一块数据	decompressing one data block of this {w}×{h} EXR image
+不带名字的那一组	the unnamed group
+共 {pick} 组彩色通道，显示的是{which}	{pick} groups of color channels, showing {which}
+没有彩色通道，把“{name}”当灰度图显示	no color channels, showing “{name}” as a grayscale image
+颜色已按文件里的色度坐标换算到 sRGB	colors converted to sRGB using the chromaticities in the file
+不支持 {bits} 位的样本	{bits}-bit samples aren’t supported
+不支持紧密排列（packed）的 {bits} 位样本	packed {bits}-bit samples aren’t supported
+图像尺寸过大	the image is too large
+数值太大	a number is too large
+图像元素的个数不对：{elements}	wrong number of image elements: {elements}
+分平面存的（每个通道一个图像元素）暂不支持	planar storage (one image element per channel) isn’t supported yet
+YCbCr 色彩的暂不支持	YCbCr color isn’t supported yet
+不支持的像素类型（{other}）	unsupported pixel type ({other})
+不支持有符号的样本	signed samples aren’t supported
+不支持 RLE 压缩的	RLE-compressed data isn’t supported
+不认识的排列方式（{other}）	unrecognized packing method ({other})
+文件里还有 {count} 个图像元素，只显示了第一个	the file has {count} more image element, only the first is shown|the file has {count} more image elements, only the first is shown
+文件头标着朝向 {orientation}，没有按它摆正	the header says orientation {orientation}, which wasn’t applied
+线性光，已转成屏幕色	linear light, converted to screen colors
+对数编码，已转成屏幕色	logarithmic encoding, converted to screen colors
+不支持 {other} 个通道的	{other}-channel images aren’t supported
+各通道的位数或尺寸不一样	the channels differ in bit depth or size
+不支持行交错与通道交错的，只认像素交错的	line-interleaved and channel-interleaved data isn’t supported, only pixel-interleaved
+不支持这种排列方式（{other}）	this packing method isn’t supported ({other})
+数值范围很宽，已自动拉伸亮度后显示，看到的不是原始数值	the value range is very wide, so brightness was stretched automatically; what you see isn’t the raw values
+头里的 BITPIX 或 NAXIS 不对（BITPIX 只认 8、16、32、64、-32、-64）	BITPIX or NAXIS in the header is wrong (BITPIX must be 8, 16, 32, 64, -32 or -64)
+图像是分块压缩的（Rice、GZIP 之类，常见于 .fz 文件），不支持	the image uses tiled compression (Rice, GZIP and the like, common in .fz files), which isn’t supported
+只有一维的数据（光谱之类），不是图像	it holds only one-dimensional data (spectra and the like), not an image
+文件里没有图像（只有表格，或没有数据）	the file has no image (only tables, or no data)
+整幅图都没有有效的数值（全是 NaN 或 BLANK）	the whole image has no valid values (all NaN or BLANK)
+BITPIX 不对	BITPIX is wrong
+整幅图的数值都是 {v}	every value in the image is {v}
+相机的原始数据，没有去马赛克（BAYERPAT={pattern}），按灰度显示	raw camera data that hasn’t been demosaiced (BAYERPAT={pattern}), shown as grayscale
+三维数据，共 {layers} 层，只显示第一层	3D data with {layers} layers, showing only the first layer
+{} 维数据，只显示第一个二维切片	{}-dimensional data, showing only the first 2D slice
+文件里还有 {count} 个图像，只显示第一个	the file has {count} more image, only the first is shown|the file has {count} more images, only the first is shown
+GIF: 不含任何帧	GIF: contains no frames
+头的长度不对	the header has the wrong length
+不支持每个像素 {} 字节	{} bytes per pixel isn’t supported
+文件头的魔数不对	the file header’s magic number is wrong
+CinePaint 的第 3 版笔刷（半精度浮点的像素）不支持	CinePaint version 3 brushes (half-float pixels) aren’t supported
+不认识的版本 {version}	unrecognized version {version}
+灰度的笔刷只是一张蒙版：这里按黑色的墨水画，灰度值当不透明度（GIMP 预览笔刷也是这样）	a grayscale brush is only a mask: it is drawn here as black ink with the gray values as opacity (GIMP’s brush preview does the same)
+文件头的魔数或版本不对	the file header’s magic number or version is wrong
+gzip 解压失败：{e}	gzip decompression failed: {e}
+解压后超过 {} MiB	more than {} MiB once decompressed
+扫描线的数据超出了宽度	a scanline’s data runs past the width
+扫描线写明的宽度对不上	the width stated by a scanline doesn’t match
+压缩包的长度为 0	a compressed packet has a length of 0
+重复标记前面没有像素	a repeat marker has no pixel before it
+重复标记连用得太多	too many repeat markers in a row
+文件头太长	the file header is too long
+不支持 XYZE 色彩空间	the XYZE color space isn’t supported
+不认识的像素格式 {other}	unrecognized pixel format {other}
+分辨率那一行看不懂	can’t make sense of the resolution line
+文件头看不懂	can’t make sense of the file header
+比例 {scale} 不对	invalid scale {scale}
+没有找到 libheif：打开 HEIC / AVIF 要靠它解码（Debian / Ubuntu：sudo apt install libheif1；Fedora：sudo dnf install libheif）	libheif was not found: it is needed to decode HEIC / AVIF (Debian / Ubuntu: sudo apt install libheif1; Fedora: sudo dnf install libheif)
+{var} 指定的 {path} 打不开：{why}	{var} points to {path}, which can’t be opened: {why}
+路径里有 NUL 字符	the path contains a NUL character
+未知错误	unknown error
+libheif 版本太旧，缺少 {}	libheif is too old, it lacks {}
+libheif 缺少 HEVC 解码插件，打不开 HEIC	libheif lacks the HEVC decoder plugin, so HEIC can’t be opened
+Debian / Ubuntu：sudo apt install libheif-plugin-libde265；Fedora：从 RPM Fusion 装 libheif-freeworld	Debian / Ubuntu: sudo apt install libheif-plugin-libde265; Fedora: install libheif-freeworld from RPM Fusion
+libheif 缺少 AV1 解码插件，打不开 AVIF	libheif lacks the AV1 decoder plugin, so AVIF can’t be opened
+Debian / Ubuntu：sudo apt install libheif-plugin-aomdec 或 libheif-plugin-dav1d	Debian / Ubuntu: sudo apt install libheif-plugin-aomdec or libheif-plugin-dav1d
+libheif 缺少解码这种图像编码的插件	libheif lacks a plugin to decode this image encoding
+到系统的软件仓库里找 libheif 的对应插件	look for the matching libheif plugin in your system’s software repositories
+{problem}（{hint}；装好后要重新打开 pikna）	{problem} ({hint}; restart pikna after installing)
+无法识别的图像格式	unrecognized image format
+文件已损坏或不完整	the file is damaged or incomplete
+内存不足，无法解码这张图像	not enough memory to decode this image
+HEIF: {message}（错误 {code}.{subcode}）	HEIF: {message} (error {code}.{subcode})
+文件里没有主图像	the file has no primary image
+解码没有产生图像	decoding produced no image
+解码结果缺少像素数据	the decoded result has no pixel data
+里面没有能显示的图像（只有 Mac OS 9 以前的调色板或单色图标，或者是空的）	it contains no image that can be shown (only palette or monochrome icons from before Mac OS 9, or nothing at all)
+图标里最大的 {larger}×{larger} 没能解开（{why}），显示的是更小的一张	the largest icon ({larger}×{larger}) couldn’t be decoded ({why}), so a smaller one is shown
+图像数据不完整	the image data is incomplete
+这个元素里的图像不是认识的编码	the image in this element isn’t in a recognized encoding
+这张图是 JPEG 2000 编码的，这个版本没有带 JPEG 2000 解码器	this image is JPEG 2000 encoded, and this version has no JPEG 2000 decoder
+系统的 ImageIO 解不开这张 AVIF 图像（较老的 macOS 不支持 AVIF，也可能是文件已损坏）	the system’s ImageIO can’t decode this AVIF image (older macOS versions don’t support AVIF, or the file may be damaged)
+系统的 ImageIO 解不开这张 HEIC / HEIF 图像（文件可能已损坏）	the system’s ImageIO can’t decode this HEIC / HEIF image (the file may be damaged)
+文件过大	the file is too large
+系统的 sRGB 色彩空间不可用	the system’s sRGB color space isn’t available
+无法启动渲染进程：{e}	can’t start the render process: {e}
+拿不到渲染进程的管道	can’t get the render process’s pipes
+渲染进程意外结束：{}	the render process ended unexpectedly: {}
+渲染进程的回复大得不正常	the render process’s reply is abnormally large
+读不到渲染进程的回复：{e}	can’t read the render process’s reply: {e}
+超过 {secs} 秒还没画完，放弃了	drawing didn’t finish within {secs} second, so it was abandoned|drawing didn’t finish within {secs} seconds, so it was abandoned
+不需要这张图了，已中止渲染	this image is no longer needed, so rendering was aborted
+渲染占用的内存超过了 {} MiB，放弃了	rendering used more than {} MiB of memory, so it was abandoned
+读取线程意外结束	the reader thread ended unexpectedly
+找不到自己的位置：{e}	can’t determine its own location: {e}
+渲染进程的回复对不上	the render process’s reply doesn’t match what was expected
+栈溢出（嵌套太深）	stack overflow (nested too deeply)
+异常终止（多半是申请不到内存）	aborted abnormally (most likely it couldn’t allocate memory)
+内存不足	out of memory
+访问了无效的内存	accessed invalid memory
+退出码 {code}	exit code {code}
+原因不明	reason unknown
+异常终止（多半是申请不到内存或栈溢出）	aborted abnormally (most likely it couldn’t allocate memory, or the stack overflowed)
+被系统结束（多半是内存不足）	killed by the system (most likely out of memory)
+栈溢出或访问了无效的内存	stack overflow or invalid memory access
+收到信号 {signal}	received signal {signal}
+读不到要处理的数据：{e}	can’t read the data to process: {e}
+不认识的活：{job}	unrecognized job: {job}
+收到的数据缺了页码	the received data lacks a page number
+渲染	rendering
+无法创建渲染线程：{e}	can’t create the render thread: {e}
+渲染线程意外结束	the render thread ended unexpectedly
+JPEG 2000 文件已损坏：声称有 {tiles} 个瓦片，这点数据装不下	the JPEG 2000 file is damaged: it claims {tiles} tiles, but there isn’t enough data for that
+JPEG 2000 文件已损坏：数据太少，对不上声称的 {w}×{h} 画面	the JPEG 2000 file is damaged: there is too little data for the claimed {w}×{h} picture
+打开这张 {w}×{h} 的图	opening this {w}×{h} image
+JPEG 2000: 不支持的通道组合（{components} 个通道，色彩空间 {space}）	JPEG 2000: unsupported channel combination ({components} channels, color space {space})
+JPEG: 文件已损坏（头里写着 {w}×{h}，整个文件却只有 {bytes} 字节）	JPEG: the file is damaged (the header says {w}×{h}, but the whole file is only {bytes} bytes)
+JPEG: 缺少头信息	JPEG: header information is missing
+JPEG: 未知色彩空间	JPEG: unknown color space
+JPEG: 暂不支持色彩空间 {other}	JPEG: color space {other} isn’t supported yet
+JPEG: 要四个分量，这个有 {} 个	JPEG: four components are needed, this one has {}
+JPEG XL: 暂不支持 CMYK	JPEG XL: CMYK isn’t supported yet
+JPEG XL: 不支持 {n} 个通道	JPEG XL: {n} channels aren’t supported
+三维纹理，只显示第一层	3D texture, showing only the first layer
+字节序标记不对	the byte-order mark is wrong
+第一级的数据比这张图需要的短	the data for the first level is shorter than this image needs
+图像数据过大	the image data is too large
+解压{what}	decompressing {what}
+解压失败（{e}）	decompression failed ({e})
+BasisLZ 压缩的贴图，但描述符里的颜色模型不是 ETC1S，认不出	a BasisLZ-compressed texture, but the color model in the descriptor isn’t ETC1S, so it can’t be recognized
+文件里没有说明像素格式（vkFormat 为 0）	the file doesn’t state the pixel format (vkFormat is 0)
+不认识的超压缩方式 {scheme}	unrecognized supercompression scheme {scheme}
+BasisLZ 压缩要求像素格式为“未定义”，这个文件自相矛盾	BasisLZ compression requires the pixel format to be “undefined”, so this file contradicts itself
+这张 {w}×{h} 的 KTX2	this {w}×{h} KTX2 image
+图标文件头不对	the icon file header is wrong
+没有图像	there are no images
+目录被截断	the directory is truncated
+ICO: 目录里的图像数据都不在文件里	ICO: none of the image data listed in the directory is in the file
+压缩的内容不是 EMF 或 WMF	the compressed content isn’t EMF or WMF
+文件头不是 EMF 或 WMF 的	the file header isn’t an EMF or WMF header
+没能另起进程渲染（{why}），改在本进程里画的	couldn’t render in a separate process ({why}), so it was drawn in this process instead
+文件不完整，只画了读得到的部分	the file is incomplete, so only the part that could be read was drawn
+出于安全跳过了 {count} 条记录（色彩配置文件、打印机设置、嵌套的图元文件之类）	skipped {count} record for safety (color profiles, printer settings, nested metafiles and the like)|skipped {count} records for safety (color profiles, printer settings, nested metafiles and the like)
+不是能识别的图像	not a recognized image
+图像尺寸为 0	the image size is 0
+解码数据不完整	the decoded data is incomplete
+读入这个文件	reading this file
+这个文件不是分页的文档	this file isn’t a paged document
+文件里没有可显示的页面	the file has no page that can be shown
+页面的尺寸不对	the page size is wrong
+只有 {count} 页，没有第 {page} 页	the file has only {count} page, so there is no page {page}|the file has only {count} pages, so there is no page {page}
+页面渲染出来是空的	the page rendered blank
+页面有 {page_w}×{page_h} 点这么大，按 {done_w}×{done_h} 渲染	the page measures {page_w}×{page_h} points and was rendered at {done_w}×{done_h}
+文件设了打开密码，没法打开	the file is password-protected and can’t be opened
+文件用了不支持的加密方式	the file uses an unsupported encryption method
+文件的加密信息有问题	there is a problem with the file’s encryption information
+文件损坏，或者没有可显示的页面	the file is damaged or has no page that can be shown
+有的字体没能加载，那些文字没画出来	some fonts couldn’t be loaded, so that text wasn’t drawn
+有的字体没嵌入文件，只能用自带的替代字体，里面没有的字（如汉字）画不出来	some fonts aren’t embedded in the file, so built-in substitutes were used; characters they lack (such as Chinese) can’t be drawn
+有的图像没能解码，没画出来	some images couldn’t be decoded and weren’t drawn
+有的批注没能画出来	some annotations couldn’t be drawn
+PNG: 图像尺寸超出范围	PNG: image size out of range
+PNG: 调色板图像未能展开	PNG: the palette image couldn’t be expanded
+PNG: 解码数据不完整	PNG: the decoded data is incomplete
+PNG: 动画帧缺少控制信息	PNG: an animation frame lacks control information
+PNG: 动画不含任何帧	PNG: the animation contains no frames
+没有找到更大的预览，显示的是文件里 XMP 元数据附带的缩略图（最长边至多 256 像素），很小	no larger preview was found, so showing the thumbnail attached to the file’s XMP metadata (at most 256 pixels on the long side), which is small
+文件里的预览图不是 PNG、JPEG 或 BMP	the preview image in the file isn’t a PNG, JPEG or BMP
+文件里的预览图打不开（{why}）	the preview image in the file can’t be opened ({why})
+文件里的预览图打不开	the preview image in the file can’t be opened
+显示的是文件里存的合成图（各图层合在一起的样子），不含图层本身	showing the composite image stored in the file (all layers merged), not the layers themselves
+显示的是文件里存的预览图（{w}×{h}），不是完整的画布（{cw}×{ch}），细节会少一些	showing the preview stored in the file ({w}×{h}), not the full canvas ({cw}×{ch}), so there is less detail
+显示的是文件里存的预览图（{w}×{h}），不是完整的画布，细节会少一些	showing the preview stored in the file ({w}×{h}), not the full canvas, so there is less detail
+文件里的预览图（{}）太大	the preview image in the file ({}) is too large
+读出文件里的预览图	reading the preview image in the file
+这是 Figma（或 FigJam）的二进制格式（fig-kiwi），里面没有预览图。在 Figma 里导出成 PNG 或 SVG 就能看了	this is Figma’s (or FigJam’s) binary format (fig-kiwi), which has no preview image. Export it from Figma as PNG or SVG to view it
+文件里没有预览图（找过 {}）；可能是别的版本存的，在原软件里导出成 PNG 就能看了	the file has no preview image (looked for {}); it may have been saved by another version, so export it from the original app as PNG to view it
+文件里没有预览图（DISP 块）	the file has no preview image (DISP chunk)
+文件里的预览图（DISP 块）不是认得的位图	the preview image in the file (DISP chunk) isn’t a recognized bitmap
+文件里没有找到预览图（Affinity 把预览存成明文的 PNG，这份文件里一张也没有）	no preview image was found in the file (Affinity stores previews as plain PNGs, and this file has none)
+文件里没有缩略图	the file has no thumbnail
+文件里的缩略图不是有效的 base64	the thumbnail in the file isn’t valid base64
+文件里没有预览图。InDesign 要在首选项的“文件处理”里勾选“总是存储文档预览图像”，存出来的文件才带	the file has no preview image. In InDesign, turn on “Always Save Preview Images with Documents” under Preferences > File Handling, or saved files won’t contain one
+位图	Bitmap
+灰度	Grayscale
+索引色	Indexed
+多通道	Multichannel
+双色调	Duotone
+不支持的颜色模式 {mode}	unsupported color mode {mode}
+{mode}模式没有 {depth} 位的图像	{mode} mode has no {depth}-bit images
+通道数 {channels} 不对	invalid channel count {channels}
+合成图用了 ZIP 压缩，暂不支持	the composite image uses ZIP compression, which isn’t supported yet
+不认识的压缩方式 {n}	unrecognized compression method {n}
+行压缩的数据不完整	the row-compressed data is incomplete
+文件里没有合成图像（Photoshop 保存时没有勾选“最大兼容”）	the file has no composite image (Photoshop’s “Maximize Compatibility” option was off when it was saved)
+{why}，无法预览	{why}, so it can’t be previewed
+{why}，显示的是文件里存的缩略图；文档本身是 {w}×{h}	{why}; showing the thumbnail stored in the file (the document itself is {w}×{h})
+双色调图像按灰度显示	duotone images are shown as grayscale
+多通道图像只显示第一个通道	multichannel images show only the first channel
+原图 {w}×{h}	original {w}×{h}
+RAW 预览	RAW preview
+图像尺寸不对	the image size is wrong
+不支持 {bpp} 位 × {planes} 个色面	{bpp}-bit images with {planes} color planes aren’t supported
+每行的字节数不对	the number of bytes per row is wrong
+不认识的存储方式	unrecognized storage method
+不认识的样本位数	unrecognized sample bit depth
+图像尺寸或通道数不对	the image size or channel count is wrong
+不支持带颜色表的图像	images with a color table aren’t supported
+不支持 {depth} 位、类型 {kind} 的图像	{depth}-bit images of type {kind} aren’t supported
+找不到宽度与高度	can’t find the width and height
+找不到数据	can’t find the data
+看不懂的数据 {token}	unintelligible data {token}
+找不到文件头	can’t find the file header
+颜色定义太短	the color definition is too short
+颜色定义里没有颜色	the color definition has no color
+不认识的颜色 {value}	unrecognized color {value}
+像素用了没有定义的颜色代号	a pixel uses an undefined color code
+只支持 0 型（黑白）、没有扩展头的图像	only type 0 (black and white) images without an extension header are supported
+画布小得没法放大	the canvas is too small to scale up
+画布尺寸不对	the canvas size is wrong
+画布有 {canvas_w}×{canvas_h} 这么大，按 {w}×{h} 渲染	the canvas is {canvas_w}×{canvas_h}, rendered at {w}×{h}
+不是 UTF-8 编码	not UTF-8 encoded
+没有开启 SVGZ 解压	SVGZ decompression isn’t enabled
+gzip 数据损坏	the gzip data is damaged
+元素太多或嵌套太深（上限 100 万个元素、1024 层）	too many elements or nested too deeply (limits: 1 million elements, 1024 levels)
+画布的宽或高不是正数	the canvas width or height isn’t a positive number
+解析失败：{e}	parsing failed: {e}
+TIFF: 暂不支持的调色板格式 {other}	TIFF: palette format {other} isn’t supported yet
+TIFF: 不支持 {bits} 位的调色板	TIFF: {bits}-bit palettes aren’t supported
+TIFF: 颜色表不完整	TIFF: the color table is incomplete
+有一页打不开，仅载入前 {loaded} 页	a page couldn’t be opened, so only {loaded} page was loaded|a page couldn’t be opened, so only the first {loaded} pages were loaded
+页数太多，仅载入前 {loaded} 页（共 {total} 页）	too many pages, so only {loaded} page was loaded ({total} in total)|too many pages, so only the first {loaded} pages were loaded ({total} in total)
+TIFF: 暂不支持浮点或 32 位以上的采样	TIFF: floating-point or more-than-32-bit samples aren’t supported yet
+TIFF: 不支持 {bits} 位采样	TIFF: {bits}-bit samples aren’t supported
+TIFF: 暂不支持的像素格式 {other}	TIFF: pixel format {other} isn’t supported yet
+渲染进程回的瓦片尺寸不对	the tile size the render process returned is wrong
+收到的数据缺了瓦片的说明	the received data lacks the tile description
+瓦片的倍数或位置不对	the tile’s scale factor or position is wrong
+瓦片的尺寸 {w}×{h} 不合理	the tile size {w}×{h} is unreasonable
+亮度范围超出普通图像，已压缩后显示	the brightness range exceeds that of an ordinary image, so it’s shown compressed
+深度缓冲格式	depth buffer format
+不支持的像素格式 {name}（{code}）	unsupported pixel format {name} ({code})
+头里没有写像素格式	the header doesn’t state the pixel format
+版本 {major}.{minor} 不支持（认 7.0 到 7.5）	version {major}.{minor} isn’t supported (7.0 to 7.5 are accepted)
+缩略图的像素格式 {code} 不对	the thumbnail’s pixel format {code} is wrong
+资源表有 {count} 项，太多了	the resource table has {count} entries, which is too many
+资源表里没有图像数据	the resource table has no image data
+帧数是 0	the frame count is 0
+没有 mipmap	there are no mipmaps
+共 {} 帧，只显示第一帧	{} frames, showing only the first
+WebP: 图像尺寸过大	WebP: the image is too large
+WebP: 动画不含任何帧	WebP: the animation contains no frames
+系统解码器无法打开该文件（文件可能已损坏）	the system decoder can’t open this file (it may be damaged)
+系统解码器不支持该图像的像素格式	the system decoder doesn’t support this image’s pixel format
+找不到文件	file not found
+没有权限读取文件	no permission to read the file
+系统解码器失败: {detail} (0x{code})	system decoder failed: {detail} (0x{code})
+系统缺少 HEVC 解码器：请在 Microsoft Store 安装“HEVC 视频扩展”	the system has no HEVC decoder: install “HEVC Video Extensions” from the Microsoft Store
+系统缺少 AV1 解码器：请在 Microsoft Store 安装“AV1 视频扩展”	the system has no AV1 decoder: install “AV1 Video Extension” from the Microsoft Store
+系统缺少解码该图像所需的组件	the system lacks the component needed to decode this image
+HEIC 需要 Microsoft Store 的“HEIF 图像扩展”和“HEVC 视频扩展”	HEIC needs “HEIF Image Extensions” and “HEVC Video Extensions” from the Microsoft Store
+AVIF 需要 Microsoft Store 的“HEIF 图像扩展”和“AV1 视频扩展”	AVIF needs “HEIF Image Extensions” and “AV1 Video Extension” from the Microsoft Store
+相机原片需要 Microsoft Store 的“RAW 图像扩展”或相机厂商的 WIC 编解码器	camera RAW files need “Raw Image Extension” from the Microsoft Store or the camera maker’s WIC codec
+无法识别：文件不是有效图像，或系统缺少解码组件（{hint}）	not recognized: the file isn’t a valid image, or the system lacks a decoding component ({hint})
+{count} 个图层的结构已损坏，没有画出来	{count} layer has a damaged structure and wasn’t drawn|{count} layers have a damaged structure and weren’t drawn
+部分图块的数据已损坏或被截断，这些位置留作透明	some tiles’ data is damaged or truncated, so those areas are left transparent
+有图层用了 Pikna 不认识的图层模式（多半来自更新的 GIMP），按老式“普通”模式画，GIMP 3.2 也是这么处理的	some layers use a layer mode Pikna doesn’t recognize (probably from a newer GIMP) and are drawn in the old “Normal” mode, which is also how GIMP 3.2 handles them
+有图层带着 GIMP 3 的滤镜效果，没有画出来	some layers carry GIMP 3 filter effects, which weren’t drawn
+“溶解”模式的随机点阵与 GIMP 的不完全一样	the random dot pattern of the “Dissolve” mode isn’t exactly the same as GIMP’s
+zstd 数据要的窗口有 {requested} MiB，超过了 {limit} MiB 的上限，不支持（压缩时用了 --long 之类的选项，或数据已损坏）	the zstd data needs a {requested} MiB window, over the {limit} MiB limit, which isn’t supported (it was compressed with an option like --long, or the data is damaged)
+zstd 数据是用字典压缩的，不支持	the zstd data was compressed with a dictionary, which isn’t supported
+不是 Aseprite 文件	not an Aseprite file
+画布的尺寸为 0	the canvas size is 0
+第一帧的头已损坏	the first frame’s header is damaged
+没有图层	there are no layers
+图层的像素太多，放不下	the layers have too many pixels to fit
+图层太多	too many layers
+图层组嵌套得太深	layer groups are nested too deeply
+读取这个文件里的图层	reading the layers in this file
+合成这个文件的画面	compositing this file’s picture
+Basis Universal：{why}	Basis Universal: {why}
+文件里有好几张图（视频或贴图数组），只显示第一张	the file holds several images (a video or a texture array), showing only the first
+解压这张贴图	decompressing this texture
+数据比声明的短	the data is shorter than declared
+ASTC 的块大小编号 {n} 不认识	unknown ASTC block size number {n}
+{what}，暂不支持	{what} (not supported yet)
+PVRTC2（PowerVR 第二代的压缩）	PVRTC2, PowerVR’s second-generation compression
+ATC（Adreno 的压缩）	ATC, Adreno’s compression
+HDR 的 ASTC	HDR ASTC
+三维的 ASTC	3D ASTC
+压缩格式 0x{code} 不认识	unknown compressed format 0x{code}
+像素类型 0x{ty}（glFormat 0x{format}）不认识或还画不了	pixel type 0x{ty} with glFormat 0x{format}, unknown or not drawable yet
+VkFormat {code}（有符号、整数或缩放型的像素）没有可以直接看的样子	VkFormat {code}: signed, integer or scaled pixels have no form that can be viewed directly
+VkFormat {code} 不认识	unknown VkFormat {code}
+三维的 ASTC，暂不支持	3D ASTC (not supported yet)
+块大小 {bw}×{bh} 不是 ASTC 的二维块大小	the block size {bw}×{bh} isn’t a 2D ASTC block size
+早期版本的 ETC2 RGBA（etcpack 已弃用）	the early ETC2 RGBA variant, deprecated in etcpack
+不认识的格式编号 {kind}	unrecognized format number {kind}
+头里的尺寸对不上（补齐后 {padded_w}×{padded_h}，真实 {w}×{h}）	the sizes in the header don’t match (padded {padded_w}×{padded_h}, actual {w}×{h})
+YUV 4:2:2 的像素	YUV 4:2:2 pixels
+1 位的黑白像素	1-bit black-and-white pixels
+压缩格式编号 {id} 不认识	unknown compressed format id {id}
+每像素 {total} 位、各通道 {bits} 位的排法	a layout of {total} bits per pixel with channel sizes {bits}
+通道“{}”不认识	unknown channel “{}”
+有符号归一化与纯整数的像素没有可以直接看的样子	signed-normalized and pure-integer pixels have no form that can be viewed directly
+浮点像素 {} 的排法	a floating-point pixel layout of {}
+亮度与颜色并存的像素	pixels with both luminance and color
+没有颜色通道的像素格式	a pixel format with no color channels
+通道类型 {channel_type} 不认识	unknown channel type {channel_type}
+旧版的像素类型 0x{kind}	legacy pixel type 0x{kind}
+大端字节序的文件	big-endian files
+带密钥加密的 CCZ（CCZp）	CCZp, the key-encrypted variant of CCZ
+CCZ 的压缩方式 {method} 不认识	unrecognized CCZ compression method {method}
+CCZ 解压后的数据过大	the CCZ data is too large once decompressed
+解压这个 CCZ	decompressing this CCZ file
+CCZ 解压失败（{e}）	CCZ decompression failed ({e})
+CCZ 里装的不是 PVR	the CCZ doesn’t contain a PVR
+PVRTC 的边长必须是 2 的幂（这张是 {w}×{h}），暂不支持	PVRTC side lengths must be powers of 2, and this image is {w}×{h} (not supported yet)
+文件头不是 EMF 的	the file header isn’t an EMF header
+头记录不完整	the header record is incomplete
+文件太大	the file is too large
+图元文件没有尺寸（画面与内容的范围都是空的）	the metafile has no size (both its frame and its bounds are empty)
+图元文件的尺寸大得不对	the metafile’s size is absurdly large
+图元文件要靠 Windows 自带的 GDI+ 才画得出来，这个系统上打不开	metafiles need the GDI+ that comes with Windows to be drawn, so this one can’t be opened on this system
+可放置的头不完整	the placeable header is incomplete
+文件头不是 WMF 的	the file header isn’t a WMF header
+WMF 太大	the WMF is too large
+拿不到显示设备，没法转换 WMF	can’t get a display device, so the WMF can’t be converted
+系统打不开这份 WMF（文件有问题）	the system can’t open this WMF (there is a problem with the file)
+转换出来的 EMF 大小不对	the converted EMF has the wrong size
+读不出转换后的 EMF	can’t read the converted EMF
+gdiplus.dll 里没有 {name}	gdiplus.dll has no {name}
+找不到系统的 GDI+（gdiplus.dll）	can’t find the system’s GDI+ (gdiplus.dll)
+启动 GDI+	starting GDI+
+一般性错误	generic error
+参数不对	invalid parameter
+对象正忙	object busy
+不支持	not supported
+系统调用失败	system call failed
+状态不对	wrong state
+被中止	aborted
+数值溢出	numeric overflow
+不认识的图像格式	unrecognized image format
+GDI+ 的版本不对	wrong GDI+ version
+GDI+ 没有启动	GDI+ isn’t started
+{what}失败（GDI+ 状态码 {other}）	failed while {what} (GDI+ status code {other})
+{what}失败：{why}	failed while {what}: {why}
+图的尺寸不对	the picture’s size is wrong
+尺寸不对	the size is wrong
+创建画布	creating the canvas
+EMF 太大	the EMF is too large
+系统不认这份 EMF（头或记录有问题）	the system doesn’t accept this EMF (there is a problem with the header or the records)
+读取图元文件	reading the metafile
+读取图元文件失败	failed to read the metafile
+取得画布	getting the canvas
+铺白底	filling the background with white
+绘制	drawing
+完成绘制	finishing the drawing
+文件里找不到内嵌的数据库（CHNKSQLi）	the embedded database (CHNKSQLi) can’t be found in the file
+数据库里没有 {table} 表	the database has no {table} table
+{table} 表里没有预览图	the {table} table has no preview image
+数据库已损坏	the database is damaged
+数据库不完整	the database is incomplete
+不是 SQLite 数据库	not a SQLite database
+数据库的文本不是 UTF-8 编码，不支持	the database text isn’t UTF-8 encoded, which isn’t supported
+不是表的 b 树页，数据库已损坏	not a table b-tree page, so the database is damaged
+数据库已损坏（溢出页里的内容太多）	the database is damaged (too much content in an overflow page)
+没有页	there are no pages
+第 {page} 页的位置不对	the position of page {page} is wrong
+{name} 第 {page} 页: {e}	{name} page {page}: {e}
+第一帧损坏	the first frame is damaged
+没有解出任何一帧	no frames could be decoded
+图像头（BMHD）不完整	the image header (BMHD) is incomplete
+压缩方式 {compression} 不认识（只认不压缩与 ByteRun1）	unrecognized compression method {compression} (only uncompressed and ByteRun1 are supported)
+遮罩方式 {masking} 不认识	unrecognized masking method {masking}
+PBM 型的 IFF 每像素必须是 8 位，这个是 {planes} 位	a PBM-type IFF must have 8 bits per pixel, and this one has {planes}
+文件里只有调色板，没有图像	the file has only a palette and no image
+不支持 {planes} 个位面的图（只认 1 到 8 个，以及 24、32 个）	images with {planes} bit planes aren’t supported (only 1 to 8, 24 and 32 are)
+文件里有每行换调色板的数据（PCHG、SHAM 或 CTBL），这里没有用上，颜色可能与原图有出入	the file has per-line palette changes (PCHG, SHAM or CTBL), which aren’t used here, so colors may differ from the original
+像素的宽高比是 {x}:{y}（Amiga 的显示像素不是正方形），这里按正方形像素显示，画面比例与原来在 Amiga 上看到的不同	the pixel aspect ratio is {x}:{y} (Amiga display pixels aren’t square), but pixels are shown as squares here, so the proportions differ from what you’d see on an Amiga
+动画里找不到第一帧的图像	can’t find the first frame’s image in the animation
+动画，只显示第一帧	animation, showing only the first frame
+ACBM（各位面分开存放的 IFF 图）不支持	ACBM (IFF images with each bit plane stored separately) isn’t supported
+缺少图像头（BMHD）	the image header (BMHD) is missing
+直接色（DCOL）的 IFF 不支持	direct-color (DCOL) IFF images aren’t supported
+缺少图像数据（BODY）	the image data (BODY) is missing
+文件里没有图像数据	the file has no image data
+一行的数据不够	there isn’t enough data for a row
+这是光盘上的总览文件（OVERVIEW.PCD），里面只有各张照片的缩略图；照片在 IMAGES 文件夹里，文件名像 IMG0001.PCD	this is the overview file on the disc (OVERVIEW.PCD), which holds only thumbnails of the photos; the photos themselves are in the IMAGES folder, with names like IMG0001.PCD
+文件被截断，只读到 {w}×{h} 的那一份	the file is truncated, so only the {w}×{h} version could be read
+内存不够，没有展开 {label}（{w}×{h}）的数据	not enough memory, so the {label} ({w}×{h}) data wasn’t expanded
+{label} 的数据不全：{expected} 行读不出来（文件损坏或被截断），这几行只有低一级的清晰度	the {label} data is incomplete: {expected} row couldn’t be read (the file is damaged or truncated), so it has only the next lower resolution|the {label} data is incomplete: {expected} rows couldn’t be read (the file is damaged or truncated), so they have only the next lower resolution
+位图是空的	the bitmap is empty
+不认得 16 位像素的打包方式 {other}	unrecognized packing {other} for 16-bit pixels
+不认得 32 位像素的打包方式 {other}	unrecognized packing {other} for 32-bit pixels
+不支持每个像素 {other} 位	{other} bits per pixel isn’t supported
+rowBytes 比一行像素还小	rowBytes is smaller than a row of pixels
+不认得图案的类型 {other}	unrecognized pattern type {other}
+位图指令太多	too many bitmap commands
+ImageDescription 太短	the ImageDescription is too short
+要的行超出了位图	the requested rows lie beyond the bitmap
+QuickTime 里的 PNG 没有图像	the PNG in the QuickTime data has no image
+里面的 QuickTime 图像用「{}」压缩，只认 JPEG 与 PNG	the QuickTime image inside is compressed with “{}”, and only JPEG and PNG are supported
+里面只有线、形状、文字这些矢量绘图指令，没有位图，Pikna 画不出来	it holds only vector drawing commands (lines, shapes, text) and no bitmap, which Pikna can’t draw
+里面没有位图	it contains no bitmap
+位图太多，画不过来，后面的没有画	too many bitmaps to draw, so the rest weren’t drawn
+里面还有线、形状、文字这些矢量绘图指令，Pikna 不画，只显示了其中的位图	it also holds vector drawing commands (lines, shapes, text), which Pikna doesn’t draw; only its bitmaps are shown
+有的位图没画出来（{}）	some bitmaps couldn’t be drawn ({})
+文件读到一半出了问题（{}），只显示了读得出来的部分	something went wrong partway through the file ({}), so only the part that could be read is shown
+不是 PICT 文件	not a PICT file
+调色板块的长度装不下它说的颜色	the palette block is too short for the colors it claims
+4 位与 8 位的图要有调色板，这个没有	4-bit and 8-bit images need a palette, and this one has none
+贴图文件里没有调色板，要用 Quake II 的 colormap.pcx；压缩包里的 WAL 没处可找，请先解压到有 colormap.pcx 的文件夹里再打开	the texture file has no palette, so Quake II’s colormap.pcx is needed; a WAL inside an archive has nowhere to find it, so extract it to a folder that contains colormap.pcx and open it from there
+贴图文件里没有调色板，要用 Quake II 的 colormap.pcx；在它的文件夹和往上几层的文件夹里，都没找到 colormap.pcx（也没有 pics 或 baseq2/pics 里的）。把它从游戏的 pak0.pak 里解出来（pics/colormap.pcx），放在贴图旁边或游戏文件夹的 pics 里就行	the texture file has no palette, so Quake II’s colormap.pcx is needed; it wasn’t found in the file’s folder or in the folders above it (nor in pics or baseq2/pics). Extract it from the game’s pak0.pak (pics/colormap.pcx) and put it next to the texture or in the game folder’s pics folder
+不支持每像素 {} 位	{} bits per pixel isn’t supported
+不认识的位图单元 {} 位	unrecognized bitmap unit of {} bits
+尺寸太大	the size is too large
+TrueColor 的图没有颜色掩码	the TrueColor image has no color masks
+图层太多太大，合成量超出上限	too many and too large layers, so the amount to composite exceeds the limit
+属性长度不对	a property has the wrong length
+不是 XCF 文件	not an XCF file
+图像类型 {other} 不认识	unrecognized image type {other}
+画布尺寸 {w}×{h} 不合理	the canvas size {w}×{h} is unreasonable
+精度 {p} 不认识	unrecognized precision {p}
+调色板太大	the palette is too large
+压缩方式 {other} 不认识	unrecognized compression method {other}
+图层类型 {other} 不认识	unrecognized layer type {other}
+图层尺寸不合理	the layer size is unreasonable
+图层组嵌套太深	layer groups are nested too deeply
+图层效果太多	too many layer effects
+图层与图像的颜色模式不一致	the layer’s color mode doesn’t match the image’s
+蒙版与图层大小不一致	the mask and the layer differ in size
+层级结构与图层不一致	the level structure doesn’t match the layer
+层级尺寸与图层不一致	the level size doesn’t match the layer
+图块太多	too many tiles
+位置超出了文件	a position lies beyond the end of the file
+指针太大	a pointer value is too large

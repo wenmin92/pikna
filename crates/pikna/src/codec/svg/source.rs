@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 
 use super::super::gzip::{self, gunzip};
+use crate::i18n::tr;
 
 pub(super) const GZIP: &[u8] = gzip::MAGIC;
 /// 解压后的 SVG 文本上限：真实的 SVG 多是几十 KB 到几 MiB，个别地图与插画有几十 MiB。
@@ -38,7 +39,7 @@ fn other_encoding(bytes: &[u8]) -> Result<String, String> {
         // Latin-1 的每个字节就是同值的码点；Windows-1252 在 0x80–0x9F 有几个不同的字符，这里不管它们
         return Ok(bytes.iter().map(|&b| char::from(b)).collect());
     }
-    Err("不是 UTF-8 编码".into())
+    Err(tr("不是 UTF-8 编码").into())
 }
 
 fn utf16_units(bytes: &[u8]) -> Option<impl Iterator<Item = u16> + '_> {

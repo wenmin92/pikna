@@ -9,6 +9,7 @@ use std::error::Error;
 use std::io::{self, BufRead, Read};
 use std::mem;
 
+use crate::i18n::{tr, tr_fmt};
 use ruzstd::decoding::errors::FrameDecoderError;
 use ruzstd::decoding::{FrameDecoder, StreamingDecoder};
 
@@ -54,15 +55,11 @@ fn refuse(error: FrameDecoderError) -> io::Error {
         // 压缩时用了 --long 之类的选项，或者帧头已经坏了：两种情形没法分，话里都带上
         FrameDecoderError::WindowSizeTooBig { requested, .. } => io::Error::new(
             io::ErrorKind::Unsupported,
-            format!(
-                "zstd 数据要的窗口有 {} MiB，超过了 {} MiB 的上限，不支持（压缩时用了 --long 之类的选项，或数据已损坏）",
-                requested >> 20,
-                MAX_WINDOW >> 20
-            ),
+            tr_fmt!("zstd 数据要的窗口有 {requested} MiB，超过了 {limit} MiB 的上限，不支持（压缩时用了 --long 之类的选项，或数据已损坏）", requested = requested >> 20, limit = MAX_WINDOW >> 20),
         ),
         FrameDecoderError::DictNotProvided { .. } => io::Error::new(
             io::ErrorKind::Unsupported,
-            "zstd 数据是用字典压缩的，不支持",
+            tr("zstd 数据是用字典压缩的，不支持"),
         ),
         other => damaged(other),
     }

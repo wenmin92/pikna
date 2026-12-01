@@ -29,6 +29,7 @@ use pikna_raster::Bitmap;
 use super::metafile;
 use super::preview::{adopt, find, xmp_thumbnail};
 use super::{check_size, tiff, Decoded, Error};
+use crate::i18n::{clause_sep, n_, tr, tr_fmt, Msg};
 
 const FORMAT: &str = "EPS";
 /// DOS 二进制头的魔数。
@@ -38,10 +39,10 @@ const DOS_HEADER: usize = 30;
 /// `%%BeginPreview` 要紧跟在头部注释后面；往后找这么远还没有，就当没有。
 const PREVIEW_WITHIN: usize = 1 << 20;
 const BEGIN_PREVIEW: &[u8] = b"%%BeginPreview:";
-const PREVIEW_NOTE: &str = "显示的是文件里存的预览图，不是 EPS 本身的矢量图，没有那么精细";
+const PREVIEW_NOTE: Msg = n_("显示的是文件里存的预览图，不是 EPS 本身的矢量图，没有那么精细");
 #[cfg(feature = "metafile")]
-const METAFILE_NOTE: &str =
-    "显示的是文件里存的预览（Windows 图元文件），不是 EPS 本身画的，可能与实际有出入";
+const METAFILE_NOTE: Msg =
+    n_("显示的是文件里存的预览（Windows 图元文件），不是 EPS 本身画的，可能与实际有出入");
 
 /// 数据像不像 EPS：DOS 二进制头，或者 PostScript 的 `%!PS` 开头。
 pub fn is_eps(data: &[u8]) -> bool {
@@ -80,15 +81,11 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
         return Ok(decoded);
     }
     Err(Error::Failed(match (tiff_trouble, metafile_trouble) {
-        (Some(why), _) => format!("{FORMAT}: 文件里的 TIFF 预览打不开（{why}）"),
-        (None, Some(why)) => format!(
-            "{FORMAT}: 文件里的预览是 Windows 图元文件（WMF），没能画出来（{why}）；\
-             EPS 本身是 PostScript 程序，这里没有解释器，画不了。可以先用 Ghostscript 之类转成 PNG 或 PDF"
-        ),
-        (None, None) => format!(
-            "{FORMAT}: 文件里没有预览图。EPS 是 PostScript 程序，这里没有解释器，画不了，只能显示事先存好的预览\
-             （Inkscape、LaTeX、matplotlib 导出的 EPS 多半没有）。可以先用 Ghostscript 之类转成 PNG 或 PDF"
-        ),
+        (Some(why), _) => tr_fmt!("{format}: 文件里的 TIFF 预览打不开（{why}）", format = FORMAT, why = why),
+        (None, Some(why)) => tr_fmt!("{format}: 文件里的预览是 Windows 图元文件（WMF），没能画出来（{why}）；\
+             EPS 本身是 PostScript 程序，这里没有解释器，画不了。可以先用 Ghostscript 之类转成 PNG 或 PDF", format = FORMAT, why = why),
+        (None, None) => tr_fmt!("{format}: 文件里没有预览图。EPS 是 PostScript 程序，这里没有解释器，画不了，只能显示事先存好的预览\
+             （Inkscape、LaTeX、matplotlib 导出的 EPS 多半没有）。可以先用 Ghostscript 之类转成 PNG 或 PDF", format = FORMAT),
     }))
 }
 
@@ -113,7 +110,7 @@ fn word(data: &[u8], at: usize) -> Option<usize> {
 /// 头里在 `at` 处记着（位置，长度）的那一段；长度为 0 就是没有这一段，超出文件就是文件不完整。
 fn part(data: &[u8], at: usize) -> Result<Option<&[u8]>, Error> {
     let (Some(start), Some(len)) = (word(data, at), word(data, at + 4)) else {
-        return Err(corrupt("文件头不完整"));
+        return Err(corrupt(tr("文件头不完整")));
     };
     if len == 0 {
         return Ok(None);
@@ -122,12 +119,12 @@ fn part(data: &[u8], at: usize) -> Result<Option<&[u8]>, Error> {
         .checked_add(len)
         .and_then(|end| data.get(start..end))
         .map(Some)
-        .ok_or_else(|| corrupt("文件头里记的位置超出了文件，文件不完整"))
+        .ok_or_else(|| corrupt(tr("文件头里记的位置超出了文件，文件不完整")))
 }
 
 fn dos_sections(data: &[u8]) -> Result<Sections<'_>, Error> {
     if data.len() < DOS_HEADER {
-        return Err(corrupt("文件头不完整"));
+        return Err(corrupt(tr("文件头不完整")));
     }
     // PostScript 段的记录有误时不死心：整个文件里反正找得到预览注释（找不到也只是少一条路）
     let postscript = part(data, 4).ok().flatten().unwrap_or(&data[DOS_HEADER..]);
@@ -143,9 +140,9 @@ fn dos_sections(data: &[u8]) -> Result<Sections<'_>, Error> {
 fn tiff_preview(tiff_data: &[u8]) -> Result<Decoded, String> {
     match tiff::decode(tiff_data) {
         // 预览只有一幅图；附带的 EXIF、XMP 是预览自己的，不是这份 EPS 的
-        Ok(decoded) => Ok(adopt(decoded, FORMAT, PREVIEW_NOTE)),
+        Ok(decoded) => Ok(adopt(decoded, FORMAT, PREVIEW_NOTE.tr())),
         Err(Error::Failed(why)) => Err(why),
-        Err(Error::Unrecognized) => Err("不是有效的 TIFF".into()),
+        Err(Error::Unrecognized) => Err(tr("不是有效的 TIFF").into()),
     }
 }
 
@@ -155,19 +152,19 @@ fn metafile_preview(data: &[u8]) -> Result<Decoded, String> {
     match metafile::decode(data) {
         Ok(decoded) => {
             let note = match decoded.note.as_deref() {
-                Some(inner) => format!("{METAFILE_NOTE}；{inner}"),
-                None => METAFILE_NOTE.into(),
+                Some(inner) => format!("{}{}{inner}", METAFILE_NOTE.tr(), clause_sep()),
+                None => METAFILE_NOTE.tr().into(),
             };
             Ok(adopt(decoded, FORMAT, &note))
         }
         Err(Error::Failed(why)) => Err(why),
-        Err(Error::Unrecognized) => Err("不是有效的 WMF".into()),
+        Err(Error::Unrecognized) => Err(tr("不是有效的 WMF").into()),
     }
 }
 
 #[cfg(not(feature = "metafile"))]
 fn metafile_preview(_: &[u8]) -> Result<Decoded, String> {
-    Err("这个构建没有图元文件的支持".into())
+    Err(tr("这个构建没有图元文件的支持").into())
 }
 
 fn hex_value(c: u8) -> Option<u8> {
@@ -197,10 +194,13 @@ fn epsi(postscript: &[u8]) -> Result<Option<Decoded>, Error> {
     let (Some(Some(width)), Some(Some(height)), Some(Some(depth))) =
         (numbers.next(), numbers.next(), numbers.next())
     else {
-        return Err(corrupt("预览的头（%%BeginPreview）缺宽、高或位深"));
+        return Err(corrupt(tr("预览的头（%%BeginPreview）缺宽、高或位深")));
     };
     if !matches!(depth, 1 | 2 | 4 | 8) {
-        return Err(corrupt(&format!("预览的位深是 {depth}，只认 1、2、4、8")));
+        return Err(corrupt(&tr_fmt!(
+            "预览的位深是 {depth}，只认 1、2、4、8",
+            depth = depth
+        )));
     }
     check_size(width, height)?;
     // 每行的数据补齐到整字节
@@ -235,10 +235,7 @@ fn epsi(postscript: &[u8]) -> Result<Option<Decoded>, Error> {
         }
     }
     if bytes.len() < wanted {
-        return Err(corrupt(&format!(
-            "预览的数据不完整（{width}×{height}、位深 {depth} 需要 {wanted} 字节，文件里只有 {}）",
-            bytes.len()
-        )));
+        return Err(corrupt(&tr_fmt!("预览的数据不完整（{width}×{height}、位深 {depth} 需要 {wanted} 字节，文件里只有 {bytes}）", bytes = bytes.len(), width = width, height = height, depth = depth, wanted = wanted)));
     }
 
     let max = (1u16 << depth) - 1;
@@ -252,6 +249,6 @@ fn epsi(postscript: &[u8]) -> Result<Option<Decoded>, Error> {
         }
     }
     let mut decoded = Decoded::still(FORMAT, Bitmap::from_gray8(width, height, &gray));
-    decoded.note = Some(PREVIEW_NOTE.into());
+    decoded.note = Some(PREVIEW_NOTE.tr().into());
     Ok(Some(decoded))
 }

@@ -7,6 +7,7 @@ use pikna_raster::Bitmap;
 
 use super::anim::{check_canvas, Sink};
 use super::{check_size, exif, fail, Decoded, Error};
+use crate::i18n::tr;
 use crate::meta::{Metadata, MAX_XMP_BYTES};
 
 pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
@@ -23,7 +24,7 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
     let alpha = dec.has_alpha();
     let size = dec
         .output_buffer_size()
-        .ok_or_else(|| Error::Failed("WebP: 图像尺寸过大".into()))?;
+        .ok_or_else(|| Error::Failed(tr("WebP: 图像尺寸过大").into()))?;
     let exif_data = dec.exif_metadata().ok().flatten();
     let orientation = exif::orientation_or_default(exif_data.as_deref());
     // 随图带走的 EXIF，方向已按“像素摆正之后”改好
@@ -70,7 +71,7 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
     }
     let mut d = sink
         .finish("WebP")
-        .ok_or_else(|| Error::Failed("WebP: 动画不含任何帧".into()))?;
+        .ok_or_else(|| Error::Failed(tr("WebP: 动画不含任何帧").into()))?;
     d.meta = meta;
     Ok(d)
 }

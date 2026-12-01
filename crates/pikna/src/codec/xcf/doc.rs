@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use super::color::{tables, Trc};
 use super::modes::{self, Op, Space, Spec};
 use super::read::{bad, Reader, Res};
+use crate::i18n::{tr, tr_fmt};
 
 /// GIMP 自己的画布边长上限。
 pub(super) const MAX_EDGE: usize = 524_288;
@@ -284,7 +285,11 @@ fn prop_header(r: &mut Reader) -> Res<(u32, usize, usize)> {
 
 /// 跳到这条属性载荷的末尾。
 fn skip_to(r: &mut Reader, start: usize, size: usize) -> Res<()> {
-    r.seek(start.checked_add(size).ok_or_else(|| bad("属性长度不对"))?)
+    r.seek(
+        start
+            .checked_add(size)
+            .ok_or_else(|| bad(tr("属性长度不对")))?,
+    )
 }
 
 impl Report {
@@ -309,7 +314,7 @@ struct Parsed {
 }
 
 pub(super) fn parse(data: &[u8]) -> Res<Doc<'_>> {
-    let version = version_of(data).ok_or_else(|| bad("不是 XCF 文件"))?;
+    let version = version_of(data).ok_or_else(|| bad(tr("不是 XCF 文件")))?;
     let wide = version >= 11;
     let mut r = Reader::new(data, 14, wide);
     let w = r.u32()? as usize;
@@ -318,14 +323,14 @@ pub(super) fn parse(data: &[u8]) -> Res<Doc<'_>> {
         0 => Base::Rgb,
         1 => Base::Gray,
         2 => Base::Indexed,
-        other => return Err(bad(format!("图像类型 {other} 不认识"))),
+        other => return Err(bad(tr_fmt!("图像类型 {other} 不认识", other = other))),
     };
     if w == 0 || h == 0 || w > MAX_EDGE || h > MAX_EDGE {
-        return Err(bad(format!("画布尺寸 {w}×{h} 不合理")));
+        return Err(bad(tr_fmt!("画布尺寸 {w}×{h} 不合理", w = w, h = h)));
     }
     let (sample, linear) = if version >= 4 {
         let p = r.u32()?;
-        precision_of(version, p).ok_or_else(|| bad(format!("精度 {p} 不认识")))?
+        precision_of(version, p).ok_or_else(|| bad(tr_fmt!("精度 {p} 不认识", p = p)))?
     } else {
         (Sample::U8, false)
     };
@@ -363,7 +368,7 @@ pub(super) fn parse(data: &[u8]) -> Res<Doc<'_>> {
             break;
         }
         if layer_offsets.len() >= MAX_LAYERS {
-            return Err(bad("图层太多"));
+            return Err(bad(tr("图层太多")));
         }
         layer_offsets.push(offset);
     }
@@ -429,7 +434,7 @@ fn read_image_props(r: &mut Reader, doc: &mut Doc) -> Res<()> {
             prop::COLORMAP => {
                 let n = r.u32()? as usize;
                 if n > 256 {
-                    return Err(bad("调色板太大"));
+                    return Err(bad(tr("调色板太大")));
                 }
                 let colors = r.take(n * 3)?;
                 doc.palette = colors.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
@@ -441,11 +446,13 @@ fn read_image_props(r: &mut Reader, doc: &mut Doc) -> Res<()> {
                     0 => Compression::None,
                     1 => Compression::Rle,
                     2 => Compression::Zlib,
-                    other => return Err(bad(format!("压缩方式 {other} 不认识"))),
+                    other => return Err(bad(tr_fmt!("压缩方式 {other} 不认识", other = other))),
                 };
             }
             prop::PARASITES => {
-                let end = start.checked_add(size).ok_or_else(|| bad("属性长度不对"))?;
+                let end = start
+                    .checked_add(size)
+                    .ok_or_else(|| bad(tr("属性长度不对")))?;
                 let parasites = read_parasites(r, end);
                 doc.icc = parasites.get("icc-profile").cloned();
                 doc.comment = parasites.get("gimp-comment").map(|text| {
@@ -486,10 +493,10 @@ fn read_layer(r: &mut Reader, doc: &Doc, budget: &mut usize) -> Res<Parsed> {
         3 => (Base::Gray, true),
         4 => (Base::Indexed, false),
         5 => (Base::Indexed, true),
-        other => return Err(bad(format!("图层类型 {other} 不认识"))),
+        other => return Err(bad(tr_fmt!("图层类型 {other} 不认识", other = other))),
     };
     if w > MAX_EDGE || h > MAX_EDGE {
-        return Err(bad("图层尺寸不合理"));
+        return Err(bad(tr("图层尺寸不合理")));
     }
     r.string()?;
 
@@ -523,7 +530,7 @@ fn read_layer(r: &mut Reader, doc: &Doc, budget: &mut usize) -> Res<Parsed> {
             prop::ITEM_PATH => {
                 let count = size / 4;
                 if count > MAX_DEPTH + 1 {
-                    return Err(bad("图层组嵌套太深"));
+                    return Err(bad(tr("图层组嵌套太深")));
                 }
                 path = Some((0..count).map(|_| r.u32()).collect::<Res<Vec<_>>>()?);
             }
@@ -550,7 +557,7 @@ fn read_layer(r: &mut Reader, doc: &Doc, budget: &mut usize) -> Res<Parsed> {
         while r.offset()? != 0 {
             effects += 1;
             if effects > MAX_LAYERS {
-                return Err(bad("图层效果太多"));
+                return Err(bad(tr("图层效果太多")));
             }
         }
     }
@@ -578,7 +585,7 @@ fn read_layer(r: &mut Reader, doc: &Doc, budget: &mut usize) -> Res<Parsed> {
         // 图层组自己的像素没有用（画面由组里的图层合成）
     } else {
         if layer_base != doc.base {
-            return Err(bad("图层与图像的颜色模式不一致"));
+            return Err(bad(tr("图层与图像的颜色模式不一致")));
         }
         node.body = Body::Layer(if w == 0 || h == 0 {
             None
@@ -632,7 +639,7 @@ fn read_mask(
     let mask_w = r.u32()? as usize;
     let mask_h = r.u32()? as usize;
     if (mask_w, mask_h) != (w, h) {
-        return Err(bad("蒙版与图层大小不一致"));
+        return Err(bad(tr("蒙版与图层大小不一致")));
     }
     r.string()?;
     loop {
@@ -659,7 +666,7 @@ fn read_tiles(
     let hh = r.u32()? as usize;
     let hbpp = r.u32()? as usize;
     if (hw, hh, hbpp) != (w, h, bpp) {
-        return Err(bad("层级结构与图层不一致"));
+        return Err(bad(tr("层级结构与图层不一致")));
     }
     // 第一个指针指向原尺寸的那一级，后面是用不到的缩小版
     let level = r.offset()?;
@@ -667,12 +674,12 @@ fn read_tiles(
     let lw = r.u32()? as usize;
     let lh = r.u32()? as usize;
     if (lw, lh) != (w, h) {
-        return Err(bad("层级尺寸与图层不一致"));
+        return Err(bad(tr("层级尺寸与图层不一致")));
     }
     let count = w.div_ceil(TILE) * h.div_ceil(TILE);
     // 地址表必须真在文件里，也不能让一堆图层共用一张大表来撑爆内存
     if count > (r.len() - r.pos) / r.offset_size() || count > *budget {
-        return Err(bad("图块太多"));
+        return Err(bad(tr("图块太多")));
     }
     *budget -= count;
     let offsets = (0..count).map(|_| r.offset()).collect::<Res<Vec<_>>>()?;

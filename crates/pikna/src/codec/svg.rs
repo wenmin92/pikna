@@ -37,6 +37,7 @@ use resvg::usvg::{
 use super::isolated::{self, Failure, Rendered};
 use super::{check_size, Decoded, Error, Tile, Vector};
 
+use crate::i18n::{clause_sep, tr, tr_fmt};
 pub use sniff::is_svg;
 
 /// 交给 [`isolated`] 的活的名字。
@@ -70,9 +71,9 @@ fn decode_apart(data: &[u8]) -> Result<Decoded, Error> {
         Err(Failure::NoHelper(why)) => {
             // 起不了另一个进程（极少见）：退回本进程里做，并让用户知道少了一层保护
             let mut fallback = decode_here(data)?;
-            let warning = format!("没能另起进程渲染（{why}），改在本进程里画的");
+            let warning = tr_fmt!("没能另起进程渲染（{why}），改在本进程里画的", why = why);
             fallback.note = Some(match fallback.note.take() {
-                Some(note) => format!("{note}；{warning}"),
+                Some(note) => format!("{note}{}{warning}", clause_sep()),
                 None => warning,
             });
             Ok(fallback)
@@ -125,7 +126,7 @@ fn base_of(size: Size) -> Result<(usize, usize, f32, f32), String> {
     let (w, h) = render_size(size);
     let (sx, sy) = (w as f32 / size.width(), h as f32 / size.height());
     if !sx.is_finite() || !sy.is_finite() {
-        return Err("画布小得没法放大".into());
+        return Err(tr("画布小得没法放大").into());
     }
     Ok((w, h, sx, sy))
 }
@@ -136,13 +137,15 @@ fn render(data: &[u8]) -> Result<Rendered, String> {
     let size = tree.size();
     let (w, h, sx, sy) = base_of(size)?;
     check_size(w, h).map_err(plain)?;
-    let mut pixmap = Pixmap::new(w as u32, h as u32).ok_or("画布尺寸不对")?;
+    let mut pixmap = Pixmap::new(w as u32, h as u32).ok_or(tr("画布尺寸不对"))?;
     resvg::render(&tree, Transform::from_scale(sx, sy), &mut pixmap.as_mut());
     let note = (size.width().max(size.height()) > MAX_EDGE).then(|| {
-        format!(
-            "画布有 {}×{} 这么大，按 {w}×{h} 渲染",
-            size.width().round(),
-            size.height().round()
+        tr_fmt!(
+            "画布有 {canvas_w}×{canvas_h} 这么大，按 {w}×{h} 渲染",
+            canvas_w = size.width().round(),
+            canvas_h = size.height().round(),
+            w = w,
+            h = h
         )
     });
     Ok(Rendered {
@@ -170,7 +173,7 @@ fn render_tile(data: &[u8], tile: Tile) -> Result<Rendered, String> {
         tile.ox as f32,
         tile.oy as f32,
     );
-    let mut pixmap = Pixmap::new(tile.w, tile.h).ok_or("画布尺寸不对")?;
+    let mut pixmap = Pixmap::new(tile.w, tile.h).ok_or(tr("画布尺寸不对"))?;
     resvg::render(&tree, transform, &mut pixmap.as_mut());
     Ok(Rendered {
         width: tile.w as usize,
@@ -196,21 +199,21 @@ fn render_size(size: Size) -> (usize, usize) {
 fn plain(e: Error) -> String {
     match e {
         Error::Failed(why) => why,
-        Error::Unrecognized => "不是能识别的图像".into(),
+        Error::Unrecognized => tr("不是能识别的图像").into(),
     }
 }
 
 fn failure(e: &SvgError) -> String {
     match e {
-        SvgError::NotAnUtf8Str => "不是 UTF-8 编码".into(),
-        SvgError::SvgzFeatureNotEnabled => "没有开启 SVGZ 解压".into(),
-        SvgError::MalformedGZip => "gzip 数据损坏".into(),
+        SvgError::NotAnUtf8Str => tr("不是 UTF-8 编码").into(),
+        SvgError::SvgzFeatureNotEnabled => tr("没有开启 SVGZ 解压").into(),
+        SvgError::MalformedGZip => tr("gzip 数据损坏").into(),
         SvgError::ElementsLimitReached
         | SvgError::ParsingFailed(roxmltree::Error::NodesLimitReached) => {
-            "元素太多或嵌套太深（上限 100 万个元素、1024 层）".into()
+            tr("元素太多或嵌套太深（上限 100 万个元素、1024 层）").into()
         }
-        SvgError::InvalidSize => "画布的宽或高不是正数".into(),
-        SvgError::ParsingFailed(e) => format!("解析失败：{e}"),
+        SvgError::InvalidSize => tr("画布的宽或高不是正数").into(),
+        SvgError::ParsingFailed(e) => tr_fmt!("解析失败：{e}", e = e),
     }
 }
 

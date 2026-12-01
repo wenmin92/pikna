@@ -21,6 +21,7 @@ use pikna_raster::Bitmap;
 
 use super::dds::{block_rgba, Bc};
 use super::{check_size, jpeg, Decoded, Error};
+use crate::i18n::{tr, tr_fmt};
 
 /// BLP1 的位置表从这里起（魔数起共 28 字节的头之后）。
 const BLP1_TABLES: usize = 28;
@@ -40,11 +41,11 @@ fn bad(why: impl Display) -> Error {
 }
 
 fn truncated() -> Error {
-    bad("文件被截断")
+    bad(tr("文件被截断"))
 }
 
 fn too_big() -> Error {
-    bad("头里的数太大")
+    bad(tr("头里的数太大"))
 }
 
 /// 文件里的一段：从 `at` 起 `len` 个字节。
@@ -106,7 +107,7 @@ fn blp1(data: &[u8]) -> Result<Head, Error> {
             },
         },
         1 => Content::Palette { at: shared_at },
-        other => return Err(bad(format!("不认识的内容类型 {other}"))),
+        other => return Err(bad(tr_fmt!("不认识的内容类型 {other}", other = other))),
     };
     Ok(Head {
         alpha_bits: word(data, 8)?,
@@ -123,8 +124,8 @@ fn blp1(data: &[u8]) -> Result<Head, Error> {
 fn blp2(data: &[u8]) -> Result<Head, Error> {
     match word(data, 4)? {
         1 => {}
-        0 => return Err(bad("BLP2 的类型 0（JPEG）没见过实物，读不了")),
-        other => return Err(bad(format!("不认识的类型 {other}"))),
+        0 => return Err(bad(tr("BLP2 的类型 0（JPEG）没见过实物，读不了"))),
+        other => return Err(bad(tr_fmt!("不认识的类型 {other}", other = other))),
     }
     let content = match byte(data, 8)? {
         1 => Content::Palette {
@@ -134,10 +135,10 @@ fn blp2(data: &[u8]) -> Result<Head, Error> {
             0 => Bc::Bc1,
             1 => Bc::Bc2,
             7 => Bc::Bc3,
-            other => return Err(bad(format!("不认识的 DXT 变体 {other}"))),
+            other => return Err(bad(tr_fmt!("不认识的 DXT 变体 {other}", other = other))),
         }),
         3 => Content::Bgra,
-        other => return Err(bad(format!("不认识的编码 {other}"))),
+        other => return Err(bad(tr_fmt!("不认识的编码 {other}", other = other))),
     };
     Ok(Head {
         alpha_bits: byte(data, 9)?,
@@ -165,7 +166,12 @@ fn indexed(
         1 => n.div_ceil(8),
         4 => n.div_ceil(2),
         8 => n,
-        other => return Err(bad(format!("调色板型的透明度位数 {other} 不支持"))),
+        other => {
+            return Err(bad(tr_fmt!(
+                "调色板型的透明度位数 {other} 不支持",
+                other = other
+            )))
+        }
     };
     let indices = body.get(..n).ok_or_else(truncated)?;
     let alpha = body.get(n..n + plane).ok_or_else(truncated)?;
@@ -202,9 +208,12 @@ fn jpeg_picture(
         .flat_map(|c| [c[2], c[1], c[0], if opaque { 255 } else { c[3] }])
         .collect();
     let note = ((w, h) != (head.w, head.h)).then(|| {
-        format!(
-            "头里写的尺寸是 {}×{}，JPEG 里的是 {w}×{h}，按 JPEG 里的显示",
-            head.w, head.h
+        tr_fmt!(
+            "头里写的尺寸是 {head_w}×{head_h}，JPEG 里的是 {w}×{h}，按 JPEG 里的显示",
+            head_w = head.w,
+            head_h = head.h,
+            w = w,
+            h = h
         )
     });
     Ok((Bitmap::from_rgba8(w, h, &rgba), note))
@@ -214,9 +223,9 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
     let head = match data.get(..4) {
         Some(b"BLP1") => blp1(data)?,
         Some(b"BLP2") => blp2(data)?,
-        Some(b"BLP0") => return Err(bad(
+        Some(b"BLP0") => return Err(bad(tr(
             "BLP0（魔兽争霸 III 的测试版）把各级 mipmap 放在旁边的 .b00 等文件里，单个文件读不了",
-        )),
+        ))),
         _ => return Err(Error::Unrecognized),
     };
     let body = head.mip.of(data)?;

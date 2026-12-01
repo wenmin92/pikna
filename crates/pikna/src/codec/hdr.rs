@@ -13,6 +13,7 @@ use pikna_raster::Bitmap;
 
 use super::tonemap;
 use super::{check_size, Decoded, Error};
+use crate::i18n::{tr, tr_fmt};
 
 /// 头部（魔数、`KEY=VALUE`、注释、分辨率）总长的上限：真实文件只有几行。
 const MAX_HEADER: usize = 64 << 10;
@@ -44,7 +45,7 @@ fn bad(format: &str, why: impl Display) -> Error {
 }
 
 fn truncated(format: &str) -> Error {
-    bad(format, "文件被截断")
+    bad(format, tr("文件被截断"))
 }
 
 /// 两遍处理一幅浮点图（见 [`tonemap::render`]）：`pixel(x, y)` 给出输出图上 `(x, y)` 处的线性光 RGB。
@@ -57,7 +58,7 @@ fn render(
     let (px, compressed) = tonemap::render(w, h, pixel);
     let mut decoded = Decoded::still(format, Bitmap::from_argb(w, h, px, true));
     if compressed {
-        decoded.note = Some(tonemap::COMPRESSED_NOTE.into());
+        decoded.note = Some(tonemap::COMPRESSED_NOTE.tr().into());
     }
     decoded
 }
@@ -157,13 +158,13 @@ fn take_byte(rest: &mut &[u8]) -> Result<u8, Error> {
 /// 其余的是平铺的 4 字节像素，其中 `1 1 1 n` 表示把前一个像素再重复 `n` 次（连续出现时 `n` 逐次放大 256 倍）。
 fn scanline(rest: &mut &[u8], out: &mut [u8]) -> Result<(), Error> {
     let len = out.len() / 4;
-    let overrun = || bad(RADIANCE, "扫描线的数据超出了宽度");
+    let overrun = || bad(RADIANCE, tr("扫描线的数据超出了宽度"));
     // 前两个字节是 02 02、第三个字节最高位为 0：这就是新式压缩（平铺的像素里不会有这样的开头，
     // 因为 RGB 三个分量里至少有一个不小于 128）；写明的宽度对不上就是损坏
     if (8..0x8000).contains(&len) && matches!(rest, [2, 2, hi, _, ..] if hi & 0x80 == 0) {
         let head = take(rest, 4)?;
         if usize::from(head[2]) << 8 | usize::from(head[3]) != len {
-            return Err(bad(RADIANCE, "扫描线写明的宽度对不上"));
+            return Err(bad(RADIANCE, tr("扫描线写明的宽度对不上")));
         }
         for channel in 0..4 {
             let mut x = 0;
@@ -180,7 +181,7 @@ fn scanline(rest: &mut &[u8], out: &mut [u8]) -> Result<(), Error> {
                     x += n;
                 } else {
                     if count == 0 {
-                        return Err(bad(RADIANCE, "压缩包的长度为 0"));
+                        return Err(bad(RADIANCE, tr("压缩包的长度为 0")));
                     }
                     if x + count > len {
                         return Err(overrun());
@@ -199,10 +200,10 @@ fn scanline(rest: &mut &[u8], out: &mut [u8]) -> Result<(), Error> {
         let px: [u8; 4] = take(rest, 4)?.try_into().map_err(|_| truncated(RADIANCE))?;
         if px[..3] == [1, 1, 1] {
             if x == 0 {
-                return Err(bad(RADIANCE, "重复标记前面没有像素"));
+                return Err(bad(RADIANCE, tr("重复标记前面没有像素")));
             }
             if shift > 16 {
-                return Err(bad(RADIANCE, "重复标记连用得太多"));
+                return Err(bad(RADIANCE, tr("重复标记连用得太多")));
             }
             let n = usize::from(px[3]) << shift;
             if x + n > len {
@@ -234,22 +235,26 @@ fn radiance(data: &[u8]) -> Result<Decoded, Error> {
     loop {
         let text = line(&mut rest).ok_or_else(|| truncated(RADIANCE))?;
         if data.len() - rest.len() > MAX_HEADER {
-            return Err(bad(RADIANCE, "文件头太长"));
+            return Err(bad(RADIANCE, tr("文件头太长")));
         }
         if text.is_empty() {
             break;
         }
         match text.strip_prefix(b"FORMAT=") {
             None | Some(b"32-bit_rle_rgbe") => {}
-            Some(b"32-bit_rle_xyze") => return Err(bad(RADIANCE, "不支持 XYZE 色彩空间")),
+            Some(b"32-bit_rle_xyze") => return Err(bad(RADIANCE, tr("不支持 XYZE 色彩空间"))),
             Some(other) => {
                 let other = String::from_utf8_lossy(other);
-                return Err(bad(RADIANCE, format!("不认识的像素格式 {other:.40}")));
+                return Err(bad(
+                    RADIANCE,
+                    tr_fmt!("不认识的像素格式 {other}", other = format!("{:.40}", other)),
+                ));
             }
         }
     }
     let resolution = line(&mut rest).ok_or_else(|| truncated(RADIANCE))?;
-    let layout = Layout::parse(resolution).ok_or_else(|| bad(RADIANCE, "分辨率那一行看不懂"))?;
+    let layout =
+        Layout::parse(resolution).ok_or_else(|| bad(RADIANCE, tr("分辨率那一行看不懂")))?;
     check_size(layout.w, layout.h)?;
 
     let mut rgbe = vec![0; layout.lines * layout.per_line * 4];
@@ -303,13 +308,16 @@ fn pfm(data: &[u8]) -> Result<Decoded, Error> {
         let scale: f32 = word(data, &mut at)?.parse().ok()?;
         Some((w, h, scale))
     })();
-    let (w, h, scale) = header.ok_or_else(|| bad(PORTABLE, "文件头看不懂"))?;
+    let (w, h, scale) = header.ok_or_else(|| bad(PORTABLE, tr("文件头看不懂")))?;
     // 比例的符号表示字节序：负是小端，正是大端；大小在这里没有用
     if !scale.is_finite() || scale == 0.0 {
-        return Err(bad(PORTABLE, format!("比例 {scale} 不对")));
+        return Err(bad(PORTABLE, tr_fmt!("比例 {scale} 不对", scale = scale)));
     }
     if !(1..=MAX_EDGE).contains(&w) || !(1..=MAX_EDGE).contains(&h) {
-        return Err(bad(PORTABLE, format!("图像尺寸 {w}×{h} 不对")));
+        return Err(bad(
+            PORTABLE,
+            tr_fmt!("图像尺寸 {w}×{h} 不对", w = w, h = h),
+        ));
     }
     check_size(w, h)?;
     let body = data
@@ -552,7 +560,7 @@ mod tests {
             file.extend(v.to_le_bytes());
         }
         let d = decoded(&file);
-        assert_eq!(d.note.as_deref(), Some(tonemap::COMPRESSED_NOTE));
+        assert_eq!(d.note.as_deref(), Some(tonemap::COMPRESSED_NOTE.tr()));
         let [dark, bright] = [d.frames[0].bmp.px[0], d.frames[0].bmp.px[1]];
         assert!(bright & 0xFF >= 250, "最亮处接近白色：{bright:x}");
         assert!(dark & 0xFF > 0 && dark & 0xFF < 0xFF, "{dark:x}");

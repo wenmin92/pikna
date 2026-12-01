@@ -129,3 +129,4 @@ crates/pikna/src/cli/ocr.rs
 crates/pikna/src/cli/pin.rs
 crates/pikna/src/cli/rename.rs
 crates/pikna/src/cli/settings.rs
+crates/pikna/src/codec

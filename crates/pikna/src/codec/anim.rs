@@ -5,6 +5,7 @@ use std::time::Duration;
 use pikna_raster::Bitmap;
 
 use super::{check_size, Decoded, Error, Frame};
+use crate::i18n::{tr_fmt, trn};
 
 /// 一段动画的全部帧（含缩放金字塔，约为位图的 4/3）可占用的内存上限。
 const BUDGET_BYTES: usize = 256 << 20;
@@ -18,7 +19,11 @@ pub const MAX_CANVAS_PIXELS: usize = 1 << 25;
 pub fn check_canvas(w: usize, h: usize) -> Result<(), Error> {
     check_size(w, h)?;
     if w * h > MAX_CANVAS_PIXELS {
-        return Err(Error::Failed(format!("动画画布 {w}×{h} 过大")));
+        return Err(Error::Failed(tr_fmt!(
+            "动画画布 {w}×{h} 过大",
+            w = w,
+            h = h
+        )));
     }
     Ok(())
 }
@@ -61,7 +66,11 @@ impl Sink {
     pub fn push(&mut self, bmp: Bitmap, delay_ms: u32) -> bool {
         let cost = bmp.px.len() * 16 / 3;
         if !self.frames.is_empty() && self.used + cost > self.budget {
-            self.note = Some(format!("动画过大，仅载入前 {} 帧", self.frames.len()));
+            self.note = Some(trn!(
+                self.frames.len(),
+                "动画过大，仅载入前 {count} 帧",
+                count = self.frames.len()
+            ));
             return false;
         }
         self.used += cost;
@@ -74,7 +83,11 @@ impl Sink {
 
     /// 后续帧损坏或文件被截断：保留已解出的帧并给出提示。
     pub fn mark_incomplete(&mut self) {
-        self.note = Some(format!("文件不完整，仅载入前 {} 帧", self.frames.len()));
+        self.note = Some(trn!(
+            self.frames.len(),
+            "文件不完整，仅载入前 {count} 帧",
+            count = self.frames.len()
+        ));
     }
 
     pub fn finish(self, format: &'static str) -> Option<Decoded> {
@@ -204,6 +217,7 @@ fn over(dst: &mut [u8], src: &[u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::{with_lang, Lang};
 
     #[test]
     fn delay_follows_browser_convention() {
@@ -276,6 +290,34 @@ mod tests {
         let mut s = Sink::with_budget(1);
         assert!(s.push(frame(), 100));
         assert!(!s.push(frame(), 100));
+    }
+
+    #[test]
+    fn the_note_about_dropped_frames_agrees_in_number() {
+        let frame = || Bitmap::from_argb(16, 16, vec![0xFF000000; 256], true);
+        let said_after = |budget: usize| {
+            let mut s = Sink::with_budget(budget);
+            while s.push(frame(), 100) {}
+            s.finish("T").unwrap().note.unwrap()
+        };
+        assert_eq!(said_after(3000), "动画过大，仅载入前 2 帧");
+        with_lang(Lang::En, || {
+            assert_eq!(
+                said_after(1),
+                "animation too large, so only 1 frame was loaded"
+            );
+            assert_eq!(
+                said_after(3000),
+                "animation too large, so only the first 2 frames were loaded"
+            );
+            let mut s = Sink::new();
+            assert!(s.push(frame(), 100));
+            s.mark_incomplete();
+            assert_eq!(
+                s.finish("T").unwrap().note.unwrap(),
+                "the file is incomplete, so only 1 frame was loaded"
+            );
+        });
     }
 
     #[test]

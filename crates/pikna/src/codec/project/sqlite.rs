@@ -5,6 +5,7 @@
 //! 数据库按不可信的数据对待：页号、偏移、长度都先核对再用；遍历 b 树有页数与层数的限制，环与自引用不会死循环；
 //! 一行的内容超过 [`MAX_PAYLOAD`] 就跳过这一行，声明的长度不会变成一次性的内存预留。
 
+use crate::i18n::tr;
 use std::borrow::Cow;
 
 const MAGIC: &[u8; 16] = b"SQLite format 3\0";
@@ -46,11 +47,11 @@ pub(super) struct Database<'a> {
 }
 
 fn corrupt() -> String {
-    "数据库已损坏".into()
+    tr("数据库已损坏").into()
 }
 
 fn incomplete() -> String {
-    "数据库不完整".into()
+    tr("数据库不完整").into()
 }
 
 /// SQLite 的变长整数（1 到 9 字节，大端，前 8 字节每个只用低 7 位）。返回（值，用了几字节）。
@@ -130,7 +131,7 @@ fn columns(payload: &[u8]) -> Option<Vec<Value<'_>>> {
 impl<'a> Database<'a> {
     pub(super) fn open(data: &'a [u8]) -> Result<Self, String> {
         if data.len() < 100 || !data.starts_with(MAGIC) {
-            return Err("不是 SQLite 数据库".into());
+            return Err(tr("不是 SQLite 数据库").into());
         }
         // 页大小：2 的幂，512 到 32768；写成 1 的是 65536
         let page_size = match be_u16(data, 16) {
@@ -145,7 +146,7 @@ impl<'a> Database<'a> {
             .ok_or_else(corrupt)?;
         // 文本编码：0（没写）或 1 是 UTF-8，2、3 是 UTF-16
         if be_u32(data, 56).is_none_or(|encoding| encoding > 1) {
-            return Err("数据库的文本不是 UTF-8 编码，不支持".into());
+            return Err(tr("数据库的文本不是 UTF-8 编码，不支持").into());
         }
         let pages = data.len() / page_size;
         if pages == 0 {
@@ -251,7 +252,7 @@ impl<'a> Database<'a> {
                         }
                     }
                 }
-                _ => return Err("不是表的 b 树页，数据库已损坏".into()),
+                _ => return Err(tr("不是表的 b 树页，数据库已损坏").into()),
             }
         }
         Ok(())
@@ -276,7 +277,7 @@ impl<'a> Database<'a> {
         }
         *assembled = assembled.saturating_add(total - local);
         if *assembled > self.assembled_limit {
-            return Err("数据库已损坏（溢出页里的内容太多）".into());
+            return Err(tr("数据库已损坏（溢出页里的内容太多）").into());
         }
         let mut next = be_u32(cell, start + local).ok_or_else(corrupt)?;
         let mut bytes = Vec::new();

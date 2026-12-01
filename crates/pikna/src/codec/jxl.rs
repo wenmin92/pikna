@@ -7,6 +7,7 @@ use ::jxl_oxide::{EnumColourEncoding, JxlImage, JxlThreadPool, RenderingIntent};
 use pikna_raster::Bitmap;
 
 use super::{check, check_size, fail, Decoded, Error};
+use crate::i18n::{tr, tr_fmt};
 
 /// 全程序共用一个线程池：解码一张大图时各核并行，省得每次都新建线程。
 fn pool() -> JxlThreadPool {
@@ -22,7 +23,7 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
     check_size(image.width() as usize, image.height() as usize)?;
     let format = image.pixel_format();
     if format.has_black() {
-        return Err(Error::Failed("JPEG XL: 暂不支持 CMYK".into()));
+        return Err(Error::Failed(tr("JPEG XL: 暂不支持 CMYK").into()));
     }
     // 统一输出 sRGB；灰度图保持单通道
     if !format.is_grayscale() {
@@ -41,7 +42,7 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
         2 => check(w, h, 2, buf.len()).map(|_| Bitmap::from_gray_alpha8(w, h, &buf)),
         3 => check(w, h, 3, buf.len()).map(|_| Bitmap::from_rgb8(w, h, &buf)),
         4 => check(w, h, 4, buf.len()).map(|_| Bitmap::from_rgba8(w, h, &buf)),
-        n => Err(Error::Failed(format!("JPEG XL: 不支持 {n} 个通道"))),
+        n => Err(Error::Failed(tr_fmt!("JPEG XL: 不支持 {n} 个通道", n = n))),
     }?;
     Ok(Decoded::still("JPEG XL", bmp.oriented(orientation)))
 }

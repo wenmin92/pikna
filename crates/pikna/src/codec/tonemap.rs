@@ -11,6 +11,7 @@
     allow(dead_code)
 )]
 
+use crate::i18n::{n_, Msg};
 use std::sync::OnceLock;
 
 /// sRGB 的传递函数：线性光 → 编码值（0..=1）。
@@ -185,7 +186,7 @@ impl Tone {
 }
 
 /// 图像被压缩过亮度范围时给用户的说明。
-pub const COMPRESSED_NOTE: &str = "亮度范围超出普通图像，已压缩后显示";
+pub const COMPRESSED_NOTE: Msg = n_("亮度范围超出普通图像，已压缩后显示");
 
 /// 整幅浮点图按两遍处理：先统计，再映射成不透明的 ARGB。`pixel(x, y)` 给出 `(x, y)` 处的线性光 RGB。
 /// 第二个返回值说明亮度范围是否超出普通图像、已被压缩。

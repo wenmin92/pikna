@@ -10,6 +10,7 @@
 
 use super::blend::{composite, scale, Mode, Rgba};
 use super::file::{Cel, Content, Depth, Layer, LayerKind, Sprite, Tilemap, Tileset};
+use crate::i18n::tr;
 use crate::memory;
 
 /// 合成量的上限，单位是“像素 × 代价”（普通模式 1，别的混合模式 8）：大约是几秒钟的活。
@@ -54,7 +55,7 @@ impl<'a> Renderer<'a> {
 
     fn blank(&self) -> Result<Vec<Rgba>, Stop> {
         let pixels = self.sprite.w * self.sprite.h;
-        memory::ensure(pixels as u64 * 4, "合成这个文件的画面").map_err(Stop::Memory)?;
+        memory::ensure(pixels as u64 * 4, tr("合成这个文件的画面")).map_err(Stop::Memory)?;
         Ok(vec![[0; 4]; pixels])
     }
 

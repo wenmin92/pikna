@@ -17,6 +17,10 @@ use std::sync::Arc;
 
 #[cfg(feature = "isolated")]
 use super::isolated::{self, Failure, Rendered};
+#[cfg(any(any(feature = "svg", feature = "pdf"), feature = "isolated"))]
+use crate::i18n::tr;
+#[cfg(feature = "isolated")]
+use crate::i18n::tr_fmt;
 
 /// 能再次渲染的矢量内容：保存着文件内容，视图变了就据此补渲清晰的一块。
 ///
@@ -87,7 +91,7 @@ impl Vector {
 #[cfg(feature = "isolated")]
 fn bitmap(tile: &Tile, rendered: Rendered) -> Result<Bitmap, String> {
     if rendered.width != tile.w as usize || rendered.height != tile.h as usize {
-        return Err("渲染进程回的瓦片尺寸不对".into());
+        return Err(tr("渲染进程回的瓦片尺寸不对").into());
     }
     Ok(Bitmap::from_premul_rgba8(
         rendered.width,
@@ -133,7 +137,7 @@ impl Tile {
     /// 渲染进程的输入 → 瓦片与文件内容；瓦片不合理（尺寸、倍数不对）当场拒绝。
     #[cfg(any(feature = "svg", feature = "pdf"))]
     pub(super) fn split(input: &[u8]) -> Result<(Tile, &[u8]), String> {
-        let head = input.get(..HEAD).ok_or("收到的数据缺了瓦片的说明")?;
+        let head = input.get(..HEAD).ok_or(tr("收到的数据缺了瓦片的说明"))?;
         let f = |at: usize| f64::from_le_bytes(head[at..at + 8].try_into().expect("8 字节"));
         let u = |at: usize| u32::from_le_bytes(head[at..at + 4].try_into().expect("4 字节"));
         let tile = Tile {
@@ -158,10 +162,10 @@ impl Tile {
         if !(self.zoom.is_finite() && self.ox.is_finite() && self.oy.is_finite())
             || self.zoom <= 0.0
         {
-            return Err("瓦片的倍数或位置不对".into());
+            return Err(tr("瓦片的倍数或位置不对").into());
         }
         if !Tile::fits(u64::from(self.w), u64::from(self.h)) {
-            return Err(format!("瓦片的尺寸 {}×{} 不合理", self.w, self.h));
+            return Err(tr_fmt!("瓦片的尺寸 {w}×{h} 不合理", w = self.w, h = self.h));
         }
         Ok(())
     }

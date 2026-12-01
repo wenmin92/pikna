@@ -33,6 +33,7 @@ use pikna_raster::Bitmap;
 
 use super::zstd::Frames;
 use super::{check_size, tonemap, Decoded, Error};
+use crate::i18n::{clause_sep, tr, tr_fmt};
 use crate::memory;
 use format::Texels;
 
@@ -68,7 +69,7 @@ fn bad(why: impl Display) -> Error {
 }
 
 fn truncated() -> Error {
-    bad("文件被截断")
+    bad(tr("文件被截断"))
 }
 
 pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
@@ -116,12 +117,12 @@ struct Texture {
 /// 立方体贴图、纹理数组、三维纹理：只取第一个，并告知（说明记进 `notes`）。
 fn describe_extent(notes: &mut Vec<&'static str>, cube: bool, array: bool, volume: bool) {
     if cube {
-        notes.push("立方体贴图，只显示第一个面");
+        notes.push(tr("立方体贴图，只显示第一个面"));
     } else if array {
-        notes.push("纹理数组，只显示第一张");
+        notes.push(tr("纹理数组，只显示第一张"));
     }
     if volume {
-        notes.push("三维纹理，只显示第一层");
+        notes.push(tr("三维纹理，只显示第一层"));
     }
 }
 
@@ -142,11 +143,11 @@ impl Texture {
             .ok_or_else(truncated)?;
         flip(&mut bitmap, self.flip);
         if compressed {
-            self.notes.push(tonemap::COMPRESSED_NOTE);
+            self.notes.push(tonemap::COMPRESSED_NOTE.tr());
         }
         let mut decoded = Decoded::still(self.name, bitmap);
         if !self.notes.is_empty() {
-            decoded.note = Some(self.notes.join("；"));
+            decoded.note = Some(self.notes.join(clause_sep()));
         }
         Ok(decoded)
     }
@@ -246,7 +247,7 @@ fn parse_orientation(value: &[u8]) -> Flip {
 fn extent(w: u32, h: u32) -> Result<(usize, usize), Error> {
     let (w, h) = (w as usize, (h as usize).max(1));
     if !(1..=MAX_EDGE).contains(&w) || h > MAX_EDGE {
-        return Err(bad(format!("图像尺寸 {w}×{h} 不对")));
+        return Err(bad(tr_fmt!("图像尺寸 {w}×{h} 不对", w = w, h = h)));
     }
     check_size(w, h)?;
     Ok((w, h))
@@ -257,7 +258,7 @@ fn decode1(data: &[u8]) -> Result<Decoded, Error> {
     let big_endian = match u32::from_le_bytes([head[12], head[13], head[14], head[15]]) {
         0x0403_0201 => false,
         0x0102_0304 => true,
-        _ => return Err(bad("字节序标记不对")),
+        _ => return Err(bad(tr("字节序标记不对"))),
     };
     let words = Words { data, big_endian };
     // 头里的第 n 个整数（0 是字节序标记）；头的长度前面查过了
@@ -327,19 +328,19 @@ fn first_image<'a>(
     }
     // 解压后的长度写在索引里，对不上图像需要的，不必往下解
     if raw_len < needed as u64 {
-        return Err(bad("第一级的数据比这张图需要的短"));
+        return Err(bad(tr("第一级的数据比这张图需要的短")));
     }
     if needed > MAX_IMAGE_BYTES {
-        return Err(bad("图像数据过大"));
+        return Err(bad(tr("图像数据过大")));
     }
-    memory::ensure(needed as u64, &format!("解压{what}")).map_err(Error::Failed)?;
+    memory::ensure(needed as u64, &tr_fmt!("解压{what}", what = what)).map_err(Error::Failed)?;
     let mut out = Vec::with_capacity(needed);
     let limit = needed as u64;
     let read = match scheme {
         2 => Frames::new(level).take(limit).read_to_end(&mut out),
         _ => ZlibDecoder::new(level).take(limit).read_to_end(&mut out),
     };
-    read.map_err(|e| bad(format!("解压失败（{e}）")))?;
+    read.map_err(|e| bad(tr_fmt!("解压失败（{e}）", e = e)))?;
     if out.len() < needed {
         return Err(truncated());
     }
@@ -349,9 +350,11 @@ fn first_image<'a>(
 /// 没有 vkFormat、描述符里也没有 Basis 的颜色模型：说明是怎么回事。
 fn undefined_format(scheme: u32) -> Error {
     if scheme == 1 {
-        bad("BasisLZ 压缩的贴图，但描述符里的颜色模型不是 ETC1S，认不出")
+        bad(tr(
+            "BasisLZ 压缩的贴图，但描述符里的颜色模型不是 ETC1S，认不出",
+        ))
     } else {
-        bad("文件里没有说明像素格式（vkFormat 为 0）")
+        bad(tr("文件里没有说明像素格式（vkFormat 为 0）"))
     }
 }
 
@@ -398,13 +401,15 @@ fn decode2(data: &[u8]) -> Result<Decoded, Error> {
         );
     }
     if !matches!(scheme, 0..=3) {
-        return Err(bad(format!("不认识的超压缩方式 {scheme}")));
+        return Err(bad(tr_fmt!("不认识的超压缩方式 {scheme}", scheme = scheme)));
     }
     if vk == 0 {
         return Err(undefined_format(scheme));
     }
     if scheme == 1 {
-        return Err(bad("BasisLZ 压缩要求像素格式为“未定义”，这个文件自相矛盾"));
+        return Err(bad(tr(
+            "BasisLZ 压缩要求像素格式为“未定义”，这个文件自相矛盾",
+        )));
     }
     let texels = format::from_vk(vk).map_err(bad)?;
 
@@ -415,7 +420,7 @@ fn decode2(data: &[u8]) -> Result<Decoded, Error> {
         raw_len,
         scheme,
         needed,
-        &format!("这张 {w}×{h} 的 KTX2"),
+        &tr_fmt!("这张 {w}×{h} 的 KTX2", w = w, h = h),
     )?;
 
     let mut texture = Texture {

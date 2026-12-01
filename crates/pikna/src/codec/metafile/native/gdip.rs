@@ -26,6 +26,7 @@ use crate::codec::isolated::Rendered;
 use crate::codec::{check_size, Error};
 
 use super::super::target_size;
+use crate::i18n::{tr, tr_fmt};
 
 /// 像素格式：每像素 32 位，没有 alpha（`PixelFormat32bppRGB`）。画在不透明的白底上，不需要 alpha。
 const PIXEL_FORMAT_32BPP_RGB: i32 = 0x0002_2009;
@@ -60,7 +61,7 @@ macro_rules! gdiplus {
                     $($field: {
                         // SAFETY: 名字以 NUL 结尾；`module` 由调用者保证有效。
                         let found = unsafe { GetProcAddress(module, concat!($name, "\0").as_ptr()) };
-                        let found = found.ok_or(concat!("gdiplus.dll 里没有 ", $name))?;
+                        let found = found.ok_or_else(|| tr_fmt!("gdiplus.dll 里没有 {name}", name = $name))?;
                         // SAFETY: 同一个函数指针换个签名，签名与系统导出的一致（调用者保证）。
                         unsafe {
                             mem::transmute::<
@@ -103,7 +104,7 @@ fn load() -> Result<Api, String> {
     let module =
         unsafe { LoadLibraryExW(name.as_ptr(), ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32) };
     if module.is_null() {
-        return Err("找不到系统的 GDI+（gdiplus.dll）".into());
+        return Err(tr("找不到系统的 GDI+（gdiplus.dll）").into());
     }
     // SAFETY: `module` 刚加载成功；签名见 `gdiplus!`。
     let api = unsafe { Api::resolve(module)? };
@@ -116,7 +117,7 @@ fn load() -> Result<Api, String> {
     let mut token = 0usize;
     // SAFETY: 参数都有效；输出参数可以是空（后台线程没有被抑制）。
     let status = unsafe { (api.startup)(&mut token, &input, ptr::null_mut()) };
-    check(status, "启动 GDI+")?;
+    check(status, tr("启动 GDI+"))?;
     Ok(api)
 }
 
@@ -124,21 +125,27 @@ fn load() -> Result<Api, String> {
 fn check(status: Status, what: &str) -> Result<(), String> {
     let why = match status {
         0 => return Ok(()),
-        1 => "一般性错误",
-        2 => "参数不对",
-        3 => "内存不足",
-        4 => "对象正忙",
-        6 => "不支持",
-        7 => "系统调用失败",
-        8 => "状态不对",
-        9 => "被中止",
-        11 => "数值溢出",
-        13 => "不认识的图像格式",
-        17 => "GDI+ 的版本不对",
-        18 => "GDI+ 没有启动",
-        other => return Err(format!("{what}失败（GDI+ 状态码 {other}）")),
+        1 => tr("一般性错误"),
+        2 => tr("参数不对"),
+        3 => tr("内存不足"),
+        4 => tr("对象正忙"),
+        6 => tr("不支持"),
+        7 => tr("系统调用失败"),
+        8 => tr("状态不对"),
+        9 => tr("被中止"),
+        11 => tr("数值溢出"),
+        13 => tr("不认识的图像格式"),
+        17 => tr("GDI+ 的版本不对"),
+        18 => tr("GDI+ 没有启动"),
+        other => {
+            return Err(tr_fmt!(
+                "{what}失败（GDI+ 状态码 {other}）",
+                what = what,
+                other = other
+            ))
+        }
     };
-    Err(format!("{what}失败：{why}"))
+    Err(tr_fmt!("{what}失败：{why}", what = what, why = why))
 }
 
 /// GDI+ 的图像对象（图元文件或位图）：离开时释放。
@@ -170,18 +177,18 @@ impl Drop for Canvas {
 /// 把 EMF 画成位图。`frame` 是图的画面大小（0.01 毫米），只用它的比例定输出的尺寸。
 pub(in super::super) fn draw(emf: &[u8], frame: (i64, i64)) -> Result<Rendered, String> {
     let api = api()?;
-    let (out_w, out_h) = target_size(frame.0 as f64, frame.1 as f64).ok_or("图的尺寸不对")?;
+    let (out_w, out_h) = target_size(frame.0 as f64, frame.1 as f64).ok_or(tr("图的尺寸不对"))?;
     check_size(out_w, out_h).map_err(|e| match e {
         Error::Failed(why) => why,
-        Error::Unrecognized => "尺寸不对".into(),
+        Error::Unrecognized => tr("尺寸不对").into(),
     })?;
     let metafile = load_metafile(api, emf)?;
 
     // 画在自己的缓冲区里：GDI+ 直接往这块内存里写，不必再复制一遍
     let mut pixels = vec![0u8; out_w * out_h * 4];
     {
-        let width = i32::try_from(out_w).map_err(|_| "尺寸不对".to_string())?;
-        let height = i32::try_from(out_h).map_err(|_| "尺寸不对".to_string())?;
+        let width = i32::try_from(out_w).map_err(|_| tr("尺寸不对").to_string())?;
+        let height = i32::try_from(out_h).map_err(|_| tr("尺寸不对").to_string())?;
         let mut raw = ptr::null_mut();
         // SAFETY: 缓冲区有 `width * height * 4` 字节，步长正好是一行的字节数；位图在缓冲区之前释放。
         let status = unsafe {
@@ -194,7 +201,7 @@ pub(in super::super) fn draw(emf: &[u8], frame: (i64, i64)) -> Result<Rendered, 
                 &mut raw,
             )
         };
-        check(status, "创建画布")?;
+        check(status, tr("创建画布"))?;
         let bitmap = Image {
             api,
             raw: raw.cast(),
@@ -219,11 +226,11 @@ pub(in super::super) fn draw(emf: &[u8], frame: (i64, i64)) -> Result<Rendered, 
 
 /// 让 GDI+ 读进 EMF。
 fn load_metafile(api: &'static Api, emf: &[u8]) -> Result<Image, String> {
-    let len = u32::try_from(emf.len()).map_err(|_| "EMF 太大".to_string())?;
+    let len = u32::try_from(emf.len()).map_err(|_| tr("EMF 太大").to_string())?;
     // SAFETY: `emf` 在调用期间有效，`len` 就是它的长度。
     let handle = unsafe { SetEnhMetaFileBits(len, emf.as_ptr()) };
     if handle.is_null() {
-        return Err("系统不认这份 EMF（头或记录有问题）".into());
+        return Err(tr("系统不认这份 EMF（头或记录有问题）").into());
     }
     let mut raw = ptr::null_mut();
     // SAFETY: 句柄有效；第二个参数为真，是把句柄交给 GDI+ 管，对象释放时它一并释放。
@@ -232,8 +239,8 @@ fn load_metafile(api: &'static Api, emf: &[u8]) -> Result<Image, String> {
         // 没接手：自己的句柄自己释放
         // SAFETY: 句柄是上面 `SetEnhMetaFileBits` 给的，GDI+ 没有接手，没有别人会释放它。
         unsafe { DeleteEnhMetaFile(handle) };
-        check(status, "读取图元文件")?;
-        return Err("读取图元文件失败".into());
+        check(status, tr("读取图元文件"))?;
+        return Err(tr("读取图元文件失败").into());
     }
     Ok(Image {
         api,
@@ -245,7 +252,7 @@ fn canvas_of(api: &'static Api, bitmap: &Image) -> Result<Canvas, String> {
     let mut raw = ptr::null_mut();
     // SAFETY: 位图有效；输出的画布对象由 `Canvas` 负责释放。
     let status = unsafe { (api.graphics_of)(bitmap.raw, &mut raw) };
-    check(status, "取得画布")?;
+    check(status, tr("取得画布"))?;
     Ok(Canvas { api, raw })
 }
 
@@ -260,7 +267,7 @@ fn paint(
     let graphics = canvas.raw;
     // SAFETY: 画布与图元文件对象都有效，参数是 GDI+ 文档里的取值。
     unsafe {
-        check((api.clear)(graphics, WHITE), "铺白底")?;
+        check((api.clear)(graphics, WHITE), tr("铺白底"))?;
         // 画质设置不成也不影响出图，不检查
         (api.smoothing)(graphics, SMOOTHING_ANTI_ALIAS);
         (api.interpolation)(graphics, INTERPOLATION_HIGH_QUALITY_BICUBIC);
@@ -268,8 +275,8 @@ fn paint(
         (api.text_hint)(graphics, TEXT_ANTI_ALIAS);
         check(
             (api.draw_image)(graphics, metafile.raw, 0, 0, width, height),
-            "绘制",
+            tr("绘制"),
         )?;
-        check((api.flush)(graphics, FLUSH_SYNC), "完成绘制")
+        check((api.flush)(graphics, FLUSH_SYNC), tr("完成绘制"))
     }
 }

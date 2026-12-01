@@ -7,6 +7,8 @@
 //! 系统把 WMF 转成 EMF（见 [`super::native`]）时要先给定画面的大小，不给就按参考设备的一半算，
 //! 比例就变成屏幕的比例了。这里只负责从文件里找出比例；转换时的大小另定。
 
+use crate::i18n::tr;
+
 /// 可放置的 WMF 头的魔数。
 const PLACEABLE: u32 = 0x9AC6_CDD7;
 /// 可放置的头的长度。
@@ -57,12 +59,12 @@ pub(super) struct Wmf<'a> {
 pub(super) fn parse(data: &[u8]) -> Result<Wmf<'_>, String> {
     let placeable = word(data, 0) == Some(PLACEABLE);
     let body = if placeable {
-        data.get(PLACEABLE_HEADER..).ok_or("可放置的头不完整")?
+        data.get(PLACEABLE_HEADER..).ok_or(tr("可放置的头不完整"))?
     } else {
         data
     };
     if !has_standard_header(body) {
-        return Err("文件头不是 WMF 的".into());
+        return Err(tr("文件头不是 WMF 的").into());
     }
     // 可放置的头里：魔数 4 字节、句柄 2 字节，然后是左、上、右、下
     let from_header = || {

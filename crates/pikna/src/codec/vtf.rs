@@ -15,6 +15,7 @@ use pikna_raster::Bitmap;
 
 use super::dds::{block_rgba, float_bitmap, half, Bc};
 use super::{check_size, tonemap, Decoded, Error};
+use crate::i18n::{clause_sep, tr, tr_fmt};
 
 const MAGIC: &[u8] = b"VTF\0";
 /// 版本 7.0 与 7.1 的头：魔数、版本、头长度之后一直到缩略图的高度，共 63 字节（头长度字段里写的是补齐后的 64）。
@@ -42,11 +43,11 @@ fn bad(why: impl Display) -> Error {
 }
 
 fn truncated() -> Error {
-    bad("文件被截断")
+    bad(tr("文件被截断"))
 }
 
 fn too_big() -> Error {
-    bad("头里的数太大")
+    bad(tr("头里的数太大"))
 }
 
 /// 通道在整数像素里的位置：从第几位起、占几位；`bits` 为 0 表示没有这个通道。
@@ -146,7 +147,7 @@ fn name(code: i32) -> &'static str {
         27 => "R32F",
         28 => "RGB323232F",
         29 => "RGBA32323232F",
-        30..=36 => "深度缓冲格式",
+        30..=36 => tr("深度缓冲格式"),
         _ => "?",
     }
 }
@@ -209,10 +210,14 @@ fn layout(code: i32) -> Result<Layout, Error> {
         34 | 37 => Layout::Block(Bc::Bc5),
         35 | 38 => Layout::Block(Bc::Bc4),
         7 | 25 | 27..=33 | 36 => {
-            return Err(bad(format!("不支持的像素格式 {}（{code}）", name(code))));
+            return Err(bad(tr_fmt!(
+                "不支持的像素格式 {name}（{code}）",
+                name = name(code),
+                code = code
+            )));
         }
-        -1 => return Err(bad("头里没有写像素格式")),
-        _ => return Err(bad(format!("不认识的像素格式 {code}"))),
+        -1 => return Err(bad(tr("头里没有写像素格式"))),
+        _ => return Err(bad(tr_fmt!("不认识的像素格式 {other}", other = code))),
     })
 }
 
@@ -243,7 +248,11 @@ impl Head {
             |at: usize| u32::from_le_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]]);
         let (major, minor) = (u32_at(4), u32_at(8));
         if major != 7 || minor > 5 {
-            return Err(bad(format!("版本 {major}.{minor} 不支持（认 7.0 到 7.5）")));
+            return Err(bad(tr_fmt!(
+                "版本 {major}.{minor} 不支持（认 7.0 到 7.5）",
+                major = major,
+                minor = minor
+            )));
         }
         let size = usize::try_from(u32_at(12)).map_err(|_| too_big())?;
         let least = match minor {
@@ -252,7 +261,7 @@ impl Head {
             _ => RESOURCE_TABLE_AT,
         };
         if size < least {
-            return Err(bad("头的长度不对"));
+            return Err(bad(tr("头的长度不对")));
         }
         if size > data.len() {
             return Err(truncated());
@@ -282,7 +291,7 @@ impl Head {
             let low = match self.low_format {
                 -1 => 0,
                 code => layout(code)
-                    .map_err(|_| bad(format!("缩略图的像素格式 {code} 不对")))?
+                    .map_err(|_| bad(tr_fmt!("缩略图的像素格式 {code} 不对", code = code)))?
                     .bytes(self.low_w, self.low_h)
                     .ok_or_else(too_big)?,
             };
@@ -296,7 +305,7 @@ impl Head {
         ]))
         .map_err(|_| too_big())?;
         if count > MAX_RESOURCES {
-            return Err(bad(format!("资源表有 {count} 项，太多了")));
+            return Err(bad(tr_fmt!("资源表有 {count} 项，太多了", count = count)));
         }
         let table = data
             .get(RESOURCE_TABLE_AT..RESOURCE_TABLE_AT + count * RESOURCE_SIZE)
@@ -306,7 +315,7 @@ impl Head {
             .find(|entry| entry[..3] == HIGH_RES_TAG)
             .map(|entry| u32::from_le_bytes([entry[4], entry[5], entry[6], entry[7]]))
             .and_then(|at| usize::try_from(at).ok())
-            .ok_or_else(|| bad("资源表里没有图像数据"))
+            .ok_or_else(|| bad(tr("资源表里没有图像数据")))
     }
 
     /// 每一级里有几个面。
@@ -374,10 +383,10 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
     }
     let head = Head::read(data)?;
     if head.frames == 0 {
-        return Err(bad("帧数是 0"));
+        return Err(bad(tr("帧数是 0")));
     }
     if head.mips == 0 {
-        return Err(bad("没有 mipmap"));
+        return Err(bad(tr("没有 mipmap")));
     }
     let layout = layout(head.format)?;
     check_size(head.w, head.h)?;
@@ -404,19 +413,19 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
     let (bitmap, compressed) = picture(layout, head.w, head.h, body)?;
     let mut notes = Vec::new();
     if head.flags & FLAG_ENVMAP != 0 {
-        notes.push("立方体贴图，只显示第一个面".to_owned());
+        notes.push(tr("立方体贴图，只显示第一个面").to_owned());
     } else if head.depth > 1 {
-        notes.push("体积纹理，只显示第一层".to_owned());
+        notes.push(tr("体积纹理，只显示第一层").to_owned());
     }
     if head.frames > 1 {
-        notes.push(format!("共 {} 帧，只显示第一帧", head.frames));
+        notes.push(tr_fmt!("共 {} 帧，只显示第一帧", head.frames));
     }
     if compressed {
-        notes.push(tonemap::COMPRESSED_NOTE.to_owned());
+        notes.push(tonemap::COMPRESSED_NOTE.tr().to_owned());
     }
     let mut decoded = Decoded::still("VTF", bitmap);
     if !notes.is_empty() {
-        decoded.note = Some(notes.join("；"));
+        decoded.note = Some(notes.join(clause_sep()));
     }
     Ok(decoded)
 }

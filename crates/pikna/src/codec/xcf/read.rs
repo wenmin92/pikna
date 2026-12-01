@@ -1,6 +1,7 @@
 //! 按 XCF 的规矩读数据：一律大端；“指针”在 XCF 11 之前是 4 字节，之后是 8 字节。
 
 use crate::codec::Error;
+use crate::i18n::tr;
 
 /// 带上格式名的解码错误。
 pub(super) fn bad(why: impl std::fmt::Display) -> Error {
@@ -38,7 +39,7 @@ impl<'a> Reader<'a> {
 
     pub fn seek(&mut self, pos: usize) -> Res<()> {
         if pos > self.data.len() {
-            return Err(bad("位置超出了文件"));
+            return Err(bad(tr("位置超出了文件")));
         }
         self.pos = pos;
         Ok(())
@@ -49,7 +50,7 @@ impl<'a> Reader<'a> {
             .pos
             .checked_add(n)
             .filter(|&end| end <= self.data.len())
-            .ok_or_else(|| bad("文件被截断"))?;
+            .ok_or_else(|| bad(tr("文件被截断")))?;
         let bytes = &self.data[self.pos..end];
         self.pos = end;
         Ok(bytes)
@@ -73,7 +74,7 @@ impl<'a> Reader<'a> {
         if self.wide {
             let b = self.take(8)?;
             let v = u64::from_be_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]);
-            usize::try_from(v).map_err(|_| bad("指针太大"))
+            usize::try_from(v).map_err(|_| bad(tr("指针太大")))
         } else {
             self.u32().map(|v| v as usize)
         }

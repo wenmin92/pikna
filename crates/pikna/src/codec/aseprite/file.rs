@@ -14,6 +14,7 @@ use flate2::read::ZlibDecoder;
 
 use super::blend::{Mode, Rgba};
 use crate::codec::Error;
+use crate::i18n::tr;
 use crate::memory;
 
 const FILE_MAGIC: u16 = 0xA5E0;
@@ -316,7 +317,7 @@ struct State {
 
 pub(super) fn parse(data: &[u8]) -> Result<Sprite, Error> {
     if !is_aseprite(data) {
-        return Err(bad("不是 Aseprite 文件"));
+        return Err(bad(tr("不是 Aseprite 文件")));
     }
     let depth = match u16_at(data, 12) {
         Some(32) => Depth::Rgba,
@@ -341,11 +342,11 @@ pub(super) fn parse(data: &[u8]) -> Result<Sprite, Error> {
         report: Report::default(),
     };
     if sprite.w == 0 || sprite.h == 0 {
-        return Err(bad("画布的尺寸为 0"));
+        return Err(bad(tr("画布的尺寸为 0")));
     }
     let frame_count = usize::from(u16_at(data, 6).unwrap_or(0));
     if frame_count == 0 {
-        return Err(bad("不含任何帧"));
+        return Err(bad(tr("不含任何帧")));
     }
     // 老文件每帧的时长都是文件头里的“速度”，新文件各帧自己写；写 0 的取文件头的
     let speed = u32::from(u16_at(data, 18).unwrap_or(0));
@@ -364,7 +365,7 @@ pub(super) fn parse(data: &[u8]) -> Result<Sprite, Error> {
         let size = u32_at(head, 0).unwrap_or(0) as usize;
         if u16_at(head, 4) != Some(FRAME_MAGIC) || size < FRAME_HEADER_LEN {
             if sprite.frames.is_empty() {
-                return Err(bad("第一帧的头已损坏"));
+                return Err(bad(tr("第一帧的头已损坏")));
             }
             sprite.report.broken += 1;
             break;
@@ -394,10 +395,10 @@ pub(super) fn parse(data: &[u8]) -> Result<Sprite, Error> {
         pos = end;
     }
     if sprite.layers.is_empty() {
-        return Err(bad("没有图层"));
+        return Err(bad(tr("没有图层")));
     }
     if sprite.report.over_budget && sprite.frames.len() == 1 && sprite.frames[0].cels.is_empty() {
-        return Err(bad("图层的像素太多，放不下"));
+        return Err(bad(tr("图层的像素太多，放不下")));
     }
     if depth == Depth::Indexed && sprite.palette.is_empty() {
         sprite.palette = vec![[0, 0, 0, 255]; PALETTE_MAX];
@@ -577,7 +578,7 @@ fn read_layer(chunk: &[u8]) -> Option<RawLayer> {
 /// 图层块。读不出来的留一个隐藏的占位，免得后面的图层序号错位。
 fn layer(chunk: &[u8], sprite: &mut Sprite, state: &mut State) -> Result<Part<()>, Error> {
     if sprite.layers.len() >= MAX_LAYERS {
-        return Err(bad("图层太多"));
+        return Err(bad(tr("图层太多")));
     }
     let index = sprite.layers.len();
     let parsed = read_layer(chunk);
@@ -600,7 +601,7 @@ fn layer(chunk: &[u8], sprite: &mut Sprite, state: &mut State) -> Result<Part<()
     };
     if parsed.layer.kind == LayerKind::Group {
         if state.open_groups.len() >= MAX_DEPTH {
-            return Err(bad("图层组嵌套得太深"));
+            return Err(bad(tr("图层组嵌套得太深")));
         }
         state.open_groups.push(index);
     }
@@ -627,7 +628,7 @@ fn reserve(state: &mut State, bytes: Option<usize>) -> Part<usize> {
     }
     state.budget -= bytes;
     if bytes >= BIG_ALLOCATION {
-        memory::ensure(bytes as u64, "读取这个文件里的图层").map_err(Fault::Memory)?;
+        memory::ensure(bytes as u64, tr("读取这个文件里的图层")).map_err(Fault::Memory)?;
     }
     Ok(bytes)
 }

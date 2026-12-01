@@ -5,6 +5,8 @@
 use std::io::Read;
 
 #[cfg(any(feature = "svg", feature = "metafile", feature = "xcf"))]
+use crate::i18n::tr_fmt;
+#[cfg(any(feature = "svg", feature = "metafile", feature = "xcf"))]
 use flate2::read::GzDecoder;
 
 /// gzip 流的头两个字节。
@@ -17,9 +19,9 @@ pub(super) fn gunzip(data: &[u8], limit: u64) -> Result<Vec<u8>, String> {
     GzDecoder::new(data)
         .take(limit + 1)
         .read_to_end(&mut plain)
-        .map_err(|e| format!("gzip 解压失败：{e}"))?;
+        .map_err(|e| tr_fmt!("gzip 解压失败：{e}", e = e))?;
     if plain.len() as u64 > limit {
-        return Err(format!("解压后超过 {} MiB", limit >> 20));
+        return Err(tr_fmt!("解压后超过 {} MiB", limit >> 20));
     }
     Ok(plain)
 }

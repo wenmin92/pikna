@@ -7,6 +7,7 @@
 use super::sqlite::{Database, Value};
 use crate::codec::preview::find;
 use crate::codec::PNG_MAGIC;
+use crate::i18n::{tr, tr_fmt};
 
 pub(super) const MAGIC: &[u8; 8] = b"CSFCHUNK";
 const DATABASE_CHUNK: &[u8; 8] = b"CHNKSQLi";
@@ -43,11 +44,11 @@ fn database(data: &[u8]) -> Option<&[u8]> {
 
 /// 画布预览的 PNG 数据。
 pub(super) fn preview(data: &[u8]) -> Result<Vec<u8>, String> {
-    let bytes = database(data).ok_or("文件里找不到内嵌的数据库（CHNKSQLi）")?;
+    let bytes = database(data).ok_or(tr("文件里找不到内嵌的数据库（CHNKSQLi）"))?;
     let database = Database::open(bytes)?;
     let root = database
         .table_root(TABLE)?
-        .ok_or_else(|| format!("数据库里没有 {TABLE} 表"))?;
+        .ok_or_else(|| tr_fmt!("数据库里没有 {table} 表", table = TABLE))?;
     let mut png = None;
     database.each_row(root, |row| {
         // 表有一列专放预览的 PNG（ImageData）；不依赖它排第几列，找第一个 PNG 打头的 BLOB
@@ -58,5 +59,5 @@ pub(super) fn preview(data: &[u8]) -> Result<Vec<u8>, String> {
         png = found;
         png.is_some()
     })?;
-    png.ok_or_else(|| format!("{TABLE} 表里没有预览图"))
+    png.ok_or_else(|| tr_fmt!("{table} 表里没有预览图", table = TABLE))
 }

@@ -190,7 +190,11 @@ impl Pref {
     }
 }
 
-/// 语言由谁定：环境变量 `PIKNA_LANG`（`zh`、`en`）压过一切，方便临时换一种语言看看；
+/// 指定界面语言的环境变量。主进程拉起不读配置的帮手进程时，也靠它把现在用的语言交过去。
+#[cfg_attr(test, allow(dead_code))] // 测试里不看环境变量；没开 `isolated` 就没有帮手进程
+pub(crate) const LANG_VAR: &str = "PIKNA_LANG";
+
+/// 语言由谁定：环境变量 [`LANG_VAR`]（`zh`、`en`）压过一切，方便临时换一种语言看看；
 /// 其次是设置里固定的；设置是“自动”就问系统。
 fn choose(env: Option<&str>, pref: Pref, system: impl FnOnce() -> Lang) -> Lang {
     if let Some(lang) = env.and_then(Lang::parse) {
@@ -210,7 +214,7 @@ fn resolve(pref: Pref) -> Lang {
     }
     #[cfg(not(test))]
     {
-        let env = std::env::var("PIKNA_LANG").ok();
+        let env = std::env::var(LANG_VAR).ok();
         choose(env.as_deref(), pref, || system::pick(&system::tags()))
     }
 }
@@ -240,6 +244,22 @@ pub(crate) fn with_lang<R>(lang: Lang, f: impl FnOnce() -> R) -> R {
     }
     let _restore = Restore(OVERRIDE.with(|o| o.replace(Some(lang))));
     f()
+}
+
+/// 要把一件活交给别的线程做时，用它包一下，让那边说的话与本线程是同一种语言。
+/// 正式运行时语言是整个进程共用的，原样返回，什么也不多做；测试里语言是各线程自己的覆盖
+/// （见 [`with_lang`]），不带过去的话，别的线程就悄悄说回中文。
+#[cfg_attr(not(feature = "isolated"), allow(dead_code))] // 眼下只有渲染用的栈大的线程用它
+pub(crate) fn inherit<R>(work: impl FnOnce() -> R) -> impl FnOnce() -> R {
+    #[cfg(test)]
+    {
+        let lang = lang();
+        move || with_lang(lang, work)
+    }
+    #[cfg(not(test))]
+    {
+        work
+    }
 }
 
 /// 当前语言的文字。`zh` 是源码里的中文原文，语言包里没有它（或者就是中文界面）就原样返回。

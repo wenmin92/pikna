@@ -15,6 +15,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use super::{exif, jpeg, Decoded, Error, USABLE_PREVIEW_EDGE};
+use crate::i18n::{tr, tr_fmt};
 
 /// 预览 JPEG 的字节数上限，防止损坏文件里的长度字段骗出超大分配。
 const MAX_PREVIEW: u64 = 64 << 20;
@@ -93,10 +94,10 @@ pub fn decode_bytes(data: &[u8]) -> Result<Decoded, Error> {
 }
 
 pub fn decode(path: &Path) -> Result<Decoded, Error> {
-    let file = File::open(path).map_err(|e| Error::Failed(format!("读取失败: {e}")))?;
+    let file = File::open(path).map_err(|e| Error::Failed(tr_fmt!("读取失败: {e}", e = e)))?;
     let len = file
         .metadata()
-        .map_err(|e| Error::Failed(format!("读取失败: {e}")))?
+        .map_err(|e| Error::Failed(tr_fmt!("读取失败: {e}", e = e)))?
         .len();
     decode_source(&mut Disk { file, len })
 }
@@ -111,9 +112,9 @@ fn decode_source(src: &mut impl Source) -> Result<Decoded, Error> {
     let orientation = own.or(p.orientation).unwrap_or(1);
     let note = p.full.map(|(w, h)| {
         let (w, h) = if orientation >= 5 { (h, w) } else { (w, h) };
-        format!("原图 {w}×{h}")
+        tr_fmt!("原图 {w}×{h}", w = w, h = h)
     });
-    let mut d = Decoded::still("RAW 预览", bmp.oriented(orientation));
+    let mut d = Decoded::still(tr("RAW 预览"), bmp.oriented(orientation));
     d.note = note;
     d.meta = meta;
     Ok(d)

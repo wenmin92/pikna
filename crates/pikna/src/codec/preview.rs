@@ -4,6 +4,7 @@
 //! 这些文件都按不可信的数据对待：全程只读字节，声明的长度只拿来限定范围，不据此预留内存。
 
 use super::{jpeg, Decoded};
+use crate::i18n::{n_, Msg};
 use crate::meta::Metadata;
 
 /// 最多试几份 XMP 缩略图（有的文件里是好几个尺寸），取其中最大的。
@@ -11,8 +12,8 @@ const MAX_XMP_TRIED: usize = 8;
 /// 缩略图的 base64 文本至多这么长（最长边 256 像素的 JPEG 通常不到 100 KB）；更长的不是缩略图，不去解。
 pub(super) const MAX_XMP_ELEMENT: usize = 4 << 20;
 const XMP_TAG: &[u8] = b"<xmpGImg:image>";
-const XMP_NOTE: &str =
-    "没有找到更大的预览，显示的是文件里 XMP 元数据附带的缩略图（最长边至多 256 像素），很小";
+const XMP_NOTE: Msg =
+    n_("没有找到更大的预览，显示的是文件里 XMP 元数据附带的缩略图（最长边至多 256 像素），很小");
 
 /// 在 `hay` 里找 `needle` 第一次出现的位置：先扫首字节，对上了再比其余的，比逐个窗口比快得多
 /// （PostScript 正文、设计软件的工程文件可能有几百 MB）。
@@ -73,7 +74,7 @@ pub(super) fn xmp_thumbnail(data: &[u8], format: &'static str) -> Option<Decoded
         let Ok(decoded) = jpeg::decode(&jpeg_bytes) else {
             continue;
         };
-        let decoded = adopt(decoded, format, XMP_NOTE);
+        let decoded = adopt(decoded, format, XMP_NOTE.tr());
         if best.as_ref().is_none_or(|b| area(&decoded) > area(b)) {
             best = Some(decoded);
         }

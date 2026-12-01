@@ -24,6 +24,7 @@ use flate2::read::GzDecoder;
 use pikna_raster::Bitmap;
 
 use super::{check_size, gzip, zstd, Decoded, Error};
+use crate::i18n::{tr, tr_fmt};
 
 /// 文件头开头的七个字符。
 const MAGIC: &[u8] = b"BLENDER";
@@ -43,7 +44,7 @@ fn bad(why: impl std::fmt::Display) -> Error {
 }
 
 fn truncated() -> Error {
-    bad("文件被截断了")
+    bad(tr("文件被截断了"))
 }
 
 /// 读数据时出的错：读到头了是文件被截断，其余（压缩的数据坏了）带上原话。
@@ -51,7 +52,10 @@ fn failure(error: io::Error) -> Error {
     if error.kind() == ErrorKind::UnexpectedEof {
         truncated()
     } else {
-        bad(format!("读不下去，数据可能已损坏（{error}）"))
+        bad(tr_fmt!(
+            "读不下去，数据可能已损坏（{error}）",
+            error = error
+        ))
     }
 }
 
@@ -117,20 +121,20 @@ fn header(source: &mut dyn Read) -> Result<Header, Error> {
     let mut head = [0u8; 12];
     read_exactly(source, &mut head)?;
     if !head.starts_with(MAGIC) {
-        return Err(bad("解开后不是 Blender 文件"));
+        return Err(bad(tr("解开后不是 Blender 文件")));
     }
     match head[7] {
         pointer @ (b'_' | b'-') => {
             match head[8] {
                 b'v' => {}
                 b'V' => {
-                    return Err(bad(
+                    return Err(bad(tr(
                         "是大端字节序的文件（很老的 PowerPC 版 Blender 存的），读不了",
-                    ))
+                    )))
                 }
-                _ => return Err(bad("文件头不对")),
+                _ => return Err(bad(tr("文件头不对"))),
             }
-            let version = digits(&head[9..12]).ok_or_else(|| bad("文件头里的版本号不对"))?;
+            let version = digits(&head[9..12]).ok_or_else(|| bad(tr("文件头里的版本号不对")))?;
             let layout = if pointer == b'_' {
                 Layout::Pointer4
             } else {
@@ -141,9 +145,9 @@ fn header(source: &mut dyn Read) -> Result<Header, Error> {
         b'0'..=b'9' => {
             let mut more = [0u8; 5];
             read_exactly(source, &mut more)?;
-            let version = digits(&more[1..]).ok_or_else(|| bad("文件头里的版本号不对"))?;
+            let version = digits(&more[1..]).ok_or_else(|| bad(tr("文件头里的版本号不对")))?;
             if &head[7..12] != b"17-01" || more[0] != b'v' {
-                return Err(bad(format!(
+                return Err(bad(tr_fmt!(
                     "文件格式比 Pikna 认得的新（Blender {}），读不了",
                     show_version(version)
                 )));
@@ -153,7 +157,7 @@ fn header(source: &mut dyn Read) -> Result<Header, Error> {
                 version,
             })
         }
-        _ => Err(bad("文件头不对")),
+        _ => Err(bad(tr("文件头不对"))),
     }
 }
 
@@ -188,7 +192,7 @@ fn thumbnail(source: &mut dyn Read, header: &Header) -> Result<Thumbnail, Error>
         let len = header
             .layout
             .data_len(block)
-            .ok_or_else(|| bad("有一块的长度不对"))?;
+            .ok_or_else(|| bad(tr("有一块的长度不对")))?;
         let code = &block[..4];
         if code == THUMBNAIL {
             return pixels(source, len);
@@ -204,19 +208,20 @@ fn thumbnail(source: &mut dyn Read, header: &Header) -> Result<Thumbnail, Error>
 
 fn no_thumbnail(version: u32) -> Error {
     let reason = if version < FIRST_VERSION_WITH_THUMBNAIL {
-        "2.5 以前的老文件没有缩略图"
+        tr("2.5 以前的老文件没有缩略图")
     } else {
-        "存盘时没有带缩略图"
+        tr("存盘时没有带缩略图")
     };
-    bad(format!(
-        "文件里没有缩略图（{reason}），场景本身 Pikna 画不出来"
+    bad(tr_fmt!(
+        "文件里没有缩略图（{reason}），场景本身 Pikna 画不出来",
+        reason = reason
     ))
 }
 
 /// `TEST` 块的内容：宽、高各 4 字节（小端），然后是 宽×高×4 字节的 RGBA（不预乘），从最下面一行排起。
 fn pixels(source: &mut dyn Read, len: u64) -> Result<Thumbnail, Error> {
     if len < 8 {
-        return Err(bad("缩略图的数据块太短"));
+        return Err(bad(tr("缩略图的数据块太短")));
     }
     let mut shape = [0u8; 8];
     read_exactly(source, &mut shape)?;
@@ -227,11 +232,11 @@ fn pixels(source: &mut dyn Read, len: u64) -> Result<Thumbnail, Error> {
             .filter(|edge| (1..=MAX_EDGE).contains(edge))
     };
     let (Some(w), Some(h)) = (edge(&shape[..4]), edge(&shape[4..])) else {
-        return Err(bad("缩略图的尺寸不对"));
+        return Err(bad(tr("缩略图的尺寸不对")));
     };
     let size = w * h * 4;
     if len - 8 != size as u64 {
-        return Err(bad("缩略图的尺寸与数据块的长度对不上"));
+        return Err(bad(tr("缩略图的尺寸与数据块的长度对不上")));
     }
     check_size(w, h)?;
     // 不按声称的大小先备好内存：数据真有多少就长到多少
@@ -263,7 +268,7 @@ pub(super) fn decode(data: &[u8]) -> Result<Decoded, Error> {
 /// 直接从文件里读：不把几 GiB 的场景都读进内存。开头不是 .blend 的几种样子（改了扩展名的别的文件）
 /// 就是 [`Error::Unrecognized`]，调用方照常往下处理。
 pub(super) fn load(path: &Path) -> Result<Decoded, Error> {
-    let file = File::open(path).map_err(|e| Error::Failed(format!("读取失败: {e}")))?;
+    let file = File::open(path).map_err(|e| Error::Failed(tr_fmt!("读取失败: {e}", e = e)))?;
     read(BufReader::with_capacity(1 << 16, file))
 }
 
@@ -286,9 +291,11 @@ fn read<'a>(mut source: impl BufRead + 'a) -> Result<Decoded, Error> {
     let header = header(&mut *stream)?;
     let Thumbnail { w, h, rgba } = thumbnail(&mut *stream, &header)?;
     let mut decoded = Decoded::still("Blender", Bitmap::from_rgba8(w, h, &rgba));
-    decoded.note = Some(format!(
-        "显示的是 Blender {} 存在文件里的缩略图（{w}×{h}），不是场景本身",
-        show_version(header.version)
+    decoded.note = Some(tr_fmt!(
+        "显示的是 Blender {header} 存在文件里的缩略图（{w}×{h}），不是场景本身",
+        header = show_version(header.version),
+        w = w,
+        h = h
     ));
     Ok(decoded)
 }

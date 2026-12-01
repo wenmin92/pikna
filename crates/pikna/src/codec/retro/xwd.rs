@@ -12,6 +12,7 @@ use std::collections::HashMap;
 
 use super::{bad, finish, truncated};
 use crate::codec::{check_size, Decoded, Error};
+use crate::i18n::{tr, tr_fmt};
 
 const NAME: &str = "XWD";
 
@@ -148,7 +149,7 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
     let table_end = ncolors
         .checked_mul(12)
         .and_then(|n| n.checked_add(header_size))
-        .ok_or_else(|| bad(NAME, "头里的数太大"))?;
+        .ok_or_else(|| bad(NAME, tr("头里的数太大")))?;
     let table = data
         .get(header_size.min(table_end)..table_end)
         .ok_or_else(|| truncated(NAME))?;
@@ -161,26 +162,28 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
             if !matches!(layout.bits_per_pixel, 1 | 4 | 8 | 16 | 24 | 32) {
                 return Err(bad(
                     NAME,
-                    format!("不支持每像素 {} 位", layout.bits_per_pixel),
+                    tr_fmt!("不支持每像素 {} 位", layout.bits_per_pixel),
                 ));
             }
             (1, (w * layout.bits_per_pixel).div_ceil(8))
         }
         _ => {
             if !matches!(layout.unit, 8 | 16 | 32) {
-                return Err(bad(NAME, format!("不认识的位图单元 {} 位", layout.unit)));
+                return Err(bad(NAME, tr_fmt!("不认识的位图单元 {} 位", layout.unit)));
             }
             let planes = if format == 0 { 1 } else { layout.depth };
             (planes, w.div_ceil(layout.unit) * (layout.unit / 8))
         }
     };
     if bpl < row_needed {
-        return Err(bad(NAME, "每行的字节数不对"));
+        return Err(bad(NAME, tr("每行的字节数不对")));
     }
-    let plane_bytes = bpl.checked_mul(h).ok_or_else(|| bad(NAME, "尺寸太大"))?;
+    let plane_bytes = bpl
+        .checked_mul(h)
+        .ok_or_else(|| bad(NAME, tr("尺寸太大")))?;
     let total = plane_bytes
         .checked_mul(planes)
-        .ok_or_else(|| bad(NAME, "尺寸太大"))?;
+        .ok_or_else(|| bad(NAME, tr("尺寸太大")))?;
     let pixels = body.get(..total).ok_or_else(|| truncated(NAME))?;
 
     // 像素值怎么变成颜色
@@ -206,7 +209,7 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
         .collect();
     let direct = matches!(class, 4 | 5);
     if direct && masks.iter().all(|&m| m == 0) {
-        return Err(bad(NAME, "TrueColor 的图没有颜色掩码"));
+        return Err(bad(NAME, tr("TrueColor 的图没有颜色掩码")));
     }
     let top = (1usize << layout.depth.min(16)) - 1;
     let color = |value: usize| -> [u8; 3] {

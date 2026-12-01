@@ -17,6 +17,7 @@
 use super::{bad, truncated};
 use crate::codec::anim::{check_canvas, Sink};
 use crate::codec::{Decoded, Error};
+use crate::i18n::tr;
 use pikna_raster::Bitmap;
 
 const NAME: &str = "FLIC";
@@ -370,7 +371,7 @@ fn apply_frame(body: &[u8], chunks: usize, canvas: &mut Canvas) -> Option<()> {
 }
 
 pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
-    let head = Header::parse(data).ok_or_else(|| bad(NAME, "文件头不对"))?;
+    let head = Header::parse(data).ok_or_else(|| bad(NAME, tr("文件头不对")))?;
     check_canvas(head.w, head.h)?;
     let mut canvas = Canvas::new(head.w, head.h);
     let delay = head.delay_ms();
@@ -425,7 +426,7 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
     }
     if sink.is_empty() {
         return Err(if broken {
-            bad(NAME, "第一帧损坏")
+            bad(NAME, tr("第一帧损坏"))
         } else {
             truncated(NAME)
         });
@@ -437,7 +438,7 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
     }
     let format = if head.old { "FLI" } else { "FLC" };
     sink.finish(format)
-        .ok_or_else(|| bad(NAME, "没有解出任何一帧"))
+        .ok_or_else(|| bad(NAME, tr("没有解出任何一帧")))
 }
 
 #[cfg(test)]

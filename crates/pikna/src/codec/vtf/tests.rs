@@ -339,7 +339,7 @@ fn half_float_layout_is_shown_like_other_hdr_files() {
     // 16.0（0x4C00）超出普通范围，压缩后显示并说明
     let bright = [0x00, 0x4C, 0x00, 0x4C, 0x00, 0x4C, 0x00, 0x3C];
     let d = decode(&Spec::new(2, 1, 1, RGBA16161616F).build(&bright)).unwrap();
-    assert_eq!(d.note.as_deref(), Some(tonemap::COMPRESSED_NOTE));
+    assert_eq!(d.note.as_deref(), Some(tonemap::COMPRESSED_NOTE.tr()));
 }
 
 #[test]

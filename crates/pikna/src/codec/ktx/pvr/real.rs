@@ -144,7 +144,7 @@ fn pvrtc_without_alpha_in_the_format_is_opaque_whatever_the_words_say() {
 #[test]
 fn pvrtc2_is_refused_by_name() {
     let why = refused("test_image_pvrtcii2bpp_v3.pvr");
-    assert!(why.contains(PVRTC2), "{why}");
+    assert!(why.contains(PVRTC2.tr()), "{why}");
     assert!(why.contains("暂不支持"), "{why}");
 }
 

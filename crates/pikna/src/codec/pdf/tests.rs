@@ -3,6 +3,7 @@ use super::*;
 use crate::archive::testkit::{build, Item, Options};
 use crate::codec::isolated::Limits;
 use crate::codec::{load_bytes_page, load_page};
+use crate::i18n::{with_lang, Lang};
 use crate::source::Source;
 use std::time::Duration;
 
@@ -140,6 +141,26 @@ fn a_page_that_is_not_there_is_refused_with_the_page_count() {
     assert_eq!(why, "只有 1 页，没有第 2 页");
     let why = render(&red_corner(), usize::MAX - 1).unwrap_err();
     assert!(why.contains("只有 1 页"), "{why}");
+}
+
+#[test]
+fn what_is_said_about_a_page_follows_the_language() {
+    let two = pdf(&[Page::new(100.0, 100.0, ""), Page::new(100.0, 100.0, "")]);
+    let big = pdf(&[Page::new(14400.0, 7200.0, "0 0 1 rg 0 0 7200 7200 re f")]);
+    with_lang(Lang::En, || {
+        assert_eq!(
+            render(&red_corner(), 1).unwrap_err(),
+            "the file has only 1 page, so there is no page 2"
+        );
+        assert_eq!(
+            render(&two, 5).unwrap_err(),
+            "the file has only 2 pages, so there is no page 6"
+        );
+        assert_eq!(
+            render_page(&big, 0).note.as_deref(),
+            Some("the page measures 14400×7200 points and was rendered at 4096×2048")
+        );
+    });
 }
 
 #[test]
@@ -316,6 +337,20 @@ fn the_real_helper_process_renders_the_page_and_reports_the_page_count() {
         Err(Failure::Failed(why)) => assert_eq!(why, "只有 2 页，没有第 6 页"),
         other => panic!("{:?}", other.map(|_| ())),
     }
+}
+
+#[test]
+fn the_real_helper_process_reports_in_the_language_of_the_window() {
+    let data = pdf(&[Page::new(100.0, 100.0, ""), Page::new(100.0, 100.0, "")]);
+    // 帮手进程不读配置，说话用的语言是拉起它时交给它的
+    with_lang(Lang::En, || {
+        match isolated::run_with(JOB, 5, &data, &limits(120)) {
+            Err(Failure::Failed(why)) => {
+                assert_eq!(why, "the file has only 2 pages, so there is no page 6");
+            }
+            other => panic!("{:?}", other.map(|_| ())),
+        }
+    });
 }
 
 #[test]

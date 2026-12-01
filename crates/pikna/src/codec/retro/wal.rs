@@ -16,6 +16,7 @@ use std::path::Path;
 
 use super::{bad, truncated};
 use crate::codec::{check_size, read_file, Decoded, Error};
+use crate::i18n::{n_, tr, Msg};
 use pikna_raster::Bitmap;
 
 const NAME: &str = "WAL";
@@ -75,7 +76,7 @@ pub fn is_wal(data: &[u8], ext: Option<&str>) -> bool {
 
 /// 用 `palette` 把一份 WAL 解成位图。
 pub fn decode(data: &[u8], palette: &Palette) -> Result<Decoded, Error> {
-    let head = Header::parse(data).ok_or_else(|| bad(NAME, "文件头不对"))?;
+    let head = Header::parse(data).ok_or_else(|| bad(NAME, tr("文件头不对")))?;
     check_size(head.w, head.h)?;
     let pixels = head
         .offset
@@ -104,11 +105,11 @@ pub fn decode(data: &[u8], palette: &Palette) -> Result<Decoded, Error> {
 
 /// 只有字节、不知道文件在哪的时候（压缩包里的条目）：找不到调色板，只能说明白。
 pub fn decode_alone(data: &[u8]) -> Result<Decoded, Error> {
-    Header::parse(data).ok_or_else(|| bad(NAME, "文件头不对"))?;
+    Header::parse(data).ok_or_else(|| bad(NAME, tr("文件头不对")))?;
     Err(bad(NAME, NO_PALETTE_IN_MEMORY))
 }
 
-const NO_PALETTE_IN_MEMORY: &str = "贴图文件里没有调色板，要用 Quake II 的 colormap.pcx；压缩包里的 WAL 没处可找，请先解压到有 colormap.pcx 的文件夹里再打开";
+const NO_PALETTE_IN_MEMORY: Msg = n_("贴图文件里没有调色板，要用 Quake II 的 colormap.pcx；压缩包里的 WAL 没处可找，请先解压到有 colormap.pcx 的文件夹里再打开");
 
 /// 从一份 256 色 PCX 里取调色板：文件末尾是 0x0C 加 768 个字节。
 fn palette_of(pcx: &mut File) -> Option<Palette> {
@@ -154,7 +155,7 @@ pub fn load(path: &Path) -> Result<Decoded, Error> {
     decode(&data, &palette)
 }
 
-const NO_PALETTE: &str = "贴图文件里没有调色板，要用 Quake II 的 colormap.pcx；在它的文件夹和往上几层的文件夹里，都没找到 colormap.pcx（也没有 pics 或 baseq2/pics 里的）。把它从游戏的 pak0.pak 里解出来（pics/colormap.pcx），放在贴图旁边或游戏文件夹的 pics 里就行";
+const NO_PALETTE: Msg = n_("贴图文件里没有调色板，要用 Quake II 的 colormap.pcx；在它的文件夹和往上几层的文件夹里，都没找到 colormap.pcx（也没有 pics 或 baseq2/pics 里的）。把它从游戏的 pak0.pak 里解出来（pics/colormap.pcx），放在贴图旁边或游戏文件夹的 pics 里就行");
 
 #[cfg(test)]
 mod tests;

@@ -6,6 +6,7 @@
 
 use super::{bad, pcx, truncated};
 use crate::codec::{Decoded, DocPage, Error};
+use crate::i18n::{tr, tr_fmt, trn};
 
 const NAME: &str = "DCX";
 
@@ -31,7 +32,7 @@ fn pages(data: &[u8]) -> Result<Vec<&[u8]>, Error> {
         starts.push(usize::try_from(at).unwrap_or(usize::MAX));
     }
     if starts.is_empty() {
-        return Err(bad(NAME, "没有页"));
+        return Err(bad(NAME, tr("没有页")));
     }
     let mut ordered = starts.clone();
     ordered.sort_unstable();
@@ -40,7 +41,7 @@ fn pages(data: &[u8]) -> Result<Vec<&[u8]>, Error> {
         .iter()
         .enumerate()
         .map(|(n, &at)| {
-            let wrong = || bad(NAME, format!("第 {} 页的位置不对", n + 1));
+            let wrong = || bad(NAME, tr_fmt!("第 {page} 页的位置不对", page = n + 1));
             // 页不能落在魔数里，也得放得下一个 PCX 头
             if at < MAGIC.len() {
                 return Err(wrong());
@@ -63,11 +64,22 @@ pub fn page_count(data: &[u8]) -> Result<usize, Error> {
 pub fn decode_page(data: &[u8], page: usize) -> Result<Decoded, Error> {
     let all = pages(data)?;
     let count = all.len();
-    let bytes = all
-        .get(page)
-        .ok_or_else(|| Error::Failed(format!("只有 {count} 页，没有第 {} 页", page + 1)))?;
-    let mut decoded = pcx(bytes)
-        .map_err(|e| Error::Failed(format!("{NAME} 第 {} 页: {}", page + 1, e.reason())))?;
+    let bytes = all.get(page).ok_or_else(|| {
+        Error::Failed(trn!(
+            count,
+            "只有 {count} 页，没有第 {page} 页",
+            page = page + 1,
+            count = count
+        ))
+    })?;
+    let mut decoded = pcx(bytes).map_err(|e| {
+        Error::Failed(tr_fmt!(
+            "{name} 第 {page} 页: {e}",
+            page = page + 1,
+            e = e.reason(),
+            name = NAME
+        ))
+    })?;
     decoded.format = NAME;
     if count > 1 {
         decoded.paged = true;
@@ -79,6 +91,7 @@ pub fn decode_page(data: &[u8], page: usize) -> Result<Decoded, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::{with_lang, Lang};
 
     /// 一页没压缩的 8 位灰度 PCX：宽 `w`、高 `h`，所有像素都是 `value`（没有调色板，当灰度）。
     fn page(w: u16, h: u16, value: u8) -> Vec<u8> {
@@ -160,6 +173,21 @@ mod tests {
         let file = three();
         assert_eq!(message(decode_page(&file, 3)), "只有 3 页，没有第 4 页");
         assert_eq!(message(decode_page(&file, 99)), "只有 3 页，没有第 100 页");
+    }
+
+    #[test]
+    fn the_page_count_in_the_message_agrees_in_number() {
+        with_lang(Lang::En, || {
+            assert_eq!(
+                message(decode_page(&three(), 3)),
+                "the file has only 3 pages, so there is no page 4"
+            );
+            let one = dcx(&[4 + 8], &page(5, 4, 77));
+            assert_eq!(
+                message(decode_page(&one, 1)),
+                "the file has only 1 page, so there is no page 2"
+            );
+        });
     }
 
     #[test]
