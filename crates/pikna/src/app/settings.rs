@@ -9,8 +9,8 @@ use crate::config::{
     self, DEFAULT_BACKGROUND, DEFAULT_BORDER, DEFAULT_BORDER_WIDTH, DEFAULT_CACHE_MB,
     DEFAULT_CHANNEL_COLOR, DEFAULT_CORNER_ZOOM, DEFAULT_DIFF_GAIN, DEFAULT_EDIT_DOCK,
     DEFAULT_EDIT_STATUS, DEFAULT_FONT_SIZE, DEFAULT_GALLERY_NAMES, DEFAULT_GALLERY_SIZE,
-    DEFAULT_NAVIGATOR, DEFAULT_ON_TOP, DEFAULT_PASTE_PATH, DEFAULT_PRELOAD, DEFAULT_STRIP,
-    DEFAULT_STRIP_SIZE, DEFAULT_TOOLBAR, DEFAULT_WRAP, DEFAULT_ZOOM_STEP,
+    DEFAULT_NAVIGATOR, DEFAULT_ON_TOP, DEFAULT_PASTE_PATH, DEFAULT_PRELOAD, DEFAULT_RECENT_FILES,
+    DEFAULT_STRIP, DEFAULT_STRIP_SIZE, DEFAULT_TOOLBAR, DEFAULT_WRAP, DEFAULT_ZOOM_STEP,
 };
 use crate::external;
 use crate::i18n;
@@ -86,6 +86,11 @@ impl App {
             names: cfg.gallery_names.unwrap_or(DEFAULT_GALLERY_NAMES),
         };
         let thumb_budget = cfg.thumb_cache_bytes();
+        let recent_on = cfg.recent_files.unwrap_or(DEFAULT_RECENT_FILES);
+        // 关了“记住最近打开的文件”：已经记下的也清掉，不留着一份看不见的名单
+        if !recent_on && self.settings.state.clear_files() {
+            self.settings.save_state();
+        }
         // 屏幕上的这张不能被淘汰
         let shown: Vec<&Source> = self.shown.iter().collect();
         self.cache.set_budget(budget, &shown);

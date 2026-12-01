@@ -4,17 +4,24 @@
 #[cfg(test)]
 mod tests;
 
+use std::path::{Path, PathBuf};
+
 use winit::event_loop::ActiveEventLoop;
 use winit::window::CursorIcon;
 
-use super::App;
+use super::{App, Pending, FAILED_FLASH};
+use crate::config::DEFAULT_RECENT_FILES;
 use crate::i18n::{tr, tr_fmt};
 use crate::keymap::{Button, DragRole, Keymap, Mods, Trigger};
 use crate::platform::appicon;
 use crate::ui::canvas::Canvas;
+use crate::ui::overlay::Tone;
 use crate::ui::text::Text;
 use crate::ui::toolbar::Action;
-use crate::ui::welcome::{self as card, Content, Hit, Layout, Look};
+use crate::ui::welcome::{self as card, Content, Hit, Layout, Look, Recent};
+
+/// 卡片上最多列几个最近打开的文件（状态文件里记得更多，窗口里露这几个）。
+const RECENT_SHOWN: usize = 5;
 
 /// 卡片上写的字：拥有所有权的一份，随后借成 [`Content`]。
 pub(super) struct Words {
@@ -22,7 +29,51 @@ pub(super) struct Words {
     open: &'static str,
     /// “打开”现在的快捷键。
     open_key: Option<String>,
+    recent_title: &'static str,
+    recent_clear: &'static str,
+    /// 最近打开的几项，从新到旧：各自显示的名字，与点中它要打开的完整路径（两个一一对应）。
+    recent_labels: Vec<String>,
+    recent_paths: Vec<String>,
     tips: Vec<String>,
+}
+
+/// 路径的末一段（文件或文件夹的名字）；没有末一段（根目录）就是整个路径。
+fn short_name(path: &str) -> String {
+    Path::new(path).file_name().map_or_else(
+        || path.to_owned(),
+        |name| name.to_string_lossy().into_owned(),
+    )
+}
+
+/// 上一级文件夹的名字加文件名：`海边 › sunset.jpg`；没有上一级（根目录）就只有文件名。
+fn with_parent(path: &str) -> String {
+    let name = short_name(path);
+    match Path::new(path).parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => {
+            let parent = dir.file_name().map_or_else(
+                || dir.display().to_string(),
+                |parent| parent.to_string_lossy().into_owned(),
+            );
+            format!("{parent} › {name}")
+        }
+        _ => name,
+    }
+}
+
+/// 最近打开各项显示的名字：就是文件名；同一屏里有重名的，写成“上一级 › 文件名”；这样还有重名，
+/// 就写完整路径（路径各不相同，总分得开）。名字太长放不下的由卡片省略中间。
+fn recent_labels(paths: &[String]) -> Vec<String> {
+    let mut labels: Vec<String> = paths.iter().map(|p| short_name(p)).collect();
+    let wider: [fn(&str) -> String; 2] = [with_parent, |path| path.to_owned()];
+    for widen in wider {
+        let seen = labels.clone();
+        for (i, path) in paths.iter().enumerate() {
+            if seen.iter().filter(|label| **label == seen[i]).count() > 1 {
+                labels[i] = widen(path);
+            }
+        }
+    }
+    labels
 }
 
 /// “键：作用”，提示里的每一小条都是这个写法。
@@ -63,8 +114,9 @@ fn row(parts: impl IntoIterator<Item = Option<String>>) -> Option<String> {
 }
 
 impl Words {
-    /// 按现在的键位写：`toolbar` 是设置里有没有开“碰到顶边弹出工具栏”。
-    pub(super) fn new(keymap: &Keymap, toolbar: bool) -> Words {
+    /// 按现在的键位写：`toolbar` 是设置里有没有开“碰到顶边弹出工具栏”；`recent` 是记着的
+    /// 最近打开的路径（从新到旧，设置里关了就传空的），只列前几个。
+    pub(super) fn new(keymap: &Keymap, toolbar: bool, recent: &[String]) -> Words {
         let tips = [
             row([
                 drag_tip(keymap, Button::Left),
@@ -81,10 +133,15 @@ impl Words {
                 keymap.hint(Action::Close).map(|key| pair(&key, tr("退出"))),
             ]),
         ];
+        let recent = &recent[..recent.len().min(RECENT_SHOWN)];
         Words {
             lead: tr("把图片、文件夹或压缩包拖进窗口，或者"),
             open: tr("打开图片…"),
             open_key: keymap.hint(Action::Open),
+            recent_title: tr("最近打开"),
+            recent_clear: tr("清除"),
+            recent_labels: recent_labels(recent),
+            recent_paths: recent.to_vec(),
             tips: tips.into_iter().flatten().collect(),
         }
     }
@@ -95,8 +152,36 @@ impl Words {
             lead: self.lead,
             open: self.open,
             open_key: self.open_key.as_deref(),
+            recent: Recent {
+                title: self.recent_title,
+                clear: self.recent_clear,
+                items: &self.recent_labels,
+            },
             tips: &self.tips,
         }
+    }
+}
+
+/// 点“最近打开”里的一行该做什么。
+#[derive(Debug, PartialEq, Eq)]
+enum Pick {
+    /// 没有这一行（画出来的名单没有这么长）：什么也不做。
+    Nothing,
+    /// 文件（夹）还在：打开它。
+    Open(PathBuf),
+    /// 已经不在了：从名单里去掉（带着名单里记的那个路径）。
+    Gone(String),
+}
+
+/// 第 `row` 行点下去该做什么；`paths` 是上一次画出来的各行对应的路径，`exists` 查它还在不在。
+fn pick(paths: &[String], row: usize, exists: impl FnOnce(&Path) -> bool) -> Pick {
+    let Some(path) = paths.get(row) else {
+        return Pick::Nothing;
+    };
+    if exists(Path::new(path)) {
+        Pick::Open(PathBuf::from(path))
+    } else {
+        Pick::Gone(path.clone())
     }
 }
 
@@ -106,6 +191,9 @@ pub(super) struct State {
     look: Look,
     layout: Option<Layout>,
     icon: Option<(usize, Vec<u32>)>,
+    /// 上一次画出来的“最近打开”各行对应的路径：点哪一行就打开哪个，对着画出来的认，
+    /// 不对着此刻记着的名单（两者之间名单若变了，点的就不是眼睛看到的那一行）。
+    paths: Vec<String>,
 }
 
 impl State {
@@ -141,6 +229,7 @@ impl State {
         let icon = layout.icon.and_then(|r| self.icon_pixels(r.w as usize));
         card::draw(c, text, em, &layout, &content, look, icon);
         self.layout = Some(layout);
+        self.paths.clone_from(&words.recent_paths);
         true
     }
 
@@ -155,6 +244,7 @@ impl State {
     /// 不再有画着的卡片（窗口里有图了、在载入、出了错……）：点击不再对着旧的排布。
     pub(super) fn hide(&mut self) {
         self.layout = None;
+        self.paths.clear();
         self.look = Look::default();
     }
 
@@ -176,8 +266,33 @@ impl App {
 
     /// 卡片上要写的字；窗口不是空的就是 `None`。
     pub(super) fn welcome_words(&self) -> Option<Words> {
+        let recent: &[String] = if self.recent_files_on() {
+            &self.settings.state.recent_files
+        } else {
+            &[]
+        };
         self.welcome_shown()
-            .then(|| Words::new(&self.keymap, self.chrome.enabled()))
+            .then(|| Words::new(&self.keymap, self.chrome.enabled(), recent))
+    }
+
+    /// 设置里有没有开“记住最近打开的文件”。
+    fn recent_files_on(&self) -> bool {
+        self.settings
+            .config
+            .recent_files
+            .unwrap_or(DEFAULT_RECENT_FILES)
+    }
+
+    /// 打开成功的路径记进“最近打开”：设置里关了不记；路径写不成 UTF-8 的也不记
+    /// （状态文件是文本，放不下）。名单变了就存盘。
+    pub(super) fn remember_opened(&mut self, path: &Path) {
+        if !self.recent_files_on() {
+            return;
+        }
+        let Some(path) = path.to_str() else { return };
+        if self.settings.state.remember_file(path) {
+            self.settings.save_state();
+        }
     }
 
     /// 卡片此刻能不能用指针操作：菜单、对话框与工具面板开着时窗口不理指针。
@@ -227,8 +342,52 @@ impl App {
             match down {
                 // 和按快捷键、点工具栏一样的路：有未保存的修改会先问
                 Hit::Open => self.run(el, Action::Open),
+                Hit::Recent(row) => self.welcome_open_recent(el, row),
+                Hit::Clear => self.welcome_clear_recent(),
             }
         }
         true
+    }
+
+    /// 点了“最近打开”里的一行：文件（夹）还在就打开它，路和别处打开文件是同一条；已经不在了，
+    /// 就从名单里去掉并说一声。是否还在到点的这一下才查，启动与绘制时不去碰磁盘
+    /// （名单里可能有断开的网络盘，查一下要等很久）。
+    fn welcome_open_recent(&mut self, el: &ActiveEventLoop, row: usize) {
+        match pick(&self.welcome.paths, row, Path::exists) {
+            Pick::Nothing => {}
+            Pick::Open(path) => self.attempt(el, Pending::Open(path)),
+            Pick::Gone(path) => {
+                if self.settings.state.forget_file(&path) {
+                    self.settings.save_state();
+                }
+                self.welcome_recent_changed();
+                self.flash(
+                    tr_fmt!(
+                        "找不到 {name}，已从最近打开里去掉",
+                        name = short_name(&path)
+                    ),
+                    Tone::Error,
+                    Some(FAILED_FLASH),
+                );
+            }
+        }
+    }
+
+    /// 点了“清除”：名单清空并存盘，卡片重画成没有这一节。
+    fn welcome_clear_recent(&mut self) {
+        if self.settings.state.clear_files() {
+            self.settings.save_state();
+        }
+        self.welcome_recent_changed();
+    }
+
+    /// 名单变了：已排好的卡片作废（在重画之前再点不能点到已经不在名单里的行），悬停也重来，重画。
+    fn welcome_recent_changed(&mut self) {
+        self.welcome.layout = None;
+        self.welcome.paths.clear();
+        self.welcome.look = Look::default();
+        // 指针底下的那一行没了：手形光标换回箭头（指针再动时，会按重画出来的排布重新认）
+        self.welcome_moved();
+        self.request_redraw();
     }
 }

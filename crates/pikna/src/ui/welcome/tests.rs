@@ -23,6 +23,7 @@ fn zh(tips: &[String]) -> Content<'_> {
         lead: ZH_LEAD,
         open: "打开图片…",
         open_key: Some("O"),
+        recent: Recent::default(),
         tips,
     }
 }
@@ -33,7 +34,38 @@ fn en(tips: &[String]) -> Content<'_> {
         lead: EN_LEAD,
         open: "Open an image…",
         open_key: Some("O"),
+        recent: Recent::default(),
         tips,
+    }
+}
+
+/// 五个名字：长短不一，有中文也有西文，有扩展名也有文件夹。
+fn names() -> Vec<String> {
+    [
+        "IMG_0001.jpg",
+        "夏天旅行",
+        "屏幕截图 2024-06-01 101502.png",
+        "photo.webp",
+        "海边 › sunset.jpg",
+    ]
+    .map(String::from)
+    .to_vec()
+}
+
+/// 带上“最近打开”这一节的卡片（`english` 决定标题与“清除”写成什么）。
+fn with_recent<'a>(content: Content<'a>, items: &'a [String], english: bool) -> Content<'a> {
+    let (title, clear) = if english {
+        ("Recent", "Clear")
+    } else {
+        ("最近打开", "清除")
+    };
+    Content {
+        recent: Recent {
+            title,
+            clear,
+            items,
+        },
+        ..content
     }
 }
 
@@ -73,6 +105,11 @@ fn parts(text: &mut Text, em: u32, l: &Layout) -> Vec<Rect> {
     v.push(line_rect(text, &l.title, l.title_em));
     v.extend(l.lead.iter().map(|x| line_rect(text, x, em)));
     v.push(l.button);
+    if let Some(r) = &l.recents {
+        v.push(line_rect(text, &r.title, l.tip_em));
+        v.push(r.clear_rect);
+        v.extend(r.rows.iter().map(|row| row.rect));
+    }
     v.extend(l.tips.iter().map(|x| line_rect(text, x, l.tip_em)));
     v
 }
@@ -386,4 +423,364 @@ fn the_icon_is_drawn_where_the_layout_put_it_and_a_short_slice_is_skipped() {
         (640, 480),
     );
     assert_ne!(skipped[centre], 0xFFFF_0000);
+}
+
+/// 一张排好的卡片是哪一档：最近打开放了几项、有没有提示、有没有图标。
+fn shape(l: &Layout) -> Parts {
+    Parts {
+        recent: l.recents.as_ref().map_or(0, |r| r.rows.len()),
+        tips: !l.tips.is_empty(),
+        icon: l.icon.is_some(),
+    }
+}
+
+#[test]
+fn the_steps_run_from_the_fullest_card_to_the_barest_without_repeats() {
+    let p = |recent, tips, icon| Parts { recent, tips, icon };
+    assert_eq!(
+        steps(5, true),
+        [
+            p(5, true, true),
+            p(5, false, true),
+            p(4, false, true),
+            p(3, false, true),
+            p(2, false, true),
+            p(1, false, true),
+            p(1, false, false),
+            p(0, false, true),
+            p(0, false, false),
+        ]
+    );
+    assert_eq!(
+        steps(1, true),
+        [
+            p(1, true, true),
+            p(1, false, true),
+            p(1, false, false),
+            p(0, false, true),
+            p(0, false, false),
+        ]
+    );
+    // 没有最近打开：就是原来的三档
+    assert_eq!(
+        steps(0, true),
+        [p(0, true, true), p(0, false, true), p(0, false, false)]
+    );
+    // 没有图标可画：没有“去掉图标”这一档，其余照旧
+    assert_eq!(steps(0, false), [p(0, true, false), p(0, false, false)]);
+    assert_eq!(
+        steps(3, false),
+        [
+            p(3, true, false),
+            p(3, false, false),
+            p(2, false, false),
+            p(1, false, false),
+            p(0, false, false),
+        ]
+    );
+}
+
+#[test]
+fn the_recent_section_sits_between_the_button_and_the_tips_and_stays_inside_the_card() {
+    let Some(mut text) = fonts() else { return };
+    let items = names();
+    // 默认的 640×480 放不下提示（五行最近打开占地方，见下一个测试）；窗口够高时一样不缺
+    for (win, em) in [((640, 800), 14), ((1280, 1600), 28), ((960, 1200), 21)] {
+        for (name, english) in [("中文", false), ("英文", true)] {
+            let tips = if english { en_tips() } else { zh_tips() };
+            let base = if english { en(&tips) } else { zh(&tips) };
+            let content = with_recent(base, &items, english);
+            let l = layout(&mut text, em, win, &content, true)
+                .unwrap_or_else(|| panic!("{name}：{win:?} 里应当排得下卡片"));
+            let r = l.recents.as_ref().expect("有最近打开");
+            assert_eq!(r.rows.len(), items.len(), "{name}：每一项一行");
+            assert!(
+                l.icon.is_some() && !l.tips.is_empty(),
+                "{name}：窗口够高，图标与提示都在"
+            );
+            let (pad, rpx) = (scaled(em, PAD), scaled(em, ROW_PAD_X));
+            let button_bottom = l.button.y + l.button.h;
+            // 标题行：标题在左，“清除”在右，都在按钮下面，两者不相叠
+            let title = line_rect(&mut text, &r.title, l.tip_em);
+            assert!(title.y >= button_bottom, "{name}：标题在按钮下面");
+            assert!(r.clear_rect.y >= button_bottom, "{name}：“清除”在按钮下面");
+            assert!(
+                title.x + title.w <= r.clear_rect.x,
+                "{name}：标题 {title:?} 与“清除” {:?} 相叠",
+                r.clear_rect
+            );
+            assert_eq!(
+                title.x,
+                l.card.x + pad + rpx,
+                "{name}：标题与各行的字左对齐"
+            );
+            let clear = line_rect(&mut text, &r.clear, l.tip_em);
+            assert_eq!(
+                clear.x + clear.w,
+                l.card.x + l.card.w - pad - rpx,
+                "{name}：“清除”的字右缘与各行的字右缘对齐"
+            );
+            assert!(inside(r.clear_rect, clear), "{name}：能点的那一块盖住了字");
+            // 各行一行紧接一行，左右撑满卡片的内边距，字在行里
+            let mut bottom = r.clear_rect.y + r.clear_rect.h;
+            for (i, row) in r.rows.iter().enumerate() {
+                assert_eq!(row.rect.y, bottom, "{name}：第 {i} 行紧接上一块");
+                assert_eq!(row.rect.x, l.card.x + pad, "{name}：第 {i} 行左边");
+                assert_eq!(row.rect.w, l.card.w - 2 * pad, "{name}：第 {i} 行宽度");
+                let label = line_rect(&mut text, &row.label, em);
+                assert!(inside(row.rect, label), "{name}：第 {i} 行的字出了行框");
+                assert_eq!(
+                    label.x,
+                    row.rect.x + rpx,
+                    "{name}：第 {i} 行的字离左边一个空隙"
+                );
+                bottom = row.rect.y + row.rect.h;
+            }
+            // 提示在最近打开的下面，隔着空隙
+            let first_tip = line_rect(&mut text, &l.tips[0], l.tip_em);
+            assert!(first_tip.y > bottom, "{name}：提示在最近打开下面");
+            // 每一块都在卡片的内边距里
+            let inner = Rect {
+                x: l.card.x + pad,
+                y: l.card.y + pad,
+                w: l.card.w - 2 * pad,
+                h: l.card.h - 2 * pad,
+            };
+            for (i, part) in parts(&mut text, em, &l).into_iter().enumerate() {
+                assert!(
+                    inside(inner, part),
+                    "{name}：第 {i} 块 {part:?} 超出了卡片的内边距 {inner:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn without_recent_files_the_card_is_what_it_was() {
+    let Some(mut text) = fonts() else { return };
+    let tips = zh_tips();
+    let plain = layout(&mut text, 14, (640, 480), &zh(&tips), true).expect("排得下");
+    assert!(plain.recents.is_none());
+    // 标题写了、一项也没有：照样没有这一节，排出来和没写一样
+    let empty = with_recent(zh(&tips), &[], false);
+    let same = layout(&mut text, 14, (640, 480), &empty, true).expect("排得下");
+    assert_eq!(plain, same);
+}
+
+#[test]
+fn every_recent_row_and_the_clear_link_is_a_target_and_the_rest_of_the_section_is_not() {
+    let Some(mut text) = fonts() else { return };
+    let (items, tips) = (names(), zh_tips());
+    let content = with_recent(zh(&tips), &items, false);
+    let l = layout(&mut text, 14, (640, 800), &content, true).expect("排得下");
+    let r = l.recents.clone().expect("有最近打开");
+    let mid = |x: Rect| (x.x + x.w / 2, x.y + x.h / 2);
+    for (i, row) in r.rows.iter().enumerate() {
+        let q = row.rect;
+        assert_eq!(l.hit(mid(q)), Some(Hit::Recent(i)), "第 {i} 行");
+        // 整行都能点，不只是字所在的地方
+        assert_eq!(l.hit((q.x, q.y)), Some(Hit::Recent(i)), "第 {i} 行左上角");
+        assert_eq!(
+            l.hit((q.x + q.w - 1, q.y + q.h - 1)),
+            Some(Hit::Recent(i)),
+            "第 {i} 行右下角"
+        );
+        assert_eq!(l.hit((q.x + q.w, q.y)), None, "第 {i} 行右边界在外面");
+        assert_eq!(l.hit((q.x - 1, q.y)), None, "第 {i} 行左边界在外面");
+    }
+    // 相邻两行的分界：上一行的最后一个像素还是上一行，再下一个像素就是下一行
+    for (i, pair) in r.rows.windows(2).enumerate() {
+        let x = pair[0].rect.x + 3;
+        let seam = pair[0].rect.y + pair[0].rect.h;
+        assert_eq!(l.hit((x, seam - 1)), Some(Hit::Recent(i)));
+        assert_eq!(l.hit((x, seam)), Some(Hit::Recent(i + 1)));
+    }
+    // “清除”：它那一块是目标，左右两边的空处不是
+    let c = r.clear_rect;
+    assert_eq!(l.hit(mid(c)), Some(Hit::Clear));
+    assert_eq!(l.hit((c.x, c.y)), Some(Hit::Clear));
+    assert_eq!(l.hit((c.x - 1, c.y + c.h / 2)), None);
+    assert_eq!(l.hit((c.x + c.w, c.y + c.h / 2)), None);
+    // 标题不是目标；最后一行之下、第一行之上的空隙也不是
+    assert_eq!(l.hit((r.title.x + 2, r.title.y + 2)), None);
+    let last = r.rows.last().expect("有行").rect;
+    assert_eq!(l.hit((last.x + 5, last.y + last.h)), None);
+    // 按钮还是按钮
+    assert_eq!(l.hit(mid(l.button)), Some(Hit::Open));
+}
+
+#[test]
+fn a_hovered_row_is_lit_over_its_whole_width_and_a_pressed_one_more_so() {
+    let Some(mut text) = fonts() else { return };
+    let (items, tips) = (names(), zh_tips());
+    let content = with_recent(zh(&tips), &items, false);
+    let win = (640usize, 800usize);
+    let l = layout(&mut text, 14, (640, 800), &content, true).expect("排得下");
+    let r = l.recents.clone().expect("有最近打开");
+    let rest = paint(&mut text, &l, &content, Look::default(), None, win);
+    // 行框最左边、竖直居中的一点：圆角之外、字的左边，没有字
+    let at = |row: &Row| (row.rect.y + row.rect.h / 2) as usize * win.0 + row.rect.x as usize + 2;
+    let bright = |px: u32| (px >> 16 & 0xFF) + (px >> 8 & 0xFF) + (px & 0xFF);
+    for (i, row) in r.rows.iter().enumerate() {
+        let hover = Look {
+            hover: Some(Hit::Recent(i)),
+            down: None,
+        };
+        let lit = paint(&mut text, &l, &content, hover, None, win);
+        let down = Look {
+            hover: Some(Hit::Recent(i)),
+            down: Some(Hit::Recent(i)),
+        };
+        let pressed = paint(&mut text, &l, &content, down, None, win);
+        assert!(
+            bright(lit[at(row)]) > bright(rest[at(row)]),
+            "第 {i} 行指着时亮起来"
+        );
+        assert!(
+            bright(pressed[at(row)]) > bright(lit[at(row)]),
+            "第 {i} 行按着时比指着更亮"
+        );
+        // 变的只有这一行的框，别的行与卡片的其余部分都没动
+        for (name, after) in [("指着", &lit), ("按着", &pressed)] {
+            let mut changed = 0;
+            for (p, (a, b)) in after.iter().zip(&rest).enumerate() {
+                if a != b {
+                    changed += 1;
+                    let at = ((p % win.0) as i32, (p / win.0) as i32);
+                    assert!(
+                        row.rect.contains(at),
+                        "第 {i} 行{name}：{at:?} 在行框外也变了"
+                    );
+                }
+            }
+            assert!(changed > 0, "第 {i} 行{name}：画面没有变化");
+        }
+    }
+}
+
+#[test]
+fn the_clear_link_changes_colour_under_the_pointer_and_only_there() {
+    let Some(mut text) = fonts() else { return };
+    let (items, tips) = (names(), zh_tips());
+    let content = with_recent(zh(&tips), &items, false);
+    let win = (640usize, 800usize);
+    let l = layout(&mut text, 14, (640, 800), &content, true).expect("排得下");
+    let r = l.recents.clone().expect("有最近打开");
+    let rest = paint(&mut text, &l, &content, Look::default(), None, win);
+    for (name, look) in [
+        (
+            "指着",
+            Look {
+                hover: Some(Hit::Clear),
+                down: None,
+            },
+        ),
+        (
+            "按着",
+            Look {
+                hover: Some(Hit::Clear),
+                down: Some(Hit::Clear),
+            },
+        ),
+    ] {
+        let after = paint(&mut text, &l, &content, look, None, win);
+        let mut changed = 0;
+        for (p, (a, b)) in after.iter().zip(&rest).enumerate() {
+            if a != b {
+                changed += 1;
+                let at = ((p % win.0) as i32, (p / win.0) as i32);
+                assert!(
+                    r.clear_rect.contains(at),
+                    "{name}：{at:?} 在“清除”外面也变了"
+                );
+            }
+        }
+        assert!(changed > 0, "{name}：“清除”的字没有变色");
+    }
+}
+
+#[test]
+fn a_long_name_is_cut_in_the_middle_so_the_extension_stays_visible() {
+    let Some(mut text) = fonts() else { return };
+    let long = format!("{}.jpg", "一张名字非常非常长的照片".repeat(6));
+    let items = vec![long, "short.png".to_string()];
+    let tips = zh_tips();
+    let content = with_recent(zh(&tips), &items, false);
+    let l = layout(&mut text, 14, (640, 800), &content, true).expect("排得下");
+    let r = l.recents.as_ref().expect("有最近打开");
+    let cut = &r.rows[0].label.s;
+    assert!(cut.contains('…'), "{cut}");
+    assert!(cut.starts_with("一张名字"), "开头留着：{cut}");
+    assert!(cut.ends_with(".jpg"), "扩展名留着：{cut}");
+    let room = r.rows[0].rect.w - 2 * scaled(14, ROW_PAD_X);
+    assert!(text.width(cut, 14) <= room, "省略之后放得进行里：{cut}");
+    assert_eq!(r.rows[1].label.s, "short.png", "短的不动");
+}
+
+#[test]
+fn a_short_window_gives_up_the_tips_then_recent_rows_one_by_one_then_the_icon_then_the_section() {
+    let Some(mut text) = fonts() else { return };
+    let (win_w, em) = (640, 14);
+    let margin = scaled(em, MARGIN);
+    let (items, tips) = (names(), zh_tips());
+    let content = with_recent(zh(&tips), &items, false);
+    let full = layout(&mut text, em, (win_w, 900), &content, true).expect("排得下");
+    assert_eq!(
+        shape(&full),
+        Parts {
+            recent: 5,
+            tips: true,
+            icon: true
+        }
+    );
+    // 窗口一个像素一个像素地矮下去：每一档都该出现一次，次序就是 `steps` 里的次序，只退不进
+    let mut seen: Vec<Parts> = Vec::new();
+    for h in (0..=full.card.h + 2 * margin).rev() {
+        let Some(l) = layout(&mut text, em, (win_w, h), &content, true) else {
+            break;
+        };
+        let now = shape(&l);
+        if seen.last() != Some(&now) {
+            assert!(!seen.contains(&now), "高 {h}：{now:?} 退下去之后又回来了");
+            seen.push(now);
+        }
+    }
+    assert_eq!(seen, steps(items.len(), true));
+    // 用完所有档之后就没有卡片了，调用方改用只有文字的说明
+    assert!(layout(&mut text, em, (win_w, 30), &content, true).is_none());
+}
+
+#[test]
+fn a_narrow_window_with_recent_files_gets_a_card_that_fits_or_none_at_all() {
+    let Some(mut text) = fonts() else { return };
+    let em = 14;
+    let (items, tips) = (names(), en_tips());
+    let content = with_recent(en(&tips), &items, true);
+    let mut seen = false;
+    for win_w in (20..700).step_by(7) {
+        let win = (win_w, 900);
+        let Some(l) = layout(&mut text, em, win, &content, true) else {
+            continue;
+        };
+        seen = true;
+        for (i, part) in parts(&mut text, em, &l).into_iter().enumerate() {
+            assert!(
+                inside(l.card, part),
+                "宽 {win_w}：第 {i} 块 {part:?} 伸出了卡片"
+            );
+        }
+        let r = l.recents.as_ref().expect("高度够，最近打开在");
+        let title = line_rect(&mut text, &r.title, l.tip_em);
+        assert!(
+            title.x + title.w <= r.clear_rect.x,
+            "宽 {win_w}：标题 {title:?} 压住了“清除” {:?}",
+            r.clear_rect
+        );
+        for (i, row) in r.rows.iter().enumerate() {
+            let label = line_rect(&mut text, &row.label, em);
+            assert!(inside(row.rect, label), "宽 {win_w}：第 {i} 行的字出了行框");
+        }
+    }
+    assert!(seen, "宽一点的窗口总该排得下");
 }

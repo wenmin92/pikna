@@ -203,6 +203,9 @@ pub struct State {
     pub sort: Order,
     /// 命令面板里最近执行过的命令（配置文件里的命令名），最近的在前，至多 [`MAX_RECENT`] 个。
     pub recent: Vec<String>,
+    /// 欢迎页“最近打开”里的文件、文件夹或压缩包（绝对路径），最近的在前，
+    /// 至多 [`MAX_RECENT_FILES`] 个。设置里关了 `ui.recent_files` 就不记，已经记下的也清掉。
+    pub recent_files: Vec<String>,
     pub convert: ConvertPrefs,
     pub export: ExportPrefs,
 }
@@ -210,12 +213,57 @@ pub struct State {
 /// 命令面板记住最近执行过的几个命令。
 pub const MAX_RECENT: usize = 8;
 
+/// 欢迎页记住最近打开过的几个文件（界面上露出的更少，多记几个是给“这个文件没了”留余地）。
+pub const MAX_RECENT_FILES: usize = 8;
+
+/// 一条路径写得再长也没意义（各系统的上限都远小于它）：状态文件被写坏时别让离谱的东西塞进来。
+const MAX_RECENT_PATH: usize = 4096;
+
+/// 两个路径写的是不是同一个文件：Windows 的文件名不分大小写，别处照字面比。
+fn same_path(a: &str, b: &str) -> bool {
+    if cfg!(windows) {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a == b
+    }
+}
+
 impl State {
     /// 记下刚执行了命令 `name`：排到最前，已经记过的不重复，只留最近的 [`MAX_RECENT`] 个。
     pub fn remember_command(&mut self, name: &str) {
         self.recent.retain(|n| n != name);
         self.recent.insert(0, name.to_string());
         self.recent.truncate(MAX_RECENT);
+    }
+
+    /// 记下刚打开了 `path`：排到最前，已经记过的不重复（Windows 上大小写不同的写法也是同一个文件，
+    /// 留最近这一次的写法），只留最近的 [`MAX_RECENT_FILES`] 个。返回记下之后清单有没有变
+    /// （本来就排在最前、写法也一样的，空的与离谱长的路径都不动它）。
+    pub fn remember_file(&mut self, path: &str) -> bool {
+        if path.is_empty() || path.len() > MAX_RECENT_PATH {
+            return false;
+        }
+        if self.recent_files.first().is_some_and(|first| first == path) {
+            return false;
+        }
+        self.recent_files.retain(|p| !same_path(p, path));
+        self.recent_files.insert(0, path.to_string());
+        self.recent_files.truncate(MAX_RECENT_FILES);
+        true
+    }
+
+    /// 从清单里去掉 `path`（文件已经不在了）。返回清单有没有变。
+    pub fn forget_file(&mut self, path: &str) -> bool {
+        let before = self.recent_files.len();
+        self.recent_files.retain(|p| !same_path(p, path));
+        self.recent_files.len() != before
+    }
+
+    /// 清空清单。返回清单有没有变。
+    pub fn clear_files(&mut self) -> bool {
+        let had_some = !self.recent_files.is_empty();
+        self.recent_files.clear();
+        had_some
     }
 }
 
@@ -251,6 +299,20 @@ impl State {
             for name in list.split(',').map(str::trim).filter(|n| !n.is_empty()) {
                 if !state.recent.iter().any(|n| n == name) && state.recent.len() < MAX_RECENT {
                     state.recent.push(name.to_string());
+                }
+            }
+        }
+        if let Some(Value::Array(items)) = get(doc.root(), "recent_files") {
+            // 坏文件里的不是字符串、空的、离谱长的、重复的、太多的都收拾掉
+            for item in items {
+                let Value::Str(path) = item else { continue };
+                let fresh = !state.recent_files.iter().any(|p| same_path(p, &path));
+                if fresh
+                    && !path.is_empty()
+                    && path.len() <= MAX_RECENT_PATH
+                    && state.recent_files.len() < MAX_RECENT_FILES
+                {
+                    state.recent_files.push(path);
                 }
             }
         }
@@ -320,6 +382,13 @@ impl State {
                 Value::Str(self.recent.join(",")),
             );
         }
+        if !self.recent_files.is_empty() {
+            put(
+                &mut out,
+                "recent_files",
+                Value::Array(self.recent_files.iter().cloned().map(Value::Str).collect()),
+            );
+        }
         out.push_str("\n[convert]\n");
         let c = &self.convert;
         if let Some(format) = &c.format {
@@ -376,6 +445,12 @@ mod tests {
                 reverse: true,
             },
             recent: vec!["crop".into(), "settings".into(), "print".into()],
+            // 反斜杠、引号、逗号、方括号、汉字、空格、换行：路径里什么都可能有
+            recent_files: vec![
+                r"D:\照片\2024 夏天\IMG_0001.jpg".into(),
+                r#"C:\a "quoted", [odd]\b.png"#.into(),
+                "/home/我/图片/一\n行.webp".into(),
+            ],
             convert: ConvertPrefs {
                 format: Some("webp".into()),
                 quality: 73,
@@ -440,6 +515,113 @@ mod tests {
         // 没写：空的；空的不写进文件
         assert!(State::parse("info = true\n").recent.is_empty());
         assert!(!State::default().render().contains("recent_commands"));
+    }
+
+    #[test]
+    fn the_recent_files_go_to_the_front_without_repeats_and_stop_at_the_limit() {
+        let mut state = State::default();
+        assert!(state.remember_file("/a.jpg"));
+        assert!(state.remember_file("/b.jpg"));
+        assert!(state.remember_file("/c.jpg"));
+        assert!(
+            !state.remember_file("/c.jpg"),
+            "本来就排在最前的：清单没变，不必重写状态文件"
+        );
+        assert!(state.remember_file("/a.jpg"));
+        assert_eq!(
+            state.recent_files,
+            ["/a.jpg", "/c.jpg", "/b.jpg"],
+            "再打开一次的排到最前，不重复"
+        );
+        for n in 0..20 {
+            state.remember_file(&format!("/n{n}.jpg"));
+        }
+        assert_eq!(state.recent_files.len(), MAX_RECENT_FILES);
+        assert_eq!(state.recent_files[0], "/n19.jpg");
+        assert_eq!(state.recent_files[MAX_RECENT_FILES - 1], "/n12.jpg");
+        // 空的与离谱长的路径不记
+        let before = state.recent_files.clone();
+        assert!(!state.remember_file(""));
+        assert!(!state.remember_file(&"x".repeat(MAX_RECENT_PATH + 1)));
+        assert_eq!(state.recent_files, before);
+        assert!(state.remember_file(&"x".repeat(MAX_RECENT_PATH)));
+    }
+
+    #[test]
+    fn paths_that_differ_only_in_case_are_one_file_exactly_where_the_file_system_says_so() {
+        let mut state = State::default();
+        assert!(state.remember_file("/Photos/A.JPG"));
+        assert!(
+            !state.remember_file("/Photos/A.JPG"),
+            "本来就在最前、写法也一样：没变"
+        );
+        assert!(
+            state.remember_file("/photos/a.jpg"),
+            "写法不同：Windows 上是换了写法，别处是又一个文件，清单都变了"
+        );
+        // Windows 的文件名不分大小写：一个文件，记最近那一次的写法；别处是两个文件
+        let want: &[&str] = if cfg!(windows) {
+            &["/photos/a.jpg"]
+        } else {
+            &["/photos/a.jpg", "/Photos/A.JPG"]
+        };
+        assert_eq!(state.recent_files, want);
+    }
+
+    #[test]
+    fn forgetting_one_file_and_clearing_all_report_whether_anything_changed() {
+        let mut state = State::default();
+        for path in ["/a.jpg", "/b.jpg", "/c.jpg"] {
+            state.remember_file(path);
+        }
+        assert!(state.forget_file("/b.jpg"));
+        assert_eq!(state.recent_files, ["/c.jpg", "/a.jpg"]);
+        assert!(!state.forget_file("/b.jpg"), "已经不在了");
+        assert!(state.clear_files());
+        assert!(state.recent_files.is_empty());
+        assert!(!state.clear_files(), "本来就是空的");
+        assert!(!state.render().contains("recent_files"), "空的不写进文件");
+    }
+
+    #[test]
+    fn a_damaged_recent_files_list_is_cleaned_up_when_read() {
+        // 不是字符串的、空的、重复的统统跳过，好的照收
+        let state = State::parse(
+            "recent_files = [\"/a.jpg\", 3, \"\", \"/a.jpg\", true, [\"/x\"], \"/b.jpg\"]\n",
+        );
+        assert_eq!(state.recent_files, ["/a.jpg", "/b.jpg"]);
+        // 写成了别的类型：当没写
+        assert!(State::parse("recent_files = \"/a.jpg\"\n")
+            .recent_files
+            .is_empty());
+        assert!(State::parse("recent_files = 7\n").recent_files.is_empty());
+        // 太多的只留前面的 MAX_RECENT_FILES 个；离谱长的不要
+        let many: Vec<String> = (0..50).map(|n| format!("\"/f{n}.jpg\"")).collect();
+        let text = format!("recent_files = [{}]\n", many.join(", "));
+        let state = State::parse(&text);
+        assert_eq!(state.recent_files.len(), MAX_RECENT_FILES);
+        assert_eq!(state.recent_files[0], "/f0.jpg");
+        let long = format!(
+            "recent_files = [\"{}\", \"/ok.jpg\"]\n",
+            "x".repeat(MAX_RECENT_PATH + 1)
+        );
+        assert_eq!(State::parse(&long).recent_files, ["/ok.jpg"]);
+        // 没写：空的
+        assert!(State::parse("info = true\n").recent_files.is_empty());
+    }
+
+    #[test]
+    fn the_recent_files_do_not_disturb_the_commands_or_the_panels_below_them() {
+        let state = State {
+            recent: vec!["crop".into()],
+            recent_files: vec!["/a.jpg".into(), "/b.jpg".into()],
+            ..State::default()
+        };
+        let text = state.render();
+        // 根表里的键都在 [convert] 之前，不然会被当成那一节里的
+        let first_table = text.find("\n[convert]").expect("有转换那一节");
+        assert!(text.find("recent_files").unwrap() < first_table);
+        assert_eq!(State::parse(&text), state);
     }
 
     #[test]

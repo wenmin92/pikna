@@ -1,9 +1,10 @@
-//! 空窗口里的欢迎卡片：程序图标与名字、一句引导、一个能点的“打开”按钮，再加几行最要紧的操作提示。
+//! 空窗口里的欢迎卡片：程序图标与名字、一句引导、一个能点的“打开”按钮、最近打开过的几个文件
+//! （点一下再打开；没有就没有这一节），再加几行最要紧的操作提示。
 //!
 //! 这一块只管排布、画法与“点中了什么”，不知道窗口里发生了什么（那是 [`crate::app`] 的事）。
 //! 尺寸都以 em（正文字号的像素数）为单位，随 DPI 与字号缩放；文字多了（英文比中文宽）就折行，
-//! 卡片的宽度不变。窗口矮时一块一块省掉：先是提示，再是图标，实在放不下就不排卡片，
-//! 调用方改用只有文字的说明（见 [`super::overlay::notice`]）。
+//! 卡片的宽度不变。窗口矮时一块一块省掉：先是提示，再是最近打开少放几项，然后是图标，
+//! 实在放不下就不排卡片，调用方改用只有文字的说明（见 [`super::overlay::notice`]）。
 
 #[cfg(test)]
 mod tests;
@@ -18,6 +19,9 @@ const BUTTON_HOVER: u32 = 0xFF4A7BE8;
 const BUTTON_DOWN: u32 = 0xFF2A58BC;
 const BUTTON_TEXT: u32 = 0xFFFFFFFF;
 const BUTTON_HINT: u32 = 0xFFC9D8F8;
+/// “最近打开”里被指着、被按着的那一行的底色：半透明的白，叠在卡片上。
+const ROW_HOVER: u32 = 0x2EFFFFFF;
+const ROW_DOWN: u32 = 0x47FFFFFF;
 
 /// 卡片离窗口边的空隙、卡片的内边距。
 const MARGIN: f32 = 0.8;
@@ -32,6 +36,13 @@ const BUTTON_HEIGHT: f32 = 2.4;
 const BUTTON_MIN_WIDTH: f32 = 12.0;
 const BUTTON_PAD_X: f32 = 1.1;
 const RADIUS: f32 = 0.6;
+/// “最近打开”每一行里：字离行框左右、上下的空隙，行框的圆角。
+const ROW_PAD_X: f32 = 0.6;
+const ROW_PAD_Y: f32 = 0.25;
+const ROW_RADIUS: f32 = 0.4;
+/// “清除”能点的那一块比字大出的一圈（字小，不放大一点不好点中）。
+const CLEAR_PAD_X: f32 = 0.5;
+const CLEAR_PAD_Y: f32 = 0.2;
 
 fn scaled(em: u32, factor: f32) -> i32 {
     (em as f32 * factor).round() as i32
@@ -60,14 +71,29 @@ pub struct Content<'a> {
     pub open: &'a str,
     /// “打开”现在的快捷键，没有就是 `None`。
     pub open_key: Option<&'a str>,
+    /// 最近打开过的文件；一项也没有就没有这一节。
+    pub recent: Recent<'a>,
     /// 操作提示，一条一段，各自折行。
     pub tips: &'a [String],
+}
+
+/// “最近打开”一节要写的字：标题、标题行右边的“清除”，以及最近的几项
+/// （已经写成要显示的名字，从新到旧；放不下的名字会省略中间）。
+#[derive(Clone, Copy, Default)]
+pub struct Recent<'a> {
+    pub title: &'a str,
+    pub clear: &'a str,
+    pub items: &'a [String],
 }
 
 /// 卡片上能点的东西。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hit {
     Open,
+    /// “最近打开”里的第几行（从 0 数起，对着这一次排出来的行）。
+    Recent(usize),
+    /// “最近打开”标题行右边的“清除”。
+    Clear,
 }
 
 /// 指针此刻对卡片的影响：停在哪个目标上、按着哪个目标。
@@ -97,19 +123,50 @@ pub struct Layout {
     pub button: Rect,
     /// 按钮上的字（放不下时已经省略过）。
     pub button_label: String,
+    /// “最近打开”一节；这一档里没有（没有最近的项，或者窗口矮了让位了）就是 `None`。
+    pub recents: Option<Recents>,
     pub tips: Vec<Line>,
     pub tip_em: u32,
+}
+
+/// 排好的“最近打开”一节（标题与“清除”用提示的字号，各行用正文的字号）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Recents {
+    pub title: Line,
+    /// “清除”的字，与它能点的那一块（比字大一圈）。
+    pub clear: Line,
+    pub clear_rect: Rect,
+    pub rows: Vec<Row>,
+}
+
+/// “最近打开”里的一行。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    /// 整行：指着、按着时亮的那一块，也是能点的那一块。
+    pub rect: Rect,
+    pub label: Line,
 }
 
 impl Layout {
     /// 窗口坐标 `at` 处点得中的东西。
     pub fn hit(&self, at: (i32, i32)) -> Option<Hit> {
-        self.button.contains(at).then_some(Hit::Open)
+        if self.button.contains(at) {
+            return Some(Hit::Open);
+        }
+        let recents = self.recents.as_ref()?;
+        if recents.clear_rect.contains(at) {
+            return Some(Hit::Clear);
+        }
+        recents
+            .rows
+            .iter()
+            .position(|row| row.rect.contains(at))
+            .map(Hit::Recent)
     }
 }
 
 /// 在 `win`（窗口宽、高）里排卡片。`icon` 为假是调用方没有图标可画。
-/// 放得下的最完整的一档：提示与图标都有 → 去掉提示 → 再去掉图标；还是放不下就是 `None`。
+/// 放得下的最完整的一档，档的次序见 [`steps`]；一档都放不下就是 `None`。
 pub fn layout(
     text: &mut Text,
     em: u32,
@@ -120,9 +177,122 @@ pub fn layout(
     if !text.available() {
         return None;
     }
-    [(true, icon), (false, icon), (false, false)]
+    steps(content.recent.items.len(), icon)
         .into_iter()
-        .find_map(|(tips, icon)| build(text, em, win, content, tips, icon))
+        .find_map(|parts| build(text, em, win, content, parts))
+}
+
+/// 一档里放哪几块。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Parts {
+    /// “最近打开”放前几项；0 就是不放这一节。
+    recent: usize,
+    tips: bool,
+    icon: bool,
+}
+
+/// 从最完整到最省的各档，窗口矮了就往后退：提示与图标都有 → 去掉提示 → “最近打开”一项一项少放
+/// （最少留一项）→ 去掉图标 → 不放“最近打开”（先留图标，再去掉）。紧挨着的两档一样
+/// （比如本来就没有最近打开、或没有图标可画）只排一遍。
+/// 提示最先让位：它教的是头一回用的人，而有最近打开的多半不是头一回。
+fn steps(recent: usize, icon: bool) -> Vec<Parts> {
+    let full = Parts {
+        recent,
+        tips: true,
+        icon,
+    };
+    let mut steps = vec![full];
+    steps.extend((1..=recent).rev().map(|recent| Parts {
+        recent,
+        tips: false,
+        icon,
+    }));
+    if recent > 0 {
+        steps.push(Parts {
+            recent: 1,
+            tips: false,
+            icon: false,
+        });
+    }
+    steps.push(Parts {
+        recent: 0,
+        tips: false,
+        icon,
+    });
+    steps.push(Parts {
+        recent: 0,
+        tips: false,
+        icon: false,
+    });
+    steps.dedup();
+    steps
+}
+
+/// 提示、标题行与“清除”用的字号：比正文小一号。
+fn small_em(em: u32) -> u32 {
+    scaled(em, TIP_SIZE).max(1) as u32
+}
+
+/// 排“最近打开”一节：标题行（左边标题、右边“清除”）与下面每项一行，字与行内的字左右对齐。
+/// 坐标相对卡片的左上角；`y` 是这一节的上沿，返回排好的一节与它的下沿。
+fn build_recents(
+    text: &mut Text,
+    em: u32,
+    (pad, inner_w): (i32, i32),
+    y: i32,
+    recent: &Recent,
+    rows: &[String],
+) -> (Recents, i32) {
+    let small = small_em(em);
+    let small_lh = text.line_height(small);
+    let (rpx, rpy) = (scaled(em, ROW_PAD_X), scaled(em, ROW_PAD_Y));
+    let (cpx, cpy) = (scaled(em, CLEAR_PAD_X), scaled(em, CLEAR_PAD_Y));
+    let clear_w = text.width(recent.clear, small);
+    let head_h = small_lh + 2 * cpy;
+    // “清除”的字右缘与各行字的右缘（行框右边缩进 rpx）对齐，能点的那一块比字大一圈
+    let clear_rect = Rect {
+        x: pad + inner_w - rpx - clear_w - cpx,
+        y,
+        w: clear_w + 2 * cpx,
+        h: head_h,
+    };
+    let title_room = (clear_rect.x - (pad + rpx) - scaled(em, 0.5)).max(0);
+    let title = Line {
+        x: pad + rpx,
+        y: y + cpy,
+        s: text.ellipsize(recent.title, small, title_room),
+    };
+    let clear = Line {
+        x: clear_rect.x + cpx,
+        y: y + cpy,
+        s: recent.clear.to_owned(),
+    };
+    let row_h = text.line_height(em) + 2 * rpy;
+    let mut y = y + head_h;
+    let mut lines = Vec::with_capacity(rows.len());
+    for name in rows {
+        lines.push(Row {
+            rect: Rect {
+                x: pad,
+                y,
+                w: inner_w,
+                h: row_h,
+            },
+            label: Line {
+                x: pad + rpx,
+                y: y + rpy,
+                s: text.ellipsize(name, em, inner_w - 2 * rpx),
+            },
+        });
+        y += row_h;
+    }
+    let recents = Recents {
+        title,
+        clear,
+        clear_rect,
+        rows: lines,
+    };
+    (recents, y)
 }
 
 /// 按一档的内容排一遍；放不下返回 `None`。
@@ -131,9 +301,9 @@ fn build(
     em: u32,
     win: (i32, i32),
     content: &Content,
-    with_tips: bool,
-    with_icon: bool,
+    parts: Parts,
 ) -> Option<Layout> {
+    let (with_icon, with_tips) = (parts.icon, parts.tips);
     let (margin, pad) = (scaled(em, MARGIN), scaled(em, PAD));
     let card_w = (win.0 - 2 * margin).min(scaled(em, MAX_WIDTH));
     let inner_w = card_w - 2 * pad;
@@ -193,8 +363,18 @@ fn build(
     };
     y += bh;
 
+    // 最近打开：标题行（右边是“清除”），下面每项一行；这一档放几项就排几项
+    let shown = &content.recent.items[..parts.recent.min(content.recent.items.len())];
+    let mut recents = None;
+    if !shown.is_empty() {
+        y += gap_tips;
+        let (section, bottom) = build_recents(text, em, (pad, inner_w), y, &content.recent, shown);
+        recents = Some(section);
+        y = bottom;
+    }
+
     // 提示：比正文小一号、淡一点，一条一段
-    let tip_em = scaled(em, TIP_SIZE).max(1) as u32;
+    let tip_em = small_em(em);
     let tip_lh = text.line_height(tip_em);
     let mut tips = Vec::new();
     if with_tips && content.tips.iter().any(|t| !t.is_empty()) {
@@ -238,6 +418,19 @@ fn build(
         lead: lead.into_iter().map(shift).collect(),
         button: shift_rect(button),
         button_label: label,
+        recents: recents.map(|r| Recents {
+            title: shift(r.title),
+            clear: shift(r.clear),
+            clear_rect: shift_rect(r.clear_rect),
+            rows: r
+                .rows
+                .into_iter()
+                .map(|row| Row {
+                    rect: shift_rect(row.rect),
+                    label: shift(row.label),
+                })
+                .collect(),
+        }),
         tips: tips.into_iter().map(shift).collect(),
         tip_em,
     })
@@ -297,6 +490,35 @@ pub fn draw(
     if let Some(key) = content.open_key {
         let kw = text.width(key, em);
         text.draw(c, b.x + b.w - bpx - kw, ty, key, em, BUTTON_HINT);
+    }
+
+    if let Some(recents) = &layout.recents {
+        let (title, clear) = (&recents.title, &recents.clear);
+        text.draw(c, title.x, title.y, &title.s, layout.tip_em, MUTED);
+        let clear_color = if look.down == Some(Hit::Clear) {
+            PANEL_FG
+        } else if look.hover == Some(Hit::Clear) {
+            ACCENT_INFO
+        } else {
+            MUTED
+        };
+        text.draw(c, clear.x, clear.y, &clear.s, layout.tip_em, clear_color);
+        for (i, row) in recents.rows.iter().enumerate() {
+            let fill = if look.down == Some(Hit::Recent(i)) {
+                Some(ROW_DOWN)
+            } else if look.hover == Some(Hit::Recent(i)) {
+                Some(ROW_HOVER)
+            } else {
+                None
+            };
+            if let Some(fill) = fill {
+                let r = row.rect;
+                let radius = scaled(em, ROW_RADIUS) as usize;
+                c.fill_round_rect(r.x, r.y, r.w as usize, r.h as usize, radius, fill);
+            }
+            let label = &row.label;
+            text.draw(c, label.x, label.y, &label.s, em, PANEL_FG);
+        }
     }
 
     for l in &layout.tips {

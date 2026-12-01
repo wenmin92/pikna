@@ -25,7 +25,11 @@ fn without(actions: &[Action], drags: &[(&str, &str)]) -> Keymap {
 }
 
 fn words(lang: Lang, keymap: &Keymap, toolbar: bool) -> Words {
-    with_lang(lang, || Words::new(keymap, toolbar))
+    with_lang(lang, || Words::new(keymap, toolbar, &[]))
+}
+
+fn paths(list: &[&str]) -> Vec<String> {
+    list.iter().map(ToString::to_string).collect()
 }
 
 #[test]
@@ -120,4 +124,105 @@ fn a_tip_with_nothing_to_say_is_left_out_and_the_card_still_has_its_button() {
         let l = card::layout(&mut text, 14, (640, 480), &zh.content(), true).expect("排得下");
         assert!(l.tips.is_empty());
     }
+}
+
+#[test]
+fn the_recent_files_are_listed_in_the_order_given_and_only_the_first_few_show() {
+    let all: Vec<String> = (1..=8)
+        .map(|n| format!("/photos/trip/IMG_{n:04}.jpg"))
+        .collect();
+    let keymap = Keymap::defaults();
+    let en = with_lang(Lang::En, || Words::new(&keymap, true, &all));
+    assert_eq!((en.recent_title, en.recent_clear), ("Recent", "Clear"));
+    assert_eq!(
+        en.recent_labels,
+        [
+            "IMG_0001.jpg",
+            "IMG_0002.jpg",
+            "IMG_0003.jpg",
+            "IMG_0004.jpg",
+            "IMG_0005.jpg"
+        ]
+    );
+    assert_eq!(en.recent_paths, all[..RECENT_SHOWN], "点哪一行打开哪个路径");
+    assert_eq!(en.content().recent.items, en.recent_labels);
+    for s in [en.recent_title, en.recent_clear] {
+        assert!(!has_cjk(s), "英文卡片里不该有汉字：{s}");
+    }
+    let zh = with_lang(Lang::Zh, || Words::new(&keymap, true, &all));
+    assert_eq!((zh.recent_title, zh.recent_clear), ("最近打开", "清除"));
+    // 不够五个就有几个列几个；一个也没有就没有这一节
+    let two = with_lang(Lang::En, || Words::new(&keymap, true, &all[..2]));
+    assert_eq!(two.recent_labels.len(), 2);
+    let none = words(Lang::En, &keymap, true);
+    assert!(none.recent_labels.is_empty() && none.recent_paths.is_empty());
+    assert!(none.content().recent.items.is_empty());
+}
+
+#[test]
+fn a_recent_file_is_named_by_its_file_name_and_a_folder_by_its_own_name() {
+    assert_eq!(
+        recent_labels(&paths(&[
+            "/photos/trip/IMG_0001.jpg",
+            "/photos/2024 夏天/",
+            "/photos/trip.zip"
+        ])),
+        ["IMG_0001.jpg", "2024 夏天", "trip.zip"]
+    );
+    // 没有末一段（根目录）就写整个路径
+    assert_eq!(recent_labels(&paths(&["/"])), ["/"]);
+    assert!(recent_labels(&[]).is_empty());
+}
+
+#[test]
+fn names_that_look_alike_are_told_apart_by_their_folder_and_then_by_the_whole_path() {
+    // 重名：各自加上一级文件夹的名字，不重名的不动
+    assert_eq!(
+        recent_labels(&paths(&[
+            "/a/summer/IMG_1.jpg",
+            "/a/other.jpg",
+            "/a/winter/IMG_1.jpg"
+        ])),
+        ["summer › IMG_1.jpg", "other.jpg", "winter › IMG_1.jpg"]
+    );
+    // 一级文件夹的名字也一样：写完整路径（路径总是各不相同的）
+    assert_eq!(
+        recent_labels(&paths(&[
+            "/a/trip/IMG_1.jpg",
+            "/b/trip/IMG_1.jpg",
+            "/c/x.jpg"
+        ])),
+        ["/a/trip/IMG_1.jpg", "/b/trip/IMG_1.jpg", "x.jpg"]
+    );
+    // 加了文件夹名之后恰好和别的名字撞上（第三个文件本来就叫“x › p.png”）：撞上的两个也分开，
+    // 没撞上的那个不动
+    assert_eq!(
+        recent_labels(&paths(&["/a/x/p.png", "/b/y/p.png", "/c/x › p.png"])),
+        ["/a/x/p.png", "y › p.png", "/c/x › p.png"]
+    );
+}
+
+#[test]
+fn clicking_a_row_opens_it_if_it_is_still_there_and_otherwise_forgets_it() {
+    let list = paths(&["/photos/a.jpg", "/photos/b.jpg"]);
+    let seen = std::cell::RefCell::new(Vec::new());
+    let there = |p: &Path| {
+        seen.borrow_mut().push(p.to_path_buf());
+        true
+    };
+    assert_eq!(
+        pick(&list, 1, there),
+        Pick::Open(PathBuf::from("/photos/b.jpg"))
+    );
+    assert_eq!(*seen.borrow(), [PathBuf::from("/photos/b.jpg")]);
+    assert_eq!(
+        pick(&list, 0, |_| false),
+        Pick::Gone("/photos/a.jpg".into())
+    );
+    // 画出来的名单没有这一行：什么也不做，也不去查磁盘
+    assert_eq!(
+        pick(&list, 2, |_| panic!("没有这一行，不该去查")),
+        Pick::Nothing
+    );
+    assert_eq!(pick(&[], 0, |_| true), Pick::Nothing);
 }

@@ -332,6 +332,10 @@ impl App {
         match FileList::open(&path, self.settings.state.sort) {
             Ok(list) => {
                 self.list = list;
+                // 用户点名要的才记进“最近打开”；翻到相邻文件夹是顺着走的，不算
+                if arrival.is_none() {
+                    self.remember_opened(&path);
+                }
                 self.arrival = arrival;
                 self.show_current();
                 // 按拍摄日期排着的话，这个文件夹里还没读的日期到后台去读

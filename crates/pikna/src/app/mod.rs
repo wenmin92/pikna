@@ -491,6 +491,8 @@ impl App {
                 FileList::default()
             }),
         };
+        // 命令行点名的路径打得开：记进“最近打开”（等配置读进来、窗口建好之后再记）
+        let opened = path.clone().filter(|_| error.is_none());
         let wanted = list.current().cloned();
         if wanted != early {
             // 压缩包与文件夹要列完才知道看哪张；或列表里的写法与命令行不同（例如大小写）：
@@ -627,6 +629,9 @@ impl App {
             ime: ime::Plan::default(),
         };
         app.apply_config(false);
+        if let Some(path) = opened {
+            app.remember_opened(&path);
+        }
         app.welcome();
         // 上次退出时是按拍摄日期排的：这一次的日期缓存是空的，到后台去读
         app.scan_dates(false);

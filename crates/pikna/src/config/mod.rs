@@ -105,6 +105,8 @@ pub struct Config {
     /// `[ui]`：画廊里缩略图的最长边（100% 缩放下的像素数）；每张缩略图下面要不要写名字。
     pub gallery_size: Option<u32>,
     pub gallery_names: Option<bool>,
+    /// `[ui]`：欢迎页要不要记着、列出最近打开的文件（关掉就不记，已经记下的也清掉）；没写就是要。
+    pub recent_files: Option<bool>,
     /// `[browse]`：翻到头之后接着从另一头翻；提前解码相邻的图；超过多大（MB）的文件不预读。
     pub wrap: Option<bool>,
     pub preload: Option<bool>,
@@ -206,6 +208,7 @@ pub const DEFAULT_STRIP: bool = false;
 pub const DEFAULT_STRIP_SIZE: u32 = 96;
 pub const DEFAULT_GALLERY_SIZE: u32 = 160;
 pub const DEFAULT_GALLERY_NAMES: bool = true;
+pub const DEFAULT_RECENT_FILES: bool = true;
 pub const DEFAULT_THUMB_CACHE_MB: u32 = 128;
 pub const DEFAULT_UNDO_STEPS: u32 = 32;
 pub const DEFAULT_UNDO_MB: u32 = 768;
@@ -548,6 +551,7 @@ impl Config {
                 "navigator" => &mut self.navigator,
                 "strip" => &mut self.strip,
                 "gallery_names" => &mut self.gallery_names,
+                "recent_files" => &mut self.recent_files,
                 other => {
                     problems.add(
                         e.line,

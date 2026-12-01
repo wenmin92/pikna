@@ -24,12 +24,13 @@ use super::{
     DEFAULT_EDIT_DOCK, DEFAULT_EDIT_STATUS, DEFAULT_FLASH_TIME, DEFAULT_FONT_SIZE,
     DEFAULT_GALLERY_NAMES, DEFAULT_GALLERY_SIZE, DEFAULT_NAVIGATOR, DEFAULT_NAVIGATOR_DELAY_MS,
     DEFAULT_ON_TOP, DEFAULT_PAN_STEP, DEFAULT_PASTE_PATH, DEFAULT_PRELOAD, DEFAULT_PRELOAD_MAX_MB,
-    DEFAULT_RENAME_DIGITS, DEFAULT_RENAME_START, DEFAULT_SLIDESHOW_FULLSCREEN,
-    DEFAULT_SLIDESHOW_INTERVAL, DEFAULT_SLIDESHOW_LOOP, DEFAULT_STRIP, DEFAULT_STRIP_SIZE,
-    DEFAULT_THUMB_CACHE_MB, DEFAULT_TOOLBAR, DEFAULT_TOOLBAR_DELAY_MS, DEFAULT_UNDO_MB,
-    DEFAULT_UNDO_STEPS, DEFAULT_WRAP, DEFAULT_ZOOM_STEP, DIFF_GAIN, FLASH_TIME, FONT_SIZE,
-    GALLERY_SIZE, HIDE_DELAY_MS, MAX_TOOLS, PAN_STEP, PIN_OPACITY, PRELOAD_MAX_MB, RENAME_DIGITS,
-    RENAME_START, SLIDESHOW_SECS, STRIP_SIZE, THUMB_CACHE_MB, UNDO_MB, UNDO_STEPS, ZOOM_STEP,
+    DEFAULT_RECENT_FILES, DEFAULT_RENAME_DIGITS, DEFAULT_RENAME_START,
+    DEFAULT_SLIDESHOW_FULLSCREEN, DEFAULT_SLIDESHOW_INTERVAL, DEFAULT_SLIDESHOW_LOOP,
+    DEFAULT_STRIP, DEFAULT_STRIP_SIZE, DEFAULT_THUMB_CACHE_MB, DEFAULT_TOOLBAR,
+    DEFAULT_TOOLBAR_DELAY_MS, DEFAULT_UNDO_MB, DEFAULT_UNDO_STEPS, DEFAULT_WRAP, DEFAULT_ZOOM_STEP,
+    DIFF_GAIN, FLASH_TIME, FONT_SIZE, GALLERY_SIZE, HIDE_DELAY_MS, MAX_TOOLS, PAN_STEP,
+    PIN_OPACITY, PRELOAD_MAX_MB, RENAME_DIGITS, RENAME_START, SLIDESHOW_SECS, STRIP_SIZE,
+    THUMB_CACHE_MB, UNDO_MB, UNDO_STEPS, ZOOM_STEP,
 };
 use crate::i18n::{n_, tr, tr_fmt, Msg, Pref};
 use crate::keymap::{self, Keymap};
@@ -82,6 +83,7 @@ pub enum Setting {
     StripSize,
     GallerySize,
     GalleryNames,
+    RecentFiles,
     FontSize,
     FlashTime,
     Background,
@@ -120,7 +122,7 @@ pub enum Setting {
 }
 
 impl Setting {
-    pub const ALL: [Setting; 48] = [
+    pub const ALL: [Setting; 49] = [
         Setting::Language,
         Setting::SingleInstance,
         Setting::OnTop,
@@ -134,6 +136,7 @@ impl Setting {
         Setting::StripSize,
         Setting::GallerySize,
         Setting::GalleryNames,
+        Setting::RecentFiles,
         Setting::FontSize,
         Setting::FlashTime,
         Setting::Background,
@@ -187,6 +190,7 @@ impl Setting {
             Setting::StripSize => "ui.strip_size",
             Setting::GallerySize => "ui.gallery_size",
             Setting::GalleryNames => "ui.gallery_names",
+            Setting::RecentFiles => "ui.recent_files",
             Setting::FontSize => "ui.font_size",
             Setting::FlashTime => "ui.flash_time",
             Setting::Background => "view.background",
@@ -243,6 +247,7 @@ impl Setting {
             | Setting::StripSize
             | Setting::GallerySize
             | Setting::GalleryNames
+            | Setting::RecentFiles
             | Setting::FontSize
             | Setting::FlashTime => n_("窗口与界面"),
             Setting::Background
@@ -292,6 +297,7 @@ impl Setting {
             Setting::StripSize => tr("缩略图条的缩略图大小（像素）"),
             Setting::GallerySize => tr("画廊的缩略图大小（像素）"),
             Setting::GalleryNames => tr("画廊里缩略图下面写名字"),
+            Setting::RecentFiles => tr("记住最近打开的文件"),
             Setting::FontSize => tr("界面字号（像素）"),
             Setting::FlashTime => tr("提示停留的时间（%）"),
             Setting::Background => tr("画布底色"),
@@ -361,6 +367,9 @@ impl Setting {
             }
             Setting::GalleryNames => {
                 tr("画廊里每张缩略图下面写文件名（true 或 false；底栏里总写着选中那张的名字）")
+            }
+            Setting::RecentFiles => {
+                tr("欢迎页列出最近打开过的几个文件，点一下再打开（true 或 false；关掉就不记，已经记下的也清除）")
             }
             Setting::FontSize => tr("界面正文的字号，100% 缩放下的像素数（10～24）"),
             Setting::FlashTime => tr("信息条上各种提示停留时间的倍数（25～400，100 是默认，200 是两倍久）"),
@@ -445,6 +454,7 @@ impl Setting {
             | Setting::Navigator
             | Setting::Strip
             | Setting::GalleryNames
+            | Setting::RecentFiles
             | Setting::Wrap
             | Setting::Preload
             | Setting::PastePath
@@ -565,6 +575,7 @@ impl Setting {
             | Setting::Navigator
             | Setting::Strip
             | Setting::GalleryNames
+            | Setting::RecentFiles
             | Setting::Background
             | Setting::Border
             | Setting::Wrap
@@ -616,6 +627,7 @@ impl Setting {
             Setting::GalleryNames => {
                 Value::Bool(cfg.gallery_names.unwrap_or(DEFAULT_GALLERY_NAMES))
             }
+            Setting::RecentFiles => Value::Bool(cfg.recent_files.unwrap_or(DEFAULT_RECENT_FILES)),
             Setting::FontSize => whole(cfg.font_size, DEFAULT_FONT_SIZE),
             Setting::FlashTime => whole(cfg.flash_time, DEFAULT_FLASH_TIME),
             Setting::Background => color_value(cfg.background.unwrap_or(DEFAULT_BACKGROUND)),
@@ -804,6 +816,7 @@ impl Setting {
                 | Setting::StripSize
                 | Setting::GallerySize
                 | Setting::GalleryNames
+                | Setting::RecentFiles
                 | Setting::FontSize
                 | Setting::FlashTime
                 | Setting::Background

@@ -1134,6 +1134,7 @@ pub fn template() -> String {
 # strip_size = 96   # 缩略图条上缩略图的最长边，100% 缩放下的像素数（48～256）；越大看得越清，条也越高
 # gallery_size = 160   # 画廊里缩略图的最长边，100% 缩放下的像素数（64～384）；越大一屏放得越少
 # gallery_names = true   # 画廊里每张缩略图下面写文件名；命令 gallery（Shift+G）打开画廊
+# recent_files = true   # 欢迎页列出最近打开过的几个文件，点一下再打开；关掉就不记，已经记下的也清除
 "),
         tr("
 [view]
