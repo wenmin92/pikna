@@ -120,3 +120,12 @@ crates/pikna/src/platform/wallpaper.rs
 crates/pikna/src/platform/wallpaper/plan.rs
 crates/pikna/src/platform/openfiles.rs
 crates/pikna/src/platform/folder.rs
+crates/pikna/src/cli.rs
+crates/pikna/src/cli/canvas.rs
+crates/pikna/src/cli/commands.rs
+crates/pikna/src/cli/effects.rs
+crates/pikna/src/cli/frames.rs
+crates/pikna/src/cli/ocr.rs
+crates/pikna/src/cli/pin.rs
+crates/pikna/src/cli/rename.rs
+crates/pikna/src/cli/settings.rs

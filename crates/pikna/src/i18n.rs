@@ -124,6 +124,15 @@ pub fn clause_sep() -> &'static str {
     }
 }
 
+/// 并列几个结果（“成功 3 个，失败 1 个”）时的分隔：中文是逗号，英文是逗号加空格。
+/// 同 [`list_sep`]：这是各语言的标点习惯，不进语言包。
+pub fn comma_sep() -> &'static str {
+    match lang() {
+        Lang::Zh => "，", // i18n: keep
+        Lang::En => ", ",
+    }
+}
+
 /// 换界面语言。测试里只换本线程的（见 [`with_lang`]），不连累同时在跑的别的测试。
 fn set_lang(lang: Lang) {
     #[cfg(test)]

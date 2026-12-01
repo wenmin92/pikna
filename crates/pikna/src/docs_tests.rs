@@ -90,7 +90,7 @@ fn keys() -> String {
 
 /// `pikna --help` 的全文。
 fn help() -> String {
-    format!("```text\n{}```", cli::HELP)
+    format!("```text\n{}```", cli::help())
 }
 
 /// 每个普通设置的名字、默认值与说明。

@@ -1,6 +1,8 @@
 use std::ffi::OsString;
 
 use super::*;
+use crate::i18n::tests::has_cjk;
+use crate::i18n::{with_lang, Lang};
 
 fn args(list: &[&str]) -> Vec<OsString> {
     list.iter().map(OsString::from).collect()
@@ -60,6 +62,27 @@ fn a_wrong_command_line_says_what_is_wrong() {
     assert!(usage_error(&["a.gif", "-q", "101"]).contains("-q"));
     assert!(usage_error(&["a.gif", "-o"]).contains("-o"));
     assert!(matches!(parse(&args(&["--help"])), Ok(Command::Help)));
+}
+
+#[test]
+fn in_english_a_wrong_command_line_says_what_is_wrong_in_english() {
+    with_lang(Lang::En, || {
+        let none = usage_error(&[]);
+        assert!(
+            none.starts_with("frames: no animations given to export"),
+            "{none}"
+        );
+        assert!(usage_error(&["--bogus", "a.gif"]).contains("unknown option “--bogus”"));
+        let format = usage_error(&["a.gif", "-f", "xyz"]);
+        assert!(
+            format.contains("unknown format “xyz”") && format.contains("png"),
+            "{format}"
+        );
+        for why in [&none, &format] {
+            assert!(!has_cjk(why), "{why}");
+        }
+        assert!(usage_error(&["a.gif", "-q", "0"]).contains("is out of range"));
+    });
 }
 
 #[cfg(feature = "gif")]
@@ -248,5 +271,44 @@ mod on_disk {
         let (code, out, err) = run_job(&with_paths(&[], &[&dir.0.join("nope.gif")]));
         assert_eq!(code, 2, "{out}{err}");
         assert!(err.starts_with("pikna: "), "{err}");
+    }
+
+    #[test]
+    fn in_english_the_progress_and_the_summary_read_in_english() {
+        let dir = Scratch::new("english");
+        let (gif, still) = (dir.0.join("spinner.gif"), dir.0.join("still.png"));
+        write_gif(&gif);
+        write_still(&still);
+        let (code, out, err) = with_lang(Lang::En, || run_job(&with_paths(&[], &[&still, &gif])));
+        assert_eq!(code, 0, "跳过不算失败：{err}");
+        // 每个文件一行：写到哪个文件夹、几帧、几个字节
+        assert!(out.contains("[2/2]") && out.contains("3 frames"), "{out}");
+        assert!(out.contains(" bytes"), "{out}");
+        // 跳过的那个，原因在错误输出里
+        assert!(
+            err.contains("skipped") && err.contains("not an animation"),
+            "{err}"
+        );
+        assert!(
+            out.contains("Done: exported 1 animation, 3 frames in total, 1 skipped (not animated)"),
+            "{out}"
+        );
+        assert!(!has_cjk(&out), "{out}");
+
+        // 一个动画也没导出：数目照实说，退出码是 1
+        let (code, out, _) = with_lang(Lang::En, || run_job(&with_paths(&[], &[&still])));
+        assert_eq!(code, 1, "{out}");
+        assert!(out.contains("exported 0 animations"), "{out}");
+
+        // 读不了的文件：失败，写在错误输出里，汇总里数一个
+        let broken = dir.0.join("broken.gif");
+        fs::write(&broken, b"this is not a picture").expect("写坏文件");
+        let (code, out, err) = with_lang(Lang::En, || run_job(&with_paths(&[], &[&broken, &gif])));
+        assert_eq!(code, 1);
+        assert!(
+            err.contains("failed") && err.contains("broken.gif"),
+            "{err}"
+        );
+        assert!(out.contains("1 failed"), "{out}");
     }
 }

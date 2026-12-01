@@ -5,6 +5,8 @@ use pikna_raster::{Extent, Fill, Filter};
 use super::super::{parse, Command};
 use crate::convert::Step;
 use crate::edit::EditOp;
+use crate::i18n::tests::has_cjk;
+use crate::i18n::{with_lang, Lang};
 
 fn run(list: &[&str]) -> Result<Vec<Step>, String> {
     let mut args = vec![OsString::from("convert"), OsString::from("a.png")];
@@ -277,4 +279,43 @@ fn expand_and_pad_keep_their_place_among_the_other_edits() {
             Step::Edit(EditOp::Effect(pikna_raster::Fx::Grayscale)),
         ]
     );
+}
+
+#[test]
+fn in_english_the_canvas_options_explain_their_mistakes_in_english() {
+    with_lang(Lang::En, || {
+        let cases: [(&[&str], &str); 8] = [
+            (
+                &["--expand", "5:red"],
+                "--expand: unknown fill “red”; use transparent, white, black, gray, edge or #RRGGBB",
+            ),
+            (
+                &["--expand", "1,2,3"],
+                "--expand: write the margins as N, vertical,horizontal or top,right,bottom,left, not “1,2,3”",
+            ),
+            (
+                &["--expand", "0"],
+                "--expand: all four margins are 0, so there is nothing to add",
+            ),
+            (&["--expand"], "--expand is missing its argument"),
+            (
+                &["--rotate", "10:sideways"],
+                "--rotate: unknown canvas “sideways”; use expand, keep or crop",
+            ),
+            (
+                &["--rotate", "10:keep:white:more"],
+                "--rotate: write it as angle[:canvas[:fill]], not “10:keep:white:more”",
+            ),
+            (
+                &["--pad", "wide"],
+                "--pad: write the ratio as WIDTHxHEIGHT, like 1x1 or 16x9, not “wide”",
+            ),
+            (&["--rotate"], "--rotate is missing its argument"),
+        ];
+        for (list, want) in cases {
+            let why = fails(list);
+            assert!(why.contains(want), "{list:?}：{why}");
+            assert!(!has_cjk(&why), "{list:?}：{why}");
+        }
+    });
 }

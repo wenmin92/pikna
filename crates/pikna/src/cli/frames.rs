@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use super::{as_text, expand_inputs, integer, take, Command};
 use crate::encode::{Format, Options};
 use crate::frames;
+use crate::i18n::{comma_sep, tr, tr_fmt, trn};
 use crate::picture::Picture;
 use crate::source::Source;
 
@@ -62,9 +63,11 @@ pub(super) fn parse(args: &[OsString]) -> Result<Command, String> {
                 let word = as_text(name, &value)?;
                 job.format = Format::from_ext(word).ok_or_else(|| {
                     let all: Vec<&str> = Format::ALL.iter().map(|f| f.exts()[0]).collect();
-                    format!(
-                        "frames：{name}：不认识的格式“{word}”（可用：{}）",
-                        all.join(" ")
+                    tr_fmt!(
+                        "frames：{name}：不认识的格式“{word}”（可用：{all}）",
+                        all = all.join(" "),
+                        name = name,
+                        word = word
                     )
                 })?;
             }
@@ -73,14 +76,15 @@ pub(super) fn parse(args: &[OsString]) -> Result<Command, String> {
                 job.quality = integer(name, as_text(name, &value)?, 1, 100)? as u8;
             }
             other => {
-                return Err(format!(
-                    "frames：不认识的选项“{other}”（pikna --help 看用法）"
+                return Err(tr_fmt!(
+                    "frames：不认识的选项“{other}”（pikna --help 看用法）",
+                    other = other
                 ))
             }
         }
     }
     if job.inputs.is_empty() {
-        return Err("frames：没有指定要导出的动画（pikna --help 看用法）".to_string());
+        return Err(tr("frames：没有指定要导出的动画（pikna --help 看用法）").to_string());
     }
     Ok(Command::Frames(job))
 }
@@ -106,7 +110,7 @@ fn run_with(job: &Job, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     let inputs = match expand_inputs(&job.inputs) {
         Ok(found) if !found.is_empty() => found,
         Ok(_) => {
-            let _ = writeln!(err, "pikna: 没有找到可导出的动画");
+            let _ = writeln!(err, "{}", tr("pikna: 没有找到可导出的动画"));
             return 2;
         }
         Err(why) => {
@@ -128,35 +132,70 @@ fn run_with(job: &Job, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
                 frame_count += done.count;
                 let _ = writeln!(
                     out,
-                    "{progress} {} → {}  {} 帧  {} 字节",
-                    path.display(),
-                    done.dir.display(),
-                    done.count,
-                    done.bytes
+                    "{}",
+                    tr_fmt!(
+                        "{progress} {path} → {dir}  {frames}  {bytes} 字节",
+                        path = path.display(),
+                        dir = done.dir.display(),
+                        frames = trn!(done.count, "{count} 帧", count = done.count),
+                        bytes = done.bytes,
+                        progress = progress
+                    )
                 );
                 // 载入时被截短的动画（太大、文件不完整）：导出的只是前面载入了的，要说一声
                 if let Some(note) = &done.note {
-                    let _ = writeln!(err, "{progress} 提示 {}：{note}", path.display());
+                    let _ = writeln!(
+                        err,
+                        "{}",
+                        tr_fmt!(
+                            "{progress} 提示 {path}：{note}",
+                            path = path.display(),
+                            progress = progress,
+                            note = note
+                        )
+                    );
                 }
             }
             Outcome::NotAnimation(why) => {
-                let _ = writeln!(err, "{progress} 跳过 {}：{why}", path.display());
+                let _ = writeln!(
+                    err,
+                    "{}",
+                    tr_fmt!(
+                        "{progress} 跳过 {path}：{why}",
+                        path = path.display(),
+                        progress = progress,
+                        why = why
+                    )
+                );
             }
             Outcome::Failed(why) => {
                 failed += 1;
-                let _ = writeln!(err, "{progress} 失败 {}：{why}", path.display());
+                let _ = writeln!(
+                    err,
+                    "{}",
+                    tr_fmt!(
+                        "{progress} 失败 {path}：{why}",
+                        path = path.display(),
+                        progress = progress,
+                        why = why
+                    )
+                );
             }
         }
     }
-    let mut parts = vec![format!("导出 {exported} 个动画，共 {frame_count} 帧")];
+    let mut parts = vec![tr_fmt!(
+        "导出 {animations}，共 {frames}",
+        animations = trn!(exported, "{count} 个动画", count = exported),
+        frames = trn!(frame_count, "{count} 帧", count = frame_count)
+    )];
     let skipped = total - exported - failed;
     if skipped > 0 {
-        parts.push(format!("跳过 {skipped} 个（不是动画）"));
+        parts.push(tr_fmt!("跳过 {skipped} 个（不是动画）", skipped = skipped));
     }
     if failed > 0 {
-        parts.push(format!("失败 {failed} 个"));
+        parts.push(tr_fmt!("失败 {failed} 个", failed = failed));
     }
-    let _ = writeln!(out, "完成：{}", parts.join("，"));
+    let _ = writeln!(out, "{}", tr_fmt!("完成：{}", parts.join(comma_sep())));
     i32::from(failed > 0 || exported == 0)
 }
 
@@ -169,9 +208,9 @@ fn export_one(path: &Path, job: &Job, opts: &Options) -> Outcome {
     };
     if !pic.animated() {
         return Outcome::NotAnimation(if pic.flippable() {
-            "是多页文档，它的页请用 pikna convert --page all 转"
+            tr("是多页文档，它的页请用 pikna convert --page all 转")
         } else {
-            "不是动画"
+            tr("不是动画")
         });
     }
     let parent = job

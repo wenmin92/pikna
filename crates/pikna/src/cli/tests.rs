@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use pikna_raster::Bitmap;
@@ -5,6 +6,8 @@ use pikna_raster::Bitmap;
 use super::settings::config_report;
 use super::*;
 use crate::config;
+use crate::i18n::tests::has_cjk;
+use crate::i18n::{with_lang, Lang};
 
 fn args(list: &[&str]) -> Vec<OsString> {
     list.iter().map(OsString::from).collect()
@@ -500,7 +503,7 @@ fn the_page_option_and_its_default() {
     }
     assert!(fails(&["convert", "a.pdf", "--page"]).contains("--page"));
     // 帮助里写了这个选项
-    assert!(HELP.contains("--page <页码>"));
+    assert!(help().contains("--page <页码>"));
 }
 
 #[test]
@@ -618,6 +621,232 @@ fn the_summary_line_mentions_only_what_happened() {
         ..Summary::default()
     });
     assert_eq!(over, "完成：成功 3 个，2 个压到最低质量仍超出大小上限");
+}
+
+#[test]
+fn in_english_the_summary_joins_its_parts_with_commas() {
+    with_lang(Lang::En, || {
+        let line = |ok, failed, skipped| {
+            summary_line(&Summary {
+                ok,
+                failed,
+                skipped,
+                ..Summary::default()
+            })
+        };
+        assert_eq!(line(5, 0, 0), "Done: 5 succeeded");
+        assert_eq!(line(5, 2, 0), "Done: 5 succeeded, 2 failed");
+        assert_eq!(
+            line(1, 1, 1),
+            "Done: 1 succeeded, 1 failed, 1 skipped (output already exists)"
+        );
+        let over = summary_line(&Summary {
+            ok: 3,
+            over_limit: 2,
+            ..Summary::default()
+        });
+        assert_eq!(
+            over,
+            "Done: 3 succeeded, 2 still over the size limit at the lowest quality"
+        );
+        assert!(!has_cjk(&over), "{over}");
+    });
+}
+
+#[test]
+fn the_done_line_has_no_trailing_space_when_there_is_no_note() {
+    let done = |over_limit| batch::Converted {
+        output: PathBuf::from("out.jpg"),
+        done: crate::convert::Done {
+            from: (100, 80),
+            to: (50, 40),
+            bytes: 1234,
+            over_limit,
+        },
+        input_bytes: 0,
+    };
+    assert_eq!(
+        done_line("[1/3]", "a.png", &done(false)),
+        "[1/3] a.png → out.jpg  100×80 → 50×40  1234 字节"
+    );
+    assert_eq!(
+        done_line("[1/3]", "a.png", &done(true)),
+        "[1/3] a.png → out.jpg  100×80 → 50×40  1234 字节（压到最低质量仍超出 --max-size）"
+    );
+    // 英文的附注前面要隔一个空格，空格在模板里：没有附注时这个空格得去掉
+    with_lang(Lang::En, || {
+        let plain = done_line("[1/3]", "a.png", &done(false));
+        assert_eq!(plain, "[1/3] a.png → out.jpg  100×80 → 50×40  1234 bytes");
+        let noted = done_line("[1/3]", "a.png", &done(true));
+        assert_eq!(
+            noted,
+            "[1/3] a.png → out.jpg  100×80 → 50×40  1234 bytes \
+             (still over --max-size at the lowest quality)"
+        );
+        assert!(!has_cjk(&noted), "{noted}");
+    });
+}
+
+/// 帮助里出现的长选项（`--xxx`）。中英文两份帮助讲的应当是同一批选项。
+fn long_options(text: &str) -> BTreeSet<&str> {
+    text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+        .filter(|word| word.starts_with("--") && word.len() > 2)
+        .collect()
+}
+
+#[test]
+fn the_english_help_covers_what_the_chinese_one_does_and_fits_a_terminal() {
+    let zh = help();
+    let en = with_lang(Lang::En, help);
+    assert!(!has_cjk(&en), "英文帮助里不许有汉字与中文标点");
+    // 一节一条译文：每一节都译了（没译的会原样留着中文，上面就拦住了），节数与分隔不变
+    assert_eq!(en.matches("\n\n").count(), zh.matches("\n\n").count());
+    assert!(en.ends_with("\n") && !en.ends_with("\n\n"));
+    // 选项名与示例命令不翻译：两份讲的是同一批
+    assert_eq!(long_options(&en), long_options(&zh));
+    for line in zh
+        .lines()
+        .filter(|line| line.starts_with("  pikna ") && !has_cjk(line))
+    {
+        assert!(en.contains(line), "示例命令在英文帮助里不见了：{line}");
+    }
+    for name in &commands::COMMANDS[..10] {
+        assert!(en.contains(&format!("pikna {name}")), "{name}");
+    }
+    // 终端默认 80 列；英文是按这个宽度排的版，别让以后的改动悄悄挤出去
+    for (n, line) in en.lines().enumerate() {
+        assert!(
+            line.chars().count() <= 80,
+            "英文帮助第 {} 行超过 80 列：{line}",
+            n + 1
+        );
+    }
+}
+
+#[test]
+fn in_english_mistakes_are_reported_in_english() {
+    with_lang(Lang::En, || {
+        let cases: [(&[&str], &str); 8] = [
+            (&["convert"], "no input files given"),
+            (&["convert", "a.png", "--wobble"], "unknown option --wobble"),
+            (&["convert", "a.png", "-q"], "-q is missing its argument"),
+            (
+                &["convert", "a.png", "-q", "0"],
+                "is out of range (1 to 100)",
+            ),
+            (
+                &["convert", "a.png", "-q", "high"],
+                "“high” is not an integer",
+            ),
+            (
+                &["convert", "a.png", "-f", "xcf"],
+                "unknown format “xcf” (available: ",
+            ),
+            (
+                &["convert", "a.png", "--resize", "big"],
+                "--resize: write “big” as 800x600",
+            ),
+            (
+                &["convert", "a.png", "--overwrite", "--skip-existing"],
+                "--overwrite and --skip-existing can’t be used together",
+            ),
+        ];
+        for (list, want) in cases {
+            let why = fails(list);
+            assert!(why.contains(want), "{list:?}：{why}");
+            assert!(!has_cjk(&why), "{list:?}：{why}");
+        }
+        assert!(fails(&["ocr"]).contains("no images given to recognize"));
+        assert!(fails(&["frames"]).contains("no animations given to export"));
+        assert!(fails(&["pin"]).contains("no images given to pin"));
+        assert!(fails(&["rename"]).contains("no files given to rename"));
+    });
+}
+
+#[test]
+fn in_english_the_version_text_names_the_license_and_where_to_get_the_source() {
+    let text = with_lang(Lang::En, version_text);
+    let mut lines = text.lines();
+    assert_eq!(
+        lines.next(),
+        Some(format!("pikna {}", env!("CARGO_PKG_VERSION")).as_str())
+    );
+    let license = lines.next().expect("第二行写许可证与源码");
+    assert!(license.contains("MPL-2.0"), "{license}");
+    assert!(license.ends_with(env!("CARGO_PKG_REPOSITORY")), "{license}");
+    let notices = lines.next().expect("第三行指向第三方声明");
+    assert!(notices.contains("THIRD-PARTY-NOTICES.txt"), "{notices}");
+    assert_eq!(lines.next(), None);
+    assert!(!has_cjk(&text), "{text}");
+}
+
+#[test]
+fn in_english_config_tells_where_the_file_is_and_what_it_found() {
+    let (dir, mut settings) = temp_settings("config-en", None);
+    let path = settings.config_path().unwrap().to_path_buf();
+    // 建好配置文件之后，配置会重新读进来、界面语言按它重新定（测试里“自动”是中文，
+    // 会把 with_lang 压掉），所以每一次都重新套一层英文
+    let mut report = |init: bool| with_lang(Lang::En, || config_report(&mut settings, init));
+
+    let (text, code) = report(false);
+    assert_eq!(code, 0, "{text}");
+    assert!(
+        text.contains(&format!(
+            "Config file: {} (not there yet; pikna config --init creates one with explanations)",
+            path.display()
+        )),
+        "{text}"
+    );
+    assert!(!has_cjk(&text), "{text}");
+    assert!(!path.exists(), "只是看一眼，不该建文件");
+
+    // 建文件那一句是在重新读配置之前说的，还是英文
+    let (text, code) = report(true);
+    assert_eq!(code, 0, "{text}");
+    assert!(
+        text.starts_with(&format!("Created {}\n", path.display())),
+        "{text}"
+    );
+
+    let (text, code) = report(false);
+    assert_eq!(code, 0, "{text}");
+    assert!(
+        text.contains("(exists)") && text.contains("Read OK"),
+        "带说明的模板本身不能有问题：{text}"
+    );
+    assert!(text.contains("State file: "), "{text}");
+    assert!(!has_cjk(&text), "{text}");
+
+    // 已经有了就不动它
+    fs::write(&path, "single_instance = true\n").unwrap();
+    let (text, code) = report(true);
+    assert_eq!(code, 0, "{text}");
+    assert!(
+        text.contains("The config file already exists, nothing changed"),
+        "{text}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+
+    // 问题的个数：一个是单数，两个是复数
+    let (one, mut settings) = temp_settings("config-bad-en-1", Some("nonsense\n"));
+    let (text, code) = with_lang(Lang::En, || config_report(&mut settings, false));
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("Found 1 problem:\n"), "{text}");
+    let _ = fs::remove_dir_all(&one);
+    let (two, mut settings) = temp_settings(
+        "config-bad-en-2",
+        Some("nonsense\n[keys]\n\"X\" = \"nope\"\n"),
+    );
+    let (text, code) = with_lang(Lang::En, || config_report(&mut settings, false));
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("Found 2 problems:\n"), "{text}");
+    let _ = fs::remove_dir_all(&two);
+
+    // 没有地方放配置文件
+    let mut nowhere = Settings::open(None);
+    let (text, code) = with_lang(Lang::En, || config_report(&mut nowhere, true));
+    assert_eq!(code, 1);
+    assert!(text.contains("PIKNA_CONFIG_DIR"), "{text}");
 }
 
 #[test]
@@ -1153,7 +1382,7 @@ fn the_help_mentions_set_default_and_its_options() {
         "--undo",
         "default_app.formats",
     ] {
-        assert!(HELP.contains(word), "{word}");
+        assert!(help().contains(word), "{word}");
     }
 }
 

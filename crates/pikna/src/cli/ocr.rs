@@ -11,6 +11,7 @@ use std::sync::atomic::AtomicBool;
 
 use super::{as_text, expand_inputs, integer, take, Command};
 use crate::codec;
+use crate::i18n::{tr, tr_fmt};
 use crate::ocr::{self, langs, layout, Engine, Prefs, Recognized, Rect};
 
 /// `ocr` 的全部设置。
@@ -71,14 +72,18 @@ pub(super) fn parse(args: &[OsString]) -> Result<Command, String> {
             "-l" | "--lang" => {
                 let value = take(args, &mut at, name, inline)?;
                 let list = langs::parse_list(as_text(name, &value)?)
-                    .map_err(|why| format!("{name}：{why}"))?;
+                    .map_err(|why| tr_fmt!("{name}：{why}", name = name, why = why))?;
                 job.languages = Some(list);
             }
             "--engine" => {
                 let value = take(args, &mut at, name, inline)?;
                 let word = as_text(name, &value)?;
                 job.engine = Some(Engine::from_key(word).ok_or_else(|| {
-                    format!("{name}：不认识的引擎“{word}”（可用：auto、system、tesseract）")
+                    tr_fmt!(
+                        "{name}：不认识的引擎“{word}”（可用：auto、system、tesseract）",
+                        name = name,
+                        word = word
+                    )
                 })?);
             }
             "--tesseract" => {
@@ -93,24 +98,31 @@ pub(super) fn parse(args: &[OsString]) -> Result<Command, String> {
                 job.output = Some(PathBuf::from(take(args, &mut at, name, inline)?));
             }
             "--json" | "--single" | "--overwrite" | "--list-languages" if inline.is_some() => {
-                return Err(format!("ocr：{name} 不带参数"));
+                return Err(tr_fmt!("ocr：{name} 不带参数", name = name));
             }
             "--json" => job.json = true,
             "--single" => job.single = true,
             "--overwrite" => job.overwrite = true,
             "--list-languages" => job.list_languages = true,
-            other => return Err(format!("ocr：不认识的选项“{other}”（pikna --help 看用法）")),
+            other => {
+                return Err(tr_fmt!(
+                    "ocr：不认识的选项“{other}”（pikna --help 看用法）",
+                    other = other
+                ))
+            }
         }
     }
     if job.list_languages {
         if !job.inputs.is_empty() {
-            return Err("ocr：--list-languages 后面不用写图像".to_string());
+            return Err(tr("ocr：--list-languages 后面不用写图像").to_string());
         }
     } else if job.inputs.is_empty() {
-        return Err("ocr：没有指定要识别的图像（pikna --help 看用法）".to_string());
+        return Err(tr("ocr：没有指定要识别的图像（pikna --help 看用法）").to_string());
     }
     if job.json && job.single {
-        return Err("ocr：--json 与 --single 不能一起用（JSON 里本来就带着每一行）".to_string());
+        return Err(
+            tr("ocr：--json 与 --single 不能一起用（JSON 里本来就带着每一行）").to_string(),
+        );
     }
     Ok(Command::Ocr(job))
 }
@@ -139,8 +151,11 @@ fn run_with(job: &Job, configured: Prefs, stdout: &mut dyn Write, stderr: &mut d
     if path.exists() && !job.overwrite {
         let _ = writeln!(
             stderr,
-            "pikna: {} 已经有了（要覆盖就加 --overwrite）",
-            path.display()
+            "{}",
+            tr_fmt!(
+                "pikna: {} 已经有了（要覆盖就加 --overwrite）",
+                path.display()
+            )
         );
         return 2;
     }
@@ -153,7 +168,11 @@ fn run_with(job: &Job, configured: Prefs, stdout: &mut dyn Write, stderr: &mut d
     match fs::write(path, &collected) {
         Ok(()) => code,
         Err(e) => {
-            let _ = writeln!(stderr, "pikna: 无法写 {}：{e}", path.display());
+            let _ = writeln!(
+                stderr,
+                "{}",
+                tr_fmt!("pikna: 无法写 {path}：{e}", path = path.display(), e = e)
+            );
             1
         }
     }
@@ -175,7 +194,7 @@ fn execute(
     let inputs = match expand_inputs(&job.inputs) {
         Ok(found) if !found.is_empty() => found,
         Ok(_) => {
-            let _ = writeln!(err, "pikna: 没有找到可识别的图像");
+            let _ = writeln!(err, "{}", tr("pikna: 没有找到可识别的图像"));
             return 2;
         }
         Err(why) => {
@@ -189,7 +208,11 @@ fn execute(
         let bitmap = match codec::load_first_frame(path, job.page) {
             Ok(bitmap) => bitmap,
             Err(why) => {
-                let _ = writeln!(err, "pikna: {}：{why}", path.display());
+                let _ = writeln!(
+                    err,
+                    "{}",
+                    tr_fmt!("pikna: {path}：{why}", path = path.display(), why = why)
+                );
                 failed = true;
                 continue;
             }
@@ -197,7 +220,11 @@ fn execute(
         match ocr::recognize(&bitmap, &prefs, cancel) {
             Ok(done) => {
                 if done.lines.is_empty() {
-                    let _ = writeln!(err, "pikna: {} 里没有识别出文字", path.display());
+                    let _ = writeln!(
+                        err,
+                        "{}",
+                        tr_fmt!("pikna: {} 里没有识别出文字", path.display())
+                    );
                 }
                 let shown = if job.json {
                     json_line(path, &done)
@@ -205,16 +232,20 @@ fn execute(
                     plain(path, &done, job.single, many)
                 };
                 if let Err(e) = out.write_all(shown.as_bytes()).and_then(|()| out.flush()) {
-                    let _ = writeln!(err, "pikna: 写不出结果：{e}");
+                    let _ = writeln!(err, "{}", tr_fmt!("pikna: 写不出结果：{e}", e = e));
                     return 1;
                 }
             }
             Err(ocr::Error::Cancelled) => {
-                let _ = writeln!(err, "pikna: 已取消");
+                let _ = writeln!(err, "{}", tr("pikna: 已取消"));
                 return 1;
             }
             Err(e) => {
-                let _ = writeln!(err, "pikna: {}：{e}", path.display());
+                let _ = writeln!(
+                    err,
+                    "{}",
+                    tr_fmt!("pikna: {path}：{e}", path = path.display(), e = e)
+                );
                 failed = true;
                 // 引擎本身用不了：后面的图也一样，不必一张张试
                 if matches!(e, ocr::Error::Unavailable(_)) {
@@ -313,7 +344,7 @@ fn list_languages(
         match result {
             Ok(list) => {
                 any = true;
-                let _ = writeln!(out, "{engine}：");
+                let _ = writeln!(out, "{}", tr_fmt!("{engine}：", engine = engine));
                 for (tag, name) in list {
                     let _ = if tag == name {
                         writeln!(out, "  {tag}")
@@ -323,7 +354,11 @@ fn list_languages(
                 }
             }
             Err(why) => {
-                let _ = writeln!(err, "pikna: {engine}：{why}");
+                let _ = writeln!(
+                    err,
+                    "{}",
+                    tr_fmt!("pikna: {engine}：{why}", engine = engine, why = why)
+                );
             }
         }
     }

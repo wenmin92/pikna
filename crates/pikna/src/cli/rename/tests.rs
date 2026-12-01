@@ -1,6 +1,8 @@
 use std::fs;
 
 use super::*;
+use crate::i18n::tests::has_cjk;
+use crate::i18n::{with_lang, Lang};
 
 fn args(list: &[&str]) -> Vec<OsString> {
     list.iter().map(OsString::from).collect()
@@ -163,7 +165,7 @@ fn the_help_mentions_every_option() {
         "files.rename_digits",
         "files.rename_ext",
     ] {
-        assert!(crate::cli::HELP.contains(text), "帮助里没有 {text}");
+        assert!(crate::cli::help().contains(text), "帮助里没有 {text}");
     }
 }
 
@@ -426,4 +428,84 @@ fn nothing_found_or_missing_input_is_a_usage_error() {
     let (code, _, err) = run_job(&[&empty, "--pattern", "x"]);
     assert_eq!(code, 2);
     assert!(err.contains("没有找到要改名的文件"), "{err}");
+}
+
+#[test]
+fn in_english_a_wrong_command_line_says_what_is_wrong_in_english() {
+    with_lang(Lang::En, || {
+        assert!(usage_error(&[]).contains("no files given to rename"));
+        assert!(usage_error(&["--bogus", "a.jpg"]).contains("unknown option “--bogus”"));
+        let ext = usage_error(&["a.jpg", "--ext", "shout"]);
+        assert!(
+            ext.contains("unknown “shout”") && ext.contains("keep lower upper"),
+            "{ext}"
+        );
+        assert!(!has_cjk(&ext), "{ext}");
+    });
+}
+
+#[test]
+fn in_english_the_outcome_of_renaming_is_told_in_english_with_the_right_plural() {
+    let dir = Scratch::new("english");
+    dir.add("IMG_1.jpg");
+    dir.add("IMG_2.jpg");
+    let folder = path_arg(&dir.0);
+    with_lang(Lang::En, || {
+        let (code, out, err) = run_job(&[&folder, "--pattern", "trip-{n}", "--dry-run"]);
+        assert_eq!(code, 0, "{err}");
+        assert!(
+            out.contains(
+                "Preview: 2 to rename, 0 unchanged \
+                 (no file was touched; drop --dry-run to rename for real)"
+            ),
+            "{out}"
+        );
+        let (code, out, err) = run_job(&[&folder, "--pattern", "trip-{n}"]);
+        assert_eq!(code, 0, "{err}");
+        assert!(out.contains("Done: 2 renamed, 0 unchanged"), "{out}");
+        assert!(!has_cjk(&out), "{out}");
+
+        // 已经符合规则：不是错误
+        let (code, out, _) = run_job(&[&folder, "--pattern", "trip-{n}"]);
+        assert_eq!(code, 0);
+        assert!(
+            out.contains("Nothing to rename: all 2 file names already follow the rule"),
+            "{out}"
+        );
+        let single = Scratch::new("english-single");
+        single.add("a.jpg");
+        let (_, out, _) = run_job(&[&path_arg(&single.0)]);
+        assert!(
+            out.contains("Nothing to rename: 1 file name already follows the rule"),
+            "{out}"
+        );
+
+        // 改不了：先说有几个、都没改，再逐个说（逐个的原因来自批量重命名那一层，那里还没有英文）
+        let (a, b) = (
+            path_arg(&dir.at("trip-001.jpg")),
+            path_arg(&dir.at("trip-002.jpg")),
+        );
+        let (code, _, err) = run_job(&[&a, &b, "--pattern", "same"]);
+        assert_eq!(code, 1, "{err}");
+        assert!(
+            err.starts_with("pikna: 2 files can’t be renamed, so nothing was renamed:\n"),
+            "{err}"
+        );
+        let (code, _, err) = run_job(&[&a, "--pattern", "trip-002"]);
+        assert_eq!(code, 1, "{err}");
+        assert!(
+            err.starts_with("pikna: 1 file can’t be renamed, so nothing was renamed:\n"),
+            "{err}"
+        );
+
+        // 找不到的文件、没有可改的文件：用法问题
+        let missing = path_arg(&dir.at("nope.jpg"));
+        let (code, _, err) = run_job(&[&missing, "--pattern", "x"]);
+        assert_eq!(code, 2);
+        assert!(err.contains("can’t find "), "{err}");
+        let empty = Scratch::new("english-empty");
+        let (code, _, err) = run_job(&[&path_arg(&empty.0), "--pattern", "x"]);
+        assert_eq!(code, 2);
+        assert!(err.contains("pikna: no files found to rename"), "{err}");
+    });
 }

@@ -6,6 +6,7 @@ use pikna_raster::{Extent, Fill, Filter};
 use super::{integer, number};
 use crate::convert::Step;
 use crate::edit::{EditOp, MAX_SIDE};
+use crate::i18n::tr_fmt;
 
 /// 比例的每一项最大多少：再大也没有意义，只是怕输错了算出离谱的尺寸。
 const MAX_RATIO: i64 = 1000;
@@ -32,8 +33,10 @@ fn parse_fill(name: &str, text: &str) -> Result<Fill, String> {
         }
     });
     color.map(Fill::Color).ok_or_else(|| {
-        format!(
-            "{name}：不认识的填充“{text}”，可以写 transparent、white、black、gray、edge 或 #RRGGBB"
+        tr_fmt!(
+            "{name}：不认识的填充“{text}”，可以写 transparent、white、black、gray、edge 或 #RRGGBB",
+            name = name,
+            text = text
         )
     })
 }
@@ -60,13 +63,15 @@ pub(super) fn parse_expand(spec: &str) -> Result<Step, String> {
         [vertical, horizontal] => (vertical, horizontal, vertical, horizontal),
         [top, right, bottom, left] => (top, right, bottom, left),
         _ => {
-            return Err(format!(
-                "{NAME}：边距写成 N、纵,横 或 上,右,下,左，不是“{margins}”"
+            return Err(tr_fmt!(
+                "{NAME}：边距写成 N、纵,横 或 上,右,下,左，不是“{margins}”",
+                NAME = NAME,
+                margins = margins
             ))
         }
     };
     if top + right + bottom + left == 0 {
-        return Err(format!("{NAME}：四边都是 0，没有要加的边"));
+        return Err(tr_fmt!("{NAME}：四边都是 0，没有要加的边", NAME = NAME));
     }
     Ok(Step::Edit(EditOp::Expand {
         left,
@@ -88,7 +93,11 @@ pub(super) fn parse_rotate(spec: &str) -> Result<Vec<Step>, String> {
     let angle = parts.next().unwrap_or_default();
     let (canvas, fill) = (parts.next(), parts.next());
     if parts.next().is_some() {
-        return Err(format!("{NAME}：写成 角度[:画布[:填充]]，不是“{spec}”"));
+        return Err(tr_fmt!(
+            "{NAME}：写成 角度[:画布[:填充]]，不是“{spec}”",
+            NAME = NAME,
+            spec = spec
+        ));
     }
     let centi = (number(NAME, angle, -360.0, 360.0)? * 100.0).round() as i32;
     if canvas.is_none() && fill.is_none() && centi % 9000 == 0 {
@@ -105,8 +114,10 @@ pub(super) fn parse_rotate(spec: &str) -> Result<Vec<Step>, String> {
         Some("keep") => Extent::Keep,
         Some("crop") => Extent::Crop,
         Some(other) => {
-            return Err(format!(
-                "{NAME}：不认识的画布“{other}”，可以写 expand、keep 或 crop"
+            return Err(tr_fmt!(
+                "{NAME}：不认识的画布“{other}”，可以写 expand、keep 或 crop",
+                NAME = NAME,
+                other = other
             ))
         }
     };
@@ -124,8 +135,10 @@ pub(super) fn parse_pad(spec: &str) -> Result<Step, String> {
     const NAME: &str = "--pad";
     let (ratio, fill) = split_fill(NAME, spec)?;
     let Some((a, b)) = ratio.split_once(['x', 'X']) else {
-        return Err(format!(
-            "{NAME}：比例写成 宽x高，例如 1x1、16x9，不是“{ratio}”"
+        return Err(tr_fmt!(
+            "{NAME}：比例写成 宽x高，例如 1x1、16x9，不是“{ratio}”",
+            NAME = NAME,
+            ratio = ratio
         ));
     };
     Ok(Step::Pad {

@@ -30,15 +30,19 @@ use crate::config::{JpegPrefs, Settings};
 use crate::convert::{Dim, Request, Step};
 use crate::edit::{EditOp, MAX_SIDE};
 use crate::encode::{Format, Options, PngLevel, Sampling};
+use crate::i18n::{comma_sep, tr, tr_fmt};
 use crate::keymap::{self, Keymap};
 use crate::lossless;
 use crate::platform::assoc::choice;
 use crate::platform::{self, assoc};
 use crate::source::Source;
 
-pub(crate) const HELP: &str = "\
-pikna：小巧的看图与转换工具
-
+/// `pikna --help` 的全文。一节一条译文（改了哪一节的字，只需要重翻那一节），
+/// 节与节之间空一行；中文与原来的整块文字逐字相同。
+pub(crate) fn help() -> String {
+    [
+        tr("pikna：小巧的看图与转换工具\n"),
+        tr("\
 用法：
   pikna [选项] [图像或压缩包]       打开窗口看图（选项见下面的“看图的选项”）
   pikna convert [选项] <输入>...    转换格式，可顺带编辑
@@ -61,16 +65,17 @@ pikna：小巧的看图与转换工具
                                     系统不收就撤回，退回到 register（--no-settings 则不打开设置页）
   pikna set-default --list | --undo 列出能写的组合与格式 | 换回设成默认之前的程序
   pikna --help | --version
-
-convert 的输入可以是文件、文件夹（其中所有图像）或带 * ? 的通配符。
-
+"),
+        tr("convert 的输入可以是文件、文件夹（其中所有图像）或带 * ? 的通配符。\n"),
+        tr("\
 设置有三条路，改的是同一份配置文件，回到窗口就生效：窗口里菜单的“设置…”、
 pikna config set，或者直接用文本编辑器改。设置的名字：
   single_instance  view.background  view.border  slideshow.interval  slideshow.loop
   keys.<按键或鼠标动作>   值是命令名（pikna keys 可查），写 \"\" 是取消默认绑定
   tool.<序号>.name|run|key  外部工具（序号从 1 数起，unset tool.<序号> 删掉整个工具）
 例：pikna config set view.background '#202020'   pikna config set keys.Ctrl+G grayscale
-
+"),
+        tr("\
 看图的选项（放在路径前后都行；路径本身以 -- 开头时，写在单独的 -- 之后）：
       --fullscreen      一开始就全屏
       --slideshow       一开始就放幻灯片（自己会进全屏；文件夹里至少要有两张图）
@@ -79,7 +84,8 @@ pikna config set，或者直接用文本编辑器改。设置的名字：
                         开着单实例（single_instance）时，这四个选项也会交给已经开着的窗口。
       --new-window      另开一个窗口：开着单实例时也不交给已经开着的那一个（窗口里的“新窗口”就是这样开的）
                         Windows 上还认 Vieas 的写法：/f 全屏、/a 幻灯片、/s 编辑、/v 普通窗口
-
+"),
+        tr("\
 输出：
   -o, --output <路径>   输出文件（只转一张时）或输出文件夹（以 / 结尾或已存在的文件夹）；
                         省略则写在输入文件旁边，不会覆盖已有文件，重名就加 (2)
@@ -101,7 +107,8 @@ pikna config set，或者直接用文本编辑器改。设置的名字：
                         转几页就写几个文件，名字是“文档名-页码”（页码补零，如 book-08.png）；
                         范围超出文档就取到最后一页，点名的页文档里没有则那一页算失败
   -j, --jobs <个数>     同时转几张，默认按处理器核数（最多 8）
-
+"),
+        tr("\
 编辑（按出现的顺序依次进行）：
       --resize <规格>   800x600 | 800x | x600 | 50%，末尾可加 :nearest|bilinear|bicubic|lanczos（默认 lanczos）
       --fit <像素>      最长边缩到不超过这个值，小图不放大；同样可加 :算法
@@ -137,7 +144,8 @@ pikna config set，或者直接用文本编辑器改。设置的名字：
       --replace-color <目标色相,范围,偏移[,饱和度[,明度]]>
                                 替换颜色：色相 0..360、范围 1..180、色相偏移 -180..180（度），
                                 饱和度与明度 -100..100，偏移、饱和度、明度至少改一项
-
+"),
+        tr("\
 识别文字（pikna ocr；输入同 convert，识别好几张时每张前面带一行 ==> 文件 <==）：
   -l, --lang <语言>     认哪些语言，先写的优先：zh-Hans,en（tesseract 的 chi_sim+eng 也行）；
                         省略则按设置 ocr.languages，再按系统的语言
@@ -150,7 +158,8 @@ pikna config set，或者直接用文本编辑器改。设置的名字：
   -o, --output <文件>   结果写进这个文件而不是打印；已有的文件要加 --overwrite 才覆盖
       --list-languages  列出各引擎能认的语言
   识别的结果在退出码里：0 全部识别了，1 有图没能识别或引擎用不了，2 用法不对。
-
+"),
+        tr("\
 导出动画的帧（pikna frames；输入同 convert，不是动画的跳过；多页文档的页用 convert --page）：
   -o, --output <文件夹>  在这个文件夹里新建“名字-frames”来放帧；省略则建在动画文件旁边，
                          已有同名的（不论文件夹还是文件）就改叫“名字-frames (2)”，从不写进已有的
@@ -158,7 +167,8 @@ pikna config set，或者直接用文本编辑器改。设置的名字：
   -q, --quality <1-100>  JPEG 质量，默认 90
   文件叫“名字-帧号.扩展名”，帧号从 1 数起、补零到最后一帧的位数（cat-08.png），按名字排序就是帧的顺序。
   退出码：0 导出了而且没有失败的，1 有失败的或一个也没导出，2 用法不对。
-
+"),
+        tr("\
 贴图（pikna pin；输入同 convert，一次最多 32 张）：
   -c, --clipboard       贴剪贴板里的图（截图、网页上“复制图片”，或文件管理器里复制的图像文件），可以和文件一起写
       --page <页码>     贴 PDF、AI、多页 TIFF 与 DCX 的哪一页（从 1 数起），默认第 1 页
@@ -170,7 +180,8 @@ pikna config set，或者直接用文本编辑器改。设置的名字：
       --top | --no-top         总不总在最前；省略则按设置 pin.on_top
   贴出来之后命令就返回，贴图在单独的进程里，一直开着直到你把它关掉：左键拖动、滚轮缩放、
   Ctrl+滚轮调不透明度、中键复位、M 变缩略图、双击或 Esc 关掉；全部按键见文档。退出码：0 全部贴了，1 有图没能贴，2 用法不对。
-
+"),
+        tr("\
 批量改名（pikna rename；输入同 convert，按所在文件夹分批、各批的序号各自从头数）：
       --pattern <模板>  新名字的模板：{name} 原名、{n} 序号、{date} {time} 文件的修改日期与时间、
                         {folder} 所在文件夹的名字，要写花括号本身就写成 {{ 或 }}；
@@ -185,7 +196,8 @@ pikna config set，或者直接用文本编辑器改。设置的名字：
   文件夹与通配符展开出来的按名字的自然顺序排（img2 在 img10 前面），点名的文件保持你写的顺序。
   新名字撞了别的文件、不合规矩，就一个也不改；从不覆盖已有的文件，两个文件对调名字、首尾相接也行。
   退出码：0 改了（或没有要改的，或只是预览），1 有文件改不了、一个也没改，2 用法不对。
-
+"),
+        tr("\
 示例：
   pikna convert photo.png -o photo.jpg -q 85
   pikna convert photo.png -o photo.jpg --max-size 300k --progressive
@@ -204,7 +216,10 @@ pikna config set，或者直接用文本编辑器改。设置的名字：
   pikna rename shots\\ --pattern \"trip-{n}\" --dry-run
   pikna rename *.jpg --pattern \"{date}_{n}\" --digits 4
   pikna rename shots\\ --find IMG_ --replace holiday- --ext lower
-";
+"),
+    ]
+    .join("\n")
+}
 
 /// 解析出的命令。
 #[derive(Debug)]
@@ -303,11 +318,17 @@ fn number(name: &str, text: &str, lo: f64, hi: f64) -> Result<f64, String> {
     let v: f64 = text
         .trim()
         .parse()
-        .map_err(|_| format!("{name}：“{text}”不是数字"))?;
+        .map_err(|_| tr_fmt!("{name}：“{text}”不是数字", name = name, text = text))?;
     if (lo..=hi).contains(&v) {
         Ok(v)
     } else {
-        Err(format!("{name}：{text} 超出范围 {lo}～{hi}"))
+        Err(tr_fmt!(
+            "{name}：{text} 超出范围 {lo}～{hi}",
+            name = name,
+            text = text,
+            lo = lo,
+            hi = hi
+        ))
     }
 }
 
@@ -315,11 +336,17 @@ fn integer(name: &str, text: &str, lo: i64, hi: i64) -> Result<i64, String> {
     let v: i64 = text
         .trim()
         .parse()
-        .map_err(|_| format!("{name}：“{text}”不是整数"))?;
+        .map_err(|_| tr_fmt!("{name}：“{text}”不是整数", name = name, text = text))?;
     if (lo..=hi).contains(&v) {
         Ok(v)
     } else {
-        Err(format!("{name}：{text} 超出范围 {lo}～{hi}"))
+        Err(tr_fmt!(
+            "{name}：{text} 超出范围 {lo}～{hi}",
+            name = name,
+            text = text,
+            lo = lo,
+            hi = hi
+        ))
     }
 }
 
@@ -336,20 +363,28 @@ fn parse_size(name: &str, text: &str) -> Result<u64, String> {
         "k" | "kb" | "kib" => 1024.0,
         "m" | "mb" | "mib" => 1024.0 * 1024.0,
         other => {
-            return Err(format!(
-                "{name}：“{other}”不是大小的单位（可用 k、m，不写就是字节）"
+            return Err(tr_fmt!(
+                "{name}：“{other}”不是大小的单位（可用 k、m，不写就是字节）",
+                name = name,
+                other = other
             ))
         }
     };
-    let count: f64 = digits
-        .parse()
-        .map_err(|_| format!("{name}：“{text}”不是大小，应写成 200k、1.5m 或 150000"))?;
+    let count: f64 = digits.parse().map_err(|_| {
+        tr_fmt!(
+            "{name}：“{text}”不是大小，应写成 200k、1.5m 或 150000",
+            name = name,
+            text = text
+        )
+    })?;
     let bytes = (count * unit).round();
     let most = u64::from(JpegPrefs::MAX_KB) * 1024;
     if bytes < 1.0 || bytes > most as f64 {
-        return Err(format!(
-            "{name}：{text} 超出范围（1 字节～{} KB）",
-            JpegPrefs::MAX_KB
+        return Err(tr_fmt!(
+            "{name}：{text} 超出范围（1 字节～{max} KB）",
+            max = JpegPrefs::MAX_KB,
+            name = name,
+            text = text
         ));
     }
     Ok(bytes as u64)
@@ -359,32 +394,40 @@ fn parse_size(name: &str, text: &str) -> Result<u64, String> {
 /// 太长就报错，不悄悄截断。
 fn parse_comment(name: &str, text: String) -> Result<String, String> {
     if text.len() > lossless::MAX_COMMENT_BYTES {
-        return Err(format!(
-            "{name}：注释太长（{} 字节，最多 {}）",
-            text.len(),
-            lossless::MAX_COMMENT_BYTES
+        return Err(tr_fmt!(
+            "{name}：注释太长（{len} 字节，最多 {max}）",
+            len = text.len(),
+            max = lossless::MAX_COMMENT_BYTES,
+            name = name
         ));
     }
     Ok(text)
 }
 
 fn parse_pages(name: &str, text: &str) -> Result<Pages, String> {
-    Pages::parse(text).map_err(|why| format!("{name}：{why}"))
+    Pages::parse(text).map_err(|why| tr_fmt!("{name}：{why}", name = name, why = why))
 }
 
 fn parse_sampling(name: &str, text: &str) -> Result<Sampling, String> {
     Sampling::parse(text).ok_or_else(|| {
         let all: Vec<&str> = Sampling::ALL.iter().map(|s| s.key()).collect();
-        format!("{name}：不认识的采样“{text}”（可用：{}）", all.join(" "))
+        tr_fmt!(
+            "{name}：不认识的采样“{text}”（可用：{all}）",
+            all = all.join(" "),
+            name = name,
+            text = text
+        )
     })
 }
 
 fn parse_png_level(name: &str, text: &str) -> Result<PngLevel, String> {
     PngLevel::parse(text).ok_or_else(|| {
         let all: Vec<&str> = PngLevel::ALL.iter().map(|l| l.key()).collect();
-        format!(
-            "{name}：不认识的压缩力度“{text}”（可用：{}）",
-            all.join(" ")
+        tr_fmt!(
+            "{name}：不认识的压缩力度“{text}”（可用：{all}）",
+            all = all.join(" "),
+            name = name,
+            text = text
         )
     })
 }
@@ -395,8 +438,10 @@ fn parse_filter(option: &str, name: &str) -> Result<Filter, String> {
         "bilinear" => Ok(Filter::Bilinear),
         "bicubic" => Ok(Filter::Bicubic),
         "lanczos" => Ok(Filter::Lanczos),
-        other => Err(format!(
-            "{option}：不认识的算法“{other}”（可用：nearest bilinear bicubic lanczos）"
+        other => Err(tr_fmt!(
+            "{option}：不认识的算法“{other}”（可用：nearest bilinear bicubic lanczos）",
+            option = option,
+            other = other
         )),
     }
 }
@@ -432,12 +477,15 @@ fn parse_resize(spec: &str) -> Result<Step, String> {
         }
         Ok(Dim::Px(integer("--resize", t, 1, MAX_SIDE as i64)? as usize))
     };
-    let (w, h) = size
-        .split_once(['x', 'X', '×'])
-        .ok_or_else(|| format!("--resize：“{size}”应写成 800x600、800x、x600 或 50%"))?;
+    let (w, h) = size.split_once(['x', 'X', '×']).ok_or_else(|| {
+        tr_fmt!(
+            "--resize：“{size}”应写成 800x600、800x、x600 或 50%",
+            size = size
+        )
+    })?;
     let (w, h) = (side(w)?, side(h)?);
     if w == Dim::Auto && h == Dim::Auto {
-        return Err("--resize：宽和高不能都省略".into());
+        return Err(tr("--resize：宽和高不能都省略").into());
     }
     Ok(Step::Resize { w, h, filter })
 }
@@ -445,7 +493,7 @@ fn parse_resize(spec: &str) -> Result<Step, String> {
 fn parse_crop(spec: &str) -> Result<Step, String> {
     let parts: Vec<&str> = spec.split(',').collect();
     let [x, y, w, h] = parts[..] else {
-        return Err(format!("--crop：“{spec}”应写成 x,y,宽,高"));
+        return Err(tr_fmt!("--crop：“{spec}”应写成 x,y,宽,高", spec = spec));
     };
     let max = MAX_SIDE as i64;
     Ok(Step::Edit(EditOp::Crop {
@@ -460,23 +508,29 @@ fn parse_flip(spec: &str) -> Result<Step, String> {
     match spec.trim().to_ascii_lowercase().as_str() {
         "h" | "horizontal" => Ok(Step::Edit(EditOp::FlipH)),
         "v" | "vertical" => Ok(Step::Edit(EditOp::FlipV)),
-        other => Err(format!("--flip：“{other}”应是 h（水平）或 v（垂直）")),
+        other => Err(tr_fmt!(
+            "--flip：“{other}”应是 h（水平）或 v（垂直）",
+            other = other
+        )),
     }
 }
 
 fn parse_sharpen(spec: &str) -> Result<Step, String> {
     let mut parts = spec.split(',');
-    let amount = integer("--sharpen 数量", parts.next().unwrap_or(""), 1, 500)?;
+    let amount = integer(tr("--sharpen 数量"), parts.next().unwrap_or(""), 1, 500)?;
     let radius = match parts.next() {
-        Some(t) => number("--sharpen 半径", t, 0.1, 20.0)?,
+        Some(t) => number(tr("--sharpen 半径"), t, 0.1, 20.0)?,
         None => 1.0,
     };
     let threshold = match parts.next() {
-        Some(t) => integer("--sharpen 阈值", t, 0, 255)?,
+        Some(t) => integer(tr("--sharpen 阈值"), t, 0, 255)?,
         None => 0,
     };
     if parts.next().is_some() {
-        return Err(format!("--sharpen：“{spec}”最多写三项：数量,半径,阈值"));
+        return Err(tr_fmt!(
+            "--sharpen：“{spec}”最多写三项：数量,半径,阈值",
+            spec = spec
+        ));
     }
     Ok(Step::Edit(EditOp::Effect(Fx::Sharpen {
         amount: amount as u32,
@@ -497,14 +551,14 @@ fn take(
     }
     let v = args
         .get(*at)
-        .ok_or_else(|| format!("{name} 后面缺少参数"))?;
+        .ok_or_else(|| tr_fmt!("{name} 后面缺少参数", name = name))?;
     *at += 1;
     Ok(v.clone())
 }
 
 fn as_text<'a>(name: &str, v: &'a OsStr) -> Result<&'a str, String> {
     v.to_str()
-        .ok_or_else(|| format!("{name}：参数不是有效的文字"))
+        .ok_or_else(|| tr_fmt!("{name}：参数不是有效的文字", name = name))
 }
 
 /// `-o` 的参数是文件夹（以分隔符结尾或已存在）还是文件。
@@ -527,7 +581,7 @@ fn parse_keys_command(rest: &[OsString]) -> Result<Command, String> {
     match rest.first() {
         None => Ok(Command::Keys),
         Some(arg) if matches!(arg.to_str(), Some("-h" | "--help")) => Ok(Command::Help),
-        Some(arg) => Err(format!("keys：不认识的参数“{}”", arg.to_string_lossy())),
+        Some(arg) => Err(tr_fmt!("keys：不认识的参数“{}”", arg.to_string_lossy())),
     }
 }
 
@@ -540,7 +594,11 @@ fn parse_register_command(name: &str, rest: &[OsString]) -> Result<Command, Stri
             Some("--no-settings") if name == "register" => open_settings = false,
             _ => {
                 let shown = arg.to_string_lossy();
-                return Err(format!("{name}：不认识的参数“{shown}”"));
+                return Err(tr_fmt!(
+                    "{name}：不认识的参数“{shown}”",
+                    name = name,
+                    shown = shown
+                ));
             }
         }
     }
@@ -558,7 +616,7 @@ fn parse_set_default_command(rest: &[OsString]) -> Result<Command, String> {
     let mut words: Vec<&str> = Vec::new();
     for arg in rest {
         let Some(text) = arg.to_str() else {
-            return Err(format!("set-default：看不懂“{}”", arg.to_string_lossy()));
+            return Err(tr_fmt!("set-default：看不懂“{}”", arg.to_string_lossy()));
         };
         match text {
             "-h" | "--help" => return Ok(Command::Help),
@@ -567,25 +625,29 @@ fn parse_set_default_command(rest: &[OsString]) -> Result<Command, String> {
             "--no-settings" => open_settings = false,
             // 格式前面只有一个 -（去掉）；两个 - 的只可能是写错的选项
             word if word.starts_with("--") => {
-                return Err(format!(
-                    "set-default：不认识的选项“{word}”（词前面一个 - 是去掉某个格式，如 -gif）"
+                return Err(tr_fmt!(
+                    "set-default：不认识的选项“{word}”（词前面一个 - 是去掉某个格式，如 -gif）",
+                    word = word
                 ))
             }
             word => words.push(word),
         }
     }
     let action = match (undo, list) {
-        (true, true) => return Err("set-default：--undo 与 --list 不能一起用".into()),
+        (true, true) => return Err(tr("set-default：--undo 与 --list 不能一起用").into()),
         (true, false) | (false, true) if !words.is_empty() => {
             let option = if undo { "--undo" } else { "--list" };
-            return Err(format!("set-default：{option} 后面不用写格式"));
+            return Err(tr_fmt!(
+                "set-default：{option} 后面不用写格式",
+                option = option
+            ));
         }
         (true, false) => DefaultAction::Undo,
         (false, true) => DefaultAction::List,
         (false, false) if words.is_empty() => DefaultAction::Claim(None),
         (false, false) => {
             let expr = words.join(" ");
-            choice::parse(&expr).map_err(|why| format!("set-default：{why}"))?;
+            choice::parse(&expr).map_err(|why| tr_fmt!("set-default：{why}", why = why))?;
             DefaultAction::Claim(Some(choice::normalize(&expr)))
         }
     };
@@ -611,7 +673,7 @@ pub fn parse(args: &[OsString]) -> Result<Command, String> {
         Some("set-default") => return parse_set_default_command(&args[1..]),
         Some("help" | "-h" | "--help") => return Ok(Command::Help),
         Some("-V" | "--version") => return Ok(Command::Version),
-        _ => return Err("不认识的命令（用 pikna --help 查看用法）".into()),
+        _ => return Err(tr("不认识的命令（用 pikna --help 查看用法）").into()),
     }
     let mut job = Job {
         inputs: Vec::new(),
@@ -670,7 +732,11 @@ pub fn parse(args: &[OsString]) -> Result<Command, String> {
                 let t = arg_text!();
                 job.format = Some(Format::from_ext(&t).ok_or_else(|| {
                     let all: Vec<&str> = Format::ALL.iter().map(|f| f.exts()[0]).collect();
-                    format!("-f：不认识的格式“{t}”（可用：{}）", all.join(" "))
+                    tr_fmt!(
+                        "-f：不认识的格式“{t}”（可用：{all}）",
+                        all = all.join(" "),
+                        t = t
+                    )
                 })?);
             }
             "-q" | "--quality" => job.quality = integer(name, &arg_text!(), 1, 100)? as u8,
@@ -754,7 +820,12 @@ pub fn parse(args: &[OsString]) -> Result<Command, String> {
                 }
             }
             "--balance" => job.steps.push(effects::parse_balance(&arg_text!())?),
-            other => return Err(format!("不认识的选项 {other}（用 pikna --help 查看用法）")),
+            other => {
+                return Err(tr_fmt!(
+                    "不认识的选项 {other}（用 pikna --help 查看用法）",
+                    other = other
+                ))
+            }
         }
     }
     if let Some(i) = adjust_at {
@@ -767,13 +838,13 @@ pub fn parse(args: &[OsString]) -> Result<Command, String> {
         });
     }
     job.conflict = match (overwrite, skip_existing) {
-        (true, true) => return Err("--overwrite 与 --skip-existing 不能同时使用".into()),
+        (true, true) => return Err(tr("--overwrite 与 --skip-existing 不能同时使用").into()),
         (true, false) => Conflict::Overwrite,
         (false, true) => Conflict::Skip,
         (false, false) => Conflict::Rename,
     };
     if job.inputs.is_empty() {
-        return Err("没有指定输入文件（用 pikna --help 查看用法）".into());
+        return Err(tr("没有指定输入文件（用 pikna --help 查看用法）").into());
     }
     Ok(Command::Convert(job))
 }
@@ -811,7 +882,8 @@ fn files_in(dir: &Path, keep: impl Fn(&str) -> bool) -> Result<Vec<PathBuf>, Str
     } else {
         dir
     };
-    let entries = fs::read_dir(dir).map_err(|e| format!("无法读取 {}：{e}", dir.display()))?;
+    let entries = fs::read_dir(dir)
+        .map_err(|e| tr_fmt!("无法读取 {dir}：{e}", dir = dir.display(), e = e))?;
     let mut found: Vec<PathBuf> = entries
         .filter_map(Result::ok)
         .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
@@ -841,11 +913,11 @@ fn expand_inputs(raw: &[OsString]) -> Result<Vec<PathBuf>, String> {
             let dir = path.parent().unwrap_or(Path::new(""));
             let found = files_in(dir, |n| wildcard_match(&pattern, n))?;
             if found.is_empty() {
-                return Err(format!("没有文件匹配 {}", path.display()));
+                return Err(tr_fmt!("没有文件匹配 {}", path.display()));
             }
             out.extend(found);
         } else {
-            return Err(format!("找不到 {}", path.display()));
+            return Err(tr_fmt!("找不到 {path}", path = path.display()));
         }
     }
     Ok(out)
@@ -878,48 +950,73 @@ impl Report {
             .map_or_else(|| item.source.label(), |p| p.display().to_string());
         // 转的是文档的某一页：写明第几页，失败时才知道是哪一页
         let input = match item.page {
-            Some(page) => format!("{file} 第 {} 页", page + 1),
+            Some(page) => tr_fmt!("{file} 第 {page} 页", page = page + 1, file = file),
             None => file,
         };
         match &item.result {
-            Ok(done) => println!(
-                "{progress} {input} → {}  {}×{} → {}×{}  {} 字节{}",
-                done.output.display(),
-                done.done.from.0,
-                done.done.from.1,
-                done.done.to.0,
-                done.done.to.1,
-                done.done.bytes,
-                if done.done.over_limit {
-                    "（压到最低质量仍超出 --max-size）"
-                } else {
-                    ""
-                }
+            Ok(done) => println!("{}", done_line(&progress, &input, done)),
+            Err(e) => eprintln!(
+                "{}",
+                tr_fmt!(
+                    "{progress} 失败 {input}：{e}",
+                    progress = progress,
+                    input = input,
+                    e = e
+                )
             ),
-            Err(e) => eprintln!("{progress} 失败 {input}：{e}"),
         }
     }
 }
 
+/// 转成功的那一行：序号、输入、输出、前后的尺寸、字节数，大小超限时再加一句附注。
+fn done_line(progress: &str, input: &str, done: &batch::Converted) -> String {
+    let (from, to) = (done.done.from, done.done.to);
+    let note = if done.done.over_limit {
+        tr("（压到最低质量仍超出 --max-size）")
+    } else {
+        ""
+    };
+    let line = tr_fmt!(
+        "{progress} {input} → {output}  {w1}×{h1} → {w2}×{h2}  {bytes} 字节{note}",
+        progress = progress,
+        input = input,
+        output = done.output.display(),
+        w1 = from.0,
+        h1 = from.1,
+        w2 = to.0,
+        h2 = to.1,
+        bytes = done.done.bytes,
+        note = note
+    );
+    // 没有附注时，译文里隔开附注的那个空格不能留在行尾
+    line.trim_end().to_string()
+}
+
 fn summary_line(s: &Summary) -> String {
-    let mut parts = vec![format!("成功 {} 个", s.ok)];
+    let mut parts = vec![tr_fmt!("成功 {ok} 个", ok = s.ok)];
     if s.failed > 0 {
-        parts.push(format!("失败 {} 个", s.failed));
+        parts.push(tr_fmt!("失败 {failed} 个", failed = s.failed));
     }
     if s.skipped > 0 {
-        parts.push(format!("跳过 {} 个（输出已存在）", s.skipped));
+        parts.push(tr_fmt!(
+            "跳过 {skipped} 个（输出已存在）",
+            skipped = s.skipped
+        ));
     }
     if s.over_limit > 0 {
-        parts.push(format!("{} 个压到最低质量仍超出大小上限", s.over_limit));
+        parts.push(tr_fmt!(
+            "{over} 个压到最低质量仍超出大小上限",
+            over = s.over_limit
+        ));
     }
-    format!("完成：{}", parts.join("，"))
+    tr_fmt!("完成：{}", parts.join(comma_sep()))
 }
 
 fn convert_all(job: &Job) -> i32 {
     let inputs = match expand_inputs(&job.inputs) {
         Ok(v) if !v.is_empty() => v,
         Ok(_) => {
-            eprintln!("pikna: 没有找到可转换的图像");
+            eprintln!("{}", tr("pikna: 没有找到可转换的图像"));
             return 2;
         }
         Err(e) => {
@@ -929,7 +1026,10 @@ fn convert_all(job: &Job) -> i32 {
     };
     if let Target::Dir(dir) = &job.target {
         if let Err(e) = fs::create_dir_all(dir) {
-            eprintln!("pikna: 无法创建 {}：{e}", dir.display());
+            eprintln!(
+                "{}",
+                tr_fmt!("pikna: 无法创建 {dir}：{e}", dir = dir.display(), e = e)
+            );
             return 2;
         }
     }
@@ -969,7 +1069,7 @@ fn convert_all(job: &Job) -> i32 {
             2
         }
         None => {
-            eprintln!("pikna: 内部错误：转换没有给出结果");
+            eprintln!("{}", tr("pikna: 内部错误：转换没有给出结果"));
             1
         }
     }
@@ -986,7 +1086,7 @@ fn register_command(open_settings: bool) -> i32 {
     let exe = match std::env::current_exe() {
         Ok(exe) => exe,
         Err(e) => {
-            eprintln!("pikna: 找不到程序自己的位置：{e}");
+            eprintln!("{}", tr_fmt!("pikna: 找不到程序自己的位置：{e}", e = e));
             return 1;
         }
     };
@@ -1032,7 +1132,10 @@ fn set_default_command(action: DefaultAction, open_settings: bool) -> i32 {
 /// 没能一键设好都是退出码 1：脚本里能看出来还差用户点选。
 fn claim_command(formats: Option<String>, open_settings: bool) -> i32 {
     if !assoc::CAN_CLAIM {
-        eprintln!("pikna: 一键设为默认只有 Windows 上有；这个系统请运行 pikna register");
+        eprintln!(
+            "{}",
+            tr("pikna: 一键设为默认只有 Windows 上有；这个系统请运行 pikna register")
+        );
         return 1;
     }
     let formats = formats.unwrap_or_else(|| {
@@ -1051,7 +1154,7 @@ fn claim_command(formats: Option<String>, open_settings: bool) -> i32 {
     let exe = match std::env::current_exe() {
         Ok(exe) => exe,
         Err(e) => {
-            eprintln!("pikna: 找不到程序自己的位置：{e}");
+            eprintln!("{}", tr_fmt!("pikna: 找不到程序自己的位置：{e}", e = e));
             return 1;
         }
     };
@@ -1061,8 +1164,8 @@ fn claim_command(formats: Option<String>, open_settings: bool) -> i32 {
             0
         }
         Err(why) => {
-            eprintln!("pikna: 实验性做法没成：{why}");
-            eprintln!("退回到登记，由你在系统设置页里点选：");
+            eprintln!("{}", tr_fmt!("pikna: 实验性做法没成：{why}", why = why));
+            eprintln!("{}", tr("退回到登记，由你在系统设置页里点选："));
             register_command(open_settings);
             1
         }
@@ -1086,10 +1189,12 @@ fn unregister_command() -> i32 {
 /// `--version` 的输出：版本号，再交代许可证与源码在哪里取
 /// （MPL-2.0 第 3.2 条：发布可执行文件要告诉收到的人源码的获取方式）。
 fn version_text() -> String {
-    format!(
-        "pikna {}\n以 MPL-2.0 许可发布；源码：{}\n第三方组件的许可证见随程序发布的 THIRD-PARTY-NOTICES.txt\n",
-        env!("CARGO_PKG_VERSION"),
-        env!("CARGO_PKG_REPOSITORY"),
+    tr_fmt!(
+        "pikna {version}\n\
+         以 MPL-2.0 许可发布；源码：{source}\n\
+         第三方组件的许可证见随程序发布的 THIRD-PARTY-NOTICES.txt\n",
+        version = env!("CARGO_PKG_VERSION"),
+        source = env!("CARGO_PKG_REPOSITORY")
     )
 }
 
@@ -1102,7 +1207,7 @@ pub fn run(args: &[OsString]) -> Option<i32> {
     platform::attach_console();
     Some(match parse(args) {
         Ok(Command::Help) => {
-            print!("{HELP}");
+            print!("{}", help());
             0
         }
         Ok(Command::Version) => {
@@ -1113,7 +1218,10 @@ pub fn run(args: &[OsString]) -> Option<i32> {
             let (text, problems) = keys_report(&Settings::load());
             print!("{text}");
             for problem in &problems {
-                eprintln!("pikna: 配置文件有问题：{problem}");
+                eprintln!(
+                    "{}",
+                    tr_fmt!("pikna: 配置文件有问题：{problem}", problem = problem)
+                );
             }
             0
         }

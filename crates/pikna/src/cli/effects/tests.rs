@@ -4,6 +4,8 @@ use pikna_raster::{Channel, Fx};
 
 use super::super::{effect, parse, Command};
 use crate::convert::Step;
+use crate::i18n::tests::has_cjk;
+use crate::i18n::{with_lang, Lang};
 
 fn run(list: &[&str]) -> Result<Vec<Step>, String> {
     let mut args = vec![OsString::from("convert"), OsString::from("a.png")];
@@ -372,4 +374,75 @@ fn equalize_is_a_plain_flag_and_all_of_them_keep_the_command_line_order() {
         ]
     );
     assert!(fails(&["--denoise"]).contains("缺少参数"));
+}
+
+#[test]
+fn in_english_the_effect_options_explain_their_mistakes_in_english() {
+    with_lang(Lang::En, || {
+        let cases: [(&[&str], &str); 12] = [
+            (&["--denoise"], "--denoise is missing its argument"),
+            (
+                &["--denoise", "17"],
+                "--denoise radius: 17 is out of range (1 to 16)",
+            ),
+            (
+                &["--denoise", "1,2,3"],
+                "--denoise: “1,2,3” takes at most 2 values: radius,strength",
+            ),
+            (
+                &["--soft-focus", "0"],
+                "--soft-focus radius: 0 is out of range (0.1 to 100)",
+            ),
+            (
+                &["--oil-paint", "3,1"],
+                "--oil-paint levels: 1 is out of range (2 to 64)",
+            ),
+            (
+                &["--tint", "30,0"],
+                "--tint density: 0 is out of range (1 to 100)",
+            ),
+            (
+                &["--levels", "5"],
+                "--levels: “5” needs at least two values: black,white",
+            ),
+            (
+                &["--levels", "200,100"],
+                "--levels: black (200) must be lower than white (100)",
+            ),
+            (
+                &["--levels", "0,255,1"],
+                "--levels: black 0, white 255 and gamma 1 change nothing",
+            ),
+            (
+                &["--levels", "0,255,1,purple"],
+                "--levels channel: unknown “purple” (available: all red green blue, or a r g b)",
+            ),
+            (
+                &["--balance", "0"],
+                "--balance: all three values are 0, so nothing would change",
+            ),
+            (
+                &["--replace-color", "30,40,0"],
+                "--replace-color: change at least one of hue shift, saturation and lightness, otherwise nothing would change",
+            ),
+        ];
+        for (list, want) in cases {
+            let why = fails(list);
+            assert!(why.contains(want), "{list:?}：{why}");
+            assert!(!has_cjk(&why), "{list:?}：{why}");
+        }
+        let few = fails(&["--replace-color", "30,40"]);
+        assert!(
+            few.contains("needs at least three values: target hue,range,hue shift"),
+            "{few}"
+        );
+        for list in [
+            &["--sharpen", "1,2,3,4"][..],
+            &["--blur"],
+            &["--sharpen", "0"],
+        ] {
+            let why = fails(list);
+            assert!(!has_cjk(&why), "{list:?}：{why}");
+        }
+    });
 }

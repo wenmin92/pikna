@@ -16,6 +16,7 @@ use std::path::{self, Path, PathBuf};
 
 use super::{as_text, expand_inputs, integer, take, Command};
 use crate::folder::natural_cmp;
+use crate::i18n::{tr, tr_fmt, trn};
 use crate::rename::batch::{self, Entry, ExtCase, Plan, Rule, Verdict};
 use crate::source::file_name;
 
@@ -82,7 +83,8 @@ pub(super) fn parse(args: &[OsString]) -> Result<Command, String> {
             "--pattern" => {
                 let value = take(args, &mut at, name, inline)?;
                 let pattern = as_text(name, &value)?;
-                batch::check_pattern(pattern).map_err(|why| format!("rename：{name}：{why}"))?;
+                batch::check_pattern(pattern)
+                    .map_err(|why| tr_fmt!("rename：{name}：{why}", name = name, why = why))?;
                 job.pattern = Some(pattern.to_string());
             }
             "--find" => {
@@ -108,19 +110,25 @@ pub(super) fn parse(args: &[OsString]) -> Result<Command, String> {
                 let word = as_text(name, &value)?;
                 job.ext = Some(ExtCase::parse(word).ok_or_else(|| {
                     let all: Vec<&str> = ExtCase::ALL.iter().map(|case| case.key()).collect();
-                    format!("rename：{name}：不认识“{word}”（可用：{}）", all.join(" "))
+                    tr_fmt!(
+                        "rename：{name}：不认识“{word}”（可用：{all}）",
+                        all = all.join(" "),
+                        name = name,
+                        word = word
+                    )
                 })?);
             }
             "-n" | "--dry-run" => job.dry_run = true,
             other => {
-                return Err(format!(
-                    "rename：不认识的选项“{other}”（pikna --help 看用法）"
+                return Err(tr_fmt!(
+                    "rename：不认识的选项“{other}”（pikna --help 看用法）",
+                    other = other
                 ))
             }
         }
     }
     if job.inputs.is_empty() {
-        return Err("rename：没有指定要改名的文件（pikna --help 看用法）".to_string());
+        return Err(tr("rename：没有指定要改名的文件（pikna --help 看用法）").to_string());
     }
     Ok(Command::Rename(job))
 }
@@ -155,7 +163,7 @@ fn run_with(job: &Job, base: &Rule, out: &mut dyn Write, err: &mut dyn Write) ->
     let files = match gather(&job.inputs) {
         Ok(found) if !found.is_empty() => found,
         Ok(_) => {
-            let _ = writeln!(err, "pikna: 没有找到要改名的文件");
+            let _ = writeln!(err, "{}", tr("pikna: 没有找到要改名的文件"));
             return 2;
         }
         Err(why) => {
@@ -176,13 +184,17 @@ fn run_with(job: &Job, base: &Rule, out: &mut dyn Write, err: &mut dyn Write) ->
         .iter()
         .flat_map(|group| group.shown.iter().zip(&group.plan.items))
         .filter(|(_, item)| item.verdict.is_problem())
-        .map(|(shown, item)| format!("  {}：{}", shown.display(), item.verdict.explain()))
+        .map(|(shown, item)| tr_fmt!("  {}：{}", shown.display(), item.verdict.explain()))
         .collect();
     if !stuck.is_empty() {
         let _ = writeln!(
             err,
-            "pikna: 有 {} 个文件改不了，所以一个也没有改：",
-            stuck.len()
+            "{}",
+            trn!(
+                stuck.len(),
+                "pikna: 有 {count} 个文件改不了，所以一个也没有改：",
+                count = stuck.len()
+            )
         );
         for line in &stuck {
             let _ = writeln!(err, "{line}");
@@ -198,19 +210,40 @@ fn run_with(job: &Job, base: &Rule, out: &mut dyn Write, err: &mut dyn Write) ->
         }
         let _ = writeln!(
             out,
-            "预览：会改 {changed} 个，不变 {unchanged} 个（没有动任何文件，去掉 --dry-run 才真改）"
+            "{}",
+            tr_fmt!(
+                "预览：会改 {changed} 个，不变 {unchanged} 个（没有动任何文件，去掉 --dry-run 才真改）",
+                changed = changed,
+                unchanged = unchanged
+            )
         );
         return 0;
     }
     if changed == 0 {
-        let _ = writeln!(out, "没有要改的：{unchanged} 个文件的名字都已经符合规则");
+        let _ = writeln!(
+            out,
+            "{}",
+            trn!(
+                unchanged,
+                "没有要改的：{unchanged} 个文件的名字都已经符合规则",
+                unchanged = unchanged
+            )
+        );
         return 0;
     }
     for (index, group) in groups.iter().enumerate() {
         if let Err(why) = batch::execute(&group.plan.moves()) {
             let _ = writeln!(err, "pikna: {why}");
             if index > 0 {
-                let _ = writeln!(err, "pikna: 前面 {index} 个文件夹里的已经改好了");
+                let _ = writeln!(
+                    err,
+                    "{}",
+                    trn!(
+                        index,
+                        "pikna: 前面 {index} 个文件夹里的已经改好了",
+                        index = index
+                    )
+                );
             }
             return 1;
         }
@@ -218,7 +251,15 @@ fn run_with(job: &Job, base: &Rule, out: &mut dyn Write, err: &mut dyn Write) ->
             let _ = writeln!(out, "{} → {}", old.display(), new.display());
         }
     }
-    let _ = writeln!(out, "完成：改了 {changed} 个，不变 {unchanged} 个");
+    let _ = writeln!(
+        out,
+        "{}",
+        tr_fmt!(
+            "完成：改了 {changed} 个，不变 {unchanged} 个",
+            changed = changed,
+            unchanged = unchanged
+        )
+    );
     0
 }
 
@@ -267,7 +308,8 @@ fn plan_groups(files: Vec<PathBuf>, rule: &Rule) -> Result<Vec<Group>, String> {
                 path,
             })
             .collect();
-        let plan = batch::plan(&entries, rule, &others).map_err(|why| format!("rename：{why}"))?;
+        let plan = batch::plan(&entries, rule, &others)
+            .map_err(|why| tr_fmt!("rename：{why}", why = why))?;
         groups.push(Group { shown, plan });
     }
     Ok(groups)

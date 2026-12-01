@@ -1,6 +1,8 @@
 use std::fs;
 
 use super::*;
+use crate::i18n::tests::has_cjk;
+use crate::i18n::{with_lang, Lang};
 use crate::ocr::testing::{FakeTesseract, SAMPLE_TSV};
 
 /// 一张小样张（HELLO 的大号块字）；用假的 tesseract 时图的内容无所谓，输出是现成的。
@@ -457,4 +459,96 @@ fn without_a_file_the_result_goes_to_standard_output() {
     );
     assert_eq!(String::from_utf8(out).unwrap(), SAMPLE_TEXT);
     assert!(err.is_empty());
+}
+
+// ---- 英文 ----
+
+#[test]
+fn in_english_bad_command_lines_are_refused_in_english() {
+    with_lang(Lang::En, || {
+        let cases: [(&[&str], &str); 8] = [
+            (&[], "ocr: no images given to recognize"),
+            (
+                &["a.png", "--engine", "cloud"],
+                "unknown engine “cloud” (available: auto, system, tesseract)",
+            ),
+            (&["a.png", "--page", "two"], "is not an integer"),
+            (&["a.png", "--bogus"], "ocr: unknown option “--bogus”"),
+            (
+                &["a.png", "--json", "--single"],
+                "--json and --single can’t be used together",
+            ),
+            (
+                &["a.png", "--list-languages"],
+                "--list-languages takes no images",
+            ),
+            (&["a.png", "--json=yes"], "takes no argument"),
+            (&["a.png", "-o"], "is missing its argument"),
+        ];
+        for (list, want) in cases {
+            let why = fails(list);
+            assert!(why.contains(want), "{list:?}：{why}");
+            assert!(!has_cjk(&why), "{list:?}：{why}");
+        }
+    });
+}
+
+#[test]
+fn in_english_what_goes_wrong_is_said_in_english() {
+    // 没有识别出文字
+    let header = SAMPLE_TSV.lines().next().unwrap();
+    let blank = FakeTesseract::new("cli-blank-en", &["eng"], &format!("{header}\n"));
+    let (code, out, err) = with_lang(Lang::En, || go(&job(&[FIXTURE]), prefs(&blank)));
+    assert_eq!((code, out.as_str()), (0, ""));
+    assert!(err.starts_with("pikna: no text recognized in "), "{err}");
+
+    // 输入不在：用法问题
+    let nowhere = std::env::temp_dir().join("pikna-cli-ocr-nowhere-en.png");
+    let (code, out, err) = with_lang(Lang::En, || {
+        go(&job(&[nowhere.to_str().unwrap()]), prefs(&blank))
+    });
+    assert_eq!((code, out.as_str()), (2, ""));
+    assert!(err.contains("can’t find "), "{err}");
+
+    // 停下来
+    let stopped = AtomicBool::new(true);
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = with_lang(Lang::En, || {
+        execute(
+            &job(&[FIXTURE, FIXTURE]),
+            prefs(&blank),
+            &mut out,
+            &mut err,
+            &stopped,
+        )
+    });
+    assert_eq!(code, 1);
+    assert_eq!(String::from_utf8(err).unwrap(), "pikna: cancelled\n");
+
+    // 已有的输出文件不覆盖
+    let dir = scratch("file-en");
+    let target = dir.join("text.txt");
+    fs::write(&target, "mine").unwrap();
+    let fake = FakeTesseract::new("cli-file-en", &["eng"], &sample());
+    let to_file = job(&[FIXTURE, "-o", target.to_str().unwrap()]);
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = with_lang(Lang::En, || {
+        run_with(&to_file, prefs(&fake), &mut out, &mut err)
+    });
+    assert_eq!(code, 2);
+    let err = String::from_utf8(err).unwrap();
+    assert!(
+        err.contains("already exists (add --overwrite to replace it)"),
+        "{err}"
+    );
+    assert_eq!(fs::read_to_string(&target).unwrap(), "mine");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn in_english_the_language_list_names_the_engine_with_a_colon() {
+    let fake = FakeTesseract::new("cli-list-en", &["eng", "chi_sim", "osd"], "");
+    let (code, out, err) = with_lang(Lang::En, || go(&job(&["--list-languages"]), prefs(&fake)));
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert_eq!(out, "tesseract:\n  en  eng\n  zh-Hans  chi_sim\n");
 }

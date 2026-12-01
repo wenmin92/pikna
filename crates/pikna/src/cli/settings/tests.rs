@@ -3,6 +3,8 @@ use std::path::PathBuf;
 
 use super::*;
 use crate::cli::parse;
+use crate::i18n::tests::has_cjk;
+use crate::i18n::{with_lang, Lang};
 
 fn args(list: &[&str]) -> Vec<OsString> {
     list.iter().map(OsString::from).collect()
@@ -209,5 +211,74 @@ fn list_points_out_problems_on_the_error_stream_but_still_lists() {
     assert_eq!(done.code, 0);
     assert!(done.out.contains("single_instance"), "{}", done.out);
     assert!(done.err.contains("第 1 行"), "{}", done.err);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn in_english_a_change_says_what_it_did_and_where_it_was_saved() {
+    // 改完设置会把配置重新读进来，界面语言也按配置里写的重新定（测试里“自动”是中文，
+    // 会把 with_lang 压掉），所以这里把英文写进配置里
+    let (dir, mut settings) = temp("english", Some("[ui]\nlanguage = \"en\"\n"));
+    let path = settings.config_path().unwrap().display().to_string();
+    with_lang(Lang::En, || {
+        let done = set(&mut settings, "view.background", "202020");
+        assert_eq!(done.code, 0, "{}", done.err);
+        assert_eq!(
+            done.out,
+            format!("view.background = #202020 (saved to {path})\n")
+        );
+        // 写成同一个值：没有改动
+        let done = set(&mut settings, "view.background", "202020");
+        assert_eq!(
+            done.out,
+            "view.background = #202020 (it was already like this, nothing changed)\n"
+        );
+
+        let done = execute(ConfigCmd::Unset("view.background".into()), &mut settings);
+        assert_eq!(
+            done.out,
+            format!("Unset view.background (saved to {path})\n")
+        );
+        let done = execute(ConfigCmd::Unset("view.background".into()), &mut settings);
+        assert_eq!(done.out, "view.background wasn’t set, nothing changed\n");
+        assert!(!has_cjk(&done.out), "{}", done.out);
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn in_english_the_mistakes_in_a_config_command_are_explained_in_english() {
+    with_lang(Lang::En, || {
+        let cases: [(&[&str], &str); 5] = [
+            (&["get"], "config get: wrong number of arguments"),
+            (
+                &["set", "view.border"],
+                "config set: wrong number of arguments",
+            ),
+            (
+                &["unset", "a", "b"],
+                "config unset: wrong number of arguments",
+            ),
+            (&["--bogus"], "config: unknown argument “--bogus”"),
+            (&["--init", "list"], "--init"),
+        ];
+        for (list, want) in cases {
+            let why = fails(list);
+            assert!(why.contains(want), "{list:?}：{why}");
+            assert!(!has_cjk(&why), "{list:?}：{why}");
+        }
+    });
+}
+
+#[test]
+fn in_english_the_problems_of_a_list_are_reported_on_the_error_stream() {
+    let (dir, mut settings) = temp("english-list", Some("nonsense\nsingle_instance = true\n"));
+    let done = with_lang(Lang::En, || execute(ConfigCmd::List, &mut settings));
+    assert_eq!(done.code, 0);
+    assert!(
+        done.err.starts_with("pikna: problem in the config file: "),
+        "{}",
+        done.err
+    );
     let _ = fs::remove_dir_all(&dir);
 }

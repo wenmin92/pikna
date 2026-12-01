@@ -7,6 +7,8 @@ use pikna_raster::Bitmap;
 
 use super::*;
 use crate::encode::{self, Format};
+use crate::i18n::tests::has_cjk;
+use crate::i18n::{with_lang, Lang};
 
 fn args(list: &[&str]) -> Vec<OsString> {
     list.iter().map(OsString::from).collect()
@@ -359,4 +361,87 @@ fn a_folder_with_too_many_images_is_refused_before_any_is_decoded() {
     assert!(!err.contains("000.png"), "不该去解码：{err}");
     assert!(seen.is_empty());
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn in_english_bad_arguments_are_explained_in_english() {
+    with_lang(Lang::En, || {
+        let cases: [(&[&str], &str); 9] = [
+            (&[], "no images given to pin"),
+            (&["a.png", "--at", "10"], "write “10” as x,y"),
+            (&["a.png", "--zoom", "1"], "is out of range"),
+            (&["a.png", "--zoom", "big"], "is not a number"),
+            (&["a.png", "--opacity", "1.5"], "is not an integer"),
+            (&["a.png", "--wat"], "unknown option “--wat”"),
+            (&["a.png", "--clipboard=1"], "takes no argument"),
+            (&["a.png", "--zoom"], "is missing its argument"),
+            (&["a.png", "--page", "0"], "is out of range"),
+        ];
+        for (list, want) in cases {
+            let why = fails(list);
+            assert!(why.contains(want), "{list:?}：{why}");
+            assert!(!has_cjk(&why), "{list:?}：{why}");
+        }
+    });
+}
+
+#[test]
+fn in_english_the_outcome_of_pinning_is_told_in_english() {
+    let dir = scratch("english");
+    let (a, b) = (dir.join("a.png"), dir.join("b.png"));
+    write_png(&a, 30, 20);
+    write_png(&b, 10, 10);
+
+    with_lang(Lang::En, || {
+        let (code, out, err, _) = go(
+            &plain_job(vec![input(&a), input(&b)]),
+            Options::default(),
+            Ok(()),
+        );
+        assert_eq!((code, err.as_str()), (0, ""));
+        assert_eq!(out.trim_end(), "Pinned 2 images");
+
+        let (_, out, _, _) = go(&plain_job(vec![input(&a)]), Options::default(), Ok(()));
+        assert_eq!(out.trim_end(), "Pinned 1 image");
+
+        // 贴图进程起不来：原话接在后面
+        let (code, out, err, _) = go(
+            &plain_job(vec![input(&a)]),
+            Options::default(),
+            Err("no display".to_string()),
+        );
+        assert_eq!(code, 1);
+        assert!(err.contains("pikna: can’t pin: no display"), "{err}");
+        assert!(out.is_empty(), "{out}");
+
+        // 文件不在：用法问题
+        let (code, _, err, _) = go(
+            &plain_job(vec![input(&dir.join("gone.png"))]),
+            Options::default(),
+            Ok(()),
+        );
+        assert_eq!(code, 2);
+        assert!(err.starts_with("pikna: "), "{err}");
+        assert!(!has_cjk(&err), "{err}");
+    });
+
+    // 一个文件夹里的图太多：数目写在话里
+    let many = scratch("english-many");
+    for i in 0..=MAX_PINS {
+        fs::write(many.join(format!("{i:03}.png")), b"x").unwrap();
+    }
+    with_lang(Lang::En, || {
+        let (code, _, err, seen) = go(&plain_job(vec![input(&many)]), Options::default(), Ok(()));
+        assert_eq!(code, 2);
+        assert!(
+            err.contains(&format!(
+                "found {} images; at most {MAX_PINS} can be pinned at a time",
+                MAX_PINS + 1
+            )),
+            "{err}"
+        );
+        assert!(seen.is_empty());
+    });
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(&many);
 }
