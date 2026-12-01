@@ -9,14 +9,15 @@
 #[cfg(test)]
 mod tests;
 
+use crate::i18n::{n_, tr, tr_fmt, Msg};
 use crate::keymap::{Button, DragRole, Keymap, Mods, Trigger, Wheel};
 use crate::sheet::{Group, Row, Sheet};
 use crate::ui::toolbar::Action;
 
 /// 键盘上的命令按用途分组：（组名，这一组里的命令）。没有键盘按键的命令不出现。
-const KEY_GROUPS: &[(&str, &[Action])] = &[
+const KEY_GROUPS: &[(Msg, &[Action])] = &[
     (
-        "翻页",
+        n_("翻页"),
         &[
             Action::Prev,
             Action::Next,
@@ -30,7 +31,7 @@ const KEY_GROUPS: &[(&str, &[Action])] = &[
         ],
     ),
     (
-        "缩放与视图",
+        n_("缩放与视图"),
         &[
             Action::ZoomIn,
             Action::ZoomOut,
@@ -54,11 +55,11 @@ const KEY_GROUPS: &[(&str, &[Action])] = &[
         ],
     ),
     (
-        "动画与多页",
+        n_("动画与多页"),
         &[Action::Pause, Action::FramePrev, Action::FrameNext],
     ),
     (
-        "编辑",
+        n_("编辑"),
         &[
             Action::EditView,
             Action::Compare,
@@ -76,7 +77,7 @@ const KEY_GROUPS: &[(&str, &[Action])] = &[
         ],
     ),
     (
-        "文件",
+        n_("文件"),
         &[
             Action::Open,
             Action::NewWindow,
@@ -100,7 +101,7 @@ const KEY_GROUPS: &[(&str, &[Action])] = &[
         ],
     ),
     (
-        "其他",
+        n_("其他"),
         &[
             Action::ShowMenu,
             Action::Palette,
@@ -114,87 +115,87 @@ const KEY_GROUPS: &[(&str, &[Action])] = &[
 
 /// 清单里各命令的叫法：比命令表里的说明短，两栏排版时名称那一栏才不会被撑宽。
 /// 表里没有的命令（用户给别的命令绑了鼠标）退回命令自己的说明。
-const SHORT: &[(Action, &str)] = &[
-    (Action::Prev, "上一张"),
-    (Action::Next, "下一张"),
-    (Action::First, "第一张"),
-    (Action::Last, "最后一张"),
-    (Action::PrevFolder, "上一个文件夹"),
-    (Action::NextFolder, "下一个文件夹"),
-    (Action::FileList, "文件列表"),
-    (Action::Strip, "缩略图条"),
-    (Action::Gallery, "画廊"),
-    (Action::ZoomIn, "放大"),
-    (Action::ZoomOut, "缩小"),
-    (Action::Fit, "适应窗口 / 实际大小"),
-    (Action::Actual, "实际大小 100%"),
-    (Action::FitWidth, "适应宽度"),
-    (Action::FitHeight, "适应高度"),
-    (Action::Fill, "填满窗口"),
-    (Action::PanLeft, "向左平移"),
-    (Action::PanRight, "向右平移"),
-    (Action::PanUp, "向上平移"),
-    (Action::PanDown, "向下平移"),
-    (Action::Fullscreen, "全屏"),
-    (Action::Slideshow, "幻灯片"),
-    (Action::OnTop, "窗口置顶"),
-    (Action::CenterWindow, "窗口居中"),
-    (Action::Info, "信息条"),
-    (Action::Exif, "详细信息"),
-    (Action::PickColor, "取色"),
-    (Action::ChannelNext, "颜色通道"),
-    (Action::Pause, "暂停 / 继续"),
-    (Action::FramePrev, "上一帧 / 页"),
-    (Action::FrameNext, "下一帧 / 页"),
-    (Action::EditView, "编辑视图"),
-    (Action::Compare, "对比"),
-    (Action::SetReference, "设为对比参照"),
-    (Action::ClearReference, "取消对比参照"),
-    (Action::CompareWith, "与另一张图对比"),
-    (Action::RotateLeft, "向左旋转"),
-    (Action::RotateRight, "向右旋转"),
-    (Action::RotateAny, "任意角度旋转"),
-    (Action::FlipH, "水平翻转"),
-    (Action::FlipV, "垂直翻转"),
-    (Action::Crop, "裁剪"),
-    (Action::Resize, "缩放图像"),
-    (Action::Adjust, "色彩校正"),
-    (Action::Undo, "撤销"),
-    (Action::Redo, "重做"),
-    (Action::Open, "打开"),
-    (Action::NewWindow, "新窗口"),
-    (Action::Paste, "从剪贴板打开"),
-    (Action::Reload, "重新载入"),
-    (Action::Save, "另存为"),
-    (Action::SaveOver, "覆盖保存"),
-    (Action::Convert, "批量转换"),
-    (Action::Ocr, "识别文字"),
-    (Action::Pin, "贴图"),
-    (Action::PinClipboard, "贴剪贴板里的图"),
-    (Action::Copy, "复制图像"),
-    (Action::CopyFile, "复制文件"),
-    (Action::CutFile, "剪切文件"),
-    (Action::CopyPath, "复制路径"),
-    (Action::Properties, "文件属性"),
-    (Action::Rename, "重命名"),
-    (Action::BatchRename, "批量重命名"),
-    (Action::Delete, "删除"),
-    (Action::Print, "打印"),
-    (Action::ShowMenu, "弹出菜单"),
-    (Action::Palette, "命令面板"),
-    (Action::Settings, "设置"),
-    (Action::Help, "这一页"),
-    (Action::Escape, "退出全屏 / 退出程序"),
-    (Action::Close, "退出程序"),
+const SHORT: &[(Action, Msg)] = &[
+    (Action::Prev, n_("上一张")),
+    (Action::Next, n_("下一张")),
+    (Action::First, n_("第一张")),
+    (Action::Last, n_("最后一张")),
+    (Action::PrevFolder, n_("上一个文件夹")),
+    (Action::NextFolder, n_("下一个文件夹")),
+    (Action::FileList, n_("文件列表")),
+    (Action::Strip, n_("缩略图条")),
+    (Action::Gallery, n_("画廊")),
+    (Action::ZoomIn, n_("放大")),
+    (Action::ZoomOut, n_("缩小")),
+    (Action::Fit, n_("适应窗口 / 实际大小")),
+    (Action::Actual, n_("实际大小 100%")),
+    (Action::FitWidth, n_("适应宽度")),
+    (Action::FitHeight, n_("适应高度")),
+    (Action::Fill, n_("填满窗口")),
+    (Action::PanLeft, n_("向左平移")),
+    (Action::PanRight, n_("向右平移")),
+    (Action::PanUp, n_("向上平移")),
+    (Action::PanDown, n_("向下平移")),
+    (Action::Fullscreen, n_("全屏")),
+    (Action::Slideshow, n_("幻灯片")),
+    (Action::OnTop, n_("窗口置顶")),
+    (Action::CenterWindow, n_("窗口居中")),
+    (Action::Info, n_("信息条")),
+    (Action::Exif, n_("详细信息")),
+    (Action::PickColor, n_("取色")),
+    (Action::ChannelNext, n_("颜色通道")),
+    (Action::Pause, n_("暂停 / 继续")),
+    (Action::FramePrev, n_("上一帧 / 页")),
+    (Action::FrameNext, n_("下一帧 / 页")),
+    (Action::EditView, n_("编辑视图")),
+    (Action::Compare, n_("对比")),
+    (Action::SetReference, n_("设为对比参照")),
+    (Action::ClearReference, n_("取消对比参照")),
+    (Action::CompareWith, n_("与另一张图对比")),
+    (Action::RotateLeft, n_("向左旋转")),
+    (Action::RotateRight, n_("向右旋转")),
+    (Action::RotateAny, n_("任意角度旋转")),
+    (Action::FlipH, n_("水平翻转")),
+    (Action::FlipV, n_("垂直翻转")),
+    (Action::Crop, n_("裁剪")),
+    (Action::Resize, n_("缩放图像")),
+    (Action::Adjust, n_("色彩校正")),
+    (Action::Undo, n_("撤销")),
+    (Action::Redo, n_("重做")),
+    (Action::Open, n_("打开")),
+    (Action::NewWindow, n_("新窗口")),
+    (Action::Paste, n_("从剪贴板打开")),
+    (Action::Reload, n_("重新载入")),
+    (Action::Save, n_("另存为")),
+    (Action::SaveOver, n_("覆盖保存")),
+    (Action::Convert, n_("批量转换")),
+    (Action::Ocr, n_("识别文字")),
+    (Action::Pin, n_("贴图")),
+    (Action::PinClipboard, n_("贴剪贴板里的图")),
+    (Action::Copy, n_("复制图像")),
+    (Action::CopyFile, n_("复制文件")),
+    (Action::CutFile, n_("剪切文件")),
+    (Action::CopyPath, n_("复制路径")),
+    (Action::Properties, n_("文件属性")),
+    (Action::Rename, n_("重命名")),
+    (Action::BatchRename, n_("批量重命名")),
+    (Action::Delete, n_("删除")),
+    (Action::Print, n_("打印")),
+    (Action::ShowMenu, n_("弹出菜单")),
+    (Action::Palette, n_("命令面板")),
+    (Action::Settings, n_("设置")),
+    (Action::Help, n_("这一页")),
+    (Action::Escape, n_("退出全屏 / 退出程序")),
+    (Action::Close, n_("退出程序")),
 ];
 
 /// 不能在设置里改的鼠标操作（位置触发的界面行为）：（名称，内容）。
-const FIXED_MOUSE: &[(&str, &str)] = &[
-    ("拖进窗口", "文件、文件夹或压缩包：打开它"),
-    ("指针碰到顶边", "露出工具栏，离开后自己收起"),
+const FIXED_MOUSE: &[(Msg, Msg)] = &[
+    (n_("拖进窗口"), n_("文件、文件夹或压缩包：打开它")),
+    (n_("指针碰到顶边"), n_("露出工具栏，离开后自己收起")),
     (
-        "指针到右上角",
-        "图比窗口大时弹出导航小窗：在小窗里拖动来滚动，按住右键上下拖动来缩放",
+        n_("指针到右上角"),
+        n_("图比窗口大时弹出导航小窗：在小窗里拖动来滚动，按住右键上下拖动来缩放"),
     ),
 ];
 
@@ -207,7 +208,7 @@ pub(crate) fn short_name(action: Action) -> Option<&'static str> {
     SHORT
         .iter()
         .find(|(a, _)| *a == action)
-        .map(|&(_, name)| name)
+        .map(|&(_, name)| name.tr())
 }
 
 /// 鼠标触发在“鼠标一组”里的排位：先按种类（滚轮在前，然后是左键、双击、右键、中键、侧键），
@@ -218,14 +219,14 @@ type Rank = (u8, usize);
 fn mouse_name(trigger: &Trigger) -> Option<(Rank, String)> {
     let (rank, mods, what) = match trigger {
         Trigger::Key(..) => return None,
-        Trigger::Wheel(Wheel::Up, mods) => (0, mods, "滚轮向上"),
-        Trigger::Wheel(Wheel::Down, mods) => (1, mods, "滚轮向下"),
-        Trigger::Click(Button::Left, mods) => (2, mods, "左键"),
-        Trigger::DoubleClick(mods) => (3, mods, "左键双击"),
-        Trigger::Click(Button::Right, mods) => (4, mods, "右键"),
-        Trigger::Click(Button::Middle, mods) => (5, mods, "中键"),
-        Trigger::Click(Button::Back, mods) => (6, mods, "侧键（后退）"),
-        Trigger::Click(Button::Forward, mods) => (7, mods, "侧键（前进）"),
+        Trigger::Wheel(Wheel::Up, mods) => (0, mods, tr("滚轮向上")),
+        Trigger::Wheel(Wheel::Down, mods) => (1, mods, tr("滚轮向下")),
+        Trigger::Click(Button::Left, mods) => (2, mods, tr("左键")),
+        Trigger::DoubleClick(mods) => (3, mods, tr("左键双击")),
+        Trigger::Click(Button::Right, mods) => (4, mods, tr("右键")),
+        Trigger::Click(Button::Middle, mods) => (5, mods, tr("中键")),
+        Trigger::Click(Button::Back, mods) => (6, mods, tr("侧键（后退）")),
+        Trigger::Click(Button::Forward, mods) => (7, mods, tr("侧键（前进）")),
     };
     let held = [mods.ctrl, mods.shift, mods.alt, mods.logo]
         .into_iter()
@@ -235,14 +236,14 @@ fn mouse_name(trigger: &Trigger) -> Option<(Rank, String)> {
 }
 
 /// 拖框放大的说法（配置里的拖动角色与按住主修饰键的拖动都用它）。
-const ZOOM_REGION_TEXT: &str = "拖出一个框，放大到框里的区域（拖的时候按 Esc 取消）";
+const ZOOM_REGION_TEXT: Msg = n_("拖出一个框，放大到框里的区域（拖的时候按 Esc 取消）");
 
 /// 拖动的含义；什么也不做的不列。
 fn drag_text(role: DragRole) -> Option<&'static str> {
     match role {
-        DragRole::MoveWindow => Some("移动窗口（全屏时滚动图像）"),
-        DragRole::Pan => Some("滚动图像（图比窗口大时）"),
-        DragRole::ZoomRegion => Some(ZOOM_REGION_TEXT),
+        DragRole::MoveWindow => Some(tr("移动窗口（全屏时滚动图像）")),
+        DragRole::Pan => Some(tr("滚动图像（图比窗口大时）")),
+        DragRole::ZoomRegion => Some(ZOOM_REGION_TEXT.tr()),
         DragRole::Nothing => None,
     }
 }
@@ -281,31 +282,34 @@ fn click_rows(keymap: &Keymap) -> Vec<Row> {
 
 fn mouse_group(keymap: &Keymap) -> Group {
     let mut rows = Vec::new();
-    for (button, label) in [(Button::Left, "左键拖动"), (Button::Right, "右键拖动")] {
+    for (button, label) in [
+        (Button::Left, tr("左键拖动")),
+        (Button::Right, tr("右键拖动")),
+    ] {
         if let Some(text) = drag_text(keymap.drag(button)) {
             rows.push(row(label, text.to_string()));
         }
     }
     // 按住主修饰键拖左键，总是拖框放大，不在配置里；左键拖动本来就是它时不再重复
     if keymap.drag(Button::Left) != DragRole::ZoomRegion {
-        let label = format!("{}左键拖动", Mods::primary().prefix());
+        let label = tr_fmt!("{}左键拖动", Mods::primary().prefix());
         rows.push(row(&label, ZOOM_REGION_TEXT.to_string()));
     }
     rows.extend(click_rows(keymap));
     rows.extend(
         FIXED_MOUSE
             .iter()
-            .map(|(label, value)| row(label, (*value).to_string())),
+            .map(|(label, value)| row(label.tr(), value.tr().to_string())),
     );
     // 拖窗口的角来缩放：macOS 上没有这项功能
     if cfg!(not(target_os = "macos")) {
         rows.push(row(
-            "拖窗口的角",
-            "图跟着缩放，松手后窗口收成图的形状（设置里可关）".to_string(),
+            tr("拖窗口的角"),
+            tr("图跟着缩放，松手后窗口收成图的形状（设置里可关）").to_string(),
         ));
     }
     Group {
-        title: "鼠标",
+        title: tr("鼠标"),
         plot: None,
         rows,
     }
@@ -333,36 +337,59 @@ fn key_group(keymap: &Keymap, title: &'static str, actions: &[Action]) -> Option
 
 /// 最后一组：怎么再看这一页、怎么关、键位在哪里改。
 fn tips_group(keymap: &Keymap) -> Group {
+    // 提到别处界面上的字（菜单项、设置页的名字）时用占位符引用同一个原文：译文跟着那里的叫法走，
+    // 不会出现“引导页让你找‘A’，菜单里却叫‘B’”
     let again = match keymap.hint(Action::Help) {
-        Some(key) => format!("按 {key}，或右键菜单里的“操作一览”"),
-        None => "右键菜单里的“操作一览”".to_string(),
+        Some(key) => tr_fmt!(
+            "按 {key}，或右键菜单里的“{menu}”",
+            menu = tr("操作一览"),
+            key = key
+        ),
+        None => tr_fmt!("右键菜单里的“{menu}”", menu = tr("操作一览")),
     };
     let settings = match keymap.hint(Action::Settings) {
-        Some(key) => format!("按 {key} 打开设置，在“快捷键”页里改（鼠标的写法也在那里）"),
-        None => "右键菜单里的“设置…”，在“快捷键”页里改（鼠标的写法也在那里）".to_string(),
+        Some(key) => tr_fmt!(
+            "按 {key} 打开设置，在“{page}”页里改（鼠标的写法也在那里）",
+            page = tr("快捷键"),
+            key = key
+        ),
+        None => tr_fmt!(
+            "右键菜单里的“{menu}”，在“{page}”页里改（鼠标的写法也在那里）",
+            menu = tr("设置…"),
+            page = tr("快捷键")
+        ),
     };
     let mut rows = vec![
-        row("再看这一页", again),
-        row("关闭", "Esc".to_string()),
-        row("改键位", settings),
+        row(tr("再看这一页"), again),
+        row(tr("关闭"), "Esc".to_string()),
+        row(tr("改键位"), settings),
     ];
     // 设为默认看图软件：各系统有各系统的说法
-    rows.push(row("默认看图软件", default_viewer_tip().to_string()));
+    rows.push(row(tr("默认看图软件"), default_viewer_tip()));
     Group {
-        title: "提示",
+        title: tr("提示"),
         plot: None,
         rows,
     }
 }
 
 /// 怎么把 pikna 设成默认看图软件。
-fn default_viewer_tip() -> &'static str {
+fn default_viewer_tip() -> String {
     if cfg!(windows) {
-        "右键菜单里的“设为默认看图软件…”：勾上格式点一下；系统不收就退回设置页，在那里点选"
+        tr_fmt!(
+            "右键菜单里的“{menu}”：勾上格式点一下；系统不收就退回设置页，在那里点选",
+            menu = tr("设为默认看图软件…")
+        )
     } else if cfg!(target_os = "macos") {
-        "右键菜单里的“设为默认看图软件”会说明在访达里怎么设（默认程序归访达管）"
+        tr_fmt!(
+            "右键菜单里的“{menu}”会说明在访达里怎么设（默认程序归访达管）",
+            menu = tr("设为默认看图软件")
+        )
     } else {
-        "右键菜单里的“设为默认看图软件”，点一下就设好"
+        tr_fmt!(
+            "右键菜单里的“{menu}”，点一下就设好",
+            menu = tr("设为默认看图软件")
+        )
     }
 }
 
@@ -372,7 +399,7 @@ pub fn sheet(keymap: &Keymap) -> Sheet {
     groups.extend(
         KEY_GROUPS
             .iter()
-            .filter_map(|(title, actions)| key_group(keymap, title, actions)),
+            .filter_map(|(title, actions)| key_group(keymap, title.tr(), actions)),
     );
     groups.push(tips_group(keymap));
     Sheet { groups }

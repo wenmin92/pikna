@@ -1,0 +1,119 @@
+# 英文语言包：原文（中文）TAB 译文，每行一条。`\n`、`\t`、`\\` 是转义；译文留空表示还没翻译。
+# 第三列起是给译者看的备注，不进包。以 # 开头的行是注释。
+鼠标	Mouse
+翻页	Navigation
+缩放与视图	Zoom & view
+动画与多页	Animation & pages
+编辑	Edit
+文件	File
+其他	Other
+上一张	Previous image
+下一张	Next image
+第一张	First image
+最后一张	Last image
+上一个文件夹	Previous folder
+下一个文件夹	Next folder
+文件列表	File list
+缩略图条	Thumbnail strip
+画廊	Gallery
+放大	Zoom in
+缩小	Zoom out
+适应窗口 / 实际大小	Fit / actual size
+实际大小 100%	Actual size 100%
+适应宽度	Fit width
+适应高度	Fit height
+填满窗口	Fill window
+向左平移	Pan left
+向右平移	Pan right
+向上平移	Pan up
+向下平移	Pan down
+全屏	Fullscreen
+幻灯片	Slideshow
+窗口置顶	Always on top
+窗口居中	Center window
+信息条	Info bar
+详细信息	Details
+取色	Pick color
+颜色通道	Color channel
+暂停 / 继续	Pause / Resume
+上一帧 / 页	Previous frame / page
+下一帧 / 页	Next frame / page
+编辑视图	Edit view
+对比	Compare
+设为对比参照	Set as reference
+取消对比参照	Clear reference
+与另一张图对比	Compare with image
+向左旋转	Rotate left
+向右旋转	Rotate right
+任意角度旋转	Rotate by angle
+水平翻转	Flip horizontally
+垂直翻转	Flip vertically
+裁剪	Crop
+缩放图像	Resize image
+色彩校正	Color correction
+撤销	Undo
+重做	Redo
+打开	Open
+新窗口	New window
+从剪贴板打开	Open from clipboard
+重新载入	Reload
+另存为	Save as
+覆盖保存	Overwrite file
+批量转换	Batch convert
+识别文字	Recognize text
+贴图	Pin image
+贴剪贴板里的图	Pin clipboard image
+复制图像	Copy image
+复制文件	Copy file
+剪切文件	Cut file
+复制路径	Copy path
+文件属性	File properties
+重命名	Rename
+批量重命名	Batch rename
+删除	Delete
+打印	Print
+弹出菜单	Show menu
+命令面板	Command palette
+设置	Settings
+这一页	This page
+退出全屏 / 退出程序	Exit fullscreen / Quit
+退出程序	Quit
+拖进窗口	Drop onto window
+文件、文件夹或压缩包：打开它	A file, folder or archive: opens it
+指针碰到顶边	Pointer at top edge
+露出工具栏，离开后自己收起	Shows the toolbar; it hides again when the pointer leaves
+指针到右上角	Pointer at top-right
+图比窗口大时弹出导航小窗：在小窗里拖动来滚动，按住右键上下拖动来缩放	When the image is larger than the window, a navigator pops up: drag in it to pan, or hold the right button and drag up or down to zoom
+滚轮向上	Wheel up
+滚轮向下	Wheel down
+左键	Left click
+左键双击	Left double-click
+右键	Right click
+中键	Middle click
+侧键（后退）	Back button
+侧键（前进）	Forward button
+拖出一个框，放大到框里的区域（拖的时候按 Esc 取消）	Drag out a box to zoom into that area (press Esc while dragging to cancel)
+移动窗口（全屏时滚动图像）	Move the window (pans the image in fullscreen)
+滚动图像（图比窗口大时）	Pan the image (when it is larger than the window)
+左键拖动	Left-drag
+右键拖动	Right-drag
+{}左键拖动	{}Left-drag
+拖窗口的角	Drag a window corner
+图跟着缩放，松手后窗口收成图的形状（设置里可关）	The image scales with it, and when you let go the window snaps to the image’s shape (can be turned off in Settings)
+按 {key}，或右键菜单里的“{menu}”	Press {key}, or use “{menu}” in the right-click menu
+操作一览	Controls
+右键菜单里的“{menu}”	Use “{menu}” in the right-click menu
+按 {key} 打开设置，在“{page}”页里改（鼠标的写法也在那里）	Press {key} to open Settings, then change them on the “{page}” page (mouse bindings are there too)
+快捷键	Shortcuts
+右键菜单里的“{menu}”，在“{page}”页里改（鼠标的写法也在那里）	Use “{menu}” in the right-click menu, then change them on the “{page}” page (mouse bindings are there too)
+设置…	Settings…
+再看这一页	Show this page again
+关闭	Close
+改键位	Change keys
+默认看图软件	Default viewer
+提示	Tips
+右键菜单里的“{menu}”：勾上格式点一下；系统不收就退回设置页，在那里点选	Use “{menu}” in the right-click menu: tick the formats and click once. If Windows won’t accept it, you’re taken to its settings page to pick them there
+设为默认看图软件…	Set as default viewer…
+右键菜单里的“{menu}”会说明在访达里怎么设（默认程序归访达管）	“{menu}” in the right-click menu explains how to set it in Finder (Finder manages default apps)
+设为默认看图软件	Set as default viewer
+右键菜单里的“{menu}”，点一下就设好	Use “{menu}” in the right-click menu: one click and it’s done

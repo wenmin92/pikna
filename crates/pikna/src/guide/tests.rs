@@ -1,5 +1,7 @@
 use super::*;
 use crate::config::Config;
+use crate::i18n::tests::has_han;
+use crate::i18n::{lookup, with_lang, Lang};
 
 /// 各系统的主修饰键在清单里的写法（默认键位里的 `Mod+` 就是它）。
 fn primary() -> &'static str {
@@ -323,7 +325,7 @@ fn every_command_the_list_names_exists_and_has_a_deliberate_short_name() {
     }
     for (action, name) in SHORT {
         assert!(
-            name.chars().count() <= 11,
+            name.zh().chars().count() <= 11,
             "“{name}”（{}）太长：会把名称那一栏撑宽，挤占内容",
             action.name()
         );
@@ -378,4 +380,193 @@ fn the_only_default_keys_left_off_the_list_are_the_rare_ones() {
         ],
         "这些命令有默认键，却没有进清单；{listed:?}"
     );
+}
+
+// ───────────── 英文界面 ─────────────
+
+/// 清单里所有的文字：组名、行名与内容。
+fn all_text(list: &Sheet) -> Vec<&str> {
+    let mut out = Vec::new();
+    for group in &list.groups {
+        out.push(group.title);
+        for row in &group.rows {
+            out.push(&row.label);
+            out.push(&row.value);
+        }
+    }
+    out
+}
+
+/// 几种有代表性的键位：默认的；这一页与设置的键都取消了（只剩菜单这条路的句子）；
+/// 左键绑了命令（鼠标触发的八种叫法就全用上了）；拖动换了角色。
+fn representative_keymaps() -> Vec<Keymap> {
+    vec![
+        Keymap::defaults(),
+        keymap_of("[keys]\n\"F1\" = \"\"\n\"?\" = \"\"\n\"Mod+,\" = \"\"\n"),
+        keymap_of("[keys]\n\"mouse:left\" = \"crop\"\n\"Mod+mouse:left\" = \"flip-h\"\n"),
+        keymap_of(
+            "[keys]\n\"mouse:left-drag\" = \"zoom-region\"\n\"mouse:right-drag\" = \"move-window\"\n",
+        ),
+        keymap_of("[keys]\n\"mouse:left-drag\" = \"pan\"\n"),
+    ]
+}
+
+#[test]
+fn the_english_sheet_has_no_chinese_left_in_it() {
+    with_lang(Lang::En, || {
+        for keymap in representative_keymaps() {
+            let list = sheet(&keymap);
+            for text in all_text(&list) {
+                assert!(!has_han(text), "英文清单里留着汉字：{text:?}");
+            }
+        }
+    });
+}
+
+#[test]
+fn every_text_in_the_tables_has_an_english_translation() {
+    // 清单里没出现的命令也不能漏：直接查表里的每一条
+    let mut missing = Vec::new();
+    let mut check = |zh: &str| {
+        if lookup(Lang::En, zh).is_none() {
+            missing.push(zh.to_string());
+        }
+    };
+    for (title, _) in KEY_GROUPS {
+        check(title.zh());
+    }
+    for (_, name) in SHORT {
+        check(name.zh());
+    }
+    for (label, text) in FIXED_MOUSE {
+        check(label.zh());
+        check(text.zh());
+    }
+    check(ZOOM_REGION_TEXT.zh());
+    assert_eq!(missing, Vec::<String>::new(), "这些原文没有英文译文");
+}
+
+#[test]
+fn the_english_sheet_has_the_same_shape_as_the_chinese_one() {
+    for keymap in representative_keymaps() {
+        let zh = sheet(&keymap);
+        let en = with_lang(Lang::En, || sheet(&keymap));
+        assert_eq!(zh.groups.len(), en.groups.len());
+        for (z, e) in zh.groups.iter().zip(&en.groups) {
+            assert_eq!(z.rows.len(), e.rows.len(), "“{}”这一组的行数变了", z.title);
+        }
+        // 键盘那几组：按键本身不分语言，行的内容两边一样
+        for (z, e) in zh.groups.iter().zip(&en.groups).skip(1) {
+            if z.title == "提示" {
+                continue;
+            }
+            let keys = |g: &Group| g.rows.iter().map(|r| r.value.clone()).collect::<Vec<_>>();
+            assert_eq!(keys(z), keys(e), "“{}”里的按键不该随语言变", z.title);
+        }
+    }
+}
+
+#[test]
+fn the_english_sheet_reads_right() {
+    with_lang(Lang::En, || {
+        let list = sheet(&Keymap::defaults());
+        assert_eq!(
+            titles(&list),
+            [
+                "Mouse",
+                "Navigation",
+                "Zoom & view",
+                "Animation & pages",
+                "Edit",
+                "File",
+                "Other",
+                "Tips"
+            ]
+        );
+        let mouse = group(&list, "Mouse");
+        // 最容易被错过的一条
+        assert_eq!(
+            value(mouse, "Right-drag"),
+            Some("Pan the image (when it is larger than the window)")
+        );
+        assert_eq!(
+            value(mouse, "Left-drag"),
+            Some("Move the window (pans the image in fullscreen)")
+        );
+        assert_eq!(
+            value(mouse, "Zoom in"),
+            Some(format!("Wheel up  {}Wheel up", primary()).as_str()),
+            "不带修饰键的写在前面，修饰键的前缀照旧"
+        );
+        assert_eq!(
+            value(mouse, "Exit fullscreen / Quit"),
+            Some("Left double-click")
+        );
+        assert_eq!(value(mouse, "Show menu"), Some("Right click"));
+        assert_eq!(value(mouse, "Fit / actual size"), Some("Middle click"));
+        assert_eq!(value(mouse, "Previous image"), Some("Back button"));
+        assert_eq!(value(mouse, "Next image"), Some("Forward button"));
+        let region = format!("{}Left-drag", primary());
+        let text = value(mouse, &region).expect("按住主修饰键拖左键是内置的");
+        assert!(text.contains("zoom into that area"), "{text}");
+        assert!(text.contains("Esc"), "取消的办法要写明：{text}");
+        assert_eq!(
+            value(group(&list, "Navigation"), "Previous image"),
+            Some("←  PgUp  Backspace")
+        );
+    });
+}
+
+#[test]
+fn a_sentence_that_names_a_menu_item_uses_the_translation_of_that_menu_item() {
+    // 引导页让你去找的菜单项，叫法必须与菜单里的一致：句子里引用的是同一个原文
+    let menu_item = |zh: &'static str| with_lang(Lang::En, || tr(zh));
+    assert_eq!(menu_item("操作一览"), "Controls");
+    with_lang(Lang::En, || {
+        let list = sheet_for("[keys]\n\"F1\" = \"\"\n\"?\" = \"\"\n\"Mod+,\" = \"\"\n");
+        let tips = group(&list, "Tips");
+        let again = value(tips, "Show this page again").unwrap();
+        assert!(again.contains("“Controls”"), "{again}");
+        let change = value(tips, "Change keys").unwrap();
+        assert!(change.contains("“Settings…”"), "{change}");
+        assert!(change.contains("“Shortcuts”"), "{change}");
+
+        let list = sheet(&Keymap::defaults());
+        let again = value(group(&list, "Tips"), "Show this page again").unwrap();
+        assert_eq!(again, "Press F1, or use “Controls” in the right-click menu");
+    });
+}
+
+#[test]
+fn the_english_tip_for_the_default_viewer_names_the_menu_item_and_the_system() {
+    with_lang(Lang::En, || {
+        let list = sheet(&Keymap::defaults());
+        let tip =
+            value(group(&list, "Tips"), "Default viewer").expect("三个系统的右键菜单里都有这一项");
+        assert!(tip.contains("Set as default viewer"), "{tip}");
+        // Windows 上最后一步在系统设置页里；macOS 上归访达（Finder）管；Linux 上点一下就设好了
+        assert_eq!(tip.contains("Windows"), cfg!(windows), "{tip}");
+        assert_eq!(tip.contains("Finder"), cfg!(target_os = "macos"), "{tip}");
+    });
+}
+
+#[test]
+fn english_names_are_kept_short_enough_for_the_name_column() {
+    // 名称那一栏最多占版面的五分之二，约 11.3 个字宽；中文名最多 11 个字刚好放下。
+    // 西文字母平均约半个字宽，所以英文名最多 22 个字符；再长就会被省略号截断
+    // （实测：27 个字符的 “Pointer in top-right corner” 被截成了 “top-… corner”）
+    with_lang(Lang::En, || {
+        let mut names: Vec<(&str, &str)> = SHORT.iter().map(|(a, n)| (a.name(), n.tr())).collect();
+        names.extend(
+            FIXED_MOUSE
+                .iter()
+                .map(|(label, _)| ("固定的鼠标操作", label.tr())),
+        );
+        for (what, name) in names {
+            assert!(
+                name.chars().count() <= 22,
+                "“{name}”（{what}）太长：名称那一栏会把它截断"
+            );
+        }
+    });
 }
