@@ -52,6 +52,6 @@ Pikna 是一款小而快、不挡路的看图与格式转换软件，Rust 写的
 ## 机器与 CI
 
 - CI 全部跑在自托管的 runner 上：Windows（GNU 工具链）、Linux arm64、Linux x86_64（在 Windows 那台电脑的 WSL 里）、macOS（Apple 芯片）。Windows 与 WSL 是**同一台电脑**，出口带宽总共约 1 MB/s：别设计需要大量下载的流程，也别让这两个任务同时跑。
-- 公开仓库之前，必须先处理“自托管 runner 加 `pull_request` 触发”的安全问题，见路线图。`ci.yml` 里已经让分叉来的合并请求不上 runner，但这只是第一步，公开前的清单在 GitHub 的 Issue 里。
+- 公开仓库之前，必须先处理“自托管 runner 加 `pull_request` 触发”的安全问题，见路线图。`ci.yml` 里已经让分叉来的合并请求不上自托管 runner，并另配了一个跑在 GitHub 托管 runner 上的轻量任务（`fork-pr`，还没在真实的分叉合并请求上跑过），但这只是前两步，公开前的清单在 GitHub 的 Issue 里。
 - 两个 Linux runner 的系统很新（成品的 `.comment` 段显示 Ubuntu 26.04），成品要求 glibc 2.43，在 Ubuntu 24.04 上起不来（已实测）。在这个问题解决之前，别把 CI 的 Linux 成品当成能分发的包，也别让构建环境悄悄再升一档。
 - 产物只留 1 天；仓库私有，下载要登录。

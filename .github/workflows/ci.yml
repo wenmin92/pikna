@@ -5,8 +5,10 @@ name: CI
 #
 # 四个任务都跑在自己的机器上（自托管 runner），所以来自分叉（fork）的合并请求不调度到它们：
 # 外人提的合并请求里的 build.rs、测试、依赖都能在这些机器上执行任意代码。仓库私有的时候不会有这种
-# 合并请求，下面的条件恒成立，行为不变；公开之前还要在仓库设置里点几下，并给分叉的合并请求另配一份
-# 跑在 GitHub 托管 runner 上的检查，见 docs/roadmap.md 与 Issue #18。
+# 合并请求，下面的条件恒成立，行为不变。分叉的合并请求改由最后那个 fork-pr 任务在 GitHub 托管 runner 上
+# 检查（还没在真实的分叉合并请求上跑过）。
+# 注意：这些条件不是安全边界——合并请求跑的是它自己那份 ci.yml，改掉条件就绕过去了。真正的闸门是仓库设置里的
+# “所有外部协作者的工作流都要先批准”，公开之前必须点上，见 docs/roadmap.md 与 Issue #18。
 
 on:
   push:
@@ -373,3 +375,42 @@ jobs:
           path: stage/*
           if-no-files-found: error
           retention-days: 1
+
+  # 来自分叉（fork）的合并请求：上面四个任务的条件把它们挡在自托管 runner 之外，改在 GitHub 托管的 runner 上
+  # 做一遍轻量的检查（格式、英文化守门、静态检查、测试）。托管 runner 是用完即弃的虚拟机，外人的代码
+  # 最多毁掉它自己；这一路没有 secrets，权限只读（见顶层的 permissions），也不上传产物，不跑体积门与冒烟
+  # （那些要在我们自己的机器上量才有意义）。只在分叉的合并请求出现时才调度，仓库私有期间不消耗额度。
+  # 没有验证过：它从来没在真实的分叉合并请求上跑过，Issue #18 的验收要做这一次演练。
+  fork-pr:
+    name: Fork pull request (GitHub-hosted)
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+          rustup default stable
+
+      - name: Format
+        run: cargo fmt --all -- --check
+
+      - name: i18n tool self-test
+        run: python3 tools/i18n/migrate.py selftest
+
+      - name: i18n check
+        run: python3 tools/i18n/migrate.py check
+
+      - name: Clippy (all features)
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Clippy (no optional features)
+        run: cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings
+
+      # 托管 runner 上没有 HEIF 库与 CJK 字体，依赖它们的测试会跳过（自托管那几路用环境变量要求它们不许跳过）
+      - name: Test
+        run: cargo test --locked --workspace
