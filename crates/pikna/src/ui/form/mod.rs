@@ -664,6 +664,10 @@ pub struct Form {
     off: Vec<usize>,
     /// 被隐藏的字段（见 [`Form::set_field_hidden`]）。
     hidden: Vec<usize>,
+    /// 说明文字至少占几行：（第几个字段，行数），见 [`Form::reserve_lines`]。
+    reserved: Vec<(usize, usize)>,
+    /// 指针压着的字段（不论停用与否、有没有悬停高亮），见 [`Form::pointed`]。
+    pointed: Option<usize>,
     /// 焦点所在的文字框里，光标在窗口中的位置（上一次绘制时量的，见 [`Form::caret_rect`]）。
     caret_at: Cell<Option<Rect>>,
     /// 铺满窗口的停靠布局（见 [`Form::set_dock`]）：侧栏的宽度（em）；`None` 是平常浮在窗口里的面板。
@@ -697,6 +701,8 @@ impl Form {
             last_layout: (0, 0, 14),
             off: Vec::new(),
             hidden: Vec::new(),
+            reserved: Vec::new(),
+            pointed: None,
             caret_at: Cell::new(None),
             dock: None,
             slots: Vec::new(),
@@ -710,15 +716,18 @@ impl Form {
     }
 
     /// 换一套标题与内容（转换面板从“设置”走到“进行中”再到“完成”）：用户拖动过的位置保留，
-    /// 键盘焦点按新面板重新落位（见 [`Form::initial_focus`]），悬停与拖动的状态清掉，字段全部恢复启用、不再隐藏。
+    /// 键盘焦点按新面板重新落位（见 [`Form::initial_focus`]），悬停与拖动的状态清掉，字段全部恢复启用、
+    /// 不再隐藏，也不再预留说明文字的行数。
     pub fn replace(&mut self, title: &str, fields: Vec<Field>) {
         self.title = title.into();
         self.fields = fields;
         self.slots.clear();
         self.off.clear();
         self.hidden.clear();
+        self.reserved.clear();
         self.focus = self.initial_focus();
         self.hover = None;
+        self.pointed = None;
         self.drag = None;
         let (w, h, em) = self.last_layout;
         self.layout(w, h, em);
@@ -735,10 +744,12 @@ impl Form {
         self.slots.truncate(keep);
         self.off.retain(|&i| i < keep);
         self.hidden.retain(|&i| i < keep);
+        self.reserved.retain(|&(i, _)| i < keep);
         if self.focus.is_none_or(|f| f.field >= keep) {
             self.focus = self.initial_focus();
         }
         self.hover = None;
+        self.pointed = None;
         self.drag = None;
         let (w, h, em) = self.last_layout;
         self.layout(w, h, em);
@@ -1089,10 +1100,29 @@ impl Form {
         self.m.em
     }
 
-    /// 第 `i` 个字段是不是启用着（只有测试要核对）。
-    #[cfg(test)]
+    /// 第 `i` 个字段是不是启用着（没停用；隐藏与否另算，见 [`Form::is_hidden`]）。
     pub fn field_enabled(&self, i: usize) -> bool {
         !self.off.contains(&i)
+    }
+
+    /// 指针眼下压着第几个字段：只看位置，停用的、没有悬停高亮的（说明文字、空隙）也算；
+    /// 隐藏的字段高是 0，压不着。指针不在面板里是 `None`。工具据此在说明区里讲指针指着的那一项
+    /// ——灰着的选项最需要讲一讲为什么灰。
+    pub fn pointed(&self) -> Option<usize> {
+        self.pointed
+    }
+
+    /// 第 `i` 个字段（说明文字）至少占 `lines` 行高：文字再短也留够，面板的高度才不会随文字的长短跳；
+    /// 写长了超出的话照常撑高，不会截掉。给“指到哪一项就在这里说明哪一项”的说明区用。
+    pub fn reserve_lines(&mut self, i: usize, lines: usize) {
+        if i >= self.fields.len() {
+            return;
+        }
+        match self.reserved.iter_mut().find(|(k, _)| *k == i) {
+            Some(slot) => slot.1 = lines,
+            None => self.reserved.push((i, lines)),
+        }
+        self.relayout();
     }
 
     /// 按钮 `id` 是不是启用着（只有测试要核对）；没有这个按钮为 `None`。
@@ -1106,12 +1136,15 @@ impl Form {
 
     // ───────────── 布局 ─────────────
 
-    /// 第 `i` 个字段排布时占多高：隐藏的不占。
+    /// 第 `i` 个字段排布时占多高：隐藏的不占，预留了行数的（[`Form::reserve_lines`]）至少占那么高。
     fn height_of(&self, i: usize, field: &Field, m: &Metrics, width: i32) -> i32 {
         if self.hidden.contains(&i) {
-            0
-        } else {
-            row_height(field, m, width)
+            return 0;
+        }
+        let natural = row_height(field, m, width);
+        match self.reserved.iter().find(|(k, _)| *k == i) {
+            Some(&(_, lines)) => natural.max(m.line * lines as i32),
+            None => natural,
         }
     }
 
@@ -1274,6 +1307,12 @@ impl Form {
     #[cfg(test)]
     pub fn rect(&self) -> Rect {
         self.panel
+    }
+
+    /// 第 `i` 个字段那一行占的位置（只有测试要核对）；没有这个字段是空的。
+    #[cfg(test)]
+    pub fn field_rect(&self, i: usize) -> Rect {
+        self.rows.get(i).copied().unwrap_or_default()
     }
 
     /// 窗口至少要这么大才放得下面板（含四周的空隙）。

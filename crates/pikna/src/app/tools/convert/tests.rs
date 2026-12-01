@@ -32,7 +32,7 @@ fn panel(names: &[&str]) -> Tool {
 
 fn text_of(tool: &Tool, i: usize) -> String {
     match tool.form.field(i) {
-        Some(Field::Text(t)) => t.clone(),
+        Some(Field::Text(t) | Field::Lead(t)) => t.clone(),
         other => panic!("第 {i} 个字段不是文字：{other:?}"),
     }
 }
@@ -1331,4 +1331,131 @@ fn the_top_line_counts_pages_and_images_in_english() {
         let top = text_of(&tool, 0);
         assert!(top.contains("3 images in"), "{top}");
     });
+}
+
+// ——— 说明区：指到哪一项，就讲哪一项 ———
+
+/// 指针挪到第 `i` 个字段那一行的中间，并像窗口那样把事件交给面板。
+fn point_at(tool: &mut Tool, i: usize) {
+    let row = tool.form.field_rect(i);
+    assert!(row.h > 0, "第 {i} 个字段没有露出来，指不到");
+    let ev = tool.form.mouse_move(row.x + row.w / 2, row.y + row.h / 2);
+    tool.on_event(ev);
+}
+
+fn help(tool: &Tool) -> String {
+    text_of(tool, HELP)
+}
+
+#[test]
+fn the_help_follows_the_keyboard_focus_and_the_pointer() {
+    // 一批里有 PNG 也有 JPEG，原格式：质量、JPEG 与颜色的几行都摆着
+    let mut tool = panel(&["a.png", "b.jpg"]);
+    tool.form.layout(1024, 1400, 14);
+    // 焦点一开始在格式那一排上，它没有说明：说明区空着
+    assert_eq!(tool.form.focused(), Some(FORMAT));
+    assert_eq!(help(&tool), "");
+    // Tab 一路往下，焦点到哪一项，就讲哪一项
+    press(&mut tool, Key::Tab);
+    assert_eq!(tool.form.focused(), Some(QUALITY));
+    assert_eq!(help(&tool), explain::describe(Topic::Quality, true));
+    press(&mut tool, Key::Tab);
+    assert_eq!(help(&tool), explain::describe(Topic::SizeCap, true));
+    press(&mut tool, Key::Tab);
+    assert_eq!(help(&tool), explain::describe(Topic::Sampling, true));
+    press(&mut tool, Key::Tab);
+    assert_eq!(help(&tool), explain::describe(Topic::Progressive, true));
+    // 指针指着的优先：指到颜色数，就讲颜色数
+    point_at(&mut tool, COLORS);
+    assert_eq!(help(&tool), explain::describe(Topic::Colors, true));
+    // 指到没有说明的一项上：讲焦点所在的那一项
+    point_at(&mut tool, CONFLICT);
+    assert_eq!(help(&tool), explain::describe(Topic::Progressive, true));
+    // 指针离开面板，也回到焦点上
+    point_at(&mut tool, META);
+    assert_eq!(help(&tool), explain::describe(Topic::Metadata, true));
+    tool.form.mouse_leave();
+    tool.on_event(Event::None);
+    assert_eq!(help(&tool), explain::describe(Topic::Progressive, true));
+    // 焦点挪到没有说明的一项（“重名时”）上：说明区又空了
+    tool.form.focus_on(CONFLICT);
+    tool.on_event(Event::None);
+    assert_eq!(help(&tool), "");
+}
+
+#[test]
+fn a_greyed_option_says_why_when_the_pointer_rests_on_it() {
+    let mut tool = panel(&["a.png", "b.jpg"]);
+    tool.form.layout(1024, 1400, 14);
+    // 没勾“缩小大图”，“最长边”是灰的：说明先去勾它
+    assert!(!tool.form.field_enabled(LIMIT));
+    point_at(&mut tool, LIMIT);
+    assert_eq!(help(&tool), explain::describe(Topic::Shrink, false));
+    // 勾上之后指针没动，同一处换成它自己的说明
+    tick(&mut tool, SHRINK, true);
+    assert_eq!(help(&tool), explain::describe(Topic::Shrink, true));
+    // 没减色时抖动是灰的：说明先把颜色数调低
+    let dither = COLORS + 1;
+    assert!(!tool.form.field_enabled(dither));
+    point_at(&mut tool, dither);
+    assert_eq!(help(&tool), explain::describe(Topic::Dither, false));
+    tool.form.set_slider(COLORS, 4.0);
+    tool.on_event(Event::Changed(COLORS));
+    assert_eq!(help(&tool), explain::describe(Topic::Dither, true));
+}
+
+#[test]
+fn an_option_that_is_not_there_cannot_be_pointed_at() {
+    // 一批全是 PNG：没有 JPEG 的几行，它们那里什么也指不到
+    let mut tool = panel(&["a.png", "b.png"]);
+    tool.form.layout(1024, 1400, 14);
+    assert!(tool.form.is_hidden(QUALITY));
+    assert_eq!(tool.form.field_rect(QUALITY).h, 0);
+    point_at(&mut tool, COLORS);
+    assert_eq!(help(&tool), explain::describe(Topic::Colors, true));
+    // 选了 JPG：质量露出来，指得到了
+    choose_format(&mut tool, "jpg");
+    tool.form.layout(1024, 1400, 14);
+    point_at(&mut tool, QUALITY);
+    assert_eq!(help(&tool), explain::describe(Topic::Quality, true));
+}
+
+#[test]
+fn what_the_help_says_never_changes_the_height_of_the_panel() {
+    for lang in [Lang::Zh, Lang::En] {
+        with_lang(lang, || {
+            let mut tool = panel(&["a.png", "b.jpg"]);
+            tool.form.layout(1280, 1400, 14);
+            let height = tool.form.rect().h;
+            let mut too_long = Vec::new();
+            for (topic, usable, text) in explain::all() {
+                // 英文界面里不留汉字，中文界面里写的是中文
+                assert_eq!(
+                    has_cjk(text),
+                    lang == Lang::Zh,
+                    "{lang:?} {topic:?}：{text}"
+                );
+                tool.form.set_text(HELP, text);
+                tool.form.layout(1280, 1400, 14);
+                if tool.form.rect().h != height {
+                    too_long.push(format!("{topic:?} {usable}：{text}"));
+                }
+            }
+            assert!(
+                too_long.is_empty(),
+                "{lang:?}：这些说明写得超出了预留的行数：\n{}",
+                too_long.join("\n")
+            );
+        });
+    }
+}
+
+#[test]
+fn the_help_has_its_lines_reserved_before_anything_is_said() {
+    let tool = panel(&["a.png"]);
+    let (help_h, note_h) = (tool.form.field_rect(HELP).h, tool.form.field_rect(NOTE).h);
+    // 中文说明区两行，底下的说明固定三行
+    assert_eq!(explain::lines(), 2);
+    assert_eq!(help_h * NOTE_LINES as i32, note_h * explain::lines() as i32);
+    with_lang(Lang::En, || assert_eq!(explain::lines(), 3));
 }

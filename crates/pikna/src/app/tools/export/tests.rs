@@ -6,6 +6,8 @@ use super::*;
 use crate::codec::{Decoded, Frame};
 use crate::edit::EditOp;
 use crate::encode::{PngLevel, Sampling};
+use crate::i18n::tests::has_cjk;
+use crate::i18n::{with_lang, Lang};
 use crate::meta::testkit::icc_profile;
 use crate::meta::Metadata;
 use crate::origin::Origin;
@@ -1585,5 +1587,132 @@ fn a_real_measurement_of_a_png_or_gif_counts_the_comment_too() {
             Some(comment.as_str()),
             "{format:?}"
         );
+    }
+}
+
+// ——— 说明区：指到哪一项，就讲哪一项 ———
+
+/// 指针挪到第 `i` 个字段那一行的中间，并像窗口那样把事件交给面板。
+fn point_at(tool: &mut Tool, i: usize) {
+    let row = tool.form.field_rect(i);
+    assert!(row.h > 0, "第 {i} 个字段没有露出来，指不到");
+    let ev = tool.form.mouse_move(row.x + row.w / 2, row.y + row.h / 2);
+    tool.on_event(ev);
+}
+
+/// 按一下 Tab，并像窗口那样把事件交给面板。
+fn tab(tool: &mut Tool) {
+    let ev = tool.form.key(Key::Tab, Mods::default());
+    tool.on_event(ev);
+}
+
+fn help(tool: &Tool) -> String {
+    text(tool, state_of(tool).rows.help)
+}
+
+#[test]
+fn the_help_follows_the_keyboard_focus_and_the_pointer() {
+    let mut tool = open_with(tagged(40, 30), Format::Jpeg, None);
+    tool.form.layout(1024, 1400, 14);
+    // 焦点一开始在格式那一排上，它没有说明：说明区空着
+    assert_eq!(tool.form.focused(), Some(FORMAT));
+    assert_eq!(help(&tool), "");
+    tab(&mut tool);
+    assert_eq!(tool.form.focused(), Some(QUALITY));
+    assert_eq!(help(&tool), explain::describe(Topic::Quality, true));
+    tab(&mut tool);
+    assert_eq!(help(&tool), explain::describe(Topic::SizeCap, true));
+    tab(&mut tool);
+    assert_eq!(help(&tool), explain::describe(Topic::Sampling, true));
+    // 指针指着的优先；指到没有说明的一项（预览）上，讲焦点所在的
+    point_at(&mut tool, META);
+    assert_eq!(help(&tool), explain::describe(Topic::Metadata, true));
+    point_at(&mut tool, PREVIEW);
+    assert_eq!(help(&tool), explain::describe(Topic::Sampling, true));
+    // 换成 PNG：JPEG 的几行不在了，颜色的几行出来；指着颜色数就讲颜色数
+    choose(&mut tool, png());
+    tool.form.layout(1024, 1400, 14);
+    point_at(&mut tool, COLORS);
+    assert_eq!(help(&tool), explain::describe(Topic::Colors, true));
+    point_at(&mut tool, LEVEL);
+    assert_eq!(help(&tool), explain::describe(Topic::PngLevel, true));
+}
+
+#[test]
+fn a_greyed_option_says_why_when_the_pointer_rests_on_it() {
+    // 这张图没有 EXIF、色彩配置：“保留 EXIF”是灰的，说明讲它为什么灰
+    let mut tool = open_with(Arc::new(picture::blank(40, 30)), Format::Jpeg, None);
+    tool.form.layout(1024, 1400, 14);
+    assert!(!tool.form.field_enabled(META));
+    point_at(&mut tool, META);
+    assert_eq!(help(&tool), explain::describe(Topic::Metadata, false));
+    // 带着 EXIF 的图：同一处讲它是什么
+    let mut tool = open_with(tagged(40, 30), Format::Jpeg, None);
+    tool.form.layout(1024, 1400, 14);
+    point_at(&mut tool, META);
+    assert_eq!(help(&tool), explain::describe(Topic::Metadata, true));
+    // 存成 PNG，没减色时抖动是灰的：说明先把颜色数调低；调低之后同一处换成它自己的说明
+    choose(&mut tool, png());
+    tool.form.layout(1024, 1400, 14);
+    assert!(!tool.form.field_enabled(DITHER));
+    point_at(&mut tool, DITHER);
+    assert_eq!(help(&tool), explain::describe(Topic::Dither, false));
+    tool.form.set_slider(COLORS, 3.0);
+    tool.on_event(Event::Changed(COLORS));
+    assert_eq!(help(&tool), explain::describe(Topic::Dither, true));
+}
+
+#[test]
+fn lossless_saving_greys_the_recompression_options_and_explains_itself() {
+    let mut tool = open_with(from_jpeg(40, 30), Format::Jpeg, None);
+    tool.form.layout(1024, 1400, 14);
+    point_at(&mut tool, LOSSLESS);
+    assert_eq!(help(&tool), explain::describe(Topic::Lossless, true));
+    // 无损保存时质量与另外三项是灰的：说明讲为什么用不上
+    for row in [L_QUALITY, L_LIMIT, L_LIMIT + 1, L_LIMIT + 2] {
+        assert!(!tool.form.field_enabled(row), "第 {row} 行");
+        point_at(&mut tool, row);
+        let text = help(&tool);
+        assert!(
+            text.contains("无损保存"),
+            "第 {row} 行该说明是无损保存的缘故：{text}"
+        );
+    }
+    // 取消勾选：同一处换成它自己的说明
+    set_lossless(&mut tool, false);
+    assert_eq!(help(&tool), explain::describe(Topic::Progressive, true));
+    point_at(&mut tool, L_QUALITY);
+    assert_eq!(help(&tool), explain::describe(Topic::Quality, true));
+}
+
+#[test]
+fn what_the_help_says_never_changes_the_height_of_the_panel() {
+    for lang in [Lang::Zh, Lang::En] {
+        with_lang(lang, || {
+            // 摆得最满的一种：有“无损保存”那一行的 JPEG
+            let mut tool = open_with(from_jpeg(40, 30), Format::Jpeg, None);
+            tool.form.layout(1280, 1400, 14);
+            let help_row = state_of(&tool).rows.help;
+            let height = tool.form.rect().h;
+            let mut too_long = Vec::new();
+            for (topic, usable, text) in explain::all() {
+                // 英文界面里不留汉字，中文界面里写的是中文
+                assert_eq!(
+                    has_cjk(text),
+                    lang == Lang::Zh,
+                    "{lang:?} {topic:?}：{text}"
+                );
+                tool.form.set_text(help_row, text);
+                tool.form.layout(1280, 1400, 14);
+                if tool.form.rect().h != height {
+                    too_long.push(format!("{topic:?} {usable}：{text}"));
+                }
+            }
+            assert!(
+                too_long.is_empty(),
+                "{lang:?}：这些说明写得超出了预留的行数：\n{}",
+                too_long.join("\n")
+            );
+        });
     }
 }

@@ -899,6 +899,103 @@ fn a_hidden_field_is_drawn_exactly_like_a_missing_one() {
     );
 }
 
+/// 一个复选框、一块说明文字、一排按钮：说明文字是第 1 个字段。
+fn with_a_note() -> Form {
+    let mut f = Form::new(
+        "说明",
+        vec![
+            Field::check("保持比例", true),
+            Field::text(""),
+            Field::buttons(vec![Button::new("ok", "应用", Role::Primary)]),
+        ],
+    );
+    f.layout(900, 700, 14);
+    f
+}
+
+#[test]
+fn reserved_lines_stop_a_note_from_shrinking_but_never_cut_it() {
+    let mut f = with_a_note();
+    let line = f.rows[1].h;
+    assert!(line > 0, "空着的说明也占一行");
+    let small = f.rect().h;
+    f.reserve_lines(1, 3);
+    assert_eq!(f.rows[1].h, 3 * line);
+    let reserved = f.rect().h;
+    assert_eq!(reserved, small + 2 * line);
+    // 说明写多少，高度都不变（写得下的话）
+    for note in ["", "一句话", "第一行\n第二行", "一\n二\n三"] {
+        f.set_text(1, note);
+        f.relayout();
+        assert_eq!(f.rect().h, reserved, "{note:?}");
+    }
+    // 写得超出预留的行数：照常撑高，一行不截
+    f.set_text(1, "一\n二\n三\n四\n五");
+    f.relayout();
+    assert_eq!(f.rows[1].h, 5 * line);
+    // 预留可以改；越界的编号不留下痕迹
+    f.reserve_lines(1, 1);
+    f.set_text(1, "");
+    f.relayout();
+    assert_eq!(f.rect().h, small);
+    f.reserve_lines(99, 4);
+    assert_eq!(f.reserved, vec![(1, 1)]);
+    // 隐藏的字段不占地方，预留也不例外
+    f.reserve_lines(1, 3);
+    f.set_field_hidden(1, true);
+    assert_eq!(f.rows[1].h, 0);
+}
+
+#[test]
+fn replacing_the_content_drops_the_reserved_lines_and_replacing_the_tail_keeps_the_front() {
+    let mut f = with_a_note();
+    f.reserve_lines(0, 2);
+    f.reserve_lines(1, 3);
+    f.replace_after(1, vec![Field::text("新的")]);
+    assert_eq!(
+        f.reserved,
+        vec![(0, 2)],
+        "前面的预留留着，换掉的部分里的不留"
+    );
+    f.replace("新", vec![Field::text("新的")]);
+    assert!(f.reserved.is_empty());
+}
+
+#[test]
+fn the_pointer_is_followed_over_every_field_even_one_that_is_off() {
+    let mut f = sample();
+    assert_eq!(f.pointed(), None);
+    // 压在哪一行，就是哪一行
+    let (x, y) = center(&f, BRIGHT);
+    f.mouse_move(x, y);
+    assert_eq!(f.pointed(), Some(BRIGHT));
+    // 停用的字段没有悬停高亮，指针照样落在它上面
+    f.set_field_enabled(H, false);
+    let (x, y) = center(&f, H);
+    f.mouse_move(x, y);
+    assert_eq!(f.hover, None);
+    assert_eq!(f.pointed(), Some(H));
+    // 隐藏的字段高是 0，压不着；它让出来的地方是下一行
+    f.set_field_hidden(H, true);
+    f.mouse_move(x, y);
+    assert_eq!(f.pointed(), Some(KEEP));
+    // 面板的标题、面板之外都不是字段
+    f.mouse_move(f.rect().x + 4, f.rect().y + 2);
+    assert_eq!(f.pointed(), None);
+    f.mouse_move(5, 5);
+    assert_eq!(f.pointed(), None);
+    // 指针离开
+    let (x, y) = center(&f, BRIGHT);
+    f.mouse_move(x, y);
+    assert_eq!(f.pointed(), Some(BRIGHT));
+    f.mouse_leave();
+    assert_eq!(f.pointed(), None);
+    // 换内容就忘掉
+    f.mouse_move(x, y);
+    f.replace("新", vec![Field::number("宽度", 1, 9999, 5, "px")]);
+    assert_eq!(f.pointed(), None);
+}
+
 #[test]
 fn focus_starts_on_something_to_edit_else_on_the_primary_button_and_never_on_cancel() {
     // 有可编辑的控件：落在第一个上，按钮不抢先

@@ -2494,3 +2494,17 @@ pikna: 无法创建事件循环: {e}	pikna: Cannot create the event loop: {e}
 无法连接窗口系统。\n\n{why}{hint}	Cannot connect to the window system.\n\n{why}{hint}
 pikna: 接不上访达交来的文件，“打开方式”与拖到 Dock 图标上会打不开：{why}	pikna: Cannot receive the files Finder hands over, so “Open With” and dropping files on the Dock icon will not open them: {why}
 pikna 遇到了内部错误，需要退出。\n\n{why}{hint}	pikna hit an internal error and has to quit.\n\n{why}{hint}
+无损保存不重新压缩，这一项用不上	Not used when saving without recompression.
+越高越清晰，文件也越大；一般 85～95 就够用	Higher looks sharper but makes a bigger file; 85 to 95 is usually plenty.
+在不超过这个大小的前提下，取尽量高的质量（最高到“JPG 质量”）；不限就按“JPG 质量”存	Highest quality (up to “JPG quality”) that keeps the file under this size. No limit: “JPG quality”.
+4:2:0 文件最小，但细小的彩边会发糊；4:4:4 最保真；自动在质量低于 90 时用 4:2:0	4:2:0 shrinks the file but blurs fine color edges; 4:4:4 keeps them. Auto: 4:2:0 below quality 90.
+先出整幅的模糊轮廓，再逐步变清晰，适合网页；文件通常也小几个百分点	Shows a blurry picture first, then sharpens (good for web pages); the file is usually a few percent smaller.
+颜色越少文件越小，但画面会变；最右的“全彩”表示不减色	Fewer colors make a smaller file but change the picture; Full means no reduction.
+先把“颜色数”调低；全彩不减色，用不上抖动	Lower “Colors” first: at Full nothing is reduced, so dithering has no effect.
+用相间的色点凑出中间色，渐变不会断成色带；文件会更大，边缘带点杂色	Mixes dots of nearby colors so gradients do not band; the file grows and edges get a little noisy.
+只换速度与文件大小，画面一点不变；“最小”最慢	Only trades speed for file size and never changes the picture; Smallest is slowest.
+先勾选“缩小大图”	Tick “Shrink large images” first.
+比“最长边”更大的图按比例缩小；本来就小的不动，从不放大	Pictures larger than “Longest side” are scaled down in proportion; smaller ones are left alone, never enlarged.
+这张图里没有这些信息，或是无损保存（那时一律原样保留）	This picture has none of them, or it is saved losslessly (then everything is kept).
+拍摄时间、相机、位置等信息（EXIF）；不勾就都不带，文件更小也更隐私	The date, camera and location stored in a picture (EXIF). Unticked, none of it is saved: smaller and more private.
+只做过旋转、翻转或改注释的图才有这一项：直接改压缩数据，画质一点不掉	Only after rotating, flipping or editing the caption: edits the compressed data, losing nothing.

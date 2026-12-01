@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use pikna_raster::Filter;
 
+use super::explain::{self, Topic};
 use super::{color_rows, jpeg_rows};
 use super::{Outcome, Tool};
 use crate::batch::{self, Conflict, Pages, Pool, Summary, Target};
@@ -38,6 +39,8 @@ const PAGES: usize = META + 1;
 const CONFLICT: usize = PAGES + 1;
 const TARGET: usize = CONFLICT + 1;
 const NOTE: usize = TARGET + 1;
+/// 指到（或选中）哪一项，就在这里讲它是做什么的（见 [`explain`]）；上面隔着一条线（`NOTE + 1`）。
+const HELP: usize = NOTE + 2;
 
 // 进行中阶段的表单里各字段的位置。
 const RUN_TEXT: usize = 0;
@@ -176,6 +179,7 @@ pub(super) fn open(sources: Vec<Source>, unsaved: bool, prefs: &ConvertPrefs) ->
         phase: Phase::Setup,
     };
     let mut form = Form::new(tr("批量转换"), state.setup_fields(prefs));
+    form.reserve_lines(HELP, explain::lines());
     state.refresh(&mut form);
     Tool::new(form, super::State::Convert(state))
 }
@@ -202,6 +206,18 @@ pub(super) fn format_hint(format: Option<Format>) -> &'static str {
         Some("gif") => tr("GIF 最多 256 色"),
         Some("bmp") => tr("BMP 不压缩，文件会很大"),
         Some(_) => "",
+    }
+}
+
+/// 设置阶段表单里的第 `i` 个字段说的是哪一项（说明区讲它，见 [`explain`]）；没有说明的是 `None`。
+fn topic_of(i: usize) -> Option<Topic> {
+    match i {
+        QUALITY => Some(Topic::Quality),
+        SHRINK | LIMIT => Some(Topic::Shrink),
+        META => Some(Topic::Metadata),
+        _ if (JPEG..JPEG + jpeg_rows::ROWS).contains(&i) => jpeg_rows::topic(i - JPEG),
+        _ if (COLORS..COLORS + color_rows::ROWS).contains(&i) => color_rows::topic(i - COLORS),
+        _ => None,
     }
 }
 
@@ -357,6 +373,9 @@ impl State {
             Field::choice(tr("重名时"), &conflicts, 0),
             Field::choice(tr("输出到"), &[tr("原位置"), tr("指定文件夹")], to_folder),
             Field::text(""),
+            Field::Rule,
+            Field::lead(""),
+            Field::Gap,
             Field::buttons(vec![
                 Button::new("browse", tr("浏览…"), Role::Normal),
                 Button::new("start", tr("开始转换"), Role::Primary),
@@ -480,6 +499,7 @@ impl State {
         form.set_enabled("start", ready);
         let note = self.note(form, format);
         form.set_text(NOTE, &note);
+        explain::show(form, HELP, topic_of);
     }
 
     /// 浏览输出文件夹时从哪里开始。
@@ -562,7 +582,11 @@ impl State {
 
     fn setup_event(&mut self, form: &mut Form, ev: Event) -> Outcome {
         match ev {
-            Event::None => return Outcome::Stay,
+            // 指针挪到别的选项上、Tab 换了焦点：没有值变，只是说明区要跟着换
+            Event::None => {
+                explain::show(form, HELP, topic_of);
+                return Outcome::Stay;
+            }
             Event::Cancel | Event::Button("cancel") => return Outcome::Close,
             Event::Button("browse") => return Outcome::PickFolder(self.browse_start()),
             Event::Button("start") => return self.start(form),

@@ -3,6 +3,7 @@
 //! 它们在表单里是连着的三行，面板只需知道从第几行开始。字段怎么摆、从表单里怎么读回来、
 //! 什么时候停用，都在这里，两个面板才不会各写各的、慢慢走样。
 
+use super::explain::Topic;
 use crate::config::JpegPrefs;
 use crate::encode::Sampling;
 use crate::i18n::tr;
@@ -15,6 +16,16 @@ pub(super) const ROWS: usize = 3;
 const LIMIT: usize = 0;
 const SAMPLING: usize = 1;
 const PROGRESSIVE: usize = 2;
+
+/// 组里第 `row` 行说的是哪一项（说明区讲它，见 [`super::explain`]）。
+pub(super) fn topic(row: usize) -> Option<Topic> {
+    match row {
+        LIMIT => Some(Topic::SizeCap),
+        SAMPLING => Some(Topic::Sampling),
+        PROGRESSIVE => Some(Topic::Progressive),
+        _ => None,
+    }
+}
 
 /// 三个字段，按表单里的先后顺序，起点是 `prefs`（上次用的）。
 pub(super) fn fields(prefs: &JpegPrefs) -> [Field; ROWS] {

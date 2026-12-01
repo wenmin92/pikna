@@ -5,6 +5,7 @@
 //!
 //! 颜色数是个滑块：2、4、8……256 各占一档，最右一档是“全彩”（不限，也就是不减色）。
 
+use super::explain::Topic;
 use crate::config::ColorPrefs;
 use crate::encode::{Format, PngLevel};
 use crate::i18n::tr;
@@ -17,6 +18,16 @@ pub(super) const ROWS: usize = 3;
 const COLORS: usize = 0;
 const DITHER: usize = 1;
 const LEVEL: usize = 2;
+
+/// 组里第 `row` 行说的是哪一项（说明区讲它，见 [`super::explain`]）。
+pub(super) fn topic(row: usize) -> Option<Topic> {
+    match row {
+        COLORS => Some(Topic::Colors),
+        DITHER => Some(Topic::Dither),
+        LEVEL => Some(Topic::PngLevel),
+        _ => None,
+    }
+}
 
 /// 颜色数滑块的最右一档：全彩。`1..=8` 档依次是 2 的 1 到 8 次方色（见 [`Fmt::Colors`]）。
 const FULL: u16 = 9;

@@ -12,6 +12,7 @@ mod color_rows;
 mod convert;
 mod crop;
 mod expand;
+mod explain;
 mod export;
 mod files;
 mod filter;

@@ -646,6 +646,7 @@ impl Form {
             Some(Drag::Press(_)) | None => {}
         }
         self.hover = self.locate(x, y);
+        self.pointed = self.rows.iter().position(|row| row.contains(x, y));
         Event::None
     }
 
@@ -711,6 +712,7 @@ impl Form {
     /// 指针离开窗口或面板：去掉悬停高亮。
     pub fn mouse_leave(&mut self) {
         self.hover = None;
+        self.pointed = None;
     }
 
     /// 滚轮：`steps` 为正是向上滚。滑块、数字框是增减；单选是上一项、下一项；

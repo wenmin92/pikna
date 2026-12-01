@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use super::convert::{format_hint, short_name};
+use super::explain::{self, Topic};
 use super::{color_rows, jpeg_rows};
 use super::{Outcome, Tool};
 use crate::config::{ColorPrefs, ExportPrefs, JpegPrefs};
@@ -39,6 +40,8 @@ struct Rows {
     preview: usize,
     size: usize,
     note: usize,
+    /// 指到（或选中）哪一项，就在这里讲它是做什么的（见 [`explain`]）；上面隔着一条线（`note + 1`）。
+    help: usize,
 }
 
 impl Rows {
@@ -56,6 +59,24 @@ impl Rows {
             preview: after + 2,
             size: after + 3,
             note: after + 4,
+            help: after + 6,
+        }
+    }
+
+    /// 表单里的第 `i` 个字段说的是哪一项（说明区讲它，见 [`explain`]）；没有说明的是 `None`。
+    fn topic_of(&self, i: usize) -> Option<Topic> {
+        if Some(i) == self.lossless {
+            Some(Topic::Lossless)
+        } else if i == self.quality {
+            Some(Topic::Quality)
+        } else if (self.jpeg..self.jpeg + jpeg_rows::ROWS).contains(&i) {
+            jpeg_rows::topic(i - self.jpeg)
+        } else if (self.colors..self.colors + color_rows::ROWS).contains(&i) {
+            color_rows::topic(i - self.colors)
+        } else if i == self.meta {
+            Some(Topic::Metadata)
+        } else {
+            None
         }
     }
 }
@@ -238,12 +259,16 @@ fn build(
         Field::check(tr("预览压缩后的画面"), prefs.preview),
         Field::lead(""),
         Field::text(""),
+        Field::Rule,
+        Field::lead(""),
+        Field::Gap,
         Field::buttons(vec![
             Button::new("save", tr("保存…"), Role::Primary),
             Button::new("cancel", tr("取消"), Role::Cancel),
         ]),
     ]);
-    let form = Form::new(tr("另存为"), fields);
+    let mut form = Form::new(tr("另存为"), fields);
+    form.reserve_lines(rows.help, explain::lines());
     let state = State {
         translucent: pic.translucent(),
         rows,
@@ -287,7 +312,11 @@ fn chosen_format(form: &Form) -> Format {
 impl State {
     pub(super) fn on_event(&mut self, form: &mut Form, ev: Event) -> Outcome {
         match ev {
-            Event::None => return Outcome::Stay,
+            // 指针挪到别的选项上、Tab 换了焦点：没有值变，只是说明区要跟着换
+            Event::None => {
+                explain::show(form, self.rows.help, |i| self.rows.topic_of(i));
+                return Outcome::Stay;
+            }
             Event::Cancel | Event::Button("cancel") => return Outcome::Abandon,
             Event::Button("save") => return Outcome::SaveTo(self.choice(form)),
             Event::Button(_) | Event::Changed(_) => {}
@@ -493,6 +522,7 @@ impl State {
         let (size, failed) = self.size_text(&setup);
         form.set_text(rows.size, &size);
         form.set_text(rows.note, &self.note(&setup));
+        explain::show(form, rows.help, |i| rows.topic_of(i));
         form.set_enabled("save", !failed);
     }
 
