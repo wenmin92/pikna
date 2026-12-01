@@ -1,0 +1,7 @@
+# 英文化已经迁完的文件。CI 里的 `migrate.py check --list` 只检查这里列的：
+# 列在这里的文件，里面不许再冒出没包上 tr() 的中文提示语，包上的都得有英文译文。
+# 迁完一个文件（Issue #9），就把它加进来；全部迁完以后这份清单删掉，check 改成检查整个 crates。
+# 有意不翻译的字面量，同一行行尾写 `// i18n: keep`。
+crates/pikna/src/guide.rs
+crates/pikna/src/i18n.rs
+crates/pikna/src/i18n/system.rs

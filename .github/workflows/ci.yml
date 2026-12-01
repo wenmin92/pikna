@@ -69,6 +69,15 @@ jobs:
       - name: Format
         run: cargo fmt --all -- --check
 
+      # 英文化的守门（Issue #8）：已经迁完的文件（清单 tools/i18n/migrated.txt）里，新写的中文提示语
+      # 不包上 tr()、包上了却没有英文译文，就失败。只要 python，几秒钟；与操作系统无关，所以只在这一路跑。
+      # 两件事分成两步：Windows 的默认 shell 里，一步里写几条命令，只有最后一条的退出码算数。
+      - name: i18n tool self-test
+        run: python tools/i18n/migrate.py selftest
+
+      - name: i18n check
+        run: python tools/i18n/migrate.py check --list tools/i18n/migrated.txt
+
       - name: Clippy (all features)
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
