@@ -86,6 +86,14 @@ pub struct Planned {
     pub skipped: usize,
 }
 
+/// 不指定格式时这个输入转成什么：输入自己的格式（认得扩展名、写得出时），否则 PNG。
+pub fn native_format(source: &Source) -> Format {
+    source
+        .ext()
+        .and_then(|e| Format::from_ext(&e))
+        .unwrap_or(Format::Png)
+}
+
 /// 这个输入转成什么格式：明确指定的 > 输出文件名的扩展名 > 输入自己的格式（写得出时）> PNG。
 fn choose_format(
     explicit: Option<Format>,
@@ -103,8 +111,7 @@ fn choose_format(
     }
     Ok(explicit
         .or(from_file)
-        .or_else(|| source.ext().and_then(|e| Format::from_ext(&e)))
-        .unwrap_or(Format::Png))
+        .unwrap_or_else(|| native_format(source)))
 }
 
 /// 排计划。`format` 为 `None` 时各个输入沿用自己的格式（写不出的改成 PNG）。
@@ -568,6 +575,9 @@ mod tests {
         assert_eq!(any(&beside, None, 0), Ok(Format::Bmp));
         // 读得了写不出的格式：转成 PNG
         assert_eq!(any(&beside, None, 1), Ok(Format::Png));
+        // 面板事先算“原格式”会存成什么，用的是同一条规矩
+        assert_eq!(native_format(&src[0]), Format::Bmp);
+        assert_eq!(native_format(&src[1]), Format::Png);
         assert_eq!(any(&beside, Some(Format::Jpeg), 0), Ok(Format::Jpeg));
         let file = Target::File(dir.join("x.png"));
         assert_eq!(any(&file, None, 0), Ok(Format::Png));

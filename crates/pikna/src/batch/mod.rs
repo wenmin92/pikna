@@ -16,7 +16,7 @@ use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
 pub use self::pages::Pages;
-pub use self::plan::{plan, Conflict, Target, Task};
+pub use self::plan::{native_format, plan, Conflict, Target, Task};
 use crate::codec::Decoded;
 use crate::convert::{self, Done, Request};
 use crate::encode::Format;

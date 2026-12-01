@@ -766,6 +766,140 @@ fn a_disabled_field_is_skipped_by_focus_and_ignores_mouse_wheel_and_keys() {
 }
 
 #[test]
+fn a_hidden_field_takes_no_room_and_focus_and_the_mouse_pass_over_it() {
+    let mut f = sample();
+    let before = f.rect();
+    let height = f.rows[H].h;
+    assert!(height > 0);
+    f.set_field_hidden(H, true);
+    assert!(f.is_hidden(H) && !f.is_hidden(W));
+    // 它的行高是 0：面板矮了一行，后面的行挤上来，各行之间没有空隙
+    assert_eq!(f.rows[H].h, 0);
+    assert_eq!(f.rect().h, before.h - height);
+    assert_eq!(f.rows[KEEP].y, f.rows[W].bottom());
+    for pair in f.rows.windows(2) {
+        assert_eq!(pair[0].bottom(), pair[1].y);
+    }
+    // 面板变矮，左上角留在原处：不按窗口重新居中，点着的那一行才不会跟着跳
+    assert_eq!((f.rect().x, f.rect().y), (before.x, before.y));
+    // Tab 绕开它，往回走也绕开
+    press(&mut f, Key::Tab);
+    assert_eq!(f.focus.map(|k| k.field), Some(KEEP));
+    f.key(
+        Key::Tab,
+        Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    );
+    assert_eq!(f.focus.map(|k| k.field), Some(W));
+    // 它原来的位置现在是下一行：点下去点到的是下一行，不是它
+    let (x, y) = (f.rows[KEEP].x + 4, f.rows[KEEP].y + f.rows[KEEP].h / 2);
+    f.mouse_move(x, y);
+    assert_eq!(f.hover.map(|k| k.field), Some(KEEP));
+    // 值照旧留着，从外面也改得动
+    assert_eq!(f.number(H), 600);
+    f.set_number(H, 700);
+    assert_eq!(f.number(H), 700);
+    // 再显示出来：一切回到原样
+    f.set_field_hidden(H, false);
+    assert!(!f.is_hidden(H));
+    assert_eq!(f.rows[H].h, height);
+    assert_eq!(f.rect().h, before.h);
+    assert_eq!(f.number(H), 700);
+    press(&mut f, Key::Tab);
+    assert_eq!(f.focus.map(|k| k.field), Some(H));
+}
+
+#[test]
+fn hiding_the_field_under_the_keyboard_moves_the_focus_on_and_changes_nothing_twice() {
+    let mut f = sample();
+    press(&mut f, Key::Tab);
+    assert_eq!(f.focus.map(|k| k.field), Some(H));
+    f.set_field_hidden(H, true);
+    assert_ne!(f.focus.map(|k| k.field), Some(H));
+    assert!(f.focus.is_some(), "焦点落到了别的可操作的东西上");
+    // 同样的状态再设一次：不动面板，也不再钉位置
+    let rect = f.rect();
+    f.set_field_hidden(H, true);
+    assert_eq!(f.rect(), rect);
+    f.set_field_hidden(H, false);
+    f.set_field_hidden(H, false);
+    // 越界的编号不留下痕迹
+    f.set_field_hidden(99, true);
+    assert!(f.hidden.is_empty());
+}
+
+#[test]
+fn a_form_not_laid_out_yet_has_no_place_to_hold_on_to() {
+    let mut f = Form::new(
+        "刚建好",
+        vec![
+            Field::number("宽度", 1, 9999, 800, "px"),
+            Field::number("高度", 1, 9999, 600, "px"),
+            Field::buttons(vec![Button::new("ok", "应用", Role::Primary)]),
+        ],
+    );
+    f.set_field_hidden(1, true);
+    assert_eq!(f.moved, None, "还没按窗口排过版，没有原处可言");
+    // 排版时照常摆：窗口里上下居中
+    f.layout(900, 700, 14);
+    assert_eq!(f.rect().y, (700 - f.rect().h) / 2);
+    // 拖过的、钉在一列里的、停靠的，不另外钉
+    let mut docked = sample();
+    docked.set_dock(10.0);
+    docked.set_field_hidden(H, true);
+    assert_eq!(docked.moved, None);
+    let mut column = sample();
+    column.set_column(Some(Rect::new(500, 0, 300, 700)));
+    column.set_field_hidden(H, true);
+    assert_eq!(column.moved, None);
+}
+
+#[test]
+fn replacing_the_content_shows_everything_again_and_replacing_the_tail_keeps_the_front() {
+    let mut f = sample();
+    f.set_field_hidden(H, true);
+    f.set_field_hidden(EFFECT, true);
+    // 只换后半截：前面的隐藏照旧，换掉的部分里的不留
+    f.replace_after(EFFECT, vec![Field::check("新的", false)]);
+    assert!(f.is_hidden(H) && !f.is_hidden(EFFECT));
+    // 整个换掉：都回来
+    f.replace("新", vec![Field::number("宽度", 1, 9999, 5, "px")]);
+    assert!(f.hidden.is_empty());
+}
+
+#[test]
+fn a_hidden_field_is_drawn_exactly_like_a_missing_one() {
+    let mut text = Text::new();
+    if !text.available() {
+        return;
+    }
+    let fields = |with_slider: bool| {
+        let mut fields = vec![Field::text("说明")];
+        if with_slider {
+            fields.push(Field::slider("亮度", -100.0, 100.0, 1.0, 20.0, Fmt::Signed));
+        }
+        fields.push(Field::check("保持比例", true));
+        fields.push(Field::buttons(vec![
+            Button::new("ok", "应用", Role::Primary),
+            Button::new("cancel", "取消", Role::Cancel),
+        ]));
+        fields
+    };
+    let mut hidden = Form::new("缩放", fields(true));
+    hidden.set_field_hidden(1, true);
+    hidden.layout(900, 700, 14);
+    let mut missing = Form::new("缩放", fields(false));
+    missing.layout(900, 700, 14);
+    assert_eq!(hidden.rect(), missing.rect());
+    assert!(
+        paint(&hidden, &mut text, 900, 700) == paint(&missing, &mut text, 900, 700),
+        "藏起来的字段连一个像素也不该画"
+    );
+}
+
+#[test]
 fn focus_starts_on_something_to_edit_else_on_the_primary_button_and_never_on_cancel() {
     // 有可编辑的控件：落在第一个上，按钮不抢先
     let f = sample();

@@ -468,20 +468,24 @@ impl State {
         let setup = self.setup(form);
         let format = setup.format;
         let rows = &self.rows;
+        // 同选的格式无关的选项藏起来（存成 PNG 就没有“JPG 质量”）；
+        // 要看别的选项才起作用的留着、灰着（无损保存时质量用不上，减色之前抖动用不上）
+        let jpeg = format == Format::Jpeg;
         if let Some(row) = rows.lossless {
-            form.set_field_enabled(
-                row,
-                format == Format::Jpeg && self.lossless_broken.is_none(),
-            );
+            form.set_field_hidden(row, !jpeg);
+            form.set_field_enabled(row, self.lossless_broken.is_none());
         }
-        // 无损保存时这几项都用不上（见 `setup`）：停用，让人看得出
-        let squeezing = format == Format::Jpeg && !setup.lossless;
+        // 无损保存时这几项都用不上（见 `setup`）：灰着，让人看得出
+        let squeezing = jpeg && !setup.lossless;
+        form.set_field_hidden(rows.quality, !jpeg);
         form.set_field_enabled(rows.quality, squeezing);
+        jpeg_rows::show(form, rows.jpeg, jpeg);
         jpeg_rows::enable(form, rows.jpeg, squeezing);
-        color_rows::enable(form, rows.colors, Some(format));
+        color_rows::arrange(form, rows.colors, &[format]);
+        form.set_field_hidden(rows.meta, !format.keeps_metadata());
         form.set_field_enabled(rows.meta, self.carries_meta(format) && !setup.lossless);
         // JPEG、PNG、GIF 有注释；JPEG 无损保存时也能改，只动那一段，画面不重新压缩
-        form.set_field_enabled(rows.comment, format.keeps_comment());
+        form.set_field_hidden(rows.comment, !format.keeps_comment());
         form.set_field_enabled(
             rows.preview,
             setup.changes_pixels(self.translucent) && !setup.lossless,

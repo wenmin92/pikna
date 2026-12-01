@@ -50,10 +50,17 @@ pub(super) fn read(form: &Form, first: usize) -> JpegPrefs {
     }
 }
 
-/// 三行一起启用或停用（不是 JPEG、不重新压缩时用不上）。
+/// 三行一起启用或停用（存成 JPEG，但不重新压缩——无损保存——时用不上）。
 pub(super) fn enable(form: &mut Form, first: usize, on: bool) {
     for row in first..first + ROWS {
         form.set_field_enabled(row, on);
+    }
+}
+
+/// 三行一起显示或隐藏：输出不是 JPEG 时它们同选的格式无关，不占地方。
+pub(super) fn show(form: &mut Form, first: usize, shown: bool) {
+    for row in first..first + ROWS {
+        form.set_field_hidden(row, !shown);
     }
 }
 
@@ -109,6 +116,21 @@ mod tests {
         assert!(form.field_enabled(1) && form.field_enabled(2 + ROWS));
         enable(&mut form, 2, true);
         assert!((2..2 + ROWS).all(|row| form.field_enabled(row)));
+    }
+
+    #[test]
+    fn the_rows_are_shown_and_hidden_together_and_leave_the_neighbours_alone() {
+        let mut form = form_with(&JpegPrefs::default(), 2);
+        show(&mut form, 2, false);
+        for row in 2..2 + ROWS {
+            assert!(form.is_hidden(row), "第 {row} 行");
+        }
+        assert!(!form.is_hidden(1) && !form.is_hidden(2 + ROWS));
+        // 藏起来的行里的选择照旧留着
+        form.set_selected(2 + SAMPLING, 2);
+        assert_eq!(read(&form, 2).sampling, Sampling::Half);
+        show(&mut form, 2, true);
+        assert!((2..2 + ROWS).all(|row| !form.is_hidden(row)));
     }
 
     #[test]

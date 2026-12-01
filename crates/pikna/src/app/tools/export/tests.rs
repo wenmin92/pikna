@@ -138,42 +138,47 @@ fn opens_on_the_chosen_format_with_the_remembered_options() {
 #[test]
 fn the_quality_slider_is_only_for_jpeg() {
     let mut tool = open_with(tagged(40, 30), Format::Jpeg, None);
-    assert!(tool.form.field_enabled(QUALITY));
+    assert!(!tool.form.is_hidden(QUALITY) && tool.form.field_enabled(QUALITY));
     choose(&mut tool, png());
-    assert!(!tool.form.field_enabled(QUALITY));
+    assert!(
+        tool.form.is_hidden(QUALITY),
+        "存成 PNG，质量同它无关，不占地方"
+    );
     choose(&mut tool, jpeg());
-    assert!(tool.form.field_enabled(QUALITY));
+    assert!(!tool.form.is_hidden(QUALITY) && tool.form.field_enabled(QUALITY));
+}
+
+/// “保留 EXIF……”那一项在、而且能用。
+fn meta_live(tool: &Tool) -> bool {
+    !tool.form.is_hidden(META) && tool.form.field_enabled(META)
 }
 
 #[test]
 fn metadata_can_be_kept_only_where_the_format_and_the_picture_allow() {
     let mut tool = open_with(tagged(40, 30), Format::Png, None);
-    assert!(tool.form.field_enabled(META));
+    assert!(meta_live(&tool));
     choose(&mut tool, bmp());
-    assert!(!tool.form.field_enabled(META), "BMP 装不下");
-    // 图本身没有 EXIF 与配置文件：JPEG 也没什么可保留的
+    assert!(tool.form.is_hidden(META), "BMP 装不下，这一项就不摆着");
+    // 图本身没有 EXIF 与配置文件：格式装得下，但没什么可保留的——摆着，灰着
     let mut bare = open_with(Arc::new(picture::blank(40, 30)), Format::Png, None);
-    assert!(!bare.form.field_enabled(META));
+    assert!(!bare.form.is_hidden(META) && !bare.form.field_enabled(META));
     choose(&mut bare, jpeg());
-    assert!(!bare.form.field_enabled(META));
+    assert!(!bare.form.is_hidden(META) && !bare.form.field_enabled(META));
 }
 
 #[test]
 fn text_blocks_alone_are_worth_keeping_but_only_in_a_png() {
     let mut tool = open_with(captioned(40, 30), Format::Png, None);
-    assert!(
-        tool.form.field_enabled(META),
-        "PNG 带得走作者、标题这些文字块"
-    );
+    assert!(meta_live(&tool), "PNG 带得走作者、标题这些文字块");
     choose(&mut tool, jpeg());
     assert!(
-        !tool.form.field_enabled(META),
+        !tool.form.is_hidden(META) && !tool.form.field_enabled(META),
         "JPEG 里没有它们的位置，图里也没有别的可带"
     );
     choose(&mut tool, bmp());
-    assert!(!tool.form.field_enabled(META));
+    assert!(tool.form.is_hidden(META));
     choose(&mut tool, png());
-    assert!(tool.form.field_enabled(META));
+    assert!(meta_live(&tool));
 }
 
 #[test]
@@ -608,10 +613,12 @@ fn noisy(w: usize, h: usize) -> Arc<Picture> {
 fn the_jpeg_rows_are_only_for_recompressing_to_jpeg() {
     let rows = [QUALITY, LIMIT, SAMPLING, PROGRESSIVE];
     let mut tool = open_with(tagged(40, 30), Format::Jpeg, None);
+    assert!(rows.iter().all(|&row| !tool.form.is_hidden(row)));
     assert!(rows.iter().all(|&row| tool.form.field_enabled(row)));
     choose(&mut tool, png());
-    assert!(rows.iter().all(|&row| !tool.form.field_enabled(row)));
+    assert!(rows.iter().all(|&row| tool.form.is_hidden(row)));
     choose(&mut tool, jpeg());
+    assert!(rows.iter().all(|&row| !tool.form.is_hidden(row)));
     assert!(rows.iter().all(|&row| tool.form.field_enabled(row)));
     // 它们和质量一样，夹在格式与颜色选项之间
     assert_eq!(LIMIT, QUALITY + 1);
@@ -772,32 +779,49 @@ fn set_level(tool: &mut Tool, level: PngLevel) {
     tool.on_event(Event::Changed(LEVEL));
 }
 
-fn colour_rows_enabled(tool: &Tool) -> [bool; 3] {
-    [COLORS, DITHER, LEVEL].map(|row| tool.form.field_enabled(row))
+/// 一行现在的样子：不在（同格式无关，藏起来了）、灰着（要先改别的选项才起作用）、能用。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Row {
+    Gone,
+    Grey,
+    Live,
+}
+
+/// 颜色那三行各自的样子。
+fn colour_rows(tool: &Tool) -> [Row; 3] {
+    [COLORS, DITHER, LEVEL].map(|row| {
+        if tool.form.is_hidden(row) {
+            Row::Gone
+        } else if tool.form.field_enabled(row) {
+            Row::Live
+        } else {
+            Row::Grey
+        }
+    })
 }
 
 #[test]
 fn the_colour_rows_follow_the_format() {
     let mut tool = open_with(tagged(40, 30), Format::Png, None);
     assert_eq!(
-        colour_rows_enabled(&tool),
-        [true, false, true],
+        colour_rows(&tool),
+        [Row::Live, Row::Grey, Row::Live],
         "全彩时抖动没有用"
     );
     set_colors(&mut tool, 5.0);
-    assert_eq!(colour_rows_enabled(&tool), [true, true, true]);
+    assert_eq!(colour_rows(&tool), [Row::Live, Row::Live, Row::Live]);
     choose(&mut tool, bmp());
     assert_eq!(
-        colour_rows_enabled(&tool),
-        [true, true, false],
+        colour_rows(&tool),
+        [Row::Live, Row::Live, Row::Gone],
         "BMP 没有压缩力度"
     );
     choose(&mut tool, jpeg());
-    assert_eq!(colour_rows_enabled(&tool), [false, false, false]);
+    assert_eq!(colour_rows(&tool), [Row::Gone, Row::Gone, Row::Gone]);
     choose(&mut tool, png());
     assert_eq!(
-        colour_rows_enabled(&tool),
-        [true, true, true],
+        colour_rows(&tool),
+        [Row::Live, Row::Live, Row::Live],
         "换回来又有用了"
     );
 }
@@ -808,7 +832,7 @@ fn gif_always_reduces_so_its_dithering_row_is_open_even_at_full_colour() {
     let mut tool = open_with(tagged(40, 30), Format::Png, None);
     let gif = Format::ALL.iter().position(|&f| f == Format::Gif).unwrap();
     choose(&mut tool, gif);
-    assert_eq!(colour_rows_enabled(&tool), [true, true, false]);
+    assert_eq!(colour_rows(&tool), [Row::Live, Row::Live, Row::Gone]);
 }
 
 #[test]
@@ -1036,12 +1060,19 @@ fn lossless_saving_switches_off_what_only_recompression_needs() {
     assert!(tool.form.field_enabled(L_QUALITY));
     assert!(tool.form.field_enabled(L_META));
     assert!(tool.form.field_enabled(L_PREVIEW));
-    // 换成别的格式：这一项用不上
+    // 换成别的格式：无损保存与质量同它无关，不摆着
     set_lossless(&mut tool, true);
     choose(&mut tool, png());
-    assert!(!tool.form.field_enabled(LOSSLESS));
-    assert!(!tool.form.field_enabled(L_QUALITY));
-    assert!(tool.form.field_enabled(L_META), "PNG 装得下，可以保留");
+    assert!(tool.form.is_hidden(LOSSLESS));
+    assert!(tool.form.is_hidden(L_QUALITY));
+    assert!(
+        !tool.form.is_hidden(L_META) && tool.form.field_enabled(L_META),
+        "PNG 装得下，可以保留"
+    );
+    // 换回 JPEG：回来了，勾选照旧
+    choose(&mut tool, jpeg());
+    assert!(!tool.form.is_hidden(LOSSLESS) && tool.form.checked(LOSSLESS));
+    assert!(!tool.form.is_hidden(L_QUALITY) && !tool.form.field_enabled(L_QUALITY));
 }
 
 #[test]
@@ -1281,12 +1312,12 @@ fn the_comment_box_starts_with_the_pictures_comment_and_only_some_formats_can_us
     let mut tool = open_with(pic, Format::Jpeg, None);
     // 框里一行，换行折成了空格
     assert_eq!(tool.form.input(COMMENT), "拍于海边 夕阳");
-    assert!(tool.form.field_enabled(COMMENT));
-    // 哪种格式装得下注释，框就开着；装不下的停用，字还在，换回来接着用
+    assert!(!tool.form.is_hidden(COMMENT) && tool.form.field_enabled(COMMENT));
+    // 哪种格式装得下注释，框就在；装不下的藏起来，字还在，换回来接着用
     for (index, &format) in Format::ALL.iter().enumerate() {
         choose(&mut tool, index);
         assert_eq!(
-            tool.form.field_enabled(COMMENT),
+            !tool.form.is_hidden(COMMENT),
             format.keeps_comment(),
             "{format:?}"
         );
@@ -1294,9 +1325,9 @@ fn the_comment_box_starts_with_the_pictures_comment_and_only_some_formats_can_us
     }
     assert!(Format::Png.keeps_comment() && !Format::Bmp.keeps_comment());
     choose(&mut tool, bmp());
-    assert!(!tool.form.field_enabled(COMMENT));
+    assert!(tool.form.is_hidden(COMMENT));
     choose(&mut tool, jpeg());
-    assert!(tool.form.field_enabled(COMMENT));
+    assert!(!tool.form.is_hidden(COMMENT) && tool.form.field_enabled(COMMENT));
     // 没有注释的图：框是空的，也能写
     let blank = open_with(with_comment(&tagged(40, 30), None), Format::Jpeg, None);
     assert_eq!(blank.form.input(COMMENT), "");

@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use pikna_raster::Bitmap;
 
+use self::Row::{Gone, Grey, Live};
 use super::*;
 use crate::batch::Converted;
 use crate::config::ColorPrefs;
@@ -297,19 +298,71 @@ fn the_original_format_is_left_to_each_input() {
 }
 
 #[test]
-fn quality_applies_only_to_jpeg_and_the_limit_only_when_shrinking() {
+fn quality_is_there_only_for_jpeg_and_the_limit_only_works_when_shrinking() {
+    // 一批 PNG，原格式还是 PNG：没有“JPG 质量”
     let mut tool = panel(&["a.png"]);
-    // 原格式里可能有 JPEG：质量有用
-    assert!(tool.form.field_enabled(QUALITY));
-    assert!(!tool.form.field_enabled(LIMIT));
-    choose_format(&mut tool, "png");
-    assert!(!tool.form.field_enabled(QUALITY));
-    choose_format(&mut tool, "jpg");
-    assert!(tool.form.field_enabled(QUALITY));
+    assert!(tool.form.is_hidden(QUALITY));
+    // 里头有 JPEG：质量在；选了别的格式就藏起来，选回 JPG 又在
+    let mut mixed = panel(&["a.png", "b.jpg"]);
+    assert!(!mixed.form.is_hidden(QUALITY));
+    choose_format(&mut mixed, "png");
+    assert!(mixed.form.is_hidden(QUALITY));
+    choose_format(&mut mixed, "jpg");
+    assert!(!mixed.form.is_hidden(QUALITY));
+    // 最长边要先勾“缩小大图”才起作用：它同格式无关，所以一直在，只是没勾时灰着
+    assert!(!tool.form.is_hidden(LIMIT) && !tool.form.field_enabled(LIMIT));
     tick(&mut tool, SHRINK, true);
     assert!(tool.form.field_enabled(LIMIT));
     tick(&mut tool, SHRINK, false);
     assert!(!tool.form.field_enabled(LIMIT));
+}
+
+#[test]
+fn the_original_format_shows_what_this_batch_will_be_written_as() {
+    // 没有文件：什么格式都有可能，该有的都在
+    let empty = panel(&[]);
+    assert!(!empty.form.is_hidden(QUALITY) && !empty.form.is_hidden(COLORS));
+    assert!(!empty.form.is_hidden(META));
+    // 写不出的格式（RAW、HEIC）改存成 PNG：照 PNG 的来，没有 JPEG 的选项
+    let raw = panel(&["a.cr2", "b.heic"]);
+    assert!(raw.form.is_hidden(QUALITY) && !raw.form.is_hidden(COLORS));
+    // 全是 BMP、GIF：它们装不下 EXIF，“保留 EXIF”就不必摆着
+    let plain = panel(&["a.bmp"]);
+    assert!(plain.form.is_hidden(META));
+    // 混着有能装的（JPEG）：在
+    let mixed = panel(&["a.bmp", "b.jpg"]);
+    assert!(!mixed.form.is_hidden(META));
+}
+
+#[test]
+fn what_is_out_of_sight_does_not_light_up_start() {
+    // 上次为一批 JPEG 调过的质量与采样，留在记下的选项里；这回是一批 PNG，面板里看不到它们，
+    // 也就不能让“开始转换”亮起来（否则点下去只是把每张 PNG 原样重存一遍，还看不出为什么）
+    let prefs = ConvertPrefs {
+        quality: 70,
+        jpeg: JpegPrefs {
+            progressive: true,
+            ..JpegPrefs::default()
+        },
+        ..ConvertPrefs::default()
+    };
+    let pngs = open(sources(&["a.png"]), false, &prefs);
+    assert!(pngs.form.is_hidden(QUALITY));
+    assert_eq!(pngs.form.button_enabled("start"), Some(false));
+    // 这回的一批里有 JPEG：它们在眼前，算动过的
+    let jpegs = open(sources(&["a.jpg"]), false, &prefs);
+    assert!(!jpegs.form.is_hidden(QUALITY));
+    assert_eq!(jpegs.form.button_enabled("start"), Some(true));
+    // 去掉 EXIF 同理：BMP 装不下，勾不勾都一样
+    let keep_off = ConvertPrefs {
+        keep_metadata: false,
+        ..ConvertPrefs::default()
+    };
+    let bmps = open(sources(&["a.bmp"]), false, &keep_off);
+    assert!(bmps.form.is_hidden(META));
+    assert_eq!(bmps.form.button_enabled("start"), Some(false));
+    let pngs = open(sources(&["a.png"]), false, &keep_off);
+    assert_eq!(pngs.form.button_enabled("start"), Some(true));
 }
 
 #[test]
@@ -836,12 +889,17 @@ const JPEG_PROGRESSIVE: usize = JPEG + 2;
 #[test]
 fn the_jpeg_rows_follow_the_format_like_the_quality_does() {
     let rows = [QUALITY, JPEG_LIMIT, JPEG_SAMPLING, JPEG_PROGRESSIVE];
-    let mut tool = panel(&["a.png"]);
-    // 原格式里可能有 JPEG：都有用
+    let hidden = |tool: &Tool| rows.map(|row| tool.form.is_hidden(row));
+    // 一批 PNG，原格式还是 PNG：都不在
+    assert_eq!(hidden(&panel(&["a.png"])), [true; 4]);
+    // 里头有 JPEG：都在，也都能用
+    let mut tool = panel(&["a.png", "b.jpg"]);
+    assert_eq!(hidden(&tool), [false; 4]);
     assert!(rows.iter().all(|&row| tool.form.field_enabled(row)));
     choose_format(&mut tool, "png");
-    assert!(rows.iter().all(|&row| !tool.form.field_enabled(row)));
+    assert_eq!(hidden(&tool), [true; 4]);
     choose_format(&mut tool, "jpg");
+    assert_eq!(hidden(&tool), [false; 4]);
     assert!(rows.iter().all(|&row| tool.form.field_enabled(row)));
     // 紧跟着质量，后面是颜色的三行，再后面才是“缩小大图”
     assert_eq!(JPEG_LIMIT, QUALITY + 1);
@@ -899,7 +957,7 @@ fn touching_only_the_jpeg_options_is_enough_to_start_on_the_original_format() {
         ("质量", |t| t.form.set_slider(QUALITY, 70.0)),
     ];
     for (what, change) in touch {
-        let mut tool = panel(&["a.png"]);
+        let mut tool = panel(&["a.jpg"]);
         assert_eq!(tool.form.button_enabled("start"), Some(false), "{what}");
         change(&mut tool);
         tool.on_event(Event::Changed(JPEG));
@@ -908,7 +966,7 @@ fn touching_only_the_jpeg_options_is_enough_to_start_on_the_original_format() {
         assert_eq!(job.format, None, "{what}：仍是原格式");
     }
     // 改回默认：又回到什么都没选
-    let mut tool = panel(&["a.png"]);
+    let mut tool = panel(&["a.jpg"]);
     tool.form.set_number(JPEG_LIMIT, 200);
     tool.on_event(Event::Changed(JPEG_LIMIT));
     tool.form.set_number(JPEG_LIMIT, 0);
@@ -940,23 +998,44 @@ fn set_colors(tool: &mut Tool, step: f64) {
     tool.on_event(Event::Changed(COLOR_COUNT));
 }
 
-fn enabled(tool: &Tool) -> [bool; 3] {
-    [COLOR_COUNT, COLOR_DITHER, COLOR_LEVEL].map(|row| tool.form.field_enabled(row))
+/// 一行现在的样子：不在（同格式无关，藏起来了）、灰着（要先改别的选项才起作用）、能用。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Row {
+    Gone,
+    Grey,
+    Live,
+}
+
+/// 颜色那三行各自的样子。
+fn look(tool: &Tool) -> [Row; 3] {
+    [COLOR_COUNT, COLOR_DITHER, COLOR_LEVEL].map(|row| {
+        if tool.form.is_hidden(row) {
+            Gone
+        } else if tool.form.field_enabled(row) {
+            Live
+        } else {
+            Grey
+        }
+    })
 }
 
 #[test]
 fn the_colour_rows_follow_the_format() {
+    // 一批 PNG，原格式还是 PNG：颜色数与压缩力度在；还没减色，抖动灰着
     let mut tool = panel(&["a.png"]);
-    // 原格式里什么都可能有：颜色数与压缩力度有用；还没减色，抖动没用
-    assert_eq!(enabled(&tool), [true, false, true]);
+    assert_eq!(look(&tool), [Live, Grey, Live]);
     set_colors(&mut tool, 4.0);
-    assert_eq!(enabled(&tool), [true, true, true], "减了色，抖动就有用了");
-    choose_format(&mut tool, "png");
-    assert_eq!(enabled(&tool), [true, true, true]);
+    assert_eq!(look(&tool), [Live, Live, Live], "减了色，抖动就有用了");
     choose_format(&mut tool, "bmp");
-    assert_eq!(enabled(&tool), [true, true, false], "BMP 没有压缩力度");
+    assert_eq!(look(&tool), [Live, Live, Gone], "BMP 没有压缩力度");
     choose_format(&mut tool, "jpg");
-    assert_eq!(enabled(&tool), [false, false, false], "JPG 用不上");
+    assert_eq!(look(&tool), [Gone, Gone, Gone], "JPG 用不上");
+    choose_format(&mut tool, "png");
+    assert_eq!(look(&tool), [Live, Live, Live]);
+    // 一批 JPEG，原格式还是 JPEG：这三行用不上
+    assert_eq!(look(&panel(&["a.jpg"])), [Gone, Gone, Gone]);
+    // 里头有 JPEG 也有 PNG：PNG 要的都在
+    assert_eq!(look(&panel(&["a.jpg", "b.png"])), [Live, Grey, Live]);
     // 接在 JPEG 那几行后面，排在“缩小大图”之前
     assert_eq!(COLOR_COUNT, JPEG + jpeg_rows::ROWS);
     assert_eq!(SHRINK, COLOR_LEVEL + 1);
@@ -967,7 +1046,7 @@ fn the_colour_rows_follow_the_format() {
 fn gif_dithers_even_when_the_colour_count_is_left_alone() {
     let mut tool = panel(&["a.png"]);
     choose_format(&mut tool, "gif");
-    assert_eq!(enabled(&tool), [true, true, false]);
+    assert_eq!(look(&tool), [Live, Live, Gone]);
 }
 
 #[test]
@@ -1044,14 +1123,14 @@ fn type_pages(tool: &mut Tool, text: &str) {
 
 #[test]
 fn the_page_box_is_for_batches_with_a_document_in_them() {
-    // 全是一张张的图：页码用不着，框停用
+    // 全是一张张的图：页码用不着，框藏起来
     let tool = panel(&["a.png", "b.jpg", "c.gif"]);
-    assert!(!tool.form.field_enabled(PAGES));
+    assert!(tool.form.is_hidden(PAGES));
     assert_eq!(tool.form.input(PAGES), "");
     // PDF、AI、TIFF 有页（扩展名不分大小写）：有一个就够
     for name in ["x.pdf", "x.ai", "x.tif", "x.tiff", "X.PDF", "Scan.TIFF"] {
         let tool = panel(&["a.png", name]);
-        assert!(tool.form.field_enabled(PAGES), "{name}");
+        assert!(!tool.form.is_hidden(PAGES), "{name}");
     }
     // 压缩包里的文档也一样
     let pack = photos().join("pack.zip");
@@ -1064,13 +1143,13 @@ fn the_page_box_is_for_batches_with_a_document_in_them() {
         false,
         &ConvertPrefs::default(),
     );
-    assert!(tool.form.field_enabled(PAGES));
+    assert!(!tool.form.is_hidden(PAGES));
     let tool = open(
         vec![entry("a.png"), entry("b.webp")],
         false,
         &ConvertPrefs::default(),
     );
-    assert!(!tool.form.field_enabled(PAGES));
+    assert!(tool.form.is_hidden(PAGES));
 }
 
 #[test]

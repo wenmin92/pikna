@@ -135,8 +135,11 @@ pub(super) struct State {
     from_archive: bool,
     /// 当前图像有没有未保存的修改（它们不会带进转换，面板里提一句）。
     unsaved: bool,
-    /// 这批里有没有分页的文档（按扩展名看：PDF、AI、TIFF）：没有的话页码框用不着，停用。
+    /// 这批里有没有分页的文档（按扩展名看：PDF、AI、TIFF）：没有的话页码框用不着，藏起来。
     paged: bool,
+    /// 选“原格式”时，这批文件各自会存成什么格式（各一次，见 [`batch::native_format`]）：
+    /// 面板据此只摆出用得上的选项——一批全是 PNG，就没有“JPG 质量”。
+    native: Vec<Format>,
     /// 用户选定的输出文件夹。
     folder: Option<PathBuf>,
     /// “浏览…”从哪里开始：输入所在的文件夹。
@@ -154,11 +157,19 @@ pub(super) fn open(sources: Vec<Source>, unsaved: bool, prefs: &ConvertPrefs) ->
     let paged = sources
         .iter()
         .any(|s| s.ext().as_deref().is_some_and(codec::is_paged_ext));
+    let mut native: Vec<Format> = Vec::new();
+    for source in &sources {
+        let format = batch::native_format(source);
+        if !native.contains(&format) {
+            native.push(format);
+        }
+    }
     let state = State {
         sources,
         from_archive,
         unsaved,
         paged,
+        native,
         // 上次选的输出文件夹还在才接着用
         folder: prefs.folder.clone().filter(|dir| dir.is_dir()),
         start_dir,
@@ -194,19 +205,20 @@ pub(super) fn format_hint(format: Option<Format>) -> &'static str {
     }
 }
 
-/// JPEG 的质量与另外几项都还是默认的，没动过。
+/// JPEG 的质量与另外几项都还是默认的，没动过（藏起来的算没动：用户看不见，也就谈不上改过）。
 fn jpeg_untouched(form: &Form) -> bool {
     let quality = form.slider(QUALITY).round() as u8;
-    quality == Options::default().jpeg_quality
-        && jpeg_rows::read(form, JPEG) == JpegPrefs::default()
+    form.is_hidden(QUALITY)
+        || (quality == Options::default().jpeg_quality
+            && jpeg_rows::read(form, JPEG) == JpegPrefs::default())
 }
 
 /// 什么都没选：原格式、不缩小、还保留 EXIF、JPEG 与颜色的选项也没动、也没点名转哪几页——
-/// 转出来和原来一样，没有意义。
+/// 转出来和原来一样，没有意义。藏起来的选项（同要输出的格式无关）一概不算。
 fn nothing_to_change(form: &Form) -> bool {
     chosen_format(form).is_none()
         && !form.checked(SHRINK)
-        && form.checked(META)
+        && (form.is_hidden(META) || form.checked(META))
         && jpeg_untouched(form)
         && color_rows::untouched(form, COLORS)
         && form.input(PAGES).trim().is_empty()
@@ -439,16 +451,30 @@ impl State {
         !nothing_to_change(form) && !missing_folder && self.pages(form).is_ok()
     }
 
-    /// 按表单现在的选择刷新：哪些控件有用、按钮能不能点、说明区写什么。
+    /// 选了 `format`（`None` 是“原格式”）会写出哪些格式：选定的就是它；
+    /// “原格式”是这批文件各自的格式，一个文件也没有时什么都有可能。
+    fn outputs(&self, format: Option<Format>) -> Vec<Format> {
+        match format {
+            Some(format) => vec![format],
+            None if self.native.is_empty() => Format::ALL.to_vec(),
+            None => self.native.clone(),
+        }
+    }
+
+    /// 按表单现在的选择刷新：哪些控件在、哪些有用、按钮能不能点、说明区写什么。
+    ///
+    /// 选项同要写出的格式无关的，藏起来（一批 PNG 转 PNG，就没有“JPG 质量”）；
+    /// 要看别的选项才起作用的（最长边要先勾“缩小大图”，抖动要先减色），留着、灰着。
     fn refresh(&self, form: &mut Form) {
         let format = chosen_format(form);
-        // 原格式里可能有 JPEG，所以那时 JPEG 的各项也有用
-        let jpeg = matches!(format, None | Some(Format::Jpeg));
-        form.set_field_enabled(QUALITY, jpeg);
-        jpeg_rows::enable(form, JPEG, jpeg);
-        color_rows::enable(form, COLORS, format);
+        let outputs = self.outputs(format);
+        let jpeg = outputs.contains(&Format::Jpeg);
+        form.set_field_hidden(QUALITY, !jpeg);
+        jpeg_rows::show(form, JPEG, jpeg);
+        color_rows::arrange(form, COLORS, &outputs);
+        form.set_field_hidden(META, !outputs.iter().any(|f| f.keeps_metadata()));
         form.set_field_enabled(LIMIT, form.checked(SHRINK));
-        form.set_field_enabled(PAGES, self.paged);
+        form.set_field_hidden(PAGES, !self.paged);
         form.set_enabled("browse", form.selected(TARGET) == 1);
         let ready = self.ready(form);
         form.set_enabled("start", ready);

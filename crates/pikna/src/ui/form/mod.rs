@@ -662,6 +662,8 @@ pub struct Form {
     last_layout: (i32, i32, u32),
     /// 被停用的字段（见 [`Form::set_field_enabled`]）。
     off: Vec<usize>,
+    /// 被隐藏的字段（见 [`Form::set_field_hidden`]）。
+    hidden: Vec<usize>,
     /// 焦点所在的文字框里，光标在窗口中的位置（上一次绘制时量的，见 [`Form::caret_rect`]）。
     caret_at: Cell<Option<Rect>>,
     /// 铺满窗口的停靠布局（见 [`Form::set_dock`]）：侧栏的宽度（em）；`None` 是平常浮在窗口里的面板。
@@ -694,6 +696,7 @@ impl Form {
             panel: Rect::default(),
             last_layout: (0, 0, 14),
             off: Vec::new(),
+            hidden: Vec::new(),
             caret_at: Cell::new(None),
             dock: None,
             slots: Vec::new(),
@@ -707,12 +710,13 @@ impl Form {
     }
 
     /// 换一套标题与内容（转换面板从“设置”走到“进行中”再到“完成”）：用户拖动过的位置保留，
-    /// 键盘焦点按新面板重新落位（见 [`Form::initial_focus`]），悬停与拖动的状态清掉，字段全部恢复启用。
+    /// 键盘焦点按新面板重新落位（见 [`Form::initial_focus`]），悬停与拖动的状态清掉，字段全部恢复启用、不再隐藏。
     pub fn replace(&mut self, title: &str, fields: Vec<Field>) {
         self.title = title.into();
         self.fields = fields;
         self.slots.clear();
         self.off.clear();
+        self.hidden.clear();
         self.focus = self.initial_focus();
         self.hover = None;
         self.drag = None;
@@ -721,8 +725,8 @@ impl Form {
     }
 
     /// 只换第 `keep` 个字段之后的内容：前面的字段（停靠布局里的顶栏、侧栏）连同它们的位置、
-    /// 停用状态、键盘焦点（焦点在它们上面时）都不动——搜索框里的字、导航树滚到的位置都留着；
-    /// 换掉的部分按 [`Form::replace`] 的规矩处理：悬停与拖动的状态清掉，字段全部恢复启用，
+    /// 停用与隐藏的状态、键盘焦点（焦点在它们上面时）都不动——搜索框里的字、导航树滚到的位置都留着；
+    /// 换掉的部分按 [`Form::replace`] 的规矩处理：悬停与拖动的状态清掉，字段全部恢复启用、不再隐藏，
     /// 焦点原本在被换掉的部分里，就重新落位。
     pub fn replace_after(&mut self, keep: usize, fields: Vec<Field>) {
         let keep = keep.min(self.fields.len());
@@ -730,6 +734,7 @@ impl Form {
         self.fields.extend(fields);
         self.slots.truncate(keep);
         self.off.retain(|&i| i < keep);
+        self.hidden.retain(|&i| i < keep);
         if self.focus.is_none_or(|f| f.field >= keep) {
             self.focus = self.initial_focus();
         }
@@ -997,6 +1002,39 @@ impl Form {
         self.fix_focus();
     }
 
+    /// 第 `i` 个字段是不是隐藏着（见 [`Form::set_field_hidden`]）。
+    pub fn is_hidden(&self, i: usize) -> bool {
+        self.hidden.contains(&i)
+    }
+
+    /// 隐藏或显示整个第 `i` 个字段：隐藏的字段不占地方、不画、点不到，Tab 也跳过它；
+    /// 它的值照旧留着，取值与改值都照常。面板随之变高变矮。
+    ///
+    /// 同 [`Form::set_field_enabled`] 分工：选项这会儿用不上、但让人看得出它在（过会儿选了别的就有用）的，停用；
+    /// 选项同眼下的选择压根无关的（选了存成 PNG，“JPG 质量”就与它无关），隐藏，别占着地方、也别让人纳闷为什么灰着。
+    ///
+    /// 面板变高变矮时左上角留在原处，不按窗口重新居中：点着的那一行（比如选格式的那一排）才不会随之跳走。
+    /// 刚建好、还没按窗口排过版时没有“原处”可言，照常排。
+    pub fn set_field_hidden(&mut self, i: usize, hidden: bool) {
+        if i >= self.fields.len() || self.hidden.contains(&i) == hidden {
+            return;
+        }
+        if self.moved.is_none()
+            && self.column.is_none()
+            && self.dock.is_none()
+            && self.last_layout.0 > 0
+        {
+            self.moved = Some((self.panel.x, self.panel.y));
+        }
+        if hidden {
+            self.hidden.push(i);
+        } else {
+            self.hidden.retain(|&k| k != i);
+        }
+        self.fix_focus();
+        self.relayout();
+    }
+
     /// 键盘焦点落在刚被停用的东西上：按刚出现时的规矩（[`Form::initial_focus`]）重新落位。
     fn fix_focus(&mut self) {
         if self.focus.is_some_and(|f| !self.stops().contains(&f)) {
@@ -1068,6 +1106,15 @@ impl Form {
 
     // ───────────── 布局 ─────────────
 
+    /// 第 `i` 个字段排布时占多高：隐藏的不占。
+    fn height_of(&self, i: usize, field: &Field, m: &Metrics, width: i32) -> i32 {
+        if self.hidden.contains(&i) {
+            0
+        } else {
+            row_height(field, m, width)
+        }
+    }
+
     /// 按窗口大小与字号重新排布。窗口比面板小就贴着左上角，由调用方决定要不要撑大窗口。
     pub fn layout(&mut self, win_w: i32, win_h: i32, em: u32) {
         self.last_layout = (win_w, win_h, em);
@@ -1080,7 +1127,8 @@ impl Form {
         let heights: Vec<i32> = self
             .fields
             .iter()
-            .map(|f| row_height(f, &m, m.content_w()))
+            .enumerate()
+            .map(|(i, f)| self.height_of(i, f, &m, m.content_w()))
             .collect();
         let h = m.title_h + heights.iter().sum::<i32>() + m.pad;
         let w = m.panel_w;
@@ -1179,7 +1227,7 @@ impl Form {
             .fields
             .iter()
             .enumerate()
-            .map(|(i, f)| row_height(f, &m, width_of(i)))
+            .map(|(i, f)| self.height_of(i, f, &m, width_of(i)))
             .collect();
         let total =
             |idx: &[usize], heights: &[i32]| -> i32 { idx.iter().map(|&i| heights[i]).sum() };
@@ -1264,7 +1312,7 @@ impl Form {
     fn stops(&self) -> Vec<Focus> {
         let mut v = Vec::new();
         for (i, f) in self.fields.iter().enumerate() {
-            if self.off.contains(&i) {
+            if self.off.contains(&i) || self.hidden.contains(&i) {
                 continue;
             }
             match f {

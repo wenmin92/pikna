@@ -97,20 +97,26 @@ pub(super) fn used(prefs: ColorPrefs, format: Format) -> Option<ColorPrefs> {
 }
 
 /// 这几行没有要改的意思：颜色数不限、PNG 压缩力度也是默认的（不减色时抖动不起作用，不看它）。
+/// 隐藏着的行不算：它们同要输出的格式无关，用户看不见，也就谈不上“改过”。
 pub(super) fn untouched(form: &Form, first: usize) -> bool {
     let prefs = read(form, first);
-    prefs.colors == 0 && prefs.png_level == PngLevel::default()
+    (form.is_hidden(first + COLORS) || prefs.colors == 0)
+        && (form.is_hidden(first + LEVEL) || prefs.png_level == PngLevel::default())
 }
 
-/// 按输出格式启用或停用各行：`None` 是还不知道输出什么格式（批量转换的“原格式”，什么都可能）。
-/// 颜色数管 PNG、GIF、BMP；抖动只在真要减色时有用；压缩力度只管 PNG。
-pub(super) fn enable(form: &mut Form, first: usize, format: Option<Format>) {
+/// 按可能输出的格式安排各行：同这些格式都无关的行隐藏，别占着地方。
+/// 颜色数与抖动管 PNG、GIF、BMP；压缩力度只管 PNG。
+/// 抖动还要看颜色数：全彩（不减色）时它不起作用，灰着（GIF 总要减色，不在此列）。
+///
+/// `formats` 是可能输出的格式：另存为是选定的那一种；批量转换选了“原格式”时，是这批文件各自的格式。
+pub(super) fn arrange(form: &mut Form, first: usize, formats: &[Format]) {
     let reduced = read(form, first).colors != 0;
-    let indexed = format.is_none_or(Format::indexed);
-    let dither = indexed && (reduced || format.is_some_and(always_indexed));
-    form.set_field_enabled(first + COLORS, indexed);
-    form.set_field_enabled(first + DITHER, dither);
-    form.set_field_enabled(first + LEVEL, format.is_none_or(|f| f == Format::Png));
+    let indexed = formats.iter().any(|f| f.indexed());
+    let forced = formats.iter().copied().any(always_indexed);
+    form.set_field_hidden(first + COLORS, !indexed);
+    form.set_field_hidden(first + DITHER, !indexed);
+    form.set_field_enabled(first + DITHER, reduced || forced);
+    form.set_field_hidden(first + LEVEL, !formats.contains(&Format::Png));
 }
 
 #[cfg(test)]
@@ -124,8 +130,14 @@ mod tests {
         Form::new("测试", list)
     }
 
-    fn at(first: usize, row: usize, form: &Form) -> bool {
-        form.field_enabled(first + row)
+    /// 这一行在不在（没隐藏）。
+    fn shown(first: usize, row: usize, form: &Form) -> bool {
+        !form.is_hidden(first + row)
+    }
+
+    /// 这一行在、而且没灰。
+    fn usable(first: usize, row: usize, form: &Form) -> bool {
+        shown(first, row, form) && form.field_enabled(first + row)
     }
 
     #[test]
@@ -210,7 +222,7 @@ mod tests {
     }
 
     #[test]
-    fn each_format_enables_only_the_rows_that_matter_to_it() {
+    fn each_format_shows_only_the_rows_that_matter_to_it() {
         let mut reduced = form_with(
             &ColorPrefs {
                 colors: 16,
@@ -219,36 +231,58 @@ mod tests {
             2,
         );
         let mut full = form_with(&ColorPrefs::default(), 2);
-        // PNG：减了色时三行都有用；全彩时抖动没有用
-        enable(&mut reduced, 2, Some(Format::Png));
-        assert!(at(2, COLORS, &reduced) && at(2, DITHER, &reduced) && at(2, LEVEL, &reduced));
-        enable(&mut full, 2, Some(Format::Png));
-        assert!(at(2, COLORS, &full) && !at(2, DITHER, &full) && at(2, LEVEL, &full));
-        // BMP：没有压缩力度
-        enable(&mut reduced, 2, Some(Format::Bmp));
-        assert!(at(2, COLORS, &reduced) && at(2, DITHER, &reduced) && !at(2, LEVEL, &reduced));
-        enable(&mut full, 2, Some(Format::Bmp));
-        assert!(!at(2, DITHER, &full));
-        // JPEG：三行都用不上
-        enable(&mut reduced, 2, Some(Format::Jpeg));
-        assert!((0..ROWS).all(|row| !at(2, row, &reduced)));
+        // PNG：三行都在；减了色时三行都能用，全彩时抖动不起作用（灰着）
+        arrange(&mut reduced, 2, &[Format::Png]);
+        assert!(
+            usable(2, COLORS, &reduced)
+                && usable(2, DITHER, &reduced)
+                && usable(2, LEVEL, &reduced)
+        );
+        arrange(&mut full, 2, &[Format::Png]);
+        assert!(usable(2, COLORS, &full) && usable(2, LEVEL, &full));
+        assert!(shown(2, DITHER, &full) && !full.field_enabled(2 + DITHER));
+        // BMP：没有压缩力度，那一行不在了
+        arrange(&mut reduced, 2, &[Format::Bmp]);
+        assert!(
+            usable(2, COLORS, &reduced)
+                && usable(2, DITHER, &reduced)
+                && !shown(2, LEVEL, &reduced)
+        );
+        arrange(&mut full, 2, &[Format::Bmp]);
+        assert!(shown(2, DITHER, &full) && !full.field_enabled(2 + DITHER));
+        // JPEG：三行都同它无关，都不在
+        arrange(&mut reduced, 2, &[Format::Jpeg]);
+        assert!((0..ROWS).all(|row| !shown(2, row, &reduced)));
         // 旁边的行不受影响
+        assert!(!reduced.is_hidden(1) && !reduced.is_hidden(2 + ROWS));
         assert!(reduced.field_enabled(1) && reduced.field_enabled(2 + ROWS));
+        // 回到 PNG，三行又都在，选择没丢
+        arrange(&mut reduced, 2, &[Format::Png]);
+        assert!((0..ROWS).all(|row| usable(2, row, &reduced)));
+        assert_eq!(read(&reduced, 2).colors, 16);
     }
 
     #[cfg(feature = "gif")]
     #[test]
     fn gif_always_reduces_so_dithering_matters_even_at_full_colour() {
         let mut form = form_with(&ColorPrefs::default(), 0);
-        enable(&mut form, 0, Some(Format::Gif));
-        assert!(at(0, COLORS, &form) && at(0, DITHER, &form) && !at(0, LEVEL, &form));
+        arrange(&mut form, 0, &[Format::Gif]);
+        assert!(usable(0, COLORS, &form) && usable(0, DITHER, &form) && !shown(0, LEVEL, &form));
     }
 
     #[test]
-    fn an_unknown_output_format_leaves_everything_possible_open() {
+    fn several_possible_formats_show_what_any_of_them_needs() {
+        // 一批文件各自按原格式存：有 PNG 就要压缩力度，有 JPEG 不添行
         let mut full = form_with(&ColorPrefs::default(), 0);
-        enable(&mut full, 0, None);
-        assert!(at(0, COLORS, &full) && !at(0, DITHER, &full) && at(0, LEVEL, &full));
+        arrange(&mut full, 0, &[Format::Jpeg, Format::Png]);
+        assert!(usable(0, COLORS, &full) && usable(0, LEVEL, &full));
+        assert!(shown(0, DITHER, &full) && !full.field_enabled(DITHER));
+        arrange(&mut full, 0, &[Format::Jpeg, Format::Bmp]);
+        assert!(shown(0, COLORS, &full) && !shown(0, LEVEL, &full));
+        // 全是 JPEG：这三行都不在
+        arrange(&mut full, 0, &[Format::Jpeg]);
+        assert!((0..ROWS).all(|row| !shown(0, row, &full)));
+        // 什么格式都有可能时，三行都在；减了色抖动就能用
         let mut reduced = form_with(
             &ColorPrefs {
                 colors: 8,
@@ -256,8 +290,38 @@ mod tests {
             },
             0,
         );
-        enable(&mut reduced, 0, None);
-        assert!((0..ROWS).all(|row| at(0, row, &reduced)));
+        arrange(&mut reduced, 0, Format::ALL);
+        assert!((0..ROWS).all(|row| usable(0, row, &reduced)));
+    }
+
+    #[test]
+    fn rows_that_are_out_of_sight_do_not_count_as_touched() {
+        let touched = ColorPrefs {
+            colors: 16,
+            dither: true,
+            png_level: PngLevel::Best,
+        };
+        let mut form = form_with(&touched, 0);
+        arrange(&mut form, 0, &[Format::Png]);
+        assert!(!untouched(&form, 0));
+        // 只有 BMP 了：压缩力度那行不在，剩下的颜色数还是动过的
+        arrange(&mut form, 0, &[Format::Bmp]);
+        assert!(!untouched(&form, 0));
+        // 只剩 JPEG：三行都不在，谈不上改过
+        arrange(&mut form, 0, &[Format::Jpeg]);
+        assert!(untouched(&form, 0));
+        // 颜色数没动、只改了压缩力度：只有 PNG 在时才算
+        let mut level_only = form_with(
+            &ColorPrefs {
+                png_level: PngLevel::Best,
+                ..ColorPrefs::default()
+            },
+            0,
+        );
+        arrange(&mut level_only, 0, &[Format::Bmp]);
+        assert!(untouched(&level_only, 0));
+        arrange(&mut level_only, 0, &[Format::Png]);
+        assert!(!untouched(&level_only, 0));
     }
 
     #[test]

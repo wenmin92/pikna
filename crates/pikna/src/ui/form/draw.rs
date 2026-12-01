@@ -113,6 +113,10 @@ impl Form {
             );
         }
         for (i, (field, row)) in self.fields.iter().zip(&self.rows).enumerate() {
+            // 隐藏的字段高是 0：不画（有的控件在零高的格子里也会画出东西来）
+            if self.hidden.contains(&i) {
+                continue;
+            }
             // 焦点所在的行：淡淡的底色和左侧一道强调色（贴着这一行所在那一栏的左缘）；
             // 铺满窗口的布局里列表占的是一整栏，焦点落在哪一项上列表自己画着，不再另加底色与强调条
             let whole_column = self.dock.is_some() && matches!(field, Field::List(_));
