@@ -16,7 +16,7 @@ use super::{Outcome, Tool};
 use crate::app::actions::disabled_reason;
 use crate::config::{ToolSpec, MAX_TOOLS};
 use crate::guide;
-use crate::i18n::n_;
+use crate::i18n::{lang, list_sep, n_, tr, tr_fmt, Lang, Msg};
 use crate::keymap::{Keymap, GROUPS};
 use crate::ui::form::layout::wrapped;
 use crate::ui::form::{Button, Event, Field, Form, Item, Role};
@@ -44,9 +44,11 @@ const DETAIL_LINES: usize = 3;
 const RECENT_SHOWN: usize = 5;
 /// 命令的名称在这么多个字以内就整句当名称；更长的只取标题那一段（见 [`title_of`]）。
 const SHORT_TITLE: usize = 14;
+/// 同上，英文界面里的字符数。
+const SHORT_TITLE_EN: usize = 36;
 
 /// “外部工具”这一组的名字（命令表里没有，工具是用户配的）。
-const TOOLS_GROUP: &str = "外部工具";
+const TOOLS_GROUP: Msg = n_("外部工具");
 
 /// 一条命令：列表里的一行，以及选中它时说明区里要写的东西。
 pub(super) struct Entry {
@@ -163,10 +165,10 @@ impl Entry {
         if !self.keys.is_empty() {
             head.push_str(" · ");
             // 有的键本身就是“←”“→”，用空格隔开会读成“A ← B”
-            head.push_str(&self.keys.join("、"));
+            head.push_str(&self.keys.join(list_sep()));
         }
         let body = match &self.unavailable {
-            Some(why) => format!("现在不能用：{why}"),
+            Some(why) => tr_fmt!("现在不能用：{why}", why = why),
             None => self.about.clone(),
         };
         let mut lines: Vec<String> = vec![wrapped(&head, WRAP_EM)];
@@ -181,7 +183,7 @@ impl Entry {
 }
 
 /// 说不出具体原因时的泛泛一句（各命令的条件见 [`Look::enabled`]，常见的都在 [`why_not`] 里各有说法）。
-const UNSPECIFIC_WHY: &str = "这张图现在用不了它（不适用于这个文件）";
+const UNSPECIFIC_WHY: Msg = n_("这张图现在用不了它（不适用于这个文件）");
 
 /// 命令用不了时该说的原因：先用界面上已有的说法（见 [`disabled_reason`]，画廊开着时也在里面），
 /// 没有的就按命令各自的条件说（条件见 [`Look::enabled`]），实在对不上才泛泛地说。
@@ -190,26 +192,26 @@ fn why_not(action: Action, look: &Look) -> String {
         return why.to_string();
     }
     if !look.has_picture {
-        return "还没有打开图像".to_string();
+        return tr("还没有打开图像").to_string();
     }
     let why = match action {
         Action::Prev | Action::Next | Action::First | Action::Last | Action::Slideshow => {
-            "这里只有一张图，没有别的可转到"
+            tr("这里只有一张图，没有别的可转到")
         }
-        Action::Undo => "还没有可撤销的改动",
-        Action::Redo => "没有可重做的改动（撤销之后才有）",
-        Action::Pause if look.paged => "多页文档的页只能手动翻，没有播放可暂停",
-        Action::Pause => "这张图不是动画",
-        Action::FramePrev | Action::FrameNext => "这张图只有一帧：不是动画，也不是多页文档",
-        Action::OnTop => "这个窗口系统不让程序自己置顶",
-        Action::CenterWindow => "全屏时窗口占满整块屏幕，没有位置可挪",
+        Action::Undo => tr("还没有可撤销的改动"),
+        Action::Redo => tr("没有可重做的改动（撤销之后才有）"),
+        Action::Pause if look.paged => tr("多页文档的页只能手动翻，没有播放可暂停"),
+        Action::Pause => tr("这张图不是动画"),
+        Action::FramePrev | Action::FrameNext => tr("这张图只有一帧：不是动画，也不是多页文档"),
+        Action::OnTop => tr("这个窗口系统不让程序自己置顶"),
+        Action::CenterWindow => tr("全屏时窗口占满整块屏幕，没有位置可挪"),
         // 要有磁盘上的文件：粘贴来的图没有
         Action::Reveal
         | Action::Properties
         | Action::Convert
         | Action::SortName
         | Action::SortReverse
-        | Action::Tool(_) => "粘贴来的图没有对应的文件，请先“另存为”",
+        | Action::Tool(_) => tr("粘贴来的图没有对应的文件，请先“另存为”"),
         // 要是磁盘上的独立文件：压缩包里的页、粘贴来的图都不是
         Action::CopyFile
         | Action::CutFile
@@ -221,30 +223,36 @@ fn why_not(action: Action, look: &Look) -> String {
         | Action::SortExt
         | Action::SortCreated
         | Action::SortTaken
-        | Action::SortRandom => "压缩包里的页、粘贴来的图不是磁盘上的独立文件",
-        _ => UNSPECIFIC_WHY,
+        | Action::SortRandom => tr("压缩包里的页、粘贴来的图不是磁盘上的独立文件"),
+        _ => UNSPECIFIC_WHY.tr(),
     };
     why.to_string()
 }
 
 /// 排序命令的说明都以这个开头，光取标题分不开它们。
-const SORT_PREFIX: &str = "翻页顺序：";
+const SORT_PREFIX: Msg = n_("翻页顺序：");
 
 /// 从一句说明里取出命令的名称：括号里的是补充，不算；说明多半写成“标题：详情”，取标题；
 /// 本身就短的整句当名称；排序命令要带上“按什么排”（标题都是“翻页顺序”）。
+/// 切分用的标点各语言不一样：中文是全角的括号、冒号与逗号；英文是半角的（括号前有空格），
+/// 还把分号当作标题的结尾；“够短”的字数英文也放宽些（一个词比一个汉字长）。
 fn title_of(about: &str) -> String {
-    let about = about.split('（').next().unwrap_or(about).trim();
-    if about.chars().count() <= SHORT_TITLE || about.starts_with(SORT_PREFIX) {
+    let (paren, ends, short): (&str, &[char], usize) = match lang() {
+        Lang::Zh => ("（", &['：', '，'], SHORT_TITLE), // i18n: keep
+        Lang::En => (" (", &[':', ',', ';'], SHORT_TITLE_EN),
+    };
+    let about = about.split(paren).next().unwrap_or(about).trim();
+    if about.chars().count() <= short || about.starts_with(SORT_PREFIX.tr()) {
         return about.to_string();
     }
-    let cut = about.find(['：', '，']).unwrap_or(about.len());
+    let cut = about.find(ends).unwrap_or(about.len());
     about[..cut].trim().to_string()
 }
 /// 命令在列表里的名称：清单（操作一览）里有短名就用它，否则从说明里取。
 fn name_of(action: Action) -> String {
     // 清单里它叫“这一页”（指清单本身），在这里要说清是什么
     if action == Action::Help {
-        return "操作一览".to_string();
+        return tr("操作一览").to_string();
     }
     guide::short_name(action).map_or_else(|| title_of(action.about()), str::to_string)
 }
@@ -271,8 +279,8 @@ pub(super) fn entries(look: &Look, keymap: &Keymap, tools: &[ToolSpec]) -> Vec<E
                 out.push(Entry::new(
                     Action::ZoomTo(n as u8),
                     group,
-                    format!("缩放到 {percent}%"),
-                    format!("缩放到固定的 {percent}%"),
+                    tr_fmt!("缩放到 {percent}%", percent = percent),
+                    tr_fmt!("缩放到固定的 {percent}%", percent = percent),
                     look,
                     keymap,
                 ));
@@ -284,9 +292,9 @@ pub(super) fn entries(look: &Look, keymap: &Keymap, tools: &[ToolSpec]) -> Vec<E
         let action = Action::Tool(n as u8);
         out.push(Entry::new(
             action,
-            TOOLS_GROUP,
+            TOOLS_GROUP.tr(),
             tool.name.clone(),
-            format!("启动外部工具“{}”", tool.name),
+            tr_fmt!("启动外部工具“{}”", tool.name),
             look,
             keymap,
         ));
@@ -342,7 +350,7 @@ impl State {
             .collect();
         let mut rows = Vec::with_capacity(self.entries.len() + 8);
         if !recent.is_empty() {
-            rows.push(Row::Heading("最近用过".to_string()));
+            rows.push(Row::Heading(tr("最近用过").to_string()));
             rows.extend(recent.iter().map(|&i| Row::Command(i)));
         }
         let mut group: Option<&str> = None;
@@ -395,7 +403,7 @@ impl State {
             None => {
                 let mut lines = vec![" ".to_string(); DETAIL_LINES];
                 if self.rows.is_empty() {
-                    lines[0] = "没有对得上的命令".to_string();
+                    lines[0] = tr("没有对得上的命令").to_string();
                 }
                 form.set_text(DETAIL, &lines.join("\n"));
                 form.set_enabled("go", false);
@@ -449,14 +457,15 @@ pub(super) fn open(entries: Vec<Entry>, recent: Vec<Action>) -> Tool {
     };
     state.rows = state.grouped();
     let mut form = Form::new(
-        "命令面板",
+        tr("命令面板"),
         vec![
-            Field::input("命令", "", QUERY_CHARS).with_hint("名称、命令名或按键，如 旋转、crop"),
+            Field::input(tr("命令"), "", QUERY_CHARS)
+                .with_hint(tr("名称、命令名或按键，如 旋转、crop")),
             Field::list_of(state.items(&state.rows), 0, ROWS).with_full_height(),
             Field::text(&[" "; DETAIL_LINES].join("\n")),
             Field::buttons(vec![
-                Button::new("go", "执行", Role::Primary),
-                Button::new("close", "关闭", Role::Cancel),
+                Button::new("go", tr("执行"), Role::Primary),
+                Button::new("close", tr("关闭"), Role::Cancel),
             ]),
         ],
     );

@@ -19,6 +19,7 @@ use crate::config::{ConvertPrefs, JpegPrefs};
 use crate::convert::{Request, Step};
 use crate::edit::MAX_SIDE;
 use crate::encode::{Format, Options};
+use crate::i18n::{n_, tr, tr_fmt, trn, Msg};
 use crate::source::{self, Source};
 use crate::ui::form::{Button, Event, Field, Fmt, Form, Role};
 
@@ -53,10 +54,10 @@ const PATH_BUDGET: f32 = 17.0;
 const PAGES_CHARS: usize = 60;
 
 /// 重名时怎么办：（选项上的字，对应的做法）。
-const CONFLICTS: [(&str, Conflict); 3] = [
-    ("改名", Conflict::Rename),
-    ("覆盖", Conflict::Overwrite),
-    ("跳过", Conflict::Skip),
+const CONFLICTS: [(Msg, Conflict); 3] = [
+    (n_("改名"), Conflict::Rename),
+    (n_("覆盖"), Conflict::Overwrite),
+    (n_("跳过"), Conflict::Skip),
 ];
 
 /// 每次开始转换取一个新编号：后台交回的进展靠它认出是不是当前这一批的。
@@ -163,7 +164,7 @@ pub(super) fn open(sources: Vec<Source>, unsaved: bool, prefs: &ConvertPrefs) ->
         start_dir,
         phase: Phase::Setup,
     };
-    let mut form = Form::new("批量转换", state.setup_fields(prefs));
+    let mut form = Form::new(tr("批量转换"), state.setup_fields(prefs));
     state.refresh(&mut form);
     Tool::new(form, super::State::Convert(state))
 }
@@ -184,11 +185,11 @@ fn chosen_format(form: &Form) -> Option<Format> {
 /// 选了这个格式时要提醒的一句；没什么好提醒的就是空串。
 pub(super) fn format_hint(format: Option<Format>) -> &'static str {
     match format.map(|f| f.exts()[0]) {
-        None => "HEIC、RAW 等写不出的格式会改存成 PNG",
-        Some("jpg") => "JPG 不支持透明，透明处会垫上白色",
-        Some("webp") => "WebP 目前只能无损保存",
-        Some("gif") => "GIF 最多 256 色",
-        Some("bmp") => "BMP 不压缩，文件会很大",
+        None => tr("HEIC、RAW 等写不出的格式会改存成 PNG"),
+        Some("jpg") => tr("JPG 不支持透明，透明处会垫上白色"),
+        Some("webp") => tr("WebP 目前只能无损保存"),
+        Some("gif") => tr("GIF 最多 256 色"),
+        Some("bmp") => tr("BMP 不压缩，文件会很大"),
         Some(_) => "",
     }
 }
@@ -257,50 +258,56 @@ fn report(summary: &Summary, total: usize, failures: &[(String, String)]) -> Str
     let mut lines = Vec::new();
     if summary.cancelled {
         let left = total.saturating_sub(summary.ok + summary.failed);
-        lines.push(format!("已取消，还有 {left} 张没有转"));
+        lines.push(tr_fmt!("已取消，还有 {left} 张没有转", left = left));
     }
-    let mut head = format!("成功 {} 张", summary.ok);
-    if summary.failed > 0 {
-        head.push_str(&format!("，失败 {} 张", summary.failed));
-    }
-    lines.push(head);
+    lines.push(if summary.failed > 0 {
+        tr_fmt!(
+            "成功 {ok} 张，失败 {failed} 张",
+            ok = summary.ok,
+            failed = summary.failed
+        )
+    } else {
+        tr_fmt!("成功 {} 张", summary.ok)
+    });
     if summary.skipped > 0 {
-        lines.push(format!("跳过 {} 张（输出已存在）", summary.skipped));
+        lines.push(tr_fmt!("跳过 {} 张（输出已存在）", summary.skipped));
     }
     if summary.ok > 0 {
         let out = source::human_size(summary.output_bytes);
         lines.push(if summary.input_bytes > 0 {
             let pct = (summary.output_bytes as f64 * 100.0 / summary.input_bytes as f64).round();
-            format!(
-                "大小 {} → {out}（{pct:.0}%）",
-                source::human_size(summary.input_bytes)
+            tr_fmt!(
+                "大小 {summary} → {out}（{pct}%）",
+                summary = source::human_size(summary.input_bytes),
+                out = out,
+                pct = format!("{:.0}", pct)
             )
         } else {
-            format!("输出共 {out}")
+            tr_fmt!("输出共 {out}", out = out)
         });
     }
     if summary.over_limit > 0 {
-        lines.push(format!(
+        lines.push(tr_fmt!(
             "有 {} 张压到最低质量仍超出大小上限",
             summary.over_limit
         ));
     }
     for (name, why) in failures {
-        lines.push(format!("失败 {name}：{why}"));
+        lines.push(tr_fmt!("失败 {name}：{why}", name = name, why = why));
     }
     let hidden = summary.failed.saturating_sub(failures.len());
     if hidden > 0 {
-        lines.push(format!("……另有 {hidden} 张失败"));
+        lines.push(tr_fmt!("……另有 {hidden} 张失败", hidden = hidden));
     }
     lines.join("\n")
 }
 
 impl State {
     fn setup_fields(&self, prefs: &ConvertPrefs) -> Vec<Field> {
-        let mut formats = vec!["原格式".to_string()];
+        let mut formats = vec![tr("原格式").to_string()];
         formats.extend(Format::ALL.iter().map(|&f| short_name(f)));
         let formats: Vec<&str> = formats.iter().map(String::as_str).collect();
-        let conflicts = CONFLICTS.map(|(label, _)| label);
+        let conflicts = CONFLICTS.map(|(label, _)| label.tr());
         // 上次选的格式；认不出（比如以后删掉了某个格式）就回到“原格式”
         let format = prefs
             .format
@@ -313,7 +320,7 @@ impl State {
             Field::text(&self.about()),
             Field::choice("", &formats, format),
             Field::slider(
-                "JPG 质量",
+                tr("JPG 质量"),
                 1.0,
                 100.0,
                 1.0,
@@ -324,23 +331,24 @@ impl State {
         fields.extend(jpeg_rows::fields(&prefs.jpeg));
         fields.extend(color_rows::fields(&prefs.colors));
         fields.extend([
-            Field::check("缩小大图", prefs.shrink),
+            Field::check(tr("缩小大图"), prefs.shrink),
             Field::number(
-                "最长边",
+                tr("最长边"),
                 1,
                 MAX_SIDE as i64,
                 i64::from(prefs.limit).clamp(1, MAX_SIDE as i64),
                 "px",
             ),
-            Field::check("保留 EXIF、色彩配置与说明", prefs.keep_metadata),
-            Field::input("页码", "", PAGES_CHARS).with_hint("默认只转第一页；如 3、2-5、all"),
-            Field::choice("重名时", &conflicts, 0),
-            Field::choice("输出到", &["原位置", "指定文件夹"], to_folder),
+            Field::check(tr("保留 EXIF、色彩配置与说明"), prefs.keep_metadata),
+            Field::input(tr("页码"), "", PAGES_CHARS)
+                .with_hint(tr("默认只转第一页；如 3、2-5、all")),
+            Field::choice(tr("重名时"), &conflicts, 0),
+            Field::choice(tr("输出到"), &[tr("原位置"), tr("指定文件夹")], to_folder),
             Field::text(""),
             Field::buttons(vec![
-                Button::new("browse", "浏览…", Role::Normal),
-                Button::new("start", "开始转换", Role::Primary),
-                Button::new("cancel", "取消", Role::Cancel),
+                Button::new("browse", tr("浏览…"), Role::Normal),
+                Button::new("start", tr("开始转换"), Role::Primary),
+                Button::new("cancel", tr("取消"), Role::Cancel),
             ]),
         ]);
         fields
@@ -350,13 +358,18 @@ impl State {
     fn about(&self) -> String {
         let n = self.sources.len();
         match self.sources.first() {
-            None => "没有可转换的图像".to_string(),
+            None => tr("没有可转换的图像").to_string(),
             Some(Source::Entry { archive, .. }) => {
-                format!("转换“{}”里的 {n} 页", source::file_name(archive))
+                trn!(
+                    n,
+                    "转换“{archive}”里的 {n} 页",
+                    archive = source::file_name(archive),
+                    n = n
+                )
             }
             // 面板只对磁盘上的文件开（见 `Look::enabled`），这里只求说得过去
-            Some(Source::Pasted(_)) => "转换剪贴板里的图像".to_string(),
-            Some(page @ Source::Page { .. }) => format!("转换 {}", page.label()),
+            Some(Source::Pasted(_)) => tr("转换剪贴板里的图像").to_string(),
+            Some(page @ Source::Page { .. }) => tr_fmt!("转换 {}", page.label()),
             Some(Source::File(path)) => {
                 let dir = path.parent().filter(|d| !d.as_os_str().is_empty());
                 let name = dir
@@ -364,7 +377,7 @@ impl State {
                     .filter(|name| !name.is_empty())
                     .or_else(|| dir.map(|d| d.display().to_string()))
                     .unwrap_or_else(|| ".".to_string());
-                format!("转换“{name}”里的 {n} 张图像")
+                trn!(n, "转换“{name}”里的 {n} 张图像", name = name, n = n)
             }
         }
     }
@@ -373,13 +386,13 @@ impl State {
     fn destination(&self, form: &Form) -> String {
         if form.selected(TARGET) == 1 {
             match &self.folder {
-                Some(dir) => format!("输出到 {}", shorten(dir, PATH_BUDGET)),
-                None => "输出到：还没选文件夹".to_string(),
+                Some(dir) => tr_fmt!("输出到 {}", shorten(dir, PATH_BUDGET)),
+                None => tr("输出到：还没选文件夹").to_string(),
             }
         } else if self.from_archive {
-            "输出写进压缩包旁边的同名文件夹".to_string()
+            tr("输出写进压缩包旁边的同名文件夹").to_string()
         } else {
-            "输出写在各图像旁边".to_string()
+            tr("输出写在各图像旁边").to_string()
         }
     }
 
@@ -396,23 +409,23 @@ impl State {
     fn note(&self, form: &Form, format: Option<Format>) -> String {
         let mut lines: Vec<String> = Vec::new();
         match self.pages(form) {
-            Err(why) => lines.push(format!("页码：{why}")),
+            Err(why) => lines.push(tr_fmt!("页码：{why}", why = why)),
             Ok(pages) if pages != Pages::default() => {
-                lines.push("转出多页时，输出名是“文档名-页码”".to_string());
+                lines.push(tr("转出多页时，输出名是“文档名-页码”").to_string());
             }
             Ok(_) => {}
         }
         if nothing_to_change(form) {
-            lines.push("选一种输出格式，或缩小大图，或改画质选项".to_string());
+            lines.push(tr("选一种输出格式，或缩小大图，或改画质选项").to_string());
         }
         lines.push(self.destination(form));
         if CONFLICTS[form.selected(CONFLICT).min(CONFLICTS.len() - 1)].1 == Conflict::Overwrite {
-            lines.push("注意：同名文件会被覆盖".to_string());
+            lines.push(tr("注意：同名文件会被覆盖").to_string());
         } else if !format_hint(format).is_empty() {
             lines.push(format_hint(format).to_string());
         }
         if self.unsaved {
-            lines.push("当前图像未保存的修改不会带进转换".to_string());
+            lines.push(tr("当前图像未保存的修改不会带进转换").to_string());
         }
         lines.truncate(NOTE_LINES);
         // 补的是空格不是空串：空串会让这一行在表单里不占高度
@@ -571,18 +584,18 @@ impl State {
             done: 0,
             failed: 0,
             stopping: false,
-            last: "正在准备…".to_string(),
+            last: tr("正在准备…").to_string(),
             failures: Vec::new(),
             first_output: None,
         });
         form.replace(
-            "正在转换",
+            tr("正在转换"),
             vec![
                 Field::text(""),
                 Field::progress("0%"),
                 Field::text(""),
                 Field::Gap,
-                Field::buttons(vec![Button::new("cancel", "取消转换", Role::Cancel)]),
+                Field::buttons(vec![Button::new("cancel", tr("取消转换"), Role::Cancel)]),
             ],
         );
         self.show_progress(form);
@@ -631,7 +644,7 @@ impl State {
             batch::Event::Planned { total } => {
                 run.total = total;
                 // 计划排完了，接下来是真在转：第一张做完之前，别还说“正在准备”
-                run.last = "正在转换…".to_string();
+                run.last = tr("正在转换…").to_string();
             }
             batch::Event::Item(item) => run.record(item),
             batch::Event::Done(result) => {
@@ -649,13 +662,18 @@ impl State {
             return;
         };
         let text = if run.stopping {
-            "正在取消，等已开始的几张做完…".to_string()
+            tr("正在取消，等已开始的几张做完…").to_string()
         } else {
-            let mut text = format!("已完成 {} / {}", run.done, run.total);
             if run.failed > 0 {
-                text.push_str(&format!("，失败 {}", run.failed));
+                tr_fmt!(
+                    "已完成 {done} / {total}，失败 {failed}",
+                    done = run.done,
+                    total = run.total,
+                    failed = run.failed
+                )
+            } else {
+                tr_fmt!("已完成 {} / {}", run.done, run.total)
             }
-            text
         };
         let frac = if run.total == 0 {
             0.0
@@ -680,16 +698,16 @@ impl State {
         let (title, text, reveal) = match result {
             Ok(summary) => {
                 let title = if summary.cancelled {
-                    "转换已取消"
+                    tr("转换已取消")
                 } else if summary.failed > 0 {
-                    "转换完成，有失败"
+                    tr("转换完成，有失败")
                 } else {
-                    "转换完成"
+                    tr("转换完成")
                 };
                 let text = report(&summary, run.total, &run.failures);
                 (title, text, run.first_output.map(|(_, path)| path))
             }
-            Err(why) => ("无法转换", why, None),
+            Err(why) => (tr("无法转换"), why, None),
         };
         form.replace(
             title,
@@ -697,8 +715,8 @@ impl State {
                 Field::text(&text),
                 Field::Gap,
                 Field::buttons(vec![
-                    Button::new("reveal", "打开输出位置", Role::Normal),
-                    Button::new("close", "关闭", Role::Primary),
+                    Button::new("reveal", tr("打开输出位置"), Role::Normal),
+                    Button::new("close", tr("关闭"), Role::Primary),
                 ]),
             ],
         );

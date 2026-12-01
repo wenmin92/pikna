@@ -6,6 +6,7 @@ use winit::window::CursorIcon;
 use super::*;
 use crate::codec::{Decoded, Frame};
 use crate::edit::corner_fractions;
+use crate::i18n::{with_lang, Lang};
 use crate::picture;
 use crate::ui::form::layout::fits_a_note_line;
 
@@ -98,7 +99,7 @@ fn valid(tool: &Tool, img: (usize, usize)) -> bool {
 fn it_opens_with_the_four_corners_in_place_and_nothing_to_apply() {
     let mut tool = open_for(600, 400);
     assert_eq!(state(&tool).corners, CORNERS_IN_PLACE);
-    assert_eq!(result_text(&tool), IN_PLACE);
+    assert_eq!(result_text(&tool), IN_PLACE.tr());
     assert_eq!(tool.form.button_enabled("ok"), Some(false));
     assert_eq!(tool.form.button_enabled("reset"), Some(false));
     assert_eq!(applied(&mut tool), None);
@@ -179,7 +180,7 @@ fn a_corner_keeps_its_offset_from_the_pointer_and_does_not_jump_when_grabbed_off
     let mut tool = open_for(600, 400);
     assert!(tool.canvas_press((5.0, 4.0), &VIEW, EM, 1, false));
     assert_eq!(state(&tool).corners, CORNERS_IN_PLACE);
-    assert_eq!(result_text(&tool), IN_PLACE);
+    assert_eq!(result_text(&tool), IN_PLACE.tr());
 }
 
 #[test]
@@ -231,7 +232,7 @@ fn a_corner_stays_inside_the_picture() {
     let mut tool = open_for(600, 400);
     drag(&mut tool, (600.0, 0.0), (5000.0, -5000.0));
     assert_eq!(state(&tool).corners, CORNERS_IN_PLACE);
-    assert_eq!(result_text(&tool), IN_PLACE, "拖不出去：还在原处");
+    assert_eq!(result_text(&tool), IN_PLACE.tr(), "拖不出去：还在原处");
 }
 
 #[test]
@@ -241,7 +242,7 @@ fn dragging_a_corner_back_to_where_it_was_counts_as_unmoved() {
     assert_eq!(tool.form.button_enabled("ok"), Some(true));
     drag(&mut tool, (60.0, 40.0), (0.0, 0.0));
     assert_eq!(state(&tool).corners, CORNERS_IN_PLACE);
-    assert_eq!(result_text(&tool), IN_PLACE);
+    assert_eq!(result_text(&tool), IN_PLACE.tr());
     assert_eq!(tool.form.button_enabled("ok"), Some(false));
     assert_eq!(tool.preview_warp(), None);
 }
@@ -392,7 +393,7 @@ fn reset_puts_the_corners_back_and_disables_the_buttons() {
     assert_eq!(result_text(&tool), "挪过的角：左上、右下");
     click(&mut tool, "reset");
     assert_eq!(state(&tool).corners, CORNERS_IN_PLACE);
-    assert_eq!(result_text(&tool), IN_PLACE);
+    assert_eq!(result_text(&tool), IN_PLACE.tr());
     assert_eq!(tool.form.button_enabled("ok"), Some(false));
     assert_eq!(tool.form.button_enabled("reset"), Some(false));
     assert_eq!(tool.preview_warp(), None);
@@ -423,7 +424,7 @@ fn the_preview_checkbox_only_decides_what_the_picture_shows_not_what_is_applied(
 fn the_fill_and_the_algorithm_go_into_both_the_preview_and_the_edit() {
     let mut tool = open_for(600, 400);
     drag(&mut tool, (0.0, 0.0), (60.0, 40.0));
-    let black = FILLS.iter().position(|&(l, _)| l == "黑色").unwrap();
+    let black = FILLS.iter().position(|&(l, _)| l.tr() == "黑色").unwrap();
     let lanczos = Filter::ALL
         .iter()
         .position(|&f| f == Filter::Lanczos)
@@ -458,7 +459,14 @@ fn the_edit_warps_a_picture_without_changing_its_size() {
 
 #[test]
 fn every_line_of_the_panel_fits_on_one_line() {
-    // 说明文字不换行，写长了会被从中间省略掉；各句都只占一行，面板的高度也就不会跟着跳
+    // 说明文字不换行，写长了会被从中间省略掉；各句都只占一行，面板的高度也就不会跟着跳。
+    // 英文比中文长，两种语言都得放得下
+    for lang in [Lang::Zh, Lang::En] {
+        with_lang(lang, every_line_fits);
+    }
+}
+
+fn every_line_fits() {
     let mut tool = open_for(600, 400);
     let mut seen = vec![HINT.to_string(), result_text(&tool)];
     for (i, (from, to)) in [
@@ -473,16 +481,18 @@ fn every_line_of_the_panel_fits_on_one_line() {
         drag(&mut tool, from, to);
         seen.push(result_text(&tool));
         assert!(
-            result_text(&tool).matches('、').count() == i,
+            result_text(&tool).matches(crate::i18n::list_sep()).count() == i,
             "{}",
             result_text(&tool)
         );
     }
-    assert!(seen.iter().any(|s| s.contains("左上、右上、右下、左下")));
-    for s in &seen {
-        assert!(fits_a_note_line(s), "{s}");
-        assert_eq!(s.lines().count(), 1, "{s}");
-    }
+    let all_four = NAMES.map(|name| name.tr()).join(crate::i18n::list_sep());
+    assert!(seen.iter().any(|s| s.contains(&all_four)), "{seen:?}");
+    let too_long: Vec<&String> = seen
+        .iter()
+        .filter(|s| !fits_a_note_line(s) || s.lines().count() != 1)
+        .collect();
+    assert!(too_long.is_empty(), "一行放不下：{too_long:#?}");
 }
 
 // ---------- 光标 ----------

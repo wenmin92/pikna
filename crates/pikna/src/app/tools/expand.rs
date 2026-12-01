@@ -4,6 +4,7 @@ use pikna_raster::Fill;
 
 use super::{Outcome, Tool};
 use crate::edit::{canvas_too_big, ratio_margins, EditOp, MAX_SIDE};
+use crate::i18n::{n_, tr, tr_fmt, Msg};
 use crate::picture::Picture;
 use crate::ui::form::{Button, Event, Field, Form, Role};
 
@@ -28,12 +29,12 @@ const RATIOS: [(&str, &str, usize, usize); 4] = [
 ];
 
 /// 新增部分的填法：（选项上的文字，填充）。任意角度旋转转出来的空白也用这几种。
-pub(super) const FILLS: [(&str, Fill); 5] = [
-    ("透明", Fill::TRANSPARENT),
-    ("白色", Fill::WHITE),
-    ("黑色", Fill::BLACK),
-    ("灰色", Fill::GRAY),
-    ("边缘延伸", Fill::Edge),
+pub(super) const FILLS: [(Msg, Fill); 5] = [
+    (n_("透明"), Fill::TRANSPARENT),
+    (n_("白色"), Fill::WHITE),
+    (n_("黑色"), Fill::BLACK),
+    (n_("灰色"), Fill::GRAY),
+    (n_("边缘延伸"), Fill::Edge),
 ];
 
 pub(super) struct State {
@@ -50,25 +51,25 @@ pub(super) fn open(pic: &Picture) -> Tool {
         .iter()
         .map(|&(id, label, _, _)| Button::new(id, label, Role::Normal))
         .collect();
-    let fills: Vec<&str> = FILLS.iter().map(|&(label, _)| label).collect();
+    let fills: Vec<&str> = FILLS.iter().map(|&(label, _)| label.tr()).collect();
     // 带透明的图默认补透明，否则补白
     let default_fill = if pic.translucent() { 0 } else { 1 };
     let side = |label| Field::number(label, 0, MAX_SIDE as i64, 0, "px");
     let mut form = Form::new(
-        "扩展画布",
+        tr("扩展画布"),
         vec![
-            Field::text(&format!("原图  {w0} × {h0} 像素")),
-            side("上"),
-            side("下"),
-            side("左"),
-            side("右"),
-            Field::check("四边相同", false),
+            Field::text(&tr_fmt!("原图  {w0} × {h0} 像素", w0 = w0, h0 = h0)),
+            side(tr("上")),
+            side(tr("下")),
+            side(tr("左")),
+            side(tr("右")),
+            Field::check(tr("四边相同"), false),
             Field::buttons(ratios),
-            Field::choice("新增部分", &fills, default_fill),
+            Field::choice(tr("新增部分"), &fills, default_fill),
             Field::text(""),
             Field::buttons(vec![
-                Button::new("ok", "扩展", Role::Primary),
-                Button::new("cancel", "取消", Role::Cancel),
+                Button::new("ok", tr("扩展"), Role::Primary),
+                Button::new("cancel", tr("取消"), Role::Cancel),
             ]),
         ],
     );
@@ -163,12 +164,12 @@ impl State {
             (why, false)
         } else if left + top + right + bottom == 0 {
             let note = match self.already {
-                Some(label) => format!("已经是 {label}，不用再加"),
-                None => "在上面填要加的边，或点一个比例".to_string(),
+                Some(label) => tr_fmt!("已经是 {label}，不用再加", label = label),
+                None => tr("在上面填要加的边，或点一个比例").to_string(),
             };
             (note, false)
         } else {
-            (format!("结果  {w} × {h} 像素"), true)
+            (tr_fmt!("结果  {w} × {h} 像素", w = w, h = h), true)
         };
         form.set_text(RESULT, &note);
         form.set_enabled("ok", ok);

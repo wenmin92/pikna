@@ -35,9 +35,15 @@ impl Rect {
 /// 面板默认的宽度（单位是 em，即正文字号的倍数）。
 pub const PANEL_EM: f32 = 24.0;
 
+/// 面板最宽撑到多少 em：标签与选项多出来的话，面板会自己加宽（英文比中文长得多），但不会无限宽。
+pub const PANEL_MAX_EM: f32 = 36.0;
+
+/// 行首标签那一列最宽撑到多少 em（再长的标签只好省略）。
+const LABEL_MAX_EM: f32 = 9.5;
+
 /// 一句固定的说明文字在默认宽度的面板里是否放得下一行（正文区 22 em，留一个字的余量）。
-/// 说明文字自己不换行，写长了会被从中间省略掉；固定的说明写短到这里放得下，
-/// 随内容变的长话用 [`wrapped`] 折行。供各面板的测试把关。
+/// 说明文字太长会自己折行（见 [`text_lines`]），但同一块地方轮流显示几句话的面板（拖动时的提示与结果），
+/// 每句都得只占一行，面板的高度才不会跟着跳；这样的固定说明写短到这里放得下。供各面板的测试把关。
 #[cfg(test)]
 pub fn fits_a_note_line(s: &str) -> bool {
     text_width(s, 100) <= ((PANEL_EM - 3.0) * 100.0) as i32
@@ -114,6 +120,19 @@ impl Metrics {
         self.panel_w - 2 * self.pad
     }
 
+    /// 行首标签里最宽的那个有 `widest` 像素：标签列放不下就撑宽（英文的标签比中文长得多），
+    /// 但不超过 [`LABEL_MAX_EM`]，再长的标签在画的时候省略。放得下的不动，中文原来的排版不变。
+    pub fn fit_labels(&mut self, widest: i32) {
+        let want = widest + self.em * 6 / 10;
+        let cap = (self.em as f32 * LABEL_MAX_EM).round() as i32;
+        self.label_w = self.label_w.max(want.min(cap));
+    }
+
+    /// 标签列里放文字的宽度：比列宽少半个字，标签与控件之间留一点空。
+    pub fn label_room(&self) -> i32 {
+        self.label_w - self.em / 2
+    }
+
     /// 滑块、数字框这类控件的圆角。
     pub fn radius(&self) -> i32 {
         (self.em as f32 * 0.3).round() as i32
@@ -130,12 +149,30 @@ pub fn text_width(s: &str, em: i32) -> i32 {
     (units * em as f32).ceil() as i32
 }
 
-/// 把一段话折成适合面板宽度的几行（说明文字自己不会换行）：优先在空格处断开，中文在字间断开。
+/// 把一段话折成适合面板宽度的几行：优先在空格处断开，中文在字间断开。
 /// `width_em` 是一行最多多少个字号宽，估算方法同 [`text_width`]。
+/// 说明文字太长时面板自己也会折（见 [`text_lines`]），这个是给需要自己定行数的地方用的
+/// （凑足固定的行数、截断过长的结果）。
 pub fn wrapped(s: &str, width_em: f32) -> String {
     // 一个字号按 100 算：中日韩字符 100，其余 56
     let advance = |c: char| if c.is_ascii() { 56 } else { 100 };
     wrap_lines(s, (width_em * 100.0).round() as i32, &mut |c| advance(c)).join("\n")
+}
+
+/// 把一块说明文字按段排成一行一行，面板的高度与绘制用的都是它：本来就有的换行分段，
+/// 装不下的段在空格处（中文在字间）折成几行，装得下的原样不动；每段至少一行。
+/// `width` 是放字的宽度（像素），`em` 是字号。字宽估算同 [`text_width`]，只是英文字母多留一点余量：
+/// 真实字体与估算总有出入，宁可早折一点，也别让一行被画到一半省略掉。
+pub fn text_paragraphs(s: &str, width: i32, em: i32) -> Vec<Vec<String>> {
+    let max = (i64::from(width) * 100 / i64::from(em.max(1))) as i32;
+    s.lines()
+        .map(|para| wrap_lines(para, max, &mut |c| if c.is_ascii() { 58 } else { 100 }))
+        .collect()
+}
+
+/// [`text_paragraphs`] 的各行连起来。
+pub fn text_lines(s: &str, width: i32, em: i32) -> Vec<String> {
+    text_paragraphs(s, width, em).concat()
 }
 
 /// 滑块行：（标签区，轨道区，数值区）。
@@ -181,6 +218,21 @@ pub fn input_text(row: Rect, m: &Metrics) -> Rect {
     Rect::new(b.x + pad, b.y, (b.w - 2 * pad).max(0), b.h)
 }
 
+/// 一个选项的格子至少多宽：文字加上左右留白。
+fn choice_weight(option: &str, m: &Metrics) -> i32 {
+    text_width(option, m.em) + m.em * 6 / 10
+}
+
+/// 横排分段选项一行至少要多宽：标签那一列，加上每个选项至少要的格子。
+/// 行比这窄，格子里就放不下字了；面板按它撑宽（见 [`choice_cells`]）。
+pub fn choice_need<S: AsRef<str>>(labelled: bool, options: &[S], m: &Metrics) -> i32 {
+    let lead = if labelled { m.label_w } else { 0 };
+    lead + options
+        .iter()
+        .map(|o| choice_weight(o.as_ref(), m))
+        .sum::<i32>()
+}
+
 /// 横排分段选项：把标签右边（没有标签时是整行）分成每个选项一格，
 /// 格子宽度按选项文字的长短分配（“Lanczos”比“双线性”宽），整行刚好铺满。
 pub fn choice_cells<S: AsRef<str>>(
@@ -196,7 +248,7 @@ pub fn choice_cells<S: AsRef<str>>(
     // 每格的份量：文字宽度加上左右留白
     let weights: Vec<i64> = options
         .iter()
-        .map(|o| i64::from(text_width(o.as_ref(), m.em) + m.em))
+        .map(|o| i64::from(choice_weight(o.as_ref(), m)))
         .collect();
     let sum = weights.iter().sum::<i64>().max(1);
     let edge = |acc: i64| x + (total * acc / sum) as i32;
@@ -264,6 +316,17 @@ pub fn check_box(row: Rect, m: &Metrics) -> Rect {
     Rect::new(row.x, row.y + (row.h - side) / 2, side, side)
 }
 
+/// 一个按钮的宽度：随文字，最窄 5 em。
+fn button_width(label: &str, m: &Metrics) -> i32 {
+    (text_width(label, m.em) + 2 * m.em).max(5 * m.em)
+}
+
+/// 按钮行至少要多宽：每个按钮的宽度加按钮之间的空隙。
+pub fn buttons_need(labels: &[&str], m: &Metrics) -> i32 {
+    let widths: i32 = labels.iter().map(|l| button_width(l, m)).sum();
+    widths + m.gap * labels.len().saturating_sub(1) as i32
+}
+
 /// 按钮行：按钮靠右排，宽度随文字，最窄 5 em。
 pub fn button_rects(row: Rect, labels: &[&str], m: &Metrics) -> Vec<Rect> {
     let y = row.y + m.gap / 2;
@@ -272,7 +335,7 @@ pub fn button_rects(row: Rect, labels: &[&str], m: &Metrics) -> Vec<Rect> {
         .iter()
         .rev()
         .map(|l| {
-            let w = (text_width(l, m.em) + 2 * m.em).max(5 * m.em);
+            let w = button_width(l, m);
             x -= w;
             let r = Rect::new(x, y, w, m.button_h);
             x -= m.gap;
@@ -352,6 +415,94 @@ mod tests {
         assert_eq!(wrapped("一二三四五六七八九", 4.0), "一二三四\n五六七八\n九");
         // 原有的换行保留
         assert_eq!(wrapped("第一行\n第二行", 24.0), "第一行\n第二行");
+    }
+
+    #[test]
+    fn text_lines_keeps_what_fits_and_folds_what_does_not() {
+        let em = 14;
+        let width = 22 * em;
+        // 装得下的原样：一段一行，段与段之间的空行也留着
+        assert_eq!(text_lines("一句话", width, em), ["一句话"]);
+        assert_eq!(text_lines("a\n\nb", width, em), ["a", "", "b"]);
+        assert!(
+            text_lines("", width, em).is_empty(),
+            "什么都没有就是零行，行高另算一行"
+        );
+        // 中文：22 个字刚好一行，多一个就折
+        assert_eq!(text_lines(&"字".repeat(22), width, em).len(), 1);
+        assert_eq!(text_lines(&"字".repeat(23), width, em).len(), 2);
+        // 英文在空格处折，词不劈开，每一行都放得下
+        let text = "Drag on the image to select text, double-click a word or triple-click a line";
+        let lines = text_lines(text, width, em);
+        assert!(lines.len() >= 2, "{lines:?}");
+        for line in &lines {
+            assert!(text_width(line, em) <= width, "{line}");
+        }
+        assert_eq!(lines.join(" "), text, "折行只动空白");
+        // 分段：每一段自己折，段数不变
+        let paragraphs = text_paragraphs("one two three four five six seven\nshort", 8 * em, em);
+        assert_eq!(paragraphs.len(), 2);
+        assert!(paragraphs[0].len() >= 2 && paragraphs[1] == ["short"]);
+        assert_eq!(
+            text_lines("one two three four five six seven\nshort", 8 * em, em).len(),
+            paragraphs.concat().len()
+        );
+    }
+
+    #[test]
+    fn a_wider_label_column_grows_to_fit_but_never_past_its_cap() {
+        let mut m = Metrics::new(14);
+        let base = m.label_w;
+        m.fit_labels(text_width("宽度", m.em));
+        assert_eq!(m.label_w, base, "放得下的不动");
+        m.fit_labels(base + 10);
+        assert_eq!(m.label_w, base + 10 + m.em * 6 / 10);
+        assert!(m.label_room() >= base + 10, "标签放得进，还留着空隙");
+        m.fit_labels(10_000);
+        assert_eq!(m.label_w, (m.em as f32 * LABEL_MAX_EM).round() as i32);
+        // 紧凑排布也一样
+        let mut c = Metrics::compact(14);
+        let base = c.label_w;
+        c.fit_labels(3);
+        assert_eq!(c.label_w, base);
+    }
+
+    #[test]
+    fn a_row_exactly_as_wide_as_the_options_need_gives_every_cell_room_for_its_text() {
+        let options = ["Transparent", "White", "Black", "Gray", "Edge"];
+        for em in [10u32, 14, 21, 28] {
+            let m = Metrics::new(em);
+            for labelled in [false, true] {
+                let need = choice_need(labelled, &options, &m);
+                let row = Rect::new(0, 0, need, m.row);
+                let cells = choice_cells(row, labelled, &options, &m);
+                for (cell, name) in cells.iter().zip(options) {
+                    // 画的时候文字最宽是格子宽度减半个字；取整的误差最多一两像素
+                    assert!(
+                        text_width(name, m.em) <= cell.w - m.em / 2 + 2,
+                        "字号 {em}：{name} 的格子只有 {} 像素",
+                        cell.w
+                    );
+                }
+            }
+        }
+        // 没有标签的一行，比有标签的少一个标签列
+        let m = Metrics::new(14);
+        assert_eq!(
+            choice_need(true, &options, &m) - choice_need(false, &options, &m),
+            m.label_w
+        );
+    }
+
+    #[test]
+    fn a_row_of_buttons_needs_the_buttons_and_the_gaps_between_them() {
+        let m = Metrics::new(14);
+        let labels = ["OK", "Cancel", "Restore all defaults"];
+        let row = Rect::new(0, 0, buttons_need(&labels, &m), m.button_h);
+        let rects = button_rects(row, &labels, &m);
+        assert_eq!(rects[0].x, row.x, "刚好铺满，最左的按钮贴着行首");
+        assert_eq!(rects[2].right(), row.right());
+        assert_eq!(buttons_need(&[], &m), 0);
     }
 
     fn inside(inner: Rect, outer: Rect) -> bool {

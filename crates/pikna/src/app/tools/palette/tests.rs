@@ -1,4 +1,6 @@
 use super::*;
+use crate::i18n::tests::has_cjk;
+use crate::i18n::{with_lang, Lang};
 use crate::keymap::FIXED;
 use crate::ui::form::{Key, Mods};
 
@@ -493,7 +495,8 @@ fn no_unavailable_command_is_left_with_only_the_unspecific_reason() {
             if let Some(why) = &entry.unavailable {
                 dimmed += 1;
                 assert_ne!(
-                    why, UNSPECIFIC_WHY,
+                    why,
+                    UNSPECIFIC_WHY.tr(),
                     "{what}：“{}”灰着，却说不出为什么",
                     entry.title
                 );
@@ -672,7 +675,12 @@ fn while_the_gallery_is_open_the_commands_for_this_picture_say_so() {
     }
     for entry in entries(&open, &Keymap::defaults(), &[]) {
         match &entry.unavailable {
-            Some(why) => assert_ne!(why, UNSPECIFIC_WHY, "“{}”灰着却说不出为什么", entry.title),
+            Some(why) => assert_ne!(
+                why,
+                UNSPECIFIC_WHY.tr(),
+                "“{}”灰着却说不出为什么",
+                entry.title
+            ),
             None => assert!(entry.action.in_gallery(), "“{}”该灰着", entry.title),
         }
     }
@@ -730,7 +738,11 @@ fn the_gallery_cannot_be_opened_in_the_views_that_have_their_own_screen() {
         ),
     ] {
         assert!(!look.enabled(Action::Gallery), "{what}");
-        assert_ne!(why_not(Action::Gallery, &look), UNSPECIFIC_WHY, "{what}");
+        assert_ne!(
+            why_not(Action::Gallery, &look),
+            UNSPECIFIC_WHY.tr(),
+            "{what}"
+        );
     }
 }
 
@@ -752,7 +764,10 @@ fn external_tools_are_listed_under_their_own_group_with_the_names_the_user_gave(
     let tools = [tool_spec("用 GIMP 打开"), tool_spec("压缩一下")];
     let mut tool = open_with(&busy_look(), &tools, Vec::new());
     let rows = listed(&tool);
-    let group = rows.iter().position(|r| r.2 && r.0 == TOOLS_GROUP).unwrap();
+    let group = rows
+        .iter()
+        .position(|r| r.2 && r.0 == TOOLS_GROUP.tr())
+        .unwrap();
     assert_eq!(rows[group + 1].0, "用 GIMP 打开");
     assert_eq!(rows[group + 2].0, "压缩一下");
     type_in(&mut tool, "gimp");
@@ -763,7 +778,7 @@ fn external_tools_are_listed_under_their_own_group_with_the_names_the_user_gave(
     assert_eq!(selected_action(&by_name), Some(Action::Tool(1)));
     // 没配置外部工具就没有这一组
     let none = sample();
-    assert!(!listed(&none).iter().any(|r| r.2 && r.0 == TOOLS_GROUP));
+    assert!(!listed(&none).iter().any(|r| r.2 && r.0 == TOOLS_GROUP.tr()));
 }
 
 #[test]
@@ -822,4 +837,56 @@ fn the_palette_does_not_list_itself_as_unavailable_when_it_is_what_you_asked_for
         .find(|r| r.0 == "命令面板")
         .unwrap();
     assert!(!row.3);
+}
+
+#[test]
+fn in_english_every_command_has_a_plain_name_that_fits_the_list() {
+    with_lang(Lang::En, || {
+        let entries = entries(&busy_look(), &Keymap::defaults(), &[]);
+        let mut seen: Vec<(&str, Action)> = Vec::new();
+        let mut long: Vec<String> = Vec::new();
+        for e in &entries {
+            let who = e.action.name();
+            assert!(!e.title.trim().is_empty(), "{who}：名称是空的");
+            assert!(!has_cjk(&e.title), "{who}：{}", e.title);
+            if e.title.chars().count() > 36 {
+                long.push(format!("{who}（{}）：{}", e.title.chars().count(), e.title));
+            }
+            if let Some((_, other)) = seen.iter().find(|(t, _)| *t == e.title) {
+                panic!("“{}”重名了：{} 与 {who}", e.title, other.name());
+            }
+            seen.push((&e.title, e.action));
+        }
+        assert!(
+            long.is_empty(),
+            "名称太长了（列表里一行放不下 36 个字符以上）：\n{}",
+            long.join("\n")
+        );
+    });
+}
+
+#[test]
+fn english_titles_are_cut_at_the_colon_or_the_parenthesis() {
+    with_lang(Lang::En, || {
+        assert_eq!(title_of("Previous image"), "Previous image");
+        assert_eq!(
+            title_of("Sort order: by name"),
+            "Sort order: by name",
+            "排序命令要带上按什么排"
+        );
+        assert_eq!(
+            title_of("Sort order: random (reshuffled each time you press it)"),
+            "Sort order: random"
+        );
+        assert_eq!(
+            title_of("Perspective correction (drag the four corners to straighten tilted buildings and documents)"),
+            "Perspective correction"
+        );
+        assert_eq!(
+            title_of(
+                "Export all frames: save each frame of the animation as a PNG in the chosen folder"
+            ),
+            "Export all frames"
+        );
+    });
 }

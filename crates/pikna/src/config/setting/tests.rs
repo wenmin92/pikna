@@ -207,7 +207,7 @@ fn every_setting_names_its_table_and_belongs_to_a_group() {
             "{}",
             setting.name()
         );
-        assert!(!setting.group().is_empty(), "{}", setting.name());
+        assert!(!setting.group().zh().is_empty(), "{}", setting.name());
         assert!(!setting.label().is_empty(), "{}", setting.name());
         assert!(!setting.about().is_empty(), "{}", setting.name());
         // 整数设置才有范围，范围得把默认值包进去
@@ -225,6 +225,23 @@ fn every_setting_names_its_table_and_belongs_to_a_group() {
     names.sort_unstable();
     names.dedup();
     assert_eq!(names.len(), Setting::ALL.len());
+}
+
+#[test]
+fn in_english_every_setting_label_starts_with_a_capital_like_the_others_in_the_list() {
+    // 设置窗口里的一长串名字：同一个中文原文既当列表里的名字、又当提示语里的名词时，
+    // 译文只能有一个，别让英文的名字掉成小写开头
+    with_lang(Lang::En, || {
+        let lowercase: Vec<String> = Setting::ALL
+            .iter()
+            .filter(|s| {
+                !s.label()
+                    .starts_with(|c: char| c.is_uppercase() || c.is_ascii_digit())
+            })
+            .map(|s| format!("{}：{}", s.name(), s.label()))
+            .collect();
+        assert!(lowercase.is_empty(), "{}", lowercase.join("\n"));
+    });
 }
 
 #[test]
@@ -497,7 +514,7 @@ fn the_tesseract_location_is_kept_as_written_even_with_backslashes_and_spaces() 
 fn the_ocr_settings_make_up_a_group_of_their_own() {
     let ocr: Vec<Setting> = Setting::ALL
         .into_iter()
-        .filter(|s| s.group() == "文字识别")
+        .filter(|s| s.group().zh() == "文字识别")
         .collect();
     assert_eq!(
         ocr,
@@ -1017,7 +1034,7 @@ fn every_setting_round_trips_through_set_and_get() {
 fn every_setting_reads_in_english_without_chinese_left_over() {
     with_lang(Lang::En, || {
         for setting in Setting::ALL {
-            for text in [setting.group(), setting.label(), setting.about()] {
+            for text in [setting.group().tr(), setting.label(), setting.about()] {
                 assert!(!has_cjk(text), "{}：{text}", setting.name());
             }
         }

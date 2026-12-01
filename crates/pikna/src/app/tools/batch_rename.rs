@@ -12,6 +12,7 @@
 use std::path::PathBuf;
 
 use super::{Outcome, Tool};
+use crate::i18n::{n_, tr, tr_fmt, trn, Msg};
 use crate::rename::batch::{self, Entry, ExtCase, Plan, Rule, Verdict};
 use crate::source::file_name;
 use crate::ui::form::layout::wrapped;
@@ -39,7 +40,7 @@ const NOTE_LINES: usize = 3;
 /// 查找与替换框最多容纳的字符数。
 const TEXT_CHARS: usize = 80;
 /// 面板顶上一直写着的用法。
-const HELP_TEXT: &str = "{name} 原名 {n} 序号 {date} {time} 修改时间 {folder} 文件夹";
+const HELP_TEXT: Msg = n_("{name} 原名 {n} 序号 {date} {time} 修改时间 {folder} 文件夹");
 
 pub(super) struct State {
     /// 要改名的文件，按翻页的顺序（序号就按这个顺序排）；`modified` 要等模板用上日期或时间才去读。
@@ -60,43 +61,43 @@ pub(super) fn open(
     rule: &Rule,
     undoable: Option<usize>,
 ) -> Tool {
-    let mut buttons = vec![Button::new("ok", "重命名", Role::Primary)];
+    let mut buttons = vec![Button::new("ok", tr("重命名"), Role::Primary)];
     if let Some(count) = undoable {
         buttons.push(Button::new(
             "undo",
-            &format!("撤销上次（{count} 个）"),
+            &trn!(count, "撤销上次（{count} 个）", count = count),
             Role::Normal,
         ));
     }
-    buttons.push(Button::new("close", "关闭", Role::Cancel));
+    buttons.push(Button::new("close", tr("关闭"), Role::Cancel));
     let labels: Vec<&str> = ExtCase::ALL.iter().map(|case| case.label()).collect();
     let ext = ExtCase::ALL
         .iter()
         .position(|case| *case == rule.ext)
         .unwrap_or_default();
     let mut form = Form::new(
-        "批量重命名",
+        tr("批量重命名"),
         vec![
-            Field::text(HELP_TEXT),
-            Field::input("新名字", &rule.pattern, batch::MAX_PATTERN_CHARS)
+            Field::text(HELP_TEXT.tr()),
+            Field::input(tr("新名字"), &rule.pattern, batch::MAX_PATTERN_CHARS)
                 .with_hint(batch::DEFAULT_PATTERN),
-            Field::input("查找", &rule.find, TEXT_CHARS),
-            Field::input("替换为", &rule.replace, TEXT_CHARS),
+            Field::input(tr("查找"), &rule.find, TEXT_CHARS),
+            Field::input(tr("替换为"), &rule.replace, TEXT_CHARS),
             Field::number(
-                "起始序号",
+                tr("起始序号"),
                 0,
                 batch::MAX_START as i64,
                 i64::try_from(rule.start).unwrap_or(0),
                 "",
             ),
             Field::number(
-                "序号位数",
+                tr("序号位数"),
                 1,
                 batch::MAX_DIGITS as i64,
                 i64::try_from(rule.digits).unwrap_or(1),
-                " 位",
+                tr(" 位"),
             ),
-            Field::choice("扩展名", &labels, ext),
+            Field::choice(tr("扩展名"), &labels, ext),
             Field::list_of(Vec::new(), 0, ROWS).with_full_height(),
             Field::text(""),
             Field::lead(&padded("")),
@@ -213,7 +214,10 @@ impl State {
                     .map(|entry| Item::dimmed(&file_name(&entry.path), ""))
                     .collect();
                 form.set_items(LIST, items);
-                form.set_text(STATUS, &format!("共 {total} 个：模板写得不对"));
+                form.set_text(
+                    STATUS,
+                    &tr_fmt!("共 {total} 个：模板写得不对", total = total),
+                );
                 show_note(form, &why);
                 form.set_enabled("ok", false);
                 self.plan = None;
@@ -228,7 +232,7 @@ fn rows(plan: &Plan) -> Vec<Item> {
         .iter()
         .map(|item| match &item.verdict {
             Verdict::Ready => Item::new(&item.new, &format!("← {}", item.old)),
-            Verdict::Same => Item::dimmed(&item.old, "不变"),
+            Verdict::Same => Item::dimmed(&item.old, tr("不变")),
             problem => {
                 // 算不出新名字的（读不出修改时间）就写原名
                 let shown = if item.new.is_empty() {
@@ -247,14 +251,19 @@ fn status(plan: &Plan) -> String {
     let total = plan.items.len();
     let problems = plan.problems();
     if problems > 0 {
-        format!("共 {total} 个：{problems} 个有问题，有问题就一个也不改")
+        tr_fmt!(
+            "共 {total} 个：{problems} 个有问题，有问题就一个也不改",
+            total = total,
+            problems = problems
+        )
     } else if plan.changes() == 0 {
-        format!("共 {total} 个：名字都不用改")
+        tr_fmt!("共 {total} 个：名字都不用改", total = total)
     } else {
-        format!(
-            "共 {total} 个：改 {} 个，不变 {} 个",
-            plan.changes(),
-            plan.unchanged()
+        tr_fmt!(
+            "共 {total} 个：改 {plan} 个，不变 {unchanged} 个",
+            plan = plan.changes(),
+            unchanged = plan.unchanged(),
+            total = total
         )
     }
 }
@@ -264,7 +273,7 @@ fn first_problem_note(plan: &Plan) -> String {
     plan.items
         .iter()
         .find(|item| item.verdict.is_problem())
-        .map(|item| format!("“{}”：{}", item.old, item.verdict.explain()))
+        .map(|item| tr_fmt!("“{}”：{}", item.old, item.verdict.explain()))
         .unwrap_or_default()
 }
 

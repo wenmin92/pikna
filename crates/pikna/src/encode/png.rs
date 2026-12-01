@@ -11,6 +11,7 @@ use png::text_metadata::{ITXtChunk, TEXtChunk, ZTXtChunk};
 use png::{BitDepth, ColorType, Compression, Encoder, EncodingError, Info};
 
 use super::{palette, Options};
+use crate::i18n::{n_, Msg};
 use crate::meta::{Model, PNG_COMMENT};
 
 /// PNG 的压缩力度：越狠越慢、文件越小；画面一个像素也不变。
@@ -29,13 +30,18 @@ impl PngLevel {
     /// 面板上选项的顺序。
     pub const ALL: [PngLevel; 3] = [PngLevel::Fast, PngLevel::Normal, PngLevel::Best];
 
+    /// 界面上的叫法。
+    fn name(self) -> Msg {
+        match self {
+            PngLevel::Fast => n_("快速"),
+            PngLevel::Normal => n_("标准"),
+            PngLevel::Best => n_("最小"),
+        }
+    }
+
     /// 界面上的写法。
     pub fn label(self) -> &'static str {
-        match self {
-            PngLevel::Fast => "快速",
-            PngLevel::Normal => "标准",
-            PngLevel::Best => "最小",
-        }
+        self.name().tr()
     }
 
     /// 存进状态文件、命令行里敲的写法。
@@ -47,12 +53,12 @@ impl PngLevel {
         }
     }
 
-    /// 认 [`PngLevel::key`] 的写法，也认界面上的中文；不分大小写。
+    /// 认 [`PngLevel::key`] 的写法，也认界面上的叫法（中文，或眼下界面语言里的）；不分大小写。
     pub fn parse(text: &str) -> Option<PngLevel> {
         let text = text.trim().to_lowercase();
         Self::ALL
             .into_iter()
-            .find(|l| l.key() == text || l.label() == text)
+            .find(|l| l.key() == text || l.name().matches(&text))
     }
 
     fn compression(self) -> Compression {

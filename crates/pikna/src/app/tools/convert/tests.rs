@@ -9,6 +9,8 @@ use crate::batch::Converted;
 use crate::config::ColorPrefs;
 use crate::convert::Done;
 use crate::encode::{self, Frame, PngLevel, Sampling};
+use crate::i18n::tests::has_cjk;
+use crate::i18n::{with_lang, Lang};
 use crate::ui::form::{Key, Mods, Progress};
 
 /// 假想的输入文件夹（不必真的存在）。
@@ -1201,4 +1203,53 @@ fn a_failed_page_is_named_with_its_page_number_in_the_summary() {
         text.contains("失败 book.pdf 第 9 页：只有 3 页，没有第 9 页"),
         "{text}"
     );
+}
+
+#[test]
+fn the_summary_reads_in_english_without_chinese_left_over() {
+    with_lang(Lang::En, || {
+        let summary = Summary {
+            ok: 1,
+            failed: 2,
+            skipped: 3,
+            over_limit: 1,
+            input_bytes: 2_000_000,
+            output_bytes: 500_000,
+            ..Summary::default()
+        };
+        let failures = vec![("a.png".to_string(), "broken".to_string())];
+        let text = report(&summary, 10, &failures);
+        for want in [
+            "Succeeded: 1, failed: 2",
+            "Skipped: 3 (output already exists)",
+            "Size 1.9 MB → 488 KB (25%)",
+            "Over the size limit even at the lowest quality: 1",
+            "Failed a.png: broken",
+            "… and 1 more failed",
+        ] {
+            assert!(text.contains(want), "{want}\n{text}");
+        }
+        assert!(!has_cjk(&text), "{text}");
+
+        let cancelled = Summary {
+            ok: 2,
+            cancelled: true,
+            ..Summary::default()
+        };
+        let text = report(&cancelled, 10, &[]);
+        assert!(text.starts_with("Canceled; 8 not converted"), "{text}");
+        assert!(text.contains("Succeeded: 2"), "{text}");
+    });
+}
+
+#[test]
+fn the_top_line_counts_pages_and_images_in_english() {
+    with_lang(Lang::En, || {
+        let tool = panel(&["a.png"]);
+        let top = text_of(&tool, 0);
+        assert!(top.contains("1 image in"), "{top}");
+        let tool = panel(&["a.png", "b.png", "c.png"]);
+        let top = text_of(&tool, 0);
+        assert!(top.contains("3 images in"), "{top}");
+    });
 }

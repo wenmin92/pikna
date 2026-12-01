@@ -2,6 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use super::*;
+use crate::i18n::{with_lang, Lang};
 use crate::ui::form::layout::text_width;
 use crate::ui::form::{Key, Mods};
 
@@ -420,10 +421,42 @@ fn the_note_area_keeps_one_height_whatever_it_says() {
 fn the_fixed_texts_fit_the_panel() {
     let room = WIDTH_EM - 4.0;
     let em = |s: &str| text_width(s, 100) as f32 / 100.0;
-    assert!(em(HELP_TEXT) <= room, "{}", em(HELP_TEXT));
+    assert!(em(HELP_TEXT.tr()) <= room, "{}", em(HELP_TEXT.tr()));
     // 数字再大，状态行也放得下
     let worst = "共 99999 个：99999 个有问题，有问题就一个也不改";
     assert!(em(worst) <= room, "{}", em(worst));
     let usual = "共 99999 个：改 99999 个，不变 99999 个";
     assert!(em(usual) <= room, "{}", em(usual));
+}
+
+#[test]
+fn the_status_line_and_the_undo_button_read_in_english_too() {
+    with_lang(Lang::En, || {
+        let tool = fresh();
+        assert_eq!(status(&tool), "Total 3: no names need changing");
+        let mut tool = fresh();
+        type_in(&mut tool, "x{n}");
+        assert_eq!(status(&tool), "Total 3: 3 to rename, 0 unchanged");
+        // 撤销按钮上的数量分单复数
+        let one = opened(&NAMES, &[], &Rule::default(), Some(1));
+        let many = opened(&NAMES, &[], &Rule::default(), Some(3));
+        let label = |tool: &Tool| {
+            tool.form
+                .dump()
+                .lines()
+                .find(|line| line.contains("Undo last rename"))
+                .map(str::to_string)
+                .unwrap_or_default()
+        };
+        assert!(
+            label(&one).contains("Undo last rename (1 file)"),
+            "{}",
+            label(&one)
+        );
+        assert!(
+            label(&many).contains("Undo last rename (3 files)"),
+            "{}",
+            label(&many)
+        );
+    });
 }

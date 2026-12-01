@@ -36,15 +36,6 @@ impl Filter {
         Filter::Lanczos,
     ];
 
-    pub fn label(self) -> &'static str {
-        match self {
-            Filter::Nearest => "最近邻",
-            Filter::Bilinear => "双线性",
-            Filter::Bicubic => "双三次",
-            Filter::Lanczos => "Lanczos",
-        }
-    }
-
     /// 滤波器的半宽（单位：源像素；缩小时还要再乘缩小倍数）。
     pub(crate) fn support(self) -> f64 {
         match self {

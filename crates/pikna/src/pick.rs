@@ -3,6 +3,7 @@
 
 use pikna_raster::Bitmap;
 
+use crate::i18n::tr;
 use crate::view::View;
 
 /// 复制颜色值时用哪种写法（`view.pick_format`）。
@@ -56,11 +57,11 @@ impl Format {
     /// 设置窗口里的一句话说明（两行说明的第二行，放得下一行）。
     pub fn about(self) -> &'static str {
         match self {
-            Format::Hex => "如 #3a7bd5，半透明的带上不透明度",
-            Format::Rgb => "如 rgb(58, 123, 213)",
-            Format::Hsl => "如 hsl(215, 65%, 53%)",
-            Format::Hsv => "如 hsv(215, 73%, 84%)，设计软件里常叫 HSB",
-            Format::Cmyk => "如 cmyk(73%, 42%, 0%, 16%)，按公式换算，不是印刷分色",
+            Format::Hex => tr("如 #3a7bd5，半透明的带上不透明度"),
+            Format::Rgb => tr("如 rgb(58, 123, 213)"),
+            Format::Hsl => tr("如 hsl(215, 65%, 53%)"),
+            Format::Hsv => tr("如 hsv(215, 73%, 84%)，设计软件里常叫 HSB"),
+            Format::Cmyk => tr("如 cmyk(73%, 42%, 0%, 16%)，按公式换算，不是印刷分色"),
         }
     }
 

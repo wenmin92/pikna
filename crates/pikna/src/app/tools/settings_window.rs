@@ -28,6 +28,7 @@ use crate::app::clicks::Clicks;
 use crate::app::ime;
 use crate::app::input::KeysDown;
 use crate::app::{App, FAILED_FLASH};
+use crate::i18n::{tr, tr_fmt};
 use crate::keymap::{self, Trigger};
 use crate::platform;
 use crate::ui::canvas::Canvas;
@@ -89,7 +90,7 @@ impl App {
 
         let icons = platform::appicon::load();
         let attrs = Window::default_attributes()
-            .with_title("设置 - pikna")
+            .with_title(tr("设置 - pikna"))
             .with_window_icon(icons.window)
             .with_inner_size(PhysicalSize::new(w, h))
             .with_min_inner_size(PhysicalSize::new(min.0, min.1))
@@ -109,7 +110,7 @@ impl App {
             Ok(w) => Rc::new(w),
             Err(e) => {
                 self.flash(
-                    format!("无法打开设置窗口：{e}"),
+                    tr_fmt!("无法打开设置窗口：{e}", e = e),
                     Tone::Error,
                     Some(FAILED_FLASH),
                 );
@@ -122,7 +123,7 @@ impl App {
             Ok(s) => s,
             Err(e) => {
                 self.flash(
-                    format!("无法打开设置窗口：{e}"),
+                    tr_fmt!("无法打开设置窗口：{e}", e = e),
                     Tone::Error,
                     Some(FAILED_FLASH),
                 );
@@ -352,7 +353,7 @@ impl App {
         match win.tool.form.key_with(k, mods, &mut clipboard) {
             Ok(ev) => self.settings_event(ev),
             Err(why) => self.flash(
-                format!("无法使用剪贴板：{why}"),
+                tr_fmt!("无法使用剪贴板：{why}", why = why),
                 Tone::Error,
                 Some(FAILED_FLASH),
             ),

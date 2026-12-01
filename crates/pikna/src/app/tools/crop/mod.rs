@@ -9,6 +9,7 @@ use winit::window::CursorIcon;
 use self::geom::{Edges, Ratio, Sel};
 use super::{Outcome, Tool};
 use crate::edit::EditOp;
+use crate::i18n::{n_, tr, tr_fmt, Msg};
 use crate::picture::Picture;
 use crate::ui::canvas::Canvas;
 use crate::ui::form::{Button, Event, Field, Form, Role};
@@ -23,13 +24,13 @@ const RATIO: usize = 5;
 const PORTRAIT: usize = 6;
 const RESULT: usize = 7;
 
-const RATIOS: [(&str, Ratio); 6] = [
-    ("自由", Ratio::Free),
-    ("原图", Ratio::Original),
-    ("1:1", Ratio::Fixed(1, 1)),
-    ("4:3", Ratio::Fixed(4, 3)),
-    ("3:2", Ratio::Fixed(3, 2)),
-    ("16:9", Ratio::Fixed(16, 9)),
+const RATIOS: [(Msg, Ratio); 6] = [
+    (n_("自由"), Ratio::Free),
+    (n_("原图"), Ratio::Original),
+    (n_("1:1"), Ratio::Fixed(1, 1)),
+    (n_("4:3"), Ratio::Fixed(4, 3)),
+    (n_("3:2"), Ratio::Fixed(3, 2)),
+    (n_("16:9"), Ratio::Fixed(16, 9)),
 ];
 
 /// 按下鼠标后正在拖的东西。
@@ -74,25 +75,26 @@ pub(super) fn open(pic: &Picture) -> Tool {
 
 /// 给一张 `img` 大小的图建工具状态与表单：选区一开始是整张图。
 fn build(img: (usize, usize)) -> (State, Form) {
-    let labels: Vec<&str> = RATIOS.iter().map(|(label, _)| *label).collect();
+    let labels: Vec<&str> = RATIOS.iter().map(|(label, _)| label.tr()).collect();
     let mut form = Form::new(
-        "裁剪",
+        tr("裁剪"),
         vec![
-            Field::text(&format!(
+            Field::text(&tr_fmt!(
                 "原图  {} × {} 像素\n在图上拖出要保留的范围",
-                img.0, img.1
+                img.0,
+                img.1
             )),
-            Field::number("左边", 0, img.0 as i64 - 1, 0, "px"),
-            Field::number("上边", 0, img.1 as i64 - 1, 0, "px"),
-            Field::number("宽度", 1, img.0 as i64, img.0 as i64, "px"),
-            Field::number("高度", 1, img.1 as i64, img.1 as i64, "px"),
-            Field::choice("比例", &labels, 0),
-            Field::check("竖向（交换宽高比）", false),
+            Field::number(tr("左边"), 0, img.0 as i64 - 1, 0, "px"),
+            Field::number(tr("上边"), 0, img.1 as i64 - 1, 0, "px"),
+            Field::number(tr("宽度"), 1, img.0 as i64, img.0 as i64, "px"),
+            Field::number(tr("高度"), 1, img.1 as i64, img.1 as i64, "px"),
+            Field::choice(tr("比例"), &labels, 0),
+            Field::check(tr("竖向（交换宽高比）"), false),
             Field::text(""),
             Field::buttons(vec![
-                Button::new("ok", "裁剪", Role::Primary),
-                Button::new("pin", "贴图", Role::Normal),
-                Button::new("cancel", "取消", Role::Cancel),
+                Button::new("ok", tr("裁剪"), Role::Primary),
+                Button::new("pin", tr("贴图"), Role::Normal),
+                Button::new("cancel", tr("取消"), Role::Cancel),
             ]),
         ],
     );
@@ -226,11 +228,16 @@ impl State {
     fn refresh(&self, form: &mut Form) {
         self.sync(form);
         let note = if self.is_full() {
-            "选区与原图相同".to_string()
+            tr("选区与原图相同").to_string()
         } else {
             let area = self.sel.w as f64 * self.sel.h as f64;
             let pct = area * 100.0 / (self.img.0 as f64 * self.img.1 as f64);
-            format!("保留  {} × {} 像素（{:.0}%）", self.sel.w, self.sel.h, pct)
+            tr_fmt!(
+                "保留  {} × {} 像素（{}%）",
+                self.sel.w,
+                self.sel.h,
+                format!("{:.0}", pct)
+            )
         };
         form.set_text(RESULT, &note);
         form.set_enabled("ok", !self.is_full());

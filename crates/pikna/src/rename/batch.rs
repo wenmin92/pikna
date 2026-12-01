@@ -15,6 +15,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::{check_as, clean, explain, Problem};
+use crate::i18n::tr;
 use crate::platform::clock::{local_civil, Civil};
 use crate::source::{file_name, same_file};
 
@@ -59,18 +60,18 @@ impl ExtCase {
     /// 面板里的叫法。
     pub fn label(self) -> &'static str {
         match self {
-            ExtCase::Keep => "保持原样",
-            ExtCase::Lower => "小写",
-            ExtCase::Upper => "大写",
+            ExtCase::Keep => tr("保持原样"),
+            ExtCase::Lower => tr("小写"),
+            ExtCase::Upper => tr("大写"),
         }
     }
 
     /// 设置窗口里的一句话说明（两行说明的第二行，放得下一行）。
     pub fn about(self) -> &'static str {
         match self {
-            ExtCase::Keep => "扩展名照原样，不改大小写",
-            ExtCase::Lower => "扩展名全改成小写，如 .JPG 变成 .jpg",
-            ExtCase::Upper => "扩展名全改成大写，如 .jpg 变成 .JPG",
+            ExtCase::Keep => tr("扩展名照原样，不改大小写"),
+            ExtCase::Lower => tr("扩展名全改成小写，如 .JPG 变成 .jpg"),
+            ExtCase::Upper => tr("扩展名全改成大写，如 .jpg 变成 .JPG"),
         }
     }
 

@@ -31,7 +31,7 @@ use super::{
     GALLERY_SIZE, HIDE_DELAY_MS, MAX_TOOLS, PAN_STEP, PIN_OPACITY, PRELOAD_MAX_MB, RENAME_DIGITS,
     RENAME_START, SLIDESHOW_SECS, STRIP_SIZE, THUMB_CACHE_MB, UNDO_MB, UNDO_STEPS, ZOOM_STEP,
 };
-use crate::i18n::{tr, tr_fmt, Pref};
+use crate::i18n::{n_, tr, tr_fmt, Msg, Pref};
 use crate::keymap::{self, Keymap};
 use crate::ocr::{langs, Engine};
 use crate::pick::Format as PickFormat;
@@ -226,7 +226,9 @@ impl Setting {
     }
 
     /// 设置窗口上给设置分的组：同一组的挨着排。
-    pub fn group(self) -> &'static str {
+    /// 返回 [`Msg`]：比较两个组是不是同一个看原文，不受界面语言影响（设置窗口开着时换了语言，
+    /// 选中的组还认得）；要显示才 `.tr()`。
+    pub fn group(self) -> Msg {
         match self {
             Setting::Language
             | Setting::SingleInstance
@@ -242,7 +244,7 @@ impl Setting {
             | Setting::GallerySize
             | Setting::GalleryNames
             | Setting::FontSize
-            | Setting::FlashTime => tr("窗口与界面"),
+            | Setting::FlashTime => n_("窗口与界面"),
             Setting::Background
             | Setting::Border
             | Setting::BorderWidth
@@ -251,26 +253,26 @@ impl Setting {
             | Setting::OpenZoom
             | Setting::PickFormat
             | Setting::ChannelColor
-            | Setting::DiffGain => tr("查看"),
+            | Setting::DiffGain => n_("查看"),
             Setting::Wrap
             | Setting::Preload
             | Setting::PreloadMax
             | Setting::CacheSize
-            | Setting::ThumbCache => tr("浏览与缓存"),
+            | Setting::ThumbCache => n_("浏览与缓存"),
             Setting::PastePath
             | Setting::RenamePattern
             | Setting::RenameStart
             | Setting::RenameDigits
-            | Setting::RenameExt => tr("文件"),
+            | Setting::RenameExt => n_("文件"),
             Setting::UndoSteps | Setting::UndoMemory | Setting::EditDock | Setting::EditStatus => {
-                tr("编辑")
+                n_("编辑")
             }
             Setting::SlideshowInterval | Setting::SlideshowLoop | Setting::SlideshowFullscreen => {
-                tr("幻灯片")
+                n_("幻灯片")
             }
-            Setting::OcrEngine | Setting::OcrLanguages | Setting::OcrTesseract => tr("文字识别"),
-            Setting::PinOpacity | Setting::PinBorder | Setting::PinOnTop => tr("贴图"),
-            Setting::DefaultFormats => tr("默认程序"),
+            Setting::OcrEngine | Setting::OcrLanguages | Setting::OcrTesseract => n_("文字识别"),
+            Setting::PinOpacity | Setting::PinBorder | Setting::PinOnTop => n_("贴图"),
+            Setting::DefaultFormats => n_("默认程序"),
         }
     }
 

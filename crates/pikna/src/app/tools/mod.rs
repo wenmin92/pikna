@@ -32,7 +32,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use pikna_raster::Fx;
+use pikna_raster::{Filter, Fx};
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::keyboard::{Key, NamedKey};
 use winit::window::CursorIcon;
@@ -53,6 +53,7 @@ use crate::config::{Config, ConvertPrefs};
 use crate::edit::EditOp;
 use crate::encode::Measured;
 use crate::guard;
+use crate::i18n::{tr, tr_fmt};
 use crate::jobs::Finished;
 use crate::keymap::{self, Trigger};
 use crate::picture::Picture;
@@ -714,6 +715,16 @@ impl Tool {
 }
 
 /// 窗口系统的按键换成表单认得的按键；表单用不到的键返回 `None`。
+/// 重采样算法在“算法”选项里的名字（缩放、旋转、透视共用）。
+fn filter_label(filter: Filter) -> &'static str {
+    match filter {
+        Filter::Nearest => tr("最近邻"),
+        Filter::Bilinear => tr("双线性"),
+        Filter::Bicubic => tr("双三次"),
+        Filter::Lanczos => "Lanczos",
+    }
+}
+
 pub(super) fn form_key(key: &Key) -> Option<form::Key> {
     Some(match key {
         Key::Named(named) => match named {
@@ -1029,7 +1040,7 @@ impl App {
         match tool.form.key_with(k, mods, &mut clipboard) {
             Ok(ev) => self.tool_event(ev),
             Err(why) => self.flash(
-                format!("无法使用剪贴板：{why}"),
+                tr_fmt!("无法使用剪贴板：{why}", why = why),
                 Tone::Error,
                 Some(FAILED_FLASH),
             ),
@@ -1293,11 +1304,11 @@ impl App {
             .spawn("pikna-estimate", move || Finished::Estimate {
                 ticket,
                 // 编码器出了岔子（panic）也要交回一个结果，否则面板会一直停在“正在计算”
-                result: guard::run_fallible("计算保存后的大小", || request.run()),
+                result: guard::run_fallible(tr("计算保存后的大小"), || request.run()),
             });
         if let Err(e) = spawned {
             // 线程都开不出来：让面板直接报告失败。结果已经记下，不会再去重试同一套选项
-            self.on_estimate(ticket, Err(format!("无法开始计算：{e}")));
+            self.on_estimate(ticket, Err(tr_fmt!("无法开始计算：{e}", e = e)));
         }
     }
 
@@ -1320,7 +1331,7 @@ impl App {
     /// 在后台线程里转换，进展陆续交回主线程（见 [`App::on_convert`]）。
     fn start_convert(&mut self, id: u64, job: batch::Job, cancel: Arc<AtomicBool>) {
         let spawned = self.jobs.spawn_streaming("pikna-convert", move |out| {
-            let ran = guard::run("转换", || {
+            let ran = guard::run(tr("转换"), || {
                 batch::execute(&job, &cancel, &|event| {
                     out.send(Finished::Convert { id, event });
                 });
@@ -1333,7 +1344,10 @@ impl App {
         });
         if let Err(e) = spawned {
             // 线程都开不出来：让面板直接报告失败，别让它一直停在“正在准备”
-            self.on_convert(id, batch::Event::Done(Err(format!("无法启动转换：{e}"))));
+            self.on_convert(
+                id,
+                batch::Event::Done(Err(tr_fmt!("无法启动转换：{e}", e = e))),
+            );
         }
     }
 

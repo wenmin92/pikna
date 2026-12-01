@@ -119,7 +119,7 @@
 右键菜单里的“{menu}”，点一下就设好	Use “{menu}” in the right-click menu: one click and it’s done
 界面语言	Interface language
 界面用哪种语言（auto 跟着系统；zh 中文；en 英文），改了马上生效	Which language the interface uses (auto follows the system; zh is Chinese; en is English). Changes take effect at once
-自动	Automatic
+自动	Auto
 跟着系统的显示语言走；系统是中文就用中文，其余用英文	Follows the system’s display language: Chinese if the system is Chinese, English otherwise
 总是用中文	Always use Chinese
 总是用英文	Always use English
@@ -197,7 +197,7 @@
 文件属性：打开系统自带的属性窗口（Windows 的“属性”、macOS 的“显示简介”）	File properties: open the system’s own properties window (Properties on Windows, Get Info on macOS)
 重新载入：重新读文件夹，再从文件里重新解码这一张（文件在别处改过之后用，没存的修改会放弃）	Reload: re-read the folder and decode this image from the file again (use it after the file was changed elsewhere; unsaved edits are discarded)
 把窗口挪到屏幕工作区的正中	Move the window to the center of the screen’s work area
-把正在看的图设为桌面壁纸（没改动过的 JPEG、PNG、BMP 原样拷一份用，其余转成 PNG）	Set the current image as the desktop wallpaper (unmodified JPEG, PNG and BMP files are copied as they are; everything else is converted to PNG)
+把正在看的图设为桌面壁纸（没改动过的 JPEG、PNG、BMP 原样拷一份用，其余转成 PNG）	Set this image as the wallpaper (unmodified JPEG, PNG and BMP files are copied as they are; everything else is converted to PNG)
 打印（Windows 打开“打印图片”向导，其他系统送到默认打印机）	Print (opens the Print Pictures wizard on Windows; on other systems sends it to the default printer)
 翻页顺序：按名称排	Sort order: by name
 翻页顺序：按修改时间排	Sort order: by modified time
@@ -214,7 +214,7 @@
 设置窗口（常规、快捷键、外部工具）	Settings window (General, Shortcuts, External tools)
 操作一览：现在生效的快捷键与鼠标操作（新手看这个）	Controls: the shortcuts and mouse actions in effect now (start here if you are new)
 命令面板：搜索全部命令（名称、说明、命令名、按键都能搜），回车执行	Command palette: search every command (by name, description, command name or key), then press Enter to run it
-用文本编辑器打开配置文件	Open the config file in a text editor
+用文本编辑器打开配置文件	Open the config file in an editor
 编辑视图开关：工具栏换成编辑用的那一套，随时能对比原图	Toggle the edit view: the toolbar switches to the editing set, and you can compare with the original at any time
 对比：这张图、原图（定着参照时是参照图）、左右分屏（拖中间的线调位置）、差异轮流切换	Compare: cycle through this image, the original (the reference when one is set), a left/right split (drag the middle line to move it) and the difference
 把眼前这张图定为对比参照：翻到别的图上也留着，按对比的键就能和它比	Set the current image as the compare reference: it stays when you move to other images, and the Compare key then compares against it
@@ -272,7 +272,7 @@ true 或 false	true or false
 [view] 里不认识的设置“{other}”	Unknown setting “{other}” in [view]
 颜色字符串	a color string
 “{text}”不是颜色，应写成 "#rrggbb" 或 "#rgb"	“{text}” is not a color; write it as "#rrggbb" or "#rgb"
-拖角的判定范围（像素）	corner drag reach (pixels)
+拖角的判定范围（像素）	Corner drag reach (pixels)
 [window] 里不认识的设置“{other}”	Unknown setting “{other}” in [window]
 字号	font size
 工具栏收起前的等待（毫秒）	wait before the toolbar hides (milliseconds)
@@ -281,16 +281,16 @@ true 或 false	true or false
 缩略图的最长边（像素）	longest side of thumbnails (pixels)
 画廊缩略图的最长边（像素）	longest side of gallery thumbnails (pixels)
 [ui] 里不认识的设置“{other}”	Unknown setting “{other}” in [ui]
-不预读的文件大小（MB）	size limit for preloading (MB)
+不预读的文件大小（MB）	Size limit for preloading (MB)
 [browse] 里不认识的设置“{other}”	Unknown setting “{other}” in [browse]
 缓存上限（MB）	cache limit (MB)
-缩略图缓存上限（MB）	thumbnail cache limit (MB)
+缩略图缓存上限（MB）	Thumbnail cache limit (MB)
 [cache] 里不认识的设置“{other}”	Unknown setting “{other}” in [cache]
-撤销的步数	number of undo steps
-撤销占内存的上限（MB）	undo memory limit (MB)
+撤销的步数	Number of undo steps
+撤销占内存的上限（MB）	Undo memory limit (MB)
 [edit] 里不认识的设置“{other}”	Unknown setting “{other}” in [edit]
-批量重命名的起始序号	batch rename start number
-批量重命名的序号位数	batch rename number of digits
+批量重命名的起始序号	Batch rename start number
+批量重命名的序号位数	Batch rename number of digits
 [files] rename_ext：“{text}”不是扩展名的写法，应写 keep、lower 或 upper	[files] rename_ext: “{text}” is not an extension case option; write keep, lower or upper
 [files] 里不认识的设置“{other}”	Unknown setting “{other}” in [files]
 格式表达式（字符串）	a format expression (a string)
@@ -348,7 +348,7 @@ pikna: 保存状态失败：{e}	pikna: failed to save state: {e}
 幻灯片进入全屏	Slideshow goes fullscreen
 识别引擎	Recognition engine
 识别语言	Recognition languages
-tesseract 的位置	tesseract location
+tesseract 的位置	Tesseract location
 贴图的不透明度（%）	Pin opacity (%)
 贴图画边框	Draw a border on pins
 贴图总在最前	Pins always on top
@@ -614,7 +614,7 @@ run 是外部工具必不可少的一项；不要这个工具了，用 unset too
 回收站	Recycle Bin	“{trash}”
 已删除 {name}（在{trash}里找得回来）	Deleted {name} (you can get it back from the {trash})
 这里放不进{trash}，没有删除 {name}（可以在文件管理器里删）	Cannot move it to the {trash}, so {name} was not deleted (you can delete it in the file manager)
-已取消删除 {name}	Deleting {name} was cancelled
+已取消删除 {name}	Deleting {name} was canceled
 无法删除 {name}：{why}	Cannot delete {name}: {why}
 已重命名为 {name}	Renamed to {name}
 已重命名 {count} 个文件（批量重命名面板里可以撤销）	Renamed {count} file (you can undo it in the batch rename panel)|Renamed {count} files (you can undo it in the batch rename panel)
@@ -716,3 +716,368 @@ pikna: 无法创建绘制表面: {e}	pikna: cannot create the drawing surface: {
 无法创建文件夹 {dir}：{e}	Cannot create the folder {dir}: {e}
 没有可用的图像	No usable image
 这个窗口系统不让程序自己挪窗口	This window system does not let a program move its own window
+{name} 原名 {n} 序号 {date} {time} 修改时间 {folder} 文件夹	{name} original name  {n} number  {date} {time} modified time  {folder} folder
+撤销上次（{count} 个）	Undo last rename ({count} file)|Undo last rename ({count} files)
+新名字	New name
+查找	Find
+替换为	Replace with
+起始序号	Start number
+序号位数	Number digits
+ 位	 digit(s)	序号位数滑块的数值后面的单位，前面有一个空格
+共 {total} 个：模板写得不对	Total {total}: the template is invalid
+不变	Unchanged	批量重命名里“名字不用改的”；旋转里“画布保持原大小”
+共 {total} 个：{problems} 个有问题，有问题就一个也不改	Total {total}: {problems} with problems; if any has a problem, none are renamed
+共 {total} 个：名字都不用改	Total {total}: no names need changing
+共 {total} 个：改 {plan} 个，不变 {unchanged} 个	Total {total}: {plan} to rename, {unchanged} unchanged
+“{}”：{}	“{}”: {}
+颜色数	Colors
+抖动（让渐变更平滑）	Dithering (smoother gradients)
+PNG 压缩	PNG compression
+改名	Rename	转换时遇到重名：改名 / 覆盖 / 跳过
+覆盖	Overwrite
+跳过	Skip
+HEIC、RAW 等写不出的格式会改存成 PNG	Formats that cannot be written (HEIC, RAW and so on) are saved as PNG instead
+JPG 不支持透明，透明处会垫上白色	JPG has no transparency; transparent areas are filled with white
+WebP 目前只能无损保存	WebP can only be saved losslessly for now
+GIF 最多 256 色	GIF allows at most 256 colors
+BMP 不压缩，文件会很大	BMP is uncompressed, so files are large
+已取消，还有 {left} 张没有转	Canceled; {left} not converted
+成功 {ok} 张，失败 {failed} 张	Succeeded: {ok}, failed: {failed}
+成功 {} 张	Succeeded: {}
+跳过 {} 张（输出已存在）	Skipped: {} (output already exists)
+大小 {summary} → {out}（{pct}%）	Size {summary} → {out} ({pct}%)
+输出共 {out}	Output total: {out}
+有 {} 张压到最低质量仍超出大小上限	Over the size limit even at the lowest quality: {}
+失败 {name}：{why}	Failed {name}: {why}
+……另有 {hidden} 张失败	… and {hidden} more failed
+原格式	Original format
+JPG 质量	JPG quality
+缩小大图	Shrink large images
+最长边	Longest side
+保留 EXIF、色彩配置与说明	Keep EXIF, color profile, caption
+页码	Pages
+默认只转第一页；如 3、2-5、all	First page only; or 3, 2-5, all
+重名时	If name exists
+输出到	Output to
+原位置	Original location
+指定文件夹	Chosen folder
+浏览…	Browse…
+开始转换	Convert
+取消	Cancel
+没有可转换的图像	No images to convert
+转换“{archive}”里的 {n} 页	Convert {n} page of “{archive}”|Convert {n} pages of “{archive}”
+转换剪贴板里的图像	Convert the image on the clipboard
+转换 {}	Convert {}
+转换“{name}”里的 {n} 张图像	Convert {n} image in “{name}”|Convert {n} images in “{name}”
+输出到 {}	Output to {}
+输出到：还没选文件夹	Output to: no folder chosen yet
+输出写进压缩包旁边的同名文件夹	Output goes to a folder next to the archive, named after it
+输出写在各图像旁边	Output goes next to each image
+页码：{why}	Pages: {why}
+转出多页时，输出名是“文档名-页码”	When several pages are converted, output names are “document-page”
+选一种输出格式，或缩小大图，或改画质选项	Choose an output format, shrink large images, or change a quality option
+注意：同名文件会被覆盖	Note: files with the same name will be overwritten
+当前图像未保存的修改不会带进转换	Unsaved edits to the current image are not included in the conversion
+正在准备…	Preparing…
+正在转换	Converting
+取消转换	Cancel conversion
+正在转换…	Converting…
+正在取消，等已开始的几张做完…	Canceling; waiting for the images already started to finish…
+已完成 {done} / {total}，失败 {failed}	Done {done} / {total}, failed {failed}
+已完成 {} / {}	Done {} / {}
+转换已取消	Conversion canceled
+转换完成，有失败	Conversion finished with failures
+转换完成	Conversion finished
+无法转换	Cannot convert
+打开输出位置	Show output
+透明	Transparent
+白色	White
+黑色	Black
+灰色	Gray
+边缘延伸	Edge
+扩展画布	Extend canvas
+原图  {w0} × {h0} 像素	Original  {w0} × {h0} px
+上	Top	扩展画布：四条边各加多少
+下	Bottom
+左	Left
+右	Right
+四边相同	Same on all sides
+新增部分	New area	扩展出来的部分用什么填
+扩展	Extend
+已经是 {label}，不用再加	Already {label}; nothing to add
+在上面填要加的边，或点一个比例	Fill in the sides above, or pick a ratio
+结果  {w} × {h} 像素	Result  {w} × {h} px
+无损保存（不重新压缩）	Lossless save (no recompression)
+注释	Comment
+没有注释	No comment
+预览压缩后的画面	Preview the compressed picture
+保存…	Save…
+{w} × {h} 像素 · 文档第 {doc} / {count} 页	{w} × {h} px · page {doc} of {count}
+{w} × {h} 像素	{w} × {h} px
+{w} × {h} 像素 · {n} 帧动画	{w} × {h} px · {n}-frame animation
+{w} × {h} 像素 · {n} 页文档	{w} × {h} px · {n}-page document
+存不成这种格式\n{why}	Cannot save in this format\n{why}
+正在计算保存后的大小…\n 	Calculating the size after saving…\n 	末尾的空格是原文自带的（让这一行占高度）
+与原文件（{o}）差不多大	About the same as the original ({o})
+比原文件（{o}）小 {change}%	{change}% smaller than the original ({o})
+比原文件（{o}）大 {change}%	{change}% larger than the original ({o})
+保存后  {bytes}（质量 {q}，仍超出上限）\n{versus}	After saving  {bytes} (quality {q}, still over the limit)\n{versus}
+保存后  {bytes}（质量 {q}）\n{versus}	After saving  {bytes} (quality {q})\n{versus}
+保存后  {bytes}\n{versus}	After saving  {bytes}\n{versus}
+不重新压缩，EXIF 等原样保留	No recompression; EXIF and the like are kept as they are
+无法无损保存，已改为重新压缩	Cannot save losslessly; recompressing instead
+为保持无损，宽会少 {w} 像素	To stay lossless, the width loses {w} px
+为保持无损，高会少 {h} 像素	To stay lossless, the height loses {h} px
+为保持无损，宽少 {w}、高少 {h} 像素	To stay lossless, the width loses {w} px and the height {h} px
+只保存当前这一页（第 {} 页）	Saves only the current page (page {})
+只保存当前这一帧（第 {} 帧）	Saves only the current frame (frame {})
+减色后，半透明处会垫上白色	After reducing colors, semi-transparent areas are filled with white
+共 {total} 张	Total: {total}
+没有第 {n} 张（共 {total} 张）	No image #{n} (total: {total})
+第 {n} 张（共 {total} 张）	Image {n} of {total}
+没有名字里带“{quoted}”的（共 {total} 张）	No name contains “{quoted}” (total: {total})
+筛出 {shown} 张（共 {total} 张）	Showing {shown} of {total}
+名字的一部分；#12 是第 12 张	Part of a name; #12 is the 12th image
+转到	Go to
+亮度	Brightness
+对比度	Contrast
+伽马	Gamma
+饱和度	Saturation
+色相	Hue
+黑点	Black point
+白点	White point
+阴影	Shadows
+高光	Highlights
+青—红	Cyan–Red
+洋红—绿	Magenta–Green
+黄—蓝	Yellow–Blue
+半径	Radius
+数量	Amount
+阈值	Threshold
+方块	Block size	马赛克的方块大小
+色阶	Levels	海报化的色阶数，也是“色阶”工具的名字
+强度	Strength
+距离	Distance
+笔触	Brush size	油画滤镜：笔触大小
+层次	Intensity	油画滤镜：亮度分成几层
+浓度	Density
+目标色相	Target hue
+范围	Range
+色相偏移	Hue shift
+明度	Lightness
+全部	All
+红	Red
+绿	Green
+蓝	Blue
+“自动”按直方图定黑白点，两头各舍 0.5%	“Auto” trims 0.5% off each end
+没有范围可拉：这个通道的值都一样	Nothing to stretch (single value)
+明暗域	Shadows and highlights
+色彩平衡	Color balance
+降噪	Denoise
+颜色滤镜	Color filter
+替换颜色	Replace color
+在图上点选要替换的颜色	Click the color to replace
+正数提亮，负数压暗	Positive brightens, negative darkens
+通道	Channel
+重置	Reset
+应用	Apply
+预览	Preview
+大小上限	Size limit
+不限	None
+色度采样	Subsampling
+渐进式（先模糊后清晰）	Progressive (blurry first)
+无法使用剪贴板：{why}	Cannot use the clipboard: {why}
+计算保存后的大小	Calculate saved size	出现在“内部出错”的提示里，当作操作名
+无法开始计算：{e}	Cannot start the calculation: {e}
+转换	Convert	出现在“内部出错”的提示里，当作操作名
+无法启动转换：{e}	Cannot start the conversion: {e}
+在图上拖动选字，双击选词，三击选整行\nAlt+拖动是框选（选框里的字）\n语言写成 zh-Hans, en 这样，先写的优先\n默认的语言与引擎在“设置”里改	Drag on the image to select text\nDouble-click: word. Triple-click: line\nAlt+drag selects text inside a box\nLanguages: zh-Hans, en (first has priority)\nDefault language and engine: see Settings
+图里没有可识别的画面	There is no picture to recognize in this file
+并成一段，不保留换行	Join lines into one paragraph
+引擎	Engine
+语言	Language
+按系统的语言	Use the system languages
+复制	Copy
+重新识别	Recognize again
+{count} 行文字	{count} line of text|{count} lines of text
+{count} 个字	{count} character|{count} characters
+正在识别文字…\n稍等，大图要好几秒	Recognizing text…\nPlease wait; large images take several seconds
+没有识别出文字\n{who}\n换一种语言或引擎再试试	No text recognized\n{who}\nTry another language or engine
+识别出 {count} 行文字\n{who}	Recognized {count} line of text\n{who}|Recognized {count} lines of text\n{who}
+没能识别文字\n{}	Could not recognize text\n{}
+没有选中任何文字：点一下图上的空白处回到全选	No text selected: click an empty spot on the image to select all again
+已选全部 {count} 行：复制与另存为用全部	All {count} line selected: Copy and Save as use all of it|All {count} lines selected: Copy and Save as use all of them
+已选 {lines} 行（共 {n} 行）：复制与另存为只用所选的	{lines} of {n} lines selected: Copy and Save as use only the selection
+已选 {count} 个字（{lines} 行，共 {n} 行）\n复制与另存为只用所选的	{count} character selected ({lines} of {n} lines)\nCopy and Save as use only the selection|{count} characters selected ({lines} of {n} lines)\nCopy and Save as use only the selection
+已选	Selected	识别文字列表里：整行都选中了
+部分	Partial	识别文字列表里：只选了这一行的一部分
+现在不能用：{why}	Not available now: {why}
+这张图现在用不了它（不适用于这个文件）	This command does not apply to this image
+还没有打开图像	No image is open yet
+还没有可撤销的改动	Nothing to undo yet
+没有可重做的改动（撤销之后才有）	Nothing to redo (available after an undo)
+多页文档的页只能手动翻，没有播放可暂停	Pages of a multi-page document are turned by hand; there is no playback to pause
+这张图不是动画	This image is not animated
+这张图只有一帧：不是动画，也不是多页文档	This image has a single frame: it is neither an animation nor a multi-page document
+这个窗口系统不让程序自己置顶	This window system does not let programs keep themselves on top
+全屏时窗口占满整块屏幕，没有位置可挪	In full screen the window fills the screen; there is nowhere to move it
+粘贴来的图没有对应的文件，请先“另存为”	A pasted image has no file; use “Save as” first
+压缩包里的页、粘贴来的图不是磁盘上的独立文件	Pages inside archives and pasted images are not standalone files on disk
+翻页顺序：	Sort order:	各排序命令的说明都以它开头（命令面板里据此认出排序命令）；译文要与键盘命令说明的开头一致
+缩放到 {percent}%	Zoom to {percent}%
+缩放到固定的 {percent}%	Zoom to a fixed {percent}%
+启动外部工具“{}”	Run external tool “{}”
+最近用过	Recently used
+没有对得上的命令	No matching commands
+命令	Command
+名称、命令名或按键，如 旋转、crop	Name, command name or key, e.g. rotate, crop
+执行	Run
+拖动图上四个角的方块，把拍歪的拉正	Drag the corners to straighten it
+四个角都还在原处	All four corners are still in place
+左上	TL	透视校正“挪过的角”结果行专用；缩写是为了在默认宽度的面板里放得下一行
+右上	TR	同上
+右下	BR	同上
+左下	BL	同上
+透视校正	Perspective correction
+空白处	Empty areas	转正后图边露出的空白用什么填
+算法	Algorithm
+网格	Grid
+校正	Correct
+挪过的角：{}	Moved corners: {}
+原名称  {old}	Old name  {old}
+新名称	New name
+扩展名不是图像格式：之后翻页时看不到它	The extension is not an image format: you will not see it when paging later
+宽度	Width
+高度	Height
+保持宽高比	Keep aspect ratio
+太大了：不能超过 {} 百万像素	Too large: at most {} megapixels
+与原图尺寸相同	Same size as the original
+宽 {rw}% · 高 {rh}%	Width {rw}% · Height {rh}%
+结果  {w} × {h} 像素（{pct}）	Result  {w} × {h} px ({pct})
+不转	None	旋转：先转一个直角，选项是 不转 / 右 90° / 左 90°
+右 90°	90° right
+左 90°	90° left
+扩大	Enlarge
+裁去空角	Trim corners
+拖动角度，或在图上沿着水平、竖直处拖一条线	Drag the angle, or draw along an edge
+先转	Turn first
+角度	Angle
+画布	Canvas
+旋转	Rotate
+松手：向右转 {angle}°	Release to turn right {angle}°
+松手：向左转 {angle}°	Release to turn left {angle}°
+松手：再向右转 {angle}°	Release to turn right another {angle}°
+松手：再向左转 {angle}°	Release to turn left another {angle}°
+松手：这条线已经是端正的	Release: already straight
+常规	General
+开	On
+关	Off
+{what}\n拨一下开关就生效	{what}\nFlip the switch and it takes effect
+选一个就生效	Pick one and it takes effect
+没有匹配的设置	No matching settings
+没有匹配的命令	No matching commands
+搜索	Search
+在所有设置、快捷键、外部工具里找，如 缩放、字号、Ctrl	Search all settings, shortcuts and external tools, e.g. zoom, font size, Ctrl
+开启	Enabled	设置窗口里开关类设置的勾选框
+值	Value
+恢复默认	Restore default
+（没有按键）	(no keys)
+命令 {command}\n按键 {keys}	Command {command}\nKeys {keys}
+按键	Key
+如 Ctrl+K、F9、mouse:middle，不分大小写	e.g. Ctrl+K, F9, mouse:middle; not case-sensitive
+写下按键（或点“录入”再按一下），点“绑定”给这个命令。\n“解除”清掉框里的按键；框空着就清掉这个命令的全部按键。	Type a key (or click “Capture” and press one), then click “Bind” to give it to this command.\n“Unbind” clears the key in the box; with the box empty it clears all keys of this command.
+录入	Capture
+绑定	Bind
+解除	Unbind
+＋ 新建外部工具	+ New external tool
+菜单里显示的名字，如 画图	The name shown in the menu, e.g. Paint
+命令行	Command line
+如 mspaint.exe "%f"	e.g. mspaint.exe "%f"
+可以不填，如 Ctrl+E	Optional, e.g. Ctrl+E
+%f 完整路径  %d 所在文件夹  %n 文件名  %b 不含扩展名的文件名\n没有 % 时，路径加在命令行最后；路径含反斜杠时用单引号括起来。	%f full path  %d folder  %n file name  %b file name without extension\nWithout any %, the path is added at the end of the command line; wrap a path containing backslashes in single quotes.
+请按下要录入的按键（Esc 取消）	Press the key to capture (Esc to cancel)
+换个词再搜，或者清掉搜索框	Try another word, or clear the search box
+默认值：{}	Default: {}
+{}已开启	{} turned on
+{}已关闭	{} turned off
+{}已改为 {}	{} set to {}
+{}已恢复默认	{} restored to default
+先在“按键”框里写下按键，或者点“录入”再按一下	First type a key in the “Key” box, or click “Capture” and press one
+{spec} 原来是“{owner}”，现在改成“{action}”	{spec} was “{owner}”; now it is “{action}”
+{spec} 现在是“{action}”	{spec} is now “{action}”
+“{}”现在没有按键	“{}” has no keys now
+{spec} 现在没有绑定任何命令	{spec} is not bound to any command now
+{spec} 是外部工具的快捷键，到“外部工具”页里改	{spec} is an external tool’s shortcut; change it on the “External tools” page
+“{}”的按键已全部清掉	All keys of “{}” cleared
+{typed} 已解除	{typed} unbound
+“{}”已恢复默认按键	“{}” restored to its default keys
+名称不能是空的	The name cannot be empty
+命令行不能是空的	The command line cannot be empty
+没有改动	No changes
+已保存“{name}”	Saved “{name}”
+这一项是“新建”，没有可删的	This item is “New”; there is nothing to delete
+再点一次“删除”，就删掉“{name}”	Click “Delete” again to delete “{name}”
+已删除“{name}”	Deleted “{name}”
+已取消录入	Capture canceled
+这个键不能录入：{why}	This key cannot be captured: {why}
+认不出这个键，换一个试试	Cannot recognize this key; try another
+没有保存：{why}	Not saved: {why}
+没有变化	No change
+设置 - pikna	Settings - pikna
+无法打开设置窗口：{e}	Cannot open the settings window: {e}
+自由	Free
+原图	Original
+原图  {} × {} 像素\n在图上拖出要保留的范围	Original  {} × {} px\nDrag on the image to pick the area
+左边	Left
+上边	Top
+比例	Ratio
+竖向（交换宽高比）	Portrait (swap width and height)
+选区与原图相同	The selection equals the whole image
+保留  {} × {} 像素（{}%）	Keep  {} × {} px ({}%)
+勾上要设成默认看图软件的格式，再点“设为默认”。\n实验性做法：直接写系统的“用户选择”；系统不收就撤回，\n退回到登记并打开系统设置页，由你点选。原来的默认程序会记下。	Tick the formats to make Pikna the default viewer for, then click “Set as default”.\nExperimental: it writes the system’s “user choice” directly; if the system rejects it, the change is undone,\nfalling back to registering and opening the system settings page for you to pick. The previous default app is remembered.
+格式	Format
+{}（{}）	{} ({})
+其他格式	Other formats
+格式名或扩展名，如 heic svg；写 -gif 是去掉	Format names or extensions, e.g. heic svg; write -gif to remove one
+设为默认（实验性）	Set as default (experimental)
+恢复原来的	Restore the previous
+用系统设置页	Use system settings
+将设成 {}	Will be set to {}
+# 选项类设置与算法的名称（设置窗口、缩放等面板用）
+实际大小	Actual size
+适应窗口	Fit window
+填满	Fill
+沿用上一张	Keep previous
+放得下就 100%，放不下缩小到刚好放下	100% if it fits, otherwise shrink to fit
+总是 100%：大图只露出中间一块，小图不放大	Always 100%: large images show only the middle, small ones are not enlarged
+总是适应窗口：小图也放大到占满	Always fit the window: small images are enlarged to fill it
+宽度刚好占满：长图从上边看起，往下拖着看	Fill the width: tall images start at the top; drag down to read
+高度刚好占满：宽图从左边看起，往右拖着看	Fill the height: wide images start at the left; drag right to read
+盖满窗口不留空白：图的一条边会超出去，露出正中间	Cover the window with no gaps: one side overflows and the middle shows
+沿用上一张手动调的缩放；没调过的同“自动”	Reuse the zoom you last set by hand; if none, same as “Automatic”
+如 #3a7bd5，半透明的带上不透明度	e.g. #3a7bd5; translucent colors carry their opacity
+如 rgb(58, 123, 213)	e.g. rgb(58, 123, 213)
+如 hsl(215, 65%, 53%)	e.g. hsl(215, 65%, 53%)
+如 hsv(215, 73%, 84%)，设计软件里常叫 HSB	e.g. hsv(215, 73%, 84%); design tools often call it HSB
+如 cmyk(73%, 42%, 0%, 16%)，按公式换算，不是印刷分色	e.g. cmyk(73%, 42%, 0%, 16%); converted by formula, not a print separation
+保持原样	Keep as is
+小写	Lowercase
+大写	Uppercase
+扩展名照原样，不改大小写	Leave the extension’s case as it is
+扩展名全改成小写，如 .JPG 变成 .jpg	Make extensions lowercase, e.g. .JPG becomes .jpg
+扩展名全改成大写，如 .jpg 变成 .JPG	Make extensions uppercase, e.g. .jpg becomes .JPG
+系统自带	Built-in
+系统自带的先试，不行再换 tesseract	Try the built-in engine first, then tesseract
+只用系统自带的（Windows 与 macOS 上才有）	Built-in engine only (Windows and macOS only)
+只用 tesseract（要另外装，位置在下一项设）	tesseract only (install it separately; set its location in the next setting)
+最近邻	Nearest
+双线性	Bilinear
+双三次	Bicubic
+# 输出选项的名称
+WebP（无损）	WebP (lossless)
+快速	Fast	PNG 压缩力度：压得快、文件大一截
+标准	Standard	PNG 压缩力度：速度与体积折中
+最小	Smallest	PNG 压缩力度：文件最小（不是“最小值”）
+# 颜色数滑块的值（ui/form 的 Fmt::Colors）
+{count} 色	{count}	颜色数滑块右边的值；左边的标签已经写着“Colors”，所以只剩数字
+全彩	Full	颜色数滑块拨到最右（不限、不减色）；放在窄窄的数值格里，要短

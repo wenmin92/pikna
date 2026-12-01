@@ -31,6 +31,7 @@ use std::time::{Duration, SystemTime};
 use pikna_raster::Bitmap;
 
 use crate::encode::{self, Format, Frame, Options, PngLevel};
+use crate::i18n::{n_, tr, Msg};
 use tiles::Tile;
 
 /// 图里的一个矩形（像素；原点在图的左上角）。
@@ -129,29 +130,34 @@ impl Engine {
         }
     }
 
-    /// 读配置文件与命令行里的写法（也认中文名）。
+    /// 读配置文件与命令行里的写法（也认中文名与眼下界面语言里的名字）。
     pub fn from_key(text: &str) -> Option<Engine> {
         let text = text.trim();
-        Engine::ALL
-            .into_iter()
-            .find(|e| e.key().eq_ignore_ascii_case(text) || e.label() == text)
+        Engine::ALL.into_iter().find(|e| {
+            e.key().eq_ignore_ascii_case(text) || e.name().is_some_and(|name| name.matches(text))
+        })
+    }
+
+    /// 给人看的名字（tesseract 是个专有名词，不翻译，没有 [`Msg`]）。
+    fn name(self) -> Option<Msg> {
+        match self {
+            Engine::Auto => Some(n_("自动")),
+            Engine::System => Some(n_("系统自带")),
+            Engine::Tesseract => None,
+        }
     }
 
     /// 给人看的名字。
     pub fn label(self) -> &'static str {
-        match self {
-            Engine::Auto => "自动",
-            Engine::System => "系统自带",
-            Engine::Tesseract => "tesseract",
-        }
+        self.name().map_or("tesseract", Msg::tr)
     }
 
     /// 设置窗口里的一句话说明（两行说明的第二行，放得下一行）。
     pub fn about(self) -> &'static str {
         match self {
-            Engine::Auto => "系统自带的先试，不行再换 tesseract",
-            Engine::System => "只用系统自带的（Windows 与 macOS 上才有）",
-            Engine::Tesseract => "只用 tesseract（要另外装，位置在下一项设）",
+            Engine::Auto => tr("系统自带的先试，不行再换 tesseract"),
+            Engine::System => tr("只用系统自带的（Windows 与 macOS 上才有）"),
+            Engine::Tesseract => tr("只用 tesseract（要另外装，位置在下一项设）"),
         }
     }
 }

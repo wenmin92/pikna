@@ -1,4 +1,5 @@
 use super::*;
+use crate::i18n::{with_lang, Lang};
 use crate::ocr::testing::{FakeTesseract, SAMPLE_TSV};
 use crate::picture::blank;
 use crate::ui::form::{Key, Mods};
@@ -587,11 +588,11 @@ fn a_language_that_cannot_be_read_is_reported_and_nothing_restarts() {
     click(&mut st, &mut form, "again");
     assert!(matches!(st.run, Run::Done { .. }), "结果原样留着");
     assert_eq!(st.lines.len(), 3);
-    assert_ne!(text_of(&form, NOTE), NOTE_TEXT, "底下的提示换成了原因");
+    assert_ne!(text_of(&form, NOTE), NOTE_TEXT.tr(), "底下的提示换成了原因");
     // 改回去、随便动一下别的：提示回到平常的
     form.set_text(LANGS, "en");
     st.on_event(&mut form, Event::Changed(LANGS));
-    assert_eq!(text_of(&form, NOTE), NOTE_TEXT);
+    assert_eq!(text_of(&form, NOTE), NOTE_TEXT.tr());
 }
 
 #[test]
@@ -795,4 +796,33 @@ fn the_alt_frame_being_dragged_is_drawn_and_painting_never_panics_off_screen() {
     // 没有识别出东西时什么也不画
     let (empty, _) = setup(&fake);
     assert!(paint(&empty, &v).iter().all(|&px| px == BASE));
+}
+
+#[test]
+fn the_status_and_the_amounts_agree_with_the_numbers_in_english() {
+    let fake = fake();
+    with_lang(Lang::En, || {
+        let (mut st, mut form) = setup(&fake);
+        assert!(text_of(&form, STATUS).starts_with("Recognizing text"));
+        finish(&mut st, &mut form);
+        assert!(text_of(&form, STATUS).starts_with("Recognized 3 lines of text"));
+        let (_, amount) = copied(click(&mut st, &mut form, "copy"));
+        assert_eq!(amount, "3 lines of text");
+        assert!(text_of(&form, PICKED).starts_with("All 3 lines selected"));
+
+        // 只选第二行
+        form.set_selected(LIST, 1);
+        st.on_event(&mut form, Event::Changed(LIST));
+        let (_, amount) = copied(click(&mut st, &mut form, "copy"));
+        assert_eq!(amount, "1 line of text");
+        assert_eq!(items(&form)[1].1, "Selected");
+        assert!(text_of(&form, PICKED).starts_with("1 of 3 lines selected"));
+
+        // 在一行里选一段字
+        drag(&mut st, &mut form, (12.0, 28.0), (100.0, 28.0), false);
+        let (_, amount) = copied(click(&mut st, &mut form, "copy"));
+        assert_eq!(amount, "7 characters");
+        assert!(text_of(&form, PICKED).starts_with("7 characters selected (1 of 3 lines)"));
+        assert_eq!(items(&form)[0].1, "Partial");
+    });
 }

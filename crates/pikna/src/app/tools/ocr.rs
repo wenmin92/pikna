@@ -15,6 +15,7 @@ use winit::window::CursorIcon;
 
 use super::{Outcome, Tool};
 use crate::guard;
+use crate::i18n::{n_, tr, tr_fmt, trn, Msg};
 use crate::ocr::glyphs::Glyph;
 use crate::ocr::select::{Caret, Picker};
 use crate::ocr::{self, langs, layout, Engine, Line, Prefs, Recognized};
@@ -46,7 +47,7 @@ const CLICK_SLOP: f64 = 3.0;
 const HIT_SLACK: f64 = 3.0;
 
 /// 面板底下一直放着的提示。
-const NOTE_TEXT: &str = "在图上拖动选字，双击选词，三击选整行\nAlt+拖动是框选（选框里的字）\n语言写成 zh-Hans, en 这样，先写的优先\n默认的语言与引擎在“设置”里改";
+const NOTE_TEXT: Msg = n_("在图上拖动选字，双击选词，三击选整行\nAlt+拖动是框选（选框里的字）\n语言写成 zh-Hans, en 这样，先写的优先\n默认的语言与引擎在“设置”里改");
 
 /// 识别的编号：全程序唯一，上一个面板留下的迟到结果不会被下一个面板当成自己的。
 static NEXT_TICKET: AtomicU64 = AtomicU64::new(1);
@@ -65,9 +66,9 @@ impl Job {
     pub(in crate::app) fn run(&self) -> Result<Recognized, ocr::Error> {
         let last = self.pic.frames.len().saturating_sub(1);
         let Some(frame) = self.pic.frames.get(self.frame.min(last)) else {
-            return Err(ocr::Error::Failed("图里没有可识别的画面".to_string()));
+            return Err(ocr::Error::Failed(tr("图里没有可识别的画面").to_string()));
         };
-        guard::run("识别文字", || {
+        guard::run(tr("识别文字"), || {
             ocr::recognize(frame.pyr.base(), &self.prefs, &self.stop)
         })
         .unwrap_or_else(|why| Err(ocr::Error::Failed(why)))
@@ -152,22 +153,23 @@ fn build(pic: &Arc<Picture>, frame: usize, prefs: Prefs) -> (State, Form) {
     let labels: Vec<&str> = engines.iter().map(|e| e.label()).collect();
     let at = engines.iter().position(|e| *e == prefs.engine).unwrap_or(0);
     let mut form = Form::new(
-        "识别文字",
+        tr("识别文字"),
         vec![
             Field::lead(""),
             Field::list_of(Vec::new(), 0, ROWS)
                 .with_full_height()
                 .with_repeat_clicks(),
             Field::text(""),
-            Field::check("并成一段，不保留换行", false),
-            Field::choice("引擎", &labels, at),
-            Field::input("语言", &prefs.languages.join(", "), LANG_CHARS).with_hint("按系统的语言"),
-            Field::text(NOTE_TEXT),
+            Field::check(tr("并成一段，不保留换行"), false),
+            Field::choice(tr("引擎"), &labels, at),
+            Field::input(tr("语言"), &prefs.languages.join(", "), LANG_CHARS)
+                .with_hint(tr("按系统的语言")),
+            Field::text(NOTE_TEXT.tr()),
             Field::buttons(vec![
-                Button::new("copy", "复制", Role::Primary),
-                Button::new("save", "另存为…", Role::Normal),
-                Button::new("again", "重新识别", Role::Normal),
-                Button::new("cancel", "关闭", Role::Cancel),
+                Button::new("copy", tr("复制"), Role::Primary),
+                Button::new("save", tr("另存为…"), Role::Normal),
+                Button::new("again", tr("重新识别"), Role::Normal),
+                Button::new("cancel", tr("关闭"), Role::Cancel),
             ]),
         ],
     );
@@ -274,9 +276,11 @@ impl State {
     /// 选中了多少，写给人看：选的都是整行就数行，不然数字。
     fn amount(&self) -> String {
         if self.pick.only_whole_lines() {
-            format!("{} 行文字", self.pick.pieces().len())
+            let lines = self.pick.pieces().len();
+            trn!(lines, "{count} 行文字", count = lines)
         } else {
-            format!("{} 个字", self.pick.picked_chars())
+            let chars = self.pick.picked_chars();
+            trn!(chars, "{count} 个字", count = chars)
         }
     }
 
@@ -330,16 +334,21 @@ impl State {
     /// 面板最上面的几行：进展、结果、用的引擎与语言，或失败的原因。
     fn status(&self) -> String {
         match &self.run {
-            Run::Queued | Run::Running(_) => "正在识别文字…\n稍等，大图要好几秒".to_string(),
+            Run::Queued | Run::Running(_) => tr("正在识别文字…\n稍等，大图要好几秒").to_string(),
             Run::Done { engine, language } => {
                 let who = wrapped(&format!("{engine} · {language}"), WRAP_EM);
                 if self.lines.is_empty() {
-                    format!("没有识别出文字\n{who}\n换一种语言或引擎再试试")
+                    tr_fmt!("没有识别出文字\n{who}\n换一种语言或引擎再试试", who = who)
                 } else {
-                    format!("识别出 {} 行文字\n{who}", self.lines.len())
+                    trn!(
+                        self.lines.len(),
+                        "识别出 {count} 行文字\n{who}",
+                        count = self.lines.len(),
+                        who = who
+                    )
                 }
             }
-            Run::Failed(why) => format!("没能识别文字\n{}", wrapped(why, WRAP_EM)),
+            Run::Failed(why) => tr_fmt!("没能识别文字\n{}", wrapped(why, WRAP_EM)),
         }
     }
 
@@ -351,14 +360,24 @@ impl State {
         }
         let lines = self.pick.pieces().len();
         let text = if self.pick.picked_chars() == 0 {
-            "没有选中任何文字：点一下图上的空白处回到全选".to_string()
+            tr("没有选中任何文字：点一下图上的空白处回到全选").to_string()
         } else if self.pick.is_all() {
-            format!("已选全部 {n} 行：复制与另存为用全部")
+            trn!(n, "已选全部 {count} 行：复制与另存为用全部", count = n)
         } else if self.pick.only_whole_lines() {
-            format!("已选 {lines} 行（共 {n} 行）：复制与另存为只用所选的")
+            tr_fmt!(
+                "已选 {lines} 行（共 {n} 行）：复制与另存为只用所选的",
+                lines = lines,
+                n = n
+            )
         } else {
             let chars = self.pick.picked_chars();
-            format!("已选 {chars} 个字（{lines} 行，共 {n} 行）\n复制与另存为只用所选的")
+            trn!(
+                chars,
+                "已选 {count} 个字（{lines} 行，共 {n} 行）\n复制与另存为只用所选的",
+                count = chars,
+                lines = lines,
+                n = n
+            )
         };
         wrapped(&text, WRAP_EM)
     }
@@ -373,9 +392,9 @@ impl State {
                 let tag = if !partial {
                     ""
                 } else if self.pick.is_whole(i) {
-                    "已选"
+                    tr("已选")
                 } else if self.pick.range(i).is_some() {
-                    "部分"
+                    tr("部分")
                 } else {
                     ""
                 };
@@ -388,7 +407,7 @@ impl State {
     fn refresh(&self, form: &mut Form) {
         form.set_text(STATUS, &self.status());
         form.set_text(PICKED, &self.picked_note());
-        form.set_text(NOTE, NOTE_TEXT);
+        form.set_text(NOTE, NOTE_TEXT.tr());
         let usable = matches!(self.run, Run::Done { .. }) && self.pick.picked_chars() > 0;
         form.set_enabled("copy", usable);
         form.set_enabled("save", usable);

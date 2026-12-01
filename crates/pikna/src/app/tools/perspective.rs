@@ -15,8 +15,9 @@ use winit::window::CursorIcon;
 
 use super::crop::grab_tolerance;
 use super::expand::FILLS;
-use super::{Outcome, Tool};
+use super::{filter_label, Outcome, Tool};
 use crate::edit::{corner_fractions, EditOp, CORNERS_IN_PLACE, CORNER_UNIT};
+use crate::i18n::{list_sep, n_, tr, tr_fmt, Msg};
 use crate::picture::Picture;
 use crate::ui::canvas::Canvas;
 use crate::ui::form::{Button, Event, Field, Form, Role};
@@ -30,11 +31,11 @@ const PREVIEW: usize = 5;
 const RESULT: usize = 6;
 
 /// 面板上的说明与结果行都不换行，写到一行放得下。
-const HINT: &str = "拖动图上四个角的方块，把拍歪的拉正";
-const IN_PLACE: &str = "四个角都还在原处";
+const HINT: Msg = n_("拖动图上四个角的方块，把拍歪的拉正");
+const IN_PLACE: Msg = n_("四个角都还在原处");
 
 /// 四个角的名字，顺序同 [`CORNERS_IN_PLACE`]。
-const NAMES: [&str; 4] = ["左上", "右上", "右下", "左下"];
+const NAMES: [Msg; 4] = [n_("左上"), n_("右上"), n_("右下"), n_("左下")];
 
 /// 网格大约把图较长的一边分成几格。
 const GRID_CELLS: f64 = 8.0;
@@ -76,8 +77,8 @@ pub(super) struct State {
 
 pub(super) fn open(pic: &Picture) -> Tool {
     let img = (pic.w as usize, pic.h as usize);
-    let fills: Vec<&str> = FILLS.iter().map(|&(label, _)| label).collect();
-    let filters: Vec<&str> = Filter::ALL.iter().map(|f| f.label()).collect();
+    let fills: Vec<&str> = FILLS.iter().map(|&(label, _)| label.tr()).collect();
+    let filters: Vec<&str> = Filter::ALL.iter().map(|f| filter_label(*f)).collect();
     // 带透明的图默认补透明，否则补白
     let default_fill = if pic.translucent() { 0 } else { 1 };
     let default_filter = Filter::ALL
@@ -85,20 +86,20 @@ pub(super) fn open(pic: &Picture) -> Tool {
         .position(|&f| f == Filter::Bicubic)
         .unwrap_or(0);
     let mut form = Form::new(
-        "透视校正",
+        tr("透视校正"),
         vec![
-            Field::text(HINT),
-            Field::choice("空白处", &fills, default_fill),
-            Field::choice("算法", &filters, default_filter),
+            Field::text(HINT.tr()),
+            Field::choice(tr("空白处"), &fills, default_fill),
+            Field::choice(tr("算法"), &filters, default_filter),
             Field::Gap,
-            Field::check("网格", true),
-            Field::check("预览", true),
+            Field::check(tr("网格"), true),
+            Field::check(tr("预览"), true),
             Field::text(""),
             Field::Gap,
             Field::buttons(vec![
-                Button::new("reset", "重置", Role::Normal),
-                Button::new("ok", "校正", Role::Primary),
-                Button::new("cancel", "取消", Role::Cancel),
+                Button::new("reset", tr("重置"), Role::Normal),
+                Button::new("ok", tr("校正"), Role::Primary),
+                Button::new("cancel", tr("取消"), Role::Cancel),
             ]),
         ],
     );
@@ -163,12 +164,12 @@ impl State {
     fn refresh(&self, form: &mut Form) {
         let moved: Vec<&str> = (0..4)
             .filter(|&i| self.corners[i] != CORNERS_IN_PLACE[i])
-            .map(|i| NAMES[i])
+            .map(|i| NAMES[i].tr())
             .collect();
         let note = if moved.is_empty() {
-            IN_PLACE.to_string()
+            IN_PLACE.tr().to_string()
         } else {
-            format!("挪过的角：{}", moved.join("、"))
+            tr_fmt!("挪过的角：{}", moved.join(list_sep()))
         };
         form.set_text(RESULT, &note);
         form.set_enabled("ok", !moved.is_empty());

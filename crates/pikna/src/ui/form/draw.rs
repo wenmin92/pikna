@@ -2,7 +2,7 @@
 
 use super::layout::{
     button_rects, check_box, choice_cells, input_box, input_text, list_body, list_item, number_box,
-    progress_bar, scroll_thumb, scroll_track, slider_parts, slider_span, Rect,
+    progress_bar, scroll_thumb, scroll_track, slider_parts, slider_span, text_paragraphs, Rect,
 };
 use super::text_input::visible;
 use super::{
@@ -167,13 +167,18 @@ impl Form {
         self.hover.is_some_and(|f| f.field == i)
     }
 
-    /// 说明文字都用暗一点的颜色；`lead` 的第一行例外，用正文色。
+    /// 说明文字都用暗一点的颜色；`lead` 的第一段例外，用正文色。太长就折行（与排布时算行高
+    /// 用的是同一个 [`text_paragraphs`]，行数对得上）。
     fn draw_text(&self, c: &mut Canvas, text: &mut Text, em: u32, s: &str, lead: bool, row: Rect) {
-        for (k, line) in s.lines().enumerate() {
-            let line = text.ellipsize(line, em, row.w);
-            let y = row.y + self.m.line * k as i32 + (self.m.line - text.line_height(em)) / 2;
-            let color = if lead && k == 0 { TEXT } else { MUTED };
-            text.draw(c, row.x, y, &line, em, color);
+        let mut k = 0;
+        for (p, para) in text_paragraphs(s, row.w, em as i32).iter().enumerate() {
+            let color = if lead && p == 0 { TEXT } else { MUTED };
+            for line in para {
+                let line = text.ellipsize(line, em, row.w);
+                let y = row.y + self.m.line * k + (self.m.line - text.line_height(em)) / 2;
+                text.draw(c, row.x, y, &line, em, color);
+                k += 1;
+            }
         }
     }
 
@@ -191,7 +196,8 @@ impl Form {
         let focused = self.is_focused(i);
         let active = self.is_hovered(i) || matches!(self.drag, Some(Drag::Slider(j)) if j == i);
         let ty = row.y + (row.h - text.line_height(em)) / 2;
-        text.draw(c, label.x, ty, s.label, em, TEXT);
+        let name = text.ellipsize(s.label, em, m.label_room());
+        text.draw(c, label.x, ty, &name, em, TEXT);
         let shown = s.fmt.format(s.value);
         let vw = text.width(&shown, em);
         text.draw(
@@ -248,7 +254,8 @@ impl Form {
     ) {
         let m = &self.m;
         let lh = text.line_height(em);
-        text.draw(c, row.x, row.y + (row.h - lh) / 2, n.label, em, TEXT);
+        let name = text.ellipsize(n.label, em, m.label_room());
+        text.draw(c, row.x, row.y + (row.h - lh) / 2, &name, em, TEXT);
         let b = number_box(row, m);
         fill(c, b, m.radius(), FIELD_BG);
         let focused = self.is_focused(i);
@@ -273,7 +280,8 @@ impl Form {
     fn draw_input(&self, c: &mut Canvas, text: &mut Text, em: u32, i: usize, t: &Input, row: Rect) {
         let m = &self.m;
         let lh = text.line_height(em);
-        text.draw(c, row.x, row.y + (row.h - lh) / 2, t.label, em, TEXT);
+        let name = text.ellipsize(t.label, em, m.label_room());
+        text.draw(c, row.x, row.y + (row.h - lh) / 2, &name, em, TEXT);
         let b = input_box(row, m);
         fill(c, b, m.radius(), FIELD_BG);
         let focused = self.is_focused(i);
@@ -359,7 +367,8 @@ impl Form {
         let m = &self.m;
         let lh = text.line_height(em);
         if !ch.label.is_empty() {
-            text.draw(c, row.x, row.y + (row.h - lh) / 2, ch.label, em, TEXT);
+            let name = text.ellipsize(ch.label, em, m.label_room());
+            text.draw(c, row.x, row.y + (row.h - lh) / 2, &name, em, TEXT);
         }
         let cells = choice_cells(row, !ch.label.is_empty(), &ch.options, m);
         for (k, (cell, name)) in cells.iter().zip(&ch.options).enumerate() {

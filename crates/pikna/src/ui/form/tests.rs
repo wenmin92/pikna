@@ -3,6 +3,7 @@ use super::layout::{
     slider_span,
 };
 use super::*;
+use crate::i18n::{with_lang, Lang};
 use crate::ui::canvas::Canvas;
 use crate::ui::text::Text;
 
@@ -837,6 +838,18 @@ fn colour_steps_read_as_powers_of_two_with_everything_above_as_full_colour() {
     // 越界也有个说法，不会溢出
     assert_eq!(Fmt::Colors.format(0.0), "全彩");
     assert_eq!(Fmt::Colors.format(40.0), "全彩");
+}
+
+#[test]
+fn colour_steps_read_in_english_as_bare_numbers_because_the_label_says_colors() {
+    with_lang(Lang::En, || {
+        let said: Vec<String> = (1..=9).map(|v| Fmt::Colors.format(f64::from(v))).collect();
+        assert_eq!(
+            said,
+            ["2", "4", "8", "16", "32", "64", "128", "256", "Full"]
+        );
+        assert_eq!(Fmt::Colors.format(40.0), "Full");
+    });
 }
 
 #[test]

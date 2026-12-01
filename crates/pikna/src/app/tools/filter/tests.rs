@@ -5,6 +5,7 @@ use winit::window::CursorIcon;
 
 use super::*;
 use crate::codec::{Decoded, Frame};
+use crate::i18n::{with_lang, Lang};
 use crate::picture;
 use crate::ui::form::layout::fits_a_note_line;
 use crate::ui::form::{Key, Mods};
@@ -683,15 +684,25 @@ fn ends_of(tool: &Tool) -> (f64, f64) {
 
 #[test]
 fn every_fixed_note_fits_on_one_line_of_the_panel() {
-    // 说明文字自己不换行，写长了会被从中间省略掉
-    for kind in KINDS {
-        if let Some(note) = kind.note() {
-            assert!(fits_a_note_line(note), "{kind:?}：{note}");
-        }
+    // 同一块地方轮流显示几句话，每句都只占一行，面板的高度才不会跟着跳；英文比中文长，两种语言都得放得下
+    let mut too_long = Vec::new();
+    for lang in [Lang::Zh, Lang::En] {
+        with_lang(lang, || {
+            for kind in KINDS {
+                if let Some(note) = kind.note() {
+                    if !fits_a_note_line(note) {
+                        too_long.push(format!("{lang:?} {kind:?}：{note}"));
+                    }
+                }
+            }
+            for note in [LEVELS_NOTE.tr(), LEVELS_NO_RANGE.tr()] {
+                if !fits_a_note_line(note) {
+                    too_long.push(format!("{lang:?} {note}"));
+                }
+            }
+        });
     }
-    for note in [LEVELS_NOTE, LEVELS_NO_RANGE] {
-        assert!(fits_a_note_line(note), "{note}");
-    }
+    assert!(too_long.is_empty(), "一行放不下：{too_long:#?}");
 }
 
 #[test]
@@ -710,7 +721,7 @@ fn levels_start_neutral_on_every_channel_with_nothing_to_apply() {
     assert!(enabled(&tool, "auto"), "“自动”随时能点");
     assert_eq!(preview_of(&tool), None);
     assert!(matches!(click(&mut tool, "ok"), Outcome::Stay));
-    assert_eq!(note_of(&tool), LEVELS_NOTE);
+    assert_eq!(note_of(&tool), LEVELS_NOTE.tr());
 }
 
 #[test]
@@ -801,7 +812,7 @@ fn auto_takes_the_ends_of_the_histogram_of_the_chosen_channel() {
         }
     );
     assert!(enabled(&tool, "ok") && enabled(&tool, "reset"));
-    assert_eq!(note_of(&tool), LEVELS_NOTE);
+    assert_eq!(note_of(&tool), LEVELS_NOTE.tr());
     // 蓝反着走：范围在另一头，同样取得到
     choose(&mut tool, Channel::Blue);
     click(&mut tool, "auto");
@@ -824,11 +835,11 @@ fn auto_says_so_when_the_channel_has_no_range_and_leaves_the_sliders_alone() {
     choose(&mut tool, Channel::Green);
     assert!(matches!(click(&mut tool, "auto"), Outcome::Stay));
     assert_eq!(ends_of(&tool), (30.0, 200.0), "绿一律 100，没有范围可拉");
-    assert_eq!(note_of(&tool), LEVELS_NO_RANGE);
+    assert_eq!(note_of(&tool), LEVELS_NO_RANGE.tr());
     // 换个有范围的通道再点，提示换回来
     choose(&mut tool, Channel::Red);
     click(&mut tool, "auto");
-    assert_eq!(note_of(&tool), LEVELS_NOTE);
+    assert_eq!(note_of(&tool), LEVELS_NOTE.tr());
     assert_ne!(ends_of(&tool), (30.0, 200.0));
 }
 
@@ -846,7 +857,7 @@ fn auto_on_a_picture_with_nothing_visible_has_no_range_either() {
     let mut tool = super::open(Kind::Levels, &pic, 0);
     click(&mut tool, "auto");
     assert_eq!(ends_of(&tool), (0.0, 255.0));
-    assert_eq!(note_of(&tool), LEVELS_NO_RANGE);
+    assert_eq!(note_of(&tool), LEVELS_NO_RANGE.tr());
     assert!(!enabled(&tool, "ok"));
 }
 
@@ -855,18 +866,18 @@ fn levels_reset_brings_back_the_sliders_and_the_note_but_keeps_the_channel() {
     let mut tool = super::open(Kind::Levels, &ramp(), 0);
     choose(&mut tool, Channel::Green);
     click(&mut tool, "auto");
-    assert_eq!(note_of(&tool), LEVELS_NO_RANGE);
+    assert_eq!(note_of(&tool), LEVELS_NO_RANGE.tr());
     choose(&mut tool, Channel::Red);
     click(&mut tool, "auto");
     set(&mut tool, 2, 1.8);
     assert!(enabled(&tool, "reset"));
     choose(&mut tool, Channel::Green);
     click(&mut tool, "auto");
-    assert_eq!(note_of(&tool), LEVELS_NO_RANGE);
+    assert_eq!(note_of(&tool), LEVELS_NO_RANGE.tr());
     assert!(matches!(click(&mut tool, "reset"), Outcome::Stay));
     assert_eq!(ends_of(&tool), (0.0, 255.0));
     assert_eq!(slider(&tool, 2), 1.0);
-    assert_eq!(note_of(&tool), LEVELS_NOTE);
+    assert_eq!(note_of(&tool), LEVELS_NOTE.tr());
     assert_eq!(tool.form.selected(0), 2, "通道还停在绿上");
     assert!(!enabled(&tool, "reset"));
 }

@@ -1,7 +1,18 @@
+use std::path::PathBuf;
+
 use winit::keyboard::{Key, NamedKey, SmolStr};
 
 use super::*;
+use crate::config::{Config, ConvertPrefs};
+use crate::i18n::tests::has_cjk;
+use crate::i18n::{with_lang, Lang};
+use crate::keymap::Keymap;
 use crate::picture::blank;
+use crate::rename::batch::Rule;
+use crate::source::Source;
+use crate::ui::form::layout::{text_width, PANEL_MAX_EM};
+use crate::ui::form::Field;
+use crate::ui::toolbar::Look;
 
 #[test]
 fn the_keys_a_form_understands_come_through() {
@@ -163,5 +174,137 @@ fn panels_that_leave_the_picture_alone_open_in_the_middle_and_the_others_beside_
         let r = tool.form.rect();
         assert!(r.x > (1200 - r.w) / 2, "{name}：该靠右 {r:?}");
         assert!(r.right() <= 1200, "{name}");
+    }
+}
+
+/// 每一种面板都开一个（试用的是最普通的内容）；名字是给失败信息看的。
+fn every_panel() -> Vec<(String, Tool)> {
+    let pic = blank(200, 100);
+    let shared = std::sync::Arc::new(blank(200, 100));
+    let mut panels: Vec<(String, Tool)> = vec![
+        ("rename".into(), rename::open("a.png")),
+        ("resize".into(), resize::open(&pic)),
+        ("expand".into(), expand::open(&pic)),
+        ("rotate".into(), rotate::open(&pic)),
+        ("crop".into(), crop::open(&pic)),
+        ("perspective".into(), perspective::open(&pic)),
+        ("ocr".into(), ocr::open(&shared, 0, Default::default())),
+        (
+            "files".into(),
+            files::open(vec!["a.png".to_string(), "b.png".to_string()], 0),
+        ),
+        (
+            "batch rename".into(),
+            batch_rename::open(
+                vec![PathBuf::from("pics/a.png"), PathBuf::from("pics/b.png")],
+                Vec::new(),
+                &Rule::default(),
+                Some(2),
+            ),
+        ),
+        (
+            "convert".into(),
+            convert::open(
+                vec![Source::File(PathBuf::from("pics/a.png"))],
+                true,
+                &ConvertPrefs::default(),
+            ),
+        ),
+        (
+            "palette".into(),
+            palette::open(
+                palette::entries(&Look::default(), &Keymap::defaults(), &[]),
+                Vec::new(),
+            ),
+        ),
+        (
+            "settings".into(),
+            settings::open(&Config::parse(""), settings::Landing::General),
+        ),
+    ];
+    for kind in [
+        filter::Kind::Adjust,
+        filter::Kind::Levels,
+        filter::Kind::Tone,
+        filter::Kind::Balance,
+        filter::Kind::Blur,
+        filter::Kind::Sharpen,
+        filter::Kind::Mosaic,
+        filter::Kind::Posterize,
+        filter::Kind::Denoise,
+        filter::Kind::SoftFocus,
+        filter::Kind::Diffuse,
+        filter::Kind::OilPaint,
+        filter::Kind::ColorFilter,
+        filter::Kind::ReplaceColor,
+    ] {
+        panels.push((format!("{kind:?}"), filter::open(kind, &shared, 0)));
+    }
+    panels
+}
+
+#[test]
+fn every_panel_reads_in_english_without_chinese_left_over() {
+    with_lang(Lang::En, || {
+        // 面板上还剩汉字的那几行（没翻译的字段），按面板列出来
+        let left_over: Vec<String> = every_panel()
+            .iter()
+            .flat_map(|(name, tool)| {
+                // “中文”是语言自己的名字，英文界面里也这样写（设置里选语言的那一项）
+                tool.form
+                    .dump()
+                    .replace("中文", "")
+                    .lines()
+                    .filter(|line| has_cjk(line))
+                    .map(|line| format!("{name}：{}", line.chars().take(160).collect::<String>()))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        assert!(left_over.is_empty(), "{}", left_over.join("\n"));
+    });
+}
+
+#[test]
+fn every_panel_gives_its_labels_and_options_the_room_they_need_in_both_languages() {
+    for lang in [Lang::Zh, Lang::En] {
+        with_lang(lang, || {
+            for (name, mut tool) in every_panel() {
+                tool.form.layout(1600, 1000, 14);
+                // 紧凑排布的字号比传进去的小一点：文字按排布实际用的字号量
+                let em = tool.form.em();
+                let panel = tool.form.rect();
+                // 面板会随标签与选项撑宽（英文比中文长得多），但有个上限；设置窗口是铺满窗口的，不在此列
+                if name != "settings" {
+                    assert!(
+                        panel.w <= (PANEL_MAX_EM * em as f32).round() as i32,
+                        "{lang:?} {name}：面板撑到了 {} em",
+                        panel.w as f32 / em as f32
+                    );
+                }
+                let room = tool.form.label_room();
+                let content = panel.w - 2 * em;
+                for i in 0..tool.form.field_count() {
+                    let label = match tool.form.field(i) {
+                        Some(Field::Slider(s)) => s.label,
+                        Some(Field::Number(n)) => n.label,
+                        Some(Field::Input(t)) => t.label,
+                        Some(Field::Choice(c)) => c.label,
+                        _ => "",
+                    };
+                    assert!(
+                        text_width(label, em) <= room,
+                        "{lang:?} {name}：标签“{label}”放不进标签列（{room} 像素）"
+                    );
+                    // 复选框右边的文字只有一行，要放得下（方块与留白共 1.8 个字）
+                    if let Some(Field::Check(c)) = tool.form.field(i) {
+                        assert!(
+                            text_width(&c.label, em) <= content - em * 9 / 5,
+                            "{lang:?} {name}：复选框的字“{}”一行放不下",
+                            c.label
+                        );
+                    }
+                }
+            }
+        });
     }
 }

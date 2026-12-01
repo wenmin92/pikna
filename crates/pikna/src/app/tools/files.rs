@@ -8,6 +8,7 @@
 //! 面板只管挑；真的去换图（有未保存的修改要先问用户）是 `App` 的事，见 [`Outcome::Goto`]。
 
 use super::{Outcome, Tool};
+use crate::i18n::{tr, tr_fmt};
 use crate::source::{self, Source};
 use crate::ui::form::{self, Button, Event, Field, Form, Item, Role};
 
@@ -73,18 +74,28 @@ fn matching(folded: &[String], query: &Query) -> Vec<usize> {
 /// 状态行：筛出了几张、一共几张。
 fn status(query: &Query, typed: &str, shown: usize, total: usize) -> String {
     match query {
-        Query::All => format!("共 {total} 张"),
-        Query::Position(n) if shown == 0 => format!("没有第 {n} 张（共 {total} 张）"),
-        Query::Position(n) => format!("第 {n} 张（共 {total} 张）"),
+        Query::All => tr_fmt!("共 {total} 张", total = total),
+        Query::Position(n) if shown == 0 => {
+            tr_fmt!("没有第 {n} 张（共 {total} 张）", n = n, total = total)
+        }
+        Query::Position(n) => tr_fmt!("第 {n} 张（共 {total} 张）", n = n, total = total),
         Query::Terms(_) if shown == 0 => {
             let typed = typed.trim();
             let mut quoted: String = typed.chars().take(QUOTE_CHARS).collect();
             if typed.chars().count() > QUOTE_CHARS {
                 quoted.push('…');
             }
-            format!("没有名字里带“{quoted}”的（共 {total} 张）")
+            tr_fmt!(
+                "没有名字里带“{quoted}”的（共 {total} 张）",
+                quoted = quoted,
+                total = total
+            )
         }
-        Query::Terms(_) => format!("筛出 {shown} 张（共 {total} 张）"),
+        Query::Terms(_) => tr_fmt!(
+            "筛出 {shown} 张（共 {total} 张）",
+            shown = shown,
+            total = total
+        ),
     }
 }
 
@@ -123,14 +134,14 @@ pub(super) fn open(names: Vec<String>, current: usize) -> Tool {
     let folded: Vec<String> = names.iter().map(|n| n.to_lowercase()).collect();
     let shown: Vec<usize> = (0..names.len()).collect();
     let mut form = Form::new(
-        "文件列表",
+        tr("文件列表"),
         vec![
-            Field::input("查找", "", QUERY_CHARS).with_hint("名字的一部分；#12 是第 12 张"),
+            Field::input(tr("查找"), "", QUERY_CHARS).with_hint(tr("名字的一部分；#12 是第 12 张")),
             Field::list_of(rows(&names, &shown), current, ROWS).with_full_height(),
             Field::text(&status(&Query::All, "", names.len(), names.len())),
             Field::buttons(vec![
-                Button::new("go", "转到", Role::Primary),
-                Button::new("close", "关闭", Role::Cancel),
+                Button::new("go", tr("转到"), Role::Primary),
+                Button::new("close", tr("关闭"), Role::Cancel),
             ]),
         ],
     );

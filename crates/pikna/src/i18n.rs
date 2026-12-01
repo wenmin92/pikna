@@ -106,6 +106,15 @@ pub fn lang() -> Lang {
     Lang::from_u8(LANG.load(Ordering::Relaxed))
 }
 
+/// 并列几项时项与项之间的分隔：中文是顿号，英文是逗号加空格。
+/// 它是各语言的标点习惯，不是一句要翻译的话，所以不放进语言包（译文也不许以空白结尾）。
+pub fn list_sep() -> &'static str {
+    match lang() {
+        Lang::Zh => "、", // i18n: keep
+        Lang::En => ", ",
+    }
+}
+
 /// 换界面语言。测试里只换本线程的（见 [`with_lang`]），不连累同时在跑的别的测试。
 fn set_lang(lang: Lang) {
     #[cfg(test)]
@@ -267,6 +276,12 @@ impl Msg {
     #[cfg(test)]
     pub const fn zh(self) -> &'static str {
         self.0
+    }
+
+    /// `text` 是不是这句话：中文原文，或眼下界面语言里的译文（英文不分大小写）。配置与命令行里
+    /// “也认中文名”这类地方用：换了界面语言，原来写下的名字照样认得。
+    pub fn matches(self, text: &str) -> bool {
+        self.0 == text || self.tr().eq_ignore_ascii_case(text)
     }
 }
 

@@ -2,6 +2,8 @@ use std::time::Duration;
 
 use super::*;
 use crate::config::setting;
+use crate::i18n::tests::has_cjk;
+use crate::i18n::{with_lang, Lang};
 use crate::platform::assoc::choice::PRESETS;
 use crate::rename::batch::ExtCase;
 use crate::ui::form::{Key as FormKey, List, Mods as FormMods};
@@ -439,7 +441,7 @@ fn the_edit_view_switches_start_on_are_found_by_searching_and_toggle_like_any_bo
 #[test]
 fn the_paste_path_switch_is_in_its_own_group_and_toggles_like_any_bool() {
     let mut rig = Rig::new("");
-    assert_eq!(Setting::PastePath.group(), "文件");
+    assert_eq!(Setting::PastePath.group().zh(), "文件");
     rig.search("粘贴");
     let got: Vec<String> = rig.rows().into_iter().map(|(_, name)| name).collect();
     assert!(
@@ -1190,8 +1192,9 @@ fn every_page_keeps_its_groups_apart_with_rules_and_ends_with_the_buttons() {
 fn group_titles() -> Vec<&'static str> {
     let mut titles: Vec<&'static str> = Vec::new();
     for setting in Setting::ALL.iter().filter(|s| s.on_general_page()) {
-        if titles.last() != Some(&setting.group()) {
-            titles.push(setting.group());
+        let title = setting.group().tr();
+        if titles.last() != Some(&title) {
+            titles.push(title);
         }
     }
     titles
@@ -1212,7 +1215,7 @@ fn the_general_page_groups_the_settings_under_headings() {
             .iter()
             .find(|s| s.label() == name)
             .unwrap_or_else(|| panic!("{name} 不是任何一项设置"));
-        assert_eq!(setting.group(), group, "{name} 列在了别的组下面");
+        assert_eq!(setting.group().tr(), group, "{name} 列在了别的组下面");
         listed += 1;
     }
     assert_eq!(
@@ -1573,7 +1576,7 @@ fn choosing_a_group_lists_only_that_group_without_its_heading() {
 
     // 快捷键页一样
     let (title, actions) = GROUPS[1];
-    rig.node(Node::Group(Page::Keys, title.tr()));
+    rig.node(Node::Group(Page::Keys, title));
     assert!(rig.headings().is_empty());
     let got: Vec<String> = rig.rows().into_iter().map(|(_, name)| name).collect();
     let want: Vec<String> = actions.iter().map(|a| a.about().to_string()).collect();
@@ -1631,8 +1634,8 @@ fn a_search_writes_the_hits_beside_each_node_and_dims_the_nodes_without_any() {
     };
     // 只有设置的配置名里有 zoom_step：常规页与它所在的那一组各命中 1 处
     assert_eq!(hint_of("常规", 0), "1");
-    assert_eq!(hint_of(Setting::ZoomStep.group(), 1), "1");
-    assert_eq!(hint_of(Setting::FontSize.group(), 1), "");
+    assert_eq!(hint_of(Setting::ZoomStep.group().tr(), 1), "1");
+    assert_eq!(hint_of(Setting::FontSize.group().tr(), 1), "");
     assert_eq!(hint_of("快捷键", 0), "");
     assert_eq!(hint_of("外部工具", 0), "");
     // 页的命中数是它各组命中数的和
@@ -1685,7 +1688,7 @@ fn a_search_with_nothing_here_jumps_to_the_first_node_that_has_something() {
 
     // 快捷键页某一组里没有：树里排在前面的节点优先，整页比其中一组更靠前
     let mut rig = Rig::new("");
-    rig.node(Node::Group(Page::Keys, GROUPS[0].0.tr()));
+    rig.node(Node::Group(Page::Keys, GROUPS[0].0));
     rig.search("blur");
     assert_eq!(rig.state().node(), Node::Page(Page::Keys));
     assert_eq!(rig.selected(), command_index(Action::Blur));
@@ -1698,12 +1701,9 @@ fn a_search_with_nothing_here_jumps_to_the_first_node_that_has_something() {
 
     // 哪儿都没有：留在原处，列表说没有匹配的
     let mut rig = Rig::new("");
-    rig.node(Node::Group(Page::Keys, GROUPS[0].0.tr()));
+    rig.node(Node::Group(Page::Keys, GROUPS[0].0));
     rig.search("zzz不存在");
-    assert_eq!(
-        rig.state().node(),
-        Node::Group(Page::Keys, GROUPS[0].0.tr())
-    );
+    assert_eq!(rig.state().node(), Node::Group(Page::Keys, GROUPS[0].0));
     assert_eq!(rig.rows(), [(true, "没有匹配的命令".to_string())]);
     assert!(rig.nav().iter().all(|(_, _, dim, _)| *dim));
 }
@@ -2327,4 +2327,81 @@ fn the_general_page_leaves_the_default_formats_to_their_own_page() {
     let mut rig = Rig::new("");
     rig.search("default_app");
     assert!(!rig.state().has_match());
+}
+
+#[test]
+fn the_chosen_group_is_still_chosen_when_the_language_changes() {
+    let mut rig = Rig::new("");
+    let node = Node::Group(Page::General, Setting::ZoomStep.group());
+    rig.node(node);
+    let before = rig.rows();
+    assert!(!before.is_empty());
+    let config = rig.config();
+    with_lang(Lang::En, || {
+        rig.tool.settings_synced(&config, None);
+        assert_eq!(rig.state().node(), node, "认的是原文，不随翻译变");
+        assert_eq!(rig.rows().len(), before.len(), "{:?}", rig.rows());
+        assert!(rig.nav().iter().any(|(name, ..)| name == node.title()));
+        for (_, name) in rig.rows() {
+            assert!(!has_cjk(&name), "{name}");
+        }
+        for (name, ..) in rig.nav() {
+            assert!(!has_cjk(&name), "{name}");
+        }
+    });
+    // 换回中文也一样
+    rig.tool.settings_synced(&config, None);
+    assert_eq!(rig.state().node(), node);
+    assert_eq!(rig.rows(), before);
+}
+
+/// 面板上还有汉字的那几行（截短了好看）。“中文”两个字不算：语言自己的名字用它自己的语言写，
+/// 英文界面里也是（见 `Pref::label`）；“画图”是用户自己起的外部工具名。
+fn lines_with_chinese(rig: &Rig) -> Vec<String> {
+    rig.tool
+        .form
+        .dump()
+        .replace("中文", "")
+        .replace("画图", "")
+        .lines()
+        .filter(|line| has_cjk(line))
+        .map(|line| line.chars().take(160).collect())
+        .collect()
+}
+
+#[test]
+fn the_general_keys_and_tools_pages_read_in_english_without_chinese_left_over() {
+    with_lang(Lang::En, || {
+        let mut rig = Rig::new(ONE_TOOL);
+        for page in [Page::General, Page::Keys, Page::Tools] {
+            rig.page(page);
+            let left = lines_with_chinese(&rig);
+            assert!(left.is_empty(), "{page:?}：{left:#?}");
+        }
+        // 每一组也一样。“默认程序”页的格式名与说明在 `platform::assoc` 里，还没迁移（见 #9），先不查
+        for node in nodes().into_iter().filter(|n| n.page() != Page::Defaults) {
+            rig.node(node);
+            let left = lines_with_chinese(&rig);
+            assert!(left.is_empty(), "{node:?}：{left:#?}");
+        }
+    });
+}
+
+#[test]
+fn the_notes_after_an_edit_read_in_english() {
+    with_lang(Lang::En, || {
+        let mut rig = Rig::new("");
+        let label = Setting::PastePath.label();
+        rig.select(setting_index(Setting::PastePath));
+        rig.toggle(general::EDIT, false);
+        assert_eq!(rig.note(general::NOTE), format!("{label} turned off"));
+        rig.toggle(general::EDIT, true);
+        assert_eq!(rig.note(general::NOTE), format!("{label} turned on"));
+        rig.toggle(general::EDIT, false);
+        rig.press("default");
+        assert_eq!(
+            rig.note(general::NOTE),
+            format!("{label} restored to default")
+        );
+    });
 }

@@ -32,6 +32,7 @@ use pikna_raster::Bitmap;
 
 pub use self::measure::{changes_pixels, measure, Measured};
 pub use self::png::PngLevel;
+use crate::i18n::{n_, tr, Msg};
 use crate::lossless;
 use crate::memory;
 use crate::meta::Metadata;
@@ -85,7 +86,7 @@ impl Format {
             Format::Png => "PNG",
             Format::Jpeg => "JPEG",
             #[cfg(feature = "webp")]
-            Format::Webp => "WebP（无损）",
+            Format::Webp => tr("WebP（无损）"),
             #[cfg(feature = "gif")]
             Format::Gif => "GIF",
             #[cfg(feature = "tiff")]
@@ -225,11 +226,16 @@ impl Sampling {
     /// 界面上与命令行里的写法。
     pub fn label(self) -> &'static str {
         match self {
-            Sampling::Auto => "自动",
+            Sampling::Auto => tr("自动"),
             Sampling::Full => "4:4:4",
             Sampling::Half => "4:2:2",
             Sampling::Quarter => "4:2:0",
         }
+    }
+
+    /// 要翻译的叫法（别的几种是比例，不翻译），[`Sampling::parse`] 用来认名字。
+    fn name(self) -> Option<Msg> {
+        (self == Sampling::Auto).then(|| n_("自动"))
     }
 
     /// 存进状态文件、命令行里敲的写法（不含冒号，省得转义）。
@@ -242,12 +248,13 @@ impl Sampling {
         }
     }
 
-    /// 认 [`Sampling::key`] 的写法，也认带冒号的 `4:4:4` 与中文“自动”；不分大小写。
+    /// 认 [`Sampling::key`] 的写法，也认带冒号的 `4:4:4` 与“自动”（中文，或眼下界面语言里的叫法）；
+    /// 不分大小写。
     pub fn parse(text: &str) -> Option<Sampling> {
         let text = text.trim().to_lowercase().replace(':', "");
         Self::ALL
             .into_iter()
-            .find(|s| s.key() == text || s.label() == text)
+            .find(|s| s.key() == text || s.name().is_some_and(|name| name.matches(&text)))
     }
 }
 

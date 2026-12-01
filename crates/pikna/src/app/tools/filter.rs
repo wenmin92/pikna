@@ -15,6 +15,7 @@ use winit::window::CursorIcon;
 
 use super::{Outcome, Tool};
 use crate::edit::EditOp;
+use crate::i18n::{n_, tr, Msg};
 use crate::picture::Picture;
 use crate::ui::form::{Button, Event, Field, Fmt, Form, Role};
 use crate::view::View;
@@ -50,7 +51,7 @@ pub(in crate::app) enum Kind {
 
 /// 面板里的一根滑块。
 struct Param {
-    label: &'static str,
+    label: Msg,
     min: f64,
     max: f64,
     step: f64,
@@ -58,14 +59,7 @@ struct Param {
     fmt: Fmt,
 }
 
-const fn param(
-    label: &'static str,
-    min: f64,
-    max: f64,
-    step: f64,
-    default: f64,
-    fmt: Fmt,
-) -> Param {
+const fn param(label: Msg, min: f64, max: f64, step: f64, default: f64, fmt: Fmt) -> Param {
     Param {
         label,
         min,
@@ -78,57 +72,57 @@ const fn param(
 
 // 各项参数在表单里的位置就是它在这里的次序。
 const ADJUST: [Param; 5] = [
-    param("亮度", -100.0, 100.0, 1.0, 0.0, Fmt::Signed),
-    param("对比度", -100.0, 100.0, 1.0, 0.0, Fmt::Signed),
-    param("伽马", 0.1, 3.0, 0.01, 1.0, Fmt::Fixed(2)),
-    param("饱和度", -100.0, 100.0, 1.0, 0.0, Fmt::Signed),
-    param("色相", -180.0, 180.0, 1.0, 0.0, Fmt::Degrees),
+    param(n_("亮度"), -100.0, 100.0, 1.0, 0.0, Fmt::Signed),
+    param(n_("对比度"), -100.0, 100.0, 1.0, 0.0, Fmt::Signed),
+    param(n_("伽马"), 0.1, 3.0, 0.01, 1.0, Fmt::Fixed(2)),
+    param(n_("饱和度"), -100.0, 100.0, 1.0, 0.0, Fmt::Signed),
+    param(n_("色相"), -180.0, 180.0, 1.0, 0.0, Fmt::Degrees),
 ];
 const LEVELS: [Param; 3] = [
-    param("黑点", 0.0, 254.0, 1.0, 0.0, Fmt::Int),
-    param("白点", 1.0, 255.0, 1.0, 255.0, Fmt::Int),
-    param("伽马", 0.1, 3.0, 0.01, 1.0, Fmt::Fixed(2)),
+    param(n_("黑点"), 0.0, 254.0, 1.0, 0.0, Fmt::Int),
+    param(n_("白点"), 1.0, 255.0, 1.0, 255.0, Fmt::Int),
+    param(n_("伽马"), 0.1, 3.0, 0.01, 1.0, Fmt::Fixed(2)),
 ];
 const TONE: [Param; 2] = [
-    param("阴影", -100.0, 100.0, 1.0, 0.0, Fmt::Signed),
-    param("高光", -100.0, 100.0, 1.0, 0.0, Fmt::Signed),
+    param(n_("阴影"), -100.0, 100.0, 1.0, 0.0, Fmt::Signed),
+    param(n_("高光"), -100.0, 100.0, 1.0, 0.0, Fmt::Signed),
 ];
 const BALANCE: [Param; 3] = [
-    param("青—红", -100.0, 100.0, 1.0, 0.0, Fmt::Signed),
-    param("洋红—绿", -100.0, 100.0, 1.0, 0.0, Fmt::Signed),
-    param("黄—蓝", -100.0, 100.0, 1.0, 0.0, Fmt::Signed),
+    param(n_("青—红"), -100.0, 100.0, 1.0, 0.0, Fmt::Signed),
+    param(n_("洋红—绿"), -100.0, 100.0, 1.0, 0.0, Fmt::Signed),
+    param(n_("黄—蓝"), -100.0, 100.0, 1.0, 0.0, Fmt::Signed),
 ];
-const BLUR: [Param; 1] = [param("半径", 0.0, 50.0, 0.1, 2.0, Fmt::Fixed(1))];
+const BLUR: [Param; 1] = [param(n_("半径"), 0.0, 50.0, 0.1, 2.0, Fmt::Fixed(1))];
 const SHARPEN: [Param; 3] = [
-    param("数量", 0.0, 500.0, 5.0, 100.0, Fmt::Percent),
-    param("半径", 0.1, 20.0, 0.1, 1.0, Fmt::Fixed(1)),
-    param("阈值", 0.0, 255.0, 1.0, 0.0, Fmt::Int),
+    param(n_("数量"), 0.0, 500.0, 5.0, 100.0, Fmt::Percent),
+    param(n_("半径"), 0.1, 20.0, 0.1, 1.0, Fmt::Fixed(1)),
+    param(n_("阈值"), 0.0, 255.0, 1.0, 0.0, Fmt::Int),
 ];
-const MOSAIC: [Param; 1] = [param("方块", 2.0, 256.0, 1.0, 8.0, Fmt::Int)];
-const POSTERIZE: [Param; 1] = [param("色阶", 2.0, 32.0, 1.0, 4.0, Fmt::Int)];
+const MOSAIC: [Param; 1] = [param(n_("方块"), 2.0, 256.0, 1.0, 8.0, Fmt::Int)];
+const POSTERIZE: [Param; 1] = [param(n_("色阶"), 2.0, 32.0, 1.0, 4.0, Fmt::Int)];
 const DENOISE: [Param; 2] = [
-    param("半径", 1.0, 5.0, 1.0, 1.0, Fmt::Int),
-    param("强度", 0.0, 100.0, 1.0, 100.0, Fmt::Percent),
+    param(n_("半径"), 1.0, 5.0, 1.0, 1.0, Fmt::Int),
+    param(n_("强度"), 0.0, 100.0, 1.0, 100.0, Fmt::Percent),
 ];
 const SOFT_FOCUS: [Param; 2] = [
-    param("半径", 0.1, 100.0, 0.1, 6.0, Fmt::Fixed(1)),
-    param("强度", 0.0, 100.0, 1.0, 60.0, Fmt::Percent),
+    param(n_("半径"), 0.1, 100.0, 0.1, 6.0, Fmt::Fixed(1)),
+    param(n_("强度"), 0.0, 100.0, 1.0, 60.0, Fmt::Percent),
 ];
-const DIFFUSE: [Param; 1] = [param("距离", 1.0, 50.0, 1.0, 4.0, Fmt::Int)];
+const DIFFUSE: [Param; 1] = [param(n_("距离"), 1.0, 50.0, 1.0, 4.0, Fmt::Int)];
 const OIL_PAINT: [Param; 2] = [
-    param("笔触", 1.0, 10.0, 1.0, 3.0, Fmt::Int),
-    param("层次", 4.0, 64.0, 1.0, 24.0, Fmt::Int),
+    param(n_("笔触"), 1.0, 10.0, 1.0, 3.0, Fmt::Int),
+    param(n_("层次"), 4.0, 64.0, 1.0, 24.0, Fmt::Int),
 ];
 const COLOR_FILTER: [Param; 2] = [
-    param("色相", 0.0, 359.0, 1.0, 30.0, Fmt::Hue),
-    param("浓度", 0.0, 100.0, 1.0, 25.0, Fmt::Percent),
+    param(n_("色相"), 0.0, 359.0, 1.0, 30.0, Fmt::Hue),
+    param(n_("浓度"), 0.0, 100.0, 1.0, 25.0, Fmt::Percent),
 ];
 const REPLACE_COLOR: [Param; 5] = [
-    param("目标色相", 0.0, 359.0, 1.0, 0.0, Fmt::Hue),
-    param("范围", 1.0, 180.0, 1.0, 30.0, Fmt::Degrees),
-    param("色相偏移", -180.0, 180.0, 1.0, 0.0, Fmt::Degrees),
-    param("饱和度", -100.0, 100.0, 1.0, 0.0, Fmt::Signed),
-    param("明度", -100.0, 100.0, 1.0, 0.0, Fmt::Signed),
+    param(n_("目标色相"), 0.0, 359.0, 1.0, 0.0, Fmt::Hue),
+    param(n_("范围"), 1.0, 180.0, 1.0, 30.0, Fmt::Degrees),
+    param(n_("色相偏移"), -180.0, 180.0, 1.0, 0.0, Fmt::Degrees),
+    param(n_("饱和度"), -100.0, 100.0, 1.0, 0.0, Fmt::Signed),
+    param(n_("明度"), -100.0, 100.0, 1.0, 0.0, Fmt::Signed),
 ];
 /// 替换颜色里“目标色相”那根滑块在 [`Kind::params`] 里的次序：在图上点选的结果写到这里。
 const TARGET_HUE: usize = 0;
@@ -138,35 +132,35 @@ const BLACK: usize = 0;
 const WHITE: usize = 1;
 
 /// 色阶面板里“通道”选项的各项。
-const CHANNELS: [(&str, Channel); 4] = [
-    ("全部", Channel::All),
-    ("红", Channel::Red),
-    ("绿", Channel::Green),
-    ("蓝", Channel::Blue),
+const CHANNELS: [(Msg, Channel); 4] = [
+    (n_("全部"), Channel::All),
+    (n_("红"), Channel::Red),
+    (n_("绿"), Channel::Green),
+    (n_("蓝"), Channel::Blue),
 ];
 
 /// 色阶面板滑块下面的提示（“自动”之后没有范围可拉时会换成别的话，重置时换回来）。
 /// 说明文字不换行，都写到一行放得下。
-const LEVELS_NOTE: &str = "“自动”按直方图定黑白点，两头各舍 0.5%";
-const LEVELS_NO_RANGE: &str = "没有范围可拉：这个通道的值都一样";
+const LEVELS_NOTE: Msg = n_("“自动”按直方图定黑白点，两头各舍 0.5%");
+const LEVELS_NO_RANGE: Msg = n_("没有范围可拉：这个通道的值都一样");
 
 impl Kind {
     fn title(self) -> &'static str {
         match self {
-            Kind::Adjust => "色彩校正",
-            Kind::Levels => "色阶",
-            Kind::Tone => "明暗域",
-            Kind::Balance => "色彩平衡",
-            Kind::Blur => "模糊",
-            Kind::Sharpen => "锐化",
-            Kind::Mosaic => "马赛克",
-            Kind::Posterize => "色调分离",
-            Kind::Denoise => "降噪",
-            Kind::SoftFocus => "柔焦",
-            Kind::Diffuse => "扩散",
-            Kind::OilPaint => "油画",
-            Kind::ColorFilter => "颜色滤镜",
-            Kind::ReplaceColor => "替换颜色",
+            Kind::Adjust => tr("色彩校正"),
+            Kind::Levels => tr("色阶"),
+            Kind::Tone => tr("明暗域"),
+            Kind::Balance => tr("色彩平衡"),
+            Kind::Blur => tr("模糊"),
+            Kind::Sharpen => tr("锐化"),
+            Kind::Mosaic => tr("马赛克"),
+            Kind::Posterize => tr("色调分离"),
+            Kind::Denoise => tr("降噪"),
+            Kind::SoftFocus => tr("柔焦"),
+            Kind::Diffuse => tr("扩散"),
+            Kind::OilPaint => tr("油画"),
+            Kind::ColorFilter => tr("颜色滤镜"),
+            Kind::ReplaceColor => tr("替换颜色"),
         }
     }
 
@@ -212,9 +206,9 @@ impl Kind {
     /// 滑块下面的一行提示（没有就不加这一行）。
     fn note(self) -> Option<&'static str> {
         match self {
-            Kind::ReplaceColor => Some("在图上点选要替换的颜色"),
-            Kind::Levels => Some(LEVELS_NOTE),
-            Kind::Tone => Some("正数提亮，负数压暗"),
+            Kind::ReplaceColor => Some(tr("在图上点选要替换的颜色")),
+            Kind::Levels => Some(LEVELS_NOTE.tr()),
+            Kind::Tone => Some(tr("正数提亮，负数压暗")),
             Kind::Adjust
             | Kind::Balance
             | Kind::Blur
@@ -263,26 +257,26 @@ pub(super) struct State {
 pub(super) fn open(kind: Kind, pic: &Arc<Picture>, frame: usize) -> Tool {
     let mut fields: Vec<Field> = Vec::new();
     if kind == Kind::Levels {
-        let channels: Vec<&str> = CHANNELS.iter().map(|&(label, _)| label).collect();
-        fields.push(Field::choice("通道", &channels, 0));
+        let channels: Vec<&str> = CHANNELS.iter().map(|&(label, _)| label.tr()).collect();
+        fields.push(Field::choice(tr("通道"), &channels, 0));
     }
     fields.extend(
         kind.params()
             .iter()
-            .map(|p| Field::slider(p.label, p.min, p.max, p.step, p.default, p.fmt)),
+            .map(|p| Field::slider(p.label.tr(), p.min, p.max, p.step, p.default, p.fmt)),
     );
     fields.extend(kind.note().map(Field::text));
     let mut buttons = vec![
-        Button::new("reset", "重置", Role::Normal),
-        Button::new("ok", "应用", Role::Primary),
-        Button::new("cancel", "取消", Role::Cancel),
+        Button::new("reset", tr("重置"), Role::Normal),
+        Button::new("ok", tr("应用"), Role::Primary),
+        Button::new("cancel", tr("取消"), Role::Cancel),
     ];
     if kind == Kind::Levels {
-        buttons.insert(0, Button::new("auto", "自动", Role::Normal));
+        buttons.insert(0, Button::new("auto", tr("自动"), Role::Normal));
     }
     fields.extend([
         Field::Gap,
-        Field::check("预览", true),
+        Field::check(tr("预览"), true),
         Field::Gap,
         Field::buttons(buttons),
     ]);
@@ -412,7 +406,7 @@ impl State {
             form.set_slider(self.slider_at(i), p.default);
         }
         if self.kind == Kind::Levels {
-            form.set_text(self.note_field(), LEVELS_NOTE);
+            form.set_text(self.note_field(), LEVELS_NOTE.tr());
         }
     }
 
@@ -436,9 +430,9 @@ impl State {
             Some((black, white)) => {
                 form.set_slider(self.slider_at(BLACK), f64::from(black));
                 form.set_slider(self.slider_at(WHITE), f64::from(white));
-                form.set_text(note, LEVELS_NOTE);
+                form.set_text(note, LEVELS_NOTE.tr());
             }
-            None => form.set_text(note, LEVELS_NO_RANGE),
+            None => form.set_text(note, LEVELS_NO_RANGE.tr()),
         }
     }
 

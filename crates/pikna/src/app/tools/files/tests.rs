@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use super::*;
+use crate::i18n::{with_lang, Lang};
 use crate::ui::form::{Key, Mods};
 
 const SAMPLE: [&str; 6] = [
@@ -426,4 +427,18 @@ fn the_names_are_the_file_names_and_the_paths_inside_an_archive() {
         name: "day1/beach.jpg".to_string(),
     };
     assert_eq!(name_of(&entry), "day1/beach.jpg");
+}
+
+#[test]
+fn the_status_line_reads_in_english_too() {
+    with_lang(Lang::En, || {
+        assert_eq!(status(&Query::All, "", 6, 6), "Total: 6");
+        assert_eq!(status(&parse("cat"), "cat", 3, 6), "Showing 3 of 6");
+        assert_eq!(status(&parse("#3"), "#3", 1, 6), "Image 3 of 6");
+        assert_eq!(status(&parse("#9"), "#9", 0, 6), "No image #9 (total: 6)");
+        assert_eq!(
+            status(&parse("zzz"), "zzz", 0, 6),
+            "No name contains “zzz” (total: 6)"
+        );
+    });
 }

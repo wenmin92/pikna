@@ -2,6 +2,8 @@
 //!
 //! 坐标全部是物理像素。`View` 描述图像在窗口客户区内的位置与缩放。
 
+use crate::i18n::tr;
+
 pub const MIN_ZOOM: f64 = 0.02;
 pub const MAX_ZOOM: f64 = 32.0;
 
@@ -197,26 +199,26 @@ impl OpenZoom {
     /// 设置窗口里的名字。
     pub fn label(self) -> &'static str {
         match self {
-            OpenZoom::Auto => "自动",
-            OpenZoom::Actual => "实际大小",
-            OpenZoom::Fit => "适应窗口",
-            OpenZoom::FitWidth => "适应宽度",
-            OpenZoom::FitHeight => "适应高度",
-            OpenZoom::Fill => "填满",
-            OpenZoom::Keep => "沿用上一张",
+            OpenZoom::Auto => tr("自动"),
+            OpenZoom::Actual => tr("实际大小"),
+            OpenZoom::Fit => tr("适应窗口"),
+            OpenZoom::FitWidth => tr("适应宽度"),
+            OpenZoom::FitHeight => tr("适应高度"),
+            OpenZoom::Fill => tr("填满"),
+            OpenZoom::Keep => tr("沿用上一张"),
         }
     }
 
     /// 设置窗口里的一句话说明（两行说明的第二行，放得下一行）。
     pub fn about(self) -> &'static str {
         match self {
-            OpenZoom::Auto => "放得下就 100%，放不下缩小到刚好放下",
-            OpenZoom::Actual => "总是 100%：大图只露出中间一块，小图不放大",
-            OpenZoom::Fit => "总是适应窗口：小图也放大到占满",
-            OpenZoom::FitWidth => "宽度刚好占满：长图从上边看起，往下拖着看",
-            OpenZoom::FitHeight => "高度刚好占满：宽图从左边看起，往右拖着看",
-            OpenZoom::Fill => "盖满窗口不留空白：图的一条边会超出去，露出正中间",
-            OpenZoom::Keep => "沿用上一张手动调的缩放；没调过的同“自动”",
+            OpenZoom::Auto => tr("放得下就 100%，放不下缩小到刚好放下"),
+            OpenZoom::Actual => tr("总是 100%：大图只露出中间一块，小图不放大"),
+            OpenZoom::Fit => tr("总是适应窗口：小图也放大到占满"),
+            OpenZoom::FitWidth => tr("宽度刚好占满：长图从上边看起，往下拖着看"),
+            OpenZoom::FitHeight => tr("高度刚好占满：宽图从左边看起，往右拖着看"),
+            OpenZoom::Fill => tr("盖满窗口不留空白：图的一条边会超出去，露出正中间"),
+            OpenZoom::Keep => tr("沿用上一张手动调的缩放；没调过的同“自动”"),
         }
     }
 

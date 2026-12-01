@@ -8,8 +8,9 @@
 use pikna_raster::{rotated_size, Extent, Fill, Filter};
 
 use super::expand::FILLS;
-use super::{Outcome, Tool};
+use super::{filter_label, Outcome, Tool};
 use crate::edit::{canvas_too_big, EditOp};
+use crate::i18n::{n_, tr, tr_fmt, Msg};
 use crate::picture::Picture;
 use crate::ui::canvas::Canvas;
 use crate::ui::form::{Button, Event, Field, Fmt, Form, Role};
@@ -27,13 +28,18 @@ const RESULT: usize = 8;
 const FINE_LIMIT: f64 = 45.0;
 
 /// 先转：（选项上的文字，顺时针转几度）。
-const TURNS: [(&str, i32); 4] = [("不转", 0), ("右 90°", 90), ("180°", 180), ("左 90°", 270)];
+const TURNS: [(Msg, i32); 4] = [
+    (n_("不转"), 0),
+    (n_("右 90°"), 90),
+    (n_("180°"), 180),
+    (n_("左 90°"), 270),
+];
 
 /// 画布：（选项上的文字，画布怎么定）。
-const CANVASES: [(&str, Extent); 3] = [
-    ("扩大", Extent::Expand),
-    ("不变", Extent::Keep),
-    ("裁去空角", Extent::Crop),
+const CANVASES: [(Msg, Extent); 3] = [
+    (n_("扩大"), Extent::Expand),
+    (n_("不变"), Extent::Keep),
+    (n_("裁去空角"), Extent::Crop),
 ];
 
 /// 一次旋转的全部参数：转多少、画布、空白处、取样。实时预览与最后的编辑都按它来。
@@ -77,7 +83,7 @@ impl Rotation {
 const MIN_LINE: f64 = 12.0;
 
 /// 没有角度可显示时结果行里的话（说明文字不换行，写到一行放得下）。
-const HINT: &str = "拖动角度，或在图上沿着水平、竖直处拖一条线";
+const HINT: Msg = n_("拖动角度，或在图上沿着水平、竖直处拖一条线");
 
 /// 在图上拉的一条线：起点与现在的终点（窗口坐标）。
 #[derive(Clone, Copy)]
@@ -134,10 +140,10 @@ fn split(total: i32) -> (usize, f64) {
 
 pub(super) fn open(pic: &Picture) -> Tool {
     let (w0, h0) = (pic.w as usize, pic.h as usize);
-    let turns: Vec<&str> = TURNS.iter().map(|&(label, _)| label).collect();
-    let canvases: Vec<&str> = CANVASES.iter().map(|&(label, _)| label).collect();
-    let fills: Vec<&str> = FILLS.iter().map(|&(label, _)| label).collect();
-    let filters: Vec<&str> = Filter::ALL.iter().map(|f| f.label()).collect();
+    let turns: Vec<&str> = TURNS.iter().map(|&(label, _)| label.tr()).collect();
+    let canvases: Vec<&str> = CANVASES.iter().map(|&(label, _)| label.tr()).collect();
+    let fills: Vec<&str> = FILLS.iter().map(|&(label, _)| label.tr()).collect();
+    let filters: Vec<&str> = Filter::ALL.iter().map(|f| filter_label(*f)).collect();
     // 带透明的图默认补透明，否则补白
     let default_fill = if pic.translucent() { 0 } else { 1 };
     let default_filter = Filter::ALL
@@ -145,22 +151,22 @@ pub(super) fn open(pic: &Picture) -> Tool {
         .position(|&f| f == Filter::Bicubic)
         .unwrap_or(0);
     let mut form = Form::new(
-        "任意角度旋转",
+        tr("任意角度旋转"),
         vec![
-            Field::text(&format!("原图  {w0} × {h0} 像素")),
-            Field::choice("先转", &turns, 0),
-            Field::slider("角度", -FINE_LIMIT, FINE_LIMIT, 0.1, 0.0, Fmt::Angle),
-            Field::choice("画布", &canvases, 0),
-            Field::choice("空白处", &fills, default_fill),
-            Field::choice("算法", &filters, default_filter),
+            Field::text(&tr_fmt!("原图  {w0} × {h0} 像素", w0 = w0, h0 = h0)),
+            Field::choice(tr("先转"), &turns, 0),
+            Field::slider(tr("角度"), -FINE_LIMIT, FINE_LIMIT, 0.1, 0.0, Fmt::Angle),
+            Field::choice(tr("画布"), &canvases, 0),
+            Field::choice(tr("空白处"), &fills, default_fill),
+            Field::choice(tr("算法"), &filters, default_filter),
             Field::Gap,
-            Field::check("预览", true),
+            Field::check(tr("预览"), true),
             Field::text(""),
             Field::Gap,
             Field::buttons(vec![
-                Button::new("reset", "重置", Role::Normal),
-                Button::new("ok", "旋转", Role::Primary),
-                Button::new("cancel", "取消", Role::Cancel),
+                Button::new("reset", tr("重置"), Role::Normal),
+                Button::new("ok", tr("旋转"), Role::Primary),
+                Button::new("cancel", tr("取消"), Role::Cancel),
             ]),
         ],
     );
@@ -231,7 +237,7 @@ impl State {
         } else if let Some(why) = canvas_too_big((w, h)) {
             (why, false)
         } else {
-            (format!("结果  {w} × {h} 像素"), true)
+            (tr_fmt!("结果  {w} × {h} 像素", w = w, h = h), true)
         };
         form.set_text(RESULT, &note);
         form.set_enabled("ok", ok);
@@ -263,14 +269,18 @@ impl State {
             return false;
         };
         line.to = p;
-        let again = if Self::shown(form) != 0 { "再" } else { "" };
         let note = match straighten(line.from, line.to) {
-            Some(deg) if deg.abs() >= 0.05 => format!(
-                "松手：{again}向{}转 {:.1}°",
-                if deg > 0.0 { "右" } else { "左" },
-                deg.abs()
-            ),
-            Some(_) => "松手：这条线已经是端正的".to_string(),
+            // 眼前已经转过了的，说“再转”；方向与有没有“再”各写成整句，英文的词序不一样
+            Some(deg) if deg.abs() >= 0.05 => {
+                let angle = format!("{:.1}", deg.abs());
+                match (Self::shown(form) != 0, deg > 0.0) {
+                    (false, true) => tr_fmt!("松手：向右转 {angle}°", angle = angle),
+                    (false, false) => tr_fmt!("松手：向左转 {angle}°", angle = angle),
+                    (true, true) => tr_fmt!("松手：再向右转 {angle}°", angle = angle),
+                    (true, false) => tr_fmt!("松手：再向左转 {angle}°", angle = angle),
+                }
+            }
+            Some(_) => tr("松手：这条线已经是端正的").to_string(),
             None => HINT.to_string(),
         };
         form.set_text(RESULT, &note);

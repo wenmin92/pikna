@@ -930,8 +930,15 @@ def plan_edits(a: Analysis, lits: list):
     const_done = set()
     for lit in lits:
         if lit.kind == "plain":
-            edits.append((lit.start, lit.end, f"tr({a.src[lit.start:lit.end]})"))
-            names.add("tr")
+            text = a.src[lit.start : lit.end]
+            if text == '"、"':
+                # 顿号是并列项之间的标点：各语言的写法不同（英文是逗号加空格，译文又不许以空白结尾），
+                # 不进语言包，交给 i18n::list_sep()
+                edits.append((lit.start, lit.end, "list_sep()"))
+                names.add("list_sep")
+            else:
+                edits.append((lit.start, lit.end, f"tr({text})"))
+                names.add("tr")
         elif lit.kind == "fmt":
             edit, why = rewrite_fmt(a, lit)
             if edit is None:
@@ -1110,6 +1117,23 @@ def drop_nested(edits: list) -> list:
     return out
 
 
+I18N_USE = re.compile(r"^use crate::i18n::(?:\{([^}]*)\}|(\w+));[ \t]*$", re.M)
+
+
+def merge_i18n_import(text: str, names: set):
+    """文件顶层已经有一条没带条件的 `use crate::i18n::…;` 时，把缺的名字并进去。
+    返回（新内容，有没有处理妥当）；有好几条、带 `#[cfg]`、缩进在里层的，不动，交给人。"""
+    found = [m for m in I18N_USE.finditer(text) if not re.search(r"#\[[^\n]*\]\s*$", text[: m.start()])]
+    if len(found) != 1 or len(I18N_USE.findall(text)) != 1:
+        return text, False
+    m = found[0]
+    have = [p.strip() for p in (m.group(1) if m.group(1) is not None else m.group(2)).split(",") if p.strip()]
+    if not names - set(have):
+        return text, True
+    merged = sorted(set(have) | names, key=lambda n: (n != "self", n[0].isupper(), n))
+    return text[: m.start()] + "use crate::i18n::{" + ", ".join(merged) + "};" + text[m.end() :], True
+
+
 def migrate_text(path: Path, src: str):
     """把一个文件的内容迁完：返回（新内容，用到的名字，还要人工处理的 [(Lit, 原因)]，改动处数，提示）。
     分几遍：格式串的参数里还有字面量（`menu = "操作一览"`）时，外层改完才轮到里层。"""
@@ -1127,7 +1151,9 @@ def migrate_text(path: Path, src: str):
     if names_all:
         a, _ = analyze(path, text, False)
         if "use crate::i18n::" in text:
-            note = "已经有 `use crate::i18n::…`，请手工核对名字：" + ", ".join(sorted(names_all))
+            text, merged = merge_i18n_import(text, names_all)
+            if not merged:
+                note = "已经有 `use crate::i18n::…`，请手工核对名字：" + ", ".join(sorted(names_all))
         else:
             text = apply_edits(text, import_edits(a, names_all))
     return text, names_all, manual, total, note
@@ -1253,8 +1279,13 @@ def cmd_fill(args):
     existing = tsv.read_bytes().decode("utf-8") if tsv.exists() else ""
     if existing and not existing.endswith("\n"):
         existing += "\n"
+    have = read_tsv(tsv) if tsv.exists() else {}
     add = []
     for i, key in enumerate(keys, 1):
+        if key in have:
+            # 同一份 answers 跑两遍不该写出重复的条目（构建时同一个键出现两次会报错）
+            print(f"{i:4d}  {key!r}\n      语言包里已经有了，跳过")
+            continue
         bad = placeholders(key) != placeholders(answers[i].split("|")[0]) if answers[i] else False
         mark = "  ← 占位符对不上！" if bad else ""
         print(f"{i:4d}  {key!r}\n      {answers[i]!r}{mark}")
@@ -1549,6 +1580,18 @@ def selftest() -> int:
     for piece in want:
         assert piece in got_gated, (piece, got_gated)
     assert got_gated.count("use crate::i18n::") == 3, got_gated
+    # 顿号做并列项的分隔：换成 list_sep()，不进语言包
+    sep = "fn a(v: &[&str]) -> String {\n    v.join(\"、\")\n}\n"
+    got_sep, names_sep, _, _, _ = migrate_text(Path("<sep>"), sep)
+    assert "v.join(list_sep())" in got_sep and names_sep == {"list_sep"}, got_sep
+    assert "use crate::i18n::{list_sep};" in got_sep, got_sep
+    # 已经有一条 `use crate::i18n::…;`：把缺的名字并进去，别的不动
+    have = "use crate::i18n::{self, tr_fmt};\n\nfn a() -> &'static str {\n    \"没有导入\"\n}\n"
+    got_have, _, _, _, note_have = migrate_text(Path("<have>"), have)
+    assert "use crate::i18n::{self, tr, tr_fmt};" in got_have and not note_have, (got_have, note_have)
+    have = "use crate::i18n::n_;\n\nconst T: &[Msg] = &[n_(\"表项\")];\nfn a() -> &'static str { \"文字\" }\n"
+    got_have, _, _, _, note_have = migrate_text(Path("<have>"), have)
+    assert "use crate::i18n::{n_, tr};" in got_have and not note_have, (got_have, note_have)
     # 占位符、哈希、转义
     assert placeholders("{a} {} {0} {{x}}") == ["#0", "a"]
     assert norm_key("{x:>3} {{y:?}} {:?}") == "{x} {{y:?}} {}"

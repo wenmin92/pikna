@@ -5,6 +5,8 @@ use winit::window::CursorIcon;
 
 use super::*;
 use crate::codec::{Decoded, Frame};
+use crate::i18n::tr_fmt;
+use crate::i18n::{with_lang, Lang};
 use crate::lossless::Orient;
 use crate::picture;
 use crate::ui::form::layout::fits_a_note_line;
@@ -39,7 +41,10 @@ fn choose(tool: &mut Tool, field: usize, k: usize) {
 
 /// “先转”里文字为 `label` 的那一项的序号。
 fn turn_index(label: &str) -> usize {
-    TURNS.iter().position(|&(l, _)| l == label).expect(label)
+    TURNS
+        .iter()
+        .position(|&(l, _)| l.tr() == label)
+        .expect(label)
 }
 
 fn canvas_index(extent: Extent) -> usize {
@@ -545,7 +550,7 @@ fn the_result_line_says_what_letting_go_will_do_while_the_line_is_dragged() {
     assert!(tool.canvas_drag((400.0, 300.0), &VIEW));
     assert_eq!(result_text(&tool), "松手：这条线已经是端正的");
     assert!(tool.canvas_drag((103.0, 301.0), &VIEW));
-    assert_eq!(result_text(&tool), HINT, "还太短，量不准");
+    assert_eq!(result_text(&tool), HINT.tr(), "还太短，量不准");
     // 画面已经转过的话说“再”
     assert!(tool.canvas_release());
     set_angle(&mut tool, 10.0);
@@ -557,7 +562,14 @@ fn the_result_line_says_what_letting_go_will_do_while_the_line_is_dragged() {
 
 #[test]
 fn the_result_line_always_fits_on_one_line_of_the_panel() {
-    // 说明文字自己不换行，写长了会被从中间省略掉；各句都只占一行，面板的高度也就不会跟着跳
+    // 说明文字自己不换行，写长了会被从中间省略掉；各句都只占一行，面板的高度也就不会跟着跳。
+    // 英文比中文长，两种语言都得放得下
+    for lang in [Lang::Zh, Lang::En] {
+        with_lang(lang, result_lines_fit_one_line);
+    }
+}
+
+fn result_lines_fit_one_line() {
     let mut tool = open_for(600, 400);
     let mut seen = vec![result_text(&tool)];
     assert!(tool.canvas_press((100.0, 300.0), &VIEW, 14, 1, false));
@@ -575,12 +587,17 @@ fn the_result_line_always_fits_on_one_line_of_the_panel() {
     set_angle(&mut tool, 10.0);
     seen.push(result_text(&tool));
     // 最宽的结果行：边长顶到上限
-    seen.push(format!("结果  {0} × {0} 像素", crate::edit::MAX_SIDE));
-    assert!(seen.len() >= 7 && seen.contains(&HINT.to_string()));
-    for s in &seen {
-        assert!(fits_a_note_line(s), "{s}");
-        assert_eq!(s.lines().count(), 1, "{s}");
-    }
+    seen.push(tr_fmt!(
+        "结果  {w} × {h} 像素",
+        w = crate::edit::MAX_SIDE,
+        h = crate::edit::MAX_SIDE
+    ));
+    assert!(seen.len() >= 7 && seen.contains(&HINT.tr().to_string()));
+    let too_long: Vec<&String> = seen
+        .iter()
+        .filter(|s| !fits_a_note_line(s) || s.lines().count() != 1)
+        .collect();
+    assert!(too_long.is_empty(), "一行放不下：{too_long:#?}");
 }
 
 #[test]
@@ -644,4 +661,24 @@ fn painting_the_line_marks_both_ends_and_survives_extreme_input() {
     let mut clean = vec![BG; w * h];
     rotate_state(&tool).paint(&mut Canvas::new(&mut clean, w, h), 14);
     assert!(clean.iter().all(|&px| px == BG));
+}
+
+#[test]
+fn the_result_line_says_what_letting_go_will_do_in_english() {
+    with_lang(Lang::En, || {
+        let mut tool = open_for(600, 400);
+        assert!(tool.canvas_press((100.0, 300.0), &VIEW, 14, 1, false));
+        assert!(tool.canvas_drag((400.0, 285.0), &VIEW));
+        assert_eq!(result_text(&tool), "Release to turn right 2.9°");
+        assert!(tool.canvas_drag((400.0, 315.0), &VIEW));
+        assert_eq!(result_text(&tool), "Release to turn left 2.9°");
+        assert!(tool.canvas_drag((400.0, 300.0), &VIEW));
+        assert_eq!(result_text(&tool), "Release: already straight");
+        assert!(tool.canvas_release());
+        set_angle(&mut tool, 10.0);
+        assert!(tool.canvas_press((100.0, 300.0), &VIEW, 14, 1, false));
+        assert!(tool.canvas_drag((400.0, 285.0), &VIEW));
+        assert_eq!(result_text(&tool), "Release to turn right another 2.9°");
+        assert!(tool.canvas_release());
+    });
 }
