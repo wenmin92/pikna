@@ -2,6 +2,8 @@ use winit::keyboard::NativeKey;
 
 use super::*;
 use crate::config::Config;
+use crate::i18n::tests::has_cjk;
+use crate::i18n::{with_lang, Lang};
 
 const CTRL: Mods = Mods {
     ctrl: true,
@@ -79,7 +81,7 @@ fn names_ignore_case_and_surrounding_spaces() {
 fn every_fixed_command_is_in_exactly_one_group() {
     let mut seen: Vec<Action> = Vec::new();
     for (title, actions) in GROUPS {
-        assert!(!title.is_empty());
+        assert!(!title.tr().is_empty());
         assert!(!actions.is_empty(), "{title} 是空的");
         for action in *actions {
             assert!(
@@ -95,7 +97,7 @@ fn every_fixed_command_is_in_exactly_one_group() {
     }
     assert_eq!(seen.len(), FIXED.len());
     // 组名彼此不同，设置窗口里才分得清
-    let mut titles: Vec<&str> = GROUPS.iter().map(|(t, _)| *t).collect();
+    let mut titles: Vec<&str> = GROUPS.iter().map(|(t, _)| t.tr()).collect();
     titles.sort_unstable();
     titles.dedup();
     assert_eq!(titles.len(), GROUPS.len());
@@ -842,6 +844,80 @@ fn the_template_documents_every_command() {
     }
 }
 
+/// 模板里设置窗口与 `pikna config set` 要靠着找的行：`[节]` 标题与 `# 名字 = 值` 的示例行（不带行尾的说明；
+/// 外部工具示例里的 `name` 是个人起的名字，不比值）。说明可以随语言变，这些行不能变，顺序也不能变。
+fn template_skeleton(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        if line.starts_with('[') {
+            out.push(line.to_string());
+            continue;
+        }
+        let Some((name, value)) = line.strip_prefix("# ").and_then(|r| r.split_once(" = ")) else {
+            continue;
+        };
+        // 示例行的名字是一个词；说明文字里碰巧有“ = ”的不算
+        if name.contains(' ') {
+            continue;
+        }
+        let value = value.split(" # ").next().unwrap_or(value).trim_end();
+        out.push(if name == "name" {
+            name.to_string()
+        } else {
+            format!("{name} = {value}")
+        });
+    }
+    out
+}
+
+#[test]
+fn every_language_of_the_template_has_the_same_lines_to_edit() {
+    let zh = template_skeleton(&template());
+    // 没认错：11 个节标题，加上每个设置与每个默认绑定的示例行
+    assert!(zh.len() > 100, "{}", zh.len());
+    let en = template_skeleton(&with_lang(Lang::En, template));
+    for (i, (zh, en)) in zh.iter().zip(&en).enumerate() {
+        assert_eq!(en, zh, "第 {i} 个要找的行不一样");
+    }
+    assert_eq!(en.len(), zh.len());
+}
+
+#[test]
+fn the_english_template_is_a_valid_config_without_chinese_left_over() {
+    with_lang(Lang::En, || {
+        let text = template();
+        let cfg = Config::parse(&text);
+        assert_eq!(cfg.problems, Vec::<String>::new());
+        assert!(cfg.keys.is_empty() && cfg.tools.is_empty());
+        for action in Action::all() {
+            assert!(text.contains(action.name()), "模板里没有 {}", action.name());
+        }
+        let left: Vec<&str> = text.lines().filter(|l| has_cjk(l)).collect();
+        assert!(left.is_empty(), "{left:#?}");
+    });
+}
+
+#[test]
+fn commands_their_groups_and_the_listing_have_english_text() {
+    with_lang(Lang::En, || {
+        for action in Action::all() {
+            assert!(
+                !has_cjk(action.about()),
+                "{}：{}",
+                action.name(),
+                action.about()
+            );
+        }
+        for (title, _) in GROUPS {
+            assert!(!has_cjk(title.tr()), "{}", title.zh());
+        }
+        let text = listing(&Keymap::defaults());
+        let left: Vec<&str> = text.lines().filter(|l| has_cjk(l)).collect();
+        assert!(left.is_empty(), "{left:#?}");
+        assert!(text.starts_with("Command "), "{text}");
+    });
+}
+
 #[test]
 fn the_listing_shows_each_command_with_its_triggers() {
     let text = listing(&Keymap::defaults());
@@ -884,4 +960,50 @@ fn a_problem_without_a_line_number_sorts_first() {
     assert_eq!(line_of("读不了配置文件 x：被拒绝"), 0);
     assert_eq!(line_of("第 12 行：甲"), 12);
     assert_eq!(line_of("第 x 行"), 0);
+}
+
+#[test]
+fn problems_are_sorted_by_line_in_english_too() {
+    with_lang(Lang::En, || {
+        let cfg = Config::parse(
+            "nonsense\n[keys]\n\"G\" = \"grayscale\"\n\"X\" = \"nope\"\n\"Banana\" = \"next\"\n",
+        );
+        let (_, problems) = Keymap::from_config(&cfg);
+        let lines: Vec<usize> = problems.iter().map(|p| line_of(p)).collect();
+        assert_eq!(lines, [1, 4, 5], "{problems:#?}");
+        assert!(problems[0].starts_with("Line 1: "), "{problems:#?}");
+        assert_eq!(line_of("Cannot read the config file x: refused"), 0);
+        for p in &problems {
+            assert!(!has_cjk(p), "{p}");
+        }
+    });
+}
+
+#[test]
+fn every_way_a_binding_can_be_wrong_is_explained_in_english_too() {
+    with_lang(Lang::En, || {
+        let specs = [
+            ("Banana", "next"),
+            ("Foo+X", "next"),
+            ("", "next"),
+            ("X", "nope"),
+            ("wheel:sideways", "next"),
+            ("mouse:thumb", "next"),
+            ("mouse:right-double", "next"),
+            ("Ctrl+mouse:left-drag", "pan"),
+            ("mouse:middle-drag", "pan"),
+            ("mouse:left-click", "next"),
+            ("mouse:left-drag", "next"),
+        ];
+        let bindings: Vec<Binding> = specs
+            .iter()
+            .enumerate()
+            .map(|(i, (spec, command))| binding(spec, command, i + 1))
+            .collect();
+        let (_, problems) = configured(&bindings);
+        assert!(problems.len() >= specs.len() - 1, "{problems:#?}");
+        for p in &problems {
+            assert!(!has_cjk(p), "{p}");
+        }
+    });
 }

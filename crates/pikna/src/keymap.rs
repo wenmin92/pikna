@@ -22,7 +22,8 @@ use std::collections::HashMap;
 use winit::event::MouseButton;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
-use crate::config::{Binding, Config, ToolSpec, MAX_TOOLS};
+use crate::config::{at_line, split_at_line, Binding, Config, ToolSpec, MAX_TOOLS};
+use crate::i18n::{n_, tr, tr_fmt, Msg};
 use crate::ui::toolbar::Action;
 
 // ---------- 命令的名字 ----------
@@ -52,10 +53,10 @@ macro_rules! action_names {
             /// 一句话说明：列命令表、设置窗口里的命令清单都用它。
             pub fn about(self) -> &'static str {
                 match self {
-                    $(Action::$variant => $about,)*
-                    Action::Tool(_) => "启动对应的外部工具",
-                    Action::EditMenu(_) => "编辑视图工具栏上的下拉菜单",
-                    Action::ZoomTo(_) => "缩放到固定的一档（右键菜单“缩放到”里的各项）",
+                    $(Action::$variant => tr($about),)*
+                    Action::Tool(_) => tr("启动对应的外部工具"),
+                    Action::EditMenu(_) => tr("编辑视图工具栏上的下拉菜单"),
+                    Action::ZoomTo(_) => tr("缩放到固定的一档（右键菜单“缩放到”里的各项）"),
                 }
             }
         }
@@ -197,9 +198,9 @@ impl Action {
 
 /// 命令按用途分的组：设置窗口的“快捷键”页照它分层。每个固定命令（[`FIXED`]）恰好在一组里
 /// （有测试保证）；组内的顺序就是列表里的顺序。
-pub const GROUPS: &[(&str, &[Action])] = &[
+pub const GROUPS: &[(Msg, &[Action])] = &[
     (
-        "翻页与排序",
+        n_("翻页与排序"),
         &[
             Action::Prev,
             Action::Next,
@@ -221,7 +222,7 @@ pub const GROUPS: &[(&str, &[Action])] = &[
         ],
     ),
     (
-        "缩放与视图",
+        n_("缩放与视图"),
         &[
             Action::ZoomIn,
             Action::ZoomOut,
@@ -250,7 +251,7 @@ pub const GROUPS: &[(&str, &[Action])] = &[
         ],
     ),
     (
-        "动画与多页",
+        n_("动画与多页"),
         &[
             Action::Pause,
             Action::FramePrev,
@@ -259,7 +260,7 @@ pub const GROUPS: &[(&str, &[Action])] = &[
         ],
     ),
     (
-        "编辑",
+        n_("编辑"),
         &[
             Action::EditView,
             Action::Compare,
@@ -280,7 +281,7 @@ pub const GROUPS: &[(&str, &[Action])] = &[
         ],
     ),
     (
-        "滤镜与调色",
+        n_("滤镜与调色"),
         &[
             Action::Adjust,
             Action::Levels,
@@ -306,7 +307,7 @@ pub const GROUPS: &[(&str, &[Action])] = &[
         ],
     ),
     (
-        "文件",
+        n_("文件"),
         &[
             Action::Open,
             Action::NewWindow,
@@ -332,7 +333,7 @@ pub const GROUPS: &[(&str, &[Action])] = &[
         ],
     ),
     (
-        "程序",
+        n_("程序"),
         &[
             Action::ShowMenu,
             Action::Palette,
@@ -717,8 +718,9 @@ fn parse_spec(text: &str) -> Result<Spec, String> {
     while let Some(i) = rest.find('+').filter(|&i| i > 0) {
         let part = &rest[..i];
         let Some(m) = modifier(part) else {
-            return Err(format!(
-                "不认识的修饰键“{part}”（可用：Ctrl Shift Alt Super Mod）"
+            return Err(tr_fmt!(
+                "不认识的修饰键“{part}”（可用：Ctrl Shift Alt Super Mod）",
+                part = part
             ));
         };
         mods = mods.or(m);
@@ -732,7 +734,7 @@ fn parse_spec(text: &str) -> Result<Spec, String> {
         return match dir {
             "up" => Ok(Spec::Trigger(Trigger::Wheel(Wheel::Up, mods))),
             "down" => Ok(Spec::Trigger(Trigger::Wheel(Wheel::Down, mods))),
-            other => Err(format!("滚轮方向“{other}”应是 up 或 down")),
+            other => Err(tr_fmt!("滚轮方向“{other}”应是 up 或 down", other = other)),
         };
     }
     let key = if let Some(named) = named_key(rest) {
@@ -743,9 +745,9 @@ fn parse_spec(text: &str) -> Result<Spec, String> {
             (Some(c), None) => KeyName::Char(c.to_lowercase().next().unwrap_or(c)),
             _ => {
                 return Err(if rest.is_empty() {
-                    "缺少按键名".to_string()
+                    tr("缺少按键名").to_string()
                 } else {
-                    format!("不认识的按键“{rest}”（单个字符，或 Enter Space Right PageUp F5 之类的名字）")
+                    tr_fmt!("不认识的按键“{rest}”（单个字符，或 Enter Space Right PageUp F5 之类的名字）", rest = rest)
                 })
             }
         }
@@ -759,18 +761,22 @@ fn parse_mouse(what: &str, mods: Mods) -> Result<Spec, String> {
         None => (what, None),
     };
     let Some(button) = Button::from_name(name) else {
-        return Err(format!(
-            "不认识的鼠标键“{name}”（可用：left right middle back forward）"
+        return Err(tr_fmt!(
+            "不认识的鼠标键“{name}”（可用：left right middle back forward）",
+            name = name
         ));
     };
     match kind {
         None => Ok(Spec::Trigger(Trigger::Click(button, mods))),
         Some("double") if button == Button::Left => Ok(Spec::Trigger(Trigger::DoubleClick(mods))),
-        Some("double") => Err("只有左键支持双击".to_string()),
-        Some("drag") if mods != Mods::NONE => Err("拖动不能带修饰键".to_string()),
+        Some("double") => Err(tr("只有左键支持双击").to_string()),
+        Some("drag") if mods != Mods::NONE => Err(tr("拖动不能带修饰键").to_string()),
         Some("drag") if matches!(button, Button::Left | Button::Right) => Ok(Spec::Drag(button)),
-        Some("drag") => Err("只有左键和右键支持拖动".to_string()),
-        Some(other) => Err(format!("鼠标动作“{other}”应是 double 或 drag，或者不写")),
+        Some("drag") => Err(tr("只有左键和右键支持拖动").to_string()),
+        Some(other) => Err(tr_fmt!(
+            "鼠标动作“{other}”应是 double 或 drag，或者不写",
+            other = other
+        )),
     }
 }
 
@@ -787,14 +793,20 @@ fn parse_binding(spec: &str, command: &str) -> Result<Parsed, String> {
     match parse_spec(spec)? {
         Spec::Drag(button) => {
             let role = DragRole::from_name(command).ok_or_else(|| {
-                format!("拖动的命令“{command}”应是 move-window、pan、zoom-region 或 none")
+                tr_fmt!(
+                    "拖动的命令“{command}”应是 move-window、pan、zoom-region 或 none",
+                    command = command
+                )
             })?;
             Ok(Parsed::Drag(button, role))
         }
         Spec::Trigger(trigger) if command.trim().is_empty() => Ok(Parsed::Clear(trigger)),
         Spec::Trigger(trigger) => {
             let action = Action::from_name(command).ok_or_else(|| {
-                format!("不认识的命令“{command}”（在命令行运行 pikna keys 可以看到全部命令）")
+                tr_fmt!(
+                    "不认识的命令“{command}”（在命令行运行 pikna keys 可以看到全部命令）",
+                    command = command
+                )
             })?;
             Ok(Parsed::Bind(trigger, action))
         }
@@ -949,11 +961,7 @@ struct Bound {
 
 /// 问题开头“第 N 行”里的 N；没有行号的（比如读不了文件）算 0，排在最前。
 fn line_of(problem: &str) -> usize {
-    problem
-        .strip_prefix("第 ")
-        .and_then(|rest| rest.split_whitespace().next())
-        .and_then(|n| n.parse().ok())
-        .unwrap_or(0)
+    split_at_line(problem).map_or(0, |(line, _)| line)
 }
 
 /// 触发到动作的对应表。
@@ -1007,7 +1015,7 @@ impl Keymap {
             .map(|b| (b.trigger.clone(), b.command.clone(), b.line));
         for (spec, command, line) in tool_keys.chain(user_keys) {
             if let Err(why) = keymap.apply(&spec, &command, true) {
-                problems.push(format!("第 {line} 行：{why}"));
+                problems.push(at_line(line, &why));
             }
         }
         keymap
@@ -1095,8 +1103,10 @@ impl Keymap {
 /// 带说明的默认配置文件：每个设置都以注释的形式列出，去掉行首的 `# ` 才生效。
 /// 默认的绑定与命令表都是从代码里生成的，永远和程序的实际行为一致。
 pub fn template() -> String {
-    let mut out = String::from(
-        "\
+    // 一节一条译文：改了哪一节的中文，只有那一节要重译。译文要原样保留每个 `[节]` 标题与
+    // `# 名字 = 值` 的示例行：设置窗口与 `pikna config set` 靠它们找到要改的那一行。
+    let mut out = [
+        tr("\
 # pikna 的配置文件。改完保存，回到 pikna 窗口时会自动重新载入。
 # 以 # 开头的行是注释；想改哪个设置，就去掉那一行开头的 # 再改。
 # 不想手改也行：窗口里菜单的“设置…”与命令行的 pikna config set 改的是这同一个文件，
@@ -1104,12 +1114,14 @@ pub fn template() -> String {
 
 # 再次启动 pikna 时，把文件交给已经开着的窗口，而不是另开一个（下次启动起生效）
 # single_instance = true
-
+"),
+        tr("
 [window]
 # on_top = false   # 窗口总在别的窗口前面；命令 on-top 可以临时切换
 # corner_zoom = true   # 拖窗口的四个角，图跟着缩放，松手后窗口收成图的形状（macOS 上没有）
 # corner_reach = 14   # 窗口的角往里多大一块算“在角上”，100% 缩放下的像素数（4～40）
-
+"),
+        tr("
 [ui]
 # language = \"auto\"   # 界面用哪种语言：auto 跟着系统；zh 中文；en 英文。改了马上生效
 # toolbar = true   # 指针碰到窗口顶边时弹出工具栏；关掉就不弹，改用快捷键与右键菜单
@@ -1122,7 +1134,8 @@ pub fn template() -> String {
 # strip_size = 96   # 缩略图条上缩略图的最长边，100% 缩放下的像素数（48～256）；越大看得越清，条也越高
 # gallery_size = 160   # 画廊里缩略图的最长边，100% 缩放下的像素数（64～384）；越大一屏放得越少
 # gallery_names = true   # 画廊里每张缩略图下面写文件名；命令 gallery（Shift+G）打开画廊
-
+"),
+        tr("
 [view]
 # background = \"#1b1b1b\"   # 画布底色
 # border = \"#4c9aff\"       # 鼠标进入窗口时的边框色
@@ -1135,47 +1148,56 @@ pub fn template() -> String {
 #                          # hsv 如 hsv(215, 73%, 84%)；cmyk 如 cmyk(73%, 42%, 0%, 16%)
 # channel_color = false    # 颜色通道查看（按 X）里红、绿、蓝用各自的颜色画；false 是灰度（透明度总是灰度）
 # diff_gain = 8            # 对比的“差异”看法（按 D 切到）把差别放大几倍再画（1～64）；越大越容易看出细微的不同
-
+"),
+        tr("
 [browse]
 # wrap = true      # 翻到最后一张再往后翻，回到第一张；改成 false 就停在头尾
 # preload = true   # 提前解码前后相邻的图，翻页更快、多占些内存
 # preload_max = 48   # 超过这个大小（MB）的文件不预读，免得翻页时白白吃掉内存（1～1024）
-
+"),
+        tr("
 [cache]
 # size = 512       # 已解码图像占内存的上限（MB，64～16384），超过了丢最久没看的
 # thumbs = 128     # 缩略图占内存的上限（MB，16～2048），超过了丢最久没看的；只存在内存里，关掉程序就没了
-
+"),
+        tr("
 [files]
 # paste_path = true   # Ctrl+V 时，剪贴板里没有图像与文件、但有一段文字是已有文件或文件夹的路径（可带引号，也认 file:// 地址），就打开它
 # rename_pattern = \"{name}\"   # 批量重命名（Shift+F2、pikna rename）新名字的模板：{name} 原名、{n} 序号、{date} {time} 修改日期与时间、{folder} 文件夹名；花括号本身写成 {{ 与 }}
 # rename_start = 1       # 批量重命名时序号从几开始（0～999999）
 # rename_digits = 3      # 序号补零到几位（1～9），3 位是 001
 # rename_ext = \"keep\"    # 扩展名的大小写：keep 照原样、lower 小写、upper 大写
-
+"),
+        tr("
 [edit]
 # undo_steps = 32    # 撤销历史最多保留多少步，超过了丢最老的（1～200）
 # undo_memory = 768  # 撤销历史占内存的上限（MB，64～16384），大图编辑得多时先丢最老的；最近一步总是留着
 # dock_panels = true # 编辑视图（Tab）里，缩放、裁剪、滤镜这些面板钉在窗口右边一列、不盖住图；改成 false 就浮在图上
 # status_bar = true  # 编辑视图底部的状态栏（这张图的信息、改没改、能撤销几步）；改成 false 就不要
-
+"),
+        tr("
 [slideshow]
 # interval = 3     # 幻灯片每张停留几秒（0.5～3600，可以带小数）
 # loop = true      # 播到最后一张之后回到第一张；改成 false 就播完即停
 # fullscreen = true   # 开始幻灯片时进入全屏、停下时退出；改成 false 就在当前窗口里放
-
+"),
+        tr("
 [ocr]
 # engine = \"auto\"       # 文字识别用的引擎：auto（系统自带的优先，不行换 tesseract）、system、tesseract
 # languages = \"zh-Hans,en\"   # 要识别的语言，先写的优先；不写就按系统的语言（也认 chi_sim,eng 这样的 tesseract 名字）
 # tesseract = \"\"        # tesseract 程序的位置；不写就自己找（先看 PATH，再看常见的安装位置）
-
+"),
+        tr("
 [pin]
 # opacity = 100    # 贴图刚贴出来时的不透明度（10～100）；贴出来之后按住 Ctrl 滚滚轮可以再调
 # border = true    # 贴图的最外一圈画一道细边框，图和背景颜色相近时靠它找得到边
 # on_top = true    # 贴图总在别的窗口前面；贴出来之后按 T 可以单张切换
-
+"),
+        tr("
 [default_app]
 # formats = \"photos\"   # 设成默认看图软件的格式（仅 Windows）：组合名、格式或扩展名，空格隔开，-gif 是去掉
-
+"),
+        tr("
 # 按键与鼠标：左边是按键或鼠标动作，右边是命令；命令写成 \"\" 就是取消它原来的绑定。
 # 下面列的是默认设置。按键写法：Ctrl+Shift+Z、Right、Space、F11、+ ……
 # （Mod 在 macOS 上是 Cmd，其余是 Ctrl；单独按一下 Alt、中间不碰别的键就写 Alt）；鼠标：mouse:left-double、mouse:right、
@@ -1183,24 +1205,24 @@ pub fn template() -> String {
 # 拖动：mouse:left-drag、mouse:right-drag（命令是 move-window、pan、zoom-region 或 none；
 # 另外按住 Mod 拖动左键，总是拖出一个框、放大到框里的区域）。
 [keys]
-",
-    );
+"),
+    ]
+    .concat();
     for (spec, command) in DEFAULTS {
         out.push_str(&format!("# \"{spec}\" = \"{command}\"\n"));
     }
-    out.push_str(
-        "\
-\n# 外部工具（最多 8 个）：从右键菜单的“外部工具”或快捷键启动。
+    out.push_str(tr("
+# 外部工具（最多 8 个）：从右键菜单的“外部工具”或快捷键启动。
 # run 是命令行：%f 当前文件的完整路径，%d 所在的文件夹，%n 文件名，%b 不含扩展名的文件名，
 # %% 是一个百分号；命令行里没有 % 时，当前文件的路径会加在最后。路径含反斜杠时用单引号括起来。
 # [[tool]]
 # name = \"画图\"
 # run = 'mspaint.exe \"%f\"'
 # key = \"Ctrl+E\"     # 可省略：顺手绑个快捷键
-
+"));
+    out.push_str(tr("
 # 可用的命令：
-",
-    );
+"));
     for action in Action::all() {
         out.push_str(&format!("#   {:<13}{}\n", action.name(), action.about()));
     }
@@ -1209,7 +1231,7 @@ pub fn template() -> String {
 
 /// `pikna keys` 的输出：每个命令的名字、说明与现在绑着的触发。
 pub fn listing(keymap: &Keymap) -> String {
-    let mut out = String::from("命令              说明                        触发\n");
+    let mut out = String::from(tr("命令              说明                          触发\n"));
     for action in Action::all() {
         let mut triggers: Vec<String> = keymap
             .order
@@ -1218,17 +1240,18 @@ pub fn listing(keymap: &Keymap) -> String {
             .map(|b| b.trigger.spec())
             .collect();
         triggers.sort();
+        // 说明常常比这一栏长：栏后再空两格，触发才不会和说明的末尾粘在一起
         out.push_str(&format!(
-            "{:<18}{:<28}{}\n",
+            "{:<18}{:<28}  {}\n",
             action.name(),
             action.about(),
             triggers.join("  ")
         ));
     }
-    out.push_str(
+    out.push_str(tr(
         "\n改绑：pikna config set keys.<触发> <命令>（命令写 \"\" 是取消），\
          pikna config unset keys.<触发> 恢复默认；也可以在窗口菜单的“设置…”里改。\n",
-    );
+    ));
     out
 }
 

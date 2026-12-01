@@ -18,8 +18,8 @@ use std::time::Duration;
 use super::edit::{self, At, Place};
 use super::toml::Value;
 use super::{
-    parse_color, write_atomically, Config, ToolSpec, BORDER_WIDTH, CACHE_MB, CORNER_REACH,
-    DEFAULT_BACKGROUND, DEFAULT_BORDER, DEFAULT_BORDER_WIDTH, DEFAULT_CACHE_MB,
+    parse_color, split_at_line, write_atomically, Config, ToolSpec, BORDER_WIDTH, CACHE_MB,
+    CORNER_REACH, DEFAULT_BACKGROUND, DEFAULT_BORDER, DEFAULT_BORDER_WIDTH, DEFAULT_CACHE_MB,
     DEFAULT_CHANNEL_COLOR, DEFAULT_CORNER_REACH, DEFAULT_CORNER_ZOOM, DEFAULT_DIFF_GAIN,
     DEFAULT_EDIT_DOCK, DEFAULT_EDIT_STATUS, DEFAULT_FLASH_TIME, DEFAULT_FONT_SIZE,
     DEFAULT_GALLERY_NAMES, DEFAULT_GALLERY_SIZE, DEFAULT_NAVIGATOR, DEFAULT_NAVIGATOR_DELAY_MS,
@@ -242,7 +242,7 @@ impl Setting {
             | Setting::GallerySize
             | Setting::GalleryNames
             | Setting::FontSize
-            | Setting::FlashTime => "窗口与界面",
+            | Setting::FlashTime => tr("窗口与界面"),
             Setting::Background
             | Setting::Border
             | Setting::BorderWidth
@@ -251,26 +251,26 @@ impl Setting {
             | Setting::OpenZoom
             | Setting::PickFormat
             | Setting::ChannelColor
-            | Setting::DiffGain => "查看",
+            | Setting::DiffGain => tr("查看"),
             Setting::Wrap
             | Setting::Preload
             | Setting::PreloadMax
             | Setting::CacheSize
-            | Setting::ThumbCache => "浏览与缓存",
+            | Setting::ThumbCache => tr("浏览与缓存"),
             Setting::PastePath
             | Setting::RenamePattern
             | Setting::RenameStart
             | Setting::RenameDigits
-            | Setting::RenameExt => "文件",
+            | Setting::RenameExt => tr("文件"),
             Setting::UndoSteps | Setting::UndoMemory | Setting::EditDock | Setting::EditStatus => {
-                "编辑"
+                tr("编辑")
             }
             Setting::SlideshowInterval | Setting::SlideshowLoop | Setting::SlideshowFullscreen => {
-                "幻灯片"
+                tr("幻灯片")
             }
-            Setting::OcrEngine | Setting::OcrLanguages | Setting::OcrTesseract => "文字识别",
-            Setting::PinOpacity | Setting::PinBorder | Setting::PinOnTop => "贴图",
-            Setting::DefaultFormats => "默认程序",
+            Setting::OcrEngine | Setting::OcrLanguages | Setting::OcrTesseract => tr("文字识别"),
+            Setting::PinOpacity | Setting::PinBorder | Setting::PinOnTop => tr("贴图"),
+            Setting::DefaultFormats => tr("默认程序"),
         }
     }
 
@@ -278,53 +278,53 @@ impl Setting {
     pub fn label(self) -> &'static str {
         match self {
             Setting::Language => tr("界面语言"),
-            Setting::SingleInstance => "只开一个窗口",
-            Setting::OnTop => "窗口总在最前",
-            Setting::CornerZoom => "拖窗口的角来缩放",
-            Setting::CornerReach => "拖角的判定范围（像素）",
-            Setting::Toolbar => "碰到顶边弹出工具栏",
-            Setting::ToolbarDelay => "工具栏收起的等待（毫秒）",
-            Setting::Navigator => "碰到右上角弹出导航小窗",
-            Setting::NavigatorDelay => "导航小窗收起的等待（毫秒）",
-            Setting::Strip => "启动时显示缩略图条",
-            Setting::StripSize => "缩略图条的缩略图大小（像素）",
-            Setting::GallerySize => "画廊的缩略图大小（像素）",
-            Setting::GalleryNames => "画廊里缩略图下面写名字",
-            Setting::FontSize => "界面字号（像素）",
-            Setting::FlashTime => "提示停留的时间（%）",
-            Setting::Background => "画布底色",
-            Setting::Border => "边框颜色",
-            Setting::BorderWidth => "边框宽度（像素）",
-            Setting::ZoomStep => "滚轮每格缩放（%）",
-            Setting::PanStep => "键盘平移的幅度（%）",
-            Setting::OpenZoom => "打开图片时的缩放",
-            Setting::PickFormat => "取色时复制的写法",
-            Setting::ChannelColor => "看通道时用本色画",
-            Setting::DiffGain => "差异放大倍数",
-            Setting::Wrap => "翻到头后接着翻",
-            Setting::Preload => "预读相邻的图",
-            Setting::PreloadMax => "不预读的文件大小（MB）",
-            Setting::CacheSize => "解码缓存上限（MB）",
-            Setting::ThumbCache => "缩略图缓存上限（MB）",
-            Setting::PastePath => "粘贴时认文字里的路径",
-            Setting::RenamePattern => "批量重命名的模板",
-            Setting::RenameStart => "批量重命名的起始序号",
-            Setting::RenameDigits => "批量重命名的序号位数",
-            Setting::RenameExt => "批量重命名的扩展名",
-            Setting::UndoSteps => "撤销的步数",
-            Setting::UndoMemory => "撤销占内存的上限（MB）",
-            Setting::EditDock => "编辑面板钉在窗口右边",
-            Setting::EditStatus => "编辑视图里显示状态栏",
-            Setting::SlideshowInterval => "幻灯片间隔（秒）",
-            Setting::SlideshowLoop => "幻灯片循环播放",
-            Setting::SlideshowFullscreen => "幻灯片进入全屏",
-            Setting::OcrEngine => "识别引擎",
-            Setting::OcrLanguages => "识别语言",
-            Setting::OcrTesseract => "tesseract 的位置",
-            Setting::PinOpacity => "贴图的不透明度（%）",
-            Setting::PinBorder => "贴图画边框",
-            Setting::PinOnTop => "贴图总在最前",
-            Setting::DefaultFormats => "要设成默认的格式",
+            Setting::SingleInstance => tr("只开一个窗口"),
+            Setting::OnTop => tr("窗口总在最前"),
+            Setting::CornerZoom => tr("拖窗口的角来缩放"),
+            Setting::CornerReach => tr("拖角的判定范围（像素）"),
+            Setting::Toolbar => tr("碰到顶边弹出工具栏"),
+            Setting::ToolbarDelay => tr("工具栏收起的等待（毫秒）"),
+            Setting::Navigator => tr("碰到右上角弹出导航小窗"),
+            Setting::NavigatorDelay => tr("导航小窗收起的等待（毫秒）"),
+            Setting::Strip => tr("启动时显示缩略图条"),
+            Setting::StripSize => tr("缩略图条的缩略图大小（像素）"),
+            Setting::GallerySize => tr("画廊的缩略图大小（像素）"),
+            Setting::GalleryNames => tr("画廊里缩略图下面写名字"),
+            Setting::FontSize => tr("界面字号（像素）"),
+            Setting::FlashTime => tr("提示停留的时间（%）"),
+            Setting::Background => tr("画布底色"),
+            Setting::Border => tr("边框颜色"),
+            Setting::BorderWidth => tr("边框宽度（像素）"),
+            Setting::ZoomStep => tr("滚轮每格缩放（%）"),
+            Setting::PanStep => tr("键盘平移的幅度（%）"),
+            Setting::OpenZoom => tr("打开图片时的缩放"),
+            Setting::PickFormat => tr("取色时复制的写法"),
+            Setting::ChannelColor => tr("看通道时用本色画"),
+            Setting::DiffGain => tr("差异放大倍数"),
+            Setting::Wrap => tr("翻到头后接着翻"),
+            Setting::Preload => tr("预读相邻的图"),
+            Setting::PreloadMax => tr("不预读的文件大小（MB）"),
+            Setting::CacheSize => tr("解码缓存上限（MB）"),
+            Setting::ThumbCache => tr("缩略图缓存上限（MB）"),
+            Setting::PastePath => tr("粘贴时认文字里的路径"),
+            Setting::RenamePattern => tr("批量重命名的模板"),
+            Setting::RenameStart => tr("批量重命名的起始序号"),
+            Setting::RenameDigits => tr("批量重命名的序号位数"),
+            Setting::RenameExt => tr("批量重命名的扩展名"),
+            Setting::UndoSteps => tr("撤销的步数"),
+            Setting::UndoMemory => tr("撤销占内存的上限（MB）"),
+            Setting::EditDock => tr("编辑面板钉在窗口右边"),
+            Setting::EditStatus => tr("编辑视图里显示状态栏"),
+            Setting::SlideshowInterval => tr("幻灯片间隔（秒）"),
+            Setting::SlideshowLoop => tr("幻灯片循环播放"),
+            Setting::SlideshowFullscreen => tr("幻灯片进入全屏"),
+            Setting::OcrEngine => tr("识别引擎"),
+            Setting::OcrLanguages => tr("识别语言"),
+            Setting::OcrTesseract => tr("tesseract 的位置"),
+            Setting::PinOpacity => tr("贴图的不透明度（%）"),
+            Setting::PinBorder => tr("贴图画边框"),
+            Setting::PinOnTop => tr("贴图总在最前"),
+            Setting::DefaultFormats => tr("要设成默认的格式"),
         }
     }
 
@@ -332,104 +332,104 @@ impl Setting {
     pub fn about(self) -> &'static str {
         match self {
             Setting::Language => tr("界面用哪种语言（auto 跟着系统；zh 中文；en 英文），改了马上生效"),
-            Setting::SingleInstance => "再次启动时把文件交给已经开着的窗口（true 或 false）",
-            Setting::OnTop => "窗口总在别的窗口前面，命令 on-top 可以临时切换（true 或 false）",
+            Setting::SingleInstance => tr("再次启动时把文件交给已经开着的窗口（true 或 false）"),
+            Setting::OnTop => tr("窗口总在别的窗口前面，命令 on-top 可以临时切换（true 或 false）"),
             Setting::CornerZoom => {
-                "拖窗口的四个角，图跟着缩放，松手后窗口收成图的形状（macOS 上没有；true 或 false）"
+                tr("拖窗口的四个角，图跟着缩放，松手后窗口收成图的形状（macOS 上没有；true 或 false）")
             }
             Setting::Toolbar => {
-                "指针碰到窗口顶边时弹出工具栏；关掉就不弹，改用快捷键与右键菜单（true 或 false）"
+                tr("指针碰到窗口顶边时弹出工具栏；关掉就不弹，改用快捷键与右键菜单（true 或 false）")
             }
             Setting::CornerReach => {
-                "窗口的角往里多大一块算在角上（4～40 像素，100% 缩放下；太大会吃掉边上的操作）"
+                tr("窗口的角往里多大一块算在角上（4～40 像素，100% 缩放下；太大会吃掉边上的操作）")
             }
-            Setting::ToolbarDelay => "指针离开工具栏后多久收起（0～5000 毫秒，0 是一离开就收）",
-            Setting::Navigator => "图比窗口大时，指针移到右上角弹出导航小窗（true 或 false）",
+            Setting::ToolbarDelay => tr("指针离开工具栏后多久收起（0～5000 毫秒，0 是一离开就收）"),
+            Setting::Navigator => tr("图比窗口大时，指针移到右上角弹出导航小窗（true 或 false）"),
             Setting::NavigatorDelay => {
-                "指针离开导航小窗后多久收起（0～5000 毫秒，0 是一离开就收）"
+                tr("指针离开导航小窗后多久收起（0～5000 毫秒，0 是一离开就收）")
             }
             Setting::Strip => {
-                "窗口底部的缩略图条一启动就开着，点哪张看哪张（true 或 false；命令 strip 随时可切）"
+                tr("窗口底部的缩略图条一启动就开着，点哪张看哪张（true 或 false；命令 strip 随时可切）")
             }
             Setting::StripSize => {
-                "缩略图条上缩略图的最长边，100% 缩放下的像素数（48～256；越大看得越清，条也越高）"
+                tr("缩略图条上缩略图的最长边，100% 缩放下的像素数（48～256；越大看得越清，条也越高）")
             }
             Setting::GallerySize => {
-                "画廊里缩略图的最长边，100% 缩放下的像素数（64～384；越大一屏放得越少，看得越清）"
+                tr("画廊里缩略图的最长边，100% 缩放下的像素数（64～384；越大一屏放得越少，看得越清）")
             }
             Setting::GalleryNames => {
-                "画廊里每张缩略图下面写文件名（true 或 false；底栏里总写着选中那张的名字）"
+                tr("画廊里每张缩略图下面写文件名（true 或 false；底栏里总写着选中那张的名字）")
             }
-            Setting::FontSize => "界面正文的字号，100% 缩放下的像素数（10～24）",
-            Setting::FlashTime => "信息条上各种提示停留时间的倍数（25～400，100 是默认，200 是两倍久）",
-            Setting::Background => "画布底色（#rrggbb）",
-            Setting::Border => "鼠标进入窗口时的边框色（#rrggbb）",
-            Setting::BorderWidth => "鼠标进入窗口时边框的宽度，0 是不画（0～8）",
-            Setting::ZoomStep => "滚轮滚一格放大或缩小百分之几（2～50）",
-            Setting::PanStep => "键盘平移一下看窗口宽或高的百分之几（1～100，Alt+方向键，长按连着滚）",
+            Setting::FontSize => tr("界面正文的字号，100% 缩放下的像素数（10～24）"),
+            Setting::FlashTime => tr("信息条上各种提示停留时间的倍数（25～400，100 是默认，200 是两倍久）"),
+            Setting::Background => tr("画布底色（#rrggbb）"),
+            Setting::Border => tr("鼠标进入窗口时的边框色（#rrggbb）"),
+            Setting::BorderWidth => tr("鼠标进入窗口时边框的宽度，0 是不画（0～8）"),
+            Setting::ZoomStep => tr("滚轮滚一格放大或缩小百分之几（2～50）"),
+            Setting::PanStep => tr("键盘平移一下看窗口宽或高的百分之几（1～100，Alt+方向键，长按连着滚）"),
             Setting::OpenZoom => {
-                "打开一张图时怎么定缩放（auto 小图原大、大图适应；actual 原大；fit 小图也放大；\
-                 fit-width/fit-height 宽/高占满；fill 盖满窗口；keep 沿用上一张）"
+                tr("打开一张图时怎么定缩放（auto 小图原大、大图适应；actual 原大；fit 小图也放大；\
+                 fit-width/fit-height 宽/高占满；fill 盖满窗口；keep 沿用上一张）")
             }
             Setting::PickFormat => {
-                "取色点一下复制的颜色写法（hex 如 #3a7bd5；rgb 如 rgb(58, 123, 213)；\
-                 还有 hsl、hsv、cmyk）"
+                tr("取色点一下复制的颜色写法（hex 如 #3a7bd5；rgb 如 rgb(58, 123, 213)；\
+                 还有 hsl、hsv、cmyk）")
             }
             Setting::ChannelColor => {
-                "颜色通道查看里，红、绿、蓝用各自的颜色画，不画成灰度（true 或 false；透明度总是灰度）"
+                tr("颜色通道查看里，红、绿、蓝用各自的颜色画，不画成灰度（true 或 false；透明度总是灰度）")
             }
             Setting::DiffGain => {
-                "对比的“差异”看法里，差别按这个倍数放大再画，差得越多越亮（1～64）"
+                tr("对比的“差异”看法里，差别按这个倍数放大再画，差得越多越亮（1～64）")
             }
-            Setting::Wrap => "翻到最后一张再往后翻，回到第一张（true 或 false）",
-            Setting::Preload => "提前解码前后相邻的图，翻页更快、多占内存（true 或 false）",
-            Setting::PreloadMax => "超过这个大小的文件不预读，免得白白吃掉内存（1～1024 MB）",
-            Setting::CacheSize => "已解码图像占内存的上限，超过了丢最久没看的（64～16384）",
+            Setting::Wrap => tr("翻到最后一张再往后翻，回到第一张（true 或 false）"),
+            Setting::Preload => tr("提前解码前后相邻的图，翻页更快、多占内存（true 或 false）"),
+            Setting::PreloadMax => tr("超过这个大小的文件不预读，免得白白吃掉内存（1～1024 MB）"),
+            Setting::CacheSize => tr("已解码图像占内存的上限，超过了丢最久没看的（64～16384）"),
             Setting::ThumbCache => {
-                "缩略图占内存的上限，超过了丢最久没看的；只存在内存里，关掉程序就没了（16～2048）"
+                tr("缩略图占内存的上限，超过了丢最久没看的；只存在内存里，关掉程序就没了（16～2048）")
             }
             Setting::PastePath => {
-                "Ctrl+V 时，文字是已有文件的路径也打开它（含引号与 file:// 地址；true 或 false）"
+                tr("Ctrl+V 时，文字是已有文件的路径也打开它（含引号与 file:// 地址；true 或 false）")
             }
             Setting::RenamePattern => {
-                "批量重命名时新名字的模板（{name} 原名 {n} 序号 {date} {time} 修改时间 {folder} 文件夹）"
+                tr("批量重命名时新名字的模板（{name} 原名 {n} 序号 {date} {time} 修改时间 {folder} 文件夹）")
             }
-            Setting::RenameStart => "批量重命名时序号从几开始（0～999999，就是模板里的 {n}）",
-            Setting::RenameDigits => "批量重命名时序号补零到几位（1～9，3 位是 001，号码更长就照写）",
+            Setting::RenameStart => tr("批量重命名时序号从几开始（0～999999，就是模板里的 {n}）"),
+            Setting::RenameDigits => tr("批量重命名时序号补零到几位（1～9，3 位是 001，号码更长就照写）"),
             Setting::RenameExt => {
-                "批量重命名时扩展名的大小写（keep 照原样、lower 小写、upper 大写）"
+                tr("批量重命名时扩展名的大小写（keep 照原样、lower 小写、upper 大写）")
             }
-            Setting::UndoSteps => "撤销历史最多保留多少步，超过了丢最老的（1～200）",
+            Setting::UndoSteps => tr("撤销历史最多保留多少步，超过了丢最老的（1～200）"),
             Setting::UndoMemory => {
-                "撤销历史占内存的上限，超了先丢最老的（64～16384 MB，最近一步总留着）"
+                tr("撤销历史占内存的上限，超了先丢最老的（64～16384 MB，最近一步总留着）")
             }
             Setting::EditDock => {
-                "编辑视图里的面板钉在窗口右边一列、不盖住图；关掉就浮在图上（true 或 false）"
+                tr("编辑视图里的面板钉在窗口右边一列、不盖住图；关掉就浮在图上（true 或 false）")
             }
             Setting::EditStatus => {
-                "编辑视图底部的状态栏：这张图的信息、改没改、能撤销几步、在对比什么（true 或 false）"
+                tr("编辑视图底部的状态栏：这张图的信息、改没改、能撤销几步、在对比什么（true 或 false）")
             }
-            Setting::SlideshowInterval => "幻灯片每张停留几秒（0.5～3600，可带小数）",
-            Setting::SlideshowLoop => "幻灯片播到最后一张后回到第一张（true 或 false）",
+            Setting::SlideshowInterval => tr("幻灯片每张停留几秒（0.5～3600，可带小数）"),
+            Setting::SlideshowLoop => tr("幻灯片播到最后一张后回到第一张（true 或 false）"),
             Setting::SlideshowFullscreen => {
-                "开始幻灯片时进入全屏、停下时退出；关掉就在当前窗口里放（true 或 false）"
+                tr("开始幻灯片时进入全屏、停下时退出；关掉就在当前窗口里放（true 或 false）")
             }
-            Setting::OcrEngine => "文字识别用哪个引擎（auto、system 或 tesseract：auto 先用系统自带的）",
-            Setting::OcrLanguages => "要识别的语言，先写的优先（如 zh-Hans,en；不写就按系统语言）",
+            Setting::OcrEngine => tr("文字识别用哪个引擎（auto、system 或 tesseract：auto 先用系统自带的）"),
+            Setting::OcrLanguages => tr("要识别的语言，先写的优先（如 zh-Hans,en；不写就按系统语言）"),
             Setting::OcrTesseract => {
-                "tesseract 程序的位置（不写就自己找：先看 PATH，再看常见的安装位置）"
+                tr("tesseract 程序的位置（不写就自己找：先看 PATH，再看常见的安装位置）")
             }
             Setting::PinOpacity => {
-                "贴图刚贴出来的不透明度，100 是完全不透明（10～100，贴出来后按住 Ctrl 滚滚轮可再调）"
+                tr("贴图刚贴出来的不透明度，100 是完全不透明（10～100，贴出来后按住 Ctrl 滚滚轮可再调）")
             }
             Setting::PinBorder => {
-                "贴图的最外一圈画一道细边框，图和背景颜色相近时靠它找得到边（true 或 false）"
+                tr("贴图的最外一圈画一道细边框，图和背景颜色相近时靠它找得到边（true 或 false）")
             }
             Setting::PinOnTop => {
-                "贴图总在别的窗口前面；贴出来之后按 T 可以单张切换（true 或 false）"
+                tr("贴图总在别的窗口前面；贴出来之后按 T 可以单张切换（true 或 false）")
             }
             Setting::DefaultFormats => {
-                "set-default 与“默认程序”页要设成默认的格式（仅 Windows；组合名、格式名或扩展名，-gif 是去掉）"
+                tr("set-default 与“默认程序”页要设成默认的格式（仅 Windows；组合名、格式名或扩展名，-gif 是去掉）")
             }
         }
     }
@@ -689,20 +689,26 @@ impl Setting {
             Kind::Bool => match raw.to_ascii_lowercase().as_str() {
                 "true" | "on" | "yes" | "1" => Ok(Value::Bool(true)),
                 "false" | "off" | "no" | "0" => Ok(Value::Bool(false)),
-                _ => Err(format!("“{raw}”不是开关，应写 true 或 false")),
+                _ => Err(tr_fmt!("“{raw}”不是开关，应写 true 或 false", raw = raw)),
             },
             Kind::Whole => {
                 let range = self.whole_range().unwrap_or(0..=i64::MAX);
                 let n: i64 = raw.parse().map_err(|_| {
-                    format!("“{raw}”不是整数（范围 {}～{}）", range.start(), range.end())
+                    tr_fmt!(
+                        "“{raw}”不是整数（范围 {range}～{arg1}）",
+                        range = range.start(),
+                        arg1 = range.end(),
+                        raw = raw
+                    )
                 })?;
                 if range.contains(&n) {
                     Ok(Value::Int(n))
                 } else {
-                    Err(format!(
-                        "{n} 不合适，应在 {}～{} 之间",
-                        range.start(),
-                        range.end()
+                    Err(tr_fmt!(
+                        "{n} 不合适，应在 {range}～{arg1} 之间",
+                        range = range.start(),
+                        arg1 = range.end(),
+                        n = n
                     ))
                 }
             }
@@ -715,17 +721,18 @@ impl Setting {
                 };
                 parse_color(&hex)
                     .map(color_value)
-                    .ok_or_else(|| format!("“{raw}”不是颜色，应写成 #rrggbb 或 #rgb"))
+                    .ok_or_else(|| tr_fmt!("“{raw}”不是颜色，应写成 #rrggbb 或 #rgb", raw = raw))
             }
             Kind::Seconds => {
                 let secs: f64 = raw
                     .parse()
-                    .map_err(|_| format!("“{raw}”不是数字（单位是秒）"))?;
+                    .map_err(|_| tr_fmt!("“{raw}”不是数字（单位是秒）", raw = raw))?;
                 if !SLIDESHOW_SECS.contains(&secs) {
-                    return Err(format!(
-                        "{secs} 秒不合适，应在 {}～{} 之间",
-                        SLIDESHOW_SECS.start(),
-                        SLIDESHOW_SECS.end()
+                    return Err(tr_fmt!(
+                        "{secs} 秒不合适，应在 {start}～{end} 之间",
+                        start = SLIDESHOW_SECS.start(),
+                        end = SLIDESHOW_SECS.end(),
+                        secs = secs
                     ));
                 }
                 Ok(seconds_value(Duration::from_secs_f64(secs)))
@@ -738,15 +745,19 @@ impl Setting {
                 Setting::OpenZoom => OpenZoom::from_key(raw)
                     .map(|mode| Value::Str(mode.key().to_string()))
                     .ok_or_else(|| {
-                        format!(
+                        tr_fmt!(
                             "“{raw}”不是打开时的缩放方式，\
-                             应写 auto、actual、fit、fit-width、fit-height、fill 或 keep"
+                             应写 auto、actual、fit、fit-width、fit-height、fill 或 keep",
+                            raw = raw
                         )
                     }),
                 Setting::PickFormat => PickFormat::from_key(raw)
                     .map(|format| Value::Str(format.key().to_string()))
                     .ok_or_else(|| {
-                        format!("“{raw}”不是颜色值的写法，应写 hex、rgb、hsl、hsv 或 cmyk")
+                        tr_fmt!(
+                            "“{raw}”不是颜色值的写法，应写 hex、rgb、hsl、hsv 或 cmyk",
+                            raw = raw
+                        )
                     }),
                 // 空的当作 {name}（名字原样不动，只靠查找替换或扩展名大小写来改）
                 Setting::RenamePattern => {
@@ -755,10 +766,20 @@ impl Setting {
                 }
                 Setting::RenameExt => ExtCase::parse(raw)
                     .map(|case| Value::Str(case.key().to_string()))
-                    .ok_or_else(|| format!("“{raw}”不是扩展名的写法，应写 keep、lower 或 upper")),
+                    .ok_or_else(|| {
+                        tr_fmt!(
+                            "“{raw}”不是扩展名的写法，应写 keep、lower 或 upper",
+                            raw = raw
+                        )
+                    }),
                 Setting::OcrEngine => Engine::from_key(raw)
                     .map(|engine| Value::Str(engine.key().to_string()))
-                    .ok_or_else(|| format!("“{raw}”不是识别引擎，应写 auto、system 或 tesseract")),
+                    .ok_or_else(|| {
+                        tr_fmt!(
+                            "“{raw}”不是识别引擎，应写 auto、system 或 tesseract",
+                            raw = raw
+                        )
+                    }),
                 // 空的是“按系统语言”
                 Setting::OcrLanguages => {
                     langs::parse_list(raw).map(|list| Value::Str(list.join(",")))
@@ -807,7 +828,7 @@ impl Setting {
                 | Setting::SlideshowFullscreen
                 | Setting::PinOpacity
                 | Setting::PinBorder
-                | Setting::PinOnTop => Err(format!("“{}”不是文字设置", self.name())),
+                | Setting::PinOnTop => Err(tr_fmt!("“{}”不是文字设置", self.name())),
             },
         }
     }
@@ -897,7 +918,7 @@ fn parse_name(name: &str) -> Result<Target, String> {
     if let Some(spec) = name.strip_prefix("keys.") {
         let spec = spec.trim();
         return if spec.is_empty() {
-            Err("keys. 后面要写按键或鼠标动作，如 keys.Ctrl+S".to_string())
+            Err(tr("keys. 后面要写按键或鼠标动作，如 keys.Ctrl+S").to_string())
         } else {
             Ok(Target::Key(spec.to_string()))
         };
@@ -911,24 +932,35 @@ fn parse_name(name: &str) -> Result<Target, String> {
             .parse::<usize>()
             .ok()
             .filter(|n| (1..=MAX_TOOLS).contains(n))
-            .ok_or_else(|| format!("外部工具的序号应是 1 到 {MAX_TOOLS}，这里写的是“{n}”"))?
+            .ok_or_else(|| {
+                tr_fmt!(
+                    "外部工具的序号应是 1 到 {MAX_TOOLS}，这里写的是“{n}”",
+                    MAX_TOOLS = MAX_TOOLS,
+                    n = n
+                )
+            })?
             - 1;
         return match field {
             None => Ok(Target::Tool(slot)),
             Some("name") => Ok(Target::ToolField(slot, ToolField::Name)),
             Some("run") => Ok(Target::ToolField(slot, ToolField::Run)),
             Some("key") => Ok(Target::ToolField(slot, ToolField::Key)),
-            Some(other) => Err(format!("外部工具只有 name、run、key 三项，没有“{other}”")),
+            Some(other) => Err(tr_fmt!(
+                "外部工具只有 name、run、key 三项，没有“{other}”",
+                other = other
+            )),
         };
     }
     // 漏写表名的（background 而不是 view.background）提醒一下
     let hint = Setting::ALL
         .iter()
         .find(|s| s.name().rsplit('.').next() == Some(name))
-        .map(|s| format!("，是不是想写 {}？", s.name()))
+        .map(|s| tr_fmt!("，是不是想写 {}？", s.name()))
         .unwrap_or_default();
-    Err(format!(
-        "不认识的设置“{name}”{hint}（pikna config list 可以看到全部）"
+    Err(tr_fmt!(
+        "不认识的设置“{name}”{hint}（pikna config list 可以看到全部）",
+        name = name,
+        hint = hint
     ))
 }
 
@@ -943,7 +975,10 @@ enum Expect {
 
 fn verify(expect: &Expect, cfg: &Config, keymap: &Keymap) -> Result<(), String> {
     let mismatch = |what: String| {
-        format!("改完读回来是 {what}，和要设的不一样，所以没有写入配置文件（遇到这种情况请报告）")
+        tr_fmt!(
+            "改完读回来是 {what}，和要设的不一样，所以没有写入配置文件（遇到这种情况请报告）",
+            what = what
+        )
     };
     match expect {
         Expect::Nothing => Ok(()),
@@ -980,7 +1015,7 @@ fn verify(expect: &Expect, cfg: &Config, keymap: &Keymap) -> Result<(), String> 
 
 fn tool_at(cfg: &Config, slot: usize) -> Result<&ToolSpec, String> {
     cfg.tools.get(slot).ok_or_else(|| {
-        format!(
+        tr_fmt!(
             "第 {} 个外部工具还不存在（现在有 {} 个）",
             slot + 1,
             cfg.tools.len()
@@ -1001,7 +1036,7 @@ fn set_tool(
     let raw = raw.trim();
     match field {
         ToolField::Run if raw.is_empty() => {
-            return Err("run 不能是空的（要执行的命令行）".to_string())
+            return Err(tr("run 不能是空的（要执行的命令行）").to_string())
         }
         ToolField::Key if raw.is_empty() => return unset_tool_field(text, cfg, slot, field),
         ToolField::Key => {
@@ -1014,15 +1049,17 @@ fn set_tool(
     let Some(tool) = cfg.tools.get(slot) else {
         let have = cfg.tools.len();
         if slot > have {
-            return Err(format!(
-                "现在只有 {have} 个外部工具，新建的从 tool.{} 开始",
-                have + 1
+            return Err(tr_fmt!(
+                "现在只有 {have} 个外部工具，新建的从 tool.{arg0} 开始",
+                arg0 = have + 1,
+                have = have
             ));
         }
         if field != ToolField::Run {
             let n = slot + 1;
-            return Err(format!(
-                "第 {n} 个外部工具还不存在，先用 pikna config set tool.{n}.run <命令行> 建出来"
+            return Err(tr_fmt!(
+                "第 {n} 个外部工具还不存在，先用 pikna config set tool.{n}.run <命令行> 建出来",
+                n = n
             ));
         }
         return Ok((edit::append_tool(text, &[("run", &value)]), expect));
@@ -1057,7 +1094,7 @@ fn set(text: &str, cfg: &Config, name: &str, raw: &str) -> Result<(String, Expec
         Target::Plain(setting) => {
             let value = setting
                 .parse(raw)
-                .map_err(|why| format!("{}：{why}", setting.name()))?;
+                .map_err(|why| tr_fmt!("{setting}：{why}", setting = setting.name(), why = why))?;
             // 整数秒写成 3 而不是 3.0
             let written = match &value {
                 Value::Float(x) if x.fract() == 0.0 => Value::Int(*x as i64),
@@ -1088,11 +1125,11 @@ fn set(text: &str, cfg: &Config, name: &str, raw: &str) -> Result<(String, Expec
             Ok((next, Expect::Key(spec.clone(), command)))
         }
         Target::ToolField(slot, field) => set_tool(text, cfg, slot, field, raw),
-        Target::Tool(_) => Err(
+        Target::Tool(_) => Err(tr(
             "整个外部工具不能直接设值：分别设 tool.N.run、tool.N.name、tool.N.key；\
-             不要了用 unset tool.N"
-                .to_string(),
-        ),
+             不要了用 unset tool.N",
+        )
+        .to_string()),
     }
 }
 
@@ -1119,7 +1156,7 @@ fn unset(text: &str, cfg: &Config, name: &str) -> Result<(String, Expect), Strin
             Ok((edit::unset(text, &at)?, Expect::Nothing))
         }
         Target::ToolField(_, ToolField::Run) => {
-            Err("run 是外部工具必不可少的一项；不要这个工具了，用 unset tool.N".to_string())
+            Err(tr("run 是外部工具必不可少的一项；不要这个工具了，用 unset tool.N").to_string())
         }
         Target::ToolField(slot, field) => unset_tool_field(text, cfg, slot, field),
         Target::Tool(slot) => {
@@ -1131,10 +1168,7 @@ fn unset(text: &str, cfg: &Config, name: &str) -> Result<(String, Expect), Strin
 
 /// 去掉问题开头的“第 N 行：”，只剩说了什么（改动会让后面的行号挪位）。
 fn bare(problem: &str) -> &str {
-    problem
-        .strip_prefix("第 ")
-        .and_then(|rest| rest.split_once(" 行："))
-        .map_or(problem, |(_, what)| what)
+    split_at_line(problem).map_or(problem, |(_, what)| what)
 }
 
 /// 改完之后比改之前多出来的第一个问题；没有多出来就是 `None`。
@@ -1167,7 +1201,10 @@ fn apply_one(text: &str, op: &Op) -> Result<String, String> {
     let (_, old_problems) = Keymap::from_config(&before);
     // 改完冒出新的问题，说明这一改把文件弄坏了
     if let Some(problem) = new_problem(&old_problems, &problems) {
-        return Err(format!("改完配置文件会出问题（{problem}），所以没有写入"));
+        return Err(tr_fmt!(
+            "改完配置文件会出问题（{problem}），所以没有写入",
+            problem = problem
+        ));
     }
     verify(&expect, &after, &keymap)?;
     Ok(next)
@@ -1188,15 +1225,16 @@ pub fn apply(text: &str, ops: &[Op]) -> Result<String, String> {
 pub fn apply_to_file(path: &Path, ops: &[Op]) -> Result<bool, String> {
     let text = match fs::read(path) {
         Ok(bytes) => String::from_utf8(bytes)
-            .map_err(|_| format!("{} 不是有效的 UTF-8 文本，没有改动它", path.display()))?,
+            .map_err(|_| tr_fmt!("{} 不是有效的 UTF-8 文本，没有改动它", path.display()))?,
         Err(e) if e.kind() == io::ErrorKind::NotFound => keymap::template(),
-        Err(e) => return Err(format!("读不了 {}：{e}", path.display())),
+        Err(e) => return Err(tr_fmt!("读不了 {path}：{e}", path = path.display(), e = e)),
     };
     let next = apply(&text, ops)?;
     if next == text {
         return Ok(false);
     }
-    write_atomically(path, &next).map_err(|e| format!("写不了 {}：{e}", path.display()))?;
+    write_atomically(path, &next)
+        .map_err(|e| tr_fmt!("写不了 {path}：{e}", path = path.display(), e = e))?;
     Ok(true)
 }
 
@@ -1207,10 +1245,10 @@ pub fn get(cfg: &Config, name: &str) -> Result<String, String> {
         Target::Key(spec) => Keymap::from_config(cfg).0.command_of(&spec)?,
         Target::ToolField(slot, field) => field.of(tool_at(cfg, slot)?),
         Target::Tool(_) => {
-            return Err(
-                "整个外部工具没有单一的值，请分别取 tool.N.name、tool.N.run、tool.N.key"
-                    .to_string(),
+            return Err(tr(
+                "整个外部工具没有单一的值，请分别取 tool.N.name、tool.N.run、tool.N.key",
             )
+            .to_string())
         }
     })
 }
@@ -1225,7 +1263,8 @@ pub fn list(cfg: &Config) -> String {
         let note = if value == default {
             String::new()
         } else {
-            format!("（默认 {default}）")
+            // 前面空一格：英文的 “(default x)” 要和上一句分开；中文里也无妨
+            format!(" {}", tr_fmt!("（默认 {default}）", default = default))
         };
         out.push_str(&format!(
             "{:<20}{:<10}{}{note}\n",
@@ -1235,17 +1274,19 @@ pub fn list(cfg: &Config) -> String {
         ));
     }
     if !cfg.keys.is_empty() {
-        out.push_str("\n你写的按键与鼠标动作（每个命令现在绑着什么见 pikna keys）：\n");
+        out.push_str(tr(
+            "\n你写的按键与鼠标动作（每个命令现在绑着什么见 pikna keys）：\n",
+        ));
         for binding in &cfg.keys {
             let command = match binding.command.as_str() {
-                "" => "\"\"（取消默认绑定）",
+                "" => tr("\"\"（取消默认绑定）"),
                 other => other,
             };
             out.push_str(&format!("keys.{:<20}{command}\n", binding.trigger));
         }
     }
     if !cfg.tools.is_empty() {
-        out.push_str("\n外部工具：\n");
+        out.push_str(tr("\n外部工具：\n"));
         for (i, tool) in cfg.tools.iter().enumerate() {
             let n = i + 1;
             out.push_str(&format!("tool.{n}.name  {}\n", tool.name));

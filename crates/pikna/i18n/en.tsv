@@ -1,5 +1,5 @@
 # 英文语言包：原文（中文）TAB 译文，每行一条。`\n`、`\t`、`\\` 是转义；译文留空表示还没翻译。
-# 第三列起是给译者看的备注，不进包。以 # 开头的行是注释。
+# 第三列起是给译者看的备注，不进包。以 # 开头的行是注释；原文自己以 # 开头的，行首写成 `\#`。
 鼠标	Mouse
 翻页	Navigation
 缩放与视图	Zoom & view
@@ -125,3 +125,338 @@
 总是用英文	Always use English
 [ui] language：“{text}”不是界面语言，应写 auto、zh 或 en	[ui] language: “{text}” is not an interface language; write auto, zh or en
 “{raw}”不是界面语言，应写 auto、zh 或 en	“{raw}” is not an interface language; write auto, zh or en
+启动对应的外部工具	Launch the matching external tool
+编辑视图工具栏上的下拉菜单	A drop-down menu on the Edit view toolbar
+缩放到固定的一档（右键菜单“缩放到”里的各项）	Zoom to a fixed level (the items under “Zoom to” in the right-click menu)
+上一个文件夹：跳到同级的上一个装着图像的文件夹（没有图像的跳过），打开它的第一张；眼前是压缩包时在同一个文件夹的压缩包之间跳	Previous folder: jump to the previous sibling folder that contains images (folders without images are skipped) and open its first image; when an archive is open, jump between the archives in the same folder
+下一个文件夹：跳到同级的下一个装着图像的文件夹，打开它的第一张；眼前是压缩包时在同一个文件夹的压缩包之间跳	Next folder: jump to the next sibling folder that contains images and open its first image; when an archive is open, jump between the archives in the same folder
+文件列表：列出这个文件夹（或压缩包）里的全部图像，按名字筛，选一张转到它	File list: list every image in this folder (or archive), filter by name, and pick one to go to it
+适应窗口，再按一次回到实际大小	Fit to window; press again to return to actual size
+实际大小 (100%)	Actual size (100%)
+适应宽度：宽刚好占满窗口，长图往下拖着看	Fit width: the width exactly fills the window; drag down to read a tall image
+适应高度：高刚好占满窗口，宽图往右拖着看	Fit height: the height exactly fills the window; drag right to see a wide image
+填满窗口：缩到不留空白，图的一条轴会超出去	Fill window: scale until no blank space is left; one axis of the image will extend past the window
+向左平移：图比窗口大时往图的左边看一段（窗口宽的十分之一），长按连续滚动	Pan left: when the image is larger than the window, look a step to the left (a tenth of the window width); hold the key to keep scrolling
+向右平移：往图的右边看一段	Pan right: look a step to the right
+向上平移：往图的上边看一段（窗口高的十分之一）	Pan up: look a step toward the top (a tenth of the window height)
+向下平移：往图的下边看一段（长图往下读）	Pan down: look a step toward the bottom (to read a tall image)
+平移到最左边	Pan to the far left
+平移到最右边	Pan to the far right
+平移到最上边（长图从头看起）	Pan to the top (start reading a tall image from the beginning)
+平移到最下边（长图看到结尾）	Pan to the bottom (read a tall image to the end)
+打开文件、文件夹或压缩包	Open a file, folder or archive
+新窗口：再开一个 pikna 窗口，打开眼前这张图所在的文件夹，两边各看各的（开着单实例时也不交给已有的窗口）	New window: open another pikna window on the folder of the current image, so each window browses on its own (even with single-instance on, it is not handed to the existing window)
+从剪贴板打开（里面是文件就打开文件，是图像就直接看图）	Open from the clipboard (opens the files if it holds files, or shows the image if it holds an image)
+识别文字（认出图里的字，在图上框出来，选好复制或存成文本）	Recognize text (find the text in the image and box it there, then select it to copy or save as text)
+贴图：把正在看的图（裁剪时是框出的选区）钉在屏幕最上层，可拖动、缩放、调透明度	Pin image: pin the current image (the selection box while cropping) on top of the screen; it can be dragged, resized and made translucent
+贴图：把剪贴板里的图（截图、复制的图像文件）钉在屏幕最上层	Pin image: pin the image on the clipboard (a screenshot or a copied image file) on top of the screen
+任意角度旋转（可以拉直歪了的照片）	Rotate by any angle (to straighten a tilted photo)
+透视校正（拖四个角，把拍歪的建筑、文档拉正）	Perspective correction (drag the four corners to straighten buildings or documents shot at an angle)
+缩放	Resize
+扩展画布（四边加边，或补成某个宽高比）	Extend canvas (add borders on the four sides, or pad to a given aspect ratio)
+色阶（按通道调黑点、白点与伽马，可以自动取）	Levels (set the black point, white point and gamma per channel; they can be detected automatically)
+明暗域（分别调暗部与亮部的明度）	Shadows and highlights (adjust the brightness of dark and bright areas separately)
+色彩平衡（青—红、洋红—绿、黄—蓝）	Color balance (cyan–red, magenta–green, yellow–blue)
+模糊	Blur
+锐化	Sharpen
+马赛克	Mosaic
+色调分离	Posterize
+降噪（中值滤波）	Denoise (median filter)
+柔焦	Soft focus
+扩散	Diffuse
+油画	Oil paint
+颜色滤镜（蒙一层色调，明暗不变）	Color filter (tints the image; brightness stays the same)
+替换颜色（可在图上点选要替换的颜色）	Replace color (click on the image to pick the color to replace)
+黑白	Black and white
+棕褐色	Sepia
+反色	Invert
+浮雕	Emboss
+提取边缘	Find edges
+均衡化（把明暗分布拉匀）	Equalize (even out the distribution of light and dark)
+自动色阶（各通道把最暗与最亮的 0.5% 以外的范围拉满，一点即用）	Auto levels (stretches each channel to its full range, ignoring the darkest and brightest 0.5%; one click and done)
+常驻信息条开关	Toggle the always-on info bar
+详细信息面板开关（EXIF、色彩配置、文件里夹带的文字）	Toggle the details panel (EXIF, color profile, text embedded in the file)
+缩略图条开关：窗口底部一排缩略图，点哪张看哪张，在条上滚滚轮是翻页	Toggle the thumbnail strip: a row of thumbnails at the bottom of the window; click one to view it, and scroll the wheel over the strip to turn pages
+画廊开关：整个窗口排成一面缩略图墙，方向键选、回车或点一下打开，Esc 回到看图	Toggle the gallery: the whole window becomes a wall of thumbnails; select with the arrow keys, open with Enter or a click, and press Esc to go back to viewing
+取色开关：指针下那一点的颜色显示在信息条里，点一下复制颜色值（写法见 view.pick_format）	Toggle color picking: the color under the pointer is shown in the info bar, and a click copies its value (see view.pick_format for the format)
+颜色通道：依次只看红、绿、蓝（有透明度的图再加透明度），再按一次回到彩色；只是换个看法，不改图	Color channel: view only red, green and blue in turn (plus alpha for images with transparency), then press again to return to color; it only changes the view, not the image
+上一个颜色通道：倒着切，从彩色回到最后一个通道	Previous color channel: cycle backwards, from color back to the last channel
+全屏开关	Toggle fullscreen
+幻灯片开关（自动翻页，会进入全屏）	Toggle the slideshow (turns pages automatically and goes fullscreen)
+动画暂停 / 继续播放	Pause / resume the animation
+动画退一帧（会暂停）；多页文档退一页	Step the animation back one frame (it pauses); for a multi-page document, go back one page
+动画进一帧（会暂停）；多页文档进一页	Step the animation forward one frame (it pauses); for a multi-page document, go forward one page
+导出全部帧：把动画的每一帧各存成一个 PNG，放进所选文件夹里新建的“名字-frames”文件夹	Export all frames: save every frame of the animation as a PNG, in a new “name-frames” folder inside the folder you choose
+窗口置顶开关	Toggle always on top
+复制图像到剪贴板	Copy the image to the clipboard
+覆盖保存：把改过的图写回原文件，格式与质量照另存为上次的选项（原文件先进回收站）	Overwrite: write the edited image back to the original file, using the format and quality of the last Save as (the original goes to the Recycle Bin first)
+复制文件到剪贴板	Copy the file to the clipboard
+剪切文件：放进剪贴板，到文件管理器里粘贴时才移动（macOS 是复制，访达里按 Option+Command+V 移动）	Cut file: put it on the clipboard; it is only moved when you paste in the file manager (on macOS it is copied; press Option+Command+V in Finder to move)
+复制文件路径到剪贴板（文字）	Copy the file path to the clipboard (as text)
+在文件管理器中显示	Show in the file manager
+文件属性：打开系统自带的属性窗口（Windows 的“属性”、macOS 的“显示简介”）	File properties: open the system’s own properties window (Properties on Windows, Get Info on macOS)
+重新载入：重新读文件夹，再从文件里重新解码这一张（文件在别处改过之后用，没存的修改会放弃）	Reload: re-read the folder and decode this image from the file again (use it after the file was changed elsewhere; unsaved edits are discarded)
+把窗口挪到屏幕工作区的正中	Move the window to the center of the screen’s work area
+把正在看的图设为桌面壁纸（没改动过的 JPEG、PNG、BMP 原样拷一份用，其余转成 PNG）	Set the current image as the desktop wallpaper (unmodified JPEG, PNG and BMP files are copied as they are; everything else is converted to PNG)
+打印（Windows 打开“打印图片”向导，其他系统送到默认打印机）	Print (opens the Print Pictures wizard on Windows; on other systems sends it to the default printer)
+翻页顺序：按名称排	Sort order: by name
+翻页顺序：按修改时间排	Sort order: by modified time
+翻页顺序：按大小排	Sort order: by size
+翻页顺序：按扩展名排（同一种格式排在一起）	Sort order: by extension (files of the same format stay together)
+翻页顺序：按创建时间排	Sort order: by created time
+翻页顺序：按拍摄日期排（EXIF，没有日期的排在最后）	Sort order: by date taken (EXIF; images without a date go last)
+翻页顺序：随机（每按一次重新洗牌）	Sort order: random (reshuffled each time you press it)
+翻页顺序：倒序开关	Sort order: toggle reverse
+删除当前文件（放进回收站）	Delete the current file (moves it to the Recycle Bin)
+重命名当前文件	Rename the current file
+批量重命名：按规则给这个文件夹里的全部图像改名，先预览，改完可撤销	Batch rename: rename every image in this folder by a rule; you get a preview first, and the result can be undone
+退出全屏；不在全屏时退出程序	Exit fullscreen; when not fullscreen, quit the program
+设置窗口（常规、快捷键、外部工具）	Settings window (General, Shortcuts, External tools)
+操作一览：现在生效的快捷键与鼠标操作（新手看这个）	Controls: the shortcuts and mouse actions in effect now (start here if you are new)
+命令面板：搜索全部命令（名称、说明、命令名、按键都能搜），回车执行	Command palette: search every command (by name, description, command name or key), then press Enter to run it
+用文本编辑器打开配置文件	Open the config file in a text editor
+编辑视图开关：工具栏换成编辑用的那一套，随时能对比原图	Toggle the edit view: the toolbar switches to the editing set, and you can compare with the original at any time
+对比：这张图、原图（定着参照时是参照图）、左右分屏（拖中间的线调位置）、差异轮流切换	Compare: cycle through this image, the original (the reference when one is set), a left/right split (drag the middle line to move it) and the difference
+把眼前这张图定为对比参照：翻到别的图上也留着，按对比的键就能和它比	Set the current image as the compare reference: it stays when you move to other images, and the Compare key then compares against it
+取消对比参照：对比又只和这张图改动之前的原图比	Clear the compare reference: Compare goes back to comparing only with this image’s original from before the edits
+与另一张图对比：挑一个图像文件定为对比参照，立刻左右分屏	Compare with another image: pick an image file as the reference and split the view left/right at once
+翻页与排序	Navigation & sorting
+滤镜与调色	Filters & color
+程序	Application
+不认识的修饰键“{part}”（可用：Ctrl Shift Alt Super Mod）	Unknown modifier key “{part}” (available: Ctrl Shift Alt Super Mod)
+滚轮方向“{other}”应是 up 或 down	Wheel direction “{other}” should be up or down
+缺少按键名	The key name is missing
+不认识的按键“{rest}”（单个字符，或 Enter Space Right PageUp F5 之类的名字）	Unknown key “{rest}” (a single character, or a name such as Enter Space Right PageUp F5)
+不认识的鼠标键“{name}”（可用：left right middle back forward）	Unknown mouse button “{name}” (available: left right middle back forward)
+只有左键支持双击	Only the left button supports double-click
+拖动不能带修饰键	A drag cannot have modifier keys
+只有左键和右键支持拖动	Only the left and right buttons support dragging
+鼠标动作“{other}”应是 double 或 drag，或者不写	Mouse action “{other}” should be double or drag, or left out
+拖动的命令“{command}”应是 move-window、pan、zoom-region 或 none	The command “{command}” for a drag should be move-window, pan, zoom-region or none
+不认识的命令“{command}”（在命令行运行 pikna keys 可以看到全部命令）	Unknown command “{command}” (run pikna keys on the command line to see all commands)
+\# pikna 的配置文件。改完保存，回到 pikna 窗口时会自动重新载入。\n# 以 # 开头的行是注释；想改哪个设置，就去掉那一行开头的 # 再改。\n# 不想手改也行：窗口里菜单的“设置…”与命令行的 pikna config set 改的是这同一个文件，\n# 只动要改的那几行，你写的注释和排版都留着。\n\n# 再次启动 pikna 时，把文件交给已经开着的窗口，而不是另开一个（下次启动起生效）\n# single_instance = true\n	# pikna’s config file. Save your changes and switch back to the pikna window; it reloads automatically.\n# Lines starting with # are comments; to change a setting, remove the # at the start of its line and then edit it.\n# You don’t have to edit by hand: “Settings…” in the window menu and pikna config set on the command line\n# change this same file, touching only the lines they need to and keeping your comments and layout.\n\n# When pikna is started again, hand the files to the window that is already open instead of opening another one (takes effect from the next start)\n# single_instance = true\n
+\n[window]\n# on_top = false   # 窗口总在别的窗口前面；命令 on-top 可以临时切换\n# corner_zoom = true   # 拖窗口的四个角，图跟着缩放，松手后窗口收成图的形状（macOS 上没有）\n# corner_reach = 14   # 窗口的角往里多大一块算“在角上”，100% 缩放下的像素数（4～40）\n	\n[window]\n# on_top = false   # Keep the window in front of other windows; the on-top command can toggle it temporarily\n# corner_zoom = true   # Drag a window corner to scale the image with it; when you let go, the window snaps to the image’s shape (not available on macOS)\n# corner_reach = 14   # How far into the window a corner counts as “on the corner”, in pixels at 100% scaling (4–40)\n
+\n[ui]\n# language = "auto"   # 界面用哪种语言：auto 跟着系统；zh 中文；en 英文。改了马上生效\n# toolbar = true   # 指针碰到窗口顶边时弹出工具栏；关掉就不弹，改用快捷键与右键菜单\n# toolbar_delay = 500   # 指针离开工具栏后多久收起，毫秒；0 是一离开就收（0～5000）\n# navigator = true   # 图比窗口大时，指针移到右上角弹出导航小窗\n# navigator_delay = 400   # 指针离开导航小窗后多久收起，毫秒；0 是一离开就收（0～5000）\n# font_size = 14   # 界面正文的字号，100% 缩放下的像素数（10～24）\n# flash_time = 100   # 信息条上各种提示停留时间的倍数，百分数：200 是停留两倍久，50 是一半（25～400）\n# strip = false   # 窗口底部的缩略图条一启动就开着；命令 strip（Shift+T）随时可以切\n# strip_size = 96   # 缩略图条上缩略图的最长边，100% 缩放下的像素数（48～256）；越大看得越清，条也越高\n# gallery_size = 160   # 画廊里缩略图的最长边，100% 缩放下的像素数（64～384）；越大一屏放得越少\n# gallery_names = true   # 画廊里每张缩略图下面写文件名；命令 gallery（Shift+G）打开画廊\n	\n[ui]\n# language = "auto"   # Interface language: auto follows the system; zh is Chinese; en is English. Changes take effect at once\n# toolbar = true   # Pop up the toolbar when the pointer touches the top edge of the window; turn it off to use shortcuts and the right-click menu instead\n# toolbar_delay = 500   # How long after the pointer leaves the toolbar before it hides, in milliseconds; 0 hides it as soon as the pointer leaves (0–5000)\n# navigator = true   # When the image is larger than the window, pop up the navigator when the pointer moves to the top-right corner\n# navigator_delay = 400   # How long after the pointer leaves the navigator before it hides, in milliseconds; 0 hides it as soon as the pointer leaves (0–5000)\n# font_size = 14   # Font size of the interface text, in pixels at 100% scaling (10–24)\n# flash_time = 100   # Multiplier for how long messages stay on the info bar, as a percentage: 200 keeps them twice as long, 50 half as long (25–400)\n# strip = false   # Show the thumbnail strip at the bottom of the window from the start; the strip command (Shift+T) toggles it at any time\n# strip_size = 96   # Longest side of the thumbnails on the strip, in pixels at 100% scaling (48–256); larger is clearer but makes the strip taller\n# gallery_size = 160   # Longest side of the thumbnails in the gallery, in pixels at 100% scaling (64–384); larger fits fewer on a screen\n# gallery_names = true   # Write the file name under each thumbnail in the gallery; the gallery command (Shift+G) opens the gallery\n
+\n[view]\n# background = "#1b1b1b"   # 画布底色\n# border = "#4c9aff"       # 鼠标进入窗口时的边框色\n# border_width = 2         # 边框宽度（像素），0 是不画（0～8）\n# zoom_step = 10           # 滚轮滚一格放大或缩小百分之几（2～50）\n# pan_step = 10            # 键盘平移（Alt+方向键）一下看窗口宽（上下是高）的百分之几（1～100）\n# open_zoom = "auto"       # 打开图片时的缩放：auto 放得下 100%、放不下缩小；actual 总是 100%；fit 总是适应窗口；\n#                          # fit-width 宽占满（长图从上看起）；fit-height 高占满；fill 盖满窗口；keep 沿用上一张\n# pick_format = "hex"      # 取色点一下复制的写法：hex 如 #3a7bd5；rgb 如 rgb(58, 123, 213)；hsl 如 hsl(215, 65%, 53%)；\n#                          # hsv 如 hsv(215, 73%, 84%)；cmyk 如 cmyk(73%, 42%, 0%, 16%)\n# channel_color = false    # 颜色通道查看（按 X）里红、绿、蓝用各自的颜色画；false 是灰度（透明度总是灰度）\n# diff_gain = 8            # 对比的“差异”看法（按 D 切到）把差别放大几倍再画（1～64）；越大越容易看出细微的不同\n	\n[view]\n# background = "#1b1b1b"   # Canvas background color\n# border = "#4c9aff"       # Border color when the mouse enters the window\n# border_width = 2         # Border width in pixels; 0 draws none (0–8)\n# zoom_step = 10           # How many percent one wheel notch zooms in or out (2–50)\n# pan_step = 10            # How many percent of the window width (height for up and down) one keyboard pan (Alt+arrow keys) moves (1–100)\n# open_zoom = "auto"       # Zoom when opening an image: auto shows it at 100% if it fits and shrinks it otherwise; actual is always 100%; fit always fits the window;\n#                          # fit-width fills the width (tall images start from the top); fit-height fills the height; fill covers the window; keep reuses the previous image’s zoom\n# pick_format = "hex"      # Format copied by a click when picking colors: hex like #3a7bd5; rgb like rgb(58, 123, 213); hsl like hsl(215, 65%, 53%);\n#                          # hsv like hsv(215, 73%, 84%); cmyk like cmyk(73%, 42%, 0%, 16%)\n# channel_color = false    # In color channel view (press X), draw red, green and blue in their own colors; false uses grayscale (alpha is always grayscale)\n# diff_gain = 8            # How many times the Compare “difference” view (press D to switch to it) amplifies the differences before drawing them (1–64); larger makes subtle differences easier to see\n
+\n[browse]\n# wrap = true      # 翻到最后一张再往后翻，回到第一张；改成 false 就停在头尾\n# preload = true   # 提前解码前后相邻的图，翻页更快、多占些内存\n# preload_max = 48   # 超过这个大小（MB）的文件不预读，免得翻页时白白吃掉内存（1～1024）\n	\n[browse]\n# wrap = true      # After the last image, turning the page goes back to the first; set false to stop at either end\n# preload = true   # Decode the neighboring images ahead of time: faster page turning, a bit more memory\n# preload_max = 48   # Files larger than this (MB) are not preloaded, so memory isn’t wasted while paging (1–1024)\n
+\n[cache]\n# size = 512       # 已解码图像占内存的上限（MB，64～16384），超过了丢最久没看的\n# thumbs = 128     # 缩略图占内存的上限（MB，16～2048），超过了丢最久没看的；只存在内存里，关掉程序就没了\n	\n[cache]\n# size = 512       # Upper limit of memory used by decoded images (MB, 64–16384); beyond it the least recently viewed are dropped\n# thumbs = 128     # Upper limit of memory used by thumbnails (MB, 16–2048); beyond it the least recently viewed are dropped; kept in memory only, gone when the program closes\n
+\n[files]\n# paste_path = true   # Ctrl+V 时，剪贴板里没有图像与文件、但有一段文字是已有文件或文件夹的路径（可带引号，也认 file:// 地址），就打开它\n# rename_pattern = "{name}"   # 批量重命名（Shift+F2、pikna rename）新名字的模板：{name} 原名、{n} 序号、{date} {time} 修改日期与时间、{folder} 文件夹名；花括号本身写成 {{ 与 }}\n# rename_start = 1       # 批量重命名时序号从几开始（0～999999）\n# rename_digits = 3      # 序号补零到几位（1～9），3 位是 001\n# rename_ext = "keep"    # 扩展名的大小写：keep 照原样、lower 小写、upper 大写\n	\n[files]\n# paste_path = true   # On Ctrl+V, if the clipboard has no image or files but has text that is the path of an existing file or folder (quotes allowed; file:// addresses too), open it\n# rename_pattern = "{name}"   # Template for the new names in batch rename (Shift+F2, pikna rename): {name} original name, {n} sequence number, {date} {time} modified date and time, {folder} folder name; write a literal brace as {{ and }}\n# rename_start = 1       # Number the batch rename sequence starts from (0–999999)\n# rename_digits = 3      # Pad the sequence number with zeros to this many digits (1–9); 3 digits gives 001\n# rename_ext = "keep"    # Letter case of the extension: keep leaves it as is, lower makes it lowercase, upper makes it uppercase\n
+\n[edit]\n# undo_steps = 32    # 撤销历史最多保留多少步，超过了丢最老的（1～200）\n# undo_memory = 768  # 撤销历史占内存的上限（MB，64～16384），大图编辑得多时先丢最老的；最近一步总是留着\n# dock_panels = true # 编辑视图（Tab）里，缩放、裁剪、滤镜这些面板钉在窗口右边一列、不盖住图；改成 false 就浮在图上\n# status_bar = true  # 编辑视图底部的状态栏（这张图的信息、改没改、能撤销几步）；改成 false 就不要\n	\n[edit]\n# undo_steps = 32    # How many undo steps to keep at most; the oldest are dropped beyond that (1–200)\n# undo_memory = 768  # Upper limit of memory used by the undo history (MB, 64–16384); when editing large images the oldest steps go first; the latest step is always kept\n# dock_panels = true # In the edit view (Tab), the Resize, Crop and filter panels are docked in a column on the right so they don’t cover the image; set false to float them over the image\n# status_bar = true  # The status bar at the bottom of the edit view (image info, whether it changed, how many steps can be undone); set false to hide it\n
+\n[slideshow]\n# interval = 3     # 幻灯片每张停留几秒（0.5～3600，可以带小数）\n# loop = true      # 播到最后一张之后回到第一张；改成 false 就播完即停\n# fullscreen = true   # 开始幻灯片时进入全屏、停下时退出；改成 false 就在当前窗口里放\n	\n[slideshow]\n# interval = 3     # Seconds each image stays in the slideshow (0.5–3600, decimals allowed)\n# loop = true      # After the last image, go back to the first; set false to stop when it ends\n# fullscreen = true   # Go fullscreen when the slideshow starts and leave it when it stops; set false to play in the current window\n
+\n[ocr]\n# engine = "auto"       # 文字识别用的引擎：auto（系统自带的优先，不行换 tesseract）、system、tesseract\n# languages = "zh-Hans,en"   # 要识别的语言，先写的优先；不写就按系统的语言（也认 chi_sim,eng 这样的 tesseract 名字）\n# tesseract = ""        # tesseract 程序的位置；不写就自己找（先看 PATH，再看常见的安装位置）\n	\n[ocr]\n# engine = "auto"       # Engine for text recognition: auto (the system’s own first, tesseract if that fails), system, tesseract\n# languages = "zh-Hans,en"   # Languages to recognize, earlier ones first; leave it out to follow the system language (tesseract names like chi_sim,eng also work)\n# tesseract = ""        # Location of the tesseract program; leave it empty to search for it (PATH first, then the usual install locations)\n
+\n[pin]\n# opacity = 100    # 贴图刚贴出来时的不透明度（10～100）；贴出来之后按住 Ctrl 滚滚轮可以再调\n# border = true    # 贴图的最外一圈画一道细边框，图和背景颜色相近时靠它找得到边\n# on_top = true    # 贴图总在别的窗口前面；贴出来之后按 T 可以单张切换\n	\n[pin]\n# opacity = 100    # Opacity of a pin when it first appears (10–100); afterwards hold Ctrl and scroll the wheel to adjust it\n# border = true    # Draw a thin border around the pin, so you can still find its edge when the image and the background are similar in color\n# on_top = true    # Keep pins in front of other windows; after pinning, press T to toggle it for a single pin\n
+\n[default_app]\n# formats = "photos"   # 设成默认看图软件的格式（仅 Windows）：组合名、格式或扩展名，空格隔开，-gif 是去掉\n	\n[default_app]\n# formats = "photos"   # Formats to set as the default viewer for (Windows only): group names, formats or extensions separated by spaces; -gif removes one\n
+\n# 按键与鼠标：左边是按键或鼠标动作，右边是命令；命令写成 "" 就是取消它原来的绑定。\n# 下面列的是默认设置。按键写法：Ctrl+Shift+Z、Right、Space、F11、+ ……\n# （Mod 在 macOS 上是 Cmd，其余是 Ctrl；单独按一下 Alt、中间不碰别的键就写 Alt）；鼠标：mouse:left-double、mouse:right、\n# mouse:middle、mouse:back、mouse:forward；滚轮：wheel:up、wheel:down；\n# 拖动：mouse:left-drag、mouse:right-drag（命令是 move-window、pan、zoom-region 或 none；\n# 另外按住 Mod 拖动左键，总是拖出一个框、放大到框里的区域）。\n[keys]\n	\n# Keys and mouse: the left side is a key or mouse action and the right side is a command; a command of "" cancels its original binding.\n# The defaults are listed below. Key syntax: Ctrl+Shift+Z, Right, Space, F11, + ...\n# (Mod is Cmd on macOS and Ctrl elsewhere; write Alt for pressing Alt alone without touching any other key); mouse: mouse:left-double, mouse:right,\n# mouse:middle, mouse:back, mouse:forward; wheel: wheel:up, wheel:down;\n# drag: mouse:left-drag, mouse:right-drag (the command is move-window, pan, zoom-region or none;\n# also, dragging with the left button while holding Mod always drags out a box and zooms into that area).\n[keys]\n
+\n# 外部工具（最多 8 个）：从右键菜单的“外部工具”或快捷键启动。\n# run 是命令行：%f 当前文件的完整路径，%d 所在的文件夹，%n 文件名，%b 不含扩展名的文件名，\n# %% 是一个百分号；命令行里没有 % 时，当前文件的路径会加在最后。路径含反斜杠时用单引号括起来。\n# [[tool]]\n# name = "画图"\n# run = 'mspaint.exe "%f"'\n# key = "Ctrl+E"     # 可省略：顺手绑个快捷键\n	\n# External tools (up to 8): launched from “External tools” in the right-click menu or by a shortcut.\n# run is the command line: %f the full path of the current file, %d its folder, %n the file name, %b the file name without extension,\n# %% a literal percent sign; if the command line has no %, the current file’s path is appended at the end. Wrap the value in single quotes when the path contains backslashes.\n# [[tool]]\n# name = "Paint"\n# run = 'mspaint.exe "%f"'\n# key = "Ctrl+E"     # optional: bind a shortcut as well\n
+\n# 可用的命令：\n	\n# Available commands:\n
+命令              说明                          触发\n	Command           Description                   Trigger\n
+\n改绑：pikna config set keys.<触发> <命令>（命令写 "" 是取消），pikna config unset keys.<触发> 恢复默认；也可以在窗口菜单的“设置…”里改。\n	\nTo rebind: pikna config set keys.<trigger> <command> (a command of "" cancels the binding), and pikna config unset keys.<trigger> restores the default; you can also change them in “Settings…” in the window menu.\n
+找不到存放配置的位置（没有 HOME 或 APPDATA？），可以用环境变量 PIKNA_CONFIG_DIR 指定一个文件夹	Cannot find a place to store the config (no HOME or APPDATA?). You can point to a folder with the environment variable PIKNA_CONFIG_DIR
+第 {line} 行：{what}	Line {line}: {what}
+“{entry}”应该是{kind}，这里写的是{arg1}	“{entry}” should be {kind}, but here it is {arg1}
+“{}”应该是整数，这里写的是{}	“{}” should be an integer, but here it is {}
+{what} {n} 不合适，应在 {range}～{arg1} 之间	{what} {n} is not valid; it should be between {range} and {arg1}
+true 或 false	true or false
+不认识的设置“{other}”	Unknown setting “{other}”
+外部工具要写成 [[tool]]（两层方括号，每个工具一段）	External tools must be written as [[tool]] (double square brackets, one section per tool)
+应写成 [{name}]（一层方括号）	Should be written as [{name}] (single square brackets)
+不认识的 [[{name}]]	Unknown [[{name}]]
+不认识的 [{name}]	Unknown [{name}]
+边框宽度	border width
+滚轮每格缩放的百分比	zoom percentage per wheel notch
+键盘平移一下看窗口的百分比	percentage of the window per keyboard pan
+字符串	a string
+[view] open_zoom：“{text}”不是打开时的缩放方式，应写 auto、actual、fit、fit-width、fit-height、fill 或 keep	[view] open_zoom: “{text}” is not a zoom mode for opening; write auto, actual, fit, fit-width, fit-height, fill or keep
+[view] pick_format：“{text}”不是颜色值的写法，应写 hex、rgb、hsl、hsv 或 cmyk	[view] pick_format: “{text}” is not a color format; write hex, rgb, hsl, hsv or cmyk
+差异的放大倍数	difference gain
+[view] 里不认识的设置“{other}”	Unknown setting “{other}” in [view]
+颜色字符串	a color string
+“{text}”不是颜色，应写成 "#rrggbb" 或 "#rgb"	“{text}” is not a color; write it as "#rrggbb" or "#rgb"
+拖角的判定范围（像素）	corner drag reach (pixels)
+[window] 里不认识的设置“{other}”	Unknown setting “{other}” in [window]
+字号	font size
+工具栏收起前的等待（毫秒）	wait before the toolbar hides (milliseconds)
+导航小窗收起前的等待（毫秒）	wait before the navigator hides (milliseconds)
+提示停留时间的倍数（%）	message duration multiplier (%)
+缩略图的最长边（像素）	longest side of thumbnails (pixels)
+画廊缩略图的最长边（像素）	longest side of gallery thumbnails (pixels)
+[ui] 里不认识的设置“{other}”	Unknown setting “{other}” in [ui]
+不预读的文件大小（MB）	size limit for preloading (MB)
+[browse] 里不认识的设置“{other}”	Unknown setting “{other}” in [browse]
+缓存上限（MB）	cache limit (MB)
+缩略图缓存上限（MB）	thumbnail cache limit (MB)
+[cache] 里不认识的设置“{other}”	Unknown setting “{other}” in [cache]
+撤销的步数	number of undo steps
+撤销占内存的上限（MB）	undo memory limit (MB)
+[edit] 里不认识的设置“{other}”	Unknown setting “{other}” in [edit]
+批量重命名的起始序号	batch rename start number
+批量重命名的序号位数	batch rename number of digits
+[files] rename_ext：“{text}”不是扩展名的写法，应写 keep、lower 或 upper	[files] rename_ext: “{text}” is not an extension case option; write keep, lower or upper
+[files] 里不认识的设置“{other}”	Unknown setting “{other}” in [files]
+格式表达式（字符串）	a format expression (a string)
+[default_app] 里不认识的设置“{other}”	Unknown setting “{other}” in [default_app]
+[ocr] 里不认识的设置“{key}”	Unknown setting “{key}” in [ocr]
+[ocr] engine：“{text}”不是识别引擎，应写 auto、system 或 tesseract	[ocr] engine: “{text}” is not a recognition engine; write auto, system or tesseract
+贴图的不透明度	pin opacity
+[pin] 里不认识的设置“{other}”	Unknown setting “{other}” in [pin]
+秒数（数字）	a number of seconds
+幻灯片每张停留 {secs} 秒不合适，应在 {start}～{end} 之间	Showing each slide for {secs} seconds is not valid; it should be between {start} and {end}
+[slideshow] 里不认识的设置“{other}”	Unknown setting “{other}” in [slideshow]
+命令名（字符串）	a command name (a string)
+[[tool]] 里不认识的设置“{other}”	Unknown setting “{other}” in [[tool]]
+[[tool]] 缺少 run（要执行的命令行），这一项被忽略	[[tool]] is missing run (the command line to execute); this entry is ignored
+外部工具最多 {MAX_TOOLS} 个，这一项被忽略	At most {MAX_TOOLS} external tools are allowed; this entry is ignored
+pikna: 保存状态失败：{e}	pikna: failed to save state: {e}
+读不了配置文件 {path}：{e}	Cannot read the config file {path}: {e}
+窗口与界面	Window & interface
+查看	Viewing
+浏览与缓存	Browsing & cache
+文字识别	Text recognition
+默认程序	Default app
+只开一个窗口	Single window
+窗口总在最前	Window always on top
+拖窗口的角来缩放	Drag a corner to zoom
+碰到顶边弹出工具栏	Toolbar at the top edge
+工具栏收起的等待（毫秒）	Toolbar hide delay (ms)
+碰到右上角弹出导航小窗	Navigator at the top-right corner
+导航小窗收起的等待（毫秒）	Navigator hide delay (ms)
+启动时显示缩略图条	Show thumbnail strip at start
+缩略图条的缩略图大小（像素）	Strip thumbnail size (px)
+画廊的缩略图大小（像素）	Gallery thumbnail size (px)
+画廊里缩略图下面写名字	Names under gallery thumbnails
+界面字号（像素）	Interface font size (px)
+提示停留的时间（%）	Message duration (%)
+画布底色	Canvas background
+边框颜色	Border color
+边框宽度（像素）	Border width (px)
+滚轮每格缩放（%）	Zoom per wheel notch (%)
+键盘平移的幅度（%）	Keyboard pan step (%)
+打开图片时的缩放	Zoom when opening
+取色时复制的写法	Color format when picking
+看通道时用本色画	Draw channels in color
+差异放大倍数	Difference gain
+翻到头后接着翻	Wrap around at the ends
+预读相邻的图	Preload neighboring images
+解码缓存上限（MB）	Decode cache limit (MB)
+粘贴时认文字里的路径	Paste a path from text
+批量重命名的模板	Batch rename template
+批量重命名的扩展名	Batch rename extension case
+编辑面板钉在窗口右边	Dock edit panels on the right
+编辑视图里显示状态栏	Status bar in edit view
+幻灯片间隔（秒）	Slideshow interval (s)
+幻灯片循环播放	Loop the slideshow
+幻灯片进入全屏	Slideshow goes fullscreen
+识别引擎	Recognition engine
+识别语言	Recognition languages
+tesseract 的位置	tesseract location
+贴图的不透明度（%）	Pin opacity (%)
+贴图画边框	Draw a border on pins
+贴图总在最前	Pins always on top
+要设成默认的格式	Formats to set as default
+再次启动时把文件交给已经开着的窗口（true 或 false）	When started again, hand the files to the window that is already open (true or false)
+窗口总在别的窗口前面，命令 on-top 可以临时切换（true 或 false）	Keep the window in front of other windows; the on-top command can toggle it temporarily (true or false)
+拖窗口的四个角，图跟着缩放，松手后窗口收成图的形状（macOS 上没有；true 或 false）	Drag a window corner to scale the image with it; when you let go, the window snaps to the image’s shape (not on macOS; true or false)
+指针碰到窗口顶边时弹出工具栏；关掉就不弹，改用快捷键与右键菜单（true 或 false）	Pop up the toolbar when the pointer touches the top edge of the window; turn it off to use shortcuts and the right-click menu instead (true or false)
+窗口的角往里多大一块算在角上（4～40 像素，100% 缩放下；太大会吃掉边上的操作）	How far into the window a corner counts as “on the corner” (4–40 pixels at 100% scaling; too large eats into actions near the edges)
+指针离开工具栏后多久收起（0～5000 毫秒，0 是一离开就收）	How long after the pointer leaves the toolbar before it hides (0–5000 ms; 0 hides it as soon as the pointer leaves)
+图比窗口大时，指针移到右上角弹出导航小窗（true 或 false）	When the image is larger than the window, pop up the navigator when the pointer moves to the top-right corner (true or false)
+指针离开导航小窗后多久收起（0～5000 毫秒，0 是一离开就收）	How long after the pointer leaves the navigator before it hides (0–5000 ms; 0 hides it as soon as the pointer leaves)
+窗口底部的缩略图条一启动就开着，点哪张看哪张（true 或 false；命令 strip 随时可切）	Show the thumbnail strip at the bottom of the window from the start; click a thumbnail to view it (true or false; the strip command toggles it at any time)
+缩略图条上缩略图的最长边，100% 缩放下的像素数（48～256；越大看得越清，条也越高）	Longest side of the thumbnails on the strip, in pixels at 100% scaling (48–256; larger is clearer but makes the strip taller)
+画廊里缩略图的最长边，100% 缩放下的像素数（64～384；越大一屏放得越少，看得越清）	Longest side of the thumbnails in the gallery, in pixels at 100% scaling (64–384; larger is clearer but fits fewer on a screen)
+画廊里每张缩略图下面写文件名（true 或 false；底栏里总写着选中那张的名字）	Write the file name under each thumbnail in the gallery (true or false; the bottom bar always shows the name of the selected one)
+界面正文的字号，100% 缩放下的像素数（10～24）	Font size of the interface text, in pixels at 100% scaling (10–24)
+信息条上各种提示停留时间的倍数（25～400，100 是默认，200 是两倍久）	Multiplier for how long messages stay on the info bar (25–400; 100 is the default, 200 is twice as long)
+画布底色（#rrggbb）	Canvas background color (#rrggbb)
+鼠标进入窗口时的边框色（#rrggbb）	Border color when the mouse enters the window (#rrggbb)
+鼠标进入窗口时边框的宽度，0 是不画（0～8）	Border width when the mouse enters the window; 0 draws none (0–8)
+滚轮滚一格放大或缩小百分之几（2～50）	How many percent one wheel notch zooms in or out (2–50)
+键盘平移一下看窗口宽或高的百分之几（1～100，Alt+方向键，长按连着滚）	How many percent of the window width or height one keyboard pan moves (1–100; Alt+arrow keys, hold to keep scrolling)
+打开一张图时怎么定缩放（auto 小图原大、大图适应；actual 原大；fit 小图也放大；fit-width/fit-height 宽/高占满；fill 盖满窗口；keep 沿用上一张）	How the zoom is chosen when an image opens (auto: small images at actual size, large ones fitted; actual: actual size; fit: small images are enlarged too; fit-width/fit-height: fill the width/height; fill: cover the window; keep: reuse the previous image’s zoom)
+取色点一下复制的颜色写法（hex 如 #3a7bd5；rgb 如 rgb(58, 123, 213)；还有 hsl、hsv、cmyk）	Color format copied by a click when picking (hex like #3a7bd5; rgb like rgb(58, 123, 213); also hsl, hsv, cmyk)
+颜色通道查看里，红、绿、蓝用各自的颜色画，不画成灰度（true 或 false；透明度总是灰度）	In color channel view, draw red, green and blue in their own colors instead of grayscale (true or false; alpha is always grayscale)
+对比的“差异”看法里，差别按这个倍数放大再画，差得越多越亮（1～64）	In the Compare “difference” view, differences are amplified by this factor before drawing; the bigger the difference, the brighter (1–64)
+翻到最后一张再往后翻，回到第一张（true 或 false）	After the last image, turning the page goes back to the first (true or false)
+提前解码前后相邻的图，翻页更快、多占内存（true 或 false）	Decode the neighboring images ahead of time: faster page turning, more memory (true or false)
+超过这个大小的文件不预读，免得白白吃掉内存（1～1024 MB）	Files larger than this are not preloaded, so memory isn’t wasted (1–1024 MB)
+已解码图像占内存的上限，超过了丢最久没看的（64～16384）	Upper limit of memory used by decoded images; beyond it the least recently viewed are dropped (64–16384)
+缩略图占内存的上限，超过了丢最久没看的；只存在内存里，关掉程序就没了（16～2048）	Upper limit of memory used by thumbnails; beyond it the least recently viewed are dropped; kept in memory only, gone when the program closes (16–2048)
+Ctrl+V 时，文字是已有文件的路径也打开它（含引号与 file:// 地址；true 或 false）	On Ctrl+V, also open text that is the path of an existing file (quotes and file:// addresses included; true or false)
+批量重命名时新名字的模板（{name} 原名 {n} 序号 {date} {time} 修改时间 {folder} 文件夹）	Template for the new names in batch rename ({name} original name, {n} sequence number, {date} {time} modified time, {folder} folder)
+批量重命名时序号从几开始（0～999999，就是模板里的 {n}）	Number the batch rename sequence starts from (0–999999; this is {n} in the template)
+批量重命名时序号补零到几位（1～9，3 位是 001，号码更长就照写）	Pad the sequence number with zeros to this many digits (1–9; 3 digits gives 001; longer numbers are written in full)
+批量重命名时扩展名的大小写（keep 照原样、lower 小写、upper 大写）	Letter case of the extension in batch rename (keep leaves it as is, lower makes it lowercase, upper makes it uppercase)
+撤销历史最多保留多少步，超过了丢最老的（1～200）	How many undo steps to keep at most; the oldest are dropped beyond that (1–200)
+撤销历史占内存的上限，超了先丢最老的（64～16384 MB，最近一步总留着）	Upper limit of memory used by the undo history; beyond it the oldest steps go first (64–16384 MB; the latest step is always kept)
+编辑视图里的面板钉在窗口右边一列、不盖住图；关掉就浮在图上（true 或 false）	Dock the edit view panels in a column on the right so they don’t cover the image; turn it off to float them over the image (true or false)
+编辑视图底部的状态栏：这张图的信息、改没改、能撤销几步、在对比什么（true 或 false）	The status bar at the bottom of the edit view: image info, whether it changed, how many steps can be undone, what is being compared (true or false)
+幻灯片每张停留几秒（0.5～3600，可带小数）	Seconds each image stays in the slideshow (0.5–3600, decimals allowed)
+幻灯片播到最后一张后回到第一张（true 或 false）	After the last image, the slideshow goes back to the first (true or false)
+开始幻灯片时进入全屏、停下时退出；关掉就在当前窗口里放（true 或 false）	Go fullscreen when the slideshow starts and leave it when it stops; turn it off to play in the current window (true or false)
+文字识别用哪个引擎（auto、system 或 tesseract：auto 先用系统自带的）	Which engine to use for text recognition (auto, system or tesseract; auto tries the system’s own first)
+要识别的语言，先写的优先（如 zh-Hans,en；不写就按系统语言）	Languages to recognize, earlier ones first (like zh-Hans,en; leave it empty to follow the system language)
+tesseract 程序的位置（不写就自己找：先看 PATH，再看常见的安装位置）	Location of the tesseract program (leave it empty to search for it: PATH first, then the usual install locations)
+贴图刚贴出来的不透明度，100 是完全不透明（10～100，贴出来后按住 Ctrl 滚滚轮可再调）	Opacity of a pin when it first appears; 100 is fully opaque (10–100; afterwards hold Ctrl and scroll the wheel to adjust it)
+贴图的最外一圈画一道细边框，图和背景颜色相近时靠它找得到边（true 或 false）	Draw a thin border around the pin so you can still find its edge when the image and the background are similar in color (true or false)
+贴图总在别的窗口前面；贴出来之后按 T 可以单张切换（true 或 false）	Keep pins in front of other windows; after pinning, press T to toggle it for a single pin (true or false)
+set-default 与“默认程序”页要设成默认的格式（仅 Windows；组合名、格式名或扩展名，-gif 是去掉）	Formats that set-default and the “Default app” page make the default (Windows only; group names, format names or extensions; -gif removes one)
+“{raw}”不是开关，应写 true 或 false	“{raw}” is not a switch; write true or false
+“{raw}”不是整数（范围 {range}～{arg1}）	“{raw}” is not an integer (range {range}–{arg1})
+{n} 不合适，应在 {range}～{arg1} 之间	{n} is not valid; it should be between {range} and {arg1}
+“{raw}”不是颜色，应写成 #rrggbb 或 #rgb	“{raw}” is not a color; write it as #rrggbb or #rgb
+“{raw}”不是数字（单位是秒）	“{raw}” is not a number (the unit is seconds)
+{secs} 秒不合适，应在 {start}～{end} 之间	{secs} seconds is not valid; it should be between {start} and {end}
+“{raw}”不是打开时的缩放方式，应写 auto、actual、fit、fit-width、fit-height、fill 或 keep	“{raw}” is not a zoom mode for opening; write auto, actual, fit, fit-width, fit-height, fill or keep
+“{raw}”不是颜色值的写法，应写 hex、rgb、hsl、hsv 或 cmyk	“{raw}” is not a color format; write hex, rgb, hsl, hsv or cmyk
+“{raw}”不是扩展名的写法，应写 keep、lower 或 upper	“{raw}” is not an extension case option; write keep, lower or upper
+“{raw}”不是识别引擎，应写 auto、system 或 tesseract	“{raw}” is not a recognition engine; write auto, system or tesseract
+“{}”不是文字设置	“{}” is not a text setting
+keys. 后面要写按键或鼠标动作，如 keys.Ctrl+S	keys. must be followed by a key or mouse action, like keys.Ctrl+S
+外部工具的序号应是 1 到 {MAX_TOOLS}，这里写的是“{n}”	The external tool number should be 1 to {MAX_TOOLS}; here it is “{n}”
+外部工具只有 name、run、key 三项，没有“{other}”	External tools only have name, run and key; there is no “{other}”
+，是不是想写 {}？	, did you mean {}?
+不认识的设置“{name}”{hint}（pikna config list 可以看到全部）	Unknown setting “{name}”{hint} (run pikna config list to see all of them)
+改完读回来是 {what}，和要设的不一样，所以没有写入配置文件（遇到这种情况请报告）	After the change it reads back as {what}, which differs from what was requested, so nothing was written to the config file (please report this if it happens)
+第 {} 个外部工具还不存在（现在有 {} 个）	External tool {} does not exist yet (there are {} now)
+run 不能是空的（要执行的命令行）	run cannot be empty (it is the command line to execute)
+现在只有 {have} 个外部工具，新建的从 tool.{arg0} 开始	There are only {have} external tools now; a new one starts at tool.{arg0}
+第 {n} 个外部工具还不存在，先用 pikna config set tool.{n}.run <命令行> 建出来	External tool {n} does not exist yet; create it first with pikna config set tool.{n}.run <command line>
+整个外部工具不能直接设值：分别设 tool.N.run、tool.N.name、tool.N.key；不要了用 unset tool.N	A whole external tool cannot be set directly: set tool.N.run, tool.N.name and tool.N.key separately; to remove it use unset tool.N
+run 是外部工具必不可少的一项；不要这个工具了，用 unset tool.N	run is essential for an external tool; to remove the tool, use unset tool.N
+改完配置文件会出问题（{problem}），所以没有写入	The config file would have a problem after the change ({problem}), so nothing was written
+{} 不是有效的 UTF-8 文本，没有改动它	{} is not valid UTF-8 text; it was left unchanged
+读不了 {path}：{e}	Cannot read {path}: {e}
+写不了 {path}：{e}	Cannot write {path}: {e}
+整个外部工具没有单一的值，请分别取 tool.N.name、tool.N.run、tool.N.key	A whole external tool has no single value; get tool.N.name, tool.N.run and tool.N.key separately
+（默认 {default}）	(default {default})
+\n你写的按键与鼠标动作（每个命令现在绑着什么见 pikna keys）：\n	\nKey and mouse bindings you wrote (see pikna keys for what each command is bound to now):\n
+""（取消默认绑定）	"" (cancels the default binding)
+\n外部工具：\n	\nExternal tools:\n
+整数	an integer
+小数	a decimal number
+布尔值	a boolean
+数组	an array
+行尾多出了“{}”	Unexpected “{}” at the end of the line
+表头应写成 [名字] 或 [[名字]]	A table header should be written as [name] or [[name]]
+[{name}] 写了不止一次，后面的这一份会被忽略	[{name}] appears more than once; the later one is ignored
+“{key}”后面应该是 =	“{key}” should be followed by =
+“{key}”写了不止一次，以最后一次为准	“{key}” appears more than once; the last one wins
+看不懂“{}”	Cannot understand “{}”
+数组套得太深	Arrays are nested too deeply
+不支持 { } 这种内联表	Inline tables like { } are not supported
+看不懂“{word}”（文字要加引号）	Cannot understand “{word}” (text needs quotes)
+等号后面缺少值	The value after the equals sign is missing
+“{text}”不是有效的数字	“{text}” is not a valid number
+数组没有结束的 ]	The array has no closing ]
+数组里多出了“{c}”，元素之间要用逗号隔开	Unexpected “{c}” in the array; separate elements with commas
+字符串缺少结尾的引号	The string has no closing quote
+不支持多行字符串	Multi-line strings are not supported
+不认识的转义 \\{other}（Windows 路径请用单引号 '…' 括起来，或把每个反斜杠写成 \\\\）	Unknown escape \\{other} (for a Windows path, wrap it in single quotes '…', or write each backslash as \\\\)
+\\u 后面应是十六进制数字	\\u must be followed by hexadecimal digits
+\\u 的数值不是有效的字符	The value of \\u is not a valid character
+配置文件里第 {line} 行已经没有 [[tool]] 了（文件刚被改过？）	Line {line} of the config file no longer has a [[tool]] (was the file just changed?)
+\# pikna 自己记的状态，不用手改；要改设置请编辑 config.toml\n	# State that pikna keeps for itself; no need to edit it by hand. To change settings, edit config.toml\n
+[files] rename_pattern：{why}	[files] rename_pattern: {why}
+[default_app] formats：{why}	[default_app] formats: {why}
+[ocr] languages：{why}	[ocr] languages: {why}
+{setting}：{why}	{setting}: {why}

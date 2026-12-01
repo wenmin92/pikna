@@ -1,6 +1,6 @@
 use super::*;
 use crate::config::Config;
-use crate::i18n::tests::has_han;
+use crate::i18n::tests::has_cjk;
 use crate::i18n::{lookup, with_lang, Lang};
 
 /// 各系统的主修饰键在清单里的写法（默认键位里的 `Mod+` 就是它）。
@@ -417,7 +417,7 @@ fn the_english_sheet_has_no_chinese_left_in_it() {
         for keymap in representative_keymaps() {
             let list = sheet(&keymap);
             for text in all_text(&list) {
-                assert!(!has_han(text), "英文清单里留着汉字：{text:?}");
+                assert!(!has_cjk(text), "英文清单里留着汉字：{text:?}");
             }
         }
     });

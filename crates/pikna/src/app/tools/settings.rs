@@ -184,7 +184,11 @@ fn nodes() -> Vec<Node> {
                     }
                 }
             }
-            Page::Keys => nodes.extend(GROUPS.iter().map(|&(title, _)| Node::Group(page, title))),
+            Page::Keys => nodes.extend(
+                GROUPS
+                    .iter()
+                    .map(|&(title, _)| Node::Group(page, title.tr())),
+            ),
             Page::Tools | Page::Defaults => {}
         }
     }
@@ -461,7 +465,8 @@ impl State {
     fn key_rows(&self, only: Option<&str>) -> Vec<Row> {
         let mut rows = Vec::new();
         for (title, actions) in GROUPS {
-            if only.is_some_and(|g| g != *title) {
+            let title = title.tr();
+            if only.is_some_and(|g| g != title) {
                 continue;
             }
             let start = rows.len();
@@ -472,7 +477,7 @@ impl State {
                 let Some(k) = command_slot(*action) else {
                     continue;
                 };
-                let mut haystacks = vec![action.about(), action.name(), *title];
+                let mut haystacks = vec![action.about(), action.name(), title];
                 haystacks.extend(self.bound[k].iter().map(String::as_str));
                 if self.found_in(&haystacks) {
                     rows.push(Row::Entry(k));

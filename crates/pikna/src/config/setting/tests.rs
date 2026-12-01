@@ -2,7 +2,8 @@ use std::fs;
 use std::path::PathBuf;
 
 use super::*;
-use crate::i18n::Lang;
+use crate::i18n::tests::has_cjk;
+use crate::i18n::{with_lang, Lang};
 
 fn set_op(name: &str, value: &str) -> Op {
     Op::set(name, value)
@@ -1008,4 +1009,73 @@ fn every_setting_round_trips_through_set_and_get() {
         assert_eq!(shown, raw, "{}", setting.name());
         assert_eq!(setting.parse(&shown).unwrap(), setting.current(&config));
     }
+}
+
+// ---------- 英文 ----------
+
+#[test]
+fn every_setting_reads_in_english_without_chinese_left_over() {
+    with_lang(Lang::En, || {
+        for setting in Setting::ALL {
+            for text in [setting.group(), setting.label(), setting.about()] {
+                assert!(!has_cjk(text), "{}：{text}", setting.name());
+            }
+        }
+        let listed = list(&cfg(
+            "[window]\non_top = true\n[keys]\n\"Q\" = \"\"\n[[tool]]\nrun = \"x\"\n",
+        ));
+        let left: Vec<&str> = listed.lines().filter(|l| has_cjk(l)).collect();
+        assert!(left.is_empty(), "{left:#?}");
+        assert!(listed.contains("(default "), "{listed}");
+        assert!(listed.contains("External tools:"), "{listed}");
+    });
+}
+
+#[test]
+fn every_way_a_set_or_get_can_fail_is_explained_in_english_too() {
+    with_lang(Lang::En, || {
+        let ops = [
+            set_op("nope", "1"),
+            set_op("window.on_top", "maybe"),
+            set_op("window.corner_reach", "x"),
+            set_op("window.corner_reach", "999"),
+            set_op("view.background", "red"),
+            set_op("slideshow.interval", "x"),
+            set_op("slideshow.interval", "99999"),
+            set_op("view.open_zoom", "huge"),
+            set_op("view.pick_format", "x"),
+            set_op("files.rename_ext", "x"),
+            set_op("ocr.engine", "x"),
+            set_op("ui.language", "fr"),
+            set_op("keys.", "next"),
+            set_op("keys.Banana", "next"),
+            set_op("keys.X", "nope"),
+            set_op("tool.0.run", "x"),
+            set_op("tool.9.run", "x"),
+            set_op("tool.x.run", "x"),
+            set_op("tool.1.colour", "x"),
+            set_op("tool.1.run", ""),
+            set_op("tool.2.name", "x"),
+            set_op("tool.1", "x"),
+            Op::unset("tool.1.run"),
+            Op::unset("tool.5"),
+            Op::unset("nope"),
+        ];
+        let mut seen = 0;
+        for op in ops {
+            if let Err(why) = apply("", &[op]) {
+                seen += 1;
+                assert!(!has_cjk(&why), "{why}");
+            }
+        }
+        assert!(seen >= 20, "{seen}");
+        let config = Config::default();
+        for name in ["nope", "tool.1", "tool.1.name", "on_top", "keys."] {
+            let why = get(&config, name).unwrap_err();
+            assert!(!has_cjk(&why), "{why}");
+        }
+        // 只写了设置名的最后一段：猜它是哪一个
+        let why = get(&config, "on_top").unwrap_err();
+        assert!(why.contains(", did you mean window.on_top? ("), "{why}");
+    });
 }

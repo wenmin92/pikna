@@ -1,11 +1,28 @@
 use super::*;
 
-/// 有没有汉字（英文界面里不许有）。
-pub(crate) fn has_han(text: &str) -> bool {
+/// 有没有汉字或中文才用的标点（英文界面里都不许有）：全角的冒号、括号、逗号混进英文句子，
+/// 和汉字一样露馅。中文排版里的弯引号 “”、省略号、间隔号英文里也用，不算。
+/// （`tools/i18n/migrate.py` 里的 `HAN` 是同一份范围。）
+pub(crate) fn has_cjk(text: &str) -> bool {
     text.chars().any(|c| {
         ('\u{3400}'..='\u{4dbf}').contains(&c)
             || ('\u{4e00}'..='\u{9fff}').contains(&c)
             || ('\u{f900}'..='\u{faff}').contains(&c)
+            || matches!(
+                c,
+                '\u{3001}'
+                    | '\u{3002}'
+                    | '\u{3008}'..='\u{3011}'
+                    | '\u{3014}'..='\u{301b}'
+                    | '\u{ff01}'
+                    | '\u{ff08}'
+                    | '\u{ff09}'
+                    | '\u{ff0c}'
+                    | '\u{ff1a}'
+                    | '\u{ff1b}'
+                    | '\u{ff1f}'
+                    | '\u{ff5e}'
+            )
     })
 }
 
@@ -24,6 +41,7 @@ fn tsv_entries() -> Vec<(String, String)> {
                 Some('\\') => out.push('\\'),
                 Some('n') => out.push('\n'),
                 Some('t') => out.push('\t'),
+                Some('#') => out.push('#'),
                 other => panic!("不认识的转义：{other:?}"),
             }
         }
@@ -115,9 +133,9 @@ fn a_language_is_named_in_itself_whatever_the_interface_language_is() {
     with_lang(Lang::En, || {
         for pref in Pref::ALL {
             if pref != Pref::Fixed(Lang::Zh) {
-                assert!(!has_han(pref.label()), "{pref:?}：{}", pref.label());
+                assert!(!has_cjk(pref.label()), "{pref:?}：{}", pref.label());
             }
-            assert!(!has_han(pref.about()), "{pref:?}：{}", pref.about());
+            assert!(!has_cjk(pref.about()), "{pref:?}：{}", pref.about());
         }
     });
 }
@@ -324,10 +342,10 @@ fn the_embedded_pack_gives_back_every_translation_in_the_tsv() {
 fn every_original_is_chinese_and_no_translation_is() {
     for (key, value) in tsv_entries() {
         assert!(
-            has_han(&key),
+            has_cjk(&key),
             "原文里没有汉字（是不是写成了译文？）：{key:?}"
         );
-        assert!(!has_han(&value), "译文里留着汉字：{key:?} → {value:?}");
+        assert!(!has_cjk(&value), "译文里留着汉字：{key:?} → {value:?}");
     }
 }
 

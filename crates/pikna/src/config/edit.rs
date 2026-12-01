@@ -14,6 +14,7 @@
 use std::ops::Range;
 
 use super::toml::{self, Doc, Value};
+use crate::i18n::tr_fmt;
 
 /// 设置所在的地方。
 #[derive(Clone, Copy, Debug)]
@@ -146,7 +147,10 @@ fn body_range(doc: &Doc, text: &str, t: usize) -> Range<usize> {
 }
 
 fn missing_tool(line: usize) -> String {
-    format!("配置文件里第 {line} 行已经没有 [[tool]] 了（文件刚被改过？）")
+    tr_fmt!(
+        "配置文件里第 {line} 行已经没有 [[tool]] 了（文件刚被改过？）",
+        line = line
+    )
 }
 
 /// 把 `at` 设成 `value`，返回改后的整份文本。

@@ -167,7 +167,7 @@ fn it_opens_with_the_commands_grouped_and_a_command_selected() {
     assert_eq!(tool.form.focused(), Some(QUERY), "打开就能键入");
     // 每个组一个标题，组的先后就是命令表里的先后
     let headings: Vec<&str> = rows.iter().filter(|r| r.2).map(|r| r.0.as_str()).collect();
-    let expected: Vec<&str> = GROUPS.iter().map(|(g, _)| *g).collect();
+    let expected: Vec<&str> = GROUPS.iter().map(|(g, _)| g.tr()).collect();
     assert_eq!(headings, expected);
     // 没有最近用过的，就没有那一栏
     assert!(!headings.contains(&"最近用过"));

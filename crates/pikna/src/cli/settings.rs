@@ -106,7 +106,7 @@ pub(super) fn execute(cmd: ConfigCmd, settings: &mut Settings) -> Output {
         }
         ConfigCmd::Path => match settings.config_path() {
             Some(path) => Output::said(format!("{}\n", path.display())),
-            None => Output::failed(config::NO_CONFIG_DIR),
+            None => Output::failed(config::NO_CONFIG_DIR.tr()),
         },
         ConfigCmd::List => {
             let (_, problems) = Keymap::from_config(&settings.config);
@@ -157,7 +157,7 @@ fn saved_note(settings: &Settings, changed: bool) -> String {
 /// 用文本编辑器打开配置文件；还没有就先建一份带说明的。
 fn edit(settings: &Settings) -> Output {
     let Some(path) = settings.config_path() else {
-        return Output::failed(config::NO_CONFIG_DIR);
+        return Output::failed(config::NO_CONFIG_DIR.tr());
     };
     if let Err(e) = config::create_if_missing(path, &keymap::template()) {
         return Output::failed(&format!("无法创建 {}：{e}", path.display()));

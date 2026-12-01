@@ -5,3 +5,9 @@
 crates/pikna/src/guide.rs
 crates/pikna/src/i18n.rs
 crates/pikna/src/i18n/system.rs
+crates/pikna/src/keymap.rs
+crates/pikna/src/config/mod.rs
+crates/pikna/src/config/setting.rs
+crates/pikna/src/config/toml.rs
+crates/pikna/src/config/edit.rs
+crates/pikna/src/config/state.rs

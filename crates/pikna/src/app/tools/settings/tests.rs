@@ -1315,7 +1315,11 @@ fn a_search_looks_in_the_description_the_command_name_the_group_and_the_keys() {
     assert_eq!(names(&rig), [Action::FrameNext.about()]);
     // 组名：整组都在
     rig.search("滤镜与调色");
-    let group = GROUPS.iter().find(|(t, _)| *t == "滤镜与调色").unwrap().1;
+    let group = GROUPS
+        .iter()
+        .find(|(t, _)| t.tr() == "滤镜与调色")
+        .unwrap()
+        .1;
     assert_eq!(names(&rig).len(), group.len());
     // 现在绑的按键
     rig.search("PageDown");
@@ -1569,7 +1573,7 @@ fn choosing_a_group_lists_only_that_group_without_its_heading() {
 
     // 快捷键页一样
     let (title, actions) = GROUPS[1];
-    rig.node(Node::Group(Page::Keys, title));
+    rig.node(Node::Group(Page::Keys, title.tr()));
     assert!(rig.headings().is_empty());
     let got: Vec<String> = rig.rows().into_iter().map(|(_, name)| name).collect();
     let want: Vec<String> = actions.iter().map(|a| a.about().to_string()).collect();
@@ -1633,7 +1637,7 @@ fn a_search_writes_the_hits_beside_each_node_and_dims_the_nodes_without_any() {
     assert_eq!(hint_of("外部工具", 0), "");
     // 页的命中数是它各组命中数的和
     for (title, _) in GROUPS {
-        assert_eq!(hint_of(title, 1), "");
+        assert_eq!(hint_of(title.tr(), 1), "");
     }
     // 清掉搜索，命中数与变暗都没了，选中的节点不动
     let node = rig.state().node();
@@ -1681,7 +1685,7 @@ fn a_search_with_nothing_here_jumps_to_the_first_node_that_has_something() {
 
     // 快捷键页某一组里没有：树里排在前面的节点优先，整页比其中一组更靠前
     let mut rig = Rig::new("");
-    rig.node(Node::Group(Page::Keys, GROUPS[0].0));
+    rig.node(Node::Group(Page::Keys, GROUPS[0].0.tr()));
     rig.search("blur");
     assert_eq!(rig.state().node(), Node::Page(Page::Keys));
     assert_eq!(rig.selected(), command_index(Action::Blur));
@@ -1694,9 +1698,12 @@ fn a_search_with_nothing_here_jumps_to_the_first_node_that_has_something() {
 
     // 哪儿都没有：留在原处，列表说没有匹配的
     let mut rig = Rig::new("");
-    rig.node(Node::Group(Page::Keys, GROUPS[0].0));
+    rig.node(Node::Group(Page::Keys, GROUPS[0].0.tr()));
     rig.search("zzz不存在");
-    assert_eq!(rig.state().node(), Node::Group(Page::Keys, GROUPS[0].0));
+    assert_eq!(
+        rig.state().node(),
+        Node::Group(Page::Keys, GROUPS[0].0.tr())
+    );
     assert_eq!(rig.rows(), [(true, "没有匹配的命令".to_string())]);
     assert!(rig.nav().iter().all(|(_, _, dim, _)| *dim));
 }

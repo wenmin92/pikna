@@ -88,7 +88,8 @@ fn make_pack(lang: &str, tsv: &str) -> Vec<u8> {
     pack
 }
 
-/// `\\`、`\n`、`\t` 还原成本来的字符；别的反斜杠写法是笔误，停下来。
+/// `\\`、`\n`、`\t`、`\#` 还原成本来的字符；别的反斜杠写法是笔误，停下来。
+/// （原文本身以 `#` 开头时，行首要写 `\#`，不然整行被当成注释。）
 fn unescape(text: &str, at: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars();
@@ -101,6 +102,7 @@ fn unescape(text: &str, at: &str) -> String {
             Some('\\') => out.push('\\'),
             Some('n') => out.push('\n'),
             Some('t') => out.push('\t'),
+            Some('#') => out.push('#'),
             other => panic!("{at}：不认识的转义 \\{}", other.unwrap_or(' ')),
         }
     }

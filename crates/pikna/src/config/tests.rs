@@ -1,7 +1,8 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
-use crate::i18n::Lang;
+use crate::i18n::tests::has_cjk;
+use crate::i18n::{with_lang, Lang};
 
 // ---------- 读配置 ----------
 
@@ -860,4 +861,136 @@ fn without_paths_nothing_is_read_or_written() {
     settings.save_state();
     assert!(!settings.reload_config());
     assert!(settings.config_path().is_none());
+}
+
+// ---------- 问题的说法随语言 ----------
+
+#[test]
+fn the_line_prefix_of_a_problem_reads_back_in_every_language() {
+    for lang in [Lang::Zh, Lang::En] {
+        with_lang(lang, || {
+            for what in ["甲", "甲：乙", "第 7 行：丙", " 开头有空格", ""] {
+                let problem = at_line(42, what);
+                assert_eq!(split_at_line(&problem), Some((42, what)), "{problem}");
+            }
+            assert_eq!(split_at_line("读不了配置文件 x"), None);
+            assert_eq!(split_at_line("Cannot read x"), None);
+            assert_eq!(split_at_line("第 x 行：甲"), None);
+        });
+    }
+    with_lang(Lang::En, || assert_eq!(at_line(3, "x"), "Line 3: x"));
+}
+
+#[test]
+fn every_kind_of_problem_in_a_config_file_is_reported_in_english_too() {
+    // 每一类问题都来几处：不认识的、类型不对的、越界的、写法不对的、TOML 本身的语法错误
+    let text = r##"
+bogus = 1
+single_instance = "yes"
+[window]
+on_top = "x"
+corner_reach = "x"
+corner_reach = 999
+corner_reach = 1.5
+bogus = 1
+[ui]
+language = "fr"
+font_size = 99
+toolbar_delay = "x"
+bogus = 1
+[view]
+background = "red"
+background = 5
+border_width = 99
+open_zoom = "huge"
+pick_format = "x"
+diff_gain = 0
+bogus = 1
+[browse]
+preload_max = 0
+bogus = 1
+[cache]
+size = 1
+thumbs = 1
+bogus = 1
+[edit]
+undo_steps = 0
+undo_memory = 1
+bogus = 1
+[files]
+rename_start = -1
+rename_digits = 99
+rename_ext = "x"
+bogus = 1
+[slideshow]
+interval = "x"
+interval = 99999
+bogus = 1
+[ocr]
+engine = "x"
+bogus = 1
+[pin]
+opacity = 1
+bogus = 1
+[default_app]
+formats = 5
+bogus = 1
+[[tool]]
+name = "x"
+bogus = 1
+[[tool]]
+run = 5
+[tool]
+run = "x"
+[[window]]
+[keys]
+Ctrl = "x"
+[nonsense]
+[[nonsense]]
+[window]
+[cache
+a = 1 2
+a
+a =
+a = foo
+a = 1.2.3
+a = {x = 1}
+a = [[[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]]]
+a = [1 2]
+a = [1
+a = "x
+a = "\q"
+a = "\uZZ"
+a = "\ud800"
+a = """x"""
+"##;
+    let cfg = Config::parse(text);
+    assert!(cfg.problems.len() >= 40, "{:#?}", cfg.problems);
+    with_lang(Lang::En, || {
+        let (_, problems) = crate::keymap::Keymap::from_config(&Config::parse(text));
+        assert!(problems.len() >= 40, "{problems:#?}");
+        let left: Vec<&String> = problems.iter().filter(|p| has_cjk(p)).collect();
+        assert!(left.is_empty(), "{left:#?}");
+        assert!(
+            problems.iter().all(|p| p.starts_with("Line ")),
+            "{problems:#?}"
+        );
+    });
+}
+
+#[test]
+fn the_state_file_header_and_the_missing_config_dir_read_in_english() {
+    with_lang(Lang::En, || {
+        assert!(!has_cjk(NO_CONFIG_DIR.tr()));
+        let dir = TempDir::new("state-en");
+        let mut settings = Settings::open(Some(dir.paths()));
+        settings.state.info = true;
+        settings.save_state();
+        let text = fs::read_to_string(&dir.paths().state).unwrap();
+        assert!(text.starts_with("# State that pikna keeps"), "{text}");
+        assert!(!has_cjk(&text), "{text}");
+        let mut none = Settings::open(None);
+        let why = none.change(&[]).unwrap_err();
+        assert_eq!(why, NO_CONFIG_DIR.tr());
+    });
 }

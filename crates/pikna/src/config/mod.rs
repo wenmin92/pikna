@@ -23,7 +23,7 @@ use std::time::{Duration, SystemTime};
 pub use state::{ColorPrefs, ConvertPrefs, ExportPrefs, JpegPrefs, State};
 
 use self::toml::{Entry, Value};
-use crate::i18n::{self, tr_fmt, Pref};
+use crate::i18n::{self, n_, tr, tr_fmt, Msg, Pref};
 use crate::ocr::{self, langs, Engine};
 use crate::pick::Format as PickFormat;
 use crate::pin;
@@ -35,8 +35,8 @@ use crate::view::OpenZoom;
 pub const MAX_TOOLS: usize = 8;
 
 /// 找不到存放配置的位置时的说明。
-pub const NO_CONFIG_DIR: &str = "找不到存放配置的位置（没有 HOME 或 APPDATA？），\
-                                 可以用环境变量 PIKNA_CONFIG_DIR 指定一个文件夹";
+pub const NO_CONFIG_DIR: Msg = n_("找不到存放配置的位置（没有 HOME 或 APPDATA？），\
+                                 可以用环境变量 PIKNA_CONFIG_DIR 指定一个文件夹");
 
 /// `[keys]` 里的一条：想绑定的按键或鼠标动作，和要执行的命令（空串表示取消默认绑定）。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -218,6 +218,21 @@ pub const DEFAULT_RENAME_START: u32 = batch::DEFAULT_START;
 pub const DEFAULT_RENAME_DIGITS: u32 = batch::DEFAULT_DIGITS;
 pub const DEFAULT_SLIDESHOW_FULLSCREEN: bool = true;
 
+/// 给一条问题加上“第 N 行”的开头。
+pub(crate) fn at_line(line: usize, what: &str) -> String {
+    tr_fmt!("第 {line} 行：{what}", line = line, what = what)
+}
+
+/// [`at_line`] 的逆运算：拆出行号与后面的话；没有行号的问题（比如读不了文件）是 `None`。
+/// 开头怎么写要问当前语言的模板，别在这里写死“第”字：译成别的语言之后两边才对得上。
+pub(crate) fn split_at_line(problem: &str) -> Option<(usize, &str)> {
+    let template = tr("第 {line} 行：{what}");
+    let (before, rest) = template.split_once("{line}")?;
+    let (between, _) = rest.split_once("{what}")?;
+    let (digits, what) = problem.strip_prefix(before)?.split_once(between)?;
+    Some((digits.parse().ok()?, what))
+}
+
 /// 收集问题：先带着行号攒着，最后按行号排好、写成一句话。
 #[derive(Default)]
 struct Problems(Vec<(usize, String)>);
@@ -238,10 +253,11 @@ impl Problems {
         if got.is_none() {
             self.add(
                 entry.line,
-                format!(
-                    "“{}”应该是{kind}，这里写的是{}",
-                    entry.key,
-                    entry.value.kind()
+                tr_fmt!(
+                    "“{entry}”应该是{kind}，这里写的是{arg1}",
+                    entry = entry.key,
+                    arg1 = entry.value.kind(),
+                    kind = kind
                 ),
             );
         }
@@ -258,7 +274,7 @@ impl Problems {
         let Value::Int(n) = entry.value else {
             self.add(
                 entry.line,
-                format!(
+                tr_fmt!(
                     "“{}”应该是整数，这里写的是{}",
                     entry.key,
                     entry.value.kind()
@@ -271,10 +287,12 @@ impl Problems {
         }
         self.add(
             entry.line,
-            format!(
-                "{what} {n} 不合适，应在 {}～{} 之间",
-                range.start(),
-                range.end()
+            tr_fmt!(
+                "{what} {n} 不合适，应在 {range}～{arg1} 之间",
+                range = range.start(),
+                arg1 = range.end(),
+                what = what,
+                n = n
             ),
         );
         None
@@ -284,7 +302,7 @@ impl Problems {
         self.0.sort_by_key(|(line, _)| *line);
         self.0
             .into_iter()
-            .map(|(line, what)| format!("第 {line} 行：{what}"))
+            .map(|(line, what)| at_line(line, &what))
             .collect()
     }
 }
@@ -319,11 +337,11 @@ impl Config {
         for e in &doc.root().entries {
             match e.key.as_str() {
                 "single_instance" => {
-                    if let Some(v) = problems.want(e, "true 或 false", Value::as_bool) {
+                    if let Some(v) = problems.want(e, tr("true 或 false"), Value::as_bool) {
                         cfg.single_instance = v;
                     }
                 }
-                other => problems.add(e.line, format!("不认识的设置“{other}”")),
+                other => problems.add(e.line, tr_fmt!("不认识的设置“{other}”", other = other)),
             }
         }
 
@@ -352,15 +370,22 @@ impl Config {
                 ("tool", true) => cfg.read_tool(table, &mut problems),
                 ("tool", false) => problems.add(
                     table.line,
-                    "外部工具要写成 [[tool]]（两层方括号，每个工具一段）",
+                    tr("外部工具要写成 [[tool]]（两层方括号，每个工具一段）"),
                 ),
                 (
                     name @ ("view" | "slideshow" | "window" | "ui" | "browse" | "cache" | "edit"
                     | "files" | "default_app" | "ocr" | "pin" | "keys"),
                     true,
-                ) => problems.add(table.line, format!("应写成 [{name}]（一层方括号）")),
-                (name, true) => problems.add(table.line, format!("不认识的 [[{name}]]")),
-                (name, false) => problems.add(table.line, format!("不认识的 [{name}]")),
+                ) => problems.add(
+                    table.line,
+                    tr_fmt!("应写成 [{name}]（一层方括号）", name = name),
+                ),
+                (name, true) => {
+                    problems.add(table.line, tr_fmt!("不认识的 [[{name}]]", name = name))
+                }
+                (name, false) => {
+                    problems.add(table.line, tr_fmt!("不认识的 [{name}]", name = name))
+                }
             }
         }
         cfg.problems = problems.finish();
@@ -373,26 +398,27 @@ impl Config {
                 "background" => &mut self.background,
                 "border" => &mut self.border,
                 "border_width" => {
-                    self.border_width = problems.whole(e, "边框宽度", &BORDER_WIDTH);
+                    self.border_width = problems.whole(e, tr("边框宽度"), &BORDER_WIDTH);
                     continue;
                 }
                 "zoom_step" => {
-                    self.zoom_step = problems.whole(e, "滚轮每格缩放的百分比", &ZOOM_STEP);
+                    self.zoom_step = problems.whole(e, tr("滚轮每格缩放的百分比"), &ZOOM_STEP);
                     continue;
                 }
                 "pan_step" => {
-                    self.pan_step = problems.whole(e, "键盘平移一下看窗口的百分比", &PAN_STEP);
+                    self.pan_step = problems.whole(e, tr("键盘平移一下看窗口的百分比"), &PAN_STEP);
                     continue;
                 }
                 "open_zoom" => {
-                    if let Some(text) = problems.want(e, "字符串", Value::as_str) {
+                    if let Some(text) = problems.want(e, tr("字符串"), Value::as_str) {
                         match OpenZoom::from_key(text) {
                             Some(mode) => self.open_zoom = Some(mode),
                             None => problems.add(
                                 e.line,
-                                format!(
+                                tr_fmt!(
                                     "[view] open_zoom：“{text}”不是打开时的缩放方式，\
-                                     应写 auto、actual、fit、fit-width、fit-height、fill 或 keep"
+                                     应写 auto、actual、fit、fit-width、fit-height、fill 或 keep",
+                                    text = text
                                 ),
                             ),
                         }
@@ -400,14 +426,15 @@ impl Config {
                     continue;
                 }
                 "pick_format" => {
-                    if let Some(text) = problems.want(e, "字符串", Value::as_str) {
+                    if let Some(text) = problems.want(e, tr("字符串"), Value::as_str) {
                         match PickFormat::from_key(text) {
                             Some(format) => self.pick_format = Some(format),
                             None => problems.add(
                                 e.line,
-                                format!(
+                                tr_fmt!(
                                     "[view] pick_format：“{text}”不是颜色值的写法，\
-                                     应写 hex、rgb、hsl、hsv 或 cmyk"
+                                     应写 hex、rgb、hsl、hsv 或 cmyk",
+                                    text = text
                                 ),
                             ),
                         }
@@ -415,28 +442,34 @@ impl Config {
                     continue;
                 }
                 "channel_color" => {
-                    if let Some(v) = problems.want(e, "true 或 false", Value::as_bool) {
+                    if let Some(v) = problems.want(e, tr("true 或 false"), Value::as_bool) {
                         self.channel_color = Some(v);
                     }
                     continue;
                 }
                 "diff_gain" => {
-                    self.diff_gain = problems.whole(e, "差异的放大倍数", &DIFF_GAIN);
+                    self.diff_gain = problems.whole(e, tr("差异的放大倍数"), &DIFF_GAIN);
                     continue;
                 }
                 other => {
-                    problems.add(e.line, format!("[view] 里不认识的设置“{other}”"));
+                    problems.add(
+                        e.line,
+                        tr_fmt!("[view] 里不认识的设置“{other}”", other = other),
+                    );
                     continue;
                 }
             };
-            let Some(text) = problems.want(e, "颜色字符串", Value::as_str) else {
+            let Some(text) = problems.want(e, tr("颜色字符串"), Value::as_str) else {
                 continue;
             };
             match parse_color(text) {
                 Some(color) => *slot = Some(color),
                 None => problems.add(
                     e.line,
-                    format!("“{text}”不是颜色，应写成 \"#rrggbb\" 或 \"#rgb\""),
+                    tr_fmt!(
+                        "“{text}”不是颜色，应写成 \"#rrggbb\" 或 \"#rgb\"",
+                        text = text
+                    ),
                 ),
             }
         }
@@ -448,15 +481,19 @@ impl Config {
                 "on_top" => &mut self.on_top,
                 "corner_zoom" => &mut self.corner_zoom,
                 "corner_reach" => {
-                    self.corner_reach = problems.whole(e, "拖角的判定范围（像素）", &CORNER_REACH);
+                    self.corner_reach =
+                        problems.whole(e, tr("拖角的判定范围（像素）"), &CORNER_REACH);
                     continue;
                 }
                 other => {
-                    problems.add(e.line, format!("[window] 里不认识的设置“{other}”"));
+                    problems.add(
+                        e.line,
+                        tr_fmt!("[window] 里不认识的设置“{other}”", other = other),
+                    );
                     continue;
                 }
             };
-            if let Some(v) = problems.want(e, "true 或 false", Value::as_bool) {
+            if let Some(v) = problems.want(e, tr("true 或 false"), Value::as_bool) {
                 *slot = Some(v);
             }
         }
@@ -466,25 +503,25 @@ impl Config {
         for e in &table.entries {
             let slot = match e.key.as_str() {
                 "font_size" => {
-                    self.font_size = problems.whole(e, "字号", &FONT_SIZE);
+                    self.font_size = problems.whole(e, tr("字号"), &FONT_SIZE);
                     continue;
                 }
                 "toolbar_delay" => {
                     self.toolbar_delay =
-                        problems.whole(e, "工具栏收起前的等待（毫秒）", &HIDE_DELAY_MS);
+                        problems.whole(e, tr("工具栏收起前的等待（毫秒）"), &HIDE_DELAY_MS);
                     continue;
                 }
                 "navigator_delay" => {
                     self.navigator_delay =
-                        problems.whole(e, "导航小窗收起前的等待（毫秒）", &HIDE_DELAY_MS);
+                        problems.whole(e, tr("导航小窗收起前的等待（毫秒）"), &HIDE_DELAY_MS);
                     continue;
                 }
                 "flash_time" => {
-                    self.flash_time = problems.whole(e, "提示停留时间的倍数（%）", &FLASH_TIME);
+                    self.flash_time = problems.whole(e, tr("提示停留时间的倍数（%）"), &FLASH_TIME);
                     continue;
                 }
                 "language" => {
-                    if let Some(text) = problems.want(e, "字符串", Value::as_str) {
+                    if let Some(text) = problems.want(e, tr("字符串"), Value::as_str) {
                         match Pref::from_key(text) {
                             Some(pref) => self.language = Some(pref),
                             None => problems.add(
@@ -499,12 +536,12 @@ impl Config {
                     continue;
                 }
                 "strip_size" => {
-                    self.strip_size = problems.whole(e, "缩略图的最长边（像素）", &STRIP_SIZE);
+                    self.strip_size = problems.whole(e, tr("缩略图的最长边（像素）"), &STRIP_SIZE);
                     continue;
                 }
                 "gallery_size" => {
                     self.gallery_size =
-                        problems.whole(e, "画廊缩略图的最长边（像素）", &GALLERY_SIZE);
+                        problems.whole(e, tr("画廊缩略图的最长边（像素）"), &GALLERY_SIZE);
                     continue;
                 }
                 "toolbar" => &mut self.toolbar,
@@ -512,11 +549,14 @@ impl Config {
                 "strip" => &mut self.strip,
                 "gallery_names" => &mut self.gallery_names,
                 other => {
-                    problems.add(e.line, format!("[ui] 里不认识的设置“{other}”"));
+                    problems.add(
+                        e.line,
+                        tr_fmt!("[ui] 里不认识的设置“{other}”", other = other),
+                    );
                     continue;
                 }
             };
-            if let Some(v) = problems.want(e, "true 或 false", Value::as_bool) {
+            if let Some(v) = problems.want(e, tr("true 或 false"), Value::as_bool) {
                 *slot = Some(v);
             }
         }
@@ -528,15 +568,19 @@ impl Config {
                 "wrap" => &mut self.wrap,
                 "preload" => &mut self.preload,
                 "preload_max" => {
-                    self.preload_max = problems.whole(e, "不预读的文件大小（MB）", &PRELOAD_MAX_MB);
+                    self.preload_max =
+                        problems.whole(e, tr("不预读的文件大小（MB）"), &PRELOAD_MAX_MB);
                     continue;
                 }
                 other => {
-                    problems.add(e.line, format!("[browse] 里不认识的设置“{other}”"));
+                    problems.add(
+                        e.line,
+                        tr_fmt!("[browse] 里不认识的设置“{other}”", other = other),
+                    );
                     continue;
                 }
             };
-            if let Some(v) = problems.want(e, "true 或 false", Value::as_bool) {
+            if let Some(v) = problems.want(e, tr("true 或 false"), Value::as_bool) {
                 *slot = Some(v);
             }
         }
@@ -545,12 +589,15 @@ impl Config {
     fn read_cache(&mut self, table: &toml::Table, problems: &mut Problems) {
         for e in &table.entries {
             match e.key.as_str() {
-                "size" => self.cache_mb = problems.whole(e, "缓存上限（MB）", &CACHE_MB),
+                "size" => self.cache_mb = problems.whole(e, tr("缓存上限（MB）"), &CACHE_MB),
                 "thumbs" => {
                     self.thumb_cache_mb =
-                        problems.whole(e, "缩略图缓存上限（MB）", &THUMB_CACHE_MB);
+                        problems.whole(e, tr("缩略图缓存上限（MB）"), &THUMB_CACHE_MB);
                 }
-                other => problems.add(e.line, format!("[cache] 里不认识的设置“{other}”")),
+                other => problems.add(
+                    e.line,
+                    tr_fmt!("[cache] 里不认识的设置“{other}”", other = other),
+                ),
             }
         }
     }
@@ -559,22 +606,25 @@ impl Config {
         for e in &table.entries {
             match e.key.as_str() {
                 "undo_steps" => {
-                    self.undo_steps = problems.whole(e, "撤销的步数", &UNDO_STEPS);
+                    self.undo_steps = problems.whole(e, tr("撤销的步数"), &UNDO_STEPS);
                 }
                 "undo_memory" => {
-                    self.undo_memory = problems.whole(e, "撤销占内存的上限（MB）", &UNDO_MB);
+                    self.undo_memory = problems.whole(e, tr("撤销占内存的上限（MB）"), &UNDO_MB);
                 }
                 "dock_panels" => {
-                    if let Some(v) = problems.want(e, "true 或 false", Value::as_bool) {
+                    if let Some(v) = problems.want(e, tr("true 或 false"), Value::as_bool) {
                         self.edit_dock = Some(v);
                     }
                 }
                 "status_bar" => {
-                    if let Some(v) = problems.want(e, "true 或 false", Value::as_bool) {
+                    if let Some(v) = problems.want(e, tr("true 或 false"), Value::as_bool) {
                         self.edit_status = Some(v);
                     }
                 }
-                other => problems.add(e.line, format!("[edit] 里不认识的设置“{other}”")),
+                other => problems.add(
+                    e.line,
+                    tr_fmt!("[edit] 里不认识的设置“{other}”", other = other),
+                ),
             }
         }
     }
@@ -583,43 +633,50 @@ impl Config {
         for e in &table.entries {
             match e.key.as_str() {
                 "paste_path" => {
-                    if let Some(v) = problems.want(e, "true 或 false", Value::as_bool) {
+                    if let Some(v) = problems.want(e, tr("true 或 false"), Value::as_bool) {
                         self.paste_path = Some(v);
                     }
                 }
                 "rename_pattern" => {
-                    let Some(text) = problems.want(e, "字符串", Value::as_str) else {
+                    let Some(text) = problems.want(e, tr("字符串"), Value::as_str) else {
                         continue;
                     };
                     match batch::check_pattern(text) {
                         Ok(()) => self.rename_pattern = Some(text.trim().to_string()),
                         Err(why) => {
-                            problems.add(e.line, format!("[files] rename_pattern：{why}"));
+                            problems
+                                .add(e.line, tr_fmt!("[files] rename_pattern：{why}", why = why));
                         }
                     }
                 }
                 "rename_start" => {
-                    self.rename_start = problems.whole(e, "批量重命名的起始序号", &RENAME_START);
+                    self.rename_start =
+                        problems.whole(e, tr("批量重命名的起始序号"), &RENAME_START);
                 }
                 "rename_digits" => {
-                    self.rename_digits = problems.whole(e, "批量重命名的序号位数", &RENAME_DIGITS);
+                    self.rename_digits =
+                        problems.whole(e, tr("批量重命名的序号位数"), &RENAME_DIGITS);
                 }
                 "rename_ext" => {
-                    let Some(text) = problems.want(e, "字符串", Value::as_str) else {
+                    let Some(text) = problems.want(e, tr("字符串"), Value::as_str) else {
                         continue;
                     };
                     match ExtCase::parse(text) {
                         Some(case) => self.rename_ext = Some(case),
                         None => problems.add(
                             e.line,
-                            format!(
+                            tr_fmt!(
                                 "[files] rename_ext：“{text}”不是扩展名的写法，\
-                                 应写 keep、lower 或 upper"
+                                 应写 keep、lower 或 upper",
+                                text = text
                             ),
                         ),
                     }
                 }
-                other => problems.add(e.line, format!("[files] 里不认识的设置“{other}”")),
+                other => problems.add(
+                    e.line,
+                    tr_fmt!("[files] 里不认识的设置“{other}”", other = other),
+                ),
             }
         }
     }
@@ -641,16 +698,21 @@ impl Config {
         for e in &table.entries {
             match e.key.as_str() {
                 "formats" => {
-                    let Some(text) = problems.want(e, "格式表达式（字符串）", Value::as_str)
+                    let Some(text) = problems.want(e, tr("格式表达式（字符串）"), Value::as_str)
                     else {
                         continue;
                     };
                     match choice::parse(text) {
                         Ok(_) => self.default_formats = Some(choice::normalize(text)),
-                        Err(why) => problems.add(e.line, format!("[default_app] formats：{why}")),
+                        Err(why) => {
+                            problems.add(e.line, tr_fmt!("[default_app] formats：{why}", why = why))
+                        }
                     }
                 }
-                other => problems.add(e.line, format!("[default_app] 里不认识的设置“{other}”")),
+                other => problems.add(
+                    e.line,
+                    tr_fmt!("[default_app] 里不认识的设置“{other}”", other = other),
+                ),
             }
         }
     }
@@ -659,10 +721,10 @@ impl Config {
         for e in &table.entries {
             let key = e.key.as_str();
             if !matches!(key, "engine" | "languages" | "tesseract") {
-                problems.add(e.line, format!("[ocr] 里不认识的设置“{key}”"));
+                problems.add(e.line, tr_fmt!("[ocr] 里不认识的设置“{key}”", key = key));
                 continue;
             }
-            let Some(text) = problems.want(e, "字符串", Value::as_str) else {
+            let Some(text) = problems.want(e, tr("字符串"), Value::as_str) else {
                 continue;
             };
             match key {
@@ -670,14 +732,15 @@ impl Config {
                     Some(engine) => self.ocr_engine = Some(engine),
                     None => problems.add(
                         e.line,
-                        format!(
-                            "[ocr] engine：“{text}”不是识别引擎，应写 auto、system 或 tesseract"
+                        tr_fmt!(
+                            "[ocr] engine：“{text}”不是识别引擎，应写 auto、system 或 tesseract",
+                            text = text
                         ),
                     ),
                 },
                 "languages" => match langs::parse_list(text) {
                     Ok(list) => self.ocr_languages = Some(list),
-                    Err(why) => problems.add(e.line, format!("[ocr] languages：{why}")),
+                    Err(why) => problems.add(e.line, tr_fmt!("[ocr] languages：{why}", why = why)),
                 },
                 // 空串是“自己去找”
                 _ => {
@@ -702,17 +765,20 @@ impl Config {
         for e in &table.entries {
             let slot = match e.key.as_str() {
                 "opacity" => {
-                    self.pin_opacity = problems.whole(e, "贴图的不透明度", &PIN_OPACITY);
+                    self.pin_opacity = problems.whole(e, tr("贴图的不透明度"), &PIN_OPACITY);
                     continue;
                 }
                 "border" => &mut self.pin_border,
                 "on_top" => &mut self.pin_on_top,
                 other => {
-                    problems.add(e.line, format!("[pin] 里不认识的设置“{other}”"));
+                    problems.add(
+                        e.line,
+                        tr_fmt!("[pin] 里不认识的设置“{other}”", other = other),
+                    );
                     continue;
                 }
             };
-            if let Some(v) = problems.want(e, "true 或 false", Value::as_bool) {
+            if let Some(v) = problems.want(e, tr("true 或 false"), Value::as_bool) {
                 *slot = Some(v);
             }
         }
@@ -784,7 +850,7 @@ impl Config {
         for e in &table.entries {
             match e.key.as_str() {
                 "interval" => {
-                    let Some(secs) = problems.want(e, "秒数（数字）", Value::as_number)
+                    let Some(secs) = problems.want(e, tr("秒数（数字）"), Value::as_number)
                     else {
                         continue;
                     };
@@ -793,32 +859,36 @@ impl Config {
                     } else {
                         problems.add(
                             e.line,
-                            format!(
-                                "幻灯片每张停留 {secs} 秒不合适，应在 {}～{} 之间",
-                                SLIDESHOW_SECS.start(),
-                                SLIDESHOW_SECS.end()
+                            tr_fmt!(
+                                "幻灯片每张停留 {secs} 秒不合适，应在 {start}～{end} 之间",
+                                start = SLIDESHOW_SECS.start(),
+                                end = SLIDESHOW_SECS.end(),
+                                secs = secs
                             ),
                         );
                     }
                 }
                 "loop" => {
-                    if let Some(v) = problems.want(e, "true 或 false", Value::as_bool) {
+                    if let Some(v) = problems.want(e, tr("true 或 false"), Value::as_bool) {
                         self.slideshow_loop = Some(v);
                     }
                 }
                 "fullscreen" => {
-                    if let Some(v) = problems.want(e, "true 或 false", Value::as_bool) {
+                    if let Some(v) = problems.want(e, tr("true 或 false"), Value::as_bool) {
                         self.slideshow_fullscreen = Some(v);
                     }
                 }
-                other => problems.add(e.line, format!("[slideshow] 里不认识的设置“{other}”")),
+                other => problems.add(
+                    e.line,
+                    tr_fmt!("[slideshow] 里不认识的设置“{other}”", other = other),
+                ),
             }
         }
     }
 
     fn read_keys(&mut self, table: &toml::Table, problems: &mut Problems) {
         for e in &table.entries {
-            if let Some(command) = problems.want(e, "命令名（字符串）", Value::as_str) {
+            if let Some(command) = problems.want(e, tr("命令名（字符串）"), Value::as_str) {
                 self.keys.push(Binding {
                     trigger: e.key.clone(),
                     command: command.trim().to_string(),
@@ -838,25 +908,31 @@ impl Config {
                 "run" => &mut run,
                 "key" => &mut key,
                 other => {
-                    problems.add(e.line, format!("[[tool]] 里不认识的设置“{other}”"));
+                    problems.add(
+                        e.line,
+                        tr_fmt!("[[tool]] 里不认识的设置“{other}”", other = other),
+                    );
                     continue;
                 }
             };
             *slot = problems
-                .want(e, "字符串", Value::as_str)
+                .want(e, tr("字符串"), Value::as_str)
                 .map(str::to_string);
         }
         let Some(run) = run.filter(|r| !r.trim().is_empty()) else {
             problems.add(
                 table.line,
-                "[[tool]] 缺少 run（要执行的命令行），这一项被忽略",
+                tr("[[tool]] 缺少 run（要执行的命令行），这一项被忽略"),
             );
             return;
         };
         if self.tools.len() >= MAX_TOOLS {
             problems.add(
                 table.line,
-                format!("外部工具最多 {MAX_TOOLS} 个，这一项被忽略"),
+                tr_fmt!(
+                    "外部工具最多 {MAX_TOOLS} 个，这一项被忽略",
+                    MAX_TOOLS = MAX_TOOLS
+                ),
             );
             return;
         }
@@ -1017,7 +1093,10 @@ impl Settings {
     /// 把 `ops` 写进配置文件（只动要改的那几行，见 [`setting`]）并重新读一遍；
     /// 返回文件是不是真的变了。没有存放配置的位置、值不合适或写不进去，都说明为什么，不改文件。
     pub fn change(&mut self, ops: &[setting::Op]) -> Result<bool, String> {
-        let path = self.config_path().ok_or(NO_CONFIG_DIR)?.to_path_buf();
+        let path = self
+            .config_path()
+            .ok_or_else(|| NO_CONFIG_DIR.tr())?
+            .to_path_buf();
         let changed = setting::apply_to_file(&path, ops)?;
         if changed {
             self.reread_config();
@@ -1042,7 +1121,7 @@ impl Settings {
         }
         match write_atomically(&paths.state, &text) {
             Ok(()) => self.saved = text,
-            Err(e) => eprintln!("pikna: 保存状态失败：{e}"),
+            Err(e) => eprintln!("{}", tr_fmt!("pikna: 保存状态失败：{e}", e = e)),
         }
     }
 }
@@ -1053,7 +1132,11 @@ fn read_config(path: &Path) -> (Config, Option<SystemTime>) {
         Ok(bytes) => Config::parse(&String::from_utf8_lossy(&bytes)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Config::default(),
         Err(e) => Config {
-            problems: vec![format!("读不了配置文件 {}：{e}", path.display())],
+            problems: vec![tr_fmt!(
+                "读不了配置文件 {path}：{e}",
+                path = path.display(),
+                e = e
+            )],
             ..Config::default()
         },
     };

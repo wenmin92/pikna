@@ -16,6 +16,7 @@ use super::{Outcome, Tool};
 use crate::app::actions::disabled_reason;
 use crate::config::{ToolSpec, MAX_TOOLS};
 use crate::guide;
+use crate::i18n::n_;
 use crate::keymap::{Keymap, GROUPS};
 use crate::ui::form::layout::wrapped;
 use crate::ui::form::{Button, Event, Field, Form, Item, Role};
@@ -251,7 +252,8 @@ fn name_of(action: Action) -> String {
 /// 全部命令，按命令表的分组排好；`look` 是打开面板之前的现状（面板一开，大多数命令都会因“有面板开着”而灰掉）。
 pub(super) fn entries(look: &Look, keymap: &Keymap, tools: &[ToolSpec]) -> Vec<Entry> {
     let mut out = Vec::new();
-    for &(group, actions) in GROUPS {
+    for &(title, actions) in GROUPS {
+        let group = title.tr();
         for &action in actions {
             out.push(Entry::new(
                 action,
@@ -263,7 +265,7 @@ pub(super) fn entries(look: &Look, keymap: &Keymap, tools: &[ToolSpec]) -> Vec<E
             ));
         }
         // 固定的几档缩放排在“缩放与视图”的末尾：菜单的“缩放到”里有，但没有命令名可绑键
-        if group == "缩放与视图" {
+        if title == n_("缩放与视图") {
             for (n, zoom) in ZOOM_PRESETS.iter().enumerate() {
                 let percent = (zoom * 100.0).round() as i64;
                 out.push(Entry::new(

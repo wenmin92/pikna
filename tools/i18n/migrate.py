@@ -56,7 +56,13 @@ from pathlib import Path
 sys.stdout.reconfigure(encoding="utf-8")
 sys.stderr.reconfigure(encoding="utf-8")
 
-HAN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+# 汉字，加上中文才用的标点（、。《》「」【】全角的逗号、冒号、分号、问号、括号、波浪线）：
+# 光有标点没有汉字的字面量（`format!("{a}：{b}")`）拼进英文句子里同样露馅，所以一样要翻译。
+# 中文排版里的弯引号 “” 与省略号、间隔号在英文里也用，不算。
+HAN = re.compile(
+    r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
+    r"\u3001\u3002\u3008-\u3011\u3014-\u301b\uff01\uff08\uff09\uff0c\uff1a\uff1b\uff1f\uff5e]"
+)
 
 TOKEN = re.compile(
     r"""
@@ -690,6 +696,12 @@ def esc(text: str) -> str:
     return text.replace("\\", "\\\\").replace("\n", "\\n").replace("\t", "\\t")
 
 
+def esc_key(text: str) -> str:
+    """一行开头的原文：自己以 `#` 开头的，写成 `\\#`，不然这一行会被当成注释。"""
+    out = esc(text)
+    return "\\" + out if out.startswith("#") else out
+
+
 def unesc(text: str) -> str:
     out, i = [], 0
     while i < len(text):
@@ -699,9 +711,9 @@ def unesc(text: str) -> str:
             i += 1
             continue
         d = text[i + 1 : i + 2]
-        if d not in ("\\", "n", "t"):
+        if d not in ("\\", "n", "t", "#"):
             raise ValueError(f"不认识的转义 \\{d}")
-        out.append({"\\": "\\", "n": "\n", "t": "\t"}[d])
+        out.append({"\\": "\\", "n": "\n", "t": "\t", "#": "#"}[d])
         i += 2
     return "".join(out)
 
@@ -1176,9 +1188,10 @@ def cmd_extract(args):
     for f, test_file in iter_files(args.files):
         a, lits = analyze(f, test_file=test_file)
         for lit in lits:
-            if lit.kind in TRANSLATED and lit.key not in have and lit.key not in todo:
+            # 已经包好的（apply 过的）也要译：先 apply 再 extract 是平常的顺序
+            if (lit.kind in TRANSLATED or lit.kind == "wrapped") and lit.key not in have and lit.key not in todo:
                 todo[lit.key] = f"{Path(lit.path).name}:{lit.line} {lit.kind}"
-    lines = [f"{esc(k)}\t\t{where}" for k, where in todo.items()]
+    lines = [f"{esc_key(k)}\t\t{where}" for k, where in todo.items()]
     text = "\n".join(lines) + ("\n" if lines else "")
     if args.out:
         Path(args.out).write_bytes(text.encode("utf-8"))
@@ -1215,7 +1228,7 @@ def cmd_fill(args):
         bad = placeholders(key) != placeholders(answers[i].split("|")[0]) if answers[i] else False
         mark = "  ← 占位符对不上！" if bad else ""
         print(f"{i:4d}  {key!r}\n      {answers[i]!r}{mark}")
-        add.append(f"{esc(key)}\t{esc(answers[i])}")
+        add.append(f"{esc_key(key)}\t{esc(answers[i])}")
     tsv.write_bytes((existing + "\n".join(add) + "\n").encode("utf-8"))
     print(f"\n已写入 {len(add)} 条 -> {tsv}")
 
@@ -1507,6 +1520,9 @@ def selftest() -> int:
     assert norm_key("{x:>3} {{y:?}} {:?}") == "{x} {{y:?}} {}"
     assert fnv1a("") == 0x811C9DC5 and fnv1a("a") == 0xE40C292C and fnv1a("foobar") == 0xBF9CF968
     assert unesc(esc("a\tb\nc\\d")) == "a\tb\nc\\d"
+    # 以 # 开头的原文：行首写成 \#，不然整行成了注释
+    assert esc_key("# 注释？") == "\\# 注释？" and unesc(esc_key("# 注释？")) == "# 注释？"
+    assert esc_key("a # b") == "a # b"
     # 清单：空行与注释不算；写了不存在的路径要当场报错，不能悄悄少检查一个文件
     with tempfile.TemporaryDirectory() as tmp:
         listing = Path(tmp) / "list.txt"
