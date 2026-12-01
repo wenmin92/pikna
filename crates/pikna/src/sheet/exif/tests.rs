@@ -1,4 +1,6 @@
 use super::*;
+use crate::i18n::tests::has_cjk;
+use crate::i18n::{with_lang, Lang};
 
 /// 只有 EXIF 的情形：XMP 与 IPTC 都是空的。
 fn exif_only(raw: &[u8]) -> Vec<Group> {
@@ -697,4 +699,149 @@ fn the_place_name_sits_before_the_coordinates() {
     let g = groups(&data, &xmp, &Descriptive::default());
     let labels: Vec<&str> = rows(&g, "位置").iter().map(|r| r.0).collect();
     assert_eq!(labels, ["地点", "位置", "坐标"]);
+}
+
+// ---- 英文界面 ----
+
+#[test]
+fn a_phone_photo_reads_in_english_too() {
+    let data = phone_photo();
+    with_lang(Lang::En, || {
+        let g = exif_only(&data);
+        assert_eq!(titles(&g), ["Camera", "Capture", "Location"]);
+        assert_eq!(
+            rows(&g, "Camera"),
+            [
+                ("Model", "Apple iPhone 15 Pro"),
+                ("Lens", "iPhone 15 Pro back triple camera 6.765mm f/1.78"),
+                ("Software", "17.4.1"),
+                ("Date modified", "2024-05-01 12:34:56"),
+            ]
+        );
+        assert_eq!(
+            rows(&g, "Capture"),
+            [
+                ("Date taken", "2024-05-01 12:30:00"),
+                ("Exposure time", "1/250 s"),
+                ("Aperture", "f/1.78"),
+                ("ISO", "80"),
+                ("Exposure compensation", "0 EV"),
+                ("Focal length", "6.8 mm (24 mm equivalent)"),
+                ("Exposure program", "Program auto"),
+                ("Metering mode", "Evaluative"),
+                ("White balance", "Auto"),
+                ("Flash", "Did not fire, forced off"),
+                ("Color space", "Uncalibrated"),
+            ]
+        );
+        assert_eq!(
+            rows(&g, "Location"),
+            [
+                ("Location", "31°13′49.5″N  121°28′25.3″E"),
+                ("Coordinates", "31.230417, 121.473700"),
+                ("Altitude", "12.3 m"),
+                ("GPS time", "2024-05-01 08:30:15 UTC"),
+            ]
+        );
+        for group in &g {
+            for text in std::iter::once(group.title).chain(
+                group
+                    .rows
+                    .iter()
+                    .flat_map(|r| [r.label.as_str(), r.value.as_str()]),
+            ) {
+                assert!(!has_cjk(text), "英文面板里留着汉字：{text:?}");
+            }
+        }
+    });
+}
+
+#[test]
+fn distances_focal_lengths_and_the_flash_read_in_english() {
+    with_lang(Lang::En, || {
+        assert_eq!(
+            focal_length(Some(6.765), Some(24.0)).as_deref(),
+            Some("6.8 mm (24 mm equivalent)")
+        );
+        assert_eq!(
+            focal_length(None, Some(50.0)).as_deref(),
+            Some("50 mm equivalent")
+        );
+        assert_eq!(distance(f64::from(u32::MAX)).as_deref(), Some("Infinity"));
+        assert_eq!(flash(0x00), "Did not fire");
+        assert_eq!(flash(0x01), "Fired");
+        assert_eq!(flash(0x08), "Did not fire, forced on");
+        assert_eq!(flash(0x10), "Did not fire, forced off");
+        assert_eq!(flash(0x18), "Did not fire, auto");
+        assert_eq!(flash(0x19), "Fired, auto");
+        assert_eq!(flash(0x41), "Fired, red-eye reduction");
+        assert_eq!(flash(0x20), "No flash");
+    });
+}
+
+#[test]
+fn the_descriptive_groups_read_in_english_with_the_right_plural() {
+    let xmp = said(|d| {
+        d.title = text("Dusk");
+        d.rating = Some(1);
+        d.label = text("Red");
+        d.tool = text("Lightroom");
+        d.taken = text("2024-05-01 12:34:56 +08:00");
+        d.country = text("China");
+        d.city = text("Shanghai");
+    });
+    let iptc = said(|d| {
+        d.description = text("A cruise ship goes by");
+        d.authors = list(&["Alice", "Bob"]);
+        d.keywords = list(&["Shanghai", "Night"]);
+        d.rights = text("(c) Alice");
+        d.credit = text("Stock");
+        d.source = text("Own work");
+        d.headline = text("The Bund");
+        d.place = text("The Bund");
+    });
+    with_lang(Lang::En, || {
+        let g = groups(&[], &xmp, &iptc);
+        assert_eq!(titles(&g), ["Camera", "Capture", "Location", "Description"]);
+        assert_eq!(rows(&g, "Camera"), [("Software", "Lightroom")]);
+        assert_eq!(
+            rows(&g, "Capture"),
+            [("Date taken", "2024-05-01 12:34:56 +08:00")]
+        );
+        assert_eq!(
+            rows(&g, "Location"),
+            [("Place", "China · Shanghai · The Bund")]
+        );
+        assert_eq!(
+            rows(&g, "Description"),
+            [
+                ("Title", "Dusk"),
+                ("Headline", "The Bund"),
+                ("Caption", "A cruise ship goes by"),
+                ("Author", "Alice, Bob"),
+                ("Credit", "Stock"),
+                ("Source", "Own work"),
+                ("Copyright", "(c) Alice"),
+                ("Keywords", "Shanghai, Night"),
+                ("Rating", "1 star"),
+                ("Color label", "Red"),
+            ]
+        );
+
+        let rating = |xmp: i8| {
+            let g = groups(
+                &[],
+                &said(|d| d.rating = Some(xmp)),
+                &Descriptive::default(),
+            );
+            rows(&g, "Description")
+                .iter()
+                .find(|r| r.0 == "Rating")
+                .map(|r| r.1.to_string())
+        };
+        assert_eq!(rating(1).as_deref(), Some("1 star"));
+        assert_eq!(rating(2).as_deref(), Some("2 stars"));
+        assert_eq!(rating(5).as_deref(), Some("5 stars"));
+        assert_eq!(rating(-1).as_deref(), Some("Rejected"));
+    });
 }

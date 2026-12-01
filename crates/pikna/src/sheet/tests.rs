@@ -1,4 +1,6 @@
 use super::*;
+use crate::i18n::tests::has_cjk;
+use crate::i18n::{with_lang, Lang};
 
 fn file(bytes: Option<u64>) -> File<'static> {
     File {
@@ -199,7 +201,7 @@ fn an_animation_says_its_colours_are_counted_over_all_the_frames() {
 fn a_document_says_its_colours_are_counted_over_pages_not_frames() {
     let sheet = build(&file(Some(1)), &Metadata::default()).with_colors_per(
         &Tally::Ready(Box::new(stats_of_frames(256, 4_000, 3))),
-        "页",
+        true,
     );
     assert_eq!(rows(&sheet, "颜色")[0].1, "256（3 页合计）");
 }
@@ -261,4 +263,109 @@ fn big_numbers_get_a_comma_every_three_digits() {
     ] {
         assert_eq!(thousands(n), want);
     }
+}
+
+#[test]
+fn the_file_and_colour_groups_read_in_english() {
+    with_lang(Lang::En, || {
+        let plain = build(&file(Some(5_300_000)), &Metadata::default());
+        assert_eq!(titles(&plain), ["File", "Capture info"]);
+        assert_eq!(
+            rows(&plain, "File"),
+            [
+                ("Name", "IMG_0001.JPG"),
+                ("Format", "JPEG 6000×4000"),
+                ("Size", human_size(5_300_000).as_str()),
+            ]
+        );
+        assert_eq!(rows(&plain, "Capture info"), [("EXIF", "None")]);
+
+        let counting = plain.clone().with_colors(&Tally::Pending);
+        assert_eq!(titles(&counting), ["File", "Colors", "Capture info"]);
+        assert_eq!(rows(&counting, "Colors"), [("Colors", "Counting…")]);
+
+        // 数量和名词是一整句，单页与多页、动画与文档各是各的
+        let count = |frames, paged| {
+            let tally = Tally::Ready(Box::new(stats_of_frames(256, 4_000, frames)));
+            let sheet = plain.clone().with_colors_per(&tally, paged);
+            rows(&sheet, "Colors")[0].1.to_string()
+        };
+        assert_eq!(count(1, false), "256");
+        assert_eq!(count(12, false), "256 (12 frames in total)");
+        assert_eq!(count(3, true), "256 (3 pages in total)");
+        let clear = plain
+            .clone()
+            .with_colors(&Tally::Ready(Box::new(stats(0, 0))));
+        assert_eq!(
+            rows(&clear, "Colors"),
+            [("Colors", "None (fully transparent)")]
+        );
+    });
+}
+
+#[test]
+fn the_colour_profile_and_the_embedded_text_read_in_english() {
+    with_lang(Lang::En, || {
+        let sheet_of = |meta: Metadata| build(&file(Some(1)), &meta);
+        let line = |meta: Metadata| {
+            rows(&sheet_of(meta), "File")
+                .into_iter()
+                .find(|r| r.0 == "Color profile")
+                .map(|r| r.1.to_string())
+        };
+        assert_eq!(
+            line(Metadata {
+                converted_from: Some("Display P3".into()),
+                ..Metadata::default()
+            })
+            .as_deref(),
+            Some("Display P3 (converted to sRGB)")
+        );
+        assert_eq!(
+            line(Metadata {
+                converted_from: Some(String::new()),
+                ..Metadata::default()
+            })
+            .as_deref(),
+            Some("Converted to sRGB")
+        );
+        let profile = crate::meta::testkit::icc_profile(b"RGB ", 200, 0);
+        assert_eq!(
+            line(Metadata {
+                icc: Some(profile),
+                ..Metadata::default()
+            })
+            .as_deref(),
+            Some("Present (unnamed)")
+        );
+
+        let with_text = sheet_of(Metadata {
+            notes: vec![("Software".into(), "Stable Diffusion".into())],
+            ..Metadata::default()
+        });
+        assert_eq!(titles(&with_text), ["File", "Text"]);
+        assert_eq!(rows(&with_text, "Text"), [("Software", "Stable Diffusion")]);
+    });
+}
+
+#[test]
+fn a_full_english_sheet_has_no_chinese_left_in_it() {
+    let meta = Metadata {
+        exif: Some(exif::tests::phone_photo()),
+        notes: vec![("Software".into(), "Stable Diffusion".into())],
+        converted_from: Some("Display P3".into()),
+        ..Metadata::default()
+    };
+    with_lang(Lang::En, || {
+        let sheet = build(&file(Some(1_000_000)), &meta)
+            .with_colors(&Tally::Ready(Box::new(stats_of_frames(256, 4_000, 3))));
+        assert!(sheet.groups.len() >= 5, "{:?}", titles(&sheet));
+        for group in &sheet.groups {
+            assert!(!has_cjk(group.title), "{:?}", group.title);
+            for row in &group.rows {
+                assert!(!has_cjk(&row.label), "{:?}", row.label);
+                assert!(!has_cjk(&row.value), "{:?}", row.value);
+            }
+        }
+    });
 }

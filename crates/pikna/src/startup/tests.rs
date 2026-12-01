@@ -1,4 +1,5 @@
 use super::*;
+use crate::i18n::{with_lang, Lang};
 
 fn args(list: &[&str]) -> Vec<OsString> {
     list.iter().map(OsString::from).collect()
@@ -109,6 +110,17 @@ fn a_typo_is_an_error_not_a_file_name() {
     // 单个短横线的当路径：文件名可以是 -1.jpg
     let (_, paths) = split_with(&args(&["-1.jpg"]), false, never).unwrap();
     assert_eq!(paths, args(&["-1.jpg"]));
+}
+
+#[test]
+fn a_typo_is_reported_in_english_too() {
+    with_lang(Lang::En, || {
+        let why = split_with(&args(&["--fullscren", "a.jpg"]), false, never).unwrap_err();
+        assert_eq!(
+            why,
+            "Unknown option --fullscren (see pikna --help for usage)"
+        );
+    });
 }
 
 #[test]

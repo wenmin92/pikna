@@ -1,4 +1,5 @@
 use super::*;
+use crate::i18n::{with_lang, Lang};
 
 fn px(r: u8, g: u8, b: u8, a: u8) -> Pixel {
     Pixel { r, g, b, a }
@@ -199,6 +200,14 @@ fn the_readout_names_the_position_and_all_five_writings_when_there_is_room() {
     let clear = px(0, 0, 0, 0).readout(7, 8, Format::Hex, |_| true);
     assert!(clear.starts_with("7, 8 · 透明"), "{clear}");
     assert!(!clear.contains('#') && !clear.contains("rgb"), "{clear}");
+}
+
+#[test]
+fn a_clear_pixel_says_so_in_english_too() {
+    with_lang(Lang::En, || {
+        let clear = px(0, 0, 0, 0).readout(7, 8, Format::Hex, |_| true);
+        assert_eq!(clear, "7, 8 · transparent (no color at this point)");
+    });
 }
 
 #[test]

@@ -12,6 +12,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::encode::{self, Format, Options};
+use crate::i18n::{tr_fmt, trn};
 use crate::picture::Picture;
 
 /// 重名的文件夹最多试到第几个：再多就是文件系统有问题，不必无休止地试下去。
@@ -38,10 +39,12 @@ impl Exported {
             || self.dir.display().to_string(),
             |n| n.to_string_lossy().into_owned(),
         );
-        let mut line = format!(
-            "已把 {} 帧导出到“{folder}”（{}）",
+        let mut line = trn!(
             self.count,
-            format.exts()[0].to_uppercase()
+            "已把 {count} 帧导出到“{folder}”（{ext}）",
+            count = self.count,
+            folder = folder,
+            ext = format.exts()[0].to_uppercase()
         );
         if let Some(note) = &self.note {
             line.push_str(&format!(" · {note}"));
@@ -85,7 +88,11 @@ fn make_folder(parent: &Path, stem: &str) -> io::Result<PathBuf> {
     }
     Err(io::Error::new(
         io::ErrorKind::AlreadyExists,
-        format!("“{name}”开头的文件夹已经有 {MAX_FOLDERS} 个了"),
+        tr_fmt!(
+            "“{name}”开头的文件夹已经有 {MAX_FOLDERS} 个了",
+            name = name,
+            MAX_FOLDERS = MAX_FOLDERS
+        ),
     ))
 }
 
@@ -101,16 +108,24 @@ pub fn export(
     opts: &Options,
 ) -> Result<Exported, String> {
     let count = pic.frames.len();
-    let dir = make_folder(parent, stem)
-        .map_err(|e| format!("无法在 {} 里建文件夹：{e}", parent.display()))?;
+    let dir = make_folder(parent, stem).map_err(|e| {
+        tr_fmt!(
+            "无法在 {parent} 里建文件夹：{e}",
+            parent = parent.display(),
+            e = e
+        )
+    })?;
     let ext = format.exts()[0];
     let mut bytes = 0u64;
     for (index, frame) in pic.frames.iter().enumerate() {
         let stopped = |why: String| {
-            format!(
-                "第 {} 帧没存成：{why}（前 {index} 帧已写在 {}）",
-                index + 1,
-                dir.display()
+            trn!(
+                index,
+                "第 {frame} 帧没存成：{why}（前 {done} 帧已写在 {dir}）",
+                frame = index + 1,
+                why = why,
+                done = index,
+                dir = dir.display()
             )
         };
         let one = encode::Frame {
@@ -120,7 +135,7 @@ pub fn export(
         let data = encode::encode(std::slice::from_ref(&one), format, opts).map_err(stopped)?;
         let path = dir.join(file_name(stem, index, count, ext));
         encode::write_file_with(&path, &data, |_| Ok(()))
-            .map_err(|e| stopped(format!("无法写 {}：{e}", path.display())))?;
+            .map_err(|e| stopped(tr_fmt!("无法写 {path}：{e}", path = path.display(), e = e)))?;
         bytes += data.len() as u64;
     }
     Ok(Exported {

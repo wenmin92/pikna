@@ -9,6 +9,7 @@ use super::canvas::Canvas;
 use super::icons::{self, Icon};
 use super::text::Text;
 use crate::folder::{Order, SortKey};
+use crate::i18n::{n_, Msg};
 
 /// 用户能触发的一件事：工具栏按钮、右键菜单项与快捷键最终都落到某个动作上。
 /// 动作在配置文件里的名字见 `app::keymap`。
@@ -394,9 +395,9 @@ impl Action {
 #[derive(Clone, Copy)]
 enum Face {
     Icon(Icon),
-    Label(&'static str),
+    Label(Msg),
     /// 点开下拉菜单的按钮：文字加一个小三角。
-    Menu(&'static str),
+    Menu(Msg),
 }
 
 /// 工具栏有两套按钮：平时看图用的，和编辑视图里编辑用的。
@@ -424,9 +425,9 @@ const BUTTONS: &[(Action, Face)] = &[
     (Action::ZoomOut, Face::Icon(Icon::ZoomOut)),
     (Action::ZoomIn, Face::Icon(Icon::ZoomIn)),
     (Action::Fit, Face::Icon(Icon::Fit)),
-    (Action::Actual, Face::Label("1:1")),
+    (Action::Actual, Face::Label(n_("1:1"))),
     (Action::Open, Face::Icon(Icon::Open)),
-    (Action::FileList, Face::Label("列表")),
+    (Action::FileList, Face::Label(n_("列表"))),
     (Action::Save, Face::Icon(Icon::Save)),
     (Action::EditView, Face::Icon(Icon::Edit)),
     (Action::Info, Face::Icon(Icon::Info)),
@@ -439,16 +440,16 @@ const CLOSE: (Action, Face) = (Action::Close, Face::Icon(Icon::Close));
 const EDIT_BUTTONS: &[(Action, Face)] = &[
     (Action::Undo, Face::Icon(Icon::Undo)),
     (Action::Redo, Face::Icon(Icon::Redo)),
-    (Action::Compare, Face::Label("对比")),
-    (Action::EditMenu(0), Face::Menu("旋转")),
-    (Action::Crop, Face::Label("裁剪")),
-    (Action::Resize, Face::Label("缩放")),
-    (Action::Expand, Face::Label("画布")),
-    (Action::EditMenu(1), Face::Menu("调色")),
-    (Action::EditMenu(2), Face::Menu("滤镜")),
+    (Action::Compare, Face::Label(n_("对比"))),
+    (Action::EditMenu(0), Face::Menu(n_("旋转"))),
+    (Action::Crop, Face::Label(n_("裁剪"))),
+    (Action::Resize, Face::Label(n_("缩放"))),
+    (Action::Expand, Face::Label(n_("画布"))),
+    (Action::EditMenu(1), Face::Menu(n_("调色"))),
+    (Action::EditMenu(2), Face::Menu(n_("滤镜"))),
     (Action::Save, Face::Icon(Icon::Save)),
 ];
-const EDIT_BACK: (Action, Face) = (Action::EditView, Face::Label("返回"));
+const EDIT_BACK: (Action, Face) = (Action::EditView, Face::Label(n_("返回")));
 
 const BAR_BG: u32 = 0xEB1E1E1E;
 const HOVER_BG: u32 = 0xFF3E3E3E;
@@ -514,8 +515,8 @@ fn cell_width(face: Face, em: u32) -> i32 {
     let pad = (em as f32 * 1.4).round() as i32;
     match face {
         Face::Icon(_) => bar_height(em),
-        Face::Label(s) => label_width(s, em) + pad,
-        Face::Menu(s) => label_width(s, em) + pad + arrow_room(em),
+        Face::Label(s) => label_width(s.tr(), em) + pad,
+        Face::Menu(s) => label_width(s.tr(), em) + pad + arrow_room(em),
     }
 }
 
@@ -894,12 +895,14 @@ impl Toolbar {
                     c.blit_mask(x, y, icon_size, icon_size, &mask, color);
                 }
                 Face::Label(s) => {
+                    let s = s.tr();
                     let w = text.width(s, em);
                     let x = cell.x + (cell.w - w) / 2;
                     let y = (lay.bar_h - text.line_height(em)) / 2;
                     text.draw(c, x, y, s, em, color);
                 }
                 Face::Menu(s) => {
+                    let s = s.tr();
                     let (half, gap) = arrow_metrics(em);
                     let arrow_w = 2 * half + 1;
                     let w = text.width(s, em);
@@ -933,6 +936,8 @@ fn draw_arrow(c: &mut Canvas, x: i32, y: i32, half: i32, color: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::tests::has_cjk;
+    use crate::i18n::{with_lang, Lang};
 
     #[test]
     fn layout_places_buttons_left_to_right_and_close_at_the_right_edge() {
@@ -1730,6 +1735,34 @@ mod tests {
         assert_eq!(label_width("裁剪", 14), 28);
         assert!(label_width("1:1", 14) < label_width("裁剪", 14));
         assert_eq!(label_width("ab", 20), 24);
+    }
+
+    #[test]
+    fn the_english_labels_are_english_and_make_the_edit_bar_wider() {
+        let zh = bar_width(Bar::Edit, 14);
+        with_lang(Lang::En, || {
+            // 两个汉字换成一个英文单词，按钮要宽些；窗口的最小宽度也跟着变
+            assert!(bar_width(Bar::Edit, 14) > zh);
+            let mut seen = 0;
+            for bar in [Bar::View, Bar::Edit] {
+                let (buttons, last) = bar.buttons();
+                for (_, face) in buttons.iter().chain(std::iter::once(&last)) {
+                    if let Face::Label(s) | Face::Menu(s) = face {
+                        assert!(!has_cjk(s.tr()), "{}", s.zh());
+                        seen += 1;
+                    }
+                }
+            }
+            assert_eq!(seen, 10, "看图 2 个文字按钮，编辑（含返回）8 个");
+            // 按钮排得下：一个不少，互不重叠
+            let l = layout_for(Bar::Edit, bar_width(Bar::Edit, 14), 14);
+            assert_eq!(l.cells.len(), Bar::Edit.buttons().0.len() + 1);
+            for w in l.cells.windows(2) {
+                assert!(w[0].x + w[0].w <= w[1].x);
+            }
+        });
+        // 回到中文，宽度也回到原来的
+        assert_eq!(bar_width(Bar::Edit, 14), zh);
     }
 
     #[test]

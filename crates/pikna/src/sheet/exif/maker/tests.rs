@@ -5,6 +5,8 @@ use crate::codec::exif::maker::tests::{
     prefixed, rationals, shorts, table, tiff, tiff_with, undefined, Entry, Order,
 };
 use crate::codec::exif::tags;
+use crate::i18n::tests::has_cjk;
+use crate::i18n::{with_lang, Lang};
 use crate::meta::Descriptive;
 use crate::sheet::Group;
 
@@ -583,4 +585,54 @@ fn a_note_with_nothing_to_show_adds_nothing() {
     ] {
         assert_eq!(row(&rows, label), None, "{label}");
     }
+}
+
+#[test]
+fn the_maker_note_words_read_in_english() {
+    with_lang(Lang::En, || {
+        let canon = |focus: u16, quality: u16| {
+            let raw = canon_with("Canon EOS 20D", &[settings(&[(3, quality), (7, focus)])]);
+            let f = facts_of(&raw);
+            (f.focus, f.quality)
+        };
+        let (focus, quality) = canon(0, 4);
+        assert_eq!(focus.as_deref(), Some("One-Shot AF"));
+        assert_eq!(quality.as_deref(), Some("RAW"));
+        assert_eq!(canon(3, 2).0.as_deref(), Some("Manual focus"));
+        assert_eq!(
+            canon(257, 5).0.as_deref(),
+            Some("Continuous AF (Live View)")
+        );
+
+        let nikon_focus = |s: &str| facts_of(&nikon(LE, LE, &[ascii(0x0007, s)])).focus;
+        assert_eq!(nikon_focus("AF-S").as_deref(), Some("Single AF (AF-S)"));
+        assert_eq!(nikon_focus("AF-C").as_deref(), Some("Continuous AF (AF-C)"));
+        assert_eq!(
+            nikon_focus("AF-A").as_deref(),
+            Some("Auto-select AF (AF-A)")
+        );
+        assert_eq!(nikon_focus("MANUAL").as_deref(), Some("Manual focus"));
+
+        let fuji = fujifilm(LE, &[ascii(0x1000, "FINE"), shorts(LE, 0x1021, &[1])]);
+        let f = facts_of(&fuji);
+        assert_eq!(f.focus.as_deref(), Some("Manual focus"));
+        assert_eq!(f.quality.as_deref(), Some("Fine"));
+
+        assert_eq!(quality_words("FINE"), "Fine");
+        assert_eq!(quality_words("RAW + NORMAL"), "RAW + Standard");
+        assert_eq!(quality_words("  basic "), "Basic");
+        assert_eq!(quality_words("JPEG (8-bit) Fine"), "JPEG (8-bit) Fine");
+
+        // 整个面板：标签与值都是英文，快门次数只剩数字
+        let raw = nikon(LE, LE, &[long(LE, 0x00A7, 123_456), ascii(0x0007, "AF-S")]);
+        let rows = rows_of(&raw);
+        assert_eq!(row(&rows, "Shutter count").as_deref(), Some("123,456"));
+        assert_eq!(
+            row(&rows, "Focus mode").as_deref(),
+            Some("Single AF (AF-S)")
+        );
+        for (label, value) in &rows {
+            assert!(!has_cjk(label) && !has_cjk(value), "{label:?}：{value:?}");
+        }
+    });
 }

@@ -10,6 +10,7 @@ use pikna_raster::{Bitmap, Pyramid};
 
 use crate::cache::stamp_of;
 use crate::codec::{self, Decoded, DocPage, Vector};
+use crate::i18n::{tr, tr_fmt, trn};
 use crate::meta::Metadata;
 use crate::origin::Origin;
 use crate::source::Source;
@@ -48,15 +49,6 @@ pub struct Picture {
     /// 这些像素是矢量内容（SVG、PDF）按一个固定尺寸渲出来的：留着内容，放大之后好按当前倍率补渲清晰的一块。
     /// 编辑过的图是新造的，没有这份内容（像素已经不是矢量渲出来的了）。
     pub vector: Option<Vector>,
-}
-
-/// 多张里的每一张叫什么：动画的“帧”，文档（多页 TIFF）的“页”。
-pub fn frame_word(paged: bool) -> &'static str {
-    if paged {
-        "页"
-    } else {
-        "帧"
-    }
 }
 
 impl Picture {
@@ -105,17 +97,32 @@ impl Picture {
         } else {
             format!("{format} {w}×{h}")
         };
+        // 各段之间的“ · ”不分语言；每一段是一整句（数量与名词的搭配各语言不同）
         if frames.len() > 1 {
-            info.push_str(&format!(" · {} {}", frames.len(), frame_word(paged)));
+            let count = frames.len();
+            info.push_str(" · ");
+            // 动画的每一张叫“帧”，文档（多页 TIFF）的叫“页”
+            info.push_str(&if paged {
+                trn!(count, "{count} 页", count = count)
+            } else {
+                trn!(count, "{count} 帧", count = count)
+            });
         }
         if let Some(doc) = doc {
-            info.push_str(&format!(" · 第 {} / {} 页", doc.index + 1, doc.count));
+            info.push_str(" · ");
+            // 与状态栏里的“第 {frame} / {count} 页”是同一句，占位符的名字也一样（共用一条译文）
+            info.push_str(&tr_fmt!(
+                "第 {frame} / {count} 页",
+                frame = doc.index + 1,
+                count = doc.count
+            ));
         }
         if let Some(note) = &note {
             info.push_str(&format!(" · {note}"));
         }
         if edited {
-            info.push_str(" · 已编辑");
+            info.push_str(" · ");
+            info.push_str(tr("已编辑"));
         }
         let frames: Vec<PicFrame> = frames
             .into_iter()
@@ -214,6 +221,7 @@ pub fn blank(w: usize, h: usize) -> Picture {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::{with_lang, Lang};
 
     #[test]
     fn info_lists_format_size_frames_and_note() {
@@ -251,7 +259,36 @@ mod tests {
         let r = p.map_frames(|b| b.rotated_cw());
         assert!(r.paged && r.multi() && !r.animated());
         assert_eq!(r.info, "TIFF 2×2 · 2 页 · 已编辑");
-        assert_eq!((frame_word(true), frame_word(false)), ("页", "帧"));
+    }
+
+    #[test]
+    fn the_info_line_reads_in_english_with_the_right_plural_and_noun() {
+        let frame = |argb: u32| codec::Frame {
+            bmp: Bitmap::from_argb(2, 2, vec![argb; 4], true),
+            delay: Duration::from_millis(50),
+        };
+        with_lang(Lang::En, || {
+            // 动画的是“帧”，多页文档的是“页”
+            let gif =
+                Picture::from_decoded(Decoded::of(vec![frame(1), frame(2), frame(3)], "GIF", None));
+            assert_eq!(gif.info, "GIF 2×2 · 3 frames");
+            let mut d = Decoded::of(vec![frame(1), frame(2)], "TIFF", None);
+            d.paged = true;
+            let tiff = Picture::from_decoded(d);
+            assert_eq!(tiff.info, "TIFF 2×2 · 2 pages");
+            assert_eq!(
+                tiff.map_frames(|b| b.rotated_cw()).info,
+                "TIFF 2×2 · 2 pages · edited"
+            );
+            // 逐页渲染的文档：眼前是第几页
+            let mut d = Decoded::of(vec![frame(1)], "PDF", None);
+            d.paged = true;
+            d.doc = Some(DocPage {
+                index: 2,
+                count: 12,
+            });
+            assert_eq!(Picture::from_decoded(d).info, "PDF 2×2 · Page 3 / 12");
+        });
     }
 
     #[test]

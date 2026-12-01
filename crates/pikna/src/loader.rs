@@ -16,6 +16,7 @@ use crate::archive;
 use crate::cache::{stamp_of, Stamp};
 use crate::cancel;
 use crate::guard;
+use crate::i18n::tr;
 use crate::picture::Picture;
 use crate::platform;
 use crate::source::Source;
@@ -198,8 +199,9 @@ fn decode_wanted(
             move || shared.lock().unwanted(&src)
         };
         // 解码库遇到损坏的文件偶尔会 panic：只算这一个文件失败，线程要接着干活
-        let (result, gave_up) =
-            cancel::watching(unwanted, || guard::run_fallible("解码", || decode(src)));
+        let (result, gave_up) = cancel::watching(unwanted, || {
+            guard::run_fallible(tr("解码"), || decode(src))
+        });
         if !gave_up {
             return Some(result);
         }

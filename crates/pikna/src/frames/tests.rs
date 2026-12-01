@@ -4,6 +4,7 @@ use pikna_raster::Bitmap;
 
 use super::*;
 use crate::codec::{self, Decoded};
+use crate::i18n::{with_lang, Lang};
 
 /// 一个随手建的临时文件夹，用完（包括测试失败时）自己删掉。
 struct Scratch(PathBuf);
@@ -212,6 +213,57 @@ fn the_summary_names_the_folder_and_the_format() {
         trimmed.summary(Format::Png),
         "已把 12 帧导出到“cat-frames (2)”（PNG） · 动画过大，仅载入前 12 帧"
     );
+}
+
+#[test]
+fn the_results_read_in_english_with_the_right_plural() {
+    with_lang(Lang::En, || {
+        let done = |count| Exported {
+            dir: PathBuf::from("pics").join("cat-frames"),
+            count,
+            bytes: 1,
+            note: None,
+        };
+        assert_eq!(
+            done(1).summary(Format::Png),
+            "Exported 1 frame to “cat-frames” (PNG)"
+        );
+        assert_eq!(
+            done(12).summary(Format::Jpeg),
+            "Exported 12 frames to “cat-frames” (JPG)"
+        );
+
+        // 停在第几帧、前面写成了几帧：一帧与几帧的说法不同
+        let stopped_at = |good: usize| {
+            let dir = Scratch::new(&format!("english-{good}"));
+            let mut frames: Vec<_> = (0..=good).map(|i| frame(0x01 << i)).collect();
+            // JPEG 最大 65535 像素宽：最后一帧存不下
+            frames[good].bmp = Bitmap::from_argb(65536, 1, vec![0xFF00_FF00; 65536], true);
+            let pic = Picture::from_decoded(Decoded::of(frames, "GIF", None));
+            export(&pic, &dir.0, "cat", Format::Jpeg, &Options::default()).unwrap_err()
+        };
+        let one = stopped_at(1);
+        assert!(one.starts_with("Frame 2 was not saved: "), "{one}");
+        assert!(one.contains("(1 earlier frame is in "), "{one}");
+        let two = stopped_at(2);
+        assert!(two.starts_with("Frame 3 was not saved: "), "{two}");
+        assert!(two.contains("(2 earlier frames are in "), "{two}");
+        assert!(two.contains("cat-frames"), "{two}");
+
+        // 父目录是个文件：说明在哪里建不了
+        let dir = Scratch::new("english-parent");
+        let blocker = dir.0.join("in-the-way");
+        fs::write(&blocker, b"x").expect("挡路的文件");
+        let why = export(
+            &animation(&[0x010203, 0x040506]),
+            &blocker,
+            "cat",
+            Format::Png,
+            &Options::default(),
+        )
+        .unwrap_err();
+        assert!(why.starts_with("Cannot create a folder in "), "{why}");
+    });
 }
 
 #[test]

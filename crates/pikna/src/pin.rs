@@ -18,6 +18,7 @@ mod wire;
 
 use pikna_raster::Bitmap;
 
+use crate::i18n::{lang, tr, tr_fmt, Lang};
 pub use geom::{cascaded, place_over, Placed};
 pub use host::serve;
 pub use launch::start;
@@ -54,12 +55,20 @@ impl Pin {
     pub fn check(&self) -> Result<(), String> {
         let (w, h) = (self.bitmap.w, self.bitmap.h);
         if w == 0 || h == 0 {
-            return Err("图里没有画面".to_string());
+            return Err(tr("图里没有画面").to_string());
         }
         if w.saturating_mul(h) > MAX_PIXELS {
-            return Err(format!(
-                "图太大（{w}×{h} 像素），贴图最多 {} 万像素",
-                MAX_PIXELS / 10_000
+            // 同一个上限，说法却不同：中文数“万”，英文数百万像素（megapixels），
+            // 数连同单位只好一起按语言取，不能交给译文去换算。
+            let limit = match lang() {
+                Lang::Zh => format!("{} 万像素", MAX_PIXELS / 10_000), // i18n: keep
+                Lang::En => format!("{} megapixels", MAX_PIXELS / 1_000_000),
+            };
+            return Err(tr_fmt!(
+                "图太大（{w}×{h} 像素），贴图最多 {limit}",
+                limit = limit,
+                w = w,
+                h = h
             ));
         }
         Ok(())

@@ -10,6 +10,7 @@
 //! 二是用户另外定下的一张图（对比参照），翻到别的图上也一直留着，拿它去比各张图。
 //! 本模块只放不碰窗口的计算，画与拖的事在 `app` 里做。
 
+use crate::i18n::{tr, tr_fmt};
 use crate::view::View;
 
 /// 眼前显示什么。
@@ -40,16 +41,16 @@ impl Base {
     /// 另一幅叫什么。
     pub fn other_name(self) -> &'static str {
         match self {
-            Base::Original => "原图",
-            Base::Reference => "参照图",
+            Base::Original => tr("原图"),
+            Base::Reference => tr("参照图"),
         }
     }
 
     /// 这张图叫什么：改过的图叫编辑后；和参照图比的就是眼前这张。
     pub fn this_name(self) -> &'static str {
         match self {
-            Base::Original => "编辑后",
-            Base::Reference => "这张图",
+            Base::Original => tr("编辑后"),
+            Base::Reference => tr("这张图"),
         }
     }
 }
@@ -73,14 +74,16 @@ impl Compare {
     /// 切过去之后告诉用户的一句话；`gain` 是差异的放大倍数。
     pub fn flash(self, base: Base, gain: u32) -> String {
         match self {
-            Compare::After => format!("对比：{}", base.this_name()),
-            Compare::Original => format!("对比：{}", base.other_name()),
-            Compare::Split => format!(
+            Compare::After => tr_fmt!("对比：{}", base.this_name()),
+            Compare::Original => tr_fmt!("对比：{}", base.other_name()),
+            Compare::Split => tr_fmt!(
                 "对比：左边{}，右边{}（拖中间的线可以调位置）",
                 base.other_name(),
                 base.this_name()
             ),
-            Compare::Difference => format!("对比：差异（放大 {gain} 倍，越亮差得越多）"),
+            Compare::Difference => {
+                tr_fmt!("对比：差异（放大 {gain} 倍，越亮差得越多）", gain = gain)
+            }
         }
     }
 }

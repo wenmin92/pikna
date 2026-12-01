@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use super::*;
+use crate::i18n::{with_lang, Lang};
 
 fn file() -> PathBuf {
     Path::new("pics").join("my cat.png")
@@ -167,4 +168,34 @@ fn a_launch_error_for_a_bad_command_line_comes_back_unchanged() {
     assert!(launch("tool \"%f", &file())
         .unwrap_err()
         .contains("没有配对"));
+}
+
+#[test]
+fn the_launch_errors_read_in_english_too() {
+    with_lang(Lang::En, || {
+        assert_eq!(
+            split("tool \"a").unwrap_err(),
+            "The quote \" in the command line has no matching one"
+        );
+        assert_eq!(
+            expand("  ", &file()).unwrap_err(),
+            "The command line is empty"
+        );
+        let missing = launch("pikna-no-such-program-xyz %f", &file()).unwrap_err();
+        assert_eq!(
+            missing,
+            "Cannot find the program “pikna-no-such-program-xyz” \
+             (check the path in run, or add its folder to PATH)"
+        );
+        let denied = describe(
+            OsStr::new("tool"),
+            &io::Error::from(io::ErrorKind::PermissionDenied),
+        );
+        assert_eq!(denied, "No permission to run “tool”");
+        let other = describe(
+            OsStr::new("tool"),
+            &io::Error::from(io::ErrorKind::InvalidInput),
+        );
+        assert!(other.starts_with("Cannot start “tool”: "), "{other}");
+    });
 }

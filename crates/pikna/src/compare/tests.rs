@@ -1,4 +1,6 @@
 use super::*;
+use crate::i18n::tests::has_cjk;
+use crate::i18n::{with_lang, Lang};
 
 fn view(zoom: f64, ox: f64, oy: f64) -> View {
     View { zoom, ox, oy }
@@ -83,6 +85,34 @@ fn the_other_side_is_named_after_what_it_is() {
     assert_eq!(Base::Original.this_name(), "编辑后");
     assert_eq!(Base::Reference.other_name(), "参照图");
     assert_eq!(Base::Reference.this_name(), "这张图");
+}
+
+#[test]
+fn every_way_of_looking_says_what_it_is_in_english_too() {
+    with_lang(Lang::En, || {
+        assert_eq!(Compare::After.flash(Base::Original, 8), "Compare: Edited");
+        assert_eq!(
+            Compare::Original.flash(Base::Original, 8),
+            "Compare: Original"
+        );
+        assert_eq!(
+            Compare::Split.flash(Base::Original, 8),
+            "Compare: Original on the left, Edited on the right (drag the middle line to move it)"
+        );
+        assert_eq!(
+            Compare::Split.flash(Base::Reference, 8),
+            "Compare: Reference on the left, This image on the right (drag the middle line to move it)"
+        );
+        assert_eq!(
+            Compare::Difference.flash(Base::Original, 12),
+            "Compare: difference (amplified 12×; brighter means a bigger difference)"
+        );
+        for base in [Base::Original, Base::Reference] {
+            for name in [base.other_name(), base.this_name()] {
+                assert!(!has_cjk(name), "{name}");
+            }
+        }
+    });
 }
 
 #[test]

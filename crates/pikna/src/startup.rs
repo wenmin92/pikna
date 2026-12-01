@@ -8,6 +8,7 @@
 //! 所以带参数再开一次，已有的窗口也会照办。唯独 `--new-window` 反过来：它就是要另开一个窗口，
 //! 不交给任何别的进程（窗口里的“新窗口”命令就是这样启动新进程的）。
 
+use crate::i18n::tr_fmt;
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
 
@@ -96,7 +97,10 @@ fn split_with(
             "--gallery" => start.gallery = true,
             "--new-window" => start.new_window = true,
             long if long.starts_with("--") => {
-                return Err(format!("不认识的选项 {long}（用 pikna --help 查看用法）"));
+                return Err(tr_fmt!(
+                    "不认识的选项 {long}（用 pikna --help 查看用法）",
+                    long = long
+                ));
             }
             dos if dos_style && dos.starts_with('/') && !exists(arg) => {
                 match dos.to_ascii_lowercase().as_str() {

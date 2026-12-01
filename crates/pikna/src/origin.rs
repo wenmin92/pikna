@@ -8,6 +8,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::cache::{stamp_of, Stamp};
+use crate::i18n::tr;
 use crate::lossless::{self, Orient, Output};
 use crate::source::Source;
 
@@ -76,14 +77,14 @@ impl Origin {
     pub fn render(&self, shown: (usize, usize)) -> Result<Output, String> {
         let now = self.file.get();
         if stamp_of(&now.source) != now.stamp {
-            return Err("原文件已被改动或移走".into());
+            return Err(tr("原文件已被改动或移走").into());
         }
         // 文件若被这张图自己存回过原位，磁盘上的已经不是打开时的样子：先退回去，再做该做的
         let orient = now.base.inverse().then(self.transform);
         let data = now.source.read()?;
         let out = lossless::transform(&data, orient).map_err(|e| e.to_string())?;
         if (out.full_width, out.full_height) != shown {
-            return Err("原文件与画面对不上".into());
+            return Err(tr("原文件与画面对不上").into());
         }
         Ok(out)
     }

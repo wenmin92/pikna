@@ -13,6 +13,7 @@ use pikna_raster::{rotated_size, Bitmap, Fill, Filter};
 use crate::codec::{self, Decoded};
 use crate::edit::{canvas_too_big, ratio_margins, EditOp, MAX_PIXELS, MAX_SIDE};
 use crate::encode::{self, Format, Options};
+use crate::i18n::{tr, tr_fmt};
 use crate::memory;
 use crate::platform::trash;
 
@@ -94,7 +95,7 @@ fn ensure_room(area: u64, room: Option<u64>) -> Result<(), String> {
     memory::check(
         area.saturating_mul(WORK_BYTES_PER_PIXEL),
         room,
-        "这一步处理",
+        tr("这一步处理"),
     )
 }
 
@@ -106,7 +107,7 @@ fn resize(
     room: Option<u64>,
 ) -> Result<Bitmap, String> {
     if w > MAX_SIDE || h > MAX_SIDE || w * h > MAX_PIXELS {
-        return Err(format!("缩放结果 {w}×{h} 太大"));
+        return Err(tr_fmt!("缩放结果 {w}×{h} 太大", w = w, h = h));
     }
     ensure_room((w as u64) * (h as u64), room)?;
     Ok(EditOp::Resize { w, h, filter }.apply(bmp))
@@ -124,9 +125,12 @@ impl Step {
             Step::Edit(op) => {
                 if let EditOp::Crop { x, y, .. } = op {
                     if x >= bmp.w || y >= bmp.h {
-                        return Err(format!(
-                            "裁剪起点 ({x},{y}) 在 {}×{} 的图像之外",
-                            bmp.w, bmp.h
+                        return Err(tr_fmt!(
+                            "裁剪起点 ({x},{y}) 在 {w}×{h} 的图像之外",
+                            x = x,
+                            y = y,
+                            w = bmp.w,
+                            h = bmp.h
                         ));
                     }
                 }
@@ -141,13 +145,13 @@ impl Step {
                     let w = left.saturating_add(bmp.w).saturating_add(right);
                     let h = top.saturating_add(bmp.h).saturating_add(bottom);
                     if w > MAX_SIDE || h > MAX_SIDE || w.saturating_mul(h) > MAX_PIXELS {
-                        return Err(format!("扩展后的画布 {w}×{h} 太大"));
+                        return Err(tr_fmt!("扩展后的画布 {w}×{h} 太大", w = w, h = h));
                     }
                 }
                 if let EditOp::Rotate { centi, extent, .. } = op {
                     let (w, h) = rotated_size((bmp.w, bmp.h), f64::from(centi) / 100.0, extent);
                     if canvas_too_big((w, h)).is_some() {
-                        return Err(format!("旋转后的画布 {w}×{h} 太大"));
+                        return Err(tr_fmt!("旋转后的画布 {w}×{h} 太大", w = w, h = h));
                     }
                 }
                 ensure_room(op.result_area(bmp.w, bmp.h), room)?;
@@ -214,7 +218,7 @@ pub fn render(decoded: Decoded, format: Format, req: &Request) -> Result<(Vec<u8
         paged,
         ..
     } = decoded;
-    let first = frames.first().ok_or("没有可转换的图像")?;
+    let first = frames.first().ok_or(tr("没有可转换的图像"))?;
     let from = (first.bmp.w, first.bmp.h);
     // 多页文档的页不是动画的帧：转成动画格式也只取第一页
     let keep = if format.animated() && !paged {
@@ -261,7 +265,8 @@ pub fn render(decoded: Decoded, format: Format, req: &Request) -> Result<(Vec<u8
 /// `recycle_old` 为真且输出已经存在时，旧文件先放进回收站再被顶替。
 pub fn write_output(output: &Path, bytes: &[u8], recycle_old: bool) -> Result<(), String> {
     if let Some(dir) = output.parent().filter(|d| !d.as_os_str().is_empty()) {
-        fs::create_dir_all(dir).map_err(|e| format!("无法创建 {}：{e}", dir.display()))?;
+        fs::create_dir_all(dir)
+            .map_err(|e| tr_fmt!("无法创建 {dir}：{e}", dir = dir.display(), e = e))?;
     }
     let keep = |old: &Path| {
         if recycle_old {
@@ -271,7 +276,7 @@ pub fn write_output(output: &Path, bytes: &[u8], recycle_old: bool) -> Result<()
         }
     };
     encode::write_file_with(output, bytes, keep)
-        .map_err(|e| format!("写入 {} 失败：{e}", output.display()))
+        .map_err(|e| tr_fmt!("写入 {output} 失败：{e}", output = output.display(), e = e))
 }
 
 /// 解码好的图 → 处理 → 编码 → 写到 `output`。
@@ -293,6 +298,7 @@ mod tests {
     use pikna_raster::{Extent, Fx};
 
     use super::*;
+    use crate::i18n::{with_lang, Lang};
     use crate::meta::Metadata;
     use crate::source::Source;
 
@@ -544,6 +550,52 @@ mod tests {
         assert!(grow(usize::MAX, usize::MAX).apply(src.clone()).is_err());
         let ok = grow(2, 1).apply(src).unwrap();
         assert_eq!((ok.w, ok.h), (10, 9));
+    }
+
+    #[test]
+    fn impossible_steps_say_so_in_english_too() {
+        with_lang(Lang::En, || {
+            let src = gradient(8, 8);
+            let outside = Step::Edit(EditOp::Crop {
+                x: 8,
+                y: 0,
+                w: 2,
+                h: 2,
+            });
+            assert_eq!(
+                outside.apply(src.clone()).unwrap_err(),
+                "The crop start (8,0) is outside the 8×8 image"
+            );
+            let huge = Step::Resize {
+                w: Dim::Px(MAX_SIDE + 1),
+                h: Dim::Px(10),
+                filter: Filter::Nearest,
+            };
+            let why = huge.apply(src.clone()).unwrap_err();
+            assert!(
+                why.starts_with("The resized result, ") && why.ends_with(", is too large"),
+                "{why}"
+            );
+            let grow = Step::Edit(EditOp::Expand {
+                left: MAX_SIDE,
+                top: 0,
+                right: 0,
+                bottom: 0,
+                fill: Fill::WHITE,
+            });
+            let why = grow.apply(src.clone()).unwrap_err();
+            assert!(why.starts_with("The expanded canvas, "), "{why}");
+            // 内存不够：句子的主语是“这一步处理”
+            let why = Step::Resize {
+                w: Dim::Px(4000),
+                h: Dim::Px(4000),
+                filter: Filter::Nearest,
+            }
+            .apply_with(src, Some(1 << 20))
+            .unwrap_err();
+            assert!(memory::is_shortage(&why), "{why}");
+            assert!(why.contains("this step"), "{why}");
+        });
     }
 
     #[test]

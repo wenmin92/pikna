@@ -10,9 +10,10 @@ use std::sync::Arc;
 
 use crate::archive;
 use crate::codec::{self, Decoded};
+use crate::i18n::{n_, tr, tr_fmt, Msg};
 
 /// 粘贴来的图在界面上叫什么：窗口标题里、另存为预填的文件名里都用它。
-const PASTED_NAME: &str = "剪贴板图像";
+const PASTED_NAME: Msg = n_("剪贴板图像");
 
 /// 剪贴板里粘贴来的一幅图：没有文件，编码后的字节就存在这里，解码时才展开
 /// （缓存把它挤出去之后再要，照样解得出来）。
@@ -138,7 +139,7 @@ impl Source {
             Source::File(p) => file_name(p),
             Source::Entry { archive, name } => format!("{} › {}", file_name(archive), name),
             Source::Pasted(_) => PASTED_NAME.to_string(),
-            Source::Page { of, page } => format!("{} 第 {} 页", of.label(), page + 1),
+            Source::Page { of, page } => tr_fmt!("{} 第 {} 页", of.label(), page + 1),
         }
     }
 
@@ -199,7 +200,7 @@ impl Source {
     /// 读出原始字节，不解码。压缩包里的条目先整个解压到内存。
     pub fn read(&self) -> Result<Vec<u8>, String> {
         match self {
-            Source::File(path) => std::fs::read(path).map_err(|e| format!("读取失败: {e}")),
+            Source::File(path) => std::fs::read(path).map_err(|e| tr_fmt!("读取失败: {e}", e = e)),
             Source::Entry { archive, name } => archive::read(archive, name),
             Source::Pasted(pasted) => Ok(pasted.data.to_vec()),
             Source::Page { of, .. } => of.read(),
@@ -245,7 +246,7 @@ impl Source {
                     let data = archive::read(archive, name)?;
                     codec::load_bytes_page(&data, name, *page)
                 }
-                Source::Pasted(_) | Source::Page { .. } => Err("这不是分页的文档".into()),
+                Source::Pasted(_) | Source::Page { .. } => Err(tr("这不是分页的文档").into()),
             },
         }
     }
@@ -286,6 +287,7 @@ pub fn human_size(bytes: u64) -> String {
 mod tests {
     use super::*;
     use crate::archive::testkit::{build, Item, Options};
+    use crate::i18n::{with_lang, Lang};
 
     fn entry(archive: &str, name: &str) -> Source {
         Source::Entry {
@@ -511,6 +513,24 @@ mod tests {
         );
         assert_eq!(p.byte_len(), None);
         assert!(!p.is_file(Path::new("剪贴板图像")));
+    }
+
+    #[test]
+    fn the_names_the_user_sees_read_in_english_too() {
+        with_lang(Lang::En, || {
+            let p = pasted(b"x");
+            assert_eq!(p.label(), "Clipboard image");
+            assert_eq!(p.stem(), "Clipboard image", "另存为拿它起名");
+            let page = Source::file("docs/book.pdf").page(2);
+            assert_eq!(page.label(), "book.pdf page 3");
+            assert_eq!(page.base_name(), "book-3.pdf", "文件名不随语言变");
+            let missing = Source::file("no-such-dir/missing.png").read().unwrap_err();
+            assert!(missing.starts_with("Read failed: "), "{missing}");
+            assert_eq!(
+                p.page(1).decode().err().unwrap(),
+                "This is not a multi-page document"
+            );
+        });
     }
 
     #[test]

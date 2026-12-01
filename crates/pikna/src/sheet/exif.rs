@@ -10,6 +10,7 @@ mod maker;
 
 use super::{thousands, Group};
 use crate::codec::exif::tags::{self, Ifd};
+use crate::i18n::{list_sep, n_, tr, tr_fmt, trn, Msg};
 use crate::meta::Descriptive;
 
 // 主表
@@ -66,33 +67,42 @@ const GPS_ALT: u16 = 0x06;
 const GPS_TIME: u16 = 0x07;
 const GPS_DATE: u16 = 0x1D;
 
-/// 枚举值与名字的对照表。
-type Names = &'static [(u32, &'static str)];
+/// 枚举值与名字的对照表；名字用 [`Msg`] 存，显示时才翻译。
+type Names = &'static [(u32, Msg)];
 
 const PROGRAMS: Names = &[
-    (1, "手动"),
-    (2, "程序自动"),
-    (3, "光圈优先"),
-    (4, "快门优先"),
-    (5, "创意（景深优先）"),
-    (6, "动作（高速快门）"),
-    (7, "人像"),
-    (8, "风景"),
+    (1, n_("手动")),
+    (2, n_("程序自动")),
+    (3, n_("光圈优先")),
+    (4, n_("快门优先")),
+    (5, n_("创意（景深优先）")),
+    (6, n_("动作（高速快门）")),
+    (7, n_("人像")),
+    (8, n_("风景")),
 ];
 const METERINGS: Names = &[
-    (1, "平均"),
-    (2, "中央重点"),
-    (3, "点测光"),
-    (4, "多点测光"),
-    (5, "评价测光"),
-    (6, "局部测光"),
+    (1, n_("平均")),
+    (2, n_("中央重点")),
+    (3, n_("点测光")),
+    (4, n_("多点测光")),
+    (5, n_("评价测光")),
+    (6, n_("局部测光")),
 ];
-const EXPOSURE_MODES: Names = &[(0, "自动"), (1, "手动"), (2, "自动包围")];
-const WHITE_BALANCES: Names = &[(0, "自动"), (1, "手动")];
-const SCENES: Names = &[(0, "标准"), (1, "风景"), (2, "人像"), (3, "夜景")];
-const COLOR_SPACES: Names = &[(1, "sRGB"), (2, "Adobe RGB"), (0xFFFF, "未校准")];
-const LEVELS: Names = &[(0, "正常"), (1, "低"), (2, "高")];
-const SHARPNESSES: Names = &[(0, "正常"), (1, "柔和"), (2, "锐利")];
+const EXPOSURE_MODES: Names = &[(0, n_("自动")), (1, n_("手动")), (2, n_("自动包围"))];
+const WHITE_BALANCES: Names = &[(0, n_("自动")), (1, n_("手动"))];
+const SCENES: Names = &[
+    (0, n_("标准")),
+    (1, n_("风景")),
+    (2, n_("人像")),
+    (3, n_("夜景")),
+];
+const COLOR_SPACES: Names = &[
+    (1, n_("sRGB")),
+    (2, n_("Adobe RGB")),
+    (0xFFFF, n_("未校准")),
+];
+const LEVELS: Names = &[(0, n_("正常")), (1, n_("低")), (2, n_("高"))];
+const SHARPNESSES: Names = &[(0, n_("正常")), (1, n_("柔和")), (2, n_("锐利"))];
 
 /// 把 EXIF 整理成几组，并并入 XMP、IPTC 里读到的同类字段（次序见模块说明）。
 /// `raw` 读不懂（不是合法的 TIFF 数据）就当没有 EXIF；三处都没有可列的内容就是空的。
@@ -106,37 +116,40 @@ pub fn groups(raw: &[u8], xmp: &Descriptive, iptc: &Descriptive) -> Vec<Group> {
         .map(|n| maker::facts(n, main.text(MODEL)))
         .unwrap_or_default();
 
-    let mut camera = Group::new("相机");
-    camera.add("机型", name_of(main.text(MAKE), main.text(MODEL)));
+    let mut camera = Group::new(tr("相机"));
+    camera.add(tr("机型"), name_of(main.text(MAKE), main.text(MODEL)));
     camera.add(
-        "镜头",
+        tr("镜头"),
         name_of(sub.text(LENS_MAKE), sub.text(LENS_MODEL)).or(note.lens),
     );
-    camera.add("机身序号", own(sub.text(BODY_SERIAL)).or(note.serial));
+    camera.add(tr("机身序号"), own(sub.text(BODY_SERIAL)).or(note.serial));
     camera.add(
-        "快门次数",
+        tr("快门次数"),
         note.shutter_count
-            .map(|n| format!("{} 次", thousands(n.into()))),
+            .map(|n| tr_fmt!("{} 次", thousands(n.into()))),
     );
-    camera.add("机主", own(sub.text(OWNER)).or(note.owner));
-    camera.add("固件", note.firmware);
-    camera.add("软件", first([main.text(SOFTWARE), xmp.tool.as_deref()]));
-    camera.add("修改时间", main.text(MODIFIED).and_then(date));
+    camera.add(tr("机主"), own(sub.text(OWNER)).or(note.owner));
+    camera.add(tr("固件"), note.firmware);
+    camera.add(
+        tr("软件"),
+        first([main.text(SOFTWARE), xmp.tool.as_deref()]),
+    );
+    camera.add(tr("修改时间"), main.text(MODIFIED).and_then(date));
 
-    let mut shot = Group::new("拍摄");
+    let mut shot = Group::new(tr("拍摄"));
     shot.add(
-        "拍摄时间",
+        tr("拍摄时间"),
         sub.text(TAKEN)
             .or(sub.text(DIGITIZED))
             .and_then(date)
             .or_else(|| first([iptc.taken.as_deref(), xmp.taken.as_deref()])),
     );
     shot.add(
-        "曝光时间",
+        tr("曝光时间"),
         sub.number(EXPOSURE_TIME).and_then(exposure_time),
     );
     shot.add(
-        "光圈",
+        tr("光圈"),
         sub.number(F_NUMBER)
             .filter(|&v| v > 0.0)
             .map(|v| format!("f/{}", trim(v, 2))),
@@ -147,47 +160,50 @@ pub fn groups(raw: &[u8], xmp: &Descriptive, iptc: &Descriptive) -> Vec<Group> {
             .filter(|&v| v >= 1.0)
             .map(|v| format!("{}", v.round() as u32)),
     );
-    shot.add("曝光补偿", sub.number(EXPOSURE_BIAS).map(exposure_bias));
+    shot.add(tr("曝光补偿"), sub.number(EXPOSURE_BIAS).map(exposure_bias));
     shot.add(
-        "焦距",
+        tr("焦距"),
         focal_length(sub.number(FOCAL_LENGTH), sub.number(FOCAL_35MM)),
     );
-    shot.add("对焦距离", sub.number(SUBJECT_DISTANCE).and_then(distance));
-    shot.add("曝光程序", pick(sub, EXPOSURE_PROGRAM, PROGRAMS));
-    shot.add("曝光模式", pick(sub, EXPOSURE_MODE, EXPOSURE_MODES));
-    shot.add("测光模式", pick(sub, METERING, METERINGS));
-    shot.add("白平衡", pick(sub, WHITE_BALANCE, WHITE_BALANCES));
-    shot.add("闪光灯", sub.number(FLASH).map(|v| flash(v as u32)));
-    shot.add("场景", pick(sub, SCENE_TYPE, SCENES));
     shot.add(
-        "数码变焦",
+        tr("对焦距离"),
+        sub.number(SUBJECT_DISTANCE).and_then(distance),
+    );
+    shot.add(tr("曝光程序"), pick(sub, EXPOSURE_PROGRAM, PROGRAMS));
+    shot.add(tr("曝光模式"), pick(sub, EXPOSURE_MODE, EXPOSURE_MODES));
+    shot.add(tr("测光模式"), pick(sub, METERING, METERINGS));
+    shot.add(tr("白平衡"), pick(sub, WHITE_BALANCE, WHITE_BALANCES));
+    shot.add(tr("闪光灯"), sub.number(FLASH).map(|v| flash(v as u32)));
+    shot.add(tr("场景"), pick(sub, SCENE_TYPE, SCENES));
+    shot.add(
+        tr("数码变焦"),
         sub.number(DIGITAL_ZOOM)
             .filter(|&v| v > 1.0)
             .map(|v| format!("{}×", trim(v, 2))),
     );
-    shot.add("对比度", pick(sub, CONTRAST, LEVELS));
-    shot.add("饱和度", pick(sub, SATURATION, LEVELS));
-    shot.add("锐度", pick(sub, SHARPNESS, SHARPNESSES));
-    shot.add("色彩空间", pick(sub, COLOR_SPACE, COLOR_SPACES));
-    shot.add("对焦模式", note.focus);
-    shot.add("画质", note.quality);
-    shot.add("照片风格", note.style);
+    shot.add(tr("对比度"), pick(sub, CONTRAST, LEVELS));
+    shot.add(tr("饱和度"), pick(sub, SATURATION, LEVELS));
+    shot.add(tr("锐度"), pick(sub, SHARPNESS, SHARPNESSES));
+    shot.add(tr("色彩空间"), pick(sub, COLOR_SPACE, COLOR_SPACES));
+    shot.add(tr("对焦模式"), note.focus);
+    shot.add(tr("画质"), note.quality);
+    shot.add(tr("照片风格"), note.style);
 
-    let mut place = Group::new("位置");
-    place.add("地点", place_name(xmp, iptc));
+    let mut place = Group::new(tr("位置"));
+    place.add(tr("地点"), place_name(xmp, iptc));
     if let Some((lat, lon)) = coordinates(gps) {
         place.add(
-            "位置",
+            tr("位置"),
             Some(format!("{}  {}", dms(lat, 'N', 'S'), dms(lon, 'E', 'W'))),
         );
-        place.add("坐标", Some(format!("{lat:.6}, {lon:.6}")));
+        place.add(tr("坐标"), Some(format!("{lat:.6}, {lon:.6}")));
     }
-    place.add("海拔", altitude(gps));
-    place.add("GPS 时间", gps_time(gps));
+    place.add(tr("海拔"), altitude(gps));
+    place.add(tr("GPS 时间"), gps_time(gps));
 
-    let mut words = Group::new("说明");
+    let mut words = Group::new(tr("说明"));
     words.add(
-        "标题",
+        tr("标题"),
         first([
             xmp.title.as_deref(),
             iptc.title.as_deref(),
@@ -195,11 +211,11 @@ pub fn groups(raw: &[u8], xmp: &Descriptive, iptc: &Descriptive) -> Vec<Group> {
         ]),
     );
     words.add(
-        "大标题",
+        tr("大标题"),
         first([iptc.headline.as_deref(), xmp.headline.as_deref()]),
     );
     words.add(
-        "描述",
+        tr("描述"),
         first([
             main.text(DESCRIPTION),
             iptc.description.as_deref(),
@@ -207,11 +223,11 @@ pub fn groups(raw: &[u8], xmp: &Descriptive, iptc: &Descriptive) -> Vec<Group> {
         ]),
     );
     words.add(
-        "注释",
+        tr("注释"),
         user_comment(sub.bytes(USER_COMMENT), t.little).or_else(|| utf16(main.bytes(XP_COMMENT))),
     );
     words.add(
-        "作者",
+        tr("作者"),
         first([
             main.text(ARTIST),
             names(&iptc.authors).as_deref(),
@@ -220,15 +236,15 @@ pub fn groups(raw: &[u8], xmp: &Descriptive, iptc: &Descriptive) -> Vec<Group> {
         ]),
     );
     words.add(
-        "署名",
+        tr("署名"),
         first([iptc.credit.as_deref(), xmp.credit.as_deref()]),
     );
     words.add(
-        "来源",
+        tr("来源"),
         first([iptc.source.as_deref(), xmp.source.as_deref()]),
     );
     words.add(
-        "版权",
+        tr("版权"),
         first([
             main.text(COPYRIGHT),
             iptc.rights.as_deref(),
@@ -236,20 +252,20 @@ pub fn groups(raw: &[u8], xmp: &Descriptive, iptc: &Descriptive) -> Vec<Group> {
         ]),
     );
     words.add(
-        "关键词",
+        tr("关键词"),
         first([
             names(&iptc.keywords).as_deref(),
             names(&xmp.keywords).as_deref(),
             utf16(main.bytes(XP_KEYWORDS)).as_deref(),
         ]),
     );
-    words.add("主题", utf16(main.bytes(XP_SUBJECT)));
+    words.add(tr("主题"), utf16(main.bytes(XP_SUBJECT)));
     let rating = xmp
         .rating
         .map(i32::from)
         .or_else(|| main.number(RATING).map(|v| v as i32));
-    words.add("评分", rating.and_then(stars));
-    words.add("色标", own(xmp.label.as_deref()));
+    words.add(tr("评分"), rating.and_then(stars));
+    words.add(tr("色标"), own(xmp.label.as_deref()));
 
     [camera, shot, place, words]
         .into_iter()
@@ -264,7 +280,7 @@ fn first<'a>(candidates: impl IntoIterator<Item = Option<&'a str>>) -> Option<St
 
 /// 好几项（作者、关键词）连成一句；没有就是 `None`。
 fn names(items: &[String]) -> Option<String> {
-    (!items.is_empty()).then(|| items.join("、"))
+    (!items.is_empty()).then(|| items.join(list_sep()))
 }
 
 /// 拍摄地：国家、省州、城市、具体地点由大到小连起来，相邻重复的（上海市、上海）只写一次。
@@ -290,8 +306,8 @@ fn place_name(xmp: &Descriptive, iptc: &Descriptive) -> Option<String> {
 /// 星级的说法：1 到 5 写“N 星”，-1 是“已拒绝”，0（没评过）与别的数不写。
 fn stars(rating: i32) -> Option<String> {
     match rating {
-        -1 => Some("已拒绝".into()),
-        1..=5 => Some(format!("{rating} 星")),
+        -1 => Some(tr("已拒绝").into()),
+        1..=5 => Some(trn!(rating, "{rating} 星", rating = rating)),
         _ => None,
     }
 }
@@ -361,9 +377,9 @@ fn focal_length(real: Option<f64>, equivalent: Option<f64>) -> Option<String> {
     let real = real.filter(|&v| v > 0.0);
     let equivalent = equivalent.filter(|&v| v > 0.0);
     match (real, equivalent) {
-        (Some(r), Some(e)) => Some(format!("{} mm（等效 {} mm）", trim(r, 1), trim(e, 0))),
+        (Some(r), Some(e)) => Some(tr_fmt!("{} mm（等效 {} mm）", trim(r, 1), trim(e, 0))),
         (Some(r), None) => Some(format!("{} mm", trim(r, 1))),
-        (None, Some(e)) => Some(format!("等效 {} mm", trim(e, 0))),
+        (None, Some(e)) => Some(tr_fmt!("等效 {} mm", trim(e, 0))),
         (None, None) => None,
     }
 }
@@ -373,7 +389,7 @@ fn distance(v: f64) -> Option<String> {
     if v <= 0.0 {
         None
     } else if v >= f64::from(u32::MAX) {
-        Some("无穷远".into())
+        Some(tr("无穷远").into())
     } else {
         Some(format!("{} m", trim(v, 2)))
     }
@@ -385,23 +401,27 @@ fn pick(ifd: &Ifd, tag: u16, names: Names) -> Option<String> {
     names
         .iter()
         .find(|(k, _)| f64::from(*k) == v)
-        .map(|(_, name)| (*name).to_string())
+        .map(|(_, name)| name.tr().to_string())
 }
 
 /// 闪光灯状态字：第 0 位是否闪光，第 3、4 位模式，第 5 位没有闪光灯，第 6 位红眼消除。
 fn flash(v: u32) -> String {
     if v & 0x20 != 0 {
-        return "没有闪光灯".into();
+        return tr("没有闪光灯").into();
     }
-    let mut s = String::from(if v & 1 != 0 { "已闪光" } else { "未闪光" });
+    let mut s = String::from(if v & 1 != 0 {
+        tr("已闪光")
+    } else {
+        tr("未闪光")
+    });
     match (v >> 3) & 3 {
-        1 => s.push_str("，强制闪光"),
-        2 => s.push_str("，强制关闭"),
-        3 => s.push_str("，自动"),
+        1 => s.push_str(tr("，强制闪光")),
+        2 => s.push_str(tr("，强制关闭")),
+        3 => s.push_str(tr("，自动")),
         _ => {}
     }
     if v & 0x40 != 0 {
-        s.push_str("，红眼消除");
+        s.push_str(tr("，红眼消除"));
     }
     s
 }

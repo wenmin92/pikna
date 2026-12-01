@@ -7,6 +7,7 @@
 use super::{trim, Names};
 use crate::codec::exif::maker::{Brand, Note};
 use crate::codec::exif::tags::Ifd;
+use crate::i18n::{n_, tr, Msg};
 
 /// 从 MakerNote 里读到的内容；读不到的是 `None`。
 #[derive(Debug, Default, PartialEq)]
@@ -39,7 +40,7 @@ fn named(v: Option<f64>, names: Names) -> Option<String> {
     names
         .iter()
         .find(|(k, _)| f64::from(*k) == v)
-        .map(|(_, name)| (*name).to_string())
+        .map(|(_, name)| name.tr().to_string())
 }
 
 /// 两头一样就写一个，不一样写 `a-b`。
@@ -64,10 +65,10 @@ fn own(s: Option<&str>) -> Option<String> {
 }
 
 // 对焦方式的几种说法：各家都有，名字不同，意思相近。
-const ONE_SHOT: &str = "单次自动对焦";
-const SERVO: &str = "连续自动对焦";
-const AUTO_FOCUS: &str = "自动对焦";
-const MANUAL_FOCUS: &str = "手动对焦";
+const ONE_SHOT: Msg = n_("单次自动对焦");
+const SERVO: Msg = n_("连续自动对焦");
+const AUTO_FOCUS: Msg = n_("自动对焦");
+const MANUAL_FOCUS: Msg = n_("手动对焦");
 
 // ---------------------------------------------------------------- Canon
 
@@ -86,30 +87,30 @@ const SETTING_MIN_FOCAL: usize = 24;
 const SETTING_FOCAL_UNITS: usize = 25;
 
 const CANON_QUALITY: Names = &[
-    (1, "经济"),
-    (2, "标准"),
-    (3, "精细"),
-    (4, "RAW"),
-    (5, "超精细"),
-    (7, "CRAW"),
-    (130, "RAW（轻量）"),
-    (131, "RAW（标准）"),
+    (1, n_("经济")),
+    (2, n_("标准")),
+    (3, n_("精细")),
+    (4, n_("RAW")),
+    (5, n_("超精细")),
+    (7, n_("CRAW")),
+    (130, n_("RAW（轻量）")),
+    (131, n_("RAW（标准）")),
 ];
 
 const CANON_FOCUS: Names = &[
-    (0, "单次自动对焦 (One-Shot AF)"),
-    (1, "连续自动对焦 (AI Servo AF)"),
-    (2, "智能自动对焦 (AI Focus AF)"),
+    (0, n_("单次自动对焦 (One-Shot AF)")),
+    (1, n_("连续自动对焦 (AI Servo AF)")),
+    (2, n_("智能自动对焦 (AI Focus AF)")),
     (3, MANUAL_FOCUS),
     (4, ONE_SHOT),
     (5, SERVO),
     (6, MANUAL_FOCUS),
-    (16, "全景对焦"),
-    (256, "单次自动对焦（实时取景）"),
-    (257, "连续自动对焦（实时取景）"),
-    (258, "智能自动对焦（实时取景）"),
-    (512, "运动快拍对焦"),
-    (519, "视频伺服自动对焦"),
+    (16, n_("全景对焦")),
+    (256, n_("单次自动对焦（实时取景）")),
+    (257, n_("连续自动对焦（实时取景）")),
+    (258, n_("智能自动对焦（实时取景）")),
+    (512, n_("运动快拍对焦")),
+    (519, n_("视频伺服自动对焦")),
 ];
 
 fn canon(ifd: &Ifd, model: Option<&str>) -> Facts {
@@ -220,11 +221,11 @@ fn lens_spec(v: &[f64]) -> Option<String> {
 
 fn nikon_focus(s: &str) -> Option<String> {
     let name = match s.to_ascii_uppercase().as_str() {
-        "AF-S" => "单次自动对焦 (AF-S)",
-        "AF-C" => "连续自动对焦 (AF-C)",
-        "AF-A" => "自动选择自动对焦 (AF-A)",
-        "AF-F" => "全时自动对焦 (AF-F)",
-        "MANUAL" | "MF" => MANUAL_FOCUS,
+        "AF-S" => tr("单次自动对焦 (AF-S)"),
+        "AF-C" => tr("连续自动对焦 (AF-C)"),
+        "AF-A" => tr("自动选择自动对焦 (AF-A)"),
+        "AF-F" => tr("全时自动对焦 (AF-F)"),
+        "MANUAL" | "MF" => MANUAL_FOCUS.tr(),
         _ => return None,
     };
     Some(name.into())
@@ -263,9 +264,9 @@ fn picture_control(raw: &[u8]) -> Option<String> {
 fn quality_words(s: &str) -> String {
     s.split_whitespace()
         .map(|word| match word.to_ascii_uppercase().as_str() {
-            "FINE" => "精细",
-            "NORMAL" => "标准",
-            "BASIC" => "基本",
+            "FINE" => tr("精细"),
+            "NORMAL" => tr("标准"),
+            "BASIC" => tr("基本"),
             _ => word,
         })
         .collect::<Vec<_>>()
@@ -283,22 +284,22 @@ const FUJI_FOCUS_MODES: Names = &[(0, AUTO_FOCUS), (1, MANUAL_FOCUS)];
 
 /// 胶片模拟：名字是品牌的专有名词，原样写，括号里是机内菜单的说法。
 const FILM_MODES: Names = &[
-    (0x000, "Provia（标准）"),
-    (0x100, "Studio Portrait"),
-    (0x110, "Studio Portrait（高饱和度）"),
-    (0x120, "Astia（柔和）"),
-    (0x130, "Studio Portrait（高锐度）"),
-    (0x200, "Velvia（鲜艳）"),
-    (0x300, "Studio Portrait Ex"),
-    (0x400, "Velvia"),
-    (0x500, "Pro Neg. Std"),
-    (0x501, "Pro Neg. Hi"),
-    (0x600, "Classic Chrome"),
-    (0x700, "Eterna"),
-    (0x800, "Classic Negative"),
-    (0x900, "Bleach Bypass"),
-    (0xA00, "Nostalgic Neg"),
-    (0xB00, "Reala ACE"),
+    (0x000, n_("Provia（标准）")),
+    (0x100, n_("Studio Portrait")),
+    (0x110, n_("Studio Portrait（高饱和度）")),
+    (0x120, n_("Astia（柔和）")),
+    (0x130, n_("Studio Portrait（高锐度）")),
+    (0x200, n_("Velvia（鲜艳）")),
+    (0x300, n_("Studio Portrait Ex")),
+    (0x400, n_("Velvia")),
+    (0x500, n_("Pro Neg. Std")),
+    (0x501, n_("Pro Neg. Hi")),
+    (0x600, n_("Classic Chrome")),
+    (0x700, n_("Eterna")),
+    (0x800, n_("Classic Negative")),
+    (0x900, n_("Bleach Bypass")),
+    (0xA00, n_("Nostalgic Neg")),
+    (0xB00, n_("Reala ACE")),
 ];
 
 fn fujifilm(ifd: &Ifd) -> Facts {
@@ -319,14 +320,14 @@ const PANASONIC_FOCUS: u16 = 0x0007;
 const PANASONIC_LENS: u16 = 0x0051;
 
 const PANASONIC_QUALITIES: Names = &[
-    (1, "TIFF"),
-    (2, "高"),
-    (3, "标准"),
-    (6, "极高"),
-    (7, "RAW"),
-    (9, "视频"),
-    (11, "全高清视频"),
-    (12, "4K 视频"),
+    (1, n_("TIFF")),
+    (2, n_("高")),
+    (3, n_("标准")),
+    (6, n_("极高")),
+    (7, n_("RAW")),
+    (9, n_("视频")),
+    (11, n_("全高清视频")),
+    (12, n_("4K 视频")),
 ];
 
 const PANASONIC_FOCUS_MODES: Names = &[
@@ -334,9 +335,9 @@ const PANASONIC_FOCUS_MODES: Names = &[
     (2, MANUAL_FOCUS),
     (4, AUTO_FOCUS),
     (5, SERVO),
-    (6, "单次自动对焦 (AF-S)"),
-    (7, "连续自动对焦 (AF-C)"),
-    (8, "全时自动对焦 (AF-F)"),
+    (6, n_("单次自动对焦 (AF-S)")),
+    (7, n_("连续自动对焦 (AF-C)")),
+    (8, n_("全时自动对焦 (AF-F)")),
 ];
 
 fn panasonic(ifd: &Ifd) -> Facts {
@@ -370,16 +371,16 @@ const SONY_QUALITY: u16 = 0x0102;
 const SONY_CREATIVE_STYLE: u16 = 0xB020;
 
 const SONY_QUALITIES: Names = &[
-    (0, "RAW"),
-    (1, "超精细"),
-    (2, "精细"),
-    (3, "标准"),
-    (4, "经济"),
-    (5, "极精细"),
-    (6, "RAW + JPEG/HEIF"),
-    (7, "压缩 RAW"),
-    (8, "压缩 RAW + JPEG"),
-    (9, "轻量"),
+    (0, n_("RAW")),
+    (1, n_("超精细")),
+    (2, n_("精细")),
+    (3, n_("标准")),
+    (4, n_("经济")),
+    (5, n_("极精细")),
+    (6, n_("RAW + JPEG/HEIF")),
+    (7, n_("压缩 RAW")),
+    (8, n_("压缩 RAW + JPEG")),
+    (9, n_("轻量")),
 ];
 
 fn sony(ifd: &Ifd) -> Facts {

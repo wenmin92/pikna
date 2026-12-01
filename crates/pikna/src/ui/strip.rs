@@ -13,6 +13,7 @@ use super::canvas::Canvas;
 use super::overlay::ACCENT_INFO;
 use super::status::BG;
 use super::text::Text;
+use crate::i18n::tr;
 
 /// 条上沿与画面之间那一道细线。
 const RULE: u32 = 0xFF3A3A3A;
@@ -287,7 +288,7 @@ pub fn draw(
             Face::Pending => {}
             Face::Failed => {
                 if text.available() {
-                    let label = text.ellipsize("无法预览", em, lay.cell);
+                    let label = text.ellipsize(tr("无法预览"), em, lay.cell);
                     let (w, h) = (text.width(&label, em), text.line_height(em));
                     text.draw(
                         c,

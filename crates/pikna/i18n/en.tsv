@@ -1081,3 +1081,221 @@ WebP（无损）	WebP (lossless)
 # 颜色数滑块的值（ui/form 的 Fmt::Colors）
 {count} 色	{count}	颜色数滑块右边的值；左边的标签已经写着“Colors”，所以只剩数字
 全彩	Full	颜色数滑块拨到最右（不限、不减色）；放在窄窄的数值格里，要短
+手动	Manual
+程序自动	Program auto
+光圈优先	Aperture priority
+快门优先	Shutter priority
+创意（景深优先）	Creative (depth of field priority)
+动作（高速快门）	Action (fast shutter)
+人像	Portrait
+风景	Landscape
+平均	Average
+中央重点	Center-weighted
+点测光	Spot
+多点测光	Multi-spot
+评价测光	Evaluative
+局部测光	Partial
+自动包围	Auto bracket
+夜景	Night scene
+未校准	Uncalibrated
+正常	Normal	对比度、饱和度、锐度的档位名
+低	Low
+高	High	对比度、饱和度的档位名，也是 Panasonic 的画质档
+柔和	Soft
+锐利	Sharp
+相机	Camera	分组标题
+机型	Model
+镜头	Lens
+机身序号	Body serial number
+快门次数	Shutter count
+{} 次	{}	快门次数一行的值：英文只写数字，左边的标签已经说明
+机主	Owner
+固件	Firmware
+软件	Software
+拍摄	Capture	分组标题：曝光时间、光圈、ISO 等拍摄参数
+拍摄时间	Date taken
+曝光时间	Exposure time
+光圈	Aperture
+曝光补偿	Exposure compensation
+焦距	Focal length
+对焦距离	Subject distance
+曝光程序	Exposure program
+曝光模式	Exposure mode
+测光模式	Metering mode
+白平衡	White balance
+闪光灯	Flash
+场景	Scene
+数码变焦	Digital zoom
+锐度	Sharpness
+色彩空间	Color space
+对焦模式	Focus mode
+画质	Image quality
+照片风格	Picture style	Canon 的 Picture Style、Nikon 的 Picture Control、Fujifilm 的胶片模拟都用这一行
+位置	Location	既是分组标题，也是 GPS 度分秒那一行的名字，译文只有一个
+地点	Place
+坐标	Coordinates
+海拔	Altitude
+GPS 时间	GPS time
+说明	Description	分组标题：标题、作者、关键词、评分等；与下面“描述”那一行（Caption）不同
+标题	Title
+大标题	Headline
+描述	Caption	IPTC/XMP 的说明文字那一行
+作者	Author
+署名	Credit
+来源	Source
+版权	Copyright
+关键词	Keywords
+主题	Subject	XMP/EXIF 的“主题”（Subject），不是界面主题
+评分	Rating
+色标	Color label
+已拒绝	Rejected	星级为 -1
+{rating} 星	{rating} star|{rating} stars
+{} mm（等效 {} mm）	{} mm ({} mm equivalent)	第二个数是换算成 35 mm 的等效焦距
+等效 {} mm	{} mm equivalent
+无穷远	Infinity
+没有闪光灯	No flash
+已闪光	Fired
+未闪光	Did not fire
+，强制闪光	, forced on	接在“Fired/Did not fire”后面的几项：译文自带逗号与空格
+，强制关闭	, forced off
+，自动	, auto
+，红眼消除	, red-eye reduction
+单次自动对焦	One-shot AF
+连续自动对焦	Continuous AF
+自动对焦	Autofocus
+手动对焦	Manual focus
+经济	Economy
+精细	Fine
+超精细	Superfine
+RAW（轻量）	RAW (light)
+RAW（标准）	RAW (standard)
+单次自动对焦 (One-Shot AF)	One-Shot AF
+连续自动对焦 (AI Servo AF)	AI Servo AF
+智能自动对焦 (AI Focus AF)	AI Focus AF
+全景对焦	Pan focus
+单次自动对焦（实时取景）	One-shot AF (Live View)
+连续自动对焦（实时取景）	Continuous AF (Live View)
+智能自动对焦（实时取景）	AI Focus AF (Live View)
+运动快拍对焦	Movie snap focus
+视频伺服自动对焦	Movie servo AF
+单次自动对焦 (AF-S)	Single AF (AF-S)
+连续自动对焦 (AF-C)	Continuous AF (AF-C)
+自动选择自动对焦 (AF-A)	Auto-select AF (AF-A)
+全时自动对焦 (AF-F)	Full-time AF (AF-F)
+基本	Basic
+Provia（标准）	Provia (standard)
+Studio Portrait（高饱和度）	Studio Portrait (high saturation)
+Astia（柔和）	Astia (soft)
+Studio Portrait（高锐度）	Studio Portrait (high sharpness)
+Velvia（鲜艳）	Velvia (vivid)
+极高	Very high
+视频	Video
+全高清视频	Full HD video
+4K 视频	4K video
+极精细	Extra fine
+压缩 RAW	Compressed RAW
+压缩 RAW + JPEG	Compressed RAW + JPEG
+轻量	Light
+颜色	Colors	分组标题：直方图与颜色数
+正在数…	Counting…
+没有（全透明）	None (fully transparent)
+{colors}（{frames} 页合计）	{colors} ({frames} pages in total)	页数一定大于 1
+{colors}（{frames} 帧合计）	{colors} ({frames} frames in total)	帧数一定大于 1
+已转换为 sRGB	Converted to sRGB
+{name}（已转换为 sRGB）	{name} (converted to sRGB)
+有（没有名称）	Present (unnamed)
+色彩配置	Color profile
+文字	Text	分组标题：文件里夹带的文字（PNG 文本块等）
+拍摄信息	Capture info	分组标题：文件里没有任何拍摄信息时显示的一组
+没有	None
+无法预览	No preview	缩略图格子里的字，格子很窄
+列表	List	工具栏按钮：文件列表
+调色	Color	工具栏下拉按钮：调色类的编辑
+滤镜	Filters	工具栏下拉按钮：滤镜类的编辑
+返回	Back	工具栏按钮：离开编辑视图
+太大了：边长不能超过 {MAX_SIDE} 像素	Too large: each side can be at most {MAX_SIDE} pixels
+已校正色彩	Color correction applied
+已调整色阶	Levels adjusted
+已自动色阶	Auto levels applied
+已调整明暗域	Shadows and highlights adjusted
+已调整色彩平衡	Color balance adjusted
+已模糊	Blurred
+已锐化	Sharpened
+已转为黑白	Converted to black and white
+已转为棕褐色	Converted to sepia
+已反色	Inverted
+已应用浮雕	Emboss applied
+已提取边缘	Edges found
+已应用马赛克	Mosaic applied
+已应用色调分离	Posterize applied
+已均衡化	Equalized
+已降噪	Noise reduced
+已应用柔焦	Soft focus applied
+已应用扩散	Diffuse applied
+已应用油画效果	Oil paint applied
+已应用颜色滤镜	Color filter applied
+已替换颜色	Color replaced
+已向左旋转	Rotated left
+已向右旋转	Rotated right
+已水平翻转	Flipped horizontally
+已垂直翻转	Flipped vertically
+已缩放到 {w}×{h}	Resized to {w}×{h}
+已裁剪为 {w}×{h}	Cropped to {w}×{h}
+已扩展画布	Canvas expanded
+已向左旋转 {degrees}°	Rotated left {degrees}°
+已向右旋转 {degrees}°	Rotated right {degrees}°
+已校正透视	Perspective corrected
+参照图	Reference	对比时另一幅的名字：定着的参照图
+编辑后	Edited	对比时这张图的名字：改过的图
+这张图	This image	对比时这张图的名字：和参照图比的就是眼前这张
+对比：左边{}，右边{}（拖中间的线可以调位置）	Compare: {} on the left, {} on the right (drag the middle line to move it)
+对比：差异（放大 {gain} 倍，越亮差得越多）	Compare: difference (amplified {gain}×; brighter means a bigger difference)
+这一步处理	this step	内存不足提示里的主语：“…: this step needs about N MiB…”
+缩放结果 {w}×{h} 太大	The resized result, {w}×{h}, is too large
+裁剪起点 ({x},{y}) 在 {w}×{h} 的图像之外	The crop start ({x},{y}) is outside the {w}×{h} image
+扩展后的画布 {w}×{h} 太大	The expanded canvas, {w}×{h}, is too large
+旋转后的画布 {w}×{h} 太大	The rotated canvas, {w}×{h}, is too large
+无法创建 {dir}：{e}	Cannot create {dir}: {e}
+写入 {output} 失败：{e}	Failed to write {output}: {e}
+已把 {count} 帧导出到“{folder}”（{ext}）	Exported {count} frame to “{folder}” ({ext})|Exported {count} frames to “{folder}” ({ext})
+“{name}”开头的文件夹已经有 {MAX_FOLDERS} 个了	There are already {MAX_FOLDERS} folders starting with “{name}”
+无法在 {parent} 里建文件夹：{e}	Cannot create a folder in {parent}: {e}
+第 {frame} 帧没存成：{why}（前 {done} 帧已写在 {dir}）	Frame {frame} was not saved: {why} ({done} earlier frame is in {dir})|Frame {frame} was not saved: {why} ({done} earlier frames are in {dir})
+无法写 {path}：{e}	Cannot write {path}: {e}
+剪贴板图像	Clipboard image	粘贴来的图的名字：窗口标题里、另存为预填的文件名里都用它
+{} 第 {} 页	{} page {}	文档某一页的名字：“文档名 page 3”
+读取失败: {e}	Read failed: {e}
+这不是分页的文档	This is not a multi-page document
+{count} 页	{count} page|{count} pages	信息条里图像说明的一段：多页文档的页数
+{count} 帧	{count} frame|{count} frames	信息条里图像说明的一段：动画的帧数
+已编辑	edited	信息条里图像说明的末段：“… · edited”
+命令行里的引号 {q} 没有配对	The quote {q} in the command line has no matching one
+命令行是空的	The command line is empty
+找不到程序“{name}”（检查 run 里的路径，或把它所在的文件夹加进 PATH）	Cannot find the program “{name}” (check the path in run, or add its folder to PATH)
+没有权限运行“{name}”	No permission to run “{name}”
+无法启动“{name}”：{error}	Cannot start “{name}”: {error}
+不认识的选项 {long}（用 pikna --help 查看用法）	Unknown option {long} (see pikna --help for usage)
+生成缩略图	Generate thumbnail	操作名，用在“程序内部出错”的提示里
+解码	Decode	操作名，用在“程序内部出错”的提示里
+{x}, {y} · 透明（这一点没有颜色）	{x}, {y} · transparent (no color at this point)
+原文件已被改动或移走	The original file has been changed or moved
+原文件与画面对不上	The original file does not match the picture
+图里没有画面	The image is empty
+图太大（{w}×{h} 像素），贴图最多 {limit}	The image is too large ({w}×{h} pixels); a pinned image can have at most {limit}	{limit} 是带单位的整段：中文“6710 万像素”，英文“67 megapixels”（代码按语言取）
+所有文件	All files
+拿不到窗口句柄	Can’t get the window handle
+文件夹里没有可显示的图像	There are no images to show in the folder
+读取压缩包	Read archive	操作名，用在“程序内部出错”的提示里
+名字不能是空的	The name can’t be empty
+名字不能只有句点	The name can’t be just dots
+名字里不能有控制字符	The name can’t contain control characters
+名字里不能有“{c}”	The name can’t contain “{c}”
+名字不能以句点结尾	The name can’t end with a dot
+“{name}”是系统保留的名字	“{name}” is a reserved system name
+名字太长了（最多 {MAX_CHARS} 个字符）	The name is too long (at most {MAX_CHARS} characters)
+这个文件夹里已经有叫“{name}”的文件了	A file named “{name}” already exists in this folder
+这个文件已经不在原来的位置了	This file is no longer where it was
+没有权限给它改名（文件是只读的，或者文件夹不让改）	No permission to rename it (the file is read-only, or the folder doesn’t allow it)
+这个位置是只读的，不能改名	This location is read-only, so it can’t be renamed
+文件正被别的程序占用着，关掉那个程序再试	The file is in use by another program; close that program and try again
+改名没有成功：{e}	Rename failed: {e}

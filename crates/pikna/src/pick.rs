@@ -3,7 +3,7 @@
 
 use pikna_raster::Bitmap;
 
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_fmt};
 use crate::view::View;
 
 /// 复制颜色值时用哪种写法（`view.pick_format`）。
@@ -231,7 +231,7 @@ impl Pixel {
     /// 免得整行被信息条从中间一刀省略，连写法的名字都吃掉了一半。第一种不管放不放得下都留着。
     pub fn readout(self, x: u32, y: u32, first: Format, fits: impl Fn(&str) -> bool) -> String {
         if self.is_clear() {
-            return format!("{x}, {y} · 透明（这一点没有颜色）");
+            return tr_fmt!("{x}, {y} · 透明（这一点没有颜色）", x = x, y = y);
         }
         let mut line = format!("{x}, {y} · {}", self.text(first));
         for format in Format::ALL.into_iter().filter(|&f| f != first) {

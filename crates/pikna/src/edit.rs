@@ -9,6 +9,7 @@ use std::sync::Arc;
 use pikna_raster::{Bitmap, Corners, Extent, Fill, Filter, Fx};
 
 use crate::config::{DEFAULT_UNDO_MB, DEFAULT_UNDO_STEPS};
+use crate::i18n::{tr, tr_fmt};
 use crate::lossless::Orient;
 use crate::picture::Picture;
 
@@ -21,9 +22,12 @@ pub const MAX_PIXELS: usize = 120_000_000;
 /// 扩展画布与任意角度旋转共用。
 pub fn canvas_too_big((w, h): (usize, usize)) -> Option<String> {
     if w > MAX_SIDE || h > MAX_SIDE {
-        Some(format!("太大了：边长不能超过 {MAX_SIDE} 像素"))
+        Some(tr_fmt!(
+            "太大了：边长不能超过 {MAX_SIDE} 像素",
+            MAX_SIDE = MAX_SIDE
+        ))
     } else if w.saturating_mul(h) > MAX_PIXELS {
-        Some(format!(
+        Some(tr_fmt!(
             "太大了：不能超过 {} 百万像素",
             MAX_PIXELS / 1_000_000
         ))
@@ -138,27 +142,27 @@ pub fn corner_fractions(corners: [(i32, i32); 4]) -> Corners {
 /// 滤镜做完之后给用户看的一句话。
 fn effect_done_text(fx: Fx) -> &'static str {
     match fx {
-        Fx::Adjust(_) => "已校正色彩",
-        Fx::Levels { .. } => "已调整色阶",
-        Fx::AutoLevels => "已自动色阶",
-        Fx::Tone { .. } => "已调整明暗域",
-        Fx::Balance { .. } => "已调整色彩平衡",
-        Fx::Blur { .. } => "已模糊",
-        Fx::Sharpen { .. } => "已锐化",
-        Fx::Grayscale => "已转为黑白",
-        Fx::Sepia => "已转为棕褐色",
-        Fx::Invert => "已反色",
-        Fx::Emboss => "已应用浮雕",
-        Fx::Edges => "已提取边缘",
-        Fx::Pixelate { .. } => "已应用马赛克",
-        Fx::Posterize { .. } => "已应用色调分离",
-        Fx::Equalize => "已均衡化",
-        Fx::Denoise { .. } => "已降噪",
-        Fx::SoftFocus { .. } => "已应用柔焦",
-        Fx::Diffuse { .. } => "已应用扩散",
-        Fx::OilPaint { .. } => "已应用油画效果",
-        Fx::Tint { .. } => "已应用颜色滤镜",
-        Fx::Recolor { .. } => "已替换颜色",
+        Fx::Adjust(_) => tr("已校正色彩"),
+        Fx::Levels { .. } => tr("已调整色阶"),
+        Fx::AutoLevels => tr("已自动色阶"),
+        Fx::Tone { .. } => tr("已调整明暗域"),
+        Fx::Balance { .. } => tr("已调整色彩平衡"),
+        Fx::Blur { .. } => tr("已模糊"),
+        Fx::Sharpen { .. } => tr("已锐化"),
+        Fx::Grayscale => tr("已转为黑白"),
+        Fx::Sepia => tr("已转为棕褐色"),
+        Fx::Invert => tr("已反色"),
+        Fx::Emboss => tr("已应用浮雕"),
+        Fx::Edges => tr("已提取边缘"),
+        Fx::Pixelate { .. } => tr("已应用马赛克"),
+        Fx::Posterize { .. } => tr("已应用色调分离"),
+        Fx::Equalize => tr("已均衡化"),
+        Fx::Denoise { .. } => tr("已降噪"),
+        Fx::SoftFocus { .. } => tr("已应用柔焦"),
+        Fx::Diffuse { .. } => tr("已应用扩散"),
+        Fx::OilPaint { .. } => tr("已应用油画效果"),
+        Fx::Tint { .. } => tr("已应用颜色滤镜"),
+        Fx::Recolor { .. } => tr("已替换颜色"),
     }
 }
 
@@ -248,18 +252,23 @@ impl EditOp {
     /// 做完之后给用户看的一句话。
     pub fn done_text(self) -> String {
         match self {
-            EditOp::RotateLeft => "已向左旋转".into(),
-            EditOp::RotateRight => "已向右旋转".into(),
-            EditOp::FlipH => "已水平翻转".into(),
-            EditOp::FlipV => "已垂直翻转".into(),
-            EditOp::Resize { w, h, .. } => format!("已缩放到 {w}×{h}"),
-            EditOp::Crop { w, h, .. } => format!("已裁剪为 {w}×{h}"),
-            EditOp::Expand { .. } => "已扩展画布".into(),
+            EditOp::RotateLeft => tr("已向左旋转").into(),
+            EditOp::RotateRight => tr("已向右旋转").into(),
+            EditOp::FlipH => tr("已水平翻转").into(),
+            EditOp::FlipV => tr("已垂直翻转").into(),
+            EditOp::Resize { w, h, .. } => tr_fmt!("已缩放到 {w}×{h}", w = w, h = h),
+            EditOp::Crop { w, h, .. } => tr_fmt!("已裁剪为 {w}×{h}", w = w, h = h),
+            EditOp::Expand { .. } => tr("已扩展画布").into(),
             EditOp::Rotate { centi, .. } => {
-                let side = if centi < 0 { "左" } else { "右" };
-                format!("已向{side}旋转 {}°", degrees_text(centi.unsigned_abs()))
+                // 方向与角度各是一整句，不把“左”“右”当零件拼：别的语言里词序与介词不同
+                let degrees = degrees_text(centi.unsigned_abs());
+                if centi < 0 {
+                    tr_fmt!("已向左旋转 {degrees}°", degrees = degrees)
+                } else {
+                    tr_fmt!("已向右旋转 {degrees}°", degrees = degrees)
+                }
             }
-            EditOp::Perspective { .. } => "已校正透视".into(),
+            EditOp::Perspective { .. } => tr("已校正透视").into(),
             EditOp::Effect(fx) => effect_done_text(fx).into(),
         }
     }
@@ -427,6 +436,8 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::tests::has_cjk;
+    use crate::i18n::{with_lang, Lang};
     use crate::picture;
     use pikna_raster::{Adjust, Channel, UPRIGHT};
 
@@ -733,6 +744,66 @@ mod tests {
                 assert_ne!(a.done_text(), b.done_text());
             }
         }
+        // 英文界面：每一句都没有汉字，也互不相同
+        with_lang(Lang::En, || {
+            for (i, a) in all.iter().enumerate() {
+                assert!(!has_cjk(&a.done_text()), "{}", a.done_text());
+                for b in &all[i + 1..] {
+                    assert_ne!(a.done_text(), b.done_text());
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn the_confirmations_read_in_english() {
+        with_lang(Lang::En, || {
+            assert_eq!(EditOp::RotateLeft.done_text(), "Rotated left");
+            assert_eq!(EditOp::FlipV.done_text(), "Flipped vertically");
+            assert_eq!(
+                EditOp::Resize {
+                    w: 3,
+                    h: 4,
+                    filter: Filter::Nearest
+                }
+                .done_text(),
+                "Resized to 3×4"
+            );
+            assert_eq!(
+                EditOp::Crop {
+                    x: 0,
+                    y: 0,
+                    w: 5,
+                    h: 6
+                }
+                .done_text(),
+                "Cropped to 5×6"
+            );
+            assert_eq!(
+                EditOp::Effect(Fx::Pixelate { block: 8 }).done_text(),
+                "Mosaic applied"
+            );
+            assert_eq!(
+                EditOp::Effect(Fx::Grayscale).done_text(),
+                "Converted to black and white"
+            );
+            let turned = |centi| {
+                EditOp::Rotate {
+                    centi,
+                    extent: Extent::Keep,
+                    fill: Fill::WHITE,
+                    filter: Filter::Nearest,
+                }
+                .done_text()
+            };
+            assert_eq!(turned(1250), "Rotated right 12.5°");
+            assert_eq!(turned(-300), "Rotated left 3°");
+            // 画布限度的两句也是英文
+            let side = canvas_too_big((MAX_SIDE + 1, 1)).unwrap();
+            assert_eq!(side, "Too large: each side can be at most 32768 pixels");
+            let area = canvas_too_big((MAX_SIDE, MAX_SIDE)).unwrap();
+            assert_eq!(area, "Too large: at most 120 megapixels");
+        });
     }
 
     #[test]

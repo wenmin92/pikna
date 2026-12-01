@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use crate::cache::Cache;
 use crate::folder::FileList;
+use crate::i18n::{tr, tr_fmt};
 use crate::picture::Picture;
 use crate::source::{same_file, Source};
 
@@ -39,13 +40,22 @@ pub enum Problem {
 impl fmt::Display for Problem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Problem::Empty => f.write_str("名字不能是空的"),
-            Problem::Dots => f.write_str("名字不能只有句点"),
-            Problem::BadChar(c) if c.is_control() => f.write_str("名字里不能有控制字符"),
-            Problem::BadChar(c) => write!(f, "名字里不能有“{c}”"),
-            Problem::TrailingDot => f.write_str("名字不能以句点结尾"),
-            Problem::Reserved(name) => write!(f, "“{name}”是系统保留的名字"),
-            Problem::TooLong => write!(f, "名字太长了（最多 {MAX_CHARS} 个字符）"),
+            Problem::Empty => f.write_str(tr("名字不能是空的")),
+            Problem::Dots => f.write_str(tr("名字不能只有句点")),
+            Problem::BadChar(c) if c.is_control() => f.write_str(tr("名字里不能有控制字符")),
+            Problem::BadChar(c) => write!(f, "{}", tr_fmt!("名字里不能有“{c}”", c = c)),
+            Problem::TrailingDot => f.write_str(tr("名字不能以句点结尾")),
+            Problem::Reserved(name) => {
+                write!(f, "{}", tr_fmt!("“{name}”是系统保留的名字", name = name))
+            }
+            Problem::TooLong => write!(
+                f,
+                "{}",
+                tr_fmt!(
+                    "名字太长了（最多 {MAX_CHARS} 个字符）",
+                    MAX_CHARS = MAX_CHARS
+                )
+            ),
         }
     }
 }
@@ -136,7 +146,7 @@ pub fn stem_chars(name: &str) -> usize {
 pub fn apply(from: &Path, name: &str) -> Result<PathBuf, String> {
     let to = from.with_file_name(name);
     if to.symlink_metadata().is_ok() && !same_file(from, &to) {
-        return Err(format!("这个文件夹里已经有叫“{name}”的文件了"));
+        return Err(tr_fmt!("这个文件夹里已经有叫“{name}”的文件了", name = name));
     }
     fs::rename(from, &to).map_err(|e| explain(&e))?;
     Ok(to)
@@ -179,15 +189,15 @@ pub fn follow_many<'a>(
 /// 系统的错误翻成用户看得懂的话。
 fn explain(e: &io::Error) -> String {
     match e.kind() {
-        io::ErrorKind::NotFound => "这个文件已经不在原来的位置了".into(),
+        io::ErrorKind::NotFound => tr("这个文件已经不在原来的位置了").into(),
         io::ErrorKind::PermissionDenied => {
-            "没有权限给它改名（文件是只读的，或者文件夹不让改）".into()
+            tr("没有权限给它改名（文件是只读的，或者文件夹不让改）").into()
         }
-        io::ErrorKind::ReadOnlyFilesystem => "这个位置是只读的，不能改名".into(),
+        io::ErrorKind::ReadOnlyFilesystem => tr("这个位置是只读的，不能改名").into(),
         _ if cfg!(windows) && matches!(e.raw_os_error(), Some(32 | 33)) => {
-            "文件正被别的程序占用着，关掉那个程序再试".into()
+            tr("文件正被别的程序占用着，关掉那个程序再试").into()
         }
-        _ => format!("改名没有成功：{e}"),
+        _ => tr_fmt!("改名没有成功：{e}", e = e),
     }
 }
 
@@ -199,6 +209,8 @@ mod tests {
     use crate::cache::{stamp_of, Slot};
     use crate::edit::EditOp;
     use crate::folder::Order;
+    use crate::i18n::tests::has_cjk;
+    use crate::i18n::{with_lang, Lang};
     use crate::lossless::{self, Orient};
 
     /// 48×32 的 JPEG。
@@ -353,6 +365,59 @@ mod tests {
         assert!(Problem::TooLong.to_string().contains("255"));
         assert!(!Problem::Dots.to_string().is_empty());
         assert!(!Problem::TrailingDot.to_string().is_empty());
+    }
+
+    #[test]
+    fn every_problem_explains_itself_in_english_too() {
+        with_lang(Lang::En, || {
+            assert_eq!(Problem::Empty.to_string(), "The name can’t be empty");
+            assert_eq!(Problem::Dots.to_string(), "The name can’t be just dots");
+            assert_eq!(
+                Problem::BadChar('?').to_string(),
+                "The name can’t contain “?”"
+            );
+            assert_eq!(
+                Problem::BadChar('\n').to_string(),
+                "The name can’t contain control characters"
+            );
+            assert_eq!(
+                Problem::TrailingDot.to_string(),
+                "The name can’t end with a dot"
+            );
+            assert_eq!(
+                Problem::Reserved("CON".into()).to_string(),
+                "“CON” is a reserved system name"
+            );
+            let long = Problem::TooLong.to_string();
+            assert!(
+                long.starts_with("The name is too long (at most 255"),
+                "{long}"
+            );
+            assert!(!has_cjk(&long), "{long}");
+        });
+    }
+
+    #[test]
+    fn a_rename_that_fails_says_why_in_english_too() {
+        let dir = Dir::new("english");
+        let a = dir.add("a.png", b"A");
+        dir.add("b.png", b"B");
+        with_lang(Lang::En, || {
+            let taken = apply(&a, "b.png").unwrap_err();
+            assert_eq!(taken, "A file named “b.png” already exists in this folder");
+            let gone = apply(&dir.0.join("missing.png"), "c.png").unwrap_err();
+            assert_eq!(gone, "This file is no longer where it was");
+            assert_eq!(
+                explain(&io::Error::from(io::ErrorKind::PermissionDenied)),
+                "No permission to rename it (the file is read-only, or the folder doesn’t allow it)"
+            );
+            assert_eq!(
+                explain(&io::Error::from(io::ErrorKind::ReadOnlyFilesystem)),
+                "This location is read-only, so it can’t be renamed"
+            );
+            let other = explain(&io::Error::from(io::ErrorKind::TimedOut));
+            assert!(other.starts_with("Rename failed: "), "{other}");
+        });
     }
 
     #[test]
