@@ -27,6 +27,7 @@ use windows_sys::Win32::System::Console::{
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
 use super::{wire, Options, Pin};
+use crate::i18n::{lang, tr, tr_fmt, LANG_VAR};
 
 /// 贴图进程的第一个参数。
 pub(super) const HOST: &str = "__pin";
@@ -41,9 +42,16 @@ const COMPLAINT_LIMIT: u64 = 4096;
 
 /// 拉起贴图进程，交出 `pins`；窗口出现了才返回。
 pub fn start(pins: &[Pin], options: Options) -> Result<Child, String> {
-    let mut command = Command::new(own_exe()?);
-    command.arg(HOST);
-    start_with(command, pins, options, READY_WAIT)
+    start_with(host_command(own_exe()?), pins, options, READY_WAIT)
+}
+
+/// 贴图进程的启动命令：第一个参数是 [`HOST`]。它不读配置，语言只能靠环境变量定（见
+/// [`crate::i18n::init`]）：把现在用的语言交给它，它在错误输出里说的话才和窗口、命令行是同一种语言
+/// （设置里固定了英文、系统却是中文时尤其如此）。
+fn host_command(exe: PathBuf) -> Command {
+    let mut command = Command::new(exe);
+    command.arg(HOST).env(LANG_VAR, lang().code());
+    command
 }
 
 /// [`start`] 的内核：贴图进程的启动命令由调用方给，方便测试。
@@ -62,13 +70,15 @@ fn start_with(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     detach(&mut command);
-    let mut child = command.spawn().map_err(|e| format!("无法启动贴图：{e}"))?;
+    let mut child = command
+        .spawn()
+        .map_err(|e| tr_fmt!("无法启动贴图：{e}", e = e))?;
     let (Some(stdin), Some(stdout), Some(stderr)) =
         (child.stdin.take(), child.stdout.take(), child.stderr.take())
     else {
         let _ = child.kill();
         let _ = child.wait();
-        return Err("无法与贴图进程通信".to_string());
+        return Err(tr("无法与贴图进程通信").to_string());
     };
     // 进程读完才会说“好了”，所以先把图写完；写完关掉这一头，它才知道没有更多了
     let sent = {
@@ -124,16 +134,17 @@ fn explain(child: &mut Child, stderr: ChildStderr) -> String {
     match said.lines().map(str::trim).find(|line| !line.is_empty()) {
         Some(line) => without_program_name(line).chars().take(300).collect(),
         None => match code {
-            Some(code) => format!("贴图进程没能启动（退出码 {code}）"),
-            None => "贴图进程没能启动".to_string(),
+            Some(code) => tr_fmt!("贴图进程没能启动（退出码 {code}）", code = code),
+            None => tr("贴图进程没能启动").to_string(),
         },
     }
 }
 
 /// 去掉一句话开头的“pikna:”：贴图进程自己说话带着程序名，转述给用户时外面已经有一层说明，不必叠两个。
 fn without_program_name(line: &str) -> &str {
+    // 带哪种冒号都剥：这是在认别人说的话，不是在显示，不随界面语言变
     line.strip_prefix("pikna:")
-        .or_else(|| line.strip_prefix("pikna："))
+        .or_else(|| line.strip_prefix("pikna：")) // i18n: keep
         .map_or(line, str::trim_start)
 }
 
@@ -159,7 +170,7 @@ fn own_exe() -> Result<PathBuf, String> {
     if cfg!(target_os = "linux") {
         return Ok(PathBuf::from("/proc/self/exe"));
     }
-    std::env::current_exe().map_err(|e| format!("找不到自己的位置：{e}"))
+    std::env::current_exe().map_err(|e| tr_fmt!("找不到自己的位置：{e}", e = e))
 }
 
 /// 贴图进程要比拉起它的人活得久：Windows 上不弹控制台窗口（调试版是控制台程序），也不攥着拉起它的人的

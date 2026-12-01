@@ -12,15 +12,22 @@
 //!   `$x = pikna 图.png` 这样接管道的写法就等不到结束了。
 //!
 //! `pikna.exe` 本身不受影响：资源管理器、文件关联、`pikna register` 登记的都是它。
+//!
+//! 启动器自己只有出了岔子（找不到或启动不了 `pikna.exe`）才开口。它没有语言包（越小越好），那几句话
+//! 只有中文与英文两种，由 [`chinese`] 挑；转交出去的命令行用法说什么话，是 `pikna.exe` 自己的事。
 
 // 与 pikna.exe 共用同一份清单：两边认的命令不会各说各话。
 #[path = "../../pikna/src/cli/commands.rs"]
 mod commands;
 
+#[cfg(test)]
+use std::cell::Cell;
 use std::env;
 use std::ffi::OsString;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 
 /// 要启动的程序，与自己放在同一个文件夹里。
 const TARGET: &str = if cfg!(windows) { "pikna.exe" } else { "pikna" };
@@ -28,10 +35,110 @@ const TARGET: &str = if cfg!(windows) { "pikna.exe" } else { "pikna" };
 /// 退出码：找不到或启动不了 pikna.exe（与 POSIX 里“找不到命令”的 127 一致）。
 const EXIT_CANNOT_START: i32 = 127;
 
+/// 指定界面语言的环境变量，与 pikna.exe 认的是同一个。
+const LANG_VAR: &str = "PIKNA_LANG";
+
+#[cfg(test)]
+thread_local! {
+    /// 测试各在自己的线程里跑：只改本线程用哪种语言，别的测试照常按环境定。
+    static OVERRIDE: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
+/// 启动器的话用中文还是英文。
+///
+/// 环境变量 `PIKNA_LANG`（`zh`、`en`，也认 `zh-CN`、`en_US` 这样的写法）说了算；没设或认不出，就看系统的
+/// 显示语言：是中文就用中文，其余用英文。这与 pikna.exe 在设置里选“自动”时的选法是一回事；
+/// 设置里固定了某种语言的话，启动器不读配置，不知道。
+fn chinese() -> bool {
+    #[cfg(test)]
+    if let Some(chinese) = OVERRIDE.with(Cell::get) {
+        return chinese;
+    }
+    static CHINESE: OnceLock<bool> = OnceLock::new();
+    *CHINESE.get_or_init(|| chosen(env::var(LANG_VAR).ok().as_deref(), system_is_chinese))
+}
+
+/// `var` 是环境变量的值：写明了语言就是它（只看第一段字母），否则问系统。
+fn chosen(var: Option<&str>, system_is_chinese: impl FnOnce() -> bool) -> bool {
+    let primary: String = var
+        .unwrap_or_default()
+        .trim()
+        .chars()
+        .take_while(char::is_ascii_alphabetic)
+        .collect();
+    match primary.to_ascii_lowercase().as_str() {
+        "zh" => true,
+        "en" => false,
+        _ => system_is_chinese(),
+    }
+}
+
+/// 系统的显示语言是不是中文（Windows 上看当前用户的界面语言）。
+#[cfg(windows)]
+fn system_is_chinese() -> bool {
+    /// 语言标识的低 10 位是主语言，中文是 0x04（简体、繁体、香港……都是）。
+    const PRIMARY_MASK: u16 = 0x03FF;
+    const LANG_CHINESE: u16 = 0x04;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetUserDefaultUILanguage() -> u16;
+    }
+
+    // SAFETY: 不带参数、只读系统设置的 Win32 调用。
+    let id = unsafe { GetUserDefaultUILanguage() };
+    id & PRIMARY_MASK == LANG_CHINESE
+}
+
+/// 别的系统：照惯例看 `LC_ALL`、`LC_MESSAGES`、`LANG` 里先设了的那个。
+#[cfg(not(windows))]
+fn system_is_chinese() -> bool {
+    ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .iter()
+        .find_map(|name| env::var(name).ok().filter(|value| !value.is_empty()))
+        .is_some_and(|value| value.to_ascii_lowercase().starts_with("zh"))
+}
+
+/// 只在测试里：在 `f` 期间让本线程的启动器说中文（`true`）或英文（出来时恢复）。
+#[cfg(test)]
+fn with_chinese<R>(chinese: bool, f: impl FnOnce() -> R) -> R {
+    let before = OVERRIDE.with(|cell| cell.replace(Some(chinese)));
+    let result = f();
+    OVERRIDE.with(|cell| cell.set(before));
+    result
+}
+
+/// 找不到自己放在哪里。
+fn cannot_tell_where_i_am(e: &io::Error) -> String {
+    if chinese() {
+        format!("不知道自己放在哪里：{e}") // i18n: keep
+    } else {
+        format!("Cannot tell where this program is: {e}")
+    }
+}
+
+/// 旁边没有要启动的程序。
+fn cannot_find_beside_me(dir: &str) -> String {
+    if chinese() {
+        format!("找不到 {TARGET}（它要和这个程序放在同一个文件夹里：{dir}）") // i18n: keep
+    } else {
+        format!("Cannot find {TARGET} (it must be in the same folder as this program: {dir})")
+    }
+}
+
+/// 有这个程序，但启动不了。
+fn cannot_start(target: &Path, e: &io::Error) -> String {
+    if chinese() {
+        format!("启动不了 {}：{e}", target.display()) // i18n: keep
+    } else {
+        format!("Cannot start {}: {e}", target.display())
+    }
+}
+
 fn main() {
     let args: Vec<OsString> = env::args_os().skip(1).collect();
     let started = env::current_exe()
-        .map_err(|e| format!("不知道自己放在哪里：{e}"))
+        .map_err(|e| cannot_tell_where_i_am(&e))
         .and_then(|me| target_beside(&me));
     let code = match started {
         Ok(target) => run(&target, &args),
@@ -49,9 +156,7 @@ fn target_beside(launcher: &Path) -> Result<PathBuf, String> {
         let dir = launcher
             .parent()
             .map_or_else(String::new, |dir| dir.display().to_string());
-        Err(format!(
-            "找不到 {TARGET}（它要和这个程序放在同一个文件夹里：{dir}）"
-        ))
+        Err(cannot_find_beside_me(&dir))
     }
 }
 
@@ -80,7 +185,7 @@ fn forward(target: &Path, args: &[OsString]) -> i32 {
     match Command::new(target).args(args).status() {
         // 被信号杀掉（只有非 Windows 上才有）没有退出码，按失败算
         Ok(status) => status.code().unwrap_or(1),
-        Err(e) => fail(&format!("启动不了 {}：{e}", target.display())),
+        Err(e) => fail(&cannot_start(target, &e)),
     }
 }
 
@@ -96,12 +201,16 @@ fn open_window(target: &Path, args: &[OsString]) -> i32 {
     match started {
         // 不 wait：丢掉 Child 并不会结束那个进程，我们一退出它就是独立的了
         Ok(_window) => 0,
-        Err(e) => fail(&format!("启动不了 {}：{e}", target.display())),
+        Err(e) => fail(&cannot_start(target, &e)),
     }
 }
 
 fn fail(why: &str) -> i32 {
-    eprintln!("pikna.com：{why}");
+    if chinese() {
+        eprintln!("pikna.com：{why}"); // i18n: keep
+    } else {
+        eprintln!("pikna.com: {why}");
+    }
     EXIT_CANNOT_START
 }
 
@@ -196,10 +305,15 @@ mod tests {
         fs::create_dir_all(&dir).expect("建临时目录");
         let launcher = dir.join("pikna.com");
 
-        let why = target_beside(&launcher).expect_err("旁边还没有 pikna");
+        let why = with_chinese(true, || target_beside(&launcher)).expect_err("旁边还没有 pikna");
         // 说明里要写出找的是什么、在哪里找
         assert!(why.contains(TARGET), "{why}");
         assert!(why.contains("同一个文件夹"), "{why}");
+        assert!(why.contains(&dir.display().to_string()), "{why}");
+        // 英文也一样
+        let why = with_chinese(false, || target_beside(&launcher)).expect_err("旁边还没有 pikna");
+        assert!(why.contains(TARGET), "{why}");
+        assert!(why.contains("same folder"), "{why}");
         assert!(why.contains(&dir.display().to_string()), "{why}");
 
         // 目录不算：必须是文件
@@ -211,5 +325,59 @@ mod tests {
         assert_eq!(target_beside(&launcher), Ok(dir.join(TARGET)));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_language_follows_the_variable_and_otherwise_the_system() {
+        // 写明了的就是它，不问系统
+        for (var, chinese) in [
+            ("zh", true),
+            ("zh-CN", true),
+            ("ZH_tw.UTF-8", true),
+            ("en", false),
+            ("en_US", false),
+            (" en ", false),
+        ] {
+            assert_eq!(chosen(Some(var), || panic!("不该问系统")), chinese, "{var}");
+        }
+        // 没设、写空了、写了不认得的：问系统
+        for var in [None, Some(""), Some("fr"), Some("auto"), Some("1")] {
+            assert!(chosen(var, || true), "{var:?}");
+            assert!(!chosen(var, || false), "{var:?}");
+        }
+    }
+
+    #[test]
+    fn what_goes_wrong_is_said_in_the_language_asked_for() {
+        let boom = io::Error::other("boom");
+        let exe = Path::new("some-folder").join(TARGET);
+
+        with_chinese(true, || {
+            assert_eq!(cannot_tell_where_i_am(&boom), "不知道自己放在哪里：boom");
+            assert_eq!(
+                cannot_find_beside_me("C:\\x"),
+                format!("找不到 {TARGET}（它要和这个程序放在同一个文件夹里：C:\\x）")
+            );
+            assert_eq!(
+                cannot_start(&exe, &boom),
+                format!("启动不了 {}：boom", exe.display())
+            );
+        });
+        with_chinese(false, || {
+            assert_eq!(
+                cannot_tell_where_i_am(&boom),
+                "Cannot tell where this program is: boom"
+            );
+            assert_eq!(
+                cannot_find_beside_me("C:\\x"),
+                format!(
+                    "Cannot find {TARGET} (it must be in the same folder as this program: C:\\x)"
+                )
+            );
+            assert_eq!(
+                cannot_start(&exe, &boom),
+                format!("Cannot start {}: boom", exe.display())
+            );
+        });
     }
 }

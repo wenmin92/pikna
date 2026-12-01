@@ -33,6 +33,7 @@ use super::keys::{self, Cmd};
 use super::launch::{HOST, READY};
 use super::{wire, Options, Pin};
 use crate::guard;
+use crate::i18n::{tr, tr_fmt};
 use crate::platform::{self, clipboard, opacity, popup};
 use crate::view::{self, Rect, ZOOM_FACTOR};
 
@@ -75,19 +76,19 @@ fn run() -> i32 {
         }
     };
     // 缺窗口系统的库时 build 是 panic 而不是返回错误：兜住，把原因说出来
-    let event_loop = match guard::run("连接窗口系统", build_loop) {
+    let event_loop = match guard::run(tr("连接窗口系统"), build_loop) {
         Ok(Ok(event_loop)) => event_loop,
         Ok(Err(e)) => {
-            say(&format!("无法创建事件循环：{e}"));
+            say(&tr_fmt!("无法创建事件循环：{e}", e = e));
             return 1;
         }
         Err(why) => {
-            say(&format!("无法连接窗口系统：{why}"));
+            say(&tr_fmt!("无法连接窗口系统：{why}", why = why));
             return 1;
         }
     };
     let mut host = Host::new(pins, options);
-    match guard::run("运行", || event_loop.run_app(&mut host)) {
+    match guard::run(tr("运行"), || event_loop.run_app(&mut host)) {
         Ok(Ok(())) => i32::from(host.failure.is_some()),
         Ok(Err(e)) => {
             say(&e.to_string());
@@ -160,7 +161,7 @@ impl Host {
         self.started = true;
         let context = match Context::new(el.owned_display_handle()) {
             Ok(context) => context,
-            Err(e) => return self.fail(el, format!("无法创建绘制上下文：{e}")),
+            Err(e) => return self.fail(el, tr_fmt!("无法创建绘制上下文：{e}", e = e)),
         };
         let area = platform::new_window_area(el.primary_monitor());
         let icon = platform::appicon::load().window;
@@ -184,7 +185,7 @@ impl Host {
             }
         }
         if self.pins.is_empty() {
-            let why = first_error.unwrap_or_else(|| "没有要贴的图".to_string());
+            let why = first_error.unwrap_or_else(|| tr("没有要贴的图").to_string());
             return self.fail(el, why);
         }
         announce_ready();
@@ -239,7 +240,7 @@ fn attributes(
     };
     let attrs = Window::default_attributes()
         .with_title(if title.is_empty() {
-            "pikna 贴图"
+            tr("pikna 贴图")
         } else {
             title
         })
@@ -291,15 +292,15 @@ fn open_one(
     let attrs = attributes(&pin.title, size, at, options.on_top, icon);
     let window = Rc::new(
         el.create_window(attrs)
-            .map_err(|e| format!("无法创建窗口：{e}"))?,
+            .map_err(|e| tr_fmt!("无法创建窗口：{e}", e = e))?,
     );
     // Windows 给带标题栏样式的窗口定了最小尺寸（约 126×39），小图贴出来会被撑大拉伸（见 `popup`）；
     // 换成弹出窗口的样式，再要一次大小（创建的那一刻窗口已经被撑过了）
     popup::apply(&window);
     #[cfg(windows)]
     let _ = window.request_inner_size(PhysicalSize::new(size.0, size.1));
-    let surface =
-        Surface::new(context, window.clone()).map_err(|e| format!("无法创建绘制表面：{e}"))?;
+    let surface = Surface::new(context, window.clone())
+        .map_err(|e| tr_fmt!("无法创建绘制表面：{e}", e = e))?;
     let mut shown = Shown {
         window,
         surface,
@@ -631,7 +632,7 @@ impl Shown {
         let done = clipboard::prepare(self.pyramid.base())
             .and_then(|image| clipboard::put_image(owner, &image));
         if let Err(why) = done {
-            say(&format!("无法复制到剪贴板：{why}"));
+            say(&tr_fmt!("无法复制到剪贴板：{why}", why = why));
         }
     }
 

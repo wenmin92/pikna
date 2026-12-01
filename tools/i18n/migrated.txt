@@ -139,3 +139,8 @@ crates/pikna/src/memory.rs
 crates/pikna/src/ocr
 crates/pikna/src/rename
 crates/pikna/src/batch
+crates/pikna/src/pin
+crates/pikna/src/main.rs
+crates/pikna/build.rs
+crates/pikna/examples
+crates/pikna-com

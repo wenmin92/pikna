@@ -45,7 +45,7 @@ fn make_pack(lang: &str, tsv: &str) -> Vec<u8> {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let at = format!("{lang}.tsv 第 {} 行", number + 1);
+        let at = format!("{lang}.tsv 第 {} 行", number + 1); // i18n: keep
         let mut columns = line.split('\t');
         let key = unescape(columns.next().unwrap_or_default(), &at);
         let value = unescape(columns.next().unwrap_or_default(), &at);

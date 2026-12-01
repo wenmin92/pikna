@@ -2439,3 +2439,40 @@ Windows 里没有装“{want}”的文字识别（{have}）。到“设置 → �
 输出指定成了单个文件，不能同时转 {} 页（输出文件夹请以 / 结尾）	The output is a single file, so {} pages cannot be converted at once (end the output folder with /)
 要转的页太多了（超过 {MAX_TASKS} 页），请分几次转	Too many pages to convert (more than {MAX_TASKS}); please convert them in several runs
 {} 已存在（要覆盖请加 --overwrite）	{} already exists (add --overwrite to overwrite it)
+连接窗口系统	Connect to the window system
+无法创建事件循环：{e}	Cannot create the event loop: {e}
+无法连接窗口系统：{why}	Cannot connect to the window system: {why}
+运行	Run
+无法创建绘制上下文：{e}	Cannot create the drawing context: {e}
+没有要贴的图	There are no images to pin
+pikna 贴图	pikna pin
+无法创建窗口：{e}	Cannot create the window: {e}
+无法创建绘制表面：{e}	Cannot create the drawing surface: {e}
+无法复制到剪贴板：{why}	Cannot copy to the clipboard: {why}
+无法启动贴图：{e}	Cannot start the pin process: {e}
+无法与贴图进程通信	Cannot communicate with the pin process
+贴图进程没能启动（退出码 {code}）	The pin process failed to start (exit code {code})
+贴图进程没能启动	The pin process failed to start
+读取图像	Read image
+{path}：{why}	{path}: {why}
+剪贴板里复制的文件不是图像	The files copied to the clipboard are not images
+解码剪贴板里的图像	Decode the image on the clipboard
+剪贴板	Clipboard
+一次只能贴 1～{MAX_PINS} 张	Only 1 to {MAX_PINS} images can be pinned at a time
+一次贴的图加起来太大了	The images to pin are too large together
+读不到要贴的图：{}	Cannot read the images to pin: {}
+交来的不是要贴的图	The data handed over is not images to pin
+交图的程序与贴图的程序版本不一致（{found} 对 {VERSION}）	The program that handed over the images and the pin program are different versions ({found} vs {VERSION})
+要贴 {count} 张图，一次只能贴 1～{MAX_PINS} 张	{count} images to pin, but only 1 to {MAX_PINS} can be pinned at a time
+第 {index} 张：{why}	Image {index}: {why}
+数据不全：{}	Data is incomplete: {}
+图的大小不对（{w}×{h}）	The image size is wrong ({w}×{h})
+图加起来太大了	The images are too large together
+标题太长	The title is too long
+像素不全：{}	Pixel data is incomplete: {}
+提前结束了	unexpected end of data
+\n\n缺少键盘库 libxkbcommon。Debian / Ubuntu 请安装 libxkbcommon0 与 libxkbcommon-x11-0（X11 桌面要用后者），Fedora 与 Arch 请安装 libxkbcommon 与 libxkbcommon-x11。	\n\nThe keyboard library libxkbcommon is missing. On Debian / Ubuntu install libxkbcommon0 and libxkbcommon-x11-0 (the X11 desktop needs the latter); on Fedora and Arch install libxkbcommon and libxkbcommon-x11.
+pikna: 无法创建事件循环: {e}	pikna: Cannot create the event loop: {e}
+无法连接窗口系统。\n\n{why}{hint}	Cannot connect to the window system.\n\n{why}{hint}
+pikna: 接不上访达交来的文件，“打开方式”与拖到 Dock 图标上会打不开：{why}	pikna: Cannot receive the files Finder hands over, so “Open With” and dropping files on the Dock icon will not open them: {why}
+pikna 遇到了内部错误，需要退出。\n\n{why}{hint}	pikna hit an internal error and has to quit.\n\n{why}{hint}

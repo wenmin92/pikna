@@ -1,3 +1,4 @@
+use std::ffi::OsStr;
 use std::io::{self, Write};
 use std::process;
 
@@ -10,6 +11,8 @@ use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::System::Threading::CreateEventW;
 
 use super::*;
+use crate::i18n::tests::has_cjk;
+use crate::i18n::{with_lang, Lang};
 
 /// 告诉被拉起来的测试进程要演哪一出；没设就不是“贴图进程”，下面的 `fake_host` 什么也不做。
 const ENV: &str = "PIKNA_FAKE_PIN";
@@ -206,6 +209,58 @@ fn a_batch_the_wire_refuses_stops_the_host_and_names_the_reason() {
 fn the_host_is_started_with_its_own_argument() {
     assert_eq!(HOST, "__pin");
     assert_eq!(READY, "ready");
+}
+
+#[test]
+fn the_host_is_told_which_language_the_window_speaks() {
+    // 贴图进程不读配置：设置里固定了英文、系统却是中文时，它也得说英文
+    for lang in Lang::ALL {
+        let command = with_lang(lang, || host_command(PathBuf::from("pikna")));
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(args, [HOST]);
+        let envs: Vec<_> = command.get_envs().collect();
+        assert_eq!(
+            envs,
+            [(OsStr::new(LANG_VAR), Some(OsStr::new(lang.code())))]
+        );
+    }
+}
+
+#[test]
+fn what_goes_wrong_in_starting_the_host_is_told_in_english_when_asked_to() {
+    with_lang(Lang::En, || {
+        // 没有话可转述：报退出码
+        let why = start_with(fake("mute"), &two(), Options::default(), PATIENT).unwrap_err();
+        assert_eq!(why, "The pin process failed to start (exit code 4)");
+        // 程序起不来：后面跟着系统给的原因，那是系统的语言，这里只看前一半
+        let why = start_with(
+            Command::new("no-such-program-pikna"),
+            &two(),
+            Options::default(),
+            PATIENT,
+        )
+        .unwrap_err();
+        assert!(why.starts_with("Cannot start the pin process: "), "{why}");
+        // 图的问题
+        let huge = Pin::new(
+            Bitmap {
+                w: 9000,
+                h: 9000,
+                px: Vec::new(),
+                opaque: true,
+            },
+            "big",
+        );
+        let why = start_with(
+            Command::new("no-such-program-pikna"),
+            &[huge],
+            Options::default(),
+            PATIENT,
+        )
+        .unwrap_err();
+        assert!(!has_cjk(&why), "{why}");
+        assert!(why.contains("9000×9000"), "{why}");
+    });
 }
 
 #[cfg(windows)]

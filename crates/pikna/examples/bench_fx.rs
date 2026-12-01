@@ -17,7 +17,7 @@ fn picture(w: usize, h: usize) -> Bitmap {
 fn main() {
     let effects: [(&str, Fx); 10] = [
         (
-            "色彩校正",
+            "色彩校正", // i18n: keep
             Fx::Adjust(Adjust {
                 brightness: 10,
                 contrast: 20,
@@ -26,27 +26,27 @@ fn main() {
                 hue: 15,
             }),
         ),
-        ("模糊 σ=2", Fx::Blur { radius: 20 }),
-        ("模糊 σ=20", Fx::Blur { radius: 200 }),
+        ("模糊 σ=2", Fx::Blur { radius: 20 }),   // i18n: keep
+        ("模糊 σ=20", Fx::Blur { radius: 200 }), // i18n: keep
         (
-            "锐化",
+            "锐化", // i18n: keep
             Fx::Sharpen {
                 amount: 100,
                 radius: 10,
                 threshold: 0,
             },
         ),
-        ("黑白", Fx::Grayscale),
-        ("棕褐色", Fx::Sepia),
-        ("反色", Fx::Invert),
-        ("浮雕", Fx::Emboss),
-        ("马赛克 8", Fx::Pixelate { block: 8 }),
-        ("色调分离 4", Fx::Posterize { levels: 4 }),
+        ("黑白", Fx::Grayscale),                     // i18n: keep
+        ("棕褐色", Fx::Sepia),                       // i18n: keep
+        ("反色", Fx::Invert),                        // i18n: keep
+        ("浮雕", Fx::Emboss),                        // i18n: keep
+        ("马赛克 8", Fx::Pixelate { block: 8 }),     // i18n: keep
+        ("色调分离 4", Fx::Posterize { levels: 4 }), // i18n: keep
     ];
     let mut sink = 0u32;
     for (w, h) in [(1920usize, 1080usize), (3840, 2160), (6000, 4000)] {
         let src = picture(w, h);
-        println!("== {w}×{h}（{:.1} MP）", (w * h) as f64 / 1e6);
+        println!("== {w}×{h}（{:.1} MP）", (w * h) as f64 / 1e6); // i18n: keep
         for (name, fx) in effects {
             let _ = fx.apply(&src, 1.0); // 预热
             let n = if w * h > 10_000_000 { 3 } else { 6 };

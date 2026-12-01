@@ -1,6 +1,7 @@
 use winit::dpi::Size;
 
 use super::*;
+use crate::i18n::{with_lang, Lang};
 
 #[test]
 fn the_outline_is_one_pixel_wide_and_touches_only_the_edge() {
@@ -56,6 +57,17 @@ fn a_pin_that_may_not_stay_on_top_is_a_normal_window_and_a_nameless_one_gets_a_t
     let attrs = attributes("", (10, 10), (0, 0), false, None);
     assert_eq!(attrs.window_level, WindowLevel::Normal);
     assert_eq!(attrs.title, "pikna 贴图");
+    // 有名字的照用，不随界面语言变；没名字的才按界面语言取个名字
+    with_lang(Lang::En, || {
+        assert_eq!(
+            attributes("", (10, 10), (0, 0), false, None).title,
+            "pikna pin"
+        );
+        assert_eq!(
+            attributes("截图.png", (10, 10), (0, 0), false, None).title,
+            "截图.png"
+        );
+    });
 }
 
 #[test]

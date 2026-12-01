@@ -1,4 +1,6 @@
 use super::*;
+use crate::i18n::tests::has_cjk;
+use crate::i18n::{with_lang, Lang};
 
 fn bitmap(w: usize, h: usize, seed: u32, opaque: bool) -> Bitmap {
     let alpha = if opaque { 0xFF00_0000 } else { 0x8000_0000 };
@@ -223,6 +225,101 @@ fn a_long_title_is_cut_at_a_character_boundary() {
     assert!(got[0].title.len() <= MAX_TITLE);
     assert!(long.starts_with(&got[0].title));
     assert!(got[0].title.len() > MAX_TITLE - 4, "不该切掉太多");
+}
+
+#[test]
+fn what_is_wrong_with_the_data_is_told_in_english_when_asked_to() {
+    with_lang(Lang::En, || {
+        // 说出来的话里不该有汉字与中文标点
+        let said = |text: String| {
+            assert!(!has_cjk(&text), "{text}");
+            text
+        };
+
+        // 写的一头：张数与总大小
+        let limit = format!("Only 1 to {MAX_PINS} images can be pinned at a time");
+        let empty = write(&mut Vec::new(), &[], Options::default()).unwrap_err();
+        assert_eq!(said(empty.to_string()), limit);
+        let many: Vec<Pin> = (0..=MAX_PINS).map(|_| one()).collect();
+        let err = write(&mut Vec::new(), &many, Options::default()).unwrap_err();
+        assert_eq!(said(err.to_string()), limit);
+        let each = || {
+            Pin::new(
+                Bitmap {
+                    w: 8000,
+                    h: 8000,
+                    px: Vec::new(),
+                    opaque: true,
+                },
+                "big",
+            )
+        };
+        let err = write(
+            &mut Vec::new(),
+            &[each(), each(), each()],
+            Options::default(),
+        )
+        .unwrap_err();
+        assert_eq!(
+            said(err.to_string()),
+            "The images to pin are too large together"
+        );
+
+        // 读的一头：不是我们的数据、版本不对、被截断
+        let err = read(&mut [].as_slice()).unwrap_err();
+        assert_eq!(
+            said(err),
+            "Cannot read the images to pin: unexpected end of data"
+        );
+        let err = read(&mut b"GIF89a, and then some more bytes".as_slice()).unwrap_err();
+        assert_eq!(said(err), "The data handed over is not images to pin");
+        let mut stream = bytes(&[one()], Options::default());
+        stream[8] = VERSION + 1;
+        let err = read(&mut stream.as_slice()).unwrap_err();
+        assert_eq!(
+            said(err),
+            format!(
+                "The program that handed over the images and the pin program are different \
+                 versions ({} vs {VERSION})",
+                VERSION + 1
+            )
+        );
+
+        // 张数不对
+        let mut stream = bytes(&[one()], Options::default());
+        let count = MAX_PINS as u32 + 1;
+        stream[12..16].copy_from_slice(&count.to_le_bytes());
+        let err = read(&mut stream.as_slice()).unwrap_err();
+        assert_eq!(
+            said(err),
+            format!("{count} images to pin, but only 1 to {MAX_PINS} can be pinned at a time")
+        );
+
+        // 头一张图就有毛病：数据被截断在图的头里、大小不对、数据比声称的短、标题太长
+        let stream = bytes(&[one()], Options::default());
+        let err = read(&mut &stream[..20]).unwrap_err();
+        assert_eq!(
+            said(err),
+            "Image 1: Data is incomplete: unexpected end of data"
+        );
+        let mut bad_size = stream.clone();
+        bad_size[16..20].copy_from_slice(&0u32.to_le_bytes());
+        bad_size[20..24].copy_from_slice(&5u32.to_le_bytes());
+        let err = read(&mut bad_size.as_slice()).unwrap_err();
+        assert_eq!(said(err), "Image 1: The image size is wrong (0×5)");
+        let mut lying = stream.clone();
+        lying[16..20].copy_from_slice(&8192u32.to_le_bytes());
+        lying[20..24].copy_from_slice(&8192u32.to_le_bytes());
+        let err = read(&mut lying.as_slice()).unwrap_err();
+        assert_eq!(
+            said(err),
+            "Image 1: Pixel data is incomplete: unexpected end of data"
+        );
+        let mut long_title = stream.clone();
+        long_title[40..44].copy_from_slice(&(MAX_TITLE as u32 + 1).to_le_bytes());
+        let err = read(&mut long_title.as_slice()).unwrap_err();
+        assert_eq!(said(err), "Image 1: The title is too long");
+    });
 }
 
 #[test]

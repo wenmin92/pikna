@@ -19,6 +19,9 @@ const LAUNCHER: &str = if cfg!(windows) {
 /// 启动器要找的程序（替身冒充它）。
 const TARGET: &str = if cfg!(windows) { "pikna.exe" } else { "pikna" };
 
+/// 指定启动器说中文还是英文的环境变量（不指定就看运行测试的这台机器的显示语言，结果会随机器变）。
+const LANG_VAR: &str = "PIKNA_LANG";
+
 /// 等一件事最长等多久：机器再忙也够，真出了岔子也不会一直挂着。
 const PATIENCE: Duration = Duration::from_secs(30);
 
@@ -346,6 +349,7 @@ fn a_missing_pikna_is_reported_and_exits_127() {
     for args in [&["convert", "x.png"][..], &["x.png"][..], &[][..]] {
         let out = install
             .launcher()
+            .env(LANG_VAR, "zh")
             .args(args)
             .stdin(Stdio::null())
             .output()
@@ -353,9 +357,36 @@ fn a_missing_pikna_is_reported_and_exits_127() {
         assert_eq!(out.status.code(), Some(127), "{args:?}");
         assert!(out.stdout.is_empty(), "{args:?}");
         let why = text(out.stderr);
-        assert!(why.contains("pikna.com"), "{why}");
+        assert!(why.starts_with("pikna.com：找不到 "), "{why}");
         assert!(why.contains(TARGET), "{why}");
         assert!(why.contains("同一个文件夹"), "{why}");
+    }
+}
+
+#[test]
+fn a_missing_pikna_is_reported_in_english_when_asked_to() {
+    let install = Install::bare();
+
+    for args in [&["convert", "x.png"][..], &["x.png"][..], &[][..]] {
+        let out = install
+            .launcher()
+            .env(LANG_VAR, "en")
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .expect("启动启动器");
+        assert_eq!(out.status.code(), Some(127), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+        let why = text(out.stderr);
+        assert!(why.starts_with("pikna.com: Cannot find "), "{why}");
+        assert!(why.contains(TARGET), "{why}");
+        assert!(why.contains("same folder"), "{why}");
+        // 路径是临时目录的，没有汉字；整条话里不该有中文字符与中文标点
+        assert!(
+            !why.chars().any(|c| ('\u{2e80}'..='\u{9fff}').contains(&c)
+                || ('\u{ff00}'..='\u{ffef}').contains(&c)),
+            "{why}"
+        );
     }
 }
 
@@ -368,13 +399,35 @@ fn a_pikna_that_cannot_run_is_reported_and_exits_127() {
     for args in [&["convert", "x.png"][..], &["x.png"][..]] {
         let out = install
             .launcher()
+            .env(LANG_VAR, "zh")
             .args(args)
             .stdin(Stdio::null())
             .output()
             .expect("启动启动器");
         assert_eq!(out.status.code(), Some(127), "{args:?}");
         let why = text(out.stderr);
-        assert!(why.contains("启动不了"), "{why}");
+        assert!(why.starts_with("pikna.com：启动不了 "), "{why}");
+        assert!(why.contains(TARGET), "{why}");
+    }
+}
+
+#[test]
+fn a_pikna_that_cannot_run_is_reported_in_english_when_asked_to() {
+    let install = Install::bare();
+    fs::write(install.dir.join(TARGET), b"not a program").expect("放个假文件");
+
+    for args in [&["convert", "x.png"][..], &["x.png"][..]] {
+        let out = install
+            .launcher()
+            .env(LANG_VAR, "en")
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .expect("启动启动器");
+        assert_eq!(out.status.code(), Some(127), "{args:?}");
+        // 后面跟着系统自己给的原因，那是系统的语言；这里只看启动器说的那头
+        let why = text(out.stderr);
+        assert!(why.starts_with("pikna.com: Cannot start "), "{why}");
         assert!(why.contains(TARGET), "{why}");
     }
 }

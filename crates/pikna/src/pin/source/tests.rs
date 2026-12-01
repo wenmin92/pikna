@@ -5,6 +5,7 @@ use pikna_raster::Bitmap;
 
 use super::*;
 use crate::encode::{self, Format};
+use crate::i18n::{with_lang, Lang};
 
 fn scratch(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("pikna-pin-source-{tag}-{}", std::process::id()));
@@ -64,6 +65,29 @@ fn an_unreadable_or_missing_file_is_a_problem_and_does_not_stop_the_others() {
     // 每条都写明是哪个文件
     assert!(loaded.problems[0].starts_with(&format!("{}：", bad.display())));
     assert!(loaded.problems[1].starts_with(&format!("{}：", gone.display())));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_problem_names_the_file_with_each_languages_own_colon() {
+    let dir = scratch("english");
+    let gone = dir.join("gone.png");
+    // 冒号后面是解码器给的原因，读不到文件时那一半是系统的话，随系统的语言；这里只看文件名与冒号
+    let said = |lang| {
+        with_lang(lang, || {
+            from_files(std::slice::from_ref(&gone), None).problems
+        })
+    };
+    let zh = said(Lang::Zh);
+    assert!(
+        zh[0].starts_with(&format!("{}：", gone.display())),
+        "{zh:?}"
+    );
+    let en = said(Lang::En);
+    assert!(
+        en[0].starts_with(&format!("{}: ", gone.display())),
+        "{en:?}"
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 

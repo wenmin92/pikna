@@ -49,6 +49,8 @@ use std::process::ExitCode;
 
 use winit::event_loop::EventLoop;
 
+use crate::i18n::{tr, tr_fmt};
+
 /// 配置里开了单实例：先试着把文件（与起始参数）交给已经开着的 pikna（或者登记成“那一个”）。
 /// 要新窗口（`--new-window`）时不走这一步：自己开窗口，也不抢着登记成“那一个”。
 fn claim_instance(
@@ -68,8 +70,8 @@ fn claim_instance(
 /// 缺了它们窗口系统的封装会 panic。原因照实说出来，再指明该装哪个包。
 fn missing_library_hint(why: &str) -> &'static str {
     if why.contains("libxkbcommon") {
-        "\n\n缺少键盘库 libxkbcommon。Debian / Ubuntu 请安装 libxkbcommon0 与 libxkbcommon-x11-0\
-         （X11 桌面要用后者），Fedora 与 Arch 请安装 libxkbcommon 与 libxkbcommon-x11。"
+        tr("\n\n缺少键盘库 libxkbcommon。Debian / Ubuntu 请安装 libxkbcommon0 与 libxkbcommon-x11-0\
+         （X11 桌面要用后者），Fedora 与 Arch 请安装 libxkbcommon 与 libxkbcommon-x11。")
     } else {
         ""
     }
@@ -118,18 +120,19 @@ fn main() -> ExitCode {
     };
     // 缺窗口系统的库时 build 是 panic 而不是返回错误：兜住，让用户看到缺什么，别吐一串 panic 信息。
     // 失败时用返回而不是 `exit`：登记单实例的文件要靠析构撤掉
-    let event_loop = match guard::run("连接窗口系统", || {
+    let event_loop = match guard::run(tr("连接窗口系统"), || {
         EventLoop::<app::UserEvent>::with_user_event().build()
     }) {
         Ok(Ok(el)) => el,
         Ok(Err(e)) => {
-            eprintln!("pikna: 无法创建事件循环: {e}");
+            eprintln!("{}", tr_fmt!("pikna: 无法创建事件循环: {e}", e = e));
             return ExitCode::FAILURE;
         }
         Err(why) => {
-            platform::report_crash(&format!(
-                "无法连接窗口系统。\n\n{why}{}",
-                missing_library_hint(&why)
+            platform::report_crash(&tr_fmt!(
+                "无法连接窗口系统。\n\n{why}{hint}",
+                why = why,
+                hint = missing_library_hint(&why)
             ));
             return ExitCode::FAILURE;
         }
@@ -144,7 +147,13 @@ fn main() -> ExitCode {
                 .send_event(app::UserEvent::Open(Some(file), startup::Start::default()))
                 .is_ok()
         }) {
-            eprintln!("pikna: 接不上访达交来的文件，“打开方式”与拖到 Dock 图标上会打不开：{why}");
+            eprintln!(
+                "{}",
+                tr_fmt!(
+                    "pikna: 接不上访达交来的文件，“打开方式”与拖到 Dock 图标上会打不开：{why}",
+                    why = why
+                )
+            );
         }
     }
     // 窗口还在、事件循环没停，才算收下别的进程交来的文件
@@ -155,7 +164,7 @@ fn main() -> ExitCode {
     let mut app = app::App::new(path, start, proxy, settings);
     // 事件循环里没被兜住的 panic 是界面代码自己的缺陷：先让用户看到原因再退出，
     // 别让窗口无声无息地消失
-    let outcome = guard::run("运行", || event_loop.run_app(&mut app));
+    let outcome = guard::run(tr("运行"), || event_loop.run_app(&mut app));
     // 退出前先撤掉登记：下面收拾后台作业可能要几秒，这期间新开的进程该自己开窗口，
     // 而不是把文件交给一个正在走的实例
     drop(registration);
@@ -168,9 +177,10 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
         Err(why) => {
-            platform::report_crash(&format!(
-                "pikna 遇到了内部错误，需要退出。\n\n{why}{}",
-                missing_library_hint(&why)
+            platform::report_crash(&tr_fmt!(
+                "pikna 遇到了内部错误，需要退出。\n\n{why}{hint}",
+                why = why,
+                hint = missing_library_hint(&why)
             ));
             ExitCode::from(101)
         }
@@ -182,6 +192,8 @@ mod tests {
     use std::ffi::OsStr;
 
     use super::{is_process_serial, missing_library_hint};
+    use crate::i18n::tests::has_cjk;
+    use crate::i18n::{with_lang, Lang};
 
     #[test]
     fn the_finders_process_serial_is_told_from_real_arguments() {
@@ -210,5 +222,25 @@ mod tests {
     fn other_failures_get_no_hint() {
         assert_eq!(missing_library_hint("解码过程中程序内部出错：索引越界"), "");
         assert_eq!(missing_library_hint(""), "");
+    }
+
+    #[test]
+    fn the_hint_about_a_missing_library_is_given_in_english_when_asked_to() {
+        with_lang(Lang::En, || {
+            let hint = missing_library_hint(
+                "Connect to the window system failed because of an internal error: \
+                 Library libxkbcommon.so could not be loaded.",
+            );
+            assert!(hint.starts_with("\n\nThe keyboard library libxkbcommon is missing."));
+            assert!(
+                hint.contains("libxkbcommon-x11-0") && hint.contains("Fedora"),
+                "{hint}"
+            );
+            assert!(!has_cjk(hint), "{hint}");
+            assert_eq!(
+                missing_library_hint("Decode failed: index out of bounds"),
+                ""
+            );
+        });
     }
 }
