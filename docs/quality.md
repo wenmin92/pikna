@@ -4,7 +4,7 @@ Pikna 要打开各种来路不明的文件，所以稳健性单独做了功夫�
 
 ## 自动化测试
 
-- 三千个左右的测试函数（部分只在某个平台上编译），Windows、Linux、macOS 三个平台的 CI 每次推送都跑。
+- 四千多个测试函数（部分只在某个平台上编译），Windows、Linux（x86_64 与 ARM64）、macOS 的 CI 每次推送都跑。
 - 格式检查：`cargo fmt --all -- --check`。
 - 静态检查：`clippy -D warnings`，默认特性与关掉全部可选特性（`--no-default-features`）两种组合都要过。
 - 体积门：成品超过预算就失败，见[体积](size.md)。

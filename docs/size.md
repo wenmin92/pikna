@@ -14,13 +14,13 @@ Pikna 想小，但**功能优先**：设计师与图形工作者要用的格式�
 
 | 平台 | 文件 | 大小 | 预算 |
 | --- | --- | --- | --- |
-| Windows x86_64 | `pikna.exe` | 10.77 MiB | 12 MiB |
+| Windows x86_64 | `pikna.exe` | 11.13 MiB | 12 MiB |
 | Windows 终端入口 | `pikna.com` | 322 KiB | 400 KB |
-| Linux x86_64 | `pikna` | 约 13.03 MiB（本机量的） | 14 MiB |
-| Linux ARM64 | `pikna` | 10.76 MiB | 14 MiB |
-| macOS（Apple 芯片） | `pikna` | 8.36 MiB | 9 MiB |
+| Linux x86_64 | `pikna` | 13.42 MiB | 14 MiB |
+| Linux ARM64 | `pikna` | 11.14 MiB | 14 MiB |
+| macOS（Apple 芯片） | `pikna` | 8.65 MiB | 9 MiB |
 
-Windows、Linux ARM64、macOS 的数字是 CI 的体积门量到的。Linux x86_64 的数字是在 WSL 里本机构建量的（按体积门的办法重映射了源码路径，13,659,680 字节），而它那一路 CI 还没有成功跑过，所以带着“约”字。Linux 的预算（14 MiB）是照 x86_64 定的：它先是超出了旧预算（13 MiB）约 28 KB，所以抬了一档，现在余地约 1 MiB；ARM64 的成品小两 MiB 多，余地有 3.2 MiB。Windows 余地 1.2 MiB，macOS 余地 0.64 MiB（它的预算没动）。
+表里的数字都是 CI 的体积门量到的（取自 2026-12-01 提交 `c1b75ee` 那次运行）。各平台离预算还有多远：Windows 0.87 MiB，Linux x86_64 0.58 MiB，Linux ARM64 2.86 MiB，macOS 0.35 MiB。Linux 的预算（14 MiB）是照 x86_64 定的：它先是超出了旧预算（13 MiB）约 28 KB，所以抬了一档；ARM64 的成品小两 MiB 多。余地最薄的是 macOS 与 Linux x86_64，再加几个中等大小的功能就得抬预算，或者想别的办法，见[路线图](roadmap.md)里的“体积口径”。
 
 “预算”是[体积门](#体积门)的上限，不是目标。成品都是一个文件：不需要安装程序，不需要运行库，也不带数据文件（界面文字用系统字体）。Windows 上另有一个只做终端入口的小程序 `pikna.com`，原因见[已知的限制](limitations.md#终端与脚本windows)。
 
@@ -38,7 +38,7 @@ HEIC 与 AVIF 不占这里的体积：它们交给系统的解码器（Windows �
 
 ## 每个格式花多少
 
-下表由 [`tools/size-matrix.ps1`](../tools/size-matrix.ps1) 量出：每一行是一次独立的发布构建（fat LTO），在最小版（只有 PNG 与 JPEG，2.09 MiB）上只打开这一个特性，看成品多出多少。Windows，GNU 工具链。这些构建不重映射源码路径，成品比体积门量的大一些（这台机器上完整版大 52 KiB，路径越长差得越多），要看的是行与行之间的差。
+下表由 [`tools/size-matrix.ps1`](../tools/size-matrix.ps1) 量出：每一行是一次独立的发布构建（fat LTO），在最小版（只有 PNG 与 JPEG，2.09 MiB）上只打开这一个特性，看成品多出多少。Windows，GNU 工具链。这些构建不重映射源码路径，成品比体积门量的大一些（这台机器上完整版大 52 KiB，路径越长差得越多），要看的是行与行之间的差。两张表量于 11 月下旬，之后又加了几项功能，完整版已经比下面写的 10.58 MiB 大；行与行之间的差不受影响。
 
 | 特性 | 里面有什么 | 多出 | 备注 |
 | --- | --- | --- | --- |

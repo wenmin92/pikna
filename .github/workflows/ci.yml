@@ -157,7 +157,7 @@ jobs:
           PIKNA_REQUIRE_CJK_FONT: "1"
         run: cargo test --locked --workspace
 
-      # 同样的代码，Linux 的可执行文件天生比 Windows 的大 2 MiB 以上（实测：Windows 9.91 MiB，Linux 12.13 MiB）：
+      # 同样的代码，Linux 的可执行文件天生比 Windows 的大 2 MiB 以上（现在各平台多大，见 docs/size.md）：
       # ELF 的栈展开信息（.eh_frame 等）约 0.8 MiB，PE 的只有约 0.25 MiB；位置无关代码的重定位表约 0.25 MiB，
       # PE 的紧凑得多；X11 与 Wayland 两套窗口后端又多出约 0.5 MiB。
       # 所以这一平台的预算比 Windows 的高一截（两个数都写在 tools/size-gate.ps1 里，不再在这里传），
@@ -326,7 +326,7 @@ jobs:
           PIKNA_FUZZ_HEARTBEAT: "1"
         run: cargo test --locked --workspace
 
-      # 苹果上的成品也量一遍体积（Apple 芯片的 runner 量得 8.03 MiB，预算 9 MiB 写在脚本里）；
+      # 苹果上的成品也量一遍体积（预算 9 MiB 写在脚本里，现在多大见 docs/size.md）；
       # runner 上自带 pwsh
       - name: Size gate
         run: pwsh ./tools/size-gate.ps1
