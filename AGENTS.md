@@ -41,6 +41,7 @@ Pikna 是一款小而快、不挡路的看图与格式转换软件，Rust 写的
 
 - 改了命令、按键、设置或命令行帮助：使用说明里三段由程序生成的内容要重新生成：`$env:PIKNA_UPDATE_DOCS = 1; cargo test -p pikna --bins -- docs_tests`，再看一眼 diff。
 - 改了界面：用最新代码实际启动一次、截图验证，别只凭读代码。试用时用独立的配置目录（环境变量 `PIKNA_CONFIG_DIR`），不要动 `%APPDATA%\pikna` 里的真实配置；用完把自己启动的进程关掉（维护者自己的 `target\release\pikna.exe` 可能正开着，别误杀）。
+- 为了对照体积，用 `git worktree` 另检出一份来构建时，别让两份共用同一个 `CARGO_TARGET_DIR`：构建脚本的输出目录（里面有语言包）路径是一样的，后建的那份会沿用先建的语言包，改了 `en.tsv` 的那份就带着旧语言包出去（实测过：英文界面里冒出中文）。各用各的目录，或者构建前把 `crates/pikna/i18n/en.tsv` 的修改时间摸一下。
 
 ## 提交约定
 
