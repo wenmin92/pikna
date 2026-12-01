@@ -6,6 +6,7 @@ use crate::i18n::tests::has_cjk;
 use crate::i18n::{with_lang, Lang};
 use crate::platform::assoc::choice::PRESETS;
 use crate::rename::batch::ExtCase;
+use crate::ui::form::layout::wrapped;
 use crate::ui::form::{Key as FormKey, List, Mods as FormMods};
 use crate::view::OpenZoom;
 
@@ -1798,24 +1799,42 @@ fn em_width(text: &str) -> f32 {
 
 #[test]
 fn every_settings_description_is_two_short_lines() {
-    for setting in Setting::ALL {
-        // 选项类的第二行随选中的选项换，每个选项的说明都得放得下
-        for picked in 0..setting.choices().len().max(1) {
-            let text = about_lines(setting, picked);
-            assert_eq!(text.lines().count(), 2, "{}：{text:?}", setting.name());
-            for line in text.lines() {
-                assert!(
-                    !line.trim().is_empty(),
-                    "{}：有空行 {text:?}",
-                    setting.name()
-                );
-                assert!(
-                    em_width(line) < WIDTH_EM - 4.0,
-                    "{}：“{line}”放不进一行",
-                    setting.name()
-                );
+    // 两种语言都要：英文的括号是半角的，拆成两行的办法也得认得
+    for lang in Lang::ALL {
+        with_lang(lang, || {
+            for setting in Setting::ALL {
+                // 选项类的第二行随选中的选项换，每个选项的说明都得放得下
+                for picked in 0..setting.choices().len().max(1) {
+                    let text = about_lines(setting, picked);
+                    let (code, name) = (lang.code(), setting.name());
+                    assert_eq!(text.lines().count(), 2, "[{code}] {name}：{text:?}");
+                    for line in text.lines() {
+                        assert!(!line.trim().is_empty(), "[{code}] {name}：有空行 {text:?}");
+                        match lang {
+                            // 中文每行都放得下一行
+                            Lang::Zh => assert!(
+                                em_width(line) < WIDTH_EM - 4.0,
+                                "[{code}] {name}：“{line}”放不进一行"
+                            ),
+                            // 英文比中文长得多：每行最多折成三行（量字宽的办法偏宽，实际更省；
+                            // 面板里的列表会让出高度，窗口的最小高度也跟着内容走），且不带汉字
+                            Lang::En => {
+                                let folded = wrapped(line, WIDTH_EM - 4.0);
+                                assert!(
+                                    folded.lines().count() <= 3,
+                                    "[{code}] {name}：“{line}”折成了 {} 行",
+                                    folded.lines().count()
+                                );
+                                assert!(
+                                    !has_cjk(&line.replace("中文", "")),
+                                    "[{code}] {name}：英文里有汉字：{line}"
+                                );
+                            }
+                        }
+                    }
+                }
             }
-        }
+        });
     }
 }
 

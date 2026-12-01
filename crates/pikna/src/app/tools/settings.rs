@@ -19,7 +19,7 @@ use super::{Outcome, Tool};
 use crate::config::setting::{show_value, Kind, Op, Setting};
 use crate::config::toml::Value;
 use crate::config::{Config, MAX_TOOLS};
-use crate::i18n::{tr, tr_fmt, Msg};
+use crate::i18n::{lang, tr, tr_fmt, Lang, Msg};
 use crate::keymap::{self, KeyName, Keymap, Mods, Trigger, FIXED, GROUPS};
 use crate::platform::assoc;
 use crate::ui::form::{Button, Event, Field, Form, Item, Role, Slot};
@@ -356,9 +356,17 @@ fn is_modifier(key: &Key) -> bool {
 /// 一条说明拆成两行：括号之前是它的意思，括号里（范围、默认值）放第二行；开关的括号里只是
 /// 写给命令行的“true 或 false”，第二行换成面板上的用法；选项类的括号里是各个选项的写法，
 /// 第二行换成选中的那个选项（第 `picked` 个）的说明。永远是两行，面板的高度才不会跟着选中的项跳。
+/// 括号各语言写法不同：中文是全角的，英文是前面带空格的半角括号。
 fn about_lines(setting: Setting, picked: usize) -> String {
     let about = setting.about();
-    let (what, rest) = about.split_once('（').unwrap_or((about, ""));
+    let open = match lang() {
+        Lang::Zh => '（',
+        Lang::En => '(',
+    };
+    // 英文的括号前有个空格，那个空格不算“意思”的一部分
+    let (what, rest) = about
+        .split_once(open)
+        .map_or((about, ""), |(what, rest)| (what.trim_end(), rest));
     match setting.kind() {
         Kind::Bool => tr_fmt!("{what}\n拨一下开关就生效", what = what),
         Kind::Choice => {
@@ -369,7 +377,7 @@ fn about_lines(setting: Setting, picked: usize) -> String {
             format!("{what}\n{line}")
         }
         Kind::Color | Kind::Seconds | Kind::Whole | Kind::Text => {
-            format!("{what}\n{}", rest.trim_end_matches('）'))
+            format!("{what}\n{}", rest.trim_end_matches(['）', ')']))
         }
     }
 }
