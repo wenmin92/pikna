@@ -329,6 +329,12 @@ impl Menu {
         self.level_at(x, y).is_some()
     }
 
+    /// 根菜单在这个窗口里要靠滚动才看得全吗（测试用：右键菜单的分组要让默认大小的窗口放得下）。
+    #[cfg(test)]
+    pub fn root_scrolls(&self) -> bool {
+        self.levels.first().is_some_and(|l| l.max_scroll() > 0)
+    }
+
     /// 收起 `level` 之后的所有级。
     fn collapse_after(&mut self, level: usize) {
         self.levels.truncate(level + 1);

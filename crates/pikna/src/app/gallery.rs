@@ -649,7 +649,7 @@ impl App {
         };
     }
 
-    /// 右键点在某一格上：先选中它，再弹菜单——菜单里的“删除”“属性”……对着的是选中的那一格，
+    /// 右键点在某一格上：先选中它，再弹菜单——菜单“文件”里的“删除”“属性”……对着的是选中的那一格，
     /// 不能是点之前选着的另一格。点在空白处不动选中的那一格。
     pub(super) fn gallery_right_clicked(&mut self) {
         if let Some(i) = self.gallery_cell_at(self.cursor) {

@@ -34,53 +34,22 @@ enum Item {
     Sep,
 }
 
-/// “编辑”子菜单：编辑视图与对比，变换、撤销与带参数的编辑工具。
+/// “编辑”子菜单：编辑视图与对比，再按编辑视图工具栏上的分法收好（旋转、裁剪、缩放、画布、调色、滤镜），
+/// 末尾是撤销与重做。旋转、调色、滤镜这三个子菜单就是工具栏上同名下拉按钮的菜单（见 [`bar_menu`]）。
 const EDIT_MENU: &[Item] = &[
     Item::Act(Action::EditView, n_("编辑视图")),
     Item::Act(Action::Compare, n_("对比")),
     Item::Sep,
-    Item::Act(Action::RotateLeft, n_("向左旋转")),
-    Item::Act(Action::RotateRight, n_("向右旋转")),
-    Item::Act(Action::FlipH, n_("水平翻转")),
-    Item::Act(Action::FlipV, n_("垂直翻转")),
-    Item::Act(Action::RotateAny, n_("任意角度旋转…")),
-    Item::Act(Action::Perspective, n_("透视校正…")),
-    Item::Sep,
+    Item::Sub(n_("旋转"), ROTATE_MENU),
     Item::Act(Action::Crop, n_("裁剪…")),
     Item::Act(Action::Resize, n_("缩放…")),
     Item::Act(Action::Expand, n_("扩展画布…")),
     Item::Sep,
-    Item::Act(Action::Adjust, n_("色彩校正…")),
-    Item::Act(Action::Levels, n_("色阶…")),
-    Item::Act(Action::Tone, n_("明暗域…")),
-    Item::Act(Action::Balance, n_("色彩平衡…")),
-    Item::Act(Action::ColorFilter, n_("颜色滤镜…")),
-    Item::Act(Action::ReplaceColor, n_("替换颜色…")),
-    Item::Act(Action::Blur, n_("模糊…")),
-    Item::Act(Action::Sharpen, n_("锐化…")),
-    Item::Act(Action::Denoise, n_("降噪…")),
-    Item::Sub(n_("效果"), EFFECT_MENU),
+    Item::Sub(n_("调色"), COLOR_MENU),
+    Item::Sub(n_("滤镜"), FILTER_MENU),
     Item::Sep,
     Item::Act(Action::Undo, n_("撤销")),
     Item::Act(Action::Redo, n_("重做")),
-];
-
-/// “效果”子菜单：没有参数的一点即用，带参数的（…）打开面板。
-const EFFECT_MENU: &[Item] = &[
-    Item::Act(Action::Grayscale, n_("黑白")),
-    Item::Act(Action::Sepia, n_("棕褐色")),
-    Item::Act(Action::Invert, n_("反色")),
-    Item::Act(Action::AutoLevels, n_("自动色阶")),
-    Item::Act(Action::Equalize, n_("均衡化")),
-    Item::Sep,
-    Item::Act(Action::Emboss, n_("浮雕")),
-    Item::Act(Action::Edges, n_("提取边缘")),
-    Item::Sep,
-    Item::Act(Action::Mosaic, n_("马赛克…")),
-    Item::Act(Action::Posterize, n_("色调分离…")),
-    Item::Act(Action::OilPaint, n_("油画…")),
-    Item::Act(Action::Diffuse, n_("扩散…")),
-    Item::Act(Action::SoftFocus, n_("柔焦…")),
 ];
 
 /// 编辑视图工具栏上“旋转”按钮的下拉菜单。
@@ -171,69 +140,110 @@ const ZOOM_MENU: &[Item] = &[
     Item::Act(Action::Fill, n_("填满窗口")),
 ];
 
-const MENU: &[Item] = &[
-    Item::Act(Action::Open, n_("打开…")),
+/// “文件”子菜单：新开、重新载入，保存与打印，对磁盘上这个文件做的事（复制、文件管理器、属性、设为壁纸），改名与删除。
+const FILE_MENU: &[Item] = &[
     Item::Act(Action::NewWindow, n_("新窗口")),
     Item::Act(Action::Paste, n_("从剪贴板打开")),
     Item::Act(Action::Reload, n_("重新载入")),
+    Item::Sep,
     Item::Act(Action::Save, n_("另存为…")),
     Item::Act(Action::SaveOver, n_("覆盖保存")),
     Item::Act(Action::Print, PRINT_LABEL),
-    Item::Act(Action::Convert, n_("批量转换…")),
-    Item::Act(Action::Ocr, n_("识别文字…")),
-    Item::Act(Action::Pin, n_("贴图")),
-    Item::Act(Action::PinClipboard, n_("贴剪贴板里的图")),
     Item::Sep,
-    Item::Sub(n_("编辑"), EDIT_MENU),
-    Item::Sep,
-    Item::Act(Action::Prev, n_("上一张")),
-    Item::Act(Action::Next, n_("下一张")),
-    Item::Act(Action::First, n_("第一张")),
-    Item::Act(Action::Last, n_("最后一张")),
-    Item::Act(Action::PrevFolder, n_("上一个文件夹")),
-    Item::Act(Action::NextFolder, n_("下一个文件夹")),
-    Item::Act(Action::FileList, n_("文件列表…")),
-    Item::Act(Action::Strip, n_("缩略图条")),
-    Item::Act(Action::Gallery, n_("画廊")),
-    Item::Sub(n_("排序"), SORT_MENU),
-    Item::Sep,
-    Item::Act(Action::ZoomIn, n_("放大")),
-    Item::Act(Action::ZoomOut, n_("缩小")),
-    Item::Act(Action::Fit, n_("适应屏幕")),
-    Item::Act(Action::Actual, n_("实际大小 (100%)")),
-    Item::Sub(n_("缩放到"), ZOOM_MENU),
-    Item::Sep,
-    Item::Act(Action::Fullscreen, n_("全屏")),
-    Item::Act(Action::Slideshow, n_("幻灯片")),
-    Item::Act(Action::Pause, n_("暂停动画")),
-    Item::Act(Action::FramePrev, n_("上一帧 / 上一页")),
-    Item::Act(Action::FrameNext, n_("下一帧 / 下一页")),
-    Item::Act(Action::ExportFrames, n_("导出全部帧…")),
-    Item::Act(Action::OnTop, n_("窗口置顶")),
-    Item::Act(Action::CenterWindow, n_("窗口居中")),
-    Item::Act(Action::Info, n_("显示信息")),
-    Item::Act(Action::Exif, n_("详细信息（EXIF）")),
-    Item::Act(Action::PickColor, n_("取色")),
-    Item::Act(Action::ChannelNext, n_("颜色通道")),
-    Item::Sub(n_("对比参照"), REFERENCE_MENU),
-    Item::Sep,
-    Item::Act(Action::Copy, n_("复制图像")),
     Item::Act(Action::CopyFile, n_("复制文件")),
     Item::Act(Action::CutFile, n_("剪切文件")),
     Item::Act(Action::CopyPath, n_("复制文件路径")),
     Item::Act(Action::Reveal, n_("在文件管理器中显示")),
     Item::Act(Action::Properties, PROPERTIES_LABEL),
     Item::Act(Action::Wallpaper, n_("设为桌面壁纸")),
-    Item::Act(Action::Rename, n_("重命名…")),
-    Item::Act(Action::BatchRename, n_("批量重命名…")),
-    Item::Act(Action::Delete, DELETE_LABEL),
-    Item::Tools,
     Item::Sep,
+    Item::Act(Action::Rename, n_("重命名…")),
+    Item::Act(Action::Delete, DELETE_LABEL),
+];
+
+/// “视图”子菜单：缩放，幻灯片，窗口的摆放。全屏最常用，放在主菜单上。
+const VIEW_MENU: &[Item] = &[
+    Item::Act(Action::ZoomIn, n_("放大")),
+    Item::Act(Action::ZoomOut, n_("缩小")),
+    Item::Act(Action::Fit, n_("适应屏幕")),
+    Item::Act(Action::Actual, n_("实际大小 (100%)")),
+    Item::Sub(n_("缩放到"), ZOOM_MENU),
+    Item::Sep,
+    Item::Act(Action::Slideshow, n_("幻灯片")),
+    Item::Act(Action::OnTop, n_("窗口置顶")),
+    Item::Act(Action::CenterWindow, n_("窗口居中")),
+];
+
+/// “翻页”子菜单：上一张、下一张在主菜单上，这里是跳得更远的去处，以及翻页的顺序。
+/// 组名与操作一览、命令面板里的一致。
+const GO_MENU: &[Item] = &[
+    Item::Act(Action::First, n_("第一张")),
+    Item::Act(Action::Last, n_("最后一张")),
+    Item::Sep,
+    Item::Act(Action::PrevFolder, n_("上一个文件夹")),
+    Item::Act(Action::NextFolder, n_("下一个文件夹")),
+    Item::Sep,
+    Item::Act(Action::FileList, n_("文件列表…")),
+    Item::Act(Action::Strip, n_("缩略图条")),
+    Item::Act(Action::Gallery, n_("画廊")),
+    Item::Sep,
+    Item::Sub(n_("排序"), SORT_MENU),
+];
+
+/// “图像”子菜单：看这张图的信息、取色与颜色通道，动画与多页的帧，拿另一张图来对比。
+const IMAGE_MENU: &[Item] = &[
+    Item::Act(Action::Info, n_("显示信息")),
+    Item::Act(Action::Exif, n_("详细信息（EXIF）")),
+    Item::Act(Action::PickColor, n_("取色")),
+    Item::Act(Action::ChannelNext, n_("颜色通道")),
+    Item::Sep,
+    Item::Act(Action::Pause, n_("暂停动画")),
+    Item::Act(Action::FramePrev, n_("上一帧 / 上一页")),
+    Item::Act(Action::FrameNext, n_("下一帧 / 下一页")),
+    Item::Act(Action::ExportFrames, n_("导出全部帧…")),
+    Item::Sep,
+    Item::Sub(n_("对比参照"), REFERENCE_MENU),
+];
+
+/// “工具”子菜单：识别文字、贴图，批量处理。用户自己配置的外部工具另在主菜单上（见 [`Item::Tools`]）。
+const TOOLS_MENU: &[Item] = &[
+    Item::Act(Action::Ocr, n_("识别文字…")),
+    Item::Act(Action::Pin, n_("贴图")),
+    Item::Act(Action::PinClipboard, n_("贴剪贴板里的图")),
+    Item::Sep,
+    Item::Act(Action::Convert, n_("批量转换…")),
+    Item::Act(Action::BatchRename, n_("批量重命名…")),
+];
+
+/// “更多”子菜单：找命令与看操作一览，改配置文件，设为默认看图软件。
+const MORE_MENU: &[Item] = &[
     Item::Act(Action::Palette, n_("命令面板…")),
-    Item::Act(Action::Settings, n_("设置…")),
     Item::Act(Action::Help, n_("操作一览")),
+    Item::Sep,
     Item::Act(Action::EditConfig, n_("编辑配置文件…")),
     Item::Act(Action::SetDefault, SET_DEFAULT_LABEL),
+];
+
+/// 右键菜单：主菜单只放最常用的几项和各个子菜单，默认的 640×480 窗口里放得下、不用滚动
+/// （有测试看着）；每个命令只出现一次，罕用的收进子菜单，找不到就用命令面板。
+const MENU: &[Item] = &[
+    Item::Act(Action::Open, n_("打开…")),
+    Item::Act(Action::Prev, n_("上一张")),
+    Item::Act(Action::Next, n_("下一张")),
+    Item::Sub(n_("翻页"), GO_MENU),
+    Item::Sep,
+    Item::Act(Action::Fullscreen, n_("全屏")),
+    Item::Act(Action::Copy, n_("复制图像")),
+    Item::Sep,
+    Item::Sub(n_("文件"), FILE_MENU),
+    Item::Sub(n_("编辑"), EDIT_MENU),
+    Item::Sub(n_("视图"), VIEW_MENU),
+    Item::Sub(n_("图像"), IMAGE_MENU),
+    Item::Sub(n_("工具"), TOOLS_MENU),
+    Item::Tools,
+    Item::Sep,
+    Item::Act(Action::Settings, n_("设置…")),
+    Item::Sub(n_("更多"), MORE_MENU),
     Item::Act(Action::Close, n_("退出")),
 ];
 
@@ -785,8 +795,10 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::Binding;
+    use crate::app::EMPTY_WIN;
+    use crate::config::{Binding, DEFAULT_FONT_SIZE};
     use crate::folder::Order;
+    use crate::ui::menu::Menu;
     use crate::ui::toolbar;
 
     fn tool(name: &str) -> ToolSpec {
@@ -869,11 +881,30 @@ mod tests {
         find(entries, id).unwrap().0
     }
 
+    /// 按名字找子菜单：这一层没有就往里一层一层找。
     fn submenu<'a, 'e>(entries: &'a [MenuEntry<'e>], name: &str) -> Option<&'a [MenuEntry<'e>]> {
         entries.iter().find_map(|e| match e {
             MenuEntry::Submenu { label, items } if label == name => Some(items.as_slice()),
-            MenuEntry::Submenu { .. } | MenuEntry::Item { .. } | MenuEntry::Separator => None,
+            MenuEntry::Submenu { items, .. } => submenu(items, name),
+            MenuEntry::Item { .. } | MenuEntry::Separator => None,
         })
+    }
+
+    /// 菜单有几层：只有一排项是 1 层，里面再有子菜单就多一层。
+    fn depth(entries: &[MenuEntry]) -> usize {
+        1 + entries
+            .iter()
+            .map(|e| match e {
+                MenuEntry::Submenu { items, .. } => depth(items),
+                MenuEntry::Item { .. } | MenuEntry::Separator => 0,
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// 配满了外部工具（最多的情形）。
+    fn all_the_tools() -> Vec<ToolSpec> {
+        (0..MAX_TOOLS).map(|i| tool(&format!("工具{i}"))).collect()
     }
 
     fn binding(trigger: &str, command: &str) -> Binding {
@@ -901,6 +932,74 @@ mod tests {
                 assert_tidy(items);
             }
         }
+    }
+
+    /// Issue #3：主菜单上直接点得到的只有这几项，其余都按用途收在子菜单里。改它是一个决定，不是顺手的事：
+    /// 项多了默认的小窗口就放不下（见下一个测试）。
+    #[test]
+    fn the_main_menu_holds_only_the_everyday_items_and_the_groups() {
+        let direct: Vec<Action> = MENU
+            .iter()
+            .filter_map(|item| match item {
+                Item::Act(action, _) => Some(*action),
+                Item::Sub(..) | Item::Tools | Item::Sep => None,
+            })
+            .collect();
+        assert_eq!(
+            direct,
+            [
+                Action::Open,
+                Action::Prev,
+                Action::Next,
+                Action::Fullscreen,
+                Action::Copy,
+                Action::Settings,
+                Action::Close
+            ]
+        );
+        let (entries, _) = build(&Look::default(), &Keymap::defaults(), &all_the_tools());
+        let groups: Vec<&str> = entries
+            .iter()
+            .filter_map(|e| match e {
+                MenuEntry::Submenu { label, .. } => Some(label.as_ref()),
+                MenuEntry::Item { .. } | MenuEntry::Separator => None,
+            })
+            .collect();
+        assert_eq!(
+            groups,
+            [
+                "翻页",
+                "文件",
+                "编辑",
+                "视图",
+                "图像",
+                "工具",
+                "外部工具",
+                "更多"
+            ]
+        );
+        // 最深也只到“主菜单 → 子菜单 → 子菜单”三层（翻页 → 排序、视图 → 缩放到、图像 → 对比参照）
+        assert_eq!(depth(&entries), 3);
+    }
+
+    /// 默认的空窗口只有 640×480：主菜单、每个子菜单（含配满外部工具时）都要在里面放得下，不用滚动。
+    #[test]
+    fn the_menus_fit_the_default_empty_window_without_scrolling() {
+        fn check(entries: &[MenuEntry], name: &str, win: (i32, i32)) {
+            assert!(
+                !Menu::open(entries, (0, 0), win, DEFAULT_FONT_SIZE).root_scrolls(),
+                "“{name}”在 {win:?} 的窗口里放不下，要滚动才看得全"
+            );
+            for e in entries {
+                if let MenuEntry::Submenu { label, items } = e {
+                    check(items, label, win);
+                }
+            }
+        }
+        let (width, height) = EMPTY_WIN;
+        let win = (width as i32, height as i32);
+        let (entries, _) = build(&Look::default(), &Keymap::defaults(), &all_the_tools());
+        check(&entries, "主菜单", win);
     }
 
     #[test]

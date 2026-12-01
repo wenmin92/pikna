@@ -335,6 +335,11 @@ fn key_group(keymap: &Keymap, title: &'static str, actions: &[Action]) -> Option
     })
 }
 
+/// 收在右键菜单某个子菜单里的一项怎么指给人看：“子菜单 → 项”（两个名字都是菜单里的原文，译文跟着它们走）。
+fn menu_path(submenu: &str, item: &str) -> String {
+    format!("{submenu} → {item}")
+}
+
 /// 最后一组：怎么再看这一页、怎么关、键位在哪里改。
 fn tips_group(keymap: &Keymap) -> Group {
     // 提到别处界面上的字（菜单项、设置页的名字）时用占位符引用同一个原文：译文跟着那里的叫法走，
@@ -342,10 +347,13 @@ fn tips_group(keymap: &Keymap) -> Group {
     let again = match keymap.hint(Action::Help) {
         Some(key) => tr_fmt!(
             "按 {key}，或右键菜单里的“{menu}”",
-            menu = tr("操作一览"),
+            menu = menu_path(tr("更多"), tr("操作一览")),
             key = key
         ),
-        None => tr_fmt!("右键菜单里的“{menu}”", menu = tr("操作一览")),
+        None => tr_fmt!(
+            "右键菜单里的“{menu}”",
+            menu = menu_path(tr("更多"), tr("操作一览"))
+        ),
     };
     let settings = match keymap.hint(Action::Settings) {
         Some(key) => tr_fmt!(
@@ -378,17 +386,17 @@ fn default_viewer_tip() -> String {
     if cfg!(windows) {
         tr_fmt!(
             "右键菜单里的“{menu}”：勾上格式点一下；系统不收就退回设置页，在那里点选",
-            menu = tr("设为默认看图软件…")
+            menu = menu_path(tr("更多"), tr("设为默认看图软件…"))
         )
     } else if cfg!(target_os = "macos") {
         tr_fmt!(
             "右键菜单里的“{menu}”会说明在访达里怎么设（默认程序归访达管）",
-            menu = tr("设为默认看图软件")
+            menu = menu_path(tr("更多"), tr("设为默认看图软件"))
         )
     } else {
         tr_fmt!(
             "右键菜单里的“{menu}”，点一下就设好",
-            menu = tr("设为默认看图软件")
+            menu = menu_path(tr("更多"), tr("设为默认看图软件"))
         )
     }
 }

@@ -253,7 +253,7 @@ fn the_tips_name_the_keys_the_user_really_has() {
     let tips = group(&list, "提示");
     assert_eq!(
         value(tips, "再看这一页"),
-        Some("按 F1，或右键菜单里的“操作一览”")
+        Some("按 F1，或右键菜单里的“更多 → 操作一览”")
     );
     assert_eq!(value(tips, "关闭"), Some("Esc"));
     assert!(
@@ -266,12 +266,15 @@ fn the_tips_name_the_keys_the_user_really_has() {
     let list = sheet_for("[keys]\n\"G\" = \"help\"\n");
     assert_eq!(
         value(group(&list, "提示"), "再看这一页"),
-        Some("按 G，或右键菜单里的“操作一览”")
+        Some("按 G，或右键菜单里的“更多 → 操作一览”")
     );
     // 键都取消了：只剩菜单这条路，不能说“按”什么
     let list = sheet_for("[keys]\n\"F1\" = \"\"\n\"?\" = \"\"\n\"Mod+,\" = \"\"\n");
     let tips = group(&list, "提示");
-    assert_eq!(value(tips, "再看这一页"), Some("右键菜单里的“操作一览”"));
+    assert_eq!(
+        value(tips, "再看这一页"),
+        Some("右键菜单里的“更多 → 操作一览”")
+    );
     assert!(value(tips, "改键位")
         .unwrap()
         .starts_with("右键菜单里的“设置…”"));
@@ -281,7 +284,7 @@ fn the_tips_name_the_keys_the_user_really_has() {
 fn the_tips_say_how_to_make_pikna_the_default_viewer() {
     let list = sheet(&Keymap::defaults());
     let tip = value(group(&list, "提示"), "默认看图软件").expect("三个系统的右键菜单里都有这一项");
-    assert!(tip.contains("设为默认看图软件"), "{tip}");
+    assert!(tip.contains("更多 → 设为默认看图软件"), "{tip}");
     // Windows 上最后一步在系统设置页里，要说在哪里点；macOS 上归访达管，要说是访达；Linux 上点一下就设好了
     assert_eq!(tip.contains("设置页"), cfg!(windows), "{tip}");
     assert_eq!(tip.contains("访达"), cfg!(target_os = "macos"), "{tip}");
@@ -526,14 +529,17 @@ fn a_sentence_that_names_a_menu_item_uses_the_translation_of_that_menu_item() {
         let list = sheet_for("[keys]\n\"F1\" = \"\"\n\"?\" = \"\"\n\"Mod+,\" = \"\"\n");
         let tips = group(&list, "Tips");
         let again = value(tips, "Show this page again").unwrap();
-        assert!(again.contains("“Controls”"), "{again}");
+        assert!(again.contains("“More → Controls”"), "{again}");
         let change = value(tips, "Change keys").unwrap();
         assert!(change.contains("“Settings…”"), "{change}");
         assert!(change.contains("“Shortcuts”"), "{change}");
 
         let list = sheet(&Keymap::defaults());
         let again = value(group(&list, "Tips"), "Show this page again").unwrap();
-        assert_eq!(again, "Press F1, or use “Controls” in the right-click menu");
+        assert_eq!(
+            again,
+            "Press F1, or use “More → Controls” in the right-click menu"
+        );
     });
 }
 
@@ -543,7 +549,7 @@ fn the_english_tip_for_the_default_viewer_names_the_menu_item_and_the_system() {
         let list = sheet(&Keymap::defaults());
         let tip =
             value(group(&list, "Tips"), "Default viewer").expect("三个系统的右键菜单里都有这一项");
-        assert!(tip.contains("Set as default viewer"), "{tip}");
+        assert!(tip.contains("More → Set as default viewer"), "{tip}");
         // Windows 上最后一步在系统设置页里；macOS 上归访达（Finder）管；Linux 上点一下就设好了
         assert_eq!(tip.contains("Windows"), cfg!(windows), "{tip}");
         assert_eq!(tip.contains("Finder"), cfg!(target_os = "macos"), "{tip}");

@@ -56,7 +56,7 @@ macro_rules! action_names {
                     $(Action::$variant => tr($about),)*
                     Action::Tool(_) => tr("启动对应的外部工具"),
                     Action::EditMenu(_) => tr("编辑视图工具栏上的下拉菜单"),
-                    Action::ZoomTo(_) => tr("缩放到固定的一档（右键菜单“缩放到”里的各项）"),
+                    Action::ZoomTo(_) => tr("缩放到固定的一档（右键菜单“视图 → 缩放到”里的各项）"),
                 }
             }
         }

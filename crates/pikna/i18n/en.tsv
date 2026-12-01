@@ -127,7 +127,7 @@
 “{raw}”不是界面语言，应写 auto、zh 或 en	“{raw}” is not an interface language; write auto, zh or en
 启动对应的外部工具	Launch the matching external tool
 编辑视图工具栏上的下拉菜单	A drop-down menu on the Edit view toolbar
-缩放到固定的一档（右键菜单“缩放到”里的各项）	Zoom to a fixed level (the items under “Zoom to” in the right-click menu)
+缩放到固定的一档（右键菜单“视图 → 缩放到”里的各项）	Zoom to a fixed level (the items under “View → Zoom to” in the right-click menu)
 上一个文件夹：跳到同级的上一个装着图像的文件夹（没有图像的跳过），打开它的第一张；眼前是压缩包时在同一个文件夹的压缩包之间跳	Previous folder: jump to the previous sibling folder that contains images (folders without images are skipped) and open its first image; when an archive is open, jump between the archives in the same folder
 下一个文件夹：跳到同级的下一个装着图像的文件夹，打开它的第一张；眼前是压缩包时在同一个文件夹的压缩包之间跳	Next folder: jump to the next sibling folder that contains images and open its first image; when an archive is open, jump between the archives in the same folder
 文件列表：列出这个文件夹（或压缩包）里的全部图像，按名字筛，选一张转到它	File list: list every image in this folder (or archive), filter by name, and pick one to go to it
@@ -474,7 +474,6 @@ run 是外部工具必不可少的一项；不要这个工具了，用 unset too
 模糊…	Blur…
 锐化…	Sharpen…
 降噪…	Denoise…
-效果	Effects
 自动色阶	Auto levels
 均衡化	Equalize
 马赛克…	Mosaic…
@@ -521,6 +520,10 @@ run 是外部工具必不可少的一项；不要这个工具了，用 unset too
 移到废纸篓	Move to Trash
 删除（放进回收站）	Delete (move to Recycle Bin)
 外部工具	External tools
+视图	View
+图像	Image
+工具	Tools
+更多	More
 画廊开着：先打开一张图，或按 Esc 回到看图	The gallery is open: open an image first, or press Esc to go back to viewing
 压缩包里的图不能单独删除	An image inside an archive cannot be deleted on its own
 压缩包里的图没有单独的文件可复制	An image inside an archive has no separate file to copy
@@ -632,7 +635,7 @@ run 是外部工具必不可少的一项；不要这个工具了，用 unset too
 缩略图已经最小了（{min} 像素）	Thumbnails are already at the smallest size ({min} px)
 缩略图 {size} 像素	Thumbnails {size} px
 左边是操作一览：Esc 关闭，按 {key} 再看	The controls are listed on the left: Esc closes them, press {key} to see them again
-左边是操作一览：Esc 关闭，到右键菜单里再看	The controls are listed on the left: Esc closes them, and you can see them again in the right-click menu
+左边是操作一览：Esc 关闭，到右键菜单的“{menu}”里再看	The controls are listed on the left: Esc closes them, and you can see them again under “{menu}” in the right-click menu
 pikna: 无法创建窗口: {e}	pikna: cannot create the window: {e}
 pikna: 无法创建绘制上下文: {e}	pikna: cannot create the drawing context: {e}
 pikna: 无法创建绘制表面: {e}	pikna: cannot create the drawing surface: {e}

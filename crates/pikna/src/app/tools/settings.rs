@@ -238,7 +238,7 @@ pub(super) struct State {
 pub(in crate::app) enum Landing {
     /// 常规页（菜单里的“设置…”）。
     General,
-    /// “默认程序”页（右键菜单里的“设为默认看图软件”）。
+    /// “默认程序”页（右键菜单里的“更多 → 设为默认看图软件”）。
     DefaultApps,
 }
 
@@ -1095,7 +1095,7 @@ impl State {
         }
     }
 
-    /// 窗口已经开着，又要求停在 `landing` 那一页（右键菜单里的“设为默认看图软件”）：换过去；
+    /// 窗口已经开着，又要求停在 `landing` 那一页（右键菜单里的“更多 → 设为默认看图软件”）：换过去；
     /// 本来就在那一页就不动。
     pub(super) fn land(&mut self, form: &mut Form, landing: Landing) {
         let page = landing.page();

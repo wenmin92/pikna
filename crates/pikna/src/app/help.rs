@@ -131,7 +131,10 @@ impl App {
         // 有没有按键各写一整句：别的语言的词序不同，零件拼不出来
         let text = match self.keymap.hint(Action::Help) {
             Some(key) => tr_fmt!("左边是操作一览：Esc 关闭，按 {key} 再看", key = key),
-            None => tr("左边是操作一览：Esc 关闭，到右键菜单里再看").to_string(),
+            None => tr_fmt!(
+                "左边是操作一览：Esc 关闭，到右键菜单的“{menu}”里再看",
+                menu = tr("更多")
+            ),
         };
         if let Some(view) = &mut self.help {
             view.welcome = Some(text.clone());
