@@ -11,7 +11,7 @@
 
 用法：
   python tools/i18n/migrate.py scan    [路径…]
-  python tools/i18n/migrate.py extract 文件.rs… [--tsv crates/pikna/i18n/en.tsv] [-o todo.tsv]
+  python tools/i18n/migrate.py extract 文件.rs… [--tsv crates/pikna/i18n/en.tsv] [-o todo.tsv [--show]]
   python tools/i18n/migrate.py fill    todo.tsv answers.txt [--tsv crates/pikna/i18n/en.tsv]
   python tools/i18n/migrate.py apply   文件.rs… [--dry-run]
   python tools/i18n/migrate.py check   [路径…] [--list 清单.txt] [--tsv crates/pikna/i18n/en.tsv]
@@ -26,6 +26,8 @@
               带格式的 {x:>3} 把格式挪进参数里先做好）
   const       const / static 里的：包成 n_("…") 并把类型里的 &str 换成 Msg，用到的地方编译器会逐个指出来，
               手工加 .tr()
+  inmacro     WRAPPING_MACROS（现在只有 keymap 的 action_names!）的调用里的：宏的定义里自己包 tr()，
+              调用处照原样写；原文要翻译，进语言包
   wrapped     已经包好了
   pattern     match 的模式、matches! 里的：不能调函数，要人工改
   logic       拿来比较、查找、切分的（contains、== 之类）：多半是在解析而不是显示，要人工看
@@ -103,8 +105,11 @@ KEYWORDS = {
     "mut", "ref", "break", "continue", "where", "impl", "dyn", "unsafe", "async", "await",
 }
 
+# 自己的定义里就给字面量包 tr() 的宏：调用处的字面量照原样写，不能再包（`$about:literal` 收不了函数调用）
+WRAPPING_MACROS = {"action_names"}
+
 # 要翻译的形态（进语言包）；其余的不进
-TRANSLATED = {"plain", "fmt", "const"}
+TRANSLATED = {"plain", "fmt", "const", "inmacro"}
 # 脚本能自己改的形态
 AUTO = {"plain", "fmt", "const"}
 
@@ -527,6 +532,13 @@ def classify(a: Analysis, i: int):
         w = wrapped_key(a, i, p)
         if w:
             return "wrapped", a.macro_at.get(p), a.const_of(i), w
+    # 落在 WRAPPING_MACROS 的调用里（不管多深）：宏自己包，这里不动，但原文要进语言包
+    q = p
+    while q >= 0:
+        outer = a.macro_at.get(q)
+        if outer and outer.name in WRAPPING_MACROS:
+            return "inmacro", outer, None, outer.name + "!"
+        q = a.parent[q]
     macro = a.macro_at.get(p) if p >= 0 else None
     if macro and macro.name in MANUAL_MACROS:
         return "manual", macro, None, macro.name + "!"
@@ -550,9 +562,10 @@ def classify(a: Analysis, i: int):
         if name in FMT_MACROS and i == p + 1 and toks[i + 1].text in (",", ")"):
             return "fmt", macro, None, name + "!"
         if name in WRITE_MACROS:
+            # write!(写到哪里, "格式串", …)：格式串是第二个参数
             args = a.args_of(p)
-            if len(args) >= 2 and args[1] == (i, i):
-                return "manual", macro, None, name + "! 的格式串"
+            if len(args) >= 2 and args[1] == (i, i) and toks[i + 1].text in (",", ")"):
+                return "fmt", macro, None, name + "!"
     callee = a.callee_at.get(p) if p >= 0 else None
     if callee in DEV_CALLS:
         return "dev", None, None, callee
@@ -611,6 +624,48 @@ def is_test_path(rel: str) -> bool:
         or "benches" in parts
         or "fuzz" in parts[:-1]
     )
+
+
+# `#[cfg(test)] mod x;`：声明的那个文件整个只在测试构建里存在（中间可以夹别的属性）
+CFG_TEST_MOD = re.compile(
+    r"#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;"
+)
+_test_only = None
+
+
+def test_only_files() -> list:
+    """被 `#[cfg(test)] mod x;` 声明的文件（的绝对路径），连同它们名下的子目录：里面的字符串是给测试看的。"""
+    global _test_only
+    if _test_only is None:
+        found = []
+        for f in collect(["crates"]):
+            src = f.read_bytes().decode("utf-8")
+            for m in CFG_TEST_MOD.finditer(src):
+                name = m.group(1)
+                base = f.parent if f.name in ("mod.rs", "main.rs", "lib.rs") else f.parent / f.stem
+                for cand in (base / f"{name}.rs", base / name / "mod.rs"):
+                    if cand.exists():
+                        found.append(cand.resolve())
+        _test_only = found
+    return _test_only
+
+
+def is_under(path: Path, folder: Path) -> bool:
+    try:
+        path.relative_to(folder)
+    except ValueError:
+        return False
+    return True
+
+
+def is_test_only_module(f: Path) -> bool:
+    here = f.resolve()
+    for t in test_only_files():
+        # x.rs 的子模块放在 x/ 里；x/mod.rs 的放在同一层
+        folder = t.parent if t.name == "mod.rs" else t.with_suffix("")
+        if here == t or is_under(here, folder):
+            return True
+    return False
 
 
 def collect(paths) -> list:
@@ -698,12 +753,37 @@ def placeholders(text: str) -> list:
 # ───────────────────────── 改写 ─────────────────────────
 
 
+# 给位置参数起名时不当名字用的词：关键字，以及表达式里常见却不说明“这是什么”的
+NAME_SKIP = KEYWORDS | {
+    "self", "Self", "crate", "super", "true", "false", "format", "type", "use", "pub", "struct",
+    "enum", "trait", "mod", "const", "static",
+}
+
+
+def arg_name(expr: str, taken: set, index: int) -> str:
+    """位置参数起个名字：表达式里第一个像变量名的标识符（`self.files.len()` 取 files，
+    `human(bytes)` 取 bytes）；撞了名、找不到，就叫 argN（N 是它在位置参数里的序号）。"""
+    expr = expr.strip()
+    call = re.match(r"^[A-Za-z_][A-Za-z0-9_:]*\((.*)\)$", expr, re.S)
+    if call:
+        expr = call.group(1)
+    for ident in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", expr):
+        if ident in NAME_SKIP or ident[0].isupper():
+            continue
+        if ident not in taken:
+            return ident
+        break
+    return f"arg{index}"
+
+
 def rewrite_fmt(a: Analysis, lit: Lit):
     """把 format! / println! 等的格式串改成 tr_fmt!。返回（起，止，新文本），或（None, 原因）。"""
     call = lit.macro
     toks = a.toks
     args = a.args_of(call.open)
-    rest = args[1:]
+    # write!(写到哪里, "格式串", …) 的格式串是第二个参数，其余的宏是第一个
+    writer = a.text_of(*args[0]) if call.name in WRITE_MACROS else None
+    rest = args[2:] if writer is not None else args[1:]
     parsed = []  # （"named"/"pos", 名字, 表达式）
     named, pos = {}, []
     for k, (first, last) in enumerate(rest):
@@ -723,6 +803,22 @@ def rewrite_fmt(a: Analysis, lit: Lit):
     literal = a.src[lit.start : lit.end]
     q0, q1 = literal.index('"'), literal.rindex('"')
     head, inner, tail = literal[: q0 + 1], literal[q0 + 1 : q1], literal[q1:]
+
+    # 位置参数（`{}`）与具名参数、隐式捕获（`{key}`）混着用：tr_fmt! 只认一种，位置参数改成具名的。
+    # 名字取自参数表达式，译者看到 {count} 比 {} 好懂
+    capture_names = []
+    for m in PLACEHOLDER.finditer(inner):
+        if m.group(1) is None:
+            continue
+        arg = m.group(1).partition(":")[0]
+        if arg and not arg.isdigit() and arg not in named and arg not in capture_names:
+            capture_names.append(arg)
+    pos_names = {}
+    if pos and (named or capture_names):
+        taken = set(named) | set(capture_names)
+        for n, k in enumerate(pos):
+            pos_names[k] = arg_name(parsed[k][2], taken, n)
+            taken.add(pos_names[k])
 
     out, last_end, nxt = [], 0, 0
     wraps = defaultdict(set)
@@ -753,14 +849,12 @@ def rewrite_fmt(a: Analysis, lit: Lit):
             if arg not in captures:
                 captures.append(arg)
         out.append(inner[last_end : m.start()])
-        out.append("{" + arg + "}")
+        out.append("{" + pos_names.get(target[1], arg) + "}" if target[0] == "rest" else "{" + arg + "}")
         last_end = m.end()
         if spec:
             wraps[target].add(spec)
     out.append(inner[last_end:])
     new_inner = "".join(out)
-    if pos and (named or captures):
-        issues.append("位置参数与具名参数混用")
     for target, specs in wraps.items():
         if len(specs) > 1:
             issues.append("同一个参数用了不同的格式")
@@ -776,7 +870,12 @@ def rewrite_fmt(a: Analysis, lit: Lit):
     new_args = []
     for k, (kind, name, expr) in enumerate(parsed):
         expr = with_spec(expr, ("rest", k))
-        new_args.append(f"{name} = {expr}" if kind == "named" else expr)
+        if kind == "named":
+            new_args.append(f"{name} = {expr}")
+        elif k in pos_names:
+            new_args.append(f"{pos_names[k]} = {expr}")
+        else:
+            new_args.append(expr)
     for name in captures:
         new_args.append(f"{name} = {with_spec(name, ('capture', name))}")
 
@@ -789,6 +888,8 @@ def rewrite_fmt(a: Analysis, lit: Lit):
     name = call.name
     if name == "format":
         text = shown + (".to_string()" if plain_text else "")
+    elif writer is not None:
+        text = f'{name}!({writer}, "{{}}", {shown})'
     else:
         text = f'{name}!("{{}}", {shown})'
     return (toks[call.name_tok].start, toks[call.close].end, text), ""
@@ -1028,7 +1129,10 @@ def cmd_scan(args):
                     detail["fmt（没有占位符，改成 tr()）"] += 1
             if lit.kind == "const":
                 const_items.add((lit.path, lit.const.name, lit.const.init_start))
-    order = ["plain", "fmt", "const", "wrapped", "pattern", "logic", "const-fn", "manual", "keep", "dev", "attr", "test"]
+    order = [
+        "plain", "fmt", "const", "inmacro", "wrapped", "pattern", "logic", "const-fn", "manual", "keep",
+        "dev", "attr", "test",
+    ]
     total = sum(kinds.values())
     print(f"含汉字的字符串字面量共 {total} 个（{len(files)} 个文件里有要处理的）")
     print(f"{'形态':10} {'条数':>6} {'不重复':>6}  处理")
@@ -1036,6 +1140,7 @@ def cmd_scan(args):
         "plain": "自动：tr(\"…\")",
         "fmt": "自动：tr_fmt!(…)，少数要人工",
         "const": "自动：n_(\"…\") + Msg，用到的地方手工 .tr()",
+        "inmacro": "宏的调用里的：宏的定义里包 tr()，调用处不动，原文照样进语言包",
         "wrapped": "已经包好",
         "pattern": "人工：模式里不能调函数",
         "logic": "人工：多半在解析，不是在显示",
@@ -1061,7 +1166,7 @@ def cmd_scan(args):
 
 def iter_files(paths):
     for f in collect(paths):
-        test_file = is_test_path(f.as_posix())
+        test_file = is_test_path(f.as_posix()) or is_test_only_module(f)
         yield f, test_file
 
 
@@ -1078,6 +1183,10 @@ def cmd_extract(args):
     if args.out:
         Path(args.out).write_bytes(text.encode("utf-8"))
         print(f"待翻译 {len(todo)} 条（语言包里已有 {len(have)} 条）-> {args.out}")
+        if args.show:
+            # 带编号印出来：译者按编号写 answers（fill 认的就是这个编号）
+            for number, (k, where) in enumerate(todo.items(), 1):
+                print(f"{number}\t{esc(k)}\t{where}")
     else:
         sys.stdout.write(text)
 
@@ -1170,7 +1279,7 @@ def cmd_check(args):
             continue
         a, lits = analyze(f, test_file=False)
         for lit in lits:
-            if lit.kind == "wrapped":
+            if lit.kind in ("wrapped", "inmacro"):
                 used.add(lit.key)
                 if lit.key not in have:
                     missing.append(lit)
@@ -1224,6 +1333,9 @@ const TABLE: &[(&str, &[u8])] = &[("标题", &[1, 2]), ("plain", &[3])];
 static ONE: &'static str = "静态";
 const fn f() -> &'static str { "常函数" }
 const _: () = assert!(true, "常量里的断言");
+action_names! {
+    Prev => ("prev", "上一张"),
+}
 
 fn show(n: usize, key: &str, ratio: f64) -> String {
     let a = "普通";
@@ -1231,6 +1343,8 @@ fn show(n: usize, key: &str, ratio: f64) -> String {
     let c = format!("按 {key}，关闭");
     let d = format!("{n:>3}% 的 {key:?}");
     let m = format!("{} 与 {key}", n);
+    let m2 = format!("{} 有 {user}", human(bytes));
+    let m3 = format!("{key} 与 {}", key.len());
     let q = format!("找“{menu}”", menu = "菜单名");
     let e = format!("纯文字");
     println!("提示：{key}");
@@ -1277,12 +1391,12 @@ def selftest() -> int:
     got = [(l.value, l.kind) for l in lits]
     expect = [
         ("常量", "const"), ("标题", "const"), ("静态", "const"), ("常函数", "const-fn"),
-        ("常量里的断言", "dev"),
+        ("常量里的断言", "dev"), ("上一张", "inmacro"),
         ("普通", "plain"), ("共 {} 张", "fmt"), ("按 {key}，关闭", "fmt"), ("{n:>3}% 的 {key:?}", "fmt"),
-        ("{} 与 {key}", "fmt"), ("找“{menu}”", "fmt"), ("菜单名", "plain"), ("纯文字", "fmt"), ("提示：{key}", "fmt"), ("没有占位符", "fmt"), ("{ratio:.1} 倍", "fmt"),
+        ("{} 与 {key}", "fmt"), ("{} 有 {user}", "fmt"), ("{key} 与 {}", "fmt"), ("找“{menu}”", "fmt"), ("菜单名", "plain"), ("纯文字", "fmt"), ("提示：{key}", "fmt"), ("没有占位符", "fmt"), ("{ratio:.1} 倍", "fmt"),
         ("{name}与{n}", "fmt"), ("模式", "pattern"), ("臂里的", "plain"), ("别的", "plain"),
         ("比较", "logic"), ("查找", "logic"), ("给开发者的", "dev"), ('原始 "字符串"', "plain"),
-        ("写 {}", "manual"), ("编译", "manual"), ("期", "manual"), ("断言信息", "dev"),
+        ("写 {}", "fmt"), ("编译", "manual"), ("期", "manual"), ("断言信息", "dev"),
         ("宽字符串", "manual"), ("表项", "plain"), ("表项二", "plain"),
         ("中文", "keep"), ("保留 {n}", "keep"),
         ("已经包好", "wrapped"), ("已包 {x}", "wrapped"), ("子模块", "plain"),
@@ -1304,7 +1418,10 @@ def selftest() -> int:
         'let b = tr_fmt!("共 {} 张", n);',
         'let c = tr_fmt!("按 {key}，关闭", key = key);',
         'let d = tr_fmt!("{n}% 的 {key}", n = format!("{:>3}", n), key = format!("{:?}", key));',
-        'let m = format!("{} 与 {key}", n);',
+        # 位置参数与具名参数混用：位置参数改成具名的，名字取自表达式；撞了名就叫 argN
+        'let m = tr_fmt!("{n} 与 {key}", n = n, key = key);',
+        'let m2 = tr_fmt!("{bytes} 有 {user}", bytes = human(bytes), user = user);',
+        'let m3 = tr_fmt!("{key} 与 {arg0}", arg0 = key.len(), key = key);',
         'let q = tr_fmt!("找“{menu}”", menu = tr("菜单名"));',
         'let e = tr("纯文字").to_string();',
         'println!("{}", tr_fmt!("提示：{key}", key = key));',
@@ -1314,10 +1431,12 @@ def selftest() -> int:
         '"模式" => tr("臂里的"),',
         '_ => tr("别的"),',
         'let r = tr(r#"原始 "字符串""#);',
-        'write!(f, "写 {}", n)',
+        'write!(f, "{}", tr_fmt!("写 {}", n))',
         'concat!("编译", "期")',
         'w!("宽字符串")',
         'vec![tr("表项"), tr("表项二")]',
+        # WRAPPING_MACROS 的调用里的原样不动（宏自己包）
+        'Prev => ("prev", "上一张"),',
         # 行尾有 // i18n: keep 的原样不动
         'let k = "中文"; // i18n: keep',
         'let z = format!("保留 {n}"); // i18n: keep',
@@ -1344,12 +1463,14 @@ def selftest() -> int:
     # 测试模块里的原样不动
     assert '"测试里的"' in new and 'tr("测试里的")' not in new
     # 人工项都报出来了
-    hand = sorted(["pattern", "logic", "logic", "const-fn", "manual", "manual", "manual", "manual", "fmt"])
+    hand = sorted(["pattern", "logic", "logic", "const-fn", "manual", "manual", "manual"])
     kinds = sorted(l.kind for l, _ in manual)
     assert kinds == hand, kinds
     # 再检查一遍：没包上的只剩人工项
     a2, lits2 = analyze(Path("<selftest>"), new)
-    left = sorted(l.kind for l in lits2 if l.kind not in ("wrapped", "keep", "dev", "test", "attr"))
+    left = sorted(
+        l.kind for l in lits2 if l.kind not in ("wrapped", "inmacro", "keep", "dev", "test", "attr")
+    )
     assert left == hand, left
     # 整个文件里没有 use：补在开头的 //! 与 #![…] 之后，没有这些就补在最前面
     bare = "//! 说明\n#![allow(dead_code)]\n\nfn a() -> &'static str {\n    \"没有 use\"\n}\n"
@@ -1413,6 +1534,7 @@ def main() -> int:
     p.add_argument("files", nargs="+")
     p.add_argument("--tsv", default="crates/pikna/i18n/en.tsv")
     p.add_argument("-o", "--out")
+    p.add_argument("--show", action="store_true", help="写了 -o 时，再把待译的条目带编号印出来")
     p.set_defaults(fn=cmd_extract)
     p = sub.add_parser("fill")
     p.add_argument("todo")
