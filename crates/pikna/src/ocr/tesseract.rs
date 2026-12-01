@@ -11,6 +11,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use super::{exec, langs, Error, Line, Output, Rect, Word};
+use crate::i18n::{tr, tr_fmt};
 
 /// 列出语言只是问一句话，不该花多久。
 const LIST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -34,7 +35,7 @@ fn find(
         return if path.is_file() {
             Ok(path.to_path_buf())
         } else {
-            Err(Error::Unavailable(format!(
+            Err(Error::Unavailable(tr_fmt!(
                 "设置 ocr.tesseract 写的“{}”不是一个文件",
                 path.display()
             )))
@@ -90,14 +91,19 @@ fn usual_places() -> Vec<PathBuf> {
 /// 没找到 tesseract 时说什么：各系统怎么装不一样。
 fn not_installed() -> String {
     let how = if cfg!(windows) {
-        "用 winget install UB-Mannheim.TesseractOCR 或 scoop install tesseract 安装"
+        tr("用 winget install UB-Mannheim.TesseractOCR 或 scoop install tesseract 安装")
     } else if cfg!(target_os = "macos") {
-        "用 brew install tesseract 安装（要认中文再 brew install tesseract-lang）"
+        tr("用 brew install tesseract 安装（要认中文再 brew install tesseract-lang）")
     } else {
-        "用系统的软件包管理器安装（Debian 与 Ubuntu 是 sudo apt install tesseract-ocr，\
-         再装需要的语言，如 tesseract-ocr-chi-sim）"
+        tr(
+            "用系统的软件包管理器安装（Debian 与 Ubuntu 是 sudo apt install tesseract-ocr，\
+         再装需要的语言，如 tesseract-ocr-chi-sim）",
+        )
     };
-    format!("没有找到 tesseract。{how}；装在别处就把它的位置写进设置 ocr.tesseract")
+    tr_fmt!(
+        "没有找到 tesseract。{how}；装在别处就把它的位置写进设置 ocr.tesseract",
+        how = how
+    )
 }
 
 /// 装了哪些语言数据（tesseract 的名字，如 `eng`、`chi_sim`，包括 `osd` 这样不是语言的）。
@@ -116,8 +122,9 @@ pub fn installed_languages(exe: &Path, cancel: &AtomicBool) -> Result<Vec<String
         let said = exec::first_complaint(&done.stderr)
             .map(|s| format!("：{s}"))
             .unwrap_or_default();
-        return Err(Error::Failed(format!(
-            "tesseract 没有说出它装了哪些语言{said}"
+        return Err(Error::Failed(tr_fmt!(
+            "tesseract 没有说出它装了哪些语言{said}",
+            said = said
         )));
     }
     Ok(list)
@@ -225,18 +232,20 @@ fn no_data(missing: &[String], installed: &[String]) -> String {
         .filter(|code| is_language(code))
         .collect();
     let have = if have.is_empty() {
-        "一种语言的数据也没有".to_string()
+        tr("一种语言的数据也没有").to_string()
     } else {
-        format!("装了的有：{}", have.join("、"))
+        tr_fmt!("装了的有：{}", have.join("、"))
     };
     let want = if missing.is_empty() {
-        "tesseract 没有可用的语言数据".to_string()
+        tr("tesseract 没有可用的语言数据").to_string()
     } else {
-        format!("tesseract 没有装“{}”的语言数据", missing.join("、"))
+        tr_fmt!("tesseract 没有装“{}”的语言数据", missing.join("、"))
     };
-    format!(
+    tr_fmt!(
         "{want}（{have}）。装上这种语言的数据（Debian 与 Ubuntu 的包叫 tesseract-ocr-<语言>，\
-         Homebrew 的 tesseract-lang 里有全部），或者把设置 ocr.languages 改成已有的语言"
+         Homebrew 的 tesseract-lang 里有全部），或者把设置 ocr.languages 改成已有的语言",
+        want = want,
+        have = have
     )
 }
 
@@ -264,7 +273,7 @@ fn read_one(
         return Err(if broken {
             Error::Unavailable(no_data(codes, installed))
         } else {
-            Error::Failed(format!(
+            Error::Failed(tr_fmt!(
                 "tesseract 没有识别成功{}",
                 said.map(|s| format!("：{s}")).unwrap_or_default()
             ))

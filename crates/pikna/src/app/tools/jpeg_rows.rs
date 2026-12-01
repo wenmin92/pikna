@@ -5,6 +5,7 @@
 
 use crate::config::JpegPrefs;
 use crate::encode::Sampling;
+use crate::i18n::tr;
 use crate::ui::form::{Field, Form};
 
 /// 这组选项占的行数。
@@ -24,15 +25,15 @@ pub(super) fn fields(prefs: &JpegPrefs) -> [Field; ROWS] {
         .unwrap_or(0);
     [
         Field::number(
-            "大小上限",
+            tr("大小上限"),
             0,
             i64::from(JpegPrefs::MAX_KB),
             i64::from(prefs.max_kb),
             "KB",
         )
-        .with_zero("不限"),
-        Field::choice("色度采样", &names, selected),
-        Field::check("渐进式（先模糊后清晰）", prefs.progressive),
+        .with_zero(tr("不限")),
+        Field::choice(tr("色度采样"), &names, selected),
+        Field::check(tr("渐进式（先模糊后清晰）"), prefs.progressive),
     ]
 }
 

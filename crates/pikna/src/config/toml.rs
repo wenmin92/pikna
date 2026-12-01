@@ -4,6 +4,7 @@
 //! 读到有问题的地方不会停：记一条带行号的 [`Problem`]，跳过这一行接着往下读，
 //! 免得一处手滑让整份配置作废。
 
+use crate::i18n::{tr, tr_fmt};
 use std::ops::Range;
 
 /// 配置里的一个值。
@@ -43,11 +44,11 @@ impl Value {
     /// 报错时说明“这是个什么”。
     pub fn kind(&self) -> &'static str {
         match self {
-            Value::Str(_) => "字符串",
-            Value::Int(_) => "整数",
-            Value::Float(_) => "小数",
-            Value::Bool(_) => "布尔值",
-            Value::Array(_) => "数组",
+            Value::Str(_) => tr("字符串"),
+            Value::Int(_) => tr("整数"),
+            Value::Float(_) => tr("小数"),
+            Value::Bool(_) => tr("布尔值"),
+            Value::Array(_) => tr("数组"),
         }
     }
 
@@ -259,7 +260,7 @@ impl<'a> Parser<'a> {
                 self.skip_to_eol();
                 Ok(())
             }
-            Some(_) => Err(format!("行尾多出了“{}”", self.junk())),
+            Some(_) => Err(tr_fmt!("行尾多出了“{}”", self.junk())),
         }
     }
 
@@ -285,14 +286,14 @@ impl<'a> Parser<'a> {
         self.skip_inline_space();
         let closed = self.eat(']') && (!repeated || self.eat(']'));
         if name.is_empty() || !closed {
-            return Err("表头应写成 [名字] 或 [[名字]]".into());
+            return Err(tr("表头应写成 [名字] 或 [[名字]]").into());
         }
         let header = start..self.pos;
         self.end_of_statement()?;
         if !repeated && doc.table(&name).is_some() {
             doc.problems.push(Problem {
                 line,
-                what: format!("[{name}] 写了不止一次，后面的这一份会被忽略"),
+                what: tr_fmt!("[{name}] 写了不止一次，后面的这一份会被忽略", name = name),
             });
         }
         doc.tables.push(Table {
@@ -311,7 +312,7 @@ impl<'a> Parser<'a> {
         let key = self.key()?;
         self.skip_inline_space();
         if !self.eat('=') {
-            return Err(format!("“{key}”后面应该是 ="));
+            return Err(tr_fmt!("“{key}”后面应该是 =", key = key));
         }
         self.skip_inline_space();
         let value_start = self.pos;
@@ -322,7 +323,7 @@ impl<'a> Parser<'a> {
         if table.entries.iter().any(|e| e.key == key) {
             doc.problems.push(Problem {
                 line,
-                what: format!("“{key}”写了不止一次，以最后一次为准"),
+                what: tr_fmt!("“{key}”写了不止一次，以最后一次为准", key = key),
             });
         }
         table.entries.push(Entry {
@@ -342,7 +343,7 @@ impl<'a> Parser<'a> {
             _ => {
                 let key = self.take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'));
                 if key.is_empty() {
-                    Err(format!("看不懂“{}”", self.junk()))
+                    Err(tr_fmt!("看不懂“{}”", self.junk()))
                 } else {
                     Ok(key.to_string())
                 }
@@ -354,26 +355,26 @@ impl<'a> Parser<'a> {
         match self.peek() {
             Some('"') => self.basic_string().map(Value::Str),
             Some('\'') => self.literal_string().map(Value::Str),
-            Some('[') if depth >= MAX_DEPTH => Err("数组套得太深".into()),
+            Some('[') if depth >= MAX_DEPTH => Err(tr("数组套得太深").into()),
             Some('[') => self.array(depth + 1),
-            Some('{') => Err("不支持 { } 这种内联表".into()),
+            Some('{') => Err(tr("不支持 { } 这种内联表").into()),
             Some(c) if c.is_ascii_digit() || matches!(c, '+' | '-') => self.number(),
             Some(c) if c.is_alphabetic() => {
                 let word = self.take_while(char::is_alphanumeric);
                 match word {
                     "true" => Ok(Value::Bool(true)),
                     "false" => Ok(Value::Bool(false)),
-                    _ => Err(format!("看不懂“{word}”（文字要加引号）")),
+                    _ => Err(tr_fmt!("看不懂“{word}”（文字要加引号）", word = word)),
                 }
             }
-            _ => Err("等号后面缺少值".into()),
+            _ => Err(tr("等号后面缺少值").into()),
         }
     }
 
     fn number(&mut self) -> Result<Value, String> {
         let text =
             self.take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '+' | '-' | '.'));
-        let bad = || format!("“{text}”不是有效的数字");
+        let bad = || tr_fmt!("“{text}”不是有效的数字", text = text);
         let clean: String = text.chars().filter(|c| *c != '_').collect();
         let (negative, digits) = match clean.strip_prefix('-') {
             Some(rest) => (true, rest),
@@ -400,7 +401,7 @@ impl<'a> Parser<'a> {
         loop {
             self.skip_blank();
             match self.peek() {
-                None => return Err("数组没有结束的 ]".into()),
+                None => return Err(tr("数组没有结束的 ]").into()),
                 Some(']') => {
                     self.bump();
                     break;
@@ -414,8 +415,8 @@ impl<'a> Parser<'a> {
                     self.bump();
                 }
                 Some(']') => {}
-                None => return Err("数组没有结束的 ]".into()),
-                Some(c) => return Err(format!("数组里多出了“{c}”，元素之间要用逗号隔开")),
+                None => return Err(tr("数组没有结束的 ]").into()),
+                Some(c) => return Err(tr_fmt!("数组里多出了“{c}”，元素之间要用逗号隔开", c = c)),
             }
         }
         Ok(Value::Array(items))
@@ -428,7 +429,7 @@ impl<'a> Parser<'a> {
         loop {
             // 出错时不能把换行吞掉，否则恢复时会连下一行一起跳过
             match self.peek() {
-                None | Some('\n') => return Err("字符串缺少结尾的引号".into()),
+                None | Some('\n') => return Err(tr("字符串缺少结尾的引号").into()),
                 Some('"') => {
                     self.bump();
                     break;
@@ -453,7 +454,7 @@ impl<'a> Parser<'a> {
         let start = self.pos;
         let text = loop {
             match self.peek() {
-                None | Some('\n') => return Err("字符串缺少结尾的引号".into()),
+                None | Some('\n') => return Err(tr("字符串缺少结尾的引号").into()),
                 Some('\'') => break self.src[start..self.pos].to_string(),
                 Some(_) => {
                     self.bump();
@@ -468,7 +469,7 @@ impl<'a> Parser<'a> {
     /// 空串后面又跟着一个引号，那是 `"""` 开头的多行字符串。
     fn reject_multiline(&self, text: &str, quote: char) -> Result<(), String> {
         if text.is_empty() && self.peek() == Some(quote) {
-            Err("不支持多行字符串".into())
+            Err(tr("不支持多行字符串").into())
         } else {
             Ok(())
         }
@@ -477,7 +478,7 @@ impl<'a> Parser<'a> {
     /// 反斜杠之后（反斜杠已经读过了）。
     fn escape(&mut self) -> Result<char, String> {
         let Some(c) = self.peek().filter(|c| *c != '\n') else {
-            return Err("字符串缺少结尾的引号".into());
+            return Err(tr("字符串缺少结尾的引号").into());
         };
         self.bump();
         match c {
@@ -490,9 +491,7 @@ impl<'a> Parser<'a> {
             '\\' => Ok('\\'),
             'u' => self.unicode(4),
             'U' => self.unicode(8),
-            other => Err(format!(
-                "不认识的转义 \\{other}（Windows 路径请用单引号 '…' 括起来，或把每个反斜杠写成 \\\\）"
-            )),
+            other => Err(tr_fmt!("不认识的转义 \\{other}（Windows 路径请用单引号 '…' 括起来，或把每个反斜杠写成 \\\\）", other = other)),
         }
     }
 
@@ -500,12 +499,12 @@ impl<'a> Parser<'a> {
         let mut code = 0u32;
         for _ in 0..digits {
             let Some(d) = self.peek().and_then(|c| c.to_digit(16)) else {
-                return Err("\\u 后面应是十六进制数字".into());
+                return Err(tr("\\u 后面应是十六进制数字").into());
             };
             self.bump();
             code = code * 16 + d;
         }
-        char::from_u32(code).ok_or_else(|| "\\u 的数值不是有效的字符".to_string())
+        char::from_u32(code).ok_or_else(|| tr("\\u 的数值不是有效的字符").to_string())
     }
 }
 

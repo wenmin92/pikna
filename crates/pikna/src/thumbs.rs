@@ -20,6 +20,7 @@ use crate::archive;
 use crate::cache::{stamp_of, Stamp};
 use crate::codec;
 use crate::guard;
+use crate::i18n::tr;
 use crate::platform;
 use crate::source::Source;
 
@@ -381,7 +382,7 @@ fn worker(shared: &Arc<Shared>, tx: &Sender<Done>, wake: &Wake, make: Make) {
         };
         let stamp = stamp_of(&src);
         // 解码库遇到损坏的文件偶尔会 panic：只算这一张做不出来，线程要接着干活
-        let (slot, from) = match guard::run_fallible("生成缩略图", || make(&src, side)) {
+        let (slot, from) = match guard::run_fallible(tr("生成缩略图"), || make(&src, side)) {
             Ok((bmp, from)) => (Slot::Ready(Arc::new(bmp)), from),
             Err(why) => (Slot::Failed(why), (0, 0)),
         };

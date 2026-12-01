@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use super::pages::{Pages, Selection, MAX_TASKS};
 use crate::codec::Decoded;
 use crate::encode::Format;
+use crate::i18n::{tr, tr_fmt};
 use crate::source::Source;
 
 /// 输出放哪儿。
@@ -97,7 +98,7 @@ fn choose_format(
     };
     if let (Some(a), Some(b)) = (explicit, from_file) {
         if a != b {
-            return Err("-f 与 -o 文件的扩展名不一致".into());
+            return Err(tr("-f 与 -o 文件的扩展名不一致").into());
         }
     }
     Ok(explicit
@@ -119,7 +120,7 @@ pub fn plan(
     conflict: Conflict,
 ) -> Result<Planned, String> {
     if matches!(target, Target::File(_)) && sources.len() > 1 {
-        return Err(format!(
+        return Err(tr_fmt!(
             "输出指定成了单个文件，不能同时转换 {} 个输入（输出文件夹请以 / 结尾）",
             sources.len()
         ));
@@ -134,13 +135,16 @@ pub fn plan(
             Selection::Pages { pages, width } => (pages.into_iter().map(Some).collect(), width),
         };
         if matches!(target, Target::File(_)) && list.len() > 1 {
-            return Err(format!(
+            return Err(tr_fmt!(
                 "输出指定成了单个文件，不能同时转 {} 页（输出文件夹请以 / 结尾）",
                 list.len()
             ));
         }
         if tasks.len() + list.len() > MAX_TASKS {
-            return Err(format!("要转的页太多了（超过 {MAX_TASKS} 页），请分几次转"));
+            return Err(tr_fmt!(
+                "要转的页太多了（超过 {MAX_TASKS} 页），请分几次转",
+                MAX_TASKS = MAX_TASKS
+            ));
         }
         let mut first = true;
         for page in list {
@@ -355,7 +359,7 @@ impl Names {
         if path.exists() {
             match self.conflict {
                 Conflict::Rename => {
-                    return Err(format!(
+                    return Err(tr_fmt!(
                         "{} 已存在（要覆盖请加 --overwrite）",
                         path.display()
                     ))

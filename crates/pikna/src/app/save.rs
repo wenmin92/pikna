@@ -17,6 +17,7 @@ use crate::config::ExportPrefs;
 use crate::encode::{self, Encoded, Format, Options, Written};
 use crate::folder::FileList;
 use crate::guard;
+use crate::i18n::{tr, tr_fmt};
 use crate::jobs::Finished;
 use crate::picture::Picture;
 use crate::platform::{trash, Answer, FileFilter, Request};
@@ -132,16 +133,19 @@ fn over_format(pic: &Picture, path: &Path) -> Result<Format, String> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
     let Some(format) = Format::from_ext(ext) else {
         return Err(if ext.is_empty() {
-            "没有扩展名的文件认不出格式，请用“另存为”".into()
+            tr("没有扩展名的文件认不出格式，请用“另存为”").into()
         } else {
-            format!("这种格式（.{ext}）只能看、写不回去，请用“另存为”换个格式")
+            tr_fmt!(
+                "这种格式（.{ext}）只能看、写不回去，请用“另存为”换个格式",
+                ext = ext
+            )
         });
     };
     if pic.paged {
-        return Err("多页文档写回去只剩眼前这一页，会丢掉别的页，请用“另存为”".into());
+        return Err(tr("多页文档写回去只剩眼前这一页，会丢掉别的页，请用“另存为”").into());
     }
     if pic.animated() && !format.animated() {
-        return Err("这个格式存不下动画，写回去只剩一帧，请用“另存为”".into());
+        return Err(tr("这个格式存不下动画，写回去只剩一帧，请用“另存为”").into());
     }
     Ok(format)
 }
@@ -165,7 +169,7 @@ impl App {
     pub(super) fn save_as(&mut self) {
         if self.editing() {
             self.flash(
-                "正在处理，请稍候再保存".into(),
+                tr("正在处理，请稍候再保存").into(),
                 Tone::Normal,
                 Some(SAVED_FLASH),
             );
@@ -181,7 +185,7 @@ impl App {
             Some(true) => {}
             Some(false) => {
                 self.flash(
-                    "请先关掉当前的面板再保存".into(),
+                    tr("请先关掉当前的面板再保存").into(),
                     Tone::Normal,
                     Some(SAVED_FLASH),
                 );
@@ -207,7 +211,7 @@ impl App {
     pub(super) fn save_over(&mut self) {
         if self.editing() {
             self.flash(
-                "正在处理，请稍候再保存".into(),
+                tr("正在处理，请稍候再保存").into(),
                 Tone::Normal,
                 Some(SAVED_FLASH),
             );
@@ -220,7 +224,7 @@ impl App {
             over_target(self.shown.as_ref(), self.list.current()).map(Path::to_path_buf)
         else {
             self.flash(
-                "正在载入别的图，请稍候再保存".into(),
+                tr("正在载入别的图，请稍候再保存").into(),
                 Tone::Normal,
                 Some(SAVED_FLASH),
             );
@@ -319,7 +323,7 @@ impl App {
         let target = path.clone();
         // 编码器出了岔子（panic）也要交回一个失败的结果，否则界面会一直停在“正在保存”
         let job = move || Finished::Saved {
-            result: guard::run_fallible("保存", || {
+            result: guard::run_fallible(tr("保存"), || {
                 save_tracked(&pic, frame, format, &opts, &target, before_replace)
             }),
             path: target,
@@ -327,12 +331,12 @@ impl App {
         };
         match self.jobs.spawn("pikna-save", job) {
             Ok(()) => {
-                self.flash(format!("正在保存 {name}…"), Tone::Normal, None);
+                self.flash(tr_fmt!("正在保存 {name}…", name = name), Tone::Normal, None);
                 true
             }
             Err(e) => {
                 self.flash(
-                    format!("无法保存 {name}：{e}"),
+                    tr_fmt!("无法保存 {name}：{e}", name = name, e = e),
                     Tone::Error,
                     Some(FAILED_FLASH),
                 );
@@ -454,7 +458,7 @@ impl App {
             Err(why) => {
                 self.after_save = None;
                 self.flash(
-                    format!("保存失败：{name}：{why}"),
+                    tr_fmt!("保存失败：{name}：{why}", name = name, why = why),
                     Tone::Error,
                     Some(FAILED_FLASH),
                 );

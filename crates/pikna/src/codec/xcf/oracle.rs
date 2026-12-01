@@ -22,6 +22,7 @@ use pikna_raster::Bitmap;
 use super::samples::{be16, be_f32, be_half, Image, Layer};
 use crate::codec::fixture_tests::still;
 use crate::codec::{decode_hint, gzip, png};
+use crate::i18n::{tr, tr_fmt};
 
 /// 一串确定的“随机”数。
 fn lcg(seed: u32) -> impl FnMut() -> u8 {
@@ -603,9 +604,12 @@ fn channels(p: u32) -> [u8; 4] {
 /// 逐像素比两张图，返回（最大差，超出容差的像素数，最大差的位置）。
 fn diff(ours: &Bitmap, theirs: &Bitmap, tol: u8) -> Result<(u8, usize, (usize, usize)), String> {
     if (ours.w, ours.h) != (theirs.w, theirs.h) {
-        return Err(format!(
+        return Err(tr_fmt!(
             "尺寸 {}×{} 与参考的 {}×{} 不同",
-            ours.w, ours.h, theirs.w, theirs.h
+            ours.w,
+            ours.h,
+            theirs.w,
+            theirs.h
         ));
     }
     let (mut worst, mut bad, mut at) = (0u8, 0usize, (0, 0));
@@ -635,7 +639,8 @@ fn compare(
     tol: u8,
 ) -> Result<(u8, usize, (usize, usize)), String> {
     let ours = decode_hint(xcf, Some(ext)).map_err(|e| format!("{e:?}"))?;
-    let theirs = png::decode(reference).map_err(|e| format!("参考图 {e:?}"))?;
+    let theirs =
+        png::decode(reference).map_err(|e| tr_fmt!("参考图 {e}", e = format!("{:?}", e)))?;
     diff(&still(ours), &still(theirs), tol)
 }
 
@@ -684,7 +689,14 @@ fn show(dir: &Path, name: &str) {
             .map_or("-".to_string(), |p| format!("{p:?}"))
     };
     let layers = case.as_ref().map_or(0, |image| image.layers.len());
-    eprintln!("{name}：{layers} 层；（预乘后的 rgba）");
+    eprintln!(
+        "{}",
+        tr_fmt!(
+            "{name}：{layers} 层；（预乘后的 rgba）",
+            name = name,
+            layers = layers
+        )
+    );
     for (d, i) in rows.into_iter().take(14).filter(|r| r.0 > 0) {
         eprintln!(
             "  ({:2},{}) 差 {d:3}  我们 {:?}  GIMP {:?}  上层 {}  下层 {}",
@@ -702,12 +714,12 @@ fn show(dir: &Path, name: &str) {
 fn not_comparable(name: &str) -> Option<&'static str> {
     if name.starts_with("mode01") {
         // 溶解的点阵是随机的，GIMP 用它自己的随机表
-        Some("溶解是随机的")
+        Some(tr("溶解是随机的"))
     } else if name == "mode25-opaque" {
         // LCH 彩度压在纯白的背景上：白色的 a、b 只是浮点噪声，GIMP 把图层的彩度加在噪声的方向上
-        Some("纯白背景的色相方向是浮点噪声")
+        Some(tr("纯白背景的色相方向是浮点噪声"))
     } else if name == "real-effects" {
-        Some("带着 GIMP 3 的非破坏性滤镜，我们不画")
+        Some(tr("带着 GIMP 3 的非破坏性滤镜，我们不画"))
     } else {
         None
     }
@@ -828,10 +840,10 @@ fn unpack(data: &[u8]) -> Result<Vec<(String, Bitmap)>, String> {
     let (mut at, mut out) = (0, Vec::new());
     while at < raw.len() {
         let n = usize::from(raw[at]);
-        let name = raw.get(at + 1..at + 1 + n).ok_or("记录被截断")?;
+        let name = raw.get(at + 1..at + 1 + n).ok_or(tr("记录被截断"))?;
         let name = String::from_utf8(name.to_vec()).map_err(|e| e.to_string())?;
         at += 1 + n;
-        let body = raw.get(at..at + w * h * 4).ok_or("记录被截断")?;
+        let body = raw.get(at..at + w * h * 4).ok_or(tr("记录被截断"))?;
         at += w * h * 4;
         let px = body
             .chunks_exact(4)

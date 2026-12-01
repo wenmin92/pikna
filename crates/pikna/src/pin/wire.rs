@@ -14,6 +14,7 @@ use std::io::{self, Read, Write};
 use pikna_raster::Bitmap;
 
 use super::{Options, Pin};
+use crate::i18n::{tr, tr_fmt};
 
 const MAGIC: [u8; 8] = *b"PIKNAPIN";
 const VERSION: u8 = 1;
@@ -43,7 +44,10 @@ const CHUNK: usize = 1 << 14;
 pub fn write(out: &mut impl Write, pins: &[Pin], options: Options) -> io::Result<()> {
     let bad = |why: String| io::Error::new(io::ErrorKind::InvalidInput, why);
     if pins.is_empty() || pins.len() > MAX_PINS {
-        return Err(bad(format!("一次只能贴 1～{MAX_PINS} 张")));
+        return Err(bad(tr_fmt!(
+            "一次只能贴 1～{MAX_PINS} 张",
+            MAX_PINS = MAX_PINS
+        )));
     }
     let mut total = 0usize;
     for pin in pins {
@@ -51,7 +55,7 @@ pub fn write(out: &mut impl Write, pins: &[Pin], options: Options) -> io::Result
         total = total.saturating_add(pin.bitmap.w.saturating_mul(pin.bitmap.h));
     }
     if total > MAX_TOTAL_PIXELS {
-        return Err(bad("一次贴的图加起来太大了".to_string()));
+        return Err(bad(tr("一次贴的图加起来太大了").to_string()));
     }
     let mut flags = 0;
     if options.border {
@@ -128,9 +132,9 @@ pub fn read(input: &mut impl Read) -> Result<(Vec<Pin>, Options), String> {
     let mut head = [0u8; 16];
     input
         .read_exact(&mut head)
-        .map_err(|e| format!("读不到要贴的图：{}", describe(&e)))?;
+        .map_err(|e| tr_fmt!("读不到要贴的图：{}", describe(&e)))?;
     if head[..8] != MAGIC {
-        return Err("交来的不是要贴的图".to_string());
+        return Err(tr("交来的不是要贴的图").to_string());
     }
     if head[8] != VERSION {
         return Err(format!(
@@ -146,7 +150,11 @@ pub fn read(input: &mut impl Read) -> Result<(Vec<Pin>, Options), String> {
     };
     let count = u32::from_le_bytes([head[12], head[13], head[14], head[15]]) as usize;
     if count == 0 || count > MAX_PINS {
-        return Err(format!("要贴 {count} 张图，一次只能贴 1～{MAX_PINS} 张"));
+        return Err(tr_fmt!(
+            "要贴 {count} 张图，一次只能贴 1～{MAX_PINS} 张",
+            count = count,
+            MAX_PINS = MAX_PINS
+        ));
     }
     let mut pins = Vec::with_capacity(count);
     let mut total = 0usize;
@@ -162,16 +170,16 @@ fn read_pin(input: &mut impl Read, total: &mut usize) -> Result<Pin, String> {
     let mut head = [0u8; 28];
     input
         .read_exact(&mut head)
-        .map_err(|e| format!("数据不全：{}", describe(&e)))?;
+        .map_err(|e| tr_fmt!("数据不全：{}", describe(&e)))?;
     let word = |at: usize| u32::from_le_bytes([head[at], head[at + 1], head[at + 2], head[at + 3]]);
     let (w, h) = (word(0) as usize, word(4) as usize);
     let pixels = w
         .checked_mul(h)
         .filter(|n| (1..=MAX_PIXELS).contains(n))
-        .ok_or_else(|| format!("图的大小不对（{w}×{h}）"))?;
+        .ok_or_else(|| tr_fmt!("图的大小不对（{w}×{h}）", w = w, h = h))?;
     *total = total.saturating_add(pixels);
     if *total > MAX_TOTAL_PIXELS {
-        return Err("图加起来太大了".to_string());
+        return Err(tr("图加起来太大了").to_string());
     }
     let flags = head[8];
     let at = (flags & HAS_AT != 0).then(|| (word(12) as i32, word(16) as i32));
@@ -179,12 +187,12 @@ fn read_pin(input: &mut impl Read, total: &mut usize) -> Result<Pin, String> {
     let zoom = (flags & HAS_ZOOM != 0).then(|| f64::from(thousandths.clamp(1, MAX_MILLI)) / 1000.0);
     let title_len = word(24) as usize;
     if title_len > MAX_TITLE {
-        return Err("标题太长".to_string());
+        return Err(tr("标题太长").to_string());
     }
     let mut title = vec![0u8; title_len];
     input
         .read_exact(&mut title)
-        .map_err(|e| format!("数据不全：{}", describe(&e)))?;
+        .map_err(|e| tr_fmt!("数据不全：{}", describe(&e)))?;
     let px = read_pixels(input, pixels)?;
     Ok(Pin {
         bitmap: Bitmap::from_argb(w, h, px, flags & OPAQUE != 0),
@@ -203,7 +211,7 @@ fn read_pixels(input: &mut impl Read, count: usize) -> Result<Vec<u32>, String> 
         let n = (count - px.len()).min(CHUNK);
         input
             .read_exact(&mut bytes[..n * 4])
-            .map_err(|e| format!("像素不全：{}", describe(&e)))?;
+            .map_err(|e| tr_fmt!("像素不全：{}", describe(&e)))?;
         px.extend(
             bytes[..n * 4]
                 .chunks_exact(4)
@@ -220,7 +228,7 @@ fn percent(raw: u8) -> Option<u8> {
 
 fn describe(e: &io::Error) -> String {
     if e.kind() == io::ErrorKind::UnexpectedEof {
-        "提前结束了".to_string()
+        tr("提前结束了").to_string()
     } else {
         e.to_string()
     }

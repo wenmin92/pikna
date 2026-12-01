@@ -13,6 +13,7 @@ use super::overlay::ACCENT_INFO;
 use super::status::BG;
 use super::strip::{blit, Face, CELL_BG, DIM};
 use super::text::Text;
+use crate::i18n::tr;
 
 /// 底栏上沿那一道细线。
 const RULE: u32 = 0xFF3A3A3A;
@@ -385,7 +386,7 @@ pub fn draw(c: &mut Canvas, text: &mut Text, em: u32, lay: &Lay, cells: &[Cell],
             Face::Pending => {}
             Face::Failed => {
                 if text.available() {
-                    let label = text.ellipsize("无法预览", em, lay.side);
+                    let label = text.ellipsize(tr("无法预览"), em, lay.side);
                     let (w, h) = (text.width(&label, em), text.line_height(em));
                     text.draw(
                         c,

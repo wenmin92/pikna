@@ -18,6 +18,7 @@ mod wire;
 
 use pikna_raster::Bitmap;
 
+use crate::i18n::tr;
 pub use geom::{cascaded, place_over, Placed};
 pub use host::serve;
 pub use launch::start;
@@ -54,7 +55,7 @@ impl Pin {
     pub fn check(&self) -> Result<(), String> {
         let (w, h) = (self.bitmap.w, self.bitmap.h);
         if w == 0 || h == 0 {
-            return Err("图里没有画面".to_string());
+            return Err(tr("图里没有画面").to_string());
         }
         if w.saturating_mul(h) > MAX_PIXELS {
             return Err(format!(

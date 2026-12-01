@@ -16,6 +16,7 @@ use std::path::{self, Path, PathBuf};
 
 use super::{as_text, expand_inputs, integer, take, Command};
 use crate::folder::natural_cmp;
+use crate::i18n::{tr, tr_fmt};
 use crate::rename::batch::{self, Entry, ExtCase, Plan, Rule, Verdict};
 use crate::source::file_name;
 
@@ -113,14 +114,15 @@ pub(super) fn parse(args: &[OsString]) -> Result<Command, String> {
             }
             "-n" | "--dry-run" => job.dry_run = true,
             other => {
-                return Err(format!(
-                    "rename：不认识的选项“{other}”（pikna --help 看用法）"
+                return Err(tr_fmt!(
+                    "rename：不认识的选项“{other}”（pikna --help 看用法）",
+                    other = other
                 ))
             }
         }
     }
     if job.inputs.is_empty() {
-        return Err("rename：没有指定要改名的文件（pikna --help 看用法）".to_string());
+        return Err(tr("rename：没有指定要改名的文件（pikna --help 看用法）").to_string());
     }
     Ok(Command::Rename(job))
 }

@@ -20,6 +20,7 @@ use std::time::SystemTime;
 
 use crate::codec::exif::tags::{self, Stamps};
 use crate::guard;
+use crate::i18n::tr;
 
 /// 一份 EXIF 数据最多读多大：JPEG 的 APP1 段本来就装不下更多（64 KiB），HEIC 里的 Exif 项也不会大到哪去。
 const MAX_EXIF: u64 = 1 << 20;
@@ -229,7 +230,7 @@ fn date_of(path: &Path) -> Option<Taken> {
     if let Some(known) = cached(path, &stamp) {
         return known;
     }
-    let taken = guard::run("读拍摄日期", || read(path)).ok().flatten();
+    let taken = guard::run(tr("读拍摄日期"), || read(path)).ok().flatten();
     remember(path, stamp, taken);
     taken
 }

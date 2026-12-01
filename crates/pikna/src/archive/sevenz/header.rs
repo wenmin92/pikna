@@ -14,6 +14,7 @@ use super::{
 };
 use crate::archive::names;
 use crate::archive::seq::{crc32, explain, Archive, Item, Packed};
+use crate::i18n::tr;
 
 /// 读签名头与文件头，列出清单。返回清单与所有固实块。
 pub(super) fn parse(
@@ -38,7 +39,7 @@ pub(super) fn parse(
         return Err(truncated());
     }
     if head[6] != 0 {
-        return Err("这个 7z 压缩包的版本太新，暂不支持".into());
+        return Err(tr("这个 7z 压缩包的版本太新，暂不支持").into());
     }
     if crc32(&head[12..]) != le32(&head[8..]) {
         return Err(corrupt());

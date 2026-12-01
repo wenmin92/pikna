@@ -13,6 +13,7 @@ use pikna_raster::{rotated_size, Bitmap, Fill, Filter};
 use crate::codec::{self, Decoded};
 use crate::edit::{canvas_too_big, ratio_margins, EditOp, MAX_PIXELS, MAX_SIDE};
 use crate::encode::{self, Format, Options};
+use crate::i18n::{tr, tr_fmt};
 use crate::memory;
 use crate::platform::trash;
 
@@ -94,7 +95,7 @@ fn ensure_room(area: u64, room: Option<u64>) -> Result<(), String> {
     memory::check(
         area.saturating_mul(WORK_BYTES_PER_PIXEL),
         room,
-        "这一步处理",
+        tr("这一步处理"),
     )
 }
 
@@ -106,7 +107,7 @@ fn resize(
     room: Option<u64>,
 ) -> Result<Bitmap, String> {
     if w > MAX_SIDE || h > MAX_SIDE || w * h > MAX_PIXELS {
-        return Err(format!("缩放结果 {w}×{h} 太大"));
+        return Err(tr_fmt!("缩放结果 {w}×{h} 太大", w = w, h = h));
     }
     ensure_room((w as u64) * (h as u64), room)?;
     Ok(EditOp::Resize { w, h, filter }.apply(bmp))
@@ -141,13 +142,13 @@ impl Step {
                     let w = left.saturating_add(bmp.w).saturating_add(right);
                     let h = top.saturating_add(bmp.h).saturating_add(bottom);
                     if w > MAX_SIDE || h > MAX_SIDE || w.saturating_mul(h) > MAX_PIXELS {
-                        return Err(format!("扩展后的画布 {w}×{h} 太大"));
+                        return Err(tr_fmt!("扩展后的画布 {w}×{h} 太大", w = w, h = h));
                     }
                 }
                 if let EditOp::Rotate { centi, extent, .. } = op {
                     let (w, h) = rotated_size((bmp.w, bmp.h), f64::from(centi) / 100.0, extent);
                     if canvas_too_big((w, h)).is_some() {
-                        return Err(format!("旋转后的画布 {w}×{h} 太大"));
+                        return Err(tr_fmt!("旋转后的画布 {w}×{h} 太大", w = w, h = h));
                     }
                 }
                 ensure_room(op.result_area(bmp.w, bmp.h), room)?;
@@ -214,7 +215,7 @@ pub fn render(decoded: Decoded, format: Format, req: &Request) -> Result<(Vec<u8
         paged,
         ..
     } = decoded;
-    let first = frames.first().ok_or("没有可转换的图像")?;
+    let first = frames.first().ok_or(tr("没有可转换的图像"))?;
     let from = (first.bmp.w, first.bmp.h);
     // 多页文档的页不是动画的帧：转成动画格式也只取第一页
     let keep = if format.animated() && !paged {

@@ -9,6 +9,9 @@
 #[cfg(test)]
 mod tests;
 
+#[cfg(any(windows, test))]
+use crate::i18n::tr;
+use crate::i18n::tr_fmt;
 #[cfg(any(not(windows), test))]
 use std::ffi::OsString;
 use std::path::Path;
@@ -38,7 +41,7 @@ pub fn print(path: &Path, title: &str) -> Result<(), String> {
     let full = std::path::absolute(path)
         .map_err(|e| format!("无法确定 {} 的完整路径：{e}", path.display()))?;
     if !full.is_file() {
-        return Err(format!("找不到文件 {}", full.display()));
+        return Err(tr_fmt!("找不到文件 {}", full.display()));
     }
     sys::print(&full, title)
 }
@@ -61,9 +64,12 @@ fn explain_lp(why: &str) -> String {
     // lp 的原话常以句号收尾，接着写中文的句号就重复了
     let said = why.trim_end_matches(['.', '。']);
     if why.starts_with("无法启动") {
-        format!("{said}。打印要靠 CUPS 的 lp 命令（Linux 上请安装 cups-client，例如 sudo apt install cups-client）")
+        tr_fmt!("{said}。打印要靠 CUPS 的 lp 命令（Linux 上请安装 cups-client，例如 sudo apt install cups-client）", said = said)
     } else if why.contains("no default destination") {
-        format!("{said}。请先在系统设置里添加打印机，并把它设为默认打印机")
+        tr_fmt!(
+            "{said}。请先在系统设置里添加打印机，并把它设为默认打印机",
+            said = said
+        )
     } else {
         why.to_string()
     }
@@ -73,11 +79,11 @@ fn explain_lp(why: &str) -> String {
 #[cfg(any(windows, test))]
 fn shell_error(code: isize) -> String {
     match code {
-        0 | 8 => "系统的内存或资源不足".into(),
-        2 | 3 => "找不到要打印的文件".into(),
-        5 => "没有权限读这个文件".into(),
-        27 | 31 => "系统里没有可以打印图片的程序".into(),
-        _ => format!("系统没有受理打印（错误代码 {code}）"),
+        0 | 8 => tr("系统的内存或资源不足").into(),
+        2 | 3 => tr("找不到要打印的文件").into(),
+        5 => tr("没有权限读这个文件").into(),
+        27 | 31 => tr("系统里没有可以打印图片的程序").into(),
+        _ => tr_fmt!("系统没有受理打印（错误代码 {code}）", code = code),
     }
 }
 

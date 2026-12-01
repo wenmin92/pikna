@@ -73,6 +73,8 @@ use windows_sys::Win32::{
 };
 
 use crate::external;
+#[cfg(any(any(windows, test), windows))]
+use crate::i18n::tr;
 use crate::view::Rect;
 
 const DEFAULT_AREA: Rect = Rect {
@@ -312,7 +314,7 @@ fn filter_string(filters: &[FileFilter], with_all: bool) -> Vec<u16> {
         );
     }
     if with_all {
-        part("所有文件");
+        part(tr("所有文件"));
         part("*.*");
     }
     out.push(0);
@@ -345,7 +347,7 @@ fn save_file_dialog(
     filter: usize,
 ) -> Answer {
     let Some(owner) = hwnd_of(window) else {
-        return Answer::Unavailable("拿不到窗口句柄".to_string());
+        return Answer::Unavailable(tr("拿不到窗口句柄").to_string());
     };
     let filter_buf = filter_string(filters, false);
     let dir = start_dir.map(wide_path);

@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use ruzstd::encoding::{compress_to_vec, CompressionLevel};
 
 pub use super::zip::testkit::{build, Item, Options};
+use crate::i18n::tr;
 
 /// 临时目录里的真实文件，用完连同文件夹一起删。每个文件独占一个文件夹（测试并行跑，
 /// 共用文件夹的话收尾时删文件夹会和别的测试撞车），所以文件名随便取。
@@ -205,7 +206,7 @@ pub fn fixture_images(with_long: bool) -> Vec<(String, u32, usize)> {
         ("p2.bmp".to_owned(), [0, 255, 0]),
         ("p10.bmp".to_owned(), [0, 0, 255]),
         ("ch2/p1.bmp".to_owned(), [255, 255, 0]),
-        ("图集/风景.bmp".to_owned(), [0, 255, 255]),
+        (tr("图集/风景.bmp").to_owned(), [0, 255, 255]),
     ];
     if with_long {
         images.push((long_name(), [128, 0, 128]));

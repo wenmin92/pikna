@@ -18,6 +18,7 @@ use std::fmt::Display;
 use pikna_raster::Bitmap;
 
 use super::{check_size, Decoded, Error};
+use crate::i18n::{tr, tr_fmt};
 
 /// 认得的格式。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -53,7 +54,7 @@ fn bad(name: &str, why: impl Display) -> Error {
 }
 
 fn truncated(name: &str) -> Error {
-    bad(name, "文件被截断")
+    bad(name, tr("文件被截断"))
 }
 
 // ───────────────────────────── 样本的排列 ─────────────────────────────
@@ -83,12 +84,12 @@ impl Samples {
         let fits = match bits {
             8 | 16 => true,
             10 | 12 => packing != Packing::Plain,
-            _ => return Err(bad(name, format!("不支持 {bits} 位的样本"))),
+            _ => return Err(bad(name, tr_fmt!("不支持 {bits} 位的样本", bits = bits))),
         };
         if !fits {
             return Err(bad(
                 name,
-                format!("不支持紧密排列（packed）的 {bits} 位样本"),
+                tr_fmt!("不支持紧密排列（packed）的 {bits} 位样本", bits = bits),
             ));
         }
         let packing = if matches!(bits, 8 | 16) {
@@ -261,7 +262,7 @@ impl Raster<'_> {
         let count = self
             .w
             .checked_mul(self.order.count())
-            .ok_or_else(|| bad(name, "图像尺寸过大"))?;
+            .ok_or_else(|| bad(name, tr("图像尺寸过大")))?;
         let avail = self.data.len().saturating_sub(self.offset);
         // 一行补不补到字边界要看写入程序：先按标准补齐的算，装不下再按不补的算
         let needs = |row: usize| {
@@ -340,14 +341,17 @@ fn dpx(data: &[u8]) -> Result<Decoded, Error> {
         } else {
             u32::from_le_bytes(bytes)
         };
-        usize::try_from(v).map_err(|_| bad(NAME, "数值太大"))
+        usize::try_from(v).map_err(|_| bad(NAME, tr("数值太大")))
     };
 
     let orientation = u16_at(DPX_IMAGE_INFO)?;
     let elements = usize::from(u16_at(DPX_IMAGE_INFO + 2)?);
     let (w, h) = (u32_at(DPX_IMAGE_INFO + 4)?, u32_at(DPX_IMAGE_INFO + 8)?);
     if !(1..=8).contains(&elements) {
-        return Err(bad(NAME, format!("图像元素的个数不对：{elements}")));
+        return Err(bad(
+            NAME,
+            tr_fmt!("图像元素的个数不对：{elements}", elements = elements),
+        ));
     }
     check_size(w, h)?;
 
@@ -366,21 +370,31 @@ fn dpx(data: &[u8]) -> Result<Decoded, Error> {
         50 => Order::Rgb,
         51 => Order::Rgba,
         52 => Order::Abgr,
-        1..=4 => return Err(bad(NAME, "分平面存的（每个通道一个图像元素）暂不支持")),
-        100..=103 => return Err(bad(NAME, "YCbCr 色彩的暂不支持")),
-        other => return Err(bad(NAME, format!("不支持的像素类型（{other}）"))),
+        1..=4 => return Err(bad(NAME, tr("分平面存的（每个通道一个图像元素）暂不支持"))),
+        100..=103 => return Err(bad(NAME, tr("YCbCr 色彩的暂不支持"))),
+        other => {
+            return Err(bad(
+                NAME,
+                tr_fmt!("不支持的像素类型（{other}）", other = other),
+            ))
+        }
     };
     if sign != 0 {
-        return Err(bad(NAME, "不支持有符号的样本"));
+        return Err(bad(NAME, tr("不支持有符号的样本")));
     }
     if encoding != 0 {
-        return Err(bad(NAME, "不支持 RLE 压缩的"));
+        return Err(bad(NAME, tr("不支持 RLE 压缩的")));
     }
     let packing = match packing {
         0 => Packing::Plain,
         1 => Packing::FilledA,
         2 => Packing::FilledB,
-        other => return Err(bad(NAME, format!("不认识的排列方式（{other}）"))),
+        other => {
+            return Err(bad(
+                NAME,
+                tr_fmt!("不认识的排列方式（{other}）", other = other),
+            ))
+        }
     };
     let samples = Samples::new(NAME, u32::from(bits), packing, big)?;
     let transfer = match transfer {
@@ -408,13 +422,16 @@ fn dpx(data: &[u8]) -> Result<Decoded, Error> {
 
     let mut notes = transfer_note(transfer);
     if elements > 1 {
-        notes.push(format!(
+        notes.push(tr_fmt!(
             "文件里还有 {} 个图像元素，只显示了第一个",
             elements - 1
         ));
     }
     if orientation != 0 {
-        notes.push(format!("文件头标着朝向 {orientation}，没有按它摆正"));
+        notes.push(tr_fmt!(
+            "文件头标着朝向 {orientation}，没有按它摆正",
+            orientation = orientation
+        ));
     }
     Ok(finish(NAME, w, h, &rgba, notes))
 }
@@ -423,8 +440,8 @@ fn dpx(data: &[u8]) -> Result<Decoded, Error> {
 fn transfer_note(transfer: Transfer) -> Vec<String> {
     match transfer {
         Transfer::Plain => Vec::new(),
-        Transfer::Linear => vec!["线性光，已转成屏幕色".to_string()],
-        Transfer::Log => vec!["对数编码，已转成屏幕色".to_string()],
+        Transfer::Linear => vec![tr("线性光，已转成屏幕色").to_string()],
+        Transfer::Log => vec![tr("对数编码，已转成屏幕色").to_string()],
     }
 }
 
@@ -447,7 +464,7 @@ fn cineon(data: &[u8]) -> Result<Decoded, Error> {
             .get(at..at + 4)
             .and_then(|b| b.try_into().ok())
             .ok_or_else(|| truncated(NAME))?;
-        usize::try_from(u32::from_be_bytes(bytes)).map_err(|_| bad(NAME, "数值太大"))
+        usize::try_from(u32::from_be_bytes(bytes)).map_err(|_| bad(NAME, tr("数值太大")))
     };
 
     let (orientation, channels) = (data[192], usize::from(data[193]));
@@ -455,7 +472,7 @@ fn cineon(data: &[u8]) -> Result<Decoded, Error> {
     let order = match channels {
         1 => Order::Gray,
         3 => Order::Rgb,
-        other => return Err(bad(NAME, format!("不支持 {other} 个通道的"))),
+        other => return Err(bad(NAME, tr_fmt!("不支持 {other} 个通道的", other = other))),
     };
     let channel = |i: usize| -> Result<(u32, usize, usize), Error> {
         let at = CINEON_CHANNELS + CINEON_CHANNEL_LEN * i;
@@ -464,7 +481,7 @@ fn cineon(data: &[u8]) -> Result<Decoded, Error> {
     let (bits, w, h) = channel(0)?;
     for i in 1..channels {
         if channel(i)? != (bits, w, h) {
-            return Err(bad(NAME, "各通道的位数或尺寸不一样"));
+            return Err(bad(NAME, tr("各通道的位数或尺寸不一样")));
         }
     }
     check_size(w, h)?;
@@ -475,17 +492,22 @@ fn cineon(data: &[u8]) -> Result<Decoded, Error> {
         data[CINEON_FORMAT + 2],
     );
     if interleave != 0 {
-        return Err(bad(NAME, "不支持行交错与通道交错的，只认像素交错的"));
+        return Err(bad(NAME, tr("不支持行交错与通道交错的，只认像素交错的")));
     }
     if sign != 0 {
-        return Err(bad(NAME, "不支持有符号的样本"));
+        return Err(bad(NAME, tr("不支持有符号的样本")));
     }
     // 排列方式：5 与 6 是 32 位字的左端、右端对齐，3 与 4 是 16 位的左端、右端对齐
     let packing = match (bits, packing) {
         (8 | 16, _) => Packing::Plain,
         (10, 5) | (12, 3) => Packing::FilledA,
         (10, 6) | (12, 4) => Packing::FilledB,
-        (10 | 12, other) => return Err(bad(NAME, format!("不支持这种排列方式（{other}）"))),
+        (10 | 12, other) => {
+            return Err(bad(
+                NAME,
+                tr_fmt!("不支持这种排列方式（{other}）", other = other),
+            ))
+        }
         _ => Packing::Plain,
     };
     let samples = Samples::new(NAME, bits, packing, true)?;
@@ -504,7 +526,10 @@ fn cineon(data: &[u8]) -> Result<Decoded, Error> {
 
     let mut notes = transfer_note(Transfer::Log);
     if orientation != 0 {
-        notes.push(format!("文件头标着朝向 {orientation}，没有按它摆正"));
+        notes.push(tr_fmt!(
+            "文件头标着朝向 {orientation}，没有按它摆正",
+            orientation = orientation
+        ));
     }
     Ok(finish(NAME, w, h, &rgba, notes))
 }

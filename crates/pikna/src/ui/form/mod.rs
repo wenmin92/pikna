@@ -19,6 +19,7 @@ mod text_input;
 
 use std::cell::Cell;
 
+use crate::i18n::{tr, tr_fmt};
 use layout::Metrics;
 pub use layout::Rect;
 pub use text_input::Input;
@@ -128,8 +129,8 @@ impl Fmt {
                 format!("{}°", if text == "-0.0" { "0.0" } else { &text })
             }
             Fmt::Colors => match v.round() as i64 {
-                n @ 1..=8 => format!("{} 色", 1u32 << n),
-                _ => "全彩".into(),
+                n @ 1..=8 => tr_fmt!("{} 色", 1u32 << n),
+                _ => tr("全彩").into(),
             },
         }
     }

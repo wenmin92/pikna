@@ -9,6 +9,7 @@ use std::time::Instant;
 use winit::event_loop::ActiveEventLoop;
 
 use super::{App, DONE_FLASH};
+use crate::i18n::tr;
 use crate::picture::frame_word;
 use crate::ui::overlay::Tone;
 
@@ -58,7 +59,7 @@ impl App {
             format!("已暂停 · 第 {} / {count} 帧", self.frame + 1)
         } else {
             self.restart_animation();
-            "继续播放".to_owned()
+            tr("继续播放").to_owned()
         };
         self.flash(text, Tone::Normal, Some(DONE_FLASH));
     }

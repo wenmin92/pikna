@@ -7,6 +7,7 @@ use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::window::Window;
 
 use super::{App, ToastKind, DONE_FLASH, HQ_DELAY};
+use crate::i18n::tr;
 use crate::platform;
 use crate::ui::overlay::Tone;
 use crate::view::{self, OpenZoom, Side, View};
@@ -222,7 +223,7 @@ impl App {
         }
         let Ok(old) = win.outer_position() else {
             self.flash(
-                "这个窗口系统不让程序自己挪窗口".into(),
+                tr("这个窗口系统不让程序自己挪窗口").into(),
                 Tone::Normal,
                 Some(DONE_FLASH),
             );

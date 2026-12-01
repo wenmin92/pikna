@@ -24,6 +24,7 @@ use pikna_raster::Bitmap;
 
 use super::tonemap;
 use super::{check_size, Decoded, Error};
+use crate::i18n::{tr, tr_fmt};
 use crate::memory;
 
 const FORMAT: &str = "EXR";
@@ -182,7 +183,7 @@ struct Pick {
 fn pick(meta: &MetaData) -> Result<Pick, Error> {
     let flat: Vec<&Header> = meta.headers.iter().filter(|h| !h.deep).collect();
     if flat.is_empty() {
-        return Err(failed("只有深度（deep）数据，不支持"));
+        return Err(failed(tr("只有深度（deep）数据，不支持")));
     }
     let groups: usize = flat
         .iter()
@@ -201,7 +202,7 @@ fn pick(meta: &MetaData) -> Result<Pick, Error> {
             let (header, channel) = flat
                 .iter()
                 .find_map(|h| h.channels.list.first().map(|c| (*h, c)))
-                .ok_or_else(|| failed("文件里没有通道"))?;
+                .ok_or_else(|| failed(tr("文件里没有通道")))?;
             (
                 header,
                 Shown::Single(channel.name.clone()),
@@ -298,13 +299,13 @@ fn failed(why: impl std::fmt::Display) -> Error {
 /// 读取库的错误翻成人话。
 fn explain(error: ExrError) -> Error {
     match error {
-        ExrError::Aborted => failed("已中止"),
-        ExrError::NotSupported(what) => failed(format!("用了不支持的特性（{what}）")),
+        ExrError::Aborted => failed(tr("已中止")),
+        ExrError::NotSupported(what) => failed(tr_fmt!("用了不支持的特性（{what}）", what = what)),
         // 读取库把“文件在中途结束”也记成这一条
-        ExrError::Invalid(what) if what.contains("missing bytes") => failed("文件被截断"),
-        ExrError::Invalid(what) => failed(format!("文件有问题（{what}）")),
+        ExrError::Invalid(what) if what.contains("missing bytes") => failed(tr("文件被截断")),
+        ExrError::Invalid(what) => failed(tr_fmt!("文件有问题（{what}）", what = what)),
         ExrError::Io(why) if why.kind() == std::io::ErrorKind::UnexpectedEof => {
-            failed("文件被截断")
+            failed(tr("文件被截断"))
         }
         ExrError::Io(why) => failed(why),
     }
@@ -500,19 +501,19 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
     check_size(w, h)?;
     memory::ensure(
         (w * h) as u64 * BYTES_PER_PIXEL,
-        &format!("打开这张 {w}×{h} 的 EXR"),
+        &tr_fmt!("打开这张 {w}×{h} 的 EXR", w = w, h = h),
     )
     .map_err(Error::Failed)?;
     // 读取库一次解压一整块（若干行，或一个图块），块的大小由文件头说了算，不能照单全收
     if pick.block_bytes > MAX_BLOCK_BYTES {
-        return Err(failed(format!(
+        return Err(failed(tr_fmt!(
             "文件头声称一块数据有 {} MiB，不合常理，文件应该是坏了",
             pick.block_bytes.div_ceil(1 << 20)
         )));
     }
     memory::ensure(
         pick.block_bytes as u64 * BLOCK_COPIES,
-        &format!("解压这张 {w}×{h} 的 EXR 的一块数据"),
+        &tr_fmt!("解压这张 {w}×{h} 的 EXR 的一块数据", w = w, h = h),
     )
     .map_err(Error::Failed)?;
 
@@ -523,17 +524,17 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
     let mut notes = Vec::new();
     if pick.groups > 1 {
         let which = if pick.label.is_empty() {
-            "不带名字的那一组".to_owned()
+            tr("不带名字的那一组").to_owned()
         } else {
             format!("“{}”", pick.label)
         };
         notes.push(format!("共 {} 组彩色通道，显示的是{which}", pick.groups));
     }
     if let Shown::Single(name) = &pick.shown {
-        notes.push(format!("没有彩色通道，把“{name}”当灰度图显示"));
+        notes.push(tr_fmt!("没有彩色通道，把“{name}”当灰度图显示", name = name));
     }
     if matrix.is_some() {
-        notes.push("颜色已按文件里的色度坐标换算到 sRGB".to_owned());
+        notes.push(tr("颜色已按文件里的色度坐标换算到 sRGB").to_owned());
     }
     if compressed {
         notes.push(tonemap::COMPRESSED_NOTE.to_owned());

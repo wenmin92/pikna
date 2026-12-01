@@ -29,6 +29,7 @@ use pikna_raster::Bitmap;
 use super::gzip;
 use super::isolated::{self, Failure, Rendered};
 use super::{check_size, Decoded, Error};
+use crate::i18n::{tr, tr_fmt};
 
 /// 交给 [`isolated`] 的活的名字。
 pub(super) const JOB: &str = "metafile";
@@ -84,10 +85,10 @@ fn unpack(data: &[u8]) -> Result<(Cow<'_, [u8]>, Format), String> {
     }
     if data.starts_with(gzip::MAGIC) {
         let plain = gzip::gunzip(data, MAX_PLAIN)?;
-        let format = format_of(&plain).ok_or("压缩的内容不是 EMF 或 WMF")?;
+        let format = format_of(&plain).ok_or(tr("压缩的内容不是 EMF 或 WMF"))?;
         return Ok((Cow::Owned(plain), format));
     }
-    Err("文件头不是 EMF 或 WMF 的".into())
+    Err(tr("文件头不是 EMF 或 WMF 的").into())
 }
 
 pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
@@ -111,7 +112,7 @@ fn decode_apart(plain: &[u8], format: Format) -> Result<Decoded, Error> {
         Err(Failure::NoHelper(why)) => {
             // 起不了另一个进程（极少见）：退回本进程里做，并让用户知道少了一层保护
             let mut fallback = decode_here(plain, format)?;
-            let warning = format!("没能另起进程渲染（{why}），改在本进程里画的");
+            let warning = tr_fmt!("没能另起进程渲染（{why}），改在本进程里画的", why = why);
             fallback.note = Some(match fallback.note.take() {
                 Some(note) => format!("{note}；{warning}"),
                 None => warning,
@@ -166,10 +167,10 @@ fn render(data: &[u8]) -> Result<Rendered, String> {
 fn notes(clean: &emf::Clean) -> Option<String> {
     let mut notes = Vec::new();
     if clean.cut_short {
-        notes.push("文件不完整，只画了读得到的部分".to_string());
+        notes.push(tr("文件不完整，只画了读得到的部分").to_string());
     }
     if clean.refused > 0 {
-        notes.push(format!(
+        notes.push(tr_fmt!(
             "出于安全跳过了 {} 条记录（色彩配置文件、打印机设置、嵌套的图元文件之类）",
             clean.refused
         ));

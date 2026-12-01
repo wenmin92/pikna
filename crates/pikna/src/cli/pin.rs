@@ -7,6 +7,7 @@ use std::ffi::OsString;
 use std::io::{self, Write};
 
 use super::{as_text, expand_inputs, integer, number, take, Command};
+use crate::i18n::{tr, tr_fmt};
 use crate::pin::{self, Loaded, Options, Pin, MAX_PINS};
 
 /// 倍率的范围（百分数）。
@@ -84,19 +85,24 @@ pub(super) fn parse(args: &[OsString]) -> Result<Command, String> {
             "-c" | "--clipboard" | "--border" | "--no-border" | "--top" | "--no-top"
                 if inline.is_some() =>
             {
-                return Err(format!("pin：{name} 不带参数"));
+                return Err(tr_fmt!("pin：{name} 不带参数", name = name));
             }
             "-c" | "--clipboard" => job.clipboard = true,
             "--border" => job.border = Some(true),
             "--no-border" => job.border = Some(false),
             "--top" => job.on_top = Some(true),
             "--no-top" => job.on_top = Some(false),
-            other => return Err(format!("pin：不认识的选项“{other}”（pikna --help 看用法）")),
+            other => {
+                return Err(tr_fmt!(
+                    "pin：不认识的选项“{other}”（pikna --help 看用法）",
+                    other = other
+                ))
+            }
         }
     }
     if job.inputs.is_empty() && !job.clipboard {
         return Err(
-            "pin：没有指定要贴的图像（写文件，或者用 --clipboard 贴剪贴板里的；pikna --help 看用法）"
+            tr("pin：没有指定要贴的图像（写文件，或者用 --clipboard 贴剪贴板里的；pikna --help 看用法）")
                 .to_string(),
         );
     }
@@ -105,7 +111,13 @@ pub(super) fn parse(args: &[OsString]) -> Result<Command, String> {
 
 /// `x,y`：屏幕上的一个位置，两个整数（可以是负数：副屏在主屏左边或上边时）。
 fn point(name: &str, text: &str) -> Result<(i32, i32), String> {
-    let wrong = || format!("{name}：“{text}”要写成 x,y（像素，如 100,50）");
+    let wrong = || {
+        tr_fmt!(
+            "{name}：“{text}”要写成 x,y（像素，如 100,50）",
+            name = name,
+            text = text
+        )
+    };
     let (x, y) = text.split_once(',').ok_or_else(wrong)?;
     let axis = |part: &str| -> Result<i32, String> {
         let value = integer(name, part, -1_000_000, 1_000_000).map_err(|_| wrong())?;
@@ -189,7 +201,7 @@ fn plan(job: &Job) -> Result<Loaded, String> {
     if job.clipboard {
         match pin::from_clipboard(job.page) {
             Ok(more) => loaded.append(more),
-            Err(why) => loaded.problems.push(format!("剪贴板：{why}")),
+            Err(why) => loaded.problems.push(tr_fmt!("剪贴板：{why}", why = why)),
         }
     }
     for (index, one) in loaded.pins.iter_mut().enumerate() {

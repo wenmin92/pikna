@@ -8,6 +8,7 @@ use std::path::Path;
 
 use super::Command;
 use crate::config::{self, setting, Settings};
+use crate::i18n::{tr, tr_fmt};
 use crate::keymap::{self, Keymap};
 use crate::platform;
 
@@ -35,7 +36,7 @@ pub(super) fn parse(rest: &[OsString]) -> Result<Command, String> {
         .iter()
         .map(|arg| {
             arg.to_str()
-                .ok_or_else(|| "config：参数不是有效的文字".to_string())
+                .ok_or_else(|| tr("config：参数不是有效的文字").to_string())
         })
         .collect::<Result<_, _>>()?;
     let cmd = match words.as_slice() {
@@ -50,11 +51,12 @@ pub(super) fn parse(rest: &[OsString]) -> Result<Command, String> {
         ["set", name, value] => ConfigCmd::Set((*name).to_string(), (*value).to_string()),
         ["unset", name] => ConfigCmd::Unset((*name).to_string()),
         [sub, ..] if SUBCOMMANDS.contains(sub) => {
-            return Err(format!(
-                "config {sub}：参数的个数不对（pikna --help 看用法）"
+            return Err(tr_fmt!(
+                "config {sub}：参数的个数不对（pikna --help 看用法）",
+                sub = sub
             ))
         }
-        [other, ..] => return Err(format!("config：不认识的参数“{other}”")),
+        [other, ..] => return Err(tr_fmt!("config：不认识的参数“{other}”", other = other)),
     };
     Ok(Command::Config(cmd))
 }
@@ -114,7 +116,7 @@ pub(super) fn execute(cmd: ConfigCmd, settings: &mut Settings) -> Output {
                 out: setting::list(&settings.config),
                 err: problems
                     .iter()
-                    .map(|p| format!("pikna: 配置文件有问题：{p}\n"))
+                    .map(|p| tr_fmt!("pikna: 配置文件有问题：{p}\n", p = p))
                     .collect(),
                 code: 0,
             }
@@ -139,7 +141,7 @@ pub(super) fn execute(cmd: ConfigCmd, settings: &mut Settings) -> Output {
         }
         ConfigCmd::Unset(name) => match settings.change(&[setting::Op::unset(&name)]) {
             Ok(true) => Output::said(format!("已取消 {name}{}\n", saved_note(settings, true))),
-            Ok(false) => Output::said(format!("{name} 本来就没有设置，没有改动\n")),
+            Ok(false) => Output::said(tr_fmt!("{name} 本来就没有设置，没有改动\n", name = name)),
             Err(why) => Output::failed(&why),
         },
         ConfigCmd::Edit => edit(settings),
@@ -149,8 +151,8 @@ pub(super) fn execute(cmd: ConfigCmd, settings: &mut Settings) -> Output {
 /// 写入成功时跟在后面的一句：写到了哪个文件；没有实际改动就说一声。
 fn saved_note(settings: &Settings, changed: bool) -> String {
     match settings.config_path() {
-        Some(path) if changed => format!("（已写入 {}）", path.display()),
-        _ => "（本来就是这样，没有改动）".to_string(),
+        Some(path) if changed => tr_fmt!("（已写入 {}）", path.display()),
+        _ => tr("（本来就是这样，没有改动）").to_string(),
     }
 }
 
@@ -163,7 +165,7 @@ fn edit(settings: &Settings) -> Output {
         return Output::failed(&format!("无法创建 {}：{e}", path.display()));
     }
     match platform::open_in_text_editor(path) {
-        Ok(()) => Output::said(format!("已打开 {}\n", path.display())),
+        Ok(()) => Output::said(tr_fmt!("已打开 {}\n", path.display())),
         Err(why) => Output::failed(&why),
     }
 }
@@ -178,28 +180,28 @@ pub(super) fn config_report(settings: &mut Settings, init: bool) -> (String, i32
     if init {
         match config::create_if_missing(&path, &keymap::template()) {
             Ok(true) => {
-                out.push_str(&format!("已创建 {}\n", path.display()));
+                out.push_str(&tr_fmt!("已创建 {}\n", path.display()));
                 settings.reload_config();
             }
-            Ok(false) => out.push_str("配置文件已经有了，没有改动\n"),
+            Ok(false) => out.push_str(tr("配置文件已经有了，没有改动\n")),
             Err(e) => return (format!("无法创建 {}：{e}\n", path.display()), 1),
         }
     }
     let state = if path.is_file() {
-        "已有"
+        tr("已有")
     } else {
-        "还没有，pikna config --init 可以建一份带说明的"
+        tr("还没有，pikna config --init 可以建一份带说明的")
     };
     out.push_str(&format!("配置文件：{}（{state}）\n", path.display()));
     if let Some(state) = settings.state_path() {
-        out.push_str(&format!("状态文件：{}\n", state.display()));
+        out.push_str(&tr_fmt!("状态文件：{}\n", state.display()));
     }
     let (_, problems) = Keymap::from_config(&settings.config);
     if problems.is_empty() {
-        out.push_str("读取正常\n");
+        out.push_str(tr("读取正常\n"));
         return (out, 0);
     }
-    out.push_str(&format!("发现 {} 处问题：\n", problems.len()));
+    out.push_str(&tr_fmt!("发现 {} 处问题：\n", problems.len()));
     for problem in &problems {
         out.push_str(&format!("  {problem}\n"));
     }

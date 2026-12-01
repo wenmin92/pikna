@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use super::{as_text, expand_inputs, integer, take, Command};
 use crate::encode::{Format, Options};
 use crate::frames;
+use crate::i18n::{tr, tr_fmt};
 use crate::picture::Picture;
 use crate::source::Source;
 
@@ -73,14 +74,15 @@ pub(super) fn parse(args: &[OsString]) -> Result<Command, String> {
                 job.quality = integer(name, as_text(name, &value)?, 1, 100)? as u8;
             }
             other => {
-                return Err(format!(
-                    "frames：不认识的选项“{other}”（pikna --help 看用法）"
+                return Err(tr_fmt!(
+                    "frames：不认识的选项“{other}”（pikna --help 看用法）",
+                    other = other
                 ))
             }
         }
     }
     if job.inputs.is_empty() {
-        return Err("frames：没有指定要导出的动画（pikna --help 看用法）".to_string());
+        return Err(tr("frames：没有指定要导出的动画（pikna --help 看用法）").to_string());
     }
     Ok(Command::Frames(job))
 }
@@ -148,13 +150,17 @@ fn run_with(job: &Job, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
             }
         }
     }
-    let mut parts = vec![format!("导出 {exported} 个动画，共 {frame_count} 帧")];
+    let mut parts = vec![tr_fmt!(
+        "导出 {exported} 个动画，共 {frame_count} 帧",
+        exported = exported,
+        frame_count = frame_count
+    )];
     let skipped = total - exported - failed;
     if skipped > 0 {
-        parts.push(format!("跳过 {skipped} 个（不是动画）"));
+        parts.push(tr_fmt!("跳过 {skipped} 个（不是动画）", skipped = skipped));
     }
     if failed > 0 {
-        parts.push(format!("失败 {failed} 个"));
+        parts.push(tr_fmt!("失败 {failed} 个", failed = failed));
     }
     let _ = writeln!(out, "完成：{}", parts.join("，"));
     i32::from(failed > 0 || exported == 0)
@@ -169,9 +175,9 @@ fn export_one(path: &Path, job: &Job, opts: &Options) -> Outcome {
     };
     if !pic.animated() {
         return Outcome::NotAnimation(if pic.flippable() {
-            "是多页文档，它的页请用 pikna convert --page all 转"
+            tr("是多页文档，它的页请用 pikna convert --page all 转")
         } else {
-            "不是动画"
+            tr("不是动画")
         });
     }
     let parent = job

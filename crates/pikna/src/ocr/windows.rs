@@ -14,6 +14,7 @@ use std::sync::atomic::AtomicBool;
 
 use super::protocol::{self, Problem};
 use super::{exec, Error, Languages, Output};
+use crate::i18n::{tr, tr_fmt};
 
 const SCRIPT: &str = include_str!("windows.ps1");
 
@@ -36,7 +37,7 @@ pub fn recognize(
         cancel,
     )?;
     protocol::parse(&String::from_utf8_lossy(&done.stdout)).into_output(
-        "Windows 自带的识别",
+        tr("Windows 自带的识别"),
         "PowerShell",
         done.status.success(),
         &done.stderr,
@@ -52,11 +53,12 @@ pub fn languages(cancel: &AtomicBool) -> Result<Languages, Error> {
     let done = exec::run(&mut cmd, exec::timeout_for(1), cancel)?;
     let report = protocol::parse(&String::from_utf8_lossy(&done.stdout));
     match report.error {
-        Some(Problem::Other(why) | Problem::NoLanguage(why)) => {
-            Err(Error::Failed(format!("Windows 自带的识别出了错：{why}")))
-        }
+        Some(Problem::Other(why) | Problem::NoLanguage(why)) => Err(Error::Failed(tr_fmt!(
+            "Windows 自带的识别出了错：{why}",
+            why = why
+        ))),
         None if report.languages.is_empty() && !done.status.success() => {
-            Err(Error::Failed(format!(
+            Err(Error::Failed(tr_fmt!(
                 "PowerShell 没有交回结果{}",
                 exec::first_complaint(&done.stderr)
                     .map(|s| format!("：{s}"))
@@ -70,19 +72,21 @@ pub fn languages(cancel: &AtomicBool) -> Result<Languages, Error> {
 /// 没有可用的识别语言：说清想要什么、已有什么、怎么装。
 fn no_language(wanted: &[String], installed: &str) -> String {
     let want = if wanted.is_empty() {
-        "你的 Windows 语言列表里的语言".to_string()
+        tr("你的 Windows 语言列表里的语言").to_string()
     } else {
         wanted.join("、")
     };
     let have = if installed.is_empty() {
-        "现在一种也没有".to_string()
+        tr("现在一种也没有").to_string()
     } else {
-        format!("现在有：{}", installed.replace(',', "、"))
+        tr_fmt!("现在有：{}", installed.replace(',', "、"))
     };
-    format!(
+    tr_fmt!(
         "Windows 里没有装“{want}”的文字识别（{have}）。\
          到“设置 → 时间和语言 → 语言和区域”添加这种语言，并勾上它的“光学字符识别”（OCR）功能；\
-         或者把设置 ocr.languages 改成已有的语言，也可以装 tesseract 来识别"
+         或者把设置 ocr.languages 改成已有的语言，也可以装 tesseract 来识别",
+        want = want,
+        have = have
     )
 }
 

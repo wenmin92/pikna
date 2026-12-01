@@ -13,6 +13,7 @@ use std::sync::atomic::AtomicBool;
 
 use super::protocol::{self, Problem};
 use super::{exec, Error, Languages, Output};
+use crate::i18n::{tr, tr_fmt};
 
 const SCRIPT: &str = include_str!("vision.js");
 
@@ -30,7 +31,7 @@ pub fn recognize(
         .env("PIKNA_OCR_LANGS", wanted.join(","));
     let done = exec::run(&mut cmd, exec::timeout_for(images.len()), cancel)?;
     protocol::parse(&String::from_utf8_lossy(&done.stdout)).into_output(
-        "macOS 自带的识别",
+        tr("macOS 自带的识别"),
         "osascript",
         done.status.success(),
         &done.stderr,
@@ -46,11 +47,12 @@ pub fn languages(cancel: &AtomicBool) -> Result<Languages, Error> {
     let done = exec::run(&mut cmd, exec::timeout_for(1), cancel)?;
     let report = protocol::parse(&String::from_utf8_lossy(&done.stdout));
     match report.error {
-        Some(Problem::Other(why) | Problem::NoLanguage(why)) => {
-            Err(Error::Failed(format!("macOS 自带的识别出了错：{why}")))
-        }
+        Some(Problem::Other(why) | Problem::NoLanguage(why)) => Err(Error::Failed(tr_fmt!(
+            "macOS 自带的识别出了错：{why}",
+            why = why
+        ))),
         None if report.languages.is_empty() && !done.status.success() => {
-            Err(Error::Failed(format!(
+            Err(Error::Failed(tr_fmt!(
                 "osascript 没有交回结果{}",
                 exec::first_complaint(&done.stderr)
                     .map(|s| format!("：{s}"))
@@ -64,9 +66,9 @@ pub fn languages(cancel: &AtomicBool) -> Result<Languages, Error> {
 /// 想要的语言 Vision 一种也不认：说清想要什么、认哪些。
 fn no_language(wanted: &[String], supported: &str) -> String {
     let have = if supported.is_empty() {
-        "这个系统版本没有告诉我们它认哪些语言".to_string()
+        tr("这个系统版本没有告诉我们它认哪些语言").to_string()
     } else {
-        format!("它认的有：{}", supported.replace(',', "、"))
+        tr_fmt!("它认的有：{}", supported.replace(',', "、"))
     };
     format!(
         "macOS 自带的识别不认“{}”（{have}）。\

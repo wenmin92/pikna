@@ -11,6 +11,7 @@ use png::text_metadata::{ITXtChunk, TEXtChunk, ZTXtChunk};
 use png::{BitDepth, ColorType, Compression, Encoder, EncodingError, Info};
 
 use super::{palette, Options};
+use crate::i18n::tr;
 use crate::meta::{Model, PNG_COMMENT};
 
 /// PNG 的压缩力度：越狠越慢、文件越小；画面一个像素也不变。
@@ -32,9 +33,9 @@ impl PngLevel {
     /// 界面上的写法。
     pub fn label(self) -> &'static str {
         match self {
-            PngLevel::Fast => "快速",
-            PngLevel::Normal => "标准",
-            PngLevel::Best => "最小",
+            PngLevel::Fast => tr("快速"),
+            PngLevel::Normal => tr("标准"),
+            PngLevel::Best => tr("最小"),
         }
     }
 

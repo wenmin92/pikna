@@ -13,6 +13,7 @@ use crate::config::{
     DEFAULT_STRIP_SIZE, DEFAULT_TOOLBAR, DEFAULT_WRAP, DEFAULT_ZOOM_STEP,
 };
 use crate::external;
+use crate::i18n::{tr, tr_fmt};
 use crate::keymap::{self, Keymap};
 use crate::platform::assoc::choice;
 use crate::platform::{self, assoc};
@@ -23,7 +24,7 @@ use crate::ui::overlay::Tone;
 fn problem_text(problems: &[String]) -> Option<String> {
     match problems {
         [] => None,
-        [only] => Some(format!("配置文件有问题：{only}")),
+        [only] => Some(tr_fmt!("配置文件有问题：{only}", only = only)),
         [first, ..] => Some(format!(
             "配置文件有 {} 处问题，第一处：{first}",
             problems.len()
@@ -120,7 +121,9 @@ impl App {
         self.sync_settings_window(None);
         match problem_text(&problems) {
             Some(text) => self.flash(text, Tone::Error, Some(PROBLEM_FLASH)),
-            None if reloaded => self.flash("已重新载入配置".into(), Tone::Normal, Some(DONE_FLASH)),
+            None if reloaded => {
+                self.flash(tr("已重新载入配置").into(), Tone::Normal, Some(DONE_FLASH))
+            }
             None => {}
         }
     }
@@ -160,7 +163,11 @@ impl App {
         };
         let name = tool.name.clone();
         match external::launch(&tool.run, &file) {
-            Ok(()) => self.flash(format!("已启动 {name}"), Tone::Normal, Some(DONE_FLASH)),
+            Ok(()) => self.flash(
+                tr_fmt!("已启动 {name}", name = name),
+                Tone::Normal,
+                Some(DONE_FLASH),
+            ),
             Err(why) => self.flash(format!("{name}：{why}"), Tone::Error, Some(FAILED_FLASH)),
         }
     }
@@ -169,7 +176,7 @@ impl App {
     pub(super) fn edit_config(&mut self) {
         let Some(path) = self.settings.config_path().map(Path::to_path_buf) else {
             self.flash(
-                "找不到存放配置文件的位置".into(),
+                tr("找不到存放配置文件的位置").into(),
                 Tone::Error,
                 Some(FAILED_FLASH),
             );
@@ -182,7 +189,7 @@ impl App {
         }
         match platform::open_in_text_editor(&path) {
             Ok(()) => self.flash(
-                format!("已打开 {}，保存后回到这里就会生效", path.display()),
+                tr_fmt!("已打开 {}，保存后回到这里就会生效", path.display()),
                 Tone::Normal,
                 Some(PROBLEM_FLASH),
             ),
@@ -197,7 +204,7 @@ impl App {
         let exe = match std::env::current_exe() {
             Ok(exe) => exe,
             Err(e) => {
-                let why = format!("找不到程序自己的位置：{e}");
+                let why = tr_fmt!("找不到程序自己的位置：{e}", e = e);
                 self.flash(why.clone(), Tone::Error, Some(FAILED_FLASH));
                 return Err(why);
             }
@@ -232,7 +239,9 @@ impl App {
             DefaultsJob::Claim(formats) => self.claim_formats(&formats),
             DefaultsJob::Restore => restore_formats(),
             DefaultsJob::Guide => match self.set_default_viewer() {
-                Ok(()) => "已登记，并打开了系统的“默认应用”设置页：在那里点选 Pikna".to_string(),
+                Ok(()) => {
+                    tr("已登记，并打开了系统的“默认应用”设置页：在那里点选 Pikna").to_string()
+                }
                 Err(why) => why,
             },
         };
@@ -249,7 +258,7 @@ impl App {
         };
         let exe = match std::env::current_exe() {
             Ok(exe) => exe,
-            Err(e) => return format!("找不到程序自己的位置：{e}"),
+            Err(e) => return tr_fmt!("找不到程序自己的位置：{e}", e = e),
         };
         // 记住这次的选择：下回打开这一页、或命令行 set-default 没写格式时就用它
         let remembered = self.change_settings(&[Op::set(Setting::DefaultFormats.name(), formats)]);
@@ -257,16 +266,19 @@ impl App {
             Ok(done) => done.summary(),
             Err(why) => {
                 let guided = match self.set_default_viewer() {
-                    Ok(()) => {
-                        "已退回到登记，并打开了系统的“默认应用”设置页：在那里点选 Pikna".to_string()
-                    }
+                    Ok(()) => tr("已退回到登记，并打开了系统的“默认应用”设置页：在那里点选 Pikna")
+                        .to_string(),
                     Err(guide) => guide,
                 };
-                format!("实验性做法没成：{why}。{guided}")
+                tr_fmt!(
+                    "实验性做法没成：{why}。{guided}",
+                    why = why,
+                    guided = guided
+                )
             }
         };
         if let Err(why) = remembered {
-            text.push_str(&format!("（没能记住这次选的格式：{why}）"));
+            text.push_str(&tr_fmt!("（没能记住这次选的格式：{why}）", why = why));
         }
         text
     }
@@ -275,7 +287,7 @@ impl App {
 /// 把设成默认的格式换回原来的默认程序，返回给面板的结果。
 fn restore_formats() -> String {
     match assoc::restore() {
-        Ok(done) if done.is_empty() => "没有记着要换回的默认程序".to_string(),
+        Ok(done) if done.is_empty() => tr("没有记着要换回的默认程序").to_string(),
         Ok(done) => done.summary(),
         Err(why) => why,
     }

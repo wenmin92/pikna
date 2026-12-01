@@ -3,6 +3,7 @@
 use super::huff::{Decoder, Table};
 use super::scan::{self, Scan, ScanComp, ZIGZAG};
 use super::{mcu_grid, Component, Error, Jpeg, Plane, Result, Segment, MAX_PIXELS};
+use crate::i18n::{tr, tr_fmt};
 
 /// 只看文件头得到的信息。
 pub struct Header {
@@ -21,7 +22,7 @@ struct Cursor<'a> {
 impl<'a> Cursor<'a> {
     fn new(data: &'a [u8]) -> Result<Self> {
         if data.get(..2) != Some(&[0xFF, 0xD8]) {
-            return Err(Error::corrupt("不是 JPEG 文件"));
+            return Err(Error::corrupt(tr("不是 JPEG 文件")));
         }
         Ok(Self { data, pos: 2 })
     }
@@ -37,7 +38,7 @@ impl<'a> Cursor<'a> {
                 self.pos += 1;
             }
             let Some(&m) = self.data.get(self.pos + 1) else {
-                return Err(Error::corrupt("文件在 EOI 之前结束"));
+                return Err(Error::corrupt(tr("文件在 EOI 之前结束")));
             };
             self.pos += 2;
             if m != 0x00 && m != 0x01 && !(0xD0..=0xD7).contains(&m) {
@@ -53,11 +54,11 @@ impl<'a> Cursor<'a> {
             .get(self.pos..self.pos + 2)
             .map(|b| usize::from(b[0]) << 8 | usize::from(b[1]))
             .filter(|&n| n >= 2)
-            .ok_or_else(|| Error::corrupt("段长度不对"))?;
+            .ok_or_else(|| Error::corrupt(tr("段长度不对")))?;
         let body = self
             .data
             .get(self.pos + 2..self.pos + len)
-            .ok_or_else(|| Error::corrupt("段被截断"))?;
+            .ok_or_else(|| Error::corrupt(tr("段被截断")))?;
         self.pos += len;
         Ok(body)
     }
@@ -75,36 +76,39 @@ fn parse_frame(body: &[u8], marker: u8) -> Result<Frame> {
         0xC0 | 0xC1 => false,
         0xC2 => true,
         0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF => {
-            return Err(Error::unsupported("算术编码、无损或分层的 JPEG"));
+            return Err(Error::unsupported(tr("算术编码、无损或分层的 JPEG")));
         }
         _ => unreachable!("只会传入帧标记"),
     };
     let [precision, hi_h, lo_h, hi_w, lo_w, count, rest @ ..] = body else {
-        return Err(Error::corrupt("帧头太短"));
+        return Err(Error::corrupt(tr("帧头太短")));
     };
     if *precision != 8 {
-        return Err(Error::unsupported(format!("{precision} 位精度的 JPEG")));
+        return Err(Error::unsupported(tr_fmt!(
+            "{precision} 位精度的 JPEG",
+            precision = precision
+        )));
     }
     let height = usize::from(*hi_h) << 8 | usize::from(*lo_h);
     let width = usize::from(*hi_w) << 8 | usize::from(*lo_w);
     if width == 0 || height == 0 {
-        return Err(Error::unsupported("尺寸要靠 DNL 标记给出的 JPEG"));
+        return Err(Error::unsupported(tr("尺寸要靠 DNL 标记给出的 JPEG")));
     }
     if width * height > MAX_PIXELS {
-        return Err(Error::unsupported("图像太大"));
+        return Err(Error::unsupported(tr("图像太大")));
     }
     let count = usize::from(*count);
     if !(1..=4).contains(&count) || rest.len() != count * 3 {
-        return Err(Error::corrupt("帧头的分量数不对"));
+        return Err(Error::corrupt(tr("帧头的分量数不对")));
     }
     let mut components: Vec<Component> = Vec::new();
     for c in rest.chunks_exact(3) {
         let (h, v) = (usize::from(c[1] >> 4), usize::from(c[1] & 15));
         if !(1..=4).contains(&h) || !(1..=4).contains(&v) || c[2] > 3 {
-            return Err(Error::corrupt("分量的采样因子或量化表编号不对"));
+            return Err(Error::corrupt(tr("分量的采样因子或量化表编号不对")));
         }
         if components.iter().any(|o| o.id == c[0]) {
-            return Err(Error::corrupt("分量编号重复"));
+            return Err(Error::corrupt(tr("分量编号重复")));
         }
         components.push(Component {
             id: c[0],
@@ -141,7 +145,7 @@ pub fn header(data: &[u8]) -> Result<Header> {
             0xDA => {
                 let body = cur.segment()?;
                 let Some(f) = frame else {
-                    return Err(Error::corrupt("扫描出现在帧头之前"));
+                    return Err(Error::corrupt(tr("扫描出现在帧头之前")));
                 };
                 return Ok(Header {
                     components: f.components,
@@ -151,18 +155,18 @@ pub fn header(data: &[u8]) -> Result<Header> {
             }
             m if is_frame_marker(m) => {
                 if frame.is_some() {
-                    return Err(Error::corrupt("出现了两个帧头"));
+                    return Err(Error::corrupt(tr("出现了两个帧头")));
                 }
                 frame = Some(parse_frame(cur.segment()?, m)?);
             }
-            0xD8 => return Err(Error::corrupt("SOI 出现在文件中间")),
-            0xDC => return Err(Error::unsupported("尺寸要靠 DNL 标记给出的 JPEG")),
+            0xD8 => return Err(Error::corrupt(tr("SOI 出现在文件中间"))),
+            0xDC => return Err(Error::unsupported(tr("尺寸要靠 DNL 标记给出的 JPEG"))),
             _ => {
                 cur.segment()?;
             }
         }
     }
-    let f = frame.ok_or_else(|| Error::corrupt("没有帧头"))?;
+    let f = frame.ok_or_else(|| Error::corrupt(tr("没有帧头")))?;
     Ok(Header {
         components: f.components,
         progressive: f.progressive,
@@ -248,11 +252,11 @@ fn parse_quant(body: &[u8], quant: &mut [Option<[u16; 64]>; 4]) -> Result<()> {
     while let [info, tail @ ..] = rest {
         let (wide, id) = (info >> 4, usize::from(info & 15));
         if wide > 1 || id > 3 {
-            return Err(Error::corrupt("量化表的精度或编号不对"));
+            return Err(Error::corrupt(tr("量化表的精度或编号不对")));
         }
         let size = 64 * (1 + usize::from(wide));
         let Some((values, after)) = tail.split_at_checked(size) else {
-            return Err(Error::corrupt("量化表被截断"));
+            return Err(Error::corrupt(tr("量化表被截断")));
         };
         let mut table = [0u16; 64];
         for (k, &natural) in ZIGZAG.iter().enumerate() {
@@ -278,14 +282,14 @@ fn parse_huffman(
     while let [info, tail @ ..] = rest {
         let (class, id) = (info >> 4, usize::from(info & 15));
         if class > 1 || id > 3 {
-            return Err(Error::corrupt("霍夫曼表的类别或编号不对"));
+            return Err(Error::corrupt(tr("霍夫曼表的类别或编号不对")));
         }
         let Some((counts, tail)) = tail.split_first_chunk::<16>() else {
-            return Err(Error::corrupt("霍夫曼表被截断"));
+            return Err(Error::corrupt(tr("霍夫曼表被截断")));
         };
         let total: usize = counts.iter().map(|&c| usize::from(c)).sum();
         let Some((symbols, after)) = tail.split_at_checked(total) else {
-            return Err(Error::corrupt("霍夫曼表被截断"));
+            return Err(Error::corrupt(tr("霍夫曼表被截断")));
         };
         let table = Table::new(*counts, symbols)?;
         if class == 0 {
@@ -301,24 +305,24 @@ fn parse_huffman(
 /// SOS 的头：用哪些分量、各用哪张霍夫曼表、频带范围与逐次逼近的位。
 fn parse_scan_header(body: &[u8], components: &[Component], progressive: bool) -> Result<Scan> {
     let [count, rest @ ..] = body else {
-        return Err(Error::corrupt("扫描头太短"));
+        return Err(Error::corrupt(tr("扫描头太短")));
     };
     let count = usize::from(*count);
     if !(1..=4).contains(&count) || rest.len() != count * 2 + 3 {
-        return Err(Error::corrupt("扫描头的长度不对"));
+        return Err(Error::corrupt(tr("扫描头的长度不对")));
     }
     let mut comps: Vec<ScanComp> = Vec::new();
     for pair in rest[..count * 2].chunks_exact(2) {
         let index = components
             .iter()
             .position(|c| c.id == pair[0])
-            .ok_or_else(|| Error::corrupt("扫描引用了不存在的分量"))?;
+            .ok_or_else(|| Error::corrupt(tr("扫描引用了不存在的分量")))?;
         if comps.iter().any(|c| c.index == index) {
-            return Err(Error::corrupt("扫描里的分量重复"));
+            return Err(Error::corrupt(tr("扫描里的分量重复")));
         }
         let (dc, ac) = (usize::from(pair[1] >> 4), usize::from(pair[1] & 15));
         if dc > 3 || ac > 3 {
-            return Err(Error::corrupt("霍夫曼表编号不对"));
+            return Err(Error::corrupt(tr("霍夫曼表编号不对")));
         }
         comps.push(ScanComp { index, dc, ac });
     }
@@ -331,7 +335,7 @@ fn parse_scan_header(body: &[u8], components: &[Component], progressive: bool) -
             .map(|c| components[c.index].h * components[c.index].v)
             .sum();
         if blocks > 10 {
-            return Err(Error::corrupt("一个交错扫描里的块太多"));
+            return Err(Error::corrupt(tr("一个交错扫描里的块太多")));
         }
     }
     if !progressive {
@@ -350,7 +354,7 @@ fn parse_scan_header(body: &[u8], components: &[Component], progressive: bool) -
         count == 1 && ss <= se && se <= 63 && (ah == 0 || ah == al + 1)
     };
     if !valid || al > 13 {
-        return Err(Error::corrupt("渐进式扫描的参数不对"));
+        return Err(Error::corrupt(tr("渐进式扫描的参数不对")));
     }
     Ok(Scan {
         comps,
@@ -369,14 +373,14 @@ fn assign_quant(
 ) -> Result<[Option<[u16; 64]>; 4]> {
     let mut tables: [Option<[u16; 64]>; 4] = [None; 4];
     for (comp, table) in components.iter_mut().zip(latched) {
-        let table = table.ok_or_else(|| Error::corrupt("分量没有被扫描到"))?;
+        let table = table.ok_or_else(|| Error::corrupt(tr("分量没有被扫描到")))?;
         let id = match tables.iter().position(|t| *t == Some(table)) {
             Some(id) => id,
             None => {
                 let free = tables
                     .iter()
                     .position(Option::is_none)
-                    .ok_or_else(|| Error::unsupported("用到了超过四张不同的量化表"))?;
+                    .ok_or_else(|| Error::unsupported(tr("用到了超过四张不同的量化表")))?;
                 tables[free] = Some(table);
                 free
             }
@@ -402,11 +406,11 @@ pub fn read(data: &[u8]) -> Result<Jpeg> {
         let m = cur.marker()?;
         match m {
             0xD9 => break,
-            0xD8 => return Err(Error::corrupt("SOI 出现在文件中间")),
-            0xDC => return Err(Error::unsupported("尺寸要靠 DNL 标记给出的 JPEG")),
+            0xD8 => return Err(Error::corrupt(tr("SOI 出现在文件中间"))),
+            0xDC => return Err(Error::unsupported(tr("尺寸要靠 DNL 标记给出的 JPEG"))),
             m if is_frame_marker(m) => {
                 if jpeg.is_some() {
-                    return Err(Error::corrupt("出现了两个帧头"));
+                    return Err(Error::corrupt(tr("出现了两个帧头")));
                 }
                 let f = parse_frame(cur.segment()?, m)?;
                 progressive = f.progressive;
@@ -431,14 +435,14 @@ pub fn read(data: &[u8]) -> Result<Jpeg> {
             0xDD => {
                 let body = cur.segment()?;
                 let [hi, lo] = body else {
-                    return Err(Error::corrupt("DRI 段的长度不对"));
+                    return Err(Error::corrupt(tr("DRI 段的长度不对")));
                 };
                 restart = usize::from(*hi) << 8 | usize::from(*lo);
             }
             0xDA => {
                 let body = cur.segment()?;
                 let Some(j) = jpeg.as_mut() else {
-                    return Err(Error::corrupt("扫描出现在帧头之前"));
+                    return Err(Error::corrupt(tr("扫描出现在帧头之前")));
                 };
                 let spec = parse_scan_header(body, &j.components, progressive)?;
                 let mut dc: [Option<Decoder>; 4] = Default::default();
@@ -448,7 +452,7 @@ pub fn read(data: &[u8]) -> Result<Jpeg> {
                     if latched[sc.index].is_none() {
                         latched[sc.index] = Some(
                             quant[wanted]
-                                .ok_or_else(|| Error::corrupt("分量用的量化表没有定义"))?,
+                                .ok_or_else(|| Error::corrupt(tr("分量用的量化表没有定义")))?,
                         );
                     }
                     if dc[sc.dc].is_none() {
@@ -473,9 +477,9 @@ pub fn read(data: &[u8]) -> Result<Jpeg> {
             }
         }
     }
-    let mut jpeg = jpeg.ok_or_else(|| Error::corrupt("没有帧头"))?;
+    let mut jpeg = jpeg.ok_or_else(|| Error::corrupt(tr("没有帧头")))?;
     if scans == 0 {
-        return Err(Error::corrupt("没有图像数据"));
+        return Err(Error::corrupt(tr("没有图像数据")));
     }
     jpeg.quant = assign_quant(&mut jpeg.components, &latched)?;
     jpeg.segments = segments;

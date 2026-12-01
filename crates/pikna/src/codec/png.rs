@@ -8,6 +8,7 @@ use pikna_raster::Bitmap;
 
 use super::anim::{check_canvas, Blend, Canvas, Dispose, Sink};
 use super::{check, check_size, comment, exif, fail, Decoded, Error};
+use crate::i18n::tr;
 use crate::meta::{self, Metadata};
 
 type PngReader<'a> = Reader<Cursor<&'a [u8]>>;
@@ -167,7 +168,7 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
     }
     let size = reader
         .output_buffer_size()
-        .ok_or_else(|| Error::Failed("PNG: 图像尺寸超出范围".into()))?;
+        .ok_or_else(|| Error::Failed(tr("PNG: 图像尺寸超出范围").into()))?;
     let mut buf = vec![0u8; size];
     let info = reader.next_frame(&mut buf).map_err(fail("PNG"))?;
     let bmp = to_bitmap(&info, &buf)?;
@@ -188,7 +189,7 @@ fn to_bitmap(info: &OutputInfo, buf: &[u8]) -> Result<Bitmap, Error> {
         ColorType::GrayscaleAlpha => {
             check(w, h, 2, buf.len()).map(|_| Bitmap::from_gray_alpha8(w, h, buf))
         }
-        ColorType::Indexed => Err(Error::Failed("PNG: 调色板图像未能展开".into())),
+        ColorType::Indexed => Err(Error::Failed(tr("PNG: 调色板图像未能展开").into())),
     }
 }
 
@@ -196,7 +197,7 @@ fn to_bitmap(info: &OutputInfo, buf: &[u8]) -> Result<Bitmap, Error> {
 fn to_rgba8(info: &OutputInfo, buf: &[u8]) -> Result<Vec<u8>, Error> {
     let n = (info.width as usize) * (info.height as usize);
     let buf = &buf[..info.buffer_size().min(buf.len())];
-    let short = || Error::Failed("PNG: 解码数据不完整".into());
+    let short = || Error::Failed(tr("PNG: 解码数据不完整").into());
     let mut out = Vec::with_capacity(n * 4);
     match info.color_type {
         ColorType::Rgba => out.extend_from_slice(buf.get(..n * 4).ok_or_else(short)?),
@@ -215,7 +216,7 @@ fn to_rgba8(info: &OutputInfo, buf: &[u8]) -> Result<Vec<u8>, Error> {
                 out.extend_from_slice(&[p[0], p[0], p[0], p[1]]);
             }
         }
-        ColorType::Indexed => return Err(Error::Failed("PNG: 调色板图像未能展开".into())),
+        ColorType::Indexed => return Err(Error::Failed(tr("PNG: 调色板图像未能展开").into())),
     }
     Ok(out)
 }
@@ -242,7 +243,7 @@ fn decode_animated(reader: &mut PngReader, w: usize, h: usize) -> Result<Decoded
             }
         };
         let Some(fc) = reader.info().frame_control().cloned() else {
-            return Err(Error::Failed("PNG: 动画帧缺少控制信息".into()));
+            return Err(Error::Failed(tr("PNG: 动画帧缺少控制信息").into()));
         };
         let rgba = to_rgba8(&info, &buf)?;
         let (x, y) = (fc.x_offset as usize, fc.y_offset as usize);
@@ -270,7 +271,7 @@ fn decode_animated(reader: &mut PngReader, w: usize, h: usize) -> Result<Decoded
         }
     }
     sink.finish("APNG")
-        .ok_or_else(|| Error::Failed("PNG: 动画不含任何帧".into()))
+        .ok_or_else(|| Error::Failed(tr("PNG: 动画不含任何帧").into()))
 }
 
 #[cfg(test)]

@@ -31,6 +31,9 @@ use std::time::Duration;
 use pikna_raster::Bitmap;
 
 use crate::encode::{self, Format, Frame, Options};
+#[cfg(any(windows, test))]
+use crate::i18n::{n_, Msg};
+use crate::i18n::{tr, tr_fmt};
 
 /// 一份 24 位 DIB 的字节数上限：再大的图一份位图就要吃掉太多内存，位图头里的大小字段也只有 32 位。
 const MAX_DIB: usize = 1 << 30;
@@ -94,7 +97,7 @@ fn dib_layout(w: usize, h: usize) -> Option<(usize, usize)> {
 /// 位图 → 24 位 DIB：信息头加自下而上的 BGR 行；透明处叠在白色上。
 fn dib_24(bmp: &Bitmap) -> Result<Vec<u8>, String> {
     let (stride, total) = dib_layout(bmp.w, bmp.h)
-        .ok_or_else(|| format!("图像太大（{}×{}），放不进剪贴板", bmp.w, bmp.h))?;
+        .ok_or_else(|| tr_fmt!("图像太大（{}×{}），放不进剪贴板", bmp.w, bmp.h))?;
     let mut out = Vec::with_capacity(total);
     out.extend_from_slice(&(DIB_HEADER as u32).to_le_bytes()); // biSize
     out.extend_from_slice(&(bmp.w as i32).to_le_bytes()); // biWidth
@@ -155,7 +158,7 @@ pub fn read(owner: usize) -> Result<Option<Content>, String> {
 /// 一次就把整份数据拷进新的缓冲区（图可能有几百 MB），不先另存一份再拼。
 #[cfg(any(windows, test))]
 fn bmp_from_dib(dib: &[u8]) -> Result<Vec<u8>, String> {
-    const BAD: &str = "剪贴板里的位图数据不完整";
+    const BAD: Msg = n_("剪贴板里的位图数据不完整");
     let u16_at = |at: usize| {
         dib.get(at..at + 2)
             .map(|b| u16::from_le_bytes([b[0], b[1]]))
@@ -164,13 +167,16 @@ fn bmp_from_dib(dib: &[u8]) -> Result<Vec<u8>, String> {
         dib.get(at..at + 4)
             .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
     };
-    let header = u32_at(0).ok_or(BAD)? as usize;
+    let header = u32_at(0).ok_or(BAD.tr())? as usize;
     if !matches!(header, 40 | 52 | 56 | 108 | 124) {
-        return Err(format!("不认得的位图格式（信息头 {header} 字节）"));
+        return Err(tr_fmt!(
+            "不认得的位图格式（信息头 {header} 字节）",
+            header = header
+        ));
     }
-    let bits = u16_at(14).ok_or(BAD)?;
-    let compression = u32_at(16).ok_or(BAD)?;
-    let colors = u32_at(32).ok_or(BAD)? as usize;
+    let bits = u16_at(14).ok_or(BAD.tr())?;
+    let compression = u32_at(16).ok_or(BAD.tr())?;
+    let colors = u32_at(32).ok_or(BAD.tr())? as usize;
     // 40 字节的旧式信息头后面另跟颜色掩码（BI_BITFIELDS 三个，BI_ALPHABITFIELDS 四个）；
     // 更长的信息头里已经含着它们
     let masks = match (header, compression) {
@@ -187,17 +193,17 @@ fn bmp_from_dib(dib: &[u8]) -> Result<Vec<u8>, String> {
         _ => colors,
     }
     .checked_mul(4)
-    .ok_or(BAD)?;
+    .ok_or(BAD.tr())?;
     let pixels_at = BMP_FILE_HEADER
         .checked_add(header + masks)
         .and_then(|n| n.checked_add(palette))
         .filter(|&n| n <= BMP_FILE_HEADER + dib.len())
-        .ok_or(BAD)?;
+        .ok_or(BAD.tr())?;
     let total = BMP_FILE_HEADER + dib.len();
     // 文件头里的大小与偏移只有 32 位（调用方已经把数据限制在 `MAX_IMAGE` 以内，这里只是不靠它）
     let (size, offset) = (
-        u32::try_from(total).map_err(|_| BAD)?,
-        u32::try_from(pixels_at).map_err(|_| BAD)?,
+        u32::try_from(total).map_err(|_| BAD.tr())?,
+        u32::try_from(pixels_at).map_err(|_| BAD.tr())?,
     );
     let mut out = Vec::with_capacity(total);
     out.extend_from_slice(b"BM");
@@ -306,8 +312,8 @@ fn drop_effect(effect: Effect) -> u32 {
 pub fn put_files(owner: usize, paths: &[PathBuf], effect: Effect) -> Result<(), String> {
     if paths.is_empty() {
         return Err(match effect {
-            Effect::Copy => "没有要复制的文件",
-            Effect::Move => "没有要剪切的文件",
+            Effect::Copy => tr("没有要复制的文件"),
+            Effect::Move => tr("没有要剪切的文件"),
         }
         .into());
     }
@@ -337,6 +343,7 @@ mod sys {
         bmp_from_dib, drop_effect, hdrop_for, text_from_utf16, utf16_bytes, Content, Effect, Image,
         MAX_IMAGE, MAX_TEXT,
     };
+    use crate::i18n::{tr, tr_fmt};
 
     const CF_DIB: u32 = 8;
     const CF_UNICODETEXT: u32 = 13;
@@ -371,7 +378,7 @@ mod sys {
                 let guard = Open;
                 // SAFETY: 剪贴板已由本线程打开。
                 if empty && unsafe { EmptyClipboard() } == 0 {
-                    return Err(format!("无法清空剪贴板：{}", io::Error::last_os_error()));
+                    return Err(tr_fmt!("无法清空剪贴板：{}", io::Error::last_os_error()));
                 }
                 return Ok(guard);
             }
@@ -379,7 +386,7 @@ mod sys {
                 thread::sleep(OPEN_GAP);
             }
         }
-        Err("别的程序正占用着剪贴板，请稍后再试".into())
+        Err(tr("别的程序正占用着剪贴板，请稍后再试").into())
     }
 
     /// 打开并清空剪贴板，准备往里写。
@@ -407,19 +414,19 @@ mod sys {
         unsafe {
             let handle = GlobalAlloc(GMEM_MOVEABLE, bytes.len());
             if handle.is_null() {
-                return Err("内存不够，放不进剪贴板".into());
+                return Err(tr("内存不够，放不进剪贴板").into());
             }
             let dst = GlobalLock(handle);
             if dst.is_null() {
                 GlobalFree(handle);
-                return Err("内存不够，放不进剪贴板".into());
+                return Err(tr("内存不够，放不进剪贴板").into());
             }
             std::ptr::copy_nonoverlapping(bytes.as_ptr(), dst.cast::<u8>(), bytes.len());
             GlobalUnlock(handle);
             if SetClipboardData(format, handle).is_null() {
                 let why = io::Error::last_os_error();
                 GlobalFree(handle);
-                return Err(format!("写入剪贴板失败：{why}"));
+                return Err(tr_fmt!("写入剪贴板失败：{why}", why = why));
             }
         }
         Ok(())
@@ -429,7 +436,7 @@ mod sys {
         let png = image.png.as_deref();
         let dib = image.dib.as_deref();
         if png.is_none() && dib.is_none() {
-            return Err("没有可复制的图像数据".into());
+            return Err(tr("没有可复制的图像数据").into());
         }
         let _open = open(owner)?;
         // 先放更讲究的：多数程序取它认得的第一种格式
@@ -472,7 +479,7 @@ mod sys {
             let bytes = GlobalSize(handle);
             let ptr = GlobalLock(handle);
             if ptr.is_null() {
-                return Err("无法读取剪贴板里的文字".into());
+                return Err(tr("无法读取剪贴板里的文字").into());
             }
             let units = bytes.min(MAX_TEXT) / 2;
             let text = text_from_utf16(std::slice::from_raw_parts(ptr.cast::<u16>(), units));
@@ -496,11 +503,11 @@ mod sys {
                 return Ok(None);
             }
             if size > MAX_IMAGE {
-                return Err(format!("剪贴板里的数据太大（{} MB）", size >> 20));
+                return Err(tr_fmt!("剪贴板里的数据太大（{} MB）", size >> 20));
             }
             let ptr = GlobalLock(handle);
             if ptr.is_null() {
-                return Err("无法读取剪贴板里的数据".into());
+                return Err(tr("无法读取剪贴板里的数据").into());
             }
             let out = look(std::slice::from_raw_parts(ptr.cast::<u8>(), size));
             GlobalUnlock(handle);
@@ -582,6 +589,7 @@ mod sys {
         macos_read_script, MacClip, Offer,
     };
     use super::{Content, Effect, Image, MAX_IMAGE, MAX_TEXT};
+    use crate::i18n::{tr, tr_fmt};
     use crate::platform::runner::{run_capture, run_with_input, TOOL_TIMEOUT};
 
     /// 文字这么一点点，程序该立刻就好；等得比图像短，免得它卡住时界面跟着卡。
@@ -608,13 +616,13 @@ mod sys {
     }
 
     pub fn put_image(_owner: usize, image: &Image) -> Result<(), String> {
-        let png = image.png.as_deref().ok_or("没有可复制的图像数据")?;
+        let png = image.png.as_deref().ok_or(tr("没有可复制的图像数据"))?;
         if !cfg!(target_os = "macos") {
             return linux_put("image/png", png);
         }
         // osascript 读不了标准输入里的图，先落一个临时文件
         let tmp = std::env::temp_dir().join(format!("pikna-copy-{}.png", std::process::id()));
-        fs::write(&tmp, png).map_err(|e| format!("无法写临时文件：{e}"))?;
+        fs::write(&tmp, png).map_err(|e| tr_fmt!("无法写临时文件：{e}", e = e))?;
         let result = osascript(macos_image_script(&tmp));
         let _ = fs::remove_file(&tmp);
         result
@@ -700,7 +708,7 @@ mod sys {
                 MacClip::File(path) => Ok(Some(Content::Files(vec![path]))),
                 MacClip::Image(format) => fs::read(&tmp)
                     .map(|data| Some(Content::Image { data, format }))
-                    .map_err(|e| format!("无法读取剪贴板里的图像：{e}")),
+                    .map_err(|e| tr_fmt!("无法读取剪贴板里的图像：{e}", e = e)),
                 MacClip::Nothing => Ok(None),
             },
         };

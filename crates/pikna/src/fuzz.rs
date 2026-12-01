@@ -51,6 +51,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::guard;
+use crate::i18n::{tr, tr_fmt};
 
 /// 一次检查最多允许多久；超过就算“跑上很久”。声称的画布再大，解码也是线性的、几秒之内的事，
 /// 这个上限是留给死循环、平方级膨胀这类问题的，所以放得很宽（慢机器、并行跑测试都不该误报）。
@@ -135,9 +136,12 @@ fn spotted(size: usize) {
         return;
     }
     eprintln!(
-        "大块分配 {} MiB：\n{}",
-        size >> 20,
-        Backtrace::force_capture()
+        "{}",
+        tr_fmt!(
+            "大块分配 {} MiB：\n{}",
+            size >> 20,
+            Backtrace::force_capture()
+        )
     );
     let _ = INSIDE.try_with(|inside| inside.set(false));
 }
@@ -599,17 +603,17 @@ pub(crate) fn probe(
         resident()
     });
     let started = Instant::now();
-    let (outcome, peak) = measure(|| guard::run_fallible("检查", || check(sample, data)));
+    let (outcome, peak) = measure(|| guard::run_fallible(tr("检查"), || check(sample, data)));
     let touched = before.and_then(|(base, _)| Some(resident()?.1.saturating_sub(base)));
     let outcome = outcome.and_then(|()| match started.elapsed() {
         took if took > plan.slow => Err(format!("耗时 {took:.1?}，超过 {:?}", plan.slow)),
-        _ if peak > plan.peak => Err(format!(
+        _ if peak > plan.peak => Err(tr_fmt!(
             "内存峰值 {} MiB，超过 {} MiB",
             peak >> 20,
             plan.peak >> 20
         )),
         _ => match (touched, plan.rss) {
-            (Some(touched), Some(limit)) if touched > limit => Err(format!(
+            (Some(touched), Some(limit)) if touched > limit => Err(tr_fmt!(
                 "实际多占了 {} MiB 内存，超过 {} MiB",
                 touched >> 20,
                 limit >> 20
@@ -776,7 +780,7 @@ fn shout(message: &str) {
 /// 各个工作线程眼下在检查什么（一行一个），再加上进程的驻留内存。
 fn busy_report(slots: &[Slot<'_>], rss: Option<usize>) -> String {
     let mut text = match rss {
-        Some(bytes) => format!("驻留内存 {} MiB\n", bytes >> 20),
+        Some(bytes) => tr_fmt!("驻留内存 {} MiB\n", bytes >> 20),
         None => String::new(),
     };
     for slot in slots {
@@ -838,7 +842,7 @@ fn watch(slots: &[Slot<'_>], done: &AtomicBool) {
             shout(&busy_report(slots, rss));
         }
         if rss.is_some_and(|now| now > ceiling) {
-            let mut text = format!(
+            let mut text = tr_fmt!(
                 "模糊测试：进程的驻留内存超过了 {} MiB，当作内存失控。\n{}",
                 ceiling >> 20,
                 busy_report(slots, rss)
@@ -1012,17 +1016,25 @@ pub(crate) fn fuzz(samples: &[Sample], plan: Plan, check: Check<'_>) -> Vec<Find
 /// 把各样本的内存峰值、耗时各自从大到小列出前几名。
 fn report(worst: &mut [Worst]) {
     worst.sort_by_key(|w| Reverse(w.peak));
-    eprintln!("模糊测试：各样本里内存峰值最大的一次");
+    eprintln!("{}", tr("模糊测试：各样本里内存峰值最大的一次"));
     for w in worst.iter().take(15) {
         eprintln!("  {:>6} MiB  {}：{:?}", w.peak >> 20, w.sample, w.edit);
     }
     worst.sort_by_key(|w| Reverse(w.took));
-    eprintln!("模糊测试：耗时最长的样本（各自检查了多少份数据）");
+    eprintln!("{}", tr("模糊测试：耗时最长的样本（各自检查了多少份数据）"));
     for w in worst.iter().take(10) {
-        eprintln!("  {:>8.1?}  {}：{} 份", w.took, w.sample, w.checks);
+        eprintln!(
+            "{}",
+            tr_fmt!(
+                "  {}  {}：{} 份",
+                format!("{:>8.1?}", w.took),
+                w.sample,
+                w.checks
+            )
+        );
     }
     worst.sort_by_key(|w| Reverse(w.slowest.0));
-    eprintln!("模糊测试：单次检查最慢的");
+    eprintln!("{}", tr("模糊测试：单次检查最慢的"));
     for w in worst.iter().take(10) {
         eprintln!("  {:>8.1?}  {}：{:?}", w.slowest.0, w.sample, w.slowest.1);
     }

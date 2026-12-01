@@ -4,6 +4,7 @@ use pikna_raster::Filter;
 
 use super::{Outcome, Tool};
 use crate::edit::{EditOp, MAX_PIXELS, MAX_SIDE};
+use crate::i18n::{tr, tr_fmt};
 use crate::picture::Picture;
 use crate::ui::form::{Button, Event, Field, Form, Role};
 
@@ -40,18 +41,18 @@ pub(super) fn open(pic: &Picture) -> Tool {
         .position(|&f| f == Filter::Lanczos)
         .unwrap_or(0);
     let mut form = Form::new(
-        "缩放",
+        tr("缩放"),
         vec![
-            Field::text(&format!("原图  {w0} × {h0} 像素")),
-            Field::number("宽度", 1, MAX_SIDE as i64, w0 as i64, "px"),
-            Field::number("高度", 1, MAX_SIDE as i64, h0 as i64, "px"),
-            Field::check("保持宽高比", true),
+            Field::text(&tr_fmt!("原图  {w0} × {h0} 像素", w0 = w0, h0 = h0)),
+            Field::number(tr("宽度"), 1, MAX_SIDE as i64, w0 as i64, "px"),
+            Field::number(tr("高度"), 1, MAX_SIDE as i64, h0 as i64, "px"),
+            Field::check(tr("保持宽高比"), true),
             Field::buttons(presets),
-            Field::choice("算法", &labels, default_filter),
+            Field::choice(tr("算法"), &labels, default_filter),
             Field::text(""),
             Field::buttons(vec![
-                Button::new("ok", "缩放", Role::Primary),
-                Button::new("cancel", "取消", Role::Cancel),
+                Button::new("ok", tr("缩放"), Role::Primary),
+                Button::new("cancel", tr("取消"), Role::Cancel),
             ]),
         ],
     );
@@ -120,20 +121,27 @@ impl State {
         let (w, h) = self.target(form);
         let (note, ok) = if w * h > MAX_PIXELS {
             (
-                format!("太大了：不能超过 {} 百万像素", MAX_PIXELS / 1_000_000),
+                tr_fmt!("太大了：不能超过 {} 百万像素", MAX_PIXELS / 1_000_000),
                 false,
             )
         } else if (w, h) == (self.w0, self.h0) {
-            ("与原图尺寸相同".to_string(), false)
+            (tr("与原图尺寸相同").to_string(), false)
         } else {
             let rw = w as f64 * 100.0 / self.w0 as f64;
             let rh = h as f64 * 100.0 / self.h0 as f64;
             let pct = if (rw - rh).abs() < 0.5 {
                 format!("{rw:.0}%")
             } else {
-                format!("宽 {rw:.0}% · 高 {rh:.0}%")
+                tr_fmt!(
+                    "宽 {rw}% · 高 {rh}%",
+                    rw = format!("{:.0}", rw),
+                    rh = format!("{:.0}", rh)
+                )
             };
-            (format!("结果  {w} × {h} 像素（{pct}）"), true)
+            (
+                tr_fmt!("结果  {w} × {h} 像素（{pct}）", w = w, h = h, pct = pct),
+                true,
+            )
         };
         form.set_text(RESULT, &note);
         form.set_enabled("ok", ok);

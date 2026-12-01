@@ -27,6 +27,7 @@ use super::etc::Etc;
 use super::format::{self, Shared, Texels, PVRTC2};
 use super::{extent, Flip, Texture, MAX_IMAGE_BYTES};
 use crate::codec::{Decoded, Error};
+use crate::i18n::{tr, tr_fmt};
 use crate::memory;
 
 /// PVR 3 的魔数（小端的 32 位整数 `0x03525650`）；大端写的文件是反着的。
@@ -73,12 +74,12 @@ fn bad(why: impl Display) -> Error {
 }
 
 fn truncated() -> Error {
-    bad("文件被截断")
+    bad(tr("文件被截断"))
 }
 
 /// 不认识的、或者认识但还画不了的格式，说一句人话。
 fn refuse(what: impl Display) -> String {
-    format!("{what}，暂不支持")
+    tr_fmt!("{what}，暂不支持", what = what)
 }
 
 /// 像素格式：压缩格式的编号，或者没压缩的像素（四个通道的名字与位数）。
@@ -153,17 +154,17 @@ fn compressed(id: u32, channel_type: u32) -> Result<(Texels, bool), String> {
             signed: channel_type == 12,
         },
         15 => bc(Bc::Bc7),
-        16 | 17 | 20 | 21 => return Err(refuse("YUV 4:2:2 的像素")),
-        18 => return Err(refuse("1 位的黑白像素")),
+        16 | 17 | 20 | 21 => return Err(refuse(tr("YUV 4:2:2 的像素"))),
+        18 => return Err(refuse(tr("1 位的黑白像素"))),
         19 => Texels::Shared(Shared::E5B9G9R9),
         23 => Texels::Etc(Etc::Rgba8),
         24 => Texels::Etc(Etc::Rgba1),
         25 => Texels::Etc(Etc::R11 { signed }),
         26 => Texels::Etc(Etc::Rg11 { signed }),
         27..=40 => format::astc(id - 27)?,
-        41..=50 => return Err(refuse("三维的 ASTC")),
+        41..=50 => return Err(refuse(tr("三维的 ASTC"))),
         51 | 52 => return Err(refuse("Basis Universal")),
-        _ => return Err(refuse(format!("压缩格式编号 {id} 不认识"))),
+        _ => return Err(refuse(tr_fmt!("压缩格式编号 {id} 不认识", id = id))),
     };
     // DXT2 与 DXT4 就是颜色乘过透明度的 DXT3 与 DXT5
     Ok((texels, matches!(id, 8 | 10)))
@@ -176,8 +177,10 @@ fn masks(names: &[u8], bits: &[u8]) -> Result<[u64; 5], String> {
     let aligned = bits.iter().all(|b| b % 8 == 0);
     if total > 64 || bits.iter().any(|&b| b > 32) || (!aligned && ![8, 16, 32, 64].contains(&total))
     {
-        return Err(refuse(format!(
-            "每像素 {total} 位、各通道 {bits:?} 位的排法"
+        return Err(refuse(tr_fmt!(
+            "每像素 {total} 位、各通道 {bits} 位的排法",
+            total = total,
+            bits = format!("{:?}", bits)
         )));
     }
     let mut out = [0u64; 5];
@@ -200,7 +203,7 @@ fn masks(names: &[u8], bits: &[u8]) -> Result<[u64; 5], String> {
             // 填充
             b'x' => {}
             other => {
-                return Err(refuse(format!(
+                return Err(refuse(tr_fmt!(
                     "通道“{}”不认识",
                     char::from(other).escape_default()
                 )))
@@ -219,7 +222,7 @@ fn plain_texels(names: [u8; 4], bits: [u8; 4], sample: Sample) -> Result<Texels,
     }
     match sample {
         Sample::Snorm | Sample::Integer => {
-            Err(refuse("有符号归一化与纯整数的像素没有可以直接看的样子"))
+            Err(refuse(tr("有符号归一化与纯整数的像素没有可以直接看的样子")))
         }
         Sample::Float => match (names, bits) {
             // 与 OpenGL 的 R11F_G11F_B10F 同一个排法
@@ -232,7 +235,7 @@ fn plain_texels(names: [u8; 4], bits: [u8; 4], sample: Sample) -> Result<Texels,
                     channels: count,
                 })
             }
-            _ => Err(refuse(format!("浮点像素 {} 的排法", describe(names, bits)))),
+            _ => Err(refuse(tr_fmt!("浮点像素 {} 的排法", describe(names, bits)))),
         },
         Sample::Unorm => {
             let [r, g, b, a, l] = masks(names, bits)?;
@@ -242,7 +245,7 @@ fn plain_texels(names: [u8; 4], bits: [u8; 4], sample: Sample) -> Result<Texels,
                 Packed::gray(bytes, r, 0)
             } else if l != 0 {
                 if (r | g | b) != 0 {
-                    return Err(refuse("亮度与颜色并存的像素"));
+                    return Err(refuse(tr("亮度与颜色并存的像素")));
                 }
                 Packed::gray(bytes, l, a)
             } else if (r | g | b) != 0 {
@@ -258,7 +261,7 @@ fn plain_texels(names: [u8; 4], bits: [u8; 4], sample: Sample) -> Result<Texels,
 }
 
 fn no_channels() -> String {
-    refuse("没有颜色通道的像素格式")
+    refuse(tr("没有颜色通道的像素格式"))
 }
 
 /// 通道名字与位数的描述：`rgb 5-6-5`。
@@ -273,8 +276,12 @@ fn texels(format: Format, channel_type: u32) -> Result<(Texels, bool), String> {
     match format {
         Format::Compressed(id) => compressed(id, channel_type),
         Format::Plain { names, bits } => {
-            let sample = sample(channel_type)
-                .ok_or_else(|| refuse(format!("通道类型 {channel_type} 不认识")))?;
+            let sample = sample(channel_type).ok_or_else(|| {
+                refuse(tr_fmt!(
+                    "通道类型 {channel_type} 不认识",
+                    channel_type = channel_type
+                ))
+            })?;
             plain_texels(names, bits, sample).map(|texels| (texels, false))
         }
     }
@@ -385,8 +392,12 @@ fn header_legacy(data: &[u8]) -> Result<Header, Error> {
     let field = |at: usize| le32(data, at).ok_or_else(truncated);
     let flags = field(16)?;
     let kind = flags & 0xFF;
-    let (format, channel_type) =
-        legacy_format(kind).ok_or_else(|| bad(refuse(format!("旧版的像素类型 0x{kind:02X}"))))?;
+    let (format, channel_type) = legacy_format(kind).ok_or_else(|| {
+        bad(refuse(tr_fmt!(
+            "旧版的像素类型 0x{kind}",
+            kind = format!("{:02X}", kind)
+        )))
+    })?;
     // 标志里：第 12 位立方体贴图、第 14 位三维纹理、第 16 位纵向翻转；头里的“表面数”是面与层的总数
     let (cube, volume) = (flags & 1 << 12 != 0, flags & 1 << 14 != 0);
     // 有些文件把表面数写成 0
@@ -410,7 +421,7 @@ fn header_legacy(data: &[u8]) -> Result<Header, Error> {
 
 pub(super) fn decode(data: &[u8]) -> Result<Decoded, Error> {
     if data.starts_with(MAGIC3_BIG_ENDIAN) {
-        return Err(bad(refuse("大端字节序的文件")));
+        return Err(bad(refuse(tr("大端字节序的文件"))));
     }
     let head = if data.starts_with(MAGIC3) {
         header3(data)?
@@ -420,10 +431,10 @@ pub(super) fn decode(data: &[u8]) -> Result<Decoded, Error> {
         return Err(Error::Unrecognized);
     };
     if head.w == 0 || head.h == 0 {
-        return Err(bad("图像尺寸不对"));
+        return Err(bad(tr("图像尺寸不对")));
     }
     let (w, h) =
-        extent(head.w, head.h).map_err(|_| bad(format!("图像尺寸 {}×{} 不对", head.w, head.h)))?;
+        extent(head.w, head.h).map_err(|_| bad(tr_fmt!("图像尺寸 {}×{} 不对", head.w, head.h)))?;
     let (texels, premultiplied) = texels(head.format, head.channel_type).map_err(bad)?;
     let body = data.get(head.body_at..).ok_or_else(truncated)?;
     let mut texture = Texture {
@@ -447,25 +458,28 @@ pub(super) fn decode(data: &[u8]) -> Result<Decoded, Error> {
 /// CCZ：头里的数都是大端。
 pub(super) fn decode_ccz(data: &[u8]) -> Result<Decoded, Error> {
     if data.starts_with(CCZ_ENCRYPTED) {
-        return Err(bad(refuse("带密钥加密的 CCZ（CCZp）")));
+        return Err(bad(refuse(tr("带密钥加密的 CCZ（CCZp）"))));
     }
     let head = data.get(..CCZ_HEADER).ok_or_else(truncated)?;
     let method = u16::from_be_bytes([head[4], head[5]]);
     let len = u32::from_be_bytes([head[12], head[13], head[14], head[15]]) as usize;
     if method != 0 {
-        return Err(bad(format!("CCZ 的压缩方式 {method} 不认识")));
+        return Err(bad(tr_fmt!(
+            "CCZ 的压缩方式 {method} 不认识",
+            method = method
+        )));
     }
     if len > MAX_IMAGE_BYTES {
-        return Err(bad("CCZ 解压后的数据过大"));
+        return Err(bad(tr("CCZ 解压后的数据过大")));
     }
-    memory::ensure(len as u64, "解压这个 CCZ").map_err(Error::Failed)?;
+    memory::ensure(len as u64, tr("解压这个 CCZ")).map_err(Error::Failed)?;
     let mut out = Vec::with_capacity(len.min(1 << 24));
     ZlibDecoder::new(&data[CCZ_HEADER..])
         .take(len as u64)
         .read_to_end(&mut out)
-        .map_err(|e| bad(format!("CCZ 解压失败（{e}）")))?;
+        .map_err(|e| bad(tr_fmt!("CCZ 解压失败（{e}）", e = e)))?;
     if !is_pvr(&out) {
-        return Err(bad("CCZ 里装的不是 PVR"));
+        return Err(bad(tr("CCZ 里装的不是 PVR")));
     }
     decode(&out)
 }

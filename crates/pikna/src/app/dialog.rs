@@ -15,6 +15,7 @@ use super::recognize::TextTarget;
 use super::save::SaveContext;
 use super::{App, FAILED_FLASH};
 use crate::guard;
+use crate::i18n::{tr, tr_fmt};
 use crate::jobs::Finished;
 use crate::platform::{self, Answer, Request};
 use crate::ui::overlay::Tone;
@@ -84,7 +85,7 @@ impl App {
         let spawned = self.jobs.spawn("pikna-dialog", move || Finished::Dialog {
             id,
             // 收发出了岔子（panic）也要交回一个答案，否则窗口会一直被“开着的对话框”挡住
-            answer: guard::run("弹出对话框", || {
+            answer: guard::run(tr("弹出对话框"), || {
                 platform::external_dialog(&request, parent, &cancel)
             })
             .unwrap_or_else(Answer::Unavailable),
@@ -92,7 +93,7 @@ impl App {
         match spawned {
             Ok(()) => {
                 // 对话框可能被别的窗口盖住：信息条上说明窗口为什么没反应
-                let text = format!("正在等待“{title}”对话框…");
+                let text = tr_fmt!("正在等待“{title}”对话框…", title = title);
                 self.flash(text.clone(), Tone::Normal, None);
                 if let Some(d) = self.dialog.as_mut() {
                     d.waiting = Some(text);
@@ -100,7 +101,7 @@ impl App {
             }
             Err(e) => self.jobs.post(Finished::Dialog {
                 id,
-                answer: Answer::Unavailable(format!("无法启动对话框：{e}")),
+                answer: Answer::Unavailable(tr_fmt!("无法启动对话框：{e}", e = e)),
             }),
         }
     }

@@ -16,6 +16,7 @@ pub use self::taken::fill as read_dates;
 use crate::archive;
 use crate::codec;
 use crate::guard;
+use crate::i18n::tr;
 use crate::source::{same_file, Source};
 
 /// 是否是能打开的图像（只看扩展名，用于列目录；打开时仍以文件头为准）。
@@ -65,7 +66,7 @@ impl FileList {
             Kind::Folder => {
                 let items = list_folder(path, order);
                 if items.is_empty() {
-                    return Err("文件夹里没有可显示的图像".into());
+                    return Err(tr("文件夹里没有可显示的图像").into());
                 }
                 Ok(Self {
                     items,
@@ -75,7 +76,8 @@ impl FileList {
             }
             Kind::Archive => {
                 // 压缩包的目录是不可信的数据：解析库出了岔子（panic）也只算这个文件打不开
-                let names = guard::run_fallible("读取压缩包", || archive::list_images(path))?;
+                let names =
+                    guard::run_fallible(tr("读取压缩包"), || archive::list_images(path))?;
                 let entries = names
                     .into_iter()
                     .map(|name| Source::Entry {

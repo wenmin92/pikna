@@ -7,6 +7,7 @@
 
 use crate::config::ColorPrefs;
 use crate::encode::{Format, PngLevel};
+use crate::i18n::tr;
 use crate::ui::form::{Field, Fmt, Form};
 
 /// 这组选项占的行数。
@@ -59,15 +60,15 @@ pub(super) fn fields(prefs: &ColorPrefs) -> [Field; ROWS] {
         .unwrap_or(0);
     [
         Field::slider(
-            "颜色数",
+            tr("颜色数"),
             1.0,
             f64::from(FULL),
             1.0,
             f64::from(step_of(prefs.colors)),
             Fmt::Colors,
         ),
-        Field::check("抖动（让渐变更平滑）", prefs.dither),
-        Field::choice("PNG 压缩", &levels, level),
+        Field::check(tr("抖动（让渐变更平滑）"), prefs.dither),
+        Field::choice(tr("PNG 压缩"), &levels, level),
     ]
 }
 

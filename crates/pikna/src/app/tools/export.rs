@@ -15,6 +15,7 @@ use super::{color_rows, jpeg_rows};
 use super::{Outcome, Tool};
 use crate::config::{ColorPrefs, ExportPrefs, JpegPrefs};
 use crate::encode::{self, Format, Measured, Options};
+use crate::i18n::{tr, tr_fmt};
 use crate::picture::Picture;
 use crate::source::human_size;
 use crate::ui::form::{Button, Event, Field, Fmt, Form, Role};
@@ -214,10 +215,10 @@ fn build(
         Field::choice("", &names, selected),
     ];
     if rows.lossless.is_some() {
-        fields.push(Field::check("无损保存（不重新压缩）", prefs.lossless));
+        fields.push(Field::check(tr("无损保存（不重新压缩）"), prefs.lossless));
     }
     fields.push(Field::slider(
-        "JPG 质量",
+        tr("JPG 质量"),
         1.0,
         100.0,
         1.0,
@@ -227,22 +228,22 @@ fn build(
     fields.extend(jpeg_rows::fields(&prefs.jpeg));
     fields.extend(color_rows::fields(&prefs.colors));
     fields.extend([
-        Field::check("保留 EXIF、色彩配置与说明", prefs.keep_metadata),
+        Field::check(tr("保留 EXIF、色彩配置与说明"), prefs.keep_metadata),
         Field::input(
-            "注释",
+            tr("注释"),
             pic.meta.comment.as_deref().unwrap_or(""),
             COMMENT_CHARS,
         )
-        .with_hint("没有注释"),
-        Field::check("预览压缩后的画面", prefs.preview),
+        .with_hint(tr("没有注释")),
+        Field::check(tr("预览压缩后的画面"), prefs.preview),
         Field::lead(""),
         Field::text(""),
         Field::buttons(vec![
-            Button::new("save", "保存…", Role::Primary),
-            Button::new("cancel", "取消", Role::Cancel),
+            Button::new("save", tr("保存…"), Role::Primary),
+            Button::new("cancel", tr("取消"), Role::Cancel),
         ]),
     ]);
-    let form = Form::new("另存为", fields);
+    let form = Form::new(tr("另存为"), fields);
     let state = State {
         translucent: pic.translucent(),
         rows,
@@ -270,9 +271,9 @@ fn about(pic: &Picture) -> String {
         );
     }
     match (pic.frames.len(), pic.paged) {
-        (1, _) => format!("{w} × {h} 像素"),
-        (n, false) => format!("{w} × {h} 像素 · {n} 帧动画"),
-        (n, true) => format!("{w} × {h} 像素 · {n} 页文档"),
+        (1, _) => tr_fmt!("{w} × {h} 像素", w = w, h = h),
+        (n, false) => tr_fmt!("{w} × {h} 像素 · {n} 帧动画", w = w, h = h, n = n),
+        (n, true) => tr_fmt!("{w} × {h} 像素 · {n} 页文档", w = w, h = h, n = n),
     }
 }
 
@@ -494,9 +495,9 @@ impl State {
         match &self.done {
             Some(d) if d.setup.same_file(setup) => match &d.result {
                 Ok(m) => (self.size_lines(m, setup.limit()), false),
-                Err(why) => (format!("存不成这种格式\n{why}"), true),
+                Err(why) => (tr_fmt!("存不成这种格式\n{why}", why = why), true),
             },
-            _ => ("正在计算保存后的大小…\n ".to_string(), false),
+            _ => (tr("正在计算保存后的大小…\n ").to_string(), false),
         }
     }
 
@@ -508,19 +509,23 @@ impl State {
                 let change = (bytes as f64 - orig as f64) / orig as f64 * 100.0;
                 let o = human_size(orig);
                 if change.abs() < 1.0 {
-                    format!("与原文件（{o}）差不多大")
+                    tr_fmt!("与原文件（{o}）差不多大", o = o)
                 } else if change < 0.0 {
                     format!("比原文件（{o}）小 {:.0}%", (-change).min(99.0))
                 } else {
-                    format!("比原文件（{o}）大 {change:.0}%")
+                    tr_fmt!(
+                        "比原文件（{o}）大 {change}%",
+                        o = o,
+                        change = format!("{:.0}", change)
+                    )
                 }
             }
             None => " ".to_string(),
         };
         // 设了上限，就让人知道为了不超它把质量压到了多少；压到最低还是超了也要说
         let quality = match (measured.quality, limit) {
-            (Some(q), Some(max)) if bytes > max => format!("（质量 {q}，仍超出上限）"),
-            (Some(q), _) => format!("（质量 {q}）"),
+            (Some(q), Some(max)) if bytes > max => tr_fmt!("（质量 {q}，仍超出上限）", q = q),
+            (Some(q), _) => tr_fmt!("（质量 {q}）", q = q),
             (None, _) => String::new(),
         };
         format!("保存后  {}{quality}\n{versus}", human_size(bytes))
@@ -534,7 +539,7 @@ impl State {
         }
         let (first, second) = if setup.lossless {
             (
-                "不重新压缩，EXIF 等原样保留".to_string(),
+                tr("不重新压缩，EXIF 等原样保留").to_string(),
                 self.cut_note(setup),
             )
         } else if let Some(why) = self
@@ -542,7 +547,7 @@ impl State {
             .as_ref()
             .filter(|_| setup.format == Format::Jpeg)
         {
-            ("无法无损保存，已改为重新压缩".to_string(), why.clone())
+            (tr("无法无损保存，已改为重新压缩").to_string(), why.clone())
         } else {
             (self.format_note(setup), String::new())
         };
@@ -569,9 +574,9 @@ impl State {
             .and_then(|d| d.result.as_ref().ok())
             .and_then(|m| m.cut);
         match cut {
-            Some((w, 0)) => format!("为保持无损，宽会少 {w} 像素"),
-            Some((0, h)) => format!("为保持无损，高会少 {h} 像素"),
-            Some((w, h)) => format!("为保持无损，宽少 {w}、高少 {h} 像素"),
+            Some((w, 0)) => tr_fmt!("为保持无损，宽会少 {w} 像素", w = w),
+            Some((0, h)) => tr_fmt!("为保持无损，高会少 {h} 像素", h = h),
+            Some((w, h)) => tr_fmt!("为保持无损，宽少 {w}、高少 {h} 像素", w = w, h = h),
             None => String::new(),
         }
     }
@@ -581,13 +586,13 @@ impl State {
     fn format_note(&self, setup: &Setup) -> String {
         let format = setup.format;
         if self.pic.paged {
-            return format!(
+            return tr_fmt!(
                 "只保存当前这一页（第 {} 页）",
                 self.pic.page_number(self.frame)
             );
         }
         if self.pic.animated() && !format.animated() {
-            return format!("只保存当前这一帧（第 {} 帧）", self.frame + 1);
+            return tr_fmt!("只保存当前这一帧（第 {} 帧）", self.frame + 1);
         }
         if format == Format::Jpeg && !self.translucent {
             return String::new();
@@ -595,7 +600,7 @@ impl State {
         // PNG 减色之后只分得出“有颜色”与“全透明”：半透明的边缘要垫上底色
         if format == Format::Png && self.translucent && setup.colors.is_some_and(|c| c.colors != 0)
         {
-            return "减色后，半透明处会垫上白色".to_string();
+            return tr("减色后，半透明处会垫上白色").to_string();
         }
         format_hint(Some(format)).to_string()
     }

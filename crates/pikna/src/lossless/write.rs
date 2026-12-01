@@ -4,6 +4,7 @@ use super::bits::BitWriter;
 use super::huff::{self, Encoder, Table};
 use super::scan::ZIGZAG;
 use super::{Error, Jpeg, Result};
+use crate::i18n::tr;
 
 /// 扫描怎么组织。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -134,7 +135,7 @@ fn encode_scan(jpeg: &Jpeg, comps: &[usize], sink: &mut impl Sink) {
 
 fn put_segment(out: &mut Vec<u8>, marker: u8, body: &[u8]) -> Result<()> {
     let len =
-        u16::try_from(body.len() + 2).map_err(|_| Error::unsupported("段太长，装不进 JPEG"))?;
+        u16::try_from(body.len() + 2).map_err(|_| Error::unsupported(tr("段太长，装不进 JPEG")))?;
     out.extend([0xFF, marker]);
     out.extend(len.to_be_bytes());
     out.extend(body);
@@ -169,8 +170,8 @@ fn put_frame(out: &mut Vec<u8>, jpeg: &Jpeg) -> Result<()> {
         .flatten()
         .any(|t| t.iter().any(|&q| q > 255));
     let (width, height) = (
-        u16::try_from(jpeg.width).map_err(|_| Error::unsupported("图像太宽"))?,
-        u16::try_from(jpeg.height).map_err(|_| Error::unsupported("图像太高"))?,
+        u16::try_from(jpeg.width).map_err(|_| Error::unsupported(tr("图像太宽")))?,
+        u16::try_from(jpeg.height).map_err(|_| Error::unsupported(tr("图像太高")))?,
     );
     let mut body = vec![8];
     body.extend(height.to_be_bytes());

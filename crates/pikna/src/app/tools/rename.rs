@@ -9,6 +9,7 @@ use std::path::Path;
 
 use super::{Outcome, Tool};
 use crate::folder;
+use crate::i18n::{tr, tr_fmt};
 use crate::rename::{self, Problem};
 use crate::ui::form::{Button, Event, Field, Form, Role};
 
@@ -34,14 +35,14 @@ pub(super) struct State {
 
 pub(super) fn open(old: &str) -> Tool {
     let mut form = Form::new(
-        "重命名",
+        tr("重命名"),
         vec![
-            Field::text(&format!("原名称  {old}")),
-            Field::input("新名称", old, rename::MAX_CHARS),
+            Field::text(&tr_fmt!("原名称  {old}", old = old)),
+            Field::input(tr("新名称"), old, rename::MAX_CHARS),
             Field::lead(""),
             Field::buttons(vec![
-                Button::new("ok", "重命名", Role::Primary),
-                Button::new("cancel", "取消", Role::Cancel),
+                Button::new("ok", tr("重命名"), Role::Primary),
+                Button::new("cancel", tr("取消"), Role::Cancel),
             ]),
         ],
     );
@@ -87,7 +88,7 @@ impl State {
         let hidden =
             folder::is_supported(Path::new(&self.old)) && !folder::is_supported(Path::new(name));
         Verdict::Fine {
-            warning: hidden.then_some("扩展名不是图像格式：之后翻页时看不到它"),
+            warning: hidden.then_some(tr("扩展名不是图像格式：之后翻页时看不到它")),
         }
     }
 

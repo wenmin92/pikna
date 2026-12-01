@@ -12,6 +12,7 @@ use super::{App, DONE_FLASH, FAILED_FLASH, PROBLEM_FLASH};
 use crate::encode::{Format, Options};
 use crate::frames;
 use crate::guard;
+use crate::i18n::{tr, tr_fmt};
 use crate::jobs::Finished;
 use crate::picture::Picture;
 use crate::platform::{Answer, Request};
@@ -44,7 +45,7 @@ impl App {
         }
         if self.exporting_frames {
             self.flash(
-                "上一次导出还没完，请稍候".into(),
+                tr("上一次导出还没完，请稍候").into(),
                 Tone::Normal,
                 Some(DONE_FLASH),
             );
@@ -89,7 +90,7 @@ impl App {
         let count = pic.frames.len();
         let spawned = self.jobs.spawn("pikna-frames", move || {
             // 出了岔子（panic）也要交回结果，否则信息条会一直停在“正在导出”
-            Finished::Frames(guard::run_fallible("导出全部帧", move || {
+            Finished::Frames(guard::run_fallible(tr("导出全部帧"), move || {
                 frames::export(&pic, &parent, &stem, FORMAT, &Options::default())
                     .map(|done| done.summary(FORMAT))
             }))
@@ -97,10 +98,14 @@ impl App {
         match spawned {
             Ok(()) => {
                 self.exporting_frames = true;
-                self.flash(format!("正在导出 {count} 帧…"), Tone::Normal, None);
+                self.flash(
+                    tr_fmt!("正在导出 {count} 帧…", count = count),
+                    Tone::Normal,
+                    None,
+                );
             }
             Err(e) => self.flash(
-                format!("无法开始导出：{e}"),
+                tr_fmt!("无法开始导出：{e}", e = e),
                 Tone::Error,
                 Some(FAILED_FLASH),
             ),
@@ -114,7 +119,7 @@ impl App {
             // 句子里有文件夹名，要读一会儿，停得比一般的“已完成”久
             Ok(text) => self.flash(text, Tone::Normal, Some(PROBLEM_FLASH)),
             Err(why) => self.flash(
-                format!("无法导出全部帧：{why}"),
+                tr_fmt!("无法导出全部帧：{why}", why = why),
                 Tone::Error,
                 Some(FAILED_FLASH),
             ),

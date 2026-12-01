@@ -19,6 +19,7 @@ use rar_codec::{Archive, Entry, EntryKind, Error, SolidState};
 
 use super::slot::Slot;
 use super::{is_image_entry, names, Stamp};
+use crate::i18n::{tr, tr_fmt};
 
 /// 单个条目解压后的上限，与 ZIP 一致。
 const MAX_ENTRY: u64 = 1 << 30;
@@ -57,7 +58,7 @@ struct Engine {
 
 impl Engine {
     fn open(path: &Path) -> Result<Engine, String> {
-        let file = File::open(path).map_err(|e| format!("无法打开压缩包: {e}"))?;
+        let file = File::open(path).map_err(|e| tr_fmt!("无法打开压缩包: {e}", e = e))?;
         let len = file.metadata().map(|m| m.len()).unwrap_or(0);
         if len == 0 {
             return Err(not_rar());
@@ -65,7 +66,7 @@ impl Engine {
         // SAFETY: 只读映射。压缩包在查看期间被别的程序截短时，读到映射之外的页会出错——这是内存映射
         // 固有的风险（字体文件也是同样的取舍）；Windows 上被映射着的文件本来就不允许截短，
         // 而且映射只在解码忙的时候开着。
-        let map = unsafe { Mmap::map(&file) }.map_err(|e| format!("无法读取压缩包: {e}"))?;
+        let map = unsafe { Mmap::map(&file) }.map_err(|e| tr_fmt!("无法读取压缩包: {e}", e = e))?;
         // SAFETY: 这段字节只借给同一个 `Engine` 里的 `Archive`：映射的地址在 `Mmap` 存活期间不变，
         // 而 `Engine` 的字段顺序保证 `Archive` 先于 `Mmap` 释放；这个 `'static` 引用不会交给任何别处。
         let bytes: &'static [u8] = unsafe { std::slice::from_raw_parts(map.as_ptr(), map.len()) };
@@ -89,9 +90,9 @@ impl Opened {
     pub fn read(&self, name: &str) -> Result<Vec<u8>, String> {
         let item = self
             .find(name)
-            .ok_or_else(|| format!("压缩包里找不到 {name}"))?;
+            .ok_or_else(|| tr_fmt!("压缩包里找不到 {name}", name = name))?;
         if item.size.is_some_and(|n| n > MAX_ENTRY) {
-            return Err(format!("{name} 太大，无法打开"));
+            return Err(tr_fmt!("{name} 太大，无法打开", name = name));
         }
         let mut work = self.work();
         if work.engine.is_none() {
@@ -102,7 +103,7 @@ impl Opened {
             work.engine = Some(engine);
         }
         let Some(engine) = work.engine.as_ref() else {
-            return Err("解压器没有准备好".into());
+            return Err(tr("解压器没有准备好").into());
         };
         // 清单是按打开时的文件建的；文件在这之后被换掉的话，下标指向的就不是这个名字了
         let current = engine
@@ -111,12 +112,12 @@ impl Opened {
             .get(item.index)
             .filter(|entry| display_name(entry) == item.name);
         if current.is_none() {
-            return Err("压缩包刚刚被改动过，请重新打开".into());
+            return Err(tr("压缩包刚刚被改动过，请重新打开").into());
         }
         engine
             .archive
             .extract_at(item.index)
-            .ok_or_else(|| "压缩包的条目表与清单对不上".to_string())?
+            .ok_or_else(|| tr("压缩包的条目表与清单对不上").to_string())?
             .map_err(|e| explain(&e))
     }
 
@@ -214,23 +215,23 @@ fn display_name(entry: &Entry<'_>) -> String {
 }
 
 fn not_rar() -> String {
-    "不是有效的 RAR 文件，或文件不完整".into()
+    tr("不是有效的 RAR 文件，或文件不完整").into()
 }
 
 /// 解码器的错误翻成人话。
 fn explain(error: &Error) -> String {
     match error {
-        Error::Truncated => "压缩包不完整，可能没有下载完".into(),
+        Error::Truncated => tr("压缩包不完整，可能没有下载完").into(),
         Error::BadMagic => not_rar(),
-        Error::Malformed(_) => "压缩包已损坏".into(),
-        Error::BadCrc(_) => "压缩包已损坏（数据校验没有通过）".into(),
+        Error::Malformed(_) => tr("压缩包已损坏").into(),
+        Error::BadCrc(_) => tr("压缩包已损坏（数据校验没有通过）").into(),
         Error::Unsupported(what) => match *what {
-            "encrypted payload" | "encrypted headers" => "压缩包有密码保护，暂不支持".into(),
-            "member spans volumes" => "这张图跨分卷存放，暂不支持分卷压缩包".into(),
-            "RAR 2.x compression" => "压缩包用了 RAR 2.x 的老压缩方式，暂不支持".into(),
-            "RAR 7.x compression" => "压缩包用了 RAR 7 的新压缩方式，暂不支持".into(),
-            "dictionary too large" => "压缩包的字典太大，暂不支持".into(),
-            other => format!("压缩包用了暂不支持的功能（{other}）"),
+            "encrypted payload" | "encrypted headers" => tr("压缩包有密码保护，暂不支持").into(),
+            "member spans volumes" => tr("这张图跨分卷存放，暂不支持分卷压缩包").into(),
+            "RAR 2.x compression" => tr("压缩包用了 RAR 2.x 的老压缩方式，暂不支持").into(),
+            "RAR 7.x compression" => tr("压缩包用了 RAR 7 的新压缩方式，暂不支持").into(),
+            "dictionary too large" => tr("压缩包的字典太大，暂不支持").into(),
+            other => tr_fmt!("压缩包用了暂不支持的功能（{other}）", other = other),
         },
     }
 }

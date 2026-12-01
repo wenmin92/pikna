@@ -8,6 +8,7 @@
 
 use super::{bad, finish, truncated};
 use crate::codec::{check_size, Decoded, Error};
+use crate::i18n::tr;
 
 const NAME: &str = "MSP";
 
@@ -30,12 +31,14 @@ fn le16(data: &[u8], at: usize) -> usize {
 fn unpack_row(packed: &[u8], out: &mut [u8]) -> Result<(), Error> {
     let (mut at, mut n) = (0, 0);
     while n < out.len() {
-        let control = *packed.get(at).ok_or_else(|| bad(NAME, "一行的数据不够"))?;
+        let control = *packed
+            .get(at)
+            .ok_or_else(|| bad(NAME, tr("一行的数据不够")))?;
         at += 1;
         let count = if control == 0 {
             let run = packed
                 .get(at..at + 2)
-                .ok_or_else(|| bad(NAME, "一行的数据不够"))?;
+                .ok_or_else(|| bad(NAME, tr("一行的数据不够")))?;
             at += 2;
             let count = usize::from(run[0]);
             let take = count.min(out.len() - n);
@@ -45,7 +48,7 @@ fn unpack_row(packed: &[u8], out: &mut [u8]) -> Result<(), Error> {
             let count = usize::from(control);
             let literal = packed
                 .get(at..at + count)
-                .ok_or_else(|| bad(NAME, "一行的数据不够"))?;
+                .ok_or_else(|| bad(NAME, tr("一行的数据不够")))?;
             let take = count.min(out.len() - n);
             out[n..n + take].copy_from_slice(&literal[..take]);
             at += count;

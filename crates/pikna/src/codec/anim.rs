@@ -5,6 +5,7 @@ use std::time::Duration;
 use pikna_raster::Bitmap;
 
 use super::{check_size, Decoded, Error, Frame};
+use crate::i18n::tr_fmt;
 
 /// 一段动画的全部帧（含缩放金字塔，约为位图的 4/3）可占用的内存上限。
 const BUDGET_BYTES: usize = 256 << 20;
@@ -18,7 +19,11 @@ pub const MAX_CANVAS_PIXELS: usize = 1 << 25;
 pub fn check_canvas(w: usize, h: usize) -> Result<(), Error> {
     check_size(w, h)?;
     if w * h > MAX_CANVAS_PIXELS {
-        return Err(Error::Failed(format!("动画画布 {w}×{h} 过大")));
+        return Err(Error::Failed(tr_fmt!(
+            "动画画布 {w}×{h} 过大",
+            w = w,
+            h = h
+        )));
     }
     Ok(())
 }
@@ -61,7 +66,7 @@ impl Sink {
     pub fn push(&mut self, bmp: Bitmap, delay_ms: u32) -> bool {
         let cost = bmp.px.len() * 16 / 3;
         if !self.frames.is_empty() && self.used + cost > self.budget {
-            self.note = Some(format!("动画过大，仅载入前 {} 帧", self.frames.len()));
+            self.note = Some(tr_fmt!("动画过大，仅载入前 {} 帧", self.frames.len()));
             return false;
         }
         self.used += cost;
@@ -74,7 +79,7 @@ impl Sink {
 
     /// 后续帧损坏或文件被截断：保留已解出的帧并给出提示。
     pub fn mark_incomplete(&mut self) {
-        self.note = Some(format!("文件不完整，仅载入前 {} 帧", self.frames.len()));
+        self.note = Some(tr_fmt!("文件不完整，仅载入前 {} 帧", self.frames.len()));
     }
 
     pub fn finish(self, format: &'static str) -> Option<Decoded> {

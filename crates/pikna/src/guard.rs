@@ -12,6 +12,7 @@
 //! [`install_hook`] 装上之后，被兜住的 panic 不再往 stderr 打印（它不是“崩溃”），而是把
 //! 发生的位置附在错误信息里，方便反馈问题；没被兜住的照旧交给原来的钩子。
 
+use crate::i18n::{tr, tr_fmt};
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::panic::{self, AssertUnwindSafe};
@@ -70,12 +71,17 @@ fn describe(what: &str, payload: &(dyn Any + Send)) -> String {
         .downcast_ref::<&str>()
         .copied()
         .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("原因不明");
+        .unwrap_or(tr("原因不明"));
     let at = WHERE
         .with(|w| w.borrow_mut().take())
         .map(|at| format!("（{at}）"))
         .unwrap_or_default();
-    format!("{what}过程中程序内部出错：{reason}{at}")
+    tr_fmt!(
+        "{what}过程中程序内部出错：{reason}{at}",
+        what = what,
+        reason = reason,
+        at = at
+    )
 }
 
 /// 源文件路径缩短到有用的部分：第三方库的路径是 `…/registry/src/<索引>/<库名-版本>/src/…`，

@@ -34,6 +34,7 @@ use pikna_raster::Bitmap;
 
 use super::icc::MAX_PROFILE;
 use super::{check_size, is_raw_ext, Decoded};
+use crate::i18n::{tr, tr_fmt};
 use crate::platform::com::Apartment;
 
 thread_local! {
@@ -248,28 +249,28 @@ unsafe fn read_u16(reader: &IWICMetadataQueryReader, name: PCWSTR) -> Option<u16
 /// 把系统的错误码翻译成给用户看的话；认不出的附上系统描述与十六进制码。
 fn describe(code: HRESULT, ext: Option<&str>, detail: &str) -> String {
     match code {
-        WINCODEC_ERR_UNKNOWNIMAGEFORMAT => "无法识别的图像格式".into(),
+        WINCODEC_ERR_UNKNOWNIMAGEFORMAT => tr("无法识别的图像格式").into(),
         WINCODEC_ERR_COMPONENTNOTFOUND => unrecognized(ext),
         NO_VIDEO_CODEC => missing_video_codec(ext),
         WINCODEC_ERR_BADIMAGE
         | WINCODEC_ERR_BADHEADER
         | WINCODEC_ERR_BADSTREAMDATA
         | WINCODEC_ERR_FRAMEMISSING
-        | WINCODEC_ERR_STREAMREAD => "文件已损坏或不完整".into(),
+        | WINCODEC_ERR_STREAMREAD => tr("文件已损坏或不完整").into(),
         // 容器解码器接手了这个文件却起不来：常见于被截断的 CR3 等 ISO 容器
         WINCODEC_ERR_COMPONENTINITIALIZEFAILURE => {
-            "系统解码器无法打开该文件（文件可能已损坏）".into()
+            tr("系统解码器无法打开该文件（文件可能已损坏）").into()
         }
-        WINCODEC_ERR_IMAGESIZEOUTOFRANGE => "图像尺寸过大".into(),
+        WINCODEC_ERR_IMAGESIZEOUTOFRANGE => tr("图像尺寸过大").into(),
         WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT | WINCODEC_ERR_UNSUPPORTEDOPERATION => {
-            "系统解码器不支持该图像的像素格式".into()
+            tr("系统解码器不支持该图像的像素格式").into()
         }
-        FILE_NOT_FOUND | PATH_NOT_FOUND => "找不到文件".into(),
-        ACCESS_DENIED => "没有权限读取文件".into(),
-        _ => format!(
-            "系统解码器失败: {} (0x{:08X})",
+        FILE_NOT_FOUND | PATH_NOT_FOUND => tr("找不到文件").into(),
+        ACCESS_DENIED => tr("没有权限读取文件").into(),
+        _ => tr_fmt!(
+            "系统解码器失败: {} (0x{})",
             detail.trim(),
-            code.0 as u32
+            format!("{:08X}", code.0 as u32)
         ),
     }
 }
@@ -278,12 +279,12 @@ fn describe(code: HRESULT, ext: Option<&str>, detail: &str) -> String {
 fn missing_video_codec(ext: Option<&str>) -> String {
     match ext {
         Some("heic" | "heif" | "hif") => {
-            "系统缺少 HEVC 解码器：请在 Microsoft Store 安装“HEVC 视频扩展”".into()
+            tr("系统缺少 HEVC 解码器：请在 Microsoft Store 安装“HEVC 视频扩展”").into()
         }
         Some("avif" | "avifs") => {
-            "系统缺少 AV1 解码器：请在 Microsoft Store 安装“AV1 视频扩展”".into()
+            tr("系统缺少 AV1 解码器：请在 Microsoft Store 安装“AV1 视频扩展”").into()
         }
-        _ => "系统缺少解码该图像所需的组件".into(),
+        _ => tr("系统缺少解码该图像所需的组件").into(),
     }
 }
 
@@ -292,15 +293,18 @@ fn missing_video_codec(ext: Option<&str>) -> String {
 fn unrecognized(ext: Option<&str>) -> String {
     let hint = match ext {
         Some("heic" | "heif" | "hif") => {
-            "HEIC 需要 Microsoft Store 的“HEIF 图像扩展”和“HEVC 视频扩展”"
+            tr("HEIC 需要 Microsoft Store 的“HEIF 图像扩展”和“HEVC 视频扩展”")
         }
-        Some("avif" | "avifs") => "AVIF 需要 Microsoft Store 的“HEIF 图像扩展”和“AV1 视频扩展”",
+        Some("avif" | "avifs") => tr("AVIF 需要 Microsoft Store 的“HEIF 图像扩展”和“AV1 视频扩展”"),
         Some(e) if is_raw_ext(e) => {
-            "相机原片需要 Microsoft Store 的“RAW 图像扩展”或相机厂商的 WIC 编解码器"
+            tr("相机原片需要 Microsoft Store 的“RAW 图像扩展”或相机厂商的 WIC 编解码器")
         }
-        _ => return "无法识别的图像格式".into(),
+        _ => return tr("无法识别的图像格式").into(),
     };
-    format!("无法识别：文件不是有效图像，或系统缺少解码组件（{hint}）")
+    tr_fmt!(
+        "无法识别：文件不是有效图像，或系统缺少解码组件（{hint}）",
+        hint = hint
+    )
 }
 
 #[cfg(test)]

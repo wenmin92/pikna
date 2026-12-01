@@ -25,6 +25,7 @@ use super::render::Renderer;
 use super::samples::{Ase, Chunk};
 use crate::codec::fixture_tests::still;
 use crate::codec::{decode_hint, png};
+use crate::i18n::{tr, tr_fmt};
 
 fn fixtures_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/aseprite")
@@ -38,9 +39,12 @@ fn channels(p: u32) -> [u8; 4] {
 /// 两张图差几个像素（预乘后逐位比），以及第一个不同的位置；尺寸不同就是错误。
 fn differences(ours: &Bitmap, theirs: &Bitmap) -> Result<(usize, (usize, usize)), String> {
     if (ours.w, ours.h) != (theirs.w, theirs.h) {
-        return Err(format!(
+        return Err(tr_fmt!(
             "尺寸 {}×{} 与 Aseprite 的 {}×{} 不同",
-            ours.w, ours.h, theirs.w, theirs.h
+            ours.w,
+            ours.h,
+            theirs.w,
+            theirs.h
         ));
     }
     let (mut count, mut first) = (0, None);
@@ -279,15 +283,15 @@ fn pack_blend(refs: &BlendReferences) -> Vec<u8> {
 
 fn unpack_blend(data: &[u8]) -> Result<BlendReferences, String> {
     if data.len() < 7 || &data[..4] != BLEND_MAGIC {
-        return Err("魔数不对".into());
+        return Err(tr("魔数不对").into());
     }
     let count = usize::from(u16::from_le_bytes([data[4], data[5]]));
     let modes = usize::from(data[6]);
     let pixels = |from: usize, n: usize| -> Result<Vec<Rgba>, String> {
-        let bytes = data.get(from..from + n * 4).ok_or("参考包被截断了")?;
+        let bytes = data.get(from..from + n * 4).ok_or(tr("参考包被截断了"))?;
         Ok(bytes.as_chunks::<4>().0.to_vec())
     };
-    let inputs = data.get(7..7 + count * 8).ok_or("参考包被截断了")?;
+    let inputs = data.get(7..7 + count * 8).ok_or(tr("参考包被截断了"))?;
     let (mut backdrop, mut source) = (Vec::new(), Vec::new());
     for pair in inputs.chunks_exact(8) {
         backdrop.push([pair[0], pair[1], pair[2], pair[3]]);
@@ -312,8 +316,8 @@ fn blend_row(mode: u16, backdrop: &[Rgba], source: &[Rgba]) -> Vec<Rgba> {
         .frame(
             100,
             vec![
-                Chunk::layer(3, 0, 0, 0, 255, "底", None),
-                Chunk::layer(3, 0, 0, mode, 255, "上", None),
+                Chunk::layer(3, 0, 0, 0, 255, tr("底"), None),
+                Chunk::layer(3, 0, 0, mode, 255, tr("上"), None),
                 Chunk::cel(0, 0, 0, 255, 0, (width, 1), &bytes(backdrop), true),
                 Chunk::cel(1, 0, 0, 255, 0, (width, 1), &bytes(source), true),
             ],

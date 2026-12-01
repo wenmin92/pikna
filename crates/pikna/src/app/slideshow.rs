@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use super::{App, DONE_FLASH};
 use crate::config::{DEFAULT_SLIDESHOW_INTERVAL, DEFAULT_SLIDESHOW_LOOP};
+use crate::i18n::{tr, tr_fmt};
 use crate::ui::overlay::Tone;
 
 /// 正在播放的幻灯片。
@@ -118,7 +119,7 @@ impl App {
         }
         if self.has_unsaved() || self.tool.is_some() {
             self.flash(
-                "有未保存的修改：先保存或撤销，再放幻灯片".into(),
+                tr("有未保存的修改：先保存或撤销，再放幻灯片").into(),
                 Tone::Normal,
                 Some(DONE_FLASH),
             );
@@ -140,7 +141,7 @@ impl App {
         if self.wanted.is_none() {
             show.shown(Instant::now());
         }
-        let text = format!("幻灯片：每 {} 秒换一张", seconds_text(show.interval()));
+        let text = tr_fmt!("幻灯片：每 {} 秒换一张", seconds_text(show.interval()));
         self.slideshow = Some(show);
         self.flash(text, Tone::Normal, Some(DONE_FLASH));
     }
@@ -153,7 +154,7 @@ impl App {
         if show.entered_fullscreen() && self.fullscreen {
             self.toggle_fullscreen();
         }
-        self.flash("幻灯片已停止".into(), Tone::Normal, Some(DONE_FLASH));
+        self.flash(tr("幻灯片已停止").into(), Tone::Normal, Some(DONE_FLASH));
     }
 
     /// 下一次翻页的时刻（没在放，或这一张还没显示出来，就没有）。

@@ -10,6 +10,7 @@ use pikna_raster::{Bitmap, Pyramid};
 
 use crate::cache::stamp_of;
 use crate::codec::{self, Decoded, DocPage, Vector};
+use crate::i18n::{tr, tr_fmt};
 use crate::meta::Metadata;
 use crate::origin::Origin;
 use crate::source::Source;
@@ -53,9 +54,9 @@ pub struct Picture {
 /// 多张里的每一张叫什么：动画的“帧”，文档（多页 TIFF）的“页”。
 pub fn frame_word(paged: bool) -> &'static str {
     if paged {
-        "页"
+        tr("页")
     } else {
-        "帧"
+        tr("帧")
     }
 }
 
@@ -109,13 +110,13 @@ impl Picture {
             info.push_str(&format!(" · {} {}", frames.len(), frame_word(paged)));
         }
         if let Some(doc) = doc {
-            info.push_str(&format!(" · 第 {} / {} 页", doc.index + 1, doc.count));
+            info.push_str(&tr_fmt!(" · 第 {} / {} 页", doc.index + 1, doc.count));
         }
         if let Some(note) = &note {
             info.push_str(&format!(" · {note}"));
         }
         if edited {
-            info.push_str(" · 已编辑");
+            info.push_str(tr(" · 已编辑"));
         }
         let frames: Vec<PicFrame> = frames
             .into_iter()

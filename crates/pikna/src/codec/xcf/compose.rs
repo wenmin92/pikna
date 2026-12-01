@@ -17,6 +17,7 @@ use super::doc::{Body, Doc, Node, Rect};
 use super::modes::{Composite, Op, Space, Spec};
 use super::pixels::{load_mask, load_patch, Patch};
 use super::read::{bad, Res};
+use crate::i18n::tr;
 
 type Rgb = [f32; 3];
 
@@ -700,7 +701,7 @@ fn work_of(nodes: &[Node], canvas: &Rect) -> u64 {
 pub(super) fn render(doc: &Doc) -> Res<(Vec<u32>, bool, bool)> {
     let canvas = Rect::new(0, 0, doc.w, doc.h);
     if work_of(&doc.roots, &canvas) > MAX_WORK {
-        return Err(bad("图层太多太大，合成量超出上限"));
+        return Err(bad(tr("图层太多太大，合成量超出上限")));
     }
     let width = doc.w;
     let rows = band_rows(width);

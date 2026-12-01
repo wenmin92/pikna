@@ -7,6 +7,9 @@
 //! 借外部命令的两个平台要等命令跑完（见 [`IN_BACKGROUND`]）。
 //! 命令行与脚本都是纯函数，在任何平台上都能测试。
 
+#[cfg(any(all(not(windows), not(target_os = "macos")), test))]
+use crate::i18n::tr;
+use crate::i18n::tr_fmt;
 use std::path::Path;
 
 /// 调用 [`show`] 该不该放进后台线程：Windows 上当场叫出窗口就返回，要在界面线程上做；
@@ -29,11 +32,13 @@ fn macos_script(path: &Path) -> String {
 #[cfg(any(all(not(windows), not(target_os = "macos")), test))]
 fn explain_dbus(why: &str) -> String {
     if why.starts_with("无法启动") {
-        format!("{why}。这要靠 dbus-send 命令（Linux 上请安装 dbus 工具，例如 sudo apt install dbus-bin）")
+        tr_fmt!("{why}。这要靠 dbus-send 命令（Linux 上请安装 dbus 工具，例如 sudo apt install dbus-bin）", why = why)
     } else if why.contains("ServiceUnknown") || why.contains("NameHasNoOwner") {
-        "没有找到支持“属性”的文件管理器：它得提供 D-Bus 接口 org.freedesktop.FileManager1\
-         （Nautilus、Dolphin、Nemo、Thunar 都有）"
-            .to_string()
+        tr(
+            "没有找到支持“属性”的文件管理器：它得提供 D-Bus 接口 org.freedesktop.FileManager1\
+         （Nautilus、Dolphin、Nemo、Thunar 都有）",
+        )
+        .to_string()
     } else {
         why.to_string()
     }
@@ -45,7 +50,7 @@ pub fn show(owner: usize, path: &Path) -> Result<(), String> {
     let full = std::path::absolute(path)
         .map_err(|e| format!("无法确定 {} 的完整路径：{e}", path.display()))?;
     if !full.exists() {
-        return Err(format!("找不到 {}", full.display()));
+        return Err(tr_fmt!("找不到 {}", full.display()));
     }
     sys::show(owner, &full)
 }
@@ -60,6 +65,7 @@ mod sys {
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
+    use crate::i18n::tr_fmt;
     use crate::platform::com::Apartment;
     use crate::platform::{wide, wide_path};
 
@@ -83,7 +89,7 @@ mod sys {
         if ok {
             Ok(())
         } else {
-            Err(format!(
+            Err(tr_fmt!(
                 "系统没有打开属性窗口：{}",
                 std::io::Error::last_os_error()
             ))

@@ -113,6 +113,7 @@ pub use tile::{Tile, Vector};
 /// 单张图像像素数上限，防止损坏文件申请超大内存（约 2.7 亿像素）。
 pub(crate) const MAX_PIXELS: usize = 1 << 28;
 
+use crate::i18n::{tr, tr_fmt};
 /// 本进程是不是被主进程拉起来替它做一件有风险的活（见 [`isolated`]）：是就做完，返回退出码；
 /// 不是返回 `None`，照常启动。
 #[cfg(feature = "isolated")]
@@ -210,7 +211,7 @@ impl Error {
     pub(crate) fn reason(&self) -> &str {
         match self {
             Error::Failed(text) => text,
-            Error::Unrecognized => "不是能识别的图像",
+            Error::Unrecognized => tr("不是能识别的图像"),
         }
     }
 }
@@ -234,16 +235,16 @@ pub(crate) fn check_size(w: usize, h: usize) -> Result<(), Error> {
 /// [`check_size`] 的内核：可用内存由调用方给，方便测试。
 fn check_size_within(w: usize, h: usize, available: Option<u64>) -> Result<(), Error> {
     if w == 0 || h == 0 {
-        return Err(Error::Failed("图像尺寸为 0".into()));
+        return Err(Error::Failed(tr("图像尺寸为 0").into()));
     }
     let pixels = w
         .checked_mul(h)
         .filter(|&n| n <= MAX_PIXELS)
-        .ok_or_else(|| Error::Failed("图像尺寸过大".into()))?;
+        .ok_or_else(|| Error::Failed(tr("图像尺寸过大").into()))?;
     memory::check(
         pixels as u64 * memory::DECODE_BYTES_PER_PIXEL,
         available,
-        &format!("打开这张 {w}×{h} 的图"),
+        &tr_fmt!("打开这张 {w}×{h} 的图", w = w, h = h),
     )
     .map_err(Error::Failed)
 }
@@ -252,7 +253,7 @@ fn check_size_within(w: usize, h: usize, available: Option<u64>) -> Result<(), E
 pub(crate) fn check(w: usize, h: usize, channels: usize, len: usize) -> Result<(), Error> {
     check_size(w, h)?;
     if len < w * h * channels {
-        return Err(Error::Failed("解码数据不完整".into()));
+        return Err(Error::Failed(tr("解码数据不完整").into()));
     }
     Ok(())
 }
@@ -792,7 +793,7 @@ fn system(path: &Path) -> Result<Decoded, String> {
         .and_then(|e| e.to_str())
         .map(str::to_ascii_lowercase);
     if !ext.as_deref().is_some_and(|e| HEIF_EXTS.contains(&e)) {
-        return Err("无法识别的图像格式".into());
+        return Err(tr("无法识别的图像格式").into());
     }
     let data = read_file(path)?;
     system_bytes(&data, ext.as_deref())
@@ -808,7 +809,7 @@ fn system_bytes(data: &[u8], ext: Option<&str>) -> Result<Decoded, String> {
 fn system_bytes(data: &[u8], _ext: Option<&str>) -> Result<Decoded, String> {
     match heif_codec(data) {
         Some(codec) => system_heif(data, codec),
-        None => Err("无法识别的图像格式".into()),
+        None => Err(tr("无法识别的图像格式").into()),
     }
 }
 
@@ -905,9 +906,9 @@ fn read_file(path: &Path) -> Result<Vec<u8>, String> {
 /// [`read_file`] 的内核：可用内存由调用方给，方便测试。
 fn read_file_within(path: &Path, available: Option<u64>) -> Result<Vec<u8>, String> {
     if let Ok(meta) = std::fs::metadata(path) {
-        memory::check(meta.len(), available, "读入这个文件")?;
+        memory::check(meta.len(), available, tr("读入这个文件"))?;
     }
-    std::fs::read(path).map_err(|e| format!("读取失败: {e}"))
+    std::fs::read(path).map_err(|e| tr_fmt!("读取失败: {e}", e = e))
 }
 
 /// 路径的小写扩展名。
@@ -1025,7 +1026,7 @@ pub fn first_frame(decoded: Decoded) -> Result<Bitmap, String> {
         .into_iter()
         .next()
         .map(|frame| frame.bmp)
-        .ok_or_else(|| "图里没有画面".to_string())
+        .ok_or_else(|| tr("图里没有画面").to_string())
 }
 
 /// 这个扩展名的文件可能分页：只有 PDF、AI、TIFF 与 DCX 有“页”，别的格式（一张图、一段动画）不必去数。
@@ -1089,7 +1090,7 @@ fn decode_page(data: &[u8], ext: Option<&str>, page: usize) -> Result<Decoded, S
         }
         _ => {
             let _ = page;
-            Err("这个文件不是分页的文档".into())
+            Err(tr("这个文件不是分页的文档").into())
         }
     }
 }

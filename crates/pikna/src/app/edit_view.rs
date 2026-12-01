@@ -22,6 +22,7 @@ use winit::window::CursorIcon;
 use super::tools::Tool;
 use super::{App, Drag, DONE_FLASH};
 use crate::compare::{self, Base, Compare};
+use crate::i18n::{tr, tr_fmt};
 use crate::picture::Picture;
 use crate::ui::canvas::Canvas;
 use crate::ui::form;
@@ -99,11 +100,11 @@ impl App {
         self.chrome.set_pinned(true);
         self.sync_frame();
         let leave = match self.keymap.hint(Action::EditView) {
-            Some(key) => format!("{key} 或 Esc 退出"),
-            None => "Esc 退出".to_string(),
+            Some(key) => tr_fmt!("{key} 或 Esc 退出", key = key),
+            None => tr("Esc 退出").to_string(),
         };
         self.flash(
-            format!("编辑视图：{leave}"),
+            tr_fmt!("编辑视图：{leave}", leave = leave),
             Tone::Normal,
             Some(ENTER_FLASH),
         );
@@ -133,7 +134,7 @@ impl App {
         if self.tool.is_some() {
             self.make_room_for_tool();
         }
-        self.flash("已回到看图".into(), Tone::Normal, Some(DONE_FLASH));
+        self.flash(tr("已回到看图").into(), Tone::Normal, Some(DONE_FLASH));
         self.request_redraw();
         true
     }
@@ -294,26 +295,26 @@ impl EditState {
     /// 写成一句话，各段用“ · ”隔开；总有第一段（改没改），后面几段有才写。
     pub(super) fn text(self) -> String {
         let first = if self.busy {
-            "正在处理…"
+            tr("正在处理…")
         } else if self.dirty {
-            "有未保存的修改"
+            tr("有未保存的修改")
         } else if self.undo > 0 {
-            "改动已保存"
+            tr("改动已保存")
         } else {
-            "未改动"
+            tr("未改动")
         };
         let mut parts = vec![first.to_string()];
         if self.undo > 0 {
-            parts.push(format!("可撤销 {} 步", self.undo));
+            parts.push(tr_fmt!("可撤销 {} 步", self.undo));
         }
         if self.redo > 0 {
-            parts.push(format!("可重做 {} 步", self.redo));
+            parts.push(tr_fmt!("可重做 {} 步", self.redo));
         }
         match self.compare {
             Compare::After => {}
-            Compare::Original => parts.push(format!("对比：{}", self.base.other_name())),
-            Compare::Split => parts.push("对比：分屏".to_string()),
-            Compare::Difference => parts.push("对比：差异".to_string()),
+            Compare::Original => parts.push(tr_fmt!("对比：{}", self.base.other_name())),
+            Compare::Split => parts.push(tr("对比：分屏").to_string()),
+            Compare::Difference => parts.push(tr("对比：差异").to_string()),
         }
         parts.join(" · ")
     }
@@ -457,7 +458,7 @@ pub(super) fn paint_marks(c: &mut Canvas, text: &mut Text, em: u32, marks: &Mark
         }
         Compare::Difference => {
             let room = marks.field.width - 2 * margin;
-            let label = format!("差异 ×{}", marks.gain);
+            let label = tr_fmt!("差异 ×{}", marks.gain);
             if let Some(label) = fit_label(text, em, &label, room) {
                 overlay::chip(c, text, em, margin, top, &label);
             }

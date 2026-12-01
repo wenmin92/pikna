@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use super::{enabled_families, Family, OPEN_WITH_ONLY};
+use crate::i18n::{tr, tr_fmt};
 use crate::platform::appicon;
 
 /// 桌面入口文件的名字，同时也是它在默认程序表里的 id。
@@ -62,9 +63,12 @@ impl Layout {
             if let Some(dir) = var(name).map(PathBuf::from).filter(|dir| dir.is_absolute()) {
                 return Ok(dir);
             }
-            let home = home
-                .as_ref()
-                .ok_or_else(|| format!("找不到存放文件的位置：{name} 与 HOME 都没有可用的值"))?;
+            let home = home.as_ref().ok_or_else(|| {
+                tr_fmt!(
+                    "找不到存放文件的位置：{name} 与 HOME 都没有可用的值",
+                    name = name
+                )
+            })?;
             Ok(fallback
                 .iter()
                 .fold(home.clone(), |dir, part| dir.join(part)))
@@ -107,12 +111,12 @@ fn exec_arg(arg: &str) -> String {
 fn desktop_entry(exe: &Path, mimes: &[&str]) -> Result<String, String> {
     let exe = exe
         .to_str()
-        .ok_or("程序所在的路径不是合法的文字，没法写进桌面入口文件")?;
+        .ok_or(tr("程序所在的路径不是合法的文字，没法写进桌面入口文件"))?;
     if exe.contains(['\n', '\r']) {
-        return Err("程序所在的路径里有换行，没法写进桌面入口文件".into());
+        return Err(tr("程序所在的路径里有换行，没法写进桌面入口文件").into());
     }
     let mime_list: String = mimes.iter().map(|m| format!("{m};")).collect();
-    Ok(format!(
+    Ok(tr_fmt!(
         "[Desktop Entry]\n\
          Type=Application\n\
          Name=pikna\n\
@@ -130,8 +134,9 @@ fn desktop_entry(exe: &Path, mimes: &[&str]) -> Result<String, String> {
          Categories=Graphics;Viewer;\n\
          MimeType={mime_list}\n",
         exec = exec_arg(exe),
-        // TryExec 指向的文件没了，桌面环境就会把这个入口藏起来：删了程序不会留下点不开的菜单项
         try_exec = exe.replace('\\', "\\\\"),
+        ICON_NAME = ICON_NAME,
+        mime_list = mime_list
     ))
 }
 
@@ -245,9 +250,9 @@ fn describe(what: &str, path: &Path, e: &io::Error) -> String {
 
 fn write_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).map_err(|e| describe("无法创建目录", dir, &e))?;
+        fs::create_dir_all(dir).map_err(|e| describe(tr("无法创建目录"), dir, &e))?;
     }
-    fs::write(path, bytes).map_err(|e| describe("无法写入", path, &e))
+    fs::write(path, bytes).map_err(|e| describe(tr("无法写入"), path, &e))
 }
 
 /// 读文本文件；还没有这个文件就当空的。
@@ -255,7 +260,7 @@ fn read_or_empty(path: &Path) -> Result<String, String> {
     match fs::read_to_string(path) {
         Ok(text) => Ok(text),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(String::new()),
-        Err(e) => Err(describe("无法读取", path, &e)),
+        Err(e) => Err(describe(tr("无法读取"), path, &e)),
     }
 }
 
@@ -263,7 +268,7 @@ fn remove_if_exists(path: &Path) -> Result<(), String> {
     match fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(describe("无法删除", path, &e)),
+        Err(e) => Err(describe(tr("无法删除"), path, &e)),
     }
 }
 
@@ -340,10 +345,7 @@ pub fn register(exe: &Path) -> Result<String, String> {
     let open_with = if open_with.is_empty() {
         String::new()
     } else {
-        format!(
-            "只列进“打开方式”、没有改默认：{}（pikna 只把 PDF 一页页画成位图、EPS 里存的预览图，当预览用）\n",
-            open_with.join(" ")
-        )
+        tr_fmt!("只列进“打开方式”、没有改默认：{}（pikna 只把 PDF 一页页画成位图、EPS 里存的预览图，当预览用）\n", open_with.join(" "))
     };
     Ok(format!(
         "已把 pikna 设为默认看图软件（只改了你自己的文件，没有动系统）。\n\
@@ -366,7 +368,7 @@ pub fn unregister() -> Result<String, String> {
     let layout = real_layout()?;
     unregister_in(&layout)?;
     refresh(&layout);
-    Ok("已撤销 pikna 的默认程序登记，原来的默认程序已恢复。\n".into())
+    Ok(tr("已撤销 pikna 的默认程序登记，原来的默认程序已恢复。\n").into())
 }
 
 #[cfg(test)]

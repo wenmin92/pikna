@@ -15,6 +15,7 @@ use std::time::Duration;
 use super::sheet::Scroll;
 use super::App;
 use crate::guide;
+use crate::i18n::{tr, tr_fmt};
 use crate::keymap::Keymap;
 use crate::sheet::Sheet;
 use crate::ui::canvas::Canvas;
@@ -128,10 +129,10 @@ impl App {
         }
         self.toggle_help();
         let again = self.keymap.hint(Action::Help).map_or_else(
-            || "到右键菜单里再看".to_string(),
-            |key| format!("按 {key} 再看"),
+            || tr("到右键菜单里再看").to_string(),
+            |key| tr_fmt!("按 {key} 再看", key = key),
         );
-        let text = format!("左边是操作一览：Esc 关闭，{again}");
+        let text = tr_fmt!("左边是操作一览：Esc 关闭，{again}", again = again);
         if let Some(view) = &mut self.help {
             view.welcome = Some(text.clone());
         }

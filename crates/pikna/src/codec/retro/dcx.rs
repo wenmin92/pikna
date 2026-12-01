@@ -6,6 +6,7 @@
 
 use super::{bad, pcx, truncated};
 use crate::codec::{Decoded, DocPage, Error};
+use crate::i18n::{tr, tr_fmt};
 
 const NAME: &str = "DCX";
 
@@ -31,7 +32,7 @@ fn pages(data: &[u8]) -> Result<Vec<&[u8]>, Error> {
         starts.push(usize::try_from(at).unwrap_or(usize::MAX));
     }
     if starts.is_empty() {
-        return Err(bad(NAME, "没有页"));
+        return Err(bad(NAME, tr("没有页")));
     }
     let mut ordered = starts.clone();
     ordered.sort_unstable();
@@ -40,7 +41,7 @@ fn pages(data: &[u8]) -> Result<Vec<&[u8]>, Error> {
         .iter()
         .enumerate()
         .map(|(n, &at)| {
-            let wrong = || bad(NAME, format!("第 {} 页的位置不对", n + 1));
+            let wrong = || bad(NAME, tr_fmt!("第 {} 页的位置不对", n + 1));
             // 页不能落在魔数里，也得放得下一个 PCX 头
             if at < MAGIC.len() {
                 return Err(wrong());

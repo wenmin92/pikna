@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use crate::cache::Cache;
 use crate::folder::FileList;
+use crate::i18n::{tr, tr_fmt};
 use crate::picture::Picture;
 use crate::source::{same_file, Source};
 
@@ -39,11 +40,11 @@ pub enum Problem {
 impl fmt::Display for Problem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Problem::Empty => f.write_str("名字不能是空的"),
-            Problem::Dots => f.write_str("名字不能只有句点"),
-            Problem::BadChar(c) if c.is_control() => f.write_str("名字里不能有控制字符"),
+            Problem::Empty => f.write_str(tr("名字不能是空的")),
+            Problem::Dots => f.write_str(tr("名字不能只有句点")),
+            Problem::BadChar(c) if c.is_control() => f.write_str(tr("名字里不能有控制字符")),
             Problem::BadChar(c) => write!(f, "名字里不能有“{c}”"),
-            Problem::TrailingDot => f.write_str("名字不能以句点结尾"),
+            Problem::TrailingDot => f.write_str(tr("名字不能以句点结尾")),
             Problem::Reserved(name) => write!(f, "“{name}”是系统保留的名字"),
             Problem::TooLong => write!(f, "名字太长了（最多 {MAX_CHARS} 个字符）"),
         }
@@ -136,7 +137,7 @@ pub fn stem_chars(name: &str) -> usize {
 pub fn apply(from: &Path, name: &str) -> Result<PathBuf, String> {
     let to = from.with_file_name(name);
     if to.symlink_metadata().is_ok() && !same_file(from, &to) {
-        return Err(format!("这个文件夹里已经有叫“{name}”的文件了"));
+        return Err(tr_fmt!("这个文件夹里已经有叫“{name}”的文件了", name = name));
     }
     fs::rename(from, &to).map_err(|e| explain(&e))?;
     Ok(to)
@@ -179,15 +180,15 @@ pub fn follow_many<'a>(
 /// 系统的错误翻成用户看得懂的话。
 fn explain(e: &io::Error) -> String {
     match e.kind() {
-        io::ErrorKind::NotFound => "这个文件已经不在原来的位置了".into(),
+        io::ErrorKind::NotFound => tr("这个文件已经不在原来的位置了").into(),
         io::ErrorKind::PermissionDenied => {
-            "没有权限给它改名（文件是只读的，或者文件夹不让改）".into()
+            tr("没有权限给它改名（文件是只读的，或者文件夹不让改）").into()
         }
-        io::ErrorKind::ReadOnlyFilesystem => "这个位置是只读的，不能改名".into(),
+        io::ErrorKind::ReadOnlyFilesystem => tr("这个位置是只读的，不能改名").into(),
         _ if cfg!(windows) && matches!(e.raw_os_error(), Some(32 | 33)) => {
-            "文件正被别的程序占用着，关掉那个程序再试".into()
+            tr("文件正被别的程序占用着，关掉那个程序再试").into()
         }
-        _ => format!("改名没有成功：{e}"),
+        _ => tr_fmt!("改名没有成功：{e}", e = e),
     }
 }
 

@@ -5,6 +5,7 @@
 
 use std::ptr;
 
+use crate::i18n::tr;
 use windows_sys::Win32::Graphics::Gdi::{
     DeleteEnhMetaFile, GetDC, GetEnhMetaFileBits, ReleaseDC, HENHMETAFILE, MM_ANISOTROPIC,
 };
@@ -19,7 +20,7 @@ pub(in super::super) fn wmf_to_emf(
     wmf: &[u8],
     extent: Option<(i32, i32)>,
 ) -> Result<Vec<u8>, String> {
-    let len = u32::try_from(wmf.len()).map_err(|_| "WMF 太大".to_string())?;
+    let len = u32::try_from(wmf.len()).map_err(|_| tr("WMF 太大").to_string())?;
     let picture = extent.map(|(x, y)| METAFILEPICT {
         mm: MM_ANISOTROPIC,
         xExt: x,
@@ -31,7 +32,7 @@ pub(in super::super) fn wmf_to_emf(
     let converted = unsafe {
         let screen = GetDC(ptr::null_mut());
         if screen.is_null() {
-            return Err("拿不到显示设备，没法转换 WMF".into());
+            return Err(tr("拿不到显示设备，没法转换 WMF").into());
         }
         let picture = picture.as_ref().map_or(ptr::null(), ptr::from_ref);
         let converted = SetWinMetaFileBits(len, wmf.as_ptr(), screen, picture);
@@ -39,7 +40,7 @@ pub(in super::super) fn wmf_to_emf(
         converted
     };
     if converted.is_null() {
-        return Err("系统打不开这份 WMF（文件有问题）".into());
+        return Err(tr("系统打不开这份 WMF（文件有问题）").into());
     }
     let owned = Converted(converted);
     owned.bytes()
@@ -53,13 +54,13 @@ impl Converted {
         // SAFETY: 句柄有效；传空缓冲区是问长度。
         let size = unsafe { GetEnhMetaFileBits(self.0, 0, ptr::null_mut()) };
         if size == 0 || size > MAX_EMF {
-            return Err("转换出来的 EMF 大小不对".into());
+            return Err(tr("转换出来的 EMF 大小不对").into());
         }
         let mut bytes = vec![0u8; size as usize];
         // SAFETY: 缓冲区正好 `size` 字节。
         let got = unsafe { GetEnhMetaFileBits(self.0, size, bytes.as_mut_ptr()) };
         if got != size {
-            return Err("读不出转换后的 EMF".into());
+            return Err(tr("读不出转换后的 EMF").into());
         }
         Ok(bytes)
     }

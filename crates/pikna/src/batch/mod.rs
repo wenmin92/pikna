@@ -21,6 +21,7 @@ use crate::codec::Decoded;
 use crate::convert::{self, Done, Request};
 use crate::encode::Format;
 use crate::guard;
+use crate::i18n::{tr, tr_fmt};
 use crate::platform;
 use crate::source::Source;
 
@@ -87,7 +88,7 @@ impl Item {
     /// 给人看的名字：文件名；转的是文档的某一页时带上页码。
     pub fn label(&self) -> String {
         match self.page {
-            Some(page) => format!("{} 第 {} 页", self.source.label(), page + 1),
+            Some(page) => tr_fmt!("{} 第 {} 页", self.source.label(), page + 1),
             None => self.source.label(),
         }
     }
@@ -244,7 +245,7 @@ fn work(index: usize, task: &Task, req: &Request, budget: &Budget) -> Item {
     let size = task.source.byte_len().unwrap_or(0);
     let mut hold = budget.acquire(estimate(size));
     // 解码库遇到损坏的文件偶尔会 panic：只算这一个任务失败，同一批里其余的照做
-    let result = guard::run_fallible("转换", || {
+    let result = guard::run_fallible(tr("转换"), || {
         task.decode().and_then(|decoded| {
             // 解出来了：按真正的像素数重新记账
             hold.set(cost_of(&decoded));

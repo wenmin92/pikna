@@ -33,6 +33,7 @@ use std::time::SystemTime;
 
 use crate::codec;
 use crate::folder::natural_cmp;
+use crate::i18n::{tr, tr_fmt};
 
 /// 能当作压缩包打开的扩展名（小写）；带点的（`tar.gz`）看文件名的结尾。
 const EXTS: &[&str] = &[
@@ -97,7 +98,7 @@ pub fn list_images(path: &Path) -> Result<Vec<String>, String> {
     names.sort_by(|a, b| natural_cmp(a, b));
     names.dedup();
     if names.is_empty() {
-        return Err("压缩包里没有可显示的图像".into());
+        return Err(tr("压缩包里没有可显示的图像").into());
     }
     Ok(names)
 }
@@ -108,8 +109,8 @@ pub fn read(path: &Path, name: &str) -> Result<Vec<u8>, String> {
         Index::Zip(index) => {
             let entry = index
                 .find(name)
-                .ok_or_else(|| format!("压缩包里找不到 {name}"))?;
-            let mut file = File::open(path).map_err(|e| format!("无法打开压缩包: {e}"))?;
+                .ok_or_else(|| tr_fmt!("压缩包里找不到 {name}", name = name))?;
+            let mut file = File::open(path).map_err(|e| tr_fmt!("无法打开压缩包: {e}", e = e))?;
             zip::read_entry(&mut file, entry)
         }
         #[cfg(feature = "rar")]
@@ -252,7 +253,7 @@ fn index_of(path: &Path) -> Result<Index, String> {
     }
     match kind_of(path) {
         Kind::Zip => {
-            let mut file = File::open(path).map_err(|e| format!("无法打开压缩包: {e}"))?;
+            let mut file = File::open(path).map_err(|e| tr_fmt!("无法打开压缩包: {e}", e = e))?;
             let index = Rc::new(zip::parse(&mut file)?);
             if let Some(stamp) = stamp {
                 LAST.with(|slot| {

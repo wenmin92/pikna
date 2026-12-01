@@ -17,6 +17,7 @@ use std::thread;
 use std::time::Duration;
 
 use super::FileFilter;
+use crate::i18n::tr;
 
 /// 等对话框程序时多久看一眼它退出了没有、是不是被叫停了。
 const POLL: Duration = Duration::from_millis(30);
@@ -48,9 +49,9 @@ impl Request {
     /// 对话框的标题。
     pub fn title(&self) -> &'static str {
         match self {
-            Request::Open { .. } => "打开图像或压缩包",
-            Request::Save { .. } => "另存为",
-            Request::Folder { .. } => "选择文件夹",
+            Request::Open { .. } => tr("打开图像或压缩包"),
+            Request::Save { .. } => tr("另存为"),
+            Request::Folder { .. } => tr("选择文件夹"),
         }
     }
 }
@@ -114,10 +115,10 @@ fn detect(
 /// 找不到对话框程序时给用户的说明。
 fn missing_hint() -> String {
     if cfg!(target_os = "macos") {
-        "找不到 osascript，无法弹出文件对话框".to_string()
+        tr("找不到 osascript，无法弹出文件对话框").to_string()
     } else {
-        "没有找到 zenity 或 kdialog，无法弹出文件对话框：请安装其中一个（例如 sudo apt install zenity），\
-         或者直接把文件拖进窗口"
+        tr("没有找到 zenity 或 kdialog，无法弹出文件对话框：请安装其中一个（例如 sudo apt install zenity），\
+         或者直接把文件拖进窗口")
             .to_string()
     }
 }

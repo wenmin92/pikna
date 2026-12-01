@@ -7,6 +7,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use super::Error;
+use crate::i18n::tr_fmt;
 use crate::platform::runner::{self, Captured, Stopped};
 
 /// 每一路输出最多收这么多字节：一张密密麻麻的整页文字也用不到几兆，再多就是出了岔子。
@@ -37,7 +38,7 @@ pub fn run(cmd: &mut Command, timeout: Duration, cancel: &AtomicBool) -> Result<
     hide_window(cmd);
     runner::run_collect(cmd, timeout, cancel, OUTPUT_LIMIT).map_err(|stopped| match stopped {
         Stopped::Start(why) => Error::Unavailable(why),
-        Stopped::Timeout => Error::Failed(format!(
+        Stopped::Timeout => Error::Failed(tr_fmt!(
             "识别用了太久（超过 {} 秒），已经停掉",
             timeout.as_secs()
         )),

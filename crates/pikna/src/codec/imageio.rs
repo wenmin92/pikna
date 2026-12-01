@@ -15,6 +15,7 @@ use std::ptr;
 use pikna_raster::Bitmap;
 
 use super::{check_size, Decoded, Error, HeifCodec};
+use crate::i18n::tr;
 
 /// Core Foundation 与 Core Graphics 的对象，一律当不透明指针用。
 type CfRef = *const c_void;
@@ -114,11 +115,11 @@ impl Drop for Owned {
 
 fn cannot_decode(codec: HeifCodec) -> String {
     match codec {
-        HeifCodec::Av1 => {
-            "系统的 ImageIO 解不开这张 AVIF 图像（较老的 macOS 不支持 AVIF，也可能是文件已损坏）"
-        }
+        HeifCodec::Av1 => tr(
+            "系统的 ImageIO 解不开这张 AVIF 图像（较老的 macOS 不支持 AVIF，也可能是文件已损坏）",
+        ),
         HeifCodec::Hevc | HeifCodec::Other => {
-            "系统的 ImageIO 解不开这张 HEIC / HEIF 图像（文件可能已损坏）"
+            tr("系统的 ImageIO 解不开这张 HEIC / HEIF 图像（文件可能已损坏）")
         }
     }
     .into()
@@ -127,7 +128,7 @@ fn cannot_decode(codec: HeifCodec) -> String {
 /// 尺寸不合理（零、过大）时的失败信息。
 fn refuse(e: Error) -> String {
     match e {
-        Error::Unrecognized => "无法识别的图像格式".into(),
+        Error::Unrecognized => tr("无法识别的图像格式").into(),
         Error::Failed(msg) => msg,
     }
 }
@@ -135,7 +136,7 @@ fn refuse(e: Error) -> String {
 /// 解码一段 HEIF / AVIF 数据（主图像）。
 pub fn decode(data: &[u8], codec: HeifCodec) -> Result<Decoded, String> {
     let cannot = || cannot_decode(codec);
-    let length = CfIndex::try_from(data.len()).map_err(|_| "文件过大".to_string())?;
+    let length = CfIndex::try_from(data.len()).map_err(|_| tr("文件过大").to_string())?;
     // SAFETY（本函数里的 unsafe 块）：对象都由 `Owned` 持有、离开作用域时释放；`data` 在
     // 整个解码期间有效（CFData 只借用不复制，释放器是 `kCFAllocatorNull`，不会去释放它；
     // 它先于 `data` 释放）。
@@ -155,7 +156,7 @@ pub fn decode(data: &[u8], codec: HeifCodec) -> Result<Decoded, String> {
         check_size(w, h).map_err(refuse)?;
 
         let space = Owned::new(CGColorSpaceCreateWithName(kCGColorSpaceSRGB))
-            .ok_or("系统的 sRGB 色彩空间不可用")?;
+            .ok_or(tr("系统的 sRGB 色彩空间不可用"))?;
         let mut rgba = vec![0u8; w * h * 4];
         {
             let context = Owned::new(CGBitmapContextCreate(
@@ -167,7 +168,7 @@ pub fn decode(data: &[u8], codec: HeifCodec) -> Result<Decoded, String> {
                 space.0,
                 ALPHA_PREMULTIPLIED_LAST,
             ))
-            .ok_or("内存不足，无法解码这张图像")?;
+            .ok_or(tr("内存不足，无法解码这张图像"))?;
             let rect = CgRect {
                 origin: CgPoint { x: 0.0, y: 0.0 },
                 size: CgSize {

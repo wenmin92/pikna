@@ -13,6 +13,7 @@ use super::{
     channel, App, Flash, Modal, Toast, ToastKind, INFO_TOAST, LOADING_HINT_DELAY, ZOOM_TOAST,
 };
 use crate::compare;
+use crate::i18n::{tr, tr_fmt};
 use crate::picture::Picture;
 use crate::ui::canvas::Canvas;
 use crate::ui::gallery::draw as draw_gallery;
@@ -93,7 +94,7 @@ impl App {
             .waiting_since
             .is_some_and(|t| t.elapsed() >= LOADING_HINT_DELAY);
         match (loading, &self.wanted) {
-            (true, Some(w)) => Some(format!("正在载入 {}…", w.label())),
+            (true, Some(w)) => Some(tr_fmt!("正在载入 {}…", w.label())),
             _ => None,
         }
     }
@@ -132,8 +133,8 @@ impl App {
     pub(super) fn notice_content(&self) -> Option<(String, String, u32)> {
         if let Some(Modal::Unsaved(_)) = &self.modal {
             return Some((
-                "有未保存的修改".into(),
-                "这张图已经被编辑，还没有保存。\n\nS 或回车：另存为…\nD：放弃修改\nEsc：取消"
+                tr("有未保存的修改").into(),
+                tr("这张图已经被编辑，还没有保存。\n\nS 或回车：另存为…\nD：放弃修改\nEsc：取消")
                     .into(),
                 overlay::ACCENT_INFO,
             ));
@@ -145,15 +146,12 @@ impl App {
             return None;
         }
         match &self.wanted {
-            Some(w) => Some(("正在载入".into(), w.label(), overlay::ACCENT_INFO)),
+            Some(w) => Some((tr("正在载入").into(), w.label(), overlay::ACCENT_INFO)),
             None => Some((
                 "pikna".into(),
-                format!(
-                    "把图片拖进窗口，或按 O 打开。\n指针移到窗口顶边呼出工具栏，右键打开菜单。\n{}Esc 退出",
-                    self.keymap
+                tr_fmt!("把图片拖进窗口，或按 O 打开。\n指针移到窗口顶边呼出工具栏，右键打开菜单。\n{}Esc 退出", self.keymap
                         .hint(Action::Help)
-                        .map_or_else(String::new, |key| format!("{key} 看全部操作，"))
-                ),
+                        .map_or_else(String::new, |key| tr_fmt!("{key} 看全部操作，", key = key))),
                 overlay::ACCENT_INFO,
             )),
         }

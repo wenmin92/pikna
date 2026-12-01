@@ -38,6 +38,7 @@ use super::legacy;
 use super::preview::{adopt, base64, find, xmp_thumbnail};
 use super::{jpeg, png, Decoded, Error, JPEG_MAGIC, PNG_MAGIC};
 use crate::archive::zip;
+use crate::i18n::{tr, tr_fmt};
 use crate::memory;
 
 /// 预览图（PNG、JPEG 或 BMP 的文件本身）至多这么大：合成图是整张画布的 PNG，几十 MB 也有。
@@ -200,11 +201,11 @@ fn inner(bytes: &[u8], format: &'static str) -> Result<Decoded, Error> {
     } else if bytes.starts_with(b"BM") {
         legacy::decode(bytes, legacy::Format::Bmp)
     } else {
-        return Err(failed(format, "文件里的预览图不是 PNG、JPEG 或 BMP"));
+        return Err(failed(format, tr("文件里的预览图不是 PNG、JPEG 或 BMP")));
     };
     decoded.map_err(|why| match why {
-        Error::Failed(why) => failed(format, &format!("文件里的预览图打不开（{why}）")),
-        Error::Unrecognized => failed(format, "文件里的预览图打不开"),
+        Error::Failed(why) => failed(format, &tr_fmt!("文件里的预览图打不开（{why}）", why = why)),
+        Error::Unrecognized => failed(format, tr("文件里的预览图打不开")),
     })
 }
 
@@ -218,13 +219,21 @@ fn finish(
     let (w, h) = (decoded.frames[0].bmp.w, decoded.frames[0].bmp.h);
     let note = match (scale, canvas) {
         (Scale::Merged, _) => {
-            "显示的是文件里存的合成图（各图层合在一起的样子），不含图层本身".to_string()
+            tr("显示的是文件里存的合成图（各图层合在一起的样子），不含图层本身").to_string()
         }
-        (Scale::Thumbnail, Some((cw, ch))) => format!(
-            "显示的是文件里存的预览图（{w}×{h}），不是完整的画布（{cw}×{ch}），细节会少一些"
+        (Scale::Thumbnail, Some((cw, ch))) => tr_fmt!(
+            "显示的是文件里存的预览图（{w}×{h}），不是完整的画布（{cw}×{ch}），细节会少一些",
+            w = w,
+            h = h,
+            cw = cw,
+            ch = ch
         ),
         (Scale::Thumbnail, None) => {
-            format!("显示的是文件里存的预览图（{w}×{h}），不是完整的画布，细节会少一些")
+            tr_fmt!(
+                "显示的是文件里存的预览图（{w}×{h}），不是完整的画布，细节会少一些",
+                w = w,
+                h = h
+            )
         }
     };
     adopt(decoded, format, &note)
@@ -241,10 +250,11 @@ fn zipped_preview(
     if entry.size() > MAX_PREVIEW {
         return Err(failed(
             format,
-            &format!("文件里的预览图（{}）太大", entry.name),
+            &tr_fmt!("文件里的预览图（{}）太大", entry.name),
         ));
     }
-    memory::ensure(entry.size().saturating_mul(2), "读出文件里的预览图").map_err(Error::Failed)?;
+    memory::ensure(entry.size().saturating_mul(2), tr("读出文件里的预览图"))
+        .map_err(Error::Failed)?;
     let bytes = zip::read_entry(file, entry).map_err(|why| failed(format, &why))?;
     inner(&bytes, format)
 }
@@ -255,8 +265,10 @@ fn zipped(data: &[u8], project: Project) -> Result<Decoded, Error> {
         // 只有 Figma 会走到这里：老式的 .fig 不是 ZIP
         return Err(failed(
             format,
-            "这是 Figma（或 FigJam）的二进制格式（fig-kiwi），里面没有预览图。\
+            tr(
+                "这是 Figma（或 FigJam）的二进制格式（fig-kiwi），里面没有预览图。\
              在 Figma 里导出成 PNG 或 SVG 就能看了",
+            ),
         ));
     }
     let mut file = Cursor::new(data);
@@ -284,7 +296,7 @@ fn zipped(data: &[u8], project: Project) -> Result<Decoded, Error> {
             .collect();
         failed(
             format,
-            &format!(
+            &tr_fmt!(
                 "文件里没有预览图（找过 {}）；可能是别的版本存的，在原软件里导出成 PNG 就能看了",
                 names.join("、")
             ),
@@ -378,9 +390,9 @@ fn riff(data: &[u8]) -> Result<Decoded, Error> {
     let disp = data
         .get(12..)
         .and_then(|chunks| riff_chunk(chunks, b"DISP", 0))
-        .ok_or_else(|| failed(format, "文件里没有预览图（DISP 块）"))?;
+        .ok_or_else(|| failed(format, tr("文件里没有预览图（DISP 块）")))?;
     let bmp = dib_as_bmp(disp)
-        .ok_or_else(|| failed(format, "文件里的预览图（DISP 块）不是认得的位图"))?;
+        .ok_or_else(|| failed(format, tr("文件里的预览图（DISP 块）不是认得的位图")))?;
     let decoded = inner(&bmp, format)?;
     Ok(finish(decoded, format, Scale::Thumbnail, None))
 }
@@ -461,7 +473,7 @@ fn affinity(data: &[u8]) -> Result<Decoded, Error> {
     Err(trouble.unwrap_or_else(|| {
         failed(
             format,
-            "文件里没有找到预览图（Affinity 把预览存成明文的 PNG，这份文件里一张也没有）",
+            tr("文件里没有找到预览图（Affinity 把预览存成明文的 PNG，这份文件里一张也没有）"),
         )
     }))
 }
@@ -510,16 +522,16 @@ fn paint_net(data: &[u8]) -> Result<Decoded, Error> {
     let length = data
         .get(4..7)
         .map(|b| usize::from(b[0]) | usize::from(b[1]) << 8 | usize::from(b[2]) << 16)
-        .ok_or_else(|| failed(format, "文件头不完整"))?;
+        .ok_or_else(|| failed(format, tr("文件头不完整")))?;
     let header = data
         .get(7..)
         .and_then(|rest| rest.get(..length))
-        .ok_or_else(|| failed(format, "文件头不完整"))?;
+        .ok_or_else(|| failed(format, tr("文件头不完整")))?;
     let thumb = xml_tag(header, b"<thumb")
         .and_then(|tag| xml_attribute(tag, "png"))
         .filter(|text| text.len() <= MAX_THUMB_TEXT)
-        .ok_or_else(|| failed(format, "文件里没有缩略图"))?;
-    let png = base64(thumb).ok_or_else(|| failed(format, "文件里的缩略图不是有效的 base64"))?;
+        .ok_or_else(|| failed(format, tr("文件里没有缩略图")))?;
+    let png = base64(thumb).ok_or_else(|| failed(format, tr("文件里的缩略图不是有效的 base64")))?;
     let decoded = inner(&png, format)?;
     let canvas = xml_tag(header, b"<pdnImage")
         .and_then(|tag| Some((xml_number(tag, "width")?, xml_number(tag, "height")?)));
@@ -542,7 +554,7 @@ fn in_design(data: &[u8]) -> Result<Decoded, Error> {
     xmp_thumbnail(data, format).ok_or_else(|| {
         failed(
             format,
-            "文件里没有预览图。InDesign 要在首选项的“文件处理”里勾选“总是存储文档预览图像”，存出来的文件才带",
+            tr("文件里没有预览图。InDesign 要在首选项的“文件处理”里勾选“总是存储文档预览图像”，存出来的文件才带"),
         )
     })
 }

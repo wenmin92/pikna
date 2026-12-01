@@ -125,6 +125,7 @@ use self::strip::Strip;
 use self::thumbhub::Hub;
 use self::tools::{Preview, SettingsWindow, Tool};
 use self::vector::Tiles;
+use crate::i18n::tr_fmt;
 
 const HQ_DELAY: Duration = Duration::from_millis(140);
 /// 动画落后于计划超过这个时间就放弃追赶，从当前时刻重新计时。
@@ -444,7 +445,7 @@ fn dist(a: (f64, f64), b: (f64, f64)) -> f64 {
 
 /// 文件、文件夹或压缩包整个打不开时错误面板的标题。
 fn open_failed_title(path: &Path) -> String {
-    format!("无法打开 {}", source::file_name(path))
+    tr_fmt!("无法打开 {}", source::file_name(path))
 }
 
 impl App {
@@ -660,7 +661,7 @@ impl ApplicationHandler<UserEvent> for App {
         let window = match el.create_window(attrs) {
             Ok(w) => Rc::new(w),
             Err(e) => {
-                eprintln!("pikna: 无法创建窗口: {e}");
+                eprintln!("{}", tr_fmt!("pikna: 无法创建窗口: {e}", e = e));
                 el.exit();
                 return;
             }
@@ -668,7 +669,7 @@ impl ApplicationHandler<UserEvent> for App {
         let ctx = match softbuffer::Context::new(window.clone()) {
             Ok(c) => c,
             Err(e) => {
-                eprintln!("pikna: 无法创建绘制上下文: {e}");
+                eprintln!("{}", tr_fmt!("pikna: 无法创建绘制上下文: {e}", e = e));
                 el.exit();
                 return;
             }
@@ -676,7 +677,7 @@ impl ApplicationHandler<UserEvent> for App {
         let surface = match softbuffer::Surface::new(&ctx, window.clone()) {
             Ok(s) => s,
             Err(e) => {
-                eprintln!("pikna: 无法创建绘制表面: {e}");
+                eprintln!("{}", tr_fmt!("pikna: 无法创建绘制表面: {e}", e = e));
                 el.exit();
                 return;
             }

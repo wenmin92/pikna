@@ -18,6 +18,7 @@
 
 use super::merge::{self, Pass};
 use super::{exec, Error, Line, Output, Rect, Word};
+use crate::i18n::tr_fmt;
 
 /// 脚本说它出了什么错。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -120,7 +121,11 @@ impl Report {
                 return Err(Error::Unavailable(no_language(&installed)))
             }
             Some(Problem::Other(why)) => {
-                return Err(Error::Failed(format!("{engine}出了错：{why}")))
+                return Err(Error::Failed(tr_fmt!(
+                    "{engine}出了错：{why}",
+                    engine = engine,
+                    why = why
+                )))
             }
             None => {}
         }

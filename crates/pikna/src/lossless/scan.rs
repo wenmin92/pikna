@@ -4,6 +4,7 @@
 use super::bits::BitReader;
 use super::huff::Decoder;
 use super::{Error, Jpeg, Result};
+use crate::i18n::tr;
 
 /// 锯齿序的第 k 个系数，在 8×8 块（行优先）里的位置。
 pub const ZIGZAG: [usize; 64] = [
@@ -48,7 +49,7 @@ fn receive_extend(reader: &mut BitReader, size: u32) -> Result<i32> {
         return Ok(0);
     }
     if size > 15 {
-        return Err(Error::corrupt("系数的位数超出范围"));
+        return Err(Error::corrupt(tr("系数的位数超出范围")));
     }
     let v = reader.bits(size)? as i32;
     Ok(if v < 1 << (size - 1) {
@@ -59,11 +60,11 @@ fn receive_extend(reader: &mut BitReader, size: u32) -> Result<i32> {
 }
 
 fn coef(value: i32) -> Result<i16> {
-    i16::try_from(value).map_err(|_| Error::corrupt("系数超出范围"))
+    i16::try_from(value).map_err(|_| Error::corrupt(tr("系数超出范围")))
 }
 
 fn missing() -> Error {
-    Error::corrupt("扫描用到的霍夫曼表没有定义")
+    Error::corrupt(tr("扫描用到的霍夫曼表没有定义"))
 }
 
 /// 一个扫描里，随着块往前走的状态。
@@ -97,7 +98,7 @@ fn sequential(
         }
         k += run;
         if k > 63 {
-            return Err(Error::corrupt("交流系数的位置超出了块"));
+            return Err(Error::corrupt(tr("交流系数的位置超出了块")));
         }
         block[ZIGZAG[k]] = coef(receive_extend(reader, size)?)?;
         k += 1;
@@ -148,7 +149,7 @@ fn ac_first(
         if size != 0 {
             k += run as usize;
             if k > 63 {
-                return Err(Error::corrupt("交流系数的位置超出了块"));
+                return Err(Error::corrupt(tr("交流系数的位置超出了块")));
             }
             block[ZIGZAG[k]] = coef(receive_extend(reader, size)? << scan.al)?;
             k += 1;
@@ -189,7 +190,7 @@ fn ac_refine(
             let mut new = 0i16;
             if size != 0 {
                 if size != 1 {
-                    return Err(Error::corrupt("渐进式细化扫描里的系数位数不对"));
+                    return Err(Error::corrupt(tr("渐进式细化扫描里的系数位数不对")));
                 }
                 new = if reader.bit()? { p1 } else { -p1 };
             } else if run != 15 {
@@ -211,7 +212,7 @@ fn ac_refine(
             }
             if new != 0 {
                 if k > scan.se {
-                    return Err(Error::corrupt("新增系数的位置超出了频带"));
+                    return Err(Error::corrupt(tr("新增系数的位置超出了频带")));
                 }
                 block[ZIGZAG[k]] = new;
             }

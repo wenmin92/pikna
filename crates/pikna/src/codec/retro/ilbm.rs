@@ -18,6 +18,7 @@
 
 use super::{bad, finish, truncated};
 use crate::codec::{check_size, Decoded, Error};
+use crate::i18n::{tr, tr_fmt};
 
 const NAME: &str = "IFF";
 const NAME_ILBM: &str = "IFF ILBM";
@@ -100,19 +101,25 @@ struct Header {
 
 fn header(bmhd: &[u8]) -> Result<Header, Error> {
     if bmhd.len() < 20 {
-        return Err(bad(NAME, "图像头（BMHD）不完整"));
+        return Err(bad(NAME, tr("图像头（BMHD）不完整")));
     }
     let be16 = |at: usize| usize::from(u16::from_be_bytes([bmhd[at], bmhd[at + 1]]));
     let compression = bmhd[10];
     if compression > 1 {
         return Err(bad(
             NAME,
-            format!("压缩方式 {compression} 不认识（只认不压缩与 ByteRun1）"),
+            tr_fmt!(
+                "压缩方式 {compression} 不认识（只认不压缩与 ByteRun1）",
+                compression = compression
+            ),
         ));
     }
     let masking = bmhd[9];
     if masking > 3 {
-        return Err(bad(NAME, format!("遮罩方式 {masking} 不认识")));
+        return Err(bad(
+            NAME,
+            tr_fmt!("遮罩方式 {masking} 不认识", masking = masking),
+        ));
     }
     Ok(Header {
         w: be16(0),
@@ -145,7 +152,10 @@ fn mode(pbm: bool, planes: usize, camg: Option<u32>, cmap_colors: usize) -> Resu
         } else {
             Err(bad(
                 NAME,
-                format!("PBM 型的 IFF 每像素必须是 8 位，这个是 {planes} 位"),
+                tr_fmt!(
+                    "PBM 型的 IFF 每像素必须是 8 位，这个是 {planes} 位",
+                    planes = planes
+                ),
             ))
         };
     }
@@ -166,10 +176,13 @@ fn mode(pbm: bool, planes: usize, camg: Option<u32>, cmap_colors: usize) -> Resu
                 Mode::Indexed
             })
         }
-        0 => Err(bad(NAME, "文件里只有调色板，没有图像")),
+        0 => Err(bad(NAME, tr("文件里只有调色板，没有图像"))),
         _ => Err(bad(
             NAME,
-            format!("不支持 {planes} 个位面的图（只认 1 到 8 个，以及 24、32 个）"),
+            tr_fmt!(
+                "不支持 {planes} 个位面的图（只认 1 到 8 个，以及 24、32 个）",
+                planes = planes
+            ),
         )),
     }
 }
@@ -277,7 +290,7 @@ fn describe(head: &Header, parts: &Parts, anim: Option<&str>) -> Option<String> 
     notes.extend(anim.map(str::to_owned));
     if parts.per_line_palette {
         notes.push(
-            "文件里有每行换调色板的数据（PCHG、SHAM 或 CTBL），这里没有用上，颜色可能与原图有出入"
+            tr("文件里有每行换调色板的数据（PCHG、SHAM 或 CTBL），这里没有用上，颜色可能与原图有出入")
                 .into(),
         );
     }
@@ -285,9 +298,7 @@ fn describe(head: &Header, parts: &Parts, anim: Option<&str>) -> Option<String> 
     if x > 0 && y > 0 {
         let ratio = f32::from(x) / f32::from(y);
         if ratio.max(1.0 / ratio) >= ASPECT_NOTE_RATIO {
-            notes.push(format!(
-                "像素的宽高比是 {x}:{y}（Amiga 的显示像素不是正方形），这里按正方形像素显示，画面比例与原来在 Amiga 上看到的不同"
-            ));
+            notes.push(tr_fmt!("像素的宽高比是 {x}:{y}（Amiga 的显示像素不是正方形），这里按正方形像素显示，画面比例与原来在 Amiga 上看到的不同", x = x, y = y));
         }
     }
     (!notes.is_empty()).then(|| notes.join("；"))
@@ -302,25 +313,29 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
             // 第一帧是完整的 ILBM，后面的帧只存与前一帧的差，不去还原
             let (_, first) = chunks(&data[12..])
                 .find(|(id, body)| id == b"FORM" && body.starts_with(b"ILBM"))
-                .ok_or_else(|| bad(NAME, "动画里找不到第一帧的图像"))?;
-            decode_form(&first[4..], false, Some("动画，只显示第一帧"))
+                .ok_or_else(|| bad(NAME, tr("动画里找不到第一帧的图像")))?;
+            decode_form(&first[4..], false, Some(tr("动画，只显示第一帧")))
         }
-        _ => Err(bad(NAME, "ACBM（各位面分开存放的 IFF 图）不支持")),
+        _ => Err(bad(NAME, tr("ACBM（各位面分开存放的 IFF 图）不支持"))),
     }
 }
 
 /// 解一份 FORM 里的块（已经去掉了 `FORM`、长度与类型）。
 fn decode_form(data: &[u8], pbm: bool, anim: Option<&str>) -> Result<Decoded, Error> {
     let parts = scan(data);
-    let head = header(parts.bmhd.ok_or_else(|| bad(NAME, "缺少图像头（BMHD）"))?)?;
+    let head = header(
+        parts
+            .bmhd
+            .ok_or_else(|| bad(NAME, tr("缺少图像头（BMHD）")))?,
+    )?;
     if parts.direct_color {
-        return Err(bad(NAME, "直接色（DCOL）的 IFF 不支持"));
+        return Err(bad(NAME, tr("直接色（DCOL）的 IFF 不支持")));
     }
     let cmap_colors = parts.cmap.map_or(0, |c| c.len() / 3);
     let mode = mode(pbm, head.planes, parts.camg, cmap_colors)?;
     let body = parts
         .body
-        .ok_or_else(|| bad(NAME, "缺少图像数据（BODY）"))?;
+        .ok_or_else(|| bad(NAME, tr("缺少图像数据（BODY）")))?;
     check_size(head.w, head.h)?;
 
     // 每行：一个位面占的字节数（补到偶数），位面数（PBM 当作一个“位面”，每像素一个字节），遮罩位面

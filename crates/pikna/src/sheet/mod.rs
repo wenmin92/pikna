@@ -13,6 +13,7 @@ mod tests;
 use pikna_raster::Stats;
 
 use crate::codec::icc;
+use crate::i18n::{tr, tr_fmt};
 use crate::meta::{iptc, xmp, Metadata};
 use crate::source::human_size;
 
@@ -114,16 +115,16 @@ impl Sheet {
     /// 在“文件”一组后面加上“颜色”一组（直方图与颜色数）；没数成就什么也不加。
     /// 多张合起来数时，括号里把每一张叫作 `unit`（动画的“帧”，文档的“页”）。
     pub fn with_colors_per(mut self, tally: &Tally, unit: &str) -> Self {
-        let mut group = Group::new("颜色");
+        let mut group = Group::new(tr("颜色"));
         match tally {
             Tally::Pending => {
                 group.plot = Some(Plot::Waiting);
-                group.add("颜色数", Some("正在数…".into()));
+                group.add(tr("颜色数"), Some(tr("正在数…").into()));
             }
             Tally::Ready(stats) => {
                 group.plot = Some(Plot::Bins(Box::new(stats.bins)));
                 let count = match (stats.pixels, stats.frames) {
-                    (0, _) => "没有（全透明）".into(),
+                    (0, _) => tr("没有（全透明）").into(),
                     (_, 0 | 1) => thousands(u64::from(stats.colors)),
                     // 动画是全部帧合起来数的，写明，免得人以为只是眼前这一帧
                     (_, frames) => {
@@ -133,7 +134,7 @@ impl Sheet {
                         )
                     }
                 };
-                group.add("颜色数", Some(count));
+                group.add(tr("颜色数"), Some(count));
             }
             Tally::Failed => return self,
         }
@@ -154,20 +155,22 @@ pub struct File<'a> {
 /// 色彩配置一栏写什么：载入时换算过的写原来的名字，没换算的写文件里带的那份。
 fn profile_line(meta: &Metadata) -> Option<String> {
     match (&meta.converted_from, &meta.icc) {
-        (Some(name), _) if name.is_empty() => Some("已转换为 sRGB".into()),
-        (Some(name), _) => Some(format!("{name}（已转换为 sRGB）")),
-        (None, Some(icc)) => Some(icc::description(icc).unwrap_or_else(|| "有（没有名称）".into())),
+        (Some(name), _) if name.is_empty() => Some(tr("已转换为 sRGB").into()),
+        (Some(name), _) => Some(tr_fmt!("{name}（已转换为 sRGB）", name = name)),
+        (None, Some(icc)) => {
+            Some(icc::description(icc).unwrap_or_else(|| tr("有（没有名称）").into()))
+        }
         (None, None) => None,
     }
 }
 
 /// 整理出一张图的清单。没有 EXIF 也没有夹带的文字时，明说没有，免得人以为是程序读不出来。
 pub fn build(file: &File, meta: &Metadata) -> Sheet {
-    let mut about = Group::new("文件");
-    about.add("名称", Some(file.name.into()));
-    about.add("格式", Some(file.summary.into()));
-    about.add("大小", file.bytes.map(human_size));
-    about.add("色彩配置", profile_line(meta));
+    let mut about = Group::new(tr("文件"));
+    about.add(tr("名称"), Some(file.name.into()));
+    about.add(tr("格式"), Some(file.summary.into()));
+    about.add(tr("大小"), file.bytes.map(human_size));
+    about.add(tr("色彩配置"), profile_line(meta));
     let mut groups = vec![about];
     let xmp = meta.xmp.as_deref().map(xmp::parse).unwrap_or_default();
     let iptc = meta.iptc.as_deref().map(iptc::parse).unwrap_or_default();
@@ -176,7 +179,7 @@ pub fn build(file: &File, meta: &Metadata) -> Sheet {
         &xmp,
         &iptc,
     ));
-    let mut text = Group::new("文字");
+    let mut text = Group::new(tr("文字"));
     for (name, value) in &meta.notes {
         text.add(name, Some(value.clone()));
     }
@@ -184,8 +187,8 @@ pub fn build(file: &File, meta: &Metadata) -> Sheet {
         groups.push(text);
     }
     if groups.len() == 1 {
-        let mut none = Group::new("拍摄信息");
-        none.add("EXIF", Some("没有".into()));
+        let mut none = Group::new(tr("拍摄信息"));
+        none.add("EXIF", Some(tr("没有").into()));
         groups.push(none);
     }
     Sheet { groups }

@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use super::{Pin, MAX_PINS};
 use crate::codec;
 use crate::guard;
+use crate::i18n::tr;
 use crate::platform::clipboard::{self, Content};
 
 /// 读出来的一批图，和没能读出来的那些的原因。
@@ -30,7 +31,7 @@ impl Loaded {
 pub fn from_files(paths: &[PathBuf], page: Option<usize>) -> Loaded {
     let mut loaded = Loaded::default();
     for path in paths {
-        match guard::run_fallible("读取图像", || codec::load_first_frame(path, page)) {
+        match guard::run_fallible(tr("读取图像"), || codec::load_first_frame(path, page)) {
             Ok(bitmap) => loaded.pins.push(Pin::new(bitmap, title_of(path))),
             Err(why) => loaded.problems.push(format!("{}：{why}", path.display())),
         }
@@ -42,21 +43,21 @@ pub fn from_files(paths: &[PathBuf], page: Option<usize>) -> Loaded {
 /// 什么也没有、或者没有一个贴得了的，是 `Err`。
 pub fn from_clipboard(page: Option<usize>) -> Result<Loaded, String> {
     match clipboard::read(0)? {
-        None => Err("剪贴板里没有图像，也没有图像文件".to_string()),
+        None => Err(tr("剪贴板里没有图像，也没有图像文件").to_string()),
         Some(Content::Files(paths)) => {
             let images = images_among(paths);
             if images.is_empty() {
-                return Err("剪贴板里复制的文件不是图像".to_string());
+                return Err(tr("剪贴板里复制的文件不是图像").to_string());
             }
             Ok(from_files(&images, page))
         }
         Some(Content::Image { data, format }) => {
             let name = format!("clipboard.{format}");
-            let bitmap = guard::run_fallible("解码剪贴板里的图像", || {
+            let bitmap = guard::run_fallible(tr("解码剪贴板里的图像"), || {
                 codec::load_bytes(&data, &name).and_then(codec::first_frame)
             })?;
             Ok(Loaded {
-                pins: vec![Pin::new(bitmap, "剪贴板")],
+                pins: vec![Pin::new(bitmap, tr("剪贴板"))],
                 problems: Vec::new(),
             })
         }

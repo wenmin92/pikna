@@ -19,6 +19,7 @@ use super::{Outcome, Tool};
 use crate::config::setting::{show_value, Kind, Op, Setting};
 use crate::config::toml::Value;
 use crate::config::{Config, MAX_TOOLS};
+use crate::i18n::{tr, tr_fmt};
 use crate::keymap::{self, KeyName, Keymap, Mods, Trigger, FIXED, GROUPS};
 use crate::platform::assoc;
 use crate::ui::form::{Button, Event, Field, Form, Item, Role, Slot};
@@ -109,10 +110,10 @@ impl Page {
 
     fn title(self) -> &'static str {
         match self {
-            Page::General => "常规",
-            Page::Keys => "快捷键",
-            Page::Tools => "外部工具",
-            Page::Defaults => "默认程序",
+            Page::General => tr("常规"),
+            Page::Keys => tr("快捷键"),
+            Page::Tools => tr("外部工具"),
+            Page::Defaults => tr("默认程序"),
         }
     }
 
@@ -254,7 +255,7 @@ impl Landing {
 pub(super) fn open(config: &Config, landing: Landing) -> Tool {
     let mut state = State::new(config);
     state.page = landing.page();
-    let mut form = Form::new("设置", state.fields());
+    let mut form = Form::new(tr("设置"), state.fields());
     dock(&mut form);
     form.set_width(WIDTH_EM);
     // 条目多：字小一点、行挨紧一点，同样大的窗口里能看到更多
@@ -282,8 +283,8 @@ fn dock(form: &mut Form) {
 /// 开关显示成“开”“关”，别的照 `show_value`。
 fn value_text(value: &Value) -> String {
     match value {
-        Value::Bool(true) => "开".to_string(),
-        Value::Bool(false) => "关".to_string(),
+        Value::Bool(true) => tr("开").to_string(),
+        Value::Bool(false) => tr("关").to_string(),
         other => show_value(other),
     }
 }
@@ -359,12 +360,12 @@ fn about_lines(setting: Setting, picked: usize) -> String {
     let about = setting.about();
     let (what, rest) = about.split_once('（').unwrap_or((about, ""));
     match setting.kind() {
-        Kind::Bool => format!("{what}\n拨一下开关就生效"),
+        Kind::Bool => tr_fmt!("{what}\n拨一下开关就生效", what = what),
         Kind::Choice => {
             let line = setting
                 .choices()
                 .get(picked)
-                .map_or("选一个就生效", |choice| choice.about);
+                .map_or(tr("选一个就生效"), |choice| choice.about);
             format!("{what}\n{line}")
         }
         Kind::Color | Kind::Seconds | Kind::Whole | Kind::Text => {
@@ -583,8 +584,8 @@ impl State {
     fn list_items(&self, rows: &[Row]) -> Vec<Item> {
         if rows.is_empty() {
             let what = match self.page {
-                Page::General => "没有匹配的设置",
-                Page::Keys | Page::Tools | Page::Defaults => "没有匹配的命令",
+                Page::General => tr("没有匹配的设置"),
+                Page::Keys | Page::Tools | Page::Defaults => tr("没有匹配的命令"),
             };
             return vec![Item::heading(what)];
         }
@@ -637,8 +638,8 @@ impl State {
     }
 
     fn search_field(&self) -> Field {
-        Field::input("搜索", &self.query, 60)
-            .with_hint("在所有设置、快捷键、外部工具里找，如 缩放、字号、Ctrl")
+        Field::input(tr("搜索"), &self.query, 60)
+            .with_hint(tr("在所有设置、快捷键、外部工具里找，如 缩放、字号、Ctrl"))
     }
 
     /// 选中的那项设置：（说明，编辑它的字段，底下的按钮）。
@@ -647,24 +648,24 @@ impl State {
         let current = setting.current(&self.config);
         let picked = choice_at(setting, &current);
         let edit = match setting.kind() {
-            Kind::Bool => Field::check("开启", current == Value::Bool(true)),
+            Kind::Bool => Field::check(tr("开启"), current == Value::Bool(true)),
             Kind::Color | Kind::Seconds | Kind::Whole => {
-                Field::input("值", &show_value(&current), 16)
+                Field::input(tr("值"), &show_value(&current), 16)
             }
-            Kind::Text => Field::input("值", &show_value(&current), 200),
+            Kind::Text => Field::input(tr("值"), &show_value(&current), 200),
             Kind::Choice => {
                 let choices = setting.choices();
                 let names: Vec<&str> = choices.iter().map(|choice| choice.label).collect();
-                Field::choice("值", &names, picked)
+                Field::choice(tr("值"), &names, picked)
             }
         };
         let mut buttons = Vec::new();
         // 开关与选项一拨、一选就生效，用不着“应用”
         if !matches!(setting.kind(), Kind::Bool | Kind::Choice) {
-            buttons.push(Button::new("apply", "应用", Role::Primary));
+            buttons.push(Button::new("apply", tr("应用"), Role::Primary));
         }
-        buttons.push(Button::new("default", "恢复默认", Role::Normal));
-        buttons.push(Button::new("close", "关闭", Role::Cancel));
+        buttons.push(Button::new("default", tr("恢复默认"), Role::Normal));
+        buttons.push(Button::new("close", tr("关闭"), Role::Cancel));
         (about_lines(setting, picked), edit, Field::buttons(buttons))
     }
 
@@ -691,7 +692,7 @@ impl State {
     /// 选中的命令的名字与现在的全部按键（列表右边放不下那么多）；永远是两行，面板的高度才不会跟着跳。
     fn command_now(&self) -> String {
         let keys = match self.bound[self.command].as_slice() {
-            [] => "（没有按键）".to_string(),
+            [] => tr("（没有按键）").to_string(),
             triggers => triggers.join("  "),
         };
         format!("命令 {}\n按键 {keys}", FIXED[self.command].name())
@@ -709,19 +710,18 @@ impl State {
             Field::Gap,
             Field::text(&self.command_now()),
             Field::Rule,
-            Field::input("按键", "", 40).with_hint("如 Ctrl+K、F9、mouse:middle，不分大小写"),
-            Field::text(
-                "写下按键（或点“录入”再按一下），点“绑定”给这个命令。\n\
-                 “解除”清掉框里的按键；框空着就清掉这个命令的全部按键。",
-            ),
+            Field::input(tr("按键"), "", 40)
+                .with_hint(tr("如 Ctrl+K、F9、mouse:middle，不分大小写")),
+            Field::text(tr("写下按键（或点“录入”再按一下），点“绑定”给这个命令。\n\
+                 “解除”清掉框里的按键；框空着就清掉这个命令的全部按键。")),
             Field::lead(""),
             Field::Rule,
             Field::buttons(vec![
-                Button::new("capture", "录入", Role::Normal),
-                Button::new("bind", "绑定", Role::Primary),
-                Button::new("unbind", "解除", Role::Normal),
-                Button::new("reset", "恢复默认", Role::Normal),
-                Button::new("close", "关闭", Role::Cancel),
+                Button::new("capture", tr("录入"), Role::Normal),
+                Button::new("bind", tr("绑定"), Role::Primary),
+                Button::new("unbind", tr("解除"), Role::Normal),
+                Button::new("reset", tr("恢复默认"), Role::Normal),
+                Button::new("close", tr("关闭"), Role::Cancel),
             ]),
         ]
     }
@@ -746,7 +746,7 @@ impl State {
             })
             .collect();
         if items.len() < MAX_TOOLS {
-            items.push(Item::new("＋ 新建外部工具", ""));
+            items.push(Item::new(tr("＋ 新建外部工具"), ""));
         }
         items
     }
@@ -773,20 +773,20 @@ impl State {
         vec![
             Field::list_of(self.tool_items(), self.tool, TOOLS_ROWS).with_flex(TOOLS_ROWS),
             Field::Gap,
-            Field::input("名称", &name, 40).with_hint("菜单里显示的名字，如 画图"),
-            Field::input("命令行", &run, 400).with_hint("如 mspaint.exe \"%f\""),
-            Field::input("快捷键", &key, 40).with_hint("可以不填，如 Ctrl+E"),
-            Field::text(
+            Field::input(tr("名称"), &name, 40).with_hint(tr("菜单里显示的名字，如 画图")),
+            Field::input(tr("命令行"), &run, 400).with_hint(tr("如 mspaint.exe \"%f\"")),
+            Field::input(tr("快捷键"), &key, 40).with_hint(tr("可以不填，如 Ctrl+E")),
+            Field::text(tr(
                 "%f 完整路径  %d 所在文件夹  %n 文件名  %b 不含扩展名的文件名\n\
                  没有 % 时，路径加在命令行最后；路径含反斜杠时用单引号括起来。",
-            ),
+            )),
             Field::lead(""),
             Field::Rule,
             Field::buttons(vec![
-                Button::new("capture", "录入", Role::Normal),
-                Button::new("save", "保存", Role::Primary),
-                Button::new("delete", "删除", Role::Normal),
-                Button::new("close", "关闭", Role::Cancel),
+                Button::new("capture", tr("录入"), Role::Normal),
+                Button::new("save", tr("保存"), Role::Primary),
+                Button::new("delete", tr("删除"), Role::Normal),
+                Button::new("close", tr("关闭"), Role::Cancel),
             ]),
         ]
     }
@@ -948,7 +948,7 @@ impl State {
             Page::Defaults => (self.refresh_defaults(form), defaults::NOTE),
         };
         let note = if self.capturing {
-            "请按下要录入的按键（Esc 取消）".to_string()
+            tr("请按下要录入的按键（Esc 取消）").to_string()
         } else {
             note
         };
@@ -981,11 +981,11 @@ impl State {
             any && setting.current(&self.config) != setting.default_value(),
         );
         if !any {
-            return "换个词再搜，或者清掉搜索框".to_string();
+            return tr("换个词再搜，或者清掉搜索框").to_string();
         }
         problem.unwrap_or_else(|| {
             if self.note.is_empty() {
-                format!("默认值：{}", shown_value(setting, &setting.default_value()))
+                tr_fmt!("默认值：{}", shown_value(setting, &setting.default_value()))
             } else {
                 self.note.clone()
             }
@@ -1021,7 +1021,7 @@ impl State {
             },
         );
         if !any {
-            return "换个词再搜，或者清掉搜索框".to_string();
+            return tr("换个词再搜，或者清掉搜索框").to_string();
         }
         match why_unread.or(why_unbindable) {
             Some(why) if typed_any => why,
@@ -1145,7 +1145,11 @@ impl State {
             // 开关一拨、选项一选就生效，用不着再点“应用”
             if setting.kind() == Kind::Bool {
                 let on = form.checked(general::EDIT);
-                self.note = format!("{}已{}", setting.label(), if on { "开启" } else { "关闭" });
+                self.note = tr_fmt!(
+                    "{}已{}",
+                    setting.label(),
+                    if on { tr("开启") } else { tr("关闭") }
+                );
                 return Outcome::Change(vec![Op::set(setting.name(), on.to_string())]);
             }
             if setting.kind() == Kind::Choice {
@@ -1153,7 +1157,7 @@ impl State {
                 else {
                     return Outcome::Stay;
                 };
-                self.note = format!("{}已改为 {}", setting.label(), picked.label);
+                self.note = tr_fmt!("{}已改为 {}", setting.label(), picked.label);
                 return Outcome::Change(vec![Op::set(setting.name(), picked.key)]);
             }
         }
@@ -1214,20 +1218,20 @@ impl State {
         let setting = Setting::ALL[self.general];
         let typed = form.input(general::EDIT).trim().to_string();
         let value = setting.parse(&typed)?;
-        self.note = format!("{}已改为 {}", setting.label(), value_text(&value));
+        self.note = tr_fmt!("{}已改为 {}", setting.label(), value_text(&value));
         Ok(vec![Op::set(setting.name(), typed)])
     }
 
     fn plan_default(&mut self) -> Result<Vec<Op>, String> {
         let setting = Setting::ALL[self.general];
-        self.note = format!("{}已恢复默认", setting.label());
+        self.note = tr_fmt!("{}已恢复默认", setting.label());
         Ok(vec![Op::unset(setting.name())])
     }
 
     fn plan_bind(&mut self, form: &Form) -> Result<Vec<Op>, String> {
         let spec = form.input(keys::TRIGGER).trim().to_string();
         if spec.is_empty() {
-            return Err("先在“按键”框里写下按键，或者点“录入”再按一下".to_string());
+            return Err(tr("先在“按键”框里写下按键，或者点“录入”再按一下").to_string());
         }
         let action = FIXED[self.command];
         keymap::check_binding(&spec, action.name())?;
@@ -1254,17 +1258,20 @@ impl State {
             vec![typed.clone()]
         };
         if specs.is_empty() {
-            return Err(format!("“{}”现在没有按键", action.about()));
+            return Err(tr_fmt!("“{}”现在没有按键", action.about()));
         }
         let defaults = Keymap::defaults();
         let mut ops = Vec::new();
         for spec in &specs {
             let owner = self.keymap.command_of(spec)?;
             if owner.is_empty() {
-                return Err(format!("{spec} 现在没有绑定任何命令"));
+                return Err(tr_fmt!("{spec} 现在没有绑定任何命令", spec = spec));
             }
             if matches!(Action::from_name(&owner), Some(Action::Tool(_))) {
-                return Err(format!("{spec} 是外部工具的快捷键，到“外部工具”页里改"));
+                return Err(tr_fmt!(
+                    "{spec} 是外部工具的快捷键，到“外部工具”页里改",
+                    spec = spec
+                ));
             }
             let key = format!("keys.{spec}");
             // 默认里就有的绑定，要写一条“取消”才解得掉；用户自己加的，去掉那一行就行
@@ -1275,9 +1282,9 @@ impl State {
             });
         }
         self.note = if typed.is_empty() {
-            format!("“{}”的按键已全部清掉", action.about())
+            tr_fmt!("“{}”的按键已全部清掉", action.about())
         } else {
-            format!("{typed} 已解除")
+            tr_fmt!("{typed} 已解除", typed = typed)
         };
         Ok(ops)
     }
@@ -1297,7 +1304,7 @@ impl State {
             .chain(&defaults)
             .map(|spec| Op::unset(format!("keys.{spec}")))
             .collect();
-        self.note = format!("“{}”已恢复默认按键", action.about());
+        self.note = tr_fmt!("“{}”已恢复默认按键", action.about());
         Ok(ops)
     }
 
@@ -1306,10 +1313,10 @@ impl State {
         let run = form.input(tools::RUN).trim().to_string();
         let key = form.input(tools::KEY).trim().to_string();
         if name.is_empty() {
-            return Err("名称不能是空的".to_string());
+            return Err(tr("名称不能是空的").to_string());
         }
         if run.is_empty() {
-            return Err("命令行不能是空的".to_string());
+            return Err(tr("命令行不能是空的").to_string());
         }
         let field = |what: &str| format!("tool.{}.{what}", self.tool + 1);
         let mut ops = Vec::new();
@@ -1335,22 +1342,22 @@ impl State {
             }
         }
         if ops.is_empty() {
-            return Err("没有改动".to_string());
+            return Err(tr("没有改动").to_string());
         }
-        self.note = format!("已保存“{name}”");
+        self.note = tr_fmt!("已保存“{name}”", name = name);
         Ok(ops)
     }
 
     fn plan_delete(&mut self, confirming: bool) -> Result<Vec<Op>, String> {
         let Some(tool) = self.config.tools.get(self.tool) else {
-            return Err("这一项是“新建”，没有可删的".to_string());
+            return Err(tr("这一项是“新建”，没有可删的").to_string());
         };
         let name = tool.name.clone();
         if !confirming {
             self.confirm = true;
-            return Err(format!("再点一次“删除”，就删掉“{name}”"));
+            return Err(tr_fmt!("再点一次“删除”，就删掉“{name}”", name = name));
         }
-        self.note = format!("已删除“{name}”");
+        self.note = tr_fmt!("已删除“{name}”", name = name);
         Ok(vec![Op::unset(format!("tool.{}", self.tool + 1))])
     }
 
@@ -1370,7 +1377,7 @@ impl State {
         };
         match trigger {
             Some(Trigger::Key(KeyName::Named(NamedKey::Escape), mods)) if mods == Mods::NONE => {
-                self.note = "已取消录入".to_string();
+                self.note = tr("已取消录入").to_string();
             }
             Some(trigger) => {
                 let spec = trigger.spec();
@@ -1380,10 +1387,10 @@ impl State {
                         form.focus_on(target);
                         self.note.clear();
                     }
-                    Err(why) => self.note = format!("这个键不能录入：{why}"),
+                    Err(why) => self.note = tr_fmt!("这个键不能录入：{why}", why = why),
                 }
             }
-            None => self.note = "认不出这个键，换一个试试".to_string(),
+            None => self.note = tr("认不出这个键，换一个试试").to_string(),
         }
         self.refresh(form);
     }
@@ -1400,11 +1407,11 @@ impl State {
     ) {
         match &result {
             Some(Err(why)) => {
-                self.note = format!("没有保存：{why}");
+                self.note = tr_fmt!("没有保存：{why}", why = why);
                 self.refresh(form);
                 return self.settle_focus(form);
             }
-            Some(Ok(false)) => self.note = "没有变化".to_string(),
+            Some(Ok(false)) => self.note = tr("没有变化").to_string(),
             Some(Ok(true)) => {}
             None => self.note.clear(),
         }

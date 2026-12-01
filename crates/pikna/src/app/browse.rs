@@ -9,6 +9,7 @@ use winit::event_loop::ActiveEventLoop;
 use super::{App, Pending, DONE_FLASH, FAILED_FLASH};
 use crate::external;
 use crate::folder::{self, Way};
+use crate::i18n::{tr, tr_fmt};
 use crate::source::{self, Source};
 use crate::ui::overlay::Tone;
 
@@ -25,14 +26,18 @@ impl App {
             .and_then(Source::container)
             .map(Path::to_path_buf);
         let launched = std::env::current_exe()
-            .map_err(|e| format!("找不到程序自己的位置：{e}"))
+            .map_err(|e| tr_fmt!("找不到程序自己的位置：{e}", e = e))
             .and_then(|exe| {
                 external::spawn(exe.as_os_str(), &new_window_args(file.as_deref()), None)
             });
         match launched {
-            Ok(()) => self.flash("已开了一个新窗口".into(), Tone::Normal, Some(DONE_FLASH)),
+            Ok(()) => self.flash(
+                tr("已开了一个新窗口").into(),
+                Tone::Normal,
+                Some(DONE_FLASH),
+            ),
             Err(why) => self.flash(
-                format!("开不了新窗口：{why}"),
+                tr_fmt!("开不了新窗口：{why}", why = why),
                 Tone::Error,
                 Some(FAILED_FLASH),
             ),
@@ -106,9 +111,19 @@ fn new_window_args(file: Option<&Path>) -> Vec<OsString> {
 /// 跳到新文件夹（或压缩包）后信息条里的话：它的名字与里面有几张；
 /// 是从另一头绕过来的就先说一声。
 fn arrival_text(archive: bool, name: &str, count: usize, wrapped: bool) -> String {
-    let what = if archive { "压缩包" } else { "文件夹" };
-    let head = if wrapped { "绕回到" } else { "" };
-    format!("{head}{what} {name} · {count} 张")
+    let what = if archive {
+        tr("压缩包")
+    } else {
+        tr("文件夹")
+    };
+    let head = if wrapped { tr("绕回到") } else { "" };
+    tr_fmt!(
+        "{head}{what} {name} · {count} 张",
+        head = head,
+        what = what,
+        name = name,
+        count = count
+    )
 }
 
 #[cfg(test)]

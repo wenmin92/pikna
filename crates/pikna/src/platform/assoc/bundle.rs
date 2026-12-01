@@ -18,6 +18,7 @@ use std::path::PathBuf;
 
 use super::{Family, FAMILIES};
 use crate::archive;
+use crate::i18n::tr;
 
 /// 打包脚本要换掉的版本号占位符。
 const VERSION: &str = "@VERSION@";
@@ -116,13 +117,13 @@ fn info_plist() -> String {
         "  <key>NSHumanReadableCopyright</key>\n  <string>MPL-2.0 · github.com/wenmin92/pikna</string>\n",
     );
     out.push_str("  <key>CFBundleDocumentTypes</key>\n  <array>\n");
-    document_type(&mut out, "图像", "Alternate", &[], &["public.image"]);
+    document_type(&mut out, tr("图像"), "Alternate", &[], &["public.image"]);
     for Family { label, exts, .. } in FAMILIES {
         document_type(&mut out, label, "Alternate", exts, &[]);
     }
     let archives = archive_extensions();
-    document_type(&mut out, "压缩包", "None", &archives, &[]);
-    document_type(&mut out, "文件夹", "None", &[], &["public.folder"]);
+    document_type(&mut out, tr("压缩包"), "None", &archives, &[]);
+    document_type(&mut out, tr("文件夹"), "None", &[], &["public.folder"]);
     out.push_str("  </array>\n</dict>\n</plist>\n");
     out
 }

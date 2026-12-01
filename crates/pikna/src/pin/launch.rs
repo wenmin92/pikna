@@ -27,6 +27,7 @@ use windows_sys::Win32::System::Console::{
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
 use super::{wire, Options, Pin};
+use crate::i18n::{tr, tr_fmt};
 
 /// 贴图进程的第一个参数。
 pub(super) const HOST: &str = "__pin";
@@ -62,13 +63,15 @@ fn start_with(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     detach(&mut command);
-    let mut child = command.spawn().map_err(|e| format!("无法启动贴图：{e}"))?;
+    let mut child = command
+        .spawn()
+        .map_err(|e| tr_fmt!("无法启动贴图：{e}", e = e))?;
     let (Some(stdin), Some(stdout), Some(stderr)) =
         (child.stdin.take(), child.stdout.take(), child.stderr.take())
     else {
         let _ = child.kill();
         let _ = child.wait();
-        return Err("无法与贴图进程通信".to_string());
+        return Err(tr("无法与贴图进程通信").to_string());
     };
     // 进程读完才会说“好了”，所以先把图写完；写完关掉这一头，它才知道没有更多了
     let sent = {
@@ -124,8 +127,8 @@ fn explain(child: &mut Child, stderr: ChildStderr) -> String {
     match said.lines().map(str::trim).find(|line| !line.is_empty()) {
         Some(line) => without_program_name(line).chars().take(300).collect(),
         None => match code {
-            Some(code) => format!("贴图进程没能启动（退出码 {code}）"),
-            None => "贴图进程没能启动".to_string(),
+            Some(code) => tr_fmt!("贴图进程没能启动（退出码 {code}）", code = code),
+            None => tr("贴图进程没能启动").to_string(),
         },
     }
 }
@@ -159,7 +162,7 @@ fn own_exe() -> Result<PathBuf, String> {
     if cfg!(target_os = "linux") {
         return Ok(PathBuf::from("/proc/self/exe"));
     }
-    std::env::current_exe().map_err(|e| format!("找不到自己的位置：{e}"))
+    std::env::current_exe().map_err(|e| tr_fmt!("找不到自己的位置：{e}", e = e))
 }
 
 /// 贴图进程要比拉起它的人活得久：Windows 上不弹控制台窗口（调试版是控制台程序），也不攥着拉起它的人的

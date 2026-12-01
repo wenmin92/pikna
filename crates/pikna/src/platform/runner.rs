@@ -8,6 +8,7 @@
 // Windows 上除了 `run_collect`（文字识别用），其余只为让测试能在开发机上跑
 #![cfg_attr(windows, allow(dead_code))]
 
+use crate::i18n::tr_fmt;
 use std::io::{Read, Write};
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -57,7 +58,7 @@ pub fn run_capture(
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|e| format!("无法启动 {program}：{e}"))?;
+        .map_err(|e| tr_fmt!("无法启动 {program}：{e}", program = program, e = e))?;
     // 输出得有人边读边收：管道写满了，程序就会卡在写它的那一步
     let output = child.stdout.take().map(|pipe| collect(pipe, limit));
     let start = Instant::now();
@@ -75,9 +76,15 @@ pub fn run_capture(
             Ok(None) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(format!("{program} 迟迟没有结束"));
+                return Err(tr_fmt!("{program} 迟迟没有结束", program = program));
             }
-            Err(e) => return Err(format!("等 {program} 时出错：{e}")),
+            Err(e) => {
+                return Err(tr_fmt!(
+                    "等 {program} 时出错：{e}",
+                    program = program,
+                    e = e
+                ))
+            }
         }
     }
 }
@@ -119,7 +126,9 @@ pub fn run_collect(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| Stopped::Start(format!("无法启动 {program}：{e}")))?;
+        .map_err(|e| {
+            Stopped::Start(tr_fmt!("无法启动 {program}：{e}", program = program, e = e))
+        })?;
     // 两路输出都得有人边读边收：管道写满了，程序就会卡在写它的那一步
     let stdout = child.stdout.take().map(|pipe| collect(pipe, limit));
     let stderr = child.stderr.take().map(|pipe| collect(pipe, limit));
@@ -148,7 +157,13 @@ pub fn run_collect(
                 let _ = child.wait();
                 return Err(Stopped::Timeout);
             }
-            Err(e) => return Err(Stopped::Wait(format!("等 {program} 时出错：{e}"))),
+            Err(e) => {
+                return Err(Stopped::Wait(tr_fmt!(
+                    "等 {program} 时出错：{e}",
+                    program = program,
+                    e = e
+                )))
+            }
         }
     }
 }
@@ -164,7 +179,7 @@ fn run(cmd: &mut Command, input: &[u8], timeout: Duration, explain: bool) -> Res
             Stdio::null()
         })
         .spawn()
-        .map_err(|e| format!("无法启动 {program}：{e}"))?;
+        .map_err(|e| tr_fmt!("无法启动 {program}：{e}", program = program, e = e))?;
     // 错误输出得有人边读边收：管道写满了，程序就会卡在写它的那一步
     let errors = child.stderr.take().map(|pipe| collect(pipe, REASON_BYTES));
     if let Some(mut stdin) = child.stdin.take() {
@@ -180,9 +195,15 @@ fn run(cmd: &mut Command, input: &[u8], timeout: Duration, explain: bool) -> Res
             Ok(None) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(format!("{program} 迟迟没有结束"));
+                return Err(tr_fmt!("{program} 迟迟没有结束", program = program));
             }
-            Err(e) => return Err(format!("等 {program} 时出错：{e}")),
+            Err(e) => {
+                return Err(tr_fmt!(
+                    "等 {program} 时出错：{e}",
+                    program = program,
+                    e = e
+                ))
+            }
         }
     }
 }
@@ -193,8 +214,17 @@ fn failure(program: &str, status: ExitStatus, errors: Option<Receiver<Vec<u8>>>)
         .and_then(|rx| rx.recv_timeout(REASON_WAIT).ok())
         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
     match said.as_deref().and_then(first_line) {
-        Some(reason) => format!("{program} 没有成功（{status}）：{reason}"),
-        None => format!("{program} 没有成功（{status}）"),
+        Some(reason) => tr_fmt!(
+            "{program} 没有成功（{status}）：{reason}",
+            program = program,
+            status = status,
+            reason = reason
+        ),
+        None => tr_fmt!(
+            "{program} 没有成功（{status}）",
+            program = program,
+            status = status
+        ),
     }
 }
 

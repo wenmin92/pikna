@@ -18,6 +18,7 @@ use pikna_raster::Bitmap;
 
 use super::{bad, truncated};
 use crate::codec::{check_size, jpeg, png, Decoded, Error};
+use crate::i18n::{tr, tr_fmt};
 
 #[cfg(test)]
 mod tests;
@@ -266,7 +267,7 @@ fn read_table(r: &mut Reader<'_>, pixel_size: u16) -> Result<Vec<u32>, Error> {
 fn layout_of(map: &PixMap, packed: bool) -> Result<RowLayout, Error> {
     let (width, rows) = (map.bounds.width(), map.bounds.height());
     if width == 0 || rows == 0 {
-        return Err(bad(NAME, "位图是空的"));
+        return Err(bad(NAME, tr("位图是空的")));
     }
     let packed = packed && map.row_bytes >= 8;
     let unpacked = |format, need, stored| (format, Pack::Raw, need, stored);
@@ -283,7 +284,12 @@ fn layout_of(map: &PixMap, packed: bool) -> Result<RowLayout, Error> {
         16 => match (packed, map.pack_type) {
             (false, _) | (true, 1) => unpacked(Format::Rgb555, width * 2, map.row_bytes),
             (true, 0 | 3) => (Format::Rgb555, Pack::Words, width * 2, 0),
-            (true, other) => return Err(bad(NAME, format!("不认得 16 位像素的打包方式 {other}"))),
+            (true, other) => {
+                return Err(bad(
+                    NAME,
+                    tr_fmt!("不认得 16 位像素的打包方式 {other}", other = other),
+                ))
+            }
         },
         32 => {
             let alpha = map.cmp_count == 4;
@@ -295,14 +301,22 @@ fn layout_of(map: &PixMap, packed: bool) -> Result<RowLayout, Error> {
                 (true, 2) => unpacked(Format::Raw24, width * 3, width * 3),
                 (true, 0 | 4) => (Format::Planar { alpha }, Pack::Planes, width * comps, 0),
                 (true, other) => {
-                    return Err(bad(NAME, format!("不认得 32 位像素的打包方式 {other}")))
+                    return Err(bad(
+                        NAME,
+                        tr_fmt!("不认得 32 位像素的打包方式 {other}", other = other),
+                    ))
                 }
             }
         }
-        other => return Err(bad(NAME, format!("不支持每个像素 {other} 位"))),
+        other => {
+            return Err(bad(
+                NAME,
+                tr_fmt!("不支持每个像素 {other} 位", other = other),
+            ))
+        }
     };
     if pack == Pack::Raw && stored < need {
-        return Err(bad(NAME, "rowBytes 比一行像素还小"));
+        return Err(bad(NAME, tr("rowBytes 比一行像素还小")));
     }
     Ok(RowLayout {
         width,
@@ -550,7 +564,10 @@ fn pix_pat(r: &mut Reader<'_>) -> Result<(), Error> {
         }
         // 抖动的图案：就一个 RGB 颜色
         2 => r.skip(6),
-        other => Err(bad(NAME, format!("不认得图案的类型 {other}"))),
+        other => Err(bad(
+            NAME,
+            tr_fmt!("不认得图案的类型 {other}", other = other),
+        )),
     }
 }
 
@@ -605,7 +622,7 @@ fn bitmap<'a>(
         return Ok(());
     }
     if layout.items.len() >= MAX_ITEMS {
-        return Err(bad(NAME, "位图指令太多"));
+        return Err(bad(NAME, tr("位图指令太多")));
     }
     layout.items.push(Item::Pixels(Run {
         dst,
@@ -646,7 +663,7 @@ fn quick_time<'a>(r: &mut Reader<'a>, layout: &mut Layout<'a>) -> Result<(), Err
     // 里面结构坏了就当没有这幅图，不算整个文件的错
     if let Ok(quick) = quick_image(body) {
         if layout.items.len() >= MAX_ITEMS {
-            return Err(bad(NAME, "位图指令太多"));
+            return Err(bad(NAME, tr("位图指令太多")));
         }
         layout.items.push(Item::Quick(quick));
     }
@@ -681,7 +698,7 @@ fn quick_image(body: &[u8]) -> Result<Quick<'_>, Error> {
     q.at = desc + 44;
     let data_size = q.len32()?;
     if id_size < 86 {
-        return Err(bad(NAME, "ImageDescription 太短"));
+        return Err(bad(NAME, tr("ImageDescription 太短")));
     }
     let start = desc.checked_add(id_size).ok_or_else(|| truncated(NAME))?;
     let rest = body.get(start..).ok_or_else(|| truncated(NAME))?;
@@ -849,7 +866,7 @@ impl<'a> PixelRows<'a> {
 impl RowSource for PixelRows<'_> {
     fn row(&mut self, y: usize) -> Result<&[u32], Error> {
         if y >= self.run.layout.rows {
-            return Err(bad(NAME, "要的行超出了位图"));
+            return Err(bad(NAME, tr("要的行超出了位图")));
         }
         while self.next <= y {
             self.decode_next()?;
@@ -867,7 +884,7 @@ impl RowSource for BitmapRows {
         self.0
             .px
             .get(y * w..(y + 1) * w)
-            .ok_or_else(|| bad(NAME, "要的行超出了位图"))
+            .ok_or_else(|| bad(NAME, tr("要的行超出了位图")))
     }
 }
 
@@ -880,10 +897,10 @@ fn decode_quick(quick: &Quick<'_>) -> Result<Bitmap, Error> {
             .into_iter()
             .next()
             .map(|frame| frame.bmp)
-            .ok_or_else(|| bad(NAME, "QuickTime 里的 PNG 没有图像")),
+            .ok_or_else(|| bad(NAME, tr("QuickTime 里的 PNG 没有图像"))),
         other => Err(bad(
             NAME,
-            format!(
+            tr_fmt!(
                 "里面的 QuickTime 图像用「{}」压缩，只认 JPEG 与 PNG",
                 String::from_utf8_lossy(other).trim()
             ),
@@ -1016,10 +1033,10 @@ fn nothing_to_show(vector: bool, problem: Option<Error>) -> Error {
     if vector {
         bad(
             NAME,
-            "里面只有线、形状、文字这些矢量绘图指令，没有位图，Pikna 画不出来",
+            tr("里面只有线、形状、文字这些矢量绘图指令，没有位图，Pikna 画不出来"),
         )
     } else {
-        bad(NAME, "里面没有位图")
+        bad(NAME, tr("里面没有位图"))
     }
 }
 
@@ -1076,7 +1093,7 @@ fn render(layout: Layout<'_>) -> Result<Decoded, Error> {
         if done? {
             painted += 1;
         } else {
-            notes.push("位图太多，画不过来，后面的没有画".to_owned());
+            notes.push(tr("位图太多，画不过来，后面的没有画").to_owned());
             break;
         }
     }
@@ -1086,14 +1103,14 @@ fn render(layout: Layout<'_>) -> Result<Decoded, Error> {
     if vector {
         notes.insert(
             0,
-            "里面还有线、形状、文字这些矢量绘图指令，Pikna 不画，只显示了其中的位图".to_owned(),
+            tr("里面还有线、形状、文字这些矢量绘图指令，Pikna 不画，只显示了其中的位图").to_owned(),
         );
     }
     if let Some(e) = first_failure {
-        notes.push(format!("有的位图没画出来（{}）", e.reason()));
+        notes.push(tr_fmt!("有的位图没画出来（{}）", e.reason()));
     }
     if let Some(e) = problem {
-        notes.push(format!(
+        notes.push(tr_fmt!(
             "文件读到一半出了问题（{}），只显示了读得出来的部分",
             e.reason()
         ));
@@ -1122,6 +1139,6 @@ fn render(layout: Layout<'_>) -> Result<Decoded, Error> {
 
 pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
     // 能走到这里，说明认文件时通过了；第一版靠扩展名才认得出，这里就当有扩展名
-    let (origin, v2) = locate(data, true).ok_or_else(|| bad(NAME, "不是 PICT 文件"))?;
+    let (origin, v2) = locate(data, true).ok_or_else(|| bad(NAME, tr("不是 PICT 文件")))?;
     render(scan(data, origin, v2))
 }

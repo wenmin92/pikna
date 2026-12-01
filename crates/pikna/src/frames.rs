@@ -12,6 +12,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::encode::{self, Format, Options};
+use crate::i18n::tr_fmt;
 use crate::picture::Picture;
 
 /// 重名的文件夹最多试到第几个：再多就是文件系统有问题，不必无休止地试下去。
@@ -85,7 +86,11 @@ fn make_folder(parent: &Path, stem: &str) -> io::Result<PathBuf> {
     }
     Err(io::Error::new(
         io::ErrorKind::AlreadyExists,
-        format!("“{name}”开头的文件夹已经有 {MAX_FOLDERS} 个了"),
+        tr_fmt!(
+            "“{name}”开头的文件夹已经有 {MAX_FOLDERS} 个了",
+            name = name,
+            MAX_FOLDERS = MAX_FOLDERS
+        ),
     ))
 }
 

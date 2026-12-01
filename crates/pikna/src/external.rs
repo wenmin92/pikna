@@ -7,6 +7,7 @@
 //! - `%%` 是一个百分号；别的 `%x` 原样保留；
 //! - 命令行里一个占位符都没有时，当前文件的路径会作为最后一个参数补上。
 
+use crate::i18n::{tr, tr_fmt};
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::Path;
@@ -91,7 +92,7 @@ fn split(run: &str) -> Result<Vec<String>, String> {
         }
     }
     if let Some(q) = quote {
-        return Err(format!("命令行里的引号 {q} 没有配对"));
+        return Err(tr_fmt!("命令行里的引号 {q} 没有配对", q = q));
     }
     if started {
         args.push(current);
@@ -148,7 +149,7 @@ fn render(pieces: &[Piece], file: &Path) -> OsString {
 pub fn expand(run: &str, file: &Path) -> Result<Vec<OsString>, String> {
     let args = split(run)?;
     if args.is_empty() {
-        return Err("命令行是空的".to_string());
+        return Err(tr("命令行是空的").to_string());
     }
     let parsed: Vec<Vec<Piece>> = args.iter().map(|a| pieces(a)).collect();
     let mentions_file = parsed.iter().flatten().any(|p| matches!(p, Piece::Slot(_)));
@@ -163,10 +164,13 @@ fn describe(program: &OsStr, error: &io::Error) -> String {
     let name = program.to_string_lossy();
     match error.kind() {
         io::ErrorKind::NotFound => {
-            format!("找不到程序“{name}”（检查 run 里的路径，或把它所在的文件夹加进 PATH）")
+            tr_fmt!(
+                "找不到程序“{name}”（检查 run 里的路径，或把它所在的文件夹加进 PATH）",
+                name = name
+            )
         }
-        io::ErrorKind::PermissionDenied => format!("没有权限运行“{name}”"),
-        _ => format!("无法启动“{name}”：{error}"),
+        io::ErrorKind::PermissionDenied => tr_fmt!("没有权限运行“{name}”", name = name),
+        _ => tr_fmt!("无法启动“{name}”：{error}", name = name, error = error),
     }
 }
 

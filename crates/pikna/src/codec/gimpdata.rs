@@ -11,6 +11,7 @@
 use pikna_raster::Bitmap;
 
 use super::{check_size, Decoded, Error};
+use crate::i18n::{tr, tr_fmt};
 
 /// 认得的 GIMP 数据文件。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -42,7 +43,7 @@ struct Head {
 
 impl Head {
     fn read(data: &[u8], name: &str) -> Result<Self, Error> {
-        let word = |at| be32(data, at).ok_or_else(|| bad(name, "文件被截断"));
+        let word = |at| be32(data, at).ok_or_else(|| bad(name, tr("文件被截断")));
         Ok(Self {
             size: word(0)?,
             version: word(4)?,
@@ -76,15 +77,15 @@ impl Head {
         allowed: &[usize],
     ) -> Result<&'a [u8], Error> {
         if self.size < fixed || self.size > data.len() {
-            return Err(bad(name, "头的长度不对"));
+            return Err(bad(name, tr("头的长度不对")));
         }
         if !allowed.contains(&self.bytes) {
-            return Err(bad(name, format!("不支持每个像素 {} 字节", self.bytes)));
+            return Err(bad(name, tr_fmt!("不支持每个像素 {} 字节", self.bytes)));
         }
         check_size(self.w, self.h)?;
         let len = self.w * self.h * self.bytes;
         data.get(self.size..self.size + len)
-            .ok_or_else(|| bad(name, "文件被截断"))
+            .ok_or_else(|| bad(name, tr("文件被截断")))
     }
 }
 
@@ -112,17 +113,22 @@ fn brush(data: &[u8]) -> Result<Decoded, Error> {
         1 => 20,
         2 => {
             if data.get(20..24) != Some(BRUSH_MAGIC) {
-                return Err(bad(NAME, "文件头的魔数不对"));
+                return Err(bad(NAME, tr("文件头的魔数不对")));
             }
             28
         }
         3 => {
             return Err(bad(
                 NAME,
-                "CinePaint 的第 3 版笔刷（半精度浮点的像素）不支持",
+                tr("CinePaint 的第 3 版笔刷（半精度浮点的像素）不支持"),
             ))
         }
-        version => return Err(bad(NAME, format!("不认识的版本 {version}"))),
+        version => {
+            return Err(bad(
+                NAME,
+                tr_fmt!("不认识的版本 {version}", version = version),
+            ))
+        }
     };
     let px = head.pixels(data, NAME, fixed, &[1, 4])?;
     let (w, h) = (head.w, head.h);
@@ -133,7 +139,7 @@ fn brush(data: &[u8]) -> Result<Decoded, Error> {
     let ink: Vec<u8> = px.iter().flat_map(|&mask| [0, 0, 0, mask]).collect();
     let mut decoded = Decoded::still(NAME, Bitmap::from_rgba8(w, h, &ink));
     decoded.note = Some(
-        "灰度的笔刷只是一张蒙版：这里按黑色的墨水画，灰度值当不透明度（GIMP 预览笔刷也是这样）"
+        tr("灰度的笔刷只是一张蒙版：这里按黑色的墨水画，灰度值当不透明度（GIMP 预览笔刷也是这样）")
             .into(),
     );
     Ok(decoded)
@@ -143,7 +149,7 @@ fn pattern(data: &[u8]) -> Result<Decoded, Error> {
     const NAME: &str = "PAT";
     let head = Head::read(data, NAME)?;
     if head.version != 1 || data.get(20..24) != Some(PATTERN_MAGIC) {
-        return Err(bad(NAME, "文件头的魔数或版本不对"));
+        return Err(bad(NAME, tr("文件头的魔数或版本不对")));
     }
     let px = head.pixels(data, NAME, 24, &[1, 2, 3, 4])?;
     let (w, h) = (head.w, head.h);

@@ -5,6 +5,7 @@
 
 use std::io::Write;
 
+use crate::i18n::tr;
 use flate2::write::ZlibEncoder;
 use flate2::Compression;
 
@@ -160,7 +161,7 @@ impl Chunk {
             le16(&mut b, u16::from(named));
             b.extend(c);
             if named {
-                string(&mut b, "颜色");
+                string(&mut b, tr("颜色"));
             }
         }
         Self::new(0x2019, b)
@@ -312,8 +313,8 @@ pub(in crate::codec) fn files() -> Vec<(&'static str, Vec<u8>)> {
                 100,
                 vec![
                     Chunk::profile(None),
-                    layer(3, 0, 0, 0, 255, "底"),
-                    layer(3, 0, 0, 1, 200, "上"),
+                    layer(3, 0, 0, 0, 255, tr("底")),
+                    layer(3, 0, 0, 1, 200, tr("上")),
                     Chunk::cel(0, 0, 0, 255, 0, (4, 4), &rgba([200, 60, 30, 255]), true),
                     Chunk::cel(
                         1,
@@ -331,7 +332,7 @@ pub(in crate::codec) fn files() -> Vec<(&'static str, Vec<u8>)> {
     ));
 
     // 十九种混合模式各一层，叠在同一块底色上
-    let mut modes = vec![layer(3, 0, 0, 0, 255, "底")];
+    let mut modes = vec![layer(3, 0, 0, 0, 255, tr("底"))];
     let mut cels = vec![Chunk::cel(
         0,
         0,
@@ -343,7 +344,7 @@ pub(in crate::codec) fn files() -> Vec<(&'static str, Vec<u8>)> {
         true,
     )];
     for mode in 0..19u16 {
-        modes.push(layer(3, 0, 0, mode, 230, "模式"));
+        modes.push(layer(3, 0, 0, mode, 230, tr("模式")));
         cels.push(Chunk::cel(
             mode + 1,
             0,
@@ -367,7 +368,7 @@ pub(in crate::codec) fn files() -> Vec<(&'static str, Vec<u8>)> {
             .frame(
                 100,
                 vec![
-                    layer(3, 0, 0, 0, 255, "灰"),
+                    layer(3, 0, 0, 0, 255, tr("灰")),
                     Chunk::cel(
                         0,
                         0,
@@ -401,8 +402,8 @@ pub(in crate::codec) fn files() -> Vec<(&'static str, Vec<u8>)> {
                             [0, 0, 255, 255],
                         ],
                     ),
-                    layer(3, 0, 0, 0, 255, "图层"),
-                    layer(11, 0, 0, 0, 255, "背景"),
+                    layer(3, 0, 0, 0, 255, tr("图层")),
+                    layer(11, 0, 0, 0, 255, tr("背景")),
                     Chunk::cel(0, 0, 0, 255, 0, (2, 2), &[0, 1, 2, 3], true),
                     Chunk::cel(1, 2, 2, 255, 0, (2, 2), &[0, 1, 2, 3], true),
                 ],
@@ -419,7 +420,7 @@ pub(in crate::codec) fn files() -> Vec<(&'static str, Vec<u8>)> {
             vec![
                 Chunk::old_palette(0, &[[0, 0, 0], [255, 0, 0]], false),
                 Chunk::old_palette(2, &[[0, 63, 0], [0, 0, 32]], true),
-                layer(3, 0, 0, 0, 255, "图层"),
+                layer(3, 0, 0, 0, 255, tr("图层")),
                 Chunk::cel(0, 0, 0, 255, 0, (2, 2), &[0, 1, 2, 3], false),
             ],
         )
@@ -434,13 +435,13 @@ pub(in crate::codec) fn files() -> Vec<(&'static str, Vec<u8>)> {
             .frame(
                 100,
                 vec![
-                    layer(3, 0, 0, 0, 255, "底"),
-                    layer(3, 1, 0, 1, 128, "组"),
-                    layer(3, 0, 1, 0, 255, "组内"),
-                    layer(3, 1, 1, 0, 255, "子组"),
-                    layer(3, 0, 2, 2, 255, "子组内"),
-                    layer(2, 1, 0, 0, 255, "隐藏的组"),
-                    layer(3, 0, 1, 0, 255, "隐藏的组内"),
+                    layer(3, 0, 0, 0, 255, tr("底")),
+                    layer(3, 1, 0, 1, 128, tr("组")),
+                    layer(3, 0, 1, 0, 255, tr("组内")),
+                    layer(3, 1, 1, 0, 255, tr("子组")),
+                    layer(3, 0, 2, 2, 255, tr("子组内")),
+                    layer(2, 1, 0, 0, 255, tr("隐藏的组")),
+                    layer(3, 0, 1, 0, 255, tr("隐藏的组内")),
                     Chunk::cel(0, 0, 0, 255, 0, (4, 4), &rgba([200, 200, 60, 255]), true),
                     Chunk::cel(2, 0, 0, 255, 0, (3, 3), &rgba([40, 90, 200, 255]), true),
                     Chunk::cel(4, 1, 1, 255, 0, (3, 3), &rgba([220, 60, 60, 200]), true),
@@ -457,8 +458,8 @@ pub(in crate::codec) fn files() -> Vec<(&'static str, Vec<u8>)> {
             .frame(
                 60,
                 vec![
-                    layer(19, 0, 0, 0, 255, "甲"),
-                    layer(3, 0, 0, 0, 255, "乙"),
+                    layer(19, 0, 0, 0, 255, tr("甲")),
+                    layer(3, 0, 0, 0, 255, tr("乙")),
                     Chunk::cel(
                         0,
                         0,
@@ -524,7 +525,7 @@ pub(in crate::codec) fn files() -> Vec<(&'static str, Vec<u8>)> {
                     100,
                     vec![
                         Chunk::tileset(0, 6, (2, 2), 2, &tileset_pixels),
-                        Chunk::layer(3, 2, 0, 0, 255, "图块", Some(0)),
+                        Chunk::layer(3, 2, 0, 0, 255, tr("图块"), Some(0)),
                         Chunk::tilemap(
                             0,
                             0,
@@ -548,7 +549,7 @@ pub(in crate::codec) fn files() -> Vec<(&'static str, Vec<u8>)> {
                 100,
                 vec![
                     Chunk::profile(Some(&crate::meta::testkit::icc_profile(b"RGB ", 600, 0x5A))),
-                    layer(3, 0, 0, 0, 255, "图层"),
+                    layer(3, 0, 0, 0, 255, tr("图层")),
                     Chunk::cel(
                         0,
                         0,
@@ -571,7 +572,7 @@ pub(in crate::codec) fn files() -> Vec<(&'static str, Vec<u8>)> {
     tags.extend([0, 0, 0, 0, 0, 0, 0]);
     tags.extend([0; 6]);
     tags.extend([255, 0, 0, 0]);
-    string(&mut tags, "走");
+    string(&mut tags, tr("走"));
     files.push((
         "extras.aseprite",
         Ase::new(2, 2, 32)
@@ -579,7 +580,7 @@ pub(in crate::codec) fn files() -> Vec<(&'static str, Vec<u8>)> {
             .frame(
                 100,
                 vec![
-                    layer(3, 0, 0, 0, 255, "图层"),
+                    layer(3, 0, 0, 0, 255, tr("图层")),
                     Chunk::new(0x2018, tags),
                     Chunk::new(0x2020, vec![1, 0, 0, 0, 2, 0, b'h', b'i']),
                     Chunk::new(0x2022, vec![0; 40]),

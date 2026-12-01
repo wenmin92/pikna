@@ -3,6 +3,8 @@
 //! 结果的类型与措辞不依赖系统，各平台共用，所以放在这里，好在任何系统上测试；
 //! 真正去改默认程序的只有 Windows（[`super::claim`]）。
 
+use crate::i18n::{tr, tr_fmt};
+
 /// 列出的扩展名超过这么多就缩成“前几个 … 共 N 个”，免得一行说明占满屏。
 const SHOWN: usize = 16;
 
@@ -28,15 +30,15 @@ impl Claimed {
 
     /// 一句话的结果，给界面上的提示条用。
     pub fn summary(&self) -> String {
-        let mut text = format!("已把 pikna 设成 {} 个扩展名的默认程序", self.set.len());
+        let mut text = tr_fmt!("已把 pikna 设成 {} 个扩展名的默认程序", self.set.len());
         if !self.already.is_empty() {
-            text.push_str(&format!("（另有 {} 个本来就是）", self.already.len()));
+            text.push_str(&tr_fmt!("（另有 {} 个本来就是）", self.already.len()));
         }
         if !self.refused.is_empty() {
-            text.push_str(&format!("；{} 个系统没有采用，已撤回", self.refused.len()));
+            text.push_str(&tr_fmt!("；{} 个系统没有采用，已撤回", self.refused.len()));
         }
         if !self.stuck.is_empty() {
-            text.push_str(&format!(
+            text.push_str(&tr_fmt!(
                 "；{} 个撤回时出错，请到系统设置里看一眼",
                 self.stuck.len()
             ));
@@ -46,20 +48,20 @@ impl Claimed {
 
     /// 完整的说明，给命令行用。
     pub fn report(&self) -> String {
-        let mut text = format!(
+        let mut text = tr_fmt!(
             "已把 pikna 设成 {} 个扩展名的默认程序（系统已确认）：{}\n",
             self.set.len(),
             list(&self.set)
         );
         if !self.already.is_empty() {
-            text.push_str(&format!(
+            text.push_str(&tr_fmt!(
                 "本来就是 pikna、没有动的 {} 个：{}\n",
                 self.already.len(),
                 list(&self.already)
             ));
         }
         if !self.refused.is_empty() {
-            text.push_str(&format!(
+            text.push_str(&tr_fmt!(
                 "系统没有采用、已撤回的 {} 个（请在“设置 → 应用 → 默认应用”里手动选）：\n",
                 self.refused.len()
             ));
@@ -68,14 +70,16 @@ impl Claimed {
             }
         }
         if !self.stuck.is_empty() {
-            text.push_str(
+            text.push_str(tr(
                 "撤回时又出了错，这些扩展名现在的默认程序可能不对，请到系统设置里看一眼：\n",
-            );
+            ));
             for line in &self.stuck {
                 text.push_str(&format!("  {line}\n"));
             }
         }
-        text.push_str("原来的默认程序已记下；想换回去，运行 pikna set-default --undo\n");
+        text.push_str(tr(
+            "原来的默认程序已记下；想换回去，运行 pikna set-default --undo\n",
+        ));
         text
     }
 }
@@ -105,23 +109,23 @@ impl Restored {
     /// 一句话的结果，给界面上的提示条用。
     pub fn summary(&self) -> String {
         if self.is_empty() {
-            return "没有要恢复的：pikna 还没帮你设过默认程序，或者已经恢复过了".into();
+            return tr("没有要恢复的：pikna 还没帮你设过默认程序，或者已经恢复过了").into();
         }
-        let mut text = format!("已把 {} 个扩展名换回原来的默认程序", self.back.len());
+        let mut text = tr_fmt!("已把 {} 个扩展名换回原来的默认程序", self.back.len());
         if !self.changed.is_empty() {
-            text.push_str(&format!(
+            text.push_str(&tr_fmt!(
                 "；{} 个你后来自己改过，没有动",
                 self.changed.len()
             ));
         }
         if !self.gone.is_empty() {
-            text.push_str(&format!(
+            text.push_str(&tr_fmt!(
                 "；{} 个原来的程序已经不在了，请到系统设置里重新选",
                 self.gone.len()
             ));
         }
         if !self.failed.is_empty() {
-            text.push_str(&format!("；{} 个没能恢复", self.failed.len()));
+            text.push_str(&tr_fmt!("；{} 个没能恢复", self.failed.len()));
         }
         text
     }
@@ -133,30 +137,30 @@ impl Restored {
         }
         let mut text = String::new();
         if !self.back.is_empty() {
-            text.push_str(&format!(
+            text.push_str(&tr_fmt!(
                 "已换回原来的默认程序（{} 个）：{}\n",
                 self.back.len(),
                 list(&self.back)
             ));
         }
         if !self.changed.is_empty() {
-            text.push_str(&format!(
+            text.push_str(&tr_fmt!(
                 "设成 pikna 之后你自己又改过，所以没有动（{} 个）：{}\n",
                 self.changed.len(),
                 list(&self.changed)
             ));
         }
         if !self.gone.is_empty() {
-            text.push_str(&format!(
+            text.push_str(&tr_fmt!(
                 "原来的程序已经不在了（{} 个），请到“设置 → 应用 → 默认应用”里重新选：\n",
                 self.gone.len()
             ));
             for (ext, was) in &self.gone {
-                text.push_str(&format!("  .{ext}（原来是 {was}）\n"));
+                text.push_str(&tr_fmt!("  .{ext}（原来是 {was}）\n", ext = ext, was = was));
             }
         }
         if !self.failed.is_empty() {
-            text.push_str(&format!("没能恢复的 {} 个：\n", self.failed.len()));
+            text.push_str(&tr_fmt!("没能恢复的 {} 个：\n", self.failed.len()));
             for (ext, why) in &self.failed {
                 text.push_str(&format!("  .{ext}：{why}\n"));
             }
@@ -170,7 +174,7 @@ fn list(exts: &[String]) -> String {
     if exts.len() <= SHOWN {
         exts.join(" ")
     } else {
-        format!("{} … 共 {} 个", exts[..SHOWN].join(" "), exts.len())
+        tr_fmt!("{} … 共 {} 个", exts[..SHOWN].join(" "), exts.len())
     }
 }
 

@@ -13,6 +13,7 @@
 use pikna_raster::Plane;
 
 use super::{App, DONE_FLASH};
+use crate::i18n::{tr, tr_fmt};
 use crate::ui::overlay::Tone;
 
 /// 这张图能看的通道，按切换的先后：红、绿、蓝；图有透明度的再加透明度。
@@ -41,16 +42,16 @@ pub(super) fn stepped(current: Option<Plane>, step: i32, translucent: bool) -> O
 /// 通道的叫法，信息条上说的、画面角上的小标签都用它。
 pub(super) fn name(plane: Plane) -> &'static str {
     match plane {
-        Plane::Red => "红色",
-        Plane::Green => "绿色",
-        Plane::Blue => "蓝色",
-        Plane::Alpha => "透明度",
+        Plane::Red => tr("红色"),
+        Plane::Green => tr("绿色"),
+        Plane::Blue => tr("蓝色"),
+        Plane::Alpha => tr("透明度"),
     }
 }
 
 /// 画面角上的小标签。
 pub(super) fn chip(plane: Plane) -> String {
-    format!("{}通道", name(plane))
+    tr_fmt!("{}通道", name(plane))
 }
 
 impl App {
@@ -61,8 +62,8 @@ impl App {
         };
         self.channel = stepped(self.channel, step, translucent);
         let text = match self.channel {
-            Some(plane) => format!("只看{}通道（再按切到下一个，Esc 回到彩色）", name(plane)),
-            None => "颜色通道：回到彩色".to_string(),
+            Some(plane) => tr_fmt!("只看{}通道（再按切到下一个，Esc 回到彩色）", name(plane)),
+            None => tr("颜色通道：回到彩色").to_string(),
         };
         self.flash(text, Tone::Normal, Some(DONE_FLASH));
         self.request_redraw();

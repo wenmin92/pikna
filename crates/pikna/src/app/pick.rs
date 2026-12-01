@@ -11,6 +11,7 @@ use std::time::Duration;
 use winit::window::CursorIcon;
 
 use super::{App, DONE_FLASH};
+use crate::i18n::{tr, tr_fmt};
 use crate::pick::{self, Pixel};
 use crate::ui::form::layout::text_width;
 use crate::ui::overlay::{self, Tone};
@@ -43,7 +44,7 @@ impl App {
         } else {
             self.picker = true;
             self.flash(
-                format!(
+                tr_fmt!(
                     "取色：点一下复制颜色值（{}），再按一次或按 Esc 退出",
                     self.pick_format.key()
                 ),
@@ -119,7 +120,7 @@ impl App {
                     text_width(line, em as i32) <= room
                 })
             }
-            None => format!(
+            None => tr_fmt!(
                 "取色：把指针移到图上，点一下复制颜色值（{}），Esc 退出",
                 self.pick_format.key()
             ),
@@ -171,13 +172,13 @@ impl App {
         }
         match self.pick_sample() {
             Some(s) if s.pixel.is_clear() => self.flash(
-                "这一点是透明的，没有颜色可复制".into(),
+                tr("这一点是透明的，没有颜色可复制").into(),
                 Tone::Normal,
                 Some(DONE_FLASH),
             ),
             Some(s) => {
                 let text = s.pixel.text(self.pick_format);
-                self.copy_text(&text, &format!("颜色 {text}"));
+                self.copy_text(&text, &tr_fmt!("颜色 {text}", text = text));
             }
             None => {}
         }

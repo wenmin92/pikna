@@ -16,6 +16,7 @@
 //! 就留下读得到的部分、补上结尾，头里的字节数与记录数照实改；头里没填或填错的尺寸，用另一处的信息补上。
 //! 这样交给系统的东西，框架一定是完整的。
 
+use crate::i18n::tr;
 use std::collections::HashMap;
 
 /// 头记录的类型。
@@ -118,11 +119,11 @@ pub(super) fn allowed(kind: u32) -> bool {
 /// 把 EMF 筛一遍。文件头不对，或者连尺寸都没有（图是空的）就是错误。
 pub(super) fn clean(data: &[u8]) -> Result<Clean, String> {
     if !is_emf(data) {
-        return Err("文件头不是 EMF 的".into());
+        return Err(tr("文件头不是 EMF 的").into());
     }
     let head = word(data, 4).unwrap_or_default() as usize;
     if !head.is_multiple_of(4) || head > data.len() {
-        return Err("头记录不完整".into());
+        return Err(tr("头记录不完整").into());
     }
     let mut bytes = Vec::with_capacity(data.len() + EOF_RECORD.len());
     bytes.extend_from_slice(&data[..head]);
@@ -219,7 +220,7 @@ fn rect(bytes: &[u8], at: usize) -> [i32; 4] {
 /// 改头记录：字节数与记录数照实写；画图用不着、却可能引着系统去读头记录之外的字段（说明文字、
 /// 调色板、像素格式、OpenGL 标志）归零；参考设备的尺寸与图的画面缺了就补。返回画面大小。
 fn fix_header(bytes: &mut [u8], head: usize, records: u32) -> Result<(i64, i64), String> {
-    let total = u32::try_from(bytes.len()).map_err(|_| "文件太大".to_string())?;
+    let total = u32::try_from(bytes.len()).map_err(|_| tr("文件太大").to_string())?;
     put(bytes, at::BYTES, total);
     put(bytes, at::RECORDS, records);
     for field in [at::DESCRIPTION, at::DESCRIPTION + 4, at::PALETTE] {
@@ -268,11 +269,11 @@ fn fix_header(bytes: &mut [u8], head: usize, records: u32) -> Result<(i64, i64),
     let width = pixels_w * i64::from(millimeters.0) * 100 / i64::from(device.0);
     let height = pixels_h * i64::from(millimeters.1) * 100 / i64::from(device.1);
     if pixels_w <= 0 || pixels_h <= 0 || width <= 0 || height <= 0 {
-        return Err("图元文件没有尺寸（画面与内容的范围都是空的）".into());
+        return Err(tr("图元文件没有尺寸（画面与内容的范围都是空的）").into());
     }
     let (right, bottom) = (
-        i32::try_from(width).map_err(|_| "图元文件的尺寸大得不对".to_string())?,
-        i32::try_from(height).map_err(|_| "图元文件的尺寸大得不对".to_string())?,
+        i32::try_from(width).map_err(|_| tr("图元文件的尺寸大得不对").to_string())?,
+        i32::try_from(height).map_err(|_| tr("图元文件的尺寸大得不对").to_string())?,
     );
     for (field, value) in [(0, 0), (4, 0), (8, right), (12, bottom)] {
         put(bytes, at::FRAME + field, value as u32);

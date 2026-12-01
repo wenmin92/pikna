@@ -23,6 +23,7 @@ use pikna_raster::Bitmap;
 use super::{bad, describe_extent, flip, Flip, MAX_IMAGE_BYTES};
 use crate::codec::zstd::Frames;
 use crate::codec::{check_size, Decoded, Error};
+use crate::i18n::tr;
 use crate::memory;
 
 /// 描述符里的颜色模型是 Basis Universal 的：ETC1S（163）、UASTC LDR（166）、两种 HDR（167、168），
@@ -89,7 +90,7 @@ pub(super) fn decode_file(data: &[u8]) -> Result<Decoded, Error> {
     let texture = Texture::from_basis(data).map_err(|e| Container::Basis.refuse(&e))?;
     let mut notes = Vec::new();
     if texture.layer_count() > 1 {
-        notes.push("文件里有好几张图（视频或贴图数组），只显示第一张");
+        notes.push(tr("文件里有好几张图（视频或贴图数组），只显示第一张"));
     }
     finish(Container::Basis, &texture, false, Flip::default(), notes)
 }
@@ -123,12 +124,12 @@ fn finish(
 /// 后面是别的张、别的层，用不着，不解。
 fn inflate(compression: Compression, stored: &[u8], want: usize) -> Result<Vec<u8>, String> {
     if want > MAX_IMAGE_BYTES {
-        return Err("图像数据过大".into());
+        return Err(tr("图像数据过大").into());
     }
-    memory::ensure(want as u64, "解压这张贴图")?;
+    memory::ensure(want as u64, tr("解压这张贴图"))?;
     let mut out = Vec::new();
     out.try_reserve_exact(want)
-        .map_err(|_| "内存不足".to_string())?;
+        .map_err(|_| tr("内存不足").to_string())?;
     let limit = want as u64;
     let read = match compression {
         Compression::Zstd => Frames::new(stored).take(limit).read_to_end(&mut out),
@@ -136,7 +137,7 @@ fn inflate(compression: Compression, stored: &[u8], want: usize) -> Result<Vec<u
     };
     read.map_err(|e| e.to_string())?;
     if out.len() < want {
-        return Err("数据比声明的短".into());
+        return Err(tr("数据比声明的短").into());
     }
     Ok(out)
 }

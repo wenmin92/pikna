@@ -9,6 +9,7 @@ use zune_jpeg::JpegDecoder;
 use pikna_raster::Bitmap;
 
 use super::{check, check_size, exif, fail_debug, Decoded, Error};
+use crate::i18n::{tr, tr_fmt};
 use crate::lossless;
 use crate::meta::{self, iptc, Metadata};
 
@@ -25,7 +26,7 @@ pub struct Unrotated {
 fn comment_notes(data: &[u8]) -> Vec<(String, String)> {
     lossless::comments(data)
         .into_iter()
-        .filter_map(|c| meta::note("注释", &String::from_utf8_lossy(c).replace('\0', "")))
+        .filter_map(|c| meta::note(tr("注释"), &String::from_utf8_lossy(c).replace('\0', "")))
         .take(meta::MAX_NOTES)
         .collect()
 }
@@ -86,8 +87,11 @@ pub(super) const MAX_PIXELS_PER_BYTE: usize = 1024;
 /// 一开始就说文件坏了。被截断的真文件不受影响：它头里的尺寸是对的，已有的数据足够多。
 fn check_plausible(w: usize, h: usize, bytes: usize) -> Result<(), Error> {
     if w.saturating_mul(h) / MAX_PIXELS_PER_BYTE > bytes {
-        return Err(Error::Failed(format!(
-            "JPEG: 文件已损坏（头里写着 {w}×{h}，整个文件却只有 {bytes} 字节）"
+        return Err(Error::Failed(tr_fmt!(
+            "JPEG: 文件已损坏（头里写着 {w}×{h}，整个文件却只有 {bytes} 字节）",
+            w = w,
+            h = h,
+            bytes = bytes
         )));
     }
     Ok(())
@@ -105,14 +109,14 @@ pub fn decode_unrotated(data: &[u8]) -> Result<Unrotated, Error> {
     dec.decode_headers().map_err(fail_debug("JPEG"))?;
     let info = dec
         .info()
-        .ok_or_else(|| Error::Failed("JPEG: 缺少头信息".into()))?;
+        .ok_or_else(|| Error::Failed(tr("JPEG: 缺少头信息").into()))?;
     let (w, h) = (info.width as usize, info.height as usize);
     check_size(w, h)?;
     check_plausible(w, h, data.len())?;
     let pixels = dec.decode().map_err(fail_debug("JPEG"))?;
     let cs = dec
         .output_colorspace()
-        .ok_or_else(|| Error::Failed("JPEG: 未知色彩空间".into()))?;
+        .ok_or_else(|| Error::Failed(tr("JPEG: 未知色彩空间").into()))?;
     let bmp = match cs {
         ColorSpace::RGB => check(w, h, 3, pixels.len()).map(|_| Bitmap::from_rgb8(w, h, &pixels)),
         ColorSpace::RGBA => check(w, h, 4, pixels.len()).map(|_| Bitmap::from_rgba8(w, h, &pixels)),
@@ -120,7 +124,10 @@ pub fn decode_unrotated(data: &[u8]) -> Result<Unrotated, Error> {
         ColorSpace::LumaA => {
             check(w, h, 2, pixels.len()).map(|_| Bitmap::from_gray_alpha8(w, h, &pixels))
         }
-        other => Err(Error::Failed(format!("JPEG: 暂不支持色彩空间 {other:?}"))),
+        other => Err(Error::Failed(tr_fmt!(
+            "JPEG: 暂不支持色彩空间 {other}",
+            other = format!("{:?}", other)
+        ))),
     }?;
     let raw_exif = dec.exif();
     let orientation = raw_exif.and_then(|e| exif::orientation(exif::tiff_data(e)));
@@ -150,9 +157,9 @@ pub(super) fn decode_four_components(data: &[u8]) -> Result<(usize, usize, Vec<u
     dec.decode_headers().map_err(fail_debug("JPEG"))?;
     let info = dec
         .info()
-        .ok_or_else(|| Error::Failed("JPEG: 缺少头信息".into()))?;
+        .ok_or_else(|| Error::Failed(tr("JPEG: 缺少头信息").into()))?;
     if info.components != 4 {
-        return Err(Error::Failed(format!(
+        return Err(Error::Failed(tr_fmt!(
             "JPEG: 要四个分量，这个有 {} 个",
             info.components
         )));

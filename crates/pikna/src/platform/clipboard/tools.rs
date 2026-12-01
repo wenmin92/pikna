@@ -14,6 +14,7 @@ use super::super::dialogs::{applescript_quote, is_program, on_path};
 use super::super::reveal::file_uri;
 use super::text_paths::path_from_uri;
 use super::Effect;
+use crate::i18n::tr;
 
 /// 借来写剪贴板的程序（Linux）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -185,11 +186,11 @@ pub fn pick(
 /// 找不到程序时给用户的说明。
 pub fn missing_hint(wayland: bool, x11: bool) -> String {
     if !wayland && !x11 {
-        "没有图形会话（没有 WAYLAND_DISPLAY 或 DISPLAY），无法使用剪贴板".to_string()
+        tr("没有图形会话（没有 WAYLAND_DISPLAY 或 DISPLAY），无法使用剪贴板").to_string()
     } else {
-        "没有找到 wl-copy 或 xclip，无法使用剪贴板：请安装其中一个\
-         （例如 sudo apt install wl-clipboard xclip）"
-            .to_string()
+        tr("没有找到 wl-copy 或 xclip，无法使用剪贴板：请安装其中一个\
+         （例如 sudo apt install wl-clipboard xclip）")
+        .to_string()
     }
 }
 
@@ -216,9 +217,9 @@ pub fn file_payload(
     if desktop.to_ascii_lowercase().contains("kde") {
         return match effect {
             Effect::Copy => Ok(("text/uri-list", uris.join("\r\n") + "\r\n")),
-            Effect::Move => Err("KDE 的文件管理器不认这里能放的“剪切”，请用复制文件、\
-                 粘贴后再删除原文件"
-                .to_string()),
+            Effect::Move => Err(tr("KDE 的文件管理器不认这里能放的“剪切”，请用复制文件、\
+                 粘贴后再删除原文件")
+            .to_string()),
         };
     }
     let verb = match effect {

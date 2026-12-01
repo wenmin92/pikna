@@ -16,6 +16,7 @@ use super::etc::Etc;
 use super::format::{self, Texels};
 use super::{extent, Flip, Texture};
 use crate::codec::{Decoded, Error};
+use crate::i18n::{tr, tr_fmt};
 
 const ASTC_MAGIC: [u8; 4] = [0x13, 0xAB, 0xA1, 0x5C];
 const PKM_MAGIC: &[u8; 4] = b"PKM ";
@@ -38,7 +39,7 @@ fn bad(name: &str, why: impl Display) -> Error {
 }
 
 fn truncated(name: &str) -> Error {
-    bad(name, "文件被截断")
+    bad(name, tr("文件被截断"))
 }
 
 pub(super) fn decode_astc(data: &[u8]) -> Result<Decoded, Error> {
@@ -49,14 +50,19 @@ pub(super) fn decode_astc(data: &[u8]) -> Result<Decoded, Error> {
     let size = |at: usize| u32::from_le_bytes([head[at], head[at + 1], head[at + 2], 0]);
     let (w, h, d) = (size(7), size(10), size(13));
     if bd != 1 || d != 1 {
-        return Err(bad(NAME, "三维的 ASTC，暂不支持"));
+        return Err(bad(NAME, tr("三维的 ASTC，暂不支持")));
     }
-    let texels = format::astc_block(bw.into(), bh.into())
-        .ok_or_else(|| bad(NAME, format!("块大小 {bw}×{bh} 不是 ASTC 的二维块大小")))?;
+    let texels = format::astc_block(bw.into(), bh.into()).ok_or_else(|| {
+        bad(
+            NAME,
+            tr_fmt!("块大小 {bw}×{bh} 不是 ASTC 的二维块大小", bw = bw, bh = bh),
+        )
+    })?;
     if w == 0 || h == 0 {
-        return Err(bad(NAME, "图像尺寸不对"));
+        return Err(bad(NAME, tr("图像尺寸不对")));
     }
-    let (w, h) = extent(w, h).map_err(|_| bad(NAME, format!("图像尺寸 {w}×{h} 不对")))?;
+    let (w, h) =
+        extent(w, h).map_err(|_| bad(NAME, tr_fmt!("图像尺寸 {w}×{h} 不对", w = w, h = h)))?;
     let body = data[HEADER..]
         .get(..texels.image_bytes(w, h, 1))
         .ok_or_else(|| truncated(NAME))?;
@@ -79,7 +85,7 @@ fn pkm_texels(kind: usize) -> Option<Result<Texels, &'static str>> {
         // ETC1，ETC2 的 RGB（线性与 sRGB 解出来一样，同 KTX 里的做法）
         0 | 1 | 9 => Ok(Texels::Etc(Etc::Rgb)),
         // 早期版本的 ETC2 RGBA，把透明度块放在颜色块后面，etcpack 自己也已经弃用
-        2 => Err("早期版本的 ETC2 RGBA（etcpack 已弃用）"),
+        2 => Err(tr("早期版本的 ETC2 RGBA（etcpack 已弃用）")),
         3 | 10 => Ok(Texels::Etc(Etc::Rgba8)),
         4 | 11 => Ok(Texels::Etc(Etc::Rgba1)),
         5 => Ok(Texels::Etc(Etc::R11 { signed: false })),
@@ -97,8 +103,8 @@ pub(super) fn decode_pkm(data: &[u8]) -> Result<Decoded, Error> {
     let kind = word(6);
     let texels = match pkm_texels(kind) {
         Some(Ok(texels)) => texels,
-        Some(Err(what)) => return Err(bad(NAME, format!("{what}，暂不支持"))),
-        None => return Err(bad(NAME, format!("不认识的格式编号 {kind}"))),
+        Some(Err(what)) => return Err(bad(NAME, tr_fmt!("{what}，暂不支持", what = what))),
+        None => return Err(bad(NAME, tr_fmt!("不认识的格式编号 {kind}", kind = kind))),
     };
     let padded = (word(8), word(10));
     // 真实的宽高：有的写入器没填，当作没有补过
@@ -117,8 +123,8 @@ pub(super) fn decode_pkm(data: &[u8]) -> Result<Decoded, Error> {
         ));
     }
     // 头里的字段只有 16 位，转成 32 位不会丢；边长与总像素数的上限由 `extent` 查
-    let (w, h) =
-        extent(w as u32, h as u32).map_err(|_| bad(NAME, format!("图像尺寸 {w}×{h} 不对")))?;
+    let (w, h) = extent(w as u32, h as u32)
+        .map_err(|_| bad(NAME, tr_fmt!("图像尺寸 {w}×{h} 不对", w = w, h = h)))?;
     let body = data[HEADER..]
         .get(..texels.image_bytes(w, h, 1))
         .ok_or_else(|| truncated(NAME))?;

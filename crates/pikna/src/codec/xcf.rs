@@ -32,6 +32,7 @@ use pikna_raster::Bitmap;
 
 use super::gzip;
 use super::{check_size, Decoded, Error};
+use crate::i18n::{tr, tr_fmt};
 
 /// 压缩的 .xcfgz 解开后的上限：真实的最多几百 MiB（图层很多的大画布）。
 const MAX_PLAIN: u64 = 1 << 30;
@@ -73,22 +74,22 @@ pub(super) fn decode(data: &[u8]) -> Result<Decoded, Error> {
 fn notes(report: &doc::Report, broken_tiles: bool) -> Option<String> {
     let mut notes = Vec::new();
     if report.broken_layers > 0 {
-        notes.push(format!(
+        notes.push(tr_fmt!(
             "{} 个图层的结构已损坏，没有画出来",
             report.broken_layers
         ));
     }
     if broken_tiles || report.broken_tiles {
-        notes.push("部分图块的数据已损坏或被截断，这些位置留作透明".to_string());
+        notes.push(tr("部分图块的数据已损坏或被截断，这些位置留作透明").to_string());
     }
     if report.unknown_modes {
-        notes.push("有图层用了 Pikna 不认识的图层模式（多半来自更新的 GIMP），按老式“普通”模式画，GIMP 3.2 也是这么处理的".to_string());
+        notes.push(tr("有图层用了 Pikna 不认识的图层模式（多半来自更新的 GIMP），按老式“普通”模式画，GIMP 3.2 也是这么处理的").to_string());
     }
     if report.effects {
-        notes.push("有图层带着 GIMP 3 的滤镜效果，没有画出来".to_string());
+        notes.push(tr("有图层带着 GIMP 3 的滤镜效果，没有画出来").to_string());
     }
     if report.dissolve {
-        notes.push("“溶解”模式的随机点阵与 GIMP 的不完全一样".to_string());
+        notes.push(tr("“溶解”模式的随机点阵与 GIMP 的不完全一样").to_string());
     }
     (!notes.is_empty()).then(|| notes.join("；"))
 }

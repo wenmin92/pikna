@@ -15,6 +15,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::{check_as, clean, explain, Problem};
+use crate::i18n::{tr, tr_fmt};
 use crate::platform::clock::{local_civil, Civil};
 use crate::source::{file_name, same_file};
 
@@ -59,18 +60,18 @@ impl ExtCase {
     /// 面板里的叫法。
     pub fn label(self) -> &'static str {
         match self {
-            ExtCase::Keep => "保持原样",
-            ExtCase::Lower => "小写",
-            ExtCase::Upper => "大写",
+            ExtCase::Keep => tr("保持原样"),
+            ExtCase::Lower => tr("小写"),
+            ExtCase::Upper => tr("大写"),
         }
     }
 
     /// 设置窗口里的一句话说明（两行说明的第二行，放得下一行）。
     pub fn about(self) -> &'static str {
         match self {
-            ExtCase::Keep => "扩展名照原样，不改大小写",
-            ExtCase::Lower => "扩展名全改成小写，如 .JPG 变成 .jpg",
-            ExtCase::Upper => "扩展名全改成大写，如 .jpg 变成 .JPG",
+            ExtCase::Keep => tr("扩展名照原样，不改大小写"),
+            ExtCase::Lower => tr("扩展名全改成小写，如 .JPG 变成 .jpg"),
+            ExtCase::Upper => tr("扩展名全改成大写，如 .jpg 变成 .JPG"),
         }
     }
 
@@ -135,7 +136,10 @@ enum Piece {
 /// 把模板拆成一段段；写法不对返回原因。
 fn parse_pattern(pattern: &str) -> Result<Vec<Piece>, String> {
     if pattern.chars().count() > MAX_PATTERN_CHARS {
-        return Err(format!("模板太长了（最多 {MAX_PATTERN_CHARS} 个字符）"));
+        return Err(tr_fmt!(
+            "模板太长了（最多 {MAX_PATTERN_CHARS} 个字符）",
+            MAX_PATTERN_CHARS = MAX_PATTERN_CHARS
+        ));
     }
     let mut pieces = Vec::new();
     let mut text = String::new();
@@ -150,7 +154,7 @@ fn parse_pattern(pattern: &str) -> Result<Vec<Piece>, String> {
                 chars.next();
                 text.push('}');
             }
-            '}' => return Err("多出一个“}”（花括号本身要写成 }}）".to_string()),
+            '}' => return Err(tr("多出一个“}”（花括号本身要写成 }}）").to_string()),
             '{' => {
                 let mut word = String::new();
                 let mut closed = false;
@@ -162,7 +166,7 @@ fn parse_pattern(pattern: &str) -> Result<Vec<Piece>, String> {
                     word.push(t);
                 }
                 if !closed {
-                    return Err("“{”没有配对的“}”（花括号本身要写成 {{）".to_string());
+                    return Err(tr("“{”没有配对的“}”（花括号本身要写成 {{）").to_string());
                 }
                 let piece = match word.to_ascii_lowercase().as_str() {
                     "name" => Piece::Name,
@@ -170,7 +174,13 @@ fn parse_pattern(pattern: &str) -> Result<Vec<Piece>, String> {
                     "date" => Piece::Date,
                     "time" => Piece::Time,
                     "folder" => Piece::Folder,
-                    _ => return Err(format!("不认识“{{{word}}}”（可用：{TOKENS}）")),
+                    _ => {
+                        return Err(tr_fmt!(
+                            "不认识“{{{word}}}”（可用：{TOKENS}）",
+                            word = word,
+                            TOKENS = TOKENS
+                        ))
+                    }
                 };
                 if !text.is_empty() {
                     pieces.push(Piece::Text(std::mem::take(&mut text)));
@@ -269,9 +279,9 @@ impl Verdict {
         match self {
             Verdict::Same | Verdict::Ready => String::new(),
             Verdict::Refused(why) => why.to_string(),
-            Verdict::NoTime => "读不出这个文件的修改时间".to_string(),
-            Verdict::Duplicate => "和别的文件改出来的名字重了".to_string(),
-            Verdict::Taken => "文件夹里已经有叫这个名字的文件".to_string(),
+            Verdict::NoTime => tr("读不出这个文件的修改时间").to_string(),
+            Verdict::Duplicate => tr("和别的文件改出来的名字重了").to_string(),
+            Verdict::Taken => tr("文件夹里已经有叫这个名字的文件").to_string(),
         }
     }
 }
@@ -499,16 +509,16 @@ fn execute_as(moves: &[Move], fs: Fs) -> Result<(), String> {
     let mut targets: HashSet<String> = HashSet::new();
     for (from, to) in &moves {
         if from.symlink_metadata().is_err() {
-            return Err(format!("找不到“{}”，一个也没有改", file_name(from)));
+            return Err(tr_fmt!("找不到“{}”，一个也没有改", file_name(from)));
         }
         if !targets.insert(key(to)) {
-            return Err(format!(
+            return Err(tr_fmt!(
                 "有两个文件都要改成“{}”，一个也没有改",
                 file_name(to)
             ));
         }
         if !sources.contains(&key(to)) && to.symlink_metadata().is_ok() {
-            return Err(format!(
+            return Err(tr_fmt!(
                 "这个文件夹里已经有叫“{}”的文件了，一个也没有改",
                 file_name(to)
             ));
@@ -540,7 +550,7 @@ fn execute_as(moves: &[Move], fs: Fs) -> Result<(), String> {
 /// 失败时先把 `done` 里已经做的倒着退回，再返回说明。
 fn step(from: &Path, to: &Path, wanted: &Move, done: &mut Vec<Move>) -> Result<(), String> {
     let renamed = if to.symlink_metadata().is_ok() && !same_file(from, to) {
-        Err(format!("已经有叫“{}”的文件了", file_name(to)))
+        Err(tr_fmt!("已经有叫“{}”的文件了", file_name(to)))
     } else {
         fs::rename(from, to).map_err(|e| explain(&e))
     };
@@ -567,9 +577,9 @@ fn failure(wanted: &Move, why: &str, done: &[Move]) -> String {
         file_name(&wanted.1)
     );
     if done.is_empty() {
-        format!("{head}。一个也没有改")
+        tr_fmt!("{head}。一个也没有改", head = head)
     } else if stuck.is_empty() {
-        format!("{head}。已经改了的都退回了原来的名字")
+        tr_fmt!("{head}。已经改了的都退回了原来的名字", head = head)
     } else {
         let shown: Vec<&str> = stuck.iter().take(5).map(String::as_str).collect();
         let more = if stuck.len() > shown.len() {

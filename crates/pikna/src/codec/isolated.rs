@@ -24,6 +24,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::i18n::{tr, tr_fmt};
 use crate::{cancel, guard, memory, platform};
 
 /// 子进程的第一个参数。
@@ -134,11 +135,11 @@ pub(crate) fn run_with(
     // `_jail` 要活到子进程做完：作业对象一关，里面的进程就没了
     let gentle = platform::is_gentle_thread();
     let (mut child, _jail) = os::launch(&mut command, limits.memory, gentle)
-        .map_err(|e| Failure::NoHelper(format!("无法启动渲染进程：{e}")))?;
+        .map_err(|e| Failure::NoHelper(tr_fmt!("无法启动渲染进程：{e}", e = e)))?;
     let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
         let _ = child.kill();
         let _ = child.wait();
-        return Err(Failure::NoHelper("拿不到渲染进程的管道".into()));
+        return Err(Failure::NoHelper(tr("拿不到渲染进程的管道").into()));
     };
     let pid = child.id();
     let (sender, receiver) = mpsc::channel();
@@ -171,19 +172,19 @@ pub(crate) fn run_with(
         Heard::Reply(Ok(out)) if out.len() as u64 <= MAX_REPLY => match parse(out) {
             Some(Ok(rendered)) => Ok(rendered),
             Some(Err(why)) => Err(Failure::Failed(why)),
-            None => Err(Failure::Failed(format!(
+            None => Err(Failure::Failed(tr_fmt!(
                 "渲染进程意外结束：{}",
                 status.map_or_else(|e| e.to_string(), describe_exit)
             ))),
         },
-        Heard::Reply(Ok(_)) => Err(Failure::Failed("渲染进程的回复大得不正常".into())),
-        Heard::Reply(Err(e)) => Err(Failure::Failed(format!("读不到渲染进程的回复：{e}"))),
-        Heard::TimedOut => Err(Failure::Failed(format!(
+        Heard::Reply(Ok(_)) => Err(Failure::Failed(tr("渲染进程的回复大得不正常").into())),
+        Heard::Reply(Err(e)) => Err(Failure::Failed(tr_fmt!("读不到渲染进程的回复：{e}", e = e))),
+        Heard::TimedOut => Err(Failure::Failed(tr_fmt!(
             "超过 {} 秒还没画完，放弃了",
             limits.timeout.as_secs()
         ))),
-        Heard::Abandoned => Err(Failure::Failed("不需要这张图了，已中止渲染".into())),
-        Heard::OverMemory => Err(Failure::Failed(format!(
+        Heard::Abandoned => Err(Failure::Failed(tr("不需要这张图了，已中止渲染").into())),
+        Heard::OverMemory => Err(Failure::Failed(tr_fmt!(
             "渲染占用的内存超过了 {} MiB，放弃了",
             limits.memory >> 20
         ))),
@@ -217,7 +218,7 @@ fn wait(
             Ok(reply) => return Heard::Reply(reply),
             // 读线程没留下回复就没了：只会是它 panic 了
             Err(RecvTimeoutError::Disconnected) => {
-                return Heard::Reply(Err(io::Error::other("读取线程意外结束")));
+                return Heard::Reply(Err(io::Error::other(tr("读取线程意外结束"))));
             }
             Err(RecvTimeoutError::Timeout) => {}
         }
@@ -239,7 +240,7 @@ fn own_exe() -> Result<PathBuf, String> {
     if cfg!(target_os = "linux") {
         return Ok(PathBuf::from("/proc/self/exe"));
     }
-    std::env::current_exe().map_err(|e| format!("找不到自己的位置：{e}"))
+    std::env::current_exe().map_err(|e| tr_fmt!("找不到自己的位置：{e}", e = e))
 }
 
 /// 拉起子进程的命令。
@@ -287,7 +288,7 @@ fn parse(mut out: Vec<u8>) -> Option<Result<Rendered, String>> {
             let note = (!note.is_empty()).then(|| String::from_utf8_lossy(note).into_owned());
             let pixels = start + 17 + note_len;
             if w == 0 || h == 0 || w.checked_mul(h)?.checked_mul(4)? != out.len() - pixels {
-                return Some(Err("渲染进程的回复对不上".into()));
+                return Some(Err(tr("渲染进程的回复对不上").into()));
             }
             out.drain(..pixels);
             Some(Ok(Rendered {
@@ -313,24 +314,24 @@ fn describe_exit(status: ExitStatus) -> String {
     #[cfg(windows)]
     {
         match status.code().map(|code| code as u32) {
-            Some(0xC000_00FD) => "栈溢出（嵌套太深）".into(),
-            Some(0xC000_0409) => "异常终止（多半是申请不到内存）".into(),
-            Some(0xC000_0017 | 0xC000_012D) => "内存不足".into(),
-            Some(0xC000_0005) => "访问了无效的内存".into(),
-            Some(code) => format!("退出码 {code:#X}"),
-            None => "原因不明".into(),
+            Some(0xC000_00FD) => tr("栈溢出（嵌套太深）").into(),
+            Some(0xC000_0409) => tr("异常终止（多半是申请不到内存）").into(),
+            Some(0xC000_0017 | 0xC000_012D) => tr("内存不足").into(),
+            Some(0xC000_0005) => tr("访问了无效的内存").into(),
+            Some(code) => tr_fmt!("退出码 {code}", code = format!("{:#X}", code)),
+            None => tr("原因不明").into(),
         }
     }
     #[cfg(unix)]
     {
         use std::os::unix::process::ExitStatusExt;
         match (status.signal(), status.code()) {
-            (Some(6), _) => "异常终止（多半是申请不到内存或栈溢出）".into(),
-            (Some(9), _) => "被系统结束（多半是内存不足）".into(),
-            (Some(11), _) => "栈溢出或访问了无效的内存".into(),
-            (Some(signal), _) => format!("收到信号 {signal}"),
-            (None, Some(code)) => format!("退出码 {code}"),
-            (None, None) => "原因不明".into(),
+            (Some(6), _) => tr("异常终止（多半是申请不到内存或栈溢出）").into(),
+            (Some(9), _) => tr("被系统结束（多半是内存不足）").into(),
+            (Some(11), _) => tr("栈溢出或访问了无效的内存").into(),
+            (Some(signal), _) => tr_fmt!("收到信号 {signal}", signal = signal),
+            (None, Some(code)) => tr_fmt!("退出码 {code}", code = code),
+            (None, None) => tr("原因不明").into(),
         }
     }
 }
@@ -352,7 +353,7 @@ fn child_main(job: &str) -> i32 {
     let result = io::stdin()
         .lock()
         .read_to_end(&mut input)
-        .map_err(|e| format!("读不到要处理的数据：{e}"))
+        .map_err(|e| tr_fmt!("读不到要处理的数据：{e}", e = e))
         .and_then(|_| work(job, input));
     let mut out = io::stdout().lock();
     match reply(&mut out, &result).and_then(|()| out.flush()) {
@@ -364,10 +365,10 @@ fn child_main(job: &str) -> i32 {
 /// 在栈大的线程里做活，panic 也只是这一份的失败。`input` 是页码加文件内容，见模块文档。
 fn work(job: &str, input: Vec<u8>) -> Result<Rendered, String> {
     let Some(job) = find(job) else {
-        return Err(format!("不认识的活：{job}"));
+        return Err(tr_fmt!("不认识的活：{job}", job = job));
     };
     let Some((head, _)) = input.split_first_chunk::<4>() else {
-        return Err("收到的数据缺了页码".into());
+        return Err(tr("收到的数据缺了页码").into());
     };
     let page = u32::from_le_bytes(*head) as usize;
     on_big_stack(|| job(&input[4..], page))
@@ -384,10 +385,10 @@ pub(super) fn on_big_stack<T: Send>(
         thread::Builder::new()
             .name("pikna-isolated".into())
             .stack_size(STACK)
-            .spawn_scoped(scope, || guard::run_fallible("渲染", work))
-            .map_err(|e| format!("无法创建渲染线程：{e}"))?
+            .spawn_scoped(scope, || guard::run_fallible(tr("渲染"), work))
+            .map_err(|e| tr_fmt!("无法创建渲染线程：{e}", e = e))?
             .join()
-            .unwrap_or_else(|_| Err("渲染线程意外结束".into()))
+            .unwrap_or_else(|_| Err(tr("渲染线程意外结束").into()))
     })
 }
 

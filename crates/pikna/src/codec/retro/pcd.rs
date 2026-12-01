@@ -20,6 +20,7 @@ use pikna_raster::Bitmap;
 
 use super::{bad, truncated};
 use crate::codec::{check_size, Decoded, Error};
+use crate::i18n::{tr, tr_fmt};
 
 #[cfg(test)]
 mod tests;
@@ -100,7 +101,7 @@ pub(super) fn decode(data: &[u8]) -> Result<Decoded, Error> {
     if data.starts_with(OVERVIEW_MAGIC) {
         return Err(bad(
             NAME,
-            "这是光盘上的总览文件（OVERVIEW.PCD），里面只有各张照片的缩略图；照片在 IMAGES 文件夹里，文件名像 IMG0001.PCD",
+            tr("这是光盘上的总览文件（OVERVIEW.PCD），里面只有各张照片的缩略图；照片在 IMAGES 文件夹里，文件名像 IMG0001.PCD"),
         ));
     }
     let rotation = *data.get(ROTATION_AT).ok_or_else(|| truncated(NAME))? & 3;
@@ -114,9 +115,10 @@ pub(super) fn decode(data: &[u8]) -> Result<Decoded, Error> {
     if plain.at == BASE.at {
         refine(data, &mut planes, &mut notes);
     } else {
-        notes.push(format!(
+        notes.push(tr_fmt!(
             "文件被截断，只读到 {}×{} 的那一份",
-            plain.w, plain.h
+            plain.w,
+            plain.h
         ));
     }
     check_size(planes.w, planes.h)?;
@@ -201,7 +203,12 @@ fn climb(
         };
         if up.is_none() {
             if check_size(w, h).is_err() {
-                notes.push(format!("内存不够，没有展开 {label}（{w}×{h}）的数据"));
+                notes.push(tr_fmt!(
+                    "内存不够，没有展开 {label}（{w}×{h}）的数据",
+                    label = label,
+                    w = w,
+                    h = h
+                ));
                 return None;
             }
             up = Some(Planes {

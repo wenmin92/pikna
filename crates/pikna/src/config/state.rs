@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use super::toml::{self, Value};
 use crate::encode::{Options, PngLevel, Sampling};
 use crate::folder::{Order, SortKey};
+use crate::i18n::tr;
 
 /// PNG、GIF、BMP 的几项选项（颜色数、抖动、PNG 压缩力度）：另存为与批量转换两个面板各记一份。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -301,7 +302,9 @@ impl State {
 
     /// 写成文本。
     pub fn render(&self) -> String {
-        let mut out = String::from("# pikna 自己记的状态，不用手改；要改设置请编辑 config.toml\n");
+        let mut out = String::from(tr(
+            "# pikna 自己记的状态，不用手改；要改设置请编辑 config.toml\n",
+        ));
         put(&mut out, "info", Value::Bool(self.info));
         put(&mut out, "welcomed", Value::Bool(self.welcomed));
         put(

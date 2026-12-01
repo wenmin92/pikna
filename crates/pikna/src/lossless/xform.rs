@@ -6,6 +6,7 @@
 
 use super::dihedral::Orient;
 use super::{mcu_grid, mcu_size, Component, Error, Jpeg, Plane, Result, Trim};
+use crate::i18n::tr;
 
 /// 变换之前要先切掉多少边才能无损：返回切后的宽、高（仍按变换之前的方向）与切掉的边。
 ///
@@ -29,7 +30,7 @@ pub fn plan(
         0
     };
     if right >= width || bottom >= height {
-        return Err(Error::unsupported("图像比一个 MCU 还小，没法无损变换"));
+        return Err(Error::unsupported(tr("图像比一个 MCU 还小，没法无损变换")));
     }
     Ok((width - right, height - bottom, Trim { right, bottom }))
 }

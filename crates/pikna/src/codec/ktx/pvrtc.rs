@@ -15,6 +15,8 @@
 //!
 //! 算法照 PowerVR SDK 的参考解码器（`PVRTDecompress.cpp`，MIT 许可）。
 
+use crate::i18n::tr_fmt;
+
 /// 一个字的字节数。
 const WORD: usize = 8;
 
@@ -188,8 +190,10 @@ pub(super) fn check(w: usize, h: usize, two_bpp: bool) -> Result<(), String> {
     if sw.is_power_of_two() && sh.is_power_of_two() {
         Ok(())
     } else {
-        Err(format!(
-            "PVRTC 的边长必须是 2 的幂（这张是 {w}×{h}），暂不支持"
+        Err(tr_fmt!(
+            "PVRTC 的边长必须是 2 的幂（这张是 {w}×{h}），暂不支持",
+            w = w,
+            h = h
         ))
     }
 }

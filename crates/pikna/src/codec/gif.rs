@@ -7,6 +7,7 @@ use ::gif::{ColorOutput, DecodeOptions, DisposalMethod, MemoryLimit};
 
 use super::anim::{check_canvas, Blend, Canvas, Dispose, Sink};
 use super::{fail, Decoded, Error, MAX_PIXELS};
+use crate::i18n::tr;
 
 mod comments;
 
@@ -52,7 +53,7 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
     }
     let mut decoded = sink
         .finish("GIF")
-        .ok_or_else(|| Error::Failed("GIF: 不含任何帧".into()))?;
+        .ok_or_else(|| Error::Failed(tr("GIF: 不含任何帧").into()))?;
     decoded.meta = comments::metadata(data);
     Ok(decoded)
 }

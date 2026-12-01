@@ -19,6 +19,7 @@ use pikna_raster::Bitmap;
 use super::exif::{portable, tiff_file};
 use super::icc::MAX_PROFILE;
 use super::{check, check_size, fail, Decoded, DocPage, Error, Frame, MAX_PIXELS};
+use crate::i18n::{tr, tr_fmt};
 
 // `Limits` 带 #[non_exhaustive]，外部 crate 只能先取默认值再改字段
 #[allow(clippy::field_reassign_with_default)]
@@ -181,8 +182,9 @@ fn page<R: Read + Seek>(dec: &mut Decoder<R>, palette: bool) -> Result<Bitmap, E
             palette_bitmap(w, h, bits, &samples, &map)?
         }
         (true, other) => {
-            return Err(Error::Failed(format!(
-                "TIFF: 暂不支持的调色板格式 {other:?}"
+            return Err(Error::Failed(tr_fmt!(
+                "TIFF: 暂不支持的调色板格式 {other}",
+                other = format!("{:?}", other)
             )))
         }
         (false, _) => to_bitmap(w, h, color, &samples, premultiplied)?,
@@ -199,11 +201,14 @@ fn palette_bitmap(
     map: &[u16],
 ) -> Result<Bitmap, Error> {
     if !matches!(bits, 1 | 2 | 4 | 8) {
-        return Err(Error::Failed(format!("TIFF: 不支持 {bits} 位的调色板")));
+        return Err(Error::Failed(tr_fmt!(
+            "TIFF: 不支持 {bits} 位的调色板",
+            bits = bits
+        )));
     }
     let n = 1usize << bits;
     let Some(map) = map.get(..3 * n) else {
-        return Err(Error::Failed("TIFF: 颜色表不完整".into()));
+        return Err(Error::Failed(tr("TIFF: 颜色表不完整").into()));
     };
     // 标准写法是 16 位的值（取高字节）；有的程序只写 0..=255，那就直接用
     let wide = map.iter().any(|&v| v > 255);
@@ -374,7 +379,7 @@ fn decode_within(data: &[u8], budget: usize) -> Result<Decoded, Error> {
     let note = (left_out > 0).then(|| {
         let loaded = pages.len();
         if broken {
-            format!("有一页打不开，仅载入前 {loaded} 页")
+            tr_fmt!("有一页打不开，仅载入前 {loaded} 页", loaded = loaded)
         } else {
             format!(
                 "页数太多，仅载入前 {loaded} 页（共 {} 页）",
@@ -402,7 +407,9 @@ fn to_u8(img: DecodingResult) -> Result<Vec<u8>, Error> {
     match img {
         DecodingResult::U8(v) => Ok(v),
         DecodingResult::U16(v) => Ok(v.into_iter().map(|s| (s >> 8) as u8).collect()),
-        _ => Err(Error::Failed("TIFF: 暂不支持浮点或 32 位以上的采样".into())),
+        _ => Err(Error::Failed(
+            tr("TIFF: 暂不支持浮点或 32 位以上的采样").into(),
+        )),
     }
 }
 
@@ -414,12 +421,15 @@ fn unpack(w: usize, h: usize, bits: u8, samples: &[u8]) -> Result<Vec<u8>, Error
         return Ok(samples[..w * h].to_vec());
     }
     if !matches!(bits, 1 | 2 | 4) {
-        return Err(Error::Failed(format!("TIFF: 不支持 {bits} 位采样")));
+        return Err(Error::Failed(tr_fmt!(
+            "TIFF: 不支持 {bits} 位采样",
+            bits = bits
+        )));
     }
     let bits = bits as usize;
     let stride = (w * bits).div_ceil(8);
     if samples.len() < stride * h {
-        return Err(Error::Failed("解码数据不完整".into()));
+        return Err(Error::Failed(tr("解码数据不完整").into()));
     }
     let mask = (1u8 << bits) - 1;
     let mut out = Vec::with_capacity(w * h);
@@ -483,7 +493,10 @@ fn to_bitmap(
                 .collect();
             Ok(Bitmap::from_rgb8(w, h, &rgb))
         }
-        other => Err(Error::Failed(format!("TIFF: 暂不支持的像素格式 {other:?}"))),
+        other => Err(Error::Failed(tr_fmt!(
+            "TIFF: 暂不支持的像素格式 {other}",
+            other = format!("{:?}", other)
+        ))),
     }
 }
 

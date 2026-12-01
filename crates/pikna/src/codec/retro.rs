@@ -28,6 +28,7 @@ use pikna_raster::Bitmap;
 
 use super::{check_size, Decoded, Error};
 
+use crate::i18n::{tr, tr_fmt};
 pub use dcx::{decode_page, page_count};
 pub use wal::load as load_wal;
 /// 模糊测试要直接拿一份调色板去解 WAL 的像素（按字节解码的通路找不到调色板，到不了那一步）。
@@ -124,7 +125,7 @@ fn bad(name: &str, why: impl Display) -> Error {
 }
 
 fn truncated(name: &str) -> Error {
-    bad(name, "文件被截断")
+    bad(name, tr("文件被截断"))
 }
 
 fn be16(data: &[u8], at: usize) -> Option<usize> {
@@ -170,7 +171,7 @@ fn pcx(data: &[u8]) -> Result<Decoded, Error> {
     let (bpp, planes, bpl) = (usize::from(head[3]), usize::from(head[65]), field(66));
     let (x0, y0, x1, y1) = (field(4), field(6), field(8), field(10));
     if x1 < x0 || y1 < y0 {
-        return Err(bad(NAME, "图像尺寸不对"));
+        return Err(bad(NAME, tr("图像尺寸不对")));
     }
     let (w, h) = (x1 - x0 + 1, y1 - y0 + 1);
     check_size(w, h)?;
@@ -181,12 +182,19 @@ fn pcx(data: &[u8]) -> Result<Decoded, Error> {
         _ => false,
     };
     if !supported {
-        return Err(bad(NAME, format!("不支持 {bpp} 位 × {planes} 个色面")));
+        return Err(bad(
+            NAME,
+            tr_fmt!(
+                "不支持 {bpp} 位 × {planes} 个色面",
+                bpp = bpp,
+                planes = planes
+            ),
+        ));
     }
     // 每个色面每行占的字节数（补成偶数），不会比一行像素所需的大太多
     let needed = (w * bpp).div_ceil(8);
     if bpl < needed || bpl > 2 * needed + 2 {
-        return Err(bad(NAME, "每行的字节数不对"));
+        return Err(bad(NAME, tr("每行的字节数不对")));
     }
     let row = planes * bpl;
     let raw = pcx_unpack(&data[128..], row * h, head[2] == 1).ok_or_else(|| truncated(NAME))?;
@@ -284,12 +292,12 @@ fn sgi(data: &[u8]) -> Result<Decoded, Error> {
     let rle = match head[2] {
         0 => false,
         1 => true,
-        _ => return Err(bad(NAME, "不认识的存储方式")),
+        _ => return Err(bad(NAME, tr("不认识的存储方式"))),
     };
     let wide = match head[3] {
         1 => false,
         2 => true,
-        _ => return Err(bad(NAME, "不认识的样本位数")),
+        _ => return Err(bad(NAME, tr("不认识的样本位数"))),
     };
     let (dim, w, rows, depth) = (
         be16(head, 4).unwrap_or(0),
@@ -303,11 +311,11 @@ fn sgi(data: &[u8]) -> Result<Decoded, Error> {
         _ => (rows, depth),
     };
     if w == 0 || h == 0 || !(1..=4).contains(&z) {
-        return Err(bad(NAME, "图像尺寸或通道数不对"));
+        return Err(bad(NAME, tr("图像尺寸或通道数不对")));
     }
     check_size(w, h)?;
     if be32(head, 104) != Some(0) {
-        return Err(bad(NAME, "不支持带颜色表的图像"));
+        return Err(bad(NAME, tr("不支持带颜色表的图像")));
     }
     let size = if wide { 2 } else { 1 };
     // 每个通道一整幅，每幅从最下面一行开始存
@@ -378,7 +386,14 @@ fn sun(data: &[u8]) -> Result<Decoded, Error> {
     let (w, h, depth) = (field(1), field(2), field(3));
     let (kind, map_kind, map_len) = (field(5), field(6), field(7));
     if !matches!(depth, 1 | 8 | 24 | 32) || !matches!(kind, 0..=3) {
-        return Err(bad(NAME, format!("不支持 {depth} 位、类型 {kind} 的图像")));
+        return Err(bad(
+            NAME,
+            tr_fmt!(
+                "不支持 {depth} 位、类型 {kind} 的图像",
+                depth = depth,
+                kind = kind
+            ),
+        ));
     }
     check_size(w, h)?;
     let map = data
@@ -454,10 +469,10 @@ fn xbm(data: &[u8]) -> Result<Decoded, Error> {
         }
     }
     let (Some(w), Some(h)) = (w, h) else {
-        return Err(bad(NAME, "找不到宽度与高度"));
+        return Err(bad(NAME, tr("找不到宽度与高度")));
     };
     check_size(w, h)?;
-    let open = text.find('{').ok_or_else(|| bad(NAME, "找不到数据"))?;
+    let open = text.find('{').ok_or_else(|| bad(NAME, tr("找不到数据")))?;
     let stride = w.div_ceil(8);
     let list = text[open + 1..].split('}').next().unwrap_or_default();
     let mut bytes = Vec::new();
@@ -477,7 +492,7 @@ fn xbm(data: &[u8]) -> Result<Decoded, Error> {
         let byte = value
             .ok()
             .and_then(|v| u8::try_from(v).ok())
-            .ok_or_else(|| bad(NAME, format!("看不懂的数据 {token}")))?;
+            .ok_or_else(|| bad(NAME, tr_fmt!("看不懂的数据 {token}", token = token)))?;
         bytes.push(byte);
     }
     if bytes.len() < stride * h {
@@ -591,16 +606,16 @@ fn xpm(data: &[u8]) -> Result<Decoded, Error> {
     let header = strings
         .first()
         .and_then(|s| std::str::from_utf8(s).ok())
-        .ok_or_else(|| bad(NAME, "找不到文件头"))?;
+        .ok_or_else(|| bad(NAME, tr("找不到文件头")))?;
     let numbers: Vec<usize> = header
         .split_whitespace()
         .map_while(|t| t.parse().ok())
         .collect();
     let [w, h, count, cpp, ..] = numbers[..] else {
-        return Err(bad(NAME, "文件头不对"));
+        return Err(bad(NAME, tr("文件头不对")));
     };
     if !(1..=4).contains(&cpp) || count == 0 || count > 1 << 20 {
-        return Err(bad(NAME, "文件头不对"));
+        return Err(bad(NAME, tr("文件头不对")));
     }
     check_size(w, h)?;
     if strings.len() < 1 + count + h {
@@ -612,7 +627,7 @@ fn xpm(data: &[u8]) -> Result<Decoded, Error> {
     for line in &strings[1..=count] {
         let (key, rest) = line
             .split_at_checked(cpp)
-            .ok_or_else(|| bad(NAME, "颜色定义太短"))?;
+            .ok_or_else(|| bad(NAME, tr("颜色定义太短")))?;
         let rest = String::from_utf8_lossy(rest);
         let mut chosen: Option<(usize, String)> = None;
         let mut current: Option<(usize, String)> = None;
@@ -643,8 +658,9 @@ fn xpm(data: &[u8]) -> Result<Decoded, Error> {
                 chosen = Some(done);
             }
         }
-        let (_, value) = chosen.ok_or_else(|| bad(NAME, "颜色定义里没有颜色"))?;
-        let rgba = xpm_color(&value).ok_or_else(|| bad(NAME, format!("不认识的颜色 {value}")))?;
+        let (_, value) = chosen.ok_or_else(|| bad(NAME, tr("颜色定义里没有颜色")))?;
+        let rgba = xpm_color(&value)
+            .ok_or_else(|| bad(NAME, tr_fmt!("不认识的颜色 {value}", value = value)))?;
         colors.insert(key, rgba);
     }
 
@@ -657,7 +673,7 @@ fn xpm(data: &[u8]) -> Result<Decoded, Error> {
             rgba.extend(
                 colors
                     .get(key)
-                    .ok_or_else(|| bad(NAME, "像素用了没有定义的颜色代号"))?,
+                    .ok_or_else(|| bad(NAME, tr("像素用了没有定义的颜色代号")))?,
             );
         }
     }
@@ -688,7 +704,7 @@ fn wbmp(data: &[u8]) -> Result<Decoded, Error> {
     let fixed = data.get(at).ok_or_else(|| truncated(NAME))?;
     at += 1;
     if kind != 0 || *fixed != 0 {
-        return Err(bad(NAME, "只支持 0 型（黑白）、没有扩展头的图像"));
+        return Err(bad(NAME, tr("只支持 0 型（黑白）、没有扩展头的图像")));
     }
     let w = wbmp_int(data, &mut at).ok_or_else(|| truncated(NAME))?;
     let h = wbmp_int(data, &mut at).ok_or_else(|| truncated(NAME))?;

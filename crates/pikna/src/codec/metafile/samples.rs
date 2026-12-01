@@ -14,6 +14,7 @@ use super::{emf, target_size, unpack, wmf, Format};
 #[cfg(windows)]
 use crate::codec::fixture_tests::near;
 use crate::fuzz::{self, Sample};
+use crate::i18n::{tr, tr_fmt};
 
 // ───────────────────────────── EMF ─────────────────────────────
 
@@ -360,7 +361,7 @@ pub(in crate::codec) fn check_front_end(data: &[u8]) -> Result<(), String> {
             if let Some(extent) = parsed.extent {
                 let (w, h) = wmf::conversion_extent(extent);
                 if w < 1 || h < 1 || w.max(h) != 54_187 {
-                    return Err(format!("转换用的尺寸 {w}×{h} 不对"));
+                    return Err(tr_fmt!("转换用的尺寸 {w}×{h} 不对", w = w, h = h));
                 }
             }
             Ok(())
@@ -379,37 +380,41 @@ fn check_clean(data: &[u8]) -> Result<(), String> {
         |at: usize| u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
     let head = word(4) as usize;
     if head < HEAD || head > bytes.len() || !head.is_multiple_of(4) {
-        return Err(format!("头记录的长度 {head} 不对"));
+        return Err(tr_fmt!("头记录的长度 {head} 不对", head = head));
     }
     let (mut at, mut count, mut ended) = (head, 1u32, false);
     while at < bytes.len() {
         if ended {
-            return Err("结尾记录之后还有东西".into());
+            return Err(tr("结尾记录之后还有东西").into());
         }
         if at + 8 > bytes.len() {
-            return Err("记录头不完整".into());
+            return Err(tr("记录头不完整").into());
         }
         let (kind, size) = (word(at), word(at + 4) as usize);
         if size < 8 || size % 4 != 0 || at + size > bytes.len() {
-            return Err(format!("记录 {kind} 的长度 {size} 不对"));
+            return Err(tr_fmt!(
+                "记录 {kind} 的长度 {size} 不对",
+                kind = kind,
+                size = size
+            ));
         }
         if kind == 14 {
             ended = true;
         } else if kind == SET_ICM_MODE {
             if size < 12 || word(at + 8) != 1 {
-                return Err("色彩管理没有关".into());
+                return Err(tr("色彩管理没有关").into());
             }
         } else if !emf::allowed(kind) {
-            return Err(format!("放进了不该放的记录 {kind}"));
+            return Err(tr_fmt!("放进了不该放的记录 {kind}", kind = kind));
         }
         count += 1;
         at += size;
     }
     if !ended {
-        return Err("没有结尾记录".into());
+        return Err(tr("没有结尾记录").into());
     }
     if word(48) as usize != bytes.len() || word(52) != count {
-        return Err("头里的字节数或记录数与实际不符".into());
+        return Err(tr("头里的字节数或记录数与实际不符").into());
     }
     let pointing = [60, 64, 68].into_iter().chain(if head >= 100 {
         vec![88, 92, 96]
@@ -417,16 +422,20 @@ fn check_clean(data: &[u8]) -> Result<(), String> {
         vec![]
     });
     if let Some(field) = pointing.into_iter().find(|&field| word(field) != 0) {
-        return Err(format!("头里偏移 {field} 的字段该清零"));
+        return Err(tr_fmt!("头里偏移 {field} 的字段该清零", field = field));
     }
     let (width, height) = clean.frame;
     if target_size(width as f64, height as f64).is_none() {
-        return Err(format!("画面 {width}×{height} 算不出渲染尺寸"));
+        return Err(tr_fmt!(
+            "画面 {width}×{height} 算不出渲染尺寸",
+            width = width,
+            height = height
+        ));
     }
     match emf::clean(bytes) {
         Ok(again) if again.bytes == clean.bytes && again.refused == 0 && !again.cut_short => Ok(()),
-        Ok(_) => Err("筛过的再筛一遍，结果变了".into()),
-        Err(why) => Err(format!("筛过的又被拒绝了：{why}")),
+        Ok(_) => Err(tr("筛过的再筛一遍，结果变了").into()),
+        Err(why) => Err(tr_fmt!("筛过的又被拒绝了：{why}", why = why)),
     }
 }
 /// 夹具里的图元文件，加上手拼的：模糊测试的种子。

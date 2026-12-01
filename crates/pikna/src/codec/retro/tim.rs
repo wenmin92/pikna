@@ -15,6 +15,7 @@
 
 use super::{bad, finish, truncated};
 use crate::codec::{check_size, Decoded, Error};
+use crate::i18n::tr;
 
 const NAME: &str = "TIM";
 
@@ -69,7 +70,7 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
         );
         let size = w * h * 2;
         if block < BLOCK_HEADER + size {
-            return Err(bad(NAME, "调色板块的长度装不下它说的颜色"));
+            return Err(bad(NAME, tr("调色板块的长度装不下它说的颜色")));
         }
         let bytes = data
             .get(at + BLOCK_HEADER..at + BLOCK_HEADER + size)
@@ -85,7 +86,7 @@ pub fn decode(data: &[u8]) -> Result<Decoded, Error> {
         at += block;
     }
     if mode < 2 && palette.is_none() {
-        return Err(bad(NAME, "4 位与 8 位的图要有调色板，这个没有"));
+        return Err(bad(NAME, tr("4 位与 8 位的图要有调色板，这个没有")));
     }
 
     // 图像块

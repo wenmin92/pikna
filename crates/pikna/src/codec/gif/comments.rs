@@ -1,6 +1,7 @@
 //! GIF 里的注释：注释扩展块（`21 FE`，内容是一串子块）。只顺着块的结构往下走，图像数据一个字节也不解。
 
 use crate::codec::comment;
+use crate::i18n::tr;
 use crate::meta::{self, Metadata};
 
 /// 图像描述块与注释之外的扩展块都按“一串子块”跳过：长度字节加内容，长度 0 结束。
@@ -98,7 +99,7 @@ pub(super) fn metadata(data: &[u8]) -> Metadata {
     Metadata {
         notes: texts
             .iter()
-            .filter_map(|t| meta::note("注释", t))
+            .filter_map(|t| meta::note(tr("注释"), t))
             .take(meta::MAX_NOTES)
             .collect(),
         comment: comment::join(texts.iter().map(String::as_str)),
