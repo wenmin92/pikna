@@ -883,7 +883,7 @@ JPG 质量	JPG quality
 应用	Apply
 预览	Preview
 大小上限	Size limit
-不限	None
+不限	No limit
 色度采样	Subsampling
 渐进式（先模糊后清晰）	Progressive (blurry first)
 无法使用剪贴板：{why}	Cannot use the clipboard: {why}
