@@ -32,7 +32,7 @@ Pikna 是一款小而快、不挡路的看图与格式转换软件，Rust 写的
   ```text
   cargo fmt --all -- --check
   python tools/i18n/migrate.py selftest
-  python tools/i18n/migrate.py check --list tools/i18n/migrated.txt
+  python tools/i18n/migrate.py check
   cargo clippy --locked --workspace --all-targets -- -D warnings
   cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings
   cargo test --locked --workspace
@@ -45,7 +45,7 @@ Pikna 是一款小而快、不挡路的看图与格式转换软件，Rust 写的
 ## 提交约定
 
 - 直接提交到 `main`（目前没有分支与合并请求的流程）。提交信息：`类型(模块): 中文说明`，比如 `feat(gallery): ……`、`docs(readme): ……`；一个提交只做一件事，正文写“为什么这样改”和“验证到了哪一步”。有对应的 Issue 就在正文里写 `Refs #N` 或 `Closes #N`。
-- 注释是中文。给用户看的文字（界面、提示、命令行输出）正在英文化（Issue #8、#9）：原文写中文，包上 `tr("…")`（带参数的用 `tr_fmt!`，随数量变的用 `trn!`，`const` / `static` 表里写 `n_("…")` 再在用处 `.tr()`），英文写进 `crates/pikna/i18n/en.tsv`（一行：原文 TAB 译文）；有意不翻译的，在同一行行尾写 `// i18n: keep`。`tools/i18n/migrated.txt` 列的是已经迁完的文件，CI 守着它们不退回去；还没迁的文件里的老字符串先不动，等 #9 分批迁，新写的字符串直接按新做法写。来龙去脉在 Issue #7、#8 与路线图，别自己另起炉灶。
+- 注释是中文。给用户看的文字（界面、提示、命令行输出）有中英文两种（Issue #8、#9）：原文写中文，包上 `tr("…")`（带参数的用 `tr_fmt!`，随数量变的用 `trn!`，`const` / `static` 表里写 `n_("…")` 再在用处 `.tr()`），英文写进 `crates/pikna/i18n/en.tsv`（一行：原文 TAB 译文）；有意不翻译的，在同一行行尾写 `// i18n: keep`。CI 的 `migrate.py check` 查整个 `crates`：没包上 `tr()` 的中文提示语、没有英文译文的条目、语言包里没人用的条目（改了原文的字，旧条目要删），都会失败。`pikna-com` 是例外：它没有语言包，自带中英文两套说法。来龙去脉在 Issue #7、#8、#9 与路线图，别自己另起炉灶。
 - 测试放在模块旁边的 `tests.rs` 里；样本放进 `crates/pikna/tests/fixtures/`，并带许可说明。
 - 不要自己新建总结、说明、修复之类的文档；要写文档先问。
 

@@ -1373,6 +1373,13 @@ def check_paths(args) -> list:
     return paths or ["crates"]
 
 
+def unused_entries(have, used, whole: bool) -> list:
+    """语言包里没人用的条目。只有查了整个 crates（`whole`）才算数：只查一部分文件的时候，
+    条目可能是别处在用。原文改了字，旧条目就成了孤儿：算问题，逼着在同一个提交里删掉，
+    免得语言包里越积越多（每条都占成品的体积）。"""
+    return [key for key in have if key not in used] if whole else []
+
+
 def cmd_check(args):
     have = read_tsv(Path(args.tsv))
     problems = 0
@@ -1423,10 +1430,10 @@ def cmd_check(args):
         if HAN.search(value):
             problems += 1
             print(f"译文里有汉字：{key[:30]!r} → {value[:30]!r}")
-    # 只查了一部分文件的时候，语言包里的条目可能是别处在用，没人用的说法不成立
     whole = not args.paths and not args.list
-    stale = [k for k in have if k not in used] if whole else []
+    stale = unused_entries(have, used, whole)
     for key in stale:
+        problems += 1
         print(f"没人用：{key[:40]!r}")
     unused = f"没人用 {len(stale)}" if whole else "没人用的条目这次不查（只查了部分路径）"
     print(
@@ -1666,6 +1673,9 @@ def selftest() -> int:
             assert "不存在" in str(err), err
         else:
             raise AssertionError("清单里有不存在的路径，应该报错")
+    # 没人用的条目：查整个 crates 时才算（只查一部分文件时，条目可能是别处在用）
+    assert unused_entries({"甲": "a", "乙": "b"}, {"甲"}, True) == ["乙"]
+    assert unused_entries({"甲": "a", "乙": "b"}, {"甲"}, False) == []
     print("自测通过")
     return 0
 
