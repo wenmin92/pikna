@@ -22,6 +22,7 @@ use winit::window::CursorIcon;
 use super::tools::Tool;
 use super::{App, Drag, DONE_FLASH};
 use crate::compare::{self, Base, Compare};
+use crate::i18n::{tr, tr_fmt, trn};
 use crate::picture::Picture;
 use crate::ui::canvas::Canvas;
 use crate::ui::form;
@@ -98,15 +99,12 @@ impl App {
         self.edit_view = true;
         self.chrome.set_pinned(true);
         self.sync_frame();
-        let leave = match self.keymap.hint(Action::EditView) {
-            Some(key) => format!("{key} 或 Esc 退出"),
-            None => "Esc 退出".to_string(),
+        // 有没有按键各写一整句：别的语言的词序不同，零件拼不出来
+        let said = match self.keymap.hint(Action::EditView) {
+            Some(key) => tr_fmt!("编辑视图：{key} 或 Esc 退出", key = key),
+            None => tr("编辑视图：Esc 退出").to_string(),
         };
-        self.flash(
-            format!("编辑视图：{leave}"),
-            Tone::Normal,
-            Some(ENTER_FLASH),
-        );
+        self.flash(said, Tone::Normal, Some(ENTER_FLASH));
         // 开着的面板（进来之前就开着的缩放、另存为……）这时才有了右边那一列，钉过去
         if self.tool.is_some() {
             self.make_room_for_tool();
@@ -133,7 +131,7 @@ impl App {
         if self.tool.is_some() {
             self.make_room_for_tool();
         }
-        self.flash("已回到看图".into(), Tone::Normal, Some(DONE_FLASH));
+        self.flash(tr("已回到看图").into(), Tone::Normal, Some(DONE_FLASH));
         self.request_redraw();
         true
     }
@@ -294,26 +292,26 @@ impl EditState {
     /// 写成一句话，各段用“ · ”隔开；总有第一段（改没改），后面几段有才写。
     pub(super) fn text(self) -> String {
         let first = if self.busy {
-            "正在处理…"
+            tr("正在处理…")
         } else if self.dirty {
-            "有未保存的修改"
+            tr("有未保存的修改")
         } else if self.undo > 0 {
-            "改动已保存"
+            tr("改动已保存")
         } else {
-            "未改动"
+            tr("未改动")
         };
         let mut parts = vec![first.to_string()];
         if self.undo > 0 {
-            parts.push(format!("可撤销 {} 步", self.undo));
+            parts.push(trn!(self.undo, "可撤销 {count} 步", count = self.undo));
         }
         if self.redo > 0 {
-            parts.push(format!("可重做 {} 步", self.redo));
+            parts.push(trn!(self.redo, "可重做 {count} 步", count = self.redo));
         }
         match self.compare {
             Compare::After => {}
-            Compare::Original => parts.push(format!("对比：{}", self.base.other_name())),
-            Compare::Split => parts.push("对比：分屏".to_string()),
-            Compare::Difference => parts.push("对比：差异".to_string()),
+            Compare::Original => parts.push(tr_fmt!("对比：{}", self.base.other_name())),
+            Compare::Split => parts.push(tr("对比：分屏").to_string()),
+            Compare::Difference => parts.push(tr("对比：差异").to_string()),
         }
         parts.join(" · ")
     }
@@ -457,7 +455,7 @@ pub(super) fn paint_marks(c: &mut Canvas, text: &mut Text, em: u32, marks: &Mark
         }
         Compare::Difference => {
             let room = marks.field.width - 2 * margin;
-            let label = format!("差异 ×{}", marks.gain);
+            let label = tr_fmt!("差异 ×{}", marks.gain);
             if let Some(label) = fit_label(text, em, &label, room) {
                 overlay::chip(c, text, em, margin, top, &label);
             }

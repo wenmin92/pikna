@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use super::{App, FAILED_FLASH};
 use crate::folder::read_dates;
+use crate::i18n::{tr_fmt, trn};
 use crate::jobs::{Emitter, Finished};
 use crate::ui::overlay::Tone;
 
@@ -90,7 +91,7 @@ impl App {
         // 只读的活：退出程序时不必等它
         if let Err(why) = self.jobs.spawn_detached_streaming("pikna-dates", work) {
             self.flash(
-                format!("没法去读拍摄日期：{why}"),
+                tr_fmt!("没法去读拍摄日期：{why}", why = why),
                 Tone::Error,
                 Some(FAILED_FLASH),
             );
@@ -114,7 +115,7 @@ impl App {
         }
         self.dates.reporting = true;
         self.flash(
-            format!("正在读拍摄日期… {done}/{total}"),
+            tr_fmt!("正在读拍摄日期… {done}/{total}", done = done, total = total),
             Tone::Normal,
             Some(READING_FLASH),
         );
@@ -146,7 +147,12 @@ impl App {
         }
         let order = self.list.order().describe();
         let text = if undated > 0 {
-            format!("{order} · {undated} 张没有拍摄日期，排在最后")
+            trn!(
+                undated,
+                "{order} · {undated} 张没有拍摄日期，排在最后",
+                order = order,
+                undated = undated
+            )
         } else {
             order.to_owned()
         };

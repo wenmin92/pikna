@@ -106,6 +106,12 @@ LOGIC_METHODS = {
     "matches", "match_indices",
 }
 WRAP_CALLS = {"tr", "n_", "tr_plural"}
+# 参数要求是字面量、编译期就定下来的宏：里面的字符串不是给人看的，也包不了函数调用
+# （`cfg!(target_os = "macos")` 在 const 表里出现时，不能被当成表里的一项去包）
+LITERAL_MACROS = {
+    "cfg", "cfg_attr", "env", "option_env", "concat", "include_str", "include_bytes", "stringify",
+    "compile_error",
+}
 KEYWORDS = {
     "if", "while", "match", "for", "in", "return", "let", "else", "fn", "loop", "as", "move",
     "mut", "ref", "break", "continue", "where", "impl", "dyn", "unsafe", "async", "await",
@@ -526,6 +532,17 @@ def wrapped_key(a: Analysis, i: int, p: int):
     return None
 
 
+def in_literal_macro(a: Analysis, i: int) -> bool:
+    """token i 在不是给人看的、只收字面量的宏里（不管多深）吗。"""
+    q = a.parent[i]
+    while q >= 0:
+        m = a.macro_at.get(q)
+        if m and m.name in LITERAL_MACROS:
+            return True
+        q = a.parent[q]
+    return False
+
+
 def classify(a: Analysis, i: int):
     """（形态，外层的宏或 None，const 项或 None，备注）"""
     toks = a.toks
@@ -930,7 +947,10 @@ def plan_edits(a: Analysis, lits: list):
             # 表里所有的字符串都包成 n_()：类型换成 Msg 以后，没包的 &str 对不上
             for i in range(c.init_start, c.init_end):
                 t = a.toks[i]
-                if t.kind == "str" and t.is_text and wrapped_key(a, i, a.parent[i]) is None:
+                if (
+                    t.kind == "str" and t.is_text and wrapped_key(a, i, a.parent[i]) is None
+                    and not in_literal_macro(a, i)
+                ):
                     edits.append((t.start, t.end, f"n_({t.text})"))
             for i in range(c.type_start, c.type_end):
                 t = a.toks[i]
@@ -1185,12 +1205,16 @@ def iter_files(paths):
 def cmd_extract(args):
     have = read_tsv(Path(args.tsv))
     todo = {}
+    sites = defaultdict(list)  # 原文 → 它出现的各处：同一句中文在不同地方意思可能不同（同形异义），要逐处核对
     for f, test_file in iter_files(args.files):
         a, lits = analyze(f, test_file=test_file)
         for lit in lits:
             # 已经包好的（apply 过的）也要译：先 apply 再 extract 是平常的顺序
-            if (lit.kind in TRANSLATED or lit.kind == "wrapped") and lit.key not in have and lit.key not in todo:
-                todo[lit.key] = f"{Path(lit.path).name}:{lit.line} {lit.kind}"
+            if (lit.kind in TRANSLATED or lit.kind == "wrapped") and lit.key not in have:
+                where = f"{Path(lit.path).name}:{lit.line}"
+                if lit.key not in todo:
+                    todo[lit.key] = f"{where} {lit.kind}"
+                sites[lit.key].append(where)
     lines = [f"{esc_key(k)}\t\t{where}" for k, where in todo.items()]
     text = "\n".join(lines) + ("\n" if lines else "")
     if args.out:
@@ -1199,7 +1223,9 @@ def cmd_extract(args):
         if args.show:
             # 带编号印出来：译者按编号写 answers（fill 认的就是这个编号）
             for number, (k, where) in enumerate(todo.items(), 1):
-                print(f"{number}\t{esc(k)}\t{where}")
+                more = sites[k][1:]
+                extra = f"  另有 {len(more)} 处：" + " ".join(more[:6]) + (" …" if len(more) > 6 else "") if more else ""
+                print(f"{number}\t{esc(k)}\t{where}{extra}")
     else:
         sys.stdout.write(text)
 
@@ -1207,14 +1233,18 @@ def cmd_extract(args):
 def cmd_fill(args):
     todo_path, answers_path = Path(args.todo), Path(args.answers)
     keys = [unesc(l.split("\t")[0]) for l in todo_path.read_bytes().decode("utf-8").splitlines() if l]
-    answers = {}
+    answers, remarks = {}, {}
     for number, line in enumerate(answers_path.read_bytes().decode("utf-8").splitlines(), 1):
         if not line.strip() or line.startswith("#"):
             continue
-        n, _, text = line.partition("\t")
+        n, _, rest = line.partition("\t")
         if not n.strip().isdigit():
             raise SystemExit(f"{answers_path}:{number}：行首要是编号")
+        # 编号 TAB 译文 [TAB 备注]：备注原样写进语言包的第三列（译文里的制表符写成 \t，不会混进来）
+        text, _, remark = rest.partition("\t")
         answers[int(n)] = unesc(text)
+        if remark.strip():
+            remarks[int(n)] = remark.strip()
     missing = [i for i in range(1, len(keys) + 1) if i not in answers]
     extra = [i for i in answers if not 1 <= i <= len(keys)]
     if missing or extra:
@@ -1228,7 +1258,7 @@ def cmd_fill(args):
         bad = placeholders(key) != placeholders(answers[i].split("|")[0]) if answers[i] else False
         mark = "  ← 占位符对不上！" if bad else ""
         print(f"{i:4d}  {key!r}\n      {answers[i]!r}{mark}")
-        add.append(f"{esc_key(key)}\t{esc(answers[i])}")
+        add.append(f"{esc_key(key)}\t{esc(answers[i])}" + (f"\t{remarks[i]}" if i in remarks else ""))
     tsv.write_bytes((existing + "\n".join(add) + "\n").encode("utf-8"))
     print(f"\n已写入 {len(add)} 条 -> {tsv}")
 
@@ -1344,6 +1374,7 @@ SELFTEST_SRC = r'''use std::fmt;
 const TITLE: &str = "常量";
 const TABLE: &[(&str, &[u8])] = &[("标题", &[1, 2]), ("plain", &[3])];
 static ONE: &'static str = "静态";
+const LABEL: &str = if cfg!(target_os = "macos") { "显示简介" } else { "属性…" };
 const fn f() -> &'static str { "常函数" }
 const _: () = assert!(true, "常量里的断言");
 action_names! {
@@ -1403,7 +1434,8 @@ def selftest() -> int:
     a, lits = analyze(Path("<selftest>"), SELFTEST_SRC)
     got = [(l.value, l.kind) for l in lits]
     expect = [
-        ("常量", "const"), ("标题", "const"), ("静态", "const"), ("常函数", "const-fn"),
+        ("常量", "const"), ("标题", "const"), ("静态", "const"), ("显示简介", "const"), ("属性…", "const"),
+        ("常函数", "const-fn"),
         ("常量里的断言", "dev"), ("上一张", "inmacro"),
         ("普通", "plain"), ("共 {} 张", "fmt"), ("按 {key}，关闭", "fmt"), ("{n:>3}% 的 {key:?}", "fmt"),
         ("{} 与 {key}", "fmt"), ("{} 有 {user}", "fmt"), ("{key} 与 {}", "fmt"), ("找“{menu}”", "fmt"), ("菜单名", "plain"), ("纯文字", "fmt"), ("提示：{key}", "fmt"), ("没有占位符", "fmt"), ("{ratio:.1} 倍", "fmt"),
@@ -1427,6 +1459,8 @@ def selftest() -> int:
         'const TITLE: Msg = n_("常量");',
         'const TABLE: &[(Msg, &[u8])] = &[(n_("标题"), &[1, 2]), (n_("plain"), &[3])];',
         "static ONE: Msg = n_(\"静态\");",
+        # cfg! 里的 "macos" 不是给人看的，不能包
+        'const LABEL: Msg = if cfg!(target_os = "macos") { n_("显示简介") } else { n_("属性…") };',
         'let a = tr("普通");',
         'let b = tr_fmt!("共 {} 张", n);',
         'let c = tr_fmt!("按 {key}，关闭", key = key);',

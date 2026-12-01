@@ -460,3 +460,259 @@ run 是外部工具必不可少的一项；不要这个工具了，用 unset too
 [default_app] formats：{why}	[default_app] formats: {why}
 [ocr] languages：{why}	[ocr] languages: {why}
 {setting}：{why}	{setting}: {why}
+任意角度旋转…	Rotate by angle…
+透视校正…	Perspective correction…
+裁剪…	Crop…
+缩放…	Resize…
+扩展画布…	Extend canvas…
+色彩校正…	Color correction…
+色阶…	Levels…
+明暗域…	Shadows and highlights…
+色彩平衡…	Color balance…
+颜色滤镜…	Color filter…
+替换颜色…	Replace color…
+模糊…	Blur…
+锐化…	Sharpen…
+降噪…	Denoise…
+效果	Effects
+自动色阶	Auto levels
+均衡化	Equalize
+马赛克…	Mosaic…
+色调分离…	Posterize…
+油画…	Oil paint…
+扩散…	Diffuse…
+柔焦…	Soft focus…
+名称	Name
+修改时间	Date modified
+大小	Size
+扩展名	Extension
+创建时间	Date created
+拍摄日期	Date taken
+随机（再选重新洗牌）	Random (choose again to reshuffle)
+倒序	Reverse order
+把这张图定为参照	Set this image as the reference
+与另一张图对比…	Compare with another image…
+打开…	Open…
+另存为…	Save as…
+批量转换…	Batch convert…
+识别文字…	Recognize text…
+文件列表…	File list…
+排序	Sort
+适应屏幕	Fit to screen
+缩放到	Zoom to
+暂停动画	Pause animation
+上一帧 / 上一页	Previous frame / page
+下一帧 / 下一页	Next frame / page
+导出全部帧…	Export all frames…
+显示信息	Show info
+详细信息（EXIF）	Details (EXIF)
+对比参照	Compare reference
+复制文件路径	Copy file path
+设为桌面壁纸	Set as desktop wallpaper
+重命名…	Rename…
+批量重命名…	Batch rename…
+命令面板…	Command palette…
+编辑配置文件…	Edit config file…
+退出	Quit
+打印…	Print…
+打印（默认打印机）	Print (default printer)
+显示简介	Get Info
+属性…	Properties…
+移到废纸篓	Move to Trash
+删除（放进回收站）	Delete (move to Recycle Bin)
+外部工具	External tools
+画廊开着：先打开一张图，或按 Esc 回到看图	The gallery is open: open an image first, or press Esc to go back to viewing
+压缩包里的图不能单独删除	An image inside an archive cannot be deleted on its own
+压缩包里的图没有单独的文件可复制	An image inside an archive has no separate file to copy
+粘贴来的图不在文件夹里，排不成画廊	A pasted image is not in a folder, so there is no gallery to show
+编辑视图里不开画廊，先回到看图	The gallery does not open in the edit view; go back to viewing first
+放映幻灯片时不开画廊，先停下来	The gallery does not open during a slideshow; stop it first
+对比时不开画廊，先切回这张图自己的画面	The gallery does not open while comparing; switch back to this image first
+没有可对比的：没改过，也没定对比参照	Nothing to compare: the image is unedited and no compare reference is set
+没有定着对比参照	No compare reference is set
+压缩包里的图没有单独的文件路径	An image inside an archive has no file path of its own
+粘贴来的图没有对应的文件	A pasted image has no file
+粘贴来的图还没有文件，请用“另存为”	A pasted image has no file yet; use “Save as”
+压缩包里的图不能改写，请用“另存为”	An image inside an archive cannot be overwritten; use “Save as”
+这张图还没有改动，没有可存的	This image has no changes to save
+随机排序没有顺序可倒，要倒序请先换一种排序	Random order cannot be reversed; pick another sort order first
+这里只有一张图，没有别的可转到	There is only one image here, so there is nothing else to go to
+粘贴来的图不在文件夹里	A pasted image is not in a folder
+对比时取不了色，先切回这张图自己的画面	Colors cannot be picked while comparing; switch back to this image first
+对比时看不了通道，先切回这张图自己的画面	Channels cannot be viewed while comparing; switch back to this image first
+多页文档的页请用“批量转换”导出，页码写 all	Export the pages of a multi-page document with “Batch convert”, writing all as the page number
+这张图不是动画，没有帧可导出	This image is not an animation, so it has no frames to export
+图像与压缩包	Images and archives
+图像文件	Image files
+压缩包	Archives
+窗口已置顶	The window is now on top
+已取消置顶	The window is no longer on top
+第 {frame} / {count} 页	Page {frame} / {count}
+第 {frame} / {count} 帧	Frame {frame} / {count}
+已暂停 · 第 {frame} / {count} 帧	Paused · frame {frame} / {count}
+继续播放	Resumed
+找不到程序自己的位置：{e}	Cannot find where the program itself is: {e}
+已开了一个新窗口	Opened a new window
+开不了新窗口：{why}	Cannot open a new window: {why}
+文件夹 {name} · {count} 张	Folder {name} · {count} image|Folder {name} · {count} images
+绕回到文件夹 {name} · {count} 张	Wrapped around to folder {name} · {count} image|Wrapped around to folder {name} · {count} images
+压缩包 {name} · {count} 张	Archive {name} · {count} image|Archive {name} · {count} images
+绕回到压缩包 {name} · {count} 张	Wrapped around to archive {name} · {count} image|Wrapped around to archive {name} · {count} images
+红色	Red	通道名：用在“{}通道”“只看{}通道…”里
+绿色	Green	通道名
+蓝色	Blue	通道名
+透明度	Alpha	通道名
+{}通道	{} channel
+只看{}通道（再按切到下一个，Esc 回到彩色）	Showing the {} channel only (press again for the next one, Esc returns to color)
+颜色通道：回到彩色	Color channel: back to color
+正在复制…	Copying…
+已复制图像（{}×{}）	Copied the image ({}×{})
+文件路径	the file path	接在“已复制 {amount}”后面：Copied the file path
+上一次复制还没完，请稍候	The last copy is not finished yet; please wait
+无法开始复制：{e}	Cannot start copying: {e}
+无法放进剪贴板：{why}	Cannot put it on the clipboard: {why}
+已复制文件 {name}	Copied file {name}
+已复制文件 {name}（访达没有剪切：到目的地按 Option+Command+V 才是移动）	Copied file {name} (Finder has no cut: press Option+Command+V at the destination to move it)
+已剪切文件 {name}（到目的地粘贴时才会移动）	Cut file {name} (it moves when you paste at the destination)
+无法打开 {}	Cannot open {}
+已经是最后一张	Already at the last image
+已经是第一张	Already at the first image
+没法去读拍摄日期：{why}	Cannot read the dates taken: {why}
+正在读拍摄日期… {done}/{total}	Reading dates taken… {done}/{total}
+{order} · {undated} 张没有拍摄日期，排在最后	{order} · {undated} image has no date taken and goes last|{order} · {undated} images have no date taken and go last
+弹出对话框	Show dialog	操作名，用在“程序内部出错”的提示里
+正在等待“{title}”对话框…	Waiting for the “{title}” dialog…
+无法启动对话框：{e}	Cannot start the dialog: {e}
+正在载入 {}…	Loading {}…
+有未保存的修改	Unsaved changes
+这张图已经被编辑，还没有保存。\n\nS 或回车：另存为…\nD：放弃修改\nEsc：取消	This image has been edited and not saved yet.\n\nS or Enter: Save as…\nD: Discard the changes\nEsc: Cancel
+正在载入	Loading
+把图片拖进窗口，或按 O 打开。\n指针移到窗口顶边呼出工具栏，右键打开菜单。\n{key} 看全部操作，Esc 退出	Drag a picture into the window, or press O to open one.\nMove the pointer to the top edge of the window for the toolbar, or right-click for the menu.\n{key} shows all controls, Esc quits
+把图片拖进窗口，或按 O 打开。\n指针移到窗口顶边呼出工具栏，右键打开菜单。\nEsc 退出	Drag a picture into the window, or press O to open one.\nMove the pointer to the top edge of the window for the toolbar, or right-click for the menu.\nEsc quits
+正在处理…	Working…
+正在处理，请稍候	Working, please wait
+这一步编辑	this edit	内存不足提示里的主语：“…: this edit needs about N MiB…”
+处理	Process	操作名，用在“程序内部出错”的提示里
+无法编辑：{e}	Cannot edit: {e}
+编辑失败：{why}	Edit failed: {why}
+已撤销	Undone
+已重做	Redone
+正在批量转换：请等它做完，或先取消	A batch conversion is running: wait for it to finish, or cancel it first
+正在处理，请稍候再保存	Still working; please wait before saving
+编辑视图：{key} 或 Esc 退出	Edit view: {key} or Esc to leave
+编辑视图：Esc 退出	Edit view: Esc to leave
+已回到看图	Back to viewing
+改动已保存	Changes saved
+未改动	Unchanged
+可撤销 {count} 步	{count} undo step|{count} undo steps
+可重做 {count} 步	{count} redo step|{count} redo steps
+对比：{}	Compare: {}
+对比：分屏	Compare: split
+对比：差异	Compare: difference
+差异 ×{}	Difference ×{}
+废纸篓	Trash	“{trash}”：macOS 上回收站的叫法
+回收站	Recycle Bin	“{trash}”
+已删除 {name}（在{trash}里找得回来）	Deleted {name} (you can get it back from the {trash})
+这里放不进{trash}，没有删除 {name}（可以在文件管理器里删）	Cannot move it to the {trash}, so {name} was not deleted (you can delete it in the file manager)
+已取消删除 {name}	Deleting {name} was cancelled
+无法删除 {name}：{why}	Cannot delete {name}: {why}
+已重命名为 {name}	Renamed to {name}
+已重命名 {count} 个文件（批量重命名面板里可以撤销）	Renamed {count} file (you can undo it in the batch rename panel)|Renamed {count} files (you can undo it in the batch rename panel)
+已撤销：{count} 个文件改回了原来的名字	Undone: {count} file got its original name back|Undone: {count} files got their original names back
+显示属性	Show properties	操作名，用在“程序内部出错”的提示里
+无法开始：{e}	Cannot start: {e}
+无法显示属性：{why}	Cannot show the properties: {why}
+上一次导出还没完，请稍候	The last export is not finished yet; please wait
+导出全部帧	Export all frames	操作名，用在“程序内部出错”的提示里
+正在导出 {count} 帧…	Exporting {count} frame…|Exporting {count} frames…
+无法开始导出：{e}	Cannot start exporting: {e}
+无法导出全部帧：{why}	Cannot export all frames: {why}
+{} / {}   Enter 打开   Esc 返回	{} / {}   Enter opens   Esc goes back
+缩略图已经最大了（{max} 像素）	Thumbnails are already at the largest size ({max} px)
+缩略图已经最小了（{min} 像素）	Thumbnails are already at the smallest size ({min} px)
+缩略图 {size} 像素	Thumbnails {size} px
+左边是操作一览：Esc 关闭，按 {key} 再看	The controls are listed on the left: Esc closes them, press {key} to see them again
+左边是操作一览：Esc 关闭，到右键菜单里再看	The controls are listed on the left: Esc closes them, and you can see them again in the right-click menu
+pikna: 无法创建窗口: {e}	pikna: cannot create the window: {e}
+pikna: 无法创建绘制上下文: {e}	pikna: cannot create the drawing context: {e}
+pikna: 无法创建绘制表面: {e}	pikna: cannot create the drawing surface: {e}
+第 {page} 页打不开：{why}	Page {page} cannot be opened: {why}
+正在读取剪贴板…	Reading the clipboard…
+还在读取剪贴板，请稍候	Still reading the clipboard; please wait
+读取剪贴板	Read the clipboard	操作名，用在“程序内部出错”的提示里
+无法读取剪贴板：{e}	Cannot read the clipboard: {e}
+无法读取剪贴板：{why}	Cannot read the clipboard: {why}
+剪贴板里复制的文件已经不在了	The files copied to the clipboard are gone
+剪贴板里没有图像或图像文件，文字也不是已有文件的路径	The clipboard has no image or image file, and its text is not the path of an existing file
+剪贴板里没有图像，也没有图像文件	The clipboard has no image and no image file
+取色：点一下复制颜色值（{}），再按一次或按 Esc 退出	Color picker: click to copy the color value ({}); press the key again or Esc to leave
+取色：把指针移到图上，点一下复制颜色值（{}），Esc 退出	Color picker: move the pointer over the image and click to copy the color value ({}); Esc leaves
+这一点是透明的，没有颜色可复制	This point is transparent, so there is no color to copy
+颜色 {text}	color {text}	接在“已复制 {amount}”后面：Copied color #3a7bd5
+无法写入 {to}：{e}	Cannot write {to}: {e}
+正在贴图…	Pinning…
+框出的范围不在图里	The selected area is outside the image
+上一次贴图还没完，请稍候	The last pin is not finished yet; please wait
+无法开始贴图：{e}	Cannot start pinning: {e}
+无法贴图：{why}	Cannot pin: {why}
+没有可贴的图	There is no image to pin
+已贴图（{}×{}）	Pinned ({}×{})
+已贴出 {count} 张	Pinned {count} image|Pinned {count} images
+{said}；{loaded} 个没能贴：{first}	{said}; {loaded} could not be pinned: {first}
+正在准备打印…	Preparing to print…
+已打开“打印图片”向导	Opened the Print Pictures wizard
+已交给默认打印机	Sent to the default printer
+上一次还没交出去，请稍候	The previous print has not been handed over yet; please wait
+无法开始打印：{e}	Cannot start printing: {e}
+无法打印：{why}	Cannot print: {why}
+无法开始识别：{e}	Cannot start recognition: {e}
+已复制 {amount}	Copied {amount}
+无法复制文字：{why}	Cannot copy the text: {why}
+文本文件	Text files
+已把文字存为 {name}	Saved the text as {name}
+无法保存 {name}：{e}	Cannot save {name}: {e}
+正在载入对比参照…	Loading the compare reference…
+{other_name}：{name}	{other_name}: {name}
+{name}（已编辑）	{name} (edited)	参照图被编辑过时，附在名字后面
+已定为对比参照：{name}（翻到别的图，按 {key} 与它对比）	Set as the compare reference: {name} (go to another image and press {key} to compare with it)
+已定为对比参照：{name}（翻到别的图，用“对比”命令与它对比）	Set as the compare reference: {name} (go to another image and use the Compare command to compare with it)
+已取消对比参照	Compare reference cleared
+载入对比参照	Load the compare reference	操作名，用在“程序内部出错”的提示里
+无法载入对比参照 {name}：{e}	Cannot load the compare reference {name}: {e}
+对比参照：{name}（左边参照图，右边这张，拖中间的线调位置）	Compare reference: {name} (reference on the left, this image on the right; drag the middle line to move it)
+无法载入对比参照 {name}：{why}	Cannot load the compare reference {name}: {why}
+没有扩展名的文件认不出格式，请用“另存为”	A file without an extension has no recognizable format; use “Save as”
+这种格式（.{ext}）只能看、写不回去，请用“另存为”换个格式	This format (.{ext}) can only be viewed, not written back; use “Save as” to pick another format
+多页文档写回去只剩眼前这一页，会丢掉别的页，请用“另存为”	Writing a multi-page document back would keep only the current page and lose the others; use “Save as”
+这个格式存不下动画，写回去只剩一帧，请用“另存为”	This format cannot hold an animation; writing back would keep only one frame; use “Save as”
+请先关掉当前的面板再保存	Close the current panel before saving
+正在载入别的图，请稍候再保存	Another image is loading; please wait before saving
+保存	Save	操作名，用在“程序内部出错”的提示里
+正在保存 {name}…	Saving {name}…
+已保存 {name}（{written}）	Saved {name} ({written})
+保存失败：{name}：{why}	Saving failed: {name}: {why}
+配置文件有问题：{only}	The config file has a problem: {only}
+配置文件有 {problems} 处问题，第一处：{first}	The config file has {problems} problem; the first one: {first}|The config file has {problems} problems; the first one: {first}
+已重新载入配置	Config reloaded
+已启动 {name}	Started {name}
+{name}：{why}	{name}: {why}
+找不到存放配置文件的位置	Cannot find a place to keep the config file
+无法创建配置文件 {path}：{e}	Cannot create the config file {path}: {e}
+已打开 {}，保存后回到这里就会生效	Opened {}; save it and come back here for the changes to take effect
+已登记，并打开了系统的“默认应用”设置页：在那里点选 Pikna	Registered, and opened the system’s “Default apps” settings page: pick Pikna there
+已退回到登记，并打开了系统的“默认应用”设置页：在那里点选 Pikna	Fell back to registering, and opened the system’s “Default apps” settings page: pick Pikna there
+实验性做法没成：{why}。{guided}	The experimental method failed: {why}. {guided}
+{text}（没能记住这次选的格式：{why}）	{text} (could not remember the formats you chose this time: {why})
+没有记着要换回的默认程序	No previous default programs are remembered, so there is nothing to restore
+有未保存的修改：先保存或撤销，再放幻灯片	There are unsaved changes: save or undo them before starting the slideshow
+幻灯片：每 {} 秒换一张	Slideshow: a new image every {} s
+幻灯片已停止	Slideshow stopped
+正在设为壁纸…	Setting the wallpaper…
+上一次还没设完，请稍候	The last wallpaper change is not finished yet; please wait
+设为壁纸	Set as wallpaper	操作名，用在“程序内部出错”的提示里
+无法开始设置壁纸：{e}	Cannot start setting the wallpaper: {e}
+已设为桌面壁纸	Set as the desktop wallpaper
+无法设为壁纸：{why}	Cannot set the wallpaper: {why}
+无法创建文件夹 {dir}：{e}	Cannot create the folder {dir}: {e}
+没有可用的图像	No usable image
+这个窗口系统不让程序自己挪窗口	This window system does not let a program move its own window

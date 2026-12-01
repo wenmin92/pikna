@@ -16,6 +16,7 @@ use super::{App, Pending, DONE_FLASH, FAILED_FLASH};
 use crate::archive;
 use crate::folder::{self, FileList};
 use crate::guard;
+use crate::i18n::{n_, tr, tr_fmt, Msg};
 use crate::jobs::Finished;
 use crate::platform::clipboard::{self, Content};
 use crate::source::{Pasted, Source};
@@ -23,7 +24,7 @@ use crate::ui::overlay::Tone;
 
 /// 读了这么久还没读完，就在信息条里说一声。
 const READING_HINT_DELAY: Duration = Duration::from_millis(250);
-const READING: &str = "正在读取剪贴板…";
+const READING: Msg = n_("正在读取剪贴板…");
 /// 读了这么久还没读完，就当它卡死了：再按 Ctrl+V 可以重来。
 const READING_GIVE_UP: Duration = Duration::from_secs(10);
 /// “剪贴板里没有可打开的东西”停留多久。
@@ -47,7 +48,7 @@ impl App {
             .is_some_and(|r| r.since.elapsed() < READING_GIVE_UP)
         {
             self.flash(
-                "还在读取剪贴板，请稍候".into(),
+                tr("还在读取剪贴板，请稍候").into(),
                 Tone::Normal,
                 Some(DONE_FLASH),
             );
@@ -60,7 +61,9 @@ impl App {
         // 出了岔子（panic）也要交回结果，否则界面会一直停在“正在读取”
         let job = move || Finished::Pasted {
             ticket,
-            result: guard::run_fallible("读取剪贴板", || read_clipboard(owner, text_paths)),
+            result: guard::run_fallible(tr("读取剪贴板"), || {
+                read_clipboard(owner, text_paths)
+            }),
         };
         match self.jobs.spawn_detached("pikna-paste", job) {
             Ok(()) => {
@@ -71,7 +74,7 @@ impl App {
                 });
             }
             Err(e) => self.flash(
-                format!("无法读取剪贴板：{e}"),
+                tr_fmt!("无法读取剪贴板：{e}", e = e),
                 Tone::Error,
                 Some(FAILED_FLASH),
             ),
@@ -90,12 +93,12 @@ impl App {
             return;
         }
         self.reading = None;
-        if self.flash.as_ref().is_some_and(|f| f.text == READING) {
+        if self.flash.as_ref().is_some_and(|f| f.text == READING.tr()) {
             self.flash = None;
         }
         match result {
             Err(why) => self.flash(
-                format!("无法读取剪贴板：{why}"),
+                tr_fmt!("无法读取剪贴板：{why}", why = why),
                 Tone::Error,
                 Some(FAILED_FLASH),
             ),
@@ -107,7 +110,7 @@ impl App {
             Ok(Some(Content::Files(paths))) => match pick_file(paths) {
                 Some(path) => self.attempt(el, Pending::Open(path)),
                 None => self.flash(
-                    "剪贴板里复制的文件已经不在了".into(),
+                    tr("剪贴板里复制的文件已经不在了").into(),
                     Tone::Error,
                     Some(FAILED_FLASH),
                 ),
@@ -138,7 +141,7 @@ impl App {
     pub(super) fn on_reading_slow(&mut self) {
         if let Some(reading) = self.reading.as_mut() {
             reading.hinted = true;
-            self.flash(READING.into(), Tone::Normal, None);
+            self.flash(READING.tr().into(), Tone::Normal, None);
         }
     }
 }
@@ -168,9 +171,9 @@ fn content_from_text(text: &str) -> Option<Content> {
 /// 剪贴板里什么都打不开时说的话。
 fn nothing_to_open(text_paths: bool) -> &'static str {
     if text_paths {
-        "剪贴板里没有图像或图像文件，文字也不是已有文件的路径"
+        tr("剪贴板里没有图像或图像文件，文字也不是已有文件的路径")
     } else {
-        "剪贴板里没有图像，也没有图像文件"
+        tr("剪贴板里没有图像，也没有图像文件")
     }
 }
 

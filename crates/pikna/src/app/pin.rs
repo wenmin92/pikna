@@ -10,6 +10,7 @@ use std::thread;
 use super::tools::Tool;
 use super::{App, DONE_FLASH, FAILED_FLASH};
 use crate::guard;
+use crate::i18n::{n_, tr, tr_fmt, trn, Msg};
 use crate::jobs::Finished;
 use crate::pin::{self, Loaded, Pin};
 use crate::platform;
@@ -19,7 +20,7 @@ use crate::view::View;
 /// 图里的一块：左边、上边、宽与高（图像像素）。
 pub(super) type Region = (usize, usize, usize, usize);
 
-const PINNING: &str = "正在贴图…";
+const PINNING: Msg = n_("正在贴图…");
 
 impl App {
     /// 贴图：把眼前的图（动画取正在显示的这一帧）钉在屏幕最上层，位置与大小就是它此刻在窗口里的样子。
@@ -55,7 +56,7 @@ impl App {
                 base.clone()
             } else {
                 base.cropped(x, y, w, h)
-                    .ok_or_else(|| "框出的范围不在图里".to_string())?
+                    .ok_or_else(|| tr("框出的范围不在图里").to_string())?
             };
             let mut one = Pin::new(bitmap, title);
             if let Some(placed) = placed {
@@ -82,7 +83,7 @@ impl App {
     fn busy_pinning(&mut self) -> bool {
         if self.pinning {
             self.flash(
-                "上一次贴图还没完，请稍候".into(),
+                tr("上一次贴图还没完，请稍候").into(),
                 Tone::Normal,
                 Some(DONE_FLASH),
             );
@@ -98,17 +99,17 @@ impl App {
         load: impl FnOnce() -> Result<Loaded, String> + Send + 'static,
     ) {
         let spawned = self.jobs.spawn("pikna-pin", move || {
-            Finished::Pinned(guard::run_fallible("贴图", move || {
+            Finished::Pinned(guard::run_fallible(tr("贴图"), move || {
                 launch(load()?, options)
             }))
         });
         match spawned {
             Ok(()) => {
                 self.pinning = true;
-                self.flash(PINNING.into(), Tone::Normal, None);
+                self.flash(PINNING.tr().into(), Tone::Normal, None);
             }
             Err(e) => self.flash(
-                format!("无法开始贴图：{e}"),
+                tr_fmt!("无法开始贴图：{e}", e = e),
                 Tone::Error,
                 Some(FAILED_FLASH),
             ),
@@ -120,7 +121,11 @@ impl App {
         self.pinning = false;
         match result {
             Ok(text) => self.flash(text, Tone::Normal, Some(DONE_FLASH)),
-            Err(why) => self.flash(format!("无法贴图：{why}"), Tone::Error, Some(FAILED_FLASH)),
+            Err(why) => self.flash(
+                tr_fmt!("无法贴图：{why}", why = why),
+                Tone::Error,
+                Some(FAILED_FLASH),
+            ),
         }
     }
 
@@ -168,7 +173,7 @@ fn launch(loaded: Loaded, options: pin::Options) -> Result<String, String> {
             .problems
             .first()
             .cloned()
-            .unwrap_or_else(|| "没有可贴的图".to_string()));
+            .unwrap_or_else(|| tr("没有可贴的图").to_string()));
     }
     let child = pin::start(&loaded.pins, options)?;
     reap(child);
@@ -188,11 +193,16 @@ fn reap(mut child: Child) {
 /// 信息条里的话：贴了几张；有读不出来的再带上头一个原因。
 fn summary(loaded: &Loaded) -> String {
     let said = match loaded.pins.as_slice() {
-        [one] => format!("已贴图（{}×{}）", one.bitmap.w, one.bitmap.h),
-        many => format!("已贴出 {} 张", many.len()),
+        [one] => tr_fmt!("已贴图（{}×{}）", one.bitmap.w, one.bitmap.h),
+        many => trn!(many.len(), "已贴出 {count} 张", count = many.len()),
     };
     match loaded.problems.first() {
-        Some(first) => format!("{said}；{} 个没能贴：{first}", loaded.problems.len()),
+        Some(first) => tr_fmt!(
+            "{said}；{loaded} 个没能贴：{first}",
+            loaded = loaded.problems.len(),
+            said = said,
+            first = first
+        ),
         None => said,
     }
 }

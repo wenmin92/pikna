@@ -14,6 +14,7 @@ use super::{
 };
 use crate::cache::Slot;
 use crate::folder::FileList;
+use crate::i18n::{tr, tr_fmt};
 use crate::loader::Done;
 use crate::memory;
 use crate::picture::Picture;
@@ -168,7 +169,7 @@ impl App {
 
     /// 当前列表项打不开：窗口里显示原因。
     pub(super) fn present_error(&mut self, src: &Source, why: &str) {
-        self.fail(format!("无法打开 {}", src.label()), why.to_owned());
+        self.fail(tr_fmt!("无法打开 {}", src.label()), why.to_owned());
     }
 
     /// 窗口里显示一条错误，不再显示图像。窗口已经在屏幕上就保持大小不变。
@@ -368,9 +369,9 @@ impl App {
     pub(super) fn step_now(&mut self, delta: isize) {
         if !self.wrap && !self.list.reaches(delta) && self.list.len() >= 2 {
             let text = if delta > 0 {
-                "已经是最后一张"
+                tr("已经是最后一张")
             } else {
-                "已经是第一张"
+                tr("已经是第一张")
             };
             self.flash(text.into(), Tone::Normal, Some(DONE_FLASH));
             return;

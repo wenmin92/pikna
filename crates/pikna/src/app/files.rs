@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use super::{App, RenameMove, DONE_FLASH, FAILED_FLASH};
 use crate::cache::Slot;
 use crate::guard;
+use crate::i18n::{n_, tr, tr_fmt, trn, Msg};
 use crate::jobs::Finished;
 use crate::platform::{self, properties, trash};
 use crate::rename::{self, batch};
@@ -17,10 +18,10 @@ use crate::source::{self, Source};
 use crate::ui::overlay::Tone;
 
 /// 用户语境里的“回收站”：macOS 叫废纸篓。
-const TRASH_NAME: &str = if cfg!(target_os = "macos") {
-    "废纸篓"
+const TRASH_NAME: Msg = if cfg!(target_os = "macos") {
+    n_("废纸篓")
 } else {
-    "回收站"
+    n_("回收站")
 };
 
 impl App {
@@ -38,7 +39,7 @@ impl App {
         };
         if self.converting() {
             self.flash(
-                "正在批量转换：请等它做完，或先取消".into(),
+                tr("正在批量转换：请等它做完，或先取消").into(),
                 Tone::Normal,
                 Some(DONE_FLASH),
             );
@@ -50,21 +51,31 @@ impl App {
             Ok(()) => {
                 self.forget_deleted(at, &Source::File(path));
                 self.flash(
-                    format!("已删除 {name}（在{TRASH_NAME}里找得回来）"),
+                    tr_fmt!(
+                        "已删除 {name}（在{trash}里找得回来）",
+                        name = name,
+                        trash = TRASH_NAME
+                    ),
                     Tone::Normal,
                     Some(DONE_FLASH),
                 );
             }
             Err(trash::Failure::Unavailable) => self.flash(
-                format!("这里放不进{TRASH_NAME}，没有删除 {name}（可以在文件管理器里删）"),
+                tr_fmt!(
+                    "这里放不进{trash}，没有删除 {name}（可以在文件管理器里删）",
+                    trash = TRASH_NAME,
+                    name = name
+                ),
                 Tone::Error,
                 Some(FAILED_FLASH),
             ),
-            Err(trash::Failure::Declined) => {
-                self.flash(format!("已取消删除 {name}"), Tone::Normal, Some(DONE_FLASH))
-            }
+            Err(trash::Failure::Declined) => self.flash(
+                tr_fmt!("已取消删除 {name}", name = name),
+                Tone::Normal,
+                Some(DONE_FLASH),
+            ),
             Err(trash::Failure::Failed(why)) => self.flash(
-                format!("无法删除 {name}：{why}"),
+                tr_fmt!("无法删除 {name}：{why}", name = name, why = why),
                 Tone::Error,
                 Some(FAILED_FLASH),
             ),
@@ -112,7 +123,11 @@ impl App {
         };
         self.close_tool();
         self.follow_renames(&[(from, to)]);
-        self.flash(format!("已重命名为 {name}"), Tone::Normal, Some(DONE_FLASH));
+        self.flash(
+            tr_fmt!("已重命名为 {name}", name = name),
+            Tone::Normal,
+            Some(DONE_FLASH),
+        );
         self.request_redraw();
     }
 
@@ -210,7 +225,11 @@ impl App {
         let count = moves.len();
         self.rename_undo = Some(moves);
         self.flash(
-            format!("已重命名 {count} 个文件（批量重命名面板里可以撤销）"),
+            trn!(
+                count,
+                "已重命名 {count} 个文件（批量重命名面板里可以撤销）",
+                count = count
+            ),
             Tone::Normal,
             Some(DONE_FLASH),
         );
@@ -238,7 +257,11 @@ impl App {
         self.close_tool();
         self.follow_renames(&back);
         self.flash(
-            format!("已撤销：{} 个文件改回了原来的名字", back.len()),
+            trn!(
+                back.len(),
+                "已撤销：{count} 个文件改回了原来的名字",
+                count = back.len()
+            ),
             Tone::Normal,
             Some(DONE_FLASH),
         );
@@ -259,12 +282,12 @@ impl App {
         }
         // 借外部命令的系统要等它跑完：放到后台，出了岔子（panic）也要交回结果
         let spawned = self.jobs.spawn("pikna-properties", move || {
-            Finished::Properties(guard::run_fallible("显示属性", move || {
+            Finished::Properties(guard::run_fallible(tr("显示属性"), move || {
                 properties::show(owner, &file)
             }))
         });
         if let Err(e) = spawned {
-            self.on_properties(Err(format!("无法开始：{e}")));
+            self.on_properties(Err(tr_fmt!("无法开始：{e}", e = e)));
         }
     }
 
@@ -272,7 +295,7 @@ impl App {
     pub(super) fn on_properties(&mut self, result: Result<(), String>) {
         if let Err(why) = result {
             self.flash(
-                format!("无法显示属性：{why}"),
+                tr_fmt!("无法显示属性：{why}", why = why),
                 Tone::Error,
                 Some(FAILED_FLASH),
             );

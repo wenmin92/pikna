@@ -15,6 +15,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use super::picture_file::{export_png, unchanged_file};
 use super::{App, DONE_FLASH, FAILED_FLASH};
 use crate::guard;
+use crate::i18n::{n_, tr, tr_fmt, Msg};
 use crate::jobs::Finished;
 use crate::picture::Picture;
 use crate::platform::printing;
@@ -26,11 +27,11 @@ const PREFIX: &str = "pikna-print-";
 /// 临时 PNG 放多久以后可以清掉：Windows 的向导拿到文件后还要再读它，不能一交出去就删。
 const KEEP: Duration = Duration::from_secs(24 * 60 * 60);
 
-const PREPARING: &str = "正在准备打印…";
-const HANDED_OVER: &str = if cfg!(windows) {
-    "已打开“打印图片”向导"
+const PREPARING: Msg = n_("正在准备打印…");
+const HANDED_OVER: Msg = if cfg!(windows) {
+    n_("已打开“打印图片”向导")
 } else {
-    "已交给默认打印机"
+    n_("已交给默认打印机")
 };
 
 impl App {
@@ -46,7 +47,7 @@ impl App {
         }
         if self.printing {
             self.flash(
-                "上一次还没交出去，请稍候".into(),
+                tr("上一次还没交出去，请稍候").into(),
                 Tone::Normal,
                 Some(DONE_FLASH),
             );
@@ -65,7 +66,7 @@ impl App {
         let dir = std::env::temp_dir();
         // 出了岔子（panic）也要交回结果，否则界面会一直停在“正在准备打印”
         let spawned = self.jobs.spawn("pikna-print", move || {
-            Finished::Printed(guard::run_fallible("打印", move || {
+            Finished::Printed(guard::run_fallible(tr("打印"), move || {
                 let print = |file: &Path| printing::print(file, &title);
                 hand_over(
                     &print,
@@ -80,10 +81,10 @@ impl App {
         match spawned {
             Ok(()) => {
                 self.printing = true;
-                self.flash(PREPARING.into(), Tone::Normal, None);
+                self.flash(PREPARING.tr().into(), Tone::Normal, None);
             }
             Err(e) => self.flash(
-                format!("无法开始打印：{e}"),
+                tr_fmt!("无法开始打印：{e}", e = e),
                 Tone::Error,
                 Some(FAILED_FLASH),
             ),
@@ -94,8 +95,12 @@ impl App {
     pub(super) fn on_printed(&mut self, result: Result<(), String>) {
         self.printing = false;
         match result {
-            Ok(()) => self.flash(HANDED_OVER.into(), Tone::Normal, Some(DONE_FLASH)),
-            Err(why) => self.flash(format!("无法打印：{why}"), Tone::Error, Some(FAILED_FLASH)),
+            Ok(()) => self.flash(HANDED_OVER.tr().into(), Tone::Normal, Some(DONE_FLASH)),
+            Err(why) => self.flash(
+                tr_fmt!("无法打印：{why}", why = why),
+                Tone::Error,
+                Some(FAILED_FLASH),
+            ),
         }
     }
 }

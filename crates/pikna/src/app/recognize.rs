@@ -9,6 +9,7 @@ use super::dialog::Purpose;
 use super::tools::Tool;
 use super::{App, DONE_FLASH, FAILED_FLASH};
 use crate::encode;
+use crate::i18n::{tr, tr_fmt};
 use crate::jobs::Finished;
 use crate::ocr::{self, Recognized};
 use crate::platform::{clipboard, trash, Answer, FileFilter, Request};
@@ -50,7 +51,7 @@ impl App {
             });
         if let Err(e) = spawned {
             // 线程都开不出来：让面板直接报告失败。这一次已经记下，不会再去重试
-            let why = ocr::Error::Failed(format!("无法开始识别：{e}"));
+            let why = ocr::Error::Failed(tr_fmt!("无法开始识别：{e}", e = e));
             self.on_ocr(ticket, Err(why));
         }
     }
@@ -75,9 +76,13 @@ impl App {
     pub(super) fn copy_text(&mut self, text: &str, amount: &str) {
         let owner = self.owner_handle();
         match clipboard::put_text(owner, text) {
-            Ok(()) => self.flash(format!("已复制 {amount}"), Tone::Normal, Some(DONE_FLASH)),
+            Ok(()) => self.flash(
+                tr_fmt!("已复制 {amount}", amount = amount),
+                Tone::Normal,
+                Some(DONE_FLASH),
+            ),
             Err(why) => self.flash(
-                format!("无法复制文字：{why}"),
+                tr_fmt!("无法复制文字：{why}", why = why),
                 Tone::Error,
                 Some(FAILED_FLASH),
             ),
@@ -98,7 +103,7 @@ impl App {
             None => format!("{stem}.txt"),
         };
         let request = Request::Save {
-            filters: vec![FileFilter::new("文本文件", &["txt"])],
+            filters: vec![FileFilter::new(tr("文本文件"), &["txt"])],
             name,
             start: dir.clone(),
             selected: 0,
@@ -122,12 +127,12 @@ impl App {
         // 要顶替已有的同名文件时，旧文件先进回收站，留条后路（与保存图像一样）
         match encode::write_file_with(&path, text.as_bytes(), trash::before_overwrite) {
             Ok(()) => self.flash(
-                format!("已把文字存为 {name}"),
+                tr_fmt!("已把文字存为 {name}", name = name),
                 Tone::Normal,
                 Some(DONE_FLASH),
             ),
             Err(e) => self.flash(
-                format!("无法保存 {name}：{e}"),
+                tr_fmt!("无法保存 {name}：{e}", name = name, e = e),
                 Tone::Error,
                 Some(FAILED_FLASH),
             ),

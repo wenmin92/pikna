@@ -15,6 +15,7 @@ use crate::codec;
 use crate::config::{ToolSpec, MAX_TOOLS};
 use crate::edit::EditOp;
 use crate::folder::{SortKey, Way};
+use crate::i18n::{n_, tr, Msg};
 use crate::keymap::Keymap;
 use crate::platform::{self, assoc, FileFilter, MenuEntry, Request};
 use crate::source::Source;
@@ -25,9 +26,9 @@ use crate::view::{OpenZoom, Side, ZOOM_PRESETS};
 /// 右键菜单的一项。
 enum Item {
     /// 一个动作；快捷键提示按当前的按键设置自动补在标签后面。
-    Act(Action, &'static str),
+    Act(Action, Msg),
     /// 展开子菜单的一项。
-    Sub(&'static str, &'static [Item]),
+    Sub(Msg, &'static [Item]),
     /// “外部工具”子菜单：配置里有外部工具才会出现。
     Tools,
     Sep,
@@ -35,94 +36,94 @@ enum Item {
 
 /// “编辑”子菜单：编辑视图与对比，变换、撤销与带参数的编辑工具。
 const EDIT_MENU: &[Item] = &[
-    Item::Act(Action::EditView, "编辑视图"),
-    Item::Act(Action::Compare, "对比"),
+    Item::Act(Action::EditView, n_("编辑视图")),
+    Item::Act(Action::Compare, n_("对比")),
     Item::Sep,
-    Item::Act(Action::RotateLeft, "向左旋转"),
-    Item::Act(Action::RotateRight, "向右旋转"),
-    Item::Act(Action::FlipH, "水平翻转"),
-    Item::Act(Action::FlipV, "垂直翻转"),
-    Item::Act(Action::RotateAny, "任意角度旋转…"),
-    Item::Act(Action::Perspective, "透视校正…"),
+    Item::Act(Action::RotateLeft, n_("向左旋转")),
+    Item::Act(Action::RotateRight, n_("向右旋转")),
+    Item::Act(Action::FlipH, n_("水平翻转")),
+    Item::Act(Action::FlipV, n_("垂直翻转")),
+    Item::Act(Action::RotateAny, n_("任意角度旋转…")),
+    Item::Act(Action::Perspective, n_("透视校正…")),
     Item::Sep,
-    Item::Act(Action::Crop, "裁剪…"),
-    Item::Act(Action::Resize, "缩放…"),
-    Item::Act(Action::Expand, "扩展画布…"),
+    Item::Act(Action::Crop, n_("裁剪…")),
+    Item::Act(Action::Resize, n_("缩放…")),
+    Item::Act(Action::Expand, n_("扩展画布…")),
     Item::Sep,
-    Item::Act(Action::Adjust, "色彩校正…"),
-    Item::Act(Action::Levels, "色阶…"),
-    Item::Act(Action::Tone, "明暗域…"),
-    Item::Act(Action::Balance, "色彩平衡…"),
-    Item::Act(Action::ColorFilter, "颜色滤镜…"),
-    Item::Act(Action::ReplaceColor, "替换颜色…"),
-    Item::Act(Action::Blur, "模糊…"),
-    Item::Act(Action::Sharpen, "锐化…"),
-    Item::Act(Action::Denoise, "降噪…"),
-    Item::Sub("效果", EFFECT_MENU),
+    Item::Act(Action::Adjust, n_("色彩校正…")),
+    Item::Act(Action::Levels, n_("色阶…")),
+    Item::Act(Action::Tone, n_("明暗域…")),
+    Item::Act(Action::Balance, n_("色彩平衡…")),
+    Item::Act(Action::ColorFilter, n_("颜色滤镜…")),
+    Item::Act(Action::ReplaceColor, n_("替换颜色…")),
+    Item::Act(Action::Blur, n_("模糊…")),
+    Item::Act(Action::Sharpen, n_("锐化…")),
+    Item::Act(Action::Denoise, n_("降噪…")),
+    Item::Sub(n_("效果"), EFFECT_MENU),
     Item::Sep,
-    Item::Act(Action::Undo, "撤销"),
-    Item::Act(Action::Redo, "重做"),
+    Item::Act(Action::Undo, n_("撤销")),
+    Item::Act(Action::Redo, n_("重做")),
 ];
 
 /// “效果”子菜单：没有参数的一点即用，带参数的（…）打开面板。
 const EFFECT_MENU: &[Item] = &[
-    Item::Act(Action::Grayscale, "黑白"),
-    Item::Act(Action::Sepia, "棕褐色"),
-    Item::Act(Action::Invert, "反色"),
-    Item::Act(Action::AutoLevels, "自动色阶"),
-    Item::Act(Action::Equalize, "均衡化"),
+    Item::Act(Action::Grayscale, n_("黑白")),
+    Item::Act(Action::Sepia, n_("棕褐色")),
+    Item::Act(Action::Invert, n_("反色")),
+    Item::Act(Action::AutoLevels, n_("自动色阶")),
+    Item::Act(Action::Equalize, n_("均衡化")),
     Item::Sep,
-    Item::Act(Action::Emboss, "浮雕"),
-    Item::Act(Action::Edges, "提取边缘"),
+    Item::Act(Action::Emboss, n_("浮雕")),
+    Item::Act(Action::Edges, n_("提取边缘")),
     Item::Sep,
-    Item::Act(Action::Mosaic, "马赛克…"),
-    Item::Act(Action::Posterize, "色调分离…"),
-    Item::Act(Action::OilPaint, "油画…"),
-    Item::Act(Action::Diffuse, "扩散…"),
-    Item::Act(Action::SoftFocus, "柔焦…"),
+    Item::Act(Action::Mosaic, n_("马赛克…")),
+    Item::Act(Action::Posterize, n_("色调分离…")),
+    Item::Act(Action::OilPaint, n_("油画…")),
+    Item::Act(Action::Diffuse, n_("扩散…")),
+    Item::Act(Action::SoftFocus, n_("柔焦…")),
 ];
 
 /// 编辑视图工具栏上“旋转”按钮的下拉菜单。
 const ROTATE_MENU: &[Item] = &[
-    Item::Act(Action::RotateLeft, "向左旋转"),
-    Item::Act(Action::RotateRight, "向右旋转"),
-    Item::Act(Action::FlipH, "水平翻转"),
-    Item::Act(Action::FlipV, "垂直翻转"),
+    Item::Act(Action::RotateLeft, n_("向左旋转")),
+    Item::Act(Action::RotateRight, n_("向右旋转")),
+    Item::Act(Action::FlipH, n_("水平翻转")),
+    Item::Act(Action::FlipV, n_("垂直翻转")),
     Item::Sep,
-    Item::Act(Action::RotateAny, "任意角度旋转…"),
-    Item::Act(Action::Perspective, "透视校正…"),
+    Item::Act(Action::RotateAny, n_("任意角度旋转…")),
+    Item::Act(Action::Perspective, n_("透视校正…")),
 ];
 
 /// “调色”按钮的下拉菜单：改颜色的编辑。
 const COLOR_MENU: &[Item] = &[
-    Item::Act(Action::Adjust, "色彩校正…"),
-    Item::Act(Action::Levels, "色阶…"),
-    Item::Act(Action::Tone, "明暗域…"),
-    Item::Act(Action::Balance, "色彩平衡…"),
-    Item::Act(Action::ColorFilter, "颜色滤镜…"),
-    Item::Act(Action::ReplaceColor, "替换颜色…"),
+    Item::Act(Action::Adjust, n_("色彩校正…")),
+    Item::Act(Action::Levels, n_("色阶…")),
+    Item::Act(Action::Tone, n_("明暗域…")),
+    Item::Act(Action::Balance, n_("色彩平衡…")),
+    Item::Act(Action::ColorFilter, n_("颜色滤镜…")),
+    Item::Act(Action::ReplaceColor, n_("替换颜色…")),
     Item::Sep,
-    Item::Act(Action::Grayscale, "黑白"),
-    Item::Act(Action::Sepia, "棕褐色"),
-    Item::Act(Action::Invert, "反色"),
-    Item::Act(Action::AutoLevels, "自动色阶"),
-    Item::Act(Action::Equalize, "均衡化"),
+    Item::Act(Action::Grayscale, n_("黑白")),
+    Item::Act(Action::Sepia, n_("棕褐色")),
+    Item::Act(Action::Invert, n_("反色")),
+    Item::Act(Action::AutoLevels, n_("自动色阶")),
+    Item::Act(Action::Equalize, n_("均衡化")),
 ];
 
 /// “滤镜”按钮的下拉菜单：改质感与风格的编辑。
 const FILTER_MENU: &[Item] = &[
-    Item::Act(Action::Blur, "模糊…"),
-    Item::Act(Action::Sharpen, "锐化…"),
-    Item::Act(Action::Denoise, "降噪…"),
+    Item::Act(Action::Blur, n_("模糊…")),
+    Item::Act(Action::Sharpen, n_("锐化…")),
+    Item::Act(Action::Denoise, n_("降噪…")),
     Item::Sep,
-    Item::Act(Action::Emboss, "浮雕"),
-    Item::Act(Action::Edges, "提取边缘"),
+    Item::Act(Action::Emboss, n_("浮雕")),
+    Item::Act(Action::Edges, n_("提取边缘")),
     Item::Sep,
-    Item::Act(Action::Mosaic, "马赛克…"),
-    Item::Act(Action::Posterize, "色调分离…"),
-    Item::Act(Action::OilPaint, "油画…"),
-    Item::Act(Action::Diffuse, "扩散…"),
-    Item::Act(Action::SoftFocus, "柔焦…"),
+    Item::Act(Action::Mosaic, n_("马赛克…")),
+    Item::Act(Action::Posterize, n_("色调分离…")),
+    Item::Act(Action::OilPaint, n_("油画…")),
+    Item::Act(Action::Diffuse, n_("扩散…")),
+    Item::Act(Action::SoftFocus, n_("柔焦…")),
 ];
 
 /// 编辑视图工具栏上第 `n` 个下拉按钮（见 [`Action::EditMenu`]）的菜单。
@@ -137,132 +138,132 @@ fn bar_menu(n: u8) -> Option<&'static [Item]> {
 
 /// “排序”子菜单：翻页的顺序。
 const SORT_MENU: &[Item] = &[
-    Item::Act(Action::SortName, "名称"),
-    Item::Act(Action::SortDate, "修改时间"),
-    Item::Act(Action::SortSize, "大小"),
-    Item::Act(Action::SortExt, "扩展名"),
-    Item::Act(Action::SortCreated, "创建时间"),
-    Item::Act(Action::SortTaken, "拍摄日期"),
-    Item::Act(Action::SortRandom, "随机（再选重新洗牌）"),
+    Item::Act(Action::SortName, n_("名称")),
+    Item::Act(Action::SortDate, n_("修改时间")),
+    Item::Act(Action::SortSize, n_("大小")),
+    Item::Act(Action::SortExt, n_("扩展名")),
+    Item::Act(Action::SortCreated, n_("创建时间")),
+    Item::Act(Action::SortTaken, n_("拍摄日期")),
+    Item::Act(Action::SortRandom, n_("随机（再选重新洗牌）")),
     Item::Sep,
-    Item::Act(Action::SortReverse, "倒序"),
+    Item::Act(Action::SortReverse, n_("倒序")),
 ];
 
 /// “对比参照”子菜单：拿一张图去比各张图（见 [`super::reference`]）。平时的“对比”在“编辑”菜单里。
 const REFERENCE_MENU: &[Item] = &[
-    Item::Act(Action::SetReference, "把这张图定为参照"),
-    Item::Act(Action::CompareWith, "与另一张图对比…"),
-    Item::Act(Action::ClearReference, "取消对比参照"),
+    Item::Act(Action::SetReference, n_("把这张图定为参照")),
+    Item::Act(Action::CompareWith, n_("与另一张图对比…")),
+    Item::Act(Action::ClearReference, n_("取消对比参照")),
 ];
 
 /// “缩放到”子菜单：固定的几档倍率（序号对着 [`ZOOM_PRESETS`]，见 [`Action::ZoomTo`]），
 /// 再加三种按窗口算的缩放。
 const ZOOM_MENU: &[Item] = &[
-    Item::Act(Action::ZoomTo(0), "25%"),
-    Item::Act(Action::ZoomTo(1), "50%"),
-    Item::Act(Action::ZoomTo(2), "100%"),
-    Item::Act(Action::ZoomTo(3), "200%"),
-    Item::Act(Action::ZoomTo(4), "400%"),
-    Item::Act(Action::ZoomTo(5), "800%"),
+    Item::Act(Action::ZoomTo(0), n_("25%")),
+    Item::Act(Action::ZoomTo(1), n_("50%")),
+    Item::Act(Action::ZoomTo(2), n_("100%")),
+    Item::Act(Action::ZoomTo(3), n_("200%")),
+    Item::Act(Action::ZoomTo(4), n_("400%")),
+    Item::Act(Action::ZoomTo(5), n_("800%")),
     Item::Sep,
-    Item::Act(Action::FitWidth, "适应宽度"),
-    Item::Act(Action::FitHeight, "适应高度"),
-    Item::Act(Action::Fill, "填满窗口"),
+    Item::Act(Action::FitWidth, n_("适应宽度")),
+    Item::Act(Action::FitHeight, n_("适应高度")),
+    Item::Act(Action::Fill, n_("填满窗口")),
 ];
 
 const MENU: &[Item] = &[
-    Item::Act(Action::Open, "打开…"),
-    Item::Act(Action::NewWindow, "新窗口"),
-    Item::Act(Action::Paste, "从剪贴板打开"),
-    Item::Act(Action::Reload, "重新载入"),
-    Item::Act(Action::Save, "另存为…"),
-    Item::Act(Action::SaveOver, "覆盖保存"),
+    Item::Act(Action::Open, n_("打开…")),
+    Item::Act(Action::NewWindow, n_("新窗口")),
+    Item::Act(Action::Paste, n_("从剪贴板打开")),
+    Item::Act(Action::Reload, n_("重新载入")),
+    Item::Act(Action::Save, n_("另存为…")),
+    Item::Act(Action::SaveOver, n_("覆盖保存")),
     Item::Act(Action::Print, PRINT_LABEL),
-    Item::Act(Action::Convert, "批量转换…"),
-    Item::Act(Action::Ocr, "识别文字…"),
-    Item::Act(Action::Pin, "贴图"),
-    Item::Act(Action::PinClipboard, "贴剪贴板里的图"),
+    Item::Act(Action::Convert, n_("批量转换…")),
+    Item::Act(Action::Ocr, n_("识别文字…")),
+    Item::Act(Action::Pin, n_("贴图")),
+    Item::Act(Action::PinClipboard, n_("贴剪贴板里的图")),
     Item::Sep,
-    Item::Sub("编辑", EDIT_MENU),
+    Item::Sub(n_("编辑"), EDIT_MENU),
     Item::Sep,
-    Item::Act(Action::Prev, "上一张"),
-    Item::Act(Action::Next, "下一张"),
-    Item::Act(Action::First, "第一张"),
-    Item::Act(Action::Last, "最后一张"),
-    Item::Act(Action::PrevFolder, "上一个文件夹"),
-    Item::Act(Action::NextFolder, "下一个文件夹"),
-    Item::Act(Action::FileList, "文件列表…"),
-    Item::Act(Action::Strip, "缩略图条"),
-    Item::Act(Action::Gallery, "画廊"),
-    Item::Sub("排序", SORT_MENU),
+    Item::Act(Action::Prev, n_("上一张")),
+    Item::Act(Action::Next, n_("下一张")),
+    Item::Act(Action::First, n_("第一张")),
+    Item::Act(Action::Last, n_("最后一张")),
+    Item::Act(Action::PrevFolder, n_("上一个文件夹")),
+    Item::Act(Action::NextFolder, n_("下一个文件夹")),
+    Item::Act(Action::FileList, n_("文件列表…")),
+    Item::Act(Action::Strip, n_("缩略图条")),
+    Item::Act(Action::Gallery, n_("画廊")),
+    Item::Sub(n_("排序"), SORT_MENU),
     Item::Sep,
-    Item::Act(Action::ZoomIn, "放大"),
-    Item::Act(Action::ZoomOut, "缩小"),
-    Item::Act(Action::Fit, "适应屏幕"),
-    Item::Act(Action::Actual, "实际大小 (100%)"),
-    Item::Sub("缩放到", ZOOM_MENU),
+    Item::Act(Action::ZoomIn, n_("放大")),
+    Item::Act(Action::ZoomOut, n_("缩小")),
+    Item::Act(Action::Fit, n_("适应屏幕")),
+    Item::Act(Action::Actual, n_("实际大小 (100%)")),
+    Item::Sub(n_("缩放到"), ZOOM_MENU),
     Item::Sep,
-    Item::Act(Action::Fullscreen, "全屏"),
-    Item::Act(Action::Slideshow, "幻灯片"),
-    Item::Act(Action::Pause, "暂停动画"),
-    Item::Act(Action::FramePrev, "上一帧 / 上一页"),
-    Item::Act(Action::FrameNext, "下一帧 / 下一页"),
-    Item::Act(Action::ExportFrames, "导出全部帧…"),
-    Item::Act(Action::OnTop, "窗口置顶"),
-    Item::Act(Action::CenterWindow, "窗口居中"),
-    Item::Act(Action::Info, "显示信息"),
-    Item::Act(Action::Exif, "详细信息（EXIF）"),
-    Item::Act(Action::PickColor, "取色"),
-    Item::Act(Action::ChannelNext, "颜色通道"),
-    Item::Sub("对比参照", REFERENCE_MENU),
+    Item::Act(Action::Fullscreen, n_("全屏")),
+    Item::Act(Action::Slideshow, n_("幻灯片")),
+    Item::Act(Action::Pause, n_("暂停动画")),
+    Item::Act(Action::FramePrev, n_("上一帧 / 上一页")),
+    Item::Act(Action::FrameNext, n_("下一帧 / 下一页")),
+    Item::Act(Action::ExportFrames, n_("导出全部帧…")),
+    Item::Act(Action::OnTop, n_("窗口置顶")),
+    Item::Act(Action::CenterWindow, n_("窗口居中")),
+    Item::Act(Action::Info, n_("显示信息")),
+    Item::Act(Action::Exif, n_("详细信息（EXIF）")),
+    Item::Act(Action::PickColor, n_("取色")),
+    Item::Act(Action::ChannelNext, n_("颜色通道")),
+    Item::Sub(n_("对比参照"), REFERENCE_MENU),
     Item::Sep,
-    Item::Act(Action::Copy, "复制图像"),
-    Item::Act(Action::CopyFile, "复制文件"),
-    Item::Act(Action::CutFile, "剪切文件"),
-    Item::Act(Action::CopyPath, "复制文件路径"),
-    Item::Act(Action::Reveal, "在文件管理器中显示"),
+    Item::Act(Action::Copy, n_("复制图像")),
+    Item::Act(Action::CopyFile, n_("复制文件")),
+    Item::Act(Action::CutFile, n_("剪切文件")),
+    Item::Act(Action::CopyPath, n_("复制文件路径")),
+    Item::Act(Action::Reveal, n_("在文件管理器中显示")),
     Item::Act(Action::Properties, PROPERTIES_LABEL),
-    Item::Act(Action::Wallpaper, "设为桌面壁纸"),
-    Item::Act(Action::Rename, "重命名…"),
-    Item::Act(Action::BatchRename, "批量重命名…"),
+    Item::Act(Action::Wallpaper, n_("设为桌面壁纸")),
+    Item::Act(Action::Rename, n_("重命名…")),
+    Item::Act(Action::BatchRename, n_("批量重命名…")),
     Item::Act(Action::Delete, DELETE_LABEL),
     Item::Tools,
     Item::Sep,
-    Item::Act(Action::Palette, "命令面板…"),
-    Item::Act(Action::Settings, "设置…"),
-    Item::Act(Action::Help, "操作一览"),
-    Item::Act(Action::EditConfig, "编辑配置文件…"),
+    Item::Act(Action::Palette, n_("命令面板…")),
+    Item::Act(Action::Settings, n_("设置…")),
+    Item::Act(Action::Help, n_("操作一览")),
+    Item::Act(Action::EditConfig, n_("编辑配置文件…")),
     Item::Act(Action::SetDefault, SET_DEFAULT_LABEL),
-    Item::Act(Action::Close, "退出"),
+    Item::Act(Action::Close, n_("退出")),
 ];
 
 /// Windows 上点了会打开向导（所以有省略号）；其他系统点一下就送去打印了。
-const PRINT_LABEL: &str = if cfg!(windows) {
-    "打印…"
+const PRINT_LABEL: Msg = if cfg!(windows) {
+    n_("打印…")
 } else {
-    "打印（默认打印机）"
+    n_("打印（默认打印机）")
 };
 
 /// 属性这一项在菜单里的字：macOS 的访达里叫“显示简介”；别处点开的是系统的对话框（所以有省略号）。
-const PROPERTIES_LABEL: &str = if cfg!(target_os = "macos") {
-    "显示简介"
+const PROPERTIES_LABEL: Msg = if cfg!(target_os = "macos") {
+    n_("显示简介")
 } else {
-    "属性…"
+    n_("属性…")
 };
 
 /// 删除这一项在菜单里的字：说明文件去了哪里。
-const DELETE_LABEL: &str = if cfg!(target_os = "macos") {
-    "移到废纸篓"
+const DELETE_LABEL: Msg = if cfg!(target_os = "macos") {
+    n_("移到废纸篓")
 } else {
-    "删除（放进回收站）"
+    n_("删除（放进回收站）")
 };
 
 /// Windows 上要打开“默认程序”页、最后一步到系统设置页里点选（所以有省略号）；
 /// Linux 上点一下就设好了；macOS 上点一下是说明在访达里怎么设（默认程序归访达管）。
-const SET_DEFAULT_LABEL: &str = if cfg!(windows) {
-    "设为默认看图软件…"
+const SET_DEFAULT_LABEL: Msg = if cfg!(windows) {
+    n_("设为默认看图软件…")
 } else {
-    "设为默认看图软件"
+    n_("设为默认看图软件")
 };
 
 /// 建菜单时要参照的现状。
@@ -313,7 +314,7 @@ fn tools_entry(cx: &MenuCx, actions: &mut Vec<Action>) -> Option<MenuEntry<'stat
         })
         .collect();
     Some(MenuEntry::Submenu {
-        label: Cow::Borrowed("外部工具"),
+        label: Cow::Borrowed(tr("外部工具")),
         items,
     })
 }
@@ -328,13 +329,13 @@ fn build_menu(items: &[Item], cx: &MenuCx, actions: &mut Vec<Action>) -> Vec<Men
                 actions.push(*action);
                 out.push(MenuEntry::Item {
                     id: actions.len() as u32,
-                    label: with_hint(label, cx.keymap.hint(*action)),
+                    label: with_hint(label.tr(), cx.keymap.hint(*action)),
                     checked: cx.look.active(*action),
                     enabled: cx.look.enabled(*action),
                 });
             }
             Item::Sub(label, sub) => out.push(MenuEntry::Submenu {
-                label: Cow::Borrowed(*label),
+                label: Cow::Borrowed(label.tr()),
                 items: build_menu(sub, cx, actions),
             }),
             Item::Tools => out.extend(tools_entry(cx, actions)),
@@ -344,7 +345,7 @@ fn build_menu(items: &[Item], cx: &MenuCx, actions: &mut Vec<Action>) -> Vec<Men
 }
 
 /// 画廊开着时灰着的命令（见 [`Action::in_gallery`]）的原因：画廊盖着画面，对着画面的命令都停着。
-pub(super) const GALLERY_WHY: &str = "画廊开着：先打开一张图，或按 Esc 回到看图";
+pub(super) const GALLERY_WHY: Msg = n_("画廊开着：先打开一张图，或按 Esc 回到看图");
 
 /// 动作灰着、又被点了（或按了快捷键）时该说的话。只有从界面上看不出原因的才说：
 /// “对比”要等图有了改动或定了对比参照，取消参照要有参照才行；路径、重新载入与覆盖保存只对磁盘上的文件有用，
@@ -354,13 +355,15 @@ pub(super) const GALLERY_WHY: &str = "画廊开着：先打开一张图，或按
 /// 其余灰着的按钮（面板开着、没有图……），原因一眼就看得出，什么也不说（`None`）。
 pub(super) fn disabled_reason(action: Action, look: &Look) -> Option<&'static str> {
     if look.gallery_on && !action.in_gallery() {
-        return Some(GALLERY_WHY);
+        return Some(GALLERY_WHY.tr());
     }
     // 压缩包里的一张只是压缩包里的一份，没有单独的文件可删、可复制（画廊里选中的是压缩包里的一格时也一样）
     if look.has_file && !look.loose_file {
         match action {
-            Action::Delete => return Some("压缩包里的图不能单独删除"),
-            Action::CopyFile | Action::CutFile => return Some("压缩包里的图没有单独的文件可复制"),
+            Action::Delete => return Some(tr("压缩包里的图不能单独删除")),
+            Action::CopyFile | Action::CutFile => {
+                return Some(tr("压缩包里的图没有单独的文件可复制"))
+            }
             _ => {}
         }
     }
@@ -370,47 +373,47 @@ pub(super) fn disabled_reason(action: Action, look: &Look) -> Option<&'static st
     match action {
         // 画廊要站在文件夹里，而且编辑视图、幻灯片与对比都不在；面板开着时原因看得见（先关面板）
         Action::Gallery if look.tool_open => None,
-        Action::Gallery if !look.has_file => Some("粘贴来的图不在文件夹里，排不成画廊"),
-        Action::Gallery if look.edit_view => Some("编辑视图里不开画廊，先回到看图"),
-        Action::Gallery if look.slideshow_on => Some("放映幻灯片时不开画廊，先停下来"),
-        Action::Gallery if look.compare_on => Some("对比时不开画廊，先切回这张图自己的画面"),
+        Action::Gallery if !look.has_file => Some(tr("粘贴来的图不在文件夹里，排不成画廊")),
+        Action::Gallery if look.edit_view => Some(tr("编辑视图里不开画廊，先回到看图")),
+        Action::Gallery if look.slideshow_on => Some(tr("放映幻灯片时不开画廊，先停下来")),
+        Action::Gallery if look.compare_on => Some(tr("对比时不开画廊，先切回这张图自己的画面")),
         Action::Compare if !look.tool_open && !look.has_original && !look.has_reference => {
-            Some("没有可对比的：没改过，也没定对比参照")
+            Some(tr("没有可对比的：没改过，也没定对比参照"))
         }
         // 取消参照：没有参照就没得取消（面板开着时也能取消，所以这里不看面板）
-        Action::ClearReference if !look.has_reference => Some("没有定着对比参照"),
-        Action::CopyPath if look.has_file => Some("压缩包里的图没有单独的文件路径"),
-        Action::CopyPath | Action::Reload if !look.has_file => Some("粘贴来的图没有对应的文件"),
+        Action::ClearReference if !look.has_reference => Some(tr("没有定着对比参照")),
+        Action::CopyPath if look.has_file => Some(tr("压缩包里的图没有单独的文件路径")),
+        Action::CopyPath | Action::Reload if !look.has_file => Some(tr("粘贴来的图没有对应的文件")),
         // 面板开着时灰着的原因看得见：先关面板
         Action::SaveOver if look.tool_open => None,
-        Action::SaveOver if !look.has_file => Some("粘贴来的图还没有文件，请用“另存为”"),
-        Action::SaveOver if !look.loose_file => Some("压缩包里的图不能改写，请用“另存为”"),
-        Action::SaveOver if !look.unsaved => Some("这张图还没有改动，没有可存的"),
+        Action::SaveOver if !look.has_file => Some(tr("粘贴来的图还没有文件，请用“另存为”")),
+        Action::SaveOver if !look.loose_file => Some(tr("压缩包里的图不能改写，请用“另存为”")),
+        Action::SaveOver if !look.unsaved => Some(tr("这张图还没有改动，没有可存的")),
         // 洗出来的牌没有正倒之分：别让人以为是坏了
         Action::SortReverse if !look.tool_open && look.sort.key == SortKey::Random => {
-            Some("随机排序没有顺序可倒，要倒序请先换一种排序")
+            Some(tr("随机排序没有顺序可倒，要倒序请先换一种排序"))
         }
         Action::FileList if !look.tool_open && !look.can_navigate => {
-            Some("这里只有一张图，没有别的可转到")
+            Some(tr("这里只有一张图，没有别的可转到"))
         }
         // 粘贴来的图不站在哪个文件夹里；面板开着时原因看得见（先关面板）
         Action::PrevFolder | Action::NextFolder if !look.tool_open && !look.has_file => {
-            Some("粘贴来的图不在文件夹里")
+            Some(tr("粘贴来的图不在文件夹里"))
         }
         // 对比时画面上的不是现在这张的像素；面板开着时原因看得见（先关面板）
         Action::PickColor if !look.tool_open && look.compare_on => {
-            Some("对比时取不了色，先切回这张图自己的画面")
+            Some(tr("对比时取不了色，先切回这张图自己的画面"))
         }
         // 同理：对比时画面是另一幅、分屏或差异，看通道换的是这张图自己的画面
         Action::ChannelNext | Action::ChannelPrev if !look.tool_open && look.compare_on => {
-            Some("对比时看不了通道，先切回这张图自己的画面")
+            Some(tr("对比时看不了通道，先切回这张图自己的画面"))
         }
         // 多页文档（多页 TIFF、PDF……）的页有批量转换管着；单张的图没有帧可导。
         // 面板开着时原因看得见（先关面板）
         Action::ExportFrames if !look.tool_open && !look.is_animation => Some(if look.animated {
-            "多页文档的页请用“批量转换”导出，页码写 all"
+            tr("多页文档的页请用“批量转换”导出，页码写 all")
         } else {
-            "这张图不是动画，没有帧可导出"
+            tr("这张图不是动画，没有帧可导出")
         }),
         _ => None,
     }
@@ -658,9 +661,9 @@ impl App {
         let archives: Vec<&str> = archive::archive_exts().collect();
         let both: Vec<&str> = images.iter().chain(&archives).copied().collect();
         let filters = vec![
-            FileFilter::new("图像与压缩包", &both),
-            FileFilter::new("图像文件", &images),
-            FileFilter::new("压缩包", &archives),
+            FileFilter::new(tr("图像与压缩包"), &both),
+            FileFilter::new(tr("图像文件"), &images),
+            FileFilter::new(tr("压缩包"), &archives),
         ];
         // 从当前图像（或压缩包）所在的文件夹开始浏览
         let current = self
@@ -742,9 +745,9 @@ impl App {
         }
         self.set_on_top(!self.on_top);
         let text = if self.on_top {
-            "窗口已置顶"
+            tr("窗口已置顶")
         } else {
-            "已取消置顶"
+            tr("已取消置顶")
         };
         self.flash(text.into(), Tone::Normal, Some(DONE_FLASH));
     }
@@ -935,7 +938,7 @@ mod tests {
                 assert_eq!(usize::from(*n), next, "序号该按档位依次排");
                 let zoom = ZOOM_PRESETS[usize::from(*n)];
                 assert_eq!(
-                    *label,
+                    label.tr(),
                     format!("{}%", zoom * 100.0),
                     "第 {n} 档的标签对不上倍率"
                 );
@@ -1566,11 +1569,11 @@ mod tests {
         ] {
             assert_eq!(
                 disabled_reason(action, &open),
-                Some(GALLERY_WHY),
+                Some(GALLERY_WHY.tr()),
                 "{action:?}"
             );
         }
-        assert!(GALLERY_WHY.contains("画廊") && GALLERY_WHY.contains("Esc"));
+        assert!(GALLERY_WHY.tr().contains("画廊") && GALLERY_WHY.tr().contains("Esc"));
         // 画廊里还能用的命令不说这句；它们自己该说的话照旧
         assert_eq!(disabled_reason(Action::Escape, &open), None);
         assert_eq!(disabled_reason(Action::SortName, &open), None);

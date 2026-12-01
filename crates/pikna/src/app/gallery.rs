@@ -21,6 +21,7 @@ use super::strip::{face_of, side_px};
 use super::tools::room::{self, Grown, Placement};
 use super::{App, Drag, DONE_FLASH};
 use crate::config::{DEFAULT_GALLERY_NAMES, DEFAULT_GALLERY_SIZE, GALLERY_SIZE};
+use crate::i18n::tr_fmt;
 use crate::keymap::{Button, DragRole, Mods, Trigger, Wheel};
 use crate::platform;
 use crate::platform::clock::local_civil;
@@ -181,7 +182,7 @@ fn footer(name: String, detail: String, sel: usize, count: usize) -> Footer {
     Footer {
         left: name,
         detail,
-        right: format!("{} / {}   Enter 打开   Esc 返回", sel + 1, count),
+        right: tr_fmt!("{} / {}   Enter 打开   Esc 返回", sel + 1, count),
     }
 }
 
@@ -253,9 +254,9 @@ fn at_limit(size: u32, steps: f64) -> Option<String> {
     let (min, max) = (*GALLERY_SIZE.start(), *GALLERY_SIZE.end());
     let size = i64::from(size);
     if steps > 0.0 && size >= max {
-        Some(format!("缩略图已经最大了（{max} 像素）"))
+        Some(tr_fmt!("缩略图已经最大了（{max} 像素）", max = max))
     } else if steps < 0.0 && size <= min {
-        Some(format!("缩略图已经最小了（{min} 像素）"))
+        Some(tr_fmt!("缩略图已经最小了（{min} 像素）", min = min))
     } else {
         None
     }
@@ -606,7 +607,7 @@ impl App {
             }
         }
         self.flash(
-            format!("缩略图 {size} 像素"),
+            tr_fmt!("缩略图 {size} 像素", size = size),
             Tone::Normal,
             Some(DONE_FLASH),
         );

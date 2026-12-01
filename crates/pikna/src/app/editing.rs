@@ -12,6 +12,7 @@ use winit::keyboard::{Key, NamedKey};
 use super::{App, DONE_FLASH, FAILED_FLASH};
 use crate::edit::EditOp;
 use crate::guard;
+use crate::i18n::{n_, tr, tr_fmt, Msg};
 use crate::jobs::Finished;
 use crate::memory;
 use crate::picture::Picture;
@@ -22,7 +23,7 @@ use crate::ui::overlay::Tone;
 const MAX_QUEUED: usize = 8;
 /// 编辑超过这个时间还没好，就在信息条里说一声“正在处理”。
 const BUSY_HINT_DELAY: Duration = Duration::from_millis(250);
-const BUSY_TEXT: &str = "正在处理…";
+const BUSY_TEXT: Msg = n_("正在处理…");
 
 /// 被“有未保存的修改”拦下、等用户拿主意的动作。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,7 +79,11 @@ impl App {
 
     /// 上一步编辑还在后台做，现在不能开始需要原图的操作。
     pub(super) fn flash_busy(&mut self) {
-        self.flash("正在处理，请稍候".into(), Tone::Normal, Some(DONE_FLASH));
+        self.flash(
+            tr("正在处理，请稍候").into(),
+            Tone::Normal,
+            Some(DONE_FLASH),
+        );
     }
 
     /// 不要后台那一步编辑的结果了：排着的编辑作废，“正在处理…”收起来。
@@ -117,8 +122,8 @@ impl App {
             ticket,
             // 内存不够的话不动手（申请失败整个程序就没了，没存的修改也跟着丢）。
             // 处理出了岔子（panic）也要交回一个失败的结果，否则界面会一直停在“正在处理”
-            result: memory::ensure(op.memory_needed(&base), "这一步编辑")
-                .and_then(|()| guard::run("处理", || op.apply_to(&base))),
+            result: memory::ensure(op.memory_needed(&base), tr("这一步编辑"))
+                .and_then(|()| guard::run(tr("处理"), || op.apply_to(&base))),
             base,
             op,
         };
@@ -129,7 +134,11 @@ impl App {
             }
             Err(e) => {
                 self.edit_queue.clear();
-                self.flash(format!("无法编辑：{e}"), Tone::Error, Some(FAILED_FLASH));
+                self.flash(
+                    tr_fmt!("无法编辑：{e}", e = e),
+                    Tone::Error,
+                    Some(FAILED_FLASH),
+                );
             }
         }
     }
@@ -161,7 +170,11 @@ impl App {
             }
             Err(why) => {
                 self.edit_queue.clear();
-                self.flash(format!("编辑失败：{why}"), Tone::Error, Some(FAILED_FLASH));
+                self.flash(
+                    tr_fmt!("编辑失败：{why}", why = why),
+                    Tone::Error,
+                    Some(FAILED_FLASH),
+                );
                 return;
             }
         }
@@ -174,7 +187,9 @@ impl App {
 
     /// 信息条上留着的还是“正在处理…”。
     fn flash_is_busy_hint(&self) -> bool {
-        self.flash.as_ref().is_some_and(|f| f.text == BUSY_TEXT)
+        self.flash
+            .as_ref()
+            .is_some_and(|f| f.text == BUSY_TEXT.tr())
     }
 
     /// “正在处理…”提示该出现的时刻；已经出现过或没在处理则为 `None`。
@@ -187,7 +202,7 @@ impl App {
     /// 处理太久了：告诉用户还在做。
     pub(super) fn on_busy_slow(&mut self) {
         self.busy_hinted = true;
-        self.flash(BUSY_TEXT.into(), Tone::Normal, None);
+        self.flash(BUSY_TEXT.tr().into(), Tone::Normal, None);
     }
 
     /// 换上编辑/撤销/重做得到的图。尺寸变了就重新排布窗口，没变就保持视图不动。
@@ -215,7 +230,7 @@ impl App {
         let Some(cur) = self.pic.clone() else { return };
         if let Some(prev) = self.history.undo(cur) {
             self.commit_picture(prev);
-            self.flash("已撤销".into(), Tone::Normal, Some(DONE_FLASH));
+            self.flash(tr("已撤销").into(), Tone::Normal, Some(DONE_FLASH));
         }
     }
 
@@ -227,7 +242,7 @@ impl App {
         let Some(cur) = self.pic.clone() else { return };
         if let Some(next) = self.history.redo(cur) {
             self.commit_picture(next);
-            self.flash("已重做".into(), Tone::Normal, Some(DONE_FLASH));
+            self.flash(tr("已重做").into(), Tone::Normal, Some(DONE_FLASH));
         }
     }
 
@@ -238,7 +253,7 @@ impl App {
         // 批量转换进行中：换图会把转换面板关掉、把整批叫停，不能悄悄做；退出则照常放行
         if self.converting() && what != Pending::Exit {
             self.flash(
-                "正在批量转换：请等它做完，或先取消".into(),
+                tr("正在批量转换：请等它做完，或先取消").into(),
                 Tone::Normal,
                 Some(DONE_FLASH),
             );
@@ -318,7 +333,7 @@ impl App {
     fn modal_save(&mut self, what: Pending) {
         if self.editing() {
             self.flash(
-                "正在处理，请稍候再保存".into(),
+                tr("正在处理，请稍候再保存").into(),
                 Tone::Normal,
                 Some(DONE_FLASH),
             );

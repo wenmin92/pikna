@@ -15,6 +15,7 @@ use std::time::Duration;
 use super::sheet::Scroll;
 use super::App;
 use crate::guide;
+use crate::i18n::{tr, tr_fmt};
 use crate::keymap::Keymap;
 use crate::sheet::Sheet;
 use crate::ui::canvas::Canvas;
@@ -127,11 +128,11 @@ impl App {
             return;
         }
         self.toggle_help();
-        let again = self.keymap.hint(Action::Help).map_or_else(
-            || "到右键菜单里再看".to_string(),
-            |key| format!("按 {key} 再看"),
-        );
-        let text = format!("左边是操作一览：Esc 关闭，{again}");
+        // 有没有按键各写一整句：别的语言的词序不同，零件拼不出来
+        let text = match self.keymap.hint(Action::Help) {
+            Some(key) => tr_fmt!("左边是操作一览：Esc 关闭，按 {key} 再看", key = key),
+            None => tr("左边是操作一览：Esc 关闭，到右键菜单里再看").to_string(),
+        };
         if let Some(view) = &mut self.help {
             view.welcome = Some(text.clone());
         }

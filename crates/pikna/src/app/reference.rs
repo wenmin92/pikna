@@ -16,6 +16,7 @@ use super::{App, DONE_FLASH, FAILED_FLASH};
 use crate::codec;
 use crate::compare::{self, Base, Compare};
 use crate::guard;
+use crate::i18n::{n_, tr, tr_fmt, Msg};
 use crate::jobs::Finished;
 use crate::picture::Picture;
 use crate::platform::{FileFilter, Request};
@@ -24,7 +25,7 @@ use crate::ui::overlay::Tone;
 use crate::ui::toolbar::Action;
 
 /// 载入参照图时信息条上的话；载好了（或没载成）就收掉。
-const LOADING: &str = "正在载入对比参照…";
+const LOADING: Msg = n_("正在载入对比参照…");
 
 /// 对比时画面上两个标签的字：（另一幅，这张图）。
 ///
@@ -37,7 +38,11 @@ pub(super) fn labels(reference: Option<&str>, this: Option<String>) -> (String, 
             Base::Original.this_name().to_string(),
         ),
         Some(name) => (
-            format!("{}：{name}", Base::Reference.other_name()),
+            tr_fmt!(
+                "{other_name}：{name}",
+                other_name = Base::Reference.other_name(),
+                name = name
+            ),
             this.unwrap_or_else(|| Base::Reference.this_name().to_string()),
         ),
     }
@@ -46,24 +51,29 @@ pub(super) fn labels(reference: Option<&str>, this: Option<String>) -> (String, 
 /// 定下来的参照叫什么：文件名（认不出是谁时写“这张图”）；定的是改过的图就注明一声，
 /// 免得之后翻到原文件时对不上号。
 pub(super) fn reference_name(label: Option<String>, edited: bool) -> String {
-    let mut name = label.unwrap_or_else(|| Base::Reference.this_name().to_string());
+    let name = label.unwrap_or_else(|| Base::Reference.this_name().to_string());
     if edited {
-        name.push_str(EDITED);
+        tr_fmt!("{name}（已编辑）", name = name)
+    } else {
+        name
     }
-    name
 }
 
 /// 定好参照时信息条上的话；`key` 是“对比”的键（没绑键就指路到命令）。
 pub(super) fn set_flash(name: &str, key: Option<&str>) -> String {
-    let how = match key {
-        Some(key) => format!("按 {key} "),
-        None => "用“对比”命令".to_string(),
-    };
-    format!("已定为对比参照：{name}（翻到别的图，{how}与它对比）")
+    // 有没有按键各写一整句：别的语言的词序不同，零件拼不出来
+    match key {
+        Some(key) => tr_fmt!(
+            "已定为对比参照：{name}（翻到别的图，按 {key} 与它对比）",
+            name = name,
+            key = key
+        ),
+        None => tr_fmt!(
+            "已定为对比参照：{name}（翻到别的图，用“对比”命令与它对比）",
+            name = name
+        ),
+    }
 }
-
-/// 定下来的参照是改过的图时，名字后面注明的话。
-const EDITED: &str = "（已编辑）";
 
 /// 定下来的对比参照。
 pub(super) struct Reference {
@@ -127,14 +137,14 @@ impl App {
         }
         // 正在对比的话，另一幅换了人：回到这张图，要对比再按
         self.reset_compare();
-        self.flash("已取消对比参照".into(), Tone::Normal, Some(DONE_FLASH));
+        self.flash(tr("已取消对比参照").into(), Tone::Normal, Some(DONE_FLASH));
         self.request_redraw();
     }
 
     /// “与另一张图对比…”：弹出文件对话框，挑一个图像文件定为参照（见 [`App::finish_reference_dialog`]）。
     pub(super) fn compare_with(&mut self) {
         let images: Vec<&str> = codec::image_exts().collect();
-        let filters = vec![FileFilter::new("图像文件", &images)];
+        let filters = vec![FileFilter::new(tr("图像文件"), &images)];
         // 从眼前这张图所在的文件夹开始挑：要比的多半就在旁边
         let current = self
             .list
@@ -156,14 +166,14 @@ impl App {
             move || Finished::Reference {
                 ticket,
                 name,
-                result: guard::run_fallible("载入对比参照", || Picture::load(&src)),
+                result: guard::run_fallible(tr("载入对比参照"), || Picture::load(&src)),
             }
         };
         // 只读的活：退出时不必等它
         match self.jobs.spawn_detached("pikna-reference", job) {
-            Ok(()) => self.flash(LOADING.into(), Tone::Normal, None),
+            Ok(()) => self.flash(LOADING.tr().into(), Tone::Normal, None),
             Err(e) => self.flash(
-                format!("无法载入对比参照 {name}：{e}"),
+                tr_fmt!("无法载入对比参照 {name}：{e}", name = name, e = e),
                 Tone::Error,
                 Some(FAILED_FLASH),
             ),
@@ -193,11 +203,14 @@ impl App {
                 self.compare = Compare::Split;
                 self.split = compare::DEFAULT_SPLIT;
                 self.divider_drag = false;
-                let said = format!("对比参照：{name}（左边参照图，右边这张，拖中间的线调位置）");
+                let said = tr_fmt!(
+                    "对比参照：{name}（左边参照图，右边这张，拖中间的线调位置）",
+                    name = name
+                );
                 self.flash(said, Tone::Normal, Some(DONE_FLASH));
             }
             Err(why) => self.flash(
-                format!("无法载入对比参照 {name}：{why}"),
+                tr_fmt!("无法载入对比参照 {name}：{why}", name = name, why = why),
                 Tone::Error,
                 Some(FAILED_FLASH),
             ),
@@ -207,7 +220,7 @@ impl App {
 
     /// 收掉“正在载入对比参照…”（只收自己的：信息条上已经换成别的消息就不动它）。
     fn clear_loading_hint(&mut self) {
-        if self.flash.as_ref().is_some_and(|f| f.text == LOADING) {
+        if self.flash.as_ref().is_some_and(|f| f.text == LOADING.tr()) {
             self.flash = None;
         }
     }

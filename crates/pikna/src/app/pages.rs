@@ -11,6 +11,7 @@ use winit::event_loop::ActiveEventLoop;
 use super::animation::stepped;
 use super::{App, Pending, FAILED_FLASH};
 use crate::cache::Slot;
+use crate::i18n::tr_fmt;
 use crate::source::Source;
 use crate::ui::overlay::Tone;
 
@@ -73,7 +74,7 @@ impl App {
     /// 要翻到的那一页渲不出来：旧的一页仍留在窗口里，信息条上说明原因。
     pub(super) fn flash_page_failed(&mut self, page: usize, why: &str) {
         self.flash(
-            format!("第 {} 页打不开：{why}", page + 1),
+            tr_fmt!("第 {page} 页打不开：{why}", page = page + 1, why = why),
             Tone::Error,
             Some(FAILED_FLASH),
         );

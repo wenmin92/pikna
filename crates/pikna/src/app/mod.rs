@@ -92,7 +92,7 @@ use crate::config::{
 };
 use crate::edit::{EditOp, History};
 use crate::folder::{kind_of, FileList, Kind};
-use crate::i18n::{self, Lang};
+use crate::i18n::{self, tr_fmt, Lang};
 use crate::jobs::Jobs;
 use crate::keymap::{Button, Keymap};
 use crate::loader::Loader;
@@ -447,7 +447,7 @@ fn dist(a: (f64, f64), b: (f64, f64)) -> f64 {
 
 /// 文件、文件夹或压缩包整个打不开时错误面板的标题。
 fn open_failed_title(path: &Path) -> String {
-    format!("无法打开 {}", source::file_name(path))
+    tr_fmt!("无法打开 {}", source::file_name(path))
 }
 
 impl App {
@@ -664,7 +664,7 @@ impl ApplicationHandler<UserEvent> for App {
         let window = match el.create_window(attrs) {
             Ok(w) => Rc::new(w),
             Err(e) => {
-                eprintln!("pikna: 无法创建窗口: {e}");
+                eprintln!("{}", tr_fmt!("pikna: 无法创建窗口: {e}", e = e));
                 el.exit();
                 return;
             }
@@ -672,7 +672,7 @@ impl ApplicationHandler<UserEvent> for App {
         let ctx = match softbuffer::Context::new(window.clone()) {
             Ok(c) => c,
             Err(e) => {
-                eprintln!("pikna: 无法创建绘制上下文: {e}");
+                eprintln!("{}", tr_fmt!("pikna: 无法创建绘制上下文: {e}", e = e));
                 el.exit();
                 return;
             }
@@ -680,7 +680,7 @@ impl ApplicationHandler<UserEvent> for App {
         let surface = match softbuffer::Surface::new(&ctx, window.clone()) {
             Ok(s) => s,
             Err(e) => {
-                eprintln!("pikna: 无法创建绘制表面: {e}");
+                eprintln!("{}", tr_fmt!("pikna: 无法创建绘制表面: {e}", e = e));
                 el.exit();
                 return;
             }

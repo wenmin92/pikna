@@ -16,6 +16,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use super::picture_file::{export_png, unchanged_file};
 use super::{App, DONE_FLASH, FAILED_FLASH};
 use crate::guard;
+use crate::i18n::{n_, tr, tr_fmt, Msg};
 use crate::jobs::Finished;
 use crate::picture::Picture;
 use crate::platform::wallpaper;
@@ -25,7 +26,7 @@ use crate::ui::overlay::Tone;
 /// 壁纸文件名的开头：在配置文件夹（或临时文件夹）里认得出哪些是自己放的，清理时只动它们。
 const PREFIX: &str = "pikna-wallpaper-";
 
-const SETTING: &str = "正在设为壁纸…";
+const SETTING: Msg = n_("正在设为壁纸…");
 
 impl App {
     /// 把眼前的图设为桌面壁纸（动画取正在显示的这一帧）。
@@ -40,7 +41,7 @@ impl App {
         }
         if self.wallpapering {
             self.flash(
-                "上一次还没设完，请稍候".into(),
+                tr("上一次还没设完，请稍候").into(),
                 Tone::Normal,
                 Some(DONE_FLASH),
             );
@@ -55,17 +56,17 @@ impl App {
         let dir = keeping_place(self.settings.config_path());
         // 出了岔子（panic）也要交回结果，否则界面会一直停在“正在设为壁纸”
         let spawned = self.jobs.spawn("pikna-wallpaper", move || {
-            Finished::Wallpaper(guard::run_fallible("设为壁纸", move || {
+            Finished::Wallpaper(guard::run_fallible(tr("设为壁纸"), move || {
                 apply(&wallpaper::set, &dir, original.as_deref(), &pic, frame)
             }))
         });
         match spawned {
             Ok(()) => {
                 self.wallpapering = true;
-                self.flash(SETTING.into(), Tone::Normal, None);
+                self.flash(SETTING.tr().into(), Tone::Normal, None);
             }
             Err(e) => self.flash(
-                format!("无法开始设置壁纸：{e}"),
+                tr_fmt!("无法开始设置壁纸：{e}", e = e),
                 Tone::Error,
                 Some(FAILED_FLASH),
             ),
@@ -76,9 +77,9 @@ impl App {
     pub(super) fn on_wallpaper(&mut self, result: Result<(), String>) {
         self.wallpapering = false;
         match result {
-            Ok(()) => self.flash("已设为桌面壁纸".into(), Tone::Normal, Some(DONE_FLASH)),
+            Ok(()) => self.flash(tr("已设为桌面壁纸").into(), Tone::Normal, Some(DONE_FLASH)),
             Err(why) => self.flash(
-                format!("无法设为壁纸：{why}"),
+                tr_fmt!("无法设为壁纸：{why}", why = why),
                 Tone::Error,
                 Some(FAILED_FLASH),
             ),
@@ -108,7 +109,8 @@ fn apply(
     pic: &Picture,
     frame: usize,
 ) -> Result<(), String> {
-    fs::create_dir_all(dir).map_err(|e| format!("无法创建文件夹 {}：{e}", dir.display()))?;
+    fs::create_dir_all(dir)
+        .map_err(|e| tr_fmt!("无法创建文件夹 {dir}：{e}", dir = dir.display(), e = e))?;
     // 每次换一个名字：Windows 与 GNOME 看到同一个路径可能认为壁纸没变而不刷新
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -135,7 +137,7 @@ fn apply(
             }
         }
     }
-    Err(failure.unwrap_or_else(|| "没有可用的图像".into()))
+    Err(failure.unwrap_or_else(|| tr("没有可用的图像").into()))
 }
 
 /// 壁纸文件的来路。

@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::encode::{self, Format, Options};
+use crate::i18n::tr_fmt;
 use crate::picture::Picture;
 use crate::source::Source;
 
@@ -42,5 +43,5 @@ fn is_jpeg(path: &Path) -> bool {
 pub(super) fn export_png(pic: &Picture, frame: usize, to: &Path) -> Result<(), String> {
     let encoded = encode::encode_picture(pic, frame, Format::Png, &Options::default())?;
     encode::write_file_with(to, &encoded.bytes, |_| Ok(()))
-        .map_err(|e| format!("无法写入 {}：{e}", to.display()))
+        .map_err(|e| tr_fmt!("无法写入 {to}：{e}", to = to.display(), e = e))
 }

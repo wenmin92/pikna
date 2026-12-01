@@ -9,7 +9,7 @@ use std::time::Instant;
 use winit::event_loop::ActiveEventLoop;
 
 use super::{App, DONE_FLASH};
-use crate::picture::frame_word;
+use crate::i18n::{tr, tr_fmt};
 use crate::ui::overlay::Tone;
 
 /// 从第 `frame` 帧走 `delta` 步（可以是负的），在 `count` 帧里首尾相接。
@@ -22,7 +22,13 @@ pub(super) fn stepped(frame: usize, delta: isize, count: usize) -> usize {
 
 /// 提示条里的位置：“第 2 / 5 帧”；文档说“页”。`frame` 从 0 数起。
 fn position(frame: usize, count: usize, paged: bool) -> String {
-    format!("第 {} / {count} {}", frame + 1, frame_word(paged))
+    let frame = frame + 1;
+    // 帧与页各写一句整话：不把“帧”“页”当零件拼进去，别的语言的词序才摆得顺
+    if paged {
+        tr_fmt!("第 {frame} / {count} 页", frame = frame, count = count)
+    } else {
+        tr_fmt!("第 {frame} / {count} 帧", frame = frame, count = count)
+    }
 }
 
 impl App {
@@ -55,10 +61,14 @@ impl App {
         self.anim_paused = !self.anim_paused;
         let text = if self.anim_paused {
             self.anim_at = None;
-            format!("已暂停 · 第 {} / {count} 帧", self.frame + 1)
+            tr_fmt!(
+                "已暂停 · 第 {frame} / {count} 帧",
+                frame = self.frame + 1,
+                count = count
+            )
         } else {
             self.restart_animation();
-            "继续播放".to_owned()
+            tr("继续播放").to_owned()
         };
         self.flash(text, Tone::Normal, Some(DONE_FLASH));
     }

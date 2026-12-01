@@ -4,6 +4,7 @@
 
 use super::{App, DONE_FLASH, FAILED_FLASH};
 use crate::guard;
+use crate::i18n::{n_, tr, tr_fmt, Msg};
 use crate::jobs::Finished;
 use crate::platform::clipboard::Effect;
 use crate::platform::{self, clipboard};
@@ -11,7 +12,7 @@ use crate::source::{self, Source};
 use crate::ui::form;
 use crate::ui::overlay::Tone;
 
-const COPYING: &str = "正在复制…";
+const COPYING: Msg = n_("正在复制…");
 
 /// 面板里文字框用的系统剪贴板，只管文字。文字这么短，当场做完，不必像图像那样放到后台。
 pub(super) struct TextClipboard {
@@ -48,10 +49,10 @@ impl App {
         }
         let frame = self.frame.min(pic.frames.len().saturating_sub(1));
         let owner = self.owner_handle();
-        self.start_copy("复制图像", move || {
+        self.start_copy(tr("复制图像"), move || {
             let image = clipboard::prepare(pic.frames[frame].pyr.base())?;
             clipboard::put_image(owner, &image)?;
-            Ok(format!("已复制图像（{}×{}）", image.w, image.h))
+            Ok(tr_fmt!("已复制图像（{}×{}）", image.w, image.h))
         });
     }
 
@@ -73,8 +74,8 @@ impl App {
         };
         let owner = self.owner_handle();
         let what = match effect {
-            Effect::Copy => "复制文件",
-            Effect::Move => "剪切文件",
+            Effect::Copy => tr("复制文件"),
+            Effect::Move => tr("剪切文件"),
         };
         self.start_copy(what, move || {
             clipboard::put_files(owner, std::slice::from_ref(&path), effect)?;
@@ -88,7 +89,7 @@ impl App {
         let Some(Source::File(path)) = self.file_target().cloned() else {
             return;
         };
-        self.copy_text(&path.display().to_string(), "文件路径");
+        self.copy_text(&path.display().to_string(), tr("文件路径"));
     }
 
     /// 主窗口的系统句柄（Windows 的剪贴板要靠它当主人）；还没有窗口就是 0。
@@ -104,7 +105,7 @@ impl App {
     ) {
         if self.copying {
             self.flash(
-                "上一次复制还没完，请稍候".into(),
+                tr("上一次复制还没完，请稍候").into(),
                 Tone::Normal,
                 Some(DONE_FLASH),
             );
@@ -117,10 +118,10 @@ impl App {
         match spawned {
             Ok(()) => {
                 self.copying = true;
-                self.flash(COPYING.into(), Tone::Normal, None);
+                self.flash(COPYING.tr().into(), Tone::Normal, None);
             }
             Err(e) => self.flash(
-                format!("无法开始复制：{e}"),
+                tr_fmt!("无法开始复制：{e}", e = e),
                 Tone::Error,
                 Some(FAILED_FLASH),
             ),
@@ -133,7 +134,7 @@ impl App {
         match result {
             Ok(text) => self.flash(text, Tone::Normal, Some(DONE_FLASH)),
             Err(why) => self.flash(
-                format!("无法放进剪贴板：{why}"),
+                tr_fmt!("无法放进剪贴板：{why}", why = why),
                 Tone::Error,
                 Some(FAILED_FLASH),
             ),
@@ -145,11 +146,14 @@ impl App {
 /// macOS 的访达没有剪切，放进去的是复制，得在目的地用“移动到这里”（Option+Command+V）。
 fn put_file_done(name: &str, effect: Effect) -> String {
     match effect {
-        Effect::Copy => format!("已复制文件 {name}"),
+        Effect::Copy => tr_fmt!("已复制文件 {name}", name = name),
         Effect::Move if cfg!(target_os = "macos") => {
-            format!("已复制文件 {name}（访达没有剪切：到目的地按 Option+Command+V 才是移动）")
+            tr_fmt!(
+                "已复制文件 {name}（访达没有剪切：到目的地按 Option+Command+V 才是移动）",
+                name = name
+            )
         }
-        Effect::Move => format!("已剪切文件 {name}（到目的地粘贴时才会移动）"),
+        Effect::Move => tr_fmt!("已剪切文件 {name}（到目的地粘贴时才会移动）", name = name),
     }
 }
 
