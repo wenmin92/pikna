@@ -639,8 +639,31 @@ def analyze(path: Path, text: str = None, test_file: bool = False):
         key = norm_key(t.value) if kind in ("fmt", "wrapped") and (
             kind == "fmt" or note in ("tr_fmt", "trn")
         ) else t.value
-        lits.append(Lit(str(path), a.line_of(t.start), kind, i, t.start, t.end, t.value, key, macro, const, note))
+        lit = Lit(str(path), a.line_of(t.start), kind, i, t.start, t.end, t.value, key, macro, const, note)
+        if kind == "fmt":
+            renamed = renamed_key(a, lit)
+            if renamed is not None:
+                lit.key = renamed
+        lits.append(lit)
     return a, lits
+
+
+def renamed_key(a: Analysis, lit: Lit):
+    """apply 改写这条 format! 之后进语言包的键；和 `norm_key(value)` 一样就返回 None。
+    位置参数（`{}`）与行内捕获（`{key}`）混用时，apply 会把位置参数改成按表达式起的名字，
+    extract 给出的键也得是改后的，不然 fill 写进语言包的键对不上，check 才发现缺译文。"""
+    edit, _ = rewrite_fmt(a, lit)
+    if edit is None:
+        return None
+    text = edit[2]
+    at = text.find("tr_fmt!(")
+    if at < 0:
+        return None
+    toks = tokenize(text[at + len("tr_fmt!(") :])
+    if not toks or toks[0].kind != "str" or not toks[0].is_text:
+        return None
+    key = norm_key(toks[0].value)
+    return None if key == lit.key else key
 
 
 def is_test_path(rel: str) -> bool:
@@ -1241,6 +1264,9 @@ def cmd_extract(args):
     for f, test_file in iter_files(args.files):
         a, lits = analyze(f, test_file=test_file)
         for lit in lits:
+            # 顿号是并列项之间的标点：apply 换成 list_sep()，不进语言包
+            if lit.kind == "plain" and lit.value == "、":
+                continue
             # 已经包好的（apply 过的）也要译：先 apply 再 extract 是平常的顺序
             if (lit.kind in TRANSLATED or lit.kind == "wrapped") and lit.key not in have:
                 where = f"{Path(lit.path).name}:{lit.line}"
@@ -1498,6 +1524,12 @@ def selftest() -> int:
             print(("  ok  " if g == e else "  差  "), g, "期望", e)
         print("  条数", len(got), "期望", len(expect))
         return 1
+    # extract 给出的键与 apply 改写后的键一致：位置参数与行内捕获混用时，位置参数按表达式改名
+    keys = {l.value: l.key for l in lits if l.kind == "fmt"}
+    assert keys["{} 与 {key}"] == "{n} 与 {key}", keys
+    assert keys["{} 有 {user}"] == "{bytes} 有 {user}", keys
+    assert keys["{key} 与 {}"] == "{key} 与 {arg0}", keys
+    assert keys["共 {} 张"] == "共 {} 张", keys
     new, names, manual, total, note = migrate_text(Path("<selftest>"), SELFTEST_SRC)
     assert not note, note
     must = [
@@ -1599,6 +1631,13 @@ def selftest() -> int:
     got_sep, names_sep, _, _, _ = migrate_text(Path("<sep>"), sep)
     assert "v.join(list_sep())" in got_sep and names_sep == {"list_sep"}, got_sep
     assert "use crate::i18n::{list_sep};" in got_sep, got_sep
+    # extract 不收顿号（它不进语言包）
+    with tempfile.TemporaryDirectory() as tmp:
+        src_file, out_file, tsv_file = (Path(tmp) / n for n in ("sep.rs", "todo.tsv", "en.tsv"))
+        src_file.write_bytes(sep.encode("utf-8"))
+        tsv_file.write_bytes(b"")
+        cmd_extract(argparse.Namespace(files=[str(src_file)], tsv=str(tsv_file), out=str(out_file), show=False))
+        assert out_file.read_bytes() == b"", out_file.read_bytes()
     # 已经有一条 `use crate::i18n::…;`：把缺的名字并进去，别的不动
     have = "use crate::i18n::{self, tr_fmt};\n\nfn a() -> &'static str {\n    \"没有导入\"\n}\n"
     got_have, _, _, _, note_have = migrate_text(Path("<have>"), have)
