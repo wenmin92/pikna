@@ -233,6 +233,44 @@ def is_close(t: Tok) -> bool:
     return t.kind == "punct" and t.text in ")]}"
 
 
+def split_top(args: str) -> list:
+    """按最外层的逗号切开：`windows, any(a, b)` → [`windows`, `any(a, b)`]。"""
+    out, depth, cur = [], 0, []
+    for ch in args:
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        if ch == "," and depth == 0:
+            out.append("".join(cur).strip())
+            cur = []
+        else:
+            cur.append(ch)
+    tail = "".join(cur).strip()
+    if tail:
+        out.append(tail)
+    return out
+
+
+def requires_test(pred: str) -> bool:
+    """`cfg(…)` 里的条件是不是一定要 test 才成立：只有测试构建里才有这段代码。
+    `any(windows, test)` 在正式版里也有（Windows 上），所以不算。"""
+    pred = pred.strip()
+    if pred == "test":
+        return True
+    m = re.fullmatch(r"all\s*\((.*)\)", pred, re.S)
+    return bool(m) and any(requires_test(arg) for arg in split_top(m.group(1)))
+
+
+def attr_is_test(text: str) -> bool:
+    """方括号里的内容是 `test`，或 `cfg(<一定要 test 的条件>)`。"""
+    text = text.strip()
+    if text == "test":
+        return True
+    m = re.fullmatch(r"cfg\s*\((.*)\)", text, re.S)
+    return bool(m) and requires_test(m.group(1))
+
+
 class Analysis:
     def __init__(self, src: str, path: str, whole_file_is_test: bool = False):
         self.src = src
@@ -250,6 +288,7 @@ class Analysis:
             elif is_close(t) and stack:
                 self.close[stack.pop()] = i
                 self.parent[i] = stack[-1] if stack else -1
+        self.open_of = {c: o for o, c in self.close.items()}
         self.in_attr = [False] * n
         self.in_test = [whole_file_is_test] * n
         self._mark_attrs_and_tests()
@@ -296,11 +335,7 @@ class Analysis:
                     text = "".join(x.text for x in toks[j + 1 : k])
                     for x in range(i, k + 1):
                         self.in_attr[x] = True
-                    is_test = (
-                        re.search(r"\bcfg\s*\(.*\btest\b", text)
-                        and not re.search(r"not\s*\(\s*test", text)
-                    ) or text.strip() == "test"
-                    if is_test:
+                    if attr_is_test(text):
                         if inner:
                             self.in_test = [True] * n
                         else:
@@ -798,9 +833,51 @@ def scope_of(blocks: list, i: int) -> int:
     return scope
 
 
-def import_edit(a: Analysis, names: set, scope: int = -1):
-    """在这一层最后一条 use 之后补 `use crate::i18n::{…};`。这一层没有 use 时：
-    内联模块里放在 `{` 之后；文件顶层放在开头的 `//!` 与 `#![…]` 之后。"""
+def statement_cfgs(a: Analysis, idx: int) -> list:
+    """包含 token idx 的这条语句或这一项，开头那些 `#[cfg(…)]` 的条件（都要同时成立）。"""
+    toks = a.toks
+    p = a.parent[idx]
+    k = idx - 1
+    while k > p:  # p 是外层的开括号；在顶层时是 -1
+        t = toks[k]
+        if t.kind == "punct" and t.text in ")]" and a.parent[k] == p:
+            k = a.open_of.get(k, k) - 1  # 整组括号跳过去
+            continue
+        if t.kind == "punct" and t.text in (";", "}") and a.parent[k] == p:
+            break
+        k -= 1
+    preds = []
+    s = k + 1
+    while s + 1 < len(toks) and toks[s].text == "#" and toks[s + 1].text == "[":
+        e = a.close.get(s + 1)
+        if e is None:
+            break
+        inner = a.src[toks[s + 2].start : toks[e].start].strip() if s + 2 < e else ""
+        m = re.fullmatch(r"cfg\s*\((.*)\)", inner, re.S)
+        if m:
+            preds.append(" ".join(m.group(1).split()))
+        s = e + 1
+    return preds
+
+
+def guard_of(a: Analysis, i: int, scope: int):
+    """token i 在 `scope` 这一层里被哪些 `cfg` 条件管着：没有就是 None，多个就是 `all(…)`。
+    名字只在条件成立的构建里用到，`use` 就得带同样的条件，否则别的构建会报“未使用的导入”。"""
+    preds = list(statement_cfgs(a, i))
+    p = a.parent[i]
+    while p != scope and p != -1:
+        preds += statement_cfgs(a, p)
+        p = a.parent[p]
+    uniq = list(dict.fromkeys(preds))
+    if not uniq:
+        return None
+    return uniq[0] if len(uniq) == 1 else "all(" + ", ".join(uniq) + ")"
+
+
+def import_edit(a: Analysis, groups: list, scope: int = -1):
+    """在这一层最后一条 use 之后补 `use crate::i18n::{…};`（每组名字一条，条件相同的放一起，
+    有条件的前面带 `#[cfg(…)]`）。这一层没有 use 时：内联模块里放在 `{` 之后；
+    文件顶层放在开头的 `//!` 与 `#![…]` 之后。groups 是 [(条件或 None, 名字集合)]。"""
     toks = a.toks
     last_end = None
     for i, t in enumerate(toks):
@@ -811,8 +888,13 @@ def import_edit(a: Analysis, names: set, scope: int = -1):
             if j < len(toks):
                 last_end = toks[j].end
     eol = "\r\n" if "\r\n" in a.src else "\n"
-    listed = ", ".join(sorted(names, key=lambda n: (n[0].isupper(), n)))
-    line = f"use crate::i18n::{{{listed}}};"
+    lines = []
+    for cond, names in sorted(groups, key=lambda g: (g[0] is not None, g[0] or "")):
+        listed = ", ".join(sorted(names, key=lambda n: (n[0].isupper(), n)))
+        if cond:
+            lines.append(f"#[cfg({cond})]")
+        lines.append(f"use crate::i18n::{{{listed}}};")
+    line = eol.join(lines)
     if last_end is not None:
         return (last_end, last_end, eol + line)
     if scope >= 0:
@@ -832,16 +914,28 @@ def import_edit(a: Analysis, names: set, scope: int = -1):
 
 
 def import_edits(a: Analysis, names: set) -> list:
-    """每个用到这些名字的层（文件顶层、内联模块）各补一条 use。"""
+    """每个用到这些名字的层（文件顶层、内联模块）各补 use；名字只在 `cfg` 条件下用的，use 也带条件。"""
     blocks = module_blocks(a)
-    need = defaultdict(set)
+    need = defaultdict(lambda: defaultdict(set))  # 层 → 名字 → {条件或 None}
     for i, t in enumerate(a.toks):
         if t.kind != "ident" or t.text not in names or a.in_test[i] or a.in_attr[i]:
             continue
         if i and a.toks[i - 1].text in (".", "::"):
             continue
-        need[scope_of(blocks, i)].add(t.text)
-    return [import_edit(a, used, scope) for scope, used in sorted(need.items())]
+        scope = scope_of(blocks, i)
+        need[scope][t.text].add(guard_of(a, i, scope))
+    edits = []
+    for scope, by_name in sorted(need.items()):
+        grouped = defaultdict(set)  # 条件 → 名字
+        for name, conds in by_name.items():
+            if None in conds:
+                cond = None
+            else:
+                ordered = sorted(conds)
+                cond = ordered[0] if len(ordered) == 1 else "any(" + ", ".join(ordered) + ")"
+            grouped[cond].add(name)
+        edits.append(import_edit(a, list(grouped.items()), scope))
+    return edits
 
 
 def apply_edits(src: str, edits: list) -> str:
@@ -1113,6 +1207,12 @@ mod sys {
     fn title() -> String { "子模块".to_string() }
 }
 
+#[cfg(any(windows, test))]
+fn shared() -> &'static str { "正式版也用" }
+
+#[cfg(all(test, unix))]
+fn only_tests() -> &'static str { "只有测试用" }
+
 #[cfg(test)]
 mod tests {
     #[test] fn t() { assert_eq!(show(1), "测试里的"); }
@@ -1131,7 +1231,8 @@ def selftest() -> int:
         ("比较", "logic"), ("查找", "logic"), ("给开发者的", "dev"), ('原始 "字符串"', "plain"),
         ("写 {}", "manual"), ("编译", "manual"), ("期", "manual"), ("断言信息", "dev"),
         ("宽字符串", "manual"), ("表项", "plain"), ("表项二", "plain"),
-        ("已经包好", "wrapped"), ("已包 {x}", "wrapped"), ("子模块", "plain"), ("测试里的", "test"),
+        ("已经包好", "wrapped"), ("已包 {x}", "wrapped"), ("子模块", "plain"),
+        ("正式版也用", "plain"), ("只有测试用", "test"), ("测试里的", "test"),
     ]
     ok = got == expect
     if not ok:
@@ -1171,6 +1272,9 @@ def selftest() -> int:
         # 内联模块里的字符串：外层的 use 管不到，模块自己补一条
         'mod sys {\nuse crate::i18n::{tr};',
         'tr("子模块").to_string()',
+        # `any(windows, test)` 在正式版里也有，不算测试专用
+        'fn shared() -> &\'static str { tr("正式版也用") }',
+        '"只有测试用"',
     ]
     bad = [m for m in must if m not in new]
     if bad:
@@ -1198,6 +1302,28 @@ def selftest() -> int:
     bare = "fn a() -> &'static str {\n    \"什么也没有\"\n}\n"
     got_bare = migrate_text(Path("<bare>"), bare)[0]
     assert got_bare.startswith("use crate::i18n::{tr};\n\nfn a()"), got_bare
+    # 名字只在 cfg 条件下用：use 带同样的条件；模块里的用处不算模块外层的条件
+    gated = (
+        '#[cfg(feature = "isolated")]\n'
+        "fn a() -> &'static str { \"只在特性开启时\" }\n\n"
+        '#[cfg(feature = "pdf")]\n'
+        "fn b() -> &'static str { \"也只在特性开启时\" }\n\n"
+        '#[cfg(feature = "svg")]\n'
+        'const T: &[&str] = &["表项"];\n\n'
+        "#[cfg(windows)]\n"
+        "mod sys {\n"
+        "    pub fn c() -> String { \"只在 Windows\".to_string() }\n"
+        "}\n"
+    )
+    got_gated = migrate_text(Path("<gated>"), gated)[0]
+    want = [
+        '#[cfg(any(feature = "isolated", feature = "pdf"))]\nuse crate::i18n::{tr};',
+        '#[cfg(feature = "svg")]\nuse crate::i18n::{n_, Msg};',
+        "mod sys {\nuse crate::i18n::{tr};",
+    ]
+    for piece in want:
+        assert piece in got_gated, (piece, got_gated)
+    assert got_gated.count("use crate::i18n::") == 3, got_gated
     # 占位符、哈希、转义
     assert placeholders("{a} {} {0} {{x}}") == ["#0", "a"]
     assert norm_key("{x:>3} {{y:?}} {:?}") == "{x} {{y:?}} {}"
