@@ -25,6 +25,11 @@ license = "MPL-2.0"
 # 源码在哪里取：`pikna --version` 与随成品发布的 THIRD-PARTY-NOTICES.txt 都会写出来
 # （MPL-2.0 第 3.2 条要求发布可执行文件时告知源码的获取方式）。改地址只改这一处。
 repository = "https://github.com/wenmin92/pikna"
+# 一句话介绍、关键词与分类：`cargo metadata` 与各个包管理器的清单都取这里的（没有单独的网站，所以没有 homepage；
+# authors 也不写：署名由 LICENSE 与提交记录说了算）。
+description = "A small, fast, cross-platform image viewer and converter"
+keywords = ["image-viewer", "image-converter", "heic", "svg", "pdf"]
+categories = ["multimedia::images", "graphics"]
 
 # `as_chunks`（1.88 起）是 clippy 在 1.92 的最低版本要求下新提的建议；`chunks_exact(4)` 这类循环编译出来一样快，
 # 为一条风格建议把几十处读写像素的代码改一遍不值得。

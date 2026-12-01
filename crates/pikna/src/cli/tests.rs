@@ -43,12 +43,22 @@ fn only_known_subcommands_are_taken_by_the_cli() {
 }
 
 #[test]
+fn the_version_label_says_which_commit_the_build_came_from_when_that_is_known() {
+    let version = env!("CARGO_PKG_VERSION");
+    assert_eq!(version_label(None), version);
+    assert_eq!(
+        version_label(Some("a1b2c3d4e")),
+        format!("{version} (a1b2c3d4e)")
+    );
+}
+
+#[test]
 fn the_version_text_names_the_license_and_where_to_get_the_source() {
     let text = version_text();
     let mut lines = text.lines();
     assert_eq!(
         lines.next(),
-        Some(format!("pikna {}", env!("CARGO_PKG_VERSION")).as_str())
+        Some(format!("pikna {}", version_label(option_env!("PIKNA_COMMIT"))).as_str())
     );
     let license = lines.next().expect("第二行写许可证与源码");
     assert!(license.contains("MPL-2.0"), "{license}");
@@ -769,7 +779,7 @@ fn in_english_the_version_text_names_the_license_and_where_to_get_the_source() {
     let mut lines = text.lines();
     assert_eq!(
         lines.next(),
-        Some(format!("pikna {}", env!("CARGO_PKG_VERSION")).as_str())
+        Some(format!("pikna {}", version_label(option_env!("PIKNA_COMMIT"))).as_str())
     );
     let license = lines.next().expect("第二行写许可证与源码");
     assert!(license.contains("MPL-2.0"), "{license}");

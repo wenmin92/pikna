@@ -1186,6 +1186,15 @@ fn unregister_command() -> i32 {
     }
 }
 
+/// 版本号，后面跟着编出这一版的提交（括号里；取不到提交就只有版本号，见 `build.rs`）。
+/// 报缺陷时贴这一行，就知道是哪一版。
+fn version_label(commit: Option<&str>) -> String {
+    match commit {
+        Some(commit) => format!("{} ({commit})", env!("CARGO_PKG_VERSION")),
+        None => env!("CARGO_PKG_VERSION").to_string(),
+    }
+}
+
 /// `--version` 的输出：版本号，再交代许可证与源码在哪里取
 /// （MPL-2.0 第 3.2 条：发布可执行文件要告诉收到的人源码的获取方式）。
 fn version_text() -> String {
@@ -1193,7 +1202,7 @@ fn version_text() -> String {
         "pikna {version}\n\
          以 MPL-2.0 许可发布；源码：{source}\n\
          第三方组件的许可证见随程序发布的 THIRD-PARTY-NOTICES.txt\n",
-        version = env!("CARGO_PKG_VERSION"),
+        version = version_label(option_env!("PIKNA_COMMIT")),
         source = env!("CARGO_PKG_REPOSITORY")
     )
 }

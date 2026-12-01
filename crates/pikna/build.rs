@@ -3,12 +3,15 @@
 //! - 把 `i18n/<语言>.tsv` 压成语言包（格式见 `src/i18n.rs`）；
 //! - 给 Windows 的可执行文件嵌入图标、版本信息与清单（manifest）：资源脚本（.rc）在这里现写，
 //!   好把 `Cargo.toml` 里的版本号带进去；图标与清单是 `resources/` 里的文件。图标由 `tools/make-icon.py` 生成。
-//!   其他平台不做这一步。
+//!   其他平台不做这一步；
+//! - 记下这一版是哪个提交编出来的（环境变量 `PIKNA_COMMIT`，`pikna --version` 会写出来），
+//!   报缺陷时用得上。
 
 use std::env;
 use std::fs;
 use std::io::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use flate2::write::DeflateEncoder;
 use flate2::Compression;
@@ -22,8 +25,49 @@ fn main() {
 
     // 加一种语言：在这里加一行，放一份 `i18n/<语言>.tsv`，并在 `src/i18n.rs` 里认出它
     language_pack("en");
+    commit_hash();
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         windows_resources();
+    }
+}
+
+/// 提交的短哈希，交给编译器当 `PIKNA_COMMIT`。取不到就不设：没有 git、源码不是从仓库里取的
+/// （比如发行用的源码包），这时 `pikna --version` 只写版本号。
+///
+/// 提交、切分支之后要重新取，所以盯着 HEAD 与它指着的那个分支文件（只在文件存在时才盯：
+/// 一个不存在的路径会让构建脚本每次都重跑）。
+fn commit_hash() {
+    let git = |args: &[&str]| -> Option<String> {
+        let output = Command::new("git").args(args).output().ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let text = String::from_utf8(output.stdout).ok()?;
+        Some(text.trim().to_string()).filter(|text| !text.is_empty())
+    };
+    let Some(hash) = git(&["rev-parse", "--short=9", "HEAD"]) else {
+        return;
+    };
+    println!("cargo:rustc-env=PIKNA_COMMIT={hash}");
+
+    let watch = |path: &Path| {
+        if path.exists() {
+            println!("cargo:rerun-if-changed={}", path.display());
+        }
+    };
+    // 额外的工作树（git worktree）有自己的 HEAD，分支文件却在共用的那份 .git 里
+    let dir = git(&["rev-parse", "--path-format=absolute", "--git-dir"]).map(PathBuf::from);
+    let common =
+        git(&["rev-parse", "--path-format=absolute", "--git-common-dir"]).map(PathBuf::from);
+    if let Some(dir) = &dir {
+        watch(&dir.join("HEAD"));
+        if let Some(common) = &common {
+            watch(&common.join("packed-refs"));
+            let head = fs::read_to_string(dir.join("HEAD")).unwrap_or_default();
+            if let Some(reference) = head.strip_prefix("ref: ") {
+                watch(&common.join(reference.trim()));
+            }
+        }
     }
 }
 
