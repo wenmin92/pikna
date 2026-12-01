@@ -7,6 +7,9 @@
 //! 清单的内容来自 [`crate::guide`]，按现在的键位生成；键位变了（设置窗口里改了、
 //! 配置文件被改），开着的面板跟着重排。
 
+#[cfg(test)]
+mod tests;
+
 use std::time::Duration;
 
 use super::sheet::Scroll;
@@ -43,6 +46,15 @@ impl HelpView {
     pub fn paint(&mut self, c: &mut Canvas, text: &mut Text, em: u32, shown: bool) {
         self.scroll.paint(c, text, em, &self.sheet, shown);
     }
+}
+
+/// 第一次启动时要不要自动弹出操作一览：没弹过，并且窗口里有东西可看。
+///
+/// 窗口里没有要看的东西（没有要打开的图，也没有打不开的错误）时，正中间是欢迎卡片，
+/// 卡片上已经写着“按 F1 看全部操作”；再弹一块清单会把它盖住，默认的小窗口里尤其如此。
+/// 所以空窗口这一次不弹，也不记“弹过了”，等哪次带着图启动再弹。
+fn should_show_welcome(welcomed: bool, has_content: bool) -> bool {
+    !welcomed && has_content
 }
 
 impl App {
@@ -102,9 +114,10 @@ impl App {
     }
 
     /// 第一次启动：自动打开操作一览，并在信息条上说一声怎么关、怎么再看。
-    /// 只弹这一次：记进状态文件，以后要看自己按键。
+    /// 只弹这一次：记进状态文件，以后要看自己按键。空窗口不弹，见 [`should_show_welcome`]。
     pub(super) fn welcome(&mut self) {
-        if self.settings.state.welcomed {
+        let has_content = self.pic.is_some() || self.wanted.is_some() || self.error.is_some();
+        if !should_show_welcome(self.settings.state.welcomed, has_content) {
             return;
         }
         self.settings.state.welcomed = true;

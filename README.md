@@ -59,7 +59,7 @@ Pikna 想让“看一张图”回到本来的样子：双击，图就出来；�
     <td width="50%"><img src="docs/images/strip.jpg" alt="缩略图条：图的下面一排缩略图，正看着的那一张带着亮框"><br><sub><b>缩略图条</b>：<code>Shift+T</code>，点哪张看哪张，不盖在图上。</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/images/guide.jpg" alt="新手引导：左上角列出所有鼠标操作与快捷键"><br><sub><b>新手引导</b>：按 <code>F1</code> 随时唤出，第一次启动时自动弹出一次。</sub></td>
+    <td width="50%"><img src="docs/images/guide.jpg" alt="新手引导：左上角列出所有鼠标操作与快捷键"><br><sub><b>新手引导</b>：按 <code>F1</code> 随时唤出，第一次带着图启动时自动弹出一次。</sub></td>
     <td width="50%"><img src="docs/images/info.jpg" alt="详细信息面板：文件、直方图、相机与拍摄参数"><br><sub><b>详细信息</b>：按 <code>E</code>，有 EXIF、直方图、色彩配置。</sub></td>
   </tr>
   <tr>
