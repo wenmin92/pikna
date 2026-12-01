@@ -2,6 +2,11 @@ name: CI
 
 # 每次推送与合并请求都跑：格式、静态检查、测试，再把成品量一遍体积。
 # 体积是软目标（功能优先，但要有意识地增长），预算见 tools/size-gate.ps1。
+#
+# 四个任务都跑在自己的机器上（自托管 runner），所以来自分叉（fork）的合并请求不调度到它们：
+# 外人提的合并请求里的 build.rs、测试、依赖都能在这些机器上执行任意代码。仓库私有的时候不会有这种
+# 合并请求，下面的条件恒成立，行为不变；公开之前还要在仓库设置里点几下，并给分叉的合并请求另配一份
+# 跑在 GitHub 托管 runner 上的检查，见 docs/roadmap.md 与 Issue #18。
 
 on:
   push:
@@ -25,6 +30,7 @@ jobs:
   # 体积门槛量的也是这一个（本地开发用的同样是它）。
   windows:
     name: Windows (GNU)
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, Windows]
     timeout-minutes: 40
     steps:
@@ -121,10 +127,13 @@ jobs:
 
   linux:
     name: Linux (arm64)
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, Linux, ARM64]
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Rust
         run: |
@@ -200,8 +209,9 @@ jobs:
   linux-x86_64:
     name: Linux (x86_64)
     needs: windows
-    # windows 失败了这一路也照跑（两边各管各的结果）；只有整次运行被取消（比如又推了新提交）才跳过
-    if: ${{ !cancelled() }}
+    # windows 失败了这一路也照跑（两边各管各的结果）；只有整次运行被取消（比如又推了新提交）才跳过。
+    # 同样，来自分叉的合并请求不上自托管 runner
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 60
     steps:
@@ -293,10 +303,13 @@ jobs:
   # 没有人在上面用过图形界面，也没有驱动窗口的冒烟测试（CI 的 Mac 上有人的桌面，不开窗口）。
   macos:
     name: macOS
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, macOS]
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Rust
         run: |
