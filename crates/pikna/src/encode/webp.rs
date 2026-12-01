@@ -4,6 +4,7 @@ use image_webp::{ColorType, WebPEncoder};
 use pikna_raster::Bitmap;
 
 use super::Options;
+use crate::i18n::tr_fmt;
 use crate::meta::Model;
 
 /// WebP 单边最大像素数。
@@ -11,9 +12,11 @@ const MAX_EDGE: usize = 16384;
 
 pub fn encode(bmp: &Bitmap, opts: &Options) -> Result<Vec<u8>, String> {
     if bmp.w > MAX_EDGE || bmp.h > MAX_EDGE {
-        return Err(format!(
-            "WebP 最大 {MAX_EDGE}×{MAX_EDGE}，这张图是 {}×{}",
-            bmp.w, bmp.h
+        return Err(tr_fmt!(
+            "WebP 最大 {MAX_EDGE}×{MAX_EDGE}，这张图是 {w}×{h}",
+            MAX_EDGE = MAX_EDGE,
+            w = bmp.w,
+            h = bmp.h
         ));
     }
     let (w, h) = (bmp.w as u32, bmp.h as u32);

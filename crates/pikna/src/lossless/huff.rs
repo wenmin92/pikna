@@ -3,6 +3,7 @@
 
 use super::bits::{BitReader, BitWriter};
 use super::{Error, Result};
+use crate::i18n::tr;
 
 /// DHT 段里的一张表：长度为 1..=16 的码各有几个，以及按码长排好的符号。
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -16,13 +17,13 @@ impl Table {
     pub fn new(counts: [u8; 16], symbols: &[u8]) -> Result<Table> {
         let total: usize = counts.iter().map(|&c| usize::from(c)).sum();
         if total != symbols.len() || total > 256 {
-            return Err(Error::corrupt("霍夫曼表的符号个数不对"));
+            return Err(Error::corrupt(tr("霍夫曼表的符号个数不对")));
         }
         let mut code = 0u32;
         for (i, &c) in counts.iter().enumerate() {
             code += u32::from(c);
             if code >= 1 << (i + 1) && c > 0 {
-                return Err(Error::corrupt("霍夫曼表的码空间超额"));
+                return Err(Error::corrupt(tr("霍夫曼表的码空间超额")));
             }
             code <<= 1;
         }
@@ -96,10 +97,10 @@ impl Decoder {
                     .symbols
                     .get(at)
                     .copied()
-                    .ok_or_else(|| Error::corrupt("霍夫曼码无效"));
+                    .ok_or_else(|| Error::corrupt(tr("霍夫曼码无效")));
             }
         }
-        Err(Error::corrupt("霍夫曼码无效"))
+        Err(Error::corrupt(tr("霍夫曼码无效")))
     }
 }
 

@@ -16,6 +16,7 @@ use jpeg_encoder::{
 use pikna_raster::Bitmap;
 
 use super::{Options, Sampling};
+use crate::i18n::tr_fmt;
 use crate::lossless;
 use crate::meta::Model;
 
@@ -121,9 +122,10 @@ pub(super) fn fit(
 /// 检查尺寸，并把透明处叠到背景色上（JPEG 没有透明度；不透明的图不会复制）。
 fn prepared<'a>(bmp: &'a Bitmap, opts: &Options) -> Result<Cow<'a, Bitmap>, String> {
     if bmp.w > u16::MAX as usize || bmp.h > u16::MAX as usize {
-        return Err(format!(
+        return Err(tr_fmt!(
             "JPEG 最大 65535×65535，这张图是 {}×{}",
-            bmp.w, bmp.h
+            bmp.w,
+            bmp.h
         ));
     }
     Ok(if bmp.opaque {
@@ -158,9 +160,8 @@ fn write(bmp: &Bitmap, opts: &Options, quality: u8, optimize: bool) -> Result<Ve
     // 注释：明说了的用明说的，没说就跟着元数据走。在这里写进去（而不是编完再补），
     // 大小上限（`fit`）量的就是真正存出来的文件
     match opts.comment_to_write() {
-        Some(text) => {
-            lossless::with_comment(&out, &text).map_err(|e| format!("JPEG: 无法写入注释：{e}"))
-        }
+        Some(text) => lossless::with_comment(&out, &text)
+            .map_err(|e| tr_fmt!("JPEG: 无法写入注释：{e}", e = e)),
         None => Ok(out),
     }
 }

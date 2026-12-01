@@ -11,6 +11,8 @@ use super::{
     Orient,
 };
 use crate::fuzz::{self, Sample};
+use crate::i18n::tests::has_cjk;
+use crate::i18n::{with_lang, Lang};
 
 /// 加进去的注释；写出来之后应当原样找得到。
 const NOTE: &str = "pikna 的注释";
@@ -70,6 +72,30 @@ fn lossless_jpeg_survives_mutation() {
     let samples = seeds();
     assert!(samples.len() >= 15, "样本少得不对劲：{}", samples.len());
     fuzz::campaign(&samples, &check);
+}
+
+/// 英文界面里，读、变换、整理、加注释出的错，说的话里不许有汉字与中文标点。
+fn english_only(_: &Sample, data: &[u8]) -> Result<(), String> {
+    with_lang(Lang::En, || {
+        let said = |what: &str, result: Result<(), super::Error>| match result {
+            Err(e) if has_cjk(&e.to_string()) => Err(format!("{what}：英文界面里出现了汉字：{e}")),
+            _ => Ok(()),
+        };
+        said("读系数", read_coefficients(data).map(drop))?;
+        for exif in 1..=8 {
+            said(
+                &format!("方向 {exif}"),
+                transform(data, Orient::from_exif(exif)).map(drop),
+            )?;
+        }
+        said("整理", normalize(data).map(drop))?;
+        said("加注释", with_comment(data, NOTE).map(drop))
+    })
+}
+
+#[test]
+fn what_the_jpeg_reader_says_in_english_has_no_chinese_in_it() {
+    fuzz::campaign_thinned(&seeds(), 16, &english_only);
 }
 
 #[test]

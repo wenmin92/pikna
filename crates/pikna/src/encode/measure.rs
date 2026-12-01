@@ -99,6 +99,7 @@ mod tests {
 
     use super::*;
     use crate::codec::{Decoded, Frame};
+    use crate::i18n::{with_lang, Lang};
     use crate::picture;
 
     /// 渐变加一点杂点的“照片”：JPEG 的质量高低会让它的大小差出一大截。
@@ -287,6 +288,41 @@ mod tests {
             .err()
             .expect("装不下");
         assert!(err.contains("65535"), "{err}");
+    }
+
+    #[test]
+    fn the_reasons_a_format_refuses_are_given_in_english_when_asked_to() {
+        with_lang(Lang::En, || {
+            let why = |pic: &Picture, format: Format, opts: &Options| {
+                measure(pic, 0, format, opts, false)
+                    .err()
+                    .expect("装不下或存不了")
+            };
+            let wide = picture::blank(65_536, 1);
+            assert_eq!(
+                why(&wide, Format::Jpeg, &Options::default()),
+                "JPEG images can be at most 65535×65535, but this one is 65536×1"
+            );
+            #[cfg(feature = "gif")]
+            assert_eq!(
+                why(&wide, Format::Gif, &Options::default()),
+                "GIF images can be at most 65535×65535, but this one is 65536×1"
+            );
+            #[cfg(feature = "webp")]
+            assert_eq!(
+                why(
+                    &picture::blank(16_385, 1),
+                    Format::Webp,
+                    &Options::default()
+                ),
+                "WebP images can be at most 16384×16384, but this one is 16385×1"
+            );
+            // 要求无损，却没有 JPEG 来源
+            assert_eq!(
+                why(&photo(64, 48, true), Format::Jpeg, &lossless()),
+                "this image isn’t a JPEG that has only been rotated or flipped"
+            );
+        });
     }
 
     #[test]

@@ -6,6 +6,7 @@
 use pikna_raster::Bitmap;
 
 use super::{palette, Options};
+use crate::i18n::tr;
 
 const FILE_HEADER: usize = 14;
 const INFO_HEADER: usize = 40;
@@ -59,7 +60,7 @@ pub fn encode(bmp: &Bitmap, opts: &Options) -> Result<Vec<u8>, String> {
     };
     let (w, h) = (bmp.w, bmp.h);
     if w > i32::MAX as usize || h > i32::MAX as usize {
-        return Err("BMP: 图像尺寸过大".into());
+        return Err(tr("BMP: 图像尺寸过大").into());
     }
     let too_big = |bytes: usize| {
         (FILE_HEADER + INFO_HEADER + 1024)
@@ -77,7 +78,7 @@ pub fn encode(bmp: &Bitmap, opts: &Options) -> Result<Vec<u8>, String> {
         let row_bytes = (w * usize::from(bits)).div_ceil(8);
         let stride = row_bytes.div_ceil(4) * 4;
         if too_big(stride * h) {
-            return Err("BMP: 图像超过 4 GiB".into());
+            return Err(tr("BMP: 图像超过 4 GiB").into());
         }
         let entries = 1usize << bits;
         let mut out = headers(bmp, u16::from(bits), entries, stride * h);
@@ -93,7 +94,7 @@ pub fn encode(bmp: &Bitmap, opts: &Options) -> Result<Vec<u8>, String> {
     }
     let stride = (w * 3).div_ceil(4) * 4;
     if too_big(stride * h) {
-        return Err("BMP: 图像超过 4 GiB".into());
+        return Err(tr("BMP: 图像超过 4 GiB").into());
     }
     let mut out = headers(bmp, 24, 0, stride * h);
     let mut row = Vec::with_capacity(stride);

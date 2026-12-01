@@ -6,6 +6,8 @@ use pikna_raster::Bitmap;
 use super::write::{self, Layout};
 use super::{needs_normalizing, normalize, parse, transform, xform, Jpeg, Orient, Trim};
 use crate::codec::jpeg::decode_unrotated;
+use crate::i18n::tests::has_cjk;
+use crate::i18n::{with_lang, Lang};
 
 macro_rules! fixture {
     ($name:literal) => {
@@ -717,4 +719,64 @@ fn files_that_are_not_jpeg_are_refused_and_damaged_ones_never_panic() {
     for cut in 0..data.len() {
         let _ = super::with_comment(&data[..cut], "x");
     }
+}
+
+#[test]
+fn the_reasons_are_given_in_english_when_asked_to() {
+    with_lang(Lang::En, || {
+        let why = |data: &[u8]| parse::read(data).expect_err("读不了").to_string();
+        // 手工拼的坏头：SOI 之后接一个段
+        let with_segment = |marker: u8, body: &[u8]| {
+            let mut data = vec![0xFF, 0xD8, 0xFF, marker];
+            data.extend(((body.len() + 2) as u16).to_be_bytes());
+            data.extend(body);
+            data
+        };
+        assert_eq!(why(b"GIF89a"), "not a JPEG file");
+        assert_eq!(why(&[0xFF, 0xD8]), "the file ended before the EOI marker");
+        assert_eq!(why(&[0xFF, 0xD8, 0xFF, 0xD9]), "there is no frame header");
+        assert_eq!(
+            why(&[0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x01]),
+            "a segment has the wrong length"
+        );
+        assert_eq!(
+            why(&[0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x09, 1]),
+            "a segment is truncated"
+        );
+        assert_eq!(
+            why(&[0xFF, 0xD8, 0xFF, 0xD8]),
+            "an SOI marker appears in the middle of the file"
+        );
+        assert_eq!(
+            why(&[0xFF, 0xD8, 0xFF, 0xDC]),
+            "JPEG files whose size is given by a DNL marker"
+        );
+        assert_eq!(
+            why(&with_segment(0xC0, &[8, 0])),
+            "the frame header is too short"
+        );
+        assert_eq!(
+            why(&with_segment(0xC9, &[8, 0, 16, 0, 16, 1, 1, 0x11, 0])),
+            "arithmetic-coded, lossless or hierarchical JPEG files"
+        );
+        assert_eq!(
+            why(&with_segment(0xC0, &[12, 0, 16, 0, 16, 1, 1, 0x11, 0])),
+            "12-bit JPEG files"
+        );
+        // 小到做不了的
+        assert_eq!(
+            plan(fixture_named(TINY), Orient::FLIP_V)
+                .err()
+                .expect("太小")
+                .to_string(),
+            "the image is smaller than one MCU, so it can’t be transformed losslessly"
+        );
+        // 真文件在哪里被截断，说出来的话里都没有汉字
+        let data = fixture_named("b444-61x45");
+        for cut in (0..data.len()).step_by(7) {
+            if let Err(e) = parse::read(&data[..cut]) {
+                assert!(!has_cjk(&e.to_string()), "{cut}：{e}");
+            }
+        }
+    });
 }

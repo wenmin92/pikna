@@ -2,6 +2,7 @@
 //! 跟别的值就是标记，数据到此为止。
 
 use super::{Error, Result};
+use crate::i18n::tr;
 
 /// 按位读熵编码数据。读到标记（或文件末尾）就不再前进，之后补出来的是零，
 /// 并且记着补了多少；真读到补出来的位，说明数据在这里提前结束了。
@@ -58,7 +59,7 @@ impl<'a> BitReader<'a> {
     }
 
     fn overrun() -> Error {
-        Error::corrupt("图像数据提前结束")
+        Error::corrupt(tr("图像数据提前结束"))
     }
 
     /// 读 `k`（0..=16）位。
@@ -115,7 +116,7 @@ impl<'a> BitReader<'a> {
             self.pos = at + 2;
             Ok(())
         } else {
-            Err(Error::corrupt("缺少重启标记"))
+            Err(Error::corrupt(tr("缺少重启标记")))
         }
     }
 

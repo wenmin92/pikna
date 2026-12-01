@@ -9,18 +9,23 @@ use gif::{DisposalMethod, Encoder, EncodingError, Extension, Frame as GifFrame, 
 use pikna_raster::Bitmap;
 
 use super::{palette, Frame, Options};
+use crate::i18n::{tr, tr_fmt};
 
 /// GIF 单边最大像素数。
 const MAX_EDGE: usize = u16::MAX as usize;
 
 pub fn encode(frames: &[Frame<'_>], opts: &Options) -> Result<Vec<u8>, String> {
-    let first = frames.first().ok_or("没有可保存的帧")?;
+    let first = frames.first().ok_or(tr("没有可保存的帧"))?;
     let (w, h) = (first.bmp.w, first.bmp.h);
     if w > MAX_EDGE || h > MAX_EDGE {
-        return Err(format!("GIF 最大 65535×65535，这张图是 {w}×{h}"));
+        return Err(tr_fmt!(
+            "GIF 最大 65535×65535，这张图是 {w}×{h}",
+            w = w,
+            h = h
+        ));
     }
     if frames.iter().any(|f| (f.bmp.w, f.bmp.h) != (w, h)) {
-        return Err("GIF: 各帧尺寸不一致".into());
+        return Err(tr("GIF: 各帧尺寸不一致").into());
     }
     write(frames, opts, (w as u16, h as u16)).map_err(|e| format!("GIF: {e}"))
 }

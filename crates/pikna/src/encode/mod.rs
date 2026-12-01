@@ -32,7 +32,7 @@ use pikna_raster::Bitmap;
 
 pub use self::measure::{changes_pixels, measure, Measured};
 pub use self::png::PngLevel;
-use crate::i18n::{n_, tr, Msg};
+use crate::i18n::{n_, tr, tr_fmt, Msg};
 use crate::lossless;
 use crate::memory;
 use crate::meta::Metadata;
@@ -362,17 +362,17 @@ fn encode_frames(
     format: Format,
     opts: &Options,
 ) -> Result<(Vec<u8>, Option<u8>), String> {
-    let first = frames.first().ok_or("没有可保存的图像")?;
+    let first = frames.first().ok_or(tr("没有可保存的图像"))?;
     let bmp = first.bmp;
     if bmp.w == 0 || bmp.h == 0 {
-        return Err("图像尺寸为 0".into());
+        return Err(tr("图像尺寸为 0").into());
     }
     // 编码要另外用不少内存；不够就不动手（申请失败整个程序就没了，见 `crate::memory`）
     memory::ensure(
         (bmp.w as u64)
             .saturating_mul(bmp.h as u64)
             .saturating_mul(format.extra_bytes_per_pixel()),
-        "保存这张图",
+        tr("保存这张图"),
     )?;
     let plain = |bytes: Result<Vec<u8>, String>| bytes.map(|b| (b, None));
     match format {
@@ -393,7 +393,7 @@ pub fn lossless_jpeg(pic: &Picture) -> Result<lossless::Output, String> {
     let origin = pic
         .origin
         .as_ref()
-        .ok_or("这张图不是只经过旋转、翻转的 JPEG")?;
+        .ok_or(tr("这张图不是只经过旋转、翻转的 JPEG"))?;
     origin.render((pic.w as usize, pic.h as usize))
 }
 
@@ -433,9 +433,8 @@ pub fn encode_picture(
         let cut = out.cut();
         // 没明说要改注释就让原文件里的原样留着；改了，只动注释段，画面不重新压缩
         let bytes = match &opts.comment {
-            Some(text) => {
-                lossless::with_comment(&out.data, text).map_err(|e| format!("无法写入注释：{e}"))?
-            }
+            Some(text) => lossless::with_comment(&out.data, text)
+                .map_err(|e| tr_fmt!("无法写入注释：{e}", e = e))?,
             None => out.data,
         };
         return Ok(Encoded {
@@ -472,7 +471,7 @@ pub fn write_file_with(
 ) -> io::Result<()> {
     let name = path
         .file_name()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "没有文件名"))?;
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, tr("没有文件名")))?;
     let mut tmp_name = std::ffi::OsString::from(".pikna-");
     tmp_name.push(name);
     tmp_name.push(".tmp");

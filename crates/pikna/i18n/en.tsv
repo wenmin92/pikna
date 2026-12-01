@@ -2317,3 +2317,62 @@ ETC1S 视频的预测帧	predicted frames of ETC1S video
 视频的预测帧	predicted frames of video
 缺了一段数据	a stretch of data is missing
 UASTC 的一块数据损坏	a UASTC block is damaged
+图像数据提前结束	the image data ended early
+缺少重启标记	a restart marker is missing
+霍夫曼表的符号个数不对	the Huffman table has the wrong number of symbols
+霍夫曼表的码空间超额	the Huffman table uses more code space than is available
+霍夫曼码无效	invalid Huffman code
+不是 JPEG 文件	not a JPEG file
+文件在 EOI 之前结束	the file ended before the EOI marker
+段长度不对	a segment has the wrong length
+段被截断	a segment is truncated
+算术编码、无损或分层的 JPEG	arithmetic-coded, lossless or hierarchical JPEG files
+帧头太短	the frame header is too short
+{precision} 位精度的 JPEG	{precision}-bit JPEG files
+尺寸要靠 DNL 标记给出的 JPEG	JPEG files whose size is given by a DNL marker
+图像太大	the image is too large
+帧头的分量数不对	the frame header has the wrong number of components
+分量的采样因子或量化表编号不对	a component has a wrong sampling factor or quantization table number
+分量编号重复	a component number is used twice
+扫描出现在帧头之前	a scan comes before the frame header
+出现了两个帧头	there are two frame headers
+SOI 出现在文件中间	an SOI marker appears in the middle of the file
+没有帧头	there is no frame header
+量化表的精度或编号不对	a quantization table has a wrong precision or number
+量化表被截断	a quantization table is truncated
+霍夫曼表的类别或编号不对	a Huffman table has a wrong class or number
+霍夫曼表被截断	a Huffman table is truncated
+扫描头太短	the scan header is too short
+扫描头的长度不对	the scan header has the wrong length
+扫描引用了不存在的分量	a scan refers to a component that doesn’t exist
+扫描里的分量重复	a scan lists the same component twice
+霍夫曼表编号不对	a Huffman table number is wrong
+一个交错扫描里的块太多	an interleaved scan has too many blocks
+渐进式扫描的参数不对	a progressive scan has wrong parameters
+分量没有被扫描到	a component is never scanned
+用到了超过四张不同的量化表	more than four different quantization tables are used
+DRI 段的长度不对	the DRI segment has the wrong length
+分量用的量化表没有定义	a component uses a quantization table that isn’t defined
+没有图像数据	there is no image data
+系数的位数超出范围	a coefficient’s bit count is out of range
+系数超出范围	a coefficient is out of range
+扫描用到的霍夫曼表没有定义	a scan uses a Huffman table that isn’t defined
+交流系数的位置超出了块	an AC coefficient lies beyond the end of its block
+渐进式细化扫描里的系数位数不对	a progressive refinement scan has a wrong coefficient bit count
+新增系数的位置超出了频带	a new coefficient lies outside the spectral band
+段太长，装不进 JPEG	a segment is too long to fit in a JPEG file
+图像太宽	the image is too wide
+图像太高	the image is too tall
+图像比一个 MCU 还小，没法无损变换	the image is smaller than one MCU, so it can’t be transformed losslessly
+BMP: 图像尺寸过大	BMP: the image is too large
+BMP: 图像超过 4 GiB	BMP: the image is larger than 4 GiB
+没有可保存的帧	there are no frames to save
+GIF 最大 65535×65535，这张图是 {w}×{h}	GIF images can be at most 65535×65535, but this one is {w}×{h}
+GIF: 各帧尺寸不一致	GIF: the frames differ in size
+JPEG 最大 65535×65535，这张图是 {}×{}	JPEG images can be at most 65535×65535, but this one is {}×{}
+JPEG: 无法写入注释：{e}	JPEG: can’t write the comment: {e}
+没有可保存的图像	there is no image to save
+保存这张图	saving this image
+这张图不是只经过旋转、翻转的 JPEG	this image isn’t a JPEG that has only been rotated or flipped
+无法写入注释：{e}	can’t write the comment: {e}
+WebP 最大 {MAX_EDGE}×{MAX_EDGE}，这张图是 {w}×{h}	WebP images can be at most {MAX_EDGE}×{MAX_EDGE}, but this one is {w}×{h}
