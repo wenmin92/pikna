@@ -536,31 +536,10 @@ fn generated_samples_survive_mutation() {
     fuzz::campaign(&generated(), &check);
 }
 
-/// 这些格式说的话里还有汉字没迁完：ZIP 系的容器（原因来自 `archive/zip.rs` 等），
-/// 以及 Basis（`vendor/basisu` 的错误是中文常量）。迁完一批就从这里划掉一批，
-/// 划光了就把这张清单连同下面的 `if` 一起删掉。见 Issue #9。
-const NOT_YET_IN_ENGLISH: &[&str] = &[
-    "ktx2",
-    "basis",
-    "ora",
-    "kra",
-    "cdr",
-    "fig",
-    "procreate",
-    "sketch",
-    "xd",
-];
-
 /// 英文界面下，解码器说出的话（打不开的原因、随图带出的说明）里不许有汉字与中文标点。
 /// 在隔离的帮手进程里画的（SVG、PDF），拉起它时语言也交过去了，一并查。
 fn english_only(sample: &Sample, data: &[u8]) -> Result<(), String> {
     let ext = fuzz::extension(&sample.name);
-    if ext
-        .as_deref()
-        .is_some_and(|e| NOT_YET_IN_ENGLISH.contains(&e))
-    {
-        return Ok(());
-    }
     let said = with_lang(Lang::En, || match decode_hint(data, ext.as_deref()) {
         Ok(decoded) => decoded.note,
         Err(Error::Failed(why)) => Some(why),

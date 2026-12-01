@@ -2,6 +2,7 @@ use super::super::seq::crc32;
 use super::super::testkit::{check_opened, fixture_images, TempFile};
 use super::bytes::{le64, Bytes};
 use super::*;
+use crate::i18n::{with_lang, Lang};
 
 // 真实工具做的样本，内容是几张很小的 BMP（含中文名、深层目录、超过 100 字节的路径、空目录）。
 // 官方 7-Zip 26.05：LZMA2（默认，固实）、LZMA、存储、非固实、每 2 个文件一个固实块、不压缩文件头；
@@ -390,6 +391,30 @@ fn refusals_name_the_method_and_encryption_is_called_what_it_is() {
     }
     // 没见过的方法：给出编号，方便用户去查
     assert!(refuse(0x04_F7_11_01).contains("4F71101"));
+}
+
+#[test]
+fn refusals_are_worded_in_english_when_asked_to() {
+    with_lang(Lang::En, || {
+        assert_eq!(
+            refuse(method::AES),
+            "The archive is password-protected, which isn’t supported yet"
+        );
+        assert_eq!(
+            refuse(0x03),
+            "The archive uses a compression method that isn’t supported yet (Delta)"
+        );
+        assert_eq!(
+            refuse(0x04_F7_11_01),
+            "The archive uses a compression method that isn’t supported yet (4F71101)"
+        );
+        assert_eq!(not_7z(), "Not a valid 7z file");
+        assert_eq!(corrupt(), "The archive is damaged");
+        assert_eq!(
+            unsupported_layout(),
+            "This 7z archive uses a structure that isn’t supported yet"
+        );
+    });
 }
 
 // ---- 真实工具做的样本 ----

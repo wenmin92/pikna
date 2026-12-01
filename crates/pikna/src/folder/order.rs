@@ -13,6 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::natural_cmp;
 use super::taken::{self, Stamp, Taken};
+use crate::i18n::tr;
 use crate::source::{file_name, Source};
 
 /// 按什么排。
@@ -90,19 +91,19 @@ impl Order {
     /// 一句话说明，换排序之后提示用。
     pub fn describe(self) -> &'static str {
         match (self.key, self.reverse) {
-            (SortKey::Name, false) => "按名称排序（A → Z）",
-            (SortKey::Name, true) => "按名称排序（Z → A）",
-            (SortKey::Modified, false) => "按修改时间排序（旧的在前）",
-            (SortKey::Modified, true) => "按修改时间排序（新的在前）",
-            (SortKey::Size, false) => "按大小排序（小的在前）",
-            (SortKey::Size, true) => "按大小排序（大的在前）",
-            (SortKey::Extension, false) => "按扩展名排序（A → Z）",
-            (SortKey::Extension, true) => "按扩展名排序（Z → A）",
-            (SortKey::Created, false) => "按创建时间排序（旧的在前）",
-            (SortKey::Created, true) => "按创建时间排序（新的在前）",
-            (SortKey::Taken, false) => "按拍摄日期排序（早的在前）",
-            (SortKey::Taken, true) => "按拍摄日期排序（晚的在前）",
-            (SortKey::Random, _) => "随机排序（再选一次重新洗牌）",
+            (SortKey::Name, false) => tr("按名称排序（A → Z）"),
+            (SortKey::Name, true) => tr("按名称排序（Z → A）"),
+            (SortKey::Modified, false) => tr("按修改时间排序（旧的在前）"),
+            (SortKey::Modified, true) => tr("按修改时间排序（新的在前）"),
+            (SortKey::Size, false) => tr("按大小排序（小的在前）"),
+            (SortKey::Size, true) => tr("按大小排序（大的在前）"),
+            (SortKey::Extension, false) => tr("按扩展名排序（A → Z）"),
+            (SortKey::Extension, true) => tr("按扩展名排序（Z → A）"),
+            (SortKey::Created, false) => tr("按创建时间排序（旧的在前）"),
+            (SortKey::Created, true) => tr("按创建时间排序（新的在前）"),
+            (SortKey::Taken, false) => tr("按拍摄日期排序（早的在前）"),
+            (SortKey::Taken, true) => tr("按拍摄日期排序（晚的在前）"),
+            (SortKey::Random, _) => tr("随机排序（再选一次重新洗牌）"),
         }
     }
 }

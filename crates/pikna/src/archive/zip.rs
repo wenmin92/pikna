@@ -9,6 +9,7 @@ use std::io::{Read, Seek, SeekFrom};
 use flate2::read::DeflateDecoder;
 
 use super::names;
+use crate::i18n::{tr, tr_fmt};
 
 const EOCD_SIG: u32 = 0x0605_4b50;
 const EOCD64_SIG: u32 = 0x0606_4b50;
@@ -106,15 +107,17 @@ impl<'a> Reader<'a> {
 }
 
 fn io_err(e: std::io::Error) -> String {
-    format!("读取压缩包失败: {e}")
+    tr_fmt!("读取压缩包失败: {e}", e = e)
 }
 
 fn corrupt() -> String {
-    "ZIP 文件损坏（目录不完整）".into()
+    tr("ZIP 文件损坏（目录不完整）").into()
 }
 
 /// 找不到结束记录：不是 ZIP，或者只下载了一半。
-const NOT_ZIP: &str = "不是有效的 ZIP 文件，或文件不完整";
+fn not_zip() -> String {
+    tr("不是有效的 ZIP 文件，或文件不完整").into()
+}
 
 /// 结束记录里读出的目录位置。
 struct Location {
@@ -164,7 +167,7 @@ pub fn parse<R: Read + Seek>(r: &mut R) -> Result<Index, String> {
 fn locate<R: Read + Seek>(r: &mut R) -> Result<Location, String> {
     let len = r.seek(SeekFrom::End(0)).map_err(io_err)?;
     if len < EOCD_LEN {
-        return Err(NOT_ZIP.into());
+        return Err(not_zip());
     }
     let tail_len = len.min(EOCD_LEN + MAX_COMMENT);
     let tail_start = len - tail_len;
@@ -181,7 +184,7 @@ fn locate<R: Read + Seek>(r: &mut R) -> Result<Location, String> {
                 i + EOCD_LEN as usize + clen <= tail.len()
             }
         })
-        .ok_or(NOT_ZIP)?;
+        .ok_or_else(not_zip)?;
     let eocd_pos = tail_start + eocd as u64;
 
     let mut rd = Reader::new(&tail[eocd + 4..]);
@@ -306,18 +309,18 @@ fn central_entry(rd: &mut Reader, shift: u64) -> Result<Entry, String> {
 /// 读出一个条目的全部内容。
 pub fn read_entry<R: Read + Seek>(r: &mut R, e: &Entry) -> Result<Vec<u8>, String> {
     if e.encrypted {
-        return Err("压缩包里的这张图有密码保护，暂不支持".into());
+        return Err(tr("压缩包里的这张图有密码保护，暂不支持").into());
     }
     if e.size > MAX_ENTRY {
-        return Err("压缩包里的这张图太大".into());
+        return Err(tr("压缩包里的这张图太大").into());
     }
     r.seek(SeekFrom::Start(e.offset)).map_err(io_err)?;
     let mut head = [0u8; LOCAL_LEN as usize];
     r.read_exact(&mut head)
-        .map_err(|_| "ZIP 文件损坏（找不到条目数据）".to_string())?;
+        .map_err(|_| tr("ZIP 文件损坏（找不到条目数据）").to_string())?;
     let mut rd = Reader::new(&head);
     if rd.u32() != Some(LOCAL_SIG) {
-        return Err("ZIP 文件损坏（条目头不对）".into());
+        return Err(tr("ZIP 文件损坏（条目头不对）").into());
     }
     rd.skip(22).ok_or_else(corrupt)?;
     let name_len = rd.u16().ok_or_else(corrupt)? as u64;
@@ -338,12 +341,17 @@ pub fn read_entry<R: Read + Seek>(r: &mut R, e: &Entry) -> Result<Vec<u8>, Strin
             DeflateDecoder::new(compressed)
                 .take(e.size + 1)
                 .read_to_end(&mut out)
-                .map_err(|err| format!("解压失败（数据损坏）: {err}"))?;
+                .map_err(|err| tr_fmt!("解压失败（数据损坏）: {err}", err = err))?;
         }
-        other => return Err(format!("不支持的压缩方式（{}）", method_name(other))),
+        other => {
+            return Err(tr_fmt!(
+                "不支持的压缩方式（{method}）",
+                method = method_name(other)
+            ))
+        }
     }
     if out.len() as u64 != e.size {
-        return Err("解压后的大小与记录不符，文件可能已损坏".into());
+        return Err(tr("解压后的大小与记录不符，文件可能已损坏").into());
     }
     Ok(out)
 }
@@ -356,7 +364,7 @@ fn method_name(method: u16) -> String {
         93 => "zstd".into(),
         95 => "xz".into(),
         98 => "PPMd".into(),
-        m => format!("方法 {m}"),
+        m => tr_fmt!("方法 {m}", m = m),
     }
 }
 
@@ -554,6 +562,7 @@ mod tests {
 
     use super::testkit::{build, Item, Options};
     use super::*;
+    use crate::i18n::{with_lang, Lang};
 
     fn open(bytes: Vec<u8>) -> (Cursor<Vec<u8>>, Result<Index, String>) {
         let mut c = Cursor::new(bytes);
@@ -692,6 +701,43 @@ mod tests {
         assert!(e.contains("密码"), "{e}");
         let e = read(&mut c, &idx, "lzma.png").unwrap_err();
         assert!(e.contains("LZMA"), "{e}");
+    }
+
+    #[test]
+    fn the_reasons_are_given_in_english_when_asked_to() {
+        with_lang(Lang::En, || {
+            let enc = Item {
+                encrypted: true,
+                ..Item::stored("secret.png", b"xx")
+            };
+            let lzma = Item {
+                method: Some(14),
+                ..Item::stored("lzma.png", b"xx")
+            };
+            let odd = Item {
+                method: Some(77),
+                ..Item::stored("odd.png", b"xx")
+            };
+            let (mut c, idx) = open(build(&[enc, lzma, odd], &Options::default()));
+            let idx = idx.unwrap();
+            assert_eq!(
+                read(&mut c, &idx, "secret.png").unwrap_err(),
+                "This image in the archive is password-protected, which isn’t supported yet"
+            );
+            assert_eq!(
+                read(&mut c, &idx, "lzma.png").unwrap_err(),
+                "Unsupported compression method (LZMA)"
+            );
+            assert_eq!(
+                read(&mut c, &idx, "odd.png").unwrap_err(),
+                "Unsupported compression method (method 77)"
+            );
+            let junk = open(b"not a zip file at all, really not".to_vec()).1;
+            assert_eq!(
+                junk.err().unwrap(),
+                "Not a valid ZIP file, or the file is incomplete"
+            );
+        });
     }
 
     #[test]

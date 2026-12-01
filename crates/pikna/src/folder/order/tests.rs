@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::time::{Duration, UNIX_EPOCH};
 
 use super::*;
+use crate::i18n::{with_lang, Lang};
 
 /// 临时目录，离开作用域即删除。
 struct TempDir(PathBuf);
@@ -167,6 +168,58 @@ fn every_order_has_its_own_description() {
         by(SortKey::Random, false).describe(),
         by(SortKey::Random, true).describe()
     );
+}
+
+#[test]
+fn every_order_describes_itself_in_english_when_asked_to() {
+    with_lang(Lang::En, || {
+        for (key, reverse, said) in [
+            (SortKey::Name, false, "Sorted by name (A → Z)"),
+            (SortKey::Name, true, "Sorted by name (Z → A)"),
+            (
+                SortKey::Modified,
+                false,
+                "Sorted by modified time (oldest first)",
+            ),
+            (
+                SortKey::Modified,
+                true,
+                "Sorted by modified time (newest first)",
+            ),
+            (SortKey::Size, false, "Sorted by size (smallest first)"),
+            (SortKey::Size, true, "Sorted by size (largest first)"),
+            (SortKey::Extension, false, "Sorted by extension (A → Z)"),
+            (SortKey::Extension, true, "Sorted by extension (Z → A)"),
+            (
+                SortKey::Created,
+                false,
+                "Sorted by created time (oldest first)",
+            ),
+            (
+                SortKey::Created,
+                true,
+                "Sorted by created time (newest first)",
+            ),
+            (
+                SortKey::Taken,
+                false,
+                "Sorted by date taken (earliest first)",
+            ),
+            (SortKey::Taken, true, "Sorted by date taken (latest first)"),
+            (
+                SortKey::Random,
+                false,
+                "Random order (choose it again to reshuffle)",
+            ),
+            (
+                SortKey::Random,
+                true,
+                "Random order (choose it again to reshuffle)",
+            ),
+        ] {
+            assert_eq!(by(key, reverse).describe(), said, "{key:?} {reverse}");
+        }
+    });
 }
 
 #[test]

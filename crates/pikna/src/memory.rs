@@ -366,6 +366,12 @@ mod tests {
         let mut seen = 0;
         for (key, value) in tsv_entries() {
             if !key.contains(SHORTAGE.zh()) {
+                // 反过来也一样：译文说了 “out of memory”，原文就得说“内存不足”，
+                // 否则 is_shortage 在两种语言下对同一句话的结论就不一样了
+                assert!(
+                    value.split('|').all(|form| !form.contains(said)),
+                    "译文说了 {said:?}，原文却没说“内存不足”（is_shortage 会随语言变）：{key:?} → {value:?}"
+                );
                 continue;
             }
             seen += 1;

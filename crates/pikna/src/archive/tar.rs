@@ -23,6 +23,7 @@ use super::seq::{explain, Archive, Item, Opened, Packed, Sequential, Source, Str
 use super::xz;
 #[cfg(feature = "zstd")]
 use crate::codec::zstd;
+use crate::i18n::tr;
 
 /// TAR 的块大小：头占一块，数据补零到块的整数倍。
 const BLOCK: usize = 512;
@@ -75,7 +76,7 @@ pub fn open(path: &Path, keep: fn(&str) -> bool) -> Result<Opened, String> {
 }
 
 fn not_tar() -> String {
-    "不是有效的 TAR 文件，或文件不完整".into()
+    tr("不是有效的 TAR 文件，或文件不完整").into()
 }
 
 /// TAR 只有一条流：整个文件（解压之后）。
@@ -92,12 +93,12 @@ impl Streams for Tar {
             #[cfg(feature = "sevenz")]
             Packing::Xz => Ok(Box::new(Sequential(xz::Reader::new(packed)))),
             #[cfg(not(feature = "sevenz"))]
-            Packing::Xz => Err("这个版本不支持 xz 压缩的 TAR".into()),
-            Packing::Bzip2 => Err("暂不支持 bzip2 压缩的 TAR，可以先解压成 .tar 再打开".into()),
+            Packing::Xz => Err(tr("这个版本不支持 xz 压缩的 TAR").into()),
+            Packing::Bzip2 => Err(tr("暂不支持 bzip2 压缩的 TAR，可以先解压成 .tar 再打开").into()),
             #[cfg(feature = "zstd")]
             Packing::Zstd => Ok(Box::new(Sequential(zstd::Frames::new(packed)))),
             #[cfg(not(feature = "zstd"))]
-            Packing::Zstd => Err("这个版本不支持 zstd 压缩的 TAR".into()),
+            Packing::Zstd => Err(tr("这个版本不支持 zstd 压缩的 TAR").into()),
         }
     }
 }
@@ -379,6 +380,7 @@ mod tests {
         check_opened, gzip, padded, refresh_checksum, tar, tar_block, TempFile,
     };
     use super::*;
+    use crate::i18n::{with_lang, Lang};
 
     // 真实工具现做的，内容是几张很小的 BMP（含中文名、深层目录、超过 100 字节的路径）：
     // GNU tar 1.35（`--format=gnu`、`--format=posix`、`--format=ustar`、`--format=v7`）、
@@ -808,6 +810,11 @@ mod tests {
         assert!(
             error.contains("bzip2") && error.contains("暂不支持"),
             "{error}"
+        );
+        let error = with_lang(Lang::En, || open_all(&file).unwrap_err());
+        assert_eq!(
+            error,
+            "bzip2-compressed TAR files aren’t supported yet; decompress to a .tar file first and open that"
         );
     }
 

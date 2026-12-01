@@ -117,7 +117,8 @@ fn in_english_shell_execute_error_codes_are_put_into_words() {
             shell_error(31),
             "There is no program on the system that can print pictures"
         );
-        assert_eq!(shell_error(0), "The system is out of memory or resources");
+        // 不说 “out of memory”：中文那句不含“内存不足”，memory::is_shortage 不能随语言变
+        assert_eq!(shell_error(0), "The system is low on memory or resources");
         assert_eq!(
             shell_error(30),
             "The system didn’t accept the print job (error code 30)"

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use super::{is_supported, natural_cmp};
 use crate::archive;
 use crate::guard;
+use crate::i18n::tr;
 use crate::source::{file_name, same_file};
 
 /// 一次最多探多少个同级：有的目录下有成千上万个空文件夹，不能让界面卡在这里。
@@ -45,13 +46,17 @@ pub enum Miss {
 impl Miss {
     /// 给人看的说明（要能放进窄窗口的信息条）；`archive` 说明眼前打开的是压缩包。
     pub fn why(self, archive: bool) -> String {
-        let what = if archive { "压缩包" } else { "文件夹" };
-        match self {
-            Miss::NoParent => "这里是最上层，没有同级的文件夹".into(),
-            Miss::Alone => format!("没有别的装着图像的{what}"),
-            Miss::End(Way::Next) => format!("后面没有装着图像的{what}了"),
-            Miss::End(Way::Previous) => format!("前面没有装着图像的{what}了"),
+        // 文件夹与压缩包各写一句整话：别的语言里名词的单复数与词序都不一样，零件拼不出来
+        match (self, archive) {
+            (Miss::NoParent, _) => tr("这里是最上层，没有同级的文件夹"),
+            (Miss::Alone, false) => tr("没有别的装着图像的文件夹"),
+            (Miss::Alone, true) => tr("没有别的装着图像的压缩包"),
+            (Miss::End(Way::Next), false) => tr("后面没有装着图像的文件夹了"),
+            (Miss::End(Way::Next), true) => tr("后面没有装着图像的压缩包了"),
+            (Miss::End(Way::Previous), false) => tr("前面没有装着图像的文件夹了"),
+            (Miss::End(Way::Previous), true) => tr("前面没有装着图像的压缩包了"),
         }
+        .into()
     }
 }
 
@@ -136,7 +141,7 @@ fn sort_by_name(list: &mut [PathBuf]) {
 fn holds_images(path: &Path, archive: bool) -> bool {
     if archive {
         // 压缩包的目录是不可信的数据：解析库出了岔子也只算这个压缩包不行
-        return guard::run_fallible("读取压缩包", || archive::list_images(path)).is_ok();
+        return guard::run_fallible(tr("读取压缩包"), || archive::list_images(path)).is_ok();
     }
     std::fs::read_dir(path).is_ok_and(|entries| {
         entries

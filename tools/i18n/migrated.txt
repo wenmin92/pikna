@@ -130,5 +130,7 @@ crates/pikna/src/cli/pin.rs
 crates/pikna/src/cli/rename.rs
 crates/pikna/src/cli/settings.rs
 crates/pikna/src/codec
+crates/pikna/src/archive
+crates/pikna/src/folder
 crates/pikna/src/guard.rs
 crates/pikna/src/memory.rs

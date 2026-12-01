@@ -10,6 +10,7 @@ use std::io::{self, Read};
 use lzma_rust2::Lzma2Reader;
 
 use super::seq::{crc32, Packed, Source};
+use crate::i18n::tr;
 
 /// 流头：魔数 6 字节、流标志 2 字节、标志的 CRC32 4 字节。
 const MAGIC: [u8; 6] = [0xFD, b'7', b'z', b'X', b'Z', 0x00];
@@ -101,7 +102,7 @@ impl Read for Reader {
                     return Ok(0);
                 }
                 State::Failed => {
-                    return Err(invalid("xz 数据在前面已经出错"));
+                    return Err(invalid(tr("xz 数据在前面已经出错")));
                 }
             }
         }
@@ -117,14 +118,14 @@ fn stream_header(input: &mut Packed) -> io::Result<usize> {
     let mut head = [0u8; 12];
     input.read_exact(&mut head)?;
     if head[..6] != MAGIC {
-        return Err(invalid("不是 xz 数据"));
+        return Err(invalid(tr("不是 xz 数据")));
     }
     if crc32(&head[6..8]) != u32::from_le_bytes([head[8], head[9], head[10], head[11]]) {
-        return Err(invalid("xz 流头校验失败"));
+        return Err(invalid(tr("xz 流头校验失败")));
     }
     // 流标志：第一字节保留为 0，第二字节的低 4 位是校验类型
     if head[6] != 0 {
-        return Err(invalid("xz 流标志不对"));
+        return Err(invalid(tr("xz 流标志不对")));
     }
     let kind = usize::from(head[7] & 0x0F);
     Ok(if kind == 0 { 0 } else { 4 << ((kind - 1) / 3) })
@@ -149,13 +150,13 @@ fn block_header(input: &mut Packed) -> io::Result<Option<Block>> {
     input.read_exact(&mut head[1..])?;
     let (body, crc) = head.split_at(len - 4);
     if crc32(body) != u32::from_le_bytes([crc[0], crc[1], crc[2], crc[3]]) {
-        return Err(invalid("xz 块头校验失败"));
+        return Err(invalid(tr("xz 块头校验失败")));
     }
 
     let flags = body[1];
     // 低 2 位：过滤器个数减 1；第 2~5 位保留；第 6、7 位：后面带不带压缩后/压缩前的大小
     if flags & 0x3C != 0 {
-        return Err(invalid("xz 块标志不对"));
+        return Err(invalid(tr("xz 块标志不对")));
     }
     let mut at = 2;
     for present in [flags & 0x40 != 0, flags & 0x80 != 0] {
@@ -168,14 +169,14 @@ fn block_header(input: &mut Packed) -> io::Result<Option<Block>> {
         return Err(unsupported());
     }
     let id = varint(body, &mut at)?;
-    let props = usize::try_from(varint(body, &mut at)?).map_err(|_| invalid("xz 块头不对"))?;
+    let props = usize::try_from(varint(body, &mut at)?).map_err(|_| invalid(tr("xz 块头不对")))?;
     if id != FILTER_LZMA2 {
         return Err(unsupported());
     }
     if props != 1 {
-        return Err(invalid("xz 块头不对"));
+        return Err(invalid(tr("xz 块头不对")));
     }
-    let dict = *body.get(at).ok_or_else(|| invalid("xz 块头不对"))?;
+    let dict = *body.get(at).ok_or_else(|| invalid(tr("xz 块头不对")))?;
     Ok(Some(Block {
         len: len as u64,
         dict_size: lzma2_dict_size(dict)?,
@@ -185,7 +186,7 @@ fn block_header(input: &mut Packed) -> io::Result<Option<Block>> {
 fn unsupported() -> io::Error {
     io::Error::new(
         io::ErrorKind::Unsupported,
-        "这个 xz 压缩包用了暂不支持的过滤器",
+        tr("这个 xz 压缩包用了暂不支持的过滤器"),
     )
 }
 
@@ -194,7 +195,7 @@ pub fn lzma2_dict_size(byte: u8) -> io::Result<u32> {
     match byte {
         0..=39 => Ok((2 | u32::from(byte & 1)) << (byte / 2 + 11)),
         40 => Ok(u32::MAX),
-        _ => Err(invalid("xz 字典大小不对")),
+        _ => Err(invalid(tr("xz 字典大小不对"))),
     }
 }
 
@@ -202,14 +203,14 @@ pub fn lzma2_dict_size(byte: u8) -> io::Result<u32> {
 fn varint(data: &[u8], at: &mut usize) -> io::Result<u64> {
     let mut value = 0u64;
     for shift in 0..9 {
-        let byte = *data.get(*at).ok_or_else(|| invalid("xz 块头不对"))?;
+        let byte = *data.get(*at).ok_or_else(|| invalid(tr("xz 块头不对")))?;
         *at += 1;
         value |= u64::from(byte & 0x7F) << (7 * shift);
         if byte & 0x80 == 0 {
             return Ok(value);
         }
     }
-    Err(invalid("xz 块头不对"))
+    Err(invalid(tr("xz 块头不对")))
 }
 
 #[cfg(test)]
@@ -219,6 +220,7 @@ mod tests {
     use super::super::seq::Archive;
     use super::super::testkit::TempFile;
     use super::*;
+    use crate::i18n::{with_lang, Lang};
 
     // `xz` 命令（WSL 里的 Ubuntu）做的，内容见 `sample()`：
     // 单块（默认设置，CRC64）、四块（`--block-size=3000`，CRC32）、不带校验码、SHA-256。
@@ -264,6 +266,24 @@ mod tests {
         ] {
             assert_eq!(decode(bytes).unwrap(), want, "{label}");
         }
+    }
+
+    #[test]
+    fn the_reasons_are_given_in_english_when_asked_to() {
+        with_lang(Lang::En, || {
+            assert_eq!(decode(&[0x42; 64]).unwrap_err().to_string(), "not xz data");
+            // 流头的校验码对不上
+            let mut head = SINGLE.to_vec();
+            head[8] ^= 0xFF;
+            assert_eq!(
+                decode(&head).unwrap_err().to_string(),
+                "the xz stream header checksum failed"
+            );
+            assert_eq!(
+                unsupported().to_string(),
+                "This xz archive uses a filter that isn’t supported yet"
+            );
+        });
     }
 
     #[test]

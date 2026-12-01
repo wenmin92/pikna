@@ -20,6 +20,7 @@ use flate2::Crc;
 
 use super::slot::Slot;
 use super::Stamp;
+use crate::i18n::{tr, tr_fmt};
 
 /// 单个条目解压后的上限，与 ZIP、RAR 一致。
 const MAX_ENTRY: u64 = 1 << 30;
@@ -46,7 +47,7 @@ struct Changed;
 
 impl fmt::Display for Changed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("压缩包刚刚被改动过，请重新打开")
+        f.write_str(tr("压缩包刚刚被改动过，请重新打开"))
     }
 }
 
@@ -54,10 +55,10 @@ impl Error for Changed {}
 
 impl Archive {
     pub fn open(path: &Path) -> Result<Arc<Archive>, String> {
-        let file = File::open(path).map_err(|e| format!("无法打开压缩包: {e}"))?;
+        let file = File::open(path).map_err(|e| tr_fmt!("无法打开压缩包: {e}", e = e))?;
         let meta = file
             .metadata()
-            .map_err(|e| format!("无法读取压缩包: {e}"))?;
+            .map_err(|e| tr_fmt!("无法读取压缩包: {e}", e = e))?;
         let stamp = (
             meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
             meta.len(),
@@ -372,9 +373,9 @@ impl Opened {
     pub fn read(&self, name: &str) -> Result<Vec<u8>, String> {
         let item = self
             .find(name)
-            .ok_or_else(|| format!("压缩包里找不到 {name}"))?;
+            .ok_or_else(|| tr_fmt!("压缩包里找不到 {name}", name = name))?;
         if item.size > MAX_ENTRY {
-            return Err(format!("{name} 太大，无法打开"));
+            return Err(tr_fmt!("{name} 太大，无法打开", name = name));
         }
         let mut work = self.work();
         // 游标已经越过了这个条目（或者在另一条流里）就得从头再来
@@ -391,7 +392,7 @@ impl Opened {
             });
         }
         let Some(cursor) = work.as_mut() else {
-            return Err("解压器没有准备好".into());
+            return Err(tr("解压器没有准备好").into());
         };
         let extracted = cursor.extract(item);
         let data = match extracted {
@@ -403,7 +404,7 @@ impl Opened {
             }
         };
         if item.crc.is_some_and(|want| crc32(&data) != want) {
-            return Err("压缩包已损坏（数据校验没有通过）".into());
+            return Err(tr("压缩包已损坏（数据校验没有通过）").into());
         }
         Ok(data)
     }
@@ -437,17 +438,17 @@ pub fn crc32(data: &[u8]) -> u32 {
 }
 
 /// 读取错误翻成人话。
-pub fn explain(error: &io::Error) -> String {
-    if error.get_ref().is_some_and(|inner| inner.is::<Changed>()) {
+pub fn explain(e: &io::Error) -> String {
+    if e.get_ref().is_some_and(|inner| inner.is::<Changed>()) {
         return Changed.to_string();
     }
-    match error.kind() {
-        io::ErrorKind::UnexpectedEof => "压缩包不完整，可能没有下载完".into(),
-        io::ErrorKind::InvalidData | io::ErrorKind::InvalidInput => "压缩包已损坏".into(),
-        io::ErrorKind::OutOfMemory => "内存不够，解不开这个压缩包".into(),
+    match e.kind() {
+        io::ErrorKind::UnexpectedEof => tr("压缩包不完整，可能没有下载完").into(),
+        io::ErrorKind::InvalidData | io::ErrorKind::InvalidInput => tr("压缩包已损坏").into(),
+        io::ErrorKind::OutOfMemory => tr("内存不够，解不开这个压缩包").into(),
         // 解码器自己说明了为什么不支持（话已经是人话）
-        io::ErrorKind::Unsupported => error.to_string(),
-        _ => format!("读取压缩包失败: {error}"),
+        io::ErrorKind::Unsupported => e.to_string(),
+        _ => tr_fmt!("读取压缩包失败: {e}", e = e),
     }
 }
 
@@ -481,6 +482,7 @@ mod tests {
 
     use super::super::testkit::TempFile;
     use super::*;
+    use crate::i18n::{with_lang, Lang};
 
     /// 整个文件就是一条流，不压缩。
     struct Whole;
@@ -879,5 +881,31 @@ mod tests {
             assert!(text.contains(expect), "{kind:?} -> {text}");
         }
         assert!(explain(&io::Error::other(Changed)).contains("改动"));
+    }
+
+    #[test]
+    fn read_errors_read_as_plain_english_when_asked_to() {
+        with_lang(Lang::En, || {
+            for (kind, said) in [
+                (
+                    io::ErrorKind::UnexpectedEof,
+                    "The archive is incomplete; it may not have finished downloading",
+                ),
+                (io::ErrorKind::InvalidData, "The archive is damaged"),
+                (io::ErrorKind::InvalidInput, "The archive is damaged"),
+                (
+                    io::ErrorKind::OutOfMemory,
+                    "Not enough memory to extract this archive",
+                ),
+            ] {
+                assert_eq!(explain(&io::Error::from(kind)), said, "{kind:?}");
+            }
+            let other = explain(&io::Error::new(io::ErrorKind::PermissionDenied, "no way"));
+            assert_eq!(other, "Failed to read the archive: no way");
+            assert_eq!(
+                explain(&io::Error::other(Changed)),
+                "The archive was just modified; please reopen it"
+            );
+        });
     }
 }

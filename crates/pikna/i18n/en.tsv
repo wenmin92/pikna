@@ -1506,7 +1506,7 @@ Finder 没有照办	Finder didn’t do it
 找不到文件 {}	File not found: {}
 {said}。打印要靠 CUPS 的 lp 命令（Linux 上请安装 cups-client，例如 sudo apt install cups-client）	{said}. Printing relies on CUPS’s lp command (on Linux, please install cups-client, for example sudo apt install cups-client)
 {said}。请先在系统设置里添加打印机，并把它设为默认打印机	{said}. Please add a printer in system settings first and set it as the default printer
-系统的内存或资源不足	The system is out of memory or resources
+系统的内存或资源不足	The system is low on memory or resources
 找不到要打印的文件	The file to print can’t be found
 没有权限读这个文件	No permission to read this file
 系统里没有可以打印图片的程序	There is no program on the system that can print pictures
@@ -2213,3 +2213,107 @@ TrueColor 的图没有颜色掩码	the TrueColor image has no color masks
 {what}过程中程序内部出错：{reason}（{at}）	{what} failed because of an internal error: {reason} ({at})	{what} 是操作名，英文是动词原形（Save、Decode），整句读作 “Save failed because …”
 {what}过程中程序内部出错：{reason}	{what} failed because of an internal error: {reason}	同上，没有记下出错的位置时用
 内存不足：{what}要约 {need} MiB，眼下只剩约 {room} MiB 可用；关掉一些程序后再试	out of memory: {what} needs about {need} MiB, but only about {room} MiB is available; close some programs and try again	{what} 是名词性的短语（“opening this image”“this edit”）；凡说“内存不足”的提示，译文里都要带着 “out of memory”（memory::is_shortage 靠它认）
+压缩包里没有可显示的图像	There are no images to show in the archive
+压缩包里找不到 {name}	Cannot find {name} in the archive
+无法打开压缩包: {e}	Cannot open the archive: {e}
+无法读取压缩包: {e}	Cannot read the archive: {e}
+{name} 太大，无法打开	{name} is too large to open
+解压器没有准备好	The extractor isn’t ready
+压缩包刚刚被改动过，请重新打开	The archive was just modified; please reopen it
+压缩包的条目表与清单对不上	The archive’s entry table doesn’t match its listing
+不是有效的 RAR 文件，或文件不完整	Not a valid RAR file, or the file is incomplete
+压缩包不完整，可能没有下载完	The archive is incomplete; it may not have finished downloading
+压缩包已损坏	The archive is damaged
+压缩包已损坏（数据校验没有通过）	The archive is damaged (the data check failed)
+压缩包有密码保护，暂不支持	The archive is password-protected, which isn’t supported yet
+这张图跨分卷存放，暂不支持分卷压缩包	This image is stored across several volumes; multi-volume archives aren’t supported yet
+压缩包用了 RAR 2.x 的老压缩方式，暂不支持	The archive uses the old RAR 2.x compression method, which isn’t supported yet
+压缩包用了 RAR 7 的新压缩方式，暂不支持	The archive uses the new RAR 7 compression method, which isn’t supported yet
+压缩包的字典太大，暂不支持	The archive’s dictionary is too large, which isn’t supported yet
+压缩包用了暂不支持的功能（{other}）	The archive uses a feature that isn’t supported yet ({other})
+内存不够，解不开这个压缩包	Not enough memory to extract this archive
+读取压缩包失败: {e}	Failed to read the archive: {e}
+不是有效的 TAR 文件，或文件不完整	Not a valid TAR file, or the file is incomplete
+这个版本不支持 xz 压缩的 TAR	This build doesn’t support xz-compressed TAR files
+暂不支持 bzip2 压缩的 TAR，可以先解压成 .tar 再打开	bzip2-compressed TAR files aren’t supported yet; decompress to a .tar file first and open that
+这个版本不支持 zstd 压缩的 TAR	This build doesn’t support zstd-compressed TAR files
+xz 数据在前面已经出错	the xz data already failed earlier
+不是 xz 数据	not xz data
+xz 流头校验失败	the xz stream header checksum failed
+xz 流标志不对	the xz stream flags are wrong
+xz 块头校验失败	the xz block header checksum failed
+xz 块标志不对	the xz block flags are wrong
+xz 块头不对	the xz block header is wrong
+这个 xz 压缩包用了暂不支持的过滤器	This xz archive uses a filter that isn’t supported yet
+xz 字典大小不对	the xz dictionary size is wrong
+ZIP 文件损坏（目录不完整）	ZIP file is damaged (incomplete directory)
+不是有效的 ZIP 文件，或文件不完整	Not a valid ZIP file, or the file is incomplete
+压缩包里的这张图有密码保护，暂不支持	This image in the archive is password-protected, which isn’t supported yet
+压缩包里的这张图太大	This image in the archive is too large
+ZIP 文件损坏（找不到条目数据）	ZIP file is damaged (entry data not found)
+ZIP 文件损坏（条目头不对）	ZIP file is damaged (bad entry header)
+解压失败（数据损坏）: {err}	Decompression failed (damaged data): {err}
+不支持的压缩方式（{method}）	Unsupported compression method ({method})
+解压后的大小与记录不符，文件可能已损坏	The unpacked size doesn’t match the recorded size; the file may be damaged
+方法 {m}	method {m}
+这个 7z 压缩包的版本太新，暂不支持	This 7z archive’s version is too new to be supported yet
+不是有效的 7z 文件	Not a valid 7z file
+这个 7z 压缩包用了暂不支持的结构	This 7z archive uses a structure that isn’t supported yet
+压缩包用了暂不支持的压缩方式（{name}）	The archive uses a compression method that isn’t supported yet ({name})
+按名称排序（A → Z）	Sorted by name (A → Z)
+按名称排序（Z → A）	Sorted by name (Z → A)
+按修改时间排序（旧的在前）	Sorted by modified time (oldest first)
+按修改时间排序（新的在前）	Sorted by modified time (newest first)
+按大小排序（小的在前）	Sorted by size (smallest first)
+按大小排序（大的在前）	Sorted by size (largest first)
+按扩展名排序（A → Z）	Sorted by extension (A → Z)
+按扩展名排序（Z → A）	Sorted by extension (Z → A)
+按创建时间排序（旧的在前）	Sorted by created time (oldest first)
+按创建时间排序（新的在前）	Sorted by created time (newest first)
+按拍摄日期排序（早的在前）	Sorted by date taken (earliest first)
+按拍摄日期排序（晚的在前）	Sorted by date taken (latest first)
+随机排序（再选一次重新洗牌）	Random order (choose it again to reshuffle)
+这里是最上层，没有同级的文件夹	Top level: no sibling folders
+没有别的装着图像的文件夹	No other folders with images
+没有别的装着图像的压缩包	No other archives with images
+后面没有装着图像的文件夹了	No next folder with images
+后面没有装着图像的压缩包了	No next archive with images
+前面没有装着图像的文件夹了	No previous folder with images
+前面没有装着图像的压缩包了	No previous archive with images
+读拍摄日期	Read dates taken
+解压失败（{why}）	decompression failed ({why})
+数据损坏	the data is damaged
+内存不足，放不下解码后的图像	out of memory, so the decoded image doesn’t fit
+不是 KTX2 文件	not a KTX2 file
+像素格式不是“未定义”，不是 Basis Universal 贴图	the pixel format isn’t “undefined”, so this isn’t a Basis Universal texture
+typeSize 应为 1	typeSize should be 1
+只认二维贴图	only 2D textures are supported
+面数应为 1 或 6	the face count should be 1 or 6
+立方体贴图的面应是正方形	the faces of a cube map should be square
+mipmap 级数不对	the number of mipmap levels is wrong
+XUASTC 与 UASTC HDR 6x6 贴图	XUASTC and UASTC HDR 6x6 textures
+不认识的超压缩方式	unrecognized supercompression scheme
+数据格式描述符的长度不对	the data format descriptor has the wrong length
+传递函数不是线性或 sRGB	the transfer function is neither linear nor sRGB
+UASTC HDR 4x4 贴图	UASTC HDR 4x4 textures
+UASTC HDR 6x6 贴图	UASTC HDR 6x6 textures
+XUASTC 贴图	XUASTC textures
+不认识的颜色模型	unrecognized color model
+超压缩方式与压缩格式对不上	the supercompression scheme doesn’t match the compression format
+超压缩的一级没有写解压后的长度	a supercompressed level doesn’t say its uncompressed length
+BasisLZ 的全局数据太短	the BasisLZ global data is too short
+BasisLZ 的图像描述装不下	the BasisLZ image descriptions don’t fit
+ETC1S 的码本损坏	the ETC1S codebook is damaged
+不是 .basis 文件	not a .basis file
+HDR、XUASTC 或 ASTC 的 .basis 文件	.basis files with HDR, XUASTC or ASTC
+不认识的 .basis 像素格式	unrecognized .basis pixel format
+引用全局码本的 .basis 文件	.basis files that use a global codebook
+图像描述里的尺寸对不上	the sizes in the image description don’t match
+没有第一张图	there is no first image
+没有这一张图	there is no such image
+ETC1S 视频的预测帧	predicted frames of ETC1S video
+缺了一片数据	a slice of data is missing
+这一级解压后的长度比图像需要的短	this level is shorter after decompression than the image needs
+视频的预测帧	predicted frames of video
+缺了一段数据	a stretch of data is missing
+UASTC 的一块数据损坏	a UASTC block is damaged

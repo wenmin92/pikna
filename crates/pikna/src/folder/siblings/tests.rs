@@ -3,6 +3,7 @@ use std::path::PathBuf;
 
 use super::*;
 use crate::archive::testkit::{build, Item, Options};
+use crate::i18n::{with_lang, Lang};
 
 /// 临时目录树，离开作用域即删除。
 struct Tree(PathBuf);
@@ -245,4 +246,32 @@ fn the_reasons_fit_a_narrow_window_and_name_what_was_looked_for() {
     assert!(Miss::Alone.why(true).contains("压缩包"));
     assert!(Miss::End(Way::Next).why(false).contains("后面"));
     assert!(Miss::End(Way::Previous).why(true).contains("前面"));
+}
+
+#[test]
+fn the_reasons_are_worded_in_english_when_asked_to() {
+    with_lang(Lang::En, || {
+        for (miss, archive, said) in [
+            (Miss::NoParent, false, "Top level: no sibling folders"),
+            (Miss::NoParent, true, "Top level: no sibling folders"),
+            (Miss::Alone, false, "No other folders with images"),
+            (Miss::Alone, true, "No other archives with images"),
+            (Miss::End(Way::Next), false, "No next folder with images"),
+            (Miss::End(Way::Next), true, "No next archive with images"),
+            (
+                Miss::End(Way::Previous),
+                false,
+                "No previous folder with images",
+            ),
+            (
+                Miss::End(Way::Previous),
+                true,
+                "No previous archive with images",
+            ),
+        ] {
+            assert_eq!(miss.why(archive), said);
+            // 英文的字更窄：中文限 17 个字，英文放宽到 34 个字符
+            assert!(said.chars().count() <= 34, "{said}");
+        }
+    });
 }

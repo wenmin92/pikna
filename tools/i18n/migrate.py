@@ -120,6 +120,12 @@ KEYWORDS = {
 # 自己的定义里就给字面量包 tr() 的宏：调用处的字面量照原样写，不能再包（`$about:literal` 收不了函数调用）
 WRAPPING_MACROS = {"action_names"}
 
+# 随仓库带的、不依赖 pikna 因而没法自己包 tr() 的代码（vendor/ 里引进来的 crate）：它们的错误值是
+# `&'static str`，由 pikna 这一侧在显示时 `tr(msg)` 查译文。所以这些文件里的汉字字面量就是语言包的键：
+# check 照常要求每一条都有译文，并把它们算作“有人用”；它们不能交给 apply 去改（只用 extract 与 fill）。
+EXTERNAL_KEY_FILES = ["vendor/basisu/src/texture.rs"]
+EXTERNAL_KEY_KINDS = {"plain", "fmt", "const", "manual"}
+
 # 要翻译的形态（进语言包）；其余的不进
 TRANSLATED = {"plain", "fmt", "const", "inmacro"}
 # 脚本能自己改的形态
@@ -1362,6 +1368,14 @@ def cmd_check(args):
                 unwrapped.append(lit)
             elif lit.kind in ("plain", "fmt", "pattern", "logic", "const-fn", "manual"):
                 unwrapped.append(lit)
+    # 不用包的、当键用的外部文件（见 EXTERNAL_KEY_FILES）：只要求有译文
+    for f in EXTERNAL_KEY_FILES:
+        _, lits = analyze(Path(f), test_file=False)
+        for lit in lits:
+            if lit.kind in EXTERNAL_KEY_KINDS:
+                used.add(lit.key)
+                if lit.key not in have:
+                    missing.append(lit)
     for lit in unwrapped:
         problems += 1
         print(f"没包上：{Path(lit.path).as_posix()}:{lit.line}  [{lit.kind}] {lit.value[:40]!r}")

@@ -33,6 +33,7 @@ use std::time::SystemTime;
 
 use crate::codec;
 use crate::folder::natural_cmp;
+use crate::i18n::{tr, tr_fmt};
 
 /// 能当作压缩包打开的扩展名（小写）；带点的（`tar.gz`）看文件名的结尾。
 const EXTS: &[&str] = &[
@@ -97,7 +98,7 @@ pub fn list_images(path: &Path) -> Result<Vec<String>, String> {
     names.sort_by(|a, b| natural_cmp(a, b));
     names.dedup();
     if names.is_empty() {
-        return Err("压缩包里没有可显示的图像".into());
+        return Err(tr("压缩包里没有可显示的图像").into());
     }
     Ok(names)
 }
@@ -108,8 +109,8 @@ pub fn read(path: &Path, name: &str) -> Result<Vec<u8>, String> {
         Index::Zip(index) => {
             let entry = index
                 .find(name)
-                .ok_or_else(|| format!("压缩包里找不到 {name}"))?;
-            let mut file = File::open(path).map_err(|e| format!("无法打开压缩包: {e}"))?;
+                .ok_or_else(|| tr_fmt!("压缩包里找不到 {name}", name = name))?;
+            let mut file = File::open(path).map_err(|e| tr_fmt!("无法打开压缩包: {e}", e = e))?;
             zip::read_entry(&mut file, entry)
         }
         #[cfg(feature = "rar")]
@@ -252,7 +253,7 @@ fn index_of(path: &Path) -> Result<Index, String> {
     }
     match kind_of(path) {
         Kind::Zip => {
-            let mut file = File::open(path).map_err(|e| format!("无法打开压缩包: {e}"))?;
+            let mut file = File::open(path).map_err(|e| tr_fmt!("无法打开压缩包: {e}", e = e))?;
             let index = Rc::new(zip::parse(&mut file)?);
             if let Some(stamp) = stamp {
                 LAST.with(|slot| {
@@ -301,6 +302,7 @@ fn cached(path: &Path, stamp: Option<Stamp>) -> Option<Index> {
 mod tests {
     use super::testkit::{build, Item, Options, TempFile};
     use super::*;
+    use crate::i18n::{with_lang, Lang};
 
     #[test]
     fn archives_are_recognised_by_extension_case_insensitively() {
@@ -557,6 +559,28 @@ mod tests {
         assert_eq!(read(z.path(), "b.png").unwrap(), b"B");
         assert!(read(z.path(), "c.png").unwrap_err().contains("找不到"));
         assert!(read(&z.path().with_extension("missing"), "a.png").is_err());
+    }
+
+    #[test]
+    fn the_listing_and_the_reads_speak_english_when_asked_to() {
+        with_lang(Lang::En, || {
+            let nothing = TempFile::new(
+                "english-no-images.zip",
+                &build(&[Item::stored("a.txt", b"x")], &Options::default()),
+            );
+            assert_eq!(
+                list_images(nothing.path()).unwrap_err(),
+                "There are no images to show in the archive"
+            );
+            let one = TempFile::new(
+                "english-one-image.zip",
+                &build(&[Item::stored("b.png", b"B")], &Options::default()),
+            );
+            assert_eq!(
+                read(one.path(), "c.png").unwrap_err(),
+                "Cannot find c.png in the archive"
+            );
+        });
     }
 
     #[test]

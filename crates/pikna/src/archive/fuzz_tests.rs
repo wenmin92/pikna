@@ -16,6 +16,8 @@ use super::testkit::zstd_frame;
 use super::testkit::{build, gzip, tar, Item, Options};
 use super::{entry_size, is_archive, list_images, read, release_idle};
 use crate::fuzz::{self, Sample};
+use crate::i18n::tests::has_cjk;
+use crate::i18n::{with_lang, Lang};
 
 /// 一份数据最多读几个条目：样本里没有那么多，变异出来的“成千上万个条目”不必都读。
 const MAX_READS: usize = 24;
@@ -198,8 +200,33 @@ fn exercise(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// 这份数据写成文件（扩展名跟着样本，认格式要用），交给对外的函数，用完收拾干净。
-fn check(scratch: &Scratch, sample: &Sample, data: &[u8]) -> Result<(), String> {
+/// 同 [`exercise`] 走一遍，只看读取器说的话：英文界面下不许有汉字与中文标点。
+fn speak_english(path: &Path) -> Result<(), String> {
+    fn said(outcome: Result<(), String>) -> Result<(), String> {
+        match outcome {
+            Err(why) if has_cjk(&why) => Err(format!("英文界面里出现了汉字：{why}")),
+            _ => Ok(()),
+        }
+    }
+    with_lang(Lang::En, || {
+        let names = match list_images(path) {
+            Ok(names) => names,
+            Err(why) => return said(Err(why)),
+        };
+        for name in names.iter().take(MAX_READS) {
+            said(read(path, name).map(|_| ()))?;
+        }
+        said(read(path, "no such entry.png").map(|_| ()))
+    })
+}
+
+/// 这份数据写成文件（扩展名跟着样本，认格式要用），交给 `how`（走哪一遍检查），用完收拾干净。
+fn check(
+    scratch: &Scratch,
+    sample: &Sample,
+    data: &[u8],
+    how: fn(&Path) -> Result<(), String>,
+) -> Result<(), String> {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let path = scratch.join(format!(
         "{}-{}",
@@ -207,7 +234,7 @@ fn check(scratch: &Scratch, sample: &Sample, data: &[u8]) -> Result<(), String> 
         sample.name
     ));
     fs::write(&path, data).map_err(|e| format!("临时文件写不了：{e}"))?;
-    let outcome = exercise(&path);
+    let outcome = how(&path);
     // 放掉压缩包占着的文件（RAR 的映射在 Windows 上会让文件删不掉）
     release_idle();
     let _ = fs::remove_file(&path);
@@ -220,14 +247,25 @@ fn check(scratch: &Scratch, sample: &Sample, data: &[u8]) -> Result<(), String> 
 fn archive_readers_survive_mutation() {
     // 每次检查都要写一个临时文件、过一遍文件系统（Windows 上还有杀毒软件盯着），全量要几分钟：日常抽八分之一
     let scratch = Scratch::new("campaign");
-    fuzz::campaign_thinned(&seeds(), 8, &|sample, data| check(&scratch, sample, data));
+    fuzz::campaign_thinned(&seeds(), 8, &|sample, data| {
+        check(&scratch, sample, data, exercise)
+    });
+}
+
+/// 稀疏地变异一遍（约十六分之一），各个读取器的各条失败路径都会走到一些。
+#[test]
+fn what_the_archive_readers_say_in_english_has_no_chinese_in_it() {
+    let scratch = Scratch::new("english");
+    fuzz::campaign_thinned(&seeds(), 16, &|sample, data| {
+        check(&scratch, sample, data, speak_english)
+    });
 }
 
 #[test]
 #[ignore = "重现一份存下来的数据：用法见 fuzz.rs"]
 fn replay() {
     let scratch = Scratch::new("replay");
-    fuzz::replay(&|sample, data| check(&scratch, sample, data));
+    fuzz::replay(&|sample, data| check(&scratch, sample, data, exercise));
 }
 
 #[test]
@@ -236,7 +274,7 @@ fn the_generated_seeds_are_readable_to_begin_with() {
     let all: Vec<Sample> = [zips(), tars(), rars()].concat();
     assert!(all.len() >= 6);
     for sample in &all {
-        check(&scratch, sample, &sample.data)
+        check(&scratch, sample, &sample.data, exercise)
             .unwrap_or_else(|why| panic!("{}：{why}", sample.name));
         let path = scratch.join(format!("readable-{}", sample.name));
         fs::write(&path, &sample.data).unwrap();

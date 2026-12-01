@@ -27,6 +27,7 @@ use lzma_rust2::{Lzma2Reader, LzmaReader};
 use self::header::parse;
 use super::seq::{explain, Archive, Opened, Packed, Sequential, Source, Streams};
 use super::xz::lzma2_dict_size;
+use crate::i18n::{tr, tr_fmt};
 
 /// 文件开头的签名：`7z` 加 `BC AF 27 1C`。
 pub const SIGNATURE: [u8; 6] = [b'7', b'z', 0xBC, 0xAF, 0x27, 0x1C];
@@ -80,11 +81,11 @@ mod method {
 }
 
 fn not_7z() -> String {
-    "不是有效的 7z 文件".into()
+    tr("不是有效的 7z 文件").into()
 }
 
 fn corrupt() -> String {
-    "压缩包已损坏".into()
+    tr("压缩包已损坏").into()
 }
 
 fn truncated() -> String {
@@ -92,7 +93,7 @@ fn truncated() -> String {
 }
 
 fn unsupported_layout() -> String {
-    "这个 7z 压缩包用了暂不支持的结构".into()
+    tr("这个 7z 压缩包用了暂不支持的结构").into()
 }
 
 /// 打开压缩包：读文件头，清单只留下 `keep` 认可的名字。
@@ -209,7 +210,7 @@ impl Stage {
 
 fn check_dict(dict: u32) -> Result<(), String> {
     if dict > MAX_DICT {
-        return Err("压缩包的字典太大，暂不支持".into());
+        return Err(tr("压缩包的字典太大，暂不支持").into());
     }
     Ok(())
 }
@@ -217,23 +218,23 @@ fn check_dict(dict: u32) -> Result<(), String> {
 /// 不认的压缩方法：说清楚是哪一种；加密单独说。
 fn refuse(id: u64) -> String {
     let name = match id {
-        method::AES => return "压缩包有密码保护，暂不支持".into(),
-        0x03 => "Delta",
+        method::AES => return tr("压缩包有密码保护，暂不支持").into(),
+        0x03 => "Delta".to_string(),
         0x04..=0x0B
         | 0x03_03_01_03
         | 0x03_03_02_05
         | 0x03_03_04_01
         | 0x03_03_05_01
         | 0x03_03_07_01
-        | 0x03_03_08_05 => "BCJ",
-        0x03_03_01_1B => "BCJ2",
-        0x03_04_01 => "PPMd",
-        0x04_01_08 => "Deflate",
-        0x04_01_09 => "Deflate64",
-        0x04_02_02 => "BZip2",
-        other => return format!("压缩包用了暂不支持的压缩方式（{other:X}）"),
+        | 0x03_03_08_05 => "BCJ".to_string(),
+        0x03_03_01_1B => "BCJ2".to_string(),
+        0x03_04_01 => "PPMd".to_string(),
+        0x04_01_08 => "Deflate".to_string(),
+        0x04_01_09 => "Deflate64".to_string(),
+        0x04_02_02 => "BZip2".to_string(),
+        other => format!("{other:X}"),
     };
-    format!("压缩包用了暂不支持的压缩方式（{name}）")
+    tr_fmt!("压缩包用了暂不支持的压缩方式（{name}）", name = name)
 }
 
 #[cfg(test)]

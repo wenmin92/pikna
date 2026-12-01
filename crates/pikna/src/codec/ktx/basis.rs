@@ -64,10 +64,22 @@ impl Container {
 
     /// 转码器的话套上容器的名字（KTX 一族的错误一律以“KTX: ”开头）。
     fn refuse(self, why: &BasisError) -> Error {
+        let why = say(why);
         match self {
             Container::Ktx2 => bad(tr_fmt!("Basis Universal：{why}", why = why)),
             Container::Basis => Error::Failed(format!("Basis: {why}")),
         }
+    }
+}
+
+/// 转码器的话，按现在的界面语言说。`vendor/basisu` 不依赖 pikna、没法自己查译文，
+/// 它的错误里带的是汉字原文（`&'static str`），在这里拿来当语言包的键。
+/// 这些原文在语言包里都得有译文，由 `migrate.py check` 把关（见它的 `EXTERNAL_KEY_FILES`）。
+fn say(error: &BasisError) -> String {
+    match error {
+        BasisError::Unsupported(what) => tr_fmt!("{what}，暂不支持", what = tr(what)),
+        BasisError::Invalid(what) => tr(what).to_string(),
+        BasisError::Inflate(why) => tr_fmt!("解压失败（{why}）", why = why),
     }
 }
 

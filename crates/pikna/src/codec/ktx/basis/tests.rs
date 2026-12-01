@@ -15,6 +15,7 @@ use super::super::{decode, is_ktx};
 use super::*;
 use crate::codec::fixture_tests::still;
 use crate::codec::{self, png, Kind};
+use crate::i18n::{with_lang, Lang};
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/basis")
@@ -285,6 +286,51 @@ fn only_the_key_frames_of_a_basis_video_can_be_shown() {
     // 不说是视频的，这一位不看
     let still_image = patched(file.clone(), flags_at, &[file[flags_at] & !2]);
     assert_eq!(pixels(&opened(&still_image)), reference("uastc").px);
+}
+
+/// 转码器的话是汉字原文，由这一侧按界面语言查译文（见 `say`）。
+#[test]
+fn the_transcoders_reasons_are_given_in_english_when_asked_to() {
+    with_lang(Lang::En, || {
+        let file = read("uastc_rgb_zstd.ktx2");
+        let model_at = u32_at(&file, 48) + 12;
+        for (model, name) in [
+            (167u8, "UASTC HDR 4x4 textures"),
+            (168, "UASTC HDR 6x6 textures"),
+            (169, "XUASTC textures"),
+        ] {
+            let why = refused(&patched(file.clone(), model_at, &[model]));
+            assert_eq!(
+                why,
+                format!("KTX: Basis Universal: {name} (not supported yet)"),
+                "{model}"
+            );
+        }
+        let basis = read("etc1s_alpha.basis");
+        assert_eq!(
+            refused(&patched(basis.clone(), 20, &[2])),
+            "Basis: .basis files with HDR, XUASTC or ASTC (not supported yet)"
+        );
+        assert_eq!(
+            refused(&patched(basis.clone(), 20, &[200])),
+            "Basis: unrecognized .basis pixel format"
+        );
+        assert_eq!(
+            refused(&patched(basis.clone(), 21, &[basis[21] | 8])),
+            "Basis: .basis files that use a global codebook (not supported yet)"
+        );
+        let video = read("uastc.basis");
+        let flags_at = u32_at(&video, 65) + 4;
+        let predicted = patched(
+            patched(video.clone(), 23, &[3]),
+            flags_at,
+            &[video[flags_at] & !2],
+        );
+        assert_eq!(
+            refused(&predicted),
+            "Basis: predicted frames of video (not supported yet)"
+        );
+    });
 }
 
 // ───────────────────────────── 坏文件 ─────────────────────────────
