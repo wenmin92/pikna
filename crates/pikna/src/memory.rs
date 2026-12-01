@@ -7,14 +7,18 @@
 //! 只在读得到可用内存的平台上检查（Windows、Linux、macOS）；读不到就当够用，和以前一样。
 //! macOS 上没有 Linux 那样现成的“可用内存”，估得宽松（见 [`macos_room`]）：拿不准时放行。
 
+use crate::i18n::{n_, tr_fmt, Msg};
+
 /// 解码并显示一张图的内存峰值，约每像素这么多字节。
 ///
 /// 实测（Windows，每种格式一张 1 亿到 2.7 亿像素的图）：5～7.3 字节每像素，其中 4 字节是最终的位图，
 /// 其余是缩放用的金字塔与解码中途的缓冲；BMP 还要另加读进内存的文件本身。取 8，略有余量。
 pub(crate) const DECODE_BYTES_PER_PIXEL: u64 = 8;
 
-/// 内存不足这类错误的开头。缓存据此不记下这次失败（见 [`is_shortage`]）。
-const SHORTAGE: &str = "内存不足";
+/// 内存不足这类错误里都有的那句话。缓存据此不记下这次失败（见 [`is_shortage`]）。
+/// 靠它认，所以凡是说“内存不足”的提示，每种语言的译文里都要带着它在那种语言里的说法
+/// （英文是 “out of memory”）：测试把关，见 `every_message_about_a_shortage_says_so_in_every_language`。
+pub(crate) const SHORTAGE: Msg = n_("内存不足");
 
 /// 环境变量：把“可用内存”压低到这么多 MiB，假装机器很紧张。测试内存不足时怎么收场用的
 /// （真把系统的内存耗尽去试，其他程序也跟着遭殃）。
@@ -40,10 +44,11 @@ pub(crate) fn ensure(need: u64, what: &str) -> Result<(), String> {
 /// [`ensure`] 的内核：可用内存由调用方给，方便测试。
 pub(crate) fn check(need: u64, available: Option<u64>, what: &str) -> Result<(), String> {
     match available {
-        Some(room) if need > room => Err(format!(
-            "{SHORTAGE}：{what}要约 {} MiB，眼下只剩约 {} MiB 可用；关掉一些程序后再试",
-            need.div_ceil(1 << 20),
-            room >> 20
+        Some(room) if need > room => Err(tr_fmt!(
+            "内存不足：{what}要约 {need} MiB，眼下只剩约 {room} MiB 可用；关掉一些程序后再试",
+            what = what,
+            need = need.div_ceil(1 << 20),
+            room = room >> 20
         )),
         _ => Ok(()),
     }
@@ -51,8 +56,10 @@ pub(crate) fn check(need: u64, available: Option<u64>, what: &str) -> Result<(),
 
 /// 这条错误说的是内存不足吗？这种失败只和当时的内存有关，不该像“文件坏了”那样记下来：
 /// 腾出内存之后再翻到这张图，应当重新试一次。
+///
+/// 不管这句话是哪种语言说的都认：缓存里存着的错误、别的进程说出的错误，语言都可能不是眼下这一种。
 pub(crate) fn is_shortage(why: &str) -> bool {
-    why.contains(SHORTAGE)
+    SHORTAGE.occurs_in(why)
 }
 
 /// 内核的内存统计里，与“还能再要多少”有关的几类页（单位：页）。
@@ -300,6 +307,8 @@ mod imp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::tests::{has_cjk, tsv_entries};
+    use crate::i18n::{lookup, with_lang, Lang};
 
     #[test]
     fn enough_room_or_no_idea_passes() {
@@ -327,6 +336,47 @@ mod tests {
         assert!(!is_shortage("图像尺寸过大"));
         assert!(!is_shortage("PNG: 数据损坏"));
         assert!(is_shortage("内存不足：x"));
+    }
+
+    #[test]
+    fn a_shortage_is_recognized_whichever_language_it_was_said_in() {
+        for lang in Lang::ALL {
+            let why = with_lang(lang, || check(3 << 30, Some(1 << 30), "x").unwrap_err());
+            assert!(is_shortage(&why), "{lang:?}：{why}");
+        }
+        with_lang(Lang::En, || {
+            let why = check(3 << 30, Some(1 << 30), "opening this 16384×16384 image").unwrap_err();
+            assert_eq!(
+                why,
+                "out of memory: opening this 16384×16384 image needs about 3072 MiB, \
+                 but only about 1024 MiB is available; close some programs and try again"
+            );
+            assert!(!has_cjk(&why), "{why}");
+        });
+        // 别的失败，哪种语言说的都不是；别处说“内存不足”的现成的话，英文里也认
+        assert!(!is_shortage("PNG: corrupt data") && !is_shortage("PNG: 数据损坏"));
+        assert!(is_shortage(
+            "killed by the system (most likely out of memory)"
+        ));
+    }
+
+    #[test]
+    fn every_message_about_a_shortage_says_so_in_every_language() {
+        let said = lookup(Lang::En, SHORTAGE.zh()).expect("“内存不足”本身要有译文");
+        let mut seen = 0;
+        for (key, value) in tsv_entries() {
+            if !key.contains(SHORTAGE.zh()) {
+                continue;
+            }
+            seen += 1;
+            for form in value.split('|') {
+                assert!(
+                    form.contains(said),
+                    "说“内存不足”的提示，译文里也要带着 {said:?}：{key:?} → {value:?}"
+                );
+            }
+        }
+        assert!(seen >= 4, "该有好几句（眼下四句，只会越来越多）：{seen}");
     }
 
     #[cfg(target_os = "macos")]

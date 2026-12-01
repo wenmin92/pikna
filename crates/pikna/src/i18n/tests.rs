@@ -28,7 +28,7 @@ pub(crate) fn has_cjk(text: &str) -> bool {
 
 /// `i18n/en.tsv` 里的各条（原文，译文）；还没翻译的（译文是空的）不算。
 /// 解析写了第二份（`build.rs` 里是第一份），两份对出同样的结果才算数。
-fn tsv_entries() -> Vec<(String, String)> {
+pub(crate) fn tsv_entries() -> Vec<(String, String)> {
     fn unescape(text: &str) -> String {
         let mut out = String::new();
         let mut chars = text.chars();
@@ -225,6 +225,23 @@ fn a_sentence_without_a_translation_falls_back_to_the_original() {
         assert_eq!(tr("语言包里肯定没有这一句"), "语言包里肯定没有这一句");
         assert_eq!(lookup(Lang::En, "语言包里肯定没有这一句"), None);
     });
+}
+
+#[test]
+fn a_phrase_is_found_in_any_language_not_just_the_current_one() {
+    let phrase = n_("内存不足");
+    for lang in Lang::ALL {
+        with_lang(lang, || {
+            assert!(phrase.occurs_in("内存不足：x"), "{lang:?}");
+            assert!(phrase.occurs_in("it said: out of memory"), "{lang:?}");
+            assert!(!phrase.occurs_in("PNG: 数据损坏"), "{lang:?}");
+            assert!(!phrase.occurs_in("PNG: corrupt data"), "{lang:?}");
+        });
+    }
+    // 没有译文的句子只认原文
+    let alone = n_("语言包里肯定没有这一句");
+    assert!(alone.occurs_in("……语言包里肯定没有这一句……"));
+    assert!(!alone.occurs_in("anything else"));
 }
 
 #[test]

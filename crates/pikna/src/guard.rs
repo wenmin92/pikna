@@ -17,6 +17,8 @@ use std::cell::{Cell, RefCell};
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::Once;
 
+use crate::i18n::{tr, tr_fmt};
+
 thread_local! {
     /// 当前线程正处在几层 [`run`] 里。
     static DEPTH: Cell<usize> = const { Cell::new(0) };
@@ -65,17 +67,27 @@ pub fn run_fallible<T>(what: &str, work: impl FnOnce() -> Result<T, String>) -> 
 }
 
 /// 把 panic 的载荷翻成给用户看的话。panic 的原因多半是英文的底层信息，附在后面供排查。
+/// `what` 是操作名（“保存”“解码”），英文是动词原形（“Save”“Decode”），整句读作“Save failed because …”。
 fn describe(what: &str, payload: &(dyn Any + Send)) -> String {
     let reason = payload
         .downcast_ref::<&str>()
         .copied()
         .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("原因不明");
-    let at = WHERE
-        .with(|w| w.borrow_mut().take())
-        .map(|at| format!("（{at}）"))
-        .unwrap_or_default();
-    format!("{what}过程中程序内部出错：{reason}{at}")
+        .unwrap_or(tr("原因不明"));
+    // 有位置就附上：两种各是一整句，不拼碎片（括号前要不要空格，各语言写法不同）
+    match WHERE.with(|w| w.borrow_mut().take()) {
+        Some(at) => tr_fmt!(
+            "{what}过程中程序内部出错：{reason}（{at}）",
+            what = what,
+            reason = reason,
+            at = at
+        ),
+        None => tr_fmt!(
+            "{what}过程中程序内部出错：{reason}",
+            what = what,
+            reason = reason
+        ),
+    }
 }
 
 /// 源文件路径缩短到有用的部分：第三方库的路径是 `…/registry/src/<索引>/<库名-版本>/src/…`，
@@ -91,6 +103,8 @@ fn short(file: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::tests::has_cjk;
+    use crate::i18n::{with_lang, Lang};
 
     #[test]
     fn a_normal_result_passes_through() {
@@ -141,6 +155,38 @@ mod tests {
         assert_eq!(run("解码", || 1), Ok(1));
         let e = run("解码", || -> u8 { panic::panic_any(1u8) }).unwrap_err();
         assert_eq!(e.matches("guard.rs").count(), 1, "{e}");
+    }
+
+    #[test]
+    fn the_message_is_said_in_the_language_asked_for() {
+        install_hook();
+        with_lang(Lang::En, || {
+            // 操作名由调用的地方给（那里的 tr() 管它的语言）；框架的句子随语言
+            let e = run("Decode", || -> u8 { panic!("boom") }).unwrap_err();
+            assert!(
+                e.starts_with("Decode failed because of an internal error: boom (")
+                    && e.contains("guard.rs:")
+                    && e.ends_with(')'),
+                "{e}"
+            );
+            let e = run("Decode", || -> u8 { panic::panic_any(1u8) }).unwrap_err();
+            assert!(
+                e.starts_with("Decode failed because of an internal error: reason unknown ("),
+                "{e}"
+            );
+            assert!(!has_cjk(&e), "{e}");
+        });
+        // 没有钩子记下位置的时候，不带括号
+        WHERE.with(|w| *w.borrow_mut() = None);
+        let said = with_lang(Lang::En, || describe("Save", &"disk on fire"));
+        assert_eq!(
+            said,
+            "Save failed because of an internal error: disk on fire"
+        );
+        assert_eq!(
+            describe("保存", &"disk on fire"),
+            "保存过程中程序内部出错：disk on fire"
+        );
     }
 
     #[test]

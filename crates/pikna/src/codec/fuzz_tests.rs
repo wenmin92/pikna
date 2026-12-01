@@ -13,9 +13,11 @@ use pikna_raster::Bitmap;
 
 #[cfg(feature = "tiff")]
 use super::exif::tiff_file::tests::photo;
-use super::{decode_hint, jpeg_with_orientation, Decoded, MAX_PIXELS};
+use super::{decode_hint, jpeg_with_orientation, Decoded, Error, MAX_PIXELS};
 use crate::encode::{self, Format, Frame, Options};
 use crate::fuzz::{self, Plan, Sample};
+use crate::i18n::tests::has_cjk;
+use crate::i18n::{with_lang, Lang};
 use crate::meta::testkit::{icc_profile, iptc_streams, photoshop_resources, xmp_packets};
 use crate::meta::Metadata;
 use crate::sheet::fuzz_tests::panel;
@@ -500,8 +502,8 @@ fn check(sample: &Sample, data: &[u8]) -> Result<(), String> {
 
 // ───────────────────────────── 测试 ─────────────────────────────
 
-#[test]
-fn bundled_samples_survive_mutation() {
+/// 随仓库带的全部样本，加上 `PIKNA_FUZZ_CORPUS` 里的真实图片。
+fn bundled_samples() -> Vec<Sample> {
     let mut samples = fixtures();
     assert!(samples.len() >= 30, "样本少得不对劲：{}", samples.len());
     #[cfg(feature = "xcf")]
@@ -521,12 +523,61 @@ fn bundled_samples_survive_mutation() {
     #[cfg(feature = "film")]
     samples.extend(film_files());
     samples.extend(real_pictures());
-    fuzz::campaign(&samples, &check);
+    samples
+}
+
+#[test]
+fn bundled_samples_survive_mutation() {
+    fuzz::campaign(&bundled_samples(), &check);
 }
 
 #[test]
 fn generated_samples_survive_mutation() {
     fuzz::campaign(&generated(), &check);
+}
+
+/// 这些格式说的话里还有汉字没迁完：ZIP 系的容器（原因来自 `archive/zip.rs` 等），
+/// 以及 Basis（`vendor/basisu` 的错误是中文常量）。迁完一批就从这里划掉一批，
+/// 划光了就把这张清单连同下面的 `if` 一起删掉。见 Issue #9。
+const NOT_YET_IN_ENGLISH: &[&str] = &[
+    "ktx2",
+    "basis",
+    "ora",
+    "kra",
+    "cdr",
+    "fig",
+    "procreate",
+    "sketch",
+    "xd",
+];
+
+/// 英文界面下，解码器说出的话（打不开的原因、随图带出的说明）里不许有汉字与中文标点。
+/// 在隔离的帮手进程里画的（SVG、PDF），拉起它时语言也交过去了，一并查。
+fn english_only(sample: &Sample, data: &[u8]) -> Result<(), String> {
+    let ext = fuzz::extension(&sample.name);
+    if ext
+        .as_deref()
+        .is_some_and(|e| NOT_YET_IN_ENGLISH.contains(&e))
+    {
+        return Ok(());
+    }
+    let said = with_lang(Lang::En, || match decode_hint(data, ext.as_deref()) {
+        Ok(decoded) => decoded.note,
+        Err(Error::Failed(why)) => Some(why),
+        Err(Error::Unrecognized) => None,
+    });
+    match said {
+        Some(text) if has_cjk(&text) => Err(format!("英文界面里出现了汉字：{text}")),
+        _ => Ok(()),
+    }
+}
+
+/// 稀疏地变异一遍（约二十五分之一）：各个解码器的各条失败路径都会走到一些，不必像上面那样挖得深。
+#[test]
+fn what_the_decoders_say_in_english_has_no_chinese_in_it() {
+    let mut samples = bundled_samples();
+    samples.extend(generated());
+    fuzz::campaign_thinned(&samples, 25, &english_only);
 }
 
 /// SVG 的词汇：XML 的记号、元素与属性、长度单位，还有容易让渲染库吃力的东西

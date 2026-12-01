@@ -51,6 +51,9 @@ pub enum Lang {
 }
 
 impl Lang {
+    /// 内置的全部语言，中文在前。
+    pub const ALL: [Lang; 2] = [Lang::Zh, Lang::En];
+
     /// 配置文件与环境变量里的写法。
     pub const fn code(self) -> &'static str {
         match self {
@@ -320,6 +323,19 @@ impl Msg {
     /// “也认中文名”这类地方用：换了界面语言，原来写下的名字照样认得。
     pub fn matches(self, text: &str) -> bool {
         self.0 == text || self.tr().eq_ignore_ascii_case(text)
+    }
+
+    /// `text` 里有没有这句话：中文原文，或任何一种语言里的译文。靠文字认一类提示（“内存不足”）
+    /// 时用它，别只认眼下的语言：存在缓存里的、别的进程说出的，语言都可能不是眼下这一种。
+    /// 前提是这一类的每条提示、每种语言的译文里都带着这句话，各类自己的测试把关。
+    pub fn occurs_in(self, text: &str) -> bool {
+        Lang::ALL.into_iter().any(|lang| {
+            match lang {
+                Lang::Zh => Some(self.0),
+                other => lookup(other, self.0),
+            }
+            .is_some_and(|said| text.contains(said))
+        })
     }
 }
 

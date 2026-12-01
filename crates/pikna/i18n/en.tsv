@@ -1844,7 +1844,7 @@ libheif 缺少解码这种图像编码的插件	libheif lacks a plugin to decode
 {problem}（{hint}；装好后要重新打开 pikna）	{problem} ({hint}; restart pikna after installing)
 无法识别的图像格式	unrecognized image format
 文件已损坏或不完整	the file is damaged or incomplete
-内存不足，无法解码这张图像	not enough memory to decode this image
+内存不足，无法解码这张图像	out of memory, so this image can’t be decoded
 HEIF: {message}（错误 {code}.{subcode}）	HEIF: {message} (error {code}.{subcode})
 文件里没有主图像	the file has no primary image
 解码没有产生图像	decoding produced no image
@@ -1882,7 +1882,7 @@ HEIF: {message}（错误 {code}.{subcode}）	HEIF: {message} (error {code}.{subc
 读不到要处理的数据：{e}	can’t read the data to process: {e}
 不认识的活：{job}	unrecognized job: {job}
 收到的数据缺了页码	the received data lacks a page number
-渲染	rendering
+渲染	Render	操作名，用在“程序内部出错”的提示里
 无法创建渲染线程：{e}	can’t create the render thread: {e}
 渲染线程意外结束	the render thread ended unexpectedly
 JPEG 2000 文件已损坏：声称有 {tiles} 个瓦片，这点数据装不下	the JPEG 2000 file is damaged: it claims {tiles} tiles, but there isn’t enough data for that
@@ -2210,3 +2210,6 @@ TrueColor 的图没有颜色掩码	the TrueColor image has no color masks
 图块太多	too many tiles
 位置超出了文件	a position lies beyond the end of the file
 指针太大	a pointer value is too large
+{what}过程中程序内部出错：{reason}（{at}）	{what} failed because of an internal error: {reason} ({at})	{what} 是操作名，英文是动词原形（Save、Decode），整句读作 “Save failed because …”
+{what}过程中程序内部出错：{reason}	{what} failed because of an internal error: {reason}	同上，没有记下出错的位置时用
+内存不足：{what}要约 {need} MiB，眼下只剩约 {room} MiB 可用；关掉一些程序后再试	out of memory: {what} needs about {need} MiB, but only about {room} MiB is available; close some programs and try again	{what} 是名词性的短语（“opening this image”“this edit”）；凡说“内存不足”的提示，译文里都要带着 “out of memory”（memory::is_shortage 靠它认）
