@@ -17,6 +17,7 @@ use memmap2::Mmap;
 
 use super::canvas::Canvas;
 use crate::i18n::{lang, Lang};
+use crate::ocr::layout::is_cjk;
 
 enum Slot {
     Pending(PathBuf, u32),
@@ -303,26 +304,100 @@ fn candidates() -> Vec<(PathBuf, u32)> {
     ordered(cjk, latin)
 }
 
+/// 不能落在行首的字：逗号、句号、右括号、右引号之类（排版里叫“避头”）。
+fn not_at_start(c: char) -> bool {
+    matches!(
+        c,
+        '，' | '。'
+            | '、'
+            | '；'
+            | '：'
+            | '！'
+            | '？'
+            | '）'
+            | '】'
+            | '》'
+            | '」'
+            | '』'
+            | '”'
+            | '’'
+            | '…'
+    )
+}
+
+/// 不能留在行尾的字：左括号、左引号之类（“避尾”）。
+fn not_at_end(c: char) -> bool {
+    matches!(c, '（' | '【' | '《' | '「' | '『' | '“' | '‘')
+}
+
+/// 一行里最近一处能断的地方：空格之后，或汉字（含假名、全角标点）之后，返回后面那段的起点（字节位置）。
+fn last_break(line: &str) -> Option<usize> {
+    line.char_indices()
+        .filter(|&(_, c)| c == ' ' || is_cjk(c))
+        .map(|(i, c)| i + c.len_utf8())
+        .next_back()
+}
+
+/// 在 `line` 的 `at` 处断开（后面的字挪到下一行）合不合避头避尾的规矩。
+/// `ch` 是溢出的那个字：`at` 在行尾时，它就是下一行的头一个字。
+fn good_break(line: &str, at: usize, ch: char) -> bool {
+    let next = line[at..].chars().next().unwrap_or(ch);
+    let prev = line[..at].chars().next_back();
+    !(not_at_start(next) || prev.is_some_and(not_at_end))
+}
+
+/// 断点 `at` 不合避头避尾的规矩时，往前找最近的、本来就能断（空格之后、汉字旁边）又合规的断点；
+/// 至少给这一行留一个字，找不到就不动（英文词绝不为这个再被拦腰断开）。
+/// 这是中文的排版规矩：这一行和溢出的字里都没有汉字的话（英文、俄文……），一律不管，断法和从前一样。
+fn settle(line: &str, at: usize, ch: char) -> usize {
+    if !(is_cjk(ch) || line.chars().any(is_cjk)) || good_break(line, at, ch) {
+        return at;
+    }
+    line[..at]
+        .char_indices()
+        .rev()
+        .find(|&(i, p)| {
+            let prev = line[..i].chars().next_back();
+            i > 0
+                && (is_cjk(p) || prev.is_some_and(|c| c == ' ' || is_cjk(c)))
+                && good_break(line, i, ch)
+        })
+        .map_or(at, |(i, _)| i)
+}
+
 /// 折行的纯逻辑：`adv` 给出字符的像素宽度。
+///
+/// 能断的地方：空格处（空格本身不留），以及汉字（含假名、全角标点，见 [`is_cjk`]）的前后——汉字之间
+/// 本来就不写空格，不必等到空格才断。放不下一个字时：
+/// - 它是汉字，或者行尾是汉字、空格：断在它前面；
+/// - 否则它落在一个英文词中间：退到最近的断点（空格之后，或汉字之后），整个词挪到下一行；
+///   这一行里一处断点也没有，才把词拦腰断开；
+/// - 断点要合乎避头避尾（逗号句号不落行首，左括号左引号不留行尾，见 [`settle`]）。
 pub(super) fn wrap_lines(s: &str, max_w: i32, adv: &mut impl FnMut(char) -> i32) -> Vec<String> {
     let mut out = Vec::new();
     for para in s.split('\n') {
         let mut line = String::new();
         let mut line_w = 0;
-        // 行内最近一个空格的字节位置
-        let mut space_at: Option<usize> = None;
+        // 行内最近一处能断的地方（见 [`last_break`]）
+        let mut soft: Option<usize> = None;
         for ch in para.chars().filter(|c| *c != '\r') {
             let w = adv(ch);
             if line_w + w > max_w && !line.is_empty() {
                 if ch == ' ' {
                     out.push(std::mem::take(&mut line).trim_end().to_owned());
                     line_w = 0;
-                    space_at = None;
+                    soft = None;
                     continue;
                 }
-                match space_at.take() {
+                let edge = is_cjk(ch)
+                    || line
+                        .chars()
+                        .next_back()
+                        .is_some_and(|c| c == ' ' || is_cjk(c));
+                match if edge { Some(line.len()) } else { soft } {
                     Some(at) => {
-                        let rest = line[at + 1..].to_owned();
+                        let at = settle(&line, at, ch);
+                        let rest = line[at..].to_owned();
                         line.truncate(at);
                         out.push(line.trim_end().to_owned());
                         line = rest;
@@ -333,16 +408,17 @@ pub(super) fn wrap_lines(s: &str, max_w: i32, adv: &mut impl FnMut(char) -> i32)
                         line_w = 0;
                     }
                 }
+                soft = last_break(&line);
             }
             if ch == ' ' && line.is_empty() && !out.is_empty() && line_w == 0 {
                 // 折行后行首的空格不要
                 continue;
             }
-            if ch == ' ' {
-                space_at = Some(line.len());
-            }
             line.push(ch);
             line_w += w;
+            if ch == ' ' || is_cjk(ch) {
+                soft = Some(line.len());
+            }
         }
         out.push(line);
     }
@@ -439,6 +515,84 @@ mod tests {
                     w <= max_w || l.chars().count() == 1,
                     "{l:?} 宽 {w} > {max_w}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn wrap_does_not_back_up_to_a_space_in_front_of_cjk() {
+        // 汉字之间随时能断：英文词后面那个空格不是整串汉字的断点
+        // （从前退到那个空格，上一行就只剩一个“EXIF”）
+        let lines = wrap_lines("EXIF 是拍摄时间", 100, &mut mono);
+        assert_eq!(lines, vec!["EXIF 是拍", "摄时间"]);
+        // 汉字之后接着英文：英文词放不下，整个挪下去，不拦腰断
+        let lines = wrap_lines("中文中文abcdef", 100, &mut mono);
+        assert_eq!(lines, vec!["中文中文", "abcdef"]);
+        // 没有汉字、没有空格的长串（网址之类）照旧只能拦腰断
+        let lines = wrap_lines("abcdefghijklmno", 100, &mut mono);
+        assert_eq!(lines, vec!["abcdefghij", "klmno"]);
+    }
+
+    #[test]
+    fn wrap_keeps_closing_marks_off_the_start_and_opening_marks_off_the_end() {
+        // 逗号不落行首：把前一个字带下去
+        let lines = wrap_lines("你好吗，我很好", 60, &mut mono);
+        assert_eq!(lines, vec!["你好", "吗，我", "很好"]);
+        // 左引号不留行尾，右引号不落行首：整个“好”带下去
+        let lines = wrap_lines("他说“好”吧", 80, &mut mono);
+        assert_eq!(lines, vec!["他说", "“好”吧"]);
+        // 连着几个收尾标点也一样
+        let lines = wrap_lines("他说好。”然后走了", 80, &mut mono);
+        assert_eq!(lines, vec!["他说", "好。”然", "后走了"]);
+        // 收尾标点前面是英文词：整个词带下去，不把它拦腰断开
+        let lines = wrap_lines("拍摄 EXIF）好", 100, &mut mono);
+        assert_eq!(lines, vec!["拍摄", "EXIF）好"]);
+        // 左括号后面接英文词，词放不下要挪下去：括号跟着词一起下去
+        let lines = wrap_lines("拍摄（EXIFABC信息", 100, &mut mono);
+        assert_eq!(lines, vec!["拍摄", "（EXIFABC", "信息"]);
+        // 一行里再没有别的断点（整行是一个长词）：不为避头把词再断一次
+        let lines = wrap_lines("abcdefghij）", 100, &mut mono);
+        assert_eq!(lines, vec!["abcdefghij", "）"]);
+    }
+
+    #[test]
+    fn wrap_leaves_text_without_cjk_as_it_was() {
+        // 英文里词首的弯撇号（’tis）、孤零零的省略号照旧只按空格断，避头避尾是中文的规矩
+        let lines = wrap_lines("bb aaaa ’tis", 90, &mut mono);
+        assert_eq!(lines, vec!["bb aaaa", "’tis"]);
+        let lines = wrap_lines("bb aaaa … ccc", 80, &mut mono);
+        assert_eq!(lines, vec!["bb aaaa", "… ccc"]);
+        // 俄文等别的文字同样只在空格处断
+        let lines = wrap_lines("да нет может быть", 120, &mut mono);
+        assert_eq!(lines, vec!["да нет", "может", "быть"]);
+    }
+
+    #[test]
+    fn wrap_never_loses_characters_in_chinese_either() {
+        let src = "拍摄时间、相机、位置等信息（EXIF）；不勾就都不带，文件更小也更隐私。\
+                   他说“好”吧……The quick brown fox 跳过 the lazy dog，一二三四五六七八九十 0123456789";
+        for max_w in [40, 60, 90, 160, 400] {
+            let lines = wrap_lines(src, max_w, &mut mono);
+            let strip = |s: &str| s.chars().filter(|c| *c != ' ').collect::<String>();
+            assert_eq!(strip(&lines.concat()), strip(src), "max_w = {max_w}");
+            for l in &lines {
+                let w: i32 = l.chars().map(mono).sum();
+                assert!(
+                    w <= max_w || l.chars().count() == 1,
+                    "{l:?} 宽 {w} > {max_w}（max_w = {max_w}）"
+                );
+                // 行首不是收尾标点、行尾不是开头标点。太窄的时候一行只放得下“（EXIF）”这么一小串，
+                // 前面再没有别的断点，只好认了，所以只在够宽（每行至少八个汉字）时要求
+                if max_w >= 160 {
+                    assert!(
+                        l.chars().next().is_none_or(|c| !not_at_start(c)),
+                        "行首是收尾标点：{l:?}，全部 {lines:?}"
+                    );
+                    assert!(
+                        l.chars().next_back().is_none_or(|c| !not_at_end(c)),
+                        "行尾是开头标点：{l:?}，全部 {lines:?}"
+                    );
+                }
             }
         }
     }
