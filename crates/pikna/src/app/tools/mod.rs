@@ -716,7 +716,6 @@ impl Tool {
     }
 }
 
-/// 窗口系统的按键换成表单认得的按键；表单用不到的键返回 `None`。
 /// 重采样算法在“算法”选项里的名字（缩放、旋转、透视共用）。
 fn filter_label(filter: Filter) -> &'static str {
     match filter {
@@ -727,6 +726,7 @@ fn filter_label(filter: Filter) -> &'static str {
     }
 }
 
+/// 窗口系统的按键换成表单认得的按键；表单用不到的键返回 `None`。
 pub(super) fn form_key(key: &Key) -> Option<form::Key> {
     Some(match key {
         Key::Named(named) => match named {
