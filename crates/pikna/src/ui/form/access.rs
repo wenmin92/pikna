@@ -1,0 +1,288 @@
+//! 表单的取值与改值：工具读各字段现在的值、改字段的内容与状态（启用、隐藏、预留行数……）都从这里走。
+
+use super::*;
+
+impl Form {
+    pub fn slider(&self, i: usize) -> f64 {
+        match self.fields.get(i) {
+            Some(Field::Slider(s)) => s.value,
+            _ => 0.0,
+        }
+    }
+
+    pub fn number(&self, i: usize) -> i64 {
+        match self.fields.get(i) {
+            Some(Field::Number(n)) => n.value,
+            _ => 0,
+        }
+    }
+
+    pub fn selected(&self, i: usize) -> usize {
+        match self.fields.get(i) {
+            Some(Field::Choice(c)) => c.selected,
+            Some(Field::List(l)) => l.selected,
+            _ => 0,
+        }
+    }
+
+    pub fn checked(&self, i: usize) -> bool {
+        matches!(self.fields.get(i), Some(Field::Check(c)) if c.on)
+    }
+
+    /// 文字框里现在的文字。
+    pub fn input(&self, i: usize) -> &str {
+        match self.fields.get(i) {
+            Some(Field::Input(t)) => t.text(),
+            _ => "",
+        }
+    }
+
+    pub fn set_slider(&mut self, i: usize, v: f64) {
+        if let Some(Field::Slider(s)) = self.fields.get_mut(i) {
+            s.value = s.snap(v);
+        }
+    }
+
+    pub fn set_number(&mut self, i: usize, v: i64) {
+        if let Some(Field::Number(n)) = self.fields.get_mut(i) {
+            n.value = v.clamp(n.min, n.max);
+            n.edit = None;
+        }
+    }
+
+    pub fn set_selected(&mut self, i: usize, k: usize) {
+        match self.fields.get_mut(i) {
+            Some(Field::Choice(c)) => c.selected = k.min(c.options.len().saturating_sub(1)),
+            Some(Field::List(l)) => {
+                l.selected = l.nearest(k);
+                l.reveal();
+            }
+            _ => {}
+        }
+    }
+
+    /// 换掉列表的内容（比如某一项右边的补充文字变了）：选中项与露出的位置尽量不动
+    /// （选中项落在标题行上，就挪到最近的一项）。
+    pub fn set_items(&mut self, i: usize, items: Vec<Item>) {
+        let Some(Field::List(l)) = self.fields.get_mut(i) else {
+            return;
+        };
+        l.selected = l.selected.min(items.len().saturating_sub(1));
+        l.items = items;
+        l.selected = l.nearest(l.selected);
+        l.reveal();
+        // 项目数变了，列表占的行数可能跟着变，面板的高度也就变了
+        let (w, h, em) = self.last_layout;
+        self.layout(w, h, em);
+    }
+
+    /// 键盘焦点所在的字段。
+    pub fn focused(&self) -> Option<usize> {
+        self.focus.map(|f| f.field)
+    }
+
+    /// 键盘焦点正落在哪个按钮上（按钮的编号）；不在按钮上是 `None`。
+    #[cfg(test)]
+    pub fn focused_button(&self) -> Option<&'static str> {
+        let f = self.focus?;
+        match self.fields.get(f.field)? {
+            Field::Buttons(bs) => bs.get(f.sub).map(|b| b.id),
+            _ => None,
+        }
+    }
+
+    /// 把键盘焦点放到第 `i` 个字段上（换了一套内容之后接着在原来的地方操作）；
+    /// 它不是个能停的地方（说明文字、停用的字段）就不动。
+    pub fn focus_on(&mut self, i: usize) {
+        if let Some(stop) = self.stops().into_iter().find(|f| f.field == i) {
+            self.focus = Some(stop);
+        }
+    }
+
+    pub fn set_checked(&mut self, i: usize, on: bool) {
+        if let Some(Field::Check(c)) = self.fields.get_mut(i) {
+            c.on = on;
+        }
+    }
+
+    /// 把第 `i` 个字段整个换成 `field`（换了一项设置，编辑区从开关变成输入框）；
+    /// 别的字段、列表滚动的位置都不动。
+    pub fn set_field(&mut self, i: usize, field: Field) {
+        let Some(slot) = self.fields.get_mut(i) else {
+            return;
+        };
+        *slot = field;
+        // 悬停在被换掉的字段上：旧的部件编号对新字段未必有意义
+        if self.hover.is_some_and(|h| h.field == i) {
+            self.hover = None;
+        }
+        self.fix_focus();
+        let (w, h, em) = self.last_layout;
+        self.layout(w, h, em);
+    }
+
+    pub fn set_text(&mut self, i: usize, s: &str) {
+        match self.fields.get_mut(i) {
+            Some(Field::Text(t) | Field::Lead(t)) => *t = s.into(),
+            Some(Field::Check(c)) => c.label = s.into(),
+            Some(Field::Progress(p)) => p.label = s.into(),
+            Some(Field::Input(t)) => t.set(s),
+            _ => {}
+        }
+    }
+
+    /// 选中文字框里第 `lo` 到第 `hi` 个字符（含头不含尾）：接着键入就是换掉它们。
+    pub fn select_range(&mut self, i: usize, lo: usize, hi: usize) {
+        if let Some(Field::Input(t)) = self.fields.get_mut(i) {
+            t.select(lo, hi);
+        }
+    }
+
+    pub fn set_progress(&mut self, i: usize, frac: f32) {
+        if let Some(Field::Progress(p)) = self.fields.get_mut(i) {
+            p.frac = frac.clamp(0.0, 1.0);
+        }
+    }
+
+    pub fn set_enabled(&mut self, id: &str, enabled: bool) {
+        for f in &mut self.fields {
+            if let Field::Buttons(bs) = f {
+                for b in bs.iter_mut().filter(|b| b.id == id) {
+                    b.enabled = enabled;
+                }
+            }
+        }
+        self.fix_focus();
+    }
+
+    /// 停用或启用整个第 `i` 个字段（滑块、数字框、选项、复选框……）：停用的字段画得发灰，
+    /// 点它、滚轮、键盘都不起作用，Tab 也跳过它。按钮用 [`Form::set_enabled`] 按编号来。
+    pub fn set_field_enabled(&mut self, i: usize, enabled: bool) {
+        self.off.retain(|&k| k != i);
+        if !enabled && i < self.fields.len() {
+            self.off.push(i);
+        }
+        self.fix_focus();
+    }
+
+    /// 第 `i` 个字段是不是隐藏着（见 [`Form::set_field_hidden`]）。
+    pub fn is_hidden(&self, i: usize) -> bool {
+        self.hidden.contains(&i)
+    }
+
+    /// 隐藏或显示整个第 `i` 个字段：隐藏的字段不占地方、不画、点不到，Tab 也跳过它；
+    /// 它的值照旧留着，取值与改值都照常。面板随之变高变矮。
+    ///
+    /// 同 [`Form::set_field_enabled`] 分工：选项这会儿用不上、但让人看得出它在（过会儿选了别的就有用）的，停用；
+    /// 选项同眼下的选择压根无关的（选了存成 PNG，“JPG 质量”就与它无关），隐藏，别占着地方、也别让人纳闷为什么灰着。
+    ///
+    /// 面板变高变矮时左上角留在原处，不按窗口重新居中：点着的那一行（比如选格式的那一排）才不会随之跳走。
+    /// 刚建好、还没按窗口排过版时没有“原处”可言，照常排。
+    pub fn set_field_hidden(&mut self, i: usize, hidden: bool) {
+        if i >= self.fields.len() || self.hidden.contains(&i) == hidden {
+            return;
+        }
+        if self.moved.is_none()
+            && self.column.is_none()
+            && self.dock.is_none()
+            && self.last_layout.0 > 0
+        {
+            self.moved = Some((self.panel.x, self.panel.y));
+        }
+        if hidden {
+            self.hidden.push(i);
+        } else {
+            self.hidden.retain(|&k| k != i);
+        }
+        self.fix_focus();
+        self.relayout();
+    }
+
+    /// 键盘焦点落在刚被停用的东西上：按刚出现时的规矩（[`Form::initial_focus`]）重新落位。
+    fn fix_focus(&mut self) {
+        if self.focus.is_some_and(|f| !self.stops().contains(&f)) {
+            self.focus = self.initial_focus();
+        }
+    }
+
+    /// 面板刚出现时键盘焦点的落点：第一个能编辑的控件；整个面板只剩按钮时落在主按钮上；
+    /// 连主按钮都没有就先不落——免得一下 Enter 就按中“取消转换”之类的按钮。
+    pub(super) fn initial_focus(&self) -> Option<Focus> {
+        let stops = self.stops();
+        let is_button = |f: &Focus| matches!(self.fields[f.field], Field::Buttons(_));
+        let is_primary = |f: &Focus| matches!(&self.fields[f.field], Field::Buttons(bs) if bs[f.sub].role == Role::Primary);
+        stops
+            .iter()
+            .copied()
+            .find(|f| !is_button(f))
+            .or_else(|| stops.iter().copied().find(is_primary))
+    }
+
+    /// 读某个字段（只有测试要核对面板里的内容）。
+    #[cfg(test)]
+    pub fn field(&self, i: usize) -> Option<&Field> {
+        self.fields.get(i)
+    }
+
+    /// 面板的标题（只有测试要核对）。
+    #[cfg(test)]
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    /// 面板上所有的文字（标题与各字段）连成一个串（只有测试要核对：英文界面里有没有漏网的汉字）。
+    #[cfg(test)]
+    pub fn dump(&self) -> String {
+        let mut out = format!("{}\n", self.title);
+        for field in &self.fields {
+            out.push_str(&format!("{field:?}\n"));
+        }
+        out
+    }
+
+    /// 行首标签那一列里放文字的宽度，像素（只有测试要核对：标签有没有被省略）。
+    #[cfg(test)]
+    pub fn label_room(&self) -> i32 {
+        self.m.label_room()
+    }
+
+    /// 排布实际用的字号，像素。紧凑排布的比传给 [`Form::layout`] 的小一点（只有测试要核对）。
+    #[cfg(test)]
+    pub fn em(&self) -> i32 {
+        self.m.em
+    }
+
+    /// 第 `i` 个字段是不是启用着（没停用；隐藏与否另算，见 [`Form::is_hidden`]）。
+    pub fn field_enabled(&self, i: usize) -> bool {
+        !self.off.contains(&i)
+    }
+
+    /// 指针眼下压着第几个字段：只看位置，停用的、没有悬停高亮的（说明文字、空隙）也算；
+    /// 隐藏的字段高是 0，压不着。指针不在面板里是 `None`。工具据此在说明区里讲指针指着的那一项
+    /// ——灰着的选项最需要讲一讲为什么灰。
+    pub fn pointed(&self) -> Option<usize> {
+        self.pointed
+    }
+
+    /// 第 `i` 个字段（说明文字）至少占 `lines` 行高：文字再短也留够，面板的高度才不会随文字的长短跳；
+    /// 写长了超出的话照常撑高，不会截掉。给“指到哪一项就在这里说明哪一项”的说明区用。
+    pub fn reserve_lines(&mut self, i: usize, lines: usize) {
+        if i >= self.fields.len() {
+            return;
+        }
+        match self.reserved.iter_mut().find(|(k, _)| *k == i) {
+            Some(slot) => slot.1 = lines,
+            None => self.reserved.push((i, lines)),
+        }
+        self.relayout();
+    }
+
+    /// 按钮 `id` 是不是启用着（只有测试要核对）；没有这个按钮为 `None`。
+    #[cfg(test)]
+    pub fn button_enabled(&self, id: &str) -> Option<bool> {
+        self.fields.iter().find_map(|f| match f {
+            Field::Buttons(bs) => bs.iter().find(|b| b.id == id).map(|b| b.enabled),
+            _ => None,
+        })
+    }
+}
