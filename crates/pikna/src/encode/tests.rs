@@ -1,0 +1,621 @@
+use super::*;
+use crate::codec;
+
+/// 平滑渐变加几块纯色，带可选的透明度：既像照片又有硬边。
+fn sample(w: usize, h: usize, alpha: bool) -> Bitmap {
+    let mut rgba = Vec::with_capacity(w * h * 4);
+    for y in 0..h {
+        for x in 0..w {
+            let (mut r, mut g, mut b) = (
+                (x * 255 / w.max(1)) as u8,
+                (y * 255 / h.max(1)) as u8,
+                ((x + y) * 255 / (w + h).max(1)) as u8,
+            );
+            if (x / 8 + y / 8) % 5 == 0 {
+                (r, g, b) = (250, 30, 30);
+            }
+            let a = if alpha {
+                (255 - (x * 255 / w.max(1))) as u8
+            } else {
+                255
+            };
+            rgba.extend_from_slice(&[r, g, b, a]);
+        }
+    }
+    Bitmap::from_rgba8(w, h, &rgba)
+}
+
+/// 逐段走过 JPEG，读出帧头（SOF0）里的颜色分量数。
+fn component_count(jpeg: &[u8]) -> u8 {
+    let mut i = 2;
+    while i + 4 <= jpeg.len() {
+        assert_eq!(jpeg[i], 0xFF, "段起点应是标记");
+        let marker = jpeg[i + 1];
+        let len = u16::from_be_bytes([jpeg[i + 2], jpeg[i + 3]]) as usize;
+        if marker == 0xC0 {
+            // 段长度之后依次是：精度 1 字节、高 2、宽 2，然后才是分量数
+            return jpeg[i + 4 + 5];
+        }
+        i += 2 + len;
+    }
+    panic!("没有找到 SOF0");
+}
+
+/// 每个像素颜色都不同的不透明图（逼编码器走真彩色路径，而不是索引色）。
+fn distinct(w: usize, h: usize) -> Bitmap {
+    assert!(w * h > 256);
+    let px = (0..w * h)
+        .map(|i| 0xFF00_0000 | (i as u32).wrapping_mul(0x0001_0203) & 0x00FF_FFFF)
+        .collect();
+    Bitmap::from_argb(w, h, px, true)
+}
+
+fn still(bmp: &Bitmap) -> Vec<Frame<'_>> {
+    vec![Frame {
+        bmp,
+        delay: Duration::ZERO,
+    }]
+}
+
+fn roundtrip(bmp: &Bitmap, format: Format, opts: &Options) -> Bitmap {
+    let bytes = encode(&still(bmp), format, opts).unwrap();
+    let name = format!("x.{}", format.exts()[0]);
+    let d = codec::load_bytes(&bytes, &name).unwrap_or_else(|e| panic!("{format:?}: {e}"));
+    assert_eq!(d.frames.len(), 1);
+    d.frames.into_iter().next().unwrap().bmp
+}
+
+fn assert_same(a: &Bitmap, b: &Bitmap, what: &str) {
+    assert_eq!((a.w, a.h), (b.w, b.h), "{what}: 尺寸");
+    assert_eq!(a.px, b.px, "{what}: 像素");
+}
+
+#[test]
+fn png_is_lossless_for_every_representation() {
+    let o = Options::default();
+    // RGBA、RGB
+    for alpha in [true, false] {
+        let b = sample(70, 41, alpha);
+        assert_same(&b, &roundtrip(&b, Format::Png, &o), "photo-like");
+    }
+    // 灰度
+    let g = Bitmap::from_gray8(5, 3, &(0..15).map(|i| i * 17).collect::<Vec<u8>>());
+    assert_same(&g, &roundtrip(&g, Format::Png, &o), "gray");
+    // 索引色（含半透明）
+    let px: Vec<u32> = (0..64u32)
+        .map(|i| match i % 4 {
+            0 => 0xFF_FF0000,
+            1 => 0xFF_00FF00,
+            2 => 0,
+            _ => 0x80_400000,
+        })
+        .collect();
+    let ix = Bitmap::from_argb(8, 8, px, false);
+    assert_same(&ix, &roundtrip(&ix, Format::Png, &o), "indexed");
+}
+
+#[test]
+fn indexed_png_is_much_smaller_than_truecolor() {
+    let px: Vec<u32> = (0..128 * 128u32)
+        .map(|i| {
+            if (i / 7) % 3 == 0 {
+                0xFF_FFFFFF
+            } else {
+                0xFF_204080
+            }
+        })
+        .collect();
+    let b = Bitmap::from_argb(128, 128, px, true);
+    let bytes = encode(&still(&b), Format::Png, &Options::default()).unwrap();
+    assert!(bytes.len() < 128 * 128 / 2, "{}", bytes.len());
+}
+
+fn jpeg_at(quality: u8) -> Options {
+    Options {
+        jpeg_quality: quality,
+        ..Options::default()
+    }
+}
+
+/// 两张同样大小的图，平均每个颜色分量差多少（0..=255）。
+fn mean_error(a: &Bitmap, b: &Bitmap) -> f64 {
+    assert_eq!((a.w, a.h), (b.w, b.h), "尺寸");
+    let total: u64 =
+        a.px.iter()
+            .zip(&b.px)
+            .map(|(&p, &q)| {
+                [16, 8, 0]
+                    .iter()
+                    .map(|&s| (((p >> s) & 0xFF) as i64 - ((q >> s) & 0xFF) as i64).unsigned_abs())
+                    .sum::<u64>()
+            })
+            .sum();
+    total as f64 / (a.px.len() * 3) as f64
+}
+
+/// 逐段走过 JPEG，返回每一段扫描（SOS）里的分量数。
+fn scans(jpeg: &[u8]) -> Vec<u8> {
+    let mut found = Vec::new();
+    let mut i = 2;
+    while i + 4 <= jpeg.len() {
+        assert_eq!(jpeg[i], 0xFF, "段起点应是标记（位置 {i}）");
+        let marker = jpeg[i + 1];
+        if marker == 0xD9 {
+            break;
+        }
+        let len = u16::from_be_bytes([jpeg[i + 2], jpeg[i + 3]]) as usize;
+        i += 2 + len;
+        if marker == 0xDA {
+            found.push(jpeg[i - len + 2]);
+            // 跳过熵编码的数据：一直到下一个既不是 FF00（填充）也不是 RSTn 的标记
+            while i + 1 < jpeg.len() {
+                let (a, b) = (jpeg[i], jpeg[i + 1]);
+                if a == 0xFF && b != 0 && !(0xD0..=0xD7).contains(&b) {
+                    break;
+                }
+                i += 1;
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn jpeg_stays_close_and_quality_changes_size() {
+    let b = sample(96, 64, false);
+    let big = encode(&still(&b), Format::Jpeg, &jpeg_at(95)).unwrap();
+    let small = encode(&still(&b), Format::Jpeg, &jpeg_at(20)).unwrap();
+    assert!(small.len() < big.len(), "{} vs {}", small.len(), big.len());
+    let back = roundtrip(&b, Format::Jpeg, &jpeg_at(95));
+    assert_eq!((back.w, back.h), (96, 64));
+    assert!(back.opaque);
+    // 高质量下平均误差很小
+    let mean = mean_error(&b, &back);
+    assert!(mean < 4.0, "平均误差 {mean}");
+}
+
+#[test]
+fn jpeg_is_written_as_one_interleaved_scan() {
+    // 每个分量各占一段扫描的“非交错”写法合乎规范，却有不少解码器读不对
+    // （包括本程序用的那个：宽度不是 16 的倍数的 4:2:0 图会出满屏绿色条纹），
+    // 所以只写人人都认的交错单扫描
+    for (w, h) in [(96, 64), (97, 61)] {
+        for q in [20, 95] {
+            let bytes = encode(&still(&sample(w, h, false)), Format::Jpeg, &jpeg_at(q)).unwrap();
+            assert_eq!(scans(&bytes), vec![3], "{w}×{h} 质量 {q}");
+        }
+    }
+    let gray = Bitmap::from_gray8(
+        33,
+        17,
+        &(0..33 * 17).map(|i| (i % 251) as u8).collect::<Vec<u8>>(),
+    );
+    let bytes = encode(&still(&gray), Format::Jpeg, &jpeg_at(50)).unwrap();
+    assert_eq!(scans(&bytes), vec![1]);
+}
+
+#[test]
+fn jpeg_decodes_back_faithfully_at_every_quality_and_awkward_size() {
+    // 宽高不是 16 的整数倍时，色度子采样（质量低于 90 就会用）的块排布最容易出错
+    for (w, h) in [
+        (97, 61),
+        (33, 17),
+        (16, 16),
+        (17, 1),
+        (1, 17),
+        (130, 9),
+        (200, 120),
+    ] {
+        let b = sample(w, h, false);
+        for (q, limit) in [(10, 30.0), (50, 14.0), (75, 10.0), (95, 6.0)] {
+            let back = roundtrip(&b, Format::Jpeg, &jpeg_at(q));
+            let mean = mean_error(&b, &back);
+            assert!(mean < limit, "{w}×{h} 质量 {q}：平均误差 {mean}");
+        }
+    }
+}
+
+#[test]
+fn optimized_huffman_tables_change_only_the_file_size() {
+    // 优化表只换了熵编码这一层：量化后的系数一模一样，两份文件解出来必须逐像素相同。
+    // 子采样（质量低于 90）、4:4:4、灰度，加上宽高不是 MCU 整数倍的各种尺寸，都要走一遍
+    let gray = |w: usize, h: usize| {
+        Bitmap::from_gray8(
+            w,
+            h,
+            &(0..w * h)
+                .map(|i| ((i % w) * 3 + (i / w) * 5) as u8)
+                .collect::<Vec<u8>>(),
+        )
+    };
+    let mut pictures = vec![gray(33, 17), gray(8, 8)];
+    for (w, h) in [(97, 61), (16, 16), (17, 1), (1, 17), (130, 9), (200, 120)] {
+        pictures.push(sample(w, h, false));
+    }
+    let load = |bytes: &[u8]| {
+        let picture = codec::load_bytes(bytes, "x.jpg").unwrap();
+        picture.frames.into_iter().next().unwrap().bmp
+    };
+    let qualities = [5, 50, 89, 90, 100];
+    let mut smaller = 0;
+    for b in &pictures {
+        for q in qualities {
+            let opts = jpeg_at(q);
+            let optimized = encode(&still(b), Format::Jpeg, &opts).unwrap();
+            let standard = jpeg::encode_with_standard_tables(b, &opts).unwrap();
+            let what = format!("{}×{} 质量 {q}", b.w, b.h);
+            assert_eq!(scans(&optimized), scans(&standard), "{what}：扫描结构");
+            assert_same(&load(&optimized), &load(&standard), &what);
+            smaller += usize::from(optimized.len() < standard.len());
+        }
+    }
+    // 表按图像做，省下体积才是做这件事的理由（极小的图里 DHT 段本身占大头，不强求每份都变小）
+    let total = pictures.len() * qualities.len();
+    assert!(
+        smaller * 4 >= total * 3,
+        "{total} 份里只有 {smaller} 份变小了"
+    );
+}
+
+#[test]
+fn optimized_huffman_tables_pay_off_on_a_photo_like_picture() {
+    let b = sample(400, 300, false);
+    for q in [30, 60, 85] {
+        let opts = jpeg_at(q);
+        let optimized = encode(&still(&b), Format::Jpeg, &opts).unwrap();
+        let standard = jpeg::encode_with_standard_tables(&b, &opts).unwrap();
+        assert!(
+            optimized.len() * 100 < standard.len() * 98,
+            "质量 {q}：优化后 {} 字节，标准表 {} 字节",
+            optimized.len(),
+            standard.len()
+        );
+    }
+}
+
+#[test]
+fn jpeg_flattens_transparency_onto_the_background() {
+    let b = Bitmap::from_rgba8(16, 16, &[0u8; 16 * 16 * 4]);
+    for (bg, want) in [(0xFFFFFF, 255u32), (0x000000, 0)] {
+        let o = Options {
+            background: bg,
+            ..Options::default()
+        };
+        let back = roundtrip(&b, Format::Jpeg, &o);
+        let c = (back.px[0] >> 8) & 0xFF;
+        assert!(c.abs_diff(want) <= 3, "背景 {bg:06X} 得到 {c}");
+    }
+}
+
+#[test]
+fn jpeg_gray_is_single_channel() {
+    let g = Bitmap::from_gray8(
+        32,
+        32,
+        &(0..1024).map(|i| (i % 251) as u8).collect::<Vec<u8>>(),
+    );
+    let bytes = encode(&still(&g), Format::Jpeg, &Options::default()).unwrap();
+    assert_eq!(component_count(&bytes), 1, "灰度图只有一个分量");
+    let back = roundtrip(&g, Format::Jpeg, &Options::default());
+    assert!(back.is_gray());
+}
+
+#[test]
+fn jpeg_rejects_oversize_images() {
+    let b = Bitmap::from_argb(70_000, 1, vec![0xFF000000; 70_000], true);
+    let e = encode(&still(&b), Format::Jpeg, &Options::default()).unwrap_err();
+    assert!(e.contains("65535"), "{e}");
+}
+
+#[cfg(feature = "legacy")]
+#[test]
+fn bmp_roundtrips_in_24_bit_with_every_row_padding() {
+    let o = Options::default();
+    // 行宽 ×3 字节除以 4 的余数依次为 3、1、3、0：把各种填充都走一遍
+    for (w, h) in [(37usize, 9usize), (13, 25), (1, 300), (4, 80)] {
+        let b = distinct(w, h);
+        assert_same(&b, &roundtrip(&b, Format::Bmp, &o), &format!("{w}x{h}"));
+    }
+}
+
+#[cfg(feature = "legacy")]
+#[test]
+fn bmp_uses_8_bit_for_gray_and_small_palettes_and_flattens_transparency() {
+    let o = Options::default();
+    let g = Bitmap::from_gray8(9, 4, &(0..36).map(|i| i * 7).collect::<Vec<u8>>());
+    assert_same(&g, &roundtrip(&g, Format::Bmp, &o), "gray 8-bit");
+    let bytes = encode(&still(&g), Format::Bmp, &o).unwrap();
+    assert_eq!(u16::from_le_bytes([bytes[28], bytes[29]]), 8, "每像素位数");
+    // 带透明：叠到白色背景上，结果不透明
+    let t = Bitmap::from_rgba8(2, 1, &[255, 0, 0, 0, 0, 0, 255, 255]);
+    let back = roundtrip(&t, Format::Bmp, &o);
+    assert!(back.opaque);
+    assert_eq!(back.px, vec![0xFFFFFFFF, 0xFF0000FF]);
+}
+
+#[test]
+fn bmp_headers_are_consistent() {
+    // 5 像素宽，每行 15 字节补到 16；60 行
+    let b = distinct(5, 60);
+    let bytes = encode(&still(&b), Format::Bmp, &Options::default()).unwrap();
+    assert_eq!(&bytes[..2], b"BM");
+    let le = |i: usize| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap()) as usize;
+    assert_eq!(le(2), bytes.len(), "文件长度字段");
+    assert_eq!(le(10), 54, "像素数据偏移");
+    assert_eq!(le(34), 16 * 60, "像素数据长度");
+    assert_eq!(bytes.len(), 54 + 16 * 60);
+}
+
+#[cfg(feature = "tiff")]
+#[test]
+fn tiff_is_lossless_with_and_without_alpha() {
+    let o = Options::default();
+    for alpha in [false, true] {
+        let b = sample(33, 17, alpha);
+        assert_same(&b, &roundtrip(&b, Format::Tiff, &o), "tiff");
+    }
+    let g = Bitmap::from_gray8(6, 2, &(0..12).map(|i| i * 20).collect::<Vec<u8>>());
+    assert_same(&g, &roundtrip(&g, Format::Tiff, &o), "tiff gray");
+}
+
+#[cfg(feature = "webp")]
+#[test]
+fn webp_lossless_roundtrips_and_checks_limits() {
+    let o = Options::default();
+    for alpha in [false, true] {
+        let b = sample(40, 30, alpha);
+        assert_same(&b, &roundtrip(&b, Format::Webp, &o), "webp");
+    }
+    let g = Bitmap::from_gray8(6, 2, &(0..12).map(|i| i * 20).collect::<Vec<u8>>());
+    assert_same(&g, &roundtrip(&g, Format::Webp, &o), "webp gray");
+    let wide = Bitmap::from_argb(20_000, 1, vec![0xFF000000; 20_000], true);
+    let e = encode(&still(&wide), Format::Webp, &o).unwrap_err();
+    assert!(e.contains("16384"), "{e}");
+}
+
+#[cfg(feature = "gif")]
+#[test]
+fn gif_keeps_small_palettes_exactly_including_transparency() {
+    let px: Vec<u32> = (0..100u32)
+        .map(|i| match i % 3 {
+            0 => 0xFF_FF0000,
+            1 => 0,
+            _ => 0xFF_0000FF,
+        })
+        .collect();
+    let b = Bitmap::from_argb(10, 10, px, false);
+    assert_same(&b, &roundtrip(&b, Format::Gif, &Options::default()), "gif");
+}
+
+#[cfg(feature = "gif")]
+#[test]
+fn gif_quantizes_photos_to_something_close() {
+    let b = sample(64, 48, false);
+    let back = roundtrip(&b, Format::Gif, &Options::default());
+    assert_eq!((back.w, back.h), (64, 48));
+    let err: u64 =
+        b.px.iter()
+            .zip(&back.px)
+            .map(|(&p, &q)| {
+                [16, 8, 0]
+                    .iter()
+                    .map(|&s| (((p >> s) & 0xFF) as i64 - ((q >> s) & 0xFF) as i64).unsigned_abs())
+                    .sum::<u64>()
+            })
+            .sum();
+    let mean = err as f64 / (64.0 * 48.0 * 3.0);
+    assert!(mean < 12.0, "平均误差 {mean}");
+}
+
+#[cfg(feature = "gif")]
+#[test]
+fn gif_writes_every_frame_with_its_delay() {
+    let a = Bitmap::from_argb(4, 4, vec![0xFF_FF0000; 16], true);
+    let b = Bitmap::from_argb(4, 4, vec![0xFF_00FF00; 16], true);
+    let frames = [
+        Frame {
+            bmp: &a,
+            delay: Duration::from_millis(120),
+        },
+        Frame {
+            bmp: &b,
+            delay: Duration::from_millis(250),
+        },
+    ];
+    let bytes = encode(&frames, Format::Gif, &Options::default()).unwrap();
+    let d = codec::load_bytes(&bytes, "x.gif").unwrap();
+    assert_eq!(d.frames.len(), 2);
+    assert_eq!(d.frames[0].bmp.px[0], 0xFF_FF0000);
+    assert_eq!(d.frames[1].bmp.px[0], 0xFF_00FF00);
+    assert_eq!(d.frames[0].delay, Duration::from_millis(120));
+    assert_eq!(d.frames[1].delay, Duration::from_millis(250));
+}
+
+#[cfg(feature = "gif")]
+#[test]
+fn gif_rejects_mismatched_frame_sizes() {
+    let a = Bitmap::from_argb(4, 4, vec![0xFF_FF0000; 16], true);
+    let b = Bitmap::from_argb(5, 4, vec![0xFF_00FF00; 20], true);
+    let frames = [
+        Frame {
+            bmp: &a,
+            delay: Duration::ZERO,
+        },
+        Frame {
+            bmp: &b,
+            delay: Duration::ZERO,
+        },
+    ];
+    assert!(encode(&frames, Format::Gif, &Options::default()).is_err());
+}
+
+#[test]
+fn static_formats_use_only_the_first_frame() {
+    let a = Bitmap::from_argb(3, 2, vec![0xFF_102030; 6], true);
+    let b = Bitmap::from_argb(9, 9, vec![0xFF_FFFFFF; 81], true);
+    let frames = [
+        Frame {
+            bmp: &a,
+            delay: Duration::ZERO,
+        },
+        Frame {
+            bmp: &b,
+            delay: Duration::ZERO,
+        },
+    ];
+    let bytes = encode(&frames, Format::Png, &Options::default()).unwrap();
+    let d = codec::load_bytes(&bytes, "x.png").unwrap();
+    assert_eq!((d.frames[0].bmp.w, d.frames[0].bmp.h), (3, 2));
+    assert_eq!(d.frames.len(), 1);
+}
+
+#[test]
+fn empty_input_is_an_error() {
+    assert!(encode(&[], Format::Png, &Options::default()).is_err());
+}
+
+#[test]
+fn every_format_reckons_with_memory_for_encoding() {
+    for format in Format::ALL {
+        // 至少要有一份转成各格式像素排布的拷贝；没有哪种格式会估成“不要内存”
+        assert!(format.extra_bytes_per_pixel() >= 4, "{format:?}");
+    }
+}
+
+#[test]
+fn formats_are_found_by_extension() {
+    assert_eq!(Format::from_ext("PNG"), Some(Format::Png));
+    assert_eq!(Format::from_ext("jpeg"), Some(Format::Jpeg));
+    assert_eq!(Format::from_ext("JFIF"), Some(Format::Jpeg));
+    assert_eq!(Format::from_ext("dib"), Some(Format::Bmp));
+    assert_eq!(Format::from_ext("txt"), None);
+    assert_eq!(Format::from_ext(""), None);
+    #[cfg(feature = "tiff")]
+    assert_eq!(
+        Format::from_path(Path::new("C:/a/b.Tif")),
+        Some(Format::Tiff)
+    );
+    assert_eq!(Format::from_path(Path::new("noext")), None);
+}
+
+#[test]
+fn every_format_lists_unique_lowercase_extensions_that_map_back() {
+    let mut seen: Vec<&str> = Vec::new();
+    for &f in Format::ALL {
+        assert!(!f.exts().is_empty() && !f.label().is_empty());
+        for &e in f.exts() {
+            assert_eq!(e, e.to_ascii_lowercase());
+            assert!(!seen.contains(&e), "{e} 重复");
+            seen.push(e);
+            assert_eq!(Format::from_ext(e), Some(f));
+        }
+    }
+    assert_eq!(
+        Format::ALL.iter().filter(|f| f.animated()).count(),
+        usize::from(cfg!(feature = "gif"))
+    );
+}
+
+#[test]
+fn written_formats_are_all_readable_by_this_build() {
+    // 能写的格式，自己必须读得回来：扩展名清单要对得上
+    for &f in Format::ALL {
+        for &e in f.exts() {
+            // BMP 的写出器是自带的，读取却要 legacy 特性
+            if e == "bmp" && !cfg!(feature = "legacy") {
+                continue;
+            }
+            assert!(codec::is_image_ext(e), "{e} 写得出却读不了");
+        }
+    }
+}
+
+#[test]
+fn unused_path_skips_existing_names() {
+    let dir = std::env::temp_dir().join(format!("pikna-encode-test-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    assert_eq!(unused_path(&dir, "pic", "png"), dir.join("pic.png"));
+    fs::write(dir.join("pic.png"), b"x").unwrap();
+    assert_eq!(unused_path(&dir, "pic", "png"), dir.join("pic (2).png"));
+    fs::write(dir.join("pic (2).png"), b"x").unwrap();
+    assert_eq!(unused_path(&dir, "pic", "png"), dir.join("pic (3).png"));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// 不做任何事的“顶替之前”回调。
+fn nothing(_: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+fn names_in(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn write_file_replaces_atomically_and_leaves_no_temp_file() {
+    let dir = std::env::temp_dir().join(format!("pikna-write-test-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("out.bin");
+    write_file_with(&path, b"first", nothing).unwrap();
+    write_file_with(&path, b"second, longer", nothing).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"second, longer");
+    assert_eq!(names_in(&dir), ["out.bin"], "不应残留临时文件");
+    // 目录不存在：报错且不留东西
+    assert!(write_file_with(&dir.join("nope").join("x.bin"), b"x", nothing).is_err());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_old_file_is_offered_before_it_is_replaced_and_only_if_it_exists() {
+    let dir = std::env::temp_dir().join(format!("pikna-keep-test-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("out.bin");
+    // 目标还不存在：不调用
+    let mut calls = 0;
+    write_file_with(&path, b"first", |_| {
+        calls += 1;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(calls, 0);
+    // 已存在：调用一次，那时旧内容还在原处、新内容已经写好在临时文件里
+    let seen = std::cell::RefCell::new(None);
+    write_file_with(&path, b"second", |old| {
+        let temp: Vec<String> = names_in(&dir)
+            .into_iter()
+            .filter(|n| n.starts_with(".pikna-"))
+            .collect();
+        *seen.borrow_mut() = Some((old.to_path_buf(), fs::read(old)?, temp));
+        Ok(())
+    })
+    .unwrap();
+    let (old, content, temp) = seen.into_inner().unwrap();
+    assert_eq!(old, path);
+    assert_eq!(content, b"first", "顶替之前旧内容还在");
+    assert_eq!(temp.len(), 1, "新内容此时已经完整写在临时文件里");
+    assert_eq!(fs::read(&path).unwrap(), b"second");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_refusal_to_replace_keeps_the_old_file_and_cleans_up() {
+    let dir = std::env::temp_dir().join(format!("pikna-refuse-test-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("out.bin");
+    fs::write(&path, b"precious").unwrap();
+    let err = write_file_with(&path, b"new", |_| {
+        Err(io::Error::other("无法把旧文件放进回收站"))
+    })
+    .unwrap_err();
+    assert!(err.to_string().contains("回收站"));
+    assert_eq!(fs::read(&path).unwrap(), b"precious", "旧文件原样留着");
+    assert_eq!(names_in(&dir), ["out.bin"], "临时文件清掉了");
+    let _ = fs::remove_dir_all(&dir);
+}
