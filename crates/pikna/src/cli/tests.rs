@@ -471,7 +471,7 @@ fn the_commands_are_the_ones_the_parser_knows_and_nothing_else_is() {
         assert!(parse(&[OsString::from(other)]).is_err(), "{other}");
     }
     // 反过来：解析认得的名字，清单里都得有（从 parse 的源码里把它认的名字摘出来）
-    let source = include_str!("../cli.rs");
+    let source = include_str!("parse.rs");
     let start = source
         .find("pub fn parse(args: &[OsString])")
         .expect("找不到 parse");
