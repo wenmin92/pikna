@@ -82,7 +82,7 @@ cargo test --locked --workspace
 照着最近加的格式（比如 Mac PICT、Basis Universal 的提交）做，一般要动这些地方：
 
 1. `crates/pikna/Cargo.toml`：加一个可选特性（已有的特性能容下就并进去），并写进 `default`；`tools/size-matrix.ps1` 里加一行，量出体积代价。
-2. `crates/pikna/src/codec/`：写解码器与它的测试，在 `codec/mod.rs` 里让 `sniff` 按文件头认出它（扩展名只做辅助），再接进解码分发。
+2. `crates/pikna/src/codec/`：写解码器与它的测试，在 `codec/kind.rs` 里让 `sniff` 按文件头认出它（扩展名只做辅助），再在 `codec/mod.rs` 里接进解码分发。
 3. `crates/pikna/src/platform/assoc.rs`：在 `FAMILIES` 里登记扩展名与 MIME 类型。扩展名与别的软件的文件撞名、或另有专用软件的格式，放进 `OPEN_WITH_ONLY`，只出现在“打开方式”里，不去抢默认程序。macOS 应用包的 `crates/pikna/resources/macos/Info.plist` 是从这张表生成的：改完表，运行 `PIKNA_UPDATE_DOCS=1 cargo test -p pikna --bins -- assoc::bundle` 重新生成并一起提交（PowerShell 里先 `$env:PIKNA_UPDATE_DOCS = "1"`），不一致时测试会失败。
 4. 样本与许可说明放进 `crates/pikna/tests/fixtures/`；二进制样本在 `.gitattributes` 里标成 binary。
 5. 文档：[使用说明](docs/usage.md)第 12 节的格式表、有取舍的地方写进[已知的限制](docs/limitations.md)、体积代价写进[体积](docs/size.md)。
