@@ -66,7 +66,9 @@ pub(super) fn describe(topic: Topic, usable: bool) -> &'static str {
         Topic::Shrink => tr("比“最长边”更大的图按比例缩小；本来就小的不动，从不放大"),
         Topic::Metadata if !usable => tr("这张图里没有这些信息，或是无损保存（那时一律原样保留）"),
         Topic::Metadata => tr("拍摄时间、相机、位置等信息（EXIF）；不勾就都不带，文件更小也更隐私"),
-        Topic::Lossless => tr("只做过旋转、翻转或改注释的图才有这一项：直接改压缩数据，画质一点不掉"),
+        Topic::Lossless => {
+            tr("只做过旋转、翻转或改注释的图才有这一项：直接改压缩数据，画质一点不掉")
+        }
     }
 }
 
