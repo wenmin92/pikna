@@ -6,7 +6,9 @@ name: Pages
 # 唯一的例外是部署那一步（pages: write 与 id-token: write），而部署只在 main 上、并且维护者打开了
 # 开关之后才会发生。
 #
-# 打开开关（只有维护者做得了。做之前请想清楚：Pages 的网站是公开的，谁都能看到）：
+# 开关现在是开着的（2026-12-03 随仓库公开打开，Issue #45）：网站在 https://wenmin92.github.io/pikna/ ，
+# 之后每次推送到 main 且动了下面 paths 里的文件，都会重新部署。Pages 的网站是公开的，谁都能看到。
+# 在别处从头打开（比如分叉出去的仓库，或者撤下之后再开）：
 #   1. 仓库 Settings → Pages → Build and deployment → Source 选 “GitHub Actions”。
 #   2. 仓库 Settings → Secrets and variables → Actions → Variables 里新建变量 PAGES_DEPLOY，值写 true。
 #   3. 推送到 main，或者在 Actions 页点 “Run workflow”，网站就出现在 https://<用户名>.github.io/<仓库名>/ 。
@@ -15,7 +17,8 @@ name: Pages
 # 没打开开关时，这个工作流只做“生成并检查”：站内的链接、锚点与图片有断的就失败，不发布任何东西。
 # 合并请求（包括分叉来的）也只做这一步：只读权限，没有 secrets，不会部署。
 #
-# 没有验证过：这个工作流还没有在真实的仓库上跑过；生成与检查的部分在本机验证过，部署的部分没有。
+# 验证到的：2026-12-03 在 GitHub 上手动跑了一次，生成与部署都成功，网站上 55 个文件逐个取到的都是 200。
+# 没有验证过：撤下网站这一步，以及网站在各种浏览器与手机上的样子。
 
 on:
   push:
