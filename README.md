@@ -148,7 +148,7 @@ Pikna 还没有发布正式版本，下面是现在能用的两条路：从 CI �
 
 ## 文档
 
-从[文档首页](docs/README.md)读起，它按你的情况指路。
+从[文档首页](docs/README.md)读起，它按你的情况指路；English readers: see the [documentation home](docs/en/README.md).
 
 | 文档 | 内容 |
 | --- | --- |
