@@ -1,11 +1,14 @@
 blank_issues_enabled: true
 contact_links:
-  - name: 提问与求助
+  - name: Report a security vulnerability
+    url: https://github.com/wenmin92/pikna/security/advisories/new
+    about: Please report security problems privately here, not in a public Issue. 安全问题请在这里私下报告。
+  - name: Questions and help
     url: https://github.com/wenmin92/pikna/discussions/categories/q-a
-    about: 不知道怎么做、拿不准是不是缺陷，请先到讨论区问。
-  - name: 想法与建议
+    about: Not sure how to do something, or whether it is a bug? Ask in Discussions first.
+  - name: Ideas
     url: https://github.com/wenmin92/pikna/discussions/categories/ideas
-    about: 还在琢磨的想法，先在讨论区聊聊，成熟了再提功能建议。
-  - name: 使用说明
-    url: https://github.com/wenmin92/pikna/blob/main/docs/usage.md
-    about: 按键、命令行、设置、支持的格式，先在使用说明里找找。
+    about: A half-formed idea? Talk it through in Discussions first, then file a feature request once it has taken shape.
+  - name: Documentation
+    url: https://github.com/wenmin92/pikna/blob/main/docs/en/README.md
+    about: Install, quick start, how-tos and troubleshooting. Not every page has an English version yet.

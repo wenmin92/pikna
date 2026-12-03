@@ -1,62 +1,63 @@
-name: 缺陷报告
-description: 打不开的文件、显示不对、崩溃、按键不灵……
-title: "[缺陷] "
+name: Bug report
+description: A file that won't open, wrong display, a crash, a key that does nothing...
+title: "[Bug] "
 labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        谢谢你来反馈。提交之前，请先搜一下有没有人报过同样的问题。
-        只是想问“怎么做”，请去[讨论区](https://github.com/wenmin92/pikna/discussions/categories/q-a)。
+        Thanks for reporting. Before you submit, please search to see whether someone has already reported the same problem. 中文也欢迎。
+        If you only want to ask "how do I...?", please use the [Q&A discussions](https://github.com/wenmin92/pikna/discussions/categories/q-a).
+        **Security problems (for example, a crafted file that crashes Pikna or exhausts memory) do not belong here.** Please report them privately, as described in the [security policy](https://github.com/wenmin92/pikna/security/policy).
   - type: textarea
     id: what
     attributes:
-      label: 发生了什么
-      description: 你做了什么、看到了什么、本来期望看到什么。
+      label: What happened
+      description: What you did, what you saw, and what you expected to see.
     validations:
       required: true
   - type: textarea
     id: steps
     attributes:
-      label: 复现步骤
-      description: 一步一步写，别人照着做能看到同样的问题。
+      label: Steps to reproduce
+      description: One step at a time, so that someone else can follow them and see the same problem.
       placeholder: |
-        1. 用 pikna 打开……
-        2. 按下……
-        3. ……
+        1. Open ... with pikna
+        2. Press ...
+        3. ...
   - type: textarea
     id: sample
     attributes:
-      label: 样本文件
-      description: 打不开或显示不对的文件，请拖进来，或者贴一个能下载的链接。涉及隐私的图请换一张，或者只描述它的格式与大小。
+      label: Sample file
+      description: A file that won't open or displays wrongly. Drag it in, or paste a link to download it. If the picture is private, please use another one, or just describe its format and size.
   - type: textarea
     id: message
     attributes:
-      label: 提示信息
-      description: 窗口里的错误提示、信息条的原文，或者命令行的输出。
+      label: Message shown
+      description: The error text in the window, the message in the info bar, or the command-line output, word for word.
       render: text
   - type: input
     id: version
     attributes:
-      label: 版本
-      description: 在终端里运行 `pikna --version`，把输出贴在这里。
+      label: Version
+      description: Run `pikna --version` in a terminal and paste the output here.
     validations:
       required: true
   - type: dropdown
     id: os
     attributes:
-      label: 系统
+      label: System
       options:
         - Windows 11
         - Windows 10
-        - Linux（X11）
-        - Linux（Wayland）
+        - Linux (X11)
+        - Linux (Wayland)
         - macOS
-        - 其他（请在上面写明）
+        - Other (please say so above)
     validations:
       required: true
   - type: textarea
     id: extra
     attributes:
-      label: 其他
-      description: 显示器的缩放比例、有没有装输入法或截图工具、是不是从压缩包里打开的……觉得可能有关的都可以写。
+      label: Anything else
+      description: Display scaling, whether an input method or a screenshot tool is installed, whether the file was opened from inside an archive... anything you think may matter.
