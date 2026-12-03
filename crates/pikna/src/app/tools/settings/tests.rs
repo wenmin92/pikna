@@ -584,9 +584,17 @@ fn the_detail_of_a_command_lists_every_key_then_what_it_does_then_the_config_wor
     let now = rig.text_of(keys::NOW);
     let lines: Vec<&str> = now.lines().collect();
     assert_eq!(lines.len(), NOW_LINES, "{now:?}");
-    // 全部的按键：不带修饰键的在前，其中鼠标在前；Ctrl+ 的变体排在后面
+    // 全部的按键：不带修饰键的在前，其中鼠标在前；Mod 的变体（Ctrl，macOS 上是 Cmd）排在后面
+    let mod_key = if cfg!(target_os = "macos") {
+        "Cmd"
+    } else {
+        "Ctrl"
+    };
     assert!(lines[0].starts_with("按键：滚轮向上、+、=、"), "{now}");
-    assert!(lines[0].contains("、Ctrl+滚轮向上、"), "{now}");
+    assert!(
+        lines[0].contains(&format!("、{mod_key}+滚轮向上、")),
+        "{now}"
+    );
     // 命令名与配置里的写法只在最后一行（高级）
     let last = lines[NOW_LINES - 1];
     assert!(
