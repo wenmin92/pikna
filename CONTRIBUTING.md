@@ -99,7 +99,7 @@ cargo test --locked --workspace
 
 - 缺陷与功能建议请用 [Issues](https://github.com/wenmin92/pikna/issues/new/choose) 里的模板。打不开的文件，请尽量附上（或说明去哪里能找到）一个能复现的样本。
 - 提问、讨论、想法请去 [Discussions](https://github.com/wenmin92/pikna/discussions)。
-- 涉及安全的问题（比如用一个特制的文件让程序崩溃或吃光内存）：请在 Issue 里只写大意，不要贴可利用的细节与样本，维护者会联系你。
+- 涉及安全的问题（比如用一个特制的文件让程序崩溃或吃光内存）：**不要**开公开的 Issue，请照[安全策略](SECURITY.md)私下报告。
 
 ## 许可
 

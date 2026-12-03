@@ -82,7 +82,7 @@ For what each line of defense does, what each can stop, and which problems fuzzi
 
 ## What we cannot guarantee
 
-- **It has not been through a third-party security audit.** What is written above is what we did, not a promise that there are no vulnerabilities. Decoders are a huge area. If you find a security problem, please tell us as described in [Contributing: reporting problems (Chinese)](../../CONTRIBUTING.md#报告问题): in an Issue write only the gist, do not paste exploitable details or samples, and a maintainer will contact you.
+- **It has not been through a third-party security audit.** What is written above is what we did, not a promise that there are no vulnerabilities. Decoders are a huge area. If you find a security problem, please report it privately as described in the [security policy](../../SECURITY.md), and do not open a public Issue.
 - **An isolated process is not a security sandbox.** It limits memory and time, so that a rendering mishap does not drag down the main window; it is not restricted to reading only certain files.
 - **Other programs you start are not ours to answer for.** Recognition engines, external tools, the system’s dialogs and the print service treat your data according to their own privacy policies.
 - **The graphical interface on macOS and Linux has so far not been used end to end by anyone on a real desktop.** What is written above about files, the network and temporary files comes from the code and automated tests; some system-specific details have not been verified on a real device.
