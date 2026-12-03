@@ -1,0 +1,16 @@
+ICC 配置文件样本的来源与许可
+============================
+
+本目录里的 10 个 .icc 取自 Compact-ICC-Profiles 项目 https://github.com/saucecontrol/Compact-ICC-Profiles
+的 profiles/ 目录，一个字节也没有改：AdobeCompat-v2、AdobeCompat-v4、DisplayP3-v2-micro、DisplayP3-v4、
+ProPhoto-v4、sGrey-v2-nano、sGrey-v4、sRGB-v2-micro、sRGB-v2-nano、sRGB-v4。2026-12-03 逐个与该仓库
+master 分支（提交 bdd84663061bc4ae95ca70decff54f581e27f702，2023-06-07）里的同名文件对过，git 的对象哈希都相同。
+
+该项目的许可是 CC0 1.0 通用（Creative Commons Zero v1.0 Universal，全文见
+https://creativecommons.org/publicdomain/zero/1.0/legalcode）。它的 README 里写的是：
+
+  Profile description and copyright text are minimal.  All profiles in this collection are released to the
+  public domain under the Creative Commons CC0 license.  They are free from restrictions on distribution and
+  use to the extent allowed by law.
+
+CC0 不要求署名，这里写明来源，只是为了让人查得到。
