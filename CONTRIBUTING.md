@@ -101,6 +101,10 @@ cargo test --locked --workspace
 - 提问、讨论、想法请去 [Discussions](https://github.com/wenmin92/pikna/discussions)。
 - 涉及安全的问题（比如用一个特制的文件让程序崩溃或吃光内存）：**不要**开公开的 Issue，请照[安全策略](SECURITY.md)私下报告。
 
+## 行为准则
+
+在 Issue、Pull Request 与讨论区里，请遵守[行为准则](CODE_OF_CONDUCT.md)（Contributor Covenant 2.1，英文）。遇到不妥的言行，请照里面写的办法告诉维护者。
+
 ## 许可
 
 提交贡献即表示你同意以 [MPL-2.0](LICENSE) 许可发布你的代码。别人的代码请保留原来的许可证与来源说明。
