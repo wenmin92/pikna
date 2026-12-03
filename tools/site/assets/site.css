@@ -197,7 +197,7 @@ footer.foot a { color: var(--fg-soft); }
 .hero .wrap { display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; justify-items: center; text-align: center; }
 .hero img.logo { width: 92px; height: 92px; filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.25)); }
 .hero h1 { margin: 6px 0 0; font-size: clamp(2.2rem, 5vw, 3.4rem); line-height: 1.15; letter-spacing: 0.5px; text-wrap: balance; }
-.hero p.tag { margin: 12px auto 0; font-size: clamp(1.05rem, 2.2vw, 1.3rem); max-width: 40ch; color: #eef0ff; line-height: 1.6; text-wrap: balance; }
+.hero p.tag { margin: 12px auto 0; font-size: clamp(1.05rem, 2.2vw, 1.3rem); max-width: 48ch; color: #eef0ff; line-height: 1.6; text-wrap: balance; }
 .hero .btns { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; margin-top: 26px; }
 .btn { display: inline-block; padding: 11px 22px; border-radius: 11px; font-weight: 600; text-decoration: none; border: 1.5px solid rgba(255, 255, 255, 0.55); color: #fff; }
 .btn:hover { color: #fff; background: rgba(255, 255, 255, 0.14); }
