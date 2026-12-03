@@ -14,15 +14,15 @@ Pikna 想小，但**功能优先**：设计师与图形工作者要用的格式�
 
 | 平台 | 文件 | 大小 | 预算 |
 | --- | --- | --- | --- |
-| Windows x86_64 | `pikna.exe` | 11.13 MiB | 12 MiB |
-| Windows 终端入口 | `pikna.com` | 322 KiB | 400 KB |
-| Linux x86_64 | `pikna` | 13.42 MiB | 14 MiB |
-| Linux ARM64 | `pikna` | 11.14 MiB | 14 MiB |
-| macOS（Apple 芯片） | `pikna` | 8.65 MiB | 9 MiB |
+| Windows x86_64 | `pikna.exe` | 11.31 MiB | 12 MiB |
+| Windows 终端入口 | `pikna.com` | 323 KiB | 400 KB |
+| Linux x86_64 | `pikna` | 13.62 MiB | 14 MiB |
+| Linux ARM64 | `pikna` | 11.26 MiB | 14 MiB |
+| macOS（Apple 芯片） | `pikna` | 8.80 MiB | 9 MiB |
 
-表里的数字都是 CI 的体积门量到的（取自 2026-12-01 提交 `c1b75ee` 那次运行）。各平台离预算还有多远：Windows 0.87 MiB，Linux x86_64 0.58 MiB，Linux ARM64 2.86 MiB，macOS 0.35 MiB。Linux 的预算（14 MiB）是照 x86_64 定的：它先是超出了旧预算（13 MiB）约 28 KB，所以抬了一档；ARM64 的成品小两 MiB 多。余地最薄的是 macOS 与 Linux x86_64，再加几个中等大小的功能就得抬预算，或者想别的办法，见[路线图](roadmap.md)里的“体积口径”。
+表里的数字都是 CI 的体积门量到的（取自 2026-12-03 提交 `ad40349` 那次运行，已经含英文界面）。各平台离预算还有多远：Windows 0.69 MiB，Linux x86_64 0.38 MiB，Linux ARM64 2.74 MiB，macOS 0.20 MiB。Linux 的预算（14 MiB）是照 x86_64 定的：它先是超出了旧预算（13 MiB）约 28 KB，所以抬了一档；ARM64 的成品小两 MiB 多。余地最薄的是 macOS 与 Linux x86_64，再加一个中等大小的功能就得抬预算，或者想别的办法，见[路线图](roadmap.md)里的“体积口径”。
 
-**英文界面做进去之后**（Issue #7～#9，上表取自它之前；这一段是本机 Windows 量的，办法同体积门）：`pikna.exe` 11.27 MiB（11,818,496 字节），比表里的 11.13 MiB 多 140 KiB，离 12 MiB 的预算还剩 0.73 MiB；`pikna.com` 326 KiB，多出的约 4 KiB 是它自带的中英文两套提示（它不用语言包）。`pikna.exe` 多出来的部分里，英文语言包（2,473 条，压缩后）占 54.3 KiB，其余是调用处取字的代码；第一次用英文才解压，中文界面不碰语言包。Linux 与 macOS 要等推送后在 CI 上看真实数字，按同样的增量推算，macOS 的余地会降到约 0.2 MiB，是最薄的。再多加一种界面语言，要再加约 55 KiB。
+**英文界面花了多少**（Issue #7～#9，上表已经包含它；这一段是本机 Windows 量的，办法同体积门）：`pikna.exe` 从 11.13 MiB 变成 11.27 MiB，多 140 KiB，其中英文语言包（2,473 条，压缩后）占 54.3 KiB，其余是调用处取字的代码；第一次用英文才解压，中文界面不碰语言包。`pikna.com` 多出的约 4 KiB 是它自带的中英文两套提示（它不用语言包）。再多加一种界面语言，要再加约 55 KiB。
 
 “预算”是[体积门](#体积门)的上限，不是目标。成品都是一个文件：不需要安装程序，不需要运行库，也不带数据文件（界面文字用系统字体）。Windows 上另有一个只做终端入口的小程序 `pikna.com`，原因见[已知的限制](limitations.md#终端与脚本windows)。
 
