@@ -18,6 +18,7 @@
 <p align="center">
   <a href="#安装">安装</a> ·
   <a href="docs/quickstart.md">五分钟上手</a> ·
+  <a href="docs/README.md">文档</a> ·
   <a href="docs/usage.md">使用说明</a> ·
   <a href="CONTRIBUTING.md">参与贡献</a> ·
   <a href="https://github.com/wenmin92/pikna/discussions">讨论区</a>
@@ -147,11 +148,16 @@ Pikna 还没有发布正式版本，下面是现在能用的两条路：从 CI �
 
 ## 文档
 
+从[文档首页](docs/README.md)读起，它按你的情况指路。
+
 | 文档 | 内容 |
 | --- | --- |
 | [五分钟上手](docs/quickstart.md) | 第一次用：打开、翻页、缩放、挑图、编辑、转换，带截图 |
 | [安装指南](docs/install.md) | 下载或编译、系统依赖、设成默认看图软件、卸载 |
+| [常用场景](docs/howto.md) | 按“我想做什么”找办法：转格式、压缩体积、批量改名、识别文字…… |
 | [使用说明](docs/usage.md) | 全部功能、按键表、命令行、设置、支持的格式 |
+| [疑难解答](docs/troubleshooting.md) | 打不开、不灵了、报错了怎么办，怎样提一份有用的问题报告 |
+| [隐私与安全](docs/privacy.md) | 它会碰哪些东西、怎么对待不可信的文件 |
 | [体积](docs/size.md) | 为什么是这个大小、每个格式花多少、怎么裁剪 |
 | [质量与稳健性](docs/quality.md) | 测试、模糊测试、内存、隔离 |
 | [已知的限制](docs/limitations.md) | 没做到的与有取舍的 |

@@ -145,5 +145,7 @@ pikna convert 报告.pdf -o 页面\ --page all -f png
 ## 10. 接下来
 
 - 想把 Pikna 设成默认看图软件：[安装指南](install.md#设成默认看图软件)。
-- 想知道每一项功能：[使用说明](usage.md)。
-- 遇到问题：先看[常见问题](usage.md#14-常见问题)，没有答案就去[讨论区](https://github.com/wenmin92/pikna/discussions)问，或者提一个 [Issue](https://github.com/wenmin92/pikna/issues/new/choose)。
+- 想完成一件具体的事，比如转格式、压缩体积、批量改名：[常用场景](howto.md)。
+- 想知道每一项功能：[使用说明](usage.md)；想看所有文档的目录：[文档首页](README.md)。
+- 在意隐私：[隐私与安全](privacy.md)。
+- 遇到问题：先看[疑难解答](troubleshooting.md)与[常见问题](usage.md#14-常见问题)，没有答案就去[讨论区](https://github.com/wenmin92/pikna/discussions)问，或者提一个 [Issue](https://github.com/wenmin92/pikna/issues/new/choose)。
