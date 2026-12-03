@@ -6,8 +6,7 @@ name: Pages
 # 唯一的例外是部署那一步（pages: write 与 id-token: write），而部署只在 main 上、并且维护者打开了
 # 开关之后才会发生。
 #
-# 打开开关（只有维护者做得了。做之前请想清楚：Pages 的网站是公开的，哪怕仓库是私有的；私有仓库用
-# Pages 还需要付费的 GitHub 套餐）：
+# 打开开关（只有维护者做得了。做之前请想清楚：Pages 的网站是公开的，谁都能看到）：
 #   1. 仓库 Settings → Pages → Build and deployment → Source 选 “GitHub Actions”。
 #   2. 仓库 Settings → Secrets and variables → Actions → Variables 里新建变量 PAGES_DEPLOY，值写 true。
 #   3. 推送到 main，或者在 Actions 页点 “Run workflow”，网站就出现在 https://<用户名>.github.io/<仓库名>/ 。

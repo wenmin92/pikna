@@ -30,7 +30,7 @@ Every push is built by CI, and the builds are kept for **one day only** (see the
 
 Notes:
 
-- Downloading artifacts requires a GitHub login and read access to the repository (the repository is private at the moment).
+- Downloading artifacts requires a GitHub login; if you have no account, please [build it yourself](#build-it-yourself).
 - Artifacts are kept for **one day only**, because a free GitHub account has only 500 MB of storage and storing every build would fill it quickly. Once they expire, the run page has no Artifacts section any more: click “Run workflow” on the Actions page to run one now (the Linux ARM64 build takes more than twenty minutes), or [build it yourself](#build-it-yourself).
 - **macOS**: there is a build for Apple silicon (M-series) only, not for Intel Macs. On an Intel Mac, please [build it yourself](#build-it-yourself).
 - **Linux**: the builds require glibc 2.43 or newer, because the CI machines are very new and the builds follow them. Most common distributions are not there yet. On Ubuntu 24.04 (glibc 2.39), for example, it fails at start-up with ``version `GLIBC_2.43' not found``. On such systems, please [build it yourself](#build-it-yourself). Before the first release this will change so that older systems work too; see the [roadmap (Chinese)](../roadmap.md).

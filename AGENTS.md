@@ -4,7 +4,7 @@
 
 ## 这是什么
 
-Pikna 是一款小而快、不挡路的看图与格式转换软件，Rust 写的，Windows、Linux、macOS 三个系统一个体验。灵感来自 Windows 上的 Vieas，但是独立重写，与 Vieas 的作者无关。MPL-2.0，现在是 0.0.1，仓库（`wenmin92/pikna`）私有，还没有发布。
+Pikna 是一款小而快、不挡路的看图与格式转换软件，Rust 写的，Windows、Linux、macOS 三个系统一个体验。灵感来自 Windows 上的 Vieas，但是独立重写，与 Vieas 的作者无关。MPL-2.0，现在是 0.0.1，仓库（`wenmin92/pikna`）已公开，还没有发布版本。
 
 **项目叫 pikna，不叫 vieas。** `E:\GitHub\vieas` 是另一个仓库（看图软件的调研资料）：只读参考，不在那里改东西，也不在那里推进 Pikna 的开发。对话从 `E:\GitHub\pikna` 里开始。
 
@@ -56,6 +56,6 @@ Pikna 是一款小而快、不挡路的看图与格式转换软件，Rust 写的
 - CI 全部跑在自托管的 runner 上：Windows（GNU 工具链）、Linux arm64、Linux x86_64（在 Windows 那台电脑的 WSL 里）、macOS（Apple 芯片）。Windows 与 WSL 是**同一台电脑**，出口带宽总共约 1 MB/s：别设计需要大量下载的流程，也别让这两个任务同时跑。
 - 开发用的这台电脑和 runner 不是同一台：Windows 的 runner 在另一台电脑（与它的 WSL）上，`C:\actions-runner` 在那边，本机没有这个目录。本机看不到 runner 的进程与文件，CI 出了问题只能读日志，或请维护者去那台机器上看。别凭印象假定“这台就是 runner”，先看一眼有没有 `C:\actions-runner`。
 - 推送之后盯 CI 的做法（都在 PowerShell 里试过）：同一分支上一次推送的运行还没跑完就再推，会把它取消（`ci.yml` 里的 `concurrency`），所以先等它跑完。只重跑失败的任务要等整个运行结束，嫌慢就先 `POST repos/wenmin92/pikna/actions/runs/<运行号>/cancel`，再 `POST …/rerun-failed-jobs`（被取消的也算失败的，依赖它们的任务会一起重跑）。出口走本地代理，`gh` 偶尔报 `EOF` 或连不上日志存储：重试，或者把 `gh run view` 换成 `gh api`；读日志用 `gh run view --job <作业号> --log`；`--json` 的逗号列表要加引号。
-- 公开仓库之前，必须先处理“自托管 runner 加 `pull_request` 触发”的安全问题，见路线图。`ci.yml` 里已经让分叉来的合并请求不上自托管 runner，并另配了一个跑在 GitHub 托管 runner 上的轻量任务（`fork-pr`，还没在真实的分叉合并请求上跑过），但这只是前两步，公开前的清单在 GitHub 的 Issue 里。
+- 仓库是公开的，而 CI 跑在自托管的 runner 上，所以分叉来的合并请求的工作流**必须先由维护者批准**才会跑：仓库设置 Settings → Actions → General → Fork pull request workflows 里选 “Require approval for all external contributors”，别关。`ci.yml` 里已经让分叉来的合并请求不上自托管 runner，并另配了一个跑在 GitHub 托管 runner 上的轻量任务（`fork-pr`，还没在真实的分叉合并请求上跑过），但这些条件不是安全边界（合并请求跑的是它自己那份 ci.yml），真正的闸门是那条批准设置。批准别人的工作流之前，先看 `.github/workflows/`、`build.rs` 与依赖有没有被改。清单与验收在 Issue #18。
 - 两个 Linux runner 的系统很新（成品的 `.comment` 段显示 Ubuntu 26.04），成品要求 glibc 2.43，在 Ubuntu 24.04 上起不来（已实测）。在这个问题解决之前，别把 CI 的 Linux 成品当成能分发的包，也别让构建环境悄悄再升一档。
-- 产物只留 1 天；仓库私有，下载要登录。
+- 产物只留 1 天；下载要登录 GitHub。
