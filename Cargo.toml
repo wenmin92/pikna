@@ -25,8 +25,9 @@ license = "MPL-2.0"
 # 源码在哪里取：`pikna --version` 与随成品发布的 THIRD-PARTY-NOTICES.txt 都会写出来
 # （MPL-2.0 第 3.2 条要求发布可执行文件时告知源码的获取方式）。改地址只改这一处。
 repository = "https://github.com/wenmin92/pikna"
-# 一句话介绍、关键词与分类：`cargo metadata` 与各个包管理器的清单都取这里的（没有单独的网站，所以没有 homepage；
-# authors 也不写：署名由 LICENSE 与提交记录说了算）。
+# 一句话介绍、关键词、分类与网站：`cargo metadata` 与各个包管理器的清单都取这里的（网站是仓库的 GitHub Pages，
+# 没有自己的域名；authors 不写：署名由 LICENSE 与提交记录说了算）。
+homepage = "https://wenmin92.github.io/pikna/"
 description = "A small, fast, cross-platform image viewer and converter"
 keywords = ["image-viewer", "image-converter", "heic", "svg", "pdf"]
 categories = ["multimedia::images", "graphics"]
