@@ -1,0 +1,2 @@
+# 网站生成器（tools/site/build.py）唯一的第三方依赖
+markdown-it-py==3.0.0

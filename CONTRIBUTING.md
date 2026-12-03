@@ -32,8 +32,8 @@ crates/pikna          主程序：窗口与交互、解码、编辑、保存、�
 crates/pikna-raster   像素热循环：缩放、绘制、滤镜、量化；不依赖窗口系统
 crates/pikna-com      Windows 的控制台入口 pikna.com：在终端里等 pikna.exe 做完
 vendor/               修补过的第三方库（jpeg-encoder、jxl-oxide、rar-codec、exr、hayro-jpeg2000、basisu），各自带着许可证
-tools/                体积门、冒烟测试、第三方许可证检查与声明生成、图标生成
-docs/                 文档（使用说明、安装指南、体积、质量、已知的限制）
+tools/                体积门、冒烟测试、第三方许可证检查与声明生成、图标生成、网站生成（tools/site）
+docs/                 文档（上手、使用说明、常用场景、疑难解答、隐私、体积、质量、已知的限制；英文版在 docs/en/）
 ```
 
 ## 构建与测试
@@ -56,6 +56,7 @@ cargo test --locked --workspace
 - 默认特性与 `--no-default-features` 两种组合的 clippy 都要过，后者专门防止“某个格式关掉之后编不过”。
 - 改了命令、按键、设置或命令行帮助：使用说明里有三段由程序生成的内容（命令表、命令行帮助、设置表），测试会核对。过期了就重新生成：`PIKNA_UPDATE_DOCS=1 cargo test -p pikna --bins -- docs_tests`（PowerShell 里先 `$env:PIKNA_UPDATE_DOCS = 1`），然后看一眼 diff。
 - 改了界面：请在 Pull Request 里附一张截图。
+- 改了文档：网站是由 `docs/` 里的文档生成的，不另写一份。`pip install markdown-it-py` 之后运行 `python tools/site/build.py`，它会检查站内的链接、锚点与图片，有断的就报错退出；生成的网站在 `target/site/`，想在本机看看，运行 `python -m http.server 8000 --directory target/site`，再打开 `http://127.0.0.1:8000/`。英文版文档放在 `docs/en/`，没有英文版的页面，网站会指回中文页并标出“中文”。
 
 ## 代码规范
 
