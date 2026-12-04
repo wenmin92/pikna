@@ -40,7 +40,7 @@ Pikna 是一款小而快、不挡路的看图与格式转换软件，Rust 写的
   ```
 
 - 改了命令、按键、设置或命令行帮助：使用说明里三段由程序生成的内容要重新生成：`$env:PIKNA_UPDATE_DOCS = 1; cargo test -p pikna --bins -- docs_tests`，再看一眼 diff。
-- 改了文档：网站由 `docs/` 生成（英文版在 `docs/en/`，界面上的字取自 `crates/pikna/i18n/en.tsv`，美式拼写）。提交前运行 `python tools/site/build.py --selftest` 与 `python tools/site/build.py`（依赖用 `pip install --proxy 127.0.0.1:7890 -r tools/site/requirements.txt` 装），它检查站内的链接、锚点与图片，有断的就失败。网站已经上线（`https://wenmin92.github.io/pikna/`，2026-12-03）：Pages 的部署由仓库变量 `PAGES_DEPLOY`（现在是 `true`）控制，推送到 `main` 且动了 `docs/` 等文件就会重新部署；撤下网站是维护者的事，别替他关（Issue #45）。
+- 改了文档：网站由 `docs/` 生成（英文版在 `docs/en/`，界面上的字取自 `crates/pikna/i18n/en.tsv`，美式拼写）。提交前运行 `python tools/site/build.py --selftest` 与 `python tools/site/build.py`（依赖用 `pip install --proxy 127.0.0.1:7890 -r tools/site/requirements.txt` 装），它检查站内的链接、锚点与图片，有断的就失败；还核对中英文页成对：缺英文页（没登记在 `PENDING_EN` 里的）、标题/表格/代码块/图片/列表项的个数对不上，都失败；英文页末尾的 `<!-- translated-from: … -->` 记着它照的是哪一版中文，中文改了而英文没跟上会提醒，对着改好之后 `python tools/site/build.py --stamp` 重新盖戳。英文页里不许留汉字（链接指向中文页也算；还没译完的登记在 `tools/i18n/glossary.py` 的 `HAN_PENDING` 里），这一项由 `migrate.py check` 查。`PENDING_EN` 与 `HAN_PENDING` 都只许缩短。网站已经上线（`https://wenmin92.github.io/pikna/`，2026-12-03）：Pages 的部署由仓库变量 `PAGES_DEPLOY`（现在是 `true`）控制，推送到 `main` 且动了 `docs/` 等文件就会重新部署；撤下网站是维护者的事，别替他关（Issue #45）。
 - 改了界面：用最新代码实际启动一次、截图验证，别只凭读代码。试用时用独立的配置目录（环境变量 `PIKNA_CONFIG_DIR`），不要动 `%APPDATA%\pikna` 里的真实配置；用完把自己启动的进程关掉（维护者自己的 `target\release\pikna.exe` 可能正开着，别误杀）。
 - 为了对照体积，用 `git worktree` 另检出一份来构建时，别让两份共用同一个 `CARGO_TARGET_DIR`：构建脚本的输出目录（里面有语言包）路径是一样的，后建的那份会沿用先建的语言包，改了 `en.tsv` 的那份就带着旧语言包出去（实测过：英文界面里冒出中文）。各用各的目录，或者构建前把 `crates/pikna/i18n/en.tsv` 的修改时间摸一下。
 
@@ -48,6 +48,7 @@ Pikna 是一款小而快、不挡路的看图与格式转换软件，Rust 写的
 
 - 直接提交到 `main`（目前没有分支与合并请求的流程）。提交信息：`类型(模块): 中文说明`，比如 `feat(gallery): ……`、`docs(readme): ……`；一个提交只做一件事，正文写“为什么这样改”和“验证到了哪一步”。有对应的 Issue 就在正文里写 `Refs #N` 或 `Closes #N`。
 - 注释是中文。给用户看的文字（界面、提示、命令行输出）有中英文两种（Issue #8、#9）：原文写中文，包上 `tr("…")`（带参数的用 `tr_fmt!`，随数量变的用 `trn!`，`const` / `static` 表里写 `n_("…")` 再在用处 `.tr()`），英文写进 `crates/pikna/i18n/en.tsv`（一行：原文 TAB 译文）；有意不翻译的，在同一行行尾写 `// i18n: keep`。CI 的 `migrate.py check` 查整个 `crates`：没包上 `tr()` 的中文提示语、没有英文译文的条目、语言包里没人用的条目（改了原文的字，旧条目要删），都会失败。`pikna-com` 是例外：它没有语言包，自带中英文两套说法。来龙去脉在 Issue #7、#8、#9 与路线图，别自己另起炉灶。
+- 语言约定（2026-12-04 定，进度见 Issue #42）：代码注释、提交说明、`AGENTS.md` 用中文；Issue、合并请求、讨论区中英文都收，回复用对方用的语言；对外的文档以英文为先——根目录的 `README.md`、`CONTRIBUTING.md` 要改成英文，中文版挪到 `README.zh-CN.md`、`CONTRIBUTING.zh-CN.md`（迁移在进行中：动之前先看 #42 做到哪一步）。英文用美式拼写，用词以 `tools/i18n/glossary.tsv` 为准（同一个概念只许一种说法；加词、改词都改这张表，`python tools/i18n/migrate.py check` 会按它查语言包与英文文档）。
 - 测试放在模块旁边的 `tests.rs` 里；样本放进 `crates/pikna/tests/fixtures/`，并带许可说明。
 - 不要自己新建总结、说明、修复之类的文档；要写文档先问。
 

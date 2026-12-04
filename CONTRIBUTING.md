@@ -48,20 +48,23 @@ cargo test -p pikna --bins -- 名字里的字        只跑名字匹配的测试
 
 ```text
 cargo fmt --all -- --check
+python tools/i18n/migrate.py selftest
+python tools/i18n/migrate.py check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings
 cargo test --locked --workspace
 ```
 
 - 默认特性与 `--no-default-features` 两种组合的 clippy 都要过，后者专门防止“某个格式关掉之后编不过”。
+- 给用户看的文字（界面、提示、命令行输出）有中英文两种：原文写中文，包上 `tr("…")`（带参数的用 `tr_fmt!`，随数量变的用 `trn!`，`const` 表里写 `n_("…")`、用的地方再 `.tr()`），英文写进 `crates/pikna/i18n/en.tsv`（一行：原文、制表符、译文，美式拼写）。`migrate.py check` 会查：没包上的、缺英文的、没人用的条目都会失败；它还按术语表 `tools/i18n/glossary.tsv` 查用词，同一个概念只许一种说法（比如 Expand canvas、Fullscreen、default app）。有意不翻译的，在同一行行尾写 `// i18n: keep`。
 - 改了命令、按键、设置或命令行帮助：使用说明里有三段由程序生成的内容（命令表、命令行帮助、设置表），测试会核对。过期了就重新生成：`PIKNA_UPDATE_DOCS=1 cargo test -p pikna --bins -- docs_tests`（PowerShell 里先 `$env:PIKNA_UPDATE_DOCS = 1`），然后看一眼 diff。
 - 改了界面：请在 Pull Request 里附一张截图。
-- 改了文档：网站是由 `docs/` 里的文档生成的，不另写一份。`pip install markdown-it-py` 之后运行 `python tools/site/build.py`，它会检查站内的链接、锚点与图片，有断的就报错退出；生成的网站在 `target/site/`，想在本机看看，运行 `python -m http.server 8000 --directory target/site`，再打开 `http://127.0.0.1:8000/`。英文版文档放在 `docs/en/`，没有英文版的页面，网站会指回中文页并标出“中文”。
+- 改了文档：网站是由 `docs/` 里的文档生成的，不另写一份。`pip install markdown-it-py` 之后运行 `python tools/site/build.py`，它会检查站内的链接、锚点与图片，有断的就报错退出；生成的网站在 `target/site/`，想在本机看看，运行 `python -m http.server 8000 --directory target/site`，再打开 `http://127.0.0.1:8000/`。中文页与英文页成对：改了 `docs/` 里的页面，就把 `docs/en/` 里的对应页一起改（标题、表格、代码块、图片、列表项的个数要对得上；缺英文页或结构对不上，建站会失败）。英文页末尾的 `<!-- translated-from: … -->` 记着它是照哪一版中文译的，中文改了而英文没跟上，建站会提醒；对着改好之后运行 `python tools/site/build.py --stamp` 重新盖戳。英文页里不许留汉字（链接指向中文页也算）。暂时还没有英文版的页面登记在 `tools/site/build.py` 的 `PENDING_EN` 里，网站会指回中文页并标出“中文”；这张名单只会缩短。
 
 ## 代码规范
 
 - **格式与静态检查**：`cargo fmt`（`rustfmt.toml` 里只有 `newline_style = "Unix"`），clippy 的警告当错误处理。最低支持的 Rust 是 1.92，所以不用 let-chains，写嵌套的 `if let`。
-- **注释与提示语用中文**：注释讲“为什么”而不是复述代码做了什么；给用户看的错误信息要说清原因，能给办法就给办法。
+- **注释用中文**：注释讲“为什么”而不是复述代码做了什么；给用户看的错误信息要说清原因，能给办法就给办法（文字怎么包、英文放哪里，见上面“构建与测试”）。
 - **尽量不用 `unsafe`**：现有的都在与操作系统打交道的地方（Win32 与 COM、macOS 的 ImageIO、动态加载的库、内存映射文件），外面包一层安全的接口，并写明为什么安全；解码、编辑、界面逻辑用安全代码写。
 - **文件是别人给的，按不可信的数据对待**：先核对长度与尺寸，再去申请内存（用 `memory` 模块估算）；不要让一份损坏的文件造成 panic、死循环或吃光内存。新的解码器要接进模糊测试（`codec/fuzz_tests.rs`，用法见 `crates/pikna/src/fuzz.rs` 的开头）。
 - **测试跟着代码走**：单元测试放在同一模块旁边的 `tests.rs` 里；样本文件放在 `crates/pikna/tests/fixtures/`，每一份都要有许可说明（`LICENSE-*.txt`），不能放进仓库的就用测试代码自己造。
@@ -97,6 +100,7 @@ cargo test --locked --workspace
 
 ## 报告问题
 
+- Issue、Pull Request 与讨论区，用中文或英文写都可以。
 - 缺陷与功能建议请用 [Issues](https://github.com/wenmin92/pikna/issues/new/choose) 里的模板。打不开的文件，请尽量附上（或说明去哪里能找到）一个能复现的样本。
 - 提问、讨论、想法请去 [Discussions](https://github.com/wenmin92/pikna/discussions)。
 - 涉及安全的问题（比如用一个特制的文件让程序崩溃或吃光内存）：**不要**开公开的 Issue，请照[安全策略](SECURITY.md)私下报告。
