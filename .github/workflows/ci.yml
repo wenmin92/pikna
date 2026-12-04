@@ -91,6 +91,16 @@ jobs:
       - name: Test
         run: cargo test --locked --workspace
 
+      # 体积门要重新链出 target\release\pikna.exe，cargo 得先把旧的删掉；旧的被占着（残留的 pikna 进程，或别的
+      # 程序映射着它）就是“拒绝访问 (os error 5)”，整个体积门失败。2026-12-03 与 2026-12-04 各出现过，原因
+      # 一直没查明（runner 在另一台电脑上）。这一步先结束 target 底下残留的 pikna 进程，再把旧成品删掉（占着
+      # 就隔几秒重试），还删不掉就在日志里写出是谁占着它。只清理与取证：任何一处出错都不让任务失败。
+      # 只在 CI 里做、不放进 size-gate.ps1：本机跑体积门时，自己开着的 pikna.exe 不该被结束。
+      - name: Free the release binaries
+        shell: pwsh
+        continue-on-error: true
+        run: ./tools/ci-free-release-exe.ps1
+
       # 发布版按 size-gate.ps1 的办法构建（重映射源码路径），超出预算就失败
       - name: Size gate
         shell: pwsh
