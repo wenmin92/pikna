@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
   <key>CFBundleDevelopmentRegion</key>
-  <string>zh-Hans</string>
+  <string>en</string>
   <key>CFBundleDisplayName</key>
   <string>Pikna</string>
   <key>CFBundleExecutable</key>
@@ -30,11 +30,16 @@
   <true/>
   <key>NSHumanReadableCopyright</key>
   <string>MPL-2.0 · github.com/wenmin92/pikna</string>
+  <key>CFBundleLocalizations</key>
+  <array>
+    <string>en</string>
+    <string>zh-Hans</string>
+  </array>
   <key>CFBundleDocumentTypes</key>
   <array>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>图像</string>
+      <string>Images</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -46,7 +51,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>PNG 图像</string>
+      <string>PNG image</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -59,7 +64,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>JPEG 图像</string>
+      <string>JPEG image</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -78,7 +83,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>GIF 图像</string>
+      <string>GIF image</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -90,7 +95,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>WebP 图像</string>
+      <string>WebP image</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -102,7 +107,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>BMP 图像</string>
+      <string>BMP image</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -115,7 +120,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>图标与光标</string>
+      <string>Icons and cursors</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -128,7 +133,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>macOS 图标</string>
+      <string>macOS icon</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -140,7 +145,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>动画光标</string>
+      <string>Animated cursor</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -152,7 +157,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>TGA 图像</string>
+      <string>TGA image</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -167,7 +172,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>PNM 图像</string>
+      <string>PNM image</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -183,7 +188,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>QOI 图像</string>
+      <string>QOI image</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -195,7 +200,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>TIFF 图像</string>
+      <string>TIFF image</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -208,7 +213,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>JPEG XL 图像</string>
+      <string>JPEG XL image</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -220,7 +225,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>HEIF 图像</string>
+      <string>HEIF image</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -234,7 +239,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>AVIF 图像</string>
+      <string>AVIF image</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -247,7 +252,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>JPEG XR 图像</string>
+      <string>JPEG XR image</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -261,7 +266,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>JPEG 2000 图像</string>
+      <string>JPEG 2000 image</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -278,7 +283,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>Photoshop 文档</string>
+      <string>Photoshop document</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -293,7 +298,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>HDR 图像</string>
+      <string>HDR image</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -307,7 +312,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>DDS 贴图</string>
+      <string>DDS texture</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -319,7 +324,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>KTX 贴图</string>
+      <string>KTX texture</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -332,7 +337,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>ASTC 贴图</string>
+      <string>ASTC texture</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -344,7 +349,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>PKM 贴图</string>
+      <string>PKM texture</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -356,7 +361,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>PVR 贴图</string>
+      <string>PVR texture</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -368,7 +373,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>CCZ 压缩贴图</string>
+      <string>CCZ compressed texture</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -380,7 +385,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>Basis Universal 贴图</string>
+      <string>Basis Universal texture</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -392,7 +397,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>OpenEXR 图像</string>
+      <string>OpenEXR image</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -404,7 +409,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>DPX 图像</string>
+      <string>DPX image</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -416,7 +421,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>Cineon 图像</string>
+      <string>Cineon image</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -429,7 +434,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>PCX 图像</string>
+      <string>PCX image</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -441,7 +446,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>DCX 图像</string>
+      <string>DCX image</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -453,7 +458,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>SGI 图像</string>
+      <string>SGI image</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -468,7 +473,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>Sun 光栅图像</string>
+      <string>Sun raster image</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -481,7 +486,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>XBM 图像</string>
+      <string>XBM image</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -493,7 +498,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>XPM 图像</string>
+      <string>XPM image</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -505,7 +510,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>WBMP 图像</string>
+      <string>WBMP image</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -517,7 +522,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>XWD 截图</string>
+      <string>XWD screenshot</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -529,7 +534,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>Amiga IFF 图像</string>
+      <string>Amiga IFF image</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -543,7 +548,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>Mac PICT 图像</string>
+      <string>Mac PICT image</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -556,7 +561,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>FITS 天文图像</string>
+      <string>FITS astronomical image</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -570,7 +575,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>Photo CD 图像</string>
+      <string>Photo CD image</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -582,7 +587,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>SVG 矢量图</string>
+      <string>SVG vector image</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -595,7 +600,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>Windows 图元文件</string>
+      <string>Windows metafile</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -610,7 +615,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>PDF 文档</string>
+      <string>PDF document</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -622,7 +627,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>Illustrator 文档</string>
+      <string>Illustrator document</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -634,7 +639,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>EPS 图像</string>
+      <string>EPS image</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -648,7 +653,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>OpenRaster 图像</string>
+      <string>OpenRaster image</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -660,7 +665,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>Krita 文档</string>
+      <string>Krita document</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -672,7 +677,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>Procreate 作品</string>
+      <string>Procreate artwork</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -684,7 +689,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>Sketch 文档</string>
+      <string>Sketch document</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -696,7 +701,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>Adobe XD 文档</string>
+      <string>Adobe XD document</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -708,7 +713,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>Figma 文档</string>
+      <string>Figma document</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -720,7 +725,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>CorelDRAW 文档</string>
+      <string>CorelDRAW document</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -733,7 +738,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>Affinity 文档</string>
+      <string>Affinity document</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -747,7 +752,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>Paint.NET 图像</string>
+      <string>Paint.NET image</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -759,7 +764,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>Clip Studio 文档</string>
+      <string>Clip Studio document</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -771,7 +776,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>InDesign 文档</string>
+      <string>InDesign document</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -784,7 +789,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>GIMP 图像</string>
+      <string>GIMP image</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -797,7 +802,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>GIMP 笔刷</string>
+      <string>GIMP brush</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -809,7 +814,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>GIMP 图案</string>
+      <string>GIMP pattern</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -821,7 +826,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>Valve VTF 贴图</string>
+      <string>Valve VTF texture</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -833,7 +838,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>Blizzard BLP 贴图</string>
+      <string>Blizzard BLP texture</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -845,7 +850,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>PlayStation TIM 贴图</string>
+      <string>PlayStation TIM texture</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -857,7 +862,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>Windows 画图 MSP</string>
+      <string>Windows Paint MSP</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -869,7 +874,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>MacPaint 图像</string>
+      <string>MacPaint image</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -882,7 +887,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>Autodesk FLIC 动画</string>
+      <string>Autodesk FLIC animation</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -895,7 +900,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>Quake II WAL 贴图</string>
+      <string>Quake II WAL texture</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -907,7 +912,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>Aseprite 像素画</string>
+      <string>Aseprite pixel art</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -920,7 +925,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>Blender 场景</string>
+      <string>Blender scene</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -932,7 +937,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>相机原片</string>
+      <string>Camera RAW</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -980,7 +985,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>漫画压缩包</string>
+      <string>Comic book archive</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -995,7 +1000,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>压缩包</string>
+      <string>Archives</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -1013,7 +1018,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>文件夹</string>
+      <string>Folders</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>

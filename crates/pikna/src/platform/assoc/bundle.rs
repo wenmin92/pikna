@@ -6,21 +6,39 @@
 //! 重新生成：`PIKNA_UPDATE_DOCS=1 cargo test -p pikna --bins -- assoc::bundle`。
 //! 版本号留作 `@VERSION@`，打包脚本 `tools/make-macos-app.sh` 换成可执行文件自己报的版本。
 //!
+//! 语言：开发区域是 `en`，Info.plist 里的文档类型名写英文（任何语言的 Mac 上都有这一份底）；
+//! 中文名放在 `zh-Hans.lproj/InfoPlist.strings` 里（`"English" = "中文";`，系统按英文名查），
+//! 同样由 [`FAMILIES`] 生成、由测试核对，打包脚本把它放进应用包。
+//! 这套本地化没有在真机上验证过：结构与语法在 CI 的 Mac 上检查（`plutil -lint`），
+//! 但中文系统里访达的“种类”一栏真的显示中文，没有人看过。
+//!
 //! 声明的方式（见 Apple 文档的 `CFBundleDocumentTypes`）：
 //! - 系统认识的所有图像（`public.image`）与每一类格式的扩展名，角色是“查看”、优先级是“备选”——
 //!   出现在“打开方式”里，但不抢走 Preview 等已有的默认程序；
 //! - 压缩包与文件夹的优先级是“无”：不进“打开方式”的菜单（免得每个 ZIP 都问一遍），
 //!   但拖到 Dock 图标上能收下，在“其他…”里也选得到。
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::{Family, FAMILIES};
 use crate::archive;
+use crate::i18n::reason::has_han;
+use crate::i18n::tests::has_cjk;
+use crate::i18n::{with_lang, Lang};
 
 /// 打包脚本要换掉的版本号占位符。
 const VERSION: &str = "@VERSION@";
+
+/// 应用包支持的界面语言（`CFBundleLocalizations`）：英文是开发区域，中文有自己的 `.lproj`。
+const LOCALIZATIONS: [&str; 2] = ["en", "zh-Hans"];
+
+/// 几个不属于格式表的文档类型的名字：（英文，中文）。
+const IMAGES: (&str, &str) = ("Images", "图像");
+const ARCHIVES: (&str, &str) = ("Archives", "压缩包");
+const FOLDERS: (&str, &str) = ("Folders", "文件夹");
 
 /// 文件里写进去的应用包标识：反向域名的写法，没有自己的域名就用 GitHub Pages 的。
 const IDENTIFIER: &str = "io.github.wenmin92.pikna";
@@ -79,6 +97,26 @@ fn archive_extensions() -> Vec<&'static str> {
         .collect()
 }
 
+/// 格式表里每一类的类型名：（英文，中文）。英文取语言包里的译文（`PNG image`），不随当前的界面语言变。
+fn family_names() -> Vec<(String, String)> {
+    FAMILIES
+        .iter()
+        .map(|family| {
+            let en = with_lang(Lang::En, || family.label.tr());
+            (en.to_string(), family.label.zh().to_string())
+        })
+        .collect()
+}
+
+/// 所有文档类型的名字：（英文，中文），按它们在 `Info.plist` 里出现的次序。
+fn type_names() -> Vec<(String, String)> {
+    let own = |(en, zh): (&str, &str)| (en.to_string(), zh.to_string());
+    let mut names = vec![own(IMAGES)];
+    names.extend(family_names());
+    names.extend([own(ARCHIVES), own(FOLDERS)]);
+    names
+}
+
 /// 整份 `Info.plist`。
 fn info_plist() -> String {
     let mut out = String::new();
@@ -88,7 +126,7 @@ fn info_plist() -> String {
          <plist version=\"1.0\">\n<dict>\n",
     );
     for (key, value) in [
-        ("CFBundleDevelopmentRegion", "zh-Hans"),
+        ("CFBundleDevelopmentRegion", "en"),
         ("CFBundleDisplayName", "Pikna"),
         ("CFBundleExecutable", "pikna"),
         ("CFBundleIconFile", "pikna"),
@@ -115,39 +153,83 @@ fn info_plist() -> String {
     out.push_str(
         "  <key>NSHumanReadableCopyright</key>\n  <string>MPL-2.0 · github.com/wenmin92/pikna</string>\n",
     );
+    // 应用包带哪几种语言：系统按用户的语言偏好在里面挑，没有合适的就用开发区域（en）
+    out.push_str("  <key>CFBundleLocalizations</key>\n");
+    strings(&mut out, "  ", &LOCALIZATIONS);
     out.push_str("  <key>CFBundleDocumentTypes</key>\n  <array>\n");
-    document_type(&mut out, "图像", "Alternate", &[], &["public.image"]);
-    for Family { label, exts, .. } in FAMILIES {
-        // 提交在仓库里的 Info.plist 是中文类型名，生成时取中文原文（不随界面语言变）
-        document_type(&mut out, label.zh(), "Alternate", exts, &[]);
+    // 类型名次序与 `type_names()` 一致：图像、格式表里每一类、压缩包、文件夹
+    let names = type_names();
+    document_type(&mut out, &names[0].0, "Alternate", &[], &["public.image"]);
+    for (Family { exts, .. }, (en, _)) in FAMILIES.iter().zip(&names[1..]) {
+        document_type(&mut out, en, "Alternate", exts, &[]);
     }
     let archives = archive_extensions();
-    document_type(&mut out, "压缩包", "None", &archives, &[]);
-    document_type(&mut out, "文件夹", "None", &[], &["public.folder"]);
+    document_type(&mut out, ARCHIVES.0, "None", &archives, &[]);
+    document_type(&mut out, FOLDERS.0, "None", &[], &["public.folder"]);
     out.push_str("  </array>\n</dict>\n</plist>\n");
     out
 }
 
-/// 提交在仓库里的那一份。
+/// `.strings` 文件里一个字符串的写法：反斜杠与双引号转义。
+fn quote(text: &str) -> String {
+    text.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+/// 英文名对中文名：`zh-Hans.lproj/InfoPlist.strings` 按英文名（Info.plist 里写的）查出中文名。
+/// 两类的英文名相同的话只写一次（测试保证它们的中文名也相同，否则查哪个都不对）。
+fn zh_names() -> BTreeMap<String, String> {
+    let mut names = BTreeMap::new();
+    for (en, zh) in type_names() {
+        names.entry(en).or_insert(zh);
+    }
+    names
+}
+
+/// 整份 `zh-Hans.lproj/InfoPlist.strings`（UTF-8，不带 BOM）。
+fn zh_strings() -> String {
+    let mut out = String::from(
+        "/* 由 platform/assoc/bundle.rs 的测试生成，别手改：改了格式表，\n   运行 PIKNA_UPDATE_DOCS=1 cargo test -p pikna --bins -- assoc::bundle 重新生成 */\n",
+    );
+    for (en, zh) in zh_names() {
+        let _ = writeln!(out, "\"{}\" = \"{}\";", quote(&en), quote(&zh));
+    }
+    out
+}
+
+/// 提交在仓库里的 `Info.plist`。
 fn committed_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/macos/Info.plist")
 }
 
-#[test]
-fn the_committed_info_plist_matches_the_format_table() {
-    let wanted = info_plist();
-    let path = committed_path();
+/// 提交在仓库里的中文名对照。
+fn committed_strings_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("resources/macos/zh-Hans.lproj/InfoPlist.strings")
+}
+
+/// 生成的内容与提交的那份一致；设了 `PIKNA_UPDATE_DOCS` 就改写那份。
+fn matches_committed(path: &Path, wanted: &str) {
     if std::env::var_os("PIKNA_UPDATE_DOCS").is_some() {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(&path, &wanted).unwrap();
+        fs::write(path, wanted).unwrap();
         return;
     }
-    let found = fs::read_to_string(&path).unwrap_or_default();
+    let found = fs::read_to_string(path).unwrap_or_default();
     assert!(
         found == wanted,
         "{} 与格式表对不上；运行 PIKNA_UPDATE_DOCS=1 cargo test -p pikna --bins -- assoc::bundle 重新生成",
         path.display()
     );
+}
+
+#[test]
+fn the_committed_info_plist_matches_the_format_table() {
+    matches_committed(&committed_path(), &info_plist());
+}
+
+#[test]
+fn the_committed_chinese_names_match_the_format_table() {
+    matches_committed(&committed_strings_path(), &zh_strings());
 }
 
 #[test]
@@ -193,4 +275,79 @@ fn the_plist_is_well_formed_enough_for_the_packaging_script() {
 #[test]
 fn text_is_escaped() {
     assert_eq!(escape("A&B <c>"), "A&amp;B &lt;c&gt;");
+    assert_eq!(quote("a\"b\\c"), "a\\\"b\\\\c");
+}
+
+#[test]
+fn the_plist_is_english_and_names_both_languages() {
+    let text = info_plist();
+    // 开发区域是英文：Info.plist 里的字是什么语言的 Mac 上都有的底，里面一个汉字都不该有
+    assert!(
+        text.contains("<key>CFBundleDevelopmentRegion</key>\n  <string>en</string>"),
+        "开发区域要是 en"
+    );
+    assert!(!has_cjk(&text), "Info.plist 里有汉字");
+    // 声明的语言：英文（开发区域）与简体中文（有自己的 .lproj）
+    for tag in LOCALIZATIONS {
+        assert!(
+            text.contains(&format!("    <string>{tag}</string>")),
+            "CFBundleLocalizations 里没有 {tag}"
+        );
+    }
+    assert!(text.contains("<key>CFBundleLocalizations</key>"));
+}
+
+#[test]
+fn every_type_name_has_an_english_name_in_the_plist_and_a_chinese_one_in_the_strings() {
+    let plist = info_plist();
+    let strings = zh_strings();
+    let names = type_names();
+    // 图像、格式表里的每一类、压缩包、文件夹
+    assert_eq!(names.len(), FAMILIES.len() + 3);
+    for (en, zh) in &names {
+        assert!(
+            !en.is_empty() && en.is_ascii() && !en.contains(['"', '\\']),
+            "英文类型名要是朴素的英文：{en:?}"
+        );
+        assert!(has_han(zh), "{en}：中文类型名里没有汉字：{zh:?}");
+        assert!(
+            plist.contains(&format!("<string>{en}</string>")),
+            "Info.plist 里没有类型名 {en}"
+        );
+        assert!(
+            strings.contains(&format!("\"{en}\" = \"{zh}\";\n")),
+            "InfoPlist.strings 里没有 {en}"
+        );
+    }
+}
+
+#[test]
+fn two_types_with_the_same_english_name_have_the_same_chinese_name() {
+    // 系统按英文名查中文名：同名而中文不同的话，其中一类会显示成另一类的名字
+    let mut seen = BTreeMap::new();
+    let mut repeats = 0;
+    for (en, zh) in type_names() {
+        if let Some(first) = seen.insert(en.clone(), zh.clone()) {
+            assert_eq!(first, zh, "{en} 对应了两个中文名");
+            repeats += 1;
+        }
+    }
+    // 同名的几类只在对照里写一次
+    assert_eq!(zh_names().len() + repeats, type_names().len());
+}
+
+#[test]
+fn the_chinese_names_file_is_a_well_formed_strings_file() {
+    let text = zh_strings();
+    assert!(!text.starts_with('\u{feff}'), "UTF-8，不带 BOM");
+    assert!(text.starts_with("/*") && text.contains("*/\n"));
+    // 注释之后每行一条 `"英文" = "中文";`
+    let body = text.split_once("*/\n").unwrap().1;
+    assert_eq!(body.lines().count(), zh_names().len());
+    for line in body.lines() {
+        assert!(
+            line.starts_with('"') && line.ends_with("\";") && line.contains("\" = \""),
+            "{line}"
+        );
+    }
 }

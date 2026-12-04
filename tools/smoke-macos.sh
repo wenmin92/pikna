@@ -4,8 +4,8 @@
 #   tools/smoke-macos.sh [path/to/Pikna.app]        (default: target/macos/Pikna.app)
 #
 # Checks the bundle the way Launch Services will read it: Info.plist is valid and names the executable and icon that
-# are really there, the document types cover the formats Pikna opens, the icon is a valid ICNS (Apple's own
-# iconutil unpacks it), the signature verifies, and the binary inside runs and converts a picture.
+# are really there, the document types cover the formats Pikna opens and have a Chinese name each, the icon is a valid
+# ICNS (Apple's own iconutil unpacks it), the signature verifies, and the binary inside runs and converts a picture.
 #
 # It does not start the graphical interface: a CI Mac has someone's desktop on it. Opening a file through
 # Finder's "Open With" or dropping one on the Dock icon is therefore not driven here (docs/quality.md).
@@ -56,6 +56,23 @@ expect "document types include public.folder (folders can be dropped on the Dock
 for ext in png jpg heic webp svg psd exr dds cbz zip; do
   expect "document types include .$ext" grep -qw -- "$ext" "$tmp/types.txt"
 done
+
+# Languages: the development region is English and so are the type names in Info.plist; the Chinese names live in
+# zh-Hans.lproj/InfoPlist.strings and are looked up by the English name, so every type name needs a line there. Whether
+# Finder really shows them on a Chinese system is not checked here (nobody has looked: docs/limitations.md).
+expect "the development region is English" test "$(plist_value CFBundleDevelopmentRegion)" = en
+plist_value CFBundleLocalizations >"$tmp/localizations.txt"
+expect "both languages are declared (en, zh-Hans)" \
+  bash -c 'grep -qw en "$1" && grep -qw zh-Hans "$1"' _ "$tmp/localizations.txt"
+names=$app/Contents/Resources/zh-Hans.lproj/InfoPlist.strings
+expect "the Chinese names file is valid" plutil -lint "$names"
+awk -F' = ' '/CFBundleTypeName = /{print $2}' "$tmp/types.txt" | sort -u >"$tmp/type-names.txt"
+expect "there are document type names to look up" test -s "$tmp/type-names.txt"
+untranslated=0
+while IFS= read -r name; do
+  grep -qF -- "\"$name\" = \"" "$names" || { echo "      no Chinese name for: $name"; untranslated=$((untranslated + 1)); }
+done <"$tmp/type-names.txt"
+expect "every document type name has a Chinese name" test "$untranslated" -eq 0
 
 # The icon is a valid ICNS: iconutil is Apple's own reader
 expect "iconutil unpacks the icon" iconutil --convert iconset --output "$tmp/pikna.iconset" \
