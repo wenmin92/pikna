@@ -38,7 +38,7 @@ This page is organized by “what I want to do”. Each item gives the shortest 
 
 ### Browse a whole folder or archive
 
-Open any one picture, and the other pictures in the same folder (not including subfolders) join the same list automatically: `←` `→` page through them, and the list wraps around. Archives (ZIP, RAR, 7z, TAR and so on) work the same way: drag an archive onto the window and the pictures inside page like those in a folder.
+Open any one picture, and the other pictures in the same folder (not including subfolders) join the same list automatically: `←` `→` page through them, and the list wraps around. Archives (ZIP, RAR, 7z, TAR and so on) work the same way: drag an archive onto the window and you can page through the pictures inside just as in a folder.
 
 To carry on with a sibling folder: `Ctrl+PgDn` jumps to the next folder and `Ctrl+PgUp` goes back to the previous one; folders with no pictures are skipped.
 
@@ -60,7 +60,7 @@ For more, see the [usage reference: opening images, folders and archives](usage.
 ### Compare two pictures to see what differs
 
 1. On the first picture, press `Shift+D` to make it the “compare reference”.
-2. Page to another picture and press `D`. Each press cycles through this picture, the reference picture, a left/right split (the middle line can be dragged) and the difference (a point-by-point subtraction, so anything that differs shows up at once).
+2. Page to another picture and press `D`. Each press cycles through this picture, the reference picture, a left/right split (the middle line can be dragged) and the difference (a pixel-by-pixel subtraction, so anything that differs shows up at once).
 3. The compare reference stays while you page. “Image → Compare reference” in the right-click menu can also pick a file to compare with directly, or clear the reference.
 
 Comparing an edited picture with its original is also `D`. For more, see the [usage reference: compare reference and difference](usage.md#compare-reference-and-difference-shiftd).
@@ -125,7 +125,7 @@ In the right-click menu, choose “Image → Export all frames…”, pick a fol
 
 ### Rename all the pictures in a folder in bulk
 
-Press `Shift+F2`. Write the new name as a template, for example `trip-{n}` (`{n}` is the sequence number, `001`, `002`… by default; `{date}`, `{time}`, `{folder}` and `{name}` can also be used), or first find and replace a piece of the original name, then adjust the case of the extension. Every time you change a box, the list below redraws its preview; names that collide or are not allowed are marked on the spot, and “Rename” only works when everything is fine, so a rename is never left half done. After renaming, open the panel again and click “Undo last rename” to change everything back.
+Press `Shift+F2`. Write the new name as a template, for example `trip-{n}` (`{n}` is the sequence number, `001`, `002`… by default; `{date}`, `{time}`, `{folder}` and `{name}` can also be used), or first find and replace a piece of the original name, then adjust the case of the extension. Every time you change an option, the list below redraws its preview; names that collide or are not allowed are marked on the spot, and “Rename” only works when everything is fine, so a rename is never left half-finished. After renaming, open the panel again and click “Undo last rename” to change everything back.
 
 On the command line: `pikna rename photos\ --pattern "trip-{n}" --dry-run`; `--dry-run` only previews and does not touch any file. For more, see the [usage reference: batch rename](usage.md#batch-rename-shiftf2).
 
@@ -141,7 +141,7 @@ Editing changes only the picture in memory. The original file stays untouched un
 
 ### Straighten a tilted photo, crop away the extra edge
 
-- Press `Shift+R` to open the panel for rotating by any angle. You do not have to guess the angle: while the panel is open, hold the left button and drag a line on the picture along something that should be horizontal or vertical (the horizon, a door frame, the edge of a building), and when you let go, the picture is turned until that line is true.
+- Press `Shift+R` to open the panel for rotating by any angle. You do not have to guess the angle: while the panel is open, hold the left button and drag a line on the picture along something that should be horizontal or vertical (the horizon, a door frame, the edge of a building), and when you let go, the picture is rotated until that line is exactly horizontal or vertical.
 - Press `C` to crop: drag out the area on the picture or type numbers into the panel; you can also fix the aspect ratio.
 - For a tilted building, document or whiteboard: in the right-click menu choose “Edit → Rotate → Perspective correction…” and drag the four corners on the picture to where they should be.
 
@@ -163,7 +163,7 @@ Press `Ctrl+Shift+T` (`Cmd+Shift+T` on macOS). Every line that was recognized is
 
 Before the first use, please make sure the system has a recognition engine: on Windows you need the “Optical character recognition” feature for the language you want to recognize, on Linux you need tesseract, and on macOS nothing needs installing. For how to install them, see the [installation guide: what text recognition needs](install.md#what-text-recognition-ocr-needs). On the command line it is `pikna ocr screenshot.png`, and `pikna ocr --list-languages` lists the languages that can be recognized right now.
 
-The result will not be perfect, so please glance over it before you copy it. Clear pictures with strong contrast and text that is not too small are recognized accurately; busy backgrounds, tiny text, handwriting and decorative fonts are recognized badly.
+The result will not be perfect, so please glance over it before you copy it. Clear pictures with strong contrast and text that is not too small are recognized accurately; busy backgrounds, tiny text, handwriting and decorative fonts come out poorly.
 
 ### Pin an image on the screen
 
@@ -190,7 +190,7 @@ pikna config unset keys.Ctrl+G
 
 ### Change the interface language
 
-Use the setting `ui.language`: `auto` follows the system’s language, `zh` is Chinese and `en` is English, and a change takes effect at once. To try another language for this one run only, set the environment variable `PIKNA_LANG` to `zh` or `en`, which overrides everything.
+Use the setting `ui.language`: `auto` follows the system’s language, `zh` is Chinese and `en` is English, and a change takes effect at once. To try another language for one run only, set the environment variable `PIKNA_LANG` to `zh` or `en`, which overrides everything.
 
 ### Keep it to a single window
 

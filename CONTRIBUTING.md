@@ -6,7 +6,7 @@ Thank you for wanting to help make Pikna better. You do not have to write code: 
 
 ## What help is needed most
 
-- **Use it on your own computer**: on macOS, CI only compiles it, checks it and runs the tests, and nobody has actually used its window; real use on Linux desktops (X11 and Wayland) is not sufficient either, and Windows 11 has not been verified on a real machine. Where it stalls or feels awkward, please tell us.
+- **Use it on your own computer**: on macOS, CI only compiles it, checks it and runs the tests, and nobody has actually used its window; Linux desktops (X11 and Wayland) have not had enough real use either, and Windows 11 has not been verified on a real machine. Where it stalls or feels awkward, please tell us.
 - **Provide samples**: real files in all kinds of formats (with clear copyright; files that may be published are better) are the best material for verifying decoders.
 - **Improve the documentation**: where the usage reference or the installation steps are unclear or wrong, just fix them.
 - **Fix bugs, add features**: look at [Issues](https://github.com/wenmin92/pikna/issues) and pick up one you like.
@@ -15,7 +15,7 @@ Thank you for wanting to help make Pikna better. You do not have to write code: 
 
 - Small changes (typos, documentation, obvious bugs) can go straight into a pull request.
 - For bigger changes (a new feature, a new format, a change to the interface or the keys), please talk it over in [Discussions](https://github.com/wenmin92/pikna/discussions) or an issue first, so that you do not finish the work only to find that the direction does not fit.
-- Pikna wants to stay “small and focused”: gallery and album management, AI retouching and a built-in player are not done (for the reasons, see [Known limitations](docs/en/limitations.md#what-pikna-will-not-do)). Size is a constraint too; see [Size](#size) below.
+- Pikna wants to stay “small and focused”: gallery and album management, AI retouching and a built-in player are out of scope (for the reasons, see [Known limitations](docs/en/limitations.md#what-pikna-will-not-do)). Size is a constraint too; see [Size](#size) below.
 
 ## Development environment
 
@@ -67,8 +67,8 @@ cargo test --locked --workspace
 
 - **Format and static checks**: `cargo fmt` (`rustfmt.toml` holds only `newline_style = "Unix"`), and clippy warnings are treated as errors. The minimum supported Rust is 1.92, so do not use let-chains; write nested `if let`.
 - **Comments are in Chinese**: a comment says “why” rather than repeating what the code does; an error message shown to users has to give the reason, and the way out where there is one (for how to wrap the text and where the English goes, see “Build and test” above). If you do not write Chinese, that is fine: write the comments in English and say so in the pull request, and a maintainer will translate them during review.
-- **Avoid `unsafe` where you can**: what exists is where we deal with the operating system (Win32 and COM, macOS’s ImageIO, dynamically loaded libraries, memory-mapped files), wrapped in a safe interface with a note on why it is safe; decoding, editing and the interface logic are written in safe code.
-- **Files come from other people, so treat them as untrusted data**: check lengths and sizes first, then allocate memory (estimate it with the `memory` module); never let a damaged file cause a panic, an endless loop or run the machine out of memory. A new decoder has to be hooked into fuzzing (`codec/fuzz_tests.rs`; for usage, see the start of `crates/pikna/src/fuzz.rs`).
+- **Avoid `unsafe` where you can**: the little that exists is where we deal with the operating system (Win32 and COM, macOS’s ImageIO, dynamically loaded libraries, memory-mapped files), wrapped in a safe interface with a note on why it is safe; decoding, editing and the interface logic are written in safe code.
+- **Files come from other people, so treat them as untrusted data**: check lengths and sizes first, then allocate memory (estimate it with the `memory` module); never let a damaged file cause a panic or an endless loop, or run the machine out of memory. A new decoder has to be hooked into fuzzing (`codec/fuzz_tests.rs`; for usage, see the start of `crates/pikna/src/fuzz.rs`).
 - **Tests go with the code**: unit tests live in `tests.rs` next to the module; sample files go in `crates/pikna/tests/fixtures/`, and each one needs a license note (`LICENSE-*.txt`); what cannot go into the repository is made by the test code itself.
 - **Do not add dependencies you do not need**: every dependency goes into the finished program. If the standard library or a few dozen lines of code can do the job, do not bring in a new library; if you must, use `default-features = false` and enable only the features you need. The license of every third-party library linked into the finished program has to be on the allowlist (`python tools/gen-notices.py` checks it).
 - **`vendor/` holds modified third-party code**: write down the changes in each one’s `README.md` or at the start of the source, and keep the original license.

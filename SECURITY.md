@@ -19,7 +19,7 @@ Please include:
 
 ## What to expect
 
-Pikna is a small project kept up in spare time, so this is a best-effort promise, not a service level, and there is no bug bounty. We aim to acknowledge a report within 7 days, to keep you informed while we work on it, and to credit you when the fix is published, unless you would rather stay anonymous.
+Pikna is a small project maintained in spare time, so this is a best-effort commitment, not a formal service promise, and there is no bug bounty. We aim to acknowledge a report within 7 days, to keep you informed while we work on it, and to credit you when the fix is published, unless you would rather stay anonymous.
 
 ## Supported versions
 

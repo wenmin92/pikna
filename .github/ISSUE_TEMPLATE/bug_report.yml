@@ -1,5 +1,5 @@
 name: Bug report
-description: A file that won't open, wrong display, a crash, a key that does nothing...
+description: A file that won't open, incorrect display, a crash, or a key that does nothing...
 title: "[Bug] "
 labels: ["bug"]
 body:
@@ -29,7 +29,7 @@ body:
     id: sample
     attributes:
       label: Sample file
-      description: A file that won't open or displays wrongly. Drag it in, or paste a link to download it. If the picture is private, please use another one, or just describe its format and size.
+      description: A file that won't open or is displayed incorrectly. Drag it in, or paste a link to download it. If the picture is private, please use another one, or just describe its format and size.
   - type: textarea
     id: message
     attributes:

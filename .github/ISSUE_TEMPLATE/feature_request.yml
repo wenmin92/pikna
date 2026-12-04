@@ -36,10 +36,10 @@ body:
         - Saving and converting
         - Settings, shortcuts and external tools
         - Command line
-        - Installing, default image viewer
+        - Installing and default viewer
         - Other
   - type: textarea
     id: sample
     attributes:
       label: Format sample (only needed when requesting a new format)
-      description: A real file in this format, or a link to download one, and where its specification can be found. Please mind the copyright.
+      description: A real file in this format, or a link to download one, and where its specification can be found. Please respect copyright and licensing.

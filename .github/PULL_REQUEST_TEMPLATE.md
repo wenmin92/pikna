@@ -18,4 +18,4 @@
 - [ ] Changed commands, keys, settings or the command-line help: regenerated the matching sections of the usage guide (see [Contributing](../CONTRIBUTING.md))
 - [ ] Changed a page under `docs/` (its twin is under `docs/en/`), or the root `README.md` / `CONTRIBUTING.md` (twins: `README.zh-CN.md`, `CONTRIBUTING.zh-CN.md`): changed the twin too (or said below why not), then ran `python tools/site/build.py` (and `--stamp` once the translation is up to date)
 - [ ] Changed anything that affects binary size: stated the measured change (`tools/size-matrix.ps1`); if the budget has to go up, said what it buys
-- [ ] New dependency: its license is on the allow-list (`python tools/gen-notices.py`) and only the features you need are enabled
+- [ ] New dependency: its license is on the allowlist (`python tools/gen-notices.py`) and only the features you need are enabled

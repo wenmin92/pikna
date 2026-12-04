@@ -24,9 +24,9 @@ What it will not do stays the same: gallery and album management, AI retouching,
 
 ## Where things stand
 
-- **Features**: viewing, browsing (thumbnail strip, gallery), editing, saving and batch conversion, text recognition, pinning, batch rename, and more than forty kinds of formats. Measured against Vieas’s feature list, everything is covered except the Susie plug-ins, which were given up on purpose.
+- **Features**: viewing, browsing (thumbnail strip, gallery), editing, saving and batch conversion, text recognition, pinning, batch rename, and more than forty kinds of formats. Measured against Vieas’s feature list, everything is covered except the Susie plug-ins, which were left out on purpose.
 - **Quality**: more than four thousand tests, fuzzing, and CI on four platforms (all running on our own machines), all green.
-- **Experience**: on Windows it feels clean and consistent; nobody has used the graphical interface of macOS or Linux on a real desktop; the Linux builds require glibc 2.43 and do not even start on Ubuntu 24.04 (tested).
+- **Experience**: on Windows it feels clean and consistent; nobody has used Pikna’s interface on a real macOS or Linux desktop; the Linux builds require glibc 2.43 and do not even start on Ubuntu 24.04 (tested).
 - **GitHub pages**: label descriptions, milestones and issue titles are written in both languages, English first and Chinese after a slash; issues, pull requests and discussions are welcome in English or Chinese. The call for native speakers to proofread the English is in the [discussions](https://github.com/wenmin92/pikna/discussions/53).
 - **What is missing**: a release (there is no Release and there are no installers) and a written release standard. English interface: the interface, the command line and the decoders’ messages all have English now, the language is chosen in Settings and also follows the system (Issue #9), and the English errors of third-party decoding libraries and of the system’s `io::Error` are also reported in the interface language. The English documentation (`docs/en/`) has eleven pages: the documentation home, quick start, installation, how to…, troubleshooting, privacy and security, quality and robustness, the usage reference, known limitations, size and this roadmap, and the screenshots in it show the English interface; the repository’s README and the contribution guide are in English too (the Chinese versions are `README.zh-CN.md` and `CONTRIBUTING.zh-CN.md`). The structure of the Chinese and English pages (headings, numbering, tables, lists, images) is checked item by item by `tools/site/build.py`, and the wording of the English is governed by the glossary `tools/i18n/glossary.tsv`; both run in CI. “The English interface shows no Chinese characters” has no single overall test; it is several layers of checks together: the static `migrate.py check` (every literal shown to people is wrapped in `tr()`, and every entry has an English text with no Chinese characters), plus the dynamic tests (`every_panel_reads_in_english_without_chinese_left_over` draws every panel in English and scans it for Chinese characters, and the messages of the command line, the decoders and the archives each have English tests too); on Windows the screenshot script in `tools/shots/` also swept the interface once in each language (26 screens) looking for leftovers, and the screenshots in the English documentation come from the same script. None of the English has been proofread by a native speaker; the translations have not been checked entry by entry in the graphical interface, and the English interface on macOS and Linux has not been verified.
 
@@ -62,7 +62,7 @@ The goal is not more features, but that when what already exists is put in the h
 - A light theme, which follows the system.
 - Gallery: rename, multi-select batch operations, undo delete; compare 2 to 4 images side by side; thumbnails cached on disk.
 - Key presets: classic (carried over from Vieas) and modern, selectable on first launch.
-- **Size policy lands**: see the open decisions; it has to be decided before 0.2.0 starts.
+- **Settle the size policy** (see the open decisions): this must happen before 0.2.0 starts.
 
 ### 0.3.0: into the software sources
 
@@ -89,7 +89,7 @@ These things must be decided by someone and will change what is written above; e
 
 ## Principles
 
-- Small and focused: what is not to be done is not done.
+- Small and focused: features that are out of scope stay out of scope.
 - Size is a soft target, but every increase is a conscious decision (CI has a size gate).
 - Files are treated as untrusted data: measure first, then use, and a bad file must not drag the program down.
 - The same experience on all three systems; what one system cannot do is written into the known limitations and not quietly left out.

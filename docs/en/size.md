@@ -1,6 +1,6 @@
 # Size
 
-Pikna wants to be small, but **features come first**: the formats that designers and graphics people need (vector graphics, PDF, OpenEXR and the like) are worth a little extra size. So it does not chase “the absolute smallest”. It aims at two things: every chunk of size is accounted for, and formats you do not need can be cut out at build time.
+Pikna wants to be small, but **features come first**: the formats that designers and graphics professionals need (vector graphics, PDF, OpenEXR and the like) are worth a little extra size. So it does not chase “the absolute smallest”. It aims at two things: every part of the size is accounted for, and formats you do not need can be cut out at build time.
 
 - [How big it is now](#how-big-it-is-now)
 - [Why it is this big](#why-it-is-this-big)
@@ -28,12 +28,12 @@ The “budget” is the ceiling of the [size gate](#the-size-gate), not a target
 
 ## Why it is this big
 
-The original goal was to stay under 4 MiB, and at the time it was a hard target. It later became “keep it under control, features first”: to make an image viewer good enough for designers and graphics people, it has to carry formats such as vector graphics, PDF and OpenEXR, whose decoders are not small themselves, and holding on to 4 MiB would only mean cutting them all. The budget has been raised one step at a time since, and the reason for each step is under [The size gate](#the-size-gate).
+The original goal was to stay under 4 MiB, and at the time it was a hard target. It later became “keep it under control, features first”: to make an image viewer good enough for designers and graphics professionals, it has to carry formats such as vector graphics, PDF and OpenEXR, whose decoders are not small themselves, and holding on to 4 MiB would only mean cutting them all. The budget has been raised one step at a time since, and the reason for each step is under [The size gate](#the-size-gate).
 
 The size splits roughly into three parts:
 
 - **The skeleton, about 2.1 MiB**: the window and interface (drawn by Pikna itself, with no UI framework), decoding and encoding of PNG and JPEG, editing and filters, batch conversion, ZIP and TAR archives, and reading and writing EXIF. Select no format at build time and this is what you get (see [How to get a smaller build](#how-to-get-a-smaller-build)).
-- **A few big pieces**: PDF, SVG, JPEG XL and OpenEXR are the bulk of the full build: taking each of them out of the full build saves 3.60, 1.71, 0.93 and 0.48 MiB respectively. Added alone to the smallest build they cost even more (PDF 4.07 MiB, SVG with text 2.05 MiB), because they share some code with other formats.
+- **A few big pieces**: PDF, SVG, JPEG XL and OpenEXR are the bulk of the full build: taking each of them out of the full build saves 3.60, 1.71, 0.93 and 0.48 MiB respectively. When added alone to the smallest build, they cost even more (PDF 4.07 MiB, SVG with text 2.05 MiB), because they share some code with other formats.
 - **A large number of small pieces**: ten to a few hundred KiB per format, mostly image libraries and decoders written in-house.
 
 HEIC and AVIF do not count toward this size: they are handed to the system’s decoder (WIC on Windows, libheif on Linux, ImageIO on macOS), and so are other formats that the system recognizes on Windows (such as JPEG XR).
@@ -135,13 +135,13 @@ With the same code, a Linux executable is naturally more than 2 MiB larger than 
 - The relocation table for position-independent code is about 0.25 MiB, and PE’s is much more compact.
 - Linux carries both the X11 and the Wayland window backends (the libraries are loaded only at run time, so it does not depend on which one is installed), which adds about 0.5 MiB more.
 
-macOS is the smallest: HEIC and AVIF go through the system’s ImageIO, and there are no two window backends either. So each of the three platforms has its own budget, so that the room on one platform does not hide the growth on another.
+macOS is the smallest: HEIC and AVIF go through the system’s ImageIO, and there are no two window backends either. Each platform therefore has its own budget, so that the room on one platform does not hide the growth on another.
 
 ## What was tried to save space
 
 The release profile is in the root [`Cargo.toml`](../../Cargo.toml): `opt-level = "z"`, fat LTO, a single code-generation unit, and `strip`. The other trade-offs are written in the comments there; a few of them:
 
-- Hot libraries are optimized for speed and the rest are still optimized for size: pixel operations, decoding of common formats, rasterizing SVG and PDF, LZMA, JPEG 2000 and OpenEXR. Measured: decoding is 2 to 3 times faster and rasterizing SVG and PDF about 3 times faster, for about 0.6 MiB more in total; the root of “opening a picture takes several seconds” is here. JPEG XL was also tried: about 27% faster but 0.5 MiB more, and such files are far rarer than JPEG and PNG, so it was left alone.
+- Hot libraries are optimized for speed and the rest are still optimized for size: pixel operations, decoding of common formats, rasterizing SVG and PDF, LZMA, JPEG 2000 and OpenEXR. Measured: decoding is 2 to 3 times faster and rasterizing SVG and PDF about 3 times faster, for about 0.6 MiB more in total; this is why opening a picture can take several seconds. JPEG XL was also tried: about 27% faster but 0.5 MiB more, and such files are far rarer than JPEG and PNG, so it was left alone.
 - `panic = "abort"` would save about 350 KB, but it is not used: third-party decoding libraries occasionally panic on a damaged file, and today that only makes that one file fail to open; with abort, preloading one bad image would make the whole program exit.
 - `opt-level = "s"` is about 270 KB larger than `"z"`, and compiling the logging macros out saves only 1 KB. Neither is worth it.
 - Third-party libraries use the trimmed versions in `vendor/`: JPEG XL without the extra boxes and JPEG reconstruction (about 250 KB), and Basis Universal without the part that transcodes to the various GPU formats (about 0.9 MiB); what was changed is written in each one’s `README.md`.

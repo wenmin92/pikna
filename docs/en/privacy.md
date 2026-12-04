@@ -1,6 +1,6 @@
 # Privacy and security
 
-What you open with Pikna is often a private photo and often a file of unknown origin. This page makes two things clear: what of yours it touches, and how it treats untrusted files.
+What you open with Pikna is often a private photo and often a file of unknown origin. This page explains two things: what Pikna touches that is yours, and how it treats untrusted files.
 
 Every statement here can be checked in the source code. Where we cannot do something, we say so plainly.
 
@@ -49,7 +49,7 @@ What Pikna cannot do itself, it hands to programs the system already has. Every 
 
 | What for | What is started | System |
 | --- | --- | --- |
-| Recognizing text in a picture | PowerShell (to call the system’s own recognition), or `osascript` (to call the system’s own Vision), or the tesseract you installed | Windows, macOS, any system |
+| Recognizing text in a picture | PowerShell (to call the system’s own recognition), or `osascript` (to call the system’s own Vision), or `tesseract` if you installed it | Windows, macOS, any system |
 | Rendering SVG, PDF and metafiles, and pinning | Another instance of Pikna itself (a hidden argument, not a command for people to type) | Every system |
 | Copying and pasting pictures and files on the clipboard | `wl-copy` and `wl-paste` (Wayland) or `xclip` (X11); on macOS `osascript` | Linux, macOS |
 | Showing file dialogs | `zenity` or `kdialog` | Linux |
@@ -82,7 +82,7 @@ For what each line of defense does, what each can stop, and which problems fuzzi
 
 ## What we cannot guarantee
 
-- **It has not been through a third-party security audit.** What is written above is what we did, not a promise that there are no vulnerabilities. Decoders are a huge area. If you find a security problem, please report it privately as described in the [security policy](../../SECURITY.md), and do not open a public Issue.
+- **It has not been through a third-party security audit.** What is written above is what we did, not a promise that there are no vulnerabilities. Decoders are a huge area of code. If you find a security problem, please report it privately as described in the [security policy](../../SECURITY.md), and do not open a public Issue.
 - **An isolated process is not a security sandbox.** It limits memory and time, so that a rendering mishap does not drag down the main window; it is not restricted to reading only certain files.
 - **Other programs you start are not ours to answer for.** Recognition engines, external tools, the system’s dialogs and the print service treat your data according to their own privacy policies.
 - **The graphical interface on macOS and Linux has so far not been used end to end by anyone on a real desktop.** What is written above about files, the network and temporary files comes from the code and automated tests; some system-specific details have not been verified on a real device.

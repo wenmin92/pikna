@@ -15,7 +15,7 @@ When something goes wrong, do not worry yet. When Pikna cannot do something, the
 ## Try these three things first
 
 1. **Read the message.** A file that cannot be opened comes with a reason, a missing system component is named, and when memory runs short the message says how much is needed and how much is left. Doing what it says often solves the problem.
-2. **Press `F1`.** A list floats up at the top-left of the picture with the mouse actions and shortcuts that are in effect right now. If you cannot remember where a command is, press `Ctrl+Shift+P` (`Cmd+Shift+P` on macOS) to open the command palette and type a few letters to find it.
+2. **Press `F1`.** A list appears at the top-left of the picture with the mouse actions and shortcuts that are in effect right now. If you cannot remember where a command is, press `Ctrl+Shift+P` (`Cmd+Shift+P` on macOS) to open the command palette and type a few letters to find it.
 3. **Try a clean configuration.** Many “something is off” cases are caused by one setting. In a terminal, point Pikna at an empty folder as its configuration folder to see how it looks on a fresh install, without touching your own configuration:
 
    ```text
@@ -52,7 +52,7 @@ These two formats rely on the system’s decoders. When a component is missing, 
 
 - **A picture far into an archive**: 7z and RAR archives are often “solid”: to see a picture near the end, everything before it has to be unpacked first, which for an archive of several hundred MiB can take tens of seconds. The interface does not freeze while you wait.
 - **JPEG 2000**: the decoder is pure Rust and single-threaded, so it is much slower than the other formats; a lossy 6000×4000 picture takes a few seconds.
-- **SVG, PDF and EMF/WMF**: they are rendered in another process, with a one-minute time limit; one that takes too long is given up on, with an explanation. When you page to another picture, one that is still being drawn is abandoned at once and does not hold you up.
+- **SVG, PDF and EMF/WMF**: they are rendered in another process, with a one-minute time limit; one that takes too long is abandoned, with an explanation. When you page to another picture, one that is still being drawn is abandoned at once and does not hold you up.
 - **Very large pictures**: decoding itself takes time. To make paging faster, keep the setting `browse.preload` (decode the neighboring pictures ahead of time) switched on; when the machine is short of memory, switch it off instead.
 
 ### The colors or the transparency look wrong
@@ -67,7 +67,7 @@ No title bar is by design: the whole window is left to the picture. Dragging the
 
 ### The toolbar has disappeared
 
-The toolbar is hidden most of the time; move the pointer to the top edge of the window and it comes out. To keep it from ever popping up, set `ui.toolbar` to `false` and use the shortcuts and the right-click menu instead. The toolbar in the edit view (`Tab`) is always there.
+The toolbar is hidden most of the time; move the pointer to the top edge of the window and it appears. To keep it from ever popping up, set `ui.toolbar` to `false` and use the shortcuts and the right-click menu instead. The toolbar in the edit view (`Tab`) is always there.
 
 ### I cannot find a command in the right-click menu
 
@@ -75,7 +75,7 @@ The main menu holds only the most common items; the rest are grouped into submen
 
 ### A shortcut does nothing
 
-- Press `F1` and check that the list shows the key you think it does. Keys may have been changed, and the list is always laid out according to the keys in effect now.
+- Press `F1` and check that the list shows the key you think it does. Keys may have been changed, and the list always shows the keys that are in effect now.
 - In a terminal, run `pikna keys` to list the keys and mouse actions every command is bound to right now.
 - On the “Shortcuts” page of the settings window (`Ctrl+,`), select the command to see all of its keys, and capture new ones.
 - On macOS, a shortcut that the documentation writes with `Ctrl` is normally `Cmd`; see the [conventions in the documentation](README.md#conventions-used-in-the-documentation).
@@ -87,7 +87,7 @@ The size of the interface text is set by `ui.font_size`, in pixels at 100% scali
 
 ### The interface language is wrong
 
-Use the setting `ui.language`: `auto` follows the system’s language (the first language in the system’s preference list that Pikna supports; English if none is supported), `zh` is Chinese and `en` is English, and a change takes effect at once. To try another language for this one run only, set the environment variable `PIKNA_LANG` to `zh` or `en`, which overrides every setting.
+Use the setting `ui.language`: `auto` follows the system’s language (the first language in the system’s preference list that Pikna supports; English if none is supported), `zh` is Chinese and `en` is English, and a change takes effect at once. To try another language for one run only, set the environment variable `PIKNA_LANG` to `zh` or `en`, which overrides every setting.
 
 ### On Linux, Chinese characters show up as boxes
 
@@ -99,16 +99,16 @@ Install `libxkbcommon0` (plus `libxkbcommon-x11-0` on X11 desktops); on Fedora a
 
 ## Global hotkeys of other programs do not respond
 
-For example, after opening Pikna, the hotkey of a screenshot tool cannot be triggered. First we say plainly what Pikna does and does not do, then how to look into it.
+For example, after opening Pikna, the hotkey of a screenshot tool cannot be triggered. First, what Pikna does and does not do, stated plainly; then how to look into it.
 
 **Pikna registers no global hotkeys, and it installs no keyboard hook to intercept keys.** A global hotkey belongs to the program that registered it and to the system; even when a window is in the foreground, the system hands the key to the program that registered it first and does not ask Pikna. Pikna only handles keys sent to its own windows.
 
-We tried this on Windows: with the system’s own screenshot (`Win+Shift+S`) and with Snipaste, while Pikna was in all sorts of states (an empty window, viewing, fullscreen, the right-click menu open, the settings window, a pinned image, the edit view, the gallery, and after starting a second Pikna that handed its file to the first), pressing their hotkeys triggered them as usual. That was only an experiment on one computer of ours. It did not cover every screenshot tool, every system version or every keyboard hook, and it has not been verified on macOS or Linux. So if you run into this, we very much want to know about your case.
+We tried this on Windows: with the system’s own screenshot (`Win+Shift+S`) and with Snipaste, while Pikna was in all sorts of states (an empty window, viewing, fullscreen, the right-click menu open, the settings window, a pinned image, the edit view, the gallery, and after starting a second Pikna that handed its file to the first), pressing their hotkeys triggered them as usual. That was only an experiment on one of our computers. It did not cover every screenshot tool, every system version or every keyboard hook, and it has not been verified on macOS or Linux. So if you run into this, we very much want to know about your case.
 
 ### Check these things first
 
 1. **Is Pikna really involved?** Press the same hotkey while a window such as Notepad is in the foreground, and then again after closing Pikna. Only if it fails when Pikna alone is in the foreground does Pikna have anything to do with it.
-2. **Have you bound a bare `Alt` in Pikna?** Binding “a single press of `Alt`” to a command (written `"Alt" = "menu"` in the configuration) is not done by default. Many screenshot tools use hotkeys that contain `Alt` (a common one is `Alt+A`): the system hands the letter key straight to that program, while Pikna only sees `Alt` pressed and released, cannot tell that it was part of a combination, and the menu it opens also steals the focus that program has just taken. If you want to use this binding, first make sure none of your global hotkeys contain `Alt`.
+2. **Have you bound a bare `Alt` in Pikna?** Binding “a single press of `Alt`” to a command (written `"Alt" = "menu"` in the configuration) is not set by default. Many screenshot tools use hotkeys that contain `Alt` (a common one is `Alt+A`): the system hands the letter key straight to that program, while Pikna only sees `Alt` pressed and released, cannot tell that it was part of a combination, and the menu it opens also steals the focus that program has just taken. If you want to use this binding, first make sure none of your global hotkeys contain `Alt`.
 3. **Is Pikna running as administrator?** Some tools implement global hotkeys with a keyboard hook, and for security Windows does not let a program with normal rights see the keys that go to a window with administrator rights. Start Pikna with normal rights, or run that tool as administrator too.
 4. **Are two programs fighting over the same keys?** A global hotkey can be held by only one program, and the first to register gets it. Restart that tool, or give one of them a different key.
 
@@ -157,20 +157,20 @@ The release `pikna.exe` is a graphical program, and cmd and PowerShell do not wa
 Pikna ships no recognition models of its own; it uses the engine in the system. When an engine or a language is missing, the panel says so.
 
 - **Windows**: for each language you want recognized, the “Optical character recognition” feature of that language has to be installed. Go to “Settings → Time & language → Language & region”, add the language, and make sure “Optical character recognition” is checked on the “Install language features” page.
-- **macOS**: uses the system’s own Vision; nothing to install.
+- **macOS**: uses the system’s own Vision framework; nothing to install.
 - **Linux**: install tesseract and the data for the languages you need; on Debian and Ubuntu that is `sudo apt install tesseract-ocr tesseract-ocr-chi-sim`.
 
 Once it is installed, run `pikna ocr --list-languages` to see which languages can be recognized now. For detailed steps, see the [installation guide: what text recognition needs](install.md#what-text-recognition-ocr-needs).
 
 ### Characters are wrong, or missing
 
-The result will not be perfect. Clear pictures with strong contrast and text that is not too small are recognized accurately; busy backgrounds, tiny text, handwriting and decorative fonts are recognized badly. Trying another language or engine in the recognition panel often helps. Please glance over the result before you copy it.
+The result will not be perfect. Clear pictures with strong contrast and text that is not too small are recognized accurately; busy backgrounds, tiny text, handwriting and decorative fonts come out poorly. Trying another language or engine in the recognition panel often helps. Please glance over the result before you copy it.
 
 ## Installing and starting
 
 ### Windows says “Windows protected your PC”
 
-The released program is not code-signed yet, so Windows SmartScreen may warn about it the first time you run it. Click “More info”, then “Run anyway”. Please do this only for a program whose origin you are sure about, such as one you downloaded from this repository yourself, or built yourself.
+The program is not code-signed yet, so Windows SmartScreen may warn about it the first time you run it. Click “More info”, then “Run anyway”. Please do this only for a program whose origin you are sure about, such as one you downloaded from this repository yourself, or built yourself.
 
 ### macOS says the developer cannot be verified
 

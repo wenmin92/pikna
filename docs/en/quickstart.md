@@ -28,7 +28,7 @@ Pikna gives the whole window to the picture, so almost everything is done with t
 | Previous / next image | `←` `→`, or `PgUp` `PgDn`, or the mouse’s back and forward buttons |
 | First / last image | `Home` / `End` |
 | Previous / next folder (a sibling folder, skipping those with no pictures) | `Ctrl+PgUp` / `Ctrl+PgDn` |
-| Open another window, so each side looks at its own picture | `Ctrl+N` |
+| Open another window, so each one can show its own picture | `Ctrl+N` |
 | Zoom in / out | The wheel (centered on the pointer), or `+` `-` |
 | Fit to window / actual size | `F`, or a click of the middle button; `1` goes straight back to 100% |
 | Move the window | Hold the left button and drag |
@@ -37,7 +37,7 @@ Pikna gives the whole window to the picture, so almost everything is done with t
 | Fullscreen / slideshow | `Enter` or `F11` / `F5` |
 | Quit | `Esc`, or double-click |
 
-The toolbar is hidden most of the time; move the pointer to the top edge of the window and it comes out. When the picture is bigger than the window, move the pointer to the window’s top-right corner and a small navigator pops up; drag in it to jump around quickly.
+The toolbar is hidden most of the time; move the pointer to the top edge of the window and it appears. When the picture is bigger than the window, move the pointer to the window’s top-right corner and a small navigator pops up; drag in it to jump around quickly.
 
 For more, see the [usage reference: viewing](usage.md#2-viewing).
 
@@ -59,9 +59,9 @@ Thumbnails are made in the background, so the interface never stalls; cells that
 
 ## 4. Not sure what to do? Press F1
 
-Press `F1` (or `?`) and a list floats up at the top-left of the picture: the mouse first, then the keyboard shortcuts, grouped by purpose. The list follows the keys that are in effect right now, so it changes when you rebind keys.
+Press `F1` (or `?`) and a list appears at the top-left of the picture: the mouse first, then the keyboard shortcuts, grouped by purpose. The list follows the keys that are in effect right now, so it changes when you rebind keys.
 
-The first time you start with a picture, it pops up once by itself. Close it with `Esc` or by pressing `F1` again.
+The first time you start with a picture, it appears once on its own. Close it with `Esc` or by pressing `F1` again.
 
 ![The controls page: all mouse actions and shortcuts, listed at the top-left](../images/en/guide.jpg)
 
@@ -99,7 +99,7 @@ If you would rather not hunt for commands in the right-click menu, press `Tab` t
 
 ![The edit view: the toolbar for editing at the top, a column of parameter panels on the right, and the status bar at the bottom](../images/en/edit-view.jpg)
 
-After a picture has been changed, press `D` to cycle through the edited picture, the original, a left/right split (the original on the left, the edited one on the right, with a middle line you can drag) and the difference (a point-by-point subtraction, so anything that differs shows up at once). Press `Tab` or `Esc` again to go back to viewing.
+After a picture has been changed, press `D` to cycle through the edited picture, the original, a left/right split (the original on the left, the edited one on the right, with a middle line you can drag) and the difference (a pixel-by-pixel subtraction, so anything that differs shows up at once). Press `Tab` or `Esc` again to go back to viewing.
 
 ![Split compare: the original on the left, the black-and-white version on the right, and “Compare: split” on the right of the status bar](../images/en/edit-compare.jpg)
 
@@ -113,7 +113,7 @@ Press `T` to convert all the pictures in the current folder to another format. T
 
 ![The batch convert panel](../images/en/convert.jpg)
 
-The same ability is on the command line:
+The same job can be done on the command line:
 
 ```text
 pikna convert photo.png -o photo.jpg -q 85
@@ -123,7 +123,7 @@ pikna convert report.pdf -o pages\ --page all -f png
 
 For more, see the [usage reference: the command line](usage.md#8-command-line).
 
-To rename a whole folder, press `Shift+F2` to open the batch rename panel. Write the new name as a template, for example `trip-{n}` (`{n}` is the sequence number, `001`, `002`… by default; `{date}`, `{time}`, `{folder}` and `{name}` are also available), or first find and replace a piece of the original name, then adjust the case of the extension. Every time you change a box, the list below redraws its preview; names that collide or are not allowed are marked on the spot, and “Rename” only works when everything is fine, so a rename is never left half done. After renaming, open the panel again and press “Undo last rename” to change everything back. On the command line it is `pikna rename photos\ --pattern "trip-{n}" --dry-run` (`--dry-run` only previews and changes nothing). For more, see the [usage reference: batch rename](usage.md#batch-rename-shiftf2).
+To rename a whole folder, press `Shift+F2` to open the batch rename panel. Write the new name as a template, for example `trip-{n}` (`{n}` is the sequence number, `001`, `002`… by default; `{date}`, `{time}`, `{folder}` and `{name}` are also available), or first find and replace a piece of the original name, then adjust the case of the extension. Every time you change an option, the list below redraws its preview; names that collide or are not allowed are marked on the spot, and “Rename” only works when everything is fine, so a rename is never left half-finished. After renaming, open the panel again and press “Undo last rename” to change everything back. On the command line it is `pikna rename photos\ --pattern "trip-{n}" --dry-run` (`--dry-run` only previews and changes nothing). For more, see the [usage reference: batch rename](usage.md#batch-rename-shiftf2).
 
 ## 8. Recognize text, and pin an image
 
