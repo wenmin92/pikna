@@ -112,7 +112,7 @@
 改键位	Change keys
 默认看图软件	Default viewer
 提示	Tips
-右键菜单里的“{menu}”：勾上格式点一下；系统不收就退回设置页，在那里点选	Use “{menu}” in the right-click menu: tick the formats and click once. If Windows won’t accept it, you’re taken to its settings page to pick them there
+右键菜单里的“{menu}”：勾上格式点一下；系统不收就退回设置页，在那里点选	Use “{menu}” in the right-click menu: check the formats and click once. If Windows won’t accept it, you’re taken to its settings page to pick them there
 设为默认看图软件…	Set as default viewer…
 右键菜单里的“{menu}”会说明在访达里怎么设（默认程序归访达管）	“{menu}” in the right-click menu explains how to set it in Finder (Finder manages default apps)
 设为默认看图软件	Set as default viewer
@@ -1052,7 +1052,7 @@ JPG 质量	JPG quality
 竖向（交换宽高比）	Portrait (swap width and height)
 选区与原图相同	The selection equals the whole image
 保留  {} × {} 像素（{}%）	Keep  {} × {} px ({}%)
-勾上要设成默认看图软件的格式，再点“设为默认”。\n实验性做法：直接写系统的“用户选择”；系统不收就撤回，\n退回到登记并打开系统设置页，由你点选。原来的默认程序会记下。	Tick the formats to make Pikna the default viewer for, then click “Set as default”.\nExperimental: it writes the system’s “user choice” directly. If the system rejects it,\nthe change is undone and Pikna falls back to registering itself and opening\nthe system settings page for you to pick. The previous default app is remembered.
+勾上要设成默认看图软件的格式，再点“设为默认”。\n实验性做法：直接写系统的“用户选择”；系统不收就撤回，\n退回到登记并打开系统设置页，由你点选。原来的默认程序会记下。	Check the formats to make Pikna the default viewer for, then click “Set as default”.\nExperimental: it writes the system’s “user choice” directly. If the system rejects it,\nthe change is undone and Pikna falls back to registering itself and opening\nthe system settings page for you to pick. The previous default app is remembered.
 格式	Format
 {}（{}）	{} ({})
 其他格式	Other formats
@@ -2503,10 +2503,10 @@ pikna 遇到了内部错误，需要退出。\n\n{why}{hint}	pikna hit an intern
 先把“颜色数”调低；全彩不减色，用不上抖动	Lower “Colors” first: at Full nothing is reduced, so dithering has no effect.
 用相间的色点凑出中间色，渐变不会断成色带；文件会更大，边缘带点杂色	Mixes dots of nearby colors so gradients do not band; the file grows and edges get a little noisy.
 只换速度与文件大小，画面一点不变；“最小”最慢	Only trades speed for file size and never changes the picture; Smallest is slowest.
-先勾选“缩小大图”	Tick “Shrink large images” first.
+先勾选“缩小大图”	Check “Shrink large images” first.
 比“最长边”更大的图按比例缩小；本来就小的不动，从不放大	Pictures larger than “Longest side” are scaled down in proportion; smaller ones are left alone, never enlarged.
 这张图里没有这些信息，或是无损保存（那时一律原样保留）	This picture has none of them, or it is saved losslessly (then everything is kept).
-拍摄时间、相机、位置等信息（EXIF）；不勾就都不带，文件更小也更隐私	The date, camera and location stored in a picture (EXIF). Unticked, none of it is saved: smaller and more private.
+拍摄时间、相机、位置等信息（EXIF）；不勾就都不带，文件更小也更隐私	The date, camera and location stored in a picture (EXIF). Unchecked, none of it is saved: smaller and more private.
 只做过旋转、翻转或改注释的图才有这一项：直接改压缩数据，画质一点不掉	Only after rotating, flipping or editing the caption: edits the compressed data, losing nothing.
 # 报错里的原因（i18n/reason.rs）：系统与第三方库的原话换成界面语言的一句话
 已经存在	Already exists

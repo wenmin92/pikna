@@ -78,6 +78,7 @@
 # ── 设置与界面 ──
 设置	Settings		不叫 Preferences（那是 macOS 老版本系统设置的叫法，InDesign 里也有，别混）
 快捷键	Shortcuts		说的是 Pikna 自己的快捷键；别的程序占着的系统级热键，英文就叫 hotkey
+勾选		(?i:\btick(?:s|ed|ing)?\b|\bunticked\b)	复选框用美式的 check / checked / unchecked，别写英式的 tick
 界面语言	Interface language		“系统的显示语言”（display language）说的是系统，另一回事
 文件夹	Folder|folder	(?i:(?:create|choose|select|open|pick) (?:a |the )?director(?:y|ies)\b)	界面里一律说 folder；directory 只用在技术语境（PATH 里的目录、ZIP 的目录）
 拍摄日期	Date taken	(?i:shoot(?:ing)? date|capture date|date shot)	

@@ -1,6 +1,6 @@
 # Troubleshooting
 
-When something goes wrong, do not worry yet. For most things Pikna cannot do, the window or the info bar says why. Below, the usual situations are listed by “what you see”, with the likely causes and what you can do. If your problem is not here, go to the last section and tell us about it.
+When something goes wrong, do not worry yet. When Pikna cannot do something, the window or the info bar usually says why. Below, the usual situations are listed by “what you see”, with the likely causes and what you can do. If your problem is not here, go to the last section and tell us about it.
 
 - [Try these three things first](#try-these-three-things-first)
 - [Cannot open it, or it looks wrong](#cannot-open-it-or-it-looks-wrong)
@@ -37,7 +37,7 @@ The reason is shown in the window. The usual ones:
 - **The file itself is broken**, or only half of it was downloaded. Pikna confines decoding to that one file, so it only says “this one file cannot be opened”; it does not affect other pictures and does not crash the window.
 - **The format is not supported.** The full list is in the [usage reference: supported formats](usage.md#12-supported-formats); some formats can be read but not written, see [Known limitations](limitations.md#formats-and-saving).
 - **The picture is too large.** A picture can have at most about 270 million pixels (exactly 16384×16384); larger ones are refused.
-- **Not enough memory.** Before opening, Pikna estimates how much memory decoding needs and compares it with the memory available right now. If it is not enough, it says “not enough memory” and tells you how much is needed and how much is left, instead of letting the system end the whole program and lose your unsaved changes with it. Close some programs and try again. For more, see the [usage reference: memory and large files](usage.md#13-memory-and-large-files).
+- **Not enough memory.** Before opening, Pikna estimates how much memory decoding needs and compares it with the memory available right now. If it is not enough, it says “Out of memory” and tells you how much is needed and how much is left, instead of letting the system end the whole program and lose your unsaved changes with it. Close some programs and try again. For more, see the [usage reference: memory and large files](usage.md#13-memory-and-large-files).
 - **A password-protected archive**, or a TAR compressed with bzip2, is not supported yet, and the message says so when you open it.
 
 ### HEIC or AVIF will not open
@@ -63,7 +63,7 @@ Look at the info bar and the details panel (`E`) first: they show the picture’
 
 ### The window has no title bar. How do I close or move it?
 
-No title bar is by design: the whole window is left to the picture. Dragging the picture with the left button moves the window; a double-click or `Esc` quits; a right click or the Menu key opens the menu; the file’s information is in the info bar (`I`) and the details panel (`E`). The window still carries a title with the file name, which you can see in the taskbar and when switching windows.
+No title bar is by design: the whole window is left to the picture. Dragging the picture with the left button moves the window; a double-click or `Esc` quits; a right-click or the Menu key opens the menu; the file’s information is in the info bar (`I`) and the details panel (`E`). The window still carries a title with the file name, which you can see in the taskbar and when switching windows.
 
 ### The toolbar has disappeared
 
@@ -93,22 +93,22 @@ Use the setting `ui.language`: `auto` follows the system’s language (the first
 
 Pikna draws its text with the fonts installed on the system, so for Chinese characters (in file names, or when the interface is set to Chinese) you need a font that covers Chinese, such as `fonts-noto-cjk` or `fonts-wqy-microhei`.
 
-### On Linux, it complains about a missing keyboard library at start-up
+### On Linux, it complains about a missing keyboard library at startup
 
-Install `libxkbcommon0` (plus `libxkbcommon-x11-0` on X11 desktops); on Fedora and Arch, install `libxkbcommon` and `libxkbcommon-x11`. The libraries for the windowing system are loaded at run time, which is why a missing one is only found at start-up.
+Install `libxkbcommon0` (plus `libxkbcommon-x11-0` on X11 desktops); on Fedora and Arch, install `libxkbcommon` and `libxkbcommon-x11`. The libraries for the windowing system are loaded at run time, which is why a missing one is only found at startup.
 
 ## Global hotkeys of other programs do not respond
 
 For example, after opening Pikna, the hotkey of a screenshot tool cannot be triggered. First we say plainly what Pikna does and does not do, then how to look into it.
 
-**Pikna registers no global hotkeys, and it installs no keyboard hook to intercept keys.** A global hotkey belongs to the program that registered it and to the system; even when a window is in the foreground, the system hands the key to the registrant first and does not ask Pikna. Pikna only handles keys sent to its own windows.
+**Pikna registers no global hotkeys, and it installs no keyboard hook to intercept keys.** A global hotkey belongs to the program that registered it and to the system; even when a window is in the foreground, the system hands the key to the program that registered it first and does not ask Pikna. Pikna only handles keys sent to its own windows.
 
 We tried this on Windows: with the system’s own screenshot (`Win+Shift+S`) and with Snipaste, while Pikna was in all sorts of states (an empty window, viewing, fullscreen, the right-click menu open, the settings window, a pinned image, the edit view, the gallery, and after starting a second Pikna that handed its file to the first), pressing their hotkeys triggered them as usual. That was only an experiment on one computer of ours. It did not cover every screenshot tool, every system version or every keyboard hook, and it has not been verified on macOS or Linux. So if you run into this, we very much want to know about your case.
 
 ### Check these things first
 
 1. **Is Pikna really involved?** Press the same hotkey while a window such as Notepad is in the foreground, and then again after closing Pikna. Only if it fails when Pikna alone is in the foreground does Pikna have anything to do with it.
-2. **Have you bound a bare `Alt` in Pikna?** Binding “a single press of `Alt`” to a command (written `"Alt" = "menu"` in the configuration) is not done by default. Many screenshot tools use hotkeys that contain `Alt` (a common one is `Alt+A`): the system hands the letter key straight to that program, while Pikna only sees `Alt` pressed and released, cannot tell it was part of a combination, and the menu it opens also steals the focus that program has just taken. If you want to use this binding, first make sure none of your global hotkeys contains `Alt`.
+2. **Have you bound a bare `Alt` in Pikna?** Binding “a single press of `Alt`” to a command (written `"Alt" = "menu"` in the configuration) is not done by default. Many screenshot tools use hotkeys that contain `Alt` (a common one is `Alt+A`): the system hands the letter key straight to that program, while Pikna only sees `Alt` pressed and released, cannot tell that it was part of a combination, and the menu it opens also steals the focus that program has just taken. If you want to use this binding, first make sure none of your global hotkeys contain `Alt`.
 3. **Is Pikna running as administrator?** Some tools implement global hotkeys with a keyboard hook, and for security Windows does not let a program with normal rights see the keys that go to a window with administrator rights. Start Pikna with normal rights, or run that tool as administrator too.
 4. **Are two programs fighting over the same keys?** A global hotkey can be held by only one program, and the first to register gets it. Restart that tool, or give one of them a different key.
 
@@ -156,7 +156,7 @@ The release `pikna.exe` is a graphical program, and cmd and PowerShell do not wa
 
 Pikna ships no recognition models of its own; it uses the engine in the system. When an engine or a language is missing, the panel says so.
 
-- **Windows**: for each language you want recognized, the “Optical character recognition” feature of that language has to be installed. Go to “Settings → Time & language → Language & region”, add the language, and make sure “Optical character recognition” is ticked on the “Install language features” page.
+- **Windows**: for each language you want recognized, the “Optical character recognition” feature of that language has to be installed. Go to “Settings → Time & language → Language & region”, add the language, and make sure “Optical character recognition” is checked on the “Install language features” page.
 - **macOS**: uses the system’s own Vision; nothing to install.
 - **Linux**: install tesseract and the data for the languages you need; on Debian and Ubuntu that is `sudo apt install tesseract-ocr tesseract-ocr-chi-sim`.
 
@@ -164,7 +164,7 @@ Once it is installed, run `pikna ocr --list-languages` to see which languages ca
 
 ### Characters are wrong, or missing
 
-The result will not be perfect. Clear pictures with strong contrast and text that is not too small are recognized accurately; busy backgrounds, tiny text, handwriting and decorative fonts are recognized badly. Trying another language or engine in the recognition panel often helps. Please glance over the result before you copy it out.
+The result will not be perfect. Clear pictures with strong contrast and text that is not too small are recognized accurately; busy backgrounds, tiny text, handwriting and decorative fonts are recognized badly. Trying another language or engine in the recognition panel often helps. Please glance over the result before you copy it.
 
 ## Installing and starting
 
@@ -174,15 +174,15 @@ The released program is not code-signed yet, so Windows SmartScreen may warn abo
 
 ### macOS says the developer cannot be verified
 
-Pikna’s bundle has no Apple developer certificate and has not been notarized, so the system blocks it. Go to “System Settings → Privacy & Security”, scroll to the “Security” section, click “Open Anyway”, and enter your login password. The button is only there for about an hour after the app has just been blocked, and you only need to do this once. For the full steps, see the [installation guide: opening it the first time on macOS](install.md#opening-it-the-first-time-on-macos). Nobody has walked this path on a real Mac so far; if you got through, or did not, please tell us.
+Pikna’s bundle has no Apple developer certificate and has not been notarized, so the system blocks it. Go to “System Settings → Privacy & Security”, scroll to the “Security” section, click “Open Anyway”, and enter your login password. The button is only there for about an hour after the app has just been blocked, and you only need to do this once. For the full steps, see the [installation guide: opening it the first time on macOS](install.md#opening-it-the-first-time-on-macos). Nobody has tried this on a real Mac so far; whether you got through or not, please tell us.
 
-### On Linux it stops at start-up with ``version `GLIBC_2.43' not found``
+### On Linux it stops at startup with ``version `GLIBC_2.43' not found``
 
 For now, the Linux builds from CI require the system’s glibc to be 2.43 or newer, which most common distributions do not have yet; Ubuntu 24.04, for example, does not. Please [build it yourself](install.md#build-it-yourself); before a stable release this will change so that older systems work too, see the [roadmap](roadmap.md).
 
 ### After setting it as the default viewer, double-clicking a picture still opens another program
 
-- **Windows 10 and 11** both refuse to let a program make itself the default. What Pikna can do is register itself as a “possible default app” and take you to the system settings for one click, and on Windows 11 you have to click type by type. Newer versions of Windows 11 ignore the way “Set as default (experimental)” writes the setting, in which case use the manual approach. For the steps, see the [installation guide: set it as the default image viewer](install.md#set-it-as-the-default-image-viewer).
+- **Windows 10 and 11** both refuse to let a program make itself the default. What Pikna can do is register itself as a “possible default app” and take you to the system settings for one click, and on Windows 11 you have to set the default separately for each file type. Newer versions of Windows 11 ignore the way “Set as default (experimental)” writes the setting, in which case use the manual approach. For the steps, see the [installation guide: set it as the default image viewer](install.md#set-it-as-the-default-image-viewer).
 - To switch back to the previous default app, run `pikna set-default --undo`; to undo all the registration, run `pikna unregister`.
 - On **macOS**, default apps are managed by the Finder and Pikna cannot choose for you: select a picture in the Finder, press `⌘I`, change “Open with” to Pikna, and click “Change All…”.
 

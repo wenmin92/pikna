@@ -10,7 +10,7 @@ The version is 0.0.1. Pikna is still in development and no stable release has be
 | --- | --- |
 | You have just got Pikna and want to install it | [Installation](install.md) |
 | It is installed, and you want to learn the everyday controls in five minutes | [Quick start](quickstart.md) |
-| You want to get one specific thing done: convert formats, shrink a file, rename in bulk… | [How to…](howto.md) |
+| You want to get one specific thing done: convert formats, shrink a file, batch rename… | [How to…](howto.md) |
 | You want to look up a feature, a key, or a setting | [Usage reference](usage.md) |
 | Something went wrong: it will not open, it does not respond, it shows an error | [Troubleshooting](troubleshooting.md) |
 | You care about privacy and want to know what it touches | [Privacy and security](privacy.md) |
@@ -57,6 +57,6 @@ The [usage reference](usage.md) is for looking things up, and it is the most det
 
 ## About the language of these pages
 
-The documentation was first written in Chinese, and every page has an English version in this folder. If something in the English reads wrong or awkward, you are welcome to fix it directly or to open an issue. Pikna’s own interface is available in both English and Chinese, so you can follow this documentation with the English interface. The setting `ui.language` and the environment variable `PIKNA_LANG` choose the language (see [How to… → Change the interface language](howto.md#change-the-interface-language)).
+The documentation was first written in Chinese, and every page has an English version in this folder. If something in the English version reads wrong or awkward, you are welcome to fix it directly or to open an issue. Pikna’s own interface is available in both English and Chinese, so you can follow this documentation with the English interface. The setting `ui.language` and the environment variable `PIKNA_LANG` choose the language (see [How to… → Change the interface language](howto.md#change-the-interface-language)).
 
 <!-- translated-from: 6965750013bf -->

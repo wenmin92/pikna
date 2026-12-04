@@ -55,7 +55,7 @@ When a folder holds many pictures and paging through them is too slow, or you wa
 
 If you already know the name and only want to go to one picture, press `G`, type a few letters of the name to filter, and press `Enter` to jump there; `#12` jumps straight to the 12th picture.
 
-Thumbnails are made in the background, so the interface never stalls; cells that are not ready yet stay empty for a moment. To have the thumbnail strip open from the start, or to change the thumbnail size, use the settings (`ui.strip`, `ui.strip_size`, `ui.gallery_size`). On the command line, `pikna --gallery folder` starts straight in the gallery. The gallery is for picking; it is not a photo library or an album manager. Select a cell and press `Delete` and that picture goes to the Recycle Bin (on macOS, the Trash), and the cursor lands on the next one so you can keep picking. Right-clicking a cell also offers Properties and Copy path. Commands that have to work on the picture itself, such as edit, save and rename, are grayed out; press `Enter` to open the picture first. For more, see the [usage reference: opening images, folders and archives](usage.md#1-opening-images-folders-and-archives).
+Thumbnails are made in the background, so the interface never stalls; cells that are not ready yet stay empty for a moment. To have the thumbnail strip open from the start, or to change the thumbnail size, use the settings (`ui.strip`, `ui.strip_size`, `ui.gallery_size`). On the command line, `pikna --gallery folder` starts straight in the gallery. The gallery is for picking; it is not a photo library or an album manager. Select a cell and press `Delete` and that picture goes to the Recycle Bin (on macOS, the Trash), and the cursor lands on the next one so you can keep picking. Right-clicking a cell also offers Properties and Copy path. Commands that have to work on the picture itself, such as editing, saving and renaming, are grayed out; press `Enter` to open the picture first. For more, see the [usage reference: opening images, folders and archives](usage.md#1-opening-images-folders-and-archives).
 
 ## 4. Not sure what to do? Press F1
 
@@ -65,13 +65,13 @@ The first time you start with a picture, it pops up once by itself. Close it wit
 
 ![The controls page: all mouse actions and shortcuts, listed at the top-left](../images/en/guide.jpg)
 
-If you know what you want to do but cannot remember the key, or which menu it is in: press `Ctrl+Shift+P` to open the command palette (`Cmd+Shift+P` on macOS), type a few letters, such as “rotate”, “save” or “crop”, and the list shrinks to the commands that match; press `Enter` to run one. Each row shows its shortcut on the right, so after a few uses you will not need the palette any more. For more, see the [usage reference: viewing](usage.md#2-viewing).
+If you know what you want to do but cannot remember the key, or which menu it is in: press `Ctrl+Shift+P` to open the command palette (`Cmd+Shift+P` on macOS), type a few letters, such as “rotate”, “save” or “crop”, and the list shrinks to the commands that match; press `Enter` to run one. Each row shows its shortcut on the right, so after a few uses you will not need the palette anymore. For more, see the [usage reference: viewing](usage.md#2-viewing).
 
 ![The command palette: typing rot leaves three rotate commands, each with its shortcut on the right](../images/en/palette.jpg)
 
 ## 5. See the details
 
-Press `E` to open the details panel: the file, the color histogram, camera and shooting parameters, the color profile, and any text embedded in the file. Press `I` to keep the file name, position in the list, format, size and zoom level on show at the bottom-left of the window.
+Press `E` to open the details panel: the file, the color histogram, camera and shooting parameters, the color profile, and any text embedded in the file. Press `I` to keep the file name, position in the list, format, size and zoom level visible at the bottom-left of the window.
 
 ![The details panel: file, histogram, camera and shooting parameters](../images/en/info.jpg)
 
@@ -91,7 +91,7 @@ Editing changes only the picture in memory. The original file stays untouched un
 | Adjust color | `A`: brightness, contrast, gamma, saturation, hue |
 | Blur / sharpen | `B` / `S` |
 | Undo / redo | `Ctrl+Z` / `Ctrl+Y` |
-| Save as | `Ctrl+S`: pick the format and options first; the panel works out the compressed file size live |
+| Save as | `Ctrl+S`: pick the format and options first; the panel calculates the compressed file size live |
 
 Every tool with parameters looks the same: a panel pops up, the picture previews live while you adjust, “Apply” creates one edit step, and “Cancel” leaves nothing behind. When a JPEG has only been rotated or flipped, you can use “Lossless save (no recompression)”, and the picture quality does not suffer at all.
 
@@ -123,7 +123,7 @@ pikna convert report.pdf -o pages\ --page all -f png
 
 For more, see the [usage reference: the command line](usage.md#8-command-line).
 
-To rename a whole folder, press `Shift+F2` to open batch rename. Write the new name as a template, for example `trip-{n}` (`{n}` is the sequence number, `001`, `002`… by default; `{date}`, `{time}`, `{folder}` and `{name}` are also available), or first find and replace a piece of the original name, then adjust the case of the extension. Every time you change a box, the list below redraws its preview; names that collide or are not allowed are marked on the spot, and “Rename” only works when everything is fine, so a rename is never left half done. After renaming, open the panel again and press “Undo last rename” to change everything back. On the command line it is `pikna rename photos\ --pattern "trip-{n}" --dry-run` (`--dry-run` only previews and changes nothing). For more, see the [usage reference: batch rename](usage.md#batch-rename-shiftf2).
+To rename a whole folder, press `Shift+F2` to open the batch rename panel. Write the new name as a template, for example `trip-{n}` (`{n}` is the sequence number, `001`, `002`… by default; `{date}`, `{time}`, `{folder}` and `{name}` are also available), or first find and replace a piece of the original name, then adjust the case of the extension. Every time you change a box, the list below redraws its preview; names that collide or are not allowed are marked on the spot, and “Rename” only works when everything is fine, so a rename is never left half done. After renaming, open the panel again and press “Undo last rename” to change everything back. On the command line it is `pikna rename photos\ --pattern "trip-{n}" --dry-run` (`--dry-run` only previews and changes nothing). For more, see the [usage reference: batch rename](usage.md#batch-rename-shiftf2).
 
 ## 8. Recognize text, and pin an image
 
@@ -148,6 +148,6 @@ For more, see the [usage reference: settings](usage.md#9-settings).
 - To get one specific thing done, such as converting formats, shrinking a file or renaming in bulk: [How to…](howto.md).
 - To learn about every feature: the [usage reference](usage.md). For a table of contents of all the documentation: the [documentation home](README.md).
 - If you care about privacy: [Privacy and security](privacy.md).
-- If something goes wrong: read [Troubleshooting](troubleshooting.md) and the [FAQ](usage.md#14-common-questions) first. If they have no answer, ask in the [discussions](https://github.com/wenmin92/pikna/discussions) or open an [Issue](https://github.com/wenmin92/pikna/issues/new/choose).
+- If something goes wrong: read [Troubleshooting](troubleshooting.md) and the [FAQ](usage.md#14-common-questions) first. If you do not find an answer there, ask in [Discussions](https://github.com/wenmin92/pikna/discussions) or open an [Issue](https://github.com/wenmin92/pikna/issues/new/choose).
 
 <!-- translated-from: 382e32cabe18 -->

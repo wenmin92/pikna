@@ -72,7 +72,7 @@ The table below was measured with [`tools/size-matrix.ps1`](../../tools/size-mat
 | `raw` | Camera raw files (the embedded preview is used) | 14 KiB | |
 | `film` | DPX and Cineon | 11 KiB | |
 
-The single items add up to more than the full build, because formats share code. A truer picture comes from measuring the other way round: take one item out of the full build (10.58 MiB, likewise without remapping) and see how much smaller it gets.
+The single items add up to more than the full build, because formats share code. A truer picture comes from measuring the other way around: take one item out of the full build (10.58 MiB, likewise without remapping) and see how much smaller it gets.
 
 | Removed | Saves | Notes |
 | --- | --- | --- |

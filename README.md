@@ -34,7 +34,7 @@
 
 Pikna wants to bring “looking at a picture” back to what it should be: double-click, and the picture is there; the whole window is the picture, with no title bar and no toolbar taking up room.
 
-It was inspired by Vieas, a free image viewer for Windows. Pikna wants to bring the feel of “right-click, wheel and drag do most of the job” to Windows, Linux and macOS, and to add newer formats (HEIC, AVIF, JPEG XL, camera raw files, animations) and color management.
+It was inspired by Vieas, a free image viewer for Windows. Pikna aims to bring the feel of “right-click, wheel and drag do most of the job” to Windows, Linux and macOS, and to add newer formats (HEIC, AVIF, JPEG XL, camera raw files, animations) and color management.
 
 It is an independent rewrite and has no connection with Vieas or its author.
 
@@ -43,9 +43,9 @@ It is an independent rewrite and has no connection with Vieas or its author.
 ## Features
 
 - **Small**: one executable, about 11 MiB on Windows, with no runtime libraries to install; formats you do not need can be cut out at build time, down to a little over 2 MiB. See [Size](docs/en/size.md).
-- **Fast**: decoding all happens on background threads; when you page, the old picture stays until the new one is ready; neighboring pictures are decoded ahead of time.
-- **Handy**: the wheel zooms, a right-drag scrolls the image, a left-drag moves the window, and every key and mouse action can be rebound. Not sure what to do? Press `F1`. Cannot remember where a command is? Press `Ctrl+Shift+P` to open the command palette and type a few letters to filter.
-- **Easy to browse**: `Shift+T` lays out a thumbnail strip along the bottom of the window, and clicking a thumbnail goes to that picture; `Shift+G` turns the whole window into a wall of thumbnails, where the arrow keys move, `Enter` opens, `Ctrl`+wheel changes the thumbnail size, and `Delete` puts the selected cell into the Recycle Bin, so you can clear out what you do not want as you look; in the file list (`G`) type a few letters to filter. Thumbnails are made in the background and never stall the interface.
+- **Fast**: all decoding happens on background threads; when you page, the old picture stays until the new one is ready; neighboring pictures are decoded ahead of time.
+- **Handy**: the wheel zooms, dragging with the right button scrolls the image, dragging with the left button moves the window, and every key and mouse action can be rebound. Not sure what to do? Press `F1`. Cannot remember where a command is? Press `Ctrl+Shift+P` to open the command palette and type a few letters to filter.
+- **Easy to browse**: `Shift+T` lays out a thumbnail strip along the bottom of the window, and clicking a thumbnail goes to that picture; `Shift+G` turns the whole window into a wall of thumbnails, where the arrow keys move, `Enter` opens, `Ctrl`+wheel changes the thumbnail size, and `Delete` puts the selected cell into the Recycle Bin (the Trash on macOS and Linux), so you can clear out what you do not want as you look; in the file list (`G`) type a few letters to filter. Thumbnails are made in the background and never stall the interface.
 - **Many formats**: more than forty kinds and more than a hundred and sixty extensions: PNG, JPEG, WebP, HEIC, AVIF, JPEG XL, PSD, camera raw files, SVG, PDF… See [Supported formats](#supported-formats).
 - **Vectors stay sharp**: SVG, PDF and AI are re-rendered at the zoom you are looking at, so lines and text stay crisp.
 - **Editing**: rotate (draw a line on the picture to straighten it), crop, perspective correction, color adjustment (including levels) and filters, all with undo; press `Tab` for the edit view, with the editing toolbar on top, the status bar at the bottom and the parameter panels pinned in a column on the right, none of them covering the picture, and you can compare with the original at any time (edited, original, left/right split); rotating and flipping a JPEG changes the compressed data directly, so there is no quality loss at all.
@@ -88,7 +88,7 @@ Pikna has no stable release yet. Here are the two ways that work today: download
 
 1. Get `pikna.exe` and `pikna.com` ([download from CI](docs/en/install.md#download-a-build-from-ci), or [build it yourself](docs/en/install.md#build-it-yourself)).
 2. Put them in the same folder, for example `C:\Tools\pikna\`; double-click `pikna.exe`, or drag a picture onto it.
-3. To make it the default image viewer: in the right-click menu choose “More → Set as default viewer…”, tick the formats you want (a few common groups, or write your own), and click “Set as default (experimental)”; on the command line it is `pikna set-default`. If the system does not accept it (newer versions of Windows 11 ignore this way of writing it), fall back to `pikna register` and pick Pikna yourself in the system settings that open next; here is [the easiest way to click through](docs/en/install.md#set-it-as-the-default-image-viewer).
+3. To make it the default image viewer: in the right-click menu choose “More → Set as default viewer…”, check the formats you want (a few common groups, or write your own), and click “Set as default (experimental)”; on the command line it is `pikna set-default`. If the system does not accept it (newer versions of Windows 11 ignore this way of writing it), fall back to `pikna register` and pick Pikna yourself in the system settings that open next; here is [the easiest way to click through](docs/en/install.md#set-it-as-the-default-image-viewer).
 
 **Linux**
 
@@ -103,7 +103,7 @@ Pikna has no stable release yet. Here are the two ways that work today: download
 3. To make it the default image viewer: select a picture in the Finder, press `⌘I`, set “Open with” to Pikna, and click “Change All…”.
 4. To use it in a terminal: `pikna photo.jpg` (make a link first, [see the installation guide](docs/en/install.md#where-to-put-it-and-how-to-use-it-in-a-terminal)).
 
-Nobody has walked the Finder and Dock route on a real desktop; [details](docs/en/limitations.md#default-app-and-the-app-bundle-macos).
+The Finder and Dock route has not been tried on a real desktop; [details](docs/en/limitations.md#default-app-and-the-app-bundle-macos).
 
 For step-by-step instructions, system requirements and how to uninstall, see the **[installation guide](docs/en/install.md)**.
 
@@ -144,10 +144,10 @@ For how far each format is read and what the trade-offs are, see [“Supported f
 | Platform | How far it has been verified |
 | --- | --- |
 | Windows | The main platform. Besides the automated tests, scripts that drive the real window have checked panels, keys, text input through an input method, the clipboard, renaming, settings, default-app registration and so on. Nobody has used it day to day for a long time, so the “feel” of dragging and zooming still has to be tested; for the experimental one-click default, the check algorithm was compared with values the system wrote itself, but whether the system accepts a newly written value has not been tried on several Windows versions. |
-| Linux | CI compiles it, runs all the tests, starts it in a virtual display, checks the window, and registers and undoes the default app (there is one self-hosted machine each for x86_64 and ARM64, run on every push); window, clipboard and text input were also tried in WSLg. Both X11 and Wayland compile, but use on a real desktop is not sufficient. |
+| Linux | CI compiles it, runs all the tests, starts it in a virtual display, checks the window, and registers and undoes the default app (one self-hosted machine for each of x86_64 and ARM64, both running on every push); window, clipboard and text input were also tried in WSLg. Both X11 and Wayland compile, but use on a real desktop is not sufficient. |
 | macOS | CI on a real Mac compiles it, runs the static checks and all the tests, then builds `Pikna.app` and checks its structure (Info.plist, icon, signature, and that the program in the bundle can convert a picture); but **nobody has actually used the graphical interface on it**: the window, opening files from the Finder and the Dock, and choosing Pikna under “Open With” have not been tried, and there is no smoke test that drives the window. It is Apple silicon only, with no developer certificate and no notarization. |
 
-Setting the wallpaper has not been done for real on any platform (the commands and paths are checked by unit tests); for printing, it was confirmed on Windows that the print wizard opens, and on Linux and macOS it has not been tried.
+Nobody has actually set the wallpaper on any platform (the commands and paths are checked by unit tests); for printing, it was confirmed on Windows that the print wizard opens, and on Linux and macOS it has not been tried.
 
 What is missing, and what has trade-offs, is collected in [Known limitations](docs/en/limitations.md).
 

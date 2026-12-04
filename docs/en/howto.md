@@ -28,7 +28,7 @@ This page is organized by “what I want to do”. Each item gives the shortest 
     - [Pin an image on the screen](#pin-an-image-on-the-screen)
 - [Make it yours](#make-it-yours)
     - [Set it as the default image viewer](#set-it-as-the-default-image-viewer)
-    - [Change the shortcut keys](#change-the-shortcut-keys)
+    - [Change the shortcuts](#change-the-shortcuts)
     - [Change the interface language](#change-the-interface-language)
     - [Keep it to a single window](#keep-it-to-a-single-window)
     - [Carry it on a USB stick](#carry-it-on-a-usb-stick)
@@ -46,8 +46,8 @@ For more, see the [usage reference: opening images, folders and archives](usage.
 
 ### Find one picture among many
 
-- **You remember a few letters of the name**: press `G` to open the file list and type a few letters, and the list at once shrinks to the pictures whose names contain them (case does not matter, and several words separated by spaces mean all of them must be present). Press `Enter` to jump there. Typing `#12` jumps straight to the 12th picture.
-- **You want to see them all at a glance**: press `Shift+G` to lay the whole window out as a wall of thumbnails; the arrow keys move, `Enter` opens, and `Esc` goes back to viewing. If you only want a strip of thumbnails along the bottom of the window, press `Shift+T`.
+- **You remember a few letters of the name**: press `G` to open the file list and type a few letters, and the list immediately shrinks to the pictures whose names contain them (case does not matter, and several words separated by spaces mean all of them must be present). Press `Enter` to jump there. Typing `#12` jumps straight to the 12th picture.
+- **You want to see them all at a glance**: press `Shift+G` to open the gallery, a wall of thumbnails that fills the whole window; the arrow keys move, `Enter` opens, and `Esc` goes back to viewing. If you only want the thumbnail strip along the bottom of the window, press `Shift+T`.
 - **Look in a different order**: in the right-click menu, “Navigation → Sort” sorts by name, date modified, size, extension, date created or date taken, and you can also reverse the order or shuffle. Your choice is remembered and applies the next time you start.
 
 ### Zoom in on details, then go back to the original size
@@ -71,7 +71,7 @@ Press `F5`. How many seconds each picture stays, whether it goes back to the fir
 
 ### Clear out unwanted pictures as you look
 
-- While viewing, press `Delete` and the current picture goes to the Recycle Bin (the Trash on macOS); it is not deleted outright, so to get it back, restore it from the Recycle Bin.
+- While viewing, press `Delete` and the current picture goes to the Recycle Bin (the Trash on macOS); it is not deleted outright, so to get it back, restore it from there.
 - When there are many pictures, press `Shift+G` to enter the gallery, select a cell with the arrow keys and press `Delete`. The cursor lands on the next picture, so you can keep going.
 
 ### Sort by date taken
@@ -95,7 +95,7 @@ The second command shrinks every picture so that its longest side is at most 192
 
 ### Shrink a picture to under a given size
 
-Press `Ctrl+S`, choose JPG as the format, and type a number into “Size limit”. Pikna finds the highest quality that stays under it, the panel shows the compressed file size live, and you can tick “Preview the compressed picture” to see the effect directly. On the command line:
+Press `Ctrl+S`, choose JPG as the format, and type a number into “Size limit”. Pikna finds the highest quality that stays under it, the panel shows the compressed file size live, and you can check “Preview the compressed picture” to see the effect directly. On the command line:
 
 ```text
 pikna convert big.png -o small.jpg --max-size 200k
@@ -105,7 +105,7 @@ If the quality has to go all the way to the lowest and the result is still over 
 
 ### Rotate a JPEG without losing quality
 
-After rotating or flipping with `L`, `R`, `H` or `V`, press `Ctrl+S` to save as JPEG. As long as the picture has only been rotated or flipped (or only had its caption changed), the panel offers “Lossless save (no recompression)”. Tick it and the picture quality does not suffer at all, and the EXIF is kept as it was. To change the original file directly, use `Ctrl+Alt+S` (overwrite file); the old file goes to the Recycle Bin first.
+After rotating or flipping with `L`, `R`, `H` or `V`, press `Ctrl+S` to save as JPEG. As long as the picture has only been rotated or flipped (or only had its caption changed), the panel offers “Lossless save (no recompression)”. Check it and the picture quality does not suffer at all, and the EXIF is kept as it was. To change the original file directly, use `Ctrl+Alt+S` (overwrite file); the old file goes to the Recycle Bin first.
 
 Resizing, cropping, perspective correction and filters change pixel values, after which the picture can only be recompressed.
 
@@ -131,7 +131,7 @@ On the command line: `pikna rename photos\ --pattern "trip-{n}" --dry-run`; `--d
 
 ### Copy the path, copy the file, find it in the file manager
 
-- `Ctrl+L`: puts the file’s full path on the clipboard as text, ready to paste into a chat or a terminal. The other way round, if you copied a path somewhere else, press `Ctrl+V` in Pikna to open it.
+- `Ctrl+L`: puts the file’s full path on the clipboard as text, ready to paste into a chat or a terminal. The other way around, if you copied a path somewhere else, press `Ctrl+V` in Pikna to open it.
 - `Ctrl+Shift+C`: copies the file itself, so pasting in the file manager makes a copy of the file. `Ctrl+C` copies the image.
 - “File → Show in the file manager” in the right-click menu: opens the file manager with the file selected.
 
@@ -141,7 +141,7 @@ Editing changes only the picture in memory. The original file stays untouched un
 
 ### Straighten a tilted photo, crop away the extra edge
 
-- Press `Shift+R` to open the panel for rotating by any angle. You do not have to guess the angle: while the panel is open, hold the left button and drag a line on the picture along something that should be horizontal or vertical (the horizon, a door frame, the edge of a building), and when you let go the picture is turned until that line is true.
+- Press `Shift+R` to open the panel for rotating by any angle. You do not have to guess the angle: while the panel is open, hold the left button and drag a line on the picture along something that should be horizontal or vertical (the horizon, a door frame, the edge of a building), and when you let go, the picture is turned until that line is true.
 - Press `C` to crop: drag out the area on the picture or type numbers into the panel; you can also fix the aspect ratio.
 - For a tilted building, document or whiteboard: in the right-click menu choose “Edit → Rotate → Perspective correction…” and drag the four corners on the picture to where they should be.
 
@@ -163,7 +163,7 @@ Press `Ctrl+Shift+T` (`Cmd+Shift+T` on macOS). Every line that was recognized is
 
 Before the first use, please make sure the system has a recognition engine: on Windows you need the “Optical character recognition” feature for the language you want to recognize, on Linux you need tesseract, and on macOS nothing needs installing. For how to install them, see the [installation guide: what text recognition needs](install.md#what-text-recognition-ocr-needs). On the command line it is `pikna ocr screenshot.png`, and `pikna ocr --list-languages` lists the languages that can be recognized right now.
 
-The result will not be perfect, so please glance over it before you copy it out. Clear pictures with strong contrast and text that is not too small are recognized accurately; busy backgrounds, tiny text, handwriting and decorative fonts are recognized badly.
+The result will not be perfect, so please glance over it before you copy it. Clear pictures with strong contrast and text that is not too small are recognized accurately; busy backgrounds, tiny text, handwriting and decorative fonts are recognized badly.
 
 ### Pin an image on the screen
 
@@ -177,7 +177,7 @@ Once it is pinned: the wheel zooms, `Ctrl`+wheel changes the opacity, the middle
 
 The easiest way is to run `pikna register` in a terminal, or to choose “More → Set as default viewer” in the right-click menu. It only changes the current user’s settings and needs no administrator rights. The extra step differs from system to system (on Windows you click once in the system settings, on macOS you choose in the Finder); see the [installation guide: set it as the default image viewer](install.md#set-it-as-the-default-image-viewer).
 
-### Change the shortcut keys
+### Change the shortcuts
 
 Press `Ctrl+,` to open the settings window, go to the “Shortcuts” page, select a command, click “Capture”, and press the key you want to bind. If you do not want to use the settings window, the command line works too:
 

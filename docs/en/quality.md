@@ -42,7 +42,7 @@ This check exists on all three platforms. Windows and Linux read the “availabl
 
 ## Isolation
 
-**Corrupt files**: decoding libraries occasionally panic on bad data. Every worker thread that hands a file to a decoder has a safety net, so a bad image affects only that one file, and the same goes for a bad image met during preloading.
+**Corrupt files**: decoding libraries occasionally panic on bad data. Every worker thread that hands a file to a decoder has a safety net, so a bad image affects only that one file, and the same goes for a bad image encountered during preloading.
 
 **SVG, PDF and metafiles** are “descriptions to be executed”, and a safety net does not cover them:
 
@@ -56,7 +56,7 @@ So they are rendered in a separate process of Pikna’s own:
 - it reads no external file they reference and runs no script, and embedded images are measured before they are decoded;
 - before a metafile is handed to the system, every record is checked first, and only records that draw or change the drawing state get through; anything that reads an external file (a color profile, an embedded metafile) or touches a printer or OpenGL is dropped.
 
-**The text recognition** engines (PowerShell on Windows, `osascript` on macOS, tesseract) also run as separate processes: each run has a time limit (computed per piece when the image is cut into pieces, 15 minutes at most), a run that has not finished is ended when you close the panel or recognize again, and no console window pops up. At most 32 MiB is accepted from each output stream, and output that cannot be understood only makes that one recognition fail. The temporary image handed to it is deleted as soon as recognition is done, and anything left over when a previous run was killed is cleaned up by the next recognition after 24 hours.
+**Text recognition** engines (PowerShell on Windows, `osascript` on macOS, tesseract) also run as separate processes: each run has a time limit (computed per piece when the image is cut into pieces, 15 minutes at most), a run that has not finished is ended when you close the panel or recognize again, and no console window pops up. At most 32 MiB is accepted from each output stream, and output that cannot be understood only makes that one recognition fail. The temporary image handed to it is deleted as soon as recognition is done, and anything left over when a previous run was killed is cleaned up by the next recognition after 24 hours.
 
 **Pinned images** also live in a separate process (the same executable with a hidden argument, not a command meant to be typed by hand): the images are passed in through standard input, and the data begins with a declaration of the count and the size of each image. Anything over the limits (about 67 million pixels per image, 32 images at a time, about 134 million pixels in total at a time) is refused before it is handed over, and received data that does not match the declaration only makes that one pin fail. The side that starts it waits at most 10 seconds to hear “ready”, and if the process did not start, it passes on what that process left on its error output. Each pin is its own process, so when one fails it does not take the viewer window and the other pins down with it; when you quit the viewer window, a pin that is still being handed over is waited for until the handover finishes.
 

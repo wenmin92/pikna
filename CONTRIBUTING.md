@@ -7,14 +7,14 @@ Thank you for wanting to help make Pikna better. You do not have to write code: 
 ## What help is needed most
 
 - **Use it on your own computer**: on macOS, CI only compiles it, checks it and runs the tests, and nobody has actually used its window; real use on Linux desktops (X11 and Wayland) is not sufficient either, and Windows 11 has not been verified on a real machine. Where it stalls or feels awkward, please tell us.
-- **Provide samples**: real files in all kinds of formats (with clear copyright; publishable is better) are the best material for verifying decoders.
+- **Provide samples**: real files in all kinds of formats (with clear copyright; files that may be published are better) are the best material for verifying decoders.
 - **Improve the documentation**: where the usage reference or the installation steps are unclear or wrong, just fix them.
 - **Fix bugs, add features**: look at [Issues](https://github.com/wenmin92/pikna/issues) and pick up one you like.
 
 ## Before you start
 
 - Small changes (typos, documentation, obvious bugs) can go straight into a pull request.
-- For bigger changes (a new feature, a new format, a change to the interface or the keys), please talk it over in [Discussions](https://github.com/wenmin92/pikna/discussions) or an issue first, so that you do not find out only after finishing that the direction does not fit.
+- For bigger changes (a new feature, a new format, a change to the interface or the keys), please talk it over in [Discussions](https://github.com/wenmin92/pikna/discussions) or an issue first, so that you do not finish the work only to find that the direction does not fit.
 - Pikna wants to stay “small and focused”: gallery and album management, AI retouching and a built-in player are not done (for the reasons, see [Known limitations](docs/en/limitations.md#what-pikna-will-not-do)). Size is a constraint too; see [Size](#size) below.
 
 ## Development environment

@@ -1,6 +1,6 @@
 # Privacy and security
 
-What you open with Pikna is often a private photo, and often a file of unknown origin. This page makes two things clear: what it touches of yours, and how it treats untrusted files.
+What you open with Pikna is often a private photo and often a file of unknown origin. This page makes two things clear: what of yours it touches, and how it treats untrusted files.
 
 Every statement here can be checked in the source code. Where we cannot do something, we say so plainly.
 
@@ -32,7 +32,7 @@ Files you open cannot make Pikna go online either. Take SVG and PDF as examples:
 | What | When | Where |
 | --- | --- | --- |
 | The pictures, folders and archives you want to open | When you open them. When you open a picture, the other pictures in the same folder are also listed for paging, and a few neighboring ones are decoded ahead of time in the background | The place you specified, read only |
-| The configuration file `config.toml` | Read at start-up, and read again when you return to the window and it has changed | Windows `%APPDATA%\pikna\`, macOS `~/Library/Application Support/pikna/`, Linux `~/.config/pikna/` |
+| The configuration file `config.toml` | Read at startup, and read again when you return to the window and it has changed | Windows `%APPDATA%\pikna\`, macOS `~/Library/Application Support/pikna/`, Linux `~/.config/pikna/` |
 | The state file `state.toml` | Remembers the small choices made in the interface: whether the info bar is on, the paging order, the commands most recently used in the command palette, the options last used in the convert panel, and the “Recent” list on the welcome page | The same folder |
 | The pictures you ask it to save | When you save as, overwrite, batch convert, export all frames or convert on the command line | The place you choose; when none is given, next to the original, never overwriting an existing file |
 | Temporary files | When recognizing text, the picture is cut into a few tiles saved as temporary pictures for the recognition engine and deleted as soon as it is done; any left behind when a run was killed are cleaned up by the next recognition after 24 hours. When an external tool needs a picture from an archive, one is exported to a temporary file first | The system’s temporary folder |
@@ -61,7 +61,7 @@ An external tool is a command you wrote yourself. Pikna only starts it for you a
 
 ## The clipboard
 
-Pikna touches the clipboard only when you ask it to: when you press paste (`Ctrl+V`), pin the picture on the clipboard (`Shift+F3`), copy the image, copy the file or copy the path. It does not watch the clipboard, does not read it without your knowing, and certainly does not send what is in it anywhere else.
+Pikna touches the clipboard only when you ask it to: when you paste (`Ctrl+V`), pin the picture from the clipboard (`Shift+F3`), copy the image, copy the file or copy the path. It does not watch the clipboard, does not read it without your knowledge, and certainly does not send what is in it anywhere else.
 
 ## Untrusted files
 
@@ -77,7 +77,7 @@ For what each line of defense does, what each can stop, and which problems fuzzi
 ## How to check for yourself
 
 - **No network**: while it runs, look at Pikna’s process with the system’s network monitoring tools; you should see no outgoing connection (with single instance turned on, you will see a listener on the loopback address of this machine only). The source has no HTTP or TLS dependency, which you can check in `Cargo.toml` and `Cargo.lock`.
-- **Third-party code**: every dependency linked into the build and its license is listed in the `THIRD-PARTY-NOTICES.txt` that ships with the build; continuous integration checks that the license of every dependency is on the allow-list.
+- **Third-party code**: every dependency linked into the build and its license is listed in the `THIRD-PARTY-NOTICES.txt` that ships with the build; continuous integration checks that the license of every dependency is on the allowlist.
 - **Source**: the whole project is on [GitHub](https://github.com/wenmin92/pikna), under the MPL-2.0 license.
 
 ## What we cannot guarantee
