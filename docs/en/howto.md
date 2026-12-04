@@ -1,6 +1,6 @@
 # How to…
 
-This page is organized by “what I want to do”. Each item gives the shortest way first, and then points to a more detailed explanation in the [usage reference](../usage.md) (still in Chinese only). If you are not yet familiar with the basic controls, read the [quick start](quickstart.md) first.
+This page is organized by “what I want to do”. Each item gives the shortest way first, and then points to a more detailed explanation in the [usage reference](usage.md). If you are not yet familiar with the basic controls, read the [quick start](quickstart.md) first.
 
 - [Viewing and finding pictures](#viewing-and-finding-pictures)
     - [Browse a whole folder or archive](#browse-a-whole-folder-or-archive)
@@ -42,7 +42,7 @@ Open any one picture, and the other pictures in the same folder (not including s
 
 To carry on with a sibling folder: `Ctrl+PgDn` jumps to the next folder and `Ctrl+PgUp` goes back to the previous one; folders with no pictures are skipped.
 
-For more, see the [usage reference: opening images, folders and archives (Chinese)](../usage.md#1-打开图像文件夹与压缩包).
+For more, see the [usage reference: opening images, folders and archives](usage.md#1-opening-images-folders-and-archives).
 
 ### Find one picture among many
 
@@ -63,7 +63,7 @@ For more, see the [usage reference: opening images, folders and archives (Chines
 2. Page to another picture and press `D`. Each press cycles through this picture, the reference picture, a left/right split (the middle line can be dragged) and the difference (a point-by-point subtraction, so anything that differs shows up at once).
 3. The compare reference stays while you page. “Image → Compare reference” in the right-click menu can also pick a file to compare with directly, or clear the reference.
 
-Comparing an edited picture with its original is also `D`. For more, see the [usage reference: compare reference and difference (Chinese)](../usage.md#对比参照与差异shiftd).
+Comparing an edited picture with its original is also `D`. For more, see the [usage reference: compare reference and difference](usage.md#compare-reference-and-difference-shiftd).
 
 ### Play a slideshow
 
@@ -91,7 +91,7 @@ pikna convert album\ -o small\ -f jpg -q 85
 pikna convert album\ -o small\ --fit 1920 -f jpg --strip
 ```
 
-The second command shrinks every picture so that its longest side is at most 1920 pixels (small pictures are not enlarged) and leaves out the metadata, such as EXIF and the color profile. When no output location is given, the converted files are put next to the originals, existing files are never overwritten, and a name that already exists gets `(2)` added. When the output format is “Original format”, formats that Pikna cannot write, such as HEIC, camera raw files, SVG and PDF, are saved as PNG instead. For more, see the usage reference on [saving and converting (Chinese)](../usage.md#5-保存与转换) and on [the command line (Chinese)](../usage.md#8-命令行).
+The second command shrinks every picture so that its longest side is at most 1920 pixels (small pictures are not enlarged) and leaves out the metadata, such as EXIF and the color profile. When no output location is given, the converted files are put next to the originals, existing files are never overwritten, and a name that already exists gets `(2)` added. When the output format is “Original format”, formats that Pikna cannot write, such as HEIC, camera raw files, SVG and PDF, are saved as PNG instead. For more, see the usage reference on [saving and converting](usage.md#5-saving-and-converting) and on [the command line](usage.md#8-command-line).
 
 ### Shrink a picture to under a given size
 
@@ -127,7 +127,7 @@ In the right-click menu, choose “Image → Export all frames…”, pick a fol
 
 Press `Shift+F2`. Write the new name as a template, for example `trip-{n}` (`{n}` is the sequence number, `001`, `002`… by default; `{date}`, `{time}`, `{folder}` and `{name}` can also be used), or first find and replace a piece of the original name, then adjust the case of the extension. Every time you change a box, the list below redraws its preview; names that collide or are not allowed are marked on the spot, and “Rename” only works when everything is fine, so a rename is never left half done. After renaming, open the panel again and click “Undo last rename” to change everything back.
 
-On the command line: `pikna rename photos\ --pattern "trip-{n}" --dry-run`; `--dry-run` only previews and does not touch any file. For more, see the [usage reference: batch rename (Chinese)](../usage.md#批量重命名shiftf2).
+On the command line: `pikna rename photos\ --pattern "trip-{n}" --dry-run`; `--dry-run` only previews and does not touch any file. For more, see the [usage reference: batch rename](usage.md#batch-rename-shiftf2).
 
 ### Copy the path, copy the file, find it in the file manager
 
@@ -169,7 +169,7 @@ The result will not be perfect, so please glance over it before you copy it out.
 
 Press `F3` and the picture in front of you becomes a small borderless window that floats above other windows and stays wherever you drag it. While you are cropping, what gets pinned is the boxed area. Take a screenshot with another screenshot tool so that it lands on the clipboard, then press `Shift+F3` to pin it.
 
-Once it is pinned: the wheel zooms, `Ctrl`+wheel changes the opacity, the middle button resets, `M` shrinks it to a thumbnail, and a double-click or `Esc` closes it. Pikna does not take screenshots itself. On the command line it is `pikna pin image.png`. For the limits of pinning on Linux, see [Known limitations: pinning (Chinese)](../limitations.md#贴图).
+Once it is pinned: the wheel zooms, `Ctrl`+wheel changes the opacity, the middle button resets, `M` shrinks it to a thumbnail, and a double-click or `Esc` closes it. Pikna does not take screenshots itself. On the command line it is `pikna pin image.png`. For the limits of pinning on Linux, see [Known limitations: pinning](limitations.md#pin-image).
 
 ## Make it yours
 
@@ -186,7 +186,7 @@ pikna config set keys.Ctrl+G grayscale
 pikna config unset keys.Ctrl+G
 ```
 
-`pikna keys` lists the keys and mouse actions that every command is bound to right now. For the notation, see the [usage reference: how keys and the mouse are written (Chinese)](../usage.md#按键与鼠标的写法).
+`pikna keys` lists the keys and mouse actions that every command is bound to right now. For the notation, see the [usage reference: how keys and the mouse are written](usage.md#how-to-write-keys-and-mouse-bindings).
 
 ### Change the interface language
 
@@ -198,7 +198,7 @@ Set the setting `single_instance` to `true`: when you start Pikna again, the fil
 
 ### Carry it on a USB stick
 
-Put a `pikna.toml` next to the executable and Pikna uses it as its configuration file, keeps its state in `pikna-state.toml` next to it, and no longer touches the system’s configuration folder. Copy the whole folder and you are done. For more, see the [usage reference: where the configuration files are (Chinese)](../usage.md#配置文件在哪里).
+Put a `pikna.toml` next to the executable and Pikna uses it as its configuration file, keeps its state in `pikna-state.toml` next to it, and no longer touches the system’s configuration folder. Copy the whole folder and you are done. For more, see the [usage reference: where the configuration files are](usage.md#where-the-configuration-file-is).
 
 ### Process in bulk from scripts
 
@@ -213,11 +213,11 @@ Without a subcommand, `pikna` opens a window to view pictures; with a subcommand
 | Pin a picture on the screen | `pikna pin` |
 | Look at or change settings | `pikna config` |
 
-Run `pikna --help` to see every option of every subcommand, or read the [usage reference: the command line (Chinese)](../usage.md#8-命令行). On Windows, for the terminal to wait for a command to finish, `pikna.com` has to be in the same folder as `pikna.exe`; see [Known limitations: terminals and scripts (Chinese)](../limitations.md#终端与脚本windows).
+Run `pikna --help` to see every option of every subcommand, or read the [usage reference: the command line](usage.md#8-command-line). On Windows, for the terminal to wait for a command to finish, `pikna.com` has to be in the same folder as `pikna.exe`; see [Known limitations: terminals and scripts](limitations.md#terminals-and-scripts-windows).
 
 ## Cannot find what you want to do
 
-- Look in the [usage reference (Chinese)](../usage.md), which is divided into fourteen sections by feature.
+- Look in the [usage reference](usage.md), which is divided into fourteen sections by feature.
 - If you ran into a problem, see [Troubleshooting](troubleshooting.md).
 - If it is not there either, please tell us in [Issues](https://github.com/wenmin92/pikna/issues/new/choose) what you wanted to do. We will add it to the documentation, or tell you honestly that Pikna cannot do it yet.
 

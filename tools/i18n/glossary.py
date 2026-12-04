@@ -25,11 +25,7 @@ GLOSSARY = Path("tools/i18n/glossary.tsv")
 ENGLISH_DOCS = ["docs/en"]
 # 正文里还留着汉字的英文文件（多半是指向中文页的链接）。译完一页就删一项；全删光之后这张名单就不该再有人写。
 HAN_PENDING = {
-    "docs/en/README.md",
-    "docs/en/howto.md",
     "docs/en/install.md",
-    "docs/en/quickstart.md",
-    "docs/en/troubleshooting.md",
 }
 
 # 汉字，加上中文才用的标点：日文汉字、全角的标点与符号块（、。《》「」全角逗号冒号分号问号括号波浪线）。

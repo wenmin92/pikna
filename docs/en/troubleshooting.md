@@ -35,9 +35,9 @@ When something goes wrong, do not worry yet. For most things Pikna cannot do, th
 The reason is shown in the window. The usual ones:
 
 - **The file itself is broken**, or only half of it was downloaded. Pikna confines decoding to that one file, so it only says “this one file cannot be opened”; it does not affect other pictures and does not crash the window.
-- **The format is not supported.** The full list is in the [usage reference: supported formats (Chinese)](../usage.md#12-支持的格式); some formats can be read but not written, see [Known limitations (Chinese)](../limitations.md#格式与保存).
+- **The format is not supported.** The full list is in the [usage reference: supported formats](usage.md#12-supported-formats); some formats can be read but not written, see [Known limitations](limitations.md#formats-and-saving).
 - **The picture is too large.** A picture can have at most about 270 million pixels (exactly 16384×16384); larger ones are refused.
-- **Not enough memory.** Before opening, Pikna estimates how much memory decoding needs and compares it with the memory available right now. If it is not enough, it says “not enough memory” and tells you how much is needed and how much is left, instead of letting the system end the whole program and lose your unsaved changes with it. Close some programs and try again. For more, see the [usage reference: memory and large files (Chinese)](../usage.md#13-内存与大文件).
+- **Not enough memory.** Before opening, Pikna estimates how much memory decoding needs and compares it with the memory available right now. If it is not enough, it says “not enough memory” and tells you how much is needed and how much is left, instead of letting the system end the whole program and lose your unsaved changes with it. Close some programs and try again. For more, see the [usage reference: memory and large files](usage.md#13-memory-and-large-files).
 - **A password-protected archive**, or a TAR compressed with bzip2, is not supported yet, and the message says so when you open it.
 
 ### HEIC or AVIF will not open
@@ -57,7 +57,7 @@ These two formats rely on the system’s decoders. When a component is missing, 
 
 ### The colors or the transparency look wrong
 
-Look at the info bar and the details panel (`E`) first: they show the picture’s format, size and color profile. For formats that Pikna reads but with trade-offs, the info bar says what was taken; the trade-offs of every kind are listed in [Known limitations: formats that can be read, with trade-offs (Chinese)](../limitations.md#读得出但有取舍的格式). Multi-page documents (PDF, multi-page TIFF) and animations show one page or one frame at a time, by design.
+Look at the info bar and the details panel (`E`) first: they show the picture’s format, size and color profile. For formats that Pikna reads but with trade-offs, the info bar says what was taken; the trade-offs of every kind are listed in [Known limitations: formats that can be read, with trade-offs](limitations.md#formats-that-can-be-read-with-trade-offs). Multi-page documents (PDF, multi-page TIFF) and animations show one page or one frame at a time, by design.
 
 ## Interface and controls
 
@@ -148,7 +148,7 @@ Batch convert and the command line convert only the first page of a document by 
 
 ### In a terminal, `pikna convert` returns at once and I cannot get an exit code (Windows)
 
-The release `pikna.exe` is a graphical program, and cmd and PowerShell do not wait for it to finish. The `pikna.com` shipped alongside is a console program; it has to be in the same folder as `pikna.exe`, and it is what you reach by typing `pikna` in a terminal. If you only have `pikna.exe` (when you build from source, it has to be built separately), see the [usage reference: the command line (Chinese)](../usage.md#8-命令行) and [Known limitations: terminals and scripts (Chinese)](../limitations.md#终端与脚本windows).
+The release `pikna.exe` is a graphical program, and cmd and PowerShell do not wait for it to finish. The `pikna.com` shipped alongside is a console program; it has to be in the same folder as `pikna.exe`, and it is what you reach by typing `pikna` in a terminal. If you only have `pikna.exe` (when you build from source, it has to be built separately), see the [usage reference: the command line](usage.md#8-command-line) and [Known limitations: terminals and scripts](limitations.md#terminals-and-scripts-windows).
 
 ## Text recognition
 

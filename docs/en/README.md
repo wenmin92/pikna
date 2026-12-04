@@ -11,10 +11,10 @@ The version is 0.0.1. Pikna is still in development and no stable release has be
 | You have just got Pikna and want to install it | [Installation](install.md) |
 | It is installed, and you want to learn the everyday controls in five minutes | [Quick start](quickstart.md) |
 | You want to get one specific thing done: convert formats, shrink a file, rename in bulk… | [How to…](howto.md) |
-| You want to look up a feature, a key, or a setting | [Usage reference (Chinese)](../usage.md) |
+| You want to look up a feature, a key, or a setting | [Usage reference](usage.md) |
 | Something went wrong: it will not open, it does not respond, it shows an error | [Troubleshooting](troubleshooting.md) |
 | You care about privacy and want to know what it touches | [Privacy and security](privacy.md) |
-| You want to know what it cannot do and where it makes trade-offs | [Known limitations (Chinese)](../limitations.md) |
+| You want to know what it cannot do and where it makes trade-offs | [Known limitations](limitations.md) |
 | You wonder how the size and the quality are kept in check | [Size (Chinese)](../size.md), [Quality and robustness](quality.md) |
 | You want to know what comes next | [Roadmap (Chinese)](../roadmap.md) |
 | You would like to help: report a problem, improve the docs, write code | [Contributing (Chinese)](../../CONTRIBUTING.md) |
@@ -23,22 +23,22 @@ If you are not sure where to begin, begin with the [quick start](quickstart.md).
 
 ## The fourteen sections of the usage reference
 
-The [usage reference (Chinese)](../usage.md) is for looking things up, and it is the most detailed. Each section can also be read on its own; the English titles below link to the Chinese text.
+The [usage reference](usage.md) is for looking things up, and it is the most detailed. Each section can also be read on its own.
 
-1. [Opening images, folders and archives](../usage.md#1-打开图像文件夹与压缩包)
-2. [Viewing](../usage.md#2-看图)
-3. [Details](../usage.md#3-详细信息)
-4. [Editing](../usage.md#4-编辑)
-5. [Saving and converting](../usage.md#5-保存与转换)
-6. [Clipboard, wallpaper, printing, renaming and deleting](../usage.md#6-剪贴板壁纸打印重命名与删除)
-7. [Keys and mouse](../usage.md#7-按键与鼠标)
-8. [The command line](../usage.md#8-命令行)
-9. [Settings](../usage.md#9-设置)
-10. [External tools](../usage.md#10-外部工具)
-11. [Registering as the default viewer](../usage.md#11-登记为默认看图软件)
-12. [Supported formats](../usage.md#12-支持的格式)
-13. [Memory and large files](../usage.md#13-内存与大文件)
-14. [FAQ](../usage.md#14-常见问题)
+1. [Opening images, folders and archives](usage.md#1-opening-images-folders-and-archives)
+2. [Viewing](usage.md#2-viewing)
+3. [Details](usage.md#3-details)
+4. [Editing](usage.md#4-editing)
+5. [Saving and converting](usage.md#5-saving-and-converting)
+6. [Clipboard, wallpaper, printing, renaming and deleting](usage.md#6-clipboard-wallpaper-printing-renaming-and-deleting)
+7. [Keys and mouse](usage.md#7-keys-and-mouse)
+8. [Command line](usage.md#8-command-line)
+9. [Settings](usage.md#9-settings)
+10. [External tools](usage.md#10-external-tools)
+11. [Registering as the default image viewer](usage.md#11-registering-as-the-default-image-viewer)
+12. [Supported formats](usage.md#12-supported-formats)
+13. [Memory and large files](usage.md#13-memory-and-large-files)
+14. [Common questions](usage.md#14-common-questions)
 
 ## Conventions used in the documentation
 
