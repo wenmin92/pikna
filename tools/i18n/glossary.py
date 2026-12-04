@@ -10,6 +10,7 @@ tools/i18n/glossary.tsv（格式见文件开头的注释）。这里检查三件
           正文 = 去掉代码块与行内代码之后的文字：命令、键名、示例不归它管。
   汉字    英文文档的正文里不许有汉字（链接的目标也算：指向中文页的链接就是还没译完）。
           还没译完的文件登记在 HAN_PENDING 里，名单只会缩短：干净了就得删掉，不删也算错。
+          有意留着汉字的行（比如英文自述开头指向中文版的链接），在那一行里写 <!-- i18n: keep -->。
 
 它由 migrate.py 的 check 与 selftest 调用（CI 每次推送都在跑），也能单独查：
   python tools/i18n/migrate.py glossary
@@ -21,8 +22,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 GLOSSARY = Path("tools/i18n/glossary.tsv")
-# 英文文档：目录（递归找 *.md）或文件
-ENGLISH_DOCS = ["docs/en"]
+# 英文文档：目录（递归找 *.md）或文件。仓库根的 README.md 与 CONTRIBUTING.md 是英文的，中文版叫 *.zh-CN.md
+ENGLISH_DOCS = ["docs/en", "README.md", "CONTRIBUTING.md"]
 # 正文里还留着汉字的英文文件（多半是指向中文页的链接）。译完一页就删一项；全删光之后这张名单就不该再有人写。
 HAN_PENDING: set[str] = set()
 
@@ -35,6 +36,9 @@ FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 # 行内代码：一串反引号开头，同样长的一串反引号收尾
 INLINE_CODE = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)")
 HTML_COMMENT = re.compile(r"<!--.*?-->", re.S)
+# 有意留着汉字的行（比如英文自述开头指向中文版的链接）：行里写 <!-- i18n: keep -->。
+# 反引号紧挨着的不算：文档里讲这个标记的那句，标记是写在行内代码里的
+KEEP_LINE = re.compile(r"(?<!`)<!--\s*i18n:\s*keep\s*-->")
 
 
 @dataclass
@@ -131,6 +135,7 @@ def check_doc(terms: list, path: str, text: str, pending: bool) -> list:
     """英文文档：正文里的“避免”与残留的汉字。`pending` = 登记在 HAN_PENDING 里，汉字暂且放过。"""
     problems = []
     han = 0
+    keep = {n for n, raw in enumerate(text.splitlines(), 1) if KEEP_LINE.search(raw)}
     for number, line in enumerate(prose(text).splitlines(), 1):
         for t in terms:
             hit = t.avoid.search(line) if t.avoid else None
@@ -138,7 +143,7 @@ def check_doc(terms: list, path: str, text: str, pending: bool) -> list:
                 problems.append(
                     f"术语：{path}:{number}：有“{hit.group(0)}”，术语表第 {t.line} 行不让这么写（{t.hint()}）"
                 )
-        if HAN.search(line):
+        if HAN.search(line) and number not in keep:
             han += 1
             if not pending:
                 problems.append(f"汉字：{path}:{number}：英文文档里还有汉字：{line.strip()[:60]}")
@@ -247,5 +252,15 @@ def selftest() -> None:
     got = check_doc(terms, "docs/en/y.md", "All clean.\n", pending=True)
     assert len(got) == 1 and "HAN_PENDING" in got[0], got
     assert check_doc(terms, "docs/en/y.md", "All clean.\n", pending=False) == []
+    # 行里写了 <!-- i18n: keep --> 的，汉字有意留着，别的规则照查；写在行内代码里的说明不算标记
+    kept = "English | [简体中文](x.zh-CN.md) <!-- i18n: keep -->\nUse the grid view.\n"
+    got = check_doc(terms, "docs/en/z.md", kept, pending=False)
+    assert len(got) == 1 and "z.md:2" in got[0] and "grid view" in got[0], got
+    mention = "Mark it with `<!-- i18n: keep -->`: 简体中文\n"
+    got = check_doc(terms, "docs/en/z.md", mention, pending=False)
+    assert len(got) == 1 and got[0].startswith("汉字：docs/en/z.md:1"), got
+    # 登记在名单里、而汉字都是有意留着的：算“已经没有汉字了”
+    got = check_doc(terms, "docs/en/z.md", kept.splitlines()[0] + "\n", pending=True)
+    assert len(got) == 1 and "HAN_PENDING" in got[0], got
     # 汉字的范围：全角标点算，弯引号、省略号、乘号不算
     assert HAN.search("，") and HAN.search("漢") and not HAN.search("“a” … 4×4 ’ – —")

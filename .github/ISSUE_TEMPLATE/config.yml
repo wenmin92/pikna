@@ -11,4 +11,4 @@ contact_links:
     about: A half-formed idea? Talk it through in Discussions first, then file a feature request once it has taken shape.
   - name: Documentation
     url: https://github.com/wenmin92/pikna/blob/main/docs/en/README.md
-    about: Install, quick start, how-tos and troubleshooting. Not every page has an English version yet.
+    about: Install, quick start, how-tos and troubleshooting. Every page has a Chinese version too (docs/README.md).

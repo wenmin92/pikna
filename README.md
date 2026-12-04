@@ -1,187 +1,196 @@
 <p align="center">
-  <img src="docs/images/logo.svg" width="120" alt="Pikna 的图标：一只蝴蝶">
+  English · <a href="README.zh-CN.md">简体中文</a> <!-- i18n: keep -->
+</p>
+
+<p align="center">
+  <img src="docs/images/logo.svg" width="120" alt="Pikna’s icon: a butterfly">
 </p>
 
 <h1 align="center">Pikna</h1>
 
 <p align="center">
-  小巧、快、不挡路的看图软件，也是格式转换器。<br>
-  Windows · Linux · macOS，一个可执行文件，免安装。
+  A small, fast image viewer that stays out of your way. It converts formats too.<br>
+  Windows · Linux · macOS. One executable, nothing to install.
 </p>
 
 <p align="center">
   <a href="https://github.com/wenmin92/pikna/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/wenmin92/pikna/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="LICENSE"><img alt="许可：MPL-2.0" src="https://img.shields.io/badge/license-MPL--2.0-blue"></a>
-  <img alt="状态：0.0.1，开发中" src="https://img.shields.io/badge/status-0.0.1%20%E5%BC%80%E5%8F%91%E4%B8%AD-orange">
+  <a href="LICENSE"><img alt="License: MPL-2.0" src="https://img.shields.io/badge/license-MPL--2.0-blue"></a>
+  <img alt="Status: 0.0.1, in development" src="https://img.shields.io/badge/status-0.0.1%20in%20development-orange">
 </p>
 
 <p align="center">
-  <a href="#安装">安装</a> ·
-  <a href="docs/quickstart.md">五分钟上手</a> ·
-  <a href="docs/README.md">文档</a> ·
-  <a href="docs/usage.md">使用说明</a> ·
-  <a href="CONTRIBUTING.md">参与贡献</a> ·
-  <a href="https://github.com/wenmin92/pikna/discussions">讨论区</a>
+  <a href="#install">Install</a> ·
+  <a href="docs/en/quickstart.md">Quick start</a> ·
+  <a href="docs/en/README.md">Documentation</a> ·
+  <a href="docs/en/usage.md">Usage reference</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a> ·
+  <a href="https://github.com/wenmin92/pikna/discussions">Discussions</a>
 </p>
 
-![Pikna 正在看一张风景照：整个窗口都是画面，没有标题栏，也没有常驻的工具栏](docs/images/viewer.jpg)
+![Pikna viewing a landscape photo: the whole window is the picture, with no title bar and no permanent toolbar](docs/images/viewer.jpg)
 
-## 它是什么
+## What it is
 
-Pikna 想让“看一张图”回到本来的样子：双击，图就出来；整个窗口都是画面，没有标题栏，也没有占地方的工具栏。
+Pikna wants to bring “looking at a picture” back to what it should be: double-click, and the picture is there; the whole window is the picture, with no title bar and no toolbar taking up room.
 
-它的灵感来自 Windows 上的免费看图软件 Vieas。Pikna 想把那种“右键、滚轮、拖动就能做完大多数事”的手感带到 Windows、Linux、macOS 上，再补上较新的格式（HEIC、AVIF、JPEG XL、相机原片、动图）与色彩管理。
+It was inspired by Vieas, a free image viewer for Windows. Pikna wants to bring the feel of “right-click, wheel and drag do most of the job” to Windows, Linux and macOS, and to add newer formats (HEIC, AVIF, JPEG XL, camera raw files, animations) and color management.
 
-它是独立重写的，与 Vieas 及其作者没有关系。
+It is an independent rewrite and has no connection with Vieas or its author.
 
-> **状态**：0.0.1，开发中，还没有发布正式版本；源码已经公开，欢迎试用与反馈。想现在就用，见[安装](#安装)；接下来做什么，见[路线图](docs/roadmap.md)。
+> **Status**: 0.0.1, in development; no stable release has been published yet. The source is public, and you are welcome to try it and give feedback. To use it right now, see [Install](#install); for what comes next, see the [roadmap](docs/en/roadmap.md).
 
-## 特点
+## Features
 
-- **小**：一个可执行文件，Windows 版约 11 MiB，不需要装任何运行库；按需裁掉不用的格式，最小只有 2 MiB 多。详见[体积](docs/size.md)。
-- **快**：解码全在后台线程，翻页时先留着旧图、新图好了再换；相邻的图提前解码。
-- **顺手**：滚轮缩放，右键拖动滚动图像，左键拖动移动窗口；每个按键、鼠标动作都能重新绑定。不知道怎么操作，按 `F1`；想不起命令在哪，按 `Ctrl+Shift+P` 打开命令面板，键入几个字就筛。
-- **能挑图**：`Shift+T` 在窗口底部排出一条缩略图条，点哪张看哪张；`Shift+G` 把整个窗口铺成一面缩略图墙，方向键挪、回车打开，`Ctrl`+滚轮调缩略图的大小，`Delete` 把选中的那一格放进回收站，边看边清掉不要的；`G` 的文件列表里键入几个字就筛。缩略图在后台生成，不卡界面。
-- **格式多**：四十多类、一百六十多种扩展名：PNG、JPEG、WebP、HEIC、AVIF、JPEG XL、PSD、相机原片、SVG、PDF……见[支持的格式](#支持的格式)。
-- **矢量图不糊**：SVG、PDF、AI 放大时按眼前的倍数重新渲染，线条与文字始终清晰。
-- **能编辑**：旋转（能在图上拉一条线拉直）、裁剪、透视校正、调色（含色阶）、滤镜，带撤销；按 `Tab` 进编辑视图，顶上是编辑用的工具栏、底下是状态栏、调参数的面板钉在右边一列，都不盖在图上，随时能和原图对比（编辑后、原图、左右分屏）；JPEG 的旋转与翻转直接改压缩数据，画质零损失。
-- **看细节**：`K` 取色（HEX、RGB、HSL、HSV、CMYK 随你选，点一下复制），`X` 只看红、绿、蓝中的一个通道，`Shift+D` 定一张参照图，一路翻着和它对比，还能看逐点相减的差异。
-- **能转换**：保存成 PNG、JPEG、WebP、GIF、TIFF、BMP；批量转换整个文件夹，命令行也行；动画还能把每一帧各存成一个文件（右键菜单“图像 → 导出全部帧…”，命令行是 `pikna frames`）。
-- **能整理**：`Shift+F2` 批量重命名（模板、序号、查找替换，先预览再改，能撤销）；`Ctrl+X` 剪切文件（到文件管理器里粘贴时才移动，各系统的差别见[使用说明](docs/usage.md#6-剪贴板壁纸打印重命名与删除)），`Alt+Enter` 打开系统的文件属性窗口；能按拍摄日期排序，`Ctrl+PgUp` `Ctrl+PgDn` 跳到上一个、下一个文件夹。
-- **能识别文字**：`Ctrl+Shift+T` 把图里的字认出来，在图上框出每一行，像在文档里那样逐字拖选，复制或存成文本；用系统自带的识别（Windows、macOS）或另装的 tesseract，在本机做，不自带模型。命令行是 `pikna ocr`。
-- **能贴图**：`F3` 把图（裁剪时是框出的那一块）钉在屏幕最上层，浮在别的窗口前面，拖到哪儿留在哪儿，能缩放、调不透明度、缩成缩略图；`Shift+F3` 贴剪贴板里的截图。贴出来的小窗口自成一个进程，看图窗口关了它们还在。命令行是 `pikna pin`。
-- **稳**：打开的常常是来路不明的文件，所以做了模糊测试、隔离进程、内存预估。详见[质量与稳健性](docs/quality.md)。
+- **Small**: one executable, about 11 MiB on Windows, with no runtime libraries to install; formats you do not need can be cut out at build time, down to a little over 2 MiB. See [Size](docs/en/size.md).
+- **Fast**: decoding all happens on background threads; when you page, the old picture stays until the new one is ready; neighboring pictures are decoded ahead of time.
+- **Handy**: the wheel zooms, a right-drag scrolls the image, a left-drag moves the window, and every key and mouse action can be rebound. Not sure what to do? Press `F1`. Cannot remember where a command is? Press `Ctrl+Shift+P` to open the command palette and type a few letters to filter.
+- **Easy to browse**: `Shift+T` lays out a thumbnail strip along the bottom of the window, and clicking a thumbnail goes to that picture; `Shift+G` turns the whole window into a wall of thumbnails, where the arrow keys move, `Enter` opens, `Ctrl`+wheel changes the thumbnail size, and `Delete` puts the selected cell into the Recycle Bin, so you can clear out what you do not want as you look; in the file list (`G`) type a few letters to filter. Thumbnails are made in the background and never stall the interface.
+- **Many formats**: more than forty kinds and more than a hundred and sixty extensions: PNG, JPEG, WebP, HEIC, AVIF, JPEG XL, PSD, camera raw files, SVG, PDF… See [Supported formats](#supported-formats).
+- **Vectors stay sharp**: SVG, PDF and AI are re-rendered at the zoom you are looking at, so lines and text stay crisp.
+- **Editing**: rotate (draw a line on the picture to straighten it), crop, perspective correction, color adjustment (including levels) and filters, all with undo; press `Tab` for the edit view, with the editing toolbar on top, the status bar at the bottom and the parameter panels pinned in a column on the right, none of them covering the picture, and you can compare with the original at any time (edited, original, left/right split); rotating and flipping a JPEG changes the compressed data directly, so there is no quality loss at all.
+- **A closer look**: `K` picks a color (HEX, RGB, HSL, HSV or CMYK, as you choose; one click copies it), `X` shows only one of the red, green and blue channels, and `Shift+D` sets a reference picture so you can keep paging and compare against it, and even see the point-by-point difference.
+- **Converting**: save as PNG, JPEG, WebP, GIF, TIFF or BMP; batch-convert a whole folder, or do it from the command line; an animation can also save each frame as its own file (“Image → Export all frames…” in the right-click menu, or `pikna frames` on the command line).
+- **Organizing**: `Shift+F2` batch rename (templates, sequence numbers, find and replace; preview first, undoable); `Ctrl+X` cuts files (they only move when you paste in the file manager; for how the systems differ, see the [usage reference](docs/en/usage.md#6-clipboard-wallpaper-printing-renaming-and-deleting)), `Alt+Enter` opens the system’s file properties window; you can sort by date taken, and `Ctrl+PgUp` `Ctrl+PgDn` jump to the previous and next folder.
+- **Text recognition**: `Ctrl+Shift+T` finds the text in the picture, boxes every line on it, lets you select letter by letter as in a document, and then copy it or save it as text; it uses the system’s own recognition (Windows, macOS) or a tesseract you install, runs on this machine, and ships no models. On the command line it is `pikna ocr`.
+- **Pinning**: `F3` pins the picture (the boxed part while cropping) above all other windows; it stays wherever you drag it, and can be zoomed, made translucent or shrunk to a thumbnail; `Shift+F3` pins the screenshot on the clipboard. Each pinned window is its own process, and the pins stay when the viewer window is closed. On the command line it is `pikna pin`.
+- **Robust**: what gets opened is often a file of unknown origin, so Pikna has fuzzing, isolated processes and memory estimation. See [Quality and robustness](docs/en/quality.md).
+- **Two languages**: the interface, the command-line help and the documentation come in both English and Chinese; the language follows the system, and you can choose it in Settings or with the environment variable `PIKNA_LANG`.
 
-## 截图
+## Screenshots
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/gallery.jpg" alt="画廊：整个窗口是一面缩略图墙，选中的那一格带着亮框，每格下面是文件名，底栏写着选中那张的名字、像素尺寸、文件大小、修改时间与第几张"><br><sub><b>画廊</b>：<code>Shift+G</code>，方向键挪、回车打开，<code>Ctrl</code>+滚轮调缩略图的大小。</sub></td>
-    <td width="50%"><img src="docs/images/strip.jpg" alt="缩略图条：图的下面一排缩略图，正看着的那一张带着亮框"><br><sub><b>缩略图条</b>：<code>Shift+T</code>，点哪张看哪张，不盖在图上。</sub></td>
+    <td width="50%"><img src="docs/images/en/gallery.jpg" alt="The gallery: the whole window is a wall of thumbnails, the selected cell has a bright frame, each cell has its file name below it, and the bottom bar shows the selected picture’s name, pixel size, file size, modified time and position in the list"><br><sub><b>Gallery</b>: <code>Shift+G</code>; the arrow keys move, <code>Enter</code> opens, and <code>Ctrl</code>+wheel changes the thumbnail size.</sub></td>
+    <td width="50%"><img src="docs/images/en/strip.jpg" alt="The thumbnail strip: a row of thumbnails under the picture, the one being viewed in a bright frame"><br><sub><b>Thumbnail strip</b>: <code>Shift+T</code>; click a thumbnail to go there; it does not cover the picture.</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/images/guide.jpg" alt="新手引导：左上角列出所有鼠标操作与快捷键"><br><sub><b>新手引导</b>：按 <code>F1</code> 随时唤出，第一次带着图启动时自动弹出一次。</sub></td>
-    <td width="50%"><img src="docs/images/info.jpg" alt="详细信息面板：文件、直方图、相机与拍摄参数"><br><sub><b>详细信息</b>：按 <code>E</code>，有 EXIF、直方图、色彩配置。</sub></td>
+    <td width="50%"><img src="docs/images/en/guide.jpg" alt="The controls page: all mouse actions and shortcuts, listed at the top-left"><br><sub><b>Controls page</b>: press <code>F1</code> any time; it also pops up once by itself the first time you start with a picture.</sub></td>
+    <td width="50%"><img src="docs/images/en/info.jpg" alt="The details panel: file, histogram, camera and shooting parameters"><br><sub><b>Details</b>: press <code>E</code> for EXIF, the histogram and the color profile.</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/images/convert.jpg" alt="批量转换面板：格式、质量、色度采样、大小上限等选项"><br><sub><b>批量转换</b>：按 <code>T</code>，整个文件夹一次转完。</sub></td>
-    <td width="50%"><img src="docs/images/settings.jpg" alt="设置窗口：左边是导航树，顶上的搜索框键入 ctrl，每一页、每一组右边写着命中几项，右边的列表按组分着标题，每个命令后面是它现在绑的键"><br><sub><b>设置</b>：<code>Ctrl+,</code>，独立的窗口，左边导航、顶上搜索；窗口、命令行、配置文件三条路改的是同一份。</sub></td>
+    <td width="50%"><img src="docs/images/en/convert.jpg" alt="The batch convert panel: format, quality, subsampling, size limit and other options"><br><sub><b>Batch convert</b>: press <code>T</code> to convert a whole folder in one go.</sub></td>
+    <td width="50%"><img src="docs/images/en/settings.jpg" alt="The settings window: a navigation tree on the left; with ctrl typed in the search box at the top, every page and group shows how many items matched; the list on the right is divided into groups, and each command shows the key it is bound to now"><br><sub><b>Settings</b>: <code>Ctrl+,</code>; a separate window with navigation on the left and search on top; the window, the command line and the configuration file all change the same thing.</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/images/palette.jpg" alt="命令面板：键入 rot，只剩向左旋转、向右旋转、任意角度旋转，右边是各自的快捷键"><br><sub><b>命令面板</b>：<code>Ctrl+Shift+P</code>，键入几个字筛命令，回车执行。</sub></td>
-    <td width="50%"><img src="docs/images/edit-view.jpg" alt="编辑视图：顶上是编辑用的工具栏，右边一列是调参数的面板，底下是状态栏"><br><sub><b>编辑视图</b>：按 <code>Tab</code>，工具栏、面板、状态栏都不盖在图上，<code>D</code> 随时对比原图。</sub></td>
+    <td width="50%"><img src="docs/images/en/palette.jpg" alt="The command palette: typing rot leaves three commands, rotate left, rotate right and rotate by angle, each with its shortcut on the right"><br><sub><b>Command palette</b>: <code>Ctrl+Shift+P</code>; type a few letters to filter the commands, and press <code>Enter</code> to run one.</sub></td>
+    <td width="50%"><img src="docs/images/en/edit-view.jpg" alt="The edit view: the editing toolbar at the top, a column of parameter panels on the right, and the status bar at the bottom"><br><sub><b>Edit view</b>: press <code>Tab</code>; the toolbar, panels and status bar do not cover the picture, and <code>D</code> compares with the original at any time.</sub></td>
   </tr>
 </table>
 
-![左边是整张矢量图缩到 38%，右边是放大到 612%，线条依然锐利](docs/images/vector.jpg)
+![On the left the whole vector picture scaled down to 38%, on the right zoomed in to 612%, with the lines still sharp](docs/images/en/vector.jpg)
 
-## 安装
+## Install
 
-Pikna 还没有发布正式版本，下面是现在能用的两条路：从 CI 的构建产物下载，或者自己编译。
+Pikna has no stable release yet. Here are the two ways that work today: download a build from CI, or build it yourself.
 
 **Windows**
 
-1. 取得 `pikna.exe` 与 `pikna.com`（[从 CI 产物下载](docs/install.md#从-ci-的构建产物下载)，或[自己编译](docs/install.md#自己编译)）。
-2. 把它们放进同一个文件夹，比如 `C:\Tools\pikna\`；双击 `pikna.exe`，或把一张图拖到它上面。
-3. 想设成默认看图软件：右键菜单里的“更多 → 设为默认看图软件…”，勾上要设的格式（几组常见的，也可以自己写），点“设为默认（实验性）”；命令行是 `pikna set-default`。系统不收（较新的 Windows 11 会忽略这种写法）就退回到 `pikna register`，在随后打开的系统设置里自己点选 Pikna，[怎么点最省事](docs/install.md#设成默认看图软件)。
+1. Get `pikna.exe` and `pikna.com` ([download from CI](docs/en/install.md#download-a-build-from-ci), or [build it yourself](docs/en/install.md#build-it-yourself)).
+2. Put them in the same folder, for example `C:\Tools\pikna\`; double-click `pikna.exe`, or drag a picture onto it.
+3. To make it the default image viewer: in the right-click menu choose “More → Set as default viewer…”, tick the formats you want (a few common groups, or write your own), and click “Set as default (experimental)”; on the command line it is `pikna set-default`. If the system does not accept it (newer versions of Windows 11 ignore this way of writing it), fall back to `pikna register` and pick Pikna yourself in the system settings that open next; here is [the easiest way to click through](docs/en/install.md#set-it-as-the-default-image-viewer).
 
 **Linux**
 
-1. 取得 `pikna`（[CI 产物](docs/install.md#从-ci-的构建产物下载)或[自己编译](docs/install.md#自己编译)），放进 `PATH` 里的某个目录，比如 `~/.local/bin/`，并确保它可执行。
-2. 要显示中文需要装一款支持中文的字体；需要 `libxkbcommon`，[详见](docs/install.md#系统依赖)。
-3. 运行 `pikna register` 登记为默认看图软件，不需要 root。
+1. Get `pikna` ([CI artifact](docs/en/install.md#download-a-build-from-ci) or [build it yourself](docs/en/install.md#build-it-yourself)), put it in a directory on your `PATH`, for example `~/.local/bin/`, and make sure it is executable.
+2. To show Chinese text you need a font that covers Chinese; `libxkbcommon` is required, [details](docs/en/install.md#system-requirements).
+3. Run `pikna register` to register it as the default image viewer; no root is needed.
 
-**macOS**（Apple 芯片）
+**macOS** (Apple silicon)
 
-1. 取得应用包 `Pikna.app`：[CI 产物](docs/install.md#从-ci-的构建产物下载)里的 `Pikna-macos-aarch64.zip`，或者[自己编译](docs/install.md#自己编译)后用 `bash tools/make-macos-app.sh` 打包。
-2. 拖进“应用程序”。成品没有 Apple 的开发者证书，第一次打开要在“系统设置 → 隐私与安全性”里点“仍要打开”，[怎么做](docs/install.md#macos-上第一次打开)。
-3. 想设成默认看图软件：在访达里选中一张图片，按 `⌘I`，把“打开方式”选成 Pikna，再点“全部更改…”。
-4. 在终端里用：`pikna 照片.jpg`（要先做个链接，[见安装指南](docs/install.md#放在哪里怎么在终端里用)）。
+1. Get the app bundle `Pikna.app`: `Pikna-macos-aarch64.zip` in the [CI artifact](docs/en/install.md#download-a-build-from-ci), or [build it yourself](docs/en/install.md#build-it-yourself) and pack it with `bash tools/make-macos-app.sh`.
+2. Drag it into “Applications”. The build has no Apple developer certificate, so the first time you open it you have to click “Open Anyway” in “System Settings → Privacy & Security”: [how](docs/en/install.md#opening-it-the-first-time-on-macos).
+3. To make it the default image viewer: select a picture in the Finder, press `⌘I`, set “Open with” to Pikna, and click “Change All…”.
+4. To use it in a terminal: `pikna photo.jpg` (make a link first, [see the installation guide](docs/en/install.md#where-to-put-it-and-how-to-use-it-in-a-terminal)).
 
-访达与 Dock 这条路没有人在真实的桌面上走过，[详见](docs/limitations.md#默认程序与应用包macos)。
+Nobody has walked the Finder and Dock route on a real desktop; [details](docs/en/limitations.md#default-app-and-the-app-bundle-macos).
 
-逐步的说明、系统依赖、卸载的办法，见 **[安装指南](docs/install.md)**。
+For step-by-step instructions, system requirements and how to uninstall, see the **[installation guide](docs/en/install.md)**.
 
-## 使用
+## Use
 
-1. **打开**：`pikna 照片.jpg`，或者把文件、文件夹、压缩包拖进窗口，或者按 `O`。同一个文件夹里的其他图可以翻页。
-2. **翻页**：`←` `→`，或鼠标的前进后退键、`PgUp` `PgDn`。
-3. **挑图**：`Shift+T` 开关底部的缩略图条，`Shift+G` 开关缩略图墙（画廊）；`G` 打开文件列表，键入几个字筛，回车转到那一张。
-4. **缩放**：滚轮，以指针所在的点为中心；`F` 在“适应窗口”与“实际大小”之间切换。
-5. **移动与滚动**：左键拖动移动窗口；图比窗口大时，**按住右键拖动**滚动图像。
-6. **不知道怎么操作**：按 `F1`，左上角列出现在生效的所有鼠标操作与快捷键。右键弹出的菜单里，命令按用途分好了组；`Ctrl+Shift+P` 的命令面板更快：键入几个字筛出命令，回车执行。
-7. **编辑与保存**：`Tab` 进编辑视图（`D` 对比原图）；`L` `R` 旋转，`C` 裁剪，`A` 调色，`Ctrl+Z` 撤销，`Ctrl+S` 另存为。
-8. **批量转换与批量重命名**：按 `T` 转格式，按 `Shift+F2` 改名；命令行是 `pikna convert 相册\ -o 小图\ --fit 1920 -f jpg` 与 `pikna rename`。
-9. **识别文字**：`Ctrl+Shift+T`；命令行是 `pikna ocr 截图.png`（要装什么见[安装指南](docs/install.md#文字识别ocr需要的东西)）。
-10. **贴图**：`F3` 把眼前的图钉在屏幕最上层，`Shift+F3` 贴剪贴板里的图；滚轮缩放，`Ctrl`+滚轮调不透明度，中键复位，`M` 缩成缩略图，双击或 `Esc` 关掉；命令行是 `pikna pin 图.png`。
-11. **退出**：`Esc` 或双击。
+1. **Open**: `pikna photo.jpg`, or drag a file, folder or archive onto the window, or press `O`. The other pictures in the same folder can be paged through.
+2. **Page**: `←` `→`, or the mouse’s back and forward buttons, or `PgUp` `PgDn`.
+3. **Pick**: `Shift+T` toggles the thumbnail strip at the bottom and `Shift+G` toggles the wall of thumbnails (the gallery); `G` opens the file list: type a few letters to filter, and press `Enter` to go to that picture.
+4. **Zoom**: the wheel, centered on the pointer; `F` switches between “fit to window” and “actual size”.
+5. **Move and scroll**: a left-drag moves the window; when the picture is bigger than the window, **hold the right button and drag** to scroll it.
+6. **Not sure what to do?** Press `F1`: the top-left lists every mouse action and shortcut that is in effect now. In the right-click menu the commands are grouped by purpose; the command palette (`Ctrl+Shift+P`) is faster: type a few letters to filter, and press `Enter` to run one.
+7. **Edit and save**: `Tab` enters the edit view (`D` compares with the original); `L` `R` rotate, `C` crops, `A` adjusts color, `Ctrl+Z` undoes, `Ctrl+S` saves as.
+8. **Batch convert and batch rename**: `T` converts formats and `Shift+F2` renames; on the command line they are `pikna convert album\ -o small\ --fit 1920 -f jpg` and `pikna rename`.
+9. **Recognize text**: `Ctrl+Shift+T`; on the command line it is `pikna ocr screenshot.png` (for what to install, see the [installation guide](docs/en/install.md#what-text-recognition-ocr-needs)).
+10. **Pin**: `F3` pins the picture in front of you above all other windows and `Shift+F3` pins the picture on the clipboard; the wheel zooms, `Ctrl`+wheel changes the opacity, the middle button resets, `M` shrinks it to a thumbnail, and a double-click or `Esc` closes it; on the command line it is `pikna pin image.png`.
+11. **Quit**: `Esc` or a double-click.
 
-更详细的上手步骤见 **[五分钟上手](docs/quickstart.md)**，每一项功能见 **[使用说明](docs/usage.md)**。
+For a gentler start, see the **[quick start](docs/en/quickstart.md)**; for every feature, see the **[usage reference](docs/en/usage.md)**.
 
-## 支持的格式
+## Supported formats
 
-| 类别 | 格式 |
+| Category | Formats |
 | --- | --- |
-| 常见图像 | PNG（含 APNG）、JPEG（含 MPO）、GIF、WebP、BMP、ICO / CUR / ANI、ICNS、TGA、PNM、QOI、TIFF（含多页） |
-| 新格式 | JPEG XL、JPEG 2000、HEIC / AVIF（借系统的解码器）、JPEG XR（仅 Windows） |
-| 矢量与文档 | SVG / SVGZ、PDF、Illustrator 的 AI、EPS（预览图）、EMF / WMF（仅 Windows） |
-| 设计软件 | PSD / PSB、GIMP 的 XCF、Aseprite、OpenRaster、Krita、Procreate、Sketch、Adobe XD、Figma、CorelDRAW、Affinity、Paint.NET、Clip Studio、InDesign（后面这些取文件里存好的预览图） |
-| 相机与 HDR | 三十多种相机原片、Radiance HDR、PFM、OpenEXR |
-| 游戏与三维 | DDS、Valve 的 VTF、Blizzard 的 BLP、Quake II 的 WAL（要旁边有游戏的调色板）、KTX / KTX2、ASTC、PKM、PVR / CCZ、Basis Universal、Blender 的缩略图 |
-| 影视与科学 | DPX、Cineon、FITS |
-| 老格式 | PCX / DCX、SGI、Sun Raster、XBM、XPM、WBMP、XWD、PlayStation 的 TIM、MSP、MacPaint、PICT、Amiga 的 IFF、柯达 Photo CD、Autodesk 的 FLI / FLC 动画 |
-| 压缩包 | ZIP / CBZ、RAR / CBR、7z / CB7、TAR（含 gzip、xz、zstd 压缩的），里面的图像像翻文件夹一样翻 |
+| Everyday images | PNG (including APNG), JPEG (including MPO), GIF, WebP, BMP, ICO / CUR / ANI, ICNS, TGA, PNM, QOI, TIFF (including multi-page) |
+| Newer formats | JPEG XL, JPEG 2000, HEIC / AVIF (through the system’s decoder), JPEG XR (Windows only) |
+| Vector and documents | SVG / SVGZ, PDF, Illustrator’s AI, EPS (preview image), EMF / WMF (Windows only) |
+| Design software | PSD / PSB, GIMP’s XCF, Aseprite, OpenRaster, Krita, Procreate, Sketch, Adobe XD, Figma, CorelDRAW, Affinity, Paint.NET, Clip Studio, InDesign (for the last ones, the preview image stored in the file) |
+| Camera and HDR | More than thirty kinds of camera raw files, Radiance HDR, PFM, OpenEXR |
+| Games and 3D | DDS, Valve’s VTF, Blizzard’s BLP, Quake II’s WAL (needs the game’s palette next to it), KTX / KTX2, ASTC, PKM, PVR / CCZ, Basis Universal, Blender thumbnails |
+| Film and science | DPX, Cineon, FITS |
+| Legacy formats | PCX / DCX, SGI, Sun Raster, XBM, XPM, WBMP, XWD, PlayStation’s TIM, MSP, MacPaint, PICT, Amiga’s IFF, Kodak Photo CD, Autodesk’s FLI / FLC animations |
+| Archives | ZIP / CBZ, RAR / CBR, 7z / CB7, TAR (including gzip-, xz- and zstd-compressed ones); the pictures inside are paged through like a folder |
 
-每种格式读到什么程度、有哪些取舍，见[使用说明的“支持的格式”](docs/usage.md#12-支持的格式)与[已知的限制](docs/limitations.md)。
+For how far each format is read and what the trade-offs are, see [“Supported formats” in the usage reference](docs/en/usage.md#12-supported-formats) and [Known limitations](docs/en/limitations.md).
 
-## 平台与验证程度
+## Platforms and how far they have been verified
 
-| 平台 | 验证到哪一步 |
+| Platform | How far it has been verified |
 | --- | --- |
-| Windows | 主平台。自动化测试之外，还用脚本驱动真实的窗口检查过面板、按键、输入法输入、剪贴板、改名、设置、默认程序登记等。没有人长期日常使用过，拖动与缩放的“手感”还待检验；实验性的一键设为默认，校验算法对照过系统自己写下的值，但系统是否采纳新写进去的值，没有在多个 Windows 版本上实际检验过。 |
-| Linux | CI 上编译、跑全部测试，并在虚拟显示器里启动、检查窗口、登记与撤销默认程序（x86_64 与 ARM64 各有一台自托管的机器，每次推送都跑）；另在 WSLg 里试过窗口、剪贴板、文字输入。X11 与 Wayland 都能编译，真实桌面上的使用不充分。 |
-| macOS | CI 在一台真实的 Mac 上编译、静态检查、跑全部测试，再打出 `Pikna.app` 并检查它的结构（Info.plist、图标、签名，包里的程序能转一张图）；但**没有人在上面实际用过图形界面**：窗口、访达与 Dock 打开文件、“打开方式”里选 Pikna，都没有试过，也没有驱动窗口的冒烟测试。只有 Apple 芯片的一份，没有开发者证书与公证。 |
+| Windows | The main platform. Besides the automated tests, scripts that drive the real window have checked panels, keys, text input through an input method, the clipboard, renaming, settings, default-app registration and so on. Nobody has used it day to day for a long time, so the “feel” of dragging and zooming still has to be tested; for the experimental one-click default, the check algorithm was compared with values the system wrote itself, but whether the system accepts a newly written value has not been tried on several Windows versions. |
+| Linux | CI compiles it, runs all the tests, starts it in a virtual display, checks the window, and registers and undoes the default app (there is one self-hosted machine each for x86_64 and ARM64, run on every push); window, clipboard and text input were also tried in WSLg. Both X11 and Wayland compile, but use on a real desktop is not sufficient. |
+| macOS | CI on a real Mac compiles it, runs the static checks and all the tests, then builds `Pikna.app` and checks its structure (Info.plist, icon, signature, and that the program in the bundle can convert a picture); but **nobody has actually used the graphical interface on it**: the window, opening files from the Finder and the Dock, and choosing Pikna under “Open With” have not been tried, and there is no smoke test that drives the window. It is Apple silicon only, with no developer certificate and no notarization. |
 
-设为壁纸没有在任何平台上实际设过（命令与路径由单元测试核对）；打印在 Windows 上确认了向导会打开，Linux 与 macOS 没有试过。
+Setting the wallpaper has not been done for real on any platform (the commands and paths are checked by unit tests); for printing, it was confirmed on Windows that the print wizard opens, and on Linux and macOS it has not been tried.
 
-没做到的、做得有取舍的地方，集中写在[已知的限制](docs/limitations.md)里。
+What is missing, and what has trade-offs, is collected in [Known limitations](docs/en/limitations.md).
 
-## 文档
+## Documentation
 
-从[文档首页](docs/README.md)读起，它按你的情况指路；English readers: see the [documentation home](docs/en/README.md).
+Start from the [documentation home](docs/en/README.md), which points you to the right page for your situation. The documentation is also available in [Chinese](docs/README.md).
 
-| 文档 | 内容 |
+| Document | What is in it |
 | --- | --- |
-| [五分钟上手](docs/quickstart.md) | 第一次用：打开、翻页、缩放、挑图、编辑、转换，带截图 |
-| [安装指南](docs/install.md) | 下载或编译、系统依赖、设成默认看图软件、卸载 |
-| [常用场景](docs/howto.md) | 按“我想做什么”找办法：转格式、压缩体积、批量改名、识别文字…… |
-| [使用说明](docs/usage.md) | 全部功能、按键表、命令行、设置、支持的格式 |
-| [疑难解答](docs/troubleshooting.md) | 打不开、不灵了、报错了怎么办，怎样提一份有用的问题报告 |
-| [隐私与安全](docs/privacy.md) | 它会碰哪些东西、怎么对待不可信的文件 |
-| [体积](docs/size.md) | 为什么是这个大小、每个格式花多少、怎么裁剪 |
-| [质量与稳健性](docs/quality.md) | 测试、模糊测试、内存、隔离 |
-| [已知的限制](docs/limitations.md) | 没做到的与有取舍的 |
-| [路线图](docs/roadmap.md) | 接下来做什么、0.1.0 的发布门槛、待拍板的事 |
-| [参与贡献](CONTRIBUTING.md) | 开发环境、代码规范、提交与 Pull Request |
+| [Quick start](docs/en/quickstart.md) | Your first time: open, page, zoom, pick, edit, convert, with screenshots |
+| [Installation](docs/en/install.md) | Download or build, system requirements, setting it as the default image viewer, uninstalling |
+| [How to…](docs/en/howto.md) | Find a way by “what I want to do”: convert formats, shrink a file, rename in bulk, recognize text… |
+| [Usage reference](docs/en/usage.md) | Every feature, the key table, the command line, settings, supported formats |
+| [Troubleshooting](docs/en/troubleshooting.md) | What to do when it will not open, does not respond or shows an error, and how to write a useful problem report |
+| [Privacy and security](docs/en/privacy.md) | What it touches, and how it treats untrusted files |
+| [Size](docs/en/size.md) | Why it is this big, what each format costs, how to trim it |
+| [Quality and robustness](docs/en/quality.md) | Tests, fuzzing, memory, isolation |
+| [Known limitations](docs/en/limitations.md) | What is missing, and what has trade-offs |
+| [Roadmap](docs/en/roadmap.md) | What comes next, the gate for 0.1.0, open decisions |
+| [Contributing](CONTRIBUTING.md) | Development environment, code style, commits and pull requests |
 
-## 参与贡献
+## Contributing
 
-欢迎一起把 Pikna 做好，不一定要写代码：
+You are welcome to help make Pikna better, and you do not have to write code:
 
-- **在自己的电脑上用一用**：macOS 与 Linux 桌面最缺这个，哪里卡、哪里别扭，告诉我们就是帮大忙。
-- **给出样本**：各种格式的真实文件（版权要清楚），是检验解码器的最好材料。
-- **改文档**：哪里看不懂、写错了，直接改。
-- **修缺陷、加功能**：认领一个 [Issue](https://github.com/wenmin92/pikna/issues)，或者先在[讨论区](https://github.com/wenmin92/pikna/discussions)聊聊你的想法。
+- **Try it on your own computer**: macOS and Linux desktops need this most; if something stalls or feels awkward, telling us is a big help.
+- **Send samples**: real files in all kinds of formats (with clear copyright) are the best material for testing decoders.
+- **Improve the docs**: if something is unclear or wrong, just fix it.
+- **Fix bugs, add features**: pick up an [issue](https://github.com/wenmin92/pikna/issues), or first talk over your idea in [Discussions](https://github.com/wenmin92/pikna/discussions).
 
-开发环境、构建与测试命令、代码规范、提交约定、怎么添加一种新格式，都在 **[参与贡献](CONTRIBUTING.md)** 里。
+The development environment, build and test commands, code style, commit conventions and how to add a new format are all in **[Contributing](CONTRIBUTING.md)**.
 
-## 交流与反馈
+## Talk to us
 
-- **提问与求助**：[讨论区的“Q&A”](https://github.com/wenmin92/pikna/discussions/categories/q-a)。
-- **想法与建议**：[讨论区的“Ideas”](https://github.com/wenmin92/pikna/discussions/categories/ideas)。
-- **展示你的用法**：[讨论区的“Show and tell”](https://github.com/wenmin92/pikna/discussions/categories/show-and-tell)。
-- **报告缺陷、请求功能**：用 [Issues](https://github.com/wenmin92/pikna/issues/new/choose) 里的模板。打不开的文件，请附上能复现的样本。
+- **Questions and help**: [“Q&A” in Discussions](https://github.com/wenmin92/pikna/discussions/categories/q-a).
+- **Ideas and suggestions**: [“Ideas” in Discussions](https://github.com/wenmin92/pikna/discussions/categories/ideas).
+- **Show what you do with it**: [“Show and tell” in Discussions](https://github.com/wenmin92/pikna/discussions/categories/show-and-tell).
+- **Report a bug or request a feature**: use the templates in [Issues](https://github.com/wenmin92/pikna/issues/new/choose). For a file that will not open, please attach a sample that reproduces it.
 
-## 许可
+Issues, pull requests and Discussions can be written in English or Chinese.
 
-Pikna 自己写的部分以 [MPL-2.0](LICENSE) 许可发布。`vendor/` 下的是第三方代码的修补版，各自保留原来的许可证；链进成品的第三方库的许可证列在随成品发布的 `THIRD-PARTY-NOTICES.txt` 里。
+## License
+
+Pikna’s own code is released under [MPL-2.0](LICENSE). What is under `vendor/` is patched versions of third-party code, each keeping its original license; the licenses of the third-party libraries linked into the finished program are listed in `THIRD-PARTY-NOTICES.txt`, which ships with it.
+
+<!-- translated-from: 5039254eae86 -->

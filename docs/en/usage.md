@@ -1066,4 +1066,4 @@ PNG, JPEG, WebP (lossless), GIF, TIFF, BMP. For the options when saving see [sec
 - **What if something in the configuration file is wrong?** Lines that cannot be understood are skipped, and the rest take effect as usual; `pikna config`, `pikna keys` and the Settings window all point out which line it is and what the problem is.
 - **I want it to open just one window.** Set `single_instance` to `true`: when it is started again, the files are handed to the window that is already open (effective from the next start).
 
-<!-- translated-from: c15e0981b71a -->
+<!-- translated-from: fb087ba2aa62 -->

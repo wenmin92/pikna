@@ -147,4 +147,4 @@ macOS 最小：HEIC 与 AVIF 走系统的 ImageIO，也没有两套窗口后端�
 - 第三方库用 `vendor/` 里的精简版：JPEG XL 去掉附加盒子与 JPEG 重建（约 250 KB），Basis Universal 去掉转成各种 GPU 格式的那部分（约 0.9 MiB），改了什么写在各自的 `README.md` 里。
 - 依赖尽量 `default-features = false`，只开用得上的特性。
 
-给 Pikna 加一种新格式时：在 `tools/size-matrix.ps1` 里加一行，把量到的代价写进上面的表与提交信息，见[参与贡献](../CONTRIBUTING.md#添加一种图像格式)。
+给 Pikna 加一种新格式时：在 `tools/size-matrix.ps1` 里加一行，把量到的代价写进上面的表与提交信息，见[参与贡献](../CONTRIBUTING.zh-CN.md#添加一种图像格式)。

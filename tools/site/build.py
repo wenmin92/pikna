@@ -5,7 +5,8 @@
     python tools/site/build.py --selftest
 
 做法：
-  * 文档只有一份：docs/*.md（中文）与 docs/en/*.md（英文）。网站由它们生成，不另写一份，
+  * 文档只有一份：docs/*.md（中文）与 docs/en/*.md（英文），再加仓库根的 README 与 CONTRIBUTING
+    （英文是 README.md、CONTRIBUTING.md，中文是 README.zh-CN.md、CONTRIBUTING.zh-CN.md）。网站由它们生成，不另写一份，
     所以文档里的每个链接、锚点、图片在 GitHub 上和在网站上都得是通的；生成后会逐个核对，有断的就失败。
   * docs/usage.md 太长，网站上按“## N. 标题”拆成一节一页；锚点沿用 GitHub 的算法，旧链接不会断。
   * 每个中文页都得有英文页：缺了就失败，除非登记在 PENDING_EN 里（只会缩短的暂缺名单）。有英文页的，
@@ -60,15 +61,18 @@ DOCS = [
     ("size", "reference", "docs/size.md", "docs/en/size.md"),
     ("quality", "reference", "docs/quality.md", "docs/en/quality.md"),
     ("roadmap", "project", "docs/roadmap.md", "docs/en/roadmap.md"),
-    ("contributing", "project", "CONTRIBUTING.md", "docs/en/contributing.md"),
+    ("contributing", "project", "CONTRIBUTING.zh-CN.md", "CONTRIBUTING.md"),
 ]
 USAGE_SOURCES = {"zh": "docs/usage.md", "en": "docs/en/usage.md"}
-# 不在网站目录里、但也要中英成对的文档：(名字, 中文源文件, 英文源文件)
-EXTRA_PAIRS: list[tuple[str, str, str]] = []
+# 不在网站目录里、但也要中英成对的文档：(名字, 中文源文件, 英文源文件)。仓库根的自述：英文是 README.md
+# （GitHub 打开仓库先看到它），中文是 README.zh-CN.md；网站的首页由 landing_text 手写，说法取自它们
+EXTRA_PAIRS: list[tuple[str, str, str]] = [("readme", "README.zh-CN.md", "README.md")]
+# 仓库根的自述各是哪种语言：指向它们的链接，在网站里就是指向那种语言的首页
+README_LANG = {"README.md": "en", "README.zh-CN.md": "zh"}
 # 还没有英文版的页面（页面名；使用说明叫 usage）。每个中文页都得有英文页，除非写在这里：
 # 写在这里的建站时只提醒一声；英文页一写出来就得从这里删掉（否则建站失败），
 # 所以这张名单只会缩短，不会悄悄变长。
-PENDING_EN = {"contributing"}
+PENDING_EN: set[str] = set()
 # 使用说明各节的页面名：usage-<名字>；节号变了或加了新节，就在这里补
 USAGE_SLUGS = {
     1: "open", 2: "view", 3: "info", 4: "edit", 5: "save", 6: "files", 7: "keys",
@@ -311,11 +315,16 @@ def clean_markup(text: str) -> str:
 
 # ---------------------------------------------------------------- 装载源文件与页面
 
+# 只给在 GitHub 上读源文件的人看的行（比如仓库根文档开头的“English | 简体中文”）：行里带 <!-- github-only -->，
+# 网站里去掉它——网站的页眉里已经有切换语言的按钮，留着反而指到不合适的地方
+GITHUB_ONLY = re.compile(r"^.*<!--\s*github-only\s*-->.*\n?", re.M)
+
+
 def load_source(site: Site, lang: str, rel: str) -> Source | None:
     path = ROOT / rel
     if not path.is_file():
         return None
-    text = path.read_text(encoding="utf-8").replace("\r\n", "\n")
+    text = GITHUB_ONLY.sub("", path.read_text(encoding="utf-8").replace("\r\n", "\n"))
     tokens = site.md.parse(text, {})
     source = Source(lang, rel, text, tokens)
     source.headings = collect_headings(tokens)
@@ -447,8 +456,6 @@ def page_target(site: Site, lang: str, rel: str) -> tuple[Source, str] | None:
         return site.sources[(lang, rel)], lang
     if lang != "zh":
         zh_rel = re.sub(r"^docs/en/", "docs/", rel)
-        if rel == "docs/en/contributing.md":
-            zh_rel = "CONTRIBUTING.md"
         if ("zh", zh_rel) in site.sources:
             return site.sources[("zh", zh_rel)], "zh"
     return None
@@ -470,8 +477,10 @@ def resolve(site: Site, url: str, source: Source, page: Page, attrs: dict | None
     if rel.startswith(".."):
         site.error(f"{where}：指到了仓库之外")
         return url
-    if rel == "README.md":  # 仓库的自述就是首页
-        return "index.html" + (f"#{fragment}" if fragment else "")
+    if rel in README_LANG:  # 仓库的自述就是各自语言的首页
+        home_lang = README_LANG[rel]
+        home = "index.html" if home_lang == source.lang else f"../{home_lang}/index.html"
+        return home + (f"#{fragment}" if fragment else "")
     found = page_target(site, source.lang, rel)
     if found is not None:
         target_source, target_lang = found
@@ -1142,6 +1151,10 @@ def selftest() -> int:
     # 两个汉字之间的换行不留空格，中英之间留
     check("软换行", make_markdown().render("你好\n世界\n\nabc\n中文"), "<p>你好世界</p>\n<p>abc\n中文</p>\n")
 
+    # 只给 GitHub 上的读者看的行，网站里去掉；别的行（含别的注释）不动
+    check("只在 GitHub 上显示的行", GITHUB_ONLY.sub("", "a <!-- github-only -->\nb <!-- x -->\n"), "b <!-- x -->\n")
+    check("没有换行的最后一行", GITHUB_ONLY.sub("", "b\n<!-- github-only -->"), "b\n")
+
     # 链接改写：在一份小小的假站点上走一遍
     site = Site(DEFAULT_BASE_URL)
     src = Source("zh", "docs/usage.md", "", [])
@@ -1162,7 +1175,8 @@ def selftest() -> int:
     check("首页的英文截图", landing_image("en", "guide.jpg"), f"{IMG}en/guide.jpg")
     check("首页没有英文版的截图就用通用的", landing_image("en", "viewer.jpg"), f"{IMG}viewer.jpg")
     check("中文首页不找子文件夹", landing_image("zh", "guide.jpg"), f"{IMG}guide.jpg")
-    check("首页", resolve(site, "../README.md", src, page_a), "index.html")
+    check("首页", resolve(site, "../README.zh-CN.md", src, page_a), "index.html")
+    check("另一种语言的首页", resolve(site, "../README.md", src, page_a), "../en/index.html")
     check("源码文件", resolve(site, "../LICENSE", src, page_a), f"{REPO_URL}/blob/{BRANCH}/LICENSE")
     check("没有的锚点会记错误", (resolve(site, "#nope", src, page_a), len(site.errors)), ("#nope", 1))
 
@@ -1178,6 +1192,8 @@ def selftest() -> int:
     site.sources[("en", "docs/en/install.md")] = en_install
     marks = {}
     check("英文自己有的页面不退", (resolve(site, "install.md", en_src, page_en, marks), marks), ("install.html", {}))
+    check("英文页的首页", resolve(site, "../../README.md", en_src, page_en), "index.html")
+    check("英文页指向中文的自述", resolve(site, "../../README.zh-CN.md", en_src, page_en), "../zh/index.html")
 
     # 链接文字末尾的 (Chinese) 去掉，只剩这一个词的不动
     kids = make_markdown().parse("[Usage (Chinese)](x) and [(Chinese)](y)", {})[1].children

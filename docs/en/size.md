@@ -147,6 +147,6 @@ The release profile is in the root [`Cargo.toml`](../../Cargo.toml): `opt-level 
 - Third-party libraries use the trimmed versions in `vendor/`: JPEG XL without the extra boxes and JPEG reconstruction (about 250 KB), and Basis Universal without the part that transcodes to the various GPU formats (about 0.9 MiB); what was changed is written in each one’s `README.md`.
 - Dependencies use `default-features = false` wherever possible, enabling only the features that are needed.
 
-When you add a new format to Pikna, add a row to `tools/size-matrix.ps1` and write the measured cost into the tables above and into the commit message; see [Contributing (Chinese)](../../CONTRIBUTING.md).
+When you add a new format to Pikna, add a row to `tools/size-matrix.ps1` and write the measured cost into the tables above and into the commit message; see [Contributing](../../CONTRIBUTING.md#adding-an-image-format).
 
-<!-- translated-from: 91fa7c3292a5 -->
+<!-- translated-from: 5a93246bce98 -->

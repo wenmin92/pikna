@@ -26,7 +26,9 @@ on:
     paths:
       - "docs/**"
       - "README.md"
+      - "README.zh-CN.md"
       - "CONTRIBUTING.md"
+      - "CONTRIBUTING.zh-CN.md"
       - "Cargo.toml"
       - "tools/site/**"
       - ".github/workflows/pages.yml"
@@ -34,7 +36,9 @@ on:
     paths:
       - "docs/**"
       - "README.md"
+      - "README.zh-CN.md"
       - "CONTRIBUTING.md"
+      - "CONTRIBUTING.zh-CN.md"
       - "Cargo.toml"
       - "tools/site/**"
       - ".github/workflows/pages.yml"
