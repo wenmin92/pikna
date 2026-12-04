@@ -24,9 +24,7 @@ GLOSSARY = Path("tools/i18n/glossary.tsv")
 # 英文文档：目录（递归找 *.md）或文件
 ENGLISH_DOCS = ["docs/en"]
 # 正文里还留着汉字的英文文件（多半是指向中文页的链接）。译完一页就删一项；全删光之后这张名单就不该再有人写。
-HAN_PENDING = {
-    "docs/en/install.md",
-}
+HAN_PENDING: set[str] = set()
 
 # 汉字，加上中文才用的标点：日文汉字、全角的标点与符号块（、。《》「」全角逗号冒号分号问号括号波浪线）。
 # 英文里也用的弯引号 “” 与省略号、间隔号、乘号不在其中。

@@ -33,7 +33,7 @@ Notes:
 - Downloading artifacts requires a GitHub login; if you have no account, please [build it yourself](#build-it-yourself).
 - Artifacts are kept for **one day only**, because a free GitHub account has only 500 MB of storage and storing every build would fill it quickly. Once they expire, the run page has no Artifacts section any more: click “Run workflow” on the Actions page to run one now (the Linux ARM64 build takes more than twenty minutes), or [build it yourself](#build-it-yourself).
 - **macOS**: there is a build for Apple silicon (M-series) only, not for Intel Macs. On an Intel Mac, please [build it yourself](#build-it-yourself).
-- **Linux**: the builds require glibc 2.43 or newer, because the CI machines are very new and the builds follow them. Most common distributions are not there yet. On Ubuntu 24.04 (glibc 2.39), for example, it fails at start-up with ``version `GLIBC_2.43' not found``. On such systems, please [build it yourself](#build-it-yourself). Before the first release this will change so that older systems work too; see the [roadmap (Chinese)](../roadmap.md).
+- **Linux**: the builds require glibc 2.43 or newer, because the CI machines are very new and the builds follow them. Most common distributions are not there yet. On Ubuntu 24.04 (glibc 2.39), for example, it fails at start-up with ``version `GLIBC_2.43' not found``. On such systems, please [build it yourself](#build-it-yourself). Before the first release this will change so that older systems work too; see the [roadmap](roadmap.md).
 - The builds are not code-signed. On Windows, SmartScreen may show “Windows protected your PC” the first time you run it: click “More info”, then “Run anyway”. For macOS, see the next section.
 
 ### Opening it the first time on macOS
@@ -70,7 +70,7 @@ Details for each system:
 - **Linux**: no development packages are needed; the libraries for the windowing system and the keyboard are loaded at run time.
 - **macOS**: you only need Rust, plus the system’s own `plutil`, `codesign` and `ditto` (used to make the app bundle). After `cargo build --release`, `bash tools/make-macos-app.sh` packs the result into `target/macos/Pikna.app` (with an Info.plist, an icon and an ad-hoc signature) and a `Pikna-macos-<arch>.zip` in the same folder; `bash tools/smoke-macos.sh` then checks the bundle’s structure. A bundle you build yourself has no quarantine flag from a download, so the system normally does not block it. You can also use the bare `target/release/pikna` executable, but it will not appear in the Finder’s “Open With” list.
 
-If you want a smaller build, you can leave out the formats you do not need at build time, for example `cargo build --release --no-default-features --features "gif,webp,legacy,tiff"`; see [Size (Chinese)](../size.md#怎么得到更小的成品).
+If you want a smaller build, you can leave out the formats you do not need at build time, for example `cargo build --release --no-default-features --features "gif,webp,legacy,tiff"`; see [Size](size.md#how-to-get-a-smaller-build).
 
 ## System requirements
 

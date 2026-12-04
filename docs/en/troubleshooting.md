@@ -178,7 +178,7 @@ Pikna’s bundle has no Apple developer certificate and has not been notarized, 
 
 ### On Linux it stops at start-up with ``version `GLIBC_2.43' not found``
 
-For now, the Linux builds from CI require the system’s glibc to be 2.43 or newer, which most common distributions do not have yet; Ubuntu 24.04, for example, does not. Please [build it yourself](install.md#build-it-yourself); before a stable release this will change so that older systems work too, see the [roadmap (Chinese)](../roadmap.md).
+For now, the Linux builds from CI require the system’s glibc to be 2.43 or newer, which most common distributions do not have yet; Ubuntu 24.04, for example, does not. Please [build it yourself](install.md#build-it-yourself); before a stable release this will change so that older systems work too, see the [roadmap](roadmap.md).
 
 ### After setting it as the default viewer, double-clicking a picture still opens another program
 

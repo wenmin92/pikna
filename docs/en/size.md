@@ -1,0 +1,152 @@
+# Size
+
+Pikna wants to be small, but **features come first**: the formats that designers and graphics people need (vector graphics, PDF, OpenEXR and the like) are worth a little extra size. So it does not chase “the absolute smallest”. It aims at two things: every chunk of size is accounted for, and formats you do not need can be cut out at build time.
+
+- [How big it is now](#how-big-it-is-now)
+- [Why it is this big](#why-it-is-this-big)
+- [What each format costs](#what-each-format-costs)
+- [How to get a smaller build](#how-to-get-a-smaller-build)
+- [The size gate](#the-size-gate)
+- [Why the platforms differ in size](#why-the-platforms-differ-in-size)
+- [What was tried to save space](#what-was-tried-to-save-space)
+
+## How big it is now
+
+| Platform | File | Size | Budget |
+| --- | --- | --- | --- |
+| Windows x86_64 | `pikna.exe` | 11.33 MiB | 12 MiB |
+| Windows terminal entry | `pikna.com` | 323 KiB | 400 KB |
+| Linux x86_64 | `pikna` | 13.63 MiB | 14 MiB |
+| Linux ARM64 | `pikna` | 11.26 MiB | 14 MiB |
+| macOS (Apple silicon) | `pikna` | 8.82 MiB | 9 MiB |
+
+The numbers in the table are what CI’s size gate measured (taken from the run for commit `e0f2ac4` on 2026-12-04, with the English interface already included). How far each platform is from its budget: Windows 0.67 MiB, Linux x86_64 0.37 MiB, Linux ARM64 2.74 MiB, macOS 0.18 MiB. The Linux budget (14 MiB) was set by x86_64: that build first went over the old budget (13 MiB) by about 28 KB, so the budget was raised by one step; the ARM64 build is a little over 2 MiB smaller. The thinnest margins are on macOS and Linux x86_64: one more medium-sized feature means either raising the budget or finding another way; see “Size policy” in the [roadmap](roadmap.md).
+
+**What the English interface cost** (Issues #7–#9; the table above already includes it; this paragraph was measured on a local Windows machine, with the same method as the size gate): `pikna.exe` went from 11.13 MiB to 11.27 MiB, 140 KiB more. Of that, the English language pack (2,473 entries when it was measured, compressed) accounts for 54.3 KiB, and the rest is the code at the call sites that fetches the text; the pack now has 2,530 entries, 55.6 KiB compressed. It is unpacked only the first time English is used; the Chinese interface never touches the pack. The roughly 4 KiB that `pikna.com` gained is its own built-in pair of Chinese and English messages (it does not use the language pack). Adding one more interface language would add about 56 KiB again.
+
+The “budget” is the ceiling of the [size gate](#the-size-gate), not a target. The finished program is a single file: it needs no installer and no runtime libraries, and it ships no data files (the interface text uses system fonts). On Windows there is also a small program that only serves as the terminal entry, `pikna.com`; for the reason, see [Known limitations](limitations.md#terminals-and-scripts-windows).
+
+## Why it is this big
+
+The original goal was to stay under 4 MiB, and at the time it was a hard target. It later became “keep it under control, features first”: to make an image viewer good enough for designers and graphics people, it has to carry formats such as vector graphics, PDF and OpenEXR, whose decoders are not small themselves, and holding on to 4 MiB would only mean cutting them all. The budget has been raised one step at a time since, and the reason for each step is under [The size gate](#the-size-gate).
+
+The size splits roughly into three parts:
+
+- **The skeleton, about 2.1 MiB**: the window and interface (drawn by Pikna itself, with no UI framework), decoding and encoding of PNG and JPEG, editing and filters, batch conversion, ZIP and TAR archives, and reading and writing EXIF. Select no format at build time and this is what you get (see [How to get a smaller build](#how-to-get-a-smaller-build)).
+- **A few big pieces**: PDF, SVG, JPEG XL and OpenEXR are the bulk of the full build: taking each of them out of the full build saves 3.60, 1.71, 0.93 and 0.48 MiB respectively. Added alone to the smallest build they cost even more (PDF 4.07 MiB, SVG with text 2.05 MiB), because they share some code with other formats.
+- **A large number of small pieces**: ten to a few hundred KiB per format, mostly image libraries and decoders written in-house.
+
+HEIC and AVIF do not count toward this size: they are handed to the system’s decoder (WIC on Windows, libheif on Linux, ImageIO on macOS), and so are other formats that the system recognizes on Windows (such as JPEG XR).
+
+## What each format costs
+
+The table below was measured with [`tools/size-matrix.ps1`](../../tools/size-matrix.ps1). Each row is an independent release build (fat LTO) that starts from the smallest build (only PNG and JPEG, 2.09 MiB) and turns on just this one feature, to see how much the finished program grows. Windows, GNU toolchain. These builds do not remap source paths, so the result is somewhat larger than what the size gate measures (the full build is 52 KiB larger on this machine, and the longer the paths, the bigger the difference); what to look at is the difference between rows. Both tables were measured in late November; a few features have been added since, so the full build is already larger than the 10.58 MiB written below; the differences between rows are not affected.
+
+| Feature | What is in it | Adds | Notes |
+| --- | --- | --- | --- |
+| `pdf` | PDF, and Illustrator AI files that are PDF-compatible | 4.07 MiB | The biggest piece |
+| `svg-text` | Text in SVG (layout, font tables, system fonts) | 2.05 MiB | Includes `svg` from the next row; the text itself adds 0.95 MiB net |
+| `svg` | SVG / SVGZ vector graphics (cannot draw `<text>`) | 1.10 MiB | |
+| `jxl` | JPEG XL | 967 KiB | |
+| `exr` | OpenEXR | 499 KiB | |
+| `eps` | EPS, and the PostScript-type old AI files (preview only) | 267 KiB | Includes `tiff`; adds 7 KiB net by itself |
+| `tiff` | TIFF (multi-page, palette, LZW, Deflate, JPEG, fax compression) | 260 KiB | |
+| `ktx` | KTX, KTX2, ASTC, PKM, PVR, CCZ, Basis Universal | 237 KiB | Includes `dds` and `zstd`; adds 113 KiB net by itself |
+| `jp2` | JPEG 2000 | 237 KiB | |
+| `projects` | Previews of design-software project files (Krita, Procreate, Sketch, Clip Studio and others) | 179 KiB | Includes `legacy`; adds 32 KiB net by itself |
+| `webp` | WebP (including animated) | 148 KiB | |
+| `legacy` | BMP, ICO, CUR, TGA, PNM, QOI, ICNS, ANI | 147 KiB | |
+| `blend` | Blender thumbnails | 114 KiB | Includes `zstd`; adds 43 KiB net by itself |
+| `retro` | PCX, SGI, Sun Raster, XBM, XPM, XWD, TIM, MSP, MacPaint, Amiga IFF, PICT, Photo CD, FLIC, Quake II WAL and other old formats | 92 KiB | |
+| `rar` | RAR / CBR | 82.5 KiB | |
+| `xcf` | GIMP’s XCF, with its brushes and patterns | 71 KiB | Composites the layers itself |
+| `zstd` | Zstandard decompression | 70.5 KiB | Shared by `.tar.zst`, Blender and KTX2 |
+| `sevenz` | 7z / CB7, `.tar.xz` | 67.5 KiB | |
+| `metafile` | EMF / WMF metafiles | 66 KiB | Can only be drawn on Windows; includes the mechanism for rendering in another process, which SVG and PDF use too |
+| `dds` | DDS, with Valve’s VTF and Blizzard’s BLP | 54 KiB | |
+| `gif` | GIF (including animated) | 38.5 KiB | |
+| `aseprite` | Aseprite | 33.5 KiB | |
+| `fits` | FITS astronomical images | 20.5 KiB | |
+| `hdr` | Radiance HDR and PFM | 18 KiB | |
+| `psd` | Photoshop’s PSD / PSB | 17 KiB | |
+| `raw` | Camera raw files (the embedded preview is used) | 14 KiB | |
+| `film` | DPX and Cineon | 11 KiB | |
+
+The single items add up to more than the full build, because formats share code. A truer picture comes from measuring the other way round: take one item out of the full build (10.58 MiB, likewise without remapping) and see how much smaller it gets.
+
+| Removed | Saves | Notes |
+| --- | --- | --- |
+| `pdf` | 3.60 MiB | The full build drops to 6.98 MiB |
+| `svg` (and with it `svg-text`) | 1.71 MiB | Less than the 2.05 MiB measured alone: PDF and other formats share some code with it |
+| `svg-text` | 762 KiB | Only the text in SVG is removed; SVG itself stays |
+| `jxl` | 957 KiB | |
+| `exr` | 493 KiB | |
+| `jp2` | 14 KiB | Barely saves anything: the JPEG 2000 images embedded in PDFs use the same decoder |
+
+In the full build the four big pieces (PDF, SVG, JPEG XL, OpenEXR) add up to 6.72 MiB, a little over sixty percent of the full build.
+
+## How to get a smaller build
+
+Each format is a Cargo feature (the names are in the table above, and all of them are listed in [`crates/pikna/Cargo.toml`](../../crates/pikna/Cargo.toml)), and all are on by default. To trim, turn off the defaults and pick the ones you want:
+
+```text
+# Smallest: only PNG and JPEG (about 2.1 MiB on Windows)
+cargo build --release --no-default-features
+
+# Common formats: add GIF, WebP, BMP/ICO/TGA and the like, and TIFF (about 2.7 MiB)
+cargo build --release --no-default-features --features "gif,webp,legacy,tiff"
+
+# The full build without PDF (about 6.9 MiB)
+cargo build --release --no-default-features --features "gif,webp,legacy,tiff,jxl,psd,hdr,dds,jp2,svg,svg-text,eps,projects,exr,film,fits,retro,raw,metafile,xcf,aseprite,blend,ktx,zstd,rar,sevenz"
+```
+
+Cargo has no way to say “the defaults minus a few”, so the third command lists the default features and deletes the ones that are not wanted. The full list of default features is: `gif`, `webp`, `legacy`, `tiff`, `jxl`, `psd`, `hdr`, `dds`, `jp2`, `svg`, `svg-text`, `pdf`, `eps`, `projects`, `exr`, `film`, `fits`, `retro`, `raw`, `metafile`, `xcf`, `aseprite`, `blend`, `ktx`, `zstd`, `rar`, `sevenz`.
+
+A format that is cut out is simply unknown to Pikna: opening one gives “Unrecognized image format”. Formats that go through a system decoder, such as HEIC and AVIF, are not affected, and neither are the interface, editing and conversion.
+
+The kind of release build the size gate uses (with source paths remapped: panic messages carry the source path of every dependency, and without remapping the finished program would embed the builder’s home directory and be several dozen KB larger) is built with `powershell -ExecutionPolicy Bypass -File tools/size-gate.ps1`, which also compares the result with the budget.
+
+Pikna has no run-time plug-in mechanism: formats are chosen at compile time, and the ones that were not chosen do not go into the finished program, so they cost nothing at run time.
+
+## The size gate
+
+On every push, CI builds a release on three platforms and measures it; going over the budget fails the build. The budgets are written in [`tools/size-gate.ps1`](../../tools/size-gate.ps1) and are currently:
+
+| Platform | Budget |
+| --- | --- |
+| Windows | 12 MiB |
+| Linux | 14 MiB |
+| macOS | 9 MiB |
+| `pikna.com` | 400 KB |
+
+It is a tripwire, not a target: its job is to make every increase a conscious decision. When a feature needs more room, the budget is raised in the same commit, and the commit message says what the measured cost was and what it buys. The times it has been raised (each pair of numbers is the Windows and the Linux budget, in that order):
+
+- 4 MiB (the original hard target) → 6, 8 MiB: SVG; at the same time size went from a hard target to a soft one.
+- → 10, 12 MiB: PDF and AI (on Windows 5.85 → 9.29 MiB, 3.45 MiB more).
+- → 11, 13 MiB: OpenEXR (on Windows 9.44 → 9.90 MiB, 0.46 MiB more; the old budget had only 0.10 MiB left).
+- macOS was set separately, to 9 MiB: when CI first measured it, it was 7.68 MiB, which left about 1.3 MiB of room, like the other two platforms.
+- → 12, 14 MiB: the settings panel, edit view, text recognition, one-click default app and pinned images together (on Windows 10.52 → 10.77 MiB, 0.25 MiB more, leaving only 0.23 MiB; on Linux x86_64 measured locally 12.79 → 13.03 MiB, 28 KB over the old budget). The coming character-by-character text selection and the rest of the pin feature will need room too; the gate was already red or nearly red, and would only have been in the way.
+
+## Why the platforms differ in size
+
+With the same code, a Linux executable is naturally more than 2 MiB larger than the Windows one:
+
+- ELF’s stack-unwinding information (`.eh_frame` and the like) is about 0.8 MiB, while PE’s is only about 0.25 MiB.
+- The relocation table for position-independent code is about 0.25 MiB, and PE’s is much more compact.
+- Linux carries both the X11 and the Wayland window backends (the libraries are loaded only at run time, so it does not depend on which one is installed), which adds about 0.5 MiB more.
+
+macOS is the smallest: HEIC and AVIF go through the system’s ImageIO, and there are no two window backends either. So each of the three platforms has its own budget, so that the room on one platform does not hide the growth on another.
+
+## What was tried to save space
+
+The release profile is in the root [`Cargo.toml`](../../Cargo.toml): `opt-level = "z"`, fat LTO, a single code-generation unit, and `strip`. The other trade-offs are written in the comments there; a few of them:
+
+- Hot libraries are optimized for speed and the rest are still optimized for size: pixel operations, decoding of common formats, rasterizing SVG and PDF, LZMA, JPEG 2000 and OpenEXR. Measured: decoding is 2 to 3 times faster and rasterizing SVG and PDF about 3 times faster, for about 0.6 MiB more in total; the root of “opening a picture takes several seconds” is here. JPEG XL was also tried: about 27% faster but 0.5 MiB more, and such files are far rarer than JPEG and PNG, so it was left alone.
+- `panic = "abort"` would save about 350 KB, but it is not used: third-party decoding libraries occasionally panic on a damaged file, and today that only makes that one file fail to open; with abort, preloading one bad image would make the whole program exit.
+- `opt-level = "s"` is about 270 KB larger than `"z"`, and compiling the logging macros out saves only 1 KB. Neither is worth it.
+- Third-party libraries use the trimmed versions in `vendor/`: JPEG XL without the extra boxes and JPEG reconstruction (about 250 KB), and Basis Universal without the part that transcodes to the various GPU formats (about 0.9 MiB); what was changed is written in each one’s `README.md`.
+- Dependencies use `default-features = false` wherever possible, enabling only the features that are needed.
+
+When you add a new format to Pikna, add a row to `tools/size-matrix.ps1` and write the measured cost into the tables above and into the commit message; see [Contributing (Chinese)](../../CONTRIBUTING.md).
+
+<!-- translated-from: 91fa7c3292a5 -->

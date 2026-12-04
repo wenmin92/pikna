@@ -15,8 +15,8 @@ The version is 0.0.1. Pikna is still in development and no stable release has be
 | Something went wrong: it will not open, it does not respond, it shows an error | [Troubleshooting](troubleshooting.md) |
 | You care about privacy and want to know what it touches | [Privacy and security](privacy.md) |
 | You want to know what it cannot do and where it makes trade-offs | [Known limitations](limitations.md) |
-| You wonder how the size and the quality are kept in check | [Size (Chinese)](../size.md), [Quality and robustness](quality.md) |
-| You want to know what comes next | [Roadmap (Chinese)](../roadmap.md) |
+| You wonder how the size and the quality are kept in check | [Size](size.md), [Quality and robustness](quality.md) |
+| You want to know what comes next | [Roadmap](roadmap.md) |
 | You would like to help: report a problem, improve the docs, write code | [Contributing (Chinese)](../../CONTRIBUTING.md) |
 
 If you are not sure where to begin, begin with the [quick start](quickstart.md).
