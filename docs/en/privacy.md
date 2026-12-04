@@ -72,7 +72,7 @@ A picture file can be carefully crafted to make a viewer misbehave. Pikna treats
 - **Formats that need “executing” are handled in another process.** SVG, PDF and metafiles can eat tens of GB of memory or compute for minutes when rendered, so they are rendered in another process that has limits on memory and time; when something goes wrong, only that process is gone.
 - **Fuzzing.** Every decoder, archive reader, metadata parser, and the parsing of configuration files and of the command line has been tested over and over with mutated bad data, and is required only to return an error, never to crash, hang, or use a disproportionate amount of memory.
 
-For what each line of defense does, what each can stop, and which problems fuzzing has dug up, see [Quality and robustness (Chinese)](../quality.md).
+For what each line of defense does, what each can stop, and which problems fuzzing has dug up, see [Quality and robustness](quality.md).
 
 ## How to check for yourself
 

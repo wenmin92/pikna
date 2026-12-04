@@ -68,7 +68,7 @@ EXTRA_PAIRS: list[tuple[str, str, str]] = []
 # 还没有英文版的页面（页面名；使用说明叫 usage）。每个中文页都得有英文页，除非写在这里：
 # 写在这里的建站时只提醒一声；英文页一写出来就得从这里删掉（否则建站失败），
 # 所以这张名单只会缩短，不会悄悄变长。
-PENDING_EN = {"usage", "limitations", "size", "quality", "roadmap", "contributing"}
+PENDING_EN = {"usage", "limitations", "size", "roadmap", "contributing"}
 # 使用说明各节的页面名：usage-<名字>；节号变了或加了新节，就在这里补
 USAGE_SLUGS = {
     1: "open", 2: "view", 3: "info", 4: "edit", 5: "save", 6: "files", 7: "keys",
