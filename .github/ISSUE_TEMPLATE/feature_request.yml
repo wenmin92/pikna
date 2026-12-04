@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for the idea. Pikna wants to stay small and focused: no library or album management, no AI retouching, no built-in player (the reasons are in [Known limitations](https://github.com/wenmin92/pikna/blob/main/docs/limitations.md#不做的事), in Chinese). 中文也欢迎。
+        Thanks for the idea. Pikna wants to stay small and focused: no library or album management, no AI retouching, no built-in player (the reasons are in [Known limitations](https://github.com/wenmin92/pikna/blob/main/docs/en/limitations.md#what-pikna-will-not-do)). 中文也欢迎。
         If you are still mulling it over and would like to hear what others think first, post it in the [Ideas discussions](https://github.com/wenmin92/pikna/discussions/categories/ideas).
   - type: textarea
     id: problem
