@@ -1,0 +1,2 @@
+# 截图脚本（tools/shots/shots.py）唯一的第三方依赖
+Pillow
