@@ -151,3 +151,5 @@ For more, see the [usage reference: settings (Chinese)](../usage.md#9-设置).
 - To learn about every feature: the [usage reference (Chinese)](../usage.md). For a table of contents of all the documentation: the [documentation home](README.md).
 - If you care about privacy: [Privacy and security](privacy.md).
 - If something goes wrong: read [Troubleshooting](troubleshooting.md) and the [FAQ (Chinese)](../usage.md#14-常见问题) first. If they have no answer, ask in the [discussions](https://github.com/wenmin92/pikna/discussions) or open an [Issue](https://github.com/wenmin92/pikna/issues/new/choose).
+
+<!-- translated-from: 382e32cabe18 -->

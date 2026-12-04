@@ -222,3 +222,5 @@ Please open one in [Issues](https://github.com/wenmin92/pikna/issues/new/choose)
 5. **The configuration**: if you suspect a setting, attach the output of `pikna config list`, and read through it before pasting, as it may contain your user name and folder names.
 
 The graphical interface on macOS and Linux has so far not been used end to end by anyone on a real desktop, so a problem you meet on these two systems is very likely one we have not found. Please do tell us.
+
+<!-- translated-from: c54db452147a -->

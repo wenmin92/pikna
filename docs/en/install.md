@@ -138,3 +138,5 @@ The first command prints the version number. The second opens a picture; the fir
 1. If you registered Pikna as the default image viewer, undo that first: `pikna unregister` removes everything the registration wrote and restores the previous default app. On macOS nothing was registered; to get the previous default app back, choose it again in the Finder.
 2. Delete the executable (on Windows `pikna.exe` and `pikna.com`; on macOS, drag `Pikna.app` to the Trash, and delete the link if you made one).
 3. To clear the settings as well, delete the configuration folder: `%APPDATA%\pikna\` on Windows, `~/Library/Application Support/pikna/` on macOS, `~/.config/pikna/` on Linux.
+
+<!-- translated-from: 6a639cf584ec -->

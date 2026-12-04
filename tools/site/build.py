@@ -8,7 +8,9 @@
   * 文档只有一份：docs/*.md（中文）与 docs/en/*.md（英文）。网站由它们生成，不另写一份，
     所以文档里的每个链接、锚点、图片在 GitHub 上和在网站上都得是通的；生成后会逐个核对，有断的就失败。
   * docs/usage.md 太长，网站上按“## N. 标题”拆成一节一页；锚点沿用 GitHub 的算法，旧链接不会断。
-  * 英文版没写的页面，英文站的目录里指向中文页，并标上“中文”。
+  * 每个中文页都得有英文页：缺了就失败，除非登记在 PENDING_EN 里（只会缩短的暂缺名单）。有英文页的，
+    结构要和中文对得上（见 parity.py），译文末尾的“对照戳”过期了会提醒；
+    英文版暂缺的页面，英文站的目录里指向中文页，并标上“中文”。
   * 首页（landing）是这里手写的，说法取自 README；页面不请求任何外部资源（字体、脚本、统计都没有），
     也能直接双击打开 html 看（链接都写明 .html，搜索的索引用脚本标签加载）。
 
@@ -20,6 +22,7 @@ from __future__ import annotations
 import argparse
 import html
 import json
+import os
 import posixpath
 import re
 import shutil
@@ -34,6 +37,8 @@ try:
     from markdown_it.token import Token
 except ImportError:  # 缺依赖时给个明白话，而不是一屏堆栈
     sys.exit("缺少 markdown-it-py：先运行  python -m pip install markdown-it-py")
+
+import parity  # 同目录：中英文档的对齐检查
 
 ROOT = Path(__file__).resolve().parents[2]
 ASSETS = Path(__file__).resolve().parent / "assets"
@@ -58,6 +63,12 @@ DOCS = [
     ("contributing", "project", "CONTRIBUTING.md", "docs/en/contributing.md"),
 ]
 USAGE_SOURCES = {"zh": "docs/usage.md", "en": "docs/en/usage.md"}
+# 不在网站目录里、但也要中英成对的文档：(名字, 中文源文件, 英文源文件)
+EXTRA_PAIRS: list[tuple[str, str, str]] = []
+# 还没有英文版的页面（页面名；使用说明叫 usage）。每个中文页都得有英文页，除非写在这里：
+# 写在这里的建站时只提醒一声；英文页一写出来就得从这里删掉（否则建站失败），
+# 所以这张名单只会缩短，不会悄悄变长。
+PENDING_EN = {"usage", "limitations", "size", "quality", "roadmap", "contributing"}
 # 使用说明各节的页面名：usage-<名字>；节号变了或加了新节，就在这里补
 USAGE_SLUGS = {
     1: "open", 2: "view", 3: "info", 4: "edit", 5: "save", 6: "files", 7: "keys",
@@ -139,6 +150,7 @@ class Site:
         self.order: dict[str, list[Page]] = {lang: [] for lang in LANGS}
         self.errors: list[str] = []
         self.warnings: list[str] = []
+        self.annotations: list[tuple[str, str]] = []  # (文件, 提醒)：在 GitHub Actions 里标到文件上
         self.version = read_version()
         self.commit = read_commit()
         self.md = make_markdown()
@@ -146,8 +158,10 @@ class Site:
     def error(self, message: str) -> None:
         self.errors.append(message)
 
-    def warn(self, message: str) -> None:
+    def warn(self, message: str, file: str | None = None) -> None:
         self.warnings.append(message)
+        if file:
+            self.annotations.append((file, message))
 
 
 def read_version() -> str:
@@ -349,6 +363,73 @@ def load_pages(site: Site) -> None:
             demote(tokens)
             title = first_heading(tokens) or slug
             add_page(site, Page(lang, slug, "guide", title, usage, tokens, sub=True, desc=describe(tokens)))
+
+
+# ---------------------------------------------------------------- 中英文档对齐
+
+def translation_pairs() -> list[tuple[str, str, str]]:
+    """中英成对的文档：(名字, 中文源文件, 英文源文件)。"""
+    pairs = [(slug, zh_rel, en_rel) for slug, _group, zh_rel, en_rel in DOCS]
+    pairs.append(("usage", USAGE_SOURCES["zh"], USAGE_SOURCES["en"]))
+    return pairs + EXTRA_PAIRS
+
+
+def check_translations(site: Site) -> None:
+    """缺英文页、结构对不上是错误；英文页照旧版中文译的（对照戳过期）只是提醒。"""
+    pending = []
+    for name, zh_rel, en_rel in translation_pairs():
+        zh_path, en_path = ROOT / zh_rel, ROOT / en_rel
+        if not zh_path.is_file():
+            continue  # 中文都没有的，load_pages 已经提示过
+        if not en_path.is_file():
+            if name in PENDING_EN:
+                pending.append(name)
+            else:
+                site.error(f"{zh_rel} 没有英文版 {en_rel}：译出来，或者暂时登记到 build.py 的 PENDING_EN 里")
+            continue
+        if name in PENDING_EN:
+            site.error(f"{en_rel} 已经有了：把“{name}”从 build.py 的 PENDING_EN 里删掉")
+        zh_text = zh_path.read_text(encoding="utf-8")
+        en_text = en_path.read_text(encoding="utf-8")
+        for problem in parity.compare(site.md, zh_text, en_text):
+            site.error(f"{en_rel} 与 {zh_rel} 对不上：{problem}")
+        stamp = parity.read_stamp(en_text)
+        if stamp is None:
+            site.warn(f"{en_rel} 没有对照戳：确认它与 {zh_rel} 一致之后，运行 python tools/site/build.py --stamp", en_rel)
+        elif stamp != parity.fingerprint(zh_text):
+            site.warn(f"{zh_rel} 改过了，而 {en_rel} 还是照旧版译的：对着改好英文，再运行 python tools/site/build.py --stamp", en_rel)
+    if pending:
+        site.warn(f"还没有英文版（登记在 PENDING_EN 里，英文站的目录里指向中文页）：{'、'.join(pending)}")
+
+
+def stamp_translations(only: set[str]) -> int:
+    """给结构对得上的英文页盖上对照戳（表示：我对着现在的中文看过它了）。结构对不上的不盖。"""
+    md = make_markdown()
+    status = 0
+    for name, zh_rel, en_rel in translation_pairs():
+        if only and name not in only:
+            continue
+        zh_path, en_path = ROOT / zh_rel, ROOT / en_rel
+        if not (zh_path.is_file() and en_path.is_file()):
+            continue
+        zh_text = zh_path.read_text(encoding="utf-8")
+        raw = en_path.read_bytes().decode("utf-8")
+        problems = parity.compare(md, zh_text, raw)
+        if problems:
+            print(f"没盖 {en_rel}：结构还对不上，先改好：")
+            for problem in problems:
+                print(f"  {problem}")
+            status = 1
+            continue
+        digest = parity.fingerprint(zh_text)
+        if parity.read_stamp(raw) == digest:
+            continue
+        stamped = parity.with_stamp(raw, digest)
+        if "\r\n" in raw:  # 这份文件原来是 CRLF，别把整份的换行都改了
+            stamped = stamped.replace("\n", "\r\n")
+        en_path.write_bytes(stamped.encode("utf-8"))
+        print(f"已盖戳：{en_rel}")
+    return status
 
 
 # ---------------------------------------------------------------- 链接
@@ -1010,15 +1091,13 @@ def check_output(site: Site, out: Path) -> None:
 def build(out: Path, base_url: str) -> Site:
     site = Site(base_url)
     load_pages(site)
+    check_translations(site)
     for lang in LANGS:
         for page in site.order[lang]:
             render_page(site, page)
     for lang in LANGS:
         if not site.pages[lang]:
             site.warn(f"{lang} 一页也没有")
-    for page in site.order["zh"]:
-        if page.slug not in site.pages["en"]:
-            site.warn(f"没有英文版：{page.slug}（英文站的目录里指向中文页）")
     write_site(site, out)
     check_output(site, out)
     return site
@@ -1093,6 +1172,8 @@ def selftest() -> int:
     drop_chinese_tag(kids, next(i for i, k in enumerate(kids) if k.type == "link_open" and i > 0))
     check("只剩 (Chinese) 的不动", "".join(k.content for k in kids if k.type == "text"), "Usage and (Chinese)")
 
+    failures += parity.selftest(make_markdown())
+
     if failures:
         print("\n".join(failures))
         return 1
@@ -1107,14 +1188,23 @@ def main() -> int:
     parser.add_argument("--out", default=str(ROOT / "target" / "site"), help="输出目录（会先清空），默认 target/site")
     parser.add_argument("--base-url", default=DEFAULT_BASE_URL, help="网站的根网址（写进 canonical 与 sitemap），默认项目页的地址")
     parser.add_argument("--selftest", action="store_true", help="自检")
+    parser.add_argument(
+        "--stamp", nargs="*", metavar="名字",
+        help="给英文页盖对照戳（表示已经对着现在的中文看过它了）；可以只写几个页面名，不写就是全部。结构对不上的不盖",
+    )
     args = parser.parse_args()
     if args.selftest:
         return selftest()
+    if args.stamp is not None:
+        return stamp_translations(set(args.stamp))
     site = build(Path(args.out), args.base_url)
     for line in site.warnings:
         print(f"提示：{line}")
     for line in site.errors:
         print(f"错误：{line}")
+    if os.environ.get("GITHUB_ACTIONS"):  # 在 Actions 的运行页上把提醒标到文件上
+        for file, message in site.annotations:
+            print(f"::warning file={file}::{message}")
     pages = sum(len(site.pages[lang]) for lang in LANGS)
     print(f"生成了 {pages} 个文档页（中文 {len(site.pages['zh'])}，英文 {len(site.pages['en'])}），输出在 {args.out}")
     return 1 if site.errors else 0

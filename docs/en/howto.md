@@ -220,3 +220,5 @@ Run `pikna --help` to see every option of every subcommand, or read the [usage r
 - Look in the [usage reference (Chinese)](../usage.md), which is divided into fourteen sections by feature.
 - If you ran into a problem, see [Troubleshooting](troubleshooting.md).
 - If it is not there either, please tell us in [Issues](https://github.com/wenmin92/pikna/issues/new/choose) what you wanted to do. We will add it to the documentation, or tell you honestly that Pikna cannot do it yet.
+
+<!-- translated-from: 23c513505628 -->
