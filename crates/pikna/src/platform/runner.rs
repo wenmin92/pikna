@@ -8,8 +8,7 @@
 // Windows 上除了 `run_collect`（文字识别用），其余只为让测试能在开发机上跑
 #![cfg_attr(windows, allow(dead_code))]
 
-use std::fmt::Display;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
@@ -60,7 +59,7 @@ pub fn run_capture(
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|e| start_failure(&program, e))?;
+        .map_err(|e| start_failure(&program, &e))?;
     // 输出得有人边读边收：管道写满了，程序就会卡在写它的那一步
     let output = child.stdout.take().map(|pipe| collect(pipe, limit));
     let start = Instant::now();
@@ -128,7 +127,7 @@ pub fn run_collect(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| Stopped::Start(start_failure(&program, e)))?;
+        .map_err(|e| Stopped::Start(start_failure(&program, &e)))?;
     // 两路输出都得有人边读边收：管道写满了，程序就会卡在写它的那一步
     let stdout = child.stdout.take().map(|pipe| collect(pipe, limit));
     let stderr = child.stderr.take().map(|pipe| collect(pipe, limit));
@@ -179,7 +178,7 @@ fn run(cmd: &mut Command, input: &[u8], timeout: Duration, explain: bool) -> Res
             Stdio::null()
         })
         .spawn()
-        .map_err(|e| start_failure(&program, e))?;
+        .map_err(|e| start_failure(&program, &e))?;
     // 错误输出得有人边读边收：管道写满了，程序就会卡在写它的那一步
     let errors = child.stderr.take().map(|pipe| collect(pipe, REASON_BYTES));
     if let Some(mut stdin) = child.stdin.take() {
@@ -230,7 +229,7 @@ fn failure(program: &str, status: ExitStatus, errors: Option<Receiver<Vec<u8>>>)
 
 /// 外部程序起不来的说明。要认出“这是程序没装”的调用方用 [`is_start_failure`]，别拿文字去比：
 /// 话随界面语言变。
-fn start_failure(program: &str, error: impl Display) -> String {
+fn start_failure(program: &str, error: &io::Error) -> String {
     tr_fmt!(
         "无法启动 {program}：{error}",
         program = program,

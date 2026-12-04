@@ -234,11 +234,11 @@ mod xdg {
     use std::path::{Path, PathBuf};
 
     use super::Failure;
-    use crate::i18n::tr;
+    use crate::i18n::{reason, tr};
     use crate::platform::reveal::file_uri;
 
     pub fn to_trash(path: &Path, _owner: usize, _ask: bool) -> Result<(), Failure> {
-        let path = std::path::absolute(path).map_err(|e| Failure::Failed(e.to_string()))?;
+        let path = std::path::absolute(path).map_err(|e| Failure::Failed(reason::io_error(&e)))?;
         let home = data_home().map(|d| d.join("Trash"));
         match home {
             // 先试家目录的回收站：同一个文件系统上，挪一下就行
@@ -400,7 +400,7 @@ mod xdg {
         match e.kind() {
             io::ErrorKind::NotFound => tr("找不到这个文件").to_string(),
             io::ErrorKind::PermissionDenied => tr("没有权限").to_string(),
-            _ => e.to_string(),
+            _ => reason::io_error(e),
         }
     }
 
@@ -591,10 +591,10 @@ mod mac {
     use std::process::{Command, Stdio};
 
     use super::Failure;
-    use crate::i18n::{tr, tr_fmt};
+    use crate::i18n::{reason, tr, tr_fmt};
 
     pub fn to_trash(path: &Path, _owner: usize, _ask: bool) -> Result<(), Failure> {
-        let path = std::path::absolute(path).map_err(|e| Failure::Failed(e.to_string()))?;
+        let path = std::path::absolute(path).map_err(|e| Failure::Failed(reason::io_error(&e)))?;
         let output = Command::new("osascript")
             .arg("-e")
             .arg(script(&path))

@@ -16,7 +16,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use super::picture_file::{export_png, unchanged_file};
 use super::{App, DONE_FLASH, FAILED_FLASH};
 use crate::guard;
-use crate::i18n::{n_, tr, tr_fmt, Msg};
+use crate::i18n::{n_, reason, tr, tr_fmt, Msg};
 use crate::jobs::Finished;
 use crate::picture::Picture;
 use crate::platform::wallpaper;
@@ -121,7 +121,7 @@ fn apply(
     for (n, way) in copy.into_iter().chain([Way::Export]).enumerate() {
         let target = dir.join(file_name(stamp + n as u128, &way));
         let made = match &way {
-            Way::Copy(from) => copy_file(from, &target).map_err(|e| e.to_string()),
+            Way::Copy(from) => copy_file(from, &target).map_err(|e| reason::io_error(&e)),
             Way::Export => export_png(pic, frame, &target),
         };
         let outcome = made.and_then(|()| set(&target));

@@ -24,7 +24,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::i18n::{inherit, lang, tr, tr_fmt, trn, LANG_VAR};
+use crate::i18n::{inherit, lang, reason, tr, tr_fmt, trn, LANG_VAR};
 use crate::{cancel, guard, memory, platform};
 
 /// 子进程的第一个参数。
@@ -174,7 +174,7 @@ pub(crate) fn run_with(
             Some(Err(why)) => Err(Failure::Failed(why)),
             None => Err(Failure::Failed(tr_fmt!(
                 "渲染进程意外结束：{}",
-                status.map_or_else(|e| e.to_string(), describe_exit)
+                status.map_or_else(|e| reason::io_error(&e), describe_exit)
             ))),
         },
         Heard::Reply(Ok(_)) => Err(Failure::Failed(tr("渲染进程的回复大得不正常").into())),

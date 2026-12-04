@@ -4,7 +4,7 @@ use image_webp::{ColorType, WebPEncoder};
 use pikna_raster::Bitmap;
 
 use super::Options;
-use crate::i18n::tr_fmt;
+use crate::i18n::{reason, tr_fmt};
 use crate::meta::Model;
 
 /// WebP 单边最大像素数。
@@ -38,6 +38,6 @@ pub fn encode(bmp: &Bitmap, opts: &Options) -> Result<Vec<u8>, String> {
     } else {
         enc.encode(&bmp.to_rgba8(), w, h, ColorType::Rgba8)
     };
-    done.map_err(|e| format!("WebP: {e}"))?;
+    done.map_err(|e| format!("WebP: {}", reason::library(&e.to_string())))?;
     Ok(out)
 }

@@ -9,9 +9,10 @@ use tiff::tags::{ExtraSamples, Tag};
 use tiff::TiffError;
 
 use super::Options;
+use crate::i18n::reason;
 
 pub fn encode(bmp: &Bitmap, _opts: &Options) -> Result<Vec<u8>, String> {
-    write(bmp).map_err(|e| format!("TIFF: {e}"))
+    write(bmp).map_err(|e| format!("TIFF: {}", reason::library(&e.to_string())))
 }
 
 fn write(bmp: &Bitmap) -> Result<Vec<u8>, TiffError> {

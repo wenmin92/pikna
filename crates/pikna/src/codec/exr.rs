@@ -24,7 +24,7 @@ use pikna_raster::Bitmap;
 
 use super::tonemap;
 use super::{check_size, Decoded, Error};
-use crate::i18n::{clause_sep, tr, tr_fmt};
+use crate::i18n::{clause_sep, reason, tr, tr_fmt};
 use crate::memory;
 
 const FORMAT: &str = "EXR";
@@ -300,14 +300,20 @@ fn failed(why: impl std::fmt::Display) -> Error {
 fn explain(error: ExrError) -> Error {
     match error {
         ExrError::Aborted => failed(tr("已中止")),
-        ExrError::NotSupported(what) => failed(tr_fmt!("用了不支持的特性（{what}）", what = what)),
+        ExrError::NotSupported(what) => failed(tr_fmt!(
+            "用了不支持的特性（{what}）",
+            what = reason::library(&what)
+        )),
         // 读取库把“文件在中途结束”也记成这一条
         ExrError::Invalid(what) if what.contains("missing bytes") => failed(tr("文件被截断")),
-        ExrError::Invalid(what) => failed(tr_fmt!("文件有问题（{what}）", what = what)),
+        ExrError::Invalid(what) => failed(tr_fmt!(
+            "文件有问题（{what}）",
+            what = reason::library(&what)
+        )),
         ExrError::Io(why) if why.kind() == std::io::ErrorKind::UnexpectedEof => {
             failed(tr("文件被截断"))
         }
-        ExrError::Io(why) => failed(why),
+        ExrError::Io(why) => failed(reason::io_error(&why)),
     }
 }
 

@@ -30,6 +30,7 @@ use std::sync::Arc;
 use pikna_raster::Bitmap;
 use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg::roxmltree;
+use resvg::usvg::roxmltree::Error as XmlError;
 use resvg::usvg::{
     Error as SvgError, ImageHrefDataResolverFn, ImageHrefResolver, ImageKind, Options, Size, Tree,
 };
@@ -37,7 +38,7 @@ use resvg::usvg::{
 use super::isolated::{self, Failure, Rendered};
 use super::{check_size, Decoded, Error, Tile, Vector};
 
-use crate::i18n::{clause_sep, tr, tr_fmt};
+use crate::i18n::{clause_sep, reason, tr, tr_fmt};
 pub use sniff::is_svg;
 
 /// 交给 [`isolated`] 的活的名字。
@@ -213,7 +214,45 @@ fn failure(e: &SvgError) -> String {
             tr("元素太多或嵌套太深（上限 100 万个元素、1024 层）").into()
         }
         SvgError::InvalidSize => tr("画布的宽或高不是正数").into(),
-        SvgError::ParsingFailed(e) => tr_fmt!("解析失败：{e}", e = e),
+        SvgError::ParsingFailed(e) => tr_fmt!("解析失败：{e}", e = xml_failure(e)),
+    }
+}
+
+/// XML 解析失败的原因（行、列都从 1 数）：手写、手改的文件里常见的几种说清楚，其余的原话交给 [`reason::library`]。
+fn xml_failure(e: &XmlError) -> String {
+    let line = e.pos().row;
+    match e {
+        XmlError::UnexpectedEndOfStream | XmlError::UnclosedRootNode => {
+            reason::TOO_SHORT.tr().to_string()
+        }
+        XmlError::NoRootNode => tr("里面没有任何元素").into(),
+        XmlError::UnknownToken(at) => tr_fmt!(
+            "第 {line} 行第 {col} 列有读不懂的内容",
+            line = at.row,
+            col = at.col
+        ),
+        XmlError::UnexpectedCloseTag(expected, found, _) => tr_fmt!(
+            "第 {line} 行：标签没有对上（该关闭 {expected}，写的却是 {found}）",
+            line = line,
+            expected = expected,
+            found = found
+        ),
+        XmlError::UnknownNamespace(prefix, _) => tr_fmt!(
+            "第 {line} 行用了没有声明的命名空间前缀“{prefix}”",
+            line = line,
+            prefix = prefix
+        ),
+        XmlError::UnknownEntityReference(name, _) => tr_fmt!(
+            "第 {line} 行引用了没有定义的实体“{name}”",
+            line = line,
+            name = name
+        ),
+        XmlError::DuplicatedAttribute(name, _) => tr_fmt!(
+            "第 {line} 行的属性“{name}”写了不止一次",
+            line = line,
+            name = name
+        ),
+        other => reason::library(&other.to_string()),
     }
 }
 

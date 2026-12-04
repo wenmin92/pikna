@@ -219,7 +219,7 @@ fn the_ordinary_runner_does_not_collect_what_a_tool_says() {
 fn a_start_failure_is_recognized_whatever_the_language_it_was_said_in() {
     for lang in [Lang::Zh, Lang::En] {
         with_lang(lang, || {
-            let why = start_failure("lp", "No such file or directory");
+            let why = start_failure("lp", &io::Error::from(io::ErrorKind::NotFound));
             assert!(is_start_failure(&why), "{lang:?}：{why}");
             // 别的话不算：卡住、没成功、空话
             for other in [
@@ -234,11 +234,24 @@ fn a_start_failure_is_recognized_whatever_the_language_it_was_said_in() {
     // 话里的程序名不影响认：程序名只是接在固定的开头后面
     with_lang(Lang::En, || {
         assert_eq!(
-            start_failure("dbus-send", "gone"),
+            start_failure("dbus-send", &io::Error::other("gone")),
             "Can’t start dbus-send: gone"
         );
         assert!(is_start_failure("Can’t start anything at all"));
     });
+}
+
+#[test]
+fn why_a_program_would_not_start_is_said_in_the_interface_language() {
+    let missing = io::Error::from(io::ErrorKind::NotFound);
+    assert_eq!(
+        with_lang(Lang::Zh, || start_failure("lp", &missing)),
+        "无法启动 lp：找不到这个文件"
+    );
+    assert_eq!(
+        with_lang(Lang::En, || start_failure("lp", &missing)),
+        "Can’t start lp: File not found"
+    );
 }
 
 #[test]

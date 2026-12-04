@@ -17,7 +17,7 @@ use super::{decode_hint, jpeg_with_orientation, Decoded, Error, MAX_PIXELS};
 use crate::encode::{self, Format, Frame, Options};
 use crate::fuzz::{self, Plan, Sample};
 use crate::i18n::tests::has_cjk;
-use crate::i18n::{with_lang, Lang};
+use crate::i18n::{reason, with_lang, Lang};
 use crate::meta::testkit::{icc_profile, iptc_streams, photoshop_resources, xmp_packets};
 use crate::meta::Metadata;
 use crate::sheet::fuzz_tests::panel;
@@ -557,6 +557,35 @@ fn what_the_decoders_say_in_english_has_no_chinese_in_it() {
     let mut samples = bundled_samples();
     samples.extend(generated());
     fuzz::campaign_thinned(&samples, 25, &english_only);
+}
+
+/// 中文界面下，解码器说出的话里不许留着没换成人话的英文：认得的第三方原话（见 `i18n::reason`）不许再出现，
+/// 整句话也不许一个汉字都没有（认不出的原话前面总有一句中文的总说法）。
+fn chinese_with_no_english_left(sample: &Sample, data: &[u8]) -> Result<(), String> {
+    let ext = fuzz::extension(&sample.name);
+    let said = with_lang(Lang::Zh, || match decode_hint(data, ext.as_deref()) {
+        Ok(decoded) => decoded.note,
+        Err(Error::Failed(why)) => Some(why),
+        Err(Error::Unrecognized) => None,
+    });
+    let Some(text) = said else {
+        return Ok(());
+    };
+    if let Some(phrase) = reason::known_phrase_in(&text) {
+        return Err(format!("中文界面里还留着第三方的原话“{phrase}”：{text}"));
+    }
+    if !reason::has_han(&text) {
+        return Err(format!("中文界面里整句话都是英文：{text}"));
+    }
+    Ok(())
+}
+
+/// 同上，稀疏地变异一遍；与英文那条互为对照：一条查英文界面里没有汉字，一条查中文界面里没有漏网的英文。
+#[test]
+fn what_the_decoders_say_in_chinese_has_no_english_left_in_it() {
+    let mut samples = bundled_samples();
+    samples.extend(generated());
+    fuzz::campaign_thinned(&samples, 25, &chinese_with_no_english_left);
 }
 
 /// SVG 的词汇：XML 的记号、元素与属性、长度单位，还有容易让渲染库吃力的东西

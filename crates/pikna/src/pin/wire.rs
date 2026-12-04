@@ -14,7 +14,7 @@ use std::io::{self, Read, Write};
 use pikna_raster::Bitmap;
 
 use super::{Options, Pin};
-use crate::i18n::{tr, tr_fmt};
+use crate::i18n::{reason, tr, tr_fmt};
 
 const MAGIC: [u8; 8] = *b"PIKNAPIN";
 const VERSION: u8 = 1;
@@ -231,7 +231,7 @@ fn describe(e: &io::Error) -> String {
     if e.kind() == io::ErrorKind::UnexpectedEof {
         tr("提前结束了").to_string()
     } else {
-        e.to_string()
+        reason::io_error(e)
     }
 }
 

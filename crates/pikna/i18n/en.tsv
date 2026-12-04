@@ -2508,3 +2508,29 @@ pikna 遇到了内部错误，需要退出。\n\n{why}{hint}	pikna hit an intern
 这张图里没有这些信息，或是无损保存（那时一律原样保留）	This picture has none of them, or it is saved losslessly (then everything is kept).
 拍摄时间、相机、位置等信息（EXIF）；不勾就都不带，文件更小也更隐私	The date, camera and location stored in a picture (EXIF). Unticked, none of it is saved: smaller and more private.
 只做过旋转、翻转或改注释的图才有这一项：直接改压缩数据，画质一点不掉	Only after rotating, flipping or editing the caption: edits the compressed data, losing nothing.
+# 报错里的原因（i18n/reason.rs）：系统与第三方库的原话换成界面语言的一句话
+已经存在	Already exists
+磁盘空间不足	Not enough disk space
+这个位置是只读的	This location is read-only
+文件名不合法，或者太长	The file name is invalid or too long
+这是个文件夹，不是文件	This is a folder, not a file
+这不是文件夹	This is not a folder
+文件夹不是空的	The folder is not empty
+文件太大了	The file is too large
+文件不完整，数据提前结束了	The file is incomplete: its data ends too early
+数据不对，文件可能已损坏	The data is invalid; the file may be damaged
+等得太久，超时了	Timed out
+不支持这个操作	This operation is not supported
+压缩数据不完整	The compressed data is incomplete
+压缩数据已损坏	The compressed data is damaged
+数据校验没有通过，文件可能已损坏	The data check failed; the file may be damaged
+文件里有读不懂的部分，可能已损坏	The file has a part that can’t be read; it may be damaged
+缺少必要的数据块，文件可能已损坏	A required block of data is missing; the file may be damaged
+原始报错：{text}	{text}	库自己的英文原话（中文界面里标明是原文）；英文界面里原样显示
+文件已损坏，或者用了不支持的特性（原始报错：{text}）	The file is damaged, or uses a feature that isn’t supported (original error: {text})	解码器失败而又认不出原话时的总说法，原话（英文）放在括号里
+里面没有任何元素	The document has no elements
+第 {line} 行第 {col} 列有读不懂的内容	Unreadable content at line {line}, column {col}
+第 {line} 行：标签没有对上（该关闭 {expected}，写的却是 {found}）	Line {line}: the tags don’t match (it should close {expected}, but found {found})
+第 {line} 行用了没有声明的命名空间前缀“{prefix}”	Line {line} uses a namespace prefix “{prefix}” that isn’t declared
+第 {line} 行引用了没有定义的实体“{name}”	Line {line} refers to an entity “{name}” that isn’t defined
+第 {line} 行的属性“{name}”写了不止一次	Line {line}: the attribute “{name}” appears more than once

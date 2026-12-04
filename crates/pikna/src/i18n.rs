@@ -11,6 +11,9 @@
 //!   带格式的（`{:>3}`、`{x:?}`）不认：格式在参数里先做好，译文才不用管数字怎么排。
 //! - [`trn!`]`(n, "共 {count} 张", count = n)`：随数量变化的文字，译文写成“单数|复数”。
 //!
+//! 这两个宏的参数是 `io::Error` 的，显示出来的是界面语言的原因，不是系统的原话（见 [`reason`]）；
+//! 第三方库的报错原文要自己交给 [`reason::library`]。
+//!
 //! # 语言包
 //!
 //! `i18n/en.tsv`（原文 TAB 译文，每行一条，`\n` `\t` `\\` 转义；行首的 `#` 是注释，原文自己以 `#` 开头的
@@ -29,6 +32,7 @@
 //!
 //! 数字都是小端。哈希是 FNV-1a（32 位）；`build.rs` 遇到两条原文哈希相同就停下，所以查到的一定是对的那条。
 
+pub(crate) mod reason;
 mod system;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -526,9 +530,12 @@ macro_rules! tr_fmt {
             $crate::i18n::placeholders_ok($fmt, &[$(stringify!($name)),+]),
             "tr_fmt!：占位符与参数对不上"
         );
+        // 参数是 `io::Error` 的，显示出来的是界面语言的原因（见 `reason::Arg`）；别的原样
+        #[allow(unused_imports)]
+        use $crate::i18n::reason::{ViaDisplay as _, ViaIo as _};
         $crate::i18n::subst(
             $crate::i18n::tr($fmt),
-            &[$((stringify!($name), &$val as &dyn ::std::fmt::Display)),+],
+            &[$((stringify!($name), (&$crate::i18n::reason::Arg(&$val)).shown())),+],
         )
     }};
     ($fmt:literal, $($val:expr),+ $(,)?) => {{
@@ -536,9 +543,11 @@ macro_rules! tr_fmt {
             $crate::i18n::placeholders_ok($fmt, &[$({ let _ = stringify!($val); "" }),+]),
             "tr_fmt!：占位符与参数对不上"
         );
+        #[allow(unused_imports)]
+        use $crate::i18n::reason::{ViaDisplay as _, ViaIo as _};
         $crate::i18n::subst(
             $crate::i18n::tr($fmt),
-            &[$(("", &$val as &dyn ::std::fmt::Display)),+],
+            &[$(("", (&$crate::i18n::reason::Arg(&$val)).shown())),+],
         )
     }};
 }
@@ -552,9 +561,11 @@ macro_rules! trn {
             $crate::i18n::placeholders_ok($fmt, &[$(stringify!($name)),+]),
             "trn!：占位符与参数对不上"
         );
+        #[allow(unused_imports)]
+        use $crate::i18n::reason::{ViaDisplay as _, ViaIo as _};
         $crate::i18n::subst(
             $crate::i18n::tr_plural($fmt, ($n) as u64),
-            &[$((stringify!($name), &$val as &dyn ::std::fmt::Display)),+],
+            &[$((stringify!($name), (&$crate::i18n::reason::Arg(&$val)).shown())),+],
         )
     }};
 }

@@ -48,6 +48,9 @@ const PATH_NOT_FOUND: HRESULT = HRESULT(0x8007_0003_u32 as i32);
 const ACCESS_DENIED: HRESULT = HRESULT(0x8007_0005_u32 as i32);
 /// MF_E_TOPO_CODEC_NOT_FOUND：HEIF 容器认得，但里面的 HEVC / AV1 视频编码没有解码器。
 const NO_VIDEO_CODEC: HRESULT = HRESULT(0xC00D_5212_u32 as i32);
+/// MF_E_INVALID_FILE_FORMAT：被截断、改坏的 HEIC / AVIF 在 Media Foundation 里是这个错误
+/// （系统的描述是“The file does not conform to the relevant file format specification”）。
+const INVALID_FILE_FORMAT: HRESULT = HRESULT(0xC00D_36BE_u32 as i32);
 
 /// 解码的输入：磁盘上的文件，或已经在内存里的数据（压缩包里的条目）。
 enum Input<'a> {
@@ -256,7 +259,8 @@ fn describe(code: HRESULT, ext: Option<&str>, detail: &str) -> String {
         | WINCODEC_ERR_BADHEADER
         | WINCODEC_ERR_BADSTREAMDATA
         | WINCODEC_ERR_FRAMEMISSING
-        | WINCODEC_ERR_STREAMREAD => tr("文件已损坏或不完整").into(),
+        | WINCODEC_ERR_STREAMREAD
+        | INVALID_FILE_FORMAT => tr("文件已损坏或不完整").into(),
         // 容器解码器接手了这个文件却起不来：常见于被截断的 CR3 等 ISO 容器
         WINCODEC_ERR_COMPONENTINITIALIZEFAILURE => {
             tr("系统解码器无法打开该文件（文件可能已损坏）").into()
@@ -530,6 +534,8 @@ mod tests {
             "系统缺少解码该图像所需的组件"
         );
         assert_eq!(d(WINCODEC_ERR_BADHEADER, None), "文件已损坏或不完整");
+        // 被改坏的 HEIC / AVIF：系统只肯用英文说“文件不符合格式规范”，这里说成同一句人话
+        assert_eq!(d(INVALID_FILE_FORMAT, None), "文件已损坏或不完整");
         assert!(d(WINCODEC_ERR_COMPONENTINITIALIZEFAILURE, None).contains("已损坏"));
         assert_eq!(d(ACCESS_DENIED, None), "没有权限读取文件");
         // 认不出的错误码保留系统描述与十六进制码

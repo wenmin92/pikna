@@ -23,7 +23,7 @@ use pikna_raster::Bitmap;
 use super::{bad, describe_extent, flip, Flip, MAX_IMAGE_BYTES};
 use crate::codec::zstd::Frames;
 use crate::codec::{check_size, Decoded, Error};
-use crate::i18n::{clause_sep, tr, tr_fmt};
+use crate::i18n::{clause_sep, reason, tr, tr_fmt};
 use crate::memory;
 
 /// 描述符里的颜色模型是 Basis Universal 的：ETC1S（163）、UASTC LDR（166）、两种 HDR（167、168），
@@ -147,7 +147,7 @@ fn inflate(compression: Compression, stored: &[u8], want: usize) -> Result<Vec<u
         Compression::Zstd => Frames::new(stored).take(limit).read_to_end(&mut out),
         Compression::Zlib => ZlibDecoder::new(stored).take(limit).read_to_end(&mut out),
     };
-    read.map_err(|e| e.to_string())?;
+    read.map_err(|e| reason::io_error(&e))?;
     if out.len() < want {
         return Err(tr("数据比声明的短").into());
     }

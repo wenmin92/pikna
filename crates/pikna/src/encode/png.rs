@@ -11,7 +11,7 @@ use png::text_metadata::{ITXtChunk, TEXtChunk, ZTXtChunk};
 use png::{BitDepth, ColorType, Compression, Encoder, EncodingError, Info};
 
 use super::{palette, Options};
-use crate::i18n::{n_, Msg};
+use crate::i18n::{n_, reason, Msg};
 use crate::meta::{Model, PNG_COMMENT};
 
 /// PNG 的压缩力度：越狠越慢、文件越小；画面一个像素也不变。
@@ -72,7 +72,7 @@ impl PngLevel {
 }
 
 pub fn encode(bmp: &Bitmap, opts: &Options) -> Result<Vec<u8>, String> {
-    write(bmp, opts).map_err(|e| format!("PNG: {e}"))
+    write(bmp, opts).map_err(|e| format!("PNG: {}", reason::library(&e.to_string())))
 }
 
 /// 索引色下标每像素 `bits` 位，对应 PNG 头里的位深。

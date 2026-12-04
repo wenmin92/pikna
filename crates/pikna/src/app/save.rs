@@ -17,7 +17,7 @@ use crate::config::ExportPrefs;
 use crate::encode::{self, Encoded, Format, Options, Written};
 use crate::folder::FileList;
 use crate::guard;
-use crate::i18n::{tr, tr_fmt};
+use crate::i18n::{reason, tr, tr_fmt};
 use crate::jobs::Finished;
 use crate::picture::Picture;
 use crate::platform::{trash, Answer, FileFilter, Request};
@@ -74,7 +74,7 @@ fn save_picture(
     before_replace: impl FnOnce(&Path) -> io::Result<()>,
 ) -> Result<Written, String> {
     let Encoded { bytes, cut, .. } = encode::encode_picture(pic, frame, format, opts)?;
-    encode::write_file_with(path, &bytes, before_replace).map_err(|e| e.to_string())?;
+    encode::write_file_with(path, &bytes, before_replace).map_err(|e| reason::io_error(&e))?;
     // 只有装得下注释的格式才有；明说了要写的与这张图原来带的不同，才算改过
     let commented = format.keeps_comment()
         && opts

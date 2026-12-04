@@ -117,7 +117,7 @@ pub use tile::{Tile, Vector};
 /// 单张图像像素数上限，防止损坏文件申请超大内存（约 2.7 亿像素）。
 pub(crate) const MAX_PIXELS: usize = 1 << 28;
 
-use crate::i18n::{tr, tr_fmt};
+use crate::i18n::{reason, tr, tr_fmt};
 /// 本进程是不是被主进程拉起来替它做一件有风险的活（见 [`isolated`]）：是就做完，返回退出码；
 /// 不是返回 `None`，照常启动。
 #[cfg(feature = "isolated")]
@@ -220,14 +220,14 @@ impl Error {
     }
 }
 
-/// `map_err(fail("PNG"))`：给底层错误加上格式名。
+/// `map_err(fail("PNG"))`：给底层错误加上格式名。底层库的原话是英文的，先换成界面语言（见 [`reason::decoder`]）。
 pub(crate) fn fail<E: fmt::Display>(format: &'static str) -> impl FnOnce(E) -> Error {
-    move |e| Error::Failed(format!("{format}: {e}"))
+    move |e| Error::Failed(format!("{format}: {}", reason::decoder(&e.to_string())))
 }
 
 /// 同 [`fail`]，用于只实现了 `Debug` 的错误类型。
 pub(crate) fn fail_debug<E: fmt::Debug>(format: &'static str) -> impl FnOnce(E) -> Error {
-    move |e| Error::Failed(format!("{format}: {e:?}"))
+    move |e| Error::Failed(format!("{format}: {}", reason::decoder(&format!("{e:?}"))))
 }
 
 /// 校验尺寸，避免申请超大内存：超过 [`MAX_PIXELS`] 不收；没超，但眼下的可用内存装不下的也不收

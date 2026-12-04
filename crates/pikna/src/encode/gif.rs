@@ -9,7 +9,7 @@ use gif::{DisposalMethod, Encoder, EncodingError, Extension, Frame as GifFrame, 
 use pikna_raster::Bitmap;
 
 use super::{palette, Frame, Options};
-use crate::i18n::{tr, tr_fmt};
+use crate::i18n::{reason, tr, tr_fmt};
 
 /// GIF 单边最大像素数。
 const MAX_EDGE: usize = u16::MAX as usize;
@@ -27,7 +27,8 @@ pub fn encode(frames: &[Frame<'_>], opts: &Options) -> Result<Vec<u8>, String> {
     if frames.iter().any(|f| (f.bmp.w, f.bmp.h) != (w, h)) {
         return Err(tr("GIF: 各帧尺寸不一致").into());
     }
-    write(frames, opts, (w as u16, h as u16)).map_err(|e| format!("GIF: {e}"))
+    write(frames, opts, (w as u16, h as u16))
+        .map_err(|e| format!("GIF: {}", reason::library(&e.to_string())))
 }
 
 fn write(frames: &[Frame<'_>], opts: &Options, size: (u16, u16)) -> Result<Vec<u8>, EncodingError> {
