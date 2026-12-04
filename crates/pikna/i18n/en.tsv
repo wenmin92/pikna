@@ -2506,7 +2506,7 @@ pikna 遇到了内部错误，需要退出。\n\n{why}{hint}	pikna hit an intern
 先勾选“缩小大图”	Check “Shrink large images” first.
 比“最长边”更大的图按比例缩小；本来就小的不动，从不放大	Pictures larger than “Longest side” are scaled down in proportion; smaller ones are left alone, never enlarged.
 这张图里没有这些信息，或是无损保存（那时一律原样保留）	This picture has none of them, or it is saved losslessly (then everything is kept).
-拍摄时间、相机、位置等信息（EXIF）；不勾就都不带，文件更小也更隐私	The date, camera and location stored in a picture (EXIF). Unchecked, none of it is saved: smaller and more private.
+拍摄时间、相机、位置等信息（EXIF）；不勾就都不带，文件更小也更隐私	Date taken, camera and location (EXIF). Unchecked, none of it is saved: smaller and more private.
 只做过旋转、翻转或改注释的图才有这一项：直接改压缩数据，画质一点不掉	Only after rotating, flipping or editing the caption: edits the compressed data, losing nothing.
 # 报错里的原因（i18n/reason.rs）：系统与第三方库的原话换成界面语言的一句话
 已经存在	Already exists
