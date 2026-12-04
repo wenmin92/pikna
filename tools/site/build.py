@@ -767,6 +767,13 @@ def doc_page_html(site: Site, page: Page) -> str:
 IMG = "../assets/images/"
 
 
+def landing_image(lang: str, name: str) -> str:
+    """首页上的截图。非中文页优先用 docs/images/<语言>/ 里同名的那张（界面是那种语言的），没有就用通用的。"""
+    if lang != "zh" and (ROOT / "docs" / "images" / lang / name).is_file():
+        return f"{IMG}{lang}/{name}"
+    return f"{IMG}{name}"
+
+
 def landing_text(lang: str) -> dict:
     if lang == "zh":
         return {
@@ -900,7 +907,7 @@ def landing_html(site: Site, lang: str) -> str:
         for h, p, href, label in t["why"]
     )
     tour = "".join(
-        f'<div class="row"><div class="pic"><img src="{IMG}{esc(img)}" alt="{esc(h)}" loading="lazy"></div>'
+        f'<div class="row"><div class="pic"><img src="{esc(landing_image(lang, img))}" alt="{esc(h)}" loading="lazy"></div>'
         f"<div><h3>{esc(h)}</h3><p>{esc(p)}</p>{to(href, label)}</div></div>"
         for img, h, p, href, label in t["tour"]
     )
@@ -1041,9 +1048,12 @@ def write_site(site: Site, out: Path) -> None:
     for name in ("site.css", "site.js"):
         shutil.copy2(ASSETS / name, out / "assets" / name)
     shutil.copy2(ROOT / "docs" / "images" / "logo.svg", out / "assets" / "logo.svg")
-    for image in (ROOT / "docs" / "images").iterdir():
+    images = ROOT / "docs" / "images"
+    for image in sorted(images.rglob("*")):  # 含 en/：英文界面的截图在子文件夹里
         if image.suffix.lower() in (".jpg", ".jpeg", ".png", ".gif", ".webp"):
-            shutil.copy2(image, out / "assets" / "images" / image.name)
+            target = out / "assets" / "images" / image.relative_to(images)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(image, target)
     for lang in LANGS:
         (out / lang).mkdir()
         (out / lang / "index.html").write_text(landing_html(site, lang), encoding="utf-8")
@@ -1148,6 +1158,10 @@ def selftest() -> int:
     check("别的文档", resolve(site, "install.md#mac", src, page_a), "install.html#mac")
     check("外链", resolve(site, "https://example.com/x", src, page_a), "https://example.com/x")
     check("图片", resolve(site, "images/viewer.jpg", src, page_a), "../assets/images/viewer.jpg")
+    check("英文截图在子文件夹里", resolve(site, "images/en/guide.jpg", src, page_a), "../assets/images/en/guide.jpg")
+    check("首页的英文截图", landing_image("en", "guide.jpg"), f"{IMG}en/guide.jpg")
+    check("首页没有英文版的截图就用通用的", landing_image("en", "viewer.jpg"), f"{IMG}viewer.jpg")
+    check("中文首页不找子文件夹", landing_image("zh", "guide.jpg"), f"{IMG}guide.jpg")
     check("首页", resolve(site, "../README.md", src, page_a), "index.html")
     check("源码文件", resolve(site, "../LICENSE", src, page_a), f"{REPO_URL}/blob/{BRANCH}/LICENSE")
     check("没有的锚点会记错误", (resolve(site, "#nope", src, page_a), len(site.errors)), ("#nope", 1))

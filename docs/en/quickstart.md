@@ -49,11 +49,11 @@ When a folder holds many pictures and paging through them is too slow, or you wa
 
 - **Thumbnail strip**: press `Shift+T` and a row of thumbnails appears along the bottom of the window. The one you are looking at has a bright frame; click any thumbnail to go there, and scroll the wheel over the strip to page. The strip does not cover the picture: the window is the picture plus the strip, so the picture stays where it is on the screen when you turn the strip on or off.
 
-  ![The thumbnail strip: a row of thumbnails under the picture, with the one being viewed in a bright frame](../images/strip.jpg)
+  ![The thumbnail strip: a row of thumbnails under the picture, with the one being viewed in a bright frame](../images/en/strip.jpg)
 
 - **Gallery**: press `Shift+G` and the whole window becomes a wall of thumbnails, each with its file name below it. The bottom bar shows the selected picture’s name, pixel size, file size and modified time, and its position in the list. The arrow keys move the selected cell, `Enter` or a click opens it, and `Esc` goes back to viewing. Hold `Ctrl` (`Cmd` on macOS) and scroll the wheel, or press `+` `-`, to make the thumbnails larger or smaller.
 
-![The gallery: the whole window is a wall of thumbnails, the selected cell has a bright frame, and the bottom bar shows its name, pixel size, file size, modified time and position](../images/gallery.jpg)
+![The gallery: the whole window is a wall of thumbnails, the selected cell has a bright frame, and the bottom bar shows its name, pixel size, file size, modified time and position](../images/en/gallery.jpg)
 
 If you already know the name and only want to go to one picture, press `G`, type a few letters of the name to filter, and press `Enter` to jump there; `#12` jumps straight to the 12th picture.
 
@@ -65,17 +65,17 @@ Press `F1` (or `?`) and a list floats up at the top-left of the picture: the mou
 
 The first time you start with a picture, it pops up once by itself. Close it with `Esc` or by pressing `F1` again.
 
-![The controls page: all mouse actions and shortcuts, listed at the top-left](../images/guide.jpg)
+![The controls page: all mouse actions and shortcuts, listed at the top-left](../images/en/guide.jpg)
 
 If you know what you want to do but cannot remember the key, or which menu it is in: press `Ctrl+Shift+P` to open the command palette (`Cmd+Shift+P` on macOS), type a few letters, such as “rotate”, “save” or “crop”, and the list shrinks to the commands that match; press `Enter` to run one. Each row shows its shortcut on the right, so after a few uses you will not need the palette any more. For more, see the [usage reference: viewing (Chinese)](../usage.md#2-看图).
 
-![The command palette: typing rot leaves three rotate commands, each with its shortcut on the right](../images/palette.jpg)
+![The command palette: typing rot leaves three rotate commands, each with its shortcut on the right](../images/en/palette.jpg)
 
 ## 5. See the details
 
 Press `E` to open the details panel: the file, the color histogram, camera and shooting parameters, the color profile, and any text embedded in the file. Press `I` to keep the file name, position in the list, format, size and zoom level on show at the bottom-left of the window.
 
-![The details panel: file, histogram, camera and shooting parameters](../images/info.jpg)
+![The details panel: file, histogram, camera and shooting parameters](../images/en/info.jpg)
 
 To find out what color a point in the picture is, press `K` to pick a color. Wherever the pointer goes, the info bar shows that point’s position and color, in five notations (hexadecimal, RGB, HSL, HSV and CMYK). Click once to copy it to the clipboard; which notation gets copied is chosen in the settings. Press `X` to see only one of the red, green and blue channels (press it again to return to color), which makes noise, color casts and blown highlights easy to spot.
 
@@ -99,11 +99,11 @@ Every tool with parameters looks the same: a panel pops up, the picture previews
 
 If you would rather not hunt for commands in the right-click menu, press `Tab` to enter the **edit view**. A toolbar for editing appears at the top (Undo, Redo, Compare, Rotate, Crop, Resize, Canvas, Color, Filters, Save as), and a status bar appears at the bottom (whether anything has changed, and how many steps can be undone). The parameter panels are pinned in a column on the right. None of them covers the picture, and the picture does not move on the screen when you go in and out.
 
-![The edit view: the toolbar for editing at the top, a column of parameter panels on the right, and the status bar at the bottom](../images/edit-view.jpg)
+![The edit view: the toolbar for editing at the top, a column of parameter panels on the right, and the status bar at the bottom](../images/en/edit-view.jpg)
 
 After a picture has been changed, press `D` to cycle through the edited picture, the original, a left/right split (the original on the left, the edited one on the right, with a middle line you can drag) and the difference (a point-by-point subtraction, so anything that differs shows up at once). Press `Tab` or `Esc` again to go back to viewing.
 
-![Split compare: the original on the left, the black-and-white version on the right, and “Compare: split” on the right of the status bar](../images/edit-compare.jpg)
+![Split compare: the original on the left, the black-and-white version on the right, and “Compare: split” on the right of the status bar](../images/en/edit-compare.jpg)
 
 You can compare even without editing: on one picture, press `Shift+D` to make it the **compare reference**, page to another picture and press `D` to compare against it. The reference stays while you page. (“Image → Compare reference” in the right-click menu can also pick a file to compare with directly, or clear the reference.) For more, see the [usage reference: compare reference and difference (Chinese)](../usage.md#对比参照与差异shiftd).
 
@@ -113,7 +113,7 @@ For more, see the usage reference on [editing (Chinese)](../usage.md#4-编辑) a
 
 Press `T` to convert all the pictures in the current folder to another format. The output format, the quality, whether to shrink large pictures, whether to keep EXIF, what to do when a name already exists, and where to put the output are all chosen in the panel. It runs in the background and you can cancel at any time.
 
-![The batch convert panel](../images/convert.jpg)
+![The batch convert panel](../images/en/convert.jpg)
 
 The same ability is on the command line:
 
@@ -138,7 +138,7 @@ For more, see the usage reference on [recognizing text (Chinese)](../usage.md#�
 
 Press `Ctrl+,` (or choose “Settings…” in the right-click menu) to open the settings window. It is a separate window: you can drag it outside the main window and resize it. The navigation tree on the left has three pages, General, Shortcuts and External tools (and on Windows also “Default app”); under General and Shortcuts, the settings are divided into groups by purpose, and clicking a group shows only that group. The search box at the top covers the whole window: type a few letters and names, descriptions, current values and bound keys are all searched, and every node in the tree shows on its right how many items matched. On the Shortcuts page, select a command, click “Capture”, and press the key you want to bind.
 
-![The Shortcuts page of the settings window: ctrl typed in the search box, and every page and group in the navigation tree shows how many items matched](../images/settings.jpg)
+![The Shortcuts page of the settings window: ctrl typed in the search box, and every page and group in the navigation tree shows how many items matched](../images/en/settings.jpg)
 
 There are three ways to change settings, and they all edit the same configuration file: clicking in the settings window, the command line `pikna config set …`, or editing the file in a text editor. Every key, every mouse action and the wheel can be rebound.
 
