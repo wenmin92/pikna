@@ -1,0 +1,87 @@
+# 术语表：同一个概念，界面（语言包 en.tsv）、命令行帮助与英文文档里用同一个说法。
+# 检查的代码在 glossary.py，由 `python tools/i18n/migrate.py check`（CI 每次推送都跑）一起查；
+# 只查这一项：`python tools/i18n/migrate.py glossary`。
+#
+# 四列，用制表符隔开（后面的列没有内容就可以不写）：
+#   中文  术语对应的中文；没有中文词的规则（拼写之类）留空。一个中文词只占一行
+#   英文  首选写法；几种都行的用 | 隔开（单复数之类）。留空 = 不查标签
+#         标签 = 语言包里原文恰好是这个中文（或后面加“…”）的条目：菜单项、按钮、命令名、设置名，
+#         用户一眼看到的那种。译文必须是这里的写法之一（不分大小写，不看结尾的省略号）；长句子可以意译，不查
+#   避免  不许出现的写法，正则（Python 的 re）：区分大小写，要忽略就写成 (?i:…)；不自动加单词边界，要就自己写 \b
+#         范围：语言包的全部译文；英文文档的正文（去掉代码块与行内代码，命令、键名、示例不归它管）
+#   说明  给维护者看的，不参与检查
+#
+# 什么时候加一行：同一个概念出现了第二种说法，或者翻译时得拿主意的词。别把整本词典搬进来。
+# 英文文档里还有汉字（多半是指向中文页的链接）的文件登记在 glossary.py 的 HAN_PENDING 里。
+
+# ── 浏览 ──
+画廊	Gallery	(?i:photo wall|album view|grid view)	Shift+G、--gallery；命令行帮助里的 thumbnail wall 是对它的描述，可以留
+缩略图条	Thumbnail strip	(?i:film ?strip|thumbnail bar)	
+文件列表	File list	(?i:file browser|file panel)	“文件管理器”（file manager）说的是系统的资源管理器、访达，另一回事
+命令面板	Command palette	(?i:command bar|command launcher|command menu)	
+信息条	Info bar	(?i:information bar|status line)	窗口底部常驻的那一条；编辑视图里的“状态栏”是另一回事（status bar）
+详细信息	Details		详细信息面板；“文件属性”是系统的属性窗口（Properties）
+导航小窗	navigator	(?i:mini-?map|overview window|navigation window)	图比窗口大时弹出的那个小窗
+取色	Pick color	(?i:eyedropper|pipette)	
+颜色通道	Color channel		
+对比	Compare		
+对比参照	Compare reference	(?i:comparison reference)	
+幻灯片	Slideshow	(?i:slide[- ]show)	
+全屏	Fullscreen	(?i:full[- ]screen)	一个词，界面与文档都是
+窗口置顶	Always on top	(?i:topmost|keep on top)	
+编辑视图	Edit view	(?i:edit(?:ing)? mode|editing view|edit screen)	按 Tab 进去的编辑界面；mode 留给取色、对比这类“模式”
+
+# ── 编辑 ──
+裁剪	Crop		
+缩放图像	Resize image		“缩放”单独成词时：编辑里是 Resize，视图里是 Zoom（缩放到）
+扩展画布	Expand canvas	(?i:extend(?:ed|ing)? (?:the )?canvas|canvas extended)	与命令行的 --expand、状态“Canvas expanded”一致
+色彩校正	Color correction		
+色阶	Levels		
+明暗域	Shadows and highlights		
+色彩平衡	Color balance		
+颜色滤镜	Color filter		
+替换颜色	Replace color		
+降噪	Denoise		
+马赛克	Mosaic		命令行的开关叫 --pixelate（保留）；描述里用 pixelate 这个动词也行
+色调分离	Posterize		
+柔焦	Soft focus		
+油画	Oil paint		
+扩散	Diffuse		
+反色	Invert		
+浮雕	Emboss		
+提取边缘	Find edges		
+均衡化	Equalize		
+任意角度旋转	Rotate by angle		
+透视校正	Perspective correction		
+撤销	Undo		
+重做	Redo		
+
+# ── 文件与功能 ──
+另存为	Save as		
+覆盖保存	Overwrite file		
+批量转换	Batch convert	(?i:bulk (?:convert\w*|conversion))	
+批量重命名	Batch rename	(?i:bulk renam\w+|mass renam\w+)	
+重命名	Rename		
+识别文字	Recognize text	(?i:extract(?:ing)? text|text extraction)	命令；功能名与设置分组叫“Text recognition”（文字识别）
+文字识别	Text recognition		
+贴图	Pin image	(?i:stickers?|floating (?:image|picture|window))	把图钉在屏幕最上层的功能；DDS、KTX 等文件格式里的“贴图”是 3D 纹理，译 texture，别混
+外部工具	External tools	(?i:third-party tools|external programs)	
+默认程序	Default app	(?i:default (?:program|application)s?)	设置里的“默认程序”页、系统的“默认应用”：统一说 default app
+默认看图软件	Default viewer		
+压缩包	Archives|Archive	(?i:compressed (?:files|packages|folders)\b|zip packages?)	“compressed file size”这种说大小的不算
+漫画压缩包	Comic book archive		
+回收站	Recycle Bin	(?:[Rr]ecycle bin|trash can)	Windows 的叫法，当专名写；macOS 是 Trash（废纸篓）
+废纸篓	Trash		
+壁纸	wallpaper	(?i:desktop (?:background|picture))	
+剪贴板	Clipboard|clipboard		
+
+# ── 设置与界面 ──
+设置	Settings		不叫 Preferences（那是 macOS 老版本系统设置的叫法，InDesign 里也有，别混）
+快捷键	Shortcuts		说的是 Pikna 自己的快捷键；别的程序占着的系统级热键，英文就叫 hotkey
+界面语言	Interface language		“系统的显示语言”（display language）说的是系统，另一回事
+文件夹	Folder|folder	(?i:(?:create|choose|select|open|pick) (?:a |the )?director(?:y|ies)\b)	界面里一律说 folder；directory 只用在技术语境（PATH 里的目录、ZIP 的目录）
+拍摄日期	Date taken	(?i:shoot(?:ing)? date|capture date|date shot)	
+
+# ── 美式拼写与撇号 ──
+		(?i:\b(?:colour|grey|behaviour|favourit|centre|organis|recognis|licence|neighbour|defence|artefact|programme|optimis|minimis|maximis|normalis|initialis|serialis|customis|summaris|utilis|synchronis|rasteris|vectoris)\w*|\banalys(?:e|ed|ing)\b|\b(?:cancell|travell|labell|modell)(?:ed|er|ers|ing)\b|\b(?:whilst|amongst|learnt|judgement)\b)	英文版用美式拼写
+		(?<=[A-Za-z])'(?=[a-z])	英文正文里的撇号写弯的 ’（语言包与文档都是）；代码块与行内代码里的不管

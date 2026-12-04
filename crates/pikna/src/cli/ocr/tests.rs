@@ -523,7 +523,7 @@ fn in_english_what_goes_wrong_is_said_in_english() {
         )
     });
     assert_eq!(code, 1);
-    assert_eq!(String::from_utf8(err).unwrap(), "pikna: cancelled\n");
+    assert_eq!(String::from_utf8(err).unwrap(), "pikna: canceled\n");
 
     // 已有的输出文件不覆盖
     let dir = scratch("file-en");

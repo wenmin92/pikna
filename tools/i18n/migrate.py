@@ -8,6 +8,9 @@
   apply    把字面量包上 tr() / n_() / tr_fmt!()，补上 use；改完请 cargo fmt
   check    还有没包上的汉字字面量吗？包上的都有译文吗？语言包里有没有没人用的条目？
            CI 用它守门：新写的中文提示语不包上 tr()、没有英文译文，就过不了
+           另外跟着查术语表（tools/i18n/glossary.tsv，细节见 glossary.py）：英文译文与英文文档里的用词、
+           拼写，以及英文文档里残留的汉字
+  glossary 只查术语表那一项（快）
 
 用法：
   python tools/i18n/migrate.py scan    [路径…]
@@ -15,6 +18,7 @@
   python tools/i18n/migrate.py fill    todo.tsv answers.txt [--tsv crates/pikna/i18n/en.tsv]
   python tools/i18n/migrate.py apply   文件.rs… [--dry-run]
   python tools/i18n/migrate.py check   [路径…] [--list 清单.txt] [--tsv crates/pikna/i18n/en.tsv]
+  python tools/i18n/migrate.py glossary [--tsv crates/pikna/i18n/en.tsv]
   python tools/i18n/migrate.py selftest
 
 `check --list` 的清单是一行一个路径（文件或目录），`#` 开头的是注释：迁移还没做完的这段时间，只检查已经
@@ -52,6 +56,8 @@ import tempfile
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
+
+import glossary
 
 sys.stdout.reconfigure(encoding="utf-8")
 sys.stderr.reconfigure(encoding="utf-8")
@@ -764,11 +770,11 @@ def unesc(text: str) -> str:
     return "".join(out)
 
 
-def read_tsv(path: Path) -> dict:
-    """原文 → 译文（译文是空的不算）。"""
-    entries = {}
+def read_tsv_rows(path: Path) -> list:
+    """（行号, 原文, 译文）；译文是空的也列出来。"""
+    rows = []
     if not path.exists():
-        return entries
+        return rows
     for number, line in enumerate(path.read_bytes().decode("utf-8").splitlines(), 1):
         if not line or line.startswith("#"):
             continue
@@ -778,9 +784,13 @@ def read_tsv(path: Path) -> dict:
             value = unesc(cols[1]) if len(cols) > 1 else ""
         except ValueError as why:
             raise SystemExit(f"{path}:{number}：{why}")
-        if value:
-            entries[key] = value
-    return entries
+        rows.append((number, key, value))
+    return rows
+
+
+def read_tsv(path: Path) -> dict:
+    """原文 → 译文（译文是空的不算）。"""
+    return {key: value for _, key, value in read_tsv_rows(path) if value}
 
 
 def fnv1a(text: str) -> int:
@@ -1436,11 +1446,31 @@ def cmd_check(args):
         problems += 1
         print(f"没人用：{key[:40]!r}")
     unused = f"没人用 {len(stale)}" if whole else "没人用的条目这次不查（只查了部分路径）"
+    # 术语表查的是译文与英文文档，跟查了哪些 Rust 文件无关；但只查部分路径时是局部的活，不去凑热闹
+    words = ""
+    if whole:
+        found = glossary_problems(args.tsv)
+        for line in found:
+            problems += 1
+            print(line)
+        words = f"，术语 {len(found)}"
     print(
         f"\n语言包 {len(have)} 条；这次查到用了 {len(used)} 条；"
-        f"没包上 {len(unwrapped)}，缺译文 {len(missing)}，{unused}"
+        f"没包上 {len(unwrapped)}，缺译文 {len(missing)}，{unused}{words}"
     )
     return 1 if problems else 0
+
+
+def glossary_problems(tsv: str) -> list:
+    return glossary.check_repo(read_tsv_rows(Path(tsv)), Path(tsv).as_posix())
+
+
+def cmd_glossary(args):
+    found = glossary_problems(args.tsv)
+    for line in found:
+        print(line)
+    print(f"\n术语表 {len(glossary.load())} 条；问题 {len(found)} 处")
+    return 1 if found else 0
 
 
 # ───────────────────────── 自测 ─────────────────────────
@@ -1676,6 +1706,13 @@ def selftest() -> int:
     # 没人用的条目：查整个 crates 时才算（只查一部分文件时，条目可能是别处在用）
     assert unused_entries({"甲": "a", "乙": "b"}, {"甲"}, True) == ["乙"]
     assert unused_entries({"甲": "a", "乙": "b"}, {"甲"}, False) == []
+    # 语言包按行读：行号对得上（术语表的报错要指到行）；空译文也列出来，read_tsv 才把它们滤掉
+    with tempfile.TemporaryDirectory() as tmp:
+        pack = Path(tmp) / "en.tsv"
+        pack.write_bytes("# 注释\n\n甲\tA\n乙\t\n\\#丙\tC\\nD\n".encode("utf-8"))
+        assert read_tsv_rows(pack) == [(3, "甲", "A"), (4, "乙", ""), (5, "#丙", "C\nD")], read_tsv_rows(pack)
+        assert read_tsv(pack) == {"甲": "A", "#丙": "C\nD"}
+    glossary.selftest()
     print("自测通过")
     return 0
 
@@ -1706,6 +1743,9 @@ def main() -> int:
     p.add_argument("--list", help="清单文件：一行一个要检查的路径（# 开头的是注释）")
     p.add_argument("--tsv", default="crates/pikna/i18n/en.tsv")
     p.set_defaults(fn=cmd_check)
+    p = sub.add_parser("glossary")
+    p.add_argument("--tsv", default="crates/pikna/i18n/en.tsv")
+    p.set_defaults(fn=cmd_glossary)
     p = sub.add_parser("selftest")
     p.set_defaults(fn=lambda args: selftest())
     args = ap.parse_args()

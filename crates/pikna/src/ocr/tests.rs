@@ -54,7 +54,7 @@ fn errors_say_what_happened() {
 #[test]
 fn the_reasons_are_given_in_english_when_asked_to() {
     with_lang(Lang::En, || {
-        assert_eq!(Error::Cancelled.to_string(), "Cancelled");
+        assert_eq!(Error::Cancelled.to_string(), "Canceled");
         let never = AtomicBool::new(false);
 
         // 空图

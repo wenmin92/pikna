@@ -122,7 +122,7 @@ The original approach: after registering, one more step is left, which you do yo
 
 **macOS**: default apps are managed by the Finder, and Pikna cannot choose for you. Use the app bundle (the bare executable is not in the Finder’s “Open With” list), then follow [Apple’s instructions](https://support.apple.com/guide/mac-help/choose-an-app-to-open-a-file-on-mac-mh35597/mac): in the Finder, select a picture, press `⌘I` (File → Get Info), set “Open with” to Pikna, and click “Change All…”; from then on, files of that type open in Pikna. Do the same for the other formats. `pikna register` and “More → Set as default viewer” in the right-click menu only describe these steps. Every readable format is declared in the app bundle, but with the rank of “alternate”, so installing it does not push out the previous default such as Preview. Nobody has walked this path on a real desktop; see [Known limitations → Default app and the app bundle (macOS) (Chinese)](../limitations.md#默认程序与应用包macos).
 
-The “Default apps” list only offers picture formats. PDF, Illustrator and EPS, and the project files of design software have default programs of their own and are not listed there, so that their default is not replaced by Pikna by mistake; those formats still show Pikna under “Open with”. For more, see the [usage reference (Chinese)](../usage.md#11-登记为默认看图软件).
+The “Default apps” list only offers picture formats. PDF, Illustrator and EPS, and the project files of design software have default apps of their own and are not listed there, so that their default is not replaced by Pikna by mistake; those formats still show Pikna under “Open with”. For more, see the [usage reference (Chinese)](../usage.md#11-登记为默认看图软件).
 
 ## Check that it works
 

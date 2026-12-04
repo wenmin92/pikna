@@ -117,7 +117,7 @@ mod tests {
                 .to_string();
             assert!(why.contains(bin) && why.contains("“Save as”"), "{why}");
             let declined = keep_old(Err(Failure::Declined), true).unwrap_err();
-            assert_eq!(declined.to_string(), "Cancelled");
+            assert_eq!(declined.to_string(), "Canceled");
             let failed = keep_old(Err(Failure::Failed("No permission".into())), false)
                 .unwrap_err()
                 .to_string();

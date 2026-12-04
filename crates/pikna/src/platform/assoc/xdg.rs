@@ -544,7 +544,7 @@ mod tests {
             let blocker = temp.0.join("blocker");
             fs::write(&blocker, b"x").unwrap();
             let why = write_file(&blocker.join("sub").join("file"), b"").unwrap_err();
-            assert!(why.starts_with("Can’t create directory "), "{why}");
+            assert!(why.starts_with("Can’t create folder "), "{why}");
             let why = read_or_empty(&temp.0).unwrap_err();
             assert!(why.starts_with("Can’t read "), "{why}");
             let why = remove_if_exists(&temp.0).unwrap_err();

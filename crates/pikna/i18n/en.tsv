@@ -153,7 +153,7 @@
 任意角度旋转（可以拉直歪了的照片）	Rotate by any angle (to straighten a tilted photo)
 透视校正（拖四个角，把拍歪的建筑、文档拉正）	Perspective correction (drag the four corners to straighten buildings or documents shot at an angle)
 缩放	Resize
-扩展画布（四边加边，或补成某个宽高比）	Extend canvas (add borders on the four sides, or pad to a given aspect ratio)
+扩展画布（四边加边，或补成某个宽高比）	Expand canvas (add borders on the four sides, or pad to a given aspect ratio)
 色阶（按通道调黑点、白点与伽马，可以自动取）	Levels (set the black point, white point and gamma per channel; they can be detected automatically)
 明暗域（分别调暗部与亮部的明度）	Shadows and highlights (adjust the brightness of dark and bright areas separately)
 色彩平衡（青—红、洋红—绿、黄—蓝）	Color balance (cyan–red, magenta–green, yellow–blue)
@@ -466,7 +466,7 @@ run 是外部工具必不可少的一项；不要这个工具了，用 unset too
 透视校正…	Perspective correction…
 裁剪…	Crop…
 缩放…	Resize…
-扩展画布…	Extend canvas…
+扩展画布…	Expand canvas…
 色彩校正…	Color correction…
 色阶…	Levels…
 明暗域…	Shadows and highlights…
@@ -719,7 +719,7 @@ pikna: 无法创建绘制表面: {e}	pikna: cannot create the drawing surface: {
 已退回到登记，并打开了系统的“默认应用”设置页：在那里点选 Pikna	Fell back to registering, and opened the system’s “Default apps” settings page: pick Pikna there
 实验性做法没成：{why}。{guided}	The experimental method failed: {why}. {guided}
 {text}（没能记住这次选的格式：{why}）	{text} (could not remember the formats you chose this time: {why})
-没有记着要换回的默认程序	No previous default programs are remembered, so there is nothing to restore
+没有记着要换回的默认程序	No previous default apps are remembered, so there is nothing to restore
 有未保存的修改：先保存或撤销，再放幻灯片	There are unsaved changes: save or undo them before starting the slideshow
 幻灯片：每 {} 秒换一张	Slideshow: a new image every {} s
 幻灯片已停止	Slideshow stopped
@@ -811,7 +811,7 @@ JPG 质量	JPG quality
 黑色	Black
 灰色	Gray
 边缘延伸	Edge
-扩展画布	Extend canvas
+扩展画布	Expand canvas
 原图  {w0} × {h0} 像素	Original  {w0} × {h0} px
 上	Top	扩展画布：四条边各加多少
 下	Bottom
@@ -819,7 +819,7 @@ JPG 质量	JPG quality
 右	Right
 四边相同	Same on all sides
 新增部分	New area	扩展出来的部分用什么填
-扩展	Extend
+扩展	Expand
 已经是 {label}，不用再加	Already {label}; nothing to add
 在上面填要加的边，或点一个比例	Fill in the sides above, or pick a ratio
 结果  {w} × {h} 像素	Result  {w} × {h} px
@@ -936,7 +936,7 @@ JPG 质量	JPG quality
 这张图不是动画	This image is not animated
 这张图只有一帧：不是动画，也不是多页文档	This image has a single frame: it is neither an animation nor a multi-page document
 这个窗口系统不让程序自己置顶	This window system does not let programs keep themselves on top
-全屏时窗口占满整块屏幕，没有位置可挪	In full screen the window fills the screen; there is nowhere to move it
+全屏时窗口占满整块屏幕，没有位置可挪	In fullscreen the window fills the screen; there is nowhere to move it
 粘贴来的图没有对应的文件，请先“另存为”	A pasted image has no file; use “Save as” first
 压缩包里的页、粘贴来的图不是磁盘上的独立文件	Pages inside archives and pasted images are not standalone files on disk
 翻页顺序：	Sort order:	各排序命令的说明都以它开头（命令面板里据此认出排序命令）；译文要与键盘命令说明的开头一致
@@ -1479,7 +1479,7 @@ CBZ、CBR、CB7、CBT	CBZ, CBR, CB7, CBT
 程序所在的路径不是合法的文字，没法写进桌面入口文件	The program’s path isn’t valid text, so it can’t be written into the desktop entry file
 程序所在的路径里有换行，没法写进桌面入口文件	The program’s path contains a line break, so it can’t be written into the desktop entry file
 {what} {path}：{error}	{what} {path}: {error}
-无法创建目录	Can’t create directory	接在后面写路径：“Can’t create directory /path: error”
+无法创建目录	Can’t create folder	接在后面写路径：“Can’t create folder /path: error”
 无法写入	Can’t write
 无法读取	Can’t read
 无法删除	Can’t delete
@@ -1506,7 +1506,7 @@ CBZ、CBR、CB7、CBT	CBZ, CBR, CB7, CBT
 没有找到 wl-copy 或 xclip，无法使用剪贴板：请安装其中一个（例如 sudo apt install wl-clipboard xclip）	Neither wl-copy nor xclip was found, so the clipboard can’t be used: please install one of them (for example sudo apt install wl-clipboard xclip)
 KDE 的文件管理器不认这里能放的“剪切”，请用复制文件、粘贴后再删除原文件	KDE’s file manager doesn’t recognize the “cut” that can be put here; copy the files, paste them, and then delete the originals
 这个位置没有{BIN}，覆盖了旧文件就找不回来，请用“另存为”	There is no {BIN} at this location, so an overwritten file couldn’t be recovered; use “Save as” instead
-已取消	Cancelled
+已取消	Canceled
 无法把旧文件放进{BIN}：{why}	Can’t move the old file to the {BIN}: {why}
 找不到这个文件	File not found
 没有权限	No permission
@@ -1676,7 +1676,7 @@ pikna: 没有找到可识别的图像	pikna: no images found to recognize
 pikna: {path}：{why}	pikna: {path}: {why}
 pikna: {} 里没有识别出文字	pikna: no text recognized in {}
 pikna: 写不出结果：{e}	pikna: can’t write the result: {e}
-pikna: 已取消	pikna: cancelled
+pikna: 已取消	pikna: canceled
 pikna: {path}：{e}	pikna: {path}: {e}
 {engine}：	{engine}:
 pikna: {engine}：{why}	pikna: {engine}: {why}
