@@ -223,6 +223,34 @@ fn items_and_clauses_are_joined_the_way_each_language_does() {
 }
 
 #[test]
+fn a_reason_shown_on_its_own_starts_with_a_capital_in_english_only() {
+    with_lang(Lang::En, || {
+        assert_eq!(
+            capitalized("not a recognized image"),
+            "Not a recognized image"
+        );
+        assert_eq!(
+            capitalized(tr("不是能识别的图像")),
+            "Not a recognized image"
+        );
+        // 已经大写的、数字与符号开头的、空的，都不动
+        for same in [
+            "PNG: the image is too large",
+            "Can’t start lp",
+            "3 files",
+            "’x",
+            "",
+        ] {
+            assert_eq!(capitalized(same), same);
+        }
+    });
+    // 中文界面里一个字也不动，连小写英文开头的程序名也不碰
+    for text in ["不是能识别的图像", "pdftoppm 没有成功", "a.png"] {
+        assert_eq!(capitalized(text), text);
+    }
+}
+
+#[test]
 fn a_sentence_without_a_translation_falls_back_to_the_original() {
     with_lang(Lang::En, || {
         assert_eq!(tr("语言包里肯定没有这一句"), "语言包里肯定没有这一句");

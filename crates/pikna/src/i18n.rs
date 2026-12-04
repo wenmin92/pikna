@@ -149,6 +149,19 @@ pub fn detail_sep() -> &'static str {
     }
 }
 
+/// 一段原本接在冒号后面的话（“原因”：英文里是小写开头的片段，如 `not a recognized image`）单独摆出来时用：
+/// 英文界面里首字母大写，别的语言原样。只动小写英文字母开头的，数字、符号开头与本来就大写的不变。
+/// 同 [`list_sep`]：这是英文的排版习惯，不是一句要翻译的话。
+pub fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) if lang() == Lang::En && first.is_ascii_lowercase() => {
+            format!("{}{}", first.to_ascii_uppercase(), chars.as_str())
+        }
+        _ => text.to_string(),
+    }
+}
+
 /// 换界面语言。测试里只换本线程的（见 [`with_lang`]），不连累同时在跑的别的测试。
 fn set_lang(lang: Lang) {
     #[cfg(test)]

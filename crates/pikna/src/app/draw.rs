@@ -13,7 +13,7 @@ use super::{
     channel, App, Flash, Modal, Toast, ToastKind, INFO_TOAST, LOADING_HINT_DELAY, ZOOM_TOAST,
 };
 use crate::compare;
-use crate::i18n::{tr, tr_fmt};
+use crate::i18n::{capitalized, tr, tr_fmt};
 use crate::picture::Picture;
 use crate::ui::canvas::Canvas;
 use crate::ui::gallery::draw as draw_gallery;
@@ -140,7 +140,8 @@ impl App {
             ));
         }
         if let Some((title, why)) = &self.error {
-            return Some((title.clone(), why.clone(), overlay::ACCENT_ERROR));
+            // 原因本来是接在“打不开某某：”后面的小写片段（英文里是 “not a recognized image”），这里单独成段，要大写
+            return Some((title.clone(), capitalized(why), overlay::ACCENT_ERROR));
         }
         if self.pic.is_some() {
             return None;
