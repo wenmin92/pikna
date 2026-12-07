@@ -353,7 +353,9 @@ def edit(r: Run) -> None:
         s.shoot("edit-adjust", doc="edit-view")
     with r.session("edit-compare", ["--edit", album]) as s:
         s.press("ctrl", "shift", "p")
-        s.type("black")
+        # 打命令名而不是界面上的名字：命令名在中英文界面里都搜得到（打 black 只在英文界面里对得上 “Black and white”，
+        # 中文界面里“没有对得上的命令”，后面按的 d 还会落进搜索框）
+        s.type("grayscale")
         s.press("enter", wait=0.6)  # “黑白”：图改成黑白的，撤销历史里有了一步
         time.sleep(4)  # 等“已转为黑白”的提示消失
         s.press("d", wait=0.5)  # 对比按一下是原图，再按一下才是左右分屏
