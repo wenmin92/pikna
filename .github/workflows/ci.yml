@@ -153,6 +153,11 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, Linux, ARM64]
     timeout-minutes: 60
+    env:
+      # 成品能启动的最老的 glibc（Issue #14）：体积门据此改用 cargo zigbuild 来编（成品在 target/<三元组>/release/ 里），
+      # tools/glibc-gate.sh 查它没有越界。不这样的话，成品要求的 glibc 跟着构建机走（出现过 2.43，Ubuntu 24.04 起不来）。
+      PIKNA_GLIBC_FLOOR: "2.28"
+      PIKNA_BIN: target/aarch64-unknown-linux-gnu/release/pikna
     steps:
       - uses: actions/checkout@v4
         with:
@@ -181,7 +186,16 @@ jobs:
       # 自托管 runner 是常驻机器：这些包（含下面冒烟测试要的 xvfb 等）已一次性装好，runner 账号也没有 sudo。
       # 这里只确认它们都在，缺了就在这一步点名失败，免得到测试或冒烟里才暴露。
       - name: Check system packages
-        run: dpkg -s libheif1 libheif-plugin-aomdec libheif-plugin-libde265 fonts-wqy-microhei xvfb x11-utils xdotool desktop-file-utils libxkbcommon-x11-0 > /dev/null
+        run: |
+          dpkg -s libheif1 libheif-plugin-aomdec libheif-plugin-libde265 fonts-wqy-microhei xvfb x11-utils xdotool desktop-file-utils libxkbcommon-x11-0 > /dev/null
+          for tool in readelf curl xz; do
+            command -v "$tool" > /dev/null || { echo "::error::runner 上没有 $tool"; exit 1; }
+          done
+
+      # zig 与 cargo-zigbuild 装在 runner 账号的 ~/.local 下（没有 sudo），版本与校验和写死在脚本里；
+      # 装过的就不再下载（这些机器共用一条约 1 MB/s 的出口）。放在编译与测试之前：下载出了问题，早点失败。
+      - name: zig and cargo-zigbuild
+        run: bash ./tools/ci-install-zig.sh
 
       - name: Test
         env:
@@ -197,11 +211,14 @@ jobs:
       - name: Size gate
         run: pwsh ./tools/size-gate.ps1
 
+      # 成品要求的最高 glibc 符号版本不超过下限，并且只依赖 glibc 自己的那几个库（说明在脚本开头）
+      - name: glibc gate
+        run: bash ./tools/glibc-gate.sh "$PIKNA_BIN"
+
       # 窗口检查要一个 X 服务器；桌面入口检查用 desktop-file-validate。
       # libxkbcommon-x11-0 是窗口系统的封装在 X11 下运行时要加载的键盘库（桌面系统一般都有，runner 没有）
       - name: Smoke test
-        run: |
-          bash ./tools/smoke-linux.sh target/release/pikna
+        run: bash ./tools/smoke-linux.sh "$PIKNA_BIN"
 
       - name: Third-party notices
         run: python3 tools/gen-notices.py
@@ -209,7 +226,7 @@ jobs:
       - name: Stage the artifact
         run: |
           mkdir -p stage
-          cp target/release/pikna LICENSE target/THIRD-PARTY-NOTICES.txt stage/
+          cp "$PIKNA_BIN" LICENSE target/THIRD-PARTY-NOTICES.txt stage/
 
       - uses: actions/upload-artifact@v4
         with:
@@ -237,6 +254,10 @@ jobs:
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 60
+    env:
+      # 同 arm64 那一路：成品用 zig 钉在 glibc 2.28 编（Issue #14），成品在 target/<三元组>/release/ 里
+      PIKNA_GLIBC_FLOOR: "2.28"
+      PIKNA_BIN: target/x86_64-unknown-linux-gnu/release/pikna
     steps:
       - uses: actions/checkout@v4
         with:
@@ -260,9 +281,13 @@ jobs:
       - name: Check system packages
         run: |
           dpkg -s libheif1 libheif-plugin-aomdec libheif-plugin-libde265 fonts-wqy-microhei xvfb x11-utils xdotool desktop-file-utils libxkbcommon-x11-0 > /dev/null
-          for tool in cc pwsh python3; do
+          for tool in cc pwsh python3 readelf curl xz; do
             command -v "$tool" > /dev/null || { echo "::error::runner 上没有 $tool"; exit 1; }
           done
+
+      # 同 arm64 那一路：zig 与 cargo-zigbuild 装在 ~/.local 下，装过的不再下载（Windows 的 runner 与这一个共用同一条出口）
+      - name: zig and cargo-zigbuild
+        run: bash ./tools/ci-install-zig.sh
 
       # 保留 target/ 的代价：cargo 不清理旧产物，每推一次都多留几百 MB（测试程序带着调试信息）。
       # 超过界限就清空，下一次运行重新编译；界限按那台机器的硬盘大小调。
@@ -286,10 +311,14 @@ jobs:
       - name: Size gate
         run: pwsh ./tools/size-gate.ps1
 
+      # 成品要求的最高 glibc 符号版本不超过下限，并且只依赖 glibc 自己的那几个库（说明在脚本开头）
+      - name: glibc gate
+        run: bash ./tools/glibc-gate.sh "$PIKNA_BIN"
+
       # 窗口检查要一个 X 服务器：脚本自己起 Xvfb 并改用它（WSL 里也一样），不碰 WSLg 的显示；
       # 桌面入口检查用 desktop-file-validate
       - name: Smoke test
-        run: bash ./tools/smoke-linux.sh target/release/pikna
+        run: bash ./tools/smoke-linux.sh "$PIKNA_BIN"
 
       - name: Third-party notices
         run: python3 tools/gen-notices.py
@@ -299,7 +328,7 @@ jobs:
         run: |
           rm -rf stage
           mkdir -p stage
-          cp target/release/pikna LICENSE target/THIRD-PARTY-NOTICES.txt stage/
+          cp "$PIKNA_BIN" LICENSE target/THIRD-PARTY-NOTICES.txt stage/
 
       # 上传是要在这条网络上往返的最后一步，它出过 ECONNRESET（连接被重置），十几分钟的编译白跑。
       # upload-artifact 没有重试选项：第一次失败就再传一次（overwrite 先清掉可能只传了一半的那份）。

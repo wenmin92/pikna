@@ -15,6 +15,7 @@
     powershell -ExecutionPolicy Bypass -File tools/size-gate.ps1
     powershell -ExecutionPolicy Bypass -File tools/size-gate.ps1 -NoBuild
     powershell -ExecutionPolicy Bypass -File tools/size-gate.ps1 -Limit 3145728
+    PIKNA_GLIBC_FLOOR=2.28 pwsh tools/size-gate.ps1     (Linux: build with zig for glibc 2.28, see below)
 #>
 param(
     # 0 = the budget for this platform (below). Pass bytes, not "5MB": Windows PowerShell 5.1 does not accept
@@ -55,6 +56,25 @@ $otherBudget = 14MB
 # waits for them. It is almost all Rust std (measured: 324 KiB); the number is a tripwire against it growing.
 $launcherBudget = 400KB
 
+# Linux release for older systems (Issue #14). With PIKNA_GLIBC_FLOOR set (CI sets it, to 2.28), the binary is built by
+# `cargo zigbuild --target <cpu>-unknown-linux-gnu.<floor>`, which pins the glibc symbol versions at or below the
+# floor. A plain `cargo build` asks for whatever glibc the build machine has: GLIBC_2.43 once on the CI runners, which
+# no released distribution could start. The result then lands in target/<cpu>-unknown-linux-gnu/release/ instead of
+# target/release/, and tools/glibc-gate.sh is the check that the floor held. Needs zig and cargo-zigbuild (CI gets
+# them from tools/ci-install-zig.sh). Not set: a plain build, as on Windows and macOS.
+$glibcFloor = $env:PIKNA_GLIBC_FLOOR
+$releaseDir = Join-Path $root 'target/release'
+if ($glibcFloor) {
+    if ($env:OS -eq 'Windows_NT' -or $IsMacOS) { throw 'PIKNA_GLIBC_FLOOR only applies to Linux builds' }
+    $cpu = switch ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture) {
+        'X64' { 'x86_64' }
+        'Arm64' { 'aarch64' }
+        default { throw "no zigbuild target for $_" }
+    }
+    $triple = "$cpu-unknown-linux-gnu"
+    $releaseDir = Join-Path $root "target/$triple/release"
+}
+
 # `--remap-path-prefix` for every crates.io index checkout (`$CARGO_HOME/registry/src/index.crates.io-<hash>/`),
 # so `...\registry\src\index.crates.io-<hash>\fax-0.2.7\src\maps.rs` becomes `fax-0.2.7\src\maps.rs`.
 function Get-RemapFlags {
@@ -74,8 +94,13 @@ if (-not $NoBuild) {
     # CARGO_ENCODED_RUSTFLAGS (0x1f-separated) copes with spaces in paths, unlike RUSTFLAGS
     $flags = @(Get-RemapFlags)
     if ($flags.Count -gt 0) { $env:CARGO_ENCODED_RUSTFLAGS = $flags -join [char]0x1f }
-    cargo build --release
-    if ($LASTEXITCODE -ne 0) { throw 'cargo build --release failed' }
+    if ($glibcFloor) {
+        cargo zigbuild --release --target "$triple.$glibcFloor"
+        if ($LASTEXITCODE -ne 0) { throw 'cargo zigbuild --release failed' }
+    } else {
+        cargo build --release
+        if ($LASTEXITCODE -ne 0) { throw 'cargo build --release failed' }
+    }
     # not a default member: the launcher is only shipped on Windows
     if ($env:OS -eq 'Windows_NT') {
         cargo build --release -p pikna-com
@@ -84,7 +109,7 @@ if (-not $NoBuild) {
 }
 
 $name = if ($env:OS -eq 'Windows_NT') { 'pikna.exe' } else { 'pikna' }
-$exe = Join-Path $root (Join-Path 'target' (Join-Path 'release' $name))
+$exe = Join-Path $releaseDir $name
 if (-not (Test-Path $exe)) { throw "binary not found: $exe" }
 
 $size = (Get-Item $exe).Length
@@ -99,6 +124,7 @@ if ($size -gt $Limit) {
 }
 Write-Output "OK    $line"
 Write-Output ('      headroom {0:N0} bytes ({1})' -f ($Limit - $size), (& $mib ($Limit - $size)))
+if ($glibcFloor) { Write-Output "      built with zig for glibc $glibcFloor, in $releaseDir (check it with tools/glibc-gate.sh)" }
 
 if ($env:OS -eq 'Windows_NT') {
     $com = Join-Path $root (Join-Path 'target' (Join-Path 'release' 'pikna-com.exe'))
