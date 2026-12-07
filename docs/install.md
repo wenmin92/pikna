@@ -33,7 +33,7 @@ Pikna 还没有发布正式版本，所以暂时没有安装包。现在有两�
 - 下载产物要先登录 GitHub；没有账号的话，请[自己编译](#自己编译)。
 - 产物只保留 **1 天**（GitHub 免费账号的存储额度只有 500 MB，每次构建都存会很快占满）。过期之后运行页面下面就没有 Artifacts 了：在 Actions 页面点 “Run workflow” 现跑一次（Linux ARM64 那份要二十几分钟），或者[自己编译](#自己编译)。
 - **macOS** 只有 Apple 芯片（M 系列）的一份，没有 Intel Mac 的；Intel Mac 请[自己编译](#自己编译)。
-- **Linux** 的成品照 glibc 2.28 编（CI 用 zig 把成品要求的 glibc 符号版本钉在 2.28，流水线里有检查），系统的 glibc 不低于 2.28 就满足要求：Debian 10、Ubuntu 18.10、RHEL 8 及更新的都是；更老的（Ubuntu 18.04、Debian 9、CentOS 7）启动时会报 ``version `GLIBC_2.28' not found`` 之类，请[自己编译](#自己编译)。`ldd --version` 能看到系统的 glibc 版本。**没有验证过**的：2.28 本身（“不超过 2.28”靠的是对成品符号的检查，手头最老的系统是 Ubuntu 20.04，glibc 2.31，在它上面跑通过冒烟测试）、Debian 与 RHEL 系，以及真实的桌面（Wayland、GNOME、KDE）。
+- **Linux** 的成品照 glibc 2.28 编（CI 用 zig 把成品要求的 glibc 符号版本钉在 2.28，流水线里有检查），系统的 glibc 不低于 2.28 就满足要求：Debian 10、Ubuntu 18.10、RHEL 8 及更新的都是；更老的（Ubuntu 18.04、Debian 9、CentOS 7）启动时会报 ``version `GLIBC_2.28' not found`` 之类，请[自己编译](#自己编译)。`ldd --version` 能看到系统的 glibc 版本。**验证到的**：x86_64 的 CI 成品在 Debian 10 与 Rocky Linux 8（glibc 都是 2.28）、Debian 12、Ubuntu 20.04 的最小根文件系统里（用 `chroot`）跑过冒烟测试，含窗口与贴图（窗口开在 Xvfb 上），全部通过；Ubuntu 22.04 上只跑了命令行的部分，24.04 上只确认了能启动。**没有验证过**的：真的那么老的机器（`chroot` 里用的是 WSL 的内核，不是那个发行版自己的）、ARM64 的成品在 2.28 上（ARM64 的 CI 机器是新系统），以及真实的桌面（Wayland、GNOME、KDE）。
 - 成品没有代码签名。Windows 上第一次运行时，SmartScreen 可能提示“Windows 已保护你的电脑”，点“更多信息”，再点“仍要运行”；macOS 的办法见下一节。
 
 ### macOS 上第一次打开
