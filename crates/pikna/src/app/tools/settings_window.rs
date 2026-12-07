@@ -31,6 +31,7 @@ use crate::app::{App, FAILED_FLASH};
 use crate::i18n::{tr, tr_fmt};
 use crate::keymap::{self, Trigger};
 use crate::platform;
+use crate::touch::{self, TouchMouse};
 use crate::ui::canvas::Canvas;
 use crate::ui::form::Event;
 use crate::ui::overlay::Tone;
@@ -52,6 +53,8 @@ pub(in crate::app) struct SettingsWindow {
     clicks: Clicks,
     /// 哪些键是在本窗口里按下的（见 [`KeysDown`]）。
     keys: KeysDown,
+    /// 触屏上哪根手指在当鼠标（见 [`touch`]）。
+    touch: TouchMouse,
     /// 窗口的输入法现在开着没有、候选框放在哪（见 [`ime::Plan`]）。
     ime: ime::Plan,
     /// 文字框里拖着选字、指针停在框外时，下一次把选区往外延伸的时刻。
@@ -152,6 +155,7 @@ impl App {
             mods: ModifiersState::empty(),
             clicks: Clicks::default(),
             keys: KeysDown::default(),
+            touch: TouchMouse::default(),
             ime: ime::Plan::default(),
             autoscroll_at: None,
             min,
@@ -236,6 +240,16 @@ impl App {
                 ElementState::Released => self.settings_released(),
             },
             WindowEvent::MouseWheel { delta, .. } => self.settings_wheel(delta),
+            // 触屏：窗口库只给 Touch，不会再合成鼠标事件（Issue #36）。
+            // 第一根手指当鼠标用：翻成鼠标事件，再走上面原来的路
+            WindowEvent::Touch(contact) => {
+                let Some(win) = self.settings_win.as_mut() else {
+                    return;
+                };
+                for event in touch::as_mouse(&contact, &mut win.touch) {
+                    self.settings_window_event(event);
+                }
+            }
             WindowEvent::ModifiersChanged(m) => {
                 if let Some(win) = self.settings_win.as_mut() {
                     win.mods = m.state();
@@ -263,7 +277,7 @@ impl App {
                     }
                 }
             },
-            // 关闭按钮与拖动、改大小都是系统管的；其余事件（拖进来的文件、触摸……）设置窗口用不上
+            // 关闭按钮与拖动、改大小都是系统管的；其余事件（拖进来的文件……）设置窗口用不上
             _ => {}
         }
     }

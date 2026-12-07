@@ -35,6 +35,7 @@ use super::{wire, Options, Pin};
 use crate::guard;
 use crate::i18n::{tr, tr_fmt};
 use crate::platform::{self, clipboard, opacity, popup};
+use crate::touch::{self, TouchMouse};
 use crate::view::{self, Rect, ZOOM_FACTOR};
 
 /// 画面之外（取整留下的缝）露出来的底色。
@@ -313,8 +314,10 @@ fn open_one(
         mods: ModifiersState::empty(),
         cursor: (0.0, 0.0),
         press: None,
+        moving: None,
         last_click: None,
         wheel: 0.0,
+        touch: TouchMouse::default(),
     };
     shown.paint(options.border);
     if !SHOW_AT_CREATION {
@@ -341,12 +344,18 @@ struct Shown {
     mods: ModifiersState,
     /// 指针在窗口里的位置。
     cursor: (f64, f64),
-    /// 左键按下的位置：还没走出 [`DRAG_SLOP`] 就松手是一次点击，走出去了就交给系统拖窗口。
+    /// 左键按下的位置：还没走出 [`DRAG_SLOP`] 就松手是一次点击，走出去了就交给系统拖窗口
+    /// （手指拖的除外，见 [`Shown::moving`]）。
     press: Option<(f64, f64)>,
+    /// 手指在拖窗口时按下的那一点（窗口里的位置）：`Some` 就是正在自己挪窗口。Windows 上系统的
+    /// 窗口拖动只跟鼠标，手指拖要自己让窗口跟着走。
+    moving: Option<(f64, f64)>,
     /// 上一次点击的时间与位置，认双击用。
     last_click: Option<(Instant, (f64, f64))>,
     /// 按 Ctrl 滚轮调不透明度时攒下的、还不够一格的滚动量。
     wheel: f64,
+    /// 触屏上哪根手指在当鼠标（见 [`touch`]）。
+    touch: TouchMouse,
 }
 
 impl Shown {
@@ -379,6 +388,16 @@ impl Shown {
             }
             WindowEvent::MouseInput { state, button, .. } => return self.mouse(state, button),
             WindowEvent::MouseWheel { delta, .. } => self.wheel(delta),
+            // 触屏：窗口库只给 Touch，不会再合成鼠标事件（Issue #36）。
+            // 第一根手指当鼠标用：翻成鼠标事件，再走上面原来的路
+            WindowEvent::Touch(contact) => {
+                for event in touch::as_mouse(&contact, &mut self.touch) {
+                    let act = self.handle(event, options);
+                    if !matches!(act, Act::Stay) {
+                        return act;
+                    }
+                }
+            }
             WindowEvent::KeyboardInput {
                 event,
                 is_synthetic: false,
@@ -427,14 +446,39 @@ impl Shown {
 
     fn pointer_moved(&mut self, at: (f64, f64)) {
         self.cursor = at;
+        // 手指正在拖：按下的那一点要始终在手指下面
+        if let Some(grab) = self.moving {
+            self.follow(at, grab);
+            return;
+        }
         if let Some(from) = self.press {
             if dist(from, at) > DRAG_SLOP {
-                // 走出去了：不是点击，交给系统拖窗口（Wayland 与 X11 上也靠它）
+                // 走出去了：不是点击。交给系统拖窗口（Wayland 与 X11 上也靠它）；
+                // Windows 上手指拖的，系统的拖动不跟，自己挪
                 self.press = None;
                 self.last_click = None;
-                let _ = self.window.drag_window();
+                if cfg!(windows) && self.touch.is_down() {
+                    self.moving = Some(from);
+                    self.follow(at, from);
+                } else {
+                    let _ = self.window.drag_window();
+                }
             }
         }
+    }
+
+    /// 让窗口跟着手指走：按下时窗口里的 `grab` 点要始终在手指下面。窗口一动，手指在窗口里的坐标
+    /// 跟着变，所以每次补上的是它与 `grab` 的差。
+    fn follow(&self, at: (f64, f64), grab: (f64, f64)) {
+        let Ok(origin) = self.window.outer_position() else {
+            return;
+        };
+        let (dx, dy) = (
+            (at.0 - grab.0).round() as i32,
+            (at.1 - grab.1).round() as i32,
+        );
+        self.window
+            .set_outer_position(PhysicalPosition::new(origin.x + dx, origin.y + dy));
     }
 
     fn mouse(&mut self, state: ElementState, button: MouseButton) -> Act {
@@ -455,8 +499,10 @@ impl Shown {
                     return Act::Close;
                 }
                 self.press = Some(self.cursor);
+                self.moving = None;
             }
             (MouseButton::Left, ElementState::Released) => {
+                self.moving = None;
                 // 按下之后没走出去：是一次点击，记下来等第二下
                 if self.press.take().is_some() {
                     self.last_click = Some((Instant::now(), self.cursor));

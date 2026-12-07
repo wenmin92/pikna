@@ -103,6 +103,7 @@ use crate::platform;
 use crate::rename::batch::Move as RenameMove;
 use crate::source::{self, Source};
 use crate::startup::Start;
+use crate::touch::{self, TouchMouse};
 use crate::ui::overlay::Tone;
 use crate::ui::text::Text;
 use crate::ui::toolbar::Action;
@@ -417,6 +418,8 @@ pub struct App {
     alt_tap: AltTap,
     /// 哪些键是在本窗口里按下的（见 [`KeysDown`]）。
     keys_down: KeysDown,
+    /// 触屏上哪根手指在当鼠标（见 [`touch`]）。
+    touch: TouchMouse,
     /// 别的进程交来的文件，等对话框关掉再打开（见 [`App::run_queued_open`]）。
     queued_open: Option<PathBuf>,
     /// 随 `queued_open` 一起交来的起始参数，文件打开时照办。
@@ -616,6 +619,7 @@ impl App {
             wheel_acc: 0.0,
             alt_tap: AltTap::default(),
             keys_down: KeysDown::default(),
+            touch: TouchMouse::default(),
             queued_open: None,
             queued_start: Start::default(),
             queued_goto: None,
@@ -785,6 +789,13 @@ impl ApplicationHandler<UserEvent> for App {
             }
             WindowEvent::MouseInput { state, button, .. } => self.on_mouse(el, state, button),
             WindowEvent::MouseWheel { delta, .. } => self.on_wheel(el, delta),
+            // 触屏：窗口库只给 Touch，不会再合成鼠标事件（Issue #36）。
+            // 第一根手指当鼠标用：翻成鼠标事件，再走上面原来的路
+            WindowEvent::Touch(contact) => {
+                for event in touch::as_mouse(&contact, &mut self.touch) {
+                    self.window_event(el, id, event);
+                }
+            }
             WindowEvent::PinchGesture { delta, .. } => self.on_pinch(delta),
             WindowEvent::DoubleTapGesture { .. } => self.on_smart_zoom(),
             WindowEvent::ModifiersChanged(m) => self.mods = m.state(),

@@ -93,11 +93,13 @@ enum DragStart {
 }
 
 /// 拖动角色落到具体做法上。全屏时窗口动不了，“移动窗口”改成滚动图像；
-/// 系统的窗口拖动只认左键，别的键只能自己挪。
-fn drag_start(role: DragRole, button: Button, fullscreen: bool) -> DragStart {
+/// 系统的窗口拖动只认鼠标的左键（手指拖它不会动，实测过），别的键与手指只能自己挪。
+fn drag_start(role: DragRole, button: Button, fullscreen: bool, by_finger: bool) -> DragStart {
     match (role, fullscreen) {
         (DragRole::Pan, _) | (DragRole::MoveWindow, true) => DragStart::Pan,
-        (DragRole::MoveWindow, false) if button == Button::Left => DragStart::SystemMove,
+        (DragRole::MoveWindow, false) if button == Button::Left && !by_finger => {
+            DragStart::SystemMove
+        }
         (DragRole::MoveWindow, false) => DragStart::ManualMove,
         (DragRole::ZoomRegion, _) => DragStart::ZoomRegion,
         (DragRole::Nothing, _) => DragStart::Nothing,
@@ -194,7 +196,9 @@ impl App {
         } else {
             self.keymap.drag(button)
         };
-        match drag_start(role, button, self.fullscreen) {
+        // 手指拖要自己挪窗口，只在 Windows 上实测过系统的拖动不跟手指；别的系统照旧交给系统
+        let by_finger = cfg!(windows) && self.touch.is_down();
+        match drag_start(role, button, self.fullscreen, by_finger) {
             DragStart::Pan => {
                 self.drag = Drag::Panning {
                     button,
@@ -566,12 +570,21 @@ mod tests {
     #[test]
     fn move_window_goes_to_the_system_for_the_left_button_and_is_done_by_hand_for_others() {
         assert_eq!(
-            drag_start(DragRole::MoveWindow, Button::Left, false),
+            drag_start(DragRole::MoveWindow, Button::Left, false, false),
             DragStart::SystemMove
         );
         assert_eq!(
-            drag_start(DragRole::MoveWindow, Button::Right, false),
+            drag_start(DragRole::MoveWindow, Button::Right, false, false),
             DragStart::ManualMove
+        );
+        // 手指拖：系统的窗口拖动不跟手指，也要自己挪（全屏时仍是滚动图像）
+        assert_eq!(
+            drag_start(DragRole::MoveWindow, Button::Left, false, true),
+            DragStart::ManualMove
+        );
+        assert_eq!(
+            drag_start(DragRole::MoveWindow, Button::Left, true, true),
+            DragStart::Pan
         );
     }
 
@@ -690,36 +703,40 @@ mod tests {
     fn a_fullscreen_window_cannot_move_so_that_drag_pans_the_picture() {
         for button in [Button::Left, Button::Right] {
             assert_eq!(
-                drag_start(DragRole::MoveWindow, button, true),
+                drag_start(DragRole::MoveWindow, button, true, false),
                 DragStart::Pan
             );
         }
     }
 
     #[test]
-    fn pan_and_nothing_do_not_depend_on_the_button_or_the_screen_mode() {
+    fn pan_and_nothing_do_not_depend_on_the_button_the_screen_mode_or_a_finger() {
         for button in [Button::Left, Button::Right] {
             for fullscreen in [false, true] {
-                assert_eq!(
-                    drag_start(DragRole::Pan, button, fullscreen),
-                    DragStart::Pan
-                );
-                assert_eq!(
-                    drag_start(DragRole::Nothing, button, fullscreen),
-                    DragStart::Nothing
-                );
+                for by_finger in [false, true] {
+                    assert_eq!(
+                        drag_start(DragRole::Pan, button, fullscreen, by_finger),
+                        DragStart::Pan
+                    );
+                    assert_eq!(
+                        drag_start(DragRole::Nothing, button, fullscreen, by_finger),
+                        DragStart::Nothing
+                    );
+                }
             }
         }
     }
 
     #[test]
-    fn dragging_a_region_does_not_depend_on_the_button_or_the_screen_mode() {
+    fn dragging_a_region_does_not_depend_on_the_button_the_screen_mode_or_a_finger() {
         for button in [Button::Left, Button::Right] {
             for fullscreen in [false, true] {
-                assert_eq!(
-                    drag_start(DragRole::ZoomRegion, button, fullscreen),
-                    DragStart::ZoomRegion
-                );
+                for by_finger in [false, true] {
+                    assert_eq!(
+                        drag_start(DragRole::ZoomRegion, button, fullscreen, by_finger),
+                        DragStart::ZoomRegion
+                    );
+                }
             }
         }
     }

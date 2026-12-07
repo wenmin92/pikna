@@ -40,6 +40,7 @@ mod sheet;
 mod source;
 mod startup;
 mod thumbs;
+mod touch;
 mod ui;
 mod view;
 
