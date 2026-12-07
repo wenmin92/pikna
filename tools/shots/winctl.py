@@ -147,6 +147,13 @@ def client_offset(hwnd) -> tuple[int, int]:
     return (client_left - visible_left, client_top - visible_top)
 
 
+def work_area() -> tuple[int, int]:
+    """主屏的工作区（去掉任务栏）有多大，物理像素（进程是 DPI 感知的）。"""
+    r = wt.RECT()
+    user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(r), 0)  # SPI_GETWORKAREA
+    return (r.right - r.left, r.bottom - r.top)
+
+
 def force_foreground(hwnd) -> None:
     """把别的进程的窗口提到前台（先挂上当前前台线程的输入队列，否则系统不让）。"""
     fg = user32.GetForegroundWindow()

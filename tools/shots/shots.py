@@ -39,6 +39,7 @@ import winctl as W
 ROOT = Path(__file__).resolve().parents[2]
 LANGS = ("en", "zh")
 DOC_SIZE = (1024, 683)  # 文档截图的标准大小：与已有的中文截图一样
+DOCS_MIN_AREA = (1900, 1000)  # 拍文档截图要的工作区：1920×1080 的屏减去任务栏（缩放 100%）
 
 
 class Session:
@@ -517,6 +518,7 @@ def main() -> int:
     parser.add_argument("--docs", action="store_true", help="只拍文档截图；英文版写进 docs/images/en/")
     parser.add_argument("--docs-dir", type=Path, help="文档截图写到哪里（默认：英文 docs/images/en/，中文不写）")
     parser.add_argument("--out", type=Path, default=ROOT / "target" / "shots")
+    parser.add_argument("--small-screen", action="store_true", help="屏幕不够大也硬拍文档截图（拍出来的多半被截掉一块，别提交）")
     parser.add_argument("--list", action="store_true")
     args = parser.parse_args()
 
@@ -529,6 +531,14 @@ def main() -> int:
         parser.error(f"找不到 {args.exe}：先编译，或用 --exe 指一个")
     only = set(args.only.split(",")) if args.only else None
     if args.docs:
+        # 窗口随图走、设置窗口与画廊撑到工作区那么大：屏幕小了，窗口伸出屏幕的那一块在截图里是纯黑，缩放也不是文档里写的那个数。
+        # 远程桌面（ToDesk 之类）没接显示器时只有 1024×768，吃过这个亏
+        area = W.work_area()
+        if (area[0] < DOCS_MIN_AREA[0] or area[1] < DOCS_MIN_AREA[1]) and not args.small_screen:
+            parser.error(
+                f"主屏的工作区只有 {area[0]}×{area[1]}，文档截图要在至少 {DOCS_MIN_AREA[0]}×{DOCS_MIN_AREA[1]} 的屏幕上拍"
+                "（1920×1080 减去任务栏）；换一块屏，或者加 --small-screen 硬拍（拍出来的多半被截掉一块，别提交）"
+            )
         only = {scene_name for scene_name in set(DOCS.values()) if only is None or scene_name in only}
     unknown = (only or set()) - set(SCENES)
     if unknown:
