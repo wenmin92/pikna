@@ -3,6 +3,12 @@
 //! 目标缓冲是不透明的 `0xAARRGGBB`（alpha 恒为 FF）；绘制用的颜色同样写成 `0xAARRGGBB`，
 //! 但 alpha 表示不透明度（非预乘），按它与覆盖率合成到目标上。
 
+/// 一个颜色分量：把 `c` 以不透明度 `a`（0..=255）合成到 `d` 上。
+#[inline]
+fn mix(d: i32, c: i32, a: u32) -> u32 {
+    (d + ((c - d) * a as i32 + if c >= d { 127 } else { -127 }) / 255) as u32
+}
+
 /// 把 `color`（`0xAARRGGBB`，alpha 为不透明度）以覆盖率 `coverage`（0..=255）合成到不透明像素 `dst` 上。
 #[inline]
 pub fn blend(dst: u32, color: u32, coverage: u32) -> u32 {
@@ -11,11 +17,30 @@ pub fn blend(dst: u32, color: u32, coverage: u32) -> u32 {
         return dst;
     }
     let ch = |sh: u32| {
-        let d = ((dst >> sh) & 0xFF) as i32;
-        let c = ((color >> sh) & 0xFF) as i32;
-        (d + ((c - d) * a as i32 + if c >= d { 127 } else { -127 }) / 255) as u32
+        mix(
+            ((dst >> sh) & 0xFF) as i32,
+            ((color >> sh) & 0xFF) as i32,
+            a,
+        )
     };
     0xFF00_0000 | ch(16) << 16 | ch(8) << 8 | ch(0)
+}
+
+/// 同 [`blend`]，但红、绿、蓝三个分量各用各的覆盖率 `cov`（`[R, G, B]`）：LCD 子像素渲染的字形，
+/// 一个像素里三个发光点各盖住字形的不同部分。三个覆盖率相等时与 [`blend`] 的结果一样。
+#[inline]
+pub fn blend_rgb(dst: u32, color: u32, cov: [u32; 3]) -> u32 {
+    let alpha = color >> 24;
+    let ch = |sh: u32, cov: u32| {
+        let a = (alpha * cov + 127) / 255;
+        let d = ((dst >> sh) & 0xFF) as i32;
+        if a == 0 {
+            d as u32
+        } else {
+            mix(d, ((color >> sh) & 0xFF) as i32, a)
+        }
+    };
+    0xFF00_0000 | ch(16, cov[0]) << 16 | ch(8, cov[1]) << 8 | ch(0, cov[2])
 }
 
 /// 不透明像素 `dst` 各分量加上 `rgb` 的对应分量，封顶 255；分量之间互不进位。
@@ -89,6 +114,26 @@ impl<'a> Canvas<'a> {
                 if cov != 0 {
                     let d = &mut self.buf[py * self.w + px];
                     *d = blend(*d, color, cov);
+                }
+            }
+        }
+    }
+
+    /// 同 [`Canvas::blit_mask`]，但蒙版是 LCD 子像素的：每像素三个字节，依次是红、绿、蓝三个分量的覆盖率
+    /// （`mask` 共 `w * h * 3` 字节）。Windows 上字形来自 GDI 的 ClearType 时用它。
+    pub fn blit_lcd_mask(&mut self, x: i32, y: i32, w: usize, h: usize, mask: &[u8], color: u32) {
+        debug_assert!(mask.len() >= w * h * 3);
+        let Some((x0, y0, x1, y1)) = self.clip(x, y, w, h) else {
+            return;
+        };
+        for py in y0..y1 {
+            let my = (py as i64 - y as i64) as usize;
+            for px in x0..x1 {
+                let i = (my * w + (px as i64 - x as i64) as usize) * 3;
+                let cov = [mask[i] as u32, mask[i + 1] as u32, mask[i + 2] as u32];
+                if cov != [0, 0, 0] {
+                    let d = &mut self.buf[py * self.w + px];
+                    *d = blend_rgb(*d, color, cov);
                 }
             }
         }
@@ -420,6 +465,53 @@ mod tests {
         assert_eq!(buf[1], 0xFF000000, "覆盖率为 0 不绘制");
         assert_eq!(buf[4], 0xFFFFFFFF);
         assert_eq!(buf[5], 0xFFFFFFFF);
+    }
+
+    #[test]
+    fn per_channel_blend_agrees_with_the_plain_one_when_the_coverages_are_equal() {
+        for cov in [0, 1, 64, 127, 128, 200, 255] {
+            for color in [0xFFFF_FFFF, 0xFF10_2030, 0x80FF_8000, 0x0000_0000] {
+                assert_eq!(
+                    blend_rgb(BG, color, [cov; 3]),
+                    blend(BG, color, cov),
+                    "cov {cov} color {color:08X}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn per_channel_blend_gives_each_component_its_own_coverage() {
+        // 白字叠在黑底上：红 255、绿 128、蓝 0 → 三个分量各取各的
+        let out = blend_rgb(0xFF00_0000, 0xFFFF_FFFF, [255, 128, 0]);
+        assert_eq!(out >> 16 & 0xFF, 255);
+        assert_eq!(out >> 8 & 0xFF, 128);
+        assert_eq!(out & 0xFF, 0);
+        assert_eq!(out >> 24, 0xFF, "结果仍是不透明的");
+        // 覆盖率全为 0：原样不动
+        assert_eq!(blend_rgb(BG, 0xFFFF_FFFF, [0; 3]), BG);
+    }
+
+    #[test]
+    fn lcd_mask_is_clipped_and_each_pixel_uses_its_three_bytes() {
+        let mut buf = vec![0xFF00_0000; 4 * 4];
+        let mut c = Canvas::new(&mut buf, 4, 4);
+        // 3×2 的蒙版：第一行三个像素，第二行三个像素；左边超出画布一列
+        let mask = [
+            255u8, 0, 0, /* */ 0, 128, 255, /* */ 0, 0, 0, //
+            255, 255, 255, /* */ 255, 255, 255, /* */ 0, 0, 0,
+        ];
+        c.blit_lcd_mask(-1, 0, 3, 2, &mask, 0xFFFF_FFFF);
+        assert_eq!(
+            buf[0], 0xFF00_80FF,
+            "蒙版第二列落在画布第 0 列：红 0、绿 128、蓝 255"
+        );
+        assert_eq!(buf[1], 0xFF00_0000, "三个覆盖率都是 0 不绘制");
+        assert_eq!(buf[4], 0xFFFF_FFFF);
+        assert_eq!(buf[5], 0xFF00_0000);
+        // 完全在外面也不 panic
+        let mut c = Canvas::new(&mut buf, 4, 4);
+        c.blit_lcd_mask(50, 50, 3, 2, &mask, 0xFFFF_FFFF);
     }
 
     #[test]

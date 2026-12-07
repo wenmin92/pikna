@@ -6,6 +6,9 @@
 //! - 候选字体按优先级排列，缺字的字符依次往后找，所有字体都没有才画第一个字体的“缺字框”。
 //!   界面是中文时中日韩字体排在前面，其他语言则先用西文字体（原因见 `ordered`）。
 //! - 排版只做最简单的从左到右：字形原点取整，不做字距调整、连字与双向文字。
+//! - Windows 上字形优先交给系统的 GDI 栅格化（`gdi` 模块）：带字体自己的提示与 ClearType，
+//!   小字号下比 ab_glyph 的无提示轮廓清晰得多，宽度、行高也与原生程序一致。系统没有对应的字体族、
+//!   字体没有这个字、或设了 `PIKNA_TEXT=builtin` 时，照旧用 ab_glyph。其他系统一直用 ab_glyph。
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -18,6 +21,9 @@ use memmap2::Mmap;
 use super::canvas::Canvas;
 use crate::i18n::{lang, Lang};
 use crate::ocr::layout::is_cjk;
+
+#[cfg(windows)]
+mod gdi;
 
 enum Slot {
     Pending(PathBuf, u32),
@@ -34,12 +40,17 @@ struct Glyph {
     left: i32,
     top: i32,
     advance: i32,
+    /// 蒙版是不是 LCD 子像素的：是则每像素三个字节（红、绿、蓝的覆盖率），否则每像素一个字节。
+    lcd: bool,
     coverage: Vec<u8>,
 }
 
 pub struct Text {
     slots: Vec<Slot>,
     glyphs: HashMap<(char, u32), Rc<Glyph>>,
+    /// Windows：系统的字形栅格化器；`None` 表示不用（环境变量关掉了，或建不出来）。
+    #[cfg(windows)]
+    gdi: Option<gdi::Gdi>,
 }
 
 impl Default for Text {
@@ -57,11 +68,17 @@ impl Text {
                 .map(|(path, index)| Slot::Pending(path, index))
                 .collect(),
             glyphs: HashMap::new(),
+            #[cfg(windows)]
+            gdi: system_rasterizer(),
         }
     }
 
     /// 至少有一个字体可用。
     pub fn available(&mut self) -> bool {
+        #[cfg(windows)]
+        if self.gdi.as_mut().is_some_and(|g| g.metrics(16).is_some()) {
+            return true;
+        }
         (0..self.slots.len()).any(|i| self.font(i).is_some())
     }
 
@@ -87,6 +104,10 @@ impl Text {
 
     /// 行高与基线到行顶的距离（像素）；没有字体时按字号估算。
     pub fn metrics(&mut self, em: u32) -> (i32, i32) {
+        #[cfg(windows)]
+        if let Some(m) = self.gdi.as_mut().and_then(|g| g.metrics(em)) {
+            return m;
+        }
         match self.primary() {
             Some(font) => {
                 let s = font.as_scaled(px_scale(font, em as f32));
@@ -113,6 +134,10 @@ impl Text {
     }
 
     fn render(&mut self, c: char, em: u32) -> Option<Glyph> {
+        #[cfg(windows)]
+        if let Some(g) = self.gdi.as_mut().and_then(|g| g.render(c, em)) {
+            return Some(g.into());
+        }
         let mut first_usable = None;
         for i in 0..self.slots.len() {
             let Some(font) = self.font(i) else { continue };
@@ -147,7 +172,12 @@ impl Text {
                 continue;
             };
             if g.w > 0 {
-                c.blit_mask(pen + g.left, baseline + g.top, g.w, g.h, &g.coverage, color);
+                let (x, y) = (pen + g.left, baseline + g.top);
+                if g.lcd {
+                    c.blit_lcd_mask(x, y, g.w, g.h, &g.coverage, color);
+                } else {
+                    c.blit_mask(x, y, g.w, g.h, &g.coverage, color);
+                }
             }
             pen += g.advance;
         }
@@ -192,6 +222,7 @@ fn rasterize(font: &FontRef<'static>, id: GlyphId, em: u32) -> Glyph {
                 left: b.min.x.floor() as i32,
                 top: b.min.y.floor() as i32,
                 advance,
+                lcd: false,
                 coverage,
             }
         }
@@ -202,9 +233,56 @@ fn rasterize(font: &FontRef<'static>, id: GlyphId, em: u32) -> Glyph {
             left: 0,
             top: 0,
             advance,
+            lcd: false,
             coverage: Vec::new(),
         },
     }
+}
+
+#[cfg(windows)]
+impl From<gdi::Rendered> for Glyph {
+    fn from(r: gdi::Rendered) -> Self {
+        Self {
+            w: r.w,
+            h: r.h,
+            left: r.left,
+            top: r.top,
+            advance: r.advance,
+            lcd: r.lcd,
+            coverage: r.coverage,
+        }
+    }
+}
+
+/// Windows：建系统的字形栅格化器。环境变量 `PIKNA_TEXT` 可以改它：
+/// `builtin` 不用系统的，一律用自带的 ab_glyph（无提示、纯灰度）；`gray` 用系统的但不用 ClearType；
+/// 没设（或别的值）则完全照系统设置，ClearType 开着就是 ClearType。
+#[cfg(windows)]
+fn system_rasterizer() -> Option<gdi::Gdi> {
+    let mode = std::env::var("PIKNA_TEXT")
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if mode == "builtin" {
+        return None;
+    }
+    // 微软雅黑 UI 是系统界面自己用的那一款（字形与微软雅黑相同，行距更紧凑）；次序与 `candidates()`
+    // 同理，另外末尾补上 Segoe UI Symbol，让箭头、对勾之类的符号也有字形。
+    let cjk = [
+        "Microsoft YaHei UI",
+        "Microsoft YaHei",
+        "Yu Gothic UI",
+        "Malgun Gothic",
+        "Microsoft JhengHei UI",
+        "SimSun",
+    ];
+    let latin = ["Segoe UI", "Arial"];
+    let mut faces: Vec<&str> = if lang() == Lang::Zh {
+        [&cjk[..], &latin[..]].concat()
+    } else {
+        [&latin[..], &cjk[..]].concat()
+    };
+    faces.push("Segoe UI Symbol");
+    gdi::Gdi::new(&faces, mode == "gray")
 }
 
 fn open(path: &Path, index: u32) -> Option<FontRef<'static>> {
