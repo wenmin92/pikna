@@ -193,7 +193,15 @@ impl Form {
             column(Slot::Body),
             column(Slot::Foot),
         );
-        // 伸缩的列表先按最少的行数算，各栏最矮要多高由此而来
+        // 伸缩的列表先按最少的行数算，各栏最矮要多高由此而来（上一次露出几行先记下，见 `stretch`）
+        let was: Vec<usize> = self
+            .fields
+            .iter()
+            .map(|f| match f {
+                Field::List(l) => l.rows,
+                _ => 0,
+            })
+            .collect();
         for f in &mut self.fields {
             if let Field::List(l) = f {
                 if l.flex > 0 {
@@ -240,8 +248,8 @@ impl Form {
             body_x + body_min_w + m.pad,
             below_top + side_min.max(body_min) + m.pad,
         );
-        stretch(&mut self.fields, &mut heights, &side, spare, &m);
-        stretch(&mut self.fields, &mut heights, &body, body_spare, &m);
+        stretch(&mut self.fields, &mut heights, &side, spare, &m, &was);
+        stretch(&mut self.fields, &mut heights, &body, body_spare, &m, &was);
         // 按钮条贴着窗口下缘；窗口矮得不够放时顺着正文往下排，不压在它上面
         let body_end = below_top + total(&body, &heights);
         let foot_y = (win_h - m.pad - foot_h).max(body_end);
@@ -310,7 +318,17 @@ impl Form {
 
 /// 停靠布局里，在 `idx` 这一栏中把伸缩的列表撑到占满栏高 `spare`：别的字段占完之后剩下的地方
 /// 平分给伸缩的列表，每个至少露出它最少的行数；不满一行的零头留在栏底。
-fn stretch(fields: &mut [Field], heights: &mut [i32], idx: &[usize], spare: i32, m: &Metrics) {
+/// `was` 是各字段上一次排布时露出几行（按字段序号）：行数变了（窗口高度变了）才把选中项拉回视野。
+/// 每次重绘都要重新排布，要是每次都拉，滚轮、拖滚动条滚到别处，下一帧就被拉回选中项那里，
+/// 列表也就滚不动了。
+fn stretch(
+    fields: &mut [Field],
+    heights: &mut [i32],
+    idx: &[usize],
+    spare: i32,
+    m: &Metrics,
+    was: &[usize],
+) {
     let flexible: Vec<usize> = idx
         .iter()
         .copied()
@@ -330,7 +348,9 @@ fn stretch(fields: &mut [Field], heights: &mut [i32], idx: &[usize], spare: i32,
             continue;
         };
         l.rows = ((each / m.item.max(1)) as usize).max(l.flex);
-        l.reveal();
+        if was.get(i) != Some(&l.rows) {
+            l.reveal();
+        }
         heights[i] = m.item * l.rows as i32;
     }
 }

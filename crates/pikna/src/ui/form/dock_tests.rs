@@ -1,7 +1,7 @@
 //! 铺满窗口的停靠布局：面板就是整个窗口、顶栏侧栏正文各在其位、伸缩的列表跟着窗口高度、
 //! 窗口最小能多小、没有可拖动的标题栏，以及树形（缩进）与无框的列表画出来的样子。
 
-use super::layout::{list_body, list_item};
+use super::layout::{list_body, list_item, scroll_track};
 use super::*;
 use crate::ui::canvas::Canvas;
 use crate::ui::text::Text;
@@ -211,6 +211,37 @@ fn the_selection_stays_in_view_while_the_window_is_resized() {
             l.top() + l.shown()
         );
     }
+}
+
+#[test]
+fn a_list_scrolled_away_from_the_selection_stays_there_through_every_repaint() {
+    // 窗口每重绘一次就重新排布一次：滚轮、拖滚动条把列表滚离选中项之后，不能在下一帧又被拉回来
+    let mut f = form_of();
+    f.set_selected(LIST, 1);
+    let (x, y) = at_row(&f, LIST, 2);
+    f.wheel(x, y, -3.0);
+    let wheeled = list(&f, LIST).top();
+    assert!(wheeled > 1, "选中的第 1 项滚出了视野");
+    f.layout(W, H, EM);
+    assert_eq!(
+        list(&f, LIST).top(),
+        wheeled,
+        "滚轮滚到的位置，重新排布不动"
+    );
+
+    // 拖滚动条也一样：按在轨道最下面，露出的第一项到末尾
+    let track = scroll_track(f.rows[LIST], &f.m);
+    f.mouse_down(track.x + track.w / 2, track.bottom() - 1);
+    f.mouse_up(track.x + track.w / 2, track.bottom() - 1);
+    let dragged = list(&f, LIST).top();
+    assert!(dragged > wheeled);
+    f.layout(W, H, EM);
+    assert_eq!(
+        list(&f, LIST).top(),
+        dragged,
+        "拖滚动条滚到的位置，重新排布不动"
+    );
+    assert_eq!(list(&f, LIST).selected, 1, "滚动不改选中项");
 }
 
 #[test]
