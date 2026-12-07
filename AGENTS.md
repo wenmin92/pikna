@@ -17,7 +17,7 @@ Pikna 是一款小而快、不挡路的看图与格式转换软件，Rust 写的
 ## 硬约束
 
 - 体积是软目标，但 CI 有体积门：Windows 12 MiB、Linux 14 MiB、macOS 9 MiB（`tools/size-gate.ps1`），余量很薄，现状见 [`docs/size.md`](docs/size.md)。会让成品变大的改动要量一下，写进提交说明。
-- 渲染是纯 CPU（winit + softbuffer，没有 GPU），界面全部自绘（`ab_glyph` + 系统字体），没有界面框架。
+- 渲染是纯 CPU（winit + softbuffer，没有 GPU），界面全部自绘，没有界面框架。字形的栅格化：Windows 上交给系统的 GDI（字体自带的提示、ClearType，字宽与行高同原生程序，见 `ui/text/gdi.rs`），缺字体或缺字时回到 `ab_glyph`；Linux 与 macOS 一直是 `ab_glyph` + 系统字体（没有提示，比系统自己的程序软一些，Issue #54）。环境变量 `PIKNA_TEXT`（`gray`、`builtin`）可以换画法对照。窗口之外的系统界面（文件对话框、消息框、文件“属性”窗口）仍是系统自带的。
 - 文件按不可信的数据对待：先核对尺寸再申请内存（`memory` 模块），解码器要接进模糊测试。
 - 尽量不用 `unsafe`；不增加不必要的依赖（`default-features = false`）；许可证要在白名单里（`python tools/gen-notices.py`）。
 - 最低支持 Rust 1.92：不用 let-chains。
