@@ -86,7 +86,8 @@ const DEFAULT_AREA: Rect = Rect {
 
 /// 右键菜单的一项。
 ///
-/// Windows 交给原生菜单（[`popup_menu`]）；其他平台用窗口内自己画的菜单（见 `ui::menu`）。
+/// 默认所有平台都用窗口内自己画的菜单（见 `ui::menu`）；Windows 上设了 `PIKNA_MENU=native` 才交给原生菜单
+/// （[`popup_menu`]），见 [`native_menu`]。
 /// 标签里 `\t` 后面是右对齐的快捷键提示（两种菜单都是这个约定）；固定的文字借用，
 /// 带着随配置变化的快捷键提示的标签是现拼的。
 pub enum MenuEntry<'a> {
@@ -575,10 +576,11 @@ pub fn popup_menu(_window: &Window, _at: (i32, i32), _entries: &[MenuEntry]) -> 
     None
 }
 
-/// 右键菜单用系统原生的吗？只有 Windows 有现成的；其他平台用窗口内自己画的菜单。
-/// 环境变量 `PIKNA_MENU=builtin` 可以在 Windows 上也改用窗口内的菜单（方便在这里测试它）。
+/// 右键菜单用系统原生的吗？默认不用：三个系统都用窗口内自己画的深色菜单，与界面其余部分一致
+/// （Issue #3）。只有 Windows 有现成的原生菜单，环境变量 `PIKNA_MENU=native` 可以改用它：
+/// 它是系统画的浅色菜单，不受窗口大小的限制，屏幕阅读器通常读得到（没有真的试过），自绘的菜单读不到。
 pub fn native_menu() -> bool {
-    cfg!(windows) && std::env::var_os("PIKNA_MENU").is_none_or(|v| v != "builtin")
+    cfg!(windows) && std::env::var_os("PIKNA_MENU").is_some_and(|v| v == "native")
 }
 
 /// 在文件管理器里选中该文件。

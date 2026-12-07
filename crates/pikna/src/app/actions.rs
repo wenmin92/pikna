@@ -693,8 +693,8 @@ impl App {
     }
 
     /// 在光标处弹出右键菜单（指针不在窗口里——例如按菜单键——就在窗口中心）。
-    /// 原生菜单（Windows）会等到选完才返回，选中的项马上执行；
-    /// 窗口内的菜单（其他平台）弹出就返回，选中的项由 `popup` 模块在之后执行。
+    /// 窗口内的菜单（默认）弹出就返回，选中的项由 `popup` 模块在之后执行；
+    /// 原生菜单（只有 Windows 上设了 `PIKNA_MENU=native` 才用）会等到选完才返回，选中的项马上执行。
     pub(super) fn show_menu(&mut self, el: &ActiveEventLoop) {
         let anchor = if self.inside {
             self.cursor

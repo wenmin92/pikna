@@ -334,6 +334,61 @@ fn enter_and_space_choose_the_highlighted_item_or_open_its_submenu() {
 }
 
 #[test]
+fn a_letter_jumps_to_the_next_row_starting_with_it() {
+    let list = vec![
+        item(1, "Open…\tO", true),
+        item(2, "Save as…\tCtrl+S", false),
+        item(3, "Settings…", true),
+        MenuEntry::Separator,
+        MenuEntry::Submenu {
+            label: "Edit".into(),
+            items: vec![
+                item(4, "Equalize", true),
+                item(5, "Emboss", true),
+                item(6, "Flip", true),
+            ],
+        },
+        item(7, "Exit\tEsc", true),
+    ];
+    let mut menu = Menu::open(&list, (50, 50), (900, 600), EM);
+    // 什么都没高亮时从头找：灰着的“Save as…”跳过，落在“Settings…”
+    menu.key(Key::Char('s'));
+    assert_eq!(menu.hot_label(), Some("Settings…"));
+    // 唯一的一个：再按一次绕了一圈，还在它身上
+    menu.key(Key::Char('s'));
+    assert_eq!(menu.hot_label(), Some("Settings…"));
+    // 不分大小写，从高亮项的下一行往后找
+    menu.key(Key::Char('E'));
+    assert_eq!(menu.hot_label(), Some("Edit"));
+    menu.key(Key::Char('e'));
+    assert_eq!(menu.hot_label(), Some("Exit"));
+    menu.key(Key::Char('e'));
+    assert_eq!(menu.hot_label(), Some("Edit"), "到底绕回开头");
+    // 没有对上的：不动
+    menu.key(Key::Char('z'));
+    assert_eq!(menu.hot_label(), Some("Edit"));
+    // 在子菜单里按，只在那一级里找
+    menu.key(Key::Right);
+    assert_eq!(menu.hot_label(), Some("Equalize"));
+    menu.key(Key::Char('e'));
+    assert_eq!(menu.hot_label(), Some("Emboss"));
+    menu.key(Key::Char('s'));
+    assert_eq!(
+        menu.hot_label(),
+        Some("Emboss"),
+        "子菜单里没有 S 开头的，不会跳到上一级去"
+    );
+    assert_eq!(menu.key(Key::Enter), Outcome::Chosen(5));
+
+    // 中文标签：字母对不上，不动也不出错；输入法打出的首字对得上
+    let mut menu = open((50, 50), (800, 600));
+    menu.key(Key::Char('o'));
+    assert_eq!(menu.hot_label(), None);
+    menu.key(Key::Char('退'));
+    assert_eq!(menu.hot_label(), Some("退出"));
+}
+
+#[test]
 fn a_tall_menu_in_a_short_window_scrolls_and_cut_off_rows_cannot_be_clicked() {
     let win = (400, 130);
     let mut menu = open((10, 0), win);

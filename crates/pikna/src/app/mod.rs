@@ -236,7 +236,7 @@ pub struct App {
     edit_queue: VecDeque<EditOp>,
     /// 被“有未保存的修改”拦下的提问；开着时其他操作都不响应。
     modal: Option<Modal>,
-    /// 窗口内的右键菜单（只在没有原生菜单的平台上用）；开着时键盘与指针都归它。
+    /// 窗口内的右键菜单（Windows 上设了 `PIKNA_MENU=native` 时不用它）；开着时键盘与指针都归它。
     popup: Option<Popup>,
     /// 空窗口里的欢迎卡片：指针的悬停与按下、上次画出来的排布、缩好的图标。
     welcome: welcome::State,

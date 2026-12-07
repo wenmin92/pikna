@@ -1,8 +1,10 @@
 //! 窗口内的弹出菜单。
 //!
-//! Windows 有现成的原生弹出菜单；Linux / macOS 上要原生菜单就得拖进 GTK / AppKit 的绑定，
-//! 与“小巧”的目标不合，所以自己画：配色、圆角与表单面板一致，键盘与鼠标的行为照原生菜单的习惯——
-//! 方向键走动，→ / 回车展开子菜单，← / Esc 收起一级，点到菜单外面就关掉。
+//! 三个系统上的右键菜单都是自己画的：Linux / macOS 上要原生菜单就得拖进 GTK / AppKit 的绑定，
+//! 与“小巧”的目标不合；Windows 有现成的原生菜单，但它是浅色的，与窗口里其余的深色界面格格不入
+//! （Issue #3，默认改用这个；设环境变量 `PIKNA_MENU=native` 可以改回原生菜单，屏幕阅读器通常读得到它）。
+//! 配色、圆角与表单面板一致，键盘与鼠标的行为照原生菜单的习惯——
+//! 方向键走动，→ / 回车展开子菜单，← / Esc 收起一级，按首字母跳到下一个以它开头的项，点到菜单外面就关掉。
 //! 菜单放不进窗口时（比如小图的小窗口）纵向可以滚动。
 //!
 //! 本模块只管模型、布局、命中测试与绘制；选中了哪一项由 [`Outcome::Chosen`] 交还调用方。
@@ -86,6 +88,17 @@ impl Node {
         match self {
             Node::Item { enabled, .. } => *enabled,
             Node::Sub { .. } => true,
+            Node::Separator => false,
+        }
+    }
+
+    /// 标签的第一个字是 `c` 吗（不分大小写）；按首字母跳转用。
+    fn starts_with(&self, c: char) -> bool {
+        match self {
+            Node::Item { label, .. } | Node::Sub { label, .. } => label
+                .chars()
+                .next()
+                .is_some_and(|first| first.to_lowercase().eq(c.to_lowercase())),
             Node::Separator => false,
         }
     }
@@ -431,7 +444,7 @@ impl Menu {
         true
     }
 
-    /// 键盘：方向键走动，→ 展开，← 收起，回车选中，Esc 退一级。
+    /// 键盘：方向键走动，→ 展开，← 收起，回车选中，Esc 退一级；按一个字母跳到下一个以它开头的项。
     pub fn key(&mut self, key: Key) -> Outcome {
         let last = self.levels.len() - 1;
         match key {
@@ -466,15 +479,26 @@ impl Menu {
                 }
                 self.collapse_after(last - 1);
             }
-            Key::Tab
-            | Key::Backspace
-            | Key::Delete
-            | Key::Insert
-            | Key::PageUp
-            | Key::PageDown
-            | Key::Char(_) => {}
+            Key::Char(c) => self.type_ahead(last, c),
+            Key::Tab | Key::Backspace | Key::Delete | Key::Insert | Key::PageUp | Key::PageDown => {
+            }
         }
         Outcome::Stay
+    }
+
+    /// 按了一个字：在 `level` 级里走到下一个以它开头的、能选的项——从高亮项的下一行往后找，
+    /// 到头了绕回，不分大小写；没有对上的就不动。Windows 的原生菜单也是这样按首字母跳的，
+    /// 菜单改用自绘之后键盘这一条不能丢。中文标签的首字要靠输入法才打得出来，对不上也无妨。
+    fn type_ahead(&mut self, level: usize, c: char) {
+        let nodes = self.level_nodes(level);
+        let n = nodes.len();
+        let start = self.levels[level].hot.map_or(0, |h| h + 1);
+        let target = (0..n)
+            .map(|k| (start + k) % n)
+            .find(|&i| nodes[i].selectable() && nodes[i].starts_with(c));
+        if let Some(i) = target {
+            self.set_hot(level, i);
+        }
     }
 
     /// 键盘展开子菜单，并高亮其中第一个能选的项。

@@ -148,12 +148,19 @@ class Session:
         time.sleep(0.8)
 
     def close_popups(self) -> None:
-        """把菜单之类的关掉。只在确实有它们开着的时候才按 Esc（没有的话 Esc 会退出整个程序）。"""
+        """把别的窗口（设置窗口，或者 PIKNA_MENU=native 时系统的菜单）关掉。只在确实有它们开着的时候才按 Esc
+        （没有的话 Esc 会退出整个程序）。窗口里自绘的菜单不是窗口，看不出它开没开，用 close_menu。"""
         for _ in range(4):
             if not self.popups():
                 return
             self.press("esc", wait=0.6, foreground=False)
         raise RuntimeError("菜单关不掉")
+
+    def close_menu(self, levels: int = 1) -> None:
+        """把窗口里自绘的右键菜单关掉：每按一次 Esc 收一级，开着几级的子菜单就按几次（算上主菜单）。
+        调用的人得知道菜单确实开着：多按一次，Esc 就会让程序退出（check 会发现）。"""
+        for _ in range(levels):
+            self.press("esc", wait=0.6, foreground=False)
 
     # ---- 截图 ----
     def shoot(self, name: str, doc: str | None = None, window: int | None = None, whole: bool = False) -> Image.Image:
@@ -248,9 +255,10 @@ def viewer(r: Run) -> None:
         s.press("esc")
 
 
-# 右键菜单里有小箭头（子菜单）的几项：名字、从上往下数是第几项（灰着的也算，键盘的上下键会停在上面）。
-# 菜单是系统自己的，发给它的鼠标移动消息它不理，所以用键盘：下键数几下，再按右键展开
-MENU_ITEMS = [("navigation", 4), ("file", 7), ("edit", 8), ("view", 9), ("image", 10), ("tools", 11), ("more", 13)]
+# 右键菜单里有小箭头（子菜单）的几项：名字、按几下下键才走到它。菜单是窗口里自绘的，键盘的上下键会跳过
+# 灰着的项与分隔线，所以只数能选的；样图所在的文件夹里只有这一张，“上一张”“下一张”是灰的，不算。
+# 用键盘而不用鼠标：这样不必去量每一项的位置，菜单的版式一变也不用改这里。
+MENU_ITEMS = [("navigation", 2), ("file", 5), ("edit", 6), ("view", 7), ("image", 8), ("tools", 9), ("more", 11)]
 
 
 @scene("menus")
@@ -260,11 +268,11 @@ def menus(r: Run) -> None:
         for name, downs in [("main", 0), *MENU_ITEMS]:
             s.click(300, 200, button="right", wait=1.2)
             for _ in range(downs):
-                s.press("down", wait=0.25, foreground=False)  # 菜单开着，焦点在菜单上，别把主窗口提到前面把它顶掉
+                s.press("down", wait=0.25, foreground=False)  # 菜单开着，焦点在菜单上，别把主窗口提到前面
             if downs:
                 s.press("right", wait=0.8, foreground=False)
-            s.shoot(f"menu-{name}", whole=True)
-            s.close_popups()
+            s.shoot(f"menu-{name}")  # 菜单就在主窗口里，不必再拼别的窗口
+            s.close_menu(2 if downs else 1)
 
 
 # 设置窗口左边的导航：每一项在窗口截图上的纵坐标（横坐标取 70）
@@ -300,8 +308,8 @@ def gallery(r: Run) -> None:
         s.press("ctrl", "a")
         s.shoot("gallery-all")
         s.click(200, 150, button="right", wait=1.2)
-        s.shoot("gallery-menu", whole=True)
-        s.close_popups()
+        s.shoot("gallery-menu")
+        s.close_menu()
 
 
 @scene("strip", docs=("strip",))
@@ -357,11 +365,12 @@ def edit(r: Run) -> None:
     with r.session("edit-menus", ["--edit", album]) as s:
         for name in EDIT_MENUS:
             s.click(BUTTON_X[r.lang][name], 19, wait=1.0)
-            s.shoot(f"edit-menu-{name}", whole=True)
-            s.close_popups()
+            s.shoot(f"edit-menu-{name}")
+            s.close_menu()
 
 
-# 编辑视图里会打开参数面板的菜单项：菜单、名字、从上往下数是第几项（分隔线不算，灰着的也算）
+# 编辑视图里会打开参数面板的菜单项：菜单、名字、从上往下数是第几项（分隔线不算；键盘会跳过灰着的项，
+# 这几个菜单里目标之前都没有灰的，所以灰不灰数法一样）
 EDIT_TOOLS = [
     ("rotate", "perspective", 6),
     ("color", "levels", 2), ("color", "shadows", 3), ("color", "balance", 4), ("color", "filter", 5),
