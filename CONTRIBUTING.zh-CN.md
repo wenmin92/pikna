@@ -107,6 +107,7 @@ cargo test --locked --workspace
 - **配置与状态文件**：0.1.0 起，在 `config.toml` 或 `state.toml` 里改键名、去掉键，要有迁移（旧键仍然读得进来），并写进更新日志，免得升级之后有人的设置悄悄失效。
 - **更新日志**是 `CHANGELOG.md`：每个版本一节，按“新增、变更、修复、已知问题”分类，写给用 Pikna 的人看，不照搬提交说明（那是中文长段）。发版前整理，Release 的说明取自那一版的那一节。用户会注意到的改动（新选项、改了的键、他们可能撞上过的缺陷）值得写一行，重构不值得。
 - **改版本号**的那个提交：改 `Cargo.toml`（与 `Cargo.lock`）里的版本，把 `CHANGELOG.md` 里“未发布”的标题换成新版本与日期，打标签的就是它。
+- **发版**：把改版本号的提交推到 `main`，等它的 CI 全绿，再打标签（`git tag v0.1.0`，`git push origin v0.1.0`）。其余由 `Release` 工作流（`.github/workflows/release.yml`）在 GitHub 托管的 runner 上做：核对标签与 `Cargo.toml` 里的版本一致、提交在 `main` 上且 CI 通过、`CHANGELOG.md` 里有这一版；用与 CI 相同的几道门为 Windows、Linux（x86_64 与 ARM64）、macOS 各出一个包；再连同 `SHA256SUMS` 与更新日志里的说明发成 GitHub Release（`0.1.0-rc.1` 这样的版本发成预发布）。在 Actions 页点 “Run workflow” 是演练：编译、检查样样做，但不发布。
 
 ## 报告问题
 

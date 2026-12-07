@@ -106,6 +106,7 @@ Follow the commits of the formats added most recently (such as Mac PICT or Basis
 - **Configuration and state files**: from 0.1.0 on, renaming or removing a key in `config.toml` or `state.toml` needs a migration (the old key can still be read) and a line in the changelog, so that an upgrade never leaves someone with settings that silently stopped working.
 - **The changelog** is `CHANGELOG.md`: one section per version, grouped as Added, Changed, Fixed and Known issues, and written for the people who use Pikna rather than copied from commit messages (those are long and in Chinese). It is tidied up before each release, and the notes of a release are taken from that version’s section. A change that users will notice (a new option, a changed key, a bug they could have run into) is worth a line there; a refactoring is not.
 - **The commit that changes the version** changes it in `Cargo.toml` (and `Cargo.lock`), replaces the “unreleased” mark on the top section of `CHANGELOG.md` with the new version and its date, and is the one that gets tagged.
+- **Making a release**: push the commit that changes the version to `main` and wait until its CI run is green, then tag it (`git tag v0.1.0`, `git push origin v0.1.0`). The `Release` workflow (`.github/workflows/release.yml`) does the rest on GitHub-hosted runners: it checks that the tag matches the version in `Cargo.toml`, that the commit is on `main` and has passed CI, and that `CHANGELOG.md` has the section; it builds the packages for Windows, Linux (x86_64 and ARM64) and macOS with the same gates as CI; and it publishes them as a GitHub Release, with a `SHA256SUMS` file and the notes from the changelog (a pre-release for versions like `0.1.0-rc.1`). “Run workflow” on the Actions page is a dry run: it builds and checks everything but publishes nothing.
 
 ## Reporting problems
 
@@ -122,4 +123,4 @@ In issues, pull requests and Discussions, please follow the [code of conduct](CO
 
 By submitting a contribution you agree that your code is released under [MPL-2.0](LICENSE). Keep the original license and the attribution for other people’s code.
 
-<!-- translated-from: 49ac16c3505e -->
+<!-- translated-from: f15ff16b122b -->
