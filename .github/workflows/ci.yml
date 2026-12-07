@@ -82,6 +82,10 @@ jobs:
       - name: i18n check
         run: python tools/i18n/migrate.py check
 
+      # 发布流水线用的小工具（tools/release.py，Issue #13）的自检：几秒钟，只要 python，与操作系统无关
+      - name: Release tools self-test
+        run: python tools/release.py --selftest
+
       - name: Clippy (all features)
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
 

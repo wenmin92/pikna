@@ -1,0 +1,388 @@
+name: Release
+
+# 发布流水线（Issue #13）：打一个版本标签（v0.1.0；预发布版是 v0.1.0-rc.1），就在 GitHub 托管的 runner 上
+# 为 Windows、Linux（x86_64 与 ARM64）、macOS（Apple 芯片）各出一个包，附校验和，发到 GitHub Release。
+#
+# 为什么跑在托管的 runner 上，而不是 ci.yml 用的自托管那几台：
+#   - 自托管的是几台自己的电脑，出口带宽总共约 1 MB/s，一次发布要编四个平台、传四个包；
+#   - 以后申请 SignPath Foundation 的免费开源签名，它要求签名请求之前的所有任务都跑在 GitHub 托管的
+#     runner 上（Issue #33、#16），现在这样设计，到时候流水线不用返工；
+#   - 发布的包出自一台干净的、用完即弃的机器，不会带上自己电脑上的东西（下面的 leaks 步骤查这一点）。
+# 公开仓库用托管 runner 不收费。Windows 用 GNU 工具链（与 ci.yml、体积门一致），MinGW-w64 用托管镜像里
+# 自带的 MSYS2。
+#
+# 测试不在这里重跑：发布之前，plan 任务核对“这个提交的 CI 已经全绿”（在自托管的 runner 上跑过全部测试与
+# 模糊测试），这里只做成品自己的检查：体积门、glibc 门（Linux）、冒烟测试、第三方许可证、成品里不带构建机的
+# 目录，以及把打好的包解开再跑一遍。
+#
+# 怎么发一个版本（CONTRIBUTING.md 里也写了）：
+#   1. 一个提交：Cargo.toml 与 Cargo.lock 里的版本号，CHANGELOG.md 那一节标题里的 (unreleased) 换成日期；
+#      推到 main；
+#   2. 等这个提交的 CI 全绿（没绿，plan 不放行）；
+#   3. git tag v0.1.0 ; git push origin v0.1.0
+#   4. 这个工作流自己出包、算校验和、建 Release（gh 先建成草稿，文件传完了才公开）。预发布版（带 -rc.1
+#      之类）建成“预发布”，不占“最新版本”的位置。
+# 重发：失败的任务可以在 Actions 页重跑；Release 已经建好了的，重跑会换掉里面的文件与说明。
+#
+# 演练：在 Actions 页对 “Release” 点 Run workflow。完整地构建、检查、打包，但不建 Release、不核对标签与 CI；
+# 包留在这次运行的 Artifacts 里，一天后清掉。第一次改动这个文件之后，一定先演练一遍。
+#
+# 没有验证过：见各步骤的说明与 Issue #13；这个文件第一次在 GitHub 上跑，是 v0.1.0-rc.1 的演练。
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+# 同一个标签的发布不要互相打断（打断一半的发布会留下残缺的 Release）
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  # 在编译之前把能核对的都核对了：版本号、标签、更新日志、这个提交在不在 main 上、CI 绿没绿。
+  # 演练（没有标签）只做第一项里不需要标签的部分。
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      prerelease: ${{ steps.plan.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Version, tag and changelog
+        id: plan
+        run: python3 tools/release.py plan --ref "$GITHUB_REF" --github-output "$GITHUB_OUTPUT"
+
+      - name: Release tools self-test
+        run: python3 tools/release.py --selftest
+
+      # 发布的包只能出自 main 上的提交（CONTRIBUTING.md：“发布是 main 上的一个 git 标签”）
+      - name: The tagged commit is on main
+        if: github.ref_type == 'tag'
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::提交 $GITHUB_SHA 不在 main 上：发布的标签要打在 main 的提交上"
+            exit 1
+          fi
+
+      # 全部测试在 ci.yml 里跑（自托管的 runner），这里只要求它在这个提交上通过过
+      - name: CI has passed on this commit
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&status=success&per_page=1" --jq '.total_count')
+          if [ "${passed:-0}" -lt 1 ]; then
+            echo "::error::ci.yml 在 $GITHUB_SHA 上没有成功的运行：等 CI 跑绿再打标签（或者在 Actions 页重跑它）"
+            exit 1
+          fi
+          echo "ci.yml succeeded on $GITHUB_SHA"
+
+  windows:
+    name: Windows (x86_64)
+    needs: plan
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # 链接器要 gcc，嵌入图标与清单要 windres，都由 MinGW-w64 提供；用托管镜像里自带的 C:\msys64，
+      # 只装 gcc 这一个包（同 ci.yml）
+      - name: MinGW-w64
+        id: msys2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          release: false
+          cache: false
+          update: false
+          install: mingw-w64-x86_64-gcc
+
+      - name: Rust (x86_64-pc-windows-gnu)
+        shell: pwsh
+        run: |
+          Add-Content $env:GITHUB_PATH '${{ steps.msys2.outputs.msys2-location }}\mingw64\bin'
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
+          rustup default stable-x86_64-pc-windows-gnu
+
+      - name: Toolchain versions
+        shell: pwsh
+        run: |
+          rustc -Vv
+          gcc --version
+          windres --version
+
+      # 发布版按体积门的办法构建（重映射源码路径），超出预算就失败；pikna-com 也在这里构建
+      - name: Size gate
+        shell: pwsh
+        run: ./tools/size-gate.ps1
+
+      - name: Smoke test
+        shell: pwsh
+        run: ./tools/smoke-windows.ps1
+
+      - name: Third-party notices
+        run: python tools/gen-notices.py
+
+      - name: No builder paths in the binaries
+        run: python tools/release.py leaks target/release/pikna.exe target/release/pikna-com.exe
+
+      # 包的布局（Issue #16）：zip 的根目录放 pikna.exe、pikna.com、LICENSE、THIRD-PARTY-NOTICES.txt
+      - name: Package
+        shell: pwsh
+        run: |
+          $name = "pikna-$env:VERSION-windows-x86_64"
+          New-Item -ItemType Directory -Force stage, dist | Out-Null
+          Copy-Item target/release/pikna.exe, LICENSE, target/THIRD-PARTY-NOTICES.txt stage/
+          # 终端里的入口，与 pikna.exe 放在同一层：PATHEXT 里 .COM 排在 .EXE 前面，敲 pikna 先找到它
+          Copy-Item target/release/pikna-com.exe stage/pikna.com
+          Compress-Archive -Path stage/* -DestinationPath "dist/$name.zip"
+          Get-ChildItem dist | Format-Table Name, Length
+
+      # 把打好的包解开，里面的东西要齐，而且 pikna.com 要能叫起同一层的 pikna.exe 报出版本号
+      - name: Check the package
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'unpacked'
+          Expand-Archive "dist/pikna-$env:VERSION-windows-x86_64.zip" $dir
+          $names = (Get-ChildItem $dir -Recurse -File | ForEach-Object { $_.FullName.Substring($dir.Length + 1) } | Sort-Object) -join ' '
+          if ($names -ne 'LICENSE pikna.com pikna.exe THIRD-PARTY-NOTICES.txt') { throw "zip 里的文件不对：$names" }
+          $reported = (& "$dir\pikna.com" --version | Select-Object -First 1)
+          Write-Output "pikna.com --version: $reported"
+          if (-not $reported.StartsWith("pikna $env:VERSION")) { throw "报的版本不是 $env:VERSION" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-x86_64
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 1
+
+  linux:
+    name: Linux (${{ matrix.cpu }})
+    needs: plan
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - cpu: x86_64
+            runner: ubuntu-latest
+          - cpu: aarch64
+            runner: ubuntu-24.04-arm
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      # 成品能启动的最老的 glibc（Issue #14）：体积门据此改用 cargo zigbuild 来编，成品在 target/<三元组>/release/ 里，
+      # tools/glibc-gate.sh 查它没有越界（同 ci.yml）
+      PIKNA_GLIBC_FLOOR: "2.28"
+      PIKNA_BIN: target/${{ matrix.cpu }}-unknown-linux-gnu/release/pikna
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc -Vv
+
+      # 体积门是 pwsh 脚本；冒烟测试要开窗口，要一个 X 服务器与几个小工具。托管镜像是用完即弃的，
+      # 每次现装（几十秒）。字体包不用装：冒烟测试不看字。
+      - name: System packages
+        run: |
+          command -v pwsh > /dev/null || { echo "::error::这个镜像里没有 pwsh（体积门要用）"; exit 1; }
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb x11-utils xdotool desktop-file-utils libxkbcommon-x11-0
+          for tool in readelf curl xz python3; do
+            command -v "$tool" > /dev/null || { echo "::error::镜像里没有 $tool"; exit 1; }
+          done
+
+      # zig 与 cargo-zigbuild 装在 ~/.local 下，版本与校验和写死在脚本里（托管的 runner 下载很快）
+      - name: zig and cargo-zigbuild
+        run: bash ./tools/ci-install-zig.sh
+
+      - name: Size gate
+        run: pwsh ./tools/size-gate.ps1
+
+      - name: glibc gate
+        run: bash ./tools/glibc-gate.sh "$PIKNA_BIN"
+
+      - name: Smoke test
+        run: bash ./tools/smoke-linux.sh "$PIKNA_BIN"
+
+      - name: Third-party notices
+        run: python3 tools/gen-notices.py
+
+      - name: No builder paths in the binary
+        run: python3 tools/release.py leaks "$PIKNA_BIN"
+
+      # 包的布局：tar.gz，里面一个以包名命名的目录（解开时不会把文件撒在当前目录里）。
+      # 文件顺序、属主与时间都固定，同样的内容打出同样的包。
+      - name: Package
+        run: |
+          export LC_ALL=C
+          name="pikna-${VERSION}-linux-${{ matrix.cpu }}"
+          rm -rf stage dist
+          mkdir -p "stage/$name" dist
+          cp "$PIKNA_BIN" LICENSE target/THIRD-PARTY-NOTICES.txt "stage/$name/"
+          chmod 755 "stage/$name/pikna"
+          tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$(git log -1 --format=%ct)" \
+            -C stage -cf - "$name" | gzip -9n > "dist/$name.tar.gz"
+          ls -l dist
+
+      # 把打好的包解开：文件要齐，权限要对，成品要能报出版本号
+      - name: Check the package
+        run: |
+          export LC_ALL=C
+          name="pikna-${VERSION}-linux-${{ matrix.cpu }}"
+          dir=$(mktemp -d)
+          tar -xzf "dist/$name.tar.gz" -C "$dir"
+          [ "$(ls "$dir" | tr '\n' ' ')" = "$name " ] || { echo "::error::tar.gz 里的顶层目录不对：$(ls "$dir")"; exit 1; }
+          [ "$(ls "$dir/$name" | tr '\n' ' ')" = "LICENSE THIRD-PARTY-NOTICES.txt pikna " ] || { echo "::error::tar.gz 里的文件不对：$(ls "$dir/$name")"; exit 1; }
+          [ -x "$dir/$name/pikna" ] || { echo "::error::pikna 不可执行"; exit 1; }
+          reported=$("$dir/$name/pikna" --version | head -n 1)
+          echo "pikna --version: $reported"
+          case "$reported" in "pikna ${VERSION}"*) ;; *) echo "::error::报的版本不是 ${VERSION}"; exit 1 ;; esac
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-${{ matrix.cpu }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 1
+
+  # macOS（Apple 芯片）：编译、打成应用包 Pikna.app（临时签名，不公证；Issue #17、#33）并检查结构。
+  # 没有人在真实的 Mac 桌面上用过它的窗口，这里也不开窗口。
+  macos:
+    name: macOS (Apple silicon)
+    needs: plan
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Apple silicon
+        run: |
+          [ "$(uname -m)" = arm64 ] || { echo "::error::这台 runner 不是 Apple 芯片：$(uname -m)"; exit 1; }
+          command -v pwsh > /dev/null || { echo "::error::这个镜像里没有 pwsh（体积门要用）"; exit 1; }
+
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc -Vv
+
+      # 预算 9 MiB 写在脚本里
+      - name: Size gate
+        run: pwsh ./tools/size-gate.ps1
+
+      - name: Third-party notices
+        run: python3 tools/gen-notices.py
+
+      - name: No builder paths in the binary
+        run: python3 tools/release.py leaks target/release/pikna
+
+      - name: App bundle
+        run: |
+          bash ./tools/make-macos-app.sh
+          bash ./tools/smoke-macos.sh target/macos/Pikna.app
+
+      # 成品是 zip：用 ditto 打的，保留了可执行位与签名（make-macos-app.sh 里有说明）；这里只改个名字
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp target/macos/Pikna-macos-aarch64.zip "dist/pikna-${VERSION}-macos-aarch64.zip"
+          ls -l dist
+
+      # 把打好的包解开：应用包要完整、签名要验得过、里面的程序要能报出版本号
+      - name: Check the package
+        run: |
+          dir=$(mktemp -d)
+          ditto -x -k "dist/pikna-${VERSION}-macos-aarch64.zip" "$dir"
+          [ "$(ls "$dir")" = "Pikna.app" ] || { echo "::error::zip 里的顶层不是 Pikna.app：$(ls "$dir")"; exit 1; }
+          codesign --verify --strict --verbose=2 "$dir/Pikna.app"
+          reported=$("$dir/Pikna.app/Contents/MacOS/pikna" --version | head -n 1)
+          echo "pikna --version: $reported"
+          case "$reported" in "pikna ${VERSION}"*) ;; *) echo "::error::报的版本不是 ${VERSION}"; exit 1 ;; esac
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos-aarch64
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 1
+
+  # 只有打了标签才发布；演练（手动运行）到上面为止。四个包都出来了才发：缺一个就不发，免得 Release 里缺系统。
+  publish:
+    name: Publish the Release
+    if: github.ref_type == 'tag'
+    needs: [plan, windows, linux, macos]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      PRERELEASE: ${{ needs.plan.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: release-*
+          merge-multiple: true
+
+      - name: Checksums
+        run: |
+          ls -l dist
+          [ "$(ls dist | wc -l)" -eq 4 ] || { echo "::error::应当有四个包，实际是 $(ls dist | wc -l) 个"; exit 1; }
+          python3 tools/release.py sums dist
+
+      - name: Release notes
+        run: |
+          python3 tools/release.py notes --repo "$GITHUB_REPOSITORY" --tag "$TAG" --dist dist --out notes.md
+          cat notes.md
+
+      # gh release create 带着文件时，先建成草稿、传完了再公开，Release 不会以残缺的样子出现
+      - name: Create the Release
+        run: |
+          if [ "$PRERELEASE" = true ]; then flags=(--prerelease); else flags=(--latest); fi
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            # 重跑：这个标签已经有 Release，换掉里面的文件与说明
+            gh release upload "$TAG" dist/* --clobber
+            gh release edit "$TAG" --title "Pikna $VERSION" --notes-file notes.md "${flags[@]}"
+          else
+            gh release create "$TAG" dist/* --verify-tag --title "Pikna $VERSION" --notes-file notes.md "${flags[@]}"
+          fi
+          gh release view "$TAG" --json url,isPrerelease,assets --jq '{url, isPrerelease, assets: [.assets[].name]}'
