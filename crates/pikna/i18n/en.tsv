@@ -83,7 +83,7 @@
 指针碰到顶边	Pointer at top edge
 露出工具栏，离开后自己收起	Shows the toolbar; it hides again when the pointer leaves
 指针到右上角	Pointer at top-right
-图比窗口大时弹出导航小窗：在小窗里拖动来滚动，按住右键上下拖动来缩放	When the image is larger than the window, a navigator pops up: drag in it to pan, or hold the right button and drag up or down to zoom
+图比窗口大时弹出导航小窗：在小窗里拖动来滚动，按住右键上下拖动来缩放	When the image is larger than the window, a navigator pops up: drag in it to pan, or hold the right mouse button and drag up or down to zoom
 滚轮向上	Wheel up
 滚轮向下	Wheel down
 左键	Left click
@@ -147,7 +147,7 @@
 打开文件、文件夹或压缩包	Open a file, folder or archive
 新窗口：再开一个 pikna 窗口，打开眼前这张图所在的文件夹，两边各看各的（开着单实例时也不交给已有的窗口）	New window: open another pikna window on the folder of the current image, so each window browses on its own (even with single-instance on, it is not handed to the existing window)
 从剪贴板打开（里面是文件就打开文件，是图像就直接看图）	Open from the clipboard (opens the files if it holds files, or shows the image if it holds an image)
-识别文字（认出图里的字，在图上框出来，选好复制或存成文本）	Recognize text (find the text in the image and box it there, then select it to copy or save as text)
+识别文字（认出图里的字，在图上框出来，选好复制或存成文本）	Recognize text (find text in the image and outline it, then select it to copy or save as text)
 贴图：把正在看的图（裁剪时是框出的选区）钉在屏幕最上层，可拖动、缩放、调透明度	Pin image: pin the current image (the selection box while cropping) on top of the screen; it can be dragged, resized and made translucent
 贴图：把剪贴板里的图（截图、复制的图像文件）钉在屏幕最上层	Pin image: pin the image on the clipboard (a screenshot or a copied image file) on top of the screen
 任意角度旋转（可以拉直歪了的照片）	Rotate by any angle (to straighten a tilted photo)
@@ -216,9 +216,9 @@
 命令面板：搜索全部命令（名称、说明、命令名、按键都能搜），回车执行	Command palette: search every command (by name, description, command name or key), then press Enter to run it
 用文本编辑器打开配置文件	Open the config file in an editor
 编辑视图开关：工具栏换成编辑用的那一套，随时能对比原图	Toggle the edit view: the toolbar switches to the editing set, and you can compare with the original at any time
-对比：这张图、原图（定着参照时是参照图）、左右分屏（拖中间的线调位置）、差异轮流切换	Compare: cycle through this image, the original (the reference when one is set), a left/right split (drag the middle line to move it) and the difference
+对比：这张图、原图（定着参照时是参照图）、左右分屏（拖中间的线调位置）、差异轮流切换	Compare: cycle through this image, the original (the reference when one is set), a left/right split (drag the middle line to move it), and the difference view
 把眼前这张图定为对比参照：翻到别的图上也留着，按对比的键就能和它比	Set the current image as the compare reference: it stays when you move to other images, and the Compare key then compares against it
-取消对比参照：对比又只和这张图改动之前的原图比	Clear the compare reference: Compare goes back to comparing only with this image’s original from before the edits
+取消对比参照：对比又只和这张图改动之前的原图比	Clear the compare reference: Compare again uses only this image’s original before edits
 与另一张图对比：挑一个图像文件定为对比参照，立刻左右分屏	Compare with another image: pick an image file as the reference and split the view left/right at once
 翻页与排序	Navigation
 滤镜与调色	Filters & color
@@ -234,7 +234,7 @@
 鼠标动作“{other}”应是 double 或 drag，或者不写	Mouse action “{other}” should be double or drag, or left out
 拖动的命令“{command}”应是 move-window、pan、zoom-region 或 none	The command “{command}” for a drag should be move-window, pan, zoom-region or none
 不认识的命令“{command}”（在命令行运行 pikna keys 可以看到全部命令）	Unknown command “{command}” (run pikna keys on the command line to see all commands)
-\# pikna 的配置文件。改完保存，回到 pikna 窗口时会自动重新载入。\n# 以 # 开头的行是注释；想改哪个设置，就去掉那一行开头的 # 再改。\n# 不想手改也行：窗口里菜单的“设置…”与命令行的 pikna config set 改的是这同一个文件，\n# 只动要改的那几行，你写的注释和排版都留着。\n\n# 再次启动 pikna 时，把文件交给已经开着的窗口，而不是另开一个（下次启动起生效）\n# single_instance = true\n	# pikna’s config file. Save your changes and switch back to the pikna window; it reloads automatically.\n# Lines starting with # are comments; to change a setting, remove the # at the start of its line and then edit it.\n# You don’t have to edit by hand: “Settings…” in the window menu and pikna config set on the command line\n# change this same file, touching only the lines they need to and keeping your comments and layout.\n\n# When pikna is started again, hand the files to the window that is already open instead of opening another one (takes effect from the next start)\n# single_instance = true\n
+\# pikna 的配置文件。改完保存，回到 pikna 窗口时会自动重新载入。\n# 以 # 开头的行是注释；想改哪个设置，就去掉那一行开头的 # 再改。\n# 不想手改也行：窗口里菜单的“设置…”与命令行的 pikna config set 改的是这同一个文件，\n# 只动要改的那几行，你写的注释和排版都留着。\n\n# 再次启动 pikna 时，把文件交给已经开着的窗口，而不是另开一个（下次启动起生效）\n# single_instance = true\n	# pikna’s config file. Save your changes and switch back to the pikna window; it reloads automatically.\n# Lines starting with # are comments; to change a setting, remove the # at the start of its line and then edit it.\n# You don’t have to edit by hand: “Settings…” in the window menu and pikna config set on the command line\n# change this same file, touching only the lines they need to and keeping your comments and layout.\n\n# When pikna is started again, open the files in the window that is already open instead of opening another one (takes effect from the next start)\n# single_instance = true\n
 \n[window]\n# on_top = false   # 窗口总在别的窗口前面；命令 on-top 可以临时切换\n# corner_zoom = true   # 拖窗口的四个角，图跟着缩放，松手后窗口收成图的形状（macOS 上没有）\n# corner_reach = 14   # 窗口的角往里多大一块算“在角上”，100% 缩放下的像素数（4～40）\n	\n[window]\n# on_top = false   # Keep the window in front of other windows; the on-top command can toggle it temporarily\n# corner_zoom = true   # Drag a window corner to scale the image with it; when you let go, the window snaps to the image’s shape (not available on macOS)\n# corner_reach = 14   # How far into the window a corner counts as “on the corner”, in pixels at 100% scaling (4–40)\n
 \n[ui]\n# language = "auto"   # 界面用哪种语言：auto 跟着系统；zh 中文；en 英文。改了马上生效\n# toolbar = true   # 指针碰到窗口顶边时弹出工具栏；关掉就不弹，改用快捷键与右键菜单\n# toolbar_delay = 500   # 指针离开工具栏后多久收起，毫秒；0 是一离开就收（0～5000）\n# navigator = true   # 图比窗口大时，指针移到右上角弹出导航小窗\n# navigator_delay = 400   # 指针离开导航小窗后多久收起，毫秒；0 是一离开就收（0～5000）\n# font_size = 14   # 界面正文的字号，100% 缩放下的像素数（10～24）\n# flash_time = 100   # 信息条上各种提示停留时间的倍数，百分数：200 是停留两倍久，50 是一半（25～400）\n# strip = false   # 窗口底部的缩略图条一启动就开着；命令 strip（Shift+T）随时可以切\n# strip_size = 96   # 缩略图条上缩略图的最长边，100% 缩放下的像素数（48～256）；越大看得越清，条也越高\n# gallery_size = 160   # 画廊里缩略图的最长边，100% 缩放下的像素数（64～384）；越大一屏放得越少\n# gallery_names = true   # 画廊里每张缩略图下面写文件名；命令 gallery（Shift+G）打开画廊\n# recent_files = true   # 欢迎页列出最近打开过的几个文件，点一下再打开；关掉就不记，已经记下的也清除\n	\n[ui]\n# language = "auto"   # Interface language: auto follows the system; zh is Chinese; en is English. Changes take effect at once\n# toolbar = true   # Pop up the toolbar when the pointer touches the top edge of the window; turn it off to use shortcuts and the right-click menu instead\n# toolbar_delay = 500   # How long after the pointer leaves the toolbar before it hides, in milliseconds; 0 hides it as soon as the pointer leaves (0–5000)\n# navigator = true   # When the image is larger than the window, pop up the navigator when the pointer moves to the top-right corner\n# navigator_delay = 400   # How long after the pointer leaves the navigator before it hides, in milliseconds; 0 hides it as soon as the pointer leaves (0–5000)\n# font_size = 14   # Font size of the interface text, in pixels at 100% scaling (10–24)\n# flash_time = 100   # Multiplier for how long messages stay on the info bar, as a percentage: 200 keeps them twice as long, 50 half as long (25–400)\n# strip = false   # Show the thumbnail strip at the bottom of the window from the start; the strip command (Shift+T) toggles it at any time\n# strip_size = 96   # Longest side of the thumbnails on the strip, in pixels at 100% scaling (48–256); larger is clearer but makes the strip taller\n# gallery_size = 160   # Longest side of the thumbnails in the gallery, in pixels at 100% scaling (64–384); larger fits fewer on a screen\n# gallery_names = true   # Write the file name under each thumbnail in the gallery; the gallery command (Shift+G) opens the gallery\n# recent_files = true   # List the files you opened recently on the welcome page; click one to open it again. Turn it off to stop recording and to clear what has been recorded\n
 \n[view]\n# background = "#1b1b1b"   # 画布底色\n# border = "#4c9aff"       # 鼠标进入窗口时的边框色\n# border_width = 2         # 边框宽度（像素），0 是不画（0～8）\n# zoom_step = 10           # 滚轮滚一格放大或缩小百分之几（2～50）\n# pan_step = 10            # 键盘平移（Alt+方向键）一下看窗口宽（上下是高）的百分之几（1～100）\n# open_zoom = "auto"       # 打开图片时的缩放：auto 放得下 100%、放不下缩小；actual 总是 100%；fit 总是适应窗口；\n#                          # fit-width 宽占满（长图从上看起）；fit-height 高占满；fill 盖满窗口；keep 沿用上一张\n# pick_format = "hex"      # 取色点一下复制的写法：hex 如 #3a7bd5；rgb 如 rgb(58, 123, 213)；hsl 如 hsl(215, 65%, 53%)；\n#                          # hsv 如 hsv(215, 73%, 84%)；cmyk 如 cmyk(73%, 42%, 0%, 16%)\n# channel_color = false    # 颜色通道查看（按 X）里红、绿、蓝用各自的颜色画；false 是灰度（透明度总是灰度）\n# diff_gain = 8            # 对比的“差异”看法（按 D 切到）把差别放大几倍再画（1～64）；越大越容易看出细微的不同\n	\n[view]\n# background = "#1b1b1b"   # Canvas background color\n# border = "#4c9aff"       # Border color when the mouse enters the window\n# border_width = 2         # Border width in pixels; 0 draws none (0–8)\n# zoom_step = 10           # How many percent one wheel notch zooms in or out (2–50)\n# pan_step = 10            # How many percent of the window width (height for up and down) one keyboard pan (Alt+arrow keys) moves (1–100)\n# open_zoom = "auto"       # Zoom when opening an image: auto shows it at 100% if it fits and shrinks it otherwise; actual is always 100%; fit always fits the window;\n#                          # fit-width fills the width (tall images start from the top); fit-height fills the height; fill covers the window; keep reuses the previous image’s zoom\n# pick_format = "hex"      # Format copied by a click when picking colors: hex like #3a7bd5; rgb like rgb(58, 123, 213); hsl like hsl(215, 65%, 53%);\n#                          # hsv like hsv(215, 73%, 84%); cmyk like cmyk(73%, 42%, 0%, 16%)\n# channel_color = false    # In color channel view (press X), draw red, green and blue in their own colors; false uses grayscale (alpha is always grayscale)\n# diff_gain = 8            # How many times the Compare “difference” view (press D to switch to it) amplifies the differences before drawing them (1–64); larger makes subtle differences easier to see\n
@@ -251,7 +251,7 @@
 \n# 可用的命令：\n	\n# Available commands:\n
 命令              说明                          触发\n	Command           Description                   Trigger\n
 \n改绑：pikna config set keys.<触发> <命令>（命令写 "" 是取消），pikna config unset keys.<触发> 恢复默认；也可以在窗口菜单的“设置…”里改。\n	\nTo rebind: pikna config set keys.<trigger> <command> (a command of "" cancels the binding), and pikna config unset keys.<trigger> restores the default; you can also change them in “Settings…” in the window menu.\n
-找不到存放配置的位置（没有 HOME 或 APPDATA？），可以用环境变量 PIKNA_CONFIG_DIR 指定一个文件夹	Cannot find a place to store the config (no HOME or APPDATA?). You can point to a folder with the environment variable PIKNA_CONFIG_DIR
+找不到存放配置的位置（没有 HOME 或 APPDATA？），可以用环境变量 PIKNA_CONFIG_DIR 指定一个文件夹	Cannot find where to store the config (no HOME or APPDATA?). Set the PIKNA_CONFIG_DIR environment variable to choose a folder
 第 {line} 行：{what}	Line {line}: {what}
 “{entry}”应该是{kind}，这里写的是{arg1}	“{entry}” should be {kind}, but here it is {arg1}
 “{}”应该是整数，这里写的是{}	“{}” should be an integer, but here it is {}
@@ -351,12 +351,12 @@ pikna: 保存状态失败：{e}	pikna: failed to save state: {e}
 识别语言	Recognition languages
 tesseract 的位置	Tesseract location
 贴图的不透明度（%）	Pin opacity (%)
-贴图画边框	Draw a border on pins
+贴图画边框	Draw a border around pins
 贴图总在最前	Pins always on top
 要设成默认的格式	Formats to set as default
-再次启动时把文件交给已经开着的窗口（true 或 false）	When started again, hand the files to the window that is already open (true or false)
+再次启动时把文件交给已经开着的窗口（true 或 false）	When started again, open the files in the window that is already open (true or false)
 窗口总在别的窗口前面，命令 on-top 可以临时切换（true 或 false）	Keep the window in front of other windows; the on-top command can toggle it temporarily (true or false)
-拖窗口的四个角，图跟着缩放，松手后窗口收成图的形状（macOS 上没有；true 或 false）	Drag a window corner to scale the image with it; when you let go, the window snaps to the image’s shape (not on macOS; true or false)
+拖窗口的四个角，图跟着缩放，松手后窗口收成图的形状（macOS 上没有；true 或 false）	Drag a window corner to scale the image with it; when you let go, the window snaps to the image’s shape (not available on macOS; true or false)
 指针碰到窗口顶边时弹出工具栏；关掉就不弹，改用快捷键与右键菜单（true 或 false）	Pop up the toolbar when the pointer touches the top edge of the window; turn it off to use shortcuts and the right-click menu instead (true or false)
 窗口的角往里多大一块算在角上（4～40 像素，100% 缩放下；太大会吃掉边上的操作）	How far into the window a corner counts as “on the corner” (4–40 pixels at 100% scaling; too large eats into actions near the edges)
 指针离开工具栏后多久收起（0～5000 毫秒，0 是一离开就收）	How long after the pointer leaves the toolbar before it hides (0–5000 ms; 0 hides it as soon as the pointer leaves)
@@ -545,7 +545,7 @@ run 是外部工具必不可少的一项；不要这个工具了，用 unset too
 粘贴来的图不在文件夹里	A pasted image is not in a folder
 对比时取不了色，先切回这张图自己的画面	Colors cannot be picked while comparing; switch back to this image first
 对比时看不了通道，先切回这张图自己的画面	Channels cannot be viewed while comparing; switch back to this image first
-多页文档的页请用“批量转换”导出，页码写 all	Export the pages of a multi-page document with “Batch convert”, writing all as the page number
+多页文档的页请用“批量转换”导出，页码写 all	Export multi-page documents with “Batch convert” and enter all for Pages
 这张图不是动画，没有帧可导出	This image is not an animation, so it has no frames to export
 图像与压缩包	Images and archives
 图像文件	Image files
@@ -592,7 +592,7 @@ run 是外部工具必不可少的一项；不要这个工具了，用 unset too
 有未保存的修改	Unsaved changes
 这张图已经被编辑，还没有保存。\n\nS 或回车：另存为…\nD：放弃修改\nEsc：取消	This image has been edited and not saved yet.\n\nS or Enter: Save as…\nD: Discard the changes\nEsc: Cancel
 正在载入	Loading
-把图片拖进窗口，或按 O 打开。\n指针移到窗口顶边呼出工具栏，右键打开菜单。\n{key} 看全部操作，Esc 退出	Drag a picture into the window, or press O to open one.\nMove the pointer to the top edge of the window for the toolbar, or right-click for the menu.\n{key} shows all controls, Esc quits
+把图片拖进窗口，或按 O 打开。\n指针移到窗口顶边呼出工具栏，右键打开菜单。\n{key} 看全部操作，Esc 退出	Drag a picture into the window, or press O to open one.\nMove the pointer to the top edge of the window for the toolbar, or right-click for the menu.\n{key} shows all commands, Esc quits
 把图片拖进窗口，或按 O 打开。\n指针移到窗口顶边呼出工具栏，右键打开菜单。\nEsc 退出	Drag a picture into the window, or press O to open one.\nMove the pointer to the top edge of the window for the toolbar, or right-click for the menu.\nEsc quits
 把图片、文件夹或压缩包拖进窗口，或者	Drag an image, folder or archive into the window, or
 打开图片…	Open an image…
@@ -661,8 +661,8 @@ pikna: 无法创建绘制表面: {e}	pikna: cannot create the drawing surface: {
 剪贴板里复制的文件已经不在了	The files copied to the clipboard are gone
 剪贴板里没有图像或图像文件，文字也不是已有文件的路径	The clipboard has no image or image file, and its text is not the path of an existing file
 剪贴板里没有图像，也没有图像文件	The clipboard has no image and no image file
-取色：点一下复制颜色值（{}），再按一次或按 Esc 退出	Color picker: click to copy the color value ({}); press the key again or Esc to leave
-取色：把指针移到图上，点一下复制颜色值（{}），Esc 退出	Color picker: move the pointer over the image and click to copy the color value ({}); Esc leaves
+取色：点一下复制颜色值（{}），再按一次或按 Esc 退出	Pick color: click to copy the color value ({}); press again or Esc to leave
+取色：把指针移到图上，点一下复制颜色值（{}），Esc 退出	Pick color: move the pointer over the image and click to copy the color value ({}); Esc to leave
 这一点是透明的，没有颜色可复制	This point is transparent, so there is no color to copy
 颜色 {text}	color {text}	接在“已复制 {amount}”后面：Copied color #3a7bd5
 无法写入 {to}：{e}	Cannot write {to}: {e}
@@ -678,7 +678,7 @@ pikna: 无法创建绘制表面: {e}	pikna: cannot create the drawing surface: {
 正在准备打印…	Preparing to print…
 已打开“打印图片”向导	Opened the Print Pictures wizard
 已交给默认打印机	Sent to the default printer
-上一次还没交出去，请稍候	The previous print has not been handed over yet; please wait
+上一次还没交出去，请稍候	The previous print is still being prepared; please wait
 无法开始打印：{e}	Cannot start printing: {e}
 无法打印：{why}	Cannot print: {why}
 无法开始识别：{e}	Cannot start recognition: {e}
@@ -727,7 +727,7 @@ pikna: 无法创建绘制表面: {e}	pikna: cannot create the drawing surface: {
 上一次还没设完，请稍候	The last wallpaper change is not finished yet; please wait
 设为壁纸	Set as wallpaper	操作名，用在“程序内部出错”的提示里
 无法开始设置壁纸：{e}	Cannot start setting the wallpaper: {e}
-已设为桌面壁纸	Set as the desktop wallpaper
+已设为桌面壁纸	Set as desktop wallpaper
 无法设为壁纸：{why}	Cannot set the wallpaper: {why}
 无法创建文件夹 {dir}：{e}	Cannot create the folder {dir}: {e}
 没有可用的图像	No usable image
@@ -742,7 +742,7 @@ pikna: 无法创建绘制表面: {e}	pikna: cannot create the drawing surface: {
  位	 digit(s)	序号位数滑块的数值后面的单位，前面有一个空格
 共 {total} 个：模板写得不对	Total {total}: the template is invalid
 不变	Unchanged	批量重命名里“名字不用改的”；旋转里“画布保持原大小”
-共 {total} 个：{problems} 个有问题，有问题就一个也不改	Total {total}: {problems} with problems; if any has a problem, none are renamed
+共 {total} 个：{problems} 个有问题，有问题就一个也不改	Total {total}: {problems} with a problem; if any has a problem, none are renamed
 共 {total} 个：名字都不用改	Total {total}: no names need changing
 共 {total} 个：改 {plan} 个，不变 {unchanged} 个	Total {total}: {plan} to rename, {unchanged} unchanged
 “{}”：{}	“{}”: {}
@@ -798,19 +798,19 @@ JPG 质量	JPG quality
 正在转换	Converting
 取消转换	Cancel conversion
 正在转换…	Converting…
-正在取消，等已开始的几张做完…	Canceling; waiting for the images already started to finish…
+正在取消，等已开始的几张做完…	Canceling; waiting for in-progress images to finish…
 已完成 {done} / {total}，失败 {failed}	Done {done} / {total}, failed {failed}
 已完成 {} / {}	Done {} / {}
 转换已取消	Conversion canceled
 转换完成，有失败	Conversion finished with failures
 转换完成	Conversion finished
 无法转换	Cannot convert
-打开输出位置	Show output
+打开输出位置	Open output folder
 透明	Transparent
 白色	White
 黑色	Black
 灰色	Gray
-边缘延伸	Edge
+边缘延伸	Extend edges
 扩展画布	Expand canvas
 原图  {w0} × {h0} 像素	Original  {w0} × {h0} px
 上	Top	扩展画布：四条边各加多少
@@ -842,9 +842,9 @@ JPG 质量	JPG quality
 保存后  {bytes}\n{versus}	After saving  {bytes}\n{versus}
 不重新压缩，EXIF 等原样保留	No recompression; EXIF and the like are kept as they are
 无法无损保存，已改为重新压缩	Cannot save losslessly; recompressing instead
-为保持无损，宽会少 {w} 像素	To stay lossless, the width loses {w} px
-为保持无损，高会少 {h} 像素	To stay lossless, the height loses {h} px
-为保持无损，宽少 {w}、高少 {h} 像素	To stay lossless, the width loses {w} px and the height {h} px
+为保持无损，宽会少 {w} 像素	To stay lossless, width is reduced by {w} px
+为保持无损，高会少 {h} 像素	To stay lossless, height is reduced by {h} px
+为保持无损，宽少 {w}、高少 {h} 像素	To stay lossless, width is reduced by {w} px and height by {h} px
 只保存当前这一页（第 {} 页）	Saves only the current page (page {})
 只保存当前这一帧（第 {} 帧）	Saves only the current frame (frame {})
 减色后，半透明处会垫上白色	After reducing colors, semi-transparent areas are filled with white
@@ -875,7 +875,7 @@ JPG 质量	JPG quality
 强度	Strength
 距离	Distance
 笔触	Brush size	油画滤镜：笔触大小
-层次	Intensity	油画滤镜：亮度分成几层
+层次	Levels	油画滤镜：亮度分成几层
 浓度	Density
 目标色相	Target hue
 范围	Range
@@ -907,7 +907,7 @@ JPG 质量	JPG quality
 无法开始计算：{e}	Cannot start the calculation: {e}
 转换	Convert	出现在“内部出错”的提示里，当作操作名
 无法启动转换：{e}	Cannot start the conversion: {e}
-在图上拖动选字，双击选词，三击选整行\nAlt+拖动是框选（选框里的字）\n语言写成 zh-Hans, en 这样，先写的优先\n默认的语言与引擎在“设置”里改	Drag on the image to select text\nDouble-click: word. Triple-click: line\nAlt+drag selects text inside a box\nLanguages: zh-Hans, en (first has priority)\nDefault language and engine: see Settings
+在图上拖动选字，双击选词，三击选整行\nAlt+拖动是框选（选框里的字）\n语言写成 zh-Hans, en 这样，先写的优先\n默认的语言与引擎在“设置”里改	Drag on the image to select text\nDouble-click: word. Triple-click: line\nAlt+drag selects text inside a box\nLanguages: zh-Hans, en (first has priority)\nDefault language and engine: change in Settings
 图里没有可识别的画面	There is no picture to recognize in this file
 并成一段，不保留换行	Join lines into one paragraph
 引擎	Engine
@@ -973,7 +973,7 @@ JPG 质量	JPG quality
 不转	None	旋转：先转一个直角，选项是 不转 / 右 90° / 左 90°
 右 90°	90° right
 左 90°	90° left
-扩大	Enlarge
+扩大	Expand
 裁去空角	Trim corners
 拖动角度，或在图上沿着水平、竖直处拖一条线	Drag the angle, or draw along an edge
 先转	Turn first
@@ -1045,7 +1045,7 @@ JPG 质量	JPG quality
 无法打开设置窗口：{e}	Cannot open the settings window: {e}
 自由	Free
 原图	Original
-原图  {} × {} 像素\n在图上拖出要保留的范围	Original  {} × {} px\nDrag on the image to pick the area
+原图  {} × {} 像素\n在图上拖出要保留的范围	Original  {} × {} px\nDrag on the image to select the area to keep
 左边	Left
 上边	Top
 比例	Ratio
@@ -1278,7 +1278,7 @@ Velvia（鲜艳）	Velvia (vivid)
 已把 {count} 帧导出到“{folder}”（{ext}）	Exported {count} frame to “{folder}” ({ext})|Exported {count} frames to “{folder}” ({ext})
 “{name}”开头的文件夹已经有 {MAX_FOLDERS} 个了	There are already {MAX_FOLDERS} folders starting with “{name}”
 无法在 {parent} 里建文件夹：{e}	Cannot create a folder in {parent}: {e}
-第 {frame} 帧没存成：{why}（前 {done} 帧已写在 {dir}）	Frame {frame} was not saved: {why} ({done} earlier frame is in {dir})|Frame {frame} was not saved: {why} ({done} earlier frames are in {dir})
+第 {frame} 帧没存成：{why}（前 {done} 帧已写在 {dir}）	Frame {frame} was not saved: {why} ({done} earlier frame was saved in {dir})|Frame {frame} was not saved: {why} ({done} earlier frames were saved in {dir})
 无法写 {path}：{e}	Cannot write {path}: {e}
 剪贴板图像	Clipboard image	粘贴来的图的名字：窗口标题里、另存为预填的文件名里都用它
 {} 第 {} 页	{} page {}	文档某一页的名字：“文档名 page 3”
@@ -1414,7 +1414,7 @@ CBZ、CBR、CB7、CBT	CBZ, CBR, CB7, CBT
 {formats}（{exts}）：{shown}	{formats} ({exts}): {shown}
 {count} 种格式	{count} format|{count} formats
 {count} 个扩展名	{count} extension|{count} extensions
-不认识“{word}”：可以写组合名（{presets}、all）、格式名（如 jpeg、heif）或扩展名（如 jpg、heic）	Unknown word “{word}”: use a group name ({presets}, all), a format name (like jpeg, heif) or an extension (like jpg, heic)
+不认识“{word}”：可以写组合名（{presets}、all）、格式名（如 jpeg、heif）或扩展名（如 jpg、heic）	Unknown word “{word}”: use a group name ({presets}, all), a format name (like jpeg, heif), or an extension (like jpg, heic)
 “{word}”不会被设成默认：{family}另有自己的默认程序，pikna 只把它放进右键“打开方式”	“{word}” can’t be set as the default: its type ({family}) has its own default app, and pikna only adds it to the right-click “Open with” list
 组合（写它的名字，就是选了这一组）：\n	Groups (write a group’s name to pick the whole group):\n
   {}{}：{}\n	  {}{}: {}\n
@@ -1422,7 +1422,7 @@ CBZ、CBR、CB7、CBT	CBZ, CBR, CB7, CBT
 也可以直接写格式名或扩展名（写 jpg 与写 jpeg 一样，指它所在的整类格式，不分大小写、点可有可无）；\n词前面加 - 是去掉，写的先后不碍事：\n  photos heic -gif\n\n格式名：\n	You can also write a format name or an extension directly (jpg and jpeg\nare the same: each means the whole family it belongs to; case does not\nmatter and the dot is optional).\nPut - in front of a word to remove it; the order does not matter:\n  photos heic -gif\n\nFormat names:\n
 “-”后面要写要去掉的格式，如 -gif	Write the format to remove after “-”, such as -gif
 还没有选格式：写组合名（如 photos）或格式（如 jpg heic）	No format chosen yet: write a group name (such as photos) or formats (such as jpg heic)
-只写了要去掉的格式：先写要设成默认的，如 photos -gif	Only formats to remove were given: write the ones to set as default first, such as photos -gif
+只写了要去掉的格式：先写要设成默认的，如 photos -gif	You only listed formats to remove: write the ones to set as default first, such as photos -gif
 去掉之后一种格式也不剩	No format is left after removing
 这台电脑的 Windows 已改用新版的默认程序校验（HashVersion={version}），旧的写法会被系统整个忽略，而新算法没有公开，所以不能替你设	This computer’s Windows has switched to the newer default-app check (HashVersion={version}); the old way would be ignored by the system entirely, and the new algorithm isn’t public, so pikna can’t set it for you
 没能向系统询问默认程序：{e}	Couldn’t ask the system for the default app: {e}
@@ -1442,7 +1442,7 @@ CBZ、CBR、CB7、CBT	CBZ, CBR, CB7, CBT
 系统没有采用写进去的设置，已撤回：{}。这是实验性做法，在这台电脑上行不通	The system didn’t accept the settings that were written, so they were rolled back: {}. This approach is experimental and doesn’t work on this computer
 ；撤回时又出错：{}	; rolling back also failed: {}
 已把 pikna 设成 {count} 个扩展名的默认程序	pikna is now the default app for {count} extension|pikna is now the default app for {count} extensions
-已把 pikna 设成 {count} 个扩展名的默认程序（另有 {already} 个本来就是）	pikna is now the default app for {count} extension ({already} more already were)|pikna is now the default app for {count} extensions ({already} more already were)
+已把 pikna 设成 {count} 个扩展名的默认程序（另有 {already} 个本来就是）	pikna is now the default app for {count} extension ({already} were already)|pikna is now the default app for {count} extensions ({already} were already)
 {count} 个系统没有采用，已撤回	{count} wasn’t accepted by the system and was rolled back|{count} weren’t accepted by the system and were rolled back
 {count} 个撤回时出错，请到系统设置里看一眼	{count} couldn’t be rolled back (please check system settings)
 已把 pikna 设成 {count} 个扩展名的默认程序（系统已确认）：{list}\n	pikna is now the default app for {count} extension (confirmed by the system): {list}\n|pikna is now the default app for {count} extensions (confirmed by the system): {list}\n
@@ -1483,7 +1483,7 @@ CBZ、CBR、CB7、CBT	CBZ, CBR, CB7, CBT
 无法写入	Can’t write
 无法读取	Can’t read
 无法删除	Can’t delete
-只列进“打开方式”、没有改默认：{list}（pikna 只把 PDF 一页页画成位图、EPS 里存的预览图，当预览用）\n	Only listed under “Open with”, default not changed: {list} (pikna only draws PDF pages as bitmaps and shows the preview image stored in EPS files, as a preview)\n
+只列进“打开方式”、没有改默认：{list}（pikna 只把 PDF 一页页画成位图、EPS 里存的预览图，当预览用）\n	Only listed under “Open with”, default not changed: {list} (pikna only draws PDF pages as bitmaps and shows the preview image stored in EPS files)\n
 已把 pikna 设为默认看图软件（只改了你自己的文件，没有动系统）。\n程序：{exe}\n类型：{count} 种扩展名（{list}）\n{open_with}桌面入口：{desktop}\n默认程序表：{mimeapps}\n想恢复原样：pikna unregister\n	pikna has been set as the default image viewer (only your own files were changed; nothing in the system was touched).\nProgram: {exe}\nExtensions: {count} ({list})\n{open_with}Desktop entry: {desktop}\nDefault apps list: {mimeapps}\nTo undo: pikna unregister\n
 已撤销 pikna 的默认程序登记，原来的默认程序已恢复。\n	pikna’s default-app registration has been removed and the previous default apps are back.\n
 图像太大（{}×{}），放不进剪贴板	The image is too large ({}×{}) to fit on the clipboard
@@ -1504,7 +1504,7 @@ CBZ、CBR、CB7、CBT	CBZ, CBR, CB7, CBT
 无法读取剪贴板里的图像：{e}	Can’t read the image on the clipboard: {e}
 没有图形会话（没有 WAYLAND_DISPLAY 或 DISPLAY），无法使用剪贴板	No graphical session (neither WAYLAND_DISPLAY nor DISPLAY is set), so the clipboard can’t be used
 没有找到 wl-copy 或 xclip，无法使用剪贴板：请安装其中一个（例如 sudo apt install wl-clipboard xclip）	Neither wl-copy nor xclip was found, so the clipboard can’t be used: please install one of them (for example sudo apt install wl-clipboard xclip)
-KDE 的文件管理器不认这里能放的“剪切”，请用复制文件、粘贴后再删除原文件	KDE’s file manager doesn’t recognize the “cut” that can be put here; copy the files, paste them, and then delete the originals
+KDE 的文件管理器不认这里能放的“剪切”，请用复制文件、粘贴后再删除原文件	KDE’s file manager doesn’t support “cut” here; copy the files, paste them, then delete the originals
 这个位置没有{BIN}，覆盖了旧文件就找不回来，请用“另存为”	There is no {BIN} at this location, so an overwritten file couldn’t be recovered; use “Save as” instead
 已取消	Canceled
 无法把旧文件放进{BIN}：{why}	Can’t move the old file to the {BIN}: {why}
@@ -1551,11 +1551,11 @@ Finder 没有照办	Finder didn’t do it
 pikna：小巧的看图与转换工具\n	pikna: a tiny image viewer and converter\n
 用法：\n  pikna [选项] [图像或压缩包]       打开窗口看图（选项见下面的“看图的选项”）\n  pikna convert [选项] <输入>...    转换格式，可顺带编辑\n  pikna ocr [选项] <图像>...        识别图里的文字并打印出来（用系统自带的识别，或已装的 tesseract）\n  pikna frames [选项] <动画>...     把动画（GIF、APNG、动画 WebP 等）的每一帧各存成一个文件\n  pikna pin [选项] <图像>...        把图钉在屏幕最上层（贴图），也可以贴剪贴板里的（--clipboard）\n  pikna rename [选项] <输入>...     批量改名（规则同窗口里的“批量重命名”；--dry-run 只预览不改）\n  pikna keys                        列出每个命令现在绑定的按键与鼠标动作\n  pikna config [--init]             显示配置文件的位置并检查内容；--init 在还没有时建一份带说明的\n  pikna config list                 列出每个设置现在的值，以及你写的按键与外部工具\n  pikna config get <名字>           看一个设置的值\n  pikna config set <名字> <值>      改一个设置，写进配置文件（保留你写的注释与排版）\n  pikna config unset <名字>         取消一个设置，回到默认\n  pikna config path | edit          只打印配置文件的路径 | 用文本编辑器打开它\n  pikna register [--no-settings]    登记为默认看图软件，只改当前用户的设置；\n                                    Windows 上还会打开设置页让你点选，--no-settings 则不打开\n  pikna unregister                  撤销登记，原来的默认程序恢复\n  pikna set-default [格式…]         把这些格式设成默认程序（实验性，仅 Windows）：写组合名、格式名或扩展名，\n                                    如 photos heic -gif（- 是去掉）；不写就用配置里的 default_app.formats。\n                                    系统不收就撤回，退回到 register（--no-settings 则不打开设置页）\n  pikna set-default --list | --undo 列出能写的组合与格式 | 换回设成默认之前的程序\n  pikna --help | --version\n	Usage:\n  pikna [options] [image or archive]  open a window to view images (options: see\n                                      “Viewer options” below)\n  pikna convert [options] <input>...  convert formats, editing on the way\n  pikna ocr [options] <image>...      print the text recognized in images\n                                      (system OCR or an installed tesseract)\n  pikna frames [options] <anim>...    save each frame of an animation (GIF,\n                                      APNG, animated WebP...) as its own file\n  pikna pin [options] <image>...      pin images on top of everything; the\n                                      clipboard too (--clipboard)\n  pikna rename [options] <input>...   rename in bulk (same rules as “Batch\n                                      rename” in the window; --dry-run only\n                                      previews)\n  pikna keys                          list the keys and mouse actions bound to\n                                      each command\n  pikna config [--init]               show where the config file is and check\n                                      it; --init creates a commented one if\n                                      there is none yet\n  pikna config list                   list each setting’s current value, plus\n                                      the keys and external tools you wrote\n  pikna config get <name>             show one setting’s value\n  pikna config set <name> <value>     change a setting and write it to the\n                                      config file (your comments and layout are\n                                      kept)\n  pikna config unset <name>           remove a setting, back to its default\n  pikna config path | edit            path: print the config file’s path; edit:\n                                      open it in a text editor\n  pikna register [--no-settings]      register as the default image viewer\n                                      (current user only); on Windows it also\n                                      opens the settings page for you to pick,\n                                      unless --no-settings\n  pikna unregister                    undo the registration; the previous\n                                      default apps come back\n  pikna set-default [formats...]      make Pikna the default app for these\n                                      formats (experimental, Windows only): give\n                                      group names, format names or extensions,\n                                      like photos heic -gif (- removes one);\n                                      with none, default_app.formats from the\n                                      config is used. If the system refuses, it\n                                      is undone and Pikna falls back to register\n                                      (--no-settings: don’t open the settings\n                                      page)\n  pikna set-default --list | --undo   --list: the groups and formats you can\n                                      write; --undo: switch back to the programs\n                                      used before\n  pikna --help | --version\n
 convert 的输入可以是文件、文件夹（其中所有图像）或带 * ? 的通配符。\n	The input of convert can be files, folders (all images inside), or wildcards\nusing * and ?.\n
-设置有三条路，改的是同一份配置文件，回到窗口就生效：窗口里菜单的“设置…”、\npikna config set，或者直接用文本编辑器改。设置的名字：\n  single_instance  view.background  view.border  slideshow.interval  slideshow.loop\n  keys.<按键或鼠标动作>   值是命令名（pikna keys 可查），写 "" 是取消默认绑定\n  tool.<序号>.name|run|key  外部工具（序号从 1 数起，unset tool.<序号> 删掉整个工具）\n例：pikna config set view.background '#202020'   pikna config set keys.Ctrl+G grayscale\n	There are three ways to change settings; they all edit the same config file, and\nthe window picks the change up when you return to it: “Settings…” in the window\nmenu, pikna config set, or a text editor. The setting names:\n  single_instance  view.background  view.border  slideshow.interval\n  slideshow.loop\n  keys.<key or mouse action>   a command name as the value (see pikna keys);\n                               write "" to remove the default binding\n  tool.<number>.name|run|key   external tools (numbered from 1; unset\n                               tool.<number> removes the whole tool)\nExample: pikna config set view.background '#202020'\n         pikna config set keys.Ctrl+G grayscale\n
+设置有三条路，改的是同一份配置文件，回到窗口就生效：窗口里菜单的“设置…”、\npikna config set，或者直接用文本编辑器改。设置的名字：\n  single_instance  view.background  view.border  slideshow.interval  slideshow.loop\n  keys.<按键或鼠标动作>   值是命令名（pikna keys 可查），写 "" 是取消默认绑定\n  tool.<序号>.name|run|key  外部工具（序号从 1 数起，unset tool.<序号> 删掉整个工具）\n例：pikna config set view.background '#202020'   pikna config set keys.Ctrl+G grayscale\n	There are three ways to change settings; they all edit the same config file, and\nthe window picks up the change when you return to it: “Settings…” in the window\nmenu, pikna config set, or a text editor. The setting names:\n  single_instance  view.background  view.border  slideshow.interval\n  slideshow.loop\n  keys.<key or mouse action>   a command name as the value (see pikna keys);\n                               write "" to remove the default binding\n  tool.<number>.name|run|key   external tools (numbered from 1; unset\n                               tool.<number> removes the whole tool)\nExample: pikna config set view.background '#202020'\n         pikna config set keys.Ctrl+G grayscale\n
 看图的选项（放在路径前后都行；路径本身以 -- 开头时，写在单独的 -- 之后）：\n      --fullscreen      一开始就全屏\n      --slideshow       一开始就放幻灯片（自己会进全屏；文件夹里至少要有两张图）\n      --edit            一开始就进编辑视图\n      --gallery         一开始就开画廊（缩略图墙；编辑视图与幻灯片开着时不开）\n                        开着单实例（single_instance）时，这四个选项也会交给已经开着的窗口。\n      --new-window      另开一个窗口：开着单实例时也不交给已经开着的那一个（窗口里的“新窗口”就是这样开的）\n                        Windows 上还认 Vieas 的写法：/f 全屏、/a 幻灯片、/s 编辑、/v 普通窗口\n	Viewer options (before or after the paths; a path that itself starts with --\ngoes after a lone --):\n      --fullscreen      start in fullscreen\n      --slideshow       start a slideshow (goes fullscreen by itself; the folder\n                        needs at least two images)\n      --edit            start in the edit view\n      --gallery         start with the gallery (the thumbnail wall; not opened\n                        while the edit view or a slideshow is on)\n                        With single_instance on, these four options are also\n                        handed to the window that is already open.\n      --new-window      open another window: with single_instance on, it is not\n                        handed to the one already open either (the window’s “New\n                        window” opens it this way)\n                        On Windows the Vieas spellings work too: /f fullscreen,\n                        /a slideshow, /s edit, /v normal window\n
 输出：\n  -o, --output <路径>   输出文件（只转一张时）或输出文件夹（以 / 结尾或已存在的文件夹）；\n                        省略则写在输入文件旁边，不会覆盖已有文件，重名就加 (2)\n  -f, --format <格式>   png jpg webp gif tif bmp；省略时看 -o 的扩展名，再看输入的格式\n  -q, --quality <1-100> JPEG 质量，默认 90\n      --max-size <大小> JPEG 不超过这个大小：写 200k、1.5m 或字节数（k 是 1024 字节）；\n                        在不超过 -q 的前提下取尽量高的质量，质量降到 1 也超出的会提示\n      --sampling <采样> JPEG 色度采样：auto 444 422 420，默认 auto（质量低于 90 用 420）\n      --progressive     JPEG 存成渐进式（先模糊后清晰）\n      --comment <文字>  给输出的 JPEG、PNG、GIF 写这段注释，换掉原图的；写 --comment= 是不要注释。\n                        省略时原图的注释跟着 EXIF 一起带走（--strip 则不带）\n      --colors <2-256>  PNG、GIF、BMP 减色：颜色数不超过这个值；省略则不限（GIF 总是至多 256）\n      --dither          减色时用抖动，渐变过渡更平滑，代价是文件略大\n      --png-level <力度> PNG 压缩力度：fast normal best，默认 normal；只改耗时与文件大小，画面不变\n      --overwrite       允许覆盖已有的输出文件\n      --skip-existing   输出已存在的就不转了（中断后可以接着转）\n      --strip           不带 EXIF、色彩配置文件与 PNG 的作者、标题等文字（默认会带上，输出格式装得下的话）\n      --page <页码>     转 PDF、AI、多页 TIFF 与 DCX 的哪几页（从 1 数起）：3 | 2-5 | 4- | all | 1,3,5-8，默认只转第一页；\n                        转几页就写几个文件，名字是“文档名-页码”（页码补零，如 book-08.png）；\n                        范围超出文档就取到最后一页，点名的页文档里没有则那一页算失败\n  -j, --jobs <个数>     同时转几张，默认按处理器核数（最多 8）\n	Output:\n  -o, --output <path>   output file (when converting one image) or output folder\n                        (ends with / or is an existing folder); if omitted, the\n                        result is written next to the input, never over an\n                        existing file: a name clash gets (2) added\n  -f, --format <fmt>    png jpg webp gif tif bmp; if omitted, the extension of\n                        -o decides, then the input’s format\n  -q, --quality <1-100> JPEG quality, default 90\n      --max-size <size> keep the JPEG within this size: 200k, 1.5m or a byte\n                        count (k is 1024 bytes); picks the highest quality that\n                        fits, not above -q; a note is shown if even quality 1 is\n                        too big\n      --sampling <mode> JPEG chroma subsampling: auto 444 422 420, default auto\n                        (420 when the quality is below 90)\n      --progressive     save the JPEG as progressive (blurry first, then sharp)\n      --comment <text>  write this comment into the output JPEG, PNG or GIF,\n                        replacing the original’s; --comment= means no comment.\n                        If omitted, the original’s comment goes along with the\n                        EXIF (not with --strip)\n      --colors <2-256>  reduce colors for PNG, GIF and BMP: at most this many\n                        colors; if omitted, no limit (GIF always has at most\n                        256)\n      --dither          dither when reducing colors: smoother gradients, at the\n                        cost of a slightly larger file\n      --png-level <lvl> PNG compression level: fast normal best, default normal;\n                        only time and file size change, not the image\n      --overwrite       allow overwriting existing output files\n      --skip-existing   skip images whose output already exists (so an\n                        interrupted run can be resumed)\n      --strip           leave out EXIF, color profiles and PNG text such as\n                        author and title (they are kept by default, if the\n                        output format can hold them)\n      --page <pages>    which pages of PDF, AI, multi-page TIFF and DCX to\n                        convert (counting from 1): 3 | 2-5 | 4- | all | 1,3,5-8,\n                        default the first page only; one file per page, named\n                        “name-page” (zero-padded, like book-08.png); a range\n                        past the end stops at the last page, while a page you\n                        name that the document lacks fails\n  -j, --jobs <n>        how many to convert at once, default the number of\n                        processor cores (at most 8)\n
 编辑（按出现的顺序依次进行）：\n      --resize <规格>   800x600 | 800x | x600 | 50%，末尾可加 :nearest|bilinear|bicubic|lanczos（默认 lanczos）\n      --fit <像素>      最长边缩到不超过这个值，小图不放大；同样可加 :算法\n      --crop <x,y,宽,高>\n      --expand <边距[:填充]>   扩展画布：边距写 N（四边相同）、纵,横 或 上,右,下,左（像素）；\n                        填充写 transparent white black gray edge（复制边缘）或 #RRGGBB[AA]，默认 white\n      --pad <宽x高[:填充]>    把画布补成这个宽高比，如 1x1、16x9：只加不减、居中；竖图按竖的算（4x3 即 3x4）\n      --rotate <角度[:画布[:填充]]>   顺时针转这么多度（负数逆时针，可带小数）：整 90° 的倍数只挪动像素，\n                        别的角度用双三次取样。画布写 expand（默认，放大到装下整张图）、keep（大小不变）\n                        或 crop（裁成里面最大的同比例矩形，不留空白，拉直照片用）；填充同 --expand\n      --flip <h|v>      水平 | 垂直翻转\n      --brightness <-100..100>  --contrast <-100..100>  --gamma <0.1..3>\n      --saturation <-100..100>  --hue <-180..180>\n      --levels <黑点,白点[,伽马[,通道]]>\n                                色阶：黑点 0..254、白点 1..255（黑点要比白点小），伽马 0.1..3（默认 1），\n                                通道写 all red green blue（也可写 a r g b，默认 all），各通道可以分开调\n      --auto-levels             自动色阶：红、绿、蓝各自把最暗与最亮的 0.5% 以外的范围拉满，偏色一并纠正\n      --shadows <-100..100>  --highlights <-100..100>\n                                明暗域：分别调暗部与亮部的明度，正数提亮、负数压暗\n      --balance <青红[,洋红绿[,黄蓝]]>\n                                色彩平衡：各项 -100..100（默认 0），正数偏红、偏绿、偏蓝，至少改一项\n      --blur <半径>             0.1..50 像素\n      --sharpen <数量[,半径[,阈值]]>   数量 1..500（%），半径默认 1.0，阈值默认 0\n      --gray  --sepia  --invert  --emboss  --edges\n      --pixelate <方块边长>     2..256\n      --posterize <色阶数>      2..255\n      --equalize                均衡化：把明暗的分布拉匀\n      --denoise <半径[,强度]>    降噪（中值滤波）：半径 1..16 像素，强度 1..100（%，默认 100）\n      --soft-focus <半径[,强度]> 柔焦：半径 0.1..100 像素，强度 1..100（%，默认 60）\n      --diffuse <距离>          扩散：1..100 像素\n      --oil-paint <笔触[,层次]>  油画：笔触 1..16 像素，层次 2..64（默认 24）\n      --tint <色相[,浓度]>       颜色滤镜：色相 0..360 度，浓度 1..100（%，默认 25），明暗不变\n      --replace-color <目标色相,范围,偏移[,饱和度[,明度]]>\n                                替换颜色：色相 0..360、范围 1..180、色相偏移 -180..180（度），\n                                饱和度与明度 -100..100，偏移、饱和度、明度至少改一项\n	Edit (applied in the order given):\n      --resize <spec>   800x600 | 800x | x600 | 50%, optionally followed by\n                        :nearest|bilinear|bicubic|lanczos (default lanczos)\n      --fit <pixels>    shrink the longest side to at most this, never enlarging\n                        small images; also takes :filter\n      --crop <x,y,width,height>\n      --expand <margin[:fill]>\n                        grow the canvas: the margin is N (the same on all\n                        sides), vertical,horizontal or top,right,bottom,left\n                        (pixels); the fill is transparent white black gray edge\n                        (copies the edge) or #RRGGBB[AA], default white\n      --pad <WxH[:fill]>\n                        pad the canvas to this aspect ratio, like 1x1 or 16x9:\n                        only adds, centered; portrait images count as portrait\n                        (4x3 means 3x4)\n      --rotate <angle[:canvas[:fill]]>\n                        rotate clockwise by this many degrees (negative is\n                        counterclockwise, decimals allowed): multiples of 90\n                        degrees only move pixels, other angles use bicubic\n                        sampling. The canvas is expand (default; grows to hold\n                        the whole image), keep (same size) or crop (the largest\n                        rectangle of the same ratio inside, no blank corners,\n                        for straightening photos); the fill is as in --expand\n      --flip <h|v>      flip horizontally | vertically\n      --brightness <-100..100>  --contrast <-100..100>  --gamma <0.1..3>\n      --saturation <-100..100>  --hue <-180..180>\n      --levels <black,white[,gamma[,channel]]>\n                        levels: black 0..254, white 1..255 (black must be lower\n                        than white), gamma 0.1..3 (default 1); the channel is\n                        all red green blue (or a r g b, default all), and each\n                        channel can be adjusted separately\n      --auto-levels     auto levels: each of red, green and blue is stretched to\n                        full range beyond the darkest and brightest 0.5%, which\n                        also corrects color casts\n      --shadows <-100..100>  --highlights <-100..100>\n                        tone: adjust the lightness of the dark and bright parts\n                        separately; positive brightens, negative darkens\n      --balance <cyan-red[,magenta-green[,yellow-blue]]>\n                        color balance: each value -100..100 (default 0);\n                        positive leans toward red, green, blue; change at least\n                        one\n      --blur <radius>   0.1..50 pixels\n      --sharpen <amount[,radius[,threshold]]>\n                        amount 1..500 (%), radius default 1.0, threshold default\n                        0\n      --gray  --sepia  --invert  --emboss  --edges\n      --pixelate <size> block size, 2..256\n      --posterize <levels>\n                        2..255\n      --equalize        equalize: even out the distribution of light and dark\n      --denoise <radius[,strength]>\n                        denoise (median filter): radius 1..16 pixels, strength\n                        1..100 (%, default 100)\n      --soft-focus <radius[,strength]>\n                        soft focus: radius 0.1..100 pixels, strength 1..100 (%,\n                        default 60)\n      --diffuse <distance>\n                        diffuse: 1..100 pixels\n      --oil-paint <brush[,levels]>\n                        oil paint: brush 1..16 pixels, levels 2..64 (default 24)\n      --tint <hue[,density]>\n                        color filter: hue 0..360 degrees, density 1..100 (%,\n                        default 25); lightness is unchanged\n      --replace-color <target hue,range,shift[,saturation[,lightness]]>\n                        replace a color: hue 0..360, range 1..180, hue shift\n                        -180..180 (degrees), saturation and lightness -100..100;\n                        change at least one of shift, saturation and lightness\n
-识别文字（pikna ocr；输入同 convert，识别好几张时每张前面带一行 ==> 文件 <==）：\n  -l, --lang <语言>     认哪些语言，先写的优先：zh-Hans,en（tesseract 的 chi_sim+eng 也行）；\n                        省略则按设置 ocr.languages，再按系统的语言\n      --engine <引擎>   auto（系统自带的优先，不行换 tesseract）、system、tesseract；省略则按设置 ocr.engine\n      --tesseract <路径>  tesseract 的位置；省略则按设置 ocr.tesseract，再到 PATH 与常见的安装位置里找\n      --page <页码>     识别 PDF、AI、多页 TIFF 与 DCX 的哪一页（从 1 数起），默认第 1 页\n      --single          各行并成一段，不保留换行\n      --json            每张图一行 JSON：文件、引擎、语言、全文，以及每一行的文字与外框（x、y、w、h，像素）；\n                        每一行里还有 words，引擎给了每个词的外框时，列出各个词的文字与外框\n  -o, --output <文件>   结果写进这个文件而不是打印；已有的文件要加 --overwrite 才覆盖\n      --list-languages  列出各引擎能认的语言\n  识别的结果在退出码里：0 全部识别了，1 有图没能识别或引擎用不了，2 用法不对。\n	Recognize text (pikna ocr; input as for convert; with several images, each is\npreceded by a line ==> file <==):\n  -l, --lang <langs>    the languages to recognize, the first has priority:\n                        zh-Hans,en (tesseract’s chi_sim+eng works too); if\n                        omitted, the setting ocr.languages, then the system\n                        language\n      --engine <name>   auto (the system’s own first, tesseract if that fails),\n                        system, tesseract; if omitted, the setting ocr.engine\n      --tesseract <path>\n                        where tesseract is; if omitted, the setting\n                        ocr.tesseract, then PATH and the usual install places\n      --page <pages>    which page of PDF, AI, multi-page TIFF and DCX to\n                        recognize (counting from 1), default the first\n      --single          join the lines into one paragraph, no line breaks\n      --json            one line of JSON per image: file, engine, languages,\n                        full text, and each line’s text and box (x, y, w, h, in\n                        pixels); each line also has words, which lists the text\n                        and box of every word when the engine gives them\n  -o, --output <file>   write the result to this file instead of printing it; an\n                        existing file needs --overwrite to be replaced\n      --list-languages  list the languages each engine can recognize\n  Exit codes: 0 everything recognized; 1 some image could not be recognized, or\n  the engine is unusable; 2 wrong usage.\n
+识别文字（pikna ocr；输入同 convert，识别好几张时每张前面带一行 ==> 文件 <==）：\n  -l, --lang <语言>     认哪些语言，先写的优先：zh-Hans,en（tesseract 的 chi_sim+eng 也行）；\n                        省略则按设置 ocr.languages，再按系统的语言\n      --engine <引擎>   auto（系统自带的优先，不行换 tesseract）、system、tesseract；省略则按设置 ocr.engine\n      --tesseract <路径>  tesseract 的位置；省略则按设置 ocr.tesseract，再到 PATH 与常见的安装位置里找\n      --page <页码>     识别 PDF、AI、多页 TIFF 与 DCX 的哪一页（从 1 数起），默认第 1 页\n      --single          各行并成一段，不保留换行\n      --json            每张图一行 JSON：文件、引擎、语言、全文，以及每一行的文字与外框（x、y、w、h，像素）；\n                        每一行里还有 words，引擎给了每个词的外框时，列出各个词的文字与外框\n  -o, --output <文件>   结果写进这个文件而不是打印；已有的文件要加 --overwrite 才覆盖\n      --list-languages  列出各引擎能认的语言\n  识别的结果在退出码里：0 全部识别了，1 有图没能识别或引擎用不了，2 用法不对。\n	Recognize text (pikna ocr; input as for convert; with several images, each is\npreceded by a line ==> file <==):\n  -l, --lang <langs>    languages to recognize; earlier entries take priority:\n                        zh-Hans,en (tesseract’s chi_sim+eng works too); if\n                        omitted, the setting ocr.languages, then the system\n                        language\n      --engine <name>   auto (the system’s own first, tesseract if that fails),\n                        system, tesseract; if omitted, the setting ocr.engine\n      --tesseract <path>\n                        where tesseract is; if omitted, the setting\n                        ocr.tesseract, then PATH and the usual install places\n      --page <pages>    which page of PDF, AI, multi-page TIFF and DCX to\n                        recognize (counting from 1), default the first\n      --single          join the lines into one paragraph, no line breaks\n      --json            one line of JSON per image: file, engine, languages,\n                        full text, and each line’s text and box (x, y, w, h, in\n                        pixels); each line also has words, which lists the text\n                        and box of every word when the engine gives them\n  -o, --output <file>   write the result to this file instead of printing it; an\n                        existing file needs --overwrite to be replaced\n      --list-languages  list the languages each engine can recognize\n  Exit codes: 0 everything recognized; 1 some image could not be recognized, or\n  the engine is unusable; 2 wrong usage.\n
 导出动画的帧（pikna frames；输入同 convert，不是动画的跳过；多页文档的页用 convert --page）：\n  -o, --output <文件夹>  在这个文件夹里新建“名字-frames”来放帧；省略则建在动画文件旁边，\n                         已有同名的（不论文件夹还是文件）就改叫“名字-frames (2)”，从不写进已有的\n  -f, --format <格式>    png jpg webp gif tif bmp，默认 png；每个文件只有一帧（gif 也一样）\n  -q, --quality <1-100>  JPEG 质量，默认 90\n  文件叫“名字-帧号.扩展名”，帧号从 1 数起、补零到最后一帧的位数（cat-08.png），按名字排序就是帧的顺序。\n  退出码：0 导出了而且没有失败的，1 有失败的或一个也没导出，2 用法不对。\n	Export the frames of animations (pikna frames; input as for convert; images that\nare not animations are skipped; use convert --page for the pages of a multi-page\ndocument):\n  -o, --output <folder>  create “name-frames” in this folder to hold the frames;\n                         if omitted, it is created next to the animation file,\n                         and if that name is taken (by a folder or a file) it\n                         becomes “name-frames (2)”; it never writes into an\n                         existing one\n  -f, --format <format>  png jpg webp gif tif bmp, default png; every file holds\n                         a single frame (GIF too)\n  -q, --quality <1-100>  JPEG quality, default 90\n  Files are named “name-number.extension”: the numbers count from 1 and are\n  zero-padded to the width of the last frame (cat-08.png), so sorting by name\n  gives the order of the frames.\n  Exit codes: 0 all exported, no failures; 1 some failed, or nothing was\n  exported; 2 wrong usage.\n
 贴图（pikna pin；输入同 convert，一次最多 32 张）：\n  -c, --clipboard       贴剪贴板里的图（截图、网页上“复制图片”，或文件管理器里复制的图像文件），可以和文件一起写\n      --page <页码>     贴 PDF、AI、多页 TIFF 与 DCX 的哪一页（从 1 数起），默认第 1 页\n      --at <x,y>        窗口左上角在屏幕上的位置（像素，副屏在左边或上边时可以是负数）；\n                        省略则放在屏幕中间，好几张时依次错开\n      --zoom <百分数>   倍率，如 50 或 150%（2～3200）；省略则原大小，屏幕放不下就缩到放得下\n      --opacity <10-100> 不透明度（百分数）；省略则按设置 pin.opacity\n      --border | --no-border   画不画边框；省略则按设置 pin.border\n      --top | --no-top         总不总在最前；省略则按设置 pin.on_top\n  贴出来之后命令就返回，贴图在单独的进程里，一直开着直到你把它关掉：左键拖动、滚轮缩放、\n  Ctrl+滚轮调不透明度、中键复位、M 变缩略图、双击或 Esc 关掉；全部按键见文档。退出码：0 全部贴了，1 有图没能贴，2 用法不对。\n	Pin images (pikna pin; input as for convert; at most 32 at a time):\n  -c, --clipboard       pin the image on the clipboard (a screenshot, “Copy\n                        image” on a web page, or an image file copied in the\n                        file manager); can be combined with files\n      --page <pages>    which page of PDF, AI, multi-page TIFF and DCX to pin\n                        (counting from 1), default the first\n      --at <x,y>        where the window’s top-left corner goes on the screen\n                        (pixels; negative if a second monitor is to the left or\n                        above); if omitted, it is centered on the screen, and\n                        several pins are offset one after another\n      --zoom <percent>  scale, like 50 or 150% (2 to 3200); if omitted, the\n                        original size, or shrunk to fit if the screen is too\n                        small\n      --opacity <10-100>\n                        opacity (percent); if omitted, the setting pin.opacity\n      --border | --no-border\n                        draw a border or not; if omitted, the setting pin.border\n      --top | --no-top  stay on top or not; if omitted, the setting pin.on_top\n  After pinning, the command returns; the pins live in a separate process and\n  stay open until you close them: left-drag to move, wheel to zoom, Ctrl+wheel\n  for opacity, middle-click to reset, M for a thumbnail, double-click or Esc to\n  close; see the documentation for all keys. Exit codes: 0 all pinned; 1 some\n  image could not be pinned; 2 wrong usage.\n
 批量改名（pikna rename；输入同 convert，按所在文件夹分批、各批的序号各自从头数）：\n      --pattern <模板>  新名字的模板：{name} 原名、{n} 序号、{date} {time} 文件的修改日期与时间、\n                        {folder} 所在文件夹的名字，要写花括号本身就写成 {{ 或 }}；\n                        省略则按设置 files.rename_pattern（默认 {name}，即原名不动）\n      --find <文字>     先把原名里的这段文字（只看扩展名之前的部分，分大小写）……\n      --replace <文字>  ……换成这段；省略就是删掉（写 --replace= 也是空）\n      --start <数>      序号从几开始，0..999999；省略则按设置 files.rename_start（默认 1）\n      --digits <位数>   序号补零到几位，1..9；省略则按设置 files.rename_digits（默认 3）\n      --ext <写法>      扩展名的大小写：keep（照旧）lower（小写）upper（大写）；\n                        省略则按设置 files.rename_ext（默认 keep）\n  -n, --dry-run         只列出每个文件会改成什么，不动文件\n  文件夹与通配符展开出来的按名字的自然顺序排（img2 在 img10 前面），点名的文件保持你写的顺序。\n  新名字撞了别的文件、不合规矩，就一个也不改；从不覆盖已有的文件，两个文件对调名字、首尾相接也行。\n  退出码：0 改了（或没有要改的，或只是预览），1 有文件改不了、一个也没改，2 用法不对。\n	Batch rename (pikna rename; input as for convert; grouped by folder, and the\nnumbering of each group starts over):\n      --pattern <template>\n                        template for the new name: {name} original name, {n}\n                        sequence number, {date} {time} the file’s modified date\n                        and time, {folder} the name of its folder; write {{ or\n                        }} for a brace itself; if omitted, the setting\n                        files.rename_pattern (default {name}, i.e. keep the\n                        name)\n      --find <text>     first take this text out of the name (only the part\n                        before the extension, case-sensitive)...\n      --replace <text>  ...and put this in its place; if omitted, it is just\n                        deleted (--replace= is empty too)\n      --start <n>       the number to start from, 0..999999; if omitted, the\n                        setting files.rename_start (default 1)\n      --digits <n>      zero-pad the number to this many digits, 1..9; if\n                        omitted, the setting files.rename_digits (default 3)\n      --ext <case>      case of the extension: keep (as it is) lower (lowercase)\n                        upper (uppercase); if omitted, the setting\n                        files.rename_ext (default keep)\n  -n, --dry-run         only list what each file would be renamed to; touch no\n                        file\n  Files expanded from folders and wildcards are sorted in natural name order\n  (img2 before img10); files you name keep the order you wrote them in.\n  If a new name collides with another file or is not allowed, nothing is\n  renamed; existing files are never overwritten, and two files swapping names,\n  or a chain of names end to end, is fine.\n  Exit codes: 0 renamed (or nothing to rename, or only a preview); 1 some file\n  could not be renamed, so nothing was; 2 wrong usage.\n
@@ -1656,7 +1656,7 @@ frames：不认识的选项“{other}”（pikna --help 看用法）	frames: unk
 frames：没有指定要导出的动画（pikna --help 看用法）	frames: no animations given to export (see pikna --help for usage)
 pikna: 没有找到可导出的动画	pikna: no animations found to export
 {progress} {path} → {dir}  {frames}  {bytes} 字节	{progress} {path} → {dir}  {frames}  {bytes} bytes
-{progress} 提示 {path}：{note}	{progress} note {path}: {note}
+{progress} 提示 {path}：{note}	{progress} note for {path}: {note}
 {progress} 跳过 {path}：{why}	{progress} skipped {path}: {why}
 {progress} 失败 {path}：{why}	{progress} failed {path}: {why}
 导出 {animations}，共 {frames}	exported {animations}, {frames} in total
@@ -1728,7 +1728,7 @@ pikna: 配置文件有问题：{p}\n	pikna: problem in the config file: {p}\n
 动画画布 {w}×{h} 过大	the animation canvas ({w}×{h}) is too large
 动画过大，仅载入前 {count} 帧	animation too large, so only {count} frame was loaded|animation too large, so only the first {count} frames were loaded
 文件不完整，仅载入前 {count} 帧	the file is incomplete, so only {count} frame was loaded|the file is incomplete, so only the first {count} frames were loaded
-图层太多、画布太大，合成不过来	too many layers on a canvas too large to composite
+图层太多、画布太大，合成不过来	too many layers and the canvas is too large to composite
 不含任何帧	contains no frames
 文件被截断了，能画多少画多少	the file is truncated, so only the part that could be read is drawn
 {count} 块图层数据已损坏，没有画出来	{count} layer data block is damaged and wasn’t drawn|{count} layer data blocks are damaged and weren’t drawn
@@ -1743,7 +1743,7 @@ pikna: 配置文件有问题：{p}\n	pikna: problem in the config file: {p}\n
 文件头不对	the file header is wrong
 文件头里的版本号不对	the version number in the file header is wrong
 文件格式比 Pikna 认得的新（Blender {}），读不了	the file format is newer than Pikna knows (Blender {}) and can’t be read
-有一块的长度不对	one of the blocks has a wrong length
+有一块的长度不对	one block has an invalid length
 2.5 以前的老文件没有缩略图	old files from before 2.5 have no thumbnail
 存盘时没有带缩略图	it was saved without a thumbnail
 文件里没有缩略图（{reason}），场景本身 Pikna 画不出来	the file has no thumbnail ({reason}), and Pikna can’t draw the scene itself
@@ -1813,7 +1813,7 @@ YCbCr 色彩的暂不支持	YCbCr color isn’t supported yet
 对数编码，已转成屏幕色	logarithmic encoding, converted to screen colors
 不支持 {other} 个通道的	{other}-channel images aren’t supported
 各通道的位数或尺寸不一样	the channels differ in bit depth or size
-不支持行交错与通道交错的，只认像素交错的	line-interleaved and channel-interleaved data isn’t supported, only pixel-interleaved
+不支持行交错与通道交错的，只认像素交错的	line-interleaved and channel-interleaved data isn’t supported; only pixel-interleaved data is
 不支持这种排列方式（{other}）	this packing method isn’t supported ({other})
 数值范围很宽，已自动拉伸亮度后显示，看到的不是原始数值	the value range is very wide, so brightness was stretched automatically; what you see isn’t the raw values
 头里的 BITPIX 或 NAXIS 不对（BITPIX 只认 8、16、32、64、-32、-64）	BITPIX or NAXIS in the header is wrong (BITPIX must be 8, 16, 32, 64, -32 or -64)
@@ -1885,15 +1885,15 @@ HEIF: {message}（错误 {code}.{subcode}）	HEIF: {message} (error {code}.{subc
 不需要这张图了，已中止渲染	this image is no longer needed, so rendering was aborted
 渲染占用的内存超过了 {} MiB，放弃了	rendering used more than {} MiB of memory, so it was abandoned
 读取线程意外结束	the reader thread ended unexpectedly
-找不到自己的位置：{e}	can’t determine its own location: {e}
+找不到自己的位置：{e}	can’t find its own executable path: {e}
 渲染进程的回复对不上	the render process’s reply doesn’t match what was expected
 栈溢出（嵌套太深）	stack overflow (nested too deeply)
-异常终止（多半是申请不到内存）	aborted abnormally (most likely it couldn’t allocate memory)
+异常终止（多半是申请不到内存）	terminated abnormally (most likely it couldn’t allocate memory)
 内存不足	out of memory
 访问了无效的内存	accessed invalid memory
 退出码 {code}	exit code {code}
 原因不明	reason unknown
-异常终止（多半是申请不到内存或栈溢出）	aborted abnormally (most likely it couldn’t allocate memory, or the stack overflowed)
+异常终止（多半是申请不到内存或栈溢出）	terminated abnormally (most likely it couldn’t allocate memory, or the stack overflowed)
 被系统结束（多半是内存不足）	killed by the system (most likely out of memory)
 栈溢出或访问了无效的内存	stack overflow or invalid memory access
 收到信号 {signal}	received signal {signal}
@@ -1980,7 +1980,7 @@ PNG: 动画不含任何帧	PNG: the animation contains no frames
 多通道	Multichannel
 双色调	Duotone
 不支持的颜色模式 {mode}	unsupported color mode {mode}
-{mode}模式没有 {depth} 位的图像	{mode} mode has no {depth}-bit images
+{mode}模式没有 {depth} 位的图像	{mode} mode doesn’t support {depth} bits per channel
 通道数 {channels} 不对	invalid channel count {channels}
 合成图用了 ZIP 压缩，暂不支持	the composite image uses ZIP compression, which isn’t supported yet
 不认识的压缩方式 {n}	unrecognized compression method {n}
@@ -2029,8 +2029,8 @@ TIFF: 暂不支持的像素格式 {other}	TIFF: pixel format {other} isn’t sup
 渲染进程回的瓦片尺寸不对	the tile size the render process returned is wrong
 收到的数据缺了瓦片的说明	the received data lacks the tile description
 瓦片的倍数或位置不对	the tile’s scale factor or position is wrong
-瓦片的尺寸 {w}×{h} 不合理	the tile size {w}×{h} is unreasonable
-亮度范围超出普通图像，已压缩后显示	the brightness range exceeds that of an ordinary image, so it’s shown compressed
+瓦片的尺寸 {w}×{h} 不合理	the tile size {w}×{h} is invalid
+亮度范围超出普通图像，已压缩后显示	the brightness range exceeds that of an ordinary image, so it’s compressed for display
 深度缓冲格式	depth buffer format
 不支持的像素格式 {name}（{code}）	unsupported pixel format {name} ({code})
 头里没有写像素格式	the header doesn’t state the pixel format
@@ -2082,7 +2082,7 @@ ATC（Adreno 的压缩）	ATC, Adreno’s compression
 HDR 的 ASTC	HDR ASTC
 三维的 ASTC	3D ASTC
 压缩格式 0x{code} 不认识	unknown compressed format 0x{code}
-像素类型 0x{ty}（glFormat 0x{format}）不认识或还画不了	pixel type 0x{ty} with glFormat 0x{format}, unknown or not drawable yet
+像素类型 0x{ty}（glFormat 0x{format}）不认识或还画不了	pixel type 0x{ty} with glFormat 0x{format} is unknown or not drawable yet
 VkFormat {code}（有符号、整数或缩放型的像素）没有可以直接看的样子	VkFormat {code}: signed, integer or scaled pixels have no form that can be viewed directly
 VkFormat {code} 不认识	unknown VkFormat {code}
 三维的 ASTC，暂不支持	3D ASTC (not supported yet)
@@ -2113,7 +2113,7 @@ PVRTC 的边长必须是 2 的幂（这张是 {w}×{h}），暂不支持	PVRTC s
 头记录不完整	the header record is incomplete
 文件太大	the file is too large
 图元文件没有尺寸（画面与内容的范围都是空的）	the metafile has no size (both its frame and its bounds are empty)
-图元文件的尺寸大得不对	the metafile’s size is absurdly large
+图元文件的尺寸大得不对	the metafile’s size is far too large
 图元文件要靠 Windows 自带的 GDI+ 才画得出来，这个系统上打不开	metafiles need the GDI+ that comes with Windows to be drawn, so this one can’t be opened on this system
 可放置的头不完整	the placeable header is incomplete
 文件头不是 WMF 的	the file header isn’t a WMF header
@@ -2203,13 +2203,13 @@ QuickTime 里的 PNG 没有图像	the PNG in the QuickTime data has no image
 不是 PICT 文件	not a PICT file
 调色板块的长度装不下它说的颜色	the palette block is too short for the colors it claims
 4 位与 8 位的图要有调色板，这个没有	4-bit and 8-bit images need a palette, and this one has none
-贴图文件里没有调色板，要用 Quake II 的 colormap.pcx；压缩包里的 WAL 没处可找，请先解压到有 colormap.pcx 的文件夹里再打开	the texture file has no palette, so Quake II’s colormap.pcx is needed; a WAL inside an archive has nowhere to find it, so extract it to a folder that contains colormap.pcx and open it from there
+贴图文件里没有调色板，要用 Quake II 的 colormap.pcx；压缩包里的 WAL 没处可找，请先解压到有 colormap.pcx 的文件夹里再打开	the texture file has no palette, so Quake II’s colormap.pcx is needed; a WAL in an archive can’t find it, so extract it to a folder that contains colormap.pcx and open it from there
 贴图文件里没有调色板，要用 Quake II 的 colormap.pcx；在它的文件夹和往上几层的文件夹里，都没找到 colormap.pcx（也没有 pics 或 baseq2/pics 里的）。把它从游戏的 pak0.pak 里解出来（pics/colormap.pcx），放在贴图旁边或游戏文件夹的 pics 里就行	the texture file has no palette, so Quake II’s colormap.pcx is needed; it wasn’t found in the file’s folder or in the folders above it (nor in pics or baseq2/pics). Extract it from the game’s pak0.pak (pics/colormap.pcx) and put it next to the texture or in the game folder’s pics folder
 不支持每像素 {} 位	{} bits per pixel isn’t supported
 不认识的位图单元 {} 位	unrecognized bitmap unit of {} bits
 尺寸太大	the size is too large
 TrueColor 的图没有颜色掩码	the TrueColor image has no color masks
-图层太多太大，合成量超出上限	too many and too large layers, so the amount to composite exceeds the limit
+图层太多太大，合成量超出上限	too many or too large layers, so compositing them exceeds the limit
 属性长度不对	a property has the wrong length
 不是 XCF 文件	not an XCF file
 图像类型 {other} 不认识	unrecognized image type {other}
@@ -2253,7 +2253,7 @@ TrueColor 的图没有颜色掩码	the TrueColor image has no color masks
 读取压缩包失败: {e}	Failed to read the archive: {e}
 不是有效的 TAR 文件，或文件不完整	Not a valid TAR file, or the file is incomplete
 这个版本不支持 xz 压缩的 TAR	This build doesn’t support xz-compressed TAR files
-暂不支持 bzip2 压缩的 TAR，可以先解压成 .tar 再打开	bzip2-compressed TAR files aren’t supported yet; decompress to a .tar file first and open that
+暂不支持 bzip2 压缩的 TAR，可以先解压成 .tar 再打开	Bzip2-compressed TAR files aren’t supported yet; decompress to a .tar file first and open that
 这个版本不支持 zstd 压缩的 TAR	This build doesn’t support zstd-compressed TAR files
 xz 数据在前面已经出错	the xz data already failed earlier
 不是 xz 数据	not xz data
@@ -2350,15 +2350,15 @@ UASTC 的一块数据损坏	a UASTC block is damaged
 尺寸要靠 DNL 标记给出的 JPEG	JPEG files whose size is given by a DNL marker
 图像太大	the image is too large
 帧头的分量数不对	the frame header has the wrong number of components
-分量的采样因子或量化表编号不对	a component has a wrong sampling factor or quantization table number
+分量的采样因子或量化表编号不对	a component has an invalid sampling factor or quantization table number
 分量编号重复	a component number is used twice
 扫描出现在帧头之前	a scan comes before the frame header
 出现了两个帧头	there are two frame headers
 SOI 出现在文件中间	an SOI marker appears in the middle of the file
 没有帧头	there is no frame header
-量化表的精度或编号不对	a quantization table has a wrong precision or number
+量化表的精度或编号不对	a quantization table has an invalid precision or number
 量化表被截断	a quantization table is truncated
-霍夫曼表的类别或编号不对	a Huffman table has a wrong class or number
+霍夫曼表的类别或编号不对	a Huffman table has an invalid class or number
 霍夫曼表被截断	a Huffman table is truncated
 扫描头太短	the scan header is too short
 扫描头的长度不对	the scan header has the wrong length
@@ -2376,7 +2376,7 @@ DRI 段的长度不对	the DRI segment has the wrong length
 系数超出范围	a coefficient is out of range
 扫描用到的霍夫曼表没有定义	a scan uses a Huffman table that isn’t defined
 交流系数的位置超出了块	an AC coefficient lies beyond the end of its block
-渐进式细化扫描里的系数位数不对	a progressive refinement scan has a wrong coefficient bit count
+渐进式细化扫描里的系数位数不对	a progressive refinement scan has an invalid coefficient bit count
 新增系数的位置超出了频带	a new coefficient lies outside the spectral band
 段太长，装不进 JPEG	a segment is too long to fit in a JPEG file
 图像太宽	the image is too wide
@@ -2401,7 +2401,7 @@ WebP 最大 {MAX_EDGE}×{MAX_EDGE}，这张图是 {w}×{h}	WebP images can be at
 图像是空的	The image is empty
 这个系统没有自带的文字识别，请安装 tesseract	This system has no built-in text recognition; please install tesseract
 {a}\n改用 tesseract 也不行：{second}	{a}\nSwitching to tesseract did not work either: {second}
-切不出要识别的那一块图	Cannot cut out the part of the image to recognize
+切不出要识别的那一块图	Cannot extract the region to recognize
 写不了临时文件 {path}：{e}	Cannot write temporary file {path}: {e}
 建不了临时文件夹 {dir}：{e}	Cannot create temporary folder {dir}: {e}
 建不了临时文件夹：名字都被占了	Cannot create a temporary folder: every name is taken
@@ -2477,7 +2477,7 @@ pikna 贴图	pikna pin
 解码剪贴板里的图像	Decode the image on the clipboard
 剪贴板	Clipboard
 一次只能贴 1～{MAX_PINS} 张	Only 1 to {MAX_PINS} images can be pinned at a time
-一次贴的图加起来太大了	The images to pin are too large together
+一次贴的图加起来太大了	The images to pin are too large in total
 读不到要贴的图：{}	Cannot read the images to pin: {}
 交来的不是要贴的图	The data handed over is not images to pin
 交图的程序与贴图的程序版本不一致（{found} 对 {VERSION}）	The program that handed over the images and the pin program are different versions ({found} vs {VERSION})
@@ -2485,11 +2485,11 @@ pikna 贴图	pikna pin
 第 {index} 张：{why}	Image {index}: {why}
 数据不全：{}	Data is incomplete: {}
 图的大小不对（{w}×{h}）	The image size is wrong ({w}×{h})
-图加起来太大了	The images are too large together
+图加起来太大了	The images are too large in total
 标题太长	The title is too long
 像素不全：{}	Pixel data is incomplete: {}
 提前结束了	unexpected end of data
-\n\n缺少键盘库 libxkbcommon。Debian / Ubuntu 请安装 libxkbcommon0 与 libxkbcommon-x11-0（X11 桌面要用后者），Fedora 与 Arch 请安装 libxkbcommon 与 libxkbcommon-x11。	\n\nThe keyboard library libxkbcommon is missing. On Debian / Ubuntu install libxkbcommon0 and libxkbcommon-x11-0 (the X11 desktop needs the latter); on Fedora and Arch install libxkbcommon and libxkbcommon-x11.
+\n\n缺少键盘库 libxkbcommon。Debian / Ubuntu 请安装 libxkbcommon0 与 libxkbcommon-x11-0（X11 桌面要用后者），Fedora 与 Arch 请安装 libxkbcommon 与 libxkbcommon-x11。	\n\nThe keyboard library libxkbcommon is missing. On Debian / Ubuntu, install libxkbcommon0 and libxkbcommon-x11-0 (the X11 desktop needs the latter); on Fedora and Arch, install libxkbcommon and libxkbcommon-x11.
 pikna: 无法创建事件循环: {e}	pikna: Cannot create the event loop: {e}
 无法连接窗口系统。\n\n{why}{hint}	Cannot connect to the window system.\n\n{why}{hint}
 pikna: 接不上访达交来的文件，“打开方式”与拖到 Dock 图标上会打不开：{why}	pikna: Cannot receive the files Finder hands over, so “Open With” and dropping files on the Dock icon will not open them: {why}
@@ -2507,7 +2507,7 @@ pikna 遇到了内部错误，需要退出。\n\n{why}{hint}	pikna hit an intern
 比“最长边”更大的图按比例缩小；本来就小的不动，从不放大	Pictures larger than “Longest side” are scaled down in proportion; smaller ones are left alone, never enlarged.
 这张图里没有这些信息，或是无损保存（那时一律原样保留）	This picture has none of them, or it is saved losslessly (then everything is kept).
 拍摄时间、相机、位置等信息（EXIF）；不勾就都不带，文件更小也更隐私	Date taken, camera and location (EXIF). Unchecked, none of it is saved: smaller and more private.
-只做过旋转、翻转或改注释的图才有这一项：直接改压缩数据，画质一点不掉	Only after rotating, flipping or editing the caption: edits the compressed data, losing nothing.
+只做过旋转、翻转或改注释的图才有这一项：直接改压缩数据，画质一点不掉	Only after rotating, flipping or editing the caption: edits the compressed data without quality loss.
 # 报错里的原因（i18n/reason.rs）：系统与第三方库的原话换成界面语言的一句话
 已经存在	Already exists
 磁盘空间不足	Not enough disk space

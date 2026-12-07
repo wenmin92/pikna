@@ -337,7 +337,7 @@ If you would rather not browse this table, press `F1` in the window to see the k
 | `paste` | Open from the clipboard (opens the files if it holds files, or shows the image if it holds an image) | `Ctrl+V` `Shift+Insert` |
 | `save` | Save as | `Ctrl+S` |
 | `convert` | Batch convert | `T` |
-| `ocr` | Recognize text (find the text in the image and box it there, then select it to copy or save as text) | `Ctrl+Shift+T` |
+| `ocr` | Recognize text (find text in the image and outline it, then select it to copy or save as text) | `Ctrl+Shift+T` |
 | `pin` | Pin image: pin the current image (the selection box while cropping) on top of the screen; it can be dragged, resized and made translucent | `F3` |
 | `pin-clipboard` | Pin image: pin the image on the clipboard (a screenshot or a copied image file) on top of the screen | `Shift+F3` |
 | `rotate-left` | Rotate left | `L` |
@@ -417,9 +417,9 @@ If you would rather not browse this table, press `F1` in the window to see the k
 | `edit-config` | Open the config file in an editor | (none) |
 | `set-default` | Set as default viewer | (none) |
 | `edit-view` | Toggle the edit view: the toolbar switches to the editing set, and you can compare with the original at any time | `Tab` |
-| `compare` | Compare: cycle through this image, the original (the reference when one is set), a left/right split (drag the middle line to move it) and the difference | `D` |
+| `compare` | Compare: cycle through this image, the original (the reference when one is set), a left/right split (drag the middle line to move it), and the difference view | `D` |
 | `set-reference` | Set the current image as the compare reference: it stays when you move to other images, and the Compare key then compares against it | `Shift+D` |
-| `clear-reference` | Clear the compare reference: Compare goes back to comparing only with this image’s original from before the edits | (none) |
+| `clear-reference` | Clear the compare reference: Compare again uses only this image’s original before edits | (none) |
 | `compare-with` | Compare with another image: pick an image file as the reference and split the view left/right at once | (none) |
 | `tool1` … `tool8` | Launch the matching external tool | (none) |
 
@@ -489,7 +489,7 @@ The input of convert can be files, folders (all images inside), or wildcards
 using * and ?.
 
 There are three ways to change settings; they all edit the same config file, and
-the window picks the change up when you return to it: “Settings…” in the window
+the window picks up the change when you return to it: “Settings…” in the window
 menu, pikna config set, or a text editor. The setting names:
   single_instance  view.background  view.border  slideshow.interval
   slideshow.loop
@@ -627,7 +627,7 @@ Edit (applied in the order given):
 
 Recognize text (pikna ocr; input as for convert; with several images, each is
 preceded by a line ==> file <==):
-  -l, --lang <langs>    the languages to recognize, the first has priority:
+  -l, --lang <langs>    languages to recognize; earlier entries take priority:
                         zh-Hans,en (tesseract’s chi_sim+eng works too); if
                         omitted, the setting ocr.languages, then the system
                         language
@@ -790,9 +790,9 @@ pikna config unset keys.Ctrl+G
 | Name | Default | Description |
 | --- | --- | --- |
 | `ui.language` | `auto` | Which language the interface uses (auto follows the system; zh is Chinese; en is English). Changes take effect at once |
-| `single_instance` | `false` | When started again, hand the files to the window that is already open (true or false) |
+| `single_instance` | `false` | When started again, open the files in the window that is already open (true or false) |
 | `window.on_top` | `false` | Keep the window in front of other windows; the on-top command can toggle it temporarily (true or false) |
-| `window.corner_zoom` | `true` | Drag a window corner to scale the image with it; when you let go, the window snaps to the image’s shape (not on macOS; true or false) |
+| `window.corner_zoom` | `true` | Drag a window corner to scale the image with it; when you let go, the window snaps to the image’s shape (not available on macOS; true or false) |
 | `window.corner_reach` | `14` | How far into the window a corner counts as “on the corner” (4–40 pixels at 100% scaling; too large eats into actions near the edges) |
 | `ui.toolbar` | `true` | Pop up the toolbar when the pointer touches the top edge of the window; turn it off to use shortcuts and the right-click menu instead (true or false) |
 | `ui.toolbar_delay` | `500` | How long after the pointer leaves the toolbar before it hides (0–5000 ms; 0 hides it as soon as the pointer leaves) |

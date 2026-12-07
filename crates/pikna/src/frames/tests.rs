@@ -244,10 +244,10 @@ fn the_results_read_in_english_with_the_right_plural() {
         };
         let one = stopped_at(1);
         assert!(one.starts_with("Frame 2 was not saved: "), "{one}");
-        assert!(one.contains("(1 earlier frame is in "), "{one}");
+        assert!(one.contains("(1 earlier frame was saved in "), "{one}");
         let two = stopped_at(2);
         assert!(two.starts_with("Frame 3 was not saved: "), "{two}");
-        assert!(two.contains("(2 earlier frames are in "), "{two}");
+        assert!(two.contains("(2 earlier frames were saved in "), "{two}");
         assert!(two.contains("cat-frames"), "{two}");
 
         // 父目录是个文件：说明在哪里建不了

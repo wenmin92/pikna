@@ -262,7 +262,7 @@ fn what_is_wrong_with_the_data_is_told_in_english_when_asked_to() {
         .unwrap_err();
         assert_eq!(
             said(err.to_string()),
-            "The images to pin are too large together"
+            "The images to pin are too large in total"
         );
 
         // 读的一头：不是我们的数据、版本不对、被截断

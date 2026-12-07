@@ -438,7 +438,7 @@ fn bzip2_compressed_streams_say_they_are_unsupported() {
     let error = with_lang(Lang::En, || open_all(&file).unwrap_err());
     assert_eq!(
             error,
-            "bzip2-compressed TAR files aren’t supported yet; decompress to a .tar file first and open that"
+            "Bzip2-compressed TAR files aren’t supported yet; decompress to a .tar file first and open that"
         );
 }
 

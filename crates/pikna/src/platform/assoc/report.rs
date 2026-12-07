@@ -340,7 +340,7 @@ mod tests {
             let summary = mixed.summary();
             assert_eq!(
                 summary,
-                "pikna is now the default app for 1 extension (2 more already were); \
+                "pikna is now the default app for 1 extension (2 were already); \
                  1 wasn’t accepted by the system and was rolled back; \
                  1 couldn’t be rolled back (please check system settings)"
             );

@@ -563,7 +563,7 @@ mod tests {
         with_lang(Lang::En, || {
             let err = |expr: &str| parse(expr).unwrap_err();
             assert!(err("").starts_with("No format chosen yet"));
-            assert!(err("-gif").starts_with("Only formats to remove"));
+            assert!(err("-gif").starts_with("You only listed formats to remove"));
             assert!(err("-").contains("“-”"));
             assert!(err("gif -gif").contains("No format is left"));
             let unknown = err("photos xyzzy");
