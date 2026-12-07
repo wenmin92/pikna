@@ -69,7 +69,7 @@ The goal is not more features, but that when what already exists is put in the h
 - Package managers: winget, scoop, Homebrew, AUR, and Flatpak and AppImage as the situation allows.
 - macOS signing and notarization, and Windows code signing (subject to the open decisions).
 - Update check (off by default, triggered manually).
-- Accessibility (screen readers, full keyboard reachability, contrast), and touch gestures.
+- Accessibility (screen readers, full keyboard reachability, contrast), and touch gestures (the first finger acting as the mouse is already in 0.1.0; pinching, two-finger panning and a long press for the menu are not done, see Issue #36).
 
 ### 1.0
 
@@ -83,7 +83,7 @@ These things must be decided by someone and will change what is written above; e
 2. **The Windows context menu**. Decided (2026-12-07): draw it ourselves, as on Linux and macOS, so that the style matches the dark interface. The contents have already been grouped by purpose (the main menu is a dozen or so lines and fits in the default window, no longer a long list of more than thirty items). The price is the system menu’s accessibility support (screen readers cannot read the self-drawn menu; accessibility as a whole is planned for 0.3.0). The code for the system’s own menu is still there for now, and on Windows the environment variable `PIKNA_MENU=native` switches back to it. See Issue #3.
 3. **Default keyboard and mouse actions**. They follow Vieas today (left-drag moves the window, right-drag pans, double-click quits), which feels natural to old users and strange to new ones. Should there be a “modern” preset to choose on first launch, and which one is the default?
 4. **Language of code and documentation**. Decided (2026-12-04): code comments, commit messages and `AGENTS.md` stay in Chinese (translating the comments in 200,000 lines of code into English is not realistic, and translation easily loses the “why”); the repository’s README and the contribution guide are mainly in English, with Chinese versions alongside (`README.zh-CN.md`, `CONTRIBUTING.zh-CN.md`), and `docs/` has one copy in each language; issues, pull requests and discussions accept both Chinese and English. See Issue #12.
-5. **Signing**. A Windows code-signing certificate and an Apple developer account (for notarization) both cost money; without them, the first impression for users around the world is the SmartScreen and Gatekeeper blocks.
+5. **Signing**. Decided (2026-12-07): 0.1.0 is neither signed nor notarized. Windows gets a portable zip only, built on a GitHub-hosted runner so that applying for SignPath’s free open-source signing later does not mean redoing the pipeline; macOS is Apple silicon only, without notarization; the installation guide and the Release notes explain how to get past SmartScreen and Gatekeeper (neither workaround has been tried on a real machine; see Issue #21). A Windows code-signing certificate and an Apple developer account (for notarization) both cost money; whether to get them before 0.3.0 is still open, see Issue #33. Without them, the first impression for users around the world is the SmartScreen and Gatekeeper blocks.
 6. **When to go public**. Decided (2026-12-03): make the repository public first, without waiting for 0.1.0; publishing a release is a separate matter and still follows the gate above.
 7. **Trademark**. The check of the name “Pikna” is done by the maintainer personally.
 
@@ -95,4 +95,4 @@ These things must be decided by someone and will change what is written above; e
 - The same experience on all three systems; what one system cannot do is written into the known limitations and not quietly left out.
 - Every feature states how far it has been verified; what nobody has used on a real device is said to be unverified.
 
-<!-- translated-from: 9538586cc6cb -->
+<!-- translated-from: a3c807e1e60f -->
