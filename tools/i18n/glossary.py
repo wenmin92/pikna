@@ -22,8 +22,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 GLOSSARY = Path("tools/i18n/glossary.tsv")
-# 英文文档：目录（递归找 *.md）或文件。仓库根的 README.md 与 CONTRIBUTING.md 是英文的，中文版叫 *.zh-CN.md
-ENGLISH_DOCS = ["docs/en", "README.md", "CONTRIBUTING.md"]
+# 英文文档：目录（递归找 *.md）或文件。仓库根的 README.md 与 CONTRIBUTING.md 是英文的，中文版叫 *.zh-CN.md；
+# CHANGELOG.md 只有英文一份（更新日志面向全球用户，不另写中文版）
+ENGLISH_DOCS = ["docs/en", "README.md", "CONTRIBUTING.md", "CHANGELOG.md"]
 # 正文里还留着汉字的英文文件（多半是指向中文页的链接）。译完一页就删一项；全删光之后这张名单就不该再有人写。
 HAN_PENDING: set[str] = set()
 

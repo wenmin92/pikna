@@ -100,6 +100,13 @@ Follow the commits of the formats added most recently (such as Mac PICT or Basis
 - **Pull requests** should be small and focused, and the description says the motivation and how it was verified; attach a screenshot if you changed the interface, and the source and license of the samples if you added a format; ask for a review once CI is all green.
 - Ask in the pull request whenever you have a question; nobody gets a hard time for “submitting for the first time”.
 
+## Version numbers and the changelog
+
+- **Version numbers** are `MAJOR.MINOR.PATCH`, set in one place: `workspace.package` in the root `Cargo.toml`. While the major version is still 0, a minor version (0.1 → 0.2) may contain incompatible changes: command-line options, configuration keys, key bindings, anything in the state file. A patch version (0.1.0 → 0.1.1) only fixes bugs and does not change how anything is used. A pre-release is written like `0.1.0-rc.1`, and a release is a git tag on `main` made of `v` plus the version, for example `v0.1.0`.
+- **Configuration and state files**: from 0.1.0 on, renaming or removing a key in `config.toml` or `state.toml` needs a migration (the old key can still be read) and a line in the changelog, so that an upgrade never leaves someone with settings that silently stopped working.
+- **The changelog** is `CHANGELOG.md`: one section per version, grouped as Added, Changed, Fixed and Known issues, and written for the people who use Pikna rather than copied from commit messages (those are long and in Chinese). It is tidied up before each release, and the notes of a release are taken from that version’s section. A change that users will notice (a new option, a changed key, a bug they could have run into) is worth a line there; a refactoring is not.
+- **The commit that changes the version** changes it in `Cargo.toml` (and `Cargo.lock`), replaces the “unreleased” mark on the top section of `CHANGELOG.md` with the new version and its date, and is the one that gets tagged.
+
 ## Reporting problems
 
 - Issues, pull requests and Discussions can be written in Chinese or English.
@@ -115,4 +122,4 @@ In issues, pull requests and Discussions, please follow the [code of conduct](CO
 
 By submitting a contribution you agree that your code is released under [MPL-2.0](LICENSE). Keep the original license and the attribution for other people’s code.
 
-<!-- translated-from: adde20c7b95a -->
+<!-- translated-from: 49ac16c3505e -->
