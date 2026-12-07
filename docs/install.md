@@ -77,20 +77,20 @@ Pikna 还没有发布正式版本，所以暂时没有安装包。现在有两�
 | 系统 | 需要什么 |
 | --- | --- |
 | Windows | 什么都不用装。HEIC 要在微软商店装“HEIF 图像扩展”和“HEVC 视频扩展”；AVIF 要装“HEIF 图像扩展”和“AV1 视频扩展”。缺什么，打开失败的提示里会写明。 |
-| Linux | 键盘库 `libxkbcommon`（X11 桌面再加 `libxkbcommon-x11`，以及窗口用到的 `libx11-6`、`libxcursor1`、`libxi6`、`libxrandr2`：桌面系统一般都带，最小化安装的系统可能没有，缺了会报 `Failed to load one of xlib's shared libraries`）；一款支持中文的字体，否则界面里的汉字是方块；HEIC 与 AVIF 需要 `libheif` 和 HEVC、AV1 的解码插件；剪贴板靠 `wl-copy`（Wayland）或 `xclip`（X11）；X11 上要让贴图半透明，还要有 `xprop`。 |
+| Linux | 键盘库 `libxkbcommon`（X11 桌面再加 `libxkbcommon-x11`，以及窗口用到的 `libx11-6`、`libx11-xcb1`、`libxcursor1`、`libxi6`、`libxrandr2`：桌面系统一般都带，最小化安装的系统可能没有，缺了会报 `Failed to load one of xlib's shared libraries`）；一款支持中文的字体，否则界面里的汉字是方块；HEIC 与 AVIF 需要 `libheif` 和 HEVC、AV1 的解码插件；剪贴板靠 `wl-copy`（Wayland）或 `xclip`（X11）；X11 上要让贴图半透明，还要有 `xprop`。 |
 | macOS | 不需要额外安装，HEIC 与 AVIF 由系统的 ImageIO 解码。 |
 
 在 Debian 或 Ubuntu 上：
 
 ```text
 sudo apt install libxkbcommon0 libxkbcommon-x11-0 fonts-noto-cjk
-sudo apt install libx11-6 libxcursor1 libxi6 libxrandr2                    # 最小化安装的系统上，X11 桌面要用的窗口库
+sudo apt install libx11-6 libx11-xcb1 libxcursor1 libxi6 libxrandr2        # 最小化安装的系统上，X11 桌面要用的窗口库
 sudo apt install libheif1 libheif-plugin-libde265 libheif-plugin-aomdec    # 需要 HEIC 与 AVIF 时
 sudo apt install xclip                                                    # X11 桌面上要用剪贴板时
 sudo apt install x11-utils                                                # X11 桌面上要让贴图半透明时（带 xprop）
 ```
 
-Fedora 与 Arch 装 `libxkbcommon` 与 `libxkbcommon-x11`。贴图的限制见[已知的限制](limitations.md#贴图)。
+Fedora 与 Arch 装 `libxkbcommon` 与 `libxkbcommon-x11`。最小化安装的 RHEL 一族系统（在 Rocky Linux 8 上试过）还要 `libX11`、`libX11-xcb`、`libXcursor`、`libXi`、`libXrandr`；Fedora 与 Arch 上窗口库的包名没有验证过。贴图的限制见[已知的限制](limitations.md#贴图)。
 
 ## 文字识别（OCR）需要的东西
 

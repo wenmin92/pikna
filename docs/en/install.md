@@ -77,20 +77,20 @@ If you want a smaller build, you can leave out the formats you do not need at bu
 | System | What you need |
 | --- | --- |
 | Windows | Nothing to install. For HEIC, install “HEIF Image Extensions” and “HEVC Video Extensions” from the Microsoft Store; for AVIF, install “HEIF Image Extensions” and “AV1 Video Extension”. If something is missing, the error message shown when opening fails says which one. |
-| Linux | The keyboard library `libxkbcommon` (plus `libxkbcommon-x11` on X11 desktops, and the window libraries `libx11-6`, `libxcursor1`, `libxi6` and `libxrandr2`: desktop systems usually have them, minimal installs may not, and without them it reports `Failed to load one of xlib's shared libraries`); a font that covers Chinese, otherwise Chinese characters in file names and in the Chinese interface show up as boxes; for HEIC and AVIF, `libheif` and the HEVC and AV1 decoder plug-ins; for the clipboard, `wl-copy` (Wayland) or `xclip` (X11); to make pinned images translucent on X11, `xprop` as well. |
+| Linux | The keyboard library `libxkbcommon` (plus `libxkbcommon-x11` on X11 desktops, and the window libraries `libx11-6`, `libx11-xcb1`, `libxcursor1`, `libxi6` and `libxrandr2`: desktop systems usually have them, minimal installs may not, and without them it reports `Failed to load one of xlib's shared libraries`); a font that covers Chinese, otherwise Chinese characters in file names and in the Chinese interface show up as boxes; for HEIC and AVIF, `libheif` and the HEVC and AV1 decoder plug-ins; for the clipboard, `wl-copy` (Wayland) or `xclip` (X11); to make pinned images translucent on X11, `xprop` as well. |
 | macOS | Nothing extra. HEIC and AVIF are decoded by the system’s ImageIO. |
 
 On Debian or Ubuntu:
 
 ```text
 sudo apt install libxkbcommon0 libxkbcommon-x11-0 fonts-noto-cjk
-sudo apt install libx11-6 libxcursor1 libxi6 libxrandr2                    # on a minimal install, the window libraries an X11 desktop needs
+sudo apt install libx11-6 libx11-xcb1 libxcursor1 libxi6 libxrandr2        # on a minimal install, the window libraries an X11 desktop needs
 sudo apt install libheif1 libheif-plugin-libde265 libheif-plugin-aomdec    # when you need HEIC and AVIF
 sudo apt install xclip                                                    # when you need the clipboard on an X11 desktop
 sudo apt install x11-utils                                                # when you need translucent pins on an X11 desktop (includes xprop)
 ```
 
-On Fedora and Arch, install `libxkbcommon` and `libxkbcommon-x11`. For the limits of pinning, see [Known limitations → Pinning](limitations.md#pin-image).
+On Fedora and Arch, install `libxkbcommon` and `libxkbcommon-x11`. A minimal RHEL-family install (tried on Rocky Linux 8) also needs `libX11`, `libX11-xcb`, `libXcursor`, `libXi` and `libXrandr`; the package names of the window libraries on Fedora and Arch have not been verified. For the limits of pinning, see [Known limitations → Pinning](limitations.md#pin-image).
 
 ## What text recognition (OCR) needs
 
@@ -140,4 +140,4 @@ The first command prints the version number. The second opens a picture; the fir
 2. Delete the executable (on Windows `pikna.exe` and `pikna.com`; on macOS, drag `Pikna.app` to the Trash, and delete the link if you made one).
 3. To clear the settings as well, delete the configuration folder: `%APPDATA%\pikna\` on Windows, `~/Library/Application Support/pikna/` on macOS, `~/.config/pikna/` on Linux.
 
-<!-- translated-from: 46377920ea8d -->
+<!-- translated-from: c0b690d92cad -->
