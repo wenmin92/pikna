@@ -16,11 +16,11 @@ Pikna 想小，但**功能优先**：设计师与图形工作者要用的格式�
 | --- | --- | --- | --- |
 | Windows x86_64 | `pikna.exe` | 11.33 MiB | 12 MiB |
 | Windows 终端入口 | `pikna.com` | 323 KiB | 400 KB |
-| Linux x86_64 | `pikna` | 13.63 MiB | 14 MiB |
-| Linux ARM64 | `pikna` | 11.26 MiB | 14 MiB |
+| Linux x86_64 | `pikna` | 13.65 MiB | 14 MiB |
+| Linux ARM64 | `pikna` | 11.28 MiB | 14 MiB |
 | macOS（Apple 芯片） | `pikna` | 8.82 MiB | 9 MiB |
 
-表里的数字都是 CI 的体积门量到的（取自 2026-12-04 提交 `e0f2ac4` 那次运行，已经含英文界面）。各平台离预算还有多远：Windows 0.67 MiB，Linux x86_64 0.37 MiB，Linux ARM64 2.74 MiB，macOS 0.18 MiB。Linux 的预算（14 MiB）是照 x86_64 定的：它先是超出了旧预算（13 MiB）约 28 KB，所以抬了一档；ARM64 的成品小两 MiB 多。余地最薄的是 macOS 与 Linux x86_64，再加一个中等大小的功能就得抬预算，或者想别的办法，见[路线图](roadmap.md)里的“体积口径”。
+表里的数字都是 CI 的体积门量到的（取自 2026-12-07 提交 `3aad49d` 那次运行，已经含英文界面）。各平台离预算还有多远：Windows 0.67 MiB，Linux x86_64 0.35 MiB，Linux ARM64 2.72 MiB，macOS 0.18 MiB。Linux 的两份从这次起是用 zig 钉在 glibc 2.28 编的（Issue #14）：x86_64 从 14,289,624 字节变成 14,312,592 字节，ARM64 从 11,811,952 字节变成 11,823,816 字节，这里面也有同一批提交本身的增量（同一批里 Windows 多了 3,072 字节）；单独量 zig 的代价，一次试验里是多 25 KiB。Linux 的预算（14 MiB）是照 x86_64 定的：它先是超出了旧预算（13 MiB）约 28 KB，所以抬了一档；ARM64 的成品小两 MiB 多。余地最薄的是 macOS 与 Linux x86_64，再加一个中等大小的功能就得抬预算，或者想别的办法，见[路线图](roadmap.md)里的“体积口径”。
 
 **英文界面花了多少**（Issue #7～#9，上表已经包含它；这一段是本机 Windows 量的，办法同体积门）：`pikna.exe` 从 11.13 MiB 变成 11.27 MiB，多 140 KiB，其中英文语言包（量的时候是 2,473 条，压缩后）占 54.3 KiB，其余是调用处取字的代码；现在语言包有 2,530 条，压缩后 55.6 KiB。第一次用英文才解压，中文界面不碰语言包。`pikna.com` 多出的约 4 KiB 是它自带的中英文两套提示（它不用语言包）。再多加一种界面语言，要再加约 56 KiB。
 

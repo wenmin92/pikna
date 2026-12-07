@@ -33,7 +33,7 @@ Notes:
 - Downloading artifacts requires a GitHub login; if you have no account, please [build it yourself](#build-it-yourself).
 - Artifacts are kept for **one day only**, because a free GitHub account has only 500 MB of storage and storing every build would fill it quickly. Once they expire, the run page no longer has an Artifacts section: click “Run workflow” on the Actions page to start a new run (the Linux ARM64 build takes more than twenty minutes), or [build it yourself](#build-it-yourself).
 - **macOS**: there is a build for Apple silicon (M-series) only, not for Intel Macs. On an Intel Mac, please [build it yourself](#build-it-yourself).
-- **Linux**: the builds require glibc 2.43 or newer, because the CI machines are very new and the builds follow them. Most common distributions are not there yet. On Ubuntu 24.04 (glibc 2.39), for example, it fails at startup with ``version `GLIBC_2.43' not found``. On such systems, please [build it yourself](#build-it-yourself). Before the first release this will change so that older systems work too; see the [roadmap](roadmap.md).
+- **Linux**: the builds are made for glibc 2.28 (CI builds them with zig, which pins the glibc symbol versions the binary asks for at 2.28, and the pipeline has a check for it), so any system whose glibc is 2.28 or newer meets the requirement: Debian 10, Ubuntu 18.10, RHEL 8 and everything newer. Older systems (Ubuntu 18.04, Debian 9, CentOS 7) stop at startup with something like ``version `GLIBC_2.28' not found``; please [build it yourself](#build-it-yourself) there. `ldd --version` shows the glibc version of your system. **Not verified**: glibc 2.28 itself (“no higher than 2.28” rests on a check of the binary’s symbols; the oldest system at hand is Ubuntu 20.04 with glibc 2.31, where the smoke tests passed), Debian and the RHEL family, and a real desktop (Wayland, GNOME, KDE).
 - The builds are not code-signed. On Windows, SmartScreen may show “Windows protected your PC” the first time you run it: click “More info”, then “Run anyway”. For macOS, see the next section.
 
 ### Opening it the first time on macOS
@@ -77,13 +77,14 @@ If you want a smaller build, you can leave out the formats you do not need at bu
 | System | What you need |
 | --- | --- |
 | Windows | Nothing to install. For HEIC, install “HEIF Image Extensions” and “HEVC Video Extensions” from the Microsoft Store; for AVIF, install “HEIF Image Extensions” and “AV1 Video Extension”. If something is missing, the error message shown when opening fails says which one. |
-| Linux | The keyboard library `libxkbcommon` (plus `libxkbcommon-x11` on X11 desktops); a font that covers Chinese, otherwise Chinese characters in file names and in the Chinese interface show up as boxes; for HEIC and AVIF, `libheif` and the HEVC and AV1 decoder plug-ins; for the clipboard, `wl-copy` (Wayland) or `xclip` (X11); to make pinned images translucent on X11, `xprop` as well. |
+| Linux | The keyboard library `libxkbcommon` (plus `libxkbcommon-x11` on X11 desktops, and the window libraries `libx11-6`, `libxcursor1`, `libxi6` and `libxrandr2`: desktop systems usually have them, minimal installs may not, and without them it reports `Failed to load one of xlib's shared libraries`); a font that covers Chinese, otherwise Chinese characters in file names and in the Chinese interface show up as boxes; for HEIC and AVIF, `libheif` and the HEVC and AV1 decoder plug-ins; for the clipboard, `wl-copy` (Wayland) or `xclip` (X11); to make pinned images translucent on X11, `xprop` as well. |
 | macOS | Nothing extra. HEIC and AVIF are decoded by the system’s ImageIO. |
 
 On Debian or Ubuntu:
 
 ```text
 sudo apt install libxkbcommon0 libxkbcommon-x11-0 fonts-noto-cjk
+sudo apt install libx11-6 libxcursor1 libxi6 libxrandr2                    # on a minimal install, the window libraries an X11 desktop needs
 sudo apt install libheif1 libheif-plugin-libde265 libheif-plugin-aomdec    # when you need HEIC and AVIF
 sudo apt install xclip                                                    # when you need the clipboard on an X11 desktop
 sudo apt install x11-utils                                                # when you need translucent pins on an X11 desktop (includes xprop)
@@ -139,4 +140,4 @@ The first command prints the version number. The second opens a picture; the fir
 2. Delete the executable (on Windows `pikna.exe` and `pikna.com`; on macOS, drag `Pikna.app` to the Trash, and delete the link if you made one).
 3. To clear the settings as well, delete the configuration folder: `%APPDATA%\pikna\` on Windows, `~/Library/Application Support/pikna/` on macOS, `~/.config/pikna/` on Linux.
 
-<!-- translated-from: 6a639cf584ec -->
+<!-- translated-from: afec87165c7b -->

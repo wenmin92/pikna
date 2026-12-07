@@ -176,9 +176,9 @@ The program is not code-signed yet, so Windows SmartScreen may warn about it the
 
 Pikna’s bundle has no Apple developer certificate and has not been notarized, so the system blocks it. Go to “System Settings → Privacy & Security”, scroll to the “Security” section, click “Open Anyway”, and enter your login password. The button is only there for about an hour after the app has just been blocked, and you only need to do this once. For the full steps, see the [installation guide: opening it the first time on macOS](install.md#opening-it-the-first-time-on-macos). Nobody has tried this on a real Mac so far; whether you got through or not, please tell us.
 
-### On Linux it stops at startup with ``version `GLIBC_2.43' not found``
+### On Linux it stops at startup with ``version `GLIBC_2.28' not found``
 
-For now, the Linux builds from CI require the system’s glibc to be 2.43 or newer, which most common distributions do not have yet; Ubuntu 24.04, for example, does not. Please [build it yourself](install.md#build-it-yourself); before a stable release this will change so that older systems work too, see the [roadmap](roadmap.md).
+The Linux builds are made for glibc 2.28, so the system’s glibc has to be 2.28 or newer: Debian 10, Ubuntu 18.10, RHEL 8 and everything newer are fine; older systems such as Ubuntu 18.04, Debian 9 and CentOS 7 are not (the version named in the message may be 2.28 or a lower one). `ldd --version` shows the glibc version of your system. On an older system, please [build it yourself](install.md#build-it-yourself).
 
 ### After setting it as the default viewer, double-clicking a picture still opens another program
 
@@ -223,4 +223,4 @@ Please open one in [Issues](https://github.com/wenmin92/pikna/issues/new/choose)
 
 The graphical interface on macOS and Linux has so far not been used end to end by anyone on a real desktop, so a problem you meet on these two systems is very likely one we have not found. Please do tell us.
 
-<!-- translated-from: c54db452147a -->
+<!-- translated-from: 80c5722286c6 -->

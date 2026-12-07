@@ -16,11 +16,11 @@ Pikna wants to be small, but **features come first**: the formats that designers
 | --- | --- | --- | --- |
 | Windows x86_64 | `pikna.exe` | 11.33 MiB | 12 MiB |
 | Windows terminal entry | `pikna.com` | 323 KiB | 400 KB |
-| Linux x86_64 | `pikna` | 13.63 MiB | 14 MiB |
-| Linux ARM64 | `pikna` | 11.26 MiB | 14 MiB |
+| Linux x86_64 | `pikna` | 13.65 MiB | 14 MiB |
+| Linux ARM64 | `pikna` | 11.28 MiB | 14 MiB |
 | macOS (Apple silicon) | `pikna` | 8.82 MiB | 9 MiB |
 
-The numbers in the table are what CI’s size gate measured (taken from the run for commit `e0f2ac4` on 2026-12-04, with the English interface already included). How far each platform is from its budget: Windows 0.67 MiB, Linux x86_64 0.37 MiB, Linux ARM64 2.74 MiB, macOS 0.18 MiB. The Linux budget (14 MiB) was set by x86_64: that build first went over the old budget (13 MiB) by about 28 KB, so the budget was raised by one step; the ARM64 build is a little over 2 MiB smaller. The thinnest margins are on macOS and Linux x86_64: one more medium-sized feature means either raising the budget or finding another way; see “Size policy” in the [roadmap](roadmap.md).
+The numbers in the table are what CI’s size gate measured (taken from the run for commit `3aad49d` on 2026-12-07, with the English interface already included). How far each platform is from its budget: Windows 0.67 MiB, Linux x86_64 0.35 MiB, Linux ARM64 2.72 MiB, macOS 0.18 MiB. From this run on, the two Linux builds are made with zig, which pins glibc 2.28 (Issue #14): x86_64 went from 14,289,624 to 14,312,592 bytes and ARM64 from 11,811,952 to 11,823,816 bytes; that includes the growth of the same batch of commits (Windows grew by 3,072 bytes in it), and measured alone, zig cost 25 KiB in one trial. The Linux budget (14 MiB) was set by x86_64: that build first went over the old budget (13 MiB) by about 28 KB, so the budget was raised by one step; the ARM64 build is a little over 2 MiB smaller. The thinnest margins are on macOS and Linux x86_64: one more medium-sized feature means either raising the budget or finding another way; see “Size policy” in the [roadmap](roadmap.md).
 
 **What the English interface cost** (Issues #7–#9; the table above already includes it; this paragraph was measured on a local Windows machine, with the same method as the size gate): `pikna.exe` went from 11.13 MiB to 11.27 MiB, 140 KiB more. Of that, the English language pack (2,473 entries when it was measured, compressed) accounts for 54.3 KiB, and the rest is the code at the call sites that fetches the text; the pack now has 2,530 entries, 55.6 KiB compressed. It is unpacked only the first time English is used; the Chinese interface never touches the pack. The roughly 4 KiB that `pikna.com` gained is its own built-in pair of Chinese and English messages (it does not use the language pack). Adding one more interface language would add about 56 KiB again.
 
@@ -149,4 +149,4 @@ The release profile is in the root [`Cargo.toml`](../../Cargo.toml): `opt-level 
 
 When you add a new format to Pikna, add a row to `tools/size-matrix.ps1` and write the measured cost into the tables above and into the commit message; see [Contributing](../../CONTRIBUTING.md#adding-an-image-format).
 
-<!-- translated-from: 5a93246bce98 -->
+<!-- translated-from: 09daedd8fa8d -->

@@ -33,7 +33,7 @@ Pikna 还没有发布正式版本，所以暂时没有安装包。现在有两�
 - 下载产物要先登录 GitHub；没有账号的话，请[自己编译](#自己编译)。
 - 产物只保留 **1 天**（GitHub 免费账号的存储额度只有 500 MB，每次构建都存会很快占满）。过期之后运行页面下面就没有 Artifacts 了：在 Actions 页面点 “Run workflow” 现跑一次（Linux ARM64 那份要二十几分钟），或者[自己编译](#自己编译)。
 - **macOS** 只有 Apple 芯片（M 系列）的一份，没有 Intel Mac 的；Intel Mac 请[自己编译](#自己编译)。
-- **Linux** 的成品要求系统的 glibc 不低于 2.43（CI 的构建机很新，成品跟着它走），目前常见的发行版大多没到：在 Ubuntu 24.04（glibc 2.39）上实测，一启动就报 ``version `GLIBC_2.43' not found``。这样的系统请[自己编译](#自己编译)；发布之前会改成老一点的系统也能跑，见[路线图](roadmap.md)。
+- **Linux** 的成品照 glibc 2.28 编（CI 用 zig 把成品要求的 glibc 符号版本钉在 2.28，流水线里有检查），系统的 glibc 不低于 2.28 就满足要求：Debian 10、Ubuntu 18.10、RHEL 8 及更新的都是；更老的（Ubuntu 18.04、Debian 9、CentOS 7）启动时会报 ``version `GLIBC_2.28' not found`` 之类，请[自己编译](#自己编译)。`ldd --version` 能看到系统的 glibc 版本。**没有验证过**的：2.28 本身（“不超过 2.28”靠的是对成品符号的检查，手头最老的系统是 Ubuntu 20.04，glibc 2.31，在它上面跑通过冒烟测试）、Debian 与 RHEL 系，以及真实的桌面（Wayland、GNOME、KDE）。
 - 成品没有代码签名。Windows 上第一次运行时，SmartScreen 可能提示“Windows 已保护你的电脑”，点“更多信息”，再点“仍要运行”；macOS 的办法见下一节。
 
 ### macOS 上第一次打开
@@ -77,13 +77,14 @@ Pikna 还没有发布正式版本，所以暂时没有安装包。现在有两�
 | 系统 | 需要什么 |
 | --- | --- |
 | Windows | 什么都不用装。HEIC 要在微软商店装“HEIF 图像扩展”和“HEVC 视频扩展”；AVIF 要装“HEIF 图像扩展”和“AV1 视频扩展”。缺什么，打开失败的提示里会写明。 |
-| Linux | 键盘库 `libxkbcommon`（X11 桌面再加 `libxkbcommon-x11`）；一款支持中文的字体，否则界面里的汉字是方块；HEIC 与 AVIF 需要 `libheif` 和 HEVC、AV1 的解码插件；剪贴板靠 `wl-copy`（Wayland）或 `xclip`（X11）；X11 上要让贴图半透明，还要有 `xprop`。 |
+| Linux | 键盘库 `libxkbcommon`（X11 桌面再加 `libxkbcommon-x11`，以及窗口用到的 `libx11-6`、`libxcursor1`、`libxi6`、`libxrandr2`：桌面系统一般都带，最小化安装的系统可能没有，缺了会报 `Failed to load one of xlib's shared libraries`）；一款支持中文的字体，否则界面里的汉字是方块；HEIC 与 AVIF 需要 `libheif` 和 HEVC、AV1 的解码插件；剪贴板靠 `wl-copy`（Wayland）或 `xclip`（X11）；X11 上要让贴图半透明，还要有 `xprop`。 |
 | macOS | 不需要额外安装，HEIC 与 AVIF 由系统的 ImageIO 解码。 |
 
 在 Debian 或 Ubuntu 上：
 
 ```text
 sudo apt install libxkbcommon0 libxkbcommon-x11-0 fonts-noto-cjk
+sudo apt install libx11-6 libxcursor1 libxi6 libxrandr2                    # 最小化安装的系统上，X11 桌面要用的窗口库
 sudo apt install libheif1 libheif-plugin-libde265 libheif-plugin-aomdec    # 需要 HEIC 与 AVIF 时
 sudo apt install xclip                                                    # X11 桌面上要用剪贴板时
 sudo apt install x11-utils                                                # X11 桌面上要让贴图半透明时（带 xprop）
