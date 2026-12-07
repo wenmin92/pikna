@@ -80,6 +80,13 @@ if ($glibcFloor) {
 function Get-RemapFlags {
     $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path ([Environment]::GetFolderPath('UserProfile')) '.cargo' }
     $src = Join-Path $cargoHome 'registry/src'
+    if (-not (Test-Path $src)) {
+        # A fresh machine (a GitHub-hosted runner, a new clone) has not downloaded the dependencies yet, and the paths
+        # to remap are those of the downloaded sources: fetch them first, or the flags come out empty and the binary
+        # keeps the builder's home directory in its panic messages.
+        cargo fetch --locked --quiet
+        if ($LASTEXITCODE -ne 0) { throw 'cargo fetch failed' }
+    }
     if (-not (Test-Path $src)) { return @() }
     $sep = [IO.Path]::DirectorySeparatorChar
     Get-ChildItem $src -Directory | ForEach-Object { "--remap-path-prefix=$($_.FullName)$sep=" }
