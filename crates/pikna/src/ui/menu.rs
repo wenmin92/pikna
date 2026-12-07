@@ -131,19 +131,21 @@ impl Metrics {
     fn new(em: u32) -> Self {
         let em = em.max(8);
         let f = |k: f32| (em as f32 * k).round() as i32;
+        // 比例照系统原生菜单量的：14 像素的字下一行 24 像素（从前 27 像素；原生菜单 12 像素的字，
+        // 一行 22 像素），行与行之间、左右两边也都收紧了一些
         Self {
             em: em as i32,
-            item_h: f(1.9),
-            sep_h: f(0.7),
-            pad_x: f(0.9),
-            pad_y: f(0.35),
-            check_w: f(1.5),
-            arrow_w: f(1.3),
-            gap: f(2.0),
+            item_h: f(1.7),
+            sep_h: f(0.6),
+            pad_x: f(0.75),
+            pad_y: f(0.25),
+            check_w: f(1.35),
+            arrow_w: f(1.1),
+            gap: f(1.6),
             radius: f(0.4),
             edge: f(0.5),
             overlap: f(0.3),
-            wheel: f(1.9) * 2,
+            wheel: f(1.7) * 2,
         }
     }
 }

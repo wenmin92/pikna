@@ -390,7 +390,12 @@ fn a_letter_jumps_to_the_next_row_starting_with_it() {
 
 #[test]
 fn a_tall_menu_in_a_short_window_scrolls_and_cut_off_rows_cannot_be_clicked() {
-    let win = (400, 130);
+    // 窗口比整个菜单矮半行：最后一行只露出一半
+    let m = Metrics::new(EM);
+    let win = (
+        400,
+        open((10, 0), (400, 600)).levels[0].content_h + 2 * m.edge - m.item_h / 2,
+    );
     let mut menu = open((10, 0), win);
     let l = &menu.levels[0];
     assert!(inside(l.rect, win), "菜单不超出窗口：{:?}", l.rect);
@@ -420,7 +425,7 @@ fn a_tall_menu_in_a_short_window_scrolls_and_cut_off_rows_cannot_be_clicked() {
     assert!(menu.wheel(x, menu.levels[0].rect.y + 3, -50.0));
     assert_eq!(menu.levels[0].scroll, menu.levels[0].max_scroll());
     // 指针不在菜单上：滚轮不归菜单
-    assert!(!menu.wheel(399, 129, 1.0));
+    assert!(!menu.wheel(399, win.1 - 1, 1.0));
 }
 
 #[test]

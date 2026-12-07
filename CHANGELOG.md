@@ -24,7 +24,7 @@ The first public preview. There is nothing earlier to change or fix, so this sec
 - **Default app**: `pikna set-default` (experimental) and `pikna register` on Windows, `pikna register` on Linux, and “Open With” in the Finder on macOS.
 - **Care with untrusted files**: fuzz tests for the decoders, memory estimates before large allocations, and isolated processes; see [Quality and robustness](docs/en/quality.md).
 - **Two languages**: the interface, the command-line help and the documentation come in English and Chinese; the language follows the system, and can be set in Settings or with `PIKNA_LANG`.
-- **Text as sharp as the system’s**: on Windows the interface text is drawn by the system’s own text engine, with the font’s hinting and your ClearType settings, so it looks the same as in other Windows programs. `PIKNA_TEXT=gray` forces grayscale, and `PIKNA_TEXT=builtin` goes back to Pikna’s own drawing.
+- **Text as sharp as the system’s**: on Windows the interface text is drawn by the system’s own text engine, with the font’s hinting and your ClearType settings, so it looks the same as in other Windows programs. `PIKNA_TEXT=gray` forces grayscale, and `PIKNA_TEXT=builtin` goes back to Pikna’s own drawing. The right-click menu is about as compact as the system’s, too.
 
 ### Known issues
 
