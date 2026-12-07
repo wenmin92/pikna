@@ -42,7 +42,7 @@ It is an independent rewrite and has no connection with Vieas or its author.
 
 ## Features
 
-- **Small**: one executable, about 11 MiB on Windows, with no runtime libraries to install; formats you do not need can be cut out at build time, down to a little over 2 MiB. See [Size](docs/en/size.md).
+- **Small**: one executable, about 11 MiB on Windows, with nothing else to install on Windows or macOS (on Linux it uses the keyboard and window libraries that a desktop system already has); formats you do not need can be cut out at build time, down to a little over 2 MiB. See [Size](docs/en/size.md).
 - **Fast**: all decoding happens on background threads; when you page, the old picture stays until the new one is ready; neighboring pictures are decoded ahead of time.
 - **Handy**: the wheel zooms, dragging with the right button scrolls the image, dragging with the left button moves the window, and every key and mouse action can be rebound. Not sure what to do? Press `F1`. Cannot remember where a command is? Press `Ctrl+Shift+P` to open the command palette and type a few letters to filter.
 - **Easy to browse**: `Shift+T` lays out a thumbnail strip along the bottom of the window, and clicking a thumbnail goes to that picture; `Shift+G` turns the whole window into a wall of thumbnails, where the arrow keys move, `Enter` opens, `Ctrl`+wheel changes the thumbnail size, and `Delete` puts the selected cell into the Recycle Bin (the Trash on macOS and Linux), so you can clear out what you do not want as you look; in the file list (`G`), type a few letters to filter. Thumbnails are made in the background and never stall the interface.
@@ -193,4 +193,4 @@ Issues, pull requests and Discussions can be written in English or Chinese.
 
 Pikna’s own code is released under [MPL-2.0](LICENSE). `vendor/` holds patched versions of third-party code, each keeping its original license; the licenses of the third-party libraries linked into the finished program are listed in `THIRD-PARTY-NOTICES.txt`, which ships with it.
 
-<!-- translated-from: 5039254eae86 -->
+<!-- translated-from: 1e5771024458 -->

@@ -24,7 +24,7 @@ The numbers in the table are what CI’s size gate measured (taken from the run 
 
 **What the English interface cost** (Issues #7–#9; the table above already includes it; this paragraph was measured on a local Windows machine, with the same method as the size gate): `pikna.exe` went from 11.13 MiB to 11.27 MiB, 140 KiB more. Of that, the English language pack (2,473 entries when it was measured, compressed) accounts for 54.3 KiB, and the rest is the code at the call sites that fetches the text; the pack now has 2,530 entries, 55.6 KiB compressed. It is unpacked only the first time English is used; the Chinese interface never touches the pack. The roughly 4 KiB that `pikna.com` gained is its own built-in pair of Chinese and English messages (it does not use the language pack). Adding one more interface language would add about 56 KiB again.
 
-The “budget” is the ceiling of the [size gate](#the-size-gate), not a target. The finished program is a single file: it needs no installer and no runtime libraries, and it ships no data files (the interface text uses system fonts). On Windows there is also a small program that only serves as the terminal entry, `pikna.com`; for the reason, see [Known limitations](limitations.md#terminals-and-scripts-windows).
+The “budget” is the ceiling of the [size gate](#the-size-gate), not a target. The finished program is a single file: it needs no installer and ships no data files (the interface text uses system fonts); no runtime libraries have to be installed on Windows or macOS, and on Linux it uses the keyboard and window libraries that a desktop system already has, which a minimal install may lack (see [Install](install.md)). On Windows there is also a small program that only serves as the terminal entry, `pikna.com`; for the reason, see [Known limitations](limitations.md#terminals-and-scripts-windows).
 
 ## Why it is this big
 
@@ -149,4 +149,4 @@ The release profile is in the root [`Cargo.toml`](../../Cargo.toml): `opt-level 
 
 When you add a new format to Pikna, add a row to `tools/size-matrix.ps1` and write the measured cost into the tables above and into the commit message; see [Contributing](../../CONTRIBUTING.md#adding-an-image-format).
 
-<!-- translated-from: 09daedd8fa8d -->
+<!-- translated-from: 0fb3c60f7e9e -->
