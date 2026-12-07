@@ -31,9 +31,11 @@ out=${2:-$root/target/macos}
 [ -x "$bin" ] || { echo "binary not found: $bin" >&2; exit 1; }
 bin=$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin")
 
-# The version the binary reports ("pikna 0.0.1"), so the bundle can never disagree with it
+# The version the binary reports ("pikna 0.0.1"; a pre-release says "pikna 0.1.0-rc.1"), so the bundle can never
+# disagree with it. Apple documents the two version keys as plain integers, but nothing outside the App Store
+# checks that, and a pre-release's suffix is more useful in "Get Info" than a number that hides it.
 version=$("$bin" --version | head -n 1 | awk '{print $2}')
-if ! [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+if ! [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
   echo "cannot read a version from '$bin --version': '$version'" >&2
   exit 1
 fi
