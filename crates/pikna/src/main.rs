@@ -67,12 +67,16 @@ fn claim_instance(
         .map(|lock| instance::claim(lock, file, start))
 }
 
-/// 窗口系统的客户端库（键盘用的 libxkbcommon，X11 桌面还要 libxkbcommon-x11）是运行时才加载的，
-/// 缺了它们窗口系统的封装会 panic。原因照实说出来，再指明该装哪个包。
+/// 窗口系统的客户端库是运行时才加载的：键盘用的 libxkbcommon（X11 桌面还要 libxkbcommon-x11），
+/// 缺了它们窗口系统的封装会 panic；X11 自己的几个库（libX11 等）缺了，则是创建事件循环时返回错误
+/// （winit 的原话是“Failed to load one of xlib's shared libraries”）。原因照实说出来，再指明该装哪个包。
 fn missing_library_hint(why: &str) -> &'static str {
     if why.contains("libxkbcommon") {
         tr("\n\n缺少键盘库 libxkbcommon。Debian / Ubuntu 请安装 libxkbcommon0 与 libxkbcommon-x11-0\
          （X11 桌面要用后者），Fedora 与 Arch 请安装 libxkbcommon 与 libxkbcommon-x11。")
+    } else if why.contains("xlib's shared libraries") {
+        tr("\n\n缺少 X11 的库。Debian / Ubuntu 请安装 libx11-6、libx11-xcb1、libxcursor1、libxi6 与 libxrandr2，\
+         Fedora 与 RHEL 一族请安装 libX11、libX11-xcb、libXcursor、libXi 与 libXrandr，Arch 请安装 libx11、libxcursor、libxi 与 libxrandr。")
     } else {
         ""
     }
@@ -127,6 +131,11 @@ fn main() -> ExitCode {
         Ok(Ok(el)) => el,
         Ok(Err(e)) => {
             eprintln!("{}", tr_fmt!("pikna: 无法创建事件循环: {e}", e = e));
+            // 缺的是库的话，说出该装哪个包（没缺就没有这一行）
+            let hint = missing_library_hint(&e.to_string());
+            if !hint.is_empty() {
+                eprintln!("{}", hint.trim());
+            }
             return ExitCode::FAILURE;
         }
         Err(why) => {
@@ -220,9 +229,35 @@ mod tests {
     }
 
     #[test]
+    fn missing_x11_libraries_name_the_packages_to_install() {
+        // winit 在 X11 的库加载不上、又没有 Wayland 可退时，创建事件循环返回的错误（按它的 Display 文字）
+        for why in [
+            "Failed to load one of xlib's shared libraries",
+            "os error at /winit/src/lib.rs:1:1: Failed to load one of xlib's shared libraries",
+        ] {
+            let hint = missing_library_hint(why);
+            assert!(
+                hint.contains("libx11-6")
+                    && hint.contains("libXrandr")
+                    && hint.contains("libxrandr"),
+                "{why}"
+            );
+            assert!(
+                !hint.contains("libxkbcommon"),
+                "{why}：说的该是 X11，不是键盘库"
+            );
+        }
+    }
+
+    #[test]
     fn other_failures_get_no_hint() {
         assert_eq!(missing_library_hint("解码过程中程序内部出错：索引越界"), "");
         assert_eq!(missing_library_hint(""), "");
+        // 别的创建事件循环的失败（比如连不上 X 服务器）也不该被说成缺库
+        assert_eq!(
+            missing_library_hint("X11 connection error: cannot open display"),
+            ""
+        );
     }
 
     #[test]
@@ -242,6 +277,12 @@ mod tests {
                 missing_library_hint("Decode failed: index out of bounds"),
                 ""
             );
+            let hint = missing_library_hint("Failed to load one of xlib's shared libraries");
+            assert!(
+                hint.starts_with("\n\nThe X11 libraries are missing."),
+                "{hint}"
+            );
+            assert!(hint.contains("Fedora") && !has_cjk(hint), "{hint}");
         });
     }
 }

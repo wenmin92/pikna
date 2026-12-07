@@ -2490,6 +2490,7 @@ pikna 贴图	pikna pin
 像素不全：{}	Pixel data is incomplete: {}
 提前结束了	unexpected end of data
 \n\n缺少键盘库 libxkbcommon。Debian / Ubuntu 请安装 libxkbcommon0 与 libxkbcommon-x11-0（X11 桌面要用后者），Fedora 与 Arch 请安装 libxkbcommon 与 libxkbcommon-x11。	\n\nThe keyboard library libxkbcommon is missing. On Debian / Ubuntu, install libxkbcommon0 and libxkbcommon-x11-0 (the X11 desktop needs the latter); on Fedora and Arch, install libxkbcommon and libxkbcommon-x11.
+\n\n缺少 X11 的库。Debian / Ubuntu 请安装 libx11-6、libx11-xcb1、libxcursor1、libxi6 与 libxrandr2，Fedora 与 RHEL 一族请安装 libX11、libX11-xcb、libXcursor、libXi 与 libXrandr，Arch 请安装 libx11、libxcursor、libxi 与 libxrandr。	\n\nThe X11 libraries are missing. On Debian / Ubuntu, install libx11-6, libx11-xcb1, libxcursor1, libxi6 and libxrandr2; on Fedora and RHEL-family systems, install libX11, libX11-xcb, libXcursor, libXi and libXrandr; on Arch, install libx11, libxcursor, libxi and libxrandr.
 pikna: 无法创建事件循环: {e}	pikna: Cannot create the event loop: {e}
 无法连接窗口系统。\n\n{why}{hint}	Cannot connect to the window system.\n\n{why}{hint}
 pikna: 接不上访达交来的文件，“打开方式”与拖到 Dock 图标上会打不开：{why}	pikna: Cannot receive the files Finder hands over, so “Open With” and dropping files on the Dock icon will not open them: {why}
