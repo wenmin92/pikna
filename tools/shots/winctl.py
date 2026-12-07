@@ -139,10 +139,12 @@ def set_window_size(hwnd, width: int, height: int) -> None:
 
 
 def client_offset(hwnd) -> tuple[int, int]:
-    """客户区左上角相对窗口左上角的偏移（标题栏与边框的厚度）。窗口截图上量出来的坐标要减掉它才是点击用的客户区坐标。"""
-    left, top, _right, _bottom = rect_of(hwnd)
+    """客户区左上角相对窗口截图（grab_window，只含看得见的那部分）左上角的偏移（标题栏与可见边框的厚度）。
+    窗口截图上量出来的坐标要减掉它才是点击用的客户区坐标。要量的是看得见的部分，不是 GetWindowRect：
+    后者在 Windows 10 的有框窗口上还带着一圈透明的缩放边框（左右下各七八个像素），按它量会偏到这么多。"""
+    visible_left, visible_top, _vr, _vb = visible_rect(hwnd)
     client_left, client_top, _cr, _cb = client_rect_on_screen(hwnd)
-    return (client_left - left, client_top - top)
+    return (client_left - visible_left, client_top - visible_top)
 
 
 def force_foreground(hwnd) -> None:
