@@ -77,7 +77,7 @@ Pikna 还没有发布正式版本，所以暂时没有安装包。现在有两�
 | 系统 | 需要什么 |
 | --- | --- |
 | Windows | 什么都不用装。HEIC 要在微软商店装“HEIF 图像扩展”和“HEVC 视频扩展”；AVIF 要装“HEIF 图像扩展”和“AV1 视频扩展”。缺什么，打开失败的提示里会写明。 |
-| Linux | 键盘库 `libxkbcommon`（X11 桌面再加 `libxkbcommon-x11`，以及窗口用到的 `libx11-6`、`libx11-xcb1`、`libxcursor1`、`libxi6`、`libxrandr2`：桌面系统一般都带，最小化安装的系统可能没有，缺了会报 `Failed to load one of xlib's shared libraries`）；一款支持中文的字体，否则界面里的汉字是方块；HEIC 与 AVIF 需要 `libheif` 和 HEVC、AV1 的解码插件；剪贴板靠 `wl-copy`（Wayland）或 `xclip`（X11）；X11 上要让贴图半透明，还要有 `xprop`。 |
+| Linux | 键盘库 `libxkbcommon`（X11 桌面再加 `libxkbcommon-x11`，以及窗口用到的 `libx11-6`、`libx11-xcb1`、`libxcursor1`、`libxi6`、`libxrandr2`：桌面系统一般都带，最小化安装的系统可能没有，缺了会停在 `Failed to load one of xlib's shared libraries`，并说出该装哪几个包）；一款支持中文的字体，否则界面里的汉字是方块；HEIC 与 AVIF 需要 `libheif` 和 HEVC、AV1 的解码插件；剪贴板靠 `wl-copy`（Wayland）或 `xclip`（X11）；X11 上要让贴图半透明，还要有 `xprop`。 |
 | macOS | 不需要额外安装，HEIC 与 AVIF 由系统的 ImageIO 解码。 |
 
 在 Debian 或 Ubuntu 上：

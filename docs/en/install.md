@@ -77,7 +77,7 @@ If you want a smaller build, you can leave out the formats you do not need at bu
 | System | What you need |
 | --- | --- |
 | Windows | Nothing to install. For HEIC, install “HEIF Image Extensions” and “HEVC Video Extensions” from the Microsoft Store; for AVIF, install “HEIF Image Extensions” and “AV1 Video Extension”. If something is missing, the error message shown when opening fails says which one. |
-| Linux | The keyboard library `libxkbcommon` (plus `libxkbcommon-x11` on X11 desktops, and the window libraries `libx11-6`, `libx11-xcb1`, `libxcursor1`, `libxi6` and `libxrandr2`: desktop systems usually have them, minimal installs may not, and without them it reports `Failed to load one of xlib's shared libraries`); a font that covers Chinese, otherwise Chinese characters in file names and in the Chinese interface show up as boxes; for HEIC and AVIF, `libheif` and the HEVC and AV1 decoder plug-ins; for the clipboard, `wl-copy` (Wayland) or `xclip` (X11); to make pinned images translucent on X11, `xprop` as well. |
+| Linux | The keyboard library `libxkbcommon` (plus `libxkbcommon-x11` on X11 desktops, and the window libraries `libx11-6`, `libx11-xcb1`, `libxcursor1`, `libxi6` and `libxrandr2`: desktop systems usually have them, minimal installs may not, and without them it stops with `Failed to load one of xlib's shared libraries` and says which packages to install); a font that covers Chinese, otherwise Chinese characters in file names and in the Chinese interface show up as boxes; for HEIC and AVIF, `libheif` and the HEVC and AV1 decoder plug-ins; for the clipboard, `wl-copy` (Wayland) or `xclip` (X11); to make pinned images translucent on X11, `xprop` as well. |
 | macOS | Nothing extra. HEIC and AVIF are decoded by the system’s ImageIO. |
 
 On Debian or Ubuntu:
@@ -140,4 +140,4 @@ The first command prints the version number. The second opens a picture; the fir
 2. Delete the executable (on Windows `pikna.exe` and `pikna.com`; on macOS, drag `Pikna.app` to the Trash, and delete the link if you made one).
 3. To clear the settings as well, delete the configuration folder: `%APPDATA%\pikna\` on Windows, `~/Library/Application Support/pikna/` on macOS, `~/.config/pikna/` on Linux.
 
-<!-- translated-from: c0b690d92cad -->
+<!-- translated-from: 1f8112ad5307 -->
