@@ -31,7 +31,7 @@ VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z][0-9A-Za-z.-]*)?$")
 
 # 包的文件名里“系统”那一段对应的说法（Release 说明里的下载表用）
 PLATFORMS = [
-    ("windows-x86_64.zip", "Windows, 64-bit", "`pikna.exe`, `pikna.com` (for terminals), `LICENSE`, `THIRD-PARTY-NOTICES.txt`"),
+    ("windows-x86_64.zip", "Windows, 64-bit", "`pikna.exe`, `pikna.com` (for terminals), `README.txt`, `LICENSE`, `THIRD-PARTY-NOTICES.txt`"),
     ("linux-x86_64.tar.gz", "Linux, x86_64 (glibc 2.28 or newer)", "`pikna`, `LICENSE`, `THIRD-PARTY-NOTICES.txt`"),
     ("linux-aarch64.tar.gz", "Linux, ARM64 (glibc 2.28 or newer)", "`pikna`, `LICENSE`, `THIRD-PARTY-NOTICES.txt`"),
     ("macos-aarch64.zip", "macOS, Apple silicon", "`Pikna.app`"),
@@ -343,6 +343,7 @@ def selftest() -> int:
     ]
     text = release_notes("o/r", "v0.1.0", "0.1.0", SAMPLE_CHANGELOG, names)
     check("### Downloads" in text and "| Windows, 64-bit | `pikna-0.1.0-windows-x86_64.zip` |" in text, "说明里有下载表")
+    check("`README.txt`" in text.split("| Windows, 64-bit |", 1)[1].splitlines()[0], "Windows zip 的内容清单里有 README.txt")
     check("`notes-extra.txt`" in text and "`SHA256SUMS` |" not in text, "不认识的文件也列出，校验和文件不列在表里")
     check("Pre-release" not in text, "正式版没有预发布的提示")
     check("blob/v0.1.0/docs/en/install.md" in text, "指向这个标签的安装指南")

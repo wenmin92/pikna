@@ -147,13 +147,13 @@ jobs:
       - name: No builder paths in the binaries
         run: python tools/release.py leaks target/release/pikna.exe target/release/pikna-com.exe
 
-      # 包的布局（Issue #16）：zip 的根目录放 pikna.exe、pikna.com、LICENSE、THIRD-PARTY-NOTICES.txt
+      # 包的布局（Issue #16）：zip 的根目录放 pikna.exe、pikna.com、README.txt、LICENSE、THIRD-PARTY-NOTICES.txt
       - name: Package
         shell: pwsh
         run: |
           $name = "pikna-$env:VERSION-windows-x86_64"
           New-Item -ItemType Directory -Force stage, dist | Out-Null
-          Copy-Item target/release/pikna.exe, LICENSE, target/THIRD-PARTY-NOTICES.txt stage/
+          Copy-Item target/release/pikna.exe, LICENSE, target/THIRD-PARTY-NOTICES.txt, packaging/windows/README.txt stage/
           # 终端里的入口，与 pikna.exe 放在同一层：PATHEXT 里 .COM 排在 .EXE 前面，敲 pikna 先找到它
           Copy-Item target/release/pikna-com.exe stage/pikna.com
           Compress-Archive -Path stage/* -DestinationPath "dist/$name.zip"
@@ -166,7 +166,7 @@ jobs:
           $dir = Join-Path $env:RUNNER_TEMP 'unpacked'
           Expand-Archive "dist/pikna-$env:VERSION-windows-x86_64.zip" $dir
           $names = (Get-ChildItem $dir -Recurse -File | ForEach-Object { $_.FullName.Substring($dir.Length + 1) } | Sort-Object) -join ' '
-          if ($names -ne 'LICENSE pikna.com pikna.exe THIRD-PARTY-NOTICES.txt') { throw "zip 里的文件不对：$names" }
+          if ($names -ne 'LICENSE pikna.com pikna.exe README.txt THIRD-PARTY-NOTICES.txt') { throw "zip 里的文件不对：$names" }
           $reported = (& "$dir\pikna.com" --version | Select-Object -First 1)
           Write-Output "pikna.com --version: $reported"
           if (-not $reported.StartsWith("pikna $env:VERSION")) { throw "报的版本不是 $env:VERSION" }
