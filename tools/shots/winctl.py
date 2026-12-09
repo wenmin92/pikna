@@ -15,7 +15,6 @@ from PIL import Image
 user32 = ctypes.windll.user32
 kernel32 = ctypes.windll.kernel32
 gdi32 = ctypes.windll.gdi32
-imm32 = ctypes.windll.imm32
 dwmapi = ctypes.windll.dwmapi
 
 user32.SetProcessDPIAware()
@@ -36,8 +35,6 @@ user32.ShowWindow.argtypes = [wt.HWND, ctypes.c_int]
 user32.AttachThreadInput.argtypes = [wt.DWORD, wt.DWORD, wt.BOOL]
 user32.PostMessageW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
 user32.SendMessageW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
-imm32.ImmGetDefaultIMEWnd.argtypes = [wt.HWND]
-imm32.ImmGetDefaultIMEWnd.restype = wt.HWND
 dwmapi.DwmGetWindowAttribute.argtypes = [wt.HWND, wt.DWORD, ctypes.c_void_p, wt.DWORD]
 user32.SetWindowPos.argtypes = [wt.HWND, wt.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.UINT]
 user32.PrintWindow.argtypes = [wt.HWND, wt.HDC, wt.UINT]
@@ -195,6 +192,8 @@ class _Input(ctypes.Structure):
 
 
 user32.SendInput.argtypes = [wt.UINT, ctypes.POINTER(_Input), ctypes.c_int]
+user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+user32.GetAsyncKeyState.restype = wt.SHORT
 
 VK = {"ctrl": 0x11, "shift": 0x10, "alt": 0x12, "esc": 0x1B, "enter": 0x0D, "tab": 0x09, "space": 0x20, "backspace": 0x08,
       "delete": 0x2E, "left": 0x25, "up": 0x26, "right": 0x27, "down": 0x28, "home": 0x24, "end": 0x23,
@@ -206,6 +205,18 @@ for c in range(ord("a"), ord("z") + 1):
 for c in range(ord("0"), ord("9") + 1):
     VK[chr(c)] = c
 EXTENDED = {0x25, 0x26, 0x27, 0x28, 0x24, 0x23, 0x21, 0x22, 0x2E}  # 方向键、Home/End、翻页、Delete 带 E0 前缀
+MODIFIERS = {VK[n] for n in ("ctrl", "shift", "alt")}
+
+
+# 键盘输入的做法（2026-12-09 定）：普通键与文字用 PostMessage 直接发进窗口的消息队列，修饰键（Ctrl、Shift、Alt）
+# 用 SendInput 真的按住、拿 GetAsyncKeyState 核对、没按住就重试。为什么弄得这么麻烦：
+#   - SendInput 的注入输入走的是系统的输入链，碰上装了许多键盘钩子的机器（KVM、快捷启动器之类）会丢：
+#     实测这台 Windows 11 上六个键丢了一个，Ctrl 干脆按不下去；
+#   - 改成全用 PostMessage 又不行：winit 的修饰键状态是读真实键盘的（GetAsyncKeyState），
+#     post 进去的 Ctrl 不算数，组合键全都认不出来；
+#   - 所以普通键 post（钩子管不着、窗口在后台也收得到、输入法也插不上手），
+#     修饰键只好仍走注入，但按住之后核对真实状态、不行再来，把“丢了”变成“多试几次”。
+# 副作用：注入的修饰键按住的那一小会儿（零点几秒）里，用户敲的键也会带上它，所以组合键之前仍要等用户停手。
 
 
 _own_tick = 0  # 脚本最后一次发键盘输入的时刻（GetTickCount）；idle_seconds 靠它分清是谁在动键盘
@@ -222,22 +233,75 @@ def _send_key(vk: int, up: bool) -> None:
     _own_tick = kernel32.GetTickCount()
 
 
-def ime_off(hwnd) -> None:
-    """把窗口的输入法切到英文。中文输入法开着的话，打 rot 会变成拼音的预编辑文字（ro't），进不了输入框。"""
-    ime = imm32.ImmGetDefaultIMEWnd(hwnd)
-    if ime:
-        user32.SendMessageW(ime, 0x0283, 0x0006, 0)  # WM_IME_CONTROL，IMC_SETOPENSTATUS：关
+def _mod_down(vk: int) -> bool:
+    return (user32.GetAsyncKeyState(vk) & 0x8000) != 0
 
 
-def press(*names: str, gap: float = 0.04) -> None:
-    """依次按下各个键（前面的是修饰键），再按相反的次序松开。"""
-    codes = [VK[n] for n in names]
-    for code in codes:
-        _send_key(code, False)
+def hold_modifier(vk: int, down: bool) -> bool:
+    """用 SendInput 按住（或松开）一个修饰键，拿真实键盘状态核对，没生效就再试；试了几次都不行才认输。"""
+    for _ in range(8):
+        _send_key(vk, not down)
+        time.sleep(0.07)
+        if _mod_down(vk) == down:
+            return True
+    return False
+
+
+def post_key(hwnd: int, vk: int, up: bool) -> None:
+    """把一个键的按下或松开直接发进窗口的消息队列（不经过系统的输入链）。"""
+    scan = user32.MapVirtualKeyW(vk, 0)
+    lparam = 1 | (scan << 16)
+    if vk in EXTENDED:
+        lparam |= 1 << 24
+    if up:
+        lparam |= 0x3 << 30  # 键之前就是按着的 + 这是一次松开
+    user32.PostMessageW(hwnd, 0x0101 if up else 0x0100, vk, lparam)  # WM_KEYUP / WM_KEYDOWN
+
+
+def post_char(hwnd: int, ch: str) -> None:
+    """发一个文字字符（WM_CHAR）：输入框里的文字走的是这条路，不是按键。"""
+    user32.PostMessageW(hwnd, 0x0102, ord(ch), 0)
+
+
+def press_posted(hwnd: int, *names: str, gap: float = 0.05) -> None:
+    """按一组键（前面的是修饰键）：修饰键真的按住，其余的键 post 给窗口。"""
+    mods = [VK[n] for n in names if VK[n] in MODIFIERS]
+    keys = [VK[n] for n in names if VK[n] not in MODIFIERS]
+    held = []
+    try:
+        for mod in mods:
+            if not hold_modifier(mod, True):
+                raise OSError(f"修饰键 {mod:#x} 按不住")
+            held.append(mod)
+            time.sleep(gap)
+        for vk in keys:
+            post_key(hwnd, vk, False)
+            time.sleep(gap)
         time.sleep(gap)
-    time.sleep(gap)
-    for code in reversed(codes):
-        _send_key(code, True)
+        for vk in reversed(keys):
+            post_key(hwnd, vk, True)
+            time.sleep(gap)
+    finally:
+        for mod in reversed(held):
+            hold_modifier(mod, False)
+            time.sleep(gap)
+
+
+def type_posted(hwnd: int, text: str, gap: float = 0.05) -> None:
+    """输入一串文字（只支持小写字母、数字与几个符号）：照真实打字的样子，每个字符按键按下、字符、按键松开。"""
+    names = {" ": "space", ".": "period", "-": "minus", ",": "comma"}
+    for ch in text:
+        if ch in names:
+            vk = VK[names[ch]]
+        elif ch in VK:
+            vk = VK[ch]
+        else:
+            raise ValueError(f"不知道“{ch}”怎么打")
+        post_key(hwnd, vk, False)
+        time.sleep(gap)
+        post_char(hwnd, ch)
+        time.sleep(gap)
+        post_key(hwnd, vk, True)
         time.sleep(gap)
 
 

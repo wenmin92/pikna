@@ -12,8 +12,9 @@
 
 做法：样图由 samples.py 画好，放在输出目录里（不含任何私人内容）；每一屏都用全新的配置目录（环境变量
 PIKNA_CONFIG_DIR）与指定的语言（PIKNA_LANG）启动一个新进程，所以不碰真实的配置，也不会和已经开着的 pikna 搅在一起；
-只截自己启动的那个进程的窗口，截完把它关掉。按键用 SendInput（要真的改键盘状态，Ctrl 之类的组合键才认），
-所以每次按键之前先等用户停手几秒，再把窗口提到前台；扫屏的时候请别碰键盘鼠标。
+只截自己启动的那个进程的窗口，截完把它关掉。普通按键与文字直接 post 进窗口的消息队列（钩子、输入法、焦点都影响不到），
+只有组合键里的修饰键（Ctrl、Shift、Alt）用 SendInput 真的按住——winit 的修饰键状态读的是真实键盘——
+所以按下之前先等用户停手几秒，再把窗口提到前台；扫屏的时候请别碰键盘鼠标。
 
 输出在 target/shots/（可用 --out 改）：<语言>/<屏>.png；文档用的那几张另存成 JPEG。
 依赖：pip install -r tools/shots/requirements.txt（只有 Pillow）；--exe 要指向刚编译的新程序，别用旧的。
@@ -120,17 +121,16 @@ class Session:
             time.sleep(0.3)
 
     def press(self, *names: str, to: int | None = None, wait: float = 0.9, foreground: bool = True) -> None:
-        self._ready(to or self.main, foreground)
-        W.press(*names)
+        hwnd = to or self.main
+        self._ready(hwnd, foreground)  # 组合键里修饰键是真的按住的，得等用户停手；提前台是让窗口看起来像激活的
+        W.press_posted(hwnd, *names)
         time.sleep(wait)
         self.check("+".join(names))
 
     def type(self, text: str, to: int | None = None) -> None:
-        names = {" ": "space", ".": "period", "-": "minus", ",": "comma"}
-        self._ready(to or self.main)
-        W.ime_off(to or self.main)  # 中文输入法开着，字母会进拼音的预编辑，不进输入框
-        for ch in text:
-            W.press(names.get(ch, ch))
+        hwnd = to or self.main
+        self._ready(hwnd)
+        W.type_posted(hwnd, text)  # 字符直接 post 进队列，中文输入法插不上手
         time.sleep(0.8)
         self.check(f"输入“{text}”")
 
