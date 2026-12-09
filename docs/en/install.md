@@ -1,9 +1,10 @@
 # Installation
 
-Pikna has no stable release yet, so there are no installers for now. You have two options: [download a build from CI](#download-a-build-from-ci), or [build it yourself](#build-it-yourself).
+Pikna has no stable release yet. The current pre-release is published on GitHub Releases; there is no installer. You can [download the pre-release](#download-a-pre-release) or [build it yourself](#build-it-yourself). For the newest development build, [download a build from CI](#download-a-build-from-ci).
 
-- [Download a build from CI](#download-a-build-from-ci)
+- [Download a pre-release](#download-a-pre-release)
     - [Opening it the first time on macOS](#opening-it-the-first-time-on-macos)
+- [Download a build from CI](#download-a-build-from-ci)
 - [Build it yourself](#build-it-yourself)
 - [System requirements](#system-requirements)
 - [What text recognition (OCR) needs](#what-text-recognition-ocr-needs)
@@ -12,9 +13,35 @@ Pikna has no stable release yet, so there are no installers for now. You have tw
 - [Check that it works](#check-that-it-works)
 - [Uninstall](#uninstall)
 
+## Download a pre-release
+
+1. Open the repository’s [Releases page](https://github.com/wenmin92/pikna/releases) and download the file that matches your system:
+
+   | System | File | What is inside |
+   | --- | --- | --- |
+   | Windows, 64-bit | `pikna-0.1.0-rc.1-windows-x86_64.zip` | `pikna.exe`, `pikna.com`, `README.txt`, `LICENSE`, `THIRD-PARTY-NOTICES.txt` |
+   | Linux, 64-bit (x86_64) | `pikna-0.1.0-rc.1-linux-x86_64.tar.gz` | `pikna`, `LICENSE`, `THIRD-PARTY-NOTICES.txt` |
+   | Linux ARM64 | `pikna-0.1.0-rc.1-linux-aarch64.tar.gz` | `pikna`, `LICENSE`, `THIRD-PARTY-NOTICES.txt` |
+   | macOS (Apple silicon) | `pikna-0.1.0-rc.1-macos-aarch64.zip` | the app bundle `Pikna.app` |
+
+2. Unpack it into a folder you will keep. The Windows zip has the files at its root; each Linux archive has one folder inside; the macOS zip contains the app bundle `Pikna.app`.
+3. To check the download, download `SHA256SUMS` too and compare the checksum of your file with `Get-FileHash <file>` (Windows PowerShell), `sha256sum <file>` (Linux) or `shasum -a 256 <file>` (macOS).
+
+Notes:
+
+- **macOS**: there is a build for Apple silicon (M-series) only, not for Intel Macs. On an Intel Mac, please [build it yourself](#build-it-yourself).
+- **Linux**: the builds are made for glibc 2.28 (they are built with zig, which pins the glibc symbol versions the binary asks for at 2.28, and the pipeline has a check for it), so any system whose glibc is 2.28 or newer meets the requirement: Debian 10, Ubuntu 18.10, RHEL 8 and everything newer. Older systems (Ubuntu 18.04, Debian 9, CentOS 7) stop at startup with something like ``version `GLIBC_2.28' not found``; please [build it yourself](#build-it-yourself) there. `ldd --version` shows the glibc version of your system. **Verified**: the x86_64 CI build passed the smoke tests, window and pin included (the window opened on Xvfb), in minimal root file systems (set up with `chroot`) of Debian 10 and Rocky Linux 8 (both glibc 2.28), Debian 12 and Ubuntu 20.04; on Ubuntu 22.04 only the command-line part was run, and on 24.04 it was only confirmed to start. **Not verified**: a real machine that old (inside the `chroot` the kernel is WSL’s, not the distribution’s own), the ARM64 build on glibc 2.28 (the ARM64 CI machine runs a recent system), and a real desktop (Wayland, GNOME, KDE).
+- The builds are not code-signed. On Windows, SmartScreen may show “Windows protected your PC” the first time you run it: click “More info”, then “Run anyway”. For macOS, see the next section.
+
+### Opening it the first time on macOS
+
+1. Double-click `pikna-0.1.0-rc.1-macos-aarch64.zip` to get `Pikna.app`, and drag it into the “Applications” folder.
+2. Double-click it to open. The build has no Apple developer certificate and has not been notarized; it only carries an ad-hoc signature (which lets the system verify that the bundle has not been altered, but does not say who the developer is). So the system blocks it because it cannot verify the developer. Follow [Apple’s instructions](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unidentified-developer-mh40616/mac): go to “System Settings → Privacy & Security”, scroll to the “Security” section, click “Open Anyway”, and enter your login password. That button is only there for about an hour after the app has just been blocked, and you only need to do this once. Apple warns that bypassing the security settings is the most common way a Mac gets infected, so only do it for a build whose origin you are sure about (for example one you downloaded from this repository’s Releases page yourself, or built yourself).
+3. If the Settings page is too much trouble, you can instead remove the quarantine flag that the system put on the downloaded file, in a terminal: `xattr -dr com.apple.quarantine /Applications/Pikna.app`. This has not been tried on a real Mac.
+
 ## Download a build from CI
 
-Every push is built by CI, and the builds are kept for **one day only** (see the notes below).
+Every push is built by CI. These are development builds, not releases, and they are kept for **one day only** (see the notes below).
 
 1. Open the repository’s [Actions page](https://github.com/wenmin92/pikna/actions/workflows/ci.yml) and click the latest successful run (green check mark).
 2. Scroll to **Artifacts** at the bottom of the page and download the archive that matches your system:
@@ -32,15 +59,7 @@ Notes:
 
 - Downloading artifacts requires a GitHub login; if you have no account, please [build it yourself](#build-it-yourself).
 - Artifacts are kept for **one day only**, because a free GitHub account has only 500 MB of storage and storing every build would fill it quickly. Once they expire, the run page no longer has an Artifacts section: click “Run workflow” on the Actions page to start a new run (the Linux ARM64 build takes more than twenty minutes), or [build it yourself](#build-it-yourself).
-- **macOS**: there is a build for Apple silicon (M-series) only, not for Intel Macs. On an Intel Mac, please [build it yourself](#build-it-yourself).
-- **Linux**: the builds are made for glibc 2.28 (CI builds them with zig, which pins the glibc symbol versions the binary asks for at 2.28, and the pipeline has a check for it), so any system whose glibc is 2.28 or newer meets the requirement: Debian 10, Ubuntu 18.10, RHEL 8 and everything newer. Older systems (Ubuntu 18.04, Debian 9, CentOS 7) stop at startup with something like ``version `GLIBC_2.28' not found``; please [build it yourself](#build-it-yourself) there. `ldd --version` shows the glibc version of your system. **Verified**: the x86_64 CI build passed the smoke tests, window and pin included (the window opened on Xvfb), in minimal root file systems (set up with `chroot`) of Debian 10 and Rocky Linux 8 (both glibc 2.28), Debian 12 and Ubuntu 20.04; on Ubuntu 22.04 only the command-line part was run, and on 24.04 it was only confirmed to start. **Not verified**: a real machine that old (inside the `chroot` the kernel is WSL’s, not the distribution’s own), the ARM64 build on glibc 2.28 (the ARM64 CI machine runs a recent system), and a real desktop (Wayland, GNOME, KDE).
-- The builds are not code-signed. On Windows, SmartScreen may show “Windows protected your PC” the first time you run it: click “More info”, then “Run anyway”. For macOS, see the next section.
-
-### Opening it the first time on macOS
-
-1. Double-click `Pikna-macos-aarch64.zip` to get `Pikna.app`, and drag it into the “Applications” folder.
-2. Double-click it to open. The build has no Apple developer certificate and has not been notarized; it only carries an ad-hoc signature (which lets the system verify that the bundle has not been altered, but does not say who the developer is). So the system blocks it because it cannot verify the developer. Follow [Apple’s instructions](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unidentified-developer-mh40616/mac): go to “System Settings → Privacy & Security”, scroll to the “Security” section, click “Open Anyway”, and enter your login password. That button is only there for about an hour after the app has just been blocked, and you only need to do this once. Apple warns that bypassing the security settings is the most common way a Mac gets infected, so only do it for a build whose origin you are sure about (for example one you downloaded from this repository’s CI yourself, or built yourself).
-3. If the Settings page is too much trouble, you can instead remove the quarantine flag that the system put on the downloaded file, in a terminal: `xattr -dr com.apple.quarantine /Applications/Pikna.app`. This has not been tried on a real Mac.
+- The system-specific notes and the first-run warnings are the same as for the release builds; see [Download a pre-release](#download-a-pre-release).
 
 ## Build it yourself
 
@@ -140,4 +159,4 @@ The first command prints the version number. The second opens a picture; the fir
 2. Delete the executable (on Windows `pikna.exe` and `pikna.com`; on macOS, drag `Pikna.app` to the Trash, and delete the link if you made one).
 3. To clear the settings as well, delete the configuration folder: `%APPDATA%\pikna\` on Windows, `~/Library/Application Support/pikna/` on macOS, `~/.config/pikna/` on Linux.
 
-<!-- translated-from: 1f8112ad5307 -->
+<!-- translated-from: f1b952c3d3b0 -->

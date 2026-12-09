@@ -17,7 +17,7 @@ default-members = ["crates/pikna"]
 hayro-jpeg2000 = { path = "vendor/hayro-jpeg2000" }
 
 [workspace.package]
-version = "0.0.1"
+version = "0.1.0-rc.1"
 edition = "2021"
 rust-version = "1.92"
 # 自己写的部分用 MPL-2.0（见根目录 LICENSE）；vendor/ 下是第三方代码，各带各的许可证。

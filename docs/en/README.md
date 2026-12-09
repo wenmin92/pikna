@@ -2,7 +2,7 @@
 
 Pikna is a small, fast image viewer that stays out of your way. It converts image formats too. It is written in Rust and looks and feels the same on Windows, Linux and macOS. This is its documentation.
 
-The version is 0.0.1. Pikna is still in development and no stable release has been published yet. The documentation describes the latest code in the repository. Where a feature has not been verified on a real device, the text says so plainly.
+The version is 0.1.0-rc.1, a pre-release. Pikna is still in development and no stable release has been published yet. The documentation describes the latest code in the repository. Where a feature has not been verified on a real device, the text says so plainly.
 
 ## Where to start
 
@@ -59,4 +59,4 @@ The [usage reference](usage.md) is for looking things up, and it is the most det
 
 The documentation was first written in Chinese, and every page has an English version in this folder. If something in the English version reads wrong or awkward, you are welcome to fix it directly or to open an issue. Pikna’s own interface is available in both English and Chinese, so you can follow this documentation with the English interface. The setting `ui.language` and the environment variable `PIKNA_LANG` choose the language (see [How to… → Change the interface language](howto.md#change-the-interface-language)).
 
-<!-- translated-from: 6965750013bf -->
+<!-- translated-from: c6173572b1ae -->

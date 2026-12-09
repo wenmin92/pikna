@@ -23,7 +23,7 @@ Pikna is a small project maintained in spare time, so this is a best-effort comm
 
 ## Supported versions
 
-Pikna has not had a stable release yet (the current version is 0.0.1). Fixes go to the `main` branch; once there are releases, they go to the latest release.
+Pikna has not had a stable release yet (the current version is the pre-release 0.1.0-rc.1). Fixes go to the `main` branch; once there are stable releases, they go to the latest release.
 
 ## Scope
 
@@ -47,6 +47,6 @@ Pikna 常常打开来路不明的文件，所以：用一份特制的文件让�
 
 这是一个业余时间维护的小项目，下面是尽力而为，不是服务承诺，也没有漏洞赏金：力争 7 天内回复，修的过程中告诉你进展，修复公布时写上你的名字，你不愿意就不写。
 
-现在还没有正式版本（当前是 0.0.1），修复进 `main` 分支；有了正式版本之后，进最新的那一版。
+现在还没有正式版本（当前是预发布版 0.1.0-rc.1），修复进 `main` 分支；有了正式版本之后，进最新的那一版。
 
 范围：Pikna 自己，包括随它发布的 `vendor/` 里的第三方代码（从本仓库构建的）。不在范围内的：需要攻击者已经控制了你的账号或电脑才能成立的问题；操作系统、Pikna 运行时才加载的系统库、或你自己另装的外部工具（比如 tesseract）里的漏洞，请报给它们各自的项目。

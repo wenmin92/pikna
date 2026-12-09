@@ -1,9 +1,10 @@
 # 安装指南
 
-Pikna 还没有发布正式版本，所以暂时没有安装包。现在有两条路：[从 CI 的构建产物下载](#从-ci-的构建产物下载)，或者[自己编译](#自己编译)。
+Pikna 还没有发布正式版本。当前的预发布版在 GitHub Releases 上，没有安装包。可以[下载预发布版](#下载预发布版)，或者[自己编译](#自己编译)。想要最新的开发构建，[从 CI 的构建产物下载](#从-ci-的构建产物下载)。
 
-- [从 CI 的构建产物下载](#从-ci-的构建产物下载)
+- [下载预发布版](#下载预发布版)
     - [macOS 上第一次打开](#macos-上第一次打开)
+- [从 CI 的构建产物下载](#从-ci-的构建产物下载)
 - [自己编译](#自己编译)
 - [系统依赖](#系统依赖)
 - [文字识别（OCR）需要的东西](#文字识别ocr需要的东西)
@@ -12,9 +13,35 @@ Pikna 还没有发布正式版本，所以暂时没有安装包。现在有两�
 - [确认装好了](#确认装好了)
 - [卸载](#卸载)
 
+## 下载预发布版
+
+1. 打开仓库的 [Releases 页面](https://github.com/wenmin92/pikna/releases)，下载和你的系统对应的文件：
+
+   | 系统 | 文件 | 里面有什么 |
+   | --- | --- | --- |
+   | Windows 64 位 | `pikna-0.1.0-rc.1-windows-x86_64.zip` | `pikna.exe`、`pikna.com`、`README.txt`、`LICENSE`、`THIRD-PARTY-NOTICES.txt` |
+   | Linux 64 位（x86_64） | `pikna-0.1.0-rc.1-linux-x86_64.tar.gz` | `pikna`、`LICENSE`、`THIRD-PARTY-NOTICES.txt` |
+   | Linux ARM64 | `pikna-0.1.0-rc.1-linux-aarch64.tar.gz` | `pikna`、`LICENSE`、`THIRD-PARTY-NOTICES.txt` |
+   | macOS（Apple 芯片） | `pikna-0.1.0-rc.1-macos-aarch64.zip` | 应用包 `Pikna.app` |
+
+2. 解压到一个固定的文件夹。Windows 的 zip 根目录就是这些文件；Linux 的 tar.gz 里面是一个以包名命名的目录；macOS 的 zip 里面是应用包 `Pikna.app`。
+3. 想核对下载有没有坏，把 `SHA256SUMS` 也下载下来，用 `Get-FileHash <文件>`（Windows PowerShell）、`sha256sum <文件>`（Linux）或 `shasum -a 256 <文件>`（macOS）算出你那份文件的校验和，对照里面的那一行。
+
+说明：
+
+- **macOS** 只有 Apple 芯片（M 系列）的一份，没有 Intel Mac 的；Intel Mac 请[自己编译](#自己编译)。
+- **Linux** 的成品照 glibc 2.28 编（用 zig 把成品要求的 glibc 符号版本钉在 2.28，流水线里有检查），系统的 glibc 不低于 2.28 就满足要求：Debian 10、Ubuntu 18.10、RHEL 8 及更新的都是；更老的（Ubuntu 18.04、Debian 9、CentOS 7）启动时会报 ``version `GLIBC_2.28' not found`` 之类，请[自己编译](#自己编译)。`ldd --version` 能看到系统的 glibc 版本。**验证到的**：x86_64 的 CI 成品在 Debian 10 与 Rocky Linux 8（glibc 都是 2.28）、Debian 12、Ubuntu 20.04 的最小根文件系统里（用 `chroot`）跑过冒烟测试，含窗口与贴图（窗口开在 Xvfb 上），全部通过；Ubuntu 22.04 上只跑了命令行的部分，24.04 上只确认了能启动。**没有验证过**的：真的那么老的机器（`chroot` 里用的是 WSL 的内核，不是那个发行版自己的）、ARM64 的成品在 2.28 上（ARM64 的 CI 机器是新系统），以及真实的桌面（Wayland、GNOME、KDE）。
+- 成品没有代码签名。Windows 上第一次运行时，SmartScreen 可能提示“Windows 已保护你的电脑”，点“更多信息”，再点“仍要运行”；macOS 的办法见下一节。
+
+### macOS 上第一次打开
+
+1. 双击 `pikna-0.1.0-rc.1-macos-aarch64.zip` 解出 `Pikna.app`，拖进“应用程序”文件夹。
+2. 双击打开。成品没有 Apple 的开发者证书、没有经过公证，只做了临时签名（让系统认得出这个包没被改过，不代表开发者是谁），系统会因为无法验证开发者而拦下它。照 [Apple 的说明](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unidentified-developer-mh40616/mac)：到“系统设置 → 隐私与安全性”，拉到“安全性”一栏，点“仍要打开”，再输入登录密码。这个按钮只在刚被拦下之后的一小时左右里有；只需要做一次。Apple 提醒，绕过安全设置是 Mac 感染恶意软件最常见的途径，所以只对确认来路的包这么做（比如你自己从这个仓库的 Releases 页下载的，或自己编译的）。
+3. 嫌设置页麻烦的话，也可以在终端里摘掉下载时系统给文件打的隔离标记：`xattr -dr com.apple.quarantine /Applications/Pikna.app`。这条没有在真实的 Mac 上试过。
+
 ## 从 CI 的构建产物下载
 
-每次推送，CI 都会构建并保存成品，**只保留 1 天**（见下面的说明）。
+每次推送，CI 都会构建并保存成品。它们是开发中的构建，不是发布版，**只保留 1 天**（见下面的说明）。
 
 1. 打开仓库的 [Actions 页面](https://github.com/wenmin92/pikna/actions/workflows/ci.yml)，点进最近一次成功（绿色对勾）的运行。
 2. 拉到页面最下面的 **Artifacts**，下载和你的系统对应的压缩包：
@@ -32,15 +59,7 @@ Pikna 还没有发布正式版本，所以暂时没有安装包。现在有两�
 
 - 下载产物要先登录 GitHub；没有账号的话，请[自己编译](#自己编译)。
 - 产物只保留 **1 天**（GitHub 免费账号的存储额度只有 500 MB，每次构建都存会很快占满）。过期之后运行页面下面就没有 Artifacts 了：在 Actions 页面点 “Run workflow” 现跑一次（Linux ARM64 那份要二十几分钟），或者[自己编译](#自己编译)。
-- **macOS** 只有 Apple 芯片（M 系列）的一份，没有 Intel Mac 的；Intel Mac 请[自己编译](#自己编译)。
-- **Linux** 的成品照 glibc 2.28 编（CI 用 zig 把成品要求的 glibc 符号版本钉在 2.28，流水线里有检查），系统的 glibc 不低于 2.28 就满足要求：Debian 10、Ubuntu 18.10、RHEL 8 及更新的都是；更老的（Ubuntu 18.04、Debian 9、CentOS 7）启动时会报 ``version `GLIBC_2.28' not found`` 之类，请[自己编译](#自己编译)。`ldd --version` 能看到系统的 glibc 版本。**验证到的**：x86_64 的 CI 成品在 Debian 10 与 Rocky Linux 8（glibc 都是 2.28）、Debian 12、Ubuntu 20.04 的最小根文件系统里（用 `chroot`）跑过冒烟测试，含窗口与贴图（窗口开在 Xvfb 上），全部通过；Ubuntu 22.04 上只跑了命令行的部分，24.04 上只确认了能启动。**没有验证过**的：真的那么老的机器（`chroot` 里用的是 WSL 的内核，不是那个发行版自己的）、ARM64 的成品在 2.28 上（ARM64 的 CI 机器是新系统），以及真实的桌面（Wayland、GNOME、KDE）。
-- 成品没有代码签名。Windows 上第一次运行时，SmartScreen 可能提示“Windows 已保护你的电脑”，点“更多信息”，再点“仍要运行”；macOS 的办法见下一节。
-
-### macOS 上第一次打开
-
-1. 双击 `Pikna-macos-aarch64.zip` 解出 `Pikna.app`，拖进“应用程序”文件夹。
-2. 双击打开。成品没有 Apple 的开发者证书、没有经过公证，只做了临时签名（让系统认得出这个包没被改过，不代表开发者是谁），系统会因为无法验证开发者而拦下它。照 [Apple 的说明](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unidentified-developer-mh40616/mac)：到“系统设置 → 隐私与安全性”，拉到“安全性”一栏，点“仍要打开”，再输入登录密码。这个按钮只在刚被拦下之后的一小时左右里有；只需要做一次。Apple 提醒，绕过安全设置是 Mac 感染恶意软件最常见的途径，所以只对确认来路的包这么做（比如你自己从这个仓库的 CI 下载的，或自己编译的）。
-3. 嫌设置页麻烦的话，也可以在终端里摘掉下载时系统给文件打的隔离标记：`xattr -dr com.apple.quarantine /Applications/Pikna.app`。这条没有在真实的 Mac 上试过。
+- 各系统的说明与第一次运行的警告，和发布版的成品一样，见[下载预发布版](#下载预发布版)。
 
 ## 自己编译
 

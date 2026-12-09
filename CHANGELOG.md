@@ -4,7 +4,7 @@ All notable changes to Pikna are recorded here, one section per version, newest 
 
 ## 0.1.0 (unreleased)
 
-The first public preview. There is nothing earlier to change or fix, so this section only has what is new and what is known to be missing; it is a draft, and it is tidied up when the release is made. For how each feature works, see the [usage reference](docs/en/usage.md).
+The first public preview. There is nothing earlier to change or fix, so this section only has what is new and what is known to be missing. For how each feature works, see the [usage reference](docs/en/usage.md).
 
 ### Added
 
