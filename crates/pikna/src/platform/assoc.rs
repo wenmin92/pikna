@@ -38,9 +38,15 @@ mod xdg;
 #[cfg(windows)]
 pub use claim::{backed_up, claim, restore};
 #[cfg(windows)]
-pub use windows::{last_step_hint, open_settings, register, unregister};
+pub use windows::{last_step_hint, open_settings, register, retranslate, unregister};
 #[cfg(all(unix, not(target_os = "macos")))]
 pub use xdg::{register, unregister};
+
+/// 界面语言变了：已登记的话，把登记文字里随界面语言写的几项重写成现在的语言。
+/// 只有 Windows 要这件事：Linux 的桌面入口两种语言都写在里面（`GenericName[zh_CN]`），
+/// macOS 的类型名由应用包的 `InfoPlist.strings` 本地化，系统按用户的语言自己挑。
+#[cfg(not(windows))]
+pub fn retranslate() {}
 
 #[cfg(not(windows))]
 use report::{Claimed, Restored};
@@ -58,7 +64,7 @@ pub struct Family {
     #[cfg_attr(not(windows), allow(dead_code))]
     pub id: &'static str,
     /// 资源管理器“类型”一栏显示的名字。只有 Windows 用得上。
-    /// 登记（写进注册表）时按当时的界面语言取字；之后换了语言，要重新登记才会跟着变。
+    /// 登记（写进注册表）时按当时的界面语言取字；换了语言由 [`retranslate`] 重写，不用重新登记。
     #[cfg_attr(not(windows), allow(dead_code))]
     pub label: Msg,
     /// 小写、不含点；包含当前构建不一定打得开的（登记时会筛掉，撤销时要全部清掉）。

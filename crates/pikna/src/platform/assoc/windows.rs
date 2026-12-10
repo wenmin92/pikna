@@ -28,7 +28,7 @@ use windows_sys::Win32::{
 };
 
 use super::claim;
-use super::regkit::{delete_tree, delete_value, set_value, Data};
+use super::regkit::{delete_tree, delete_value, read_text, set_value, value_exists, Data};
 use super::{enabled_families, Family, FAMILIES, OPEN_WITH_ONLY};
 use crate::i18n::{n_, tr, tr_fmt, Msg};
 use crate::platform::wide;
@@ -373,6 +373,48 @@ pub fn unregister() -> Result<String, String> {
     Ok(text)
 }
 
+/// 登记文字里随界面语言写的几项重写一遍：程序描述与各类型的显示名。其余各项（图标、打开命令、
+/// 关联清单）与语言无关，不生成——用户对默认程序的选择是系统记的，本来就不在登记的写法里，碰不到。
+fn retranslate_plan(layout: &Layout, families: &[(&Family, Vec<&str>)]) -> Vec<Op> {
+    let mut ops = vec![text(
+        &layout.capabilities(),
+        Some("ApplicationDescription"),
+        DESCRIPTION.tr(),
+    )];
+    for (family, _) in families {
+        ops.push(text(
+            &format!(r"{}\{}", layout.classes(), prog_id(family)),
+            None,
+            family.label.tr(),
+        ));
+    }
+    ops
+}
+
+/// 按 `layout` 指的树重写登记文字（测试换成私有的子树）。
+fn retranslate_in(layout: &Layout) {
+    // 没登记过就不动：重写会把键建出来，那就成了半份登记
+    if !value_exists(&layout.registered_apps(), APP_NAME) {
+        return;
+    }
+    // 登记文字已经是现在的语言也不动：多数时候检查到这就结束了，免得每次重读配置都写一遍
+    if read_text(&layout.capabilities(), Some("ApplicationDescription")).as_deref()
+        == Some(DESCRIPTION.tr())
+    {
+        return;
+    }
+    if apply(&retranslate_plan(layout, &enabled_families())).is_ok() {
+        notify_shell();
+    }
+}
+
+/// 界面语言变了，或者登记文字与现在的语言对不上（例如在 pikna 没开的时候改了配置文件）：
+/// 已经登记过就把随语言的那几项登记文字重写成现在的语言，资源管理器的“类型”一栏与设置里的
+/// 程序描述跟着变。写不进注册表就拉倒：文字旧一点不妨碍用，下次改语言还会再试。
+pub fn retranslate() {
+    retranslate_in(&Layout::real());
+}
+
 /// 打开系统设置里 pikna 的“默认应用”页（Windows 11 直接定位到 pikna，Windows 10 打开总页面）。
 pub fn open_settings() -> Result<(), String> {
     let verb = wide("open");
@@ -402,7 +444,7 @@ pub fn open_settings() -> Result<(), String> {
 mod tests {
     use std::path::PathBuf;
 
-    use super::super::regkit::{key_exists, read_text, value_exists};
+    use super::super::regkit::{key_exists, last_write, read_text, value_exists};
     use super::super::sandbox::Sandbox;
     use super::*;
     use crate::i18n::tests::has_cjk;
@@ -836,5 +878,88 @@ mod tests {
         apply(&unregister_plan(&layout)).unwrap();
         assert!(value_exists(&key, "Other.Viewer"));
         assert!(!value_exists(&key, "pikna.png"));
+    }
+
+    /// 重写只含登记里随语言的那几项：与登记的计划对一遍，凡是重写的一项不漏、一项不多。
+    #[test]
+    fn retranslating_covers_exactly_the_localized_parts_of_registering() {
+        let layout = Layout::real();
+        let families = enabled_families();
+        let rewrite = retranslate_plan(&layout, &families);
+        let prefix = format!(r"{}\pikna.", layout.classes());
+        let localized = |op: &&Op| match op {
+            Op::Text { key, name, .. } => {
+                key == &layout.capabilities() && name.as_deref() == Some("ApplicationDescription")
+                    || name.is_none()
+                        && key
+                            .strip_prefix(prefix.as_str())
+                            .is_some_and(|rest| !rest.contains('\\'))
+            }
+            _ => false,
+        };
+        let registered = real_plan();
+        let expected: Vec<&Op> = registered.iter().filter(localized).collect();
+        assert_eq!(rewrite.len(), expected.len());
+        for op in &expected {
+            assert!(rewrite.contains(*op), "重写时漏了 {op:?}");
+        }
+    }
+
+    #[test]
+    fn retranslating_rewrites_the_text_in_the_new_language() {
+        let sandbox = Sandbox::new("retranslate");
+        let layout = sandbox.layout();
+        with_lang(Lang::Zh, || {
+            apply(&register_plan(&layout, &exe(), &enabled_families())).unwrap()
+        });
+        let class = sandbox.path(r"Classes\pikna.png");
+        let caps = sandbox.path(r"pikna\Capabilities");
+        assert_eq!(read_text(&class, None).as_deref(), Some("PNG 图像"));
+
+        with_lang(Lang::En, || retranslate_in(&layout));
+        assert_eq!(read_text(&class, None).as_deref(), Some("PNG image"));
+        assert_eq!(
+            read_text(&caps, Some("ApplicationDescription")).as_deref(),
+            Some("A tiny, fast image viewer")
+        );
+        // 与语言无关的项原样留着
+        assert_eq!(
+            read_text(&format!(r"{class}\shell\open\command"), None).as_deref(),
+            Some(r#""C:\Program Files\pikna\pikna.exe" "%1""#)
+        );
+        assert!(value_exists(
+            &sandbox.path(r"Classes\.png\OpenWithProgids"),
+            "pikna.png"
+        ));
+
+        // 换回来也一样
+        with_lang(Lang::Zh, || retranslate_in(&layout));
+        assert_eq!(read_text(&class, None).as_deref(), Some("PNG 图像"));
+    }
+
+    #[test]
+    fn retranslating_without_registration_writes_nothing() {
+        let sandbox = Sandbox::new("retranslate-empty");
+        let layout = sandbox.layout();
+        with_lang(Lang::En, || retranslate_in(&layout));
+        assert!(!key_exists(&sandbox.path("pikna")));
+        assert!(!key_exists(&sandbox.path(r"Classes\pikna.png")));
+        assert!(!value_exists(
+            &sandbox.path("RegisteredApplications"),
+            "pikna"
+        ));
+    }
+
+    #[test]
+    fn retranslating_when_already_in_the_current_language_writes_nothing() {
+        let sandbox = Sandbox::new("retranslate-same");
+        let layout = sandbox.layout();
+        with_lang(Lang::Zh, || {
+            apply(&register_plan(&layout, &exe(), &enabled_families())).unwrap()
+        });
+        let caps = sandbox.path(r"pikna\Capabilities");
+        let before = last_write(&caps).unwrap();
+        with_lang(Lang::Zh, || retranslate_in(&layout));
+        assert_eq!(last_write(&caps).unwrap(), before, "不该重写");
     }
 }

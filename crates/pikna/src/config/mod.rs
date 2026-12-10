@@ -552,6 +552,8 @@ impl Settings {
     pub fn load() -> Settings {
         let settings = Settings::open(Paths::locate());
         i18n::configure(settings.config.language);
+        // 配置文件在 pikna 没开的时候被改过的话，登记文字可能与现在的语言对不上：启动时对一遍
+        crate::platform::assoc::retranslate();
         settings
     }
 
@@ -607,7 +609,10 @@ impl Settings {
             self.config = config;
             self.stamp = stamp;
             // 配置里的界面语言改了（或删了）立刻生效；界面上随语言排的东西由调用的一方去重排
-            i18n::configure(self.config.language);
+            if i18n::configure(self.config.language) {
+                // 登记文字（Windows 的注册表）写的是注册那时的语言：跟着换；没登记过、已经是对的，它都不动
+                crate::platform::assoc::retranslate();
+            }
         }
     }
 

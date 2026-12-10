@@ -3,8 +3,6 @@
 
 use std::ptr::{null, null_mut};
 
-#[cfg(test)]
-use windows_sys::Win32::System::Registry::RRF_RT_ANY;
 use windows_sys::Win32::{
     Foundation::{
         ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_ITEMS, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS, FILETIME,
@@ -13,7 +11,7 @@ use windows_sys::Win32::{
         RegCloseKey, RegCreateKeyExW, RegDeleteKeyValueW, RegDeleteKeyW, RegDeleteTreeW,
         RegEnumValueW, RegGetValueW, RegOpenKeyExW, RegQueryInfoKeyW, RegSetValueExW, HKEY,
         HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_DWORD, REG_NONE, REG_OPTION_NON_VOLATILE,
-        REG_SZ, RRF_RT_REG_SZ,
+        REG_SZ, RRF_RT_ANY, RRF_RT_REG_SZ,
     },
 };
 
@@ -145,7 +143,6 @@ pub(super) fn key_exists(key: &str) -> bool {
     with_key(key, |_| ()).is_ok()
 }
 
-#[cfg(test)]
 pub(super) fn value_exists(key: &str, name: &str) -> bool {
     let (key, name) = (wide(key), wide(name));
     // SAFETY: 字符串以 0 结尾；不取数据，只问有没有。
