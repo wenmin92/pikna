@@ -92,6 +92,8 @@ pub struct Job {
     pub target: Target,
     pub format: Option<Format>,
     pub quality: u8,
+    /// WebP 用无损保存；`--webp-lossy` 改成有损（质量同 `quality`）。
+    pub webp_lossless: bool,
     /// JPEG 的色度采样、渐进式、大小上限（字节）；只对输出成 JPEG 的有用。
     pub sampling: Sampling,
     pub progressive: bool,
@@ -119,6 +121,8 @@ impl Job {
             steps: self.steps.clone(),
             options: Options {
                 jpeg_quality: self.quality,
+                webp_quality: self.quality,
+                webp_lossless: self.webp_lossless,
                 jpeg_sampling: self.sampling,
                 jpeg_progressive: self.progressive,
                 jpeg_max_bytes: self.max_bytes,

@@ -84,6 +84,20 @@ fn exif_and_profile_survive_the_trip_in_every_format_that_has_room() {
     }
 }
 
+#[cfg(feature = "webp")]
+#[test]
+fn lossy_webp_also_carries_exif_and_icc() {
+    let m = meta(Some(300), Some(icc_profile(b"RGB ", 3000, 0x5A)));
+    let mut opts = with(&m);
+    opts.webp_lossless = false;
+    let back = decode(
+        &bytes_of(&distinct(40, 30), Format::Webp, &opts),
+        Format::Webp,
+    );
+    assert_eq!(back.meta.exif, m.exif, "EXIF");
+    assert_eq!(back.meta.icc, m.icc, "ICC");
+}
+
 #[test]
 fn nothing_is_written_unless_asked() {
     let bmp = distinct(40, 30);

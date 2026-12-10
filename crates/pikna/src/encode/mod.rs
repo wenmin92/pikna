@@ -125,6 +125,15 @@ impl Format {
         Self::from_ext(path.extension()?.to_str()?)
     }
 
+    /// 是不是 WebP（特性关掉时没有这个变体；界面与命令行据此决定有没有无损/有损选择）。
+    pub fn is_webp(self) -> bool {
+        match self {
+            #[cfg(feature = "webp")]
+            Format::Webp => true,
+            _ => false,
+        }
+    }
+
     /// 能保存多帧动画。
     pub fn animated(self) -> bool {
         match self {
@@ -263,6 +272,10 @@ impl Sampling {
 pub struct Options {
     /// JPEG 质量，1..=100。设了 [`Options::jpeg_max_bytes`] 时这是质量的上限。
     pub jpeg_quality: u8,
+    /// 有损 WebP 质量，1..=100（只在 [`Options::webp_lossless`] 关掉时用）。
+    pub webp_quality: u8,
+    /// WebP 用无损（VP8L）保存。关掉改用有损（VP8）：照片类的图小得多，但像素会变。
+    pub webp_lossless: bool,
     /// JPEG 的色度采样。
     pub jpeg_sampling: Sampling,
     /// 渐进式 JPEG：先出整幅的模糊轮廓，再逐步清晰（网页上边下边看）；文件通常也小几个百分点。
@@ -328,6 +341,8 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             jpeg_quality: 90,
+            webp_quality: 90,
+            webp_lossless: true,
             jpeg_sampling: Sampling::Auto,
             jpeg_progressive: false,
             jpeg_max_bytes: None,

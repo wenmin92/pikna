@@ -12,7 +12,7 @@ use std::sync::Arc;
 use pikna_raster::Filter;
 
 use super::explain::{self, Topic};
-use super::{color_rows, jpeg_rows};
+use super::{color_rows, jpeg_rows, webp_rows};
 use super::{Outcome, Tool};
 use crate::batch::{self, Conflict, Pages, Pool, Summary, Target};
 use crate::codec;
@@ -29,8 +29,10 @@ const FORMAT: usize = 1;
 const QUALITY: usize = 2;
 /// 质量以下连着三行 JPEG 选项（见 [`jpeg_rows`]）：这里是第一行。
 const JPEG: usize = 3;
+/// 再往下是 WebP 的无损开关（见 [`webp_rows`]）。
+const WEBP: usize = JPEG + jpeg_rows::ROWS;
 /// 再往下连着三行 PNG、GIF、BMP 的颜色选项（见 [`color_rows`]）：这里是第一行。
-const COLORS: usize = JPEG + jpeg_rows::ROWS;
+const COLORS: usize = WEBP + webp_rows::ROWS;
 const SHRINK: usize = COLORS + color_rows::ROWS;
 const LIMIT: usize = SHRINK + 1;
 const META: usize = LIMIT + 1;
@@ -202,7 +204,6 @@ pub(super) fn format_hint(format: Option<Format>) -> &'static str {
     match format.map(|f| f.exts()[0]) {
         None => tr("HEIC、RAW 等写不出的格式会改存成 PNG"),
         Some("jpg") => tr("JPG 不支持透明，透明处会垫上白色"),
-        Some("webp") => tr("WebP 目前只能无损保存"),
         Some("gif") => tr("GIF 最多 256 色"),
         Some("bmp") => tr("BMP 不压缩，文件会很大"),
         Some(_) => "",
@@ -216,6 +217,7 @@ fn topic_of(i: usize) -> Option<Topic> {
         SHRINK | LIMIT => Some(Topic::Shrink),
         META => Some(Topic::Metadata),
         _ if (JPEG..JPEG + jpeg_rows::ROWS).contains(&i) => jpeg_rows::topic(i - JPEG),
+        WEBP => webp_rows::topic(),
         _ if (COLORS..COLORS + color_rows::ROWS).contains(&i) => color_rows::topic(i - COLORS),
         _ => None,
     }
@@ -236,6 +238,7 @@ fn nothing_to_change(form: &Form) -> bool {
         && !form.checked(SHRINK)
         && (form.is_hidden(META) || form.checked(META))
         && jpeg_untouched(form)
+        && webp_rows::untouched(form, WEBP)
         && color_rows::untouched(form, COLORS)
         && form.input(PAGES).trim().is_empty()
 }
@@ -348,7 +351,7 @@ impl State {
             Field::text(&self.about()),
             Field::choice("", &formats, format),
             Field::slider(
-                tr("JPG 质量"),
+                tr("质量"),
                 1.0,
                 100.0,
                 1.0,
@@ -357,6 +360,7 @@ impl State {
             ),
         ];
         fields.extend(jpeg_rows::fields(&prefs.jpeg));
+        fields.push(webp_rows::field(prefs.webp_lossless));
         fields.extend(color_rows::fields(&prefs.colors));
         fields.extend([
             Field::check(tr("缩小大图"), prefs.shrink),
@@ -488,7 +492,10 @@ impl State {
         let format = chosen_format(form);
         let outputs = self.outputs(format);
         let jpeg = outputs.contains(&Format::Jpeg);
-        form.set_field_hidden(QUALITY, !jpeg);
+        let webp = outputs.iter().any(|f| f.is_webp());
+        webp_rows::show(form, WEBP, webp);
+        let lossy_webp = webp && !webp_rows::read(form, WEBP);
+        form.set_field_hidden(QUALITY, !jpeg && !lossy_webp);
         jpeg_rows::show(form, JPEG, jpeg);
         color_rows::arrange(form, COLORS, &outputs);
         form.set_field_hidden(META, !outputs.iter().any(|f| f.keeps_metadata()));
@@ -512,6 +519,7 @@ impl State {
         ConvertPrefs {
             format: chosen_format(form).map(|f| f.exts()[0].to_string()),
             quality: form.slider(QUALITY).round().clamp(1.0, 100.0) as u8,
+            webp_lossless: webp_rows::read(form, WEBP),
             jpeg: jpeg_rows::read(form, JPEG),
             colors: color_rows::read(form, COLORS),
             shrink: form.checked(SHRINK),
@@ -536,8 +544,11 @@ impl State {
             (1, Some(dir)) => Target::Dir(dir.clone()),
             _ => Target::Beside,
         };
+        let quality = form.slider(QUALITY).round().clamp(1.0, 100.0) as u8;
         let mut options = Options {
-            jpeg_quality: form.slider(QUALITY).round().clamp(1.0, 100.0) as u8,
+            jpeg_quality: quality,
+            webp_quality: quality,
+            webp_lossless: webp_rows::read(form, WEBP),
             ..Options::default()
         };
         jpeg_rows::read(form, JPEG).apply(&mut options);

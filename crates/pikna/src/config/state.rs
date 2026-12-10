@@ -137,6 +137,8 @@ pub struct ConvertPrefs {
     /// 输出格式的扩展名（`jpg`、`png`……）；`None` 是“原格式”。
     pub format: Option<String>,
     pub quality: u8,
+    /// WebP 用无损保存；关掉用有损（质量同 `quality`）。
+    pub webp_lossless: bool,
     pub jpeg: JpegPrefs,
     pub colors: ColorPrefs,
     pub shrink: bool,
@@ -153,6 +155,7 @@ impl Default for ConvertPrefs {
         Self {
             format: None,
             quality: Options::default().jpeg_quality,
+            webp_lossless: true,
             jpeg: JpegPrefs::default(),
             colors: ColorPrefs::default(),
             shrink: false,
@@ -170,6 +173,8 @@ impl Default for ConvertPrefs {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExportPrefs {
     pub quality: u8,
+    /// WebP 用无损保存；关掉用有损（质量同 `quality`）。
+    pub webp_lossless: bool,
     pub jpeg: JpegPrefs,
     pub colors: ColorPrefs,
     pub keep_metadata: bool,
@@ -183,6 +188,7 @@ impl Default for ExportPrefs {
     fn default() -> Self {
         Self {
             quality: Options::default().jpeg_quality,
+            webp_lossless: true,
             jpeg: JpegPrefs::default(),
             colors: ColorPrefs::default(),
             keep_metadata: true,
@@ -324,6 +330,9 @@ impl State {
             if let Some(Value::Int(q)) = get(t, "quality") {
                 c.quality = q.clamp(1, 100) as u8;
             }
+            if let Some(Value::Bool(b)) = get(t, "webp_lossless") {
+                c.webp_lossless = b;
+            }
             c.jpeg.read(t);
             c.colors.read(t);
             if let Some(Value::Bool(b)) = get(t, "shrink") {
@@ -346,6 +355,9 @@ impl State {
             let e = &mut state.export;
             if let Some(Value::Int(q)) = get(t, "quality") {
                 e.quality = q.clamp(1, 100) as u8;
+            }
+            if let Some(Value::Bool(b)) = get(t, "webp_lossless") {
+                e.webp_lossless = b;
             }
             e.jpeg.read(t);
             e.colors.read(t);
@@ -395,6 +407,7 @@ impl State {
             put(&mut out, "format", Value::Str(format.clone()));
         }
         put(&mut out, "quality", Value::Int(i64::from(c.quality)));
+        put(&mut out, "webp_lossless", Value::Bool(c.webp_lossless));
         c.jpeg.write(&mut out);
         c.colors.write(&mut out);
         put(&mut out, "shrink", Value::Bool(c.shrink));
@@ -411,6 +424,7 @@ impl State {
         out.push_str("\n[export]\n");
         let e = &self.export;
         put(&mut out, "quality", Value::Int(i64::from(e.quality)));
+        put(&mut out, "webp_lossless", Value::Bool(e.webp_lossless));
         e.jpeg.write(&mut out);
         e.colors.write(&mut out);
         put(&mut out, "keep_metadata", Value::Bool(e.keep_metadata));
@@ -454,6 +468,7 @@ mod tests {
             convert: ConvertPrefs {
                 format: Some("webp".into()),
                 quality: 73,
+                webp_lossless: false,
                 jpeg: JpegPrefs {
                     sampling: Sampling::Half,
                     progressive: true,
@@ -472,6 +487,7 @@ mod tests {
             },
             export: ExportPrefs {
                 quality: 64,
+                webp_lossless: false,
                 jpeg: JpegPrefs {
                     sampling: Sampling::Full,
                     progressive: true,

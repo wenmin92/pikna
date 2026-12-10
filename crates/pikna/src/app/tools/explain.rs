@@ -31,6 +31,8 @@ pub(super) enum Topic {
     Metadata,
     /// 无损保存（不重新压缩）。
     Lossless,
+    /// 无损 WebP（逐像素不变）。
+    WebpLossless,
 }
 
 /// 说明区固定占几行：英文的句子比中文长得多，多留一行。写得再长也只是把面板撑高，不会被截掉。
@@ -48,10 +50,10 @@ pub(super) fn describe(topic: Topic, usable: bool) -> &'static str {
         Topic::Quality | Topic::SizeCap | Topic::Sampling | Topic::Progressive if !usable => {
             tr("无损保存不重新压缩，这一项用不上")
         }
-        Topic::Quality => tr("越高越清晰，文件也越大；一般 85～95 就够用"),
-        Topic::SizeCap => tr(
-            "在不超过这个大小的前提下，取尽量高的质量（最高到“JPG 质量”）；不限就按“JPG 质量”存",
-        ),
+        Topic::Quality => tr("越高越清晰，文件也越大；一般 85～95 就够用；用于 JPEG 与有损 WebP"),
+        Topic::SizeCap => {
+            tr("在不超过这个大小的前提下，取尽量高的质量（最高到“质量”）；不限就按“质量”存")
+        }
         Topic::Sampling => {
             tr("4:2:0 文件最小，但细小的彩边会发糊；4:4:4 最保真；自动在质量低于 90 时用 4:2:0")
         }
@@ -69,13 +71,16 @@ pub(super) fn describe(topic: Topic, usable: bool) -> &'static str {
         Topic::Lossless => {
             tr("只做过旋转、翻转或改注释的图才有这一项：直接改压缩数据，画质一点不掉")
         }
+        Topic::WebpLossless => {
+            tr("勾上逐像素不变，文件较大；取消则用有损压缩，照片会小很多，画质由“质量”决定")
+        }
     }
 }
 
 /// 全部说明（可用与灰着两种），只有测试要逐条核对。
 #[cfg(test)]
 pub(super) fn all() -> Vec<(Topic, bool, &'static str)> {
-    const TOPICS: [Topic; 10] = [
+    const TOPICS: [Topic; 11] = [
         Topic::Quality,
         Topic::SizeCap,
         Topic::Sampling,
@@ -86,6 +91,7 @@ pub(super) fn all() -> Vec<(Topic, bool, &'static str)> {
         Topic::Shrink,
         Topic::Metadata,
         Topic::Lossless,
+        Topic::WebpLossless,
     ];
     TOPICS
         .iter()

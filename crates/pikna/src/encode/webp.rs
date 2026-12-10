@@ -1,9 +1,11 @@
-//! WebP：只有无损（VP8L）。有损 WebP 需要 VP8 编码器，目前没有体积合适的纯 Rust 实现。
+//! WebP：无损走 VP8L（`image-webp`），有损走 VP8（`webp-lossy`）。
 
 use image_webp::{ColorType, WebPEncoder};
-use pikna_raster::Bitmap;
+use webp_lossy::{Config, Encoder};
 
 use super::Options;
+use pikna_raster::Bitmap;
+
 use crate::i18n::{reason, tr_fmt};
 use crate::meta::Model;
 
@@ -11,6 +13,9 @@ use crate::meta::Model;
 const MAX_EDGE: usize = 16384;
 
 pub fn encode(bmp: &Bitmap, opts: &Options) -> Result<Vec<u8>, String> {
+    if !opts.webp_lossless {
+        return lossy(bmp, opts);
+    }
     if bmp.w > MAX_EDGE || bmp.h > MAX_EDGE {
         return Err(tr_fmt!(
             "WebP 最大 {MAX_EDGE}×{MAX_EDGE}，这张图是 {w}×{h}",
@@ -40,4 +45,36 @@ pub fn encode(bmp: &Bitmap, opts: &Options) -> Result<Vec<u8>, String> {
     };
     done.map_err(|e| format!("WebP: {}", reason::library(&e.to_string())))?;
     Ok(out)
+}
+
+/// VP8 比特流的单边上限（比 VP8L 少一）。
+const MAX_LOSSY_EDGE: usize = webp_lossy::MAX_DIMENSION as usize;
+
+/// 有损 WebP：转成 VP8 要求的 4:2:0，透明信息单独装进 ALPH。
+fn lossy(bmp: &Bitmap, opts: &Options) -> Result<Vec<u8>, String> {
+    if bmp.w > MAX_LOSSY_EDGE || bmp.h > MAX_LOSSY_EDGE {
+        return Err(tr_fmt!(
+            "有损 WebP 最大 {MAX_EDGE}×{MAX_EDGE}，这张图是 {w}×{h}",
+            MAX_EDGE = MAX_LOSSY_EDGE,
+            w = bmp.w,
+            h = bmp.h
+        ));
+    }
+    let mut enc = Encoder::new(Config::new(f32::from(opts.webp_quality.clamp(1, 100))));
+    if let Some(meta) = &opts.meta {
+        if let Some(icc) = meta.icc_for(Model::Rgb) {
+            enc.set_icc_profile(icc.to_vec());
+        }
+        if let Some(exif) = &meta.exif {
+            enc.set_exif(exif.clone());
+        }
+    }
+    let (w, h) = (bmp.w as u32, bmp.h as u32);
+    let done = if bmp.opaque {
+        // 灰度位图也按 RGB 给：VP8 本身是 Y'CbCr，没有单独的灰度存法
+        enc.encode_rgb(w, h, &bmp.to_rgb8_over(0))
+    } else {
+        enc.encode_rgba(w, h, &bmp.to_rgba8())
+    };
+    done.map_err(|e| format!("WebP: {}", reason::library(&e.to_string())))
 }

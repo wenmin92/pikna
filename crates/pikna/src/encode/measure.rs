@@ -35,7 +35,7 @@ pub fn changes_pixels(format: Format, translucent: bool, opts: &Options) -> bool
         Format::Bmp => translucent || opts.colors.is_some(),
         Format::Png => opts.colors.is_some(),
         #[cfg(feature = "webp")]
-        Format::Webp => false,
+        Format::Webp => !opts.webp_lossless,
         #[cfg(feature = "tiff")]
         Format::Tiff => false,
     }
@@ -186,6 +186,20 @@ mod tests {
                 "{format:?}"
             );
         }
+    }
+
+    #[cfg(feature = "webp")]
+    #[test]
+    fn lossy_webp_has_a_preview_because_it_changes_pixels() {
+        let pic = photo(40, 30, true);
+        let lossy = Options {
+            webp_lossless: false,
+            ..Options::default()
+        };
+        assert!(changes_pixels(Format::Webp, false, &lossy));
+        let measured = measure(&pic, 0, Format::Webp, &lossy, true).unwrap();
+        assert!(measured.preview.is_some());
+        assert!(!changes_pixels(Format::Webp, false, &Options::default()));
     }
 
     fn colors(n: u16) -> Options {

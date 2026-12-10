@@ -1,5 +1,7 @@
 use super::*;
 use crate::codec;
+#[cfg(feature = "webp")]
+use crate::fuzz;
 
 /// 平滑渐变加几块纯色，带可选的透明度：既像照片又有硬边。
 fn sample(w: usize, h: usize, alpha: bool) -> Bitmap {
@@ -371,6 +373,94 @@ fn webp_lossless_roundtrips_and_checks_limits() {
     let wide = Bitmap::from_argb(20_000, 1, vec![0xFF000000; 20_000], true);
     let e = encode(&still(&wide), Format::Webp, &o).unwrap_err();
     assert!(e.contains("16384"), "{e}");
+}
+
+#[cfg(feature = "webp")]
+fn lossy_webp_at(quality: u8) -> Options {
+    Options {
+        webp_quality: quality,
+        webp_lossless: false,
+        ..Options::default()
+    }
+}
+
+#[cfg(feature = "webp")]
+#[test]
+fn webp_lossy_roundtrips_close_and_quality_moves_the_size() {
+    let b = sample(96, 72, false);
+    let low = encode(&still(&b), Format::Webp, &lossy_webp_at(35)).unwrap();
+    let high = encode(&still(&b), Format::Webp, &lossy_webp_at(95)).unwrap();
+    assert!(
+        low.len() < high.len(),
+        "{} 不小于 {}",
+        low.len(),
+        high.len()
+    );
+    let back = roundtrip(&b, Format::Webp, &lossy_webp_at(95));
+    // VP8 总是 4:2:0：彩色硬边的色度细节先天会糊，阈值不能拿 JPEG 高质量的 4:4:4 来比
+    assert!(
+        mean_error(&b, &back) < 6.0,
+        "平均误差 {}",
+        mean_error(&b, &back)
+    );
+}
+
+#[cfg(feature = "webp")]
+#[test]
+fn webp_lossy_keeps_transparency_and_uses_a_lossy_bitstream() {
+    let b = sample(48, 36, true);
+    let bytes = encode(&still(&b), Format::Webp, &lossy_webp_at(90)).unwrap();
+    assert!(bytes.windows(4).any(|w| w == b"VP8 "), "没有 VP8 比特流");
+    assert!(!bytes.windows(4).any(|w| w == b"VP8L"), "不该走无损 VP8L");
+    let back = roundtrip(&b, Format::Webp, &lossy_webp_at(90));
+    assert!(!back.opaque, "透明信息丢了");
+}
+
+#[cfg(feature = "webp")]
+#[test]
+fn webp_lossy_uses_the_vp8_dimension_limit() {
+    let wide = Bitmap::from_argb(16_384, 1, vec![0xFF000000; 16_384], true);
+    let e = encode(&still(&wide), Format::Webp, &lossy_webp_at(90)).unwrap_err();
+    assert!(e.contains("16383"), "{e}");
+}
+
+#[cfg(feature = "webp")]
+#[test]
+fn lossy_webp_encoding_survives_fuzzed_pixels() {
+    // 编码器的输入不是文件字节，而是程序内部已经核对过尺寸的像素；把字节串变异喂成
+    // 两张小图的 RGBA 与质量，走的仍是模糊测试那套“panic、卡住、内存失控都算问题”。
+    let sample = |name: &str, seed: u8| {
+        let data = (0..17 * 13 * 4)
+            .map(|i| seed.wrapping_mul(37).wrapping_add((i * 11) as u8))
+            .collect();
+        fuzz::Sample {
+            name: name.to_string(),
+            data,
+        }
+    };
+    let samples = [sample("lossy-17x13.px", 3), sample("lossy-31x29.px", 251)];
+    let check = |sample: &fuzz::Sample, data: &[u8]| {
+        let (w, h) = if sample.name.contains("31x29") {
+            (31, 29)
+        } else {
+            (17, 13)
+        };
+        let len = data.len().max(1);
+        let rgba: Vec<u8> = (0..w * h * 4)
+            .map(|i| data.get(i % len).copied().unwrap_or(0))
+            .collect();
+        let bmp = Bitmap::from_rgba8(w, h, &rgba);
+        let quality = (data.first().copied().unwrap_or(90) % 100) + 1;
+        let opts = Options {
+            webp_quality: quality,
+            webp_lossless: false,
+            ..Options::default()
+        };
+        encode(&still(&bmp), Format::Webp, &opts)
+            .map(|_| ())
+            .map_err(|e| format!("{w}×{h} 质量 {quality}：{e}"))
+    };
+    fuzz::campaign_thinned(&samples, 25, &check);
 }
 
 #[cfg(feature = "gif")]

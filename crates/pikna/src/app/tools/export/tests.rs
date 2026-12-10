@@ -45,6 +45,11 @@ fn bmp() -> usize {
     Format::ALL.iter().position(|&f| f == Format::Bmp).unwrap()
 }
 
+#[cfg(feature = "webp")]
+fn webp() -> usize {
+    Format::ALL.iter().position(|&f| f == Format::Webp).unwrap()
+}
+
 /// 一张带 EXIF 与色彩配置的图。
 fn tagged(w: usize, h: usize) -> Arc<Picture> {
     let mut pic = picture::blank(w, h);
@@ -135,6 +140,31 @@ fn opens_on_the_chosen_format_with_the_remembered_options() {
     assert!(!tool.form.checked(PREVIEW));
     assert_eq!(text(&tool, ABOUT), "40 × 30 像素");
     assert_eq!(tool.form.title(), "另存为");
+}
+
+#[cfg(feature = "webp")]
+#[test]
+fn webp_offers_lossless_and_lossy_quality() {
+    let row = Rows::new(false).webp;
+    let mut tool = open_with(tagged(40, 30), Format::Webp, None);
+    assert!(
+        !tool.form.is_hidden(row) && tool.form.checked(row),
+        "默认仍是无损 WebP"
+    );
+    assert!(tool.form.is_hidden(QUALITY), "无损 WebP 没有质量可调");
+    tool.form.set_checked(row, false);
+    tool.on_event(Event::Changed(row));
+    assert!(!tool.form.is_hidden(QUALITY) && tool.form.field_enabled(QUALITY));
+    set_quality(&mut tool, 68.0);
+    let choice = state_of(&tool).choice(&tool.form);
+    assert!(!choice.opts.webp_lossless);
+    assert_eq!(choice.opts.webp_quality, 68);
+    assert!(!choice.prefs.webp_lossless);
+    // 选别的格式时，这一项不占地方
+    choose(&mut tool, png());
+    assert!(tool.form.is_hidden(row));
+    choose(&mut tool, webp());
+    assert!(!tool.form.is_hidden(row));
 }
 
 #[test]
@@ -442,6 +472,7 @@ fn saving_hands_over_the_format_the_options_and_the_prefs() {
         choice.prefs,
         ExportPrefs {
             quality: 72,
+            webp_lossless: true,
             jpeg: JpegPrefs::default(),
             colors: ColorPrefs::default(),
             keep_metadata: true,
@@ -624,7 +655,7 @@ fn the_jpeg_rows_are_only_for_recompressing_to_jpeg() {
     assert!(rows.iter().all(|&row| tool.form.field_enabled(row)));
     // 它们和质量一样，夹在格式与颜色选项之间
     assert_eq!(LIMIT, QUALITY + 1);
-    assert_eq!(COLORS, PROGRESSIVE + 1);
+    assert_eq!(COLORS, PROGRESSIVE + 2);
     // 颜色的三行之后才是“保留 EXIF”
     assert_eq!(META, LEVEL + 1);
 }

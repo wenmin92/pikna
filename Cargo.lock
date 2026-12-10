@@ -1762,6 +1762,7 @@ dependencies = [
  "softbuffer",
  "texture2ddecoder",
  "tiff",
+ "webp-lossy",
  "windows",
  "windows-sys 0.61.2",
  "winit",
@@ -2880,6 +2881,13 @@ checksum = "5a6580f308b1fad9207618087a65c04e7a10bc77e02c8e84e9b00dd4b12fa0bb"
 dependencies = [
  "js-sys",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "webp-lossy"
+version = "0.1.0"
+dependencies = [
+ "image-webp",
 ]
 
 [[package]]

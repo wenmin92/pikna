@@ -28,6 +28,7 @@ pub(super) mod room;
 mod rotate;
 mod settings;
 mod settings_window;
+mod webp_rows;
 
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;

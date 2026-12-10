@@ -522,7 +522,8 @@ Output:
                         existing file: a name clash gets (2) added
   -f, --format <fmt>    png jpg webp gif tif bmp; if omitted, the extension of
                         -o decides, then the input’s format
-  -q, --quality <1-100> JPEG quality, default 90
+  -q, --quality <1-100> JPEG and lossy WebP quality, default 90
+      --webp-lossy      compress WebP lossily (default: lossless)
       --max-size <size> keep the JPEG within this size: 200k, 1.5m or a byte
                         count (k is 1024 bytes); picks the highest quality that
                         fits, not above -q; a note is shown if even quality 1 is

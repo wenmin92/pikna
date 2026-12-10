@@ -297,6 +297,22 @@ fn the_original_format_is_left_to_each_input() {
     assert_eq!(job.conflict, Conflict::Overwrite);
 }
 
+#[cfg(feature = "webp")]
+#[test]
+fn webp_can_be_lossy_and_then_quality_applies() {
+    let mut tool = panel(&["a.png"]);
+    choose_format(&mut tool, "webp");
+    assert!(!tool.form.is_hidden(WEBP) && tool.form.checked(WEBP));
+    assert!(tool.form.is_hidden(QUALITY), "默认无损 WebP，没有质量");
+    tick(&mut tool, WEBP, false);
+    assert!(!tool.form.is_hidden(QUALITY));
+    tool.form.set_slider(QUALITY, 61.0);
+    let (_, job, _) = started(click(&mut tool, "start"));
+    assert!(!job.request.options.webp_lossless);
+    assert_eq!(job.request.options.webp_quality, 61);
+    // 这张勾选也是“动过”：哪怕别的一样没改，转成有损 WebP 也不是白转
+}
+
 #[test]
 fn quality_is_there_only_for_jpeg_and_the_limit_only_works_when_shrinking() {
     // 一批 PNG，原格式还是 PNG：没有“JPG 质量”
@@ -869,6 +885,7 @@ fn starting_hands_back_the_choices_to_remember() {
         ConvertPrefs {
             format: Some("png".to_string()),
             quality: 55,
+            webp_lossless: true,
             jpeg: JpegPrefs::default(),
             colors: ColorPrefs::default(),
             shrink: true,
@@ -903,7 +920,7 @@ fn the_jpeg_rows_follow_the_format_like_the_quality_does() {
     assert!(rows.iter().all(|&row| tool.form.field_enabled(row)));
     // 紧跟着质量，后面是颜色的三行，再后面才是“缩小大图”
     assert_eq!(JPEG_LIMIT, QUALITY + 1);
-    assert_eq!(COLORS, JPEG_PROGRESSIVE + 1);
+    assert_eq!(COLORS, JPEG_PROGRESSIVE + 2);
     assert_eq!(SHRINK, COLORS + 3);
 }
 
@@ -1037,7 +1054,7 @@ fn the_colour_rows_follow_the_format() {
     // 里头有 JPEG 也有 PNG：PNG 要的都在
     assert_eq!(look(&panel(&["a.jpg", "b.png"])), [Live, Grey, Live]);
     // 接在 JPEG 那几行后面，排在“缩小大图”之前
-    assert_eq!(COLOR_COUNT, JPEG + jpeg_rows::ROWS);
+    assert_eq!(COLOR_COUNT, JPEG + jpeg_rows::ROWS + 1);
     assert_eq!(SHRINK, COLOR_LEVEL + 1);
 }
 

@@ -55,7 +55,8 @@ pikna config set，或者直接用文本编辑器改。设置的名字：
   -o, --output <路径>   输出文件（只转一张时）或输出文件夹（以 / 结尾或已存在的文件夹）；
                         省略则写在输入文件旁边，不会覆盖已有文件，重名就加 (2)
   -f, --format <格式>   png jpg webp gif tif bmp；省略时看 -o 的扩展名，再看输入的格式
-  -q, --quality <1-100> JPEG 质量，默认 90
+  -q, --quality <1-100> JPEG 与有损 WebP 的质量，默认 90
+      --webp-lossy      WebP 用有损压缩（默认无损）；质量取 -q
       --max-size <大小> JPEG 不超过这个大小：写 200k、1.5m 或字节数（k 是 1024 字节）；
                         在不超过 -q 的前提下取尽量高的质量，质量降到 1 也超出的会提示
       --sampling <采样> JPEG 色度采样：auto 444 422 420，默认 auto（质量低于 90 用 420）

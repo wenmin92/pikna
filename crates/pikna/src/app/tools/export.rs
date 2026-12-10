@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use super::convert::{format_hint, short_name};
 use super::explain::{self, Topic};
-use super::{color_rows, jpeg_rows};
+use super::{color_rows, jpeg_rows, webp_rows};
 use super::{Outcome, Tool};
 use crate::config::{ColorPrefs, ExportPrefs, JpegPrefs};
 use crate::encode::{self, Format, Measured, Options};
@@ -32,6 +32,8 @@ struct Rows {
     quality: usize,
     /// 质量以下连着的三行 JPEG 选项（见 [`jpeg_rows`]）：这里是第一行。
     jpeg: usize,
+    /// 再往下是 WebP 的无损开关（见 [`webp_rows`]）。
+    webp: usize,
     /// 再往下连着的三行 PNG、GIF、BMP 的颜色选项（见 [`color_rows`]）：这里是第一行。
     colors: usize,
     meta: usize,
@@ -47,12 +49,14 @@ struct Rows {
 impl Rows {
     const fn new(lossless: bool) -> Rows {
         let first = if lossless { 3 } else { 2 };
-        let colors = first + 1 + jpeg_rows::ROWS;
+        let webp = first + 1 + jpeg_rows::ROWS;
+        let colors = webp + webp_rows::ROWS;
         let after = colors + color_rows::ROWS;
         Rows {
             lossless: if lossless { Some(2) } else { None },
             quality: first,
             jpeg: first + 1,
+            webp,
             colors,
             meta: after,
             comment: after + 1,
@@ -71,6 +75,8 @@ impl Rows {
             Some(Topic::Quality)
         } else if (self.jpeg..self.jpeg + jpeg_rows::ROWS).contains(&i) {
             jpeg_rows::topic(i - self.jpeg)
+        } else if i == self.webp {
+            webp_rows::topic()
         } else if (self.colors..self.colors + color_rows::ROWS).contains(&i) {
             color_rows::topic(i - self.colors)
         } else if i == self.meta {
@@ -119,12 +125,21 @@ struct Squeeze {
     rest: JpegPrefs,
 }
 
+/// 存成 WebP 时用的参数：无损与否，有损时的质量。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct WebpSetup {
+    lossless: bool,
+    quality: u8,
+}
+
 /// 面板上与“存出来的文件”有关的全部选项；两份相同，量出来的结果就通用。
 #[derive(Clone, PartialEq, Eq, Debug)]
 struct Setup {
     format: Format,
     /// 只有重新压缩成 JPEG 才用得上；别的格式、无损保存时恒为 `None`，拖滑块也不必重新量。
     jpeg: Option<Squeeze>,
+    /// 只有存成 WebP 才用得上。
+    webp: Option<WebpSetup>,
     /// 只有存成 PNG、GIF、BMP 才用得上，而且只记用得上的几项（见 [`color_rows::used`]）。
     colors: Option<ColorPrefs>,
     /// 真会写进文件的：图里有 EXIF、色彩配置或（存成 PNG 时）别的文字块，格式装得下、而且勾了
@@ -144,6 +159,7 @@ impl Setup {
     fn same_file(&self, other: &Setup) -> bool {
         self.format == other.format
             && self.jpeg == other.jpeg
+            && self.webp == other.webp
             && self.colors == other.colors
             && self.meta == other.meta
             && self.comment == other.comment
@@ -153,6 +169,9 @@ impl Setup {
     /// 存出来的画面会不会和现在看到的不同（才谈得上预览压缩之后的样子）。
     fn changes_pixels(&self, translucent: bool) -> bool {
         let mut opts = Options::default();
+        if let Some(webp) = self.webp {
+            opts.webp_lossless = webp.lossless;
+        }
         if let Some(colors) = self.colors {
             colors.apply(&mut opts);
         }
@@ -239,7 +258,7 @@ fn build(
         fields.push(Field::check(tr("无损保存（不重新压缩）"), prefs.lossless));
     }
     fields.push(Field::slider(
-        tr("JPG 质量"),
+        tr("质量"),
         1.0,
         100.0,
         1.0,
@@ -247,6 +266,7 @@ fn build(
         Fmt::Int,
     ));
     fields.extend(jpeg_rows::fields(&prefs.jpeg));
+    fields.push(webp_rows::field(prefs.webp_lossless));
     fields.extend(color_rows::fields(&prefs.colors));
     fields.extend([
         Field::check(tr("保留 EXIF、色彩配置与说明"), prefs.keep_metadata),
@@ -372,6 +392,10 @@ impl State {
                 quality: form.slider(rows.quality).round() as u8,
                 rest: jpeg_rows::read(form, rows.jpeg),
             }),
+            webp: (format.is_webp()).then(|| WebpSetup {
+                lossless: webp_rows::read(form, rows.webp),
+                quality: form.slider(rows.quality).round() as u8,
+            }),
             colors: color_rows::used(color_rows::read(form, rows.colors), format),
             meta: !lossless && self.carries_meta(format) && form.checked(rows.meta),
             comment: self.comment(form, format, lossless),
@@ -395,6 +419,10 @@ impl State {
             opts.jpeg_quality = squeeze.quality;
             squeeze.rest.apply(&mut opts);
         }
+        if let Some(webp) = setup.webp {
+            opts.webp_lossless = webp.lossless;
+            opts.webp_quality = webp.quality;
+        }
         if let Some(colors) = setup.colors {
             colors.apply(&mut opts);
         }
@@ -415,6 +443,7 @@ impl State {
             prefs: ExportPrefs {
                 // 记表单上的原样，而不是按格式归一之后的：现在选了 PNG，JPG 的各项也该记着
                 quality: form.slider(rows.quality).round() as u8,
+                webp_lossless: webp_rows::read(form, rows.webp),
                 jpeg: jpeg_rows::read(form, rows.jpeg),
                 colors: color_rows::read(form, rows.colors),
                 keep_metadata: form.checked(rows.meta),
@@ -506,8 +535,11 @@ impl State {
         }
         // 无损保存时这几项都用不上（见 `setup`）：灰着，让人看得出
         let squeezing = jpeg && !setup.lossless;
-        form.set_field_hidden(rows.quality, !jpeg);
-        form.set_field_enabled(rows.quality, squeezing);
+        let webp = format.is_webp();
+        let lossy_webp = setup.webp.is_some_and(|w| !w.lossless);
+        webp_rows::show(form, rows.webp, webp);
+        form.set_field_hidden(rows.quality, !jpeg && !lossy_webp);
+        form.set_field_enabled(rows.quality, squeezing || lossy_webp);
         jpeg_rows::show(form, rows.jpeg, jpeg);
         jpeg_rows::enable(form, rows.jpeg, squeezing);
         color_rows::arrange(form, rows.colors, &[format]);

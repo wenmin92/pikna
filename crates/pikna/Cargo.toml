@@ -18,7 +18,7 @@ workspace = true
 [features]
 default = ["gif", "webp", "legacy", "tiff", "jxl", "psd", "hdr", "dds", "jp2", "svg", "svg-text", "pdf", "eps", "projects", "exr", "film", "fits", "retro", "raw", "metafile", "xcf", "aseprite", "blend", "ktx", "zstd", "rar", "sevenz"]
 gif = ["dep:gif"]
-webp = ["dep:image-webp"]
+webp = ["dep:image-webp", "dep:webp-lossy"]
 # BMP / ICO / CUR / TGA / PNM / QOI（交给 image 库），外加自写的 ICNS 与 ANI（无额外依赖）
 legacy = ["dep:image"]
 tiff = ["dep:tiff"]
@@ -99,6 +99,9 @@ jpeg-encoder = { path = "../../vendor/jpeg-encoder" }
 # 不要 color_quant（NeuQuant 量化）：GIF 减色用自己的量化器（pikna-raster 的 quantize，PNG 与 BMP 也共用）
 gif = { version = "0.14", default-features = false, features = ["std", "raii_no_panic"], optional = true }
 image-webp = { version = "0.2", optional = true }
+# vendor/webp-lossy：上游 0.1.0 原样收纳（forbid(unsafe_code)；来历见它的 PROVENANCE.md）。
+# vp8l 特性让透明通道走压缩；它依赖的 image-webp 本来就在树里，不新增第三方包
+webp-lossy = { path = "../../vendor/webp-lossy", features = ["vp8l"], optional = true }
 image = { version = "0.25", default-features = false, features = [
     "bmp",
     "ico",

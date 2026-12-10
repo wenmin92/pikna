@@ -95,6 +95,26 @@ fn plain_conversion_options() {
     assert_eq!(job(&["convert", "a.png"]).quality, 90);
 }
 
+#[cfg(feature = "webp")]
+#[test]
+fn webp_lossy_is_explicit_and_uses_the_shared_quality() {
+    let plain = job(&["convert", "a.png", "--format=webp"]);
+    assert!(plain.webp_lossless);
+    assert!(plain.request().options.webp_lossless);
+    let lossy = job(&[
+        "convert",
+        "a.png",
+        "--format=webp",
+        "--webp-lossy",
+        "--quality=72",
+    ]);
+    assert!(!lossy.webp_lossless);
+    let opts = lossy.request().options;
+    assert!(!opts.webp_lossless);
+    assert_eq!(opts.webp_quality, 72);
+    assert!(help().contains("--webp-lossy"));
+}
+
 #[test]
 fn output_is_a_directory_when_it_ends_with_a_separator() {
     assert_eq!(
