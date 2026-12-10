@@ -20,8 +20,8 @@ Pikna 还没有发布正式版本。当前的预发布版在 GitHub Releases 上
    | 系统 | 文件 | 里面有什么 |
    | --- | --- | --- |
    | Windows 64 位 | `pikna-0.1.0-rc.1-windows-x86_64.zip` | `pikna.exe`、`pikna.com`、`README.txt`、`LICENSE`、`THIRD-PARTY-NOTICES.txt` |
-   | Linux 64 位（x86_64） | `pikna-0.1.0-rc.1-linux-x86_64.tar.gz` | `pikna`、`LICENSE`、`THIRD-PARTY-NOTICES.txt` |
-   | Linux ARM64 | `pikna-0.1.0-rc.1-linux-aarch64.tar.gz` | `pikna`、`LICENSE`、`THIRD-PARTY-NOTICES.txt` |
+   | Linux 64 位（x86_64） | `pikna-0.1.0-rc.1-linux-x86_64.tar.gz` | `pikna`、`README.txt`、`pikna.desktop`、`pikna.png`、`LICENSE`、`THIRD-PARTY-NOTICES.txt` |
+   | Linux ARM64 | `pikna-0.1.0-rc.1-linux-aarch64.tar.gz` | `pikna`、`README.txt`、`pikna.desktop`、`pikna.png`、`LICENSE`、`THIRD-PARTY-NOTICES.txt` |
    | macOS（Apple 芯片） | `pikna-0.1.0-rc.1-macos-aarch64.zip` | 应用包 `Pikna.app` |
 
 2. 解压到一个固定的文件夹。Windows 的 zip 根目录就是这些文件；Linux 的 tar.gz 里面是一个以包名命名的目录；macOS 的 zip 里面是应用包 `Pikna.app`。

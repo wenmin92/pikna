@@ -816,4 +816,23 @@ image/bmp=pikna.desktop;
             [0xff, 0xfe, 0x00, 0x41]
         );
     }
+
+    #[test]
+    fn the_desktop_entry_shipped_in_the_linux_package_matches_registration() {
+        // 包里那份是给“程序已经在 PATH 里”的手工安装与打包者用的：`Exec=pikna %f`。
+        // 它必须与 register 写出的那份同一份模板、同一张 MIME 清单，新增格式时这里会提醒一起改。
+        let mimes: Vec<&str> = enabled_families()
+            .iter()
+            // 这份模板给 Linux 用。Windows 的开发机上跑测试时，把只有 Windows 开得动的两类去掉，
+            // 免得开发机与 Linux 成品各自算出来的清单不一样。
+            .filter(|(family, _)| !(cfg!(windows) && (family.id == "emf" || family.id == "jxr")))
+            .flat_map(|(family, _)| family.mimes.iter().copied())
+            .collect();
+        let expected = desktop_entry(Path::new("pikna"), &mimes).unwrap();
+        let shipped_path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/linux/pikna.desktop");
+        let shipped = fs::read_to_string(&shipped_path)
+            .unwrap_or_else(|e| panic!("读不到 {}：{e}", shipped_path.display()));
+        assert_eq!(shipped, expected);
+    }
 }

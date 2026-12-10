@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=pikna
+GenericName=Image Viewer
+GenericName[zh_CN]=看图软件
+Comment=A tiny, fast image viewer
+Comment[zh_CN]=小巧、快速的看图软件
+Keywords=image;picture;photo;viewer;看图;图片;
+Exec=pikna %f
+TryExec=pikna
+Icon=pikna
+Terminal=false
+StartupNotify=false
+StartupWMClass=pikna
+Categories=Graphics;Viewer;
+MimeType=image/png;image/apng;image/jpeg;image/gif;image/webp;image/bmp;image/x-bmp;image/vnd.microsoft.icon;image/x-icon;image/x-win-bitmap;image/x-icns;application/x-navi-animation;image/x-tga;image/x-targa;image/x-portable-anymap;image/x-portable-bitmap;image/x-portable-graymap;image/x-portable-pixmap;image/x-portable-arbitrarymap;image/qoi;image/x-qoi;image/tiff;image/jxl;image/heic;image/heif;image/heic-sequence;image/heif-sequence;image/avif;image/avif-sequence;image/jp2;image/jpx;image/x-jp2-codestream;image/vnd.adobe.photoshop;image/x-psd;image/photoshop;application/photoshop;application/x-photoshop;image/vnd.radiance;image/x-hdr;image/x-pfm;image/vnd.ms-dds;image/x-dds;image/ktx;image/ktx2;image/x-astc;image/x-pkm;image/x-pvr;application/x-ccz;image/x-pvr-ccz;application/x-basis-universal;image/x-basis;image/aces;image/x-exr;image/x-dpx;image/x-cineon;image/vnd.zbrush.pcx;image/x-pcx;image/x-dcx;image/x-sgi;image/sgi;image/x-rgb;image/x-cmu-raster;image/x-sun-raster;image/x-xbitmap;image/x-xbm;image/x-xpixmap;image/x-xpm;image/vnd.wap.wbmp;image/x-xwindowdump;image/x-xwd;image/x-ilbm;image/x-iff;image/x-pict;application/fits;image/fits;image/x-fits;application/x-photo-cd;image/x-photo-cd;image/svg+xml;image/svg+xml-compressed;application/pdf;application/x-pdf;application/illustrator;application/vnd.adobe.illustrator;application/eps;application/x-eps;image/eps;image/x-eps;application/x-openraster;image/openraster;application/x-krita;application/vnd.krita;application/x-procreate;application/vnd.procreate;application/x-sketch;application/vnd.sketch;application/vnd.adobe.xd;application/x-adobe-xd;application/x-figma;application/vnd.figma;application/vnd.corel-draw;application/coreldraw;application/x-coreldraw;application/x-cdr;image/x-coreldraw;image/x-cdr;application/x-affinity-photo;application/x-affinity-designer;application/x-affinity-publisher;application/x-paintdotnet;image/x-paintnet;application/x-clip-studio-paint;application/vnd.celsys.clip;application/x-indesign;application/vnd.adobe.indesign;application/x-xcf;image/x-xcf;image/x-compressed-xcf;application/x-gimp-gbr;image/x-gimp-gbr;application/x-gimp-pat;image/x-gimp-pat;application/x-vtf;image/x-vtf;application/x-blp;image/x-blp;application/x-tim;image/x-tim;application/x-msp-paint;image/x-msp;application/x-macpaint;image/x-macpaint;application/x-flic;video/x-flic;video/x-fli;video/x-flc;application/x-quake2-wal;image/x-quake2-wal;application/x-aseprite;image/x-aseprite;application/x-blender;image/x-dcraw;image/x-adobe-dng;image/x-canon-cr2;image/x-canon-cr3;image/x-canon-crw;image/x-nikon-nef;image/x-nikon-nrw;image/x-sony-arw;image/x-sony-sr2;image/x-sony-srf;image/x-olympus-orf;image/x-panasonic-raw;image/x-panasonic-rw2;image/x-pentax-pef;image/x-fuji-raf;image/x-kodak-dcr;image/x-kodak-k25;image/x-kodak-kdc;image/x-minolta-mrw;image/x-epson-erf;image/x-samsung-srw;image/x-sigma-x3f;application/vnd.comicbook+zip;application/vnd.comicbook-rar;application/x-cbz;application/x-cbr;application/x-cb7;application/x-cbt;

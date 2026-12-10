@@ -20,8 +20,8 @@ Pikna has no stable release yet. The current pre-release is published on GitHub 
    | System | File | What is inside |
    | --- | --- | --- |
    | Windows, 64-bit | `pikna-0.1.0-rc.1-windows-x86_64.zip` | `pikna.exe`, `pikna.com`, `README.txt`, `LICENSE`, `THIRD-PARTY-NOTICES.txt` |
-   | Linux, 64-bit (x86_64) | `pikna-0.1.0-rc.1-linux-x86_64.tar.gz` | `pikna`, `LICENSE`, `THIRD-PARTY-NOTICES.txt` |
-   | Linux ARM64 | `pikna-0.1.0-rc.1-linux-aarch64.tar.gz` | `pikna`, `LICENSE`, `THIRD-PARTY-NOTICES.txt` |
+   | Linux, 64-bit (x86_64) | `pikna-0.1.0-rc.1-linux-x86_64.tar.gz` | `pikna`, `README.txt`, `pikna.desktop`, `pikna.png`, `LICENSE`, `THIRD-PARTY-NOTICES.txt` |
+   | Linux ARM64 | `pikna-0.1.0-rc.1-linux-aarch64.tar.gz` | `pikna`, `README.txt`, `pikna.desktop`, `pikna.png`, `LICENSE`, `THIRD-PARTY-NOTICES.txt` |
    | macOS (Apple silicon) | `pikna-0.1.0-rc.1-macos-aarch64.zip` | the app bundle `Pikna.app` |
 
 2. Unpack it into a folder you will keep. The Windows zip has the files at its root; each Linux archive has one folder inside; the macOS zip contains the app bundle `Pikna.app`.
@@ -159,4 +159,4 @@ The first command prints the version number. The second opens a picture; the fir
 2. Delete the executable (on Windows `pikna.exe` and `pikna.com`; on macOS, drag `Pikna.app` to the Trash, and delete the link if you made one).
 3. To clear the settings as well, delete the configuration folder: `%APPDATA%\pikna\` on Windows, `~/Library/Application Support/pikna/` on macOS, `~/.config/pikna/` on Linux.
 
-<!-- translated-from: f1b952c3d3b0 -->
+<!-- translated-from: 13a0a39f7eab -->

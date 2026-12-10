@@ -246,7 +246,8 @@ jobs:
           name="pikna-${VERSION}-linux-${{ matrix.cpu }}"
           rm -rf stage dist
           mkdir -p "stage/$name" dist
-          cp "$PIKNA_BIN" LICENSE target/THIRD-PARTY-NOTICES.txt "stage/$name/"
+          cp "$PIKNA_BIN" LICENSE target/THIRD-PARTY-NOTICES.txt packaging/linux/README.txt packaging/linux/pikna.desktop "stage/$name/"
+          cp crates/pikna/resources/pikna-256.png "stage/$name/pikna.png"
           chmod 755 "stage/$name/pikna"
           tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$(git log -1 --format=%ct)" \
             -C stage -cf - "$name" | gzip -9n > "dist/$name.tar.gz"
@@ -260,8 +261,10 @@ jobs:
           dir=$(mktemp -d)
           tar -xzf "dist/$name.tar.gz" -C "$dir"
           [ "$(ls "$dir" | tr '\n' ' ')" = "$name " ] || { echo "::error::tar.gz 里的顶层目录不对：$(ls "$dir")"; exit 1; }
-          [ "$(ls "$dir/$name" | tr '\n' ' ')" = "LICENSE THIRD-PARTY-NOTICES.txt pikna " ] || { echo "::error::tar.gz 里的文件不对：$(ls "$dir/$name")"; exit 1; }
+          [ "$(ls "$dir/$name" | tr '\n' ' ')" = "LICENSE README.txt THIRD-PARTY-NOTICES.txt pikna pikna.desktop pikna.png " ] || { echo "::error::tar.gz 里的文件不对：$(ls "$dir/$name")"; exit 1; }
           [ -x "$dir/$name/pikna" ] || { echo "::error::pikna 不可执行"; exit 1; }
+          desktop-file-validate "$dir/$name/pikna.desktop"
+          cmp -s "$dir/$name/pikna.png" crates/pikna/resources/pikna-256.png || { echo "::error::pikna.png 不是那份 256×256 图标"; exit 1; }
           reported=$("$dir/$name/pikna" --version | head -n 1)
           echo "pikna --version: $reported"
           case "$reported" in "pikna ${VERSION}"*) ;; *) echo "::error::报的版本不是 ${VERSION}"; exit 1 ;; esac
