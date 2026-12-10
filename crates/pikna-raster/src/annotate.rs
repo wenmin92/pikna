@@ -1,0 +1,266 @@
+//! 标注：把简单的矢量形状直接画进位图。
+//!
+//! 坐标是图像像素坐标，整数落在像素中心；颜色是非预乘的 `0xAARRGGBB`。
+//! 形状保存时已经合成进图，没有单独的图层。
+
+use crate::{Bitmap, Fx};
+
+/// 一笔标注。
+#[derive(Clone, Debug, PartialEq)]
+pub enum Annotation {
+    Line {
+        from: (f64, f64),
+        to: (f64, f64),
+        width: usize,
+        color: u32,
+    },
+    Arrow {
+        from: (f64, f64),
+        to: (f64, f64),
+        width: usize,
+        color: u32,
+    },
+    Rectangle {
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        width: usize,
+        color: u32,
+    },
+    Ellipse {
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        width: usize,
+        color: u32,
+    },
+    Pen {
+        points: Vec<(f64, f64)>,
+        width: usize,
+        color: u32,
+    },
+    /// 把 `(x, y)` 起 `w`×`h` 一块打成 `block` 像素见方的马赛克（图像像素）。
+    Mosaic {
+        x: usize,
+        y: usize,
+        w: usize,
+        h: usize,
+        block: usize,
+    },
+}
+
+impl Bitmap {
+    /// 画上 `annotation` 后的新位图；原图不变。
+    pub fn annotated(&self, annotation: &Annotation) -> Bitmap {
+        let mut out = self.clone();
+        match annotation {
+            Annotation::Line {
+                from,
+                to,
+                width,
+                color,
+            } => line(&mut out, *from, *to, *width, *color),
+            Annotation::Arrow {
+                from,
+                to,
+                width,
+                color,
+            } => arrow(&mut out, *from, *to, *width, *color),
+            Annotation::Rectangle {
+                x,
+                y,
+                w,
+                h,
+                width,
+                color,
+            } => {
+                let (x0, y0) = (*x, *y);
+                let (x1, y1) = (*x + (*w - 1.0).max(0.0), *y + (*h - 1.0).max(0.0));
+                line(&mut out, (x0, y0), (x1, y0), *width, *color);
+                line(&mut out, (x1, y0), (x1, y1), *width, *color);
+                line(&mut out, (x1, y1), (x0, y1), *width, *color);
+                line(&mut out, (x0, y1), (x0, y0), *width, *color);
+            }
+            Annotation::Ellipse {
+                x,
+                y,
+                w,
+                h,
+                width,
+                color,
+            } => {
+                if *w > 0.0 && *h > 0.0 {
+                    let (cx, cy) = (*x + *w / 2.0, *y + *h / 2.0);
+                    let n = ((*w + *h).ceil() as usize).clamp(48, 512);
+                    let mut prev = None;
+                    for i in 0..=n {
+                        let a = i as f64 / n as f64 * std::f64::consts::TAU;
+                        let p = (cx + a.cos() * *w / 2.0, cy + a.sin() * *h / 2.0);
+                        if let Some(q) = prev {
+                            line(&mut out, q, p, *width, *color);
+                        }
+                        prev = Some(p);
+                    }
+                }
+            }
+            Annotation::Pen {
+                points,
+                width,
+                color,
+            } => {
+                if points.len() == 1 {
+                    line(&mut out, points[0], points[0], *width, *color);
+                }
+                for pair in points.windows(2) {
+                    line(&mut out, pair[0], pair[1], *width, *color);
+                }
+            }
+            Annotation::Mosaic { x, y, w, h, block } => mosaic(&mut out, *x, *y, *w, *h, *block),
+        }
+        out.opaque = out.px.iter().all(|p| p >> 24 == 0xFF);
+        out
+    }
+}
+
+fn blend(dst: u32, color: u32, coverage: u32) -> u32 {
+    if coverage == 0 || color >> 24 == 0 {
+        return dst;
+    }
+    let sa = ((color >> 24) * coverage + 127) / 255;
+    if sa == 0 {
+        return dst;
+    }
+    let sr = (((color >> 16) & 255) * (color >> 24) / 255 * coverage + 127) / 255;
+    let sg = (((color >> 8) & 255) * (color >> 24) / 255 * coverage + 127) / 255;
+    let sb = (((color) & 255) * (color >> 24) / 255 * coverage + 127) / 255;
+    let da = dst >> 24;
+    let inv = 255 - sa;
+    let a = sa + (da * inv + 127) / 255;
+    let r = sr + (((dst >> 16) & 255) * inv + 127) / 255;
+    let g = sg + (((dst >> 8) & 255) * inv + 127) / 255;
+    let b = sb + (((dst) & 255) * inv + 127) / 255;
+    (a.min(255) << 24) | (r.min(a) << 16) | (g.min(a) << 8) | b.min(a)
+}
+
+fn plot(bmp: &mut Bitmap, x: isize, y: isize, color: u32, coverage: u32) {
+    if x >= 0 && y >= 0 && (x as usize) < bmp.w && (y as usize) < bmp.h {
+        let i = y as usize * bmp.w + x as usize;
+        bmp.px[i] = blend(bmp.px[i], color, coverage);
+    }
+}
+
+/// 画一条圆头粗线。距离边缘半个像素内做抗锯齿；坐标故意按像素中心解释，
+/// 这样 1 像素宽的水平/垂直线在整数坐标上正好落在整像素上。
+fn line(bmp: &mut Bitmap, from: (f64, f64), to: (f64, f64), width: usize, color: u32) {
+    // 正水平/垂直的细线最常见：直接盖住整像素，避免浮点误差让边缘断掉。
+    if width == 1 && (from.1 - to.1).abs() < f64::EPSILON {
+        let y = from.1.round() as isize;
+        for x in (from.0.min(to.0).round() as isize)..=(from.0.max(to.0).round() as isize) {
+            plot(bmp, x, y, color, 255);
+        }
+        return;
+    }
+    if width == 1 && (from.0 - to.0).abs() < f64::EPSILON {
+        let x = from.0.round() as isize;
+        for y in (from.1.min(to.1).round() as isize)..=(from.1.max(to.1).round() as isize) {
+            plot(bmp, x, y, color, 255);
+        }
+        return;
+    }
+    let radius = width.max(1) as f64 / 2.0;
+    let pad = radius + 1.0;
+    let (min_x, max_x) = (from.0.min(to.0) - pad, from.0.max(to.0) + pad);
+    let (min_y, max_y) = (from.1.min(to.1) - pad, from.1.max(to.1) + pad);
+    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+    let len2 = dx * dx + dy * dy;
+    for y in min_y.floor() as isize..=max_y.ceil() as isize {
+        for x in min_x.floor() as isize..=max_x.ceil() as isize {
+            let (px, py) = (x as f64, y as f64);
+            let dist = if len2 == 0.0 {
+                (px - from.0).hypot(py - from.1)
+            } else {
+                let t = (((px - from.0) * dx + (py - from.1) * dy) / len2).clamp(0.0, 1.0);
+                (px - (from.0 + dx * t)).hypot(py - (from.1 + dy * t))
+            };
+            let cov = ((radius + 0.5 - dist) * 255.0).round().clamp(0.0, 255.0) as u32;
+            plot(bmp, x, y, color, cov);
+        }
+    }
+}
+
+fn arrow(bmp: &mut Bitmap, from: (f64, f64), to: (f64, f64), width: usize, color: u32) {
+    line(bmp, from, to, width, color);
+    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+    let len = dx.hypot(dy);
+    if len < 2.0 {
+        return;
+    }
+    let ux = dx / len;
+    let uy = dy / len;
+    let head = (width.max(1) as f64 * 2.5 + 4.0).min(len.max(4.0));
+    let half = head * 0.55;
+    let bx = to.0 - ux * head;
+    let by = to.1 - uy * head;
+    triangle(
+        bmp,
+        to,
+        (bx - uy * half, by + ux * half),
+        (bx + uy * half, by - ux * half),
+        color,
+    );
+}
+
+fn edge(a: (f64, f64), b: (f64, f64), p: (f64, f64)) -> f64 {
+    (p.0 - a.0) * (b.1 - a.1) - (p.1 - a.1) * (b.0 - a.0)
+}
+
+/// 简单三角形填充，4 个亚像素样本做一点边缘抗锯齿。箭头小，逐像素成本低。
+fn triangle(bmp: &mut Bitmap, a: (f64, f64), b: (f64, f64), c: (f64, f64), color: u32) {
+    let min_x = a.0.min(b.0).min(c.0).floor() as isize;
+    let max_x = a.0.max(b.0).max(c.0).ceil() as isize;
+    let min_y = a.1.min(b.1).min(c.1).floor() as isize;
+    let max_y = a.1.max(b.1).max(c.1).ceil() as isize;
+    let ab = edge(a, b, c);
+    if ab == 0.0 {
+        return;
+    }
+    for y in min_y..=max_y {
+        for x in min_x..=max_x {
+            let mut hit = 0;
+            for (ox, oy) in [(-0.25, -0.25), (0.25, -0.25), (-0.25, 0.25), (0.25, 0.25)] {
+                let p = (x as f64 + ox, y as f64 + oy);
+                let s1 = edge(a, b, p) * ab >= 0.0;
+                let s2 = edge(b, c, p) * ab >= 0.0;
+                let s3 = edge(c, a, p) * ab >= 0.0;
+                hit += usize::from(s1 && s2 && s3);
+            }
+            plot(bmp, x, y, color, (hit * 255 / 4) as u32);
+        }
+    }
+}
+
+fn mosaic(bmp: &mut Bitmap, x: usize, y: usize, w: usize, h: usize, block: usize) {
+    if w == 0 || h == 0 || x >= bmp.w || y >= bmp.h {
+        return;
+    }
+    let (w, h) = (w.min(bmp.w - x), h.min(bmp.h - y));
+    let Some(part) = bmp.cropped(x, y, w, h) else {
+        return;
+    };
+    let filtered = part.filtered(
+        Fx::Pixelate {
+            block: block.max(1) as u32,
+        },
+        1.0,
+    );
+    for row in 0..h {
+        let dst = (y + row) * bmp.w + x;
+        bmp.px[dst..dst + w].copy_from_slice(&filtered.px[row * w..(row + 1) * w]);
+    }
+}
+
+#[cfg(test)]
+#[path = "annotate/tests.rs"]
+mod tests;

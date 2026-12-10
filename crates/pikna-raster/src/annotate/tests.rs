@@ -1,0 +1,145 @@
+use crate::{Annotation, Bitmap};
+
+fn img(w: usize, h: usize) -> Bitmap {
+    Bitmap::from_rgb8(w, h, &vec![32u8; w * h * 3])
+}
+
+fn assert_premultiplied(b: &Bitmap) {
+    for &p in &b.px {
+        let a = p >> 24;
+        assert!((p >> 16) & 255 <= a, "{p:#010x}");
+        assert!((p >> 8) & 255 <= a, "{p:#010x}");
+        assert!(p & 255 <= a, "{p:#010x}");
+    }
+}
+
+#[test]
+fn a_line_paints_its_center_and_leaves_the_rest_untouched() {
+    let out = img(9, 5).annotated(&Annotation::Line {
+        from: (1.0, 2.0),
+        to: (7.0, 2.0),
+        width: 1,
+        color: 0xFFFF0000,
+    });
+    assert_eq!(out.px[2 * 9 + 1], 0xFFFF0000);
+    assert_eq!(out.px[2 * 9 + 4], 0xFFFF0000);
+    assert_eq!(out.px[2 * 9 + 7], 0xFFFF0000);
+    assert_eq!(out.px[9 + 4], 0xFF202020, "上下一行不受影响");
+    assert_eq!(out.px[3 * 9 + 4], 0xFF202020);
+}
+
+#[test]
+fn a_line_is_clipped_instead_of_panicking_outside_the_bitmap() {
+    let out = img(4, 4).annotated(&Annotation::Line {
+        from: (-20.0, 1.0),
+        to: (20.0, 1.0),
+        width: 3,
+        color: 0xFF00FF00,
+    });
+    assert_premultiplied(&out);
+}
+
+#[test]
+fn a_rectangle_draws_only_its_outline() {
+    let out = img(8, 8).annotated(&Annotation::Rectangle {
+        x: 2.0,
+        y: 2.0,
+        w: 4.0,
+        h: 4.0,
+        width: 1,
+        color: 0xFF0000FF,
+    });
+    assert_eq!(out.px[2 * 8 + 2], 0xFF0000FF);
+    assert_eq!(out.px[2 * 8 + 5], 0xFF0000FF);
+    assert_eq!(out.px[5 * 8 + 5], 0xFF0000FF);
+    assert_eq!(out.px[4 * 8 + 4], 0xFF202020, "中间不填");
+}
+
+#[test]
+fn an_arrow_has_a_head_near_its_end() {
+    let out = img(20, 10).annotated(&Annotation::Arrow {
+        from: (2.0, 5.0),
+        to: (17.0, 5.0),
+        width: 1,
+        color: 0xFFFFFF00,
+    });
+    assert_eq!(out.px[5 * 20 + 15], 0xFFFFFF00, "箭头杆");
+    assert_eq!(out.px[4 * 20 + 14], 0xFFFFFF00, "上侧翼");
+    assert_eq!(out.px[6 * 20 + 14], 0xFFFFFF00, "下侧翼");
+}
+
+#[test]
+fn an_ellipse_has_a_hollow_center_and_pixels_on_its_edge() {
+    let out = img(21, 21).annotated(&Annotation::Ellipse {
+        x: 2.0,
+        y: 2.0,
+        w: 16.0,
+        h: 16.0,
+        width: 1,
+        color: 0xFFFF00FF,
+    });
+    assert_eq!(out.px[10 * 21 + 10], 0xFF202020, "中间是空的");
+    let painted = out
+        .px
+        .iter()
+        .filter(|&&p| (p >> 16) & 255 > 100 && p & 255 > 100)
+        .count();
+    assert!(painted > 20, "椭圆边缘应画出来，只有 {painted} 个像素");
+}
+
+#[test]
+fn a_pen_stroke_connects_its_points() {
+    let out = img(10, 10).annotated(&Annotation::Pen {
+        points: vec![(1.0, 1.0), (8.0, 1.0), (8.0, 8.0)],
+        width: 1,
+        color: 0xFF00FFFF,
+    });
+    assert_eq!(out.px[10 + 4], 0xFF00FFFF);
+    assert_eq!(out.px[4 * 10 + 8], 0xFF00FFFF);
+}
+
+#[test]
+fn mosaic_changes_only_the_requested_region() {
+    let mut raw = Vec::new();
+    for y in 0..12 {
+        for x in 0..12 {
+            raw.extend_from_slice(&[(x * 20) as u8, (y * 20) as u8, 0]);
+        }
+    }
+    let before = Bitmap::from_rgb8(12, 12, &raw);
+    let out = before.annotated(&Annotation::Mosaic {
+        x: 2,
+        y: 2,
+        w: 8,
+        h: 8,
+        block: 4,
+    });
+    assert_eq!(out.px[0], before.px[0], "选区外不变");
+    assert_eq!(out.px[11 * 12 + 11], before.px[11 * 12 + 11]);
+    assert_eq!(out.px[2 * 12 + 2], out.px[2 * 12 + 5], "同一块内颜色一致");
+    assert_eq!(out.px[2 * 12 + 2], out.px[5 * 12 + 2]);
+}
+
+#[test]
+fn annotations_keep_the_premultiplied_alpha_invariant() {
+    let mut out = Bitmap::from_rgba8(8, 8, &[10, 20, 30, 100, 200, 150, 100, 50].repeat(64));
+    for ann in [
+        Annotation::Line {
+            from: (0.0, 0.0),
+            to: (7.0, 7.0),
+            width: 3,
+            color: 0xFFFF0000,
+        },
+        Annotation::Ellipse {
+            x: 1.0,
+            y: 1.0,
+            w: 6.0,
+            h: 6.0,
+            width: 2,
+            color: 0xFF00FF00,
+        },
+    ] {
+        out = out.annotated(&ann);
+    }
+    assert_premultiplied(&out);
+}
