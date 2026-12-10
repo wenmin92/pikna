@@ -6,11 +6,11 @@ use super::tools::DefaultsJob;
 use super::{App, GalleryPrefs, DONE_FLASH, FAILED_FLASH, LAST_STEP_FLASH, PROBLEM_FLASH};
 use crate::config::setting::{Op, Setting};
 use crate::config::{
-    self, DEFAULT_BACKGROUND, DEFAULT_BORDER, DEFAULT_BORDER_WIDTH, DEFAULT_CACHE_MB,
-    DEFAULT_CHANNEL_COLOR, DEFAULT_CORNER_ZOOM, DEFAULT_DIFF_GAIN, DEFAULT_EDIT_DOCK,
-    DEFAULT_EDIT_STATUS, DEFAULT_FONT_SIZE, DEFAULT_GALLERY_NAMES, DEFAULT_GALLERY_SIZE,
-    DEFAULT_NAVIGATOR, DEFAULT_ON_TOP, DEFAULT_PASTE_PATH, DEFAULT_PRELOAD, DEFAULT_RECENT_FILES,
-    DEFAULT_STRIP, DEFAULT_STRIP_SIZE, DEFAULT_TOOLBAR, DEFAULT_WRAP, DEFAULT_ZOOM_STEP,
+    self, DEFAULT_BACKGROUND, DEFAULT_CACHE_MB, DEFAULT_CHANNEL_COLOR, DEFAULT_CORNER_ZOOM,
+    DEFAULT_DIFF_GAIN, DEFAULT_EDIT_DOCK, DEFAULT_EDIT_STATUS, DEFAULT_FONT_SIZE,
+    DEFAULT_GALLERY_NAMES, DEFAULT_GALLERY_SIZE, DEFAULT_NAVIGATOR, DEFAULT_ON_TOP,
+    DEFAULT_PASTE_PATH, DEFAULT_PRELOAD, DEFAULT_RECENT_FILES, DEFAULT_STRIP, DEFAULT_STRIP_SIZE,
+    DEFAULT_TOOLBAR, DEFAULT_WRAP, DEFAULT_ZOOM_STEP,
 };
 use crate::external;
 use crate::i18n;
@@ -49,8 +49,6 @@ impl App {
         let (keymap, problems) = Keymap::from_config(cfg);
         self.keymap = keymap;
         self.bg = cfg.background.unwrap_or(DEFAULT_BACKGROUND);
-        self.border = cfg.border.unwrap_or(DEFAULT_BORDER);
-        self.border_width = cfg.border_width.unwrap_or(DEFAULT_BORDER_WIDTH) as usize;
         self.zoom_factor = 1.0 + f64::from(cfg.zoom_step.unwrap_or(DEFAULT_ZOOM_STEP)) / 100.0;
         self.font_px = cfg.font_size.unwrap_or(DEFAULT_FONT_SIZE);
         self.wrap = cfg.wrap.unwrap_or(DEFAULT_WRAP);

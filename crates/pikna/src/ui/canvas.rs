@@ -314,16 +314,6 @@ impl<'a> Canvas<'a> {
             self.fill_rect(x - half, y - half, t, t, color);
         }
     }
-
-    /// 沿画布边缘描一圈 `thickness` 像素的线。
-    pub fn border(&mut self, thickness: usize, color: u32) {
-        let t = thickness.min(self.w / 2).min(self.h / 2);
-        let (w, h) = (self.w, self.h);
-        self.fill_rect(0, 0, w, t, color);
-        self.fill_rect(0, (h - t) as i32, w, t, color);
-        self.fill_rect(0, t as i32, t, h - 2 * t, color);
-        self.fill_rect((w - t) as i32, t as i32, t, h - 2 * t, color);
-    }
 }
 
 #[cfg(test)]
@@ -637,15 +627,5 @@ mod tests {
         // 画布是空的也不 panic
         let mut empty: Vec<u32> = Vec::new();
         Canvas::new(&mut empty, 0, 0).line((0, 0), (5, 5), 3, 0xFFFFFFFF);
-    }
-
-    #[test]
-    fn border_draws_four_edges() {
-        let mut buf = vec![0xFF000000; 10 * 8];
-        let mut c = Canvas::new(&mut buf, 10, 8);
-        c.border(2, 0xFFFFFFFF);
-        let lit = |x: usize, y: usize| buf[y * 10 + x] == 0xFFFFFFFF;
-        assert!(lit(0, 0) && lit(9, 7) && lit(5, 1) && lit(1, 4) && lit(8, 4) && lit(5, 6));
-        assert!(!lit(5, 4) && !lit(2, 2));
     }
 }

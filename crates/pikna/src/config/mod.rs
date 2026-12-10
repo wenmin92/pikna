@@ -67,11 +67,8 @@ pub struct ToolSpec {
 pub struct Config {
     /// 再次启动时把文件交给已经开着的窗口，而不是另开一个。
     pub single_instance: bool,
-    /// 画布底色与鼠标进入时的边框色（不透明 ARGB）；没写就用内置的。
+    /// 画布底色（不透明 ARGB）与滚轮每格缩放的百分比；没写就用内置的。
     pub background: Option<u32>,
-    pub border: Option<u32>,
-    /// 边框宽度（像素，0 是不画）与滚轮每格缩放的百分比；没写就用内置的。
-    pub border_width: Option<u32>,
     pub zoom_step: Option<u32>,
     /// 键盘平移一下看窗口的百分之几；没写就用内置的。
     pub pan_step: Option<u32>,
@@ -157,10 +154,9 @@ pub struct Config {
 /// 幻灯片每张停留的秒数能填多少（太短翻得人头晕，太长没有意义）。
 pub const SLIDESHOW_SECS: std::ops::RangeInclusive<f64> = 0.5..=3600.0;
 
-/// 整数设置能填多少：字号（再小看不清，再大一屏放不下多少）、边框宽度、滚轮每格缩放的百分比、
+/// 整数设置能填多少：字号（再小看不清，再大一屏放不下多少）、滚轮每格缩放的百分比、
 /// 缓存上限（MB；最小留够缓存一张大图，最大 16 GiB）。
 pub const FONT_SIZE: std::ops::RangeInclusive<i64> = 10..=24;
-pub const BORDER_WIDTH: std::ops::RangeInclusive<i64> = 0..=8;
 pub const ZOOM_STEP: std::ops::RangeInclusive<i64> = 2..=50;
 pub const CACHE_MB: std::ops::RangeInclusive<i64> = 64..=16384;
 /// 贴图的不透明度能填多少（百分数；再淡就找不到了）。
@@ -187,11 +183,9 @@ pub const UNDO_MB: std::ops::RangeInclusive<i64> = 64..=16384;
 pub const RENAME_START: std::ops::RangeInclusive<i64> = 0..=batch::MAX_START as i64;
 pub const RENAME_DIGITS: std::ops::RangeInclusive<i64> = 1..=batch::MAX_DIGITS as i64;
 
-/// 没写的设置用什么：画布底色与边框色（不透明 ARGB）、幻灯片每张停留多久、播完要不要回到第一张，
+/// 没写的设置用什么：画布底色（不透明 ARGB）、幻灯片每张停留多久、播完要不要回到第一张，
 /// 以及其余的开关与数值。
 pub const DEFAULT_BACKGROUND: u32 = 0xFF1B_1B1B;
-pub const DEFAULT_BORDER: u32 = 0xFF4C_9AFF;
-pub const DEFAULT_BORDER_WIDTH: u32 = 2;
 pub const DEFAULT_ZOOM_STEP: u32 = 10;
 pub const DEFAULT_SLIDESHOW_INTERVAL: Duration = Duration::from_secs(3);
 pub const DEFAULT_SLIDESHOW_LOOP: bool = true;

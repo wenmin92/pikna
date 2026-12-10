@@ -157,8 +157,6 @@ pub fn template() -> String {
         tr("
 [view]
 # background = \"#1b1b1b\"   # 画布底色
-# border = \"#4c9aff\"       # 鼠标进入窗口时的边框色
-# border_width = 2         # 边框宽度（像素），0 是不画（0～8）
 # zoom_step = 10           # 滚轮滚一格放大或缩小百分之几（2～50）
 # pan_step = 10            # 键盘平移（Alt+方向键）一下看窗口宽（上下是高）的百分之几（1～100）
 # open_zoom = \"auto\"       # 打开图片时的缩放：auto 放得下 100%、放不下缩小；actual 总是 100%；fit 总是适应窗口；

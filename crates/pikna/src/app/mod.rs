@@ -85,11 +85,11 @@ use winit::window::{CursorIcon, Window, WindowId, WindowLevel};
 use crate::cache::Cache;
 use crate::compare::{self, Compare};
 use crate::config::{
-    Settings, DEFAULT_BACKGROUND, DEFAULT_BORDER, DEFAULT_BORDER_WIDTH, DEFAULT_CACHE_MB,
-    DEFAULT_CHANNEL_COLOR, DEFAULT_CORNER_REACH, DEFAULT_CORNER_ZOOM, DEFAULT_DIFF_GAIN,
-    DEFAULT_EDIT_DOCK, DEFAULT_EDIT_STATUS, DEFAULT_FLASH_TIME, DEFAULT_FONT_SIZE,
-    DEFAULT_NAVIGATOR, DEFAULT_ON_TOP, DEFAULT_PAN_STEP, DEFAULT_PASTE_PATH, DEFAULT_PRELOAD,
-    DEFAULT_PRELOAD_MAX_MB, DEFAULT_STRIP_SIZE, DEFAULT_THUMB_CACHE_MB, DEFAULT_WRAP,
+    Settings, DEFAULT_BACKGROUND, DEFAULT_CACHE_MB, DEFAULT_CHANNEL_COLOR, DEFAULT_CORNER_REACH,
+    DEFAULT_CORNER_ZOOM, DEFAULT_DIFF_GAIN, DEFAULT_EDIT_DOCK, DEFAULT_EDIT_STATUS,
+    DEFAULT_FLASH_TIME, DEFAULT_FONT_SIZE, DEFAULT_NAVIGATOR, DEFAULT_ON_TOP, DEFAULT_PAN_STEP,
+    DEFAULT_PASTE_PATH, DEFAULT_PRELOAD, DEFAULT_PRELOAD_MAX_MB, DEFAULT_STRIP_SIZE,
+    DEFAULT_THUMB_CACHE_MB, DEFAULT_WRAP,
 };
 use crate::edit::{EditOp, History};
 use crate::folder::{kind_of, FileList, Kind};
@@ -394,10 +394,8 @@ pub struct App {
     settings: Settings,
     /// 按键、鼠标与滚轮动作对应的命令，按配置生成。
     keymap: Keymap,
-    /// 画布底色与鼠标进入时的边框色、边框宽度（像素）。
+    /// 画布底色。
     bg: u32,
-    border: u32,
-    border_width: usize,
     /// 滚轮每格缩放乘的倍数（默认 1.1）。
     zoom_factor: f64,
     /// 界面正文的字号（100% 缩放下的像素数）。
@@ -607,8 +605,6 @@ impl App {
             settings,
             keymap: Keymap::defaults(),
             bg: DEFAULT_BACKGROUND,
-            border: DEFAULT_BORDER,
-            border_width: DEFAULT_BORDER_WIDTH as usize,
             zoom_factor: view::ZOOM_FACTOR,
             font_px: DEFAULT_FONT_SIZE,
             wrap: DEFAULT_WRAP,

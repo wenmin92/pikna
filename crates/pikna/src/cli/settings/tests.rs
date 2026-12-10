@@ -55,8 +55,8 @@ fn every_subcommand_is_parsed() {
     assert_eq!(config_cmd(&["list"]), ConfigCmd::List);
     assert_eq!(config_cmd(&["edit"]), ConfigCmd::Edit);
     assert_eq!(
-        config_cmd(&["get", "view.border"]),
-        ConfigCmd::Get("view.border".into())
+        config_cmd(&["get", "view.background"]),
+        ConfigCmd::Get("view.background".into())
     );
     assert_eq!(
         config_cmd(&["set", "keys.Ctrl+G", "grayscale"]),
@@ -81,7 +81,7 @@ fn help_and_mistakes_are_told_apart() {
         assert!(matches!(parse(&args(&all)), Ok(Command::Help)), "{all:?}");
     }
     assert!(fails(&["get"]).contains("config get"));
-    assert!(fails(&["set", "view.border"]).contains("config set"));
+    assert!(fails(&["set", "view.background"]).contains("config set"));
     assert!(fails(&["unset", "a", "b"]).contains("config unset"));
     assert!(fails(&["path", "x"]).contains("config path"));
     assert!(fails(&["--bogus"]).contains("--bogus"));
@@ -138,16 +138,20 @@ fn a_rejected_value_exits_with_one_and_leaves_the_file_alone() {
 
 #[test]
 fn get_prints_the_bare_value_and_unset_goes_back_to_the_default() {
-    let (dir, mut settings) = temp("get", Some("[view]\nborder = \"#112233\"\n"));
-    let done = execute(ConfigCmd::Get("view.border".into()), &mut settings);
+    let (dir, mut settings) = temp("get", Some("[view]\nbackground = \"#112233\"\n"));
+    let done = execute(ConfigCmd::Get("view.background".into()), &mut settings);
     assert_eq!((done.out.as_str(), done.code), ("#112233\n", 0));
-    let done = execute(ConfigCmd::Unset("view.border".into()), &mut settings);
+    let done = execute(ConfigCmd::Unset("view.background".into()), &mut settings);
     assert_eq!(done.code, 0, "{}", done.err);
-    assert!(done.out.starts_with("已取消 view.border"), "{}", done.out);
-    let done = execute(ConfigCmd::Get("view.border".into()), &mut settings);
-    assert_eq!(done.out, "#4c9aff\n");
+    assert!(
+        done.out.starts_with("已取消 view.background"),
+        "{}",
+        done.out
+    );
+    let done = execute(ConfigCmd::Get("view.background".into()), &mut settings);
+    assert_eq!(done.out, "#1b1b1b\n");
     // 再取消一次：本来就没有
-    let done = execute(ConfigCmd::Unset("view.border".into()), &mut settings);
+    let done = execute(ConfigCmd::Unset("view.background".into()), &mut settings);
     assert_eq!(done.code, 0);
     assert!(done.out.contains("本来就没有"), "{}", done.out);
     let done = execute(ConfigCmd::Get("tool.1.run".into()), &mut settings);
@@ -195,8 +199,8 @@ fn path_says_where_and_without_a_place_everything_explains() {
     for cmd in [
         ConfigCmd::Path,
         ConfigCmd::Edit,
-        ConfigCmd::Set("view.border".into(), "#000".into()),
-        ConfigCmd::Unset("view.border".into()),
+        ConfigCmd::Set("view.background".into(), "#000".into()),
+        ConfigCmd::Unset("view.background".into()),
     ] {
         let done = execute(cmd, &mut nowhere);
         assert_eq!(done.code, 1);
@@ -252,7 +256,7 @@ fn in_english_the_mistakes_in_a_config_command_are_explained_in_english() {
         let cases: [(&[&str], &str); 5] = [
             (&["get"], "config get: wrong number of arguments"),
             (
-                &["set", "view.border"],
+                &["set", "view.background"],
                 "config set: wrong number of arguments",
             ),
             (

@@ -64,9 +64,9 @@ fn a_plain_setting_changes_only_its_own_line() {
         out,
         "# 我的\nsingle_instance = true  # 说明\n\n[view]\nbackground = \"#111111\"\n"
     );
-    let out = one(&out, set_op("view.border", "#abc"));
-    assert!(out.contains("border = \"#aabbcc\""), "{out}");
-    assert_eq!(cfg(&out).border, Some(0xFFAA_BBCC));
+    let out = one(&out, set_op("view.background", "#abc"));
+    assert!(out.contains("background = \"#aabbcc\""), "{out}");
+    assert_eq!(cfg(&out).background, Some(0xFFAA_BBCC));
     assert!(cfg(&out).single_instance);
 }
 
@@ -85,7 +85,7 @@ fn colors_are_accepted_with_or_without_the_hash_and_written_the_same_way() {
         why.contains("view.background") && why.contains("颜色"),
         "{why}"
     );
-    assert!(apply("", &[set_op("view.border", "#12345")]).is_err());
+    assert!(apply("", &[set_op("view.background", "#12345")]).is_err());
 }
 
 #[test]
@@ -171,7 +171,7 @@ fn the_newer_settings_each_live_in_their_own_table() {
         ("ui.toolbar", "false", "ui", "toolbar"),
         ("ui.navigator", "false", "ui", "navigator"),
         ("ui.font_size", "18", "ui", "font_size"),
-        ("view.border_width", "4", "view", "border_width"),
+        ("view.pan_step", "20", "view", "pan_step"),
         ("view.zoom_step", "25", "view", "zoom_step"),
         ("browse.wrap", "false", "browse", "wrap"),
         ("browse.preload", "false", "browse", "preload"),
@@ -595,7 +595,7 @@ fn unset_comments_the_line_out_and_the_default_returns() {
         "single_instance = true\n[slideshow]\ninterval = 4  # 慢一点\n"
     );
     // 本来就没有的，原样不动
-    assert_eq!(one(text, Op::unset("view.border")), text);
+    assert_eq!(one(text, Op::unset("view.pan_step")), text);
 }
 
 #[test]
@@ -837,16 +837,16 @@ fn only_new_problems_count_and_line_numbers_do_not_matter() {
 fn several_ops_are_all_or_nothing() {
     let text = "single_instance = true\n";
     let ops = [
-        set_op("view.border", "#000"),
+        set_op("view.background", "#000"),
         set_op("slideshow.interval", "0"),
     ];
     assert!(apply(text, &ops).is_err());
     let ops = [
-        set_op("view.border", "#000"),
+        set_op("view.background", "#000"),
         set_op("slideshow.loop", "false"),
     ];
     let out = apply(text, &ops).unwrap();
-    assert_eq!(cfg(&out).border, Some(0xFF00_0000));
+    assert_eq!(cfg(&out).background, Some(0xFF00_0000));
     assert_eq!(cfg(&out).slideshow_loop, Some(false));
 }
 
@@ -884,12 +884,12 @@ fn the_first_set_creates_the_documented_file_and_later_ones_keep_the_users_comme
 fn nothing_is_written_when_nothing_changes_or_when_a_step_fails() {
     let dir = temp_dir("noop");
     let path = dir.join("config.toml");
-    apply_to_file(&path, &[Op::unset("view.border")]).unwrap();
+    apply_to_file(&path, &[Op::unset("view.pan_step")]).unwrap();
     assert!(!path.exists(), "没有实际改动，不该建文件");
 
     fs::write(&path, "single_instance = true\n").unwrap();
     let ops = [
-        set_op("view.border", "#000"),
+        set_op("view.zoom_step", "20"),
         set_op("view.background", "不是颜色"),
     ];
     assert!(apply_to_file(&path, &ops).is_err());
@@ -923,7 +923,7 @@ fn get_and_list_show_what_is_in_effect() {
     let config = cfg(text);
     assert_eq!(get(&config, "single_instance").unwrap(), "true");
     assert_eq!(get(&config, "view.background").unwrap(), "#202020");
-    assert_eq!(get(&config, "view.border").unwrap(), "#4c9aff");
+    assert_eq!(get(&config, "view.zoom_step").unwrap(), "10");
     assert_eq!(get(&config, "slideshow.interval").unwrap(), "2.5");
     assert_eq!(get(&config, "slideshow.loop").unwrap(), "true");
     assert_eq!(get(&config, "keys.G").unwrap(), "grayscale");

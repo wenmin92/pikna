@@ -468,13 +468,13 @@ fn the_paste_path_switch_is_in_its_own_group_and_toggles_like_any_bool() {
 
 #[test]
 fn restoring_the_default_drops_the_setting_and_is_unavailable_when_already_default() {
-    let mut rig = Rig::new("[view]\nborder = \"#123456\"\n");
-    rig.select(setting_index(Setting::Border));
+    let mut rig = Rig::new("[view]\nbackground = \"#123456\"\n");
+    rig.select(setting_index(Setting::Background));
     assert!(rig.enabled("default"));
     rig.press("default");
-    assert_eq!(rig.config().border, None);
+    assert_eq!(rig.config().background, None);
     assert!(!rig.enabled("default"), "已经是默认了");
-    assert_eq!(rig.note(general::NOTE), "边框颜色已恢复默认");
+    assert_eq!(rig.note(general::NOTE), "画布底色已恢复默认");
 }
 
 #[test]
@@ -1199,11 +1199,11 @@ fn the_tree_keeps_the_focus_when_the_file_changes_underneath_it() {
 #[test]
 fn each_page_remembers_what_was_selected_in_it() {
     let mut rig = Rig::new("");
-    rig.select(setting_index(Setting::Border));
+    rig.select(setting_index(Setting::Background));
     rig.page(Page::Keys);
     rig.select(command_index(Action::Blur));
     rig.page(Page::General);
-    assert_eq!(rig.selected(), setting_index(Setting::Border));
+    assert_eq!(rig.selected(), setting_index(Setting::Background));
     rig.page(Page::Keys);
     assert_eq!(rig.selected(), command_index(Action::Blur));
 }
@@ -1241,15 +1241,15 @@ fn a_failed_write_says_why_and_keeps_what_was_typed() {
 #[test]
 fn a_change_made_to_the_file_from_outside_refreshes_the_panel() {
     let mut rig = Rig::new("");
-    rig.select(setting_index(Setting::Border));
-    rig.text = "[view]\nborder = \"#abcdef\"\n".to_string();
+    rig.select(setting_index(Setting::Background));
+    rig.text = "[view]\nbackground = \"#abcdef\"\n".to_string();
     let config = rig.config();
     rig.tool.settings_synced(&config, None);
-    assert_eq!(rig.items()[setting_index(Setting::Border)].1, "#abcdef");
+    assert_eq!(rig.items()[setting_index(Setting::Background)].1, "#abcdef");
     assert_eq!(rig.tool.form.input(general::EDIT), "#abcdef");
     assert_eq!(
         rig.selected(),
-        setting_index(Setting::Border),
+        setting_index(Setting::Background),
         "选中的还是它"
     );
 }
@@ -1626,7 +1626,7 @@ fn searching_the_general_page_moves_the_editor_to_the_first_match() {
 
 #[test]
 fn a_search_also_finds_a_setting_by_its_current_value_and_its_config_name() {
-    let mut rig = Rig::new("[view]\nborder = \"#123456\"\n");
+    let mut rig = Rig::new("[view]\nbackground = \"#123456\"\n");
     rig.search("#123456");
     let labels: Vec<String> = rig
         .rows()
@@ -1634,7 +1634,7 @@ fn a_search_also_finds_a_setting_by_its_current_value_and_its_config_name() {
         .filter(|(heading, _)| !heading)
         .map(|(_, name)| name)
         .collect();
-    assert_eq!(labels, [Setting::Border.label()]);
+    assert_eq!(labels, [Setting::Background.label()]);
     rig.search("zoom_step");
     assert_eq!(rig.selected(), setting_index(Setting::ZoomStep));
     assert_eq!(rig.rows().len(), 2);

@@ -131,7 +131,6 @@ y = 2
 x = 1
 [view]
 background = \"#1b1b1b\"
-border = \"#4c9aff\"
 [slideshow]
 interval = 2.5
 loop = false
@@ -319,7 +318,10 @@ fn edits() -> &'static [Vec<Op>] {
                 Op::unset("single_instance"),
             ],
             vec![Op::set("view.background", "#102030")],
-            vec![Op::set("view.border", "#abc"), Op::unset("view.background")],
+            vec![
+                Op::set("view.zoom_step", "20"),
+                Op::unset("view.background"),
+            ],
             vec![Op::set("slideshow.interval", "2.5")],
             vec![
                 Op::set("slideshow.loop", "false"),

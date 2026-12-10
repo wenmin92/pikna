@@ -279,9 +279,6 @@ impl App {
             if let Some(popup) = &self.popup {
                 popup.menu.draw(&mut canvas, &mut self.text, em);
             }
-            if self.inside && !self.fullscreen && self.border_width > 0 {
-                canvas.border(self.border_width, self.border);
-            }
             let _ = buf.present();
             // 命令面板里的文字框刚画好：输入法的候选框跟着它走
             self.sync_ime();
@@ -478,10 +475,6 @@ impl App {
         // 菜单盖在最上面
         if let Some(popup) = &self.popup {
             popup.menu.draw(&mut canvas, &mut self.text, em);
-        }
-        // 全屏时窗口边缘就是屏幕边缘，不画边框；宽度 0 是用户不要边框
-        if self.inside && !self.fullscreen && self.border_width > 0 {
-            canvas.border(self.border_width, self.border);
         }
         let _ = buf.present();
         // 矢量图的视图停下来之后，再去渲清晰的一块

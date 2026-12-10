@@ -35,7 +35,7 @@ pub(crate) fn help() -> String {
         tr("\
 设置有三条路，改的是同一份配置文件，回到窗口就生效：窗口里菜单的“设置…”、
 pikna config set，或者直接用文本编辑器改。设置的名字：
-  single_instance  view.background  view.border  slideshow.interval  slideshow.loop
+  single_instance  view.background  slideshow.interval  slideshow.loop
   keys.<按键或鼠标动作>   值是命令名（pikna keys 可查），写 \"\" 是取消默认绑定
   tool.<序号>.name|run|key  外部工具（序号从 1 数起，unset tool.<序号> 删掉整个工具）
 例：pikna config set view.background '#202020'   pikna config set keys.Ctrl+G grayscale

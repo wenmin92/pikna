@@ -8,11 +8,6 @@ impl Config {
         for e in &table.entries {
             let slot = match e.key.as_str() {
                 "background" => &mut self.background,
-                "border" => &mut self.border,
-                "border_width" => {
-                    self.border_width = problems.whole(e, tr("边框宽度"), &BORDER_WIDTH);
-                    continue;
-                }
                 "zoom_step" => {
                     self.zoom_step = problems.whole(e, tr("滚轮每格缩放的百分比"), &ZOOM_STEP);
                     continue;

@@ -20,19 +20,18 @@ use std::time::Duration;
 use super::edit::{self, At, Place};
 use super::toml::Value;
 use super::{
-    parse_color, split_at_line, write_atomically, Config, ToolSpec, BORDER_WIDTH, CACHE_MB,
-    CORNER_REACH, DEFAULT_BACKGROUND, DEFAULT_BORDER, DEFAULT_BORDER_WIDTH, DEFAULT_CACHE_MB,
-    DEFAULT_CHANNEL_COLOR, DEFAULT_CORNER_REACH, DEFAULT_CORNER_ZOOM, DEFAULT_DIFF_GAIN,
-    DEFAULT_EDIT_DOCK, DEFAULT_EDIT_STATUS, DEFAULT_FLASH_TIME, DEFAULT_FONT_SIZE,
-    DEFAULT_GALLERY_NAMES, DEFAULT_GALLERY_SIZE, DEFAULT_NAVIGATOR, DEFAULT_NAVIGATOR_DELAY_MS,
-    DEFAULT_ON_TOP, DEFAULT_PAN_STEP, DEFAULT_PASTE_PATH, DEFAULT_PRELOAD, DEFAULT_PRELOAD_MAX_MB,
-    DEFAULT_RECENT_FILES, DEFAULT_RENAME_DIGITS, DEFAULT_RENAME_START,
-    DEFAULT_SLIDESHOW_FULLSCREEN, DEFAULT_SLIDESHOW_INTERVAL, DEFAULT_SLIDESHOW_LOOP,
-    DEFAULT_STRIP, DEFAULT_STRIP_SIZE, DEFAULT_THUMB_CACHE_MB, DEFAULT_TOOLBAR,
-    DEFAULT_TOOLBAR_DELAY_MS, DEFAULT_UNDO_MB, DEFAULT_UNDO_STEPS, DEFAULT_WRAP, DEFAULT_ZOOM_STEP,
-    DIFF_GAIN, FLASH_TIME, FONT_SIZE, GALLERY_SIZE, HIDE_DELAY_MS, MAX_TOOLS, PAN_STEP,
-    PIN_OPACITY, PRELOAD_MAX_MB, RENAME_DIGITS, RENAME_START, SLIDESHOW_SECS, STRIP_SIZE,
-    THUMB_CACHE_MB, UNDO_MB, UNDO_STEPS, ZOOM_STEP,
+    parse_color, split_at_line, write_atomically, Config, ToolSpec, CACHE_MB, CORNER_REACH,
+    DEFAULT_BACKGROUND, DEFAULT_CACHE_MB, DEFAULT_CHANNEL_COLOR, DEFAULT_CORNER_REACH,
+    DEFAULT_CORNER_ZOOM, DEFAULT_DIFF_GAIN, DEFAULT_EDIT_DOCK, DEFAULT_EDIT_STATUS,
+    DEFAULT_FLASH_TIME, DEFAULT_FONT_SIZE, DEFAULT_GALLERY_NAMES, DEFAULT_GALLERY_SIZE,
+    DEFAULT_NAVIGATOR, DEFAULT_NAVIGATOR_DELAY_MS, DEFAULT_ON_TOP, DEFAULT_PAN_STEP,
+    DEFAULT_PASTE_PATH, DEFAULT_PRELOAD, DEFAULT_PRELOAD_MAX_MB, DEFAULT_RECENT_FILES,
+    DEFAULT_RENAME_DIGITS, DEFAULT_RENAME_START, DEFAULT_SLIDESHOW_FULLSCREEN,
+    DEFAULT_SLIDESHOW_INTERVAL, DEFAULT_SLIDESHOW_LOOP, DEFAULT_STRIP, DEFAULT_STRIP_SIZE,
+    DEFAULT_THUMB_CACHE_MB, DEFAULT_TOOLBAR, DEFAULT_TOOLBAR_DELAY_MS, DEFAULT_UNDO_MB,
+    DEFAULT_UNDO_STEPS, DEFAULT_WRAP, DEFAULT_ZOOM_STEP, DIFF_GAIN, FLASH_TIME, FONT_SIZE,
+    GALLERY_SIZE, HIDE_DELAY_MS, MAX_TOOLS, PAN_STEP, PIN_OPACITY, PRELOAD_MAX_MB, RENAME_DIGITS,
+    RENAME_START, SLIDESHOW_SECS, STRIP_SIZE, THUMB_CACHE_MB, UNDO_MB, UNDO_STEPS, ZOOM_STEP,
 };
 use crate::i18n::{n_, tr, tr_fmt, Msg, Pref};
 use crate::keymap::{self, Keymap};
@@ -96,8 +95,6 @@ pub enum Setting {
     FontSize,
     FlashTime,
     Background,
-    Border,
-    BorderWidth,
     ZoomStep,
     PanStep,
     OpenZoom,
@@ -131,7 +128,7 @@ pub enum Setting {
 }
 
 impl Setting {
-    pub const ALL: [Setting; 49] = [
+    pub const ALL: [Setting; 47] = [
         Setting::Language,
         Setting::SingleInstance,
         Setting::OnTop,
@@ -149,8 +146,6 @@ impl Setting {
         Setting::FontSize,
         Setting::FlashTime,
         Setting::Background,
-        Setting::Border,
-        Setting::BorderWidth,
         Setting::ZoomStep,
         Setting::PanStep,
         Setting::OpenZoom,
@@ -203,8 +198,6 @@ impl Setting {
             Setting::FontSize => "ui.font_size",
             Setting::FlashTime => "ui.flash_time",
             Setting::Background => "view.background",
-            Setting::Border => "view.border",
-            Setting::BorderWidth => "view.border_width",
             Setting::ZoomStep => "view.zoom_step",
             Setting::PanStep => "view.pan_step",
             Setting::OpenZoom => "view.open_zoom",
@@ -260,8 +253,6 @@ impl Setting {
             | Setting::FontSize
             | Setting::FlashTime => n_("窗口与界面"),
             Setting::Background
-            | Setting::Border
-            | Setting::BorderWidth
             | Setting::ZoomStep
             | Setting::PanStep
             | Setting::OpenZoom
@@ -310,8 +301,6 @@ impl Setting {
             Setting::FontSize => tr("界面字号（像素）"),
             Setting::FlashTime => tr("提示停留的时间（%）"),
             Setting::Background => tr("画布底色"),
-            Setting::Border => tr("边框颜色"),
-            Setting::BorderWidth => tr("边框宽度（像素）"),
             Setting::ZoomStep => tr("滚轮每格缩放（%）"),
             Setting::PanStep => tr("键盘平移的幅度（%）"),
             Setting::OpenZoom => tr("打开图片时的缩放"),
@@ -383,8 +372,6 @@ impl Setting {
             Setting::FontSize => tr("界面正文的字号，100% 缩放下的像素数（10～24）"),
             Setting::FlashTime => tr("信息条上各种提示停留时间的倍数（25～400，100 是默认，200 是两倍久）"),
             Setting::Background => tr("画布底色（#rrggbb）"),
-            Setting::Border => tr("鼠标进入窗口时的边框色（#rrggbb）"),
-            Setting::BorderWidth => tr("鼠标进入窗口时边框的宽度，0 是不画（0～8）"),
             Setting::ZoomStep => tr("滚轮滚一格放大或缩小百分之几（2～50）"),
             Setting::PanStep => tr("键盘平移一下看窗口宽或高的百分之几（1～100，Alt+方向键，长按连着滚）"),
             Setting::OpenZoom => {
@@ -474,7 +461,7 @@ impl Setting {
             | Setting::ChannelColor
             | Setting::PinBorder
             | Setting::PinOnTop => Kind::Bool,
-            Setting::Background | Setting::Border => Kind::Color,
+            Setting::Background => Kind::Color,
             Setting::SlideshowInterval => Kind::Seconds,
             Setting::Language
             | Setting::OpenZoom
@@ -492,7 +479,6 @@ impl Setting {
             | Setting::GallerySize
             | Setting::FontSize
             | Setting::FlashTime
-            | Setting::BorderWidth
             | Setting::ZoomStep
             | Setting::PanStep
             | Setting::PreloadMax
@@ -564,7 +550,6 @@ impl Setting {
             Setting::GallerySize => Some(GALLERY_SIZE),
             Setting::FontSize => Some(FONT_SIZE),
             Setting::FlashTime => Some(FLASH_TIME),
-            Setting::BorderWidth => Some(BORDER_WIDTH),
             Setting::ZoomStep => Some(ZOOM_STEP),
             Setting::PanStep => Some(PAN_STEP),
             Setting::PreloadMax => Some(PRELOAD_MAX_MB),
@@ -586,7 +571,6 @@ impl Setting {
             | Setting::GalleryNames
             | Setting::RecentFiles
             | Setting::Background
-            | Setting::Border
             | Setting::Wrap
             | Setting::Preload
             | Setting::PastePath
@@ -640,8 +624,6 @@ impl Setting {
             Setting::FontSize => whole(cfg.font_size, DEFAULT_FONT_SIZE),
             Setting::FlashTime => whole(cfg.flash_time, DEFAULT_FLASH_TIME),
             Setting::Background => color_value(cfg.background.unwrap_or(DEFAULT_BACKGROUND)),
-            Setting::Border => color_value(cfg.border.unwrap_or(DEFAULT_BORDER)),
-            Setting::BorderWidth => whole(cfg.border_width, DEFAULT_BORDER_WIDTH),
             Setting::ZoomStep => whole(cfg.zoom_step, DEFAULT_ZOOM_STEP),
             Setting::PanStep => whole(cfg.pan_step, DEFAULT_PAN_STEP),
             Setting::OpenZoom => Value::Str(cfg.open_zoom.unwrap_or_default().key().to_string()),
@@ -829,8 +811,6 @@ impl Setting {
                 | Setting::FontSize
                 | Setting::FlashTime
                 | Setting::Background
-                | Setting::Border
-                | Setting::BorderWidth
                 | Setting::ZoomStep
                 | Setting::PanStep
                 | Setting::Wrap
