@@ -3,7 +3,7 @@
 //!
 //! 面板里的叫法（“色度采样”“抖动”……）是行业里的词，没碰过的人看不懂，行首的标签又短得放不下解释。
 //! 说明区的高度是固定的（[`lines`]）：指到哪一项都不会让面板跳高低，按钮也就不会从鼠标下面溜走。
-//! 说明里提到别的选项（“JPG 质量”“最长边”）时，用的是面板上的原话，读的人才对得上号。
+//! 说明里提到别的选项（“质量”“最长边”）时，用的是面板上的原话，读的人才对得上号。
 
 use crate::i18n::{lang, tr, Lang};
 use crate::ui::form::Form;
@@ -11,7 +11,7 @@ use crate::ui::form::Form;
 /// 有说明的几项。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Topic {
-    /// JPG 质量。
+    /// 质量（JPEG 与有损 WebP）。
     Quality,
     /// 大小上限。
     SizeCap,

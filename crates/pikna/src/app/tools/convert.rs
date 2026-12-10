@@ -143,7 +143,7 @@ pub(super) struct State {
     /// 这批里有没有分页的文档（按扩展名看：PDF、AI、TIFF）：没有的话页码框用不着，藏起来。
     paged: bool,
     /// 选“原格式”时，这批文件各自会存成什么格式（各一次，见 [`batch::native_format`]）：
-    /// 面板据此只摆出用得上的选项——一批全是 PNG，就没有“JPG 质量”。
+    /// 面板据此只摆出用得上的选项——一批全是 PNG，就没有“质量”。
     native: Vec<Format>,
     /// 用户选定的输出文件夹。
     folder: Option<PathBuf>,
@@ -486,7 +486,7 @@ impl State {
 
     /// 按表单现在的选择刷新：哪些控件在、哪些有用、按钮能不能点、说明区写什么。
     ///
-    /// 选项同要写出的格式无关的，藏起来（一批 PNG 转 PNG，就没有“JPG 质量”）；
+    /// 选项同要写出的格式无关的，藏起来（一批 PNG 转 PNG，就没有“质量”）；
     /// 要看别的选项才起作用的（最长边要先勾“缩小大图”，抖动要先减色），留着、灰着。
     fn refresh(&self, form: &mut Form) {
         let format = chosen_format(form);

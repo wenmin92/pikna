@@ -132,11 +132,11 @@ In the following cases, writing back would quietly lose something, so Pikna refu
 
 ### I want to save in a certain format, but it is not offered
 
-The formats Pikna can write are PNG, JPEG, WebP (lossless), GIF, TIFF and BMP. HEIC, camera raw files, PDF and SVG can only be read, and in batch convert, “Original format” saves them as PNG instead. Only GIF can save a multi-frame animation; for one file per frame, use “Image → Export all frames…”.
+The formats Pikna can write are PNG, JPEG, WebP, GIF, TIFF and BMP. HEIC, camera raw files, PDF and SVG can only be read, and in batch convert, “Original format” saves them as PNG instead. Only GIF can save a multi-frame animation; for one file per frame, use “Image → Export all frames…”.
 
 ### The WebP I saved is larger than the original
 
-The WebP that Pikna writes is lossless, so a file that was lossy WebP gets larger after “Overwrite file”. For a small one, save as JPEG and control the size with “Size limit”.
+Pikna writes lossless WebP by default, so a file that was lossy WebP can get larger after “Overwrite file”. For a small one, uncheck “Lossless WebP” in Save as (later “Overwrite file” follows that choice) and control the quality with “Quality”; alternatively, save as JPEG and control the size with “Size limit”.
 
 ### Converting a PDF produces only one page
 
@@ -223,4 +223,4 @@ Please open one in [Issues](https://github.com/wenmin92/pikna/issues/new/choose)
 
 The graphical interface on macOS and Linux has so far not been used end to end by anyone on a real desktop, so a problem you meet on these two systems is very likely one we have not found. Please do tell us.
 
-<!-- translated-from: 80c5722286c6 -->
+<!-- translated-from: 5fa653e8d82c -->

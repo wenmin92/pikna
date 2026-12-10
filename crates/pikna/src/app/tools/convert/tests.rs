@@ -315,7 +315,7 @@ fn webp_can_be_lossy_and_then_quality_applies() {
 
 #[test]
 fn quality_is_there_only_for_jpeg_and_the_limit_only_works_when_shrinking() {
-    // 一批 PNG，原格式还是 PNG：没有“JPG 质量”
+    // 一批 PNG，原格式还是 PNG：没有“质量”
     let mut tool = panel(&["a.png"]);
     assert!(tool.form.is_hidden(QUALITY));
     // 里头有 JPEG：质量在；选了别的格式就藏起来，选回 JPG 又在

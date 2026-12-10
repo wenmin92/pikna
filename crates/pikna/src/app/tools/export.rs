@@ -526,7 +526,7 @@ impl State {
         let setup = self.setup(form);
         let format = setup.format;
         let rows = &self.rows;
-        // 同选的格式无关的选项藏起来（存成 PNG 就没有“JPG 质量”）；
+        // 同选的格式无关的选项藏起来（存成 PNG 就没有“质量”）；
         // 要看别的选项才起作用的留着、灰着（无损保存时质量用不上，减色之前抖动用不上）
         let jpeg = format == Format::Jpeg;
         if let Some(row) = rows.lossless {

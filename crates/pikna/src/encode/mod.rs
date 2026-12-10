@@ -54,8 +54,12 @@ pub enum Format {
 
 impl Format {
     /// 图已经在内存里，编码成这种格式另外还要用大约每像素多少字节
-    /// （实测一亿像素的图：JPEG、PNG、BMP 约 2，TIFF 约 6，WebP 约 9；取整并留一点余量）。
-    fn extra_bytes_per_pixel(self) -> u64 {
+    /// （实测一亿像素的图：JPEG、PNG、BMP 约 2，TIFF 约 6，无损 WebP 约 9；
+    /// 有损 WebP 的 VP8 编码器要留着逐宏块的率失真结果与几份 YUV 平面，随机透明图在质量 100 下
+    /// 测到约 14.4；都取整并留一点余量）。
+    fn extra_bytes_per_pixel(self, opts: &Options) -> u64 {
+        #[cfg(not(feature = "webp"))]
+        let _ = opts;
         match self {
             Format::Png | Format::Jpeg | Format::Bmp => 4,
             #[cfg(feature = "gif")]
@@ -63,7 +67,9 @@ impl Format {
             #[cfg(feature = "tiff")]
             Format::Tiff => 8,
             #[cfg(feature = "webp")]
-            Format::Webp => 12,
+            Format::Webp if opts.webp_lossless => 12,
+            #[cfg(feature = "webp")]
+            Format::Webp => 16,
         }
     }
 
@@ -86,7 +92,7 @@ impl Format {
             Format::Png => "PNG",
             Format::Jpeg => "JPEG",
             #[cfg(feature = "webp")]
-            Format::Webp => tr("WebP（无损）"),
+            Format::Webp => "WebP",
             #[cfg(feature = "gif")]
             Format::Gif => "GIF",
             #[cfg(feature = "tiff")]
@@ -386,7 +392,7 @@ fn encode_frames(
     memory::ensure(
         (bmp.w as u64)
             .saturating_mul(bmp.h as u64)
-            .saturating_mul(format.extra_bytes_per_pixel()),
+            .saturating_mul(format.extra_bytes_per_pixel(opts)),
         tr("保存这张图"),
     )?;
     let plain = |bytes: Result<Vec<u8>, String>| bytes.map(|b| (b, None));

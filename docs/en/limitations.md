@@ -41,7 +41,7 @@ This page lists everything Pikna does not do, or does with a trade-off. When you
 ## Formats and saving
 
 - Password-protected archives and bzip2-compressed TAR are not supported.
-- GIF is the only format that can save a multi-frame animation; WebP can only be saved losslessly.
+- GIF is the only format that can save a multi-frame animation; WebP can only be saved as a single frame (lossless or lossy).
 - SVG is rendered to a bitmap first and then shown (long side 2048 to 4096 pixels); when you zoom in, a sharp piece is rendered at the zoom you are looking at (the same for PDF and AI). Scripts and animations are not executed.
 - PDF and AI are rendered one page at a time (you turn pages; batch convert and the command line convert only the first page by default, and `--page` and the “Pages” field in the panel choose pages); files with an open password cannot be opened; fonts that are not embedded are replaced by a built-in substitute (it has no Chinese characters, so those characters cannot be drawn, and the info bar says so).
 - There is no PostScript interpreter, so EPS and PostScript-type AI files can only show the preview image stored in the file beforehand (a bitmap that gets blurry when enlarged); files without a preview (most of those exported by Inkscape and LaTeX) cannot be opened.
@@ -314,4 +314,4 @@ The macOS build is the app bundle `Pikna.app` (for how to install it, see the [i
 
 - A photo library or album manager, AI retouching, a built-in player. They would turn “small and focused” into “big and all-in-one”.
 
-<!-- translated-from: a2c1b6062703 -->
+<!-- translated-from: bd50f0156f3c -->

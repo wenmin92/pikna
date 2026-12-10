@@ -21,8 +21,10 @@ pub struct Job {
     pub inputs: Vec<OsString>,
     /// 帧存成什么格式；默认 PNG。
     pub format: Format,
-    /// 存成 JPEG 时的质量。
+    /// 存成 JPEG 或有损 WebP 时的质量。
     pub quality: u8,
+    /// WebP 用无损保存；`--webp-lossy` 改成有损（质量同 `quality`）。
+    pub webp_lossless: bool,
     /// 在这个文件夹里新建装帧的文件夹；`None` 是各个输入文件自己的旁边。
     pub output: Option<PathBuf>,
 }
@@ -33,6 +35,7 @@ pub(super) fn parse(args: &[OsString]) -> Result<Command, String> {
         inputs: Vec::new(),
         format: Format::Png,
         quality: Options::default().jpeg_quality,
+        webp_lossless: true,
         output: None,
     };
     let mut at = 0;
@@ -75,6 +78,7 @@ pub(super) fn parse(args: &[OsString]) -> Result<Command, String> {
                 let value = take(args, &mut at, name, inline)?;
                 job.quality = integer(name, as_text(name, &value)?, 1, 100)? as u8;
             }
+            "--webp-lossy" => job.webp_lossless = false,
             other => {
                 return Err(tr_fmt!(
                     "frames：不认识的选项“{other}”（pikna --help 看用法）",
@@ -120,6 +124,8 @@ fn run_with(job: &Job, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     };
     let opts = Options {
         jpeg_quality: job.quality,
+        webp_quality: job.quality,
+        webp_lossless: job.webp_lossless,
         ..Options::default()
     };
     let total = inputs.len();

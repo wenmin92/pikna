@@ -151,10 +151,11 @@ Compared with Vieas’s editing window, there are a few trade-offs here; see [Kn
 
 ### Save as (`Ctrl+S`)
 
-First choose the format and parameters in the panel, then choose the location in the system’s save dialog. The panel calculates the real size of the compressed file live, and you can check “Preview the compressed picture” to see on the picture itself what the compression looks like. The panel shows only the options that go with the chosen format: saving as PNG has no “JPG quality”, saving as BMP has no “PNG compression”, and also no comment and no “Keep EXIF” (BMP has no room for them); when you change the format the options come and go, and values you have already set are kept and are still there when you switch back. Options that matter only when another option is set stay in place, grayed out: dithering when the colors have not been reduced, quality when “Lossless save” is checked. Hover over an option (or select it with `Tab`); one or two sentences below the divider at the bottom of the panel explain what it does; a grayed-out option (you can still hover over it, but `Tab` cannot reach it) explains why it is gray and what you have to do first to use it.
+First choose the format and parameters in the panel, then choose the location in the system’s save dialog. The panel calculates the real size of the compressed file live, and you can check “Preview the compressed picture” to see on the picture itself what the compression looks like. The panel shows only the options that go with the chosen format: saving as PNG has no “Quality”, saving as BMP has no “PNG compression”, and also no comment and no “Keep EXIF” (BMP has no room for them); when you change the format the options come and go, and values you have already set are kept and are still there when you switch back. Options that matter only when another option is set stay in place, grayed out: dithering when the colors have not been reduced, quality when “Lossless save” is checked. Hover over an option (or select it with `Tab`); one or two sentences below the divider at the bottom of the panel explain what it does; a grayed-out option (you can still hover over it, but `Tab` cannot reach it) explains why it is gray and what you have to do first to use it.
 
-- **Format**: PNG, JPG, WEBP (lossless), GIF, TIF, BMP.
-- **JPEG**: quality; size limit (the highest quality that stays within it is found automatically); subsampling (auto, 4:4:4, 4:2:2, 4:2:0); progressive.
+- **Format**: PNG, JPG, WEBP, GIF, TIF, BMP.
+- **JPEG and lossy WebP**: quality; JPEG also has a size limit (the highest quality that stays within it is found automatically), subsampling (auto, 4:4:4, 4:2:2, 4:2:0) and progressive.
+- **WebP**: lossless by default (pixel-perfect); uncheck “Lossless WebP” for lossy compression, which is much smaller for photos.
 - **PNG, GIF, BMP**: number of colors (color reduction, Wu quantization), dithering, PNG compression effort (fast, standard, smallest). An image with no more than 256 colors is saved as indexed color automatically.
 - **Metadata**: by default it carries EXIF, the color profile and the PNG text chunks (if the output format has room for them; GIF, BMP and TIFF do not). In the “Comment” row you can write a new comment, which is written into JPEG, PNG or GIF.
 - **Animation**: only GIF can save a multi-frame animation; to get each frame as its own file, use [Export all frames](#export-all-frames). A multi-page document (multi-page TIFF, PDF, AI and DCX) is not an animation: whatever the format, only the current page is saved, and the panel says so; batch convert and the command line also convert only the first page by default, and to convert other pages or all pages, see “Which pages of a document to convert” below.
@@ -170,13 +171,13 @@ After editing, it saves straight back to the original file, without asking for a
 - **Leaving a way back**: it encodes first, and the old file is touched only after that succeeds: when encoding fails, the original file stays exactly as it was; after success the old file is moved to the Recycle Bin first, and to get it back you restore it from the Recycle Bin. This differs from Save as: in Save as you clicked “Replace” in the system dialog, and Overwrite file has no such step, so when the file cannot be put in the Recycle Bin it is never overwritten quietly: on Windows (USB drives and network drives have no Recycle Bin) the system asks whether to permanently delete the old file, and answering “No” means nothing is saved; on Linux, where there is no Recycle Bin location (read-only external drives, network shares), it simply does not save, the info bar explains, and the original file stays as it was.
 - **When it is grayed out**: there is nothing changed to save, an edit panel is open, the image is a page inside an archive, or it is a pasted image (which has no file yet). If you click a grayed-out menu item or press its key, the info bar says why.
 - **What it refuses**: in these cases writing back would quietly lose something, so Pikna refuses, and you should use Save as: the original file’s format cannot be written (HEIC, camera raw files, PDF, SVG and the like; the formats that can be written are in “Saving” in [section 12](#12-supported-formats)); an animation file whose format cannot hold an animation (only GIF can); and a multi-page TIFF, where writing back would leave only the current page.
-- **WebP**: the WebP that Pikna writes is lossless, so a file that was a lossy WebP gets larger after Overwrite file.
+- **WebP**: lossless is the default, so a file that was a lossy WebP can get larger after Overwrite file. For a small one, uncheck “Lossless WebP” in Save as (Overwrite file follows the last choice), or save as JPEG and control the size with “Size limit”.
 
 ### Batch convert (`T`)
 
 It converts all the images in the current folder (or archive) to another format, in the background, and can be canceled at any time. In the panel you can choose: the output format (“Original format” keeps each as it is), the options for each format, whether to shrink large images (longest side), whether to keep metadata, what to do when the name already exists (rename, overwrite, skip), and whether to output to the original location or to a folder you specify. Formats that cannot be written, such as HEIC, camera raw files, SVG, PDF, EMF/WMF, EPS and the project files of design software, are saved as PNG instead.
 
-The options in the panel come and go with the output format, and only the ones that apply are shown: choosing PNG has no “JPG quality” and none of the JPEG options; with “Original format” they are shown according to what each file of the batch will be saved as (if the batch is all PNG there are no JPEG options; if there are both JPEG and PNG, both sets are there). Values you have already set are kept and are still there when you switch back, but an option that is not shown does not count, so it does not enable “Convert”. Options that matter only when another option is set stay in place, grayed out: “Longest side” when “Shrink large images” is not checked, “Dithering” when the colors have not been reduced. Hover over an option (or select it with `Tab`); one or two sentences below the divider at the bottom of the panel explain what it does (names like “Subsampling”, “Progressive” and “Dithering” are all explained); a grayed-out option says why it is gray and what you have to do first to use it.
+The options in the panel come and go with the output format, and only the ones that apply are shown: choosing PNG has no “Quality” and none of the JPEG-only options; with “Original format” they are shown according to what each file of the batch will be saved as (if the batch is all PNG there are no JPEG options; if there are both JPEG and PNG, both sets are there). Values you have already set are kept and are still there when you switch back, but an option that is not shown does not count, so it does not enable “Convert”. Options that matter only when another option is set stay in place, grayed out: “Longest side” when “Shrink large images” is not checked, “Dithering” when the colors have not been reduced. Hover over an option (or select it with `Tab`); one or two sentences below the divider at the bottom of the panel explain what it does (names like “Subsampling”, “Progressive” and “Dithering” are all explained); a grayed-out option says why it is gray and what you have to do first to use it.
 
 **Which pages of a document to convert**: the “Pages” box is in the panel only when the batch contains a PDF, AI, multi-page TIFF or DCX (otherwise the box does not appear). Leave it empty to convert only the first page, and the output name is still the document name; write `3` for page 3, `2-5` for pages 2 to 5, `4-` for page 4 to the last, `all` for all of them, and they can be joined with commas: `1,3,5-8`. Page numbers count from 1, the same as you see in a reader. When several pages are converted, each page is a file named “document name-page number”, with the page number zero-padded to the number of digits of the largest page (`book-08.png`, `book-12.png`), so sorting by name is the page order; documents inside an archive are put, as usual, in the folder with the same name next to the archive. A range that goes beyond the number of pages in the document stops at the last page; if a page you named is not in the document (for example `9` for a 3-page document), that page counts as a failure with the reason spelled out, and the other pages are converted as usual. Each page is converted at its own size: PDF and AI render each page at its own page size, and each page of a multi-page TIFF is its own size too (in the window the canvas is unified to the largest page, but conversion is not). The other inputs (images one by one) count as 1 page and are not affected. The page numbers apply only to this one run and are not remembered for next time.
 
@@ -190,7 +191,7 @@ Animations that play by themselves (GIF, APNG, animated WebP, FLIC, Windows anim
 - **Nothing is overwritten**: when a folder (or file) called “name-frames” already exists, the new one is called “name-frames (2)”, then `(3)` for another clash, and so on; what exists is left as it is.
 - **What is exported is the current look**: edits not yet saved count (an edit on an animation is applied to every frame), and transparent areas stay transparent; each frame is its own complete picture, without metadata such as EXIF and the color profile, and without a frame duration (a single PNG has no place to put it).
 - **Only animations that play by themselves have this item**: still images and multi-page documents (multi-page TIFF, PDF, AI and DCX) have no frames to export, and the menu item is grayed out, with the reason given when you point at it; for the pages of a multi-page document use batch convert with the page set to `all`.
-- On the command line it is `pikna frames`, which can also change the format (PNG, JPG, lossless WebP, GIF, TIFF, BMP), adjust the JPEG quality, and export several animations at once, see the next section.
+- On the command line it is `pikna frames`, which can also change the format (PNG, JPG, WebP, GIF, TIFF, BMP), adjust the quality of JPEG and lossy WebP (`--webp-lossy` selects lossy), and export several animations at once, see the next section.
 
 ### Recognize text (`Ctrl+Shift+T`)
 
@@ -659,7 +660,8 @@ document):
                          existing one
   -f, --format <format>  png jpg webp gif tif bmp, default png; every file holds
                          a single frame (GIF too)
-  -q, --quality <1-100>  JPEG quality, default 90
+  -q, --quality <1-100>  JPEG and lossy WebP quality, default 90
+      --webp-lossy       compress WebP lossily (default: lossless)
   Files are named “name-number.extension”: the numbers count from 1 and are
   zero-padded to the width of the last frame (cat-08.png), so sorting by name
   gives the order of the frames.
@@ -1038,7 +1040,7 @@ The file type is decided by the file header, not the extension (TGA (including `
 
 ### Saving
 
-PNG, JPEG, WebP (lossless), GIF, TIFF, BMP. For the options when saving see [section 5](#5-saving-and-converting).
+PNG, JPEG, WebP, GIF, TIFF, BMP. For the options when saving see [section 5](#5-saving-and-converting).
 
 ## 13. Memory and large files
 
@@ -1064,4 +1066,4 @@ PNG, JPEG, WebP (lossless), GIF, TIFF, BMP. For the options when saving see [sec
 - **What if something in the configuration file is wrong?** Lines that cannot be understood are skipped, and the rest take effect as usual; `pikna config`, `pikna keys` and the Settings window all point out which line it is and what the problem is.
 - **I want it to open just one window.** Set `single_instance` to `true`: when it is started again, the files are handed to the window that is already open (effective from the next start).
 
-<!-- translated-from: 24734686e397 -->
+<!-- translated-from: e2ae66d0c199 -->

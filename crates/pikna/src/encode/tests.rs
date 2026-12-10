@@ -568,7 +568,22 @@ fn empty_input_is_an_error() {
 fn every_format_reckons_with_memory_for_encoding() {
     for format in Format::ALL {
         // 至少要有一份转成各格式像素排布的拷贝；没有哪种格式会估成“不要内存”
-        assert!(format.extra_bytes_per_pixel() >= 4, "{format:?}");
+        assert!(
+            format.extra_bytes_per_pixel(&Options::default()) >= 4,
+            "{format:?}"
+        );
+    }
+    #[cfg(feature = "webp")]
+    {
+        // VP8 编码器比 VP8L 多留逐宏块的率失真结果与重建出来的 YUV，内存门槛不能照无损的估
+        let lossy = Options {
+            webp_lossless: false,
+            ..Options::default()
+        };
+        assert!(
+            Format::Webp.extra_bytes_per_pixel(&lossy)
+                > Format::Webp.extra_bytes_per_pixel(&Options::default())
+        );
     }
 }
 

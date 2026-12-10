@@ -30,6 +30,7 @@ fn the_defaults_are_png_at_quality_90_beside_the_input() {
             inputs: args(&["spinner.gif"]),
             format: Format::Png,
             quality: 90,
+            webp_lossless: true,
             output: None,
         }
     );
@@ -47,6 +48,9 @@ fn options_go_before_or_after_the_inputs_in_either_spelling() {
     // 路径本身以 - 开头：写在单独的 -- 之后
     let dashed = job(&["--", "-odd.gif"]);
     assert_eq!(dashed.inputs, args(&["-odd.gif"]));
+    // WebP 默认无损，显式给了 --webp-lossy 才是有损
+    assert!(job(&["a.gif"]).webp_lossless);
+    assert!(!job(&["a.gif", "--webp-lossy"]).webp_lossless);
 }
 
 #[test]
@@ -220,6 +224,23 @@ mod on_disk {
         assert_eq!(code, 0, "{err}");
         assert_eq!(names(&out_dir), ["spinner-frames", "spinner-frames (2)"]);
         assert_eq!(names(&out_dir.join("spinner-frames")).len(), 3);
+    }
+
+    #[cfg(feature = "webp")]
+    #[test]
+    fn webp_frames_are_lossless_by_default_and_lossy_when_asked() {
+        let dir = Scratch::new("webp");
+        let (lossless, lossy) = (dir.0.join("lossless.gif"), dir.0.join("lossy.gif"));
+        write_gif(&lossless);
+        write_gif(&lossy);
+        let (code, _, err) = run_job(&with_paths(&["-f", "webp"], &[&lossless]));
+        assert_eq!(code, 0, "{err}");
+        let (code, _, err) = run_job(&with_paths(&["-f", "webp", "--webp-lossy"], &[&lossy]));
+        assert_eq!(code, 0, "{err}");
+        let lossless = fs::read(dir.0.join("lossless-frames").join("lossless-1.webp")).unwrap();
+        let lossy = fs::read(dir.0.join("lossy-frames").join("lossy-1.webp")).unwrap();
+        assert_eq!(&lossless[12..16], b"VP8L");
+        assert_eq!(&lossy[12..16], b"VP8 ");
     }
 
     #[test]
