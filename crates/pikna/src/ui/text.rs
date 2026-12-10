@@ -48,6 +48,8 @@ struct Glyph {
 pub struct Text {
     slots: Vec<Slot>,
     glyphs: HashMap<(char, u32), Rc<Glyph>>,
+    /// ab_glyph 覆盖率的查找表。默认是恒等表；实验环境变量要求压暗细笔画时才不是。
+    coverage: [u8; 256],
     /// Windows：系统的字形栅格化器；`None` 表示不用（环境变量关掉了，或建不出来）。
     #[cfg(windows)]
     gdi: Option<gdi::Gdi>,
@@ -68,6 +70,9 @@ impl Text {
                 .map(|(path, index)| Slot::Pending(path, index))
                 .collect(),
             glyphs: HashMap::new(),
+            coverage: coverage_lut(coverage_gamma(
+                std::env::var(TEXT_GAMMA_VAR).ok().as_deref(),
+            )),
             #[cfg(windows)]
             gdi: system_rasterizer(),
         }
@@ -138,17 +143,18 @@ impl Text {
         if let Some(g) = self.gdi.as_mut().and_then(|g| g.render(c, em)) {
             return Some(g.into());
         }
+        let lut = self.coverage;
         let mut first_usable = None;
         for i in 0..self.slots.len() {
             let Some(font) = self.font(i) else { continue };
             let id = font.glyph_id(c);
             if id.0 != 0 {
-                return Some(rasterize(font, id, em));
+                return Some(rasterize(font, id, em, &lut));
             }
             first_usable.get_or_insert(i);
         }
         let font = self.font(first_usable?)?;
-        Some(rasterize(font, GlyphId(0), em))
+        Some(rasterize(font, GlyphId(0), em, &lut))
     }
 
     /// 字符的水平步进（像素）。
@@ -201,7 +207,33 @@ fn px_scale(font: &FontRef<'static>, em: f32) -> PxScale {
     PxScale::from(em * font.height_unscaled() / upem)
 }
 
-fn rasterize(font: &FontRef<'static>, id: GlyphId, em: u32) -> Glyph {
+/// 实验环境变量：ab_glyph 路径的覆盖率伽马，百分数。100 是现状；35–99 让中间覆盖率变大、
+/// 细笔画更实。故意不写进用户文档：这是给真机 A/B 截图用的，参数未定之前不是功能。
+const TEXT_GAMMA_VAR: &str = "PIKNA_TEXT_GAMMA";
+
+fn coverage_gamma(value: Option<&str>) -> u32 {
+    value
+        .and_then(|s| s.parse::<u32>().ok())
+        .filter(|v| (35..100).contains(v))
+        .unwrap_or(100)
+}
+
+fn identity_lut() -> [u8; 256] {
+    std::array::from_fn(|i| i as u8)
+}
+
+fn coverage_lut(percent: u32) -> [u8; 256] {
+    if percent == 100 {
+        return identity_lut();
+    }
+    let gamma = f64::from(percent) / 100.0;
+    std::array::from_fn(|i| {
+        let x = i as f64 / 255.0;
+        (255.0 * x.powf(gamma)).round() as u8
+    })
+}
+
+fn rasterize(font: &FontRef<'static>, id: GlyphId, em: u32, lut: &[u8; 256]) -> Glyph {
     let scale = px_scale(font, em as f32);
     let advance = font.as_scaled(scale).h_advance(id).round() as i32;
     let glyph = id.with_scale_and_position(scale, point(0.0, 0.0));
@@ -213,7 +245,8 @@ fn rasterize(font: &FontRef<'static>, id: GlyphId, em: u32) -> Glyph {
             outline.draw(|x, y, c| {
                 let (x, y) = (x as usize, y as usize);
                 if x < w && y < h {
-                    coverage[y * w + x] = (c * 255.0).round() as u8;
+                    let raw = (c * 255.0).round().clamp(0.0, 255.0) as usize;
+                    coverage[y * w + x] = lut[raw];
                 }
             });
             Glyph {
@@ -729,5 +762,33 @@ mod tests {
         let mut c = Canvas::new(&mut buf, 80, 30);
         t.draw(&mut c, -50, -10, "clip me", 16, 0xFFFFFFFF);
         t.draw(&mut c, 70, 25, "clip me", 16, 0xFFFFFFFF);
+    }
+
+    #[test]
+    fn the_experimental_coverage_curve_is_identity_unless_asked_for() {
+        assert_eq!(coverage_lut(coverage_gamma(None)), identity_lut());
+        for value in ["", "nonsense", "34", "100", "101", "300"] {
+            assert_eq!(
+                coverage_lut(coverage_gamma(Some(value))),
+                identity_lut(),
+                "{value:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_experimental_coverage_curve_darkens_midtones_without_moving_the_ends() {
+        for percent in [99, 75, 60, 50, 35] {
+            let lut = coverage_lut(percent);
+            assert_eq!(lut[0], 0);
+            assert_eq!(lut[255], 255);
+            assert!(lut[64] > 64, "{percent}: {}", lut[64]);
+            assert!(lut[128] > 128, "{percent}: {}", lut[128]);
+            assert!(lut.windows(2).all(|w| w[0] <= w[1]), "{percent}: 不单调");
+        }
+        assert!(
+            coverage_lut(50)[128] > coverage_lut(75)[128],
+            "数值越小，笔画越实"
+        );
     }
 }
