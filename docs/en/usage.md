@@ -627,6 +627,26 @@ Edit (applied in the order given):
                         replace a color: hue 0..360, range 1..180, hue shift
                         -180..180 (degrees), saturation and lightness -100..100;
                         change at least one of shift, saturation and lightness
+      --watermark-text <text>  --watermark-image <file>
+                        add a watermark: a single line of text or an image (only
+                        one of the two), positioned and scaled against each
+                        output image’s own size; this family of options forms
+                        one step at the position of the first occurrence of
+                        --watermark-text or --watermark-image
+      --watermark-position <pos>
+                        tl tc tr lc cc rc bl bc br, default br (bottom right)
+      --watermark-opacity <1-100>
+                        opacity (%, default 40)
+      --watermark-margin <pixels>
+                        distance from the anchored edge, 0..4096 (default 16)
+      --watermark-font-size <pixels>
+                        text size 4..256 (default 32, text only)
+      --watermark-color <color>
+                        red yellow blue green white black or #rrggbb (default
+                        white, text only)
+      --watermark-scale <1-400>
+                        watermark width as a percentage of the base width;
+                        omitted means original size (image only)
 
 Recognize text (pikna ocr; input as for convert; with several images, each is
 preceded by a line ==> file <==):

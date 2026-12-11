@@ -143,6 +143,150 @@ fn with_filter<'a>(option: &str, spec: &'a str) -> Result<(&'a str, Filter), Str
     }
 }
 
+/// 水印的九宫格位置：两个字母（t/b/l/c/r 的组合）。
+fn parse_watermark_pos(text: &str) -> Result<pikna_raster::WatermarkPos, String> {
+    use pikna_raster::WatermarkPos::*;
+    let pos = match text.trim().to_ascii_lowercase().as_str() {
+        "tl" => TopLeft,
+        "tc" => Top,
+        "tr" => TopRight,
+        "lc" => Left,
+        "cc" => Center,
+        "rc" => Right,
+        "bl" => BottomLeft,
+        "bc" => Bottom,
+        "br" => BottomRight,
+        other => {
+            return Err(tr_fmt!(
+                "--watermark-position：不认识的位置“{other}”（可用：tl tc tr lc cc rc bl bc br）",
+                other = other
+            ))
+        }
+    };
+    Ok(pos)
+}
+
+/// 水印的颜色：六个名字之一，或 `#rrggbb`。
+fn parse_watermark_color(text: &str) -> Result<u32, String> {
+    let lower = text.trim().to_ascii_lowercase();
+    let named = match lower.as_str() {
+        "red" => Some(0xFFE5_3935),
+        "yellow" => Some(0xFFFD_D835),
+        "blue" => Some(0xFF1E_88E5),
+        "green" => Some(0xFF43_A047),
+        "white" => Some(0xFFFF_FFFF),
+        "black" => Some(0xFF00_0000),
+        _ => None,
+    };
+    if let Some(color) = named {
+        return Ok(color);
+    }
+    let hex = lower.strip_prefix('#').unwrap_or(&lower);
+    if hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        let v = u32::from_str_radix(hex, 16).unwrap_or(0);
+        return Ok(0xFF00_0000 | v);
+    }
+    Err(tr_fmt!(
+        "--watermark-color：不认识的颜色“{text}”（可用：red yellow blue green white black 或 #rrggbb）",
+        text = text
+    ))
+}
+
+/// 水印这族选项：内容（文字或图片，只许一种）与修饰。各选项合成一步，
+/// 锚在 --watermark-text/--watermark-image 第一次出现的地方（修饰自己不起步），
+/// 这样先写缩放再写水印时水印按输出尺寸定位；修饰缺省与面板一致。
+#[derive(Default)]
+struct WatermarkSpec {
+    text: Option<String>,
+    image: Option<PathBuf>,
+    opacity: Option<u8>,
+    margin: Option<i32>,
+    font_size: Option<u32>,
+    color: Option<u32>,
+    scale: Option<u32>,
+    position: Option<pikna_raster::WatermarkPos>,
+}
+
+impl WatermarkSpec {
+    /// 这一族有没有碰过（哪怕只写了修饰）。
+    fn touched(&self) -> bool {
+        self.text.is_some()
+            || self.image.is_some()
+            || self.opacity.is_some()
+            || self.margin.is_some()
+            || self.font_size.is_some()
+            || self.color.is_some()
+            || self.scale.is_some()
+            || self.position.is_some()
+    }
+
+    /// 把内容物化（文字在命令行线程一次栅格化、图片解码第一帧）拼成一步。
+    /// 位置与缩放不写死：套用每张图时按那张的尺寸现算。
+    fn build(&self) -> Result<Step, String> {
+        use pikna_raster::{ImageWatermark, TextWatermark, WatermarkPos, WatermarkScale};
+        if self.text.is_some() && self.image.is_some() {
+            return Err(tr("--watermark-text 与 --watermark-image 只能选一种").into());
+        }
+        let opacity = self.opacity.unwrap_or(40);
+        let margin = self.margin.unwrap_or(16);
+        let pos = self.position.unwrap_or(WatermarkPos::BottomRight);
+        if let Some(text) = &self.text {
+            if self.scale.is_some() {
+                return Err(tr(
+                    "--watermark-scale 只对图片水印有用；文字的大小用 --watermark-font-size",
+                )
+                .into());
+            }
+            if text.trim().is_empty() {
+                return Err(tr("--watermark-text：水印文字是空的").into());
+            }
+            let mut raster = crate::ui::text::Text::new_gray();
+            let size = self.font_size.unwrap_or(32);
+            let mask = raster
+                .mask(text, size)
+                .and_then(crate::ui::text::TextMask::trimmed)
+                .ok_or_else(|| tr("--watermark-text：没有可用的字体，文字画不出来").to_string())?;
+            return Ok(Step::Edit(EditOp::Watermark(TextWatermark {
+                w: mask.w,
+                h: mask.h,
+                coverage: mask.coverage,
+                color: self.color.unwrap_or(0xFFFF_FFFF),
+                opacity,
+                pos,
+                margin,
+            })));
+        }
+        if let Some(path) = &self.image {
+            if self.font_size.is_some() || self.color.is_some() {
+                return Err(
+                    tr("--watermark-font-size 与 --watermark-color 只对文字水印有用").into(),
+                );
+            }
+            let decoded = Source::file(path.clone())
+                .decode()
+                .map_err(|why| tr_fmt!("--watermark-image：{why}", why = why))?;
+            let bmp = decoded
+                .frames
+                .into_iter()
+                .next()
+                .map(|f| f.bmp)
+                .ok_or_else(|| tr("--watermark-image：这张图一帧也没有").to_string())?;
+            let scale = match self.scale {
+                Some(percent) => WatermarkScale::WidthPercent(percent),
+                None => WatermarkScale::Original,
+            };
+            return Ok(Step::Edit(EditOp::ImageWatermark(ImageWatermark {
+                mark: bmp,
+                scale,
+                opacity,
+                pos,
+                margin,
+            })));
+        }
+        Err(tr("水印的修饰（位置、不透明度……）写了一大堆，却没有 --watermark-text 或 --watermark-image").into())
+    }
+}
+
 fn parse_fit(spec: &str) -> Result<Step, String> {
     let (size, filter) = with_filter("--fit", spec)?;
     let max = integer("--fit", size, 1, MAX_SIDE as i64)? as usize;
@@ -390,6 +534,9 @@ pub fn parse(args: &[OsString]) -> Result<Command, String> {
     // 明暗域的两个选项（阴影、高光）同样合成一步
     let (mut shadows, mut highlights) = (0, 0);
     let mut tone_at: Option<usize> = None;
+    // 水印的一族选项同样合成一步
+    let mut wm = WatermarkSpec::default();
+    let mut wm_at: Option<usize> = None;
     let mut at = 1;
     let mut only_inputs = false;
     while at < args.len() {
@@ -511,6 +658,37 @@ pub fn parse(args: &[OsString]) -> Result<Command, String> {
                 }
             }
             "--balance" => job.steps.push(effects::parse_balance(&arg_text!())?),
+            "--watermark-text" => {
+                wm.text = Some(arg_text!());
+                if wm_at.is_none() {
+                    wm_at = Some(job.steps.len());
+                    job.steps.push(Step::Fit {
+                        max: 1,
+                        filter: Filter::Nearest,
+                    });
+                }
+            }
+            "--watermark-image" => {
+                let v = take(args, &mut at, name, inline)?;
+                wm.image = Some(PathBuf::from(v));
+                if wm_at.is_none() {
+                    wm_at = Some(job.steps.len());
+                    job.steps.push(Step::Fit {
+                        max: 1,
+                        filter: Filter::Nearest,
+                    });
+                }
+            }
+            "--watermark-position" => {
+                wm.position = Some(parse_watermark_pos(&arg_text!())?);
+            }
+            "--watermark-opacity" => wm.opacity = Some(integer(name, &arg_text!(), 1, 100)? as u8),
+            "--watermark-margin" => wm.margin = Some(integer(name, &arg_text!(), 0, 4096)? as i32),
+            "--watermark-font-size" => {
+                wm.font_size = Some(integer(name, &arg_text!(), 4, 256)? as u32)
+            }
+            "--watermark-color" => wm.color = Some(parse_watermark_color(&arg_text!())?),
+            "--watermark-scale" => wm.scale = Some(integer(name, &arg_text!(), 1, 400)? as u32),
             other => {
                 return Err(tr_fmt!(
                     "不认识的选项 {other}（用 pikna --help 查看用法）",
@@ -527,6 +705,14 @@ pub fn parse(args: &[OsString]) -> Result<Command, String> {
             shadows,
             highlights,
         });
+    }
+    if wm.touched() {
+        let step = wm.build()?;
+        match wm_at {
+            Some(i) => job.steps[i] = step,
+            // 只写了修饰没写内容：build 已经报错，这里到不了
+            None => return Err(tr("水印的修饰（位置、不透明度……）写了一大堆，却没有 --watermark-text 或 --watermark-image").into()),
+        }
     }
     job.conflict = match (overwrite, skip_existing) {
         (true, true) => return Err(tr("--overwrite 与 --skip-existing 不能同时使用").into()),

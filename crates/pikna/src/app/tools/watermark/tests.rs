@@ -105,7 +105,7 @@ fn fully_transparent_padding_is_trimmed_for_visual_positioning() {
         h: 4,
         coverage: vec![0, 0, 0, 0, 0, 9, 8, 0, 0, 7, 6, 0, 0, 0, 0, 0],
     };
-    let trimmed = trim_mask(mask).expect("中间有墨迹");
+    let trimmed = mask.trimmed().expect("中间有墨迹");
     assert_eq!((trimmed.w, trimmed.h), (2, 2));
     assert_eq!(trimmed.coverage, vec![9, 8, 7, 6]);
 }

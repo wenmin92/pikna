@@ -110,6 +110,15 @@ pikna config set，或者直接用文本编辑器改。设置的名字：
       --replace-color <目标色相,范围,偏移[,饱和度[,明度]]>
                                 替换颜色：色相 0..360、范围 1..180、色相偏移 -180..180（度），
                                 饱和度与明度 -100..100，偏移、饱和度、明度至少改一项
+      --watermark-text <文字>  --watermark-image <文件>
+                                加水印：单行文字或一张图片（只许一种），逐张按输出图的实际尺寸定位与缩放；
+                                这族选项合成一步，放在 --watermark-text 或 --watermark-image 第一次出现的位置
+      --watermark-position <位置>   tl tc tr lc cc rc bl bc br，默认 br（右下）
+      --watermark-opacity <1-100>   不透明度（%，默认 40）
+      --watermark-margin <像素>     距所在边的距离 0..4096（默认 16）
+      --watermark-font-size <像素>  文字大小 4..256（默认 32，只对文字）
+      --watermark-color <颜色>      red yellow blue green white black 或 #rrggbb（默认 white，只对文字）
+      --watermark-scale <1-400>     图片宽度占底图宽度的百分比，缺省按原始尺寸（只对图片）
 "),
         tr("\
 识别文字（pikna ocr；输入同 convert，识别好几张时每张前面带一行 ==> 文件 <==）：

@@ -129,32 +129,6 @@ fn scale(form: &Form) -> WatermarkScale {
     }
 }
 
-/// 裁掉蒙版四边全透明的行与列：九宫格的位置按看得见的墨迹算，行框里的空白不占边距。
-pub(super) fn trim_mask(mask: TextMask) -> Option<TextMask> {
-    if mask.coverage.len() < mask.w.saturating_mul(mask.h) || mask.w == 0 || mask.h == 0 {
-        return None;
-    }
-    let row_used = |y: usize| (0..mask.w).any(|x| mask.coverage[y * mask.w + x] != 0);
-    let col_used = |x: usize| (0..mask.h).any(|y| mask.coverage[y * mask.w + x] != 0);
-    let top = (0..mask.h).find(|&y| row_used(y))?;
-    let bottom = (top..mask.h).rev().find(|&y| row_used(y))?;
-    let left = (0..mask.w).find(|&x| col_used(x))?;
-    let right = (left..mask.w).rev().find(|&x| col_used(x))?;
-    let (w, h) = (right - left + 1, bottom - top + 1);
-    let mut coverage = Vec::with_capacity(w * h);
-    for y in top..=bottom {
-        let row = y * mask.w + left;
-        coverage.extend_from_slice(&mask.coverage[row..row + w]);
-    }
-    Some(TextMask {
-        x: 0,
-        y: 0,
-        w,
-        h,
-        coverage,
-    })
-}
-
 impl State {
     fn in_image_mode(form: &Form) -> bool {
         form.selected(TYPE) == 1
@@ -240,7 +214,7 @@ impl State {
         self.mask = self
             .text
             .mask(form.input(TEXT), font_size(form))
-            .and_then(trim_mask);
+            .and_then(TextMask::trimmed);
         let has_text = form
             .input(TEXT)
             .chars()

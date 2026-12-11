@@ -12,7 +12,6 @@ use std::sync::Arc;
 use pikna_raster::{Bitmap, Filter, ImageWatermark, TextWatermark};
 
 use super::explain::{self, Topic};
-use super::watermark::trim_mask;
 use super::{color_rows, jpeg_rows, watermark_rows, webp_rows};
 use super::{Outcome, Tool};
 use crate::batch::{self, Conflict, Pages, Pool, Summary, Target};
@@ -578,7 +577,7 @@ impl State {
                 watermark_rows::text(form, WM),
                 watermark_rows::font_size(form, WM),
             )
-            .and_then(trim_mask);
+            .and_then(TextMask::trimmed);
     }
 
     /// 水印这一节能不能用：没勾不算事；文字模式要有非空文字且栅格化得出，图片模式要图已就位。

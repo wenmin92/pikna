@@ -57,6 +57,35 @@ pub struct TextMask {
     pub coverage: Vec<u8>,
 }
 
+impl TextMask {
+    /// 裁掉四边全透明的行与列：九宫格位置按看得见的墨迹算，行框里的空白不占边距。
+    /// 全是透明（空文字、字体缺字形）时是 `None`。
+    pub fn trimmed(self) -> Option<TextMask> {
+        if self.coverage.len() < self.w.saturating_mul(self.h) || self.w == 0 || self.h == 0 {
+            return None;
+        }
+        let row_used = |y: usize| (0..self.w).any(|x| self.coverage[y * self.w + x] != 0);
+        let col_used = |x: usize| (0..self.h).any(|y| self.coverage[y * self.w + x] != 0);
+        let top = (0..self.h).find(|&y| row_used(y))?;
+        let bottom = (top..self.h).rev().find(|&y| row_used(y))?;
+        let left = (0..self.w).find(|&x| col_used(x))?;
+        let right = (left..self.w).rev().find(|&x| col_used(x))?;
+        let (w, h) = (right - left + 1, bottom - top + 1);
+        let mut coverage = Vec::with_capacity(w * h);
+        for y in top..=bottom {
+            let row = y * self.w + left;
+            coverage.extend_from_slice(&self.coverage[row..row + w]);
+        }
+        Some(TextMask {
+            x: 0,
+            y: 0,
+            w,
+            h,
+            coverage,
+        })
+    }
+}
+
 pub struct Text {
     slots: Vec<Slot>,
     glyphs: HashMap<(char, u32), Rc<Glyph>>,

@@ -1490,3 +1490,349 @@ fn config_without_a_place_to_keep_it_says_so() {
     assert_eq!(code, 1);
     assert!(text.contains("PIKNA_CONFIG_DIR"), "{text}");
 }
+
+// ---- 命令行水印 ----------------------------------------------------------------
+
+#[test]
+fn watermark_text_becomes_one_step_with_defaults() {
+    if !crate::ui::text::Text::new_gray().available() {
+        return;
+    }
+    let j = job(&["convert", "a.png", "--watermark-text", "pikna"]);
+    assert_eq!(j.steps.len(), 1);
+    match &j.steps[0] {
+        Step::Edit(EditOp::Watermark(tw)) => {
+            assert_eq!(tw.opacity, 40, "默认不透明度");
+            assert_eq!(tw.margin, 16, "默认边距");
+            assert_eq!(tw.pos, pikna_raster::WatermarkPos::BottomRight, "默认右下");
+            assert_eq!(tw.color, 0xFFFF_FFFF, "默认白色");
+            assert!(tw.w > 0 && tw.h > 0);
+        }
+        other => panic!("应当是文字水印：{other:?}"),
+    }
+}
+
+#[test]
+fn watermark_modifiers_apply_and_the_group_keeps_the_first_position() {
+    if !crate::ui::text::Text::new_gray().available() {
+        return;
+    }
+    // 修饰写在前、内容写在后，也是一步
+    let j = job(&[
+        "convert",
+        "a.png",
+        "--gray",
+        "--watermark-position",
+        "tl",
+        "--watermark-opacity",
+        "70",
+        "--watermark-margin",
+        "8",
+        "--watermark-font-size",
+        "20",
+        "--watermark-color",
+        "red",
+        "--watermark-text",
+        "x",
+        "--invert",
+    ]);
+    assert_eq!(j.steps.len(), 3);
+    assert!(matches!(
+        j.steps[0],
+        Step::Edit(EditOp::Effect(Fx::Grayscale))
+    ));
+    match &j.steps[1] {
+        Step::Edit(EditOp::Watermark(tw)) => {
+            assert_eq!(tw.pos, pikna_raster::WatermarkPos::TopLeft);
+            assert_eq!(tw.opacity, 70);
+            assert_eq!(tw.margin, 8);
+            assert_eq!(tw.color, 0xFFE5_3935);
+        }
+        other => panic!("应当是文字水印：{other:?}"),
+    }
+    assert!(matches!(j.steps[2], Step::Edit(EditOp::Effect(Fx::Invert))));
+}
+
+#[test]
+fn watermark_color_accepts_hex() {
+    if !crate::ui::text::Text::new_gray().available() {
+        return;
+    }
+    let j = job(&[
+        "convert",
+        "a.png",
+        "--watermark-text",
+        "x",
+        "--watermark-color",
+        "#112233",
+    ]);
+    match &j.steps[0] {
+        Step::Edit(EditOp::Watermark(tw)) => assert_eq!(tw.color, 0xFF11_2233),
+        other => panic!("应当是文字水印：{other:?}"),
+    }
+}
+
+/// 写一张 4×4 红 PNG 当图片水印，返回路径。
+fn red_mark_file(tag: &str) -> PathBuf {
+    let path = std::env::temp_dir().join(format!("pikna-cli-wm-{tag}-{}.png", std::process::id()));
+    let bmp = pikna_raster::Bitmap::from_argb(4, 4, vec![0xFFFF_0000; 16], true);
+    let frame = crate::encode::Frame {
+        bmp: &bmp,
+        delay: std::time::Duration::ZERO,
+    };
+    let png = crate::encode::encode(
+        &[frame],
+        crate::encode::Format::Png,
+        &crate::encode::Options::default(),
+    )
+    .unwrap();
+    std::fs::write(&path, png).unwrap();
+    path
+}
+
+#[test]
+fn watermark_image_decodes_once_and_scales_by_percent() {
+    let mark = red_mark_file("img");
+    let path = mark.to_str().unwrap().to_string();
+    let j = job(&[
+        "convert",
+        "a.png",
+        "--watermark-image",
+        &path,
+        "--watermark-scale",
+        "25",
+    ]);
+    match &j.steps[0] {
+        Step::Edit(EditOp::ImageWatermark(iw)) => {
+            assert_eq!((iw.mark.w, iw.mark.h), (4, 4));
+            assert_eq!(iw.scale, pikna_raster::WatermarkScale::WidthPercent(25));
+            // 没写 --watermark-scale 时是原始尺寸
+        }
+        other => panic!("应当是图片水印：{other:?}"),
+    }
+    let plain = job(&["convert", "a.png", "--watermark-image", &path]);
+    match &plain.steps[0] {
+        Step::Edit(EditOp::ImageWatermark(iw)) => {
+            assert_eq!(iw.scale, pikna_raster::WatermarkScale::Original);
+        }
+        other => panic!("应当是图片水印：{other:?}"),
+    }
+    let _ = std::fs::remove_file(&mark);
+}
+
+#[test]
+fn watermark_rejects_bad_usage() {
+    // 只有修饰没有内容
+    let e = fails(&["convert", "a.png", "--watermark-position", "tl"]);
+    assert!(e.contains("--watermark-text"), "{e}");
+    // 文字与图片同时出现
+    let mark = red_mark_file("both");
+    let path = mark.to_str().unwrap().to_string();
+    let e = fails(&[
+        "convert",
+        "a.png",
+        "--watermark-text",
+        "x",
+        "--watermark-image",
+        &path,
+    ]);
+    assert!(e.contains("只能选一种"), "{e}");
+    // 缩放用在文字上
+    let e = fails(&[
+        "convert",
+        "a.png",
+        "--watermark-text",
+        "x",
+        "--watermark-scale",
+        "20",
+    ]);
+    assert!(e.contains("--watermark-scale"), "{e}");
+    // 空文字
+    let e = fails(&["convert", "a.png", "--watermark-text", " "]);
+    assert!(e.contains("空的"), "{e}");
+    // 不认识的位置与颜色
+    let e = fails(&[
+        "convert",
+        "a.png",
+        "--watermark-text",
+        "x",
+        "--watermark-position",
+        "middle",
+    ]);
+    assert!(e.contains("--watermark-position"), "{e}");
+    let e = fails(&[
+        "convert",
+        "a.png",
+        "--watermark-text",
+        "x",
+        "--watermark-color",
+        "pink",
+    ]);
+    assert!(e.contains("--watermark-color"), "{e}");
+    // 图片不存在
+    let e = fails(&[
+        "convert",
+        "a.png",
+        "--watermark-image",
+        "不存在的水印图.png",
+    ]);
+    assert!(e.contains("--watermark-image"), "{e}");
+    let _ = std::fs::remove_file(&mark);
+}
+
+#[test]
+fn watermark_step_anchors_where_the_content_option_appears() {
+    if !crate::ui::text::Text::new_gray().available() {
+        return;
+    }
+    // 修饰在 --gray 前、内容在 --gray 后：水印锚在内容出现的地方（灰度之后）
+    let j = job(&[
+        "convert",
+        "a.png",
+        "--watermark-position",
+        "tl",
+        "--gray",
+        "--watermark-text",
+        "x",
+    ]);
+    assert_eq!(j.steps.len(), 2);
+    assert!(matches!(
+        j.steps[0],
+        Step::Edit(EditOp::Effect(Fx::Grayscale))
+    ));
+    assert!(matches!(j.steps[1], Step::Edit(EditOp::Watermark(_))));
+}
+
+/// 底图 0xFF33_6699 上与底色的差距够大的像素数（在某区域里）。
+fn pixels_away_from_base(bmp: &Bitmap, x0: usize, y0: usize, x1: usize, y1: usize) -> usize {
+    let base = 0xFF33_6699u32;
+    let mut n = 0;
+    for y in y0..y1.min(bmp.h) {
+        for x in x0..x1.min(bmp.w) {
+            let px = bmp.px[y * bmp.w + x];
+            let drift = |a: u32, b: u32| (a as i32 - b as i32).abs();
+            let d = drift(px & 0xFF, base & 0xFF)
+                + drift((px >> 8) & 0xFF, (base >> 8) & 0xFF)
+                + drift((px >> 16) & 0xFF, (base >> 16) & 0xFF);
+            if d > 40 {
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
+#[test]
+fn text_watermark_lands_in_the_output_bottom_right() {
+    if !crate::ui::text::Text::new_gray().available() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("pikna-cli-wm-text-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let input = dir.join("a.png");
+    // 160×120：默认字号 32 的墨迹（几十像素宽）放得下，不溢出
+    write_png(&input, 160, 120);
+    let input_arg = input.display().to_string();
+    let out_arg = format!("{}/", dir.join("out").display());
+    let code = convert_all(&job(&[
+        "convert",
+        input_arg.as_str(),
+        "-o",
+        out_arg.as_str(),
+        "--watermark-text",
+        "x",
+        "--watermark-opacity",
+        "100",
+    ]));
+    assert_eq!(code, 0);
+    let bytes = fs::read(dir.join("out").join("a.png")).unwrap();
+    let bmp = crate::codec::load_bytes(&bytes, "a.png").unwrap().frames[0]
+        .bmp
+        .clone();
+    assert_eq!((bmp.w, bmp.h), (160, 120));
+    // 与输入逐像素对比：改动必须全在右下区域，且右沿贴近边距 16
+    let mut xs = Vec::new();
+    let mut ys = Vec::new();
+    let base = 0xFF33_6699u32;
+    for y in 0..bmp.h {
+        for x in 0..bmp.w {
+            if bmp.px[y * bmp.w + x] != base {
+                xs.push(x);
+                ys.push(y);
+            }
+        }
+    }
+    assert!(xs.len() > 20, "墨迹太少：{}", xs.len());
+    let (x0, x1) = (*xs.iter().min().unwrap(), *xs.iter().max().unwrap());
+    let (y0, y1) = (*ys.iter().min().unwrap(), *ys.iter().max().unwrap());
+    assert!(x0 >= 80, "不许越进左半：x0={x0}");
+    assert!(y0 >= 50, "不许越进上半：y0={y0}");
+    assert!(
+        (160 - 16 - 6..=160 - 16).contains(&(x1 + 1)),
+        "右沿应贴近边距：x1={x1}"
+    );
+    assert!(
+        (120 - 16 - 6..=120 - 16).contains(&(y1 + 1)),
+        "底沿应贴近边距：y1={y1}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn image_watermark_lands_in_the_output_and_positions_per_size() {
+    let dir = std::env::temp_dir().join(format!("pikna-cli-wm-img-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    // 两个不同尺寸的输入
+    let big = dir.join("big.png");
+    let small = dir.join("small.png");
+    write_png(&big, 80, 60);
+    write_png(&small, 40, 30);
+    let mark = red_mark_file("e2e");
+    let (big_arg, small_arg, mark_arg) = (
+        big.display().to_string(),
+        small.display().to_string(),
+        mark.display().to_string(),
+    );
+    let out_arg = format!("{}/", dir.join("out").display());
+    let code = convert_all(&job(&[
+        "convert",
+        big_arg.as_str(),
+        small_arg.as_str(),
+        "-o",
+        out_arg.as_str(),
+        "--watermark-image",
+        mark_arg.as_str(),
+        "--watermark-opacity",
+        "100",
+    ]));
+    assert_eq!(code, 0);
+    for (name, w, h) in [
+        ("big.png", 80usize, 60usize),
+        ("small.png", 40usize, 30usize),
+    ] {
+        let bytes = fs::read(dir.join("out").join(name)).unwrap();
+        let bmp = crate::codec::load_bytes(&bytes, name).unwrap().frames[0]
+            .bmp
+            .clone();
+        assert_eq!((bmp.w, bmp.h), (w, h));
+        // 4×4 红块原始尺寸放在右下：右下角的中心处必是纯红
+        let cx = w - 16 - 2;
+        let cy = h - 16 - 2;
+        let px = bmp.px[cy * bmp.w + cx];
+        assert_eq!(
+            px & 0x00FF_FFFF,
+            0x00FF_0000,
+            "{name} 右下中心应纯红，得 {px:#x}"
+        );
+        // 左上角不动
+        assert_eq!(
+            pixels_away_from_base(&bmp, 0, 0, w / 2, h / 2),
+            0,
+            "{name} 左上角不该动"
+        );
+    }
+    let _ = fs::remove_file(&mark);
+    let _ = fs::remove_dir_all(&dir);
+}
