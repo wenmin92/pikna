@@ -18,6 +18,7 @@ mod sample;
 mod stats;
 mod straight;
 mod transform;
+mod watermark;
 
 pub use annotate::Annotation;
 pub use color::{Curve, ToSrgb};
@@ -30,6 +31,7 @@ pub use quantize::Quantized;
 pub use resize::Filter;
 pub use rotate::{rotated_size, Extent};
 pub use stats::{Counter, Stats};
+pub use watermark::{watermark_offset, WatermarkPos};
 
 use std::thread;
 
