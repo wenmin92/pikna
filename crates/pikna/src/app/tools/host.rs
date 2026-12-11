@@ -44,6 +44,10 @@ impl App {
                 Some(pic) => annotate::open(&pic),
                 None => return,
             },
+            ToolKind::Watermark => match self.picture_for_tool() {
+                Some(pic) => watermark::open(&pic),
+                None => return,
+            },
             ToolKind::Filter(filter) => match self.picture_for_tool() {
                 Some(pic) => filter::open(filter, &pic, self.frame),
                 None => return,

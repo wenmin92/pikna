@@ -2,7 +2,7 @@ use super::*;
 use crate::i18n::tests::has_cjk;
 use crate::i18n::{with_lang, Lang};
 use crate::picture;
-use pikna_raster::{Adjust, Annotation, Channel, UPRIGHT};
+use pikna_raster::{Adjust, Annotation, Channel, TextWatermark, WatermarkPos, UPRIGHT};
 
 fn pic(tag: u32) -> Arc<Picture> {
     // 用宽度区分不同的图
@@ -57,6 +57,74 @@ fn annotations_apply_to_the_whole_picture_as_one_undoable_edit() {
     let bmp = out.frames[0].pyr.base();
     assert_eq!(bmp.px[5], 0xFFFF_0000);
     assert!(out.info.ends_with("已编辑"));
+}
+
+fn watermark() -> TextWatermark {
+    TextWatermark {
+        w: 2,
+        h: 2,
+        coverage: vec![255; 4],
+        color: 0xFFFF_0000,
+        opacity: 100,
+        pos: WatermarkPos::BottomRight,
+        margin: 1,
+    }
+}
+
+#[test]
+fn watermark_positions_are_computed_for_each_frame_at_apply_time() {
+    use std::time::Duration;
+
+    let frame = |w, h| crate::codec::Frame {
+        bmp: Bitmap::from_argb(w, h, vec![0xFF00_0000; w * h], true),
+        delay: Duration::ZERO,
+    };
+    let pic = Picture::from_decoded(crate::codec::Decoded::of(
+        vec![frame(10, 5), frame(4, 4)],
+        "TEST",
+        None,
+    ));
+    let out = EditOp::Watermark(watermark()).apply_to(&pic);
+    let first = out.frames[0].pyr.base();
+    let second = out.frames[1].pyr.base();
+    assert_eq!(first.px[2 * 10 + 7], 0xFFFF_0000, "10×5 帧的右下角");
+    assert_eq!(second.px[4 + 1], 0xFFFF_0000, "4×4 帧按自己的尺寸定位");
+    assert_eq!(EditOp::Watermark(watermark()).result_area(20, 10), 200);
+}
+
+#[test]
+fn a_watermark_is_an_ordinary_undoable_edit_step() {
+    let before = Arc::new(picture::blank(5, 4));
+    let after = Arc::new(EditOp::Watermark(watermark()).apply_to(&before));
+    assert_ne!(
+        after.frames[0].pyr.base().px,
+        before.frames[0].pyr.base().px
+    );
+
+    let mut history = History::default();
+    history.push(before.clone());
+    assert!(history.can_undo() && history.dirty());
+    let undone = history.undo(after.clone()).unwrap();
+    assert_eq!(
+        undone.frames[0].pyr.base().px,
+        before.frames[0].pyr.base().px
+    );
+    let redone = history.redo(undone).unwrap();
+    assert_eq!(
+        redone.frames[0].pyr.base().px,
+        after.frames[0].pyr.base().px
+    );
+}
+
+#[test]
+fn watermark_has_its_own_confirmation_text() {
+    assert_eq!(EditOp::Watermark(watermark()).done_text(), "已加水印");
+    crate::i18n::with_lang(crate::i18n::Lang::En, || {
+        assert_eq!(
+            EditOp::Watermark(watermark()).done_text(),
+            "Watermark added"
+        );
+    });
 }
 
 #[test]

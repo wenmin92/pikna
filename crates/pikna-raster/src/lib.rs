@@ -31,7 +31,7 @@ pub use quantize::Quantized;
 pub use resize::Filter;
 pub use rotate::{rotated_size, Extent};
 pub use stats::{Counter, Stats};
-pub use watermark::{watermark_offset, WatermarkPos};
+pub use watermark::{watermark_offset, TextWatermark, WatermarkPos};
 
 use std::thread;
 

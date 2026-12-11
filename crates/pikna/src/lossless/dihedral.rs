@@ -72,7 +72,8 @@ impl Orient {
             | EditOp::Expand { .. }
             | EditOp::Perspective { .. }
             | EditOp::Effect(_)
-            | EditOp::Annotate(_) => None,
+            | EditOp::Annotate(_)
+            | EditOp::Watermark(_) => None,
         }
     }
 

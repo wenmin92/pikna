@@ -2547,3 +2547,15 @@ pikna 遇到了内部错误，需要退出。\n\n{why}{hint}	pikna hit an intern
 第 {line} 行用了没有声明的命名空间前缀“{prefix}”	Line {line} uses a namespace prefix “{prefix}” that isn’t declared
 第 {line} 行引用了没有定义的实体“{name}”	Line {line} refers to an entity “{name}” that isn’t defined
 第 {line} 行的属性“{name}”写了不止一次	Line {line}: the attribute “{name}” appears more than once
+已加水印	Watermark added
+文字水印（单行文字、字号、颜色、不透明度、九宫格位置与边距）	Text watermark (single-line text, font size, color, opacity, nine-grid position, and margin)
+文字水印…	Text watermark…
+文字水印	Text watermark
+单行文字；应用后成为一步编辑，撤销可退回	Single-line text; applying creates one edit step that can be undone
+边距	Margin
+输入要写到图上的文字	Enter the text to write on the image
+没有可用的字体，文字画不出来	No usable font; the text cannot be drawn
+画面上是当前效果的预览	The picture shows a preview of the current result
+居中	Center
+不透明度	Opacity
+水印	Watermark

@@ -260,7 +260,15 @@ fn triangle(bmp: &mut Bitmap, a: (f64, f64), b: (f64, f64), c: (f64, f64), color
 }
 
 /// 按覆盖率蒙版涂色。`coverage` 不够 `w * h` 长时什么也不敢画：宁可不动，也不能越界读。
-fn mask(bmp: &mut Bitmap, x: i32, y: i32, w: usize, h: usize, coverage: &[u8], color: u32) {
+pub(crate) fn mask(
+    bmp: &mut Bitmap,
+    x: i32,
+    y: i32,
+    w: usize,
+    h: usize,
+    coverage: &[u8],
+    color: u32,
+) {
     if w == 0 || h == 0 || coverage.len() < w.saturating_mul(h) {
         return;
     }

@@ -29,6 +29,7 @@ pub(super) mod room;
 mod rotate;
 mod settings;
 mod settings_window;
+mod watermark;
 mod webp_rows;
 
 use std::path::PathBuf;
@@ -82,6 +83,8 @@ pub(super) enum ToolKind {
     Crop,
     /// 标注：画笔、文字、箭头、形状或区域马赛克，松手即成为一步编辑。
     Annotate,
+    /// 文字水印：单行文字按九宫格位置叠到整张图上。
+    Watermark,
     /// 带参数的滤镜：色彩校正、模糊、锐化、马赛克、色调分离、降噪、柔焦、扩散、油画、颜色滤镜、替换颜色。
     Filter(FilterKind),
     /// 任意角度旋转：先转 90° 的倍数，再微调角度，拉直歪了的照片。
@@ -114,6 +117,7 @@ pub(super) struct Tool {
 
 enum State {
     Annotate(annotate::State),
+    Watermark(watermark::State),
     Resize(resize::State),
     Expand(expand::State),
     Rotate(rotate::State),
@@ -220,6 +224,7 @@ impl Tool {
             | State::Palette(_)
             | State::Settings(_) => {}
             State::Annotate(s) => s.paint(c, view, &self.form),
+            State::Watermark(s) => s.paint(c, view, &self.form),
             State::Rotate(s) => s.paint(c, em),
             State::Perspective(s) => s.paint(c, view, em, &self.form),
             State::Crop(s) => s.paint(c, view, em),
@@ -250,6 +255,7 @@ impl Tool {
     fn on_event(&mut self, ev: Event) -> Outcome {
         match &mut self.state {
             State::Annotate(s) => s.on_event(&mut self.form, ev),
+            State::Watermark(s) => s.on_event(&mut self.form, ev),
             State::Resize(s) => s.on_event(&mut self.form, ev),
             State::Expand(s) => s.on_event(&mut self.form, ev),
             State::Rotate(s) => s.on_event(&mut self.form, ev),
@@ -273,6 +279,7 @@ impl Tool {
     pub(super) fn edits_picture(&self) -> bool {
         match &self.state {
             State::Annotate(_)
+            | State::Watermark(_)
             | State::Resize(_)
             | State::Expand(_)
             | State::Rotate(_)
@@ -302,6 +309,7 @@ impl Tool {
             | State::Palette(_)
             | State::Settings(_) => false,
             State::Annotate(_)
+            | State::Watermark(_)
             | State::Rotate(_)
             | State::Perspective(_)
             | State::Crop(_)
@@ -316,6 +324,7 @@ impl Tool {
         match &self.state {
             State::Filter(s) => s.preview(&self.form),
             State::Annotate(_)
+            | State::Watermark(_)
             | State::Resize(_)
             | State::Expand(_)
             | State::Rotate(_)
@@ -337,6 +346,7 @@ impl Tool {
         match &self.state {
             State::Rotate(s) => s.preview(&self.form),
             State::Annotate(_)
+            | State::Watermark(_)
             | State::Resize(_)
             | State::Expand(_)
             | State::Perspective(_)
@@ -358,6 +368,7 @@ impl Tool {
         match &self.state {
             State::Perspective(s) => s.preview(&self.form),
             State::Annotate(_)
+            | State::Watermark(_)
             | State::Resize(_)
             | State::Expand(_)
             | State::Rotate(_)
@@ -379,6 +390,7 @@ impl Tool {
         match &self.state {
             State::Export(s) => s.preview(&self.form),
             State::Annotate(_)
+            | State::Watermark(_)
             | State::Resize(_)
             | State::Expand(_)
             | State::Rotate(_)
@@ -401,6 +413,7 @@ impl Tool {
         match &self.state {
             State::Crop(s) => Some(s.rect()),
             State::Annotate(_)
+            | State::Watermark(_)
             | State::Resize(_)
             | State::Expand(_)
             | State::Rotate(_)
@@ -427,6 +440,7 @@ impl Tool {
         match &mut self.state {
             State::Export(s) => s.next_estimate(&self.form),
             State::Annotate(_)
+            | State::Watermark(_)
             | State::Resize(_)
             | State::Expand(_)
             | State::Rotate(_)
@@ -448,6 +462,7 @@ impl Tool {
         match &mut self.state {
             State::Export(s) => s.on_estimate(&mut self.form, ticket, result),
             State::Annotate(_)
+            | State::Watermark(_)
             | State::Resize(_)
             | State::Expand(_)
             | State::Rotate(_)
@@ -470,7 +485,8 @@ impl Tool {
     /// （识别文字时拖动变成框选）。
     fn canvas_press(&mut self, p: (f64, f64), view: &View, em: u32, clicks: u8, alt: bool) -> bool {
         match &mut self.state {
-            State::Resize(_)
+            State::Watermark(_)
+            | State::Resize(_)
             | State::Expand(_)
             | State::Convert(_)
             | State::Export(_)
@@ -500,7 +516,8 @@ impl Tool {
     /// 指针移动到 `p`：正在画面上拖动的话更新之，返回是否正在拖动。
     fn canvas_drag(&mut self, p: (f64, f64), view: &View) -> bool {
         match &mut self.state {
-            State::Resize(_)
+            State::Watermark(_)
+            | State::Resize(_)
             | State::Expand(_)
             | State::Convert(_)
             | State::Export(_)
@@ -521,7 +538,8 @@ impl Tool {
     /// 松开左键：结束画面上的拖动，返回之前是否真有拖动。
     fn canvas_release(&mut self) -> bool {
         match &mut self.state {
-            State::Resize(_)
+            State::Watermark(_)
+            | State::Resize(_)
             | State::Expand(_)
             | State::Convert(_)
             | State::Export(_)
@@ -549,7 +567,8 @@ impl Tool {
 
     fn canvas_dragging(&self) -> bool {
         match &self.state {
-            State::Resize(_)
+            State::Watermark(_)
+            | State::Resize(_)
             | State::Expand(_)
             | State::Convert(_)
             | State::Export(_)
@@ -570,7 +589,8 @@ impl Tool {
     /// 指针在画面上 `p` 处该显示的光标。
     fn cursor(&self, p: (f64, f64), view: &View, em: u32) -> CursorIcon {
         match &self.state {
-            State::Resize(_)
+            State::Watermark(_)
+            | State::Resize(_)
             | State::Expand(_)
             | State::Convert(_)
             | State::Export(_)
@@ -594,6 +614,7 @@ impl Tool {
         match &mut self.state {
             State::Convert(s) => s.folder_picked(&mut self.form, picked),
             State::Annotate(_)
+            | State::Watermark(_)
             | State::Resize(_)
             | State::Expand(_)
             | State::Rotate(_)
@@ -615,6 +636,7 @@ impl Tool {
         match &mut self.state {
             State::Convert(s) => s.on_batch(&mut self.form, id, event),
             State::Annotate(_)
+            | State::Watermark(_)
             | State::Resize(_)
             | State::Expand(_)
             | State::Rotate(_)
@@ -636,6 +658,7 @@ impl Tool {
         match &self.state {
             State::Convert(s) => s.running(),
             State::Annotate(_)
+            | State::Watermark(_)
             | State::Resize(_)
             | State::Expand(_)
             | State::Rotate(_)
@@ -657,6 +680,7 @@ impl Tool {
         match &mut self.state {
             State::Convert(s) => s.cancel(),
             State::Annotate(_)
+            | State::Watermark(_)
             | State::Resize(_)
             | State::Expand(_)
             | State::Rotate(_)
@@ -679,6 +703,7 @@ impl Tool {
             State::Rename(_) => rename::show_failure(&mut self.form, why),
             State::BatchRename(_) => batch_rename::show_failure(&mut self.form, why),
             State::Annotate(_)
+            | State::Watermark(_)
             | State::Resize(_)
             | State::Expand(_)
             | State::Rotate(_)
@@ -699,6 +724,7 @@ impl Tool {
         match &mut self.state {
             State::Settings(s) => Some((s.as_mut(), &mut self.form)),
             State::Annotate(_)
+            | State::Watermark(_)
             | State::Resize(_)
             | State::Expand(_)
             | State::Rotate(_)

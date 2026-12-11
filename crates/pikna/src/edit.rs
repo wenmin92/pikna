@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use pikna_raster::{Annotation, Bitmap, Corners, Extent, Fill, Filter, Fx};
+use pikna_raster::{Annotation, Bitmap, Corners, Extent, Fill, Filter, Fx, TextWatermark};
 
 use crate::config::{DEFAULT_UNDO_MB, DEFAULT_UNDO_STEPS};
 use crate::i18n::{tr, tr_fmt};
@@ -122,6 +122,8 @@ pub enum EditOp {
     Effect(Fx),
     /// 标注：画笔、文字、箭头、形状或区域马赛克，直接合成进这一帧。
     Annotate(Annotation),
+    /// 文字水印：位置到执行时按这一帧的尺寸计算，动画的各帧可以各自居中或对齐。
+    Watermark(TextWatermark),
 }
 
 /// 透视校正里角的位置的单位：图宽（图高）的 1/65536。
@@ -201,6 +203,7 @@ impl EditOp {
             } => bmp.warped(&corner_fractions(*corners), *fill, *filter),
             EditOp::Effect(fx) => bmp.filtered(*fx, 1.0),
             EditOp::Annotate(annotation) => bmp.annotated(annotation),
+            EditOp::Watermark(mark) => bmp.text_watermarked(mark),
         }
     }
 
@@ -276,6 +279,7 @@ impl EditOp {
             EditOp::Perspective { .. } => tr("已校正透视").into(),
             EditOp::Effect(fx) => effect_done_text(*fx).into(),
             EditOp::Annotate(_) => tr("已标注").into(),
+            EditOp::Watermark(_) => tr("已加水印").into(),
         }
     }
 }

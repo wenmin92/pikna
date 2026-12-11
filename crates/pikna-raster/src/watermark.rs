@@ -16,6 +16,31 @@ pub enum WatermarkPos {
     BottomRight,
 }
 
+/// 一段已经栅格化好的文字水印：单字节覆盖率蒙版，加上颜色、位置与透明度。
+/// 位置不在这里固定成坐标；叠到每一帧时再按那一帧的尺寸计算。
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextWatermark {
+    pub w: usize,
+    pub h: usize,
+    /// 每像素一个 0..=255 的覆盖率，长度应是 `w * h`。
+    pub coverage: Vec<u8>,
+    /// 非预乘的 `0xAARRGGBB`。
+    pub color: u32,
+    /// 不透明度，百分数 0..=100；超出 100 的按 100 算。
+    pub opacity: u8,
+    pub pos: WatermarkPos,
+    /// 距所在边的像素数；负数按 0 算。水印比底图大时允许居中裁切。
+    pub margin: i32,
+}
+
+impl TextWatermark {
+    /// 应用整体不透明度之后的颜色（仍是合成前的非预乘 ARGB）。
+    pub fn effective_color(&self) -> u32 {
+        let alpha = ((self.color >> 24) * u32::from(self.opacity.min(100)) + 50) / 100;
+        (self.color & 0x00FF_FFFF) | (alpha.min(255) << 24)
+    }
+}
+
 /// 水印在底图里的左上角。边距为负时按 0 算；水印比底图大时允许得到负数，
 /// 叠图时自然会裁掉多出来的部分。
 pub fn watermark_offset(
@@ -68,6 +93,27 @@ fn over(s: u32, d: u32) -> u32 {
 }
 
 impl Bitmap {
+    /// 把文字水印按这一帧的尺寸定位后合成进去；原图不变。
+    /// 蒙版的合成规则与 [`crate::Annotation::Mask`] 相同，位置则在这里按当前位图现算。
+    pub fn text_watermarked(&self, mark: &TextWatermark) -> Bitmap {
+        let mut out = self.clone();
+        if mark.w == 0 || mark.h == 0 || mark.coverage.len() < mark.w.saturating_mul(mark.h) {
+            return out;
+        }
+        let (x, y) = watermark_offset((self.w, self.h), (mark.w, mark.h), mark.pos, mark.margin);
+        crate::annotate::mask(
+            &mut out,
+            x,
+            y,
+            mark.w,
+            mark.h,
+            &mark.coverage,
+            mark.effective_color(),
+        );
+        out.opaque = out.px.iter().all(|p| p >> 24 == 0xFF);
+        out
+    }
+
     /// 把 `mark` 以 `opacity`（0..=255） source-over 到 `(x, y)` 后的新位图；原图不变。
     /// 两边都是预乘 alpha，结果仍保持预乘不变量；越界部分裁掉。
     pub fn overlaid(&self, mark: &Bitmap, x: i32, y: i32, opacity: u8) -> Bitmap {
