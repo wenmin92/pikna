@@ -2478,6 +2478,7 @@ pikna 贴图	pikna pin
 无法创建窗口：{e}	Cannot create the window: {e}
 无法创建绘制表面：{e}	Cannot create the drawing surface: {e}
 无法复制到剪贴板：{why}	Cannot copy to the clipboard: {why}
+无法保存：{why}	Cannot save: {why}
 无法启动贴图：{e}	Cannot start the pin process: {e}
 无法与贴图进程通信	Cannot communicate with the pin process
 贴图进程没能启动（退出码 {code}）	The pin process failed to start (exit code {code})

@@ -265,7 +265,22 @@ It pins an image on top of the screen: it becomes a small borderless window that
 | `R`, `Shift+R` | Rotate 90° clockwise, counterclockwise |
 | `H`, `V` | Flip horizontally, flip vertically |
 | `T` | Toggle whether this pin is always on top |
-| `Ctrl+C` (`Cmd+C` on macOS) | Copy its present look (rotated, flipped) to the clipboard |
+| `Ctrl+C` (`Cmd+C` on macOS) | Copy its present look (rotated, flipped, annotated) to the clipboard |
+| `Ctrl+S` (`Cmd+S` on macOS) | Save its present look as a PNG (system save dialog; `.png` is added when no extension is typed) |
+| `Ctrl+Z`, `Ctrl+Y` (or `Ctrl+Shift+Z`) | Undo, redo: every annotation stroke, rotation and flip can be taken back, up to 8 steps |
+| `A` | Enter/leave annotation mode |
+
+**Annotation mode** (enter with `A`; the border changes color and the cursor becomes a crosshair. Only this pin is drawn on — the original image and file are untouched)
+
+| Action | What it does |
+| --- | --- |
+| Left-drag | Draws the current tool, applied when the button is released: the pen follows the hand freely; line, arrow, rectangle, ellipse and mosaic stretch between the two ends |
+| `1`–`6` | Pick a tool: pen, line, arrow, rectangle, ellipse, mosaic |
+| `C` | Cycle the color (red, yellow, blue, green, white, black) |
+| `[` `]` | Stroke width down/up one step (1 to 64 px; inside the mode they belong to width — opacity is adjusted after leaving the mode) |
+| `Esc`, `A` | Leave annotation mode (not close the window; `Shift+Esc` still closes the whole batch) |
+
+Rotating, flipping and zooming work as usual inside the mode: zooming in helps drawing details. Since dragging draws inside the mode, move the window with the arrow keys, or leave the mode first.
 
 A pin’s keyboard shortcuts are fixed and cannot be changed in Shortcuts; only this pin is affected, and the original image and file are not touched.
 
@@ -1088,4 +1103,4 @@ PNG, JPEG, WebP, GIF, TIFF, BMP. For the options when saving see [section 5](#5-
 - **What if something in the configuration file is wrong?** Lines that cannot be understood are skipped, and the rest take effect as usual; `pikna config`, `pikna keys` and the Settings window all point out which line it is and what the problem is.
 - **I want it to open just one window.** Set `single_instance` to `true`: when it is started again, the files are handed to the window that is already open (effective from the next start).
 
-<!-- translated-from: e2ae66d0c199 -->
+<!-- translated-from: 18d15ca5a3fb -->

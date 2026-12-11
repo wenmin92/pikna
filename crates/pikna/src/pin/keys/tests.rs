@@ -5,11 +5,19 @@ use super::*;
 const NONE: ModifiersState = ModifiersState::empty();
 
 fn named(key: NamedKey, mods: ModifiersState) -> Option<Cmd> {
-    command_for(&Key::Named(key), mods)
+    command_for(&Key::Named(key), mods, false)
 }
 
 fn typed(text: &str, mods: ModifiersState) -> Option<Cmd> {
-    command_for(&Key::Character(text), mods)
+    command_for(&Key::Character(text), mods, false)
+}
+
+fn named_marking(key: NamedKey, mods: ModifiersState) -> Option<Cmd> {
+    command_for(&Key::Named(key), mods, true)
+}
+
+fn typed_marking(text: &str, mods: ModifiersState) -> Option<Cmd> {
+    command_for(&Key::Character(text), mods, true)
 }
 
 #[test]
@@ -111,9 +119,92 @@ fn unrelated_keys_do_nothing() {
     assert_eq!(typed("贴", NONE), None);
     assert_eq!(named(NamedKey::Enter, NONE), None);
     assert_eq!(named(NamedKey::F1, NONE), None);
-    assert_eq!(command_for(&Key::Dead(None), NONE), None);
+    assert_eq!(command_for(&Key::Dead(None), NONE, false), None);
     assert_eq!(
-        command_for(&Key::Unidentified(NativeKey::Unidentified), NONE),
+        command_for(&Key::Unidentified(NativeKey::Unidentified), NONE, false),
         None
     );
+}
+
+// ───────────── 标注模式 ─────────────
+
+#[test]
+fn a_toggles_annotate_in_both_modes() {
+    assert_eq!(typed("a", NONE), Some(Cmd::Annotate));
+    assert_eq!(typed_marking("a", NONE), Some(Cmd::Annotate));
+    // Ctrl+A 不是
+    assert_eq!(typed("a", ModifiersState::CONTROL), None);
+}
+
+#[test]
+fn escape_exits_the_mode_instead_of_closing() {
+    assert_eq!(
+        named_marking(NamedKey::Escape, NONE),
+        Some(Cmd::Annotate),
+        "标注模式里 Esc 是退出模式"
+    );
+    // Shift+Esc 仍然整批关掉
+    assert_eq!(
+        named_marking(NamedKey::Escape, ModifiersState::SHIFT),
+        Some(Cmd::CloseAll)
+    );
+}
+
+#[test]
+fn digits_select_tools_only_in_the_mode() {
+    for digit in 1..=6u32 {
+        assert_eq!(
+            typed_marking(&digit.to_string(), NONE),
+            Some(Cmd::Tool(digit))
+        );
+    }
+    assert_eq!(typed_marking("7", NONE), None, "7 以上没有工具");
+    assert_eq!(
+        typed_marking("0", NONE),
+        Some(Cmd::ActualSize),
+        "0 仍是回到 100%"
+    );
+    // 不在模式里时 1 是回到 100%
+    assert_eq!(typed("1", NONE), Some(Cmd::ActualSize));
+    assert_eq!(typed("2", NONE), None);
+}
+
+#[test]
+fn brackets_adjust_width_instead_of_opacity_in_the_mode() {
+    assert_eq!(typed("[", NONE), Some(Cmd::Opacity(-1)));
+    assert_eq!(typed("]", NONE), Some(Cmd::Opacity(1)));
+    assert_eq!(typed_marking("[", NONE), Some(Cmd::WidthStep(-1)));
+    assert_eq!(typed_marking("]", NONE), Some(Cmd::WidthStep(1)));
+}
+
+#[test]
+fn c_cycles_color_only_in_the_mode() {
+    assert_eq!(typed_marking("c", NONE), Some(Cmd::CycleColor));
+    assert_eq!(typed("c", NONE), None, "不在模式里裸 C 什么也不是");
+    // Ctrl+C 在两个模式里都是复制
+    assert_eq!(typed("c", ModifiersState::CONTROL), Some(Cmd::Copy));
+    assert_eq!(typed_marking("c", ModifiersState::CONTROL), Some(Cmd::Copy));
+}
+
+#[test]
+fn undo_redo_and_save_work_in_both_modes() {
+    for f in [
+        typed as fn(&str, ModifiersState) -> Option<Cmd>,
+        typed_marking,
+    ] {
+        assert_eq!(f("z", ModifiersState::CONTROL), Some(Cmd::Undo));
+        assert_eq!(f("y", ModifiersState::CONTROL), Some(Cmd::Redo));
+        assert_eq!(
+            f("z", ModifiersState::CONTROL | ModifiersState::SHIFT),
+            Some(Cmd::Redo)
+        );
+        assert_eq!(f("s", ModifiersState::CONTROL), Some(Cmd::Save));
+    }
+}
+
+#[test]
+fn mode_keeps_zoom_and_rotate_keys() {
+    assert_eq!(typed_marking("+", NONE), Some(Cmd::Zoom(1.0)));
+    assert_eq!(typed_marking("r", NONE), Some(Cmd::Rotate(true)));
+    assert_eq!(typed_marking("m", NONE), Some(Cmd::Thumbnail));
 }

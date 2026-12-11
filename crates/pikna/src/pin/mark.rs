@@ -1,0 +1,267 @@
+//! 贴图标注的纯逻辑：工具与参数、一笔的构造、本地撤销栈。窗口里的接线（鼠标、预览、按键）
+//! 在 `host.rs`，这里的一切都不碰窗口，可以脱离图形界面测试。
+//!
+//! 坐标约定与 raster 一致：图像像素坐标，整数落在像素中心。屏幕坐标与图像坐标的换算
+//! 在 host 做（贴图永远把图画在 `(0, 0)` 起、只有一倍率，换算就是乘除倍率）。
+
+use std::collections::VecDeque;
+
+use pikna_raster::{mosaic_region, rect_between, Annotation, Bitmap};
+
+/// 标注的工具。数字键 1–6 按这个顺序选。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tool {
+    Pen,
+    Line,
+    Arrow,
+    Rectangle,
+    Ellipse,
+    Mosaic,
+}
+
+impl Tool {
+    /// 数字键（1–6）对应的工具；其他数字没有。
+    pub fn from_digit(digit: u32) -> Option<Tool> {
+        match digit {
+            1 => Some(Tool::Pen),
+            2 => Some(Tool::Line),
+            3 => Some(Tool::Arrow),
+            4 => Some(Tool::Rectangle),
+            5 => Some(Tool::Ellipse),
+            6 => Some(Tool::Mosaic),
+            _ => None,
+        }
+    }
+}
+
+/// 与标注面板同套的六个颜色；`C` 键按这个顺序轮换。
+pub const COLORS: [u32; 6] = [
+    0xFFE5_3935,
+    0xFFFD_D835,
+    0xFF1E_88E5,
+    0xFF43_A047,
+    0xFFFF_FFFF,
+    0xFF00_0000,
+];
+
+/// 粗细的档位：`[` `]` 在这架梯子上走，而不是逐像素加减（64 档逐步走太远）。
+pub const WIDTHS: [usize; 12] = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64];
+
+/// 默认粗细在梯子上的序号（4 像素，与标注面板的默认一致）。
+const DEFAULT_WIDTH: usize = 3;
+
+/// 马赛克的块大小（图像像素）：与标注面板的默认一致，贴图里不可调。
+pub const BLOCK: usize = 12;
+
+/// 正在画的一笔（图像坐标）。
+#[derive(Clone, Debug, PartialEq)]
+pub enum Stroke {
+    /// 画笔：拖过的点串。
+    Pen { points: Vec<(f64, f64)> },
+    /// 其余工具：按下的锚点与现在拖到的点。
+    Shape { anchor: (f64, f64), now: (f64, f64) },
+}
+
+/// 一张贴图的标注状态：在不在标注模式由 host 管，这里只管工具参数与正在画的一笔。
+pub struct Marking {
+    pub tool: Tool,
+    color: usize,
+    width: usize,
+    stroke: Option<Stroke>,
+}
+
+impl Marking {
+    pub fn new() -> Self {
+        Self {
+            tool: Tool::Pen,
+            color: 0,
+            width: DEFAULT_WIDTH,
+            stroke: None,
+        }
+    }
+
+    pub fn color(&self) -> u32 {
+        COLORS[self.color]
+    }
+
+    /// 轮换到下一个颜色（到底回到开头）。
+    pub fn cycle_color(&mut self) {
+        self.color = (self.color + 1) % COLORS.len();
+    }
+
+    pub fn width(&self) -> usize {
+        WIDTHS[self.width]
+    }
+
+    /// 粗细在梯子上走 `step` 格（正加负减），到头停住。
+    pub fn width_step(&mut self, step: i32) {
+        let len = WIDTHS.len() as i32;
+        self.width = (self.width as i32 + step).clamp(0, len - 1) as usize;
+    }
+
+    /// 正在画的一笔（预览用）；没在下笔是 `None`。
+    pub fn stroke(&self) -> Option<&Stroke> {
+        self.stroke.as_ref()
+    }
+
+    /// 在图像坐标 `at` 落笔。工具换了、颜色粗细改了都不影响已经落下的这一笔的参数——
+    /// 参数在松手落成标注时才读，所以一笔画到一半换工具，画出来的按新工具算；
+    /// 这与主窗口标注面板的行为一致（参数同样取自松手那一刻）。
+    pub fn begin(&mut self, at: (f64, f64)) {
+        self.stroke = Some(match self.tool {
+            Tool::Pen => Stroke::Pen { points: vec![at] },
+            _ => Stroke::Shape {
+                anchor: at,
+                now: at,
+            },
+        });
+    }
+
+    /// 拖到 `at`。
+    pub fn extend(&mut self, at: (f64, f64)) {
+        match &mut self.stroke {
+            Some(Stroke::Pen { points }) => {
+                // 与上一个点重合（或几乎重合）不记：quirk 都没有的点串画出来是一团
+                if points.last().is_some_and(|last| *last != at) {
+                    points.push(at);
+                }
+            }
+            Some(Stroke::Shape { now, .. }) => *now = at,
+            None => {}
+        }
+    }
+
+    /// 松手：按当前工具与参数把这笔换成标注；没什么可画的（选区完全在图外等）是 `None`。
+    /// 不管有没有产出，这笔都结束。
+    pub fn finish(&mut self, img: (usize, usize)) -> Option<Annotation> {
+        let stroke = self.stroke.take()?;
+        let width = self.width();
+        let color = self.color();
+        match (self.tool, stroke) {
+            (Tool::Pen, Stroke::Pen { points }) => Some(Annotation::Pen {
+                points,
+                width,
+                color,
+            }),
+            (Tool::Line, Stroke::Shape { anchor, now }) => Some(Annotation::Line {
+                from: anchor,
+                to: now,
+                width,
+                color,
+            }),
+            (Tool::Arrow, Stroke::Shape { anchor, now }) => Some(Annotation::Arrow {
+                from: anchor,
+                to: now,
+                width,
+                color,
+            }),
+            (Tool::Rectangle, Stroke::Shape { anchor, now }) => {
+                let (x, y, w, h) = rect_between(anchor, now);
+                Some(Annotation::Rectangle {
+                    x,
+                    y,
+                    w,
+                    h,
+                    width,
+                    color,
+                })
+            }
+            (Tool::Ellipse, Stroke::Shape { anchor, now }) => {
+                let (x, y, w, h) = rect_between(anchor, now);
+                Some(Annotation::Ellipse {
+                    x,
+                    y,
+                    w,
+                    h,
+                    width,
+                    color,
+                })
+            }
+            (Tool::Mosaic, Stroke::Shape { anchor, now }) => {
+                mosaic_region(anchor, now, img).map(|(x, y, w, h)| Annotation::Mosaic {
+                    x,
+                    y,
+                    w,
+                    h,
+                    block: BLOCK,
+                })
+            }
+            // 画到一半换了工具（笔画类型与工具对不上）：什么也画不出，丢掉
+            _ => None,
+        }
+    }
+
+    /// 丢掉正在画的一笔（退出标注模式时）。
+    pub fn discard(&mut self) {
+        self.stroke = None;
+    }
+}
+
+/// 撤销栈的深度上限（步数）。
+const UNDO_DEPTH: usize = 8;
+/// 撤销栈占用的内存上限（字节）：贴图可以是 4K 截屏级别的大图，快照是整图克隆，不能没顶。
+const UNDO_BYTES: usize = 128 * 1024 * 1024;
+
+/// 一张贴图的本地撤销：每一次位图变更（标注、旋转、翻转）之前把当时的图整个压进来。
+/// `Ctrl+Z` 退回上一张，`Ctrl+Y` 再走回来；新的变更清空重做的一边。
+pub struct Undo {
+    past: VecDeque<Bitmap>,
+    future: Vec<Bitmap>,
+    /// `past` 里全部快照的字节数（`future` 不动它：它的量天然被 `past` 的深度约束）。
+    bytes: usize,
+}
+
+fn bytes_of(bitmap: &Bitmap) -> usize {
+    bitmap.w * bitmap.h * 4
+}
+
+impl Undo {
+    pub fn new() -> Self {
+        Self {
+            past: VecDeque::new(),
+            future: Vec::new(),
+            bytes: 0,
+        }
+    }
+
+    /// 还能不能撤销/重做（host 决定要不要理会按键用）。
+    pub fn can_undo(&self) -> bool {
+        !self.past.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.future.is_empty()
+    }
+
+    /// 变更之前压入当时的图 `before`。超过深度或字节上限时丢掉最旧的；
+    /// 单张快照自己就超上限时也留住它（刚压的这张不能丢，否则这步变更撤销不了）。
+    pub fn push(&mut self, before: Bitmap) {
+        self.future.clear();
+        self.bytes += bytes_of(&before);
+        self.past.push_back(before);
+        while self.past.len() > 1 && (self.past.len() > UNDO_DEPTH || self.bytes > UNDO_BYTES) {
+            if let Some(old) = self.past.pop_front() {
+                self.bytes -= bytes_of(&old);
+            }
+        }
+    }
+
+    /// 撤销一步：`now` 是现在的图（换进重做的一边），返回要换回去的图；没有可撤销的是 `None`。
+    pub fn undo(&mut self, now: Bitmap) -> Option<Bitmap> {
+        let before = self.past.pop_back()?;
+        self.bytes -= bytes_of(&before);
+        self.future.push(now);
+        Some(before)
+    }
+
+    /// 重做一步：与撤销对称。
+    pub fn redo(&mut self, now: Bitmap) -> Option<Bitmap> {
+        let after = self.future.pop()?;
+        self.bytes += bytes_of(&now);
+        self.past.push_back(now);
+        Some(after)
+    }
+}
+
+#[cfg(test)]
+mod tests;

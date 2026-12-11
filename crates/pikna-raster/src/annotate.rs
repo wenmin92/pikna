@@ -61,6 +61,32 @@ pub enum Annotation {
     },
 }
 
+/// 两个端点换成 `(左, 上, 宽, 高)`；宽与高包含两个端点所在的像素。
+pub fn rect_between(a: (f64, f64), b: (f64, f64)) -> (f64, f64, f64, f64) {
+    let (x0, x1) = (a.0.min(b.0), a.0.max(b.0));
+    let (y0, y1) = (a.1.min(b.1), a.1.max(b.1));
+    (x0, y0, x1 - x0 + 1.0, y1 - y0 + 1.0)
+}
+
+/// 拖拽两端点圈出的马赛克选区（图像像素，`x, y, w, h`）：完全落在图外时是 `None`，
+/// 越界的部分裁进图里。
+pub fn mosaic_region(
+    a: (f64, f64),
+    b: (f64, f64),
+    img: (usize, usize),
+) -> Option<(usize, usize, usize, usize)> {
+    let (x0, x1) = (a.0.min(b.0), a.0.max(b.0));
+    let (y0, y1) = (a.1.min(b.1), a.1.max(b.1));
+    if x1 < 0.0 || y1 < 0.0 || x0 >= img.0 as f64 || y0 >= img.1 as f64 {
+        return None;
+    }
+    let left = x0.floor().max(0.0) as usize;
+    let top = y0.floor().max(0.0) as usize;
+    let right = x1.ceil().min(img.0.saturating_sub(1) as f64) as usize;
+    let bottom = y1.ceil().min(img.1.saturating_sub(1) as f64) as usize;
+    (left <= right && top <= bottom).then_some((left, top, right - left + 1, bottom - top + 1))
+}
+
 impl Bitmap {
     /// 画上 `annotation` 后的新位图；原图不变。
     pub fn annotated(&self, annotation: &Annotation) -> Bitmap {

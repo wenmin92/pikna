@@ -6,6 +6,8 @@ use pikna_raster::Annotation;
 use winit::window::CursorIcon;
 
 use super::{Outcome, Tool};
+use pikna_raster::{mosaic_region, rect_between};
+
 use crate::edit::EditOp;
 use crate::i18n::{n_, tr, Msg};
 use crate::picture::Picture;
@@ -137,31 +139,6 @@ fn font_size(form: &Form) -> u32 {
 
 fn block(form: &Form) -> usize {
     form.number(BLOCK).clamp(2, 128) as usize
-}
-
-/// 两个端点换成 `(左, 上, 宽, 高)`；宽与高包含两个端点所在的像素。
-fn rect_between(a: (f64, f64), b: (f64, f64)) -> (f64, f64, f64, f64) {
-    let (x0, x1) = (a.0.min(b.0), a.0.max(b.0));
-    let (y0, y1) = (a.1.min(b.1), a.1.max(b.1));
-    (x0, y0, x1 - x0 + 1.0, y1 - y0 + 1.0)
-}
-
-/// 马赛克选区换成图像内的一块整数像素；与图像不相交时是 `None`。
-fn mosaic_region(
-    a: (f64, f64),
-    b: (f64, f64),
-    img: (usize, usize),
-) -> Option<(usize, usize, usize, usize)> {
-    let (x0, x1) = (a.0.min(b.0), a.0.max(b.0));
-    let (y0, y1) = (a.1.min(b.1), a.1.max(b.1));
-    if x1 < 0.0 || y1 < 0.0 || x0 >= img.0 as f64 || y0 >= img.1 as f64 {
-        return None;
-    }
-    let left = x0.floor().max(0.0) as usize;
-    let top = y0.floor().max(0.0) as usize;
-    let right = x1.ceil().min(img.0.saturating_sub(1) as f64) as usize;
-    let bottom = y1.ceil().min(img.1.saturating_sub(1) as f64) as usize;
-    (left <= right && top <= bottom).then_some((left, top, right - left + 1, bottom - top + 1))
 }
 
 fn shape_annotation(

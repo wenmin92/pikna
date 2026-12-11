@@ -29,6 +29,20 @@ pub enum Cmd {
     Copy,
     /// 切换“总在最前”。
     ToggleTop,
+    /// 进/出标注模式。
+    Annotate,
+    /// 标注模式里选工具（数字键 1–6）。
+    Tool(u32),
+    /// 标注模式里轮换颜色。
+    CycleColor,
+    /// 标注模式里粗细走这么多格（负数变细）。
+    WidthStep(i32),
+    /// 撤销上一步位图变更（标注、旋转、翻转）。
+    Undo,
+    /// 重做。
+    Redo,
+    /// 把现在的样子存成 PNG。
+    Save,
 }
 
 /// 按方向键挪一下的像素数；按着 Shift 挪这么多。
@@ -39,41 +53,67 @@ const NUDGE_FAR: i32 = 10;
 ///
 /// 单个字母的命令只在没按着 Ctrl（macOS 上是 Cmd）与 Alt 时生效，免得和别的组合键打架；
 /// Ctrl（Cmd）在这里只用来复制（C）与关闭（W），以及配合 `+` `-` `0` 做缩放（浏览器里的习惯）。
-pub fn command_for(key: &Key<&str>, mods: ModifiersState) -> Option<Cmd> {
+pub fn command_for(key: &Key<&str>, mods: ModifiersState, marking: bool) -> Option<Cmd> {
     let shift = mods.shift_key();
     let command = mods.control_key() || mods.super_key();
     let plain = !command && !mods.alt_key();
     match key {
-        Key::Named(named) => named_command(*named, shift, mods.alt_key()),
+        Key::Named(named) => named_command(*named, shift, mods.alt_key(), marking),
         Key::Character(text) => {
             let lower = text.to_lowercase();
             match lower.as_str() {
                 "+" | "=" if !mods.alt_key() => Some(Cmd::Zoom(1.0)),
                 "-" | "_" if !mods.alt_key() => Some(Cmd::Zoom(-1.0)),
-                "0" | "1" if !mods.alt_key() => Some(Cmd::ActualSize),
+                // 标注模式里数字键 1–6 是选工具（落到下面 `_` 一支）；0 在两个模式里都是回到 100%
+                "0" if !mods.alt_key() => Some(Cmd::ActualSize),
+                "1" if !mods.alt_key() && !marking => Some(Cmd::ActualSize),
                 "c" if command && !mods.alt_key() => Some(Cmd::Copy),
                 "w" if command && !mods.alt_key() => Some(Cmd::Close),
-                "[" if plain => Some(Cmd::Opacity(-1)),
-                "]" if plain => Some(Cmd::Opacity(1)),
+                "z" if command && !mods.alt_key() && !shift => Some(Cmd::Undo),
+                "z" if command && !mods.alt_key() && shift => Some(Cmd::Redo),
+                "y" if command && !mods.alt_key() => Some(Cmd::Redo),
+                "s" if command && !mods.alt_key() => Some(Cmd::Save),
+                // 标注模式里 [ ] 让位给粗细，不透明度出了模式再调
+                "[" if plain && !marking => Some(Cmd::Opacity(-1)),
+                "]" if plain && !marking => Some(Cmd::Opacity(1)),
+                "[" if plain && marking => Some(Cmd::WidthStep(-1)),
+                "]" if plain && marking => Some(Cmd::WidthStep(1)),
+                "c" if plain && marking => Some(Cmd::CycleColor),
+                "a" if plain => Some(Cmd::Annotate),
                 "r" if plain => Some(Cmd::Rotate(!shift)),
                 "h" if plain => Some(Cmd::Flip(true)),
                 "v" if plain => Some(Cmd::Flip(false)),
                 "t" if plain => Some(Cmd::ToggleTop),
                 "m" if plain => Some(Cmd::Thumbnail),
-                _ => None,
+                _ => {
+                    if plain && marking {
+                        if let Ok(digit) = lower.as_str().parse::<u32>() {
+                            return digit_tool(digit);
+                        }
+                    }
+                    None
+                }
             }
         }
         _ => None,
     }
 }
 
-fn named_command(key: NamedKey, shift: bool, alt: bool) -> Option<Cmd> {
+/// 标注模式里的数字键：1–6 选工具。
+fn digit_tool(digit: u32) -> Option<Cmd> {
+    (1..=6).contains(&digit).then_some(Cmd::Tool(digit))
+}
+
+fn named_command(key: NamedKey, shift: bool, alt: bool, marking: bool) -> Option<Cmd> {
     if alt {
         return None;
     }
     let step = if shift { NUDGE_FAR } else { NUDGE };
     match key {
         NamedKey::Escape if shift => Some(Cmd::CloseAll),
+        // 标注模式里 Esc 是退出模式（host 把它当 Annotate 处理），不是关窗；
+        // 免得一笔画完想退出却把整张贴图关了
+        NamedKey::Escape if marking => Some(Cmd::Annotate),
         NamedKey::Escape => Some(Cmd::Close),
         NamedKey::ArrowLeft => Some(Cmd::Nudge(-step, 0)),
         NamedKey::ArrowRight => Some(Cmd::Nudge(step, 0)),

@@ -31,10 +31,12 @@ use winit::window::{Icon, Window, WindowAttributes, WindowId, WindowLevel};
 use super::geom;
 use super::keys::{self, Cmd};
 use super::launch::{HOST, READY};
+use super::mark::{Marking, Stroke, Tool};
 use super::{wire, Options, Pin};
+use crate::encode::{self, Format};
 use crate::guard;
 use crate::i18n::{tr, tr_fmt};
-use crate::platform::{self, clipboard, opacity, popup};
+use crate::platform::{self, clipboard, opacity, popup, Answer, FileFilter, Request};
 use crate::touch::{self, TouchMouse};
 use crate::view::{self, Rect, ZOOM_FACTOR};
 
@@ -43,6 +45,8 @@ const BACKDROP: u32 = 0xFF20_2020;
 /// 边框的颜色：窗口有键盘焦点时亮一点。
 const BORDER_FOCUSED: u32 = 0xFF3B_82F6;
 const BORDER_IDLE: u32 = 0xFF9A_A0A6;
+/// 标注模式的边框颜色：贴图没有标题栏，模态全靠边框与光标指示。
+const BORDER_MARK: u32 = 0xFFE5_3935;
 /// 指针按下之后走出这么多像素才算拖动（之前松手是一次点击）。
 const DRAG_SLOP: f64 = 4.0;
 /// 两次点击的位置相差不超过这么多像素才算双击。
@@ -318,6 +322,9 @@ fn open_one(
         last_click: None,
         wheel: 0.0,
         touch: TouchMouse::default(),
+        annotate: false,
+        marking: Marking::new(),
+        undo: super::mark::Undo::new(),
     };
     shown.paint(options.border);
     if !SHOW_AT_CREATION {
@@ -356,6 +363,12 @@ struct Shown {
     wheel: f64,
     /// 触屏上哪根手指在当鼠标（见 [`touch`]）。
     touch: TouchMouse,
+    /// 在不在标注模式。工具与颜色粗细的记忆常驻在 `marking` 里：退出再进，上次用什么还是什么。
+    annotate: bool,
+    /// 标注的工具参数与正画着的一笔（不在模式里也留着，作记忆）。
+    marking: Marking,
+    /// 本地撤销栈：每次位图变更（标注、旋转、翻转）前的快照。
+    undo: super::mark::Undo,
 }
 
 impl Shown {
@@ -403,7 +416,9 @@ impl Shown {
                 is_synthetic: false,
                 ..
             } if event.state == ElementState::Pressed => {
-                if let Some(cmd) = keys::command_for(&event.logical_key.as_ref(), self.mods) {
+                if let Some(cmd) =
+                    keys::command_for(&event.logical_key.as_ref(), self.mods, self.annotate)
+                {
                     return self.run(cmd);
                 }
             }
@@ -438,6 +453,17 @@ impl Shown {
             }),
             Cmd::Copy => self.copy(),
             Cmd::ToggleTop => self.toggle_top(),
+            Cmd::Annotate => self.toggle_annotate(),
+            Cmd::Tool(digit) => {
+                if let Some(tool) = Tool::from_digit(digit) {
+                    self.marking.tool = tool;
+                }
+            }
+            Cmd::CycleColor => self.marking.cycle_color(),
+            Cmd::WidthStep(step) => self.marking.width_step(step),
+            Cmd::Undo => self.undo_change(),
+            Cmd::Redo => self.redo_change(),
+            Cmd::Save => self.save(),
         }
         Act::Stay
     }
@@ -446,6 +472,13 @@ impl Shown {
 
     fn pointer_moved(&mut self, at: (f64, f64)) {
         self.cursor = at;
+        // 标注模式里正画着一笔：跟着延伸，其余拖窗口的逻辑一概让路
+        if self.annotate && self.marking.stroke().is_some() {
+            let at = self.image_at(at);
+            self.marking.extend(at);
+            self.window.request_redraw();
+            return;
+        }
         // 手指正在拖：按下的那一点要始终在手指下面
         if let Some(grab) = self.moving {
             self.follow(at, grab);
@@ -482,6 +515,10 @@ impl Shown {
     }
 
     fn mouse(&mut self, state: ElementState, button: MouseButton) -> Act {
+        // 标注模式：左键落笔/收笔，双击关窗与拖窗口都让路（拖拽被画画占用，挪窗口用方向键）
+        if self.annotate {
+            return self.mouse_marking(state, button);
+        }
         match (button, state) {
             (MouseButton::Left, ElementState::Pressed) => {
                 let now = Instant::now();
@@ -512,6 +549,112 @@ impl Shown {
             _ => {}
         }
         Act::Stay
+    }
+
+    /// 标注模式下的鼠标：左键落笔开始画、松手落成一步标注（并进撤销栈）；
+    /// 中键仍是复位（只动缩放与不透明度，不碰图）。双击在这里什么也不是——它会吃掉画画的点击。
+    fn mouse_marking(&mut self, state: ElementState, button: MouseButton) -> Act {
+        match (button, state) {
+            (MouseButton::Left, ElementState::Pressed) => {
+                let at = self.image_at(self.cursor);
+                self.marking.begin(at);
+                self.window.request_redraw();
+            }
+            (MouseButton::Left, ElementState::Released) => {
+                let img = self.natural();
+                let done = self.marking.finish(img);
+                if let Some(annotation) = done {
+                    let next = self.pyramid.base().annotated(&annotation);
+                    self.reshape(|_| next);
+                } else {
+                    self.window.request_redraw();
+                }
+            }
+            (MouseButton::Middle, ElementState::Pressed) => self.reset(self.cursor),
+            _ => {}
+        }
+        Act::Stay
+    }
+
+    /// 窗口里的位置换算成图像坐标：贴图永远把图从 `(0, 0)` 画起、只有一倍率，除以倍率就是。
+    /// 倍率与 `paint` 用同一个算法（窗口大小四舍五入留下的缝要算进去），画的与用户指的才不差。
+    fn image_at(&self, at: (f64, f64)) -> (f64, f64) {
+        let zoom = self.effective_zoom();
+        (at.0 / zoom, at.1 / zoom)
+    }
+
+    /// 实际绘制用的倍率（与 `paint` 里同一个式子）。
+    fn effective_zoom(&self) -> f64 {
+        let size = self.window.inner_size();
+        let base = self.pyramid.base();
+        (size.width as f64 / base.w as f64).max(size.height as f64 / base.h as f64)
+    }
+
+    /// 进/出标注模式：光标换十字线作指示（贴图没有标题栏，模态全靠它与边框）。
+    /// 退出时画到一半的一笔丢掉，但工具与颜色粗细留着：再进来还是上次那套。
+    fn toggle_annotate(&mut self) {
+        self.annotate = !self.annotate;
+        self.window.set_cursor(if self.annotate {
+            winit::window::CursorIcon::Crosshair
+        } else {
+            winit::window::CursorIcon::Default
+        });
+        self.marking.discard();
+        // 进出模式时按下/拖动的残迹清掉，免得模式外的拖动状态漏进模式里
+        self.press = None;
+        self.moving = None;
+        self.window.request_redraw();
+    }
+
+    /// 把现在的样子存成 PNG：系统保存对话框同步弹（贴图是静图，事件循环停这一会儿没有动画可丢）。
+    fn save(&self) {
+        let title = self.window.title();
+        // 标题多半带着原来的扩展名（pinverify.png）：存出去的是 PNG，名字里留下图片扩展名会误导，
+        // 剥掉再补 .png；剪贴板贴的没有扩展名，标题原样用
+        let stem = std::path::Path::new(&title)
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "pin".to_string());
+        let request = Request::Save {
+            filters: vec![FileFilter::new(Format::Png.label(), Format::Png.exts())],
+            name: format!("{stem}.png"),
+            start: None,
+            selected: 0,
+        };
+        // Windows 用原生对话框（自带模态循环）；其他平台借系统程序（zenity 等）同步等它出来
+        let answer = match platform::native_dialog(&self.window, &request) {
+            Some(answer) => answer,
+            None => {
+                let parent = platform::parent_window_id(&self.window);
+                let cancel = std::sync::atomic::AtomicBool::new(false);
+                platform::external_dialog(&request, parent, &cancel)
+            }
+        };
+        let path = match answer {
+            Answer::Save { mut path, .. } => {
+                // 没敲扩展名的补上 .png；敲了别的按用户说的算（与另存为的规矩不同：这里只有 PNG 一种，
+                // 扩展名只是名字的一部分，存出来的永远是 PNG）
+                if path.extension().is_none() {
+                    path.set_extension("png");
+                }
+                path
+            }
+            Answer::Cancelled | Answer::Path(_) => return,
+            Answer::Unavailable(why) => {
+                say(&tr_fmt!("无法保存：{why}", why = why));
+                return;
+            }
+        };
+        let frame = encode::Frame {
+            bmp: self.pyramid.base(),
+            delay: Duration::ZERO,
+        };
+        let done = encode::encode(&[frame], Format::Png, &encode::Options::default())
+            .and_then(|bytes| std::fs::write(&path, bytes).map_err(|e| e.to_string()));
+        if let Err(why) = done {
+            say(&tr_fmt!("无法保存：{why}", why = why));
+        }
     }
 
     /// 滚轮：缩放（指针下的那一点不动）；按着 Ctrl（macOS 上 Cmd）调不透明度。
@@ -608,10 +751,38 @@ impl Shown {
         }
     }
 
-    /// 图变了样（转了、翻了）：换上新的图，窗口以原来的中心为准改成新的大小。
+    /// 图变了样（转了、翻了、画上了一笔）：变更前的图进撤销栈，再换上新的图。
     fn reshape(&mut self, change: impl FnOnce(&Bitmap) -> Bitmap) {
-        let old = self.window.inner_size();
+        self.undo.push(self.pyramid.base().clone());
         let next = change(self.pyramid.base());
+        self.apply_bitmap(next);
+    }
+
+    /// 撤销上一步位图变更；没有可撤销的就算了。
+    fn undo_change(&mut self) {
+        if !self.undo.can_undo() {
+            return;
+        }
+        let now = self.pyramid.base().clone();
+        if let Some(before) = self.undo.undo(now) {
+            self.apply_bitmap(before);
+        }
+    }
+
+    /// 重做一步。
+    fn redo_change(&mut self) {
+        if !self.undo.can_redo() {
+            return;
+        }
+        let now = self.pyramid.base().clone();
+        if let Some(after) = self.undo.redo(now) {
+            self.apply_bitmap(after);
+        }
+    }
+
+    /// 换上新的图，窗口以原来的中心为准改成新的大小。不进撤销栈（调用方管）。
+    fn apply_bitmap(&mut self, next: Bitmap) {
+        let old = self.window.inner_size();
         let natural = (next.w, next.h);
         self.pyramid = Pyramid::new(next);
         self.zoom = geom::clamp_zoom(natural, self.zoom);
@@ -712,8 +883,16 @@ impl Shown {
             },
             Quality::Good,
         );
+        // 正画着的一笔：屏幕空间直绘的近似预览（不进位图；松手才由 raster 按图像坐标正式画）
+        if self.annotate {
+            if let Some(stroke) = self.marking.stroke() {
+                preview(&mut buf, w, h, zoom, &self.marking, stroke);
+            }
+        }
         if border {
-            let color = if self.focused {
+            let color = if self.annotate {
+                BORDER_MARK
+            } else if self.focused {
                 BORDER_FOCUSED
             } else {
                 BORDER_IDLE
@@ -726,6 +905,118 @@ impl Shown {
 
 fn dist(a: (f64, f64), b: (f64, f64)) -> f64 {
     ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
+}
+
+/// 画正在拖拽的这一笔的预览：与主窗口标注面板同一章法——屏幕空间的近似直绘，
+/// 画笔与线按折线，矩形画边框，椭圆折线近似，马赛克铺一层半透明色。
+fn preview(buf: &mut [u32], w: usize, h: usize, zoom: f64, mark: &Marking, stroke: &Stroke) {
+    let mut c = crate::ui::canvas::Canvas::new(buf, w, h);
+    let thick = ((mark.width() as f64) * zoom).max(1.0).round() as usize;
+    let color = mark.color();
+    let xy = |at: (f64, f64)| ((at.0 * zoom).round() as i32, (at.1 * zoom).round() as i32);
+    match stroke {
+        Stroke::Pen { points } => {
+            for pair in points.windows(2) {
+                c.line(xy(pair[0]), xy(pair[1]), thick, color);
+            }
+            // 只有一个点（按下还没拖）也画一小段，让人看见落笔了
+            if let [only] = points.as_slice() {
+                let at = xy(*only);
+                c.line(at, at, thick, color);
+            }
+        }
+        Stroke::Shape { anchor, now } if mark.tool == Tool::Line => {
+            c.line(xy(*anchor), xy(*now), thick, color);
+        }
+        Stroke::Shape { anchor, now } if mark.tool == Tool::Arrow => {
+            let (from, to) = (xy(*anchor), xy(*now));
+            c.line(from, to, thick, color);
+            preview_arrow_head(&mut c, from, to, thick, color);
+        }
+        Stroke::Shape { anchor, now } => {
+            preview_region(&mut c, zoom, mark, *anchor, *now, thick, color);
+        }
+    }
+}
+
+/// 箭头的两翼（预览用；最终像素由 raster 的统一箭头画）。与主窗口面板同一个式子。
+fn preview_arrow_head(
+    c: &mut crate::ui::canvas::Canvas,
+    from: (i32, i32),
+    to: (i32, i32),
+    thick: usize,
+    color: u32,
+) {
+    let (dx, dy) = (from.0 - to.0, from.1 - to.1);
+    let len = ((dx * dx + dy * dy) as f64).sqrt();
+    if len < 1.0 {
+        return;
+    }
+    let head = (thick as f64 * 3.0 + 6.0).min(len * 0.6);
+    let ux = dx as f64 / len;
+    let uy = dy as f64 / len;
+    let px = -uy * head * 0.5;
+    let py = ux * head * 0.5;
+    let base = (to.0 as f64 + ux * head, to.1 as f64 + uy * head);
+    for sign in [-1.0, 1.0] {
+        c.line(
+            to,
+            (
+                (base.0 + px * sign).round() as i32,
+                (base.1 + py * sign).round() as i32,
+            ),
+            thick,
+            color,
+        );
+    }
+}
+
+/// 矩形、椭圆与马赛克选区的预览。与主窗口面板同一章法，只是贴的图没有滚动偏移。
+fn preview_region(
+    c: &mut crate::ui::canvas::Canvas,
+    zoom: f64,
+    mark: &Marking,
+    anchor: (f64, f64),
+    now: (f64, f64),
+    thick: usize,
+    color: u32,
+) {
+    let (x, y, w, h) = pikna_raster::rect_between(anchor, now);
+    let sx = |v: f64| (v * zoom).round() as i32;
+    let sy = |v: f64| (v * zoom).round() as i32;
+    let (x0, y0) = (sx(x), sy(y));
+    // 右、下两端点也算入选区，预览框落到下一个像素边界
+    let (x1, y1) = (sx(x + w), sy(y + h));
+    let (rw, rh) = (
+        (x1 - x0).abs().max(1) as usize,
+        (y1 - y0).abs().max(1) as usize,
+    );
+    let (x, y) = (x0.min(x1), y0.min(y1));
+    if mark.tool == Tool::Mosaic {
+        c.fill_rect(x, y, rw, rh, 0x40FF_FFFF);
+    }
+    let edge = thick.max(1);
+    if mark.tool != Tool::Ellipse {
+        c.fill_rect(x, y, rw, edge, color);
+        c.fill_rect(x, y + rh as i32 - edge as i32, rw, edge, color);
+        c.fill_rect(x, y, edge, rh, color);
+        c.fill_rect(x + rw as i32 - edge as i32, y, edge, rh, color);
+    }
+    if mark.tool == Tool::Ellipse {
+        let n = 48;
+        let mut prev = None;
+        for i in 0..=n {
+            let a = i as f64 / n as f64 * std::f64::consts::TAU;
+            let p = (
+                x + rw as i32 / 2 + (a.cos() * rw as f64 / 2.0).round() as i32,
+                y + rh as i32 / 2 + (a.sin() * rh as f64 / 2.0).round() as i32,
+            );
+            if let Some(q) = prev {
+                c.line(q, p, thick, color);
+            }
+            prev = Some(p);
+        }
+    }
 }
 
 /// 在 `w`×`h` 的画面最外一圈画一道 1 像素的线。太小（线会把整张图盖住）就不画。
