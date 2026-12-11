@@ -45,6 +45,18 @@ struct Glyph {
     coverage: Vec<u8>,
 }
 
+/// 一行文字栅格化后的灰度蒙版：每像素一个 0..=255 的覆盖率。
+/// `(x, y)` 是蒙版左上角相对“行框左上角”的偏移；字形长出逻辑行框时它是负数。
+/// 蒙版总是装下整行的逻辑宽度与行高（连同字形伸出去的部分），调用方按行框摆位置即可。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextMask {
+    pub x: i32,
+    pub y: i32,
+    pub w: usize,
+    pub h: usize,
+    pub coverage: Vec<u8>,
+}
+
 pub struct Text {
     slots: Vec<Slot>,
     glyphs: HashMap<(char, u32), Rc<Glyph>>,
@@ -64,6 +76,18 @@ impl Default for Text {
 impl Text {
     /// 只列出候选路径，不做任何文件访问。
     pub fn new() -> Self {
+        Self::with_rasterizer(false)
+    }
+
+    /// 用于画进图像的文字：覆盖率必须表示 alpha，不能用依赖背景的 LCD 子像素渲染。
+    /// Windows 上仍走同一批系统字体，只是让 GDI 出灰度；其他系统的 ab_glyph 本来就是灰度。
+    pub fn new_gray() -> Self {
+        Self::with_rasterizer(true)
+    }
+
+    fn with_rasterizer(gray: bool) -> Self {
+        #[cfg(not(windows))]
+        let _ = gray;
         Self {
             slots: candidates()
                 .into_iter()
@@ -74,7 +98,7 @@ impl Text {
                 std::env::var(TEXT_GAMMA_VAR).ok().as_deref(),
             )),
             #[cfg(windows)]
-            gdi: system_rasterizer(),
+            gdi: system_rasterizer_with_gray(gray),
         }
     }
 
@@ -167,6 +191,77 @@ impl Text {
             .filter(|c| !c.is_control())
             .map(|c| self.advance(c, em))
             .sum()
+    }
+
+    /// 把一行文字栅格化成灰度蒙版；空串与只有空白/控制字符的串返回 `None`。
+    /// 排版仍是界面文字这条最简单的从左到右路径（逐字 fallback、无 shaping）。
+    pub fn mask(&mut self, s: &str, em: u32) -> Option<TextMask> {
+        if !s.chars().any(|c| !c.is_control() && !c.is_whitespace()) {
+            return None;
+        }
+        let (line_h, ascent) = self.metrics(em);
+        let mut glyphs = Vec::new();
+        let mut pen = 0;
+        for ch in s.chars().filter(|c| !c.is_control()) {
+            let g = self.glyph(ch, em)?;
+            pen += g.advance;
+            glyphs.push((pen - g.advance, g));
+        }
+        if glyphs.is_empty() || pen <= 0 {
+            return None;
+        }
+        // 逻辑行框（从左到右的全部步进、字体的行高）总在蒙版里；墨迹伸出去时再往外扩。
+        let (mut min_x, mut min_y) = (0, 0);
+        let (mut max_x, mut max_y) = (pen, line_h);
+        for (x, g) in &glyphs {
+            if g.w > 0 {
+                min_x = min_x.min(x + g.left);
+                max_x = max_x.max(x + g.left + g.w as i32);
+                min_y = min_y.min(ascent + g.top);
+                max_y = max_y.max(ascent + g.top + g.h as i32);
+            }
+        }
+        let (w, h) = (
+            (max_x - min_x).max(0) as usize,
+            (max_y - min_y).max(0) as usize,
+        );
+        if w == 0 || h == 0 {
+            return None;
+        }
+        let mut coverage = vec![0u8; w * h];
+        for (x, g) in glyphs {
+            if g.w == 0 {
+                continue;
+            }
+            let dx = x + g.left - min_x;
+            let dy = ascent + g.top - min_y;
+            for gy in 0..g.h {
+                for gx in 0..g.w {
+                    let si = gy * g.w + gx;
+                    let cov = if g.lcd {
+                        // 画进图像的蒙版理应是灰度；系统偏要回 LCD 时，取三个分量的平均，
+                        // 不拿子像素覆盖率冒充 alpha。
+                        let i = si * 3;
+                        ((u32::from(g.coverage[i])
+                            + u32::from(g.coverage[i + 1])
+                            + u32::from(g.coverage[i + 2])
+                            + 1)
+                            / 3) as u8
+                    } else {
+                        g.coverage[si]
+                    };
+                    let di = (dy + gy as i32) as usize * w + (dx + gx as i32) as usize;
+                    coverage[di] = coverage[di].max(cov);
+                }
+            }
+        }
+        Some(TextMask {
+            x: min_x,
+            y: min_y,
+            w,
+            h,
+            coverage,
+        })
     }
 
     /// 在 `(x, y)`（行框左上角）处画一行文字，返回画出的宽度。
@@ -290,8 +385,9 @@ impl From<gdi::Rendered> for Glyph {
 /// Windows：建系统的字形栅格化器。环境变量 `PIKNA_TEXT` 可以改它：
 /// `builtin` 不用系统的，一律用自带的 ab_glyph（无提示、纯灰度）；`gray` 用系统的但不用 ClearType；
 /// 没设（或别的值）则完全照系统设置，ClearType 开着就是 ClearType。
+/// `gray` 为真时强制灰度（图像里的文字蒙版），否则照环境变量与系统设置。
 #[cfg(windows)]
-fn system_rasterizer() -> Option<gdi::Gdi> {
+fn system_rasterizer_with_gray(gray: bool) -> Option<gdi::Gdi> {
     let mode = std::env::var("PIKNA_TEXT")
         .unwrap_or_default()
         .to_ascii_lowercase();
@@ -315,7 +411,7 @@ fn system_rasterizer() -> Option<gdi::Gdi> {
         [&latin[..], &cjk[..]].concat()
     };
     faces.push("Segoe UI Symbol");
-    gdi::Gdi::new(&faces, mode == "gray")
+    gdi::Gdi::new(&faces, gray || mode == "gray")
 }
 
 fn open(path: &Path, index: u32) -> Option<FontRef<'static>> {
@@ -762,6 +858,47 @@ mod tests {
         let mut c = Canvas::new(&mut buf, 80, 30);
         t.draw(&mut c, -50, -10, "clip me", 16, 0xFFFFFFFF);
         t.draw(&mut c, 70, 25, "clip me", 16, 0xFFFFFFFF);
+    }
+
+    #[test]
+    fn empty_or_whitespace_only_text_has_no_mask() {
+        let mut t = Text::new_gray();
+        assert!(t.mask("", 16).is_none());
+        assert!(t.mask("  \t", 16).is_none());
+    }
+
+    #[test]
+    fn a_text_mask_is_single_byte_coverage_anchored_to_the_line_box() {
+        let mut t = Text::new_gray();
+        if !t.available() {
+            eprintln!("没有找到系统字体，跳过");
+            return;
+        }
+        let (line_h, _) = t.metrics(16);
+        let width = t.width("Hi", 16);
+        let m = t.mask("Hi", 16).expect("有字体就应能画出 Hi");
+        assert_eq!(m.coverage.len(), m.w * m.h, "每像素一个字节");
+        assert!(m.coverage.iter().any(|&c| c > 200), "要有实心笔画");
+        assert!(m.x <= 0 && m.y <= 0, "行框左上角不能落在蒙版外：{m:?}");
+        assert!(m.x + m.w as i32 >= width, "逻辑宽度要在蒙版里：{m:?}");
+        assert!(m.y + m.h as i32 >= line_h, "逻辑行高要在蒙版里：{m:?}");
+    }
+
+    #[test]
+    fn spaces_inside_a_text_mask_take_up_their_width() {
+        let mut t = Text::new_gray();
+        if !t.available() {
+            eprintln!("没有找到系统字体，跳过");
+            return;
+        }
+        let joined = t.mask("AA", 16).unwrap();
+        let spaced = t.mask("A A", 16).unwrap();
+        assert!(
+            spaced.w > joined.w,
+            "空格应占宽度：{} 对 {}",
+            joined.w,
+            spaced.w
+        );
     }
 
     #[test]

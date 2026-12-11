@@ -115,7 +115,7 @@ action_names! {
     Crop => ("crop", "裁剪"),
     Resize => ("resize", "缩放"),
     Expand => ("expand", "扩展画布（四边加边，或补成某个宽高比）"),
-    Annotate => ("annotate", "标注（画笔、箭头、形状或区域马赛克，在图上拖，松手应用）"),
+    Annotate => ("annotate", "标注（画笔、文字、箭头、形状或区域马赛克，在图上拖，松手应用）"),
     Adjust => ("adjust", "色彩校正"),
     Levels => ("levels", "色阶（按通道调黑点、白点与伽马，可以自动取）"),
     Tone => ("tone", "明暗域（分别调暗部与亮部的明度）"),

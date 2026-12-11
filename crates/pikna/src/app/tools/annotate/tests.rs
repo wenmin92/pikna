@@ -67,7 +67,7 @@ fn pen_strokes_keep_their_intermediate_points_in_image_coordinates() {
 #[test]
 fn rectangles_dragged_backwards_are_normalized_before_being_applied() {
     let mut tool = setup();
-    tool.form.set_selected(MODE, 3);
+    tool.form.set_selected(MODE, 4);
     tool.form.set_selected(COLOR, 2);
     tool.form.set_number(WIDTH, 7);
     drag(&mut tool, at(40.0, 30.0), at(10.0, 20.0));
@@ -91,7 +91,7 @@ fn rectangles_dragged_backwards_are_normalized_before_being_applied() {
 #[test]
 fn mosaic_regions_are_integer_pixel_regions_clipped_to_the_image() {
     let mut tool = setup();
-    tool.form.set_selected(MODE, 5);
+    tool.form.set_selected(MODE, 6);
     tool.form.set_number(BLOCK, 20);
     drag(&mut tool, at(5.0, 5.0), at(120.0, 30.0));
     match tool.take_edit() {
@@ -118,7 +118,7 @@ fn only_the_size_field_relevant_to_the_current_tool_is_shown() {
     assert!(tool.form.is_hidden(BLOCK));
     tool.on_event(Event::Changed(MODE));
     assert!(!tool.form.is_hidden(WIDTH));
-    tool.form.set_selected(MODE, 5);
+    tool.form.set_selected(MODE, 6);
     tool.on_event(Event::Changed(MODE));
     assert!(tool.form.is_hidden(WIDTH));
     assert!(!tool.form.is_hidden(BLOCK));
@@ -129,4 +129,106 @@ fn cancel_closes_without_applying_anything() {
     let mut tool = setup();
     assert!(matches!(tool.on_event(Event::Cancel), Outcome::Close));
     assert!(tool.take_edit().is_none());
+}
+
+fn type_text(tool: &mut Tool, text: &str) {
+    tool.form.focus_on(TEXT);
+    let ev = tool.form.insert_text(text);
+    tool.on_event(ev);
+}
+
+fn fonts_available() -> bool {
+    crate::ui::text::Text::new_gray().available()
+}
+
+#[test]
+fn text_mode_shows_the_text_and_font_size_fields() {
+    let mut tool = setup();
+    assert!(tool.form.is_hidden(TEXT));
+    assert!(tool.form.is_hidden(FONT_SIZE));
+    tool.form.set_selected(MODE, 1);
+    tool.on_event(Event::Changed(MODE));
+    assert!(!tool.form.is_hidden(TEXT));
+    assert!(!tool.form.is_hidden(FONT_SIZE));
+    assert_eq!(tool.form.focused(), Some(TEXT), "切到文字后应能直接输入");
+    assert!(tool.form.is_hidden(WIDTH));
+    assert!(tool.form.is_hidden(BLOCK));
+}
+
+#[test]
+fn clicking_with_text_places_one_mask_annotation() {
+    if !fonts_available() {
+        eprintln!("没有找到系统字体，跳过");
+        return;
+    }
+    let mut tool = setup();
+    tool.form.set_selected(MODE, 1);
+    tool.on_event(Event::Changed(MODE));
+    type_text(&mut tool, "Hi");
+    tool.form.set_number(FONT_SIZE, 20);
+    assert!(tool.canvas_press(at(20.0, 30.0), &VIEW, 14, 1, false));
+    assert!(tool.canvas_release());
+    match tool.take_edit() {
+        Some(EditOp::Annotate(Annotation::Mask {
+            x,
+            y,
+            w,
+            h,
+            coverage,
+            color,
+        })) => {
+            assert_eq!(color, 0xFFE5_3935);
+            assert!(w > 0 && h > 0 && coverage.len() == w * h);
+            assert!(coverage.iter().any(|&c| c > 100), "要有字的笔画");
+            assert!(x <= 20 && x + w as i32 >= 20, "横向要盖住落点：x={x} w={w}");
+            assert!(y <= 30 && y + h as i32 >= 30, "纵向要盖住落点：y={y} h={h}");
+        }
+        other => panic!("应当得到文字蒙版标注，得到 {other:?}"),
+    }
+}
+
+#[test]
+fn empty_text_or_text_entirely_outside_the_image_does_not_create_an_edit() {
+    let mut tool = setup();
+    tool.form.set_selected(MODE, 1);
+    tool.on_event(Event::Changed(MODE));
+    assert!(tool.canvas_press(at(20.0, 30.0), &VIEW, 14, 1, false));
+    tool.canvas_release();
+    assert!(tool.take_edit().is_none(), "空文字不落笔");
+    if fonts_available() {
+        type_text(&mut tool, "Hi");
+        assert!(tool.canvas_press(at(120.0, 30.0), &VIEW, 14, 1, false));
+        assert!(tool.canvas_release());
+        assert!(tool.take_edit().is_none(), "完全落在图外不落笔");
+    }
+}
+
+#[test]
+fn dragging_text_moves_it_to_the_release_point() {
+    if !fonts_available() {
+        eprintln!("没有找到系统字体，跳过");
+        return;
+    }
+    let mut tool = setup();
+    tool.form.set_selected(MODE, 1);
+    tool.on_event(Event::Changed(MODE));
+    type_text(&mut tool, "Hi");
+    assert!(tool.canvas_press(at(20.0, 30.0), &VIEW, 14, 1, false));
+    assert!(tool.canvas_release());
+    let first = match tool.take_edit() {
+        Some(EditOp::Annotate(Annotation::Mask { x, y, .. })) => (x, y),
+        other => panic!("第一笔文字没有落下：{other:?}"),
+    };
+    assert!(tool.canvas_press(at(20.0, 30.0), &VIEW, 14, 1, false));
+    assert!(tool.canvas_drag(at(40.0, 35.0), &VIEW));
+    assert!(tool.canvas_release());
+    let second = match tool.take_edit() {
+        Some(EditOp::Annotate(Annotation::Mask { x, y, .. })) => (x, y),
+        other => panic!("第二笔文字没有落下：{other:?}"),
+    };
+    assert_eq!(
+        (second.0 - first.0, second.1 - first.1),
+        (20, 5),
+        "拖到哪里就放在哪里"
+    );
 }

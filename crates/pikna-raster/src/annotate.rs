@@ -49,6 +49,16 @@ pub enum Annotation {
         h: usize,
         block: usize,
     },
+    /// 预先生成的单色蒙版（文字标注）：每像素一个 0..=255 的覆盖率，按 `color` 涂进图里。
+    /// 坐标可以是负数，落在图外的部分裁掉。
+    Mask {
+        x: i32,
+        y: i32,
+        w: usize,
+        h: usize,
+        coverage: Vec<u8>,
+        color: u32,
+    },
 }
 
 impl Bitmap {
@@ -118,6 +128,14 @@ impl Bitmap {
                 }
             }
             Annotation::Mosaic { x, y, w, h, block } => mosaic(&mut out, *x, *y, *w, *h, *block),
+            Annotation::Mask {
+                x,
+                y,
+                w,
+                h,
+                coverage,
+                color,
+            } => mask(&mut out, *x, *y, *w, *h, coverage, *color),
         }
         out.opaque = out.px.iter().all(|p| p >> 24 == 0xFF);
         out
@@ -237,6 +255,31 @@ fn triangle(bmp: &mut Bitmap, a: (f64, f64), b: (f64, f64), c: (f64, f64), color
                 hit += usize::from(s1 && s2 && s3);
             }
             plot(bmp, x, y, color, (hit * 255 / 4) as u32);
+        }
+    }
+}
+
+/// 按覆盖率蒙版涂色。`coverage` 不够 `w * h` 长时什么也不敢画：宁可不动，也不能越界读。
+fn mask(bmp: &mut Bitmap, x: i32, y: i32, w: usize, h: usize, coverage: &[u8], color: u32) {
+    if w == 0 || h == 0 || coverage.len() < w.saturating_mul(h) {
+        return;
+    }
+    let x0 = x.max(0) as usize;
+    let y0 = y.max(0) as usize;
+    let x1 = (x as i64 + w as i64).min(bmp.w as i64).max(0) as usize;
+    let y1 = (y as i64 + h as i64).min(bmp.h as i64).max(0) as usize;
+    if x0 >= x1 || y0 >= y1 {
+        return;
+    }
+    for py in y0..y1 {
+        let my = (py as i64 - y as i64) as usize;
+        for px in x0..x1 {
+            let mx = (px as i64 - x as i64) as usize;
+            let cov = coverage[my * w + mx] as u32;
+            if cov != 0 {
+                let i = py * bmp.w + px;
+                bmp.px[i] = blend(bmp.px[i], color, cov);
+            }
         }
     }
 }

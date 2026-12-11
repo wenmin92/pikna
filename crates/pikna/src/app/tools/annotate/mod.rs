@@ -1,4 +1,4 @@
-//! 标注工具：在图上拖出画笔、箭头、形状或马赛克，松手即成为一步可撤销的编辑。
+//! 标注工具：在图上拖出画笔、文字、箭头、形状或马赛克，松手即成为一步可撤销的编辑。
 //!
 //! 第一批不做图层：每一笔都直接合成进图；面板保持打开，方便连续画几笔。
 
@@ -9,18 +9,22 @@ use super::{Outcome, Tool};
 use crate::edit::EditOp;
 use crate::i18n::{n_, tr, Msg};
 use crate::picture::Picture;
-use crate::ui::canvas::Canvas;
+use crate::ui::canvas::{blend, Canvas};
 use crate::ui::form::{Button, Event, Field, Form, Role};
+use crate::ui::text::{Text, TextMask};
 use crate::view::View;
 
 // 表单里各字段的位置（第 0 行是说明文字，最后一行是按钮）。
 const MODE: usize = 1;
-const COLOR: usize = 2;
-const WIDTH: usize = 3;
-const BLOCK: usize = 4;
+const TEXT: usize = 2;
+const COLOR: usize = 3;
+const WIDTH: usize = 4;
+const FONT_SIZE: usize = 5;
+const BLOCK: usize = 6;
 
-const MODES: [Msg; 6] = [
+const MODES: [Msg; 7] = [
     n_("画笔"),
+    n_("文字"),
     n_("直线"),
     n_("箭头"),
     n_("矩形"),
@@ -42,6 +46,7 @@ const CLICK_SLOP: f64 = 3.0;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Mode {
     Pen,
+    Text,
     Line,
     Arrow,
     Rectangle,
@@ -64,12 +69,16 @@ enum Drag {
         from_screen: (f64, f64),
         live: bool,
     },
+    /// 正在摆放的一段文字；蒙版在按下时按最终图像像素栅格化，`now` 是行框左上角的图像坐标。
+    Text { mask: TextMask, now: (f64, f64) },
 }
 
 pub(super) struct State {
     img: (usize, usize),
     drag: Option<Drag>,
     done: Option<Annotation>,
+    /// 文字蒙版专用灰度栅格化器（只用 UI 线程，不进后台编辑线程）。
+    text: Box<Text>,
 }
 
 pub(super) fn open(pic: &Picture) -> Tool {
@@ -79,13 +88,17 @@ pub(super) fn open(pic: &Picture) -> Tool {
         tr("标注"),
         vec![
             Field::text(tr("在图上拖动；松手后应用，撤销可退回")),
-            Field::choice(tr("工具"), &mode_labels, 2),
+            Field::choice(tr("工具"), &mode_labels, 3),
+            Field::input(tr("文字"), "", 200).with_hint(tr("要写到图上的文字")),
             Field::choice(tr("颜色"), &color_labels, 0),
             Field::number(tr("粗细"), 1, 64, 4, "px"),
+            Field::number(tr("字号"), 4, 256, 32, "px"),
             Field::number(tr("马赛克块"), 2, 128, 12, "px"),
             Field::buttons(vec![Button::new("close", tr("关闭"), Role::Cancel)]),
         ],
     );
+    form.set_field_hidden(TEXT, true);
+    form.set_field_hidden(FONT_SIZE, true);
     form.set_field_hidden(BLOCK, true);
     Tool::new(
         form,
@@ -93,6 +106,7 @@ pub(super) fn open(pic: &Picture) -> Tool {
             img: (pic.w as usize, pic.h as usize),
             drag: None,
             done: None,
+            text: Box::new(Text::new_gray()),
         }),
     )
 }
@@ -100,10 +114,11 @@ pub(super) fn open(pic: &Picture) -> Tool {
 fn mode(form: &Form) -> Mode {
     match form.selected(MODE) {
         0 => Mode::Pen,
-        1 => Mode::Line,
-        2 => Mode::Arrow,
-        3 => Mode::Rectangle,
-        4 => Mode::Ellipse,
+        1 => Mode::Text,
+        2 => Mode::Line,
+        3 => Mode::Arrow,
+        4 => Mode::Rectangle,
+        5 => Mode::Ellipse,
         _ => Mode::Mosaic,
     }
 }
@@ -114,6 +129,10 @@ fn color(form: &Form) -> u32 {
 
 fn width(form: &Form) -> usize {
     form.number(WIDTH).clamp(1, 64) as usize
+}
+
+fn font_size(form: &Form) -> u32 {
+    form.number(FONT_SIZE).clamp(4, 256) as u32
 }
 
 fn block(form: &Form) -> usize {
@@ -153,7 +172,7 @@ fn shape_annotation(
     img: (usize, usize),
 ) -> Option<Annotation> {
     match mode {
-        Mode::Pen => None,
+        Mode::Pen | Mode::Text => None,
         Mode::Line => Some(Annotation::Line {
             from: anchor,
             to: now,
@@ -198,12 +217,40 @@ fn shape_annotation(
     }
 }
 
+/// 把行框左上角在 `at` 的文字蒙版换成图像里的标注；完全落在图外时是 `None`。
+fn text_annotation(
+    mask: TextMask,
+    at: (f64, f64),
+    color: u32,
+    img: (usize, usize),
+) -> Option<Annotation> {
+    let x = at.0.round() as i32 + mask.x;
+    let y = at.1.round() as i32 + mask.y;
+    let (right, bottom) = (x as i64 + mask.w as i64, y as i64 + mask.h as i64);
+    if right <= 0 || bottom <= 0 || x >= img.0 as i32 || y >= img.1 as i32 {
+        return None;
+    }
+    Some(Annotation::Mask {
+        x,
+        y,
+        w: mask.w,
+        h: mask.h,
+        coverage: mask.coverage,
+        color,
+    })
+}
+
 impl State {
     pub(super) fn on_event(&mut self, form: &mut Form, ev: Event) -> Outcome {
         if let Event::Changed(MODE) = ev {
-            let mosaic = mode(form) == Mode::Mosaic;
-            form.set_field_hidden(WIDTH, mosaic);
-            form.set_field_hidden(BLOCK, !mosaic);
+            let m = mode(form);
+            form.set_field_hidden(TEXT, m != Mode::Text);
+            form.set_field_hidden(FONT_SIZE, m != Mode::Text);
+            form.set_field_hidden(WIDTH, matches!(m, Mode::Text | Mode::Mosaic));
+            form.set_field_hidden(BLOCK, m != Mode::Mosaic);
+            if m == Mode::Text {
+                form.focus_on(TEXT);
+            }
         }
         match ev {
             Event::Cancel | Event::Button("close") => Outcome::Close,
@@ -215,20 +262,24 @@ impl State {
     pub(super) fn press(&mut self, p: (f64, f64), view: &View, form: &Form) {
         let at = view.to_image(p);
         self.done = None;
-        self.drag = Some(match mode(form) {
-            Mode::Pen => Drag::Pen {
+        self.drag = match mode(form) {
+            Mode::Pen => Some(Drag::Pen {
                 points: vec![at],
                 from_screen: p,
                 live: false,
-            },
-            shape => Drag::Shape {
+            }),
+            Mode::Text => self
+                .text
+                .mask(form.input(TEXT), font_size(form))
+                .map(|mask| Drag::Text { mask, now: at }),
+            shape => Some(Drag::Shape {
                 mode: shape,
                 anchor: at,
                 now: at,
                 from_screen: p,
                 live: false,
-            },
-        });
+            }),
+        };
     }
 
     /// 拖动中：更新预览。返回是否正在拖。
@@ -265,6 +316,10 @@ impl State {
                 }
                 true
             }
+            Some(Drag::Text { now, .. }) => {
+                *now = at;
+                true
+            }
             None => false,
         }
     }
@@ -287,6 +342,7 @@ impl State {
                 live,
                 ..
             } if live => shape_annotation(mode, anchor, now, form, self.img),
+            Drag::Text { mask, now } => text_annotation(mask, now, color(form), self.img),
             _ => None,
         };
         if let Some(ann) = ann {
@@ -335,7 +391,7 @@ impl State {
                 live,
                 ..
             } if *live => match mode {
-                Mode::Pen => {}
+                Mode::Pen | Mode::Text => {}
                 Mode::Line | Mode::Arrow => {
                     c.line(xy(*anchor), xy(*now), thick, color);
                     if *mode == Mode::Arrow {
@@ -346,7 +402,38 @@ impl State {
                     paint_region_preview(c, view, *mode, *anchor, *now, thick, color);
                 }
             },
+            Drag::Text { mask, now } => paint_text_preview(c, view, mask, *now, color),
             _ => {}
+        }
+    }
+}
+
+/// 文字预览：最终蒙版按视图缩放做最近邻放大/缩小。只画窗口里看得见的部分，
+/// 不为巨大的缩放比例另建一份完整蒙版。
+fn paint_text_preview(c: &mut Canvas, view: &View, mask: &TextMask, at: (f64, f64), color: u32) {
+    let zoom = view.zoom.max(0.01);
+    let x0 = (view.ox + (at.0 + mask.x as f64) * zoom).round() as i32;
+    let y0 = (view.oy + (at.1 + mask.y as f64) * zoom).round() as i32;
+    if (zoom - 1.0).abs() < f64::EPSILON {
+        c.blit_mask(x0, y0, mask.w, mask.h, &mask.coverage, color);
+        return;
+    }
+    let sw = (mask.w as f64 * zoom).round().max(1.0) as i32;
+    let sh = (mask.h as f64 * zoom).round().max(1.0) as i32;
+    let (cx0, cy0) = (x0.max(0), y0.max(0));
+    let (cx1, cy1) = ((x0 + sw).min(c.w as i32), (y0 + sh).min(c.h as i32));
+    if cx0 >= cx1 || cy0 >= cy1 {
+        return;
+    }
+    for sy in cy0..cy1 {
+        let my = (((sy - y0) as f64 / zoom).floor() as usize).min(mask.h - 1);
+        for sx in cx0..cx1 {
+            let mx = (((sx - x0) as f64 / zoom).floor() as usize).min(mask.w - 1);
+            let cov = mask.coverage[my * mask.w + mx] as u32;
+            if cov != 0 {
+                let i = sy as usize * c.w + sx as usize;
+                c.buf[i] = blend(c.buf[i], color, cov);
+            }
         }
     }
 }

@@ -475,7 +475,8 @@ run 是外部工具必不可少的一项；不要这个工具了，用 unset too
 在图上拖动；松手后应用，撤销可退回	Drag on the image; releasing applies it, and Undo reverts it
 粗细	Thickness
 马赛克块	Mosaic block
-标注（画笔、箭头、形状或区域马赛克，在图上拖，松手应用）	Annotate (pen, arrow, shapes, or mosaic region; drag on the image and release to apply)
+要写到图上的文字	Text to draw on the image
+标注（画笔、文字、箭头、形状或区域马赛克，在图上拖，松手应用）	Annotate (pen, text, arrow, shapes, or mosaic region; drag on the image and release to apply)
 色彩校正…	Color correction…
 色阶…	Levels…
 明暗域…	Shadows and highlights…

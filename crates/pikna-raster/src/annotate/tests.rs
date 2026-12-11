@@ -143,3 +143,48 @@ fn annotations_keep_the_premultiplied_alpha_invariant() {
     }
     assert_premultiplied(&out);
 }
+
+#[test]
+fn a_mask_paints_according_to_its_coverage_and_color() {
+    let out = img(4, 2).annotated(&Annotation::Mask {
+        x: 1,
+        y: 0,
+        w: 2,
+        h: 2,
+        coverage: vec![255, 128, 0, 255],
+        color: 0xFFFF0000,
+    });
+    assert_eq!(out.px[1], 0xFFFF0000, "全覆盖");
+    assert_eq!(out.px[2], 0xFF901010, "半透明覆盖与底色合成");
+    assert_eq!(out.px[4], 0xFF202020, "零覆盖不动");
+    assert_eq!(out.px[6], 0xFFFF0000);
+}
+
+#[test]
+fn a_mask_is_clipped_and_keeps_the_premultiplied_alpha_invariant() {
+    let before = Bitmap::from_rgba8(4, 4, &[200, 150, 100, 50].repeat(16));
+    let out = before.annotated(&Annotation::Mask {
+        x: -1,
+        y: -1,
+        w: 3,
+        h: 3,
+        coverage: vec![255; 9],
+        color: 0x80FF0000,
+    });
+    assert_premultiplied(&out);
+    assert_ne!(out.px[0], before.px[0], "落在图内的那一角画上了");
+}
+
+#[test]
+fn a_short_mask_is_ignored_instead_of_reading_out_of_bounds() {
+    let before = img(2, 2);
+    let out = before.annotated(&Annotation::Mask {
+        x: 0,
+        y: 0,
+        w: 2,
+        h: 2,
+        coverage: vec![255, 255],
+        color: 0xFFFF0000,
+    });
+    assert_eq!(out.px, before.px);
+}
