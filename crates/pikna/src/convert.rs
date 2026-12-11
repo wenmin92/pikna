@@ -28,7 +28,7 @@ pub enum Dim {
 }
 
 /// 一步处理。
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub enum Step {
     Edit(EditOp),
     /// 缩放：目标尺寸按这一步开始时的图像尺寸来算（前面裁过、转过都算数）。
@@ -121,10 +121,10 @@ impl Step {
 
     /// 同 [`Step::apply`]，`room` 是眼下还剩多少内存（`None` 是不知道，不设防）。
     fn apply_with(&self, bmp: Bitmap, room: Option<u64>) -> Result<Bitmap, String> {
-        match *self {
+        match self {
             Step::Edit(op) => {
                 if let EditOp::Crop { x, y, .. } = op {
-                    if x >= bmp.w || y >= bmp.h {
+                    if *x >= bmp.w || *y >= bmp.h {
                         return Err(tr_fmt!(
                             "裁剪起点 ({x},{y}) 在 {w}×{h} 的图像之外",
                             x = x,
@@ -142,14 +142,14 @@ impl Step {
                     ..
                 } = op
                 {
-                    let w = left.saturating_add(bmp.w).saturating_add(right);
-                    let h = top.saturating_add(bmp.h).saturating_add(bottom);
+                    let w = (*left).saturating_add(bmp.w).saturating_add(*right);
+                    let h = (*top).saturating_add(bmp.h).saturating_add(*bottom);
                     if w > MAX_SIDE || h > MAX_SIDE || w.saturating_mul(h) > MAX_PIXELS {
                         return Err(tr_fmt!("扩展后的画布 {w}×{h} 太大", w = w, h = h));
                     }
                 }
                 if let EditOp::Rotate { centi, extent, .. } = op {
-                    let (w, h) = rotated_size((bmp.w, bmp.h), f64::from(centi) / 100.0, extent);
+                    let (w, h) = rotated_size((bmp.w, bmp.h), f64::from(*centi) / 100.0, *extent);
                     if canvas_too_big((w, h)).is_some() {
                         return Err(tr_fmt!("旋转后的画布 {w}×{h} 太大", w = w, h = h));
                     }
@@ -158,15 +158,15 @@ impl Step {
                 Ok(op.apply(&bmp))
             }
             Step::Resize { w, h, filter } => {
-                let (tw, th) = target_size((bmp.w, bmp.h), w, h);
-                resize(&bmp, tw, th, filter, room)
+                let (tw, th) = target_size((bmp.w, bmp.h), *w, *h);
+                resize(&bmp, tw, th, *filter, room)
             }
-            Step::Fit { max, filter } => match fit_size((bmp.w, bmp.h), max) {
+            Step::Fit { max, filter } => match fit_size((bmp.w, bmp.h), *max) {
                 None => Ok(bmp),
-                Some((tw, th)) => resize(&bmp, tw, th, filter, room),
+                Some((tw, th)) => resize(&bmp, tw, th, *filter, room),
             },
             Step::Pad { a, b, fill } => {
-                let (left, top, right, bottom) = ratio_margins((bmp.w, bmp.h), (a, b));
+                let (left, top, right, bottom) = ratio_margins((bmp.w, bmp.h), (*a, *b));
                 if (left, top, right, bottom) == (0, 0, 0, 0) {
                     return Ok(bmp);
                 }
@@ -175,7 +175,7 @@ impl Step {
                     top,
                     right,
                     bottom,
-                    fill,
+                    fill: *fill,
                 })
                 .apply_with(bmp, room)
             }
@@ -880,7 +880,7 @@ mod tests {
         };
         // GIF → GIF：三帧都缩放了
         let out = dir.join("out.gif");
-        convert_file(&gif, &out, Format::Gif, &request(vec![double])).unwrap();
+        convert_file(&gif, &out, Format::Gif, &request(vec![double.clone()])).unwrap();
         let back = codec::load(&out).unwrap();
         assert_eq!(back.frames.len(), 3);
         assert_eq!((back.frames[2].bmp.w, back.frames[2].bmp.h), (16, 12));

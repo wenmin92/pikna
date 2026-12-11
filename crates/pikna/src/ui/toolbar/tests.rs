@@ -737,6 +737,7 @@ fn the_edit_bar_lists_its_buttons_left_to_right_with_back_at_the_right_edge() {
             Action::Crop,
             Action::Resize,
             Action::Expand,
+            Action::Annotate,
             Action::EditMenu(1),
             Action::EditMenu(2),
             Action::Save,
@@ -816,7 +817,7 @@ fn the_english_labels_are_english_and_make_the_edit_bar_wider() {
                 }
             }
         }
-        assert_eq!(seen, 10, "看图 2 个文字按钮，编辑（含返回）8 个");
+        assert_eq!(seen, 11, "看图 2 个文字按钮，编辑（含返回）9 个");
         // 按钮排得下：一个不少，互不重叠
         let l = layout_for(Bar::Edit, bar_width(Bar::Edit, 14), 14);
         assert_eq!(l.cells.len(), Bar::Edit.buttons().0.len() + 1);
@@ -1063,6 +1064,7 @@ fn exactly_the_editing_actions_are_marked_as_editing() {
         Action::Crop,
         Action::Resize,
         Action::Expand,
+        Action::Annotate,
         Action::Adjust,
         Action::Levels,
         Action::Tone,

@@ -212,16 +212,14 @@ fn canvas_and_fill_follow_the_angle_after_colons() {
 
 #[test]
 fn whole_quarter_turns_without_options_only_move_pixels() {
-    let (right, left) = (
-        Step::Edit(EditOp::RotateRight),
-        Step::Edit(EditOp::RotateLeft),
-    );
-    assert_eq!(steps(&["--rotate", "90.0"]), [right]);
-    assert_eq!(steps(&["--rotate", "-270"]), [right]);
-    assert_eq!(steps(&["--rotate", "180"]), [right, right]);
-    assert_eq!(steps(&["--rotate", "-180"]), [right, right]);
-    assert_eq!(steps(&["--rotate", "270"]), [left]);
-    assert_eq!(steps(&["--rotate", "-90"]), [left]);
+    let right = || Step::Edit(EditOp::RotateRight);
+    let left = || Step::Edit(EditOp::RotateLeft);
+    assert_eq!(steps(&["--rotate", "90.0"]), [right()]);
+    assert_eq!(steps(&["--rotate", "-270"]), [right()]);
+    assert_eq!(steps(&["--rotate", "180"]), [right(), right()]);
+    assert_eq!(steps(&["--rotate", "-180"]), [right(), right()]);
+    assert_eq!(steps(&["--rotate", "270"]), [left()]);
+    assert_eq!(steps(&["--rotate", "-90"]), [left()]);
     assert!(steps(&["--rotate", "360"]).is_empty());
     assert!(steps(&["--rotate", "-360"]).is_empty());
     assert!(steps(&["--rotate", "0"]).is_empty());

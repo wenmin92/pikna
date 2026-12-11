@@ -40,6 +40,10 @@ impl App {
                 Some(pic) => crop::open(&pic),
                 None => return,
             },
+            ToolKind::Annotate => match self.picture_for_tool() {
+                Some(pic) => annotate::open(&pic),
+                None => return,
+            },
             ToolKind::Filter(filter) => match self.picture_for_tool() {
                 Some(pic) => filter::open(filter, &pic, self.frame),
                 None => return,
@@ -427,8 +431,18 @@ impl App {
             self.tool_event(ev);
             return true;
         }
-        let ended = tool.canvas_release();
+        let mut op = None;
+        let ended = {
+            let ended = tool.canvas_release();
+            if ended {
+                op = tool.take_edit();
+            }
+            ended
+        };
         if ended {
+            if let Some(op) = op {
+                self.edit(op);
+            }
             self.request_redraw();
         }
         ended

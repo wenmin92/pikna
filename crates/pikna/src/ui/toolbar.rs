@@ -98,6 +98,8 @@ pub enum Action {
     Crop,
     Resize,
     Expand,
+    /// 标注：画笔、箭头、形状或区域马赛克，在图上拖拽预览，松手应用。
+    Annotate,
     /// 色彩校正、色阶、明暗域、色彩平衡、模糊、锐化、马赛克、色调分离，以及降噪、柔焦、扩散、油画、
     /// 颜色滤镜、替换颜色：打开面板调参数，画面上实时预览。同样没有工具栏按钮。
     Adjust,
@@ -245,6 +247,7 @@ impl Action {
             | Action::Crop
             | Action::Resize
             | Action::Expand
+            | Action::Annotate
             | Action::Adjust
             | Action::Levels
             | Action::Tone
@@ -445,6 +448,7 @@ const EDIT_BUTTONS: &[(Action, Face)] = &[
     (Action::Crop, Face::Label(n_("裁剪"))),
     (Action::Resize, Face::Label(n_("缩放"))),
     (Action::Expand, Face::Label(n_("画布"))),
+    (Action::Annotate, Face::Label(n_("标注"))),
     (Action::EditMenu(1), Face::Menu(n_("调色"))),
     (Action::EditMenu(2), Face::Menu(n_("滤镜"))),
     (Action::Save, Face::Icon(Icon::Save)),
@@ -703,6 +707,7 @@ impl Look {
             | Action::Crop
             | Action::Resize
             | Action::Expand
+            | Action::Annotate
             | Action::Adjust
             | Action::Levels
             | Action::Tone

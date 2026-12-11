@@ -60,18 +60,19 @@ impl Orient {
 
     /// 一步编辑对应的变换；缩放、裁剪、扩展画布、透视校正、滤镜、任意角度旋转（恰好落在 90° 的整倍数上、
     /// 只挪动像素的几种除外，见 [`of_rotation`]）不是这一类，返回 `None`。
-    pub fn of_edit(op: EditOp) -> Option<Orient> {
+    pub fn of_edit(op: &EditOp) -> Option<Orient> {
         match op {
             EditOp::RotateLeft => Some(Orient::ROTATE_CCW),
             EditOp::RotateRight => Some(Orient::ROTATE_CW),
             EditOp::FlipH => Some(Orient::FLIP_H),
             EditOp::FlipV => Some(Orient::FLIP_V),
-            EditOp::Rotate { centi, extent, .. } => of_rotation(centi, extent),
+            EditOp::Rotate { centi, extent, .. } => of_rotation(*centi, *extent),
             EditOp::Resize { .. }
             | EditOp::Crop { .. }
             | EditOp::Expand { .. }
             | EditOp::Perspective { .. }
-            | EditOp::Effect(_) => None,
+            | EditOp::Effect(_)
+            | EditOp::Annotate(_) => None,
         }
     }
 
@@ -261,17 +262,17 @@ mod tests {
     #[test]
     fn edits_map_to_their_transforms() {
         assert_eq!(
-            Orient::of_edit(EditOp::RotateLeft),
+            Orient::of_edit(&EditOp::RotateLeft),
             Some(Orient::ROTATE_CCW)
         );
         assert_eq!(
-            Orient::of_edit(EditOp::RotateRight),
+            Orient::of_edit(&EditOp::RotateRight),
             Some(Orient::ROTATE_CW)
         );
-        assert_eq!(Orient::of_edit(EditOp::FlipH), Some(Orient::FLIP_H));
-        assert_eq!(Orient::of_edit(EditOp::FlipV), Some(Orient::FLIP_V));
+        assert_eq!(Orient::of_edit(&EditOp::FlipH), Some(Orient::FLIP_H));
+        assert_eq!(Orient::of_edit(&EditOp::FlipV), Some(Orient::FLIP_V));
         assert_eq!(
-            Orient::of_edit(EditOp::Crop {
+            Orient::of_edit(&EditOp::Crop {
                 x: 0,
                 y: 0,
                 w: 1,
@@ -294,7 +295,8 @@ mod tests {
 
     #[test]
     fn an_angle_of_whole_quarter_turns_maps_only_when_it_just_moves_pixels() {
-        let of = |centi, extent| Orient::of_edit(spin(centi, extent, Fill::WHITE, Filter::Bicubic));
+        let of =
+            |centi, extent| Orient::of_edit(&spin(centi, extent, Fill::WHITE, Filter::Bicubic));
         for extent in EXTENTS {
             // 整圈：什么也没变，不管画布怎么取
             for centi in [0, 36_000, -36_000, 72_000] {
@@ -351,7 +353,7 @@ mod tests {
                 for fill in [Fill::WHITE, Fill::Edge] {
                     for filter in Filter::ALL {
                         let op = spin(centi, extent, fill, filter);
-                        let Some(orient) = Orient::of_edit(op) else {
+                        let Some(orient) = Orient::of_edit(&op) else {
                             continue;
                         };
                         let moved = op.apply(&b);

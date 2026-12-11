@@ -462,6 +462,20 @@ run 是外部工具必不可少的一项；不要这个工具了，用 unset too
 裁剪…	Crop…
 缩放…	Resize…
 扩展画布…	Expand canvas…
+标注…	Annotate…
+画笔	Pen
+直线	Line
+箭头	Arrow
+矩形	Rectangle
+椭圆	Ellipse
+黄	Yellow
+白	White
+黑	Black
+标注	Annotate
+在图上拖动；松手后应用，撤销可退回	Drag on the image; releasing applies it, and Undo reverts it
+粗细	Thickness
+马赛克块	Mosaic block
+标注（画笔、箭头、形状或区域马赛克，在图上拖，松手应用）	Annotate (pen, arrow, shapes, or mosaic region; drag on the image and release to apply)
 色彩校正…	Color correction…
 色阶…	Levels…
 明暗域…	Shadows and highlights…
@@ -1257,6 +1271,7 @@ Velvia（鲜艳）	Velvia (vivid)
 已向左旋转 {degrees}°	Rotated left {degrees}°
 已向右旋转 {degrees}°	Rotated right {degrees}°
 已校正透视	Perspective corrected
+已标注	Annotated
 参照图	Reference	对比时另一幅的名字：定着的参照图
 编辑后	Edited	对比时这张图的名字：改过的图
 这张图	This image	对比时这张图的名字：和参照图比的就是眼前这张

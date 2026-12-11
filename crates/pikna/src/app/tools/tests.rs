@@ -166,6 +166,7 @@ fn panels_that_leave_the_picture_alone_open_in_the_middle_and_the_others_beside_
     let mut beside = vec![
         ("旋转", rotate::open(&pic)),
         ("裁剪", crop::open(&pic)),
+        ("标注", annotate::open(&pic)),
         ("识别文字", ocr::open(&shared, 0, Default::default())),
     ];
     for (name, tool) in &mut beside {
@@ -187,6 +188,7 @@ fn every_panel() -> Vec<(String, Tool)> {
         ("expand".into(), expand::open(&pic)),
         ("rotate".into(), rotate::open(&pic)),
         ("crop".into(), crop::open(&pic)),
+        ("annotate".into(), annotate::open(&pic)),
         ("perspective".into(), perspective::open(&pic)),
         ("ocr".into(), ocr::open(&shared, 0, Default::default())),
         (

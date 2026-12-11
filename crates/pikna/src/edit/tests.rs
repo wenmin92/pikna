@@ -2,7 +2,7 @@ use super::*;
 use crate::i18n::tests::has_cjk;
 use crate::i18n::{with_lang, Lang};
 use crate::picture;
-use pikna_raster::{Adjust, Channel, UPRIGHT};
+use pikna_raster::{Adjust, Annotation, Channel, UPRIGHT};
 
 fn pic(tag: u32) -> Arc<Picture> {
     // 用宽度区分不同的图
@@ -26,6 +26,40 @@ fn ops_move_pixels_as_named() {
 }
 
 #[test]
+fn annotations_change_pixels_without_changing_the_canvas() {
+    let bmp = Bitmap::from_argb(4, 4, vec![0xFF00_0000; 16], true);
+    let op = EditOp::Annotate(Annotation::Line {
+        from: (0.0, 1.0),
+        to: (3.0, 1.0),
+        width: 1,
+        color: 0xFFFF_0000,
+    });
+    let out = op.apply(&bmp);
+    assert_eq!((out.w, out.h), (4, 4));
+    assert_eq!(out.px[4], 0xFFFF_0000, "线中心那一行被画上");
+    assert_eq!(out.px[0], 0xFF00_0000, "线外面不动");
+    assert_eq!(op.result_area(20, 10), 200, "标注不改变画布大小");
+}
+
+#[test]
+fn annotations_apply_to_the_whole_picture_as_one_undoable_edit() {
+    let p = picture::blank(4, 4);
+    let out = EditOp::Annotate(Annotation::Rectangle {
+        x: 1.0,
+        y: 1.0,
+        w: 2.0,
+        h: 2.0,
+        width: 1,
+        color: 0xFFFF_0000,
+    })
+    .apply_to(&p);
+    assert_eq!((out.w, out.h), (4.0, 4.0));
+    let bmp = out.frames[0].pyr.base();
+    assert_eq!(bmp.px[5], 0xFFFF_0000);
+    assert!(out.info.ends_with("已编辑"));
+}
+
+#[test]
 fn the_memory_an_edit_needs_follows_the_size_of_the_result() {
     let p = picture::blank(1000, 500); // 一帧 50 万像素
                                        // 结果与原图一样大：每像素 6 + 4 字节
@@ -39,6 +73,12 @@ fn the_memory_an_edit_needs_follows_the_size_of_the_result() {
             h: 10,
         },
         EditOp::Effect(Fx::Invert),
+        EditOp::Annotate(Annotation::Line {
+            from: (0.0, 0.0),
+            to: (1.0, 1.0),
+            width: 1,
+            color: 0xFFFF_0000,
+        }),
     ] {
         assert_eq!(op.memory_needed(&p), 500_000 * 10, "{op:?}");
     }
@@ -350,6 +390,16 @@ fn the_confirmations_read_in_english() {
             EditOp::Effect(Fx::Grayscale).done_text(),
             "Converted to black and white"
         );
+        assert_eq!(
+            EditOp::Annotate(Annotation::Line {
+                from: (0.0, 0.0),
+                to: (1.0, 1.0),
+                width: 1,
+                color: 0xFFFF_0000,
+            })
+            .done_text(),
+            "Annotated"
+        );
         let turned = |centi| {
             EditOp::Rotate {
                 centi,
@@ -416,7 +466,7 @@ fn rotating_by_a_slanted_angle_resamples_every_frame_and_drops_the_lossless_orig
     let inner = spin(Extent::Crop).apply_to(&p);
     assert_eq!((inner.w, inner.h), (18.0, 9.0), "里面最大的同比例矩形");
     assert_eq!((p.w, p.h), (40.0, 20.0), "原图不受影响");
-    assert!(Orient::of_edit(spin(Extent::Expand)).is_none());
+    assert!(Orient::of_edit(&spin(Extent::Expand)).is_none());
     // 画布限度：与扩展画布共用
     assert!(canvas_too_big((100, 100)).is_none());
     assert!(canvas_too_big((MAX_SIDE + 1, 1)).unwrap().contains("边长"));
@@ -484,8 +534,8 @@ fn picture_bitmap(w: usize, h: usize) -> Bitmap {
 
 #[test]
 fn a_perspective_edit_resamples_so_it_is_no_lossless_orientation() {
-    assert!(Orient::of_edit(warp_of(trapezoid())).is_none());
-    assert!(Orient::of_edit(warp_of(CORNERS_IN_PLACE)).is_none());
+    assert!(Orient::of_edit(&warp_of(trapezoid())).is_none());
+    assert!(Orient::of_edit(&warp_of(CORNERS_IN_PLACE)).is_none());
     assert_eq!(warp_of(trapezoid()).done_text(), "已校正透视");
 }
 

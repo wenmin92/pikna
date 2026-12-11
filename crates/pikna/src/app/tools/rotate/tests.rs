@@ -167,14 +167,14 @@ fn a_quarter_turn_alone_is_the_toolbar_rotation() {
     choose(&mut tool, TURN, turn_index("180°"));
     assert_eq!(result_text(&tool), "结果  600 × 400 像素");
     let half = rotate(18000, Extent::Expand, Fill::WHITE, Filter::Bicubic);
-    assert_eq!(applied(&mut tool), Some(half));
-    assert_eq!(Orient::of_edit(half), Some(Orient::from_exif(3)));
+    assert_eq!(applied(&mut tool), Some(half.clone()));
+    assert_eq!(Orient::of_edit(&half), Some(Orient::from_exif(3)));
     // 画布不是“扩大”，就不再是工具栏上那个旋转（它会截掉或补出边角），无损的链也就断了
     choose(&mut tool, TURN, turn_index("右 90°"));
     choose(&mut tool, CANVAS, canvas_index(Extent::Keep));
     let cut = rotate(9000, Extent::Keep, Fill::WHITE, Filter::Bicubic);
-    assert_eq!(applied(&mut tool), Some(cut));
-    assert_eq!(Orient::of_edit(cut), None);
+    assert_eq!(applied(&mut tool), Some(cut.clone()));
+    assert_eq!(Orient::of_edit(&cut), None);
 }
 
 #[test]

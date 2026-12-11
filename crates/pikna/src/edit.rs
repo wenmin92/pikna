@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use pikna_raster::{Bitmap, Corners, Extent, Fill, Filter, Fx};
+use pikna_raster::{Annotation, Bitmap, Corners, Extent, Fill, Filter, Fx};
 
 use crate::config::{DEFAULT_UNDO_MB, DEFAULT_UNDO_STEPS};
 use crate::i18n::{tr, tr_fmt};
@@ -74,7 +74,7 @@ const MAX_STEPS: usize = DEFAULT_UNDO_STEPS as usize;
 const HISTORY_BUDGET: usize = (DEFAULT_UNDO_MB as usize) << 20;
 
 /// 一步编辑。
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub enum EditOp {
     RotateLeft,
     RotateRight,
@@ -120,6 +120,8 @@ pub enum EditOp {
     },
     /// 滤镜：色彩校正、模糊、锐化、换色、降噪与各种效果。
     Effect(Fx),
+    /// 标注：画笔、箭头、形状或区域马赛克，直接合成进这一帧。
+    Annotate(Annotation),
 }
 
 /// 透视校正里角的位置的单位：图宽（图高）的 1/65536。
@@ -168,34 +170,37 @@ fn effect_done_text(fx: Fx) -> &'static str {
 
 impl EditOp {
     /// 对一帧位图做这步编辑。
-    pub fn apply(self, bmp: &Bitmap) -> Bitmap {
+    pub fn apply(&self, bmp: &Bitmap) -> Bitmap {
         match self {
             EditOp::RotateLeft => bmp.rotated_ccw(),
             EditOp::RotateRight => bmp.rotated_cw(),
             EditOp::FlipH => bmp.flipped_h(),
             EditOp::FlipV => bmp.flipped_v(),
-            EditOp::Resize { w, h, filter } => bmp.resized(w, h, filter),
+            EditOp::Resize { w, h, filter } => bmp.resized(*w, *h, *filter),
             // 框落在图外时什么也不裁（界面保证不会发生）
-            EditOp::Crop { x, y, w, h } => bmp.cropped(x, y, w, h).unwrap_or_else(|| bmp.clone()),
+            EditOp::Crop { x, y, w, h } => {
+                bmp.cropped(*x, *y, *w, *h).unwrap_or_else(|| bmp.clone())
+            }
             EditOp::Expand {
                 left,
                 top,
                 right,
                 bottom,
                 fill,
-            } => bmp.expanded(left, top, right, bottom, fill),
+            } => bmp.expanded(*left, *top, *right, *bottom, *fill),
             EditOp::Rotate {
                 centi,
                 extent,
                 fill,
                 filter,
-            } => bmp.rotated_by(f64::from(centi) / 100.0, extent, fill, filter),
+            } => bmp.rotated_by(f64::from(*centi) / 100.0, *extent, *fill, *filter),
             EditOp::Perspective {
                 corners,
                 fill,
                 filter,
-            } => bmp.warped(&corner_fractions(corners), fill, filter),
-            EditOp::Effect(fx) => bmp.filtered(fx, 1.0),
+            } => bmp.warped(&corner_fractions(*corners), *fill, *filter),
+            EditOp::Effect(fx) => bmp.filtered(*fx, 1.0),
+            EditOp::Annotate(annotation) => bmp.annotated(annotation),
         }
     }
 
@@ -203,7 +208,7 @@ impl EditOp {
     ///
     /// 新图每帧每像素约 6 字节（位图加缩放用的金字塔），做的过程中最大的那一帧还要两份中间缓冲
     /// （每像素共约 4 字节）。结果的尺寸能算准的算准；任意角度旋转按外接的最大范围（`w + h` 见方）算。
-    pub fn memory_needed(self, pic: &Picture) -> u64 {
+    pub fn memory_needed(&self, pic: &Picture) -> u64 {
         let (mut frames, mut largest) = (0u64, 0u64);
         for frame in &pic.frames {
             let base = frame.pyr.base();
@@ -217,10 +222,10 @@ impl EditOp {
     }
 
     /// 一帧 `w`×`h` 的图做完这步编辑有多少像素；任意角度旋转按外接的最大范围（`w + h` 见方）算。
-    pub fn result_area(self, w: usize, h: usize) -> u64 {
+    pub fn result_area(&self, w: usize, h: usize) -> u64 {
         let area = |w: usize, h: usize| (w as u64).saturating_mul(h as u64);
         match self {
-            EditOp::Resize { w, h, .. } => area(w, h),
+            EditOp::Resize { w, h, .. } => area(*w, *h),
             EditOp::Expand {
                 left,
                 top,
@@ -228,8 +233,8 @@ impl EditOp {
                 bottom,
                 ..
             } => area(
-                w.saturating_add(left).saturating_add(right),
-                h.saturating_add(top).saturating_add(bottom),
+                w.saturating_add(*left).saturating_add(*right),
+                h.saturating_add(*top).saturating_add(*bottom),
             ),
             EditOp::Rotate { .. } => {
                 let side = w.saturating_add(h);
@@ -240,7 +245,7 @@ impl EditOp {
     }
 
     /// 对整张图（每一帧）做这步编辑，得到新图。
-    pub fn apply_to(self, pic: &Picture) -> Picture {
+    pub fn apply_to(&self, pic: &Picture) -> Picture {
         let mut edited = pic.map_frames(|b| self.apply(b));
         // 旋转与翻转只挪像素（任意角度旋转正好落在 90° 的倍数上的几种也是），
         // JPEG 来源还认得出，把这一步合进去；别的编辑改了像素值，来源就此作废
@@ -250,7 +255,7 @@ impl EditOp {
     }
 
     /// 做完之后给用户看的一句话。
-    pub fn done_text(self) -> String {
+    pub fn done_text(&self) -> String {
         match self {
             EditOp::RotateLeft => tr("已向左旋转").into(),
             EditOp::RotateRight => tr("已向右旋转").into(),
@@ -262,14 +267,15 @@ impl EditOp {
             EditOp::Rotate { centi, .. } => {
                 // 方向与角度各是一整句，不把“左”“右”当零件拼：别的语言里词序与介词不同
                 let degrees = degrees_text(centi.unsigned_abs());
-                if centi < 0 {
+                if *centi < 0 {
                     tr_fmt!("已向左旋转 {degrees}°", degrees = degrees)
                 } else {
                     tr_fmt!("已向右旋转 {degrees}°", degrees = degrees)
                 }
             }
             EditOp::Perspective { .. } => tr("已校正透视").into(),
-            EditOp::Effect(fx) => effect_done_text(fx).into(),
+            EditOp::Effect(fx) => effect_done_text(*fx).into(),
+            EditOp::Annotate(_) => tr("已标注").into(),
         }
     }
 }

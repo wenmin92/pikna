@@ -137,7 +137,7 @@ fn output_is_a_directory_when_it_ends_with_a_separator() {
 
 #[test]
 fn resize_specs() {
-    let step = |spec: &str| job(&["convert", "a.png", "--resize", spec]).steps[0];
+    let step = |spec: &str| job(&["convert", "a.png", "--resize", spec]).steps[0].clone();
     let resize = |w, h, filter| Step::Resize { w, h, filter };
     assert_eq!(
         step("800x600"),
@@ -195,15 +195,13 @@ fn crop_rotate_and_flip() {
         );
     }
     let turns = |deg: &str| job(&["convert", "a.png", "--rotate", deg]).steps;
-    let (right, left) = (
-        Step::Edit(EditOp::RotateRight),
-        Step::Edit(EditOp::RotateLeft),
-    );
-    assert_eq!(turns("90"), [right]);
-    assert_eq!(turns("-270"), [right]);
-    assert_eq!(turns("180"), [right, right]);
-    assert_eq!(turns("270"), [left]);
-    assert_eq!(turns("-90"), [left]);
+    let right = || Step::Edit(EditOp::RotateRight);
+    let left = || Step::Edit(EditOp::RotateLeft);
+    assert_eq!(turns("90"), [right()]);
+    assert_eq!(turns("-270"), [right()]);
+    assert_eq!(turns("180"), [right(), right()]);
+    assert_eq!(turns("270"), [left()]);
+    assert_eq!(turns("-90"), [left()]);
     assert!(turns("0").is_empty());
     assert!(fails(&["convert", "a.png", "--rotate", "abc"]).contains("--rotate"));
     assert_eq!(

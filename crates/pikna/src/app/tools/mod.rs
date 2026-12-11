@@ -7,6 +7,7 @@
 //! 每个工具是一个小状态机：[`resize`] 这样的子模块负责建表单、响应表单事件，
 //! 返回 [`Outcome`]；本模块负责把键盘、鼠标、绘制接到表单上，以及开关面板时的窗口处理。
 
+mod annotate;
 mod batch_rename;
 mod color_rows;
 mod convert;
@@ -79,6 +80,8 @@ pub(super) enum ToolKind {
     /// 扩展画布：四边各加几个像素，或补成某个宽高比。
     Expand,
     Crop,
+    /// 标注：画笔、箭头、形状或区域马赛克，松手即成为一步编辑。
+    Annotate,
     /// 带参数的滤镜：色彩校正、模糊、锐化、马赛克、色调分离、降噪、柔焦、扩散、油画、颜色滤镜、替换颜色。
     Filter(FilterKind),
     /// 任意角度旋转：先转 90° 的倍数，再微调角度，拉直歪了的照片。
@@ -110,6 +113,7 @@ pub(super) struct Tool {
 }
 
 enum State {
+    Annotate(annotate::State),
     Resize(resize::State),
     Expand(expand::State),
     Rotate(rotate::State),
@@ -215,6 +219,7 @@ impl Tool {
             | State::Files(_)
             | State::Palette(_)
             | State::Settings(_) => {}
+            State::Annotate(s) => s.paint(c, view, &self.form),
             State::Rotate(s) => s.paint(c, em),
             State::Perspective(s) => s.paint(c, view, em, &self.form),
             State::Crop(s) => s.paint(c, view, em),
@@ -244,6 +249,7 @@ impl Tool {
 
     fn on_event(&mut self, ev: Event) -> Outcome {
         match &mut self.state {
+            State::Annotate(s) => s.on_event(&mut self.form, ev),
             State::Resize(s) => s.on_event(&mut self.form, ev),
             State::Expand(s) => s.on_event(&mut self.form, ev),
             State::Rotate(s) => s.on_event(&mut self.form, ev),
@@ -266,7 +272,8 @@ impl Tool {
     /// 它们要做的事和“改这张图”无关，不该被顺手点掉。
     pub(super) fn edits_picture(&self) -> bool {
         match &self.state {
-            State::Resize(_)
+            State::Annotate(_)
+            | State::Resize(_)
             | State::Expand(_)
             | State::Rotate(_)
             | State::Perspective(_)
@@ -294,7 +301,8 @@ impl Tool {
             | State::Files(_)
             | State::Palette(_)
             | State::Settings(_) => false,
-            State::Rotate(_)
+            State::Annotate(_)
+            | State::Rotate(_)
             | State::Perspective(_)
             | State::Crop(_)
             | State::Filter(_)
@@ -307,7 +315,8 @@ impl Tool {
     pub(super) fn preview_fx(&self) -> Option<Fx> {
         match &self.state {
             State::Filter(s) => s.preview(&self.form),
-            State::Resize(_)
+            State::Annotate(_)
+            | State::Resize(_)
             | State::Expand(_)
             | State::Rotate(_)
             | State::Perspective(_)
@@ -327,7 +336,8 @@ impl Tool {
     pub(super) fn preview_rotation(&self) -> Option<Rotation> {
         match &self.state {
             State::Rotate(s) => s.preview(&self.form),
-            State::Resize(_)
+            State::Annotate(_)
+            | State::Resize(_)
             | State::Expand(_)
             | State::Perspective(_)
             | State::Crop(_)
@@ -347,7 +357,8 @@ impl Tool {
     pub(super) fn preview_warp(&self) -> Option<Warp> {
         match &self.state {
             State::Perspective(s) => s.preview(&self.form),
-            State::Resize(_)
+            State::Annotate(_)
+            | State::Resize(_)
             | State::Expand(_)
             | State::Rotate(_)
             | State::Crop(_)
@@ -367,7 +378,8 @@ impl Tool {
     pub(super) fn preview_picture(&self) -> Option<&Picture> {
         match &self.state {
             State::Export(s) => s.preview(&self.form),
-            State::Resize(_)
+            State::Annotate(_)
+            | State::Resize(_)
             | State::Expand(_)
             | State::Rotate(_)
             | State::Perspective(_)
@@ -388,7 +400,8 @@ impl Tool {
     pub(super) fn crop_selection(&self) -> Option<(usize, usize, usize, usize)> {
         match &self.state {
             State::Crop(s) => Some(s.rect()),
-            State::Resize(_)
+            State::Annotate(_)
+            | State::Resize(_)
             | State::Expand(_)
             | State::Rotate(_)
             | State::Perspective(_)
@@ -413,7 +426,8 @@ impl Tool {
     fn next_estimate(&mut self) -> Option<export::Estimate> {
         match &mut self.state {
             State::Export(s) => s.next_estimate(&self.form),
-            State::Resize(_)
+            State::Annotate(_)
+            | State::Resize(_)
             | State::Expand(_)
             | State::Rotate(_)
             | State::Perspective(_)
@@ -433,7 +447,8 @@ impl Tool {
     fn on_estimate(&mut self, ticket: u64, result: Result<Measured, String>) -> bool {
         match &mut self.state {
             State::Export(s) => s.on_estimate(&mut self.form, ticket, result),
-            State::Resize(_)
+            State::Annotate(_)
+            | State::Resize(_)
             | State::Expand(_)
             | State::Rotate(_)
             | State::Perspective(_)
@@ -464,6 +479,10 @@ impl Tool {
             | State::Files(_)
             | State::Palette(_)
             | State::Settings(_) => false,
+            State::Annotate(s) => {
+                s.press(p, view, &self.form);
+                true
+            }
             State::Rotate(s) => {
                 s.press(p);
                 true
@@ -490,6 +509,7 @@ impl Tool {
             | State::Files(_)
             | State::Palette(_)
             | State::Settings(_) => false,
+            State::Annotate(s) => s.drag_to(p, view),
             State::Rotate(s) => s.drag_to(p, &mut self.form),
             State::Perspective(s) => s.drag_to(p, view, &mut self.form),
             State::Filter(s) => s.drag_to(p, view, &mut self.form),
@@ -510,11 +530,20 @@ impl Tool {
             | State::Files(_)
             | State::Palette(_)
             | State::Settings(_) => false,
+            State::Annotate(s) => s.release(&self.form),
             State::Rotate(s) => s.release(&mut self.form),
             State::Perspective(s) => s.release(),
             State::Filter(s) => s.release(),
             State::Ocr(s) => s.release(&mut self.form),
             State::Crop(s) => s.release(&mut self.form),
+        }
+    }
+
+    /// 画布上松开时生成的一步编辑（标注：面板继续开着，笔画已经进入历史）。别的工具没有。
+    fn take_edit(&mut self) -> Option<EditOp> {
+        match &mut self.state {
+            State::Annotate(s) => s.take_done(),
+            _ => None,
         }
     }
 
@@ -529,6 +558,7 @@ impl Tool {
             | State::Files(_)
             | State::Palette(_)
             | State::Settings(_) => false,
+            State::Annotate(s) => s.dragging(),
             State::Rotate(s) => s.dragging(),
             State::Perspective(s) => s.dragging(),
             State::Filter(s) => s.dragging(),
@@ -549,7 +579,8 @@ impl Tool {
             | State::Files(_)
             | State::Palette(_)
             | State::Settings(_) => CursorIcon::Default,
-            // 拉线：整个画面上都是十字
+            // 拉线、落笔：整个画面上都是十字
+            State::Annotate(s) => s.cursor(),
             State::Rotate(_) => CursorIcon::Crosshair,
             State::Perspective(s) => s.cursor(p, view, em),
             State::Filter(s) => s.cursor(p, view),
@@ -562,7 +593,8 @@ impl Tool {
     pub(super) fn folder_picked(&mut self, picked: Option<PathBuf>) {
         match &mut self.state {
             State::Convert(s) => s.folder_picked(&mut self.form, picked),
-            State::Resize(_)
+            State::Annotate(_)
+            | State::Resize(_)
             | State::Expand(_)
             | State::Rotate(_)
             | State::Perspective(_)
@@ -582,7 +614,8 @@ impl Tool {
     fn on_convert(&mut self, id: u64, event: batch::Event) -> bool {
         match &mut self.state {
             State::Convert(s) => s.on_batch(&mut self.form, id, event),
-            State::Resize(_)
+            State::Annotate(_)
+            | State::Resize(_)
             | State::Expand(_)
             | State::Rotate(_)
             | State::Perspective(_)
@@ -602,7 +635,8 @@ impl Tool {
     pub(super) fn converting(&self) -> bool {
         match &self.state {
             State::Convert(s) => s.running(),
-            State::Resize(_)
+            State::Annotate(_)
+            | State::Resize(_)
             | State::Expand(_)
             | State::Rotate(_)
             | State::Perspective(_)
@@ -622,7 +656,8 @@ impl Tool {
     pub(super) fn cancel_convert(&mut self) {
         match &mut self.state {
             State::Convert(s) => s.cancel(),
-            State::Resize(_)
+            State::Annotate(_)
+            | State::Resize(_)
             | State::Expand(_)
             | State::Rotate(_)
             | State::Perspective(_)
@@ -643,7 +678,8 @@ impl Tool {
         match &self.state {
             State::Rename(_) => rename::show_failure(&mut self.form, why),
             State::BatchRename(_) => batch_rename::show_failure(&mut self.form, why),
-            State::Resize(_)
+            State::Annotate(_)
+            | State::Resize(_)
             | State::Expand(_)
             | State::Rotate(_)
             | State::Perspective(_)
@@ -662,7 +698,8 @@ impl Tool {
     fn as_settings(&mut self) -> Option<(&mut settings::State, &mut Form)> {
         match &mut self.state {
             State::Settings(s) => Some((s.as_mut(), &mut self.form)),
-            State::Resize(_)
+            State::Annotate(_)
+            | State::Resize(_)
             | State::Expand(_)
             | State::Rotate(_)
             | State::Perspective(_)
