@@ -407,6 +407,7 @@ impl App {
             // 设置的表单不会报别的结局：这些是各编辑工具、转换、改名、识别文字、命令面板的
             Outcome::Apply(_)
             | Outcome::PickFolder(_)
+            | Outcome::PickImage(_)
             | Outcome::StartConvert { .. }
             | Outcome::Reveal(_)
             | Outcome::SaveTo(_)

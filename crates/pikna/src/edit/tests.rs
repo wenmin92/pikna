@@ -2,7 +2,10 @@ use super::*;
 use crate::i18n::tests::has_cjk;
 use crate::i18n::{with_lang, Lang};
 use crate::picture;
-use pikna_raster::{Adjust, Annotation, Channel, TextWatermark, WatermarkPos, UPRIGHT};
+use pikna_raster::{
+    Adjust, Annotation, Channel, ImageWatermark, TextWatermark, WatermarkPos, WatermarkScale,
+    UPRIGHT,
+};
 
 fn pic(tag: u32) -> Arc<Picture> {
     // 用宽度区分不同的图
@@ -125,6 +128,74 @@ fn watermark_has_its_own_confirmation_text() {
             "Watermark added"
         );
     });
+}
+
+fn image_watermark() -> ImageWatermark {
+    ImageWatermark {
+        mark: Bitmap::from_argb(4, 2, vec![0xFFFF_0000; 8], true),
+        scale: WatermarkScale::WidthPercent(50),
+        opacity: 100,
+        pos: WatermarkPos::BottomRight,
+        margin: 0,
+    }
+}
+
+#[test]
+fn image_watermarks_scale_and_position_for_each_frame_at_apply_time() {
+    use std::time::Duration;
+
+    let frame = |w, h| crate::codec::Frame {
+        bmp: Bitmap::from_argb(w, h, vec![0xFF00_0000; w * h], true),
+        delay: Duration::ZERO,
+    };
+    let pic = Picture::from_decoded(crate::codec::Decoded::of(
+        vec![frame(20, 10), frame(8, 8)],
+        "TEST",
+        None,
+    ));
+    let out = EditOp::ImageWatermark(image_watermark()).apply_to(&pic);
+    let first = out.frames[0].pyr.base();
+    let second = out.frames[1].pyr.base();
+    // 20×10 帧：宽 50% → 10×5，右下无距 → (10,5)；8×8 帧：→ 4×2 → (4,6)
+    assert_eq!(first.px[5 * 20 + 10], 0xFFFF_0000, "20 宽的帧缩到 10 宽");
+    assert_eq!(first.px[4 * 20 + 10], 0xFF00_0000, "上面一行还没有");
+    assert_eq!(second.px[6 * 8 + 4], 0xFFFF_0000, "8 宽的帧缩到 4 宽");
+    assert_eq!(second.px[5 * 8 + 4], 0xFF00_0000, "小帧同样上面一行没有");
+    assert_eq!(
+        EditOp::ImageWatermark(image_watermark()).result_area(20, 10),
+        200
+    );
+}
+
+#[test]
+fn an_image_watermark_is_an_ordinary_undoable_edit_step() {
+    let before = Arc::new(picture::blank(8, 8));
+    let after = Arc::new(EditOp::ImageWatermark(image_watermark()).apply_to(&before));
+    assert_ne!(
+        after.frames[0].pyr.base().px,
+        before.frames[0].pyr.base().px
+    );
+
+    let mut history = History::default();
+    history.push(before.clone());
+    let undone = history.undo(after.clone()).unwrap();
+    assert_eq!(
+        undone.frames[0].pyr.base().px,
+        before.frames[0].pyr.base().px
+    );
+    let redone = history.redo(undone).unwrap();
+    assert_eq!(
+        redone.frames[0].pyr.base().px,
+        after.frames[0].pyr.base().px
+    );
+}
+
+#[test]
+fn image_watermark_shares_the_watermark_confirmation_text() {
+    assert_eq!(
+        EditOp::ImageWatermark(image_watermark()).done_text(),
+        "已加水印"
+    );
 }
 
 #[test]

@@ -390,6 +390,9 @@ impl App {
                     result,
                 } => self.on_edited(ticket, base, op, result),
                 Finished::Convert { id, event } => self.on_convert(id, event),
+                Finished::WatermarkImage { ticket, result } => {
+                    self.on_watermark_image(ticket, result)
+                }
                 Finished::Dialog { id, answer } => self.on_dialog_done(el, id, answer),
                 Finished::Estimate { ticket, result } => self.on_estimate(ticket, result),
                 Finished::Copied(result) => self.on_copied(result),

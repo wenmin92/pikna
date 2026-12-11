@@ -45,7 +45,7 @@ const EDIT_MENU: &[Item] = &[
     Item::Act(Action::Resize, n_("缩放…")),
     Item::Act(Action::Expand, n_("扩展画布…")),
     Item::Act(Action::Annotate, n_("标注…")),
-    Item::Act(Action::Watermark, n_("文字水印…")),
+    Item::Act(Action::Watermark, n_("水印…")),
     Item::Sep,
     Item::Sub(n_("调色"), COLOR_MENU),
     Item::Sub(n_("滤镜"), FILTER_MENU),

@@ -82,7 +82,8 @@ fn choose_format(tool: &mut Tool, ext: &str) {
 fn picked_start(outcome: Outcome) -> Option<PathBuf> {
     match outcome {
         Outcome::PickFolder(start) => start,
-        Outcome::Stay
+        Outcome::PickImage(_)
+        | Outcome::Stay
         | Outcome::Close
         | Outcome::Apply(_)
         | Outcome::StartConvert { .. }
@@ -120,6 +121,7 @@ fn started_with_prefs(outcome: Outcome) -> (u64, batch::Job, Arc<AtomicBool>, Co
         | Outcome::Close
         | Outcome::Apply(_)
         | Outcome::PickFolder(_)
+        | Outcome::PickImage(_)
         | Outcome::Reveal(_)
         | Outcome::SaveTo(_)
         | Outcome::Abandon
@@ -143,6 +145,7 @@ fn revealed(outcome: Outcome) -> PathBuf {
         | Outcome::Close
         | Outcome::Apply(_)
         | Outcome::PickFolder(_)
+        | Outcome::PickImage(_)
         | Outcome::StartConvert { .. }
         | Outcome::SaveTo(_)
         | Outcome::Abandon

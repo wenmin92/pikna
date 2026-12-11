@@ -34,6 +34,8 @@ pub(super) enum Purpose {
     Frames(FramesTarget),
     /// 挑一个图像文件当对比参照：答案回来后载入它，立刻左右分屏对比。
     Reference,
+    /// 水印面板挑一个图像文件：答案回来后后台解码，结果交回面板。
+    WatermarkImage,
 }
 
 /// 屏幕上正开着的对话框。
@@ -137,6 +139,8 @@ impl App {
             Purpose::Frames(_) => {}
             // 没挑文件就是不比了
             Purpose::Reference => {}
+            // 没挑文件就是不加水印了：面板留在原地，接着挑接着调都行
+            Purpose::WatermarkImage => {}
         }
         self.request_redraw();
     }
@@ -179,6 +183,11 @@ impl App {
             Purpose::Frames(target) => self.finish_frames_dialog(answer, target),
             Purpose::Reference => match answer {
                 Answer::Path(path) => self.load_reference(path),
+                Answer::Unavailable(why) => self.dialog_failed(&why),
+                Answer::Save { .. } | Answer::Cancelled => {}
+            },
+            Purpose::WatermarkImage => match answer {
+                Answer::Path(path) => self.load_watermark_image(path),
                 Answer::Unavailable(why) => self.dialog_failed(&why),
                 Answer::Save { .. } | Answer::Cancelled => {}
             },

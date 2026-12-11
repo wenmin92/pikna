@@ -1,7 +1,11 @@
 //! `App` 这一侧管着的面板：打开与关闭、键盘与鼠标怎么交给它、面板发出的事（选文件夹、
 //! 开始转换、后台量大小）怎么办，以及后台的进展怎么送回面板。
 
+use std::path::Path;
+
 use super::*;
+use crate::codec;
+use crate::platform::FileFilter;
 
 impl App {
     /// 对着当前图的工具要用的图。上一步编辑还在后台做、或根本没有图时没有。
@@ -479,6 +483,7 @@ impl App {
                 self.edit(op);
             }
             Outcome::PickFolder(start) => self.pick_folder(start),
+            Outcome::PickImage(start) => self.pick_watermark_image(start),
             Outcome::StartConvert {
                 id,
                 job,
@@ -576,6 +581,59 @@ impl App {
     /// 弹出系统的“选择文件夹”对话框；选择在答案回来后交回面板（见 [`App::on_dialog_done`]）。
     fn pick_folder(&mut self, start: Option<PathBuf>) {
         self.ask(Purpose::Folder, Request::Folder { start });
+    }
+
+    /// 水印面板要挑一张图：弹出系统的“打开”对话框（图像文件过滤器，从当前图所在的文件夹开始）。
+    fn pick_watermark_image(&mut self, start: Option<PathBuf>) {
+        let images: Vec<&str> = codec::image_exts().collect();
+        let filters = vec![FileFilter::new(tr("图像文件"), &images)];
+        let current = start.or_else(|| {
+            self.list
+                .current()
+                .and_then(Source::container)
+                .map(Path::to_path_buf)
+        });
+        self.ask(Purpose::WatermarkImage, Request::Open { filters, current });
+    }
+
+    /// 挑好的水印图片在后台解码（参照载入对比参照的做法；见 [`App::on_watermark_image`]）。
+    pub(in super::super) fn load_watermark_image(&mut self, path: PathBuf) {
+        self.watermark_image_ticket += 1;
+        let ticket = self.watermark_image_ticket;
+        let src = Source::file(path);
+        let name = src.label();
+        let job = {
+            let name = name.clone();
+            move || {
+                // 出了岔子（panic）也要交回结果，否则面板会一直等下去
+                let result = guard::run_fallible(tr("载入水印图片"), || {
+                    let pic = Picture::load(&src)?;
+                    let frame = pic.frames.first().map(|f| f.pyr.base().clone());
+                    frame.ok_or_else(|| tr("这张图一帧也没有").to_string())
+                })
+                .map(|bmp| (name, bmp));
+                Finished::WatermarkImage { ticket, result }
+            }
+        };
+        // 只读的活：退出时不必等它
+        if let Err(e) = self.jobs.spawn_detached("pikna-watermark-image", job) {
+            self.on_watermark_image(ticket, Err(tr_fmt!("无法载入水印图片：{e}", e = e)));
+        }
+    }
+
+    /// 水印图片解码好了：交回面板。编号对不上的（又挑了一张、面板关了）直接丢掉。
+    pub(in super::super) fn on_watermark_image(
+        &mut self,
+        ticket: u64,
+        result: Result<(String, Bitmap), String>,
+    ) {
+        if ticket != self.watermark_image_ticket {
+            return;
+        }
+        if let Some(tool) = self.tool.as_mut() {
+            tool.image_loaded(result);
+            self.request_redraw();
+        }
     }
 
     /// 在后台线程里转换，进展陆续交回主线程（见 [`App::on_convert`]）。

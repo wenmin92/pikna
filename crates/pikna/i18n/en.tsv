@@ -2548,10 +2548,6 @@ pikna 遇到了内部错误，需要退出。\n\n{why}{hint}	pikna hit an intern
 第 {line} 行引用了没有定义的实体“{name}”	Line {line} refers to an entity “{name}” that isn’t defined
 第 {line} 行的属性“{name}”写了不止一次	Line {line}: the attribute “{name}” appears more than once
 已加水印	Watermark added
-文字水印（单行文字、字号、颜色、不透明度、九宫格位置与边距）	Text watermark (single-line text, font size, color, opacity, nine-grid position, and margin)
-文字水印…	Text watermark…
-文字水印	Text watermark
-单行文字；应用后成为一步编辑，撤销可退回	Single-line text; applying creates one edit step that can be undone
 边距	Margin
 输入要写到图上的文字	Enter the text to write on the image
 没有可用的字体，文字画不出来	No usable font; the text cannot be drawn
@@ -2559,3 +2555,16 @@ pikna 遇到了内部错误，需要退出。\n\n{why}{hint}	pikna hit an intern
 居中	Center
 不透明度	Opacity
 水印	Watermark
+水印（单行文字或图片、不透明度、九宫格位置与边距）	Watermark (single-line text or image, opacity, nine-grid position, and margin)
+水印…	Watermark…
+单行文字或一张图片；应用后成为一步编辑，撤销可退回	A line of text or an image; applying creates one edit step that can be undone
+图片	Image
+原始尺寸	Original size
+按宽度百分比	Percent of width
+类型	Type
+选择图片…	Choose image…
+{name}（{w}×{h}）	{name} ({w}×{h})
+用“选择图片…”挑一张图	Pick an image with “Choose image…”
+载入水印图片	Load the watermark image	操作名，用在“程序内部出错”的提示里
+这张图一帧也没有	This image has no frames
+无法载入水印图片：{e}	Cannot load the watermark image: {e}

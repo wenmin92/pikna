@@ -41,6 +41,63 @@ impl TextWatermark {
     }
 }
 
+/// 图片水印的缩放方式：叠到每一帧时按那一帧的尺寸现算，不写死像素。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum WatermarkScale {
+    /// 原样摆放，一个像素对一个像素。
+    Original,
+    /// 宽占底图宽度的百分之几（0 按 1 算），高按比例跟着走。
+    WidthPercent(u32),
+}
+
+/// 一张解码好的图片水印：预乘 alpha 位图，加上缩放、位置与透明度。
+/// 位置与缩放都不在这里固定成像素；叠到每一帧时再按那一帧的尺寸计算。
+#[derive(Clone, Debug)]
+pub struct ImageWatermark {
+    /// 预乘 alpha 的水印图，原始尺寸。
+    pub mark: Bitmap,
+    pub scale: WatermarkScale,
+    /// 不透明度，百分数 0..=100；超出 100 的按 100 算。
+    pub opacity: u8,
+    pub pos: WatermarkPos,
+    /// 距所在边的像素数；负数按 0 算。水印比底图大时允许居中裁切。
+    pub margin: i32,
+}
+
+impl PartialEq for ImageWatermark {
+    /// 逐像素比较只发生在测试里（`EditOp` 派生了 `PartialEq`）；生产路径不比水印。
+    fn eq(&self, other: &Self) -> bool {
+        self.scale == other.scale
+            && self.opacity == other.opacity
+            && self.pos == other.pos
+            && self.margin == other.margin
+            && self.mark.w == other.mark.w
+            && self.mark.h == other.mark.h
+            && self.mark.opaque == other.mark.opaque
+            && self.mark.px == other.mark.px
+    }
+}
+
+impl ImageWatermark {
+    /// 按底图尺寸算出缩放后的宽高：至少 1×1，保持宽高比。
+    pub fn scaled_size(&self, base: (usize, usize)) -> (usize, usize) {
+        match self.scale {
+            WatermarkScale::Original => (self.mark.w, self.mark.h),
+            WatermarkScale::WidthPercent(percent) => {
+                let w = (base.0 * percent.max(1) as usize + 50) / 100;
+                let w = w.max(1);
+                let h = (self.mark.h * w + self.mark.w / 2) / self.mark.w.max(1);
+                (w, h.max(1))
+            }
+        }
+    }
+
+    /// 整体不透明度换算成 [`Bitmap::overlaid`] 用的 0..=255。
+    pub fn opacity255(&self) -> u8 {
+        ((u32::from(self.opacity.min(100)) * 255 + 50) / 100) as u8
+    }
+}
+
 /// 水印在底图里的左上角。边距为负时按 0 算；水印比底图大时允许得到负数，
 /// 叠图时自然会裁掉多出来的部分。
 pub fn watermark_offset(
@@ -112,6 +169,21 @@ impl Bitmap {
         );
         out.opaque = out.px.iter().all(|p| p >> 24 == 0xFF);
         out
+    }
+
+    /// 把图片水印按这一帧的尺寸缩放、定位后合成进去；原图不变。
+    /// 缩放用 Lanczos 重采样（直接在预乘像素上做），合成规则与 [`Bitmap::overlaid`] 相同。
+    pub fn image_watermarked(&self, watermark: &ImageWatermark) -> Bitmap {
+        let (w, h) = watermark.scaled_size((self.w, self.h));
+        let scaled;
+        let mark = if (w, h) == (watermark.mark.w, watermark.mark.h) {
+            &watermark.mark
+        } else {
+            scaled = watermark.mark.resized(w, h, crate::resize::Filter::Lanczos);
+            &scaled
+        };
+        let (x, y) = watermark_offset((self.w, self.h), (w, h), watermark.pos, watermark.margin);
+        self.overlaid(mark, x, y, watermark.opacity255())
     }
 
     /// 把 `mark` 以 `opacity`（0..=255） source-over 到 `(x, y)` 后的新位图；原图不变。

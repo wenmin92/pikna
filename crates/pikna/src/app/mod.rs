@@ -356,6 +356,8 @@ pub struct App {
     reference: Option<reference::Reference>,
     /// 载入对比参照的编号：每次定参照、取消、开始载入都加一，迟到的载入结果对不上就丢掉。
     reference_ticket: u64,
+    /// 水印图片解码的编号：又挑了一张时，迟到的结果作废。
+    watermark_image_ticket: u64,
     /// 差异看法的放大倍数（`view.diff_gain`）。
     diff_gain: u32,
     /// 图比窗口大时，右上角弹出的导航小窗。
@@ -580,6 +582,7 @@ impl App {
             divider_drag: false,
             reference: None,
             reference_ticket: 0,
+            watermark_image_ticket: 0,
             diff_gain: DEFAULT_DIFF_GAIN,
             nav: Navigator::default(),
             cursor: (0.0, 0.0),

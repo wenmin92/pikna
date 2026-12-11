@@ -54,6 +54,12 @@ pub enum Finished {
     },
     /// 放进剪贴板的结果：成功时是给用户看的一句话（“已复制图像（1920×1080）”）。
     Copied(Result<String, String>),
+    /// 水印面板要的图片解码的结果：成功是（给人看的名字、预乘 alpha 的第一帧），失败是原因。
+    /// `ticket` 是这一次解码的编号：又挑了一张、面板已经关了时，迟到的结果编号对不上，直接丢掉。
+    WatermarkImage {
+        ticket: u64,
+        result: Result<(String, pikna_raster::Bitmap), String>,
+    },
     /// 读剪贴板的结果：里面能打开的东西（`None` 是什么也没有），或失败的原因。`ticket` 是这一次读的编号：
     /// 读得太久被丢下重来的那一次，迟到的结果编号对不上，直接丢掉。
     Pasted {

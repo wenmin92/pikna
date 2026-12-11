@@ -116,7 +116,7 @@ action_names! {
     Resize => ("resize", "缩放"),
     Expand => ("expand", "扩展画布（四边加边，或补成某个宽高比）"),
     Annotate => ("annotate", "标注（画笔、文字、箭头、形状或区域马赛克，在图上拖，松手应用）"),
-    Watermark => ("watermark", "文字水印（单行文字、字号、颜色、不透明度、九宫格位置与边距）"),
+    Watermark => ("watermark", "水印（单行文字或图片、不透明度、九宫格位置与边距）"),
     Adjust => ("adjust", "色彩校正"),
     Levels => ("levels", "色阶（按通道调黑点、白点与伽马，可以自动取）"),
     Tone => ("tone", "明暗域（分别调暗部与亮部的明度）"),

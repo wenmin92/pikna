@@ -37,7 +37,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use pikna_raster::{Filter, Fx};
+use pikna_raster::{Bitmap, Filter, Fx};
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::keyboard::{Key, NamedKey};
 use winit::window::CursorIcon;
@@ -146,6 +146,9 @@ enum Outcome {
     Apply(EditOp),
     /// 弹出系统的“选择文件夹”对话框（从给定位置开始浏览），选完把结果交回面板。
     PickFolder(Option<PathBuf>),
+    /// 弹出系统的“打开”对话框挑一个图像文件当水印（从给定位置开始浏览）；
+    /// 选好以后上一层在后台解码，结果交回面板（见 [`Tool::image_loaded`]）。
+    PickImage(Option<PathBuf>),
     /// 在后台开始一批转换；`id` 用来认出这一批的进展，`cancel` 变真就叫停。面板继续开着看进度。
     /// `prefs` 是这次用的选项，记下来供下次打开面板时作起点。
     StartConvert {
@@ -212,7 +215,7 @@ impl Tool {
     /// 画出工具在画面上的叠加层（裁剪框、透视校正的四个角、旋转的参考线、识别出的文字框……）。
     /// 编辑视图里它先画，工具栏、状态栏与右边那一列随后不透明地盖上来，叠加层就不会画到栏上。
     pub(super) fn paint_overlay(&mut self, c: &mut Canvas, em: u32, view: &View) {
-        match &self.state {
+        match &mut self.state {
             State::Resize(_)
             | State::Expand(_)
             | State::Filter(_)
@@ -562,6 +565,14 @@ impl Tool {
         match &mut self.state {
             State::Annotate(s) => s.take_done(),
             _ => None,
+        }
+    }
+
+    /// 水印面板要的图片在后台解码好了（或失败了）：名字与预乘位图的第一帧，或失败原因。
+    /// 面板已经关了、或不是水印面板在等，结果直接丢掉。
+    pub(super) fn image_loaded(&mut self, result: Result<(String, Bitmap), String>) {
+        if let State::Watermark(s) = &mut self.state {
+            s.image_loaded(&mut self.form, result);
         }
     }
 

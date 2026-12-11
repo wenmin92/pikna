@@ -1,12 +1,15 @@
-//! 文字水印：单行文字按九宫格位置叠到整张图上，应用后是一步普通可撤销的编辑。
+//! 水印面板：单行文字或一张图片，按九宫格位置叠到整张图上，应用后是一步普通可撤销的编辑。
 //!
-//! 面板开着时只在画面上预览；位置不写死成坐标，真正应用时每一帧按自己的尺寸计算。
+//! 面板开着时只在画面上预览；位置与缩放都不写死成像素，真正应用时每一帧按自己的尺寸计算。
+//! 选图片要弹系统对话框、解码要开线程，这些碰窗口与作业系统的事都交给上一层（见 [`Outcome`]）。
 
-use pikna_raster::{watermark_offset, TextWatermark, WatermarkPos};
+use pikna_raster::{
+    watermark_offset, Bitmap, ImageWatermark, TextWatermark, WatermarkPos, WatermarkScale,
+};
 
 use super::{Outcome, Tool};
 use crate::edit::EditOp;
-use crate::i18n::{n_, tr, Msg};
+use crate::i18n::{n_, tr, tr_fmt, Msg};
 use crate::picture::Picture;
 use crate::ui::canvas::{blend, Canvas};
 use crate::ui::form::{Button, Event, Field, Form, Role};
@@ -14,13 +17,17 @@ use crate::ui::text::{Text, TextMask};
 use crate::view::View;
 
 // 表单里各字段的位置（第 0 行是说明文字，倒数第二行是状态，最后一行是按钮）。
-const TEXT: usize = 1;
-const FONT_SIZE: usize = 2;
-const COLOR: usize = 3;
-const OPACITY: usize = 4;
-const POSITION: usize = 5;
-const MARGIN: usize = 6;
-const NOTE: usize = 7;
+const TYPE: usize = 1;
+const TEXT: usize = 2;
+const FONT_SIZE: usize = 3;
+const COLOR: usize = 4;
+const BROWSE: usize = 5;
+const SCALE: usize = 6;
+const PERCENT: usize = 7;
+const OPACITY: usize = 8;
+const POSITION: usize = 9;
+const MARGIN: usize = 10;
+const NOTE: usize = 11;
 
 const COLORS: [(Msg, u32); 6] = [
     (n_("红"), 0xFFE5_3935),
@@ -43,24 +50,35 @@ const POSITIONS: [(Msg, WatermarkPos); 9] = [
 ];
 
 pub(super) struct State {
-    /// 预览时按首帧尺寸定位；真正应用时仍由 `EditOp::Watermark` 逐帧计算。
+    /// 预览时按首帧尺寸定位；真正应用时仍由编辑操作逐帧计算。
     img: (usize, usize),
     /// 文字蒙版专用灰度栅格化器（只用 UI 线程，不进后台编辑线程）。
     text: Box<Text>,
     /// 当前输入栅格化并裁掉全透明边后的蒙版；空文字或没有字体时是 `None`。
     mask: Option<TextMask>,
+    /// 挑好并解码出来的图片水印：给人看的名字与预乘位图。
+    image: Option<(String, Bitmap)>,
+    /// 图片模式的预览缓存：按首帧尺寸缩好的位图，连同缩它时的缩放方式。
+    /// 不透明度不在里面：画画的时候才乘，改不透明度不用重缩放。
+    scaled: Option<(WatermarkScale, Bitmap)>,
 }
 
 pub(super) fn open(pic: &Picture) -> Tool {
     let color_labels: Vec<&str> = COLORS.iter().map(|(name, _)| name.tr()).collect();
     let position_labels: Vec<&str> = POSITIONS.iter().map(|(name, _)| name.tr()).collect();
+    let types = [tr("文字"), tr("图片")];
+    let scales = [tr("原始尺寸"), tr("按宽度百分比")];
     let mut form = Form::new(
-        tr("文字水印"),
+        tr("水印"),
         vec![
-            Field::text(tr("单行文字；应用后成为一步编辑，撤销可退回")),
+            Field::text(tr("单行文字或一张图片；应用后成为一步编辑，撤销可退回")),
+            Field::choice(tr("类型"), &types, 0),
             Field::input(tr("文字"), "", 200).with_hint(tr("要写到图上的文字")),
             Field::number(tr("字号"), 4, 256, 32, "px"),
             Field::choice(tr("颜色"), &color_labels, 4),
+            Field::buttons(vec![Button::new("browse", tr("选择图片…"), Role::Normal)]),
+            Field::choice(tr("缩放"), &scales, 1),
+            Field::number(tr("比例"), 1, 400, 20, "%"),
             Field::number(tr("不透明度"), 1, 100, 40, "%"),
             Field::choice(tr("位置"), &position_labels, 8),
             Field::number(tr("边距"), 0, 4096, 16, "px"),
@@ -76,6 +94,8 @@ pub(super) fn open(pic: &Picture) -> Tool {
         img: (pic.w as usize, pic.h as usize),
         text: Box::new(Text::new_gray()),
         mask: None,
+        image: None,
+        scaled: None,
     };
     state.refresh(&mut form);
     Tool::new(form, super::State::Watermark(state))
@@ -99,6 +119,14 @@ fn position(form: &Form) -> WatermarkPos {
 
 fn margin(form: &Form) -> i32 {
     form.number(MARGIN).clamp(0, 4096) as i32
+}
+
+fn scale(form: &Form) -> WatermarkScale {
+    if form.selected(SCALE) == 0 {
+        WatermarkScale::Original
+    } else {
+        WatermarkScale::WidthPercent(form.number(PERCENT).clamp(1, 400) as u32)
+    }
 }
 
 /// 裁掉蒙版四边全透明的行与列：九宫格的位置按看得见的墨迹算，行框里的空白不占边距。
@@ -128,6 +156,10 @@ fn trim_mask(mask: TextMask) -> Option<TextMask> {
 }
 
 impl State {
+    fn in_image_mode(form: &Form) -> bool {
+        form.selected(TYPE) == 1
+    }
+
     pub(super) fn on_event(&mut self, form: &mut Form, ev: Event) -> Outcome {
         match ev {
             Event::Cancel | Event::Button("cancel") => return Outcome::Close,
@@ -137,6 +169,8 @@ impl State {
                     None => Outcome::Stay,
                 }
             }
+            // 面板自己不动：图片解码好了（或失败了）会另外送回来，见 [`State::image_loaded`]
+            Event::Button("browse") => return Outcome::PickImage(None),
             Event::None => {}
             Event::Button(_) => {}
             Event::Changed(_) => {}
@@ -145,8 +179,39 @@ impl State {
         Outcome::Stay
     }
 
-    /// 当前表单对应的编辑；空文字与画不出字时没有。
+    /// 图片解码好了（或失败了）：名字是给人看的，位图是预乘 alpha 的第一帧。
+    pub(super) fn image_loaded(
+        &mut self,
+        form: &mut Form,
+        result: Result<(String, Bitmap), String>,
+    ) {
+        match result {
+            Ok((name, bmp)) => {
+                self.image = Some((name, bmp));
+                self.scaled = None;
+                self.refresh(form);
+            }
+            Err(why) => {
+                self.image = None;
+                self.scaled = None;
+                form.set_text(NOTE, &why);
+                form.set_enabled("ok", false);
+            }
+        }
+    }
+
+    /// 当前表单对应的编辑；空文字、没挑图或画不出字时没有。
     fn op(&mut self, form: &Form) -> Option<EditOp> {
+        if Self::in_image_mode(form) {
+            let (_, bmp) = self.image.clone()?;
+            return Some(EditOp::ImageWatermark(ImageWatermark {
+                mark: bmp,
+                scale: scale(form),
+                opacity: opacity(form),
+                pos: position(form),
+                margin: margin(form),
+            }));
+        }
         let mask = self.mask.clone()?;
         Some(EditOp::Watermark(TextWatermark {
             w: mask.w,
@@ -159,8 +224,19 @@ impl State {
         }))
     }
 
-    /// 重新栅格化文字，并按能不能应用更新状态行与按钮。
+    /// 按类型切换字段的显隐，重新栅格化文字，并按能不能应用更新状态行与按钮。
     fn refresh(&mut self, form: &mut Form) {
+        let image_mode = Self::in_image_mode(form);
+        form.set_field_hidden(TEXT, image_mode);
+        form.set_field_hidden(FONT_SIZE, image_mode);
+        form.set_field_hidden(COLOR, image_mode);
+        form.set_field_hidden(BROWSE, !image_mode);
+        form.set_field_hidden(SCALE, !image_mode);
+        form.set_field_hidden(PERCENT, !image_mode || form.selected(SCALE) == 0);
+        if image_mode {
+            self.refresh_image_note(form);
+            return;
+        }
         self.mask = self
             .text
             .mask(form.input(TEXT), font_size(form))
@@ -180,8 +256,43 @@ impl State {
         form.set_enabled("ok", self.mask.is_some());
     }
 
+    /// 图片模式的状态行与“应用”：有没有能用的图。
+    fn refresh_image_note(&mut self, form: &mut Form) {
+        match &self.image {
+            Some((name, bmp)) => {
+                let note = tr_fmt!("{name}（{w}×{h}）", name = name, w = bmp.w, h = bmp.h);
+                form.set_text(NOTE, &note);
+                form.set_enabled("ok", true);
+            }
+            None => {
+                form.set_text(NOTE, tr("用“选择图片…”挑一张图"));
+                form.set_enabled("ok", false);
+            }
+        }
+    }
+
+    /// 图片模式预览用的缩放缓存：按首帧尺寸缩好；缩放方式或比例变了才重算。
+    fn scaled_mark(&mut self, form: &Form) -> Option<&Bitmap> {
+        let (_, bmp) = self.image.as_ref()?;
+        let scale = scale(form);
+        if !matches!(&self.scaled, Some((s, _)) if *s == scale) {
+            let (w, h) = scaled_size_for(bmp, scale, self.img);
+            let scaled = if (w, h) == (bmp.w, bmp.h) {
+                bmp.clone()
+            } else {
+                bmp.resized(w, h, pikna_raster::Filter::Lanczos)
+            };
+            self.scaled = Some((scale, scaled));
+        }
+        Some(&self.scaled.as_ref()?.1)
+    }
+
     /// 画面上的预览：按首帧尺寸定位，缩放用最近邻近似；最终像素由后台编辑逐帧合成。
-    pub(super) fn paint(&self, c: &mut Canvas, view: &View, form: &Form) {
+    pub(super) fn paint(&mut self, c: &mut Canvas, view: &View, form: &Form) {
+        if Self::in_image_mode(form) {
+            self.paint_image(c, view, form);
+            return;
+        }
         let Some(mask) = &self.mask else { return };
         let (x, y) = watermark_offset(self.img, (mask.w, mask.h), position(form), margin(form));
         let zoom = view.zoom.max(0.01);
@@ -212,6 +323,77 @@ impl State {
             }
         }
     }
+
+    /// 图片水印的预览：缓存里按首帧尺寸缩好的预乘位图，乘上不透明度逐像素 source-over。
+    fn paint_image(&mut self, c: &mut Canvas, view: &View, form: &Form) {
+        let opacity = (u32::from(opacity(form)) * 255 + 50) / 100;
+        let img = self.img;
+        let pos = position(form);
+        let margin = margin(form);
+        let Some(mark) = self.scaled_mark(form) else {
+            return;
+        };
+        let (mw, mh) = (mark.w, mark.h);
+        let (x, y) = watermark_offset(img, (mw, mh), pos, margin);
+        let zoom = view.zoom.max(0.01);
+        let x0 = (view.ox + x as f64 * zoom).round() as i32;
+        let y0 = (view.oy + y as f64 * zoom).round() as i32;
+        let sw = (mw as f64 * zoom).round().max(1.0) as i32;
+        let sh = (mh as f64 * zoom).round().max(1.0) as i32;
+        let (cx0, cy0) = (x0.max(0), y0.max(0));
+        let (cx1, cy1) = ((x0 + sw).min(c.w as i32), (y0 + sh).min(c.h as i32));
+        if cx0 >= cx1 || cy0 >= cy1 {
+            return;
+        }
+        for sy in cy0..cy1 {
+            let my = (((sy - y0) as f64 / zoom).floor() as usize).min(mh - 1);
+            for sx in cx0..cx1 {
+                let mx = (((sx - x0) as f64 / zoom).floor() as usize).min(mw - 1);
+                let s = mark.px[my * mw + mx];
+                if s >> 24 == 0 {
+                    continue;
+                }
+                let scaled = scale_premul(s, opacity);
+                let i = sy as usize * c.w + sx as usize;
+                c.buf[i] = over_premul(scaled, c.buf[i]);
+            }
+        }
+    }
+}
+
+/// 图片水印在底图 `base` 上缩放后的尺寸（与 [`ImageWatermark::scaled_size`] 同一口径）。
+fn scaled_size_for(bmp: &Bitmap, scale: WatermarkScale, base: (usize, usize)) -> (usize, usize) {
+    match scale {
+        WatermarkScale::Original => (bmp.w, bmp.h),
+        WatermarkScale::WidthPercent(percent) => {
+            let w = ((base.0 * percent.max(1) as usize + 50) / 100).max(1);
+            let h = ((bmp.h * w + bmp.w / 2) / bmp.w.max(1)).max(1);
+            (w, h)
+        }
+    }
+}
+
+/// 预乘像素再乘一层 0..=255 的透明度（与栅格里的 `scale_opacity` 同一算法）。
+fn scale_premul(p: u32, opacity: u32) -> u32 {
+    if opacity >= 255 {
+        return p;
+    }
+    let ch = |sh: u32| (((p >> sh) & 0xFF) * opacity + 127) / 255;
+    ch(24) << 24 | ch(16) << 16 | ch(8) << 8 | ch(0)
+}
+
+/// 预乘的 `s` source-over 到画布像素 `d`（画布底是不透明的）上。
+fn over_premul(s: u32, d: u32) -> u32 {
+    let sa = s >> 24;
+    if sa == 0 {
+        return d;
+    }
+    if sa == 255 {
+        return s;
+    }
+    let inv = 255 - sa;
+    let ch = |sh: u32| (((s >> sh) & 0xFF) + (((d >> sh) & 0xFF) * inv + 127) / 255).min(255);
+    0xFF00_0000 | ch(16) << 16 | ch(8) << 8 | ch(0)
 }
 
 #[cfg(test)]

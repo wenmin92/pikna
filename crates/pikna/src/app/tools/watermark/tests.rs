@@ -1,4 +1,4 @@
-use pikna_raster::{TextWatermark, WatermarkPos};
+use pikna_raster::{Bitmap, TextWatermark, WatermarkPos, WatermarkScale};
 
 use super::*;
 use crate::edit::EditOp;
@@ -108,4 +108,137 @@ fn fully_transparent_padding_is_trimmed_for_visual_positioning() {
     let trimmed = trim_mask(mask).expect("中间有墨迹");
     assert_eq!((trimmed.w, trimmed.h), (2, 2));
     assert_eq!(trimmed.coverage, vec![9, 8, 7, 6]);
+}
+
+fn image_tool() -> Tool {
+    let mut tool = setup();
+    tool.form.set_selected(TYPE, 1);
+    tool.on_event(Event::Changed(TYPE));
+    tool
+}
+
+fn sample_image() -> Bitmap {
+    Bitmap::from_argb(4, 2, vec![0xFFFF_0000; 8], true)
+}
+
+#[test]
+fn text_is_the_default_type_and_image_fields_are_hidden() {
+    let tool = setup();
+    assert_eq!(tool.form.selected(TYPE), 0, "默认是文字");
+    assert!(!tool.form.is_hidden(TEXT), "文字输入亮着");
+    assert!(tool.form.is_hidden(BROWSE), "图片的字段藏着");
+    assert!(tool.form.is_hidden(SCALE));
+    assert!(tool.form.is_hidden(PERCENT));
+}
+
+#[test]
+fn switching_to_image_hides_the_text_fields_and_needs_a_picture() {
+    let mut tool = image_tool();
+    assert!(tool.form.is_hidden(TEXT));
+    assert!(tool.form.is_hidden(FONT_SIZE));
+    assert!(tool.form.is_hidden(COLOR));
+    assert!(!tool.form.is_hidden(BROWSE));
+    assert!(!tool.form.is_hidden(SCALE));
+    assert_eq!(
+        tool.form.button_enabled("ok"),
+        Some(false),
+        "还没选图，不能应用"
+    );
+    assert!(matches!(apply(&mut tool), Outcome::Stay));
+}
+
+#[test]
+fn percent_field_follows_the_scale_mode() {
+    let mut tool = image_tool();
+    assert_eq!(tool.form.selected(SCALE), 1, "默认按比例");
+    assert!(!tool.form.is_hidden(PERCENT));
+    tool.form.set_selected(SCALE, 0);
+    tool.on_event(Event::Changed(SCALE));
+    assert!(tool.form.is_hidden(PERCENT), "原始尺寸时没有比例可调");
+}
+
+#[test]
+fn the_browse_button_asks_the_app_to_pick_an_image() {
+    let mut tool = image_tool();
+    assert!(
+        matches!(
+            tool.on_event(Event::Button("browse")),
+            Outcome::PickImage(_)
+        ),
+        "应当请上一层弹文件对话框"
+    );
+}
+
+#[test]
+fn a_loaded_image_enables_applying_an_image_watermark_edit() {
+    let mut tool = image_tool();
+    tool.image_loaded(Ok(("logo.png".to_string(), sample_image())));
+    assert_eq!(tool.form.button_enabled("ok"), Some(true));
+    tool.form.set_number(PERCENT, 25);
+    tool.form.set_number(OPACITY, 60);
+    tool.form.set_selected(POSITION, 0);
+    tool.form.set_number(MARGIN, 5);
+    tool.on_event(Event::Changed(PERCENT));
+    match apply(&mut tool) {
+        Outcome::Apply(EditOp::ImageWatermark(mark)) => {
+            assert_eq!((mark.mark.w, mark.mark.h), (4, 2));
+            assert_eq!(mark.scale, WatermarkScale::WidthPercent(25));
+            assert_eq!(mark.opacity, 60);
+            assert_eq!(mark.pos, WatermarkPos::TopLeft);
+            assert_eq!(mark.margin, 5);
+        }
+        _ => panic!("应当得到图片水印编辑"),
+    }
+}
+
+#[test]
+fn original_size_images_are_not_scaled() {
+    let mut tool = image_tool();
+    tool.image_loaded(Ok(("logo.png".to_string(), sample_image())));
+    tool.form.set_selected(SCALE, 0);
+    tool.on_event(Event::Changed(SCALE));
+    match apply(&mut tool) {
+        Outcome::Apply(EditOp::ImageWatermark(mark)) => {
+            assert_eq!(mark.scale, WatermarkScale::Original)
+        }
+        _ => panic!("应当得到图片水印编辑"),
+    }
+}
+
+#[test]
+fn a_failed_decode_disables_apply_and_says_why() {
+    let mut tool = image_tool();
+    tool.image_loaded(Err("文件已损坏".to_string()));
+    assert_eq!(tool.form.button_enabled("ok"), Some(false));
+    assert!(matches!(apply(&mut tool), Outcome::Stay));
+}
+
+#[test]
+fn picking_another_image_replaces_the_previous_one() {
+    let mut tool = image_tool();
+    tool.image_loaded(Ok(("a.png".to_string(), sample_image())));
+    let bigger = Bitmap::from_argb(8, 8, vec![0xFF00_FF00; 64], true);
+    tool.image_loaded(Ok(("b.png".to_string(), bigger)));
+    match apply(&mut tool) {
+        Outcome::Apply(EditOp::ImageWatermark(mark)) => {
+            assert_eq!((mark.mark.w, mark.mark.h), (8, 8))
+        }
+        _ => panic!("应当得到图片水印编辑"),
+    }
+}
+
+#[test]
+fn switching_back_to_text_keeps_the_text_and_vice_versa() {
+    if !fonts_available() {
+        eprintln!("没有找到系统字体，跳过");
+        return;
+    }
+    let mut tool = setup();
+    type_text(&mut tool, "Hi");
+    tool.form.set_selected(TYPE, 1);
+    tool.on_event(Event::Changed(TYPE));
+    tool.form.set_selected(TYPE, 0);
+    tool.on_event(Event::Changed(TYPE));
+    assert_eq!(tool.form.input(TEXT), "Hi", "切走再切回来，文字还在");
+    assert_eq!(tool.form.button_enabled("ok"), Some(true));
 }
