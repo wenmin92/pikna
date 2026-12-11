@@ -29,7 +29,7 @@ const POSITION: usize = 9;
 const MARGIN: usize = 10;
 const NOTE: usize = 11;
 
-const COLORS: [(Msg, u32); 6] = [
+pub(super) const COLORS: [(Msg, u32); 6] = [
     (n_("红"), 0xFFE5_3935),
     (n_("黄"), 0xFFFD_D835),
     (n_("蓝"), 0xFF1E_88E5),
@@ -37,7 +37,7 @@ const COLORS: [(Msg, u32); 6] = [
     (n_("白"), 0xFFFF_FFFF),
     (n_("黑"), 0xFF00_0000),
 ];
-const POSITIONS: [(Msg, WatermarkPos); 9] = [
+pub(super) const POSITIONS: [(Msg, WatermarkPos); 9] = [
     (n_("左上"), WatermarkPos::TopLeft),
     (n_("上"), WatermarkPos::Top),
     (n_("右上"), WatermarkPos::TopRight),
@@ -130,7 +130,7 @@ fn scale(form: &Form) -> WatermarkScale {
 }
 
 /// 裁掉蒙版四边全透明的行与列：九宫格的位置按看得见的墨迹算，行框里的空白不占边距。
-fn trim_mask(mask: TextMask) -> Option<TextMask> {
+pub(super) fn trim_mask(mask: TextMask) -> Option<TextMask> {
     if mask.coverage.len() < mask.w.saturating_mul(mask.h) || mask.w == 0 || mask.h == 0 {
         return None;
     }

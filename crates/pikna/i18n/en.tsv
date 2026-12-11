@@ -2568,3 +2568,8 @@ pikna 遇到了内部错误，需要退出。\n\n{why}{hint}	pikna hit an intern
 载入水印图片	Load the watermark image	操作名，用在“程序内部出错”的提示里
 这张图一帧也没有	This image has no frames
 无法载入水印图片：{e}	Cannot load the watermark image: {e}
+加水印	Add watermark
+要写到每张图上的文字	Text to write on every image
+图片水印还没挑好图	No image picked for the image watermark yet
+没有可用的字体，水印文字画不出来	No usable font; the watermark text cannot be drawn
+水印文字还没写	The watermark text is empty

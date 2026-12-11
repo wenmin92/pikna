@@ -30,6 +30,7 @@ mod rotate;
 mod settings;
 mod settings_window;
 mod watermark;
+mod watermark_rows;
 mod webp_rows;
 
 use std::path::PathBuf;
@@ -124,7 +125,8 @@ enum State {
     Perspective(perspective::State),
     Crop(crop::State),
     Filter(filter::State),
-    Convert(convert::State),
+    /// 批量转换的设置、进行中的一批与 watermark 一节的缓存，装箱免得整个枚举都跟着变大。
+    Convert(Box<convert::State>),
     /// 另存为的状态最大（量过的几份选项、预览……），装箱免得整个枚举都跟着变大。
     Export(Box<export::State>),
     Rename(rename::State),
@@ -571,8 +573,10 @@ impl Tool {
     /// 水印面板要的图片在后台解码好了（或失败了）：名字与预乘位图的第一帧，或失败原因。
     /// 面板已经关了、或不是水印面板在等，结果直接丢掉。
     pub(super) fn image_loaded(&mut self, result: Result<(String, Bitmap), String>) {
-        if let State::Watermark(s) = &mut self.state {
-            s.image_loaded(&mut self.form, result);
+        match &mut self.state {
+            State::Watermark(s) => s.image_loaded(&mut self.form, result),
+            State::Convert(s) => s.image_loaded(&mut self.form, result),
+            _ => {}
         }
     }
 

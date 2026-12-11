@@ -1479,3 +1479,141 @@ fn the_help_has_its_lines_reserved_before_anything_is_said() {
     assert_eq!(help_h * NOTE_LINES as i32, note_h * explain::lines() as i32);
     with_lang(Lang::En, || assert_eq!(explain::lines(), 3));
 }
+
+// ---- 批量水印 ----------------------------------------------------------------
+
+/// 勾上「加水印」。
+fn tick_watermark(tool: &mut Tool) {
+    tick(tool, WM, true);
+}
+
+/// 文字框里写进 `text`（触发一次 Changed，和真实输入一样）。
+fn type_watermark(tool: &mut Tool, text: &str) {
+    tool.form.set_text(WM + 2, text);
+    assert!(stays(&tool.on_event(Event::Changed(WM + 2))));
+}
+
+#[test]
+fn watermark_rows_stay_hidden_until_ticked() {
+    let mut tool = panel(&["a.png"]);
+    // 没勾时整节只有开关一行可见
+    for row in 1..watermark_rows::ROWS {
+        assert!(tool.form.is_hidden(WM + row), "第 {row} 行不该露出来");
+    }
+    tick_watermark(&mut tool);
+    // 勾上后是文字模式：文字、字号、颜色、不透明度、位置、边距可见；图片的行藏着
+    assert!(!tool.form.is_hidden(WM + 2), "文字框");
+    assert!(tool.form.is_hidden(WM + 5), "选择图片按钮");
+    assert!(tool.form.is_hidden(WM + 6), "缩放方式");
+}
+
+#[test]
+fn switching_to_image_mode_swaps_the_rows() {
+    let mut tool = panel(&["a.png"]);
+    tick_watermark(&mut tool);
+    choose(&mut tool, WM + 1, 1);
+    assert!(tool.form.is_hidden(WM + 2), "文字框藏起");
+    assert!(!tool.form.is_hidden(WM + 5), "选择图片按钮露出");
+    assert!(!tool.form.is_hidden(WM + 6), "缩放方式露出");
+    assert!(!tool.form.is_hidden(WM + 7), "比例露出（默认按宽度百分比）");
+    // 缩放改成原始尺寸：比例收起
+    choose(&mut tool, WM + 6, 0);
+    assert!(tool.form.is_hidden(WM + 7), "比例收起");
+}
+
+#[test]
+fn watermark_alone_is_something_to_change() {
+    let mut tool = panel(&["a.png"]);
+    tick_watermark(&mut tool);
+    type_watermark(&mut tool, "pikna");
+    if !crate::ui::text::Text::new_gray().available() {
+        return;
+    }
+    // 不换格式、不缩小：只加水印也是「有东西要改」，开始按钮可用
+    let outcome = click(&mut tool, "start");
+    assert!(
+        matches!(outcome, Outcome::StartConvert { .. }),
+        "应当能开始"
+    );
+}
+
+#[test]
+fn empty_watermark_text_blocks_the_start() {
+    let mut tool = panel(&["a.png"]);
+    tick_watermark(&mut tool);
+    choose_format(&mut tool, "png");
+    assert!(
+        matches!(click(&mut tool, "start"), Outcome::Stay),
+        "空文字不能开始"
+    );
+}
+
+#[test]
+fn watermark_step_follows_the_fit_step() {
+    let mut tool = panel(&["a.png"]);
+    if !crate::ui::text::Text::new_gray().available() {
+        return;
+    }
+    tick(&mut tool, SHRINK, true);
+    tick_watermark(&mut tool);
+    type_watermark(&mut tool, "pikna");
+    tool.form.set_number(WM + 8, 55); // 不透明度
+    let (_, job, _) = started(click(&mut tool, "start"));
+    assert_eq!(job.request.steps.len(), 2, "先缩小后水印");
+    assert!(matches!(job.request.steps[0], Step::Fit { .. }));
+    match &job.request.steps[1] {
+        Step::Edit(EditOp::Watermark(tw)) => {
+            assert_eq!(tw.opacity, 55);
+            assert!(tw.w > 0 && tw.h > 0, "蒙版要有尺寸");
+        }
+        other => panic!("应当是文字水印步骤：{other:?}"),
+    }
+}
+
+/// 一张 4×4 不透明红图当图片水印。
+fn red_mark() -> (String, Bitmap) {
+    (
+        "mark.png".to_string(),
+        Bitmap::from_argb(4, 4, vec![0xFFFF_0000; 16], true),
+    )
+}
+
+#[test]
+fn image_watermark_needs_a_loaded_image() {
+    let mut tool = panel(&["a.png"]);
+    tick_watermark(&mut tool);
+    choose(&mut tool, WM + 1, 1);
+    choose_format(&mut tool, "png");
+    assert!(
+        matches!(click(&mut tool, "start"), Outcome::Stay),
+        "没挑图不能开始"
+    );
+
+    // 解码失败也不行，原因进状态行
+    tool.image_loaded(Err("读不出来".to_string()));
+    assert!(matches!(click(&mut tool, "start"), Outcome::Stay));
+    assert_eq!(text_of(&tool, WM + 11), "读不出来");
+
+    // 解码好了就能开始，步骤是 ImageWatermark
+    tool.image_loaded(Ok(red_mark()));
+    assert!(text_of(&tool, WM + 11).contains("mark.png"));
+    let (_, job, _) = started(click(&mut tool, "start"));
+    match job.request.steps.first() {
+        Some(Step::Edit(EditOp::ImageWatermark(iw))) => {
+            assert_eq!(iw.mark.w, 4);
+            assert_eq!(iw.opacity, 40, "默认不透明度");
+        }
+        other => panic!("应当是图片水印步骤：{other:?}"),
+    }
+}
+
+#[test]
+fn browse_button_asks_for_an_image() {
+    let mut tool = panel(&["a.png"]);
+    tick_watermark(&mut tool);
+    choose(&mut tool, WM + 1, 1);
+    assert!(matches!(
+        click(&mut tool, "wm-browse"),
+        Outcome::PickImage(_)
+    ));
+}

@@ -683,6 +683,39 @@ mod tests {
     }
 
     #[test]
+    fn a_watermark_step_lands_on_the_output_at_its_own_size() {
+        let dir = temp("watermark");
+        // 两张大小不一的输入，同一套水印参数：位置按各自尺寸现算
+        let big = dir.join("big.png");
+        let small = dir.join("small.png");
+        write_png(&big, &gradient(80, 60));
+        write_png(&small, &gradient(40, 30));
+        // 4×4 不透明纯红，右下、边距 0
+        let mark = pikna_raster::ImageWatermark {
+            mark: Bitmap::from_argb(4, 4, vec![0xFFFF_0000; 16], true),
+            scale: pikna_raster::WatermarkScale::Original,
+            opacity: 100,
+            pos: pikna_raster::WatermarkPos::BottomRight,
+            margin: 0,
+        };
+        let req = request(vec![Step::Edit(EditOp::ImageWatermark(mark))]);
+        for (input, name, (w, h)) in [
+            (big.clone(), "big-out.png", (80, 60)),
+            (small.clone(), "small-out.png", (40, 30)),
+        ] {
+            let out = dir.join(name);
+            convert_file(input.as_path(), &out, Format::Png, &req).unwrap();
+            let back = codec::load(&out).unwrap();
+            let bmp = &back.frames[0].bmp;
+            // 右下角那一格是纯红（不透明红水印盖上去了），左上角不是
+            let corner = bmp.px[(h - 1) * w + (w - 1)];
+            assert_eq!(corner, 0xFFFF_0000, "{name} 右下角");
+            assert_ne!(bmp.px[0], 0xFFFF_0000, "{name} 左上角");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_jpeg_size_limit_is_applied_and_says_when_it_could_not_be_met() {
         let dir = temp("limit");
         let input = dir.join("in.png");

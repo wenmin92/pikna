@@ -9,20 +9,22 @@ use std::path::{Path, PathBuf, MAIN_SEPARATOR};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
-use pikna_raster::Filter;
+use pikna_raster::{Bitmap, Filter, ImageWatermark, TextWatermark};
 
 use super::explain::{self, Topic};
-use super::{color_rows, jpeg_rows, webp_rows};
+use super::watermark::trim_mask;
+use super::{color_rows, jpeg_rows, watermark_rows, webp_rows};
 use super::{Outcome, Tool};
 use crate::batch::{self, Conflict, Pages, Pool, Summary, Target};
 use crate::codec;
 use crate::config::{ConvertPrefs, JpegPrefs};
 use crate::convert::{Request, Step};
-use crate::edit::MAX_SIDE;
+use crate::edit::{EditOp, MAX_SIDE};
 use crate::encode::{Format, Options};
 use crate::i18n::{n_, tr, tr_fmt, trn, Msg};
 use crate::source::{self, Source};
 use crate::ui::form::{Button, Event, Field, Fmt, Form, Role};
+use crate::ui::text::{Text, TextMask};
 
 // 设置阶段的表单里各字段的位置（第 0 个是顶上的说明）。
 const FORMAT: usize = 1;
@@ -35,7 +37,9 @@ const WEBP: usize = JPEG + jpeg_rows::ROWS;
 const COLORS: usize = WEBP + webp_rows::ROWS;
 const SHRINK: usize = COLORS + color_rows::ROWS;
 const LIMIT: usize = SHRINK + 1;
-const META: usize = LIMIT + 1;
+/// 再往下连着十二行水印选项（见 [`watermark_rows`]）：这里是第一行（「加水印」开关）。
+const WM: usize = LIMIT + 1;
+const META: usize = WM + watermark_rows::ROWS;
 /// 页码框：文档（PDF、AI、多页 TIFF）转哪几页。
 const PAGES: usize = META + 1;
 const CONFLICT: usize = PAGES + 1;
@@ -150,6 +154,15 @@ pub(super) struct State {
     /// “浏览…”从哪里开始：输入所在的文件夹。
     start_dir: Option<PathBuf>,
     phase: Phase,
+    /// 文字水印的栅格化器（只用界面线程）：勾上水印、输入变化时把文字栅格化成蒙版，
+    /// 位图字节随编辑操作进 job，后台的工作线程只合成、不碰字体。
+    wm_text: Box<Text>,
+    /// 当前输入栅格化并裁掉全透明边后的蒙版；空文字或没有字体时是 `None`。
+    wm_mask: Option<TextMask>,
+    /// 挑好并解码出来的图片水印：给人看的名字与预乘位图。
+    wm_image: Option<(String, Bitmap)>,
+    /// 图片解码失败的原因（挑了但没能用）；没挑过时是 `None`。
+    wm_image_error: Option<String>,
 }
 
 /// 打开面板，转换 `sources` 里的全部图像；各选项先摆成 `prefs`（上次用的）。
@@ -169,7 +182,7 @@ pub(super) fn open(sources: Vec<Source>, unsaved: bool, prefs: &ConvertPrefs) ->
             native.push(format);
         }
     }
-    let state = State {
+    let mut state = State {
         sources,
         from_archive,
         unsaved,
@@ -179,11 +192,15 @@ pub(super) fn open(sources: Vec<Source>, unsaved: bool, prefs: &ConvertPrefs) ->
         folder: prefs.folder.clone().filter(|dir| dir.is_dir()),
         start_dir,
         phase: Phase::Setup,
+        wm_text: Box::new(Text::new_gray()),
+        wm_mask: None,
+        wm_image: None,
+        wm_image_error: None,
     };
     let mut form = Form::new(tr("批量转换"), state.setup_fields(prefs));
     form.reserve_lines(HELP, explain::lines());
     state.refresh(&mut form);
-    Tool::new(form, super::State::Convert(state))
+    Tool::new(form, super::State::Convert(Box::new(state)))
 }
 
 /// 输出格式选项上的字：扩展名大写（`JPG`、`TIF`）。
@@ -235,6 +252,7 @@ fn jpeg_untouched(form: &Form) -> bool {
 /// 转出来和原来一样，没有意义。藏起来的选项（同要输出的格式无关）一概不算。
 fn nothing_to_change(form: &Form) -> bool {
     chosen_format(form).is_none()
+        && !watermark_rows::on(form, WM)
         && !form.checked(SHRINK)
         && (form.is_hidden(META) || form.checked(META))
         && jpeg_untouched(form)
@@ -362,16 +380,25 @@ impl State {
         fields.extend(jpeg_rows::fields(&prefs.jpeg));
         fields.push(webp_rows::field(prefs.webp_lossless));
         fields.extend(color_rows::fields(&prefs.colors));
+        fields.extend(
+            [
+                Field::check(tr("缩小大图"), prefs.shrink),
+                Field::number(
+                    tr("最长边"),
+                    1,
+                    MAX_SIDE as i64,
+                    i64::from(prefs.limit).clamp(1, MAX_SIDE as i64),
+                    "px",
+                ),
+            ]
+            .into_iter()
+            .chain(watermark_rows::fields())
+            .chain([Field::check(
+                tr("保留 EXIF、色彩配置与说明"),
+                prefs.keep_metadata,
+            )]),
+        );
         fields.extend([
-            Field::check(tr("缩小大图"), prefs.shrink),
-            Field::number(
-                tr("最长边"),
-                1,
-                MAX_SIDE as i64,
-                i64::from(prefs.limit).clamp(1, MAX_SIDE as i64),
-                "px",
-            ),
-            Field::check(tr("保留 EXIF、色彩配置与说明"), prefs.keep_metadata),
             Field::input(tr("页码"), "", PAGES_CHARS)
                 .with_hint(tr("默认只转第一页；如 3、2-5、all")),
             Field::choice(tr("重名时"), &conflicts, 0),
@@ -450,6 +477,20 @@ impl State {
             }
             Ok(_) => {}
         }
+        if watermark_rows::on(form, WM) && !self.watermark_ready(form) {
+            let why = if watermark_rows::image_mode(form, WM) {
+                tr("图片水印还没挑好图")
+            } else if self.wm_mask.is_none()
+                && watermark_rows::text(form, WM)
+                    .chars()
+                    .any(|c| !c.is_control() && !c.is_whitespace())
+            {
+                tr("没有可用的字体，水印文字画不出来")
+            } else {
+                tr("水印文字还没写")
+            };
+            lines.push(why.to_string());
+        }
         if nothing_to_change(form) {
             lines.push(tr("选一种输出格式，或缩小大图，或改画质选项").to_string());
         }
@@ -471,7 +512,10 @@ impl State {
     /// 能不能开始：有东西要改，页码写得对，而且选了“指定文件夹”就得已经选好文件夹。
     fn ready(&self, form: &Form) -> bool {
         let missing_folder = form.selected(TARGET) == 1 && self.folder.is_none();
-        !nothing_to_change(form) && !missing_folder && self.pages(form).is_ok()
+        !nothing_to_change(form)
+            && !missing_folder
+            && self.pages(form).is_ok()
+            && self.watermark_ready(form)
     }
 
     /// 选了 `format`（`None` 是“原格式”）会写出哪些格式：选定的就是它；
@@ -488,7 +532,9 @@ impl State {
     ///
     /// 选项同要写出的格式无关的，藏起来（一批 PNG 转 PNG，就没有“质量”）；
     /// 要看别的选项才起作用的（最长边要先勾“缩小大图”，抖动要先减色），留着、灰着。
-    fn refresh(&self, form: &mut Form) {
+    fn refresh(&mut self, form: &mut Form) {
+        watermark_rows::arrange(form, WM);
+        self.refresh_watermark(form);
         let format = chosen_format(form);
         let outputs = self.outputs(format);
         let jpeg = outputs.contains(&Format::Jpeg);
@@ -507,6 +553,95 @@ impl State {
         let note = self.note(form, format);
         form.set_text(NOTE, &note);
         explain::show(form, HELP, topic_of);
+    }
+
+    /// 水印一节的内容侧：文字模式把输入栅格化成蒙版（没字体或空文字是没有），
+    /// 图片模式把解码到哪一步写进状态行。样式参数（颜色、不透明度……）套用时才读，不在此缓存。
+    fn refresh_watermark(&mut self, form: &mut Form) {
+        if !watermark_rows::on(form, WM) {
+            return;
+        }
+        if watermark_rows::image_mode(form, WM) {
+            let note = match (&self.wm_image, &self.wm_image_error) {
+                (Some((name, bmp)), _) => {
+                    tr_fmt!("{name}（{w}×{h}）", name = name, w = bmp.w, h = bmp.h)
+                }
+                (None, Some(why)) => why.clone(),
+                (None, None) => tr("用“选择图片…”挑一张图").to_string(),
+            };
+            watermark_rows::set_note(form, WM, &note);
+            return;
+        }
+        self.wm_mask = self
+            .wm_text
+            .mask(
+                watermark_rows::text(form, WM),
+                watermark_rows::font_size(form, WM),
+            )
+            .and_then(trim_mask);
+    }
+
+    /// 水印这一节能不能用：没勾不算事；文字模式要有非空文字且栅格化得出，图片模式要图已就位。
+    fn watermark_ready(&self, form: &Form) -> bool {
+        if !watermark_rows::on(form, WM) {
+            return true;
+        }
+        if watermark_rows::image_mode(form, WM) {
+            return self.wm_image.is_some();
+        }
+        let has_text = watermark_rows::text(form, WM)
+            .chars()
+            .any(|c| !c.is_control() && !c.is_whitespace());
+        has_text && self.wm_mask.is_some()
+    }
+
+    /// 水印这节拼出的编辑步骤（没有是没用上或还缺内容——`ready` 已经挡过，这里是双保险）。
+    fn watermark_step(&self, form: &Form) -> Option<Step> {
+        if !watermark_rows::on(form, WM) {
+            return None;
+        }
+        if watermark_rows::image_mode(form, WM) {
+            let (_, bmp) = self.wm_image.clone()?;
+            return Some(Step::Edit(EditOp::ImageWatermark(ImageWatermark {
+                mark: bmp,
+                scale: watermark_rows::scale(form, WM),
+                opacity: watermark_rows::opacity(form, WM),
+                pos: watermark_rows::position(form, WM),
+                margin: watermark_rows::margin(form, WM),
+            })));
+        }
+        let mask = self.wm_mask.clone()?;
+        Some(Step::Edit(EditOp::Watermark(TextWatermark {
+            w: mask.w,
+            h: mask.h,
+            coverage: mask.coverage,
+            color: watermark_rows::color(form, WM),
+            opacity: watermark_rows::opacity(form, WM),
+            pos: watermark_rows::position(form, WM),
+            margin: watermark_rows::margin(form, WM),
+        })))
+    }
+
+    /// 系统的图片对话框交回解码结果（见 [`super::Tool::image_loaded`]）。
+    pub(super) fn image_loaded(
+        &mut self,
+        form: &mut Form,
+        result: Result<(String, Bitmap), String>,
+    ) {
+        if !matches!(self.phase, Phase::Setup) {
+            return;
+        }
+        match result {
+            Ok((name, bmp)) => {
+                self.wm_image = Some((name, bmp));
+                self.wm_image_error = None;
+            }
+            Err(why) => {
+                self.wm_image = None;
+                self.wm_image_error = Some(why);
+            }
+        }
+        self.refresh(form);
     }
 
     /// 浏览输出文件夹时从哪里开始。
@@ -532,14 +667,15 @@ impl State {
 
     /// 表单里的选择拼成一批要做的事。
     fn job(&self, form: &Form) -> batch::Job {
-        let steps = if form.checked(SHRINK) {
-            vec![Step::Fit {
+        // 先缩小后水印：宽度百分比按输出图的实际尺寸算，水印跟着成品走
+        let mut steps = Vec::new();
+        if form.checked(SHRINK) {
+            steps.push(Step::Fit {
                 max: usize::try_from(form.number(LIMIT)).unwrap_or(1).max(1),
                 filter: Filter::Lanczos,
-            }]
-        } else {
-            Vec::new()
-        };
+            });
+        }
+        steps.extend(self.watermark_step(form));
         let target = match (form.selected(TARGET), &self.folder) {
             (1, Some(dir)) => Target::Dir(dir.clone()),
             _ => Target::Beside,
@@ -600,6 +736,7 @@ impl State {
             }
             Event::Cancel | Event::Button("cancel") => return Outcome::Close,
             Event::Button("browse") => return Outcome::PickFolder(self.browse_start()),
+            Event::Button("wm-browse") => return Outcome::PickImage(None),
             Event::Button("start") => return self.start(form),
             // 刚改成“指定文件夹”而还没选过：马上让用户去选（选完之前，开始按钮先灰着）
             Event::Changed(TARGET) if form.selected(TARGET) == 1 && self.folder.is_none() => {
