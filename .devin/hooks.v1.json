@@ -1,0 +1,14 @@
+{
+  "Stop": [
+    {
+      "matcher": "",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "python .devin/scripts/auto_continue.py --hook",
+          "timeout": 25
+        }
+      ]
+    }
+  ]
+}
