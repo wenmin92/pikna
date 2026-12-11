@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Devin Automation 的 Preflight 脚本：把带 devin-ready 的 issue 变成串行队列项。"""
 
+import html
 import json
 import os
 import re
@@ -39,7 +40,19 @@ def write_json_file(env_name, value):
         json.dump(value, file, ensure_ascii=False)
 
 
-def fetch_ready_issues():
+def github_api_headers():
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "pikna-devin-automation-preflight",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+    token = os.environ.get("PIKNA_GITHUB_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return headers
+
+
+def fetch_ready_issues_api():
     query = urllib.parse.urlencode(
         {
             "state": "open",
@@ -49,14 +62,82 @@ def fetch_ready_issues():
     )
     request = urllib.request.Request(
         f"https://api.github.com/repos/{REPO}/issues?{query}",
-        headers={
-            "Accept": "application/vnd.github+json",
-            "User-Agent": "pikna-devin-automation-preflight",
-            "X-GitHub-Api-Version": "2022-11-28",
-        },
+        headers=github_api_headers(),
     )
     with urllib.request.urlopen(request, timeout=20) as response:
         return json.load(response)
+
+
+def html_issue_to_api_shape(issue):
+    number = issue.get("number")
+    if not isinstance(number, int):
+        return None
+    labels = []
+    for label in issue.get("labels") or []:
+        if isinstance(label, dict) and label.get("name"):
+            labels.append({"name": label["name"]})
+    return {
+        "number": number,
+        "title": issue.get("title") or "",
+        "html_url": issue.get("permalink") or f"https://github.com/{REPO}/issues/{number}",
+        "author": issue.get("author") or {},
+        "labels": labels,
+        "milestone": None,
+    }
+
+
+def fetch_ready_issues_html():
+    collected = []
+    page = 1
+    total_pages = 1
+    while page <= min(total_pages, 4):
+        query = urllib.parse.urlencode(
+            {
+                "q": f"is:issue is:open label:{READY_LABEL}",
+                "page": page,
+            }
+        )
+        request = urllib.request.Request(
+            f"https://github.com/{REPO}/issues?{query}",
+            headers={
+                "Accept": "text/html",
+                "User-Agent": "pikna-devin-automation-preflight",
+            },
+        )
+        with urllib.request.urlopen(request, timeout=20) as response:
+            document = response.read().decode("utf-8", "replace")
+        match = re.search(
+            r'<script[^>]*data-target="react-app\.embeddedData"[^>]*>(.*?)</script>',
+            document,
+            re.DOTALL,
+        )
+        if not match:
+            raise RuntimeError("GitHub HTML 队列页里没有嵌入的 issue 数据")
+        data = json.loads(html.unescape(match.group(1)).strip())
+        route = (data.get("payload") or {}).get("issuesIndexContentRoute") or {}
+        page_info = route.get("pageInfo") or {}
+        total_pages = int(page_info.get("totalPages") or 1)
+        for result in route.get("results") or []:
+            issue = (result or {}).get("issue") or {}
+            if issue.get("state") != "REPO_ISSUE_STATE_OPEN":
+                continue
+            if issue.get("repoNameWithOwner") not in (None, "", REPO):
+                continue
+            shaped = html_issue_to_api_shape(issue)
+            if shaped:
+                collected.append(shaped)
+        page += 1
+    return collected
+
+
+def fetch_ready_issues():
+    try:
+        return fetch_ready_issues_api()
+    except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, json.JSONDecodeError) as api_error:
+        try:
+            return fetch_ready_issues_html()
+        except Exception:
+            raise api_error
 
 
 def label_names(issue):
