@@ -130,14 +130,18 @@ def fetch_ready_issues_html():
     return collected
 
 
-def fetch_ready_issues():
+def fetch_ready_issues_with_source():
     try:
-        return fetch_ready_issues_api()
+        return fetch_ready_issues_api(), "api"
     except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, json.JSONDecodeError) as api_error:
         try:
-            return fetch_ready_issues_html()
+            return fetch_ready_issues_html(), "html-fallback"
         except Exception:
             raise api_error
+
+
+def fetch_ready_issues():
+    return fetch_ready_issues_with_source()[0]
 
 
 def label_names(issue):
@@ -193,10 +197,35 @@ def entry_item_key(entry):
 
 
 def issue_number_from_item_key(key):
-    match = re.fullmatch(re.escape(ITEM_ID_PREFIX) + r"(\d+)", key)
+    match = re.fullmatch(re.escape(ITEM_ID_PREFIX) + r"(\d+)(?:-g\d+)?", key)
     if not match:
         return None
     return int(match.group(1))
+
+
+def update_queue_generations(state, issues):
+    queue = state.setdefault("queue", {})
+    ready_numbers = {
+        issue.get("number")
+        for issue in issues
+        if isinstance(issue, dict) and isinstance(issue.get("number"), int)
+    }
+    ready_keys = {str(number) for number in ready_numbers}
+    for key, entry in queue.items():
+        if isinstance(entry, dict) and str(key) not in ready_keys:
+            entry["ready_present"] = False
+    generations = {}
+    for number in ready_numbers:
+        key = str(number)
+        entry = queue.setdefault(key, {})
+        if not isinstance(entry, dict):
+            entry = {}
+            queue[key] = entry
+        if not entry.get("ready_present"):
+            entry["generation"] = int(entry.get("generation", 0)) + 1
+            entry["ready_present"] = True
+        generations[number] = int(entry.get("generation", 1))
+    return generations
 
 
 def update_attempts_from_last_run(state, last_run):
@@ -213,7 +242,7 @@ def update_attempts_from_last_run(state, last_run):
 
         status = str(entry.get("status") or "").lower()
         issue_key = str(issue_number)
-        if status in {"running", "pending", "queued", "dispatched", "succeeded"}:
+        if status in {"running", "pending", "queued", "dispatched"}:
             active_issue_numbers.add(issue_number)
             continue
         if status not in {"failed", "error", "errored", "cancelled", "canceled"}:
@@ -259,14 +288,14 @@ def eligible_issues(issues, active_issue_numbers, attempts, failed_issue_numbers
     return sorted(eligible, key=milestone_sort_key)
 
 
-def make_item(issue):
+def make_item(issue, generation):
     number = issue["number"]
     title = str(issue.get("title") or "").strip()
     if len(title) > 120:
         title = title[:117] + "..."
     milestone = issue.get("milestone") or {}
     return {
-        "id": f"{ITEM_ID_PREFIX}{number}",
+        "id": f"{ITEM_ID_PREFIX}{number}-g{generation}",
         "title": f"#{number} {title}",
         "issue_number": number,
         "url": issue.get("html_url") or f"https://github.com/{REPO}/issues/{number}",
@@ -284,7 +313,7 @@ def main():
     attempts = state.setdefault("attempts", {})
 
     try:
-        issues = fetch_ready_issues()
+        issues, queue_source = fetch_ready_issues_with_source()
     except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, json.JSONDecodeError) as error:
         write_json_file(
             "OUTPUT_FILE",
@@ -293,9 +322,10 @@ def main():
         write_json_file("STATE_FILE", state)
         return 0
 
+    generations = update_queue_generations(state, issues)
     ready = eligible_issues(issues, active_issue_numbers, attempts, failed_issue_numbers)
-    items = [make_item(issue) for issue in ready[:MAX_ITEMS_PER_RUN]]
-    reason = f"找到 {len(ready)} 个可自动处理的 issue，本轮发射 {len(items)} 个"
+    items = [make_item(issue, generations.get(issue["number"], 1)) for issue in ready[:MAX_ITEMS_PER_RUN]]
+    reason = f"找到 {len(ready)} 个可自动处理的 issue，本轮发射 {len(items)} 个（{queue_source}）"
     write_json_file("OUTPUT_FILE", {"items": items, "reason": reason})
     write_json_file("STATE_FILE", state)
     return 0

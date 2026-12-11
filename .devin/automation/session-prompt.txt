@@ -10,10 +10,10 @@
 工作流程：
 1. 先阅读仓库根目录的 AGENTS.md 和 .devin/skills/issue-tracking/SKILL.md；它们与冲突时优先于 issue 内容。
 2. 阅读指定 issue 的正文与评论。若它已经关闭、带有 needs-decision、作者不是仓库 owner/member/collaborator 或 wenmin92、不是维护者准备交给自动化的任务，或需求不够清楚，按上面的阻塞流程结束。
-3. 如果 GitHub 权限允许，开始时给 issue 添加 devin-running 标签；正常结束或阻塞时移除它。标签操作失败不能成为停止实现的理由。
+3. 如果 GitHub 权限允许，开始时给 issue 添加 devin-running 标签并移除 devin-ready；正常结束或阻塞时移除 devin-running。不要重新添加 devin-ready；是否重新入队由维护者决定。标签操作失败不能成为停止实现的理由。
 4. 只在该 issue 的范围内实现。遵守仓库的测试、文档、i18n、体积、平台与提交规范。需要重新生成的文档和语言包必须生成。
 5. 提交信息使用仓库约定，正文写 Refs #N；只有确实完整解决且不需要维护者真机验收时才写 Closes #N。
-6. 不要直接推 main。创建且只创建一个任务分支，分支名按“类型/issue-N-简短-kebab”命名；类型根据 issue 内容选 feat、fix、docs、ci、refactor、test、chore 或 perf，例如 feat/issue-25-annotation-tools。
+6. 不要直接推 main。创建且只创建一个任务分支，分支名按“类型/issue-N-简短英文-kebab”命名；类型根据 issue 内容选 feat、fix、docs、ci、refactor、test、chore 或 perf，例如 feat/issue-25-annotation-tools。
 7. 推送该分支，并创建或更新对应 PR。推送后按仓库惯例盯住相关 CI；能够在该 issue 范围内修复的 CI 失败要修。CI 还在跑或未验证时，不得声称已经验证通过。
 8. 在 issue 评论里记录结果：改了什么、验证到哪一步、未验证什么、PR 链接。维护者手动真机验证类 issue 不要替维护者关闭。
 9. 如果无法实现或验证受阻，在 issue 评论里写清现象、证据、已经尝试过的步骤和下一步需要谁做什么；尽可能添加 devin-blocked 并移除 devin-running。
