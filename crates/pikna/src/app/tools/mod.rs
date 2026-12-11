@@ -570,13 +570,22 @@ impl Tool {
         }
     }
 
-    /// 水印面板要的图片在后台解码好了（或失败了）：名字与预乘位图的第一帧，或失败原因。
+    /// 水印面板要的图片在后台解码好了（或失败了）：路径、名字与预乘位图的第一帧，或失败原因。
     /// 面板已经关了、或不是水印面板在等，结果直接丢掉。
-    pub(super) fn image_loaded(&mut self, result: Result<(String, Bitmap), String>) {
+    pub(super) fn image_loaded(&mut self, result: Result<(PathBuf, String, Bitmap), String>) {
         match &mut self.state {
             State::Watermark(s) => s.image_loaded(&mut self.form, result),
             State::Convert(s) => s.image_loaded(&mut self.form, result),
             _ => {}
+        }
+    }
+
+    /// 面板开出来的时候要不要载回上次那张图片水印（批量转换的水印记忆；别的工具没有）。
+    /// 宿主在面板装好后据此启动后台解码，结果走 [`Tool::image_loaded`] 回来。
+    pub(super) fn watermark_reload(&self) -> Option<PathBuf> {
+        match &self.state {
+            State::Convert(s) => s.watermark_reload(),
+            _ => None,
         }
     }
 

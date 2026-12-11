@@ -896,6 +896,7 @@ fn starting_hands_back_the_choices_to_remember() {
             keep_metadata: false,
             to_folder: false,
             folder: None,
+            watermark: WatermarkPrefs::default(),
         }
     );
 }
@@ -1570,9 +1571,10 @@ fn watermark_step_follows_the_fit_step() {
     }
 }
 
-/// 一张 4×4 不透明红图当图片水印。
-fn red_mark() -> (String, Bitmap) {
+/// 一张 4×4 不透明红图当图片水印（路径、给人看的名字、位图）。
+fn red_mark() -> (PathBuf, String, Bitmap) {
     (
+        photos().join("mark.png"),
         "mark.png".to_string(),
         Bitmap::from_argb(4, 4, vec![0xFFFF_0000; 16], true),
     )
@@ -1616,4 +1618,154 @@ fn browse_button_asks_for_an_image() {
         click(&mut tool, "wm-browse"),
         Outcome::PickImage(_)
     ));
+}
+
+// ---- 水印参数记忆 -------------------------------------------------------------
+
+use crate::config::WatermarkPrefs;
+
+/// 一套什么都动过的文字水印参数。
+fn text_wm_prefs() -> WatermarkPrefs {
+    WatermarkPrefs {
+        on: true,
+        image_mode: false,
+        text: "样张 勿外传".to_string(),
+        font_size: 48,
+        color: 2,
+        opacity: 55,
+        position: 0,
+        margin: 24,
+        scale_percent: 0,
+        image_path: None,
+    }
+}
+
+fn panel_with_prefs(prefs: &ConvertPrefs) -> Tool {
+    open(sources(&["a.png"]), false, prefs)
+}
+
+fn prefs_with_wm(wm: WatermarkPrefs) -> ConvertPrefs {
+    ConvertPrefs {
+        watermark: wm,
+        ..ConvertPrefs::default()
+    }
+}
+
+#[test]
+fn watermark_prefs_restore_the_fields_when_reopened() {
+    let tool = panel_with_prefs(&prefs_with_wm(text_wm_prefs()));
+    assert!(tool.form.checked(WM), "「加水印」应当勾着");
+    assert!(!tool.form.is_hidden(WM + 2), "勾着时文字框该露出来");
+    assert_eq!(tool.form.input(WM + 2), "样张 勿外传");
+    assert_eq!(tool.form.number(WM + 3), 48, "字号");
+    assert_eq!(tool.form.selected(WM + 4), 2, "颜色");
+    assert_eq!(tool.form.number(WM + 8), 55, "不透明度");
+    assert_eq!(tool.form.selected(WM + 9), 0, "位置");
+    assert_eq!(tool.form.number(WM + 10), 24, "边距");
+}
+
+#[test]
+fn restored_text_watermark_can_start_right_away() {
+    if !crate::ui::text::Text::new_gray().available() {
+        return;
+    }
+    let mut tool = panel_with_prefs(&prefs_with_wm(text_wm_prefs()));
+    // 不换格式不缩小：恢复出来的水印本身就够「有东西要改」
+    let outcome = click(&mut tool, "start");
+    let (_, job, _, prefs) = started_with_prefs(outcome);
+    assert!(
+        job.request
+            .steps
+            .iter()
+            .any(|s| matches!(s, Step::Edit(EditOp::Watermark(_)))),
+        "第一步就该是文字水印"
+    );
+    assert_eq!(prefs.watermark.text, "样张 勿外传", "快照记下原文");
+    assert_eq!(prefs.watermark.opacity, 55);
+}
+
+#[test]
+fn watermark_off_by_default_remembers_nothing() {
+    let mut tool = panel(&["a.png"]);
+    choose_format(&mut tool, "png");
+    let (_, _, _, prefs) = started_with_prefs(click(&mut tool, "start"));
+    assert!(!prefs.watermark.on, "没勾过就是关着");
+    assert!(prefs.watermark.text.is_empty());
+}
+
+#[test]
+fn image_mode_prefs_report_the_path_for_a_reload() {
+    let path = photos().join("mark.png");
+    let mut wm = text_wm_prefs();
+    wm.image_mode = true;
+    wm.scale_percent = 25;
+    wm.image_path = Some(path.clone());
+    let tool = panel_with_prefs(&prefs_with_wm(wm));
+    // 图片模式：行显隐换过来，比例恢复成 25%
+    assert!(tool.form.is_hidden(WM + 2), "文字框藏起");
+    assert!(!tool.form.is_hidden(WM + 5), "选择图片露出");
+    assert_eq!(tool.form.selected(WM + 6), 1, "按宽度百分比");
+    assert_eq!(tool.form.number(WM + 7), 25, "比例");
+    // 面板自报要重载这张图，状态行说正在载入而不是「去挑一张」
+    assert_eq!(tool.watermark_reload().as_deref(), Some(path.as_path()));
+    assert!(
+        text_of(&tool, WM + 11).contains("载入"),
+        "状态行该说正在载入，实际：{}",
+        text_of(&tool, WM + 11)
+    );
+}
+
+#[test]
+fn no_reload_when_off_or_in_text_mode() {
+    let mut wm = text_wm_prefs();
+    wm.image_path = Some(photos().join("mark.png"));
+    // 文字模式：就算记过路径也不载（路径只是上次图片模式留下的）
+    let tool = panel_with_prefs(&prefs_with_wm(wm.clone()));
+    assert_eq!(tool.watermark_reload(), None);
+    // 没勾水印：不载
+    wm.on = false;
+    wm.image_mode = true;
+    let tool = panel_with_prefs(&prefs_with_wm(wm));
+    assert_eq!(tool.watermark_reload(), None);
+}
+
+#[test]
+fn a_reloaded_image_lands_in_the_next_prefs_snapshot() {
+    let path = photos().join("mark.png");
+    let mut wm = text_wm_prefs();
+    wm.image_mode = true;
+    wm.image_path = Some(path.clone());
+    let mut tool = panel_with_prefs(&prefs_with_wm(wm));
+    choose_format(&mut tool, "png");
+    // 后台解码回来了：路径、名字、位图
+    let bmp = Bitmap::from_argb(4, 4, vec![0xFFFF_0000; 16], true);
+    tool.image_loaded(Ok((path.clone(), "mark.png".to_string(), bmp)));
+    assert!(text_of(&tool, WM + 11).contains("mark.png"));
+    let (_, _, _, prefs) = started_with_prefs(click(&mut tool, "start"));
+    assert_eq!(prefs.watermark.image_path.as_deref(), Some(path.as_path()));
+    assert!(prefs.watermark.image_mode);
+}
+
+#[test]
+fn browse_button_starts_next_to_the_loaded_image() {
+    let mut tool = panel(&["a.png"]);
+    tick_watermark(&mut tool);
+    choose(&mut tool, WM + 1, 1);
+    // 没挑过时没有起始目录（回退到当前图的位置，由上一层定）
+    assert!(matches!(
+        click(&mut tool, "wm-browse"),
+        Outcome::PickImage(None)
+    ));
+    // 挑过以后：从那张图所在的文件夹开始
+    let path = photos().join("水印").join("mark.png");
+    let bmp = Bitmap::from_argb(4, 4, vec![0xFFFF_0000; 16], true);
+    tool.image_loaded(Ok((path.clone(), "mark.png".to_string(), bmp)));
+    match click(&mut tool, "wm-browse") {
+        Outcome::PickImage(start) => assert_eq!(
+            start.as_deref(),
+            Some(photos().join("水印").as_path()),
+            "从上次那张图的文件夹开始"
+        ),
+        _ => panic!("应当去挑图片"),
+    }
 }

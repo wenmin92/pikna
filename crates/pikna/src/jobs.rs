@@ -58,7 +58,7 @@ pub enum Finished {
     /// `ticket` 是这一次解码的编号：又挑了一张、面板已经关了时，迟到的结果编号对不上，直接丢掉。
     WatermarkImage {
         ticket: u64,
-        result: Result<(String, pikna_raster::Bitmap), String>,
+        result: Result<(std::path::PathBuf, String, pikna_raster::Bitmap), String>,
     },
     /// 读剪贴板的结果：里面能打开的东西（`None` 是什么也没有），或失败的原因。`ticket` 是这一次读的编号：
     /// 读得太久被丢下重来的那一次，迟到的结果编号对不上，直接丢掉。

@@ -602,6 +602,7 @@ run 是外部工具必不可少的一项；不要这个工具了，用 unset too
 有未保存的修改	Unsaved changes
 这张图已经被编辑，还没有保存。\n\nS 或回车：另存为…\nD：放弃修改\nEsc：取消	This image has been edited and not saved yet.\n\nS or Enter: Save as…\nD: Discard the changes\nEsc: Cancel
 正在载入	Loading
+正在载入…	Loading…
 把图片拖进窗口，或按 O 打开。\n指针移到窗口顶边呼出工具栏，右键打开菜单。\n{key} 看全部操作，Esc 退出	Drag a picture into the window, or press O to open one.\nMove the pointer to the top edge of the window for the toolbar, or right-click for the menu.\n{key} shows all commands, Esc quits
 把图片拖进窗口，或按 O 打开。\n指针移到窗口顶边呼出工具栏，右键打开菜单。\nEsc 退出	Drag a picture into the window, or press O to open one.\nMove the pointer to the top edge of the window for the toolbar, or right-click for the menu.\nEsc quits
 把图片、文件夹或压缩包拖进窗口，或者	Drag an image, folder or archive into the window, or

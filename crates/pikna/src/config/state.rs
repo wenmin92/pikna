@@ -129,6 +129,113 @@ impl JpegPrefs {
     }
 }
 
+/// 「加水印」一节上次用的参数（批量转换面板）。
+///
+/// 颜色与位置记下标而不记值：面板只从那两张固定表里挑，读回来时下标越界在使用处
+/// 被夹回表尾（见 `watermark_rows`），表的内容变了也不会读出离谱的东西。
+/// 图片水印记的是路径不是位图：状态文件装不下图，下次打开面板时重新解码，
+/// 文件没了面板里照常报原因，不挡别的操作。
+#[derive(Clone, Debug, PartialEq)]
+pub struct WatermarkPrefs {
+    /// 「加水印」勾着。
+    pub on: bool,
+    /// 图片模式（`false` 是文字模式）。
+    pub image_mode: bool,
+    /// 要写到每张图上的文字。
+    pub text: String,
+    pub font_size: u32,
+    /// 颜色在面板那张固定表里的下标。
+    pub color: usize,
+    /// 不透明度，1..=100。
+    pub opacity: u8,
+    /// 九宫格位置在面板那张固定表里的下标。
+    pub position: usize,
+    pub margin: i32,
+    /// 图片缩放：0 是原始尺寸，否则按宽度百分比（1..=400）。
+    pub scale_percent: u32,
+    /// 图片水印的路径（文字模式也留着：切回去时还在）；没挑过是 `None`。
+    pub image_path: Option<PathBuf>,
+}
+
+impl Default for WatermarkPrefs {
+    /// 与面板字段的出厂摆法一致（见 `watermark_rows::fields`）：文字模式、白色、右下。
+    fn default() -> Self {
+        Self {
+            on: false,
+            image_mode: false,
+            text: String::new(),
+            font_size: 32,
+            color: 4,
+            opacity: 40,
+            position: 8,
+            margin: 16,
+            scale_percent: 20,
+            image_path: None,
+        }
+    }
+}
+
+impl WatermarkPrefs {
+    /// 宽进严出：缺的、类型不对的、越界的逐项回默认或夹住。
+    fn read(&mut self, table: &toml::Table) {
+        if let Some(Value::Bool(b)) = get(table, "wm_on") {
+            self.on = b;
+        }
+        if let Some(Value::Bool(b)) = get(table, "wm_image_mode") {
+            self.image_mode = b;
+        }
+        if let Some(Value::Str(s)) = get(table, "wm_text") {
+            self.text = s;
+        }
+        if let Some(Value::Int(n)) = get(table, "wm_font_size") {
+            self.font_size = n.clamp(4, 256) as u32;
+        }
+        if let Some(Value::Int(n)) = get(table, "wm_color") {
+            self.color = n.max(0) as usize;
+        }
+        if let Some(Value::Int(n)) = get(table, "wm_opacity") {
+            self.opacity = n.clamp(1, 100) as u8;
+        }
+        if let Some(Value::Int(n)) = get(table, "wm_position") {
+            self.position = n.max(0) as usize;
+        }
+        if let Some(Value::Int(n)) = get(table, "wm_margin") {
+            self.margin = n.clamp(0, 4096) as i32;
+        }
+        if let Some(Value::Int(n)) = get(table, "wm_scale_percent") {
+            self.scale_percent = n.clamp(0, 400) as u32;
+        }
+        if let Some(Value::Str(p)) = get(table, "wm_image_path") {
+            self.image_path = Some(PathBuf::from(p)).filter(|p| !p.as_os_str().is_empty());
+        }
+    }
+
+    fn write(&self, out: &mut String) {
+        put(out, "wm_on", Value::Bool(self.on));
+        put(out, "wm_image_mode", Value::Bool(self.image_mode));
+        if !self.text.is_empty() {
+            put(out, "wm_text", Value::Str(self.text.clone()));
+        }
+        put(out, "wm_font_size", Value::Int(i64::from(self.font_size)));
+        put(out, "wm_color", Value::Int(self.color as i64));
+        put(out, "wm_opacity", Value::Int(i64::from(self.opacity)));
+        put(out, "wm_position", Value::Int(self.position as i64));
+        put(out, "wm_margin", Value::Int(i64::from(self.margin)));
+        put(
+            out,
+            "wm_scale_percent",
+            Value::Int(i64::from(self.scale_percent)),
+        );
+        if let Some(path) = &self.image_path {
+            put(
+                out,
+                "wm_image_path",
+                Value::Str(path.to_string_lossy().into_owned()),
+            );
+        }
+    }
+}
+
 /// 转换面板上次用的选项。
 ///
 /// 重名时怎么办（改名、覆盖、跳过）故意不记：下一次不小心带着“覆盖”去转，是会丢文件的。
@@ -148,6 +255,8 @@ pub struct ConvertPrefs {
     /// 输出到指定文件夹（`folder`），而不是各图像旁边。
     pub to_folder: bool,
     pub folder: Option<PathBuf>,
+    /// 「加水印」一节的参数。
+    pub watermark: WatermarkPrefs,
 }
 
 impl Default for ConvertPrefs {
@@ -163,6 +272,7 @@ impl Default for ConvertPrefs {
             keep_metadata: true,
             to_folder: false,
             folder: None,
+            watermark: WatermarkPrefs::default(),
         }
     }
 }
@@ -350,6 +460,7 @@ impl State {
             if let Some(Value::Str(p)) = get(t, "folder") {
                 c.folder = Some(PathBuf::from(p)).filter(|p| !p.as_os_str().is_empty());
             }
+            c.watermark.read(t);
         }
         if let Some(t) = doc.table("export") {
             let e = &mut state.export;
@@ -421,6 +532,7 @@ impl State {
                 Value::Str(folder.to_string_lossy().into_owned()),
             );
         }
+        c.watermark.write(&mut out);
         out.push_str("\n[export]\n");
         let e = &self.export;
         put(&mut out, "quality", Value::Int(i64::from(e.quality)));
@@ -484,6 +596,18 @@ mod tests {
                 keep_metadata: false,
                 to_folder: true,
                 folder: Some(PathBuf::from(r"D:\输出 目录\小图")),
+                watermark: WatermarkPrefs {
+                    on: true,
+                    image_mode: true,
+                    text: "样张".to_string(),
+                    font_size: 48,
+                    color: 2,
+                    opacity: 55,
+                    position: 0,
+                    margin: 24,
+                    scale_percent: 25,
+                    image_path: Some(PathBuf::from(r"D:\素材\印 章.png")),
+                },
             },
             export: ExportPrefs {
                 quality: 64,
@@ -676,6 +800,38 @@ mod tests {
         assert_eq!(state.convert.jpeg.sampling, Sampling::Auto);
         assert_eq!(state.convert.jpeg.max_kb, JpegPrefs::MAX_KB);
         assert!(state.convert.jpeg.progressive, "好的那一项照常采用");
+    }
+
+    #[test]
+    fn bad_watermark_options_fall_back_one_by_one() {
+        // 类型不对的、离谱的一律回默认；好的照常采用
+        let state = State::parse(
+            "[convert]\nwm_on = \"yes\"\nwm_image_mode = true\nwm_text = 7\nwm_font_size = 99999\n\
+             wm_color = -3\nwm_opacity = 0\nwm_position = 2\nwm_margin = -8\nwm_scale_percent = 30\n\
+             wm_image_path = \"\"\n",
+        );
+        let wm = &state.convert.watermark;
+        assert!(!wm.on, "类型不对回默认");
+        assert!(wm.image_mode, "好的照常采用");
+        assert!(wm.text.is_empty());
+        assert_eq!(wm.font_size, 256, "字号封顶");
+        assert_eq!(wm.color, 0, "负数回零");
+        assert_eq!(wm.opacity, 1, "不透明度夹回下界");
+        assert_eq!(wm.position, 2);
+        assert_eq!(wm.margin, 0, "边距负数回零");
+        assert_eq!(wm.scale_percent, 30);
+        assert_eq!(wm.image_path, None, "空路径等于没记");
+    }
+
+    #[test]
+    fn the_scale_percent_of_zero_means_the_original_size() {
+        let state = State::parse("[convert]\nwm_scale_percent = 500\nwm_margin = 5000\n");
+        assert_eq!(state.convert.watermark.scale_percent, 400, "比例封顶");
+        assert_eq!(state.convert.watermark.margin, 4096, "边距封顶");
+        // 没写过的状态文件：全是默认，水印关着
+        let old = State::parse("[convert]\nquality = 60\n");
+        assert_eq!(old.convert.watermark, WatermarkPrefs::default());
+        assert!(!old.convert.watermark.on);
     }
 
     #[test]

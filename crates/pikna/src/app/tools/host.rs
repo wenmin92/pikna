@@ -132,6 +132,11 @@ impl App {
         self.close_help();
         self.pick_off();
         self.tool = Some(tool);
+        // 面板装好了再问它要不要载回上次的水印图片（批量转换的记忆）：后台解码，
+        // 结果走通常的 image_loaded 回来；面板先装着，状态行说正在载入
+        if let Some(path) = self.tool.as_ref().and_then(Tool::watermark_reload) {
+            self.load_watermark_image(path);
+        }
         // 动画停在当前这一帧：滤镜、裁剪与另存为都是对着一帧在调，关了面板再接着播；
         // 只看一个通道的也回到彩色：面板调的、识别的都是图本身，画面得是它的样子
         // （转换、改名与文件列表、命令面板不管动画，也不碍着看通道）
@@ -600,7 +605,7 @@ impl App {
     pub(in super::super) fn load_watermark_image(&mut self, path: PathBuf) {
         self.watermark_image_ticket += 1;
         let ticket = self.watermark_image_ticket;
-        let src = Source::file(path);
+        let src = Source::file(path.clone());
         let name = src.label();
         let job = {
             let name = name.clone();
@@ -611,7 +616,7 @@ impl App {
                     let frame = pic.frames.first().map(|f| f.pyr.base().clone());
                     frame.ok_or_else(|| tr("这张图一帧也没有").to_string())
                 })
-                .map(|bmp| (name, bmp));
+                .map(|bmp| (path, name, bmp));
                 Finished::WatermarkImage { ticket, result }
             }
         };
@@ -625,7 +630,7 @@ impl App {
     pub(in super::super) fn on_watermark_image(
         &mut self,
         ticket: u64,
-        result: Result<(String, Bitmap), String>,
+        result: Result<(PathBuf, String, Bitmap), String>,
     ) {
         if ticket != self.watermark_image_ticket {
             return;

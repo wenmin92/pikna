@@ -172,7 +172,11 @@ fn the_browse_button_asks_the_app_to_pick_an_image() {
 #[test]
 fn a_loaded_image_enables_applying_an_image_watermark_edit() {
     let mut tool = image_tool();
-    tool.image_loaded(Ok(("logo.png".to_string(), sample_image())));
+    tool.image_loaded(Ok((
+        std::path::PathBuf::from("logo.png"),
+        "logo.png".to_string(),
+        sample_image(),
+    )));
     assert_eq!(tool.form.button_enabled("ok"), Some(true));
     tool.form.set_number(PERCENT, 25);
     tool.form.set_number(OPACITY, 60);
@@ -194,7 +198,11 @@ fn a_loaded_image_enables_applying_an_image_watermark_edit() {
 #[test]
 fn original_size_images_are_not_scaled() {
     let mut tool = image_tool();
-    tool.image_loaded(Ok(("logo.png".to_string(), sample_image())));
+    tool.image_loaded(Ok((
+        std::path::PathBuf::from("logo.png"),
+        "logo.png".to_string(),
+        sample_image(),
+    )));
     tool.form.set_selected(SCALE, 0);
     tool.on_event(Event::Changed(SCALE));
     match apply(&mut tool) {
@@ -216,9 +224,17 @@ fn a_failed_decode_disables_apply_and_says_why() {
 #[test]
 fn picking_another_image_replaces_the_previous_one() {
     let mut tool = image_tool();
-    tool.image_loaded(Ok(("a.png".to_string(), sample_image())));
+    tool.image_loaded(Ok((
+        std::path::PathBuf::from("a.png"),
+        "a.png".to_string(),
+        sample_image(),
+    )));
     let bigger = Bitmap::from_argb(8, 8, vec![0xFF00_FF00; 64], true);
-    tool.image_loaded(Ok(("b.png".to_string(), bigger)));
+    tool.image_loaded(Ok((
+        std::path::PathBuf::from("b.png"),
+        "b.png".to_string(),
+        bigger,
+    )));
     match apply(&mut tool) {
         Outcome::Apply(EditOp::ImageWatermark(mark)) => {
             assert_eq!((mark.mark.w, mark.mark.h), (8, 8))

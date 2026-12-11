@@ -7,6 +7,7 @@
 use pikna_raster::WatermarkScale;
 
 use super::watermark::{COLORS, POSITIONS};
+use crate::config::WatermarkPrefs;
 use crate::i18n::tr;
 use crate::ui::form::{Button, Field, Form, Role};
 
@@ -29,28 +30,39 @@ const MARGIN: usize = 10;
 /// 图片模式的状态行：挑好的图片（名字与尺寸）或为什么不行。
 const NOTE: usize = 11;
 
-/// 十二个字段，按表单里的先后顺序；水印默认关着、文字模式、九宫格右下。
-pub(super) fn fields() -> [Field; ROWS] {
+/// 十二个字段，按表单里的先后顺序，初始值是 `prefs`（上次用的；头一回是默认）；
+/// 下标越界（表的内容变了）夹回表尾。`scale_percent` 为 0 是原始尺寸，那时比例框摆个默认值充数。
+pub(super) fn fields(prefs: &WatermarkPrefs) -> [Field; ROWS] {
     let types = [tr("文字"), tr("图片")];
     let scales = [tr("原始尺寸"), tr("按宽度百分比")];
     let color_labels: Vec<&str> = COLORS.iter().map(|(name, _)| name.tr()).collect();
     let position_labels: Vec<&str> = POSITIONS.iter().map(|(name, _)| name.tr()).collect();
+    let scale_mode = usize::from(prefs.scale_percent != 0);
+    let percent = if prefs.scale_percent == 0 {
+        20
+    } else {
+        prefs.scale_percent
+    };
     [
-        Field::check(tr("加水印"), false),
-        Field::choice(tr("类型"), &types, 0),
-        Field::input(tr("文字"), "", 200).with_hint(tr("要写到每张图上的文字")),
-        Field::number(tr("字号"), 4, 256, 32, "px"),
-        Field::choice(tr("颜色"), &color_labels, 4),
+        Field::check(tr("加水印"), prefs.on),
+        Field::choice(tr("类型"), &types, usize::from(prefs.image_mode)),
+        Field::input(tr("文字"), &prefs.text, 200).with_hint(tr("要写到每张图上的文字")),
+        Field::number(tr("字号"), 4, 256, i64::from(prefs.font_size), "px"),
+        Field::choice(tr("颜色"), &color_labels, prefs.color.min(COLORS.len() - 1)),
         Field::buttons(vec![Button::new(
             "wm-browse",
             tr("选择图片…"),
             Role::Normal,
         )]),
-        Field::choice(tr("缩放"), &scales, 1),
-        Field::number(tr("比例"), 1, 400, 20, "%"),
-        Field::number(tr("不透明度"), 1, 100, 40, "%"),
-        Field::choice(tr("位置"), &position_labels, 8),
-        Field::number(tr("边距"), 0, 4096, 16, "px"),
+        Field::choice(tr("缩放"), &scales, scale_mode),
+        Field::number(tr("比例"), 1, 400, i64::from(percent), "%"),
+        Field::number(tr("不透明度"), 1, 100, i64::from(prefs.opacity), "%"),
+        Field::choice(
+            tr("位置"),
+            &position_labels,
+            prefs.position.min(POSITIONS.len() - 1),
+        ),
+        Field::number(tr("边距"), 0, 4096, i64::from(prefs.margin), "px"),
         Field::text(""),
     ]
 }
@@ -75,6 +87,16 @@ pub(super) fn font_size(form: &Form, first: usize) -> u32 {
 
 pub(super) fn color(form: &Form, first: usize) -> u32 {
     COLORS[form.selected(first + COLOR).min(COLORS.len() - 1)].1
+}
+
+/// 颜色的下标（记住参数用；语义值用 [`color`]）。
+pub(super) fn color_index(form: &Form, first: usize) -> usize {
+    form.selected(first + COLOR)
+}
+
+/// 九宫格位置的下标（记住参数用；语义值用 [`position`]）。
+pub(super) fn position_index(form: &Form, first: usize) -> usize {
+    form.selected(first + POSITION)
 }
 
 pub(super) fn opacity(form: &Form, first: usize) -> u8 {

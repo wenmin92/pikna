@@ -9,14 +9,14 @@ use std::path::{Path, PathBuf, MAIN_SEPARATOR};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
-use pikna_raster::{Bitmap, Filter, ImageWatermark, TextWatermark};
+use pikna_raster::{Bitmap, Filter, ImageWatermark, TextWatermark, WatermarkScale};
 
 use super::explain::{self, Topic};
 use super::{color_rows, jpeg_rows, watermark_rows, webp_rows};
 use super::{Outcome, Tool};
 use crate::batch::{self, Conflict, Pages, Pool, Summary, Target};
 use crate::codec;
-use crate::config::{ConvertPrefs, JpegPrefs};
+use crate::config::{ConvertPrefs, JpegPrefs, WatermarkPrefs};
 use crate::convert::{Request, Step};
 use crate::edit::{EditOp, MAX_SIDE};
 use crate::encode::{Format, Options};
@@ -158,10 +158,13 @@ pub(super) struct State {
     wm_text: Box<Text>,
     /// 当前输入栅格化并裁掉全透明边后的蒙版；空文字或没有字体时是 `None`。
     wm_mask: Option<TextMask>,
-    /// 挑好并解码出来的图片水印：给人看的名字与预乘位图。
-    wm_image: Option<(String, Bitmap)>,
+    /// 挑好并解码出来的图片水印：路径（记住参数、下次浏览的起点都要它）、给人看的名字与预乘位图。
+    wm_image: Option<(PathBuf, String, Bitmap)>,
     /// 图片解码失败的原因（挑了但没能用）；没挑过时是 `None`。
     wm_image_error: Option<String>,
+    /// 打开面板时要载回的上次那张图片水印：宿主在面板装好后启动后台解码（见
+    /// [`Tool::watermark_reload`]），解码期间状态行说正在载入；结果回来（成或败）即清空。
+    wm_reload: Option<PathBuf>,
 }
 
 /// 打开面板，转换 `sources` 里的全部图像；各选项先摆成 `prefs`（上次用的）。
@@ -195,6 +198,12 @@ pub(super) fn open(sources: Vec<Source>, unsaved: bool, prefs: &ConvertPrefs) ->
         wm_mask: None,
         wm_image: None,
         wm_image_error: None,
+        // 勾着图片水印、上次记过路径：装好后由宿主载回；文字模式或没勾都不载
+        wm_reload: prefs
+            .watermark
+            .image_path
+            .clone()
+            .filter(|_| prefs.watermark.on && prefs.watermark.image_mode),
     };
     let mut form = Form::new(tr("批量转换"), state.setup_fields(prefs));
     form.reserve_lines(HELP, explain::lines());
@@ -391,7 +400,7 @@ impl State {
                 ),
             ]
             .into_iter()
-            .chain(watermark_rows::fields())
+            .chain(watermark_rows::fields(&prefs.watermark))
             .chain([Field::check(
                 tr("保留 EXIF、色彩配置与说明"),
                 prefs.keep_metadata,
@@ -561,12 +570,13 @@ impl State {
             return;
         }
         if watermark_rows::image_mode(form, WM) {
-            let note = match (&self.wm_image, &self.wm_image_error) {
-                (Some((name, bmp)), _) => {
+            let note = match (&self.wm_image, &self.wm_image_error, &self.wm_reload) {
+                (Some((_, name, bmp)), _, _) => {
                     tr_fmt!("{name}（{w}×{h}）", name = name, w = bmp.w, h = bmp.h)
                 }
-                (None, Some(why)) => why.clone(),
-                (None, None) => tr("用“选择图片…”挑一张图").to_string(),
+                (None, Some(why), _) => why.clone(),
+                (None, None, Some(_)) => tr("正在载入…").to_string(),
+                (None, None, None) => tr("用“选择图片…”挑一张图").to_string(),
             };
             watermark_rows::set_note(form, WM, &note);
             return;
@@ -600,7 +610,7 @@ impl State {
             return None;
         }
         if watermark_rows::image_mode(form, WM) {
-            let (_, bmp) = self.wm_image.clone()?;
+            let (_, _, bmp) = self.wm_image.clone()?;
             return Some(Step::Edit(EditOp::ImageWatermark(ImageWatermark {
                 mark: bmp,
                 scale: watermark_rows::scale(form, WM),
@@ -625,14 +635,16 @@ impl State {
     pub(super) fn image_loaded(
         &mut self,
         form: &mut Form,
-        result: Result<(String, Bitmap), String>,
+        result: Result<(PathBuf, String, Bitmap), String>,
     ) {
         if !matches!(self.phase, Phase::Setup) {
             return;
         }
+        // 不管是手动挑的还是打开面板时载回的，到达即不再算「正在载入」
+        self.wm_reload = None;
         match result {
-            Ok((name, bmp)) => {
-                self.wm_image = Some((name, bmp));
+            Ok((path, name, bmp)) => {
+                self.wm_image = Some((path, name, bmp));
                 self.wm_image_error = None;
             }
             Err(why) => {
@@ -641,6 +653,11 @@ impl State {
             }
         }
         self.refresh(form);
+    }
+
+    /// 打开面板时要不要载回上次那张图片水印：宿主在面板装好后据此启动后台解码。
+    pub(super) fn watermark_reload(&self) -> Option<PathBuf> {
+        self.wm_reload.clone()
     }
 
     /// 浏览输出文件夹时从哪里开始。
@@ -661,6 +678,22 @@ impl State {
             keep_metadata: form.checked(META),
             to_folder: form.selected(TARGET) == 1,
             folder: self.folder.clone(),
+            watermark: WatermarkPrefs {
+                on: watermark_rows::on(form, WM),
+                image_mode: watermark_rows::image_mode(form, WM),
+                text: watermark_rows::text(form, WM).to_string(),
+                font_size: watermark_rows::font_size(form, WM),
+                color: watermark_rows::color_index(form, WM),
+                opacity: watermark_rows::opacity(form, WM),
+                position: watermark_rows::position_index(form, WM),
+                margin: watermark_rows::margin(form, WM),
+                scale_percent: match watermark_rows::scale(form, WM) {
+                    WatermarkScale::Original => 0,
+                    WatermarkScale::WidthPercent(p) => p,
+                },
+                // 解码失败或还没挑都没有路径可记；文字模式下之前那张也留着，切回去还在
+                image_path: self.wm_image.as_ref().map(|(p, _, _)| p.clone()),
+            },
         }
     }
 
@@ -735,7 +768,14 @@ impl State {
             }
             Event::Cancel | Event::Button("cancel") => return Outcome::Close,
             Event::Button("browse") => return Outcome::PickFolder(self.browse_start()),
-            Event::Button("wm-browse") => return Outcome::PickImage(None),
+            Event::Button("wm-browse") => {
+                // 挑过就从那张图的文件夹开始；没挑过由上一层回退到当前图的位置
+                let start = self
+                    .wm_image
+                    .as_ref()
+                    .and_then(|(p, _, _)| p.parent().map(Path::to_path_buf));
+                return Outcome::PickImage(start);
+            }
             Event::Button("start") => return self.start(form),
             // 刚改成“指定文件夹”而还没选过：马上让用户去选（选完之前，开始按钮先灰着）
             Event::Changed(TARGET) if form.selected(TARGET) == 1 && self.folder.is_none() => {

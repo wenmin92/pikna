@@ -154,13 +154,14 @@ impl State {
     }
 
     /// 图片解码好了（或失败了）：名字是给人看的，位图是预乘 alpha 的第一帧。
+    /// 路径这里用不上（编辑面板不记参数，见批量转换一侧的记忆），收下即丢。
     pub(super) fn image_loaded(
         &mut self,
         form: &mut Form,
-        result: Result<(String, Bitmap), String>,
+        result: Result<(std::path::PathBuf, String, Bitmap), String>,
     ) {
         match result {
-            Ok((name, bmp)) => {
+            Ok((_, name, bmp)) => {
                 self.image = Some((name, bmp));
                 self.scaled = None;
                 self.refresh(form);
