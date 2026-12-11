@@ -1,0 +1,60 @@
+initialize:
+  - name: Install Rust stable
+    run: |
+      export PATH="$HOME/.cargo/bin:$PATH"
+      rustup toolchain install stable --profile minimal --component clippy --component rustfmt
+      rustup default stable
+
+  - name: Install Linux test dependencies
+    run: |
+      apt-get update
+      apt-get install -y --no-install-recommends libheif1 fonts-wqy-microhei xvfb x11-utils xdotool desktop-file-utils libxkbcommon-x11-0
+      for package in libheif-plugin-aomdec libheif-plugin-libde265; do
+        if apt-cache show "$package" >/dev/null 2>&1; then
+          apt-get install -y --no-install-recommends "$package"
+        else
+          echo "optional package unavailable: $package"
+        fi
+      done
+
+maintenance:
+  - name: Fetch Rust dependencies
+    run: cargo fetch --locked
+
+  - name: Install site generator dependencies
+    run: python3 -m pip install --user -r tools/site/requirements.txt
+    env:
+      PIP_BREAK_SYSTEM_PACKAGES: "1"
+
+knowledge:
+  - name: lint
+    contents: |
+      提交前按改动范围运行：
+      cargo fmt --all -- --check
+      python tools/i18n/migrate.py selftest
+      python tools/i18n/migrate.py check
+      python tools/release.py --selftest
+      cargo clippy --locked --workspace --all-targets -- -D warnings
+      cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings
+
+  - name: test
+    contents: |
+      全量测试：cargo test --locked --workspace
+      只跑相关测试：cargo test --locked -p pikna --bins -- <测试名片段>
+      改命令、按键、设置或命令行帮助后重新生成文档：PIKNA_UPDATE_DOCS=1 cargo test -p pikna --bins -- docs_tests
+
+  - name: build
+    contents: |
+      常规开发构建：cargo build --locked --workspace
+      Linux 发布、体积门、zig/glibc 与冒烟测试的专用流程见 AGENTS.md 和 CI；cloud session 不要绕过这些门禁。
+
+  - name: docs
+    contents: |
+      改文档后运行 python tools/site/build.py --selftest 和 python tools/site/build.py。
+      中英文页面保持成对；中文原文改动后同步英文，并用 python tools/site/build.py --stamp 盖戳。
+      网站生成器依赖已在 maintenance 安装。
+
+  - name: constraints
+    contents: |
+      先读 AGENTS.md。体积预算、i18n/glossary、公开仓库自托管 runner 安全边界和真机验证要求以 AGENTS.md 为准。
+      macOS/Linux GUI 没有真机验证过时必须如实写“没有验证过”。
