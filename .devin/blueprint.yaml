@@ -7,11 +7,11 @@ initialize:
 
   - name: Install Linux test dependencies
     run: |
-      apt-get update
-      apt-get install -y --no-install-recommends libheif1 fonts-wqy-microhei xvfb x11-utils xdotool desktop-file-utils libxkbcommon-x11-0
+      sudo apt-get update
+      sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libheif1 fonts-wqy-microhei xvfb x11-utils xdotool desktop-file-utils libxkbcommon-x11-0
       for package in libheif-plugin-aomdec libheif-plugin-libde265; do
         if apt-cache show "$package" >/dev/null 2>&1; then
-          apt-get install -y --no-install-recommends "$package"
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$package"
         else
           echo "optional package unavailable: $package"
         fi
