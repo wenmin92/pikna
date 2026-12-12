@@ -8,7 +8,7 @@ initialize:
   - name: Install Linux test dependencies
     run: |
       sudo apt-get update
-      sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libheif1 fonts-wqy-microhei xvfb x11-utils xdotool desktop-file-utils libxkbcommon-x11-0
+      sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends pkg-config libheif1 fonts-wqy-microhei xvfb x11-utils xdotool desktop-file-utils libxkbcommon-x11-0
       for package in libheif-plugin-aomdec libheif-plugin-libde265; do
         if apt-cache show "$package" >/dev/null 2>&1; then
           sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$package"
@@ -21,8 +21,25 @@ maintenance:
   - name: Fetch Rust dependencies
     run: cargo fetch --locked
 
+  - name: Install zig and cargo-zigbuild
+    run: |
+      bash ./tools/ci-install-zig.sh
+      zig_version=$(sed -n 's/^zig_version=//p' tools/ci-install-zig.sh | head -n 1)
+      case "$(uname -m)" in
+        x86_64) cpu=x86_64 ;;
+        aarch64 | arm64) cpu=aarch64 ;;
+        *) echo "unsupported machine: $(uname -m)" >&2; exit 1 ;;
+      esac
+      mkdir -p "$HOME/.local/bin"
+      ln -sf "$HOME/.local/zig-$cpu-linux-$zig_version/zig" "$HOME/.local/bin/zig"
+      export PATH="$HOME/.local/bin:$PATH"
+      zig version
+      cargo-zigbuild --version
+
   - name: Install site generator dependencies
-    run: python3 -m pip install --user -r tools/site/requirements.txt
+    run: |
+      /usr/bin/python3 -m pip install --user -r tools/site/requirements.txt
+      /usr/bin/python3 -c "import markdown_it; print('markdown-it-py', markdown_it.__version__)"
     env:
       PIP_BREAK_SYSTEM_PACKAGES: "1"
 
