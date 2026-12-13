@@ -5,16 +5,6 @@ use super::canvas::Canvas;
 use super::overlay::Tone;
 use super::text::Text;
 
-/// 窗口里几条栏（工具栏、状态栏、右边的参数面板那一列）共用的底色，不透明。
-pub const BG: u32 = 0xFF1E1E1E;
-/// 状态栏上沿与画面之间那一道细线。
-const RULE: u32 = 0xFF3A3A3A;
-const FG: u32 = 0xFFD8D8D8;
-/// 左边那段是出了问题的提示：用错误的强调色，一眼就看得出。
-const FG_ERROR: u32 = 0xFFFF8A80;
-/// 右边那段编辑状态比正文淡一点，别抢了左边的消息。
-const FG_STATE: u32 = 0xFFA8A8A8;
-
 /// 状态栏的高度：一行字加上下的留白。
 pub fn height(em: u32) -> i32 {
     (em as f32 * 1.9).round() as i32
@@ -45,9 +35,16 @@ fn room(width: i32, pad: i32, right_w: i32) -> (i32, i32) {
 
 /// 在窗口 `y` 行起、`width` 宽的地方画状态栏（高度见 [`height`]）。没有可用的字体时只画底。
 pub fn draw(c: &mut Canvas, text: &mut Text, em: u32, (y, width): (i32, i32), line: &Line) {
+    let theme = c.theme;
     let h = height(em);
-    c.fill_rect(0, y, width.max(0) as usize, h.max(0) as usize, BG);
-    c.fill_rect(0, y, width.max(0) as usize, 1, RULE);
+    c.fill_rect(
+        0,
+        y,
+        width.max(0) as usize,
+        h.max(0) as usize,
+        theme.chrome_bg,
+    );
+    c.fill_rect(0, y, width.max(0) as usize, 1, theme.chrome_rule);
     if !text.available() {
         return;
     }
@@ -58,21 +55,27 @@ pub fn draw(c: &mut Canvas, text: &mut Text, em: u32, (y, width): (i32, i32), li
     if left_room > 0 && !line.left.is_empty() {
         let shown = text.ellipsize(line.left, em, left_room);
         let color = match line.tone {
-            Tone::Normal => FG,
-            Tone::Error => FG_ERROR,
+            Tone::Normal => theme.status.fg,
+            Tone::Error => theme.accent_error,
         };
         text.draw(c, pad, ty, &shown, em, color);
     }
     if right_room > 0 && !line.right.is_empty() {
         let shown = text.ellipsize(line.right, em, right_room);
         let x = width - pad - text.width(&shown, em);
-        text.draw(c, x, ty, &shown, em, FG_STATE);
+        text.draw(c, x, ty, &shown, em, theme.status.fg_state);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::theme::{Theme, DARK};
+
+    const ALT: Theme = Theme {
+        chrome_bg: 0xFF12_3456,
+        ..DARK
+    };
 
     #[test]
     fn the_bar_is_a_little_taller_than_a_line_of_text_and_scales_with_the_font() {
@@ -110,12 +113,32 @@ mod tests {
         draw(&mut c, &mut text, 14, (30, 200), &line);
         let bar = height(14) as usize;
         // 状态栏盖住的行：不透明的底（最上面一行是细线）
-        assert_eq!(buf[30 * w + 5], RULE);
+        assert_eq!(buf[30 * w + 5], DARK.chrome_rule);
         for y in 31..(30 + bar).min(h) {
-            assert_eq!(buf[y * w + 5], BG, "第 {y} 行");
-            assert_eq!(buf[y * w + w - 1], BG, "第 {y} 行的最右一格");
+            assert_eq!(buf[y * w + 5], DARK.chrome_bg, "第 {y} 行");
+            assert_eq!(buf[y * w + w - 1], DARK.chrome_bg, "第 {y} 行的最右一格");
         }
         // 它以上的画面原样
         assert_eq!(buf[29 * w + 5], 0xFF112233);
+    }
+
+    #[test]
+    fn the_colors_come_from_the_theme_the_canvas_carries() {
+        let (w, h) = (100usize, 50usize);
+        let mut buf = vec![0xFF00_0000u32; w * h];
+        let mut text = Text::new();
+        let mut c = Canvas::with_theme(&mut buf, w, h, &ALT);
+        let line = Line {
+            left: "",
+            tone: Tone::Normal,
+            right: "",
+        };
+        draw(&mut c, &mut text, 14, (20, 100), &line);
+        assert_eq!(buf[21 * w + 5], ALT.chrome_bg);
+        assert_eq!(
+            buf[20 * w + 5],
+            DARK.chrome_rule,
+            "没换的颜色仍来自同一张表"
+        );
     }
 }

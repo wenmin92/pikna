@@ -10,19 +10,8 @@ use std::sync::Arc;
 use pikna_raster::Bitmap;
 
 use super::canvas::Canvas;
-use super::overlay::ACCENT_INFO;
-use super::status::BG;
 use super::text::Text;
 use crate::i18n::tr;
-
-/// 条上沿与画面之间那一道细线。
-const RULE: u32 = 0xFF3A3A3A;
-/// 每一格的底色：比条本身亮一点，透明的缩略图垫在上面（画廊里的格子也用它）。
-pub(super) const CELL_BG: u32 = 0xFF2B2B2B;
-/// 指针停着的那一格的框。
-const HOVER: u32 = 0xFF9A9A9A;
-/// 占位格上的字（画廊里的格子与底栏也用它）。
-pub(super) const DIM: u32 = 0xFF8A8A8A;
 
 /// 条上“正在做”的格子留白之外，往两侧多备几格的数量下限：翻页时前后的缩略图已经好了。
 const MIN_AHEAD: usize = 4;
@@ -277,13 +266,20 @@ pub fn draw(
     (y, width): (i32, i32),
     cells: &[Cell],
 ) {
-    c.fill_rect(0, y, width.max(0) as usize, lay.height.max(0) as usize, BG);
-    c.fill_rect(0, y, width.max(0) as usize, 1, RULE);
+    let theme = c.theme;
+    c.fill_rect(
+        0,
+        y,
+        width.max(0) as usize,
+        lay.height.max(0) as usize,
+        theme.chrome_bg,
+    );
+    c.fill_rect(0, y, width.max(0) as usize, 1, theme.chrome_rule);
     let top = y + 1 + lay.pad;
     let cell = lay.cell.max(0) as usize;
     for item in cells {
         let x = item.x;
-        c.fill_rect(x, top, cell, cell, CELL_BG);
+        c.fill_rect(x, top, cell, cell, theme.thumbs.cell_bg);
         match &item.face {
             Face::Pending => {}
             Face::Failed => {
@@ -296,7 +292,7 @@ pub fn draw(
                         top + (lay.cell - h) / 2,
                         &label,
                         em,
-                        DIM,
+                        theme.thumbs.dim,
                     );
                 }
             }
@@ -307,14 +303,14 @@ pub fn draw(
                     x + (lay.cell - w) / 2,
                     top + (lay.cell - h) / 2,
                     bmp,
-                    CELL_BG,
+                    theme.thumbs.cell_bg,
                 );
             }
         }
         let (color, thick) = if item.current {
-            (ACCENT_INFO, lay.frame)
+            (theme.accent, lay.frame)
         } else if item.hover {
-            (HOVER, 1)
+            (theme.thumbs.hover, 1)
         } else {
             continue;
         };

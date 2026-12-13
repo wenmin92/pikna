@@ -10,7 +10,8 @@ use pikna_raster::{Placement, Pyramid, Quality};
 
 use super::{App, Drag, ToastKind};
 use crate::keymap::Button;
-use crate::ui::navigator::{self, Layout, Viewport, THUMB_BG};
+use crate::ui::navigator::{self, Layout, Viewport};
+use crate::ui::theme::Theme;
 use crate::ui::toolbar;
 use crate::view::{self, View};
 
@@ -171,8 +172,8 @@ pub(super) struct NavPaint {
 }
 
 /// 把图像缩成 `lay` 大小的不透明缩略图（用金字塔里合适的一级，很快）。
-fn thumbnail(pyr: &Pyramid, lay: &Layout) -> Vec<u32> {
-    let mut px = vec![THUMB_BG; lay.w * lay.h];
+fn thumbnail(pyr: &Pyramid, lay: &Layout, theme: &Theme) -> Vec<u32> {
+    let mut px = vec![theme.navigator.thumb_bg; lay.w * lay.h];
     let place = Placement {
         ox: 0.0,
         oy: 0.0,
@@ -325,7 +326,7 @@ impl App {
         Some(NavPaint {
             lay,
             vp,
-            thumb: thumbnail(&pic.frames[frame].pyr, &lay),
+            thumb: thumbnail(&pic.frames[frame].pyr, &lay, self.theme),
         })
     }
 }
@@ -334,6 +335,7 @@ impl App {
 mod tests {
     use super::*;
     use crate::config::Config;
+    use crate::ui::theme::DARK;
 
     const EM: u32 = 14;
 
@@ -534,7 +536,7 @@ mod tests {
         // 40×30 的小图放大 10 倍显示在 200×150 的窗口里：比窗口大，有小窗
         let l = navigator::layout((200, 150), (40.0, 30.0), 10.0, EM, 36).expect("有小窗");
         let base = pikna_raster::Bitmap::from_rgb8(40, 30, &[200u8; 40 * 30 * 3]);
-        let px = thumbnail(&Pyramid::new(base), &l);
+        let px = thumbnail(&Pyramid::new(base), &l, &DARK);
         assert_eq!(px.len(), l.w * l.h);
         // 图像整幅铺满：中间是图像的灰（0xC8），不是兜底的底色
         let mid = px[(l.h / 2) * l.w + l.w / 2];

@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::theme::DARK;
 
 const ZH_LEAD: &str = "把图片、文件夹或压缩包拖进窗口，或者";
 const EN_LEAD: &str = "Drag an image, folder or archive into this window, or";
@@ -375,17 +376,17 @@ fn the_button_changes_colour_when_the_pointer_is_over_it_and_when_it_is_pressed(
     let b = l.button;
     let at = ((b.y + 3) * 640 + b.x + b.w / 2) as usize;
     let mut pixel = |look: Look| paint(&mut text, &l, &content, look, None, (640, 480))[at];
-    assert_eq!(pixel(Look::default()), BUTTON);
+    assert_eq!(pixel(Look::default()), DARK.primary_bg);
     let hover = Look {
         hover: Some(Hit::Open),
         down: None,
     };
-    assert_eq!(pixel(hover), BUTTON_HOVER);
+    assert_eq!(pixel(hover), DARK.primary_hover);
     let down = Look {
         hover: Some(Hit::Open),
         down: Some(Hit::Open),
     };
-    assert_eq!(pixel(down), BUTTON_DOWN, "按着时比悬停更深");
+    assert_eq!(pixel(down), DARK.welcome.primary_down, "按着时比悬停更深");
     let card = ((l.card.y + 1) * 640 + l.card.x + l.card.w / 2) as usize;
     let drawn = paint(&mut text, &l, &content, Look::default(), None, (640, 480));
     assert_ne!(drawn[card], 0xFF10_1010, "卡片的底色盖在窗口上");

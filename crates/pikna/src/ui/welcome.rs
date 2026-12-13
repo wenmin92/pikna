@@ -10,18 +10,7 @@
 mod tests;
 
 use super::canvas::Canvas;
-use super::overlay::{ACCENT_INFO, PANEL_BG, PANEL_FG};
 use super::text::Text;
-
-const MUTED: u32 = 0xFF9AA0A6;
-const BUTTON: u32 = 0xFF3367D6;
-const BUTTON_HOVER: u32 = 0xFF4A7BE8;
-const BUTTON_DOWN: u32 = 0xFF2A58BC;
-const BUTTON_TEXT: u32 = 0xFFFFFFFF;
-const BUTTON_HINT: u32 = 0xFFC9D8F8;
-/// “最近打开”里被指着、被按着的那一行的底色：半透明的白，叠在卡片上。
-const ROW_HOVER: u32 = 0x2EFFFFFF;
-const ROW_DOWN: u32 = 0x47FFFFFF;
 
 /// 卡片离窗口边的空隙、卡片的内边距。
 const MARGIN: f32 = 0.8;
@@ -446,6 +435,7 @@ pub fn draw(
     look: Look,
     icon: Option<&[u32]>,
 ) {
+    let theme = c.theme;
     let card = layout.card;
     c.fill_round_rect(
         card.x,
@@ -453,7 +443,7 @@ pub fn draw(
         card.w as usize,
         card.h as usize,
         scaled(em, RADIUS) as usize,
-        PANEL_BG,
+        theme.overlay.panel_bg,
     );
     if let (Some(rect), Some(px)) = (layout.icon, icon) {
         let (w, h) = (rect.w as usize, rect.h as usize);
@@ -462,18 +452,18 @@ pub fn draw(
         }
     }
     let title = &layout.title;
-    text.draw(c, title.x, title.y, &title.s, layout.title_em, ACCENT_INFO);
+    text.draw(c, title.x, title.y, &title.s, layout.title_em, theme.accent);
     for l in &layout.lead {
-        text.draw(c, l.x, l.y, &l.s, em, PANEL_FG);
+        text.draw(c, l.x, l.y, &l.s, em, theme.overlay.panel_fg);
     }
 
     let b = layout.button;
     let fill = if look.down == Some(Hit::Open) {
-        BUTTON_DOWN
+        theme.welcome.primary_down
     } else if look.hover == Some(Hit::Open) {
-        BUTTON_HOVER
+        theme.primary_hover
     } else {
-        BUTTON
+        theme.primary_bg
     };
     c.fill_round_rect(
         b.x,
@@ -486,28 +476,42 @@ pub fn draw(
     let lh = text.line_height(em);
     let ty = b.y + (b.h - lh) / 2;
     let bpx = scaled(em, BUTTON_PAD_X);
-    text.draw(c, b.x + bpx, ty, &layout.button_label, em, BUTTON_TEXT);
+    text.draw(
+        c,
+        b.x + bpx,
+        ty,
+        &layout.button_label,
+        em,
+        theme.primary_text,
+    );
     if let Some(key) = content.open_key {
         let kw = text.width(key, em);
-        text.draw(c, b.x + b.w - bpx - kw, ty, key, em, BUTTON_HINT);
+        text.draw(
+            c,
+            b.x + b.w - bpx - kw,
+            ty,
+            key,
+            em,
+            theme.welcome.primary_hint,
+        );
     }
 
     if let Some(recents) = &layout.recents {
         let (title, clear) = (&recents.title, &recents.clear);
-        text.draw(c, title.x, title.y, &title.s, layout.tip_em, MUTED);
+        text.draw(c, title.x, title.y, &title.s, layout.tip_em, theme.muted);
         let clear_color = if look.down == Some(Hit::Clear) {
-            PANEL_FG
+            theme.overlay.panel_fg
         } else if look.hover == Some(Hit::Clear) {
-            ACCENT_INFO
+            theme.accent
         } else {
-            MUTED
+            theme.muted
         };
         text.draw(c, clear.x, clear.y, &clear.s, layout.tip_em, clear_color);
         for (i, row) in recents.rows.iter().enumerate() {
             let fill = if look.down == Some(Hit::Recent(i)) {
-                Some(ROW_DOWN)
+                Some(theme.welcome.row_down)
             } else if look.hover == Some(Hit::Recent(i)) {
-                Some(ROW_HOVER)
+                Some(theme.welcome.row_hover)
             } else {
                 None
             };
@@ -517,11 +521,11 @@ pub fn draw(
                 c.fill_round_rect(r.x, r.y, r.w as usize, r.h as usize, radius, fill);
             }
             let label = &row.label;
-            text.draw(c, label.x, label.y, &label.s, em, PANEL_FG);
+            text.draw(c, label.x, label.y, &label.s, em, theme.overlay.panel_fg);
         }
     }
 
     for l in &layout.tips {
-        text.draw(c, l.x, l.y, &l.s, layout.tip_em, MUTED);
+        text.draw(c, l.x, l.y, &l.s, layout.tip_em, theme.muted);
     }
 }

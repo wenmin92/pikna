@@ -17,15 +17,6 @@ use super::icons::{self, Icon};
 use super::text::Text;
 use crate::platform::MenuEntry;
 
-const PANEL_BG: u32 = 0xFA242424;
-const PANEL_EDGE: u32 = 0x55FFFFFF;
-const ROW_HOT: u32 = 0xFF3B5FA8;
-const TEXT: u32 = 0xFFE8EAED;
-const MUTED: u32 = 0xFF9AA0A6;
-const DISABLED: u32 = 0xFF6B6F73;
-const SEPARATOR: u32 = 0x33FFFFFF;
-const ACCENT: u32 = 0xFF8AB4F8;
-
 /// 一次输入的结果。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Outcome {
@@ -568,14 +559,30 @@ impl Menu {
     }
 
     fn draw_level(&self, c: &mut Canvas, text: &mut Text, em: u32, li: usize) {
+        let theme = c.theme;
         let m = self.m;
         let level = &self.levels[li];
         let r = level.rect;
         if r.w <= 0 || r.h <= 0 {
             return;
         }
-        c.fill_round_rect(r.x, r.y, px(r.w), px(r.h), px(m.radius), PANEL_BG);
-        c.stroke_round_rect(r.x, r.y, px(r.w), px(r.h), px(m.radius), 1, PANEL_EDGE);
+        c.fill_round_rect(
+            r.x,
+            r.y,
+            px(r.w),
+            px(r.h),
+            px(m.radius),
+            theme.menu.panel_bg,
+        );
+        c.stroke_round_rect(
+            r.x,
+            r.y,
+            px(r.w),
+            px(r.h),
+            px(m.radius),
+            1,
+            theme.panel_edge,
+        );
         let lh = text.line_height(em);
         let arrow_w = if self.has_sub(li) { m.arrow_w } else { 0 };
         for (i, node) in self.level_nodes(li).iter().enumerate() {
@@ -588,12 +595,19 @@ impl Menu {
             let (tx, right) = (row.x + m.pad_x + m.check_w, row.right() - m.pad_x);
             if hot {
                 let (x, w) = (row.x + m.edge / 2, row.w - m.edge);
-                c.fill_round_rect(x, row.y, px(w), px(row.h), px(m.radius / 2 + 1), ROW_HOT);
+                c.fill_round_rect(
+                    x,
+                    row.y,
+                    px(w),
+                    px(row.h),
+                    px(m.radius / 2 + 1),
+                    theme.selection,
+                );
             }
             match node {
                 Node::Separator => {
                     let (x, w) = (row.x + m.pad_x, row.w - 2 * m.pad_x);
-                    c.fill_rect(x, row.y + row.h / 2, px(w), 1, SEPARATOR);
+                    c.fill_rect(x, row.y + row.h / 2, px(w), 1, theme.rule);
                 }
                 Node::Item {
                     label,
@@ -603,15 +617,15 @@ impl Menu {
                     ..
                 } => {
                     let (color, dim) = if *enabled {
-                        (TEXT, MUTED)
+                        (theme.text, theme.muted)
                     } else {
-                        (DISABLED, DISABLED)
+                        (theme.disabled, theme.disabled)
                     };
                     if *checked {
                         let size = px(m.check_w * 3 / 4);
                         let mask = icons::render(Icon::Check, size);
                         let (x, y) = (row.x + m.pad_x, row.y + (row.h - size as i32) / 2);
-                        let tick = if hot { TEXT } else { ACCENT };
+                        let tick = if hot { theme.text } else { theme.accent };
                         c.blit_mask(x, y, size, size, &mask, tick);
                     }
                     let mut room = right - arrow_w - tx;
@@ -626,18 +640,18 @@ impl Menu {
                 }
                 Node::Sub { label, .. } => {
                     let label = text.ellipsize(label, em, (right - m.arrow_w - tx).max(1));
-                    text.draw(c, tx, ty, &label, em, TEXT);
+                    text.draw(c, tx, ty, &label, em, theme.text);
                     let size = px(m.arrow_w * 2 / 3);
                     let mask = icons::render(Icon::Next, size);
                     let (x, y) = (right - size as i32, row.y + (row.h - size as i32) / 2);
-                    c.blit_mask(x, y, size, size, &mask, TEXT);
+                    c.blit_mask(x, y, size, size, &mask, theme.text);
                 }
             }
         }
         // 还能往上 / 往下滚：在边上画一个小三角提示
         let tri = (m.item_h / 5).max(2);
         if level.scroll > 0 {
-            triangle(c, r.x + r.w / 2, r.y + m.pad_y + 1, tri, true, MUTED);
+            triangle(c, r.x + r.w / 2, r.y + m.pad_y + 1, tri, true, theme.muted);
         }
         if level.scroll < level.max_scroll() {
             triangle(
@@ -646,7 +660,7 @@ impl Menu {
                 r.bottom() - m.pad_y - 2 - tri,
                 tri,
                 false,
-                MUTED,
+                theme.muted,
             );
         }
     }

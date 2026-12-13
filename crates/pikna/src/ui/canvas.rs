@@ -3,6 +3,8 @@
 //! 目标缓冲是不透明的 `0xAARRGGBB`（alpha 恒为 FF）；绘制用的颜色同样写成 `0xAARRGGBB`，
 //! 但 alpha 表示不透明度（非预乘），按它与覆盖率合成到目标上。
 
+use super::theme::{Theme, DARK};
+
 /// 一个颜色分量：把 `c` 以不透明度 `a`（0..=255）合成到 `d` 上。
 #[inline]
 fn mix(d: i32, c: i32, a: u32) -> u32 {
@@ -84,12 +86,18 @@ pub struct Canvas<'a> {
     pub buf: &'a mut [u32],
     pub w: usize,
     pub h: usize,
+    /// 这一帧画界面用的颜色表。窗口重画时才换主题，所以一整块画布只带一张表。
+    pub theme: &'a Theme,
 }
 
 impl<'a> Canvas<'a> {
     pub fn new(buf: &'a mut [u32], w: usize, h: usize) -> Self {
+        Self::with_theme(buf, w, h, &DARK)
+    }
+
+    pub fn with_theme(buf: &'a mut [u32], w: usize, h: usize, theme: &'a Theme) -> Self {
         assert!(buf.len() >= w * h, "缓冲区小于画布尺寸");
-        Self { buf, w, h }
+        Self { buf, w, h, theme }
     }
 
     /// 与画布相交的部分：`(x0, y0, x1, y1)`，不相交时为 `None`。

@@ -3,6 +3,7 @@ use std::sync::Arc;
 use pikna_raster::Bitmap;
 
 use super::*;
+use crate::ui::theme::DARK;
 
 /// 字号 14、一行字高 18、缩略图最长边 96、显示名字时的尺寸：
 /// 框 2、留空 3、格 102、名字段 22（18 + 4）、间隙 10、留白 14、底栏 33。
@@ -472,14 +473,14 @@ fn drawing_covers_the_window_with_the_background_and_a_footer_at_the_bottom() {
     let l = lay();
     draw(&mut c, &mut text, 14, &l, &[], &footer());
     // 没有格子：整面都是底色
-    assert_eq!(px(&buf, w, 5, 5), BG);
-    assert_eq!(px(&buf, w, 290, 100), BG);
+    assert_eq!(px(&buf, w, 5, 5), DARK.chrome_bg);
+    assert_eq!(px(&buf, w, 290, 100), DARK.chrome_bg);
     // 底栏上沿的细线
     let line_y = h as i32 - l.footer;
-    assert_eq!(px(&buf, w, 5, line_y), RULE);
-    assert_eq!(px(&buf, w, 150, line_y), RULE);
+    assert_eq!(px(&buf, w, 5, line_y), DARK.chrome_rule);
+    assert_eq!(px(&buf, w, 150, line_y), DARK.chrome_rule);
     // 细线上面一行还是底色
-    assert_eq!(px(&buf, w, 5, line_y - 1), BG);
+    assert_eq!(px(&buf, w, 5, line_y - 1), DARK.chrome_bg);
 }
 
 #[test]
@@ -503,19 +504,19 @@ fn a_ready_picture_is_centered_in_its_tile_and_a_pending_one_leaves_the_tile_emp
     assert_eq!(px(&buf, w, tx + 28 + 39, ty + 38 + 19), 0xFFFF0000);
     assert_eq!(
         px(&buf, w, tx + 27, ty + 38),
-        CELL_BG,
+        DARK.thumbs.cell_bg,
         "红色的左边还是方块的底色"
     );
     assert_eq!(
         px(&buf, w, tx + 28, ty + 37),
-        CELL_BG,
+        DARK.thumbs.cell_bg,
         "红色的上边还是方块的底色"
     );
     // 还没做好的：整块方块是底色
     let (px2, py2) = (200 + 3, 20 + 3);
-    assert_eq!(px(&buf, w, px2 + 48, py2 + 48), CELL_BG);
+    assert_eq!(px(&buf, w, px2 + 48, py2 + 48), DARK.thumbs.cell_bg);
     // 方块之外是墙的底色
-    assert_eq!(px(&buf, w, 20 + 102 + 3, 20 + 50), BG);
+    assert_eq!(px(&buf, w, 20 + 102 + 3, 20 + 50), DARK.chrome_bg);
 }
 
 #[test]
@@ -531,20 +532,20 @@ fn the_selected_cell_gets_a_frame_and_a_tint_and_the_hovered_one_only_a_tint() {
     hovered.hover = true;
     draw(&mut c, &mut text, 14, &l, &[selected, hovered], &footer());
     // 选中：上沿正中是醒目的框色；框里、方块之外是底色
-    assert_eq!(px(&buf, w, 20 + 51, 20), ACCENT_INFO);
-    assert_eq!(px(&buf, w, 20 + 51, 20 + 1), ACCENT_INFO, "框粗 2 像素");
+    assert_eq!(px(&buf, w, 20 + 51, 20), DARK.accent);
+    assert_eq!(px(&buf, w, 20 + 51, 20 + 1), DARK.accent, "框粗 2 像素");
     assert_eq!(
         px(&buf, w, 20 + 51, 20 + 2),
-        SELECT_BG,
+        DARK.gallery.select_bg,
         "框里面是选中的底色（在方块 3 像素以外）"
     );
     // 名字那一段（框的下半部）也是选中的底色
-    assert_eq!(px(&buf, w, 20 + 51, 20 + 102 + 8), SELECT_BG);
+    assert_eq!(px(&buf, w, 20 + 51, 20 + 102 + 8), DARK.gallery.select_bg);
     // 悬停：只有底色，没有框
-    assert_eq!(px(&buf, w, 200 + 51, 20), HOVER_BG);
-    assert_eq!(px(&buf, w, 200 + 1, 20 + 51), HOVER_BG);
+    assert_eq!(px(&buf, w, 200 + 51, 20), DARK.gallery.hover_bg);
+    assert_eq!(px(&buf, w, 200 + 1, 20 + 51), DARK.gallery.hover_bg);
     // 没选也没悬停的格子，周围就是墙的底色
-    assert_eq!(px(&buf, w, 20 + 102 + 20, 20 + 51), BG);
+    assert_eq!(px(&buf, w, 20 + 102 + 20, 20 + 51), DARK.chrome_bg);
 }
 
 #[test]
@@ -570,7 +571,10 @@ fn a_failed_cell_says_so_when_a_font_is_available() {
         .flat_map(|dy| (0..96).map(move |dx| (dx, dy)))
         .map(|(dx, dy)| px(&buf, w, 23 + dx, 23 + dy))
         .collect();
-    assert!(tile.iter().any(|&p| p != CELL_BG), "方块里写着“无法预览”");
+    assert!(
+        tile.iter().any(|&p| p != DARK.thumbs.cell_bg),
+        "方块里写着“无法预览”"
+    );
 }
 
 #[test]
@@ -591,12 +595,12 @@ fn names_and_the_footer_are_written_when_a_font_is_available() {
     let label_top = 10 + l.cell;
     let written = (0..l.label)
         .flat_map(|dy| (0..l.cell).map(move |dx| (dx, dy)))
-        .any(|(dx, dy)| px(&buf, w, 20 + dx, label_top + dy) != BG);
+        .any(|(dx, dy)| px(&buf, w, 20 + dx, label_top + dy) != DARK.chrome_bg);
     assert!(written, "缩略图框下面写着名字");
     // 底栏里左边有名字，右边有第几张
     let y0 = h as i32 - l.footer + 1;
     let inked = |x_from: i32, x_to: i32| {
-        (y0..h as i32).any(|y| (x_from..x_to).any(|x| px(&buf, w, x, y) != BG))
+        (y0..h as i32).any(|y| (x_from..x_to).any(|x| px(&buf, w, x, y) != DARK.chrome_bg))
     };
     assert!(inked(l.pad, 100), "底栏左边是名字");
     assert!(inked(w as i32 - 80, w as i32 - l.pad), "底栏右边是第几张");
@@ -689,7 +693,8 @@ fn a_long_name_is_cut_to_make_room_for_the_details_down_to_a_floor() {
     let buf = drawn_footer(&mut text, squeezed, h, &bar(DETAIL));
     let from = l.pad + floor + 4 + gap;
     assert!(
-        (from..from + detail_w / 2).any(|x| (y0..h as i32).any(|y| px(&buf, squeezed, x, y) != BG)),
+        (from..from + detail_w / 2)
+            .any(|x| (y0..h as i32).any(|y| px(&buf, squeezed, x, y) != DARK.chrome_bg)),
         "名字只剩下限那么宽时详情还写着"
     );
     // 再窄一点，名字就要低于下限了：详情让位，名字占满
@@ -713,7 +718,7 @@ fn no_names_are_written_when_the_names_are_turned_off() {
     draw(&mut c, &mut text, 14, &l, &[named], &footer());
     // 方块下面紧接着就是墙的底色
     let label_top = 10 + l.cell;
-    assert!((0..20).all(|dy| px(&buf, w, 20 + 50, label_top + dy) == BG));
+    assert!((0..20).all(|dy| px(&buf, w, 20 + 50, label_top + dy) == DARK.chrome_bg));
 }
 
 #[test]
@@ -737,7 +742,7 @@ fn cells_hanging_over_the_edges_of_the_window_do_not_break_drawing() {
     draw(&mut c, &mut text, 14, &l, &cells, &footer());
     // 底栏压在滚到它下面的格子上：窗口最底下那一行（在字的下面）是底栏的底色
     let y = h as i32 - 1;
-    assert!((0..w as i32).all(|x| px(&buf, w, x, y) == BG));
+    assert!((0..w as i32).all(|x| px(&buf, w, x, y) == DARK.chrome_bg));
 }
 
 #[test]

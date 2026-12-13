@@ -4,7 +4,6 @@
 //! 尺寸以 em（正文字号的像素数）为单位，随 DPI 一起缩放。
 
 use super::canvas::Canvas;
-use super::overlay::ACCENT_INFO;
 use crate::view::{Rect, View};
 
 /// 缩略图长边的上限（em）。
@@ -13,12 +12,6 @@ const MAX_EDGE_EM: f64 = 11.0;
 const MIN_EDGE_EM: f64 = 4.0;
 /// 缩略图长边不超过窗口短边的这个比例：窗口很小时别把画面全盖住。
 const MAX_WINDOW_FRACTION: f64 = 0.4;
-
-/// 缩略图下面的衬底，与窗口范围之外压暗用的颜色（`0xAARRGGBB`，alpha 是不透明度）。
-const PLATE: u32 = 0xE0141414;
-const SHADE: u32 = 0x90000000;
-/// 缩略图里图像没盖到的像素（尺寸取整时留下的一条边）。
-pub const THUMB_BG: u32 = 0xFF202020;
 
 fn scaled(em: u32, factor: f32) -> i32 {
     (em as f32 * factor).round() as i32
@@ -178,6 +171,7 @@ pub fn center_on(view: &View, p: (f64, f64), area: Rect, img: (f64, f64), lay: &
 
 /// 画小窗：衬底、缩略图（`thumb` 是 `lay.w × lay.h` 的不透明像素）、窗口范围之外压暗、范围加框。
 pub fn draw(c: &mut Canvas, lay: &Layout, thumb: &[u32], vp: Viewport, em: u32) {
+    let theme = c.theme;
     let (x0, y0, x1, y1) = lay.outer();
     c.fill_round_rect(
         x0,
@@ -185,7 +179,7 @@ pub fn draw(c: &mut Canvas, lay: &Layout, thumb: &[u32], vp: Viewport, em: u32) 
         (x1 - x0) as usize,
         (y1 - y0) as usize,
         scaled(em, 0.3).max(2) as usize,
-        PLATE,
+        theme.navigator.plate,
     );
     c.blit(lay.x, lay.y, lay.w, lay.h, thumb);
 
@@ -200,7 +194,7 @@ pub fn draw(c: &mut Canvas, lay: &Layout, thumb: &[u32], vp: Viewport, em: u32) 
         (vx1, vy, tx1 - vx1, vy1 - vy),
     ] {
         if w > 0 && h > 0 {
-            c.fill_rect(x, y, w as usize, h as usize, SHADE);
+            c.fill_rect(x, y, w as usize, h as usize, theme.navigator.shade);
         }
     }
     // 范围的框
@@ -211,13 +205,14 @@ pub fn draw(c: &mut Canvas, lay: &Layout, thumb: &[u32], vp: Viewport, em: u32) 
         (vx, vy, t, vh),
         (vx1 - t as i32, vy, t, vh),
     ] {
-        c.fill_rect(x, y, w, h, ACCENT_INFO);
+        c.fill_rect(x, y, w, h, theme.accent);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::theme::DARK;
 
     const EM: u32 = 14;
     const TOP: i32 = 36;
@@ -415,10 +410,10 @@ mod tests {
             at(l.x + 2, l.y + 2) < 0xFFFFFFFF && (at(l.x + 2, l.y + 2) & 0xFF) > 0,
             "压暗但没涂黑"
         );
-        assert_eq!(at(vp.0, vp.1 + 5), ACCENT_INFO, "左边框");
-        assert_eq!(at(vp.0 + 29, vp.1 + 5), ACCENT_INFO, "右边框");
-        assert_eq!(at(vp.0 + 5, vp.1), ACCENT_INFO, "上边框");
-        assert_eq!(at(vp.0 + 5, vp.1 + 19), ACCENT_INFO, "下边框");
+        assert_eq!(at(vp.0, vp.1 + 5), DARK.accent, "左边框");
+        assert_eq!(at(vp.0 + 29, vp.1 + 5), DARK.accent, "右边框");
+        assert_eq!(at(vp.0 + 5, vp.1), DARK.accent, "上边框");
+        assert_eq!(at(vp.0 + 5, vp.1 + 19), DARK.accent, "下边框");
         // 衬底在缩略图外面一圈
         assert_ne!(at(l.x - 1, l.y + 5), 0xFF000000);
         // 窗口别处没被碰

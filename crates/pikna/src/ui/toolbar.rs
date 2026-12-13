@@ -459,14 +459,6 @@ const EDIT_BUTTONS: &[(Action, Face)] = &[
 ];
 const EDIT_BACK: (Action, Face) = (Action::EditView, Face::Label(n_("返回")));
 
-const BAR_BG: u32 = 0xEB1E1E1E;
-const HOVER_BG: u32 = 0xFF3E3E3E;
-const PRESSED_BG: u32 = 0xFF565656;
-const CLOSE_HOVER_BG: u32 = 0xFFC42B1C;
-const ICON: u32 = 0xFFEDEDED;
-const ICON_DISABLED: u32 = 0xFF6E6E6E;
-const ICON_ACTIVE: u32 = 0xFF8AB4F8;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Cell {
     pub action: Action,
@@ -870,7 +862,8 @@ impl Toolbar {
     }
 
     pub fn draw(&mut self, c: &mut Canvas, text: &mut Text, em: u32, lay: &Layout, look: &Look) {
-        c.fill_rect(0, 0, c.w, lay.bar_h as usize, BAR_BG);
+        let theme = c.theme;
+        c.fill_rect(0, 0, c.w, lay.bar_h as usize, theme.toolbar.bar_bg);
         let icon_size = (em as f32 * 1.35).round() as usize;
         let (buttons, last) = look.bar().buttons();
         let all = buttons.iter().chain(std::iter::once(&last));
@@ -882,20 +875,20 @@ impl Toolbar {
             let hovered = enabled && look.hover == Some(*action);
             if hovered {
                 let bg = if look.pressed == Some(*action) {
-                    PRESSED_BG
+                    theme.toolbar.pressed_bg
                 } else if *action == Action::Close {
-                    CLOSE_HOVER_BG
+                    theme.toolbar.close_hover_bg
                 } else {
-                    HOVER_BG
+                    theme.toolbar.hover_bg
                 };
                 c.fill_rect(cell.x, 0, cell.w as usize, lay.bar_h as usize, bg);
             }
             let color = if !enabled {
-                ICON_DISABLED
+                theme.toolbar.icon_disabled
             } else if look.active(*action) {
-                ICON_ACTIVE
+                theme.accent
             } else {
-                ICON
+                theme.toolbar.icon
             };
             match face {
                 Face::Icon(icon) => {

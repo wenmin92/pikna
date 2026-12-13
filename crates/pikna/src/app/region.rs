@@ -11,7 +11,6 @@ use super::{App, Drag, ToastKind, DRAG_THRESHOLD};
 use crate::keymap::{Button, Mods};
 use crate::platform;
 use crate::ui::canvas::Canvas;
-use crate::ui::overlay::ACCENT_INFO;
 use crate::view::{self, View};
 
 /// 框的任一边不到这么多个屏幕像素，就当没框（手抖了一下）。
@@ -147,8 +146,8 @@ impl App {
             w,
             h,
             // 颜色用界面的强调色：半透明的填充加一圈实线
-            fill: (ACCENT_INFO & 0x00FF_FFFF) | 0x3000_0000,
-            line: ACCENT_INFO,
+            fill: (self.theme.accent & 0x00FF_FFFF) | 0x3000_0000,
+            line: self.theme.accent,
             thickness: (self.scale.round() as usize).max(1),
         })
     }

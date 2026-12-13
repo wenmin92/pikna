@@ -106,6 +106,7 @@ use crate::startup::Start;
 use crate::touch::{self, TouchMouse};
 use crate::ui::overlay::Tone;
 use crate::ui::text::Text;
+use crate::ui::theme::{Theme, DARK};
 use crate::ui::toolbar::Action;
 use crate::view::{self, OpenZoom, View};
 
@@ -396,6 +397,8 @@ pub struct App {
     settings: Settings,
     /// 按键、鼠标与滚轮动作对应的命令，按配置生成。
     keymap: Keymap,
+    /// 界面颜色表。现在只有深色；外观设置接进来之后按它换。
+    theme: &'static Theme,
     /// 画布底色。
     bg: u32,
     /// 滚轮每格缩放乘的倍数（默认 1.1）。
@@ -607,6 +610,7 @@ impl App {
             show_info,
             settings,
             keymap: Keymap::defaults(),
+            theme: &DARK,
             bg: DEFAULT_BACKGROUND,
             zoom_factor: view::ZOOM_FACTOR,
             font_px: DEFAULT_FONT_SIZE,

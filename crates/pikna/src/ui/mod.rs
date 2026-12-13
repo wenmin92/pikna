@@ -11,5 +11,6 @@ pub mod sheet;
 pub mod status;
 pub mod strip;
 pub mod text;
+pub mod theme;
 pub mod toolbar;
 pub mod welcome;

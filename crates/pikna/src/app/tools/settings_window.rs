@@ -452,6 +452,7 @@ impl App {
     // ───────────── 绘制 ─────────────
 
     fn redraw_settings(&mut self) {
+        let theme = self.theme;
         let Some(win) = self.settings_win.as_mut() else {
             return;
         };
@@ -466,7 +467,7 @@ impl App {
         let Ok(mut buf) = win.surface.buffer_mut() else {
             return;
         };
-        let mut canvas = Canvas::new(&mut buf, w.get() as usize, h.get() as usize);
+        let mut canvas = Canvas::with_theme(&mut buf, w.get() as usize, h.get() as usize, theme);
         win.tool.paint(&mut canvas, &mut self.text, em, &self.view);
         let _ = buf.present();
         // 字号、缩放比变了，表单要求的最小尺寸也变：告诉窗口系统

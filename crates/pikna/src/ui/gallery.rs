@@ -9,21 +9,9 @@
 use std::ops::Range;
 
 use super::canvas::Canvas;
-use super::overlay::ACCENT_INFO;
-use super::status::BG;
-use super::strip::{blit, Face, CELL_BG, DIM};
+use super::strip::{blit, Face};
 use super::text::Text;
 use crate::i18n::tr;
-
-/// 底栏上沿那一道细线。
-const RULE: u32 = 0xFF3A3A3A;
-/// 指针停着的那一格的底色。
-const HOVER_BG: u32 = 0xFF2A2A2A;
-/// 选中的那一格的底色。
-const SELECT_BG: u32 = 0xFF26364D;
-/// 名字的颜色；选中的那一格更亮。
-const NAME: u32 = 0xFFB4B4B4;
-const NAME_ON: u32 = 0xFFFFFFFF;
 
 /// 看得见的行之外，上下各多备几行缩略图的行数下限：滚过去时那几行已经好了。
 const MIN_AHEAD_ROWS: usize = 2;
@@ -368,7 +356,8 @@ pub struct Footer {
 /// 画整面墙：先铺底，再画各格，最后在窗口底部画底栏（压在滚出去的格子上）。
 /// 画布就是整个窗口。
 pub fn draw(c: &mut Canvas, text: &mut Text, em: u32, lay: &Lay, cells: &[Cell], footer: &Footer) {
-    c.fill_rect(0, 0, c.w, c.h, BG);
+    let theme = c.theme;
+    c.fill_rect(0, 0, c.w, c.h, theme.chrome_bg);
     let (cell, row) = (lay.cell.max(0) as usize, lay.row().max(0) as usize);
     let (radius, side) = (lay.radius.max(0) as usize, lay.side.max(0) as usize);
     // 框里留的空：缩略图离框的距离
@@ -376,12 +365,12 @@ pub fn draw(c: &mut Canvas, text: &mut Text, em: u32, lay: &Lay, cells: &[Cell],
     for item in cells {
         let (x, y) = item.at;
         if item.selected {
-            c.fill_round_rect(x, y, cell, row, radius, SELECT_BG);
+            c.fill_round_rect(x, y, cell, row, radius, theme.gallery.select_bg);
         } else if item.hover {
-            c.fill_round_rect(x, y, cell, row, radius, HOVER_BG);
+            c.fill_round_rect(x, y, cell, row, radius, theme.gallery.hover_bg);
         }
         let (tx, ty) = (x + inset, y + inset);
-        c.fill_rect(tx, ty, side, side, CELL_BG);
+        c.fill_rect(tx, ty, side, side, theme.thumbs.cell_bg);
         match &item.face {
             Face::Pending => {}
             Face::Failed => {
@@ -394,7 +383,7 @@ pub fn draw(c: &mut Canvas, text: &mut Text, em: u32, lay: &Lay, cells: &[Cell],
                         ty + (lay.side - h) / 2,
                         &label,
                         em,
-                        DIM,
+                        theme.thumbs.dim,
                     );
                 }
             }
@@ -405,7 +394,7 @@ pub fn draw(c: &mut Canvas, text: &mut Text, em: u32, lay: &Lay, cells: &[Cell],
                     tx + (lay.side - w) / 2,
                     ty + (lay.side - h) / 2,
                     bmp,
-                    CELL_BG,
+                    theme.thumbs.cell_bg,
                 );
             }
         }
@@ -417,14 +406,18 @@ pub fn draw(c: &mut Canvas, text: &mut Text, em: u32, lay: &Lay, cells: &[Cell],
                 row,
                 radius,
                 lay.frame.max(1) as usize,
-                ACCENT_INFO,
+                theme.accent,
             );
         }
         if let Some(name) = item.name.as_deref().filter(|_| lay.label > 0) {
             if text.available() {
                 let name = text.ellipsize(name, em, lay.cell - 2 * lay.frame);
                 let (w, h) = (text.width(&name, em), text.line_height(em));
-                let color = if item.selected { NAME_ON } else { NAME };
+                let color = if item.selected {
+                    theme.gallery.name_on
+                } else {
+                    theme.gallery.name
+                };
                 text.draw(
                     c,
                     x + (lay.cell - w) / 2,
@@ -443,16 +436,24 @@ pub fn draw(c: &mut Canvas, text: &mut Text, em: u32, lay: &Lay, cells: &[Cell],
 /// 窗口窄了先让详情：把名字挤到只剩 [`NAME_KEEP_EM`] 个字宽（名字本来就短的，是它自己的宽度）
 /// 还是放不下详情，就不写详情，名字照旧占满。
 fn draw_footer(c: &mut Canvas, text: &mut Text, em: u32, lay: &Lay, footer: &Footer) {
+    let theme = c.theme;
     let (w, h) = (c.w as i32, c.h as i32);
     let y = h - lay.footer;
-    c.fill_rect(0, y, c.w, lay.footer.max(0) as usize, BG);
-    c.fill_rect(0, y, c.w, 1, RULE);
+    c.fill_rect(0, y, c.w, lay.footer.max(0) as usize, theme.chrome_bg);
+    c.fill_rect(0, y, c.w, 1, theme.chrome_rule);
     if !text.available() {
         return;
     }
     let ty = y + 1 + (lay.footer - 1 - text.line_height(em)) / 2;
     let right = text.width(&footer.right, em);
-    text.draw(c, w - lay.pad - right, ty, &footer.right, em, DIM);
+    text.draw(
+        c,
+        w - lay.pad - right,
+        ty,
+        &footer.right,
+        em,
+        theme.thumbs.dim,
+    );
     let room = (w - 3 * lay.pad - right).max(0);
     if !footer.detail.is_empty() {
         let gap = em as i32 * 2;
@@ -460,13 +461,20 @@ fn draw_footer(c: &mut Canvas, text: &mut Text, em: u32, lay: &Lay, footer: &Foo
         let need = text.width(&footer.left, em).min(NAME_KEEP_EM * em as i32);
         if name_room >= need {
             let left = text.ellipsize(&footer.left, em, name_room);
-            let shown = text.draw(c, lay.pad, ty, &left, em, NAME_ON);
-            text.draw(c, lay.pad + shown + gap, ty, &footer.detail, em, DIM);
+            let shown = text.draw(c, lay.pad, ty, &left, em, theme.gallery.name_on);
+            text.draw(
+                c,
+                lay.pad + shown + gap,
+                ty,
+                &footer.detail,
+                em,
+                theme.thumbs.dim,
+            );
             return;
         }
     }
     let left = text.ellipsize(&footer.left, em, room);
-    text.draw(c, lay.pad, ty, &left, em, NAME_ON);
+    text.draw(c, lay.pad, ty, &left, em, theme.gallery.name_on);
 }
 
 #[cfg(test)]

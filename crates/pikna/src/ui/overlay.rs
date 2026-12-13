@@ -6,18 +6,6 @@
 use super::canvas::Canvas;
 use super::text::Text;
 
-const BAR_BG: u32 = 0xD0141414;
-const BAR_FG: u32 = 0xFFF2F2F2;
-const BAR_BG_ERROR: u32 = 0xE0561414;
-const BAR_FG_ERROR: u32 = 0xFFFFE0DC;
-/// 面板的底色与正文色（说明面板、详细信息面板共用）。
-pub const PANEL_BG: u32 = 0xF0333333;
-pub const PANEL_FG: u32 = 0xFFD8D8D8;
-
-/// 面板标题的强调色。
-pub const ACCENT_ERROR: u32 = 0xFFFF8A80;
-pub const ACCENT_INFO: u32 = 0xFF8AB4F8;
-
 /// 信息条离窗口边缘的空隙、左右与上下的内边距（单位 em）。
 const BAR_MARGIN: f32 = 0.6;
 const BAR_PAD_X: f32 = 0.7;
@@ -53,9 +41,10 @@ pub fn info_bar(c: &mut Canvas, text: &mut Text, em: u32, s: &str, tone: Tone) {
     if s.is_empty() || !text.available() {
         return;
     }
+    let theme = c.theme;
     let (bg, fg) = match tone {
-        Tone::Normal => (BAR_BG, BAR_FG),
-        Tone::Error => (BAR_BG_ERROR, BAR_FG_ERROR),
+        Tone::Normal => (theme.overlay.bar_bg, theme.overlay.bar_fg),
+        Tone::Error => (theme.overlay.bar_bg_error, theme.overlay.bar_fg_error),
     };
     let (margin, pad_x, pad_y) = (
         scaled(em, BAR_MARGIN),
@@ -109,6 +98,7 @@ pub fn chip(c: &mut Canvas, text: &mut Text, em: u32, x: i32, y: i32, s: &str) {
     if s.is_empty() || !text.available() {
         return;
     }
+    let theme = c.theme;
     let (w, h) = chip_size(text, em, s);
     c.fill_round_rect(
         x,
@@ -116,7 +106,7 @@ pub fn chip(c: &mut Canvas, text: &mut Text, em: u32, x: i32, y: i32, s: &str) {
         w as usize,
         h as usize,
         scaled(em, 0.35) as usize,
-        BAR_BG,
+        theme.overlay.bar_bg,
     );
     text.draw(
         c,
@@ -124,7 +114,7 @@ pub fn chip(c: &mut Canvas, text: &mut Text, em: u32, x: i32, y: i32, s: &str) {
         y + scaled(em, BAR_PAD_Y),
         s,
         em,
-        BAR_FG,
+        theme.overlay.bar_fg,
     );
 }
 
@@ -169,6 +159,7 @@ pub fn notice(c: &mut Canvas, text: &mut Text, em: u32, title: &str, body: &str,
     if !text.available() {
         return;
     }
+    let theme = c.theme;
     let (margin, pad) = (scaled(em, 0.8), scaled(em, 1.0));
     let max_w = c.w as i32 - 2 * (margin + pad);
     if max_w <= 0 {
@@ -205,13 +196,13 @@ pub fn notice(c: &mut Canvas, text: &mut Text, em: u32, title: &str, body: &str,
         w as usize,
         h as usize,
         scaled(em, 0.5) as usize,
-        PANEL_BG,
+        theme.overlay.panel_bg,
     );
     let mut ty = y + pad;
     text.draw(c, x + pad, ty, &title, em, accent);
     ty += lh + gap;
     for l in &lines {
-        text.draw(c, x + pad, ty, l, em, PANEL_FG);
+        text.draw(c, x + pad, ty, l, em, theme.overlay.panel_fg);
         ty += lh;
     }
 }
@@ -219,6 +210,7 @@ pub fn notice(c: &mut Canvas, text: &mut Text, em: u32, title: &str, body: &str,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::theme::DARK;
 
     fn lit(buf: &[u32]) -> usize {
         buf.iter().filter(|&&p| p != 0xFF000000).count()
@@ -324,7 +316,7 @@ mod tests {
             14,
             "无法打开 photo.heic",
             "系统缺少 HEVC 解码器：请在 Microsoft Store 安装“HEVC 视频扩展”",
-            ACCENT_ERROR,
+            DARK.accent_error,
         );
         assert!(lit(&buf) > 1000);
         assert_eq!(buf[0], 0xFF000000, "面板居中，四角不画");
@@ -346,7 +338,7 @@ mod tests {
                 14,
                 "标题",
                 &"很长的正文 ".repeat(40),
-                ACCENT_INFO,
+                DARK.accent,
             );
         }
     }

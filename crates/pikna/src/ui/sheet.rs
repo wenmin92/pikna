@@ -7,17 +7,10 @@
 use std::ops::Range;
 
 use super::canvas::Canvas;
-use super::overlay::{self, ACCENT_INFO, PANEL_BG, PANEL_FG};
+use super::overlay;
 use super::text::Text;
 use crate::sheet::{Plot, Sheet};
 
-/// 名称那一栏的颜色（比内容暗一档）。
-const LABEL_FG: u32 = 0xFF9AA0A6;
-/// 滚动条的轨道与滑块。
-const TRACK: u32 = 0x30FFFFFF;
-const THUMB: u32 = 0x90FFFFFF;
-/// 直方图的底色（压在面板上，比面板更暗）。
-const PLOT_BG: u32 = 0x58000000;
 /// 直方图里红、绿、蓝三条各自加上的颜色：三条一样高的地方分量全满一样，是灰白色。
 const PLOT_ADD: [u32; 3] = [0x00D00000, 0x0000D000, 0x000000D0];
 /// 直方图有几行高。
@@ -328,7 +321,7 @@ fn bar_heights(bins: &[[u64; 256]; 3], width: usize, height: usize) -> Vec<[usiz
 /// 在 `area` 里画直方图：深色底，红绿蓝三条曲线加色叠在上面。
 fn draw_plot(c: &mut Canvas, area: Rect, plot: &Plot) {
     let (w, h) = (area.w.max(0) as usize, area.h.max(0) as usize);
-    c.fill_rect(area.x, area.y, w, h, PLOT_BG);
+    c.fill_rect(area.x, area.y, w, h, c.theme.sheet.plot_bg);
     let Plot::Bins(bins) = plot else {
         return;
     };
@@ -346,6 +339,7 @@ fn draw_plot(c: &mut Canvas, area: Rect, plot: &Plot) {
 
 /// 画面板；第一行是 `top`（越界就取最远能到的那一行）。
 pub fn draw(c: &mut Canvas, text: &mut Text, lay: &Layout, top: usize) {
+    let theme = c.theme;
     let (em, panel) = (lay.em, lay.panel);
     c.fill_round_rect(
         panel.x,
@@ -353,7 +347,7 @@ pub fn draw(c: &mut Canvas, text: &mut Text, lay: &Layout, top: usize) {
         panel.w as usize,
         panel.h as usize,
         scaled(em, 0.5) as usize,
-        PANEL_BG,
+        theme.overlay.panel_bg,
     );
     let top = top.min(lay.max_top());
     let mut y = lay.inner.y;
@@ -362,14 +356,14 @@ pub fn draw(c: &mut Canvas, text: &mut Text, lay: &Layout, top: usize) {
         match &lay.lines[i] {
             Line::Gap => {}
             Line::Heading(title) => {
-                text.draw(c, x, y, title, em, ACCENT_INFO);
+                text.draw(c, x, y, title, em, theme.accent);
             }
             Line::First { label, text: value } => {
-                text.draw(c, x, y, label, em, LABEL_FG);
-                text.draw(c, value_x, y, value, em, PANEL_FG);
+                text.draw(c, x, y, label, em, theme.muted);
+                text.draw(c, value_x, y, value, em, theme.overlay.panel_fg);
             }
             Line::More(value) => {
-                text.draw(c, value_x, y, value, em, PANEL_FG);
+                text.draw(c, value_x, y, value, em, theme.overlay.panel_fg);
             }
             Line::Plot => {
                 if let Some(plot) = &lay.plot {
@@ -390,8 +384,8 @@ pub fn draw(c: &mut Canvas, text: &mut Text, lay: &Layout, top: usize) {
         let x = panel.x + panel.w - scaled(em, 0.55);
         let r = (w / 2) as usize;
         let (w, track_h) = (w as usize, lay.inner.h as usize);
-        c.fill_round_rect(x, lay.inner.y, w, track_h, r, TRACK);
-        c.fill_round_rect(x, thumb_y, w, thumb_h as usize, r, THUMB);
+        c.fill_round_rect(x, lay.inner.y, w, track_h, r, theme.sheet.track);
+        c.fill_round_rect(x, thumb_y, w, thumb_h as usize, r, theme.sheet.thumb);
     }
 }
 

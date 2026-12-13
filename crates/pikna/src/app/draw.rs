@@ -21,15 +21,17 @@ use crate::ui::navigator;
 use crate::ui::overlay::{self, Tone};
 use crate::ui::status;
 use crate::ui::strip::draw as draw_strip;
+use crate::ui::theme::Theme;
 use crate::ui::toolbar::Action;
 
 /// 缓冲里 `rows` 这几行整宽的一块当画布：编辑视图里画面那一块（去掉了上面的工具栏、下面的状态栏），
 /// 往上画的叠加层坐标就是相对它的；平时 `rows` 是整个窗口。
-fn rows_of<'a>(buf: &'a mut [u32], w: usize, rows: &Range<usize>) -> Canvas<'a> {
-    Canvas::new(
+fn rows_of<'a>(buf: &'a mut [u32], w: usize, rows: &Range<usize>, theme: &'a Theme) -> Canvas<'a> {
+    Canvas::with_theme(
         &mut buf[rows.start * w..rows.end * w],
         w,
         rows.end - rows.start,
+        theme,
     )
 }
 
@@ -136,18 +138,18 @@ impl App {
                 tr("有未保存的修改").into(),
                 tr("这张图已经被编辑，还没有保存。\n\nS 或回车：另存为…\nD：放弃修改\nEsc：取消")
                     .into(),
-                overlay::ACCENT_INFO,
+                self.theme.accent,
             ));
         }
         if let Some((title, why)) = &self.error {
             // 原因本来是接在“打不开某某：”后面的小写片段（英文里是 “not a recognized image”），这里单独成段，要大写
-            return Some((title.clone(), capitalized(why), overlay::ACCENT_ERROR));
+            return Some((title.clone(), capitalized(why), self.theme.accent_error));
         }
         if self.pic.is_some() {
             return None;
         }
         match &self.wanted {
-            Some(w) => Some((tr("正在载入").into(), w.label(), overlay::ACCENT_INFO)),
+            Some(w) => Some((tr("正在载入").into(), w.label(), self.theme.accent)),
             None => {
                 // 有没有“操作一览”的按键各写一整段：别的语言的词序不同，零件拼不出来
                 let body = match self.keymap.hint(Action::Help) {
@@ -160,7 +162,7 @@ impl App {
                     )
                     .into(),
                 };
-                Some(("pikna".into(), body, overlay::ACCENT_INFO))
+                Some(("pikna".into(), body, self.theme.accent))
             }
         }
     }
@@ -207,6 +209,7 @@ impl App {
         }
         let look = self.toolbar_look();
         let em = self.em();
+        let theme = self.theme;
         // 编辑视图：窗口的几条栏（上面的工具栏、下面的状态栏、右边的参数面板）要画的东西
         let bars = self.bars();
         // 窗口里留的边（含底部的缩略图条）；缩略图条要画的格子（顺便把要的缩略图报给后台）
@@ -255,7 +258,7 @@ impl App {
         // 画廊盖住整个窗口：只有刚发生的事（信息条）、命令面板、右键菜单与边框还盖在它上面
         if let Some(paint) = &gallery_row {
             {
-                let mut canvas = Canvas::new(&mut buf, w, h);
+                let mut canvas = Canvas::with_theme(&mut buf, w, h, theme);
                 draw_gallery(
                     &mut canvas,
                     &mut self.text,
@@ -269,10 +272,10 @@ impl App {
             // 平时的文件信息、缩放比在这里没有意义，不画
             if let (Some((note, tone)), true) = (&bar, self.flash.is_some()) {
                 let above = h.saturating_sub(paint.lay.footer.max(0) as usize);
-                let mut grid = rows_of(&mut buf, w, &(0..above));
+                let mut grid = rows_of(&mut buf, w, &(0..above), theme);
                 overlay::info_bar(&mut grid, &mut self.text, em, note, *tone);
             }
-            let mut canvas = Canvas::new(&mut buf, w, h);
+            let mut canvas = Canvas::with_theme(&mut buf, w, h, theme);
             if let Some(tool) = self.tool.as_mut() {
                 tool.paint_form(&mut canvas, &mut self.text, em, None);
             }
@@ -382,7 +385,7 @@ impl App {
                 Some(_) => edit_view::Field::picture(area_w),
                 None => edit_view::Field::window(w as i32, em),
             };
-            let mut canvas = rows_of(&mut buf, w, &rows);
+            let mut canvas = rows_of(&mut buf, w, &rows, theme);
             if before.is_some() {
                 let marks = edit_view::Marks {
                     mode,
@@ -401,7 +404,7 @@ impl App {
         }
         // 跟着窗口坐标走的：拖出来的框、取色的色卡
         {
-            let mut canvas = Canvas::new(&mut buf, w, h);
+            let mut canvas = Canvas::with_theme(&mut buf, w, h, theme);
             if let Some(band) = &band {
                 band.paint(&mut canvas);
             }
@@ -413,7 +416,7 @@ impl App {
         }
         // 居中或靠边的说明、面板与信息条：对着画面那一块画，编辑视图里就不会跑到工具栏或状态栏底下去
         {
-            let mut canvas = rows_of(&mut buf, w, &rows);
+            let mut canvas = rows_of(&mut buf, w, &rows, theme);
             let carded = card.as_ref().is_some_and(|(words, live)| {
                 self.welcome
                     .paint(&mut canvas, &mut self.text, em, words, *live)
@@ -434,7 +437,7 @@ impl App {
                 overlay::info_bar(&mut canvas, &mut self.text, em, &bar, tone);
             }
         }
-        let mut canvas = Canvas::new(&mut buf, w, h);
+        let mut canvas = Canvas::with_theme(&mut buf, w, h, theme);
         // 工具在画面上的叠加层（裁剪框、参考线……）跟着画面的坐标走；编辑视图里栏随后盖上来
         if let Some(tool) = self.tool.as_mut() {
             tool.paint_overlay(&mut canvas, em, &self.view);

@@ -12,35 +12,6 @@ use crate::ui::canvas::Canvas;
 use crate::ui::icons::{self, Icon};
 use crate::ui::text::Text;
 
-const PANEL_BG: u32 = 0xF5242424;
-/// 停靠布局（独立窗口）的底色：不透明，窗口后面没有图要透出来。
-const DOCK_BG: u32 = 0xFF242424;
-/// 停靠布局里侧栏的底色：比正文略深。
-const SIDE_BG: u32 = 0xFF1D1E20;
-const PANEL_EDGE: u32 = 0x55FFFFFF;
-const ACCENT: u32 = 0xFF8AB4F8;
-const TEXT: u32 = 0xFFE8EAED;
-const MUTED: u32 = 0xFF9AA0A6;
-const DISABLED: u32 = 0xFF6B6F73;
-const TRACK: u32 = 0xFF4A4D52;
-const THUMB: u32 = 0xFFF1F3F4;
-const FIELD_BG: u32 = 0xFF17181A;
-const FIELD_EDGE: u32 = 0xFF5F6368;
-const BUTTON_BG: u32 = 0xFF3C4043;
-const BUTTON_HOVER: u32 = 0xFF4B4F53;
-const PRIMARY_BG: u32 = 0xFF3367D6;
-const PRIMARY_HOVER: u32 = 0xFF4A7BE8;
-const SEGMENT_ON: u32 = 0xFF3B5FA8;
-const ROW_FOCUS: u32 = 0x14FFFFFF;
-/// 标题栏的底色：比正文区略亮，不透明（几次叠画也不会变）。
-const TITLE_BG: u32 = 0xFF2C2D30;
-/// 分隔线：白色的一层薄薄的。
-const RULE: u32 = 0x33FFFFFF;
-/// 列表里相邻两行之间的细线：比分隔线更淡。
-const ROW_RULE: u32 = 0x14FFFFFF;
-/// 盖在停用字段上的一层：面板底色，六成不透明。
-const DIMMED: u32 = 0x99242424;
-
 /// 坐标与尺寸转成画布要的无符号数（负数当 0）。
 fn u(v: i32) -> usize {
     v.max(0) as usize
@@ -80,6 +51,7 @@ impl Form {
         if !text.available() {
             return;
         }
+        let theme = c.theme;
         // 紧凑排布的字号是排布时算好的那个，不是调用方给的
         let em = if self.compact { self.m.em as u32 } else { em };
         self.caret_at.set(None);
@@ -88,19 +60,19 @@ impl Form {
             self.draw_dock_back(c);
         } else {
             let radius = (em as f32 * 0.5).round() as i32;
-            fill(c, p, radius, PANEL_BG);
+            fill(c, p, radius, theme.form.panel_bg);
             // 标题栏：一条比正文略亮的底，底下一道细线，把标题和下面的内容分开
             let band = Rect::new(p.x + 1, p.y + 1, p.w - 2, self.m.title_h - 1);
-            fill(c, band, radius - 1, TITLE_BG);
+            fill(c, band, radius - 1, theme.form.title_bg);
             c.fill_rect(
                 band.x,
                 band.y + band.h / 2,
                 u(band.w),
                 u(band.h - band.h / 2),
-                TITLE_BG,
+                theme.form.title_bg,
             );
-            c.fill_rect(band.x, band.bottom() - 1, u(band.w), 1, RULE);
-            outline(c, p, radius, 1, PANEL_EDGE);
+            c.fill_rect(band.x, band.bottom() - 1, u(band.w), 1, theme.rule);
+            outline(c, p, radius, 1, theme.panel_edge);
             let lh = text.line_height(em);
             let title = text.ellipsize(&self.title, em, self.m.content_w());
             text.draw(
@@ -109,7 +81,7 @@ impl Form {
                 p.y + (self.m.title_h - lh) / 2,
                 &title,
                 em,
-                ACCENT,
+                theme.accent,
             );
         }
         for (i, (field, row)) in self.fields.iter().zip(&self.rows).enumerate() {
@@ -124,15 +96,15 @@ impl Form {
                 && !matches!(field, Field::Buttons(_))
                 && !whole_column
             {
-                fill(c, *row, self.m.radius(), ROW_FOCUS);
+                fill(c, *row, self.m.radius(), theme.form.row_focus);
                 let bar = Rect::new(row.x - self.m.pad + 3, row.y + 4, 2, (row.h - 8).max(2));
-                fill(c, bar, 1, ACCENT);
+                fill(c, bar, 1, theme.accent);
             }
             match field {
                 Field::Text(s) => self.draw_text(c, text, em, s, false, *row),
                 Field::Lead(s) => self.draw_text(c, text, em, s, true, *row),
                 Field::Gap => {}
-                Field::Rule => c.fill_rect(row.x, row.y + row.h / 2, u(row.w), 1, RULE),
+                Field::Rule => c.fill_rect(row.x, row.y + row.h / 2, u(row.w), 1, theme.rule),
                 Field::Slider(s) => self.draw_slider(c, text, em, i, s, *row),
                 Field::Number(n) => self.draw_number(c, text, em, i, n, *row),
                 Field::Input(t) => self.draw_input(c, text, em, i, t, *row),
@@ -144,7 +116,7 @@ impl Form {
             }
             // 停用的字段：蒙上一层面板底色，看上去就是灰的
             if self.off.contains(&i) {
-                c.fill_rect(row.x, row.y, u(row.w), u(row.h), DIMMED);
+                c.fill_rect(row.x, row.y, u(row.w), u(row.h), theme.form.dimmed);
             }
         }
     }
@@ -152,14 +124,15 @@ impl Form {
     /// 停靠布局的底：整个窗口一层不透明的底色，侧栏比正文略深、与正文之间一道细线，
     /// 顶栏之下也有一道细线。
     fn draw_dock_back(&self, c: &mut Canvas) {
+        let theme = c.theme;
         let p = self.panel;
-        c.fill_rect(p.x, p.y, u(p.w), u(p.h), DOCK_BG);
+        c.fill_rect(p.x, p.y, u(p.w), u(p.h), theme.form.dock_bg);
         if let Some(side) = self.side_back {
-            c.fill_rect(side.x, side.y, u(side.w), u(side.h), SIDE_BG);
-            c.fill_rect(side.right() - 1, side.y, 1, u(side.h), RULE);
+            c.fill_rect(side.x, side.y, u(side.w), u(side.h), theme.form.side_bg);
+            c.fill_rect(side.right() - 1, side.y, 1, u(side.h), theme.rule);
         }
         if let Some(y) = self.top_rule {
-            c.fill_rect(p.x, y, u(p.w), 1, RULE);
+            c.fill_rect(p.x, y, u(p.w), 1, theme.rule);
         }
     }
 
@@ -174,9 +147,14 @@ impl Form {
     /// 说明文字都用暗一点的颜色；`lead` 的第一段例外，用正文色。太长就折行（与排布时算行高
     /// 用的是同一个 [`text_paragraphs`]，行数对得上）。
     fn draw_text(&self, c: &mut Canvas, text: &mut Text, em: u32, s: &str, lead: bool, row: Rect) {
+        let theme = c.theme;
         let mut k = 0;
         for (p, para) in text_paragraphs(s, row.w, em as i32).iter().enumerate() {
-            let color = if lead && p == 0 { TEXT } else { MUTED };
+            let color = if lead && p == 0 {
+                theme.text
+            } else {
+                theme.muted
+            };
             for line in para {
                 let line = text.ellipsize(line, em, row.w);
                 let y = row.y + self.m.line * k + (self.m.line - text.line_height(em)) / 2;
@@ -195,13 +173,14 @@ impl Form {
         s: &Slider,
         row: Rect,
     ) {
+        let theme = c.theme;
         let m = &self.m;
         let (label, track, value) = slider_parts(row, m);
         let focused = self.is_focused(i);
         let active = self.is_hovered(i) || matches!(self.drag, Some(Drag::Slider(j)) if j == i);
         let ty = row.y + (row.h - text.line_height(em)) / 2;
         let name = text.ellipsize(s.label, em, m.label_room());
-        text.draw(c, label.x, ty, &name, em, TEXT);
+        text.draw(c, label.x, ty, &name, em, theme.text);
         let shown = s.fmt.format(s.value);
         let vw = text.width(&shown, em);
         text.draw(
@@ -210,7 +189,7 @@ impl Form {
             ty,
             &shown,
             em,
-            if focused { TEXT } else { MUTED },
+            if focused { theme.text } else { theme.muted },
         );
 
         let (lo, hi) = slider_span(track, m);
@@ -229,21 +208,21 @@ impl Form {
             c.fill_round_rect(lo, top, u(th), u(th), u(th / 2), hue_color(0.0));
             c.fill_round_rect(hi - th, top, u(th), u(th), u(th / 2), hue_color(1.0));
         } else {
-            c.fill_round_rect(lo, top, u(hi - lo), u(th), u(th / 2), TRACK);
-            c.fill_round_rect(lo, top, u(tx - lo), u(th), u(th / 2), ACCENT);
+            c.fill_round_rect(lo, top, u(hi - lo), u(th), u(th / 2), theme.form.track);
+            c.fill_round_rect(lo, top, u(tx - lo), u(th), u(th / 2), theme.accent);
             // 默认值处的小刻度，方便知道“回到原样”在哪
             if s.max > s.min {
                 let dx = lo
                     + ((hi - lo) as f64 * ((s.default - s.min) / (s.max - s.min))).round() as i32;
-                c.fill_rect(dx, cy - th, 1, u(2 * th), MUTED);
+                c.fill_rect(dx, cy - th, 1, u(2 * th), theme.muted);
             }
         }
         let r = m.em / 2 - i32::from(!active);
         let thumb = Rect::new(tx - r, cy - r, 2 * r, 2 * r);
-        fill(c, thumb, r, THUMB);
+        fill(c, thumb, r, theme.form.thumb);
         if focused {
             let ring = Rect::new(tx - r - 2, cy - r - 2, 2 * r + 4, 2 * r + 4);
-            outline(c, ring, r + 2, 2, ACCENT);
+            outline(c, ring, r + 2, 2, theme.accent);
         }
     }
 
@@ -256,40 +235,50 @@ impl Form {
         n: &Number,
         row: Rect,
     ) {
+        let theme = c.theme;
         let m = &self.m;
         let lh = text.line_height(em);
         let name = text.ellipsize(n.label, em, m.label_room());
-        text.draw(c, row.x, row.y + (row.h - lh) / 2, &name, em, TEXT);
+        text.draw(c, row.x, row.y + (row.h - lh) / 2, &name, em, theme.text);
         let b = number_box(row, m);
-        fill(c, b, m.radius(), FIELD_BG);
+        fill(c, b, m.radius(), theme.form.field_bg);
         let focused = self.is_focused(i);
-        let edge = if focused { ACCENT } else { FIELD_EDGE };
+        let edge = if focused {
+            theme.accent
+        } else {
+            theme.form.field_edge
+        };
         outline(c, b, m.radius(), if focused { 2 } else { 1 }, edge);
         let pad = m.em * 6 / 10;
         let shown = n.shown();
         let ty = b.y + (b.h - lh) / 2;
-        let w = text.draw(c, b.x + pad, ty, &shown, em, TEXT);
+        let w = text.draw(c, b.x + pad, ty, &shown, em, theme.text);
         if n.editing() {
             // 光标
-            c.fill_rect(b.x + pad + w + 1, ty + 1, 1, u(lh - 2), ACCENT);
+            c.fill_rect(b.x + pad + w + 1, ty + 1, 1, u(lh - 2), theme.accent);
         }
         if !n.suffix.is_empty() && !n.shows_zero() {
             let sw = text.width(n.suffix, em);
-            text.draw(c, b.right() - pad - sw, ty, n.suffix, em, MUTED);
+            text.draw(c, b.right() - pad - sw, ty, n.suffix, em, theme.muted);
         }
     }
 
     /// 文字框：标签、框、文字（放不下就跟着光标滚动）、选区、光标，以及输入法里没定稿的一段
     /// （带下划线，和正文区别开）。
     fn draw_input(&self, c: &mut Canvas, text: &mut Text, em: u32, i: usize, t: &Input, row: Rect) {
+        let theme = c.theme;
         let m = &self.m;
         let lh = text.line_height(em);
         let name = text.ellipsize(t.label, em, m.label_room());
-        text.draw(c, row.x, row.y + (row.h - lh) / 2, &name, em, TEXT);
+        text.draw(c, row.x, row.y + (row.h - lh) / 2, &name, em, theme.text);
         let b = input_box(row, m);
-        fill(c, b, m.radius(), FIELD_BG);
+        fill(c, b, m.radius(), theme.form.field_bg);
         let focused = self.is_focused(i);
-        let edge = if focused { ACCENT } else { FIELD_EDGE };
+        let edge = if focused {
+            theme.accent
+        } else {
+            theme.form.field_edge
+        };
         outline(c, b, m.radius(), if focused { 2 } else { 1 }, edge);
         let inner = input_text(row, m);
         let (left, room) = (inner.x, inner.w);
@@ -313,7 +302,7 @@ impl Form {
 
         if chars.is_empty() {
             let hint = text.ellipsize(t.hint, em, room);
-            text.draw(c, left, ty, &hint, em, MUTED);
+            text.draw(c, left, ty, &hint, em, theme.muted);
         }
         // 光标在输入法那一段的末尾；放不下的文字只在光标要跑出框时才滚，光标在框里就不动
         let cursor = caret + preedit.len();
@@ -325,7 +314,7 @@ impl Form {
             let (lo, hi) = (lo.max(win.first), hi.min(win.last));
             if lo < hi {
                 let r = Rect::new(x_of(lo), ty, x_of(hi) - x_of(lo), lh);
-                c.fill_rect(r.x, r.y, u(r.w), u(r.h), SEGMENT_ON);
+                c.fill_rect(r.x, r.y, u(r.w), u(r.h), theme.selection);
             }
         }
         // 一段一段画：输入法那一段换个颜色，另外加下划线
@@ -338,20 +327,20 @@ impl Form {
         };
         match composing {
             Some((lo, hi)) => {
-                piece(0, lo, TEXT, c);
-                piece(lo, hi, ACCENT, c);
-                piece(hi, chars.len(), TEXT, c);
+                piece(0, lo, theme.text, c);
+                piece(lo, hi, theme.accent, c);
+                piece(hi, chars.len(), theme.text, c);
                 let (a, z) = (lo.max(win.first), hi.min(win.last));
                 if a < z {
-                    c.fill_rect(x_of(a), ty + lh - 1, u(x_of(z) - x_of(a)), 1, ACCENT);
+                    c.fill_rect(x_of(a), ty + lh - 1, u(x_of(z) - x_of(a)), 1, theme.accent);
                 }
             }
-            None => piece(0, chars.len(), TEXT, c),
+            None => piece(0, chars.len(), theme.text, c),
         }
 
         let caret_x = left + win.caret_x;
         if focused {
-            c.fill_rect(caret_x, ty + 1, 1, u(lh - 2), ACCENT);
+            c.fill_rect(caret_x, ty + 1, 1, u(lh - 2), theme.accent);
             self.caret_at.set(Some(Rect::new(caret_x, ty, 1, lh)));
         }
         if composing.is_none() {
@@ -368,32 +357,33 @@ impl Form {
         ch: &Choice,
         row: Rect,
     ) {
+        let theme = c.theme;
         let m = &self.m;
         let lh = text.line_height(em);
         if !ch.label.is_empty() {
             let name = text.ellipsize(ch.label, em, m.label_room());
-            text.draw(c, row.x, row.y + (row.h - lh) / 2, &name, em, TEXT);
+            text.draw(c, row.x, row.y + (row.h - lh) / 2, &name, em, theme.text);
         }
         let cells = choice_cells(row, !ch.label.is_empty(), &ch.options, m);
         for (k, (cell, name)) in cells.iter().zip(&ch.options).enumerate() {
             let on = k == ch.selected;
             let hovered = self.hover.is_some_and(|h| h.field == i && h.sub == k);
             let bg = if on {
-                SEGMENT_ON
+                theme.selection
             } else if hovered {
-                BUTTON_HOVER
+                theme.form.button_hover
             } else {
-                BUTTON_BG
+                theme.form.button_bg
             };
             // 相邻两格之间留一像素的缝
             let cell = Rect::new(cell.x, cell.y, (cell.w - 1).max(1), cell.h);
             fill(c, cell, m.radius(), bg);
             if on && self.is_focused(i) {
-                outline(c, cell, m.radius(), 2, ACCENT);
+                outline(c, cell, m.radius(), 2, theme.accent);
             }
             let name = text.ellipsize(name, em, cell.w - m.em / 2);
             let w = text.width(&name, em);
-            let color = if on { TEXT } else { MUTED };
+            let color = if on { theme.text } else { theme.muted };
             text.draw(
                 c,
                 cell.x + (cell.w - w) / 2,
@@ -415,13 +405,14 @@ impl Form {
         list: &List,
         row: Rect,
     ) {
+        let theme = c.theme;
         let m = &self.m;
         let lh = text.line_height(em);
         // 列表像一个凹下去的框：比面板暗一层，带细边，跟上下的内容分得开（左右与别的控件对齐，上下比行多出 3 像素）
         if !list.plain {
             let well = Rect::new(row.x, row.y - 3, row.w, row.h + 6);
-            fill(c, well, m.radius(), FIELD_BG);
-            outline(c, well, m.radius(), 1, FIELD_EDGE);
+            fill(c, well, m.radius(), theme.form.field_bg);
+            outline(c, well, m.radius(), 1, theme.form.field_edge);
         }
         let body = list_body(row, list.scrollable(), m);
         let top = list.top();
@@ -438,8 +429,15 @@ impl Form {
             if entry.heading {
                 let inner = Rect::new(item.x + m.em / 2, item.y, item.w - m.em, item.h);
                 let name = text.ellipsize(&entry.name, em, inner.w);
-                text.draw(c, inner.x, item.y + (item.h - lh) / 2, &name, em, ACCENT);
-                c.fill_rect(inner.x, item.bottom() - 1, u(inner.w), 1, RULE);
+                text.draw(
+                    c,
+                    inner.x,
+                    item.y + (item.h - lh) / 2,
+                    &name,
+                    em,
+                    theme.accent,
+                );
+                c.fill_rect(inner.x, item.bottom() - 1, u(inner.w), 1, theme.rule);
                 continue;
             }
             let on = top + k == list.selected;
@@ -453,16 +451,16 @@ impl Form {
                     item.bottom() - 1,
                     u(item.w - m.em),
                     1,
-                    ROW_RULE,
+                    theme.form.row_rule,
                 );
             }
             if on {
-                fill(c, item, m.radius(), SEGMENT_ON);
+                fill(c, item, m.radius(), theme.selection);
                 if self.is_focused(i) {
-                    outline(c, item, m.radius(), 2, ACCENT);
+                    outline(c, item, m.radius(), 2, theme.accent);
                 }
             } else if hovered {
-                fill(c, item, m.radius(), BUTTON_BG);
+                fill(c, item, m.radius(), theme.form.button_bg);
             }
             let indent = m.em * i32::from(entry.depth);
             let inner = Rect::new(
@@ -484,11 +482,11 @@ impl Form {
             // 灰着的项：字比同样状态下的普通项暗一档（选中的那行底色是蓝的，太暗的字在上面看不清，
             // 所以选中时用普通的暗字）
             let (name_color, hint_color) = match (on, entry.dim) {
-                (true, false) => (TEXT, TEXT),
-                (false, false) if tree && entry.depth == 0 => (TEXT, DISABLED),
-                (false, false) => (MUTED, DISABLED),
-                (true, true) => (MUTED, MUTED),
-                (false, true) => (DISABLED, DISABLED),
+                (true, false) => (theme.text, theme.text),
+                (false, false) if tree && entry.depth == 0 => (theme.text, theme.disabled),
+                (false, false) => (theme.muted, theme.disabled),
+                (true, true) => (theme.muted, theme.muted),
+                (false, true) => (theme.disabled, theme.disabled),
             };
             text.draw(c, inner.x, y, &name, em, name_color);
             if hint_w > 0 {
@@ -497,10 +495,15 @@ impl Form {
         }
         if list.scrollable() {
             let track = scroll_track(row, m).offset(-2, 0);
-            fill(c, track, track.w / 2, TRACK);
+            fill(c, track, track.w / 2, theme.form.track);
             let thumb = scroll_thumb(track, list.items.len(), list.shown(), top);
             let held = matches!(self.drag, Some(Drag::Scroll(f)) if f == i);
-            fill(c, thumb, thumb.w / 2, if held { THUMB } else { MUTED });
+            fill(
+                c,
+                thumb,
+                thumb.w / 2,
+                if held { theme.form.thumb } else { theme.muted },
+            );
         }
     }
 
@@ -513,31 +516,32 @@ impl Form {
         ch: &Check,
         row: Rect,
     ) {
+        let theme = c.theme;
         let m = &self.m;
         let b = check_box(row, m);
         let r = m.radius() / 2 + 1;
         if ch.on {
-            fill(c, b, r, ACCENT);
+            fill(c, b, r, theme.accent);
             let mask = icons::render(Icon::Check, u(b.w));
-            c.blit_mask(b.x, b.y, u(b.w), u(b.w), &mask, FIELD_BG);
+            c.blit_mask(b.x, b.y, u(b.w), u(b.w), &mask, theme.form.field_bg);
         } else {
-            fill(c, b, r, FIELD_BG);
+            fill(c, b, r, theme.form.field_bg);
             outline(
                 c,
                 b,
                 r,
                 1,
                 if self.is_focused(i) {
-                    ACCENT
+                    theme.accent
                 } else {
-                    FIELD_EDGE
+                    theme.form.field_edge
                 },
             );
         }
         let lh = text.line_height(em);
         let x = b.right() + m.em * 6 / 10;
         let label = text.ellipsize(&ch.label, em, row.right() - x);
-        text.draw(c, x, row.y + (row.h - lh) / 2, &label, em, TEXT);
+        text.draw(c, x, row.y + (row.h - lh) / 2, &label, em, theme.text);
     }
 
     fn draw_buttons(
@@ -549,6 +553,7 @@ impl Form {
         bs: &[Button],
         row: Rect,
     ) {
+        let theme = c.theme;
         let m = &self.m;
         let labels: Vec<&str> = bs.iter().map(|b| b.label.as_str()).collect();
         let lh = text.line_height(em);
@@ -557,19 +562,29 @@ impl Form {
             let hovered = b.enabled && self.hover == Some(me);
             let pressed = matches!(self.drag, Some(Drag::Press(f)) if f == me);
             let (bg, fg) = match (b.role, b.enabled) {
-                (_, false) => (BUTTON_BG, DISABLED),
-                (Role::Primary, true) => {
-                    (if hovered { PRIMARY_HOVER } else { PRIMARY_BG }, 0xFFFFFFFF)
-                }
-                (Role::Normal | Role::Cancel, true) => {
-                    (if hovered { BUTTON_HOVER } else { BUTTON_BG }, TEXT)
-                }
+                (_, false) => (theme.form.button_bg, theme.disabled),
+                (Role::Primary, true) => (
+                    if hovered {
+                        theme.primary_hover
+                    } else {
+                        theme.primary_bg
+                    },
+                    theme.primary_text,
+                ),
+                (Role::Normal | Role::Cancel, true) => (
+                    if hovered {
+                        theme.form.button_hover
+                    } else {
+                        theme.form.button_bg
+                    },
+                    theme.text,
+                ),
             };
             // 按下去时整体下沉一像素
             let r = if pressed { r.offset(0, 1) } else { r };
             fill(c, r, m.radius(), bg);
             if self.focus == Some(me) {
-                outline(c, r, m.radius(), 2, ACCENT);
+                outline(c, r, m.radius(), 2, theme.accent);
             }
             let label = text.ellipsize(&b.label, em, r.w - m.em / 2);
             let w = text.width(&label, em);
@@ -578,14 +593,22 @@ impl Form {
     }
 
     fn draw_progress(&self, c: &mut Canvas, text: &mut Text, em: u32, pr: &Progress, row: Rect) {
+        let theme = c.theme;
         let m = &self.m;
         let lh = text.line_height(em);
         let label = text.ellipsize(&pr.label, em, m.label_w - m.em / 2);
-        text.draw(c, row.x, row.y + (row.h - lh) / 2, &label, em, TEXT);
+        text.draw(c, row.x, row.y + (row.h - lh) / 2, &label, em, theme.text);
         let bar = progress_bar(row, m);
-        c.fill_round_rect(bar.x, bar.y, u(bar.w), u(bar.h), u(bar.h / 2), TRACK);
+        c.fill_round_rect(
+            bar.x,
+            bar.y,
+            u(bar.w),
+            u(bar.h),
+            u(bar.h / 2),
+            theme.form.track,
+        );
         let done = (bar.w as f32 * pr.frac).round() as i32;
-        c.fill_round_rect(bar.x, bar.y, u(done), u(bar.h), u(bar.h / 2), ACCENT);
+        c.fill_round_rect(bar.x, bar.y, u(done), u(bar.h), u(bar.h / 2), theme.accent);
     }
 }
 
@@ -593,6 +616,7 @@ impl Form {
 mod tests {
     use super::super::{Button, Field, Fmt, Form, Role};
     use super::*;
+    use crate::ui::theme::DARK;
 
     fn form() -> Form {
         Form::new(
@@ -799,14 +823,14 @@ mod tests {
         // 第一行（没选中）最左边的一个像素：是框底色，比框外的面板暗
         let y = row.y + row.h / 6;
         let sum = |c: u32| ((c >> 16) & 0xFF) + ((c >> 8) & 0xFF) + (c & 0xFF);
-        assert_eq!(at(row.x + 1, y), FIELD_BG, "框里是比面板暗的底色");
+        assert_eq!(at(row.x + 1, y), DARK.form.field_bg, "框里是比面板暗的底色");
         assert!(
             sum(at(row.x + 1, y)) < sum(at(row.x - 8, y)),
             "框要比外面的面板暗"
         );
         // 框的边在行上方 3 像素，亮于框里也亮于面板
         let rim = at(row.x + row.w / 2, row.y - 3);
-        assert!(sum(rim) > sum(FIELD_BG), "上沿该有一圈浅色的边");
+        assert!(sum(rim) > sum(DARK.form.field_bg), "上沿该有一圈浅色的边");
         // 左右与别的控件对齐，不比行宽
         assert_eq!(at(row.x - 1, y), at(row.x - 8, y), "框不该比行向左伸出去");
         assert_eq!(

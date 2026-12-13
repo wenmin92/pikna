@@ -25,13 +25,14 @@ pub(super) fn paint_bands(c: &mut Canvas, ins: Insets) {
     let top = (ins.top.round() as i32).clamp(0, h);
     let bottom = (ins.bottom.round() as i32).clamp(0, h - top);
     let (left, right) = (ins.left.round() as i32, ins.right.round() as i32);
-    c.fill_rect(0, 0, w.max(0) as usize, top as usize, status::BG);
+    let bg = c.theme.chrome_bg;
+    c.fill_rect(0, 0, w.max(0) as usize, top as usize, bg);
     let between = (h - top - bottom).max(0) as usize;
     if left > 0 {
-        c.fill_rect(0, top, left as usize, between, status::BG);
+        c.fill_rect(0, top, left as usize, between, bg);
     }
     if right > 0 {
-        c.fill_rect(w - right, top, right as usize, between, status::BG);
+        c.fill_rect(w - right, top, right as usize, between, bg);
     }
 }
 
@@ -270,6 +271,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::theme::DARK;
 
     const PICTURE: u32 = 0xFF112233;
     const INS: Insets = Insets {
@@ -292,15 +294,15 @@ mod tests {
         let at = |x: usize, y: usize| buf[y * w + x];
         // 上面一整条（含右边那一列上方的一段）
         for x in [0, 50, 99] {
-            assert_eq!(at(x, 0), status::BG);
-            assert_eq!(at(x, 9), status::BG);
+            assert_eq!(at(x, 0), DARK.chrome_bg);
+            assert_eq!(at(x, 9), DARK.chrome_bg);
         }
         // 画面那一块原样
         assert_eq!(at(0, 10), PICTURE);
         assert_eq!(at(69, 40), PICTURE);
         // 右边那一列：从工具栏下面到状态栏上面
-        assert_eq!(at(70, 10), status::BG);
-        assert_eq!(at(99, 71), status::BG);
+        assert_eq!(at(70, 10), DARK.chrome_bg);
+        assert_eq!(at(99, 71), DARK.chrome_bg);
         // 状态栏那几行归状态栏自己铺底，这里不碰
         assert_eq!(at(80, 72), PICTURE);
         assert_eq!(at(10, 79), PICTURE);
@@ -309,7 +311,7 @@ mod tests {
     #[test]
     fn without_a_right_column_only_the_top_strip_is_painted() {
         let (buf, w) = painted(Insets { right: 0.0, ..INS });
-        assert!(buf[..10 * w].iter().all(|&p| p == status::BG));
+        assert!(buf[..10 * w].iter().all(|&p| p == DARK.chrome_bg));
         assert!(buf[10 * w..].iter().all(|&p| p == PICTURE));
     }
 
@@ -323,7 +325,7 @@ mod tests {
         };
         let (buf, _) = painted(ins);
         assert!(
-            buf.iter().all(|&p| p == status::BG),
+            buf.iter().all(|&p| p == DARK.chrome_bg),
             "整个画布都被盖住也不越界"
         );
     }

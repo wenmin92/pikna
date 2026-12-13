@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::theme::DARK;
 
 fn lay() -> Lay {
     // 缩略图最长边 64、字号 14：格 70、空隙 4、留白 5、框 2
@@ -440,10 +441,10 @@ fn the_bar_covers_its_rows_with_the_bar_colour_and_a_rule_on_top() {
     let l = lay();
     let buf = painted(&l, &[]);
     assert_eq!(at(&buf, 5, 9), 0xFF123456, "条以上的画面原样");
-    assert_eq!(at(&buf, 5, 10), RULE);
+    assert_eq!(at(&buf, 5, 10), DARK.chrome_rule);
     for y in 11..10 + l.height {
-        assert_eq!(at(&buf, 5, y), BG, "第 {y} 行");
-        assert_eq!(at(&buf, W as i32 - 1, y), BG);
+        assert_eq!(at(&buf, 5, y), DARK.chrome_bg, "第 {y} 行");
+        assert_eq!(at(&buf, W as i32 - 1, y), DARK.chrome_bg);
     }
     assert_eq!(at(&buf, 5, 10 + l.height), 0xFF123456, "条以下的原样");
 }
@@ -459,15 +460,15 @@ fn a_ready_thumbnail_is_centred_in_its_cell_and_not_scaled() {
     assert_eq!(at(&buf, 100 + 15 + 39, top + 25 + 19), red);
     assert_eq!(
         at(&buf, 100 + 14, top + 25),
-        CELL_BG,
+        DARK.thumbs.cell_bg,
         "缩略图左边是格的底色"
     );
     assert_eq!(
         at(&buf, 100 + 15, top + 24),
-        CELL_BG,
+        DARK.thumbs.cell_bg,
         "缩略图上边是格的底色"
     );
-    assert_eq!(at(&buf, 100 + 15 + 40, top + 25), CELL_BG);
+    assert_eq!(at(&buf, 100 + 15 + 40, top + 25), DARK.thumbs.cell_bg);
 }
 
 #[test]
@@ -482,7 +483,7 @@ fn a_transparent_thumbnail_sits_on_the_cell_colour() {
         ],
     );
     let (cx, cy) = (10 + l.cell / 2, 10 + 1 + l.pad + l.cell / 2);
-    assert_eq!(at(&buf, cx, cy), CELL_BG);
+    assert_eq!(at(&buf, cx, cy), DARK.thumbs.cell_bg);
     let half = at(&buf, 100 + l.cell / 2, cy);
     assert_eq!(half >> 24, 0xFF, "叠完是不透明的");
     let red = (half >> 16) & 0xFF;
@@ -513,25 +514,25 @@ fn the_current_cell_has_the_accent_frame_and_the_hovered_one_a_thin_grey_one() {
     for k in 0..l.frame {
         assert_eq!(
             at(&buf, 20 + k, top + l.cell / 2),
-            ACCENT_INFO,
+            DARK.accent,
             "左框第 {k} 像素"
         );
         assert_eq!(
             at(&buf, 20 + l.cell / 2, top + k),
-            ACCENT_INFO,
+            DARK.accent,
             "上框第 {k} 像素"
         );
     }
     assert_eq!(
         at(&buf, 20 + l.frame, top + l.cell / 2),
-        CELL_BG,
+        DARK.thumbs.cell_bg,
         "框里面是格的底"
     );
     // 指针停着：1 像素
-    assert_eq!(at(&buf, 150, top + l.cell / 2), HOVER);
-    assert_eq!(at(&buf, 151, top + l.cell / 2), CELL_BG);
+    assert_eq!(at(&buf, 150, top + l.cell / 2), DARK.thumbs.hover);
+    assert_eq!(at(&buf, 151, top + l.cell / 2), DARK.thumbs.cell_bg);
     // 平常的格没有框
-    assert_eq!(at(&buf, 280, top + l.cell / 2), CELL_BG);
+    assert_eq!(at(&buf, 280, top + l.cell / 2), DARK.thumbs.cell_bg);
 }
 
 #[test]
@@ -541,7 +542,7 @@ fn the_current_frame_wins_over_the_hover_frame() {
     both.current = true;
     both.hover = true;
     let buf = painted(&l, &[both]);
-    assert_eq!(at(&buf, 20, 10 + 1 + l.pad + l.cell / 2), ACCENT_INFO);
+    assert_eq!(at(&buf, 20, 10 + 1 + l.pad + l.cell / 2), DARK.accent);
 }
 
 #[test]
@@ -580,7 +581,7 @@ fn a_failed_cell_says_so_when_a_font_is_available() {
     }
     let lit = (0..l.cell)
         .flat_map(|dx| (0..l.cell).map(move |dy| (dx, dy)))
-        .filter(|&(dx, dy)| at(&buf, 50 + dx, top + dy) != CELL_BG)
+        .filter(|&(dx, dy)| at(&buf, 50 + dx, top + dy) != DARK.thumbs.cell_bg)
         .count();
     assert!(lit > 20, "该写上“无法预览”，只亮了 {lit} 个点");
 }
