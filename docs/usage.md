@@ -681,6 +681,8 @@ pikna config set keys.Ctrl+G grayscale
 pikna config unset keys.Ctrl+G
 ```
 
+`ui.theme` 可以写 `system`，或这 12 套内置主题之一：`dark`（深色）、`light`（浅色）、`nord`、`dracula`、`solarized-dark`、`solarized-light`、`one-dark`、`one-light`、`gruvbox-dark`、`gruvbox-light`、`github-dark`、`github-light`。`system` 会按系统明暗在 `dark` 与 `light` 之间切换；写其中一套主题名就固定使用它。
+
 ### 设置项
 
 <!-- generated:settings -->
@@ -688,7 +690,7 @@ pikna config unset keys.Ctrl+G
 | 名字 | 默认值 | 说明 |
 | --- | --- | --- |
 | `ui.language` | `auto` | 界面用哪种语言（auto 跟着系统；zh 中文；en 英文），改了马上生效 |
-| `ui.theme` | `system` | 界面用哪套颜色（system 跟着系统；dark 深色；light 浅色），改了马上生效 |
+| `ui.theme` | `system` | 界面用哪套颜色（system 跟着系统，也可以写一套内置主题的名字），改了马上生效 |
 | `single_instance` | `false` | 再次启动时把文件交给已经开着的窗口（true 或 false） |
 | `window.on_top` | `false` | 窗口总在别的窗口前面，命令 on-top 可以临时切换（true 或 false） |
 | `window.corner_zoom` | `true` | 拖窗口的四个角，图跟着缩放，松手后窗口收成图的形状（macOS 上没有；true 或 false） |

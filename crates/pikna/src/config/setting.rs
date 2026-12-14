@@ -346,7 +346,7 @@ impl Setting {
     pub fn about(self) -> &'static str {
         match self {
             Setting::Language => tr("界面用哪种语言（auto 跟着系统；zh 中文；en 英文），改了马上生效"),
-            Setting::Theme => tr("界面用哪套颜色（system 跟着系统；dark 深色；light 浅色），改了马上生效"),
+            Setting::Theme => tr("界面用哪套颜色（system 跟着系统，也可以写一套内置主题的名字），改了马上生效"),
             Setting::SingleInstance => tr("再次启动时把文件交给已经开着的窗口（true 或 false）"),
             Setting::OnTop => tr("窗口总在别的窗口前面，命令 on-top 可以临时切换（true 或 false）"),
             Setting::CornerZoom => {
@@ -759,15 +759,18 @@ impl Setting {
                 Setting::Language => Pref::from_key(raw)
                     .map(|pref| Value::Str(pref.key().to_string()))
                     .ok_or_else(|| tr_fmt!("“{raw}”不是界面语言，应写 auto、zh 或 en", raw = raw)),
-                Setting::Theme => match raw.to_ascii_lowercase().as_str() {
-                    "system" => Ok(Value::Str("system".to_string())),
-                    "dark" => Ok(Value::Str("dark".to_string())),
-                    "light" => Ok(Value::Str("light".to_string())),
-                    _ => Err(tr_fmt!(
-                        "“{raw}”不是界面主题，应写 system、dark 或 light",
-                        raw = raw
-                    )),
-                },
+                Setting::Theme => {
+                    let lower = raw.to_ascii_lowercase();
+                    if lower == "system" || crate::ui::theme::is_builtin_theme(&lower) {
+                        Ok(Value::Str(lower))
+                    } else {
+                        Err(tr_fmt!(
+                            "“{raw}”不是界面主题，应写 {choices}",
+                            raw = raw,
+                            choices = crate::ui::theme::theme_choice_list()
+                        ))
+                    }
+                }
                 Setting::OpenZoom => OpenZoom::from_key(raw)
                     .map(|mode| Value::Str(mode.key().to_string()))
                     .ok_or_else(|| {

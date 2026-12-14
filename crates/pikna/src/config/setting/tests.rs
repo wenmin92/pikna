@@ -335,7 +335,21 @@ fn the_interface_theme_is_system_or_a_builtin_theme_stored_in_lowercase() {
     assert!(cfg(&out).problems.is_empty(), "{out}");
     assert_eq!(cfg(&out).theme.as_deref(), Some("light"));
     assert_eq!(get(&cfg(&out), "ui.theme").unwrap(), "light");
-    for text in ["system", "dark", "light"] {
+    for text in [
+        "system",
+        "dark",
+        "light",
+        "nord",
+        "dracula",
+        "solarized-dark",
+        "solarized-light",
+        "one-dark",
+        "one-light",
+        "gruvbox-dark",
+        "gruvbox-light",
+        "github-dark",
+        "github-light",
+    ] {
         let out = one("", set_op("ui.theme", text));
         assert_eq!(cfg(&out).theme.as_deref(), Some(text), "{text}");
         assert_eq!(get(&cfg(&out), "ui.theme").unwrap(), text);
@@ -345,7 +359,21 @@ fn the_interface_theme_is_system_or_a_builtin_theme_stored_in_lowercase() {
     // 写错了不收，并把现在可以写的列出来
     for bad in ["sepia", "", "auto"] {
         let why = failure("", set_op("ui.theme", bad));
-        for text in ["system", "dark", "light"] {
+        for text in [
+            "system",
+            "dark",
+            "light",
+            "nord",
+            "dracula",
+            "solarized-dark",
+            "solarized-light",
+            "one-dark",
+            "one-light",
+            "gruvbox-dark",
+            "gruvbox-light",
+            "github-dark",
+            "github-light",
+        ] {
             assert!(why.contains(text), "{bad:?} 的提示里没有 {text}：{why}");
         }
     }

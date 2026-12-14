@@ -144,14 +144,15 @@ impl Config {
                 }
                 "theme" => {
                     if let Some(text) = problems.want(e, tr("字符串"), Value::as_str) {
-                        if matches!(text, "system" | "dark" | "light") {
+                        if text == "system" || crate::ui::theme::is_builtin_theme(text) {
                             self.theme = Some(text.to_string());
                         } else {
                             problems.add(
                                 e.line,
                                 tr_fmt!(
-                                    "[ui] theme：“{text}”不是界面主题，应写 system、dark 或 light",
-                                    text = text
+                                    "[ui] theme：“{text}”不是界面主题，应写 {choices}",
+                                    text = text,
+                                    choices = crate::ui::theme::theme_choice_list()
                                 ),
                             );
                         }

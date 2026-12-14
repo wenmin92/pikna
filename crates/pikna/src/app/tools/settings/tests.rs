@@ -2125,7 +2125,17 @@ fn the_theme_setting_is_a_list_with_system_first_then_builtins_and_swatches() {
             (false, "跟随系统"),
             (true, "内置主题"),
             (false, "深色"),
-            (false, "浅色")
+            (false, "浅色"),
+            (false, "Nord"),
+            (false, "Dracula"),
+            (false, "Solarized Dark"),
+            (false, "Solarized Light"),
+            (false, "One Dark"),
+            (false, "One Light"),
+            (false, "Gruvbox Dark"),
+            (false, "Gruvbox Light"),
+            (false, "GitHub Dark"),
+            (false, "GitHub Light")
         ]
     );
     assert_eq!(list.selected, 0);
@@ -2144,8 +2154,8 @@ fn the_theme_setting_is_a_list_with_system_first_then_builtins_and_swatches() {
         system.alternate,
         Some([LIGHT.chrome_bg, LIGHT.text, LIGHT.accent, LIGHT.selection])
     );
-    for row in [2, 3] {
-        assert!(list.items[row].swatch.is_some(), "第 {row} 行没有色板");
+    for (row, item) in list.items.iter().enumerate().take(14).skip(2) {
+        assert!(item.swatch.is_some(), "第 {row} 行没有色板");
     }
     assert!(list.items[1].swatch.is_none(), "标题行没有色板");
 }
@@ -2173,13 +2183,17 @@ fn picking_a_theme_writes_it_at_once_and_default_returns_to_system() {
     let mut rig = Rig::new("");
     let at = setting_index(Setting::Theme);
     rig.select(at);
-    // 列表行：0 跟随系统，1 标题，2 深色，3 浅色
-    rig.pick(general::EDIT, 3);
-    assert_eq!(rig.config().theme.as_deref(), Some("light"));
-    assert!(rig.text.contains("theme = \"light\""), "{}", rig.text);
-    assert_eq!(rig.tool.form.selected(general::EDIT), 3);
-    assert_eq!(rig.items()[at].1, "浅色");
-    assert_eq!(rig.note(general::NOTE), "界面主题已改为 浅色");
+    // 列表行：0 跟随系统，1 标题，2 深色，3 浅色，4 Nord
+    rig.pick(general::EDIT, 4);
+    assert_eq!(rig.config().theme.as_deref(), Some("nord"));
+    assert!(rig.text.contains("theme = \"nord\""), "{}", rig.text);
+    assert_eq!(rig.tool.form.selected(general::EDIT), 4);
+    assert_eq!(rig.items()[at].1, "Nord");
+    assert_eq!(rig.note(general::NOTE), "界面主题已改为 Nord");
+
+    rig.pick(general::EDIT, 6);
+    assert_eq!(rig.config().theme.as_deref(), Some("solarized-dark"));
+    assert_eq!(rig.items()[at].1, "Solarized Dark");
 
     rig.pick(general::EDIT, 2);
     assert_eq!(rig.config().theme.as_deref(), Some("dark"));

@@ -142,7 +142,7 @@ pub fn template() -> String {
         tr("
 [ui]
 # language = \"auto\"   # 界面用哪种语言：auto 跟着系统；zh 中文；en 英文。改了马上生效
-# theme = \"system\"   # 界面主题：system 跟着系统；dark 深色；light 浅色。改了马上生效
+# theme = \"system\"   # 界面主题：system 跟着系统，也可以写一套内置主题的名字。改了马上生效
 # toolbar = true   # 指针碰到窗口顶边时弹出工具栏；关掉就不弹，改用快捷键与右键菜单
 # toolbar_delay = 500   # 指针离开工具栏后多久收起，毫秒；0 是一离开就收（0～5000）
 # navigator = true   # 图比窗口大时，指针移到右上角弹出导航小窗

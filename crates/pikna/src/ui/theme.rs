@@ -1,7 +1,8 @@
 //! 界面主题：核心自绘界面零件共用的一张颜色表。
 //!
-//! 颜色写成 `0xAARRGGBB`，alpha 是不透明度（与 [`super::canvas`] 的约定一致）。目前有深色与浅色两套
-//! 内置表，运行时再按 `ui.theme` 与系统明暗解析出当前那一张。画布底色仍是 `view.background` 自己的设置，
+//! 颜色写成 `0xAARRGGBB`，alpha 是不透明度（与 [`super::canvas`] 的约定一致）。除了默认的深色与浅色，
+//! 还有十套按终端与编辑器标准配色适配的内置表，运行时再按 `ui.theme` 与系统明暗解析出当前那一张。
+//! 画布底色仍是 `view.background` 自己的设置，
 //! 不属于这里。直方图的红绿蓝通道色、标注调色板这类有内容语义的颜色也不进这张表；裁剪、旋转、透视等
 //! 编辑参考线与贴图窗口的颜色尚未全部收拢。
 
@@ -332,6 +333,344 @@ pub const LIGHT: Theme = Theme {
     },
 };
 
+/// 一套标准配色的锚点。界面零件比语法高亮多得多，所以不逐 token 抄终端配色：
+/// 只取表面、正文、强调、错误与选中这些辨识色，其他零件按明暗关系从这里展开。
+#[derive(Clone, Copy)]
+struct BuiltinSpec {
+    id: &'static str,
+    label: &'static str,
+    polarity: Polarity,
+    /// 状态栏、工具栏等不透明的窗口框架底色。
+    chrome: u32,
+    /// 表单、菜单、画廊格子等面板底色。
+    panel: u32,
+    /// 标题栏、按钮与抬高一层的表面。
+    raised: u32,
+    /// 输入框与缩略图衬底等凹下去的表面。
+    inset: u32,
+    text: u32,
+    muted: u32,
+    accent: u32,
+    /// 主按钮底色；有的标准配色用比链接强调色更深一档的蓝。
+    primary: u32,
+    primary_text: u32,
+    /// 文字里的错误强调色；深色主题里常比原配色的红亮一点，才看得清。
+    error: u32,
+    selection: u32,
+}
+
+const BLACK_RGB: u32 = 0x00_0000;
+const WHITE_RGB: u32 = 0xFF_FFFF;
+
+/// 标准配色的顺序与设置窗口一致：Nord、Dracula 两套经典深色在前，其余成对排。
+const STANDARD_SPECS: [BuiltinSpec; 10] = [
+    BuiltinSpec {
+        id: "nord",
+        label: "Nord",
+        polarity: Polarity::Dark,
+        chrome: 0x2E_3440,
+        panel: 0x3B_4252,
+        raised: 0x43_4C5E,
+        inset: 0x24_2933,
+        text: 0xEC_EFF4,
+        muted: 0x9F_B0C1,
+        accent: 0x88_C0D0,
+        primary: 0x88_C0D0,
+        primary_text: BLACK_RGB,
+        error: 0xCC_8188,
+        selection: 0x43_4C5E,
+    },
+    BuiltinSpec {
+        id: "dracula",
+        label: "Dracula",
+        polarity: Polarity::Dark,
+        chrome: 0x28_2A36,
+        panel: 0x34_3746,
+        raised: 0x44_475A,
+        inset: 0x19_1A21,
+        text: 0xF8_F8F2,
+        muted: 0xA6_ACCD,
+        accent: 0xBD_93F9,
+        primary: 0xBD_93F9,
+        primary_text: BLACK_RGB,
+        error: 0xFF_5555,
+        selection: 0x44_475A,
+    },
+    BuiltinSpec {
+        id: "solarized-dark",
+        label: "Solarized Dark",
+        polarity: Polarity::Dark,
+        chrome: 0x00_2B36,
+        panel: 0x06_313B,
+        raised: 0x0B_3B48,
+        inset: 0x00_1F27,
+        text: 0xA3_AFAF,
+        muted: 0x83_9496,
+        accent: 0x26_8BD2,
+        primary: 0x26_8BD2,
+        primary_text: BLACK_RGB,
+        error: 0xE3_5B59,
+        selection: 0x0B_3B48,
+    },
+    BuiltinSpec {
+        id: "solarized-light",
+        label: "Solarized Light",
+        polarity: Polarity::Light,
+        chrome: 0xEE_E8D5,
+        panel: 0xFD_F6E3,
+        raised: 0xE5_DFCA,
+        inset: 0xF8_F1DD,
+        text: 0x30_474D,
+        muted: 0x52_6D73,
+        accent: 0x1E_6FA8,
+        primary: 0x1E_6FA8,
+        primary_text: WHITE_RGB,
+        error: 0xB3_261E,
+        selection: 0xD9_D2BD,
+    },
+    BuiltinSpec {
+        id: "one-dark",
+        label: "One Dark",
+        polarity: Polarity::Dark,
+        chrome: 0x28_2C34,
+        panel: 0x2C_313C,
+        raised: 0x3A_4050,
+        inset: 0x21_252B,
+        text: 0xAB_B2BF,
+        muted: 0x98_A2B3,
+        accent: 0x61_AFEF,
+        primary: 0x61_AFEF,
+        primary_text: BLACK_RGB,
+        error: 0xE0_6C75,
+        selection: 0x3A_4050,
+    },
+    BuiltinSpec {
+        id: "one-light",
+        label: "One Light",
+        polarity: Polarity::Light,
+        chrome: 0xFA_FAFA,
+        panel: 0xFF_FFFF,
+        raised: 0xE0_E1E4,
+        inset: 0xF0_F0F1,
+        text: 0x38_3A42,
+        muted: 0x6D_6F75,
+        accent: 0x38_66D0,
+        primary: 0x38_66D0,
+        primary_text: WHITE_RGB,
+        error: 0xCA_1243,
+        selection: 0xD3_DCFA,
+    },
+    BuiltinSpec {
+        id: "gruvbox-dark",
+        label: "Gruvbox Dark",
+        polarity: Polarity::Dark,
+        chrome: 0x28_2828,
+        panel: 0x3C_3836,
+        raised: 0x50_4945,
+        inset: 0x1D_2021,
+        text: 0xEB_DBB2,
+        muted: 0xB5_A687,
+        accent: 0x83_A598,
+        primary: 0x83_A598,
+        primary_text: BLACK_RGB,
+        error: 0xFB_4934,
+        selection: 0x50_4945,
+    },
+    BuiltinSpec {
+        id: "gruvbox-light",
+        label: "Gruvbox Light",
+        polarity: Polarity::Light,
+        chrome: 0xEB_DBB2,
+        panel: 0xFB_F1C7,
+        raised: 0xD5_C4A1,
+        inset: 0xF2_E5BC,
+        text: 0x3C_3836,
+        muted: 0x66_5F52,
+        accent: 0x07_6678,
+        primary: 0x07_6678,
+        primary_text: WHITE_RGB,
+        error: 0x9D_0006,
+        selection: 0xD5_C4A1,
+    },
+    BuiltinSpec {
+        id: "github-dark",
+        label: "GitHub Dark",
+        polarity: Polarity::Dark,
+        chrome: 0x0D_1117,
+        panel: 0x16_1B22,
+        raised: 0x21_262D,
+        inset: 0x01_0409,
+        text: 0xE6_EDF3,
+        muted: 0x8C_929A,
+        accent: 0x2F_81F7,
+        primary: 0x1F_6FEB,
+        primary_text: WHITE_RGB,
+        error: 0xF8_5149,
+        selection: 0x16_3F7C,
+    },
+    BuiltinSpec {
+        id: "github-light",
+        label: "GitHub Light",
+        polarity: Polarity::Light,
+        chrome: 0xF6_F8FA,
+        panel: 0xFF_FFFF,
+        raised: 0xEA_EEF2,
+        inset: 0xF6_F8FA,
+        text: 0x1F_2328,
+        muted: 0x59_636E,
+        accent: 0x09_69DA,
+        primary: 0x09_69DA,
+        primary_text: WHITE_RGB,
+        error: 0xCF_222E,
+        selection: 0xD8_E7FB,
+    },
+];
+
+/// 内置主题的配置 ID（不含 `system`），按设置窗口的顺序。
+pub(crate) fn builtin_theme_ids() -> impl Iterator<Item = &'static str> {
+    ["dark", "light"]
+        .into_iter()
+        .chain(STANDARD_SPECS.iter().map(|spec| spec.id))
+}
+
+pub(crate) fn is_builtin_theme(name: &str) -> bool {
+    builtin_theme_ids().any(|id| id == name)
+}
+
+/// 配置错误提示里列出的合法写法；`system` 不是目录里的主题，单独补在最前。
+pub(crate) fn theme_choice_list() -> String {
+    let mut names = vec!["system"];
+    names.extend(builtin_theme_ids());
+    names.join(", ")
+}
+
+const fn opaque(rgb: u32) -> u32 {
+    0xFF00_0000 | (rgb & WHITE_RGB)
+}
+
+const fn translucent(alpha: u32, rgb: u32) -> u32 {
+    (alpha << 24) | (rgb & WHITE_RGB)
+}
+
+/// 向 `b` 混 `percent`%（0 是 `a`，100 是 `b`），输入输出都是不透明的 RRGGBB。
+const fn mix_rgb(a: u32, b: u32, percent: u32) -> u32 {
+    let inverse = 100 - percent;
+    let red = (((a >> 16) & 0xFF) * inverse + ((b >> 16) & 0xFF) * percent + 50) / 100;
+    let green = (((a >> 8) & 0xFF) * inverse + ((b >> 8) & 0xFF) * percent + 50) / 100;
+    let blue = ((a & 0xFF) * inverse + (b & 0xFF) * percent + 50) / 100;
+    (red << 16) | (green << 8) | blue
+}
+
+/// 从一组调色锚点展开成 Pikna 需要的完整零件表。深色主题里错误条的红压暗，
+/// 不然半透明的红叠到白色图像上会太亮；浅色主题里直接用这套配色的错误红。
+const fn standard_theme(spec: BuiltinSpec) -> Theme {
+    let dark = matches!(spec.polarity, Polarity::Dark);
+    let row_tone = if dark { WHITE_RGB } else { BLACK_RGB };
+    let track = mix_rgb(spec.raised, spec.text, 10);
+    let error_surface = if dark {
+        mix_rgb(spec.error, BLACK_RGB, 45)
+    } else {
+        spec.error
+    };
+    let bar_base = if dark {
+        mix_rgb(spec.chrome, BLACK_RGB, 45)
+    } else {
+        spec.chrome
+    };
+    Theme {
+        accent: opaque(spec.accent),
+        accent_error: opaque(spec.error),
+        text: opaque(spec.text),
+        muted: opaque(spec.muted),
+        disabled: opaque(mix_rgb(spec.muted, spec.chrome, 45)),
+        panel_edge: translucent(0x55, row_tone),
+        rule: translucent(0x33, row_tone),
+        selection: opaque(spec.selection),
+        primary_bg: opaque(spec.primary),
+        primary_hover: opaque(mix_rgb(spec.primary, spec.text, 12)),
+        primary_text: opaque(spec.primary_text),
+        chrome_bg: opaque(spec.chrome),
+        chrome_rule: opaque(mix_rgb(spec.chrome, spec.text, if dark { 14 } else { 9 })),
+        form: FormTheme {
+            panel_bg: translucent(0xF5, spec.panel),
+            dock_bg: opaque(spec.panel),
+            side_bg: opaque(if dark {
+                mix_rgb(spec.chrome, spec.panel, 25)
+            } else {
+                spec.chrome
+            }),
+            title_bg: opaque(spec.raised),
+            track: opaque(track),
+            thumb: opaque(mix_rgb(track, spec.text, 35)),
+            field_bg: opaque(spec.inset),
+            field_edge: opaque(mix_rgb(spec.inset, spec.text, 32)),
+            button_bg: opaque(spec.raised),
+            button_hover: opaque(mix_rgb(spec.raised, spec.text, if dark { 12 } else { 6 })),
+            row_focus: translucent(0x14, row_tone),
+            row_rule: translucent(0x14, row_tone),
+            dimmed: translucent(0x99, spec.panel),
+        },
+        menu: MenuTheme {
+            panel_bg: translucent(0xFA, spec.panel),
+        },
+        toolbar: ToolbarTheme {
+            bar_bg: translucent(0xEB, spec.chrome),
+            hover_bg: opaque(mix_rgb(spec.chrome, spec.text, if dark { 14 } else { 6 })),
+            pressed_bg: opaque(mix_rgb(spec.chrome, spec.text, if dark { 25 } else { 12 })),
+            close_hover_bg: opaque(error_surface),
+            icon: opaque(spec.text),
+            icon_disabled: opaque(mix_rgb(spec.muted, spec.chrome, 45)),
+        },
+        status: StatusTheme {
+            fg: opaque(mix_rgb(spec.text, spec.chrome, 6)),
+            fg_state: opaque(spec.muted),
+        },
+        overlay: OverlayTheme {
+            bar_bg: translucent(0xD0, bar_base),
+            bar_fg: opaque(spec.text),
+            bar_bg_error: translucent(0xE0, error_surface),
+            bar_fg_error: opaque(WHITE_RGB),
+            panel_bg: translucent(0xF0, spec.panel),
+            panel_fg: opaque(mix_rgb(spec.text, spec.chrome, 6)),
+        },
+        sheet: SheetTheme {
+            track: translucent(0x30, row_tone),
+            thumb: translucent(0x90, row_tone),
+            plot_bg: translucent(0x58, BLACK_RGB),
+        },
+        thumbs: ThumbsTheme {
+            cell_bg: opaque(spec.panel),
+            hover: opaque(spec.muted),
+            dim: opaque(spec.muted),
+        },
+        gallery: GalleryTheme {
+            hover_bg: opaque(if dark {
+                mix_rgb(spec.panel, spec.text, 6)
+            } else {
+                spec.panel
+            }),
+            select_bg: opaque(if dark {
+                mix_rgb(spec.panel, spec.selection, 50)
+            } else {
+                spec.selection
+            }),
+            name: opaque(spec.muted),
+            name_on: opaque(spec.text),
+        },
+        navigator: NavigatorTheme {
+            plate: translucent(0xE0, bar_base),
+            shade: translucent(0x90, BLACK_RGB),
+            thumb_bg: opaque(spec.inset),
+        },
+        welcome: WelcomeTheme {
+            primary_down: opaque(mix_rgb(spec.primary, BLACK_RGB, 15)),
+            primary_hint: opaque(mix_rgb(spec.primary, spec.primary_text, 82)),
+            row_hover: translucent(0x2E, row_tone),
+            row_down: translucent(0x47, row_tone),
+        },
+    }
+}
+
 /// 主题是深是浅（系统标题栏等系统界面要按它配合）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Polarity {
@@ -368,7 +707,7 @@ pub struct Catalog {
 impl Catalog {
     /// 按设置窗口里排好的顺序列出内置主题。
     pub fn builtins() -> Catalog {
-        let entries = [
+        let mut entries: Vec<ThemeEntry> = [
             ("dark", "Dark", Polarity::Dark, DARK),
             ("light", "Light", Polarity::Light, LIGHT),
         ]
@@ -381,6 +720,13 @@ impl Catalog {
             custom: false,
         })
         .collect();
+        entries.extend(STANDARD_SPECS.iter().map(|spec| ThemeEntry {
+            id: spec.id.to_string(),
+            label: spec.label.to_string(),
+            polarity: spec.polarity,
+            theme: standard_theme(*spec),
+            custom: false,
+        }));
         Catalog { entries }
     }
 
@@ -638,8 +984,12 @@ mod tests {
     }
 
     #[test]
-    fn dark_and_light_keep_critical_text_readable() {
-        for theme in [DARK, LIGHT] {
+    fn builtin_themes_keep_critical_text_readable() {
+        for theme in Catalog::builtins()
+            .entries()
+            .iter()
+            .map(|entry| entry.theme)
+        {
             // 正文在不透明的窗口、表单、输入框与按钮底上至少 4.5:1
             for bg in [
                 theme.chrome_bg,
@@ -705,10 +1055,223 @@ mod tests {
     }
 
     #[test]
+    fn the_builtin_catalog_has_the_standard_themes_in_the_settings_order() {
+        let catalog = Catalog::builtins();
+        let rows: Vec<(&str, &str, Polarity)> = catalog
+            .entries()
+            .iter()
+            .map(|entry| (entry.id.as_str(), entry.label.as_str(), entry.polarity))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("dark", "Dark", Polarity::Dark),
+                ("light", "Light", Polarity::Light),
+                ("nord", "Nord", Polarity::Dark),
+                ("dracula", "Dracula", Polarity::Dark),
+                ("solarized-dark", "Solarized Dark", Polarity::Dark),
+                ("solarized-light", "Solarized Light", Polarity::Light),
+                ("one-dark", "One Dark", Polarity::Dark),
+                ("one-light", "One Light", Polarity::Light),
+                ("gruvbox-dark", "Gruvbox Dark", Polarity::Dark),
+                ("gruvbox-light", "Gruvbox Light", Polarity::Light),
+                ("github-dark", "GitHub Dark", Polarity::Dark),
+                ("github-light", "GitHub Light", Polarity::Light),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_standard_themes_keep_their_palette_anchors() {
+        let catalog = Catalog::builtins();
+        let entry = |id: &str| {
+            catalog
+                .entries()
+                .iter()
+                .find(|entry| entry.id == id)
+                .unwrap_or_else(|| panic!("目录里没有 {id}"))
+        };
+        let anchors = |id: &str| {
+            let theme = &entry(id).theme;
+            (
+                theme.chrome_bg,
+                theme.form.dock_bg,
+                theme.form.title_bg,
+                theme.form.field_bg,
+                theme.text,
+                theme.muted,
+                theme.accent,
+                theme.primary_bg,
+                theme.primary_text,
+                theme.accent_error,
+                theme.selection,
+            )
+        };
+        assert_eq!(
+            anchors("nord"),
+            (
+                0xFF2E_3440,
+                0xFF3B_4252,
+                0xFF43_4C5E,
+                0xFF24_2933,
+                0xFFEC_EFF4,
+                0xFF9F_B0C1,
+                0xFF88_C0D0,
+                0xFF88_C0D0,
+                0xFF00_0000,
+                0xFFCC_8188,
+                0xFF43_4C5E,
+            )
+        );
+        assert_eq!(
+            anchors("dracula"),
+            (
+                0xFF28_2A36,
+                0xFF34_3746,
+                0xFF44_475A,
+                0xFF19_1A21,
+                0xFFF8_F8F2,
+                0xFFA6_ACCD,
+                0xFFBD_93F9,
+                0xFFBD_93F9,
+                0xFF00_0000,
+                0xFFFF_5555,
+                0xFF44_475A,
+            )
+        );
+        assert_eq!(
+            anchors("solarized-dark"),
+            (
+                0xFF00_2B36,
+                0xFF06_313B,
+                0xFF0B_3B48,
+                0xFF00_1F27,
+                0xFFA3_AFAF,
+                0xFF83_9496,
+                0xFF26_8BD2,
+                0xFF26_8BD2,
+                0xFF00_0000,
+                0xFFE3_5B59,
+                0xFF0B_3B48,
+            )
+        );
+        assert_eq!(
+            anchors("one-dark"),
+            (
+                0xFF28_2C34,
+                0xFF2C_313C,
+                0xFF3A_4050,
+                0xFF21_252B,
+                0xFFAB_B2BF,
+                0xFF98_A2B3,
+                0xFF61_AFEF,
+                0xFF61_AFEF,
+                0xFF00_0000,
+                0xFFE0_6C75,
+                0xFF3A_4050,
+            )
+        );
+        assert_eq!(
+            anchors("gruvbox-dark"),
+            (
+                0xFF28_2828,
+                0xFF3C_3836,
+                0xFF50_4945,
+                0xFF1D_2021,
+                0xFFEB_DBB2,
+                0xFFB5_A687,
+                0xFF83_A598,
+                0xFF83_A598,
+                0xFF00_0000,
+                0xFFFB_4934,
+                0xFF50_4945,
+            )
+        );
+        assert_eq!(
+            anchors("github-dark"),
+            (
+                0xFF0D_1117,
+                0xFF16_1B22,
+                0xFF21_262D,
+                0xFF01_0409,
+                0xFFE6_EDF3,
+                0xFF8C_929A,
+                0xFF2F_81F7,
+                0xFF1F_6FEB,
+                0xFFFF_FFFF,
+                0xFFF8_5149,
+                0xFF16_3F7C,
+            )
+        );
+        assert_eq!(
+            anchors("solarized-light"),
+            (
+                0xFFEE_E8D5,
+                0xFFFD_F6E3,
+                0xFFE5_DFCA,
+                0xFFF8_F1DD,
+                0xFF30_474D,
+                0xFF52_6D73,
+                0xFF1E_6FA8,
+                0xFF1E_6FA8,
+                0xFFFF_FFFF,
+                0xFFB3_261E,
+                0xFFD9_D2BD,
+            )
+        );
+        assert_eq!(
+            anchors("one-light"),
+            (
+                0xFFFA_FAFA,
+                0xFFFF_FFFF,
+                0xFFE0_E1E4,
+                0xFFF0_F0F1,
+                0xFF38_3A42,
+                0xFF6D_6F75,
+                0xFF38_66D0,
+                0xFF38_66D0,
+                0xFFFF_FFFF,
+                0xFFCA_1243,
+                0xFFD3_DCFA,
+            )
+        );
+        assert_eq!(
+            anchors("gruvbox-light"),
+            (
+                0xFFEB_DBB2,
+                0xFFFB_F1C7,
+                0xFFD5_C4A1,
+                0xFFF2_E5BC,
+                0xFF3C_3836,
+                0xFF66_5F52,
+                0xFF07_6678,
+                0xFF07_6678,
+                0xFFFF_FFFF,
+                0xFF9D_0006,
+                0xFFD5_C4A1,
+            )
+        );
+        assert_eq!(
+            anchors("github-light"),
+            (
+                0xFFF6_F8FA,
+                0xFFFF_FFFF,
+                0xFFEA_EEF2,
+                0xFFF6_F8FA,
+                0xFF1F_2328,
+                0xFF59_636E,
+                0xFF09_69DA,
+                0xFF09_69DA,
+                0xFFFF_FFFF,
+                0xFFCF_222E,
+                0xFFD8_E7FB,
+            )
+        );
+    }
+
+    #[test]
     fn the_builtin_catalog_resolves_system_and_fixed_themes() {
         let catalog = Catalog::builtins();
-        assert_eq!(catalog.entries()[0].id, "dark");
-        assert_eq!(catalog.entries()[1].id, "light");
         assert_eq!(catalog.entries()[0].polarity, Polarity::Dark);
         assert_eq!(catalog.entries()[1].polarity, Polarity::Light);
 
@@ -728,6 +1291,10 @@ mod tests {
         assert_eq!(
             catalog.resolve(Some("light"), SystemTheme::Dark).accent,
             LIGHT.accent
+        );
+        assert_eq!(
+            catalog.resolve(Some("nord"), SystemTheme::Light).accent,
+            0xFF88_C0D0
         );
         assert_eq!(
             catalog.resolve(Some("missing"), SystemTheme::Light).accent,

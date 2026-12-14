@@ -179,7 +179,21 @@ fn the_interface_language_is_read_and_a_wrong_one_is_reported_not_guessed() {
 
 #[test]
 fn the_interface_theme_is_read_and_a_wrong_one_is_reported_not_guessed() {
-    for text in ["system", "dark", "light"] {
+    for text in [
+        "system",
+        "dark",
+        "light",
+        "nord",
+        "dracula",
+        "solarized-dark",
+        "solarized-light",
+        "one-dark",
+        "one-light",
+        "gruvbox-dark",
+        "gruvbox-light",
+        "github-dark",
+        "github-light",
+    ] {
         let cfg = Config::parse(&format!("[ui]\ntheme = \"{text}\"\n"));
         assert_eq!(cfg.problems, Vec::<String>::new(), "{text}");
         assert_eq!(cfg.theme.as_deref(), Some(text), "{text}");
@@ -199,7 +213,18 @@ fn the_interface_theme_is_read_and_a_wrong_one_is_reported_not_guessed() {
     }
     let cfg = Config::parse("[ui]\ntheme = \"sepia\"\n");
     assert!(
-        cfg.problems[0].contains("“sepia”") && cfg.problems[0].contains("system、dark 或 light"),
+        cfg.problems[0].contains("“sepia”")
+            && [
+                "system",
+                "dark",
+                "light",
+                "nord",
+                "dracula",
+                "solarized-dark",
+                "github-light"
+            ]
+            .iter()
+            .all(|name| cfg.problems[0].contains(name)),
         "{}",
         cfg.problems[0]
     );

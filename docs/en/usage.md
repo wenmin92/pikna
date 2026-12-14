@@ -826,6 +826,8 @@ pikna config set keys.Ctrl+G grayscale
 pikna config unset keys.Ctrl+G
 ```
 
+`ui.theme` can be `system`, or one of these 12 built-in themes: `dark`, `light`, `nord`, `dracula`, `solarized-dark`, `solarized-light`, `one-dark`, `one-light`, `gruvbox-dark`, `gruvbox-light`, `github-dark` and `github-light`. `system` switches between `dark` and `light` as the system appearance changes; writing one of the theme names fixes the interface to that theme.
+
 ### All settings
 
 <!-- generated:settings -->
@@ -833,7 +835,7 @@ pikna config unset keys.Ctrl+G
 | Name | Default | Description |
 | --- | --- | --- |
 | `ui.language` | `auto` | Which language the interface uses (auto follows the system; zh is Chinese; en is English). Changes take effect at once |
-| `ui.theme` | `system` | Which color theme the interface uses (system follows the system appearance; dark and light are the built-in themes). Changes take effect at once |
+| `ui.theme` | `system` | Which color theme the interface uses (system follows the system appearance, or write the name of a built-in theme). Changes take effect at once |
 | `single_instance` | `false` | When started again, open the files in the window that is already open (true or false) |
 | `window.on_top` | `false` | Keep the window in front of other windows; the on-top command can toggle it temporarily (true or false) |
 | `window.corner_zoom` | `true` | Drag a window corner to scale the image with it; when you let go, the window snaps to the image’s shape (not available on macOS; true or false) |
@@ -1108,4 +1110,4 @@ PNG, JPEG, WebP, GIF, TIFF, BMP. For the options when saving see [section 5](#5-
 - **What if something in the configuration file is wrong?** Lines that cannot be understood are skipped, and the rest take effect as usual; `pikna config`, `pikna keys` and the Settings window all point out which line it is and what the problem is.
 - **I want it to open just one window.** Set `single_instance` to `true`: when it is started again, the files are handed to the window that is already open (effective from the next start).
 
-<!-- translated-from: 17584409021c -->
+<!-- translated-from: 91b06bc73506 -->
