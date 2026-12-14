@@ -144,7 +144,7 @@ impl Config {
                 }
                 "theme" => {
                     if let Some(text) = problems.want(e, tr("字符串"), Value::as_str) {
-                        if text == "system" || crate::ui::theme::is_builtin_theme(text) {
+                        if self.has_theme(text) {
                             self.theme = Some(text.to_string());
                         } else {
                             problems.add(
@@ -152,7 +152,7 @@ impl Config {
                                 tr_fmt!(
                                     "[ui] theme：“{text}”不是界面主题，应写 {choices}",
                                     text = text,
-                                    choices = crate::ui::theme::theme_choice_list()
+                                    choices = self.theme_choice_list()
                                 ),
                             );
                         }
@@ -185,6 +185,137 @@ impl Config {
                 *slot = Some(v);
             }
         }
+    }
+
+    pub(super) fn read_theme(&mut self, table: &toml::Table, problems: &mut Problems) {
+        let mut complete = true;
+        let name = match table.get("name") {
+            None => {
+                problems.add(
+                    table.line,
+                    tr("[[theme]] 缺少 name（主题名），这一整段被忽略"),
+                );
+                complete = false;
+                None
+            }
+            Some(entry) => match problems.want(entry, tr("字符串"), Value::as_str) {
+                Some(raw) => {
+                    let name = raw.trim();
+                    if name.is_empty() {
+                        problems.add(table.line, tr("[[theme]] name 不能是空的，这一整段被忽略"));
+                        complete = false;
+                        None
+                    } else if name == "system" {
+                        problems.add(
+                            table.line,
+                            tr("[[theme]] name 不能叫 system，这一整段被忽略"),
+                        );
+                        complete = false;
+                        None
+                    } else if crate::ui::theme::is_builtin_theme(name) {
+                        problems.add(
+                            table.line,
+                            tr_fmt!(
+                                "[[theme]] name：“{name}”与内置主题重名，这一整段被忽略",
+                                name = name
+                            ),
+                        );
+                        complete = false;
+                        None
+                    } else if self.themes.iter().any(|theme| theme.entry.id == name) {
+                        problems.add(
+                            table.line,
+                            tr_fmt!(
+                                "[[theme]] name：“{name}”与前面的自定义主题重名，这一整段被忽略",
+                                name = name
+                            ),
+                        );
+                        complete = false;
+                        None
+                    } else {
+                        Some(name.to_string())
+                    }
+                }
+                None => {
+                    complete = false;
+                    None
+                }
+            },
+        };
+        let base = match table.get("base") {
+            None => {
+                problems.add(
+                    table.line,
+                    tr("[[theme]] 缺少 base（要继承的内置主题），这一整段被忽略"),
+                );
+                complete = false;
+                None
+            }
+            Some(entry) => match problems.want(entry, tr("字符串"), Value::as_str) {
+                Some(base) => match crate::ui::theme::builtin_theme(base) {
+                    Some(entry) => Some((base.to_string(), entry)),
+                    None => {
+                        problems.add(
+                            table.line,
+                            tr_fmt!(
+                                "[[theme]] base：“{base}”不是内置主题，这一整段被忽略",
+                                base = base
+                            ),
+                        );
+                        complete = false;
+                        None
+                    }
+                },
+                None => {
+                    complete = false;
+                    None
+                }
+            },
+        };
+        if !complete {
+            return;
+        }
+        let (name, (base, base_entry)) = match (name, base) {
+            (Some(name), Some(base)) => (name, base),
+            _ => return,
+        };
+
+        let mut theme = base_entry.theme;
+        for e in &table.entries {
+            if matches!(e.key.as_str(), "name" | "base") {
+                continue;
+            }
+            let Some(text) = problems.want(e, tr("颜色字符串"), Value::as_str) else {
+                continue;
+            };
+            let Some(color) = crate::ui::theme::parse_theme_color(text) else {
+                problems.add(
+                    e.line,
+                    tr_fmt!(
+                        "“{text}”不是主题颜色，应写成 \"#rgb\"、\"#rrggbb\" 或 \"#rrggbbaa\"",
+                        text = text
+                    ),
+                );
+                continue;
+            };
+            if !crate::ui::theme::apply_theme_color(&mut theme, &e.key, color) {
+                problems.add(
+                    e.line,
+                    tr_fmt!("[[theme]] 里不认识的设置“{key}”", key = e.key),
+                );
+            }
+        }
+        self.themes.push(CustomTheme {
+            base,
+            entry: ThemeEntry {
+                id: name.clone(),
+                label: name,
+                polarity: base_entry.polarity,
+                theme,
+                custom: true,
+            },
+            line: table.line,
+        });
     }
 
     pub(super) fn read_browse(&mut self, table: &toml::Table, problems: &mut Problems) {

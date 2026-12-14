@@ -34,6 +34,7 @@ use crate::pick::Format as PickFormat;
 use crate::pin;
 use crate::platform::assoc::choice;
 use crate::rename::batch::{self, ExtCase};
+use crate::ui::theme::{Catalog, ThemeEntry};
 use crate::view::OpenZoom;
 
 /// 外部工具最多几个（和 Vieas 一样是 8 个槽）。
@@ -59,6 +60,16 @@ pub struct ToolSpec {
     pub run: String,
     /// 顺手绑个快捷键（等于在 `[keys]` 里写一条）。
     pub key: Option<String>,
+    pub line: usize,
+}
+
+/// 一个 `[[theme]]`：从一套内置主题继承、再覆盖若干颜色的自定义主题。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CustomTheme {
+    /// 继承的内置主题 ID。
+    pub base: String,
+    /// 继承与覆盖都已经算完的目录项。
+    pub entry: ThemeEntry,
     pub line: usize,
 }
 
@@ -103,6 +114,8 @@ pub struct Config {
     pub language: Option<Pref>,
     /// `[ui]`：界面主题；没写就是 `system`（跟着系统）。
     pub theme: Option<String>,
+    /// `[[theme]]`：用户自定义的主题，按文件里的顺序；无效的整段不进这里。
+    pub themes: Vec<CustomTheme>,
     /// `[ui]`：窗口底部的缩略图条一启动就开着没有；条上缩略图的最长边（100% 缩放下的像素数）。
     pub strip: Option<bool>,
     pub strip_size: Option<u32>,
@@ -349,6 +362,13 @@ impl Config {
             }
         }
 
+        // 自定义主题先整份读完，`[ui] theme` 无论写在它们前面还是后面都能校验。
+        for table in doc.tables.iter().skip(1) {
+            if table.repeated && table.name == "theme" {
+                cfg.read_theme(table, &mut problems);
+            }
+        }
+
         for table in doc.tables.iter().skip(1) {
             // 同名的普通表只认第一个（重复的在读文本时已经记过问题）
             if !table.repeated
@@ -376,6 +396,11 @@ impl Config {
                     table.line,
                     tr("外部工具要写成 [[tool]]（两层方括号，每个工具一段）"),
                 ),
+                ("theme", true) => {}
+                ("theme", false) => problems.add(
+                    table.line,
+                    tr("自定义主题要写成 [[theme]]（两层方括号，每个主题一段）"),
+                ),
                 (
                     name @ ("view" | "slideshow" | "window" | "ui" | "browse" | "cache" | "edit"
                     | "files" | "default_app" | "ocr" | "pin" | "keys"),
@@ -394,6 +419,30 @@ impl Config {
         }
         cfg.problems = problems.finish();
         cfg
+    }
+
+    /// 内置主题加上这份配置里有效的自定义主题。
+    pub(crate) fn theme_catalog(&self) -> Catalog {
+        let mut catalog = Catalog::builtins();
+        for theme in &self.themes {
+            catalog.push_custom(theme.entry.clone());
+        }
+        catalog
+    }
+
+    /// `system`、内置主题或这份配置里有效的自定义主题。
+    pub(crate) fn has_theme(&self, name: &str) -> bool {
+        name == "system"
+            || crate::ui::theme::is_builtin_theme(name)
+            || self.themes.iter().any(|theme| theme.entry.id == name)
+    }
+
+    /// 配置错误提示里列出的合法主题写法；自定义主题随这份配置动态补上。
+    pub(crate) fn theme_choice_list(&self) -> String {
+        let mut names = vec!["system".to_string()];
+        names.extend(crate::ui::theme::builtin_theme_ids().map(str::to_string));
+        names.extend(self.themes.iter().map(|theme| theme.entry.id.clone()));
+        names.join(", ")
     }
 
     /// 批量重命名的规则（没写的用默认，见 [`batch::Rule::default`]）；

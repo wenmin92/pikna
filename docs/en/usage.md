@@ -826,7 +826,62 @@ pikna config set keys.Ctrl+G grayscale
 pikna config unset keys.Ctrl+G
 ```
 
-`ui.theme` can be `system`, or one of these 12 built-in themes: `dark`, `light`, `nord`, `dracula`, `solarized-dark`, `solarized-light`, `one-dark`, `one-light`, `gruvbox-dark`, `gruvbox-light`, `github-dark` and `github-light`. `system` switches between `dark` and `light` as the system appearance changes; writing one of the theme names fixes the interface to that theme.
+`ui.theme` can be `system`, one of these 12 built-in themes, or the name of a custom theme defined in the config file: `dark`, `light`, `nord`, `dracula`, `solarized-dark`, `solarized-light`, `one-dark`, `one-light`, `gruvbox-dark`, `gruvbox-light`, `github-dark` and `github-light`. `system` switches between `dark` and `light` as the system appearance changes; writing the name of a built-in or custom theme fixes the interface to that theme. Custom themes do not take part in automatic switching by `system`.
+
+Custom themes are written in `[[theme]]` tables, one table per theme, and several can coexist:
+
+```toml
+[ui]
+theme = "My light"
+
+[[theme]]
+name = "My light"
+base = "light"
+accent = "#0067c0"
+form_panel_bg = "#ffffff"
+toolbar_bar_bg = "#ebf3f3f3"
+
+[[theme]]
+name = "Night blue"
+base = "github-dark"
+accent = "#58a6ff"
+```
+
+Rules:
+
+- `name` and `base` are required. After trimming surrounding whitespace, `name` must not be empty; it is case-sensitive and cannot be `system` or duplicate a built-in theme or an earlier custom theme. `base` can only be the ID of a built-in theme (the first version does not allow custom themes to inherit from one another).
+- Colors you do not write are inherited from `base`. `#rgb` and `#rrggbb` replace only the color and keep the transparency that color has in `base`; `#rrggbbaa` (transparency at the end) replaces the transparency as well.
+- Custom themes are listed after the built-in themes in Settings, in the order they appear in the file; `pikna config set ui.theme NAME` can select them too.
+- If `name` is missing or conflicts, or `base` is missing or is not a built-in theme, the whole table is invalid and a config problem is reported. If a color key is unknown or a color is malformed, only that line is skipped and the rest of the colors still take effect.
+- If `ui.theme` selects a theme that does not exist, a config problem is reported as well, and the runtime falls back to `system`.
+
+The color keys you can write are as follows (anything omitted is inherited from `base`):
+
+```text
+# Shared
+accent accent_error text muted disabled panel_edge rule selection
+primary_bg primary_hover primary_text chrome_bg chrome_rule
+
+# Forms
+form_panel_bg form_dock_bg form_side_bg form_title_bg form_track form_thumb
+form_field_bg form_field_edge form_button_bg form_button_hover form_row_focus
+form_row_rule form_dimmed
+
+# Menus, toolbar, status bar and info bar
+menu_panel_bg
+toolbar_bar_bg toolbar_hover_bg toolbar_pressed_bg toolbar_close_hover_bg
+toolbar_icon toolbar_icon_disabled
+status_fg status_fg_state
+overlay_bar_bg overlay_bar_fg overlay_bar_bg_error overlay_bar_fg_error
+overlay_panel_bg overlay_panel_fg
+
+# Details, thumbnails, gallery, navigator and welcome page
+sheet_track sheet_thumb sheet_plot_bg
+thumbs_cell_bg thumbs_hover thumbs_dim
+gallery_hover_bg gallery_select_bg gallery_name gallery_name_on
+navigator_plate navigator_shade navigator_thumb_bg
+welcome_primary_down welcome_primary_hint welcome_row_hover welcome_row_down
+```
 
 ### All settings
 
@@ -835,7 +890,7 @@ pikna config unset keys.Ctrl+G
 | Name | Default | Description |
 | --- | --- | --- |
 | `ui.language` | `auto` | Which language the interface uses (auto follows the system; zh is Chinese; en is English). Changes take effect at once |
-| `ui.theme` | `system` | Which color theme the interface uses (system follows the system appearance, or write the name of a built-in theme). Changes take effect at once |
+| `ui.theme` | `system` | Which color theme the interface uses (system follows the system appearance, or write the name of a built-in or custom theme). Changes take effect at once |
 | `single_instance` | `false` | When started again, open the files in the window that is already open (true or false) |
 | `window.on_top` | `false` | Keep the window in front of other windows; the on-top command can toggle it temporarily (true or false) |
 | `window.corner_zoom` | `true` | Drag a window corner to scale the image with it; when you let go, the window snaps to the image’s shape (not available on macOS; true or false) |
@@ -1110,4 +1165,4 @@ PNG, JPEG, WebP, GIF, TIFF, BMP. For the options when saving see [section 5](#5-
 - **What if something in the configuration file is wrong?** Lines that cannot be understood are skipped, and the rest take effect as usual; `pikna config`, `pikna keys` and the Settings window all point out which line it is and what the problem is.
 - **I want it to open just one window.** Set `single_instance` to `true`: when it is started again, the files are handed to the window that is already open (effective from the next start).
 
-<!-- translated-from: 91b06bc73506 -->
+<!-- translated-from: e21595dba3ac -->

@@ -2161,6 +2161,92 @@ fn the_theme_setting_is_a_list_with_system_first_then_builtins_and_swatches() {
 }
 
 #[test]
+fn custom_themes_are_listed_in_file_order_after_the_builtins_and_can_be_picked() {
+    let text = "[[theme]]\nname = \"mine\"\nbase = \"light\"\naccent = \"#123456\"\n\
+                [[theme]]\nname = \"夜蓝\"\nbase = \"github-dark\"\n";
+    let mut rig = Rig::new(text);
+    let at = setting_index(Setting::Theme);
+    rig.select(at);
+    let list = match rig.tool.form.field(general::EDIT) {
+        Some(Field::List(list)) => list,
+        other => panic!("主题编辑区该是列表：{other:?}"),
+    };
+    let rows: Vec<(bool, &str)> = list
+        .items
+        .iter()
+        .map(|item| (item.heading, item.name.as_str()))
+        .collect();
+    assert_eq!(rows.len(), 17, "{rows:?}");
+    assert_eq!(rows[14], (true, "自定义主题"));
+    assert_eq!(rows[15], (false, "mine"));
+    assert_eq!(rows[16], (false, "夜蓝"));
+
+    // 色板条显示继承与覆盖之后的最终颜色，不是配置里写的那一行原文
+    let swatch = list.items[15].swatch.expect("自定义主题有色板");
+    assert_eq!(
+        swatch.colors,
+        [LIGHT.chrome_bg, LIGHT.text, 0xFF12_3456, LIGHT.selection]
+    );
+
+    rig.pick(general::EDIT, 15);
+    assert_eq!(rig.config().theme.as_deref(), Some("mine"));
+    assert_eq!(rig.items()[at].1, "mine");
+    rig.pick(general::EDIT, 16);
+    assert_eq!(rig.config().theme.as_deref(), Some("夜蓝"));
+    assert_eq!(rig.items()[at].1, "夜蓝");
+}
+
+#[test]
+fn the_theme_list_follows_custom_themes_added_changed_or_removed_in_the_file() {
+    let mut rig = Rig::new("");
+    let at = setting_index(Setting::Theme);
+    rig.select(at);
+    let edit_rows = |rig: &Rig| match rig.tool.form.field(general::EDIT) {
+        Some(Field::List(list)) => list
+            .items
+            .iter()
+            .map(|item| (item.heading, item.name.clone()))
+            .collect::<Vec<_>>(),
+        other => panic!("主题编辑区该是列表：{other:?}"),
+    };
+    assert_eq!(edit_rows(&rig).len(), 14, "一开始只有内置主题");
+
+    // 在外面添了一套自定义主题，窗口重读配置后立刻列出来
+    rig.text = "[[theme]]\nname = \"mine\"\nbase = \"light\"\naccent = \"#123456\"\n".to_string();
+    let config = rig.config();
+    rig.tool.settings_synced(&config, None);
+    let rows = edit_rows(&rig);
+    assert_eq!(rows.len(), 16, "{rows:?}");
+    assert_eq!(rows[14], (true, "自定义主题".to_string()));
+    assert_eq!(rows[15], (false, "mine".to_string()));
+    let list = match rig.tool.form.field(general::EDIT) {
+        Some(Field::List(list)) => list,
+        other => panic!("主题编辑区该是列表：{other:?}"),
+    };
+    let swatch = list.items[15].swatch.expect("自定义主题有色板");
+    assert_eq!(swatch.colors[2], 0xFF12_3456);
+
+    // 在外面改了同一个主题的颜色：列表里的色板跟着换
+    rig.text = rig.text.replace("#123456", "#654321");
+    let config = rig.config();
+    rig.tool.settings_synced(&config, None);
+    let list = match rig.tool.form.field(general::EDIT) {
+        Some(Field::List(list)) => list,
+        other => panic!("主题编辑区该是列表：{other:?}"),
+    };
+    let swatch = list.items[15].swatch.expect("自定义主题有色板");
+    assert_eq!(swatch.colors[2], 0xFF65_4321);
+
+    // 在外面把它删掉：分组消失，主题值落回“跟随系统”
+    rig.text.clear();
+    let config = rig.config();
+    rig.tool.settings_synced(&config, None);
+    assert_eq!(edit_rows(&rig).len(), 14, "{:?}", edit_rows(&rig));
+    assert_eq!(rig.tool.form.selected(general::EDIT), 0);
+    assert_eq!(rig.items()[at].1, "跟随系统");
+}
+
+#[test]
 fn the_theme_editor_leaves_the_footer_visible_in_the_initial_settings_window() {
     let mut rig = Rig::new("");
     rig.select(setting_index(Setting::Theme));

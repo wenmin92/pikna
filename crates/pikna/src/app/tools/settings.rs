@@ -539,7 +539,7 @@ impl State {
             page: Page::General,
             group: None,
             config: config.clone(),
-            catalog: Catalog::builtins(),
+            catalog: config.theme_catalog(),
             bound: bound_triggers(&keymap),
             named: named_triggers(&keymap),
             keymap,
@@ -567,6 +567,7 @@ impl State {
             self.draft = None;
         }
         self.config = config.clone();
+        self.catalog = config.theme_catalog();
         self.keymap = Keymap::from_config(config).0;
         self.bound = bound_triggers(&self.keymap);
         self.named = named_triggers(&self.keymap);

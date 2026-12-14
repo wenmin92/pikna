@@ -681,7 +681,62 @@ pikna config set keys.Ctrl+G grayscale
 pikna config unset keys.Ctrl+G
 ```
 
-`ui.theme` 可以写 `system`，或这 12 套内置主题之一：`dark`（深色）、`light`（浅色）、`nord`、`dracula`、`solarized-dark`、`solarized-light`、`one-dark`、`one-light`、`gruvbox-dark`、`gruvbox-light`、`github-dark`、`github-light`。`system` 会按系统明暗在 `dark` 与 `light` 之间切换；写其中一套主题名就固定使用它。
+`ui.theme` 可以写 `system`、这 12 套内置主题之一，或配置文件里一套自定义主题的名字：`dark`（深色）、`light`（浅色）、`nord`、`dracula`、`solarized-dark`、`solarized-light`、`one-dark`、`one-light`、`gruvbox-dark`、`gruvbox-light`、`github-dark`、`github-light`。`system` 会按系统明暗在 `dark` 与 `light` 之间切换；写一套内置或自定义主题的名字就固定使用它。自定义主题不参与 `system` 的自动切换。
+
+自定义主题写在 `[[theme]]` 里，每套一段，可以同时写好几段：
+
+```toml
+[ui]
+theme = "我的浅色"
+
+[[theme]]
+name = "我的浅色"
+base = "light"
+accent = "#0067c0"
+form_panel_bg = "#ffffff"
+toolbar_bar_bg = "#ebf3f3f3"
+
+[[theme]]
+name = "夜蓝"
+base = "github-dark"
+accent = "#58a6ff"
+```
+
+规则：
+
+- `name` 与 `base` 必填。`name` 去首尾空白后不能为空，区分大小写，不能叫 `system`，也不能与内置主题或前面的自定义主题重名；`base` 只能写一套内置主题的 ID（第一版不允许自定义主题互相继承）。
+- 没写的颜色都从 `base` 继承。`#rgb` 与 `#rrggbb` 只换颜色，保留 `base` 里这个颜色原来的透明度；`#rrggbbaa`（透明度在最后）连透明度一起换。
+- 自定义主题按文件里的顺序列在设置窗口内置主题之后；`pikna config set ui.theme 名字` 也能选它。
+- `name` 缺失或冲突、`base` 缺失或不是内置主题时，这一整段无效并报告配置问题；某个颜色名不认识或颜色写错时，只跳过那一行，其余颜色照常生效。
+- `ui.theme` 选了不存在的主题时也会报告配置问题，运行时退回 `system`。
+
+能写的颜色名如下（没写的都从 `base` 继承）：
+
+```text
+# 共用
+accent accent_error text muted disabled panel_edge rule selection
+primary_bg primary_hover primary_text chrome_bg chrome_rule
+
+# 表单
+form_panel_bg form_dock_bg form_side_bg form_title_bg form_track form_thumb
+form_field_bg form_field_edge form_button_bg form_button_hover form_row_focus
+form_row_rule form_dimmed
+
+# 菜单、工具栏、状态栏与信息条
+menu_panel_bg
+toolbar_bar_bg toolbar_hover_bg toolbar_pressed_bg toolbar_close_hover_bg
+toolbar_icon toolbar_icon_disabled
+status_fg status_fg_state
+overlay_bar_bg overlay_bar_fg overlay_bar_bg_error overlay_bar_fg_error
+overlay_panel_bg overlay_panel_fg
+
+# 详细信息、缩略图、画廊、导航小窗与欢迎页
+sheet_track sheet_thumb sheet_plot_bg
+thumbs_cell_bg thumbs_hover thumbs_dim
+gallery_hover_bg gallery_select_bg gallery_name gallery_name_on
+navigator_plate navigator_shade navigator_thumb_bg
+welcome_primary_down welcome_primary_hint welcome_row_hover welcome_row_down
+```
 
 ### 设置项
 
@@ -690,7 +745,7 @@ pikna config unset keys.Ctrl+G
 | 名字 | 默认值 | 说明 |
 | --- | --- | --- |
 | `ui.language` | `auto` | 界面用哪种语言（auto 跟着系统；zh 中文；en 英文），改了马上生效 |
-| `ui.theme` | `system` | 界面用哪套颜色（system 跟着系统，也可以写一套内置主题的名字），改了马上生效 |
+| `ui.theme` | `system` | 界面用哪套颜色（system 跟着系统，也可以写内置或自定义主题的名字），改了马上生效 |
 | `single_instance` | `false` | 再次启动时把文件交给已经开着的窗口（true 或 false） |
 | `window.on_top` | `false` | 窗口总在别的窗口前面，命令 on-top 可以临时切换（true 或 false） |
 | `window.corner_zoom` | `true` | 拖窗口的四个角，图跟着缩放，松手后窗口收成图的形状（macOS 上没有；true 或 false） |

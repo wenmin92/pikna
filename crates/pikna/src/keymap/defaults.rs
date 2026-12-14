@@ -142,7 +142,7 @@ pub fn template() -> String {
         tr("
 [ui]
 # language = \"auto\"   # 界面用哪种语言：auto 跟着系统；zh 中文；en 英文。改了马上生效
-# theme = \"system\"   # 界面主题：system 跟着系统，也可以写一套内置主题的名字。改了马上生效
+# theme = \"system\"   # 界面主题：system 跟着系统，也可以写内置或自定义主题的名字。改了马上生效
 # toolbar = true   # 指针碰到窗口顶边时弹出工具栏；关掉就不弹，改用快捷键与右键菜单
 # toolbar_delay = 500   # 指针离开工具栏后多久收起，毫秒；0 是一离开就收（0～5000）
 # navigator = true   # 图比窗口大时，指针移到右上角弹出导航小窗
@@ -154,6 +154,14 @@ pub fn template() -> String {
 # gallery_size = 160   # 画廊里缩略图的最长边，100% 缩放下的像素数（64～384）；越大一屏放得越少
 # gallery_names = true   # 画廊里每张缩略图下面写文件名；命令 gallery（Shift+G）打开画廊
 # recent_files = true   # 欢迎页列出最近打开过的几个文件，点一下再打开；关掉就不记，已经记下的也清除
+"),
+        tr("
+# 自定义主题：每一套写一段 [[theme]]；name 与 base 必填，base 只能写内置主题，
+# 没写的颜色继承 base。#rgb 与 #rrggbb 只换颜色、保留 base 原来的透明度；#rrggbbaa 连透明度一起换。
+# [[theme]]
+# name = \"我的浅色\"
+# base = \"light\"
+# accent = \"#0067c0\"
 "),
         tr("
 [view]

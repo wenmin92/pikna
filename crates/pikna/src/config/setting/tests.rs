@@ -383,6 +383,33 @@ fn the_interface_theme_is_system_or_a_builtin_theme_stored_in_lowercase() {
 }
 
 #[test]
+fn the_interface_theme_can_be_a_custom_theme_defined_in_the_same_file() {
+    let file = "[[theme]]\nname = \"Mine\"\nbase = \"light\"\n";
+    let out = one(file, set_op("ui.theme", "Mine"));
+    assert!(out.contains("theme = \"Mine\""), "{out}");
+    assert!(cfg(&out).problems.is_empty(), "{out}");
+    assert_eq!(cfg(&out).theme.as_deref(), Some("Mine"));
+    assert_eq!(get(&cfg(&out), "ui.theme").unwrap(), "Mine");
+
+    // 自定义主题名区分大小写：写错了不收；提示里列出文件里现在有效的自定义主题
+    let why = failure(file, set_op("ui.theme", "mine"));
+    assert!(why.contains("Mine"), "{why}");
+    assert!(why.contains("github-light"), "{why}");
+
+    // 无效的 [[theme]] 不算数，不能拿它的名字设 ui.theme
+    let invalid = "[[theme]]\nname = \"broken\"\nbase = \"sepia\"\n";
+    let why = failure(invalid, set_op("ui.theme", "broken"));
+    assert!(why.contains("不是界面主题"), "{why}");
+
+    // 自定义主题名区分大小写：哪怕它只差大小写就像一套内置主题，精确写它时选的也是它，
+    // 不被命令行的大小写归一抢先变成内置主题
+    let capital = "[[theme]]\nname = \"NORD\"\nbase = \"light\"\n";
+    let out = one(capital, set_op("ui.theme", "NORD"));
+    assert!(out.contains("theme = \"NORD\""), "{out}");
+    assert_eq!(cfg(&out).theme.as_deref(), Some("NORD"));
+}
+
+#[test]
 fn the_pick_format_is_one_of_five_words_stored_in_lowercase() {
     let out = one("", set_op("view.pick_format", " HSL "));
     assert!(out.contains("[view]"), "{out}");

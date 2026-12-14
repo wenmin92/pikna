@@ -346,7 +346,7 @@ impl Setting {
     pub fn about(self) -> &'static str {
         match self {
             Setting::Language => tr("界面用哪种语言（auto 跟着系统；zh 中文；en 英文），改了马上生效"),
-            Setting::Theme => tr("界面用哪套颜色（system 跟着系统，也可以写一套内置主题的名字），改了马上生效"),
+            Setting::Theme => tr("界面用哪套颜色（system 跟着系统，也可以写内置或自定义主题的名字），改了马上生效"),
             Setting::SingleInstance => tr("再次启动时把文件交给已经开着的窗口（true 或 false）"),
             Setting::OnTop => tr("窗口总在别的窗口前面，命令 on-top 可以临时切换（true 或 false）"),
             Setting::CornerZoom => {
@@ -697,6 +697,27 @@ impl Setting {
 
     pub fn default_value(self) -> Value {
         self.current(&Config::default())
+    }
+
+    /// 把填写的文字读成值；主题这类候选项随配置变化的设置，用 `cfg` 里现在有效的
+    /// 自定义主题来检查。其余设置与 [`Setting::parse`] 相同。
+    pub fn parse_in_config(self, raw: &str, cfg: &Config) -> Result<Value, String> {
+        if self != Setting::Theme {
+            return self.parse(raw);
+        }
+        let raw = raw.trim();
+        if cfg.themes.iter().any(|theme| theme.entry.id == raw) {
+            return Ok(Value::Str(raw.to_string()));
+        }
+        let lower = raw.to_ascii_lowercase();
+        if lower == "system" || crate::ui::theme::is_builtin_theme(&lower) {
+            return Ok(Value::Str(lower));
+        }
+        Err(tr_fmt!(
+            "“{raw}”不是界面主题，应写 {choices}",
+            raw = raw,
+            choices = cfg.theme_choice_list()
+        ))
     }
 
     /// 把填写的文字读成值（写法同 [`Setting::current`]）；填得不合适就说为什么。

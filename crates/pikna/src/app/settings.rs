@@ -48,7 +48,12 @@ impl App {
         let cfg = &self.settings.config;
         // 主题设置变了马上换表；设置窗口的系统标题栏也跟着固定主题/跟随系统调整。
         // 刚从固定主题退回跟随系统时，Linux 要补查一次系统明暗（固定主题期间本来不查）。
-        let theme_change = self.theme_state.set_preference(cfg.theme.as_deref());
+        let catalog_change = self.theme_state.set_catalog(cfg.theme_catalog());
+        let preference_change = self.theme_state.set_preference(cfg.theme.as_deref());
+        let theme_change = crate::ui::theme::PreferenceChange {
+            changed: catalog_change.changed || preference_change.changed,
+            entered_system: catalog_change.entered_system || preference_change.entered_system,
+        };
         self.sync_settings_window_theme();
         let (keymap, problems) = Keymap::from_config(cfg);
         self.keymap = keymap;

@@ -537,6 +537,15 @@ pub(crate) fn is_builtin_theme(name: &str) -> bool {
     builtin_theme_ids().any(|id| id == name)
 }
 
+/// 一套内置主题的完整目录项；配置文件里的自定义主题从它继承。
+pub(crate) fn builtin_theme(id: &str) -> Option<ThemeEntry> {
+    Catalog::builtins()
+        .entries()
+        .iter()
+        .find(|entry| entry.id == id)
+        .cloned()
+}
+
 /// 配置错误提示里列出的合法写法；`system` 不是目录里的主题，单独补在最前。
 pub(crate) fn theme_choice_list() -> String {
     let mut names = vec!["system"];
@@ -671,6 +680,116 @@ const fn standard_theme(spec: BuiltinSpec) -> Theme {
     }
 }
 
+/// 配置文件里写的一个主题颜色：RGB 一定换；只有写成 `#rrggbbaa` 时才连 alpha 一起换。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ThemeColor {
+    rgb: u32,
+    alpha: Option<u32>,
+}
+
+/// `#rgb`、`#rrggbb` 或 `#rrggbbaa`（透明度在最后，与取色复制的写法一致）。
+pub(crate) fn parse_theme_color(text: &str) -> Option<ThemeColor> {
+    let hex = text.trim().strip_prefix('#')?;
+    if !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let n = u32::from_str_radix(hex, 16).ok()?;
+    match hex.len() {
+        3 => {
+            let [r, g, b] = [(n >> 8) & 0xF, (n >> 4) & 0xF, n & 0xF].map(|v| v * 17);
+            Some(ThemeColor {
+                rgb: (r << 16) | (g << 8) | b,
+                alpha: None,
+            })
+        }
+        6 => Some(ThemeColor {
+            rgb: n,
+            alpha: None,
+        }),
+        8 => Some(ThemeColor {
+            rgb: n >> 8,
+            alpha: Some(n & 0xFF),
+        }),
+        _ => None,
+    }
+}
+
+fn theme_color_slot<'a>(theme: &'a mut Theme, key: &str) -> Option<&'a mut u32> {
+    match key {
+        "accent" => Some(&mut theme.accent),
+        "accent_error" => Some(&mut theme.accent_error),
+        "text" => Some(&mut theme.text),
+        "muted" => Some(&mut theme.muted),
+        "disabled" => Some(&mut theme.disabled),
+        "panel_edge" => Some(&mut theme.panel_edge),
+        "rule" => Some(&mut theme.rule),
+        "selection" => Some(&mut theme.selection),
+        "primary_bg" => Some(&mut theme.primary_bg),
+        "primary_hover" => Some(&mut theme.primary_hover),
+        "primary_text" => Some(&mut theme.primary_text),
+        "chrome_bg" => Some(&mut theme.chrome_bg),
+        "chrome_rule" => Some(&mut theme.chrome_rule),
+        "form_panel_bg" => Some(&mut theme.form.panel_bg),
+        "form_dock_bg" => Some(&mut theme.form.dock_bg),
+        "form_side_bg" => Some(&mut theme.form.side_bg),
+        "form_title_bg" => Some(&mut theme.form.title_bg),
+        "form_track" => Some(&mut theme.form.track),
+        "form_thumb" => Some(&mut theme.form.thumb),
+        "form_field_bg" => Some(&mut theme.form.field_bg),
+        "form_field_edge" => Some(&mut theme.form.field_edge),
+        "form_button_bg" => Some(&mut theme.form.button_bg),
+        "form_button_hover" => Some(&mut theme.form.button_hover),
+        "form_row_focus" => Some(&mut theme.form.row_focus),
+        "form_row_rule" => Some(&mut theme.form.row_rule),
+        "form_dimmed" => Some(&mut theme.form.dimmed),
+        "menu_panel_bg" => Some(&mut theme.menu.panel_bg),
+        "toolbar_bar_bg" => Some(&mut theme.toolbar.bar_bg),
+        "toolbar_hover_bg" => Some(&mut theme.toolbar.hover_bg),
+        "toolbar_pressed_bg" => Some(&mut theme.toolbar.pressed_bg),
+        "toolbar_close_hover_bg" => Some(&mut theme.toolbar.close_hover_bg),
+        "toolbar_icon" => Some(&mut theme.toolbar.icon),
+        "toolbar_icon_disabled" => Some(&mut theme.toolbar.icon_disabled),
+        "status_fg" => Some(&mut theme.status.fg),
+        "status_fg_state" => Some(&mut theme.status.fg_state),
+        "overlay_bar_bg" => Some(&mut theme.overlay.bar_bg),
+        "overlay_bar_fg" => Some(&mut theme.overlay.bar_fg),
+        "overlay_bar_bg_error" => Some(&mut theme.overlay.bar_bg_error),
+        "overlay_bar_fg_error" => Some(&mut theme.overlay.bar_fg_error),
+        "overlay_panel_bg" => Some(&mut theme.overlay.panel_bg),
+        "overlay_panel_fg" => Some(&mut theme.overlay.panel_fg),
+        "sheet_track" => Some(&mut theme.sheet.track),
+        "sheet_thumb" => Some(&mut theme.sheet.thumb),
+        "sheet_plot_bg" => Some(&mut theme.sheet.plot_bg),
+        "thumbs_cell_bg" => Some(&mut theme.thumbs.cell_bg),
+        "thumbs_hover" => Some(&mut theme.thumbs.hover),
+        "thumbs_dim" => Some(&mut theme.thumbs.dim),
+        "gallery_hover_bg" => Some(&mut theme.gallery.hover_bg),
+        "gallery_select_bg" => Some(&mut theme.gallery.select_bg),
+        "gallery_name" => Some(&mut theme.gallery.name),
+        "gallery_name_on" => Some(&mut theme.gallery.name_on),
+        "navigator_plate" => Some(&mut theme.navigator.plate),
+        "navigator_shade" => Some(&mut theme.navigator.shade),
+        "navigator_thumb_bg" => Some(&mut theme.navigator.thumb_bg),
+        "welcome_primary_down" => Some(&mut theme.welcome.primary_down),
+        "welcome_primary_hint" => Some(&mut theme.welcome.primary_hint),
+        "welcome_row_hover" => Some(&mut theme.welcome.row_hover),
+        "welcome_row_down" => Some(&mut theme.welcome.row_down),
+        _ => None,
+    }
+}
+
+/// 覆盖 `theme` 里叫 `key` 的颜色；不认识这个名字时不碰主题。
+pub(crate) fn apply_theme_color(theme: &mut Theme, key: &str, color: ThemeColor) -> bool {
+    let Some(slot) = theme_color_slot(theme, key) else {
+        return false;
+    };
+    *slot = match color.alpha {
+        Some(alpha) => (alpha << 24) | color.rgb,
+        None => (*slot & 0xFF00_0000) | color.rgb,
+    };
+    true
+}
+
 /// 主题是深是浅（系统标题栏等系统界面要按它配合）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Polarity {
@@ -698,7 +817,7 @@ pub struct ThemeEntry {
     pub custom: bool,
 }
 
-/// 运行时可选的主题目录。现在只有内置主题；配置文件里的自定义主题之后追加进来。
+/// 运行时可选的主题目录：先是内置主题，配置文件里有效的自定义主题追加在后面。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Catalog {
     entries: Vec<ThemeEntry>,
@@ -732,6 +851,12 @@ impl Catalog {
 
     pub fn entries(&self) -> &[ThemeEntry] {
         &self.entries
+    }
+
+    /// 把一套配置文件里的自定义主题追加到目录末尾（配置里的先后就是这里的前后）。
+    pub fn push_custom(&mut self, mut entry: ThemeEntry) {
+        entry.custom = true;
+        self.entries.push(entry);
     }
 
     /// 解析用户偏好：`None`、`system` 或找不到的名字都按跟随系统；系统不明时用深色。
@@ -810,6 +935,21 @@ impl ThemeState {
             .resolve_entry(Some(&self.preference), self.system)
             .map(|entry| entry.polarity)
             .unwrap_or(Polarity::Dark)
+    }
+
+    /// 换上新读出来的主题目录。偏好没变、但同名自定义主题的颜色改了也算变；
+    /// 当前主题被删掉时退回跟随系统。
+    pub fn set_catalog(&mut self, catalog: Catalog) -> PreferenceChange {
+        let old_preference = self.preference.clone();
+        let old_theme = self.theme;
+        let was_system = self.follows_system();
+        self.catalog = catalog;
+        self.preference = canonical_preference(&self.catalog, Some(&self.preference));
+        self.refresh();
+        PreferenceChange {
+            changed: self.preference != old_preference || self.theme != old_theme,
+            entered_system: !was_system && self.follows_system(),
+        }
     }
 
     /// 换用户偏好。`changed` 表示偏好变了，调用处应当重排/重画相关窗口。
@@ -1349,5 +1489,144 @@ mod tests {
         assert!(state.set_preference(Some("system")).changed);
         assert_eq!(state.theme().accent, DARK.accent);
         assert!(state.follows_system());
+    }
+    #[test]
+    fn custom_theme_colors_keep_the_base_alpha_unless_it_is_written() {
+        let mut theme = LIGHT;
+        let alpha = theme.form.panel_bg & 0xFF00_0000;
+
+        let color = parse_theme_color("#123").expect("#rgb 是颜色");
+        assert!(apply_theme_color(&mut theme, "form_panel_bg", color));
+        assert_eq!(theme.form.panel_bg, alpha | 0x0011_2233);
+
+        let color = parse_theme_color("#445566").expect("#rrggbb 是颜色");
+        assert!(apply_theme_color(&mut theme, "form_panel_bg", color));
+        assert_eq!(theme.form.panel_bg, alpha | 0x0044_5566);
+
+        let color = parse_theme_color("#77889980").expect("#rrggbbaa 是颜色");
+        assert!(apply_theme_color(&mut theme, "form_panel_bg", color));
+        assert_eq!(theme.form.panel_bg, 0x8077_8899);
+
+        for bad in [
+            "", "123456", "#12", "#1234", "#12345", "#1234567", "#gggggg",
+        ] {
+            assert!(parse_theme_color(bad).is_none(), "{bad} 不该是主题颜色");
+        }
+        assert!(!apply_theme_color(
+            &mut theme,
+            "no_such_token",
+            parse_theme_color("#123456").unwrap()
+        ));
+    }
+
+    #[test]
+    fn every_theme_token_can_be_overridden_by_a_custom_theme() {
+        const TOKENS: [&str; 58] = [
+            "accent",
+            "accent_error",
+            "text",
+            "muted",
+            "disabled",
+            "panel_edge",
+            "rule",
+            "selection",
+            "primary_bg",
+            "primary_hover",
+            "primary_text",
+            "chrome_bg",
+            "chrome_rule",
+            "form_panel_bg",
+            "form_dock_bg",
+            "form_side_bg",
+            "form_title_bg",
+            "form_track",
+            "form_thumb",
+            "form_field_bg",
+            "form_field_edge",
+            "form_button_bg",
+            "form_button_hover",
+            "form_row_focus",
+            "form_row_rule",
+            "form_dimmed",
+            "menu_panel_bg",
+            "toolbar_bar_bg",
+            "toolbar_hover_bg",
+            "toolbar_pressed_bg",
+            "toolbar_close_hover_bg",
+            "toolbar_icon",
+            "toolbar_icon_disabled",
+            "status_fg",
+            "status_fg_state",
+            "overlay_bar_bg",
+            "overlay_bar_fg",
+            "overlay_bar_bg_error",
+            "overlay_bar_fg_error",
+            "overlay_panel_bg",
+            "overlay_panel_fg",
+            "sheet_track",
+            "sheet_thumb",
+            "sheet_plot_bg",
+            "thumbs_cell_bg",
+            "thumbs_hover",
+            "thumbs_dim",
+            "gallery_hover_bg",
+            "gallery_select_bg",
+            "gallery_name",
+            "gallery_name_on",
+            "navigator_plate",
+            "navigator_shade",
+            "navigator_thumb_bg",
+            "welcome_primary_down",
+            "welcome_primary_hint",
+            "welcome_row_hover",
+            "welcome_row_down",
+        ];
+        let unique: std::collections::BTreeSet<_> = TOKENS.into_iter().collect();
+        assert_eq!(unique.len(), TOKENS.len(), "token 清单里有重复");
+        let color = parse_theme_color("#123456").unwrap();
+        for token in TOKENS {
+            let mut theme = DARK;
+            assert!(
+                apply_theme_color(&mut theme, token, color),
+                "{token} 不能覆盖"
+            );
+            assert_ne!(theme, DARK, "{token} 覆盖后主题没有变化");
+        }
+    }
+
+    #[test]
+    fn replacing_the_catalog_reloads_custom_themes_and_falls_back_when_one_is_removed() {
+        let mut catalog = Catalog::builtins();
+        let mut mine = catalog
+            .entries()
+            .iter()
+            .find(|entry| entry.id == "light")
+            .expect("内置浅色")
+            .clone();
+        mine.id = "mine".to_string();
+        mine.label = "mine".to_string();
+        mine.custom = true;
+        mine.theme.accent = 0xFF11_2233;
+        catalog.push_custom(mine.clone());
+
+        let mut state = ThemeState::new(catalog, Some("mine"), SystemTheme::Light);
+        assert_eq!(state.theme().accent, 0xFF11_2233);
+        assert_eq!(state.polarity(), Polarity::Light);
+
+        // 同名自定义主题在配置文件里改了颜色：偏好没变，解析出来的表也要立即换
+        let mut next = Catalog::builtins();
+        mine.theme.accent = 0xFF44_5566;
+        next.push_custom(mine);
+        let change = state.set_catalog(next);
+        assert!(change.changed, "自定义主题改了颜色要重画");
+        assert!(!change.entered_system);
+        assert_eq!(state.theme().accent, 0xFF44_5566);
+
+        // 这套自定义主题被删掉：退回跟随系统；Linux 要靠 entered_system 补查一次系统明暗
+        let change = state.set_catalog(Catalog::builtins());
+        assert!(change.changed);
+        assert!(change.entered_system);
+        assert_eq!(state.preference(), "system");
+        assert_eq!(state.theme().accent, LIGHT.accent);
     }
 }

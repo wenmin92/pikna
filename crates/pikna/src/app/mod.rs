@@ -106,7 +106,7 @@ use crate::startup::Start;
 use crate::touch::{self, TouchMouse};
 use crate::ui::overlay::Tone;
 use crate::ui::text::Text;
-use crate::ui::theme::{Catalog, SystemTheme, Theme, ThemeState};
+use crate::ui::theme::{SystemTheme, Theme, ThemeState};
 use crate::ui::toolbar::Action;
 use crate::view::{self, OpenZoom, View};
 
@@ -522,7 +522,7 @@ impl App {
         #[cfg(windows)]
         let theme_state = {
             let mut state = ThemeState::new(
-                Catalog::builtins(),
+                settings.config.theme_catalog(),
                 settings.config.theme.as_deref(),
                 SystemTheme::Unknown,
             );
@@ -538,7 +538,7 @@ impl App {
         };
         #[cfg(not(windows))]
         let theme_state = ThemeState::new(
-            Catalog::builtins(),
+            settings.config.theme_catalog(),
             settings.config.theme.as_deref(),
             SystemTheme::Unknown,
         );

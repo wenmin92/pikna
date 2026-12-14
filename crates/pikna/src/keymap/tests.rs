@@ -837,6 +837,22 @@ fn uncommenting_every_binding_in_the_template_gives_the_same_keymap() {
 }
 
 #[test]
+fn the_template_offers_a_commented_custom_theme_example() {
+    let text = template();
+    for line in [
+        "# [[theme]]",
+        "# name = ",
+        "# base = \"light\"",
+        "# accent = ",
+        "#rrggbbaa",
+    ] {
+        assert!(text.contains(line), "模板里没有 {line}");
+    }
+    // 示例仍是注释：模板本身不该凭空多出一套主题
+    assert!(Config::parse(&text).themes.is_empty());
+}
+
+#[test]
 fn the_template_documents_every_command() {
     let text = template();
     for action in Action::all() {

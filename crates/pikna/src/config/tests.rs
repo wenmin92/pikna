@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use super::*;
 use crate::i18n::tests::has_cjk;
 use crate::i18n::{with_lang, Lang};
+use crate::ui::theme::{Catalog, Polarity, LIGHT};
 
 // ---------- 读配置 ----------
 
@@ -228,6 +229,213 @@ fn the_interface_theme_is_read_and_a_wrong_one_is_reported_not_guessed() {
         "{}",
         cfg.problems[0]
     );
+}
+
+#[test]
+fn custom_themes_inherit_a_builtin_base_and_override_only_the_written_colors() {
+    let cfg = Config::parse(
+        r##"
+        [ui]
+        theme = "mine"
+
+        [[theme]]
+        name = "mine"
+        base = "light"
+        accent = "#123"
+        form_panel_bg = "#11223380"
+        text = '#445566'
+
+        [[theme]]
+        name = "夜蓝"
+        base = "github-dark"
+        chrome_bg = "#010203"
+        "##,
+    );
+    assert_eq!(cfg.problems, Vec::<String>::new());
+    assert_eq!(cfg.theme.as_deref(), Some("mine"));
+    assert_eq!(cfg.themes.len(), 2);
+
+    let mine = &cfg.themes[0];
+    assert_eq!(mine.base, "light");
+    assert_eq!(mine.entry.id, "mine");
+    assert_eq!(mine.entry.label, "mine");
+    assert_eq!(mine.entry.polarity, Polarity::Light);
+    assert!(mine.entry.custom);
+    assert_eq!(mine.entry.theme.accent, 0xFF11_2233);
+    assert_eq!(mine.entry.theme.form.panel_bg, 0x8011_2233);
+    assert_eq!(mine.entry.theme.text, 0xFF44_5566);
+    assert_eq!(mine.entry.theme.muted, LIGHT.muted, "没写的颜色继承 base");
+
+    let night = &cfg.themes[1];
+    let github_dock_bg = Catalog::builtins()
+        .entries()
+        .iter()
+        .find(|entry| entry.id == "github-dark")
+        .expect("内置 GitHub Dark")
+        .theme
+        .form
+        .dock_bg;
+    assert_eq!(night.base, "github-dark");
+    assert_eq!(night.entry.id, "夜蓝");
+    assert_eq!(night.entry.polarity, Polarity::Dark);
+    assert_eq!(night.entry.theme.chrome_bg, 0xFF01_0203);
+    assert_eq!(night.entry.theme.form.dock_bg, github_dock_bg);
+
+    let catalog = cfg.theme_catalog();
+    assert_eq!(catalog.entries().len(), 14);
+    assert_eq!(catalog.entries()[12].id, "mine");
+    assert_eq!(catalog.entries()[13].id, "夜蓝");
+    assert_eq!(
+        catalog.resolve(Some("mine"), crate::ui::theme::SystemTheme::Dark),
+        mine.entry.theme
+    );
+}
+
+#[test]
+fn incomplete_or_conflicting_custom_themes_are_left_out_and_reported() {
+    for (text, word) in [
+        ("[[theme]]\nbase = \"light\"\n", "缺少 name"),
+        ("[[theme]]\nname = \"mine\"\n", "缺少 base"),
+        ("[[theme]]\nname = \"  \"\nbase = \"light\"\n", "不能是空的"),
+        (
+            "[[theme]]\nname = \"system\"\nbase = \"light\"\n",
+            "不能叫 system",
+        ),
+        (
+            "[[theme]]\nname = \"dark\"\nbase = \"light\"\n",
+            "与内置主题重名",
+        ),
+        (
+            "[[theme]]\nname = \"mine\"\nbase = \"sepia\"\n",
+            "不是内置主题",
+        ),
+    ] {
+        let cfg = Config::parse(text);
+        assert_eq!(cfg.themes.len(), 0, "{text} 不该生成主题");
+        assert_eq!(cfg.problems.len(), 1, "{text}: {:?}", cfg.problems);
+        assert!(
+            cfg.problems[0].starts_with("第 1 行"),
+            "{}",
+            cfg.problems[0]
+        );
+        assert!(cfg.problems[0].contains(word), "{}", cfg.problems[0]);
+    }
+
+    // name/base 的类型错了：问题指在那一条配置行，不是整张表的表头
+    for (text, line) in [
+        ("[[theme]]\nname = 3\nbase = \"light\"\n", 2),
+        ("[[theme]]\nname = \"mine\"\nbase = 3\n", 3),
+    ] {
+        let cfg = Config::parse(text);
+        assert_eq!(cfg.themes.len(), 0);
+        assert_eq!(cfg.problems.len(), 1, "{:?}", cfg.problems);
+        assert!(
+            cfg.problems[0].starts_with(&format!("第 {line} 行")),
+            "{}",
+            cfg.problems[0]
+        );
+        assert!(cfg.problems[0].contains("字符串"), "{}", cfg.problems[0]);
+    }
+
+    let cfg = Config::parse(
+        "[[theme]]\nname = \"mine\"\nbase = \"light\"\n\
+         [[theme]]\nname = \"mine\"\nbase = \"dark\"\n",
+    );
+    assert_eq!(cfg.themes.len(), 1, "前一个有效的保留，后一个重名的忽略");
+    assert_eq!(cfg.themes[0].base, "light");
+    assert_eq!(cfg.problems.len(), 1, "{:?}", cfg.problems);
+    assert!(cfg.problems[0].contains("重名"), "{}", cfg.problems[0]);
+
+    // base 只能是内置主题：第一版不许自定义主题互相继承
+    let cfg = Config::parse(
+        "[[theme]]\nname = \"mine\"\nbase = \"light\"\n\
+         [[theme]]\nname = \"copy\"\nbase = \"mine\"\n",
+    );
+    assert_eq!(cfg.themes.len(), 1);
+    assert_eq!(cfg.problems.len(), 1);
+    assert!(
+        cfg.problems[0].contains("不是内置主题"),
+        "{}",
+        cfg.problems[0]
+    );
+
+    // 自定义主题要写成 [[theme]]；单层 [theme] 不猜成一张主题
+    let cfg = Config::parse("[theme]\nname = \"mine\"\nbase = \"light\"\n");
+    assert_eq!(cfg.themes.len(), 0);
+    assert!(
+        cfg.problems.iter().any(|p| p.contains("[[theme]]")),
+        "{:?}",
+        cfg.problems
+    );
+}
+
+#[test]
+fn bad_custom_theme_color_lines_are_reported_without_dropping_the_theme() {
+    let cfg = Config::parse(
+        "[[theme]]\nname = \"mine\"\nbase = \"light\"\n\
+         bogus = \"#123456\"\naccent = \"red\"\ntext = 3\nchrome_bg = \"#010203\"\n",
+    );
+    assert_eq!(cfg.themes.len(), 1, "坏的颜色行只跳过那一行");
+    let theme = cfg.themes[0].entry.theme;
+    assert_eq!(theme.chrome_bg, 0xFF01_0203);
+    assert_eq!(theme.accent, LIGHT.accent);
+    assert_eq!(theme.text, LIGHT.text);
+    assert_eq!(cfg.problems.len(), 3, "{:?}", cfg.problems);
+    assert!(
+        cfg.problems[0].starts_with("第 4 行"),
+        "{}",
+        cfg.problems[0]
+    );
+    assert!(cfg.problems[0].contains("不认识"), "{}", cfg.problems[0]);
+    assert!(
+        cfg.problems[1].starts_with("第 5 行"),
+        "{}",
+        cfg.problems[1]
+    );
+    assert!(
+        cfg.problems[1].contains("不是主题颜色"),
+        "{}",
+        cfg.problems[1]
+    );
+    assert!(
+        cfg.problems[2].starts_with("第 6 行"),
+        "{}",
+        cfg.problems[2]
+    );
+    assert!(
+        cfg.problems[2].contains("颜色字符串"),
+        "{}",
+        cfg.problems[2]
+    );
+}
+
+#[test]
+fn ui_theme_accepts_custom_names_wherever_the_tables_are_and_reports_missing_ones() {
+    // `[ui]` 写在 `[[theme]]` 前面也能选中它：先把整份文件里的自定义主题读完再校验
+    let cfg =
+        Config::parse("[ui]\ntheme = \"mine\"\n[[theme]]\nname = \"mine\"\nbase = \"light\"\n");
+    assert_eq!(cfg.problems, Vec::<String>::new());
+    assert_eq!(cfg.theme.as_deref(), Some("mine"));
+
+    // 大小写要完全一样；提示里除了内置主题也列出现在有效的自定义主题
+    let cfg =
+        Config::parse("[[theme]]\nname = \"mine\"\nbase = \"light\"\n[ui]\ntheme = \"MINE\"\n");
+    assert_eq!(cfg.theme, None);
+    assert_eq!(cfg.problems.len(), 1, "{:?}", cfg.problems);
+    assert!(cfg.problems[0].contains("“MINE”"), "{}", cfg.problems[0]);
+    assert!(cfg.problems[0].contains("mine"), "{}", cfg.problems[0]);
+    assert!(
+        cfg.problems[0].contains("github-light"),
+        "{}",
+        cfg.problems[0]
+    );
+
+    // 选中的自定义主题本身无效，等于它不存在：按行报告，运行时仍会退回 system
+    let cfg =
+        Config::parse("[[theme]]\nname = \"mine\"\nbase = \"sepia\"\n[ui]\ntheme = \"mine\"\n");
+    assert_eq!(cfg.themes.len(), 0);
+    assert_eq!(cfg.theme, None);
+    assert_eq!(cfg.problems.len(), 2, "{:?}", cfg.problems);
 }
 
 #[test]

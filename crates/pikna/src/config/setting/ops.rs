@@ -240,7 +240,7 @@ fn set(text: &str, cfg: &Config, name: &str, raw: &str) -> Result<(String, Expec
     match parse_name(name)? {
         Target::Plain(setting) => {
             let value = setting
-                .parse(raw)
+                .parse_in_config(raw, cfg)
                 .map_err(|why| tr_fmt!("{setting}：{why}", setting = setting.name(), why = why))?;
             // 整数秒写成 3 而不是 3.0
             let written = match &value {
