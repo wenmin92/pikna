@@ -104,6 +104,19 @@ impl State {
                 };
                 return Outcome::Change(vec![Op::set(setting.name(), on.to_string())]);
             }
+            if setting.kind() == Kind::Theme {
+                let row = form.selected(general::EDIT);
+                let (_, keys) = theme_rows(&self.catalog);
+                let Some(Some(key)) = keys.get(row) else {
+                    return Outcome::Stay;
+                };
+                self.note = tr_fmt!(
+                    "{}已改为 {}",
+                    setting.label(),
+                    theme_value_label(&self.catalog, key)
+                );
+                return Outcome::Change(vec![Op::set(setting.name(), key.clone())]);
+            }
             if setting.kind() == Kind::Choice {
                 let Some(picked) = setting.choices().get(form.selected(general::EDIT)).copied()
                 else {

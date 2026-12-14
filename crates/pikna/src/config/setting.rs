@@ -62,6 +62,9 @@ pub enum Kind {
     /// 几个固定写法里选一个（打开时的缩放、取色的写法、扩展名的大小写、识别引擎）：
     /// 都有哪些见 [`Setting::choices`]；文件与命令行里写的仍是文字（各自怎么检查同样见 [`Setting::parse`]）。
     Choice,
+    /// 界面主题：写法仍是文字，但候选项由运行时的主题目录决定（内置主题之外，
+    /// 配置文件还能添自定义主题），所以不能列在固定的 [`Setting::choices`] 里。
+    Theme,
 }
 
 /// [`Kind::Choice`] 的一个选项。
@@ -79,6 +82,7 @@ pub struct Choice {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Setting {
     Language,
+    Theme,
     SingleInstance,
     OnTop,
     CornerZoom,
@@ -128,8 +132,9 @@ pub enum Setting {
 }
 
 impl Setting {
-    pub const ALL: [Setting; 47] = [
+    pub const ALL: [Setting; 48] = [
         Setting::Language,
+        Setting::Theme,
         Setting::SingleInstance,
         Setting::OnTop,
         Setting::CornerZoom,
@@ -182,6 +187,7 @@ impl Setting {
     pub fn name(self) -> &'static str {
         match self {
             Setting::Language => "ui.language",
+            Setting::Theme => "ui.theme",
             Setting::SingleInstance => "single_instance",
             Setting::OnTop => "window.on_top",
             Setting::CornerZoom => "window.corner_zoom",
@@ -237,6 +243,7 @@ impl Setting {
     pub fn group(self) -> Msg {
         match self {
             Setting::Language
+            | Setting::Theme
             | Setting::SingleInstance
             | Setting::OnTop
             | Setting::CornerZoom
@@ -285,6 +292,7 @@ impl Setting {
     pub fn label(self) -> &'static str {
         match self {
             Setting::Language => tr("界面语言"),
+            Setting::Theme => tr("界面主题"),
             Setting::SingleInstance => tr("只开一个窗口"),
             Setting::OnTop => tr("窗口总在最前"),
             Setting::CornerZoom => tr("拖窗口的角来缩放"),
@@ -338,6 +346,7 @@ impl Setting {
     pub fn about(self) -> &'static str {
         match self {
             Setting::Language => tr("界面用哪种语言（auto 跟着系统；zh 中文；en 英文），改了马上生效"),
+            Setting::Theme => tr("界面用哪套颜色（system 跟着系统；dark 深色；light 浅色），改了马上生效"),
             Setting::SingleInstance => tr("再次启动时把文件交给已经开着的窗口（true 或 false）"),
             Setting::OnTop => tr("窗口总在别的窗口前面，命令 on-top 可以临时切换（true 或 false）"),
             Setting::CornerZoom => {
@@ -468,6 +477,7 @@ impl Setting {
             | Setting::PickFormat
             | Setting::RenameExt
             | Setting::OcrEngine => Kind::Choice,
+            Setting::Theme => Kind::Theme,
             Setting::RenamePattern
             | Setting::OcrLanguages
             | Setting::OcrTesseract
@@ -562,6 +572,7 @@ impl Setting {
             Setting::PinOpacity => Some(PIN_OPACITY),
             Setting::DiffGain => Some(DIFF_GAIN),
             Setting::Language
+            | Setting::Theme
             | Setting::SingleInstance
             | Setting::OnTop
             | Setting::CornerZoom
@@ -606,6 +617,7 @@ impl Setting {
         let pin = cfg.pin_options();
         match self {
             Setting::Language => Value::Str(cfg.language.unwrap_or_default().key().to_string()),
+            Setting::Theme => Value::Str(cfg.theme.clone().unwrap_or_else(|| "system".to_string())),
             Setting::SingleInstance => Value::Bool(cfg.single_instance),
             Setting::OnTop => Value::Bool(cfg.on_top.unwrap_or(DEFAULT_ON_TOP)),
             Setting::CornerZoom => Value::Bool(cfg.corner_zoom.unwrap_or(DEFAULT_CORNER_ZOOM)),
@@ -743,10 +755,19 @@ impl Setting {
                 Ok(seconds_value(Duration::from_secs_f64(secs)))
             }
             // 读得懂才收；存规范写法，读回来才对得上
-            Kind::Choice | Kind::Text => match self {
+            Kind::Choice | Kind::Text | Kind::Theme => match self {
                 Setting::Language => Pref::from_key(raw)
                     .map(|pref| Value::Str(pref.key().to_string()))
                     .ok_or_else(|| tr_fmt!("“{raw}”不是界面语言，应写 auto、zh 或 en", raw = raw)),
+                Setting::Theme => match raw.to_ascii_lowercase().as_str() {
+                    "system" => Ok(Value::Str("system".to_string())),
+                    "dark" => Ok(Value::Str("dark".to_string())),
+                    "light" => Ok(Value::Str("light".to_string())),
+                    _ => Err(tr_fmt!(
+                        "“{raw}”不是界面主题，应写 system、dark 或 light",
+                        raw = raw
+                    )),
+                },
                 Setting::OpenZoom => OpenZoom::from_key(raw)
                     .map(|mode| Value::Str(mode.key().to_string()))
                     .ok_or_else(|| {

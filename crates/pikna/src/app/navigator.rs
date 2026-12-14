@@ -326,7 +326,7 @@ impl App {
         Some(NavPaint {
             lay,
             vp,
-            thumb: thumbnail(&pic.frames[frame].pyr, &lay, self.theme),
+            thumb: thumbnail(&pic.frames[frame].pyr, &lay, self.theme()),
         })
     }
 }

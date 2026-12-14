@@ -146,8 +146,8 @@ impl App {
             w,
             h,
             // 颜色用界面的强调色：半透明的填充加一圈实线
-            fill: (self.theme.accent & 0x00FF_FFFF) | 0x3000_0000,
-            line: self.theme.accent,
+            fill: (self.theme().accent & 0x00FF_FFFF) | 0x3000_0000,
+            line: self.theme().accent,
             thickness: (self.scale.round() as usize).max(1),
         })
     }

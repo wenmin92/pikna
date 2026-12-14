@@ -27,6 +27,8 @@ use super::{
 use crate::app::clicks::Clicks;
 use crate::app::ime;
 use crate::app::input::KeysDown;
+#[cfg(target_os = "macos")]
+use crate::app::system_theme_of;
 use crate::app::{App, FAILED_FLASH};
 use crate::i18n::{tr, tr_fmt};
 use crate::keymap::{self, Trigger};
@@ -35,6 +37,7 @@ use crate::touch::{self, TouchMouse};
 use crate::ui::canvas::Canvas;
 use crate::ui::form::Event;
 use crate::ui::overlay::Tone;
+use crate::ui::theme::Polarity;
 
 /// 设置窗口里字的大小是主窗口正文的这么多倍：条目多的窗口，字小一点行才挨得紧。
 const TEXT_RATIO: f64 = 0.95;
@@ -61,6 +64,19 @@ pub(in crate::app) struct SettingsWindow {
     autoscroll_at: Option<Instant>,
     /// 最近一次告诉窗口系统的最小尺寸：排布变了（字号、缩放比变了）才去改。
     min: (u32, u32),
+}
+
+/// 固定主题时让设置窗口的系统标题栏跟着应用；跟随系统时交还给系统。
+fn native_titlebar_theme(follows_system: bool, polarity: Polarity) -> Option<winit::window::Theme> {
+    // Windows 不靠 winit 自动跟随（它会读过期的 uxtheme 缓存）：注册表 watcher 知道当前的系统明暗，
+    // 所以系统模式也明确设成解析出来的那一种；之后系统切换时再由这里重设。
+    if follows_system && !cfg!(windows) {
+        return None;
+    }
+    Some(match polarity {
+        Polarity::Dark => winit::window::Theme::Dark,
+        Polarity::Light => winit::window::Theme::Light,
+    })
 }
 
 /// 设置窗口里字的大小（像素）：`font_px` 是主窗口正文的字号设置，`scale` 是窗口所在显示器的缩放比。
@@ -92,7 +108,12 @@ impl App {
         let (w, h) = room::settings_size(em, min, area);
 
         let icons = platform::appicon::load();
+        let title_theme = native_titlebar_theme(
+            self.theme_state.follows_system(),
+            self.theme_state.polarity(),
+        );
         let attrs = Window::default_attributes()
+            .with_theme(title_theme)
             .with_title(tr("设置 - pikna"))
             .with_window_icon(icons.window)
             .with_inner_size(PhysicalSize::new(w, h))
@@ -179,6 +200,17 @@ impl App {
         }
     }
 
+    /// 主题或“跟随系统/固定主题”的选择变了：标题栏交给相应的明暗，内容也重画。
+    pub(in crate::app) fn sync_settings_window_theme(&self) {
+        if let Some(win) = &self.settings_win {
+            win.window.set_theme(native_titlebar_theme(
+                self.theme_state.follows_system(),
+                self.theme_state.polarity(),
+            ));
+            win.window.request_redraw();
+        }
+    }
+
     /// 配置变了：设置窗口开着就照新的内容刷新。`result` 是窗口自己要改的设置写完的结果
     /// （见 [`Outcome::Change`]），配置文件在外面被改过重读了就是 `None`。
     pub(in crate::app) fn sync_settings_window(&mut self, result: Option<Result<bool, String>>) {
@@ -204,6 +236,8 @@ impl App {
             WindowEvent::CloseRequested => self.close_settings(),
             WindowEvent::RedrawRequested => self.redraw_settings(),
             WindowEvent::Resized(_) => self.settings_redraw_later(),
+            #[cfg(target_os = "macos")]
+            WindowEvent::ThemeChanged(theme) => self.apply_system_theme(system_theme_of(theme)),
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 if let Some(win) = self.settings_win.as_mut() {
                     win.scale = scale_factor;
@@ -216,6 +250,7 @@ impl App {
                     win.keys.reset();
                 }
                 self.reload_config_if_changed();
+                self.query_system_theme_on_focus();
             }
             WindowEvent::Focused(false) => {
                 if let Some(win) = self.settings_win.as_mut() {
@@ -282,7 +317,7 @@ impl App {
         }
     }
 
-    fn settings_redraw_later(&self) {
+    pub(in crate::app) fn settings_redraw_later(&self) {
         if let Some(win) = &self.settings_win {
             win.window.request_redraw();
         }
@@ -452,7 +487,7 @@ impl App {
     // ───────────── 绘制 ─────────────
 
     fn redraw_settings(&mut self) {
-        let theme = self.theme;
+        let theme = *self.theme();
         let Some(win) = self.settings_win.as_mut() else {
             return;
         };
@@ -467,7 +502,7 @@ impl App {
         let Ok(mut buf) = win.surface.buffer_mut() else {
             return;
         };
-        let mut canvas = Canvas::with_theme(&mut buf, w.get() as usize, h.get() as usize, theme);
+        let mut canvas = Canvas::with_theme(&mut buf, w.get() as usize, h.get() as usize, &theme);
         win.tool.paint(&mut canvas, &mut self.text, em, &self.view);
         let _ = buf.present();
         // 字号、缩放比变了，表单要求的最小尺寸也变：告诉窗口系统
@@ -500,6 +535,29 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_native_title_bar_follows_the_resolved_theme() {
+        // Windows 的注册表 watcher 已经把“系统现在是什么”告诉了我们；winit 自己的跟随会读
+        // 过期的 uxtheme 缓存，所以系统模式也明确设成解析出来的明暗。其他平台仍把系统模式交还给系统。
+        let system_dark = if cfg!(windows) {
+            Some(winit::window::Theme::Dark)
+        } else {
+            None
+        };
+        assert_eq!(
+            native_titlebar_theme(true, crate::ui::theme::Polarity::Dark),
+            system_dark
+        );
+        assert_eq!(
+            native_titlebar_theme(false, crate::ui::theme::Polarity::Dark),
+            Some(winit::window::Theme::Dark)
+        );
+        assert_eq!(
+            native_titlebar_theme(false, crate::ui::theme::Polarity::Light),
+            Some(winit::window::Theme::Light)
+        );
+    }
 
     #[test]
     fn the_window_text_is_a_little_smaller_than_the_main_windows_and_never_unreadable() {

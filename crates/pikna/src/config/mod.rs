@@ -101,6 +101,8 @@ pub struct Config {
     pub flash_time: Option<u32>,
     /// `[ui]`：界面用哪种语言；没写就是 [`Pref::Auto`]（跟着系统）。
     pub language: Option<Pref>,
+    /// `[ui]`：界面主题；没写就是 `system`（跟着系统）。
+    pub theme: Option<String>,
     /// `[ui]`：窗口底部的缩略图条一启动就开着没有；条上缩略图的最长边（100% 缩放下的像素数）。
     pub strip: Option<bool>,
     pub strip_size: Option<u32>,

@@ -833,6 +833,7 @@ pikna config unset keys.Ctrl+G
 | Name | Default | Description |
 | --- | --- | --- |
 | `ui.language` | `auto` | Which language the interface uses (auto follows the system; zh is Chinese; en is English). Changes take effect at once |
+| `ui.theme` | `system` | Which color theme the interface uses (system follows the system appearance; dark and light are the built-in themes). Changes take effect at once |
 | `single_instance` | `false` | When started again, open the files in the window that is already open (true or false) |
 | `window.on_top` | `false` | Keep the window in front of other windows; the on-top command can toggle it temporarily (true or false) |
 | `window.corner_zoom` | `true` | Drag a window corner to scale the image with it; when you let go, the window snaps to the image’s shape (not available on macOS; true or false) |

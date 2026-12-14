@@ -8,6 +8,7 @@ use crate::platform::assoc::choice::PRESETS;
 use crate::rename::batch::ExtCase;
 use crate::ui::form::layout::wrapped;
 use crate::ui::form::{Key as FormKey, List, Mods as FormMods};
+use crate::ui::theme::{DARK, LIGHT};
 use crate::view::OpenZoom;
 
 /// 面板，加上它改的那份配置文本：模拟 `App` 夹在中间做的事（写文件、重读、把结果交回面板）。
@@ -2101,6 +2102,94 @@ fn a_setting_with_a_few_fixed_spellings_is_picked_from_a_row_and_takes_effect_at
     assert_eq!(rig.config().open_zoom, None);
     assert_eq!(row_of_options(&rig).1, 0);
     assert_eq!(rig.items()[at].1, OpenZoom::Auto.label());
+}
+
+#[test]
+fn the_theme_setting_is_a_list_with_system_first_then_builtins_and_swatches() {
+    let mut rig = Rig::new("");
+    let at = setting_index(Setting::Theme);
+    rig.select(at);
+    let list = match rig.tool.form.field(general::EDIT) {
+        Some(Field::List(list)) => list,
+        other => panic!("主题编辑区该是列表：{other:?}"),
+    };
+    assert_eq!(list.rows, 6);
+    let rows: Vec<(bool, &str)> = list
+        .items
+        .iter()
+        .map(|item| (item.heading, item.name.as_str()))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (false, "跟随系统"),
+            (true, "内置主题"),
+            (false, "深色"),
+            (false, "浅色")
+        ]
+    );
+    assert_eq!(list.selected, 0);
+    assert_eq!(rig.items()[at].1, "跟随系统");
+    assert!(
+        rig.tool.form.button_enabled("apply").is_none(),
+        "选中就生效，不该有“应用”"
+    );
+
+    let system = list.items[0].swatch.expect("跟随系统有色板");
+    assert_eq!(
+        system.colors,
+        [DARK.chrome_bg, DARK.text, DARK.accent, DARK.selection]
+    );
+    assert_eq!(
+        system.alternate,
+        Some([LIGHT.chrome_bg, LIGHT.text, LIGHT.accent, LIGHT.selection])
+    );
+    for row in [2, 3] {
+        assert!(list.items[row].swatch.is_some(), "第 {row} 行没有色板");
+    }
+    assert!(list.items[1].swatch.is_none(), "标题行没有色板");
+}
+
+#[test]
+fn the_theme_editor_leaves_the_footer_visible_in_the_initial_settings_window() {
+    let mut rig = Rig::new("");
+    rig.select(setting_index(Setting::Theme));
+    // 100% 缩放、默认字号时设置窗口大约是 884×598，字按 13px 排（见 room::settings_size）
+    rig.tool.form.layout(884, 598, 13);
+    let foot = rig.tool.form.row_rect(general::BUTTONS);
+    assert!(
+        foot.bottom() <= 598,
+        "按钮条跑出窗口：{foot:?}，编辑区 {:?}",
+        rig.tool.form.row_rect(general::EDIT)
+    );
+    assert!(
+        rig.tool.form.row_rect(general::EDIT).bottom() <= rig.tool.form.row_rect(general::NOTE).y,
+        "编辑区压到了下面的说明"
+    );
+}
+
+#[test]
+fn picking_a_theme_writes_it_at_once_and_default_returns_to_system() {
+    let mut rig = Rig::new("");
+    let at = setting_index(Setting::Theme);
+    rig.select(at);
+    // 列表行：0 跟随系统，1 标题，2 深色，3 浅色
+    rig.pick(general::EDIT, 3);
+    assert_eq!(rig.config().theme.as_deref(), Some("light"));
+    assert!(rig.text.contains("theme = \"light\""), "{}", rig.text);
+    assert_eq!(rig.tool.form.selected(general::EDIT), 3);
+    assert_eq!(rig.items()[at].1, "浅色");
+    assert_eq!(rig.note(general::NOTE), "界面主题已改为 浅色");
+
+    rig.pick(general::EDIT, 2);
+    assert_eq!(rig.config().theme.as_deref(), Some("dark"));
+    assert_eq!(rig.items()[at].1, "深色");
+
+    assert!(rig.enabled("default"));
+    rig.press("default");
+    assert_eq!(rig.config().theme, None);
+    assert_eq!(rig.tool.form.selected(general::EDIT), 0);
+    assert_eq!(rig.items()[at].1, "跟随系统");
 }
 
 #[test]

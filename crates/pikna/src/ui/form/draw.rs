@@ -469,15 +469,18 @@ impl Form {
                 item.w - m.em - indent,
                 item.h,
             );
-            // 补充文字先量好，名字用剩下的地方
+            // 色板贴右边；补充文字在它左边。两者先量好，名字用剩下的地方
+            let swatch_w = entry.swatch.map_or(0, |_| m.em * 4);
+            let swatch_gap = if swatch_w > 0 { m.em / 2 } else { 0 };
             let hint = text.ellipsize(&entry.hint, em, inner.w * 2 / 5);
             let hint_w = if hint.is_empty() {
                 0
             } else {
                 text.width(&hint, em)
             };
-            let gap = if hint_w > 0 { m.em } else { 0 };
-            let name = text.ellipsize(&entry.name, em, inner.w - hint_w - gap);
+            let hint_gap = if hint_w > 0 { m.em } else { 0 };
+            let right_w = hint_w + hint_gap + swatch_w + swatch_gap;
+            let name = text.ellipsize(&entry.name, em, inner.w - right_w);
             let y = item.y + (item.h - lh) / 2;
             // 灰着的项：字比同样状态下的普通项暗一档（选中的那行底色是蓝的，太暗的字在上面看不清，
             // 所以选中时用普通的暗字）
@@ -489,8 +492,27 @@ impl Form {
                 (false, true) => (theme.disabled, theme.disabled),
             };
             text.draw(c, inner.x, y, &name, em, name_color);
+            let mut right = inner.right();
+            if let Some(swatch) = entry.swatch {
+                let h = (m.em * 3 / 4).max(8);
+                let strip = Rect::new(right - swatch_w, item.y + (item.h - h) / 2, swatch_w, h);
+                let cell = swatch_w / 4;
+                for (k, color) in swatch.colors.iter().enumerate() {
+                    let x = strip.x + k as i32 * cell;
+                    let w = if k == 3 { strip.right() - x } else { cell };
+                    if let Some(alternate) = swatch.alternate {
+                        let half = w / 2;
+                        c.fill_rect(x, strip.y, u(half), u(strip.h), *color);
+                        c.fill_rect(x + half, strip.y, u(w - half), u(strip.h), alternate[k]);
+                    } else {
+                        c.fill_rect(x, strip.y, u(w), u(strip.h), *color);
+                    }
+                }
+                outline(c, strip, 0, 1, theme.panel_edge);
+                right -= swatch_w + swatch_gap;
+            }
             if hint_w > 0 {
-                text.draw(c, inner.right() - hint_w, y, &hint, em, hint_color);
+                text.draw(c, right - hint_w, y, &hint, em, hint_color);
             }
         }
         if list.scrollable() {

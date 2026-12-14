@@ -142,6 +142,22 @@ impl Config {
                     }
                     continue;
                 }
+                "theme" => {
+                    if let Some(text) = problems.want(e, tr("字符串"), Value::as_str) {
+                        if matches!(text, "system" | "dark" | "light") {
+                            self.theme = Some(text.to_string());
+                        } else {
+                            problems.add(
+                                e.line,
+                                tr_fmt!(
+                                    "[ui] theme：“{text}”不是界面主题，应写 system、dark 或 light",
+                                    text = text
+                                ),
+                            );
+                        }
+                    }
+                    continue;
+                }
                 "strip_size" => {
                     self.strip_size = problems.whole(e, tr("缩略图的最长边（像素）"), &STRIP_SIZE);
                     continue;

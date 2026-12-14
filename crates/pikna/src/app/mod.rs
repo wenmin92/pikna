@@ -106,7 +106,7 @@ use crate::startup::Start;
 use crate::touch::{self, TouchMouse};
 use crate::ui::overlay::Tone;
 use crate::ui::text::Text;
-use crate::ui::theme::{Theme, DARK};
+use crate::ui::theme::{Catalog, SystemTheme, Theme, ThemeState};
 use crate::ui::toolbar::Action;
 use crate::view::{self, OpenZoom, View};
 
@@ -157,6 +157,9 @@ pub enum UserEvent {
     JobDone,
     /// 有缩略图做好了（见 [`thumbhub`]）。
     Thumbs,
+    /// Windows 的注册表 watch 或 Linux 上一次 xdg-desktop-portal 的明暗查询回来了。
+    #[cfg(any(windows, all(unix, not(target_os = "macos"))))]
+    SystemTheme(SystemTheme),
     /// 另一个 pikna 进程把文件交过来了（单实例，见 [`crate::instance`]）；
     /// `None` 是只要把窗口带到前面。后面是它命令行上的起始参数。
     Open(Option<PathBuf>, Start),
@@ -393,12 +396,18 @@ pub struct App {
     flash: Option<Flash>,
     /// 常驻信息条（`I` 键切换）。
     show_info: bool,
+    /// Linux 上把 xdg-desktop-portal 的查询结果送回事件循环。
+    #[cfg(all(unix, not(target_os = "macos")))]
+    proxy: EventLoopProxy<UserEvent>,
+    /// Linux 上一次重新聚焦后的明暗查询还在路上。
+    #[cfg(all(unix, not(target_os = "macos")))]
+    system_theme_query: bool,
     /// 配置与状态（见 [`crate::config`]）。
     settings: Settings,
     /// 按键、鼠标与滚轮动作对应的命令，按配置生成。
     keymap: Keymap,
-    /// 界面颜色表。现在只有深色；外观设置接进来之后按它换。
-    theme: &'static Theme,
+    /// 界面主题：目录、用户偏好、系统明暗与解析出来的颜色表。
+    theme_state: ThemeState,
     /// 画布底色。
     bg: u32,
     /// 滚轮每格缩放乘的倍数（默认 1.1）。
@@ -468,6 +477,8 @@ impl App {
     ) -> Self {
         let jobs_proxy = proxy.clone();
         let thumbs_proxy = proxy.clone();
+        #[cfg(any(windows, all(unix, not(target_os = "macos"))))]
+        let theme_proxy = proxy.clone();
         let loader = Loader::new(move || {
             let _ = proxy.send_event(UserEvent::Decoded);
         });
@@ -508,6 +519,29 @@ impl App {
             }
         }
         let show_info = settings.state.info;
+        #[cfg(windows)]
+        let theme_state = {
+            let mut state = ThemeState::new(
+                Catalog::builtins(),
+                settings.config.theme.as_deref(),
+                SystemTheme::Unknown,
+            );
+            // winit 在 Windows 上问的 uxtheme 缓存不会随系统切换刷新（本机实测：窗口保持启动时的明暗）。
+            // 这里直接读 AppsUseLightTheme，并让一个线程靠注册表通知跟着它走；第一帧与之后的切换都不靠那份缓存。
+            state.set_system(platform::theme::query_windows_color_scheme());
+            std::thread::spawn(move || {
+                platform::theme::watch_windows_color_scheme(move |system| {
+                    let _ = theme_proxy.send_event(UserEvent::SystemTheme(system));
+                });
+            });
+            state
+        };
+        #[cfg(not(windows))]
+        let theme_state = ThemeState::new(
+            Catalog::builtins(),
+            settings.config.theme.as_deref(),
+            SystemTheme::Unknown,
+        );
         let mut app = Self {
             window: None,
             surface: None,
@@ -608,9 +642,13 @@ impl App {
             toast: None,
             flash: None,
             show_info,
+            #[cfg(all(unix, not(target_os = "macos")))]
+            proxy: theme_proxy,
+            #[cfg(all(unix, not(target_os = "macos")))]
+            system_theme_query: false,
             settings,
             keymap: Keymap::defaults(),
-            theme: &DARK,
+            theme_state,
             bg: DEFAULT_BACKGROUND,
             zoom_factor: view::ZOOM_FACTOR,
             font_px: DEFAULT_FONT_SIZE,
@@ -648,12 +686,57 @@ impl App {
     fn em(&self) -> u32 {
         (f64::from(self.font_px) * self.scale).round().max(10.0) as u32
     }
+
+    /// 这一帧界面用的颜色表。
+    pub(super) fn theme(&self) -> &Theme {
+        self.theme_state.theme()
+    }
+
+    /// 系统明暗变了：跟随系统时立即换表，固定主题时只记住，不动画面。
+    fn apply_system_theme(&mut self, system: SystemTheme) {
+        if self.theme_state.set_system(system) {
+            self.sync_settings_window_theme();
+            self.request_redraw();
+            self.settings_redraw_later();
+        }
+    }
+
+    /// 回到窗口时重新看一次系统明暗。Windows 与 macOS 靠 ThemeChanged 实时送来，这里不用做。
+    fn query_system_theme_on_focus(&mut self) {
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            if !self.theme_state.follows_system() || self.system_theme_query {
+                return;
+            }
+            self.system_theme_query = true;
+            let proxy = self.proxy.clone();
+            std::thread::spawn(move || {
+                let theme = platform::theme::query_portal_color_scheme();
+                let _ = proxy.send_event(UserEvent::SystemTheme(theme));
+            });
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn system_theme_of(theme: winit::window::Theme) -> SystemTheme {
+    match theme {
+        winit::window::Theme::Dark => SystemTheme::Dark,
+        winit::window::Theme::Light => SystemTheme::Light,
+    }
 }
 
 impl ApplicationHandler<UserEvent> for App {
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if self.window.is_some() {
             return;
+        }
+        // Linux：跟随系统时先同步问一次 portal（300 毫秒上限），免得窗口第一次露面就是错的明暗；
+        // 固定主题根本不问。之后的重新聚焦在后台问（见 `query_system_theme_on_focus`）。
+        #[cfg(all(unix, not(target_os = "macos")))]
+        if self.theme_state.follows_system() {
+            let system = platform::theme::query_portal_color_scheme();
+            self.theme_state.set_system(system);
         }
         let wa = platform::new_window_area(el.primary_monitor());
         let ((w, h), (x, y)) = self.layout_for_picture(wa);
@@ -685,6 +768,11 @@ impl ApplicationHandler<UserEvent> for App {
                 return;
             }
         };
+        // Windows 与 macOS：窗口还藏着，先把 winit 报告的当前明暗吃进来，第一帧就不会画错主题。
+        #[cfg(target_os = "macos")]
+        if let Some(theme) = window.theme() {
+            self.theme_state.set_system(system_theme_of(theme));
+        }
         let ctx = match softbuffer::Context::new(window.clone()) {
             Ok(c) => c,
             Err(e) => {
@@ -730,6 +818,14 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Decoded => self.drain_loader(),
             UserEvent::JobDone => self.drain_jobs(el),
             UserEvent::Thumbs => self.drain_thumbs(),
+            #[cfg(any(windows, all(unix, not(target_os = "macos"))))]
+            UserEvent::SystemTheme(theme) => {
+                #[cfg(all(unix, not(target_os = "macos")))]
+                {
+                    self.system_theme_query = false;
+                }
+                self.apply_system_theme(theme);
+            }
             UserEvent::Open(file, start) => self.on_handover(el, file, start),
         }
     }
@@ -769,8 +865,11 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::Focused(true) => {
                 self.keys_down.reset();
                 self.reload_config_if_changed();
+                self.query_system_theme_on_focus();
                 self.strip_refocused();
             }
+            #[cfg(target_os = "macos")]
+            WindowEvent::ThemeChanged(theme) => self.apply_system_theme(system_theme_of(theme)),
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 self.scale = scale_factor;
                 self.request_redraw();

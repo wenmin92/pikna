@@ -178,6 +178,34 @@ fn the_interface_language_is_read_and_a_wrong_one_is_reported_not_guessed() {
 }
 
 #[test]
+fn the_interface_theme_is_read_and_a_wrong_one_is_reported_not_guessed() {
+    for text in ["system", "dark", "light"] {
+        let cfg = Config::parse(&format!("[ui]\ntheme = \"{text}\"\n"));
+        assert_eq!(cfg.problems, Vec::<String>::new(), "{text}");
+        assert_eq!(cfg.theme.as_deref(), Some(text), "{text}");
+    }
+    // 不写就是没设（跟随系统）
+    assert_eq!(Config::parse("[ui]\n").theme, None);
+    // 没有这套主题：带行号记一条，不生效，也不猜成别的主题
+    for line in ["theme = \"sepia\"", "theme = \"\"", "theme = 3"] {
+        let cfg = Config::parse(&format!("[ui]\n{line}\n"));
+        assert_eq!(cfg.theme, None, "{line} 不该生效");
+        assert_eq!(cfg.problems.len(), 1, "{line}: {:?}", cfg.problems);
+        assert!(
+            cfg.problems[0].starts_with("第 2 行"),
+            "{}",
+            cfg.problems[0]
+        );
+    }
+    let cfg = Config::parse("[ui]\ntheme = \"sepia\"\n");
+    assert!(
+        cfg.problems[0].contains("“sepia”") && cfg.problems[0].contains("system、dark 或 light"),
+        "{}",
+        cfg.problems[0]
+    );
+}
+
+#[test]
 fn rereading_the_config_switches_the_interface_language_and_dropping_the_line_switches_back() {
     let dir = TempDir::new("lang");
     fs::write(&dir.paths().config, "[ui]\nlanguage = \"en\"\n").unwrap();

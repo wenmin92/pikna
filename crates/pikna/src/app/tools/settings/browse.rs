@@ -22,7 +22,7 @@ impl State {
                 continue;
             }
             let current = setting.current(&self.config);
-            let value = shown_value(*setting, &current);
+            let value = shown_value(&self.catalog, *setting, &current);
             // 选项类写的是名字（“实际大小”），文件里写的是 `actual`：两种都要搜得到
             let written = show_value(&current);
             let hit = self.found_in(&[
@@ -189,7 +189,7 @@ impl State {
                         let setting = Setting::ALL[k];
                         Item::new(
                             setting.label(),
-                            &shown_value(setting, &setting.current(&self.config)),
+                            &shown_value(&self.catalog, setting, &setting.current(&self.config)),
                         )
                     }
                     // 按键之间隔两个空格（同 `pikna keys`）：用逗号隔会和按键本身的逗号混在一起（`Ctrl+,`）

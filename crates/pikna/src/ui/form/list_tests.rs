@@ -421,6 +421,49 @@ fn a_scrollable_list_draws_a_bar_and_a_short_one_does_not() {
     assert_eq!(probe(1), probe(2));
 }
 
+#[test]
+fn an_item_swatch_draws_four_colors_and_the_system_split() {
+    let mut text = Text::new();
+    if !text.available() {
+        return;
+    }
+    let colors = [0xFFFF_0000, 0xFF00_8000, 0xFF00_00FF, 0xFFFF_FFFF];
+    let alternate = [0xFF00_0000, 0xFF40_4040, 0xFF80_8080, 0xFFC0_C0C0];
+    let mut f = Form::new(
+        "色板",
+        vec![
+            Field::text("说明"),
+            Field::list_of(
+                vec![
+                    Item::new("固定", "").with_swatch(colors, None),
+                    Item::new("跟随系统", "").with_swatch(colors, Some(alternate)),
+                ],
+                0,
+                4,
+            ),
+            Field::buttons(vec![Button::new("ok", "好", Role::Primary)]),
+        ],
+    );
+    f.layout(900, 700, 14);
+    let picture = paint(&f, &mut text, 900, 700);
+    let at = |x: i32, y: i32| picture[y as usize * 900 + x as usize];
+    let body = list_body(f.rows[LIST], list(&f).scrollable(), &f.m);
+    let strip_w = f.m.em * 4;
+    let cell = strip_w / 4;
+    for row in [0, 1] {
+        let item = list_item(body, row, &f.m);
+        let inner_right = item.right() - f.m.em / 2;
+        let left = inner_right - strip_w;
+        let y = item.y + item.h / 2;
+        for k in 0..4 {
+            let x0 = left + k as i32 * cell;
+            assert_eq!(at(x0 + cell / 4, y), colors[k], "第 {row} 行第 {k} 格左半");
+            let want = if row == 0 { colors[k] } else { alternate[k] };
+            assert_eq!(at(x0 + cell * 3 / 4, y), want, "第 {row} 行第 {k} 格右半");
+        }
+    }
+}
+
 // ───────────── 标题行（列表分组） ─────────────
 
 /// 三组：0 是标题，1～3 甲组；4 是标题，5、6 乙组；7 是标题，8 丙组。

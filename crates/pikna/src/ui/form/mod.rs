@@ -226,6 +226,14 @@ pub struct Choice {
     pub selected: usize,
 }
 
+/// 列表一行右边的四格色板。`alternate` 有值时，每格左半是 `colors`、右半是它
+/// （“跟随系统”这样同时代表两套颜色的项用）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Swatch {
+    pub colors: [u32; 4],
+    pub alternate: Option<[u32; 4]>,
+}
+
 /// 列表里的一项：名字，以及写在右边的一小段暗色补充（可以是空串）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item {
@@ -238,6 +246,8 @@ pub struct Item {
     /// 树形列表里缩进几层：0 是顶层，子项比父项多一层。列表里只要有一项缩进了，
     /// 就当树画（顶层的字亮一点，子项往里缩）。
     pub depth: u8,
+    /// 右边的四格色板（主题这类用颜色辨认的项）。
+    pub swatch: Option<Swatch>,
 }
 
 impl Item {
@@ -248,6 +258,7 @@ impl Item {
             heading: false,
             dim: false,
             depth: 0,
+            swatch: None,
         }
     }
 
@@ -270,6 +281,12 @@ impl Item {
     /// 缩进 `depth` 层（见 [`Item::depth`]）。
     pub fn nested(mut self, depth: u8) -> Item {
         self.depth = depth;
+        self
+    }
+
+    /// 右边画上四格色板（见 [`Item::swatch`]）。
+    pub fn with_swatch(mut self, colors: [u32; 4], alternate: Option<[u32; 4]>) -> Item {
+        self.swatch = Some(Swatch { colors, alternate });
         self
     }
 }

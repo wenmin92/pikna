@@ -26,6 +26,7 @@ use crate::keymap::{self, KeyName, Keymap, Mods, Trigger, FIXED, GROUPS};
 use crate::platform::assoc;
 use crate::ui::form::layout::{listed, text_width, wrapped};
 use crate::ui::form::{Button, Event, Field, Form, Item, Role, Slot};
+use crate::ui::theme::{Catalog, Theme, ThemeEntry, DARK, LIGHT};
 use crate::ui::toolbar::Action;
 
 mod browse;
@@ -48,6 +49,8 @@ const FOOT: usize = 2;
 
 /// 各列表至少露出几行：窗口再矮也不会比这少（窗口高了，列表多露的行是排布时按窗口算出来的）。
 const GENERAL_ROWS: usize = 6;
+/// 主题候选列表露出几行（“约六行”，更多仍靠列表自己的滚动条）。
+const THEME_ROWS: usize = 6;
 const KEYS_ROWS: usize = 6;
 const TOOLS_ROWS: usize = 5;
 const NAV_ROWS: usize = 8;
@@ -225,6 +228,8 @@ pub(super) struct State {
     group: Option<Msg>,
     /// 配置现在的样子（改完文件、或者文件在外面被改过，都要换成新读的）。
     config: Config,
+    /// 主题候选项（现在只有内置主题；自定义主题之后随配置进来）。
+    catalog: Catalog,
     /// 按这份配置生成的按键表：问“这个按键现在是谁的”要用。
     keymap: Keymap,
     /// 每个命令（顺序同 [`FIXED`]）现在绑着的触发，写成配置里的样子。
@@ -311,6 +316,85 @@ fn value_text(value: &Value) -> String {
     }
 }
 
+/// 主题色板上固定露出来的四个代表色：窗口底、正文、强调、选中。
+fn theme_swatch(theme: &Theme) -> [u32; 4] {
+    [theme.chrome_bg, theme.text, theme.accent, theme.selection]
+}
+
+/// 一套主题在列表里的名字：`dark` 与 `light` 按界面语言翻译，标准配色与自定义主题用原名。
+fn theme_entry_label(entry: &ThemeEntry) -> String {
+    match entry.id.as_str() {
+        "dark" => tr("深色").to_string(),
+        "light" => tr("浅色").to_string(),
+        _ => entry.label.clone(),
+    }
+}
+
+/// `ui.theme` 的值在设置窗口里的名字。
+fn theme_value_label(catalog: &Catalog, key: &str) -> String {
+    if key == "system" {
+        return tr("跟随系统").to_string();
+    }
+    catalog
+        .entries()
+        .iter()
+        .find(|entry| entry.id == key)
+        .map(theme_entry_label)
+        .unwrap_or_else(|| key.to_string())
+}
+
+/// 主题候选列表的项与每一行对应的值（标题行是 `None`）：先是“跟随系统”，再是内置主题，
+/// 最后才列配置文件里的自定义主题。
+fn theme_rows(catalog: &Catalog) -> (Vec<Item>, Vec<Option<String>>) {
+    let dark = catalog
+        .entries()
+        .iter()
+        .find(|entry| entry.id == "dark")
+        .map(|entry| theme_swatch(&entry.theme))
+        .unwrap_or_else(|| theme_swatch(&DARK));
+    let light = catalog
+        .entries()
+        .iter()
+        .find(|entry| entry.id == "light")
+        .map(|entry| theme_swatch(&entry.theme))
+        .unwrap_or_else(|| theme_swatch(&LIGHT));
+    let mut items = vec![Item::new(tr("跟随系统"), "").with_swatch(dark, Some(light))];
+    let mut keys = vec![Some("system".to_string())];
+    let mut group = |title: &str, custom: bool| {
+        let mut entries = catalog
+            .entries()
+            .iter()
+            .filter(|entry| entry.custom == custom)
+            .peekable();
+        if entries.peek().is_none() {
+            return;
+        }
+        items.push(Item::heading(title));
+        keys.push(None);
+        for entry in entries {
+            items.push(
+                Item::new(&theme_entry_label(entry), "")
+                    .with_swatch(theme_swatch(&entry.theme), None),
+            );
+            keys.push(Some(entry.id.clone()));
+        }
+    };
+    group(tr("内置主题"), false);
+    group(tr("自定义主题"), true);
+    (items, keys)
+}
+
+/// 当前值在主题候选列表里的行；找不到（文件里写了已经无效的主题）落回“跟随系统”。
+fn theme_row(catalog: &Catalog, current: &Value) -> usize {
+    let Value::Str(current) = current else {
+        return 0;
+    };
+    let (_, keys) = theme_rows(catalog);
+    keys.iter()
+        .position(|key| key.as_deref() == Some(current))
+        .unwrap_or(0)
+}
+
 /// 选项类设置的值排在选项里第几个（值不在选项里，或不是选项类设置，就是第一个）。
 fn choice_at(setting: Setting, value: &Value) -> usize {
     let Value::Str(key) = value else { return 0 };
@@ -322,13 +406,14 @@ fn choice_at(setting: Setting, value: &Value) -> usize {
 }
 
 /// 列表右边与提示里写的值：选项类写选项的名字（“实际大小”，不是 `actual`），别的同 [`value_text`]。
-fn shown_value(setting: Setting, value: &Value) -> String {
+fn shown_value(catalog: &Catalog, setting: Setting, value: &Value) -> String {
     match (setting.kind(), value) {
         (Kind::Choice, Value::Str(key)) => setting
             .choices()
             .iter()
             .find(|choice| choice.key == key)
             .map_or_else(|| key.clone(), |choice| choice.label.to_string()),
+        (Kind::Theme, Value::Str(key)) => theme_value_label(catalog, key),
         _ => value_text(value),
     }
 }
@@ -440,6 +525,7 @@ fn about_lines(setting: Setting, picked: usize) -> String {
                 .map_or(tr("选一个就生效"), |choice| choice.about);
             format!("{what}\n{line}")
         }
+        Kind::Theme => format!("{what}\n{}", tr("选一个就生效")),
         Kind::Color | Kind::Seconds | Kind::Whole | Kind::Text => {
             format!("{what}\n{}", rest.trim_end_matches(['）', ')']))
         }
@@ -453,6 +539,7 @@ impl State {
             page: Page::General,
             group: None,
             config: config.clone(),
+            catalog: Catalog::builtins(),
             bound: bound_triggers(&keymap),
             named: named_triggers(&keymap),
             keymap,

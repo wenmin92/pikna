@@ -46,6 +46,10 @@ impl App {
             self.text = Text::new();
         }
         let cfg = &self.settings.config;
+        // 主题设置变了马上换表；设置窗口的系统标题栏也跟着固定主题/跟随系统调整。
+        // 刚从固定主题退回跟随系统时，Linux 要补查一次系统明暗（固定主题期间本来不查）。
+        let theme_change = self.theme_state.set_preference(cfg.theme.as_deref());
+        self.sync_settings_window_theme();
         let (keymap, problems) = Keymap::from_config(cfg);
         self.keymap = keymap;
         self.bg = cfg.background.unwrap_or(DEFAULT_BACKGROUND);
@@ -120,6 +124,9 @@ impl App {
         self.sync_frame();
         if self.edit_view && self.tool.is_some() {
             self.make_room_for_tool();
+        }
+        if theme_change.entered_system {
+            self.query_system_theme_on_focus();
         }
         self.request_redraw();
         problems

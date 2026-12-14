@@ -910,7 +910,8 @@ fn dist(a: (f64, f64), b: (f64, f64)) -> f64 {
 /// 画正在拖拽的这一笔的预览：与主窗口标注面板同一章法——屏幕空间的近似直绘，
 /// 画笔与线按折线，矩形画边框，椭圆折线近似，马赛克铺一层半透明色。
 fn preview(buf: &mut [u32], w: usize, h: usize, zoom: f64, mark: &Marking, stroke: &Stroke) {
-    let mut c = crate::ui::canvas::Canvas::new(buf, w, h);
+    // 贴图窗口的标注颜色还不属于界面主题；这里只是借用画布的直线画法，主题表用不到。
+    let mut c = crate::ui::canvas::Canvas::with_theme(buf, w, h, &crate::ui::theme::DARK);
     let thick = ((mark.width() as f64) * zoom).max(1.0).round() as usize;
     let color = mark.color();
     let xy = |at: (f64, f64)| ((at.0 * zoom).round() as i32, (at.1 * zoom).round() as i32);

@@ -22,6 +22,7 @@ pub mod properties;
 #[cfg(any(not(windows), test))]
 mod reveal;
 pub mod runner;
+pub mod theme;
 pub mod trash;
 pub mod wallpaper;
 

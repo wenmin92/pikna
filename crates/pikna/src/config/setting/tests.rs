@@ -36,6 +36,7 @@ fn another_text(setting: Setting) -> &'static str {
     match setting {
         Setting::DefaultFormats => "raw svg",
         Setting::Language => "en",
+        Setting::Theme => "dark",
         Setting::OpenZoom => "keep",
         Setting::PickFormat => "hsl",
         Setting::RenamePattern => "trip-{n}_{date}",
@@ -317,6 +318,40 @@ fn the_interface_language_is_auto_or_one_of_the_languages_stored_in_lowercase() 
     let back = one(&out, Op::unset("ui.language"));
     assert_eq!(cfg(&back).language, None);
     assert_eq!(get(&cfg(&back), "ui.language").unwrap(), "auto");
+}
+
+#[test]
+fn the_interface_theme_is_system_or_a_builtin_theme_stored_in_lowercase() {
+    assert_eq!(Setting::ALL[1], Setting::Theme, "主题紧跟界面语言");
+    assert_eq!(Setting::Theme.kind(), Kind::Theme);
+    assert!(
+        Setting::Theme.choices().is_empty(),
+        "主题候选项随运行时的目录变化"
+    );
+
+    let out = one("", set_op("ui.theme", " LIGHT "));
+    assert!(out.contains("[ui]"), "{out}");
+    assert!(out.contains("theme = \"light\""), "{out}");
+    assert!(cfg(&out).problems.is_empty(), "{out}");
+    assert_eq!(cfg(&out).theme.as_deref(), Some("light"));
+    assert_eq!(get(&cfg(&out), "ui.theme").unwrap(), "light");
+    for text in ["system", "dark", "light"] {
+        let out = one("", set_op("ui.theme", text));
+        assert_eq!(cfg(&out).theme.as_deref(), Some(text), "{text}");
+        assert_eq!(get(&cfg(&out), "ui.theme").unwrap(), text);
+    }
+    // 没设过：system
+    assert_eq!(get(&cfg(""), "ui.theme").unwrap(), "system");
+    // 写错了不收，并把现在可以写的列出来
+    for bad in ["sepia", "", "auto"] {
+        let why = failure("", set_op("ui.theme", bad));
+        for text in ["system", "dark", "light"] {
+            assert!(why.contains(text), "{bad:?} 的提示里没有 {text}：{why}");
+        }
+    }
+    let back = one(&out, Op::unset("ui.theme"));
+    assert_eq!(cfg(&back).theme, None);
+    assert_eq!(get(&cfg(&back), "ui.theme").unwrap(), "system");
 }
 
 #[test]
@@ -624,7 +659,7 @@ fn every_setting_has_an_example_in_the_template_that_set_just_uncomments() {
             Kind::Color => "#123456".to_string(),
             Kind::Seconds => "7.5".to_string(),
             Kind::Whole => another_whole(setting).to_string(),
-            Kind::Text | Kind::Choice => another_text(setting).to_string(),
+            Kind::Text | Kind::Choice | Kind::Theme => another_text(setting).to_string(),
         };
         let out = one(&template, set_op(setting.name(), &other));
         assert_eq!(
@@ -1017,7 +1052,7 @@ fn every_setting_round_trips_through_set_and_get() {
             Kind::Color => "#0a0b0c".to_string(),
             Kind::Seconds => "12.5".to_string(),
             Kind::Whole => another_whole(setting).to_string(),
-            Kind::Text | Kind::Choice => another_text(setting).to_string(),
+            Kind::Text | Kind::Choice | Kind::Theme => another_text(setting).to_string(),
         };
         let out = one("", set_op(setting.name(), &raw));
         let config = cfg(&out);

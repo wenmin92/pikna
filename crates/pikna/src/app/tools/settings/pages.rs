@@ -42,6 +42,11 @@ impl State {
                 Field::input(tr("值"), &show_value(&current), 16)
             }
             Kind::Text => Field::input(tr("值"), &show_value(&current), 200),
+            Kind::Theme => {
+                let (items, _) = theme_rows(&self.catalog);
+                Field::list_of(items, theme_row(&self.catalog, &current), THEME_ROWS)
+                    .with_full_height()
+            }
             Kind::Choice => {
                 let choices = setting.choices();
                 let names: Vec<&str> = choices.iter().map(|choice| choice.label).collect();
@@ -50,7 +55,7 @@ impl State {
         };
         let mut buttons = Vec::new();
         // 开关与选项一拨、一选就生效，用不着“应用”
-        if !matches!(setting.kind(), Kind::Bool | Kind::Choice) {
+        if !matches!(setting.kind(), Kind::Bool | Kind::Choice | Kind::Theme) {
             buttons.push(Button::new("apply", tr("应用"), Role::Primary));
         }
         buttons.push(Button::new("default", tr("恢复默认"), Role::Normal));
@@ -248,6 +253,11 @@ impl State {
                     Kind::Choice => {
                         form.set_selected(general::EDIT, choice_at(setting, &current));
                     }
+                    Kind::Theme => {
+                        let (items, _) = theme_rows(&self.catalog);
+                        form.set_items(general::EDIT, items);
+                        form.set_selected(general::EDIT, theme_row(&self.catalog, &current));
+                    }
                     Kind::Color | Kind::Seconds | Kind::Whole | Kind::Text => {
                         form.set_text(general::EDIT, &show_value(&current));
                     }
@@ -386,7 +396,7 @@ impl State {
             },
         );
         let problem = match setting.kind() {
-            Kind::Bool | Kind::Choice => None,
+            Kind::Bool | Kind::Choice | Kind::Theme => None,
             Kind::Color | Kind::Seconds | Kind::Whole | Kind::Text => {
                 setting.parse(form.input(general::EDIT)).err()
             }
@@ -401,7 +411,10 @@ impl State {
         }
         problem.unwrap_or_else(|| {
             if self.note.is_empty() {
-                tr_fmt!("默认值：{}", shown_value(setting, &setting.default_value()))
+                tr_fmt!(
+                    "默认值：{}",
+                    shown_value(&self.catalog, setting, &setting.default_value())
+                )
             } else {
                 self.note.clone()
             }

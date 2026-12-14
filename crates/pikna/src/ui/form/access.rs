@@ -3,6 +3,12 @@
 use super::*;
 
 impl Form {
+    /// 第 `i` 个字段这次排布占的位置（没排过、或没有这个字段，是全零的矩形）。
+    #[cfg(test)]
+    pub fn row_rect(&self, i: usize) -> Rect {
+        self.rows.get(i).copied().unwrap_or_default()
+    }
+
     pub fn slider(&self, i: usize) -> f64 {
         match self.fields.get(i) {
             Some(Field::Slider(s)) => s.value,
