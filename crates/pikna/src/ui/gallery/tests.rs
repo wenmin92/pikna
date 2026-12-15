@@ -762,3 +762,56 @@ fn drawing_into_an_empty_canvas_is_harmless() {
         &footer(),
     );
 }
+
+// ───────────── 框选命中与边缘滚动 ─────────────
+
+// 这组数字来自 lay()：留白 14、行距 134、列距 112、框 102、行高 124；
+// 800 宽的窗口 6 列、第 0 列左边沿 x0 = 69。内容坐标里：
+// 第 0 格 x [69,171) y [14,138)，第 1 格 x [181,283)，第 6 格（第二行头一个）y [148,272)。
+
+#[test]
+fn cells_in_a_rect_counts_partial_overlap_and_ignores_gaps() {
+    let g = grid(12, (800, 600), 0);
+    // 整个第 0 格
+    assert_eq!(g.cells_in((69, 14, 171, 138)), vec![0]);
+    // 只碰到第 0 格的一角也算（相交即算）
+    assert_eq!(g.cells_in((0, 0, 70, 15)), vec![0]);
+    // 横跨第 0、1 格
+    assert_eq!(g.cells_in((100, 20, 200, 30)), vec![0, 1]);
+    // 竖跨两行：第 0 格与第二行头一个（第 6 格）
+    assert_eq!(g.cells_in((69, 100, 171, 200)), vec![0, 6]);
+    // 正落在两格之间的空隙里（x 171..181 是空的）：谁也不沾
+    assert_eq!(g.cells_in((172, 20, 180, 30)), Vec::<usize>::new());
+    // 四角的留白里什么也没有
+    assert_eq!(g.cells_in((0, 0, 60, 13)), Vec::<usize>::new());
+}
+
+#[test]
+fn cells_in_normalizes_the_rect_and_respects_the_count() {
+    let g = grid(8, (800, 600), 0);
+    // 反着拖（右上往左下）：与正着是同一些格子
+    assert_eq!(g.cells_in((200, 30, 100, 20)), vec![0, 1]);
+    // 一大整片：只到有的那张为止（第 8 格不存在）
+    assert_eq!(g.cells_in((0, 0, 800, 500)), (0..8).collect::<Vec<_>>());
+    // 缩成一条线、一个点：没有面积，谁也不沾
+    assert_eq!(g.cells_in((100, 20, 100, 100)), Vec::<usize>::new());
+    assert_eq!(g.cells_in((100, 20, 100, 20)), Vec::<usize>::new());
+}
+
+#[test]
+fn edge_scroll_is_zero_in_the_middle_and_grows_toward_the_edges() {
+    // 排缩略图的一块高 567、边缘区 100
+    assert_eq!(edge_scroll(300, 567, 100), 0, "中段不滚");
+    assert_eq!(edge_scroll(100, 567, 100), 0, "贴着边沿也不算");
+    assert_eq!(edge_scroll(467, 567, 100), 0, "下沿区外也不算");
+    // 上沿区里：越深越快（负的是往上滚）
+    assert_eq!(edge_scroll(50, 567, 100), -50);
+    assert_eq!(edge_scroll(0, 567, 100), -100);
+    // 下沿区里：正的是往下滚
+    assert_eq!(edge_scroll(517, 567, 100), 50);
+    assert_eq!(edge_scroll(566, 567, 100), 99);
+    // 指针出了窗口（拖到底栏、窗口外）：到头一个区深，不再快
+    assert_eq!(edge_scroll(-40, 567, 100), -100);
+    assert_eq!(edge_scroll(567, 567, 100), 100);
+    assert_eq!(edge_scroll(700, 567, 100), 100);
+}

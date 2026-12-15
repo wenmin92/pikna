@@ -256,6 +256,30 @@ impl Grid {
         (y0, y0 + i64::from(self.lay.row()))
     }
 
+    /// 框选的框（内容坐标：竖直方向含滚动量，两个角不分先后）碰到哪些格子：
+    /// 相交即算（蹭到一角也算），只蹭到格子之间的空隙不算；没有面积的框谁也不沾。
+    /// 格子的地盘就是它实实在在占的那一块（框连名字），不像 [`Grid::hit`] 向四周扩半个空隙。
+    pub fn cells_in(&self, (x0, y0, x1, y1): (i64, i64, i64, i64)) -> Vec<usize> {
+        let (x0, x1) = (x0.min(x1), x0.max(x1));
+        let (y0, y1) = (y0.min(y1), y0.max(y1));
+        if x0 == x1 || y0 == y1 {
+            return Vec::new();
+        }
+        let lay = &self.lay;
+        let (pitch_x, pitch_y) = (i64::from(lay.col_pitch()), i64::from(lay.row_pitch()));
+        let (cell_w, cell_h) = (i64::from(lay.cell), i64::from(lay.row()));
+        let mut out = Vec::new();
+        for i in 0..self.count {
+            let (col, row) = ((i % self.cols.max(1)) as i64, (i / self.cols.max(1)) as i64);
+            let cx = i64::from(self.x0) + col * pitch_x;
+            let cy = i64::from(lay.pad) + row * pitch_y;
+            if cx < x1 && cx + cell_w > x0 && cy < y1 && cy + cell_h > y0 {
+                out.push(i);
+            }
+        }
+        out
+    }
+
     /// 翻一页是几行：排缩略图那一块里放得下几整行（至少一行）。
     pub fn page_rows(&self) -> usize {
         let lay = &self.lay;
@@ -274,6 +298,21 @@ impl Grid {
         list.extend(self.of_rows(above).rev());
         list
     }
+}
+
+/// 框选拖着时指针在窗口坐标 `y`（排缩略图那一块高 `view_h`），这一拍墙该滚多少像素：
+/// 上沿 `zone` 像素内往上滚（负）、下沿 `zone` 像素内往下滚（正），越深越快；
+/// 指针出了这一块（在底栏、在窗口外）按整整一个区深算，不再更快。
+pub fn edge_scroll(y: i64, view_h: i64, zone: i64) -> i64 {
+    let zone = zone.max(1);
+    if y < zone {
+        return -(zone - y).min(zone);
+    }
+    let bottom = view_h - zone;
+    if y > bottom && view_h > zone {
+        return (y - bottom).min(zone);
+    }
+    0
 }
 
 /// 键盘挪选中的那一张的方向。

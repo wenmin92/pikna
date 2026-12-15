@@ -179,6 +179,7 @@ impl App {
             }
             Drag::Moving { grab, .. } => self.move_window(pos, grab),
             Drag::Zooming { .. } => self.band_moved(pos),
+            Drag::Banding { .. } => self.gallery_band_moved(pos),
         }
     }
 
@@ -186,11 +187,22 @@ impl App {
     fn begin_drag(&mut self, button: Button, start: (f64, f64), pos: (f64, f64)) {
         // 拖动不是双击的第一下（窗口跟着指针走，松手后指针在窗口里还在老地方）
         self.last_click = None;
-        // 画廊开着：拖动只是挪窗口（画面是看不见的，不滚也不框），拖起来了就不是点击。
+        // 画廊开着：墙上左键拖是框选；底栏是拖窗口的把手（右键拖着它也能挪），
+        // 墙上右键拖着不干什么。拖起来了就不是点击。
         // 否则按住主修饰键拖左键，总是拖框放大，不用配置（框不出东西时让位给配置里的角色）
-        let role = if self.gallery.is_some() {
+        if self.gallery.is_some() {
             self.gallery_dragged();
-            gallery::drag_role(self.fullscreen)
+            // 底栏在窗口化时是拖窗口的把手；全屏时窗口挪不动，底栏回落成墙，左键拖是框选
+            if button == Button::Left && (self.fullscreen || !self.gallery_in_footer(start)) {
+                self.gallery_band_begin(start, pos);
+                return;
+            }
+        }
+        let role = if self.gallery.is_some() {
+            match (button, self.gallery_in_footer(start)) {
+                (_, true) => gallery::drag_role(self.fullscreen),
+                (_, false) => DragRole::Nothing,
+            }
         } else if button == Button::Left && self.region_key_held() && self.can_zoom_region() {
             DragRole::ZoomRegion
         } else {
@@ -401,6 +413,10 @@ impl App {
             Drag::Panning { button: b, .. } | Drag::Moving { button: b, .. } if b == button => {
                 self.drag = Drag::Idle;
             }
+            Drag::Banding { button: b } if b == button => {
+                self.drag = Drag::Idle;
+                self.gallery_band_end();
+            }
             Drag::Zooming {
                 button: b,
                 start,
@@ -413,7 +429,8 @@ impl App {
             | Drag::Pending { .. }
             | Drag::Panning { .. }
             | Drag::Moving { .. }
-            | Drag::Zooming { .. } => {}
+            | Drag::Zooming { .. }
+            | Drag::Banding { .. } => {}
         }
     }
 

@@ -638,10 +638,11 @@ impl App {
             Action::Last => self.attempt(el, Pending::Last),
             Action::FileList => self.open_tool(ToolKind::Files),
             Action::Escape => {
-                // 一层层退：画廊盖在最上面，先收它；再放下拖到一半的框，再退出取色、回到彩色（看通道），
-                // 再停幻灯片，再收起面板（操作一览、详细信息），然后收起对比、退出编辑视图，再退出全屏，
-                // 最后才退出程序
-                if self.close_gallery()
+                // 一层层退：先放下画廊里拖到一半的框，再收画廊（它盖在最上面）；再放下拖到一半的框，
+                // 再退出取色、回到彩色（看通道），再停幻灯片，再收起面板（操作一览、详细信息），
+                // 然后收起对比、退出编辑视图，再退出全屏，最后才退出程序
+                if self.cancel_gallery_band()
+                    || self.close_gallery()
                     || self.cancel_band()
                     || self.pick_off()
                     || self.channel_off()

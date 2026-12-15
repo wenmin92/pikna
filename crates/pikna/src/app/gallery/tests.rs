@@ -639,3 +639,97 @@ fn rename_of_the_anchor_and_cursor_follows_them() {
     assert_eq!(g.sel_src, Some(Source::file("z5.png")), "游标记着新名字");
     assert_eq!(g.anchor_src, Some(Source::file("z3.png")), "锚点记着新名字");
 }
+
+// ---- 框选（#27 第二片提交 2）----
+
+#[test]
+fn a_replace_band_marks_exactly_what_it_hits() {
+    let sources = fake_sources(10);
+    let mut g = gallery_ten();
+    g.band_begin(false, &sources);
+    g.band_apply(vec![1, 2, 3], &sources);
+    assert_eq!(marked(&g), vec![1, 2, 3], "替换：框到什么就是什么");
+    // 框缩回去，多出来的又掉出去
+    g.band_apply(vec![2], &sources);
+    assert_eq!(marked(&g), vec![2]);
+    // 框空了：选区就是空的
+    g.band_apply(vec![], &sources);
+    assert_eq!(marked(&g), Vec::<usize>::new());
+}
+
+#[test]
+fn a_union_band_keeps_what_was_marked_at_the_start() {
+    let sources = fake_sources(10);
+    let mut g = gallery_ten();
+    g.extend_to(4, &sources); // 起手前选着 3,4
+    g.band_begin(true, &sources);
+    g.band_apply(vec![7, 8], &sources);
+    assert_eq!(marked(&g), vec![3, 4, 7, 8], "并入：起手时的 3,4 留着");
+    // 框缩回去：并入的掉出去，起手时的底子不动
+    g.band_apply(vec![], &sources);
+    assert_eq!(marked(&g), vec![3, 4]);
+}
+
+#[test]
+fn a_cancelled_band_restores_the_starting_selection() {
+    let sources = fake_sources(10);
+    let mut g = gallery_ten();
+    g.extend_to(4, &sources); // 起手前选着 3,4
+    g.band_begin(false, &sources);
+    g.band_apply(vec![7, 8, 9], &sources);
+    assert_eq!(marked(&g), vec![7, 8, 9]);
+    g.band_cancel(&sources);
+    assert_eq!(marked(&g), vec![3, 4], "取消回到起手那一刻的选区");
+}
+
+#[test]
+fn ending_a_band_lands_the_cursor_on_the_first_marked_cell() {
+    let sources = fake_sources(10);
+    let mut g = gallery_ten();
+    g.band_begin(false, &sources);
+    g.band_apply(vec![5, 6, 7], &sources);
+    g.band_end(&sources);
+    assert_eq!(g.sel, 5, "游标落在选区里最靠前的一格");
+    assert_eq!(g.anchor, 5, "锚点跟着游标");
+    assert!(g.band.is_none(), "框结束了");
+}
+
+#[test]
+fn ending_a_band_does_not_drag_the_wall_back_to_the_cursor() {
+    // 自动滚动滚到深处之后松手：游标落在最靠前的一格（在墙的高处），但墙不该跟着跳回去——
+    // 框选是鼠标的手势，跟滚轮一样不拖着视野走；下次按方向键再露出来不迟
+    let sources = fake_sources(10);
+    let mut g = gallery_ten();
+    g.band_begin(false, &sources);
+    g.band_apply(vec![5, 6, 7], &sources);
+    g.follow = Follow::Stay; // 自动滚动滚到深处（滚轮、自动滚动都一样是 Stay）
+    g.band_end(&sources);
+    assert_eq!(g.sel, 5);
+    assert!(
+        matches!(g.follow, Follow::Stay),
+        "落位之后墙不该被拉回游标处"
+    );
+}
+
+#[test]
+fn ending_an_empty_band_leaves_the_cursor_where_it_is() {
+    let sources = fake_sources(10);
+    let mut g = gallery_ten();
+    g.band_begin(false, &sources);
+    g.band_apply(vec![], &sources);
+    g.band_end(&sources);
+    assert_eq!(g.sel, 3, "什么也没框到：游标不动");
+}
+
+#[test]
+fn a_union_band_survives_a_rescan() {
+    let mut sources = fake_sources(10);
+    let mut g = gallery_ten();
+    g.extend_to(4, &sources); // 起手前选着 3,4（f3、f4）
+    g.band_begin(true, &sources);
+    // 框的过程中磁盘上少了 f0：剩下的重排，f3、f4 挪到 2、3
+    sources.remove(0);
+    g.resync(&sources);
+    g.band_apply(vec![7], &sources);
+    assert_eq!(marked(&g), vec![2, 3, 7], "底子凭文件找回来，不看死下标");
+}

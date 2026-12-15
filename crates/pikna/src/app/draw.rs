@@ -267,6 +267,19 @@ impl App {
                     &paint.cells,
                     &paint.footer,
                 );
+                // 框选中的框压在格子上面：填充用选中色（半透明的），框线用强调色
+                if let Some((x, y, bw, bh)) = paint.band {
+                    canvas.fill_rect(x, y, bw, bh, theme.gallery.select_bg);
+                    canvas.stroke_round_rect(
+                        x,
+                        y,
+                        bw,
+                        bh,
+                        0,
+                        (self.scale.round() as usize).max(1),
+                        theme.accent,
+                    );
+                }
             }
             // 刚发生的事（命令为什么灰着、换了排序、出了错……）压在底栏上面；
             // 平时的文件信息、缩放比在这里没有意义，不画

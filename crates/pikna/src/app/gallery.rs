@@ -10,7 +10,7 @@
 use std::collections::{BTreeSet, HashSet};
 use std::ops::{Range, RangeInclusive};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use pikna_raster::Filter;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
@@ -28,7 +28,7 @@ use crate::platform;
 use crate::platform::clock::local_civil;
 use crate::source::{human_size, Source};
 use crate::thumbs::{About, Slot};
-use crate::ui::gallery::{step, Cell, Footer, Grid, Lay, Move};
+use crate::ui::gallery::{edge_scroll, step, Cell, Footer, Grid, Lay, Move};
 use crate::ui::overlay::Tone;
 use crate::ui::strip::Face;
 use crate::ui::toolbar::Action;
@@ -39,6 +39,9 @@ const WANT: f64 = 0.8;
 
 /// 缩略图的边长：滚轮每滚一格（或按一下“放大”“缩小”）变这么多像素。
 const SIZE_STEP: f64 = 16.0;
+
+/// 框选拖到边缘时自动滚动的一拍。
+const BAND_TICK: Duration = Duration::from_millis(40);
 
 /// 画廊的设置（`ui.gallery_size`、`ui.gallery_names`）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,6 +72,20 @@ enum Follow {
     Center,
 }
 
+/// 框选进行中的状态：起点锚在内容上（跟着滚动走），终点跟着指针（在屏幕上不动）。
+/// 并入还是替换、作为底子的选区，都以起手那一刻为准，拖动途中换修饰键不算数。
+#[derive(Clone, Debug)]
+pub(super) struct Band {
+    /// 起手那点（内容坐标：y 加着那一刻的滚动量）。
+    pub start: (i64, i64),
+    /// 指针此刻那点（窗口坐标；算命中时再加上此刻的滚动量）。
+    pub now: (i64, i64),
+    /// 真=并入起手时的选区（Ctrl 起手），假=替换。
+    pub union: bool,
+    /// 起手那一刻选区里的文件（并入的底数、取消时还原的，都凭文件不凭死下标）。
+    pub base: HashSet<Source>,
+}
+
 /// 画廊开着时的状态。
 pub(super) struct Gallery {
     /// 游标所在的那一格（`list.sources()` 里的位置），以及它是哪个文件：
@@ -90,6 +107,8 @@ pub(super) struct Gallery {
     hover: Option<usize>,
     /// 左键刚按在哪一格上：松开时指针还在那一格上才算点击。
     held: Option<usize>,
+    /// 框选进行中（见 [`Band`]）。
+    band: Option<Band>,
     /// 为放下画廊撑大过窗口：关掉时缩回。
     grown: Option<Grown>,
     /// 打开时画面的位置：窗口撑大又缩回之后，画面不该跟着挪。
@@ -120,6 +139,7 @@ impl Gallery {
             follow: Follow::Center,
             hover: None,
             held: None,
+            band: None,
             grown,
             view,
             opened_on,
@@ -244,6 +264,65 @@ impl Gallery {
             .map(|src| renamed(&src).unwrap_or(src))
             .collect();
     }
+
+    /// 框选起手：`union` 是 Ctrl 起手（并入），否则替换。底子按此刻的选区记。
+    fn band_begin(&mut self, union: bool, sources: &[Source]) {
+        self.band = Some(Band {
+            start: (0, 0),
+            now: (0, 0),
+            union,
+            base: self
+                .marks
+                .iter()
+                .filter_map(|&i| sources.get(i))
+                .cloned()
+                .collect(),
+        });
+    }
+
+    /// 框碰到了这些格子（`hit`，下标）：替换就全是它们，并入就加上起手时的底子。
+    fn band_apply(&mut self, hit: Vec<usize>, sources: &[Source]) {
+        let Some(band) = &self.band else {
+            return;
+        };
+        let marks: BTreeSet<usize> = if band.union {
+            sources
+                .iter()
+                .enumerate()
+                .filter(|(_, src)| band.base.contains(src))
+                .map(|(i, _)| i)
+                .chain(hit)
+                .collect()
+        } else {
+            hit.into_iter().collect()
+        };
+        self.mark(sources, marks);
+    }
+
+    /// 框选取消（Esc）：回到起手那一刻的选区。
+    fn band_cancel(&mut self, sources: &[Source]) {
+        let Some(band) = self.band.take() else {
+            return;
+        };
+        let kept: Vec<usize> = sources
+            .iter()
+            .enumerate()
+            .filter(|(_, src)| band.base.contains(src))
+            .map(|(i, _)| i)
+            .collect();
+        self.mark(sources, kept);
+    }
+
+    /// 框选松手：选区非空时游标与锚点落在最靠前的一格，空了就呆在原地。
+    /// 落位不该拖着墙走：框选是鼠标的手势，自动滚动滚到深处松手，墙留在原地（跟滚轮一样），
+    /// 游标就算露在外面，等下次用键盘挪了再滚回去不迟。
+    fn band_end(&mut self, sources: &[Source]) {
+        self.band = None;
+        if let Some(&first) = self.marks.iter().next() {
+            self.land(first, sources);
+            self.follow = Follow::Stay;
+        }
+    }
 }
 
 /// 重绘前备好的东西：借了画布之后就只管画。
@@ -251,6 +330,8 @@ pub(super) struct Paint {
     pub lay: Lay,
     pub cells: Vec<Cell>,
     pub footer: Footer,
+    /// 框选中的框（窗口坐标 x, y, w, h，裁进排缩略图的那一块）：没有在框选是 `None`。
+    pub band: Option<(i32, i32, usize, usize)>,
 }
 
 /// 画廊想要的窗口大小：工作区的 [`WANT`]。
@@ -643,10 +724,35 @@ impl App {
             .get(sel)
             .map(|src| detail_of(src, self.thumbs.about(src)))
             .unwrap_or_default();
+        let band = self
+            .gallery
+            .as_ref()
+            .and_then(|g| g.band.as_ref())
+            .and_then(|band| {
+                // 起点在内容坐标（换成窗口的），终点本来就在窗口坐标；竖直方向裁进排缩略图的那一块，
+                // 框不盖到底栏上
+                let (x0, x1) = (band.start.0.min(band.now.0), band.start.0.max(band.now.0));
+                let sy = band.start.1 - grid.top;
+                let (y0, y1) = (sy.min(band.now.1), sy.max(band.now.1));
+                let (y0, y1) = (
+                    y0.clamp(0, i64::from(grid.view_h)),
+                    y1.clamp(0, i64::from(grid.view_h)),
+                );
+                let (w, h) = (x1 - x0, y1 - y0);
+                (w > 0 && h > 0).then(|| {
+                    (
+                        x0.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
+                        y0 as i32,
+                        w.min(i64::from(u32::MAX)) as usize,
+                        h as usize,
+                    )
+                })
+            });
         Some(Paint {
             lay: grid.lay,
             cells,
             footer: footer(name, detail, sel, grid.count, marked_count),
+            band,
         })
     }
 
@@ -807,9 +913,11 @@ impl App {
 
     /// 左键按下：按着修饰键摆弄选区（Ctrl 切换、Shift 扩、Ctrl+Shift 并入，都不构成点击，松开不打开）；
     /// 普通按下选中那一格、选区塌缩成它，松开时还在那一格上才算点击（打开它）；
-    /// 点在空白处塌缩到只剩游标。按着拖出去就是挪窗口（见 [`drag_role`]）。
+    /// 点在墙上空白处塌缩到只剩游标（底栏不是墙：它是拖窗口的把手）。拖出阈值就是框选
+    /// （在墙上）或挪窗口（在底栏上），见 [`App::gallery_band_begin`] 与 [`drag_role`]。
     pub(super) fn gallery_pressed(&mut self) {
         let cell = self.gallery_cell_at(self.cursor);
+        let footer = self.gallery_in_footer(self.cursor);
         let (primary, shift) = self.selection_mods();
         let mut openable = false;
         {
@@ -823,8 +931,8 @@ impl App {
                     (Some(i), true, false) => gallery.toggle(i, sources),
                     (Some(i), false, true) => gallery.extend_to(i, sources),
                     (Some(i), true, true) => gallery.union_extend_to(i, sources),
-                    (None, false, false) => {
-                        // 空白处：塌缩到只剩游标，游标不动
+                    (None, false, false) if !footer => {
+                        // 墙上的空白处：塌缩到只剩游标，游标不动（底栏是拖窗口的把手，不算墙）
                         let sel = gallery.sel;
                         gallery.mark(sources, [sel]);
                     }
@@ -863,6 +971,132 @@ impl App {
         if let Some(gallery) = self.gallery.as_mut() {
             gallery.held = None;
         }
+    }
+
+    /// 这一点（窗口坐标）在不在底栏上：底栏是拖窗口的把手，不是墙。
+    pub(super) fn gallery_in_footer(&mut self, p: (f64, f64)) -> bool {
+        let Some(grid) = self.gallery_grid() else {
+            return false;
+        };
+        p.1 >= f64::from(grid.view_h)
+    }
+
+    /// 框选起手：`start` 是按下的位置、`pos` 是此刻指针的位置（都是窗口坐标）。
+    /// Ctrl（macOS 是 Cmd）起手是并入，否则替换；修饰键以这一下为准，拖动途中不重新读。
+    pub(super) fn gallery_band_begin(&mut self, start: (f64, f64), pos: (f64, f64)) {
+        let Some(grid) = self.gallery_grid() else {
+            return;
+        };
+        let (union, _) = self.selection_mods();
+        let sources = self.list.sources();
+        if let Some(gallery) = self.gallery.as_mut() {
+            gallery.band_begin(union, sources);
+            if let Some(band) = gallery.band.as_mut() {
+                band.start = (start.0 as i64, start.1 as i64 + grid.top);
+                band.now = (pos.0 as i64, pos.1 as i64);
+            }
+        }
+        self.drag = Drag::Banding {
+            button: Button::Left,
+        };
+        self.gallery_band_apply(grid);
+        self.request_redraw();
+    }
+
+    /// 拖着框时指针移动：终点跟着走，碰到哪些格子重算。
+    pub(super) fn gallery_band_moved(&mut self, pos: (f64, f64)) {
+        let Some(grid) = self.gallery_grid() else {
+            return;
+        };
+        if let Some(gallery) = self.gallery.as_mut() {
+            if let Some(band) = gallery.band.as_mut() {
+                band.now = (pos.0 as i64, pos.1 as i64);
+            }
+        }
+        self.gallery_band_apply(grid);
+        self.request_redraw();
+    }
+
+    /// 按框现在的样子重算命中并应用（起点在内容坐标、终点是窗口坐标加此刻的滚动量）。
+    fn gallery_band_apply(&mut self, grid: Grid) {
+        let Some(rect) = self
+            .gallery
+            .as_ref()
+            .and_then(|g| g.band.as_ref())
+            .map(|band| {
+                (
+                    band.start.0,
+                    band.start.1,
+                    band.now.0,
+                    band.now.1 + grid.top,
+                )
+            })
+        else {
+            return;
+        };
+        let hit = grid.cells_in(rect);
+        let sources = self.list.sources();
+        if let Some(gallery) = self.gallery.as_mut() {
+            gallery.band_apply(hit, sources);
+        }
+    }
+
+    /// 框选松手：选区非空时游标落在最靠前的一格。
+    pub(super) fn gallery_band_end(&mut self) {
+        let sources = self.list.sources();
+        if let Some(gallery) = self.gallery.as_mut() {
+            gallery.band_end(sources);
+        }
+        self.band_autoscroll_at = None;
+        self.request_redraw();
+    }
+
+    /// `Esc`：放下拖到一半的框，选区回到起手那一刻。真有框才返回真。
+    pub(super) fn cancel_gallery_band(&mut self) -> bool {
+        if !self.gallery.as_ref().is_some_and(|g| g.band.is_some()) {
+            return false;
+        }
+        let sources = self.list.sources();
+        if let Some(gallery) = self.gallery.as_mut() {
+            gallery.band_cancel(sources);
+        }
+        self.drag = Drag::Idle;
+        self.band_autoscroll_at = None;
+        self.request_redraw();
+        true
+    }
+
+    /// 框选的自动滚动（[`BAND_TICK`] 一拍）：指针在排缩略图那一块的上下沿里，墙就往那边滚，
+    /// 越深越快；滚完按新的滚动量重算命中（指针没动，终点在内容坐标里跟着墙走）。
+    pub(super) fn tick_band_autoscroll(&mut self, now: Instant) {
+        if !matches!(self.drag, Drag::Banding { .. }) || self.gallery.is_none() {
+            self.band_autoscroll_at = None;
+            return;
+        }
+        let due = *self.band_autoscroll_at.get_or_insert(now + BAND_TICK);
+        if now < due {
+            return;
+        }
+        self.band_autoscroll_at = Some(now + BAND_TICK);
+        let Some(grid) = self.gallery_grid() else {
+            return;
+        };
+        let zone = i64::from(grid.lay.row_pitch());
+        let by = edge_scroll(self.cursor.1 as i64, i64::from(grid.view_h), zone);
+        if by == 0 {
+            return;
+        }
+        let top = grid.scrolled(by);
+        if top == grid.top {
+            return;
+        }
+        let grid = self.gallery_grid_at(top);
+        if let Some(gallery) = self.gallery.as_mut() {
+            gallery.top = top;
+            gallery.follow = Follow::Stay;
+        }
+        self.gallery_band_apply(grid);
+        self.request_redraw();
     }
 
     /// 左键松开（没拖起来）：指针还在按下的那一格上，就打开它。

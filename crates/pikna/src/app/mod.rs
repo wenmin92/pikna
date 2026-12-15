@@ -217,6 +217,10 @@ enum Drag {
         start: (f64, f64),
         now: (f64, f64),
     },
+    /// 拖动中：画廊里框选（框的样子记在画廊身上，见 [`gallery`]）。
+    Banding {
+        button: Button,
+    },
 }
 
 pub struct App {
@@ -377,6 +381,8 @@ pub struct App {
     canvas_clicks: Clicks,
     /// 面板的文字框里拖着选字、指针停在框外时，下一次把选区往外延伸的时刻。
     autoscroll_at: Option<Instant>,
+    /// 画廊框选的自动滚动下一拍（见 [`gallery`] 里的 `tick_band_autoscroll`）。
+    band_autoscroll_at: Option<Instant>,
     quality: Quality,
     hq_at: Option<Instant>,
     /// 矢量图放大之后补渲的清晰瓦片（见 [`vector`]）。
@@ -630,6 +636,7 @@ impl App {
             panel_clicks: Clicks::default(),
             canvas_clicks: Clicks::default(),
             autoscroll_at: None,
+            band_autoscroll_at: None,
             quality: Quality::Good,
             hq_at: None,
             tiles: Tiles::default(),
@@ -969,6 +976,7 @@ impl ApplicationHandler<UserEvent> for App {
         }
         self.tick_autoscroll(now);
         self.tick_settings_autoscroll(now);
+        self.tick_band_autoscroll(now);
         // 动画、停手后的高质量重绘、矢量图补渲清晰的一块、提示条到期、载入提示、幻灯片翻页、
         // 文字框拖选的延伸、工具栏收起共用一个唤醒点
         let next = [
@@ -983,6 +991,7 @@ impl ApplicationHandler<UserEvent> for App {
             self.reading_due(),
             self.slideshow_due(),
             self.autoscroll_at,
+            self.band_autoscroll_at,
             self.settings_autoscroll_at(),
             self.chrome.wake_at(),
             self.nav.wake_at(),
