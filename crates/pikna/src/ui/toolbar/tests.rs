@@ -1305,9 +1305,8 @@ fn while_the_gallery_is_open_only_what_does_not_touch_the_picture_still_works() 
             "{action:?}：画廊开着时的可用与否该和白名单一致"
         );
     }
-    // 对着画面的几样要紧的：改、存、复制像素都不能碰；批量改名对着整份列表，画廊里暂时不做
+    // 对着画面的几样要紧的：改、存、复制像素都不能碰
     for action in [
-        Action::BatchRename,
         Action::Save,
         Action::SaveOver,
         Action::Copy,

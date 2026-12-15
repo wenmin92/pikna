@@ -27,7 +27,7 @@ fn sources(names: &[&str]) -> Vec<Source> {
 }
 
 fn panel(names: &[&str]) -> Tool {
-    open(sources(names), false, &ConvertPrefs::default())
+    open(sources(names), false, false, &ConvertPrefs::default())
 }
 
 fn text_of(tool: &Tool, i: usize) -> String {
@@ -365,11 +365,11 @@ fn what_is_out_of_sight_does_not_light_up_start() {
         },
         ..ConvertPrefs::default()
     };
-    let pngs = open(sources(&["a.png"]), false, &prefs);
+    let pngs = open(sources(&["a.png"]), false, false, &prefs);
     assert!(pngs.form.is_hidden(QUALITY));
     assert_eq!(pngs.form.button_enabled("start"), Some(false));
     // 这回的一批里有 JPEG：它们在眼前，算动过的
-    let jpegs = open(sources(&["a.jpg"]), false, &prefs);
+    let jpegs = open(sources(&["a.jpg"]), false, false, &prefs);
     assert!(!jpegs.form.is_hidden(QUALITY));
     assert_eq!(jpegs.form.button_enabled("start"), Some(true));
     // 去掉 EXIF 同理：BMP 装不下，勾不勾都一样
@@ -377,10 +377,10 @@ fn what_is_out_of_sight_does_not_light_up_start() {
         keep_metadata: false,
         ..ConvertPrefs::default()
     };
-    let bmps = open(sources(&["a.bmp"]), false, &keep_off);
+    let bmps = open(sources(&["a.bmp"]), false, false, &keep_off);
     assert!(bmps.form.is_hidden(META));
     assert_eq!(bmps.form.button_enabled("start"), Some(false));
-    let pngs = open(sources(&["a.png"]), false, &keep_off);
+    let pngs = open(sources(&["a.png"]), false, false, &keep_off);
     assert_eq!(pngs.form.button_enabled("start"), Some(true));
 }
 
@@ -689,7 +689,12 @@ fn skipping_everything_is_a_normal_finish_and_says_so() {
 #[test]
 fn the_note_keeps_its_height_whatever_is_chosen() {
     for unsaved in [false, true] {
-        let mut tool = open(sources(&["a.png"]), unsaved, &ConvertPrefs::default());
+        let mut tool = open(
+            sources(&["a.png"]),
+            unsaved,
+            false,
+            &ConvertPrefs::default(),
+        );
         for format in 0..=Format::ALL.len() {
             for conflict in 0..CONFLICTS.len() {
                 for target in 0..2 {
@@ -710,7 +715,7 @@ fn the_note_keeps_its_height_whatever_is_chosen() {
 
 #[test]
 fn the_note_warns_about_overwriting_and_unsaved_edits() {
-    let mut tool = open(sources(&["a.png"]), true, &ConvertPrefs::default());
+    let mut tool = open(sources(&["a.png"]), true, false, &ConvertPrefs::default());
     choose_format(&mut tool, "png");
     let note = text_of(&tool, NOTE);
     assert!(note.contains("未保存"), "{note}");
@@ -734,7 +739,7 @@ fn archives_are_described_in_pages_and_write_beside_the_archive() {
             name: (*n).to_string(),
         })
         .collect();
-    let mut tool = open(entries, false, &ConvertPrefs::default());
+    let mut tool = open(entries, false, false, &ConvertPrefs::default());
     assert_eq!(text_of(&tool, 0), "转换“pack.cbz”里的 2 页");
     assert!(text_of(&tool, NOTE).contains("同名文件夹"));
     // 浏览输出文件夹从压缩包所在的文件夹开始
@@ -774,6 +779,7 @@ fn a_whole_folder_goes_through_the_real_engine() {
     let mut tool = open(
         names.iter().map(|n| Source::file(dir.join(n))).collect(),
         false,
+        false,
         &ConvertPrefs::default(),
     );
     choose_format(&mut tool, "jpg");
@@ -800,7 +806,7 @@ fn a_whole_folder_goes_through_the_real_engine() {
 // ---------- 记住上次的选项 ----------
 
 fn panel_with(prefs: &ConvertPrefs) -> Tool {
-    open(sources(&["a.png"]), false, prefs)
+    open(sources(&["a.png"]), false, false, prefs)
 }
 
 #[test]
@@ -1162,11 +1168,13 @@ fn the_page_box_is_for_batches_with_a_document_in_them() {
     let tool = open(
         vec![entry("a.png"), entry("docs/b.pdf")],
         false,
+        false,
         &ConvertPrefs::default(),
     );
     assert!(!tool.form.is_hidden(PAGES));
     let tool = open(
         vec![entry("a.png"), entry("b.webp")],
+        false,
         false,
         &ConvertPrefs::default(),
     );
@@ -1274,7 +1282,7 @@ fn the_page_choice_is_not_remembered_for_next_time() {
     choose_format(&mut tool, "png");
     type_pages(&mut tool, "all");
     let (_, _, _, prefs) = started_with_prefs(press(&mut tool, Key::Enter));
-    let again = open(sources(&["book.pdf"]), false, &prefs);
+    let again = open(sources(&["book.pdf"]), false, false, &prefs);
     assert_eq!(again.form.input(PAGES), "");
 }
 
@@ -1641,7 +1649,7 @@ fn text_wm_prefs() -> WatermarkPrefs {
 }
 
 fn panel_with_prefs(prefs: &ConvertPrefs) -> Tool {
-    open(sources(&["a.png"]), false, prefs)
+    open(sources(&["a.png"]), false, false, prefs)
 }
 
 fn prefs_with_wm(wm: WatermarkPrefs) -> ConvertPrefs {
@@ -1768,4 +1776,28 @@ fn browse_button_starts_next_to_the_loaded_image() {
         ),
         _ => panic!("应当去挑图片"),
     }
+}
+
+#[test]
+fn a_selection_batch_says_selected_not_the_folder() {
+    // 画廊里喂进来的选区：面板顶上照实说“选中的”，不说是哪个文件夹里的
+    let tool = open(
+        sources(&["a.png", "b.png"]),
+        false,
+        true,
+        &ConvertPrefs::default(),
+    );
+    let text = text_of(&tool, 0);
+    assert!(text.contains("选中"), "{text}");
+    assert!(text.contains('2'), "{text}");
+    assert!(!text.contains("pics"), "{text}");
+    // 文件夹模式照旧说文件夹
+    let tool = open(
+        sources(&["a.png", "b.png"]),
+        false,
+        false,
+        &ConvertPrefs::default(),
+    );
+    let text = text_of(&tool, 0);
+    assert!(!text.contains("选中"), "{text}");
 }

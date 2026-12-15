@@ -43,6 +43,8 @@ const TEXT_CHARS: usize = 80;
 const HELP_TEXT: Msg = n_("{name} 原名 {n} 序号 {date} {time} 修改时间 {folder} 文件夹");
 
 pub(super) struct State {
+    /// 这批文件是画廊里选出来的（不是整个文件夹）：状态行的计数照实说“选中的”。
+    selection: bool,
     /// 要改名的文件，按翻页的顺序（序号就按这个顺序排）；`modified` 要等模板用上日期或时间才去读。
     entries: Vec<Entry>,
     /// 修改时间读过了（读一次就够，改模板不必重读）。
@@ -60,6 +62,7 @@ pub(super) fn open(
     others: Vec<String>,
     rule: &Rule,
     undoable: Option<usize>,
+    selection: bool,
 ) -> Tool {
     let mut buttons = vec![Button::new("ok", tr("重命名"), Role::Primary)];
     if let Some(count) = undoable {
@@ -116,6 +119,7 @@ pub(super) fn open(
         })
         .collect();
     let mut state = State {
+        selection,
         entries,
         times_read: false,
         others,
@@ -202,7 +206,7 @@ impl State {
                 if let Some(at) = first_problem {
                     form.set_selected(LIST, at);
                 }
-                form.set_text(STATUS, &status(&plan));
+                form.set_text(STATUS, &status(&plan, self.selection));
                 show_note(form, &first_problem_note(&plan));
                 form.set_enabled("ok", plan.is_ready());
                 self.plan = Some(plan);
@@ -216,7 +220,10 @@ impl State {
                 form.set_items(LIST, items);
                 form.set_text(
                     STATUS,
-                    &tr_fmt!("共 {total} 个：模板写得不对", total = total),
+                    &tr_fmt!(
+                        "{count}：模板写得不对",
+                        count = count_phrase(total, self.selection)
+                    ),
                 );
                 show_note(form, &why);
                 form.set_enabled("ok", false);
@@ -246,24 +253,34 @@ fn rows(plan: &Plan) -> Vec<Item> {
         .collect()
 }
 
+/// 计数怎么开头：整个文件夹的一批是“共 N 个”，画廊里选出来的照实说“选中的 N 个”。
+fn count_phrase(total: usize, selection: bool) -> String {
+    if selection {
+        tr_fmt!("选中的 {total} 个", total = total)
+    } else {
+        tr_fmt!("共 {total} 个", total = total)
+    }
+}
+
 /// 状态行：一共几个、改几个、有几个问题。
-fn status(plan: &Plan) -> String {
+fn status(plan: &Plan, selection: bool) -> String {
     let total = plan.items.len();
+    let count = count_phrase(total, selection);
     let problems = plan.problems();
     if problems > 0 {
         tr_fmt!(
-            "共 {total} 个：{problems} 个有问题，有问题就一个也不改",
-            total = total,
+            "{count}：{problems} 个有问题，有问题就一个也不改",
+            count = count,
             problems = problems
         )
     } else if plan.changes() == 0 {
-        tr_fmt!("共 {total} 个：名字都不用改", total = total)
+        tr_fmt!("{count}：名字都不用改", count = count)
     } else {
         tr_fmt!(
-            "共 {total} 个：改 {plan} 个，不变 {unchanged} 个",
+            "{count}：改 {plan} 个，不变 {unchanged} 个",
+            count = count,
             plan = plan.changes(),
             unchanged = plan.unchanged(),
-            total = total
         )
     }
 }

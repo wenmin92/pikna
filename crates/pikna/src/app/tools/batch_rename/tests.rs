@@ -17,7 +17,7 @@ fn paths(names: &[&str]) -> Vec<PathBuf> {
 
 fn opened(names: &[&str], others: &[&str], rule: &Rule, undoable: Option<usize>) -> Tool {
     let others = others.iter().map(|name| name.to_string()).collect();
-    open(paths(names), others, rule, undoable)
+    open(paths(names), others, rule, undoable, false)
 }
 
 /// 三个文件，规则是默认的（名字原样不动）。
@@ -325,7 +325,7 @@ fn the_modified_time_is_only_read_once_the_pattern_uses_it() {
     let dir = Dir::new("times");
     let a = dir.add("a.jpg");
     let b = dir.add("b.jpg");
-    let mut tool = open(vec![a, b], Vec::new(), &Rule::default(), None);
+    let mut tool = open(vec![a, b], Vec::new(), &Rule::default(), None, false);
     assert!(!times_read(&tool), "默认的模板用不着修改时间，不去读");
     type_in(&mut tool, "{n}");
     assert!(!times_read(&tool));
@@ -459,4 +459,31 @@ fn the_status_line_and_the_undo_button_read_in_english_too() {
             label(&many)
         );
     });
+}
+
+#[test]
+fn a_selection_batch_counts_say_selected() {
+    // 画廊里喂进来的选区：状态行的计数照实说“选中的”，不说“共”
+    let tool = open(
+        vec![PathBuf::from("pics/a.png"), PathBuf::from("pics/b.png")],
+        Vec::new(),
+        &Rule::default(),
+        None,
+        true,
+    );
+    let text = status(&tool);
+    assert!(text.contains("选中"), "{text}");
+    assert!(text.contains('2'), "{text}");
+    assert!(!text.contains('共'), "{text}");
+    // 文件夹模式照旧
+    let tool = open(
+        vec![PathBuf::from("pics/a.png"), PathBuf::from("pics/b.png")],
+        Vec::new(),
+        &Rule::default(),
+        None,
+        false,
+    );
+    let text = status(&tool);
+    assert!(text.contains('共'), "{text}");
+    assert!(!text.contains("选中"), "{text}");
 }

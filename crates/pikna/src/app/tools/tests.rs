@@ -202,6 +202,7 @@ fn every_panel() -> Vec<(String, Tool)> {
                 Vec::new(),
                 &Rule::default(),
                 Some(2),
+                false,
             ),
         ),
         (
@@ -209,6 +210,7 @@ fn every_panel() -> Vec<(String, Tool)> {
             convert::open(
                 vec![Source::File(PathBuf::from("pics/a.png"))],
                 true,
+                false,
                 &ConvertPrefs::default(),
             ),
         ),

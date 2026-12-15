@@ -61,9 +61,28 @@ impl App {
                 if self.list.len() == 0 {
                     return;
                 }
+                // 画廊开着：转选区里的（哪怕只有一格，压缩包条目也照转）；看图界面是整份翻页列表
+                let (sources, selection) = match self.gallery.as_ref() {
+                    Some(_) => {
+                        let indices = self.target_indices();
+                        (
+                            indices
+                                .iter()
+                                .filter_map(|&i| self.list.sources().get(i))
+                                .cloned()
+                                .collect::<Vec<_>>(),
+                            true,
+                        )
+                    }
+                    None => (self.list.sources().to_vec(), false),
+                };
+                if sources.is_empty() {
+                    return;
+                }
                 convert::open(
-                    self.list.sources().to_vec(),
+                    sources,
                     self.has_unsaved(),
+                    selection,
                     &self.settings.state.convert,
                 )
             }
@@ -82,17 +101,35 @@ impl App {
             },
             // 改的是磁盘上的文件名，不碰图，所以没有图（打不开的文件也想改名）、上一步编辑还没做完都不碍事。
             // 对着“这一张”（画廊开着时是选中的那一格，见 [`App::file_target`]），与删除、属性同一条路
-            ToolKind::Rename => match self.file_target() {
-                Some(Source::File(path)) => rename::open(path),
-                Some(Source::Entry { .. } | Source::Pasted(_) | Source::Page { .. }) | None => {
-                    return
+            ToolKind::Rename => {
+                // 画廊开着且选区里有好几个真实文件：进批量重命名面板喂它们；
+                // 只有一个（含看图界面的“这一张”）：单文件改名面板，和原来一样
+                let indices = self.target_indices();
+                let (files, _) = crate::app::files::real_files_in(self.list.sources(), &indices);
+                match files.len() {
+                    0 => return,
+                    1 => rename::open(&files[0].1),
+                    _ => match self.batch_rename_inputs() {
+                        Some((paths, others, undoable)) => batch_rename::open(
+                            paths,
+                            others,
+                            &self.settings.config.rename_rule(),
+                            undoable,
+                            self.gallery.is_some(),
+                        ),
+                        None => return,
+                    },
                 }
-            },
+            }
             // 同上：改的是当前文件夹里全部图像的文件名，不碰图
             ToolKind::BatchRename => match self.batch_rename_inputs() {
-                Some((paths, others, undoable)) => {
-                    batch_rename::open(paths, others, &self.settings.config.rename_rule(), undoable)
-                }
+                Some((paths, others, undoable)) => batch_rename::open(
+                    paths,
+                    others,
+                    &self.settings.config.rename_rule(),
+                    undoable,
+                    self.gallery.is_some(),
+                ),
                 None => return,
             },
             // 识别的是眼前这张图的这一帧（含还没保存的编辑）：上一步编辑还在后台做时不开

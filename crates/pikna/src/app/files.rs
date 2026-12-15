@@ -24,6 +24,78 @@ const TRASH_NAME: Msg = if cfg!(target_os = "macos") {
     n_("回收站")
 };
 
+/// 这批文件（不一定都在同一个文件夹里）的“同一个文件夹里不在这一批里的东西的名字”：
+/// 按各自的文件夹分别收，合在一起。跨文件夹撞名不算问题（不在一个地方），合在一起的名单
+/// 只是让同文件夹的撞名查得出来；多报了也就是预览里标一个其实撞不着的名字，改的时候不受影响。
+pub(super) fn others_for(paths: &[PathBuf]) -> Vec<String> {
+    let mut folders: Vec<&Path> = Vec::new();
+    for path in paths {
+        if let Some(folder) = path.parent() {
+            if !folders.contains(&folder) {
+                folders.push(folder);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for folder in folders {
+        let mine: Vec<PathBuf> = paths
+            .iter()
+            .filter(|p| p.parent() == Some(folder))
+            .cloned()
+            .collect();
+        out.extend(batch::others_in(folder, &mine));
+    }
+    out
+}
+
+/// `indices` 这些下标里（按下标顺序）的真实磁盘文件，带着各自的下标；压缩包里的页、
+/// 剪贴板来的图之类的非文件项跳过，报个数。删除、复制、剪切、复制路径、改名都靠它挑食。
+pub(super) fn real_files_in(
+    sources: &[Source],
+    indices: &[usize],
+) -> (Vec<(usize, PathBuf)>, usize) {
+    let mut files = Vec::new();
+    let mut skipped = 0;
+    for &i in indices {
+        match sources.get(i) {
+            Some(Source::File(path)) => files.push((i, path.clone())),
+            Some(_) => skipped += 1,
+            None => {}
+        }
+    }
+    (files, skipped)
+}
+
+/// 批量删除怎么报：删成几个、跳过几个（不是磁盘上的文件）、删不掉几个，缺哪段不说哪段；
+/// 有删成的就提一句回收站找得回来。一个也没删成（全跳过）时说得明白，不提回收站。
+fn delete_report(deleted: usize, skipped: usize, failed: usize) -> String {
+    // 几段都是完整的话，后面的段自己带着前导分隔符（译文里的空格好跟着它走，不落尾巴）
+    let mut msg = String::new();
+    if deleted > 0 {
+        msg.push_str(&trn!(
+            deleted,
+            "已删除 {n} 个（在{trash}里找得回来）",
+            n = deleted,
+            trash = TRASH_NAME
+        ));
+    }
+    if failed > 0 {
+        msg.push_str(&if msg.is_empty() {
+            trn!(failed, "{n} 个删不掉", n = failed)
+        } else {
+            trn!(failed, "，{n} 个删不掉", n = failed)
+        });
+    }
+    if skipped > 0 {
+        msg.push_str(&if msg.is_empty() {
+            trn!(skipped, "跳过 {n} 个", n = skipped)
+        } else {
+            trn!(skipped, "，跳过 {n} 个", n = skipped)
+        });
+    }
+    msg
+}
+
 impl App {
     /// 删除“这一张”（见 [`App::file_target`]）：放进回收站，从列表里去掉。平时删的是当前文件，
     /// 接着显示相邻的一张（删的是最后一张就退到前一张，没有图了就回到欢迎页）；画廊开着时删的是选中的那一格，
@@ -31,12 +103,6 @@ impl App {
     /// 批量转换正在读这个文件夹时也不删。删的是当前图时有未保存的修改也不用问：
     /// 文件都送走了，修改没有地方可存。
     pub(super) fn delete_target(&mut self) {
-        let Some(at) = self.target_at() else {
-            return;
-        };
-        let Some(Source::File(path)) = self.list.sources().get(at).cloned() else {
-            return;
-        };
         if self.converting() {
             self.flash(
                 tr("正在批量转换：请等它做完，或先取消").into(),
@@ -45,6 +111,28 @@ impl App {
             );
             return;
         }
+        let indices = self.target_indices();
+        let (files, skipped) = real_files_in(self.list.sources(), &indices);
+        if files.is_empty() {
+            // 空选区（或对着的不是文件）什么也不做；全是非文件项时报一声跳过
+            if skipped > 0 {
+                self.flash(
+                    delete_report(0, skipped, 0),
+                    Tone::Error,
+                    Some(FAILED_FLASH),
+                );
+            }
+            return;
+        }
+        if files.len() == 1 && skipped == 0 {
+            self.delete_one(files[0].0, files[0].1.clone());
+            return;
+        }
+        self.delete_many(files, skipped);
+    }
+
+    /// 删一个文件（单文件选区、看图界面）：按原来的样子报，名字写进提示里。
+    fn delete_one(&mut self, at: usize, path: PathBuf) {
         let name = source::file_name(&path);
         let owner = self.window.as_deref().map_or(0, platform::native_handle);
         match trash::delete(&path, owner) {
@@ -80,6 +168,41 @@ impl App {
                 Some(FAILED_FLASH),
             ),
         }
+    }
+
+    /// 删一批文件（画廊的多格选区）：一个一个送进回收站，删成的凭路径从列表里忘掉
+    /// （每删一个列表都在变，下标要现找）；跳过与删不掉的个数写进最后一句总结里。
+    /// Windows 上回收不了时系统问“要不要永久删除”，选“不”就当它删不掉。
+    fn delete_many(&mut self, files: Vec<(usize, PathBuf)>, skipped: usize) {
+        let owner = self.window.as_deref().map_or(0, platform::native_handle);
+        let (mut deleted, mut failed) = (0, 0);
+        for (_, path) in files {
+            match trash::delete(&path, owner) {
+                Ok(()) => {
+                    deleted += 1;
+                    let now = self
+                        .list
+                        .sources()
+                        .iter()
+                        .position(|src| matches!(src, Source::File(p) if *p == path));
+                    if let Some(at) = now {
+                        self.forget_deleted(at, &Source::File(path.clone()));
+                    }
+                }
+                Err(_) => failed += 1,
+            }
+        }
+        let tone = if deleted == 0 || failed > 0 {
+            Tone::Error
+        } else {
+            Tone::Normal
+        };
+        let flash = if tone == Tone::Error {
+            FAILED_FLASH
+        } else {
+            DONE_FLASH
+        };
+        self.flash(delete_report(deleted, skipped, failed), tone, Some(flash));
     }
 
     /// 列表里第 `at` 项（`gone`）的文件已经进了回收站：缓存、缩略图、列表里都忘掉它。
@@ -189,6 +312,20 @@ impl App {
     /// 按翻页的顺序）、那个文件夹里别的东西的名字（新名字不能和它们重）、
     /// 上一批改名在这个文件夹里还能撤销几个。当前不是磁盘上的文件时是 `None`。
     pub(super) fn batch_rename_inputs(&self) -> Option<(Vec<PathBuf>, Vec<String>, Option<usize>)> {
+        if self.gallery.is_some() {
+            // 画廊开着：对着选区里的真实文件（哪怕只有一格）；压缩包条目之类的跳过
+            let indices = self.target_indices();
+            let (files, _) = real_files_in(self.list.sources(), &indices);
+            let paths: Vec<PathBuf> = files.into_iter().map(|(_, p)| p).collect();
+            if paths.is_empty() {
+                return None;
+            }
+            return Some((
+                paths.clone(),
+                others_for(&paths),
+                self.rename_undo_count(&paths),
+            ));
+        }
         let Some(Source::File(current)) = self.list.current() else {
             return None;
         };
@@ -210,6 +347,15 @@ impl App {
             .filter(|done| batch::happened_in(done, folder))
             .map(Vec::len);
         Some((paths, others, undoable))
+    }
+
+    /// 上一批批量改名发生在这些文件所在的文件夹里时，它可以撤销（按头一个文件的文件夹算）。
+    fn rename_undo_count(&self, paths: &[PathBuf]) -> Option<usize> {
+        let folder = paths.first()?.parent()?;
+        self.rename_undo
+            .as_ref()
+            .filter(|done| batch::happened_in(done, folder))
+            .map(Vec::len)
     }
 
     /// 批量重命名面板定下了要做的改名（每项是旧路径与新路径，已经查过名字合不合规矩、会不会撞名）：
@@ -303,5 +449,69 @@ impl App {
                 Some(FAILED_FLASH),
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source::Source;
+
+    fn sources() -> Vec<Source> {
+        vec![
+            Source::file("a.png"),
+            Source::Entry {
+                archive: std::path::PathBuf::from("z.zip"),
+                name: "in.png".to_string(),
+            },
+            Source::file("b.png"),
+            Source::file("c.png"),
+        ]
+    }
+
+    #[test]
+    fn real_files_in_collects_files_in_order_and_counts_skips() {
+        let srcs = sources();
+        // 下标 0,1,2,3 里：1 是压缩包条目（跳过），其余三个是真实文件，按下标顺序
+        let (files, skipped) = real_files_in(&srcs, &[0, 1, 2, 3]);
+        assert_eq!(skipped, 1);
+        let names: Vec<String> = files
+            .iter()
+            .map(|(_, p)| crate::source::file_name(p))
+            .collect();
+        assert_eq!(names, vec!["a.png", "b.png", "c.png"]);
+        // 下标跟着文件走：忘掉它们时要凭下标从列表里删
+        assert_eq!(
+            files.iter().map(|(i, _)| *i).collect::<Vec<_>>(),
+            vec![0, 2, 3]
+        );
+    }
+
+    #[test]
+    fn real_files_in_empty_selection_is_empty() {
+        let srcs = sources();
+        let (files, skipped) = real_files_in(&srcs, &[]);
+        assert!(files.is_empty());
+        assert_eq!(skipped, 0);
+    }
+
+    #[test]
+    fn delete_report_composes_parts() {
+        // 全删成：提回收站
+        let msg = delete_report(3, 0, 0);
+        assert!(msg.contains('3'), "{msg}");
+        assert!(msg.contains("回收站") || msg.contains("废纸篓"), "{msg}");
+        assert!(!msg.contains("跳过"), "{msg}");
+        // 有跳过：报个数
+        let msg = delete_report(5, 2, 0);
+        assert!(msg.contains('5') && msg.contains('2'), "{msg}");
+        assert!(msg.contains("跳过"), "{msg}");
+        // 有失败：也报个数
+        let msg = delete_report(4, 0, 1);
+        assert!(msg.contains('4') && msg.contains('1'), "{msg}");
+        // 一个也没删成（全跳过）：说得明白
+        let msg = delete_report(0, 2, 0);
+        assert!(msg.contains('2'), "{msg}");
+        assert!(!msg.contains("回收站") && !msg.contains("废纸篓"), "{msg}");
     }
 }

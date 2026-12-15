@@ -4,11 +4,11 @@
 
 use super::{App, DONE_FLASH, FAILED_FLASH};
 use crate::guard;
-use crate::i18n::{n_, tr, tr_fmt, Msg};
+use crate::i18n::{n_, tr, tr_fmt, trn, Msg};
 use crate::jobs::Finished;
 use crate::platform::clipboard::Effect;
 use crate::platform::{self, clipboard};
-use crate::source::{self, Source};
+use crate::source;
 use crate::ui::form;
 use crate::ui::overlay::Tone;
 
@@ -69,27 +69,48 @@ impl App {
     }
 
     fn put_file(&mut self, effect: Effect) {
-        let Some(Source::File(path)) = self.file_target().cloned() else {
+        let indices = self.target_indices();
+        let (files, skipped) = super::files::real_files_in(self.list.sources(), &indices);
+        if files.is_empty() {
             return;
-        };
+        }
         let owner = self.owner_handle();
         let what = match effect {
             Effect::Copy => tr("复制文件"),
             Effect::Move => tr("剪切文件"),
         };
+        let single = (files.len() == 1 && skipped == 0).then(|| source::file_name(&files[0].1));
+        let paths: Vec<std::path::PathBuf> = files.into_iter().map(|(_, p)| p).collect();
         self.start_copy(what, move || {
-            clipboard::put_files(owner, std::slice::from_ref(&path), effect)?;
-            Ok(put_file_done(&source::file_name(&path), effect))
+            clipboard::put_files(owner, &paths, effect)?;
+            Ok(match single {
+                // 只一个文件、没跳过什么（看图界面、单格选区）：按原来的样子报名字
+                Some(name) => put_file_done(&name, effect),
+                None => put_files_done(paths.len(), skipped, effect),
+            })
         });
     }
 
     /// 复制“这一张”的文件路径（文字）：贴进聊天、终端、别的程序的地址栏里用。
     /// 文字这么短，当场放进剪贴板，不必像图像那样放到后台。
     pub(super) fn copy_path(&mut self) {
-        let Some(Source::File(path)) = self.file_target().cloned() else {
+        let indices = self.target_indices();
+        let (files, skipped) = super::files::real_files_in(self.list.sources(), &indices);
+        if files.is_empty() {
             return;
+        }
+        let count = files.len();
+        let paths: Vec<std::path::PathBuf> = files.into_iter().map(|(_, p)| p).collect();
+        // 一个文件没跳过什么时照旧只说“文件路径”；多个报个数，有跳过的（不是磁盘上的文件）也报
+        let mut amount = if count == 1 {
+            tr("文件路径").to_string()
+        } else {
+            trn!(count, "{n} 个路径", n = count)
         };
-        self.copy_text(&path.display().to_string(), tr("文件路径"));
+        if skipped > 0 {
+            amount.push_str(&trn!(skipped, "，跳过 {n} 个", n = skipped));
+        }
+        self.copy_text(&paths_text(&paths), &amount);
     }
 
     /// 主窗口的系统句柄（Windows 的剪贴板要靠它当主人）；还没有窗口就是 0。
@@ -142,6 +163,36 @@ impl App {
     }
 }
 
+/// 多个路径拼成一段文字：一行一个，贴进终端或脚本里直接能用。
+fn paths_text(paths: &[std::path::PathBuf]) -> String {
+    let lines: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
+    lines.join("\n")
+}
+
+/// 一批文件放进剪贴板之后在信息条里说的话（单个文件走 [`put_file_done`，带名字）。
+/// 剪切的“粘贴才算数”照单文件的说法；跳过（不是磁盘上的文件）的个数也报。
+fn put_files_done(count: usize, skipped: usize, effect: Effect) -> String {
+    let mut msg = match effect {
+        Effect::Copy => trn!(count, "已复制 {n} 个文件", n = count),
+        Effect::Move if cfg!(target_os = "macos") => {
+            trn!(
+                count,
+                "已复制 {n} 个文件（访达没有剪切：到目的地按 Option+Command+V 才是移动）",
+                n = count
+            )
+        }
+        Effect::Move => trn!(
+            count,
+            "已剪切 {n} 个文件（到目的地粘贴时才会移动）",
+            n = count
+        ),
+    };
+    if skipped > 0 {
+        msg.push_str(&trn!(skipped, "，跳过 {n} 个", n = skipped));
+    }
+    msg
+}
+
 /// 文件放进剪贴板之后在信息条里说的话。剪切要把“到哪里才算数”说清楚：粘贴之前文件原地不动；
 /// macOS 的访达没有剪切，放进去的是复制，得在目的地用“移动到这里”（Option+Command+V）。
 fn put_file_done(name: &str, effect: Effect) -> String {
@@ -160,6 +211,34 @@ fn put_file_done(name: &str, effect: Effect) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn batch_put_done_counts_files_and_skips() {
+        // 多个文件复制：报个数；有跳过的非文件项也报
+        let msg = put_files_done(3, 0, Effect::Copy);
+        assert!(msg.contains('3'), "{msg}");
+        assert!(!msg.contains("跳过"), "{msg}");
+        let msg = put_files_done(4, 2, Effect::Copy);
+        assert!(msg.contains('4') && msg.contains('2'), "{msg}");
+        assert!(msg.contains("跳过"), "{msg}");
+        // 剪切也要说得清“粘贴才算数”
+        let cut = put_files_done(2, 0, Effect::Move);
+        assert!(cut.contains('2'), "{cut}");
+        if !cfg!(target_os = "macos") {
+            assert!(cut.contains("粘贴"), "{cut}");
+        }
+    }
+
+    #[test]
+    fn copy_paths_joins_with_newlines() {
+        let paths = vec![
+            std::path::PathBuf::from("a.png"),
+            std::path::PathBuf::from("dir/b.png"),
+        ];
+        let text = paths_text(&paths);
+        assert_eq!(text.lines().count(), 2);
+        assert!(text.contains("a.png") && text.contains("dir"));
+    }
 
     #[test]
     fn what_is_said_after_putting_a_file_on_the_clipboard_depends_on_copy_or_cut() {

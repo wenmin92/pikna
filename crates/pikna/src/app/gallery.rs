@@ -647,6 +647,16 @@ impl App {
         self.list.sources().get(self.target_at()?)
     }
 
+    /// 文件操作（删除、复制、剪切、复制路径、改名）对着哪些下标，按下标顺序：
+    /// 画廊开着是选区里的每一格（选区可以是空的——Ctrl+点掉了最后一格），没开是当前位置那一项。
+    /// 属性、在文件管理器里显示这些仍只对一格的，走 [`App::file_target`]，不经这里。
+    pub(super) fn target_indices(&self) -> Vec<usize> {
+        match self.gallery.as_ref() {
+            Some(gallery) => gallery.marks.iter().copied().collect(),
+            None => self.target_at().into_iter().collect(),
+        }
+    }
+
     /// 主修饰键（Windows、Linux 是 Ctrl，macOS 是 Cmd）与 Shift 现在按没按着。
     fn selection_mods(&self) -> (bool, bool) {
         let primary = if cfg!(target_os = "macos") {

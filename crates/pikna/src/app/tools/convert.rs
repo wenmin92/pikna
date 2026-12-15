@@ -139,6 +139,8 @@ enum Phase {
 
 pub(super) struct State {
     sources: Vec<Source>,
+    /// 这批图像是画廊里选出来的（不是整个文件夹）：面板顶上照实说“选中的”，不说“文件夹里的”。
+    selection: bool,
     /// 这批图像来自压缩包。
     from_archive: bool,
     /// 当前图像有没有未保存的修改（它们不会带进转换，面板里提一句）。
@@ -168,7 +170,12 @@ pub(super) struct State {
 }
 
 /// 打开面板，转换 `sources` 里的全部图像；各选项先摆成 `prefs`（上次用的）。
-pub(super) fn open(sources: Vec<Source>, unsaved: bool, prefs: &ConvertPrefs) -> Tool {
+pub(super) fn open(
+    sources: Vec<Source>,
+    unsaved: bool,
+    selection: bool,
+    prefs: &ConvertPrefs,
+) -> Tool {
     let from_archive = matches!(sources.first(), Some(Source::Entry { .. }));
     let start_dir = sources
         .first()
@@ -186,6 +193,7 @@ pub(super) fn open(sources: Vec<Source>, unsaved: bool, prefs: &ConvertPrefs) ->
     }
     let mut state = State {
         sources,
+        selection,
         from_archive,
         unsaved,
         paged,
@@ -427,6 +435,10 @@ impl State {
     /// 面板顶上那句：要转的是什么、有多少。
     fn about(&self) -> String {
         let n = self.sources.len();
+        if self.selection {
+            // 画廊里选出来的：不是“某某文件夹里的全部”，照实说选中的
+            return trn!(n, "转换选中的 {n} 张图像", n = n).to_string();
+        }
         match self.sources.first() {
             None => tr("没有可转换的图像").to_string(),
             Some(Source::Entry { archive, .. }) => {
