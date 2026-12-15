@@ -223,6 +223,8 @@ pub struct Cell {
     pub current: bool,
     /// 指针停在这一格上：画淡一点的框。
     pub hover: bool,
+    /// 角标上的字（动画的格式与帧数、文档的页数）；静态图是 `None`。
+    pub badge: Option<String>,
 }
 
 /// 预乘的 `src` 叠到不透明的 `bg` 上。
@@ -255,6 +257,44 @@ pub(super) fn blit(c: &mut Canvas, x: i32, y: i32, bmp: &Bitmap, bg: u32) {
             c.buf[py as usize * c.w + px as usize] = if bmp.opaque { s } else { over(s, bg) };
         }
     }
+}
+
+/// 角标的字号：比正文小一号，再小就认不出了。
+pub(super) fn badge_em(em: u32) -> u32 {
+    (em * 3 / 4).max(9)
+}
+
+/// 在缩略图方块（`(tx, ty)`，边长 `side`）的右下角画角标：半透明衬底上一行小字。
+/// 字比方块还宽（格子太小）就不画，免得糊住整格。条与画廊共用。
+pub(super) fn badge(
+    c: &mut Canvas,
+    text: &mut Text,
+    (tx, ty): (i32, i32),
+    side: i32,
+    label: &str,
+    em: u32,
+) {
+    if label.is_empty() || !text.available() {
+        return;
+    }
+    let theme = c.theme;
+    let em = badge_em(em);
+    let hpad = (em / 4).max(2) as i32;
+    let vpad = (em / 8).max(1) as i32;
+    let (tw, th) = (text.width(label, em), text.line_height(em));
+    let (w, h) = (tw + 2 * hpad, th + 2 * vpad);
+    if w > side || h > side {
+        return;
+    }
+    let (x0, y0) = (tx + side - w, ty + side - h);
+    c.fill_rect(
+        x0,
+        y0,
+        w.max(0) as usize,
+        h.max(0) as usize,
+        theme.thumbs.badge_bg,
+    );
+    text.draw(c, x0 + hpad, y0 + vpad, label, em, theme.thumbs.badge_fg);
 }
 
 /// 在条的上沿 `y`、宽 `width` 的地方画整条（高度见 [`Lay::height`]）。
@@ -305,6 +345,11 @@ pub fn draw(
                     bmp,
                     theme.thumbs.cell_bg,
                 );
+                if let Some(label) = item.badge.as_deref() {
+                    // 缩略图在格里居中，角标贴在缩略图方块的角上（格的内沿）
+                    let inset = lay.frame + 1;
+                    badge(c, text, (x + inset, top + inset), lay.side, label, em);
+                }
             }
         }
         let (color, thick) = if item.current {

@@ -2634,3 +2634,4 @@ pikna 遇到了内部错误，需要退出。\n\n{why}{hint}	pikna hit an intern
 系统说挪好了，但文件不在	The system reported success, but the file is not there
 读不出废纸篓里的位置	Can’t tell where it went in the Trash
 系统没有照办	The system didn’t do it
+{n} 页	{n} page|{n} pages	缩略图角标：分页文档的页数

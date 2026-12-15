@@ -79,6 +79,11 @@ pub(super) fn face_of(slot: Option<&Slot>) -> Face {
     }
 }
 
+/// 这一格的角标上的字（动画的格式与帧数、文档的页数）；静态图与还没做好的是 `None`。条与画廊共用。
+pub(super) fn badge_text(hub: &super::thumbhub::Hub, src: &Source) -> Option<String> {
+    hub.about(src)?.badge.map(|b| b.text())
+}
+
 /// 条在窗口里占的纵向范围（上沿，下沿）：窗口高 `window`，条自己高 `bar`，下面还垫着 `below`。
 fn rows_in(window: f64, below: i32, bar: i32) -> (f64, f64) {
     let bottom = window - f64::from(below);
@@ -217,6 +222,11 @@ impl App {
                 face: self.strip_face(i, side),
                 current: i == current,
                 hover: hover == Some(i),
+                badge: self
+                    .list
+                    .sources()
+                    .get(i)
+                    .and_then(|src| badge_text(&self.thumbs, src)),
             })
             .collect();
         Some(Paint {

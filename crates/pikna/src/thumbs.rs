@@ -20,7 +20,7 @@ use crate::archive;
 use crate::cache::{stamp_of, Stamp};
 use crate::codec;
 use crate::guard;
-use crate::i18n::tr;
+use crate::i18n::{tr, trn};
 use crate::platform;
 use crate::source::Source;
 
@@ -52,14 +52,61 @@ pub fn shrink(bmp: Bitmap, side: usize) -> Bitmap {
     bmp.resized(fit(bmp.w), fit(bmp.h), filter)
 }
 
-/// 缩略图，连同原图的像素尺寸（宽，高）：缩小之后就不知道了，只有解码的这一刻看得到。
-type Made = (Bitmap, (usize, usize));
+/// 缩略图，连同原图的像素尺寸（宽，高）与角标：缩小之后就不知道了，只有解码的这一刻看得到。
+type Made = (Bitmap, (usize, usize), Option<Badge>);
 
-/// 解出 `src` 的第一帧（动画只取头一幅，多页文档只取第一页），缩成缩略图，并交回原图有多大。
+/// “这不是一张静态图”的标记：动画（格式与帧数），或分页的文档（页数）。
+/// 解码的这一刻顺带认出（`frames` 与 `doc` 都在解码结果里，不另读文件），随缩略图记在缓存里。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Badge {
+    /// 动画：帧数（载入的帧数，大过内存预算的动画只是前若干帧，与播放一致）与格式名（专名，不译）。
+    Animated { frames: usize, format: &'static str },
+    /// 分页的文档：页数（至少 2）。
+    Paged { pages: usize },
+}
+
+/// 从解码结果里认角标；静态图是 `None`。
+/// 逐页渲染的文档（PDF、DCX，以及批量转换里一页页取的 TIFF）页数在 `doc` 里；
+/// 缩略图走的全解码路径上，多页 TIFF 把各页当作一串帧载入（`paged` 标记，`doc` 是 `None`）——
+/// 两条路都要认。动画的帧数是载入的帧数：大过内存预算的动画只留前若干帧（界面亦如此播报与播放），
+/// 角标与之一致。多尺寸的格式（ICNS 只取最大一张、DDS 只取 mipmap 0）只有一帧，不会误报成动画。
+fn badge_of(d: &codec::Decoded) -> Option<Badge> {
+    if let Some(doc) = &d.doc {
+        return Some(Badge::Paged { pages: doc.count });
+    }
+    if d.frames.len() > 1 {
+        return Some(if d.paged {
+            Badge::Paged {
+                pages: d.frames.len(),
+            }
+        } else {
+            Badge::Animated {
+                frames: d.frames.len(),
+                format: d.format,
+            }
+        });
+    }
+    None
+}
+
+impl Badge {
+    /// 角标上的字：动画是“格式·帧数”（格式名是专名，不译），文档是页数（随数量分单复数）。
+    pub fn text(&self) -> String {
+        match self {
+            Badge::Animated { frames, format } => format!("{format}·{frames}"),
+            Badge::Paged { pages } => trn!(*pages, "{n} 页", n = pages),
+        }
+    }
+}
+
+/// 解出 `src` 的第一帧（动画只取头一幅，多页文档只取第一页），缩成缩略图，
+/// 并交回原图有多大、是不是动画或分页的文档。
 fn make(src: &Source, side: usize) -> Result<Made, String> {
-    let first = codec::first_frame(src.decode()?)?;
+    let decoded = src.decode()?;
+    let badge = badge_of(&decoded);
+    let first = codec::first_frame(decoded)?;
     let from = (first.w, first.h);
-    Ok((shrink(first, side), from))
+    Ok((shrink(first, side), from, badge))
 }
 
 /// 一张图的缩略图：做好了，或者做不出来（附原因，画占位符时用）。
@@ -89,9 +136,11 @@ pub struct Done {
     pub slot: Slot,
     /// 原图的像素尺寸（宽，高）；做不出来的是 `(0, 0)`。
     pub from: (usize, usize),
+    /// 动画或分页文档的角标；静态图与做不出来的是 `None`。
+    pub badge: Option<Badge>,
 }
 
-/// 缩略图顺带记下的原图的情况，画廊的底栏用（见 [`Cache::about`]）。
+/// 缩略图顺带记下的原图的情况，画廊的底栏与角标用（见 [`Cache::about`]）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct About {
     /// 原图的像素尺寸（宽，高）。
@@ -99,6 +148,8 @@ pub struct About {
     /// 开始做时文件的修改时间与长度；不来自磁盘的图是 `None`。
     /// 压缩包里的条目取到的是压缩包本身的，别当成条目的。
     pub stamp: Stamp,
+    /// 动画或分页文档的角标；静态图是 `None`。
+    pub badge: Option<Badge>,
 }
 
 struct Entry {
@@ -107,6 +158,7 @@ struct Entry {
     stamp: Stamp,
     slot: Slot,
     from: (usize, usize),
+    badge: Option<Badge>,
     used: u64,
 }
 
@@ -176,6 +228,7 @@ impl Cache {
             .map(|e| About {
                 from: e.from,
                 stamp: e.stamp,
+                badge: e.badge,
             })
     }
 
@@ -208,6 +261,7 @@ impl Cache {
             used: self.tick,
             slot: done.slot,
             from: done.from,
+            badge: done.badge,
         };
         self.total += entry.slot.bytes();
         let entries = self.map.entry(done.src).or_default();
@@ -382,10 +436,11 @@ fn worker(shared: &Arc<Shared>, tx: &Sender<Done>, wake: &Wake, make: Make) {
         };
         let stamp = stamp_of(&src);
         // 解码库遇到损坏的文件偶尔会 panic：只算这一张做不出来，线程要接着干活
-        let (slot, from) = match guard::run_fallible(tr("生成缩略图"), || make(&src, side)) {
-            Ok((bmp, from)) => (Slot::Ready(Arc::new(bmp)), from),
-            Err(why) => (Slot::Failed(why), (0, 0)),
-        };
+        let (slot, from, badge) =
+            match guard::run_fallible(tr("生成缩略图"), || make(&src, side)) {
+                Ok((bmp, from, badge)) => (Slot::Ready(Arc::new(bmp)), from, badge),
+                Err(why) => (Slot::Failed(why), (0, 0), None),
+            };
         let idle = {
             let mut q = shared.lock();
             q.running.retain(|s| s != &src);
@@ -402,6 +457,7 @@ fn worker(shared: &Arc<Shared>, tx: &Sender<Done>, wake: &Wake, make: Make) {
                 side,
                 slot,
                 from,
+                badge,
             })
             .is_err()
         {

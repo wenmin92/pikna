@@ -382,6 +382,8 @@ pub struct Cell {
     pub cursor: bool,
     /// 指针停在这一格上：画淡一点的底色。
     pub hover: bool,
+    /// 角标上的字（动画的格式与帧数、文档的页数）；静态图是 `None`。
+    pub badge: Option<String>,
 }
 
 /// 底栏上的字。
@@ -437,6 +439,9 @@ pub fn draw(c: &mut Canvas, text: &mut Text, em: u32, lay: &Lay, cells: &[Cell],
                     bmp,
                     theme.thumbs.cell_bg,
                 );
+                if let Some(label) = item.badge.as_deref() {
+                    super::strip::badge(c, text, (tx, ty), lay.side, label, em);
+                }
             }
         }
         if item.cursor {

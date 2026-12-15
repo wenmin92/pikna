@@ -18,7 +18,7 @@ use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::{Key, NamedKey};
 use winit::window::CursorIcon;
 
-use super::strip::{face_of, side_px};
+use super::strip::{badge_text, face_of, side_px};
 use super::tools::room::{self, Grown, Placement};
 use super::{App, Drag, DONE_FLASH};
 use crate::config::{DEFAULT_GALLERY_NAMES, DEFAULT_GALLERY_SIZE, GALLERY_SIZE};
@@ -726,6 +726,7 @@ impl App {
                     marked: self.gallery.as_ref().is_some_and(|g| g.marks.contains(&i)),
                     cursor: i == sel,
                     hover: hover == Some(i),
+                    badge: badge_text(&self.thumbs, src),
                 }
             })
             .collect();

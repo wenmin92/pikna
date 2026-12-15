@@ -442,6 +442,7 @@ fn cell(at: (i32, i32), face: Face) -> Cell {
         marked: false,
         cursor: false,
         hover: false,
+        badge: None,
     }
 }
 

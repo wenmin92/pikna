@@ -132,6 +132,10 @@ pub struct ThumbsTheme {
     pub hover: u32,
     /// 占位格与次要文字。
     pub dim: u32,
+    /// 角标（动画帧数、文档页数）的半透明衬底与上面的字：盖在缩略图上，
+    /// 衬底与字自己的对比要够，与图的内容无关。
+    pub badge_bg: u32,
+    pub badge_fg: u32,
 }
 
 /// 画廊专用的颜色。
@@ -231,6 +235,8 @@ pub const DARK: Theme = Theme {
         cell_bg: 0xFF2B_2B2B,
         hover: 0xFF9A_9A9A,
         dim: 0xFF8A_8A8A,
+        badge_bg: 0xB400_0000,
+        badge_fg: 0xFFE8_EAED,
     },
     gallery: GalleryTheme {
         hover_bg: 0xFF2A_2A2A,
@@ -313,6 +319,8 @@ pub const LIGHT: Theme = Theme {
         cell_bg: 0xFFFF_FFFF,
         hover: 0xFF9A_A0A6,
         dim: 0xFF5F_6368,
+        badge_bg: 0xB4FF_FFFF,
+        badge_fg: 0xFF20_2124,
     },
     gallery: GalleryTheme {
         hover_bg: 0xFFFF_FFFF,
@@ -651,6 +659,8 @@ const fn standard_theme(spec: BuiltinSpec) -> Theme {
             cell_bg: opaque(spec.panel),
             hover: opaque(spec.muted),
             dim: opaque(spec.muted),
+            badge_bg: translucent(0xB4, if dark { BLACK_RGB } else { WHITE_RGB }),
+            badge_fg: opaque(spec.text),
         },
         gallery: GalleryTheme {
             hover_bg: opaque(if dark {
@@ -763,6 +773,8 @@ fn theme_color_slot<'a>(theme: &'a mut Theme, key: &str) -> Option<&'a mut u32> 
         "thumbs_cell_bg" => Some(&mut theme.thumbs.cell_bg),
         "thumbs_hover" => Some(&mut theme.thumbs.hover),
         "thumbs_dim" => Some(&mut theme.thumbs.dim),
+        "thumbs_badge_bg" => Some(&mut theme.thumbs.badge_bg),
+        "thumbs_badge_fg" => Some(&mut theme.thumbs.badge_fg),
         "gallery_hover_bg" => Some(&mut theme.gallery.hover_bg),
         "gallery_select_bg" => Some(&mut theme.gallery.select_bg),
         "gallery_name" => Some(&mut theme.gallery.name),
@@ -1521,7 +1533,7 @@ mod tests {
 
     #[test]
     fn every_theme_token_can_be_overridden_by_a_custom_theme() {
-        const TOKENS: [&str; 58] = [
+        const TOKENS: [&str; 60] = [
             "accent",
             "accent_error",
             "text",
@@ -1569,6 +1581,8 @@ mod tests {
             "thumbs_cell_bg",
             "thumbs_hover",
             "thumbs_dim",
+            "thumbs_badge_bg",
+            "thumbs_badge_fg",
             "gallery_hover_bg",
             "gallery_select_bg",
             "gallery_name",

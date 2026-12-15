@@ -419,6 +419,7 @@ fn cell(x: i32, face: Face) -> Cell {
         face,
         current: false,
         hover: false,
+        badge: None,
     }
 }
 
@@ -584,4 +585,68 @@ fn a_failed_cell_says_so_when_a_font_is_available() {
         .filter(|&(dx, dy)| at(&buf, 50 + dx, top + dy) != DARK.thumbs.cell_bg)
         .count();
     assert!(lit > 20, "该写上“无法预览”，只亮了 {lit} 个点");
+}
+
+#[test]
+fn a_badge_sits_at_the_bottom_right_corner_of_the_thumbnail_square() {
+    let mut text = Text::new();
+    if !text.available() {
+        return;
+    }
+    let l = lay();
+    let red = 0xFFFF0000;
+    let plain = painted(&l, &[cell(100, Face::Ready(solid(64, 64, red)))]);
+    let mut badged = cell(100, Face::Ready(solid(64, 64, red)));
+    badged.badge = Some("GIF·3".into());
+    let buf = painted(&l, &[badged]);
+    let top = 10 + 1 + l.pad;
+    // 方块的内沿（框 2 加 1 的空）：角标贴在方块右下角
+    let inset = l.frame + 1;
+    let corner = (100 + inset + l.side - 2, top + inset + l.side - 2);
+    assert_eq!(
+        at(&plain, corner.0, corner.1),
+        red,
+        "对照：没角标时是图自己的颜色"
+    );
+    let covered = at(&buf, corner.0, corner.1);
+    assert_ne!(covered, red, "右下角盖着角标");
+    let (r, g, b) = (
+        (covered >> 16) & 0xFF,
+        (covered >> 8) & 0xFF,
+        covered & 0xFF,
+    );
+    assert!(
+        r >= g && r >= b,
+        "衬底是半透明的，底下的红还透上来：{covered:#010x}"
+    );
+    // 角标里该有字的笔画（badge_fg 是浅色的点）
+    let mut strokes = 0;
+    for dy in 0..l.side {
+        for dx in 0..l.side {
+            let p = at(&buf, 100 + inset + dx, top + inset + dy);
+            if p != red && (p & 0xFF) > 0xA0 && ((p >> 8) & 0xFF) > 0xA0 {
+                strokes += 1;
+            }
+        }
+    }
+    assert!(strokes > 8, "角标里该有字的笔画，只有 {strokes} 个浅色的点");
+    // 同一行的左下角还是图自己的颜色：角标只占右下角，不横贯整条
+    assert_eq!(at(&buf, 100 + inset + 1, corner.1), red, "角标不占左下角");
+}
+
+#[test]
+fn a_badge_wider_than_the_square_is_not_drawn() {
+    let mut text = Text::new();
+    if !text.available() {
+        return;
+    }
+    let l = lay();
+    let red = 0xFFFF0000;
+    let mut badged = cell(100, Face::Ready(solid(64, 64, red)));
+    badged.badge = Some("WEBP·123456789".into());
+    let buf = painted(&l, &[badged]);
+    let top = 10 + 1 + l.pad;
+    let inset = l.frame + 1;
+    let corner = (100 + inset + l.side - 2, top + inset + l.side - 2);
+    assert_eq!(at(&buf, corner.0, corner.1), red, "放不下就整个不画");
 }

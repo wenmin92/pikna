@@ -31,6 +31,7 @@ fn done(src: &Source, side: usize, slot: Slot) -> Done {
         side,
         slot,
         from: (0, 0),
+        badge: None,
     }
 }
 
@@ -164,7 +165,8 @@ fn quadrants_png(w: usize, h: usize) -> Vec<u8> {
 fn a_real_picture_becomes_a_small_one_with_the_same_look() {
     let dir = TempDir::new("real");
     let path = dir.write("quad.png", &quadrants_png(400, 200));
-    let (thumb, from) = make(&Source::file(&path), 50).unwrap();
+    let (thumb, from, badge) = make(&Source::file(&path), 50).unwrap();
+    assert_eq!(badge, None, "静态图没有角标");
     assert_eq!(size_of(&thumb), (50, 25));
     assert_eq!(from, (400, 200), "原图的尺寸是缩小之前的");
     // 四块的中心还是各自的颜色
@@ -184,6 +186,44 @@ fn a_picture_that_is_missing_or_not_a_picture_is_an_error_not_a_panic() {
     assert!(make(&Source::file(&text), 64).is_err());
     let empty = dir.write("empty.png", b"");
     assert!(make(&Source::file(&empty), 64).is_err());
+}
+
+#[test]
+#[cfg(feature = "gif")]
+fn an_animation_is_badged_with_its_format_and_frame_count() {
+    let dir = TempDir::new("badge-anim");
+    let path = dir.write("anim.gif", include_bytes!("../../tests/fixtures/anim.gif"));
+    let (_, _, badge) = make(&Source::file(&path), 50).unwrap();
+    assert_eq!(
+        badge,
+        Some(Badge::Animated {
+            frames: 3,
+            format: "GIF"
+        })
+    );
+    assert_eq!(badge.unwrap().text(), "GIF·3", "格式名是专名，不译");
+}
+
+#[test]
+#[cfg(feature = "tiff")]
+fn a_paged_document_is_badged_with_its_page_count() {
+    let dir = TempDir::new("badge-paged");
+    let path = dir.write(
+        "pages.tif",
+        include_bytes!("../../tests/fixtures/pages-mixed.tif"),
+    );
+    let (_, _, badge) = make(&Source::file(&path), 50).unwrap();
+    assert_eq!(badge, Some(Badge::Paged { pages: 2 }));
+}
+
+#[test]
+fn the_badge_text_inflects_with_the_page_count_in_english() {
+    use crate::i18n::{with_lang, Lang};
+    with_lang(Lang::En, || {
+        assert_eq!(Badge::Paged { pages: 1 }.text(), "1 page");
+        assert_eq!(Badge::Paged { pages: 12 }.text(), "12 pages");
+    });
+    assert_eq!(Badge::Paged { pages: 12 }.text(), "12 页");
 }
 
 // ---------- 缓存 ----------
@@ -228,6 +268,7 @@ fn what_the_thumbnail_learned_about_the_original_stays_with_it() {
     let known = About {
         from: (4000, 3000),
         stamp: None,
+        badge: None,
     };
     assert_eq!(cache.about(&src), Some(known));
     // 别的大小也做好了：说的还是同一张原图
@@ -265,7 +306,8 @@ fn the_files_fingerprint_comes_back_with_the_original_size() {
         cache.about(&src),
         Some(About {
             from: (8, 8),
-            stamp
+            stamp,
+            badge: None,
         })
     );
 }
@@ -500,7 +542,7 @@ fn fake(src: &Source, side: usize) -> Result<Made, String> {
     if name.contains("bad") {
         return Err(format!("{name} 坏了"));
     }
-    Ok((solid(side.min(8), 3, 0xFF112233), FAKE_ORIGINAL))
+    Ok((solid(side.min(8), 3, 0xFF112233), FAKE_ORIGINAL, None))
 }
 
 /// `fake` 声称原图有多大。

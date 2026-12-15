@@ -157,6 +157,7 @@ fn about(w: usize, h: usize, stamp: Option<(SystemTime, u64)>) -> Option<About> 
     Some(About {
         from: (w, h),
         stamp,
+        badge: None,
     })
 }
 
