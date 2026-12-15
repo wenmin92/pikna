@@ -546,6 +546,7 @@ run 是外部工具必不可少的一项；不要这个工具了，用 unset too
 画廊开着：先打开一张图，或按 Esc 回到看图	The gallery is open: open an image first, or press Esc to go back to viewing
 压缩包里的图不能单独删除	An image inside an archive cannot be deleted on its own
 压缩包里的图没有单独的文件可复制	An image inside an archive has no separate file to copy
+压缩包里的图不能单独改名	An image inside an archive cannot be renamed on its own
 粘贴来的图不在文件夹里，排不成画廊	A pasted image is not in a folder, so there is no gallery to show
 编辑视图里不开画廊，先回到看图	The gallery does not open in the edit view; go back to viewing first
 放映幻灯片时不开画廊，先停下来	The gallery does not open during a slideshow; stop it first

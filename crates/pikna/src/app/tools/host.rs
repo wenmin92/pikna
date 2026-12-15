@@ -80,9 +80,10 @@ impl App {
                 }
                 None => return,
             },
-            // 改的是磁盘上的文件名，不碰图，所以没有图（打不开的文件也想改名）、上一步编辑还没做完都不碍事
-            ToolKind::Rename => match self.list.current() {
-                Some(Source::File(path)) => rename::open(&source::file_name(path)),
+            // 改的是磁盘上的文件名，不碰图，所以没有图（打不开的文件也想改名）、上一步编辑还没做完都不碍事。
+            // 对着“这一张”（画廊开着时是选中的那一格，见 [`App::file_target`]），与删除、属性同一条路
+            ToolKind::Rename => match self.file_target() {
+                Some(Source::File(path)) => rename::open(path),
                 Some(Source::Entry { .. } | Source::Pasted(_) | Source::Page { .. }) | None => {
                     return
                 }
@@ -511,7 +512,7 @@ impl App {
                 self.after_save = None;
                 self.close_tool();
             }
-            Outcome::Rename(name) => self.rename_current_to(&name),
+            Outcome::Rename { target, name } => self.rename_file_to(&target, &name),
             Outcome::BatchRename(moves) => self.batch_rename_to(moves),
             Outcome::BatchUndo => self.undo_batch_rename(),
             Outcome::Change(ops) => {

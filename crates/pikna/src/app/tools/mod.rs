@@ -64,7 +64,7 @@ use crate::jobs::Finished;
 use crate::keymap::{self, Trigger};
 use crate::picture::Picture;
 use crate::platform::{self, Request};
-use crate::source::{self, Source};
+use crate::source::Source;
 use crate::ui::canvas::Canvas;
 use crate::ui::form::{self, Event, Form};
 use crate::ui::overlay::Tone;
@@ -165,8 +165,12 @@ enum Outcome {
     SaveTo(SaveChoice),
     /// 放弃保存：关掉面板，也不再惦记“存完接着做”的事。
     Abandon,
-    /// 把当前文件改成这个名字（已经查过合不合规矩）。改成了面板就关；没改成，原因交回面板，面板留着。
-    Rename(String),
+    /// 把 `target` 改成 `name`（已经查过合不合规矩）：目标是打开面板那一刻定下的文件，
+    /// 不随之后的游标与列表漂移。改成了面板就关；没改成，原因交回面板，面板留着。
+    Rename {
+        target: PathBuf,
+        name: String,
+    },
     /// 按预览里的计划批量改名（每一项是旧路径与新路径，已经查过合不合规矩、会不会撞名）。
     /// 改成了面板就关；没改成，原因交回面板，面板留着。
     BatchRename(Vec<RenameMove>),

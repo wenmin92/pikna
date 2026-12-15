@@ -1305,9 +1305,8 @@ fn while_the_gallery_is_open_only_what_does_not_touch_the_picture_still_works() 
             "{action:?}：画廊开着时的可用与否该和白名单一致"
         );
     }
-    // 对着画面的几样要紧的：改、存、复制像素都不能碰；改名要跟着重排，画廊里暂时不做
+    // 对着画面的几样要紧的：改、存、复制像素都不能碰；批量改名对着整份列表，画廊里暂时不做
     for action in [
-        Action::Rename,
         Action::BatchRename,
         Action::Save,
         Action::SaveOver,
@@ -1338,6 +1337,7 @@ fn while_the_gallery_is_open_only_what_does_not_touch_the_picture_still_works() 
         Action::CopyPath,
         Action::CopyFile,
         Action::CutFile,
+        Action::Rename,
     ] {
         assert!(open.enabled(action), "{action:?}：画廊开着时该能用");
     }
@@ -1379,6 +1379,7 @@ fn in_the_gallery_the_file_commands_follow_the_selected_file_not_the_picture() {
         Action::CopyPath,
         Action::CopyFile,
         Action::CutFile,
+        Action::Rename,
     ];
     let on_disk = Look {
         gallery_on: true,
@@ -1404,6 +1405,7 @@ fn in_the_gallery_the_file_commands_follow_the_selected_file_not_the_picture() {
         Action::CopyPath,
         Action::CopyFile,
         Action::CutFile,
+        Action::Rename,
     ] {
         assert!(
             !in_archive.enabled(action),
@@ -1420,12 +1422,7 @@ fn in_the_gallery_the_file_commands_follow_the_selected_file_not_the_picture() {
     for action in file_commands {
         assert!(action.in_gallery(), "{action:?}");
     }
-    for action in [
-        Action::Rename,
-        Action::Copy,
-        Action::Save,
-        Action::Wallpaper,
-    ] {
+    for action in [Action::Copy, Action::Save, Action::Wallpaper] {
         assert!(!action.in_gallery(), "{action:?}");
     }
 }

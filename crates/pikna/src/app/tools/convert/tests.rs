@@ -90,7 +90,7 @@ fn picked_start(outcome: Outcome) -> Option<PathBuf> {
         | Outcome::Reveal(_)
         | Outcome::SaveTo(_)
         | Outcome::Abandon
-        | Outcome::Rename(_)
+        | Outcome::Rename { .. }
         | Outcome::BatchRename(_)
         | Outcome::BatchUndo
         | Outcome::Change(_)
@@ -125,7 +125,7 @@ fn started_with_prefs(outcome: Outcome) -> (u64, batch::Job, Arc<AtomicBool>, Co
         | Outcome::Reveal(_)
         | Outcome::SaveTo(_)
         | Outcome::Abandon
-        | Outcome::Rename(_)
+        | Outcome::Rename { .. }
         | Outcome::BatchRename(_)
         | Outcome::BatchUndo
         | Outcome::Change(_)
@@ -149,7 +149,7 @@ fn revealed(outcome: Outcome) -> PathBuf {
         | Outcome::StartConvert { .. }
         | Outcome::SaveTo(_)
         | Outcome::Abandon
-        | Outcome::Rename(_)
+        | Outcome::Rename { .. }
         | Outcome::BatchRename(_)
         | Outcome::BatchUndo
         | Outcome::Change(_)

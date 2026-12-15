@@ -5,12 +5,13 @@
 //! 是 `App` 的事（见 `app::files`）——那要碰磁盘，也可能失败，失败的原因再交回面板显示
 //! （见 [`show_failure`]），面板留在原地让人接着改。
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::{Outcome, Tool};
 use crate::folder;
 use crate::i18n::{tr, tr_fmt};
 use crate::rename::{self, Problem};
+use crate::source;
 use crate::ui::form::{Button, Event, Field, Form, Role};
 
 // 表单里各字段的位置（第 0 行是“原名称”）。
@@ -29,16 +30,19 @@ enum Verdict {
 }
 
 pub(super) struct State {
+    /// 要改名的文件（打开面板那一刻就定了：之后游标挪走、列表重排，改的都是它）。
+    target: PathBuf,
     /// 改名之前的文件名。
     old: String,
 }
 
-pub(super) fn open(old: &str) -> Tool {
+pub(super) fn open(target: &Path) -> Tool {
+    let old = source::file_name(target);
     let mut form = Form::new(
         tr("重命名"),
         vec![
             Field::text(&tr_fmt!("原名称  {old}", old = old)),
-            Field::input(tr("新名称"), old, rename::MAX_CHARS),
+            Field::input(tr("新名称"), &old, rename::MAX_CHARS),
             Field::lead(""),
             Field::buttons(vec![
                 Button::new("ok", tr("重命名"), Role::Primary),
@@ -47,8 +51,11 @@ pub(super) fn open(old: &str) -> Tool {
         ],
     );
     // 先选中扩展名之前的部分：直接键入就换掉名字，扩展名留着
-    form.select_range(NAME, 0, rename::stem_chars(old));
-    let state = State { old: old.into() };
+    form.select_range(NAME, 0, rename::stem_chars(&old));
+    let state = State {
+        target: target.into(),
+        old,
+    };
     state.refresh(&mut form);
     Tool::new(form, super::State::Rename(state))
 }
@@ -66,7 +73,10 @@ impl State {
             Event::Button("ok") => {
                 let name = rename::clean(form.input(NAME)).to_string();
                 if matches!(self.judge(&name), Verdict::Fine { .. }) {
-                    return Outcome::Rename(name);
+                    return Outcome::Rename {
+                        target: self.target.clone(),
+                        name,
+                    };
                 }
             }
             Event::Button(_) => {}

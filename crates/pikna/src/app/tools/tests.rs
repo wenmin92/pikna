@@ -150,7 +150,7 @@ fn cmd_is_the_command_key_on_macos_only() {
 fn panels_that_leave_the_picture_alone_open_in_the_middle_and_the_others_beside_it() {
     let pic = blank(200, 100);
     let mut centered = vec![
-        ("重命名", rename::open("a.png")),
+        ("重命名", rename::open(std::path::Path::new("a.png"))),
         ("缩放", resize::open(&pic)),
         ("扩展画布", expand::open(&pic)),
     ];
@@ -183,7 +183,7 @@ fn every_panel() -> Vec<(String, Tool)> {
     let pic = blank(200, 100);
     let shared = std::sync::Arc::new(blank(200, 100));
     let mut panels: Vec<(String, Tool)> = vec![
-        ("rename".into(), rename::open("a.png")),
+        ("rename".into(), rename::open(std::path::Path::new("a.png"))),
         ("resize".into(), resize::open(&pic)),
         ("expand".into(), expand::open(&pic)),
         ("rotate".into(), rotate::open(&pic)),

@@ -126,6 +126,13 @@ impl Gallery {
         self.top = top;
         self.follow = Follow::Stay;
     }
+
+    /// 游标记着的文件改了名（`renamed` 把一个来源映到改名后的样子，这批里没有它是 `None`）：跟着到新名字。
+    pub(super) fn rename_followed(&mut self, renamed: impl Fn(&Source) -> Option<Source>) {
+        if let Some(new) = self.sel_src.as_ref().and_then(renamed) {
+            self.sel_src = Some(new);
+        }
+    }
 }
 
 /// 重绘前备好的东西：借了画布之后就只管画。

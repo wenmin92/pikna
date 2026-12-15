@@ -447,7 +447,7 @@ impl App {
             | Outcome::Reveal(_)
             | Outcome::SaveTo(_)
             | Outcome::Abandon
-            | Outcome::Rename(_)
+            | Outcome::Rename { .. }
             | Outcome::BatchRename(_)
             | Outcome::BatchUndo
             | Outcome::CopyText { .. }

@@ -862,13 +862,7 @@ fn while_the_gallery_is_open_the_commands_it_stops_say_so_and_the_others_keep_th
         ..Look::default()
     };
     // 对着画面的命令停着：说是画廊的缘故（底栏上面的信息条里看得见）
-    for action in [
-        Action::Rename,
-        Action::Next,
-        Action::Crop,
-        Action::Copy,
-        Action::Strip,
-    ] {
+    for action in [Action::Next, Action::Crop, Action::Copy, Action::Strip] {
         assert_eq!(
             disabled_reason(action, &open),
             Some(GALLERY_WHY.tr()),
@@ -880,9 +874,21 @@ fn while_the_gallery_is_open_the_commands_it_stops_say_so_and_the_others_keep_th
     assert_eq!(disabled_reason(Action::Escape, &open), None);
     assert_eq!(disabled_reason(Action::SortName, &open), None);
     // 文件类命令对着选中的那一格，能用就什么也不说
-    for action in [Action::Delete, Action::Reveal, Action::Properties] {
+    for action in [
+        Action::Delete,
+        Action::Reveal,
+        Action::Properties,
+        Action::Rename,
+    ] {
         assert_eq!(disabled_reason(action, &open), None, "{action:?}");
     }
+    // 选中的是压缩包里的一格：改名与删除一样有一句自己的话
+    let packed = Look {
+        loose_file: false,
+        ..open
+    };
+    let why = disabled_reason(Action::Rename, &packed).unwrap();
+    assert!(why.contains("压缩包"), "{why}");
     // “放大”“缩小”在画廊里调缩略图的大小，不在停着的命令里
     assert_eq!(disabled_reason(Action::ZoomIn, &open), None);
     assert_eq!(disabled_reason(Action::ZoomOut, &open), None);

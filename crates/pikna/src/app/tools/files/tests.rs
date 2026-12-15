@@ -365,7 +365,7 @@ fn steering_leaves_alone_everything_that_is_not_an_arrow_key_in_the_box() {
     assert_eq!(tool.form.focused(), Some(LIST));
     assert_eq!(tool.steer(Key::Down, Mods::default()), None);
     // 别的面板不受影响
-    let mut rename = super::super::rename::open("photo.jpg");
+    let mut rename = super::super::rename::open(std::path::Path::new("photo.jpg"));
     assert_eq!(rename.steer(Key::Down, Mods::default()), None);
 }
 
@@ -379,7 +379,7 @@ fn a_double_click_on_a_row_goes_there_and_nothing_else_does() {
     assert!(!tool.double_click_acts(Some((3, 0))));
     assert!(!tool.double_click_acts(None));
     // 别的面板里双击不触发
-    let rename = super::super::rename::open("photo.jpg");
+    let rename = super::super::rename::open(std::path::Path::new("photo.jpg"));
     assert!(!rename.double_click_acts(Some((LIST, 0))));
 }
 

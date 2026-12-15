@@ -5,7 +5,7 @@
 //!
 //! 改名不动画面：看到的图、缩放与位置、没保存的修改都原样留着，只有各处记着的名字换成新的。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::{App, RenameMove, DONE_FLASH, FAILED_FLASH};
 use crate::cache::Slot;
@@ -104,14 +104,12 @@ impl App {
         self.gallery_resync();
     }
 
-    /// 把当前文件改成 `name`（改名面板已经查过名字合不合规矩）。
-    /// 改成了就关掉面板：列表、缓存、图里记的 JPEG 来源都跟上新名字，窗口标题也换掉。
-    /// 没改成（名字被占了、文件被别的程序开着……）就把原因写回面板，面板留着让人接着改。
-    pub(super) fn rename_current_to(&mut self, name: &str) {
-        let Some(Source::File(from)) = self.list.current().cloned() else {
-            self.close_tool();
-            return;
-        };
+    /// 把 `target` 改成 `name`（改名面板已经查过名字合不合规矩；`target` 是打开面板那一刻定下的文件，
+    /// 见工具面板的 `Outcome::Rename`）。改成了就关掉面板：列表、缓存、图里记的 JPEG 来源都跟上新名字，
+    /// 窗口标题也换掉。没改成（名字被占了、文件被别的程序开着、文件已经不在……）就把原因写回面板，
+    /// 面板留着让人接着改。
+    pub(super) fn rename_file_to(&mut self, target: &Path, name: &str) {
+        let from = target.to_path_buf();
         let to = match rename::apply(&from, name) {
             Ok(to) => to,
             Err(why) => {
@@ -178,6 +176,11 @@ impl App {
         if let Some(win) = &self.window {
             win.set_title(&self.title());
         }
+        // 画廊的游标记着文件：它改名了就跟着到新名字（按名字排序时位置会变，靠重同步凭文件找回来）
+        if let Some(gallery) = self.gallery.as_mut() {
+            gallery.rename_followed(renamed);
+        }
+        self.gallery_resync();
         // 名字变了，前后相邻的是哪几张也可能跟着变
         self.preload();
     }

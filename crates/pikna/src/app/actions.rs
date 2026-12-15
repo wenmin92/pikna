@@ -376,6 +376,7 @@ pub(super) fn disabled_reason(action: Action, look: &Look) -> Option<&'static st
             Action::CopyFile | Action::CutFile => {
                 return Some(tr("压缩包里的图没有单独的文件可复制"))
             }
+            Action::Rename => return Some(tr("压缩包里的图不能单独改名")),
             _ => {}
         }
     }

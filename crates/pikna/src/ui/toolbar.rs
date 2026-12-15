@@ -386,6 +386,7 @@ impl Action {
                 | Action::CopyPath
                 | Action::CopyFile
                 | Action::CutFile
+                | Action::Rename
                 | Action::SortName
                 | Action::SortDate
                 | Action::SortSize

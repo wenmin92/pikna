@@ -727,7 +727,7 @@ fn while_the_gallery_is_open_the_commands_for_this_picture_say_so() {
         ..busy_look()
     };
     // 对着画面的命令都灰着，原因是同一句，不泛泛地说“用不了”
-    for action in [Action::Next, Action::Rename, Action::Crop, Action::Strip] {
+    for action in [Action::Next, Action::Crop, Action::Strip] {
         let why = why_not(action, &open);
         assert!(why.contains("画廊开着"), "{action:?}：{why}");
     }
@@ -753,6 +753,7 @@ fn while_the_gallery_is_open_the_commands_for_this_picture_say_so() {
         Action::Delete,
         Action::Reveal,
         Action::Properties,
+        Action::Rename,
     ] {
         assert!(open.enabled(action), "{action:?}");
     }
@@ -813,7 +814,7 @@ fn a_double_click_on_a_row_acts_and_nothing_else_does() {
     assert!(!tool.double_click_acts(Some((3, 0))));
     assert!(!tool.double_click_acts(None));
     assert!(tool.is_palette());
-    let rename = super::super::rename::open("photo.jpg");
+    let rename = super::super::rename::open(std::path::Path::new("photo.jpg"));
     assert!(!rename.is_palette());
 }
 
