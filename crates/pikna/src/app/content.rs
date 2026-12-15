@@ -256,6 +256,11 @@ impl App {
             self.loader.set_background(&[]);
             return;
         }
+        // 并排对比开着：不翻页，没有相邻的图可预读，后台队列是对比态还在等的那些
+        if let Some(missing) = self.sideby_preload() {
+            self.loader.set_background(&missing);
+            return;
+        }
         // 读文档是一页一页往下翻，下一页排在最前
         let mut queue: Vec<Source> = self.page_ahead().into_iter().collect();
         if self.list.len() < 2 && queue.is_empty() {
@@ -284,6 +289,9 @@ impl App {
     }
 
     pub(super) fn on_done(&mut self, done: Done) {
+        // 对比态在等的图：成功的由 prepare 落格，没成的记下原因（内存不足也在内，见 sideby）。
+        // 先喂：`done.result` 下面就挪进缓存槽了
+        self.sideby_feed(&done);
         let slot = match done.result {
             Ok(pic) => Slot::Ready(Arc::new(pic)),
             Err(why) => Slot::Failed(why),
@@ -293,10 +301,13 @@ impl App {
             let current = self.list.current().cloned();
             // 眼前的若是文档的第 2 页起，它在缓存里另有一项，也不能被淘汰
             let shown = self.shown_page();
-            let pinned: Vec<&Source> = [current.as_ref(), shown.as_ref()]
+            let mut pinned: Vec<&Source> = [current.as_ref(), shown.as_ref()]
                 .into_iter()
                 .flatten()
                 .collect();
+            // 并排对比在用的几张也钉着：淘汰出去了格子就空了（克隆到局部，同 current/shown 的手法）
+            let sidebys = self.sideby_pinned();
+            pinned.extend(sidebys.iter());
             self.cache
                 .put(done.src.clone(), done.stamp, slot.clone(), &pinned);
         }
@@ -331,6 +342,10 @@ impl App {
         let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
         match FileList::open(&path, self.settings.state.sort) {
             Ok(list) => {
+                // 并排对比对着的是原来那几张：开了别的文件夹（拖进来的、命令行来的），
+                // 钉着的图还在但“刚打开的东西”永远被盖在下面看不见，对比到这里就散了
+                //（画廊不一样：它跟着文件夹走，新文件夹的内容直接换进去，看得见）
+                self.sideby = None;
                 self.list = list;
                 // 用户点名要的才记进“最近打开”；翻到相邻文件夹是顺着走的，不算
                 if arrival.is_none() {

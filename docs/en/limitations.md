@@ -8,6 +8,7 @@ This page lists everything Pikna does not do, or does with a trade-off. When you
 - [Formats that can be read, with trade-offs](#formats-that-can-be-read-with-trade-offs)
 - [Edit view](#edit-view)
 - [Compare reference and difference](#compare-reference-and-difference)
+- [Side-by-side comparison](#side-by-side-comparison)
 - [Browsing](#browsing)
 - [Thumbnail strip](#thumbnail-strip)
 - [Gallery](#gallery)
@@ -109,12 +110,24 @@ Compared with Vieas’s editing window, there are a few trade-offs (for how to u
 
 For how to use it, see the [usage reference](usage.md#compare-reference-and-difference-shiftd). The trade-offs:
 
-- **Only one image at a time**: Compare is “this image” against “the other one” (the original, or the pinned reference image), not two or four cells side by side. To keep an eye on several images, go through them one by one and compare each with the same reference (with `single_instance` off, every start is a new window, so you can also open several windows and arrange each as you like).
+- **The reference comparison is against one image at a time**: Compare is “this image” against “the other one” (the original, or the pinned reference image); to put several side by side at once, use the gallery’s side-by-side comparison (`Ctrl+D`, see the [usage reference](usage.md#side-by-side-comparison-ctrld)) — that is the other way of comparing: the reference compares one image against many you page through, side-by-side puts a few in front of your eyes at once.
 - **There is only one reference, and it is remembered only in this run**: setting it again replaces the old one; closing the program forgets it, and the command line cannot specify a reference at startup either. The reference image is kept whole in memory (as much as it takes), outside the decoding cache limit; when you are done, release it with “Clear reference”.
 - **The reference is as it was at the moment you set it**: if you set an edited image, editing this image again later does not change the reference; the reference is also read-only, cannot be edited and is never written back to a file.
 - **The difference is the difference on the screen**: the two are each drawn to the screen and then subtracted point by point; it is not a direct subtraction of the two images’ pixels. The two agree when the images are the same size and the zoom is exactly 100%; at another zoom, or when the sizes differ (the reference has to be scaled into the area this image occupies), each is resampled separately, and the edges show small differences from the resampling, which the amplification (`view.diff_gain`) brightens along with everything else. Where the image is transparent, both sides are backed with the window background color (the setting `view.background`), so transparent areas show no difference.
 - **The difference separates channels only, not “whether it differs in brightness or in hue”**: red, green and blue are subtracted separately; there is no conversion to a perceptual color difference (ΔE) or any other metric, and no single number for the total difference.
 - **Pick color and Color channel give way while comparing**: what is on the screen is not this image’s own pixels, so you have to return to this image’s own view first. A vector image (SVG) is compared as the current bitmap, and zooming in does not re-render it sharper.
+
+## Side-by-side comparison
+
+For how to use it, see the [usage reference](usage.md#side-by-side-comparison-ctrld). The trade-offs:
+
+- **2–4 images at a time, and the images in the cells cannot be swapped**: whoever came in stays in; to change one, leave to the gallery, change the selection and enter again. There is no “page this cell to the next image” either — what is compared side by side is exactly these images themselves.
+- **Animations and multi-page documents are the still first frame (first page) in their cells**: several animations are not played together (their starts and speeds could never line up, so it would mean little); to compare something with frames, export all frames first and compare those.
+- **Vector images (SVG) are drawn as the bitmap they decoded into once**: zooming in does not re-render a sharper piece at the current magnification the way the single view does — managing per-cell re-rendered tiles is another system, left out for now.
+- **The lock is exact only for images of the same size**: the zoom multiplies by the same factor and the pan adds the same displacement, so a batch of the same size keeps its corresponding positions exact; for images of different sizes, the pan moves at different speeds inside each image (the distance on the screen is the same), and the “corresponding positions” are seamless only at the moment of the re-lock alignment. After a Fit, or while a cell has no image yet, the cells’ zooms may differ to begin with — that is physics, not a broken lock.
+- **No in-cell retry for an image that failed to decode**: when memory ran out, the other images keep memory pinned, so freeing that cell would not help anyway; leaving the comparison and entering it again is the retry (the memory is free by then). A broken or unrecognized file keeps its reason written in the cell — fix the file, then leave and enter again.
+- **Read-only while the comparison is on**: edit, save, delete, rename and the other commands that talk to “this one image” are all grayed out — with several images together, there is no telling which one they would mean; do it after leaving. Opening another image or folder dissolves the comparison (see the usage reference).
+- **The only way in and out is the gallery**: entering takes 2–4 selected cells; the viewing window, the command line and drag-and-drop have no direct way in. The 2–4 limit is by design (any more and the cells are too small to look at).
 
 ## Browsing
 
@@ -314,4 +327,4 @@ The macOS build is the app bundle `Pikna.app` (for how to install it, see the [i
 
 - A photo library or album manager, AI retouching, a built-in player. They would turn “small and focused” into “big and all-in-one”.
 
-<!-- translated-from: 5f1a22b12fdc -->
+<!-- translated-from: 1bd673f87c50 -->

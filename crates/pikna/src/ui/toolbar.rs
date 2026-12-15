@@ -231,6 +231,8 @@ pub enum Action {
     ClearReference,
     /// 挑一个图像文件定为对比参照，立刻左右分屏对比。没有工具栏按钮。
     CompareWith,
+    /// 并排对比：画廊里选中的 2～4 张各占一格同时看，缩放平移联动。没有工具栏按钮。
+    CompareSide,
     /// 编辑视图工具栏上的下拉菜单（第 n 个，从 0 数起）。只出现在工具栏上，没有名字，不能绑键。
     EditMenu(u8),
     /// 启动第 n 个外部工具（从 0 数起）。
@@ -357,6 +359,7 @@ impl Action {
             | Action::SetReference
             | Action::ClearReference
             | Action::CompareWith
+            | Action::CompareSide
             // 下拉菜单自己不改图：选中的那一项才改，到时候再收起面板
             | Action::EditMenu(_)
             | Action::Tool(_) => false,
@@ -394,6 +397,7 @@ impl Action {
                 | Action::BatchRename
                 | Action::Convert
                 | Action::SelectAll
+                | Action::CompareSide
                 | Action::Undo
                 | Action::SortName
                 | Action::SortDate
@@ -403,6 +407,39 @@ impl Action {
                 | Action::SortTaken
                 | Action::SortRandom
                 | Action::SortReverse
+        )
+    }
+
+    /// 并排对比开着时还能用的动作：退出/切换对比本身，缩放与平移（这时对着格子），
+    /// 窗口的摆放、弹出菜单、命令面板、设置、帮助这些和图的内容无关的。
+    /// 别的一概停用：对比态是只读的，编辑、保存、删除都先退出对比再说——
+    /// 好几张图摆在一起，对着“当前这张”的动作在这里说不清是对谁。
+    pub fn in_sideby(self) -> bool {
+        matches!(
+            self,
+            Action::CompareSide
+                | Action::ZoomIn
+                | Action::ZoomOut
+                | Action::Fit
+                | Action::Actual
+                | Action::PanLeft
+                | Action::PanRight
+                | Action::PanUp
+                | Action::PanDown
+                | Action::PanToLeft
+                | Action::PanToRight
+                | Action::PanToTop
+                | Action::PanToBottom
+                | Action::Escape
+                | Action::Close
+                | Action::Fullscreen
+                | Action::OnTop
+                | Action::CenterWindow
+                | Action::ShowMenu
+                | Action::Palette
+                | Action::Settings
+                | Action::Help
+                | Action::EditConfig
         )
     }
 }
@@ -599,6 +636,10 @@ pub struct Look {
     pub strip_on: bool,
     /// 画廊开着（菜单上打勾）：只有 [`Action::in_gallery`] 的动作还能用。
     pub gallery_on: bool,
+    /// 并排对比开着：只有 [`Action::in_sideby`] 的动作还能用。
+    pub sideby_on: bool,
+    /// 画廊选区里的格数：2～4 才能进并排对比。
+    pub compare_picks: usize,
     /// 全屏中（“全屏”按钮高亮）。
     pub fullscreen_on: bool,
     /// 幻灯片播放中。
@@ -665,6 +706,10 @@ impl Look {
     }
 
     pub fn enabled(&self, a: Action) -> bool {
+        // 并排对比盖着一切：只放行它自己的一套（见 [`Action::in_sideby`]）
+        if self.sideby_on && !a.in_sideby() {
+            return false;
+        }
         // 画廊盖着画面：对着“这一张”的操作都停，免得对着看不见的图误删误改
         if self.gallery_on && !a.in_gallery() {
             return false;
@@ -745,6 +790,10 @@ impl Look {
             }
             // 定参照与挑参照都是对着眼前这张图：面板开着时让位，免得顺手一按打断调了一半的参数
             Action::SetReference | Action::CompareWith => self.has_picture && !self.tool_open,
+            // 并排对比：开着永远能退出来；进去要画廊里选中 2～4 格
+            Action::CompareSide => {
+                self.sideby_on || (2..=crate::sideby::MAX).contains(&self.compare_picks)
+            }
             // 有参照才有得取消（面板开着时也行：只是丢掉一个记着的图）
             Action::ClearReference => self.has_reference,
             Action::EditMenu(_) => self.has_picture && self.free_to_edit(),

@@ -37,6 +37,7 @@ mod pin;
 mod platform;
 mod rename;
 mod sheet;
+mod sideby;
 mod source;
 mod startup;
 mod thumbs;

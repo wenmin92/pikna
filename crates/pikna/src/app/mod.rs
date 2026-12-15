@@ -54,6 +54,7 @@ mod resize;
 mod save;
 mod settings;
 mod sheet;
+mod sideby;
 mod slideshow;
 mod sorting;
 mod strip;
@@ -272,6 +273,8 @@ pub struct App {
     strip: Strip,
     /// 画廊：整个窗口排成一面缩略图墙，开着时盖住画面（见 [`gallery`]）。
     gallery: Option<Gallery>,
+    /// 并排对比：2～4 张整图各占一格同时看，开着时盖住画廊与画面（见 [`sideby`]）。
+    sideby: Option<sideby::SidebyApp>,
     /// 画廊现在用的选项（缩略图大小、要不要写名字）：缩略图的大小可以在画廊里临时调（Ctrl+滚轮）。
     gallery_prefs: GalleryPrefs,
     /// 配置里画廊选项上一次的样子：只在配置里的值变了才去改 `gallery_prefs`，
@@ -584,6 +587,7 @@ impl App {
             thumbs,
             strip: Strip::new(DEFAULT_STRIP_SIZE),
             gallery: None,
+            sideby: None,
             gallery_prefs: GalleryPrefs::default(),
             gallery_config: GalleryPrefs::default(),
             pic: None,

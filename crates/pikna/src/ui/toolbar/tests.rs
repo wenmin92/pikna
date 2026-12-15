@@ -1295,6 +1295,7 @@ fn while_the_gallery_is_open_only_what_does_not_touch_the_picture_still_works() 
         unsaved: true,
         has_original: true,
         can_pin: true,
+        compare_picks: 3,
         ..Look::default()
     };
     // 灰着的都不在白名单里，白名单里的在这样一份“什么都具备”的处境里都能用

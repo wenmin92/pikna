@@ -66,6 +66,8 @@ pub(super) const DEFAULTS: &[(&str, &str)] = &[
     ("Tab", "edit-view"),
     ("D", "compare"),
     ("Shift+D", "set-reference"),
+    // 并排对比是 D 这一家的：单图的对比、定参照、几张摆在一起比
+    ("Mod+D", "compare-side"),
     ("A", "adjust"),
     ("B", "blur"),
     ("S", "sharpen"),

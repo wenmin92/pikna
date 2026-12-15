@@ -251,6 +251,16 @@ impl Gallery {
 
     /// 记着的文件改了名（`renamed` 把一个来源映到改名后的样子，这批里没有它是 `None`）：
     /// 游标、锚点与选区里的每一个都跟着到新名字，改名的文件不该从选区里掉出去。
+    /// 选区里的格子下标，按下标顺序（并排对比的入口读它）。
+    pub(super) fn marks(&self) -> Vec<usize> {
+        self.marks.iter().copied().collect()
+    }
+
+    /// 选区里的格数（启用“并排对比”只要这个数，不排下标）。
+    pub(super) fn marks_len(&self) -> usize {
+        self.marks.len()
+    }
+
     pub(super) fn rename_followed(&mut self, renamed: impl Fn(&Source) -> Option<Source>) {
         if let Some(new) = self.sel_src.as_ref().and_then(&renamed) {
             self.sel_src = Some(new);
@@ -658,7 +668,7 @@ impl App {
     }
 
     /// 主修饰键（Windows、Linux 是 Ctrl，macOS 是 Cmd）与 Shift 现在按没按着。
-    fn selection_mods(&self) -> (bool, bool) {
+    pub(super) fn selection_mods(&self) -> (bool, bool) {
         let primary = if cfg!(target_os = "macos") {
             self.mods.super_key()
         } else {

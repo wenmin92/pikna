@@ -315,17 +315,20 @@ struct Col {
 
 /// 把金字塔按 `p` 绘制到 `dst`（`dw`×`dh`，0xAARRGGBB）。图像之外的像素保持不变。
 pub fn draw(dst: &mut [u32], dw: usize, dh: usize, pyr: &Pyramid, p: Placement, q: Quality) {
-    draw_clipped(dst, dw, dh, 0..dw, pyr, p, q);
+    draw_clipped(dst, dw, dh, 0..dw, 0..dh, pyr, p, q);
 }
 
-/// 同 [`draw`]，但只写 `cols`（目标缓冲的列范围，含头不含尾）之内的像素，范围之外一点不碰。
-/// 范围内每个像素的值与不裁剪时完全一样（取样只看它在图像里的位置，与裁剪范围无关），
-/// 所以同一视图下，把两张图分别裁在分界线的两侧，拼出来的画面在线上是对得上的。
+/// 同 [`draw`]，但只写 `cols` 与 `rows`（目标缓冲的列、行范围，含头不含尾）之内的像素，
+/// 范围之外一点不碰。范围内每个像素的值与不裁剪时完全一样（取样只看它在图像里的位置，
+/// 与裁剪范围无关），所以同一视图下，把两张图分别裁在分界线的两侧，拼出来的画面在线上是对得上的；
+/// 并排对比的每一格也就是一个矩形裁剪。
+#[allow(clippy::too_many_arguments)]
 pub fn draw_clipped(
     dst: &mut [u32],
     dw: usize,
     dh: usize,
     cols: std::ops::Range<usize>,
+    rows: std::ops::Range<usize>,
     pyr: &Pyramid,
     p: Placement,
     q: Quality,
@@ -345,8 +348,9 @@ pub fn draw_clipped(
     };
     let (x0, x1) = span(p.ox, sw, dw);
     let (y0, y1) = span(p.oy, sh, dh);
-    // 再与要写的列范围取交集
+    // 再与要写的列、行范围取交集
     let (x0, x1) = (x0.max(cols.start), x1.min(cols.end));
+    let (y0, y1) = (y0.max(rows.start), y1.min(rows.end));
     if x1 <= x0 || y1 <= y0 {
         return;
     }
@@ -694,7 +698,7 @@ mod tests {
     ) -> Vec<u32> {
         let pyr = Pyramid::new(img.clone());
         let mut dst = vec![0xFF000000u32; w * h];
-        draw_clipped(&mut dst, w, h, cols, &pyr, p, q);
+        draw_clipped(&mut dst, w, h, cols, 0..h, &pyr, p, q);
         dst
     }
 
@@ -732,8 +736,8 @@ mod tests {
         let full = drawn_in(&img, (45, 36), 0..45, p, Quality::Good);
         let pyr = Pyramid::new(img.clone());
         let mut dst = vec![0xFF000000u32; 45 * 36];
-        draw_clipped(&mut dst, 45, 36, 0..20, &pyr, p, Quality::Good);
-        draw_clipped(&mut dst, 45, 36, 20..45, &pyr, p, Quality::Good);
+        draw_clipped(&mut dst, 45, 36, 0..20, 0..36, &pyr, p, Quality::Good);
+        draw_clipped(&mut dst, 45, 36, 20..45, 0..36, &pyr, p, Quality::Good);
         assert_eq!(dst, full, "分界线两侧不该有缝");
     }
 

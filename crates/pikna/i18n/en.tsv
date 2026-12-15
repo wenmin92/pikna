@@ -17,9 +17,13 @@
 缩略图条	Thumbnail strip
 画廊	Gallery
 全选	Select all
+并排对比	Compare side by side
 全选：画廊里选中全部格子（只在画廊里能用）	Select all: select every cell in the gallery (works only in the gallery)
 选中 {n} 项	{n} selected
 全选是画廊里的动作：先开画廊（Shift+G）	Select all is a gallery action; open the gallery first (Shift+G)
+并排对比是画廊里的动作：先开画廊（Shift+G）选中 2～4 张	Side-by-side comparison is a gallery action; open the gallery first (Shift+G) and select 2–4 images
+并排对比要在画廊里选中 2～4 张：Ctrl+点加选，Shift+点连选	Side-by-side comparison needs 2–4 images selected in the gallery: Ctrl+click to add one, Shift+click for a range
+并排对比要在画廊里选中 2～4 张：Cmd+点加选，Shift+点连选	Side-by-side comparison needs 2–4 images selected in the gallery: Cmd+click to add one, Shift+click for a range
 放大	Zoom in
 缩小	Zoom out
 适应窗口 / 实际大小	Fit / actual size
@@ -232,6 +236,7 @@
 把眼前这张图定为对比参照：翻到别的图上也留着，按对比的键就能和它比	Set the current image as the compare reference: it stays when you move to other images, and the Compare key then compares against it
 取消对比参照：对比又只和这张图改动之前的原图比	Clear the compare reference: Compare again uses only this image’s original before edits
 与另一张图对比：挑一个图像文件定为对比参照，立刻左右分屏	Compare with another image: pick an image file as the reference and split the view left/right at once
+并排对比：画廊里选中的 2～4 张各占一格同时看，缩放平移联动（L 锁定/解锁，Tab 换活跃格，Esc 退出）；再按一次退出	Compare side by side: the 2–4 images selected in the gallery each get their own pane, with zooming and panning in sync (L locks or unlocks, Tab switches the active pane, Esc exits); press again to exit
 翻页与排序	Navigation
 滤镜与调色	Filters & color
 程序	Application
@@ -550,6 +555,7 @@ run 是外部工具必不可少的一项；不要这个工具了，用 unset too
 工具	Tools
 更多	More
 画廊开着：先打开一张图，或按 Esc 回到看图	The gallery is open: open an image first, or press Esc to go back to viewing
+并排对比开着：先按 Esc 退出对比	Side-by-side comparison is open: press Esc to exit it first
 压缩包里的图不能单独删除	An image inside an archive cannot be deleted on its own
 压缩包里的图没有单独的文件可复制	An image inside an archive has no separate file to copy
 压缩包里的图不能单独改名	An image inside an archive cannot be renamed on its own
@@ -2637,3 +2643,7 @@ pikna 遇到了内部错误，需要退出。\n\n{why}{hint}	pikna hit an intern
 读不出废纸篓里的位置	Can’t tell where it went in the Trash
 系统没有照办	The system didn’t do it
 {n} 页	{n} page|{n} pages	缩略图角标：分页文档的页数
+并排对比：缩放平移联动，L 解锁，Tab 换活跃格，Esc 退出	Side-by-side comparison: zooming and panning are linked, L unlocks them, Tab switches the active pane, Esc exits
+联动中：缩放平移各格一起动	Linked: zooming and panning move every pane together
+各格独立：只有活跃格动，再按 L 以它为准对齐	Independent panes: only the active pane moves; press L again to align the others to it
+正在解码…	Decoding…

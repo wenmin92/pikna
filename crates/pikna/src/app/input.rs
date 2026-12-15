@@ -144,7 +144,12 @@ impl App {
         if self.divider_moved() {
             return;
         }
-        if self.gallery.is_some() {
+        if self.sideby.is_some() {
+            // 并排对比盖着整个窗口：工具栏、缩略图条都不在，只管指针下面哪一格转活跃
+            if self.sideby_hover(pos) {
+                self.request_redraw();
+            }
+        } else if self.gallery.is_some() {
             // 画廊盖着整个窗口：工具栏、窗口的角、取色与缩略图条都不在，只管哪一格亮着
             self.gallery_moved();
         } else {
@@ -175,7 +180,12 @@ impl App {
             }
             Drag::Panning { button, last } => {
                 self.drag = Drag::Panning { button, last: pos };
-                self.pan_by(pos.0 - last.0, pos.1 - last.1);
+                // 并排对比里拖动平移的是各格的视图（锁定时联动），不是单图视图
+                if self.sideby.is_some() {
+                    self.sideby_pan(pos.0 - last.0, pos.1 - last.1);
+                } else {
+                    self.pan_by(pos.0 - last.0, pos.1 - last.1);
+                }
             }
             Drag::Moving { grab, .. } => self.move_window(pos, grab),
             Drag::Zooming { .. } => self.band_moved(pos),
@@ -187,6 +197,20 @@ impl App {
     fn begin_drag(&mut self, button: Button, start: (f64, f64), pos: (f64, f64)) {
         // 拖动不是双击的第一下（窗口跟着指针走，松手后指针在窗口里还在老地方）
         self.last_click = None;
+        // 并排对比开着：左键拖就是平移各格（锁定时联动），不听配置里的拖动角色——
+        // 框选、拖框放大都是对着单张图的说法，好几张摆在一起时说不清是对谁
+        if self.sideby.is_some() {
+            if button == Button::Left {
+                self.drag = Drag::Panning {
+                    button,
+                    last: start,
+                };
+                self.on_cursor_moved(pos);
+            } else {
+                self.drag = Drag::Idle;
+            }
+            return;
+        }
         // 画廊开着：墙上左键拖是框选；底栏是拖窗口的把手（右键拖着它也能挪），
         // 墙上右键拖着不干什么。拖起来了就不是点击。
         // 否则按住主修饰键拖左键，总是拖框放大，不用配置（框不出东西时让位给配置里的角色）
@@ -303,6 +327,15 @@ impl App {
     fn left_pressed(&mut self, el: &ActiveEventLoop) {
         // 按在工具面板上：由面板处理，不参与拖动与双击判定
         if self.tool_form_pressed() {
+            return;
+        }
+        // 并排对比盖着整个窗口（画廊在它底下）：按下不作选择、不参与双击判定，
+        // 只登记成可能的拖动起点——拖起来是平移各格（见 `begin_drag`），松开什么也没发生
+        if self.sideby.is_some() {
+            self.drag = Drag::Pending {
+                button: Button::Left,
+                start: self.cursor,
+            };
             return;
         }
         // 画廊盖着整个窗口：工具栏、小窗、画面都不在。按在哪一格上就选中它（松开时还在才打开），
@@ -453,12 +486,13 @@ impl App {
             || self.dialog_open()
             || self.popup_wheel(steps)
             || self.tool_wheel(steps)
-            // 画廊开着：滚轮是滚整面墙（画面看不见，不缩放也不翻页）
-            || self.gallery_wheel(steps)
+            // 画廊开着：滚轮是滚整面墙（画面看不见，不缩放也不翻页）。
+            // 并排对比盖着它时不问（滚轮在那里是缩放各格）；缩略图条同理
+            || (self.sideby.is_none() && self.gallery_wheel(steps))
             || self.sheet_wheel(steps)
             || self.help_wheel(steps)
             // 滚在缩略图条上：翻页（不是缩放）
-            || self.strip_wheel(el, steps)
+            || (self.sideby.is_none() && self.strip_wheel(el, steps))
             // 压在编辑视图的工具栏、状态栏或右边那一列上：不是对着画面，不缩放也不翻页
             || self.over_frame(self.cursor)
         {
@@ -469,6 +503,13 @@ impl App {
             return;
         };
         match action {
+            // 并排对比开着：缩放对着指针下面那一格的各格联动（平滑滚动同单图的口径）
+            Action::ZoomIn if self.sideby.is_some() => {
+                self.sideby_zoom(steps.abs(), Some(self.cursor))
+            }
+            Action::ZoomOut if self.sideby.is_some() => {
+                self.sideby_zoom(-steps.abs(), Some(self.cursor))
+            }
             // 缩放跟着滚动量走，触摸板的小幅滚动也是平滑的
             Action::ZoomIn => self.zoom_steps(steps.abs(), self.cursor),
             Action::ZoomOut => self.zoom_steps(-steps.abs(), self.cursor),
@@ -565,8 +606,14 @@ impl App {
             self.tool_key(key);
             return;
         }
-        // 画廊开着：方向键、翻页键、Home、End 挪游标，回车打开；别的键照常走快捷键
-        if self.gallery_key(el, key) {
+        // 并排对比开着：Tab 换活跃格、L 切锁定是语境键，在快捷键表之前截住
+        //（Tab 本来绑着编辑视图，对比态里让位给它自己的用法）
+        if self.sideby_key(key) {
+            return;
+        }
+        // 画廊开着：方向键、翻页键、Home、End 挪游标，回车打开；别的键照常走快捷键。
+        // 对比态盖着画廊时游标挪动看不见，不问画廊
+        if self.sideby.is_none() && self.gallery_key(el, key) {
             return;
         }
         let Some(trigger) = Trigger::from_key(key, self.held()) else {

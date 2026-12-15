@@ -189,6 +189,7 @@ const GO_MENU: &[Item] = &[
     Item::Act(Action::Strip, n_("缩略图条")),
     Item::Act(Action::Gallery, n_("画廊")),
     Item::Act(Action::SelectAll, n_("全选")),
+    Item::Act(Action::CompareSide, n_("并排对比")),
     Item::Sep,
     Item::Sub(n_("排序"), SORT_MENU),
 ];
@@ -360,6 +361,17 @@ fn build_menu(items: &[Item], cx: &MenuCx, actions: &mut Vec<Action>) -> Vec<Men
 /// 画廊开着时灰着的命令（见 [`Action::in_gallery`]）的原因：画廊盖着画面，对着画面的命令都停着。
 pub(super) const GALLERY_WHY: Msg = n_("画廊开着：先打开一张图，或按 Esc 回到看图");
 
+/// 并排对比开着时灰着的命令（见 [`Action::in_sideby`]）的原因：对比态是只读的，
+/// 编辑、文件操作与对着“当前这一张”的动作都说不清是对谁，先退出对比再说。
+pub(super) const SIDEBY_WHY: Msg = n_("并排对比开着：先按 Esc 退出对比");
+
+/// 选区不够时的提示：加选、连选的修饰键在 macOS 上是 Cmd，其余是 Ctrl（与 [`PRINT_LABEL`] 一个手法）。
+pub(super) const COMPARESIDE_HOW: Msg = if cfg!(target_os = "macos") {
+    n_("并排对比要在画廊里选中 2～4 张：Cmd+点加选，Shift+点连选")
+} else {
+    n_("并排对比要在画廊里选中 2～4 张：Ctrl+点加选，Shift+点连选")
+};
+
 /// 动作灰着、又被点了（或按了快捷键）时该说的话。只有从界面上看不出原因的才说：
 /// “对比”要等图有了改动或定了对比参照，取消参照要有参照才行；路径、重新载入与覆盖保存只对磁盘上的文件有用，
 /// 压缩包里的图与粘贴来的图不行，覆盖保存还要有改动可存，删除与复制文件也要是磁盘上的独立文件；
@@ -367,11 +379,23 @@ pub(super) const GALLERY_WHY: Msg = n_("画廊开着：先打开一张图，或�
 /// 画廊开着时，对着画面的命令都停着：按了没反应的，说一声原因（画廊的底栏上面留得出信息条的位置）。
 /// 其余灰着的按钮（面板开着、没有图……），原因一眼就看得出，什么也不说（`None`）。
 pub(super) fn disabled_reason(action: Action, look: &Look) -> Option<&'static str> {
+    if look.sideby_on && !action.in_sideby() {
+        return Some(SIDEBY_WHY.tr());
+    }
     if look.gallery_on && !action.in_gallery() {
         return Some(GALLERY_WHY.tr());
     }
     if !look.gallery_on && action == Action::SelectAll {
         return Some(tr("全选是画廊里的动作：先开画廊（Shift+G）"));
+    }
+    // 并排对比从画廊的选区进：没开画廊、或选中的格数不对时说一声（2～4 才成局）
+    if action == Action::CompareSide && !look.sideby_on {
+        if !look.gallery_on {
+            return Some(tr(
+                "并排对比是画廊里的动作：先开画廊（Shift+G）选中 2～4 张",
+            ));
+        }
+        return Some(COMPARESIDE_HOW.tr());
     }
     // 压缩包里的一张只是压缩包里的一份，没有单独的文件可删、可复制（画廊里选中的是压缩包里的一格时也一样）
     if look.has_file && !look.loose_file {
@@ -484,6 +508,9 @@ impl App {
             has_original: self.has_original(),
             has_reference: self.reference.is_some(),
             tool_switchable: self.edit_view && self.tool.as_ref().is_some_and(Tool::edits_picture),
+            // 并排对比：开着与否；进它要画廊里选中 2～4 格（画廊没开是 0）
+            sideby_on: self.sideby.is_some(),
+            compare_picks: self.gallery.as_ref().map_or(0, |g| g.marks_len()),
             ..Look::default()
         }
     }
@@ -512,6 +539,12 @@ impl App {
         match action {
             Action::Prev => self.step_file(el, -1),
             Action::Next => self.step_file(el, 1),
+            // 并排对比开着时缩放、适应、实际大小都对着格子：画廊在它底下开着，先问对比。
+            // 键盘来的对着活跃格正中（`None`）；滚轮在 `wheel_notches` 里就改道了，走不到这里
+            Action::ZoomOut if self.sideby.is_some() => self.sideby_zoom(-1.0, None),
+            Action::ZoomIn if self.sideby.is_some() => self.sideby_zoom(1.0, None),
+            Action::Fit if self.sideby.is_some() => self.sideby_fit(),
+            Action::Actual if self.sideby.is_some() => self.sideby_actual(),
             // 画廊开着时画面看不见，“放大”“缩小”调的是缩略图的大小
             Action::ZoomOut if self.gallery.is_some() => self.gallery_zoom(-1.0),
             Action::ZoomIn if self.gallery.is_some() => self.gallery_zoom(1.0),
@@ -522,6 +555,16 @@ impl App {
             Action::FitWidth => self.fit_to(OpenZoom::FitWidth),
             Action::FitHeight => self.fit_to(OpenZoom::FitHeight),
             Action::Fill => self.fit_to(OpenZoom::Fill),
+            Action::PanLeft if self.sideby.is_some() => self.sideby_pan_side(Side::Left, false),
+            Action::PanRight if self.sideby.is_some() => self.sideby_pan_side(Side::Right, false),
+            Action::PanUp if self.sideby.is_some() => self.sideby_pan_side(Side::Top, false),
+            Action::PanDown if self.sideby.is_some() => self.sideby_pan_side(Side::Bottom, false),
+            Action::PanToLeft if self.sideby.is_some() => self.sideby_pan_side(Side::Left, true),
+            Action::PanToRight if self.sideby.is_some() => self.sideby_pan_side(Side::Right, true),
+            Action::PanToTop if self.sideby.is_some() => self.sideby_pan_side(Side::Top, true),
+            Action::PanToBottom if self.sideby.is_some() => {
+                self.sideby_pan_side(Side::Bottom, true)
+            }
             Action::PanLeft => self.pan_side(Side::Left, false),
             Action::PanRight => self.pan_side(Side::Right, false),
             Action::PanUp => self.pan_side(Side::Top, false),
@@ -587,6 +630,13 @@ impl App {
                 self.channel_off();
                 self.cycle_compare();
             }
+            Action::CompareSide => {
+                if self.sideby.is_some() {
+                    self.sideby_exit();
+                } else {
+                    self.sideby_enter();
+                }
+            }
             Action::SetReference => self.set_reference(),
             Action::ClearReference => self.clear_reference(),
             Action::CompareWith => self.compare_with(),
@@ -643,10 +693,12 @@ impl App {
             Action::Last => self.attempt(el, Pending::Last),
             Action::FileList => self.open_tool(ToolKind::Files),
             Action::Escape => {
-                // 一层层退：先放下画廊里拖到一半的框，再收画廊（它盖在最上面）；再放下拖到一半的框，
+                // 一层层退：先放下画廊里拖到一半的框；并排对比盖在画廊上面，先退出它（回到画廊），
+                // 再收画廊；再放下拖到一半的框，
                 // 再退出取色、回到彩色（看通道），再停幻灯片，再收起面板（操作一览、详细信息），
                 // 然后收起对比、退出编辑视图，再退出全屏，最后才退出程序
                 if self.cancel_gallery_band()
+                    || self.sideby_exit_check()
                     || self.close_gallery()
                     || self.cancel_band()
                     || self.pick_off()

@@ -28,6 +28,7 @@ const KEY_GROUPS: &[(Msg, &[Action])] = &[
             Action::FileList,
             Action::Strip,
             Action::Gallery,
+            Action::CompareSide,
         ],
     ),
     (
@@ -125,6 +126,7 @@ const SHORT: &[(Action, Msg)] = &[
     (Action::FileList, n_("文件列表")),
     (Action::Strip, n_("缩略图条")),
     (Action::Gallery, n_("画廊")),
+    (Action::CompareSide, n_("并排对比")),
     (Action::ZoomIn, n_("放大")),
     (Action::ZoomOut, n_("缩小")),
     (Action::Fit, n_("适应窗口 / 实际大小")),

@@ -370,8 +370,17 @@ pub(super) fn paint_compare(
         Compare::Original => pikna_raster::draw(buf, w, h, before_pyr, place(before_view), quality),
         Compare::Split => {
             let at = split_x.clamp(0, w as i32) as usize;
-            pikna_raster::draw_clipped(buf, w, h, 0..at, before_pyr, place(before_view), quality);
-            pikna_raster::draw_clipped(buf, w, h, at..w, after_pyr, place(view), quality);
+            pikna_raster::draw_clipped(
+                buf,
+                w,
+                h,
+                0..at,
+                0..h,
+                before_pyr,
+                place(before_view),
+                quality,
+            );
+            pikna_raster::draw_clipped(buf, w, h, at..w, 0..h, after_pyr, place(view), quality);
         }
         Compare::Difference => {
             pikna_raster::draw(buf, w, h, after_pyr, place(view), quality);

@@ -35,6 +35,26 @@ fn rows_of<'a>(buf: &'a mut [u32], w: usize, rows: &Range<usize>, theme: &'a The
     )
 }
 
+/// 名字按格子的宽度截断（连衬底一起量）：放不下整串的逐字符砍到以省略号收尾能放下；
+/// 格子窄得连一个字带省略号都放不下就不写，免得糊住半格。
+fn ellipsize_chip(text: &mut crate::ui::text::Text, em: u32, s: &str, max_w: i32) -> String {
+    if overlay::chip_size(text, em, s).0 <= max_w {
+        return s.into();
+    }
+    let mut out = String::new();
+    for ch in s.chars() {
+        let cand = format!("{out}{ch}…");
+        if overlay::chip_size(text, em, &cand).0 > max_w {
+            break;
+        }
+        out.push(ch);
+    }
+    if out.is_empty() {
+        return String::new();
+    }
+    format!("{out}…")
+}
+
 impl App {
     pub(super) fn zoom_percent(&self) -> String {
         format!("{}%", (self.view.zoom * 100.0).round())
@@ -214,9 +234,16 @@ impl App {
         let bars = self.bars();
         // 窗口里留的边（含底部的缩略图条）；缩略图条要画的格子（顺便把要的缩略图报给后台）
         let ins = self.insets();
+        // 并排对比开着：它盖在整个窗口上面——画廊在它底下开着（选区原样留着），
+        // 但看不见也就不画、不替它要缩略图；缩略图条与画面同理
+        let sideby_row = self.sideby_paint();
         // 画廊开着：整个窗口都是它，缩略图条与画面一起不画（也就不替它们去要缩略图）
-        let gallery_row = self.gallery_prepare();
-        let strip_row = if gallery_row.is_some() {
+        let gallery_row = if sideby_row.is_some() {
+            None
+        } else {
+            self.gallery_prepare()
+        };
+        let strip_row = if gallery_row.is_some() || sideby_row.is_some() {
             None
         } else {
             self.strip_prepare()
@@ -255,6 +282,89 @@ impl App {
             return;
         };
         let (w, h) = (w.get() as usize, h.get() as usize);
+        // 并排对比盖住整个窗口（画廊在它底下）：只有刚发生的事（信息条）、命令面板与右键菜单还盖在它上面
+        if let Some(paint) = &sideby_row {
+            buf.fill(self.bg);
+            // 各格的图：视图是窗口坐标，写进格子行列范围内的部分（缝留着底色）
+            for (i, pane) in paint.panes.iter().enumerate() {
+                let cell = &paint.cells[i];
+                if let Some(pic) = &cell.pic {
+                    let frame = &pic.frames[0];
+                    let place = Placement {
+                        ox: cell.view.ox,
+                        oy: cell.view.oy,
+                        zoom: cell.view.zoom,
+                    };
+                    let x0 = (pane.x.round() as usize).min(w);
+                    let x1 = ((pane.x + pane.w).round() as usize).clamp(x0, w);
+                    let y0 = (pane.y.round() as usize).min(h);
+                    let y1 = ((pane.y + pane.h).round() as usize).clamp(y0, h);
+                    pikna_raster::draw_clipped(
+                        &mut buf,
+                        w,
+                        h,
+                        x0..x1,
+                        y0..y1,
+                        &frame.pyr,
+                        place,
+                        self.quality,
+                    );
+                }
+            }
+            {
+                let mut canvas = Canvas::with_theme(&mut buf, w, h, &theme);
+                for (i, pane) in paint.panes.iter().enumerate() {
+                    let cell = &paint.cells[i];
+                    // 还没解出来的格子：正中写一句——没解成写原因，还在解写“正在解码…”
+                    if cell.pic.is_none() {
+                        let msg = cell
+                            .failed
+                            .clone()
+                            .unwrap_or_else(|| super::sideby::loading_text().into());
+                        let (tw, th) = overlay::chip_size(&mut self.text, em, &msg);
+                        let cx = (pane.x + pane.w / 2.0).round() as i32 - tw / 2;
+                        let cy = (pane.y + pane.h / 2.0).round() as i32 - th / 2;
+                        overlay::chip(&mut canvas, &mut self.text, em, cx, cy, &msg);
+                    }
+                    // 每格左下角写名字：图比来比去要知道谁是谁；太长的按格子宽度截断
+                    let max_w = pane.w.round() as i32 - 8;
+                    let name = ellipsize_chip(&mut self.text, em, &cell.name, max_w);
+                    if !name.is_empty() {
+                        let (_, th) = overlay::chip_size(&mut self.text, em, &name);
+                        let nx = pane.x.round() as i32 + 4;
+                        let ny = (pane.y + pane.h).round() as i32 - th - 4;
+                        overlay::chip(&mut canvas, &mut self.text, em, nx, ny, &name);
+                    }
+                }
+                // 活跃格一圈强调色：键盘的输入对着它，得看得见是哪格
+                if let Some(pane) = paint.panes.get(paint.active) {
+                    canvas.stroke_round_rect(
+                        pane.x.round() as i32,
+                        pane.y.round() as i32,
+                        pane.w.round().max(1.0) as usize,
+                        pane.h.round().max(1.0) as usize,
+                        0,
+                        (self.scale.round() as usize).max(1),
+                        theme.accent,
+                    );
+                }
+            }
+            // 刚发生的事（命令为什么灰着、联动切没切……）压在左下角
+            if let (Some((note, tone)), true) = (&bar, self.flash.is_some()) {
+                let mut canvas = Canvas::with_theme(&mut buf, w, h, &theme);
+                overlay::info_bar(&mut canvas, &mut self.text, em, note, *tone);
+            }
+            let mut canvas = Canvas::with_theme(&mut buf, w, h, &theme);
+            if let Some(tool) = self.tool.as_mut() {
+                tool.paint_form(&mut canvas, &mut self.text, em, None);
+            }
+            if let Some(popup) = &self.popup {
+                popup.menu.draw(&mut canvas, &mut self.text, em);
+            }
+            let _ = buf.present();
+            self.sync_ime();
+            return;
+        }
         // 画廊盖住整个窗口：只有刚发生的事（信息条）、命令面板、右键菜单与边框还盖在它上面
         if let Some(paint) = &gallery_row {
             {
