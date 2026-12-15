@@ -1024,23 +1024,35 @@ mod mac {
         if output.status.success() {
             return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
         }
-        let why = String::from_utf8_lossy(&output.stderr);
-        Err(why.lines().next().unwrap_or(tr("系统没有照办")).to_string())
+        // 报错在哪一路不总一致：stderr 空了就翻 stdout，哪一路有字念哪一路的第一句；
+        // 都没有才是那句“系统没有照办”
+        fn first_line(text: &str) -> Option<&str> {
+            text.lines().find(|line| !line.trim().is_empty())
+        }
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let why = first_line(&stderr)
+            .or_else(|| first_line(&stdout))
+            .unwrap_or(tr("系统没有照办"));
+        Err(why.to_string())
     }
 
     /// 把文件放进废纸篓并打印下落的 JXA。`trashItemAtURL:resultingItemURL:error:` 的
-    /// 第二个参数是输出参数：JXA 里传一个空引用，调用后 `.js` 取出来。
+    /// 第二个参数是输出参数：对象型的输出参数在 JXA 里用 `$()`（nil 引用），`Ref()` 只是
+    /// 标量（整数、布尔）的；调用后直读这个引用本身（不是 `[0]`）。错误也是 `$()`，
+    /// 非 nil 才是失败——返回的 BOOL 桥接得不总可靠，所以以错误为准。
     fn trash_script(path: &Path) -> String {
         format!(
             concat!(
                 "ObjC.import('Foundation');",
                 "var fm = $.NSFileManager.defaultManager;",
                 "var url = $.NSURL.fileURLWithPath(\"{quoted}\");",
-                "var out = Ref();",
-                "var err = Ref();",
-                "var ok = fm.trashItemAtURLResultingItemURLError(url, out, err);",
-                "if (!ok) {{ throw new Error((err[0] && err[0].localizedDescription.js) || 'trash failed'); }}",
-                "out[0].path.js;"
+                "var out = $();",
+                "var err = $();",
+                "var r = fm.trashItemAtURLResultingItemURLError(url, out, err);",
+                "if (!err.isNil()) {{ var m = 'trash failed'; try {{ m = err.localizedDescription.js; }} catch (e) {{}} throw new Error(m); }}",
+                "if (!r) {{ throw new Error('trash failed'); }}",
+                "out.path.js;"
             ),
             quoted = quoted(path)
         )
@@ -1054,9 +1066,10 @@ mod mac {
                 "var fm = $.NSFileManager.defaultManager;",
                 "var from = $.NSURL.fileURLWithPath(\"{from}\");",
                 "var to = $.NSURL.fileURLWithPath(\"{to}\");",
-                "var err = Ref();",
-                "var ok = fm.moveItemAtURLToURLError(from, to, err);",
-                "if (!ok) {{ throw new Error((err[0] && err[0].localizedDescription.js) || 'move failed'); }}",
+                "var err = $();",
+                "var r = fm.moveItemAtURLToURLError(from, to, err);",
+                "if (!err.isNil()) {{ var m = 'move failed'; try {{ m = err.localizedDescription.js; }} catch (e) {{}} throw new Error(m); }}",
+                "if (!r) {{ throw new Error('move failed'); }}",
                 "'ok';"
             ),
             from = quoted(trashed),
@@ -1083,11 +1096,12 @@ mod mac {
                     "ObjC.import('Foundation');",
                     "var fm = $.NSFileManager.defaultManager;",
                     "var url = $.NSURL.fileURLWithPath(\"/Users/me/a \\\"b\\\" \\\\c.png\");",
-                    "var out = Ref();",
-                    "var err = Ref();",
-                    "var ok = fm.trashItemAtURLResultingItemURLError(url, out, err);",
-                    "if (!ok) { throw new Error((err[0] && err[0].localizedDescription.js) || 'trash failed'); }",
-                    "out[0].path.js;"
+                    "var out = $();",
+                    "var err = $();",
+                    "var r = fm.trashItemAtURLResultingItemURLError(url, out, err);",
+                    "if (!err.isNil()) { var m = 'trash failed'; try { m = err.localizedDescription.js; } catch (e) {} throw new Error(m); }",
+                    "if (!r) { throw new Error('trash failed'); }",
+                    "out.path.js;"
                 )
             );
         }
