@@ -466,7 +466,12 @@ impl App {
             // 磁盘上有它的文件（或压缩包）；粘贴来的图没有
             has_file: self.file_target().is_some_and(|s| s.container().is_some()),
             loose_file: matches!(self.file_target(), Some(Source::File(_))),
-            can_undo: self.history.can_undo() && !self.editing(),
+            // 画廊开着时 Ctrl+Z 对的是删除（编辑历史管不着文件）；看图界面先编辑后删除
+            can_undo: if self.gallery.is_some() {
+                !self.undo_deletions.is_empty()
+            } else {
+                self.history.can_undo() || !self.undo_deletions.is_empty()
+            } && !self.editing(),
             can_redo: self.history.can_redo() && !self.editing(),
             unsaved: self.has_unsaved(),
             tool_open: self.tool.is_some(),

@@ -242,10 +242,9 @@ impl App {
             ..self.settings.state.export.clone()
         };
         let choice = remembered_save_choice(pic.clone(), self.frame, format, &prefs);
-        // 没有保存对话框，用户没点过“替换”：旧文件放不进回收站（又没人答应永久删除）就不覆盖
-        let owner = self.owner_handle();
+        // 没有保存对话框，用户没点过“替换”：旧文件放不进回收站就不覆盖，免得旧内容丢了没有后路
         self.start_save(path, choice.format, pic, choice.opts, move |old| {
-            trash::before_overwrite_safely(old, owner)
+            trash::before_overwrite_safely(old)
         });
     }
 

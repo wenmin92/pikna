@@ -12,7 +12,7 @@ use crate::cache::Slot;
 use crate::guard;
 use crate::i18n::{n_, tr, tr_fmt, trn, Msg};
 use crate::jobs::Finished;
-use crate::platform::{self, properties, trash};
+use crate::platform::{properties, trash};
 use crate::rename::{self, batch};
 use crate::source::{self, Source};
 use crate::ui::overlay::Tone;
@@ -96,6 +96,61 @@ fn delete_report(deleted: usize, skipped: usize, failed: usize) -> String {
     msg
 }
 
+/// 撤销删除怎么报：还原几个、撞车几个、回收站里找不到几个、别的原因失败几个，
+/// 缺哪段不说哪段；一个也没还原时说得明白。
+fn restore_report(outcome: &trash::Restored) -> String {
+    let mut msg = String::new();
+    let restored = outcome.restored.len();
+    if restored > 0 {
+        msg.push_str(&trn!(restored, "已还原 {n} 个", n = restored));
+    }
+    let collided = outcome.collided.len();
+    if collided > 0 {
+        msg.push_str(&if msg.is_empty() {
+            trn!(
+                collided,
+                "{n} 个原位置被占，留在{trash}里",
+                n = collided,
+                trash = TRASH_NAME
+            )
+        } else {
+            trn!(
+                collided,
+                "，{n} 个原位置被占，留在{trash}里",
+                n = collided,
+                trash = TRASH_NAME
+            )
+        });
+    }
+    let missing = outcome.missing.len();
+    if missing > 0 {
+        msg.push_str(&if msg.is_empty() {
+            trn!(
+                missing,
+                "{n} 个在{trash}里已找不到",
+                n = missing,
+                trash = TRASH_NAME
+            )
+        } else {
+            trn!(
+                missing,
+                "，{n} 个在{trash}里已找不到",
+                n = missing,
+                trash = TRASH_NAME
+            )
+        });
+    }
+    let failed = outcome.failed.len();
+    if failed > 0 {
+        msg.push_str(&if msg.is_empty() {
+            trn!(failed, "{n} 个没能还原", n = failed)
+        } else {
+            trn!(failed, "，{n} 个没能还原", n = failed)
+        });
+    }
+    msg
+}
+
 impl App {
     /// 删除“这一张”（见 [`App::file_target`]）：放进回收站，从列表里去掉。平时删的是当前文件，
     /// 接着显示相邻的一张（删的是最后一张就退到前一张，没有图了就回到欢迎页）；画廊开着时删的是选中的那一格，
@@ -134,21 +189,23 @@ impl App {
     /// 删一个文件（单文件选区、看图界面）：按原来的样子报，名字写进提示里。
     fn delete_one(&mut self, at: usize, path: PathBuf) {
         let name = source::file_name(&path);
-        let owner = self.window.as_deref().map_or(0, platform::native_handle);
-        match trash::delete(&path, owner) {
-            Ok(()) => {
-                self.forget_deleted(at, &Source::File(path));
-                self.flash(
-                    tr_fmt!(
-                        "已删除 {name}（在{trash}里找得回来）",
-                        name = name,
-                        trash = TRASH_NAME
-                    ),
-                    Tone::Normal,
-                    Some(DONE_FLASH),
-                );
-            }
-            Err(trash::Failure::Unavailable) => self.flash(
+        let mut batch = trash::delete_files(std::slice::from_ref(&path));
+        if let Some((original, trashed)) = batch.trashed.pop() {
+            self.undo_deletions.push(vec![(original, trashed)]);
+            self.forget_deleted(at, &Source::File(path));
+            self.flash(
+                tr_fmt!(
+                    "已删除 {name}（在{trash}里找得回来）",
+                    name = name,
+                    trash = TRASH_NAME
+                ),
+                Tone::Normal,
+                Some(DONE_FLASH),
+            );
+            return;
+        }
+        match batch.failed.pop() {
+            Some((_, trash::Failure::Unavailable)) => self.flash(
                 tr_fmt!(
                     "这里放不进{trash}，没有删除 {name}（可以在文件管理器里删）",
                     trash = TRASH_NAME,
@@ -157,39 +214,35 @@ impl App {
                 Tone::Error,
                 Some(FAILED_FLASH),
             ),
-            Err(trash::Failure::Declined) => self.flash(
-                tr_fmt!("已取消删除 {name}", name = name),
-                Tone::Normal,
-                Some(DONE_FLASH),
-            ),
-            Err(trash::Failure::Failed(why)) => self.flash(
+            Some((_, trash::Failure::Failed(why))) => self.flash(
                 tr_fmt!("无法删除 {name}：{why}", name = name, why = why),
                 Tone::Error,
                 Some(FAILED_FLASH),
             ),
+            None => {}
         }
     }
 
-    /// 删一批文件（画廊的多格选区）：一个一个送进回收站，删成的凭路径从列表里忘掉
-    /// （每删一个列表都在变，下标要现找）；跳过与删不掉的个数写进最后一句总结里。
-    /// Windows 上回收不了时系统问“要不要永久删除”，选“不”就当它删不掉。
+    /// 删一批文件（画廊的多格选区）：一批送进回收站，进得去的整批记进撤销账
+    /// （撤销时一批一起回来）；删成的凭路径从列表里忘掉（下标要现找）；
+    /// 跳过与删不掉的个数写进最后一句总结里。回收不了的位置删除直接失败，
+    /// 文件原封不动——永久删除不是这个操作该干的事。
     fn delete_many(&mut self, files: Vec<(usize, PathBuf)>, skipped: usize) {
-        let owner = self.window.as_deref().map_or(0, platform::native_handle);
-        let (mut deleted, mut failed) = (0, 0);
-        for (_, path) in files {
-            match trash::delete(&path, owner) {
-                Ok(()) => {
-                    deleted += 1;
-                    let now = self
-                        .list
-                        .sources()
-                        .iter()
-                        .position(|src| matches!(src, Source::File(p) if *p == path));
-                    if let Some(at) = now {
-                        self.forget_deleted(at, &Source::File(path.clone()));
-                    }
-                }
-                Err(_) => failed += 1,
+        let paths: Vec<PathBuf> = files.iter().map(|(_, p)| p.clone()).collect();
+        let batch = trash::delete_files(&paths);
+        let deleted = batch.trashed.len();
+        let failed = batch.failed.len();
+        if !batch.trashed.is_empty() {
+            self.undo_deletions.push(batch.trashed.clone());
+        }
+        for (original, _) in &batch.trashed {
+            let now = self
+                .list
+                .sources()
+                .iter()
+                .position(|src| matches!(src, Source::File(p) if p == original));
+            if let Some(at) = now {
+                self.forget_deleted(at, &Source::File(original.clone()));
             }
         }
         let tone = if deleted == 0 || failed > 0 {
@@ -203,6 +256,30 @@ impl App {
             DONE_FLASH
         };
         self.flash(delete_report(deleted, skipped, failed), tone, Some(flash));
+    }
+
+    /// 撤销最近一批删除：照记住的下落从回收站挪回原位。原位置的上级目录没了就重建；
+    /// 被占的、回收站里找不到的跳过，个数照实报。回来之后重新列一遍文件夹，
+    /// 回到当前文件夹里的文件自然重现。
+    pub(super) fn undo_delete(&mut self) {
+        let Some(pairs) = self.undo_deletions.pop() else {
+            return;
+        };
+        let outcome = trash::restore(&pairs);
+        if !outcome.restored.is_empty() {
+            self.refresh_list();
+        }
+        let tone = if outcome.restored.is_empty() {
+            Tone::Error
+        } else {
+            Tone::Normal
+        };
+        let flash = if tone == Tone::Error {
+            FAILED_FLASH
+        } else {
+            DONE_FLASH
+        };
+        self.flash(restore_report(&outcome), tone, Some(flash));
     }
 
     /// 列表里第 `at` 项（`gone`）的文件已经进了回收站：缓存、缩略图、列表里都忘掉它。
@@ -513,5 +590,61 @@ mod tests {
         let msg = delete_report(0, 2, 0);
         assert!(msg.contains('2'), "{msg}");
         assert!(!msg.contains("回收站") && !msg.contains("废纸篓"), "{msg}");
+    }
+
+    /// 造一份还原结果。
+    fn restored(
+        restored: usize,
+        collided: usize,
+        missing: usize,
+        failed: usize,
+    ) -> trash::Restored {
+        let paths = |n: usize, tag: &str| {
+            (0..n)
+                .map(|i| std::path::PathBuf::from(format!("{tag}{i}.png")))
+                .collect()
+        };
+        trash::Restored {
+            restored: paths(restored, "r"),
+            collided: paths(collided, "c"),
+            missing: paths(missing, "m"),
+            failed: paths(failed, "f")
+                .into_iter()
+                .map(|p| (p, String::new()))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn restore_report_composes_parts() {
+        // 全还原：只有一句
+        let msg = restore_report(&restored(3, 0, 0, 0));
+        assert!(msg.contains('3'), "{msg}");
+        assert!(msg.contains("还原"), "{msg}");
+        assert!(!msg.contains("撞车") && !msg.contains("找不到"), "{msg}");
+        // 撞车、找不到、失败都报个数
+        let msg = restore_report(&restored(2, 1, 1, 1));
+        for want in ['2', '1'] {
+            assert!(msg.contains(want), "{msg}");
+        }
+        // 一个也没还原：也说得明白
+        let msg = restore_report(&restored(0, 2, 0, 0));
+        assert!(msg.contains('2'), "{msg}");
+        assert!(msg.contains("被占"), "{msg}");
+    }
+
+    #[test]
+    fn in_english_the_restore_report_inflects_with_the_count() {
+        use crate::i18n::{with_lang, Lang};
+        with_lang(Lang::En, || {
+            let msg = restore_report(&restored(1, 1, 0, 0));
+            assert!(msg.contains("Restored 1 file"), "{msg}");
+            assert!(msg.contains("1 file already sitting"), "{msg}");
+            let msg = restore_report(&restored(3, 0, 2, 1));
+            assert!(msg.contains("Restored 3 files"), "{msg}");
+            assert!(msg.contains("2 files could no longer"), "{msg}");
+            assert!(msg.contains("1 file could not be restored"), "{msg}");
+            assert!(!crate::i18n::tests::has_cjk(&msg), "{msg}");
+        });
     }
 }

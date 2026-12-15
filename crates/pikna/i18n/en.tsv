@@ -653,7 +653,6 @@ run 是外部工具必不可少的一项；不要这个工具了，用 unset too
 回收站	Recycle Bin	“{trash}”
 已删除 {name}（在{trash}里找得回来）	Deleted {name} (you can get it back from the {trash})
 这里放不进{trash}，没有删除 {name}（可以在文件管理器里删）	Cannot move it to the {trash}, so {name} was not deleted (you can delete it in the file manager)
-已取消删除 {name}	Deleting {name} was canceled
 无法删除 {name}：{why}	Cannot delete {name}: {why}
 已重命名为 {name}	Renamed to {name}
 已重命名 {count} 个文件（批量重命名面板里可以撤销）	Renamed {count} file (you can undo it in the batch rename panel)|Renamed {count} files (you can undo it in the batch rename panel)
@@ -1534,10 +1533,8 @@ KDE 的文件管理器不认这里能放的“剪切”，请用复制文件、�
 找不到这个文件	File not found
 没有权限	No permission
 文件正被其他程序使用	The file is in use by another program
-系统错误 0x{other}	System error 0x{other}
 没有文件名	No file name
 无法启动 osascript：{e}	Can’t start osascript: {e}
-Finder 没有照办	Finder didn’t do it
 {program} 迟迟没有结束	{program} is taking too long to finish
 等 {program} 时出错：{e}	Error while waiting for {program}: {e}
 {program} 没有成功（{status}）：{reason}	{program} failed ({status}): {reason}
@@ -2623,3 +2620,17 @@ pikna 遇到了内部错误，需要退出。\n\n{why}{hint}	pikna hit an intern
 已删除 {n} 个（在{trash}里找得回来）	Deleted {n} file (you can get it back from the {trash})|Deleted {n} files (you can get them back from the {trash})
 ，{n} 个删不掉	, {n} could not be deleted
 {n} 个路径	{n} path|{n} paths
+已还原 {n} 个	Restored {n} file|Restored {n} files
+{n} 个原位置被占，留在{trash}里	{n} file already sitting at its original location stayed in the {trash}|{n} files already sitting at their original locations stayed in the {trash}
+，{n} 个原位置被占，留在{trash}里	, {n} file already sitting at its original location stayed in the {trash}|, {n} files already sitting at their original locations stayed in the {trash}
+{n} 个在{trash}里已找不到	{n} file could no longer be found in the {trash}|{n} files could no longer be found in the {trash}
+，{n} 个在{trash}里已找不到	, {n} file could no longer be found in the {trash}|, {n} files could no longer be found in the {trash}
+{n} 个没能还原	{n} file could not be restored|{n} files could not be restored
+，{n} 个没能还原	, {n} file could not be restored|, {n} files could not be restored
+打不开{BIN}：{e}	Can’t open the {BIN}: {e}
+读不出回收站里的位置	Can’t tell where it went in the Recycle Bin
+没有上级目录	No parent directory
+操作被系统取消	The system canceled the operation
+系统说挪好了，但文件不在	The system reported success, but the file is not there
+读不出废纸篓里的位置	Can’t tell where it went in the Trash
+系统没有照办	The system didn’t do it

@@ -222,15 +222,28 @@ impl App {
         self.finish_present();
     }
 
+    /// 撤销分两步看：画廊开着时对的是文件——撤销最近一批删除；看图界面先撤销图像的编辑，
+    /// 没有可撤的编辑了，才轮到撤销删除（删除的是文件，不是图）。
+    /// 一个也没有时和原来一样什么都不做。
     pub(super) fn undo(&mut self) {
         if self.editing() {
             self.flash_busy();
             return;
         }
-        let Some(cur) = self.pic.clone() else { return };
-        if let Some(prev) = self.history.undo(cur) {
-            self.commit_picture(prev);
-            self.flash(tr("已撤销").into(), Tone::Normal, Some(DONE_FLASH));
+        if self.gallery.is_some() {
+            self.undo_delete();
+            return;
+        }
+        let mut undone = false;
+        if let Some(cur) = self.pic.clone() {
+            if let Some(prev) = self.history.undo(cur) {
+                self.commit_picture(prev);
+                self.flash(tr("已撤销").into(), Tone::Normal, Some(DONE_FLASH));
+                undone = true;
+            }
+        }
+        if !undone {
+            self.undo_delete();
         }
     }
 

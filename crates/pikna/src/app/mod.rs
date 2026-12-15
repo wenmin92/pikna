@@ -234,6 +234,9 @@ pub struct App {
     jobs: Jobs,
     /// 当前图的撤销/重做历史与保存状态。
     history: History,
+    /// 撤销删除的账：每一批是一次删除操作进了回收站的（原始路径，回收站位置）配对，
+    /// 最新的在末尾。session 内有效，不持久化——回收站本身就是跨会话的后悔药。
+    undo_deletions: Vec<Vec<(std::path::PathBuf, std::path::PathBuf)>>,
     /// 后台正在做的那一步编辑的开始时刻。
     edit_busy: Option<Instant>,
     /// 最近一次发出的编辑编号；只有编号对得上的结果才会被采用。
@@ -556,6 +559,7 @@ impl App {
             loader,
             jobs,
             history: History::default(),
+            undo_deletions: Vec::new(),
             edit_busy: None,
             edit_ticket: 0,
             tool: None,

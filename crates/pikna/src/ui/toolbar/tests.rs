@@ -1311,7 +1311,6 @@ fn while_the_gallery_is_open_only_what_does_not_touch_the_picture_still_works() 
         Action::SaveOver,
         Action::Copy,
         Action::Crop,
-        Action::Undo,
         Action::Next,
         Action::Prev,
         Action::Strip,
@@ -1337,6 +1336,8 @@ fn while_the_gallery_is_open_only_what_does_not_touch_the_picture_still_works() 
         Action::CopyFile,
         Action::CutFile,
         Action::Rename,
+        // 画廊里的撤销对的是删除（文件），不是图像的编辑
+        Action::Undo,
     ] {
         assert!(open.enabled(action), "{action:?}：画廊开着时该能用");
     }
@@ -1411,6 +1412,12 @@ fn in_the_gallery_the_file_commands_follow_the_selected_file_not_the_picture() {
             "{action:?}：压缩包里的一格没有单独的文件"
         );
     }
+    // 撤销删除与在看什么无关：压缩包里的一格不挡它，有删除可撤就能用
+    let archive_with_undo = Look {
+        can_undo: true,
+        ..in_archive
+    };
+    assert!(archive_with_undo.enabled(Action::Undo));
     // 有面板开着（比如设置）时，删除让位：免得顺手一按删了面板正对着的东西
     let busy = Look {
         tool_open: true,

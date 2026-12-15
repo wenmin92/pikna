@@ -394,6 +394,7 @@ impl Action {
                 | Action::BatchRename
                 | Action::Convert
                 | Action::SelectAll
+                | Action::Undo
                 | Action::SortName
                 | Action::SortDate
                 | Action::SortSize
