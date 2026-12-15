@@ -3,3 +3,4 @@
 /vendor/*/Cargo.lock
 __pycache__/
 /stage
+/.superpowers/
