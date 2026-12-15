@@ -17,7 +17,14 @@ kernel32 = ctypes.windll.kernel32
 gdi32 = ctypes.windll.gdi32
 dwmapi = ctypes.windll.dwmapi
 
-user32.SetProcessDPIAware()
+# 逐显示器 DPI 感知（Per Monitor V2）：老式 SetProcessDPIAware 只是“系统感知”，
+# 窗口落到缩放比例与主屏不同的显示器上时，API 报的坐标仍按主屏缩放虚拟化，
+# 而截图是真实物理像素——两套坐标差着一个倍数，探针会扫错地方（实测踩过）。
+# 老 API 失败（已经在别处声明过感知）也不碍事，能声明到哪个算哪个。
+try:
+    user32.SetProcessDpiAwarenessContext(ctypes.c_size_t(-4))  # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+except OSError:
+    user32.SetProcessDPIAware()
 
 WNDENUMPROC = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
 user32.EnumWindows.argtypes = [WNDENUMPROC, wt.LPARAM]
