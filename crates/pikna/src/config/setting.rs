@@ -28,10 +28,11 @@ use super::{
     DEFAULT_PASTE_PATH, DEFAULT_PRELOAD, DEFAULT_PRELOAD_MAX_MB, DEFAULT_RECENT_FILES,
     DEFAULT_RENAME_DIGITS, DEFAULT_RENAME_START, DEFAULT_SLIDESHOW_FULLSCREEN,
     DEFAULT_SLIDESHOW_INTERVAL, DEFAULT_SLIDESHOW_LOOP, DEFAULT_STRIP, DEFAULT_STRIP_SIZE,
-    DEFAULT_THUMB_CACHE_MB, DEFAULT_TOOLBAR, DEFAULT_TOOLBAR_DELAY_MS, DEFAULT_UNDO_MB,
-    DEFAULT_UNDO_STEPS, DEFAULT_WRAP, DEFAULT_ZOOM_STEP, DIFF_GAIN, FLASH_TIME, FONT_SIZE,
-    GALLERY_SIZE, HIDE_DELAY_MS, MAX_TOOLS, PAN_STEP, PIN_OPACITY, PRELOAD_MAX_MB, RENAME_DIGITS,
-    RENAME_START, SLIDESHOW_SECS, STRIP_SIZE, THUMB_CACHE_MB, UNDO_MB, UNDO_STEPS, ZOOM_STEP,
+    DEFAULT_THUMBS_DISK_MB, DEFAULT_THUMB_CACHE_MB, DEFAULT_TOOLBAR, DEFAULT_TOOLBAR_DELAY_MS,
+    DEFAULT_UNDO_MB, DEFAULT_UNDO_STEPS, DEFAULT_WRAP, DEFAULT_ZOOM_STEP, DIFF_GAIN, FLASH_TIME,
+    FONT_SIZE, GALLERY_SIZE, HIDE_DELAY_MS, MAX_TOOLS, PAN_STEP, PIN_OPACITY, PRELOAD_MAX_MB,
+    RENAME_DIGITS, RENAME_START, SLIDESHOW_SECS, STRIP_SIZE, THUMBS_DISK_MB, THUMB_CACHE_MB,
+    UNDO_MB, UNDO_STEPS, ZOOM_STEP,
 };
 use crate::i18n::{n_, tr, tr_fmt, Msg, Pref};
 use crate::keymap::{self, Keymap};
@@ -110,6 +111,7 @@ pub enum Setting {
     PreloadMax,
     CacheSize,
     ThumbCache,
+    ThumbDiskCache,
     PastePath,
     RenamePattern,
     RenameStart,
@@ -132,7 +134,7 @@ pub enum Setting {
 }
 
 impl Setting {
-    pub const ALL: [Setting; 48] = [
+    pub const ALL: [Setting; 49] = [
         Setting::Language,
         Setting::Theme,
         Setting::SingleInstance,
@@ -162,6 +164,7 @@ impl Setting {
         Setting::PreloadMax,
         Setting::CacheSize,
         Setting::ThumbCache,
+        Setting::ThumbDiskCache,
         Setting::PastePath,
         Setting::RenamePattern,
         Setting::RenameStart,
@@ -215,6 +218,7 @@ impl Setting {
             Setting::PreloadMax => "browse.preload_max",
             Setting::CacheSize => "cache.size",
             Setting::ThumbCache => "cache.thumbs",
+            Setting::ThumbDiskCache => "cache.thumbs_disk",
             Setting::PastePath => "files.paste_path",
             Setting::RenamePattern => "files.rename_pattern",
             Setting::RenameStart => "files.rename_start",
@@ -270,7 +274,8 @@ impl Setting {
             | Setting::Preload
             | Setting::PreloadMax
             | Setting::CacheSize
-            | Setting::ThumbCache => n_("浏览与缓存"),
+            | Setting::ThumbCache
+            | Setting::ThumbDiskCache => n_("浏览与缓存"),
             Setting::PastePath
             | Setting::RenamePattern
             | Setting::RenameStart
@@ -320,6 +325,7 @@ impl Setting {
             Setting::PreloadMax => tr("不预读的文件大小（MB）"),
             Setting::CacheSize => tr("解码缓存上限（MB）"),
             Setting::ThumbCache => tr("缩略图缓存上限（MB）"),
+            Setting::ThumbDiskCache => tr("缩略图落盘缓存上限（MB）"),
             Setting::PastePath => tr("粘贴时认文字里的路径"),
             Setting::RenamePattern => tr("批量重命名的模板"),
             Setting::RenameStart => tr("批量重命名的起始序号"),
@@ -403,6 +409,9 @@ impl Setting {
             Setting::CacheSize => tr("已解码图像占内存的上限，超过了丢最久没看的（64～16384）"),
             Setting::ThumbCache => {
                 tr("缩略图占内存的上限，超过了丢最久没看的；只存在内存里，关掉程序就没了（16～2048）")
+            }
+            Setting::ThumbDiskCache => {
+                tr("缩略图落盘的上限，超过了删最久没用的；关上程序也还在，重开不用再解码（0～4096，0 是不落盘）")
             }
             Setting::PastePath => {
                 tr("Ctrl+V 时，文字是已有文件的路径也打开它（含引号与 file:// 地址；true 或 false）")
@@ -494,6 +503,7 @@ impl Setting {
             | Setting::PreloadMax
             | Setting::CacheSize
             | Setting::ThumbCache
+            | Setting::ThumbDiskCache
             | Setting::RenameStart
             | Setting::RenameDigits
             | Setting::UndoSteps
@@ -565,6 +575,7 @@ impl Setting {
             Setting::PreloadMax => Some(PRELOAD_MAX_MB),
             Setting::CacheSize => Some(CACHE_MB),
             Setting::ThumbCache => Some(THUMB_CACHE_MB),
+            Setting::ThumbDiskCache => Some(THUMBS_DISK_MB),
             Setting::RenameStart => Some(RENAME_START),
             Setting::RenameDigits => Some(RENAME_DIGITS),
             Setting::UndoSteps => Some(UNDO_STEPS),
@@ -651,6 +662,7 @@ impl Setting {
             Setting::PreloadMax => whole(cfg.preload_max, DEFAULT_PRELOAD_MAX_MB),
             Setting::CacheSize => whole(cfg.cache_mb, DEFAULT_CACHE_MB),
             Setting::ThumbCache => whole(cfg.thumb_cache_mb, DEFAULT_THUMB_CACHE_MB),
+            Setting::ThumbDiskCache => whole(cfg.thumbs_disk_mb, DEFAULT_THUMBS_DISK_MB),
             Setting::PastePath => Value::Bool(cfg.paste_path.unwrap_or(DEFAULT_PASTE_PATH)),
             Setting::RenamePattern => Value::Str(
                 cfg.rename_pattern
@@ -863,6 +875,7 @@ impl Setting {
                 | Setting::PreloadMax
                 | Setting::CacheSize
                 | Setting::ThumbCache
+                | Setting::ThumbDiskCache
                 | Setting::PastePath
                 | Setting::RenameStart
                 | Setting::RenameDigits

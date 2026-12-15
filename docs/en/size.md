@@ -116,7 +116,7 @@ On every push, CI builds a release on three platforms and measures it; going ove
 | --- | --- |
 | Windows | 12 MiB |
 | Linux | 14 MiB |
-| macOS | 9 MiB |
+| macOS | 9.5 MiB |
 | `pikna.com` | 400 KB |
 
 It is a tripwire, not a target: its job is to make every increase a conscious decision. When a feature needs more room, the budget is raised in the same commit, and the commit message says what the measured cost was and what it buys. The times it has been raised (each pair of numbers is the Windows and the Linux budget, in that order):
@@ -126,6 +126,7 @@ It is a tripwire, not a target: its job is to make every increase a conscious de
 - → 11, 13 MiB: OpenEXR (on Windows 9.44 → 9.90 MiB, 0.46 MiB more; the old budget had only 0.10 MiB left).
 - macOS was set separately, to 9 MiB: when CI first measured it, it was 7.68 MiB, which left about 1.3 MiB of room, like the other two platforms.
 - → 12, 14 MiB: the settings panel, edit view, text recognition, one-click default app and pinned images together (on Windows 10.52 → 10.77 MiB, 0.25 MiB more, leaving only 0.23 MiB; on Linux x86_64 measured locally 12.79 → 13.03 MiB, 28 KB over the old budget). The coming character-by-character text selection and the rest of the pin feature will need room too; the gate was already red or nearly red, and would only have been in the way.
+- macOS 9 → 9.5 MiB: the on-disk thumbnail cache (#28, slice 2; measured cost on Windows 23,552 bytes; after the thumbnail badges macOS had only 23 KiB of headroom left, so the same code would have turned its gate red). Raised following the #30 policy: leave room for platform noise instead of shaving bytes off features.
 
 ## Why the platforms differ in size
 
@@ -149,4 +150,4 @@ The release profile is in the root [`Cargo.toml`](../../Cargo.toml): `opt-level 
 
 When you add a new format to Pikna, add a row to `tools/size-matrix.ps1` and write the measured cost into the tables above and into the commit message; see [Contributing](../../CONTRIBUTING.md#adding-an-image-format).
 
-<!-- translated-from: 2b3601c50464 -->
+<!-- translated-from: f14643740e29 -->

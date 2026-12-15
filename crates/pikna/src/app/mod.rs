@@ -494,11 +494,17 @@ impl App {
         let jobs = Jobs::new(move || {
             let _ = jobs_proxy.send_event(UserEvent::JobDone);
         });
+        // 落盘缓存的位置按环境解析（PIKNA_CACHE_DIR、独立环境、便携、平台默认）；
+        // 找不到合适的位置就是 None——不落盘不是错误，内存层照旧
+        let thumbs_disk = crate::thumbs::disk::locate().map(|dir| {
+            crate::thumbs::disk::Disk::new(dir.join("thumbs"), settings.config.thumbs_disk_bytes())
+        });
         let thumbs = Hub::new(
             move || {
                 let _ = thumbs_proxy.send_event(UserEvent::Thumbs);
             },
             (DEFAULT_THUMB_CACHE_MB as usize) << 20,
+            thumbs_disk,
         );
         let path = path.map(|p| std::path::absolute(&p).unwrap_or(p));
         // 单个图像文件：先发出解码请求，再去列目录、建窗口，解码与窗口创建并行进行

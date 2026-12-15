@@ -350,6 +350,10 @@ impl Config {
                     self.thumb_cache_mb =
                         problems.whole(e, tr("缩略图缓存上限（MB）"), &THUMB_CACHE_MB);
                 }
+                "thumbs_disk" => {
+                    self.thumbs_disk_mb =
+                        problems.whole(e, tr("缩略图落盘缓存上限（MB）"), &THUMBS_DISK_MB);
+                }
                 other => problems.add(
                     e.line,
                     tr_fmt!("[cache] 里不认识的设置“{other}”", other = other),

@@ -45,6 +45,10 @@ impl TempDir {
         Self(dir)
     }
 
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+
     fn write(&self, name: &str, data: &[u8]) -> PathBuf {
         let path = self.0.join(name);
         fs::write(&path, data).unwrap();
@@ -576,6 +580,7 @@ fn engine(workers: usize) -> (Thumbs, Arc<AtomicUsize>) {
         },
         fake,
         workers,
+        None,
     );
     (thumbs, wakes)
 }
@@ -728,4 +733,123 @@ fn dropping_the_engine_lets_the_workers_go() {
 fn the_default_worker_count_is_small_but_never_zero() {
     let n = workers();
     assert!((2..=4).contains(&n), "{n}");
+}
+
+// ---------- 落盘缓存的管线集成 ----------
+
+/// 带角标的 fake：记录调用，交回固定尺寸与 GIF 角标。
+fn fake_badged(src: &Source, _side: usize) -> Result<Made, String> {
+    CALLS.lock().unwrap().push((src.label(), 0));
+    Ok((
+        solid(8, 3, 0xFF112233),
+        FAKE_ORIGINAL,
+        Some(Badge::Animated {
+            frames: 5,
+            format: "GIF",
+        }),
+    ))
+}
+
+/// 第二轮的 maker：盘要真的顶用，它一次都不该被调用；调用了就记下，断言会抓出来。
+fn unexpected(src: &Source, _side: usize) -> Result<Made, String> {
+    CALLS
+        .lock()
+        .unwrap()
+        .push((format!("unexpected:{}", src.label()), 0));
+    Err("不该解码：盘上该全命中".to_string())
+}
+
+fn with_disk(make: Make, disk_dir: &std::path::Path) -> Thumbs {
+    Thumbs::with_maker(
+        || {},
+        make,
+        2,
+        Some(disk::Disk::new(disk_dir.to_path_buf(), 1 << 20)),
+    )
+}
+
+fn entry_count(disk_dir: &std::path::Path) -> usize {
+    fs::read_dir(disk_dir)
+        .map(|rd| {
+            rd.flatten()
+                .filter(|e| e.file_name().to_str().is_some_and(|n| n.ends_with(".pkth")))
+                .count()
+        })
+        .unwrap_or(0)
+}
+
+#[test]
+fn the_second_run_is_served_by_the_disk_without_decoding() {
+    let dir = TempDir::new("disk-pipeline");
+    let pics = dir.path().join("pics");
+    fs::create_dir_all(&pics).unwrap();
+    let path = pics.join("disk-hit.png");
+    fs::write(&path, b"whatever").unwrap();
+    let src = Source::file(&path);
+    let disk_dir = dir.path().join("cache").join("thumbs");
+
+    // 第一轮（相当于第一次开程序）：maker 被调用，成果落盘
+    let first = with_disk(fake_badged, &disk_dir);
+    first.want(std::slice::from_ref(&src), 96);
+    let got = collect(&first, 1);
+    assert_eq!(got.len(), 1);
+    assert!(matches!(got[0].slot, Slot::Ready(_)));
+    assert_eq!(entry_count(&disk_dir), 1, "做好的要落到盘上");
+    drop(first);
+
+    // 第二轮（相当于关掉再开）：同一个盘目录，maker 一次都不该被调用
+    let before = CALLS.lock().unwrap().len();
+    let second = with_disk(unexpected, &disk_dir);
+    second.want(std::slice::from_ref(&src), 96);
+    let got = collect(&second, 1);
+    assert_eq!(got.len(), 1);
+    assert!(
+        matches!(got[0].slot, Slot::Ready(_)),
+        "盘上取回的要是做好的"
+    );
+    assert_eq!(got[0].from, FAKE_ORIGINAL, "原图尺寸从盘上复活");
+    assert_eq!(
+        got[0].badge,
+        Some(Badge::Animated {
+            frames: 5,
+            format: "GIF"
+        }),
+        "角标从盘上复活，不用重解码"
+    );
+    assert_eq!(
+        CALLS.lock().unwrap().len(),
+        before,
+        "第二轮一次解码都不该有"
+    );
+}
+
+#[test]
+fn failures_stay_in_memory_and_are_never_persisted() {
+    let dir = TempDir::new("disk-failures");
+    let pics = dir.path().join("pics");
+    fs::create_dir_all(&pics).unwrap();
+    // fake 对名字里带 bad 的失败；文件要真的存在，指纹才拿得到
+    let path = pics.join("disk-bad.png");
+    fs::write(&path, b"whatever").unwrap();
+    let src = Source::file(&path);
+    let disk_dir = dir.path().join("cache").join("thumbs");
+
+    let first = with_disk(fake, &disk_dir);
+    first.want(std::slice::from_ref(&src), 96);
+    let got = collect(&first, 1);
+    assert_eq!(got.len(), 1);
+    assert!(matches!(got[0].slot, Slot::Failed(_)));
+    assert_eq!(
+        entry_count(&disk_dir),
+        0,
+        "做不出来的不落盘：重试成本与没有缓存一样"
+    );
+    drop(first);
+
+    // 第二轮：它还得再失败一次（而不是被盘上什么坏东西骗到）
+    let second = with_disk(fake, &disk_dir);
+    second.want(&[src], 96);
+    let got = collect(&second, 1);
+    assert_eq!(got.len(), 1);
+    assert!(matches!(got[0].slot, Slot::Failed(_)));
 }

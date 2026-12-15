@@ -46,8 +46,11 @@ Set-Location $root
 #   -> 12 / 14 MiB (the settings panel, edit view, OCR, one-click default and pin together: Windows 10.52 -> 10.77 MiB,
 #   +0.25 MiB, 0.23 MiB left; Linux x86_64 12.79 -> 13.03 MiB, 28 KB over; character-level OCR selection and the next
 #   pin features need room, and a gate that is already red or nearly so only gets in their way).
+#   macOS 9 -> 9.5 MiB (the on-disk thumbnail cache, #28: Windows +23,552 B measured, macOS had only 23 KiB of
+#   headroom left after the thumbnail badges, so the gate would have gone red on the same code; the raise follows
+#   the #30 policy of budgeting headroom for platform noise instead of shaving bytes off features).
 $windowsBudget = 12MB
-$macBudget = 9MB
+$macBudget = 9.5MB
 $otherBudget = 14MB
 
 # Windows ships a second, tiny file next to pikna.exe: pikna.com, the console entry point (crates/pikna-com).

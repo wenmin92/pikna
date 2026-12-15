@@ -52,6 +52,7 @@ fn hub() -> (Hub, Arc<AtomicUsize>) {
             counted.fetch_add(1, Ordering::SeqCst);
         },
         64 << 20,
+        None,
     );
     (hub, wakes)
 }

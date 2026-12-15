@@ -93,6 +93,7 @@ impl App {
             names: cfg.gallery_names.unwrap_or(DEFAULT_GALLERY_NAMES),
         };
         let thumb_budget = cfg.thumb_cache_bytes();
+        let thumb_disk_budget = cfg.thumbs_disk_bytes();
         let recent_on = cfg.recent_files.unwrap_or(DEFAULT_RECENT_FILES);
         // 关了“记住最近打开的文件”：已经记下的也清掉，不留着一份看不见的名单
         if !recent_on && self.settings.state.clear_files() {
@@ -106,6 +107,7 @@ impl App {
         on_screen.extend(self.gallery_pinned());
         let pinned: Vec<&Source> = on_screen.iter().collect();
         self.thumbs.set_budget(thumb_budget, &pinned);
+        self.thumbs.set_disk_budget(thumb_disk_budget);
         // 画廊的缩略图大小、名字显不显示变了：开着的画廊按新的重排
         self.set_gallery_prefs(gallery);
         // 缩略图的边长变了：条按新的高度重排，缩略图按新的边长重做

@@ -128,9 +128,11 @@ pub struct Config {
     pub wrap: Option<bool>,
     pub preload: Option<bool>,
     pub preload_max: Option<u32>,
-    /// `[cache]`：已解码图像缓存的内存上限（MB）；缩略图缓存的内存上限（MB）。
+    /// `[cache]`：已解码图像缓存的内存上限（MB）；缩略图缓存的内存上限（MB）；
+    /// 缩略图落盘缓存的上限（MB，0 是不落盘）。
     pub cache_mb: Option<u32>,
     pub thumb_cache_mb: Option<u32>,
+    pub thumbs_disk_mb: Option<u32>,
     /// `[edit]`：撤销历史最多保留多少步、最多占多少内存（MB）；编辑视图里参数面板钉在右边一列
     /// 还是浮在画面上、底部要不要状态栏。
     pub undo_steps: Option<u32>,
@@ -191,6 +193,8 @@ pub const PRELOAD_MAX_MB: std::ops::RangeInclusive<i64> = 1..=1024;
 /// 画廊里缩略图的最长边（再小认不出是哪张；再大一屏只放得下几张，也就失去了“墙”的意思）。
 pub const STRIP_SIZE: std::ops::RangeInclusive<i64> = 48..=256;
 pub const THUMB_CACHE_MB: std::ops::RangeInclusive<i64> = 16..=2048;
+/// 缩略图落盘缓存的上限（MB）：0 是不落盘，上限留到 4 GiB——成百上千张缩略图一张几十 KB。
+pub const THUMBS_DISK_MB: std::ops::RangeInclusive<i64> = 0..=4096;
 pub const GALLERY_SIZE: std::ops::RangeInclusive<i64> = 64..=384;
 pub const UNDO_STEPS: std::ops::RangeInclusive<i64> = 1..=200;
 pub const UNDO_MB: std::ops::RangeInclusive<i64> = 64..=16384;
@@ -224,6 +228,7 @@ pub const DEFAULT_GALLERY_SIZE: u32 = 160;
 pub const DEFAULT_GALLERY_NAMES: bool = true;
 pub const DEFAULT_RECENT_FILES: bool = true;
 pub const DEFAULT_THUMB_CACHE_MB: u32 = 128;
+pub const DEFAULT_THUMBS_DISK_MB: u32 = 512;
 pub const DEFAULT_UNDO_STEPS: u32 = 32;
 pub const DEFAULT_UNDO_MB: u32 = 768;
 pub const DEFAULT_EDIT_DOCK: bool = true;
@@ -501,6 +506,11 @@ impl Config {
     /// 缩略图缓存最多占多少字节（`cache.thumbs`）。
     pub fn thumb_cache_bytes(&self) -> usize {
         (self.thumb_cache_mb.unwrap_or(DEFAULT_THUMB_CACHE_MB) as usize) << 20
+    }
+
+    /// 缩略图的落盘缓存最多占多少字节（`cache.thumbs_disk`；0 是不落盘）。
+    pub fn thumbs_disk_bytes(&self) -> usize {
+        (self.thumbs_disk_mb.unwrap_or(DEFAULT_THUMBS_DISK_MB) as usize) << 20
     }
 
     /// 撤销历史最多多少步、最多占多少字节（`edit.undo_steps`、`edit.undo_memory`）。

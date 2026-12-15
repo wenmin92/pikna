@@ -7,7 +7,11 @@
 //!   条目带文件的修改时间与长度，文件被改过就视为过期（做法同 [`crate::cache`]），
 //!   还带着原图的像素尺寸（缩小之后就没处知道了，画廊的底栏要写）；
 //! - 缩略图只缩小、不放大：本来就比格子小的图保持原样，由画的人居中；
-//! - 不存盘：关掉程序就没了，下次再看要重新生成。
+//! - 落盘：内存缓存之外还有一层盘上的（见 [`disk`] 模块）：worker 线程里先查内存、
+//!   miss 了查盘，都没有才真解码；关上程序再开，同一个文件夹不用再解码一遍。
+//!   `cache.thumbs_disk` 设成 0 就只剩内存层。
+
+pub mod disk;
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -365,11 +369,17 @@ fn workers() -> usize {
 
 impl Thumbs {
     /// `wake` 在每个结果入队后被调用，用来叫醒主线程的事件循环。
-    pub fn new(wake: impl Fn() + Send + Sync + 'static) -> Self {
-        Self::with_maker(wake, make, workers())
+    /// `disk` 是落盘缓存（`None` 就只靠内存层）：worker 先查它再解码，做好的顺手写进去。
+    pub fn new(wake: impl Fn() + Send + Sync + 'static, disk: Option<disk::Disk>) -> Self {
+        Self::with_maker(wake, make, workers(), disk)
     }
 
-    fn with_maker(wake: impl Fn() + Send + Sync + 'static, make: Make, workers: usize) -> Self {
+    fn with_maker(
+        wake: impl Fn() + Send + Sync + 'static,
+        make: Make,
+        workers: usize,
+        disk: Option<disk::Disk>,
+    ) -> Self {
         let shared = Arc::new(Shared {
             queue: Mutex::new(Queue::default()),
             wake_workers: Condvar::new(),
@@ -377,10 +387,10 @@ impl Thumbs {
         let (tx, done) = channel();
         let wake: Wake = Arc::new(wake);
         for n in 0..workers.max(1) {
-            let (shared, tx, wake) = (shared.clone(), tx.clone(), wake.clone());
+            let (shared, tx, wake, disk) = (shared.clone(), tx.clone(), wake.clone(), disk.clone());
             thread::Builder::new()
                 .name(format!("pikna-thumbs-{n}"))
-                .spawn(move || worker(&shared, &tx, &wake, make))
+                .spawn(move || worker(&shared, &tx, &wake, make, disk))
                 .expect("无法创建缩略图线程");
         }
         Self { shared, done }
@@ -414,7 +424,13 @@ impl Drop for Thumbs {
     }
 }
 
-fn worker(shared: &Arc<Shared>, tx: &Sender<Done>, wake: &Wake, make: Make) {
+fn worker(
+    shared: &Arc<Shared>,
+    tx: &Sender<Done>,
+    wake: &Wake,
+    make: Make,
+    disk: Option<disk::Disk>,
+) {
     platform::lower_thread_priority();
     loop {
         let (src, side) = {
@@ -435,12 +451,29 @@ fn worker(shared: &Arc<Shared>, tx: &Sender<Done>, wake: &Wake, make: Make) {
             }
         };
         let stamp = stamp_of(&src);
-        // 解码库遇到损坏的文件偶尔会 panic：只算这一张做不出来，线程要接着干活
-        let (slot, from, badge) =
-            match guard::run_fallible(tr("生成缩略图"), || make(&src, side)) {
-                Ok((bmp, from, badge)) => (Slot::Ready(Arc::new(bmp)), from, badge),
-                Err(why) => (Slot::Failed(why), (0, 0), None),
-            };
+        // 先查盘：指纹拿得到才谈得上核对（粘贴图之类没有稳定键的自然落空）。
+        // 盘上取到的照解码成功的形状送回，回填内存缓存，角标与原图尺寸一起复活
+        let hit = match (&disk, stamp) {
+            (Some(disk), Some(stamp)) => disk.get(&src, side, stamp),
+            _ => None,
+        };
+        let (slot, from, badge) = match hit {
+            Some((bmp, from, badge)) => (Slot::Ready(Arc::new(bmp)), from, badge),
+            None => {
+                // 解码库遇到损坏的文件偶尔会 panic：只算这一张做不出来，线程要接着干活
+                match guard::run_fallible(tr("生成缩略图"), || make(&src, side)) {
+                    Ok((bmp, from, badge)) => {
+                        // 做好的顺手落盘（编码在 worker 线程里，不占主线程）；
+                        // 做不出来的不落盘：重试成本与没有缓存一样
+                        if let (Some(disk), Some(stamp)) = (&disk, stamp) {
+                            disk.put(&src, side, stamp, &bmp, from, badge);
+                        }
+                        (Slot::Ready(Arc::new(bmp)), from, badge)
+                    }
+                    Err(why) => (Slot::Failed(why), (0, 0), None),
+                }
+            }
+        };
         let idle = {
             let mut q = shared.lock();
             q.running.retain(|s| s != &src);
