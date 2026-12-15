@@ -890,6 +890,43 @@ mod xdg {
             let _ = fs::remove_file(&file);
             let _ = fs::remove_dir_all(&dir);
         }
+
+        /// 真走一遍用户回收站：批量删除记住下落，还原回来，`.trashinfo` 记录也清掉。
+        /// 与 Windows 的往返测试同一个形状；用的是自己刚建的临时文件。
+        #[test]
+        fn a_real_file_survives_a_round_trip_through_batch_and_restore() {
+            let dir = temp("roundtrip");
+            let file = dir.join("roundtrip.png");
+            fs::write(&file, b"pixels").unwrap();
+            let batch = trash_batch(std::slice::from_ref(&file));
+            assert!(batch.failed.is_empty(), "{:?}", batch.failed);
+            assert_eq!(batch.trashed.len(), 1);
+            assert!(!file.exists(), "原文件要消失");
+            let (original, trashed) = batch.trashed[0].clone();
+            assert!(trashed.exists(), "回收站里的项要在：{trashed:?}");
+            let outcome = restore_batch(&batch.trashed);
+            assert!(
+                outcome.collided.is_empty() && outcome.missing.is_empty(),
+                "collided={:?} missing={:?}",
+                outcome.collided,
+                outcome.missing
+            );
+            assert_eq!(
+                outcome.restored,
+                std::slice::from_ref(&original),
+                "{:?}",
+                outcome.failed
+            );
+            assert_eq!(fs::read(&file).unwrap(), b"pixels");
+            // `.trashinfo` 记录也清掉了
+            let root = trashed.parent().and_then(Path::parent).unwrap();
+            let name = trashed.file_name().unwrap().to_string_lossy().into_owned();
+            assert!(
+                !root.join("info").join(format!("{name}.trashinfo")).exists(),
+                "trashinfo 记录要清掉"
+            );
+            let _ = fs::remove_dir_all(&dir);
+        }
     }
 }
 
@@ -1053,6 +1090,39 @@ mod mac {
                     "out[0].path.js;"
                 )
             );
+        }
+
+        /// 真走一遍废纸篓：批量删除记住下落，还原回来。osascript 是系统自带的，
+        /// 用的是自己刚建的临时文件。这条测试在 mac 上才真正走得起来。
+        #[test]
+        fn a_real_file_survives_a_round_trip_through_the_trash() {
+            let dir =
+                std::env::temp_dir().join(format!("pikna-trash-roundtrip-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let file = dir.join("roundtrip.png");
+            std::fs::write(&file, b"pixels").unwrap();
+            let batch = trash_batch(std::slice::from_ref(&file));
+            assert!(batch.failed.is_empty(), "{:?}", batch.failed);
+            assert_eq!(batch.trashed.len(), 1);
+            assert!(!file.exists(), "原文件要消失");
+            let (original, trashed) = batch.trashed[0].clone();
+            assert!(trashed.exists(), "废纸篓里的项要在：{trashed:?}");
+            let outcome = restore_batch(&batch.trashed);
+            assert!(
+                outcome.collided.is_empty() && outcome.missing.is_empty(),
+                "collided={:?} missing={:?}",
+                outcome.collided,
+                outcome.missing
+            );
+            assert_eq!(
+                outcome.restored,
+                std::slice::from_ref(&original),
+                "{:?}",
+                outcome.failed
+            );
+            assert_eq!(std::fs::read(&file).unwrap(), b"pixels");
+            let _ = std::fs::remove_dir_all(&dir);
         }
     }
 }
