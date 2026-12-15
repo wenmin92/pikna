@@ -16,6 +16,10 @@
 文件列表	File list
 缩略图条	Thumbnail strip
 画廊	Gallery
+全选	Select all
+全选：画廊里选中全部格子（只在画廊里能用）	Select all: select every cell in the gallery (works only in the gallery)
+选中 {n} 项	{n} selected
+全选是画廊里的动作：先开画廊（Shift+G）	Select all is a gallery action; open the gallery first (Shift+G)
 放大	Zoom in
 缩小	Zoom out
 适应窗口 / 实际大小	Fit / actual size

@@ -337,8 +337,10 @@ pub struct Cell {
     pub face: Face,
     /// 名字（不显示名字时是 `None`）。
     pub name: Option<String>,
-    /// 选中的那一格（键盘的游标）：画醒目的框与底色。
-    pub selected: bool,
+    /// 在选区里：画选中的底色，名字用选中色。
+    pub marked: bool,
+    /// 键盘的游标在这一格：再描一道醒目的框（游标不一定在选区里）。
+    pub cursor: bool,
     /// 指针停在这一格上：画淡一点的底色。
     pub hover: bool,
 }
@@ -364,7 +366,7 @@ pub fn draw(c: &mut Canvas, text: &mut Text, em: u32, lay: &Lay, cells: &[Cell],
     let inset = lay.frame + 1;
     for item in cells {
         let (x, y) = item.at;
-        if item.selected {
+        if item.marked {
             c.fill_round_rect(x, y, cell, row, radius, theme.gallery.select_bg);
         } else if item.hover {
             c.fill_round_rect(x, y, cell, row, radius, theme.gallery.hover_bg);
@@ -398,7 +400,7 @@ pub fn draw(c: &mut Canvas, text: &mut Text, em: u32, lay: &Lay, cells: &[Cell],
                 );
             }
         }
-        if item.selected {
+        if item.cursor {
             c.stroke_round_rect(
                 x,
                 y,
@@ -413,7 +415,7 @@ pub fn draw(c: &mut Canvas, text: &mut Text, em: u32, lay: &Lay, cells: &[Cell],
             if text.available() {
                 let name = text.ellipsize(name, em, lay.cell - 2 * lay.frame);
                 let (w, h) = (text.width(&name, em), text.line_height(em));
-                let color = if item.selected {
+                let color = if item.marked {
                     theme.gallery.name_on
                 } else {
                     theme.gallery.name

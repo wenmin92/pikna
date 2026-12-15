@@ -144,12 +144,12 @@ fn the_cursor_follows_its_file_when_the_list_changes() {
 
 #[test]
 fn the_footer_names_the_file_and_counts_from_one() {
-    let bar = footer("风景.jpg".into(), "4000×3000".into(), 0, 340);
+    let bar = footer("风景.jpg".into(), "4000×3000".into(), 0, 340, 1);
     assert_eq!(bar.left, "风景.jpg");
     assert_eq!(bar.detail, "4000×3000");
     assert!(bar.right.starts_with("1 / 340"), "{}", bar.right);
     assert!(bar.right.contains("Enter") && bar.right.contains("Esc"));
-    let last = footer(String::new(), String::new(), 339, 340);
+    let last = footer(String::new(), String::new(), 339, 340, 1);
     assert!(last.right.starts_with("340 / 340"), "{}", last.right);
 }
 
@@ -230,7 +230,7 @@ fn a_new_gallery_starts_centered_on_the_current_picture_with_nothing_pressed() {
 fn selecting_follows_the_cursor_and_scrolling_lets_go_of_it() {
     let mut gallery = Gallery::new(0, None, Some(Source::file("a.png")), None, view());
     gallery.follow = Follow::Stay;
-    gallery.select(5, Some(Source::file("b.png")));
+    gallery.move_cursor(5, Some(Source::file("b.png")));
     assert_eq!(gallery.sel, 5);
     assert_eq!(gallery.sel_src, Some(Source::file("b.png")));
     assert_eq!(gallery.opened_on, Some(Source::file("a.png")));
@@ -457,4 +457,185 @@ fn a_cell_shows_the_thumbnail_the_failure_or_nothing_yet() {
         Face::Failed
     ));
     assert!(matches!(face_of(None), Face::Pending));
+}
+
+// ---- 多选的选区语义（#27 第二片）----
+
+/// 一份假文件列表：`f0`…`f{n-1}`。
+fn fake_sources(n: usize) -> Vec<Source> {
+    (0..n).map(|i| Source::file(format!("f{i}.png"))).collect()
+}
+
+/// 游标在 3、十张图的画廊（选中集合与锚点都按开规矩初始化）。
+fn gallery_ten() -> Gallery {
+    Gallery::new(3, Some(Source::file("f3.png")), None, None, view())
+}
+
+/// 选中的下标，按从小到大排好。
+fn marked(g: &Gallery) -> Vec<usize> {
+    g.marks.iter().copied().collect()
+}
+
+#[test]
+fn opening_marks_only_the_cursor_cell() {
+    let g = gallery_ten();
+    assert_eq!(marked(&g), vec![3]);
+    assert_eq!(g.anchor, 3);
+}
+
+#[test]
+fn a_plain_click_collapses_the_selection_to_that_cell() {
+    let sources = fake_sources(10);
+    let mut g = gallery_ten();
+    g.extend_to(6, &sources);
+    assert_eq!(marked(&g), vec![3, 4, 5, 6]);
+    g.collapse_to(5, &sources);
+    assert_eq!(marked(&g), vec![5]);
+    assert_eq!(g.sel, 5);
+    assert_eq!(g.anchor, 5, "塌缩后锚点跟着游标");
+}
+
+#[test]
+fn ctrl_click_toggles_one_cell_and_moves_the_anchor() {
+    let sources = fake_sources(10);
+    let mut g = gallery_ten();
+    g.toggle(5, &sources);
+    assert_eq!(marked(&g), vec![3, 5]);
+    assert_eq!(g.anchor, 5);
+    // 再点一次取消它；游标（与锚点）在没选中的格上是允许的
+    g.toggle(5, &sources);
+    assert_eq!(marked(&g), vec![3]);
+    assert_eq!(g.sel, 5);
+    // 只剩一格时再点它：选区可以全空
+    g.toggle(3, &sources);
+    assert_eq!(marked(&g), Vec::<usize>::new());
+}
+
+#[test]
+fn shift_click_replaces_the_selection_with_the_range_from_the_anchor() {
+    let sources = fake_sources(10);
+    let mut g = gallery_ten();
+    g.extend_to(6, &sources);
+    assert_eq!(marked(&g), vec![3, 4, 5, 6]);
+    assert_eq!(g.sel, 6);
+    assert_eq!(g.anchor, 3, "扩选不动锚点");
+    // 反方向也一样：区间与方向无关；游标先单独挪走（Ctrl+移动），再扩还从原锚点算
+    g.move_cursor(0, sources.first().cloned());
+    assert_eq!(marked(&g), vec![3, 4, 5, 6], "只挪游标不动选区");
+    g.extend_to(1, &sources);
+    assert_eq!(
+        marked(&g),
+        vec![1, 2, 3],
+        "游标挪走不动锚点的话，扩选从旧锚点算"
+    );
+}
+
+#[test]
+fn ctrl_shift_click_adds_the_range_to_the_selection() {
+    let sources = fake_sources(10);
+    let mut g = gallery_ten();
+    g.toggle(7, &sources);
+    g.union_extend_to(5, &sources);
+    assert_eq!(
+        marked(&g),
+        vec![3, 5, 6, 7],
+        "锚点是 7，并入 5..7，已有的 3 留着"
+    );
+}
+
+#[test]
+fn select_all_marks_everything() {
+    let sources = fake_sources(10);
+    let mut g = gallery_ten();
+    g.select_all(&sources);
+    assert_eq!(marked(&g), (0..10).collect::<Vec<_>>());
+    assert_eq!(g.sel, 3, "全选不动游标");
+}
+
+#[test]
+fn resync_follows_the_files_and_drops_the_gone() {
+    let mut sources = fake_sources(10);
+    let mut g = gallery_ten();
+    g.extend_to(5, &sources); // 选中 3,4,5，锚点 3，游标 5
+                              // f4 没了，剩下的重排
+    sources.remove(4);
+    g.resync(&sources);
+    assert_eq!(marked(&g), vec![3, 4], "f4 从选区里去掉，f5 跟着文件到 4");
+    assert_eq!(g.sel, 4, "游标跟着 f5");
+    assert_eq!(g.anchor, 3, "锚点跟着 f3");
+    assert_eq!(g.anchor_src, Some(Source::file("f3.png")));
+}
+
+#[test]
+fn resync_without_the_anchor_file_falls_back_to_the_cursor() {
+    let mut sources = fake_sources(10);
+    let mut g = gallery_ten();
+    g.extend_to(5, &sources);
+    sources.remove(3); // 锚点的 f3 没了；游标的 f5 到了 4
+    g.resync(&sources);
+    assert_eq!(marked(&g), vec![3, 4], "f4、f5 跟着文件到 3、4");
+    assert_eq!(g.sel, 4);
+    assert_eq!(g.anchor, 4, "锚点的文件没了，退到游标");
+    assert_eq!(g.anchor_src, Some(Source::file("f5.png")));
+}
+
+#[test]
+fn resync_with_everything_gone_leaves_an_empty_selection() {
+    let mut sources = fake_sources(10);
+    let mut g = gallery_ten();
+    g.extend_to(5, &sources);
+    sources.retain(|s| !matches!(s, Source::File(p) if p.display().to_string().starts_with("f")));
+    // 全没了的情况下列表本身不会空（画廊会收起），这里只测选区本身不崩
+    sources.push(Source::file("other.png"));
+    g.resync(&sources);
+    assert_eq!(marked(&g), Vec::<usize>::new());
+}
+
+#[test]
+fn rename_keeps_the_file_in_the_selection_and_the_anchor() {
+    let mut sources = fake_sources(10);
+    let mut g = gallery_ten();
+    g.extend_to(5, &sources); // 选中 3,4,5，锚点 f3，游标 f5
+                              // f4 改名成 z4：选区里的它、锚点与游标都不能丢
+    let renamed = |src: &Source| {
+        if *src == Source::file("f4.png") {
+            Some(Source::file("z4.png"))
+        } else {
+            None
+        }
+    };
+    g.rename_followed(renamed);
+    // 磁盘重扫：f4 的位置换成了 z4（按名字排序挪到了最后）
+    sources.remove(4);
+    sources.push(Source::file("z4.png"));
+    g.resync(&sources);
+    assert_eq!(marked(&g), vec![3, 4, 9], "z4 还在选区里，跟着到最后");
+    assert_eq!(g.sel, 4, "游标跟着 f5");
+    assert_eq!(g.anchor_src, Some(Source::file("f3.png")), "锚点没动");
+}
+
+#[test]
+fn rename_of_the_anchor_and_cursor_follows_them() {
+    let mut sources = fake_sources(10);
+    let mut g = gallery_ten();
+    g.extend_to(5, &sources); // 锚点 f3，游标 f5
+                              // 锚点的 f3 与游标的 f5 一起改了名（批量改名）：两个都得跟着
+    let renamed = |src: &Source| match src {
+        s if *s == Source::file("f3.png") => Some(Source::file("z3.png")),
+        s if *s == Source::file("f5.png") => Some(Source::file("z5.png")),
+        _ => None,
+    };
+    g.rename_followed(renamed);
+    sources.remove(5);
+    sources.remove(3);
+    sources.push(Source::file("z3.png"));
+    sources.push(Source::file("z5.png"));
+    g.resync(&sources);
+    assert_eq!(
+        marked(&g),
+        vec![3, 8, 9],
+        "z3、z5 都还在选区里（f4 挪到了 3）"
+    );
+    assert_eq!(g.sel_src, Some(Source::file("z5.png")), "游标记着新名字");
+    assert_eq!(g.anchor_src, Some(Source::file("z3.png")), "锚点记着新名字");
 }

@@ -7,7 +7,8 @@
 //! 窗口里的画面也回到原来的位置。
 //! 缩略图与缩略图条用同一套后台生成和缓存（见 [`super::thumbhub`]），只是边长不同。
 
-use std::ops::Range;
+use std::collections::{BTreeSet, HashSet};
+use std::ops::{Range, RangeInclusive};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -70,10 +71,18 @@ enum Follow {
 
 /// 画廊开着时的状态。
 pub(super) struct Gallery {
-    /// 选中的那一格（`list.sources()` 里的位置），以及它是哪个文件：
-    /// 列表重排、增减之后凭文件把游标找回来。
+    /// 游标所在的那一格（`list.sources()` 里的位置），以及它是哪个文件：
+    /// 列表重排、增减之后凭文件把游标找回来。游标不一定在选区里（Ctrl+点击能把它点出去）。
     sel: usize,
     sel_src: Option<Source>,
+    /// 扩选的锚点与它是哪个文件：Shift+点击、Shift+移动从它数到游标；
+    /// 普通移动、普通点击、Ctrl+点击与 Ctrl+移动让它跟着游标，Shift+扩选不动它。
+    anchor: usize,
+    anchor_src: Option<Source>,
+    /// 选中的格子（下标，画格子用）与它们是哪些文件（列表重排、增减之后凭文件找回来）：
+    /// 两份一起写、不分家（见 [`Gallery::mark`]）。可以为空（Ctrl+点击把最后一格也点掉）。
+    marks: BTreeSet<usize>,
+    marks_src: HashSet<Source>,
     /// 滚动量（内容里比窗口最上面高出多少像素）。
     top: i64,
     follow: Follow,
@@ -102,7 +111,11 @@ impl Gallery {
     ) -> Self {
         Self {
             sel,
-            sel_src: src,
+            sel_src: src.clone(),
+            anchor: sel,
+            anchor_src: src.clone(),
+            marks: BTreeSet::from([sel]),
+            marks_src: src.into_iter().collect(),
             top: 0,
             follow: Follow::Center,
             hover: None,
@@ -114,11 +127,100 @@ impl Gallery {
         }
     }
 
-    /// 选中第 `i` 张（`src` 是它的文件）：下次重绘时滚到看得见。
-    fn select(&mut self, i: usize, src: Option<Source>) {
+    /// 游标挪到第 `i` 格（`src` 是它的文件），选区不动：下次重绘时滚到看得见。
+    fn move_cursor(&mut self, i: usize, src: Option<Source>) {
         self.sel = i;
         self.sel_src = src;
         self.follow = Follow::Reveal;
+    }
+
+    /// 选中集合整个换掉（`indices` 是列表里的位置）：下标与文件两份一起写，不分家；
+    /// 越界的下标丢弃。
+    fn mark(&mut self, sources: &[Source], indices: impl IntoIterator<Item = usize>) {
+        let marks: BTreeSet<usize> = indices.into_iter().filter(|&i| i < sources.len()).collect();
+        self.marks_src = marks.iter().map(|&i| sources[i].clone()).collect();
+        self.marks = marks;
+    }
+
+    /// 游标与锚点都落在第 `i` 格（普通点击、普通移动、Ctrl+移动之后的位置就是新的起点）。
+    fn land(&mut self, i: usize, sources: &[Source]) {
+        self.move_cursor(i, sources.get(i).cloned());
+        self.anchor = i;
+        self.anchor_src = sources.get(i).cloned();
+    }
+
+    /// 只选第 `i` 格（普通点击、普通移动）：选区塌缩成它，游标、锚点都落在它上面。
+    fn collapse_to(&mut self, i: usize, sources: &[Source]) {
+        self.mark(sources, [i]);
+        self.land(i, sources);
+    }
+
+    /// 切换第 `i` 格（Ctrl+点击、Ctrl+空格）：选中的取消，没选的补上；游标、锚点落在它上面。
+    /// 最后一格也能点掉：选区可以是空的。
+    fn toggle(&mut self, i: usize, sources: &[Source]) {
+        let mut marks = self.marks.clone();
+        if !marks.remove(&i) {
+            marks.insert(i);
+        }
+        self.mark(sources, marks);
+        self.land(i, sources);
+    }
+
+    /// 从锚点扩到第 `i` 格（Shift+点击、Shift+移动）：选区换成锚点到它的整段，锚点不动。
+    fn extend_to(&mut self, i: usize, sources: &[Source]) {
+        let marks: Vec<usize> = span(self.anchor, i).collect();
+        self.mark(sources, marks);
+        self.move_cursor(i, sources.get(i).cloned());
+    }
+
+    /// 锚点到第 `i` 格的整段并入现有选区（Ctrl+Shift+点击、Ctrl+Shift+移动），锚点不动。
+    fn union_extend_to(&mut self, i: usize, sources: &[Source]) {
+        let mut marks = self.marks.clone();
+        marks.extend(span(self.anchor, i));
+        self.mark(sources, marks);
+        self.move_cursor(i, sources.get(i).cloned());
+    }
+
+    /// 全选（Ctrl+A）：游标、锚点不动。
+    fn select_all(&mut self, sources: &[Source]) {
+        self.mark(sources, 0..sources.len());
+    }
+
+    /// 列表变了（重排、增减）：选中集合、游标与锚点凭文件找回来，没了的从选区去掉；
+    /// 锚点的文件没了退到游标。`count` 至少是 1。返回重排后的游标位置。
+    fn resync(&mut self, sources: &[Source]) -> usize {
+        let count = sources.len();
+        let mut marks = BTreeSet::new();
+        let mut kept = HashSet::new();
+        let mut cursor_at = None;
+        let mut anchor_at = None;
+        for (i, src) in sources.iter().enumerate() {
+            if self.marks_src.contains(src) {
+                marks.insert(i);
+                kept.insert(src.clone());
+            }
+            if Some(src) == self.sel_src.as_ref() {
+                cursor_at = Some(i);
+            }
+            if Some(src) == self.anchor_src.as_ref() {
+                anchor_at = Some(i);
+            }
+        }
+        self.marks = marks;
+        self.marks_src = kept;
+        let sel = resynced(cursor_at, self.sel, count);
+        // 游标没落着文件（位置顶替）：落点的文件就是它现在记着的
+        self.move_cursor(sel, sources.get(sel).cloned());
+        match anchor_at {
+            Some(i) => {
+                self.anchor = i;
+            }
+            None => {
+                self.anchor = sel;
+                self.anchor_src = self.sel_src.clone();
+            }
+        }
+        sel
     }
 
     /// 滚到 `top`（滚轮滚的）：选中的那一格不再把它拉回去。
@@ -127,11 +229,20 @@ impl Gallery {
         self.follow = Follow::Stay;
     }
 
-    /// 游标记着的文件改了名（`renamed` 把一个来源映到改名后的样子，这批里没有它是 `None`）：跟着到新名字。
+    /// 记着的文件改了名（`renamed` 把一个来源映到改名后的样子，这批里没有它是 `None`）：
+    /// 游标、锚点与选区里的每一个都跟着到新名字，改名的文件不该从选区里掉出去。
     pub(super) fn rename_followed(&mut self, renamed: impl Fn(&Source) -> Option<Source>) {
-        if let Some(new) = self.sel_src.as_ref().and_then(renamed) {
+        if let Some(new) = self.sel_src.as_ref().and_then(&renamed) {
             self.sel_src = Some(new);
         }
+        if let Some(new) = self.anchor_src.as_ref().and_then(&renamed) {
+            self.anchor_src = Some(new);
+        }
+        self.marks_src = self
+            .marks_src
+            .drain()
+            .map(|src| renamed(&src).unwrap_or(src))
+            .collect();
     }
 }
 
@@ -177,19 +288,34 @@ fn move_of(key: &Key) -> Option<Move> {
     }
 }
 
+/// 阅读顺序里 `a` 到 `b` 的整段（含两头，不分方向）。
+fn span(a: usize, b: usize) -> RangeInclusive<usize> {
+    if a <= b {
+        a..=b
+    } else {
+        b..=a
+    }
+}
+
 /// 列表变了之后游标该落在哪：原来的文件还在（`found` 是它现在的位置）就跟着它走；
 /// 没了（被删、被改名）就落在原来那个位置上（现在顶替它的那一张），不越过末尾。`count` 至少是 1。
 fn resynced(found: Option<usize>, old: usize, count: usize) -> usize {
     found.unwrap_or_else(|| old.min(count.saturating_sub(1)))
 }
 
-/// 底栏上的字：左边是选中那张的名字，后面淡淡地跟着它的详情（见 [`detail_of`]），
-/// 右边是第几张与操作提示。
-fn footer(name: String, detail: String, sel: usize, count: usize) -> Footer {
+/// 底栏上的字：左边是游标那张的名字，后面淡淡地跟着它的详情（见 [`detail_of`]），
+/// 右边是第几张与操作提示；选中的不止一格时最前面再加上“选中 N 项”。
+fn footer(name: String, detail: String, sel: usize, count: usize, marked: usize) -> Footer {
+    let mut right = String::new();
+    if marked > 1 {
+        right.push_str(&tr_fmt!("选中 {n} 项", n = marked));
+        right.push_str("   ");
+    }
+    right.push_str(&tr_fmt!("{} / {}   Enter 打开   Esc 返回", sel + 1, count));
     Footer {
         left: name,
         detail,
-        right: tr_fmt!("{} / {}   Enter 打开   Esc 返回", sel + 1, count),
+        right,
     }
 }
 
@@ -440,13 +566,14 @@ impl App {
         self.list.sources().get(self.target_at()?)
     }
 
-    /// 选中第 `i` 张。
-    fn gallery_select(&mut self, i: usize) {
-        let src = self.list.sources().get(i).cloned();
-        if let Some(gallery) = self.gallery.as_mut() {
-            gallery.select(i, src);
-        }
-        self.request_redraw();
+    /// 主修饰键（Windows、Linux 是 Ctrl，macOS 是 Cmd）与 Shift 现在按没按着。
+    fn selection_mods(&self) -> (bool, bool) {
+        let primary = if cfg!(target_os = "macos") {
+            self.mods.super_key()
+        } else {
+            self.mods.control_key()
+        };
+        (primary, self.mods.shift_key())
     }
 
     /// 重绘前：让选中的那一格滚到该在的地方，把要的缩略图报给后台，备好要画的格子与底栏。
@@ -492,6 +619,7 @@ impl App {
         }
         let names = self.gallery_prefs.names;
         let sources = self.list.sources();
+        let marked_count = self.gallery.as_ref().map_or(1, |g| g.marks.len());
         let cells = grid
             .visible()
             .map(|i| {
@@ -504,7 +632,8 @@ impl App {
                         None => stand_in(self.thumbs.nearest(src, side), side),
                     },
                     name: names.then(|| src.base_name()),
-                    selected: i == sel,
+                    marked: self.gallery.as_ref().is_some_and(|g| g.marks.contains(&i)),
+                    cursor: i == sel,
                     hover: hover == Some(i),
                 }
             })
@@ -517,7 +646,7 @@ impl App {
         Some(Paint {
             lay: grid.lay,
             cells,
-            footer: footer(name, detail, sel, grid.count),
+            footer: footer(name, detail, sel, grid.count, marked_count),
         })
     }
 
@@ -539,11 +668,30 @@ impl App {
         let Some(sel) = self.gallery.as_ref().map(|g| g.sel) else {
             return false;
         };
-        if self.mods.control_key() || self.mods.alt_key() || self.mods.super_key() {
+        // Alt 与非主修饰键的平台键（Win、macOS 的 Ctrl）：让位给快捷键与系统
+        if self.mods.alt_key() {
             return false;
         }
-        if matches!(key, Key::Named(NamedKey::Enter)) {
+        let (primary, shift) = self.selection_mods();
+        let other_meta = if cfg!(target_os = "macos") {
+            self.mods.control_key()
+        } else {
+            self.mods.super_key()
+        };
+        if other_meta {
+            return false;
+        }
+        if matches!(key, Key::Named(NamedKey::Enter)) && !primary && !shift {
             self.open_from_gallery(el, sel);
+            return true;
+        }
+        // Ctrl+空格（macOS 是 Cmd+空格）：切换游标所在格
+        if matches!(key, Key::Named(NamedKey::Space)) && primary && !shift {
+            let sources = self.list.sources();
+            if let Some(gallery) = self.gallery.as_mut() {
+                gallery.toggle(sel, sources);
+            }
+            self.request_redraw();
             return true;
         }
         let Some(mv) = move_of(key) else {
@@ -551,7 +699,24 @@ impl App {
         };
         if let Some(grid) = self.gallery_grid() {
             let to = step(grid.count, grid.cols, grid.page_rows(), sel, mv);
-            self.gallery_select(to);
+            let sources = self.list.sources();
+            if let Some(gallery) = self.gallery.as_mut() {
+                match (primary, shift) {
+                    // 普通移动：游标走、锚点跟，选区塌缩成只剩游标
+                    (false, false) => gallery.collapse_to(to, sources),
+                    // Shift+移动：从锚点扩到落点，选区换成这一段
+                    (false, true) => gallery.extend_to(to, sources),
+                    // Ctrl+移动：只走游标，选区不动（落点就是新的锚点）
+                    (true, false) => {
+                        gallery.move_cursor(to, sources.get(to).cloned());
+                        gallery.anchor = to;
+                        gallery.anchor_src = sources.get(to).cloned();
+                    }
+                    // Ctrl+Shift+移动：这一段并入现有选区
+                    (true, true) => gallery.union_extend_to(to, sources),
+                }
+            }
+            self.request_redraw();
         }
         true
     }
@@ -640,28 +805,57 @@ impl App {
         }
     }
 
-    /// 左键按下：按在哪一格上就选中哪一格，松开时还在那一格上才算点击；
-    /// 按着拖出去就是挪窗口（见 [`drag_role`]）。
+    /// 左键按下：按着修饰键摆弄选区（Ctrl 切换、Shift 扩、Ctrl+Shift 并入，都不构成点击，松开不打开）；
+    /// 普通按下选中那一格、选区塌缩成它，松开时还在那一格上才算点击（打开它）；
+    /// 点在空白处塌缩到只剩游标。按着拖出去就是挪窗口（见 [`drag_role`]）。
     pub(super) fn gallery_pressed(&mut self) {
         let cell = self.gallery_cell_at(self.cursor);
-        if let Some(i) = cell {
-            self.gallery_select(i);
+        let (primary, shift) = self.selection_mods();
+        let mut openable = false;
+        {
+            let sources = self.list.sources();
+            if let Some(gallery) = self.gallery.as_mut() {
+                match (cell, primary, shift) {
+                    (Some(i), false, false) => {
+                        gallery.collapse_to(i, sources);
+                        openable = true;
+                    }
+                    (Some(i), true, false) => gallery.toggle(i, sources),
+                    (Some(i), false, true) => gallery.extend_to(i, sources),
+                    (Some(i), true, true) => gallery.union_extend_to(i, sources),
+                    (None, false, false) => {
+                        // 空白处：塌缩到只剩游标，游标不动
+                        let sel = gallery.sel;
+                        gallery.mark(sources, [sel]);
+                    }
+                    (None, _, _) => {}
+                }
+                gallery.held = if openable { cell } else { None };
+            }
         }
-        if let Some(gallery) = self.gallery.as_mut() {
-            gallery.held = cell;
-        }
+        self.request_redraw();
         self.drag = Drag::Pending {
             button: Button::Left,
             start: self.cursor,
         };
     }
 
-    /// 右键点在某一格上：先选中它，再弹菜单——菜单“文件”里的“删除”“属性”……对着的是选中的那一格，
-    /// 不能是点之前选着的另一格。点在空白处不动选中的那一格。
+    /// 右键点某一格：游标先挪到它，再弹菜单——菜单“文件”里的“删除”“属性”……对着的是它，
+    /// 不能是点之前选着的另一格。它已经在选区里时选区不塌缩（菜单对的是整个选区）；
+    /// 在选区外就先塌缩成只选它。点在空白处什么也不动。
     pub(super) fn gallery_right_clicked(&mut self) {
-        if let Some(i) = self.gallery_cell_at(self.cursor) {
-            self.gallery_select(i);
+        let Some(i) = self.gallery_cell_at(self.cursor) else {
+            return;
+        };
+        let sources = self.list.sources();
+        if let Some(gallery) = self.gallery.as_mut() {
+            if gallery.marks.contains(&i) {
+                gallery.move_cursor(i, sources.get(i).cloned());
+            } else {
+                gallery.collapse_to(i, sources);
+            }
         }
+        self.request_redraw();
     }
 
     /// 按着的键拖出了阈值：这一下不是点击了。
@@ -690,21 +884,19 @@ impl App {
 
     /// 列表变了（重排、磁盘上多了或少了文件）：游标凭文件找回来；列表空了就收起画廊。
     pub(super) fn gallery_resync(&mut self) {
-        let Some(gallery) = self.gallery.as_ref() else {
+        if self.gallery.is_none() {
             return;
-        };
+        }
         let count = self.list.len();
         if count == 0 {
             self.close_gallery();
             return;
         }
         let sources = self.list.sources();
-        let found = gallery
-            .sel_src
-            .as_ref()
-            .and_then(|src| sources.iter().position(|s| s == src));
-        let sel = resynced(found, gallery.sel, count);
-        self.gallery_select(sel);
+        if let Some(gallery) = self.gallery.as_mut() {
+            gallery.resync(sources);
+        }
+        self.request_redraw();
     }
 
     /// 配置里的画廊选项（`prefs`，每次应用配置都会送来）：版面按新的重排。
@@ -726,6 +918,15 @@ impl App {
         }
         self.gallery_prefs = now;
         self.gallery_resized();
+        self.request_redraw();
+    }
+
+    /// 全选（Ctrl+A）：画廊开着才轮到它（命令的可用与否已经管过）。
+    pub(super) fn gallery_select_all(&mut self) {
+        let sources = self.list.sources();
+        if let Some(gallery) = self.gallery.as_mut() {
+            gallery.select_all(sources);
+        }
         self.request_redraw();
     }
 

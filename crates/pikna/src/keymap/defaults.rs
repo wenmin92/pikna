@@ -97,6 +97,7 @@ pub(super) const DEFAULTS: &[(&str, &str)] = &[
     ("Shift+F2", "batch-rename"),
     ("Q", "exit"),
     ("Mod+,", "settings"),
+    ("Mod+A", "select-all"),
     ("Mod+Shift+P", "palette"),
     ("F1", "help"),
     ("?", "help"),

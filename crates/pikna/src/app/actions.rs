@@ -188,6 +188,7 @@ const GO_MENU: &[Item] = &[
     Item::Act(Action::FileList, n_("文件列表…")),
     Item::Act(Action::Strip, n_("缩略图条")),
     Item::Act(Action::Gallery, n_("画廊")),
+    Item::Act(Action::SelectAll, n_("全选")),
     Item::Sep,
     Item::Sub(n_("排序"), SORT_MENU),
 ];
@@ -368,6 +369,9 @@ pub(super) const GALLERY_WHY: Msg = n_("画廊开着：先打开一张图，或�
 pub(super) fn disabled_reason(action: Action, look: &Look) -> Option<&'static str> {
     if look.gallery_on && !action.in_gallery() {
         return Some(GALLERY_WHY.tr());
+    }
+    if !look.gallery_on && action == Action::SelectAll {
+        return Some(tr("全选是画廊里的动作：先开画廊（Shift+G）"));
     }
     // 压缩包里的一张只是压缩包里的一份，没有单独的文件可删、可复制（画廊里选中的是压缩包里的一格时也一样）
     if look.has_file && !look.loose_file {
@@ -592,6 +596,7 @@ impl App {
             Action::Exif => self.toggle_sheet(),
             Action::Strip => self.toggle_strip(),
             Action::Gallery => self.toggle_gallery(),
+            Action::SelectAll => self.gallery_select_all(),
             Action::PickColor => self.toggle_pick(),
             Action::ChannelNext => self.step_channel(1),
             Action::ChannelPrev => self.step_channel(-1),

@@ -439,7 +439,8 @@ fn cell(at: (i32, i32), face: Face) -> Cell {
         at,
         face,
         name: None,
-        selected: false,
+        marked: false,
+        cursor: false,
         hover: false,
     }
 }
@@ -527,7 +528,8 @@ fn the_selected_cell_gets_a_frame_and_a_tint_and_the_hovered_one_only_a_tint() {
     let mut text = Text::new();
     let l = lay();
     let mut selected = cell((20, 20), Face::Pending);
-    selected.selected = true;
+    selected.marked = true;
+    selected.cursor = true;
     let mut hovered = cell((200, 20), Face::Pending);
     hovered.hover = true;
     draw(&mut c, &mut text, 14, &l, &[selected, hovered], &footer());
@@ -732,7 +734,8 @@ fn cells_hanging_over_the_edges_of_the_window_do_not_break_drawing() {
     let face = Face::Ready(Arc::new(red));
     let mut named = cell((-60, -40), face.clone());
     named.name = Some("x".into());
-    named.selected = true;
+    named.marked = true;
+    named.cursor = true;
     let cells = [
         named,
         cell((150, 100), face.clone()),

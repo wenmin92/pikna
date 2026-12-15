@@ -193,6 +193,8 @@ pub enum Action {
     /// 随机：每选一次重新洗牌。
     SortRandom,
     SortReverse,
+    /// 全选：画廊里选中全部格子（只在画廊里能用）。没有工具栏按钮，出现在右键菜单“翻页”与快捷键里。
+    SelectAll,
     /// 删除当前文件（放进回收站）。没有工具栏按钮：删东西的按钮不该离鼠标那么近。
     Delete,
     /// 给当前文件改名：打开一个面板，在文件夹里直接改。没有工具栏按钮，只出现在右键菜单与快捷键里。
@@ -313,6 +315,7 @@ impl Action {
             | Action::Exif
             | Action::Strip
             | Action::Gallery
+            | Action::SelectAll
             | Action::Fullscreen
             | Action::Slideshow
             | Action::Pause
@@ -387,6 +390,7 @@ impl Action {
                 | Action::CopyFile
                 | Action::CutFile
                 | Action::Rename
+                | Action::SelectAll
                 | Action::SortName
                 | Action::SortDate
                 | Action::SortSize
@@ -798,6 +802,8 @@ impl Look {
                         && !self.slideshow_on
                         && !self.compare_on)
             }
+            // 全选是画廊里的动作：画廊没开没有可选的
+            Action::SelectAll => self.gallery_on,
             Action::OnTop => self.can_pin,
             // 命令面板是面板：开着别的面板时让位（命令面板开着时再按它的键是关掉，由面板自己处理）
             Action::Palette => !self.tool_open,
