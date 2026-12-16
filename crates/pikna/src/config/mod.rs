@@ -163,6 +163,9 @@ pub struct Config {
     pub pin_border: Option<bool>,
     pub pin_on_top: Option<bool>,
     pub keys: Vec<Binding>,
+    /// `[keys] preset`：键位预设的名字（`vieas` / `general`）；没写就是 vieas。
+    /// 写错名字的在这一步就报了问题、不进这里。
+    pub keys_preset: Option<String>,
     pub tools: Vec<ToolSpec>,
     /// 读配置时发现的问题，每条一句话，带行号，给用户看。
     pub problems: Vec<String>,

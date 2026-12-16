@@ -97,6 +97,18 @@ fn drag_tip(keymap: &Keymap, button: Button) -> Option<String> {
     Some(pair(key, what))
 }
 
+/// Alt+左键拖动总是移窗口（硬编码）：左键拖动本来就是它时不必再写；不是它时
+/// （比如 general 预设里左键拖动是平移）写出来，不然新人找不到挪窗口的办法。
+fn alt_drag_tip(keymap: &Keymap) -> Option<String> {
+    // 左键是平移或框选放大时写；本来就是移窗口不必重复，被特意关掉（none）时不添噪音——
+    // 操作一览（F1）里那一行总是列着，那里才是全量的说法
+    matches!(
+        keymap.drag(Button::Left),
+        DragRole::Pan | DragRole::ZoomRegion
+    )
+    .then(|| pair(tr("Alt+左键拖动"), tr("移动窗口")))
+}
+
 /// 弹出菜单：右键点一下，或者（右键没绑它时）它的快捷键；都没有就不写。
 fn menu_tip(keymap: &Keymap) -> Option<String> {
     let right_click = Trigger::Click(Button::Right, Mods::NONE);
@@ -120,7 +132,11 @@ impl Words {
         let tips = [
             row([
                 drag_tip(keymap, Button::Left),
-                drag_tip(keymap, Button::Right),
+                // 右键与左键角色一样时（general 预设里都是平移）不必重复写
+                (keymap.drag(Button::Right) != keymap.drag(Button::Left))
+                    .then(|| drag_tip(keymap, Button::Right))
+                    .flatten(),
+                alt_drag_tip(keymap),
             ]),
             row([
                 toolbar.then(|| pair(tr("指针碰到顶边"), tr("工具栏"))),

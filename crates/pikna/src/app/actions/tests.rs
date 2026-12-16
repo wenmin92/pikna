@@ -529,6 +529,7 @@ fn a_rebound_key_shows_up_in_the_menu() {
         &[binding("N", "next"), binding("G", "grayscale")],
         &[],
         &mut problems,
+        crate::keymap::Preset::Vieas,
     );
     assert!(problems.is_empty());
     let (entries, actions) = build(&Look::default(), &keymap, &[]);
@@ -1020,7 +1021,7 @@ fn external_tools_are_greyed_out_without_a_file_and_show_their_keys() {
         ..tool("画图")
     }];
     let mut problems = Vec::new();
-    let keymap = Keymap::configured(&[], &tools, &mut problems);
+    let keymap = Keymap::configured(&[], &tools, &mut problems, crate::keymap::Preset::Vieas);
     assert!(problems.is_empty());
     let (entries, actions) = build(&Look::default(), &keymap, &tools);
     let id = actions.iter().position(|a| *a == Action::Tool(0)).unwrap() as u32 + 1;

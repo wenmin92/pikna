@@ -564,6 +564,22 @@ impl Config {
 
     pub(super) fn read_keys(&mut self, table: &toml::Table, problems: &mut Problems) {
         for e in &table.entries {
+            // preset 不是绑定（也不是合法的扳机写法）：先挑出来，验过名字再收
+            if e.key == "preset" {
+                if let Some(name) = problems.want(e, tr("预设名（字符串）"), Value::as_str)
+                {
+                    let name = name.trim();
+                    if crate::keymap::Preset::from_name(name).is_some() {
+                        self.keys_preset = Some(name.to_string());
+                    } else {
+                        problems.add(
+                            e.line,
+                            tr_fmt!("键位预设“{name}”不存在，应写 vieas 或 general", name = name),
+                        );
+                    }
+                }
+                continue;
+            }
             if let Some(command) = problems.want(e, tr("命令名（字符串）"), Value::as_str) {
                 self.keys.push(Binding {
                     trigger: e.key.clone(),

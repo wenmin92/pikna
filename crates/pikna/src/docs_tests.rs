@@ -86,9 +86,12 @@ fn words() -> Words {
             all_row: "| `all` | 以上全部 | 上面每一组（不含只放进“打开方式”的 PDF、设计软件的工程文件等） |",
             drag: |left, right| {
                 format!(
-                    "\n拖动的默认命令：`mouse:left-drag` 是 `{left}`，`mouse:right-drag` 是 `{right}`；\
-                     可选的有 `move-window`、`pan`、`zoom-region`（拖出一个框，放大到框里的区域）和 `none`。\
-                     另外按住 `Ctrl`（macOS 是 `Cmd`）拖左键，总是拖框放大，不用配置。"
+                    "\n拖动的默认命令：`mouse:left-drag` 是 `{left}`，`mouse:right-drag` 是 `{right}`\
+                     （这是 `vieas` 预设的底表；在 `[keys]` 里写 `preset = \"general\"` 就换成通用预设的底表：\
+                     左键拖动 `pan`、双击左键 `fullscreen`，键盘绑定两边相同，你自己写过的绑定在预设之上照常生效）；\
+                     拖动的命令可选 `move-window`、`pan`、`zoom-region`（拖出一个框，放大到框里的区域）和 `none`。\
+                     另外按住 `Ctrl`（macOS 是 `Cmd`）拖左键，总是拖框放大，按住 `Alt` 拖左键总是移动窗口，\
+                     这两个不用配置、也不随预设变。"
                 )
             },
         },
@@ -100,9 +103,14 @@ fn words() -> Words {
             all_row: "| `all` | Everything above | Every group above (but not PDF, design-app project files, etc., which only go into “Open with”) |",
             drag: |left, right| {
                 format!(
-                    "\nThe default commands for dragging: `mouse:left-drag` is `{left}` and `mouse:right-drag` is `{right}`; \
+                    "\nThe default commands for dragging: `mouse:left-drag` is `{left}` and `mouse:right-drag` is `{right}` \
+                     (this is the base table of the `vieas` preset; writing `preset = \"general\"` under `[keys]` switches \
+                     to the base table of the general preset: left-drag `pan` and double-click `fullscreen`, with the keyboard \
+                     bindings the same on both, and bindings you wrote yourself still apply on top of the preset); \
                      the choices are `move-window`, `pan`, `zoom-region` (drag out a box and zoom into it) and `none`. \
-                     Also, holding `Ctrl` (`Cmd` on macOS) while dragging with the left button always drags out a box to zoom into, with no setting needed."
+                     Also, holding `Ctrl` (`Cmd` on macOS) while dragging with the left button always drags out a box to zoom into, \
+                     and holding `Alt` while dragging with the left button always moves the window; neither needs configuring \
+                     nor changes with the preset."
                 )
             },
         },

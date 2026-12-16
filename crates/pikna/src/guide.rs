@@ -346,6 +346,12 @@ fn mouse_group(keymap: &Keymap) -> Group {
         let label = tr_fmt!("{}左键拖动", Mods::primary().prefix());
         rows.push(row(&label, ZOOM_REGION_TEXT.to_string()));
     }
+    // 按住 Alt 拖左键总是移窗口，也是硬编码；左键拖动本来就是它时不再重复
+    if keymap.drag(Button::Left) != DragRole::MoveWindow {
+        if let Some(text) = drag_text(DragRole::MoveWindow) {
+            rows.push(row(tr("Alt+左键拖动"), text.to_string()));
+        }
+    }
     rows.extend(click_rows(keymap));
     rows.extend(
         FIXED_MOUSE

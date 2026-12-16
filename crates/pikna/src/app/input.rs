@@ -13,7 +13,7 @@ use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::{Key, NamedKey, PhysicalKey};
 
 use super::{dist, gallery, App, Drag, DRAG_THRESHOLD};
-use crate::keymap::{Button, DragRole, Mods, Trigger, Wheel};
+use crate::keymap::{Button, DragRole, Keymap, Mods, Trigger, Wheel};
 use crate::platform;
 use crate::ui::toolbar::{self, Action, Layout};
 
@@ -94,6 +94,20 @@ enum DragStart {
 
 /// 拖动角色落到具体做法上。全屏时窗口动不了，“移动窗口”改成滚动图像；
 /// 系统的窗口拖动只认鼠标的左键（手指拖它不会动，实测过），别的键与手指只能自己挪。
+/// 单张图的画布上，拖一下鼠标做什么：按住主修饰键拖左键总是拖框放大（`region` 已含
+/// “现在框得出东西”），按住 Alt 拖左键总是移窗口——两个都是硬编码，不进配置
+/// （Alt+拖动移窗口是 Linux 桌面自己的习惯，窗口管理器常常直接代劳了；#29）；
+/// 其余听配置里这一键的角色。
+fn canvas_drag_role(keymap: &Keymap, button: Button, region: bool, alt: bool) -> DragRole {
+    if button == Button::Left && region {
+        DragRole::ZoomRegion
+    } else if button == Button::Left && alt {
+        DragRole::MoveWindow
+    } else {
+        keymap.drag(button)
+    }
+}
+
 fn drag_start(role: DragRole, button: Button, fullscreen: bool, by_finger: bool) -> DragStart {
     match (role, fullscreen) {
         (DragRole::Pan, _) | (DragRole::MoveWindow, true) => DragStart::Pan,
@@ -227,10 +241,13 @@ impl App {
                 (_, true) => gallery::drag_role(self.fullscreen),
                 (_, false) => DragRole::Nothing,
             }
-        } else if button == Button::Left && self.region_key_held() && self.can_zoom_region() {
-            DragRole::ZoomRegion
         } else {
-            self.keymap.drag(button)
+            canvas_drag_role(
+                &self.keymap,
+                button,
+                self.region_key_held() && self.can_zoom_region(),
+                self.mods.alt_key(),
+            )
         };
         // 手指拖要自己挪窗口，只在 Windows 上实测过系统的拖动不跟手指；别的系统照旧交给系统
         let by_finger = cfg!(windows) && self.touch.is_down();
@@ -649,6 +666,48 @@ mod tests {
         assert_eq!(
             drag_start(DragRole::MoveWindow, Button::Left, true, true),
             DragStart::Pan
+        );
+    }
+
+    #[test]
+    fn alt_left_drag_moves_the_window_in_both_presets() {
+        for preset in [crate::keymap::Preset::Vieas, crate::keymap::Preset::General] {
+            let keymap = Keymap::defaults_for(preset);
+            assert_eq!(
+                canvas_drag_role(&keymap, Button::Left, false, true),
+                DragRole::MoveWindow,
+                "{preset:?}"
+            );
+        }
+        // Alt 只认左键：右键拖着 Alt 仍听配置的
+        let keymap = Keymap::defaults();
+        assert_eq!(
+            canvas_drag_role(&keymap, Button::Right, true, true),
+            DragRole::Pan
+        );
+    }
+
+    #[test]
+    fn primary_modifier_zoom_region_wins_over_alt() {
+        // region 为真（按着主修饰键且框得出东西）时先拖框放大，Alt 移窗口排在其后
+        let keymap = Keymap::defaults();
+        assert_eq!(
+            canvas_drag_role(&keymap, Button::Left, true, true),
+            DragRole::ZoomRegion
+        );
+        assert_eq!(
+            canvas_drag_role(&keymap, Button::Left, true, false),
+            DragRole::ZoomRegion
+        );
+        // 都不按：听配置的（vieas 的左键拖动是移窗口）
+        assert_eq!(
+            canvas_drag_role(&keymap, Button::Left, false, false),
+            DragRole::MoveWindow
+        );
+        let general = Keymap::defaults_for(crate::keymap::Preset::General);
+        assert_eq!(
+            canvas_drag_role(&general, Button::Left, false, false),
+            DragRole::Pan
         );
     }
 

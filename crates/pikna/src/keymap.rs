@@ -35,6 +35,31 @@ pub use spec::{check_binding, same_trigger};
 use defaults::*;
 use spec::*;
 
+// ---------- 键位预设 ----------
+
+/// 键位预设：一组现成的默认绑定（Issue #29）。`Vieas` 是 0.1.0 以来的经典默认；
+/// `General` 面向没用过 Vieas 的人（左键拖动平移、双击全屏）。两者只差鼠标与拖动那几行，
+/// 键盘绑定相同。配置里写在 `[keys]` 节：`preset = "general"`；没写就是 `Vieas`
+/// ——升级上来的老配置一行不动，行为与从前逐比特一致。
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Preset {
+    #[default]
+    Vieas,
+    General,
+}
+
+impl Preset {
+    /// 读配置里的写法；只认逐字的小写。
+    /// （写出的 `name()` 到切片 4——设置窗口与 config set——用得着时再添。）
+    pub fn from_name(name: &str) -> Option<Preset> {
+        match name {
+            "vieas" => Some(Preset::Vieas),
+            "general" => Some(Preset::General),
+            _ => None,
+        }
+    }
+}
+
 // ---------- 命令的名字 ----------
 
 /// 外部工具槽的命令名。
@@ -629,17 +654,25 @@ pub struct Keymap {
     drags: HashMap<Button, DragRole>,
     /// 绑定的先后顺序：菜单上给每个动作显示哪个键，要看它。
     order: Vec<Bound>,
+    /// 这张表是在哪个预设的底子上建的：设置里“解除/恢复默认”要知道“默认”是哪一套。
+    preset: Preset,
 }
 
 impl Keymap {
-    /// 只有默认设置。
+    /// 只有默认设置（`vieas` 预设——0.1.0 以来的经典默认）。
     pub fn defaults() -> Keymap {
+        Keymap::defaults_for(Preset::Vieas)
+    }
+
+    /// 只有某个预设的默认设置。
+    pub fn defaults_for(preset: Preset) -> Keymap {
         let mut keymap = Keymap {
             map: HashMap::new(),
             drags: HashMap::new(),
             order: Vec::new(),
+            preset,
         };
-        for (spec, command) in DEFAULTS {
+        for (spec, command) in table(preset) {
             keymap
                 .apply(spec, command, false)
                 .unwrap_or_else(|why| panic!("默认绑定“{spec}” = “{command}”有误：{why}"));
@@ -647,23 +680,35 @@ impl Keymap {
         keymap
     }
 
+    /// 这张表是在哪个预设的底子上建的。
+    pub fn preset(&self) -> Preset {
+        self.preset
+    }
+
     /// 按读好的配置生成按键表，连同全部问题（配置文件本身的，以及绑定里读不懂的），
     /// 按行号排好。
     pub fn from_config(config: &Config) -> (Keymap, Vec<String>) {
         let mut problems = config.problems.clone();
-        let keymap = Keymap::configured(&config.keys, &config.tools, &mut problems);
+        // 配置读取时已经验过（写错名字会报问题、不进这里），认不出的按 vieas
+        let preset = config
+            .keys_preset
+            .as_deref()
+            .and_then(Preset::from_name)
+            .unwrap_or_default();
+        let keymap = Keymap::configured(&config.keys, &config.tools, &mut problems, preset);
         // 稳定排序：同一行的问题保持原来的先后
         problems.sort_by_key(|p| line_of(p));
         (keymap, problems)
     }
 
-    /// 默认设置加上用户配置里的改动。读不懂的绑定跳过，原因记进 `problems`。
+    /// 预设的默认设置加上用户配置里的改动。读不懂的绑定跳过，原因记进 `problems`。
     pub fn configured(
         bindings: &[Binding],
         tools: &[ToolSpec],
         problems: &mut Vec<String>,
+        preset: Preset,
     ) -> Keymap {
-        let mut keymap = Keymap::defaults();
+        let mut keymap = Keymap::defaults_for(preset);
         // 外部工具顺手绑的键，等于在 [keys] 里写了一条
         let tool_keys = tools.iter().enumerate().filter_map(|(i, tool)| {
             let key = tool.key.as_deref()?;

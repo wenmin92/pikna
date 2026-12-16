@@ -2647,3 +2647,6 @@ pikna 遇到了内部错误，需要退出。\n\n{why}{hint}	pikna hit an intern
 联动中：缩放平移各格一起动	Linked: zooming and panning move every pane together
 各格独立：只有活跃格动，再按 L 以它为准对齐	Independent panes: only the active pane moves; press L again to align the others to it
 正在解码…	Decoding…
+键位预设“{name}”不存在，应写 vieas 或 general	Key preset “{name}” does not exist; write vieas or general
+预设名（字符串）	preset name (a string)
+Alt+左键拖动	Alt+Left-drag

@@ -172,7 +172,12 @@ fn a_bare_alt_is_left_alone_by_default_on_every_system_but_can_be_bound() {
     assert_eq!(Keymap::defaults().get(&Trigger::bare_alt()), None);
     // 想要的话和别的绑定一样，写进配置
     let mut problems = Vec::new();
-    let keymap = Keymap::configured(&[binding("Alt", "menu", 1)], &[], &mut problems);
+    let keymap = Keymap::configured(
+        &[binding("Alt", "menu", 1)],
+        &[],
+        &mut problems,
+        Preset::Vieas,
+    );
     assert!(problems.is_empty(), "{problems:?}");
     assert_eq!(keymap.get(&Trigger::bare_alt()), Some(Action::ShowMenu));
     // 绑过又想取消，命令写成空串
@@ -180,6 +185,7 @@ fn a_bare_alt_is_left_alone_by_default_on_every_system_but_can_be_bound() {
         &[binding("Alt", "menu", 1), binding("Alt", "", 2)],
         &[],
         &mut problems,
+        Preset::Vieas,
     );
     assert_eq!(keymap.get(&Trigger::bare_alt()), None);
 }
@@ -581,7 +587,7 @@ fn no_trigger_is_listed_twice_in_the_defaults() {
 
 fn configured(bindings: &[Binding]) -> (Keymap, Vec<String>) {
     let mut problems = Vec::new();
-    let map = Keymap::configured(bindings, &[], &mut problems);
+    let map = Keymap::configured(bindings, &[], &mut problems, Preset::Vieas);
     (map, problems)
 }
 
@@ -731,7 +737,7 @@ fn a_tool_can_carry_its_own_shortcut() {
         },
     ];
     let mut problems = Vec::new();
-    let map = Keymap::configured(&[], &tools, &mut problems);
+    let map = Keymap::configured(&[], &tools, &mut problems, Preset::Vieas);
     assert_eq!(map.get(&key('e', CTRL)), Some(Action::Tool(0)));
     assert_eq!(problems.len(), 1);
     assert!(problems[0].starts_with("第 18 行"), "{}", problems[0]);
@@ -829,7 +835,7 @@ fn uncommenting_every_binding_in_the_template_gives_the_same_keymap() {
     assert_eq!(cfg.problems, Vec::<String>::new());
     assert_eq!(cfg.keys.len(), DEFAULTS.len());
     let mut problems = Vec::new();
-    let from_template = Keymap::configured(&cfg.keys, &[], &mut problems);
+    let from_template = Keymap::configured(&cfg.keys, &[], &mut problems, Preset::Vieas);
     assert!(problems.is_empty(), "{problems:?}");
     let defaults = Keymap::defaults();
     assert_eq!(from_template.map, defaults.map);
@@ -1022,4 +1028,134 @@ fn every_way_a_binding_can_be_wrong_is_explained_in_english_too() {
             assert!(!has_cjk(p), "{p}");
         }
     });
+}
+
+// ---------- 键位预设（#29） ----------
+
+#[test]
+fn both_presets_apply_cleanly_and_share_the_keyboard() {
+    for preset in [Preset::Vieas, Preset::General] {
+        // defaults_for 里 apply 失败会直接 panic：能建出来就是没有冲突、没有写错的行
+        let map = Keymap::defaults_for(preset);
+        assert_eq!(map.preset(), preset);
+        // 键盘绑定两套相同：抽查几个方向键、功能键与字母键
+        assert_eq!(
+            map.get(&named(NamedKey::ArrowRight, Mods::NONE)),
+            Some(Action::Next),
+            "{preset:?}"
+        );
+        assert_eq!(
+            map.get(&key('c', Mods::NONE)),
+            Some(Action::Crop),
+            "{preset:?}"
+        );
+        assert_eq!(
+            map.get(&named(NamedKey::F11, Mods::NONE)),
+            Some(Action::Fullscreen),
+            "{preset:?}"
+        );
+        // 右键拖动两套都是平移
+        assert_eq!(map.drag(Button::Right), DragRole::Pan, "{preset:?}");
+    }
+}
+
+#[test]
+fn the_two_presets_differ_only_in_left_drag_and_double_click() {
+    let vieas = Keymap::defaults_for(Preset::Vieas);
+    assert_eq!(vieas.drag(Button::Left), DragRole::MoveWindow);
+    assert_eq!(
+        vieas.get(&trigger("mouse:left-double")),
+        Some(Action::Escape)
+    );
+    let general = Keymap::defaults_for(Preset::General);
+    assert_eq!(general.drag(Button::Left), DragRole::Pan);
+    assert_eq!(
+        general.get(&trigger("mouse:left-double")),
+        Some(Action::Fullscreen)
+    );
+    // 逐行对比：两套表只有这两处不同（表生成自同一份 DEFAULTS，顺序一致）
+    let v = table(Preset::Vieas);
+    let g = table(Preset::General);
+    assert_eq!(v.len(), g.len());
+    let diffs: Vec<_> = v
+        .iter()
+        .zip(g.iter())
+        .filter(|(a, b)| a != b)
+        .map(|(a, _)| a.0)
+        .collect();
+    assert_eq!(diffs, ["mouse:left-double", "mouse:left-drag"]);
+}
+
+#[test]
+fn user_bindings_layer_over_the_general_preset() {
+    let mut problems = Vec::new();
+    // 用户把左键拖动改回移窗口：压住 general 的平移
+    let map = Keymap::configured(
+        &[binding("mouse:left-drag", "move-window", 1)],
+        &[],
+        &mut problems,
+        Preset::General,
+    );
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(map.drag(Button::Left), DragRole::MoveWindow);
+    // 双击没动过，仍是 general 的全屏
+    assert_eq!(
+        map.get(&trigger("mouse:left-double")),
+        Some(Action::Fullscreen)
+    );
+    // 取消双击：写成空串，general 那一行也被揭掉
+    let map = Keymap::configured(
+        &[binding("mouse:left-double", "", 1)],
+        &[],
+        &mut problems,
+        Preset::General,
+    );
+    assert_eq!(map.get(&trigger("mouse:left-double")), None);
+}
+
+#[test]
+fn the_preset_line_in_config_is_not_a_binding() {
+    let cfg = Config::parse("[keys]\npreset = \"general\"\n");
+    assert_eq!(cfg.keys_preset.as_deref(), Some("general"));
+    assert!(cfg.keys.is_empty(), "preset 不该进绑定列表");
+    assert!(cfg.problems.is_empty(), "{:?}", cfg.problems);
+    let (map, problems) = Keymap::from_config(&cfg);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(map.preset(), Preset::General);
+    assert_eq!(map.drag(Button::Left), DragRole::Pan);
+}
+
+#[test]
+fn an_unknown_preset_name_is_reported_and_falls_back_to_vieas() {
+    let cfg = Config::parse("[keys]\npreset = \"dvorak\"\n");
+    assert_eq!(cfg.keys_preset, None);
+    assert_eq!(cfg.problems.len(), 1);
+    assert!(cfg.problems[0].contains("vieas"), "{}", cfg.problems[0]);
+    assert!(
+        cfg.problems[0].starts_with("第 2 行"),
+        "{}",
+        cfg.problems[0]
+    );
+    let (map, _) = Keymap::from_config(&cfg);
+    assert_eq!(map.preset(), Preset::Vieas);
+    assert_eq!(map.drag(Button::Left), DragRole::MoveWindow);
+}
+
+#[test]
+fn a_missing_preset_line_means_vieas() {
+    // 升级上来的老配置没有这一行：行为与从前逐比特一致（#6 的决定）
+    let cfg = Config::parse("[keys]\n\"Q\" = \"exit\"\n");
+    assert_eq!(cfg.keys_preset, None);
+    let (map, _) = Keymap::from_config(&cfg);
+    assert_eq!(map.preset(), Preset::Vieas);
+    assert_eq!(map.drag(Button::Left), DragRole::MoveWindow);
+    assert_eq!(map.get(&trigger("mouse:left-double")), Some(Action::Escape));
+}
+
+#[test]
+fn preset_names_round_trip() {
+    assert_eq!(Preset::from_name("vieas"), Some(Preset::Vieas));
+    assert_eq!(Preset::from_name("general"), Some(Preset::General));
+    assert_eq!(Preset::from_name("Vieas"), None, "只认逐字小写");
+    assert_eq!(Preset::from_name(""), None);
 }

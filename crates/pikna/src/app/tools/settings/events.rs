@@ -230,7 +230,8 @@ impl State {
         if specs.is_empty() {
             return Err(tr_fmt!("“{}”现在没有按键", name_of(action)));
         }
-        let defaults = Keymap::defaults();
+        // “默认”按当前预设的底表算：general 里没有 vieas 的默认行，反之亦然
+        let defaults = Keymap::defaults_for(self.keymap.preset());
         let mut ops = Vec::new();
         for spec in &specs {
             let owner = self.keymap.command_of(spec)?;
@@ -261,7 +262,7 @@ impl State {
 
     fn plan_reset(&mut self) -> Result<Vec<Op>, String> {
         let action = FIXED[self.command];
-        let defaults: Vec<String> = Keymap::defaults()
+        let defaults: Vec<String> = Keymap::defaults_for(self.keymap.preset())
             .triggers_of(action)
             .iter()
             .map(Trigger::spec)

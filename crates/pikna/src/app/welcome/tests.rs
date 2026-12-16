@@ -95,7 +95,8 @@ fn the_tips_follow_the_keymap_the_user_set() {
     assert_eq!(
         en.tips,
         [
-            "Left-drag: Zoom to a box",
+            // 左键不再是移窗口：Alt+左键拖动那条硬编码提示补位写出来
+            "Left-drag: Zoom to a box · Alt+Left-drag: Move window",
             "Pointer at top edge: Toolbar · Shift+F10: Menu",
             "H: Controls · Esc: Quit",
         ]

@@ -250,6 +250,7 @@ fn a_rebound_shortcut_is_shown_instead_of_the_default() {
         }],
         &[],
         &mut problems,
+        crate::keymap::Preset::Vieas,
     );
     assert!(problems.is_empty(), "{problems:?}");
     let tool = open(entries(&busy_look(), &keymap, &[]), Vec::new());

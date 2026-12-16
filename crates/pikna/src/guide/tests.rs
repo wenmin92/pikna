@@ -616,3 +616,19 @@ fn english_names_are_kept_short_enough_for_the_name_column() {
         }
     });
 }
+
+#[test]
+fn the_alt_left_drag_row_shows_only_when_left_drag_is_not_move_window() {
+    // vieas（默认）：左键拖动就是移窗口，Alt 行不重复出现
+    let list = sheet(&Keymap::defaults());
+    let mouse = group(&list, "鼠标");
+    assert_eq!(value(mouse, "Alt+左键拖动"), None);
+    // general：左键拖动是平移，Alt 行补出来
+    let list = sheet(&Keymap::defaults_for(crate::keymap::Preset::General));
+    let mouse = group(&list, "鼠标");
+    assert_eq!(value(mouse, "左键拖动"), Some("滚动图像（图比窗口大时）"));
+    assert_eq!(
+        value(mouse, "Alt+左键拖动"),
+        Some("移动窗口（全屏时滚动图像）")
+    );
+}

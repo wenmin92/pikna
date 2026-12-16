@@ -121,6 +121,23 @@ pub(super) const DEFAULTS: &[(&str, &str)] = &[
     ("mouse:right-drag", "pan"),
 ];
 
+/// 一个预设的默认绑定表。`vieas` 就是 [`DEFAULTS`] 本身；`general` 只换鼠标那两行
+/// （左键拖动改成平移、双击左键改成切换全屏；右键拖动两套都是平移），其余逐行相同、
+/// 顺序也不变——顺序决定菜单上给每个动作显示哪个键，不能乱。
+pub(super) fn table(preset: Preset) -> Vec<(&'static str, &'static str)> {
+    match preset {
+        Preset::Vieas => DEFAULTS.to_vec(),
+        Preset::General => DEFAULTS
+            .iter()
+            .map(|&(spec, command)| match spec {
+                "mouse:left-double" => (spec, "fullscreen"),
+                "mouse:left-drag" => (spec, "pan"),
+                _ => (spec, command),
+            })
+            .collect(),
+    }
+}
+
 /// 带说明的默认配置文件：每个设置都以注释的形式列出，去掉行首的 `# ` 才生效。
 /// 默认的绑定与命令表都是从代码里生成的，永远和程序的实际行为一致。
 pub fn template() -> String {
