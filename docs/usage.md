@@ -414,7 +414,7 @@ Windows 自带的引擎一次只认一种语言，所以每种要认的语言（
 | `pick-color` | 取色开关：指针下那一点的颜色显示在信息条里，点一下复制颜色值（写法见 view.pick_format） | `K` |
 | `channel-next` | 颜色通道：依次只看红、绿、蓝（有透明度的图再加透明度），再按一次回到彩色；只是换个看法，不改图 | `X` |
 | `channel-prev` | 上一个颜色通道：倒着切，从彩色回到最后一个通道 | `Shift+X` |
-| `fullscreen` | 全屏开关 | `Enter` `F11` |
+| `fullscreen` | 全屏开关 | `Enter` `F11` `mouse:left-double`（仅 general） |
 | `slideshow` | 幻灯片开关（自动翻页，会进入全屏） | `F5` |
 | `pause` | 动画暂停 / 继续播放 | `P` |
 | `frame-prev` | 动画退一帧（会暂停）；多页文档退一页 | `,` `<` |
@@ -445,7 +445,7 @@ Windows 自带的引擎一次只认一种语言，所以每种要认的语言（
 | `rename` | 重命名当前文件 | `F2` |
 | `batch-rename` | 批量重命名：按规则给这个文件夹里的全部图像改名，先预览，改完可撤销 | `Shift+F2` |
 | `exit` | 退出程序 | `Q` |
-| `escape` | 退出全屏；不在全屏时退出程序 | `Escape` `mouse:left-double` |
+| `escape` | 退出全屏；不在全屏时退出程序 | `Escape` `mouse:left-double`（仅 vieas） |
 | `menu` | 弹出菜单 | `Menu` `Shift+F10` `mouse:right` |
 | `settings` | 设置窗口（常规、快捷键、外部工具） | `Ctrl+,` |
 | `help` | 操作一览：现在生效的快捷键与鼠标操作（新手看这个） | `?` `F1` |

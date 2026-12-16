@@ -31,7 +31,7 @@ use crate::codec;
 use crate::config::setting::{show_value, Setting};
 use crate::i18n::tests::has_cjk;
 use crate::i18n::{lang, with_lang, Lang};
-use crate::keymap::{Button, Keymap};
+use crate::keymap::{Button, Keymap, Preset};
 use crate::platform::assoc::choice::PRESETS;
 use crate::ui::toolbar::Action;
 
@@ -67,6 +67,9 @@ fn read_guide(path: &Path) -> String {
 struct Words {
     /// 命令没有默认按键时写的。
     none: &'static str,
+    /// 只在这一套预设里才有的触发，标注在触发后面。
+    only_vieas: &'static str,
+    only_general: &'static str,
     keys_head: &'static str,
     settings_head: &'static str,
     presets_head: &'static str,
@@ -80,6 +83,8 @@ fn words() -> Words {
     match lang() {
         Lang::Zh => Words {
             none: "（没有）",
+            only_vieas: "（仅 vieas）",
+            only_general: "（仅 general）",
             keys_head: "| 命令 | 说明 | 默认的按键与鼠标 |\n| --- | --- | --- |\n",
             settings_head: "| 名字 | 默认值 | 说明 |\n| --- | --- | --- |\n",
             presets_head: "| 名字 | 组合 | 包括 |\n| --- | --- | --- |\n",
@@ -97,6 +102,8 @@ fn words() -> Words {
         },
         Lang::En => Words {
             none: "(none)",
+            only_vieas: " (vieas only)",
+            only_general: " (general only)",
             keys_head: "| Command | Description | Default keys and mouse |\n| --- | --- | --- |\n",
             settings_head: "| Name | Default | Description |\n| --- | --- | --- |\n",
             presets_head: "| Name | Group | Includes |\n| --- | --- | --- |\n",
@@ -128,10 +135,12 @@ fn capitalised(spec: &str) -> String {
     chars.into_iter().collect()
 }
 
-/// 每个命令的名字、说明与默认绑定的按键和鼠标。
+/// 每个命令的名字、说明与默认绑定的按键和鼠标。键盘绑定两套预设相同，差在鼠标上
+/// （左键拖动与双击左键）：两套都有的照写，只有一套有的在后面标注，表对两套用户都不撒谎。
 fn keys() -> String {
     let words = words();
-    let keymap = Keymap::defaults();
+    let vieas = Keymap::defaults_for(Preset::Vieas);
+    let general = Keymap::defaults_for(Preset::General);
     let mut out = String::from(words.keys_head);
     for action in Action::all() {
         let name = match action {
@@ -139,11 +148,29 @@ fn keys() -> String {
             Action::Tool(_) => continue,
             other => format!("`{}`", other.name()),
         };
-        let triggers: Vec<String> = keymap
+        let v: Vec<String> = vieas
             .triggers_of(action)
             .iter()
-            .map(|trigger| format!("`{}`", capitalised(&trigger.spec())))
+            .map(|trigger| trigger.spec())
             .collect();
+        let g: Vec<String> = general
+            .triggers_of(action)
+            .iter()
+            .map(|trigger| trigger.spec())
+            .collect();
+        let mut triggers: Vec<String> = Vec::new();
+        for spec in &v {
+            if g.contains(spec) {
+                triggers.push(format!("`{}`", capitalised(spec)));
+            } else {
+                triggers.push(format!("`{}`{}", capitalised(spec), words.only_vieas));
+            }
+        }
+        for spec in &g {
+            if !v.contains(spec) {
+                triggers.push(format!("`{}`{}", capitalised(spec), words.only_general));
+            }
+        }
         let triggers = if triggers.is_empty() {
             words.none.to_string()
         } else {
@@ -152,8 +179,8 @@ fn keys() -> String {
         let _ = writeln!(out, "| {name} | {} | {triggers} |", action.about());
     }
     out.push_str(&(words.drag)(
-        keymap.drag(Button::Left).name(),
-        keymap.drag(Button::Right).name(),
+        vieas.drag(Button::Left).name(),
+        vieas.drag(Button::Right).name(),
     ));
     out
 }

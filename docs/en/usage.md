@@ -414,7 +414,7 @@ If you would rather not browse this table, press `F1` in the window to see the k
 | `pick-color` | Toggle color picking: the color under the pointer is shown in the info bar, and a click copies its value (see view.pick_format for the format) | `K` |
 | `channel-next` | Color channel: view only red, green and blue in turn (plus alpha for images with transparency), then press again to return to color; it only changes the view, not the image | `X` |
 | `channel-prev` | Previous color channel: cycle backwards, from color back to the last channel | `Shift+X` |
-| `fullscreen` | Toggle fullscreen | `Enter` `F11` |
+| `fullscreen` | Toggle fullscreen | `Enter` `F11` `mouse:left-double` (general only) |
 | `slideshow` | Toggle the slideshow (turns pages automatically and goes fullscreen) | `F5` |
 | `pause` | Pause / resume the animation | `P` |
 | `frame-prev` | Step the animation back one frame (it pauses); for a multi-page document, go back one page | `,` `<` |
@@ -445,7 +445,7 @@ If you would rather not browse this table, press `F1` in the window to see the k
 | `rename` | Rename the current file | `F2` |
 | `batch-rename` | Batch rename: rename every image in this folder by a rule; you get a preview first, and the result can be undone | `Shift+F2` |
 | `exit` | Quit | `Q` |
-| `escape` | Exit fullscreen; when not fullscreen, quit the program | `Escape` `mouse:left-double` |
+| `escape` | Exit fullscreen; when not fullscreen, quit the program | `Escape` `mouse:left-double` (vieas only) |
 | `menu` | Show menu | `Menu` `Shift+F10` `mouse:right` |
 | `settings` | Settings window (General, Shortcuts, External tools) | `Ctrl+,` |
 | `help` | Controls: the shortcuts and mouse actions in effect now (start here if you are new) | `?` `F1` |
