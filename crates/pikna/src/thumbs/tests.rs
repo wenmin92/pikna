@@ -797,8 +797,9 @@ fn the_second_run_is_served_by_the_disk_without_decoding() {
     assert_eq!(entry_count(&disk_dir), 1, "做好的要落到盘上");
     drop(first);
 
-    // 第二轮（相当于关掉再开）：同一个盘目录，maker 一次都不该被调用
-    let before = CALLS.lock().unwrap().len();
+    // 第二轮（相当于关掉再开）：同一个盘目录，maker 一次都不该被调用。
+    // 数的是 unexpected 推的条目——CALLS 是全体并行测试共用的，总长会被别家测试撑大，
+    // 只有这个测试用 unexpected 这个 maker，带它前缀的条目只会来自这一轮（macOS CI 上踩过竞态）
     let second = with_disk(unexpected, &disk_dir);
     second.want(std::slice::from_ref(&src), 96);
     let got = collect(&second, 1);
@@ -816,11 +817,13 @@ fn the_second_run_is_served_by_the_disk_without_decoding() {
         }),
         "角标从盘上复活，不用重解码"
     );
-    assert_eq!(
-        CALLS.lock().unwrap().len(),
-        before,
-        "第二轮一次解码都不该有"
-    );
+    let decodes = CALLS
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(label, _)| label.starts_with("unexpected:"))
+        .count();
+    assert_eq!(decodes, 0, "第二轮一次解码都不该有");
 }
 
 #[test]
