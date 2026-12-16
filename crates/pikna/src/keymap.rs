@@ -66,6 +66,25 @@ impl Preset {
             Preset::General => "general",
         }
     }
+
+    /// 全部预设，按设置窗口里排的顺序（缺省的在前）。
+    pub const ALL: [Preset; 2] = [Preset::Vieas, Preset::General];
+
+    /// 设置窗口里的名字（与欢迎卡片上的叫法一致）。
+    pub fn label(self) -> &'static str {
+        match self {
+            Preset::Vieas => tr("Vieas 式"),
+            Preset::General => tr("通用"),
+        }
+    }
+
+    /// 设置窗口里的一句话说明：两套只差鼠标这两行，键盘绑定相同。
+    pub fn about(self) -> &'static str {
+        match self {
+            Preset::Vieas => tr("左键拖动移动窗口，双击左键相当于按 Esc"),
+            Preset::General => tr("左键拖动平移图像，双击左键切换全屏"),
+        }
+    }
 }
 
 // ---------- 命令的名字 ----------

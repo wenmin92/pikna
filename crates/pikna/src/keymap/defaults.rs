@@ -246,12 +246,13 @@ pub fn template() -> String {
 "),
         tr("
 # 按键与鼠标：左边是按键或鼠标动作，右边是命令；命令写成 \"\" 就是取消它原来的绑定。
-# 下面列的是默认设置。按键写法：Ctrl+Shift+Z、Right、Space、F11、+ ……
+# 下面列的是 vieas 预设的默认设置（两套预设的键盘绑定相同，只差鼠标那两行）。按键写法：Ctrl+Shift+Z、Right、Space、F11、+ ……
 # （Mod 在 macOS 上是 Cmd，其余是 Ctrl；单独按一下 Alt、中间不碰别的键就写 Alt）；鼠标：mouse:left-double、mouse:right、
 # mouse:middle、mouse:back、mouse:forward；滚轮：wheel:up、wheel:down；
 # 拖动：mouse:left-drag、mouse:right-drag（命令是 move-window、pan、zoom-region 或 none；
 # 另外按住 Mod 拖动左键，总是拖出一个框、放大到框里的区域）。
 [keys]
+# preset = \"vieas\"   # 键位预设：vieas 或 general，决定鼠标拖动与双击的默认含义；你自己写过的绑定换预设也不受影响
 "),
     ]
     .concat();

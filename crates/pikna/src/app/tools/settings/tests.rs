@@ -2105,6 +2105,56 @@ fn a_setting_with_a_few_fixed_spellings_is_picked_from_a_row_and_takes_effect_at
 }
 
 #[test]
+fn picking_a_key_preset_writes_it_at_once_and_the_keymap_follows() {
+    let mut rig = Rig::new("");
+    let at = setting_index(Setting::KeysPreset);
+    rig.select(at);
+    // 一排选项，选中的是默认的 Vieas 式；选一下就生效，没有“应用”
+    let (names, selected) = row_of_options(&rig);
+    assert_eq!(names.len(), crate::keymap::Preset::ALL.len());
+    assert_eq!(names[selected], crate::keymap::Preset::Vieas.label());
+    assert!(rig.tool.form.button_enabled("apply").is_none());
+    assert_eq!(rig.items()[at].1, crate::keymap::Preset::Vieas.label());
+    // 默认键表：左键拖动移窗口、双击是 escape
+    assert_eq!(rig.command_of("mouse:left-drag"), "move-window");
+    assert_eq!(rig.command_of("mouse:left-double"), "escape");
+
+    // 选“通用”：写进文件的是配置里的写法，键表跟着换成 general 的鼠标语义
+    rig.pick(general::EDIT, 1);
+    assert_eq!(rig.config().keys_preset.as_deref(), Some("general"));
+    assert!(
+        rig.text.contains("preset = \"general\""),
+        "文件里存的是配置里的写法：{}",
+        rig.text
+    );
+    assert_eq!(rig.command_of("mouse:left-drag"), "pan");
+    assert_eq!(rig.command_of("mouse:left-double"), "fullscreen");
+    assert_eq!(
+        rig.note(general::NOTE),
+        format!(
+            "{}已改为 {}",
+            Setting::KeysPreset.label(),
+            crate::keymap::Preset::General.label()
+        )
+    );
+
+    // 恢复默认：preset 行退回注释，键表回到 vieas 的语义
+    rig.press("default");
+    assert_eq!(rig.config().keys_preset, None);
+    assert_eq!(rig.command_of("mouse:left-drag"), "move-window");
+    assert_eq!(row_of_options(&rig).1, 0);
+}
+
+#[test]
+fn a_preset_written_in_the_config_is_the_row_the_form_opens_with() {
+    // 配置里写着 general：打开面板，选中的就是“通用”，键表也是 general 的
+    let rig = Rig::new("[keys]\npreset = \"general\"\n");
+    let at = setting_index(Setting::KeysPreset);
+    assert_eq!(rig.items()[at].1, crate::keymap::Preset::General.label());
+    assert_eq!(rig.command_of("mouse:left-drag"), "pan");
+}
+
+#[test]
 fn the_theme_setting_is_a_list_with_system_first_then_builtins_and_swatches() {
     let mut rig = Rig::new("");
     let at = setting_index(Setting::Theme);

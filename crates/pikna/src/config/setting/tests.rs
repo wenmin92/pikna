@@ -37,6 +37,7 @@ fn another_text(setting: Setting) -> &'static str {
         Setting::DefaultFormats => "raw svg",
         Setting::Language => "en",
         Setting::Theme => "dark",
+        Setting::KeysPreset => "general",
         Setting::OpenZoom => "keep",
         Setting::PickFormat => "hsl",
         Setting::RenamePattern => "trip-{n}_{date}",
@@ -1098,7 +1099,7 @@ fn get_and_list_show_what_is_in_effect() {
     let plain = list(&Config::default());
     assert!(!plain.contains("默认 "), "{plain}");
     assert!(
-        !plain.contains("keys.") && !plain.contains("tool."),
+        !plain.contains("你写的按键") && !plain.contains("tool."),
         "{plain}"
     );
 }

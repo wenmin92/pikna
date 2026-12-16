@@ -759,6 +759,7 @@ welcome_primary_down welcome_primary_hint welcome_row_hover welcome_row_down
 | --- | --- | --- |
 | `ui.language` | `auto` | 界面用哪种语言（auto 跟着系统；zh 中文；en 英文），改了马上生效 |
 | `ui.theme` | `system` | 界面用哪套颜色（system 跟着系统，也可以写内置或自定义主题的名字），改了马上生效 |
+| `keys.preset` | `vieas` | 按键与鼠标的默认含义（vieas 或 general），改了马上生效；你自己写过的绑定不受影响 |
 | `single_instance` | `false` | 再次启动时把文件交给已经开着的窗口（true 或 false） |
 | `window.on_top` | `false` | 窗口总在别的窗口前面，命令 on-top 可以临时切换（true 或 false） |
 | `window.corner_zoom` | `true` | 拖窗口的四个角，图跟着缩放，松手后窗口收成图的形状（macOS 上没有；true 或 false） |

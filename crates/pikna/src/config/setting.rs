@@ -84,6 +84,7 @@ pub struct Choice {
 pub enum Setting {
     Language,
     Theme,
+    KeysPreset,
     SingleInstance,
     OnTop,
     CornerZoom,
@@ -134,9 +135,10 @@ pub enum Setting {
 }
 
 impl Setting {
-    pub const ALL: [Setting; 49] = [
+    pub const ALL: [Setting; 50] = [
         Setting::Language,
         Setting::Theme,
+        Setting::KeysPreset,
         Setting::SingleInstance,
         Setting::OnTop,
         Setting::CornerZoom,
@@ -191,6 +193,7 @@ impl Setting {
         match self {
             Setting::Language => "ui.language",
             Setting::Theme => "ui.theme",
+            Setting::KeysPreset => "keys.preset",
             Setting::SingleInstance => "single_instance",
             Setting::OnTop => "window.on_top",
             Setting::CornerZoom => "window.corner_zoom",
@@ -248,6 +251,7 @@ impl Setting {
         match self {
             Setting::Language
             | Setting::Theme
+            | Setting::KeysPreset
             | Setting::SingleInstance
             | Setting::OnTop
             | Setting::CornerZoom
@@ -298,6 +302,7 @@ impl Setting {
         match self {
             Setting::Language => tr("界面语言"),
             Setting::Theme => tr("界面主题"),
+            Setting::KeysPreset => tr("键位预设"),
             Setting::SingleInstance => tr("只开一个窗口"),
             Setting::OnTop => tr("窗口总在最前"),
             Setting::CornerZoom => tr("拖窗口的角来缩放"),
@@ -353,6 +358,7 @@ impl Setting {
         match self {
             Setting::Language => tr("界面用哪种语言（auto 跟着系统；zh 中文；en 英文），改了马上生效"),
             Setting::Theme => tr("界面用哪套颜色（system 跟着系统，也可以写内置或自定义主题的名字），改了马上生效"),
+            Setting::KeysPreset => tr("按键与鼠标的默认含义（vieas 或 general），改了马上生效；你自己写过的绑定不受影响"),
             Setting::SingleInstance => tr("再次启动时把文件交给已经开着的窗口（true 或 false）"),
             Setting::OnTop => tr("窗口总在别的窗口前面，命令 on-top 可以临时切换（true 或 false）"),
             Setting::CornerZoom => {
@@ -482,6 +488,7 @@ impl Setting {
             Setting::Background => Kind::Color,
             Setting::SlideshowInterval => Kind::Seconds,
             Setting::Language
+            | Setting::KeysPreset
             | Setting::OpenZoom
             | Setting::PickFormat
             | Setting::RenameExt
@@ -522,6 +529,14 @@ impl Setting {
                     key: pref.key(),
                     label: pref.label(),
                     about: pref.about(),
+                })
+                .collect(),
+            Setting::KeysPreset => crate::keymap::Preset::ALL
+                .iter()
+                .map(|preset| Choice {
+                    key: preset.name(),
+                    label: preset.label(),
+                    about: preset.about(),
                 })
                 .collect(),
             Setting::OpenZoom => OpenZoom::ALL
@@ -584,6 +599,7 @@ impl Setting {
             Setting::DiffGain => Some(DIFF_GAIN),
             Setting::Language
             | Setting::Theme
+            | Setting::KeysPreset
             | Setting::SingleInstance
             | Setting::OnTop
             | Setting::CornerZoom
@@ -629,6 +645,11 @@ impl Setting {
         match self {
             Setting::Language => Value::Str(cfg.language.unwrap_or_default().key().to_string()),
             Setting::Theme => Value::Str(cfg.theme.clone().unwrap_or_else(|| "system".to_string())),
+            Setting::KeysPreset => Value::Str(
+                cfg.keys_preset
+                    .clone()
+                    .unwrap_or_else(|| "vieas".to_string()),
+            ),
             Setting::SingleInstance => Value::Bool(cfg.single_instance),
             Setting::OnTop => Value::Bool(cfg.on_top.unwrap_or(DEFAULT_ON_TOP)),
             Setting::CornerZoom => Value::Bool(cfg.corner_zoom.unwrap_or(DEFAULT_CORNER_ZOOM)),
@@ -804,6 +825,11 @@ impl Setting {
                         ))
                     }
                 }
+                Setting::KeysPreset => crate::keymap::Preset::from_name(raw)
+                    .map(|preset| Value::Str(preset.name().to_string()))
+                    .ok_or_else(|| {
+                        tr_fmt!("“{raw}”不是键位预设，应写 vieas 或 general", raw = raw)
+                    }),
                 Setting::OpenZoom => OpenZoom::from_key(raw)
                     .map(|mode| Value::Str(mode.key().to_string()))
                     .ok_or_else(|| {

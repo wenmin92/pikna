@@ -51,8 +51,6 @@ enum Target {
     Plain(Setting),
     /// 一个按键或鼠标动作（它的写法）。
     Key(String),
-    /// 键位预设（`keys.preset`——preset 不是合法的触发写法，占不了绑定的位子）。
-    KeyPreset,
     /// 第几个（从 0 数起）外部工具的哪一项。
     ToolField(usize, ToolField),
     /// 整个外部工具。
@@ -68,8 +66,6 @@ fn parse_name(name: &str) -> Result<Target, String> {
         let spec = spec.trim();
         return if spec.is_empty() {
             Err(tr("keys. 后面要写按键或鼠标动作，如 keys.Ctrl+S").to_string())
-        } else if spec == "preset" {
-            Ok(Target::KeyPreset)
         } else {
             Ok(Target::Key(spec.to_string()))
         };
@@ -121,8 +117,6 @@ enum Expect {
     Plain(Setting, Value),
     /// 触发的写法与命令的规范名字。
     Key(String, String),
-    /// 键位预设的名字。
-    KeyPreset(String),
     Tool(usize, ToolField, String),
 }
 
@@ -146,14 +140,6 @@ fn verify(expect: &Expect, cfg: &Config, keymap: &Keymap) -> Result<(), String> 
         Expect::Key(spec, command) => {
             let got = keymap.command_of(spec)?;
             if got == *command {
-                Ok(())
-            } else {
-                Err(mismatch(format!("“{got}”")))
-            }
-        }
-        Expect::KeyPreset(name) => {
-            let got = cfg.keys_preset.as_deref().unwrap_or("vieas");
-            if got == name {
                 Ok(())
             } else {
                 Err(mismatch(format!("“{got}”")))
@@ -285,23 +271,6 @@ fn set(text: &str, cfg: &Config, name: &str, raw: &str) -> Result<(String, Expec
             let next = edit::set(text, &at, &Value::Str(command.clone()))?;
             Ok((next, Expect::Key(spec.clone(), command)))
         }
-        Target::KeyPreset => {
-            let name = raw.trim();
-            if keymap::Preset::from_name(name).is_none() {
-                return Err(tr_fmt!(
-                    "键位预设“{name}”不存在，应写 vieas 或 general",
-                    name = name
-                ));
-            }
-            let at = At {
-                place: Place::Table("keys"),
-                key: "preset",
-                quote_key: false,
-                same: None,
-            };
-            let next = edit::set(text, &at, &Value::Str(name.to_string()))?;
-            Ok((next, Expect::KeyPreset(name.to_string())))
-        }
         Target::ToolField(slot, field) => set_tool(text, cfg, slot, field, raw),
         Target::Tool(_) => Err(tr(
             "整个外部工具不能直接设值：分别设 tool.N.run、tool.N.name、tool.N.key；\
@@ -330,15 +299,6 @@ fn unset(text: &str, cfg: &Config, name: &str) -> Result<(String, Expect), Strin
                 key: &spec,
                 quote_key: true,
                 same: Some(&same),
-            };
-            Ok((edit::unset(text, &at)?, Expect::Nothing))
-        }
-        Target::KeyPreset => {
-            let at = At {
-                place: Place::Table("keys"),
-                key: "preset",
-                quote_key: false,
-                same: None,
             };
             Ok((edit::unset(text, &at)?, Expect::Nothing))
         }
@@ -430,7 +390,6 @@ pub fn get(cfg: &Config, name: &str) -> Result<String, String> {
     Ok(match parse_name(name)? {
         Target::Plain(setting) => show_value(&setting.current(cfg)),
         Target::Key(spec) => Keymap::from_config(cfg).0.command_of(&spec)?,
-        Target::KeyPreset => cfg.keys_preset.as_deref().unwrap_or("vieas").to_string(),
         Target::ToolField(slot, field) => field.of(tool_at(cfg, slot)?),
         Target::Tool(_) => {
             return Err(tr(
