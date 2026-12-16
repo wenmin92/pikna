@@ -2651,10 +2651,10 @@ pikna 遇到了内部错误，需要退出。\n\n{why}{hint}	pikna hit an intern
 Alt+左键拖动	Alt+Left-drag
 第一次用：键位习惯选哪套？以后可在设置里改。	First time here: pick a key style. You can change it later in Settings.
 通用	General
-Vieas 式	Vieas style
+Vieas 式	Classic (Vieas)
 键位预设：{name}	Key preset: {name}
 左键拖动平移\n双击全屏	Left-drag: pan\ndouble-click: fullscreen
-左键拖动窗口\n右键拖动平移	Left-drag: move window\nright-drag: pan
+左键拖动窗口\n右键拖动平移	Left-drag: window\nright-drag: pan
 左键拖动移动窗口，双击左键相当于按 Esc	Left-drag moves the window; double-clicking the left button acts like pressing Esc
 左键拖动平移图像，双击左键切换全屏	Left-drag pans the image; double-clicking the left button toggles fullscreen
 键位预设	Key preset

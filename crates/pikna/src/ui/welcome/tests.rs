@@ -800,8 +800,8 @@ fn preset_ask(english: bool) -> PresetAsk<'static> {
             caption: "First time here: pick a key style. You can change it later in Settings.",
             general_name: "General",
             general_desc: "Left-drag pans; double-click: fullscreen",
-            vieas_name: "Vieas style",
-            vieas_desc: "Left-drag moves the window; right-drag pans",
+            vieas_name: "Classic (Vieas)",
+            vieas_desc: "Left-drag: window\nright-drag: pan",
         }
     } else {
         PresetAsk {

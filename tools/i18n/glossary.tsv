@@ -82,6 +82,9 @@
 界面语言	Interface language		“系统的显示语言”（display language）说的是系统，另一回事
 文件夹	Folder|folder	(?i:(?:create|choose|select|open|pick) (?:a |the )?director(?:y|ies)\b)	界面里一律说 folder；directory 只用在技术语境（PATH 里的目录、ZIP 的目录）
 拍摄日期	Date taken	(?i:shoot(?:ing)? date|capture date|date shot)	
+键位预设	Key preset		
+Vieas 式	Classic (Vieas)	(?i:vieas style)	键位预设之一；括号里的 Vieas 记着出处
+通用	General		键位预设之一；说的是键位的通用习惯，不是“普通的”
 
 # ── 美式拼写与撇号 ──
 		(?i:\b(?:colour|grey|behaviour|favourit|centre|organis|recognis|licence|neighbour|defence|artefact|programme|optimis|minimis|maximis|normalis|initialis|serialis|customis|summaris|utilis|synchronis|rasteris|vectoris)\w*|\banalys(?:e|ed|ing)\b|\b(?:cancell|travell|labell|modell)(?:ed|er|ers|ing)\b|\b(?:whilst|amongst|learnt|judgement)\b)	英文版用美式拼写
