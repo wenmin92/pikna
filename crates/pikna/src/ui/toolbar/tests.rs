@@ -7,12 +7,17 @@ fn layout_places_buttons_left_to_right_and_close_at_the_right_edge() {
     let l = layout(800, 14);
     let h = bar_height(14);
     assert_eq!(l.bar_h, h);
-    assert_eq!(l.cells.len(), BUTTONS.len() + 1);
+    assert_eq!(l.cells.len(), BUTTONS.len() + 3);
     assert_eq!(l.cells[0].action, Action::Prev);
     assert_eq!(l.cells[0].x, 0);
     assert_eq!(l.cells[1].x, h);
+    // 右端的窗控聚簇照系统标题栏的顺序：最小化、全屏、关闭，关闭贴住右沿
+    let n = l.cells.len();
+    assert_eq!(l.cells[n - 3].action, Action::Minimize);
+    assert_eq!(l.cells[n - 2].action, Action::Fullscreen);
+    assert_eq!(l.cells[n - 1].action, Action::Close);
+    assert_eq!(l.cells[n - 3].x, 800 - 3 * h);
     let last = l.cells.last().unwrap();
-    assert_eq!(last.action, Action::Close);
     assert_eq!(last.x + last.w, 800);
     // 互不重叠
     for w in l.cells.windows(2) {
@@ -23,18 +28,46 @@ fn layout_places_buttons_left_to_right_and_close_at_the_right_edge() {
 #[test]
 fn narrow_windows_drop_buttons_from_the_right_but_keep_close() {
     let h = bar_height(14);
+    // 五个按钮宽：行里两个，聚簇三个整整齐齐
+    let l = layout(h * 5, 14);
+    let names: Vec<Action> = l.cells.iter().map(|c| c.action).collect();
+    assert_eq!(
+        names,
+        vec![
+            Action::Prev,
+            Action::Next,
+            Action::Minimize,
+            Action::Fullscreen,
+            Action::Close,
+        ]
+    );
+    // 四个按钮宽：行里只剩一个，聚簇还在——窗控比行的尾巴要紧
     let l = layout(h * 4, 14);
     let names: Vec<Action> = l.cells.iter().map(|c| c.action).collect();
     assert_eq!(
         names,
-        vec![Action::Prev, Action::Next, Action::ZoomOut, Action::Close]
+        vec![
+            Action::Prev,
+            Action::Minimize,
+            Action::Fullscreen,
+            Action::Close
+        ]
     );
-    // 比一个按钮还窄：什么也放不下
-    assert!(layout(h - 1, 14).cells.is_empty());
-    // 刚好一个按钮宽：只剩关闭
+    // 三个按钮宽：行里一个都放不下了，聚簇还齐
+    let l = layout(h * 3, 14);
+    let names: Vec<Action> = l.cells.iter().map(|c| c.action).collect();
+    assert_eq!(
+        names,
+        vec![Action::Minimize, Action::Fullscreen, Action::Close]
+    );
+    // 再窄：聚簇从左边开始丢——先最小化，再全屏，关闭留到最后
+    let names: Vec<Action> = layout(h * 2, 14).cells.iter().map(|c| c.action).collect();
+    assert_eq!(names, vec![Action::Fullscreen, Action::Close]);
     let l = layout(h, 14);
     assert_eq!(l.cells.len(), 1);
     assert_eq!(l.cells[0].action, Action::Close);
+    // 比一个按钮还窄：什么也放不下
+    assert!(layout(h - 1, 14).cells.is_empty());
 }
 
 #[test]
@@ -46,9 +79,9 @@ fn hit_testing_uses_cells_and_bar_height() {
     assert_eq!(l.hit(799, 0), Some(Action::Close));
     assert_eq!(l.hit(1, h), None, "条的下沿之外");
     assert_eq!(l.hit(1, -1), None);
-    // 按钮之间没有空隙，按钮区与关闭键之间的空白不触发任何动作
-    let gap_x = l.cells[l.cells.len() - 2].x + h + 5;
-    assert_eq!(l.hit(gap_x, 5), None);
+    // 按钮之间没有空隙；行尾与窗控聚簇之间的空白（拖动把手）不触发任何动作
+    let cluster_x = 800 - 3 * h;
+    assert_eq!(l.hit(cluster_x - 5, 5), None);
     assert!(l.contains(5) && !l.contains(h));
 }
 
@@ -759,14 +792,18 @@ fn the_edit_bar_lists_its_buttons_left_to_right_with_back_at_the_right_edge() {
 fn a_bar_exactly_as_wide_as_its_bar_width_shows_every_button_and_one_less_pixel_drops_one() {
     for (bar, em) in [(Bar::Edit, 14), (Bar::Edit, 20), (Bar::View, 14)] {
         let need = bar_width(bar, em);
-        let (buttons, _) = bar.buttons();
+        let (buttons, tail) = bar.buttons();
         let all = layout_for(bar, need, em);
-        assert_eq!(all.cells.len(), buttons.len() + 1, "{bar:?} {em}：一个不丢");
+        assert_eq!(
+            all.cells.len(),
+            buttons.len() + tail.len(),
+            "{bar:?} {em}：一个不丢"
+        );
         let fewer = layout_for(bar, need - 1, em);
         assert_eq!(
             fewer.cells.len(),
-            buttons.len(),
-            "{bar:?} {em}：少一像素丢一个"
+            buttons.len() - 1 + tail.len(),
+            "{bar:?} {em}：少一像素，行尾丢一个（聚簇不动）"
         );
     }
     // 字号大了要的宽度也跟着大
@@ -810,8 +847,8 @@ fn the_english_labels_are_english_and_make_the_edit_bar_wider() {
         assert!(bar_width(Bar::Edit, 14) > zh);
         let mut seen = 0;
         for bar in [Bar::View, Bar::Edit] {
-            let (buttons, last) = bar.buttons();
-            for (_, face) in buttons.iter().chain(std::iter::once(&last)) {
+            let (buttons, tail) = bar.buttons();
+            for (_, face) in buttons.iter().chain(tail.iter()) {
                 if let Face::Label(s) | Face::Menu(s) = face {
                     assert!(!has_cjk(s.tr()), "{}", s.zh());
                     seen += 1;

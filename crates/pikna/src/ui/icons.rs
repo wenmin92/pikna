@@ -13,6 +13,8 @@ pub enum Icon {
     Save,
     Info,
     Close,
+    /// 最小化：横在下方的一杠（窗口收进任务栏）。
+    Minimize,
     /// 对勾：表单里的复选框。
     Check,
     /// 撤销、重做：箭头拐个弯指回去（重做是它的镜像）。
@@ -99,6 +101,8 @@ const CLOSE: &[Shape] = &[
     Poly(&[p(4.0, 4.0), p(12.0, 12.0)]),
     Poly(&[p(12.0, 4.0), p(4.0, 12.0)]),
 ];
+/// 下方一横：最小化（位置偏低，像沉进任务栏）
+const MINIMIZE: &[Shape] = &[Poly(&[p(3.5, 10.5), p(12.5, 10.5)])];
 const CHECK: &[Shape] = &[Poly(&[p(3.0, 8.5), p(6.5, 12.0), p(13.0, 4.5)])];
 /// 箭头拐个弯指回左边：撤销
 const UNDO: &[Shape] = &[
@@ -151,6 +155,7 @@ fn shapes(icon: Icon) -> &'static [Shape] {
         Icon::Save => SAVE,
         Icon::Info => INFO,
         Icon::Close => CLOSE,
+        Icon::Minimize => MINIMIZE,
         Icon::Check => CHECK,
         Icon::Undo => UNDO,
         Icon::Redo => REDO,
@@ -205,7 +210,7 @@ pub fn render(icon: Icon, size: usize) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 14] = [
+    const ALL: [Icon; 15] = [
         Icon::Prev,
         Icon::Next,
         Icon::ZoomOut,
@@ -216,6 +221,7 @@ mod tests {
         Icon::Save,
         Icon::Info,
         Icon::Close,
+        Icon::Minimize,
         Icon::Check,
         Icon::Undo,
         Icon::Redo,

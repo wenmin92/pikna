@@ -176,6 +176,8 @@ pub enum Action {
     Reload,
     /// 把窗口挪到屏幕工作区的正中。同样没有工具栏按钮。
     CenterWindow,
+    /// 窗口最小化：收进任务栏（或系统里相当的地方）。工具栏右端的窗控聚簇里有一钮。
+    Minimize,
     /// 把当前图像设为桌面壁纸。没有工具栏按钮，只出现在右键菜单里。
     Wallpaper,
     /// 打印当前图像（含还没保存的修改）：Windows 打开系统的“打印图片”向导，
@@ -333,6 +335,7 @@ impl Action {
             | Action::Properties
             | Action::Reload
             | Action::CenterWindow
+            | Action::Minimize
             | Action::Wallpaper
             | Action::Print
             | Action::SortName
@@ -383,6 +386,7 @@ impl Action {
                 | Action::Fullscreen
                 | Action::OnTop
                 | Action::CenterWindow
+                | Action::Minimize
                 | Action::ShowMenu
                 | Action::Palette
                 | Action::Settings
@@ -435,6 +439,7 @@ impl Action {
                 | Action::Fullscreen
                 | Action::OnTop
                 | Action::CenterWindow
+                | Action::Minimize
                 | Action::ShowMenu
                 | Action::Palette
                 | Action::Settings
@@ -452,6 +457,9 @@ enum Face {
     Menu(Msg),
 }
 
+/// 一排按钮：动作配脸面（图标、文字或下拉）。
+type ButtonRow = &'static [(Action, Face)];
+
 /// 工具栏有两套按钮：平时看图用的，和编辑视图里编辑用的。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Bar {
@@ -461,11 +469,11 @@ pub enum Bar {
 }
 
 impl Bar {
-    /// 从左到右的按钮，以及单独靠右的最后一个。
-    fn buttons(self) -> (&'static [(Action, Face)], (Action, Face)) {
+    /// 从左到右的按钮，以及靠右的窗控聚簇（编辑视图里只是“返回”一个）。
+    fn buttons(self) -> (ButtonRow, ButtonRow) {
         match self {
-            Bar::View => (BUTTONS, CLOSE),
-            Bar::Edit => (EDIT_BUTTONS, EDIT_BACK),
+            Bar::View => (BUTTONS, WINDOW_CONTROLS),
+            Bar::Edit => (EDIT_BUTTONS, EDIT_TAIL),
         }
     }
 }
@@ -483,9 +491,13 @@ const BUTTONS: &[(Action, Face)] = &[
     (Action::Save, Face::Icon(Icon::Save)),
     (Action::EditView, Face::Icon(Icon::Edit)),
     (Action::Info, Face::Icon(Icon::Info)),
-    (Action::Fullscreen, Face::Icon(Icon::Fullscreen)),
 ];
-const CLOSE: (Action, Face) = (Action::Close, Face::Icon(Icon::Close));
+/// 右端的窗控聚簇：最小化、全屏、关闭——照系统标题栏的顺序。空着的条身是拖动把手。
+const WINDOW_CONTROLS: &[(Action, Face)] = &[
+    (Action::Minimize, Face::Icon(Icon::Minimize)),
+    (Action::Fullscreen, Face::Icon(Icon::Fullscreen)),
+    (Action::Close, Face::Icon(Icon::Close)),
+];
 
 /// 编辑视图的按钮：窗口窄了从右往左丢，所以最要紧的排在前面（撤销重做、对比、常用变换）。
 /// “返回”单独靠右。
@@ -503,7 +515,7 @@ const EDIT_BUTTONS: &[(Action, Face)] = &[
     (Action::EditMenu(2), Face::Menu(n_("滤镜"))),
     (Action::Save, Face::Icon(Icon::Save)),
 ];
-const EDIT_BACK: (Action, Face) = (Action::EditView, Face::Label(n_("返回")));
+const EDIT_TAIL: &[(Action, Face)] = &[(Action::EditView, Face::Label(n_("返回")))];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Cell {
@@ -574,36 +586,53 @@ fn arrow_room(em: u32) -> i32 {
 
 /// `bar` 这一套按钮一个不丢地排下需要的宽度：常驻在窗口顶上的编辑工具栏，窗口至少要这么宽。
 pub fn bar_width(bar: Bar, em: u32) -> i32 {
-    let (buttons, last) = bar.buttons();
+    let (buttons, tail) = bar.buttons();
     buttons
         .iter()
-        .chain(std::iter::once(&last))
+        .chain(tail.iter())
         .map(|(_, face)| cell_width(*face, em))
         .sum()
 }
 
-/// 窗口宽 `width` 时看图工具栏的排布：放不下的按钮从右往左丢弃，关闭按钮始终保留（窗口够宽时）。
+/// 窗口宽 `width` 时看图工具栏的排布：放不下的按钮从右往左丢弃，右端聚簇最后一个始终保留（窗口够宽时）。
 /// 程序里按当前是哪一套按钮走 [`layout_for`]；这个是测试里省事的写法。
 #[cfg(test)]
 pub fn layout(width: i32, em: u32) -> Layout {
     layout_for(Bar::View, width, em)
 }
 
-/// 窗口宽 `width` 时 `bar` 这一套按钮的排布：放不下的按钮从右往左丢弃，
-/// 最右边那个（看图时是关闭，编辑视图里是返回）始终保留（窗口够宽时）。
+/// 窗口宽 `width` 时 `bar` 这一套按钮的排布：放不下的按钮从右往左丢弃；
+/// 右端聚簇（看图时是最小化、全屏、关闭，编辑视图里是返回）整体靠右，
+/// 窗口窄了聚簇自己从左边开始丢，最右边那个始终保留（窗口够宽时）。
 pub fn layout_for(bar: Bar, width: i32, em: u32) -> Layout {
     let bar_h = bar_height(em);
-    let (buttons, last) = bar.buttons();
-    let last_w = cell_width(last.1, em);
-    let mut cells = Vec::new();
-    if width < last_w {
-        return Layout { bar_h, cells };
+    let (buttons, tail) = bar.buttons();
+    // 聚簇从右往左排：窗口窄了先丢左边的（看图时先丢最小化、再丢全屏），
+    // 最右边的留到最后（看图时是关闭，编辑视图里是返回）
+    let mut tail_x = width;
+    let mut kept = 0;
+    for (_, face) in tail.iter().rev() {
+        let w = cell_width(*face, em);
+        if tail_x - w < 0 {
+            break;
+        }
+        tail_x -= w;
+        kept += 1;
     }
-    let last_x = width - last_w;
+    // 连最右边那个都放不下时整个条是空的：窗控（或返回）是窄窗底下条存在的意义，
+    // 留下一行功能钮却连关都关不掉是本末倒置
+    if kept == 0 {
+        return Layout {
+            bar_h,
+            cells: Vec::new(),
+        };
+    }
+    let kept_tail = &tail[tail.len() - kept..];
+    let mut cells = Vec::new();
     let mut x = 0;
     for (action, face) in buttons {
         let w = cell_width(*face, em);
-        if x + w > last_x {
+        if x + w > tail_x {
             break;
         }
         cells.push(Cell {
@@ -613,11 +642,16 @@ pub fn layout_for(bar: Bar, width: i32, em: u32) -> Layout {
         });
         x += w;
     }
-    cells.push(Cell {
-        action: last.0,
-        x: last_x,
-        w: last_w,
-    });
+    let mut x = tail_x;
+    for (action, face) in kept_tail {
+        let w = cell_width(*face, em);
+        cells.push(Cell {
+            action: *action,
+            x,
+            w,
+        });
+        x += w;
+    }
     Layout { bar_h, cells }
 }
 
@@ -867,6 +901,7 @@ impl Look {
             | Action::NewWindow
             | Action::Info
             | Action::Fullscreen
+            | Action::Minimize
             | Action::Close
             | Action::Escape
             | Action::ShowMenu
@@ -925,8 +960,8 @@ impl Toolbar {
         let theme = c.theme;
         c.fill_rect(0, 0, c.w, lay.bar_h as usize, theme.toolbar.bar_bg);
         let icon_size = (em as f32 * 1.35).round() as usize;
-        let (buttons, last) = look.bar().buttons();
-        let all = buttons.iter().chain(std::iter::once(&last));
+        let (buttons, tail) = look.bar().buttons();
+        let all = buttons.iter().chain(tail.iter());
         for (action, face) in all {
             let Some(cell) = lay.cells.iter().find(|c| c.action == *action) else {
                 continue;

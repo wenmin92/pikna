@@ -174,6 +174,7 @@ const VIEW_MENU: &[Item] = &[
     Item::Act(Action::Slideshow, n_("幻灯片")),
     Item::Act(Action::OnTop, n_("窗口置顶")),
     Item::Act(Action::CenterWindow, n_("窗口居中")),
+    Item::Act(Action::Minimize, n_("窗口最小化")),
 ];
 
 /// “翻页”子菜单：上一张、下一张在主菜单上，这里是跳得更远的去处，以及翻页的顺序。
@@ -670,6 +671,7 @@ impl App {
             Action::Properties => self.show_properties(),
             Action::Reload => self.reload(el),
             Action::CenterWindow => self.center_window(),
+            Action::Minimize => self.minimize_window(),
             Action::Reveal => {
                 if let Some(file) = self.file_target().and_then(Source::container) {
                     platform::reveal_in_file_manager(file);

@@ -108,6 +108,23 @@ fn canvas_drag_role(keymap: &Keymap, button: Button, region: bool, alt: bool) ->
     }
 }
 
+/// 拖动画布时的角色。`on_bar`：拖动从已经露出的工具栏的条身上开始——那里是拖动把手，
+/// 不管哪套预设、按着什么修饰键都挪窗口（主修饰键的拖框放大是对着画面里的图说的，
+/// 条上没有图可框；把手的判定在 `begin_drag` 里，按拖动开始时的位置算）。
+fn canvas_or_bar_drag_role(
+    keymap: &Keymap,
+    button: Button,
+    region: bool,
+    alt: bool,
+    on_bar: bool,
+) -> DragRole {
+    if on_bar {
+        DragRole::MoveWindow
+    } else {
+        canvas_drag_role(keymap, button, region, alt)
+    }
+}
+
 fn drag_start(role: DragRole, button: Button, fullscreen: bool, by_finger: bool) -> DragStart {
     match (role, fullscreen) {
         (DragRole::Pan, _) | (DragRole::MoveWindow, true) => DragStart::Pan,
@@ -236,17 +253,26 @@ impl App {
                 return;
             }
         }
+        // 按在已经露出的工具栏的空白处（按钮在按下时就拦走了，到不了这里）：条身是
+        // 拖动把手——不管配置里的拖动角色是哪套，拖着它都挪窗口（全屏时照旧回落成平移）。
+        // 没露出时顶边就是画面，角色照画布的来。把手的判定用拖动开始时的位置：
+        // 指针在条上时收起倒计时不会走，拖到半截条也不会没，按开始时的样子算不错账。
+        let on_bar = {
+            let lay = self.toolbar_layout();
+            self.chrome.covers((start.0 as i32, start.1 as i32), &lay)
+        };
         let role = if self.gallery.is_some() {
             match (button, self.gallery_in_footer(start)) {
                 (_, true) => gallery::drag_role(self.fullscreen),
                 (_, false) => DragRole::Nothing,
             }
         } else {
-            canvas_drag_role(
+            canvas_or_bar_drag_role(
                 &self.keymap,
                 button,
                 self.region_key_held() && self.can_zoom_region(),
                 self.mods.alt_key(),
+                on_bar,
             )
         };
         // 手指拖要自己挪窗口，只在 Windows 上实测过系统的拖动不跟手指；别的系统照旧交给系统
@@ -708,6 +734,36 @@ mod tests {
         assert_eq!(
             canvas_drag_role(&general, Button::Left, false, false),
             DragRole::Pan
+        );
+    }
+
+    #[test]
+    fn the_toolbar_body_is_a_drag_handle_in_both_presets_and_beats_the_region_modifier() {
+        for preset in [crate::keymap::Preset::Vieas, crate::keymap::Preset::General] {
+            let keymap = Keymap::defaults_for(preset);
+            // 条身上：左键右键都挪窗口，与预设无关
+            for button in [Button::Left, Button::Right] {
+                assert_eq!(
+                    canvas_or_bar_drag_role(&keymap, button, false, false, true),
+                    DragRole::MoveWindow,
+                    "{preset:?} {button:?}"
+                );
+            }
+            // 条身之外：照画布——vieas 移窗口，general 平移
+            assert_eq!(
+                canvas_or_bar_drag_role(&keymap, Button::Left, false, false, false),
+                match preset {
+                    crate::keymap::Preset::Vieas => DragRole::MoveWindow,
+                    crate::keymap::Preset::General => DragRole::Pan,
+                },
+                "{preset:?} 画布"
+            );
+        }
+        // 按着主修饰键也从条身上开始拖：不拖框放大（条上没有图可框），照样挪窗口
+        let keymap = Keymap::defaults();
+        assert_eq!(
+            canvas_or_bar_drag_role(&keymap, Button::Left, true, false, true),
+            DragRole::MoveWindow
         );
     }
 

@@ -214,6 +214,13 @@ impl App {
 
     /// 把窗口挪到所在屏幕工作区的正中，大小不变。全屏时窗口就是整块屏幕，没有位置可挪；
     /// 有的窗口系统（Wayland）不让程序自己挪窗口，这时说一声，而不是毫无反应。
+    /// 窗口最小化：收进任务栏（或系统里相当的地方）；还原是系统那边的事。
+    pub(super) fn minimize_window(&mut self) {
+        if let Some(win) = &self.window {
+            win.set_minimized(true);
+        }
+    }
+
     pub(super) fn center_window(&mut self) {
         let Some(win) = self.window.clone() else {
             return;
