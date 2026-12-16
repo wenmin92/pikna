@@ -49,9 +49,13 @@ Set-Location $root
 #   macOS 9 -> 9.5 MiB (the on-disk thumbnail cache, #28: Windows +23,552 B measured, macOS had only 23 KiB of
 #   headroom left after the thumbnail badges, so the gate would have gone red on the same code; the raise follows
 #   the #30 policy of budgeting headroom for platform noise instead of shaving bytes off features).
+#   Linux 14 -> 14.5 MiB (the first-run keymap preset chooser, #29 slice 3: Windows +53,248 B measured;
+#   x86_64 had only 44,296 B of headroom left after slices 1+2, so the same code would have gone red there.
+#   Same #30 policy; the remaining preset slices are small, but the floating title bar planned next is not,
+#   and a nearly-red gate only gets in its way).
 $windowsBudget = 12MB
 $macBudget = 9.5MB
-$otherBudget = 14MB
+$otherBudget = 14.5MB
 
 # Windows ships a second, tiny file next to pikna.exe: pikna.com, the console entry point (crates/pikna-com).
 # pikna.exe is a GUI program, so a terminal neither waits for it nor hands back its exit code; the launcher

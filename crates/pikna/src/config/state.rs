@@ -315,6 +315,14 @@ pub struct State {
     pub info: bool,
     /// 第一次启动时的操作一览已经弹出过了：只弹一次，以后要看自己按键（见 [`crate::guide`]）。
     pub welcomed: bool,
+    /// 键位预设那一问的进度（#29）。三态：
+    /// `None`——老用户（升级时状态文件里还没有这个键）：永远不问；
+    /// `Some(false)`——装好之后还没问过：第一次见到欢迎卡片时问；
+    /// `Some(true)`——问过了（答没答都算）：不再问。
+    /// 为什么靠它而不是靠“状态文件在不在”：第一次启动就带图的人，状态文件会被
+    /// 最近打开等写出来，可卡片还一次都没露过面——文件在不在分辨不出这种人与老用户，
+    /// 这个键分辨得出（老用户的文件里永远没有它，见 `crate::config::Settings::open`）。
+    pub preset_prompted: Option<bool>,
     /// 翻页的顺序：按什么排、倒不倒序。
     pub sort: Order,
     /// 命令面板里最近执行过的命令（配置文件里的命令名），最近的在前，至多 [`MAX_RECENT`] 个。
@@ -401,6 +409,10 @@ impl State {
         }
         if let Some(Value::Bool(b)) = get(doc.root(), "welcomed") {
             state.welcomed = b;
+        }
+        // 键在不在本身就是信息（三态）；写坏了的当没写：按老用户待，不问
+        if let Some(Value::Bool(b)) = get(doc.root(), "preset_prompted") {
+            state.preset_prompted = Some(b);
         }
         if let Some(Value::Str(text)) = get(doc.root(), "sort") {
             if let Some(key) = SortKey::parse(&text) {
@@ -492,6 +504,10 @@ impl State {
         ));
         put(&mut out, "info", Value::Bool(self.info));
         put(&mut out, "welcomed", Value::Bool(self.welcomed));
+        // 三态：None（老用户）一行都不写——不然这个键一露面，他就变成“还没问过”了
+        if let Some(prompted) = self.preset_prompted {
+            put(&mut out, "preset_prompted", Value::Bool(prompted));
+        }
         put(
             &mut out,
             "sort",
@@ -566,6 +582,7 @@ mod tests {
         let state = State {
             info: true,
             welcomed: true,
+            preset_prompted: Some(true),
             sort: Order {
                 key: SortKey::Modified,
                 reverse: true,

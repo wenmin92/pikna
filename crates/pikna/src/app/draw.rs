@@ -544,6 +544,13 @@ impl App {
                 self.welcome
                     .paint(&mut canvas, &mut self.text, em, words, *live)
             });
+            // 键位预设的一问真的排出来露面了：写下“问过了”，这一次运行问不问由启动时的
+            // 快照管着（app 的 preset_question），这里只管以后的运行——答没答都不再问。
+            // 写不进去不打扰：下次启动还会再问（和 welcomed 一个待遇）。
+            if self.settings.state.preset_prompted == Some(false) && self.welcome.preset_showing() {
+                self.settings.state.preset_prompted = Some(true);
+                self.settings.save_state();
+            }
             if let (false, Some((title, body, accent))) = (carded, notice) {
                 overlay::notice(&mut canvas, &mut self.text, em, &title, &body, accent);
             }

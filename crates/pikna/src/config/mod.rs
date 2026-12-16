@@ -620,16 +620,25 @@ impl Settings {
         let (config, stamp) = paths
             .as_ref()
             .map_or_else(|| (Config::default(), None), |p| read_config(&p.config));
+        let state_existed = paths.as_ref().is_some_and(|p| p.state.exists());
         let saved = paths
             .as_ref()
             .and_then(|p| fs::read(&p.state).ok())
             .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
             .unwrap_or_default();
+        let mut state = State::parse(&saved);
+        if paths.is_some() && !state_existed {
+            // 装好之后第一次启动（连状态文件都还没有）：标记成“还没问过”。
+            // 键一写出来就是存在的证据——以后哪怕带图启动、卡片迟迟不露面，
+            // 第一次见到空窗口的卡片时那一问还等着；老用户的文件里永远没有
+            // 这个键（三态里的 `None`），永远不问。见 `State::preset_prompted`。
+            state.preset_prompted = Some(false);
+        }
         Settings {
             paths,
             config,
             stamp,
-            state: State::parse(&saved),
+            state,
             saved,
         }
     }

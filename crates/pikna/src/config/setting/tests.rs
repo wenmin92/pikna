@@ -799,6 +799,61 @@ fn the_same_trigger_written_differently_is_one_binding() {
 }
 
 #[test]
+fn the_preset_is_written_read_and_unset_like_a_setting() {
+    // 写进去：不占绑定的位置（key 不带引号），读回来生效
+    let out = one("", set_op("keys.preset", "general"));
+    assert!(out.contains("preset = "), "{out}");
+    let parsed = cfg(&out);
+    assert_eq!(parsed.keys_preset.as_deref(), Some("general"));
+    let (keymap, problems) = Keymap::from_config(&parsed);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(keymap.preset(), crate::keymap::Preset::General);
+    assert_eq!(
+        keymap.drag(crate::keymap::Button::Left),
+        crate::keymap::DragRole::Pan
+    );
+
+    // 写错名字：不改文件，说明应该写什么
+    let why = failure("", set_op("keys.preset", "modern"));
+    assert!(why.contains("vieas") && why.contains("general"), "{why}");
+
+    // get 读现在的；没写就读出 vieas
+    assert_eq!(get(&parsed, "keys.preset").unwrap(), "general");
+    assert_eq!(get(&cfg(""), "keys.preset").unwrap(), "vieas");
+
+    // unset 摘掉这一行：回到 vieas 的底表
+    let out2 = one(&out, Op::unset("keys.preset"));
+    let parsed2 = cfg(&out2);
+    assert_eq!(parsed2.keys_preset, None);
+    assert_eq!(
+        Keymap::from_config(&parsed2).0.preset(),
+        crate::keymap::Preset::Vieas
+    );
+}
+
+#[test]
+fn the_preset_line_and_bindings_live_in_the_same_table() {
+    // 预设与用户绑定同写在一节里：底表换成 general，用户行照样压过它
+    let text = "[keys]
+preset = \"general\"
+\"mouse:left-drag\" = \"move-window\"
+";
+    let (keymap, problems) = Keymap::from_config(&cfg(text));
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(keymap.preset(), crate::keymap::Preset::General);
+    // 用户行压过 general 底表的 pan
+    assert_eq!(
+        keymap.drag(crate::keymap::Button::Left),
+        crate::keymap::DragRole::MoveWindow
+    );
+    // 没写过的跟随 general 底表：双击是全屏不是 escape
+    assert_eq!(
+        keymap.command_of("mouse:left-double").unwrap(),
+        "fullscreen"
+    );
+}
+
+#[test]
 fn drag_roles_are_set_like_any_other_binding() {
     let out = one("", set_op("keys.mouse:left-drag", "pan"));
     let (keymap, problems) = Keymap::from_config(&cfg(&out));

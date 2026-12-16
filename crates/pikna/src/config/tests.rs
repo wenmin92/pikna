@@ -954,13 +954,71 @@ impl Drop for TempDir {
 }
 
 #[test]
-fn no_files_means_defaults_and_nothing_gets_written() {
+fn no_files_means_defaults_but_the_fresh_install_marks_itself_on_the_first_save() {
     let dir = TempDir::new("none");
     let mut settings = Settings::open(Some(dir.paths()));
     assert_eq!(settings.config, Config::default());
-    assert_eq!(settings.state, State::default());
+    // 装好之后第一次启动：键位预设的一问还等着，内存里带着“还没问过”；
+    // 其余字段都还是默认的
+    assert_eq!(settings.state.preset_prompted, Some(false));
+    assert_eq!(
+        settings.state,
+        State {
+            preset_prompted: Some(false),
+            ..State::default()
+        }
+    );
     settings.save_state();
-    assert!(!dir.paths().state.exists(), "没有变化就不该创建文件");
+    // 这个标记要跟着第一次写盘落下去：不然带图启动的人，状态文件被最近打开写出来之后，
+    // 就与老用户分辨不开了（见 State::preset_prompted）
+    let text = fs::read_to_string(dir.paths().state).unwrap();
+    assert!(text.contains("preset_prompted = false"), "{text}");
+    // 下一次启动读回来：还是“还没问过”——第一次见到欢迎卡片时那一问还等着
+    assert_eq!(
+        Settings::open(Some(dir.paths())).state.preset_prompted,
+        Some(false)
+    );
+}
+
+#[test]
+fn the_preset_question_tri_state_tells_legacy_users_from_new_ones() {
+    // 老用户：升级前就有状态文件，里头没有这个键——None，永远不问
+    let dir = TempDir::new("legacy");
+    fs::create_dir_all(dir.paths().state.parent().unwrap()).unwrap();
+    fs::write(&dir.paths().state, "welcomed = true\n").unwrap();
+    let mut legacy = Settings::open(Some(dir.paths()));
+    assert_eq!(legacy.state.preset_prompted, None, "键不在是老用户");
+    // 关键护栏：老用户写盘不会把这个键写出来——不然他就变成“还没问过”了
+    legacy.state.info = false;
+    legacy.save_state();
+    let text = fs::read_to_string(dir.paths().state).unwrap();
+    assert!(!text.contains("preset_prompted"), "{text}");
+
+    // 问过了的：Some(true)，不再问
+    let dir2 = TempDir::new("asked");
+    fs::create_dir_all(dir2.paths().state.parent().unwrap()).unwrap();
+    fs::write(&dir2.paths().state, "preset_prompted = true\n").unwrap();
+    assert_eq!(
+        Settings::open(Some(dir2.paths())).state.preset_prompted,
+        Some(true)
+    );
+
+    // 装好之后还没问过的：Some(false)，那一问还等着（带图启动的人走到这里）
+    let dir3 = TempDir::new("waiting");
+    fs::create_dir_all(dir3.paths().state.parent().unwrap()).unwrap();
+    fs::write(&dir3.paths().state, "preset_prompted = false\n").unwrap();
+    assert_eq!(
+        Settings::open(Some(dir3.paths())).state.preset_prompted,
+        Some(false)
+    );
+    // 写坏了的写法当没写：老用户待遇，不问
+    let dir4 = TempDir::new("broken");
+    fs::create_dir_all(dir4.paths().state.parent().unwrap()).unwrap();
+    fs::write(&dir4.paths().state, "preset_prompted = \"yes\"\n").unwrap();
+    assert_eq!(
+        Settings::open(Some(dir4.paths())).state.preset_prompted,
+        None
+    );
 }
 
 #[test]
@@ -985,7 +1043,9 @@ fn state_is_saved_and_comes_back() {
 fn the_state_counts_as_saved_only_when_the_file_really_has_it() {
     let dir = TempDir::new("is-saved");
     let mut settings = Settings::open(Some(dir.paths()));
-    assert!(settings.state_is_saved(), "没改过：与文件（还没有）一致");
+    // 第一次启动就带着“还没问过”的标记：内存与（还没有的）文件不一致，算是没存住；
+    // 这正是它要的——第一次写盘会把这个标记带下去
+    assert!(!settings.state_is_saved(), "标记还没落盘");
     settings.state.welcomed = true;
     assert!(!settings.state_is_saved(), "改了还没写");
     settings.save_state();

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use winit::event_loop::ActiveEventLoop;
 use winit::window::CursorIcon;
 
-use super::{App, Pending, FAILED_FLASH};
+use super::{App, Pending, DONE_FLASH, FAILED_FLASH};
 use crate::config::DEFAULT_RECENT_FILES;
 use crate::i18n::{tr, tr_fmt};
 use crate::keymap::{Button, DragRole, Keymap, Mods, Trigger};
@@ -34,7 +34,18 @@ pub(super) struct Words {
     /// 最近打开的几项，从新到旧：各自显示的名字，与点中它要打开的完整路径（两个一一对应）。
     recent_labels: Vec<String>,
     recent_paths: Vec<String>,
+    /// 键位预设的一问（这一轮运行要问才有）：引子与两个按钮各自的字。
+    preset: Option<PresetWords>,
     tips: Vec<String>,
+}
+
+/// 键位预设那一问的字：全是翻译来的静态字。
+pub(super) struct PresetWords {
+    caption: &'static str,
+    general_name: &'static str,
+    general_desc: &'static str,
+    vieas_name: &'static str,
+    vieas_desc: &'static str,
 }
 
 /// 路径的末一段（文件或文件夹的名字）；没有末一段（根目录）就是整个路径。
@@ -128,7 +139,7 @@ fn row(parts: impl IntoIterator<Item = Option<String>>) -> Option<String> {
 impl Words {
     /// 按现在的键位写：`toolbar` 是设置里有没有开“碰到顶边弹出工具栏”；`recent` 是记着的
     /// 最近打开的路径（从新到旧，设置里关了就传空的），只列前几个。
-    pub(super) fn new(keymap: &Keymap, toolbar: bool, recent: &[String]) -> Words {
+    pub(super) fn new(keymap: &Keymap, toolbar: bool, recent: &[String], ask: bool) -> Words {
         let tips = [
             row([
                 drag_tip(keymap, Button::Left),
@@ -150,6 +161,13 @@ impl Words {
             ]),
         ];
         let recent = &recent[..recent.len().min(RECENT_SHOWN)];
+        let preset = ask.then(|| PresetWords {
+            caption: tr("第一次用：键位习惯选哪套？以后可在设置里改。"),
+            general_name: tr("通用"),
+            general_desc: tr("左键拖动平移\n双击全屏"),
+            vieas_name: tr("Vieas 式"),
+            vieas_desc: tr("左键拖动窗口\n右键拖动平移"),
+        });
         Words {
             lead: tr("把图片、文件夹或压缩包拖进窗口，或者"),
             open: tr("打开图片…"),
@@ -158,6 +176,7 @@ impl Words {
             recent_clear: tr("清除"),
             recent_labels: recent_labels(recent),
             recent_paths: recent.to_vec(),
+            preset,
             tips: tips.into_iter().flatten().collect(),
         }
     }
@@ -173,6 +192,13 @@ impl Words {
                 clear: self.recent_clear,
                 items: &self.recent_labels,
             },
+            preset: self.preset.as_ref().map(|p| card::PresetAsk {
+                caption: p.caption,
+                general_name: p.general_name,
+                general_desc: p.general_desc,
+                vieas_name: p.vieas_name,
+                vieas_desc: p.vieas_desc,
+            }),
             tips: &self.tips,
         }
     }
@@ -257,6 +283,13 @@ impl State {
         self.icon.as_ref().map(|(_, px)| px.as_slice())
     }
 
+    /// 上一次画出来的卡片上有没有键位预设那一问（露面即写“问过了”用的，见 app 的绘制）。
+    pub(super) fn preset_showing(&self) -> bool {
+        self.layout
+            .as_ref()
+            .is_some_and(|layout| layout.preset.is_some())
+    }
+
     /// 不再有画着的卡片（窗口里有图了、在载入、出了错……）：点击不再对着旧的排布。
     pub(super) fn hide(&mut self) {
         self.layout = None;
@@ -287,8 +320,14 @@ impl App {
         } else {
             &[]
         };
-        self.welcome_shown()
-            .then(|| Words::new(&self.keymap, self.chrome.enabled(), recent))
+        self.welcome_shown().then(|| {
+            Words::new(
+                &self.keymap,
+                self.chrome.enabled(),
+                recent,
+                self.preset_question,
+            )
+        })
     }
 
     /// 设置里有没有开“记住最近打开的文件”。
@@ -360,6 +399,8 @@ impl App {
                 Hit::Open => self.run(el, Action::Open),
                 Hit::Recent(row) => self.welcome_open_recent(el, row),
                 Hit::Clear => self.welcome_clear_recent(),
+                Hit::PresetGeneral => self.welcome_pick_preset(crate::keymap::Preset::General),
+                Hit::PresetVieas => self.welcome_pick_preset(crate::keymap::Preset::Vieas),
             }
         }
         true
@@ -395,6 +436,37 @@ impl App {
             self.settings.save_state();
         }
         self.welcome_recent_changed();
+    }
+
+    /// 点了键位预设的一个按钮：写进配置（`preset = "..."`，只动 [keys] 那一节），
+    /// 马上生效，卡片上的那一问就此收场。写不进去就说一声，行为不变（还是 vieas）。
+    fn welcome_pick_preset(&mut self, preset: crate::keymap::Preset) {
+        use crate::config::setting;
+        self.preset_question = false;
+        // 问过就算问过了：写不写进配置都不再问（写不进配置多半也写不进状态，各行其是）
+        if self.settings.state.preset_prompted == Some(false) {
+            self.settings.state.preset_prompted = Some(true);
+            self.settings.save_state();
+        }
+        let ops = [setting::Op::set("keys.preset", preset.name())];
+        match self.change_settings(&ops) {
+            Ok(_) => {
+                let name = match preset {
+                    crate::keymap::Preset::General => tr("通用"),
+                    crate::keymap::Preset::Vieas => tr("Vieas 式"),
+                };
+                self.flash(
+                    tr_fmt!("键位预设：{name}", name = name),
+                    Tone::Normal,
+                    Some(DONE_FLASH),
+                );
+            }
+            Err(why) => self.flash(why, Tone::Error, Some(FAILED_FLASH)),
+        }
+        // 卡片重画：那一问没了，拖动提示跟着新预设改写
+        self.welcome.layout = None;
+        self.welcome.look = Look::default();
+        self.request_redraw();
     }
 
     /// 名单变了：已排好的卡片作废（在重画之前再点不能点到已经不在名单里的行），悬停也重来，重画。

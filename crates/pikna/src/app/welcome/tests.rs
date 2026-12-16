@@ -25,7 +25,7 @@ fn without(actions: &[Action], drags: &[(&str, &str)]) -> Keymap {
 }
 
 fn words(lang: Lang, keymap: &Keymap, toolbar: bool) -> Words {
-    with_lang(lang, || Words::new(keymap, toolbar, &[]))
+    with_lang(lang, || Words::new(keymap, toolbar, &[], false))
 }
 
 fn paths(list: &[&str]) -> Vec<String> {
@@ -133,7 +133,7 @@ fn the_recent_files_are_listed_in_the_order_given_and_only_the_first_few_show() 
         .map(|n| format!("/photos/trip/IMG_{n:04}.jpg"))
         .collect();
     let keymap = Keymap::defaults();
-    let en = with_lang(Lang::En, || Words::new(&keymap, true, &all));
+    let en = with_lang(Lang::En, || Words::new(&keymap, true, &all, false));
     assert_eq!((en.recent_title, en.recent_clear), ("Recent", "Clear"));
     assert_eq!(
         en.recent_labels,
@@ -150,10 +150,10 @@ fn the_recent_files_are_listed_in_the_order_given_and_only_the_first_few_show() 
     for s in [en.recent_title, en.recent_clear] {
         assert!(!has_cjk(s), "英文卡片里不该有汉字：{s}");
     }
-    let zh = with_lang(Lang::Zh, || Words::new(&keymap, true, &all));
+    let zh = with_lang(Lang::Zh, || Words::new(&keymap, true, &all, false));
     assert_eq!((zh.recent_title, zh.recent_clear), ("最近打开", "清除"));
     // 不够五个就有几个列几个；一个也没有就没有这一节
-    let two = with_lang(Lang::En, || Words::new(&keymap, true, &all[..2]));
+    let two = with_lang(Lang::En, || Words::new(&keymap, true, &all[..2], false));
     assert_eq!(two.recent_labels.len(), 2);
     let none = words(Lang::En, &keymap, true);
     assert!(none.recent_labels.is_empty() && none.recent_paths.is_empty());
@@ -226,4 +226,36 @@ fn clicking_a_row_opens_it_if_it_is_still_there_and_otherwise_forgets_it() {
         Pick::Nothing
     );
     assert_eq!(pick(&[], 0, |_| true), Pick::Nothing);
+}
+
+#[test]
+fn the_preset_question_is_written_in_both_languages_only_when_asked() {
+    let keymap = Keymap::defaults();
+    for (lang, caption) in [
+        (Lang::Zh, "第一次用：键位习惯选哪套？以后可在设置里改。"),
+        (
+            Lang::En,
+            "First time here: pick a key style. You can change it later in Settings.",
+        ),
+    ] {
+        let asked = with_lang(lang, || Words::new(&keymap, true, &[], true));
+        let ask = asked.content().preset.expect("问的时候卡片上有这一问");
+        assert_eq!(ask.caption, caption);
+        assert!(!ask.general_name.is_empty() && !ask.general_desc.is_empty());
+        assert!(!ask.vieas_name.is_empty() && !ask.vieas_desc.is_empty());
+        for s in [
+            ask.caption,
+            ask.general_name,
+            ask.general_desc,
+            ask.vieas_name,
+            ask.vieas_desc,
+        ] {
+            if lang == Lang::En {
+                assert!(!has_cjk(s), "英文不该有汉字：{s}");
+            }
+        }
+        // 不问就没有这一节
+        let plain = with_lang(lang, || Words::new(&keymap, true, &[], false));
+        assert!(plain.content().preset.is_none());
+    }
 }

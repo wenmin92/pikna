@@ -252,6 +252,10 @@ pub struct App {
     popup: Option<Popup>,
     /// 空窗口里的欢迎卡片：指针的悬停与按下、上次画出来的排布、缩好的图标。
     welcome: welcome::State,
+    /// 这一次运行，欢迎卡片上要不要问键位预设：启动那一刻按状态文件定下来
+    /// （`Some(false)` 才问），点上哪个按钮就翻成假。写着“问过了”不影响它——
+    /// 那个标记管的是以后的每一次运行，见 `State::preset_prompted`。
+    preset_question: bool,
     /// 开着的文件对话框；开着时窗口不响应指针与键盘（和原生的模态对话框一样）。
     dialog: Option<Dialog>,
     /// 最近一次弹出的对话框的编号；只有编号对得上的答案才会被采用。
@@ -537,6 +541,7 @@ impl App {
             }
         }
         let show_info = settings.state.info;
+        let preset_question = settings.state.preset_prompted == Some(false);
         #[cfg(windows)]
         let theme_state = {
             let mut state = ThemeState::new(
@@ -580,6 +585,7 @@ impl App {
             modal: None,
             popup: None,
             welcome: welcome::State::default(),
+            preset_question,
             dialog: None,
             dialog_ids: 0,
             after_save: None,

@@ -25,6 +25,7 @@ fn zh(tips: &[String]) -> Content<'_> {
         open: "打开图片…",
         open_key: Some("O"),
         recent: Recent::default(),
+        preset: None,
         tips,
     }
 }
@@ -36,6 +37,7 @@ fn en(tips: &[String]) -> Content<'_> {
         open: "Open an image…",
         open_key: Some("O"),
         recent: Recent::default(),
+        preset: None,
         tips,
     }
 }
@@ -105,6 +107,11 @@ fn parts(text: &mut Text, em: u32, l: &Layout) -> Vec<Rect> {
     }
     v.push(line_rect(text, &l.title, l.title_em));
     v.extend(l.lead.iter().map(|x| line_rect(text, x, em)));
+    if let Some(p) = &l.preset {
+        v.extend(p.caption.iter().map(|x| line_rect(text, x, l.tip_em)));
+        v.push(p.general.rect);
+        v.push(p.vieas.rect);
+    }
     v.push(l.button);
     if let Some(r) = &l.recents {
         v.push(line_rect(text, &r.title, l.tip_em));
@@ -784,4 +791,103 @@ fn a_narrow_window_with_recent_files_gets_a_card_that_fits_or_none_at_all() {
         }
     }
     assert!(seen, "宽一点的窗口总该排得下");
+}
+
+/// 中英文的预设一问，字照界面上的写。
+fn preset_ask(english: bool) -> PresetAsk<'static> {
+    if english {
+        PresetAsk {
+            caption: "First time here: pick a key style. You can change it later in Settings.",
+            general_name: "General",
+            general_desc: "Left-drag pans; double-click: fullscreen",
+            vieas_name: "Vieas style",
+            vieas_desc: "Left-drag moves the window; right-drag pans",
+        }
+    } else {
+        PresetAsk {
+            caption: "第一次用：键位习惯选哪套？以后可在设置里改。",
+            general_name: "通用",
+            general_desc: "左键拖动平移，双击全屏",
+            vieas_name: "Vieas 式",
+            vieas_desc: "左键拖动窗口，右键平移",
+        }
+    }
+}
+
+fn preset_content(tips: &[String], english: bool) -> Content<'_> {
+    let mut content = if english { en(tips) } else { zh(tips) };
+    content.preset = Some(preset_ask(english));
+    content
+}
+
+#[test]
+fn the_preset_question_lays_out_two_matching_buttons_in_order() {
+    let Some(mut text) = fonts() else { return };
+    let em = 14;
+    let tips = zh_tips();
+    let content = preset_content(&tips, false);
+    let l = layout(&mut text, em, (640, 480), &content, true).expect("排得下");
+    let p = l.preset.as_ref().expect("预设一问在卡片上");
+    // 两个按钮并排：一样宽一样高，中间有空隙，在引子下面、打开按钮上面
+    let (g, v) = (&p.general.rect, &p.vieas.rect);
+    assert_eq!(g.w, v.w, "一样宽");
+    assert_eq!(g.h, v.h, "一样高");
+    assert_eq!(g.y, v.y, "同一行");
+    assert!(g.x + g.w < v.x, "通用在左、Vieas 式在右，中间有空隙");
+    let caption_bottom = p.caption.last().expect("引子有字").y + text.line_height(l.tip_em);
+    assert!(g.y >= caption_bottom, "按钮在引子下面");
+    assert!(g.y + g.h <= l.button.y, "按钮在打开按钮上面");
+    // 名字与说明的每一行都在自己的按钮里
+    for button in [&p.general, &p.vieas] {
+        let name = line_rect(&mut text, &button.name, em);
+        assert!(inside(button.rect, name), "名字在按钮里 {name:?}");
+        for line in &button.desc {
+            let r = line_rect(&mut text, line, l.tip_em);
+            assert!(inside(button.rect, r), "说明在按钮里 {r:?}");
+        }
+    }
+}
+
+#[test]
+fn the_preset_buttons_are_hit_targets_and_the_question_never_degrades() {
+    let Some(mut text) = fonts() else { return };
+    let tips = zh_tips();
+    let content = preset_content(&tips, false);
+    let l = layout(&mut text, 14, (640, 480), &content, true).expect("排得下");
+    let p = l.preset.as_ref().expect("预设一问在");
+    let at = |r: Rect| (r.x + r.w / 2, r.y + r.h / 2);
+    assert_eq!(l.hit(at(p.general.rect)), Some(Hit::PresetGeneral));
+    assert_eq!(l.hit(at(p.vieas.rect)), Some(Hit::PresetVieas));
+    assert_eq!(l.hit(at(l.button)), Some(Hit::Open), "打开按钮不被盖住");
+
+    // 窗口矮了：提示先让位，预设的一问跟打开按钮一样一直在
+    for h in [400, 330, 260] {
+        let Some(l) = layout(&mut text, 14, (640, h), &content, true) else {
+            continue;
+        };
+        assert!(l.preset.is_some(), "高 {h}：预设一问不让位");
+    }
+}
+
+#[test]
+fn the_card_still_fits_with_the_preset_question_in_both_languages() {
+    let Some(mut text) = fonts() else { return };
+    let em = 14;
+    for english in [false, true] {
+        let tips = if english { en_tips() } else { zh_tips() };
+        let content = preset_content(&tips, english);
+        let l = layout(&mut text, em, (640, 480), &content, true)
+            .unwrap_or_else(|| panic!("{}：排得下", if english { "英文" } else { "中文" }));
+        assert!(l.preset.is_some());
+        let pad = scaled(em, PAD);
+        let inner = Rect {
+            x: l.card.x + pad,
+            y: l.card.y + pad,
+            w: l.card.w - 2 * pad,
+            h: l.card.h - 2 * pad,
+        };
+        for part in parts(&mut text, em, &l) {
+            assert!(inside(inner, part), "{english}：{part:?} 在卡片里头");
+        }
+    }
 }

@@ -58,6 +58,14 @@ impl Preset {
             _ => None,
         }
     }
+
+    /// 配置里写的名字（全小写）。
+    pub fn name(self) -> &'static str {
+        match self {
+            Preset::Vieas => "vieas",
+            Preset::General => "general",
+        }
+    }
 }
 
 // ---------- 命令的名字 ----------

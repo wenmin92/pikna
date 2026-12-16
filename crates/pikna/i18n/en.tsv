@@ -2650,3 +2650,9 @@ pikna 遇到了内部错误，需要退出。\n\n{why}{hint}	pikna hit an intern
 键位预设“{name}”不存在，应写 vieas 或 general	Key preset “{name}” does not exist; write vieas or general
 预设名（字符串）	preset name (a string)
 Alt+左键拖动	Alt+Left-drag
+第一次用：键位习惯选哪套？以后可在设置里改。	First time here: pick a key style. You can change it later in Settings.
+通用	General
+Vieas 式	Vieas style
+键位预设：{name}	Key preset: {name}
+左键拖动平移\n双击全屏	Left-drag: pan\ndouble-click: fullscreen
+左键拖动窗口\n右键拖动平移	Left-drag: move window\nright-drag: pan

@@ -62,8 +62,21 @@ pub struct Content<'a> {
     pub open_key: Option<&'a str>,
     /// 最近打开过的文件；一项也没有就没有这一节。
     pub recent: Recent<'a>,
+    /// 键位预设的一问；不问（老用户、问过了）就是 `None`。
+    pub preset: Option<PresetAsk<'a>>,
     /// 操作提示，一条一段，各自折行。
     pub tips: &'a [String],
+}
+
+/// 键位预设那一问要写的字（#29）：一行小字引子，下面两个并排的按钮，
+/// 各自一行名字加一两行小字说明。通用是推荐项，画成主按钮的样子。
+#[derive(Clone, Copy, Default)]
+pub struct PresetAsk<'a> {
+    pub caption: &'a str,
+    pub general_name: &'a str,
+    pub general_desc: &'a str,
+    pub vieas_name: &'a str,
+    pub vieas_desc: &'a str,
 }
 
 /// “最近打开”一节要写的字：标题、标题行右边的“清除”，以及最近的几项
@@ -79,6 +92,10 @@ pub struct Recent<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hit {
     Open,
+    /// 键位预设那一问的“通用”按钮。
+    PresetGeneral,
+    /// 键位预设那一问的“Vieas 式”按钮。
+    PresetVieas,
     /// “最近打开”里的第几行（从 0 数起，对着这一次排出来的行）。
     Recent(usize),
     /// “最近打开”标题行右边的“清除”。
@@ -112,6 +129,9 @@ pub struct Layout {
     pub button: Rect,
     /// 按钮上的字（放不下时已经省略过）。
     pub button_label: String,
+    /// 键位预设的一问；不问就是 `None`。这一节与“打开”按钮一样不让位：
+    /// 问的这一回是仅有的一回，窗口再矮也是提示与最近打开先走。
+    pub preset: Option<PresetLayout>,
     /// “最近打开”一节；这一档里没有（没有最近的项，或者窗口矮了让位了）就是 `None`。
     pub recents: Option<Recents>,
     pub tips: Vec<Line>,
@@ -128,6 +148,23 @@ pub struct Recents {
     pub rows: Vec<Row>,
 }
 
+/// 键位预设一问排好的样子：引子一行，下面两个并排的按钮。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PresetLayout {
+    /// 引子（小字，会折行——英文比中文长不少，一行不一定放得下）。
+    pub caption: Vec<Line>,
+    pub general: PresetButton,
+    pub vieas: PresetButton,
+}
+
+/// 一个预设按钮：整块能点，里头一行名字、一两行小字说明（都居中）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PresetButton {
+    pub rect: Rect,
+    pub name: Line,
+    pub desc: Vec<Line>,
+}
+
 /// “最近打开”里的一行。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
@@ -139,6 +176,14 @@ pub struct Row {
 impl Layout {
     /// 窗口坐标 `at` 处点得中的东西。
     pub fn hit(&self, at: (i32, i32)) -> Option<Hit> {
+        if let Some(preset) = &self.preset {
+            if preset.general.rect.contains(at) {
+                return Some(Hit::PresetGeneral);
+            }
+            if preset.vieas.rect.contains(at) {
+                return Some(Hit::PresetVieas);
+            }
+        }
         if self.button.contains(at) {
             return Some(Hit::Open);
         }
@@ -338,6 +383,77 @@ fn build(
         y += gap_lead;
     }
 
+    // 键位预设的一问：一行小字引子，下面两个并排的按钮——各自一行名字加一两行
+    // 小字说明，都居中；两个一样宽一样高，高取两边内容里高的那个。
+    let mut preset_layout = None;
+    if let Some(ask) = content.preset {
+        let small = small_em(em);
+        let small_lh = text.line_height(small);
+        y += scaled(em, 0.2);
+        let mut caption = Vec::new();
+        for s in text.wrap(ask.caption, small, inner_w) {
+            caption.push(Line { x: pad, y, s });
+            y += small_lh;
+        }
+        y += scaled(em, 0.45);
+        let gap = scaled(em, 0.6);
+        let col_w = (inner_w - gap) / 2;
+        let (bpx, bpy) = (scaled(em, 0.7), scaled(em, 0.45));
+        let text_w = (col_w - 2 * bpx).max(0);
+        let desc_gap = scaled(em, 0.15);
+        // 说明里的 \n 是有意的分行（左键一行、右键或双击一行），段内再按宽度折行
+        let lines = |desc: &str, text: &mut Text| -> Vec<String> {
+            desc.split('\n')
+                .flat_map(|part| text.wrap(part, small, text_w))
+                .collect()
+        };
+        let gname = text.ellipsize(ask.general_name, em, text_w);
+        let vname = text.ellipsize(ask.vieas_name, em, text_w);
+        let gdesc = lines(ask.general_desc, text);
+        let vdesc = lines(ask.vieas_desc, text);
+        let content_h = |desc: &[String]| 2 * bpy + lh + desc_gap + desc.len() as i32 * small_lh;
+        let bh = content_h(&gdesc).max(content_h(&vdesc));
+        // 一个按钮里的各条线：名字一行居中，说明逐行居中
+        let mut place = |x: i32, name: String, desc: &[String]| {
+            let rect = Rect {
+                x,
+                y,
+                w: col_w,
+                h: bh,
+            };
+            let nw = text.width(&name, em);
+            let name = Line {
+                x: x + (col_w - nw) / 2,
+                y: y + bpy,
+                s: name,
+            };
+            let mut lines = Vec::with_capacity(desc.len());
+            let mut dy = y + bpy + lh + desc_gap;
+            for s in desc {
+                let w = text.width(s, small);
+                lines.push(Line {
+                    x: x + (col_w - w) / 2,
+                    y: dy,
+                    s: s.clone(),
+                });
+                dy += small_lh;
+            }
+            PresetButton {
+                rect,
+                name,
+                desc: lines,
+            }
+        };
+        let general = place(pad, gname, &gdesc);
+        let vieas = place(pad + col_w + gap, vname, &vdesc);
+        preset_layout = Some(PresetLayout {
+            caption,
+            general,
+            vieas,
+        });
+        y += bh + scaled(em, 0.8);
+    }
+
     // 按钮：字靠左，快捷键靠右
     let (bpx, bh) = (scaled(em, BUTTON_PAD_X), scaled(em, BUTTON_HEIGHT));
     let key_w = content.open_key.map_or(0, |k| text.width(k, em));
@@ -399,12 +515,22 @@ fn build(
         y: card.y + r.y,
         ..r
     };
+    let shift_preset = |p: PresetButton| PresetButton {
+        rect: shift_rect(p.rect),
+        name: shift(p.name),
+        desc: p.desc.into_iter().map(shift).collect(),
+    };
     Some(Layout {
         card,
         icon: icon_rel.map(shift_rect),
         title: shift(title),
         title_em,
         lead: lead.into_iter().map(shift).collect(),
+        preset: preset_layout.map(|p| PresetLayout {
+            caption: p.caption.into_iter().map(shift).collect(),
+            general: shift_preset(p.general),
+            vieas: shift_preset(p.vieas),
+        }),
         button: shift_rect(button),
         button_label: label,
         recents: recents.map(|r| Recents {
@@ -455,6 +581,57 @@ pub fn draw(
     text.draw(c, title.x, title.y, &title.s, layout.title_em, theme.accent);
     for l in &layout.lead {
         text.draw(c, l.x, l.y, &l.s, em, theme.overlay.panel_fg);
+    }
+
+    if let Some(preset) = &layout.preset {
+        let small = small_em(em);
+        for l in &preset.caption {
+            text.draw(c, l.x, l.y, &l.s, small, theme.muted);
+        }
+        // 通用是推荐项：主按钮的配色（跟“打开”一套）；Vieas 式是次要的：
+        // 底色用“最近打开”行的悬停/按下两层淡色，字用卡片正文色
+        let one =
+            |c: &mut Canvas, text: &mut Text, button: &PresetButton, hit: Hit, primary: bool| {
+                let r = button.rect;
+                let (fill, name_color) = if primary {
+                    let fill = if look.down == Some(hit) {
+                        theme.welcome.primary_down
+                    } else if look.hover == Some(hit) {
+                        theme.primary_hover
+                    } else {
+                        theme.primary_bg
+                    };
+                    (fill, theme.primary_text)
+                } else {
+                    // 次按钮只有两层淡色：指着与按着同一层，都是“比停着亮一点”
+                    let fill = if look.down == Some(hit) || look.hover == Some(hit) {
+                        theme.welcome.row_down
+                    } else {
+                        theme.welcome.row_hover
+                    };
+                    (fill, theme.overlay.panel_fg)
+                };
+                c.fill_round_rect(
+                    r.x,
+                    r.y,
+                    r.w as usize,
+                    r.h as usize,
+                    scaled(em, 0.4) as usize,
+                    fill,
+                );
+                let name = &button.name;
+                text.draw(c, name.x, name.y, &name.s, em, name_color);
+                let desc_color = if primary {
+                    theme.welcome.primary_hint
+                } else {
+                    theme.muted
+                };
+                for l in &button.desc {
+                    text.draw(c, l.x, l.y, &l.s, small, desc_color);
+                }
+            };
+        one(c, text, &preset.general, Hit::PresetGeneral, true);
+        one(c, text, &preset.vieas, Hit::PresetVieas, false);
     }
 
     let b = layout.button;
