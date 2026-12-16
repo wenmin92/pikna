@@ -227,6 +227,7 @@ const MORE_MENU: &[Item] = &[
     Item::Sep,
     Item::Act(Action::EditConfig, n_("编辑配置文件…")),
     Item::Act(Action::SetDefault, SET_DEFAULT_LABEL),
+    Item::Act(Action::CheckUpdate, n_("检查更新…")),
 ];
 
 /// 右键菜单：主菜单只放最常用的几项和各个子菜单，默认的 640×480 窗口里放得下、不用滚动
@@ -723,6 +724,7 @@ impl App {
             Action::Settings => self.open_settings(el, SettingsLanding::General),
             Action::Palette => self.open_tool(ToolKind::Palette),
             Action::EditConfig => self.edit_config(),
+            Action::CheckUpdate => self.check_update(),
             // Windows 上有一页专门挑格式、一键设成默认；别的系统登记一下就是了
             Action::SetDefault if assoc::CAN_CLAIM => {
                 self.open_settings(el, SettingsLanding::DefaultApps)

@@ -227,6 +227,20 @@ impl App {
         }
     }
 
+    /// 检查更新：用默认浏览器打开 Releases 页，有没有新版本由用户自己看
+    /// （Issue #34；程序自己不联网，联网的是浏览器）。
+    pub(super) fn check_update(&mut self) {
+        const RELEASES: &str = "https://github.com/wenmin92/pikna/releases/latest";
+        match platform::open_in_browser(RELEASES) {
+            Ok(()) => self.flash(
+                tr("已用浏览器打开 Releases 页").into(),
+                Tone::Normal,
+                Some(PROBLEM_FLASH),
+            ),
+            Err(why) => self.flash(why, Tone::Error, Some(FAILED_FLASH)),
+        }
+    }
+
     /// 登记为默认看图软件。Windows 上登记完再打开系统的“默认应用”页，最后一步由用户点选；
     /// Linux 上登记就是设好了。macOS 没有这样的做法，直接把该怎么办说出来。
     /// 结果也在信息条里说了；没成功时返回的是同一句话。

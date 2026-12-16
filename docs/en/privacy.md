@@ -21,7 +21,7 @@ Every statement here can be checked in the source code. Where we cannot do somet
 
 ## Network
 
-Pikna has no code that reaches the internet: there is no HTTP client among its dependencies, no TLS library, and no automatic update mechanism. To find out whether there is a new version, please look at the repository yourself.
+Pikna has no code that reaches the internet: there is no HTTP client among its dependencies, no TLS library, and no automatic update mechanism. The “Check for updates…” item in the menu and the command palette only opens the repository’s Releases page in your default browser—it is the browser that goes online, not Pikna.
 
 The only network socket belongs to the “single instance” feature. It is off by default. When you turn on the setting `single_instance`, the Pikna that is already running listens on a random port on this machine’s loopback address (`127.0.0.1`) and writes the port and a random token into a small file in the configuration folder. When Pikna is started again, the newcomer reads that file, connects, says “open this file”, and exits. It listens on this machine only, so other computers cannot connect; the token keeps other programs on this machine from sending random requests (on Linux and macOS the small file can be read only by the current user). It deletes the small file when it quits.
 
@@ -87,4 +87,4 @@ For what each line of defense does, what each can stop, and which problems fuzzi
 - **Other programs you start are not ours to answer for.** Recognition engines, external tools, the system’s dialogs and the print service treat your data according to their own privacy policies.
 - **The graphical interface on macOS and Linux has so far not been used end to end by anyone on a real desktop.** What is written above about files, the network and temporary files comes from the code and automated tests; some system-specific details have not been verified on a real device.
 
-<!-- translated-from: 96bf30dc3cde -->
+<!-- translated-from: 037ede6c7aed -->

@@ -222,6 +222,9 @@ pub enum Action {
     EditConfig,
     /// 登记为默认看图软件（macOS 上是说明在访达里怎么设）。没有工具栏按钮，只出现在右键菜单里。
     SetDefault,
+    /// 检查更新：用默认浏览器打开 Releases 页，程序自己不联网（Issue #34）。
+    /// 没有工具栏按钮，只出现在右键菜单与命令面板里。
+    CheckUpdate,
     /// 编辑视图：工具栏换成编辑用的那一套（撤销与重做、变换、调色、滤镜，随时能对比原图）。
     /// 再按一次回到看图。
     EditView,
@@ -357,6 +360,7 @@ impl Action {
             | Action::Palette
             | Action::EditConfig
             | Action::SetDefault
+            | Action::CheckUpdate
             | Action::EditView
             | Action::Compare
             | Action::SetReference
@@ -908,7 +912,9 @@ impl Look {
             | Action::EditConfig
             // 设置是自己的窗口，不与面板抢画面，什么时候都能开
             | Action::Settings
-            | Action::SetDefault => true,
+            | Action::SetDefault
+            // 只是请浏览器开个页面，什么也不依赖
+            | Action::CheckUpdate => true,
             Action::Tool(n) => self.has_file && usize::from(n) < self.tool_count,
         }
     }

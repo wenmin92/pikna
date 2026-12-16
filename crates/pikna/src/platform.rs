@@ -622,6 +622,40 @@ pub fn open_in_text_editor(path: &Path) -> Result<(), String> {
     external::spawn(OsStr::new(program), &args, None)
 }
 
+/// 用默认浏览器打开网址：Windows 请 ShellExecute 按默认程序处理 `https` 协议，
+/// macOS 是 `open`，其他系统交给 `xdg-open`。程序自己不联网——联网的是用户点开的浏览器
+/// （Issue #34）。启动后不等它结束；Windows 的 ShellExecute 拿不到明确的结果，
+/// 只能把调用发出去，所以总是返回成功。
+pub fn open_in_browser(url: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let mut text: Vec<u16> = OsString::from(url).encode_wide().collect();
+        text.push(0);
+        // SAFETY: 字符串以 0 结尾且在调用期间有效；返回值不需要（小于等于 32 才是失败，
+        // 但浏览器多半已经起来了，报错只会误导，见函数说明）。
+        unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                text.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            );
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let program = if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
+        external::spawn(OsStr::new(program), &[OsString::from(url)], None)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
