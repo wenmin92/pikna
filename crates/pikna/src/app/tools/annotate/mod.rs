@@ -415,30 +415,35 @@ fn paint_text_preview(c: &mut Canvas, view: &View, mask: &TextMask, at: (f64, f6
     }
 }
 
-/// 箭头的两翼（预览用；最终像素由 raster 的统一箭头画）。
+/// 箭头的头（预览用；最终像素由 raster 的统一箭头画）。几何参数与
+/// `pikna_raster` 的 `arrow` 完全一致——预览看到的有多大，落笔就有多大；
+/// 形状上预览是三角线框、落笔是实心三角，这是预览与成品的既有简繁分工。
 fn paint_arrow_head(c: &mut Canvas, from: (i32, i32), to: (i32, i32), thick: usize, color: u32) {
-    let (dx, dy) = (from.0 - to.0, from.1 - to.1);
+    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
     let len = ((dx * dx + dy * dy) as f64).sqrt();
-    if len < 1.0 {
+    if len < 2.0 {
         return;
     }
-    let head = (thick as f64 * 3.0 + 6.0).min(len * 0.6);
     let ux = dx as f64 / len;
     let uy = dy as f64 / len;
-    let px = -uy * head * 0.5;
-    let py = ux * head * 0.5;
-    let base = (to.0 as f64 + ux * head, to.1 as f64 + uy * head);
-    for sign in [-1.0, 1.0] {
-        c.line(
-            to,
-            (
-                (base.0 + px * sign).round() as i32,
-                (base.1 + py * sign).round() as i32,
-            ),
-            thick,
-            color,
-        );
-    }
+    let head = (thick.max(1) as f64 * 2.5 + 4.0).min(len.max(4.0));
+    let half = head * 0.55;
+    let bx = to.0 as f64 - ux * head;
+    let by = to.1 as f64 - uy * head;
+    let wing = [
+        (
+            (bx - uy * half).round() as i32,
+            (by + ux * half).round() as i32,
+        ),
+        (
+            (bx + uy * half).round() as i32,
+            (by - ux * half).round() as i32,
+        ),
+    ];
+    // 三角的三条边都画：尖到两翼、两翼之间
+    c.line(to, wing[0], thick, color);
+    c.line(to, wing[1], thick, color);
+    c.line(wing[0], wing[1], thick, color);
 }
 
 /// 矩形、椭圆与马赛克选区的预览。矩形画边框，椭圆用折线近似，马赛克再铺一层半透明色。
