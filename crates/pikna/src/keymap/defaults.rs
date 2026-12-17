@@ -161,7 +161,7 @@ pub fn template() -> String {
 "),
         tr("
 [ui]
-# language = \"auto\"   # 界面用哪种语言：auto 跟着系统；zh 中文；en 英文。改了马上生效
+# language = \"auto\"   # 界面用哪种语言：auto 先按 PIKNA_LANG，没设或认不出再跟着系统；zh 中文；en 英文。改了马上生效
 # theme = \"system\"   # 界面主题：system 跟着系统，也可以写内置或自定义主题的名字。改了马上生效
 # toolbar = true   # 指针碰到窗口顶边时弹出工具栏；关掉就不弹，改用快捷键与右键菜单
 # toolbar_delay = 500   # 指针离开工具栏后多久收起，毫秒；0 是一离开就收（0～5000）

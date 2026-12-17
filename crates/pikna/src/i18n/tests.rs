@@ -141,23 +141,40 @@ fn a_language_is_named_in_itself_whatever_the_interface_language_is() {
 }
 
 #[test]
-fn the_environment_beats_the_setting_which_beats_the_system() {
+fn a_fixed_setting_beats_the_environment_which_beats_the_system_only_when_automatic() {
     let system = || Lang::En;
-    // 环境变量压过设置，不管设置是固定的还是自动
-    assert_eq!(choose(Some("zh"), Pref::Fixed(Lang::En), system), Lang::Zh);
-    assert_eq!(choose(Some("en_US"), Pref::Auto, || Lang::Zh), Lang::En);
-    // 环境变量认不出来（或没设）就当它不存在
-    assert_eq!(choose(Some("fr"), Pref::Fixed(Lang::Zh), system), Lang::Zh);
-    assert_eq!(choose(Some(""), Pref::Fixed(Lang::Zh), system), Lang::Zh);
-    assert_eq!(choose(None, Pref::Fixed(Lang::Zh), system), Lang::Zh);
-    // 设置固定了，就不去问系统
+    // A fixed setting is explicit and wins even over a valid environment variable.
+    assert_eq!(choose(Some("zh"), Pref::Fixed(Lang::En), system), Lang::En);
     assert_eq!(
-        choose(None, Pref::Fixed(Lang::En), || panic!("不该问系统")),
+        choose(Some("en_US"), Pref::Fixed(Lang::Zh), system),
+        Lang::Zh
+    );
+    // In automatic mode a valid environment variable wins over the system.
+    assert_eq!(choose(Some("en_US"), Pref::Auto, || Lang::Zh), Lang::En);
+    assert_eq!(choose(Some("zh"), Pref::Auto, system), Lang::Zh);
+    // In automatic mode an invalid or missing environment variable falls through to the system.
+    assert_eq!(choose(Some("fr"), Pref::Auto, || Lang::Zh), Lang::Zh);
+    assert_eq!(choose(Some(""), Pref::Auto, system), Lang::En);
+    assert_eq!(choose(None, Pref::Auto, system), Lang::En);
+    // A fixed setting never asks the system, whether the environment is valid, invalid, or absent.
+    assert_eq!(
+        choose(Some("en"), Pref::Fixed(Lang::Zh), || {
+            panic!("must not ask the system")
+        }),
+        Lang::Zh
+    );
+    assert_eq!(
+        choose(Some("fr"), Pref::Fixed(Lang::En), || {
+            panic!("must not ask the system")
+        }),
         Lang::En
     );
-    // 自动才问系统
-    assert_eq!(choose(None, Pref::Auto, || Lang::Zh), Lang::Zh);
-    assert_eq!(choose(None, Pref::Auto, system), Lang::En);
+    assert_eq!(
+        choose(None, Pref::Fixed(Lang::En), || {
+            panic!("must not ask the system")
+        }),
+        Lang::En
+    );
 }
 
 #[test]

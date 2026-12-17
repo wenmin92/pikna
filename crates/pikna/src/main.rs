@@ -104,6 +104,9 @@ fn main() -> ExitCode {
     if let Some(code) = pin::serve(&args) {
         std::process::exit(code);
     }
+    // Normal startup reads the configured language before any user-facing command-line text;
+    // helper processes above do not read configuration and inherit the parent's language instead.
+    config::configure_language();
     // `pikna convert …` 之类的命令行用法：做完事就退出，不开窗口
     if let Some(code) = cli::run(&args) {
         std::process::exit(code);

@@ -157,7 +157,7 @@ fn the_interface_language_is_read_and_a_wrong_one_is_reported_not_guessed() {
         assert_eq!(cfg.problems, Vec::<String>::new(), "{text}");
         assert_eq!(cfg.language, Some(want), "{text}");
     }
-    // 不写就是没设（跟着系统）
+    // Unset means automatic (the environment, then the system outside tests).
     assert_eq!(Config::parse("[ui]\n").language, None);
     // 没有这种界面：带行号记一条，不生效，也不猜成别的语言
     for line in ["language = \"fr\"", "language = \"\"", "language = 3"] {

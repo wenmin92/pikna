@@ -759,7 +759,7 @@ welcome_primary_down welcome_primary_hint welcome_row_hover welcome_row_down
 
 | 名字 | 默认值 | 说明 |
 | --- | --- | --- |
-| `ui.language` | `auto` | 界面用哪种语言（auto 跟着系统；zh 中文；en 英文），改了马上生效 |
+| `ui.language` | `auto` | 界面用哪种语言（auto 先按 PIKNA_LANG，没设或认不出再跟着系统；zh 中文；en 英文），改了马上生效 |
 | `ui.theme` | `system` | 界面用哪套颜色（system 跟着系统，也可以写内置或自定义主题的名字），改了马上生效 |
 | `keys.preset` | `vieas` | 按键与鼠标的默认含义（vieas 或 general），改了马上生效；你自己写过的绑定不受影响 |
 | `single_instance` | `false` | 再次启动时把文件交给已经开着的窗口（true 或 false） |

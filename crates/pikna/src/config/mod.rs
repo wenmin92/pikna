@@ -110,7 +110,7 @@ pub struct Config {
     pub toolbar_delay: Option<u32>,
     pub navigator_delay: Option<u32>,
     pub flash_time: Option<u32>,
-    /// `[ui]`：界面用哪种语言；没写就是 [`Pref::Auto`]（跟着系统）。
+    /// `[ui]`: the interface language; unset means [`Pref::Auto`] (environment, then system).
     pub language: Option<Pref>,
     /// `[ui]`：界面主题；没写就是 `system`（跟着系统）。
     pub theme: Option<String>,
@@ -592,6 +592,15 @@ impl Paths {
         };
         base.map(|base| in_dir(base.join("pikna")))
     }
+}
+
+/// Read just the configured interface language and apply it.
+///
+/// Startup needs this before command-line parsing so help and usage errors honor a fixed
+/// language setting. [`Settings::load`] reads the same file again later for the full settings.
+pub(crate) fn configure_language() {
+    let language = Paths::locate().and_then(|paths| read_config(&paths.config).0.language);
+    i18n::configure(language);
 }
 
 /// 运行时持有的配置与状态。

@@ -190,7 +190,7 @@ pikna config unset keys.Ctrl+G
 
 ### 换界面语言
 
-设置 `ui.language`：`auto` 跟着系统的语言走，`zh` 是中文，`en` 是英文，改了马上生效。想只在这一次运行里换一种语言看看，把环境变量 `PIKNA_LANG` 设成 `zh` 或 `en`，它压过一切。
+设置 `ui.language`：`zh` 是中文，`en` 是英文，改了马上生效；`auto`（包括没设）先按有效的 `PIKNA_LANG`，没有再跟着系统的语言走。也就是说，`PIKNA_LANG` 设成 `zh` 或 `en` 时压过系统语言，但压不过设置里固定的语言。Windows 上 `pikna.com` 启动器自己的几句提示不读配置，仍先按 `PIKNA_LANG`、再按系统语言；`pikna.exe` 显示与输出的一切按上面的顺序。
 
 ### 让它只开一个窗口
 

@@ -170,7 +170,7 @@ fn set_lang(lang: Lang) {
     LANG.store(lang.to_u8(), Ordering::Relaxed);
 }
 
-/// 设置里的“界面语言”：跟着系统，或者固定用某一种。
+/// The interface language setting: automatic (environment, then system), or one fixed language.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Pref {
     #[default]
@@ -212,7 +212,9 @@ impl Pref {
     /// 设置窗口里的一句话说明。
     pub fn about(self) -> &'static str {
         match self {
-            Pref::Auto => tr("跟着系统的显示语言走；系统是中文就用中文，其余用英文"),
+            Pref::Auto => {
+                tr("先按 PIKNA_LANG；没设或认不出再跟着系统（系统是中文用中文，其余英文）")
+            }
             Pref::Fixed(Lang::Zh) => tr("总是用中文"),
             Pref::Fixed(Lang::En) => tr("总是用英文"),
         }
@@ -223,15 +225,12 @@ impl Pref {
 #[cfg_attr(test, allow(dead_code))] // 测试里不看环境变量；没开 `isolated` 就没有帮手进程
 pub(crate) const LANG_VAR: &str = "PIKNA_LANG";
 
-/// 语言由谁定：环境变量 [`LANG_VAR`]（`zh`、`en`）压过一切，方便临时换一种语言看看；
-/// 其次是设置里固定的；设置是“自动”就问系统。
+/// Decide the interface language: an explicit fixed setting wins; when the setting is automatic,
+/// a valid [`LANG_VAR`] value wins; otherwise ask the system.
 fn choose(env: Option<&str>, pref: Pref, system: impl FnOnce() -> Lang) -> Lang {
-    if let Some(lang) = env.and_then(Lang::parse) {
-        return lang;
-    }
     match pref {
         Pref::Fixed(lang) => lang,
-        Pref::Auto => system(),
+        Pref::Auto => env.and_then(Lang::parse).unwrap_or_else(system),
     }
 }
 

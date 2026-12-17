@@ -904,7 +904,7 @@ welcome_primary_down welcome_primary_hint welcome_row_hover welcome_row_down
 
 | Name | Default | Description |
 | --- | --- | --- |
-| `ui.language` | `auto` | Which language the interface uses (auto follows the system; zh is Chinese; en is English). Changes take effect at once |
+| `ui.language` | `auto` | Which language the interface uses (auto uses PIKNA_LANG first, then follows the system language if that variable is unset or unrecognized; zh is Chinese; en is English). Changes take effect at once |
 | `ui.theme` | `system` | Which color theme the interface uses (system follows the system appearance, or write the name of a built-in or custom theme). Changes take effect at once |
 | `keys.preset` | `vieas` | What keys and the mouse do by default (vieas or general); applies immediately, and bindings you wrote yourself are not affected |
 | `single_instance` | `false` | When started again, open the files in the window that is already open (true or false) |

@@ -87,7 +87,7 @@ The size of the interface text is set by `ui.font_size`, in pixels at 100% scali
 
 ### The interface language is wrong
 
-Use the setting `ui.language`: `auto` follows the system’s language (the first language in the system’s preference list that Pikna supports; English if none is supported), `zh` is Chinese and `en` is English, and a change takes effect at once. To try another language for one run only, set the environment variable `PIKNA_LANG` to `zh` or `en`, which overrides every setting.
+Use the setting `ui.language`: `zh` is Chinese and `en` is English, and a change takes effect at once; `auto` (including when it is unset) uses a valid `PIKNA_LANG` first and otherwise follows the system’s language (the first language in the system’s preference list that Pikna supports; English if none is supported). In other words, setting `PIKNA_LANG` to `zh` or `en` overrides the system language but not a language fixed in the setting. On Windows, the few messages printed by the `pikna.com` launcher itself do not read the configuration and still follow `PIKNA_LANG` and then the system language; everything displayed or printed by `pikna.exe` follows the order above.
 
 ### On Linux, Chinese characters show up as boxes
 
@@ -223,4 +223,4 @@ Please open one in [Issues](https://github.com/wenmin92/pikna/issues/new/choose)
 
 The graphical interface on macOS and Linux has so far not been used end to end by anyone on a real desktop, so a problem you meet on these two systems is very likely one we have not found. Please do tell us.
 
-<!-- translated-from: 5fa653e8d82c -->
+<!-- translated-from: bba8799a56ba -->

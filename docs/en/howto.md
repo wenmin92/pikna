@@ -190,7 +190,7 @@ pikna config unset keys.Ctrl+G
 
 ### Change the interface language
 
-Use the setting `ui.language`: `auto` follows the system’s language, `zh` is Chinese and `en` is English, and a change takes effect at once. To try another language for one run only, set the environment variable `PIKNA_LANG` to `zh` or `en`, which overrides everything.
+Use the setting `ui.language`: `zh` is Chinese and `en` is English, and a change takes effect at once; `auto` (including when it is unset) uses a valid `PIKNA_LANG` first and otherwise follows the system’s language. In other words, setting `PIKNA_LANG` to `zh` or `en` overrides the system language but not a language fixed in the setting. On Windows, the few messages printed by the `pikna.com` launcher itself do not read the configuration and still follow `PIKNA_LANG` and then the system language; everything displayed or printed by `pikna.exe` follows the order above.
 
 ### Keep it to a single window
 
@@ -221,4 +221,4 @@ Run `pikna --help` to see every option of every subcommand, or read the [usage r
 - If you ran into a problem, see [Troubleshooting](troubleshooting.md).
 - If it is not there either, please tell us in [Issues](https://github.com/wenmin92/pikna/issues/new/choose) what you wanted to do. We will add it to the documentation, or tell you honestly that Pikna cannot do it yet.
 
-<!-- translated-from: 23c513505628 -->
+<!-- translated-from: 77dcfe072c2a -->

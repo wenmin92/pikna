@@ -29,6 +29,10 @@ The first public preview. There is nothing earlier to change or fix, so this sec
 - **Two languages**: the interface, the command-line help and the documentation come in English and Chinese; the language follows the system, and can be set in Settings or with `PIKNA_LANG`.
 - **Text as sharp as the system’s**: on Windows the interface text is drawn by the system’s own text engine, with the font’s hinting and your ClearType settings, so it looks the same as in other Windows programs. `PIKNA_TEXT=gray` forces grayscale, and `PIKNA_TEXT=builtin` goes back to Pikna’s own drawing. The right-click menu is about as compact as the system’s, too. File names in the Indic scripts, Thai, Lao and Khmer now use the system fonts that cover them (Nirmala UI, Leelawadee UI and their counterparts on other systems) instead of falling back to boxes; the letters are correct but not yet shaped or reordered (shaping is under evaluation in issue #41).
 
+### Changed
+
+- **Interface language precedence**: a fixed `ui.language` setting now takes precedence over `PIKNA_LANG`; the environment variable overrides the system language only when `ui.language` is `auto` or unset. The `pikna.com` launcher still does not read the configuration, so its own few messages follow `PIKNA_LANG` and then the system language.
+
 ### Known issues
 
 The full list is in [Known limitations](docs/en/limitations.md); these are the ones you are most likely to meet.
