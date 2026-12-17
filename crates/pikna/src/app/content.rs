@@ -1,7 +1,11 @@
 //! 当前显示的内容：图像、错误与占位的呈现，翻页、预读与后台解码结果的接收。
 
-use std::path::Path;
+#[cfg(test)]
+mod tests;
+
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::thread;
 use std::time::Instant;
 
 use pikna_raster::Quality;
@@ -25,6 +29,34 @@ use crate::view::{self, OpenZoom, Rect, View};
 
 /// “新窗口”开出来的窗口，相对第一个窗口的位置往右下错开多少（100% 缩放下的像素数）。
 const CASCADE_SHIFT: f64 = 36.0;
+
+/// 后台列目录跑完的结果（见 [`App::open_listed`]）。
+pub(super) struct OpenOutcome {
+    /// 发出时的打开编号：只采纳还对得上的。
+    pub ticket: u64,
+    pub path: PathBuf,
+    pub arrival: Option<(String, bool)>,
+    pub result: Result<FileList, OpenError>,
+}
+
+#[derive(Debug)]
+pub(super) enum OpenError {
+    /// 真的不存在（`NotFound`）：在最近打开里的条目该摘掉了。
+    Gone,
+    /// 存在（或够不着）但打不开：原因已经组织好。够不着不归进 Gone——
+    /// 网络盘只是暂时够不着时文件还在，不该把它从最近打开里摘掉。
+    Failed(String),
+}
+
+/// 后台线程里的一次打开探测：先问 metadata（够不着的网络盘在这里吃超时——
+/// 在后台吃不冻界面），真的不存在是 Gone；其余打不开按 FileList 的原因说。
+fn open_probe(path: &Path, sort: crate::folder::Order) -> Result<FileList, OpenError> {
+    match std::fs::metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(OpenError::Gone),
+        Err(e) => Err(OpenError::Failed(e.to_string())),
+        Ok(_) => FileList::open(path, sort).map_err(OpenError::Failed),
+    }
+}
 
 impl App {
     pub(super) fn title(&self) -> String {
@@ -338,9 +370,68 @@ impl App {
     }
 
     /// `open_now`，另带一句“到了哪里”（见 [`App::open_folder_now`]），第一张图显示出来时说。
+    ///
+    /// 列目录（`FileList::open`：is_dir 探测、目录枚举、压缩包目录）在后台线程做——
+    /// 本地固态盘上这一切都是亚毫秒，但够不着的网络盘一个探测就是二十几秒，
+    /// 在界面线程做就是窗口冻结（Issue #63）。界面先亮“正在打开…”，结果由
+    /// `finish_open_listed` 在事件循环里收下；再点别的打开会顶掉这一次。
     pub(super) fn open_listed(&mut self, path: &Path, arrival: Option<(String, bool)>) {
         let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-        match FileList::open(&path, self.settings.state.sort) {
+        self.open_ticket += 1;
+        let ticket = self.open_ticket;
+        let slot = self.open_result.clone();
+        let proxy = self.proxy.clone();
+        let sort = self.settings.state.sort;
+        let probe_path = path.clone();
+        let spawned = thread::Builder::new()
+            .name("pikna-open".into())
+            .spawn(move || {
+                let result = open_probe(&probe_path, sort);
+                if let Ok(mut guard) = slot.lock() {
+                    *guard = Some(OpenOutcome {
+                        ticket,
+                        path: probe_path,
+                        arrival,
+                        result,
+                    });
+                }
+                let _ = proxy.send_event(crate::app::UserEvent::FileListed);
+            });
+        if let Err(why) = spawned {
+            // 线程都起不来（内存枯竭）：没有后台可等了，直接说清楚
+            self.stop_waiting();
+            self.fail(open_failed_title(&path), why.to_string());
+            return;
+        }
+        // 过渡态：眼前的图原样留着（换新图一贯如此），信息条说在打开什么
+        let text = tr_fmt!("正在打开 {name}…", name = crate::source::file_name(&path));
+        self.flash(text.clone(), Tone::Normal, None);
+        self.opening_flash = Some(text);
+    }
+
+    /// 后台列目录的结果回来了：编号对得上才采用——之后的打开已经把它顶掉了就整个丢掉。
+    pub(super) fn finish_open_listed(&mut self) {
+        let outcome = self
+            .open_result
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.take());
+        let Some(outcome) = outcome else {
+            return;
+        };
+        if outcome.ticket != self.open_ticket {
+            return;
+        }
+        // “正在打开…”该收了——除非中途有别的提示把它换掉了
+        if self
+            .opening_flash
+            .as_ref()
+            .is_some_and(|opening| self.flash.as_ref().is_some_and(|f| &f.text == opening))
+        {
+            self.flash = None;
+        }
+        self.opening_flash = None;
+        match outcome.result {
             Ok(list) => {
                 // 并排对比对着的是原来那几张：开了别的文件夹（拖进来的、命令行来的），
                 // 钉着的图还在但“刚打开的东西”永远被盖在下面看不见，对比到这里就散了
@@ -348,19 +439,39 @@ impl App {
                 self.sideby = None;
                 self.list = list;
                 // 用户点名要的才记进“最近打开”；翻到相邻文件夹是顺着走的，不算
-                if arrival.is_none() {
-                    self.remember_opened(&path);
+                if outcome.arrival.is_none() {
+                    self.remember_opened(&outcome.path);
                 }
-                self.arrival = arrival;
+                self.arrival = outcome.arrival;
                 self.show_current();
                 // 按拍摄日期排着的话，这个文件夹里还没读的日期到后台去读
                 self.scan_dates(false);
             }
-            Err(why) => {
+            Err(OpenError::Gone) => {
+                self.arrival = None;
+                self.stop_waiting();
+                // 真的不存在：在最近打开里就摘掉（够不着不算——网络回来它还在，见 `open_probe`）
+                let name = outcome.path.to_string_lossy().into_owned();
+                if self.settings.state.forget_file(&name) {
+                    self.settings.save_state();
+                    self.welcome_recent_changed();
+                    self.flash(
+                        tr_fmt!(
+                            "找不到 {name}，已从最近打开里去掉",
+                            name = super::welcome::short_name(&name)
+                        ),
+                        Tone::Error,
+                        Some(super::FAILED_FLASH),
+                    );
+                } else {
+                    self.fail(open_failed_title(&outcome.path), tr("文件不存在").into());
+                }
+            }
+            Err(OpenError::Failed(why)) => {
                 self.arrival = None;
                 // 之前请求的图就算解完了也不该顶掉这条说明
                 self.stop_waiting();
-                self.fail(open_failed_title(&path), why);
+                self.fail(open_failed_title(&outcome.path), why);
             }
         }
     }

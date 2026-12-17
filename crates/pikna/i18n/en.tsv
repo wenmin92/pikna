@@ -2680,3 +2680,5 @@ curl 出了错（退出码 {code}）	curl failed (exit code {code})
 检查更新失败	Update check failed
 回车：打开 Releases 页\nEsc：知道了	Enter: Open the Releases page\nEsc: Got it
 检查更新：请系统的 curl 向 GitHub 查一次有没有新版本，有就领去下载页；只有点了才查，什么也不上传	Check for updates: ask GitHub once via the system curl whether a newer version exists, with the download page offered if so; only checks when invoked, uploads nothing
+正在打开 {name}…	Opening {name}…
+文件不存在	The file does not exist

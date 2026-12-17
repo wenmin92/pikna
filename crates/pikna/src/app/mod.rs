@@ -166,6 +166,8 @@ pub enum UserEvent {
     Open(Option<PathBuf>, Start),
     /// 后台的检查更新跑完了，结果放在 `App::update_result` 里。
     UpdateChecked,
+    /// 后台的列目录（打开文件、文件夹或压缩包）跑完了，结果放在 `App::open_result` 里。
+    FileListed,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -250,6 +252,12 @@ pub struct App {
     edit_queue: VecDeque<EditOp>,
     /// 被“有未保存的修改”拦下的提问；开着时其他操作都不响应。
     modal: Option<Modal>,
+    /// 最近一次发出的打开（列目录）编号；只有编号对得上的结果才会被采用。
+    open_ticket: u64,
+    /// 后台列目录的结果：打开慢介质（网络盘）时界面不冻结的关键（Issue #63）。
+    open_result: Arc<Mutex<Option<crate::app::content::OpenOutcome>>>,
+    /// “正在打开…”常驻条的原文：结果回来时认得出来该不该收。
+    opening_flash: Option<String>,
     /// 检查更新还在后台跑：再点同一个命令不另起一次。
     update_busy: bool,
     /// 检查更新的结果由后台线程放进这里，事件循环收到 `UpdateChecked` 来取。
@@ -589,6 +597,9 @@ impl App {
             busy_hinted: false,
             edit_queue: VecDeque::new(),
             modal: None,
+            open_ticket: 0,
+            open_result: Arc::new(Mutex::new(None)),
+            opening_flash: None,
             update_busy: false,
             update_result: Arc::new(Mutex::new(None)),
             popup: None,
@@ -862,6 +873,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
             UserEvent::Open(file, start) => self.on_handover(el, file, start),
             UserEvent::UpdateChecked => self.finish_update_check(),
+            UserEvent::FileListed => self.finish_open_listed(),
         }
     }
 

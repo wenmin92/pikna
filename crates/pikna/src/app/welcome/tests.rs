@@ -204,31 +204,6 @@ fn names_that_look_alike_are_told_apart_by_their_folder_and_then_by_the_whole_pa
 }
 
 #[test]
-fn clicking_a_row_opens_it_if_it_is_still_there_and_otherwise_forgets_it() {
-    let list = paths(&["/photos/a.jpg", "/photos/b.jpg"]);
-    let seen = std::cell::RefCell::new(Vec::new());
-    let there = |p: &Path| {
-        seen.borrow_mut().push(p.to_path_buf());
-        true
-    };
-    assert_eq!(
-        pick(&list, 1, there),
-        Pick::Open(PathBuf::from("/photos/b.jpg"))
-    );
-    assert_eq!(*seen.borrow(), [PathBuf::from("/photos/b.jpg")]);
-    assert_eq!(
-        pick(&list, 0, |_| false),
-        Pick::Gone("/photos/a.jpg".into())
-    );
-    // 画出来的名单没有这一行：什么也不做，也不去查磁盘
-    assert_eq!(
-        pick(&list, 2, |_| panic!("没有这一行，不该去查")),
-        Pick::Nothing
-    );
-    assert_eq!(pick(&[], 0, |_| true), Pick::Nothing);
-}
-
-#[test]
 fn the_preset_question_is_written_in_both_languages_only_when_asked() {
     let keymap = Keymap::defaults();
     for (lang, caption) in [

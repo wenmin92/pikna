@@ -49,7 +49,7 @@ pub(super) struct PresetWords {
 }
 
 /// 路径的末一段（文件或文件夹的名字）；没有末一段（根目录）就是整个路径。
-fn short_name(path: &str) -> String {
+pub(super) fn short_name(path: &str) -> String {
     Path::new(path).file_name().map_or_else(
         || path.to_owned(),
         |name| name.to_string_lossy().into_owned(),
@@ -201,29 +201,6 @@ impl Words {
             }),
             tips: &self.tips,
         }
-    }
-}
-
-/// 点“最近打开”里的一行该做什么。
-#[derive(Debug, PartialEq, Eq)]
-enum Pick {
-    /// 没有这一行（画出来的名单没有这么长）：什么也不做。
-    Nothing,
-    /// 文件（夹）还在：打开它。
-    Open(PathBuf),
-    /// 已经不在了：从名单里去掉（带着名单里记的那个路径）。
-    Gone(String),
-}
-
-/// 第 `row` 行点下去该做什么；`paths` 是上一次画出来的各行对应的路径，`exists` 查它还在不在。
-fn pick(paths: &[String], row: usize, exists: impl FnOnce(&Path) -> bool) -> Pick {
-    let Some(path) = paths.get(row) else {
-        return Pick::Nothing;
-    };
-    if exists(Path::new(path)) {
-        Pick::Open(PathBuf::from(path))
-    } else {
-        Pick::Gone(path.clone())
     }
 }
 
@@ -410,23 +387,10 @@ impl App {
     /// 就从名单里去掉并说一声。是否还在到点的这一下才查，启动与绘制时不去碰磁盘
     /// （名单里可能有断开的网络盘，查一下要等很久）。
     fn welcome_open_recent(&mut self, el: &ActiveEventLoop, row: usize) {
-        match pick(&self.welcome.paths, row, Path::exists) {
-            Pick::Nothing => {}
-            Pick::Open(path) => self.attempt(el, Pending::Open(path)),
-            Pick::Gone(path) => {
-                if self.settings.state.forget_file(&path) {
-                    self.settings.save_state();
-                }
-                self.welcome_recent_changed();
-                self.flash(
-                    tr_fmt!(
-                        "找不到 {name}，已从最近打开里去掉",
-                        name = short_name(&path)
-                    ),
-                    Tone::Error,
-                    Some(FAILED_FLASH),
-                );
-            }
+        // 还在不在不到这里查了：探测在后台的打开管线里做（够不着的网络盘要查二十几秒，
+        // 界面线程一查就冻结，Issue #63）；真的不存在，结果回来时再从名单里去掉
+        if let Some(path) = self.welcome.paths.get(row) {
+            self.attempt(el, Pending::Open(PathBuf::from(path)));
         }
     }
 
@@ -470,7 +434,7 @@ impl App {
     }
 
     /// 名单变了：已排好的卡片作废（在重画之前再点不能点到已经不在名单里的行），悬停也重来，重画。
-    fn welcome_recent_changed(&mut self) {
+    pub(super) fn welcome_recent_changed(&mut self) {
         self.welcome.layout = None;
         self.welcome.paths.clear();
         self.welcome.look = Look::default();
