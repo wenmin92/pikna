@@ -439,6 +439,10 @@ fn system_rasterizer_with_gray(gray: bool) -> Option<gdi::Gdi> {
     } else {
         [&latin[..], &cjk[..]].concat()
     };
+    // 复杂文种的系统界面字体（Windows 自带）：Nirmala UI 覆盖天城文等十余个印度文种，
+    // Leelawadee UI 覆盖泰文/老挝/高棉——没有它们这些文字只能画豆腐块（Issue #41 实测）。
+    // 它们也带拉丁字形，排在西文之后只为西文没有的字符兜底。
+    faces.extend(["Nirmala UI", "Leelawadee UI"]);
     faces.push("Segoe UI Symbol");
     gdi::Gdi::new(&faces, gray || mode == "gray")
 }
@@ -463,7 +467,7 @@ fn candidates() -> Vec<(PathBuf, u32)> {
         names.iter().map(|f| (dir.join(f), 0)).collect()
     };
     // 微软雅黑兼顾拉丁文与简体中文；其后依次补日文、韩文、繁体、宋体。纯西文字体另放
-    ordered(
+    let mut fonts = ordered(
         files(&[
             "msyh.ttc",
             "YuGothM.ttc",
@@ -472,7 +476,11 @@ fn candidates() -> Vec<(PathBuf, u32)> {
             "simsun.ttc",
         ]),
         files(&["segoeui.ttf", "arial.ttf"]),
-    )
+    );
+    // 复杂文种的系统字体（Windows 自带，GDI 路径同理）：印度各文种与泰文/老挝/高棉。
+    // 排在末尾：它们也带拉丁字形，只为前面字体都没有的字符兜底。
+    fonts.extend(files(&["Nirmala.ttc", "LeelawUI.ttf"]));
+    fonts
 }
 
 /// 界面语言决定先用哪一类字体。中文界面先用中日韩字体（它们兼顾拉丁文）；其他语言先用西文字体：
@@ -537,7 +545,25 @@ fn candidates() -> Vec<(PathBuf, u32)> {
     .iter()
     .map(|p| (PathBuf::from(p), 0))
     .collect();
-    ordered(cjk, latin)
+    let mut fonts = ordered(cjk, latin);
+    // 复杂文种：macOS 自带的 Kohinoor（天城文）与 Ayuthaya（泰文）、各发行版的 Noto
+    // 文种包（Debian/Fedora/Arch 的路径样式都列上；装没装看发行版，找不到就跳过）。
+    // 排在末尾，只为前面字体没有的字符兜底。
+    fonts.extend(
+        [
+            "/System/Library/Fonts/Kohinoor.ttc",
+            "/System/Library/Fonts/Ayuthaya.ttf",
+            "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
+            "/usr/share/fonts/opentype/noto/NotoSansDevanagari-Regular.ttf",
+            "/usr/share/fonts/truetype/noto/NotoSansThai-Regular.ttf",
+            "/usr/share/fonts/opentype/noto/NotoSansThai-Regular.ttf",
+            "/usr/share/fonts/truetype/noto/NotoNaskhArabic-Regular.ttf",
+            "/usr/share/fonts/opentype/noto/NotoNaskhArabic-Regular.ttf",
+        ]
+        .iter()
+        .map(|p| (PathBuf::from(p), 0)),
+    );
+    fonts
 }
 
 /// 不能落在行首的字：逗号、句号、右括号、右引号之类（排版里叫“避头”）。
