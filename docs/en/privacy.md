@@ -15,13 +15,15 @@ Every statement here can be checked in the source code. Where we cannot do somet
 
 ## The short version
 
-- **It does not go online.** There is no code in the program that reaches the internet: no statistics, no update check, no accounts, and no crash reports are uploaded. When an internal error really happens, it only shows a dialog (on Windows) or prints a line in the terminal, telling you what happened.
+- **It does not go online on its own.** There is no code in the program that reaches the internet: no statistics, no accounts, no automatic updates, and no crash reports are uploaded. The single connection happens only after you click “Check for updates…”, and even then it is the system’s own curl that goes online, not Pikna (see below). When an internal error really happens, it only shows a dialog (on Windows) or prints a line in the terminal, telling you what happened.
 - **It uploads nothing.** Your pictures, file names, paths and habits never leave your computer.
 - **It does not touch your files unless you tell it to.** Saving, overwriting, renaming, deleting and batch converting happen only when you click them; before a file is overwritten or deleted, the old file goes to the Recycle Bin first.
 
 ## Network
 
-Pikna has no code that reaches the internet: there is no HTTP client among its dependencies, no TLS library, and no automatic update mechanism. The “Check for updates…” item in the menu and the command palette only opens the repository’s Releases page in your default browser—it is the browser that goes online, not Pikna.
+Pikna has no code that reaches the internet: there is no HTTP client among its dependencies, no TLS library, and no automatic update mechanism.
+
+The only exception is the update check you ask for. When you click “Check for updates…” in the menu or the command palette, Pikna asks the curl bundled with the system to send one GET request to GitHub for the latest release’s version tag, and compares it with its own: if you are already up to date it says so; if a newer version exists it tells you the tag, and pressing Enter opens the download page (then it is the browser that goes online); if the check fails it still offers the Releases page as a fallback. This happens only when you click—there is no automatic checking and nothing in the background; nothing is uploaded beyond that one request itself, though as with any connection, GitHub’s servers see where it came from and when. curl ships with Windows, macOS and desktop Linux; if a computer does not have it, the check simply reports that it cannot run. Note that curl does not honor the Windows system proxy settings (only environment variables), so people who can only reach the internet through a proxy may not be able to check—the fallback to the Releases page is always there.
 
 The only network socket belongs to the “single instance” feature. It is off by default. When you turn on the setting `single_instance`, the Pikna that is already running listens on a random port on this machine’s loopback address (`127.0.0.1`) and writes the port and a random token into a small file in the configuration folder. When Pikna is started again, the newcomer reads that file, connects, says “open this file”, and exits. It listens on this machine only, so other computers cannot connect; the token keeps other programs on this machine from sending random requests (on Linux and macOS the small file can be read only by the current user). It deletes the small file when it quits.
 
@@ -56,6 +58,8 @@ What Pikna cannot do itself, it hands to programs the system already has. Every 
 | Printing | `lp` | Linux, macOS |
 | Setting the desktop wallpaper, showing in the file manager, showing properties | The desktop environment’s own commands; on macOS `osascript` and `open` | Linux, macOS |
 | The external tools you configure | The command you wrote | Every system |
+| Checking for updates | `curl` (bundled with the system) | Every system |
+| Opening the download page and other links | The default browser | Every system |
 
 An external tool is a command you wrote yourself. Pikna only starts it for you and hands it the path of the current picture; what it does is up to it.
 
@@ -87,4 +91,4 @@ For what each line of defense does, what each can stop, and which problems fuzzi
 - **Other programs you start are not ours to answer for.** Recognition engines, external tools, the system’s dialogs and the print service treat your data according to their own privacy policies.
 - **The graphical interface on macOS and Linux has so far not been used end to end by anyone on a real desktop.** What is written above about files, the network and temporary files comes from the code and automated tests; some system-specific details have not been verified on a real device.
 
-<!-- translated-from: 037ede6c7aed -->
+<!-- translated-from: 538eb4602ac9 -->

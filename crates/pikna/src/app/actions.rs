@@ -9,7 +9,7 @@ use winit::window::{Fullscreen, WindowLevel};
 
 use super::dialog::Purpose;
 use super::tools::{FilterKind, SettingsLanding, Tool, ToolKind};
-use super::{App, Drag, Modal, Pending, DONE_FLASH};
+use super::{App, Drag, Pending, DONE_FLASH};
 use crate::archive;
 use crate::codec;
 use crate::config::{ToolSpec, MAX_TOOLS};
@@ -527,7 +527,7 @@ impl App {
     /// 鼠标与滚轮触发的用指针所在处，别的用画面那一块的中心。
     pub(super) fn run_at(&mut self, el: &ActiveEventLoop, action: Action, anchor: (f64, f64)) {
         // 提问开着时只认提问自己的按键；窗口的关闭按钮例外（等于再提一次退出）
-        if matches!(self.modal, Some(Modal::Unsaved(_))) && action != Action::Close {
+        if self.modal.is_some() && action != Action::Close {
             return;
         }
         if !self.toolbar_look().enabled(action) {

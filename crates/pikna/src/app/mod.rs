@@ -68,7 +68,7 @@ mod zoom;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use pikna_raster::{Plane, Quality};
@@ -164,6 +164,8 @@ pub enum UserEvent {
     /// 另一个 pikna 进程把文件交过来了（单实例，见 [`crate::instance`]）；
     /// `None` 是只要把窗口带到前面。后面是它命令行上的起始参数。
     Open(Option<PathBuf>, Start),
+    /// 后台的检查更新跑完了，结果放在 `App::update_result` 里。
+    UpdateChecked,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -248,6 +250,10 @@ pub struct App {
     edit_queue: VecDeque<EditOp>,
     /// 被“有未保存的修改”拦下的提问；开着时其他操作都不响应。
     modal: Option<Modal>,
+    /// 检查更新还在后台跑：再点同一个命令不另起一次。
+    update_busy: bool,
+    /// 检查更新的结果由后台线程放进这里，事件循环收到 `UpdateChecked` 来取。
+    update_result: Arc<Mutex<Option<crate::update::Outcome>>>,
     /// 窗口内的右键菜单（Windows 上设了 `PIKNA_MENU=native` 时不用它）；开着时键盘与指针都归它。
     popup: Option<Popup>,
     /// 空窗口里的欢迎卡片：指针的悬停与按下、上次画出来的排布、缩好的图标。
@@ -412,8 +418,7 @@ pub struct App {
     flash: Option<Flash>,
     /// 常驻信息条（`I` 键切换）。
     show_info: bool,
-    /// Linux 上把 xdg-desktop-portal 的查询结果送回事件循环。
-    #[cfg(all(unix, not(target_os = "macos")))]
+    /// 后台线程把结果送回事件循环（Linux 上是明暗查询；各平台都有检查更新）。
     proxy: EventLoopProxy<UserEvent>,
     /// Linux 上一次重新聚焦后的明暗查询还在路上。
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -493,6 +498,7 @@ impl App {
     ) -> Self {
         let jobs_proxy = proxy.clone();
         let thumbs_proxy = proxy.clone();
+        let app_proxy = proxy.clone();
         #[cfg(any(windows, all(unix, not(target_os = "macos"))))]
         let theme_proxy = proxy.clone();
         let loader = Loader::new(move || {
@@ -583,6 +589,8 @@ impl App {
             busy_hinted: false,
             edit_queue: VecDeque::new(),
             modal: None,
+            update_busy: false,
+            update_result: Arc::new(Mutex::new(None)),
             popup: None,
             welcome: welcome::State::default(),
             preset_question,
@@ -669,8 +677,7 @@ impl App {
             toast: None,
             flash: None,
             show_info,
-            #[cfg(all(unix, not(target_os = "macos")))]
-            proxy: theme_proxy,
+            proxy: app_proxy,
             #[cfg(all(unix, not(target_os = "macos")))]
             system_theme_query: false,
             settings,
@@ -854,6 +861,7 @@ impl ApplicationHandler<UserEvent> for App {
                 self.apply_system_theme(theme);
             }
             UserEvent::Open(file, start) => self.on_handover(el, file, start),
+            UserEvent::UpdateChecked => self.finish_update_check(),
         }
     }
 

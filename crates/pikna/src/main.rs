@@ -43,6 +43,7 @@ mod startup;
 mod thumbs;
 mod touch;
 mod ui;
+mod update;
 mod view;
 
 use std::ffi::{OsStr, OsString};

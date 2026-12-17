@@ -153,13 +153,43 @@ impl App {
 
     /// 窗口正中的说明面板：（标题，正文，强调色）。
     pub(super) fn notice_content(&self) -> Option<(String, String, u32)> {
-        if let Some(Modal::Unsaved(_)) = &self.modal {
-            return Some((
-                tr("有未保存的修改").into(),
-                tr("这张图已经被编辑，还没有保存。\n\nS 或回车：另存为…\nD：放弃修改\nEsc：取消")
+        if let Some(modal) = &self.modal {
+            let content = match modal {
+                Modal::Unsaved(_) => (
+                    tr("有未保存的修改").into(),
+                    tr("这张图已经被编辑，还没有保存。
+
+S 或回车：另存为…
+D：放弃修改
+Esc：取消")
                     .into(),
-                self.theme().accent,
-            ));
+                    self.theme().accent,
+                ),
+                Modal::UpdateNewer(tag) => (
+                    tr_fmt!("发现新版本 {tag}", tag = tag),
+                    tr_fmt!(
+                        "当前版本 {current}
+
+回车：打开下载页
+Esc：知道了",
+                        current = env!("CARGO_PKG_VERSION")
+                    ),
+                    self.theme().accent,
+                ),
+                Modal::UpdateFailed(why) => (
+                    tr("检查更新失败").into(),
+                    format!(
+                        "{}
+
+{}",
+                        why,
+                        tr("回车：打开 Releases 页
+Esc：知道了")
+                    ),
+                    self.theme().accent_error,
+                ),
+            };
+            return Some(content);
         }
         if let Some((title, why)) = &self.error {
             // 原因本来是接在“打不开某某：”后面的小写片段（英文里是 “not a recognized image”），这里单独成段，要大写

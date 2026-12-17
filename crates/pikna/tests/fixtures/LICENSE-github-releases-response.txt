@@ -1,0 +1,4 @@
+github-releases-response.json 是 pikna 自己的仓库在 GitHub REST API 上的应答实录
+（GET https://api.github.com/repos/wenmin92/pikna/releases?per_page=1 ，
+2026-12-17 录制，v0.1.0-rc.1 是唯一发布的版本）。内容是本仓库自己的发布
+元数据，仅作为 update 模块解析逻辑的测试夹具。

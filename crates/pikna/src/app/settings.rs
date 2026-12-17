@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use super::tools::DefaultsJob;
-use super::{App, GalleryPrefs, DONE_FLASH, FAILED_FLASH, LAST_STEP_FLASH, PROBLEM_FLASH};
+use super::{App, GalleryPrefs, Modal, DONE_FLASH, FAILED_FLASH, LAST_STEP_FLASH, PROBLEM_FLASH};
 use crate::config::setting::{Op, Setting};
 use crate::config::{
     self, DEFAULT_BACKGROUND, DEFAULT_CACHE_MB, DEFAULT_CHANNEL_COLOR, DEFAULT_CORNER_ZOOM,
@@ -14,13 +14,16 @@ use crate::config::{
 };
 use crate::external;
 use crate::i18n;
-use crate::i18n::{tr, tr_fmt, trn};
+use crate::i18n::{n_, tr, tr_fmt, trn, Msg};
 use crate::keymap::{self, Keymap};
 use crate::platform::assoc::choice;
 use crate::platform::{self, assoc};
 use crate::source::Source;
 use crate::ui::overlay::Tone;
 use crate::ui::text::Text;
+
+/// 检查更新在后台跑时信息条上的常驻提示。
+const CHECKING_TEXT: Msg = n_("正在检查更新…");
 
 /// 配置文件里的问题在信息条上怎么说：一条就直说，多条说第一条和总数。
 fn problem_text(problems: &[String]) -> Option<String> {
@@ -227,18 +230,68 @@ impl App {
         }
     }
 
-    /// 检查更新：用默认浏览器打开 Releases 页，有没有新版本由用户自己看
-    /// （Issue #34；程序自己不联网，联网的是浏览器）。
+    /// 检查更新：只有用户点了才查一次。后台线程请系统的 curl 向 GitHub 发一个 GET，
+    /// 把最新发布的版本标签拿来和自己的版本比（Issue #34）。程序自己没有网络代码，
+    /// 联网的是 curl；结果回来时信息条或提问里见分晓（`finish_update_check`）。
     pub(super) fn check_update(&mut self) {
-        const RELEASES: &str = "https://github.com/wenmin92/pikna/releases/latest";
-        match platform::open_in_browser(RELEASES) {
-            Ok(()) => self.flash(
-                tr("已用浏览器打开 Releases 页").into(),
+        if self.update_busy {
+            // 还在查：把常驻的提示再亮出来就是，不另起一次
+            self.flash(CHECKING_TEXT.tr().into(), Tone::Normal, None);
+            return;
+        }
+        self.update_busy = true;
+        self.flash(CHECKING_TEXT.tr().into(), Tone::Normal, None);
+        let slot = self.update_result.clone();
+        let proxy = self.proxy.clone();
+        let _ = std::thread::Builder::new()
+            .name("pikna-update-check".into())
+            .spawn(move || {
+                let outcome = crate::update::check();
+                if let Ok(mut guard) = slot.lock() {
+                    *guard = Some(outcome);
+                }
+                let _ = proxy.send_event(crate::app::UserEvent::UpdateChecked);
+            });
+    }
+
+    /// 后台的检查更新回来了：按结果亮信息条或提问。
+    pub(super) fn finish_update_check(&mut self) {
+        self.update_busy = false;
+        let outcome = self
+            .update_result
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.take());
+        // “正在检查”的常驻提示该收了——除非用户中途又触发了别的提示把它换掉了
+        if self.flash_is_update_check() {
+            self.flash = None;
+        }
+        match outcome {
+            Some(crate::update::Outcome::Current) => self.flash(
+                tr_fmt!(
+                    "已经是最新版本（{current}）",
+                    current = env!("CARGO_PKG_VERSION")
+                ),
                 Tone::Normal,
                 Some(PROBLEM_FLASH),
             ),
-            Err(why) => self.flash(why, Tone::Error, Some(FAILED_FLASH)),
+            Some(crate::update::Outcome::Newer(tag)) => {
+                self.modal = Some(Modal::UpdateNewer(tag));
+                self.request_redraw();
+            }
+            Some(crate::update::Outcome::Failed(why)) => {
+                self.modal = Some(Modal::UpdateFailed(why));
+                self.request_redraw();
+            }
+            None => {}
         }
+    }
+
+    /// 信息条上留着的还是“正在检查更新…”。
+    fn flash_is_update_check(&self) -> bool {
+        self.flash
+            .as_ref()
+            .is_some_and(|f| f.text == CHECKING_TEXT.tr())
     }
 
     /// 登记为默认看图软件。Windows 上登记完再打开系统的“默认应用”页，最后一步由用户点选；

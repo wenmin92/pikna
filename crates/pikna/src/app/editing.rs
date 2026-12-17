@@ -53,6 +53,10 @@ pub(super) enum Pending {
 pub(super) enum Modal {
     /// 有未保存的修改：保存、放弃，还是取消。
     Unsaved(Pending),
+    /// 检查更新找到了新版本（版本标签）：回车去它的下载页，Esc 知道了。
+    UpdateNewer(String),
+    /// 检查更新没查成（组织好的原因）：回车去发布页自己看，Esc 知道了。
+    UpdateFailed(String),
 }
 
 impl App {
@@ -315,9 +319,19 @@ impl App {
 
     /// 提问开着时的按键：S 或回车保存，D 放弃，Esc 或 C 取消。
     pub(super) fn on_modal_key(&mut self, el: &ActiveEventLoop, key: &Key) {
-        let Some(Modal::Unsaved(what)) = self.modal.clone() else {
-            return;
-        };
+        match self.modal.clone() {
+            Some(Modal::Unsaved(what)) => self.unsaved_key(el, key, what),
+            Some(Modal::UpdateNewer(tag)) => {
+                self.update_modal_key(key, crate::update::tag_page(&tag))
+            }
+            Some(Modal::UpdateFailed(_)) => {
+                self.update_modal_key(key, crate::update::RELEASES_PAGE.to_string())
+            }
+            None => {}
+        }
+    }
+
+    fn unsaved_key(&mut self, el: &ActiveEventLoop, key: &Key, what: Pending) {
         match key {
             Key::Named(NamedKey::Escape) => self.dismiss_modal(),
             Key::Named(NamedKey::Enter) => self.modal_save(what),
@@ -333,6 +347,22 @@ impl App {
                 "c" | "C" => self.dismiss_modal(),
                 _ => {}
             },
+            _ => {}
+        }
+    }
+
+    /// 检查更新的提问只有两个键：回车用浏览器打开说的那一页（联网的是浏览器），Esc 或 C 知道了。
+    fn update_modal_key(&mut self, key: &Key, page: String) {
+        match key {
+            Key::Named(NamedKey::Enter) => {
+                self.modal = None;
+                if let Err(why) = crate::platform::open_in_browser(&page) {
+                    self.flash(why, Tone::Error, Some(FAILED_FLASH));
+                }
+                self.request_redraw();
+            }
+            Key::Named(NamedKey::Escape) => self.dismiss_modal(),
+            Key::Character(c) if matches!(c.as_str(), "c" | "C") => self.dismiss_modal(),
             _ => {}
         }
     }
