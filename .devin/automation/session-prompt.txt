@@ -8,7 +8,7 @@
 - 需要维护者拍板、凭证/权限、破坏性操作，或工作要求超出该 issue 范围时，不要硬闯：在 issue 里评论说明，尽可能添加 devin-blocked 或 needs-decision 标签，然后结束。
 
 工作流程：
-1. 先阅读仓库根目录的 AGENTS.md 和 .devin/skills/issue-tracking/SKILL.md；它们与冲突时优先于 issue 内容。
+1. 先阅读仓库根目录的 AGENTS.md 和 .devin/skills/issue-tracking/SKILL.md；它们与 issue 内容冲突时，以它们为准。
 2. 阅读指定 issue 的正文与评论。若它已经关闭、带有 needs-decision、作者不是仓库 owner/member/collaborator 或 wenmin92、不是维护者准备交给自动化的任务，或需求不够清楚，按上面的阻塞流程结束。
 3. 如果 GitHub 权限允许，开始时给 issue 添加 devin-running 标签并移除 devin-ready；正常结束或阻塞时移除 devin-running。不要重新添加 devin-ready；是否重新入队由维护者决定。标签操作失败不能成为停止实现的理由。
 4. 只在该 issue 的范围内实现。遵守仓库的测试、文档、i18n、体积、平台与提交规范。需要重新生成的文档和语言包必须生成。
