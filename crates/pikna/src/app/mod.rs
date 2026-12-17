@@ -499,7 +499,7 @@ impl App {
         let jobs_proxy = proxy.clone();
         let thumbs_proxy = proxy.clone();
         let app_proxy = proxy.clone();
-        #[cfg(any(windows, all(unix, not(target_os = "macos"))))]
+        #[cfg(windows)]
         let theme_proxy = proxy.clone();
         let loader = Loader::new(move || {
             let _ = proxy.send_event(UserEvent::Decoded);
