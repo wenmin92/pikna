@@ -58,7 +58,7 @@ pub(super) struct RefreshScan {
     /// 扫描时用的排法：合并时排法变了，这份顺序就不对了（重排要探元数据，界面线程上做不得）。
     order: Order,
     /// 枚举的结果：`Err` 是目录够不着（网络盘断线）——合并时留着旧列表，不换成空的。
-    result: std::io::Result<Vec<Source>>,
+    result: std::io::Result<crate::folder::Listing>,
 }
 
 impl App {
@@ -181,10 +181,10 @@ impl App {
         if cur_dir != scan.dir || self.list.order() != scan.order {
             return;
         }
-        let Ok(items) = scan.result else {
+        let Ok(listing) = scan.result else {
             return;
         };
-        self.list = FileList::from_scanned(items, &cur, scan.order);
+        self.list = FileList::from_scanned(listing, &cur, scan.order);
         self.scan_dates(false);
         // 画廊开着：文件多了或少了，游标凭文件找回它原来那一张
         self.gallery_resync();

@@ -44,6 +44,25 @@ fn by(key: SortKey, reverse: bool) -> Order {
     Order { key, reverse }
 }
 
+/// Gathers metadata the way enumeration does (tests can afford the disk): keyed by path.
+fn meta_of(items: &[Source]) -> std::collections::HashMap<PathBuf, crate::folder::Meta> {
+    items
+        .iter()
+        .filter_map(|s| match s {
+            Source::File(path) => std::fs::metadata(path)
+                .ok()
+                .map(|m| (path.clone(), crate::folder::Meta::of(&m))),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Sorting in tests: bring the metadata enumeration would have gathered, then sort.
+fn sort(items: Vec<Source>, order: Order) -> Vec<Source> {
+    let meta = meta_of(&items);
+    sorted(items, order, &meta)
+}
+
 #[test]
 fn names_sort_naturally_and_reverse_exactly() {
     let items: Vec<Source> = ["img10.png", "img2.png", "Img1.png", "img02.png"]
@@ -51,11 +70,11 @@ fn names_sort_naturally_and_reverse_exactly() {
         .map(Source::file)
         .collect();
     assert_eq!(
-        names(&sorted(items.clone(), Order::default())),
+        names(&sort(items.clone(), Order::default())),
         ["Img1.png", "img2.png", "img02.png", "img10.png"]
     );
     assert_eq!(
-        names(&sorted(items, by(SortKey::Name, true))),
+        names(&sort(items, by(SortKey::Name, true))),
         ["img10.png", "img02.png", "img2.png", "Img1.png"]
     );
 }
@@ -70,11 +89,11 @@ fn size_orders_by_bytes_and_names_break_ties() {
         dir.add("c.png", 1, 100),
     ];
     assert_eq!(
-        names(&sorted(items.clone(), by(SortKey::Size, false))),
+        names(&sort(items.clone(), by(SortKey::Size, false))),
         ["c.png", "a.png", "b.png", "d.png"]
     );
     assert_eq!(
-        names(&sorted(items, by(SortKey::Size, true))),
+        names(&sort(items, by(SortKey::Size, true))),
         ["d.png", "b.png", "a.png", "c.png"]
     );
 }
@@ -89,11 +108,11 @@ fn modified_time_orders_old_to_new_and_names_break_ties() {
         dir.add("m.png", 1, 200),
     ];
     assert_eq!(
-        names(&sorted(items.clone(), by(SortKey::Modified, false))),
+        names(&sort(items.clone(), by(SortKey::Modified, false))),
         ["z.png", "m.png", "a.png", "b.png"]
     );
     assert_eq!(
-        names(&sorted(items, by(SortKey::Modified, true))),
+        names(&sort(items, by(SortKey::Modified, true))),
         ["b.png", "a.png", "m.png", "z.png"]
     );
 }
@@ -104,7 +123,7 @@ fn files_that_cannot_be_read_sort_first_instead_of_failing() {
     let there = dir.add("there.png", 3, 500);
     let gone = Source::File(dir.0.join("gone.png"));
     for key in [SortKey::Modified, SortKey::Size] {
-        let list = sorted(vec![there.clone(), gone.clone()], by(key, false));
+        let list = sort(vec![there.clone(), gone.clone()], by(key, false));
         assert_eq!(names(&list), ["gone.png", "there.png"], "{key:?}");
     }
 }
@@ -118,7 +137,7 @@ fn archive_entries_only_sort_by_name_whatever_the_key() {
     let items = vec![entry("p10.png"), entry("p2.png"), entry("p1.png")];
     for key in KEYS {
         assert_eq!(
-            names(&sorted(items.clone(), by(key, false))),
+            names(&sort(items.clone(), by(key, false))),
             [
                 "book.cbz › p1.png",
                 "book.cbz › p2.png",
@@ -127,7 +146,7 @@ fn archive_entries_only_sort_by_name_whatever_the_key() {
             "{key:?}"
         );
         assert_eq!(
-            names(&sorted(items.clone(), by(key, true))),
+            names(&sort(items.clone(), by(key, true))),
             [
                 "book.cbz › p10.png",
                 "book.cbz › p2.png",
@@ -140,9 +159,9 @@ fn archive_entries_only_sort_by_name_whatever_the_key() {
 
 #[test]
 fn sorting_nothing_or_one_thing_is_fine() {
-    assert!(sorted(Vec::new(), by(SortKey::Size, true)).is_empty());
+    assert!(sort(Vec::new(), by(SortKey::Size, true)).is_empty());
     let one = vec![Source::file("only.png")];
-    assert_eq!(sorted(one.clone(), by(SortKey::Modified, true)), one);
+    assert_eq!(sort(one.clone(), by(SortKey::Modified, true)), one);
 }
 
 #[test]
@@ -240,17 +259,17 @@ fn extension_groups_formats_together_and_names_break_ties() {
         .collect();
     // 扩展名不分大小写；没有扩展名的排最前；同一种里按名字（不分大小写）
     assert_eq!(
-        names(&sorted(items.clone(), by(SortKey::Extension, false))),
+        names(&sort(items.clone(), by(SortKey::Extension, false))),
         ["noext", "d.gif", "a.JPG", "A.png", "b.png", "c.PNG"]
     );
     assert_eq!(
-        names(&sorted(items, by(SortKey::Extension, true))),
+        names(&sort(items, by(SortKey::Extension, true))),
         ["c.PNG", "b.png", "A.png", "a.JPG", "d.gif", "noext"]
     );
 }
 
 fn row(name: &str, created: Option<u64>) -> Row {
-    let mut row = Row::new(Source::file(name), SortKey::Name, 0);
+    let mut row = Row::new(Source::file(name), SortKey::Name, 0, &|_| None);
     row.created = created.map(|secs| UNIX_EPOCH + Duration::from_secs(secs));
     row
 }
@@ -279,15 +298,15 @@ fn sorting_real_files_by_creation_time_is_deterministic() {
         .into_iter()
         .map(|n| dir.add(n, 1, 100))
         .collect();
-    let once = names(&sorted(items.clone(), by(SortKey::Created, false)));
-    let again = names(&sorted(items.clone(), by(SortKey::Created, false)));
+    let once = names(&sort(items.clone(), by(SortKey::Created, false)));
+    let again = names(&sort(items.clone(), by(SortKey::Created, false)));
     assert_eq!(once, again);
     let mut all = once;
     all.sort();
     assert_eq!(all, ["a.png", "b.png", "c.png"]);
     assert_eq!(
-        names(&sorted(items.clone(), by(SortKey::Created, true))),
-        names(&sorted(items, by(SortKey::Created, false)))
+        names(&sort(items.clone(), by(SortKey::Created, true))),
+        names(&sort(items, by(SortKey::Created, false)))
             .into_iter()
             .rev()
             .collect::<Vec<_>>()
@@ -319,12 +338,12 @@ fn taken_orders_early_to_late_and_files_without_a_date_are_always_last() {
     ];
     // 早的在前；没有日期的排在最后，它们之间按修改时间（d 比 c 早）
     assert_eq!(
-        names(&sorted(items.clone(), by(SortKey::Taken, false))),
+        names(&sort(items.clone(), by(SortKey::Taken, false))),
         ["b.jpg", "e.jpg", "a.jpg", "d.jpg", "c.jpg"]
     );
     // 倒序：晚的在前；没有日期的仍然在最后（而不是冲到最前面），它们之间也倒过来
     assert_eq!(
-        names(&sorted(items, by(SortKey::Taken, true))),
+        names(&sort(items, by(SortKey::Taken, true))),
         ["a.jpg", "e.jpg", "b.jpg", "c.jpg", "d.jpg"]
     );
 }
@@ -353,7 +372,7 @@ fn equal_dates_fall_back_to_modification_time_and_then_to_the_name() {
         photo(&dir, "a.jpg", 20, when),
     ];
     assert_eq!(
-        names(&sorted(items, by(SortKey::Taken, false))),
+        names(&sort(items, by(SortKey::Taken, false))),
         ["z.jpg", "a.jpg", "b.jpg"]
     );
 }
@@ -366,13 +385,13 @@ fn a_date_read_for_an_older_version_of_the_file_does_not_count() {
         photo(&dir, "early.jpg", 100, Some("2018:01:01 00:00:00")),
     ];
     assert_eq!(
-        names(&sorted(items.clone(), by(SortKey::Taken, false))),
+        names(&sort(items.clone(), by(SortKey::Taken, false))),
         ["early.jpg", "late.jpg"]
     );
     // early.jpg 被改写了（大小变了）：缓存里那份日期是旧版本的，作废，它就排到没有日期的一边去
     dir.add("early.jpg", 5, 100);
     assert_eq!(
-        names(&sorted(items, by(SortKey::Taken, false))),
+        names(&sort(items, by(SortKey::Taken, false))),
         ["late.jpg", "early.jpg"]
     );
 }
@@ -384,7 +403,7 @@ fn random_is_stable_for_one_seed_and_a_new_seed_deals_a_new_hand() {
         .map(|n| dir.add(&format!("img{n:02}.png"), 1, 100))
         .collect();
     let random = by(SortKey::Random, false);
-    let hand = |seed| names(&sorted_with(items.clone(), random, seed));
+    let hand = |seed| names(&sorted_with(items.clone(), random, seed, &|_| None));
     // 同一个种子：每次一样，而且是原来那些文件的一个排列
     assert_eq!(hand(7), hand(7));
     let mut all = hand(7);
@@ -396,9 +415,14 @@ fn random_is_stable_for_one_seed_and_a_new_seed_deals_a_new_hand() {
     let hands: HashSet<Vec<String>> = (1..=5).map(hand).collect();
     assert!(hands.len() > 1, "换了种子顺序还是同一个");
     // 洗出来的不是按名字排的老样子
-    assert_ne!(hand(7), names(&sorted(items.clone(), Order::default())));
+    assert_ne!(hand(7), names(&sort(items.clone(), Order::default())));
     // 倒序是把洗好的牌整个翻过来
-    let reversed = names(&sorted_with(items.clone(), by(SortKey::Random, true), 7));
+    let reversed = names(&sorted_with(
+        items.clone(),
+        by(SortKey::Random, true),
+        7,
+        &|_| None,
+    ));
     assert_eq!(reversed, hand(7).into_iter().rev().collect::<Vec<_>>());
 }
 
@@ -418,8 +442,8 @@ fn only_random_looks_at_the_seed() {
         .collect();
     for key in [SortKey::Name, SortKey::Extension] {
         assert_eq!(
-            names(&sorted_with(items.clone(), by(key, false), 1)),
-            names(&sorted_with(items.clone(), by(key, false), 2)),
+            names(&sorted_with(items.clone(), by(key, false), 1, &|_| None)),
+            names(&sorted_with(items.clone(), by(key, false), 2, &|_| None)),
             "{key:?}"
         );
     }

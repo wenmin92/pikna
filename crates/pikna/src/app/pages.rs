@@ -95,11 +95,15 @@ impl App {
     pub(super) fn page_ahead(&mut self) -> Option<Source> {
         let doc = self.pic.as_ref()?.doc?;
         let file = self.shown.as_ref()?;
-        if file.byte_len().is_none_or(|n| n > self.preload_max) {
+        if self
+            .list
+            .preload_len(file)
+            .is_none_or(|n| n > self.preload_max)
+        {
             return None;
         }
         let next = file.page(stepped(doc.index, self.nav_dir, doc.count));
-        self.cache.get(&next).is_none().then_some(next)
+        (!self.cache.peek(&next)).then_some(next)
     }
 }
 

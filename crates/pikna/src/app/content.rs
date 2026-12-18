@@ -331,11 +331,14 @@ impl App {
                 let Some(src) = self.list.peek(delta).cloned() else {
                     continue;
                 };
-                let big = src.byte_len().is_none_or(|n| n > self.preload_max);
+                let big = self
+                    .list
+                    .preload_len(&src)
+                    .is_none_or(|n| n > self.preload_max);
                 if big || queue.contains(&src) || Some(&src) == self.shown.as_ref() {
                     continue;
                 }
-                if self.cache.get(&src).is_none() {
+                if !self.cache.peek(&src) {
                     queue.push(src);
                 }
             }

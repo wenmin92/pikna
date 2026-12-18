@@ -19,6 +19,42 @@ use crate::guard;
 use crate::i18n::tr;
 use crate::source::{same_file, Source};
 
+/// The file facts sorting and taken-date checks need: modification time, creation time
+/// (some filesystems do not keep one) and size. Gathered along with directory enumeration
+/// (on Windows `DirEntry::metadata` costs no extra system call) so that neither sorting
+/// nor date checks ever touch the disk again for them — with a network drive down, one
+/// stat is one SMB timeout, and picking a sort order must not freeze the window.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Meta {
+    pub modified: Option<std::time::SystemTime>,
+    pub created: Option<std::time::SystemTime>,
+    pub size: u64,
+}
+
+impl Meta {
+    fn of(meta: &std::fs::Metadata) -> Meta {
+        Meta {
+            modified: meta.modified().ok(),
+            created: meta.created().ok(),
+            size: meta.len(),
+        }
+    }
+
+    /// The stamp the taken-date cache keys on (see [`taken::Stamp`]): the same facts the
+    /// cache recorded when the file was read.
+    pub fn stamp(&self) -> taken::Stamp {
+        taken::Stamp::of_carried(self)
+    }
+}
+
+/// The outcome of one directory enumeration: the sorted entries plus the metadata gathered
+/// along the way (keyed by each entry's path). Entries missing from the table (the current
+/// file appended at the end, archive entries, a pasted image) sort as oldest and smallest.
+pub struct Listing {
+    pub items: Vec<Source>,
+    pub meta: HashMap<PathBuf, Meta>,
+}
+
 /// 是否是能打开的图像（只看扩展名，用于列目录；打开时仍以文件头为准）。
 pub fn is_supported(path: &Path) -> bool {
     path.extension()
@@ -51,6 +87,9 @@ pub struct FileList {
     idx: usize,
     /// 列表实际的排序（压缩包里只有名字可排，所以依据可能与用户选的不同）。
     order: Order,
+    /// Metadata gathered at enumeration time (keyed by each entry's path): sorting and
+    /// taken-date checks only consult this table, never the disk.
+    meta: HashMap<PathBuf, Meta>,
 }
 
 impl FileList {
@@ -64,14 +103,15 @@ impl FileList {
         match kind_of(path) {
             Kind::Image => Ok(Self::from_file(path, order)),
             Kind::Folder => {
-                let items = list_folder(path, order);
-                if items.is_empty() {
+                let listing = list_folder(path, order);
+                if listing.items.is_empty() {
                     return Err(tr("文件夹里没有可显示的图像").into());
                 }
                 Ok(Self {
-                    items,
+                    items: listing.items,
                     idx: 0,
                     order,
+                    meta: listing.meta,
                 })
             }
             Kind::Archive => {
@@ -87,9 +127,10 @@ impl FileList {
                     .collect();
                 let order = order.by_name();
                 Ok(Self {
-                    items: sorted(entries, order),
+                    items: sorted(entries, order, &HashMap::new()),
                     idx: 0,
                     order,
+                    meta: HashMap::new(),
                 })
             }
         }
@@ -101,33 +142,50 @@ impl FileList {
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
-        let mut items = list_folder(dir, order);
-        let idx = items
-            .iter()
-            .position(|s| s.container().is_some_and(|c| same_file(c, path)))
-            .unwrap_or_else(|| {
-                items.push(Source::file(path));
-                items.len() - 1
-            });
-        Self { items, idx, order }
+        let listing = list_folder(dir, order);
+        // Inside the open pipeline's background thread, canonicalizing paths can afford
+        // the disk: opening a differently-spelled path (case, short name) still finds the file
+        Self::from_listing(listing, path, order, false)
     }
 
-    /// 从后台扫好的目录内容（`scan_folder`）与当前文件建列表：与 [`FileList::from_file`]
-    /// 同一个造法，但枚举已经在后台做完了，这里只做定位——纯内存、不碰磁盘，
-    /// 界面线程上合并重枚举的结果才不会再吃上网络超时（Issue #71）。
-    /// 定位按写法相等：列表里的条目与当前项平时出自同一次枚举（同一个写法），
-    /// 命令行异写（大小写、`.\` 之类）碰不上时就近在末尾补一项——与 from_file 一样
-    /// 不让当前文件掉出列表，代价是那一种罕见情形下双胞胎条目留着（下次打开自愈）。
-    pub fn from_scanned(items: Vec<Source>, file: &Path, order: Order) -> Self {
-        let mut items = items;
-        let idx = items
-            .iter()
-            .position(|s| matches!(s, Source::File(p) if p == file))
-            .unwrap_or_else(|| {
-                items.push(Source::file(file));
-                items.len() - 1
-            });
-        Self { items, idx, order }
+    /// Builds the list from already-enumerated directory contents (`scan_folder`/`list_folder`)
+    /// and the current file: enumeration finished in the background, only locating happens here.
+    /// The metadata enters the list along with `listing`, so sorting and taken-date checks stay
+    /// off the disk afterwards. `exact` restricts locating to spelling equality (for merging on
+    /// the UI thread: same_file canonicalizes paths, one disk touch per entry — with a network
+    /// drive down each is an SMB timeout, Issue #71). Entries and the current item normally come
+    /// from the same enumeration (the same spelling), so spellings line up; a differently-spelled
+    /// command-line path (letter case and the like) that matches nothing gets appended at the end
+    /// instead, keeping the current file in the list — at the cost that in that rare case the twin
+    /// entry stays (self-healing on the next open) and carries no metadata to sort by.
+    fn from_listing(listing: Listing, file: &Path, order: Order, exact: bool) -> Self {
+        let mut items = listing.items;
+        let found = if exact {
+            items
+                .iter()
+                .position(|s| matches!(s, Source::File(p) if p == file))
+        } else {
+            items
+                .iter()
+                .position(|s| s.container().is_some_and(|c| same_file(c, file)))
+        };
+        let idx = found.unwrap_or_else(|| {
+            items.push(Source::file(file));
+            items.len() - 1
+        });
+        Self {
+            items,
+            idx,
+            order,
+            meta: listing.meta,
+        }
+    }
+
+    /// Builds the list from background-scanned directory contents (`scan_folder`) and the
+    /// current file: used when merging a re-enumeration on the UI thread — locating is by
+    /// spelling equality only, the disk is unaffordable (see [`FileList::from_listing`]).
+    pub fn from_scanned(listing: Listing, file: &Path, order: Order) -> Self {
+        Self::from_listing(listing, file, order, true)
     }
 
     /// 只有 `src` 这一张的列表：粘贴来的图没有文件夹可翻。用户选的排序（`order`）照旧记着，
@@ -137,6 +195,7 @@ impl FileList {
             items: vec![src],
             idx: 0,
             order,
+            meta: HashMap::new(),
         }
     }
 
@@ -154,7 +213,7 @@ impl FileList {
         let current = self.current().cloned();
         let archive = matches!(self.items.first(), Some(Source::Entry { .. }));
         self.order = if archive { order.by_name() } else { order };
-        self.items = sorted(std::mem::take(&mut self.items), self.order);
+        self.items = sorted(std::mem::take(&mut self.items), self.order, &self.meta);
         self.idx = current
             .and_then(|cur| self.items.iter().position(|s| *s == cur))
             .unwrap_or(0);
@@ -173,6 +232,9 @@ impl FileList {
             return None;
         }
         let removed = self.items.remove(i);
+        if let Source::File(path) = &removed {
+            self.meta.remove(path);
+        }
         if i < self.idx {
             self.idx -= 1;
         }
@@ -196,8 +258,15 @@ impl FileList {
                 }
             }
         }
-        // 读过的拍摄日期跟着文件走：改了名的文件内容没变，重排时不必再读一遍
+        // Taken dates already read and metadata already gathered move along with the file:
+        // a renamed file's content is unchanged, so re-sorting needs neither a re-read
+        // nor another disk touch
         taken::moved(moves);
+        let carried: Vec<(PathBuf, Meta)> = moves
+            .iter()
+            .filter_map(|(from, to)| self.meta.remove(from).map(|m| (to.clone(), m)))
+            .collect();
+        self.meta.extend(carried);
         self.resort(self.order);
     }
 
@@ -222,7 +291,16 @@ impl FileList {
             return Vec::new();
         }
         self.files()
-            .filter(|path| !taken::is_known(path))
+            .filter(|path| {
+                // The check relies on enumeration-time metadata alone, never the disk
+                // (with a network drive down, one stat is one SMB timeout). Entries without
+                // metadata (the current file appended at the end) count as to-be-read: the
+                // background fill touches the disk itself and can tell either way.
+                match self.meta.get(*path) {
+                    Some(meta) => !taken::is_known_at(path, &meta.stamp()),
+                    None => true,
+                }
+            })
             .map(Path::to_path_buf)
             .collect()
     }
@@ -234,8 +312,30 @@ impl FileList {
             return 0;
         }
         self.files()
-            .filter(|path| taken::known_date(path).is_none())
+            .filter(|path| {
+                // The same lookup sorting uses (see `order::Row`): enumeration-time metadata
+                // only, never the disk; entries without metadata have no date to speak of
+                // and count too (they sort last anyway)
+                match self.meta.get(*path) {
+                    Some(meta) => taken::lookup(path, &meta.stamp()).is_none(),
+                    None => true,
+                }
+            })
             .count()
+    }
+
+    /// The size the preload decision goes by: the metadata gathered at enumeration time,
+    /// never the disk — with a network drive down, one stat is one SMB timeout, and flipping
+    /// or re-sorting must not freeze the window. Files missing from the table (the current
+    /// file appended at the end) answer `None`, the same "cannot tell" a failed stat would
+    /// produce, so preloading skips them either way. Archive entries are not in the table
+    /// and are measured on the spot as before.
+    pub fn preload_len(&self, src: &Source) -> Option<u64> {
+        match src {
+            Source::File(path) => self.meta.get(path).map(|m| m.size),
+            Source::Page { of, .. } => self.preload_len(of),
+            _ => src.byte_len(),
+        }
     }
 
     /// 相对当前位置偏移 `delta` 的那一项（首尾循环），不移动当前位置。
@@ -281,24 +381,39 @@ impl FileList {
     }
 }
 
-/// 目录里所有受支持的图像文件，按 `order` 排。目录读不了就是空表。
-/// 名字看着像图的文件夹（比如叫 `trip.jpg`）不算：它打不开，也不能当文件去改名。
-fn list_folder(dir: &Path, order: Order) -> Vec<Source> {
-    scan_folder(dir, order).unwrap_or_default()
+/// All supported image files in the directory, sorted by `order`, metadata gathered along
+/// the way. An unreadable directory yields an empty listing. Folders merely named like an
+/// image (`trip.jpg`, say) do not count: they cannot be opened, nor renamed as files.
+fn list_folder(dir: &Path, order: Order) -> Listing {
+    scan_folder(dir, order).unwrap_or_else(|_| Listing {
+        items: Vec::new(),
+        meta: HashMap::new(),
+    })
 }
 
-/// `list_folder` 的不吞错版：目录读不了（够不着的网络盘——在后台线程问，见
-/// [`App`](crate::app::App) 的异步重枚举）原样报错，调用方好分得清“文件夹空了”
-/// 与“根本没能问”——后者不该把已有的列表换成空的（Issue #71）。
-pub fn scan_folder(dir: &Path, order: Order) -> std::io::Result<Vec<Source>> {
+/// The error-propagating variant of `list_folder`: an unreadable directory (an unreachable
+/// network drive — asked from a background thread, see the asynchronous re-enumeration in
+/// [`App`](crate::app::App)) reports as-is, so the caller can tell "the folder is empty"
+/// apart from "could not even ask" — the latter must not replace the existing list with an
+/// empty one (Issue #71). Metadata is gathered along with enumeration (on Windows
+/// `DirEntry::metadata` costs no extra system call): however many times the list is sorted
+/// or checked for taken dates afterwards, none of it touches the disk again.
+pub fn scan_folder(dir: &Path, order: Order) -> std::io::Result<Listing> {
+    let mut meta = HashMap::new();
     let files: Vec<Source> = std::fs::read_dir(dir)?
         .filter_map(Result::ok)
         .filter(|e| !e.file_type().is_ok_and(|kind| kind.is_dir()))
-        .map(|e| e.path())
-        .filter(|p| is_supported(p))
-        .map(Source::File)
+        .filter(|e| is_supported(&e.path()))
+        .map(|e| {
+            let path = e.path();
+            if let Ok(m) = e.metadata() {
+                meta.insert(path.clone(), Meta::of(&m));
+            }
+            Source::File(path)
+        })
         .collect();
-    Ok(sorted(files, order))
+    let items = sorted(files, order, &meta);
+    Ok(Listing { items, meta })
 }
 
 /// 不区分大小写的自然排序：连续数字按数值比较（img2 < img10）。
@@ -709,10 +824,41 @@ mod tests {
         // 不把“够不着”当成“空了”（Issue #71）
         assert!(scan_folder(&dir.0.join("no-such-dir"), Order::default()).is_err());
         // 真的空目录是 Ok 的空表：文件都删了就该收成空
-        assert_eq!(scan_folder(&dir.0, Order::default()).unwrap().len(), 0);
+        assert_eq!(
+            scan_folder(&dir.0, Order::default()).unwrap().items.len(),
+            0
+        );
         dir.add("a.png", b"x");
         dir.add("notes.txt", b"x");
-        assert_eq!(scan_folder(&dir.0, Order::default()).unwrap().len(), 1);
+        assert_eq!(
+            scan_folder(&dir.0, Order::default()).unwrap().items.len(),
+            1
+        );
+    }
+
+    /// Evidence that sorting never touches the disk: with every file unreadable after
+    /// enumeration (what a network drop looks like), re-sorting still works off the
+    /// metadata gathered at enumeration time — the old implementation statted every file,
+    /// which was the root of sort-freezes-the-window on network drives (the follow-up of #71).
+    #[test]
+    fn resorting_after_the_folder_becomes_unreachable_still_uses_the_gathered_meta() {
+        let dir = TempDir::new("meta-carried");
+        dir.add("small.png", b"x");
+        dir.add("big.png", b"xxxxxxxxxx");
+        let small = dir.0.join("small.png");
+        let mut l = open(&small).unwrap();
+        // Switching to size order: the metadata is already in the list from enumeration
+        l.resort(by(SortKey::Size, false));
+        assert_eq!(label_of(l.current()).as_deref(), Some("small.png"));
+        // Every file unreadable now: re-sorting any number of times cannot change — the
+        // lookup consults the gathered metadata, not the disk
+        std::fs::remove_file(dir.0.join("big.png")).unwrap();
+        std::fs::remove_file(dir.0.join("small.png")).unwrap();
+        l.resort(by(SortKey::Size, true));
+        assert_eq!(label_of(l.current()).as_deref(), Some("small.png"));
+        assert_eq!(label_of(l.peek(1)).as_deref(), Some("big.png"));
+        l.resort(by(SortKey::Size, false));
+        assert_eq!(label_of(l.peek(1)).as_deref(), Some("big.png"));
     }
 
     #[test]
@@ -720,12 +866,42 @@ mod tests {
         let dir = TempDir::new("scan-push");
         dir.add("a.png", b"x");
         let items = scan_folder(&dir.0, Order::default()).unwrap();
-        // 当前文件不在扫描结果里（被改名挪走、或命令行异写）：不把它弄丢，末尾补一项
+        // The current file missing from the scan (renamed away, or spelled differently on
+        // the command line): do not lose it — append an entry at the end
         let stranger = dir.0.join("stranger.png");
         let merged = FileList::from_scanned(items, &stranger, Order::default());
         assert_eq!(merged.len(), 2);
         assert_eq!(label_of(merged.current()).as_deref(), Some("stranger.png"));
         assert_eq!(merged.position(), 1);
+    }
+
+    /// Evidence that the preload size check never touches the disk: with every file
+    /// unreadable after enumeration (what a network drop looks like), the answer is
+    /// still the size gathered at enumeration time. A file missing from the table
+    /// answers `None` — the same a failed stat would say — so preloading skips it
+    /// either way, and no stat ever happens (the old per-file stat was the freeze
+    /// in the sort cascade on network drives, the follow-up of #71).
+    #[test]
+    fn preload_len_comes_from_the_gathered_meta_without_touching_the_disk() {
+        let dir = TempDir::new("preload-len");
+        let small = dir.add("small.png", b"x");
+        dir.add("big.png", b"xxxxxxxxxx");
+        let l = open(&small).unwrap();
+        let big_src = l
+            .sources()
+            .iter()
+            .find(|s| s.label() == "big.png")
+            .unwrap()
+            .clone();
+        assert_eq!(l.preload_len(&big_src), Some(10));
+        // Every file unreadable now: the answer cannot change — the table, not the disk
+        std::fs::remove_file(dir.0.join("big.png")).unwrap();
+        std::fs::remove_file(dir.0.join("small.png")).unwrap();
+        assert_eq!(l.preload_len(&big_src), Some(10));
+        // A file missing from the table (the stranger appended at the end): None —
+        // the same "cannot tell" a failed stat produces, preloading skips it either way
+        let stranger = Source::file(dir.0.join("stranger.png"));
+        assert_eq!(l.preload_len(&stranger), None);
     }
 
     #[test]
@@ -980,8 +1156,19 @@ mod tests {
         taken::seed(&a, Some("2020:01:01 10:00:00"));
         taken::seed(&b, Some("2020:01:02 10:00:00"));
         assert!(l.dates_to_read().is_empty());
-        // a 被改写（大小变了）：缓存里那一份日期作废，要重读
+        // a is rewritten (its size changes): invalidation checking goes by the metadata
+        // gathered at enumeration time (sorting cannot afford the disk), so until the list
+        // is re-enumerated the old stamp is what the check sees — the program does not watch
+        // the filesystem anyway, external changes only become visible through a reload (which
+        // re-enumerates), and invalidation follows the enumeration's freshness consistently
         dir.add("a.jpg", b"xxxxx");
+        assert!(
+            l.dates_to_read().is_empty(),
+            "not re-enumerated yet: the check still sees the old stamp"
+        );
+        // After re-enumeration (the refresh merge): the new stamp no longer matches the
+        // cached date, a re-read is due
+        let l = FileList::from_scanned(scan_folder(&dir.0, l.order()).unwrap(), &a, l.order());
         assert_eq!(wanted(&l), ["a.jpg"]);
         assert_eq!(l.undated(), 1, "在重读之前先当作没有日期");
     }

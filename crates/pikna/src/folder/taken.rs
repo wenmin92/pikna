@@ -152,6 +152,16 @@ impl Stamp {
             len: meta.len(),
         }
     }
+
+    /// Converts from the metadata gathered at enumeration time (see [`super::Meta`]):
+    /// the same facts `of` would read out, without touching the disk again (with a network
+    /// drive down, one stat is one SMB timeout).
+    pub fn of_carried(meta: &super::Meta) -> Stamp {
+        Stamp {
+            modified: meta.modified,
+            len: meta.size,
+        }
+    }
 }
 
 /// 缓存里的一项：读的时候文件是什么样，以及读出了什么（`None` 是读过了、没有日期）。
@@ -197,13 +207,25 @@ pub fn lookup(path: &Path, stamp: &Stamp) -> Option<Taken> {
     cached(path, stamp).flatten()
 }
 
-/// 缓存里有没有这个文件当下这一版的日期（有没有都算：读过而没有日期也是“有”）。
-/// 文件已经读不到了就不必再读，也算有。
+/// Whether the cache holds this file's current version's date (either outcome counts:
+/// having read one that has no date is still "known"). A file that can no longer be read
+/// needs no re-reading and counts as known. The per-file statting check only serves tests
+/// now: the UI goes through the disk-free [`is_known_at`].
+#[cfg(test)]
 pub fn is_known(path: &Path) -> bool {
     fs::metadata(path).map_or(true, |meta| cached(path, &Stamp::of(&meta)).is_some())
 }
 
-/// 缓存里这个文件当下这一版的拍摄日期。
+/// The disk-free variant of `is_known`: the stamp comes from the metadata gathered at
+/// enumeration time ([`super::Meta`]), so checks on the UI thread need no per-file stat
+/// (with a network drive down, one stat is one SMB timeout).
+pub fn is_known_at(path: &Path, stamp: &Stamp) -> bool {
+    cached(path, stamp).is_some()
+}
+
+/// The cached taken-date of this file's current version. The per-file statting lookup only
+/// serves tests now: sorting and checks on the UI rely on enumeration-time metadata alone.
+#[cfg(test)]
 pub fn known_date(path: &Path) -> Option<Taken> {
     let meta = fs::metadata(path).ok()?;
     lookup(path, &Stamp::of(&meta))

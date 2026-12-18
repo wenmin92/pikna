@@ -70,6 +70,15 @@ impl Cache {
         Some(e.slot.clone())
     }
 
+    /// Whether anything sits under this key, without validating the stamp — validation
+    /// stats the file, and on the UI thread one stat on a network drive down is one SMB
+    /// timeout. Preloading only estimates "has this one been decoded already": a wrong
+    /// answer costs at most one decode or one skipped preload, and flipping to the image
+    /// validates for real (see [`Cache::get`]).
+    pub fn peek(&self, src: &Source) -> bool {
+        self.map.contains_key(src)
+    }
+
     /// 放入缓存，随后淘汰最久没用的条目直到不超预算；`pinned` 是正在用的文件，不会被淘汰。
     pub fn put(&mut self, src: Source, stamp: Stamp, slot: Slot, pinned: &[&Source]) {
         self.remove(&src);
@@ -227,6 +236,22 @@ mod tests {
             Some(Slot::Failed(e)) => assert_eq!(e, "坏了"),
             _ => panic!("应命中失败条目"),
         }
+    }
+
+    /// Evidence that the presence probe never touches the disk: with the file unreadable
+    /// (what a network drop looks like), `peek` still answers — the validating `get`
+    /// would stat, and with a network drive down one stat is one SMB timeout eaten by
+    /// the UI thread (the freeze in the sort cascade, follow-up of #71).
+    #[test]
+    fn peek_answers_presence_without_touching_the_disk() {
+        let f = TempFile::new("p.png", b"aaaa");
+        let mut c = Cache::new(1 << 20);
+        assert!(!c.peek(&f.src()));
+        put_ready(&mut c, f.src(), 10, 10, &[]);
+        assert!(c.peek(&f.src()));
+        // The file gone (unreachable): presence does not change — validation is get's affair
+        fs::remove_file(&f.path).unwrap();
+        assert!(c.peek(&f.src()));
     }
 
     #[test]

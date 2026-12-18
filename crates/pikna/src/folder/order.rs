@@ -7,12 +7,12 @@
 use std::cmp::Ordering;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering as Atomic};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::natural_cmp;
-use super::taken::{self, Stamp, Taken};
+use super::taken::{self, Taken};
 use crate::i18n::tr;
 use crate::source::{file_name, Source};
 
@@ -147,7 +147,17 @@ struct Row {
 }
 
 impl Row {
-    fn new(source: Source, key: SortKey, seed: u64) -> Row {
+    /// `meta_of` looks up the metadata gathered along with directory enumeration (see
+    /// [`super::Meta`]): sorting is a pure-memory affair and cannot afford the disk — with
+    /// a network drive down, one stat is one SMB timeout, and picking a sort order must not
+    /// freeze the window. Entries the lookup misses (the current file appended at the end,
+    /// archive entries) count as oldest and smallest and sort first, disturbing nothing else.
+    fn new(
+        source: Source,
+        key: SortKey,
+        seed: u64,
+        meta_of: &dyn Fn(&Path) -> Option<super::Meta>,
+    ) -> Row {
         let (name, path) = match &source {
             Source::File(path) => (file_name(path), Some(path)),
             Source::Entry { name, .. } => (name.clone(), None),
@@ -157,19 +167,17 @@ impl Row {
             .extension()
             .map(|e| e.to_string_lossy().to_lowercase())
             .unwrap_or_default();
-        // 读不到（文件刚被删了、没有权限）的当作最旧、最小，排在最前面，不影响别的
         let meta = match (path, key) {
             (Some(path), SortKey::Modified | SortKey::Size | SortKey::Created | SortKey::Taken) => {
-                std::fs::metadata(path).ok()
+                meta_of(path)
             }
             _ => None,
         };
-        let (modified, created, size) = meta.as_ref().map_or((None, None, 0), |m| {
-            (m.modified().ok(), m.created().ok(), m.len())
-        });
+        let (modified, created, size) =
+            meta.map_or((None, None, 0), |m| (m.modified, m.created, m.size));
         // 拍摄日期只查缓存（读文件头是后台的事，见 `super::taken`），查不到的当作没有
-        let taken = match (path, &meta, key) {
-            (Some(path), Some(meta), SortKey::Taken) => taken::lookup(path, &Stamp::of(meta)),
+        let taken = match (path, meta, key) {
+            (Some(path), Some(meta), SortKey::Taken) => taken::lookup(path, &meta.stamp()),
             _ => None,
         };
         // 压缩包里的条目没有“洗牌”可言（整个列表只按名字排）：都算 0，落到按名字排
@@ -212,21 +220,33 @@ fn compare(a: &Row, b: &Row, key: SortKey) -> Ordering {
     by_key.then_with(|| natural_cmp(&a.name, &b.name))
 }
 
-/// 把 `items` 按 `order` 排好。压缩包里的条目没有修改时间、大小与创建时间，比到依据那一步就算相等，
-/// 自然落到按名字排。
-pub(super) fn sorted(items: Vec<Source>, order: Order) -> Vec<Source> {
+/// Sorts `items` by `order`. Archive entries have no modification time, size or creation
+/// time, so they compare equal at the key step and fall back to name order. `meta` is the
+/// metadata gathered at enumeration time (keyed by each entry's path) — sorting consults
+/// it alone, never the disk.
+pub(super) fn sorted(
+    items: Vec<Source>,
+    order: Order,
+    meta: &std::collections::HashMap<PathBuf, super::Meta>,
+) -> Vec<Source> {
     let seed = match order.key {
         SortKey::Random => seed(),
         _ => 0,
     };
-    sorted_with(items, order, seed)
+    sorted_with(items, order, seed, &|path| meta.get(path).copied())
 }
 
-/// 同 [`sorted`]，随机排序用给定的种子（测试要用确定的种子）。
-fn sorted_with(items: Vec<Source>, order: Order, seed: u64) -> Vec<Source> {
+/// Like [`sorted`], with a given seed for the random shuffle and a given metadata lookup
+/// (tests want a fixed seed and contents of their own making).
+fn sorted_with(
+    items: Vec<Source>,
+    order: Order,
+    seed: u64,
+    meta_of: &dyn Fn(&Path) -> Option<super::Meta>,
+) -> Vec<Source> {
     let mut rows: Vec<Row> = items
         .into_iter()
-        .map(|s| Row::new(s, order.key, seed))
+        .map(|s| Row::new(s, order.key, seed, meta_of))
         .collect();
     rows.sort_by(|a, b| compare(a, b, order.key));
     if order.reverse {
