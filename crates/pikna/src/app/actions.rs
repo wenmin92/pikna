@@ -582,8 +582,8 @@ impl App {
             }
             Action::Open => self.open_dialog(),
             Action::NewWindow => self.new_window(),
-            Action::PrevFolder => self.hop_folder(el, Way::Previous),
-            Action::NextFolder => self.hop_folder(el, Way::Next),
+            Action::PrevFolder => self.hop_folder(Way::Previous),
+            Action::NextFolder => self.hop_folder(Way::Next),
             Action::Paste => self.paste_open(),
             Action::Save => self.save_as(),
             Action::SaveOver => self.save_over(),

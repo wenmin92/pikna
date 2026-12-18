@@ -168,6 +168,8 @@ pub enum UserEvent {
     UpdateChecked,
     /// 后台的列目录（打开文件、文件夹或压缩包）跑完了，结果放在 `App::open_result` 里。
     FileListed,
+    /// 后台的同级扫描（跳文件夹）跑完了，结果放在 `App::hop_result` 里。
+    FolderHopped,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -258,6 +260,12 @@ pub struct App {
     open_result: Arc<Mutex<Option<crate::app::content::OpenOutcome>>>,
     /// “正在打开…”常驻条的原文：结果回来时认得出来该不该收。
     opening_flash: Option<String>,
+    /// 最近一次发出的文件夹跳转（同级扫描）编号；只有编号对得上的结果才会被采用。
+    hop_ticket: u64,
+    /// 后台同级扫描的结果：网络盘上跳文件夹不冻结界面的关键（Issue #71）。
+    hop_result: Arc<Mutex<Option<crate::app::browse::HopOutcome>>>,
+    /// “正在找…”常驻条的原文：结果回来时认得出来该不该收。
+    hop_flash: Option<String>,
     /// 检查更新还在后台跑：再点同一个命令不另起一次。
     update_busy: bool,
     /// 检查更新的结果由后台线程放进这里，事件循环收到 `UpdateChecked` 来取。
@@ -600,6 +608,9 @@ impl App {
             open_ticket: 0,
             open_result: Arc::new(Mutex::new(None)),
             opening_flash: None,
+            hop_ticket: 0,
+            hop_result: Arc::new(Mutex::new(None)),
+            hop_flash: None,
             update_busy: false,
             update_result: Arc::new(Mutex::new(None)),
             popup: None,
@@ -874,6 +885,7 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Open(file, start) => self.on_handover(el, file, start),
             UserEvent::UpdateChecked => self.finish_update_check(),
             UserEvent::FileListed => self.finish_open_listed(),
+            UserEvent::FolderHopped => self.finish_hop_folder(el),
         }
     }
 

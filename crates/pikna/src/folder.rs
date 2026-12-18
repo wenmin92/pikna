@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use self::order::sorted;
 pub use self::order::{reshuffle, Order, SortKey};
-pub use self::siblings::{hop, is_archive_list, Way};
+pub use self::siblings::{hop, Hop, Miss, Way};
 pub use self::taken::fill as read_dates;
 use crate::archive;
 use crate::codec;

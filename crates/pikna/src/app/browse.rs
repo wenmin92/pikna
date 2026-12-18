@@ -46,11 +46,83 @@ impl App {
 
     /// 跳到同级的上一个、下一个文件夹（眼前是压缩包时，同一个文件夹里的上一个、下一个压缩包）。
     /// 有未保存的修改时和翻页一样先问用户；找不到可去的就在信息条里说为什么。
-    pub(super) fn hop_folder(&mut self, el: &ActiveEventLoop, way: Way) {
-        let Some(home) = self.list.current().and_then(home_of) else {
+    ///
+    /// 同级扫描（`folder::hop`：读上一级目录、逐个探同级里面有没有图像）在后台线程做——
+    /// 本地盘上亚毫秒的事，网络盘断线时一次 `read_dir` 就是二十几秒的 SMB 超时，在界面
+    /// 线程做就是窗口冻结（Issue #71）。结果由 `finish_hop_folder` 在事件循环里收下。
+    pub(super) fn hop_folder(&mut self, way: Way) {
+        let Some((home, archive)) = self.list.current().and_then(home_of) else {
             return;
         };
-        match folder::hop(&home, way, self.wrap) {
+        self.hop_ticket += 1;
+        let ticket = self.hop_ticket;
+        // 记下发出时的打开编号：扫描中途用户打开了别的，结果回来就不该再跳了
+        let open_ticket = self.open_ticket;
+        let wrap = self.wrap;
+        let slot = self.hop_result.clone();
+        let proxy = self.proxy.clone();
+        let spawned = std::thread::Builder::new()
+            .name("pikna-hop".into())
+            .spawn(move || {
+                let result = folder::hop(&home, way, wrap);
+                if let Ok(mut guard) = slot.lock() {
+                    *guard = Some(HopOutcome {
+                        ticket,
+                        open_ticket,
+                        result,
+                    });
+                }
+                let _ = proxy.send_event(crate::app::UserEvent::FolderHopped);
+            });
+        if let Err(why) = spawned {
+            // 线程都起不来（内存枯竭）：没有后台可等了，说清楚（与打开管线一个处理法）
+            self.flash(
+                tr_fmt!(
+                    "{what}过程中程序内部出错：{reason}",
+                    what = tr("打开"),
+                    reason = why
+                ),
+                Tone::Error,
+                Some(FAILED_FLASH),
+            );
+            return;
+        }
+        // 过渡态：眼前的图原样留着，信息条说在找什么。是不是压缩包由 home 的来路决定
+        //（见 `home_of`），不问磁盘——网络断了时一个 is_dir 就是一次超时。
+        let text: String = if archive {
+            tr("正在找装着图像的压缩包…").into()
+        } else {
+            tr("正在找装着图像的文件夹…").into()
+        };
+        self.flash(text.clone(), Tone::Normal, None);
+        self.hop_flash = Some(text);
+    }
+
+    /// 后台同级扫描的结果回来了：编号对得上、且这之间没有别的打开，才采用——
+    /// 用户已经去了别处，这次跳转就算过期，整个丢掉。
+    pub(super) fn finish_hop_folder(&mut self, el: &ActiveEventLoop) {
+        let outcome = self
+            .hop_result
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.take());
+        let Some(outcome) = outcome else {
+            return;
+        };
+        // 过期的整个丢掉，正在找着的提示也不动——它多半属于那次更新的扫描或打开
+        if outcome.ticket != self.hop_ticket || outcome.open_ticket != self.open_ticket {
+            return;
+        }
+        // “正在找…”该收了——除非中途有别的提示把它换掉了（与“正在打开…”一个收法）
+        if self
+            .hop_flash
+            .as_ref()
+            .is_some_and(|scanning| self.flash.as_ref().is_some_and(|f| &f.text == scanning))
+        {
+            self.flash = None;
+        }
+        self.hop_flash = None;
+        match outcome.result {
             Ok(hop) => self.attempt(
                 el,
                 Pending::Folder {
@@ -59,7 +131,12 @@ impl App {
                 },
             ),
             Err(miss) => {
-                let text = miss.why(folder::is_archive_list(&home));
+                let archive = self
+                    .list
+                    .current()
+                    .and_then(home_of)
+                    .is_some_and(|(_, archive)| archive);
+                let text = miss.why(archive);
                 self.flash(text, Tone::Normal, Some(DONE_FLASH));
             }
         }
@@ -83,14 +160,24 @@ impl App {
 }
 
 /// 这张图“站”在哪里，也就是同级的文件夹要从哪里数起：图所在的文件夹，
-/// 压缩包里的图则是压缩包本身。粘贴来的图哪里也不站。
-fn home_of(src: &Source) -> Option<PathBuf> {
+/// 压缩包里的图则是压缩包本身。粘贴来的图哪里也不站。第二个分量是“站在压缩包上”——
+/// 由来源的种类推出来，不问磁盘：网络断了时一个 `is_dir` 就是一次 SMB 超时（Issue #71）。
+fn home_of(src: &Source) -> Option<(PathBuf, bool)> {
     match src {
-        Source::File(path) => absolute(path).parent().map(Path::to_path_buf),
-        Source::Entry { archive, .. } => Some(absolute(archive)),
+        Source::File(path) => absolute(path).parent().map(|p| (p.to_path_buf(), false)),
+        Source::Entry { archive, .. } => Some((absolute(archive), true)),
         Source::Pasted(_) => None,
         Source::Page { of, .. } => home_of(of),
     }
+}
+
+/// 后台同级扫描跑完的结果（见 [`App::hop_folder`]）。
+pub(super) struct HopOutcome {
+    /// 发出时的跳转编号：只采纳还对得上的。
+    pub ticket: u64,
+    /// 发出时的打开编号：扫描中途用户打开了别的，这次跳转就过期了。
+    pub open_ticket: u64,
+    pub result: Result<folder::Hop, folder::Miss>,
 }
 
 fn absolute(path: &Path) -> PathBuf {
