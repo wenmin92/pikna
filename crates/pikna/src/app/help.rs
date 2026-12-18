@@ -117,7 +117,11 @@ impl App {
     /// 第一次启动：自动打开操作一览，并在信息条上说一声怎么关、怎么再看。
     /// 只弹这一次：记进状态文件，以后要看自己按键。空窗口不弹，见 [`should_show_welcome`]。
     pub(super) fn welcome(&mut self) {
-        let has_content = self.pic.is_some() || self.wanted.is_some() || self.error.is_some();
+        // 启动的打开还在路上也算有内容：图已经在来的路上，用不着拿操作一览迎接
+        let has_content = self.pic.is_some()
+            || self.wanted.is_some()
+            || self.error.is_some()
+            || self.opening_flash.is_some();
         if !should_show_welcome(self.settings.state.welcomed, has_content) {
             return;
         }

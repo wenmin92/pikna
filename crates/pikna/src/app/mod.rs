@@ -93,7 +93,7 @@ use crate::config::{
     DEFAULT_THUMB_CACHE_MB, DEFAULT_WRAP,
 };
 use crate::edit::{EditOp, History};
-use crate::folder::{kind_of, FileList, Kind};
+use crate::folder::FileList;
 use crate::i18n::{self, tr_fmt, Lang};
 use crate::jobs::Jobs;
 use crate::keymap::{Button, Keymap};
@@ -536,32 +536,25 @@ impl App {
             thumbs_disk,
         );
         let path = path.map(|p| std::path::absolute(&p).unwrap_or(p));
-        // 单个图像文件：先发出解码请求，再去列目录、建窗口，解码与窗口创建并行进行
+        // 看着像单个图像文件的：先发出解码请求，列目录与建窗口都跟它并行进行。
+        // 像不像只看名字（是压缩包名的除外）——不能用 is_dir 问磁盘：够不着的网络盘上
+        // 那一个探测就是二十几秒 SMB 超时，在这里做就是双击后程序像死了一样（Issue #71）。
+        // 文件夹会被误发一次解码：打不开，悄悄进缓存，列表落定后真正的那张照样来，无害。
         let early = path
             .as_deref()
-            .filter(|p| kind_of(p) == Kind::Image)
+            .filter(|p| !crate::archive::is_archive(p))
             .map(Source::file);
         if let Some(src) = &early {
             loader.request(src);
         }
-        let mut error = None;
-        let list = match &path {
-            None => FileList::default(),
-            Some(p) => FileList::open(p, settings.state.sort).unwrap_or_else(|why| {
-                error = Some((open_failed_title(p), why));
-                FileList::default()
-            }),
-        };
-        // 命令行点名的路径打得开：记进“最近打开”（等配置读进来、窗口建好之后再记）
-        let opened = path.clone().filter(|_| error.is_none());
-        let wanted = list.current().cloned();
-        if wanted != early {
-            // 压缩包与文件夹要列完才知道看哪张；或列表里的写法与命令行不同（例如大小写）：
-            // 缓存按路径记，以列表为准
-            if let Some(w) = &wanted {
-                loader.request(w);
-            }
-        }
+        // 列目录在后台线程做（`open_listed`），结果由 `finish_open_listed` 在事件循环里收下：
+        // 本地固态盘上这一切都是亚毫秒，但够不着的网络盘一个探测就是二十几秒，
+        // 在界面线程做就是窗口迟迟不出现（Issue #71）。打得开时记进“最近打开”也在那边。
+        // 在那之前列表先空着，错误也还没有——窗口先藏着，超过宽限期就由载入提示的机制
+        // 把说着“正在打开…”的占位窗口亮出来。
+        let list = FileList::default();
+        let error = None;
+        let wanted = None;
         let show_info = settings.state.info;
         let preset_question = settings.state.preset_prompted == Some(false);
         #[cfg(windows)]
@@ -730,12 +723,14 @@ impl App {
             ime: ime::Plan::default(),
         };
         app.apply_config(false);
-        if let Some(path) = opened {
-            app.remember_opened(&path);
+        // 命令行点名的路径：列目录到后台线程去做，界面先亮“正在打开…”。
+        // 打得开时记进“最近打开”在 finish_open_listed 里（那边才知道打没打得开）
+        if let Some(p) = &path {
+            app.open_listed(p, None);
         }
         app.welcome();
-        // 上次退出时是按拍摄日期排的：这一次的日期缓存是空的，到后台去读
-        app.scan_dates(false);
+        // 按拍摄日期排的话，没读的日期在列表落定后去读（finish_open_listed 里的 scan_dates）；
+        // 这里没有列表可扫——列目录在后台，构造结束时列表一定是空的
         app
     }
 
@@ -855,17 +850,23 @@ impl ApplicationHandler<UserEvent> for App {
         self.quality = Quality::Good;
         // 窗口建好之前后台可能已经解完了
         self.drain_loader();
-        // 命令行上要求一开始就全屏、放幻灯片或进编辑视图
-        let start = std::mem::take(&mut self.start);
-        self.apply_start(start);
+        // 命令行上要求一开始就全屏、放幻灯片或进编辑视图。
+        // 启动的打开还在路上就先不办（快照留在 self.start 里）：这会儿列表是空的，
+        // 放幻灯片这类要看列表的照办会落空——打开落定后由 finish_open_listed 照办。
+        if self.opening_flash.is_none() {
+            let start = std::mem::take(&mut self.start);
+            self.apply_start(start);
+        }
         if self.wanted.is_none() && self.pic.is_none() {
             if self.error.is_some() {
                 // 命令行给的文件夹或压缩包打不开：直接把原因亮出来
                 self.relayout();
                 self.finish_present();
-            } else {
+            } else if self.opening_flash.is_none() {
                 self.show_empty();
             }
+            // 打开还在路上：窗口先藏着——结果先到就直接亮内容；过了宽限期还没到，
+            // 载入提示的机制（on_loading_slow）会把说着“正在打开…”的占位窗口亮出来
         }
     }
 

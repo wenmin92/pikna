@@ -430,6 +430,11 @@ impl App {
         let text = tr_fmt!("正在打开 {name}…", name = crate::source::file_name(&path));
         self.flash(text.clone(), Tone::Normal, None);
         self.opening_flash = Some(text);
+        // 载入提示的计时从这里起算：启动时的打开还在路上、窗口还藏着时，过了宽限期
+        // on_loading_slow 会把说着“正在打开…”的占位窗口亮出来，别让用户对着空气等
+        // （Issue #71）。窗口已经亮着的途中打开，这一手只是多一次无害的重绘。
+        self.waiting_since = Some(Instant::now());
+        self.loading_shown = false;
     }
 
     /// 后台列目录的结果回来了：编号对得上才采用——之后的打开已经把它顶掉了就整个丢掉。
@@ -466,6 +471,9 @@ impl App {
                     self.remember_opened(&outcome.path);
                 }
                 self.arrival = outcome.arrival;
+                // 启动点名的路径落定：起始参数现在照办——放幻灯片要看列表有没有内容，
+                // 全屏要赶在第一次显示之前，才不会有窗口先小后大的闪变
+                self.apply_startup_flags();
                 self.show_current();
                 // 按拍摄日期排着的话，这个文件夹里还没读的日期到后台去读
                 self.scan_dates(false);
@@ -475,7 +483,11 @@ impl App {
                 self.stop_waiting();
                 // 真的不存在：在最近打开里就摘掉（够不着不算——网络回来它还在，见 `open_probe`）
                 let name = outcome.path.to_string_lossy().into_owned();
-                if self.settings.state.forget_file(&name) {
+                // 只亮提示条不说面板的收法，是以屏幕上还有东西看为前提的（途中打开：
+                // 眼前的图还在）。启动时的打开落空时屏幕上什么都没有，窗口还藏着——
+                // 得把原因用面板亮出来，不然用户对着空气（Issue #71）
+                let something_on_screen = self.pic.is_some() || self.error.is_some();
+                if self.settings.state.forget_file(&name) && something_on_screen {
                     self.settings.save_state();
                     self.welcome_recent_changed();
                     self.flash(
@@ -497,6 +509,9 @@ impl App {
                 self.fail(open_failed_title(&outcome.path), why);
             }
         }
+        // 打不开时起始参数也照办（全屏的错误面板与同步列目录的时代一致）；
+        // 成功分支里已经办过的，到这里是空操作
+        self.apply_startup_flags();
     }
 
     /// 翻页的入口：只有一张图时什么也不做；否则（必要时先问过用户）再真正翻。
