@@ -50,12 +50,15 @@ impl App {
     /// 显示文档 `file` 的第 `page` 页（从 0 数起）。
     pub(super) fn show_page(&mut self, file: &Source, page: usize) {
         let key = file.page(page);
-        match self.cache.get(&key) {
-            Some(Slot::Ready(pic)) => {
+        // Serve first, check later — same as `show_current` (#73)
+        match self.cache.unvalidated(&key) {
+            Some((Slot::Ready(pic), stamp)) => {
+                self.validate_freshness(&key, stamp);
                 self.stop_waiting();
                 self.present(file, pic);
             }
-            Some(Slot::Failed(why)) => {
+            Some((Slot::Failed(why), stamp)) => {
+                self.validate_freshness(&key, stamp);
                 self.stop_waiting();
                 self.flash_page_failed(page, &why);
             }

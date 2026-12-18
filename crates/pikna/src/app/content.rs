@@ -277,12 +277,17 @@ impl App {
             self.show_empty();
             return;
         };
-        match self.cache.get(&src) {
-            Some(Slot::Ready(pic)) => {
+        // Serve first, check later (#73): the hit goes on screen without a validating stat —
+        // on a network drive down that stat is one SMB timeout per flip, and its failure
+        // would wrongfully kill the entry. Freshness is validated in the background.
+        match self.cache.unvalidated(&src) {
+            Some((Slot::Ready(pic), stamp)) => {
+                self.validate_freshness(&src, stamp);
                 self.stop_waiting();
                 self.present(&src, pic);
             }
-            Some(Slot::Failed(why)) => {
+            Some((Slot::Failed(why), stamp)) => {
+                self.validate_freshness(&src, stamp);
                 self.stop_waiting();
                 self.present_error(&src, &why);
             }

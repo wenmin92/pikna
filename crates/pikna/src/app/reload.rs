@@ -52,7 +52,7 @@ impl App {
     }
 
     /// 眼前这张图是 `file` 的话，记下它的大小与此刻的视图。
-    fn kept_view(&self, file: &Source) -> Option<KeptView> {
+    pub(super) fn kept_view(&self, file: &Source) -> Option<KeptView> {
         let shown = self
             .shown
             .as_ref()

@@ -147,7 +147,10 @@ impl App {
                 continue;
             }
             let src = state.srcs[i].clone();
-            if let Some(slot) = self.cache.get(&src) {
+            // Unvalidated read: this runs before every redraw, and a validating read would
+            // stat every cell's file every frame — one SMB timeout each with the network
+            // down (#73). Freshness arrives through validations spawned by navigation.
+            if let Some((slot, _)) = self.cache.unvalidated(&src) {
                 match slot {
                     crate::cache::Slot::Ready(pic) => {
                         let img = pic.size();
@@ -337,10 +340,14 @@ impl App {
         };
         let mut out = Vec::new();
         for src in state.srcs.clone() {
-            let pic = self.cache.get(&src).and_then(|slot| match slot {
-                crate::cache::Slot::Ready(pic) => Some(pic),
-                crate::cache::Slot::Failed(_) => None,
-            });
+            // Unvalidated read — painting happens per frame (see `sideby_prepare`, #73)
+            let pic = self
+                .cache
+                .unvalidated(&src)
+                .and_then(|(slot, _)| match slot {
+                    crate::cache::Slot::Ready(pic) => Some(pic),
+                    crate::cache::Slot::Failed(_) => None,
+                });
             out.push((src, pic));
         }
         out

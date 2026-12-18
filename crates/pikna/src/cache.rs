@@ -18,6 +18,18 @@ pub fn stamp_of(src: &Source) -> Stamp {
     Some((meta.modified().ok()?, meta.len()))
 }
 
+/// What a fresh stat says about an entry decoded against `stamp`: only an answering stat
+/// that disagrees proves the file changed. A stat that cannot answer — network down, file
+/// gone, no way to tell apart — decides nothing, because killing a perfectly good entry on
+/// a verdict that cannot exist is how flipping through a disconnected network drive turned
+/// into a wall of errors (#73). Meant for background threads: this stats the file.
+pub fn changed_since(stamp: &Stamp, src: &Source) -> bool {
+    match stamp_of(src) {
+        Some(fresh) => Some(fresh) != *stamp,
+        None => false,
+    }
+}
+
 #[derive(Clone)]
 pub enum Slot {
     Ready(Arc<Picture>),
@@ -57,19 +69,6 @@ impl Cache {
         }
     }
 
-    /// 取缓存；文件已被改动的条目会被丢弃。命中算一次“使用”。
-    pub fn get(&mut self, src: &Source) -> Option<Slot> {
-        let valid = self.map.get(src).map(|e| e.stamp == stamp_of(src))?;
-        if !valid {
-            self.remove(src);
-            return None;
-        }
-        self.tick += 1;
-        let e = self.map.get_mut(src)?;
-        e.used = self.tick;
-        Some(e.slot.clone())
-    }
-
     /// Whether anything sits under this key, without validating the stamp — validation
     /// stats the file, and on the UI thread one stat on a network drive down is one SMB
     /// timeout. Preloading only estimates "has this one been decoded already": a wrong
@@ -77,6 +76,34 @@ impl Cache {
     /// validates for real (see [`Cache::get`]).
     pub fn peek(&self, src: &Source) -> bool {
         self.map.contains_key(src)
+    }
+
+    /// Serve whatever sits under this key together with the stamp it was decoded against,
+    /// without validating the stamp — the optimistic half of serve-first-check-later (#73).
+    /// Validation stats the file, and on the UI thread one stat on a network drive down is
+    /// one SMB timeout — worse, a failed stat would kill the entry, so flipping back to an
+    /// already decoded picture would freeze and then show an error for no reason.
+    /// Serving stale-but-decoded content instead costs at most a brief old frame; freshness
+    /// is restored by the background validation the caller spawns alongside, which drops the
+    /// entry through [`Cache::remove_if`] when the file really changed. A hit counts as a use.
+    pub fn unvalidated(&mut self, src: &Source) -> Option<(Slot, Stamp)> {
+        self.tick += 1;
+        let e = self.map.get_mut(src)?;
+        e.used = self.tick;
+        Some((e.slot.clone(), e.stamp))
+    }
+
+    /// Drop the entry only if it still carries exactly this stamp — the invalidation half of
+    /// serve-first-check-later. A validation stats in the background; while it is statting the
+    /// entry may already have been replaced by a fresher decode (a manual reload, a newer
+    /// validation). Comparing stamps keeps a stale verdict from killing a fresh entry.
+    /// Returns whether anything was really dropped.
+    pub fn remove_if(&mut self, src: &Source, stamp: &Stamp) -> bool {
+        if self.map.get(src).map(|e| &e.stamp) != Some(stamp) {
+            return false;
+        }
+        self.remove(src);
+        true
     }
 
     /// 放入缓存，随后淘汰最久没用的条目直到不超预算；`pinned` 是正在用的文件，不会被淘汰。
@@ -216,6 +243,11 @@ mod tests {
         c.put(src, stamp, ready(w, h), pinned);
     }
 
+    /// Read shorthand for tests: the slot half of the optimistic read.
+    fn read(c: &mut Cache, src: &Source) -> Option<Slot> {
+        c.unvalidated(src).map(|(slot, _)| slot)
+    }
+
     #[test]
     fn hit_miss_and_failure_entries() {
         let (a, b) = (
@@ -223,7 +255,7 @@ mod tests {
             TempFile::new("b.png", b"bbbb"),
         );
         let mut c = Cache::new(1 << 20);
-        assert!(c.get(&a.src()).is_none());
+        assert!(c.unvalidated(&a.src()).is_none());
         put_ready(&mut c, a.src(), 10, 10, &[]);
         c.put(
             b.src(),
@@ -231,9 +263,9 @@ mod tests {
             Slot::Failed("坏了".into()),
             &[],
         );
-        assert!(is_ready(c.get(&a.src())));
-        match c.get(&b.src()) {
-            Some(Slot::Failed(e)) => assert_eq!(e, "坏了"),
+        assert!(is_ready(c.unvalidated(&a.src()).map(|(slot, _)| slot)));
+        match c.unvalidated(&b.src()) {
+            Some((Slot::Failed(e), _)) => assert_eq!(e, "坏了"),
             _ => panic!("应命中失败条目"),
         }
     }
@@ -254,34 +286,74 @@ mod tests {
         assert!(c.peek(&f.src()));
     }
 
+    /// Evidence that the optimistic read never touches the disk: with the file unreadable
+    /// after the put (what a network drop looks like), `unvalidated` still serves the
+    /// entry along with its stamp — serving what is already decoded beats freezing the
+    /// window on a stat that cannot answer anyway (#73).
     #[test]
-    fn changed_file_invalidates_the_entry() {
-        let f = TempFile::new("c.png", b"one");
+    fn unvalidated_serves_without_touching_the_disk() {
+        let f = TempFile::new("u.png", b"aaaa");
         let mut c = Cache::new(1 << 20);
-        put_ready(&mut c, f.src(), 4, 4, &[]);
-        assert!(is_ready(c.get(&f.src())));
-        fs::write(&f.path, b"longer content").unwrap();
-        assert!(c.get(&f.src()).is_none(), "长度变了，条目应过期");
-        assert_eq!(c.len(), 0);
-        assert_eq!(c.total, 0, "过期条目的内存要退还");
+        put_ready(&mut c, f.src(), 10, 10, &[]);
+        let stamp = stamp_of(&f.src());
+        fs::remove_file(&f.path).unwrap();
+        let (slot, carried) = c.unvalidated(&f.src()).expect("entry stays servable");
+        assert!(matches!(slot, Slot::Ready(_)));
+        assert_eq!(carried, stamp, "the stamp validation would compare against");
+        assert!(
+            c.unvalidated(&f.src()).is_some(),
+            "nothing gets invalidated"
+        );
     }
 
     #[test]
-    fn archive_entries_expire_with_their_archive() {
-        let z = TempFile::new("pack.zip", b"zip-v1");
+    fn remove_if_only_drops_the_entry_carrying_that_stamp() {
+        let f = TempFile::new("r.png", b"aaaa");
         let mut c = Cache::new(1 << 20);
-        put_ready(&mut c, z.entry("a.png"), 4, 4, &[]);
-        put_ready(&mut c, z.entry("b.png"), 4, 4, &[]);
-        assert!(is_ready(c.get(&z.entry("a.png"))));
-        // 同名条目与压缩包文件本身是两个不同的键
-        assert!(c.get(&z.src()).is_none());
+        put_ready(&mut c, f.src(), 10, 10, &[]);
+        let stamp = stamp_of(&f.src());
+        // A stale validation must not drop a fresher entry (race: the file was reloaded
+        // while the validation was still statting)
+        assert!(!c.remove_if(&f.src(), &Some((std::time::SystemTime::UNIX_EPOCH, 1))));
+        assert!(c.peek(&f.src()));
+        assert!(
+            c.remove_if(&f.src(), &stamp),
+            "same stamp: really invalidated"
+        );
+        assert!(!c.peek(&f.src()));
+    }
+
+    #[test]
+    fn changed_file_is_detected_by_the_stamp() {
+        let f = TempFile::new("c.png", b"one");
+        let stamp = stamp_of(&f.src());
+        assert!(!changed_since(&stamp, &f.src()), "原样：没变");
+        fs::write(&f.path, b"longer content").unwrap();
+        assert!(changed_since(&stamp, &f.src()), "长度变了：变了");
+    }
+
+    /// The tri-state contract of serve-first-check-later: a stat that cannot answer
+    /// (file gone — indistinguishable from a network drive down) concludes nothing.
+    /// Concluding "changed" here is exactly how a disconnected network drive turned
+    /// every cached picture into an error (#73).
+    #[test]
+    fn unreachable_file_proves_nothing() {
+        let f = TempFile::new("gone.png", b"one");
+        let stamp = stamp_of(&f.src());
+        fs::remove_file(&f.path).unwrap();
+        assert!(!changed_since(&stamp, &f.src()));
+    }
+
+    #[test]
+    fn archive_entries_change_with_their_archive() {
+        let z = TempFile::new("pack.zip", b"zip-v1");
+        let stamp = stamp_of(&z.entry("a.png"));
+        assert!(!changed_since(&stamp, &z.entry("a.png")));
         fs::write(&z.path, b"zip-version-2").unwrap();
         assert!(
-            c.get(&z.entry("a.png")).is_none(),
-            "压缩包变了，里面的图都过期"
+            changed_since(&stamp, &z.entry("a.png")),
+            "压缩包变了，里面的图都算变了"
         );
-        assert!(c.get(&z.entry("b.png")).is_none());
-        assert_eq!(c.len(), 0);
     }
 
     #[test]
@@ -296,20 +368,23 @@ mod tests {
             put_ready(&mut c, f.src(), 100, 100, &[]);
         }
         assert_eq!(c.len(), 2, "第三张放入时淘汰最久没用的");
-        assert!(c.get(&files[0].src()).is_none());
+        assert!(read(&mut c, &files[0].src()).is_none());
         // 摸一下 1，使 2 成为最久没用的
-        assert!(is_ready(c.get(&files[1].src())));
+        assert!(is_ready(read(&mut c, &files[1].src())));
         put_ready(&mut c, files[3].src(), 100, 100, &[]);
-        assert!(c.get(&files[2].src()).is_none());
-        assert!(is_ready(c.get(&files[1].src())));
-        assert!(is_ready(c.get(&files[3].src())));
+        assert!(read(&mut c, &files[2].src()).is_none());
+        assert!(is_ready(read(&mut c, &files[1].src())));
+        assert!(is_ready(read(&mut c, &files[3].src())));
 
         // 钉住的条目即使最久没用也不淘汰
         let mut c = Cache::new(one * 3 / 2);
         put_ready(&mut c, files[0].src(), 100, 100, &[]);
         put_ready(&mut c, files[1].src(), 100, 100, &[&files[0].src()]);
-        assert!(is_ready(c.get(&files[0].src())));
-        assert!(c.get(&files[1].src()).is_none(), "新放入的未被钉住，被淘汰");
+        assert!(is_ready(read(&mut c, &files[0].src())));
+        assert!(
+            read(&mut c, &files[1].src()).is_none(),
+            "新放入的未被钉住，被淘汰"
+        );
     }
 
     #[test]
@@ -324,19 +399,19 @@ mod tests {
         }
         assert_eq!(c.len(), 4);
         // 摸一下 0：它不再是最久没用的，1 才是
-        assert!(is_ready(c.get(&files[0].src())));
+        assert!(is_ready(read(&mut c, &files[0].src())));
         // 上限降到只够两张：丢掉最久没用的 1、2；3 是钉住的，0 刚用过
         c.set_budget(one * 2, &[&files[3].src()]);
         assert_eq!(c.len(), 2);
-        assert!(is_ready(c.get(&files[0].src())));
-        assert!(is_ready(c.get(&files[3].src())));
-        assert!(c.get(&files[1].src()).is_none());
-        assert!(c.get(&files[2].src()).is_none());
+        assert!(is_ready(read(&mut c, &files[0].src())));
+        assert!(is_ready(read(&mut c, &files[3].src())));
+        assert!(read(&mut c, &files[1].src()).is_none());
+        assert!(read(&mut c, &files[2].src()).is_none());
         assert_eq!(c.total, one * 2, "丢掉的内存都退还了");
         // 钉住的比上限还大：留着它，别的都丢
         c.set_budget(1, &[&files[3].src()]);
         assert_eq!(c.len(), 1);
-        assert!(is_ready(c.get(&files[3].src())));
+        assert!(is_ready(read(&mut c, &files[3].src())));
         // 上限调高：不会凭空多出什么，之后放得下更多
         c.set_budget(one * 4, &[]);
         assert_eq!(c.len(), 1);
@@ -351,7 +426,10 @@ mod tests {
         let f = TempFile::new("big.png", b"x");
         let mut c = Cache::new(10);
         put_ready(&mut c, f.src(), 50, 50, &[&f.src()]);
-        assert!(is_ready(c.get(&f.src())), "超过预算但正在显示，必须留着");
+        assert!(
+            is_ready(read(&mut c, &f.src())),
+            "超过预算但正在显示，必须留着"
+        );
     }
 
     #[test]
@@ -364,8 +442,11 @@ mod tests {
 
         fs::rename(&f.path, &to).unwrap();
         c.rekey_many(&[(f.src(), Source::file(&to))]);
-        assert!(c.get(&f.src()).is_none(), "旧名字下不该再有");
-        assert!(is_ready(c.get(&Source::file(&to))), "条目跟着文件走了");
+        assert!(read(&mut c, &f.src()).is_none(), "旧名字下不该再有");
+        assert!(
+            is_ready(read(&mut c, &Source::file(&to))),
+            "条目跟着文件走了"
+        );
         assert_eq!(c.len(), 1);
         assert_eq!(c.total, once, "只是换了名字，占用的内存不变");
     }

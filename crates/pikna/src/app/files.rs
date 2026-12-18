@@ -368,7 +368,9 @@ impl App {
                 Some(Source::file(to))
             });
             if let Some(new) = now {
-                if let Some(Slot::Failed(why)) = self.cache.get(&new) {
+                // Unvalidated read: recalling a remembered failure does not need a stat,
+                // and one stat on a network drive down is one freeze (#73)
+                if let Some((Slot::Failed(why), _)) = self.cache.unvalidated(&new) {
                     self.present_error(&new, &why);
                 }
             }

@@ -507,10 +507,10 @@ mod tests {
         assert_eq!((list.position(), list.len()), (1, 2));
         // 缓存：新名字下直接命中，旧名字下没有了
         assert!(matches!(
-            cache.get(&Source::file(&to)),
-            Some(Slot::Ready(_))
+            cache.unvalidated(&Source::file(&to)),
+            Some((Slot::Ready(_), _))
         ));
-        assert!(cache.get(&old).is_none());
+        assert!(cache.unvalidated(&old).is_none());
         // 来源：旋转过的那张仍然能从（改了名的）原文件里无损地重做出来
         let shown = (turned.w as usize, turned.h as usize);
         let origin = turned.origin.as_ref().expect("旋转之后还认得来源");
@@ -566,8 +566,8 @@ mod tests {
         assert_eq!(list.current(), Some(&old_b));
         assert_eq!((list.position(), list.len()), (1, 2));
         // 缓存：各条目跟着自己的文件走了
-        let held = |cache: &mut Cache, src: &Source| match cache.get(src) {
-            Some(Slot::Ready(pic)) => Some(pic),
+        let held = |cache: &mut Cache, src: &Source| match cache.unvalidated(src) {
+            Some((Slot::Ready(pic), _)) => Some(pic),
             _ => None,
         };
         assert!(Arc::ptr_eq(&held(&mut cache, &old_b).unwrap(), &pic_a));
@@ -607,13 +607,16 @@ mod tests {
         assert_eq!(list.current(), Some(&old_c));
         let names: Vec<String> = list.sources().iter().map(Source::label).collect();
         assert_eq!(names, ["b.jpg", "c.jpg", "z.jpg"]);
-        assert!(cache.get(&old_a).is_none());
+        assert!(cache.unvalidated(&old_a).is_none());
         assert!(matches!(
-            cache.get(&Source::file(&to)),
-            Some(Slot::Ready(_))
+            cache.unvalidated(&Source::file(&to)),
+            Some((Slot::Ready(_), _))
         ));
-        assert!(matches!(cache.get(&old_c), Some(Slot::Ready(_))));
-        assert!(cache.get(&old_b).is_none());
+        assert!(matches!(
+            cache.unvalidated(&old_c),
+            Some((Slot::Ready(_), _))
+        ));
+        assert!(cache.unvalidated(&old_b).is_none());
         // 当前图的来源还指着自己的文件
         assert!(pic_c.origin.as_ref().is_none_or(|o| o.is_unchanged()));
     }

@@ -51,6 +51,7 @@ mod reference;
 mod region;
 mod reload;
 mod resize;
+mod revalidate;
 mod save;
 mod settings;
 mod sheet;
@@ -172,6 +173,8 @@ pub enum UserEvent {
     FolderHopped,
     /// 后台的目录重枚举（刷新列表）跑完了，结果放在 `App::refresh_result` 里。
     ListRefreshed,
+    /// 后台的缓存验活发现有文件变了，结果放在 `App::validation_results` 里。
+    Validated,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -272,6 +275,12 @@ pub struct App {
     refresh_ticket: u64,
     /// 后台目录重枚举的结果：网络盘上另存、回收站还原、重新载入不冻结界面的关键（Issue #71）。
     refresh_result: Arc<Mutex<Option<crate::app::dates::RefreshScan>>>,
+    /// Verdicts of "the file changed" from background validation: the validating threads
+    /// push (source, stamp the verdict is against) here, `finish_validated` collects them.
+    validation_results: Arc<Mutex<Vec<(Source, crate::cache::Stamp)>>>,
+    /// Sources with a validation in flight: never spawn twice for the same source (one stat
+    /// on a network drive down is twenty-something seconds, duplicates buy nothing).
+    validating: Arc<Mutex<std::collections::HashSet<Source>>>,
     /// 检查更新还在后台跑：再点同一个命令不另起一次。
     update_busy: bool,
     /// 检查更新的结果由后台线程放进这里，事件循环收到 `UpdateChecked` 来取。
@@ -611,6 +620,8 @@ impl App {
             hop_result: Arc::new(Mutex::new(None)),
             refresh_ticket: 0,
             refresh_result: Arc::new(Mutex::new(None)),
+            validation_results: Arc::new(Mutex::new(Vec::new())),
+            validating: Arc::new(Mutex::new(std::collections::HashSet::new())),
             hop_flash: None,
             update_busy: false,
             update_result: Arc::new(Mutex::new(None)),
@@ -896,6 +907,7 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::FileListed => self.finish_open_listed(),
             UserEvent::FolderHopped => self.finish_hop_folder(el),
             UserEvent::ListRefreshed => self.finish_refresh_scan(),
+            UserEvent::Validated => self.finish_validated(),
         }
     }
 
