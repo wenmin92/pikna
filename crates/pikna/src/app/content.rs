@@ -48,12 +48,35 @@ pub(super) enum OpenError {
     Failed(String),
 }
 
+/// Whether the error is a positive "the file is not there" answer — the only verdict
+/// that may trim a recent-files entry. On Windows that means ERROR_FILE_NOT_FOUND or
+/// ERROR_PATH_NOT_FOUND: the disk or the server itself answered. Network-level codes
+/// (ERROR_BAD_NETPATH 53, ERROR_NETWORK_UNREACHABLE 1231, …) mean the server could
+/// not even be asked — yet std maps some of them to `ErrorKind::NotFound` all the
+/// same, so a kind-based check would trim entries whose files are only temporarily
+/// unreachable (Issue #63). On unix ENOENT already is the positive answer:
+/// unreachable network filesystems fail with EIO/ETIMEDOUT-like errors instead.
+#[cfg(windows)]
+fn gone(e: &std::io::Error) -> bool {
+    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND};
+    matches!(
+        e.raw_os_error().map(|code| code as u32),
+        Some(ERROR_FILE_NOT_FOUND) | Some(ERROR_PATH_NOT_FOUND)
+    )
+}
+
+/// See the Windows half: unix classifies purely by kind.
+#[cfg(not(windows))]
+fn gone(e: &std::io::Error) -> bool {
+    e.kind() == std::io::ErrorKind::NotFound
+}
+
 /// 后台线程里的一次打开探测：先问 metadata（够不着的网络盘在这里吃超时——
 /// 在后台吃不冻界面），真的不存在是 Gone；其余打不开按 FileList 的原因说。
 fn open_probe(path: &Path, sort: crate::folder::Order) -> Result<FileList, OpenError> {
     match std::fs::metadata(path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(OpenError::Gone),
-        Err(e) => Err(OpenError::Failed(e.to_string())),
+        Err(e) if gone(&e) => Err(OpenError::Gone),
+        Err(e) => Err(OpenError::Failed(crate::i18n::reason::io_error(&e))),
         Ok(_) => FileList::open(path, sort).map_err(OpenError::Failed),
     }
 }

@@ -85,6 +85,33 @@ fn windows_codes_without_a_kind_mean_in_use() {
     }
 }
 
+/// Network-level failures (server unreachable, share gone) must not be read as
+/// "file not found" even where std maps them to `NotFound` — the file may be
+/// back when the network is (Issue #63).
+#[cfg(windows)]
+#[test]
+fn windows_network_codes_say_the_network_is_away_not_the_file() {
+    for code in [51, 53, 64, 67, 1231] {
+        let e = io::Error::from_raw_os_error(code);
+        assert_eq!(
+            said(Lang::Zh, &e),
+            "网络位置够不着，服务器没有应答",
+            "{code}"
+        );
+        assert_eq!(
+            said(Lang::En, &e),
+            "The network location can’t be reached; the server didn’t answer",
+            "{code}"
+        );
+    }
+    // ERROR_BAD_NETPATH (53) really does map to `NotFound` in std — the reason this
+    // interception has to come before the kind-based wording
+    assert_eq!(
+        io::Error::from_raw_os_error(53).kind(),
+        io::ErrorKind::NotFound
+    );
+}
+
 #[cfg(windows)]
 #[test]
 fn a_system_error_nobody_knows_keeps_the_systems_own_words() {

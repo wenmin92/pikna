@@ -97,3 +97,61 @@ fn kind(result: &Result<crate::folder::FileList, OpenError>) -> &'static str {
         Err(OpenError::Failed(_)) => "Failed",
     }
 }
+
+use super::gone;
+
+/// "The file is really not there" is the only verdict that may trim a recent-files
+/// entry. Windows ERROR_FILE_NOT_FOUND (2) and ERROR_PATH_NOT_FOUND (3) are positive
+/// answers — the disk or the server answered, the file is not there. (Raw codes are
+/// platform-specific, so this is the Windows half; unix is covered below.)
+#[cfg(windows)]
+#[test]
+fn plain_not_found_errors_are_gone() {
+    use std::io::Error;
+    assert!(gone(&Error::from_raw_os_error(2)));
+    assert!(gone(&Error::from_raw_os_error(3)));
+}
+
+/// Windows answers ERROR_BAD_NETPATH (53) when a network server cannot be reached
+/// at all — after the full SMB timeout. It is a network-level failure, not proof
+/// that the file is gone; yet Rust maps it to `ErrorKind::NotFound`, so a kind-based
+/// check trims entries that are only temporarily unreachable (Issue #63). It must
+/// not count as gone.
+#[cfg(windows)]
+#[test]
+fn network_unreachable_is_not_gone_on_windows() {
+    use std::io::{Error, ErrorKind};
+    let bad_netpath = Error::from_raw_os_error(53);
+    assert_eq!(
+        bad_netpath.kind(),
+        ErrorKind::NotFound,
+        "premise: std files ERROR_BAD_NETPATH under NotFound — why kind cannot decide"
+    );
+    assert!(!gone(&bad_netpath));
+    // network unreachable (1231) and semaphore timeout (121) are the same kind of thing
+    assert!(!gone(&Error::from_raw_os_error(1231)));
+    assert!(!gone(&Error::from_raw_os_error(121)));
+}
+
+/// On unix the kind itself is already the right answer: ENOENT means the file is
+/// really not there; unreachable network filesystems fail with EIO/ETIMEDOUT-like
+/// errors that never map to `NotFound`.
+#[cfg(unix)]
+#[test]
+fn io_errors_that_are_not_enoent_are_not_gone_on_unix() {
+    use std::io::Error;
+    assert!(!gone(&Error::from_raw_os_error(5))); // EIO
+    assert!(!gone(&Error::from_raw_os_error(110))); // ETIMEDOUT
+    assert!(gone(&Error::from_raw_os_error(2))); // ENOENT
+}
+
+/// Errors without an OS code (constructed in-process) carry no positive answer
+/// either; on Windows the raw-code check leaves them out of "gone".
+/// (`fs::metadata` never produces these; the case is documented intent, and unix
+/// classifies purely by kind, so this is Windows-specific.)
+#[cfg(windows)]
+#[test]
+fn synthetic_errors_are_not_gone() {
+    use std::io::{Error, ErrorKind};
+    assert!(!gone(&Error::new(ErrorKind::NotFound, "made up")));
+}

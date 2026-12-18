@@ -1540,6 +1540,7 @@ KDE 的文件管理器不认这里能放的“剪切”，请用复制文件、�
 找不到这个文件	File not found
 没有权限	No permission
 文件正被其他程序使用	The file is in use by another program
+网络位置够不着，服务器没有应答	The network location can’t be reached; the server didn’t answer
 没有文件名	No file name
 无法启动 osascript：{e}	Can’t start osascript: {e}
 {program} 迟迟没有结束	{program} is taking too long to finish

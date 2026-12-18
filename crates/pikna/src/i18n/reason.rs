@@ -33,6 +33,14 @@ pub fn io_error(e: &io::Error) -> String {
     if cfg!(windows) && matches!(e.raw_os_error(), Some(32 | 33 | 1224)) {
         return IN_USE.tr().to_string();
     }
+    // Windows network-level failures: the server could not even be asked
+    // (51 remote not listening, 53 bad network path, 64 network name gone,
+    // 67 bad network name, 1231 network unreachable). std maps some of them
+    // to `NotFound`, which would read as "the file is not there" — wrong:
+    // the file may be back when the network is.
+    if cfg!(windows) && matches!(e.raw_os_error(), Some(51 | 53 | 64 | 67 | 1231)) {
+        return NET_AWAY.tr().to_string();
+    }
     match kind_text(e.kind()) {
         Some(said) => said.tr().to_string(),
         // 认不出的种类：系统的原话（带着错误码），总比什么都不说强
@@ -42,6 +50,10 @@ pub fn io_error(e: &io::Error) -> String {
 
 /// 文件被别的程序占着：删不掉、写不了、改不了名。
 const IN_USE: Msg = n_("文件正被其他程序使用");
+
+/// Network unreachable: the server did not answer (off, offline, share gone)
+/// — the file itself may well exist.
+const NET_AWAY: Msg = n_("网络位置够不着，服务器没有应答");
 
 /// 种类对应的话。`ErrorKind` 是 `non_exhaustive` 的，没列出的退回系统的原话。
 fn kind_text(kind: io::ErrorKind) -> Option<Msg> {
