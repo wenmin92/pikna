@@ -9,9 +9,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::{App, FAILED_FLASH};
-use crate::folder::read_dates;
+use crate::folder::{read_dates, FileList, Order};
 use crate::i18n::{tr_fmt, trn};
 use crate::jobs::{Emitter, Finished};
+use crate::source::Source;
 use crate::ui::overlay::Tone;
 
 /// 读了这么久（毫秒）还没读完才开始报进度：一眨眼就读完的小文件夹不必闪一下。
@@ -46,6 +47,18 @@ impl DateScan {
     fn is_current(&self, ticket: u64) -> bool {
         self.latest.load(Ordering::SeqCst) == ticket
     }
+}
+
+/// 后台目录重枚举（刷新列表）的结果，由 `refresh_result` 共享槽递回事件循环。
+pub(super) struct RefreshScan {
+    /// 发出时的编号：之后又有新的刷新发出，这一份就过期了。
+    ticket: u64,
+    /// 扫描的目录：合并时眼前这张还得是它里面的文件，否则用户已经去了别处。
+    dir: std::path::PathBuf,
+    /// 扫描时用的排法：合并时排法变了，这份顺序就不对了（重排要探元数据，界面线程上做不得）。
+    order: Order,
+    /// 枚举的结果：`Err` 是目录够不着（网络盘断线）——合并时留着旧列表，不换成空的。
+    result: std::io::Result<Vec<Source>>,
 }
 
 impl App {
@@ -99,13 +112,84 @@ impl App {
     }
 
     /// 磁盘上多了、少了文件：把列表重新列一遍（当前项不变）；按拍摄日期排着的话，新来的文件的日期到后台去读。
+    ///
+    /// 重枚举（`scan_folder`：读目录、按修改时间/大小排还要逐个探元数据）在后台线程做——
+    /// 本地盘上毫秒级的事，网络盘断线时一次 `read_dir` 就是二十几秒的 SMB 超时，在界面
+    /// 线程做就是窗口冻结（Issue #71）。结果由 `finish_refresh_scan` 在事件循环里收下来合并。
+    /// 缩略图核对不依赖枚举结果，照旧的时机先办。
     pub(super) fn refresh_list(&mut self) {
-        self.list.refresh();
-        self.scan_dates(false);
         // 磁盘上动过文件（存回、转换出新图……）：缩略图条上的缩略图下次要用时重新核对
         self.thumbs.touch();
+        // 只有普通文件构成的列表才有目录可重列：压缩包里、粘贴来的图不受磁盘枚举影响
+        let Some(Source::File(cur)) = self.list.current().cloned() else {
+            return;
+        };
+        let dir = cur
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(std::path::Path::new("."))
+            .to_path_buf();
+        self.refresh_ticket += 1;
+        let ticket = self.refresh_ticket;
+        let order = self.list.order();
+        let slot = self.refresh_result.clone();
+        let proxy = self.proxy.clone();
+        // 线程起不来（内存枯竭）就静默：刷新本是顺手的事，触发它的动作自己有提示
+        let _ = std::thread::Builder::new()
+            .name("pikna-refresh".into())
+            .spawn(move || {
+                let result = crate::folder::scan_folder(&dir, order);
+                if let Ok(mut guard) = slot.lock() {
+                    // 只盖掉编号更老的：两轮扫描几乎同时完成时，后到的那轮旧扫描
+                    // 不该把新结果顶掉（顶掉了，事件循环读到旧的只能丢，这次刷新就丢了）
+                    if guard.as_ref().is_none_or(|s| ticket > s.ticket) {
+                        *guard = Some(RefreshScan {
+                            ticket,
+                            dir,
+                            order,
+                            result,
+                        });
+                    }
+                }
+                let _ = proxy.send_event(crate::app::UserEvent::ListRefreshed);
+            });
+    }
+
+    /// 后台重枚举的结果回来了：编号对得上、眼前还是同一个文件夹、排法也没变过，才合并——
+    /// 用户已经去了别处（或换了排法，排出来的顺序就不是这一份了），这次刷新就算过期，整个丢掉。
+    /// 枚举失败的（网络盘扫描中途断线）也丢掉：留着旧列表，不把“够不着”当成“文件夹空了”。
+    pub(super) fn finish_refresh_scan(&mut self) {
+        let scan = self
+            .refresh_result
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.take());
+        let Some(scan) = scan else {
+            return;
+        };
+        if scan.ticket != self.refresh_ticket {
+            return;
+        }
+        // 眼前这张还是扫描的那个文件夹里的普通文件吗？不是（去了别处、打开了压缩包）就过期
+        let Some(Source::File(cur)) = self.list.current().cloned() else {
+            return;
+        };
+        let cur_dir = cur
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(std::path::Path::new("."));
+        if cur_dir != scan.dir || self.list.order() != scan.order {
+            return;
+        }
+        let Ok(items) = scan.result else {
+            return;
+        };
+        self.list = FileList::from_scanned(items, &cur, scan.order);
+        self.scan_dates(false);
         // 画廊开着：文件多了或少了，游标凭文件找回它原来那一张
         self.gallery_resync();
+        // 前后相邻的可能换了（新存的图、还原的图进了列表）：按新邻居重新预备
+        self.preload();
     }
 
     /// 后台读拍摄日期的进展：信息条里说读到哪了。编号对不上的（这一轮已经作废）直接丢掉。

@@ -170,6 +170,8 @@ pub enum UserEvent {
     FileListed,
     /// 后台的同级扫描（跳文件夹）跑完了，结果放在 `App::hop_result` 里。
     FolderHopped,
+    /// 后台的目录重枚举（刷新列表）跑完了，结果放在 `App::refresh_result` 里。
+    ListRefreshed,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -266,6 +268,10 @@ pub struct App {
     hop_result: Arc<Mutex<Option<crate::app::browse::HopOutcome>>>,
     /// “正在找…”常驻条的原文：结果回来时认得出来该不该收。
     hop_flash: Option<String>,
+    /// 最近一次发出的目录重枚举（刷新列表）编号；只有编号对得上的结果才会被采用。
+    refresh_ticket: u64,
+    /// 后台目录重枚举的结果：网络盘上另存、回收站还原、重新载入不冻结界面的关键（Issue #71）。
+    refresh_result: Arc<Mutex<Option<crate::app::dates::RefreshScan>>>,
     /// 检查更新还在后台跑：再点同一个命令不另起一次。
     update_busy: bool,
     /// 检查更新的结果由后台线程放进这里，事件循环收到 `UpdateChecked` 来取。
@@ -603,6 +609,8 @@ impl App {
             opening_flash: None,
             hop_ticket: 0,
             hop_result: Arc::new(Mutex::new(None)),
+            refresh_ticket: 0,
+            refresh_result: Arc::new(Mutex::new(None)),
             hop_flash: None,
             update_busy: false,
             update_result: Arc::new(Mutex::new(None)),
@@ -887,6 +895,7 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::UpdateChecked => self.finish_update_check(),
             UserEvent::FileListed => self.finish_open_listed(),
             UserEvent::FolderHopped => self.finish_hop_folder(el),
+            UserEvent::ListRefreshed => self.finish_refresh_scan(),
         }
     }
 

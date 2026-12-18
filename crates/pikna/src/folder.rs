@@ -112,6 +112,24 @@ impl FileList {
         Self { items, idx, order }
     }
 
+    /// 从后台扫好的目录内容（`scan_folder`）与当前文件建列表：与 [`FileList::from_file`]
+    /// 同一个造法，但枚举已经在后台做完了，这里只做定位——纯内存、不碰磁盘，
+    /// 界面线程上合并重枚举的结果才不会再吃上网络超时（Issue #71）。
+    /// 定位按写法相等：列表里的条目与当前项平时出自同一次枚举（同一个写法），
+    /// 命令行异写（大小写、`.\` 之类）碰不上时就近在末尾补一项——与 from_file 一样
+    /// 不让当前文件掉出列表，代价是那一种罕见情形下双胞胎条目留着（下次打开自愈）。
+    pub fn from_scanned(items: Vec<Source>, file: &Path, order: Order) -> Self {
+        let mut items = items;
+        let idx = items
+            .iter()
+            .position(|s| matches!(s, Source::File(p) if p == file))
+            .unwrap_or_else(|| {
+                items.push(Source::file(file));
+                items.len() - 1
+            });
+        Self { items, idx, order }
+    }
+
     /// 只有 `src` 这一张的列表：粘贴来的图没有文件夹可翻。用户选的排序（`order`）照旧记着，
     /// 之后打开别的文件夹时仍按它排。
     pub fn single(src: Source, order: Order) -> Self {
@@ -140,14 +158,6 @@ impl FileList {
         self.idx = current
             .and_then(|cur| self.items.iter().position(|s| *s == cur))
             .unwrap_or(0);
-    }
-
-    /// 磁盘上刚多了文件（例如另存为）时重新列一遍目录，当前项不变。
-    /// 压缩包里的列表不会因此变化，原样保留。
-    pub fn refresh(&mut self) {
-        if let Some(Source::File(cur)) = self.current() {
-            *self = Self::from_file(&cur.clone(), self.order);
-        }
     }
 
     pub fn len(&self) -> usize {
@@ -274,17 +284,21 @@ impl FileList {
 /// 目录里所有受支持的图像文件，按 `order` 排。目录读不了就是空表。
 /// 名字看着像图的文件夹（比如叫 `trip.jpg`）不算：它打不开，也不能当文件去改名。
 fn list_folder(dir: &Path, order: Order) -> Vec<Source> {
-    let files: Vec<Source> = std::fs::read_dir(dir)
-        .map(|rd| {
-            rd.filter_map(Result::ok)
-                .filter(|e| !e.file_type().is_ok_and(|kind| kind.is_dir()))
-                .map(|e| e.path())
-                .filter(|p| is_supported(p))
-                .map(Source::File)
-                .collect()
-        })
-        .unwrap_or_default();
-    sorted(files, order)
+    scan_folder(dir, order).unwrap_or_default()
+}
+
+/// `list_folder` 的不吞错版：目录读不了（够不着的网络盘——在后台线程问，见
+/// [`App`](crate::app::App) 的异步重枚举）原样报错，调用方好分得清“文件夹空了”
+/// 与“根本没能问”——后者不该把已有的列表换成空的（Issue #71）。
+pub fn scan_folder(dir: &Path, order: Order) -> std::io::Result<Vec<Source>> {
+    let files: Vec<Source> = std::fs::read_dir(dir)?
+        .filter_map(Result::ok)
+        .filter(|e| !e.file_type().is_ok_and(|kind| kind.is_dir()))
+        .map(|e| e.path())
+        .filter(|p| is_supported(p))
+        .map(Source::File)
+        .collect();
+    Ok(sorted(files, order))
 }
 
 /// 不区分大小写的自然排序：连续数字按数值比较（img2 < img10）。
@@ -617,9 +631,8 @@ mod tests {
         assert_eq!(l.order(), order);
         assert_eq!(l.step(1), Some(&pasted), "翻页绕回自己");
         assert_eq!(l.peek(-1), Some(&pasted));
-        // 重新排序、刷新、改名都不会动它（它没有文件）
+        // 重新排序、改名都不会动它（它没有文件）
         l.resort(by(SortKey::Name, false));
-        l.refresh();
         l.rename_many(&[(PathBuf::from("x.png"), PathBuf::from("y.png"))]);
         assert_eq!(l.current(), Some(&pasted));
         assert_eq!(l.order(), by(SortKey::Name, false));
@@ -663,37 +676,56 @@ mod tests {
         assert_eq!(label_of(l.peek(1)).as_deref(), Some("img10.png"));
     }
 
+    /// 异步重枚举的合并（后台 `scan_folder` + 界面线程 `from_scanned`）：
+    /// 与从前同步 refresh 一个效果——新文件进列表，当前项跟着自己的文件走（Issue #71）。
     #[test]
-    fn refresh_picks_up_new_files_and_keeps_the_current_one() {
+    fn a_scan_merged_back_picks_up_new_files_and_keeps_the_current_one() {
         let dir = TempDir::new("refresh");
         dir.add("a.png", b"x");
         let b = dir.add("b.png", b"x");
         dir.add("d.png", b"x");
-        let mut l = open(&b).unwrap();
+        let l = open(&b).unwrap();
         assert_eq!((l.len(), l.position()), (3, 1));
         // 另存为在当前目录里多出两个文件，一个排在前面、一个排在后面
         dir.add("a0.png", b"x");
         dir.add("c.png", b"x");
-        l.refresh();
-        assert_eq!(l.len(), 5);
-        assert_eq!(label_of(l.current()).as_deref(), Some("b.png"));
-        assert_eq!(label_of(l.peek(-1)).as_deref(), Some("a0.png"));
-        assert_eq!(label_of(l.peek(1)).as_deref(), Some("c.png"));
-        // 空表、压缩包里的表都不受影响
-        let mut empty = FileList::default();
-        empty.refresh();
-        assert_eq!(empty.len(), 0);
-        let zip = dir.add(
-            "book.cbz",
-            &build(
-                &[Item::stored("p1.png", b"x"), Item::stored("p2.png", b"x")],
-                &Options::default(),
-            ),
-        );
-        let mut book = open(&zip).unwrap();
-        book.step(1);
-        book.refresh();
-        assert_eq!((book.len(), book.position()), (2, 1));
+        let items = scan_folder(&dir.0, l.order()).unwrap();
+        let cur = l.current().cloned().unwrap();
+        let file = match &cur {
+            Source::File(p) => p.clone(),
+            _ => unreachable!(),
+        };
+        let merged = FileList::from_scanned(items, &file, l.order());
+        assert_eq!(merged.len(), 5);
+        assert_eq!(label_of(merged.current()).as_deref(), Some("b.png"));
+        assert_eq!(label_of(merged.peek(-1)).as_deref(), Some("a0.png"));
+        assert_eq!(label_of(merged.peek(1)).as_deref(), Some("c.png"));
+    }
+
+    #[test]
+    fn scan_folder_tells_an_unreadable_dir_from_an_empty_one() {
+        let dir = TempDir::new("scan");
+        // 读不了的（根本不存在）目录是 Err——调用方好留着旧列表，
+        // 不把“够不着”当成“空了”（Issue #71）
+        assert!(scan_folder(&dir.0.join("no-such-dir"), Order::default()).is_err());
+        // 真的空目录是 Ok 的空表：文件都删了就该收成空
+        assert_eq!(scan_folder(&dir.0, Order::default()).unwrap().len(), 0);
+        dir.add("a.png", b"x");
+        dir.add("notes.txt", b"x");
+        assert_eq!(scan_folder(&dir.0, Order::default()).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn from_scanned_pushes_a_current_file_that_is_missing_from_the_scan() {
+        let dir = TempDir::new("scan-push");
+        dir.add("a.png", b"x");
+        let items = scan_folder(&dir.0, Order::default()).unwrap();
+        // 当前文件不在扫描结果里（被改名挪走、或命令行异写）：不把它弄丢，末尾补一项
+        let stranger = dir.0.join("stranger.png");
+        let merged = FileList::from_scanned(items, &stranger, Order::default());
+        assert_eq!(merged.len(), 2);
+        assert_eq!(label_of(merged.current()).as_deref(), Some("stranger.png"));
+        assert_eq!(merged.position(), 1);
     }
 
     #[test]
@@ -855,19 +887,20 @@ mod tests {
     }
 
     #[test]
-    fn refreshing_keeps_the_chosen_order() {
+    fn a_scan_merged_back_keeps_the_chosen_order() {
         let dir = TempDir::new("order-refresh");
         dir.add("a.png", b"xxx");
         let b = dir.add("b.png", b"x");
-        let mut l = FileList::open(&b, by(SortKey::Size, false)).unwrap();
+        let l = FileList::open(&b, by(SortKey::Size, false)).unwrap();
         assert_eq!(label_of(l.peek(1)).as_deref(), Some("a.png"));
         // 另存为多出一个居中大小的文件
         dir.add("c.png", b"xx");
-        l.refresh();
-        assert_eq!(l.order(), by(SortKey::Size, false));
-        assert_eq!(label_of(l.current()).as_deref(), Some("b.png"));
-        assert_eq!(label_of(l.peek(1)).as_deref(), Some("c.png"));
-        assert_eq!(label_of(l.peek(2)).as_deref(), Some("a.png"));
+        let items = scan_folder(&dir.0, l.order()).unwrap();
+        let merged = FileList::from_scanned(items, &b, l.order());
+        assert_eq!(merged.order(), by(SortKey::Size, false));
+        assert_eq!(label_of(merged.current()).as_deref(), Some("b.png"));
+        assert_eq!(label_of(merged.peek(1)).as_deref(), Some("c.png"));
+        assert_eq!(label_of(merged.peek(2)).as_deref(), Some("a.png"));
     }
 
     #[test]

@@ -357,7 +357,9 @@ impl App {
     /// 和改名一个路数（见 [`App::rename_current_to`]）。
     fn adopt_saved_file(&mut self, path: &Path) {
         let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-        let list = FileList::from_file(&path, self.settings.state.sort);
+        // 先只装这一张：文件夹的内容由异步重枚举在后台补上（网络盘上列目录不能占界面线程，
+        // Issue #71）——本地盘上毫秒级就补齐，翻页、标题里的张数跟着就位
+        let list = FileList::single(Source::file(&path), self.settings.state.sort);
         // 粘贴来的那一份再没有人会要了，别占着缓存
         if let Some(pasted) = self.shown.take() {
             self.cache.remove(&pasted);
@@ -370,6 +372,7 @@ impl App {
         // 换了文件夹，前后相邻的是哪几张也跟着换了
         self.preload();
         self.scan_dates(false);
+        self.refresh_list();
         self.request_redraw();
     }
 
