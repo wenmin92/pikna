@@ -337,9 +337,9 @@ fn typing_filters_by_name_description_command_name_group_and_key() {
         "{:?}",
         names(&by_key)
     );
-    // 说明里的字：“回收站”只在删除的说明里
+    // 说明里的字：垃圾桶的名字只在删除的说明里（macOS 上叫废纸篓，照平台取）
     let mut by_about = sample();
-    type_in(&mut by_about, "回收站");
+    type_in(&mut by_about, crate::platform::trash::trash_name());
     assert!(
         names(&by_about).contains(&"删除".to_string()),
         "{:?}",
