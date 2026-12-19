@@ -205,7 +205,7 @@
 导出全部帧：把动画的每一帧各存成一个 PNG，放进所选文件夹里新建的“名字-frames”文件夹	Export all frames: save every frame of the animation as a PNG, in a new “name-frames” folder inside the folder you choose
 窗口置顶开关	Toggle always on top
 复制图像到剪贴板	Copy the image to the clipboard
-覆盖保存：把改过的图写回原文件，格式与质量照另存为上次的选项（原文件先进回收站）	Overwrite: write the edited image back to the original file, using the format and quality of the last Save as (the original goes to the Recycle Bin first)
+覆盖保存：把改过的图写回原文件，格式与质量照另存为上次的选项（原文件先进{trash}）	Overwrite: write the edited image back to the original file, using the format and quality of the last Save as (the original goes to the {trash} first)
 复制文件到剪贴板	Copy the file to the clipboard
 剪切文件：放进剪贴板，到文件管理器里粘贴时才移动（macOS 是复制，访达里按 Option+Command+V 移动）	Cut file: put it on the clipboard; it is only moved when you paste in the file manager (on macOS it is copied; press Option+Command+V in Finder to move)
 复制文件路径到剪贴板（文字）	Copy the file path to the clipboard (as text)
@@ -223,7 +223,7 @@
 翻页顺序：按拍摄日期排（EXIF，没有日期的排在最后）	Sort order: by date taken (EXIF; images without a date go last)
 翻页顺序：随机（每按一次重新洗牌）	Sort order: random (reshuffled each time you press it)
 翻页顺序：倒序开关	Sort order: toggle reverse
-删除当前文件（放进回收站）	Delete the current file (moves it to the Recycle Bin)
+删除当前文件（放进{trash}）	Delete the current file (moves it to the {trash})
 重命名当前文件	Rename the current file
 批量重命名：按规则给这个文件夹里的全部图像改名，先预览，改完可撤销	Batch rename: rename every image in this folder by a rule; you get a preview first, and the result can be undone
 退出全屏；不在全屏时退出程序	Exit fullscreen; when not fullscreen, quit the program
@@ -546,8 +546,8 @@ run 是外部工具必不可少的一项；不要这个工具了，用 unset too
 打印（默认打印机）	Print (default printer)
 显示简介	Get Info
 属性…	Properties…
-移到废纸篓	Move to Trash
-删除（放进回收站）	Delete (move to Recycle Bin)
+移到{trash}	Move to {trash}
+删除（放进{trash}）	Delete (move to {trash})
 外部工具	External tools
 视图	View
 图像	Image

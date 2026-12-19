@@ -12,10 +12,11 @@
 //! - macOS：`trashItemAtURL:resultingItemURL:`（osascript + JXA 的 ObjC bridge）放进废纸篓，
 //!   输出参数就是下落；还原用 `moveItemAtURL:`。没有人在 Mac 上验证过。
 
+use std::borrow::Cow;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::i18n::{n_, tr, tr_fmt, Msg};
+use crate::i18n::{tr, tr_fmt, Lang};
 
 /// 放不进回收站的原因。
 #[derive(Debug, PartialEq, Eq)]
@@ -27,12 +28,37 @@ pub enum Failure {
     Failed(String),
 }
 
-/// 回收站这个地方在各系统上叫什么。
-const BIN: Msg = if cfg!(target_os = "macos") {
-    n_("废纸篓")
-} else {
-    n_("回收站")
-};
+/// The bin's name in the current language on this platform: macOS calls it 废纸篓/Trash,
+/// Windows 回收站/Recycle Bin, Linux 回收站/Trash. macOS and Windows each own their Chinese
+/// key, so the pack carries their translations as usual; Linux is the exception — its zh is
+/// the same 回收站 as Windows, and the pack's one-key-one-translation lookup cannot express
+/// that the English differs there (Trash vs Recycle Bin) for the same Chinese, so non-zh
+/// Linux is answered directly instead of through the pack.
+pub fn trash_name() -> &'static str {
+    if cfg!(target_os = "macos") {
+        // 废纸篓 is macOS-only, so the pack expresses both languages fine
+        return tr("废纸篓");
+    }
+    if cfg!(windows) || crate::i18n::lang() == Lang::Zh {
+        // Linux zh uses the same 回收站 as Windows, so this key is correct here for
+        // Windows in both languages and for Linux in Chinese
+        return tr("回收站");
+    }
+    // Linux in English (or any future non-zh language): the shared Chinese key above means
+    // the pack's one-key-one-translation lookup cannot give Linux its own rendering —
+    // English says Trash there, not Recycle Bin
+    "Trash"
+}
+
+/// Substitute the `{trash}` placeholder in an already-translated text with the bin's name
+/// (see [`trash_name`]). Borrows the text unchanged when there is no placeholder — the common
+/// case — so callers can run every user-facing string through here without allocating.
+pub fn with_trash(text: &'static str) -> Cow<'static, str> {
+    if !text.contains("{trash}") {
+        return Cow::Borrowed(text);
+    }
+    Cow::Owned(crate::i18n::subst(text, &[("trash", &trash_name())]))
+}
 
 /// 一批文件删除后的下落。
 pub struct Batch {
@@ -86,11 +112,11 @@ fn keep_old(result: Result<(), Failure>, lenient: bool) -> io::Result<()> {
         Err(Failure::Unavailable) if lenient => Ok(()),
         Err(Failure::Unavailable) => Err(io::Error::other(tr_fmt!(
             "这个位置没有{BIN}，覆盖了旧文件就找不回来，请用“另存为”",
-            BIN = BIN
+            BIN = trash_name()
         ))),
         Err(Failure::Failed(why)) => Err(io::Error::other(tr_fmt!(
             "无法把旧文件放进{BIN}：{why}",
-            BIN = BIN,
+            BIN = trash_name(),
             why = why
         ))),
     }
@@ -119,7 +145,10 @@ mod tests {
         let why = keep_old(Err(Failure::Unavailable), false)
             .unwrap_err()
             .to_string();
-        assert!(why.contains(BIN.zh()) && why.contains("另存为"), "{why}");
+        assert!(
+            why.contains(trash_name()) && why.contains("另存为"),
+            "{why}"
+        );
     }
 
     #[test]
@@ -130,16 +159,53 @@ mod tests {
                 .unwrap_err()
                 .to_string();
             assert!(
-                failed.contains(BIN.zh()) && failed.contains("没有权限"),
+                failed.contains(trash_name()) && failed.contains("没有权限"),
                 "{failed}"
             );
         }
     }
 
     #[test]
+    fn the_bins_name_follows_platform_and_language() {
+        // zh: macOS calls it 废纸篓, everywhere else 回收站
+        if cfg!(target_os = "macos") {
+            assert_eq!(trash_name(), "废纸篓");
+        } else {
+            assert_eq!(trash_name(), "回收站");
+        }
+        with_lang(Lang::En, || {
+            // en: Windows keeps Recycle Bin, everything else is Trash — the case the pack
+            // cannot express (Linux zh shares the Windows key, so a pack lookup would collide)
+            if cfg!(windows) {
+                assert_eq!(trash_name(), "Recycle Bin");
+            } else {
+                assert_eq!(trash_name(), "Trash");
+            }
+        });
+    }
+
+    #[test]
+    fn with_trash_substitutes_the_placeholder_and_borrows_otherwise() {
+        // no placeholder: borrowed, zero allocation, text unchanged
+        let plain = with_trash("一句话");
+        assert!(matches!(plain, Cow::Borrowed(_)), "{plain:?}");
+        assert_eq!(plain, "一句话");
+        // with placeholder: the platform's name lands in place, no residue — in either language
+        // (the text here is a stand-in for an already-translated string, so no tr() wrapping)
+        for render in [
+            || with_trash("放进{trash}里找得回来"),
+            || with_trash("found in the {trash}"),
+        ] {
+            let rendered = render();
+            assert!(!rendered.contains("{trash}"), "{rendered}");
+            assert!(rendered.contains(trash_name()), "{rendered}");
+        }
+    }
+
+    #[test]
     fn in_english_the_bin_has_its_english_name_and_the_advice_reads_in_english() {
         with_lang(Lang::En, || {
-            let bin = BIN.tr();
+            let bin = trash_name();
             assert!(bin == "Recycle Bin" || bin == "Trash", "{bin}");
             let why = keep_old(Err(Failure::Unavailable), false)
                 .unwrap_err()
@@ -240,8 +306,15 @@ mod windows {
     /// 回收站本身的 shell 项。拿不到时这一批个个失败。
     fn recycle_bin() -> Result<IShellItem, String> {
         // SAFETY: 无特殊前提；参数都是合法的常量。
-        unsafe { SHGetKnownFolderItem(&FOLDERID_RecycleBinFolder, KF_FLAG_DEFAULT, None) }
-            .map_err(|e| tr_fmt!("打不开{BIN}：{e}", BIN = super::BIN.tr(), e = e.message()))
+        unsafe { SHGetKnownFolderItem(&FOLDERID_RecycleBinFolder, KF_FLAG_DEFAULT, None) }.map_err(
+            |e| {
+                tr_fmt!(
+                    "打不开{BIN}：{e}",
+                    BIN = super::trash_name(),
+                    e = e.message()
+                )
+            },
+        )
     }
 
     /// 一份文件进回收站：从它所在的文件夹借 transfer source，回收后的返回值就是下落。

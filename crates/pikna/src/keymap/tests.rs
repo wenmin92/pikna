@@ -920,11 +920,32 @@ fn the_english_template_is_a_valid_config_without_chinese_left_over() {
 }
 
 #[test]
+fn about_substitutes_the_platforms_bin_name_in_both_languages() {
+    // every action: no `{trash}` residue survives, in either language
+    for action in Action::all() {
+        assert!(
+            !action.about().contains("{trash}"),
+            "{}：{}",
+            action.name(),
+            action.about()
+        );
+    }
+    // the delete description names the platform's bin: 回收站/废纸篓 in zh, Trash/Recycle Bin in en
+    let zh = Action::Delete.about();
+    assert!(zh.contains(crate::platform::trash::trash_name()), "{zh}");
+    with_lang(Lang::En, || {
+        let en = Action::Delete.about();
+        assert!(en.contains(crate::platform::trash::trash_name()), "{en}");
+        assert!(!en.contains("回收站") && !en.contains("废纸篓"), "{en}");
+    });
+}
+
+#[test]
 fn commands_their_groups_and_the_listing_have_english_text() {
     with_lang(Lang::En, || {
         for action in Action::all() {
             assert!(
-                !has_cjk(action.about()),
+                !has_cjk(&action.about()),
                 "{}：{}",
                 action.name(),
                 action.about()

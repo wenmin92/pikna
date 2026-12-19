@@ -203,8 +203,8 @@ const FIXED_MOUSE: &[(Msg, Msg)] = &[
     ),
 ];
 
-fn short(action: Action) -> &'static str {
-    short_name(action).unwrap_or_else(|| action.about())
+fn short(action: Action) -> std::borrow::Cow<'static, str> {
+    short_name(action).map_or_else(|| action.about(), std::borrow::Cow::Borrowed)
 }
 
 /// 这个命令在清单里的短名；没有的是 `None`（命令面板另有办法起名）。
@@ -328,7 +328,7 @@ fn click_rows(keymap: &Keymap) -> Vec<Row> {
         .into_iter()
         .map(|(action, names)| {
             let names: Vec<String> = names.into_iter().map(|(_, name)| name).collect();
-            row(short(action), names.join("  "))
+            row(&short(action), names.join("  "))
         })
         .collect()
 }
@@ -384,7 +384,7 @@ fn key_group(keymap: &Keymap, title: &'static str, actions: &[Action]) -> Option
                 .filter(|&(_, a)| a == action)
                 .filter_map(|(trigger, _)| trigger.label())
                 .collect();
-            (!keys.is_empty()).then(|| row(short(action), keys.join("  ")))
+            (!keys.is_empty()).then(|| row(&short(action), keys.join("  ")))
         })
         .collect();
     (!rows.is_empty()).then_some(Group {

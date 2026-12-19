@@ -259,7 +259,7 @@ pub(super) fn name_of(action: Action) -> String {
     if action == Action::Help {
         return tr("操作一览").to_string();
     }
-    guide::short_name(action).map_or_else(|| title_of(action.about()), str::to_string)
+    guide::short_name(action).map_or_else(|| title_of(&action.about()), str::to_string)
 }
 
 /// 一句话说明里名称没有说到的部分：说明多半写成“标题：详情”，名称取的是标题，名称旁边再念一遍标题只是占地方；

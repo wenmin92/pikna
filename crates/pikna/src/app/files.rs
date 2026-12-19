@@ -10,19 +10,12 @@ use std::path::{Path, PathBuf};
 use super::{App, RenameMove, DONE_FLASH, FAILED_FLASH};
 use crate::cache::Slot;
 use crate::guard;
-use crate::i18n::{n_, tr, tr_fmt, trn, Msg};
+use crate::i18n::{tr, tr_fmt, trn};
 use crate::jobs::Finished;
 use crate::platform::{properties, trash};
 use crate::rename::{self, batch};
 use crate::source::{self, Source};
 use crate::ui::overlay::Tone;
-
-/// 用户语境里的“回收站”：macOS 叫废纸篓。
-const TRASH_NAME: Msg = if cfg!(target_os = "macos") {
-    n_("废纸篓")
-} else {
-    n_("回收站")
-};
 
 /// 这批文件（不一定都在同一个文件夹里）的“同一个文件夹里不在这一批里的东西的名字”：
 /// 按各自的文件夹分别收，合在一起。跨文件夹撞名不算问题（不在一个地方），合在一起的名单
@@ -76,7 +69,7 @@ fn delete_report(deleted: usize, skipped: usize, failed: usize) -> String {
             deleted,
             "已删除 {n} 个（在{trash}里找得回来）",
             n = deleted,
-            trash = TRASH_NAME
+            trash = trash::trash_name()
         ));
     }
     if failed > 0 {
@@ -111,14 +104,14 @@ fn restore_report(outcome: &trash::Restored) -> String {
                 collided,
                 "{n} 个原位置被占，留在{trash}里",
                 n = collided,
-                trash = TRASH_NAME
+                trash = trash::trash_name()
             )
         } else {
             trn!(
                 collided,
                 "，{n} 个原位置被占，留在{trash}里",
                 n = collided,
-                trash = TRASH_NAME
+                trash = trash::trash_name()
             )
         });
     }
@@ -129,14 +122,14 @@ fn restore_report(outcome: &trash::Restored) -> String {
                 missing,
                 "{n} 个在{trash}里已找不到",
                 n = missing,
-                trash = TRASH_NAME
+                trash = trash::trash_name()
             )
         } else {
             trn!(
                 missing,
                 "，{n} 个在{trash}里已找不到",
                 n = missing,
-                trash = TRASH_NAME
+                trash = trash::trash_name()
             )
         });
     }
@@ -197,7 +190,7 @@ impl App {
                 tr_fmt!(
                     "已删除 {name}（在{trash}里找得回来）",
                     name = name,
-                    trash = TRASH_NAME
+                    trash = trash::trash_name()
                 ),
                 Tone::Normal,
                 Some(DONE_FLASH),
@@ -208,7 +201,7 @@ impl App {
             Some((_, trash::Failure::Unavailable)) => self.flash(
                 tr_fmt!(
                     "这里放不进{trash}，没有删除 {name}（可以在文件管理器里删）",
-                    trash = TRASH_NAME,
+                    trash = trash::trash_name(),
                     name = name
                 ),
                 Tone::Error,

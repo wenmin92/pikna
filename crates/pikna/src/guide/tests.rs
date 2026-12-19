@@ -278,12 +278,12 @@ fn a_mouse_binding_for_any_command_is_listed_in_that_commands_own_words() {
         Some(format!("{}左键", primary()).as_str())
     );
     // 清单里没有专门写法的命令，退回命令表里的说明
-    assert_eq!(value(mouse, Action::Sepia.about()), Some("左键"));
+    assert_eq!(value(mouse, &Action::Sepia.about()), Some("左键"));
     // 左键排在滚轮之后、双击之前
     let labels: Vec<&str> = mouse.rows.iter().map(|r| r.label.as_str()).collect();
     let at = |label: &str| labels.iter().position(|l| *l == label).unwrap();
-    assert!(at("缩小") < at(Action::Sepia.about()));
-    assert!(at(Action::Sepia.about()) < at("退出全屏 / 退出程序"));
+    assert!(at("缩小") < at(&Action::Sepia.about()));
+    assert!(at(&Action::Sepia.about()) < at("退出全屏 / 退出程序"));
 }
 
 #[test]

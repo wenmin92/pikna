@@ -111,7 +111,7 @@ impl State {
             )
         };
         // 说明里与名称重复的开头（“上一个文件夹：”）不再念一遍；整句就是名称（“放大”）就没有说明
-        let what = beyond_name(&name_of(action), action.about());
+        let what = beyond_name(&name_of(action), &action.about());
         lines.extend(clipped(&what, NOW_LINES - 1 - lines.len()));
         // 空行补在说明与“高级”之间：“高级”永远是最后一行，找起来有个固定的位置，也和上面隔开
         lines.resize(NOW_LINES - 1, " ".to_string());

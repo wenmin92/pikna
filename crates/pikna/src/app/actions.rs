@@ -267,11 +267,13 @@ const PROPERTIES_LABEL: Msg = if cfg!(target_os = "macos") {
     n_("属性…")
 };
 
-/// 删除这一项在菜单里的字：说明文件去了哪里。
+/// The delete entry's menu label: says where the file goes. `{trash}` becomes the platform's
+/// bin name at render time (macOS 废纸篓, Windows 回收站, Linux 回收站/Trash —
+/// see [`crate::platform::trash::trash_name`]).
 const DELETE_LABEL: Msg = if cfg!(target_os = "macos") {
-    n_("移到废纸篓")
+    n_("移到{trash}")
 } else {
-    n_("删除（放进回收站）")
+    n_("删除（放进{trash}）")
 };
 
 /// Windows 上要打开“默认程序”页、最后一步到系统设置页里点选（所以有省略号）；
@@ -345,13 +347,16 @@ fn build_menu(items: &[Item], cx: &MenuCx, actions: &mut Vec<Action>) -> Vec<Men
                 actions.push(*action);
                 out.push(MenuEntry::Item {
                     id: actions.len() as u32,
-                    label: with_hint(label.tr(), cx.keymap.hint(*action)),
+                    label: with_hint(
+                        &platform::trash::with_trash(label.tr()),
+                        cx.keymap.hint(*action),
+                    ),
                     checked: cx.look.active(*action),
                     enabled: cx.look.enabled(*action),
                 });
             }
             Item::Sub(label, sub) => out.push(MenuEntry::Submenu {
-                label: Cow::Borrowed(label.tr()),
+                label: platform::trash::with_trash(label.tr()),
                 items: build_menu(sub, cx, actions),
             }),
             Item::Tools => out.extend(tools_entry(cx, actions)),

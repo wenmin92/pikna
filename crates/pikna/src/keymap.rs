@@ -111,13 +111,15 @@ macro_rules! action_names {
                 }
             }
 
-            /// 一句话说明：列命令表、设置窗口里的命令清单都用它。
-            pub fn about(self) -> &'static str {
+            /// One-line description: the command listing and the settings window both show it.
+            /// `{trash}` becomes the platform's bin name (see [`crate::platform::trash::with_trash`]);
+            /// descriptions without a placeholder — nearly all of them — are borrowed, zero allocation.
+            pub fn about(self) -> std::borrow::Cow<'static, str> {
                 match self {
-                    $(Action::$variant => tr($about),)*
-                    Action::Tool(_) => tr("启动对应的外部工具"),
-                    Action::EditMenu(_) => tr("编辑视图工具栏上的下拉菜单"),
-                    Action::ZoomTo(_) => tr("缩放到固定的一档（右键菜单“视图 → 缩放到”里的各项）"),
+                    $(Action::$variant => crate::platform::trash::with_trash(tr($about)),)*
+                    Action::Tool(_) => crate::platform::trash::with_trash(tr("启动对应的外部工具")),
+                    Action::EditMenu(_) => crate::platform::trash::with_trash(tr("编辑视图工具栏上的下拉菜单")),
+                    Action::ZoomTo(_) => crate::platform::trash::with_trash(tr("缩放到固定的一档（右键菜单“视图 → 缩放到”里的各项）")),
                 }
             }
         }
@@ -209,7 +211,7 @@ action_names! {
     ExportFrames => ("export-frames", "导出全部帧：把动画的每一帧各存成一个 PNG，放进所选文件夹里新建的“名字-frames”文件夹"),
     OnTop => ("on-top", "窗口置顶开关"),
     Copy => ("copy", "复制图像到剪贴板"),
-    SaveOver => ("save-over", "覆盖保存：把改过的图写回原文件，格式与质量照另存为上次的选项（原文件先进回收站）"),
+    SaveOver => ("save-over", "覆盖保存：把改过的图写回原文件，格式与质量照另存为上次的选项（原文件先进{trash}）"),
     CopyFile => ("copy-file", "复制文件到剪贴板"),
     CutFile => ("cut-file", "剪切文件：放进剪贴板，到文件管理器里粘贴时才移动（macOS 是复制，访达里按 Option+Command+V 移动）"),
     CopyPath => ("copy-path", "复制文件路径到剪贴板（文字）"),
@@ -228,7 +230,7 @@ action_names! {
     SortTaken => ("sort-taken", "翻页顺序：按拍摄日期排（EXIF，没有日期的排在最后）"),
     SortRandom => ("sort-random", "翻页顺序：随机（每按一次重新洗牌）"),
     SortReverse => ("sort-reverse", "翻页顺序：倒序开关"),
-    Delete => ("delete", "删除当前文件（放进回收站）"),
+    Delete => ("delete", "删除当前文件（放进{trash}）"),
     Rename => ("rename", "重命名当前文件"),
     BatchRename => ("batch-rename", "批量重命名：按规则给这个文件夹里的全部图像改名，先预览，改完可撤销"),
     Close => ("exit", "退出程序"),

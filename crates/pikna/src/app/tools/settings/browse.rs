@@ -63,7 +63,8 @@ impl State {
                     continue;
                 };
                 let short = name_of(*action);
-                let mut haystacks = vec![short.as_str(), action.about(), action.name(), title.tr()];
+                let about = action.about();
+                let mut haystacks = vec![short.as_str(), about.as_ref(), action.name(), title.tr()];
                 haystacks.extend(self.bound[k].iter().map(String::as_str));
                 haystacks.extend(self.named[k].iter().map(String::as_str));
                 if self.found_in(&haystacks) {
