@@ -19,10 +19,10 @@ Pikna has no stable release yet. The current pre-release is published on GitHub 
 
    | System | File | What is inside |
    | --- | --- | --- |
-   | Windows, 64-bit | `pikna-0.1.0-rc.1-windows-x86_64.zip` | `pikna.exe`, `pikna.com`, `README.txt`, `LICENSE`, `THIRD-PARTY-NOTICES.txt` |
-   | Linux, 64-bit (x86_64) | `pikna-0.1.0-rc.1-linux-x86_64.tar.gz` | `pikna`, `README.txt`, `pikna.desktop`, `pikna.png`, `LICENSE`, `THIRD-PARTY-NOTICES.txt` |
-   | Linux ARM64 | `pikna-0.1.0-rc.1-linux-aarch64.tar.gz` | `pikna`, `README.txt`, `pikna.desktop`, `pikna.png`, `LICENSE`, `THIRD-PARTY-NOTICES.txt` |
-   | macOS (Apple silicon) | `pikna-0.1.0-rc.1-macos-aarch64.zip` | the app bundle `Pikna.app` |
+   | Windows, 64-bit | `pikna-0.1.0-rc.2-windows-x86_64.zip` | `pikna.exe`, `pikna.com`, `README.txt`, `LICENSE`, `THIRD-PARTY-NOTICES.txt` |
+   | Linux, 64-bit (x86_64) | `pikna-0.1.0-rc.2-linux-x86_64.tar.gz` | `pikna`, `README.txt`, `pikna.desktop`, `pikna.png`, `LICENSE`, `THIRD-PARTY-NOTICES.txt` |
+   | Linux ARM64 | `pikna-0.1.0-rc.2-linux-aarch64.tar.gz` | `pikna`, `README.txt`, `pikna.desktop`, `pikna.png`, `LICENSE`, `THIRD-PARTY-NOTICES.txt` |
+   | macOS (Apple silicon) | `pikna-0.1.0-rc.2-macos-aarch64.zip` | the app bundle `Pikna.app` |
 
 2. Unpack it into a folder you will keep. The Windows zip has the files at its root; each Linux archive has one folder inside; the macOS zip contains the app bundle `Pikna.app`.
 3. To check the download, download `SHA256SUMS` too and compare the checksum of your file with `Get-FileHash <file>` (Windows PowerShell), `sha256sum <file>` (Linux) or `shasum -a 256 <file>` (macOS).
@@ -35,7 +35,7 @@ Notes:
 
 ### Opening it the first time on macOS
 
-1. Double-click `pikna-0.1.0-rc.1-macos-aarch64.zip` to get `Pikna.app`, and drag it into the “Applications” folder.
+1. Double-click `pikna-0.1.0-rc.2-macos-aarch64.zip` to get `Pikna.app`, and drag it into the “Applications” folder.
 2. Double-click it to open. The build has no Apple developer certificate and has not been notarized; it only carries an ad-hoc signature (which lets the system verify that the bundle has not been altered, but does not say who the developer is). So the system blocks it because it cannot verify the developer. Follow [Apple’s instructions](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unidentified-developer-mh40616/mac): go to “System Settings → Privacy & Security”, scroll to the “Security” section, click “Open Anyway”, and enter your login password. That button is only there for about an hour after the app has just been blocked, and you only need to do this once. Apple warns that bypassing the security settings is the most common way a Mac gets infected, so only do it for a build whose origin you are sure about (for example one you downloaded from this repository’s Releases page yourself, or built yourself).
 3. If the Settings page is too much trouble, you can instead remove the quarantine flag that the system put on the downloaded file, in a terminal: `xattr -dr com.apple.quarantine /Applications/Pikna.app`. This has not been tried on a real Mac.
 
@@ -159,4 +159,4 @@ The first command prints the version number. The second opens a picture; the fir
 2. Delete the executable (on Windows `pikna.exe` and `pikna.com`; on macOS, drag `Pikna.app` to the Trash, and delete the link if you made one).
 3. To clear the settings as well, delete the configuration folder: `%APPDATA%\pikna\` on Windows, `~/Library/Application Support/pikna/` on macOS, `~/.config/pikna/` on Linux.
 
-<!-- translated-from: 13a0a39f7eab -->
+<!-- translated-from: 7618bc7f98c4 -->

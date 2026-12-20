@@ -19,7 +19,7 @@
 
 ## 这是什么
 
-Pikna 是一款小而快、不挡路的看图与格式转换软件，Rust 写的，Windows、Linux、macOS 三个系统一个体验。灵感来自 Windows 上的 Vieas，但是独立重写，与 Vieas 的作者无关。MPL-2.0，当前预发布版是 0.1.0-rc.1，仓库（`wenmin92/pikna`）已公开。
+Pikna 是一款小而快、不挡路的看图与格式转换软件，Rust 写的，Windows、Linux、macOS 三个系统一个体验。灵感来自 Windows 上的 Vieas，但是独立重写，与 Vieas 的作者无关。MPL-2.0，当前预发布版是 0.1.0-rc.2，仓库（`wenmin92/pikna`）已公开。
 
 **项目叫 pikna，不叫 vieas。** `E:\GitHub\vieas` 是另一个仓库（看图软件的调研资料）：只读参考，不在那里改东西，也不在那里推进 Pikna 的开发。对话从 `C:\Users\wenmi\Documents\GitHub\pikna` 里开始；旧写法 `E:\GitHub\pikna` 在本机已不成立。
 

@@ -19,10 +19,10 @@ Pikna 还没有发布正式版本。当前的预发布版在 GitHub Releases 上
 
    | 系统 | 文件 | 里面有什么 |
    | --- | --- | --- |
-   | Windows 64 位 | `pikna-0.1.0-rc.1-windows-x86_64.zip` | `pikna.exe`、`pikna.com`、`README.txt`、`LICENSE`、`THIRD-PARTY-NOTICES.txt` |
-   | Linux 64 位（x86_64） | `pikna-0.1.0-rc.1-linux-x86_64.tar.gz` | `pikna`、`README.txt`、`pikna.desktop`、`pikna.png`、`LICENSE`、`THIRD-PARTY-NOTICES.txt` |
-   | Linux ARM64 | `pikna-0.1.0-rc.1-linux-aarch64.tar.gz` | `pikna`、`README.txt`、`pikna.desktop`、`pikna.png`、`LICENSE`、`THIRD-PARTY-NOTICES.txt` |
-   | macOS（Apple 芯片） | `pikna-0.1.0-rc.1-macos-aarch64.zip` | 应用包 `Pikna.app` |
+   | Windows 64 位 | `pikna-0.1.0-rc.2-windows-x86_64.zip` | `pikna.exe`、`pikna.com`、`README.txt`、`LICENSE`、`THIRD-PARTY-NOTICES.txt` |
+   | Linux 64 位（x86_64） | `pikna-0.1.0-rc.2-linux-x86_64.tar.gz` | `pikna`、`README.txt`、`pikna.desktop`、`pikna.png`、`LICENSE`、`THIRD-PARTY-NOTICES.txt` |
+   | Linux ARM64 | `pikna-0.1.0-rc.2-linux-aarch64.tar.gz` | `pikna`、`README.txt`、`pikna.desktop`、`pikna.png`、`LICENSE`、`THIRD-PARTY-NOTICES.txt` |
+   | macOS（Apple 芯片） | `pikna-0.1.0-rc.2-macos-aarch64.zip` | 应用包 `Pikna.app` |
 
 2. 解压到一个固定的文件夹。Windows 的 zip 根目录就是这些文件；Linux 的 tar.gz 里面是一个以包名命名的目录；macOS 的 zip 里面是应用包 `Pikna.app`。
 3. 想核对下载有没有坏，把 `SHA256SUMS` 也下载下来，用 `Get-FileHash <文件>`（Windows PowerShell）、`sha256sum <文件>`（Linux）或 `shasum -a 256 <文件>`（macOS）算出你那份文件的校验和，对照里面的那一行。
@@ -35,7 +35,7 @@ Pikna 还没有发布正式版本。当前的预发布版在 GitHub Releases 上
 
 ### macOS 上第一次打开
 
-1. 双击 `pikna-0.1.0-rc.1-macos-aarch64.zip` 解出 `Pikna.app`，拖进“应用程序”文件夹。
+1. 双击 `pikna-0.1.0-rc.2-macos-aarch64.zip` 解出 `Pikna.app`，拖进“应用程序”文件夹。
 2. 双击打开。成品没有 Apple 的开发者证书、没有经过公证，只做了临时签名（让系统认得出这个包没被改过，不代表开发者是谁），系统会因为无法验证开发者而拦下它。照 [Apple 的说明](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unidentified-developer-mh40616/mac)：到“系统设置 → 隐私与安全性”，拉到“安全性”一栏，点“仍要打开”，再输入登录密码。这个按钮只在刚被拦下之后的一小时左右里有；只需要做一次。Apple 提醒，绕过安全设置是 Mac 感染恶意软件最常见的途径，所以只对确认来路的包这么做（比如你自己从这个仓库的 Releases 页下载的，或自己编译的）。
 3. 嫌设置页麻烦的话，也可以在终端里摘掉下载时系统给文件打的隔离标记：`xattr -dr com.apple.quarantine /Applications/Pikna.app`。这条没有在真实的 Mac 上试过。
 

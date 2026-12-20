@@ -16,7 +16,7 @@
 <p align="center">
   <a href="https://github.com/wenmin92/pikna/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/wenmin92/pikna/actions/workflows/ci.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="许可：MPL-2.0" src="https://img.shields.io/badge/license-MPL--2.0-blue"></a>
-  <img alt="状态：0.1.0-rc.1 预发布" src="https://img.shields.io/badge/status-0.1.0--rc.1%20%E9%A2%84%E5%8F%91%E5%B8%83-orange">
+  <img alt="状态：0.1.0-rc.2 预发布" src="https://img.shields.io/badge/status-0.1.0--rc.2%20%E9%A2%84%E5%8F%91%E5%B8%83-orange">
 </p>
 
 <p align="center">
@@ -38,7 +38,7 @@ Pikna 想让“看一张图”回到本来的样子：双击，图就出来；�
 
 它是独立重写的，与 Vieas 及其作者没有关系。
 
-> **状态**：0.1.0-rc.1（预发布），还没有发布正式版本；源码已经公开，欢迎试用与反馈。想现在就用，见[安装](#安装)；接下来做什么，见[路线图](docs/roadmap.md)。
+> **状态**：0.1.0-rc.2（预发布），还没有发布正式版本；源码已经公开，欢迎试用与反馈。想现在就用，见[安装](#安装)；接下来做什么，见[路线图](docs/roadmap.md)。
 
 ## 特点
 
@@ -82,11 +82,11 @@ Pikna 想让“看一张图”回到本来的样子：双击，图就出来；�
 
 ## 安装
 
-Pikna 还没有发布正式版本。当前的预发布版是 GitHub Releases 上的 0.1.0-rc.1；也可以自己编译。
+Pikna 还没有发布正式版本。当前的预发布版是 GitHub Releases 上的 0.1.0-rc.2；也可以自己编译。
 
 **Windows**
 
-1. 从 [GitHub Releases](https://github.com/wenmin92/pikna/releases) 下载 `pikna-0.1.0-rc.1-windows-x86_64.zip`（或[自己编译](docs/install.md#自己编译)），解压出来。
+1. 从 [GitHub Releases](https://github.com/wenmin92/pikna/releases) 下载 `pikna-0.1.0-rc.2-windows-x86_64.zip`（或[自己编译](docs/install.md#自己编译)），解压出来。
 2. 让 `pikna.exe` 与 `pikna.com` 留在同一个文件夹，比如 `C:\Tools\pikna\`；双击 `pikna.exe`，或把一张图拖到它上面。
 3. 想设成默认看图软件：右键菜单里的“更多 → 设为默认看图软件…”，勾上要设的格式（几组常见的，也可以自己写），点“设为默认（实验性）”；命令行是 `pikna set-default`。系统不收（较新的 Windows 11 会忽略这种写法）就退回到 `pikna register`，在随后打开的系统设置里自己点选 Pikna，[怎么点最省事](docs/install.md#设成默认看图软件)。
 
@@ -98,7 +98,7 @@ Pikna 还没有发布正式版本。当前的预发布版是 GitHub Releases 上
 
 **macOS**（Apple 芯片）
 
-1. 从 [GitHub Releases](https://github.com/wenmin92/pikna/releases) 下载 `pikna-0.1.0-rc.1-macos-aarch64.zip`，解出应用包 `Pikna.app`（或者[自己编译](docs/install.md#自己编译)后用 `bash tools/make-macos-app.sh` 打包）。
+1. 从 [GitHub Releases](https://github.com/wenmin92/pikna/releases) 下载 `pikna-0.1.0-rc.2-macos-aarch64.zip`，解出应用包 `Pikna.app`（或者[自己编译](docs/install.md#自己编译)后用 `bash tools/make-macos-app.sh` 打包）。
 2. 拖进“应用程序”。成品没有 Apple 的开发者证书，第一次打开要在“系统设置 → 隐私与安全性”里点“仍要打开”，[怎么做](docs/install.md#macos-上第一次打开)。
 3. 想设成默认看图软件：在访达里选中一张图片，按 `⌘I`，把“打开方式”选成 Pikna，再点“全部更改…”。
 4. 在终端里用：`pikna 照片.jpg`（要先做个链接，[见安装指南](docs/install.md#放在哪里怎么在终端里用)）。

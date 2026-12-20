@@ -16,7 +16,7 @@
 <p align="center">
   <a href="https://github.com/wenmin92/pikna/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/wenmin92/pikna/actions/workflows/ci.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="License: MPL-2.0" src="https://img.shields.io/badge/license-MPL--2.0-blue"></a>
-  <img alt="Status: 0.1.0-rc.1 pre-release" src="https://img.shields.io/badge/status-0.1.0--rc.1%20pre--release-orange">
+  <img alt="Status: 0.1.0-rc.2 pre-release" src="https://img.shields.io/badge/status-0.1.0--rc.2%20pre--release-orange">
 </p>
 
 <p align="center">
@@ -38,7 +38,7 @@ It was inspired by Vieas, a free image viewer for Windows. Pikna aims to bring t
 
 It is an independent rewrite and has no connection with Vieas or its author.
 
-> **Status**: 0.1.0-rc.1 (pre-release); no stable release has been published yet. The source is public, and you are welcome to try it and give feedback. To use it right now, see [Install](#install); for what comes next, see the [roadmap](docs/en/roadmap.md).
+> **Status**: 0.1.0-rc.2 (pre-release); no stable release has been published yet. The source is public, and you are welcome to try it and give feedback. To use it right now, see [Install](#install); for what comes next, see the [roadmap](docs/en/roadmap.md).
 
 ## Features
 
@@ -82,11 +82,11 @@ It is an independent rewrite and has no connection with Vieas or its author.
 
 ## Install
 
-Pikna has no stable release yet. The current pre-release is 0.1.0-rc.1 on GitHub Releases; you can also build it yourself.
+Pikna has no stable release yet. The current pre-release is 0.1.0-rc.2 on GitHub Releases; you can also build it yourself.
 
 **Windows**
 
-1. Download `pikna-0.1.0-rc.1-windows-x86_64.zip` from [GitHub Releases](https://github.com/wenmin92/pikna/releases) (or [build it yourself](docs/en/install.md#build-it-yourself)) and unpack it.
+1. Download `pikna-0.1.0-rc.2-windows-x86_64.zip` from [GitHub Releases](https://github.com/wenmin92/pikna/releases) (or [build it yourself](docs/en/install.md#build-it-yourself)) and unpack it.
 2. Keep `pikna.exe` and `pikna.com` in the same folder, for example `C:\Tools\pikna\`; double-click `pikna.exe`, or drag a picture onto it.
 3. To make it the default image viewer: in the right-click menu choose “More → Set as default viewer…”, check the formats you want (a few common groups, or write your own), and click “Set as default (experimental)”; on the command line it is `pikna set-default`. If the system does not accept it (newer versions of Windows 11 ignore a default set this way), fall back to `pikna register` and pick Pikna yourself in the system settings that open next; here is [the easiest way to click through](docs/en/install.md#set-it-as-the-default-image-viewer).
 
@@ -98,7 +98,7 @@ Pikna has no stable release yet. The current pre-release is 0.1.0-rc.1 on GitHub
 
 **macOS** (Apple silicon)
 
-1. Download `pikna-0.1.0-rc.1-macos-aarch64.zip` from [GitHub Releases](https://github.com/wenmin92/pikna/releases) and unpack the app bundle `Pikna.app` (or [build it yourself](docs/en/install.md#build-it-yourself) and pack it with `bash tools/make-macos-app.sh`).
+1. Download `pikna-0.1.0-rc.2-macos-aarch64.zip` from [GitHub Releases](https://github.com/wenmin92/pikna/releases) and unpack the app bundle `Pikna.app` (or [build it yourself](docs/en/install.md#build-it-yourself) and pack it with `bash tools/make-macos-app.sh`).
 2. Drag it into “Applications”. The build has no Apple developer certificate, so the first time you open it you have to click “Open Anyway” in “System Settings → Privacy & Security”: [how](docs/en/install.md#opening-it-the-first-time-on-macos).
 3. To make it the default image viewer: select a picture in the Finder, press `⌘I`, set “Open with” to Pikna, and click “Change All…”.
 4. To use it in a terminal: `pikna photo.jpg` (make a link first, [see the installation guide](docs/en/install.md#where-to-put-it-and-how-to-use-it-in-a-terminal)).
@@ -193,4 +193,4 @@ Issues, pull requests and Discussions can be written in English or Chinese.
 
 Pikna’s own code is released under [MPL-2.0](LICENSE). `vendor/` holds patched versions of third-party code, each keeping its original license; the licenses of the third-party libraries linked into the finished program are listed in `THIRD-PARTY-NOTICES.txt`, which ships with it.
 
-<!-- translated-from: ce4d2c06f1a6 -->
+<!-- translated-from: 9ffbfe6d9a47 -->
