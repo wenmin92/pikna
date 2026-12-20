@@ -839,6 +839,7 @@ impl ApplicationHandler<UserEvent> for App {
                 return;
             }
         };
+        crate::platform::colorspace::mark_srgb(&window);
         // Windows 与 macOS：窗口还藏着，先把 winit 报告的当前明暗吃进来，第一帧就不会画错主题。
         #[cfg(target_os = "macos")]
         if let Some(theme) = window.theme() {

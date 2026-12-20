@@ -141,6 +141,7 @@ impl App {
                 return;
             }
         };
+        platform::colorspace::mark_srgb(&window);
         let surface = match softbuffer::Context::new(window.clone())
             .and_then(|ctx| softbuffer::Surface::new(&ctx, window.clone()))
         {

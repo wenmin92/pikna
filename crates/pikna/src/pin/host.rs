@@ -299,6 +299,7 @@ fn open_one(
         el.create_window(attrs)
             .map_err(|e| tr_fmt!("无法创建窗口：{e}", e = e))?,
     );
+    crate::platform::colorspace::mark_srgb(&window);
     // Windows 给带标题栏样式的窗口定了最小尺寸（约 126×39），小图贴出来会被撑大拉伸（见 `popup`）；
     // 换成弹出窗口的样式，再要一次大小（创建的那一刻窗口已经被撑过了）
     popup::apply(&window);
