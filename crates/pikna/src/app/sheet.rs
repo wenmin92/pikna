@@ -48,13 +48,11 @@ impl Drop for SheetView {
 impl SheetView {
     fn new(id: u64, pic: Arc<Picture>, source: Option<Source>) -> Self {
         let name = source.as_ref().map(Source::label).unwrap_or_default();
-        // 压缩包里的条目这里不量：那要把压缩包的目录读一遍，不能在界面线程上做，
-        // 由 [`SheetView::look_up_size`] 放到后台去量，量到了再补上；
-        // 粘贴来的图没有文件，也就没有文件大小
-        let bytes = match &source {
-            Some(Source::File(path)) => std::fs::metadata(path).ok().map(|m| m.len()),
-            Some(Source::Entry { .. } | Source::Pasted(_) | Source::Page { .. }) | None => None,
-        };
+        // size is never measured here: reading a file or an archive's index on the
+        // interface thread would freeze the window for a disconnected network drive —
+        // [`SheetView::look_up_size`] does it in the background and fills the row in;
+        // a pasted picture has no file, hence no size at all
+        let bytes = None;
         let mut view = Self {
             id,
             pic,
@@ -93,13 +91,14 @@ impl SheetView {
         self.rebuild();
     }
 
-    /// 压缩包里的条目要读压缩包的目录才量得出大小：返回放到后台去做的事。
-    /// 文件的大小当场就量好了，粘贴来的图没有大小，都不需要（返回 `None`）。
+    /// Measuring the size touches the disk (an archive entry takes its index, a file
+    /// takes a stat): hand back the work for a background thread. A pasted picture has
+    /// no size and needs nothing (returns `None`).
     fn look_up_size(&self) -> Option<impl FnOnce() -> Finished + Send + 'static> {
         let source = self
             .source
             .clone()
-            .filter(|source| matches!(source, Source::Entry { .. }))?;
+            .filter(|source| matches!(source, Source::Entry { .. } | Source::File(_)))?;
         let id = self.id;
         Some(move || {
             let bytes = source.byte_len();
@@ -425,10 +424,24 @@ mod tests {
         std::fs::write(&path, vec![0u8; 1234]).unwrap();
 
         let pic = Arc::new(picture::blank(4, 3));
-        let view = SheetView::new(1, pic.clone(), Some(Source::file(&path)));
+        let mut view = SheetView::new(1, pic.clone(), Some(Source::file(&path)));
         let group = &view.sheet.groups[0];
         assert_eq!(group.title, "文件");
         let rows: Vec<(&str, &str)> = group
+            .rows
+            .iter()
+            .map(|r| (r.label.as_str(), r.value.as_str()))
+            .collect();
+        // the size row is not there yet: measuring it touches the disk, which the
+        // interface thread must not do — the background job fills it in
+        assert_eq!(rows, [("名称", "one.png"), ("格式", "TEST 4×3")]);
+        let work = view.look_up_size().expect("文件的大小去后台量");
+        let Finished::SourceSize { bytes, .. } = work() else {
+            panic!("交回来的不是大小")
+        };
+        assert_eq!(bytes, Some(1234));
+        view.set_bytes(bytes);
+        let rows: Vec<(&str, &str)> = view.sheet.groups[0]
             .rows
             .iter()
             .map(|r| (r.label.as_str(), r.value.as_str()))
@@ -533,9 +546,18 @@ mod tests {
         gone.set_bytes(bytes);
         assert_eq!(file_rows(&gone).len(), 2);
 
-        // 文件的大小当场量好，粘贴来的图没有大小：都用不着后台
+        // 文件的大小同样去后台量（界面线程不碰磁盘，断线的网络盘不冻面板）；
+        // 粘贴来的图没有大小，用不着后台
         let file = SheetView::new(1, pic.clone(), Some(Source::file(&zip)));
-        assert!(file.look_up_size().is_none());
+        let work = file.look_up_size().expect("文件也去后台量");
+        let Finished::SourceSize { bytes, .. } = work() else {
+            panic!("交回来的不是大小")
+        };
+        assert_eq!(
+            bytes,
+            Some(std::fs::metadata(&zip).unwrap().len()),
+            "文件的大小后台量出来"
+        );
         assert!(SheetView::new(1, pic, None).look_up_size().is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }

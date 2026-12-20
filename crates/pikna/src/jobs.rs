@@ -18,7 +18,6 @@ use crate::edit::EditOp;
 use crate::encode::{Measured, Written};
 use crate::ocr::{self, Recognized};
 use crate::picture::Picture;
-use crate::platform::clipboard::Content;
 use crate::platform::Answer;
 
 /// 退出时最多等作业多久。
@@ -64,7 +63,7 @@ pub enum Finished {
     /// 读得太久被丢下重来的那一次，迟到的结果编号对不上，直接丢掉。
     Pasted {
         ticket: u64,
-        result: Result<Option<Content>, String>,
+        result: Result<crate::app::Picked, String>,
     },
     /// 交给系统去打印的结果：失败时是给用户看的原因。
     Printed(Result<(), String>),
@@ -357,7 +356,7 @@ mod tests {
     fn a_detached_job_reports_back_but_is_not_waited_for_on_drop() {
         let nothing = |ticket| Finished::Pasted {
             ticket,
-            result: Ok(None),
+            result: Ok(crate::app::Picked::Nothing),
         };
         let jobs = Jobs::new(|| {});
         jobs.spawn_detached("quick", move || nothing(7)).unwrap();
@@ -366,7 +365,7 @@ mod tests {
             got[..],
             [Finished::Pasted {
                 ticket: 7,
-                result: Ok(None)
+                result: Ok(crate::app::Picked::Nothing)
             }]
         ));
         assert_eq!(jobs.running(), 0, "不计入在跑的作业");

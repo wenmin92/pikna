@@ -39,6 +39,32 @@ pub(super) struct Reading {
     hinted: bool,
 }
 
+/// What the background clipboard read picked, ready to act on without touching the disk.
+/// The picking itself stats paths (`is_dir`/`exists`) — on a disconnected network drive that
+/// is a multi-second SMB timeout each, so it happens inside the background job, never here.
+pub(crate) enum Picked {
+    /// nothing openable in the clipboard
+    Nothing,
+    /// files were copied but every one of them is gone
+    FilesGone,
+    /// open this file
+    File(PathBuf),
+    /// show this image as a pasted picture
+    Image { data: Vec<u8>, format: &'static str },
+}
+
+/// Interpret what the read found, picking the file to open. Runs in the background job.
+fn pick(found: Option<Content>) -> Picked {
+    match found {
+        None => Picked::Nothing,
+        Some(Content::Files(paths)) => match pick_file(paths) {
+            Some(path) => Picked::File(path),
+            None => Picked::FilesGone,
+        },
+        Some(Content::Image { data, format }) => Picked::Image { data, format },
+    }
+}
+
 impl App {
     /// 读剪贴板，读到了就打开它（见 [`App::on_pasted`]）。
     pub(super) fn paste_open(&mut self) {
@@ -62,7 +88,7 @@ impl App {
         let job = move || Finished::Pasted {
             ticket,
             result: guard::run_fallible(tr("读取剪贴板"), || {
-                read_clipboard(owner, text_paths)
+                read_clipboard(owner, text_paths).map(pick)
             }),
         };
         match self.jobs.spawn_detached("pikna-paste", job) {
@@ -87,7 +113,7 @@ impl App {
         &mut self,
         el: &ActiveEventLoop,
         ticket: u64,
-        result: Result<Option<Content>, String>,
+        result: Result<Picked, String>,
     ) {
         if self.reading.as_ref().map(|r| r.ticket) != Some(ticket) {
             return;
@@ -102,20 +128,18 @@ impl App {
                 Tone::Error,
                 Some(FAILED_FLASH),
             ),
-            Ok(None) => self.flash(
+            Ok(Picked::Nothing) => self.flash(
                 nothing_to_open(self.paste_path).into(),
                 Tone::Normal,
                 Some(NOTHING_FLASH),
             ),
-            Ok(Some(Content::Files(paths))) => match pick_file(paths) {
-                Some(path) => self.attempt(el, Pending::Open(path)),
-                None => self.flash(
-                    tr("剪贴板里复制的文件已经不在了").into(),
-                    Tone::Error,
-                    Some(FAILED_FLASH),
-                ),
-            },
-            Ok(Some(Content::Image { data, format })) => {
+            Ok(Picked::File(path)) => self.attempt(el, Pending::Open(path)),
+            Ok(Picked::FilesGone) => self.flash(
+                tr("剪贴板里复制的文件已经不在了").into(),
+                Tone::Error,
+                Some(FAILED_FLASH),
+            ),
+            Ok(Picked::Image { data, format }) => {
                 let pasted = Source::Pasted(Pasted::new(data, format));
                 self.attempt(el, Pending::Paste(pasted));
             }

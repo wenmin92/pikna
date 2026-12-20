@@ -122,6 +122,7 @@ use self::gallery::{Gallery, Prefs as GalleryPrefs};
 use self::help::HelpView;
 use self::input::{AltTap, KeysDown};
 use self::navigator::Navigator;
+pub(crate) use self::paste::Picked;
 use self::paste::Reading;
 use self::popup::Popup;
 use self::resize::CornerResize;
