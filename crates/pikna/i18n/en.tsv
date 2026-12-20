@@ -614,7 +614,7 @@ run 是外部工具必不可少的一项；不要这个工具了，用 unset too
 没法去读拍摄日期：{why}	Cannot read the dates taken: {why}
 正在读拍摄日期… {done}/{total}	Reading dates taken… {done}/{total}
 {order} · {undated} 张没有拍摄日期，排在最后	{order} · {undated} image has no date taken and goes last|{order} · {undated} images have no date taken and go last
-弹出对话框	Show dialog	操作名，用在“程序内部出错”的提示里
+弹出对话框	Showing the dialog	操作名，用在“程序内部出错”的提示里
 正在等待“{title}”对话框…	Waiting for the “{title}” dialog…
 无法启动对话框：{e}	Cannot start the dialog: {e}
 正在载入 {}…	Loading {}…
@@ -664,11 +664,11 @@ run 是外部工具必不可少的一项；不要这个工具了，用 unset too
 已重命名为 {name}	Renamed to {name}
 已重命名 {count} 个文件（批量重命名面板里可以撤销）	Renamed {count} file (you can undo it in the batch rename panel)|Renamed {count} files (you can undo it in the batch rename panel)
 已撤销：{count} 个文件改回了原来的名字	Undone: {count} file got its original name back|Undone: {count} files got their original names back
-显示属性	Show properties	操作名，用在“程序内部出错”的提示里
+显示属性	Showing properties	操作名，用在“程序内部出错”的提示里
 无法开始：{e}	Cannot start: {e}
 无法显示属性：{why}	Cannot show the properties: {why}
 上一次导出还没完，请稍候	The last export is not finished yet; please wait
-导出全部帧	Export all frames	操作名，用在“程序内部出错”的提示里
+导出全部帧	Exporting all frames	操作名，用在“程序内部出错”的提示里
 正在导出 {count} 帧…	Exporting {count} frame…|Exporting {count} frames…
 无法开始导出：{e}	Cannot start exporting: {e}
 无法导出全部帧：{why}	Cannot export all frames: {why}
@@ -684,7 +684,7 @@ pikna: 无法创建绘制表面: {e}	pikna: cannot create the drawing surface: {
 第 {page} 页打不开：{why}	Page {page} cannot be opened: {why}
 正在读取剪贴板…	Reading the clipboard…
 还在读取剪贴板，请稍候	Still reading the clipboard; please wait
-读取剪贴板	Read the clipboard	操作名，用在“程序内部出错”的提示里
+读取剪贴板	Reading the clipboard	操作名，用在“程序内部出错”的提示里
 无法读取剪贴板：{e}	Cannot read the clipboard: {e}
 无法读取剪贴板：{why}	Cannot read the clipboard: {why}
 剪贴板里复制的文件已经不在了	The files copied to the clipboard are gone
@@ -722,7 +722,7 @@ pikna: 无法创建绘制表面: {e}	pikna: cannot create the drawing surface: {
 已定为对比参照：{name}（翻到别的图，按 {key} 与它对比）	Set as the compare reference: {name} (go to another image and press {key} to compare with it)
 已定为对比参照：{name}（翻到别的图，用“对比”命令与它对比）	Set as the compare reference: {name} (go to another image and use the Compare command to compare with it)
 已取消对比参照	Compare reference cleared
-载入对比参照	Load the compare reference	操作名，用在“程序内部出错”的提示里
+载入对比参照	Loading the compare reference	操作名，用在“程序内部出错”的提示里
 无法载入对比参照 {name}：{e}	Cannot load the compare reference {name}: {e}
 对比参照：{name}（左边参照图，右边这张，拖中间的线调位置）	Compare reference: {name} (reference on the left, this image on the right; drag the middle line to move it)
 无法载入对比参照 {name}：{why}	Cannot load the compare reference {name}: {why}
@@ -754,7 +754,7 @@ pikna: 无法创建绘制表面: {e}	pikna: cannot create the drawing surface: {
 幻灯片已停止	Slideshow stopped
 正在设为壁纸…	Setting the wallpaper…
 上一次还没设完，请稍候	The last wallpaper change is not finished yet; please wait
-设为壁纸	Set as wallpaper	操作名，用在“程序内部出错”的提示里
+设为壁纸	Setting the wallpaper	操作名，用在“程序内部出错”的提示里
 无法开始设置壁纸：{e}	Cannot start setting the wallpaper: {e}
 已设为桌面壁纸	Set as desktop wallpaper
 无法设为壁纸：{why}	Cannot set the wallpaper: {why}
@@ -932,7 +932,7 @@ BMP 不压缩，文件会很大	BMP is uncompressed, so files are large
 色度采样	Subsampling
 渐进式（先模糊后清晰）	Progressive (blurry first)
 无法使用剪贴板：{why}	Cannot use the clipboard: {why}
-计算保存后的大小	Calculate saved size	出现在“内部出错”的提示里，当作操作名
+计算保存后的大小	Calculating the saved size	出现在“内部出错”的提示里，当作操作名
 无法开始计算：{e}	Cannot start the calculation: {e}
 转换	Convert	出现在“内部出错”的提示里，当作操作名
 无法启动转换：{e}	Cannot start the conversion: {e}
@@ -1322,7 +1322,7 @@ Velvia（鲜艳）	Velvia (vivid)
 没有权限运行“{name}”	No permission to run “{name}”
 无法启动“{name}”：{error}	Cannot start “{name}”: {error}
 不认识的选项 {long}（用 pikna --help 查看用法）	Unknown option {long} (see pikna --help for usage)
-生成缩略图	Generate thumbnail	操作名，用在“程序内部出错”的提示里
+生成缩略图	Generating thumbnails	操作名，用在“程序内部出错”的提示里
 解码	Decode	操作名，用在“程序内部出错”的提示里
 {x}, {y} · 透明（这一点没有颜色）	{x}, {y} · transparent (no color at this point)
 原文件已被改动或移走	The original file has been changed or moved
@@ -1332,7 +1332,7 @@ Velvia（鲜艳）	Velvia (vivid)
 所有文件	All files
 拿不到窗口句柄	Can’t get the window handle
 文件夹里没有可显示的图像	There are no images to show in the folder
-读取压缩包	Read archive	操作名，用在“程序内部出错”的提示里
+读取压缩包	Reading the archive	操作名，用在“程序内部出错”的提示里
 名字不能是空的	The name can’t be empty
 名字不能只有句点	The name can’t be just dots
 名字里不能有控制字符	The name can’t contain control characters
@@ -2327,7 +2327,7 @@ ZIP 文件损坏（条目头不对）	ZIP file is damaged (bad entry header)
 后面没有装着图像的压缩包了	No next archive with images
 前面没有装着图像的文件夹了	No previous folder with images
 前面没有装着图像的压缩包了	No previous archive with images
-读拍摄日期	Read dates taken
+读拍摄日期	Reading the dates taken
 解压失败（{why}）	decompression failed ({why})
 数据损坏	the data is damaged
 内存不足，放不下解码后的图像	out of memory, so the decoded image doesn’t fit
@@ -2480,13 +2480,13 @@ Windows 里没有装“{want}”的文字识别（{have}）。到“设置 → �
 “{item}”的起止颠倒了，应当小的在前	“{item}” runs backwards; the smaller page must come first
 页码从 1 数起，没有第 0 页	Pages are numbered from 1; there is no page 0
 “{text}”不是页码（{SYNTAX}）	“{text}” is not a page number ({SYNTAX})
-数页数	Count pages
+数页数	Counting pages
 -f 与 -o 文件的扩展名不一致	-f does not match the extension of the -o file
 输出指定成了单个文件，不能同时转换 {} 个输入（输出文件夹请以 / 结尾）	The output is a single file, so {} inputs cannot be converted at once (end the output folder with /)
 输出指定成了单个文件，不能同时转 {} 页（输出文件夹请以 / 结尾）	The output is a single file, so {} pages cannot be converted at once (end the output folder with /)
 要转的页太多了（超过 {MAX_TASKS} 页），请分几次转	Too many pages to convert (more than {MAX_TASKS}); please convert them in several runs
 {} 已存在（要覆盖请加 --overwrite）	{} already exists (add --overwrite to overwrite it)
-连接窗口系统	Connect to the window system
+连接窗口系统	Connecting to the window system
 无法创建事件循环：{e}	Cannot create the event loop: {e}
 无法连接窗口系统：{why}	Cannot connect to the window system: {why}
 运行	Run
@@ -2501,10 +2501,10 @@ pikna 贴图	pikna pin
 无法与贴图进程通信	Cannot communicate with the pin process
 贴图进程没能启动（退出码 {code}）	The pin process failed to start (exit code {code})
 贴图进程没能启动	The pin process failed to start
-读取图像	Read image
+读取图像	Reading the image
 {path}：{why}	{path}: {why}
 剪贴板里复制的文件不是图像	The files copied to the clipboard are not images
-解码剪贴板里的图像	Decode the image on the clipboard
+解码剪贴板里的图像	Decoding the image on the clipboard
 剪贴板	Clipboard
 一次只能贴 1～{MAX_PINS} 张	Only 1 to {MAX_PINS} images can be pinned at a time
 一次贴的图加起来太大了	The images to pin are too large in total
@@ -2585,7 +2585,7 @@ pikna 遇到了内部错误，需要退出。\n\n{why}{hint}	pikna hit an intern
 选择图片…	Choose image…
 {name}（{w}×{h}）	{name} ({w}×{h})
 用“选择图片…”挑一张图	Pick an image with “Choose image…”
-载入水印图片	Load the watermark image	操作名，用在“程序内部出错”的提示里
+载入水印图片	Loading the watermark image	操作名，用在“程序内部出错”的提示里
 这张图一帧也没有	This image has no frames
 无法载入水印图片：{e}	Cannot load the watermark image: {e}
 加水印	Add watermark

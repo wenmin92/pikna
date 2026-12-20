@@ -269,7 +269,7 @@ mod tests {
     fn the_hint_about_a_missing_library_is_given_in_english_when_asked_to() {
         with_lang(Lang::En, || {
             let hint = missing_library_hint(
-                "Connect to the window system failed because of an internal error: \
+                "Connecting to the window system failed because of an internal error: \
                  Library libxkbcommon.so could not be loaded.",
             );
             assert!(hint.starts_with("\n\nThe keyboard library libxkbcommon is missing."));
