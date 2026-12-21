@@ -292,7 +292,7 @@ It pins an image on top of the screen: it becomes a small borderless window that
 | Left-drag | Draws the current tool, applied when the button is released: the pen follows the hand freely; line, arrow, rectangle, ellipse and mosaic stretch between the two ends |
 | `1`–`6` | Pick a tool: pen, line, arrow, rectangle, ellipse, mosaic |
 | `C` | Cycle the color (red, yellow, blue, green, white, black) |
-| `[` `]` | Stroke width down/up one step (1 to 64 px; inside the mode they belong to width — opacity is adjusted after leaving the mode) |
+| `[` `]` | Stroke width down/up one step (1 to 64 px; for the mosaic tool they adjust the block size instead, 2 to 128 — a mosaic has no width, same as in the annotate panel. Inside the mode they belong to adjusting — opacity is adjusted after leaving the mode) |
 | `Esc`, `A` | Leave annotation mode (not close the window; `Shift+Esc` still closes the whole batch) |
 
 Rotating, flipping and zooming work as usual inside the mode: zooming in helps drawing details. Since dragging draws inside the mode, move the window with the arrow keys, or leave the mode first.
@@ -1187,4 +1187,4 @@ PNG, JPEG, WebP, GIF, TIFF, BMP. For the options when saving see [section 5](#5-
 - **What if something in the configuration file is wrong?** Lines that cannot be understood are skipped, and the rest take effect as usual; `pikna config`, `pikna keys` and the Settings window all point out which line it is and what the problem is.
 - **I want it to open just one window.** Set `single_instance` to `true`: when it is started again, the files are handed to the window that is already open (effective from the next start).
 
-<!-- translated-from: f105ab2928ab -->
+<!-- translated-from: 3b65bed25800 -->

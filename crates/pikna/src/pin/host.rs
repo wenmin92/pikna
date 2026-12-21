@@ -325,6 +325,7 @@ fn open_one(
         touch: TouchMouse::default(),
         annotate: false,
         marking: Marking::new(),
+        mark_from: None,
         undo: super::mark::Undo::new(),
     };
     shown.paint(options.border);
@@ -368,6 +369,8 @@ struct Shown {
     annotate: bool,
     /// 标注的工具参数与正画着的一笔（不在模式里也留着，作记忆）。
     marking: Marking,
+    /// 正画着的一笔按下时的屏幕位置，量容差用；没在画是 `None`。
+    mark_from: Option<(f64, f64)>,
     /// 本地撤销栈：每次位图变更（标注、旋转、翻转）前的快照。
     undo: super::mark::Undo,
 }
@@ -461,7 +464,7 @@ impl Shown {
                 }
             }
             Cmd::CycleColor => self.marking.cycle_color(),
-            Cmd::WidthStep(step) => self.marking.width_step(step),
+            Cmd::ParamStep(step) => self.marking.param_step(step),
             Cmd::Undo => self.undo_change(),
             Cmd::Redo => self.redo_change(),
             Cmd::Save => self.save(),
@@ -473,10 +476,11 @@ impl Shown {
 
     fn pointer_moved(&mut self, at: (f64, f64)) {
         self.cursor = at;
-        // 标注模式里正画着一笔：跟着延伸，其余拖窗口的逻辑一概让路
+        // 标注模式里正画着一笔：跟着延伸（容差由 mark 自己管），其余拖窗口的逻辑一概让路
         if self.annotate && self.marking.stroke().is_some() {
-            let at = self.image_at(at);
-            self.marking.extend(at);
+            let moved = self.mark_from.map_or(0.0, |from| dist(from, at));
+            let at_img = self.image_at(at);
+            self.marking.extend(at_img, moved);
             self.window.request_redraw();
             return;
         }
@@ -559,10 +563,13 @@ impl Shown {
             (MouseButton::Left, ElementState::Pressed) => {
                 let at = self.image_at(self.cursor);
                 self.marking.begin(at);
+                self.mark_from = Some(self.cursor);
                 self.window.request_redraw();
             }
             (MouseButton::Left, ElementState::Released) => {
+                self.mark_from = None;
                 let img = self.natural();
+                // 轻轻点一下（没走出容差）finish 什么也不给：与主窗口“点一下不落笔”一致
                 let done = self.marking.finish(img);
                 if let Some(annotation) = done {
                     let next = self.pyramid.base().annotated(&annotation);
@@ -601,6 +608,7 @@ impl Shown {
             winit::window::CursorIcon::Default
         });
         self.marking.discard();
+        self.mark_from = None;
         // 进出模式时按下/拖动的残迹清掉，免得模式外的拖动状态漏进模式里
         self.press = None;
         self.moving = None;
@@ -885,7 +893,7 @@ impl Shown {
             Quality::Good,
         );
         // 正画着的一笔：屏幕空间直绘的近似预览（不进位图；松手才由 raster 按图像坐标正式画）
-        if self.annotate {
+        if self.annotate && self.marking.live() {
             if let Some(stroke) = self.marking.stroke() {
                 preview(&mut buf, w, h, zoom, &self.marking, stroke);
             }
@@ -909,7 +917,7 @@ fn dist(a: (f64, f64), b: (f64, f64)) -> f64 {
 }
 
 /// 画正在拖拽的这一笔的预览：与主窗口标注面板同一章法——屏幕空间的近似直绘，
-/// 画笔与线按折线，矩形画边框，椭圆折线近似，马赛克铺一层半透明色。
+/// 画笔与线按折线，矩形画边框，椭圆折线近似，马赛克把画面内容就地打码。
 fn preview(buf: &mut [u32], w: usize, h: usize, zoom: f64, mark: &Marking, stroke: &Stroke) {
     // 贴图窗口的标注颜色还不属于界面主题；这里只是借用画布的直线画法，主题表用不到。
     let mut c = crate::ui::canvas::Canvas::with_theme(buf, w, h, &crate::ui::theme::DARK);
@@ -995,7 +1003,10 @@ fn preview_region(
     );
     let (x, y) = (x0.min(x1), y0.min(y1));
     if mark.tool == Tool::Mosaic {
-        c.fill_rect(x, y, rw, rh, 0x40FF_FFFF);
+        // 与主窗口同一章法：预览铺的是画面内容被打码的样子，块按屏幕像素折算，
+        // 块多大、遮没遮严实拖着就能看见（#67 D2；主窗口一侧是 cde9172）
+        let block_screen = ((mark.block() as f64) * zoom).max(1.0).round() as usize;
+        c.pixelate_rect(x, y, rw, rh, block_screen);
     }
     let edge = thick.max(1);
     if mark.tool != Tool::Ellipse {

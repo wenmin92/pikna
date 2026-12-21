@@ -35,8 +35,9 @@ pub enum Cmd {
     Tool(u32),
     /// 标注模式里轮换颜色。
     CycleColor,
-    /// 标注模式里粗细走这么多格（负数变细）。
-    WidthStep(i32),
+    /// 标注模式里工具的参数在梯子上走这么多格（负数往回）：笔画类工具是粗细，
+    /// 马赛克是块大小（它没有粗细一说，与标注面板藏起「粗细」一行同理）。
+    ParamStep(i32),
     /// 撤销上一步位图变更（标注、旋转、翻转）。
     Undo,
     /// 重做。
@@ -76,8 +77,8 @@ pub fn command_for(key: &Key<&str>, mods: ModifiersState, marking: bool) -> Opti
                 // 标注模式里 [ ] 让位给粗细，不透明度出了模式再调
                 "[" if plain && !marking => Some(Cmd::Opacity(-1)),
                 "]" if plain && !marking => Some(Cmd::Opacity(1)),
-                "[" if plain && marking => Some(Cmd::WidthStep(-1)),
-                "]" if plain && marking => Some(Cmd::WidthStep(1)),
+                "[" if plain && marking => Some(Cmd::ParamStep(-1)),
+                "]" if plain && marking => Some(Cmd::ParamStep(1)),
                 "c" if plain && marking => Some(Cmd::CycleColor),
                 "a" if plain => Some(Cmd::Annotate),
                 "r" if plain => Some(Cmd::Rotate(!shift)),

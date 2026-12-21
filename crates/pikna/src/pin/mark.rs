@@ -50,8 +50,17 @@ pub const WIDTHS: [usize; 12] = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64];
 /// 默认粗细在梯子上的序号（4 像素，与标注面板的默认一致）。
 const DEFAULT_WIDTH: usize = 3;
 
-/// 马赛克的块大小（图像像素）：与标注面板的默认一致，贴图里不可调。
-pub const BLOCK: usize = 12;
+/// 马赛克块大小的档位：工具是马赛克时 `[` `]` 在这架梯子上走（粗细对马赛克没有意义，
+/// 与标注面板藏起「粗细」一行同一个道理）。范围与标注面板一致（2–128）。
+pub const BLOCKS: [usize; 11] = [2, 4, 6, 8, 12, 16, 24, 32, 48, 64, 128];
+
+/// 默认马赛克块在梯子上的序号（12 像素，与标注面板的默认一致）。
+const DEFAULT_BLOCK: usize = 4;
+
+/// 走出多少个屏幕像素才算开始画：轻轻点一下不该落下一笔——与主窗口标注面板的
+/// `CLICK_SLOP` 同值（#67 D2，两处行为对齐）。屏幕像素由 host 量好传进来，
+/// 这里不碰坐标换算。
+const CLICK_SLOP: f64 = 3.0;
 
 /// 正在画的一笔（图像坐标）。
 #[derive(Clone, Debug, PartialEq)]
@@ -67,7 +76,10 @@ pub struct Marking {
     pub tool: Tool,
     color: usize,
     width: usize,
+    block: usize,
     stroke: Option<Stroke>,
+    /// 这一笔已走出容差、算是真正在画：跨过之前延伸不记点、松手不落笔（点一下什么也不画）。
+    live: bool,
 }
 
 impl Marking {
@@ -76,7 +88,9 @@ impl Marking {
             tool: Tool::Pen,
             color: 0,
             width: DEFAULT_WIDTH,
+            block: DEFAULT_BLOCK,
             stroke: None,
+            live: false,
         }
     }
 
@@ -99,6 +113,26 @@ impl Marking {
         self.width = (self.width as i32 + step).clamp(0, len - 1) as usize;
     }
 
+    pub fn block(&self) -> usize {
+        BLOCKS[self.block]
+    }
+
+    /// 马赛克块在梯子上走 `step` 格。
+    pub fn block_step(&mut self, step: i32) {
+        let len = BLOCKS.len() as i32;
+        self.block = (self.block as i32 + step).clamp(0, len - 1) as usize;
+    }
+
+    /// `[` `]` 走的梯子按工具选：马赛克没有粗细一说（主窗口面板在马赛克时也藏着「粗细」），
+    /// 这对键给它调块大小；其余工具调粗细。
+    pub fn param_step(&mut self, step: i32) {
+        if self.tool == Tool::Mosaic {
+            self.block_step(step);
+        } else {
+            self.width_step(step);
+        }
+    }
+
     /// 正在画的一笔（预览用）；没在下笔是 `None`。
     pub fn stroke(&self) -> Option<&Stroke> {
         self.stroke.as_ref()
@@ -108,6 +142,7 @@ impl Marking {
     /// 参数在松手落成标注时才读，所以一笔画到一半换工具，画出来的按新工具算；
     /// 这与主窗口标注面板的行为一致（参数同样取自松手那一刻）。
     pub fn begin(&mut self, at: (f64, f64)) {
+        self.live = false;
         self.stroke = Some(match self.tool {
             Tool::Pen => Stroke::Pen { points: vec![at] },
             _ => Stroke::Shape {
@@ -117,8 +152,15 @@ impl Marking {
         });
     }
 
-    /// 拖到 `at`。
-    pub fn extend(&mut self, at: (f64, f64)) {
+    /// 拖到 `at`（图像坐标）；`screen_moved` 是屏幕上离按下那一点的距离。
+    /// 没走出容差的微动不记进笔画，与主窗口一致：跨过容差那一刻这笔才活过来。
+    pub fn extend(&mut self, at: (f64, f64), screen_moved: f64) {
+        if screen_moved > CLICK_SLOP {
+            self.live = true;
+        }
+        if !self.live {
+            return;
+        }
         match &mut self.stroke {
             Some(Stroke::Pen { points }) => {
                 // 与上一个点重合（或几乎重合）不记：quirk 都没有的点串画出来是一团
@@ -131,10 +173,20 @@ impl Marking {
         }
     }
 
-    /// 松手：按当前工具与参数把这笔换成标注；没什么可画的（选区完全在图外等）是 `None`。
-    /// 不管有没有产出，这笔都结束。
+    /// 这一笔活过来了（走出容差）：host 决定画不画预览用。
+    pub fn live(&self) -> bool {
+        self.live
+    }
+
+    /// 松手：按当前工具与参数把这笔换成标注；轻轻点了一下（没走出容差）、或没什么可画的
+    /// （选区完全在图外等）是 `None`。不管有没有产出，这笔都结束。
     pub fn finish(&mut self, img: (usize, usize)) -> Option<Annotation> {
         let stroke = self.stroke.take()?;
+        let live = self.live;
+        self.live = false;
+        if !live {
+            return None;
+        }
         let width = self.width();
         let color = self.color();
         match (self.tool, stroke) {
@@ -183,7 +235,7 @@ impl Marking {
                     y,
                     w,
                     h,
-                    block: BLOCK,
+                    block: self.block(),
                 })
             }
             // 画到一半换了工具（笔画类型与工具对不上）：什么也画不出，丢掉
@@ -194,6 +246,7 @@ impl Marking {
     /// 丢掉正在画的一笔（退出标注模式时）。
     pub fn discard(&mut self) {
         self.stroke = None;
+        self.live = false;
     }
 }
 

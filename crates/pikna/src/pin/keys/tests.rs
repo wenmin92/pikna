@@ -173,8 +173,8 @@ fn digits_select_tools_only_in_the_mode() {
 fn brackets_adjust_width_instead_of_opacity_in_the_mode() {
     assert_eq!(typed("[", NONE), Some(Cmd::Opacity(-1)));
     assert_eq!(typed("]", NONE), Some(Cmd::Opacity(1)));
-    assert_eq!(typed_marking("[", NONE), Some(Cmd::WidthStep(-1)));
-    assert_eq!(typed_marking("]", NONE), Some(Cmd::WidthStep(1)));
+    assert_eq!(typed_marking("[", NONE), Some(Cmd::ParamStep(-1)));
+    assert_eq!(typed_marking("]", NONE), Some(Cmd::ParamStep(1)));
 }
 
 #[test]

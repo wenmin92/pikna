@@ -59,9 +59,9 @@ fn width_steps_along_the_ladder_and_stops_at_both_ends() {
 fn pen_collects_dragged_points() {
     let mut mark = Marking::new();
     mark.begin((10.0, 10.0));
-    mark.extend((12.0, 11.0));
-    mark.extend((12.0, 11.0)); // 重合的点不记
-    mark.extend((15.0, 14.0));
+    mark.extend((12.0, 11.0), 99.0);
+    mark.extend((12.0, 11.0), 99.0); // 重合的点不记
+    mark.extend((15.0, 14.0), 99.0);
     let ann = mark.finish((100, 100)).expect("画笔落图");
     let Annotation::Pen {
         points,
@@ -81,8 +81,8 @@ fn line_uses_anchor_and_release_point() {
     let mut mark = Marking::new();
     mark.tool = Tool::Line;
     mark.begin((1.0, 2.0));
-    mark.extend((5.0, 6.0));
-    mark.extend((7.0, 8.0));
+    mark.extend((5.0, 6.0), 99.0);
+    mark.extend((7.0, 8.0), 99.0);
     let ann = mark.finish((100, 100)).expect("直线落图");
     assert_eq!(
         ann,
@@ -101,7 +101,7 @@ fn rectangle_normalizes_drag_direction() {
     mark.tool = Tool::Rectangle;
     // 从右下往左上拖，出来的仍是从左上起的宽高
     mark.begin((20.0, 30.0));
-    mark.extend((10.0, 15.0));
+    mark.extend((10.0, 15.0), 99.0);
     let ann = mark.finish((100, 100)).expect("矩形落图");
     let Annotation::Rectangle { x, y, w, h, .. } = ann else {
         panic!("应当是矩形：{ann:?}");
@@ -115,7 +115,7 @@ fn mosaic_outside_image_produces_nothing() {
     let mut mark = Marking::new();
     mark.tool = Tool::Mosaic;
     mark.begin((-50.0, -50.0));
-    mark.extend((-10.0, -10.0));
+    mark.extend((-10.0, -10.0), 99.0);
     assert_eq!(mark.finish((100, 100)), None, "完全在图外");
     assert!(mark.stroke().is_none(), "不管出没出产物，这笔都结束了");
 }
@@ -125,7 +125,7 @@ fn mosaic_partly_outside_clips_to_image() {
     let mut mark = Marking::new();
     mark.tool = Tool::Mosaic;
     mark.begin((-5.0, 10.0));
-    mark.extend((20.0, 30.0));
+    mark.extend((20.0, 30.0), 99.0);
     let ann = mark.finish((100, 100)).expect("部分越界裁进图里");
     let Annotation::Mosaic { x, y, w, h, block } = ann else {
         panic!("应当是马赛克：{ann:?}");
@@ -159,7 +159,7 @@ fn params_read_at_release_time() {
     // 落笔之后改颜色与粗细，画出来的按松手那一刻的参数
     let mut mark = Marking::new();
     mark.begin((0.0, 0.0));
-    mark.extend((9.0, 9.0));
+    mark.extend((9.0, 9.0), 99.0);
     mark.cycle_color();
     mark.width_step(1);
     let ann = mark.finish((100, 100)).expect("画笔落图");
@@ -238,4 +238,104 @@ fn undo_nothing_when_empty() {
     let mut undo = Undo::new();
     assert!(undo.undo(bitmap(2, 2)).is_none());
     assert!(undo.redo(bitmap(2, 2)).is_none());
+}
+
+#[test]
+fn block_steps_along_the_ladder_and_the_mosaic_finish_uses_it() {
+    let mut mark = Marking::new();
+    assert_eq!(mark.block(), 12, "默认与标注面板一致");
+    mark.block_step(1);
+    assert_eq!(mark.block(), 16);
+    mark.block_step(-2);
+    assert_eq!(mark.block(), 8);
+    for _ in 0..20 {
+        mark.block_step(1);
+    }
+    assert_eq!(mark.block(), 128, "到头顶住（与标注面板的上限一致）");
+    for _ in 0..20 {
+        mark.block_step(-1);
+    }
+    assert_eq!(mark.block(), 2, "另一头也顶住");
+
+    // 块大小进得了落成的一笔
+    let mut mark = Marking::new();
+    mark.tool = Tool::Mosaic;
+    mark.block_step(2); // 12 → 24
+    mark.begin((4.0, 4.0));
+    mark.extend((40.0, 40.0), 99.0);
+    let ann = mark.finish((100, 100)).expect("马赛克落图");
+    let Annotation::Mosaic { block, .. } = ann else {
+        panic!("应当是马赛克：{ann:?}");
+    };
+    assert_eq!(block, 24);
+}
+
+#[test]
+fn param_step_picks_the_ladder_by_tool() {
+    // 其余工具：走的是粗细梯子
+    let mut mark = Marking::new();
+    mark.param_step(1);
+    assert_eq!(mark.width(), 6, "画笔走的是粗细");
+    assert_eq!(mark.block(), 12, "块不动");
+    // 马赛克没有粗细一说：同一对键给它走块大小
+    mark.tool = Tool::Mosaic;
+    mark.param_step(1);
+    assert_eq!(mark.block(), 16, "马赛克走的是块");
+    assert_eq!(mark.width(), 6, "粗细不动");
+    // 换回去记忆还在
+    mark.tool = Tool::Pen;
+    mark.param_step(-1);
+    assert_eq!(mark.width(), 4);
+}
+
+// ───────────── 点击容差 ─────────────
+
+#[test]
+fn a_light_click_leaves_no_stroke_behind() {
+    // 按下就松手（或挪动没走出容差）：什么也画不出，与主窗口“点一下不落笔”一致
+    for moved in [0.0, 1.5, 3.0] {
+        let mut mark = Marking::new();
+        mark.tool = Tool::Line;
+        mark.begin((10.0, 10.0));
+        mark.extend((14.0, 14.0), moved);
+        assert!(!mark.live(), "moved={moved} 不该活");
+        assert!(mark.finish((100, 100)).is_none(), "moved={moved} 不该落笔");
+        assert!(mark.stroke().is_none(), "笔已经结束");
+    }
+}
+
+#[test]
+fn crossing_the_slop_brings_the_stroke_to_life_and_drops_the_micro_points() {
+    let mut mark = Marking::new();
+    mark.begin((10.0, 10.0));
+    // 容差内的微动：一个点也不记（画笔串里只有按下那一点）
+    mark.extend((10.5, 10.5), 2.0);
+    assert!(!mark.live());
+    // 跨过容差这一刻活过来，当前的点记进去
+    mark.extend((12.0, 12.0), 3.5);
+    assert!(mark.live());
+    mark.extend((20.0, 20.0), 12.0);
+    let ann = mark.finish((100, 100)).expect("活了就该落笔");
+    let Annotation::Pen { points, .. } = ann else {
+        panic!("应当是画笔：{ann:?}");
+    };
+    assert_eq!(
+        points,
+        vec![(10.0, 10.0), (12.0, 12.0), (20.0, 20.0)],
+        "锚点在落笔时记下，微动不记，跨过容差后的点都在"
+    );
+}
+
+#[test]
+fn a_stroke_left_half_drawn_is_discarded_with_its_liveness() {
+    let mut mark = Marking::new();
+    mark.begin((10.0, 10.0));
+    mark.extend((20.0, 20.0), 99.0);
+    assert!(mark.live());
+    mark.discard();
+    assert!(!mark.live(), "丢掉一笔，活过的状态也跟着走");
+    // 再画新的一笔不受旧的影响
+    mark.begin((5.0, 5.0));
+    assert!(!mark.live());
+    assert!(mark.finish((100, 100)).is_none());
 }
