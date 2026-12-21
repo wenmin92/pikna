@@ -285,14 +285,15 @@ It pins an image on top of the screen: it becomes a small borderless window that
 | `Ctrl+Z`, `Ctrl+Y` (or `Ctrl+Shift+Z`) | Undo, redo: every annotation stroke, rotation and flip can be taken back, up to 8 steps |
 | `A` | Enter/leave annotation mode |
 
-**Annotation mode** (enter with `A`; the border changes color and the cursor becomes a crosshair. Only this pin is drawn on — the original image and file are untouched)
+**Annotation mode** (enter with `A`; the border changes color and the cursor becomes a crosshair — an I-beam for the text tool. Only this pin is drawn on — the original image and file are untouched)
 
 | Action | What it does |
 | --- | --- |
-| Left-drag | Draws the current tool, applied when the button is released: the pen follows the hand freely; line, arrow, rectangle, ellipse and mosaic stretch between the two ends |
-| `1`–`6` | Pick a tool: pen, line, arrow, rectangle, ellipse, mosaic |
+| Left-drag | Draws the current tool, applied when the button is released: the pen follows the hand freely; line, arrow, rectangle, ellipse and mosaic stretch between the two ends; text is not dragged — see the next row |
+| Click with the text tool | Puts down a caret and typing begins: characters go straight in, input methods work as usual (the candidate window sits at the caret), `Enter` commits the text as one undoable annotation step, `Esc` cancels; clicking elsewhere commits this one and starts typing there. Finished letters get an automatic outline (bright letters outlined black, dark ones white — the same machinery as the annotate panel’s “Auto”), because a screenshot’s background is unpredictable. One line only: `\n` is just the two literal characters here. While typing, digits, `[` `]` and `C` are text, not adjustments |
+| `1`–`7` | Pick a tool: pen, line, arrow, rectangle, ellipse, mosaic, text |
 | `C` | Cycle the color (red, yellow, blue, green, white, black) |
-| `[` `]` | Stroke width down/up one step (1 to 64 px; for the mosaic tool they adjust the block size instead, 2 to 128 — a mosaic has no width, same as in the annotate panel. Inside the mode they belong to adjusting — opacity is adjusted after leaving the mode) |
+| `[` `]` | Stroke width down/up one step (1 to 64 px; for the mosaic tool they adjust the block size instead, 2 to 128; for the text tool the font size — a mosaic has no width, same as in the annotate panel. Inside the mode they belong to adjusting — opacity is adjusted after leaving the mode) |
 | `Esc`, `A` | Leave annotation mode (not close the window; `Shift+Esc` still closes the whole batch) |
 
 Rotating, flipping and zooming work as usual inside the mode: zooming in helps drawing details. Since dragging draws inside the mode, move the window with the arrow keys, or leave the mode first.
