@@ -104,6 +104,7 @@ Compared with Vieas’s editing window, there are a few trade-offs (for how to u
 - **Compare is one view with a draggable divider**, not two side-by-side panes: zooming and dragging the picture move both sides together, so the same detail lines up left and right; but the two sides cannot zoom or scroll separately.
 - **Switching works only with a single trigger such as `Tab`**: the Vieas way of switching by clicking the left and right mouse buttons at the same time is not supported. A key or mouse binding accepts only one trigger at a time (one key, or one mouse button or the wheel, with modifiers allowed), so “both buttons together” cannot be written; to go in and out with the mouse, bind a trigger you like to `edit-view` (for how to write it, see the [usage reference](usage.md#how-to-write-keys-and-mouse-bindings)).
 - **Edits with parameters are panels in the column on the right** (you adjust the parameters in the panel and the picture previews live), and have not been moved into the toolbar; picking points on the picture (drawing a line to straighten, the four corners of a perspective correction, the color pick for Replace color) is still done on the picture.
+- **Annotations have no layers: a stroke is flattened when you let go**: pen, text, line, arrow, shape and mosaic strokes are composited into the picture the moment the button is released, each one an edit step that can only be undone as a whole. Drawn text cannot be edited afterwards—its content, font and position are fixed—and shapes cannot be reselected and adjusted either. Drawing several strokes in a row is convenient (the panel stays open), but changing one means undoing it and drawing it again. This is a deliberate decision (#67): picking, handles and z-order are a fair-sized editor of their own, which does not fit the small-and-out-of-the-way goal.
 - **The “original” is the earliest version kept in the undo history**: when the history uses more memory than its limit, the earliest steps are dropped, and the “original” of the comparison is then the earliest step that is left, not what the image looked like when it was opened. For an image whose size has been changed, the two sides of the split do not necessarily line up pixel for pixel (the original is scaled into the area the edited image occupies; see the usage reference for details).
 
 ## Compare reference and difference
@@ -331,4 +332,4 @@ The macOS build is the app bundle `Pikna.app` (for how to install it, see the [i
 
 - A photo library or album manager, AI retouching, a built-in player. They would turn “small and focused” into “big and all-in-one”.
 
-<!-- translated-from: ebad54ec2372 -->
+<!-- translated-from: a5de0d0e4d03 -->
