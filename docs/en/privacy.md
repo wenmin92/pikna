@@ -17,7 +17,7 @@ Every statement here can be checked in the source code. Where we cannot do somet
 
 - **It does not go online on its own.** There is no code in the program that reaches the internet: no statistics, no accounts, no automatic updates, and no crash reports are uploaded. The single connection happens only after you click “Check for updates…”, and even then it is the system’s own curl that goes online, not Pikna (see below). When an internal error really happens, it only shows a dialog (on Windows) or prints a line in the terminal, telling you what happened.
 - **It uploads nothing.** Your pictures, file names, paths and habits never leave your computer.
-- **It does not touch your files unless you tell it to.** Saving, overwriting, renaming, deleting and batch converting happen only when you click them; before a file is overwritten or deleted, the old file goes to the Recycle Bin first.
+- **It does not touch your files unless you tell it to.** Saving, overwriting, renaming, deleting and batch converting happen only when you click them; before a file is overwritten or deleted, the old file goes to the Recycle Bin (the Trash on macOS and Linux) first.
 
 ## Network
 

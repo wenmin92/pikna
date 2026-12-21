@@ -71,7 +71,7 @@ Press `F5`. How many seconds each picture stays, whether it goes back to the fir
 
 ### Clear out unwanted pictures as you look
 
-- While viewing, press `Delete` and the current picture goes to the Recycle Bin (the Trash on macOS); it is not deleted outright, so to get it back, restore it from there.
+- While viewing, press `Delete` and the current picture goes to the Recycle Bin (the Trash on macOS and Linux); it is not deleted outright, so to get it back, restore it from there.
 - When there are many pictures, press `Shift+G` to enter the gallery, select a cell with the arrow keys and press `Delete`. The cursor lands on the next picture, so you can keep going.
 
 ### Sort by date taken

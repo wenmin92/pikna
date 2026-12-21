@@ -70,7 +70,7 @@
 默认看图软件	Default viewer		
 压缩包	Archives|Archive	(?i:compressed (?:files|packages|folders)\b|zip packages?)	“compressed file size”这种说大小的不算
 漫画压缩包	Comic book archive		
-回收站	Recycle Bin	(?:[Rr]ecycle bin|trash can)	Windows 的叫法，当专名写；macOS 是 Trash（废纸篓）
+回收站	Recycle Bin	(?:[Rr]ecycle bin|trash can)	Windows 的叫法，当专名写；macOS 与 Linux 是 Trash（macOS 叫废纸篓）；文档里每个文件第一次出现时加注
 废纸篓	Trash		
 壁纸	wallpaper	(?i:desktop (?:background|picture))	
 剪贴板	Clipboard|clipboard		

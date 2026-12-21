@@ -144,7 +144,7 @@ Batch convert and the command line convert only the first page of a document by 
 
 ### Where do deleted files go?
 
-`Delete` puts the file in the Recycle Bin (the Trash on macOS); it is not deleted outright, so restore it from there. When an existing file is overwritten, the old file also goes to the Recycle Bin first, leaving you a way back. When Overwrite file (`Ctrl+Alt+S`) meets a location with no Recycle Bin, it does not overwrite quietly: on Windows, for a USB stick or a network drive, the system asks whether to delete the old file permanently, and choosing “No” means it does not save; on Linux, for a read-only external disk or a network share, it simply does not save and the info bar explains, and the original file is left as it was.
+`Delete` puts the file in the Recycle Bin (the Trash on macOS and Linux); it is not deleted outright, so restore it from there. When an existing file is overwritten, the old file also goes to the Recycle Bin first, leaving you a way back. When Overwrite file (`Ctrl+Alt+S`) meets a location with no Recycle Bin, it does not overwrite quietly: on Windows, for a USB stick or a network drive, the system asks whether to delete the old file permanently, and choosing “No” means it does not save; on Linux, for a read-only external disk or a network share, it simply does not save and the info bar explains, and the original file is left as it was.
 
 ### In a terminal, `pikna convert` returns at once and I cannot get an exit code (Windows)
 
