@@ -606,7 +606,7 @@ impl State {
         self.wm_mask = self
             .wm_text
             .mask(
-                watermark_rows::text(form, WM),
+                &crate::ui::text::unescape_newlines(watermark_rows::text(form, WM)),
                 watermark_rows::font_size(form, WM),
             )
             .and_then(TextMask::trimmed);

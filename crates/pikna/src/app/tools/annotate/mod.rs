@@ -97,7 +97,7 @@ pub(super) fn open(pic: &Picture) -> Tool {
         vec![
             Field::text(tr("在图上拖动；松手后应用，撤销可退回")),
             Field::choice(tr("工具"), &mode_labels, 3),
-            Field::input(tr("文字"), "", 200).with_hint(tr("要写到图上的文字")),
+            Field::input(tr("文字"), "", 200).with_hint(tr("要写到图上的文字，\\n 换行")),
             Field::choice(tr("颜色"), &color_labels, 0),
             Field::input(tr("自定义颜色"), &super::hex_digits_of(DEFAULT_CUSTOM), 7)
                 .with_hint(tr("六位十六进制，如 ff8800")),
@@ -194,7 +194,7 @@ fn outline_of(form: &Form, custom: u32) -> Option<u32> {
 
 /// 文字栅格化连同描边的膨胀蒙版一起出：预览与落笔用的是同一份。
 fn rasterize(text: &mut Text, input: &str, font_size: u32) -> Option<(TextMask, Vec<u8>, usize)> {
-    let mask = text.mask(input, font_size)?;
+    let mask = text.mask(&crate::ui::text::unescape_newlines(input), font_size)?;
     let radius = outline_radius(font_size);
     let spread = pikna_raster::dilated(&mask.coverage, mask.w, mask.h, radius);
     Some((mask, spread, radius))

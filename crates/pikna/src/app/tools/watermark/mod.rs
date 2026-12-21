@@ -1,4 +1,4 @@
-//! 水印面板：单行文字或一张图片，按九宫格位置叠到整张图上，应用后是一步普通可撤销的编辑。
+//! 水印面板：文字或一张图片，按九宫格位置叠到整张图上，应用后是一步普通可撤销的编辑。
 //!
 //! 面板开着时只在画面上预览；位置与缩放都不写死成像素，真正应用时每一帧按自己的尺寸计算。
 //! 选图片要弹系统对话框、解码要开线程，这些碰窗口与作业系统的事都交给上一层（见 [`Outcome`]）。
@@ -82,9 +82,11 @@ pub(super) fn open(pic: &Picture) -> Tool {
     let mut form = Form::new(
         tr("水印"),
         vec![
-            Field::text(tr("单行文字或一张图片；应用后成为一步编辑，撤销可退回")),
+            Field::text(tr(
+                "文字或一张图片（\\n 换行）；应用后成为一步编辑，撤销可退回",
+            )),
             Field::choice(tr("类型"), &types, 0),
-            Field::input(tr("文字"), "", 200).with_hint(tr("要写到图上的文字")),
+            Field::input(tr("文字"), "", 200).with_hint(tr("要写到图上的文字，\\n 换行")),
             Field::number(tr("字号"), 4, 256, 32, "px"),
             Field::choice(tr("颜色"), &color_labels, 4),
             Field::input(tr("自定义颜色"), &super::hex_digits_of(DEFAULT_CUSTOM), 7)
@@ -240,7 +242,10 @@ impl State {
         }
         self.mask = self
             .text
-            .mask(form.input(TEXT), font_size(form))
+            .mask(
+                &crate::ui::text::unescape_newlines(form.input(TEXT)),
+                font_size(form),
+            )
             .and_then(TextMask::trimmed);
         let has_text = form
             .input(TEXT)

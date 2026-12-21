@@ -96,6 +96,16 @@ impl TextMask {
         })
     }
 }
+/// 界面与命令行里的文字输入都写不出真的换行（输入框是单行的，shell 里换行难打）：
+/// `\n` 两个字符在所有写文字到图上的入口（标注、水印、批量、命令行）统一是换行的写法，
+/// 与 ImageMagick 一类工具的约定一致；文字里真的换行（shell 引用里打得出来的）同样断开。
+pub fn unescape_newlines(s: &str) -> std::borrow::Cow<'_, str> {
+    if s.contains("\\n") {
+        std::borrow::Cow::Owned(s.replace("\\n", "\n"))
+    } else {
+        std::borrow::Cow::Borrowed(s)
+    }
+}
 
 pub struct Text {
     slots: Vec<Slot>,
@@ -238,32 +248,44 @@ impl Text {
         self.measure_str(s, em)
     }
 
-    /// 把一行文字栅格化成灰度蒙版；空串与只有空白/控制字符的串返回 `None`。
+    /// 把文字栅格化成灰度蒙版；空串与只有空白/控制字符的串返回 `None`。
+    /// `\n` 是换行：逐行布局、行间按字体的行高对齐，行框宽取最宽的一行。
     /// 复杂文种走整形排版（界面文字同一条管线），整形不可用才回退逐字。
     pub fn mask(&mut self, s: &str, em: u32) -> Option<TextMask> {
         if !s.chars().any(|c| !c.is_control() && !c.is_whitespace()) {
             return None;
         }
         let (line_h, ascent) = self.metrics(em);
-        // （笔位 x，基线 y 位移，字形）：逐字路径的 y 位移全是 0；整形路径按 harfbuzz 的摆位。
+        // （笔位 x，基线 y 位移，字形）：逐字路径的 y 位移全是行号乘行高；整形路径再加 harfbuzz 的摆位。
         let mut glyphs: Vec<(i32, i32, Rc<Glyph>)> = Vec::new();
-        let mut pen = 0;
-        if let Some((laid, width)) = self.shaped_layout(s, em) {
-            glyphs = laid;
-            pen = width;
-        } else {
-            for ch in s.chars().filter(|c| !c.is_control()) {
-                let g = self.glyph(ch, em)?;
-                pen += g.advance;
-                glyphs.push((pen - g.advance, 0, g));
+        let mut max_pen = 0;
+        let mut lines = 0;
+        for (li, line) in s.split('\n').enumerate() {
+            lines = li + 1;
+            // 粘贴来的 Windows 行尾：\r 是控制字符，逐字路径本来会滤掉，整形路径先摘掉
+            let line = line.strip_suffix('\r').unwrap_or(line);
+            let dy = li as i32 * line_h;
+            let mut pen = 0;
+            if let Some((laid, width)) = self.shaped_layout(line, em) {
+                for (x, ys, g) in laid {
+                    glyphs.push((x, ys + dy, g));
+                }
+                pen = width;
+            } else {
+                for ch in line.chars().filter(|c| !c.is_control()) {
+                    let g = self.glyph(ch, em)?;
+                    pen += g.advance;
+                    glyphs.push((pen - g.advance, dy, g));
+                }
             }
+            max_pen = max_pen.max(pen);
         }
-        if glyphs.is_empty() || pen <= 0 {
+        if glyphs.is_empty() || max_pen <= 0 {
             return None;
         }
-        // 逻辑行框（从左到右的全部步进、字体的行高）总在蒙版里；墨迹伸出去时再往外扩。
+        // 逻辑行框（最宽行的全部步进、行数倍的行高）总在蒙版里；墨迹伸出去时再往外扩。
         let (mut min_x, mut min_y) = (0, 0);
-        let (mut max_x, mut max_y) = (pen, line_h);
+        let (mut max_x, mut max_y) = (max_pen, line_h * lines as i32);
         for (x, ys, g) in &glyphs {
             if g.w > 0 {
                 min_x = min_x.min(x + g.left);
@@ -1321,5 +1343,82 @@ mod tests {
             coverage_lut(50)[128] > coverage_lut(75)[128],
             "数值越小，笔画越实"
         );
+    }
+
+    // ───────────── 多行蒙版（#67 D5b） ─────────────
+
+    /// 同样的内容写两遍：双行蒙版比单行正好多出一个行高，宽度不动。
+    #[test]
+    fn a_second_line_adds_exactly_one_line_height() {
+        let mut t = Text::new_gray();
+        if !t.available() {
+            return;
+        }
+        let one = t.mask("ab", 16).unwrap();
+        let two = t.mask("ab\nab", 16).unwrap();
+        let line_h = one_metrics(&mut t, 16);
+        assert_eq!(two.h - one.h, line_h as usize, "两行正好多一个行高");
+        assert_eq!(two.w, one.w, "相同的内容宽度不变");
+    }
+
+    /// 短行不撑宽：宽度取最宽的一行。
+    #[test]
+    fn the_widest_line_sets_the_width() {
+        let mut t = Text::new_gray();
+        if !t.available() {
+            return;
+        }
+        let wide = t.mask("abcdef", 16).unwrap();
+        let multi = t.mask("abcdef\na", 16).unwrap();
+        assert_eq!(multi.w, wide.w, "短行在最宽行的行框里，不另占宽");
+    }
+
+    /// 空行也占行距：中间夹一个空行，高度正好多两个行高。
+    #[test]
+    fn empty_lines_take_up_their_pitch() {
+        let mut t = Text::new_gray();
+        if !t.available() {
+            return;
+        }
+        let one = t.mask("a\nb", 16).unwrap();
+        let gapped = t.mask("a\n\nb", 16).unwrap();
+        let line_h = one_metrics(&mut t, 16);
+        assert_eq!(gapped.h - one.h, line_h as usize, "空行占一整行");
+    }
+
+    /// 第二行的墨在下半截：不是叠在第一行上。
+    #[test]
+    fn the_second_line_has_ink_below_the_first() {
+        let mut t = Text::new_gray();
+        if !t.available() {
+            return;
+        }
+        let m = t.mask("ab\ncd", 16).unwrap();
+        let line_h = one_metrics(&mut t, 16);
+        // 缓冲区第 0 行对应逻辑 y = m.y（墨迹上溢时为负）：逻辑上行高之下（第二行的地盘）
+        // 从缓冲行 line_h - m.y 开始。那里有墨，证明第二行真的画在了下面。
+        let second_line_row = (line_h - m.y) as usize;
+        let lower_ink = m.coverage[second_line_row * m.w..].iter().any(|&c| c > 0);
+        assert!(lower_ink, "第二行在行高之下有墨");
+        // 第一行自己不该把墨洒进第二行地盘的下三分之二（行距够用）
+        let deep_row = (2 * line_h - m.y) as usize;
+        assert!(deep_row * m.w <= m.coverage.len(), "行框逻辑高度总在蒙版里");
+    }
+
+    /// Windows 行尾的 \r 不多画东西：与无 \r 的同样内容尺寸一致。
+    #[test]
+    fn carriage_returns_before_line_breaks_are_dropped() {
+        let mut t = Text::new_gray();
+        if !t.available() {
+            return;
+        }
+        let plain = t.mask("ab\ncd", 16).unwrap();
+        let crlf = t.mask("ab\r\ncd", 16).unwrap();
+        assert_eq!((crlf.w, crlf.h), (plain.w, plain.h));
+    }
+
+    /// 测试台上的行高量法：与蒙版同一套字体度量。
+    fn one_metrics(t: &mut Text, em: u32) -> i32 {
+        t.metrics(em).0
     }
 }

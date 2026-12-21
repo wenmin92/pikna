@@ -243,7 +243,7 @@ impl WatermarkSpec {
             let mut raster = crate::ui::text::Text::new_gray();
             let size = self.font_size.unwrap_or(32);
             let mask = raster
-                .mask(text, size)
+                .mask(&crate::ui::text::unescape_newlines(text), size)
                 .and_then(crate::ui::text::TextMask::trimmed)
                 .ok_or_else(|| tr("--watermark-text：没有可用的字体，文字画不出来").to_string())?;
             return Ok(Step::Edit(EditOp::Watermark(TextWatermark {

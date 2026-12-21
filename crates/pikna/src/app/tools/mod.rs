@@ -84,7 +84,7 @@ pub(super) enum ToolKind {
     Crop,
     /// 标注：画笔、文字、箭头、形状或区域马赛克，松手即成为一步编辑。
     Annotate,
-    /// 文字水印：单行文字按九宫格位置叠到整张图上。
+    /// 文字水印：文字按九宫格位置叠到整张图上。
     Watermark,
     /// 带参数的滤镜：色彩校正、模糊、锐化、马赛克、色调分离、降噪、柔焦、扩散、油画、颜色滤镜、替换颜色。
     Filter(FilterKind),
@@ -817,7 +817,6 @@ fn filter_label(filter: Filter) -> &'static str {
         Filter::Lanczos => "Lanczos",
     }
 }
-
 /// Parse `#rrggbb` (the `#` optional, either case) into an opaque color; `None` when it
 /// does not look like one. Lenient by design: half-typed input must not clobber the last
 /// valid custom color (annotation/watermark panels, issue #67 D4).

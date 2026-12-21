@@ -49,7 +49,7 @@ pub(super) fn fields(prefs: &WatermarkPrefs) -> [Field; ROWS] {
     [
         Field::check(tr("加水印"), prefs.on),
         Field::choice(tr("类型"), &types, usize::from(prefs.image_mode)),
-        Field::input(tr("文字"), &prefs.text, 200).with_hint(tr("要写到每张图上的文字")),
+        Field::input(tr("文字"), &prefs.text, 200).with_hint(tr("要写到每张图上的文字，\\n 换行")),
         Field::number(tr("字号"), 4, 256, i64::from(prefs.font_size), "px"),
         Field::choice(
             tr("颜色"),

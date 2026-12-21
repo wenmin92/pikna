@@ -112,7 +112,7 @@ pikna config set，或者直接用文本编辑器改。设置的名字：
                                 替换颜色：色相 0..360、范围 1..180、色相偏移 -180..180（度），
                                 饱和度与明度 -100..100，偏移、饱和度、明度至少改一项
       --watermark-text <文字>  --watermark-image <文件>
-                                加水印：单行文字或一张图片（只许一种），逐张按输出图的实际尺寸定位与缩放；
+                                加水印：文字（\\n 换行）或一张图片（只许一种），逐张按输出图的实际尺寸定位与缩放；
                                 这族选项合成一步，放在 --watermark-text 或 --watermark-image 第一次出现的位置
       --watermark-position <位置>   tl tc tr lc cc rc bl bc br，默认 br（右下）
       --watermark-opacity <1-100>   不透明度（%，默认 40）

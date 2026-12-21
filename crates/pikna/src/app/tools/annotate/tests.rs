@@ -620,3 +620,39 @@ fn ctrl_combinations_are_not_shortcuts() {
     assert_eq!(tool.annotate_keys(form::Key::Char('c'), ctrl), None);
     assert_eq!(tool.annotate_keys(form::Key::Char('3'), ctrl), None);
 }
+
+#[test]
+fn backslash_n_in_the_input_breaks_lines_end_to_end() {
+    if !fonts_available() {
+        eprintln!("没有找到系统字体，跳过");
+        return;
+    }
+    // 单行参考
+    let mut single = setup();
+    single.form.set_selected(MODE, 1);
+    single.on_event(Event::Changed(MODE));
+    type_text(&mut single, "ab");
+    single.form.set_number(FONT_SIZE, 20);
+    assert!(single.canvas_press(at(20.0, 30.0), &VIEW, 14, 1, false));
+    assert!(single.canvas_release());
+    let (sw, sh) = match single.take_edit() {
+        Some(EditOp::Annotate(Annotation::Mask { w, h, .. })) => (w, h),
+        other => panic!("应当得到文字标注，得到 {other:?}"),
+    };
+    // 输入框里打 `\n` 两个字符：落成真的换行，同样的内容叠两行
+    let mut tool = setup();
+    tool.form.set_selected(MODE, 1);
+    tool.on_event(Event::Changed(MODE));
+    type_text(&mut tool, "ab\\nab");
+    tool.form.set_number(FONT_SIZE, 20);
+    assert!(tool.canvas_press(at(20.0, 30.0), &VIEW, 14, 1, false));
+    assert!(tool.canvas_release());
+    match tool.take_edit() {
+        Some(EditOp::Annotate(Annotation::Mask { w, h, .. })) => {
+            assert_eq!(w, sw, "同样的内容宽度不变");
+            assert!(h > sh, "两行比一行高：{h} 对 {sh}");
+            assert!(h <= sh * 2 + 4, "高出的也就是一个行高上下：{h} 对 {sh}");
+        }
+        other => panic!("应当得到文字标注，得到 {other:?}"),
+    }
+}
