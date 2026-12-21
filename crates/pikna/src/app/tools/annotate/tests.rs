@@ -232,3 +232,84 @@ fn dragging_text_moves_it_to_the_release_point() {
         "拖到哪里就放在哪里"
     );
 }
+
+#[test]
+fn strokes_entirely_outside_the_image_are_dropped_with_an_explanation() {
+    let mut tool = setup();
+    // 矩形整个拖在图外（负坐标）：不落笔，说明行交代原因
+    tool.form.set_selected(MODE, 4);
+    tool.on_event(Event::Changed(MODE));
+    drag(&mut tool, at(-60.0, -50.0), at(-20.0, -10.0));
+    assert!(tool.take_edit().is_none(), "完全在图外的矩形不落笔");
+    assert_eq!(
+        tool.form.note(0),
+        Some("这一笔完全在图外，什么也没画上"),
+        "要在说明行交代，得到 {:?}",
+        tool.form.note(0)
+    );
+
+    // 直线也一样（外接矩形毫不相交）
+    tool.form.set_selected(MODE, 2);
+    tool.on_event(Event::Changed(MODE));
+    drag(&mut tool, at(-60.0, -50.0), at(-20.0, -10.0));
+    assert!(tool.take_edit().is_none(), "完全在图外的直线不落笔");
+
+    // 图内的正常一笔落笔，说明行恢复日常内容
+    tool.form.set_selected(MODE, 4);
+    tool.on_event(Event::Changed(MODE));
+    drag(&mut tool, at(5.0, 5.0), at(25.0, 15.0));
+    assert!(tool.take_edit().is_some(), "图内的一笔照常落下");
+    assert_eq!(
+        tool.form.note(0),
+        Some("在图上拖动；松手后应用，撤销可退回"),
+        "画上一笔后说明行复原"
+    );
+}
+
+#[test]
+fn strokes_partially_outside_the_image_are_kept() {
+    let mut tool = setup();
+    tool.form.set_selected(MODE, 4);
+    tool.on_event(Event::Changed(MODE));
+    // 一半在图内一半在图外：照常落笔（合成时裁掉图外部分）
+    drag(&mut tool, at(-5.0, 5.0), at(25.0, 15.0));
+    assert!(tool.take_edit().is_some(), "部分在图内的要留住");
+}
+
+#[test]
+fn pressing_text_with_empty_input_explains_on_the_note_row() {
+    let mut tool = setup();
+    tool.form.set_selected(MODE, 1);
+    tool.on_event(Event::Changed(MODE));
+    // 一个字都没输就按：笔起不来，说明行提示先输文字
+    assert!(tool.canvas_press(at(20.0, 30.0), &VIEW, 14, 1, false));
+    assert_eq!(
+        tool.form.note(0),
+        Some("输入要写到图上的文字"),
+        "得到 {:?}",
+        tool.form.note(0)
+    );
+    assert!(!tool.canvas_release(), "笔根本没起来，松手不算结束拖动");
+    assert!(tool.take_edit().is_none());
+}
+
+#[test]
+fn switching_tools_restores_the_note_row() {
+    let mut tool = setup();
+    tool.form.set_selected(MODE, 1);
+    tool.on_event(Event::Changed(MODE));
+    assert!(tool.canvas_press(at(20.0, 30.0), &VIEW, 14, 1, false));
+    tool.canvas_release();
+    assert_ne!(
+        tool.form.note(0),
+        Some("在图上拖动；松手后应用，撤销可退回"),
+        "先确证说明行被改过"
+    );
+    tool.form.set_selected(MODE, 0);
+    tool.on_event(Event::Changed(MODE));
+    assert_eq!(
+        tool.form.note(0),
+        Some("在图上拖动；松手后应用，撤销可退回"),
+        "换工具后说明行复原"
+    );
+}

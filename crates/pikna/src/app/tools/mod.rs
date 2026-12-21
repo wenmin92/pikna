@@ -505,7 +505,7 @@ impl Tool {
             | State::Palette(_)
             | State::Settings(_) => false,
             State::Annotate(s) => {
-                s.press(p, view, &self.form);
+                s.press(p, view, &mut self.form);
                 true
             }
             State::Rotate(s) => {
@@ -557,7 +557,7 @@ impl Tool {
             | State::Files(_)
             | State::Palette(_)
             | State::Settings(_) => false,
-            State::Annotate(s) => s.release(&self.form),
+            State::Annotate(s) => s.release(&mut self.form),
             State::Rotate(s) => s.release(&mut self.form),
             State::Perspective(s) => s.release(),
             State::Filter(s) => s.release(),

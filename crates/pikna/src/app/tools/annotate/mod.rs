@@ -125,6 +125,19 @@ fn mode(form: &Form) -> Mode {
     }
 }
 
+/// 说明行的日常内容；给出过反馈（画不了、没画上）之后，下一笔开始时恢复成它。
+fn note_default() -> &'static str {
+    tr("在图上拖动；松手后应用，撤销可退回")
+}
+
+/// 这一笔（形状类）是否完全落在图外：外接矩形与图毫不相交时，画出来也什么都看不见。
+/// 直线与箭头的斜着擦边会漏报（外接矩形沾到图、线段却没进图），但绝不会错报。
+fn fully_outside(anchor: (f64, f64), now: (f64, f64), img: (usize, usize)) -> bool {
+    let (x0, x1) = (anchor.0.min(now.0), anchor.0.max(now.0));
+    let (y0, y1) = (anchor.1.min(now.1), anchor.1.max(now.1));
+    x1 < 0.0 || y1 < 0.0 || x0 >= img.0 as f64 || y0 >= img.1 as f64
+}
+
 fn color(form: &Form) -> u32 {
     COLORS[form.selected(COLOR).min(COLORS.len() - 1)].1
 }
@@ -225,6 +238,7 @@ impl State {
             form.set_field_hidden(FONT_SIZE, m != Mode::Text);
             form.set_field_hidden(WIDTH, matches!(m, Mode::Text | Mode::Mosaic));
             form.set_field_hidden(BLOCK, m != Mode::Mosaic);
+            form.set_text(0, note_default());
             if m == Mode::Text {
                 form.focus_on(TEXT);
             }
@@ -236,7 +250,7 @@ impl State {
     }
 
     /// 在画面上按下鼠标左键：按此刻选的工具开始一笔。
-    pub(super) fn press(&mut self, p: (f64, f64), view: &View, form: &Form) {
+    pub(super) fn press(&mut self, p: (f64, f64), view: &View, form: &mut Form) {
         let at = view.to_image(p);
         self.done = None;
         self.drag = match mode(form) {
@@ -245,10 +259,23 @@ impl State {
                 from_screen: p,
                 live: false,
             }),
-            Mode::Text => self
-                .text
-                .mask(form.input(TEXT), font_size(form))
-                .map(|mask| Drag::Text { mask, now: at }),
+            Mode::Text => {
+                let input = form.input(TEXT);
+                match self.text.mask(input, font_size(form)) {
+                    Some(mask) => Some(Drag::Text { mask, now: at }),
+                    None => {
+                        // 什么也不画又不说话，就成了“按了没反应”：按原因在说明行交代一句
+                        let has_text = input.chars().any(|c| !c.is_control() && !c.is_whitespace());
+                        let note = if has_text {
+                            tr("没有可用的字体，文字画不出来")
+                        } else {
+                            tr("输入要写到图上的文字")
+                        };
+                        form.set_text(0, note);
+                        None
+                    }
+                }
+            }
             shape => Some(Drag::Shape {
                 mode: shape,
                 anchor: at,
@@ -257,6 +284,9 @@ impl State {
                 live: false,
             }),
         };
+        if self.drag.is_some() {
+            form.set_text(0, note_default());
+        }
     }
 
     /// 拖动中：更新预览。返回是否正在拖。
@@ -302,10 +332,11 @@ impl State {
     }
 
     /// 松开鼠标：真正拖过就生成一笔；轻轻点一下什么也不做。返回是否结束了一次拖动。
-    pub(super) fn release(&mut self, form: &Form) -> bool {
+    pub(super) fn release(&mut self, form: &mut Form) -> bool {
         let Some(drag) = self.drag.take() else {
             return false;
         };
+        let mut lost_outside = false;
         let ann = match drag {
             Drag::Pen { points, live, .. } if live => Some(Annotation::Pen {
                 points,
@@ -318,12 +349,25 @@ impl State {
                 now,
                 live,
                 ..
-            } if live => shape_annotation(mode, anchor, now, form, self.img),
-            Drag::Text { mask, now } => text_annotation(mask, now, color(form), self.img),
+            } if live => {
+                if fully_outside(anchor, now, self.img) {
+                    lost_outside = true;
+                    None
+                } else {
+                    shape_annotation(mode, anchor, now, form, self.img)
+                }
+            }
+            Drag::Text { mask, now } => {
+                let ann = text_annotation(mask, now, color(form), self.img);
+                lost_outside = ann.is_none();
+                ann
+            }
             _ => None,
         };
         if let Some(ann) = ann {
             self.done = Some(ann);
+        } else if lost_outside {
+            form.set_text(0, tr("这一笔完全在图外，什么也没画上"));
         }
         true
     }
@@ -376,7 +420,15 @@ impl State {
                     }
                 }
                 Mode::Rectangle | Mode::Ellipse | Mode::Mosaic => {
-                    paint_region_preview(c, view, *mode, *anchor, *now, thick, color);
+                    // 马赛克预览铺的是画面内容被打码的样子，不是一块半透明白：
+                    // “马赛克块”多大、遮没遮严实，拖着就能看见。块按屏幕像素折算
+                    let block_screen = ((block(form) as f64) * view.zoom).max(1.0).round() as usize;
+                    let style = RegionStyle {
+                        thick,
+                        color,
+                        block_screen,
+                    };
+                    paint_region_preview(c, view, *mode, *anchor, *now, style);
                 }
             },
             Drag::Text { mask, now } => paint_text_preview(c, view, mask, *now, color),
@@ -446,16 +498,27 @@ fn paint_arrow_head(c: &mut Canvas, from: (i32, i32), to: (i32, i32), thick: usi
     c.line(wing[0], wing[1], thick, color);
 }
 
-/// 矩形、椭圆与马赛克选区的预览。矩形画边框，椭圆用折线近似，马赛克再铺一层半透明色。
+/// 矩形、椭圆与马赛克选区的预览。矩形画边框，椭圆用折线近似，马赛克把画面内容就地打码。
+/// 区域预览的样式：边框粗细与颜色，以及马赛克块的屏幕像素边长。
+struct RegionStyle {
+    thick: usize,
+    color: u32,
+    block_screen: usize,
+}
+
 fn paint_region_preview(
     c: &mut Canvas,
     view: &View,
     mode: Mode,
     anchor: (f64, f64),
     now: (f64, f64),
-    thick: usize,
-    color: u32,
+    style: RegionStyle,
 ) {
+    let RegionStyle {
+        thick,
+        color,
+        block_screen,
+    } = style;
     let (x, y, w, h) = rect_between(anchor, now);
     let sx = |v: f64| (view.ox + v * view.zoom).round() as i32;
     let sy = |v: f64| (view.oy + v * view.zoom).round() as i32;
@@ -468,7 +531,7 @@ fn paint_region_preview(
     );
     let (x, y) = (x0.min(x1), y0.min(y1));
     if mode == Mode::Mosaic {
-        c.fill_rect(x, y, rw, rh, 0x40FF_FFFF);
+        c.pixelate_rect(x, y, rw, rh, block_screen);
     }
     let edge = thick.max(1);
     if mode != Mode::Ellipse {

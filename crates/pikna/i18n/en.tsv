@@ -490,6 +490,7 @@ run 是外部工具必不可少的一项；不要这个工具了，用 unset too
 黑	Black
 标注	Annotate
 在图上拖动；松手后应用，撤销可退回	Drag on the image; releasing applies it, and Undo reverts it
+这一笔完全在图外，什么也没画上	That stroke was entirely outside the picture, so nothing was drawn
 粗细	Thickness
 马赛克块	Mosaic block
 要写到图上的文字	Text to draw on the image

@@ -43,6 +43,15 @@ impl Form {
         }
     }
 
+    /// 说明类字段（`Text`/`Lead`）现在显示的文字；别的字段是 `None`。
+    #[cfg(test)]
+    pub fn note(&self, i: usize) -> Option<&str> {
+        match self.fields.get(i) {
+            Some(Field::Text(t) | Field::Lead(t)) => Some(t),
+            _ => None,
+        }
+    }
+
     pub fn set_slider(&mut self, i: usize, v: f64) {
         if let Some(Field::Slider(s)) = self.fields.get_mut(i) {
             s.value = s.snap(v);

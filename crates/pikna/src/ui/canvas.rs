@@ -209,6 +209,44 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// 把矩形区域就地打成马赛克：`block` 像素见方的块各自取平均色填满。标注的拖动预览用，
+    /// 让“马赛克块”的大小在松手前就能对着画面内容看出来。这里是屏幕像素意义上的块，
+    /// 与落笔时图像像素意义上的 `Fx::Pixelate` 只是近似（缩放不是 100% 时块对不上）。
+    pub fn pixelate_rect(&mut self, x: i32, y: i32, w: usize, h: usize, block: usize) {
+        let Some((x0, y0, x1, y1)) = self.clip(x, y, w, h) else {
+            return;
+        };
+        let block = block.max(1);
+        let mut by = y0;
+        while by < y1 {
+            let hy = (by + block).min(y1);
+            let mut bx = x0;
+            while bx < x1 {
+                let hx = (bx + block).min(x1);
+                let (mut a, mut r, mut g, mut b, mut n) = (0u64, 0u64, 0u64, 0u64, 0u64);
+                for py in by..hy {
+                    for &p in &self.buf[py * self.w + bx..py * self.w + hx] {
+                        a += u64::from(p >> 24);
+                        r += u64::from((p >> 16) & 0xFF);
+                        g += u64::from((p >> 8) & 0xFF);
+                        b += u64::from(p & 0xFF);
+                        n += 1;
+                    }
+                }
+                let half = n / 2;
+                let ch = |v: u64, sh: u32| (((v + half) / n) as u32) << sh;
+                let avg = ch(a, 24) | ch(r, 16) | ch(g, 8) | ch(b, 0);
+                for py in by..hy {
+                    for d in &mut self.buf[py * self.w + bx..py * self.w + hx] {
+                        *d = avg;
+                    }
+                }
+                bx = hx;
+            }
+            by = hy;
+        }
+    }
+
     /// 圆角矩形，圆角边缘做抗锯齿。
     pub fn fill_round_rect(
         &mut self,
@@ -361,6 +399,55 @@ mod tests {
         assert_eq!(buf[buf.len() - 1], 0xFFFFFFFF);
         assert_eq!(buf[5], BG);
         assert_eq!(buf[2 * 6 + 3], BG);
+    }
+
+    #[test]
+    fn pixelate_rect_averages_each_block() {
+        // 4×2 的区，左半黑右半白：块 2 时左边一块黑、右边一块白，各自不变
+        let mut buf = vec![0xFF00_0000; 4 * 2];
+        for py in 0..2 {
+            for px in 2..4 {
+                buf[py * 4 + px] = 0xFFFF_FFFF;
+            }
+        }
+        let mut c = Canvas::new(&mut buf, 4, 2);
+        c.pixelate_rect(0, 0, 4, 2, 2);
+        assert_eq!(buf[0], 0xFF00_0000);
+        assert_eq!(buf[3], 0xFFFF_FFFF);
+
+        // 块盖住整个 4×2：两黑两白平均成中灰
+        let mut buf = vec![0xFF00_0000; 4 * 2];
+        for px in 2..4 {
+            buf[px] = 0xFFFF_FFFF;
+            buf[4 + px] = 0xFFFF_FFFF;
+        }
+        let mut c = Canvas::new(&mut buf, 4, 2);
+        c.pixelate_rect(0, 0, 4, 2, 99);
+        for p in &buf {
+            assert_eq!(*p, 0xFF80_8080, "整块平均成中灰");
+        }
+    }
+
+    #[test]
+    fn pixelate_rect_clips_and_leaves_outside_untouched() {
+        let mut buf = vec![BG; 6 * 4];
+        let mut c = Canvas::new(&mut buf, 6, 4);
+        c.pixelate_rect(100, 100, 4, 4, 2); // 完全在外面
+        c.pixelate_rect(0, 0, 0, 2, 2); // 空矩形
+        assert!(buf.iter().all(|&p| p == BG));
+
+        // 只有一角在画布内：画布外的不动，画布内的按交到的部分平均
+        let mut buf = vec![0xFF00_0000; 4 * 2];
+        buf[0] = 0xFFFF_FFFF; // 只有 (0,0) 是白
+        let mut c = Canvas::new(&mut buf, 4, 2);
+        c.pixelate_rect(0, 0, 2, 2, 2);
+        let px = buf[0];
+        assert_eq!(
+            px >> 16 & 0xFF,
+            64,
+            "一白三黑平均出四分之一白，得到 {px:08X}"
+        );
+        assert_eq!(buf[3], 0xFF00_0000, "选区外的像素不动");
     }
 
     #[test]
