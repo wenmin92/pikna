@@ -17,6 +17,8 @@ pub enum Tool {
     Rectangle,
     Ellipse,
     Mosaic,
+    /// 文字：点击落点即开写，与拖画类工具完全不同（没有“一笔”的概念）。
+    Text,
 }
 
 impl Tool {
@@ -29,6 +31,8 @@ impl Tool {
             4 => Some(Tool::Rectangle),
             5 => Some(Tool::Ellipse),
             6 => Some(Tool::Mosaic),
+            // 文字排 7：与标注面板的数字语言一致（面板里 1–6 就是这六个，文字是面板独有排 7）
+            7 => Some(Tool::Text),
             _ => None,
         }
     }
@@ -57,6 +61,12 @@ pub const BLOCKS: [usize; 11] = [2, 4, 6, 8, 12, 16, 24, 32, 48, 64, 128];
 /// 默认马赛克块在梯子上的序号（12 像素，与标注面板的默认一致）。
 const DEFAULT_BLOCK: usize = 4;
 
+/// 字号的档位：工具是文字时 `[` `]` 在这架梯子上走（粗细对文字没有意义，与马赛克同理）。
+pub const SIZES: [u32; 9] = [12, 16, 20, 24, 32, 40, 48, 64, 96];
+
+/// 默认字号在梯子上的序号（24 像素，截图贴出来加几个字最常见的尺度）。
+const DEFAULT_SIZE: usize = 3;
+
 /// 走出多少个屏幕像素才算开始画：轻轻点一下不该落下一笔——与主窗口标注面板的
 /// `CLICK_SLOP` 同值（#67 D2，两处行为对齐）。屏幕像素由 host 量好传进来，
 /// 这里不碰坐标换算。
@@ -77,6 +87,7 @@ pub struct Marking {
     color: usize,
     width: usize,
     block: usize,
+    size: usize,
     stroke: Option<Stroke>,
     /// 这一笔已走出容差、算是真正在画：跨过之前延伸不记点、松手不落笔（点一下什么也不画）。
     live: bool,
@@ -89,6 +100,7 @@ impl Marking {
             color: 0,
             width: DEFAULT_WIDTH,
             block: DEFAULT_BLOCK,
+            size: DEFAULT_SIZE,
             stroke: None,
             live: false,
         }
@@ -123,13 +135,24 @@ impl Marking {
         self.block = (self.block as i32 + step).clamp(0, len - 1) as usize;
     }
 
+    /// 字号。
+    pub fn size(&self) -> u32 {
+        SIZES[self.size]
+    }
+
+    /// 字号在梯子上走 `step` 格。
+    pub fn size_step(&mut self, step: i32) {
+        let len = SIZES.len() as i32;
+        self.size = (self.size as i32 + step).clamp(0, len - 1) as usize;
+    }
+
     /// `[` `]` 走的梯子按工具选：马赛克没有粗细一说（主窗口面板在马赛克时也藏着「粗细」），
-    /// 这对键给它调块大小；其余工具调粗细。
+    /// 这对键给它调块大小；文字调字号；其余工具调粗细。
     pub fn param_step(&mut self, step: i32) {
-        if self.tool == Tool::Mosaic {
-            self.block_step(step);
-        } else {
-            self.width_step(step);
+        match self.tool {
+            Tool::Mosaic => self.block_step(step),
+            Tool::Text => self.size_step(step),
+            _ => self.width_step(step),
         }
     }
 
@@ -313,6 +336,95 @@ impl Undo {
         self.bytes += bytes_of(&now);
         self.past.push_back(now);
         Some(after)
+    }
+}
+
+/// 一次文字录入的编辑态：写在哪（图像坐标）、写了什么、光标在哪、输入法没定稿的那一段。
+/// 纯逻辑，不碰窗口与字体：录入会话由 host 在文字工具下点击时开，回车落成 `Annotation::Mask`。
+///
+/// POC 的简化（评估报告里如实写）：没有选区（只有光标），光标移动只有左右与 Home/End，
+/// 没有多行（回车就是落成，换行的问题在报告里单说）。
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextSession {
+    /// 落点（图像坐标）：蒙版的左上角。
+    pub anchor: (f64, f64),
+    /// 已定稿的文字（按字符，不是字节——中文一格一个）。
+    text: Vec<char>,
+    /// 光标在第几个字符前面。
+    caret: usize,
+    /// 输入法正在编辑、还没定稿的一段：显示在光标处，不属正文。
+    preedit: String,
+}
+
+impl TextSession {
+    pub fn new(anchor: (f64, f64)) -> Self {
+        Self {
+            anchor,
+            text: Vec::new(),
+            caret: 0,
+            preedit: String::new(),
+        }
+    }
+
+    /// 定稿的正文。
+    pub fn text(&self) -> String {
+        self.text.iter().collect()
+    }
+
+    /// 显示出来的全部：光标前正文 + 输入法的未定稿 + 光标后正文。
+    pub fn shown(&self) -> String {
+        let before: String = self.text[..self.caret].iter().collect();
+        let after: String = self.text[self.caret..].iter().collect();
+        format!("{before}{}{after}", self.preedit)
+    }
+
+    /// 光标前有多少个字符（画光标线量位置用，含未定稿的——光标显示在未定稿之后）。
+    pub fn caret_before(&self) -> String {
+        let before: String = self.text[..self.caret].iter().collect();
+        format!("{before}{}", self.preedit)
+    }
+
+    /// 塞进定稿的文字（输入法 commit，或直接打出来的字符）。
+    pub fn insert(&mut self, s: &str) {
+        let add: Vec<char> = s.chars().collect();
+        let n = add.len();
+        self.text.splice(self.caret..self.caret, add);
+        self.caret += n;
+    }
+
+    /// 退格：光标前有字就删一个；输入法拿着键盘时这个键根本到不了这里（被它吃了删未定稿）。
+    pub fn backspace(&mut self) {
+        if self.caret > 0 {
+            self.caret -= 1;
+            self.text.remove(self.caret);
+        }
+    }
+
+    /// 前向删除：光标后有字就删一个，光标不动。
+    pub fn delete(&mut self) {
+        if self.caret < self.text.len() {
+            self.text.remove(self.caret);
+        }
+    }
+
+    /// 光标左右走一格。
+    pub fn move_caret(&mut self, step: i32) {
+        self.caret = (self.caret as i32 + step).clamp(0, self.text.len() as i32) as usize;
+    }
+
+    /// 光标到开头/结尾。
+    pub fn caret_to_end(&mut self, end: bool) {
+        self.caret = if end { self.text.len() } else { 0 };
+    }
+
+    /// 输入法的未定稿变了（空串是组合取消/结束）。
+    pub fn set_preedit(&mut self, s: &str) {
+        self.preedit = s.to_string();
+    }
+
+    /// 是不是一个字也没写（空串落成什么也不是，与“点一下不落笔”同理）。
+    pub fn empty(&self) -> bool {
+        self.text.is_empty()
     }
 }
 

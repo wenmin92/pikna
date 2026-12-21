@@ -152,13 +152,13 @@ fn escape_exits_the_mode_instead_of_closing() {
 
 #[test]
 fn digits_select_tools_only_in_the_mode() {
-    for digit in 1..=6u32 {
+    for digit in 1..=7u32 {
         assert_eq!(
             typed_marking(&digit.to_string(), NONE),
             Some(Cmd::Tool(digit))
         );
     }
-    assert_eq!(typed_marking("7", NONE), None, "7 以上没有工具");
+    assert_eq!(typed_marking("8", NONE), None, "8 以上没有工具");
     assert_eq!(
         typed_marking("0", NONE),
         Some(Cmd::ActualSize),

@@ -100,9 +100,9 @@ pub fn command_for(key: &Key<&str>, mods: ModifiersState, marking: bool) -> Opti
     }
 }
 
-/// 标注模式里的数字键：1–6 选工具。
+/// 标注模式里的数字键：1–7 选工具（7 是文字，与标注面板的数字语言一致）。
 fn digit_tool(digit: u32) -> Option<Cmd> {
-    (1..=6).contains(&digit).then_some(Cmd::Tool(digit))
+    (1..=7).contains(&digit).then_some(Cmd::Tool(digit))
 }
 
 fn named_command(key: NamedKey, shift: bool, alt: bool, marking: bool) -> Option<Cmd> {

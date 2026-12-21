@@ -31,13 +31,14 @@ use winit::window::{Icon, Window, WindowAttributes, WindowId, WindowLevel};
 use super::geom;
 use super::keys::{self, Cmd};
 use super::launch::{HOST, READY};
-use super::mark::{Marking, Stroke, Tool};
+use super::mark::{Marking, Stroke, TextSession, Tool};
 use super::{wire, Options, Pin};
 use crate::encode::{self, Format};
 use crate::guard;
 use crate::i18n::{tr, tr_fmt};
 use crate::platform::{self, clipboard, opacity, popup, Answer, FileFilter, Request};
 use crate::touch::{self, TouchMouse};
+use crate::ui::text::Text;
 use crate::view::{self, Rect, ZOOM_FACTOR};
 
 /// 画面之外（取整留下的缝）露出来的底色。
@@ -326,6 +327,8 @@ fn open_one(
         annotate: false,
         marking: Marking::new(),
         mark_from: None,
+        text_session: None,
+        text_fonts: None,
         undo: super::mark::Undo::new(),
     };
     shown.paint(options.border);
@@ -371,8 +374,22 @@ struct Shown {
     marking: Marking,
     /// 正画着的一笔按下时的屏幕位置，量容差用；没在画是 `None`。
     mark_from: Option<(f64, f64)>,
+    /// 文字工具的录入会话：点击落点开始，回车落成、Esc 取消；不在录是 `None`。
+    text_session: Option<TextSession>,
+    /// 文字的字体管线：第一次用到文字工具才建（ construction 便宜，字形用到才加载）。
+    text_fonts: Option<Box<Text>>,
     /// 本地撤销栈：每次位图变更（标注、旋转、翻转）前的快照。
     undo: super::mark::Undo,
+}
+
+/// 文字录入会话的绘制件（屏幕坐标），在借用 surface 之前备好。
+struct TextOverlay {
+    /// 蒙版与它的屏幕落点；空文字没有。
+    mask: Option<(crate::ui::text::TextMask, i32, i32)>,
+    caret_x: i32,
+    caret_y: i32,
+    caret_h: usize,
+    color: u32,
 }
 
 impl Shown {
@@ -420,12 +437,18 @@ impl Shown {
                 is_synthetic: false,
                 ..
             } if event.state == ElementState::Pressed => {
+                // 文字录入中：按键先归编辑（字母数字就是字符本身），Ctrl/Cmd 组合仍归命令
+                if self.text_session.is_some() && self.text_key(&event.logical_key.as_ref()) {
+                    return Act::Stay;
+                }
                 if let Some(cmd) =
                     keys::command_for(&event.logical_key.as_ref(), self.mods, self.annotate)
                 {
                     return self.run(cmd);
                 }
             }
+            // 输入法事件只在录入会话里有意义：未定稿的镜像出来，定稿的写进正文
+            WindowEvent::Ime(ime) => self.ime_event(ime),
             _ => {}
         }
         Act::Stay
@@ -559,6 +582,13 @@ impl Shown {
     /// 标注模式下的鼠标：左键落笔开始画、松手落成一步标注（并进撤销栈）；
     /// 中键仍是复位（只动缩放与不透明度，不碰图）。双击在这里什么也不是——它会吃掉画画的点击。
     fn mouse_marking(&mut self, state: ElementState, button: MouseButton) -> Act {
+        // 文字不是“一笔”：点击开写/挪窝，与拖画类工具完全两路
+        if self.marking.tool == Tool::Text {
+            if (button, state) == (MouseButton::Left, ElementState::Pressed) {
+                self.text_click();
+            }
+            return Act::Stay;
+        }
         match (button, state) {
             (MouseButton::Left, ElementState::Pressed) => {
                 let at = self.image_at(self.cursor);
@@ -598,6 +628,136 @@ impl Shown {
         (size.width as f64 / base.w as f64).max(size.height as f64 / base.h as f64)
     }
 
+    /// 文字工具下点了一下：有会话先把手上这段落定（非空），再在落点开新会话。
+    fn text_click(&mut self) {
+        if self.text_session.is_some() {
+            self.text_commit();
+        }
+        let at = self.image_at(self.cursor);
+        self.text_session = Some(TextSession::new(at));
+        self.window.set_ime_allowed(true);
+        self.window.request_redraw();
+    }
+
+    /// 录入会话里的按键；吃掉了（归编辑）是 true，放给命令表是 false。
+    /// Ctrl/Cmd 按着时一概不吃：撤销、保存这些组合键在录入中也得能用。
+    fn text_key(&mut self, key: &winit::keyboard::Key<&str>) -> bool {
+        use winit::keyboard::{Key, NamedKey};
+        let command = self.mods.control_key() || self.mods.super_key();
+        if command || self.mods.alt_key() {
+            return false;
+        }
+        let Some(session) = self.text_session.as_mut() else {
+            return false;
+        };
+        let ate = match key {
+            // 组合中的键被输入法吃掉（Process），这里只看到编辑键与字符
+            Key::Named(NamedKey::Process) => true,
+            Key::Named(NamedKey::Enter) => {
+                self.text_commit();
+                true
+            }
+            Key::Named(NamedKey::Escape) => {
+                self.text_cancel();
+                true
+            }
+            Key::Named(NamedKey::Backspace) => {
+                session.backspace();
+                true
+            }
+            Key::Named(NamedKey::Delete) => {
+                session.delete();
+                true
+            }
+            Key::Named(NamedKey::ArrowLeft) => {
+                session.move_caret(-1);
+                true
+            }
+            Key::Named(NamedKey::ArrowRight) => {
+                session.move_caret(1);
+                true
+            }
+            Key::Named(NamedKey::Home) => {
+                session.caret_to_end(false);
+                true
+            }
+            Key::Named(NamedKey::End) => {
+                session.caret_to_end(true);
+                true
+            }
+            Key::Character(text) => {
+                session.insert(text);
+                true
+            }
+            _ => false,
+        };
+        if ate {
+            self.window.request_redraw();
+        }
+        ate
+    }
+
+    /// 输入法的事件：未定稿的镜像、定稿的进正文。`Enabled`/`Disabled` 只是状态通报。
+    fn ime_event(&mut self, ime: winit::event::Ime) {
+        use winit::event::Ime;
+        let Some(session) = self.text_session.as_mut() else {
+            return;
+        };
+        match ime {
+            Ime::Preedit(text, _) => session.set_preedit(&text),
+            Ime::Commit(text) => {
+                session.set_preedit("");
+                session.insert(&text);
+            }
+            Ime::Enabled | Ime::Disabled => {}
+        }
+        self.window.request_redraw();
+    }
+
+    /// 落成：非空就把正文栅格化成蒙版画进图（并进撤销栈），会话结束。
+    fn text_commit(&mut self) {
+        let Some(session) = self.text_session.take() else {
+            return;
+        };
+        self.window.set_ime_allowed(false);
+        if session.empty() {
+            self.window.request_redraw();
+            return;
+        }
+        let text = session.text();
+        let size = self.marking.size();
+        let fonts = self
+            .text_fonts
+            .get_or_insert_with(|| Box::new(Text::new_gray()));
+        let Some(mask) = fonts.mask(&crate::ui::text::unescape_newlines(&text), size) else {
+            self.window.request_redraw();
+            return;
+        };
+        let Some(mask) = mask.trimmed() else {
+            self.window.request_redraw();
+            return;
+        };
+        let color = self.marking.color();
+        let annotation = pikna_raster::Annotation::Mask {
+            x: (session.anchor.0 + mask.x as f64).round() as i32,
+            y: (session.anchor.1 + mask.y as f64).round() as i32,
+            w: mask.w,
+            h: mask.h,
+            coverage: mask.coverage,
+            color,
+            outline: None,
+        };
+        self.reshape(|base| base.annotated(&annotation));
+    }
+
+    /// 取消录入：写了的丢掉。
+    fn text_cancel(&mut self) {
+        if self.text_session.take().is_some() {
+            self.window.set_ime_allowed(false);
+            self.window.request_redraw();
+        }
+    }
+
     /// 进/出标注模式：光标换十字线作指示（贴图没有标题栏，模态全靠它与边框）。
     /// 退出时画到一半的一笔丢掉，但工具与颜色粗细留着：再进来还是上次那套。
     fn toggle_annotate(&mut self) {
@@ -609,6 +769,7 @@ impl Shown {
         });
         self.marking.discard();
         self.mark_from = None;
+        self.text_cancel();
         // 进出模式时按下/拖动的残迹清掉，免得模式外的拖动状态漏进模式里
         self.press = None;
         self.moving = None;
@@ -864,7 +1025,56 @@ impl Shown {
 
     // ───────────── 绘制 ─────────────
 
+    /// 备好文字录入会话的绘制件：蒙版（落成时那张）、光标线的位置；顺手把输入法的候选窗
+    /// 位置贴到光标处。与笔画预览同一章法（屏幕空间直绘、不进位图），但文字不能近似。
+    fn prepare_text_overlay(&mut self) -> Option<TextOverlay> {
+        let session = self.text_session.as_ref()?;
+        let zoom = self.effective_zoom();
+        let size = self.marking.size();
+        let color = self.marking.color();
+        let anchor = session.anchor;
+        let shown = session.shown();
+        let before = session.caret_before();
+        let fonts = self
+            .text_fonts
+            .get_or_insert_with(|| Box::new(Text::new_gray()));
+        let mask = if shown.is_empty() {
+            None
+        } else {
+            fonts.mask(&shown, size).and_then(|m| m.trimmed())
+        };
+        let caret_w = if before.is_empty() {
+            0
+        } else {
+            fonts.width(&before, size)
+        };
+        let ox = (anchor.0 * zoom).round() as i32;
+        let oy = (anchor.1 * zoom).round() as i32;
+        // 光标线：1 屏幕像素宽、字号那么高（倍率换算后至少 1 像素）
+        let caret_h = (size as f64 * zoom).max(1.0).round() as usize;
+        let caret_x = ox + (caret_w as f64 * zoom).round() as i32;
+        // 输入法的候选窗贴在光标那一小块（屏幕坐标）
+        self.window.set_ime_cursor_area(
+            PhysicalPosition::new(caret_x, oy),
+            PhysicalSize::new(1u32, caret_h.max(1) as u32),
+        );
+        let mask = mask.map(|m| {
+            let mx = ox + (m.x as f64 * zoom).round() as i32;
+            let my = oy + (m.y as f64 * zoom).round() as i32;
+            (m, mx, my)
+        });
+        Some(TextOverlay {
+            mask,
+            caret_x,
+            caret_y: oy,
+            caret_h,
+            color,
+        })
+    }
+
     fn paint(&mut self, border: bool) {
+        // 文字的蒙版与光标在借用 surface 之前备好（栅格化要动字体缓存，候选窗位置要动窗口）
+        let mut text_overlay = self.prepare_text_overlay();
         let size = self.window.inner_size();
         let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else {
             return;
@@ -898,6 +1108,21 @@ impl Shown {
                 preview(&mut buf, w, h, zoom, &self.marking, stroke);
             }
         }
+        // 文字录入会话：蒙版按倍率叠在落点上，光标线在未定稿之后（准备早在借用 surface 前做好）
+        if let Some(overlay) = text_overlay.take() {
+            let mut c =
+                crate::ui::canvas::Canvas::with_theme(&mut buf, w, h, &crate::ui::theme::DARK);
+            if let Some((mask, mx, my)) = &overlay.mask {
+                overlay_mask(&mut c, mask, *mx, *my, zoom, overlay.color);
+            }
+            c.fill_rect(
+                overlay.caret_x,
+                overlay.caret_y,
+                1,
+                overlay.caret_h,
+                overlay.color,
+            );
+        }
         if border {
             let color = if self.annotate {
                 BORDER_MARK
@@ -910,6 +1135,33 @@ impl Shown {
         }
         let _ = buf.present();
     }
+}
+
+/// 把蒙版按倍率叠进画面：倍率 1 直贴（最常见的贴图情形），其余先最近邻重采样再贴。
+/// 预览是瞬时的、落成走 raster 的精确管线，所以这里重采样粗一点无妨。
+fn overlay_mask(
+    c: &mut crate::ui::canvas::Canvas,
+    mask: &crate::ui::text::TextMask,
+    ox: i32,
+    oy: i32,
+    zoom: f64,
+    color: u32,
+) {
+    if (zoom - 1.0).abs() < 1e-6 {
+        c.blit_mask(ox, oy, mask.w, mask.h, &mask.coverage, color);
+        return;
+    }
+    let sw = ((mask.w as f64 * zoom).ceil() as usize).max(1);
+    let sh = ((mask.h as f64 * zoom).ceil() as usize).max(1);
+    let mut scaled = vec![0u8; sw * sh];
+    for sy in 0..sh {
+        for sx in 0..sw {
+            let mx = ((sx as f64 / zoom) as usize).min(mask.w - 1);
+            let my = ((sy as f64 / zoom) as usize).min(mask.h - 1);
+            scaled[sy * sw + sx] = mask.coverage[my * mask.w + mx];
+        }
+    }
+    c.blit_mask(ox, oy, sw, sh, &scaled, color);
 }
 
 fn dist(a: (f64, f64), b: (f64, f64)) -> f64 {
