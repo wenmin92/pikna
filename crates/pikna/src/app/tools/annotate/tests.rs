@@ -153,6 +153,10 @@ fn text_mode_shows_the_text_and_font_size_fields() {
     assert_eq!(tool.form.focused(), Some(TEXT), "切到文字后应能直接输入");
     assert!(tool.form.is_hidden(WIDTH));
     assert!(tool.form.is_hidden(BLOCK));
+    assert!(!tool.form.is_hidden(OUTLINE), "文字工具看得见描边一行");
+    tool.form.set_selected(MODE, 0);
+    tool.on_event(Event::Changed(MODE));
+    assert!(tool.form.is_hidden(OUTLINE), "别的工具没有描边一说");
 }
 
 #[test]
@@ -176,8 +180,14 @@ fn clicking_with_text_places_one_mask_annotation() {
             h,
             coverage,
             color,
+            outline,
         })) => {
             assert_eq!(color, 0xFFE5_3935);
+            assert_eq!(
+                outline,
+                Some((0xFFFF_FFFF, 1)),
+                "默认自动描边：暗色字描白边"
+            );
             assert!(w > 0 && h > 0 && coverage.len() == w * h);
             assert!(coverage.iter().any(|&c| c > 100), "要有字的笔画");
             assert!(x <= 20 && x + w as i32 >= 20, "横向要盖住落点：x={x} w={w}");
@@ -363,4 +373,87 @@ fn strokes_use_the_parsed_custom_color_and_half_typed_input_keeps_the_last_valid
         }
         other => panic!("应当得到直线标注，得到 {other:?}"),
     }
+}
+
+#[test]
+fn outline_off_leaves_the_mask_bare_and_bright_text_gets_a_dark_edge() {
+    if !fonts_available() {
+        eprintln!("没有找到系统字体，跳过");
+        return;
+    }
+    // 描边选「无」
+    let mut tool = setup();
+    tool.form.set_selected(MODE, 1);
+    tool.on_event(Event::Changed(MODE));
+    tool.form.set_selected(OUTLINE, 0);
+    type_text(&mut tool, "Hi");
+    assert!(tool.canvas_press(at(20.0, 30.0), &VIEW, 14, 1, false));
+    assert!(tool.canvas_release());
+    match tool.take_edit() {
+        Some(EditOp::Annotate(Annotation::Mask { outline, .. })) => {
+            assert_eq!(outline, None, "选了无就不描");
+        }
+        other => panic!("应当得到文字蒙版标注，得到 {other:?}"),
+    }
+
+    // 亮黄色字自动配黑边
+    let mut tool = setup();
+    tool.form.set_selected(MODE, 1);
+    tool.on_event(Event::Changed(MODE));
+    tool.form.set_selected(COLOR, 1); // 黄
+    type_text(&mut tool, "Hi");
+    assert!(tool.canvas_press(at(20.0, 30.0), &VIEW, 14, 1, false));
+    assert!(tool.canvas_release());
+    match tool.take_edit() {
+        Some(EditOp::Annotate(Annotation::Mask { color, outline, .. })) => {
+            let lum = {
+                let r = (color >> 16) & 255;
+                let g = (color >> 8) & 255;
+                let b = color & 255;
+                (r * 299 + g * 587 + b * 114) / 1000
+            };
+            assert!(lum > 128, "黄色确实亮：{color:08X}");
+            assert_eq!(outline.map(|(c, _)| c), Some(0xFF00_0000), "亮字描黑边");
+        }
+        other => panic!("应当得到文字蒙版标注，得到 {other:?}"),
+    }
+}
+
+#[test]
+fn changing_font_size_mid_drag_re_rasterizes_the_mask() {
+    if !fonts_available() {
+        eprintln!("没有找到系统字体，跳过");
+        return;
+    }
+    let mut tool = setup();
+    tool.form.set_selected(MODE, 1);
+    tool.on_event(Event::Changed(MODE));
+    type_text(&mut tool, "Hi");
+    tool.form.set_number(FONT_SIZE, 20);
+    assert!(tool.canvas_press(at(20.0, 30.0), &VIEW, 14, 1, false));
+    // 拖到一半把字号调大：松手落下来的按新字号
+    tool.form.set_number(FONT_SIZE, 60);
+    tool.on_event(Event::Changed(FONT_SIZE));
+    assert!(tool.canvas_release());
+    let (w20ish, radius) = match tool.take_edit() {
+        Some(EditOp::Annotate(Annotation::Mask { w, outline, .. })) => (w, outline.map(|(_, r)| r)),
+        other => panic!("应当得到文字蒙版标注，得到 {other:?}"),
+    };
+    assert_eq!(radius, Some(3), "60/16=3，半径跟着新字号");
+    // 同一个字 60 号比 20 号宽得多：蒙版重栅格化过的直接证据
+    let mut tool2 = setup();
+    tool2.form.set_selected(MODE, 1);
+    tool2.on_event(Event::Changed(MODE));
+    type_text(&mut tool2, "Hi");
+    tool2.form.set_number(FONT_SIZE, 20);
+    assert!(tool2.canvas_press(at(20.0, 30.0), &VIEW, 14, 1, false));
+    assert!(tool2.canvas_release());
+    let w20 = match tool2.take_edit() {
+        Some(EditOp::Annotate(Annotation::Mask { w, .. })) => w,
+        other => panic!("应当得到文字蒙版标注，得到 {other:?}"),
+    };
+    assert!(
+        w20ish > w20 + w20 / 2,
+        "拖到一半改字号要重栅格化：60号的宽 {w20ish} 应远大于 20号的 {w20}"
+    );
 }

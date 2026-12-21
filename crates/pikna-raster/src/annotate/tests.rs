@@ -1,4 +1,4 @@
-use crate::{Annotation, Bitmap};
+use crate::{dilated, Annotation, Bitmap};
 
 fn img(w: usize, h: usize) -> Bitmap {
     Bitmap::from_rgb8(w, h, &vec![32u8; w * h * 3])
@@ -153,6 +153,7 @@ fn a_mask_paints_according_to_its_coverage_and_color() {
         h: 2,
         coverage: vec![255, 128, 0, 255],
         color: 0xFFFF0000,
+        outline: None,
     });
     assert_eq!(out.px[1], 0xFFFF0000, "全覆盖");
     assert_eq!(out.px[2], 0xFF901010, "半透明覆盖与底色合成");
@@ -170,6 +171,7 @@ fn a_mask_is_clipped_and_keeps_the_premultiplied_alpha_invariant() {
         h: 3,
         coverage: vec![255; 9],
         color: 0x80FF0000,
+        outline: None,
     });
     assert_premultiplied(&out);
     assert_ne!(out.px[0], before.px[0], "落在图内的那一角画上了");
@@ -185,6 +187,71 @@ fn a_short_mask_is_ignored_instead_of_reading_out_of_bounds() {
         h: 2,
         coverage: vec![255, 255],
         color: 0xFFFF0000,
+        outline: None,
     });
     assert_eq!(out.px, before.px);
+}
+
+#[test]
+#[allow(clippy::identity_op)] // 下标按 行*宽+列 写，坐标一眼可读
+fn dilation_spreads_coverage_by_the_chebyshev_radius() {
+    // 中心一个点：半径 1 膨胀成 3×3，半径 2 膨胀成 5×5
+    let mut cov = vec![0u8; 25];
+    cov[2 * 5 + 2] = 200;
+    let one = dilated(&cov, 5, 5, 1);
+    assert_eq!(one[2 * 5 + 2], 200, "中心不动");
+    assert_eq!(one[1 * 5 + 1], 200, "斜角也到（切比雪夫）");
+    assert_eq!(one[0], 0, "半径外还是 0");
+    let two = dilated(&cov, 5, 5, 2);
+    assert_eq!(two[0], 200, "半径 2 到了角上");
+    // 较弱邻居不盖过较强的
+    cov[2 * 5 + 3] = 90;
+    let mixed = dilated(&cov, 5, 5, 1);
+    assert_eq!(mixed[2 * 5 + 3], 200, "强邻域的覆盖率赢");
+}
+
+#[test]
+fn dilation_edge_and_radius_zero_behave() {
+    let cov = vec![255, 0, 0, 0];
+    assert_eq!(dilated(&cov, 2, 2, 0), cov, "半径 0 原样");
+    let spread = dilated(&cov, 2, 2, 1);
+    assert_eq!(spread, vec![255, 255, 255, 255], "角上的一个点涨满 2×2");
+    assert!(dilated(&[1, 2], 4, 4, 1).is_empty(), "长度不够不敢猜");
+}
+
+#[test]
+#[allow(clippy::identity_op)] // 下标按 行*宽+列 写，坐标一眼可读
+fn an_outlined_mask_paints_the_edge_first_and_the_text_over_it() {
+    // 3×3 蒙版只有中心一个点：半径 1 的膨胀（切比雪夫）涂满整个 3×3，正文最后盖回中心
+    let mut coverage = vec![0u8; 9];
+    coverage[4] = 255;
+    let out = img(5, 5).annotated(&Annotation::Mask {
+        x: 1,
+        y: 1,
+        w: 3,
+        h: 3,
+        coverage,
+        color: 0xFFFF0000,
+        outline: Some((0xFF000000, 1)),
+    });
+    assert_eq!(out.px[2 * 5 + 2], 0xFFFF0000, "中心是正文色");
+    assert_eq!(out.px[2 * 5 + 3], 0xFF000000, "中心旁边是描边色");
+    assert_eq!(out.px[1 * 5 + 1], 0xFF000000, "膨胀到的斜角也是描边色");
+    assert_eq!(out.px[0], 0xFF202020, "远处不动（底色）");
+}
+
+#[test]
+fn no_outline_paints_nothing_extra() {
+    let mut coverage = vec![0u8; 9];
+    coverage[4] = 255;
+    let out = img(5, 5).annotated(&Annotation::Mask {
+        x: 1,
+        y: 1,
+        w: 3,
+        h: 3,
+        coverage,
+        color: 0xFFFF0000,
+        outline: None,
+    });
+    assert_eq!(out.px[2 * 5 + 3], 0xFF202020, "没有描边，中心外不动");
 }

@@ -24,7 +24,8 @@ const COLOR: usize = 3;
 const HEXC: usize = 4;
 const WIDTH: usize = 5;
 const FONT_SIZE: usize = 6;
-const BLOCK: usize = 7;
+const OUTLINE: usize = 7;
+const BLOCK: usize = 8;
 
 const MODES: [Msg; 7] = [
     n_("画笔"),
@@ -66,7 +67,15 @@ enum Drag {
         live: bool,
     },
     /// 正在摆放的一段文字；蒙版在按下时按最终图像像素栅格化，`now` 是行框左上角的图像坐标。
-    Text { mask: TextMask, now: (f64, f64) },
+    /// `spread` 是蒙版按描边半径膨胀出的覆盖率（描边预览与落笔共用一份，半径随字号）。
+    Text {
+        mask: TextMask,
+        spread: Vec<u8>,
+        /// 栅格化那一刻定的描边半径（随字号）：松手时面板里的字号可能又变过，
+        /// 描边得跟真正画出来的这份蒙版走，不跟面板走。
+        radius: usize,
+        now: (f64, f64),
+    },
 }
 
 pub(super) struct State {
@@ -94,6 +103,7 @@ pub(super) fn open(pic: &Picture) -> Tool {
                 .with_hint(tr("六位十六进制，如 ff8800")),
             Field::number(tr("粗细"), 1, 64, 4, "px"),
             Field::number(tr("字号"), 4, 256, 32, "px"),
+            Field::choice(tr("描边"), &[tr("无"), tr("自动")], 1),
             Field::number(tr("马赛克块"), 2, 128, 12, "px"),
             Field::buttons(vec![Button::new("close", tr("关闭"), Role::Cancel)]),
         ],
@@ -101,6 +111,7 @@ pub(super) fn open(pic: &Picture) -> Tool {
     form.set_field_hidden(TEXT, true);
     form.set_field_hidden(HEXC, true);
     form.set_field_hidden(FONT_SIZE, true);
+    form.set_field_hidden(OUTLINE, true);
     form.set_field_hidden(BLOCK, true);
     Tool::new(
         form,
@@ -157,6 +168,36 @@ fn font_size(form: &Form) -> u32 {
 
 fn block(form: &Form) -> usize {
     form.number(BLOCK).clamp(2, 128) as usize
+}
+
+/// 描边半径随字号走：32 像素的字配 2 像素的边，小字至少 1。
+fn outline_radius(font_size: u32) -> usize {
+    (font_size as usize / 16).max(1)
+}
+
+/// 「自动」描边色：字亮描黑、字暗描白——按感知亮度站对立面，什么底都立得住。
+fn auto_outline(color: u32) -> u32 {
+    let r = (color >> 16) & 255;
+    let g = (color >> 8) & 255;
+    let b = color & 255;
+    if (r * 299 + g * 587 + b * 114) / 1000 > 128 {
+        0xFF00_0000
+    } else {
+        0xFFFF_FFFF
+    }
+}
+
+/// 面板里描边选的是「自动」时这笔该有的描边色；选「无」是 `None`。
+fn outline_of(form: &Form, custom: u32) -> Option<u32> {
+    (form.selected(OUTLINE) == 1).then(|| auto_outline(color(form, custom)))
+}
+
+/// 文字栅格化连同描边的膨胀蒙版一起出：预览与落笔用的是同一份。
+fn rasterize(text: &mut Text, input: &str, font_size: u32) -> Option<(TextMask, Vec<u8>, usize)> {
+    let mask = text.mask(input, font_size)?;
+    let radius = outline_radius(font_size);
+    let spread = pikna_raster::dilated(&mask.coverage, mask.w, mask.h, radius);
+    Some((mask, spread, radius))
 }
 
 fn shape_annotation(
@@ -218,6 +259,7 @@ fn text_annotation(
     mask: TextMask,
     at: (f64, f64),
     color: u32,
+    outline: Option<(u32, usize)>,
     img: (usize, usize),
 ) -> Option<Annotation> {
     let x = at.0.round() as i32 + mask.x;
@@ -233,6 +275,7 @@ fn text_annotation(
         h: mask.h,
         coverage: mask.coverage,
         color,
+        outline,
     })
 }
 
@@ -242,6 +285,7 @@ impl State {
             let m = mode(form);
             form.set_field_hidden(TEXT, m != Mode::Text);
             form.set_field_hidden(FONT_SIZE, m != Mode::Text);
+            form.set_field_hidden(OUTLINE, m != Mode::Text);
             form.set_field_hidden(WIDTH, matches!(m, Mode::Text | Mode::Mosaic));
             form.set_field_hidden(BLOCK, m != Mode::Mosaic);
             form.set_text(0, note_default());
@@ -257,6 +301,26 @@ impl State {
             // leaves the last valid one in place (and the strokes it colors).
             if let Some(parsed) = super::parse_hex_color(form.input(HEXC)) {
                 self.custom = parsed;
+            }
+        }
+        // 文字拖到一半改内容或字号：蒙版按新输入重栅格化，预览与落笔都跟着新参数走
+        //（其余工具的参数本来就在画预览时现读，只有文字的蒙版是按下那一刻烤出来的）。
+        // 栅格化不出来（清空成了空串之类）留着上一份，这一笔不至于半路蒸发。
+        if matches!(ev, Event::Changed(TEXT) | Event::Changed(FONT_SIZE)) {
+            if let Some(Drag::Text {
+                mask,
+                spread,
+                radius,
+                ..
+            }) = &mut self.drag
+            {
+                if let Some((m, s, r)) =
+                    rasterize(&mut self.text, form.input(TEXT), font_size(form))
+                {
+                    *mask = m;
+                    *spread = s;
+                    *radius = r;
+                }
             }
         }
         match ev {
@@ -277,8 +341,13 @@ impl State {
             }),
             Mode::Text => {
                 let input = form.input(TEXT);
-                match self.text.mask(input, font_size(form)) {
-                    Some(mask) => Some(Drag::Text { mask, now: at }),
+                match rasterize(&mut self.text, input, font_size(form)) {
+                    Some((mask, spread, radius)) => Some(Drag::Text {
+                        mask,
+                        spread,
+                        radius,
+                        now: at,
+                    }),
                     None => {
                         // 什么也不画又不说话，就成了“按了没反应”：按原因在说明行交代一句
                         let has_text = input.chars().any(|c| !c.is_control() && !c.is_whitespace());
@@ -374,8 +443,11 @@ impl State {
                     shape_annotation(mode, anchor, now, form, custom, self.img)
                 }
             }
-            Drag::Text { mask, now } => {
-                let ann = text_annotation(mask, now, color(form, custom), self.img);
+            Drag::Text {
+                mask, now, radius, ..
+            } => {
+                let edge = outline_of(form, custom).map(|c| (c, radius));
+                let ann = text_annotation(mask, now, color(form, custom), edge, self.img);
                 lost_outside = ann.is_none();
                 ann
             }
@@ -448,7 +520,17 @@ impl State {
                     paint_region_preview(c, view, *mode, *anchor, *now, style);
                 }
             },
-            Drag::Text { mask, now } => paint_text_preview(c, view, mask, *now, color),
+            Drag::Text {
+                mask, spread, now, ..
+            } => paint_text_preview(
+                c,
+                view,
+                mask,
+                spread,
+                *now,
+                color,
+                outline_of(form, self.custom),
+            ),
             _ => {}
         }
     }
@@ -456,12 +538,44 @@ impl State {
 
 /// 文字预览：最终蒙版按视图缩放做最近邻放大/缩小。只画窗口里看得见的部分，
 /// 不为巨大的缩放比例另建一份完整蒙版。
-fn paint_text_preview(c: &mut Canvas, view: &View, mask: &TextMask, at: (f64, f64), color: u32) {
+fn paint_text_preview(
+    c: &mut Canvas,
+    view: &View,
+    mask: &TextMask,
+    spread: &[u8],
+    at: (f64, f64),
+    color: u32,
+    outline: Option<u32>,
+) {
     let zoom = view.zoom.max(0.01);
     let x0 = (view.ox + (at.0 + mask.x as f64) * zoom).round() as i32;
     let y0 = (view.oy + (at.1 + mask.y as f64) * zoom).round() as i32;
+    if let Some(edge) = outline {
+        paint_mask_scaled(c, view, mask, spread, x0, y0, edge);
+    }
     if (zoom - 1.0).abs() < f64::EPSILON {
         c.blit_mask(x0, y0, mask.w, mask.h, &mask.coverage, color);
+        return;
+    }
+    paint_mask_scaled(c, view, mask, &mask.coverage, x0, y0, color);
+}
+
+/// 把与 `mask` 同框的一份覆盖率（正文或膨胀出的描边）按视图缩放最近邻画出来。
+fn paint_mask_scaled(
+    c: &mut Canvas,
+    view: &View,
+    mask: &TextMask,
+    coverage: &[u8],
+    x0: i32,
+    y0: i32,
+    color: u32,
+) {
+    if coverage.len() < mask.w * mask.h {
+        return;
+    }
+    let zoom = view.zoom.max(0.01);
+    if (zoom - 1.0).abs() < f64::EPSILON {
+        c.blit_mask(x0, y0, mask.w, mask.h, coverage, color);
         return;
     }
     let sw = (mask.w as f64 * zoom).round().max(1.0) as i32;
@@ -475,7 +589,7 @@ fn paint_text_preview(c: &mut Canvas, view: &View, mask: &TextMask, at: (f64, f6
         let my = (((sy - y0) as f64 / zoom).floor() as usize).min(mask.h - 1);
         for sx in cx0..cx1 {
             let mx = (((sx - x0) as f64 / zoom).floor() as usize).min(mask.w - 1);
-            let cov = mask.coverage[my * mask.w + mx] as u32;
+            let cov = coverage[my * mask.w + mx] as u32;
             if cov != 0 {
                 let i = sy as usize * c.w + sx as usize;
                 c.buf[i] = blend(c.buf[i], color, cov);

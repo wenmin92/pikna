@@ -58,7 +58,51 @@ pub enum Annotation {
         h: usize,
         coverage: Vec<u8>,
         color: u32,
+        /// 描边 `(颜色, 半径)`：先把蒙版按半径膨胀（取邻域最大覆盖率）按这个颜色涂一遍，
+        /// 再涂正文——浅色图上的浅字、深色图上的深字靠这一圈才立得住。`None` 不描。
+        outline: Option<(u32, usize)>,
     },
+}
+
+/// 覆盖率蒙版按 `radius` 膨胀（切比雪夫邻域取最大）：字形向外扩出的一圈就是描边的蒙版。
+/// 水平、垂直两遍可分滤波，成本是 `w*h*radius` 级而不是平方级。`radius` 为 0 原样奉还。
+pub fn dilated(coverage: &[u8], w: usize, h: usize, radius: usize) -> Vec<u8> {
+    if coverage.len() < w.saturating_mul(h) {
+        return Vec::new();
+    }
+    if radius == 0 {
+        return coverage[..w * h].to_vec();
+    }
+    let r = radius as isize;
+    // 水平一遍：每行取左右各 radius 的最大值
+    let mut horiz = vec![0u8; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let mut best = 0u8;
+            for dx in -r..=r {
+                let nx = x as isize + dx;
+                if nx >= 0 && (nx as usize) < w {
+                    best = best.max(coverage[y * w + nx as usize]);
+                }
+            }
+            horiz[y * w + x] = best;
+        }
+    }
+    // 垂直一遍：在水平结果上取上下各 radius 的最大值
+    let mut out = vec![0u8; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let mut best = 0u8;
+            for dy in -r..=r {
+                let ny = y as isize + dy;
+                if ny >= 0 && (ny as usize) < h {
+                    best = best.max(horiz[ny as usize * w + x]);
+                }
+            }
+            out[y * w + x] = best;
+        }
+    }
+    out
 }
 
 /// 两个端点换成 `(左, 上, 宽, 高)`；宽与高包含两个端点所在的像素。
@@ -161,7 +205,14 @@ impl Bitmap {
                 h,
                 coverage,
                 color,
-            } => mask(&mut out, *x, *y, *w, *h, coverage, *color),
+                outline,
+            } => {
+                if let Some((edge_color, radius)) = outline {
+                    let spread = dilated(coverage, *w, *h, *radius);
+                    mask(&mut out, *x, *y, *w, *h, &spread, *edge_color);
+                }
+                mask(&mut out, *x, *y, *w, *h, coverage, *color);
+            }
         }
         out.opaque = out.px.iter().all(|p| p >> 24 == 0xFF);
         out

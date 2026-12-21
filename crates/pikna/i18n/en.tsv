@@ -289,6 +289,8 @@ true 或 false	true or false
 拖角的判定范围（像素）	Corner drag reach (pixels)
 [window] 里不认识的设置“{other}”	Unknown setting “{other}” in [window]
 字号	font size
+描边	Outline
+无	None
 工具栏收起前的等待（毫秒）	wait before the toolbar hides (milliseconds)
 导航小窗收起前的等待（毫秒）	wait before the navigator hides (milliseconds)
 提示停留时间的倍数（%）	message duration multiplier (%)
