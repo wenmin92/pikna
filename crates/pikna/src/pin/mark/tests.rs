@@ -14,8 +14,9 @@ fn digit_keys_select_tools_in_order() {
     assert_eq!(Tool::from_digit(4), Some(Tool::Rectangle));
     assert_eq!(Tool::from_digit(5), Some(Tool::Ellipse));
     assert_eq!(Tool::from_digit(6), Some(Tool::Mosaic));
+    assert_eq!(Tool::from_digit(7), Some(Tool::Text));
     assert_eq!(Tool::from_digit(0), None);
-    assert_eq!(Tool::from_digit(7), None);
+    assert_eq!(Tool::from_digit(8), None);
 }
 
 #[test]
@@ -338,4 +339,68 @@ fn a_stroke_left_half_drawn_is_discarded_with_its_liveness() {
     mark.begin((5.0, 5.0));
     assert!(!mark.live());
     assert!(mark.finish((100, 100)).is_none());
+}
+
+#[test]
+fn digit_seven_is_text_and_the_ladder_follows_the_tool() {
+    assert_eq!(Tool::from_digit(7), Some(Tool::Text));
+    assert_eq!(Tool::from_digit(8), None);
+    let mut mark = Marking::new();
+    mark.tool = Tool::Text;
+    let before = mark.size();
+    mark.param_step(1);
+    assert!(mark.size() > before, "文字工具下 [ ] 走字号梯子");
+    // 到底停住不出界
+    for _ in 0..20 {
+        mark.param_step(1);
+    }
+    let top = mark.size();
+    mark.param_step(1);
+    assert_eq!(mark.size(), top);
+}
+
+#[test]
+fn a_text_session_edits_by_characters_not_bytes() {
+    let mut s = TextSession::new((10.0, 20.0));
+    assert!(s.empty());
+    s.insert("你好");
+    s.insert("ab");
+    assert_eq!(s.text(), "你好ab");
+    assert!(!s.empty());
+    // 光标在末尾：退格删最后一个字符
+    s.backspace();
+    assert_eq!(s.text(), "你好a");
+    // 左移两格再删：删的是「好」——按字符不是字节
+    s.move_caret(-1);
+    s.backspace();
+    assert_eq!(s.text(), "你a");
+    // 移到最前插入
+    s.caret_to_end(false);
+    s.insert("前");
+    assert_eq!(s.text(), "前你a");
+    s.caret_to_end(true);
+    s.insert("尾");
+    assert_eq!(s.text(), "前你a尾");
+    // 前向删除：末尾无字可删，正文不动
+    s.delete();
+    assert_eq!(s.text(), "前你a尾");
+    // 挪到中间删后一个字符
+    s.caret_to_end(false);
+    s.delete();
+    assert_eq!(s.text(), "你a尾");
+}
+
+#[test]
+fn preedit_shows_where_it_will_land_but_is_not_text() {
+    let mut s = TextSession::new((0.0, 0.0));
+    s.insert("ab");
+    s.move_caret(-1);
+    s.set_preedit("拼");
+    assert_eq!(s.text(), "ab", "未定稿不是正文");
+    assert_eq!(s.shown(), "a拼b", "未定稿显示在光标处");
+    assert_eq!(s.caret_before(), "a拼", "光标线画在未定稿之后");
+    // 定稿：清空未定稿、写进正文
+    s.set_preedit("");
+    s.insert("拼");
+    assert_eq!(s.text(), "a拼b");
 }

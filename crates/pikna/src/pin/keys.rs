@@ -31,7 +31,7 @@ pub enum Cmd {
     ToggleTop,
     /// 进/出标注模式。
     Annotate,
-    /// 标注模式里选工具（数字键 1–6）。
+    /// 标注模式里选工具（数字键 1–7）。
     Tool(u32),
     /// 标注模式里轮换颜色。
     CycleColor,
@@ -65,7 +65,7 @@ pub fn command_for(key: &Key<&str>, mods: ModifiersState, marking: bool) -> Opti
             match lower.as_str() {
                 "+" | "=" if !mods.alt_key() => Some(Cmd::Zoom(1.0)),
                 "-" | "_" if !mods.alt_key() => Some(Cmd::Zoom(-1.0)),
-                // 标注模式里数字键 1–6 是选工具（落到下面 `_` 一支）；0 在两个模式里都是回到 100%
+                // 标注模式里数字键 1–7 是选工具（落到下面 `_` 一支）；0 在两个模式里都是回到 100%
                 "0" if !mods.alt_key() => Some(Cmd::ActualSize),
                 "1" if !mods.alt_key() && !marking => Some(Cmd::ActualSize),
                 "c" if command && !mods.alt_key() => Some(Cmd::Copy),
@@ -100,9 +100,9 @@ pub fn command_for(key: &Key<&str>, mods: ModifiersState, marking: bool) -> Opti
     }
 }
 
-/// 标注模式里的数字键：1–6 选工具。
+/// 标注模式里的数字键：1–7 选工具（7 是文字，与标注面板的数字语言一致）。
 fn digit_tool(digit: u32) -> Option<Cmd> {
-    (1..=6).contains(&digit).then_some(Cmd::Tool(digit))
+    (1..=7).contains(&digit).then_some(Cmd::Tool(digit))
 }
 
 fn named_command(key: NamedKey, shift: bool, alt: bool, marking: bool) -> Option<Cmd> {

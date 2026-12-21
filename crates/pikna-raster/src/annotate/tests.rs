@@ -255,3 +255,22 @@ fn no_outline_paints_nothing_extra() {
     });
     assert_eq!(out.px[2 * 5 + 3], 0xFF202020, "没有描边，中心外不动");
 }
+
+#[test]
+fn auto_outline_contrasts_the_text() {
+    use crate::auto_outline;
+    // 亮字（白、亮黄）描黑，暗字（黑、深蓝）描白——分水岭在感知亮度 128
+    assert_eq!(auto_outline(0xFFFF_FFFF), 0xFF00_0000, "白字描黑");
+    assert_eq!(auto_outline(0xFFFF_E000), 0xFF00_0000, "亮黄描黑");
+    assert_eq!(auto_outline(0xFF00_0000), 0xFFFF_FFFF, "黑字描白");
+    assert_eq!(auto_outline(0xFF00_3080), 0xFFFF_FFFF, "深蓝描白");
+}
+
+#[test]
+fn outline_radius_scales_with_size() {
+    use crate::outline_radius;
+    assert_eq!(outline_radius(12), 1, "小字至少 1");
+    assert_eq!(outline_radius(16), 1);
+    assert_eq!(outline_radius(32), 2, "32 像素的字配 2");
+    assert_eq!(outline_radius(64), 4);
+}

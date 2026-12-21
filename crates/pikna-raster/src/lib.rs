@@ -20,7 +20,9 @@ mod straight;
 mod transform;
 mod watermark;
 
-pub use annotate::{dilated, mosaic_region, rect_between, Annotation};
+pub use annotate::{
+    auto_outline, dilated, mosaic_region, outline_radius, rect_between, Annotation,
+};
 pub use color::{Curve, ToSrgb};
 pub use difference::difference;
 pub use expand::Fill;

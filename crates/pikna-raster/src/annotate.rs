@@ -64,6 +64,25 @@ pub enum Annotation {
     },
 }
 
+/// 描边半径随字号走：32 像素的字配 2 像素的边，小字至少 1。
+/// 标注面板与贴图的文字都用这一架，两处描边观感一致。
+pub fn outline_radius(font_size: u32) -> usize {
+    (font_size as usize / 16).max(1)
+}
+
+/// 「自动」描边色：字亮描黑、字暗描白——按感知亮度站对立面，什么底都立得住。
+/// 贴图没有配置描边的界面，文字就固定按这个来；面板里「自动」选的也是它。
+pub fn auto_outline(color: u32) -> u32 {
+    let r = (color >> 16) & 255;
+    let g = (color >> 8) & 255;
+    let b = color & 255;
+    if (r * 299 + g * 587 + b * 114) / 1000 > 128 {
+        0xFF00_0000
+    } else {
+        0xFFFF_FFFF
+    }
+}
+
 /// 覆盖率蒙版按 `radius` 膨胀（切比雪夫邻域取最大）：字形向外扩出的一圈就是描边的蒙版。
 /// 水平、垂直两遍可分滤波，成本是 `w*h*radius` 级而不是平方级。`radius` 为 0 原样奉还。
 pub fn dilated(coverage: &[u8], w: usize, h: usize, radius: usize) -> Vec<u8> {

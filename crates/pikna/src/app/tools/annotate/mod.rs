@@ -7,7 +7,7 @@ use winit::window::CursorIcon;
 
 use super::watermark::{COLORS, CUSTOM, DEFAULT_CUSTOM};
 use super::{Outcome, Tool};
-use pikna_raster::{mosaic_region, rect_between};
+use pikna_raster::{auto_outline, mosaic_region, outline_radius, rect_between};
 
 use crate::edit::EditOp;
 use crate::i18n::{n_, tr, Msg};
@@ -168,23 +168,6 @@ fn font_size(form: &Form) -> u32 {
 
 fn block(form: &Form) -> usize {
     form.number(BLOCK).clamp(2, 128) as usize
-}
-
-/// 描边半径随字号走：32 像素的字配 2 像素的边，小字至少 1。
-fn outline_radius(font_size: u32) -> usize {
-    (font_size as usize / 16).max(1)
-}
-
-/// 「自动」描边色：字亮描黑、字暗描白——按感知亮度站对立面，什么底都立得住。
-fn auto_outline(color: u32) -> u32 {
-    let r = (color >> 16) & 255;
-    let g = (color >> 8) & 255;
-    let b = color & 255;
-    if (r * 299 + g * 587 + b * 114) / 1000 > 128 {
-        0xFF00_0000
-    } else {
-        0xFFFF_FFFF
-    }
 }
 
 /// 面板里描边选的是「自动」时这笔该有的描边色；选「无」是 `None`。
