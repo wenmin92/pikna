@@ -324,6 +324,11 @@ impl App {
             self.tool_event(ev);
             return;
         }
+        // 标注面板：数字键选工具、C 换色、[ ] 调参数（与贴图同一套语言）
+        if let Some(ev) = tool.annotate_keys(k, mods) {
+            self.tool_event(ev);
+            return;
+        }
         match tool.form.key_with(k, mods, &mut clipboard) {
             Ok(ev) => self.tool_event(ev),
             Err(why) => self.flash(

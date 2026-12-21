@@ -457,3 +457,166 @@ fn changing_font_size_mid_drag_re_rasterizes_the_mask() {
         "拖到一半改字号要重栅格化：60号的宽 {w20ish} 应远大于 20号的 {w20}"
     );
 }
+
+// ───────────── 键盘快捷键（D5c） ─────────────
+
+fn no_mods() -> form::Mods {
+    form::Mods {
+        shift: false,
+        ctrl: false,
+        alt: false,
+    }
+}
+
+#[test]
+fn digit_keys_select_tools_numbered_like_the_pin() {
+    let mut tool = setup();
+    // 与贴图同号：1 画笔、2 直线、3 箭头、4 矩形、5 椭圆、6 马赛克；文字是面板独有的 7
+    for (digit, row) in [
+        ('1', 0),
+        ('2', 2),
+        ('3', 3),
+        ('4', 4),
+        ('5', 5),
+        ('6', 6),
+        ('7', 1),
+    ] {
+        assert_eq!(
+            tool.annotate_keys(form::Key::Char(digit), no_mods()),
+            Some(Event::Changed(MODE)),
+            "数字 {digit} 应选中工具行 {row}"
+        );
+        assert_eq!(tool.form.selected(MODE), row, "数字 {digit} 选中的行");
+    }
+    // 0、8、9 没有对应工具
+    for digit in ['0', '8', '9'] {
+        assert_eq!(tool.annotate_keys(form::Key::Char(digit), no_mods()), None);
+    }
+}
+
+#[test]
+fn digit_for_the_current_tool_is_a_noop_that_still_swallows_the_key() {
+    let mut tool = setup();
+    tool.form.set_selected(MODE, 0);
+    assert_eq!(
+        tool.annotate_keys(form::Key::Char('1'), no_mods()),
+        Some(Event::None)
+    );
+    assert_eq!(tool.form.selected(MODE), 0);
+}
+
+#[test]
+fn c_cycles_through_all_colors_including_custom() {
+    let mut tool = setup();
+    assert_eq!(tool.form.selected(COLOR), 0);
+    let count = COLORS.len() + 1;
+    for expect in 1..count {
+        assert_eq!(
+            tool.annotate_keys(form::Key::Char('c'), no_mods()),
+            Some(Event::Changed(COLOR))
+        );
+        assert_eq!(tool.form.selected(COLOR), expect);
+    }
+    // 到底绕回开头；大写 C 也算（与贴图一致）
+    assert_eq!(
+        tool.annotate_keys(form::Key::Char('C'), no_mods()),
+        Some(Event::Changed(COLOR))
+    );
+    assert_eq!(tool.form.selected(COLOR), 0);
+}
+
+#[test]
+fn brackets_step_the_number_that_matters_for_the_current_tool() {
+    let mut tool = setup();
+    // 笔画类工具调粗细（默认 4）
+    tool.form.set_selected(MODE, 0);
+    assert_eq!(
+        tool.annotate_keys(form::Key::Char(']'), no_mods()),
+        Some(Event::Changed(WIDTH))
+    );
+    assert_eq!(tool.form.number(WIDTH), 5);
+    assert_eq!(
+        tool.annotate_keys(form::Key::Char('['), no_mods()),
+        Some(Event::Changed(WIDTH))
+    );
+    assert_eq!(tool.form.number(WIDTH), 4);
+    // 马赛克调块大小，不动粗细
+    tool.form.set_selected(MODE, 6);
+    let width_before = tool.form.number(WIDTH);
+    assert_eq!(
+        tool.annotate_keys(form::Key::Char(']'), no_mods()),
+        Some(Event::Changed(BLOCK))
+    );
+    assert_eq!(tool.form.number(BLOCK), 13);
+    assert_eq!(tool.form.number(WIDTH), width_before);
+    // 文字调字号
+    tool.form.set_selected(MODE, 1);
+    assert_eq!(
+        tool.annotate_keys(form::Key::Char(']'), no_mods()),
+        Some(Event::Changed(FONT_SIZE))
+    );
+    assert_eq!(tool.form.number(FONT_SIZE), 33);
+}
+
+#[test]
+fn brackets_stop_at_the_ends_of_the_range() {
+    let mut tool = setup();
+    tool.form.set_selected(MODE, 0);
+    tool.form.set_number(WIDTH, 1);
+    assert_eq!(
+        tool.annotate_keys(form::Key::Char('['), no_mods()),
+        Some(Event::None)
+    );
+    assert_eq!(tool.form.number(WIDTH), 1);
+    tool.form.set_number(WIDTH, 64);
+    assert_eq!(
+        tool.annotate_keys(form::Key::Char(']'), no_mods()),
+        Some(Event::None)
+    );
+    assert_eq!(tool.form.number(WIDTH), 64);
+}
+
+#[test]
+fn shortcut_keys_yield_to_typing_in_text_inputs() {
+    let mut tool = setup();
+    tool.form.set_field_hidden(TEXT, false);
+    tool.form.focus_on(TEXT);
+    assert!(tool.form.wants_text());
+    // 文字框里打字时，数字、c、方括号都是文字内容
+    for ch in ['3', 'c', '[', ']'] {
+        assert_eq!(
+            tool.annotate_keys(form::Key::Char(ch), no_mods()),
+            None,
+            "文字框里 {ch} 应让位给打字"
+        );
+    }
+}
+
+#[test]
+fn digits_yield_to_number_fields_but_other_shortcuts_still_work_there() {
+    let mut tool = setup();
+    tool.form.focus_on(WIDTH);
+    // 数字框里打字是改数：数字让位
+    assert_eq!(tool.annotate_keys(form::Key::Char('3'), no_mods()), None);
+    // 字母与方括号数字框本来不认：照样是快捷键
+    assert_eq!(
+        tool.annotate_keys(form::Key::Char('c'), no_mods()),
+        Some(Event::Changed(COLOR))
+    );
+    assert_eq!(
+        tool.annotate_keys(form::Key::Char(']'), no_mods()),
+        Some(Event::Changed(WIDTH))
+    );
+}
+
+#[test]
+fn ctrl_combinations_are_not_shortcuts() {
+    let mut tool = setup();
+    let ctrl = form::Mods {
+        shift: false,
+        ctrl: true,
+        alt: false,
+    };
+    assert_eq!(tool.annotate_keys(form::Key::Char('c'), ctrl), None);
+    assert_eq!(tool.annotate_keys(form::Key::Char('3'), ctrl), None);
+}

@@ -13,7 +13,7 @@ use crate::edit::EditOp;
 use crate::i18n::{n_, tr, Msg};
 use crate::picture::Picture;
 use crate::ui::canvas::{blend, Canvas};
-use crate::ui::form::{Button, Event, Field, Form, Role};
+use crate::ui::form::{self, Button, Event, Field, Form, Role};
 use crate::ui::text::{Text, TextMask};
 use crate::view::View;
 
@@ -685,6 +685,75 @@ fn paint_region_preview(
             }
             prev = Some(p);
         }
+    }
+}
+
+impl Tool {
+    /// 标注面板的快捷键，与贴图同一套语言：数字键选工具、C 轮换颜色、`[` `]` 调当前工具的数。
+    /// 共用的六个工具编号与贴图一致（2 是直线、6 是马赛克……），文字是面板独有、排在 7；
+    /// `[` `]` 调的数按工具选——笔画类是粗细、文字是字号、马赛克是块大小（它没有粗细一说），
+    /// 与贴图的梯子同理，只是面板里是自由的整数、一步走一格。
+    ///
+    /// 这些键同时也是能打出来的字：焦点在文字框（写标注内容、输十六进制）时全部让位给打字；
+    /// 焦点在数字框时数字让位给改数（字母与方括号数字框本来不认，照样是快捷键）。
+    /// 返回按键引起的事件；不归这套快捷键管是 `None`。
+    pub(super) fn annotate_keys(&mut self, key: form::Key, mods: form::Mods) -> Option<Event> {
+        if !matches!(self.state, super::State::Annotate(_))
+            || mods.ctrl
+            || mods.alt
+            || self.form.wants_text()
+        {
+            return None;
+        }
+        let form::Key::Char(ch) = key else {
+            return None;
+        };
+        let on_number = matches!(self.form.focused(), Some(WIDTH | FONT_SIZE | BLOCK));
+        if ch.is_ascii_digit() && on_number {
+            return None;
+        }
+        // 数字键选工具；按的就是当前这个工具时不动（免得说明行被无谓地重置）
+        let tool_row = match ch {
+            '1' => Some(0), // 画笔
+            '2' => Some(2), // 直线
+            '3' => Some(3), // 箭头
+            '4' => Some(4), // 矩形
+            '5' => Some(5), // 椭圆
+            '6' => Some(6), // 马赛克
+            '7' => Some(1), // 文字（贴图没有文字，面板独有的排最后）
+            _ => None,
+        };
+        if let Some(row) = tool_row {
+            if self.form.selected(MODE) == row {
+                return Some(Event::None);
+            }
+            self.form.set_selected(MODE, row);
+            return Some(Event::Changed(MODE));
+        }
+        // C 轮换颜色（自定义色也参与轮换；落到它上面时十六进制行按既有逻辑出现）
+        if ch.eq_ignore_ascii_case(&'c') {
+            let count = COLORS.len() + 1;
+            let next = (self.form.selected(COLOR) + 1) % count;
+            self.form.set_selected(COLOR, next);
+            return Some(Event::Changed(COLOR));
+        }
+        // [ ] 调当前工具的数：笔画类调粗细、文字调字号、马赛克调块大小
+        if ch == '[' || ch == ']' {
+            let step = if ch == '[' { -1 } else { 1 };
+            let row = match mode(&self.form) {
+                Mode::Text => FONT_SIZE,
+                Mode::Mosaic => BLOCK,
+                _ => WIDTH,
+            };
+            let before = self.form.number(row);
+            self.form.set_number(row, before + step);
+            return if self.form.number(row) != before {
+                Some(Event::Changed(row))
+            } else {
+                Some(Event::None)
+            };
+        }
+        None
     }
 }
 
