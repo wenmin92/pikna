@@ -252,6 +252,8 @@ pub struct ConvertPrefs {
     /// “缩小大图”时的最长边。
     pub limit: u32,
     pub keep_metadata: bool,
+    /// 去掉位置信息（EXIF 的 GPS、XMP 与 IPTC 的地点字段），见 #39。
+    pub strip_location: bool,
     /// 输出到指定文件夹（`folder`），而不是各图像旁边。
     pub to_folder: bool,
     pub folder: Option<PathBuf>,
@@ -270,6 +272,7 @@ impl Default for ConvertPrefs {
             shrink: false,
             limit: 2048,
             keep_metadata: true,
+            strip_location: false,
             to_folder: false,
             folder: None,
             watermark: WatermarkPrefs::default(),
@@ -288,6 +291,8 @@ pub struct ExportPrefs {
     pub jpeg: JpegPrefs,
     pub colors: ColorPrefs,
     pub keep_metadata: bool,
+    /// 去掉位置信息（EXIF 的 GPS、XMP 与 IPTC 的地点字段），见 #39。
+    pub strip_location: bool,
     /// 在画面上预览压缩之后的样子。
     pub preview: bool,
     /// JPEG 只旋转、翻转时不重新压缩（面板上只有这样的图才有这一项）。
@@ -302,6 +307,7 @@ impl Default for ExportPrefs {
             jpeg: JpegPrefs::default(),
             colors: ColorPrefs::default(),
             keep_metadata: true,
+            strip_location: true,
             preview: true,
             lossless: true,
         }
@@ -466,6 +472,9 @@ impl State {
             if let Some(Value::Bool(b)) = get(t, "keep_metadata") {
                 c.keep_metadata = b;
             }
+            if let Some(Value::Bool(b)) = get(t, "strip_location") {
+                c.strip_location = b;
+            }
             if let Some(Value::Bool(b)) = get(t, "to_folder") {
                 c.to_folder = b;
             }
@@ -486,6 +495,9 @@ impl State {
             e.colors.read(t);
             if let Some(Value::Bool(b)) = get(t, "keep_metadata") {
                 e.keep_metadata = b;
+            }
+            if let Some(Value::Bool(b)) = get(t, "strip_location") {
+                e.strip_location = b;
             }
             if let Some(Value::Bool(b)) = get(t, "preview") {
                 e.preview = b;
@@ -540,6 +552,7 @@ impl State {
         put(&mut out, "shrink", Value::Bool(c.shrink));
         put(&mut out, "limit", Value::Int(i64::from(c.limit)));
         put(&mut out, "keep_metadata", Value::Bool(c.keep_metadata));
+        put(&mut out, "strip_location", Value::Bool(c.strip_location));
         put(&mut out, "to_folder", Value::Bool(c.to_folder));
         if let Some(folder) = &c.folder {
             put(
@@ -556,6 +569,7 @@ impl State {
         e.jpeg.write(&mut out);
         e.colors.write(&mut out);
         put(&mut out, "keep_metadata", Value::Bool(e.keep_metadata));
+        put(&mut out, "strip_location", Value::Bool(e.strip_location));
         put(&mut out, "preview", Value::Bool(e.preview));
         put(&mut out, "lossless", Value::Bool(e.lossless));
         out
@@ -611,6 +625,7 @@ mod tests {
                 shrink: true,
                 limit: 1920,
                 keep_metadata: false,
+                strip_location: true,
                 to_folder: true,
                 folder: Some(PathBuf::from(r"D:\输出 目录\小图")),
                 watermark: WatermarkPrefs {
@@ -640,6 +655,7 @@ mod tests {
                     png_level: PngLevel::Fast,
                 },
                 keep_metadata: false,
+                strip_location: false,
                 preview: false,
                 lossless: false,
             },

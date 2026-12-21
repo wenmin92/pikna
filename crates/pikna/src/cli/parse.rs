@@ -525,6 +525,7 @@ pub fn parse(args: &[OsString]) -> Result<Command, String> {
         conflict: Conflict::Rename,
         pages: Pages::default(),
         strip: false,
+        strip_location: false,
         jobs: None,
     };
     let (mut overwrite, mut skip_existing) = (false, false);
@@ -588,6 +589,7 @@ pub fn parse(args: &[OsString]) -> Result<Command, String> {
             "--overwrite" => overwrite = true,
             "--skip-existing" => skip_existing = true,
             "--strip" => job.strip = true,
+            "--strip-location" => job.strip_location = true,
             "--page" => job.pages = parse_pages(name, &arg_text!())?,
             "-j" | "--jobs" => job.jobs = Some(integer(name, &arg_text!(), 1, 64)? as usize),
             "--resize" => job.steps.push(parse_resize(&arg_text!())?),

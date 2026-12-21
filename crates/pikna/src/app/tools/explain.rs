@@ -29,6 +29,8 @@ pub(super) enum Topic {
     Shrink,
     /// 保留 EXIF、色彩配置与说明。
     Metadata,
+    /// 去掉位置信息。
+    Strip,
     /// 无损保存（不重新压缩）。
     Lossless,
     /// 无损 WebP（逐像素不变）。
@@ -68,6 +70,10 @@ pub(super) fn describe(topic: Topic, usable: bool) -> &'static str {
         Topic::Shrink => tr("比“最长边”更大的图按比例缩小；本来就小的不动，从不放大"),
         Topic::Metadata if !usable => tr("这张图里没有这些信息，或是无损保存（那时一律原样保留）"),
         Topic::Metadata => tr("拍摄时间、相机、位置等信息（EXIF）；不勾就都不带，文件更小也更隐私"),
+        Topic::Strip if !usable => tr("先勾选“保留 EXIF、色彩配置与说明”"),
+        Topic::Strip => {
+            tr("抹掉元数据里的拍摄地点（GPS 坐标、城市名等）；时间、相机等其余信息照常保留")
+        }
         Topic::Lossless => {
             tr("只做过旋转、翻转或改注释的图才有这一项：直接改压缩数据，画质一点不掉")
         }
@@ -80,7 +86,7 @@ pub(super) fn describe(topic: Topic, usable: bool) -> &'static str {
 /// 全部说明（可用与灰着两种），只有测试要逐条核对。
 #[cfg(test)]
 pub(super) fn all() -> Vec<(Topic, bool, &'static str)> {
-    const TOPICS: [Topic; 11] = [
+    const TOPICS: [Topic; 12] = [
         Topic::Quality,
         Topic::SizeCap,
         Topic::Sampling,
@@ -90,6 +96,7 @@ pub(super) fn all() -> Vec<(Topic, bool, &'static str)> {
         Topic::PngLevel,
         Topic::Shrink,
         Topic::Metadata,
+        Topic::Strip,
         Topic::Lossless,
         Topic::WebpLossless,
     ];

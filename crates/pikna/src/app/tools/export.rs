@@ -37,6 +37,8 @@ struct Rows {
     /// 再往下连着的三行 PNG、GIF、BMP 的颜色选项（见 [`color_rows`]）：这里是第一行。
     colors: usize,
     meta: usize,
+    /// 去掉位置信息：跟着“保留元数据”，无损保存时也用得上（元数据原样带走）。
+    strip: usize,
     /// 注释（文字框）：JPEG、PNG、GIF 装得下。
     comment: usize,
     preview: usize,
@@ -59,11 +61,12 @@ impl Rows {
             webp,
             colors,
             meta: after,
-            comment: after + 1,
-            preview: after + 2,
-            size: after + 3,
-            note: after + 4,
-            help: after + 6,
+            strip: after + 1,
+            comment: after + 2,
+            preview: after + 3,
+            size: after + 4,
+            note: after + 5,
+            help: after + 7,
         }
     }
 
@@ -81,6 +84,8 @@ impl Rows {
             color_rows::topic(i - self.colors)
         } else if i == self.meta {
             Some(Topic::Metadata)
+        } else if i == self.strip {
+            Some(Topic::Strip)
         } else {
             None
         }
@@ -270,6 +275,7 @@ fn build(
     fields.extend(color_rows::fields(&prefs.colors));
     fields.extend([
         Field::check(tr("保留 EXIF、色彩配置与说明"), prefs.keep_metadata),
+        Field::check(tr("去掉位置信息"), prefs.strip_location),
         Field::input(
             tr("注释"),
             pic.meta.comment.as_deref().unwrap_or(""),
@@ -439,7 +445,10 @@ impl State {
         };
         Choice {
             format: setup.format,
-            opts: self.options(&setup),
+            opts: Options {
+                strip_location: form.checked(rows.strip),
+                ..self.options(&setup)
+            },
             prefs: ExportPrefs {
                 // 记表单上的原样，而不是按格式归一之后的：现在选了 PNG，JPG 的各项也该记着
                 quality: form.slider(rows.quality).round() as u8,
@@ -447,6 +456,7 @@ impl State {
                 jpeg: jpeg_rows::read(form, rows.jpeg),
                 colors: color_rows::read(form, rows.colors),
                 keep_metadata: form.checked(rows.meta),
+                strip_location: form.checked(rows.strip),
                 preview: form.checked(rows.preview),
                 lossless,
             },
@@ -545,6 +555,10 @@ impl State {
         color_rows::arrange(form, rows.colors, &[format]);
         form.set_field_hidden(rows.meta, !format.keeps_metadata());
         form.set_field_enabled(rows.meta, self.carries_meta(format) && !setup.lossless);
+        // 无损保存时元数据原样带走，“去掉位置信息”反而是唯一的把关，不能灰；
+        // 不保留元数据时它无事可做，灰着让人看出这一层依赖
+        form.set_field_hidden(rows.strip, !format.keeps_metadata());
+        form.set_field_enabled(rows.strip, form.checked(rows.meta) || setup.lossless);
         // JPEG、PNG、GIF 有注释；JPEG 无损保存时也能改，只动那一段，画面不重新压缩
         form.set_field_hidden(rows.comment, !format.keeps_comment());
         form.set_field_enabled(

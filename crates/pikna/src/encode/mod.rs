@@ -310,6 +310,9 @@ pub struct Options {
     /// 只对带来源的图、存成 JPEG 时才算数；质量、`background` 都用不上，
     /// 原文件里的 EXIF、ICC 等一律带走（不看 `meta`）。
     pub lossless: bool,
+    /// 去掉位置信息（EXIF 的 GPS、XMP 与 IPTC 的地点字段）：重编码时在元数据副本上抹，
+    /// 无损时在序列化好的段上抹，都保长度。分享照片前的隐私防线，见 #39。
+    pub strip_location: bool,
 }
 
 impl Options {
@@ -359,6 +362,7 @@ impl Default for Options {
             meta: None,
             comment: None,
             lossless: false,
+            strip_location: false,
         }
     }
 }
@@ -383,6 +387,17 @@ fn encode_frames(
     format: Format,
     opts: &Options,
 ) -> Result<(Vec<u8>, Option<u8>), String> {
+    // 去掉位置信息：在元数据的副本上抹，原图那份不动（详细信息面板还看着）
+    let stripped;
+    let opts = if opts.strip_location && opts.meta.is_some() {
+        stripped = Options {
+            meta: opts.meta.as_ref().map(|m| Arc::new(m.without_location())),
+            ..opts.clone()
+        };
+        &stripped
+    } else {
+        opts
+    };
     let first = frames.first().ok_or(tr("没有可保存的图像"))?;
     let bmp = first.bmp;
     if bmp.w == 0 || bmp.h == 0 {
@@ -453,11 +468,15 @@ pub fn encode_picture(
         let out = lossless_jpeg(pic)?;
         let cut = out.cut();
         // 没明说要改注释就让原文件里的原样留着；改了，只动注释段，画面不重新压缩
-        let bytes = match &opts.comment {
+        let mut bytes = match &opts.comment {
             Some(text) => lossless::with_comment(&out.data, text)
                 .map_err(|e| tr_fmt!("无法写入注释：{e}", e = e))?,
             None => out.data,
         };
+        // 无损把原文件的元数据段原样带走，位置信息在序列化好的段上原地抹掉
+        if opts.strip_location {
+            lossless::strip_location(&mut bytes);
+        }
         return Ok(Encoded {
             bytes,
             cut,

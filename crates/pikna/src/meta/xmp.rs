@@ -424,5 +424,89 @@ fn date(s: &str) -> Option<String> {
     Some(format!("{whole_day} {h}:{m}:{s}{zone}"))
 }
 
+/// 把位置信息从 XMP 包里原地抹掉：`exif:GPS` 一家的所有字段，以及 IPTC 一系的地点字段
+/// （城市、省/州、国家、地点）。值的字节改写成空格，长度不变——XML 的结构原样，
+/// 读的人看到空字段。前缀按规范的认（相机与 Adobe 的软件都这么写）；值藏在 RDF 列表
+/// 之类的非常规写法里时认不全，是尽力而为（见 #39 的边界）。
+pub fn strip_location(data: &mut [u8]) {
+    /// `exif:GPS` 是一家子（GPSLatitude、GPSLongitude……），前缀匹配；其余照全名。
+    const NEEDLES: &[&[u8]] = &[
+        b"exif:GPS",
+        b"photoshop:City",
+        b"photoshop:State",
+        b"photoshop:Country",
+        b"Iptc4xmpCore:Location",
+        b"Iptc4xmpCore:CountryCode",
+    ];
+    let mut at = 0;
+    while at < data.len() {
+        // 最近的一处匹配（几个名字互不为前缀，除了 GPS 与 GPSxxx——本就要一起认）
+        let hit = NEEDLES
+            .iter()
+            .filter_map(|n| find(&data[at..], n).map(|rel| at + rel))
+            .min();
+        let Some(hit) = hit else {
+            return;
+        };
+        // 闭合标签里的名字（</exif:GPSLatitude>）不是字段：跳过，免得把标签之间的
+        // 空白甚至别的东西当值抹掉
+        if hit > 0 && data[hit - 1] == b'/' {
+            at = hit + 1;
+            continue;
+        }
+        // 字段名余下的字母数字（GPSLongitude 的 ongitude 部分；全名命中的这里一般没有）。
+        // 基部取命中的最长的针——`exif:GPS` 与全名同时命中时名字的全长才算对。
+        let base = NEEDLES
+            .iter()
+            .filter(|n| data[hit..].starts_with(n))
+            .map(|n| n.len())
+            .max()
+            .unwrap_or(1);
+        let mut cur = hit + base;
+        while data.get(cur).is_some_and(|&b| b.is_ascii_alphanumeric()) {
+            cur += 1;
+        }
+        // 两种写法：属性 `名字="值"`，或元素 `<名字>值<`
+        match data.get(cur) {
+            Some(b'=') => {
+                let q = cur + 1;
+                let Some(&quote) = data.get(q) else {
+                    return;
+                };
+                if quote != b'"' && quote != b'\'' {
+                    at = q;
+                    continue;
+                }
+                let Some(end) = data[q + 1..]
+                    .iter()
+                    .position(|&b| b == quote)
+                    .map(|rel| q + 1 + rel)
+                else {
+                    return;
+                };
+                data[q + 1..end].fill(b' ');
+                at = end;
+            }
+            Some(b'>') => {
+                let start = cur + 1;
+                let end = data[start..]
+                    .iter()
+                    .position(|&b| b == b'<')
+                    .map(|rel| start + rel)
+                    .unwrap_or(data.len());
+                data[start..end].fill(b' ');
+                at = end;
+            }
+            _ => {
+                at = cur.max(hit + 1);
+            }
+        }
+    }
+}
+
+fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
 #[cfg(test)]
 mod tests;

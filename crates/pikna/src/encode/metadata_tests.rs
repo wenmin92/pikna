@@ -232,3 +232,47 @@ fn keeps_metadata_says_what_the_encoders_really_do() {
         assert_eq!(kept, format.keeps_metadata(), "{format:?}");
     }
 }
+
+/// 去掉位置信息：写出的 EXIF 里没有 GPS，原图那份元数据原样不动。
+#[test]
+fn strip_location_erases_gps_but_keeps_the_rest() {
+    let bmp = distinct(8, 8);
+    let (tiff, _) = crate::meta::testkit::gps_exif();
+    let m = Arc::new(Metadata {
+        exif: Some(tiff.clone()),
+        icc: Some(crate::meta::testkit::icc_profile(b"RGB ", 3000, 0x5A)),
+        ..Metadata::default()
+    });
+    // 不抹：GPS 指针在写出的文件里
+    let kept = bytes_of(&bmp, Format::Jpeg, &with(&m));
+    assert!(
+        kept.windows(2).any(|w| w == [0x25, 0x88]),
+        "不抹时 GPS 指针标签（小端 0x8825→25 88）在"
+    );
+    // 抹：GPS 指针与坐标字节都不在，别的元数据还在
+    let mut opts = with(&m);
+    opts.strip_location = true;
+    let stripped = bytes_of(&bmp, Format::Jpeg, &opts);
+    assert_eq!(stripped.len(), kept.len(), "抹保长度");
+    assert!(
+        !stripped.windows(2).any(|w| w == [0x25, 0x88]),
+        "GPS 指针标签（小端）没了"
+    );
+    assert!(
+        !stripped.windows(4).any(|w| w == [35, 0, 0, 0]),
+        "纬度数值没了"
+    );
+    assert!(
+        stripped.windows(3).any(|w| w == b"Cam"),
+        "别的 EXIF 字段还在"
+    );
+    assert!(
+        stripped.windows(4).any(|w| w == b"acsp"),
+        "ICC 配置文件还在"
+    );
+    // 原图那份元数据没动
+    assert_eq!(m.exif.as_deref(), Some(tiff.as_slice()));
+    // PNG 一样抹
+    let stripped_png = bytes_of(&bmp, Format::Png, &opts);
+    assert!(!stripped_png.windows(2).any(|w| w == [0x25, 0x88]));
+}

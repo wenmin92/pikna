@@ -288,6 +288,7 @@ fn every_option_reaches_the_job() {
     assert!(!job.request.keep_meta);
     assert_eq!(job.conflict, Conflict::Skip);
     assert_eq!(job.request.options.jpeg_quality, 55);
+    assert!(!job.request.options.strip_location, "没勾就不进参数");
 }
 
 #[test]
@@ -387,6 +388,15 @@ fn what_is_out_of_sight_does_not_light_up_start() {
 #[test]
 fn shrinking_or_dropping_exif_alone_is_enough_to_start() {
     let mut tool = panel(&["a.png"]);
+    assert_eq!(tool.form.button_enabled("start"), Some(false));
+    // 单勾“去掉位置信息”也算有事可做（转出来少了位置）
+    tick(&mut tool, STRIP, true);
+    assert_eq!(
+        tool.form.button_enabled("start"),
+        Some(true),
+        "原格式 + 去掉位置信息"
+    );
+    tick(&mut tool, STRIP, false);
     assert_eq!(tool.form.button_enabled("start"), Some(false));
     tick(&mut tool, META, false);
     assert_eq!(
@@ -887,6 +897,7 @@ fn starting_hands_back_the_choices_to_remember() {
     tick(&mut tool, SHRINK, true);
     tool.form.set_number(LIMIT, 800);
     tick(&mut tool, META, false);
+    tick(&mut tool, STRIP, true);
     tool.form.set_slider(QUALITY, 55.0);
     let (_, _, _, prefs) = started_with_prefs(press(&mut tool, Key::Enter));
     assert_eq!(
@@ -900,6 +911,7 @@ fn starting_hands_back_the_choices_to_remember() {
             shrink: true,
             limit: 800,
             keep_metadata: false,
+            strip_location: true,
             to_folder: false,
             folder: None,
             watermark: WatermarkPrefs::default(),

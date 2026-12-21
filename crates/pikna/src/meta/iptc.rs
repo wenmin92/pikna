@@ -37,6 +37,45 @@ const CAPTION: u8 = 120;
 /// Photoshop 图像资源里装 IPTC 的那一种的编号。
 pub const PHOTOSHOP_IPTC: u16 = 0x0404;
 
+/// 国家/地区代码（记录 2 的 100 号数据集；名字是 101）。
+const COUNTRY_CODE: u8 = 100;
+
+/// 把地点类的数据集（城市、区内位置、省/州、国家代码与名字）的值原地清零，长度不变。
+/// 数据集的头留着——读的人看到的是一个空字段，而不是半坏的结构。
+pub fn strip_location(data: &mut [u8]) {
+    const LOCATION: [u8; 5] = [CITY, SUBLOCATION, STATE, COUNTRY_CODE, COUNTRY];
+    let mut at = 0;
+    while let Some(rel) = data
+        .get(at..)
+        .and_then(|rest| rest.iter().position(|&b| b == TAG_MARKER))
+    {
+        let tag = at + rel;
+        let Some(&[record, number, hi, lo]) = data.get(tag + 1..tag + 5) else {
+            return;
+        };
+        let mut len = usize::from(u16::from_be_bytes([hi, lo]));
+        let mut start = tag + 5;
+        if len & 0x8000 != 0 {
+            let width = len & 0x7FFF;
+            if !(1..=4).contains(&width) {
+                return;
+            }
+            let Some(bytes) = data.get(start..start + width) else {
+                return;
+            };
+            len = bytes.iter().fold(0, |n, &b| n << 8 | usize::from(b));
+            start += width;
+        }
+        let Some(end) = start.checked_add(len).filter(|&end| end <= data.len()) else {
+            return;
+        };
+        if record == APPLICATION && LOCATION.contains(&number) {
+            data[start..end].fill(0);
+        }
+        at = end;
+    }
+}
+
 /// 读出 IPTC 数据里的说明字段；什么也没读到就是空的。
 pub fn parse(data: &[u8]) -> Descriptive {
     let utf8 = datasets(data).any(|d| (d.record, d.number) == CHARSET && d.value == UTF8);
@@ -103,6 +142,41 @@ pub fn in_photoshop(rest: &[u8]) -> Option<&[u8]> {
     photoshop_resources(rest)
         .find(|&(id, _)| id == PHOTOSHOP_IPTC)
         .map(|(_, data)| data)
+}
+
+/// 在 Photoshop 图像资源（JPEG 的 APP13）里找到 IPTC 块，把地点类的数据集原地清零。
+/// 与 [`photoshop_resources`] 同一个走法，只是带着位置、可以改；结构读不通就停手。
+pub fn strip_location_in_photoshop(data: &mut [u8]) {
+    let mut at = 0;
+    loop {
+        if data.get(at..at + 4) != Some(b"8BIM") {
+            return;
+        }
+        let Some(&[hi, lo]) = data.get(at + 4..at + 6) else {
+            return;
+        };
+        let id = u16::from_be_bytes([hi, lo]);
+        let Some(&name_len) = data.get(at + 6) else {
+            return;
+        };
+        let size_at = at + 6 + ((usize::from(name_len) + 2) & !1);
+        let Some(size) = data.get(size_at..size_at + 4) else {
+            return;
+        };
+        let size = u32::from_be_bytes([size[0], size[1], size[2], size[3]]) as usize;
+        let data_at = size_at + 4;
+        let Some(end) = data_at.checked_add(size).filter(|&end| end <= data.len()) else {
+            return;
+        };
+        if id == PHOTOSHOP_IPTC {
+            strip_location(&mut data[data_at..end]);
+        }
+        // 数据补成偶数字节；最后一块缺了填充字节就到此为止
+        at = end + (size & 1);
+        if at > data.len() {
+            return;
+        }
+    }
 }
 
 /// 一个数据集。

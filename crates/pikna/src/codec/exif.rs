@@ -107,6 +107,17 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// 条目装不下的值数据的位置与字节数（在数据里的、类型认识的才有）；就放在条目里的是 `None`。
+    fn spilled_value(&self, entry: usize) -> Option<(usize, usize)> {
+        let size = unit(self.u16(entry + 2)?)?.checked_mul(self.u32(entry + 4)? as usize)?;
+        if size <= 4 {
+            return None;
+        }
+        let at = usize::try_from(i64::from(self.u32(entry + 8)?).checked_add(self.shift)?).ok()?;
+        self.data.get(at..at.checked_add(size)?)?;
+        Some((at, size))
+    }
+
     /// 位置 `entry` 处的条目，连同值的原始字节：值不超过 4 字节就在条目里，否则条目里是它的偏移。
     /// 类型不认识、值超过 `max` 字节、或者跑到数据之外的，是 `None`。
     fn raw_entry(&self, entry: usize, max: usize) -> Option<RawEntry<'a>> {
@@ -204,6 +215,60 @@ pub fn portable(exif: &[u8]) -> Option<Vec<u8>> {
         next.fill(0);
     }
     Some(tiff)
+}
+
+/// 把 GPS 子表从 TIFF 数据里原地抹掉：主表里指向它的条目、它的条目表，以及条目们
+/// 引用的值数据全部清零，长度不变。真正删掉这些字节要重排数据，而 MakerNote 之类的
+/// 地方可能存着绝对偏移，一挪就坏（见 #39 的评估）；清零之后读表的看不到 GPS 指针，
+/// 翻字节的也找不到坐标。数据畸形时尽力而为：能确认的区间才清，不 panic。
+pub fn strip_gps(tiff: &mut [u8]) {
+    // 先规划出所有要清零的区间（位置，字节数），再动手——读与写分开，借用才不打架。
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    {
+        let Some(r) = Reader::new(tiff) else {
+            return;
+        };
+        let Some((ifd, _)) = r.first_ifd() else {
+            return;
+        };
+        // 主表里指向 GPS 子表的条目：不管类型对不对，这个条目自己都要抹掉
+        let mut sub = None;
+        for entry in r.positions(ifd) {
+            if r.u16(entry) == Some(GPS_IFD) {
+                ranges.push((entry, ENTRY));
+                // 只有类型是 LONG 或 IFD 时，值字段才真是子表的偏移，才跟过去
+                if matches!(r.u16(entry + 2), Some(LONG) | Some(IFD)) {
+                    sub = r.u32(entry + 8).map(|at| at as usize);
+                }
+                break;
+            }
+        }
+        if let Some(sub) = sub {
+            // 子表的条目数自己先抹掉：光这一步，读表的就已经什么也看不到了
+            if r.u16(sub).is_some() {
+                ranges.push((sub, 2));
+            }
+            let count = r.u16(sub).map_or(0, usize::from).min(MAX_ENTRIES);
+            for entry in r.positions(sub) {
+                ranges.push((entry, ENTRY));
+                // 装不进条目的值在条目外的数据区，一并抹掉
+                if let Some(range) = r.spilled_value(entry) {
+                    ranges.push(range);
+                }
+            }
+            // “下一个 IFD”的指针（跟在条目表后面）
+            if let Some(next) = Reader::entry(sub, count) {
+                if r.data.get(next..next + 4).is_some() {
+                    ranges.push((next, 4));
+                }
+            }
+        }
+    }
+    for (at, len) in ranges {
+        if let Some(slot) = tiff.get_mut(at..at + len) {
+            slot.fill(0);
+        }
+    }
 }
 
 /// 指向 Exif 子 IFD 与 GPS 子 IFD 的标签，以及 Exif 子 IFD 里记录有效图像宽、高的两个标签。
@@ -480,5 +545,102 @@ mod tests {
         let out = portable(short).unwrap();
         assert_eq!(orientation(&out), Some(1));
         assert_eq!(out.len(), short.len());
+    }
+
+    /// 带 GPS 子表的 TIFF（小端）：主表有方向（内联）、一个 ASCII 标签和 GPS 指针；
+    /// GPS 子表有内联的南北纬参考与装不进条目的经纬度（RATIONAL×3，各 24 字节）。
+    fn tiff_with_gps() -> (Vec<u8>, usize) {
+        let le32 = u32::to_le_bytes;
+        let le16 = u16::to_le_bytes;
+        let mut t = b"II".to_vec();
+        t.extend(le16(42));
+        t.extend(le32(8));
+        // 主表 3 个条目：方向、Make（内联 ASCII）、GPS 指针
+        t.extend(le16(3));
+        t.extend(le16(ORIENTATION));
+        t.extend(le16(SHORT));
+        t.extend(le32(1));
+        t.extend(le16(6));
+        t.extend([0, 0]);
+        t.extend(le16(0x010F)); // Make
+        t.extend(le16(2));
+        t.extend(le32(4));
+        t.extend(b"Cam\0");
+        t.extend(le16(GPS_IFD));
+        t.extend(le16(LONG));
+        t.extend(le32(1));
+        let ptr_at = t.len();
+        t.extend(le32(0)); // 偏移回头再填
+        t.extend(le32(0)); // 下一个 IFD：没有
+                           // GPS 子表：纬度参考（内联）、纬度（RATIONAL×3，外置）
+        let sub = t.len();
+        t.extend(le16(2));
+        t.extend(le16(0x0001));
+        t.extend(le16(2));
+        t.extend(le32(2));
+        t.extend(b"N\0\0\0");
+        t.extend(le16(0x0002));
+        t.extend(le16(5));
+        t.extend(le32(3));
+        let lat_ptr_at = t.len();
+        t.extend(le32(0));
+        t.extend(le32(0)); // 下一个 IFD
+                           // 纬度的值数据：35°40'30" → (35,1)(40,1)(30,1)
+        let lat = t.len();
+        for v in [35u32, 1, 40, 1, 30, 1] {
+            t.extend(le32(v));
+        }
+        // 回填两个偏移
+        let sub32 = le32(sub as u32);
+        t[ptr_at..ptr_at + 4].copy_from_slice(&sub32);
+        let lat32 = le32(lat as u32);
+        t[lat_ptr_at..lat_ptr_at + 4].copy_from_slice(&lat32);
+        (t, lat)
+    }
+
+    #[test]
+    fn strip_gps_erases_the_sub_table_and_its_values() {
+        let (mut t, lat) = tiff_with_gps();
+        let len = t.len();
+        assert!(t.windows(2).any(|w| w == [35, 0]), "纬度数据先在里头");
+        strip_gps(&mut t);
+        assert_eq!(t.len(), len, "长度不变");
+        // 纬度的值数据清零了
+        assert!(t[lat..lat + 24].iter().all(|&b| b == 0));
+        // 主表里没有 GPS 指针了，别的条目完好
+        let r = Reader::new(&t).unwrap();
+        let (ifd, count) = r.first_ifd().unwrap();
+        let mut tags = Vec::new();
+        for i in 0..count {
+            tags.push(r.u16(Reader::entry(ifd, i).unwrap()).unwrap());
+        }
+        assert!(!tags.contains(&GPS_IFD), "GPS 指针条目没了");
+        assert!(tags.contains(&ORIENTATION) && tags.contains(&0x010F));
+        assert_eq!(orientation(&t), Some(6), "方向不受影响");
+    }
+
+    #[test]
+    fn strip_gps_leaves_gps_free_and_broken_data_alone() {
+        // 没有 GPS 的：一字节不动
+        let plain = tiff_with_orientation(true, SHORT, 6, 0);
+        let mut copy = plain.clone();
+        strip_gps(&mut copy);
+        assert_eq!(copy, plain);
+        // 畸形与空的：不 panic
+        strip_gps(&mut []);
+        strip_gps(&mut b"garbage".to_vec());
+        // GPS 指针指到数据之外：只抹掉主表里的条目，不越界写
+        let (mut t, _) = tiff_with_gps();
+        let len = t.len();
+        let entry = {
+            let r = Reader::new(&t).unwrap();
+            let (ifd, _) = r.first_ifd().unwrap();
+            r.positions(ifd)
+                .find(|&entry| r.u16(entry) == Some(GPS_IFD))
+                .unwrap()
+        };
+        t[entry + 8..entry + 12].copy_from_slice(&9_999_999u32.to_le_bytes());
+        strip_gps(&mut t);
+        assert_eq!(t.len(), len);
     }
 }

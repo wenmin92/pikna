@@ -109,6 +109,69 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
 }
 
+/// 把位置信息从序列化好的 JPEG 里原地抹掉（无损保存把原文件的元数据段原样带走，
+/// 隐私敏感的部分在这里过一遍）：APP1 里 EXIF 的 GPS 子表、XMP 的位置字段，
+/// APP13（Photoshop）里 IPTC 的地点字段。全部长度不变，扫不动了就停手。
+pub fn strip_location(data: &mut [u8]) {
+    if data.get(..2) != Some(&[0xFF, 0xD8]) {
+        return;
+    }
+    // 先走出各段的位置（与 parse::Cursor 同一个走法），再逐段动手——读与写分开。
+    let mut segments = Vec::new();
+    let mut pos = 2;
+    loop {
+        while data.get(pos).is_some_and(|&b| b != 0xFF) {
+            pos += 1;
+        }
+        while data.get(pos + 1) == Some(&0xFF) {
+            pos += 1;
+        }
+        let Some(&m) = data.get(pos + 1) else {
+            break;
+        };
+        pos += 2;
+        if m == 0x00 || m == 0x01 || (0xD0..=0xD7).contains(&m) {
+            continue;
+        }
+        // 扫描开始（0xDA）之后是熵编码的数据，元数据段不会再出现
+        if m == 0xDA || m == 0xD9 {
+            break;
+        }
+        let Some(len) = data
+            .get(pos..pos + 2)
+            .map(|b| usize::from(b[0]) << 8 | usize::from(b[1]))
+            .filter(|&n| n >= 2)
+        else {
+            break;
+        };
+        let (start, end) = (pos + 2, pos + len);
+        if data.get(start..end).is_none() {
+            break;
+        }
+        segments.push((m, start, end));
+        pos += len;
+    }
+    for (m, start, end) in segments {
+        let body = &mut data[start..end];
+        match m {
+            // APP1：EXIF 或 XMP
+            0xE1 if body.starts_with(EXIF) => {
+                exif::strip_gps(&mut body[EXIF.len()..]);
+            }
+            0xE1 if body.starts_with(XMP) => {
+                crate::meta::xmp::strip_location(&mut body[XMP.len()..]);
+            }
+            // APP13：Photoshop 资源里的 IPTC
+            0xED if body.starts_with(b"Photoshop 3.0\0") => {
+                crate::meta::iptc::strip_location_in_photoshop(
+                    &mut body[b"Photoshop 3.0\0".len()..],
+                );
+            }
+            _ => {}
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -249,5 +312,61 @@ mod tests {
         };
         adjust(&mut same, Orient::NONE);
         assert_eq!(same.segments.len(), 1);
+    }
+
+    /// 序列化 JPEG 的段级抹除：EXIF 的 GPS、XMP 的位置、IPTC 的地点，全部原地消失。
+    #[test]
+    fn strip_location_in_a_serialized_jpeg() {
+        // 段：FF xx 长度(2be，含长度自己) 内容
+        fn seg(marker: u8, body: &[u8]) -> Vec<u8> {
+            let mut s = vec![0xFF, marker];
+            s.extend(((body.len() + 2) as u16).to_be_bytes());
+            s.extend(body);
+            s
+        }
+        let (tiff, _) = crate::meta::testkit::gps_exif();
+        let exif_seg = seg(0xE1, &[EXIF, &tiff].concat());
+        let xmp = b"http://ns.adobe.com/xap/1.0/\0<rdf:Description exif:GPSLatitude=\"31.23\" photoshop:City=\"Shanghai\"/>";
+        let xmp_seg = seg(0xE1, xmp);
+        // APP13：Photoshop 3.0\0 + 8BIM 0x0404 资源，里头一个 IPTC 城市
+        let mut app13 = b"Photoshop 3.0\0".to_vec();
+        let iptc = [0x1C, 2, 90, 0, 6, b'S', b'h', b'a', b'n', b'g', b'h'];
+        app13.extend(b"8BIM");
+        app13.extend(0x0404u16.to_be_bytes());
+        app13.push(0); // 空名字（补成偶数）
+        app13.push(0);
+        app13.extend((iptc.len() as u32).to_be_bytes());
+        app13.extend(iptc);
+        app13.extend([0]); // 偶数填充
+        let iptc_seg = seg(0xED, &app13);
+        let mut jpeg = vec![0xFF, 0xD8];
+        jpeg.extend(&exif_seg);
+        jpeg.extend(&xmp_seg);
+        jpeg.extend(&iptc_seg);
+        jpeg.extend(seg(0xDA, &[1, 2, 3])); // SOS
+        jpeg.extend([0xFF, 0xD9]);
+        let len = jpeg.len();
+        strip_location(&mut jpeg);
+        assert_eq!(jpeg.len(), len, "长度不变");
+        assert!(
+            !jpeg.windows(2).any(|w| w == [0x25, 0x88]),
+            "GPS 指针标签没了"
+        );
+        assert!(!jpeg.windows(4).any(|w| w == [35, 0, 0, 0]), "纬度没了");
+        assert!(!jpeg.windows(5).any(|w| w == b"31.23"), "XMP 的坐标没了");
+        assert!(
+            !jpeg.windows(8).any(|w| w == b"Shanghai"),
+            "XMP 与 IPTC 的城市都没了"
+        );
+        assert!(jpeg.windows(3).any(|w| w == b"Cam"), "别的 EXIF 字段还在");
+        // SOS 之后的字节不碰
+        assert!(jpeg.windows(2).any(|w| w == [0xFF, 0xD9]));
+    }
+
+    #[test]
+    fn strip_location_survives_broken_jpegs() {
+        strip_location(&mut []);
+        strip_location(&mut b"junk".to_vec());
+        strip_location(&mut [0xFF, 0xD8, 0xFF]); // 截断
     }
 }

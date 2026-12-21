@@ -26,6 +26,7 @@ mod fuzz_tests;
 mod tests;
 
 pub use dihedral::Orient;
+pub use meta::strip_location;
 pub use parse::MAX_COMMENT_BYTES;
 
 use std::fmt;

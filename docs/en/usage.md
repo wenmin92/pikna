@@ -585,6 +585,9 @@ Output:
       --strip           leave out EXIF, color profiles and PNG text such as
                         author and title (they are kept by default, if the
                         output format can hold them)
+      --strip-location  keep them but erase where the shot was taken
+                        (GPS coordinates, city names); --strip drops
+                        everything
       --page <pages>    which pages of PDF, AI, multi-page TIFF and DCX to
                         convert (counting from 1): 3 | 2-5 | 4- | all | 1,3,5-8,
                         default the first page only; one file per page, named

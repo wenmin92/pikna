@@ -39,8 +39,10 @@ const LIMIT: usize = SHRINK + 1;
 /// 再往下连着十二行水印选项（见 [`watermark_rows`]）：这里是第一行（「加水印」开关）。
 const WM: usize = LIMIT + 1;
 const META: usize = WM + watermark_rows::ROWS;
+/// 去掉位置信息：跟着“保留元数据”一行。
+const STRIP: usize = META + 1;
 /// 页码框：文档（PDF、AI、多页 TIFF）转哪几页。
-const PAGES: usize = META + 1;
+const PAGES: usize = STRIP + 1;
 const CONFLICT: usize = PAGES + 1;
 const TARGET: usize = CONFLICT + 1;
 const NOTE: usize = TARGET + 1;
@@ -249,6 +251,7 @@ fn topic_of(i: usize) -> Option<Topic> {
         QUALITY => Some(Topic::Quality),
         SHRINK | LIMIT => Some(Topic::Shrink),
         META => Some(Topic::Metadata),
+        STRIP => Some(Topic::Strip),
         _ if (JPEG..JPEG + jpeg_rows::ROWS).contains(&i) => jpeg_rows::topic(i - JPEG),
         WEBP => webp_rows::topic(),
         _ if (COLORS..COLORS + color_rows::ROWS).contains(&i) => color_rows::topic(i - COLORS),
@@ -266,11 +269,14 @@ fn jpeg_untouched(form: &Form) -> bool {
 
 /// 什么都没选：原格式、不缩小、还保留 EXIF、JPEG 与颜色的选项也没动、也没点名转哪几页——
 /// 转出来和原来一样，没有意义。藏起来的选项（同要输出的格式无关）一概不算。
+/// “去掉位置信息”勾着而且元数据真的会带走时，转出来就比原来少了位置，算得上一件事。
 fn nothing_to_change(form: &Form) -> bool {
+    let strip_counts = !form.is_hidden(STRIP) && form.checked(STRIP) && form.checked(META);
     chosen_format(form).is_none()
         && !watermark_rows::on(form, WM)
         && !form.checked(SHRINK)
         && (form.is_hidden(META) || form.checked(META))
+        && !strip_counts
         && jpeg_untouched(form)
         && webp_rows::untouched(form, WEBP)
         && color_rows::untouched(form, COLORS)
@@ -409,10 +415,10 @@ impl State {
             ]
             .into_iter()
             .chain(watermark_rows::fields(&prefs.watermark))
-            .chain([Field::check(
-                tr("保留 EXIF、色彩配置与说明"),
-                prefs.keep_metadata,
-            )]),
+            .chain([
+                Field::check(tr("保留 EXIF、色彩配置与说明"), prefs.keep_metadata),
+                Field::check(tr("去掉位置信息"), prefs.strip_location),
+            ]),
         );
         fields.extend([
             Field::input(tr("页码"), "", PAGES_CHARS)
@@ -565,6 +571,8 @@ impl State {
         jpeg_rows::show(form, JPEG, jpeg);
         color_rows::arrange(form, COLORS, &outputs);
         form.set_field_hidden(META, !outputs.iter().any(|f| f.keeps_metadata()));
+        form.set_field_hidden(STRIP, !outputs.iter().any(|f| f.keeps_metadata()));
+        form.set_field_enabled(STRIP, form.checked(META));
         form.set_field_enabled(LIMIT, form.checked(SHRINK));
         form.set_field_hidden(PAGES, !self.paged);
         form.set_enabled("browse", form.selected(TARGET) == 1);
@@ -688,6 +696,7 @@ impl State {
             shrink: form.checked(SHRINK),
             limit: u32::try_from(form.number(LIMIT).clamp(1, MAX_SIDE as i64)).unwrap_or(1),
             keep_metadata: form.checked(META),
+            strip_location: form.checked(STRIP),
             to_folder: form.selected(TARGET) == 1,
             folder: self.folder.clone(),
             watermark: WatermarkPrefs {
@@ -729,6 +738,7 @@ impl State {
             jpeg_quality: quality,
             webp_quality: quality,
             webp_lossless: webp_rows::read(form, WEBP),
+            strip_location: form.checked(STRIP),
             ..Options::default()
         };
         jpeg_rows::read(form, JPEG).apply(&mut options);

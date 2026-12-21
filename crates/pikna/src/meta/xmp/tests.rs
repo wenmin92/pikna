@@ -390,3 +390,56 @@ fn a_property_that_is_cut_off_is_not_reported() {
     assert_eq!(d.rating, Some(3));
     assert_eq!(d.title, None);
 }
+
+#[test]
+fn strip_location_erases_gps_and_place_fields() {
+    let mut data = PACKET.as_bytes().to_vec();
+    // 加一对 GPS 字段：属性写法与元素写法各一
+    let extra = data.len();
+    data.extend_from_slice(
+        b"<rdf:Description exif:GPSLatitude=\"31.23,117.45\" exif:GPSLongitude=\"121.47\"><exif:GPSAltitude>15.5</exif:GPSAltitude></rdf:Description>",
+    );
+    let _ = extra;
+    let len = data.len();
+    strip_location(&mut data);
+    assert_eq!(data.len(), len, "长度不变");
+    let text = String::from_utf8_lossy(&data);
+    assert!(!text.contains("31.23"), "纬度数字没了");
+    assert!(!text.contains("121.47"), "经度数字没了");
+    assert!(!text.contains("15.5"), "高度数字没了");
+    assert!(
+        !text.contains(">China<") && !text.contains("=\"China\""),
+        "国家没了"
+    );
+    assert!(!text.contains("Shanghai"), "城市与州没了");
+    assert!(!text.contains("The Bund"), "地点没了");
+    // 结构完好：标签与引号都在
+    assert!(text.contains("exif:GPSLatitude=\""), "字段名还在，值空了");
+    assert!(text.contains("photoshop:Country=\""), "");
+    // 不是位置的字段完好
+    let d = parse(&data);
+    assert_eq!(d.rating, Some(4));
+    assert_eq!(d.headline.as_deref(), Some("外滩的黄昏"));
+    assert_eq!(d.authors, ["张三", "李四"]);
+}
+
+#[test]
+fn strip_location_survives_broken_input() {
+    strip_location(&mut []);
+    strip_location(&mut b"junk".to_vec());
+    // 引号不闭合、元素不闭合：不 panic，不越界
+    strip_location(&mut b"exif:GPSLatitude=\"31.23".to_vec());
+    strip_location(&mut b"<exif:GPSLatitude>31.23".to_vec());
+    // 没有位置字段的：一字节不动
+    let plain = b"<dc:title>hello</dc:title>".to_vec();
+    let mut copy = plain.clone();
+    strip_location(&mut copy);
+    assert_eq!(copy, plain);
+    // 闭合标签里的名字不是字段：跟在后面的内容（哪怕不是空白）一点不抹
+    let mixed = b"<exif:GPSLatitude>1.5</exif:GPSLatitude>keep-me<dc:title>x</dc:title>".to_vec();
+    let mut m = mixed.clone();
+    strip_location(&mut m);
+    let text = String::from_utf8_lossy(&m);
+    assert!(text.contains("keep-me"), "闭合标签之后的内容完好");
+    assert!(!text.contains("1.5"), "值还是抹了");
+}

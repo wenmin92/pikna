@@ -29,6 +29,7 @@ const COLORS: usize = Rows::new(false).colors;
 const DITHER: usize = COLORS + 1;
 const LEVEL: usize = COLORS + 2;
 const META: usize = Rows::new(false).meta;
+const STRIP: usize = Rows::new(false).strip;
 const PREVIEW: usize = Rows::new(false).preview;
 const SIZE: usize = Rows::new(false).size;
 const NOTE: usize = Rows::new(false).note;
@@ -461,11 +462,16 @@ fn the_preview_picture_follows_the_format_and_the_switch() {
 fn saving_hands_over_the_format_the_options_and_the_prefs() {
     let mut tool = open_with(tagged(40, 30), Format::Jpeg, None);
     set_quality(&mut tool, 72.0);
+    // 默认勾着（分享场景隐私优先）；取消它，参数与记下的选择都跟着变
+    assert!(tool.form.checked(STRIP), "另存为默认勾上去掉位置");
+    tool.form.set_checked(STRIP, false);
+    tool.on_event(Event::Changed(STRIP));
     let Outcome::SaveTo(choice) = tool.on_event(Event::Button("save")) else {
         panic!("应该交出选择");
     };
     assert_eq!(choice.format, Format::Jpeg);
     assert_eq!(choice.opts.jpeg_quality, 72);
+    assert!(!choice.opts.strip_location, "没勾就没有");
     let meta = choice.opts.meta.expect("勾着保留，图里也有");
     assert_eq!(meta.exif, Some(vec![1, 2, 3]));
     assert_eq!(
@@ -476,6 +482,7 @@ fn saving_hands_over_the_format_the_options_and_the_prefs() {
             jpeg: JpegPrefs::default(),
             colors: ColorPrefs::default(),
             keep_metadata: true,
+            strip_location: false,
             preview: true,
             lossless: true,
         }

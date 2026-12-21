@@ -110,6 +110,8 @@ pub struct Job {
     pub pages: Pages,
     /// 不把原图的 EXIF、色彩配置文件与 PNG 的别的文字块带进输出。
     pub strip: bool,
+    /// 带进的元数据里抹掉拍摄地点（GPS 坐标、城市名等），其余照常保留。
+    pub strip_location: bool,
     /// 同时做几个；`None` 按处理器核数。
     pub jobs: Option<usize>,
 }
@@ -130,6 +132,7 @@ impl Job {
                 colors: self.colors,
                 dither: self.dither,
                 png_level: self.png_level,
+                strip_location: self.strip_location,
                 ..Options::default()
             },
             keep_meta: !self.strip,

@@ -239,6 +239,8 @@ impl App {
         };
         let prefs = ExportPrefs {
             keep_metadata: true,
+            // 覆盖原图是就地修改：位置信息同其余元数据一样留着，剥位置请用另存为或转换出副本
+            strip_location: false,
             ..self.settings.state.export.clone()
         };
         let choice = remembered_save_choice(pic.clone(), self.frame, format, &prefs);

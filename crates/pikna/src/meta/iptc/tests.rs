@@ -351,3 +351,37 @@ fn photoshop_resources_without_iptc_or_with_a_broken_structure_give_none() {
     let junk_after = [resource(0x03ED, "", b"x"), b"JUNKJUNKJUNK".to_vec()].concat();
     assert_eq!(in_photoshop(&junk_after), None);
 }
+
+#[test]
+fn strip_location_erases_only_the_place_fields() {
+    let mut data = typical();
+    let len = data.len();
+    strip_location(&mut data);
+    assert_eq!(data.len(), len, "长度不变");
+    let d = parse(&data);
+    assert_eq!(d.city, None, "城市没了");
+    assert_eq!(d.place, None);
+    assert_eq!(d.state, None);
+    assert_eq!(d.country, None);
+    // 别的字段完好
+    assert_eq!(d.title, some("外滩"));
+    assert_eq!(d.authors, ["张三", "李四"]);
+    assert_eq!(d.keywords, ["上海", "夜景"], "关键词不是地点字段，留着");
+    assert!(d.taken.is_some());
+    // 字节层面：城市值的原文（与标题同一个词）只剩标题那一处
+    let count = data
+        .windows("上海".len())
+        .filter(|w| *w == "上海".as_bytes())
+        .count();
+    assert_eq!(count, 1, "关键词里的上海还在，城市里的没了");
+}
+
+#[test]
+fn strip_location_survives_broken_data() {
+    strip_location(&mut []);
+    strip_location(&mut b"junk".to_vec());
+    // 截断的：不 panic，不清到界外
+    let mut data = typical();
+    data.truncate(data.len() - 3);
+    strip_location(&mut data);
+}

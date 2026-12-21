@@ -451,7 +451,9 @@ fn batch_options_and_their_defaults() {
     let j = job(&["convert", "a.png", "--skip-existing", "--strip", "-j", "3"]);
     assert_eq!(j.conflict, Conflict::Skip);
     assert!(j.strip);
+    assert!(!j.strip_location);
     assert_eq!(j.jobs, Some(3));
+    assert!(job(&["convert", "a.png", "--strip-location"]).strip_location);
     assert_eq!(job(&["convert", "a.png", "--jobs=1"]).jobs, Some(1));
     for bad in ["0", "65", "many"] {
         assert!(
@@ -1183,6 +1185,70 @@ fn the_comment_reaches_the_files_that_are_written() {
     let (code, bmp) = convert(&noted, "out.bmp", &["--comment", "用不上"]);
     assert_eq!(code, 0);
     assert!(codec::load(&bmp).is_ok());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// `--strip-location`：GPS 抹掉，其余元数据照带（长度不变）；`--strip` 什么都不带。
+#[test]
+fn strip_location_erases_gps_but_keeps_the_rest() {
+    let dir = std::env::temp_dir().join(format!("pikna-cli-strip-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    // 造一张带 GPS 的 JPEG：EXIF 有 GPS 子表与 Make，另有 ICC 配置
+    let input = dir.join("gps.jpg");
+    let (w, h) = (16, 16);
+    let px = (0..w * h)
+        .map(|i| 0xFF00_0000 | (i as u32).wrapping_mul(0x0001_0203) & 0x00FF_FFFF)
+        .collect();
+    let bmp = Bitmap::from_argb(w, h, px, true);
+    let (tiff, _) = crate::meta::testkit::gps_exif();
+    let meta = std::sync::Arc::new(crate::meta::Metadata {
+        exif: Some(tiff),
+        icc: Some(crate::meta::testkit::icc_profile(b"RGB ", 3000, 0x5A)),
+        ..Default::default()
+    });
+    let frames = [crate::encode::Frame {
+        bmp: &bmp,
+        delay: Duration::ZERO,
+    }];
+    let bytes = crate::encode::encode(
+        &frames,
+        crate::encode::Format::Jpeg,
+        &crate::encode::Options {
+            meta: Some(meta),
+            ..crate::encode::Options::default()
+        },
+    )
+    .unwrap();
+    fs::write(&input, bytes).unwrap();
+    let convert = |to: &str, extra: &[&str]| -> Vec<u8> {
+        let (from_arg, out) = (input.display().to_string(), dir.join(to));
+        let out_arg = out.display().to_string();
+        let mut a = vec!["convert", from_arg.as_str(), "-o", out_arg.as_str()];
+        a.extend_from_slice(extra);
+        assert_eq!(convert_all(&job(&a)), 0, "{to}");
+        fs::read(&out).unwrap()
+    };
+
+    // 默认：GPS 指针标签（小端 0x8825→25 88）在
+    let kept = convert("kept.jpg", &[]);
+    assert!(kept.windows(2).any(|w| w == [0x25, 0x88]), "默认 GPS 在");
+    // --strip-location：GPS 没了，Make 与 ICC 照带，长度不变（抹除是保长的）
+    let stripped = convert("stripped-loc.jpg", &["--strip-location"]);
+    assert!(
+        !stripped.windows(2).any(|w| w == [0x25, 0x88]),
+        "GPS 指针标签没了"
+    );
+    assert!(
+        !stripped.windows(4).any(|w| w == [35, 0, 0, 0]),
+        "纬度数值没了"
+    );
+    assert!(stripped.windows(3).any(|w| w == b"Cam"), "Make 照带");
+    assert!(stripped.windows(4).any(|w| w == b"acsp"), "ICC 照带");
+    assert_eq!(stripped.len(), kept.len(), "抹保长度");
+    // --strip：什么都不带
+    let bare = convert("bare.jpg", &["--strip"]);
+    assert!(!bare.windows(3).any(|w| w == b"Cam"), "Make 也不在了");
     let _ = fs::remove_dir_all(&dir);
 }
 

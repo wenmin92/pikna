@@ -67,6 +67,19 @@ pub const MAX_NOTE_CHARS: usize = 4096;
 pub const MAX_CARRIED_BYTES: usize = 4 << 20;
 pub const MAX_CARRIED: usize = 256;
 
+impl Metadata {
+    /// 去掉位置信息后的一个副本：EXIF 的 GPS 子表原地清零（见 [`crate::codec::exif::strip_gps`]）。
+    /// XMP 与 IPTC 保存时本就不写回（见模块文档），不用动；无损保存的原样复制另走
+    /// [`crate::lossless::strip_location`]。原图的那份不动——详细信息面板还看着呢。
+    pub fn without_location(&self) -> Metadata {
+        let mut out = self.clone();
+        if let Some(exif) = &mut out.exif {
+            crate::codec::exif::strip_gps(exif);
+        }
+        out
+    }
+}
+
 /// 夹带的文字：去掉首尾空白，太长的截断并加省略号；空的不要。
 pub fn note(name: &str, text: &str) -> Option<(String, String)> {
     let name = name.trim();
@@ -113,6 +126,55 @@ impl Metadata {
 
 #[cfg(test)]
 pub(crate) mod testkit {
+    /// 一份带 GPS 子表的 EXIF（小端 TIFF）：主表有方向与 Make，GPS 子表有内联的纬度参考
+    /// 与外置的纬度（35°40'30"，RATIONAL×3，装不进条目）。返回（数据，纬度值数据的位置）。
+    pub fn gps_exif() -> (Vec<u8>, usize) {
+        let le32 = u32::to_le_bytes;
+        let le16 = u16::to_le_bytes;
+        let mut t = b"II".to_vec();
+        t.extend(le16(42));
+        t.extend(le32(8));
+        t.extend(le16(3));
+        // 方向 = 1
+        t.extend(le16(0x0112));
+        t.extend(le16(3));
+        t.extend(le32(1));
+        t.extend(le16(1));
+        t.extend([0, 0]);
+        // Make 内联 ASCII
+        t.extend(le16(0x010F));
+        t.extend(le16(2));
+        t.extend(le32(4));
+        t.extend(b"Cam\0");
+        // GPS 指针（LONG），偏移回头填
+        t.extend(le16(0x8825));
+        t.extend(le16(4));
+        t.extend(le32(1));
+        let ptr_at = t.len();
+        t.extend(le32(0));
+        t.extend(le32(0));
+        // GPS 子表：纬度参考（内联）+ 纬度（外置 RATIONAL×3）
+        let sub = t.len();
+        t.extend(le16(2));
+        t.extend(le16(0x0001));
+        t.extend(le16(2));
+        t.extend(le32(2));
+        t.extend(b"N\0\0\0");
+        t.extend(le16(0x0002));
+        t.extend(le16(5));
+        t.extend(le32(3));
+        let lat_ptr_at = t.len();
+        t.extend(le32(0));
+        t.extend(le32(0));
+        let lat = t.len();
+        for v in [35u32, 1, 40, 1, 30, 1] {
+            t.extend(le32(v));
+        }
+        t[ptr_at..ptr_at + 4].copy_from_slice(&le32(sub as u32));
+        t[lat_ptr_at..lat_ptr_at + 4].copy_from_slice(&le32(lat as u32));
+        (t, lat)
+    }
+
     /// 一份只有文件头的“配置文件”：颜色空间由 `space` 指定，其余填 `fill`。
     pub fn icc_profile(space: &[u8; 4], len: usize, fill: u8) -> Vec<u8> {
         let mut p = vec![fill; len.max(super::ICC_HEADER)];
