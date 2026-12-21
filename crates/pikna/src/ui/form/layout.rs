@@ -155,8 +155,10 @@ pub fn text_width(s: &str, em: i32) -> i32 {
 /// （凑足固定的行数、截断过长的结果）。
 pub fn wrapped(s: &str, width_em: f32) -> String {
     // 一个字号按 100 算：中日韩字符 100，其余 56
-    let advance = |c: char| if c.is_ascii() { 56 } else { 100 };
-    wrap_lines(s, (width_em * 100.0).round() as i32, &mut |c| advance(c)).join("\n")
+    wrap_lines(s, (width_em * 100.0).round() as i32, &mut |s: &str| {
+        s.chars().map(|c| if c.is_ascii() { 56 } else { 100 }).sum()
+    })
+    .join("\n")
 }
 
 /// 一行文字有多宽，单位是百分之一个字号（中日韩字符 100，其余 58）：面板折行用的估算
@@ -228,7 +230,11 @@ pub fn listed(lead: &str, items: &[String], sep: &str, width_em: f32, lines: usi
 pub fn text_paragraphs(s: &str, width: i32, em: i32) -> Vec<Vec<String>> {
     let max = (i64::from(width) * 100 / i64::from(em.max(1))) as i32;
     s.lines()
-        .map(|para| wrap_lines(para, max, &mut |c| if c.is_ascii() { 58 } else { 100 }))
+        .map(|para| {
+            wrap_lines(para, max, &mut |s: &str| {
+                s.chars().map(|c| if c.is_ascii() { 58 } else { 100 }).sum()
+            })
+        })
         .collect()
 }
 

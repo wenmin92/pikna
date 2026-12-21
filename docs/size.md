@@ -97,10 +97,10 @@ cargo build --release --no-default-features
 cargo build --release --no-default-features --features "gif,webp,legacy,tiff"
 
 # 完整版去掉 PDF（约 6.9 MiB）
-cargo build --release --no-default-features --features "gif,webp,legacy,tiff,jxl,psd,hdr,dds,jp2,svg,svg-text,eps,projects,exr,film,fits,retro,raw,metafile,xcf,aseprite,blend,ktx,zstd,rar,sevenz"
+cargo build --release --no-default-features --features "gif,webp,legacy,tiff,jxl,psd,hdr,dds,jp2,svg,svg-text,eps,projects,exr,film,fits,retro,raw,metafile,xcf,aseprite,blend,ktx,zstd,rar,sevenz,shaping"
 ```
 
-Cargo 没有“默认里去掉某几项”的写法，所以第三条是把默认的特性列出来、删掉不要的。默认的全部特性是：`gif`、`webp`、`legacy`、`tiff`、`jxl`、`psd`、`hdr`、`dds`、`jp2`、`svg`、`svg-text`、`pdf`、`eps`、`projects`、`exr`、`film`、`fits`、`retro`、`raw`、`metafile`、`xcf`、`aseprite`、`blend`、`ktx`、`zstd`、`rar`、`sevenz`。
+Cargo 没有“默认里去掉某几项”的写法，所以第三条是把默认的特性列出来、删掉不要的。默认的全部特性是：`gif`、`webp`、`legacy`、`tiff`、`jxl`、`psd`、`hdr`、`dds`、`jp2`、`svg`、`svg-text`、`pdf`、`eps`、`projects`、`exr`、`film`、`fits`、`retro`、`raw`、`metafile`、`xcf`、`aseprite`、`blend`、`ktx`、`zstd`、`rar`、`sevenz`、`shaping`。
 
 裁掉的格式，Pikna 就当不认识：打开它们得到“无法识别的图像格式”。HEIC 与 AVIF 这类走系统解码器的不受影响，界面、编辑、转换也都在。
 

@@ -16,7 +16,7 @@ workspace = true
 # 解码器按格式做成特性开关：默认全开，体积由 tools/size-gate.ps1 盯着（上限见脚本与 CI）。
 # 要最小的成品，就 `--no-default-features` 再挑要的格式。
 [features]
-default = ["gif", "webp", "legacy", "tiff", "jxl", "psd", "hdr", "dds", "jp2", "svg", "svg-text", "pdf", "eps", "projects", "exr", "film", "fits", "retro", "raw", "metafile", "xcf", "aseprite", "blend", "ktx", "zstd", "rar", "sevenz"]
+default = ["gif", "webp", "legacy", "tiff", "jxl", "psd", "hdr", "dds", "jp2", "svg", "svg-text", "pdf", "eps", "projects", "exr", "film", "fits", "retro", "raw", "metafile", "xcf", "aseprite", "blend", "ktx", "zstd", "rar", "sevenz", "shaping"]
 gif = ["dep:gif"]
 webp = ["dep:image-webp", "dep:webp-lossy"]
 # BMP / ICO / CUR / TGA / PNM / QOI（交给 image 库），外加自写的 ICNS 与 ANI（无额外依赖）
@@ -53,6 +53,10 @@ svg = ["isolated", "dep:resvg", "dep:imagesize"]
 svg-text = ["svg", "resvg/text", "resvg/system-fonts", "resvg/memmap-fonts"]
 # PDF 与 PDF 兼容的 Illustrator（.ai）文件：hayro（纯 Rust）栅格化，一次一页。
 pdf = ["isolated", "dep:hayro"]
+# 界面文字的复杂文种整形（连写、重排、双向，#41）：harfrust（HarfBuzz 的 Rust 移植）与
+# unicode-bidi。两个库 svg-text 本来就带进成品，默认构建的边际成本只有胶水（实测十几 KiB）；
+# 最小构建可以关掉它，连排版引擎一起省掉。
+shaping = ["dep:harfrust", "dep:unicode-bidi"]
 # Windows 图元文件（EMF / EMF+ / WMF，以及压缩的 EMZ / WMZ）：交给系统自带的 GDI 与 GDI+ 画（运行时才加载 gdiplus.dll），
 # 所以只有 Windows 上打得开；别的系统上这个特性只剩文件头的识别与说明（自写，无额外依赖）。
 metafile = ["isolated"]
@@ -122,6 +126,10 @@ jxl-oxide = { path = "../../vendor/jxl-oxide", default-features = false, feature
 # 而我们只按码点取轮廓与字宽，不做排版；浮点函数改由 libm 提供（结果与标准库一致）。
 ab_glyph = { version = "0.2", default-features = false, features = ["libm"] }
 memmap2 = "0.9"
+# 界面文字整形（#41）：harfrust 是 HarfBuzz 的 Rust 移植（连写、重排），unicode-bidi
+# 做双向分段；两者 svg-text 本来就带进成品，这里只是直接引用。
+harfrust = { version = "0.15", optional = true }
+unicode-bidi = { version = "0.3", optional = true }
 # 压缩包里 deflate 条目（ZIP）与 gzip 流（.tar.gz）的解压；png / tiff 已经带了同一份实现
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 rar-codec = { path = "../../vendor/rar-codec", optional = true }

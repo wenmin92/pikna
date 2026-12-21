@@ -25,10 +25,21 @@ use crate::ocr::layout::is_cjk;
 #[cfg(windows)]
 mod gdi;
 
+/// 打开了的字体：ab_glyph 的解析结果与原始字节（整形要给 harfrust）。
+#[cfg_attr(not(feature = "shaping"), allow(dead_code))]
+struct Face {
+    font: FontRef<'static>,
+    bytes: &'static [u8],
+    index: u32,
+    /// harfrust 的字体对象，第一次整形时才建。
+    #[cfg(feature = "shaping")]
+    hr: Option<harfrust::Font>,
+}
+
 enum Slot {
     Pending(PathBuf, u32),
-    /// FontRef 有近 3 KB，装箱避免撑大整个枚举。
-    Ready(Box<FontRef<'static>>),
+    /// 装箱避免撑大整个枚举。
+    Ready(Box<Face>),
     /// 文件不存在或解析失败。
     Unusable,
 }
@@ -89,6 +100,9 @@ impl TextMask {
 pub struct Text {
     slots: Vec<Slot>,
     glyphs: HashMap<(char, u32), Rc<Glyph>>,
+    /// 整形后的字形缓存：（字体槽，字形号，字号）。整形只走 ab_glyph 栅格化。
+    #[cfg(feature = "shaping")]
+    shaped: HashMap<(usize, u16, u32), Rc<Glyph>>,
     /// ab_glyph 覆盖率的查找表。默认是恒等表；实验环境变量要求压暗细笔画时才不是。
     coverage: [u8; 256],
     /// Windows：系统的字形栅格化器；`None` 表示不用（环境变量关掉了，或建不出来）。
@@ -101,6 +115,9 @@ impl Default for Text {
         Self::new()
     }
 }
+
+/// 一行整形排版的结果：视觉顺序的（笔位 x，基线 y 位移，字形）与整行宽度。
+type ShapedLine = (Vec<(i32, i32, Rc<Glyph>)>, i32);
 
 impl Text {
     /// 只列出候选路径，不做任何文件访问。
@@ -123,6 +140,8 @@ impl Text {
                 .map(|(path, index)| Slot::Pending(path, index))
                 .collect(),
             glyphs: HashMap::new(),
+            #[cfg(feature = "shaping")]
+            shaped: HashMap::new(),
             coverage: coverage_lut(coverage_gamma(
                 std::env::var(TEXT_GAMMA_VAR).ok().as_deref(),
             )),
@@ -149,7 +168,7 @@ impl Text {
             self.slots[i] = open(&path, index).map_or(Slot::Unusable, |f| Slot::Ready(Box::new(f)));
         }
         match &self.slots[i] {
-            Slot::Ready(f) => Some(&**f),
+            Slot::Ready(f) => Some(&f.font),
             _ => None,
         }
     }
@@ -216,25 +235,28 @@ impl Text {
     }
 
     pub fn width(&mut self, s: &str, em: u32) -> i32 {
-        s.chars()
-            .filter(|c| !c.is_control())
-            .map(|c| self.advance(c, em))
-            .sum()
+        self.measure_str(s, em)
     }
 
     /// 把一行文字栅格化成灰度蒙版；空串与只有空白/控制字符的串返回 `None`。
-    /// 排版仍是界面文字这条最简单的从左到右路径（逐字 fallback、无 shaping）。
+    /// 复杂文种走整形排版（界面文字同一条管线），整形不可用才回退逐字。
     pub fn mask(&mut self, s: &str, em: u32) -> Option<TextMask> {
         if !s.chars().any(|c| !c.is_control() && !c.is_whitespace()) {
             return None;
         }
         let (line_h, ascent) = self.metrics(em);
-        let mut glyphs = Vec::new();
+        // （笔位 x，基线 y 位移，字形）：逐字路径的 y 位移全是 0；整形路径按 harfbuzz 的摆位。
+        let mut glyphs: Vec<(i32, i32, Rc<Glyph>)> = Vec::new();
         let mut pen = 0;
-        for ch in s.chars().filter(|c| !c.is_control()) {
-            let g = self.glyph(ch, em)?;
-            pen += g.advance;
-            glyphs.push((pen - g.advance, g));
+        if let Some((laid, width)) = self.shaped_layout(s, em) {
+            glyphs = laid;
+            pen = width;
+        } else {
+            for ch in s.chars().filter(|c| !c.is_control()) {
+                let g = self.glyph(ch, em)?;
+                pen += g.advance;
+                glyphs.push((pen - g.advance, 0, g));
+            }
         }
         if glyphs.is_empty() || pen <= 0 {
             return None;
@@ -242,12 +264,12 @@ impl Text {
         // 逻辑行框（从左到右的全部步进、字体的行高）总在蒙版里；墨迹伸出去时再往外扩。
         let (mut min_x, mut min_y) = (0, 0);
         let (mut max_x, mut max_y) = (pen, line_h);
-        for (x, g) in &glyphs {
+        for (x, ys, g) in &glyphs {
             if g.w > 0 {
                 min_x = min_x.min(x + g.left);
                 max_x = max_x.max(x + g.left + g.w as i32);
-                min_y = min_y.min(ascent + g.top);
-                max_y = max_y.max(ascent + g.top + g.h as i32);
+                min_y = min_y.min(ascent + ys + g.top);
+                max_y = max_y.max(ascent + ys + g.top + g.h as i32);
             }
         }
         let (w, h) = (
@@ -258,12 +280,12 @@ impl Text {
             return None;
         }
         let mut coverage = vec![0u8; w * h];
-        for (x, g) in glyphs {
+        for (x, ys, g) in glyphs {
             if g.w == 0 {
                 continue;
             }
             let dx = x + g.left - min_x;
-            let dy = ascent + g.top - min_y;
+            let dy = ascent + ys + g.top - min_y;
             for gy in 0..g.h {
                 for gx in 0..g.w {
                     let si = gy * g.w + gx;
@@ -293,9 +315,181 @@ impl Text {
         })
     }
 
+    /// 整形后的字形按（槽，字形号，字号）缓存；未缓存时栅格化。
+    #[cfg(feature = "shaping")]
+    fn shaped_glyph(&mut self, slot: usize, id: u16, em: u32) -> Option<Rc<Glyph>> {
+        let key = (slot, id, em);
+        if let Some(g) = self.shaped.get(&key) {
+            return Some(g.clone());
+        }
+        let lut = self.coverage;
+        let g = self
+            .font(slot)
+            .map(|f| rasterize(f, GlyphId(id), em, &lut))?;
+        let g = Rc::new(g);
+        self.shaped.insert(key, g.clone());
+        Some(g)
+    }
+
+    /// 槽的 harfrust 字体对象（克隆便宜，内部共享）。
+    #[cfg(feature = "shaping")]
+    fn hr_font(&mut self, i: usize) -> Option<harfrust::Font> {
+        if matches!(self.slots[i], Slot::Pending(..)) {
+            self.font(i)?;
+        }
+        match &mut self.slots[i] {
+            Slot::Ready(f) => {
+                if f.hr.is_none() {
+                    f.hr = harfrust::Font::new(f.bytes, f.index);
+                }
+                f.hr.clone()
+            }
+            _ => None,
+        }
+    }
+
+    /// 第一个收了这个字符的字体槽。
+    #[cfg(feature = "shaping")]
+    fn cover_slot(&mut self, c: char) -> Option<usize> {
+        (0..self.slots.len()).find(|&i| self.font(i).is_some_and(|f| f.glyph_id(c).0 != 0))
+    }
+
+    /// 第一个能用的字体槽——所有字体都没有的字符归它（画缺字框，与逐字路径一致）。
+    #[cfg(feature = "shaping")]
+    fn first_usable(&mut self) -> Option<usize> {
+        (0..self.slots.len()).find(|&i| self.font(i).is_some())
+    }
+
+    /// 按整形规则摆一行文字：双向算法分段，段内按首覆盖字体细分成同字体子段
+    /// （与逐字回退同一套语义：每个字符都去它能去的第一个字体，段界因此与逐字画法
+    /// 完全一致；组合符并入前一字符的子段，免得与基字拆开），子段交给 harfrust 整形。
+    /// 返回视觉顺序的摆位，单位已换算成像素；失败返回 None 由调用方回退到逐字画法。
+    #[cfg(feature = "shaping")]
+    fn shape_line(&mut self, s: &str, em: u32) -> Option<Vec<PlacedGlyph>> {
+        let bidi = unicode_bidi::BidiInfo::new(s, None);
+        let para = bidi.paragraphs.first()?;
+        let (levels, runs) = bidi.visual_runs(para, para.range.clone());
+        let mut out = Vec::new();
+        for run in runs {
+            let text = &s[run.clone()];
+            if text.is_empty() {
+                continue;
+            }
+            let dir = if levels[run.start].is_ltr() {
+                harfrust::Direction::LeftToRight
+            } else {
+                harfrust::Direction::RightToLeft
+            };
+            let mut segs: Vec<(usize, usize, usize)> = Vec::new();
+            let mut cur: Option<(usize, usize)> = None; // (slot, seg_start_byte)
+            for (bi, ch) in text.char_indices() {
+                let slot = match cur {
+                    Some((sl, _)) if is_combining(ch) => Some(sl),
+                    _ => self.cover_slot(ch).or_else(|| self.first_usable()),
+                };
+                match (cur, slot) {
+                    (Some((cur_slot, _)), Some(sl)) if sl == cur_slot => {}
+                    (Some((cur_slot, start)), sl) => {
+                        segs.push((start, bi, cur_slot));
+                        cur = sl.map(|sl| (sl, bi));
+                    }
+                    (None, Some(sl)) => cur = Some((sl, bi)),
+                    (None, None) => {}
+                }
+            }
+            if let Some((cur_slot, start)) = cur {
+                segs.push((start, text.len(), cur_slot));
+            }
+            // RTL 段的子段要按视觉序（逆逻辑序）拼接：harfbuzz 只反转每个子段内部的
+            // 字形，子段之间的次序还是逻辑序——不反转的话混排的标点、数字会落到行尾。
+            if dir == harfrust::Direction::RightToLeft {
+                segs.reverse();
+            }
+            for (start, end, slot) in segs {
+                let sub = &text[start..end];
+                let hr = self.hr_font(slot)?;
+                let shaper = harfrust::ShaperFont::new(&hr);
+                let mut buf = harfrust::Buffer::new();
+                buf.push_str(sub);
+                buf.set_direction(dir);
+                buf.guess_segment_properties();
+                harfrust::shape(&shaper, &mut buf, harfrust::ShapeOptions::new()).ok()?;
+                let positions: Vec<_> = buf.glyph_positions().to_vec();
+                let infos: Vec<_> = buf.glyph_infos().to_vec();
+                let font = self.font(slot)?;
+                let upem = font.units_per_em().unwrap_or(1000.0);
+                let factor = em as f32 * font.height_unscaled() / (upem * upem);
+                for (info, pos) in infos.iter().zip(positions.iter()) {
+                    out.push((
+                        slot,
+                        info.glyph_id as u16,
+                        pos.x_offset as f32 * factor,
+                        pos.y_offset as f32 * factor,
+                        pos.x_advance as f32 * factor,
+                    ));
+                }
+            }
+        }
+        Some(out)
+    }
+
+    /// 整形排版一行文字：视觉顺序的（笔位 x，基线 y 位移，字形）与行宽。
+    /// 不需要整形、或整形路上任何一步失败，都是 None——调用方回退逐字画法，行为不会更差。
+    #[cfg(feature = "shaping")]
+    fn shaped_layout(&mut self, s: &str, em: u32) -> Option<ShapedLine> {
+        if !needs_shaping(s) {
+            return None;
+        }
+        let placed = self.shape_line(s, em)?;
+        if placed.is_empty() {
+            return None;
+        }
+        let mut out = Vec::with_capacity(placed.len());
+        let mut pen = 0f32;
+        for (slot, id, xoff, yoff, adv) in placed {
+            let g = self.shaped_glyph(slot, id, em)?;
+            out.push(((pen + xoff).round() as i32, -yoff.round() as i32, g));
+            pen += adv;
+        }
+        Some((out, pen.round() as i32))
+    }
+
+    /// 没有整形特性时永远排不出来——调用方照常走逐字路径。
+    #[cfg(not(feature = "shaping"))]
+    fn shaped_layout(&mut self, _: &str, _: u32) -> Option<ShapedLine> {
+        None
+    }
+
+    /// 一行文字的宽度：需要整形时按整形后的步进求和（只排版不栅格化），否则逐字步进。
+    fn measure_str(&mut self, s: &str, em: u32) -> i32 {
+        #[cfg(feature = "shaping")]
+        if needs_shaping(s) {
+            if let Some(placed) = self.shape_line(s, em) {
+                return placed.iter().map(|g| g.4).sum::<f32>().round() as i32;
+            }
+        }
+        s.chars()
+            .filter(|c| !c.is_control())
+            .map(|c| self.advance(c, em))
+            .sum()
+    }
+
     /// 在 `(x, y)`（行框左上角）处画一行文字，返回画出的宽度。
     pub fn draw(&mut self, c: &mut Canvas, x: i32, y: i32, s: &str, em: u32, color: u32) -> i32 {
         let baseline = y + self.metrics(em).1;
+        if let Some((glyphs, width)) = self.shaped_layout(s, em) {
+            for (gx, ys, g) in glyphs {
+                if g.w > 0 {
+                    let (gx, gy) = (x + gx + g.left, baseline + ys + g.top);
+                    if g.lcd {
+                        c.blit_lcd_mask(gx, gy, g.w, g.h, &g.coverage, color);
+                    } else {
+                        c.blit_mask(gx, gy, g.w, g.h, &g.coverage, color);
+                    }
+                }
+            }
+            return width;
+        }
         let mut pen = x;
         for ch in s.chars().filter(|c| !c.is_control()) {
             let Some(g) = self.glyph(ch, em) else {
@@ -316,13 +510,40 @@ impl Text {
 
     /// 超宽时把中间换成省略号，保留开头与结尾（文件名的扩展名要留着）。
     pub fn ellipsize(&mut self, s: &str, em: u32, max_w: i32) -> String {
-        ellipsize_middle(s, max_w, &mut |c| self.advance(c, em))
+        ellipsize_middle(s, max_w, &mut |s| self.measure_str(s, em))
     }
 
     /// 按宽度折行：优先在空格处断开，没有空格（如中文）就在字符间断开。
     pub fn wrap(&mut self, s: &str, em: u32, max_w: i32) -> Vec<String> {
-        wrap_lines(s, max_w, &mut |c| self.advance(c, em))
+        wrap_lines(s, max_w, &mut |s| self.measure_str(s, em))
     }
+}
+
+/// 整形摆好的一个字形：（字体槽，字形号，相对笔位的 x 偏移，y 偏移，步进），单位像素。
+/// y 偏移向上为正（harfbuzz 的惯例），落笔时从基线往下减。
+#[cfg(feature = "shaping")]
+type PlacedGlyph = (usize, u16, f32, f32, f32);
+
+/// 需要整形的文字：连写的阿拉伯文、重排的印度各文种、上下叠加的泰文、
+/// 从右到左的希伯来文，以及各类组合符。西文与中日韩走逐字快路。
+#[cfg(feature = "shaping")]
+fn needs_shaping(s: &str) -> bool {
+    s.chars().any(|c| {
+        is_combining(c)
+            || (0x0590..=0x1CFF).contains(&(c as u32))
+            || (0xFB50..=0xFEFF).contains(&(c as u32))
+    })
+}
+
+/// 组合附加符号（元音符号、声调、鼻化符等，要叠在前一个字母上）。
+#[cfg(feature = "shaping")]
+fn is_combining(c: char) -> bool {
+    let u = c as u32;
+    (0x0300..=0x036F).contains(&u)
+        || (0x1AB0..=0x1AFF).contains(&u)
+        || (0x1DC0..=0x1DFF).contains(&u)
+        || (0x20D0..=0x20FF).contains(&u)
+        || (0xFE20..=0xFE2F).contains(&u)
 }
 
 /// 把“em 像素”换算成 ab_glyph 的 `PxScale`（后者按 ascent+descent 的总高度计）。
@@ -447,13 +668,21 @@ fn system_rasterizer_with_gray(gray: bool) -> Option<gdi::Gdi> {
     gdi::Gdi::new(&faces, gray || mode == "gray")
 }
 
-fn open(path: &Path, index: u32) -> Option<FontRef<'static>> {
+fn open(path: &Path, index: u32) -> Option<Face> {
     let file = File::open(path).ok()?;
     // SAFETY: 只读映射系统字体文件；进程存活期间它不会被改写或截断。
     let map = unsafe { Mmap::map(&file) }.ok()?;
     // 字体整个进程周期都要用，映射有意不释放。
     let map: &'static Mmap = Box::leak(Box::new(map));
-    FontRef::try_from_slice_and_index(&map[..], index).ok()
+    let bytes: &'static [u8] = &map[..];
+    let font = FontRef::try_from_slice_and_index(bytes, index).ok()?;
+    Some(Face {
+        font,
+        bytes,
+        index,
+        #[cfg(feature = "shaping")]
+        hr: None,
+    })
 }
 
 /// 候选字体（文件，字体集合内序号），按优先级排列。
@@ -635,19 +864,24 @@ fn settle(line: &str, at: usize, ch: char) -> usize {
 /// - 否则它落在一个英文词中间：退到最近的断点（空格之后，或汉字之后），整个词挪到下一行；
 ///   这一行里一处断点也没有，才把词拦腰断开；
 /// - 断点要合乎避头避尾（逗号句号不落行首，左括号左引号不留行尾，见 [`settle`]）。
-pub(super) fn wrap_lines(s: &str, max_w: i32, adv: &mut impl FnMut(char) -> i32) -> Vec<String> {
+pub(super) fn wrap_lines(
+    s: &str,
+    max_w: i32,
+    measure: &mut impl FnMut(&str) -> i32,
+) -> Vec<String> {
     let mut out = Vec::new();
     for para in s.split('\n') {
         let mut line = String::new();
-        let mut line_w = 0;
         // 行内最近一处能断的地方（见 [`last_break`]）
         let mut soft: Option<usize> = None;
         for ch in para.chars().filter(|c| *c != '\r') {
-            let w = adv(ch);
-            if line_w + w > max_w && !line.is_empty() {
+            let mut candidate = line.clone();
+            candidate.push(ch);
+            // 宽度按量字符串算而不是逐字求和：整形后的文字（连写、重排、字距）宽度不等于
+            // 各字孤立宽度之和（#41）；不整形的文字两种量法结果相同，行为不变。
+            if measure(&candidate) > max_w && !line.is_empty() {
                 if ch == ' ' {
                     out.push(std::mem::take(&mut line).trim_end().to_owned());
-                    line_w = 0;
                     soft = None;
                     continue;
                 }
@@ -663,21 +897,18 @@ pub(super) fn wrap_lines(s: &str, max_w: i32, adv: &mut impl FnMut(char) -> i32)
                         line.truncate(at);
                         out.push(line.trim_end().to_owned());
                         line = rest;
-                        line_w = line.chars().map(&mut *adv).sum();
                     }
                     None => {
                         out.push(std::mem::take(&mut line));
-                        line_w = 0;
                     }
                 }
                 soft = last_break(&line);
             }
-            if ch == ' ' && line.is_empty() && !out.is_empty() && line_w == 0 {
+            if ch == ' ' && line.is_empty() && !out.is_empty() {
                 // 折行后行首的空格不要
                 continue;
             }
             line.push(ch);
-            line_w += w;
             if ch == ' ' || is_cjk(ch) {
                 soft = Some(line.len());
             }
@@ -687,33 +918,44 @@ pub(super) fn wrap_lines(s: &str, max_w: i32, adv: &mut impl FnMut(char) -> i32)
     out
 }
 
-/// 省略号的纯逻辑：开头多留、结尾少留（2:1 交替），装不下就只剩省略号。
-pub(super) fn ellipsize_middle(s: &str, max_w: i32, adv: &mut impl FnMut(char) -> i32) -> String {
+pub(super) fn ellipsize_middle(
+    s: &str,
+    max_w: i32,
+    measure: &mut impl FnMut(&str) -> i32,
+) -> String {
     let chars: Vec<char> = s.chars().filter(|c| !c.is_control()).collect();
-    let total: i32 = chars.iter().map(|&c| adv(c)).sum();
-    if total <= max_w {
-        return chars.into_iter().collect();
+    let full: String = chars.iter().collect();
+    if measure(&full) <= max_w {
+        return full;
     }
-    const ELLIPSIS: char = '…';
+    // 宽度口径与 `wrap_lines` 同理（量字符串）。头两格、尾一格轮流出价——末尾的扩展名尽量留住。
+    const ELLIPSIS: char = '\u{2026}';
+    let ell_w = measure("\u{2026}");
     let n = chars.len();
-    let mut used = adv(ELLIPSIS);
+    let head_w = |head: usize, m: &mut dyn FnMut(&str) -> i32| -> i32 {
+        m(&chars[..head].iter().collect::<String>())
+    };
+    let tail_w = |tail: usize, m: &mut dyn FnMut(&str) -> i32| -> i32 {
+        m(&chars[n - tail..].iter().collect::<String>())
+    };
     let (mut head, mut tail) = (0usize, 0usize);
+    let (mut hw, mut tw) = (0, 0);
     loop {
         let mut progressed = false;
         for _ in 0..2 {
             if head + tail < n {
-                let w = adv(chars[head]);
-                if used + w <= max_w {
-                    used += w;
+                let w = head_w(head + 1, measure);
+                if ell_w + w + tw <= max_w {
+                    hw = w;
                     head += 1;
                     progressed = true;
                 }
             }
         }
         if head + tail < n {
-            let w = adv(chars[n - 1 - tail]);
-            if used + w <= max_w {
-                used += w;
+            let w = tail_w(tail + 1, measure);
+            if ell_w + hw + w <= max_w {
+                tw = w;
                 tail += 1;
                 progressed = true;
             }
@@ -741,25 +983,119 @@ mod tests {
         }
     }
 
+    /// `mono` 的字符串量法：逐字求和（不整形的文字两种量法相同）。
+    fn mono_str(s: &str) -> i32 {
+        s.chars().map(mono).sum()
+    }
+
+    /// 需要整形的文种与不需要的各归各位（#41 的开关启发式）。
+    #[cfg(feature = "shaping")]
+    #[test]
+    fn shaping_is_switched_on_for_complex_scripts_only() {
+        assert!(needs_shaping("صورة.png")); // 阿拉伯文
+        assert!(needs_shaping("תמונה.png")); // 希伯来文
+        assert!(needs_shaping("तस्वीर.png")); // 天城文
+        assert!(needs_shaping("รูปภาพ.png")); // 泰文
+        assert!(!needs_shaping("plain ascii.png"));
+        assert!(!needs_shaping("中文文件名.png"));
+        assert!(!needs_shaping("café.jpg")); // 拉丁扩展（预组合字符）不需要整形
+    }
+
+    /// 有字体时，阿拉伯文能排出字形、宽度为正且两次量的一致；
+    /// 逐字宽度之和与整形宽度脱钩（连写与字距改变了总量）。
+    #[cfg(feature = "shaping")]
+    #[test]
+    fn shaped_arabic_has_a_consistent_width() {
+        let mut t = Text::new();
+        if !t.available() {
+            return;
+        }
+        let s = "صورة";
+        let Some(_) = t.shaped_layout(s, 14) else {
+            // 机器上没有阿拉伯字体时排版失败回退逐字——不算错误，跳过断言
+            return;
+        };
+        let w1 = t.measure_str(s, 14);
+        let w2 = t.measure_str(s, 14);
+        assert!(w1 > 0);
+        assert_eq!(w1, w2);
+    }
+
+    /// 希伯来文的蒙版有墨：整形路径真的画出了东西，不是空转。
+    #[cfg(feature = "shaping")]
+    #[test]
+    fn shaped_hebrew_mask_has_ink() {
+        let mut t = Text::new_gray();
+        if !t.available() {
+            return;
+        }
+        if t.shaped_layout("תמונה", 14).is_none() {
+            return; // 没有希伯来字体的机器
+        }
+        let Some(mask) = t.mask("תמונה", 14) else {
+            panic!("shaped text should produce a mask");
+        };
+        assert!(mask.coverage.iter().any(|&c| c > 0));
+    }
+
+    /// RTL 段内混排的子段按视觉序拼接：逻辑序"א.ב"（ aleph 点 bet ）排出来
+    /// 视觉序第一个是逻辑上最后的 bet、最后一个是 aleph，点居中。
+    /// 回归测试：子段只在内部反转、段间不反转时标点会落到行尾（#41）。
+    #[cfg(feature = "shaping")]
+    #[test]
+    fn rtl_run_segments_come_out_in_visual_order() {
+        let mut t = Text::new();
+        if !t.available() {
+            return;
+        }
+        let aleph = '\u{05D0}';
+        let bet = '\u{05D1}';
+        let s = "\u{05D0}.\u{05D1}";
+        let Some(placed) = t.shape_line(s, 14) else {
+            return; // 没有希伯来字体的机器
+        };
+        assert!(placed.len() >= 2);
+        let expect_bet = t.font(placed[0].0).map(|f| f.glyph_id(bet).0);
+        let expect_aleph = t
+            .font(placed[placed.len() - 1].0)
+            .map(|f| f.glyph_id(aleph).0);
+        assert_eq!(Some(placed[0].1), expect_bet.filter(|&id| id != 0));
+        assert_eq!(
+            Some(placed[placed.len() - 1].1),
+            expect_aleph.filter(|&id| id != 0)
+        );
+    }
+
+    /// 逐字画法在整形失败时兜底的结构保证：拉丁文不走整形、宽度照常。
+    #[test]
+    fn latin_stays_on_the_fast_path() {
+        let mut t = Text::new();
+        if !t.available() {
+            return;
+        }
+        assert!(t.shaped_layout("plain", 14).is_none());
+        assert!(t.width("plain", 14) > 0);
+    }
+
     #[test]
     fn wrap_breaks_at_spaces() {
-        let lines = wrap_lines("hello big world", 100, &mut mono);
+        let lines = wrap_lines("hello big world", 100, &mut mono_str);
         assert_eq!(lines, vec!["hello big", "world"]);
     }
 
     #[test]
     fn wrap_breaks_long_words_and_cjk_anywhere() {
-        let lines = wrap_lines("abcdefghijklmno", 100, &mut mono);
+        let lines = wrap_lines("abcdefghijklmno", 100, &mut mono_str);
         assert_eq!(lines, vec!["abcdefghij", "klmno"]);
-        let lines = wrap_lines("无法打开这个文件", 80, &mut mono);
+        let lines = wrap_lines("无法打开这个文件", 80, &mut mono_str);
         assert_eq!(lines, vec!["无法打开", "这个文件"]);
     }
 
     #[test]
     fn wrap_keeps_blank_lines_and_drops_leading_spaces_after_break() {
-        let lines = wrap_lines("a\n\nb", 100, &mut mono);
+        let lines = wrap_lines("a\n\nb", 100, &mut mono_str);
         assert_eq!(lines, vec!["a", "", "b"]);
-        let lines = wrap_lines("aaaaaaaaaa bbb", 100, &mut mono);
+        let lines = wrap_lines("aaaaaaaaaa bbb", 100, &mut mono_str);
         assert_eq!(lines, vec!["aaaaaaaaaa", "bbb"]);
     }
 
@@ -767,7 +1103,7 @@ mod tests {
     fn wrap_never_loses_characters() {
         let src = "The quick brown fox 跳过 the lazy dog, 一二三四五六七八九十 0123456789";
         for max_w in [40, 90, 160, 400] {
-            let lines = wrap_lines(src, max_w, &mut mono);
+            let lines = wrap_lines(src, max_w, &mut mono_str);
             let joined: String = lines.concat();
             let strip = |s: &str| s.chars().filter(|c| *c != ' ').collect::<String>();
             assert_eq!(strip(&joined), strip(src), "max_w = {max_w}");
@@ -785,47 +1121,47 @@ mod tests {
     fn wrap_does_not_back_up_to_a_space_in_front_of_cjk() {
         // 汉字之间随时能断：英文词后面那个空格不是整串汉字的断点
         // （从前退到那个空格，上一行就只剩一个“EXIF”）
-        let lines = wrap_lines("EXIF 是拍摄时间", 100, &mut mono);
+        let lines = wrap_lines("EXIF 是拍摄时间", 100, &mut mono_str);
         assert_eq!(lines, vec!["EXIF 是拍", "摄时间"]);
         // 汉字之后接着英文：英文词放不下，整个挪下去，不拦腰断
-        let lines = wrap_lines("中文中文abcdef", 100, &mut mono);
+        let lines = wrap_lines("中文中文abcdef", 100, &mut mono_str);
         assert_eq!(lines, vec!["中文中文", "abcdef"]);
         // 没有汉字、没有空格的长串（网址之类）照旧只能拦腰断
-        let lines = wrap_lines("abcdefghijklmno", 100, &mut mono);
+        let lines = wrap_lines("abcdefghijklmno", 100, &mut mono_str);
         assert_eq!(lines, vec!["abcdefghij", "klmno"]);
     }
 
     #[test]
     fn wrap_keeps_closing_marks_off_the_start_and_opening_marks_off_the_end() {
         // 逗号不落行首：把前一个字带下去
-        let lines = wrap_lines("你好吗，我很好", 60, &mut mono);
+        let lines = wrap_lines("你好吗，我很好", 60, &mut mono_str);
         assert_eq!(lines, vec!["你好", "吗，我", "很好"]);
         // 左引号不留行尾，右引号不落行首：整个“好”带下去
-        let lines = wrap_lines("他说“好”吧", 80, &mut mono);
+        let lines = wrap_lines("他说“好”吧", 80, &mut mono_str);
         assert_eq!(lines, vec!["他说", "“好”吧"]);
         // 连着几个收尾标点也一样
-        let lines = wrap_lines("他说好。”然后走了", 80, &mut mono);
+        let lines = wrap_lines("他说好。”然后走了", 80, &mut mono_str);
         assert_eq!(lines, vec!["他说", "好。”然", "后走了"]);
         // 收尾标点前面是英文词：整个词带下去，不把它拦腰断开
-        let lines = wrap_lines("拍摄 EXIF）好", 100, &mut mono);
+        let lines = wrap_lines("拍摄 EXIF）好", 100, &mut mono_str);
         assert_eq!(lines, vec!["拍摄", "EXIF）好"]);
         // 左括号后面接英文词，词放不下要挪下去：括号跟着词一起下去
-        let lines = wrap_lines("拍摄（EXIFABC信息", 100, &mut mono);
+        let lines = wrap_lines("拍摄（EXIFABC信息", 100, &mut mono_str);
         assert_eq!(lines, vec!["拍摄", "（EXIFABC", "信息"]);
         // 一行里再没有别的断点（整行是一个长词）：不为避头把词再断一次
-        let lines = wrap_lines("abcdefghij）", 100, &mut mono);
+        let lines = wrap_lines("abcdefghij）", 100, &mut mono_str);
         assert_eq!(lines, vec!["abcdefghij", "）"]);
     }
 
     #[test]
     fn wrap_leaves_text_without_cjk_as_it_was() {
         // 英文里词首的弯撇号（’tis）、孤零零的省略号照旧只按空格断，避头避尾是中文的规矩
-        let lines = wrap_lines("bb aaaa ’tis", 90, &mut mono);
+        let lines = wrap_lines("bb aaaa ’tis", 90, &mut mono_str);
         assert_eq!(lines, vec!["bb aaaa", "’tis"]);
-        let lines = wrap_lines("bb aaaa … ccc", 80, &mut mono);
+        let lines = wrap_lines("bb aaaa … ccc", 80, &mut mono_str);
         assert_eq!(lines, vec!["bb aaaa", "… ccc"]);
         // 俄文等别的文字同样只在空格处断
-        let lines = wrap_lines("да нет может быть", 120, &mut mono);
+        let lines = wrap_lines("да нет может быть", 120, &mut mono_str);
         assert_eq!(lines, vec!["да нет", "может", "быть"]);
     }
 
@@ -834,7 +1170,7 @@ mod tests {
         let src = "拍摄时间、相机、位置等信息（EXIF）；不勾就都不带，文件更小也更隐私。\
                    他说“好”吧……The quick brown fox 跳过 the lazy dog，一二三四五六七八九十 0123456789";
         for max_w in [40, 60, 90, 160, 400] {
-            let lines = wrap_lines(src, max_w, &mut mono);
+            let lines = wrap_lines(src, max_w, &mut mono_str);
             let strip = |s: &str| s.chars().filter(|c| *c != ' ').collect::<String>();
             assert_eq!(strip(&lines.concat()), strip(src), "max_w = {max_w}");
             for l in &lines {
@@ -861,16 +1197,19 @@ mod tests {
 
     #[test]
     fn ellipsize_keeps_head_and_tail() {
-        assert_eq!(ellipsize_middle("short.png", 200, &mut mono), "short.png");
-        let r = ellipsize_middle("a-very-long-file-name.jpeg", 120, &mut mono);
+        assert_eq!(
+            ellipsize_middle("short.png", 200, &mut mono_str),
+            "short.png"
+        );
+        let r = ellipsize_middle("a-very-long-file-name.jpeg", 120, &mut mono_str);
         assert!(
             r.contains('…') && r.starts_with("a-") && r.ends_with("eg"),
             "{r}"
         );
         let w: i32 = r.chars().map(mono).sum();
         assert!(w <= 120, "{r} 宽 {w}");
-        assert_eq!(ellipsize_middle("abcdefgh", 10, &mut mono), "…");
-        assert_eq!(ellipsize_middle("abcdefgh", 0, &mut mono), "…");
+        assert_eq!(ellipsize_middle("abcdefgh", 10, &mut mono_str), "…");
+        assert_eq!(ellipsize_middle("abcdefgh", 0, &mut mono_str), "…");
     }
 
     /// 设了它，系统里没有汉字字体就算失败（CI 里装了，不该悄悄跳过全角宽度那一项）；没设就跳过那一项。

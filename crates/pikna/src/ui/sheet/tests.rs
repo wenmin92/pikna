@@ -24,11 +24,11 @@ impl Measure for Mono {
     }
 
     fn wrap(&mut self, s: &str, max_w: i32) -> Vec<String> {
-        wrap_lines(s, max_w, &mut adv)
+        wrap_lines(s, max_w, &mut |s: &str| s.chars().map(adv).sum())
     }
 
     fn ellipsize(&mut self, s: &str, max_w: i32) -> String {
-        ellipsize_middle(s, max_w, &mut adv)
+        ellipsize_middle(s, max_w, &mut |s: &str| s.chars().map(adv).sum())
     }
 }
 
