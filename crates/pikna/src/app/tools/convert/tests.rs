@@ -5,6 +5,7 @@ use std::time::Duration;
 use pikna_raster::Bitmap;
 
 use self::Row::{Gone, Grey, Live};
+use super::super::watermark_rows as wr;
 use super::*;
 use crate::batch::Converted;
 use crate::config::ColorPrefs;
@@ -1510,8 +1511,8 @@ fn tick_watermark(tool: &mut Tool) {
 
 /// 文字框里写进 `text`（触发一次 Changed，和真实输入一样）。
 fn type_watermark(tool: &mut Tool, text: &str) {
-    tool.form.set_text(WM + 2, text);
-    assert!(stays(&tool.on_event(Event::Changed(WM + 2))));
+    tool.form.set_text(WM + wr::TEXT, text);
+    assert!(stays(&tool.on_event(Event::Changed(WM + wr::TEXT))));
 }
 
 #[test]
@@ -1523,23 +1524,26 @@ fn watermark_rows_stay_hidden_until_ticked() {
     }
     tick_watermark(&mut tool);
     // 勾上后是文字模式：文字、字号、颜色、不透明度、位置、边距可见；图片的行藏着
-    assert!(!tool.form.is_hidden(WM + 2), "文字框");
-    assert!(tool.form.is_hidden(WM + 5), "选择图片按钮");
-    assert!(tool.form.is_hidden(WM + 6), "缩放方式");
+    assert!(!tool.form.is_hidden(WM + wr::TEXT), "文字框");
+    assert!(tool.form.is_hidden(WM + wr::BROWSE), "选择图片按钮");
+    assert!(tool.form.is_hidden(WM + wr::SCALE), "缩放方式");
 }
 
 #[test]
 fn switching_to_image_mode_swaps_the_rows() {
     let mut tool = panel(&["a.png"]);
     tick_watermark(&mut tool);
-    choose(&mut tool, WM + 1, 1);
-    assert!(tool.form.is_hidden(WM + 2), "文字框藏起");
-    assert!(!tool.form.is_hidden(WM + 5), "选择图片按钮露出");
-    assert!(!tool.form.is_hidden(WM + 6), "缩放方式露出");
-    assert!(!tool.form.is_hidden(WM + 7), "比例露出（默认按宽度百分比）");
+    choose(&mut tool, WM + wr::TYPE, 1);
+    assert!(tool.form.is_hidden(WM + wr::TEXT), "文字框藏起");
+    assert!(!tool.form.is_hidden(WM + wr::BROWSE), "选择图片按钮露出");
+    assert!(!tool.form.is_hidden(WM + wr::SCALE), "缩放方式露出");
+    assert!(
+        !tool.form.is_hidden(WM + wr::PERCENT),
+        "比例露出（默认按宽度百分比）"
+    );
     // 缩放改成原始尺寸：比例收起
-    choose(&mut tool, WM + 6, 0);
-    assert!(tool.form.is_hidden(WM + 7), "比例收起");
+    choose(&mut tool, WM + wr::SCALE, 0);
+    assert!(tool.form.is_hidden(WM + wr::PERCENT), "比例收起");
 }
 
 #[test]
@@ -1578,7 +1582,7 @@ fn watermark_step_follows_the_fit_step() {
     tick(&mut tool, SHRINK, true);
     tick_watermark(&mut tool);
     type_watermark(&mut tool, "pikna");
-    tool.form.set_number(WM + 8, 55); // 不透明度
+    tool.form.set_number(WM + wr::OPACITY, 55); // 不透明度
     let (_, job, _) = started(click(&mut tool, "start"));
     assert_eq!(job.request.steps.len(), 2, "先缩小后水印");
     assert!(matches!(job.request.steps[0], Step::Fit { .. }));
@@ -1604,7 +1608,7 @@ fn red_mark() -> (PathBuf, String, Bitmap) {
 fn image_watermark_needs_a_loaded_image() {
     let mut tool = panel(&["a.png"]);
     tick_watermark(&mut tool);
-    choose(&mut tool, WM + 1, 1);
+    choose(&mut tool, WM + wr::TYPE, 1);
     choose_format(&mut tool, "png");
     assert!(
         matches!(click(&mut tool, "start"), Outcome::Stay),
@@ -1614,11 +1618,11 @@ fn image_watermark_needs_a_loaded_image() {
     // 解码失败也不行，原因进状态行
     tool.image_loaded(Err("读不出来".to_string()));
     assert!(matches!(click(&mut tool, "start"), Outcome::Stay));
-    assert_eq!(text_of(&tool, WM + 11), "读不出来");
+    assert_eq!(text_of(&tool, WM + wr::NOTE), "读不出来");
 
     // 解码好了就能开始，步骤是 ImageWatermark
     tool.image_loaded(Ok(red_mark()));
-    assert!(text_of(&tool, WM + 11).contains("mark.png"));
+    assert!(text_of(&tool, WM + wr::NOTE).contains("mark.png"));
     let (_, job, _) = started(click(&mut tool, "start"));
     match job.request.steps.first() {
         Some(Step::Edit(EditOp::ImageWatermark(iw))) => {
@@ -1633,7 +1637,7 @@ fn image_watermark_needs_a_loaded_image() {
 fn browse_button_asks_for_an_image() {
     let mut tool = panel(&["a.png"]);
     tick_watermark(&mut tool);
-    choose(&mut tool, WM + 1, 1);
+    choose(&mut tool, WM + wr::TYPE, 1);
     assert!(matches!(
         click(&mut tool, "wm-browse"),
         Outcome::PickImage(_)
@@ -1652,6 +1656,7 @@ fn text_wm_prefs() -> WatermarkPrefs {
         text: "样张 勿外传".to_string(),
         font_size: 48,
         color: 2,
+        custom_color: 0xFF12_34AB,
         opacity: 55,
         position: 0,
         margin: 24,
@@ -1675,13 +1680,13 @@ fn prefs_with_wm(wm: WatermarkPrefs) -> ConvertPrefs {
 fn watermark_prefs_restore_the_fields_when_reopened() {
     let tool = panel_with_prefs(&prefs_with_wm(text_wm_prefs()));
     assert!(tool.form.checked(WM), "「加水印」应当勾着");
-    assert!(!tool.form.is_hidden(WM + 2), "勾着时文字框该露出来");
-    assert_eq!(tool.form.input(WM + 2), "样张 勿外传");
-    assert_eq!(tool.form.number(WM + 3), 48, "字号");
-    assert_eq!(tool.form.selected(WM + 4), 2, "颜色");
-    assert_eq!(tool.form.number(WM + 8), 55, "不透明度");
-    assert_eq!(tool.form.selected(WM + 9), 0, "位置");
-    assert_eq!(tool.form.number(WM + 10), 24, "边距");
+    assert!(!tool.form.is_hidden(WM + wr::TEXT), "勾着时文字框该露出来");
+    assert_eq!(tool.form.input(WM + wr::TEXT), "样张 勿外传");
+    assert_eq!(tool.form.number(WM + wr::FONT_SIZE), 48, "字号");
+    assert_eq!(tool.form.selected(WM + wr::COLOR), 2, "颜色");
+    assert_eq!(tool.form.number(WM + wr::OPACITY), 55, "不透明度");
+    assert_eq!(tool.form.selected(WM + wr::POSITION), 0, "位置");
+    assert_eq!(tool.form.number(WM + wr::MARGIN), 24, "边距");
 }
 
 #[test]
@@ -1722,16 +1727,16 @@ fn image_mode_prefs_report_the_path_for_a_reload() {
     wm.image_path = Some(path.clone());
     let tool = panel_with_prefs(&prefs_with_wm(wm));
     // 图片模式：行显隐换过来，比例恢复成 25%
-    assert!(tool.form.is_hidden(WM + 2), "文字框藏起");
-    assert!(!tool.form.is_hidden(WM + 5), "选择图片露出");
-    assert_eq!(tool.form.selected(WM + 6), 1, "按宽度百分比");
-    assert_eq!(tool.form.number(WM + 7), 25, "比例");
+    assert!(tool.form.is_hidden(WM + wr::TEXT), "文字框藏起");
+    assert!(!tool.form.is_hidden(WM + wr::BROWSE), "选择图片露出");
+    assert_eq!(tool.form.selected(WM + wr::SCALE), 1, "按宽度百分比");
+    assert_eq!(tool.form.number(WM + wr::PERCENT), 25, "比例");
     // 面板自报要重载这张图，状态行说正在载入而不是「去挑一张」
     assert_eq!(tool.watermark_reload().as_deref(), Some(path.as_path()));
     assert!(
-        text_of(&tool, WM + 11).contains("载入"),
+        text_of(&tool, WM + wr::NOTE).contains("载入"),
         "状态行该说正在载入，实际：{}",
-        text_of(&tool, WM + 11)
+        text_of(&tool, WM + wr::NOTE)
     );
 }
 
@@ -1760,7 +1765,7 @@ fn a_reloaded_image_lands_in_the_next_prefs_snapshot() {
     // 后台解码回来了：路径、名字、位图
     let bmp = Bitmap::from_argb(4, 4, vec![0xFFFF_0000; 16], true);
     tool.image_loaded(Ok((path.clone(), "mark.png".to_string(), bmp)));
-    assert!(text_of(&tool, WM + 11).contains("mark.png"));
+    assert!(text_of(&tool, WM + wr::NOTE).contains("mark.png"));
     let (_, _, _, prefs) = started_with_prefs(click(&mut tool, "start"));
     assert_eq!(prefs.watermark.image_path.as_deref(), Some(path.as_path()));
     assert!(prefs.watermark.image_mode);
@@ -1770,7 +1775,7 @@ fn a_reloaded_image_lands_in_the_next_prefs_snapshot() {
 fn browse_button_starts_next_to_the_loaded_image() {
     let mut tool = panel(&["a.png"]);
     tick_watermark(&mut tool);
-    choose(&mut tool, WM + 1, 1);
+    choose(&mut tool, WM + wr::TYPE, 1);
     // 没挑过时没有起始目录（回退到当前图的位置，由上一层定）
     assert!(matches!(
         click(&mut tool, "wm-browse"),
@@ -1812,4 +1817,84 @@ fn a_selection_batch_says_selected_not_the_folder() {
     );
     let text = text_of(&tool, 0);
     assert!(!text.contains("选中"), "{text}");
+}
+
+#[test]
+fn custom_color_hex_input_follows_the_color_choice() {
+    let mut tool = panel(&["a.png"]);
+    tick_watermark(&mut tool);
+    assert!(tool.form.is_hidden(WM + wr::HEXC), "预设色时十六进制框藏着");
+    choose(&mut tool, WM + wr::COLOR, watermark_rows::CUSTOM);
+    assert!(!tool.form.is_hidden(WM + wr::HEXC), "选了自定义就露出来");
+    // 切到图片模式：连颜色行一起藏
+    choose(&mut tool, WM + wr::TYPE, 1);
+    assert!(tool.form.is_hidden(WM + wr::HEXC), "图片模式藏起");
+}
+
+#[test]
+fn invalid_custom_hex_blocks_the_start_and_says_why() {
+    let mut tool = panel(&["a.png"]);
+    tick_watermark(&mut tool);
+    type_watermark(&mut tool, "pikna");
+    choose(&mut tool, WM + wr::COLOR, watermark_rows::CUSTOM);
+    let ev = tool.form.set_input(WM + wr::HEXC, "zz");
+    assert!(stays(&tool.on_event(ev)));
+    // 颜色写不出来：开始按钮不亮，说明区交代原因
+    let outcome = click(&mut tool, "start");
+    assert!(
+        !matches!(outcome, Outcome::StartConvert { .. }),
+        "十六进制没写对不能开始"
+    );
+    let note = text_of(&tool, NOTE);
+    assert!(
+        note.contains("六位十六进制"),
+        "说明区该提十六进制，实际：{note}"
+    );
+}
+
+#[test]
+fn valid_custom_hex_reaches_the_job_and_the_prefs() {
+    if !crate::ui::text::Text::new_gray().available() {
+        return;
+    }
+    let mut tool = panel(&["a.png"]);
+    tick_watermark(&mut tool);
+    type_watermark(&mut tool, "pikna");
+    choose(&mut tool, WM + wr::COLOR, watermark_rows::CUSTOM);
+    let ev = tool.form.set_input(WM + wr::HEXC, "#33cc99");
+    assert!(stays(&tool.on_event(ev)));
+    let (_, job, _, prefs) = started_with_prefs(click(&mut tool, "start"));
+    let step = job
+        .request
+        .steps
+        .iter()
+        .find_map(|s| match s {
+            Step::Edit(EditOp::Watermark(tw)) => Some(tw),
+            _ => None,
+        })
+        .expect("要有文字水印步骤");
+    assert_eq!(step.color, 0xFF33_CC99, "自定义色解进作业");
+    assert_eq!(
+        prefs.watermark.custom_color, 0xFF33_CC99,
+        "快照记下自定义色供下回预填"
+    );
+    assert_eq!(
+        prefs.watermark.color,
+        watermark_rows::CUSTOM,
+        "下标指着自定义"
+    );
+}
+
+#[test]
+fn custom_color_prefs_prefill_the_input_when_reopened() {
+    let mut wm = text_wm_prefs();
+    wm.color = watermark_rows::CUSTOM;
+    wm.custom_color = 0xFF12_34AB;
+    let tool = panel_with_prefs(&prefs_with_wm(wm));
+    assert_eq!(tool.form.selected(WM + wr::COLOR), watermark_rows::CUSTOM);
+    assert_eq!(tool.form.input(WM + wr::HEXC), "1234ab", "按记住的颜色预填");
+    assert!(
+        !tool.form.is_hidden(WM + wr::HEXC),
+        "自定义恢复出来，框露着"
+    );
 }

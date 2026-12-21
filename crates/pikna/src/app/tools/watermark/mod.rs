@@ -21,13 +21,14 @@ const TYPE: usize = 1;
 const TEXT: usize = 2;
 const FONT_SIZE: usize = 3;
 const COLOR: usize = 4;
-const BROWSE: usize = 5;
-const SCALE: usize = 6;
-const PERCENT: usize = 7;
-const OPACITY: usize = 8;
-const POSITION: usize = 9;
-const MARGIN: usize = 10;
-const NOTE: usize = 11;
+const HEXC: usize = 5;
+const BROWSE: usize = 6;
+const SCALE: usize = 7;
+const PERCENT: usize = 8;
+const OPACITY: usize = 9;
+const POSITION: usize = 10;
+const MARGIN: usize = 11;
+const NOTE: usize = 12;
 
 pub(super) const COLORS: [(Msg, u32); 6] = [
     (n_("红"), 0xFFE5_3935),
@@ -37,6 +38,13 @@ pub(super) const COLORS: [(Msg, u32); 6] = [
     (n_("白"), 0xFFFF_FFFF),
     (n_("黑"), 0xFF00_0000),
 ];
+/// Choice index of the custom color entry: right after the fixed presets.
+/// Shared by the annotation panel and the batch-convert watermark section (#67 D4).
+pub(super) const CUSTOM: usize = COLORS.len();
+
+/// The custom color panels start with; also what an untouched hex input parses to.
+pub(super) const DEFAULT_CUSTOM: u32 = 0xFFFF_8800;
+
 pub(super) const POSITIONS: [(Msg, WatermarkPos); 9] = [
     (n_("左上"), WatermarkPos::TopLeft),
     (n_("上"), WatermarkPos::Top),
@@ -61,10 +69,13 @@ pub(super) struct State {
     /// 图片模式的预览缓存：按首帧尺寸缩好的位图，连同缩它时的缩放方式。
     /// 不透明度不在里面：画画的时候才乘，改不透明度不用重缩放。
     scaled: Option<(WatermarkScale, Bitmap)>,
+    /// Last valid custom color: half-typed hex input must not clobber it.
+    custom: u32,
 }
 
 pub(super) fn open(pic: &Picture) -> Tool {
-    let color_labels: Vec<&str> = COLORS.iter().map(|(name, _)| name.tr()).collect();
+    let mut color_labels: Vec<&str> = COLORS.iter().map(|(name, _)| name.tr()).collect();
+    color_labels.push(tr("自定义"));
     let position_labels: Vec<&str> = POSITIONS.iter().map(|(name, _)| name.tr()).collect();
     let types = [tr("文字"), tr("图片")];
     let scales = [tr("原始尺寸"), tr("按宽度百分比")];
@@ -76,6 +87,8 @@ pub(super) fn open(pic: &Picture) -> Tool {
             Field::input(tr("文字"), "", 200).with_hint(tr("要写到图上的文字")),
             Field::number(tr("字号"), 4, 256, 32, "px"),
             Field::choice(tr("颜色"), &color_labels, 4),
+            Field::input(tr("自定义颜色"), &super::hex_digits_of(DEFAULT_CUSTOM), 7)
+                .with_hint(tr("六位十六进制，如 ff8800")),
             Field::buttons(vec![Button::new("browse", tr("选择图片…"), Role::Normal)]),
             Field::choice(tr("缩放"), &scales, 1),
             Field::number(tr("比例"), 1, 400, 20, "%"),
@@ -96,6 +109,7 @@ pub(super) fn open(pic: &Picture) -> Tool {
         mask: None,
         image: None,
         scaled: None,
+        custom: DEFAULT_CUSTOM,
     };
     state.refresh(&mut form);
     Tool::new(form, super::State::Watermark(state))
@@ -105,8 +119,12 @@ fn font_size(form: &Form) -> u32 {
     form.number(FONT_SIZE).clamp(4, 256) as u32
 }
 
-fn color(form: &Form) -> u32 {
-    COLORS[form.selected(COLOR).min(COLORS.len() - 1)].1
+fn color(form: &Form, custom: u32) -> u32 {
+    if form.selected(COLOR) == CUSTOM {
+        custom
+    } else {
+        COLORS[form.selected(COLOR).min(COLORS.len() - 1)].1
+    }
 }
 
 fn opacity(form: &Form) -> u8 {
@@ -148,6 +166,13 @@ impl State {
             Event::None => {}
             Event::Button(_) => {}
             Event::Changed(_) => {}
+        }
+        if let Event::Changed(HEXC) = ev {
+            // Lenient: only valid hex updates the custom color; half-typed input
+            // leaves the last valid one in place.
+            if let Some(parsed) = super::parse_hex_color(form.input(HEXC)) {
+                self.custom = parsed;
+            }
         }
         self.refresh(form);
         Outcome::Stay
@@ -192,7 +217,7 @@ impl State {
             w: mask.w,
             h: mask.h,
             coverage: mask.coverage,
-            color: color(form),
+            color: color(form, self.custom),
             opacity: opacity(form),
             pos: position(form),
             margin: margin(form),
@@ -205,6 +230,7 @@ impl State {
         form.set_field_hidden(TEXT, image_mode);
         form.set_field_hidden(FONT_SIZE, image_mode);
         form.set_field_hidden(COLOR, image_mode);
+        form.set_field_hidden(HEXC, image_mode || form.selected(COLOR) != CUSTOM);
         form.set_field_hidden(BROWSE, !image_mode);
         form.set_field_hidden(SCALE, !image_mode);
         form.set_field_hidden(PERCENT, !image_mode || form.selected(SCALE) == 0);
@@ -273,8 +299,9 @@ impl State {
         let zoom = view.zoom.max(0.01);
         let x0 = (view.ox + x as f64 * zoom).round() as i32;
         let y0 = (view.oy + y as f64 * zoom).round() as i32;
-        let alpha = ((color(form) >> 24) * u32::from(opacity(form)) + 50) / 100;
-        let color = (color(form) & 0x00FF_FFFF) | (alpha.min(255) << 24);
+        let opaque = color(form, self.custom);
+        let alpha = ((opaque >> 24) * u32::from(opacity(form)) + 50) / 100;
+        let color = (opaque & 0x00FF_FFFF) | (alpha.min(255) << 24);
         if (zoom - 1.0).abs() < f64::EPSILON {
             c.blit_mask(x0, y0, mask.w, mask.h, &mask.coverage, color);
             return;

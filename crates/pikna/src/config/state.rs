@@ -144,8 +144,10 @@ pub struct WatermarkPrefs {
     /// 要写到每张图上的文字。
     pub text: String,
     pub font_size: u32,
-    /// 颜色在面板那张固定表里的下标。
+    /// 颜色在面板那张固定表里的下标；`CUSTOM`（6）是自定义，那时看 `custom_color`。
     pub color: usize,
+    /// 自定义颜色（`#rrggbb` 解出的不透明色）：颜色下标指到自定义时才用。
+    pub custom_color: u32,
     /// 不透明度，1..=100。
     pub opacity: u8,
     /// 九宫格位置在面板那张固定表里的下标。
@@ -166,6 +168,7 @@ impl Default for WatermarkPrefs {
             text: String::new(),
             font_size: 32,
             color: 4,
+            custom_color: 0xFFFF_8800,
             opacity: 40,
             position: 8,
             margin: 16,
@@ -193,6 +196,9 @@ impl WatermarkPrefs {
         if let Some(Value::Int(n)) = get(table, "wm_color") {
             self.color = n.max(0) as usize;
         }
+        if let Some(Value::Int(n)) = get(table, "wm_custom_color") {
+            self.custom_color = n.clamp(0, 0xFFFF_FFFF) as u32;
+        }
         if let Some(Value::Int(n)) = get(table, "wm_opacity") {
             self.opacity = n.clamp(1, 100) as u8;
         }
@@ -218,6 +224,11 @@ impl WatermarkPrefs {
         }
         put(out, "wm_font_size", Value::Int(i64::from(self.font_size)));
         put(out, "wm_color", Value::Int(self.color as i64));
+        put(
+            out,
+            "wm_custom_color",
+            Value::Int(i64::from(self.custom_color)),
+        );
         put(out, "wm_opacity", Value::Int(i64::from(self.opacity)));
         put(out, "wm_position", Value::Int(self.position as i64));
         put(out, "wm_margin", Value::Int(i64::from(self.margin)));
@@ -634,6 +645,7 @@ mod tests {
                     text: "样张".to_string(),
                     font_size: 48,
                     color: 2,
+                    custom_color: 0xFF12_34AB,
                     opacity: 55,
                     position: 0,
                     margin: 24,
@@ -840,7 +852,7 @@ mod tests {
         // 类型不对的、离谱的一律回默认；好的照常采用
         let state = State::parse(
             "[convert]\nwm_on = \"yes\"\nwm_image_mode = true\nwm_text = 7\nwm_font_size = 99999\n\
-             wm_color = -3\nwm_opacity = 0\nwm_position = 2\nwm_margin = -8\nwm_scale_percent = 30\n\
+             wm_color = -3\nwm_custom_color = 99999999999\nwm_opacity = 0\nwm_position = 2\nwm_margin = -8\nwm_scale_percent = 30\n\
              wm_image_path = \"\"\n",
         );
         let wm = &state.convert.watermark;
@@ -849,6 +861,7 @@ mod tests {
         assert!(wm.text.is_empty());
         assert_eq!(wm.font_size, 256, "字号封顶");
         assert_eq!(wm.color, 0, "负数回零");
+        assert_eq!(wm.custom_color, 0xFFFF_FFFF, "自定义色封顶到 u32");
         assert_eq!(wm.opacity, 1, "不透明度夹回下界");
         assert_eq!(wm.position, 2);
         assert_eq!(wm.margin, 0, "边距负数回零");

@@ -5,6 +5,7 @@
 use pikna_raster::Annotation;
 use winit::window::CursorIcon;
 
+use super::watermark::{COLORS, CUSTOM, DEFAULT_CUSTOM};
 use super::{Outcome, Tool};
 use pikna_raster::{mosaic_region, rect_between};
 
@@ -20,9 +21,10 @@ use crate::view::View;
 const MODE: usize = 1;
 const TEXT: usize = 2;
 const COLOR: usize = 3;
-const WIDTH: usize = 4;
-const FONT_SIZE: usize = 5;
-const BLOCK: usize = 6;
+const HEXC: usize = 4;
+const WIDTH: usize = 5;
+const FONT_SIZE: usize = 6;
+const BLOCK: usize = 7;
 
 const MODES: [Msg; 7] = [
     n_("画笔"),
@@ -32,14 +34,6 @@ const MODES: [Msg; 7] = [
     n_("矩形"),
     n_("椭圆"),
     n_("马赛克"),
-];
-const COLORS: [(Msg, u32); 6] = [
-    (n_("红"), 0xFFE5_3935),
-    (n_("黄"), 0xFFFD_D835),
-    (n_("蓝"), 0xFF1E_88E5),
-    (n_("绿"), 0xFF43_A047),
-    (n_("白"), 0xFFFF_FFFF),
-    (n_("黑"), 0xFF00_0000),
 ];
 
 /// 指针走出多少个屏幕像素才算开始拖动：轻轻点一下不该落下一笔。
@@ -79,13 +73,16 @@ pub(super) struct State {
     img: (usize, usize),
     drag: Option<Drag>,
     done: Option<Annotation>,
+    /// Last valid custom color: half-typed hex input must not clobber it.
+    custom: u32,
     /// 文字蒙版专用灰度栅格化器（只用 UI 线程，不进后台编辑线程）。
     text: Box<Text>,
 }
 
 pub(super) fn open(pic: &Picture) -> Tool {
     let mode_labels: Vec<&str> = MODES.iter().map(|m| m.tr()).collect();
-    let color_labels: Vec<&str> = COLORS.iter().map(|(name, _)| name.tr()).collect();
+    let mut color_labels: Vec<&str> = COLORS.iter().map(|(name, _)| name.tr()).collect();
+    color_labels.push(tr("自定义"));
     let mut form = Form::new(
         tr("标注"),
         vec![
@@ -93,6 +90,8 @@ pub(super) fn open(pic: &Picture) -> Tool {
             Field::choice(tr("工具"), &mode_labels, 3),
             Field::input(tr("文字"), "", 200).with_hint(tr("要写到图上的文字")),
             Field::choice(tr("颜色"), &color_labels, 0),
+            Field::input(tr("自定义颜色"), &super::hex_digits_of(DEFAULT_CUSTOM), 7)
+                .with_hint(tr("六位十六进制，如 ff8800")),
             Field::number(tr("粗细"), 1, 64, 4, "px"),
             Field::number(tr("字号"), 4, 256, 32, "px"),
             Field::number(tr("马赛克块"), 2, 128, 12, "px"),
@@ -100,6 +99,7 @@ pub(super) fn open(pic: &Picture) -> Tool {
         ],
     );
     form.set_field_hidden(TEXT, true);
+    form.set_field_hidden(HEXC, true);
     form.set_field_hidden(FONT_SIZE, true);
     form.set_field_hidden(BLOCK, true);
     Tool::new(
@@ -108,6 +108,7 @@ pub(super) fn open(pic: &Picture) -> Tool {
             img: (pic.w as usize, pic.h as usize),
             drag: None,
             done: None,
+            custom: DEFAULT_CUSTOM,
             text: Box::new(Text::new_gray()),
         }),
     )
@@ -138,8 +139,12 @@ fn fully_outside(anchor: (f64, f64), now: (f64, f64), img: (usize, usize)) -> bo
     x1 < 0.0 || y1 < 0.0 || x0 >= img.0 as f64 || y0 >= img.1 as f64
 }
 
-fn color(form: &Form) -> u32 {
-    COLORS[form.selected(COLOR).min(COLORS.len() - 1)].1
+fn color(form: &Form, custom: u32) -> u32 {
+    if form.selected(COLOR) == CUSTOM {
+        custom
+    } else {
+        COLORS[form.selected(COLOR).min(COLORS.len() - 1)].1
+    }
 }
 
 fn width(form: &Form) -> usize {
@@ -159,6 +164,7 @@ fn shape_annotation(
     anchor: (f64, f64),
     now: (f64, f64),
     form: &Form,
+    custom: u32,
     img: (usize, usize),
 ) -> Option<Annotation> {
     match mode {
@@ -167,13 +173,13 @@ fn shape_annotation(
             from: anchor,
             to: now,
             width: width(form),
-            color: color(form),
+            color: color(form, custom),
         }),
         Mode::Arrow => Some(Annotation::Arrow {
             from: anchor,
             to: now,
             width: width(form),
-            color: color(form),
+            color: color(form, custom),
         }),
         Mode::Rectangle | Mode::Ellipse => {
             let (x, y, w, h) = rect_between(anchor, now);
@@ -184,7 +190,7 @@ fn shape_annotation(
                     w,
                     h,
                     width: width(form),
-                    color: color(form),
+                    color: color(form, custom),
                 })
             } else {
                 Some(Annotation::Ellipse {
@@ -193,7 +199,7 @@ fn shape_annotation(
                     w,
                     h,
                     width: width(form),
-                    color: color(form),
+                    color: color(form, custom),
                 })
             }
         }
@@ -241,6 +247,16 @@ impl State {
             form.set_text(0, note_default());
             if m == Mode::Text {
                 form.focus_on(TEXT);
+            }
+        }
+        if let Event::Changed(COLOR) = ev {
+            form.set_field_hidden(HEXC, form.selected(COLOR) != CUSTOM);
+        }
+        if let Event::Changed(HEXC) = ev {
+            // Lenient: only valid hex updates the custom color; half-typed input
+            // leaves the last valid one in place (and the strokes it colors).
+            if let Some(parsed) = super::parse_hex_color(form.input(HEXC)) {
+                self.custom = parsed;
             }
         }
         match ev {
@@ -336,12 +352,13 @@ impl State {
         let Some(drag) = self.drag.take() else {
             return false;
         };
+        let custom = self.custom;
         let mut lost_outside = false;
         let ann = match drag {
             Drag::Pen { points, live, .. } if live => Some(Annotation::Pen {
                 points,
                 width: width(form),
-                color: color(form),
+                color: color(form, custom),
             }),
             Drag::Shape {
                 mode,
@@ -354,11 +371,11 @@ impl State {
                     lost_outside = true;
                     None
                 } else {
-                    shape_annotation(mode, anchor, now, form, self.img)
+                    shape_annotation(mode, anchor, now, form, custom, self.img)
                 }
             }
             Drag::Text { mask, now } => {
-                let ann = text_annotation(mask, now, color(form), self.img);
+                let ann = text_annotation(mask, now, color(form, custom), self.img);
                 lost_outside = ann.is_none();
                 ann
             }
@@ -391,7 +408,7 @@ impl State {
         let Some(drag) = &self.drag else {
             return;
         };
-        let color = color(form);
+        let color = color(form, self.custom);
         let thick = ((width(form) as f64) * view.zoom).max(1.0).round() as usize;
         let xy = |p: (f64, f64)| {
             (

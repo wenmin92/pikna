@@ -258,3 +258,52 @@ fn switching_back_to_text_keeps_the_text_and_vice_versa() {
     assert_eq!(tool.form.input(TEXT), "Hi", "切走再切回来，文字还在");
     assert_eq!(tool.form.button_enabled("ok"), Some(true));
 }
+
+#[test]
+fn custom_color_flows_into_the_watermark_and_invalid_hex_keeps_the_last_valid_one() {
+    if !fonts_available() {
+        eprintln!("没有找到系统字体，跳过");
+        return;
+    }
+    let mut tool = setup();
+    type_text(&mut tool, "Hi");
+    tool.form.set_selected(COLOR, CUSTOM);
+    tool.on_event(Event::Changed(COLOR));
+    assert!(!tool.form.is_hidden(HEXC), "选了自定义，十六进制框露出来");
+
+    let ev = tool.form.set_input(HEXC, "00ffcc");
+    tool.on_event(ev);
+    match apply(&mut tool) {
+        Outcome::Apply(EditOp::Watermark(TextWatermark { color, .. })) => {
+            assert_eq!(color, 0xFF00_FFCC, "合法的输入解成水印颜色");
+        }
+        _ => panic!("应当应用文字水印"),
+    }
+
+    // 打到一半的输入：应用出来仍是上一个有效色，不静默写错
+    let mut tool = setup();
+    type_text(&mut tool, "Hi");
+    tool.form.set_selected(COLOR, CUSTOM);
+    tool.on_event(Event::Changed(COLOR));
+    let ev = tool.form.set_input(HEXC, "00ffcc");
+    tool.on_event(ev);
+    let ev = tool.form.set_input(HEXC, "0f");
+    tool.on_event(ev);
+    match apply(&mut tool) {
+        Outcome::Apply(EditOp::Watermark(TextWatermark { color, .. })) => {
+            assert_eq!(color, 0xFF00_FFCC, "无效输入留着上一个有效色");
+        }
+        _ => panic!("应当应用文字水印"),
+    }
+}
+
+#[test]
+fn the_hex_input_hides_with_the_color_row_in_image_mode() {
+    let mut tool = setup();
+    tool.form.set_selected(COLOR, CUSTOM);
+    tool.on_event(Event::Changed(COLOR));
+    assert!(!tool.form.is_hidden(HEXC));
+    tool.form.set_selected(TYPE, 1);
+    tool.on_event(Event::Changed(TYPE));
+    assert!(tool.form.is_hidden(HEXC), "图片模式连颜色带十六进制一起藏");
+}

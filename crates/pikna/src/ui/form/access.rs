@@ -52,6 +52,21 @@ impl Form {
         }
     }
 
+    /// Replace the whole content of input `i` and report the change like real typing
+    /// would (tests only — production input arrives one edit at a time).
+    #[cfg(test)]
+    pub fn set_input(&mut self, i: usize, text: &str) -> Event {
+        if let Some(Field::Input(t)) = self.fields.get_mut(i) {
+            t.select_all();
+            let cleared = t.backspace();
+            let inserted = t.insert(text);
+            if cleared || inserted {
+                return Event::Changed(i);
+            }
+        }
+        Event::None
+    }
+
     pub fn set_slider(&mut self, i: usize, v: f64) {
         if let Some(Field::Slider(s)) = self.fields.get_mut(i) {
             s.value = s.snap(v);

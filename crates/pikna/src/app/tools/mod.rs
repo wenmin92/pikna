@@ -818,6 +818,27 @@ fn filter_label(filter: Filter) -> &'static str {
     }
 }
 
+/// Parse `#rrggbb` (the `#` optional, either case) into an opaque color; `None` when it
+/// does not look like one. Lenient by design: half-typed input must not clobber the last
+/// valid custom color (annotation/watermark panels, issue #67 D4).
+pub(super) fn parse_hex_color(text: &str) -> Option<u32> {
+    let trimmed = text.trim();
+    let hex = trimmed.strip_prefix('#').unwrap_or(trimmed);
+    if hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        u32::from_str_radix(hex, 16)
+            .ok()
+            .map(|rgb| 0xFF00_0000 | rgb)
+    } else {
+        None
+    }
+}
+
+/// Render an opaque color as six lowercase hex digits (`rrggbb`): how the custom-color
+/// input box is prefilled and refilled.
+pub(super) fn hex_digits_of(color: u32) -> String {
+    format!("{:06x}", color & 0x00FF_FFFF)
+}
+
 /// 窗口系统的按键换成表单认得的按键；表单用不到的键返回 `None`。
 pub(super) fn form_key(key: &Key) -> Option<form::Key> {
     Some(match key {

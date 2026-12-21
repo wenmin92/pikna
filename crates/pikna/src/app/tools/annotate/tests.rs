@@ -313,3 +313,54 @@ fn switching_tools_restores_the_note_row() {
         "换工具后说明行复原"
     );
 }
+
+#[test]
+fn custom_color_input_is_hidden_until_custom_is_picked() {
+    let mut tool = setup();
+    assert!(tool.form.is_hidden(HEXC), "预设色时十六进制框藏着");
+    tool.form.set_selected(COLOR, CUSTOM);
+    tool.on_event(Event::Changed(COLOR));
+    assert!(!tool.form.is_hidden(HEXC), "选了自定义就露出来");
+    tool.form.set_selected(COLOR, 0);
+    tool.on_event(Event::Changed(COLOR));
+    assert!(tool.form.is_hidden(HEXC), "换回预设色又藏起");
+}
+
+#[test]
+fn strokes_use_the_parsed_custom_color_and_half_typed_input_keeps_the_last_valid_one() {
+    let mut tool = setup();
+    tool.form.set_selected(MODE, 2);
+    tool.form.set_selected(COLOR, CUSTOM);
+    tool.on_event(Event::Changed(COLOR));
+
+    // 出厂的自定义色（输入框原样没动过）：ff8800
+    drag(&mut tool, at(5.0, 5.0), at(25.0, 15.0));
+    match tool.take_edit() {
+        Some(EditOp::Annotate(Annotation::Line { color, .. })) => {
+            assert_eq!(color, 0xFFFF_8800, "没动过的输入框就是出厂色");
+        }
+        other => panic!("应当得到直线标注，得到 {other:?}"),
+    }
+
+    // 输入合法的十六进制（带井号、大写也认）：笔画跟着变
+    let ev = tool.form.set_input(HEXC, "#12aB00");
+    tool.on_event(ev);
+    drag(&mut tool, at(5.0, 5.0), at(25.0, 15.0));
+    match tool.take_edit() {
+        Some(EditOp::Annotate(Annotation::Line { color, .. })) => {
+            assert_eq!(color, 0xFF12_AB00, "合法的输入解成笔画颜色");
+        }
+        other => panic!("应当得到直线标注，得到 {other:?}"),
+    }
+
+    // 打到一半的输入不改上一个有效色：宽容，不静默写错颜色
+    let ev = tool.form.set_input(HEXC, "zz");
+    tool.on_event(ev);
+    drag(&mut tool, at(5.0, 5.0), at(25.0, 15.0));
+    match tool.take_edit() {
+        Some(EditOp::Annotate(Annotation::Line { color, .. })) => {
+            assert_eq!(color, 0xFF12_AB00, "无效输入留着上一个有效色");
+        }
+        other => panic!("应当得到直线标注，得到 {other:?}"),
+    }
+}

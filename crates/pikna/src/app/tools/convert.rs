@@ -36,7 +36,7 @@ const WEBP: usize = JPEG + jpeg_rows::ROWS;
 const COLORS: usize = WEBP + webp_rows::ROWS;
 const SHRINK: usize = COLORS + color_rows::ROWS;
 const LIMIT: usize = SHRINK + 1;
-/// 再往下连着十二行水印选项（见 [`watermark_rows`]）：这里是第一行（「加水印」开关）。
+/// 再往下连着十三行水印选项（见 [`watermark_rows`]）：这里是第一行（「加水印」开关）。
 const WM: usize = LIMIT + 1;
 const META: usize = WM + watermark_rows::ROWS;
 /// 去掉位置信息：跟着“保留元数据”一行。
@@ -506,6 +506,8 @@ impl State {
         if watermark_rows::on(form, WM) && !self.watermark_ready(form) {
             let why = if watermark_rows::image_mode(form, WM) {
                 tr("图片水印还没挑好图")
+            } else if !watermark_rows::hex_valid(form, WM) {
+                tr("自定义颜色要写六位十六进制")
             } else if self.wm_mask.is_none()
                 && watermark_rows::text(form, WM)
                     .chars()
@@ -621,7 +623,7 @@ impl State {
         let has_text = watermark_rows::text(form, WM)
             .chars()
             .any(|c| !c.is_control() && !c.is_whitespace());
-        has_text && self.wm_mask.is_some()
+        has_text && self.wm_mask.is_some() && watermark_rows::hex_valid(form, WM)
     }
 
     /// 水印这节拼出的编辑步骤（没有是没用上或还缺内容——`ready` 已经挡过，这里是双保险）。
@@ -705,6 +707,7 @@ impl State {
                 text: watermark_rows::text(form, WM).to_string(),
                 font_size: watermark_rows::font_size(form, WM),
                 color: watermark_rows::color_index(form, WM),
+                custom_color: watermark_rows::custom_color(form, WM),
                 opacity: watermark_rows::opacity(form, WM),
                 position: watermark_rows::position_index(form, WM),
                 margin: watermark_rows::margin(form, WM),

@@ -1,4 +1,4 @@
-//! 批量转换面板的「加水印」一节：类型、内容、样式共十二行。
+//! 批量转换面板的「加水印」一节：类型、内容、样式共十三行。
 //!
 //! 与单图水印面板同一套参数（见 [`super::watermark`]）；这里没有画布预览，内容（文字栅格化、
 //! 图片解码）在拼 job 时才定死——位置与缩放仍由编辑操作到套用每张图时按那张图的尺寸现算。
@@ -6,36 +6,39 @@
 
 use pikna_raster::WatermarkScale;
 
-use super::watermark::{COLORS, POSITIONS};
+pub(super) use super::watermark::CUSTOM;
+use super::watermark::{COLORS, DEFAULT_CUSTOM, POSITIONS};
 use crate::config::WatermarkPrefs;
 use crate::i18n::tr;
 use crate::ui::form::{Button, Field, Form, Role};
 
 /// 这一节占的行数（第 0 行是「加水印」开关本身）。
-pub(super) const ROWS: usize = 12;
+pub(super) const ROWS: usize = 13;
 
 // 各行在组里的位置。
 /// 「加水印」开关：不勾时其余行全部藏起，这一节只占一行。
 pub(super) const ON: usize = 0;
-const TYPE: usize = 1;
-const TEXT: usize = 2;
-const FONT_SIZE: usize = 3;
-const COLOR: usize = 4;
-const BROWSE: usize = 5;
-const SCALE: usize = 6;
-const PERCENT: usize = 7;
-const OPACITY: usize = 8;
-const POSITION: usize = 9;
-const MARGIN: usize = 10;
+pub(super) const TYPE: usize = 1;
+pub(super) const TEXT: usize = 2;
+pub(super) const FONT_SIZE: usize = 3;
+pub(super) const COLOR: usize = 4;
+pub(super) const HEXC: usize = 5;
+pub(super) const BROWSE: usize = 6;
+pub(super) const SCALE: usize = 7;
+pub(super) const PERCENT: usize = 8;
+pub(super) const OPACITY: usize = 9;
+pub(super) const POSITION: usize = 10;
+pub(super) const MARGIN: usize = 11;
 /// 图片模式的状态行：挑好的图片（名字与尺寸）或为什么不行。
-const NOTE: usize = 11;
+pub(super) const NOTE: usize = 12;
 
 /// 十二个字段，按表单里的先后顺序，初始值是 `prefs`（上次用的；头一回是默认）；
 /// 下标越界（表的内容变了）夹回表尾。`scale_percent` 为 0 是原始尺寸，那时比例框摆个默认值充数。
 pub(super) fn fields(prefs: &WatermarkPrefs) -> [Field; ROWS] {
     let types = [tr("文字"), tr("图片")];
     let scales = [tr("原始尺寸"), tr("按宽度百分比")];
-    let color_labels: Vec<&str> = COLORS.iter().map(|(name, _)| name.tr()).collect();
+    let mut color_labels: Vec<&str> = COLORS.iter().map(|(name, _)| name.tr()).collect();
+    color_labels.push(tr("自定义"));
     let position_labels: Vec<&str> = POSITIONS.iter().map(|(name, _)| name.tr()).collect();
     let scale_mode = usize::from(prefs.scale_percent != 0);
     let percent = if prefs.scale_percent == 0 {
@@ -48,7 +51,17 @@ pub(super) fn fields(prefs: &WatermarkPrefs) -> [Field; ROWS] {
         Field::choice(tr("类型"), &types, usize::from(prefs.image_mode)),
         Field::input(tr("文字"), &prefs.text, 200).with_hint(tr("要写到每张图上的文字")),
         Field::number(tr("字号"), 4, 256, i64::from(prefs.font_size), "px"),
-        Field::choice(tr("颜色"), &color_labels, prefs.color.min(COLORS.len() - 1)),
+        Field::choice(
+            tr("颜色"),
+            &color_labels,
+            prefs.color.min(color_labels.len() - 1),
+        ),
+        Field::input(
+            tr("自定义颜色"),
+            &super::hex_digits_of(prefs.custom_color),
+            7,
+        )
+        .with_hint(tr("六位十六进制，如 ff8800")),
         Field::buttons(vec![Button::new(
             "wm-browse",
             tr("选择图片…"),
@@ -86,7 +99,25 @@ pub(super) fn font_size(form: &Form, first: usize) -> u32 {
 }
 
 pub(super) fn color(form: &Form, first: usize) -> u32 {
+    if form.selected(first + COLOR) == CUSTOM {
+        // The fallback is unreachable in practice: conversion cannot start while
+        // the hex input is invalid (watermark_ready blocks it). Type-correctness only.
+        return super::parse_hex_color(form.input(first + HEXC)).unwrap_or(DEFAULT_CUSTOM);
+    }
     COLORS[form.selected(first + COLOR).min(COLORS.len() - 1)].1
+}
+
+/// The hex input currently parses to a color: false only while custom is selected
+/// and the input is not six hex digits yet.
+pub(super) fn hex_valid(form: &Form, first: usize) -> bool {
+    form.selected(first + COLOR) != CUSTOM
+        || super::parse_hex_color(form.input(first + HEXC)).is_some()
+}
+
+/// The custom color as typed (or the fallback when invalid): persisted so the
+/// input can be prefilled the same way next time.
+pub(super) fn custom_color(form: &Form, first: usize) -> u32 {
+    super::parse_hex_color(form.input(first + HEXC)).unwrap_or(DEFAULT_CUSTOM)
 }
 
 /// 颜色的下标（记住参数用；语义值用 [`color`]）。
@@ -132,6 +163,10 @@ pub(super) fn arrange(form: &mut Form, first: usize) {
     form.set_field_hidden(first + TEXT, image);
     form.set_field_hidden(first + FONT_SIZE, image);
     form.set_field_hidden(first + COLOR, image);
+    form.set_field_hidden(
+        first + HEXC,
+        image || form.selected(first + COLOR) != CUSTOM,
+    );
     form.set_field_hidden(first + BROWSE, !image);
     form.set_field_hidden(first + SCALE, !image);
     form.set_field_hidden(first + PERCENT, !image || form.selected(first + SCALE) == 0);
