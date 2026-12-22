@@ -193,4 +193,4 @@ Issues, pull requests and Discussions can be written in English or Chinese.
 
 Pikna’s own code is released under [MPL-2.0](LICENSE). `vendor/` holds patched versions of third-party code, each keeping its original license; the licenses of the third-party libraries linked into the finished program are listed in `THIRD-PARTY-NOTICES.txt`, which ships with it.
 
-<!-- translated-from: 9ffbfe6d9a47 -->
+<!-- translated-from: 2ee2a803f072 -->
