@@ -10,7 +10,7 @@
 
 <p align="center">
   小巧、快、不挡路的看图软件，也是格式转换器。<br>
-  Windows · Linux · macOS，一个可执行文件，免安装。
+  Windows · Linux · macOS，一个可执行文件，Windows 与 macOS 不用另装。
 </p>
 
 <p align="center">

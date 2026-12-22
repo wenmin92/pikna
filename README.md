@@ -10,7 +10,7 @@
 
 <p align="center">
   A small, fast image viewer that stays out of your way. It converts formats too.<br>
-  Windows · Linux · macOS. One executable, nothing to install.
+  Windows · Linux · macOS. One executable — nothing to install on Windows or macOS.
 </p>
 
 <p align="center">
