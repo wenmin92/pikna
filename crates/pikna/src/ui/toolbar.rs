@@ -454,7 +454,7 @@ impl Action {
 }
 
 #[derive(Clone, Copy)]
-enum Face {
+pub enum Face {
     Icon(Icon),
     Label(Msg),
     /// 点开下拉菜单的按钮：文字加一个小三角。
@@ -462,7 +462,7 @@ enum Face {
 }
 
 /// 一排按钮：动作配脸面（图标、文字或下拉）。
-type ButtonRow = &'static [(Action, Face)];
+pub type ButtonRow = &'static [(Action, Face)];
 
 /// 工具栏有两套按钮：平时看图用的，和编辑视图里编辑用的。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -474,7 +474,7 @@ pub enum Bar {
 
 impl Bar {
     /// 从左到右的按钮，以及靠右的窗控聚簇（编辑视图里只是“返回”一个）。
-    fn buttons(self) -> (ButtonRow, ButtonRow) {
+    pub fn buttons(self) -> (ButtonRow, ButtonRow) {
         match self {
             Bar::View => (BUTTONS, WINDOW_CONTROLS),
             Bar::Edit => (EDIT_BUTTONS, EDIT_TAIL),

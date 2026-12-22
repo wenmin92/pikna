@@ -17,6 +17,7 @@
 //! 解码全在后台线程：翻页时先留着旧图，新图好了再换；相邻的图提前解码好放进缓存。
 //! 窗口没有标题栏，文件信息、载入进度与错误都画在窗口里。
 
+mod a11y;
 mod actions;
 mod animation;
 mod browse;
@@ -176,6 +177,16 @@ pub enum UserEvent {
     ListRefreshed,
     /// 后台的缓存验活发现有文件变了，结果放在 `App::validation_results` 里。
     Validated,
+    /// AccessKit 的请求：客户端要初始树、要来点按钮、或走了（#35）。
+    #[cfg(all(feature = "a11y", any(windows, target_os = "macos")))]
+    A11y(accesskit_winit::Event),
+}
+
+#[cfg(all(feature = "a11y", any(windows, target_os = "macos")))]
+impl From<accesskit_winit::Event> for UserEvent {
+    fn from(ev: accesskit_winit::Event) -> Self {
+        UserEvent::A11y(ev)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -302,6 +313,10 @@ pub struct App {
     tool: Option<Tool>,
     /// 打开着的设置窗口：它是自己的系统窗口，开着时主窗口照常使用。
     settings_win: Option<SettingsWindow>,
+    /// Accessibility tree host (Issue #35): owns the AccessKit adapter once the window
+    /// exists. Pure data on Linux (no platform adapters linked there), so this field
+    /// is unconditional; the host itself is a no-op where it has nothing to talk to.
+    a11y: Option<crate::a11y::Host>,
     /// 滤镜面板开着时，画面上按它预览的那一块（见 [`tools::Preview`]）。
     preview: Preview,
     /// 窗口现在用的光标（只有编辑工具会换）。
@@ -609,6 +624,7 @@ impl App {
             edit_ticket: 0,
             tool: None,
             settings_win: None,
+            a11y: None,
             preview: Preview::default(),
             cursor_icon: CursorIcon::Default,
             busy_hinted: false,
@@ -866,6 +882,11 @@ impl ApplicationHandler<UserEvent> for App {
         if self.on_top {
             window.set_window_level(WindowLevel::AlwaysOnTop);
         }
+        // AccessKit must be attached before the window is first shown; the window
+        // starts invisible and `reveal`/`finish_present` show it later, so this is the
+        // last moment. On Linux the host is a no-op stand-in (see crate::a11y).
+        let a11y_host = crate::a11y::Host::new(el, &window, self.proxy.clone());
+        self.a11y = Some(a11y_host);
         self.window = Some(window);
         self.surface = Some(surface);
         self.quality = Quality::Good;
@@ -910,6 +931,8 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::FolderHopped => self.finish_hop_folder(el),
             UserEvent::ListRefreshed => self.finish_refresh_scan(),
             UserEvent::Validated => self.finish_validated(),
+            #[cfg(all(feature = "a11y", any(windows, target_os = "macos")))]
+            UserEvent::A11y(ev) => self.on_a11y_event(el, ev),
         }
     }
 
@@ -918,6 +941,13 @@ impl ApplicationHandler<UserEvent> for App {
         if self.is_settings_window(id) {
             self.settings_window_event(event);
             return;
+        }
+        // The accessibility adapter watches focus and visibility; it must see every
+        // event before the app reacts to it.
+        if let Some(host) = &mut self.a11y {
+            if let Some(win) = self.window.as_deref() {
+                host.process_event(win, &event);
+            }
         }
         match event {
             WindowEvent::CloseRequested => {

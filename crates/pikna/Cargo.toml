@@ -16,7 +16,7 @@ workspace = true
 # 解码器按格式做成特性开关：默认全开，体积由 tools/size-gate.ps1 盯着（上限见脚本与 CI）。
 # 要最小的成品，就 `--no-default-features` 再挑要的格式。
 [features]
-default = ["gif", "webp", "legacy", "tiff", "jxl", "psd", "hdr", "dds", "jp2", "svg", "svg-text", "pdf", "eps", "projects", "exr", "film", "fits", "retro", "raw", "metafile", "xcf", "aseprite", "blend", "ktx", "zstd", "rar", "sevenz", "shaping"]
+default = ["gif", "webp", "legacy", "tiff", "jxl", "psd", "hdr", "dds", "jp2", "svg", "svg-text", "pdf", "eps", "projects", "exr", "film", "fits", "retro", "raw", "metafile", "xcf", "aseprite", "blend", "ktx", "zstd", "rar", "sevenz", "shaping", "a11y"]
 gif = ["dep:gif"]
 webp = ["dep:image-webp", "dep:webp-lossy"]
 # BMP / ICO / CUR / TGA / PNM / QOI（交给 image 库），外加自写的 ICNS 与 ANI（无额外依赖）
@@ -89,9 +89,16 @@ projects = ["legacy"]
 exr = ["dep:exr"]
 # DPX 与 Cineon（电影行业的静帧：胶片扫描、调色与后期制作）：8 / 10 / 12 / 16 位，对数与线性的样本转成屏幕色（自写，无额外依赖）。
 film = []
+# 无障碍（AccessKit，#35）：把自绘界面报给系统的读屏接口。平台的适配器只声明在 Windows 与
+# macOS 下（Windows 增量实测见 #35）；Linux 的 accesskit_unix 拖进 zbus/atspi 约 +1.82 MiB，
+# 不为它默认付这笔——Linux 上这个特性是空的，代码按目标平台 cfg 出去（要做的那天再议，见 #35 的拍板记录）。
+a11y = ["dep:accesskit_winit"]
 
 [dependencies]
 pikna-raster = { path = "../pikna-raster" }
+# 无障碍树的节点类型（纯数据结构，无平台代码）：各平台都编译，好让树的构建与测试在
+# 任何平台上都成立；不用它的二进制里连接器会整个丢掉（Linux 与最小构建不付体积，实测见 #35）。
+accesskit = "0.25"
 winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 softbuffer = { version = "0.4", default-features = false }
 png = "0.18"
@@ -178,6 +185,8 @@ libc = "0.2"
 # winit 本来就带着同一份 objc2，所以不增加体积。
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.5"
+# 无障碍（#35）：与 Windows 同一份（accesskit_macos 只多薄薄一层，objc2 共用）。
+accesskit_winit = { version = "0.34", default-features = false, features = ["rwh_06"], optional = true }
 
 # Linux / BSD：X11 与 Wayland 两套后端都带上，库在运行时才动态加载（不依赖安装了哪个）。
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
@@ -217,3 +226,6 @@ windows = { version = "0.62", features = [
     "Win32_System_Variant",
     "Win32_UI_Shell",
 ] }
+# 无障碍（#35）：AccessKit 的 winit 适配器。只要 rwh_06（与 winit 同一份 raw-window-handle），
+# 不要 accesskit_unix（那是 Linux 后端，在 Windows 目标下本来也不编译，写出来防的是哪天有人开它）。
+accesskit_winit = { version = "0.34", default-features = false, features = ["rwh_06"], optional = true }

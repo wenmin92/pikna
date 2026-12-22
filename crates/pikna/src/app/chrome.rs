@@ -35,6 +35,11 @@ impl Chrome {
         !self.off
     }
 
+    /// Whether the bar is currently on screen (hovered open or pinned by the edit view).
+    pub fn showing(&self) -> bool {
+        self.visible
+    }
+
     /// 设置里改指针离开工具栏之后的等待（`ui.toolbar_delay`）。只影响下一次离开：
     /// 已经在倒计时的收起时刻不动。
     pub fn set_hide_delay(&mut self, delay: Duration) {

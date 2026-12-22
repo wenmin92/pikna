@@ -1,0 +1,136 @@
+//! Accessibility glue on the app side (Issue #35): feeding the custom-drawn UI
+//! into the tree that [`crate::a11y`] builds, and routing action requests back
+//! into the same `run` the mouse and keyboard use — no parallel logic path.
+
+#[cfg(all(feature = "a11y", any(windows, target_os = "macos")))]
+use winit::event_loop::ActiveEventLoop;
+
+use super::App;
+use crate::a11y::{button_name, ButtonSpec, Snapshot};
+use crate::ui::toolbar;
+
+impl App {
+    /// Gather whatever the tree says about the window right now. Pure reading;
+    /// called at the end of every redraw, so keep it cheap (it is: a title format
+    /// and a handful of small strings).
+    fn a11y_snapshot(&self) -> Snapshot {
+        let (w, h) = self
+            .window
+            .as_ref()
+            .map(|win| {
+                let s = win.inner_size();
+                (s.width as i32, s.height as i32)
+            })
+            .unwrap_or((0, 0));
+
+        // The toolbar reports itself only while it is on screen: it is a mouse
+        // affordance (pointer to the top edge), and the keyboard path to the same
+        // actions is the hotkeys, not the bar. Mirroring visibility keeps the tree
+        // honest about what can be pointed at.
+        let mut buttons = Vec::new();
+        let mut bar_h = 0;
+        if self.chrome.showing() {
+            let em = self.em();
+            let look = self.toolbar_look();
+            let bar = look.bar();
+            let lay = toolbar::layout_for(bar, w, em);
+            bar_h = lay.bar_h;
+            let (row, tail) = bar.buttons();
+            for cell in &lay.cells {
+                let face = row
+                    .iter()
+                    .chain(tail.iter())
+                    .find(|(a, _)| *a == cell.action)
+                    .map(|(_, f)| *f);
+                let Some(face) = face else { continue };
+                let Some(name) = button_name(cell.action, face) else {
+                    continue;
+                };
+                buttons.push(ButtonSpec {
+                    action: cell.action,
+                    name,
+                    x: cell.x,
+                    w: cell.w,
+                    enabled: look.enabled(cell.action),
+                });
+            }
+        }
+
+        // What the picture is: the same words the title bar would carry, had the
+        // window one. A failed open is the one case where the message is the
+        // content — it must not stay invisible to a screen reader.
+        let canvas_alt = if let Some((title, why)) = &self.error {
+            Some(format!("{title}: {why}"))
+        } else {
+            match (&self.pic, self.list.current()) {
+                (Some(pic), Some(src)) => Some(format!("{} {}", src.label(), pic.info)),
+                _ => None,
+            }
+        };
+        let area = self.pic_area();
+        let canvas_rect = (
+            area.x.round() as i32,
+            area.y.round() as i32,
+            area.w.round() as i32,
+            area.h.round() as i32,
+        );
+
+        let status = self.bars().and_then(|bars| {
+            if !bars.status {
+                return None;
+            }
+            let left = bars.left.map(|(text, _)| text).unwrap_or_default();
+            Some((left, bars.right))
+        });
+        let status_rect = if status.is_some() {
+            let sh = crate::ui::status::height(self.em());
+            (0, h - sh, w, sh)
+        } else {
+            (0, 0, 0, 0)
+        };
+
+        Snapshot {
+            title: self.title(),
+            toolbar: buttons,
+            bar_h,
+            canvas_alt,
+            canvas_rect,
+            status,
+            status_rect,
+        }
+    }
+
+    /// Push the tree if what it should say changed since the last push. Runs at the
+    /// end of redraw: redraws happen exactly when the visible state does, which is
+    /// a superset of when the semantic state does — the change detection inside
+    /// `Host::sync` filters the rest.
+    pub(super) fn a11y_sync(&mut self) {
+        if !crate::a11y::HOST_ACTIVE {
+            return;
+        }
+        let snap = self.a11y_snapshot();
+        if let Some(host) = &mut self.a11y {
+            host.sync(snap);
+        }
+    }
+
+    /// An accessibility event came through the event loop: initial-tree request,
+    /// action request, or the client going away.
+    #[cfg(all(feature = "a11y", any(windows, target_os = "macos")))]
+    pub(super) fn on_a11y_event(&mut self, el: &ActiveEventLoop, ev: accesskit_winit::Event) {
+        use accesskit_winit::WindowEvent as A11yEvent;
+        let Some(host) = &mut self.a11y else { return };
+        match ev.window_event {
+            A11yEvent::InitialTreeRequested => host.initial_tree_requested(),
+            A11yEvent::AccessibilityDeactivated => host.deactivated(),
+            A11yEvent::ActionRequested(req) => {
+                if !crate::a11y::tree::invokes(&req.action) {
+                    return;
+                }
+                if let Some(action) = host.action_for(req.target_node) {
+                    self.run(el, action);
+                }
+            }
+        }
+    }
+}
