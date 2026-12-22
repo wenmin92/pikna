@@ -798,3 +798,19 @@ fn actions_on_a_field_that_is_not_there_are_no_ops_not_panics() {
         "focus never moved onto the nonexistent field"
     );
 }
+
+/// A static text's accessible name rides its VALUE — accesskit's
+/// `label_comes_from_value` rule for the Label role. The step-2 probes never
+/// asserted on this and the welcome probe caught the empty names.
+#[test]
+fn a_text_fields_name_is_its_value() {
+    let built = built_of(&form_of_all());
+    // field 0 is the note text in the all-of fixture
+    let n = node(&built, 1000);
+    assert_eq!(n.role(), A11yRole::Label);
+    assert_eq!(
+        n.value(),
+        Some("说明"),
+        "the name-carrying property is the value"
+    );
+}

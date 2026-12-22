@@ -399,7 +399,12 @@ pub mod tree {
             match &f.kind {
                 KindSnap::Label(text) => {
                     let mut node = Node::new(Role::Label);
-                    node.set_label(text.clone());
+                    // A Label's accessible name comes from its VALUE, not its
+                    // label (accesskit's `label_comes_from_value` — the role is
+                    // the aria-label-of-itself kind). Setting the label instead
+                    // leaves the node nameless in UIA, which the step-2 probes
+                    // never asserted on — the welcome probe caught it.
+                    node.set_value(text.clone());
                     node.set_bounds(bounds(f.rect));
                     nodes.push((fid, node));
                     root_children.push(fid);
