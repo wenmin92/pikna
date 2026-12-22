@@ -103,6 +103,10 @@ pub(super) const DEFAULTS: &[(&str, &str)] = &[
     ("Mod+Shift+P", "palette"),
     ("F1", "help"),
     ("?", "help"),
+    // F10 reveals the toolbar: the Windows tradition makes it the menu-bar key, and the
+    // toolbar is the closest kin this menu-bar-less window has; keyboard and screen-reader
+    // users discover the buttons through it (#78).
+    ("F10", "toolbar"),
     ("Menu", "menu"),
     ("Shift+F10", "menu"),
     // 单按一下 Alt 默认不绑菜单：别的程序的全局快捷键常带 Alt（截图软件的 Alt+A 之类），

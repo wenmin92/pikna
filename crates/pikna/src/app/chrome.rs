@@ -166,7 +166,18 @@ impl Chrome {
     /// 不等指针碰顶边，先把工具栏亮出来，`stay` 之后收起（指针移到条上就一直留着）。
     /// 换了一套按钮（进出编辑视图）时用：让人看见它变成了什么。
     pub fn reveal_for(&mut self, now: Instant, stay: Duration) {
-        if self.off || self.pinned {
+        if self.off {
+            return;
+        }
+        self.reveal_keyed(now, stay);
+    }
+
+    /// Reveal on an explicit key press (#78): deliberate intent, so the edge-pop setting
+    /// (`ui.toolbar`) does not apply — keyboard-centric users who turn the edge trigger
+    /// off are exactly the ones this key serves. Still a no-op while the edit view pins
+    /// its own bar, which is already on screen.
+    pub fn reveal_keyed(&mut self, now: Instant, stay: Duration) {
+        if self.pinned {
             return;
         }
         self.visible = true;
@@ -354,6 +365,23 @@ mod tests {
         assert!(!c.tick(now + stay / 2), "时间没到不收");
         assert!(c.tick(now + stay));
         assert!(!c.visible);
+    }
+
+    #[test]
+    fn revealing_respects_the_edge_pop_setting_but_a_key_press_does_not() {
+        let (mut c, now) = (Chrome::default(), Instant::now());
+        c.set_enabled(false);
+        c.reveal_for(now, Duration::from_secs(3));
+        assert!(
+            !c.visible,
+            "with the edge pop-up off, the transitional reveal stays quiet too"
+        );
+        c.reveal_keyed(now, Duration::from_secs(3));
+        assert!(
+            c.visible,
+            "an explicit key press is deliberate, the setting does not apply"
+        );
+        assert!(c.tick(now + Duration::from_secs(3)));
     }
 
     #[test]

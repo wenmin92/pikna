@@ -141,6 +141,11 @@ pub enum Action {
     /// （见 [`Action::in_gallery`]）。
     /// 没有工具栏按钮，只出现在右键菜单与快捷键里。
     Gallery,
+    /// Reveal the toolbar for a few seconds: the same effect as the pointer touching the top
+    /// edge, giving people who do not use a mouse a way to discover the buttons (while it is
+    /// shown it is in the accessibility tree, so screen readers can read them out — #78).
+    /// No toolbar button, only a key.
+    ShowToolbar,
     Fullscreen,
     /// 幻灯片：隔几秒自动翻页，开始时进入全屏。没有工具栏按钮，只出现在右键菜单与快捷键里。
     Slideshow,
@@ -339,6 +344,7 @@ impl Action {
             | Action::Reload
             | Action::CenterWindow
             | Action::Minimize
+            | Action::ShowToolbar
             | Action::Wallpaper
             | Action::Print
             | Action::SortName
@@ -906,6 +912,7 @@ impl Look {
             | Action::Info
             | Action::Fullscreen
             | Action::Minimize
+            | Action::ShowToolbar
             | Action::Close
             | Action::Escape
             | Action::ShowMenu

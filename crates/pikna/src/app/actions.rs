@@ -678,6 +678,13 @@ impl App {
             Action::Reload => self.reload(el),
             Action::CenterWindow => self.center_window(),
             Action::Minimize => self.minimize_window(),
+            Action::ShowToolbar => {
+                // A generous stay: discovery is the point — a screen-reader user arrows
+                // through the buttons at their own pace, and can press the key again.
+                self.chrome
+                    .reveal_keyed(std::time::Instant::now(), std::time::Duration::from_secs(4));
+                self.request_redraw();
+            }
             Action::Reveal => {
                 if let Some(file) = self.file_target().and_then(Source::container) {
                     platform::reveal_in_file_manager(file);

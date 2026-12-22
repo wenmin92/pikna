@@ -39,6 +39,7 @@
 幻灯片	Slideshow
 窗口置顶	Always on top
 窗口居中	Center window
+露出工具栏	Reveal toolbar
 信息条	Info bar
 详细信息	Details
 取色	Pick color
@@ -197,6 +198,7 @@
 取色开关：指针下那一点的颜色显示在信息条里，点一下复制颜色值（写法见 view.pick_format）	Toggle color picking: the color under the pointer is shown in the info bar, and a click copies its value (see view.pick_format for the format)
 颜色通道：依次只看红、绿、蓝（有透明度的图再加透明度），再按一次回到彩色；只是换个看法，不改图	Color channel: view only red, green and blue in turn (plus alpha for images with transparency), then press again to return to color; it only changes the view, not the image
 上一个颜色通道：倒着切，从彩色回到最后一个通道	Previous color channel: cycle backwards, from color back to the last channel
+把工具栏亮出来几秒钟（键盘与读屏用户发现按钮的入口，与指针碰到窗口顶边同一个效果）	Reveal the toolbar for a few seconds (how keyboard and screen-reader users discover the buttons; the same effect as the pointer touching the top edge of the window)
 全屏开关	Toggle fullscreen
 幻灯片开关（自动翻页，会进入全屏）	Toggle the slideshow (turns pages automatically and goes fullscreen)
 动画暂停 / 继续播放	Pause / resume the animation
