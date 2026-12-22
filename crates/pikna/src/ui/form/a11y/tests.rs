@@ -779,3 +779,22 @@ fn disabled_fields_advertise_no_value_actions() {
         "a disabled slider offers nothing — honesty one level up from the form logic"
     );
 }
+
+#[test]
+fn actions_on_a_field_that_is_not_there_are_no_ops_not_panics() {
+    // A stale tree can name a field the form no longer has (the settings detail
+    // swaps field types in place). Every action must quietly do nothing.
+    let mut f = form_of_all();
+    // form_of_all has six fields; 99 is nowhere.
+    let far = 99;
+    assert_eq!(f.activate(far, 0), Event::None);
+    assert_eq!(f.step_value(far, true), Event::None);
+    assert_eq!(f.set_numeric(far, 1.0), Event::None);
+    assert_eq!(f.replace_text(far, "x"), Event::None);
+    f.scroll_rows(far, true);
+    assert_ne!(
+        f.focused(),
+        Some(far),
+        "focus never moved onto the nonexistent field"
+    );
+}

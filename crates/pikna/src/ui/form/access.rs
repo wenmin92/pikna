@@ -166,7 +166,9 @@ impl Form {
     /// one level down.
     #[cfg(all(feature = "a11y", any(windows, target_os = "macos")))]
     pub fn activate(&mut self, i: usize, sub: usize) -> Event {
-        if self.off.contains(&i) {
+        // The field index travels in from the tree's reverse mapping; a stale
+        // tree can name a field the form no longer has — a no-op then, never a panic.
+        if self.off.contains(&i) || i >= self.fields.len() {
             return Event::None;
         }
         let committed = self.commit();
@@ -206,7 +208,7 @@ impl Form {
     /// pair, stepping what the arrow keys step (plain, not the shifted big step).
     #[cfg(all(feature = "a11y", any(windows, target_os = "macos")))]
     pub fn step_value(&mut self, i: usize, up: bool) -> Event {
-        if self.off.contains(&i) {
+        if self.off.contains(&i) || i >= self.fields.len() {
             return Event::None;
         }
         let dir = if up { 1.0 } else { -1.0 };
@@ -239,7 +241,7 @@ impl Form {
     /// the box holds integers).
     #[cfg(all(feature = "a11y", any(windows, target_os = "macos")))]
     pub fn set_numeric(&mut self, i: usize, v: f64) -> Event {
-        if self.off.contains(&i) {
+        if self.off.contains(&i) || i >= self.fields.len() {
             return Event::None;
         }
         let committed = self.commit();
@@ -272,7 +274,7 @@ impl Form {
     /// is one line), what does not fit is dropped from the tail.
     #[cfg(all(feature = "a11y", any(windows, target_os = "macos")))]
     pub fn replace_text(&mut self, i: usize, text: &str) -> Event {
-        if self.off.contains(&i) {
+        if self.off.contains(&i) || i >= self.fields.len() {
             return Event::None;
         }
         let committed = self.commit();
@@ -305,7 +307,7 @@ impl Form {
     /// value); the caller redraws regardless.
     #[cfg(all(feature = "a11y", any(windows, target_os = "macos")))]
     pub fn scroll_rows(&mut self, i: usize, down: bool) {
-        if self.off.contains(&i) {
+        if self.off.contains(&i) || i >= self.fields.len() {
             return;
         }
         if let Some(Field::List(l)) = self.fields.get_mut(i) {
