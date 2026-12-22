@@ -27,6 +27,7 @@ fn snap() -> Snapshot {
         status_rect: (0, 566, 800, 34),
         menu: None,
         tool: None,
+        welcome: None,
     }
 }
 
@@ -474,5 +475,114 @@ fn without_a_tool_the_toolbar_advertises_as_before() {
             .iter()
             .any(|(_, _, act)| matches!(act, crate::a11y::MainAct::App(_))),
         "the no-tool case is untouched"
+    );
+}
+
+// ───────────── the welcome card ─────────────
+
+fn welcome_snap() -> super::WelcomeSnap {
+    use super::{WelcomeLine, WelcomeRecents, WelcomeSnap};
+    let line = |text: &str, y: i32| WelcomeLine {
+        text: text.into(),
+        x: 100,
+        y,
+        h: 20,
+    };
+    WelcomeSnap {
+        rect: (80, 60, 400, 500),
+        title: line("pikna", 80),
+        lead: vec![line("拖一张图进来", 130)],
+        open: ((100, 160, 200, 40), "打开… (O)".into()),
+        preset: None,
+        recents: Some(WelcomeRecents {
+            title: line("最近打开", 230),
+            clear: ((340, 230, 60, 24), "清除".into()),
+            rows: vec![
+                ((100, 260, 300, 28), "海边 › sunset.jpg".into()),
+                ((100, 292, 300, 28), "mountain.png".into()),
+            ],
+        }),
+        tips: vec![line("F1 看快捷键", 480)],
+    }
+}
+
+fn snap_with_welcome() -> Snapshot {
+    let mut s = snap();
+    s.welcome = Some(welcome_snap());
+    s
+}
+
+#[test]
+fn the_welcome_card_is_a_labeled_group_with_its_content() {
+    let built = build(&snap_with_welcome());
+    let card = node(&built, 7);
+    assert_eq!(card.role(), Role::Group);
+    assert_eq!(card.label(), Some("pikna"), "labeled with the card title");
+    assert!(!card.children().is_empty());
+}
+
+#[test]
+fn the_open_button_invokes_the_plain_open_action() {
+    let built = build(&snap_with_welcome());
+    let (id, node_) = built
+        .update
+        .nodes
+        .iter()
+        .find(|(_, n)| n.role() == Role::Button && n.label() == Some("打开… (O)"))
+        .expect("the open button exists");
+    assert!(
+        node_.supports_action(A11yAction::Click),
+        "it advertises the click"
+    );
+    assert!(
+        built
+            .actions
+            .iter()
+            .any(|(aid, _, act)| aid == id && *act == crate::a11y::MainAct::App(Action::Open)),
+        "and the click is the plain Open action — the same one O fires"
+    );
+}
+
+#[test]
+fn recent_rows_carry_their_hit_test_index() {
+    let built = build(&snap_with_welcome());
+    let rows: Vec<_> = built
+        .actions
+        .iter()
+        .filter_map(|(_, _, act)| match act {
+            crate::a11y::MainAct::Welcome(super::WelcomeAct::OpenRecent(k)) => Some(*k),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rows, vec![0, 1], "two rows, indices in painted order");
+    assert!(
+        built.actions.iter().any(|(_, _, act)| matches!(
+            act,
+            crate::a11y::MainAct::Welcome(super::WelcomeAct::ClearRecent)
+        )),
+        "the clear target is there too"
+    );
+}
+
+#[test]
+fn welcome_targets_go_inert_with_the_rest_of_the_chrome() {
+    let mut s = snap_with_welcome();
+    s.menu = Some(menu_levels());
+    let built = build(&s);
+    assert!(
+        built
+            .actions
+            .iter()
+            .all(|(_, _, act)| !matches!(act, crate::a11y::MainAct::Welcome(_))),
+        "menu open — the card advertises nothing, like everything else"
+    );
+}
+
+#[test]
+fn without_a_card_there_is_no_welcome_group() {
+    let built = build(&snap());
+    assert!(
+        built.update.nodes.iter().all(|(id, _)| *id != NodeId(7)),
+        "no card — no node 7"
     );
 }

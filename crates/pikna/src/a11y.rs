@@ -93,12 +93,29 @@ pub struct MenuLevel {
     pub parent_row: Option<usize>,
 }
 
-/// What a node in the main window's tree does when a client targets it: either
-/// one of the app's own commands (toolbar buttons, menu rows — the same `Action`
-/// the mouse and the keyboard end up in) or a form action inside the open tool
-/// panel (the same `FormAct` the settings window's tree dispatches). The type
-/// itself is ungated (it is a type parameter of the window's host field); its
-/// variants are constructed only where the construction half compiles.
+/// What a clickable target on the welcome card does. The Open button needs no
+/// variant of its own — it is the plain `Action::Open` and rides the `App` arm.
+#[cfg_attr(
+    not(all(feature = "a11y", any(windows, target_os = "macos"))),
+    allow(dead_code)
+)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum WelcomeAct {
+    /// Open the n-th recent file — the same index the mouse click hit-tests to.
+    OpenRecent(usize),
+    /// Clear the recent-files list.
+    ClearRecent,
+    /// Answer the keymap preset question with the picked preset.
+    PickPreset(crate::keymap::Preset),
+}
+
+/// What a node in the main window's tree does when a client targets it: one of
+/// the app's own commands (toolbar buttons, menu rows — the same `Action` the
+/// mouse and the keyboard end up in), a form action inside the open tool panel
+/// (the same `FormAct` the settings window's tree dispatches), or a target on
+/// the welcome card. The type itself is ungated (it is a type parameter of the
+/// window's host field); its variants are constructed only where the
+/// construction half compiles.
 #[cfg_attr(
     not(all(feature = "a11y", any(windows, target_os = "macos"))),
     allow(dead_code)
@@ -107,6 +124,53 @@ pub struct MenuLevel {
 pub enum MainAct {
     App(Action),
     Tool(crate::ui::form::a11y::FormAct),
+    Welcome(WelcomeAct),
+}
+
+/// One line of text on the welcome card: what it says and where (the line's
+/// own top-left in window coordinates — a line's height is one em of its tier).
+#[derive(Clone, Debug, PartialEq)]
+pub struct WelcomeLine {
+    pub text: String,
+    pub x: i32,
+    pub y: i32,
+    pub h: i32,
+}
+
+/// The welcome card, while the window is empty and the card fits. Everything
+/// is copied out of the painted layout, so the tree matches exactly what is on
+/// screen — the same discipline as the toolbar.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WelcomeSnap {
+    /// The whole card's rectangle.
+    pub rect: (i32, i32, i32, i32),
+    pub title: WelcomeLine,
+    pub lead: Vec<WelcomeLine>,
+    /// The Open button: its rectangle and the label as painted (shortcut hint
+    /// included, already ellipsized to fit).
+    pub open: ((i32, i32, i32, i32), String),
+    /// The keymap preset question, while it is being asked.
+    pub preset: Option<WelcomePreset>,
+    /// The recent-files section: rows in painted order, indices are the
+    /// hit-test indices the mouse path uses.
+    pub recents: Option<WelcomeRecents>,
+    pub tips: Vec<WelcomeLine>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct WelcomePreset {
+    pub caption: Vec<WelcomeLine>,
+    /// Each button: rectangle, the preset's name, its one-line description.
+    pub general: ((i32, i32, i32, i32), String, String),
+    pub vieas: ((i32, i32, i32, i32), String, String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct WelcomeRecents {
+    pub title: WelcomeLine,
+    /// The clear target: rectangle and its text.
+    pub clear: ((i32, i32, i32, i32), String),
+    pub rows: Vec<((i32, i32, i32, i32), String)>,
 }
 
 /// Everything the tree is built from. Compared as a whole to decide whether the
@@ -139,6 +203,10 @@ pub struct Snapshot {
     /// to it (Esc cancels, Enter applies — hotkeys do not fire), so it is the
     /// window's one interactive surface and everything else stays inert.
     pub tool: Option<crate::ui::form::a11y::FormSnapshot>,
+    /// The welcome card, while the window is empty. The card is mouse-driven —
+    /// the keyboard reaches everything on it through shortcuts instead — so its
+    /// targets advertise clicks but never take the focus.
+    pub welcome: Option<WelcomeSnap>,
 }
 
 /// Accessible name for an icon-only toolbar button. Text-faced buttons already
@@ -207,6 +275,7 @@ pub mod tree {
     use accesskit::{Action as A11yAction, Node, NodeId, Role, TreeId, TreeInfo, TreeUpdate};
 
     use super::{a11y_rect as rect, BuiltTree, MainAct, MenuRow, Snapshot};
+    use crate::ui::toolbar::Action;
 
     /// Fixed node ids: the parts that always exist keep stable ids so a client
     /// tracking them (focus in particular) is not confused by rebuilds.
@@ -227,6 +296,11 @@ pub mod tree {
     /// The embedded form's ids start here: its stride is 1,000 per field, so a
     /// round hundred fields fit before any collision with the next embedder.
     const TOOL_FORM_BASE: u64 = 100_000;
+    /// The welcome card's container node.
+    const WELCOME: NodeId = NodeId(7);
+    /// The card's inner nodes count up from here — a handful of texts, two
+    /// buttons and at most five recent rows fit easily before the next base.
+    const FIRST_WELCOME: u64 = 200_000;
 
     /// The main window tree's `BuiltTree` instantiation, under its original
     /// short name (the action type grew arms as the tree learned the menu and
@@ -433,6 +507,133 @@ pub mod tree {
                     focus = id;
                 }
             }
+        }
+
+        // The welcome card in the empty window: a labeled group with the card's
+        // text as static labels and every hit-testable target as a button. The
+        // card is mouse-driven — the keyboard reaches the same actions through
+        // shortcuts — so the buttons advertise clicks but never focus. Text
+        // lines carry no bounds: the layout records their origin but not their
+        // width, and an honest unknown beats an invented rectangle.
+        if let Some(w) = &snap.welcome {
+            fn text_node(
+                id_counter: &mut u64,
+                line: &super::WelcomeLine,
+            ) -> Option<(NodeId, Node)> {
+                if line.text.trim().is_empty() {
+                    return None;
+                }
+                let id = NodeId(*id_counter);
+                *id_counter += 1;
+                let mut node = Node::new(Role::Label);
+                // Same value-not-label rule as the form tree — see there.
+                node.set_value(line.text.clone());
+                Some((id, node))
+            }
+            let mut next = FIRST_WELCOME;
+            let mut children = Vec::new();
+            let mut push_button = |nodes: &mut Vec<(NodeId, Node)>,
+                                   children: &mut Vec<NodeId>,
+                                   next: &mut u64,
+                                   r: (i32, i32, i32, i32),
+                                   label: String,
+                                   act: MainAct| {
+                let id = NodeId(*next);
+                *next += 1;
+                let mut node = Node::new(Role::Button);
+                node.set_label(label);
+                node.set_bounds(rect(r.0, r.1, r.2, r.3));
+                if !inert {
+                    node.add_action(A11yAction::Click);
+                    actions.push((id, A11yAction::Click, act));
+                }
+                nodes.push((id, node));
+                children.push(id);
+            };
+            let push_text = |line: &super::WelcomeLine,
+                             nodes: &mut Vec<(NodeId, Node)>,
+                             children: &mut Vec<NodeId>,
+                             next: &mut u64| {
+                if let Some((id, node)) = text_node(next, line) {
+                    nodes.push((id, node));
+                    children.push(id);
+                }
+            };
+            push_text(&w.title, &mut nodes, &mut children, &mut next);
+            for line in &w.lead {
+                push_text(line, &mut nodes, &mut children, &mut next);
+            }
+            push_button(
+                &mut nodes,
+                &mut children,
+                &mut next,
+                w.open.0,
+                w.open.1.clone(),
+                MainAct::App(Action::Open),
+            );
+            if let Some(preset) = &w.preset {
+                for line in &preset.caption {
+                    push_text(line, &mut nodes, &mut children, &mut next);
+                }
+                for (r, name, desc, pick) in [
+                    (
+                        preset.general.0,
+                        &preset.general.1,
+                        &preset.general.2,
+                        crate::keymap::Preset::General,
+                    ),
+                    (
+                        preset.vieas.0,
+                        &preset.vieas.1,
+                        &preset.vieas.2,
+                        crate::keymap::Preset::Vieas,
+                    ),
+                ] {
+                    let label = if desc.is_empty() {
+                        name.clone()
+                    } else {
+                        format!("{name} — {desc}")
+                    };
+                    push_button(
+                        &mut nodes,
+                        &mut children,
+                        &mut next,
+                        r,
+                        label,
+                        MainAct::Welcome(super::WelcomeAct::PickPreset(pick)),
+                    );
+                }
+            }
+            if let Some(recents) = &w.recents {
+                push_text(&recents.title, &mut nodes, &mut children, &mut next);
+                for (k, (r, label)) in recents.rows.iter().enumerate() {
+                    push_button(
+                        &mut nodes,
+                        &mut children,
+                        &mut next,
+                        *r,
+                        label.clone(),
+                        MainAct::Welcome(super::WelcomeAct::OpenRecent(k)),
+                    );
+                }
+                push_button(
+                    &mut nodes,
+                    &mut children,
+                    &mut next,
+                    recents.clear.0,
+                    recents.clear.1.clone(),
+                    MainAct::Welcome(super::WelcomeAct::ClearRecent),
+                );
+            }
+            for line in &w.tips {
+                push_text(line, &mut nodes, &mut children, &mut next);
+            }
+            let mut group = Node::new(Role::Group);
+            group.set_label(w.title.text.clone());
+            group.set_bounds(rect(w.rect.0, w.rect.1, w.rect.2, w.rect.3));
+            group.set_children(children);
+            nodes.push((WELCOME, group));
+            root_children.push(WELCOME);
         }
 
         root.set_children(root_children);

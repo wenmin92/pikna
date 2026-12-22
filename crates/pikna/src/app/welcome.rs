@@ -209,10 +209,71 @@ impl Words {
 pub(super) struct State {
     look: Look,
     layout: Option<Layout>,
+    /// 画那一遍用的正文字号：无障碍树报各行的真实高度要用它（排布只记了标题与提示两档）。
+    em: u32,
     icon: Option<(usize, Vec<u32>)>,
     /// 上一次画出来的“最近打开”各行对应的路径：点哪一行就打开哪个，对着画出来的认，
     /// 不对着此刻记着的名单（两者之间名单若变了，点的就不是眼睛看到的那一行）。
     paths: Vec<String>,
+}
+
+impl State {
+    /// The painted card as accessibility data, or nothing while no card is on
+    /// screen. Everything is copied out of the cached layout — the tree says
+    /// exactly what the paint said, line positions included.
+    #[cfg_attr(
+        not(all(feature = "a11y", any(windows, target_os = "macos"))),
+        allow(dead_code)
+    )]
+    pub(super) fn a11y_snap(&self) -> Option<crate::a11y::WelcomeSnap> {
+        use crate::a11y::{WelcomeLine, WelcomePreset, WelcomeRecents, WelcomeSnap};
+        let layout = self.layout.as_ref()?;
+        let em = self.em as i32;
+        let line = |l: &crate::ui::welcome::Line, h: i32| WelcomeLine {
+            text: l.s.clone(),
+            x: l.x,
+            y: l.y,
+            h,
+        };
+        let rect = |r: crate::ui::welcome::Rect| (r.x, r.y, r.w, r.h);
+        let body = |l: &crate::ui::welcome::Line| line(l, em);
+        let preset = layout.preset.as_ref().map(|p| {
+            let btn = |b: &crate::ui::welcome::PresetButton| {
+                (
+                    rect(b.rect),
+                    b.name.s.clone(),
+                    b.desc.first().map(|d| d.s.clone()).unwrap_or_default(),
+                )
+            };
+            WelcomePreset {
+                caption: p.caption.iter().map(&body).collect(),
+                general: btn(&p.general),
+                vieas: btn(&p.vieas),
+            }
+        });
+        let recents = layout.recents.as_ref().map(|r| WelcomeRecents {
+            title: line(&r.title, layout.tip_em as i32),
+            clear: (rect(r.clear_rect), r.clear.s.clone()),
+            rows: r
+                .rows
+                .iter()
+                .map(|row| (rect(row.rect), row.label.s.clone()))
+                .collect(),
+        });
+        Some(WelcomeSnap {
+            rect: rect(layout.card),
+            title: line(&layout.title, layout.title_em as i32),
+            lead: layout.lead.iter().map(body).collect(),
+            open: (rect(layout.button), layout.button_label.clone()),
+            preset,
+            recents,
+            tips: layout
+                .tips
+                .iter()
+                .map(|l| line(l, layout.tip_em as i32))
+                .collect(),
+        })
+    }
 }
 
 impl State {
@@ -247,6 +308,7 @@ impl State {
         let look = if live { self.look } else { Look::default() };
         let icon = layout.icon.and_then(|r| self.icon_pixels(r.w as usize));
         card::draw(c, text, em, &layout, &content, look, icon);
+        self.em = em;
         self.layout = Some(layout);
         self.paths.clone_from(&words.recent_paths);
         true
@@ -386,7 +448,7 @@ impl App {
     /// 点了“最近打开”里的一行：文件（夹）还在就打开它，路和别处打开文件是同一条；已经不在了，
     /// 就从名单里去掉并说一声。是否还在到点的这一下才查，启动与绘制时不去碰磁盘
     /// （名单里可能有断开的网络盘，查一下要等很久）。
-    fn welcome_open_recent(&mut self, el: &ActiveEventLoop, row: usize) {
+    pub(in crate::app) fn welcome_open_recent(&mut self, el: &ActiveEventLoop, row: usize) {
         // 还在不在不到这里查了：探测在后台的打开管线里做（够不着的网络盘要查二十几秒，
         // 界面线程一查就冻结，Issue #63）；真的不存在，结果回来时再从名单里去掉
         if let Some(path) = self.welcome.paths.get(row) {
@@ -395,7 +457,7 @@ impl App {
     }
 
     /// 点了“清除”：名单清空并存盘，卡片重画成没有这一节。
-    fn welcome_clear_recent(&mut self) {
+    pub(in crate::app) fn welcome_clear_recent(&mut self) {
         if self.settings.state.clear_files() {
             self.settings.save_state();
         }
@@ -404,7 +466,7 @@ impl App {
 
     /// 点了键位预设的一个按钮：写进配置（`preset = "..."`，只动 [keys] 那一节），
     /// 马上生效，卡片上的那一问就此收场。写不进去就说一声，行为不变（还是 vieas）。
-    fn welcome_pick_preset(&mut self, preset: crate::keymap::Preset) {
+    pub(in crate::app) fn welcome_pick_preset(&mut self, preset: crate::keymap::Preset) {
         use crate::config::setting;
         self.preset_question = false;
         // 问过就算问过了：写不写进配置都不再问（写不进配置多半也写不进状态，各行其是）

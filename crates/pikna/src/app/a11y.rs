@@ -104,6 +104,14 @@ impl App {
             .as_ref()
             .map(|tool| tool.form.a11y_snapshot(tool.form.title()));
 
+        // The welcome card lives in the empty window only; the painted layout
+        // is the one honest source, so the tree says exactly what is on screen.
+        let welcome = if self.welcome_shown() {
+            self.welcome.a11y_snap()
+        } else {
+            None
+        };
+
         Snapshot {
             title: self.title(),
             toolbar: buttons,
@@ -114,6 +122,7 @@ impl App {
             status_rect,
             menu,
             tool,
+            welcome,
         }
     }
 
@@ -173,6 +182,17 @@ impl App {
                         let ev =
                             crate::ui::form::a11y::act(&mut tool.form, form_act, req.data.as_ref());
                         self.tool_event(ev);
+                        self.request_redraw();
+                    }
+                    crate::a11y::MainAct::Welcome(welcome_act) => {
+                        // The card's own methods — the very ones its mouse
+                        // clicks end up in (welcome.rs).
+                        use crate::a11y::WelcomeAct;
+                        match welcome_act {
+                            WelcomeAct::OpenRecent(row) => self.welcome_open_recent(el, row),
+                            WelcomeAct::ClearRecent => self.welcome_clear_recent(),
+                            WelcomeAct::PickPreset(preset) => self.welcome_pick_preset(preset),
+                        }
                         self.request_redraw();
                     }
                 }
