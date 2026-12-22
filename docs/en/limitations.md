@@ -331,5 +331,6 @@ The macOS build is the app bundle `Pikna.app` (for how to install it, see the [i
 ## What Pikna will not do
 
 - A photo library or album manager, AI retouching, a built-in player. They would turn “small and focused” into “big and all-in-one”.
+- **RAW development** (developing raw sensor data into a photo): the existing development libraries are all LGPL, which conflicts with being a single statically linked file under MIT/Apache-style licenses only; writing one from scratch means covering each maker’s compression formats, carrying a per-model color database and doing demosaicing — weeks of work, and the size grows again. Those who need raw development have darktable and RawTherapee, which do exactly this and do it well. When this program reads a camera raw file it takes the JPEG preview embedded in the file (see [the format table](usage.md#12-supported-formats)); that is not development.
 
-<!-- translated-from: 7b58a458cdf4 -->
+<!-- translated-from: b330836a4bcc -->
