@@ -15,7 +15,7 @@ use crate::ui::toolbar::Action;
 /// 弹出着的菜单，以及菜单项编号（从 1 起）依次对应的动作。
 pub(super) struct Popup {
     pub(super) menu: Menu,
-    actions: Vec<Action>,
+    pub(super) actions: Vec<Action>,
 }
 
 impl App {

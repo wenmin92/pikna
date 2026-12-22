@@ -548,6 +548,88 @@ impl Menu {
         l.scroll = l.scroll.clamp(0, l.max_scroll());
     }
 
+    /// Extract what the accessibility tree needs: visible rows of every level
+    /// with their window-coordinate rectangles, the hot row per level and the
+    /// submenu linkage. `actions` is the popup's id → action table (item ids
+    /// count from 1). Rows scrolled out of view are skipped — keyboard
+    /// navigation auto-scrolls, so everything stays reachable without the tree
+    /// offering scroll actions. Ungated pure extraction: the tree construction
+    /// is platform-independent, and testing this on every platform is exactly
+    /// what covers the platforms none of the developers can boot.
+    pub fn snap(&self, actions: &[crate::ui::toolbar::Action]) -> Vec<crate::a11y::MenuLevel> {
+        use crate::a11y::{MenuLevel, MenuRow};
+        let mut out = Vec::with_capacity(self.levels.len());
+        for (depth, level) in self.levels.iter().enumerate() {
+            let nodes = self.level_nodes(depth);
+            let mut rows = Vec::new();
+            for (i, node) in nodes.iter().enumerate() {
+                // Rows scrolled out of view are skipped — except one the next
+                // level expands from: dropping it would orphan the whole
+                // submenu in the tree. Its rectangle then honestly sits outside
+                // the viewport, which is exactly where it is on screen.
+                let linkage = self
+                    .levels
+                    .get(depth + 1)
+                    .is_some_and(|next| next.path.last() == Some(&i));
+                if !level.row_visible(i) && !linkage {
+                    continue;
+                }
+                let r = level.row_rect(i);
+                let rect = (r.x, r.y, r.w, r.h);
+                let row = match node {
+                    Node::Item {
+                        id,
+                        label,
+                        shortcut,
+                        checked,
+                        enabled,
+                    } => {
+                        let name = if shortcut.is_empty() {
+                            label.clone()
+                        } else {
+                            format!("{label} {shortcut}")
+                        };
+                        let action = actions.get((*id as usize).wrapping_sub(1)).copied();
+                        let Some(action) = action else { continue };
+                        MenuRow::Item {
+                            action,
+                            name,
+                            rect,
+                            checked: *checked,
+                            enabled: *enabled,
+                        }
+                    }
+                    Node::Sub { label, .. } => {
+                        // 展开着吗：下一级存在、且就是从这一行挂出来的
+                        let expanded = self
+                            .levels
+                            .get(depth + 1)
+                            .is_some_and(|next| next.path.last() == Some(&i));
+                        MenuRow::Sub {
+                            name: label.clone(),
+                            rect,
+                            expanded,
+                        }
+                    }
+                    // 分隔线不进树：它不带信息，读屏念它纯属噪音
+                    Node::Separator => continue,
+                };
+                rows.push((i, row));
+            }
+            out.push(MenuLevel {
+                rect: (level.rect.x, level.rect.y, level.rect.w, level.rect.h),
+                rows,
+                hot: level.hot,
+                parent_row: if depth == 0 {
+                    None
+                } else {
+                    level.path.last().copied()
+                },
+            });
+        }
+        out
+    }
+
     /// 画出展开着的各级菜单。没有字体时什么也不画。
     pub fn draw(&self, c: &mut Canvas, text: &mut Text, em: u32) {
         if !text.available() {

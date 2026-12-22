@@ -594,3 +594,130 @@ fn the_highlight_row_is_drawn_with_its_own_colour() {
     let other = menu.levels[0].row_rect(4);
     assert_eq!(sample(&plain, other), sample(&lit, other), "别的行不受影响");
 }
+
+fn actions() -> Vec<crate::ui::toolbar::Action> {
+    // 菜单项编号从 1 起：1=打开 2=另存为 3=向左旋转 4=黑白 5=反色 6=撤销 7=退出
+    use crate::ui::toolbar::Action as A;
+    vec![
+        A::Open,
+        A::Save,
+        A::RotateLeft,
+        A::Tool(0),
+        A::Tool(1),
+        A::Undo,
+        A::Close,
+    ]
+}
+
+#[test]
+fn the_snap_mirrors_rows_with_geometry_names_and_state() {
+    let menu = open((20, 20), (800, 600));
+    let snap = menu.snap(&actions());
+    assert_eq!(snap.len(), 1, "nothing expanded: only the root level");
+    let root = &snap[0];
+    assert_eq!(root.parent_row, None);
+    assert_eq!(root.hot, None, "freshly opened: nothing highlighted");
+    // 五行里分隔线不进树：打开 / 另存为 / 编辑 / 退出
+    assert_eq!(root.rows.len(), 4);
+    let indices: Vec<usize> = root.rows.iter().map(|&(i, _)| i).collect();
+    assert_eq!(
+        indices,
+        vec![0, 1, 3, 4],
+        "the separator keeps its row skipped"
+    );
+
+    let crate::a11y::MenuRow::Item {
+        action,
+        name,
+        enabled,
+        checked,
+        rect,
+    } = &root.rows[0].1
+    else {
+        panic!("row 0 is an item")
+    };
+    assert_eq!(*action, crate::ui::toolbar::Action::Open);
+    assert_eq!(name, "打开… O", "shortcut folds into the name");
+    assert!(*enabled);
+    assert!(!checked);
+    // 几何是窗口坐标：菜单从 (20,20) 弹，第一行在菜单矩形里
+    assert!(
+        rect.0 >= 20 && rect.1 >= 20,
+        "row rect in window coords: {rect:?}"
+    );
+
+    let crate::a11y::MenuRow::Item { enabled, .. } = &root.rows[1].1 else {
+        panic!("row 1 is an item")
+    };
+    assert!(!enabled, "另存为 is greyed");
+
+    let crate::a11y::MenuRow::Sub { expanded, .. } = &root.rows[2].1 else {
+        panic!("row 3 is a submenu")
+    };
+    assert!(!expanded, "nothing hovered: the submenu is collapsed");
+}
+
+#[test]
+fn an_expanded_submenu_adds_a_linked_level() {
+    let mut menu = open((20, 20), (800, 600));
+    hover(&mut menu, 0, 3); // 编辑
+    let snap = menu.snap(&actions());
+    assert_eq!(snap.len(), 2);
+    assert_eq!(snap[1].parent_row, Some(3), "level 1 hangs off root row 3");
+    let crate::a11y::MenuRow::Sub { expanded, .. } = &snap[0].rows[2].1 else {
+        panic!("row 3 is a submenu")
+    };
+    assert!(*expanded, "the hovered submenu reports expanded");
+
+    // 编辑级：向左旋转 / 效果▸ / 撤销（带勾）——分隔线跳过
+    let sub = &snap[1];
+    assert_eq!(sub.rows.len(), 3);
+    let crate::a11y::MenuRow::Item { checked, name, .. } = &sub.rows[2].1 else {
+        panic!("撤销 is an item")
+    };
+    assert!(*checked, "撤销 carries its checkmark");
+    assert_eq!(name, "撤销 Ctrl+Z");
+
+    // 再展开一级：效果
+    hover(&mut menu, 1, 2);
+    let snap = menu.snap(&actions());
+    assert_eq!(snap.len(), 3);
+    assert_eq!(
+        snap[2].parent_row,
+        Some(2),
+        "level 2 hangs off level-1 row 2"
+    );
+    assert_eq!(snap[2].rows.len(), 2, "黑白 / 反色");
+}
+
+#[test]
+fn the_hot_row_mirrors_keyboard_travel() {
+    let mut menu = open((20, 20), (800, 600));
+    press_keys(&mut menu, &[Key::Down]);
+    let snap = menu.snap(&actions());
+    assert_eq!(snap[0].hot, Some(0), "first selectable row is highlighted");
+    press_keys(&mut menu, &[Key::Down]);
+    let snap = menu.snap(&actions());
+    assert_eq!(
+        snap[0].hot,
+        Some(3),
+        "the step skips the greyed row and the separator, landing on 编辑"
+    );
+}
+
+#[test]
+fn rows_scrolled_out_of_view_are_not_extracted() {
+    // 窗口矮到菜单要滚动：用高字体把菜单撑过窗口高
+    let mut menu = Menu::open(&entries(), (5, 5), (300, 90), EM);
+    press_keys(&mut menu, &[Key::End]); // 跳到末行，把前面的行滚出去
+    let snap = menu.snap(&actions());
+    let visible: Vec<usize> = snap[0].rows.iter().map(|&(i, _)| i).collect();
+    assert!(
+        visible.contains(&snap[0].hot.expect("hot row")),
+        "the hot row is always visible (set_hot scrolls it into view)"
+    );
+    assert!(
+        visible.len() < 4,
+        "a scrolled menu hides rows: {visible:?} of 4 selectable"
+    );
+}

@@ -1,5 +1,5 @@
 use super::tree::*;
-use super::{button_name, ButtonSpec, Snapshot};
+use super::{button_name, ButtonSpec, MenuLevel, MenuRow, Snapshot};
 use crate::ui::toolbar::{Action, Face};
 use accesskit::{Action as A11yAction, Node, NodeId, Role, TreeInfo};
 
@@ -25,6 +25,7 @@ fn snap() -> Snapshot {
         canvas_rect: (0, 0, 800, 600),
         status: None,
         status_rect: (0, 566, 800, 34),
+        menu: None,
     }
 }
 
@@ -170,4 +171,200 @@ fn label_faces_use_their_own_text() {
     use crate::i18n::n_;
     let face = Face::Label(n_("对比"));
     assert_eq!(button_name(Action::Compare, face).as_deref(), Some("对比"));
+}
+
+fn menu_levels() -> Vec<MenuLevel> {
+    // 根级两行：打开（热）/ 编辑▸（展开着）；子级两行：撤销（带勾）/ 灰掉的另存为。
+    vec![
+        MenuLevel {
+            rect: (10, 10, 120, 60),
+            rows: vec![
+                (
+                    0,
+                    MenuRow::Item {
+                        action: Action::Open,
+                        name: "打开… O".into(),
+                        rect: (10, 12, 120, 24),
+                        checked: false,
+                        enabled: true,
+                    },
+                ),
+                (
+                    1,
+                    MenuRow::Sub {
+                        name: "编辑".into(),
+                        rect: (10, 36, 120, 24),
+                        expanded: true,
+                    },
+                ),
+            ],
+            hot: Some(0),
+            parent_row: None,
+        },
+        MenuLevel {
+            rect: (130, 36, 120, 60),
+            rows: vec![
+                (
+                    0,
+                    MenuRow::Item {
+                        action: Action::Undo,
+                        name: "撤销 Ctrl+Z".into(),
+                        rect: (130, 38, 120, 24),
+                        checked: true,
+                        enabled: true,
+                    },
+                ),
+                (
+                    1,
+                    MenuRow::Item {
+                        action: Action::Save,
+                        name: "另存为… Ctrl+S".into(),
+                        rect: (130, 62, 120, 24),
+                        checked: false,
+                        enabled: false,
+                    },
+                ),
+            ],
+            hot: None,
+            parent_row: Some(1),
+        },
+    ]
+}
+
+fn snap_with_menu() -> Snapshot {
+    let mut s = snap();
+    s.menu = Some(menu_levels());
+    s
+}
+
+fn role_of(built: &Built, id: u64) -> Role {
+    node(built, id).role()
+}
+
+#[test]
+fn the_menu_is_a_menu_of_menu_items_under_the_window() {
+    let built = build(&snap_with_menu());
+    let menu = node(&built, 5);
+    assert_eq!(menu.role(), Role::Menu);
+    let b = menu.bounds().unwrap();
+    assert_eq!((b.x0, b.y0), (10.0, 10.0));
+    // root level rows are the menu's children, allocated from 1000 up
+    assert_eq!(role_of(&built, 1000), Role::MenuItem);
+    assert_eq!(node(&built, 1000).label(), Some("打开… O"));
+    assert_eq!(role_of(&built, 1001), Role::MenuItem);
+    assert_eq!(node(&built, 1001).label(), Some("编辑"));
+    let root = node(&built, 1);
+    assert!(
+        root.children().contains(&NodeId(5)),
+        "the menu hangs under the window root"
+    );
+}
+
+#[test]
+fn submenu_rows_nest_under_the_row_they_expand_from() {
+    let built = build(&snap_with_menu());
+    // level 1 rows are ids 1002/1003 (ids are sequential in walk order);
+    // they hang off 编辑 (1001), not off the menu node
+    let sub = node(&built, 1001);
+    assert_eq!(sub.is_expanded(), Some(true));
+    let kids: Vec<NodeId> = sub.children().to_vec();
+    assert_eq!(kids, vec![NodeId(1002), NodeId(1003)]);
+    let undo = node(&built, 1002);
+    assert_eq!(undo.role(), Role::MenuItemCheckBox);
+    assert_eq!(undo.toggled(), Some(accesskit::Toggled::True));
+}
+
+#[test]
+fn expanded_state_is_reported_and_collapsed_subs_have_no_children() {
+    let mut levels = menu_levels();
+    // collapse: drop level 1, mark the sub row collapsed
+    levels.truncate(1);
+    if let (1, MenuRow::Sub { expanded, .. }) = &mut levels[0].rows[1] {
+        *expanded = false;
+    }
+    let mut s = snap();
+    s.menu = Some(levels);
+    let built = build(&s);
+    let sub = node(&built, 1001);
+    assert_eq!(sub.is_expanded(), Some(false));
+    assert!(sub.children().is_empty());
+}
+
+#[test]
+fn disabled_rows_are_disabled_and_carry_no_click() {
+    let built = build(&snap_with_menu());
+    let save = node(&built, 1003);
+    assert!(save.is_disabled());
+    assert!(!save.supports_action(A11yAction::Click));
+    assert!(
+        !built.actions.iter().any(|(id, _, _)| *id == NodeId(1003)),
+        "disabled rows resolve to nothing"
+    );
+}
+
+#[test]
+fn enabled_rows_resolve_their_action() {
+    let built = build(&snap_with_menu());
+    assert!(
+        built.actions.iter().any(|(id, act, a)| *id == NodeId(1000)
+            && *act == A11yAction::Click
+            && *a == Action::Open),
+        "打开 resolves to Action::Open"
+    );
+}
+
+#[test]
+fn focus_follows_the_hot_row_of_the_deepest_level() {
+    let built = build(&snap_with_menu());
+    assert_eq!(
+        built.update.focus,
+        NodeId(1000),
+        "root level hot row is focused"
+    );
+
+    // hot in the submenu instead: deeper wins
+    let mut levels = menu_levels();
+    levels[0].hot = Some(1);
+    levels[1].hot = Some(0);
+    let mut s = snap();
+    s.menu = Some(levels);
+    let built = build(&s);
+    assert_eq!(built.update.focus, NodeId(1002), "deepest hot row wins");
+}
+
+#[test]
+fn a_fresh_menu_without_a_hot_row_focuses_the_menu_itself() {
+    let mut levels = menu_levels();
+    levels[0].hot = None;
+    let mut s = snap();
+    s.menu = Some(levels);
+    let built = build(&s);
+    assert_eq!(built.update.focus, NodeId(5));
+}
+
+#[test]
+fn while_the_menu_is_open_toolbar_buttons_advertise_nothing() {
+    let built = build(&snap_with_menu());
+    let first = node(&built, 100);
+    assert!(
+        !first.supports_action(A11yAction::Click),
+        "clicks outside a menu only close it — buttons stay visible but inert"
+    );
+    assert!(
+        !built.actions.iter().any(|(id, _, _)| *id == NodeId(100)),
+        "no toolbar action resolves while the menu is open"
+    );
+    // but they are still in the tree — they are still on screen
+    assert_eq!(first.label(), Some("上一张"));
+}
+
+#[test]
+fn without_a_menu_the_tree_is_as_before() {
+    let built = build(&snap());
+    assert_eq!(built.update.focus, NodeId(1));
+    assert!(node(&built, 100).supports_action(A11yAction::Click));
+    assert!(
+        built.update.nodes.iter().all(|(id, _)| *id != NodeId(5)),
+        "no menu node without a menu"
+    );
 }

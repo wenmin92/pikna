@@ -47,6 +47,52 @@ pub struct ButtonSpec {
     pub enabled: bool,
 }
 
+/// One row of the open popup menu as the tree needs it. Rows are extracted with
+/// their absolute index inside their level — the linkage between a submenu and
+/// the row it expands from is expressed in those indices.
+#[derive(Clone, Debug, PartialEq)]
+pub enum MenuRow {
+    /// A plain or checkable item. `checked` is `Some(true)` only for items the
+    /// menu model draws a checkmark on — the model cannot tell a plain item from
+    /// an unchecked checkable one, so unchecked rows are plain (the state still
+    /// announces correctly: checked rows are checkboxes, the rest are not).
+    Item {
+        /// What choosing it runs — the same `Action` the mouse path ends up in.
+        action: Action,
+        /// Accessible name: localized label with the shortcut hint folded in.
+        name: String,
+        /// Row rectangle in window coordinates.
+        rect: (i32, i32, i32, i32),
+        checked: bool,
+        enabled: bool,
+    },
+    /// A submenu entry. When `expanded`, its items are the rows of the next level.
+    Sub {
+        name: String,
+        rect: (i32, i32, i32, i32),
+        expanded: bool,
+    },
+}
+
+/// One expansion level of the open menu: the root menu at index 0, each further
+/// one a submenu hanging off `parent_row` (an absolute row index) of the previous
+/// level. Only rows at least inside the viewport are extracted — keyboard
+/// navigation auto-scrolls, so everything is reachable without scroll actions.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MenuLevel {
+    /// Level rectangle in window coordinates.
+    pub rect: (i32, i32, i32, i32),
+    /// Visible rows as (absolute row index, row) pairs.
+    pub rows: Vec<(usize, MenuRow)>,
+    /// Highlighted row (absolute index) when this level has one — the menu's
+    /// keyboard focus. Input is captive to the menu while it is open, so the
+    /// tree focus mirrors the hot row of the deepest level that has one.
+    pub hot: Option<usize>,
+    /// The absolute row index in the previous level this submenu expands from;
+    /// `None` for the root level.
+    pub parent_row: Option<usize>,
+}
+
 /// Everything the tree is built from. Compared as a whole to decide whether the
 /// tree changed since the last push — derive `PartialEq` is the change detection.
 #[derive(Clone, Debug, PartialEq)]
@@ -69,6 +115,10 @@ pub struct Snapshot {
     pub status: Option<(String, String)>,
     /// Status bar rectangle in window coordinates.
     pub status_rect: (i32, i32, i32, i32),
+    /// The popup menu while it is open. Its presence also marks the rest of the
+    /// window as input-inert: clicks outside a menu only close it, so no other
+    /// node advertises actions then.
+    pub menu: Option<Vec<MenuLevel>>,
 }
 
 /// Accessible name for an icon-only toolbar button. Text-faced buttons already
@@ -136,7 +186,7 @@ pub(crate) fn a11y_rect(x: i32, y: i32, w: i32, h: i32) -> accesskit::Rect {
 pub mod tree {
     use accesskit::{Action as A11yAction, Node, NodeId, Role, TreeId, TreeInfo, TreeUpdate};
 
-    use super::{a11y_rect as rect, BuiltTree, Snapshot};
+    use super::{a11y_rect as rect, BuiltTree, MenuRow, Snapshot};
     use crate::ui::toolbar::Action;
 
     /// Fixed node ids: the parts that always exist keep stable ids so a client
@@ -149,6 +199,10 @@ pub mod tree {
     /// action map rebuilt together with the tree, so stability across rebuilds is
     /// not needed.
     const FIRST_BUTTON: u64 = 100;
+    const MENU: NodeId = NodeId(5);
+    /// Menu rows get sequential ids starting here, on the same rebuild-and-lookup
+    /// terms as the toolbar buttons.
+    const FIRST_MENU_ROW: u64 = 1000;
 
     /// The step-1 tree's `BuiltTree` instantiation, under its original short name.
     pub type Built = BuiltTree<Action>;
@@ -162,6 +216,11 @@ pub mod tree {
         let mut actions = Vec::new();
         let mut root_children = Vec::new();
 
+        // While the menu is open the rest of the window is input-inert: clicking
+        // outside a menu only closes it. Nodes stay in the tree (they are still
+        // on screen) but advertise nothing — an InvokePattern that does nothing
+        // when invoked is worse than none.
+        let inert = snap.menu.is_some();
         if !snap.toolbar.is_empty() {
             let mut toolbar = Node::new(Role::Toolbar);
             let mut kids = Vec::new();
@@ -170,10 +229,10 @@ pub mod tree {
                 let mut node = Node::new(Role::Button);
                 node.set_label(b.name.clone());
                 node.set_bounds(rect(b.x, 0, b.w, snap.bar_h));
-                if b.enabled {
+                if b.enabled && !inert {
                     node.add_action(A11yAction::Click);
                     actions.push((id, A11yAction::Click, b.action));
-                } else {
+                } else if !b.enabled {
                     node.set_disabled();
                 }
                 kids.push(id);
@@ -218,6 +277,111 @@ pub mod tree {
             root_children.push(STATUS);
         }
 
+        // The popup menu: a Menu node for the root level, rows of deeper levels
+        // nested under the submenu row they expand from. Two passes: allocate
+        // row ids first so the parent-child wiring can resolve rows of levels
+        // built later, then build the nodes.
+        let mut focus = ROOT;
+        if let Some(levels) = &snap.menu {
+            let mut ids: Vec<Vec<(usize, NodeId)>> = Vec::new(); // per level: (row index, id)
+            let mut next_id = FIRST_MENU_ROW;
+            for level in levels {
+                let mut per = Vec::new();
+                for &(index, _) in &level.rows {
+                    per.push((index, NodeId(next_id)));
+                    next_id += 1;
+                }
+                ids.push(per);
+            }
+            // The deepest highlighted row is where the keyboard is: input is
+            // captive to the menu while it is open.
+            let mut hot: Option<(usize, usize)> = None;
+            for (depth, level) in levels.iter().enumerate() {
+                if let Some(row) = level.hot {
+                    hot = Some((depth, row));
+                }
+            }
+            for (depth, level) in levels.iter().enumerate() {
+                for &(index, ref row) in &level.rows {
+                    let id = ids[depth]
+                        .iter()
+                        .find(|&&(i, _)| i == index)
+                        .map(|&(_, id)| id)
+                        .expect("ids allocated for every row");
+                    // An expanded submenu row carries the next level's rows as
+                    // children — the levels are a chain, so depth + 1 is its
+                    // expansion when it exists and hangs off this very row.
+                    let expansion: Option<Vec<NodeId>> = levels
+                        .get(depth + 1)
+                        .filter(|next| next.parent_row == Some(index))
+                        .map(|_| ids[depth + 1].iter().map(|&(_, id)| id).collect());
+                    let mut node = match row {
+                        MenuRow::Item {
+                            action,
+                            name,
+                            rect: (x, y, w, h),
+                            checked,
+                            enabled,
+                        } => {
+                            // Checked rows are checkboxes: the checkmark the menu
+                            // draws on them is exactly a toggled-on state. The
+                            // model cannot tell plain items from unchecked
+                            // checkable ones, so unchecked rows stay plain.
+                            let mut node = Node::new(if *checked {
+                                Role::MenuItemCheckBox
+                            } else {
+                                Role::MenuItem
+                            });
+                            node.set_label(name.clone());
+                            node.set_bounds(rect(*x, *y, *w, *h));
+                            if *checked {
+                                node.set_toggled(accesskit::Toggled::True);
+                            }
+                            if *enabled {
+                                node.add_action(A11yAction::Click);
+                                actions.push((id, A11yAction::Click, *action));
+                            } else {
+                                node.set_disabled();
+                            }
+                            node
+                        }
+                        MenuRow::Sub {
+                            name,
+                            rect: (x, y, w, h),
+                            expanded,
+                        } => {
+                            let mut node = Node::new(Role::MenuItem);
+                            node.set_label(name.clone());
+                            node.set_bounds(rect(*x, *y, *w, *h));
+                            node.set_expanded(*expanded);
+                            // Not clickable on its own: expanding is what arrows
+                            // and hovering do, and the tree already shows the
+                            // expansion — invoking it would promise more.
+                            node
+                        }
+                    };
+                    if let Some(children) = expansion {
+                        node.set_children(children);
+                    }
+                    if hot == Some((depth, index)) {
+                        focus = id;
+                    }
+                    nodes.push((id, node));
+                }
+            }
+            let (x, y, w, h) = levels[0].rect;
+            let mut menu = Node::new(Role::Menu);
+            menu.set_bounds(rect(x, y, w, h));
+            menu.set_children(ids[0].iter().map(|&(_, id)| id).collect::<Vec<_>>());
+            nodes.push((MENU, menu));
+            root_children.push(MENU);
+            // Nothing highlighted yet (freshly opened by the mouse): focus the
+            // menu itself rather than leaving it on the window behind it.
+            if focus == ROOT {
+                focus = MENU;
+            }
+        }
+
         root.set_children(root_children);
         nodes.push((ROOT, root));
 
@@ -226,7 +390,7 @@ pub mod tree {
                 nodes,
                 tree: Some(TreeInfo::new(ROOT)),
                 tree_id: TreeId::ROOT,
-                focus: ROOT,
+                focus,
             },
             actions,
         }

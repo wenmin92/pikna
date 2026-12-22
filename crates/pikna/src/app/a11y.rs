@@ -89,6 +89,13 @@ impl App {
             (0, 0, 0, 0)
         };
 
+        // The popup menu reports itself only while open — it is transient by
+        // nature, and the tree mirrors exactly what is on screen.
+        let menu = self
+            .popup
+            .as_ref()
+            .map(|popup| popup.menu.snap(&popup.actions));
+
         Snapshot {
             title: self.title(),
             toolbar: buttons,
@@ -97,6 +104,7 @@ impl App {
             canvas_rect,
             status,
             status_rect,
+            menu,
         }
     }
 
@@ -132,6 +140,12 @@ impl App {
                     return;
                 }
                 if let Some(action) = host.action_for(req.target_node, req.action) {
+                    // While the menu is open only its rows advertise clicks, so
+                    // a resolved action is a chosen menu item: the mouse path
+                    // closes the menu before running the choice, and so do we.
+                    if self.popup.is_some() {
+                        self.close_popup();
+                    }
                     self.run(el, action);
                 }
             }
