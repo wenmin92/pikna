@@ -26,6 +26,7 @@ fn snap() -> Snapshot {
         status: None,
         status_rect: (0, 566, 800, 34),
         menu: None,
+        tool: None,
     }
 }
 
@@ -77,10 +78,16 @@ fn disabled_button_has_no_click_and_is_marked() {
     assert!(first.is_disabled());
     assert!(!first.supports_action(A11yAction::Click));
     assert!(
-        !built.actions.iter().any(|(_, _, a)| *a == Action::Prev),
+        !built
+            .actions
+            .iter()
+            .any(|(_, _, a)| *a == crate::a11y::MainAct::App(Action::Prev)),
         "a disabled button must not be invocable through the tree either"
     );
-    assert!(built.actions.iter().any(|(_, _, a)| *a == Action::Next));
+    assert!(built
+        .actions
+        .iter()
+        .any(|(_, _, a)| *a == crate::a11y::MainAct::App(Action::Next)));
 }
 
 #[test]
@@ -308,7 +315,7 @@ fn enabled_rows_resolve_their_action() {
     assert!(
         built.actions.iter().any(|(id, act, a)| *id == NodeId(1000)
             && *act == A11yAction::Click
-            && *a == Action::Open),
+            && *a == crate::a11y::MainAct::App(Action::Open)),
         "打开 resolves to Action::Open"
     );
 }
@@ -366,5 +373,106 @@ fn without_a_menu_the_tree_is_as_before() {
     assert!(
         built.update.nodes.iter().all(|(id, _)| *id != NodeId(5)),
         "no menu node without a menu"
+    );
+}
+
+// ───────────── the embedded tool panel (step 3) ─────────────
+
+/// A small tool form: one check box and a buttons row — enough to exercise
+/// embedding, inertness and focus. The panel rectangle comes out of `layout`.
+fn tool_snap() -> crate::ui::form::a11y::FormSnapshot {
+    use crate::ui::form::{Button, Field, Form, Role as FormRole};
+    let mut f = Form::new(
+        "缩放",
+        vec![
+            Field::check("保持比例", true),
+            Field::buttons(vec![
+                Button::new("ok", "好", FormRole::Primary),
+                Button::new("cancel", "取消", FormRole::Cancel),
+            ]),
+        ],
+    );
+    f.layout(900, 700, 14);
+    f.a11y_snapshot(f.title())
+}
+
+fn snap_with_tool() -> Snapshot {
+    let mut s = snap();
+    s.tool = Some(tool_snap());
+    s
+}
+
+#[test]
+fn the_open_tool_embeds_under_a_labeled_group_at_the_panel_rect() {
+    let built = build(&snap_with_tool());
+    let panel = node(&built, 6);
+    assert_eq!(
+        panel.role(),
+        Role::Group,
+        "the container is an honest group"
+    );
+    assert_eq!(
+        panel.label(),
+        Some("缩放"),
+        "labeled like the panel's title bar"
+    );
+    let b = panel.bounds().expect("the panel has bounds");
+    assert!(
+        b.width() > 0.0 && b.height() > 0.0,
+        "real geometry, not a stub"
+    );
+    assert!(
+        !panel.children().is_empty(),
+        "the embedded form hangs under it"
+    );
+}
+
+#[test]
+fn embedded_field_nodes_live_at_the_embed_base() {
+    let built = build(&snap_with_tool());
+    // field 0 (the check box) carries ids from 100_000 + 1000·1 up
+    let check = node(&built, 101_000);
+    assert_eq!(check.role(), Role::CheckBox);
+}
+
+#[test]
+fn while_a_tool_is_open_the_toolbar_advertises_nothing() {
+    let built = build(&snap_with_tool());
+    assert!(
+        built
+            .actions
+            .iter()
+            .all(|(_, _, act)| !matches!(act, crate::a11y::MainAct::App(_))),
+        "no app action is reachable while the keyboard is captive"
+    );
+    assert!(
+        built
+            .actions
+            .iter()
+            .any(|(_, _, act)| matches!(act, crate::a11y::MainAct::Tool(_))),
+        "the tool's own actions are registered though"
+    );
+}
+
+#[test]
+fn the_tree_focus_is_inside_the_open_tool() {
+    let built = build(&snap_with_tool());
+    let focus = built.update.focus;
+    assert!(
+        focus.0 >= 100_000,
+        "focus {:?} lives in the embedded form",
+        focus
+    );
+}
+
+#[test]
+fn without_a_tool_the_toolbar_advertises_as_before() {
+    let built = build(&snap());
+    assert!(
+        built
+            .actions
+            .iter()
+            .any(|(_, _, act)| matches!(act, crate::a11y::MainAct::App(_))),
+        "the no-tool case is untouched"
     );
 }

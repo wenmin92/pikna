@@ -93,6 +93,16 @@ pub struct MenuLevel {
     pub parent_row: Option<usize>,
 }
 
+/// What a node in the main window's tree does when a client targets it: either
+/// one of the app's own commands (toolbar buttons, menu rows — the same `Action`
+/// the mouse and the keyboard end up in) or a form action inside the open tool
+/// panel (the same `FormAct` the settings window's tree dispatches).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MainAct {
+    App(Action),
+    Tool(crate::ui::form::a11y::FormAct),
+}
+
 /// Everything the tree is built from. Compared as a whole to decide whether the
 /// tree changed since the last push — derive `PartialEq` is the change detection.
 #[derive(Clone, Debug, PartialEq)]
@@ -119,6 +129,10 @@ pub struct Snapshot {
     /// window as input-inert: clicks outside a menu only close it, so no other
     /// node advertises actions then.
     pub menu: Option<Vec<MenuLevel>>,
+    /// The open tool panel's form. While a tool is open the keyboard is captive
+    /// to it (Esc cancels, Enter applies — hotkeys do not fire), so it is the
+    /// window's one interactive surface and everything else stays inert.
+    pub tool: Option<crate::ui::form::a11y::FormSnapshot>,
 }
 
 /// Accessible name for an icon-only toolbar button. Text-faced buttons already
@@ -186,8 +200,7 @@ pub(crate) fn a11y_rect(x: i32, y: i32, w: i32, h: i32) -> accesskit::Rect {
 pub mod tree {
     use accesskit::{Action as A11yAction, Node, NodeId, Role, TreeId, TreeInfo, TreeUpdate};
 
-    use super::{a11y_rect as rect, BuiltTree, MenuRow, Snapshot};
-    use crate::ui::toolbar::Action;
+    use super::{a11y_rect as rect, BuiltTree, MainAct, MenuRow, Snapshot};
 
     /// Fixed node ids: the parts that always exist keep stable ids so a client
     /// tracking them (focus in particular) is not confused by rebuilds.
@@ -200,12 +213,19 @@ pub mod tree {
     /// not needed.
     const FIRST_BUTTON: u64 = 100;
     const MENU: NodeId = NodeId(5);
+    /// The tool panel's container node.
+    const PANEL: NodeId = NodeId(6);
     /// Menu rows get sequential ids starting here, on the same rebuild-and-lookup
     /// terms as the toolbar buttons.
     const FIRST_MENU_ROW: u64 = 1000;
+    /// The embedded form's ids start here: its stride is 1,000 per field, so a
+    /// round hundred fields fit before any collision with the next embedder.
+    const TOOL_FORM_BASE: u64 = 100_000;
 
-    /// The step-1 tree's `BuiltTree` instantiation, under its original short name.
-    pub type Built = BuiltTree<Action>;
+    /// The main window tree's `BuiltTree` instantiation, under its original
+    /// short name (the action type grew arms as the tree learned the menu and
+    /// the tool panels; the name stayed).
+    pub type Built = BuiltTree<MainAct>;
 
     /// Build the full tree for a snapshot. The focus is always the root: keyboard
     /// input in pikna is global (hotkeys), there is no intra-window focus travel —
@@ -216,11 +236,12 @@ pub mod tree {
         let mut actions = Vec::new();
         let mut root_children = Vec::new();
 
-        // While the menu is open the rest of the window is input-inert: clicking
-        // outside a menu only closes it. Nodes stay in the tree (they are still
-        // on screen) but advertise nothing — an InvokePattern that does nothing
-        // when invoked is worse than none.
-        let inert = snap.menu.is_some();
+        // While the menu or a tool panel is open the rest of the window is
+        // input-inert: clicking outside a menu only closes it, and a captive
+        // tool swallows the keyboard whole. Nodes stay in the tree (they are
+        // still on screen) but advertise nothing — an InvokePattern that does
+        // nothing when invoked is worse than none.
+        let inert = snap.menu.is_some() || snap.tool.is_some();
         if !snap.toolbar.is_empty() {
             let mut toolbar = Node::new(Role::Toolbar);
             let mut kids = Vec::new();
@@ -231,7 +252,7 @@ pub mod tree {
                 node.set_bounds(rect(b.x, 0, b.w, snap.bar_h));
                 if b.enabled && !inert {
                     node.add_action(A11yAction::Click);
-                    actions.push((id, A11yAction::Click, b.action));
+                    actions.push((id, A11yAction::Click, MainAct::App(b.action)));
                 } else if !b.enabled {
                     node.set_disabled();
                 }
@@ -339,7 +360,7 @@ pub mod tree {
                             }
                             if *enabled {
                                 node.add_action(A11yAction::Click);
-                                actions.push((id, A11yAction::Click, *action));
+                                actions.push((id, A11yAction::Click, MainAct::App(*action)));
                             } else {
                                 node.set_disabled();
                             }
@@ -382,6 +403,32 @@ pub mod tree {
             }
         }
 
+        // The open tool panel: the form's nodes splice under a labeled Group at
+        // the panel's own rectangle. Group rather than Dialog — the panel floats
+        // inside the window and cannot be alt-tabbed to, so the window semantics
+        // a Dialog carries would be a lie. While it is open it is the one
+        // interactive surface; the menu cannot open on top of it (input routing
+        // sees to that), so the menu's focus, if somehow present, still wins.
+        if let Some(tool) = &snap.tool {
+            let mut built = crate::ui::form::a11y::tree::nodes_for(tool, TOOL_FORM_BASE);
+            for (id, action, form_act) in built.actions {
+                actions.push((id, action, MainAct::Tool(form_act)));
+            }
+            nodes.append(&mut built.nodes);
+            let mut panel = Node::new(Role::Group);
+            panel.set_label(tool.title.clone());
+            let r = tool.panel;
+            panel.set_bounds(rect(r.x, r.y, r.w, r.h));
+            panel.set_children(built.top);
+            nodes.push((PANEL, panel));
+            root_children.push(PANEL);
+            if focus == ROOT {
+                if let Some(id) = built.focus {
+                    focus = id;
+                }
+            }
+        }
+
         root.set_children(root_children);
         nodes.push((ROOT, root));
 
@@ -395,14 +442,6 @@ pub mod tree {
             actions,
         }
     }
-
-    /// Whether an incoming action should invoke what it targets. Only Click does:
-    /// UIA clients routinely send Focus before interacting, and treating that as
-    /// activation would fire the action twice (once on Focus, once on Click — two
-    /// "next image" in a row look like nothing happened at all).
-    pub fn invokes(action: &A11yAction) -> bool {
-        *action == A11yAction::Click
-    }
 }
 
 /// Tree builder for the main window, uniformly named on every build so the
@@ -410,7 +449,7 @@ pub mod tree {
 /// half is gated out the host is a no-op stub that never invokes the builder —
 /// the fallback body is genuinely unreachable.
 #[cfg(all(feature = "a11y", any(windows, target_os = "macos")))]
-pub fn build_main(snap: &Snapshot) -> BuiltTree<Action> {
+pub fn build_main(snap: &Snapshot) -> BuiltTree<MainAct> {
     tree::build(snap)
 }
 

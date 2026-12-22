@@ -316,7 +316,7 @@ pub struct App {
     /// Accessibility tree host (Issue #35): owns the AccessKit adapter once the window
     /// exists. Pure data on Linux (no platform adapters linked there), so this field
     /// is unconditional; the host itself is a no-op where it has nothing to talk to.
-    a11y: Option<crate::a11y::Host<crate::a11y::Snapshot, crate::ui::toolbar::Action>>,
+    a11y: Option<crate::a11y::Host<crate::a11y::Snapshot, crate::a11y::MainAct>>,
     /// 滤镜面板开着时，画面上按它预览的那一块（见 [`tools::Preview`]）。
     preview: Preview,
     /// 窗口现在用的光标（只有编辑工具会换）。

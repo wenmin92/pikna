@@ -96,6 +96,14 @@ impl App {
             .as_ref()
             .map(|popup| popup.menu.snap(&popup.actions));
 
+        // The open tool panel: every tool is one form, so the form extraction
+        // covers the whole family at once — resize, crop, watermark, convert,
+        // the palette, all of them.
+        let tool = self
+            .tool
+            .as_ref()
+            .map(|tool| tool.form.a11y_snapshot(tool.form.title()));
+
         Snapshot {
             title: self.title(),
             toolbar: buttons,
@@ -105,6 +113,7 @@ impl App {
             status,
             status_rect,
             menu,
+            tool,
         }
     }
 
@@ -136,17 +145,36 @@ impl App {
             A11yEvent::InitialTreeRequested => host.initial_tree_requested(),
             A11yEvent::AccessibilityDeactivated => host.deactivated(),
             A11yEvent::ActionRequested(req) => {
-                if !crate::a11y::tree::invokes(&req.action) {
+                // No pre-filtering by action type: the registry holds exactly
+                // the (node, action) pairs the tree advertised at build time,
+                // so whatever resolves is by construction something the node
+                // genuinely supports — anything unadvertised is already None.
+                let Some(act) = host.action_for(req.target_node, req.action) else {
                     return;
-                }
-                if let Some(action) = host.action_for(req.target_node, req.action) {
-                    // While the menu is open only its rows advertise clicks, so
-                    // a resolved action is a chosen menu item: the mouse path
-                    // closes the menu before running the choice, and so do we.
-                    if self.popup.is_some() {
-                        self.close_popup();
+                };
+                match act {
+                    crate::a11y::MainAct::App(action) => {
+                        // While the menu is open only its rows advertise clicks,
+                        // so a resolved action is a chosen menu item: the mouse
+                        // path closes the menu before running the choice, and so
+                        // do we.
+                        if self.popup.is_some() {
+                            self.close_popup();
+                        }
+                        self.run(el, action);
                     }
-                    self.run(el, action);
+                    crate::a11y::MainAct::Tool(form_act) => {
+                        // The same translation the settings window dispatches
+                        // through, feeding the same convergence point the
+                        // keyboard's form events reach (host.rs `tool_event`).
+                        let Some(tool) = self.tool.as_mut() else {
+                            return;
+                        };
+                        let ev =
+                            crate::ui::form::a11y::act(&mut tool.form, form_act, req.data.as_ref());
+                        self.tool_event(ev);
+                        self.request_redraw();
+                    }
                 }
             }
         }

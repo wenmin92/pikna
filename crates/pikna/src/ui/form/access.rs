@@ -446,8 +446,7 @@ impl Form {
         self.fields.get(i)
     }
 
-    /// 面板的标题（只有测试要核对）。
-    #[cfg(test)]
+    /// 面板的标题（标题栏上写的那行字；测试核对之外，无障碍树的容器节点也拿它当名字）。
     pub fn title(&self) -> &str {
         &self.title
     }

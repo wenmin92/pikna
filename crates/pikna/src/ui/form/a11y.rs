@@ -50,6 +50,42 @@ pub enum FormAct {
     ScrollList { field: usize, down: bool },
 }
 
+/// Translate a tree action into the form event it commits to. Both form-hosting
+/// surfaces — the settings window and the main window's tool panels — dispatch
+/// through this one translation, so the two can never drift apart: every action
+/// lands on the same form logic the mouse and the keyboard use (`access.rs`).
+/// `data` is the request's payload: `SetValue` carries the value to set.
+///
+/// The translator is ungated pure logic — accesskit's core types exist on every
+/// platform even where no adapter does, and the tests exercise it everywhere.
+pub fn act(form: &mut Form, act: FormAct, data: Option<&accesskit::ActionData>) -> super::Event {
+    use accesskit::ActionData;
+    match act {
+        FormAct::Focus { field, sub } => form.focus_stop(field, sub),
+        FormAct::Activate { field, sub } => form.activate(field, sub),
+        FormAct::Step { field, up } => form.step_value(field, up),
+        FormAct::ScrollList { field, down } => {
+            form.scroll_rows(field, down);
+            // Scrolling never reports an event but always repaints.
+            super::Event::None
+        }
+        FormAct::SetNumeric { field } => match data {
+            // A string-valued SetValue on a numeric control parses like typed
+            // input would; anything else is not a value the control can hold,
+            // and the request is dropped.
+            Some(ActionData::NumericValue(v)) => form.set_numeric(field, *v),
+            Some(ActionData::Value(v)) => v
+                .parse::<f64>()
+                .map_or(super::Event::None, |v| form.set_numeric(field, v)),
+            _ => super::Event::None,
+        },
+        FormAct::SetText { field } => match data {
+            Some(ActionData::Value(v)) => form.replace_text(field, v),
+            _ => super::Event::None,
+        },
+    }
+}
+
 /// One visible list item as the tree needs it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ItemSnap {
@@ -149,6 +185,10 @@ pub struct FormSnapshot {
     pub fields: Vec<FieldSnap>,
     /// The form's keyboard focus: (field index, sub) — mapped to a node in `build`.
     pub focus: Option<(usize, usize)>,
+    /// The whole panel's rectangle in window coordinates — the container node's
+    /// bounds when the form is embedded (a tool panel in the main window) rather
+    /// than a window of its own (the settings window).
+    pub panel: Rect,
 }
 
 impl Form {
@@ -262,6 +302,7 @@ impl Form {
             title: title.to_string(),
             fields,
             focus: self.focus.map(|f| (f.field, f.sub)),
+            panel: self.panel,
         }
     }
 }
@@ -284,14 +325,29 @@ pub mod tree {
     pub const ROOT: NodeId = NodeId(1);
 
     /// Node id of the field itself (or its container, for choice/list).
-    /// Stride leaves room for 999 sub-parts per field.
-    fn field_id(index: usize) -> NodeId {
-        NodeId(1000 * (index as u64 + 1))
+    /// Stride leaves room for 999 sub-parts per field; `base` shifts the whole
+    /// form out of the way of whatever tree embeds it (zero for a window of its
+    /// own — the settings window).
+    fn field_id(base: u64, index: usize) -> NodeId {
+        NodeId(base + 1000 * (index as u64 + 1))
     }
 
     /// Node id of sub-part `sub` (button, radio cell, list item) of a field.
-    fn sub_id(index: usize, sub: usize) -> NodeId {
-        NodeId(1000 * (index as u64 + 1) + 1 + sub as u64)
+    fn sub_id(base: u64, index: usize, sub: usize) -> NodeId {
+        NodeId(base + 1000 * (index as u64 + 1) + 1 + sub as u64)
+    }
+
+    /// The nodes a form produces, without a root of its own: what an embedding
+    /// tree needs to splice a form in — the settings window wraps them in a
+    /// Window root instead (see [`build`]).
+    pub struct FormNodes {
+        pub nodes: Vec<(NodeId, Node)>,
+        pub actions: Vec<(NodeId, A11yAction, FormAct)>,
+        /// Field-level node ids in field order — the children of whichever
+        /// container the form hangs under.
+        pub top: Vec<NodeId>,
+        /// The node the form's keyboard focus maps to, if it maps anywhere.
+        pub focus: Option<NodeId>,
     }
 
     fn bounds(r: Rect) -> accesskit::Rect {
@@ -325,17 +381,19 @@ pub mod tree {
         actions.push((id, action, form_act));
     }
 
-    /// Build the full tree for a form snapshot. Focus mirrors the form's own:
-    /// composite widgets (radio group, listbox) put it on the selected child —
-    /// the ARIA pattern — so arrow-key selection changes are announced as focus
-    /// moves; everything else carries it on the field's own node.
-    pub fn build(snap: &FormSnapshot) -> BuiltTree<FormAct> {
+    /// Build the form's nodes without a root of their own. `base` shifts every
+    /// id — an embedding tree picks a base that does not collide with its own
+    /// numbering; the settings window passes zero. Focus mirrors the form's
+    /// own: composite widgets (radio group, listbox) put it on the selected
+    /// child — the ARIA pattern — so arrow-key selection changes are announced
+    /// as focus moves; everything else carries it on the field's own node.
+    pub fn nodes_for(snap: &FormSnapshot, base: u64) -> FormNodes {
         let mut nodes = Vec::new();
         let mut actions = Vec::new();
         let mut root_children = Vec::new();
 
         for f in &snap.fields {
-            let fid = field_id(f.index);
+            let fid = field_id(base, f.index);
             match &f.kind {
                 KindSnap::Label(text) => {
                     let mut node = Node::new(Role::Label);
@@ -451,7 +509,7 @@ pub mod tree {
                     group.set_bounds(bounds(f.rect));
                     let mut kids = Vec::new();
                     for (k, (name, cell)) in options.iter().enumerate() {
-                        let id = sub_id(f.index, k);
+                        let id = sub_id(base, f.index, k);
                         let mut radio = Node::new(Role::RadioButton);
                         radio.set_label(name.clone());
                         radio.set_bounds(bounds(*cell));
@@ -520,7 +578,7 @@ pub mod tree {
                     // The visible rows are a window into the item sequence; the
                     // selected item's index among them is what focus maps to.
                     for (vi, item) in items.iter().enumerate() {
-                        let id = sub_id(f.index, vi);
+                        let id = sub_id(base, f.index, vi);
                         let mut option = Node::new(Role::ListBoxOption);
                         let name = if item.hint.is_empty() {
                             item.name.clone()
@@ -606,7 +664,7 @@ pub mod tree {
                 }
                 KindSnap::Buttons(bs) => {
                     for (k, (label, r, enabled)) in bs.iter().enumerate() {
-                        let id = sub_id(f.index, k);
+                        let id = sub_id(base, f.index, k);
                         let mut node = Node::new(Role::Button);
                         node.set_label(label.clone());
                         node.set_bounds(bounds(*r));
@@ -650,53 +708,63 @@ pub mod tree {
 
         // Focus: the form's focus stop, translated to a node. Composite widgets
         // focus their selected child (the ARIA pattern); a missing or hidden
-        // focus target degrades to the root rather than pointing nowhere.
-        let mut focus = ROOT;
+        // focus target stays `None` rather than pointing nowhere — the caller
+        // decides what that means (the settings window falls back to its root,
+        // an embedding tree to whatever held focus before).
+        let mut focus = None;
         if let Some((fi, sub)) = snap.focus {
-            let target = snap
+            focus = snap
                 .fields
                 .iter()
                 .find(|f| f.index == fi)
-                .map(|f| match &f.kind {
+                .and_then(|f| match &f.kind {
                     KindSnap::Buttons(bs) => {
                         let enabled = bs.get(sub).is_some_and(|(_, _, on)| *on);
-                        if enabled && !f.disabled {
-                            sub_id(fi, sub)
-                        } else {
-                            ROOT
-                        }
+                        (enabled && !f.disabled).then(|| sub_id(base, fi, sub))
                     }
-                    KindSnap::Choice { selected, .. } => sub_id(fi, *selected),
-                    KindSnap::List { items, .. } => items
-                        .iter()
-                        .position(|item| item.selected)
-                        .map(|vi| sub_id(fi, vi))
-                        .unwrap_or(fid_of(f)),
-                    _ => fid_of(f),
+                    KindSnap::Choice { selected, .. } => Some(sub_id(base, fi, *selected)),
+                    KindSnap::List { items, .. } => Some(
+                        items
+                            .iter()
+                            .position(|item| item.selected)
+                            .map(|vi| sub_id(base, fi, vi))
+                            .unwrap_or(fid_of(base, f)),
+                    ),
+                    _ => Some(fid_of(base, f)),
                 });
-            if let Some(id) = target {
-                focus = id;
-            }
         }
 
-        let mut root = Node::new(Role::Window);
-        root.set_label(snap.title.clone());
-        root.set_children(root_children);
-        nodes.push((ROOT, root));
-
-        BuiltTree {
-            update: TreeUpdate {
-                nodes,
-                tree: Some(TreeInfo::new(ROOT)),
-                tree_id: TreeId::ROOT,
-                focus,
-            },
+        FormNodes {
+            nodes,
             actions,
+            top: root_children,
+            focus,
         }
     }
 
-    fn fid_of(f: &FieldSnap) -> NodeId {
-        field_id(f.index)
+    /// Build the full tree for a form snapshot — a window of its own, which is
+    /// what the settings window is. Tool panels embedded in the main window's
+    /// tree use [`nodes_for`] instead and splice the result under their own
+    /// container.
+    pub fn build(snap: &FormSnapshot) -> BuiltTree<FormAct> {
+        let mut built = nodes_for(snap, 0);
+        let mut root = Node::new(Role::Window);
+        root.set_label(snap.title.clone());
+        root.set_children(built.top);
+        built.nodes.push((ROOT, root));
+        BuiltTree {
+            update: TreeUpdate {
+                nodes: built.nodes,
+                tree: Some(TreeInfo::new(ROOT)),
+                tree_id: TreeId::ROOT,
+                focus: built.focus.unwrap_or(ROOT),
+            },
+            actions: built.actions,
+        }
+    }
+
+    fn fid_of(base: u64, f: &FieldSnap) -> NodeId {
+        field_id(base, f.index)
     }
 
     /// Shared tail for the single-control fields: disabled ones just say so,

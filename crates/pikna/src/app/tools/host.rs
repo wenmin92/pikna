@@ -518,7 +518,7 @@ impl App {
         true
     }
 
-    fn tool_event(&mut self, ev: Event) {
+    pub(in crate::app) fn tool_event(&mut self, ev: Event) {
         let Some(tool) = self.tool.as_mut() else {
             return;
         };
