@@ -96,7 +96,13 @@ pub struct MenuLevel {
 /// What a node in the main window's tree does when a client targets it: either
 /// one of the app's own commands (toolbar buttons, menu rows — the same `Action`
 /// the mouse and the keyboard end up in) or a form action inside the open tool
-/// panel (the same `FormAct` the settings window's tree dispatches).
+/// panel (the same `FormAct` the settings window's tree dispatches). The type
+/// itself is ungated (it is a type parameter of the window's host field); its
+/// variants are constructed only where the construction half compiles.
+#[cfg_attr(
+    not(all(feature = "a11y", any(windows, target_os = "macos"))),
+    allow(dead_code)
+)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MainAct {
     App(Action),

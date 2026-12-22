@@ -56,8 +56,10 @@ pub enum FormAct {
 /// lands on the same form logic the mouse and the keyboard use (`access.rs`).
 /// `data` is the request's payload: `SetValue` carries the value to set.
 ///
-/// The translator is ungated pure logic — accesskit's core types exist on every
-/// platform even where no adapter does, and the tests exercise it everywhere.
+/// Gated exactly like the form logic it calls (`access.rs` — the methods exist
+/// only where an adapter does); both dispatching surfaces are gated the same
+/// way, so nothing ungated ever reaches for it.
+#[cfg(all(feature = "a11y", any(windows, target_os = "macos")))]
 pub fn act(form: &mut Form, act: FormAct, data: Option<&accesskit::ActionData>) -> super::Event {
     use accesskit::ActionData;
     match act {
