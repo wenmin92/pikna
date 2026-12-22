@@ -1,0 +1,546 @@
+//! Accessibility tree extraction and construction for forms (Issue #35, step 2):
+//! what a screen reader is told about a form — the settings window being the
+//! first consumer.
+//!
+//! Unlike the main window (step 1), a form has real keyboard focus travel, so
+//! the tree focus is meaningful here: it mirrors the form's own focus, and a
+//! client asking to focus a node moves the form focus to match — activation
+//! itself still happens through the real keyboard (the form's key handling is
+//! complete), which keeps this step free of a parallel logic path. Invocable
+//! actions (Click, value setting) are step 2b and deliberately absent: nodes
+//! advertise only what genuinely works.
+//!
+//! Layout of the module: ungated pure-data extraction ([`Form::a11y_snapshot`] —
+//! same discipline as the main window's `Snapshot`), and the construction half
+//! (`build`) gated with the platform adapters, tested where it compiles.
+
+use super::layout::{
+    button_rects, choice_cells, input_box, list_body, list_item, number_box, slider_parts, Rect,
+};
+use super::{Field, Form};
+
+/// What a focusable node does when a client targets it. Step 2a wires only
+/// focus movement — the one request that is both safe (non-mutating beyond
+/// focus) and sufficient, because the form's real keyboard operation is already
+/// complete; the user drives the focused control with plain keystrokes. The type
+/// itself is ungated (it is a type parameter of the settings window's host field);
+/// its variants are constructed only where the construction half compiles.
+#[cfg_attr(
+    not(all(feature = "a11y", any(windows, target_os = "macos"))),
+    allow(dead_code)
+)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FormAct {
+    /// Move the form's keyboard focus to this field (and this button, for a
+    /// buttons row — `sub` is 0 everywhere else).
+    Focus { field: usize, sub: usize },
+}
+
+/// One visible list item as the tree needs it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ItemSnap {
+    pub name: String,
+    /// Right-side dim supplement; empty when there is none.
+    pub hint: String,
+    pub rect: Rect,
+    pub selected: bool,
+    /// Group heading rows are exposed but not selectable (they are not options
+    /// in the listbox sense — a disabled option is the honest mapping).
+    pub heading: bool,
+}
+
+/// One field of the form, as the tree needs it. Hidden fields are dropped at
+/// extraction; disabled ones are carried with the flag (they are visible, just
+/// not operable — same honesty as the toolbar's disabled buttons).
+#[derive(Clone, Debug, PartialEq)]
+pub struct FieldSnap {
+    /// The field's index in the form — node identity across rebuilds.
+    pub index: usize,
+    /// The row the field occupies, in window coordinates.
+    pub rect: Rect,
+    pub disabled: bool,
+    pub kind: KindSnap,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum KindSnap {
+    /// Static text (`Text`/`Lead` — no interaction).
+    Label(String),
+    Slider {
+        label: String,
+        value: f64,
+        min: f64,
+        max: f64,
+        step: f64,
+        /// The track part of the row.
+        control: Rect,
+    },
+    Number {
+        label: String,
+        value: i64,
+        min: i64,
+        max: i64,
+        control: Rect,
+    },
+    /// Horizontal segmented radio: the group is the field, the cells the options.
+    Choice {
+        label: String,
+        options: Vec<(String, Rect)>,
+        selected: usize,
+    },
+    List {
+        /// Currently visible items only — they are the only ones with real bounds
+        /// (the list is a windowed viewport; scrolling is keyboard-operable and
+        /// the tree updates as it scrolls).
+        items: Vec<ItemSnap>,
+        body: Rect,
+    },
+    Check {
+        label: String,
+        on: bool,
+        control: Rect,
+    },
+    Input {
+        label: String,
+        /// Placeholder written dimly inside an empty box; the fallback name when
+        /// the label is empty (a nameless text input is worse than a missing one).
+        hint: String,
+        text: String,
+        control: Rect,
+    },
+    /// Right-aligned push buttons: label, rect, enabled. The row itself is not
+    /// a node — the buttons are direct children of the window.
+    Buttons(Vec<(String, Rect, bool)>),
+    Progress {
+        label: String,
+        /// 0.0..=1.0.
+        frac: f32,
+        control: Rect,
+    },
+}
+
+/// Everything the tree is built from, compared as a whole for change detection
+/// (same discipline as the main window's `Snapshot`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct FormSnapshot {
+    /// Window title; doubles as the root node's name.
+    pub title: String,
+    pub fields: Vec<FieldSnap>,
+    /// The form's keyboard focus: (field index, sub) — mapped to a node in `build`.
+    pub focus: Option<(usize, usize)>,
+}
+
+impl Form {
+    /// Extract whatever the tree says about the form right now. Pure reading —
+    /// cheap: field values cloned, geometry recomputed with the same functions
+    /// the hit-testing and painting use, so the tree agrees with the screen
+    /// pixel for pixel.
+    pub fn a11y_snapshot(&self, title: &str) -> FormSnapshot {
+        let m = &self.m;
+        let mut fields = Vec::new();
+        for (i, field) in self.fields.iter().enumerate() {
+            if self.hidden.contains(&i) {
+                continue;
+            }
+            let row = self.rows.get(i).copied().unwrap_or_default();
+            let disabled = self.off.contains(&i);
+            let kind = match field {
+                // Empty static text is noise in the tree — it fills in lazily
+                // (the description rows), and appears then.
+                Field::Text(t) | Field::Lead(t) if t.is_empty() => continue,
+                Field::Text(t) | Field::Lead(t) => KindSnap::Label(t.clone()),
+                Field::Gap | Field::Rule => continue,
+                Field::Slider(s) => {
+                    let (_, track, _) = slider_parts(row, m);
+                    KindSnap::Slider {
+                        label: s.label.to_string(),
+                        value: s.value,
+                        min: s.min,
+                        max: s.max,
+                        step: s.step,
+                        control: track,
+                    }
+                }
+                Field::Number(n) => KindSnap::Number {
+                    label: n.label.to_string(),
+                    value: n.value,
+                    min: n.min,
+                    max: n.max,
+                    control: number_box(row, m),
+                },
+                Field::Choice(c) => {
+                    let cells = choice_cells(row, !c.label.is_empty(), &c.options, m);
+                    KindSnap::Choice {
+                        label: c.label.to_string(),
+                        options: c
+                            .options
+                            .iter()
+                            .cloned()
+                            .zip(cells.iter().copied())
+                            .collect(),
+                        selected: c.selected,
+                    }
+                }
+                Field::List(l) => {
+                    let body = list_body(row, l.scrollable(), m);
+                    let top = l.top();
+                    let shown = l.shown();
+                    let mut items = Vec::new();
+                    for (vi, k) in (top..(top + shown).min(l.items.len())).enumerate() {
+                        let item = &l.items[k];
+                        items.push(ItemSnap {
+                            name: item.name.clone(),
+                            hint: item.hint.clone(),
+                            rect: list_item(body, vi, m),
+                            selected: k == l.selected,
+                            heading: item.heading,
+                        });
+                    }
+                    KindSnap::List { items, body }
+                }
+                Field::Check(c) => KindSnap::Check {
+                    label: c.label.clone(),
+                    on: c.on,
+                    control: row,
+                },
+                Field::Input(t) => KindSnap::Input {
+                    label: t.label.to_string(),
+                    hint: t.hint.to_string(),
+                    text: t.text().to_string(),
+                    control: input_box(row, m),
+                },
+                Field::Buttons(bs) => {
+                    let labels: Vec<&str> = bs.iter().map(|b| b.label.as_str()).collect();
+                    let rects = button_rects(row, &labels, m);
+                    KindSnap::Buttons(
+                        bs.iter()
+                            .zip(rects.iter())
+                            .map(|(b, r)| (b.label.clone(), *r, b.enabled))
+                            .collect(),
+                    )
+                }
+                Field::Progress(p) => KindSnap::Progress {
+                    label: p.label.clone(),
+                    frac: p.frac,
+                    control: row,
+                },
+            };
+            fields.push(FieldSnap {
+                index: i,
+                rect: row,
+                disabled,
+                kind,
+            });
+        }
+        FormSnapshot {
+            title: title.to_string(),
+            fields,
+            focus: self.focus.map(|f| (f.field, f.sub)),
+        }
+    }
+}
+
+/// The construction half: accesskit nodes out of the extraction. Gated with the
+/// platform adapters (same discipline as the main window's `tree` module).
+#[cfg(all(feature = "a11y", any(windows, target_os = "macos")))]
+pub mod tree {
+    use accesskit::{
+        Action as A11yAction, Node, NodeId, Orientation, Role, Toggled, TreeId, TreeInfo,
+        TreeUpdate,
+    };
+
+    use super::super::layout::Rect;
+    use super::{FieldSnap, FormAct, FormSnapshot, KindSnap};
+    use crate::a11y::{a11y_rect as rect, BuiltTree};
+
+    /// The settings tree's root — same id as the main window's, which is fine:
+    /// each window's adapter is a tree of its own.
+    pub const ROOT: NodeId = NodeId(1);
+
+    /// Node id of the field itself (or its container, for choice/list).
+    /// Stride leaves room for 999 sub-parts per field.
+    fn field_id(index: usize) -> NodeId {
+        NodeId(1000 * (index as u64 + 1))
+    }
+
+    /// Node id of sub-part `sub` (button, radio cell, list item) of a field.
+    fn sub_id(index: usize, sub: usize) -> NodeId {
+        NodeId(1000 * (index as u64 + 1) + 1 + sub as u64)
+    }
+
+    fn bounds(r: Rect) -> accesskit::Rect {
+        rect(r.x, r.y, r.w, r.h)
+    }
+
+    /// Shared tail of a focusable control node: the Focus action (the one thing
+    /// step 2a genuinely supports) and its reverse mapping.
+    fn focusable(
+        node: &mut Node,
+        actions: &mut Vec<(NodeId, FormAct)>,
+        id: NodeId,
+        field: usize,
+        sub: usize,
+    ) {
+        node.add_action(A11yAction::Focus);
+        actions.push((id, FormAct::Focus { field, sub }));
+    }
+
+    /// Build the full tree for a form snapshot. Focus mirrors the form's own:
+    /// composite widgets (radio group, listbox) put it on the selected child —
+    /// the ARIA pattern — so arrow-key selection changes are announced as focus
+    /// moves; everything else carries it on the field's own node.
+    pub fn build(snap: &FormSnapshot) -> BuiltTree<FormAct> {
+        let mut nodes = Vec::new();
+        let mut actions = Vec::new();
+        let mut root_children = Vec::new();
+
+        for f in &snap.fields {
+            let fid = field_id(f.index);
+            match &f.kind {
+                KindSnap::Label(text) => {
+                    let mut node = Node::new(Role::Label);
+                    node.set_label(text.clone());
+                    node.set_bounds(bounds(f.rect));
+                    nodes.push((fid, node));
+                    root_children.push(fid);
+                }
+                KindSnap::Slider {
+                    label,
+                    value,
+                    min,
+                    max,
+                    step,
+                    control,
+                } => {
+                    let mut node = Node::new(Role::Slider);
+                    node.set_label(label.clone());
+                    node.set_bounds(bounds(*control));
+                    node.set_numeric_value(*value);
+                    node.set_min_numeric_value(*min);
+                    node.set_max_numeric_value(*max);
+                    node.set_numeric_value_step(*step);
+                    node.set_orientation(Orientation::Horizontal);
+                    operable(&mut node, &mut actions, fid, f);
+                    nodes.push((fid, node));
+                    root_children.push(fid);
+                }
+                KindSnap::Number {
+                    label,
+                    value,
+                    min,
+                    max,
+                    control,
+                } => {
+                    let mut node = Node::new(Role::SpinButton);
+                    node.set_label(label.clone());
+                    node.set_bounds(bounds(*control));
+                    node.set_numeric_value(*value as f64);
+                    node.set_min_numeric_value(*min as f64);
+                    node.set_max_numeric_value(*max as f64);
+                    operable(&mut node, &mut actions, fid, f);
+                    nodes.push((fid, node));
+                    root_children.push(fid);
+                }
+                KindSnap::Choice {
+                    label,
+                    options,
+                    selected,
+                } => {
+                    let mut group = Node::new(Role::RadioGroup);
+                    if !label.is_empty() {
+                        group.set_label(label.clone());
+                    }
+                    group.set_bounds(bounds(f.rect));
+                    let mut kids = Vec::new();
+                    for (k, (name, cell)) in options.iter().enumerate() {
+                        let id = sub_id(f.index, k);
+                        let mut radio = Node::new(Role::RadioButton);
+                        radio.set_label(name.clone());
+                        radio.set_bounds(bounds(*cell));
+                        if k == *selected {
+                            radio.set_selected(true);
+                        }
+                        if f.disabled {
+                            radio.set_disabled();
+                        } else {
+                            focusable(&mut radio, &mut actions, id, f.index, 0);
+                        }
+                        kids.push(id);
+                        nodes.push((id, radio));
+                    }
+                    group.set_children(kids);
+                    nodes.push((fid, group));
+                    root_children.push(fid);
+                }
+                KindSnap::List { items, body } => {
+                    let mut list = Node::new(Role::ListBox);
+                    list.set_bounds(bounds(*body));
+                    if f.disabled {
+                        list.set_disabled();
+                    }
+                    let mut kids = Vec::new();
+                    // The visible rows are a window into the item sequence; the
+                    // selected item's index among them is what focus maps to.
+                    for (vi, item) in items.iter().enumerate() {
+                        let id = sub_id(f.index, vi);
+                        let mut option = Node::new(Role::ListBoxOption);
+                        let name = if item.hint.is_empty() {
+                            item.name.clone()
+                        } else {
+                            format!("{} {}", item.name, item.hint)
+                        };
+                        option.set_label(name);
+                        option.set_bounds(bounds(item.rect));
+                        if item.selected {
+                            option.set_selected(true);
+                        }
+                        if item.heading || f.disabled {
+                            option.set_disabled();
+                        } else {
+                            focusable(&mut option, &mut actions, id, f.index, 0);
+                        }
+                        kids.push(id);
+                        nodes.push((id, option));
+                    }
+                    list.set_children(kids);
+                    nodes.push((fid, list));
+                    root_children.push(fid);
+                }
+                KindSnap::Check { label, on, control } => {
+                    let mut node = Node::new(Role::CheckBox);
+                    node.set_label(label.clone());
+                    node.set_bounds(bounds(*control));
+                    node.set_toggled(if *on { Toggled::True } else { Toggled::False });
+                    operable(&mut node, &mut actions, fid, f);
+                    nodes.push((fid, node));
+                    root_children.push(fid);
+                }
+                KindSnap::Input {
+                    label,
+                    hint,
+                    text,
+                    control,
+                } => {
+                    let mut node = Node::new(Role::TextInput);
+                    // The label is the name; where it is empty the placeholder
+                    // hint is the only human-readable descriptor the box has.
+                    let name = if label.is_empty() { hint } else { label };
+                    if !name.is_empty() {
+                        node.set_label(name.clone());
+                    }
+                    node.set_bounds(bounds(*control));
+                    node.set_value(text.clone());
+                    operable(&mut node, &mut actions, fid, f);
+                    nodes.push((fid, node));
+                    root_children.push(fid);
+                }
+                KindSnap::Buttons(bs) => {
+                    for (k, (label, r, enabled)) in bs.iter().enumerate() {
+                        let id = sub_id(f.index, k);
+                        let mut node = Node::new(Role::Button);
+                        node.set_label(label.clone());
+                        node.set_bounds(bounds(*r));
+                        if *enabled && !f.disabled {
+                            focusable(&mut node, &mut actions, id, f.index, k);
+                        } else {
+                            node.set_disabled();
+                        }
+                        nodes.push((id, node));
+                        root_children.push(id);
+                    }
+                }
+                KindSnap::Progress {
+                    label,
+                    frac,
+                    control,
+                } => {
+                    let mut node = Node::new(Role::ProgressIndicator);
+                    if !label.is_empty() {
+                        node.set_label(label.clone());
+                    }
+                    node.set_bounds(bounds(*control));
+                    node.set_numeric_value(f64::from(*frac) * 100.0);
+                    node.set_min_numeric_value(0.0);
+                    node.set_max_numeric_value(100.0);
+                    nodes.push((fid, node));
+                    root_children.push(fid);
+                }
+            }
+        }
+
+        // Focus: the form's focus stop, translated to a node. Composite widgets
+        // focus their selected child (the ARIA pattern); a missing or hidden
+        // focus target degrades to the root rather than pointing nowhere.
+        let mut focus = ROOT;
+        if let Some((fi, sub)) = snap.focus {
+            let target = snap
+                .fields
+                .iter()
+                .find(|f| f.index == fi)
+                .map(|f| match &f.kind {
+                    KindSnap::Buttons(bs) => {
+                        let enabled = bs.get(sub).is_some_and(|(_, _, on)| *on);
+                        if enabled && !f.disabled {
+                            sub_id(fi, sub)
+                        } else {
+                            ROOT
+                        }
+                    }
+                    KindSnap::Choice { selected, .. } => sub_id(fi, *selected),
+                    KindSnap::List { items, .. } => items
+                        .iter()
+                        .position(|item| item.selected)
+                        .map(|vi| sub_id(fi, vi))
+                        .unwrap_or(fid_of(f)),
+                    _ => fid_of(f),
+                });
+            if let Some(id) = target {
+                focus = id;
+            }
+        }
+
+        let mut root = Node::new(Role::Window);
+        root.set_label(snap.title.clone());
+        root.set_children(root_children);
+        nodes.push((ROOT, root));
+
+        BuiltTree {
+            update: TreeUpdate {
+                nodes,
+                tree: Some(TreeInfo::new(ROOT)),
+                tree_id: TreeId::ROOT,
+                focus,
+            },
+            actions,
+        }
+    }
+
+    fn fid_of(f: &FieldSnap) -> NodeId {
+        field_id(f.index)
+    }
+
+    /// Shared tail for the single-control fields: disabled ones just say so,
+    /// operable ones get the focus wiring.
+    fn operable(node: &mut Node, actions: &mut Vec<(NodeId, FormAct)>, id: NodeId, f: &FieldSnap) {
+        if f.disabled {
+            node.set_disabled();
+        } else {
+            focusable(node, actions, id, f.index, 0);
+        }
+    }
+}
+
+/// Tree builder for forms, uniformly named on every build so unconditional call
+/// sites can pass it to `Host::new` — same arrangement as `crate::a11y::build_main`.
+#[cfg(all(feature = "a11y", any(windows, target_os = "macos")))]
+pub fn build_form(snap: &FormSnapshot) -> crate::a11y::BuiltTree<FormAct> {
+    tree::build(snap)
+}
+
+/// The fallback: no construction half on this build, and the stub host never
+/// invokes the builder it is handed.
+#[cfg(not(all(feature = "a11y", any(windows, target_os = "macos"))))]
+pub fn build_form(_snap: &FormSnapshot) {}
+
+#[cfg(all(test, feature = "a11y", any(windows, target_os = "macos")))]
+mod tests;

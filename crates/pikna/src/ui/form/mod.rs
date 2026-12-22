@@ -12,6 +12,7 @@
 //! 拖着选字时指针停在框外不动，靠窗口那边定时调 [`Form::autoscroll`] 让选区继续走。
 //! 尺寸一律从 `em` 换算（见 [`layout::Metrics`]），随 DPI 缩放。
 
+pub mod a11y;
 mod access;
 mod arrange;
 mod draw;

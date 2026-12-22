@@ -316,7 +316,7 @@ pub struct App {
     /// Accessibility tree host (Issue #35): owns the AccessKit adapter once the window
     /// exists. Pure data on Linux (no platform adapters linked there), so this field
     /// is unconditional; the host itself is a no-op where it has nothing to talk to.
-    a11y: Option<crate::a11y::Host>,
+    a11y: Option<crate::a11y::Host<crate::a11y::Snapshot, crate::ui::toolbar::Action>>,
     /// 滤镜面板开着时，画面上按它预览的那一块（见 [`tools::Preview`]）。
     preview: Preview,
     /// 窗口现在用的光标（只有编辑工具会换）。
@@ -885,7 +885,8 @@ impl ApplicationHandler<UserEvent> for App {
         // AccessKit must be attached before the window is first shown; the window
         // starts invisible and `reveal`/`finish_present` show it later, so this is the
         // last moment. On Linux the host is a no-op stand-in (see crate::a11y).
-        let a11y_host = crate::a11y::Host::new(el, &window, self.proxy.clone());
+        let a11y_host =
+            crate::a11y::Host::new(el, &window, self.proxy.clone(), crate::a11y::build_main);
         self.a11y = Some(a11y_host);
         self.window = Some(window);
         self.surface = Some(surface);

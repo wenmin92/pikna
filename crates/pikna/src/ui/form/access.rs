@@ -129,6 +129,26 @@ impl Form {
         }
     }
 
+    /// Move the keyboard focus to the exact stop `(field, sub)` — the accessibility
+    /// focus path (Issue #35): a client asking to focus a node lands here. Same
+    /// discipline as mouse and Tab travel: half-typed number edits commit first,
+    /// and a stop that does not exist (hidden, disabled, no such button) is not
+    /// a place focus can go — nothing moves then. Gated with its only consumer
+    /// (the accessibility event path); a general caller would use [`Form::focus_on`].
+    #[cfg(all(feature = "a11y", any(windows, target_os = "macos")))]
+    pub fn focus_stop(&mut self, field: usize, sub: usize) -> Event {
+        let valid = self
+            .stops()
+            .into_iter()
+            .any(|f| f.field == field && f.sub == sub);
+        if !valid {
+            return Event::None;
+        }
+        let ev = self.commit();
+        self.focus = Some(Focus { field, sub });
+        ev
+    }
+
     pub fn set_checked(&mut self, i: usize, on: bool) {
         if let Some(Field::Check(c)) = self.fields.get_mut(i) {
             c.on = on;

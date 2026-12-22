@@ -115,10 +115,14 @@ impl App {
     }
 
     /// An accessibility event came through the event loop: initial-tree request,
-    /// action request, or the client going away.
+    /// action request, or the client going away. Routed by window: the settings
+    /// window's adapter shares this one channel with the main window's.
     #[cfg(all(feature = "a11y", any(windows, target_os = "macos")))]
     pub(super) fn on_a11y_event(&mut self, el: &ActiveEventLoop, ev: accesskit_winit::Event) {
         use accesskit_winit::WindowEvent as A11yEvent;
+        if self.is_settings_window(ev.window_id) {
+            return self.settings_a11y_event(ev.window_event);
+        }
         let Some(host) = &mut self.a11y else { return };
         match ev.window_event {
             A11yEvent::InitialTreeRequested => host.initial_tree_requested(),

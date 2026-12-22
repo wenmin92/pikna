@@ -64,6 +64,10 @@ pub(in crate::app) struct SettingsWindow {
     autoscroll_at: Option<Instant>,
     /// 最近一次告诉窗口系统的最小尺寸：排布变了（字号、缩放比变了）才去改。
     min: (u32, u32),
+    /// Accessibility tree host for this window (Issue #35): its own adapter — the
+    /// main window's host is bound to the main window and cannot speak for this one.
+    /// A no-op where the platform adapters are not linked.
+    a11y: crate::a11y::Host<crate::ui::form::a11y::FormSnapshot, crate::ui::form::a11y::FormAct>,
 }
 
 /// 固定主题时让设置窗口的系统标题栏跟着应用；跟随系统时交还给系统。
@@ -155,6 +159,14 @@ impl App {
                 return;
             }
         };
+        // AccessKit must be attached before the window is first shown — same
+        // constraint as the main window, and the window is still invisible here.
+        let a11y = crate::a11y::Host::new(
+            el,
+            &window,
+            self.proxy.clone(),
+            crate::ui::form::a11y::build_form,
+        );
         // 居中在主窗口上；放好位置再显示，免得先在别处闪一下
         if let Ok(at) = main.outer_position() {
             let over = main.outer_size();
@@ -181,6 +193,7 @@ impl App {
             ime: ime::Plan::default(),
             autoscroll_at: None,
             min,
+            a11y,
         });
         window.request_redraw();
     }
@@ -190,6 +203,40 @@ impl App {
         self.settings_win
             .as_ref()
             .is_some_and(|win| win.window.id() == id)
+    }
+
+    /// The settings window's half of accessibility events (Issue #35). Focus is
+    /// the one action step 2 wires: it is non-mutating beyond focus itself, and
+    /// the form's real keyboard operation — already complete — drives the focused
+    /// control from there. Anything else a client could ask for is not advertised
+    /// in the tree, so it does not arrive here meaningfully.
+    #[cfg(all(feature = "a11y", any(windows, target_os = "macos")))]
+    pub(in crate::app) fn settings_a11y_event(&mut self, event: accesskit_winit::WindowEvent) {
+        use crate::ui::form::a11y::FormAct;
+        use accesskit_winit::WindowEvent as A11yEvent;
+        let Some(win) = self.settings_win.as_mut() else {
+            return;
+        };
+        match event {
+            A11yEvent::InitialTreeRequested => win.a11y.initial_tree_requested(),
+            A11yEvent::AccessibilityDeactivated => win.a11y.deactivated(),
+            A11yEvent::ActionRequested(req) => {
+                if req.action != accesskit::Action::Focus {
+                    return;
+                }
+                let Some(FormAct::Focus { field, sub }) = win.a11y.action_for(req.target_node)
+                else {
+                    return;
+                };
+                let ev = win.tool.form.focus_stop(field, sub);
+                // Same path the keyboard's events take; focus travel alone is
+                // usually `Event::None`, but a committing number edit is not.
+                self.settings_event(ev);
+                if let Some(win) = self.settings_win.as_mut() {
+                    win.window.request_redraw();
+                }
+            }
+        }
     }
 
     /// 关掉设置窗口（窗口没开着就什么也不做）。
@@ -233,6 +280,12 @@ impl App {
 
     /// 设置窗口收到的窗口事件。
     pub(in crate::app) fn settings_window_event(&mut self, event: WindowEvent) {
+        // The accessibility adapter tracks focus and visibility from the same
+        // events (a no-op where the platform adapters are not linked).
+        if let Some(win) = self.settings_win.as_mut() {
+            let window = win.window.clone();
+            win.a11y.process_event(&window, &event);
+        }
         match event {
             WindowEvent::CloseRequested => self.close_settings(),
             WindowEvent::RedrawRequested => self.redraw_settings(),
@@ -529,6 +582,13 @@ impl App {
                     PhysicalSize::new(r.w.max(1) as u32, r.h.max(1) as u32),
                 ),
             }
+        }
+        // The form was just laid out and painted: whatever the tree says about it
+        // is as fresh as it gets. Change detection inside the host filters redraws
+        // that changed nothing semantic.
+        if crate::a11y::HOST_ACTIVE {
+            let snap = win.tool.form.a11y_snapshot(tr("设置 - pikna"));
+            win.a11y.sync(snap);
         }
     }
 }

@@ -106,12 +106,35 @@ pub fn button_name(action: Action, face: Face) -> Option<String> {
     }
 }
 
+/// The built tree plus the node-id → action lookup for incoming action requests.
+/// `A` is the caller's action type: toolbar actions for the main window, form
+/// actions for the settings one. Gated with the construction half: nothing reads
+/// it where no adapter consumes trees (the stub host takes its builder as an
+/// unconstrained type parameter instead — the active platforms type-check it).
+#[cfg(all(feature = "a11y", any(windows, target_os = "macos")))]
+pub struct BuiltTree<A> {
+    pub update: accesskit::TreeUpdate,
+    pub actions: Vec<(accesskit::NodeId, A)>,
+}
+
+/// Rect helper shared by the tree builders: window coordinates (physical
+/// pixels) into accesskit geometry.
+#[cfg(all(feature = "a11y", any(windows, target_os = "macos")))]
+pub(crate) fn a11y_rect(x: i32, y: i32, w: i32, h: i32) -> accesskit::Rect {
+    accesskit::Rect {
+        x0: x as f64,
+        y0: y as f64,
+        x1: (x + w) as f64,
+        y1: (y + h) as f64,
+    }
+}
+
 /// The construction half: accesskit nodes out of snapshot data.
 #[cfg(all(feature = "a11y", any(windows, target_os = "macos")))]
 pub mod tree {
-    use accesskit::{Action as A11yAction, Node, NodeId, Rect, Role, TreeId, TreeInfo, TreeUpdate};
+    use accesskit::{Action as A11yAction, Node, NodeId, Role, TreeId, TreeInfo, TreeUpdate};
 
-    use super::Snapshot;
+    use super::{a11y_rect as rect, BuiltTree, Snapshot};
     use crate::ui::toolbar::Action;
 
     /// Fixed node ids: the parts that always exist keep stable ids so a client
@@ -125,21 +148,8 @@ pub mod tree {
     /// not needed.
     const FIRST_BUTTON: u64 = 100;
 
-    /// The built tree plus the node-id → action lookup for incoming action requests.
-    pub struct Built {
-        pub update: TreeUpdate,
-        pub actions: Vec<(NodeId, Action)>,
-    }
-
-    /// Rect helper: window coordinates (physical pixels) into accesskit geometry.
-    fn rect(x: i32, y: i32, w: i32, h: i32) -> Rect {
-        Rect {
-            x0: x as f64,
-            y0: y as f64,
-            x1: (x + w) as f64,
-            y1: (y + h) as f64,
-        }
-    }
+    /// The step-1 tree's `BuiltTree` instantiation, under its original short name.
+    pub type Built = BuiltTree<Action>;
 
     /// Build the full tree for a snapshot. The focus is always the root: keyboard
     /// input in pikna is global (hotkeys), there is no intra-window focus travel —
@@ -229,6 +239,22 @@ pub mod tree {
     }
 }
 
+/// Tree builder for the main window, uniformly named on every build so the
+/// unconditional call sites can pass it to `Host::new`. Where the construction
+/// half is gated out the host is a no-op stub that never invokes the builder —
+/// the fallback body is genuinely unreachable.
+#[cfg(all(feature = "a11y", any(windows, target_os = "macos")))]
+pub fn build_main(snap: &Snapshot) -> BuiltTree<Action> {
+    tree::build(snap)
+}
+
+/// The fallback: no construction half on this build — even the return type does
+/// not exist here. The stub host never invokes the builder it is handed (its
+/// `sync` does nothing) and takes it as an unconstrained type, so this placeholder
+/// only exists to keep the unconditional call sites uniform.
+#[cfg(not(all(feature = "a11y", any(windows, target_os = "macos"))))]
+pub fn build_main(_snap: &Snapshot) {}
+
 /// The stateful half: the platform adapter plus change detection. Real on
 /// Windows and macOS, a no-op stub elsewhere (Linux does not link the platform
 /// adapters; keeping the type present saves conditional compilation at every
@@ -238,33 +264,39 @@ pub use host_impl::Host;
 
 #[cfg(all(feature = "a11y", any(windows, target_os = "macos")))]
 mod host_impl {
-    use super::tree::build;
-    use super::{Action, Snapshot};
+    use super::BuiltTree;
     use accesskit::NodeId;
     use accesskit_winit::Adapter;
     use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
     use winit::window::Window;
 
-    pub struct Host {
+    /// One window's accessibility host. Generic over the snapshot type `S` (what
+    /// the tree is built from — the main window's chrome summary, the settings
+    /// window's form extraction) and the action type `A` the tree's nodes map to.
+    pub struct Host<S, A> {
         adapter: Adapter,
+        /// Pure tree construction for this window, fixed at creation.
+        build: fn(&S) -> BuiltTree<A>,
         /// The snapshot the current tree was built from; `None` before the first push.
-        last: Option<Snapshot>,
+        last: Option<S>,
         /// Node-id → action lookup of the current tree.
-        actions: Vec<(NodeId, Action)>,
+        actions: Vec<(NodeId, A)>,
         /// A client asked for the initial tree; rebuilt and pushed as soon as a
         /// snapshot is at hand (it almost always is, redrew at least once).
         wants_initial: bool,
     }
 
-    impl Host {
+    impl<S: Clone + PartialEq, A: Copy> Host<S, A> {
         /// Must be created before the window is first shown.
         pub fn new<T: From<accesskit_winit::Event> + Send + 'static>(
             el: &ActiveEventLoop,
             window: &Window,
             proxy: EventLoopProxy<T>,
+            build: fn(&S) -> BuiltTree<A>,
         ) -> Self {
             Host {
                 adapter: Adapter::with_event_loop_proxy(el, window, proxy),
+                build,
                 last: None,
                 actions: Vec::new(),
                 wants_initial: false,
@@ -277,12 +309,12 @@ mod host_impl {
         }
 
         /// Push the tree if the snapshot differs from what the tree currently says.
-        pub fn sync(&mut self, snap: Snapshot) {
+        pub fn sync(&mut self, snap: S) {
             let changed = self.last.as_ref() != Some(&snap);
             if !changed && !self.wants_initial {
                 return;
             }
-            let built = build(&snap);
+            let built = (self.build)(&snap);
             self.actions = built.actions;
             self.last = Some(snap);
             self.wants_initial = false;
@@ -299,7 +331,7 @@ mod host_impl {
         }
 
         /// An action request came in: the pikna action it maps to, if any.
-        pub fn action_for(&self, target: NodeId) -> Option<Action> {
+        pub fn action_for(&self, target: NodeId) -> Option<A> {
             self.actions
                 .iter()
                 .find(|(id, _)| *id == target)
@@ -315,22 +347,27 @@ mod host_impl {
 
 #[cfg(not(all(feature = "a11y", any(windows, target_os = "macos"))))]
 mod host_stub {
-    use super::Snapshot;
+    use std::marker::PhantomData;
 
     /// No-op stand-in: the platform adapters are not linked here. Only the methods
     /// the call sites use unconditionally exist — the event-handling ones are behind
     /// the same cfg as the event variant that would call them.
-    pub struct Host;
+    pub struct Host<S, A> {
+        never: PhantomData<(S, A)>,
+    }
 
-    impl Host {
+    impl<S, A> Host<S, A> {
         /// Same shape as the real constructor; nothing is created. The `From` bound the
-        /// real one needs is deliberately absent — the event type does not exist here.
-        pub fn new<T>(
+        /// real one needs is deliberately absent — the event type does not exist here —
+        /// and the builder is an unconstrained type for the same reason (`BuiltTree`
+        /// is gated out); the active platforms type-check it properly.
+        pub fn new<T, F>(
             _el: &winit::event_loop::ActiveEventLoop,
             _window: &winit::window::Window,
             _proxy: winit::event_loop::EventLoopProxy<T>,
+            _build: F,
         ) -> Self {
-            Host
+            Host { never: PhantomData }
         }
 
         pub fn process_event(
@@ -340,7 +377,7 @@ mod host_stub {
         ) {
         }
 
-        pub fn sync(&mut self, _snap: Snapshot) {}
+        pub fn sync(&mut self, _snap: S) {}
     }
 }
 
