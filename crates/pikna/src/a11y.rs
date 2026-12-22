@@ -114,7 +114,9 @@ pub fn button_name(action: Action, face: Face) -> Option<String> {
 #[cfg(all(feature = "a11y", any(windows, target_os = "macos")))]
 pub struct BuiltTree<A> {
     pub update: accesskit::TreeUpdate,
-    pub actions: Vec<(accesskit::NodeId, A)>,
+    /// Reverse lookup for action requests, keyed by the node AND the accesskit
+    /// action type — one node can offer several (focus, click, value setting).
+    pub actions: Vec<(accesskit::NodeId, accesskit::Action, A)>,
 }
 
 /// Rect helper shared by the tree builders: window coordinates (physical
@@ -170,7 +172,7 @@ pub mod tree {
                 node.set_bounds(rect(b.x, 0, b.w, snap.bar_h));
                 if b.enabled {
                     node.add_action(A11yAction::Click);
-                    actions.push((id, b.action));
+                    actions.push((id, A11yAction::Click, b.action));
                 } else {
                     node.set_disabled();
                 }
@@ -280,7 +282,7 @@ mod host_impl {
         /// The snapshot the current tree was built from; `None` before the first push.
         last: Option<S>,
         /// Node-id → action lookup of the current tree.
-        actions: Vec<(NodeId, A)>,
+        actions: Vec<(NodeId, accesskit::Action, A)>,
         /// A client asked for the initial tree; rebuilt and pushed as soon as a
         /// snapshot is at hand (it almost always is, redrew at least once).
         wants_initial: bool,
@@ -331,11 +333,13 @@ mod host_impl {
         }
 
         /// An action request came in: the pikna action it maps to, if any.
-        pub fn action_for(&self, target: NodeId) -> Option<A> {
+        /// Keyed by the node and the action type together — one node can offer
+        /// several actions, and each answers exactly one request type.
+        pub fn action_for(&self, target: NodeId, action: accesskit::Action) -> Option<A> {
             self.actions
                 .iter()
-                .find(|(id, _)| *id == target)
-                .map(|(_, a)| *a)
+                .find(|(id, a, _)| *id == target && *a == action)
+                .map(|(_, _, act)| *act)
         }
 
         /// The client went away: forget the pushed state so the next client gets a fresh tree.

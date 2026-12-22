@@ -149,6 +149,176 @@ impl Form {
         ev
     }
 
+    // ───── The assistive-action surface (Issue #35) ─────
+    // Every method here walks the same paths the mouse and the keyboard take:
+    // the activation composes like `mouse_down_n` (commit first, focus moves,
+    // the action's own event wins over the commit's), stepping and setting
+    // reuse the same `move_slider`/`pick`/`set_checked` the keys use. Gated
+    // with their only consumer, like `focus_stop`.
+
+    /// The click-equivalent on a widget: a button fires, the check box toggles,
+    /// a radio cell or a list row becomes the selected one. `sub` is the button
+    /// index in a buttons row, the cell index in a choice, the **absolute** item
+    /// index in a list (the tree numbers rows by their place in the item
+    /// sequence, not by the visible window). Focus moves to the field first —
+    /// a mouse click would focus it too. Disabled fields answer nothing; the
+    /// tree does not advertise the action there, and this is the same honesty
+    /// one level down.
+    #[cfg(all(feature = "a11y", any(windows, target_os = "macos")))]
+    pub fn activate(&mut self, i: usize, sub: usize) -> Event {
+        if self.off.contains(&i) {
+            return Event::None;
+        }
+        let committed = self.commit();
+        self.focus = Some(Focus { field: i, sub });
+        let ev = match &self.fields[i] {
+            Field::Choice(_) => self.pick(i, sub),
+            Field::List(l) => {
+                let repeat = l.repeat;
+                let ev = self.pick(i, sub);
+                // Same as the mouse: re-clicking the selected row still reports
+                // once on a list that asked for repeat clicks.
+                if repeat && ev == Event::None {
+                    Event::Changed(i)
+                } else {
+                    ev
+                }
+            }
+            Field::Check(c) => {
+                let on = !c.on;
+                self.set_checked(i, on);
+                Event::Changed(i)
+            }
+            Field::Buttons(bs) => bs
+                .get(sub)
+                .filter(|b| b.enabled)
+                .map_or(Event::None, |b| Event::Button(b.id)),
+            _ => Event::None,
+        };
+        if ev == Event::None {
+            committed
+        } else {
+            ev
+        }
+    }
+
+    /// One step up or down on a slider or a number box — the Increment/Decrement
+    /// pair, stepping what the arrow keys step (plain, not the shifted big step).
+    #[cfg(all(feature = "a11y", any(windows, target_os = "macos")))]
+    pub fn step_value(&mut self, i: usize, up: bool) -> Event {
+        if self.off.contains(&i) {
+            return Event::None;
+        }
+        let dir = if up { 1.0 } else { -1.0 };
+        let committed = self.commit();
+        self.focus = Some(Focus { field: i, sub: 0 });
+        let ev = match self.fields.get(i) {
+            Some(Field::Slider(s)) => self.move_slider(i, s.value + dir * s.step),
+            Some(Field::Number(n)) => {
+                let v = (n.value + if up { 1 } else { -1 }).clamp(n.min, n.max);
+                if v != n.value {
+                    if let Some(Field::Number(n)) = self.fields.get_mut(i) {
+                        n.value = v;
+                    }
+                    Event::Changed(i)
+                } else {
+                    Event::None
+                }
+            }
+            _ => Event::None,
+        };
+        if ev == Event::None {
+            committed
+        } else {
+            ev
+        }
+    }
+
+    /// An absolute numeric value — SetValue on a slider (snapped to the step,
+    /// exactly like a drag landing there) or a number box (clamped, rounded —
+    /// the box holds integers).
+    #[cfg(all(feature = "a11y", any(windows, target_os = "macos")))]
+    pub fn set_numeric(&mut self, i: usize, v: f64) -> Event {
+        if self.off.contains(&i) {
+            return Event::None;
+        }
+        let committed = self.commit();
+        self.focus = Some(Focus { field: i, sub: 0 });
+        let ev = match self.fields.get(i) {
+            Some(Field::Slider(_)) => self.move_slider(i, v),
+            Some(Field::Number(n)) => {
+                let v = v.round().clamp(n.min as f64, n.max as f64) as i64;
+                if v != n.value {
+                    if let Some(Field::Number(n)) = self.fields.get_mut(i) {
+                        n.value = v;
+                        n.edit = None;
+                    }
+                    Event::Changed(i)
+                } else {
+                    Event::None
+                }
+            }
+            _ => Event::None,
+        };
+        if ev == Event::None {
+            committed
+        } else {
+            ev
+        }
+    }
+
+    /// Replace a text input's whole content — SetValue on a text input. Same
+    /// discipline as typing it in: newlines and tabs count as spaces (the box
+    /// is one line), what does not fit is dropped from the tail.
+    #[cfg(all(feature = "a11y", any(windows, target_os = "macos")))]
+    pub fn replace_text(&mut self, i: usize, text: &str) -> Event {
+        if self.off.contains(&i) {
+            return Event::None;
+        }
+        let committed = self.commit();
+        self.focus = Some(Focus { field: i, sub: 0 });
+        let ev = if let Some(Field::Input(t)) = self.fields.get_mut(i) {
+            let before = t.text().to_string();
+            t.select_all();
+            t.backspace();
+            t.insert(text);
+            // Silence when the content ends identical — retyping the same text
+            // is not a change, same discipline as set_numeric's no-op.
+            if t.text() != before {
+                Event::Changed(i)
+            } else {
+                Event::None
+            }
+        } else {
+            Event::None
+        };
+        if ev == Event::None {
+            committed
+        } else {
+            ev
+        }
+    }
+
+    /// Scroll a list's viewport — ScrollUp/ScrollDown. One step is the wheel's
+    /// notch (the same three rows), and the wheel's discipline holds: the focus
+    /// does not move for scrolling. Reports nothing (scrolling changes no
+    /// value); the caller redraws regardless.
+    #[cfg(all(feature = "a11y", any(windows, target_os = "macos")))]
+    pub fn scroll_rows(&mut self, i: usize, down: bool) {
+        if self.off.contains(&i) {
+            return;
+        }
+        if let Some(Field::List(l)) = self.fields.get_mut(i) {
+            if l.scrollable() {
+                l.scroll_by(if down {
+                    super::input::WHEEL_ROWS
+                } else {
+                    -super::input::WHEEL_ROWS
+                });
+            }
+        }
+    }
+
     pub fn set_checked(&mut self, i: usize, on: bool) {
         if let Some(Field::Check(c)) = self.fields.get_mut(i) {
             c.on = on;

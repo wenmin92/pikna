@@ -76,10 +76,10 @@ fn disabled_button_has_no_click_and_is_marked() {
     assert!(first.is_disabled());
     assert!(!first.supports_action(A11yAction::Click));
     assert!(
-        !built.actions.iter().any(|(_, a)| *a == Action::Prev),
+        !built.actions.iter().any(|(_, _, a)| *a == Action::Prev),
         "a disabled button must not be invocable through the tree either"
     );
-    assert!(built.actions.iter().any(|(_, a)| *a == Action::Next));
+    assert!(built.actions.iter().any(|(_, _, a)| *a == Action::Next));
 }
 
 #[test]

@@ -131,7 +131,7 @@ impl App {
                 if !crate::a11y::tree::invokes(&req.action) {
                     return;
                 }
-                if let Some(action) = host.action_for(req.target_node) {
+                if let Some(action) = host.action_for(req.target_node, req.action) {
                     self.run(el, action);
                 }
             }

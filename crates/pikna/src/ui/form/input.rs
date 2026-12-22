@@ -11,7 +11,7 @@ use super::{Clipboard, Drag, Edit, Event, Field, Focus, Form, Key, Mods, Role, M
 const AUTOSCROLL_MAX_STEP: i32 = 8;
 
 /// 滚轮拨一格，带滚动条的列表挪几行。
-const WHEEL_ROWS: isize = 3;
+pub(super) const WHEEL_ROWS: isize = 3;
 
 /// 文字框里的剪贴板操作。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -378,7 +378,7 @@ impl Form {
     }
 
     /// 把滑块拨到 `v`（对齐步长）；值变了才算事件。
-    fn move_slider(&mut self, i: usize, v: f64) -> Event {
+    pub(super) fn move_slider(&mut self, i: usize, v: f64) -> Event {
         let Some(Field::Slider(s)) = self.fields.get_mut(i) else {
             return Event::None;
         };
@@ -392,7 +392,7 @@ impl Form {
     }
 
     /// 单选字段选中第 `k` 项（列表还要把那一项带进露出的行）。
-    fn pick(&mut self, i: usize, k: usize) -> Event {
+    pub(super) fn pick(&mut self, i: usize, k: usize) -> Event {
         let changed = match self.fields.get_mut(i) {
             Some(Field::Choice(c)) => {
                 let k = k.min(c.options.len().saturating_sub(1));

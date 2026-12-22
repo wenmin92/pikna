@@ -205,14 +205,16 @@ impl App {
             .is_some_and(|win| win.window.id() == id)
     }
 
-    /// The settings window's half of accessibility events (Issue #35). Focus is
-    /// the one action step 2 wires: it is non-mutating beyond focus itself, and
-    /// the form's real keyboard operation — already complete — drives the focused
-    /// control from there. Anything else a client could ask for is not advertised
-    /// in the tree, so it does not arrive here meaningfully.
+    /// The settings window's half of accessibility events (Issue #35). Every
+    /// action the tree advertises lands on the form's own logic — the same
+    /// methods the mouse and keyboard drive — so an assistive client changes
+    /// settings exactly the way a user would, commit discipline included.
+    /// Anything not advertised in the tree does not map to a form action and
+    /// is dropped here.
     #[cfg(all(feature = "a11y", any(windows, target_os = "macos")))]
     pub(in crate::app) fn settings_a11y_event(&mut self, event: accesskit_winit::WindowEvent) {
         use crate::ui::form::a11y::FormAct;
+        use accesskit::ActionData;
         use accesskit_winit::WindowEvent as A11yEvent;
         let Some(win) = self.settings_win.as_mut() else {
             return;
@@ -221,16 +223,37 @@ impl App {
             A11yEvent::InitialTreeRequested => win.a11y.initial_tree_requested(),
             A11yEvent::AccessibilityDeactivated => win.a11y.deactivated(),
             A11yEvent::ActionRequested(req) => {
-                if req.action != accesskit::Action::Focus {
-                    return;
-                }
-                let Some(FormAct::Focus { field, sub }) = win.a11y.action_for(req.target_node)
-                else {
+                let Some(act) = win.a11y.action_for(req.target_node, req.action) else {
                     return;
                 };
-                let ev = win.tool.form.focus_stop(field, sub);
-                // Same path the keyboard's events take; focus travel alone is
-                // usually `Event::None`, but a committing number edit is not.
+                let form = &mut win.tool.form;
+                let ev = match act {
+                    FormAct::Focus { field, sub } => form.focus_stop(field, sub),
+                    FormAct::Activate { field, sub } => form.activate(field, sub),
+                    FormAct::Step { field, up } => form.step_value(field, up),
+                    FormAct::ScrollList { field, down } => {
+                        form.scroll_rows(field, down);
+                        // Scrolling never reports an event but always repaints.
+                        crate::ui::form::Event::None
+                    }
+                    FormAct::SetNumeric { field } => match req.data {
+                        // A string-valued SetValue on a numeric control parses
+                        // like typed input would; anything else is not a value
+                        // the control can hold, and the request is dropped.
+                        Some(ActionData::NumericValue(v)) => form.set_numeric(field, v),
+                        Some(ActionData::Value(v)) => v
+                            .parse::<f64>()
+                            .map_or(crate::ui::form::Event::None, |v| form.set_numeric(field, v)),
+                        _ => crate::ui::form::Event::None,
+                    },
+                    FormAct::SetText { field } => match req.data {
+                        Some(ActionData::Value(v)) => form.replace_text(field, &v),
+                        _ => crate::ui::form::Event::None,
+                    },
+                };
+                // Same path the keyboard's events take; focus travel and
+                // scrolling are usually `Event::None`, a committing number
+                // edit or a changed setting is not.
                 self.settings_event(ev);
                 if let Some(win) = self.settings_win.as_mut() {
                     win.window.request_redraw();

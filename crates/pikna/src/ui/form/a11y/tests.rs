@@ -99,7 +99,7 @@ fn extraction_mirrors_values_and_geometry() {
     }
     // List: heading + two items visible, item 1 selected, rows are inside the body.
     match &snap.fields[3].kind {
-        KindSnap::List { items, body } => {
+        KindSnap::List { items, body, .. } => {
             assert_eq!(items.len(), 3);
             assert!(items[0].heading);
             assert!(!items[0].selected);
@@ -172,8 +172,8 @@ fn checkbox_reports_its_toggle() {
     assert_eq!(check.toggled(), Some(Toggled::True));
     assert!(check.supports_action(A11yAction::Focus));
     assert!(
-        !check.supports_action(A11yAction::Click),
-        "step 2a advertises nothing it cannot honor"
+        check.supports_action(A11yAction::Click),
+        "clicking the check toggles it — implemented since step 2b, and advertised"
     );
 }
 
@@ -188,9 +188,13 @@ fn radio_group_exposes_options_with_selection() {
     let second = node(&built, sub_id(2, 1));
     assert_eq!(second.role(), A11yRole::RadioButton);
     assert_eq!(second.label(), Some("深"));
-    assert_eq!(second.is_selected(), Some(true));
+    // Radio state travels as Toggled — the platform mappings read the
+    // aria-checked lineage for radios, and every cell carries it (an absent
+    // property would be no SelectionItem pattern at all — the step-2b probe
+    // found that hole).
+    assert_eq!(second.toggled(), Some(Toggled::True));
     let first = node(&built, sub_id(2, 0));
-    assert_ne!(first.is_selected(), Some(true));
+    assert_eq!(first.toggled(), Some(Toggled::False));
     // Geometry matches the layout: cells go left to right.
     let (b0, b1) = (first.bounds().unwrap(), second.bounds().unwrap());
     assert!(b0.x1 <= b1.x0, "cells ordered: {b0:?} {b1:?}");
@@ -216,6 +220,9 @@ fn listbox_exposes_visible_options_and_headings_are_inert() {
         Some("乙"),
         "no dangling separator without a hint"
     );
+    // Every row carries the selected property — an absent one is no
+    // SelectionItem pattern, and the row becomes unselectable (probe-found).
+    assert_eq!(plain.is_selected(), Some(false));
 }
 
 #[test]
@@ -310,8 +317,8 @@ fn focus_reverse_mapping_covers_every_focusable_node() {
             let act = built
                 .actions
                 .iter()
-                .find(|(aid, _)| aid == id)
-                .map(|(_, a)| *a);
+                .find(|(aid, _, _)| aid == id)
+                .map(|(_, _, a)| *a);
             assert!(
                 matches!(act, Some(FormAct::Focus { .. })),
                 "node {id:?} reverse-mapped"
@@ -322,7 +329,7 @@ fn focus_reverse_mapping_covers_every_focusable_node() {
     assert!(built
         .actions
         .iter()
-        .all(|(id, _)| *id != NodeId(field_id(0))));
+        .all(|(id, _, _)| *id != NodeId(field_id(0))));
 }
 
 #[test]
@@ -370,4 +377,405 @@ fn focus_stop_validates_button_subs() {
     // Sub 0 does.
     f.focus_stop(5, 0);
     assert_eq!(f.focused(), Some(5));
+}
+
+// ───────────── value actions: the form half (step 2b) ─────────────
+// Every assertion pins the same semantics the mouse and the keyboard have:
+// snapping, clamping, commit composition, focus travel. The fixture layout is
+// form_of_all: 0 text, 1 check, 2 choice, 3 list, 4 input, 5 buttons.
+
+/// A numeric fixture: slider and number side by side.
+fn numeric_form() -> Form {
+    let mut f = Form::new(
+        "调",
+        vec![
+            Field::slider("亮度", -100.0, 100.0, 1.0, 0.0, super::super::Fmt::Signed),
+            Field::number("宽度", 1, 9999, 800, "px"),
+        ],
+    );
+    f.layout(900, 700, 14);
+    f
+}
+
+#[test]
+fn activate_toggles_the_check_and_focuses_it() {
+    let mut f = form_of_all();
+    assert!(f.checked(1));
+    let ev = f.activate(1, 0);
+    assert_eq!(ev, Event::Changed(1));
+    assert!(!f.checked(1), "the click-equivalent toggles");
+    assert_eq!(
+        f.focused(),
+        Some(1),
+        "focus follows, as a mouse click would"
+    );
+    // Toggling back reports again — every activation is a change here.
+    assert_eq!(f.activate(1, 0), Event::Changed(1));
+    assert!(f.checked(1));
+}
+
+#[test]
+fn activate_selects_the_radio_cell() {
+    let mut f = form_of_all();
+    assert_eq!(f.selected(2), 1, "fixture starts on the middle cell");
+    let ev = f.activate(2, 0);
+    assert_eq!(ev, Event::Changed(2));
+    assert_eq!(f.selected(2), 0);
+    // Clicking the already-selected cell changes nothing — same as the mouse.
+    assert_eq!(f.activate(2, 0), Event::None);
+}
+
+#[test]
+fn activate_picks_list_rows_by_their_absolute_index() {
+    // Six rows in a three-row viewport: scrolling first must not shift the
+    // meaning of the row the client points at — the tree numbers rows by their
+    // place in the item sequence, and the action carries that number back.
+    let mut f = Form::new(
+        "挑",
+        vec![Field::list_of(
+            vec![
+                Item::new("一", ""),
+                Item::new("二", ""),
+                Item::new("三", ""),
+                Item::new("四", ""),
+                Item::new("五", ""),
+                Item::new("六", ""),
+            ],
+            0,
+            3,
+        )],
+    );
+    f.layout(900, 700, 14);
+    f.scroll_rows(0, true);
+    let ev = f.activate(0, 4);
+    assert_eq!(ev, Event::Changed(0));
+    assert_eq!(
+        f.selected(0),
+        4,
+        "absolute index 4, wherever the viewport is"
+    );
+}
+
+#[test]
+fn activate_on_the_selected_row_of_a_repeat_list_reports_again() {
+    let mut f = Form::new(
+        "连",
+        vec![Field::list(&["甲", "乙"], 0).with_repeat_clicks()],
+    );
+    f.layout(900, 700, 14);
+    assert_eq!(
+        f.activate(0, 0),
+        Event::Changed(0),
+        "repeat-click reports once more"
+    );
+    // Without the repeat flag the same click is a no-op.
+    let mut g = Form::new("连", vec![Field::list(&["甲", "乙"], 0)]);
+    g.layout(900, 700, 14);
+    assert_eq!(g.activate(0, 0), Event::None);
+}
+
+#[test]
+fn activate_fires_enabled_buttons_only() {
+    let mut f = form_of_all();
+    assert_eq!(f.activate(5, 0), Event::Button("ok"));
+    assert_eq!(f.focused(), Some(5));
+    // Out-of-range sub: nothing fires, nothing breaks.
+    assert_eq!(f.activate(5, 9), Event::None);
+}
+
+#[test]
+fn activate_on_a_disabled_field_is_a_no_op() {
+    let mut f = form_of_all();
+    f.set_field_enabled(1, false);
+    assert_eq!(f.activate(1, 0), Event::None);
+    assert!(f.checked(1), "untouched");
+    // And focus did not travel into a disabled field.
+    assert_ne!(f.focused(), Some(1));
+}
+
+#[test]
+fn activate_commits_a_half_typed_number_first() {
+    let mut f = numeric_form();
+    // Type half a number into the box, then click the slider: the edit commits
+    // first, exactly the mouse's discipline, and the commit's event does not
+    // swallow the click's own.
+    f.focus_on(1);
+    for c in "12".chars() {
+        f.key(super::super::Key::Char(c), super::super::Mods::default());
+    }
+    let ev = f.activate(0, 0);
+    assert_eq!(ev, Event::None, "the slider click itself changed nothing");
+    assert_eq!(
+        f.number(1),
+        12,
+        "but the half-typed edit committed on the way"
+    );
+}
+
+#[test]
+fn step_value_steps_the_number_within_its_bounds() {
+    let mut f = numeric_form();
+    assert_eq!(f.step_value(1, true), Event::Changed(1));
+    assert_eq!(f.number(1), 801);
+    assert_eq!(f.step_value(1, false), Event::Changed(1));
+    assert_eq!(f.number(1), 800);
+    // Stepping down past the minimum clamps into silence: 1 is the floor.
+    for _ in 0..799 {
+        f.step_value(1, false);
+    }
+    assert_eq!(f.number(1), 1);
+    assert_eq!(
+        f.step_value(1, false),
+        Event::None,
+        "at the floor there is nothing to report"
+    );
+}
+
+#[test]
+fn step_value_steps_the_slider_with_its_own_step() {
+    let mut f = numeric_form();
+    assert_eq!(f.step_value(0, true), Event::Changed(0));
+    let Some(Field::Slider(s)) = f.field(0) else {
+        panic!("slider");
+    };
+    assert_eq!(s.value, 1.0, "one plain step — not the shifted big step");
+}
+
+#[test]
+fn set_numeric_snaps_the_slider_like_a_landing_drag() {
+    let mut f = numeric_form();
+    // 3.4 with step 1.0 snaps to 3.0 — the drag's landing discipline, not a raw write.
+    assert_eq!(f.set_numeric(0, 3.4), Event::Changed(0));
+    let Some(Field::Slider(s)) = f.field(0) else {
+        panic!("slider");
+    };
+    assert_eq!(s.value, 3.0);
+    // Setting the value it already has is silence.
+    assert_eq!(f.set_numeric(0, 3.0), Event::None);
+}
+
+#[test]
+fn set_numeric_clamps_and_rounds_the_number() {
+    let mut f = numeric_form();
+    assert_eq!(f.set_numeric(1, 20000.0), Event::Changed(1));
+    assert_eq!(f.number(1), 9999, "clamped to the box's max");
+    assert_eq!(f.set_numeric(1, 42.6), Event::Changed(1));
+    assert_eq!(f.number(1), 43, "the box holds integers");
+}
+
+#[test]
+fn replace_text_replaces_like_typing_would() {
+    let mut f = form_of_all();
+    assert_eq!(f.input(4), "初始");
+    let ev = f.replace_text(4, "写进来的");
+    assert_eq!(ev, Event::Changed(4));
+    assert_eq!(f.input(4), "写进来的");
+    assert_eq!(f.focused(), Some(4), "focus follows the SetValue");
+    // Replacing with what is already there: the box ends unchanged, so silence.
+    assert_eq!(f.replace_text(4, "写进来的"), Event::None);
+    // Newlines count as spaces — the box is one line, same as typed input.
+    f.replace_text(4, "两\n行");
+    assert_eq!(f.input(4), "两 行");
+}
+
+#[test]
+fn replace_text_truncates_at_max_chars() {
+    let mut f = Form::new("截", vec![Field::input("名", "", 4)]);
+    f.layout(900, 700, 14);
+    f.replace_text(0, "六个字进去了吗");
+    assert_eq!(
+        f.input(0).chars().count(),
+        4,
+        "the tail is dropped at max_chars"
+    );
+}
+
+#[test]
+fn scroll_rows_moves_the_viewport_not_the_focus() {
+    let mut f = Form::new(
+        "滚",
+        vec![Field::list_of(
+            (0..8).map(|_i| Item::new("行", "")).collect::<Vec<_>>(),
+            0,
+            3,
+        )],
+    );
+    f.layout(900, 700, 14);
+    f.focus_on(0);
+    f.scroll_rows(0, true);
+    let top = match f.field(0) {
+        Some(Field::List(l)) => l.top(),
+        _ => panic!("list"),
+    };
+    assert_eq!(top, 3, "one step is the wheel's notch — three rows");
+    assert_eq!(f.focused(), Some(0), "scrolling never moves the focus");
+    // Scrolling back up returns the viewport.
+    f.scroll_rows(0, false);
+    let top = match f.field(0) {
+        Some(Field::List(l)) => l.top(),
+        _ => panic!("list"),
+    };
+    assert_eq!(top, 0);
+}
+
+#[test]
+fn scroll_rows_does_not_choke_on_unscrollable_lists() {
+    let mut f = form_of_all();
+    // form_of_all's list fits its viewport — scrolling it is a no-op, not a panic.
+    f.scroll_rows(3, true);
+    f.scroll_rows(3, false);
+    // And scrolling a non-list is nothing at all.
+    f.scroll_rows(1, true);
+}
+
+// ───────────── value actions: what the tree advertises (step 2b) ─────────────
+
+fn acts_on(built: &crate::a11y::BuiltTree<FormAct>, id: u64) -> Vec<A11yAction> {
+    let mut v: Vec<A11yAction> = built
+        .actions
+        .iter()
+        .filter(|(aid, _, _)| *aid == NodeId(id))
+        .map(|(_, a, _)| *a)
+        .collect();
+    v.sort();
+    v
+}
+
+#[test]
+fn widgets_advertise_exactly_the_actions_they_implement() {
+    let f = form_of_all();
+    let built = built_of(&f);
+    // Check: focus + click. Indices per the fixture: 1 check, 4 input, 5 buttons.
+    assert_eq!(
+        acts_on(&built, field_id(1)),
+        vec![A11yAction::Click, A11yAction::Focus],
+        "check box"
+    );
+    // Text input: focus + value setting, no click (clicking text is just focus).
+    assert_eq!(
+        acts_on(&built, field_id(4)),
+        vec![A11yAction::Focus, A11yAction::SetValue],
+        "text input"
+    );
+    // Buttons: focus + click each.
+    assert_eq!(
+        acts_on(&built, sub_id(5, 0)),
+        vec![A11yAction::Click, A11yAction::Focus],
+        "button"
+    );
+    // Radio cells: focus + click.
+    assert_eq!(
+        acts_on(&built, sub_id(2, 0)),
+        vec![A11yAction::Click, A11yAction::Focus],
+        "radio cell"
+    );
+    // The listbox itself: no scroll here — the fixture's rows all fit.
+    assert!(
+        acts_on(&built, field_id(3)).is_empty(),
+        "unscrollable listbox"
+    );
+}
+
+#[test]
+fn numeric_widgets_advertise_step_and_set() {
+    let f = numeric_form();
+    let built = built_of(&f);
+    for i in 0..2 {
+        assert_eq!(
+            acts_on(&built, field_id(i)),
+            vec![
+                A11yAction::Focus,
+                A11yAction::Decrement,
+                A11yAction::Increment,
+                A11yAction::SetValue
+            ],
+            "field {i} steps and sets"
+        );
+    }
+}
+
+#[test]
+fn scrollable_listboxes_advertise_scroll() {
+    let f = Form::new(
+        "滚",
+        vec![Field::list_of(
+            (0..8).map(|_i| Item::new("行", "")).collect::<Vec<_>>(),
+            0,
+            3,
+        )],
+    );
+    let mut f = f;
+    f.layout(900, 700, 14);
+    let built = built_of(&f);
+    assert_eq!(
+        acts_on(&built, field_id(0)),
+        vec![A11yAction::ScrollDown, A11yAction::ScrollUp],
+        "a list that outgrows its viewport scrolls"
+    );
+}
+
+#[test]
+fn reverse_mapping_distinguishes_actions_on_one_node() {
+    // The regression guard for two-key lookup: one node offers Focus and Click,
+    // and each request type must map to its own form action — the first-match
+    // lookup step 2a had would conflate them.
+    let f = form_of_all();
+    let built = built_of(&f);
+    let id = NodeId(field_id(1));
+    let by_click = built
+        .actions
+        .iter()
+        .find(|(aid, a, _)| *aid == id && *a == A11yAction::Click)
+        .map(|(_, _, act)| *act);
+    let by_focus = built
+        .actions
+        .iter()
+        .find(|(aid, a, _)| *aid == id && *a == A11yAction::Focus)
+        .map(|(_, _, act)| *act);
+    assert_eq!(by_click, Some(FormAct::Activate { field: 1, sub: 0 }));
+    assert_eq!(by_focus, Some(FormAct::Focus { field: 1, sub: 0 }));
+}
+
+#[test]
+fn list_rows_reverse_map_their_absolute_index() {
+    // Scrolled viewport: the first visible row is item 3, and its Click must
+    // carry 3 — not the visible position 0.
+    let mut f = Form::new(
+        "滚",
+        vec![Field::list_of(
+            (0..8).map(|_i| Item::new("行", "")).collect::<Vec<_>>(),
+            0,
+            3,
+        )],
+    );
+    f.layout(900, 700, 14);
+    f.scroll_rows(0, true);
+    let built = built_of(&f);
+    let indexed = built
+        .actions
+        .iter()
+        .filter_map(|(aid, a, act)| {
+            if *a == A11yAction::Click {
+                if let FormAct::Activate { field: 0, sub } = act {
+                    return Some((*aid, *sub));
+                }
+            }
+            None
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        indexed.iter().all(|(_, sub)| *sub >= 3),
+        "visible rows carry absolute indices: {indexed:?}"
+    );
+}
+
+#[test]
+fn disabled_fields_advertise_no_value_actions() {
+    let mut f = numeric_form();
+    f.set_field_enabled(0, false);
+    let built = built_of(&f);
+    assert!(
+        acts_on(&built, field_id(0)).is_empty(),
+        "a disabled slider offers nothing — honesty one level up from the form logic"
+    );
 }

@@ -4,11 +4,11 @@
 //!
 //! Unlike the main window (step 1), a form has real keyboard focus travel, so
 //! the tree focus is meaningful here: it mirrors the form's own focus, and a
-//! client asking to focus a node moves the form focus to match — activation
-//! itself still happens through the real keyboard (the form's key handling is
-//! complete), which keeps this step free of a parallel logic path. Invocable
-//! actions (Click, value setting) are step 2b and deliberately absent: nodes
-//! advertise only what genuinely works.
+//! client asking to focus a node moves the form focus to match. Step 2b adds
+//! the value-changing actions (Click, stepping, value setting, scrolling) —
+//! every one of them lands on the same form logic the mouse and the keyboard
+//! use (`Form::activate` and siblings in `access.rs`), so there is no parallel
+//! logic path to drift out of sync; nodes advertise only what genuinely works.
 //!
 //! Layout of the module: ungated pure-data extraction ([`Form::a11y_snapshot`] —
 //! same discipline as the main window's `Snapshot`), and the construction half
@@ -19,12 +19,11 @@ use super::layout::{
 };
 use super::{Field, Form};
 
-/// What a focusable node does when a client targets it. Step 2a wires only
-/// focus movement — the one request that is both safe (non-mutating beyond
-/// focus) and sufficient, because the form's real keyboard operation is already
-/// complete; the user drives the focused control with plain keystrokes. The type
-/// itself is ungated (it is a type parameter of the settings window's host field);
-/// its variants are constructed only where the construction half compiles.
+/// What a node does when a client targets it. The variants mirror the accesskit
+/// action types one to one — the dispatch picks by the request's action type.
+/// The type itself is ungated (it is a type parameter of the settings window's
+/// host field); its variants are constructed only where the construction half
+/// compiles.
 #[cfg_attr(
     not(all(feature = "a11y", any(windows, target_os = "macos"))),
     allow(dead_code)
@@ -32,8 +31,23 @@ use super::{Field, Form};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FormAct {
     /// Move the form's keyboard focus to this field (and this button, for a
-    /// buttons row — `sub` is 0 everywhere else).
+    /// buttons row — `sub` is 0 everywhere else). Answers `Action::Focus`.
     Focus { field: usize, sub: usize },
+    /// The click-equivalent: fire the button, toggle the check box, select the
+    /// radio cell or the list row. `sub` is the button index, the cell index,
+    /// or the **absolute** item index in the list. Answers `Action::Click`.
+    Activate { field: usize, sub: usize },
+    /// Step a slider or a number box. Answers `Action::Increment`/`Decrement`.
+    Step { field: usize, up: bool },
+    /// Set an absolute numeric value. Answers `Action::SetValue` with numeric
+    /// data (the value itself travels in the request's data).
+    SetNumeric { field: usize },
+    /// Replace a text input's content. Answers `Action::SetValue` with string
+    /// data.
+    SetText { field: usize },
+    /// Scroll a list's viewport. Answers `Action::ScrollUp`/`ScrollDown` on the
+    /// listbox node itself.
+    ScrollList { field: usize, down: bool },
 }
 
 /// One visible list item as the tree needs it.
@@ -43,6 +57,10 @@ pub struct ItemSnap {
     /// Right-side dim supplement; empty when there is none.
     pub hint: String,
     pub rect: Rect,
+    /// The item's absolute index in the list's item sequence — actions carry
+    /// it back so clicking a visible row selects the right item no matter how
+    /// far the viewport is scrolled.
+    pub index: usize,
     pub selected: bool,
     /// Group heading rows are exposed but not selectable (they are not options
     /// in the listbox sense — a disabled option is the honest mapping).
@@ -94,6 +112,9 @@ pub enum KindSnap {
         /// the tree updates as it scrolls).
         items: Vec<ItemSnap>,
         body: Rect,
+        /// Whether the viewport can scroll at all — scroll actions are
+        /// advertised only then.
+        scrollable: bool,
     },
     Check {
         label: String,
@@ -192,11 +213,16 @@ impl Form {
                             name: item.name.clone(),
                             hint: item.hint.clone(),
                             rect: list_item(body, vi, m),
+                            index: k,
                             selected: k == l.selected,
                             heading: item.heading,
                         });
                     }
-                    KindSnap::List { items, body }
+                    KindSnap::List {
+                        items,
+                        body,
+                        scrollable: l.scrollable(),
+                    }
                 }
                 Field::Check(c) => KindSnap::Check {
                     label: c.label.clone(),
@@ -276,13 +302,27 @@ pub mod tree {
     /// step 2a genuinely supports) and its reverse mapping.
     fn focusable(
         node: &mut Node,
-        actions: &mut Vec<(NodeId, FormAct)>,
+        actions: &mut Vec<(NodeId, A11yAction, FormAct)>,
         id: NodeId,
         field: usize,
         sub: usize,
     ) {
         node.add_action(A11yAction::Focus);
-        actions.push((id, FormAct::Focus { field, sub }));
+        actions.push((id, A11yAction::Focus, FormAct::Focus { field, sub }));
+    }
+
+    /// Advertise one action on a node and record its reverse mapping. A node
+    /// offers exactly what the form logic underneath genuinely implements —
+    /// the client reads the action set to learn what it may ask for.
+    fn act(
+        node: &mut Node,
+        actions: &mut Vec<(NodeId, A11yAction, FormAct)>,
+        id: NodeId,
+        action: A11yAction,
+        form_act: FormAct,
+    ) {
+        node.add_action(action);
+        actions.push((id, action, form_act));
     }
 
     /// Build the full tree for a form snapshot. Focus mirrors the form's own:
@@ -321,6 +361,35 @@ pub mod tree {
                     node.set_numeric_value_step(*step);
                     node.set_orientation(Orientation::Horizontal);
                     operable(&mut node, &mut actions, fid, f);
+                    if !f.disabled {
+                        act(
+                            &mut node,
+                            &mut actions,
+                            fid,
+                            A11yAction::Increment,
+                            FormAct::Step {
+                                field: f.index,
+                                up: true,
+                            },
+                        );
+                        act(
+                            &mut node,
+                            &mut actions,
+                            fid,
+                            A11yAction::Decrement,
+                            FormAct::Step {
+                                field: f.index,
+                                up: false,
+                            },
+                        );
+                        act(
+                            &mut node,
+                            &mut actions,
+                            fid,
+                            A11yAction::SetValue,
+                            FormAct::SetNumeric { field: f.index },
+                        );
+                    }
                     nodes.push((fid, node));
                     root_children.push(fid);
                 }
@@ -338,6 +407,35 @@ pub mod tree {
                     node.set_min_numeric_value(*min as f64);
                     node.set_max_numeric_value(*max as f64);
                     operable(&mut node, &mut actions, fid, f);
+                    if !f.disabled {
+                        act(
+                            &mut node,
+                            &mut actions,
+                            fid,
+                            A11yAction::Increment,
+                            FormAct::Step {
+                                field: f.index,
+                                up: true,
+                            },
+                        );
+                        act(
+                            &mut node,
+                            &mut actions,
+                            fid,
+                            A11yAction::Decrement,
+                            FormAct::Step {
+                                field: f.index,
+                                up: false,
+                            },
+                        );
+                        act(
+                            &mut node,
+                            &mut actions,
+                            fid,
+                            A11yAction::SetValue,
+                            FormAct::SetNumeric { field: f.index },
+                        );
+                    }
                     nodes.push((fid, node));
                     root_children.push(fid);
                 }
@@ -357,13 +455,28 @@ pub mod tree {
                         let mut radio = Node::new(Role::RadioButton);
                         radio.set_label(name.clone());
                         radio.set_bounds(bounds(*cell));
-                        if k == *selected {
-                            radio.set_selected(true);
-                        }
+                        // Radio state is Toggled in the platform mappings (the
+                        // aria-checked lineage), and it must be set on every cell —
+                        // an absent property is no SelectionItem pattern at all.
+                        radio.set_toggled(if k == *selected {
+                            Toggled::True
+                        } else {
+                            Toggled::False
+                        });
                         if f.disabled {
                             radio.set_disabled();
                         } else {
                             focusable(&mut radio, &mut actions, id, f.index, 0);
+                            act(
+                                &mut radio,
+                                &mut actions,
+                                id,
+                                A11yAction::Click,
+                                FormAct::Activate {
+                                    field: f.index,
+                                    sub: k,
+                                },
+                            );
                         }
                         kids.push(id);
                         nodes.push((id, radio));
@@ -372,11 +485,36 @@ pub mod tree {
                     nodes.push((fid, group));
                     root_children.push(fid);
                 }
-                KindSnap::List { items, body } => {
+                KindSnap::List {
+                    items,
+                    body,
+                    scrollable,
+                } => {
                     let mut list = Node::new(Role::ListBox);
                     list.set_bounds(bounds(*body));
                     if f.disabled {
                         list.set_disabled();
+                    } else if *scrollable {
+                        act(
+                            &mut list,
+                            &mut actions,
+                            fid,
+                            A11yAction::ScrollUp,
+                            FormAct::ScrollList {
+                                field: f.index,
+                                down: false,
+                            },
+                        );
+                        act(
+                            &mut list,
+                            &mut actions,
+                            fid,
+                            A11yAction::ScrollDown,
+                            FormAct::ScrollList {
+                                field: f.index,
+                                down: true,
+                            },
+                        );
                     }
                     let mut kids = Vec::new();
                     // The visible rows are a window into the item sequence; the
@@ -391,13 +529,24 @@ pub mod tree {
                         };
                         option.set_label(name);
                         option.set_bounds(bounds(item.rect));
-                        if item.selected {
-                            option.set_selected(true);
-                        }
+                        // Set on every row: an absent selected property means the
+                        // row exposes no SelectionItem pattern, and a client cannot
+                        // even ask to select it (found by the step-2b probe).
+                        option.set_selected(item.selected);
                         if item.heading || f.disabled {
                             option.set_disabled();
                         } else {
                             focusable(&mut option, &mut actions, id, f.index, 0);
+                            act(
+                                &mut option,
+                                &mut actions,
+                                id,
+                                A11yAction::Click,
+                                FormAct::Activate {
+                                    field: f.index,
+                                    sub: item.index,
+                                },
+                            );
                         }
                         kids.push(id);
                         nodes.push((id, option));
@@ -412,6 +561,18 @@ pub mod tree {
                     node.set_bounds(bounds(*control));
                     node.set_toggled(if *on { Toggled::True } else { Toggled::False });
                     operable(&mut node, &mut actions, fid, f);
+                    if !f.disabled {
+                        act(
+                            &mut node,
+                            &mut actions,
+                            fid,
+                            A11yAction::Click,
+                            FormAct::Activate {
+                                field: f.index,
+                                sub: 0,
+                            },
+                        );
+                    }
                     nodes.push((fid, node));
                     root_children.push(fid);
                 }
@@ -431,6 +592,15 @@ pub mod tree {
                     node.set_bounds(bounds(*control));
                     node.set_value(text.clone());
                     operable(&mut node, &mut actions, fid, f);
+                    if !f.disabled {
+                        act(
+                            &mut node,
+                            &mut actions,
+                            fid,
+                            A11yAction::SetValue,
+                            FormAct::SetText { field: f.index },
+                        );
+                    }
                     nodes.push((fid, node));
                     root_children.push(fid);
                 }
@@ -442,6 +612,16 @@ pub mod tree {
                         node.set_bounds(bounds(*r));
                         if *enabled && !f.disabled {
                             focusable(&mut node, &mut actions, id, f.index, k);
+                            act(
+                                &mut node,
+                                &mut actions,
+                                id,
+                                A11yAction::Click,
+                                FormAct::Activate {
+                                    field: f.index,
+                                    sub: k,
+                                },
+                            );
                         } else {
                             node.set_disabled();
                         }
@@ -521,7 +701,12 @@ pub mod tree {
 
     /// Shared tail for the single-control fields: disabled ones just say so,
     /// operable ones get the focus wiring.
-    fn operable(node: &mut Node, actions: &mut Vec<(NodeId, FormAct)>, id: NodeId, f: &FieldSnap) {
+    fn operable(
+        node: &mut Node,
+        actions: &mut Vec<(NodeId, A11yAction, FormAct)>,
+        id: NodeId,
+        f: &FieldSnap,
+    ) {
         if f.disabled {
             node.set_disabled();
         } else {
