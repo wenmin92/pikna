@@ -259,10 +259,13 @@ impl ApplicationHandler<PinEvent> for Host {
         }
         // Whatever the event did — rotation swaps the dimensions the tree
         // reports, and the snapshot's change detection decides whether
-        // anything actually went out. Cheap enough to offer unconditionally.
-        if let Some(shown) = self.pins.get_mut(&id) {
-            let snap = shown.a11y_snap();
-            shown.a11y.sync(snap);
+        // anything actually went out. Where no adapter is linked this folds
+        // away: formatting a tree nobody can consume would be pure waste.
+        if crate::a11y::HOST_ACTIVE {
+            if let Some(shown) = self.pins.get_mut(&id) {
+                let snap = shown.a11y_snap();
+                shown.a11y.sync(snap);
+            }
         }
         if self.pins.is_empty() {
             el.exit();
@@ -406,8 +409,10 @@ fn open_one(
     shown.restyle();
     // The first tree push: before any client attaches this only seeds the
     // change detection, but the initial-tree mechanism re-pushes on attach.
-    let snap = shown.a11y_snap();
-    shown.a11y.sync(snap);
+    if crate::a11y::HOST_ACTIVE {
+        let snap = shown.a11y_snap();
+        shown.a11y.sync(snap);
+    }
     Ok(shown)
 }
 
