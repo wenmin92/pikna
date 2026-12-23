@@ -237,6 +237,97 @@ fn text_input_carries_value_and_name() {
 }
 
 #[test]
+fn text_input_exposes_a_text_run_child() {
+    let f = form_of_all();
+    let built = built_of(&f);
+    let input = node(&built, field_id(4));
+    let kids = input.children();
+    assert_eq!(kids.len(), 1, "exactly one run — the box is single-line");
+    let run = node(&built, kids[0].0);
+    assert_eq!(run.role(), A11yRole::TextRun);
+    assert_eq!(run.value(), Some("初始"));
+    // 初 and 始 are three UTF-8 bytes each, one entry per selectable character.
+    assert_eq!(run.character_lengths(), &[3u8, 3u8][..]);
+}
+
+#[test]
+fn caret_is_a_degenerate_selection_pointing_into_the_run() {
+    let f = form_of_all();
+    let built = built_of(&f);
+    let input = node(&built, field_id(4));
+    let run_id = input.children()[0];
+    let sel = input
+        .text_selection()
+        .expect("the caret is always reported");
+    // A fresh input's caret rests at the end — 初始 is two characters.
+    assert_eq!(sel.focus.character_index, 2);
+    assert_eq!(
+        sel.anchor, sel.focus,
+        "no selection is a degenerate one, not an absent one"
+    );
+    assert_eq!(sel.focus.node, run_id, "positions reference the run");
+}
+
+#[test]
+fn selection_keeps_its_direction_in_the_tree() {
+    let mut f = form_of_all();
+    // Backwards selection: the fixed end at the end of the text, the moving
+    // end at the start — exactly what shift+Home would shape.
+    f.select_text(4, 2, 0);
+    let built = built_of(&f);
+    let input = node(&built, field_id(4));
+    let sel = input.text_selection().unwrap();
+    assert_eq!(sel.anchor.character_index, 2, "the fixed end stays put");
+    assert_eq!(sel.focus.character_index, 0, "the caret moved to the start");
+}
+
+#[test]
+fn word_starts_follow_the_editors_own_word_kinds() {
+    let mut f = Form::new("词", vec![Field::input("名", "ab 甲cd", 40)]);
+    f.layout(900, 700, 14);
+    let built = built_of(&f);
+    let input = node(&built, field_id(0));
+    let run = node(&built, input.children()[0].0);
+    // a,b one word; the space its own; 甲 its own kind; c,d one word —
+    // boundaries at 2 (space), 3 (Han), 4 (word again), zero implicit.
+    assert_eq!(run.word_starts(), &[2u8, 3u8, 4u8][..]);
+}
+
+#[test]
+fn set_text_selection_action_follows_the_disabled_flag() {
+    let f = form_of_all();
+    let built = built_of(&f);
+    assert!(
+        acts_on(&built, field_id(4)).contains(&A11yAction::SetTextSelection),
+        "an editable input answers SetTextSelection"
+    );
+    let mut f = form_of_all();
+    f.set_field_enabled(4, false);
+    let built = built_of(&f);
+    assert!(
+        !acts_on(&built, field_id(4)).contains(&A11yAction::SetTextSelection),
+        "a disabled input cannot be re-shaped"
+    );
+}
+
+#[test]
+fn select_text_moves_the_caret_through_form_logic() {
+    let mut f = form_of_all();
+    f.select_text(4, 0, 1);
+    let built = built_of(&f);
+    let input = node(&built, field_id(4));
+    let sel = input.text_selection().unwrap();
+    assert_eq!(sel.focus.character_index, 1);
+    // The focus lands on the input — same as clicking into it would.
+    assert_eq!(f.focused(), Some(4));
+    // A collapsed request (anchor == focus) is a bare caret, no selection.
+    f.select_text(4, 2, 2);
+    let built = built_of(&f);
+    let sel = node(&built, field_id(4)).text_selection().unwrap();
+    assert_eq!(sel.anchor, sel.focus);
+}
+
+#[test]
 fn buttons_are_individual_nodes_with_their_own_bounds() {
     let f = form_of_all();
     let built = built_of(&f);
@@ -651,10 +742,15 @@ fn widgets_advertise_exactly_the_actions_they_implement() {
         vec![A11yAction::Click, A11yAction::Focus],
         "check box"
     );
-    // Text input: focus + value setting, no click (clicking text is just focus).
+    // Text input: focus + value setting + selection shaping, no click
+    // (clicking text is just focus).
     assert_eq!(
         acts_on(&built, field_id(4)),
-        vec![A11yAction::Focus, A11yAction::SetValue],
+        vec![
+            A11yAction::Focus,
+            A11yAction::SetTextSelection,
+            A11yAction::SetValue
+        ],
         "text input"
     );
     // Buttons: focus + click each.

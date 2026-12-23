@@ -45,6 +45,10 @@ pub enum FormAct {
     /// Replace a text input's content. Answers `Action::SetValue` with string
     /// data.
     SetText { field: usize },
+    /// Move the caret or reshape the selection in a text input. Answers
+    /// `Action::SetTextSelection`; the anchor and focus character indices
+    /// travel in the request's data.
+    SetTextSelection { field: usize },
     /// Scroll a list's viewport. Answers `Action::ScrollUp`/`ScrollDown` on the
     /// listbox node itself.
     ScrollList { field: usize, down: bool },
@@ -83,6 +87,15 @@ pub fn act(form: &mut Form, act: FormAct, data: Option<&accesskit::ActionData>) 
         },
         FormAct::SetText { field } => match data {
             Some(ActionData::Value(v)) => form.replace_text(field, v),
+            _ => super::Event::None,
+        },
+        FormAct::SetTextSelection { field } => match data {
+            // The positions reference this input's own text run; the character
+            // index is what carries the meaning here. Anything malformed is a
+            // dropped request, same discipline as the other payloads.
+            Some(ActionData::SetTextSelection(sel)) => {
+                form.select_text(field, sel.anchor.character_index, sel.focus.character_index)
+            }
             _ => super::Event::None,
         },
     }
@@ -165,6 +178,14 @@ pub enum KindSnap {
         /// the label is empty (a nameless text input is worse than a missing one).
         hint: String,
         text: String,
+        /// The caret's character index (the position it sits before) — the
+        /// selection's focus end. Reading the caret is what makes a screen
+        /// reader able to track editing at all.
+        caret: usize,
+        /// The selection's fixed end when there is one, direction kept
+        /// (`anchor` past `caret` is a backwards selection). `None` — or equal
+        /// to the caret — is a bare caret, reported as a degenerate selection.
+        anchor: Option<usize>,
         control: Rect,
     },
     /// Right-aligned push buttons: label, rect, enabled. The row itself is not
@@ -275,6 +296,8 @@ impl Form {
                     label: t.label.to_string(),
                     hint: t.hint.to_string(),
                     text: t.text().to_string(),
+                    caret: t.caret(),
+                    anchor: t.anchor(),
                     control: input_box(row, m),
                 },
                 Field::Buttons(bs) => {
@@ -645,6 +668,8 @@ pub mod tree {
                     label,
                     hint,
                     text,
+                    caret,
+                    anchor,
                     control,
                 } => {
                     let mut node = Node::new(Role::TextInput);
@@ -665,8 +690,43 @@ pub mod tree {
                             A11yAction::SetValue,
                             FormAct::SetText { field: f.index },
                         );
+                        act(
+                            &mut node,
+                            &mut actions,
+                            fid,
+                            A11yAction::SetTextSelection,
+                            FormAct::SetTextSelection { field: f.index },
+                        );
                     }
+                    // The text pattern speaks through a TextRun child: the
+                    // input itself only points at it. Single-line inputs have
+                    // exactly one run covering the whole text.
+                    let run = sub_id(base, f.index, 0);
+                    let mut run_node = Node::new(Role::TextRun);
+                    run_node.set_value(text.clone());
+                    run_node.set_bounds(bounds(*control));
+                    let lens: Vec<u8> = text.chars().map(|c| c.len_utf8() as u8).collect();
+                    run_node.set_character_lengths(lens);
+                    // Word starts are u8-indexed; past 255 characters the list
+                    // cannot represent the text's real boundaries, and wrong
+                    // word navigation is worse than none — the property is
+                    // optional, so it is simply absent then.
+                    let starts = super::super::text_input::word_starts(text);
+                    if starts.iter().all(|&i| i <= u8::MAX as usize) {
+                        run_node
+                            .set_word_starts(starts.iter().map(|&i| i as u8).collect::<Vec<u8>>());
+                    }
+                    let at = |character_index| accesskit::TextPosition {
+                        node: run,
+                        character_index,
+                    };
+                    node.set_text_selection(accesskit::TextSelection {
+                        anchor: at(anchor.unwrap_or(*caret)),
+                        focus: at(*caret),
+                    });
+                    node.set_children(vec![run]);
                     nodes.push((fid, node));
+                    nodes.push((run, run_node));
                     root_children.push(fid);
                 }
                 KindSnap::Buttons(bs) => {

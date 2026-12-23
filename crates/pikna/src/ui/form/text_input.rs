@@ -117,6 +117,30 @@ impl Input {
         Some((a.min(self.caret), a.max(self.caret)))
     }
 
+    /// The raw selection anchor with its direction kept: which end of the
+    /// selection is fixed and which one the caret is at. `None` is a bare
+    /// caret — the accessibility tree reports a degenerate selection then.
+    #[cfg_attr(
+        not(all(feature = "a11y", any(windows, target_os = "macos"))),
+        allow(dead_code)
+    )]
+    pub(super) fn anchor(&self) -> Option<usize> {
+        self.anchor
+    }
+
+    /// Set the selection the way an assistive client asked for it: `anchor`
+    /// is the fixed end, `caret` the moving one — direction preserved, both
+    /// clamped into the text. Answers accesskit's `SetTextSelection`.
+    #[cfg_attr(
+        not(all(feature = "a11y", any(windows, target_os = "macos"))),
+        allow(dead_code)
+    )]
+    pub(super) fn select_directional(&mut self, anchor: usize, caret: usize) {
+        let n = self.len();
+        self.anchor = Some(anchor.min(n));
+        self.caret = caret.min(n);
+    }
+
     /// 选中的那段文字；没有选区是 `None`。
     pub(super) fn selected_text(&self) -> Option<String> {
         let (lo, hi) = self.selection()?;
@@ -372,6 +396,23 @@ fn kind(c: char) -> Kind {
         c if c.is_alphanumeric() || c == '_' => Kind::Word,
         c => Kind::Mark(c),
     }
+}
+
+/// Word-start character indices of `text` under the same word definition the
+/// mouse double-click selects with (`kind`): wherever the character class
+/// changes, a new word begins. Index 0 is a word start implicitly, so it is
+/// not listed. The accessibility tree's word navigation must agree with the
+/// editor's own notion of a word, or the reading cursor and the selection
+/// would split the text differently.
+#[cfg_attr(
+    not(all(feature = "a11y", any(windows, target_os = "macos"))),
+    allow(dead_code)
+)]
+pub(super) fn word_starts(text: &str) -> Vec<usize> {
+    let kinds: Vec<Kind> = text.chars().map(kind).collect();
+    (1..kinds.len())
+        .filter(|&i| kinds[i] != kinds[i - 1])
+        .collect()
 }
 
 /// 文字框里看得见的一段。

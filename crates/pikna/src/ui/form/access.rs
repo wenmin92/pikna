@@ -301,6 +301,24 @@ impl Form {
         }
     }
 
+    /// Move the caret or reshape the selection in a text input — SetTextSelection.
+    /// `anchor` is the fixed end, `focus` the moving one; direction preserved,
+    /// both clamped inside `select_directional`. Selection changes commit no
+    /// value, so this reports nothing — but the focus does land on the input,
+    /// the same as clicking into it would.
+    #[cfg(all(feature = "a11y", any(windows, target_os = "macos")))]
+    pub fn select_text(&mut self, i: usize, anchor: usize, focus: usize) -> Event {
+        if self.off.contains(&i) || i >= self.fields.len() {
+            return Event::None;
+        }
+        let committed = self.commit();
+        self.focus = Some(Focus { field: i, sub: 0 });
+        if let Some(Field::Input(t)) = self.fields.get_mut(i) {
+            t.select_directional(anchor, focus);
+        }
+        committed
+    }
+
     /// Scroll a list's viewport — ScrollUp/ScrollDown. One step is the wheel's
     /// notch (the same three rows), and the wheel's discipline holds: the focus
     /// does not move for scrolling. Reports nothing (scrolling changes no
