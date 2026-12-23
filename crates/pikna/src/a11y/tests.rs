@@ -16,6 +16,7 @@ fn spec(action: Action, name: &str, x: i32, w: i32) -> ButtonSpec {
 fn snap() -> Snapshot {
     Snapshot {
         title: "pic.png (1/1) [100×80] - pikna".into(),
+        w: 800,
         toolbar: vec![
             spec(Action::Prev, "上一张", 0, 40),
             spec(Action::Next, "下一张", 40, 40),
@@ -28,6 +29,7 @@ fn snap() -> Snapshot {
         menu: None,
         tool: None,
         welcome: None,
+        gallery: None,
     }
 }
 
@@ -584,5 +586,173 @@ fn without_a_card_there_is_no_welcome_group() {
     assert!(
         built.update.nodes.iter().all(|(id, _)| *id != NodeId(7)),
         "no card — no node 7"
+    );
+}
+
+/// A gallery wall of seven pictures, three columns: cells 2..7 visible (the
+/// window was wheeled a little), the cursor on cell 4.
+fn gallery_snap() -> Snapshot {
+    let mut snap = snap();
+    // the wall covers the window: the chrome fields mirror that
+    snap.canvas_alt = None;
+    snap.toolbar = Vec::new();
+    let cell = |index: usize, x, y, cursor, col, row| super::GalleryCellSnap {
+        index,
+        name: format!("img{index}.png"),
+        rect: (x, y, 120, 140),
+        cursor,
+        col,
+        row,
+    };
+    snap.gallery = Some(super::GallerySnap {
+        title: "画廊".into(),
+        count: 7,
+        cols: 3,
+        cells: vec![
+            cell(2, 20, -30, false, 2, 0),
+            cell(3, 160, -30, false, 0, 1),
+            cell(4, 300, -30, true, 1, 1),
+            cell(5, 20, 130, false, 2, 1),
+            cell(6, 160, 130, false, 0, 2),
+        ],
+        view_h: 560,
+        scrollable: true,
+        footer_h: 40,
+        footer_left: "img4.png".into(),
+        footer_detail: "320×240".into(),
+        footer_right: "5 / 7   Enter 打开   Esc 返回".into(),
+    });
+    snap
+}
+
+#[test]
+fn gallery_grid_carries_counts_children_and_scroll() {
+    let built = build(&gallery_snap());
+    let grid = node(&built, 8);
+    assert_eq!(grid.role(), Role::Grid);
+    assert_eq!(grid.label(), Some("画廊"));
+    assert_eq!(grid.row_count(), Some(3));
+    assert_eq!(grid.column_count(), Some(3));
+    assert_eq!(grid.children().len(), 5, "the visible window only");
+    // scrollable: both scroll actions on the grid itself
+    use crate::a11y::GalleryAct;
+    let scrolls: Vec<_> = built
+        .actions
+        .iter()
+        .filter(|(id, _, act)| {
+            *id == NodeId(8)
+                && matches!(
+                    act,
+                    crate::a11y::MainAct::Gallery(GalleryAct::ScrollDown | GalleryAct::ScrollUp)
+                )
+        })
+        .collect();
+    assert_eq!(scrolls.len(), 2, "up and down both advertised");
+}
+
+#[test]
+fn gallery_cells_carry_state_position_and_actions() {
+    use crate::a11y::GalleryAct;
+    let built = build(&gallery_snap());
+    // node id is the base plus the list index — stable across scrolling
+    let cell4 = node(&built, 300_000 + 4);
+    assert_eq!(cell4.role(), Role::GridCell);
+    assert_eq!(cell4.label(), Some("img4.png"));
+    // uniform false — never the marks: a selected-reading cell could not be
+    // opened through Select() (the state would not flip, so no Click fires)
+    assert_eq!(cell4.is_selected(), Some(false));
+    // zero-based per accesskit's own convention — the adapters rebase
+    assert_eq!(cell4.position_in_set(), Some(4));
+    assert_eq!(cell4.size_of_set(), None, "the size lives on the container");
+    assert_eq!(node(&built, 8).size_of_set(), Some(7));
+    assert_eq!(cell4.row_index(), Some(1));
+    assert_eq!(cell4.column_index(), Some(1));
+    let cell3 = node(&built, 300_000 + 3);
+    assert_eq!(
+        cell3.is_selected(),
+        Some(false),
+        "no cell ever reads selected"
+    );
+    // click opens, focus browses, scroll-into-view reveals
+    let acts: Vec<_> = built
+        .actions
+        .iter()
+        .filter(|(id, _, _)| *id == NodeId(300_004))
+        .map(|(_, a, act)| (*a, *act))
+        .collect();
+    assert!(acts.contains(&(
+        A11yAction::Click,
+        crate::a11y::MainAct::Gallery(GalleryAct::Open(4))
+    )));
+    assert!(acts.contains(&(
+        A11yAction::Focus,
+        crate::a11y::MainAct::Gallery(GalleryAct::FocusCell(4))
+    )));
+    assert!(acts.contains(&(
+        A11yAction::ScrollIntoView,
+        crate::a11y::MainAct::Gallery(GalleryAct::RevealCell(4))
+    )));
+}
+
+#[test]
+fn gallery_cursor_cell_is_the_tree_focus() {
+    let built = build(&gallery_snap());
+    assert_eq!(
+        built.update.focus,
+        NodeId(300_004),
+        "the arrows belong to the wall — the focus mirrors the cursor"
+    );
+}
+
+#[test]
+fn gallery_footer_reads_as_one_status() {
+    let built = build(&gallery_snap());
+    let footer = node(&built, 9);
+    assert_eq!(footer.role(), Role::Status);
+    let text = footer.label().unwrap_or_default();
+    assert!(
+        text.contains("img4.png") && text.contains("5 / 7"),
+        "name and position: {text}"
+    );
+}
+
+#[test]
+fn gallery_chrome_is_offline_while_the_wall_covers() {
+    let built = build(&gallery_snap());
+    // the canvas node (3) is absent — it is not on screen
+    assert!(built.update.nodes.iter().all(|(id, _)| *id != NodeId(3)));
+    assert!(built
+        .update
+        .nodes
+        .iter()
+        .all(|(id, _)| *id != NodeId(2) || node(&built, 2).role() != Role::Toolbar));
+}
+
+#[test]
+fn gallery_cells_go_inert_with_the_menu_open() {
+    use crate::a11y::GalleryAct;
+    let mut snap = gallery_snap();
+    snap.menu = Some(vec![MenuLevel {
+        rows: vec![(
+            0,
+            MenuRow::Item {
+                action: Action::Open,
+                name: "打开".into(),
+                rect: (0, 0, 100, 30),
+                checked: false,
+                enabled: true,
+            },
+        )],
+        rect: (0, 0, 100, 30),
+        hot: None,
+        parent_row: None,
+    }]);
+    let built = build(&snap);
+    assert!(
+        !built
+            .actions
+            .iter()
+            .any(|(_, _, act)| matches!(act, crate::a11y::MainAct::Gallery(GalleryAct::Open(_)))),
+        "input captive to the menu — the wall advertises nothing"
     );
 }

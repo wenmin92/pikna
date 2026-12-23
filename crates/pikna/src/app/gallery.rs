@@ -1219,3 +1219,127 @@ impl App {
 
 #[cfg(test)]
 mod tests;
+
+impl App {
+    /// What the accessibility tree says about the gallery: the same viewport
+    /// window the paint loop uses, so the tree never claims a cell that is not
+    /// on screen. `None` when the wall is not visible at all — closed, or
+    /// covered by the side-by-side comparison (the paint path's own rule).
+    /// Needs `&mut` for the font metrics the grid math goes through; the
+    /// measurement caches, nothing semantic changes.
+    pub(super) fn gallery_a11y_snap(&mut self) -> Option<crate::a11y::GallerySnap> {
+        self.gallery.as_ref()?;
+        if self.sideby.is_some() {
+            return None;
+        }
+        let grid = self.gallery_grid()?;
+        let gallery = self.gallery.as_ref()?;
+        let sources = self.list.sources();
+        let count = sources.len();
+        let cols = grid.cols.max(1);
+        let cells = grid
+            .visible()
+            .filter_map(|i| {
+                let src = sources.get(i)?;
+                let (x, y) = grid.pos(i);
+                Some(crate::a11y::GalleryCellSnap {
+                    index: i,
+                    // The tree always names, even with names off in the
+                    // settings — a screen reader cannot see the thumbnail.
+                    name: src.base_name(),
+                    rect: (x, y, grid.lay.cell, grid.lay.row()),
+                    cursor: i == gallery.sel,
+                    col: i % cols,
+                    row: i / cols,
+                })
+            })
+            .collect();
+        let sel = gallery.sel;
+        let name = sources.get(sel).map(Source::label).unwrap_or_default();
+        let detail = sources
+            .get(sel)
+            .map(|src| detail_of(src, self.thumbs.about(src)))
+            .unwrap_or_default();
+        let foot = footer(name, detail, sel, count, gallery.marks.len());
+        Some(crate::a11y::GallerySnap {
+            title: crate::i18n::tr("画廊").to_string(),
+            count,
+            cols,
+            cells,
+            view_h: grid.view_h,
+            scrollable: grid.max_top() > 0,
+            footer_h: grid.lay.footer,
+            footer_left: foot.left,
+            footer_detail: foot.detail,
+            footer_right: foot.right,
+        })
+    }
+}
+
+#[cfg(all(feature = "a11y", any(windows, target_os = "macos")))]
+impl App {
+    /// An accessibility action targeting the gallery. Indices come from a tree
+    /// built some redraws ago — the list can have reshuffled since, so every
+    /// one is bounds-checked and a stale one is a silent no-op, never a panic
+    /// (the tool panel's robustness lesson). Everything else converges into
+    /// the very methods the mouse and the keyboard use.
+    pub(super) fn gallery_a11y_act(
+        &mut self,
+        el: &winit::event_loop::ActiveEventLoop,
+        act: crate::a11y::GalleryAct,
+    ) {
+        use crate::a11y::GalleryAct;
+        if self.gallery.is_none() {
+            return;
+        }
+        let count = self.list.len();
+        match act {
+            GalleryAct::Open(i) => {
+                if i < count {
+                    self.open_from_gallery(el, i);
+                }
+            }
+            GalleryAct::FocusCell(i) => {
+                // The Ctrl+arrow move: cursor and anchor walk over, the
+                // selection is left alone — browsing must never destroy a
+                // multi-selection the user is building.
+                if i < count {
+                    let sources = self.list.sources();
+                    if let Some(gallery) = self.gallery.as_mut() {
+                        gallery.move_cursor(i, sources.get(i).cloned());
+                        gallery.anchor = i;
+                        gallery.anchor_src = sources.get(i).cloned();
+                    }
+                    self.request_redraw();
+                }
+            }
+            GalleryAct::RevealCell(i) => {
+                if i < count {
+                    if let Some(grid) = self.gallery_grid() {
+                        let top = grid.reveal(i);
+                        if let Some(gallery) = self.gallery.as_mut() {
+                            gallery.scroll_to(top);
+                        }
+                        self.request_redraw();
+                    }
+                }
+            }
+            GalleryAct::ScrollDown | GalleryAct::ScrollUp => {
+                // The plain-wheel quantum — one notch, no modifiers; the zoom
+                // binding is a modified-wheel affair and does not apply here.
+                let steps = if act == GalleryAct::ScrollDown {
+                    1.0
+                } else {
+                    -1.0
+                };
+                if let Some(grid) = self.gallery_grid() {
+                    let top = grid.scrolled(wheel_px(steps, grid.lay.row_pitch()));
+                    if let Some(gallery) = self.gallery.as_mut() {
+                        gallery.scroll_to(top);
+                    }
+                    self.request_redraw();
+                }
+            }
+        }
+    }
+}

@@ -109,6 +109,32 @@ pub enum WelcomeAct {
     PickPreset(crate::keymap::Preset),
 }
 
+/// What a cell or the wall itself in the gallery does when a client targets
+/// it. Indices are the list positions the keyboard and the hit-test use;
+/// every one is bounds-checked at dispatch — a stale tree must never panic
+/// (the list can reshuffle under an in-flight action).
+#[cfg_attr(
+    not(all(feature = "a11y", any(windows, target_os = "macos"))),
+    allow(dead_code)
+)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum GalleryAct {
+    /// Open the i-th picture — the mouse plain-click, atomically: the
+    /// selection collapses to it and it opens (the gallery closes). Invoke,
+    /// Select and every other activation land here, because accesskit's
+    /// vocabulary folds them all into one Click.
+    Open(usize),
+    /// Move the cursor onto the i-th cell — the Ctrl+arrow equivalent: cursor
+    /// and anchor walk over, the selection is left alone. This is what a
+    /// client pointing the focus at a cell means: browsing, not disturbing.
+    FocusCell(usize),
+    /// Scroll the wall so the i-th cell shows (UIA's ScrollIntoView).
+    RevealCell(usize),
+    /// Scroll the wall one wheel-notch down or up.
+    ScrollDown,
+    ScrollUp,
+}
+
 /// What a node in the main window's tree does when a client targets it: one of
 /// the app's own commands (toolbar buttons, menu rows — the same `Action` the
 /// mouse and the keyboard end up in), a form action inside the open tool panel
@@ -125,6 +151,7 @@ pub enum MainAct {
     App(Action),
     Tool(crate::ui::form::a11y::FormAct),
     Welcome(WelcomeAct),
+    Gallery(GalleryAct),
 }
 
 /// One line of text on the welcome card: what it says and where (the line's
@@ -173,12 +200,58 @@ pub struct WelcomeRecents {
     pub rows: Vec<((i32, i32, i32, i32), String)>,
 }
 
+/// One visible cell of the gallery wall. Everything is copied out of the same
+/// grid math the paint path uses, so the tree matches exactly what is on
+/// screen — position included.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GalleryCellSnap {
+    /// The list index — the identity the keyboard cursor and the hit-test use,
+    /// and the node id discriminator (stable across scrolling).
+    pub index: usize,
+    /// The file's base name as painted under the cell (names off in the
+    /// settings still names the cell — a screen reader cannot see the picture).
+    pub name: String,
+    /// The cell's rectangle in window coordinates.
+    pub rect: (i32, i32, i32, i32),
+    /// The keyboard cursor is on this cell — the tree focus mirrors it.
+    pub cursor: bool,
+    pub col: usize,
+    pub row: usize,
+}
+
+/// The gallery wall while it covers the window. Only the visible cells are in
+/// it — the same viewport window the paint loop itself uses (`grid.visible()`),
+/// so a thousand-picture folder costs no more nodes than a full screen.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GallerySnap {
+    /// The wall's own name ("Gallery" in the ui language) — the grid's label.
+    pub title: String,
+    /// Total pictures in the list (the size of set every cell reports).
+    pub count: usize,
+    pub cols: usize,
+    /// Visible cells in list order.
+    pub cells: Vec<GalleryCellSnap>,
+    /// The grid area's height (the wall above the footer) and whether the wall
+    /// can scroll at all.
+    pub view_h: i32,
+    pub scrollable: bool,
+    /// The footer strip: its height and its three texts as painted (the cursor
+    /// file's name, its detail, the position and hints).
+    pub footer_h: i32,
+    pub footer_left: String,
+    pub footer_detail: String,
+    pub footer_right: String,
+}
+
 /// Everything the tree is built from. Compared as a whole to decide whether the
 /// tree changed since the last push — derive `PartialEq` is the change detection.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Snapshot {
     /// Window title; doubles as the root node's name.
     pub title: String,
+    /// The window's width in pixels — full-width strips (the gallery's grid
+    /// and footer) are bounded with it.
+    pub w: i32,
     /// Toolbar buttons in layout order; empty when the bar is hidden (it shows
     /// only while the pointer is at the top edge — keyboard users reach the same
     /// actions through hotkeys, which are the primary keyboard path).
@@ -207,6 +280,11 @@ pub struct Snapshot {
     /// the keyboard reaches everything on it through shortcuts instead — so its
     /// targets advertise clicks but never take the focus.
     pub welcome: Option<WelcomeSnap>,
+    /// The gallery wall while it is open and visible. It covers the whole
+    /// window when it is — the canvas, the strip and the toolbar are not on
+    /// screen then and their snapshot fields are empty, so the tree never
+    /// claims otherwise.
+    pub gallery: Option<GallerySnap>,
 }
 
 /// Accessible name for an icon-only toolbar button. Text-faced buttons already
@@ -301,6 +379,13 @@ pub mod tree {
     /// The card's inner nodes count up from here — a handful of texts, two
     /// buttons and at most five recent rows fit easily before the next base.
     const FIRST_WELCOME: u64 = 200_000;
+    /// The gallery wall's grid node and its footer.
+    const GRID: NodeId = NodeId(8);
+    const GALLERY_FOOTER: NodeId = NodeId(9);
+    /// A cell's node id is this base plus its LIST INDEX — the identity stays
+    /// stable as the wall scrolls and cells enter and leave the viewport, so a
+    /// client watching one cell keeps it across tree updates.
+    const FIRST_GALLERY_CELL: u64 = 300_000;
 
     /// The main window tree's `BuiltTree` instantiation, under its original
     /// short name (the action type grew arms as the tree learned the menu and
@@ -634,6 +719,110 @@ pub mod tree {
             group.set_children(children);
             nodes.push((WELCOME, group));
             root_children.push(WELCOME);
+        }
+
+        // The gallery wall: a DataGrid of the visible cells. Virtualization is
+        // not a shortcut but the truth — the paint loop itself draws exactly
+        // these, and the position-in-set metadata says where in the whole each
+        // one sits. Cells always carry their selected state (true or false —
+        // the ListBoxOption lesson: an unset state reads as "no pattern", and
+        // GridCell carries SelectionItem unconditionally). The cursor cell is
+        // the tree focus: the arrows belong to the wall while it is open.
+        if let Some(g) = &snap.gallery {
+            let mut cell_ids = Vec::new();
+            for cell in &g.cells {
+                let id = NodeId(FIRST_GALLERY_CELL + cell.index as u64);
+                let mut node = Node::new(Role::GridCell);
+                node.set_label(cell.name.clone());
+                let (x, y, w, h) = cell.rect;
+                node.set_bounds(rect(x, y, w, h));
+                // Always false, never the marks: UIA conflates activation into
+                // selection — Select() fires Click only when the state flips, so
+                // a cell that reads selected can never be opened through it (and
+                // the cursor picture starts marked, i.e. exactly the cell that
+                // matters most). Selection here means "picked to view", a
+                // transient the activation consumes; the batch marks are a
+                // keyboard concept the tree cannot honestly operate (their count
+                // still reads in the footer status).
+                node.set_selected(false);
+                // Zero-based by accesskit's own convention (the adapters rebase);
+                // the set's size goes on the container, where the consumers look.
+                node.set_position_in_set(cell.index);
+                node.set_row_index(cell.row);
+                node.set_column_index(cell.col);
+                if !inert {
+                    node.add_action(A11yAction::Click);
+                    actions.push((
+                        id,
+                        A11yAction::Click,
+                        MainAct::Gallery(super::GalleryAct::Open(cell.index)),
+                    ));
+                    node.add_action(A11yAction::Focus);
+                    actions.push((
+                        id,
+                        A11yAction::Focus,
+                        MainAct::Gallery(super::GalleryAct::FocusCell(cell.index)),
+                    ));
+                    node.add_action(A11yAction::ScrollIntoView);
+                    actions.push((
+                        id,
+                        A11yAction::ScrollIntoView,
+                        MainAct::Gallery(super::GalleryAct::RevealCell(cell.index)),
+                    ));
+                }
+                if cell.cursor && focus == ROOT {
+                    focus = id;
+                }
+                nodes.push((id, node));
+                cell_ids.push(id);
+            }
+            let mut grid = Node::new(Role::Grid);
+            grid.set_label(g.title.clone());
+            grid.set_bounds(rect(0, 0, snap.w, g.view_h));
+            grid.set_row_count(g.count.div_ceil(g.cols.max(1)));
+            grid.set_column_count(g.cols);
+            grid.set_size_of_set(g.count);
+            grid.set_children(cell_ids);
+            if g.scrollable && !inert {
+                grid.add_action(A11yAction::ScrollDown);
+                actions.push((
+                    GRID,
+                    A11yAction::ScrollDown,
+                    MainAct::Gallery(super::GalleryAct::ScrollDown),
+                ));
+                grid.add_action(A11yAction::ScrollUp);
+                actions.push((
+                    GRID,
+                    A11yAction::ScrollUp,
+                    MainAct::Gallery(super::GalleryAct::ScrollUp),
+                ));
+            }
+            nodes.push((GRID, grid));
+            root_children.push(GRID);
+            // The cursor scrolled out of the viewport (wheeling leaves it
+            // behind): the wall itself is where the keyboard still is.
+            if focus == ROOT {
+                focus = GRID;
+            }
+
+            // The footer strip: name, detail and position read as one status —
+            // the same shape as the viewer's own status bar.
+            let mut text = g.footer_left.clone();
+            for part in [&g.footer_detail, &g.footer_right] {
+                if !part.is_empty() {
+                    if !text.is_empty() {
+                        text.push(' ');
+                    }
+                    text.push_str(part);
+                }
+            }
+            if !text.is_empty() {
+                let mut footer = Node::new(Role::Status);
+                footer.set_label(text);
+                footer.set_bounds(rect(0, g.view_h, snap.w, g.footer_h));
+                nodes.push((GALLERY_FOOTER, footer));
+                root_children.push(GALLERY_FOOTER);
+            }
         }
 
         root.set_children(root_children);

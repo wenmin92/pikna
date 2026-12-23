@@ -13,7 +13,7 @@ impl App {
     /// Gather whatever the tree says about the window right now. Pure reading;
     /// called at the end of every redraw, so keep it cheap (it is: a title format
     /// and a handful of small strings).
-    fn a11y_snapshot(&self) -> Snapshot {
+    fn a11y_snapshot(&mut self) -> Snapshot {
         let (w, h) = self
             .window
             .as_ref()
@@ -23,13 +23,19 @@ impl App {
             })
             .unwrap_or((0, 0));
 
+        // The gallery first: when the wall covers the window the canvas, the
+        // strip and the toolbar are NOT on screen — their nodes would lie.
+        // (Its grid math goes through the font metrics, hence the &mut self.)
+        let gallery = self.gallery_a11y_snap();
+        let covered = gallery.is_some();
+
         // The toolbar reports itself only while it is on screen: it is a mouse
         // affordance (pointer to the top edge), and the keyboard path to the same
         // actions is the hotkeys, not the bar. Mirroring visibility keeps the tree
         // honest about what can be pointed at.
         let mut buttons = Vec::new();
         let mut bar_h = 0;
-        if self.chrome.showing() {
+        if self.chrome.showing() && !covered {
             let em = self.em();
             let look = self.toolbar_look();
             let bar = look.bar();
@@ -59,7 +65,9 @@ impl App {
         // What the picture is: the same words the title bar would carry, had the
         // window one. A failed open is the one case where the message is the
         // content — it must not stay invisible to a screen reader.
-        let canvas_alt = if let Some((title, why)) = &self.error {
+        let canvas_alt = if covered {
+            None
+        } else if let Some((title, why)) = &self.error {
             Some(format!("{title}: {why}"))
         } else {
             match (&self.pic, self.list.current()) {
@@ -76,7 +84,7 @@ impl App {
         );
 
         let status = self.bars().and_then(|bars| {
-            if !bars.status {
+            if !bars.status || covered {
                 return None;
             }
             let left = bars.left.map(|(text, _)| text).unwrap_or_default();
@@ -114,6 +122,7 @@ impl App {
 
         Snapshot {
             title: self.title(),
+            w,
             toolbar: buttons,
             bar_h,
             canvas_alt,
@@ -123,6 +132,7 @@ impl App {
             menu,
             tool,
             welcome,
+            gallery,
         }
     }
 
@@ -194,6 +204,9 @@ impl App {
                             WelcomeAct::PickPreset(preset) => self.welcome_pick_preset(preset),
                         }
                         self.request_redraw();
+                    }
+                    crate::a11y::MainAct::Gallery(gallery_act) => {
+                        self.gallery_a11y_act(el, gallery_act);
                     }
                 }
             }
