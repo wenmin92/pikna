@@ -41,8 +41,8 @@ fn a_pin_window_is_borderless_fixed_in_size_and_never_takes_the_focus() {
     assert_eq!(attrs.title, "截图.png");
     assert!(!attrs.decorations);
     assert!(!attrs.resizable);
-    // Windows 上一创建就显示（见 `SHOW_AT_CREATION`），其他系统先藏着等第一帧
-    assert_eq!(attrs.visible, SHOW_AT_CREATION);
+    // 各平台都先藏着：无障碍适配器必须在第一次显示前创建，画好第一帧再显示也免得闪空白
+    assert!(!attrs.visible);
     assert!(!attrs.active);
     assert_eq!(attrs.window_level, WindowLevel::AlwaysOnTop);
     assert!(matches!(

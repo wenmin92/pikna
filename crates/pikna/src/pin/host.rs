@@ -58,13 +58,6 @@ const PIXELS_PER_NOTCH: f64 = 40.0;
 #[cfg(windows)]
 const WINDOW_LIMIT: u32 = 16_384;
 
-/// 窗口是不是一创建就显示：Windows 上是，其他系统先藏着、画好第一帧再显示（免得闪一下空白）。
-///
-/// Windows 里一显示窗口，winit 就把窗口样式重写成带标题栏的样子，系统随即（异步地）把比最小尺寸小的窗口撑大，
-/// 之后再换回弹出窗口的样式也追不回来；创建时显示发生在改样式之前，窗口随后换成弹出窗口的样式再缩小，
-/// 小图才能保持原大小（见 [`popup`]）。
-const SHOW_AT_CREATION: bool = cfg!(windows);
-
 /// 本进程是不是被拉起来贴图的：是就贴到最后一张关掉，返回退出码；不是返回 `None`，照常往下走。
 pub fn serve(args: &[OsString]) -> Option<i32> {
     if args.first().map(OsString::as_os_str) != Some(OsStr::new(HOST)) {
@@ -93,7 +86,8 @@ fn run() -> i32 {
             return 1;
         }
     };
-    let mut host = Host::new(pins, options);
+    let proxy = event_loop.create_proxy();
+    let mut host = Host::new(pins, options, proxy);
     match guard::run(tr("运行"), || event_loop.run_app(&mut host)) {
         Ok(Ok(())) => i32::from(host.failure.is_some()),
         Ok(Err(e)) => {
@@ -107,17 +101,37 @@ fn run() -> i32 {
     }
 }
 
+/// Events delivered through the event loop proxy. Only the accessibility
+/// adapter's for now (Issue #35): the variant exists exactly where the
+/// adapters are linked, so on Linux this enum carries nothing — the loop type
+/// is uniform everywhere, which keeps `build_loop` free of configuration
+/// branches beyond the platform ones it already has.
+#[derive(Debug)]
+pub enum PinEvent {
+    /// AccessKit's request: a client wants the initial tree, or went away
+    /// (pins advertise no actions, so action requests cannot arrive).
+    #[cfg(all(feature = "a11y", any(windows, target_os = "macos")))]
+    A11y(accesskit_winit::Event),
+}
+
+#[cfg(all(feature = "a11y", any(windows, target_os = "macos")))]
+impl From<accesskit_winit::Event> for PinEvent {
+    fn from(ev: accesskit_winit::Event) -> Self {
+        PinEvent::A11y(ev)
+    }
+}
+
 /// macOS 上贴图进程不要 Dock 图标，也不抢菜单栏。
 #[cfg(target_os = "macos")]
-fn build_loop() -> Result<EventLoop<()>, EventLoopError> {
-    EventLoop::builder()
+fn build_loop() -> Result<EventLoop<PinEvent>, EventLoopError> {
+    EventLoop::<PinEvent>::with_user_event()
         .with_activation_policy(ActivationPolicy::Accessory)
         .build()
 }
 
 #[cfg(not(target_os = "macos"))]
-fn build_loop() -> Result<EventLoop<()>, EventLoopError> {
-    EventLoop::new()
+fn build_loop() -> Result<EventLoop<PinEvent>, EventLoopError> {
+    EventLoop::with_user_event().build()
 }
 
 /// 说一句话给拉起本进程的人看（它读着我们的错误输出）。人走了、管道关了也无妨。
@@ -140,16 +154,23 @@ struct Host {
     pins: HashMap<WindowId, Shown>,
     /// 一个窗口也没开成时的原因。
     failure: Option<String>,
+    /// 事件循环代理：无障碍适配器要靠它把客户端的请求送回循环（#35）。
+    proxy: winit::event_loop::EventLoopProxy<PinEvent>,
 }
 
 impl Host {
-    fn new(pins: Vec<Pin>, options: Options) -> Self {
+    fn new(
+        pins: Vec<Pin>,
+        options: Options,
+        proxy: winit::event_loop::EventLoopProxy<PinEvent>,
+    ) -> Self {
         Self {
             waiting: pins,
             options,
             started: false,
             pins: HashMap::new(),
             failure: None,
+            proxy,
         }
     }
 
@@ -157,6 +178,23 @@ impl Host {
         say(&why);
         self.failure = Some(why);
         el.exit();
+    }
+
+    /// An accessibility client asked something of one of the pin windows
+    /// (Issue #35): route by the window it targets. Pins advertise no
+    /// actions, so only the tree lifecycle events can arrive — an action
+    /// request would mean the tree lied, and is dropped.
+    #[cfg(all(feature = "a11y", any(windows, target_os = "macos")))]
+    fn on_a11y_event(&mut self, ev: accesskit_winit::Event) {
+        use accesskit_winit::WindowEvent as A11yEvent;
+        let Some(shown) = self.pins.get_mut(&ev.window_id) else {
+            return;
+        };
+        match ev.window_event {
+            A11yEvent::InitialTreeRequested => shown.a11y.initial_tree_requested(),
+            A11yEvent::AccessibilityDeactivated => shown.a11y.deactivated(),
+            A11yEvent::ActionRequested(_) => {}
+        }
     }
 
     /// 给每一张等着的图开窗口；一个也没开成就带着原因退出，开成了就告诉拉起本进程的人。
@@ -180,6 +218,7 @@ impl Host {
                 pin,
                 (index, area),
                 icon.clone(),
+                self.proxy.clone(),
             ) {
                 Ok(shown) => {
                     self.pins.insert(shown.window.id(), shown);
@@ -198,7 +237,7 @@ impl Host {
     }
 }
 
-impl ApplicationHandler for Host {
+impl ApplicationHandler<PinEvent> for Host {
     fn resumed(&mut self, el: &ActiveEventLoop) {
         self.open_all(el);
     }
@@ -207,6 +246,10 @@ impl ApplicationHandler for Host {
         let Some(shown) = self.pins.get_mut(&id) else {
             return;
         };
+        // The accessibility adapter watches focus and visibility; it must see
+        // every event before the pin reacts to it (same discipline as the
+        // main window).
+        shown.a11y.process_event(&shown.window, &event);
         match shown.handle(event, &self.options) {
             Act::Stay => {}
             Act::Close => {
@@ -214,8 +257,22 @@ impl ApplicationHandler for Host {
             }
             Act::CloseAll => self.pins.clear(),
         }
+        // Whatever the event did — rotation swaps the dimensions the tree
+        // reports, and the snapshot's change detection decides whether
+        // anything actually went out. Cheap enough to offer unconditionally.
+        if let Some(shown) = self.pins.get_mut(&id) {
+            let snap = shown.a11y_snap();
+            shown.a11y.sync(snap);
+        }
         if self.pins.is_empty() {
             el.exit();
+        }
+    }
+
+    fn user_event(&mut self, _el: &ActiveEventLoop, event: PinEvent) {
+        match event {
+            #[cfg(all(feature = "a11y", any(windows, target_os = "macos")))]
+            PinEvent::A11y(ev) => self.on_a11y_event(ev),
         }
     }
 }
@@ -252,7 +309,7 @@ fn attributes(
         })
         .with_decorations(false)
         .with_resizable(false)
-        .with_visible(SHOW_AT_CREATION)
+        .with_visible(false)
         .with_active(false)
         .with_window_icon(icon)
         .with_window_level(level)
@@ -286,6 +343,7 @@ fn open_one(
     pin: Pin,
     place: (usize, Rect),
     icon: Option<Icon>,
+    proxy: winit::event_loop::EventLoopProxy<PinEvent>,
 ) -> Result<Shown, String> {
     let (index, area) = place;
     let natural = (pin.bitmap.w, pin.bitmap.h);
@@ -308,7 +366,12 @@ fn open_one(
     let _ = window.request_inner_size(PhysicalSize::new(size.0, size.1));
     let surface = Surface::new(context, window.clone())
         .map_err(|e| tr_fmt!("无法创建绘制表面：{e}", e = e))?;
+    // The accessibility adapter must exist before the window is first shown
+    // (winit panics otherwise); the tree itself is first pushed in the paint
+    // below, the same convergence the main window redraws into.
+    let a11y = crate::a11y::Host::new(el, &window, proxy, super::a11y::build);
     let mut shown = Shown {
+        a11y,
         window,
         surface,
         pyramid: Pyramid::new(pin.bitmap),
@@ -332,16 +395,27 @@ fn open_one(
         undo: super::mark::Undo::new(),
     };
     shown.paint(options.border);
-    if !SHOW_AT_CREATION {
-        shown.window.set_visible(true);
-    }
+    // Hidden at creation on every platform now — the accessibility adapter
+    // must exist before the first show (it panics otherwise), and painting
+    // first spares the blank flash either way. The Windows style dance is
+    // unaffected: winit rewrites the styles at this show exactly as it did at
+    // the creation-time one, and `restyle` re-applies the popup style and
+    // re-requests the size right after, as it always has.
+    shown.window.set_visible(true);
     // 显示窗口时 winit 会按它自己的窗口标志把系统的窗口样式重写一遍，所以不透明度要在显示之后再设
     shown.restyle();
+    // The first tree push: before any client attaches this only seeds the
+    // change detection, but the initial-tree mechanism re-pushes on attach.
+    let snap = shown.a11y_snap();
+    shown.a11y.sync(snap);
     Ok(shown)
 }
 
 /// 一个贴图窗口。
 struct Shown {
+    /// The accessibility tree owner: adapter plus change detection, a no-op
+    /// stub where the platform backends are not linked (Issue #35).
+    a11y: crate::a11y::Host<super::a11y::PinSnap, ()>,
     window: Rc<Window>,
     surface: Surface<OwnedDisplayHandle, Rc<Window>>,
     /// 图本身（旋转、翻转之后的样子）。
@@ -398,6 +472,18 @@ impl Shown {
     fn natural(&self) -> (usize, usize) {
         let base = self.pyramid.base();
         (base.w, base.h)
+    }
+
+    /// What the accessibility tree says about this window right now (Issue
+    /// #35): the pin's identity and the bitmap's natural dimensions —
+    /// rotation swaps them, and the tree must follow. Pure reading, cheap.
+    fn a11y_snap(&self) -> super::a11y::PinSnap {
+        let (w, h) = self.natural();
+        super::a11y::PinSnap {
+            title: self.window.title(),
+            w,
+            h,
+        }
     }
 
     fn handle(&mut self, event: WindowEvent, options: &Options) -> Act {
