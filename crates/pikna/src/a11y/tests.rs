@@ -30,6 +30,7 @@ fn snap() -> Snapshot {
         tool: None,
         welcome: None,
         gallery: None,
+        strip: None,
     }
 }
 
@@ -755,4 +756,119 @@ fn gallery_cells_go_inert_with_the_menu_open() {
             .any(|(_, _, act)| matches!(act, crate::a11y::MainAct::Gallery(GalleryAct::Open(_)))),
         "input captive to the menu — the wall advertises nothing"
     );
+}
+
+/// A thumbnail strip over twenty pictures: the first page visible, the third
+/// picture on screen (so cell 2 is the current one).
+fn strip_snap() -> Snapshot {
+    let mut snap = snap();
+    let cell = |index: usize, x, current| super::StripCellSnap {
+        index,
+        name: format!("img{index}.png"),
+        rect: (x, 500, 120, 140),
+        current,
+    };
+    snap.strip = Some(super::StripSnap {
+        title: "缩略图条".into(),
+        count: 20,
+        cells: vec![
+            cell(0, 8, false),
+            cell(1, 136, false),
+            cell(2, 264, true),
+            cell(3, 392, false),
+            cell(4, 520, false),
+        ],
+        rect: (0, 500, 800, 140),
+    });
+    snap
+}
+
+#[test]
+fn strip_list_carries_cells_positions_and_set_size() {
+    let built = build(&strip_snap());
+    let list = node(&built, 10);
+    assert_eq!(list.role(), Role::ListBox);
+    assert_eq!(list.label(), Some("缩略图条"));
+    assert_eq!(
+        list.size_of_set(),
+        Some(20),
+        "the size lives on the container"
+    );
+    assert_eq!(list.children().len(), 5, "the visible window only");
+    let cell2 = node(&built, 400_000 + 2);
+    assert_eq!(cell2.role(), Role::ListBoxOption);
+    assert_eq!(cell2.label(), Some("img2.png"));
+    assert_eq!(
+        cell2.position_in_set(),
+        Some(2),
+        "zero-based, accesskit rebases"
+    );
+}
+
+#[test]
+fn strip_selection_is_the_picture_on_screen() {
+    let built = build(&strip_snap());
+    for (index, expect) in [(0usize, false), (2, true), (3, false)] {
+        let cell = node(&built, 400_000 + index as u64);
+        assert_eq!(
+            cell.is_selected(),
+            Some(expect),
+            "cell {index}: the state is always set, and only the current reads selected"
+        );
+    }
+}
+
+#[test]
+fn strip_cells_click_is_jump_and_focus_stays_root() {
+    use crate::a11y::StripAct;
+    let built = build(&strip_snap());
+    assert!(
+        built
+            .actions
+            .iter()
+            .any(|(id, a, act)| *id == NodeId(400_002)
+                && *a == A11yAction::Click
+                && *act == crate::a11y::MainAct::Strip(StripAct::Jump(2))),
+        "clicking a cell jumps to it"
+    );
+    assert_eq!(
+        built.update.focus,
+        NodeId(1),
+        "the arrows belong to the picture, not the strip — the focus never lands here"
+    );
+}
+
+#[test]
+fn strip_cells_go_inert_with_the_menu_open() {
+    use crate::a11y::StripAct;
+    let mut snap = strip_snap();
+    snap.menu = Some(vec![MenuLevel {
+        rows: vec![(
+            0,
+            MenuRow::Item {
+                action: Action::Open,
+                name: "打开".into(),
+                rect: (0, 0, 100, 30),
+                checked: false,
+                enabled: true,
+            },
+        )],
+        rect: (0, 0, 100, 30),
+        hot: None,
+        parent_row: None,
+    }]);
+    let built = build(&snap);
+    assert!(
+        !built
+            .actions
+            .iter()
+            .any(|(_, _, act)| matches!(act, crate::a11y::MainAct::Strip(StripAct::Jump(_)))),
+        "input captive to the menu — the strip advertises nothing"
+    );
+    // the nodes stay: they are still on screen
+    assert!(built
+        .update
+        .nodes
+        .iter()
+        .any(|(id, _)| *id == NodeId(400_002)));
 }

@@ -337,5 +337,54 @@ impl App {
     }
 }
 
+impl App {
+    /// What the accessibility tree says about the thumbnail strip: the same
+    /// visible window the paint loop fills, so the tree never claims a cell
+    /// that is not on screen. `None` whenever the strip itself is not on
+    /// screen — off, nothing to list, or covered by the gallery or the
+    /// side-by-side comparison (the paint path's own rule). Pure reading:
+    /// the scroll position is what the last paint settled, the tree follows
+    /// the frame just drawn.
+    pub(super) fn strip_a11y_snap(&self) -> Option<crate::a11y::StripSnap> {
+        if !self.strip_shown() || self.gallery.is_some() || self.sideby.is_some() {
+            return None;
+        }
+        let (origin, _) = self.strip.scroll?;
+        let lay = self.strip_lay();
+        let width = self.inner_size_f64().0.round() as i32;
+        let (count, current) = (self.list.len(), self.list.position());
+        let sources = self.list.sources();
+        let rows = self.strip_rows()?;
+        let top = rows.0.round() as i32;
+        let cells = lay
+            .visible(count, origin, width)
+            .filter_map(|i| {
+                let src = sources.get(i)?;
+                let mut name = src.base_name();
+                // The badge is information a screen reader cannot see — fold
+                // it into the name, the way the menu folds shortcut hints in.
+                if let Some(badge) = badge_text(&self.thumbs, src) {
+                    if !badge.is_empty() {
+                        name.push(' ');
+                        name.push_str(&badge);
+                    }
+                }
+                Some(crate::a11y::StripCellSnap {
+                    index: i,
+                    name,
+                    rect: (lay.left_of(i, origin), top, lay.cell, lay.height),
+                    current: i == current,
+                })
+            })
+            .collect();
+        Some(crate::a11y::StripSnap {
+            title: crate::i18n::tr("缩略图条").to_string(),
+            count,
+            cells,
+            rect: (0, top, width, rows.1.round() as i32 - top),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests;

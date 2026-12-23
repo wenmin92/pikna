@@ -28,6 +28,9 @@ impl App {
         // (Its grid math goes through the font metrics, hence the &mut self.)
         let gallery = self.gallery_a11y_snap();
         let covered = gallery.is_some();
+        // The strip answers for itself (off, empty, covered) — visibility
+        // honesty is inside its extraction, mirroring the paint path.
+        let strip = self.strip_a11y_snap();
 
         // The toolbar reports itself only while it is on screen: it is a mouse
         // affordance (pointer to the top edge), and the keyboard path to the same
@@ -133,6 +136,7 @@ impl App {
             tool,
             welcome,
             gallery,
+            strip,
         }
     }
 
@@ -207,6 +211,15 @@ impl App {
                     }
                     crate::a11y::MainAct::Gallery(gallery_act) => {
                         self.gallery_a11y_act(el, gallery_act);
+                    }
+                    crate::a11y::MainAct::Strip(crate::a11y::StripAct::Jump(i)) => {
+                        // The strip mouse click, atomically — unsaved edits
+                        // ask first, exactly as with every navigation. A stale
+                        // index (the list reshuffled since the tree was built)
+                        // is a silent no-op inside, never a panic.
+                        if i < self.list.len() {
+                            self.goto_file(el, i);
+                        }
                     }
                 }
             }

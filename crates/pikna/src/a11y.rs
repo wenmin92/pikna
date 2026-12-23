@@ -135,6 +135,23 @@ pub enum GalleryAct {
     ScrollUp,
 }
 
+/// What a cell in the thumbnail strip does when a client targets it. One
+/// variant only: the strip has no cursor, no scroll of its own and no
+/// activation separate from selection — clicking a cell IS going to that
+/// picture, exactly what selecting it means in the client too.
+#[cfg_attr(
+    not(all(feature = "a11y", any(windows, target_os = "macos"))),
+    allow(dead_code)
+)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum StripAct {
+    /// Go to the i-th picture — the mouse plain-click, atomically (unsaved
+    /// edits ask first, as with every navigation). Select, Invoke and every
+    /// other activation land here, because accesskit's vocabulary folds them
+    /// all into one Click.
+    Jump(usize),
+}
+
 /// What a node in the main window's tree does when a client targets it: one of
 /// the app's own commands (toolbar buttons, menu rows — the same `Action` the
 /// mouse and the keyboard end up in), a form action inside the open tool panel
@@ -152,6 +169,7 @@ pub enum MainAct {
     Tool(crate::ui::form::a11y::FormAct),
     Welcome(WelcomeAct),
     Gallery(GalleryAct),
+    Strip(StripAct),
 }
 
 /// One line of text on the welcome card: what it says and where (the line's
@@ -243,6 +261,43 @@ pub struct GallerySnap {
     pub footer_right: String,
 }
 
+/// One visible cell of the thumbnail strip. The strip paints no names under
+/// its cells — the tree must carry them (a screen reader cannot see the
+/// thumbnail), with the badge folded in like the menu does with shortcuts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StripCellSnap {
+    /// The list index — the identity the hit-test uses, and the node id
+    /// discriminator (stable across the strip's scrolling).
+    pub index: usize,
+    /// The file's base name, with the badge (animation frames, document
+    /// pages) folded in when there is one.
+    pub name: String,
+    /// The cell's rectangle in window coordinates.
+    pub rect: (i32, i32, i32, i32),
+    /// This cell is the picture on screen right now — the one honest meaning
+    /// of "selected" here: the strip is a single-choice list where choosing
+    /// IS navigating, so a Select() reaching a cell always flips its state
+    /// and the click always fires (no cell ever gets stuck unopenable the
+    /// way the gallery's marks would).
+    pub current: bool,
+}
+
+/// The thumbnail strip while it is on screen. Only the visible cells are in
+/// it — the same window the paint loop itself fills — with the positions in
+/// the whole list carried on every cell.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StripSnap {
+    /// The strip's own name ("thumbnail strip" in the ui language) — the
+    /// list's label.
+    pub title: String,
+    /// Total pictures in the list (the container's size of set).
+    pub count: usize,
+    /// Visible cells in list order.
+    pub cells: Vec<StripCellSnap>,
+    /// The strip's rectangle in window coordinates.
+    pub rect: (i32, i32, i32, i32),
+}
+
 /// Everything the tree is built from. Compared as a whole to decide whether the
 /// tree changed since the last push — derive `PartialEq` is the change detection.
 #[derive(Clone, Debug, PartialEq)]
@@ -285,6 +340,9 @@ pub struct Snapshot {
     /// screen then and their snapshot fields are empty, so the tree never
     /// claims otherwise.
     pub gallery: Option<GallerySnap>,
+    /// The thumbnail strip while it is on screen: on, non-empty, and not
+    /// covered by the gallery or the side-by-side comparison.
+    pub strip: Option<StripSnap>,
 }
 
 /// Accessible name for an icon-only toolbar button. Text-faced buttons already
@@ -382,10 +440,14 @@ pub mod tree {
     /// The gallery wall's grid node and its footer.
     const GRID: NodeId = NodeId(8);
     const GALLERY_FOOTER: NodeId = NodeId(9);
+    /// The thumbnail strip's list node.
+    const STRIP: NodeId = NodeId(10);
     /// A cell's node id is this base plus its LIST INDEX — the identity stays
     /// stable as the wall scrolls and cells enter and leave the viewport, so a
     /// client watching one cell keeps it across tree updates.
     const FIRST_GALLERY_CELL: u64 = 300_000;
+    /// Strip cells key on the list index, in their own range.
+    const FIRST_STRIP_CELL: u64 = 400_000;
 
     /// The main window tree's `BuiltTree` instantiation, under its original
     /// short name (the action type grew arms as the tree learned the menu and
@@ -823,6 +885,50 @@ pub mod tree {
                 nodes.push((GALLERY_FOOTER, footer));
                 root_children.push(GALLERY_FOOTER);
             }
+        }
+
+        // The thumbnail strip: a single-choice list of the visible cells.
+        // Selection here needs none of the gallery's careful neutrality —
+        // choosing a cell IS going to that picture, so `selected` honestly is
+        // "the picture on screen": every Select() on another cell flips its
+        // state, the click fires, and the jump happens (no cell can ever be
+        // stuck selected-but-unopenable). The state is set on every cell,
+        // always — the ListBoxOption lesson: an unset one reads as "no
+        // pattern at all". The focus never lands here: the arrows belong to
+        // the picture, not the strip, so the root keeps it — paging moves the
+        // selection, and that migration is what a screen reader user hears.
+        if let Some(strip) = &snap.strip {
+            let mut cell_ids = Vec::new();
+            for cell in &strip.cells {
+                let id = NodeId(FIRST_STRIP_CELL + cell.index as u64);
+                let mut node = Node::new(Role::ListBoxOption);
+                node.set_label(cell.name.clone());
+                let (x, y, w, h) = cell.rect;
+                node.set_bounds(rect(x, y, w, h));
+                node.set_selected(cell.current);
+                // Zero-based by accesskit's own convention (the adapters
+                // rebase); the set's size goes on the container, where the
+                // consumers look.
+                node.set_position_in_set(cell.index);
+                if !inert {
+                    node.add_action(A11yAction::Click);
+                    actions.push((
+                        id,
+                        A11yAction::Click,
+                        MainAct::Strip(super::StripAct::Jump(cell.index)),
+                    ));
+                }
+                nodes.push((id, node));
+                cell_ids.push(id);
+            }
+            let mut list = Node::new(Role::ListBox);
+            list.set_label(strip.title.clone());
+            let (x, y, w, h) = strip.rect;
+            list.set_bounds(rect(x, y, w, h));
+            list.set_size_of_set(strip.count);
+            list.set_children(cell_ids);
+            nodes.push((STRIP, list));
+            root_children.push(STRIP);
         }
 
         root.set_children(root_children);
