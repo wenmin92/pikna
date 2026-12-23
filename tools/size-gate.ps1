@@ -53,7 +53,12 @@ Set-Location $root
 #   x86_64 had only 44,296 B of headroom left after slices 1+2, so the same code would have gone red there.
 #   Same #30 policy; the remaining preset slices are small, but the floating title bar planned next is not,
 #   and a nearly-red gate only gets in its way).
-$windowsBudget = 12MB
+#   Windows 12 -> 12.5 MiB (the accessibility work, #35: ten batches measured in docs/size.md together cost
+#   ~60 KiB and left 67,072 B of headroom, so even a small fix could trip the gate. Per the maintainer's
+#   directive on #30 — loosen the budget a bit when it does not fit, rather than shaving features — the
+#   raise lands ahead of the next batch, and only for the platform under pressure; Linux and macOS keep
+#   their headroom).
+$windowsBudget = 12.5MB
 $macBudget = 9.5MB
 $otherBudget = 14.5MB
 
