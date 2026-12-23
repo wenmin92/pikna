@@ -16,7 +16,7 @@ workspace = true
 # 解码器按格式做成特性开关：默认全开，体积由 tools/size-gate.ps1 盯着（上限见脚本与 CI）。
 # 要最小的成品，就 `--no-default-features` 再挑要的格式。
 [features]
-default = ["gif", "webp", "legacy", "tiff", "jxl", "psd", "hdr", "dds", "jp2", "svg", "svg-text", "pdf", "eps", "projects", "exr", "film", "fits", "retro", "raw", "metafile", "xcf", "aseprite", "blend", "ktx", "zstd", "rar", "sevenz", "shaping", "a11y"]
+default = ["gif", "webp", "legacy", "tiff", "jxl", "psd", "hdr", "dds", "jp2", "svg", "svg-text", "pdf", "eps", "projects", "exr", "film", "fits", "retro", "raw", "metafile", "xcf", "aseprite", "blend", "ktx", "zstd", "rar", "sevenz", "shaping", "text-hinting", "a11y"]
 gif = ["dep:gif"]
 webp = ["dep:image-webp", "dep:webp-lossy"]
 # BMP / ICO / CUR / TGA / PNM / QOI（交给 image 库），外加自写的 ICNS 与 ANI（无额外依赖）
@@ -57,6 +57,10 @@ pdf = ["isolated", "dep:hayro"]
 # unicode-bidi。两个库 svg-text 本来就带进成品，默认构建的边际成本只有胶水（实测十几 KiB）；
 # 最小构建可以关掉它，连排版引擎一起省掉。
 shaping = ["dep:harfrust", "dep:unicode-bidi"]
+# Experimental hinted UI text rasterization on Linux (#54). It is compiled into default builds
+# because skrifa is already present for SVG/PDF there, but it is inactive unless the hidden
+# PIKNA_TEXT_HINTING switch selects a mode; minimal builds can drop it with the other defaults.
+text-hinting = ["dep:skrifa", "dep:ab_glyph_rasterizer"]
 # Windows 图元文件（EMF / EMF+ / WMF，以及压缩的 EMZ / WMZ）：交给系统自带的 GDI 与 GDI+ 画（运行时才加载 gdiplus.dll），
 # 所以只有 Windows 上打得开；别的系统上这个特性只剩文件头的识别与说明（自写，无额外依赖）。
 metafile = ["isolated"]
@@ -192,6 +196,13 @@ accesskit_winit = { version = "0.34", default-features = false, features = ["rwh
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
 softbuffer = { version = "0.4", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
+
+# Linux-only text hinting experiment (#54). skrifa 0.49 is the version already used by resvg
+# and hayro; ab_glyph_rasterizer is named directly because the experiment feeds skrifa's hinted
+# outlines into the same scan converter used by the control path.
+[target.'cfg(target_os = "linux")'.dependencies]
+skrifa = { version = "0.49", default-features = false, features = ["std", "autohint_shaping"], optional = true }
+ab_glyph_rasterizer = { version = "0.1", default-features = false, features = ["libm"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [

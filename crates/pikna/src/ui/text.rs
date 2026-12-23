@@ -8,14 +8,15 @@
 //! - 排版只做最简单的从左到右：字形原点取整，不做字距调整、连字与双向文字。
 //! - Windows 上字形优先交给系统的 GDI 栅格化（`gdi` 模块）：带字体自己的提示与 ClearType，
 //!   小字号下比 ab_glyph 的无提示轮廓清晰得多，宽度、行高也与原生程序一致。系统没有对应的字体族、
-//!   字体没有这个字、或设了 `PIKNA_TEXT=builtin` 时，照旧用 ab_glyph。其他系统一直用 ab_glyph。
+//!   字体没有这个字、或设了 `PIKNA_TEXT=builtin` 时，照旧用 ab_glyph。其他系统默认用 ab_glyph；
+//!   Linux 另有默认关闭的实验性 skrifa 提示栅格化路径（#54）。
 
 use std::collections::HashMap;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use ab_glyph::{point, Font, FontRef, GlyphId, PxScale, ScaleFont};
+use ab_glyph::{Font, FontRef, GlyphId, PxScale, ScaleFont};
 use memmap2::Mmap;
 
 use super::canvas::Canvas;
@@ -24,6 +25,9 @@ use crate::ocr::layout::is_cjk;
 
 #[cfg(windows)]
 mod gdi;
+mod raster_slot;
+#[cfg(all(target_os = "linux", feature = "text-hinting"))]
+mod skrifa_hint;
 
 /// 打开了的字体：ab_glyph 的解析结果与原始字节（整形要给 harfrust）。
 #[cfg_attr(not(feature = "shaping"), allow(dead_code))]
@@ -110,7 +114,7 @@ pub fn unescape_newlines(s: &str) -> std::borrow::Cow<'_, str> {
 pub struct Text {
     slots: Vec<Slot>,
     glyphs: HashMap<(char, u32), Rc<Glyph>>,
-    /// 整形后的字形缓存：（字体槽，字形号，字号）。整形只走 ab_glyph 栅格化。
+    /// 整形后的字形缓存：（字体槽，字形号，字号）。整形默认走 ab_glyph 栅格化。
     #[cfg(feature = "shaping")]
     shaped: HashMap<(usize, u16, u32), Rc<Glyph>>,
     /// ab_glyph 覆盖率的查找表。默认是恒等表；实验环境变量要求压暗细笔画时才不是。
@@ -118,6 +122,9 @@ pub struct Text {
     /// Windows：系统的字形栅格化器；`None` 表示不用（环境变量关掉了，或建不出来）。
     #[cfg(windows)]
     gdi: Option<gdi::Gdi>,
+    /// Experimental hinted skrifa rasterization on Linux; off unless the hidden opt-in asks for it.
+    #[cfg(all(target_os = "linux", feature = "text-hinting"))]
+    hinting: Option<skrifa_hint::Hinting>,
 }
 
 impl Default for Text {
@@ -157,6 +164,8 @@ impl Text {
             )),
             #[cfg(windows)]
             gdi: system_rasterizer_with_gray(gray),
+            #[cfg(all(target_os = "linux", feature = "text-hinting"))]
+            hinting: skrifa_hint::Hinting::from_env(),
         }
     }
 
@@ -231,12 +240,11 @@ impl Text {
             let Some(font) = self.font(i) else { continue };
             let id = font.glyph_id(c);
             if id.0 != 0 {
-                return Some(rasterize(font, id, em, &lut));
+                return raster_slot::rasterize_slot(self, i, id, em, &lut);
             }
             first_usable.get_or_insert(i);
         }
-        let font = self.font(first_usable?)?;
-        Some(rasterize(font, GlyphId(0), em, &lut))
+        raster_slot::rasterize_slot(self, first_usable?, GlyphId(0), em, &lut)
     }
 
     /// 字符的水平步进（像素）。
@@ -345,9 +353,7 @@ impl Text {
             return Some(g.clone());
         }
         let lut = self.coverage;
-        let g = self
-            .font(slot)
-            .map(|f| rasterize(f, GlyphId(id), em, &lut))?;
+        let g = raster_slot::rasterize_slot(self, slot, GlyphId(id), em, &lut)?;
         let g = Rc::new(g);
         self.shaped.insert(key, g.clone());
         Some(g)
@@ -598,45 +604,6 @@ fn coverage_lut(percent: u32) -> [u8; 256] {
         let x = i as f64 / 255.0;
         (255.0 * x.powf(gamma)).round() as u8
     })
-}
-
-fn rasterize(font: &FontRef<'static>, id: GlyphId, em: u32, lut: &[u8; 256]) -> Glyph {
-    let scale = px_scale(font, em as f32);
-    let advance = font.as_scaled(scale).h_advance(id).round() as i32;
-    let glyph = id.with_scale_and_position(scale, point(0.0, 0.0));
-    match font.outline_glyph(glyph) {
-        Some(outline) => {
-            let b = outline.px_bounds();
-            let (w, h) = (b.width().ceil() as usize, b.height().ceil() as usize);
-            let mut coverage = vec![0u8; w * h];
-            outline.draw(|x, y, c| {
-                let (x, y) = (x as usize, y as usize);
-                if x < w && y < h {
-                    let raw = (c * 255.0).round().clamp(0.0, 255.0) as usize;
-                    coverage[y * w + x] = lut[raw];
-                }
-            });
-            Glyph {
-                w,
-                h,
-                left: b.min.x.floor() as i32,
-                top: b.min.y.floor() as i32,
-                advance,
-                lcd: false,
-                coverage,
-            }
-        }
-        // 空格等没有轮廓的字符：只占位
-        None => Glyph {
-            w: 0,
-            h: 0,
-            left: 0,
-            top: 0,
-            advance,
-            lcd: false,
-            coverage: Vec::new(),
-        },
-    }
 }
 
 #[cfg(windows)]
@@ -1281,6 +1248,45 @@ mod tests {
         let mut t = Text::new_gray();
         assert!(t.mask("", 16).is_none());
         assert!(t.mask("  \t", 16).is_none());
+    }
+
+    /// The Linux hinting experiment must not perturb pikna's layout metrics: it changes only
+    /// how the outlines are grid-fitted. If no system font exists, the existing text tests skip
+    /// in the same way.
+    #[cfg(all(target_os = "linux", feature = "text-hinting"))]
+    #[test]
+    fn the_linux_hinting_experiment_keeps_width_and_produces_ink() {
+        let mut control = Text::new_gray();
+        if !control.available() {
+            return;
+        }
+        let control_width = control.width("Hi", 16);
+        let mut hinted = Text::new_gray();
+        hinted.hinting = Some(skrifa_hint::Hinting::new(skrifa_hint::Experiment::Light));
+        assert_eq!(hinted.width("Hi", 16), control_width);
+        let mask = hinted
+            .mask("Hi", 16)
+            .expect("hinted text should produce a mask");
+        assert!(mask.coverage.iter().any(|&coverage| coverage > 0));
+    }
+
+    /// Shaped text uses the same slot rasterization path as unshaped text. Arabic fonts are not
+    /// installed everywhere, so absence of a shaped layout is a skip rather than a failure.
+    #[cfg(all(target_os = "linux", feature = "text-hinting", feature = "shaping"))]
+    #[test]
+    fn the_linux_hinting_experiment_covers_shaped_glyphs() {
+        let mut t = Text::new_gray();
+        if !t.available() {
+            return;
+        }
+        t.hinting = Some(skrifa_hint::Hinting::new(skrifa_hint::Experiment::Light));
+        if t.shaped_layout("صورة", 14).is_none() {
+            return;
+        }
+        let mask = t
+            .mask("صورة", 14)
+            .expect("shaped text should produce a mask");
+        assert!(mask.coverage.iter().any(|&coverage| coverage > 0));
     }
 
     #[test]

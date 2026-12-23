@@ -1812,6 +1812,7 @@ name = "pikna"
 version = "0.1.0-rc.2"
 dependencies = [
  "ab_glyph",
+ "ab_glyph_rasterizer",
  "accesskit",
  "accesskit_winit",
  "astc-decode",
@@ -1837,6 +1838,7 @@ dependencies = [
  "rar-codec",
  "resvg",
  "ruzstd",
+ "skrifa 0.49.0",
  "softbuffer",
  "texture2ddecoder",
  "tiff",
