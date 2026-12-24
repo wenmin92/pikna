@@ -140,8 +140,8 @@ If the service starts and the runner is online in GitHub again, stop here.
 
 ## Disk space and caches
 
-- On Windows, `target` is a compilation cache kept across CI runs, not a build artifact. On 2026-12-24, after the Windows leg of `166d9b2` finished, it measured 15,550,178,762 bytes (14.48 GiB), and the whole checkout directory measured 14.55 GiB; the new step in that CI run recorded `target/: 14.5 GiB` before the tests.
-- In WSL, `target` measured 10,874,257,253 bytes (10.13 GiB) on the same day, and the whole checkout directory measured 10.19 GiB. Linux `du -sh` displays 10.13 GiB as `11G`; record bytes or GiB, not that one-digit `G` value.
+- On Windows, `target` is a compilation cache kept across CI runs, not a build artifact. The existing growth curve uses the **file length summed by directory entry**: hard-linked copies made by cargo count once for every name. The first three points are 15,550,178,762 at `166d9b2`, 15,550,178,850 at `312a518`, and 15,550,178,938 bytes at `7814998` (after each Windows leg; about 14.48 GiB, +88 each time). At the third point, deduplicating by inode gives 15,074,728,305 bytes (14.04 GiB), 475,450,633 less. That deduplicated series only starts at the third point and cannot be projected backward.
+- In WSL, the existing `target` curve uses **file bytes deduplicated by inode**: the first three points are 10,874,257,253 at `166d9b2`, 10,874,257,341 at `312a518`, and 10,874,257,429 bytes at `7814998` (about 10.13 GiB, +88 each time). At the third point, summing by directory entry instead gives 11,380,190,845 bytes, 505,933,416 more. Do not compare the Windows directory-entry series sideways with the deduplicated WSL series. Linux `du -sh` displays 10.13 GiB as `11G`; record bytes or GiB, not that one-digit `G` value.
 - The current decision is to measure first and not set a cleanup threshold: record three to five real CI runs, then decide from the growth curve. Do not clean merely because one measurement looks large; cleaning turns the next CI run into a full rebuild.
 - Any cleanup may happen only while the runner is idle and no `Runner.Worker` exists, and it must be written into an issue first. A busy `target\release\pikna.exe` has already made the Windows size-gate link step fail; cleanup itself can create the same kind of file lock.
 - The Cargo registry and toolchain caches are not part of this `target` account: on Windows they are in `C:\rust\cargo` and `C:\rust\rustup`; in WSL they are in the runner user’s home directory. Count them separately when accounting for disk space.
@@ -161,4 +161,4 @@ If the service starts and the runner is online in GitHub again, stop here.
 - After the reboot on 2026-12-24, the security intelligence version was already `1.467.146.0`, and a minimal PowerShell command exited in about one second. Whether the recovery came from the reboot or the new signature version was not proven separately.
 - If it happens again, save a minimal reproduction, process creation times and a dump stack before cleaning up or disabling any automation. The fuller machine-level evidence is in the maintainer’s private devcon machine archive; public records should contain only the conclusion and shareable evidence.
 
-<!-- translated-from: b8b428fd9077 -->
+<!-- translated-from: c74c80711c1d -->
