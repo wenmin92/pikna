@@ -114,7 +114,7 @@ cargo test --locked -p pikna --bins -- 名字里的字
 
 开发这台电脑（EVO-X1Pro）本身的下载、网络、SmartScreen、Windows 窗口自动化、WSL/WSLg 半真机验证与子进程测试床门道，已迁到 devcon 机器层：`machines/evo-x1pro-windows.md`（索引技能 `/devcon:machine-environments`；devcon 目前是维护者的私有仓库）。做本机真机验证、下载链验证、窗口输入投递、WSL 测试床或“只在这台机器上发生”的排查时先读它；那些事实只适用于 EVO-X1Pro，不代表 CI runner、云 session 或其他机器。
 
-归属边界：本机 WSL 里那个名为 `gha-runner` 的发行版不是本仓库已确认的 CI runner（角色未核实，勿碰）；它只是 EVO-X1Pro 的机器事实，细节在 devcon 机器层。本仓库认可的 runner 拓扑以下节为准。
+归属边界：本机 WSL 里名为 `gha-runner` 的发行版就是本仓库 Linux x86_64 的自托管 runner（GitHub runner 名 `EVO-X1PRO-WSL`，2026-12-24 已核实 `/actions-runner/runsvc.sh` 在跑）；它是生产 CI 环境，别进里面做实验、别停它的进程。它只是 EVO-X1Pro 的机器事实，细节在 devcon 机器层。本仓库认可的 runner 拓扑以下节为准。
 
 ## CI 与发布
 
@@ -122,12 +122,13 @@ cargo test --locked -p pikna --bins -- 名字里的字
 
 - CI 的四个成品任务跑在自托管的 runner 上：Windows（GNU 工具链）、Linux arm64、Linux x86_64（在 Windows 那台电脑的 WSL 里）、macOS（Apple 芯片）。Windows 与 WSL 是**同一台电脑**，出口带宽总共约 1 MB/s：别设计需要大量下载的流程，也别让这两个任务同时跑。
 - `ci.yml` 另有两条 GitHub 托管 runner 上的后备检查：`hosted-linux` 与 `hosted-windows`（Issue #38）。它们在推送、同仓库合并请求与手动运行时检查格式、i18n、clippy 与测试，不跑体积门与冒烟、不上传产物，所以不能替代自托管的成品门。手动运行 `ci.yml` 时把 `backup_only` 选成 `true`，可以只演练这两条后备检查，不占自托管 runner。
-- 开发用的这台电脑和 runner 不是同一台：Windows 的 runner 在另一台电脑（与它的 WSL）上，`C:\actions-runner` 在那边，本机没有这个目录。本机看不到 runner 的进程与文件，CI 出了问题只能读日志，或请维护者去那台机器上看。别凭印象假定“这台就是 runner”，先看一眼有没有 `C:\actions-runner`。
+- 开发用的这台电脑就是 Windows 与 Linux x86_64 两条腿的自托管 runner（2026-12-23 迁来，2026-12-24 核实）：Windows 侧是 `C:\actions-runner` 与 Windows 服务 `actions.runner.wenmin92-pikna.EVO-X1PRO`；Linux x86_64 侧是 WSL 发行版 `gha-runner` 里的 `/actions-runner`（agent `EVO-X1PRO-WSL`）。因此 CI 的文件锁、进程残留、PowerShell/AMSI 这类问题可以在本机直接取证；反过来说，别把这两个目录/发行版当普通实验场，别结束 `Runner*` 进程或清 `_work`。
 - 仓库是公开的，而 CI 的成品任务跑在自托管的 runner 上，所以分叉来的合并请求的工作流**必须先由维护者批准**才会跑：仓库设置 Settings → Actions → General → Fork pull request workflows 里选 “Require approval for all external contributors”，别关。`ci.yml` 里已经让分叉来的合并请求不上自托管 runner，并另配了一个跑在 GitHub 托管 runner 上的轻量任务（`fork-pr`，还没在真实的分叉合并请求上跑过），但这些条件不是安全边界（合并请求跑的是它自己那份 ci.yml），真正的闸门是那条批准设置。批准别人的工作流之前，先看 `.github/workflows/`、`build.rs` 与依赖有没有被改。清单与验收在 Issue #18。
 
 ### 盯 CI 的运维方法
 
 - 推送之后盯 CI 的做法（都在 PowerShell 里试过）：同一分支上一次推送的运行还没跑完就再推，会把它取消（`ci.yml` 里的 `concurrency`），所以先等它跑完。只重跑失败的任务要等整个运行结束，嫌慢就先 `POST repos/wenmin92/pikna/actions/runs/<运行号>/cancel`，再 `POST …/rerun-failed-jobs`（被取消的也算失败的，依赖它们的任务会一起重跑）。
+- `backup_only=true` 的手动演练虽然只占 GitHub 托管 runner，仍与同一 ref 的推送运行共用一个 concurrency 组：在推送 CI 进行中发起会把自托管腿取消。演练前先看 Actions 是否空闲；若自托管腿已经卡死，取消也许正是想要的，但要知道会发生（2026-12-24 实测）。
 - 读日志用 `gh run view --job <作业号> --log`；`--json` 的逗号列表要加引号。出口走本地代理时 `gh` 的 `EOF` 与日志存储连接怪癖已记入 devcon 机器层。
 
 ### Linux 成品的 zig/glibc 链
