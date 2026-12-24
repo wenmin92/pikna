@@ -130,7 +130,7 @@ cargo test --locked -p pikna --bins -- 名字里的字
 
 - 推送之后盯 CI 的做法（都在 PowerShell 里试过）：同一分支上一次推送的运行还没跑完就再推，会把它取消（`ci.yml` 里的 `concurrency`），所以先等它跑完。只重跑失败的任务要等整个运行结束，嫌慢就先 `POST repos/wenmin92/pikna/actions/runs/<运行号>/cancel`，再 `POST …/rerun-failed-jobs`（被取消的也算失败的，依赖它们的任务会一起重跑）。
 - `backup_only=true` 的手动演练虽然只占 GitHub 托管 runner，仍与同一 ref 的推送运行共用一个 concurrency 组：在推送 CI 进行中发起会把自托管腿取消。演练前先看 Actions 是否空闲；若自托管腿已经卡死，取消也许正是想要的，但要知道会发生（2026-12-24 实测）。
-- 读日志：整个运行结束后可用 `gh run view --job <作业号> --log`；运行还在进行时它会拒绝，改用 `gh api --allow-escape-sequences repos/wenmin92/pikna/actions/jobs/<作业号>/logs` 重定向落盘（Git Bash 里端点不要前导斜杠，必要时加 `MSYS_NO_PATHCONV=1`）。`--json` 的逗号列表要加引号。出口走本地代理时 `gh` 的 `EOF` 与日志存储连接怪癖已记入 devcon 机器层。
+- 读日志：整个运行结束后可用 `gh run view --job <作业号> --log`；单个 job 已结束但整个运行还在进行时它也会拒绝，改用 `gh api --allow-escape-sequences repos/wenmin92/pikna/actions/jobs/<作业号>/logs` 重定向落盘（Git Bash 里端点不要前导斜杠，必要时加 `MSYS_NO_PATHCONV=1`）。job 本身还在跑时日志 blob 尚未生成，这个接口会 404 `BlobNotFound`，此时先用 jobs API 看 step 状态，别当成仓库或权限错误。`--json` 的逗号列表要加引号。出口走本地代理时 `gh` 的 `EOF` 与日志存储连接怪癖已记入 devcon 机器层。
 
 ### Linux 成品的 zig/glibc 链
 
