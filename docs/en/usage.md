@@ -166,9 +166,10 @@ Compared with Vieas’s editing window, there are a few trade-offs here; see [Kn
 
 First choose the format and parameters in the panel, then choose the location in the system’s save dialog. The panel calculates the real size of the compressed file live, and you can check “Preview the compressed picture” to see on the picture itself what the compression looks like. The panel shows only the options that go with the chosen format: saving as PNG has no “Quality”, saving as BMP has no “PNG compression”, and also no comment and no “Keep EXIF” (BMP has no room for them); when you change the format the options come and go, and values you have already set are kept and are still there when you switch back. Options that matter only when another option is set stay in place, grayed out: dithering when the colors have not been reduced, quality when “Lossless save” is checked. Hover over an option (or select it with `Tab`); one or two sentences below the divider at the bottom of the panel explain what it does; a grayed-out option (you can still hover over it, but `Tab` cannot reach it) explains why it is gray and what you have to do first to use it.
 
-- **Format**: PNG, JPG, WEBP, GIF, TIF, BMP.
+- **Format**: PNG, JPG, WEBP, GIF, TIF, BMP, AVIF.
 - **JPEG and lossy WebP**: quality; JPEG also has a size limit (the highest quality that stays within it is found automatically), subsampling (auto, 4:4:4, 4:2:2, 4:2:0) and progressive.
 - **WebP**: lossless by default (pixel-perfect); uncheck “Lossless WebP” for lossy compression, which is much smaller for photos.
+- **AVIF**: quality. Files come out smaller than lossy WebP at the same visual quality, and encoding is slower; there is no lossless mode. EXIF is carried, but the color profile cannot be embedded (a limitation of the encoder), and comments are not written.
 - **PNG, GIF, BMP**: number of colors (color reduction, Wu quantization), dithering, PNG compression effort (fast, standard, smallest). An image with no more than 256 colors is saved as indexed color automatically.
 - **Metadata**: by default it carries EXIF, the color profile and the PNG text chunks (if the output format has room for them; GIF, BMP and TIFF do not). In the “Comment” row you can write a new comment, which is written into JPEG, PNG or GIF.
 - **Animation**: only GIF can save a multi-frame animation; to get each frame as its own file, use [Export all frames](#export-all-frames). A multi-page document (multi-page TIFF, PDF, AI and DCX) is not an animation: whatever the format, only the current page is saved, and the panel says so; batch convert and the command line also convert only the first page by default, and to convert other pages or all pages, see “Which pages of a document to convert” below.
@@ -206,7 +207,7 @@ Animations that play by themselves (GIF, APNG, animated WebP, FLIC, Windows anim
 - **Nothing is overwritten**: when a folder (or file) called “name-frames” already exists, the new one is called “name-frames (2)”, then `(3)` for another clash, and so on; what exists is left as it is.
 - **What is exported is the current look**: edits not yet saved count (an edit on an animation is applied to every frame), and transparent areas stay transparent; each frame is its own complete picture, without metadata such as EXIF and the color profile, and without a frame duration (a single PNG has no place to put it).
 - **Only animations that play by themselves have this item**: still images and multi-page documents (multi-page TIFF, PDF, AI and DCX) have no frames to export, and the menu item is grayed out, with the reason given when you point at it; for the pages of a multi-page document use batch convert with the page set to `all`.
-- On the command line it is `pikna frames`, which can also change the format (PNG, JPG, WebP, GIF, TIFF, BMP), adjust the quality of JPEG and lossy WebP (`--webp-lossy` selects lossy), and export several animations at once, see the next section.
+- On the command line it is `pikna frames`, which can also change the format (PNG, JPG, WebP, GIF, TIFF, BMP, AVIF), adjust the quality of JPEG, lossy WebP, and AVIF (`--webp-lossy` selects lossy), and export several animations at once, see the next section.
 
 ### Recognize text (`Ctrl+Shift+T`)
 
@@ -1165,7 +1166,7 @@ The file type is decided by the file header, not the extension (TGA (including `
 
 ### Saving
 
-PNG, JPEG, WebP, GIF, TIFF, BMP. For the options when saving see [section 5](#5-saving-and-converting).
+PNG, JPEG, WebP, GIF, TIFF, BMP, AVIF. For the options when saving see [section 5](#5-saving-and-converting).
 
 ## 13. Memory and large files
 
