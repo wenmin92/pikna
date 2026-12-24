@@ -689,6 +689,15 @@ fi
 
 # 4. the window (only where there is an X server to try it on)
 
+process_state() {
+  local pid=$1 state=""
+  if [ -r "/proc/$pid/status" ]; then
+    state=$(sed -n 's/^State:[[:space:]]*//p' "/proc/$pid/status" | head -n 1)
+    [ -n "$state" ] && { echo "$state"; return; }
+  fi
+  if kill -0 "$pid" 2>/dev/null; then echo "running"; else echo "gone"; fi
+}
+
 # Starts an Xvfb on a display number nobody else is using and exports DISPLAY for it. A fixed number is a trap:
 # two runs of this script on one machine (two runners, or a run that was cut off) fight over it, and a window that
 # tries to open on a server the other run has just shut down fails for no reason of its own. Xvfb exits at once when
@@ -735,6 +744,16 @@ if command -v Xvfb >/dev/null 2>&1 && command -v xdotool >/dev/null 2>&1 && comm
       expect "window has a 256x256 icon" bash -c "xprop -len 4000000 -id $wid _NET_WM_ICON | grep -q '256 x 256'"
     else
       bad "the window opens"
+      echo "diagnostic: DISPLAY=${DISPLAY:-<unset>}"
+      [ -n "$xvfb_pid" ] && echo "diagnostic: Xvfb process $xvfb_pid state: $(process_state "$xvfb_pid")"
+      [ -n "$app_pid" ] && echo "diagnostic: viewer process $app_pid state: $(process_state "$app_pid")"
+      if [ -n "${DISPLAY:-}" ]; then
+        if xprop -root >/dev/null 2>&1; then
+          echo "diagnostic: xprop can still connect to the X server"
+        else
+          echo "diagnostic: xprop cannot connect to the X server"
+        fi
+      fi
       cat "$tmp/app.log" || true
     fi
 
