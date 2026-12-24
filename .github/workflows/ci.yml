@@ -3,9 +3,10 @@ name: CI
 # 每次推送与合并请求都跑：格式、静态检查、测试，再把成品量一遍体积。
 # 体积是软目标（功能优先，但要有意识地增长），预算见 tools/size-gate.ps1。
 #
-# 四个任务都跑在自己的机器上（自托管 runner），所以来自分叉（fork）的合并请求不调度到它们：
+# 四个成品任务都跑在自己的机器上（自托管 runner），所以来自分叉（fork）的合并请求不调度到它们：
 # 外人提的合并请求里的 build.rs、测试、依赖都能在这些机器上执行任意代码。本仓库内的推送与合并请求，
-# 下面的条件恒成立，行为不变。分叉的合并请求改由最后那个 fork-pr 任务在 GitHub 托管 runner 上
+# 下面的条件恒成立，行为不变。hosted-linux 与 hosted-windows 是 GitHub 托管 runner 上的后备检查
+# （Issue #38）；分叉的合并请求改由最后那个 fork-pr 任务在 GitHub 托管 runner 上
 # 检查（还没在真实的分叉合并请求上跑过）。
 # 注意：这些条件不是安全边界——合并请求跑的是它自己那份 ci.yml，改掉条件就绕过去了。真正的闸门是仓库设置里的
 # “所有外部协作者的工作流都要先批准”（Settings → Actions → General → Fork pull request workflows，
@@ -16,6 +17,15 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      backup_only:
+        description: 只跑 GitHub 托管后备检查（演练用，不占自托管 runner）
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -33,7 +43,9 @@ jobs:
   # 体积门槛量的也是这一个（本地开发用的同样是它）。
   windows:
     name: Windows (GNU)
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: >-
+      (github.event_name != 'workflow_dispatch' || inputs.backup_only != 'true') &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: [self-hosted, Windows]
     timeout-minutes: 40
     steps:
@@ -154,7 +166,9 @@ jobs:
 
   linux:
     name: Linux (arm64)
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: >-
+      (github.event_name != 'workflow_dispatch' || inputs.backup_only != 'true') &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: [self-hosted, Linux, ARM64]
     timeout-minutes: 60
     env:
@@ -255,7 +269,10 @@ jobs:
     needs: windows
     # windows 失败了这一路也照跑（两边各管各的结果）；只有整次运行被取消（比如又推了新提交）才跳过。
     # 同样，来自分叉的合并请求不上自托管 runner
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    if: >-
+      cancelled() == false &&
+      (github.event_name != 'workflow_dispatch' || inputs.backup_only != 'true') &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 60
     env:
@@ -359,7 +376,9 @@ jobs:
   # 没有人在上面用过图形界面，也没有驱动窗口的冒烟测试（CI 的 Mac 上有人的桌面，不开窗口）。
   macos:
     name: macOS
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: >-
+      (github.event_name != 'workflow_dispatch' || inputs.backup_only != 'true') &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: [self-hosted, macOS]
     timeout-minutes: 40
     steps:
@@ -419,6 +438,118 @@ jobs:
           path: stage/*
           if-no-files-found: error
           retention-days: 1
+
+  # GitHub 托管的 Linux 后备检查（Issue #38）：自托管 runner 关机、断网或排队时，至少还能在
+  # 同一提交上得到格式、i18n、静态检查与测试结果。只在可信事件上跑；分叉的合并请求仍由最后的
+  # fork-pr 任务负责，避免外部代码污染缓存。托管 runner 是用完即弃的虚拟机，不跑体积门与冒烟，
+  # 不上传产物，也没有 secrets（顶层权限只读）。
+  hosted-linux:
+    name: Linux checks (GitHub-hosted)
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      # 与自托管 Linux 对齐：HEIC/AVIF 运行时加载系统 libheif，CJK 测试要有汉字字体。
+      # 托管 runner 用完即弃，每次安装；包很小，GitHub 托管机器的出口也不是自托管那条窄链路。
+      - name: HEIF and CJK test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libheif1 libheif-plugin-aomdec libheif-plugin-libde265 fonts-wqy-microhei
+
+      - name: Format
+        run: cargo fmt --all -- --check
+
+      - name: i18n tool self-test
+        run: python3 tools/i18n/migrate.py selftest
+
+      - name: i18n check
+        run: python3 tools/i18n/migrate.py check
+
+      - name: Release tools self-test
+        run: python3 tools/release.py --selftest
+
+      - name: Clippy (all features)
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Clippy (no optional features)
+        run: cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings
+
+      - name: Test
+        env:
+          PIKNA_REQUIRE_HEIF: "1"
+          PIKNA_REQUIRE_CJK_FONT: "1"
+        run: cargo test --locked --workspace
+
+  # GitHub 托管的 Windows 后备检查（Issue #38）：Windows 特有 cfg 的 clippy 与测试不能只靠 Linux。
+  # 同样只在可信事件上跑；分叉的合并请求由 fork-pr 负责。GNU 工具链与自托管/发布链一致，
+  # MinGW-w64 用托管镜像里自带的 MSYS2。
+  hosted-windows:
+    name: Windows checks (GitHub-hosted)
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: MinGW-w64
+        id: msys2-hosted
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          release: false
+          cache: false
+          update: false
+          install: mingw-w64-x86_64-gcc
+
+      - name: Rust (x86_64-pc-windows-gnu)
+        shell: pwsh
+        run: |
+          Add-Content $env:GITHUB_PATH '${{ steps.msys2-hosted.outputs.msys2-location }}\mingw64\bin'
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal --component rustfmt --component clippy
+          rustup default stable-x86_64-pc-windows-gnu
+
+      - name: Toolchain versions
+        shell: pwsh
+        run: |
+          rustc -Vv
+          gcc --version
+          windres --version
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Format
+        run: cargo fmt --all -- --check
+
+      - name: i18n tool self-test
+        run: python tools/i18n/migrate.py selftest
+
+      - name: i18n check
+        run: python tools/i18n/migrate.py check
+
+      - name: Release tools self-test
+        run: python tools/release.py --selftest
+
+      - name: Clippy (all features)
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Clippy (no optional features)
+        run: cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings
+
+      - name: Test
+        run: cargo test --locked --workspace
 
   # 来自分叉（fork）的合并请求：上面四个任务的条件把它们挡在自托管 runner 之外，改在 GitHub 托管的 runner 上
   # 做一遍轻量的检查（格式、英文化守门、静态检查、测试）。托管 runner 是用完即弃的虚拟机，外人的代码

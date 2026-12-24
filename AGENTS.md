@@ -120,9 +120,10 @@ cargo test --locked -p pikna --bins -- 名字里的字
 
 ### Runner 拓扑与安全闸门
 
-- CI 全部跑在自托管的 runner 上：Windows（GNU 工具链）、Linux arm64、Linux x86_64（在 Windows 那台电脑的 WSL 里）、macOS（Apple 芯片）。Windows 与 WSL 是**同一台电脑**，出口带宽总共约 1 MB/s：别设计需要大量下载的流程，也别让这两个任务同时跑。
+- CI 的四个成品任务跑在自托管的 runner 上：Windows（GNU 工具链）、Linux arm64、Linux x86_64（在 Windows 那台电脑的 WSL 里）、macOS（Apple 芯片）。Windows 与 WSL 是**同一台电脑**，出口带宽总共约 1 MB/s：别设计需要大量下载的流程，也别让这两个任务同时跑。
+- `ci.yml` 另有两条 GitHub 托管 runner 上的后备检查：`hosted-linux` 与 `hosted-windows`（Issue #38）。它们在推送、同仓库合并请求与手动运行时检查格式、i18n、clippy 与测试，不跑体积门与冒烟、不上传产物，所以不能替代自托管的成品门。手动运行 `ci.yml` 时把 `backup_only` 选成 `true`，可以只演练这两条后备检查，不占自托管 runner。
 - 开发用的这台电脑和 runner 不是同一台：Windows 的 runner 在另一台电脑（与它的 WSL）上，`C:\actions-runner` 在那边，本机没有这个目录。本机看不到 runner 的进程与文件，CI 出了问题只能读日志，或请维护者去那台机器上看。别凭印象假定“这台就是 runner”，先看一眼有没有 `C:\actions-runner`。
-- 仓库是公开的，而 CI 跑在自托管的 runner 上，所以分叉来的合并请求的工作流**必须先由维护者批准**才会跑：仓库设置 Settings → Actions → General → Fork pull request workflows 里选 “Require approval for all external contributors”，别关。`ci.yml` 里已经让分叉来的合并请求不上自托管 runner，并另配了一个跑在 GitHub 托管 runner 上的轻量任务（`fork-pr`，还没在真实的分叉合并请求上跑过），但这些条件不是安全边界（合并请求跑的是它自己那份 ci.yml），真正的闸门是那条批准设置。批准别人的工作流之前，先看 `.github/workflows/`、`build.rs` 与依赖有没有被改。清单与验收在 Issue #18。
+- 仓库是公开的，而 CI 的成品任务跑在自托管的 runner 上，所以分叉来的合并请求的工作流**必须先由维护者批准**才会跑：仓库设置 Settings → Actions → General → Fork pull request workflows 里选 “Require approval for all external contributors”，别关。`ci.yml` 里已经让分叉来的合并请求不上自托管 runner，并另配了一个跑在 GitHub 托管 runner 上的轻量任务（`fork-pr`，还没在真实的分叉合并请求上跑过），但这些条件不是安全边界（合并请求跑的是它自己那份 ci.yml），真正的闸门是那条批准设置。批准别人的工作流之前，先看 `.github/workflows/`、`build.rs` 与依赖有没有被改。清单与验收在 Issue #18。
 
 ### 盯 CI 的运维方法
 
