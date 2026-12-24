@@ -412,7 +412,7 @@ fn inverse(m: &Matrix) -> Option<Matrix> {
 
 /// 色度坐标 (x, y) → XYZ（亮度 Y 取 1）。y 不是正数的没有意义。
 fn xyz(x: f64, y: f64) -> Option<[f64; 3]> {
-    (y > 0.0 && x.is_finite() && y.is_finite()).then(|| [x / y, 1.0, (1.0 - x - y) / y])
+    (y > 0.0 && x.is_finite() && y.is_finite()).then_some([x / y, 1.0, (1.0 - x - y) / y])
 }
 
 /// 一套原色与白点 → 线性 RGB 到 XYZ 的矩阵。
