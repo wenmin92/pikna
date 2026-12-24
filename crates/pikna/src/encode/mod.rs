@@ -392,7 +392,7 @@ impl Default for Options {
             webp_quality: 90,
             webp_lossless: true,
             #[cfg(feature = "avif-out")]
-            avif_quality: 80,
+            avif_quality: 90,
             #[cfg(feature = "avif-out")]
             avif_speed: 6,
             jpeg_sampling: Sampling::Auto,
