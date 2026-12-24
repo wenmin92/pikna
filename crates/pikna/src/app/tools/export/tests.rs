@@ -181,6 +181,28 @@ fn the_quality_slider_is_only_for_jpeg() {
     assert!(!tool.form.is_hidden(QUALITY) && tool.form.field_enabled(QUALITY));
 }
 
+#[cfg(feature = "avif-out")]
+fn avif() -> usize {
+    Format::ALL.iter().position(|&f| f == Format::Avif).unwrap()
+}
+
+#[cfg(feature = "avif-out")]
+#[test]
+fn avif_shows_the_quality_slider_but_not_the_jpeg_rows() {
+    let mut tool = open_with(tagged(40, 30), Format::Png, None);
+    assert!(tool.form.is_hidden(QUALITY), "PNG 没有质量滑块");
+    choose(&mut tool, avif());
+    assert!(!tool.form.is_hidden(QUALITY) && tool.form.field_enabled(QUALITY));
+    assert!(tool.form.is_hidden(LIMIT), "大小上限是 JPEG 的");
+    assert!(tool.form.is_hidden(SAMPLING), "色度采样是 JPEG 的");
+    assert!(tool.form.is_hidden(PROGRESSIVE), "渐进式是 JPEG 的");
+    set_quality(&mut tool, 72.0);
+    let choice = state_of(&tool).choice(&tool.form);
+    assert_eq!(choice.opts.avif_quality, 72);
+    choose(&mut tool, png());
+    assert!(tool.form.is_hidden(QUALITY), "换回 PNG 就收起来");
+}
+
 /// “保留 EXIF……”那一项在、而且能用。
 fn meta_live(tool: &Tool) -> bool {
     !tool.form.is_hidden(META) && tool.form.field_enabled(META)

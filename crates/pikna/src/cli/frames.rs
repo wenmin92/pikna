@@ -126,6 +126,8 @@ fn run_with(job: &Job, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
         jpeg_quality: job.quality,
         webp_quality: job.quality,
         webp_lossless: job.webp_lossless,
+        #[cfg(feature = "avif-out")]
+        avif_quality: job.quality,
         ..Options::default()
     };
     let total = inputs.len();

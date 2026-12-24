@@ -61,11 +61,12 @@ jobs:
         with:
           msystem: MINGW64
           # 用本机已装好的 C:\msys64：既不下载基础包，也不在 CI 里联网拉 pacman 包
-          # （本机出口带宽仅约 1 MB/s，并行下载会触发 pacman 的 "Operation too slow"）
+          # （本机出口带宽仅约 1 MB/s，并行下载会触发 pacman 的 "Operation too slow"）。
+          # nasm 已在本机 MSYS2 装好（--needed 对装过的包是空操作）：rav1e 的 x86_64 汇编要它
           release: false
           cache: false
           update: false
-          install: mingw-w64-x86_64-gcc
+          install: mingw-w64-x86_64-gcc mingw-w64-x86_64-nasm
 
       - name: Rust (x86_64-pc-windows-gnu)
         shell: pwsh
@@ -309,11 +310,12 @@ jobs:
       # 缺了就在这一步点名失败，免得编译、测试跑了十几分钟才在体积门或冒烟测试里暴露。
       # 缺系统包的话，在 runner 上装一次（Debian 13 / Ubuntu 24.04 的包名）：
       #   sudo apt-get install -y --no-install-recommends libheif1 libheif-plugin-aomdec libheif-plugin-libde265 \
-      #     fonts-wqy-microhei xvfb x11-utils xdotool desktop-file-utils libxkbcommon-x11-0
+      #     fonts-wqy-microhei xvfb x11-utils xdotool desktop-file-utils libxkbcommon-x11-0 nasm
+      # nasm 是 rav1e 的 x86_64 汇编要用的（AVIF 输出，#24/#30）
       # 另外要 PowerShell 7（pwsh，体积门用）、python3、C 编译器（cc，链接要用）与 rustup。
       - name: Check system packages
         run: |
-          dpkg -s libheif1 libheif-plugin-aomdec libheif-plugin-libde265 fonts-wqy-microhei xvfb x11-utils xdotool desktop-file-utils libxkbcommon-x11-0 > /dev/null
+          dpkg -s libheif1 libheif-plugin-aomdec libheif-plugin-libde265 fonts-wqy-microhei xvfb x11-utils xdotool desktop-file-utils libxkbcommon-x11-0 nasm > /dev/null
           for tool in cc pwsh python3 readelf curl xz; do
             command -v "$tool" > /dev/null || { echo "::error::runner 上没有 $tool"; exit 1; }
           done
@@ -477,7 +479,7 @@ jobs:
       - name: HEIF and CJK test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libheif1 libheif-plugin-aomdec libheif-plugin-libde265 fonts-wqy-microhei
+          sudo apt-get install -y --no-install-recommends libheif1 libheif-plugin-aomdec libheif-plugin-libde265 fonts-wqy-microhei nasm
 
       - name: Format
         run: cargo fmt --all -- --check
@@ -524,7 +526,7 @@ jobs:
           release: false
           cache: false
           update: false
-          install: mingw-w64-x86_64-gcc
+          install: mingw-w64-x86_64-gcc mingw-w64-x86_64-nasm
 
       - name: Rust (x86_64-pc-windows-gnu)
         shell: pwsh
@@ -582,6 +584,10 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt --component clippy
           rustup default stable
+
+      # nasm：rav1e 的 x86_64 汇编要它（AVIF 输出）；托管 ubuntu 镜像不带
+      - name: nasm
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends nasm
 
       - name: Format
         run: cargo fmt --all -- --check

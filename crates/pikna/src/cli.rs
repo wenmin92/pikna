@@ -94,6 +94,9 @@ pub struct Job {
     pub quality: u8,
     /// WebP 用无损保存；`--webp-lossy` 改成有损（质量同 `quality`）。
     pub webp_lossless: bool,
+    /// AVIF 编码速度（1..=10，`--avif-speed`）；越大越快、文件越大。
+    #[cfg(feature = "avif-out")]
+    pub avif_speed: u8,
     /// JPEG 的色度采样、渐进式、大小上限（字节）；只对输出成 JPEG 的有用。
     pub sampling: Sampling,
     pub progressive: bool,
@@ -125,6 +128,10 @@ impl Job {
                 jpeg_quality: self.quality,
                 webp_quality: self.quality,
                 webp_lossless: self.webp_lossless,
+                #[cfg(feature = "avif-out")]
+                avif_quality: self.quality,
+                #[cfg(feature = "avif-out")]
+                avif_speed: self.avif_speed,
                 jpeg_sampling: self.sampling,
                 jpeg_progressive: self.progressive,
                 jpeg_max_bytes: self.max_bytes,

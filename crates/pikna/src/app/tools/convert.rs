@@ -569,7 +569,8 @@ impl State {
         let webp = outputs.iter().any(|f| f.is_webp());
         webp_rows::show(form, WEBP, webp);
         let lossy_webp = webp && !webp_rows::read(form, WEBP);
-        form.set_field_hidden(QUALITY, !jpeg && !lossy_webp);
+        let avif = outputs.iter().any(|f| f.is_avif());
+        form.set_field_hidden(QUALITY, !jpeg && !lossy_webp && !avif);
         jpeg_rows::show(form, JPEG, jpeg);
         color_rows::arrange(form, COLORS, &outputs);
         form.set_field_hidden(META, !outputs.iter().any(|f| f.keeps_metadata()));
@@ -741,6 +742,8 @@ impl State {
             jpeg_quality: quality,
             webp_quality: quality,
             webp_lossless: webp_rows::read(form, WEBP),
+            #[cfg(feature = "avif-out")]
+            avif_quality: quality,
             strip_location: form.checked(STRIP),
             ..Options::default()
         };

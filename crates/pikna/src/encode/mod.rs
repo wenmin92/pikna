@@ -9,6 +9,8 @@
 //! （EXIF 里的方向在解码时已改成 1，像素也已摆正）；GIF、BMP、TIFF 装不下，就不带。
 //! 注释（JPEG、PNG、GIF 装得下）另有 [`Options::comment`]：可以写一段新的，也可以跟着元数据带走原来的。
 
+#[cfg(feature = "avif-out")]
+mod avif;
 mod bmp;
 #[cfg(feature = "gif")]
 mod gif;
@@ -50,6 +52,8 @@ pub enum Format {
     #[cfg(feature = "tiff")]
     Tiff,
     Bmp,
+    #[cfg(feature = "avif-out")]
+    Avif,
 }
 
 impl Format {
@@ -70,6 +74,9 @@ impl Format {
             Format::Webp if opts.webp_lossless => 12,
             #[cfg(feature = "webp")]
             Format::Webp => 16,
+            // rav1e 要留参考帧、重建帧与率失真搜索的缓冲；16MP 实测峰值折算每像素十几字节，取 20 留余量
+            #[cfg(feature = "avif-out")]
+            Format::Avif => 20,
         }
     }
 
@@ -84,6 +91,8 @@ impl Format {
         #[cfg(feature = "tiff")]
         Format::Tiff,
         Format::Bmp,
+        #[cfg(feature = "avif-out")]
+        Format::Avif,
     ];
 
     /// 对话框里显示的名字。
@@ -98,6 +107,8 @@ impl Format {
             #[cfg(feature = "tiff")]
             Format::Tiff => "TIFF",
             Format::Bmp => "BMP",
+            #[cfg(feature = "avif-out")]
+            Format::Avif => "AVIF",
         }
     }
 
@@ -113,6 +124,8 @@ impl Format {
             #[cfg(feature = "tiff")]
             Format::Tiff => &["tif", "tiff"],
             Format::Bmp => &["bmp"],
+            #[cfg(feature = "avif-out")]
+            Format::Avif => &["avif"],
         }
     }
 
@@ -140,6 +153,15 @@ impl Format {
         }
     }
 
+    /// 是不是 AVIF（特性关掉时没有这个变体；面板据此决定质量滑块显不显示）。
+    pub fn is_avif(self) -> bool {
+        match self {
+            #[cfg(feature = "avif-out")]
+            Format::Avif => true,
+            _ => false,
+        }
+    }
+
     /// 能保存多帧动画。
     pub fn animated(self) -> bool {
         match self {
@@ -150,6 +172,8 @@ impl Format {
             Format::Webp => false,
             #[cfg(feature = "tiff")]
             Format::Tiff => false,
+            #[cfg(feature = "avif-out")]
+            Format::Avif => false,
         }
     }
 
@@ -164,6 +188,8 @@ impl Format {
             Format::Webp => false,
             #[cfg(feature = "tiff")]
             Format::Tiff => false,
+            #[cfg(feature = "avif-out")]
+            Format::Avif => false,
         }
     }
 
@@ -178,6 +204,9 @@ impl Format {
             #[cfg(feature = "tiff")]
             Format::Tiff => false,
             Format::Bmp => false,
+            // ravif 装得下 EXIF 但装不下 ICC 配置文件（见 encode/avif.rs）；有 ICC 的图照样写 EXIF
+            #[cfg(feature = "avif-out")]
+            Format::Avif => true,
         }
     }
 
@@ -193,6 +222,8 @@ impl Format {
             #[cfg(feature = "tiff")]
             Format::Tiff => false,
             Format::Bmp => false,
+            #[cfg(feature = "avif-out")]
+            Format::Avif => false,
         }
     }
 
@@ -210,6 +241,8 @@ impl Format {
             #[cfg(feature = "tiff")]
             Format::Tiff => false,
             Format::Bmp => false,
+            #[cfg(feature = "avif-out")]
+            Format::Avif => false,
         }
     }
 }
@@ -282,6 +315,12 @@ pub struct Options {
     pub webp_quality: u8,
     /// WebP 用无损（VP8L）保存。关掉改用有损（VP8）：照片类的图小得多，但像素会变。
     pub webp_lossless: bool,
+    /// AVIF 质量，1..=100（ravif 的量化尺，与 JPEG 的不是同一套，见 issue #24 的测量）。
+    #[cfg(feature = "avif-out")]
+    pub avif_quality: u8,
+    /// AVIF 编码速度，1..=10（rav1e 的 speed：越大越快、文件越大；6 是体积与速度的折中）。
+    #[cfg(feature = "avif-out")]
+    pub avif_speed: u8,
     /// JPEG 的色度采样。
     pub jpeg_sampling: Sampling,
     /// 渐进式 JPEG：先出整幅的模糊轮廓，再逐步清晰（网页上边下边看）；文件通常也小几个百分点。
@@ -352,6 +391,10 @@ impl Default for Options {
             jpeg_quality: 90,
             webp_quality: 90,
             webp_lossless: true,
+            #[cfg(feature = "avif-out")]
+            avif_quality: 80,
+            #[cfg(feature = "avif-out")]
+            avif_speed: 6,
             jpeg_sampling: Sampling::Auto,
             jpeg_progressive: false,
             jpeg_max_bytes: None,
@@ -421,6 +464,8 @@ fn encode_frames(
         Format::Gif => plain(gif::encode(frames, opts)),
         #[cfg(feature = "tiff")]
         Format::Tiff => plain(tiff::encode(bmp, opts)),
+        #[cfg(feature = "avif-out")]
+        Format::Avif => plain(avif::encode(bmp, opts)),
     }
 }
 

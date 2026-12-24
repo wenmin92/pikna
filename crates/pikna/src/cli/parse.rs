@@ -514,6 +514,8 @@ pub fn parse(args: &[OsString]) -> Result<Command, String> {
         format: None,
         quality: Options::default().jpeg_quality,
         webp_lossless: true,
+        #[cfg(feature = "avif-out")]
+        avif_speed: 6,
         sampling: Sampling::default(),
         progressive: false,
         max_bytes: None,
@@ -582,6 +584,8 @@ pub fn parse(args: &[OsString]) -> Result<Command, String> {
             "--sampling" => job.sampling = parse_sampling(name, &arg_text!())?,
             "--progressive" => job.progressive = true,
             "--webp-lossy" => job.webp_lossless = false,
+            #[cfg(feature = "avif-out")]
+            "--avif-speed" => job.avif_speed = integer(name, &arg_text!(), 1, 10)? as u8,
             "--comment" => job.comment = Some(parse_comment(name, arg_text!())?),
             "--colors" => job.colors = Some(integer(name, &arg_text!(), 2, 256)? as u16),
             "--dither" => job.dither = true,

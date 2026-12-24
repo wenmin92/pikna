@@ -98,6 +98,25 @@ fn lossy_webp_also_carries_exif_and_icc() {
     assert_eq!(back.meta.icc, m.icc, "ICC");
 }
 
+#[cfg(feature = "avif-out")]
+#[test]
+fn avif_embeds_exif_verbatim_but_not_the_icc_profile() {
+    let m = meta(Some(300), Some(icc_profile(b"RGB ", 3000, 0x5A)));
+    let bytes = bytes_of(&distinct(40, 30), Format::Avif, &with(&m));
+    // 解码走系统，有没有解码器各机器不一；直接在比特流里找载荷更稳。
+    // EXIF 在 AVIF 里是一条 item：4 字节偏移头之后是 TIFF 原样字节。
+    let exif = m.exif.as_ref().unwrap();
+    assert!(
+        bytes.windows(exif.len()).any(|w| w == exif.as_slice()),
+        "EXIF 载荷没有原样进文件"
+    );
+    let icc = m.icc.as_ref().unwrap();
+    assert!(
+        !bytes.windows(icc.len()).any(|w| w == icc.as_slice()),
+        "ICC 不该进文件：ravif 写不了，登记在 #24"
+    );
+}
+
 #[test]
 fn nothing_is_written_unless_asked() {
     let bmp = distinct(40, 30);
@@ -227,6 +246,12 @@ fn keeps_metadata_says_what_the_encoders_really_do() {
     let m = meta(Some(100), Some(icc_profile(b"RGB ", 400, 9)));
     let bmp = distinct(20, 20);
     for &format in Format::ALL {
+        // AVIF 的解码走系统（WIC / ImageIO / libheif），EXIF 回不回得来取决于系统解码器，
+        // 与写没写进去无关——写一侧的真相由 avif_embeds_exif_verbatim_but_not_the_icc_profile 验。
+        #[cfg(feature = "avif-out")]
+        if format == Format::Avif {
+            continue;
+        }
         let back = decode(&bytes_of(&bmp, format, &with(&m)), format);
         let kept = back.meta != Metadata::default();
         assert_eq!(kept, format.keeps_metadata(), "{format:?}");

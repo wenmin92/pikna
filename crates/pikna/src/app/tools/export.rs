@@ -145,6 +145,8 @@ struct Setup {
     jpeg: Option<Squeeze>,
     /// 只有存成 WebP 才用得上。
     webp: Option<WebpSetup>,
+    /// 只有存成 AVIF 才用得上：质量（速度面板上没有，用默认）。
+    avif: Option<u8>,
     /// 只有存成 PNG、GIF、BMP 才用得上，而且只记用得上的几项（见 [`color_rows::used`]）。
     colors: Option<ColorPrefs>,
     /// 真会写进文件的：图里有 EXIF、色彩配置或（存成 PNG 时）别的文字块，格式装得下、而且勾了
@@ -402,6 +404,7 @@ impl State {
                 lossless: webp_rows::read(form, rows.webp),
                 quality: form.slider(rows.quality).round() as u8,
             }),
+            avif: (format.is_avif() && !lossless).then(|| form.slider(rows.quality).round() as u8),
             colors: color_rows::used(color_rows::read(form, rows.colors), format),
             meta: !lossless && self.carries_meta(format) && form.checked(rows.meta),
             comment: self.comment(form, format, lossless),
@@ -428,6 +431,10 @@ impl State {
         if let Some(webp) = setup.webp {
             opts.webp_lossless = webp.lossless;
             opts.webp_quality = webp.quality;
+        }
+        #[cfg(feature = "avif-out")]
+        if let Some(quality) = setup.avif {
+            opts.avif_quality = quality;
         }
         if let Some(colors) = setup.colors {
             colors.apply(&mut opts);
@@ -548,8 +555,9 @@ impl State {
         let webp = format.is_webp();
         let lossy_webp = setup.webp.is_some_and(|w| !w.lossless);
         webp_rows::show(form, rows.webp, webp);
-        form.set_field_hidden(rows.quality, !jpeg && !lossy_webp);
-        form.set_field_enabled(rows.quality, squeezing || lossy_webp);
+        let avif = format.is_avif() && !setup.lossless;
+        form.set_field_hidden(rows.quality, !jpeg && !lossy_webp && !avif);
+        form.set_field_enabled(rows.quality, squeezing || lossy_webp || avif);
         jpeg_rows::show(form, rows.jpeg, jpeg);
         jpeg_rows::enable(form, rows.jpeg, squeezing);
         color_rows::arrange(form, rows.colors, &[format]);

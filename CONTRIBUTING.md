@@ -23,8 +23,8 @@ You only need Rust 1.92 or newer.
 
 | System | Notes |
 | --- | --- |
-| Windows | CI and the size gate use the GNU toolchain: `rustup toolchain install stable-x86_64-pc-windows-gnu`, then install MinGW-w64’s `gcc` and `windres` (`mingw-w64-x86_64-gcc` in MSYS2). The MSVC toolchain has not been verified. |
-| Linux | No development packages are needed; the windowing-system and keyboard libraries are loaded at run time. To run it on your machine you need `libxkbcommon` (plus `libxkbcommon-x11` on X11 desktops) and a font that covers Chinese. |
+| Windows | CI and the size gate use the GNU toolchain: `rustup toolchain install stable-x86_64-pc-windows-gnu`, then install MinGW-w64’s `gcc` and `windres` (`mingw-w64-x86_64-gcc` in MSYS2). On x86_64 you also need `nasm` (`mingw-w64-x86_64-nasm` in MSYS2): rav1e’s assembly for AVIF output is built with it. The MSVC toolchain has not been verified. |
+| Linux | No development packages are needed; the windowing-system and keyboard libraries are loaded at run time. On x86_64, building needs `nasm` (rav1e’s assembly for AVIF output; aarch64 uses the gas assembler that comes with gcc). To run it on your machine you need `libxkbcommon` (plus `libxkbcommon-x11` on X11 desktops) and a font that covers Chinese. |
 | macOS | Only Rust. |
 
 ## Code layout
@@ -123,4 +123,4 @@ In issues, pull requests and Discussions, please follow the [code of conduct](CO
 
 By submitting a contribution you agree that your code is released under [MPL-2.0](LICENSE). Keep the original license and the attribution for other people’s code.
 
-<!-- translated-from: 2558425b9fbd -->
+<!-- translated-from: ece4aa2a5737 -->

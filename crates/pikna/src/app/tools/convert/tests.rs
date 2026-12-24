@@ -318,6 +318,19 @@ fn webp_can_be_lossy_and_then_quality_applies() {
     // 这张勾选也是“动过”：哪怕别的一样没改，转成有损 WebP 也不是白转
 }
 
+#[cfg(feature = "avif-out")]
+#[test]
+fn avif_shows_quality_and_passes_it_to_the_job() {
+    let mut tool = panel(&["a.png"]);
+    assert!(tool.form.is_hidden(QUALITY), "png 没有质量行");
+    choose_format(&mut tool, "avif");
+    assert!(!tool.form.is_hidden(QUALITY), "AVIF 应该有质量行");
+    tool.form.set_slider(QUALITY, 72.0);
+    let (_, job, _) = started(click(&mut tool, "start"));
+    assert_eq!(job.request.options.avif_quality, 72);
+    assert_eq!(job.format, Some(Format::Avif));
+}
+
 #[test]
 fn quality_is_there_only_for_jpeg_and_the_limit_only_works_when_shrinking() {
     // 一批 PNG，原格式还是 PNG：没有“质量”

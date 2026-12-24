@@ -54,9 +54,10 @@ pikna config set，或者直接用文本编辑器改。设置的名字：
 输出：
   -o, --output <路径>   输出文件（只转一张时）或输出文件夹（以 / 结尾或已存在的文件夹）；
                         省略则写在输入文件旁边，不会覆盖已有文件，重名就加 (2)
-  -f, --format <格式>   png jpg webp gif tif bmp；省略时看 -o 的扩展名，再看输入的格式
-  -q, --quality <1-100> JPEG 与有损 WebP 的质量，默认 90
+  -f, --format <格式>   png jpg webp gif tif bmp avif；省略时看 -o 的扩展名，再看输入的格式
+  -q, --quality <1-100> JPEG、有损 WebP 与 AVIF 的质量，默认 90
       --webp-lossy      WebP 用有损压缩（默认无损）；质量取 -q
+      --avif-speed <1-10> AVIF 的编码速度，默认 6：越大越快、文件越大
       --max-size <大小> JPEG 不超过这个大小：写 200k、1.5m 或字节数（k 是 1024 字节）；
                         在不超过 -q 的前提下取尽量高的质量，质量降到 1 也超出的会提示
       --sampling <采样> JPEG 色度采样：auto 444 422 420，默认 auto（质量低于 90 用 420）
@@ -139,8 +140,8 @@ pikna config set，或者直接用文本编辑器改。设置的名字：
 导出动画的帧（pikna frames；输入同 convert，不是动画的跳过；多页文档的页用 convert --page）：
   -o, --output <文件夹>  在这个文件夹里新建“名字-frames”来放帧；省略则建在动画文件旁边，
                          已有同名的（不论文件夹还是文件）就改叫“名字-frames (2)”，从不写进已有的
-  -f, --format <格式>    png jpg webp gif tif bmp，默认 png；每个文件只有一帧（gif 也一样）
-  -q, --quality <1-100>  JPEG 与有损 WebP 的质量，默认 90
+  -f, --format <格式>    png jpg webp gif tif bmp avif，默认 png；每个文件只有一帧（gif 也一样）
+  -q, --quality <1-100>  JPEG、有损 WebP 与 AVIF 的质量，默认 90
       --webp-lossy       WebP 用有损压缩（默认无损）；质量取 -q
   文件叫“名字-帧号.扩展名”，帧号从 1 数起、补零到最后一帧的位数（cat-08.png），按名字排序就是帧的顺序。
   退出码：0 导出了而且没有失败的，1 有失败的或一个也没导出，2 用法不对。

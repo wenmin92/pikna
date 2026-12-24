@@ -24,8 +24,8 @@
 
 | 系统 | 说明 |
 | --- | --- |
-| Windows | CI 与体积门用 GNU 工具链：`rustup toolchain install stable-x86_64-pc-windows-gnu`，再装 MinGW-w64 的 `gcc` 与 `windres`（MSYS2 里的 `mingw-w64-x86_64-gcc`）。MSVC 工具链没有验证过。 |
-| Linux | 不需要安装开发包，窗口系统与键盘的库是运行时才加载的。要在本机跑起来，得装 `libxkbcommon`（X11 桌面再加 `libxkbcommon-x11`）和一款支持中文的字体。 |
+| Windows | CI 与体积门用 GNU 工具链：`rustup toolchain install stable-x86_64-pc-windows-gnu`，再装 MinGW-w64 的 `gcc` 与 `windres`（MSYS2 里的 `mingw-w64-x86_64-gcc`）。x86_64 上还要 `nasm`（MSYS2 里的 `mingw-w64-x86_64-nasm`）：AVIF 输出的 rav1e 汇编靠它编。MSVC 工具链没有验证过。 |
+| Linux | 不需要安装开发包，窗口系统与键盘的库是运行时才加载的。x86_64 上编译要 `nasm`（AVIF 输出的 rav1e 汇编；aarch64 用 gcc 自带的 gas 汇编器）。要在本机跑起来，得装 `libxkbcommon`（X11 桌面再加 `libxkbcommon-x11`）和一款支持中文的字体。 |
 | macOS | 只需要 Rust。 |
 
 ## 代码结构

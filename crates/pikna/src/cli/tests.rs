@@ -115,6 +115,27 @@ fn webp_lossy_is_explicit_and_uses_the_shared_quality() {
     assert!(help().contains("--webp-lossy"));
 }
 
+#[cfg(feature = "avif-out")]
+#[test]
+fn avif_speed_defaults_to_six_and_is_clamped_into_range() {
+    let plain = job(&["convert", "a.png", "--format=avif"]);
+    assert_eq!(plain.avif_speed, 6);
+    let opts = plain.request().options;
+    assert_eq!(opts.avif_speed, 6);
+    assert_eq!(opts.avif_quality, 90, "-q 的默认跟着共享质量走");
+    let fast = job(&[
+        "convert",
+        "a.png",
+        "--format=avif",
+        "--avif-speed=10",
+        "--quality=72",
+    ]);
+    let opts = fast.request().options;
+    assert_eq!(opts.avif_speed, 10);
+    assert_eq!(opts.avif_quality, 72);
+    assert!(help().contains("--avif-speed"));
+}
+
 #[test]
 fn output_is_a_directory_when_it_ends_with_a_separator() {
     assert_eq!(

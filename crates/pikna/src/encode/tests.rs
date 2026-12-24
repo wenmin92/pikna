@@ -1,6 +1,6 @@
 use super::*;
 use crate::codec;
-#[cfg(feature = "webp")]
+#[cfg(any(feature = "webp", feature = "avif-out"))]
 use crate::fuzz;
 
 /// 平滑渐变加几块纯色，带可选的透明度：既像照片又有硬边。
@@ -457,6 +457,126 @@ fn lossy_webp_encoding_survives_fuzzed_pixels() {
             ..Options::default()
         };
         encode(&still(&bmp), Format::Webp, &opts)
+            .map(|_| ())
+            .map_err(|e| format!("{w}×{h} 质量 {quality}：{e}"))
+    };
+    fuzz::campaign_thinned(&samples, 25, &check);
+}
+
+#[cfg(feature = "avif-out")]
+fn avif_at(quality: u8) -> Options {
+    Options {
+        avif_quality: quality,
+        ..Options::default()
+    }
+}
+
+#[cfg(feature = "avif-out")]
+#[test]
+fn avif_writes_the_avif_brand_and_alpha_only_when_transparent() {
+    // AVIF 的透明通道是一条 alpha 辅助图：auxC 盒里写着 urn:mpeg:mpegB:cicp:systems:auxiliary:alpha。
+    // 这条验证在比特流层面，不依赖系统解码器（Windows 的 WIC 目前解不出 alpha，见 #80）。
+    let opaque = sample(32, 24, false);
+    let bytes = encode(&still(&opaque), Format::Avif, &avif_at(80)).unwrap();
+    assert!(bytes.windows(8).any(|w| w == b"ftypavif"), "不是 avif 品牌");
+    assert!(
+        !bytes.windows(4).any(|w| w == b"auxC"),
+        "不透明图不该有 alpha 辅助图"
+    );
+    let alpha = sample(32, 24, true);
+    let with_alpha = encode(&still(&alpha), Format::Avif, &avif_at(80)).unwrap();
+    assert!(
+        with_alpha.windows(8).any(|w| w == b"ftypavif"),
+        "透明图不是 avif 品牌"
+    );
+    assert!(
+        with_alpha.windows(4).any(|w| w == b"auxC"),
+        "透明图少了 alpha 辅助图"
+    );
+    assert!(
+        with_alpha.len() > bytes.len(),
+        "多一条 alpha 码流，文件却反而没变大：{} 对 {}",
+        with_alpha.len(),
+        bytes.len()
+    );
+}
+
+#[cfg(feature = "avif-out")]
+#[test]
+fn avif_quality_moves_the_size_and_speed_moves_the_time_or_size() {
+    let b = sample(96, 72, false);
+    let low = encode(&still(&b), Format::Avif, &avif_at(30)).unwrap();
+    let high = encode(&still(&b), Format::Avif, &avif_at(95)).unwrap();
+    assert!(
+        low.len() < high.len(),
+        "q30 {} 不小于 q95 {}",
+        low.len(),
+        high.len()
+    );
+    // speed 的合法范围 1..=10 都能出图（越界会被夹住，不报错）
+    for speed in [1, 6, 10] {
+        let opts = Options {
+            avif_speed: speed,
+            ..avif_at(80)
+        };
+        encode(&still(&b), Format::Avif, &opts).unwrap();
+    }
+}
+
+#[cfg(feature = "avif-out")]
+#[test]
+fn avif_roundtrips_close_when_the_system_decoder_is_there() {
+    // 解码走系统（WIC / ImageIO / libheif），没有就跳过——跟 codec 测试同一个规矩
+    // 不透明的样本：往返核对的解码走系统，而 Windows 的 WIC 解码会丢 alpha（平台限制，
+    // 与编码无关——ffmpeg 能正确解出 ravif 的 alpha；透明的比特流验证见上一个测试）
+    let b = sample(64, 48, false);
+    let bytes = encode(&still(&b), Format::Avif, &avif_at(95)).unwrap();
+    let Ok(d) = codec::load_bytes(&bytes, "x.avif") else {
+        eprintln!("系统没有 AVIF 解码，跳过往返核对");
+        return;
+    };
+    assert_eq!(d.frames.len(), 1);
+    let back = d.frames.into_iter().next().unwrap().bmp;
+    assert_eq!((back.w, back.h), (64, 48));
+    // AV1 总是走 Y'CbCr：色度细节先天会糊，阈值比照有损 WebP 而不是无损格式
+    assert!(
+        mean_error(&b, &back) < 8.0,
+        "平均误差 {}",
+        mean_error(&b, &back)
+    );
+}
+
+#[cfg(feature = "avif-out")]
+#[test]
+fn avif_encoding_survives_fuzzed_pixels() {
+    let sample = |name: &str, seed: u8| {
+        let data = (0..17 * 13 * 4)
+            .map(|i| seed.wrapping_mul(37).wrapping_add((i * 11) as u8))
+            .collect();
+        fuzz::Sample {
+            name: name.to_string(),
+            data,
+        }
+    };
+    let samples = [sample("avif-17x13.px", 3), sample("avif-31x29.px", 251)];
+    let check = |sample: &fuzz::Sample, data: &[u8]| {
+        let (w, h) = if sample.name.contains("31x29") {
+            (31, 29)
+        } else {
+            (17, 13)
+        };
+        let len = data.len().max(1);
+        let rgba: Vec<u8> = (0..w * h * 4)
+            .map(|i| data.get(i % len).copied().unwrap_or(0))
+            .collect();
+        let bmp = Bitmap::from_rgba8(w, h, &rgba);
+        let quality = (data.first().copied().unwrap_or(90) % 100) + 1;
+        let opts = Options {
+            avif_quality: quality,
+            avif_speed: 10,
+            ..Options::default()
+        };
+        encode(&still(&bmp), Format::Avif, &opts)
             .map(|_| ())
             .map_err(|e| format!("{w}×{h} 质量 {quality}：{e}"))
     };

@@ -16,9 +16,11 @@ workspace = true
 # 解码器按格式做成特性开关：默认全开，体积由 tools/size-gate.ps1 盯着（上限见脚本与 CI）。
 # 要最小的成品，就 `--no-default-features` 再挑要的格式。
 [features]
-default = ["gif", "webp", "legacy", "tiff", "jxl", "psd", "hdr", "dds", "jp2", "svg", "svg-text", "pdf", "eps", "projects", "exr", "film", "fits", "retro", "raw", "metafile", "xcf", "aseprite", "blend", "ktx", "zstd", "rar", "sevenz", "shaping", "text-hinting", "a11y"]
+default = ["gif", "webp", "legacy", "tiff", "jxl", "psd", "hdr", "dds", "jp2", "svg", "svg-text", "pdf", "eps", "projects", "exr", "film", "fits", "retro", "raw", "metafile", "xcf", "aseprite", "blend", "ktx", "zstd", "rar", "sevenz", "shaping", "text-hinting", "a11y", "avif-out"]
 gif = ["dep:gif"]
 webp = ["dep:image-webp", "dep:webp-lossy"]
+# AVIF 输出编码（解码走系统，始终可用；ravif + rav1e 是纯 Rust 内嵌编码器，评估见 #24，拍板见 #30）
+avif-out = ["dep:ravif", "dep:rgb"]
 # BMP / ICO / CUR / TGA / PNM / QOI（交给 image 库），外加自写的 ICNS 与 ANI（无额外依赖）
 legacy = ["dep:image"]
 tiff = ["dep:tiff"]
@@ -117,6 +119,10 @@ image-webp = { version = "0.2", optional = true }
 # vendor/webp-lossy：上游 0.2.0 收纳（源码只按仓库 rustfmt 重排；forbid(unsafe_code)；来历见它的 PROVENANCE.md）。
 # vp8l 特性让透明通道走压缩；它依赖的 image-webp 本来就在树里，不新增第三方包
 webp-lossy = { path = "../../vendor/webp-lossy", features = ["vp8l"], optional = true }
+# ravif：AVIF 编码器（BSD-3-Clause）；asm 是 nasm 汇编优化（体积换 2-3 倍速度，测量见 #24），threading 多线程。
+ravif = { version = "0.13", default-features = false, features = ["threading", "asm"], optional = true }
+# ravif 的像素类型（RGB8/RGBA8）；单独列出来是为了在 encode/avif.rs 里直接转换。
+rgb = { version = "0.8", optional = true }
 image = { version = "0.25", default-features = false, features = [
     "bmp",
     "ico",

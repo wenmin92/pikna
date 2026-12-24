@@ -116,7 +116,7 @@ jobs:
           release: false
           cache: false
           update: false
-          install: mingw-w64-x86_64-gcc
+          install: mingw-w64-x86_64-gcc mingw-w64-x86_64-nasm
 
       - name: Rust (x86_64-pc-windows-gnu)
         shell: pwsh
@@ -210,11 +210,12 @@ jobs:
 
       # 体积门是 pwsh 脚本；冒烟测试要开窗口，要一个 X 服务器与几个小工具。托管镜像是用完即弃的，
       # 每次现装（几十秒）。字体包不用装：冒烟测试不看字。
+      # nasm 是 rav1e 的 x86_64 汇编要用的（AVIF 输出）；aarch64 走 gas 用不上，但包极小，矩阵共用一行从简。
       - name: System packages
         run: |
           command -v pwsh > /dev/null || { echo "::error::这个镜像里没有 pwsh（体积门要用）"; exit 1; }
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb x11-utils xdotool desktop-file-utils libxkbcommon-x11-0
+          sudo apt-get install -y --no-install-recommends xvfb x11-utils xdotool desktop-file-utils libxkbcommon-x11-0 nasm
           for tool in readelf curl xz python3; do
             command -v "$tool" > /dev/null || { echo "::error::镜像里没有 $tool"; exit 1; }
           done

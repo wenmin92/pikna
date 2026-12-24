@@ -38,6 +38,9 @@ pub fn changes_pixels(format: Format, translucent: bool, opts: &Options) -> bool
         Format::Webp => !opts.webp_lossless,
         #[cfg(feature = "tiff")]
         Format::Tiff => false,
+        // AVIF 输出目前只有有损（ravif 的 q100 也不是数学无损）
+        #[cfg(feature = "avif-out")]
+        Format::Avif => true,
     }
 }
 

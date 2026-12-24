@@ -559,10 +559,12 @@ Output:
                         (ends with / or is an existing folder); if omitted, the
                         result is written next to the input, never over an
                         existing file: a name clash gets (2) added
-  -f, --format <fmt>    png jpg webp gif tif bmp; if omitted, the extension of
-                        -o decides, then the input’s format
-  -q, --quality <1-100> JPEG and lossy WebP quality, default 90
+  -f, --format <fmt>    png jpg webp gif tif bmp avif; if omitted,
+                        the extension of -o decides, then the input’s format
+  -q, --quality <1-100> JPEG, lossy WebP, and AVIF quality, default 90
       --webp-lossy      compress WebP lossily (default: lossless)
+      --avif-speed <1-10> AVIF encoding speed, default 6: higher is faster,
+                          with larger files
       --max-size <size> keep the JPEG within this size: 200k, 1.5m or a byte
                         count (k is 1024 bytes); picks the highest quality that
                         fits, not above -q; a note is shown if even quality 1 is
@@ -719,9 +721,9 @@ document):
                          and if that name is taken (by a folder or a file) it
                          becomes “name-frames (2)”; it never writes into an
                          existing one
-  -f, --format <format>  png jpg webp gif tif bmp, default png; every file holds
-                         a single frame (GIF too)
-  -q, --quality <1-100>  JPEG and lossy WebP quality, default 90
+  -f, --format <format>  png jpg webp gif tif bmp avif, default png; every
+                         file holds a single frame (GIF too)
+  -q, --quality <1-100>  JPEG, lossy WebP, and AVIF quality, default 90
       --webp-lossy       compress WebP lossily (default: lossless)
   Files are named “name-number.extension”: the numbers count from 1 and are
   zero-padded to the width of the last frame (cat-08.png), so sorting by name
