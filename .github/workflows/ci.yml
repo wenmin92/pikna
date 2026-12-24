@@ -104,6 +104,18 @@ jobs:
       - name: Clippy (no optional features)
         run: cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings
 
+      # Windows 这一路与 x86_64 一样保留 target/，但还没有清理策略。先只量出来：
+      # 跑几轮看清增长曲线，再定阈值；清理会撞 Windows 文件锁，不能照抄 Linux 的 cargo clean。
+      - name: Measure target/
+        shell: pwsh
+        run: |
+          $bytes = 0L
+          if (Test-Path target) {
+            $bytes = (Get-ChildItem target -Recurse -File -Force | Measure-Object -Property Length -Sum).Sum
+          }
+          if ($null -eq $bytes) { $bytes = 0L }
+          "target/: {0:N1} GiB" -f ($bytes / 1GB)
+
       - name: Test
         run: cargo test --locked --workspace
 
