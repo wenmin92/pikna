@@ -79,6 +79,21 @@ impl Loader {
     }
 
     fn with_decoder(wake: impl Fn() + Send + Sync + 'static, decode: Decode) -> Self {
+        Self::with_decoder_and_priority(wake, decode, true)
+    }
+
+    /// Timing tests use a normal-priority preload worker: they exercise queue ownership, not the
+    /// operating-system scheduler, and CPU-bound fuzz tests can starve a below-normal worker.
+    #[cfg(test)]
+    fn with_test_decoder(wake: impl Fn() + Send + Sync + 'static, decode: Decode) -> Self {
+        Self::with_decoder_and_priority(wake, decode, false)
+    }
+
+    fn with_decoder_and_priority(
+        wake: impl Fn() + Send + Sync + 'static,
+        decode: Decode,
+        lower_preload_priority: bool,
+    ) -> Self {
         let shared = Arc::new(Shared {
             queue: Mutex::new(Queue::default()),
             wake_workers: Condvar::new(),
@@ -92,7 +107,7 @@ impl Loader {
             let (shared, tx, wake) = (shared.clone(), tx.clone(), wake.clone());
             thread::Builder::new()
                 .name(name.into())
-                .spawn(move || worker(role, &shared, &tx, &wake, decode))
+                .spawn(move || worker(role, &shared, &tx, &wake, decode, lower_preload_priority))
                 .expect("无法创建解码线程");
         }
         Self { shared, done }
@@ -140,8 +155,15 @@ impl Drop for Loader {
     }
 }
 
-fn worker(role: Role, shared: &Arc<Shared>, tx: &Sender<Done>, wake: &Wake, decode: Decode) {
-    if role == Role::Background {
+fn worker(
+    role: Role,
+    shared: &Arc<Shared>,
+    tx: &Sender<Done>,
+    wake: &Wake,
+    decode: Decode,
+    lower_preload_priority: bool,
+) {
+    if lower_preload_priority && role == Role::Background {
         platform::lower_thread_priority();
     }
     loop {
@@ -249,6 +271,17 @@ mod tests {
         OPEN_GATES.lock().unwrap().iter().any(|g| g == prefix)
     }
 
+    /// Thread priorities seen by the priority probe decoder.
+    static PROBE_PRIORITIES: Mutex<Vec<bool>> = Mutex::new(Vec::new());
+
+    fn priority_probe(_: &Source) -> Result<Picture, String> {
+        PROBE_PRIORITIES
+            .lock()
+            .unwrap()
+            .push(crate::platform::is_gentle_thread());
+        Ok(blank(2, 2))
+    }
+
     /// 记录调用；名字含 `-gate` 的文件要等对应前缀被放行；含 `-watch` 的文件像另起进程画图那样，
     /// 一边等放行一边问“还有人要吗”，没人要了就收手；含 `bad` 的文件失败。
     fn fake(src: &Source) -> Result<Picture, String> {
@@ -304,7 +337,7 @@ mod tests {
     fn loader() -> (Loader, Arc<AtomicUsize>) {
         let wakes = Arc::new(AtomicUsize::new(0));
         let w = wakes.clone();
-        let l = Loader::with_decoder(
+        let l = Loader::with_test_decoder(
             move || {
                 w.fetch_add(1, Ordering::SeqCst);
             },
@@ -321,6 +354,15 @@ mod tests {
             thread::sleep(Duration::from_millis(2));
         }
         got
+    }
+
+    #[test]
+    fn an_injected_preload_decoder_is_not_deprioritized() {
+        let l = Loader::with_test_decoder(|| {}, priority_probe);
+        l.set_background(&[file("priority-probe.png")]);
+        assert_eq!(collect(&l, 1).len(), 1);
+        let seen = PROBE_PRIORITIES.lock().unwrap().clone();
+        assert_eq!(seen, vec![false]);
     }
 
     #[test]
