@@ -327,7 +327,7 @@ mod tests {
 
     fn wait_until_called(prefix: &str) {
         let t = Instant::now();
-        // 预读线程的优先级调低了：整个工作区的测试一起跑、CPU 吃满时，它可能好几秒轮不到
+        // When the whole workspace suite saturates the CPU, a worker can wait seconds for a slice.
         while calls_of(prefix).is_empty() && t.elapsed() < Duration::from_secs(30) {
             thread::sleep(Duration::from_millis(2));
         }
