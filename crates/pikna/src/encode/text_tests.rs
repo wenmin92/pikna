@@ -228,6 +228,13 @@ fn keeps_texts_says_what_the_encoders_really_do() {
     let bmp = photo(20, 20);
     let opts = carrying(&[("Title", "t")]);
     for &format in Format::ALL {
+        // AVIF 的解码走系统（WIC / ImageIO / libheif），codec 不一定在——商店的
+        // AV1 扩展按用户安装，CI 的 runner 会话就没有。写一侧的真相（ravif 根本
+        // 没有写文字块的机制）由 avif_output_is_not_affected_by_text_chunks 验。
+        #[cfg(feature = "avif-out")]
+        if format == Format::Avif {
+            continue;
+        }
         let frames = [Frame {
             bmp: &bmp,
             delay: Duration::ZERO,
@@ -246,4 +253,21 @@ fn keeps_texts_says_what_the_encoders_really_do() {
             );
         }
     }
+}
+
+#[cfg(feature = "avif-out")]
+#[test]
+fn avif_output_is_not_affected_by_text_chunks() {
+    // ravif 没有写文字块的机制：带与不带，输出必须逐字节相同（ravif 的输出是
+    // 确定的——16MP 级多线程编码两次逐字节一致，已实测）。比特流层面不依赖
+    // 系统解码器。
+    let bmp = photo(20, 20);
+    let opts = carrying(&[("Title", "一段不会进文件的独特文字块标记zz42")]);
+    let frames = [Frame {
+        bmp: &bmp,
+        delay: Duration::ZERO,
+    }];
+    let with = encode(&frames, Format::Avif, &opts).unwrap();
+    let without = encode(&frames, Format::Avif, &Options::default()).unwrap();
+    assert_eq!(with, without, "文字块不该影响 AVIF 输出");
 }

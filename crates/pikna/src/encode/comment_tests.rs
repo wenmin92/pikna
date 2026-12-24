@@ -171,8 +171,10 @@ fn only_the_formats_with_room_for_a_comment_get_one() {
         if format.keeps_comment() {
             assert_ne!(with, without, "{format:?}");
         } else {
+            // 字节相等即完整证明：输出与没带注释时逐字节相同，注释不可能在里面。
+            // 不再解码核对——AVIF 的解码走系统，codec 不一定在（CI 的 runner
+            // 会话就没有 AV1 扩展，商店扩展是按用户装的），而解码能加的信息是零。
             assert_eq!(with, without, "{format:?}");
-            assert_eq!(comment_of(&with), None, "{format:?}");
         }
     }
     // 三种都在：JPEG、PNG，还有（编进来的话）GIF
