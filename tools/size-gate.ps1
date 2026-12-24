@@ -59,11 +59,11 @@ Set-Location $root
 #   raise lands ahead of the next batch, and only for the platform under pressure; Linux and macOS keep
 #   their headroom).
 #   Windows 12.5 -> 14.5, Linux 14.5 -> 17, macOS 9.5 -> 12 MiB (AVIF output, #24/#30: the maintainer
-#   decided to raise the budget and embed ravif with threading and assembly; measured cost on the
-#   MSYS2 toolchain with the path remap: Windows 12,515,840 -> 14,670,336 bytes, +2,154,496 ≈ +2.05 MiB
-#   — the nasm-built rav1e assembly is what makes encoding speeds practical. Linux and macOS are raised
-#   in proportion per the #30 decision; their CI measurements are recorded in docs/size.md and the
-#   numbers tightened if the real cost comes out smaller).
+#   decided to raise the budget and embed ravif with threading and assembly; CI-measured cost:
+#   Windows 12,515,840 -> 14,598,144 bytes, +2,082,304 ≈ +1.99 MiB; Linux x86_64 +2,178,632;
+#   macOS +1,097,456 (the NEON assembly is about half the size of the x86_64 nasm one) — the
+#   assembly is what makes encoding speeds practical. Linux and macOS are raised in proportion
+#   per the #30 decision; the full per-platform numbers are recorded in docs/size.md).
 $windowsBudget = 14.5MB
 $macBudget = 12MB
 $otherBudget = 17MB

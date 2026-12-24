@@ -57,7 +57,7 @@ The goal is not more features, but that when what already exists is put in the h
 
 ### 0.2.0: can save more formats and express more
 
-- Output formats: lossy WebP, AVIF, JPEG XL (first evaluate size and dependencies, then decide which of them to do).
+- Output formats: lossy WebP and AVIF have landed (evaluation and decision in #24/#30; JPEG XL was evaluated and dropped — jixel costs about +4.55 MiB, which conflicts with the positioning).
 - Annotation: pen, arrows, text, mosaic, watermark; pinned images can be annotated too.
 - A light theme, which follows the system.
 - Gallery: rename, multi-select batch operations, undo delete; compare 2 to 4 images side by side; thumbnails cached on disk.
