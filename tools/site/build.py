@@ -61,6 +61,7 @@ DOCS = [
     ("size", "reference", "docs/size.md", "docs/en/size.md"),
     ("quality", "reference", "docs/quality.md", "docs/en/quality.md"),
     ("roadmap", "project", "docs/roadmap.md", "docs/en/roadmap.md"),
+    ("runner-recovery", "project", "docs/runner-recovery.md", "docs/en/runner-recovery.md"),
     ("contributing", "project", "CONTRIBUTING.zh-CN.md", "CONTRIBUTING.md"),
 ]
 USAGE_SOURCES = {"zh": "docs/usage.md", "en": "docs/en/usage.md"}
