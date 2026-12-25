@@ -218,11 +218,18 @@ impl Bitmap {
                 width,
                 color,
             } => {
-                if points.len() == 1 {
-                    line(out, points[0], points[0], *width, *color);
-                }
-                for pair in points.windows(2) {
-                    line(out, pair[0], pair[1], *width, *color);
+                if color >> 24 < 0xFF && points.len() > 1 {
+                    // 半透明墨(记号笔):段与段在接头重叠,逐段 alpha 合成会越叠越深、
+                    // 一笔里深浅不一。先在外接框里按「覆盖率取最大」铺一遍,再一次性上墨,
+                    // 接头与笔腹一个浓度——这才是一笔。
+                    translucent_pen(out, points, *width, *color);
+                } else {
+                    if points.len() == 1 {
+                        line(out, points[0], points[0], *width, *color);
+                    }
+                    for pair in points.windows(2) {
+                        line(out, pair[0], pair[1], *width, *color);
+                    }
                 }
             }
             Annotation::Mosaic { x, y, w, h, block } => mosaic(out, *x, *y, *w, *h, *block),
@@ -243,6 +250,62 @@ impl Bitmap {
             }
         }
     }
+}
+
+/// 半透明点串笔画:外接框里先铺覆盖率(每段圆头线的覆盖率按像素取最大,接头不叠加),
+/// 再按覆盖率一次上墨。`width` 以下的笔腹覆盖率是满的,边缘半个像素抗锯齿。
+fn translucent_pen(bmp: &mut Bitmap, points: &[(f64, f64)], width: usize, color: u32) {
+    let radius = width.max(1) as f64 / 2.0;
+    let pad = radius + 1.0;
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for p in points {
+        x0 = x0.min(p.0 - pad);
+        y0 = y0.min(p.1 - pad);
+        x1 = x1.max(p.0 + pad);
+        y1 = y1.max(p.1 + pad);
+    }
+    let (ox, oy) = (x0.floor() as i32, y0.floor() as i32);
+    let (w, h) = (
+        (x1.ceil() as i32 - ox).max(1) as usize,
+        (y1.ceil() as i32 - oy).max(1) as usize,
+    );
+    if w.saturating_mul(h) > 256_000_000 {
+        return;
+    }
+    let mut cov = vec![0u8; w * h];
+    // 每段的距离场往覆盖率里取最大;像素中心相对段起终点平移进 scratch 坐标
+    for pair in points.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let len2 = dx * dx + dy * dy;
+        let (min_x, max_x) = (a.0.min(b.0) - pad, a.0.max(b.0) + pad);
+        let (min_y, max_y) = (a.1.min(b.1) - pad, a.1.max(b.1) + pad);
+        let (xa, xb) = (
+            (min_x.floor() as i32 - ox).max(0),
+            (max_x.ceil() as i32 - ox).min(w as i32 - 1),
+        );
+        let (ya, yb) = (
+            (min_y.floor() as i32 - oy).max(0),
+            (max_y.ceil() as i32 - oy).min(h as i32 - 1),
+        );
+        for y in ya..=yb {
+            for x in xa..=xb {
+                let (px, py) = ((x + ox) as f64, (y + oy) as f64);
+                let dist = if len2 == 0.0 {
+                    (px - a.0).hypot(py - a.1)
+                } else {
+                    let t = (((px - a.0) * dx + (py - a.1) * dy) / len2).clamp(0.0, 1.0);
+                    (px - (a.0 + dx * t)).hypot(py - (a.1 + dy * t))
+                };
+                let c = ((radius + 0.5 - dist) * 255.0).round().clamp(0.0, 255.0) as u8;
+                let i = y as usize * w + x as usize;
+                if c > cov[i] {
+                    cov[i] = c;
+                }
+            }
+        }
+    }
+    mask(bmp, ox, oy, w, h, &cov, color);
 }
 
 fn blend(dst: u32, color: u32, coverage: u32) -> u32 {
