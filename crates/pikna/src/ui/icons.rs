@@ -50,6 +50,12 @@ enum Shape {
     Poly(&'static [(f32, f32)]),
     /// 圆环：圆心与半径。
     Circle(f32, f32, f32),
+    /// 实心圆点：圆心与半径。
+    Dot(f32, f32, f32),
+    /// 实心矩形（轴对齐）。
+    FillRect(f32, f32, f32, f32),
+    /// 实心多边形（偶奇规则填充，自动闭合）。
+    FillPoly(&'static [(f32, f32)]),
 }
 
 /// 设计网格边长与描边宽度（网格单位）。
@@ -60,7 +66,7 @@ const fn p(x: f32, y: f32) -> (f32, f32) {
     (x, y)
 }
 
-use Shape::{Circle, Poly};
+use Shape::{Circle, Dot, FillPoly, FillRect, Poly};
 
 const PREV: &[Shape] = &[Poly(&[p(10.0, 3.0), p(5.0, 8.0), p(10.0, 13.0)])];
 const NEXT: &[Shape] = &[Poly(&[p(6.0, 3.0), p(11.0, 8.0), p(6.0, 13.0)])];
@@ -163,97 +169,65 @@ const EDIT: &[Shape] = &[
     Poly(&[p(9.4, 4.0), p(12.0, 6.6)]),
 ];
 
-/// 画笔：斜杆加笔尖（比 EDIT 单纯，不封口成铅笔形）
+/// 画笔：细杆铅笔轮廓——长杆身、尖锥与笔尖分割线
 const PEN: &[Shape] = &[
-    Poly(&[p(3.0, 13.0), p(10.5, 5.5)]),
-    Poly(&[p(10.5, 5.5), p(13.0, 3.0), p(11.5, 4.5), p(9.0, 7.0)]),
+    Poly(&[p(2.6, 13.4), p(4.0, 9.6), p(10.6, 3.0), p(13.0, 5.4), p(6.4, 12.0), p(2.6, 13.4)]),
+    Poly(&[p(9.2, 4.4), p(11.6, 6.8)]),
 ];
-/// 记号笔：粗短的平头杆，笔尖是宽平的凿口
+/// 记号笔：粗杆高亮笔——宽杆身、平凿口,底下拖一条粗墨道
 const MARKER: &[Shape] = &[
-    Poly(&[p(3.5, 12.5), p(9.5, 6.5)]),
-    Poly(&[p(9.5, 6.5), p(13.0, 3.0), p(11.0, 5.0), p(8.0, 8.0)]),
-    Poly(&[p(3.0, 11.0), p(5.0, 13.0)]),
+    Poly(&[p(3.2, 10.2), p(9.0, 3.0), p(12.8, 5.6), p(6.8, 12.6)]),
+    Poly(&[p(3.2, 10.2), p(6.8, 12.6)]),
+    Poly(&[p(2.2, 14.2), p(8.0, 14.2)]),
 ];
-/// 直线：一根斜线
-const LINE: &[Shape] = &[Poly(&[p(3.0, 13.0), p(13.0, 3.0)])];
-/// 箭头：斜线加直角倒刺
+/// 直线：斜线加两端空心小手柄
+const LINE: &[Shape] = &[
+    Poly(&[p(4.6, 11.4), p(11.4, 4.6)]),
+    Poly(&[p(2.6, 11.4), p(4.4, 11.4), p(4.4, 13.2), p(2.6, 13.2), p(2.6, 11.4)]),
+    Poly(&[p(11.6, 2.8), p(13.4, 2.8), p(13.4, 4.6), p(11.6, 4.6), p(11.6, 2.8)]),
+];
+/// 箭头：斜线加实心三角头
 const ARROW: &[Shape] = &[
-    Poly(&[p(3.0, 13.0), p(12.0, 4.0)]),
-    Poly(&[p(12.0, 8.5), p(12.0, 4.0), p(7.5, 4.0)]),
+    Poly(&[p(3.4, 12.6), p(10.6, 5.4)]),
+    FillPoly(&[p(13.2, 2.8), p(12.7, 7.4), p(8.6, 3.3)]),
 ];
-/// 折线：三段锯齿
-const POLYLINE: &[Shape] = &[Poly(&[
-    p(2.5, 12.0),
-    p(6.0, 5.0),
-    p(10.0, 10.0),
-    p(13.5, 4.0),
-])];
-/// 矩形：空心
+/// 折线：锯齿加顶点小圆点
+const POLYLINE: &[Shape] = &[
+    Poly(&[p(3.2, 12.0), p(6.0, 5.0), p(9.8, 9.8), p(12.8, 3.2)]),
+    Dot(3.2, 12.0, 1.2),
+    Dot(6.0, 5.0, 1.2),
+    Dot(9.8, 9.8, 1.2),
+    Dot(12.8, 3.2, 1.2),
+];
+/// 矩形：空心描边
 const RECT: &[Shape] = &[Poly(&[
-    p(3.0, 5.0),
-    p(13.0, 5.0),
-    p(13.0, 11.0),
-    p(3.0, 11.0),
-    p(3.0, 5.0),
+    p(3.0, 4.5),
+    p(13.0, 4.5),
+    p(13.0, 11.5),
+    p(3.0, 11.5),
+    p(3.0, 4.5),
 ])];
-/// 椭圆：24 边形逼近（预计算的坐标，视觉上已是圆的）
-const ELLIPSE: &[Shape] = &[Poly(&[
-    p(13.50, 8.00),
-    p(13.31, 9.04),
-    p(12.76, 10.00),
-    p(11.89, 10.83),
-    p(10.75, 11.46),
-    p(9.42, 11.86),
-    p(8.00, 12.00),
-    p(6.58, 11.86),
-    p(5.25, 11.46),
-    p(4.11, 10.83),
-    p(3.24, 10.00),
-    p(2.69, 9.04),
-    p(2.50, 8.00),
-    p(2.69, 6.96),
-    p(3.24, 6.00),
-    p(4.11, 5.17),
-    p(5.25, 4.54),
-    p(6.58, 4.14),
-    p(8.00, 4.00),
-    p(9.42, 4.14),
-    p(10.75, 4.54),
-    p(11.89, 5.17),
-    p(12.76, 6.00),
-    p(13.31, 6.96),
-    p(13.50, 8.00),
-])];
-/// 马赛克：错位网格，像被打花的像素块
+/// 椭圆：圆形轮廓
+const ELLIPSE: &[Shape] = &[Circle(8.0, 8.0, 5.2)];
+/// 马赛克：棋盘格——对角两格实心,外框十字分格
 const MOSAIC: &[Shape] = &[
-    Poly(&[
-        p(3.0, 3.0),
-        p(13.0, 3.0),
-        p(13.0, 13.0),
-        p(3.0, 13.0),
-        p(3.0, 3.0),
-    ]),
-    Poly(&[p(8.0, 3.0), p(8.0, 8.0)]),
-    Poly(&[p(8.0, 8.0), p(8.0, 13.0)]),
+    FillRect(3.4, 3.4, 7.7, 7.7),
+    FillRect(8.3, 8.3, 12.6, 12.6),
+    Poly(&[p(3.0, 3.0), p(13.0, 3.0), p(13.0, 13.0), p(3.0, 13.0), p(3.0, 3.0)]),
     Poly(&[p(3.0, 8.0), p(13.0, 8.0)]),
-    Poly(&[p(10.5, 8.0), p(10.5, 13.0)]),
-    Poly(&[p(5.5, 3.0), p(5.5, 8.0)]),
+    Poly(&[p(8.0, 3.0), p(8.0, 13.0)]),
 ];
-/// 文字：大写 T
+/// 文字：大写 T 带衬线底座
 const TEXT_T: &[Shape] = &[
-    Poly(&[p(3.5, 4.0), p(12.5, 4.0)]),
-    Poly(&[p(8.0, 4.0), p(8.0, 13.0)]),
+    Poly(&[p(3.5, 4.2), p(12.5, 4.2)]),
+    Poly(&[p(8.0, 4.2), p(8.0, 12.6)]),
+    Poly(&[p(5.8, 12.6), p(10.2, 12.6)]),
 ];
-/// 橡皮擦：斜放的平行四边形加一道分界
+/// 橡皮擦：斜块轮廓、分界与底下一道擦痕
 const ERASER: &[Shape] = &[
-    Poly(&[
-        p(2.5, 10.0),
-        p(8.5, 4.0),
-        p(13.5, 9.0),
-        p(7.5, 13.5),
-        p(2.5, 10.0),
-    ]),
-    Poly(&[p(5.5, 12.0), p(11.0, 6.5)]),
+    Poly(&[p(2.6, 10.2), p(8.6, 4.2), p(13.4, 9.0), p(7.4, 13.4), p(2.6, 10.2)]),
+    Poly(&[p(5.8, 12.2), p(10.9, 7.1)]),
+    Poly(&[p(2.4, 14.6), p(6.4, 14.6)]),
 ];
 
 fn shapes(icon: Icon) -> &'static [Shape] {
@@ -305,6 +279,8 @@ fn distance(shape: Shape, x: f32, y: f32) -> f32 {
             .map(|w| dist_to_segment(x, y, w[0], w[1]))
             .fold(f32::MAX, f32::min),
         Shape::Circle(cx, cy, r) => (((x - cx).powi(2) + (y - cy).powi(2)).sqrt() - r).abs(),
+        // 填充形状在 render() 里单独算覆盖率,不走描边距离
+        Shape::Dot(..) | Shape::FillRect(..) | Shape::FillPoly(_) => f32::MAX,
     }
 }
 
@@ -318,11 +294,48 @@ pub fn render(icon: Icon, size: usize) -> Vec<u8> {
         for px in 0..size {
             // 像素中心换算到设计网格
             let (x, y) = ((px as f32 + 0.5) / scale, (py as f32 + 0.5) / scale);
-            let d = list
-                .iter()
-                .map(|&s| distance(s, x, y))
-                .fold(f32::MAX, f32::min);
-            let cov = (half + 0.5 - d * scale).clamp(0.0, 1.0);
+            let mut dmin = f32::MAX;
+            let mut fill = 0.0f32;
+            for &s in list {
+                match s {
+                    Shape::Poly(_) | Shape::Circle(..) => dmin = dmin.min(distance(s, x, y)),
+                    Shape::Dot(cx, cy, r) => {
+                        let d = ((x - cx).powi(2) + (y - cy).powi(2)).sqrt() - r;
+                        fill = fill.max((0.5 - d * scale).clamp(0.0, 1.0));
+                    }
+                    Shape::FillRect(x0, y0, x1, y1) => {
+                        let dx = (x0 - x).max(x - x1).max(0.0);
+                        let dy = (y0 - y).max(y - y1).max(0.0);
+                        let out = (dx * dx + dy * dy).sqrt();
+                        let ins = (x - x0).min(x1 - x).min(y - y0).min(y1 - y);
+                        let d = if ins > 0.0 { -ins } else { out };
+                        fill = fill.max((0.5 - d * scale).clamp(0.0, 1.0));
+                    }
+                    Shape::FillPoly(pts) => {
+                        let mut edge = f32::MAX;
+                        let mut inside = false;
+                        let n = pts.len();
+                        for i in 0..n {
+                            let a = pts[i];
+                            let b = pts[(i + 1) % n];
+                            edge = edge.min(dist_to_segment(x, y, a, b));
+                            if a.1 != b.1 {
+                                let (ymin, ymax) = (a.1.min(b.1), a.1.max(b.1));
+                                if y >= ymin && y < ymax {
+                                    let xint = a.0 + (y - a.1) * (b.0 - a.0) / (b.1 - a.1);
+                                    if x < xint {
+                                        inside = !inside;
+                                    }
+                                }
+                            }
+                        }
+                        let d = if inside { -edge } else { edge };
+                        fill = fill.max((0.5 - d * scale).clamp(0.0, 1.0));
+                    }
+                }
+            }
+            let stroke = (half + 0.5 - dmin * scale).clamp(0.0, 1.0);
+            let cov = stroke.max(fill);
             mask[py * size + px] = (cov * 255.0).round() as u8;
         }
     }
