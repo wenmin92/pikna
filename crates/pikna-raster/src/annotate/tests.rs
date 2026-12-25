@@ -274,3 +274,110 @@ fn outline_radius_scales_with_size() {
     assert_eq!(outline_radius(32), 2, "32 像素的字配 2");
     assert_eq!(outline_radius(64), 4);
 }
+
+#[test]
+fn drawing_into_a_transparent_overlay_keeps_alpha_and_color() {
+    let mut layer = Bitmap::transparent(9, 5);
+    layer.draw_annotation(&Annotation::Line {
+        from: (1.0, 2.0),
+        to: (7.0, 2.0),
+        width: 1,
+        color: 0xFFFF0000,
+    });
+    assert_eq!(layer.px[2 * 9 + 4], 0xFFFF0000, "笔画处是不透明的红");
+    assert_eq!(layer.px[0], 0x00000000, "没画到的地方保持全透明");
+    assert!(!layer.opaque);
+    assert_premultiplied(&layer);
+}
+
+#[test]
+fn translucent_marker_ink_blends_over_transparency() {
+    // 记号笔的半透明墨（alpha 128）画进透明覆盖层： alpha 与预乘颜色都按比例落地
+    let mut layer = Bitmap::transparent(5, 5);
+    layer.draw_annotation(&Annotation::Line {
+        from: (0.0, 2.0),
+        to: (4.0, 2.0),
+        width: 1,
+        color: 0x80FF0000,
+    });
+    let p = layer.px[2 * 5 + 2];
+    let a = p >> 24;
+    assert!(
+        (100..=160).contains(&a),
+        "半透明墨的 alpha 在半路：{p:#010x}"
+    );
+    assert_premultiplied(&layer);
+}
+
+#[test]
+fn alpha_over_composites_overlay_onto_base() {
+    let mut base = img(5, 5);
+    let mut layer = Bitmap::transparent(5, 5);
+    layer.draw_annotation(&Annotation::Line {
+        from: (0.0, 2.0),
+        to: (4.0, 2.0),
+        width: 1,
+        color: 0xFFFF0000,
+    });
+    base.alpha_over(&layer);
+    assert_eq!(base.px[2 * 5 + 2], 0xFFFF0000, "墨水盖掉底图");
+    assert_eq!(base.px[0], 0xFF202020, "透明处底图不变");
+    assert_premultiplied(&base);
+}
+
+#[test]
+fn alpha_over_respects_translucent_ink() {
+    let mut base = Bitmap::transparent(3, 3);
+    base.px.fill(0xFF000000u32);
+    let mut layer = Bitmap::transparent(3, 3);
+    layer.draw_annotation(&Annotation::Line {
+        from: (0.0, 1.0),
+        to: (2.0, 1.0),
+        width: 1,
+        color: 0x80FF0000,
+    });
+    base.alpha_over(&layer);
+    let p = base.px[3 + 1];
+    assert_eq!(p >> 24, 0xFF, "底不透明合成后仍不透明");
+    let r = (p >> 16) & 255;
+    assert!(r > 100 && r < 255, "红与黑各出一部分：{p:#010x}");
+}
+
+#[test]
+fn erasing_punches_holes_through_ink_but_not_the_base() {
+    let mut layer = Bitmap::transparent(9, 5);
+    layer.draw_annotation(&Annotation::Line {
+        from: (1.0, 2.0),
+        to: (7.0, 2.0),
+        width: 3,
+        color: 0xFFFF0000,
+    });
+    crate::erase_line(&mut layer, (4.0, 2.0), (4.0, 2.0), 3);
+    assert_eq!(layer.px[2 * 9 + 4], 0x00000000, "刷心处墨水归零");
+    assert_eq!(layer.px[2 * 9 + 1], 0xFFFF0000, "刷子没碰到的地方还在");
+    assert_premultiplied(&layer);
+}
+
+#[test]
+fn erasing_a_segment_covers_its_whole_path() {
+    let mut layer = Bitmap::transparent(12, 6);
+    layer.draw_annotation(&Annotation::Pen {
+        points: vec![(1.0, 3.0), (10.0, 3.0)],
+        width: 3,
+        color: 0xFF00FF00,
+    });
+    crate::erase_line(&mut layer, (3.0, 3.0), (8.0, 3.0), 3);
+    for x in 4..=7 {
+        assert_eq!(layer.px[3 * 12 + x], 0, "路径中段({x})应被擦净");
+    }
+    assert_ne!(layer.px[3 * 12 + 1] >> 24, 0, "路径外的端头还在");
+}
+
+#[test]
+fn alpha_over_with_mismatched_size_does_nothing() {
+    let mut base = img(4, 4);
+    let layer = Bitmap::transparent(3, 3);
+    let before = base.px.clone();
+    base.alpha_over(&layer);
+    assert_eq!(base.px, before);
+}

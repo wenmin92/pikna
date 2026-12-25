@@ -21,7 +21,7 @@ mod transform;
 mod watermark;
 
 pub use annotate::{
-    auto_outline, dilated, mosaic_region, outline_radius, rect_between, Annotation,
+    auto_outline, dilated, erase_line, mosaic_region, outline_radius, rect_between, Annotation,
 };
 pub use color::{Curve, ToSrgb};
 pub use difference::difference;

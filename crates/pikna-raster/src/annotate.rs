@@ -154,19 +154,28 @@ impl Bitmap {
     /// 画上 `annotation` 后的新位图；原图不变。
     pub fn annotated(&self, annotation: &Annotation) -> Bitmap {
         let mut out = self.clone();
+        out.draw_annotation(annotation);
+        out.opaque = out.px.iter().all(|p| p >> 24 == 0xFF);
+        out
+    }
+
+    /// 把 `annotation` 直接画进这张位图（原位）。标注会话往透明覆盖层上增量落墨走这条路：
+    /// 覆盖层一张图从头到尾只有一份，每笔都克隆一遍吃不消。
+    pub fn draw_annotation(&mut self, annotation: &Annotation) {
+        let out = self;
         match annotation {
             Annotation::Line {
                 from,
                 to,
                 width,
                 color,
-            } => line(&mut out, *from, *to, *width, *color),
+            } => line(out, *from, *to, *width, *color),
             Annotation::Arrow {
                 from,
                 to,
                 width,
                 color,
-            } => arrow(&mut out, *from, *to, *width, *color),
+            } => arrow(out, *from, *to, *width, *color),
             Annotation::Rectangle {
                 x,
                 y,
@@ -177,10 +186,10 @@ impl Bitmap {
             } => {
                 let (x0, y0) = (*x, *y);
                 let (x1, y1) = (*x + (*w - 1.0).max(0.0), *y + (*h - 1.0).max(0.0));
-                line(&mut out, (x0, y0), (x1, y0), *width, *color);
-                line(&mut out, (x1, y0), (x1, y1), *width, *color);
-                line(&mut out, (x1, y1), (x0, y1), *width, *color);
-                line(&mut out, (x0, y1), (x0, y0), *width, *color);
+                line(out, (x0, y0), (x1, y0), *width, *color);
+                line(out, (x1, y0), (x1, y1), *width, *color);
+                line(out, (x1, y1), (x0, y1), *width, *color);
+                line(out, (x0, y1), (x0, y0), *width, *color);
             }
             Annotation::Ellipse {
                 x,
@@ -198,7 +207,7 @@ impl Bitmap {
                         let a = i as f64 / n as f64 * std::f64::consts::TAU;
                         let p = (cx + a.cos() * *w / 2.0, cy + a.sin() * *h / 2.0);
                         if let Some(q) = prev {
-                            line(&mut out, q, p, *width, *color);
+                            line(out, q, p, *width, *color);
                         }
                         prev = Some(p);
                     }
@@ -210,13 +219,13 @@ impl Bitmap {
                 color,
             } => {
                 if points.len() == 1 {
-                    line(&mut out, points[0], points[0], *width, *color);
+                    line(out, points[0], points[0], *width, *color);
                 }
                 for pair in points.windows(2) {
-                    line(&mut out, pair[0], pair[1], *width, *color);
+                    line(out, pair[0], pair[1], *width, *color);
                 }
             }
-            Annotation::Mosaic { x, y, w, h, block } => mosaic(&mut out, *x, *y, *w, *h, *block),
+            Annotation::Mosaic { x, y, w, h, block } => mosaic(out, *x, *y, *w, *h, *block),
             Annotation::Mask {
                 x,
                 y,
@@ -228,13 +237,11 @@ impl Bitmap {
             } => {
                 if let Some((edge_color, radius)) = outline {
                     let spread = dilated(coverage, *w, *h, *radius);
-                    mask(&mut out, *x, *y, *w, *h, &spread, *edge_color);
+                    mask(out, *x, *y, *w, *h, &spread, *edge_color);
                 }
-                mask(&mut out, *x, *y, *w, *h, coverage, *color);
+                mask(out, *x, *y, *w, *h, coverage, *color);
             }
         }
-        out.opaque = out.px.iter().all(|p| p >> 24 == 0xFF);
-        out
     }
 }
 
@@ -406,6 +413,89 @@ fn mosaic(bmp: &mut Bitmap, x: usize, y: usize, w: usize, h: usize, block: usize
         let dst = (y + row) * bmp.w + x;
         bmp.px[dst..dst + w].copy_from_slice(&filtered.px[row * w..(row + 1) * w]);
     }
+}
+
+impl Bitmap {
+    /// 一张 `w`×`h` 的全透明位图：标注会话的墨水覆盖层从这里开始。
+    pub fn transparent(w: usize, h: usize) -> Bitmap {
+        Bitmap {
+            w,
+            h,
+            px: vec![0; w.saturating_mul(h)],
+            opaque: false,
+        }
+    }
+
+    /// 把同尺寸的覆盖层 `overlay` 按 alpha 合成进这张位图（原位，覆盖层不变）。
+    /// 两边都是预乘像素，source-over 逐像素合成；尺寸不符时什么也不敢做。
+    pub fn alpha_over(&mut self, overlay: &Bitmap) {
+        if overlay.w != self.w || overlay.h != self.h {
+            return;
+        }
+        for (dst, &src) in self.px.iter_mut().zip(overlay.px.iter()) {
+            *dst = over(*dst, src);
+        }
+        self.opaque = self.px.iter().all(|p| p >> 24 == 0xFF);
+    }
+}
+
+/// 预乘像素的 source-over：`src` 盖在 `dst` 上。`src` 全透明是 `dst`，不透明就是 `src`。
+fn over(dst: u32, src: u32) -> u32 {
+    let sa = src >> 24;
+    if sa == 0 {
+        return dst;
+    }
+    if sa == 0xFF {
+        return src;
+    }
+    let da = dst >> 24;
+    let inv = 255 - sa;
+    let a = sa + (da * inv + 127) / 255;
+    let r = ((src >> 16) & 255) + ((((dst >> 16) & 255) * inv + 127) / 255);
+    let g = ((src >> 8) & 255) + ((((dst >> 8) & 255) * inv + 127) / 255);
+    let b = (src & 255) + (((dst & 255) * inv + 127) / 255);
+    (a.min(255) << 24) | (r.min(a) << 16) | (g.min(a) << 8) | b.min(a)
+}
+
+/// 沿 `from`→`to` 用圆头刷在位图上擦出透明洞：像素的 alpha 按刷子的覆盖率往下乘。
+/// 预乘像素四个通道一起乘同一个因子，预乘不变量天然保持；全覆盖处恰好归零。
+/// 覆盖层（墨水）上擦除走这条路——底下的图不在一张位图里，擦不到它。
+pub fn erase_line(bmp: &mut Bitmap, from: (f64, f64), to: (f64, f64), width: usize) {
+    let radius = width.max(1) as f64 / 2.0;
+    let pad = radius + 1.0;
+    let (min_x, max_x) = (from.0.min(to.0) - pad, from.0.max(to.0) + pad);
+    let (min_y, max_y) = (from.1.min(to.1) - pad, from.1.max(to.1) + pad);
+    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+    let len2 = dx * dx + dy * dy;
+    let (x0, x1) = (
+        (min_x.floor() as isize).max(0),
+        (max_x.ceil() as isize).min(bmp.w as isize - 1),
+    );
+    let (y0, y1) = (
+        (min_y.floor() as isize).max(0),
+        (max_y.ceil() as isize).min(bmp.h as isize - 1),
+    );
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let (px, py) = (x as f64, y as f64);
+            let dist = if len2 == 0.0 {
+                (px - from.0).hypot(py - from.1)
+            } else {
+                let t = (((px - from.0) * dx + (py - from.1) * dy) / len2).clamp(0.0, 1.0);
+                (px - (from.0 + dx * t)).hypot(py - (from.1 + dy * t))
+            };
+            let cov = ((radius + 0.5 - dist) * 255.0).round().clamp(0.0, 255.0) as u32;
+            if cov == 0 {
+                continue;
+            }
+            let i = y as usize * bmp.w + x as usize;
+            let keep = 255 - cov;
+            let p = bmp.px[i];
+            let chan = |shift: u32| (((p >> shift) & 255) * keep + 127) / 255;
+            bmp.px[i] = (chan(24) << 24) | (chan(16) << 16) | (chan(8) << 8) | chan(0);
+        }
+    }
+    bmp.opaque = false;
 }
 
 #[cfg(test)]
