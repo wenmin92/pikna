@@ -606,8 +606,10 @@ impl Session {
     }
 
     /// 铺平成可以进编辑链的东西:马赛克补丁(连同烤好的像素)与裁掉空白边的墨水层。
-    /// 一笔也没画过是 `None`。调用后会话照旧能用(铺平不归零)。
-    pub fn flatten(&self) -> Option<Flattened> {
+    /// 一笔也没画过是 `None`。这是消耗式的:铺平之后会话清空——它只在关闭面板进历史
+    /// 那一刻发生,关闭路径走重了也不该把同一份内容进两次链(实测踩过:出编辑视图
+    /// 撤销一步退不净)。
+    pub fn flatten(&mut self) -> Option<Flattened> {
         if self.is_empty() {
             return None;
         }
@@ -655,6 +657,11 @@ impl Session {
         } else {
             None
         };
+        // 消耗:操作表、墨水层与活动态全部归零,会话回到刚打开的样子
+        self.ops.clear();
+        self.redo.clear();
+        self.pending = None;
+        self.ink = Bitmap::transparent(self.ink.w, self.ink.h);
         Some(Flattened { patches, ink })
     }
 

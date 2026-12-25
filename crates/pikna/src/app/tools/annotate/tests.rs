@@ -92,8 +92,8 @@ fn strokes_stay_in_the_session_until_close_and_flatten_into_one_step() {
     };
     assert!(sheet.ink.is_some(), "墨水管够");
     assert!(
-        tool.take_session_edit().is_some(),
-        "铺平不归零,重复取还是那些(调用方只取一次)"
+        tool.take_session_edit().is_none(),
+        "铺平是消耗式的:取过之后会话已空,关闭路径走重了也不进第二次链"
     );
 }
 
