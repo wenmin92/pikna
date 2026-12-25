@@ -31,8 +31,12 @@ pub enum Cmd {
     ToggleTop,
     /// 进/出标注模式。
     Annotate,
-    /// 标注模式里选工具（数字键 1–7）。
+    /// 标注模式里选工具（数字键 1–9、0，与看图窗口同一套编号）。
     Tool(u32),
+    /// 标注模式里直线与箭头互切（Tab，Snipaste 的习惯）。
+    ToggleLineArrow,
+    /// 标注模式里的回车：连着的折线收尾（文字录入中的回车是换行，走文字层不到这里）。
+    Enter,
     /// 标注模式里轮换颜色。
     CycleColor,
     /// 标注模式里工具的参数在梯子上走这么多格（负数往回）：笔画类工具是粗细，
@@ -65,8 +69,9 @@ pub fn command_for(key: &Key<&str>, mods: ModifiersState, marking: bool) -> Opti
             match lower.as_str() {
                 "+" | "=" if !mods.alt_key() => Some(Cmd::Zoom(1.0)),
                 "-" | "_" if !mods.alt_key() => Some(Cmd::Zoom(-1.0)),
-                // 标注模式里数字键 1–7 是选工具（落到下面 `_` 一支）；0 在两个模式里都是回到 100%
-                "0" if !mods.alt_key() => Some(Cmd::ActualSize),
+                // 标注模式里数字键全是选工具（落到下面 `_` 一支，0 是橡皮擦）；
+                // 不在模式里 0 与 1 都是回到 100%（模式里要回到 100% 用 Home）
+                "0" if !mods.alt_key() && !marking => Some(Cmd::ActualSize),
                 "1" if !mods.alt_key() && !marking => Some(Cmd::ActualSize),
                 "c" if command && !mods.alt_key() => Some(Cmd::Copy),
                 "w" if command && !mods.alt_key() => Some(Cmd::Close),
@@ -100,9 +105,9 @@ pub fn command_for(key: &Key<&str>, mods: ModifiersState, marking: bool) -> Opti
     }
 }
 
-/// 标注模式里的数字键：1–7 选工具（7 是文字，与标注面板的数字语言一致）。
+/// 标注模式里的数字键：1–9、0 选工具（编号与看图窗口的标注工具条一致，0 是橡皮擦）。
 fn digit_tool(digit: u32) -> Option<Cmd> {
-    (1..=7).contains(&digit).then_some(Cmd::Tool(digit))
+    (0..=9).contains(&digit).then_some(Cmd::Tool(digit))
 }
 
 fn named_command(key: NamedKey, shift: bool, alt: bool, marking: bool) -> Option<Cmd> {
@@ -112,10 +117,12 @@ fn named_command(key: NamedKey, shift: bool, alt: bool, marking: bool) -> Option
     let step = if shift { NUDGE_FAR } else { NUDGE };
     match key {
         NamedKey::Escape if shift => Some(Cmd::CloseAll),
-        // 标注模式里 Esc 是退出模式（host 把它当 Annotate 处理），不是关窗；
-        // 免得一笔画完想退出却把整张贴图关了
-        NamedKey::Escape if marking => Some(Cmd::Annotate),
+        // 标注模式里的裸 Esc 归 host 先消化（定稿文字、丢活动图案、收折线），
+        // 没什么可消化了 host 自己退出模式——不走这张表
         NamedKey::Escape => Some(Cmd::Close),
+        // 标注模式里 Tab 直线箭头互切、回车收尾折线；模式外它们什么也不是
+        NamedKey::Tab if marking => Some(Cmd::ToggleLineArrow),
+        NamedKey::Enter if marking => Some(Cmd::Enter),
         NamedKey::ArrowLeft => Some(Cmd::Nudge(-step, 0)),
         NamedKey::ArrowRight => Some(Cmd::Nudge(step, 0)),
         NamedKey::ArrowUp => Some(Cmd::Nudge(0, -step)),

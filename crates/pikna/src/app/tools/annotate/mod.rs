@@ -11,7 +11,7 @@ use std::sync::Arc;
 use winit::window::CursorIcon;
 
 use super::{Outcome, Tool};
-use crate::annotate::{Session, TextRaster, Tool as CoreTool, BLOCKS, COLORS, SIZES, WIDTHS};
+use crate::annotate::{Session, Tool as CoreTool, BLOCKS, COLORS, SIZES, WIDTHS};
 use crate::edit::EditOp;
 use crate::i18n::{n_, tr, Msg};
 use crate::picture::Picture;
@@ -67,14 +67,6 @@ const DEFAULT_CUSTOM: u32 = 0xFFFF_8800;
 
 /// 手柄在屏幕上的命中边长（像素）：换算进图像坐标喂给会话。
 const HANDLE_SCREEN: f64 = 10.0;
-
-/// `Text` 包成会话核心要的栅格化器：蒙版的 x/y 就是字形的 bearing。
-impl TextRaster for Text {
-    fn rasterize(&mut self, text: &str, size: u32) -> Option<(Vec<u8>, usize, usize, i32, i32)> {
-        let mask = self.mask(text, size)?;
-        Some((mask.coverage, mask.w, mask.h, mask.x, mask.y))
-    }
-}
 
 pub(super) struct State {
     session: Session,

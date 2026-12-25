@@ -959,6 +959,15 @@ pub(super) fn ellipsize_middle(
     r
 }
 
+/// `Text` 包成标注会话核心要的栅格化器：蒙版的 x/y 就是字形的 bearing。
+/// 会话核心不认字体管线,宿主（看图面板与贴图）手上恒有一份 `Text` 喂进来。
+impl crate::annotate::TextRaster for Text {
+    fn rasterize(&mut self, text: &str, size: u32) -> Option<(Vec<u8>, usize, usize, i32, i32)> {
+        let mask = self.mask(text, size)?;
+        Some((mask.coverage, mask.w, mask.h, mask.x, mask.y))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

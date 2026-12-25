@@ -137,13 +137,11 @@ fn a_toggles_annotate_in_both_modes() {
 }
 
 #[test]
-fn escape_exits_the_mode_instead_of_closing() {
-    assert_eq!(
-        named_marking(NamedKey::Escape, NONE),
-        Some(Cmd::Annotate),
-        "标注模式里 Esc 是退出模式"
-    );
-    // Shift+Esc 仍然整批关掉
+fn escape_in_the_mode_is_close_at_the_table_but_the_host_digests_it_first() {
+    // 表层面 Esc 就是关窗：标注模式里「先消化会话（定稿文字、丢活动图案）、
+    // 没什么可消化才退出模式」是 host 在查表之前拦截的，不进这张表
+    assert_eq!(named_marking(NamedKey::Escape, NONE), Some(Cmd::Close));
+    // Shift+Esc 仍然整批关掉（host 的拦截只认裸 Esc）
     assert_eq!(
         named_marking(NamedKey::Escape, ModifiersState::SHIFT),
         Some(Cmd::CloseAll)
@@ -152,21 +150,29 @@ fn escape_exits_the_mode_instead_of_closing() {
 
 #[test]
 fn digits_select_tools_only_in_the_mode() {
-    for digit in 1..=7u32 {
+    // 1–9、0 全是工具（编号与看图窗口的标注工具条一致，0 是橡皮擦）
+    for digit in 0..=9u32 {
         assert_eq!(
             typed_marking(&digit.to_string(), NONE),
             Some(Cmd::Tool(digit))
         );
     }
-    assert_eq!(typed_marking("8", NONE), None, "8 以上没有工具");
-    assert_eq!(
-        typed_marking("0", NONE),
-        Some(Cmd::ActualSize),
-        "0 仍是回到 100%"
-    );
-    // 不在模式里时 1 是回到 100%
+    // 不在模式里时 0 与 1 是回到 100%，其余数字什么也不是
+    assert_eq!(typed("0", NONE), Some(Cmd::ActualSize));
     assert_eq!(typed("1", NONE), Some(Cmd::ActualSize));
     assert_eq!(typed("2", NONE), None);
+}
+
+#[test]
+fn tab_and_enter_are_annotate_keys() {
+    assert_eq!(
+        named_marking(NamedKey::Tab, NONE),
+        Some(Cmd::ToggleLineArrow)
+    );
+    assert_eq!(named_marking(NamedKey::Enter, NONE), Some(Cmd::Enter));
+    // 模式外它们什么也不是
+    assert_eq!(named(NamedKey::Tab, NONE), None);
+    assert_eq!(named(NamedKey::Enter, NONE), None);
 }
 
 #[test]

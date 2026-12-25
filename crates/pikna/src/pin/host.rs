@@ -31,8 +31,8 @@ use winit::window::{Icon, Window, WindowAttributes, WindowId, WindowLevel};
 use super::geom;
 use super::keys::{self, Cmd};
 use super::launch::{HOST, READY};
-use super::mark::{Marking, Stroke, TextSession, Tool};
 use super::{wire, Options, Pin};
+use crate::annotate::{Session, TextKey};
 use crate::encode::{self, Format};
 use crate::guard;
 use crate::i18n::{tr, tr_fmt};
@@ -390,12 +390,10 @@ fn open_one(
         last_click: None,
         wheel: 0.0,
         touch: TouchMouse::default(),
-        annotate: false,
-        marking: Marking::new(),
+        session: None,
+        raster: None,
         mark_from: None,
-        text_session: None,
-        text_fonts: None,
-        undo: super::mark::Undo::new(),
+        undo: super::undo::Undo::new(),
     };
     shown.paint(options.border);
     // Hidden at creation on every platform now — the accessibility adapter
@@ -447,30 +445,15 @@ struct Shown {
     wheel: f64,
     /// 触屏上哪根手指在当鼠标（见 [`touch`]）。
     touch: TouchMouse,
-    /// 在不在标注模式。工具与颜色粗细的记忆常驻在 `marking` 里：退出再进，上次用什么还是什么。
-    annotate: bool,
-    /// 标注的工具参数与正画着的一笔（不在模式里也留着，作记忆）。
-    marking: Marking,
+    /// 标注会话（共享核心 [`Session`]）：`Some` 就是在标注模式里。会话期间位图不动——
+    /// 墨水盖在覆盖层上、马赛克是补丁，退出模式时整个会话铺平烘焙进位图（一步快照撤销）。
+    session: Option<Session>,
+    /// 文字蒙版的栅格化器：第一次用到文字工具才建（字形用到才加载）。
+    raster: Option<Box<Text>>,
     /// 正画着的一笔按下时的屏幕位置，量容差用；没在画是 `None`。
     mark_from: Option<(f64, f64)>,
-    /// 文字工具的录入会话：点击落点开始，回车落成、Esc 取消；不在录是 `None`。
-    text_session: Option<TextSession>,
-    /// 文字的字体管线：第一次用到文字工具才建（ construction 便宜，字形用到才加载）。
-    text_fonts: Option<Box<Text>>,
-    /// 本地撤销栈：每次位图变更（标注、旋转、翻转）前的快照。
-    undo: super::mark::Undo,
-}
-
-/// 文字录入会话的绘制件（屏幕坐标），在借用 surface 之前备好。
-struct TextOverlay {
-    /// 蒙版与它的屏幕落点；空文字没有。
-    mask: Option<(crate::ui::text::TextMask, i32, i32)>,
-    caret_x: i32,
-    caret_y: i32,
-    caret_h: usize,
-    color: u32,
-    /// 描边（颜色，半径），与落成同一份参数。
-    outline: Option<(u32, usize)>,
+    /// 本地撤销栈：每次位图整体变更（旋转、翻转、标注铺平）前的快照。
+    undo: super::undo::Undo,
 }
 
 impl Shown {
@@ -530,13 +513,35 @@ impl Shown {
                 is_synthetic: false,
                 ..
             } if event.state == ElementState::Pressed => {
-                // 文字录入中：按键先归编辑（字母数字就是字符本身），Ctrl/Cmd 组合仍归命令
-                if self.text_session.is_some() && self.text_key(&event.logical_key.as_ref()) {
+                // 标注模式里的裸 Esc 先给会话消化（定稿文字、丢活动图案、收折线）；
+                // 没什么可消化了才退出模式。查表之前拦截——表里 Esc 是关窗
+                if self.session.is_some()
+                    && event.logical_key.as_ref()
+                        == winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape)
+                    && self.mods.is_empty()
+                {
+                    let digested = self.session.as_mut().is_some_and(|s| s.escape());
+                    if digested {
+                        self.sync_ime();
+                        self.window.request_redraw();
+                    } else {
+                        self.toggle_annotate();
+                    }
                     return Act::Stay;
                 }
-                if let Some(cmd) =
-                    keys::command_for(&event.logical_key.as_ref(), self.mods, self.annotate)
+                // 文字录入中：按键先归编辑（字母数字就是字符本身），Ctrl/Cmd 组合仍归命令
+                if self.session.as_ref().is_some_and(|s| s.text_editing())
+                    && self.text_key(&event.logical_key.as_ref())
                 {
+                    self.sync_ime();
+                    self.window.request_redraw();
+                    return Act::Stay;
+                }
+                if let Some(cmd) = keys::command_for(
+                    &event.logical_key.as_ref(),
+                    self.mods,
+                    self.session.is_some(),
+                ) {
                     return self.run(cmd);
                 }
             }
@@ -557,39 +562,84 @@ impl Shown {
             Cmd::Thumbnail => self.toggle_thumbnail(self.centre()),
             Cmd::Opacity(steps) => self.change_opacity(steps),
             Cmd::Nudge(dx, dy) => self.nudge(dx, dy),
-            Cmd::Rotate(clockwise) => self.reshape(|bitmap| {
+            Cmd::Rotate(clockwise) => self.reshape_keeping_session(|bitmap| {
                 if clockwise {
                     bitmap.rotated_cw()
                 } else {
                     bitmap.rotated_ccw()
                 }
             }),
-            Cmd::Flip(horizontal) => self.reshape(|bitmap| {
+            Cmd::Flip(horizontal) => self.reshape_keeping_session(|bitmap| {
                 if horizontal {
                     bitmap.flipped_h()
                 } else {
                     bitmap.flipped_v()
                 }
             }),
-            Cmd::Copy => self.copy(),
+            // 复制/保存的是画面上看到的样子：会话先铺平（看着不变，位图跟上）
+            Cmd::Copy => {
+                self.flatten_session();
+                self.copy();
+            }
             Cmd::ToggleTop => self.toggle_top(),
             Cmd::Annotate => self.toggle_annotate(),
             Cmd::Tool(digit) => {
-                if let Some(tool) = Tool::from_digit(digit) {
-                    self.marking.tool = tool;
-                    // 文字工具换 I 形光标：十字线说“拖画”，I 形才说“点一下开写”
-                    self.window.set_cursor(if tool == Tool::Text {
-                        winit::window::CursorIcon::Text
-                    } else {
-                        winit::window::CursorIcon::Crosshair
-                    });
+                if let Some(tool) = crate::annotate::Tool::from_digit(digit) {
+                    if let Some(session) = self.session.as_mut() {
+                        session.set_tool(tool);
+                    }
+                    self.update_cursor();
+                    self.window.request_redraw();
                 }
             }
-            Cmd::CycleColor => self.marking.cycle_color(),
-            Cmd::ParamStep(step) => self.marking.param_step(step),
-            Cmd::Undo => self.undo_change(),
-            Cmd::Redo => self.redo_change(),
-            Cmd::Save => self.save(),
+            Cmd::CycleColor => {
+                if let Some(session) = self.session.as_mut() {
+                    session.cycle_color();
+                    self.window.request_redraw();
+                }
+            }
+            Cmd::ParamStep(step) => {
+                if let Some(session) = self.session.as_mut() {
+                    let raster = self
+                        .raster
+                        .get_or_insert_with(|| Box::new(Text::new_gray()));
+                    session.param_step_text(step, &mut **raster);
+                    self.window.request_redraw();
+                }
+            }
+            Cmd::ToggleLineArrow => {
+                if let Some(session) = self.session.as_mut() {
+                    if session.toggle_line_arrow() {
+                        self.window.request_redraw();
+                    }
+                }
+            }
+            Cmd::Enter => {
+                if let Some(session) = self.session.as_mut() {
+                    session.enter();
+                    self.window.request_redraw();
+                }
+            }
+            // 会话里有可撤销的先撤会话（笔笔粒度）；会话空了才退位图快照（铺平/旋转/翻转）
+            Cmd::Undo => {
+                if !self.session_undo() {
+                    self.undo_change();
+                }
+                self.sync_ime();
+                self.window.request_redraw();
+            }
+            Cmd::Redo => {
+                let redid = self.session.as_mut().is_some_and(|s| s.redo());
+                if !redid {
+                    self.redo_change();
+                }
+                self.sync_ime();
+                self.window.request_redraw();
+            }
+            Cmd::Save => {
+                self.flatten_session();
+                self.save();
+            }
         }
         Act::Stay
     }
@@ -598,11 +648,13 @@ impl Shown {
 
     fn pointer_moved(&mut self, at: (f64, f64)) {
         self.cursor = at;
-        // 标注模式里正画着一笔：跟着延伸（容差由 mark 自己管），其余拖窗口的逻辑一概让路
-        if self.annotate && self.marking.stroke().is_some() {
+        // 标注模式里正交互着（画画、挪活动图案、拉手柄）：跟着走，其余拖窗口的逻辑一概让路
+        if self.session.as_ref().is_some_and(|s| s.interacting()) {
             let moved = self.mark_from.map_or(0.0, |from| dist(from, at));
             let at_img = self.image_at(at);
-            self.marking.extend(at_img, moved);
+            if let Some(session) = self.session.as_mut() {
+                session.drag_to(at_img, moved);
+            }
             self.window.request_redraw();
             return;
         }
@@ -642,8 +694,8 @@ impl Shown {
     }
 
     fn mouse(&mut self, state: ElementState, button: MouseButton) -> Act {
-        // 标注模式：左键落笔/收笔，双击关窗与拖窗口都让路（拖拽被画画占用，挪窗口用方向键）
-        if self.annotate {
+        // 标注模式：左键落笔/收笔、右键定稿，双击关窗与拖窗口都让路（拖拽被画画占用，挪窗口用方向键）
+        if self.session.is_some() {
             return self.mouse_marking(state, button);
         }
         match (button, state) {
@@ -678,34 +730,39 @@ impl Shown {
         Act::Stay
     }
 
-    /// 标注模式下的鼠标：左键落笔开始画、松手落成一步标注（并进撤销栈）；
-    /// 中键仍是复位（只动缩放与不透明度，不碰图）。双击在这里什么也不是——它会吃掉画画的点击。
+    /// 标注模式下的鼠标：左键按下/拖动/松手都进会话（画画、挪活动图案、拉手柄、文字落点
+    /// 都由会话的路由管），右键定稿活动图案、收尾折线；中键仍是复位（只动缩放与不透明度，
+    /// 不碰图）。双击在这里什么也不是——它会吃掉画画的点击。
     fn mouse_marking(&mut self, state: ElementState, button: MouseButton) -> Act {
-        // 文字不是“一笔”：点击开写/挪窝，与拖画类工具完全两路
-        if self.marking.tool == Tool::Text {
-            if (button, state) == (MouseButton::Left, ElementState::Pressed) {
-                self.text_click();
-            }
-            return Act::Stay;
-        }
         match (button, state) {
             (MouseButton::Left, ElementState::Pressed) => {
                 let at = self.image_at(self.cursor);
-                self.marking.begin(at);
+                // 手柄命中容差：屏幕 10 像素换算进图像坐标，缩得越狠图内容差越大
+                let tol = 10.0 / self.effective_zoom().max(0.01);
                 self.mark_from = Some(self.cursor);
+                let Some(session) = self.session.as_mut() else {
+                    return Act::Stay;
+                };
+                let raster = self
+                    .raster
+                    .get_or_insert_with(|| Box::new(Text::new_gray()));
+                session.press(at, tol, &mut **raster);
+                self.sync_ime();
                 self.window.request_redraw();
             }
             (MouseButton::Left, ElementState::Released) => {
                 self.mark_from = None;
-                let img = self.natural();
-                // 轻轻点一下（没走出容差）finish 什么也不给：与主窗口“点一下不落笔”一致
-                let done = self.marking.finish(img);
-                if let Some(annotation) = done {
-                    let next = self.pyramid.base().annotated(&annotation);
-                    self.reshape(|_| next);
-                } else {
-                    self.window.request_redraw();
+                if let Some(session) = self.session.as_mut() {
+                    session.release(self.pyramid.base());
                 }
+                self.window.request_redraw();
+            }
+            (MouseButton::Right, ElementState::Pressed) => {
+                if let Some(session) = self.session.as_mut() {
+                    session.right_click();
+                }
+                self.sync_ime();
+                self.window.request_redraw();
             }
             (MouseButton::Middle, ElementState::Pressed) => self.reset(self.cursor),
             _ => {}
@@ -727,160 +784,160 @@ impl Shown {
         (size.width as f64 / base.w as f64).max(size.height as f64 / base.h as f64)
     }
 
-    /// 文字工具下点了一下：有会话先把手上这段落定（非空），再在落点开新会话。
-    fn text_click(&mut self) {
-        if self.text_session.is_some() {
-            self.text_commit();
-        }
-        let at = self.image_at(self.cursor);
-        self.text_session = Some(TextSession::new(at));
-        self.window.set_ime_allowed(true);
-        self.window.request_redraw();
-    }
-
     /// 录入会话里的按键；吃掉了（归编辑）是 true，放给命令表是 false。
     /// Ctrl/Cmd 按着时一概不吃：撤销、保存这些组合键在录入中也得能用。
+    ///（裸 Esc 在查表之前的拦截里就处理了，到不了这里。）
     fn text_key(&mut self, key: &winit::keyboard::Key<&str>) -> bool {
         use winit::keyboard::{Key, NamedKey};
         let command = self.mods.control_key() || self.mods.super_key();
         if command || self.mods.alt_key() {
             return false;
         }
-        let Some(session) = self.text_session.as_mut() else {
+        let Some(session) = self.session.as_mut() else {
             return false;
         };
-        let ate = match key {
-            // 组合中的键被输入法吃掉（Process），这里只看到编辑键与字符
-            Key::Named(NamedKey::Process) => true,
-            Key::Named(NamedKey::Enter) => {
-                self.text_commit();
-                true
-            }
-            Key::Named(NamedKey::Escape) => {
-                self.text_cancel();
-                true
-            }
-            Key::Named(NamedKey::Backspace) => {
-                session.backspace();
-                true
-            }
-            Key::Named(NamedKey::Delete) => {
-                session.delete();
-                true
-            }
-            Key::Named(NamedKey::ArrowLeft) => {
-                session.move_caret(-1);
-                true
-            }
-            Key::Named(NamedKey::ArrowRight) => {
-                session.move_caret(1);
-                true
-            }
-            Key::Named(NamedKey::Home) => {
-                session.caret_to_end(false);
-                true
-            }
-            Key::Named(NamedKey::End) => {
-                session.caret_to_end(true);
-                true
-            }
-            Key::Character(text) => {
-                session.insert(text);
-                true
-            }
-            _ => false,
-        };
-        if ate {
-            self.window.request_redraw();
+        if !session.text_editing() {
+            return false;
         }
-        ate
+        let raster = self
+            .raster
+            .get_or_insert_with(|| Box::new(Text::new_gray()));
+        let tk = match key {
+            // 组合中的键被输入法吃掉（Process），这里只看到编辑键与字符
+            Key::Named(NamedKey::Process) => return true,
+            Key::Named(NamedKey::Backspace) => Some(TextKey::Backspace),
+            Key::Named(NamedKey::Delete) => Some(TextKey::Delete),
+            Key::Named(NamedKey::ArrowLeft) => Some(TextKey::Left),
+            Key::Named(NamedKey::ArrowRight) => Some(TextKey::Right),
+            Key::Named(NamedKey::ArrowUp) => Some(TextKey::Up),
+            Key::Named(NamedKey::ArrowDown) => Some(TextKey::Down),
+            Key::Named(NamedKey::Home) => Some(TextKey::Home),
+            Key::Named(NamedKey::End) => Some(TextKey::End),
+            // 多行文字：回车是换行（定稿靠点别处、右键或 Esc——与看图窗口一致）
+            Key::Named(NamedKey::Enter) => Some(TextKey::Enter),
+            _ => None,
+        };
+        if let Some(tk) = tk {
+            return session.text_key(tk, &mut **raster);
+        }
+        if let Key::Character(text) = key {
+            if !text.chars().any(|c| c.is_control()) {
+                session.text_insert(text, &mut **raster);
+                return true;
+            }
+        }
+        // 其余键（数字、字母快捷键）在录入时统统让位给文字
+        !matches!(key, Key::Named(NamedKey::Tab))
     }
 
-    /// 输入法的事件：未定稿的镜像、定稿的进正文。`Enabled`/`Disabled` 只是状态通报。
+    /// 输入法的事件：未定稿的镜像进蒙版、定稿的写进正文。`Enabled`/`Disabled` 只是状态通报。
     fn ime_event(&mut self, ime: winit::event::Ime) {
         use winit::event::Ime;
-        let Some(session) = self.text_session.as_mut() else {
+        if !self.session.as_ref().is_some_and(|s| s.text_editing()) {
+            return;
+        }
+        let Some(session) = self.session.as_mut() else {
             return;
         };
         match ime {
-            Ime::Preedit(text, _) => session.set_preedit(&text),
+            Ime::Preedit(text, _) => {
+                session.text_preedit(&text);
+                let raster = self
+                    .raster
+                    .get_or_insert_with(|| Box::new(Text::new_gray()));
+                session.retext(&mut **raster);
+            }
             Ime::Commit(text) => {
-                session.set_preedit("");
-                session.insert(&text);
+                session.text_preedit("");
+                let raster = self
+                    .raster
+                    .get_or_insert_with(|| Box::new(Text::new_gray()));
+                session.text_insert(&text, &mut **raster);
             }
             Ime::Enabled | Ime::Disabled => {}
         }
         self.window.request_redraw();
     }
 
-    /// 落成：非空就把正文栅格化成蒙版画进图（并进撤销栈），会话结束。
-    fn text_commit(&mut self) {
-        let Some(session) = self.text_session.take() else {
-            return;
-        };
-        self.window.set_ime_allowed(false);
-        if session.empty() {
-            self.window.request_redraw();
-            return;
-        }
-        let text = session.text();
-        let size = self.marking.size();
-        let fonts = self
-            .text_fonts
-            .get_or_insert_with(|| Box::new(Text::new_gray()));
-        // 不做多行（#77 初版裁定）：反斜杠-n 就是字面两个字符，所见即所得；
-        // 面板与 CLI 的转义是有意的多行入口，贴图要的话是独立的一档事
-        let Some(mask) = fonts.mask(&text, size) else {
-            self.window.request_redraw();
-            return;
-        };
-        let Some(mask) = mask.trimmed() else {
-            self.window.request_redraw();
-            return;
-        };
-        let color = self.marking.color();
-        // 贴图没有配置描边的界面：固定按面板的「自动」——亮字描黑、暗字描白，半径随字号。
-        // 截图底色不可控，没有这一圈一半的字会化在背景里（#77 评估报告的拍板）
-        let annotation = pikna_raster::Annotation::Mask {
-            x: (session.anchor.0 + mask.x as f64).round() as i32,
-            y: (session.anchor.1 + mask.y as f64).round() as i32,
-            w: mask.w,
-            h: mask.h,
-            coverage: mask.coverage,
-            color,
-            outline: Some((
-                pikna_raster::auto_outline(color),
-                pikna_raster::outline_radius(size),
-            )),
-        };
-        self.reshape(|base| base.annotated(&annotation));
+    /// 输入法跟着文字录入开关：录入开着才允许，免得别处打字弹出候选窗。
+    fn sync_ime(&self) {
+        let editing = self.session.as_ref().is_some_and(|s| s.text_editing());
+        self.window.set_ime_allowed(editing);
     }
 
-    /// 取消录入：写了的丢掉。
-    fn text_cancel(&mut self) {
-        if self.text_session.take().is_some() {
-            self.window.set_ime_allowed(false);
-            self.window.request_redraw();
-        }
+    /// 光标跟着模式与工具走：模态全靠它与边框指示（贴图没有标题栏）。
+    fn update_cursor(&self) {
+        use winit::window::CursorIcon;
+        let cursor = match &self.session {
+            None => CursorIcon::Default,
+            Some(session) if session.tool() == crate::annotate::Tool::Text => CursorIcon::Text,
+            Some(_) => CursorIcon::Crosshair,
+        };
+        self.window.set_cursor(cursor);
     }
 
-    /// 进/出标注模式：光标换十字线作指示（贴图没有标题栏，模态全靠它与边框）。
-    /// 退出时画到一半的一笔丢掉，但工具与颜色粗细留着：再进来还是上次那套。
-    fn toggle_annotate(&mut self) {
-        self.annotate = !self.annotate;
-        self.window.set_cursor(if !self.annotate {
-            winit::window::CursorIcon::Default
-        } else if self.marking.tool == Tool::Text {
-            winit::window::CursorIcon::Text
-        } else {
-            winit::window::CursorIcon::Crosshair
+    /// 会话非空就铺平烘焙进位图（一步整图快照撤销，撤销一步退回标注前）；
+    /// 空会话直接收掉，不留痕迹。返回是否发生了烘焙。
+    fn flatten_session(&mut self) -> bool {
+        let Some(session) = self.session.as_mut() else {
+            return false;
+        };
+        let Some(flattened) = session.flatten() else {
+            return false;
+        };
+        self.reshape(move |base| {
+            pikna_raster::annotate_sheet(
+                base,
+                &flattened.patches,
+                flattened.ink.as_ref().map(|(x, y, b)| (*x, *y, b)),
+            )
         });
-        self.marking.discard();
-        self.mark_from = None;
-        self.text_cancel();
+        true
+    }
+
+    /// 会话撤销一步（笔笔粒度）；没什么可撤是 `false`（调用方退位图快照栈）。
+    fn session_undo(&mut self) -> bool {
+        let Some(session) = self.session.as_mut() else {
+            return false;
+        };
+        if !session.undo() {
+            return false;
+        }
+        // 撤销可能把文字活动图案翻回来：按当前字号重栅格化（与看图面板同一章法）
+        if let Some(raster) = self.raster.as_mut() {
+            session.retext(&mut **raster);
+        }
+        true
+    }
+
+    /// 位图整体变形（旋转、翻转）：会话先铺平烘焙（它的坐标系要没了），变形后
+    /// 还在标注模式就按新尺寸重开一个空会话——用户感觉不到模式断过。
+    fn reshape_keeping_session(&mut self, change: impl FnOnce(&Bitmap) -> Bitmap) {
+        let annotating = self.session.is_some();
+        self.flatten_session();
+        self.reshape(change);
+        if annotating {
+            let base = self.pyramid.base();
+            self.session = Some(Session::new((base.w, base.h)));
+        }
+    }
+
+    /// 进/出标注模式。进来按位图尺寸开新会话；出去把会话铺平烘焙进位图
+    /// （一步撤销），工具与颜色粗细随会话一起去——再进来是全新的一套。
+    fn toggle_annotate(&mut self) {
+        if self.session.is_some() {
+            self.flatten_session();
+            self.session = None;
+        } else {
+            let base = self.pyramid.base();
+            self.session = Some(Session::new((base.w, base.h)));
+        }
+        self.sync_ime();
+        self.update_cursor();
         // 进出模式时按下/拖动的残迹清掉，免得模式外的拖动状态漏进模式里
         self.press = None;
         self.moving = None;
+        self.mark_from = None;
         self.window.request_redraw();
     }
 
@@ -936,12 +993,35 @@ impl Shown {
     }
 
     /// 滚轮：缩放（指针下的那一点不动）；按着 Ctrl（macOS 上 Cmd）调不透明度。
+    /// 标注模式里反过来：滚轮走当前工具的参数梯子（与看图窗口一致），Ctrl+滚轮才是缩放，
+    /// 不透明度让位（PageUp/PageDown 在两个模式里都照样调）。
     fn wheel(&mut self, delta: MouseScrollDelta) {
         let notches = match delta {
             MouseScrollDelta::LineDelta(_, y) => f64::from(y),
             MouseScrollDelta::PixelDelta(p) => p.y / PIXELS_PER_NOTCH,
         };
-        if self.mods.control_key() || self.mods.super_key() {
+        let command = self.mods.control_key() || self.mods.super_key();
+        if self.session.is_some() {
+            if command {
+                self.zoom_by(notches, self.cursor);
+                return;
+            }
+            // 滚轮事件碎，攒够一格才动一档（与看图面板的轮子同一章法）
+            self.wheel += notches;
+            let steps = self.wheel.trunc() as i32;
+            self.wheel -= steps as f64;
+            if steps != 0 {
+                if let Some(session) = self.session.as_mut() {
+                    let raster = self
+                        .raster
+                        .get_or_insert_with(|| Box::new(Text::new_gray()));
+                    session.param_step_text(steps, &mut **raster);
+                }
+                self.window.request_redraw();
+            }
+            return;
+        }
+        if command {
             self.wheel += notches;
             let steps = self.wheel.trunc();
             self.wheel -= steps;
@@ -1133,60 +1213,7 @@ impl Shown {
 
     // ───────────── 绘制 ─────────────
 
-    /// 备好文字录入会话的绘制件：蒙版（落成时那张）、光标线的位置；顺手把输入法的候选窗
-    /// 位置贴到光标处。与笔画预览同一章法（屏幕空间直绘、不进位图），但文字不能近似。
-    fn prepare_text_overlay(&mut self) -> Option<TextOverlay> {
-        let session = self.text_session.as_ref()?;
-        let zoom = self.effective_zoom();
-        let size = self.marking.size();
-        let color = self.marking.color();
-        let anchor = session.anchor;
-        let shown = session.shown();
-        let before = session.caret_before();
-        let fonts = self
-            .text_fonts
-            .get_or_insert_with(|| Box::new(Text::new_gray()));
-        let mask = if shown.is_empty() {
-            None
-        } else {
-            fonts.mask(&shown, size).and_then(|m| m.trimmed())
-        };
-        let caret_w = if before.is_empty() {
-            0
-        } else {
-            fonts.width(&before, size)
-        };
-        let ox = (anchor.0 * zoom).round() as i32;
-        let oy = (anchor.1 * zoom).round() as i32;
-        // 光标线：1 屏幕像素宽、字号那么高（倍率换算后至少 1 像素）
-        let caret_h = (size as f64 * zoom).max(1.0).round() as usize;
-        let caret_x = ox + (caret_w as f64 * zoom).round() as i32;
-        // 输入法的候选窗贴在光标那一小块（屏幕坐标）
-        self.window.set_ime_cursor_area(
-            PhysicalPosition::new(caret_x, oy),
-            PhysicalSize::new(1u32, caret_h.max(1) as u32),
-        );
-        let mask = mask.map(|m| {
-            let mx = ox + (m.x as f64 * zoom).round() as i32;
-            let my = oy + (m.y as f64 * zoom).round() as i32;
-            (m, mx, my)
-        });
-        Some(TextOverlay {
-            mask,
-            caret_x,
-            caret_y: oy,
-            caret_h,
-            color,
-            outline: Some((
-                pikna_raster::auto_outline(color),
-                pikna_raster::outline_radius(size),
-            )),
-        })
-    }
-
     fn paint(&mut self, border: bool) {
-        // 文字的蒙版与光标在借用 surface 之前备好（栅格化要动字体缓存，候选窗位置要动窗口）
-        let mut text_overlay = self.prepare_text_overlay();
         let size = self.window.inner_size();
         let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else {
             return;
@@ -1214,41 +1241,94 @@ impl Shown {
             },
             Quality::Good,
         );
-        // 正画着的一笔：屏幕空间直绘的近似预览（不进位图；松手才由 raster 按图像坐标正式画）
-        if self.annotate && self.marking.live() {
-            if let Some(stroke) = self.marking.stroke() {
-                preview(&mut buf, w, h, zoom, &self.marking, stroke);
+        // 标注会话：马赛克补丁、墨水覆盖层、活动图案的 scratch 预览走与主图同一个
+        // 坐标换算的管线（任何倍率下笔都压着底下的图，半透明按 source-over 合成）；
+        // 矢量装饰（折线、马赛克橡皮筋、手柄、文字光标）屏幕空间直绘
+        if let Some(session) = &self.session {
+            let place = Placement {
+                ox: 0.0,
+                oy: 0.0,
+                zoom,
+            };
+            for (x, y, patch) in session.patches() {
+                pikna_raster::draw_overlay(
+                    &mut buf,
+                    w,
+                    h,
+                    patch,
+                    (x as i32, y as i32),
+                    place,
+                    Quality::Good,
+                );
             }
-        }
-        // 文字录入会话：蒙版按倍率叠在落点上，光标线在未定稿之后（准备早在借用 surface 前做好）
-        if let Some(overlay) = text_overlay.take() {
+            pikna_raster::draw_overlay(
+                &mut buf,
+                w,
+                h,
+                session.ink_layer(),
+                (0, 0),
+                place,
+                Quality::Good,
+            );
+            if let Some((ox, oy, scratch)) = session.pending_scratch() {
+                pikna_raster::draw_overlay(
+                    &mut buf,
+                    w,
+                    h,
+                    &scratch,
+                    (ox, oy),
+                    place,
+                    Quality::Good,
+                );
+            }
             let mut c =
                 crate::ui::canvas::Canvas::with_theme(&mut buf, w, h, &crate::ui::theme::DARK);
-            if let Some((mask, mx, my)) = &overlay.mask {
-                // 描边与落成同一章法：膨胀的蒙版先按描边色涂一遍，正文再盖上去
-                if let Some((oc, radius)) = overlay.outline {
-                    let spread = pikna_raster::dilated(&mask.coverage, mask.w, mask.h, radius);
-                    let spread_mask = crate::ui::text::TextMask {
-                        x: mask.x,
-                        y: mask.y,
-                        w: mask.w,
-                        h: mask.h,
-                        coverage: spread,
-                    };
-                    overlay_mask(&mut c, &spread_mask, *mx, *my, zoom, oc);
+            let xy = |p: (f64, f64)| ((p.0 * zoom).round() as i32, (p.1 * zoom).round() as i32);
+            // 连了一半的折线：已定的点连成线给人看
+            if let Some(points) = session.polyline_so_far() {
+                let thick = (session.width() as f64 * zoom).max(1.0).round() as usize;
+                for pair in points.windows(2) {
+                    c.line(xy(pair[0]), xy(pair[1]), thick, session.color());
                 }
-                overlay_mask(&mut c, mask, *mx, *my, zoom, overlay.color);
             }
-            c.fill_rect(
-                overlay.caret_x,
-                overlay.caret_y,
-                1,
-                overlay.caret_h,
-                overlay.color,
-            );
+            // 马赛克的橡皮筋：框出来的区域现场打码
+            if let Some((anchor, now)) = session.mosaic_rubber_band() {
+                let (x0, y0) = (anchor.0.min(now.0), anchor.1.min(now.1));
+                let (x1, y1) = (anchor.0.max(now.0), anchor.1.max(now.1));
+                let sx = (x0 * zoom).round() as i32;
+                let sy = (y0 * zoom).round() as i32;
+                let sw = ((x1 - x0) * zoom).round().max(1.0) as i32;
+                let sh = ((y1 - y0) * zoom).round().max(1.0) as i32;
+                let block = (session.mosaic_block() as f64 * zoom).max(2.0).round() as usize;
+                c.pixelate_rect(sx, sy, sw.max(1) as usize, sh.max(1) as usize, block);
+                stroke_rect(&mut c, sx, sy, sw, sh, 0xFF80_8080);
+            }
+            // 活动图案的手柄：白心黑边的小方块
+            for handle in session.pending_handles() {
+                let hx = (handle.0 * zoom).round() as i32;
+                let hy = (handle.1 * zoom).round() as i32;
+                let s: i32 = 7;
+                c.fill_rect(hx - s / 2, hy - s / 2, s as usize, s as usize, 0xFFFF_FFFF);
+                stroke_rect(&mut c, hx - s / 2, hy - s / 2, s, s, 0xFF00_0000);
+            }
+            // 文字光标：细细一根竖线；输入法的候选窗贴在它那一小块
+            if session.text_editing() {
+                if let Some((x, y)) = session.text_caret_hint() {
+                    let sx = (x * zoom).round() as i32;
+                    let sy = (y * zoom).round() as i32;
+                    let ch = (f64::from(session.font_size()) * zoom * 1.25)
+                        .round()
+                        .max(6.0) as usize;
+                    c.fill_rect(sx, sy, 1, ch, 0xFFFF_FFFF);
+                    self.window.set_ime_cursor_area(
+                        PhysicalPosition::new(sx, sy),
+                        PhysicalSize::new(1u32, ch.max(1) as u32),
+                    );
+                }
+            }
         }
         if border {
-            let color = if self.annotate {
+            let color = if self.session.is_some() {
                 BORDER_MARK
             } else if self.focused {
                 BORDER_FOCUSED
@@ -1261,151 +1341,16 @@ impl Shown {
     }
 }
 
-/// 把蒙版按倍率叠进画面：倍率 1 直贴（最常见的贴图情形），其余先最近邻重采样再贴。
-/// 预览是瞬时的、落成走 raster 的精确管线，所以这里重采样粗一点无妨。
-fn overlay_mask(
-    c: &mut crate::ui::canvas::Canvas,
-    mask: &crate::ui::text::TextMask,
-    ox: i32,
-    oy: i32,
-    zoom: f64,
-    color: u32,
-) {
-    if (zoom - 1.0).abs() < 1e-6 {
-        c.blit_mask(ox, oy, mask.w, mask.h, &mask.coverage, color);
-        return;
-    }
-    let sw = ((mask.w as f64 * zoom).ceil() as usize).max(1);
-    let sh = ((mask.h as f64 * zoom).ceil() as usize).max(1);
-    let mut scaled = vec![0u8; sw * sh];
-    for sy in 0..sh {
-        for sx in 0..sw {
-            let mx = ((sx as f64 / zoom) as usize).min(mask.w - 1);
-            let my = ((sy as f64 / zoom) as usize).min(mask.h - 1);
-            scaled[sy * sw + sx] = mask.coverage[my * mask.w + mx];
-        }
-    }
-    c.blit_mask(ox, oy, sw, sh, &scaled, color);
-}
-
 fn dist(a: (f64, f64), b: (f64, f64)) -> f64 {
     ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
 }
 
-/// 画正在拖拽的这一笔的预览：与主窗口标注面板同一章法——屏幕空间的近似直绘，
-/// 画笔与线按折线，矩形画边框，椭圆折线近似，马赛克把画面内容就地打码。
-fn preview(buf: &mut [u32], w: usize, h: usize, zoom: f64, mark: &Marking, stroke: &Stroke) {
-    // 贴图窗口的标注颜色还不属于界面主题；这里只是借用画布的直线画法，主题表用不到。
-    let mut c = crate::ui::canvas::Canvas::with_theme(buf, w, h, &crate::ui::theme::DARK);
-    let thick = ((mark.width() as f64) * zoom).max(1.0).round() as usize;
-    let color = mark.color();
-    let xy = |at: (f64, f64)| ((at.0 * zoom).round() as i32, (at.1 * zoom).round() as i32);
-    match stroke {
-        Stroke::Pen { points } => {
-            for pair in points.windows(2) {
-                c.line(xy(pair[0]), xy(pair[1]), thick, color);
-            }
-            // 只有一个点（按下还没拖）也画一小段，让人看见落笔了
-            if let [only] = points.as_slice() {
-                let at = xy(*only);
-                c.line(at, at, thick, color);
-            }
-        }
-        Stroke::Shape { anchor, now } if mark.tool == Tool::Line => {
-            c.line(xy(*anchor), xy(*now), thick, color);
-        }
-        Stroke::Shape { anchor, now } if mark.tool == Tool::Arrow => {
-            let (from, to) = (xy(*anchor), xy(*now));
-            c.line(from, to, thick, color);
-            preview_arrow_head(&mut c, from, to, thick, color);
-        }
-        Stroke::Shape { anchor, now } => {
-            preview_region(&mut c, zoom, mark, *anchor, *now, thick, color);
-        }
-    }
-}
-
-/// 箭头的两翼（预览用；最终像素由 raster 的统一箭头画）。与主窗口面板同一个式子。
-fn preview_arrow_head(
-    c: &mut crate::ui::canvas::Canvas,
-    from: (i32, i32),
-    to: (i32, i32),
-    thick: usize,
-    color: u32,
-) {
-    let (dx, dy) = (from.0 - to.0, from.1 - to.1);
-    let len = ((dx * dx + dy * dy) as f64).sqrt();
-    if len < 1.0 {
-        return;
-    }
-    let head = (thick as f64 * 3.0 + 6.0).min(len * 0.6);
-    let ux = dx as f64 / len;
-    let uy = dy as f64 / len;
-    let px = -uy * head * 0.5;
-    let py = ux * head * 0.5;
-    let base = (to.0 as f64 + ux * head, to.1 as f64 + uy * head);
-    for sign in [-1.0, 1.0] {
-        c.line(
-            to,
-            (
-                (base.0 + px * sign).round() as i32,
-                (base.1 + py * sign).round() as i32,
-            ),
-            thick,
-            color,
-        );
-    }
-}
-
-/// 矩形、椭圆与马赛克选区的预览。与主窗口面板同一章法，只是贴的图没有滚动偏移。
-fn preview_region(
-    c: &mut crate::ui::canvas::Canvas,
-    zoom: f64,
-    mark: &Marking,
-    anchor: (f64, f64),
-    now: (f64, f64),
-    thick: usize,
-    color: u32,
-) {
-    let (x, y, w, h) = pikna_raster::rect_between(anchor, now);
-    let sx = |v: f64| (v * zoom).round() as i32;
-    let sy = |v: f64| (v * zoom).round() as i32;
-    let (x0, y0) = (sx(x), sy(y));
-    // 右、下两端点也算入选区，预览框落到下一个像素边界
-    let (x1, y1) = (sx(x + w), sy(y + h));
-    let (rw, rh) = (
-        (x1 - x0).abs().max(1) as usize,
-        (y1 - y0).abs().max(1) as usize,
-    );
-    let (x, y) = (x0.min(x1), y0.min(y1));
-    if mark.tool == Tool::Mosaic {
-        // 与主窗口同一章法：预览铺的是画面内容被打码的样子，块按屏幕像素折算，
-        // 块多大、遮没遮严实拖着就能看见（#67 D2；主窗口一侧是 cde9172）
-        let block_screen = ((mark.block() as f64) * zoom).max(1.0).round() as usize;
-        c.pixelate_rect(x, y, rw, rh, block_screen);
-    }
-    let edge = thick.max(1);
-    if mark.tool != Tool::Ellipse {
-        c.fill_rect(x, y, rw, edge, color);
-        c.fill_rect(x, y + rh as i32 - edge as i32, rw, edge, color);
-        c.fill_rect(x, y, edge, rh, color);
-        c.fill_rect(x + rw as i32 - edge as i32, y, edge, rh, color);
-    }
-    if mark.tool == Tool::Ellipse {
-        let n = 48;
-        let mut prev = None;
-        for i in 0..=n {
-            let a = i as f64 / n as f64 * std::f64::consts::TAU;
-            let p = (
-                x + rw as i32 / 2 + (a.cos() * rw as f64 / 2.0).round() as i32,
-                y + rh as i32 / 2 + (a.sin() * rh as f64 / 2.0).round() as i32,
-            );
-            if let Some(q) = prev {
-                c.line(q, p, thick, color);
-            }
-            prev = Some(p);
-        }
-    }
+/// 细线矩形框（马赛克橡皮筋与活动图案手柄的边）。
+fn stroke_rect(c: &mut crate::ui::canvas::Canvas, x: i32, y: i32, w: i32, h: i32, color: u32) {
+    c.fill_rect(x, y, w.max(1) as usize, 1, color);
+    c.fill_rect(x, y + h - 1, w.max(1) as usize, 1, color);
+    c.fill_rect(x, y, 1, h.max(1) as usize, color);
+    c.fill_rect(x + w - 1, y, 1, h.max(1) as usize, color);
 }
 
 /// 在 `w`×`h` 的画面最外一圈画一道 1 像素的线。太小（线会把整张图盖住）就不画。
