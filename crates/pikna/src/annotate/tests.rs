@@ -340,9 +340,6 @@ fn tools_come_from_digit_keys_in_order() {
     assert_eq!(Tool::from_digit(9), Some(Tool::Text));
     assert_eq!(Tool::from_digit(0), Some(Tool::Eraser));
     assert_eq!(Tool::from_digit(10), None);
-    assert!(Tool::Pen.uses_width());
-    assert!(!Tool::Text.uses_width());
-    assert!(!Tool::Mosaic.uses_width());
 }
 
 #[test]

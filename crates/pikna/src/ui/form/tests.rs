@@ -1,6 +1,6 @@
 use super::layout::{
-    button_rects, choice_cells, choice_cells_of, input_box, input_text, list_item, number_box,
-    slider_parts, slider_span,
+    button_rects, choice_cells, input_box, input_text, list_item, number_box, slider_parts,
+    slider_span,
 };
 use super::*;
 use crate::i18n::{with_lang, Lang};
@@ -2139,10 +2139,12 @@ fn a_rule_takes_room_and_never_takes_focus_or_clicks() {
     assert_eq!(f.mouse_up(x, y), Event::None);
 }
 
-/// 工具条形制的表单：一行图标单选加一行色板单选。
-fn toolbarish() -> Form {
+/// 横条在真实窗口尺寸下的命中与事件：格子的几何、动作格的按住-松开触发。
+/// （无边框条的空白拖动依赖 part_at 报对格子，这测试就是那个契约。）
+#[test]
+fn segments_strip_hit_and_activation() {
+    use crate::ui::form::{Field, Seg};
     use crate::ui::icons::Icon;
-    let tools: Vec<&str> = (0..10).map(|_| "工具").collect();
     let icons = vec![
         Icon::Pen,
         Icon::Marker,
@@ -2155,103 +2157,76 @@ fn toolbarish() -> Form {
         Icon::TextT,
         Icon::Eraser,
     ];
-    let colors: Vec<&str> = (0..7).map(|_| "颜色").collect();
-    let swatches = vec![
-        0xFFE0_0000u32,
-        0xFFE0_8000,
-        0xFFE0_E000,
-        0xFF00_C000,
-        0xFF00_80FF,
-        0xFFC0_00C0,
-        0xFFFF_FFFF,
-    ];
-    let mut f = Form::new(
-        "标注",
+    let names: Vec<String> = (0..10).map(|i| format!("t{i}")).collect();
+    let main = Field::segments(
+        "",
         vec![
-            Field::choice("", &tools, 0).with_icons(icons),
-            Field::choice("", &colors, 0).with_swatches(swatches),
+            Seg::Icons {
+                icons,
+                names,
+                selected: 0,
+            },
+            Seg::Sep,
+            Seg::Actions {
+                icons: vec![Icon::Undo, Icon::Redo],
+                ids: vec!["undo", "redo"],
+                names: vec!["u".into(), "r".into()],
+                enabled: vec![true, false],
+            },
+            Seg::Sep,
+            Seg::Actions {
+                icons: vec![Icon::Close],
+                ids: vec!["close"],
+                names: vec!["c".into()],
+                enabled: vec![true],
+            },
         ],
     );
-    f.layout(900, 700, 14);
-    f
-}
-
-#[test]
-fn icon_choice_cells_are_uniform_and_clickable() {
-    let mut f = toolbarish();
-    let Some(Field::Choice(c)) = f.field(0) else {
-        panic!()
-    };
-    let cells = choice_cells_of(f.rows[0], c, &f.m);
-    assert_eq!(cells.len(), 10);
-    let w0 = cells[0].w;
-    for cell in &cells {
-        assert!((cell.w - w0).abs() <= 1, "图标格等宽:{} 对 {w0}", cell.w);
-    }
-    // 点第 4 格选中它
-    let (x, y) = (cells[3].x + 2, cells[3].y + 2);
-    assert_eq!(f.mouse_down(x, y), Event::Changed(0));
-    assert_eq!(f.selected(0), 3);
-    f.mouse_up(x, y);
-    // 方向键照样走（语义与文字单选一致）
-    press(&mut f, Key::Right);
-    assert_eq!(f.selected(0), 4);
-    press(&mut f, Key::Home);
-    assert_eq!(f.selected(0), 0);
-}
-
-#[test]
-fn icon_and_swatch_choices_paint_their_content() {
-    let mut text = Text::new();
-    if !text.available() {
-        return;
-    }
-    let f = toolbarish();
-    let mut buf = vec![0xFF00_0000u32; 900 * 700];
-    {
-        let mut canvas = Canvas::new(&mut buf, 900, 700);
-        f.draw(&mut canvas, &mut text, 14);
-    }
-    let at = |x: i32, y: i32| buf[y as usize * 900 + x as usize];
-    // 图标格:格心附近应有笔画像素(非面板底色)
-    let Some(Field::Choice(c)) = f.field(0) else {
-        panic!()
-    };
-    let cells = choice_cells_of(f.rows[0], c, &f.m);
-    let cx = cells[0].x + cells[0].w / 2;
-    let cy = cells[0].y + cells[0].h / 2;
-    let mut lit = 0;
-    for dy in -4..=4 {
-        for dx in -4..=4 {
-            let px = at(cx + dx, cy + dy);
-            if px != 0xFF00_0000 {
-                lit += 1;
-            }
+    let param = Field::segments(
+        "",
+        vec![
+            Seg::Dots {
+                count: 12,
+                selected: 3,
+                name: "w".into(),
+            },
+            Seg::Sep,
+            Seg::Chips {
+                colors: vec![0xFFFF0000; 7],
+                names: (0..7).map(|i| format!("c{i}")).collect(),
+                selected: 0,
+            },
+        ],
+    );
+    let mut form = crate::ui::form::Form::new("t", vec![main, param]);
+    form.set_dock(0.0);
+    let mut size = (200, 100);
+    for _ in 0..8 {
+        form.layout(size.0, size.1, 14);
+        let (w, h) = form.min_window();
+        if (w, h) == size {
+            break;
         }
+        size = (w, h);
     }
-    assert!(lit > 0, "图标格中心画出了笔画");
-    // 色板格:格心是它自己的颜色
-    let Some(Field::Choice(c)) = f.field(1) else {
-        panic!()
-    };
-    let cells = choice_cells_of(f.rows[1], c, &f.m);
-    let cx = cells[0].x + cells[0].w / 2;
-    let cy = cells[0].y + cells[0].h / 2;
-    let px = at(cx, cy);
-    assert_eq!(px & 0x00FF_FFFF, 0x00E0_0000, "第一格是红色:{px:08x}");
-    let cx = cells[3].x + cells[3].w / 2;
-    let px = at(cx, cy);
-    assert_eq!(px & 0x00FF_FFFF, 0x0000_C000, "第四格是绿色:{px:08x}");
-}
-
-#[test]
-fn builders_reject_mismatched_payloads() {
-    use crate::ui::icons::Icon;
-    // 图标数与选项数对不上:保持文字格,不硬撑
-    let f = Field::choice("", &["甲", "乙"], 0).with_icons(vec![Icon::Pen]);
-    let Field::Choice(c) = &f else { panic!() };
-    assert!(matches!(c.style, ChoiceStyle::Text));
-    let f = Field::choice("", &["甲"], 0).with_swatches(vec![]);
-    let Field::Choice(c) = &f else { panic!() };
-    assert!(matches!(c.style, ChoiceStyle::Text));
+    // 动作格在平坦序号 10（撤销）：几何上找得到,按下-松开触发按钮事件
+    let undo_at = (0..size.0)
+        .flat_map(|x| (0..size.1 / 2).map(move |y| (x, y)))
+        .find(|&(x, y)| form.part_at(x, y) == Some((0, 10)));
+    let (x, y) = undo_at.expect("撤销格在几何上找得到");
+    assert_eq!(form.mouse_down(x, y), crate::ui::form::Event::None);
+    assert_eq!(form.mouse_up(x, y), crate::ui::form::Event::Button("undo"));
+    // 灰着的重做格（11）：按了也没事发生
+    let redo_at = (0..size.0)
+        .flat_map(|x| (0..size.1 / 2).map(move |y2| (x, y2)))
+        .find(|&(x, y)| form.part_at(x, y) == Some((0, 11)));
+    let (x, y) = redo_at.expect("重做格在几何上找得到");
+    form.mouse_down(x, y);
+    assert_eq!(form.mouse_up(x, y), crate::ui::form::Event::None);
+    // 互斥格（色板在第二排）：按下即选中,报 Changed
+    let chip_at = (0..size.0)
+        .flat_map(|x| (size.1 / 2..size.1).map(move |y3| (x, y3)))
+        .find(|&(x, y)| form.part_at(x, y) == Some((1, 14)));
+    let (x, y) = chip_at.expect("色板格在几何上找得到");
+    assert_eq!(form.mouse_down(x, y), crate::ui::form::Event::Changed(1));
 }

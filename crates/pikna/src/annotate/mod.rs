@@ -90,11 +90,6 @@ impl Tool {
             _ => return None,
         })
     }
-
-    /// 粗细梯子对这个工具有没有意义(文字调字号、马赛克调块度,都不用粗细)。
-    pub fn uses_width(self) -> bool {
-        !matches!(self, Tool::Text | Tool::Mosaic)
-    }
 }
 
 /// 调色板的预设色(非预乘 `0xAARRGGBB`);`C` 键按这个顺序轮换。
@@ -585,26 +580,6 @@ impl Session {
         true
     }
 
-    /// 像素宽度最接近的粗细档位(面板数字框输入换档用)。
-    pub fn nearest_width_rung(px: usize) -> usize {
-        nearest_rung(&WIDTHS, px)
-    }
-
-    /// 像素字号最接近的字号档位。
-    pub fn nearest_size_rung(px: u32) -> usize {
-        SIZES
-            .iter()
-            .enumerate()
-            .min_by_key(|(_, &v)| (v as i64 - px as i64).abs())
-            .map(|(i, _)| i)
-            .unwrap_or(0)
-    }
-
-    /// 像素块度最接近的块度档位。
-    pub fn nearest_block_rung(px: usize) -> usize {
-        nearest_rung(&BLOCKS, px)
-    }
-
     /// 铺平成可以进编辑链的东西:马赛克补丁(连同烤好的像素)与裁掉空白边的墨水层。
     /// 一笔也没画过是 `None`。这是消耗式的:铺平之后会话清空——它只在关闭面板进历史
     /// 那一刻发生,关闭路径走重了也不该把同一份内容进两次链(实测踩过:出编辑视图
@@ -819,16 +794,6 @@ impl Session {
 /// 梯子档位走 `step` 格,到头停住。
 fn ladder(index: &mut usize, len: usize, step: i32) {
     *index = (*index as i32 + step).clamp(0, len as i32 - 1) as usize;
-}
-
-/// 梯子里最接近 `px` 的一档。
-fn nearest_rung(ladder: &[usize], px: usize) -> usize {
-    ladder
-        .iter()
-        .enumerate()
-        .min_by_key(|(_, &v)| v.abs_diff(px))
-        .map(|(i, _)| i)
-        .unwrap_or(0)
 }
 
 /// 铺平出来的标注成果:马赛克补丁与墨水覆盖层(裁到非空白的外接框)。

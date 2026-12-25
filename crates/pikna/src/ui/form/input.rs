@@ -2,10 +2,10 @@
 
 use super::layout::{
     button_rects, choice_cells_of, input_box, input_text, list_body, scroll_top_at, scroll_track,
-    slider_parts, slider_span, Rect,
+    segments_cells, slider_parts, slider_span, Rect,
 };
 use super::text_input::Move;
-use super::{Clipboard, Drag, Edit, Event, Field, Focus, Form, Key, Mods, Role, MAX_DIGITS};
+use super::{Clipboard, Drag, Edit, Event, Field, Focus, Form, Key, Mods, Role, Seg, MAX_DIGITS};
 
 /// 拖着选字、指针停在文字框之外时，选区每一步最多走这么多个字符（离框越远走得越快，见 [`Form::autoscroll`]）。
 const AUTOSCROLL_MAX_STEP: i32 = 8;
@@ -172,6 +172,29 @@ impl Form {
             }
             Field::Number(_) => self.key_on_number(i, key, mods),
             Field::Input(_) => self.key_on_input(i, key, mods),
+            Field::Segments(s) => {
+                let n = s.cell_count();
+                if n == 0 {
+                    return Event::None;
+                }
+                let at = s.cursor.min(n - 1);
+                match key {
+                    Key::Left | Key::Up | Key::Right | Key::Down | Key::Home | Key::End => {
+                        let to = match key {
+                            Key::Left | Key::Up => at.saturating_sub(1),
+                            Key::Right | Key::Down => (at + 1).min(n - 1),
+                            Key::Home => 0,
+                            _ => n - 1,
+                        };
+                        if let Some(Field::Segments(s)) = self.fields.get_mut(i) {
+                            s.cursor = to;
+                        }
+                        Event::None
+                    }
+                    Key::Space | Key::Enter => self.activate_segments(i, at),
+                    _ => Event::None,
+                }
+            }
             Field::Choice(c) => {
                 let n = c.options.len();
                 let at = c.selected;
@@ -413,6 +436,35 @@ impl Form {
         }
     }
 
+    /// 激活横条里的一格（平坦序号）：互斥格（图标/点梯/色板）选中它并报变化；
+    /// 动作格报按钮事件；灰着的动作格与分隔线什么也不发生。
+    fn activate_segments(&mut self, i: usize, flat: usize) -> Event {
+        let Some(Field::Segments(s)) = self.fields.get_mut(i) else {
+            return Event::None;
+        };
+        if let Some(id) = s.action_id(flat) {
+            return if s.cell_enabled(flat) {
+                Event::Button(id)
+            } else {
+                Event::None
+            };
+        }
+        let Some((seg, cell)) = s.locate(flat) else {
+            return Event::None;
+        };
+        let before = match s.segs.get(seg) {
+            Some(Seg::Icons { selected, .. })
+            | Some(Seg::Chips { selected, .. })
+            | Some(Seg::Dots { selected, .. }) => Some(*selected),
+            _ => None,
+        };
+        s.select(seg, cell);
+        match before {
+            Some(b) if b != cell => Event::Changed(i),
+            _ => Event::None,
+        }
+    }
+
     /// `(x, y)` 压在哪个列表的滚动条上（只有项目多得要滚动的列表才有）。
     fn scrollbar_at(&self, x: i32, y: i32) -> Option<usize> {
         self.fields
@@ -464,6 +516,13 @@ impl Form {
                     .iter()
                     .position(|r| r.contains(x, y))
                     .map(|sub| Focus { field: i, sub }),
+                Field::Segments(s) => segments_cells(*row, &s.segs, m)
+                    .iter()
+                    .find(|sc| sc.cell.is_some() && sc.rect.contains(x, y))
+                    .map(|sc| Focus {
+                        field: i,
+                        sub: sc.flat,
+                    }),
                 Field::List(l) => {
                     // 滚动条那一条不算点在项目上
                     if !list_body(*row, l.scrollable(), m).contains(x, y) {
@@ -499,6 +558,17 @@ impl Form {
     #[cfg(test)]
     pub fn mouse_down(&mut self, x: i32, y: i32) -> Event {
         self.mouse_down_n(x, y, 1)
+    }
+
+    /// 测试钩子：直接激活横条字段里的一格（平坦序号），绕过鼠标几何。
+    #[cfg(test)]
+    pub fn activate_cell(&mut self, field: usize, flat: usize) -> Event {
+        if matches!(self.fields.get(field), Some(Field::Segments(_))) {
+            self.focus = Some(Focus { field, sub: flat });
+            self.activate_segments(field, flat)
+        } else {
+            Event::None
+        }
     }
 
     /// 按下左键，这是连着的第 `clicks` 下（两次按下间隔够短、位置够近算连着，由窗口那边数）：
@@ -543,6 +613,15 @@ impl Form {
                 self.slide_to(target.field, x)
             }
             Field::Choice(_) => self.pick(target.field, target.sub),
+            Field::Segments(s) => {
+                if s.action_id(target.sub).is_some() {
+                    // 动作格像按钮：按下起按住态,松手才触发
+                    self.drag = Some(Drag::Press(target));
+                    Event::None
+                } else {
+                    self.activate_segments(target.field, target.sub)
+                }
+            }
             Field::List(l) => {
                 let repeat = l.repeat;
                 let ev = self.pick(target.field, target.sub);
@@ -663,6 +742,9 @@ impl Form {
                 .get(f.sub)
                 .filter(|b| b.enabled)
                 .map_or(Event::None, |b| Event::Button(b.id)),
+            Some(Field::Segments(s)) if s.cell_enabled(f.sub) => {
+                s.action_id(f.sub).map_or(Event::None, Event::Button)
+            }
             _ => Event::None,
         }
     }
@@ -768,6 +850,45 @@ impl Form {
             Field::Choice(c) => {
                 let to = (c.selected as i64 - dir).clamp(0, c.options.len() as i64 - 1);
                 self.pick(i, to as usize)
+            }
+            Field::Segments(s) => {
+                // 滚在哪一组的格子上就步进哪一组;滚在分隔/空白上不动
+                let hit = self
+                    .hover
+                    .filter(|h| h.field == i)
+                    .and_then(|h| s.locate(h.sub));
+                let Some((seg, _)) = hit else {
+                    return Event::None;
+                };
+                let (len, at) = match s.segs.get(seg) {
+                    Some(Seg::Icons {
+                        icons, selected, ..
+                    }) => (icons.len(), *selected),
+                    Some(Seg::Chips {
+                        colors, selected, ..
+                    }) => (colors.len(), *selected),
+                    Some(Seg::Dots {
+                        count, selected, ..
+                    }) => (*count, *selected),
+                    _ => return Event::None,
+                };
+                if len == 0 {
+                    return Event::None;
+                }
+                let to = (at as i64 - dir).clamp(0, len as i64 - 1) as usize;
+                let flat = {
+                    let Some(Field::Segments(s)) = self.fields.get_mut(i) else {
+                        return Event::None;
+                    };
+                    s.select(seg, to);
+                    to
+                };
+                let _ = flat;
+                if to != at {
+                    Event::Changed(i)
+                } else {
+                    Event::None
+                }
             }
             Field::List(l) => {
                 // 往上滚是上一项：跨过标题行去找最近的一项，没有就不动

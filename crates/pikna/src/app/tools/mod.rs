@@ -219,13 +219,20 @@ impl Tool {
     /// 主窗口的编辑视图要在叠加层与面板之间画窗口的几条栏，分开调 [`Tool::paint_overlay`] 与
     /// [`Tool::paint_form`]；别的窗口（设置窗口）没有栏，用这一个。
     pub(super) fn paint(&mut self, c: &mut Canvas, text: &mut Text, em: u32, view: &View) {
-        self.paint_overlay(c, em, view);
+        self.paint_overlay(c, em, view, (0, 0));
         self.paint_form(c, text, em, None);
     }
 
     /// 画出工具在画面上的叠加层（裁剪框、透视校正的四个角、旋转的参考线、识别出的文字框……）。
     /// 编辑视图里它先画，工具栏、状态栏与右边那一列随后不透明地盖上来，叠加层就不会画到栏上。
-    pub(super) fn paint_overlay(&mut self, c: &mut Canvas, em: u32, view: &View) {
+    /// `cursor` 是此刻指针在窗口里的位置：标注的笔刷圈跟着它走。
+    pub(super) fn paint_overlay(
+        &mut self,
+        c: &mut Canvas,
+        em: u32,
+        view: &View,
+        cursor: (i32, i32),
+    ) {
         match &mut self.state {
             State::Resize(_)
             | State::Expand(_)
@@ -237,7 +244,7 @@ impl Tool {
             | State::Files(_)
             | State::Palette(_)
             | State::Settings(_) => {}
-            State::Annotate(s) => s.paint(c, view, &self.form),
+            State::Annotate(s) => s.paint(c, view, &self.form, cursor),
             State::Watermark(s) => s.paint(c, view, &self.form),
             State::Rotate(s) => s.paint(c, em),
             State::Perspective(s) => s.paint(c, view, em, &self.form),
@@ -341,6 +348,12 @@ impl Tool {
     /// need the picture stay embedded: they never caused the sideways growth.
     pub(super) fn uses_own_window(&self, edit_view: bool) -> bool {
         self.needs_picture() && !edit_view
+    }
+
+    /// 面板要不要无边框的紧凑条形态（不要系统标题栏，点空白处拖动）：目前只有标注工具条
+    /// 是这种形态——它本身已经带着关闭格，而且越不像对话框越顺手。
+    pub(super) fn wants_frameless(&self) -> bool {
+        matches!(self.state, State::Annotate(_))
     }
 
     /// 面板里正调着的滤镜：开着“预览”、而且真会改动图像时有值，画面上就按它显示效果。
@@ -641,6 +654,14 @@ impl Tool {
             State::Filter(s) => s.cursor(p, view),
             State::Ocr(s) => s.cursor(p, view),
             State::Crop(s) => s.cursor(p, view, em),
+        }
+    }
+
+    /// 标注开着且当前是画笔/记号笔/橡皮擦：指针移动要重画（笔刷圈跟着指针）。
+    pub(super) fn annotate_ring_tracks_cursor(&self) -> bool {
+        match &self.state {
+            State::Annotate(s) => s.ring_visible(),
+            _ => false,
         }
     }
 

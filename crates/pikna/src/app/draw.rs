@@ -308,6 +308,7 @@ Esc：知道了")
         let help_shown = self.tool.is_none();
         // A form living in its own shell must not also be painted into this window.
         let embedded_tool = self.tool.is_some() && !self.tool_in_own_window();
+        let cursor_pos = (self.cursor.0 as i32, self.cursor.1 as i32);
         let (Some(win), Some(surf)) = (self.window.as_ref(), self.surface.as_mut()) else {
             return;
         };
@@ -610,7 +611,7 @@ Esc：知道了")
         let mut canvas = Canvas::with_theme(&mut buf, w, h, &theme);
         // 工具在画面上的叠加层（裁剪框、参考线……）跟着画面的坐标走；编辑视图里栏随后盖上来
         if let Some(tool) = self.tool.as_mut() {
-            tool.paint_overlay(&mut canvas, em, &self.view);
+            tool.paint_overlay(&mut canvas, em, &self.view, cursor_pos);
         }
         // 编辑视图的几条栏：不透明地盖在画面上；参数面板在右边那一列里
         if let Some(bars) = &bars {

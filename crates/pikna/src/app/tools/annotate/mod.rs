@@ -16,18 +16,15 @@ use crate::edit::EditOp;
 use crate::i18n::{n_, tr, Msg};
 use crate::picture::Picture;
 use crate::ui::canvas::Canvas;
-use crate::ui::form::{self, Button, Event, Field, Form, Role};
+use crate::ui::form::{self, Event, Field, Form, Seg};
 use crate::ui::icons::Icon;
 use crate::ui::text::Text;
 use crate::view::View;
 
-// 表单里各字段的位置（第 0 行是说明文字，最后一行是按钮）。
-const TOOLS: usize = 1;
-const PALETTE: usize = 2;
-const HEXC: usize = 3;
-const WIDTH: usize = 4;
-const FONT_SIZE: usize = 5;
-const BLOCK: usize = 6;
+// 表单里各字段的位置：两行紧凑横条加一行平常藏着的自定义色输入。
+const ROW_MAIN: usize = 0;
+const ROW_PARAM: usize = 1;
+const HEXC: usize = 2;
 
 /// 工具条上的十个工具，顺序与 [`CoreTool::index`] 一致。
 const TOOL_NAMES: [Msg; 10] = [
@@ -83,32 +80,17 @@ pub(super) struct State {
 }
 
 pub(super) fn open(pic: &Arc<Picture>) -> Tool {
-    let tool_names: Vec<&str> = TOOL_NAMES.iter().map(|m| m.tr()).collect();
-    let mut color_names: Vec<&str> = COLOR_NAMES.iter().map(|m| m.tr()).collect();
-    color_names.push(tr("自定义"));
-    let mut swatches: Vec<u32> = COLORS.to_vec();
-    swatches.push(DEFAULT_CUSTOM);
-    let mut form = Form::new(
+    let form = Form::new(
         tr("标注"),
         vec![
-            Field::text(tr("在图上拖动落笔；右键或再画一笔定稿，关闭时一步落进历史")),
-            Field::choice("", &tool_names, 0).with_icons(TOOL_ICONS.to_vec()),
-            Field::choice("", &color_names, 0).with_swatches(swatches),
+            main_strip(CoreTool::Pen, false, false),
+            param_strip(CoreTool::Pen, 0, 0),
             Field::input(tr("自定义颜色"), &super::hex_digits_of(DEFAULT_CUSTOM), 7)
                 .with_hint(tr("六位十六进制，如 ff8800")),
-            Field::number(tr("粗细"), 1, 64, 4, "px"),
-            Field::number(tr("字号"), 4, 96, 32, "px"),
-            Field::number(tr("马赛克块"), 2, 128, 12, "px"),
-            Field::buttons(vec![
-                Button::new("undo", tr("撤销"), Role::Normal),
-                Button::new("redo", tr("重做"), Role::Normal),
-                Button::new("close", tr("关闭"), Role::Cancel),
-            ]),
         ],
     );
+    let mut form = form;
     form.set_field_hidden(HEXC, true);
-    form.set_field_hidden(FONT_SIZE, true);
-    form.set_field_hidden(BLOCK, true);
     let mut state = State {
         session: Session::new((pic.w as usize, pic.h as usize)),
         raster: Box::new(Text::new_gray()),
@@ -121,6 +103,78 @@ pub(super) fn open(pic: &Arc<Picture>) -> Tool {
     Tool::new(form, super::State::Annotate(Box::new(state)))
 }
 
+/// 主排：十个工具图标、分隔、撤销重做、分隔、关闭。
+fn main_strip(tool: CoreTool, can_undo: bool, can_redo: bool) -> Field {
+    let tool_names: Vec<String> = TOOL_NAMES.iter().map(|m| m.tr().to_string()).collect();
+    Field::segments(
+        "",
+        vec![
+            Seg::Icons {
+                icons: TOOL_ICONS.to_vec(),
+                names: tool_names,
+                selected: tool.index(),
+            },
+            Seg::Sep,
+            Seg::Actions {
+                icons: vec![Icon::Undo, Icon::Redo],
+                ids: vec!["undo", "redo"],
+                names: vec![tr("撤销").to_string(), tr("重做").to_string()],
+                enabled: vec![can_undo, can_redo],
+            },
+            Seg::Sep,
+            Seg::Actions {
+                icons: vec![Icon::Close],
+                ids: vec!["close"],
+                names: vec![tr("关闭").to_string()],
+                enabled: vec![true],
+            },
+        ],
+    )
+}
+
+/// 参数排：当前工具的档位点梯（粗细/字号/块度共用一种视觉：圆点越大档越高）、
+/// 分隔、六格预设色加一格自定义色。
+fn param_strip(tool: CoreTool, rung: usize, color: usize) -> Field {
+    let (count, name) = if tool == CoreTool::Text {
+        (SIZES.len(), tr("字号").to_string())
+    } else if tool == CoreTool::Mosaic {
+        (BLOCKS.len(), tr("马赛克块").to_string())
+    } else {
+        (WIDTHS.len(), tr("粗细").to_string())
+    };
+    let mut color_names: Vec<String> = COLOR_NAMES.iter().map(|m| m.tr().to_string()).collect();
+    color_names.push(tr("自定义").to_string());
+    let mut swatches: Vec<u32> = COLORS.to_vec();
+    swatches.push(DEFAULT_CUSTOM);
+    Field::segments(
+        "",
+        vec![
+            Seg::Dots {
+                count,
+                selected: rung,
+                name,
+            },
+            Seg::Sep,
+            Seg::Chips {
+                colors: swatches,
+                names: color_names,
+                selected: color,
+            },
+        ],
+    )
+}
+
+/// 当前工具用的参数梯子的档数与所在档。
+fn ladder(tool: CoreTool, session: &Session) -> usize {
+    if tool == CoreTool::Text {
+        session.size_rungs().0
+    } else if tool == CoreTool::Mosaic {
+        session.block_rungs().0
+    } else {
+        session.width_rungs().0
+    }
+}
+
 impl State {
     // ───────────── 表单与会话的同步 ─────────────
 
@@ -128,37 +182,60 @@ impl State {
     /// 画布上的快捷键改了会话之后走这里，面板始终映着会话的真相。
     fn sync_form(&mut self, form: &mut Form) {
         let tool = self.session.tool();
-        form.set_selected(TOOLS, tool.index());
-        match self.session.palette_index() {
-            Some(index) => form.set_selected(PALETTE, index),
-            None => form.set_selected(PALETTE, CUSTOM),
-        }
+        let rung = ladder(tool, &self.session);
+        let color = self.session.palette_index().unwrap_or(CUSTOM);
+        form.set_field(
+            ROW_MAIN,
+            main_strip(tool, self.session.can_undo(), self.session.can_redo()),
+        );
+        form.set_field(ROW_PARAM, param_strip(tool, rung, color));
         form.set_field_hidden(HEXC, self.session.palette_index().is_some());
-        form.set_number(WIDTH, WIDTHS[self.session.width_rungs().0] as i64);
-        form.set_number(FONT_SIZE, SIZES[self.session.size_rungs().0] as i64);
-        form.set_number(BLOCK, BLOCKS[self.session.block_rungs().0] as i64);
-        form.set_field_hidden(WIDTH, !tool.uses_width());
-        form.set_field_hidden(FONT_SIZE, tool != CoreTool::Text);
-        form.set_field_hidden(BLOCK, tool != CoreTool::Mosaic);
-        form.set_button_enabled("undo", self.session.can_undo());
-        form.set_button_enabled("redo", self.session.can_redo());
     }
 
     /// 面板事件翻译进会话。翻译完不反向同步：表单自己已经带着新值。
     pub(super) fn on_event(&mut self, form: &mut Form, ev: Event) -> Outcome {
         match ev {
-            Event::Changed(TOOLS) => {
-                if let Some(tool) = CoreTool::from_index(form.selected(TOOLS)) {
-                    self.session.set_tool(tool);
+            Event::Changed(ROW_MAIN) => {
+                if let Some(sel) = form.segments(ROW_MAIN).and_then(|s| match s.segs.first() {
+                    Some(Seg::Icons { selected, .. }) => Some(*selected),
+                    _ => None,
+                }) {
+                    if let Some(tool) = CoreTool::from_index(sel) {
+                        self.session.set_tool(tool);
+                    }
                 }
                 self.sync_form(form);
             }
-            Event::Changed(PALETTE) => {
-                let at = form.selected(PALETTE);
-                if at == CUSTOM {
-                    self.session.set_custom_color(self.custom);
-                } else {
-                    self.session.pick_color(at);
+            Event::Changed(ROW_PARAM) => {
+                if let Some(s) = form.segments(ROW_PARAM) {
+                    let (dots, chip) = (
+                        s.segs.iter().find_map(|seg| match seg {
+                            Seg::Dots { selected, .. } => Some(*selected),
+                            _ => None,
+                        }),
+                        s.segs.iter().find_map(|seg| match seg {
+                            Seg::Chips { selected, .. } => Some(*selected),
+                            _ => None,
+                        }),
+                    );
+                    if let Some(rung) = dots {
+                        let tool = self.session.tool();
+                        if tool == CoreTool::Text {
+                            self.session.set_size_rung(rung);
+                            self.reraster_text();
+                        } else if tool == CoreTool::Mosaic {
+                            self.session.set_block_rung(rung);
+                        } else {
+                            self.session.set_width_rung(rung);
+                        }
+                    }
+                    if let Some(at) = chip {
+                        if at == CUSTOM {
+                            self.session.set_custom_color(self.custom);
+                        } else {
+                            self.session.pick_color(at);
+                        }
+                    }
                 }
                 self.sync_form(form);
             }
@@ -168,22 +245,6 @@ impl State {
                     self.custom = parsed;
                     self.session.set_custom_color(parsed);
                 }
-            }
-            Event::Changed(WIDTH) => {
-                let rung = Session::nearest_width_rung(form.number(WIDTH).clamp(1, 64) as usize);
-                self.session.set_width_rung(rung);
-                self.sync_form(form);
-            }
-            Event::Changed(FONT_SIZE) => {
-                let rung = Session::nearest_size_rung(form.number(FONT_SIZE).clamp(4, 96) as u32);
-                self.session.set_size_rung(rung);
-                self.reraster_text();
-                self.sync_form(form);
-            }
-            Event::Changed(BLOCK) => {
-                let rung = Session::nearest_block_rung(form.number(BLOCK).clamp(2, 128) as usize);
-                self.session.set_block_rung(rung);
-                self.sync_form(form);
             }
             Event::Button("undo") => {
                 self.session.undo();
@@ -267,6 +328,14 @@ impl State {
     /// 指针在画面上就是十字：哪里都能落笔。
     pub(super) fn cursor(&self) -> CursorIcon {
         CursorIcon::Crosshair
+    }
+
+    /// 笔刷圈此刻该不该画（画笔/记号笔/橡皮擦）：决定指针移动要不要触发重画。
+    pub(super) fn ring_visible(&self) -> bool {
+        matches!(
+            self.session.tool(),
+            CoreTool::Pen | CoreTool::Marker | CoreTool::Eraser
+        )
     }
 
     // ───────────── 画布上的键盘与文字 ─────────────
@@ -417,7 +486,7 @@ impl State {
     }
 
     /// 把会话的两层合成、活动图案、手柄、橡皮筋与文字光标画到画面上。
-    pub(super) fn paint(&self, c: &mut Canvas, view: &View, _form: &Form) {
+    pub(super) fn paint(&self, c: &mut Canvas, view: &View, _form: &Form, cursor: (i32, i32)) {
         let place = pikna_raster::Placement {
             ox: view.ox,
             oy: view.oy,
@@ -499,6 +568,18 @@ impl State {
                 c.fill_rect(sx, sy, 1, h, 0xFFFF_FFFF);
             }
         }
+        // 笔刷圈：画笔、记号笔与橡皮擦的指针带着一个粗细一样大的圈——
+        // 画下去多大,没画就先看得见（Snipaste 的手感）。
+        if self.ring_visible() {
+            let radius = self.session.width() as f64 / 2.0 * view.zoom;
+            // 圈的颜色跟着墨色走；橡皮擦没有墨,用中性的白
+            let color = if self.session.tool() == CoreTool::Eraser {
+                0xFFFF_FFFF
+            } else {
+                self.session.color()
+            };
+            crate::ui::canvas::ring(c, cursor.0, cursor.1, radius, color);
+        }
     }
 }
 
@@ -520,12 +601,6 @@ impl Tool {
         };
         // 表单的文字框（自定义颜色）拿着焦点：打进去的是字,不是快捷键
         if self.form.wants_text() && !state.session.text_editing() {
-            return false;
-        }
-        // 数字框正在编辑：数字键是输进去的数
-        if matches!(key, form::Key::Char(c) if c.is_ascii_digit())
-            && matches!(self.form.focused(), Some(WIDTH | FONT_SIZE | BLOCK))
-        {
             return false;
         }
         state.canvas_key(key, mods, &mut self.form)

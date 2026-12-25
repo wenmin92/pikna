@@ -118,10 +118,15 @@ impl App {
             self.theme_state.follows_system(),
             self.theme_state.polarity(),
         );
+        let frameless = self
+            .tool
+            .as_ref()
+            .is_some_and(|tool| tool.wants_frameless());
         let attrs = Window::default_attributes()
             .with_theme(title_theme)
             .with_title(format!("{} - pikna", title))
             .with_window_icon(icons.window)
+            .with_decorations(!frameless)
             .with_inner_size(PhysicalSize::new(min.0, min.1))
             .with_min_inner_size(PhysicalSize::new(min.0, min.1))
             .with_resizable(false)
@@ -416,7 +421,15 @@ impl App {
         };
         // Inspect the hit before the press consumes it: in list-like tools a double-click
         // activates the row, exactly as in an embedded panel.
-        let confirms = clicks >= 2 && tool.double_click_acts(tool.form.part_at(x, y));
+        let part = tool.form.part_at(x, y);
+        // 无边框的条没有系统标题栏：按在格子之外的空白处就是抓住条拖动
+        if part.is_none() && tool.wants_frameless() && clicks <= 1 {
+            if let Some(win) = self.tool_win.as_ref() {
+                let _ = win.window.drag_window();
+            }
+            return;
+        }
+        let confirms = clicks >= 2 && tool.double_click_acts(part);
         let ev = tool.form.mouse_down_n(x, y, clicks);
         self.tool_event(ev);
         if confirms {

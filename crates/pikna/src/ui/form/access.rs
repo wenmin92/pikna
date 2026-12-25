@@ -23,6 +23,14 @@ impl Form {
         }
     }
 
+    /// 第 `i` 个字段是紧凑横条时借出来（工具条读格子状态用）。
+    pub fn segments(&self, i: usize) -> Option<&crate::ui::form::Segments> {
+        match self.fields.get(i) {
+            Some(Field::Segments(s)) => Some(s),
+            _ => None,
+        }
+    }
+
     pub fn selected(&self, i: usize) -> usize {
         match self.fields.get(i) {
             Some(Field::Choice(c)) => c.selected,
@@ -505,21 +513,6 @@ impl Form {
             None => self.reserved.push((i, lines)),
         }
         self.relayout();
-    }
-
-    /// 启用/停用按钮 `id`（有没有这个按钮都返回有没有找到它）。
-    pub fn set_button_enabled(&mut self, id: &str, enabled: bool) -> bool {
-        for f in self.fields.iter_mut() {
-            if let Field::Buttons(bs) = f {
-                for b in bs.iter_mut() {
-                    if b.id == id {
-                        b.enabled = enabled;
-                        return true;
-                    }
-                }
-            }
-        }
-        false
     }
 
     /// 按钮 `id` 是不是启用着（只有测试要核对）；没有这个按钮为 `None`。

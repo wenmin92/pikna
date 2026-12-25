@@ -366,6 +366,36 @@ impl<'a> Canvas<'a> {
     }
 }
 
+/// 笔刷圈：黑边夹心的圆环——先画粗的黑环，再压细的色环，任何底色上都看得清。
+/// 圈太小时环糊成一团，改画一个实心小点，仍然诚实反映落笔的大小。
+/// 标注的画笔/记号笔/橡皮擦把它画在指针尖上：画下去多大，没画就先看得见。
+pub fn ring(c: &mut Canvas, cx: i32, cy: i32, radius: f64, color: u32) {
+    if radius < 2.0 {
+        c.fill_rect(cx - 1, cy - 1, 2, 2, 0xFF00_0000);
+        c.fill_rect(cx, cy, 1, 1, color);
+        return;
+    }
+    circle(c, cx, cy, radius, 3, 0xC000_0000);
+    circle(c, cx, cy, radius, 1, color);
+}
+
+/// 用短线段拼的圆环：`radius` 到环的中心线，`thickness` 是线的粗。
+fn circle(c: &mut Canvas, cx: i32, cy: i32, radius: f64, thickness: usize, color: u32) {
+    use std::f64::consts::TAU;
+    // 线段密到接头看不出棱：一周的长度每 1.5 像素一段，最少 24 段
+    let n = ((TAU * radius) / 1.5).ceil().clamp(24.0, 200.0) as usize;
+    let at = |i: usize| {
+        let a = TAU * i as f64 / n as f64;
+        (
+            (cx as f64 + radius * a.cos()).round() as i32,
+            (cy as f64 + radius * a.sin()).round() as i32,
+        )
+    };
+    for i in 0..n {
+        c.line(at(i), at(i + 1), thickness, color);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

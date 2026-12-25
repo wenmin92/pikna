@@ -494,7 +494,6 @@ run 是外部工具必不可少的一项；不要这个工具了，用 unset too
 白	White
 黑	Black
 标注	Annotate
-在图上拖动落笔；右键或再画一笔定稿，关闭时一步落进历史	Drag on the image to draw; right-click or start the next stroke to finalize; everything becomes a single undoable step when the panel closes
 粗细	Thickness
 马赛克块	Mosaic block
 要写到图上的文字，\\n 换行	Text to draw on the image, \\n for a line break
@@ -2698,3 +2697,4 @@ curl 出了错（退出码 {code}）	curl failed (exit code {code})
 正在找装着图像的文件夹…	Looking for a folder with pictures…
 正在找装着图像的压缩包…	Looking for an archive with pictures…
 文件不存在	The file does not exist
+{name} 第 {n} 档，共 {total} 档	{name} step {n} of {total}

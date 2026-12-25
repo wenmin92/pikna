@@ -648,6 +648,17 @@ impl Shown {
 
     fn pointer_moved(&mut self, at: (f64, f64)) {
         self.cursor = at;
+        // 笔刷圈跟着指针走：画笔/记号笔/橡皮擦开着,指针每动一下都重画
+        if self.session.as_ref().is_some_and(|s| {
+            matches!(
+                s.tool(),
+                crate::annotate::Tool::Pen
+                    | crate::annotate::Tool::Marker
+                    | crate::annotate::Tool::Eraser
+            )
+        }) {
+            self.window.request_redraw();
+        }
         // 标注模式里正交互着（画画、挪活动图案、拉手柄）：跟着走，其余拖窗口的逻辑一概让路
         if self.session.as_ref().is_some_and(|s| s.interacting()) {
             let moved = self.mark_from.map_or(0.0, |from| dist(from, at));
@@ -1325,6 +1336,27 @@ impl Shown {
                         PhysicalSize::new(1u32, ch.max(1) as u32),
                     );
                 }
+            }
+            // 笔刷圈：画笔/记号笔/橡皮擦的指针带着粗细一样大的圈,与看图窗口同一个手感
+            if matches!(
+                session.tool(),
+                crate::annotate::Tool::Pen
+                    | crate::annotate::Tool::Marker
+                    | crate::annotate::Tool::Eraser
+            ) {
+                let radius = session.width() as f64 / 2.0 * zoom;
+                let color = if session.tool() == crate::annotate::Tool::Eraser {
+                    0xFFFF_FFFF
+                } else {
+                    session.color()
+                };
+                crate::ui::canvas::ring(
+                    &mut c,
+                    self.cursor.0.round() as i32,
+                    self.cursor.1.round() as i32,
+                    radius,
+                    color,
+                );
             }
         }
         if border {

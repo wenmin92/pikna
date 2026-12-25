@@ -79,6 +79,7 @@ impl Form {
             .iter()
             .map(|f| match f {
                 Field::Choice(c) => layout::choice_need(!c.label.is_empty(), &c.options, m),
+                Field::Segments(s) => layout::segments_need(&s.segs, m) - 2 * m.pad,
                 Field::Buttons(bs) => {
                     let labels: Vec<&str> = bs.iter().map(|b| b.label.as_str()).collect();
                     layout::buttons_need(&labels, m)
@@ -390,7 +391,8 @@ fn row_height(f: &Field, m: &Metrics, width: i32) -> i32 {
         | Field::Input(_)
         | Field::Choice(_)
         | Field::Check(_)
-        | Field::Progress(_) => m.row,
+        | Field::Progress(_)
+        | Field::Segments(_) => m.row,
         Field::List(l) => m.item * l.shown() as i32,
         Field::Buttons(_) => m.button_h + m.gap / 2 + m.gap,
     }

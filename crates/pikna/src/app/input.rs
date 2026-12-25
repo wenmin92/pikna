@@ -13,6 +13,7 @@ use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::{Key, NamedKey, PhysicalKey};
 
 use super::{dist, gallery, App, Drag, DRAG_THRESHOLD};
+use crate::app::tools::Tool;
 use crate::keymap::{Button, DragRole, Keymap, Mods, Trigger, Wheel};
 use crate::platform;
 use crate::ui::toolbar::{self, Action, Layout};
@@ -221,6 +222,14 @@ impl App {
             Drag::Moving { grab, .. } => self.move_window(pos, grab),
             Drag::Zooming { .. } => self.band_moved(pos),
             Drag::Banding { .. } => self.gallery_band_moved(pos),
+        }
+        // 标注的笔刷圈跟着指针走：指针每动一下都要重画（只有笔刷类工具开着才要）
+        if self
+            .tool
+            .as_ref()
+            .is_some_and(Tool::annotate_ring_tracks_cursor)
+        {
+            self.request_redraw();
         }
     }
 

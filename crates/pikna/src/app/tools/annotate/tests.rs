@@ -6,7 +6,7 @@ use std::sync::Arc;
 use super::*;
 use crate::edit::EditOp;
 use crate::picture;
-use crate::ui::form::{self, Event};
+use crate::ui::form::{self, Event, Seg};
 
 /// 图像放大 2 倍，左上角在窗口 (10, 20)。
 const VIEW: View = View {
@@ -45,6 +45,55 @@ fn drive(tool: &mut Tool, ev: Event) {
     tool.on_event_for_test(ev);
 }
 
+/// 主排当前高亮的工具序号。
+fn strip_tool(tool: &Tool) -> usize {
+    match tool.form.segments(ROW_MAIN).and_then(|s| s.segs.first()) {
+        Some(Seg::Icons { selected, .. }) => *selected,
+        _ => panic!("主排第一组是工具图标"),
+    }
+}
+
+/// 参数排点梯的当前档。
+fn strip_rung(tool: &Tool) -> usize {
+    tool.form
+        .segments(ROW_PARAM)
+        .and_then(|s| {
+            s.segs.iter().find_map(|seg| match seg {
+                Seg::Dots { selected, .. } => Some(*selected),
+                _ => None,
+            })
+        })
+        .expect("参数排有点梯")
+}
+
+/// 参数排色板的当前格。
+fn strip_color(tool: &Tool) -> usize {
+    tool.form
+        .segments(ROW_PARAM)
+        .and_then(|s| {
+            s.segs.iter().find_map(|seg| match seg {
+                Seg::Chips { selected, .. } => Some(*selected),
+                _ => None,
+            })
+        })
+        .expect("参数排有色板")
+}
+
+/// 主排动作格（撤销/重做/关闭）的灰亮。
+fn action_enabled(tool: &Tool, id: &str) -> bool {
+    tool.form
+        .segments(ROW_MAIN)
+        .map(|s| {
+            s.segs.iter().any(|seg| match seg {
+                Seg::Actions { ids, enabled, .. } => {
+                    ids.iter().zip(enabled).any(|(i, e)| *i == id && *e)
+                }
+                _ => false,
+            })
+        })
+        .unwrap_or(false)
+}
+
 fn drag(tool: &mut Tool, from: (f64, f64), to: (f64, f64)) {
     assert!(tool.canvas_press(from, &VIEW, 14, 1, false));
     assert!(tool.canvas_drag(to, &VIEW));
@@ -54,29 +103,39 @@ fn drag(tool: &mut Tool, from: (f64, f64), to: (f64, f64)) {
 #[test]
 fn the_strip_has_ten_tool_icons_and_seven_swatches() {
     let tool = setup();
-    let Some(Field::Choice(tools)) = tool.form.field(TOOLS) else {
-        panic!()
-    };
-    assert_eq!(tools.options.len(), 10);
-    assert!(matches!(tools.style, form::ChoiceStyle::Icons(_)));
-    let Some(Field::Choice(palette)) = tool.form.field(PALETTE) else {
-        panic!()
-    };
-    assert_eq!(palette.options.len(), 7, "六格预设加一格自定义");
-    assert!(matches!(palette.style, form::ChoiceStyle::Swatches(_)));
+    let main = tool.form.segments(ROW_MAIN).expect("主排是横条");
+    let tools = main.segs.iter().find_map(|seg| match seg {
+        Seg::Icons { icons, .. } => Some(icons.len()),
+        _ => None,
+    });
+    assert_eq!(tools, Some(10), "十个工具图标");
+    let param = tool.form.segments(ROW_PARAM).expect("参数排是横条");
+    let chips = param.segs.iter().find_map(|seg| match seg {
+        Seg::Chips { colors, .. } => Some(colors.len()),
+        _ => None,
+    });
+    assert_eq!(chips, Some(7), "六格预设加一格自定义");
+    let dots = param.segs.iter().find_map(|seg| match seg {
+        Seg::Dots { count, .. } => Some(*count),
+        _ => None,
+    });
+    assert_eq!(dots, Some(WIDTHS.len()), "画笔开着,点梯是粗细梯");
     assert!(tool.form.is_hidden(HEXC), "自定义颜色行一开始藏着");
-    assert!(tool.form.is_hidden(FONT_SIZE));
-    assert!(tool.form.is_hidden(BLOCK));
 }
 
 #[test]
 fn picking_a_tool_in_the_strip_selects_it_in_the_session() {
     let mut tool = setup();
-    tool.form.set_selected(TOOLS, 7);
-    drive(&mut tool, Event::Changed(TOOLS));
+    let ev = tool.form.activate_cell(ROW_MAIN, 7);
+    drive(&mut tool, ev);
     assert_eq!(state(&tool).session.tool(), CoreTool::Mosaic);
-    assert!(!tool.form.is_hidden(BLOCK), "马赛克开着,块度行露出来");
-    assert!(tool.form.is_hidden(WIDTH), "马赛克没有粗细");
+    let dots = tool.form.segments(ROW_PARAM).and_then(|s| {
+        s.segs.iter().find_map(|seg| match seg {
+            Seg::Dots { count, .. } => Some(*count),
+            _ => None,
+        })
+    });
+    assert_eq!(dots, Some(BLOCKS.len()), "马赛克开着,点梯换成块度梯");
 }
 
 #[test]
@@ -111,7 +170,7 @@ fn digit_keys_select_tools_and_sync_the_strip() {
     let mut tool = setup();
     assert!(tool.annotate_canvas_key(form::Key::Char('2'), no_mods()));
     assert_eq!(state(&tool).session.tool(), CoreTool::Marker);
-    assert_eq!(tool.form.selected(TOOLS), 1, "面板跟着高亮记号笔");
+    assert_eq!(strip_tool(&tool), 1, "面板跟着高亮记号笔");
     assert!(tool.annotate_canvas_key(form::Key::Char('0'), no_mods()));
     assert_eq!(state(&tool).session.tool(), CoreTool::Eraser);
 }
@@ -120,19 +179,19 @@ fn digit_keys_select_tools_and_sync_the_strip() {
 fn c_cycles_colors_and_the_palette_follows() {
     let mut tool = setup();
     assert!(tool.annotate_canvas_key(form::Key::Char('c'), no_mods()));
-    assert_eq!(tool.form.selected(PALETTE), 1);
+    assert_eq!(strip_color(&tool), 1);
     assert!(tool.annotate_canvas_key(form::Key::Char('c'), no_mods()));
-    assert_eq!(tool.form.selected(PALETTE), 2);
+    assert_eq!(strip_color(&tool), 2);
 }
 
 #[test]
-fn brackets_step_the_width_ladder_and_the_number_field_follows() {
+fn brackets_step_the_width_ladder_and_the_dots_follow() {
     let mut tool = setup();
-    let before = tool.form.number(WIDTH);
+    let before = strip_rung(&tool);
     assert!(tool.annotate_canvas_key(form::Key::Char(']'), no_mods()));
-    assert!(tool.form.number(WIDTH) > before, "上去一档");
+    assert_eq!(strip_rung(&tool), before + 1, "上去一档");
     assert!(tool.annotate_canvas_key(form::Key::Char('['), no_mods()));
-    assert_eq!(tool.form.number(WIDTH), before, "回来");
+    assert_eq!(strip_rung(&tool), before, "回来");
 }
 
 #[test]
@@ -161,8 +220,8 @@ fn tab_toggles_between_line_and_arrow_only() {
 #[test]
 fn typing_in_the_hex_input_updates_the_custom_color() {
     let mut tool = setup();
-    tool.form.set_selected(PALETTE, CUSTOM);
-    drive(&mut tool, Event::Changed(PALETTE));
+    let ev = tool.form.activate_cell(ROW_PARAM, WIDTHS.len() + CUSTOM);
+    drive(&mut tool, ev);
     assert!(!tool.form.is_hidden(HEXC), "选中自定义,十六进制行露出来");
     // 框里预填着当前自定义色:聚焦后清空,逐字输入合法值(生产路径就是 insert_text)
     tool.form.focus_on(HEXC);
@@ -176,47 +235,26 @@ fn typing_in_the_hex_input_updates_the_custom_color() {
 }
 
 #[test]
-fn digits_yield_to_the_hex_input_and_number_fields() {
+fn digits_yield_to_the_hex_input_only() {
     let mut tool = setup();
     // 选中自定义色露出十六进制行,焦点进去:数字是打进去的字
-    tool.form.set_selected(PALETTE, CUSTOM);
-    drive(&mut tool, Event::Changed(PALETTE));
+    let ev = tool.form.activate_cell(ROW_PARAM, WIDTHS.len() + CUSTOM);
+    drive(&mut tool, ev);
     tool.form.focus_on(HEXC);
     assert!(!tool.annotate_canvas_key(form::Key::Char('3'), no_mods()));
-    // 焦点在粗细框:数字是输进去的值
-    tool.form.focus_on(WIDTH);
-    assert!(!tool.annotate_canvas_key(form::Key::Char('3'), no_mods()));
-    // 没在录文字、焦点不在框里:数字选工具
-    tool.form.focus_on(TOOLS);
+    // 焦点不在文字框里:数字选工具（横条没有数字框了）
+    tool.form.focus_on(ROW_MAIN);
     assert!(tool.annotate_canvas_key(form::Key::Char('3'), no_mods()));
-}
-
-#[test]
-fn width_number_maps_to_the_nearest_ladder_rung() {
-    let mut tool = setup();
-    tool.form.set_number(WIDTH, 5);
-    drive(&mut tool, Event::Changed(WIDTH));
-    // 5 在梯子 4 与 6 之间,取最近的(4 与 6 等距时取其一,但绝不是 5)
-    let width = state(&tool).session.width();
-    assert!(width == 4 || width == 6, "压到梯子上:{width}");
 }
 
 #[test]
 fn undo_redo_buttons_follow_the_session() {
     let mut tool = setup();
-    assert_eq!(
-        tool.form.button_enabled("undo"),
-        Some(false),
-        "空会话没有可撤销的"
-    );
+    assert!(!action_enabled(&tool, "undo"), "空会话没有可撤销的");
     drag(&mut tool, at(5.0, 5.0), at(25.0, 15.0));
-    assert_eq!(tool.form.button_enabled("undo"), Some(true));
+    assert!(action_enabled(&tool, "undo"));
     drive(&mut tool, Event::Button("undo"));
-    assert_eq!(
-        tool.form.button_enabled("redo"),
-        Some(true),
-        "撤过了可以重做"
-    );
+    assert!(action_enabled(&tool, "redo"), "撤过了可以重做");
 }
 
 #[test]
@@ -282,13 +320,13 @@ fn text_tool_keys_are_captured_by_the_canvas_input_session() {
 #[test]
 fn wheel_steps_the_ladder_only_after_a_full_notch() {
     let mut tool = setup();
-    let before = tool.form.number(WIDTH);
+    let before = strip_rung(&tool);
     // 半格不到:攒着,不动
     assert!(tool.annotate_wheel(0.4));
-    assert_eq!(tool.form.number(WIDTH), before);
+    assert_eq!(strip_rung(&tool), before);
     // 攒够一格:走一档
     assert!(tool.annotate_wheel(0.7));
-    assert!(tool.form.number(WIDTH) > before);
+    assert_eq!(strip_rung(&tool), before + 1);
 }
 
 #[test]

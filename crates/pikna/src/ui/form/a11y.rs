@@ -15,7 +15,8 @@
 //! (`build`) gated with the platform adapters, tested where it compiles.
 
 use super::layout::{
-    button_rects, choice_cells, input_box, list_body, list_item, number_box, slider_parts, Rect,
+    button_rects, choice_cells, input_box, list_body, list_item, number_box, segments_cells,
+    slider_parts, Rect,
 };
 use super::{Field, Form};
 
@@ -118,6 +119,18 @@ pub struct ItemSnap {
     pub heading: bool,
 }
 
+/// One interactive cell of a strip (see `KindSnap::Segments`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SegCellSnap {
+    pub name: String,
+    pub rect: Rect,
+    /// Radio-like cells carry their toggle state; action cells carry enabled.
+    pub toggled: Option<bool>,
+    pub enabled: bool,
+    /// Flat index across the strip's interactive cells — the activation `sub`.
+    pub flat: usize,
+}
+
 /// One field of the form, as the tree needs it. Hidden fields are dropped at
 /// extraction; disabled ones are carried with the flag (they are visible, just
 /// not operable — same honesty as the toolbar's disabled buttons).
@@ -156,6 +169,13 @@ pub enum KindSnap {
         label: String,
         options: Vec<(String, Rect)>,
         selected: usize,
+    },
+    /// Compact strip of heterogeneous cells: every interactive cell becomes a
+    /// child — radio-like for the exclusive groups (tools, dots, chips), plain
+    /// buttons for the momentary actions. Separators are not exposed.
+    Segments {
+        label: String,
+        cells: Vec<SegCellSnap>,
     },
     List {
         /// Currently visible items only — they are the only ones with real bounds
@@ -263,6 +283,31 @@ impl Form {
                             .zip(cells.iter().copied())
                             .collect(),
                         selected: c.selected,
+                    }
+                }
+                Field::Segments(s) => {
+                    let cells = segments_cells(row, &s.segs, m);
+                    let mut snaps = Vec::new();
+                    for cell in &cells {
+                        let Some(ci) = cell.cell else { continue };
+                        let seg = &s.segs[cell.seg];
+                        let toggled = match seg {
+                            crate::ui::form::Seg::Icons { selected, .. }
+                            | crate::ui::form::Seg::Chips { selected, .. } => Some(*selected == ci),
+                            crate::ui::form::Seg::Dots { selected, .. } => Some(*selected == ci),
+                            _ => None,
+                        };
+                        snaps.push(SegCellSnap {
+                            name: s.cell_name(cell.flat),
+                            rect: cell.rect,
+                            toggled,
+                            enabled: s.cell_enabled(cell.flat),
+                            flat: cell.flat,
+                        });
+                    }
+                    KindSnap::Segments {
+                        label: s.label.to_string(),
+                        cells: snaps,
                     }
                 }
                 Field::List(l) => {
@@ -573,6 +618,48 @@ pub mod tree {
                     nodes.push((fid, group));
                     root_children.push(fid);
                 }
+                KindSnap::Segments { label, cells } => {
+                    let mut group = Node::new(Role::Group);
+                    if !label.is_empty() {
+                        group.set_label(label.clone());
+                    }
+                    group.set_bounds(bounds(f.rect));
+                    let mut kids = Vec::new();
+                    for cell in cells {
+                        let id = sub_id(base, f.index, cell.flat);
+                        let radio_like = cell.toggled.is_some();
+                        let mut node = Node::new(if radio_like {
+                            Role::RadioButton
+                        } else {
+                            Role::Button
+                        });
+                        node.set_label(cell.name.clone());
+                        node.set_bounds(bounds(cell.rect));
+                        if let Some(on) = cell.toggled {
+                            node.set_toggled(if on { Toggled::True } else { Toggled::False });
+                        }
+                        if f.disabled || !cell.enabled {
+                            node.set_disabled();
+                        } else {
+                            focusable(&mut node, &mut actions, id, f.index, 0);
+                            act(
+                                &mut node,
+                                &mut actions,
+                                id,
+                                A11yAction::Click,
+                                FormAct::Activate {
+                                    field: f.index,
+                                    sub: cell.flat,
+                                },
+                            );
+                        }
+                        kids.push(id);
+                        nodes.push((id, node));
+                    }
+                    group.set_children(kids);
+                    nodes.push((fid, group));
+                    root_children.push(fid);
+                }
                 KindSnap::List {
                     items,
                     body,
@@ -790,6 +877,7 @@ pub mod tree {
                         (enabled && !f.disabled).then(|| sub_id(base, fi, sub))
                     }
                     KindSnap::Choice { selected, .. } => Some(sub_id(base, fi, *selected)),
+                    KindSnap::Segments { .. } => Some(sub_id(base, fi, sub)),
                     KindSnap::List { items, .. } => Some(
                         items
                             .iter()

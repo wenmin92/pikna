@@ -220,15 +220,11 @@ impl Number {
     }
 }
 
-/// 分段单选的格子里画什么。
+/// 分段单选的格子里画什么。（以前有过图标与色板的渲染,紧凑横条 [`Segments`] 把它们顶替了。）
 #[derive(Clone, Debug, PartialEq)]
 pub enum ChoiceStyle {
     /// 选项文字（默认）。
     Text,
-    /// 矢量小图标，与选项一一对应；选项文字仍是无障碍名称。
-    Icons(Vec<crate::ui::icons::Icon>),
-    /// 色板格，与选项一一对应；选项文字仍是无障碍名称。
-    Swatches(Vec<u32>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -237,6 +233,156 @@ pub struct Choice {
     pub options: Vec<String>,
     pub selected: usize,
     pub style: ChoiceStyle,
+}
+
+/// 紧凑横条里的一段（见 [`Segments`]）。
+#[derive(Clone, Debug, PartialEq)]
+pub enum Seg {
+    /// 互斥的图标格（工具组）：点击选中一格，选中的格亮着。
+    Icons {
+        icons: Vec<crate::ui::icons::Icon>,
+        /// 与图标一一对应的无障碍名称。
+        names: Vec<String>,
+        selected: usize,
+    },
+    /// 动作图标格（撤销、关闭……）：点击即触发，不保持选中；灰着的格点不动。
+    Actions {
+        icons: Vec<crate::ui::icons::Icon>,
+        /// 触发时上报的按钮 id（与 [`Event::Button`] 同一套）。
+        ids: Vec<&'static str>,
+        names: Vec<String>,
+        enabled: Vec<bool>,
+    },
+    /// 档位圆点梯（粗细、字号、马赛克块）：圆点逐档变大，点击选档。
+    Dots {
+        count: usize,
+        selected: usize,
+        /// 无障碍与提示用的名字（“粗细”“字号”……）。
+        name: String,
+    },
+    /// 色板格组：点击选中一格，选中的格带一圈亮色。
+    Chips {
+        colors: Vec<u32>,
+        names: Vec<String>,
+        selected: usize,
+    },
+    /// 分隔竖线（占一点宽，不可交互）。
+    Sep,
+}
+
+/// 紧凑横条：一排异质小段——图标组、动作、档位点梯、色板与分隔线拼在同一行里，
+/// 标注工具条这类要一眼看完、抬手就点的面板用。交互上所有可点的格编成一串平坦的序号
+/// （分隔线不占号）：命中、悬停与键盘焦点都按平坦序号走，段内的位置由字段自己换算。
+#[derive(Clone, Debug, PartialEq)]
+pub struct Segments {
+    pub label: &'static str,
+    pub segs: Vec<Seg>,
+    /// 键盘焦点停在哪一格（平坦序号）：鼠标点过的格就是它。
+    pub cursor: usize,
+}
+
+impl Segments {
+    /// 可交互的格数（分隔线不算）。
+    pub fn cell_count(&self) -> usize {
+        self.segs
+            .iter()
+            .map(|s| match s {
+                Seg::Icons { icons, .. } => icons.len(),
+                Seg::Actions { icons, .. } => icons.len(),
+                Seg::Dots { count, .. } => *count,
+                Seg::Chips { colors, .. } => colors.len(),
+                Seg::Sep => 0,
+            })
+            .sum()
+    }
+
+    /// 平坦序号 → (第几段, 段内第几格)。
+    pub fn locate(&self, flat: usize) -> Option<(usize, usize)> {
+        let mut rest = flat;
+        for (si, s) in self.segs.iter().enumerate() {
+            let n = match s {
+                Seg::Icons { icons, .. } => icons.len(),
+                Seg::Actions { icons, .. } => icons.len(),
+                Seg::Dots { count, .. } => *count,
+                Seg::Chips { colors, .. } => colors.len(),
+                Seg::Sep => 0,
+            };
+            if rest < n {
+                return Some((si, rest));
+            }
+            rest = rest.saturating_sub(n);
+        }
+        None
+    }
+
+    /// 段的开头在平坦序号里的位置（排布与命中共用同一个换算）。
+    fn base_of(&self, seg: usize) -> usize {
+        self.segs
+            .iter()
+            .take(seg)
+            .map(|s| match s {
+                Seg::Icons { icons, .. } => icons.len(),
+                Seg::Actions { icons, .. } => icons.len(),
+                Seg::Dots { count, .. } => *count,
+                Seg::Chips { colors, .. } => colors.len(),
+                Seg::Sep => 0,
+            })
+            .sum()
+    }
+
+    /// 选中某一段里的一格（Icons/Dots/Chips 用；段型不匹配就什么都不做）。
+    pub fn select(&mut self, seg: usize, cell: usize) {
+        if let Some(s) = self.segs.get_mut(seg) {
+            match s {
+                Seg::Icons { selected, .. } | Seg::Chips { selected, .. } => *selected = cell,
+                Seg::Dots { selected, .. } => *selected = cell,
+                _ => {}
+            }
+        }
+        self.cursor = self.base_of(seg) + cell;
+    }
+
+    /// 某一格现在点不点得动（灰着的动作格点不动，其余都点得动）。
+    pub fn cell_enabled(&self, flat: usize) -> bool {
+        match self.locate(flat) {
+            Some((si, ci)) => match self.segs.get(si) {
+                Some(Seg::Actions { enabled, .. }) => enabled.get(ci).copied().unwrap_or(false),
+                _ => true,
+            },
+            None => false,
+        }
+    }
+
+    /// 动作格触发时的按钮 id；不是动作格就是 None。
+    pub fn action_id(&self, flat: usize) -> Option<&'static str> {
+        match self.locate(flat) {
+            Some((si, ci)) => match self.segs.get(si) {
+                Some(Seg::Actions { ids, .. }) => ids.get(ci).copied(),
+                _ => None,
+            },
+            None => None,
+        }
+    }
+
+    /// 一格的无障碍名称。
+    pub fn cell_name(&self, flat: usize) -> String {
+        match self.locate(flat) {
+            Some((si, ci)) => match self.segs.get(si) {
+                Some(Seg::Icons { names, .. }) | Some(Seg::Actions { names, .. }) => {
+                    names.get(ci).cloned().unwrap_or_default()
+                }
+                Some(Seg::Chips { names, .. }) => names.get(ci).cloned().unwrap_or_default(),
+                Some(Seg::Dots { name, count, .. }) => tr_fmt!(
+                    "{name} 第 {n} 档，共 {total} 档",
+                    name = name.as_str(),
+                    n = ci + 1,
+                    total = count
+                ),
+                _ => String::new(),
+            },
+            None => String::new(),
+        }
+    }
 }
 
 /// 列表一行右边的四格色板。`alternate` 有值时，每格左半是 `colors`、右半是它
@@ -464,6 +610,8 @@ pub enum Field {
     /// 靠右排的一行按钮。
     Buttons(Vec<Button>),
     Progress(Progress),
+    /// 紧凑横条：异质小段拼成的一行（见 [`Segments`]）。
+    Segments(Segments),
 }
 
 impl Field {
@@ -527,26 +675,6 @@ impl Field {
             selected: selected.min(options.len().saturating_sub(1)),
             style: ChoiceStyle::Text,
         })
-    }
-
-    /// 格子画成矢量小图标（与选项一一对应）：工具条用法。
-    pub fn with_icons(mut self, icons: Vec<crate::ui::icons::Icon>) -> Field {
-        if let Field::Choice(c) = &mut self {
-            if icons.len() == c.options.len() {
-                c.style = ChoiceStyle::Icons(icons);
-            }
-        }
-        self
-    }
-
-    /// 格子画成色板（与选项一一对应）：调色板用法。
-    pub fn with_swatches(mut self, colors: Vec<u32>) -> Field {
-        if let Field::Choice(c) = &mut self {
-            if colors.len() == c.options.len() {
-                c.style = ChoiceStyle::Swatches(colors);
-            }
-        }
-        self
     }
 
     /// 列表：每项一行，没有补充文字，全部露出（只有测试要用）。
@@ -633,6 +761,15 @@ impl Field {
             t.hint = hint;
         }
         self
+    }
+
+    /// 紧凑横条（见 [`Segments`]）。
+    pub fn segments(label: &'static str, segs: Vec<Seg>) -> Field {
+        Field::Segments(Segments {
+            label,
+            segs,
+            cursor: 0,
+        })
     }
 
     pub fn buttons(list: Vec<Button>) -> Field {
@@ -823,7 +960,8 @@ impl Form {
                 | Field::Input(_)
                 | Field::Choice(_)
                 | Field::List(_)
-                | Field::Check(_) => v.push(Focus { field: i, sub: 0 }),
+                | Field::Check(_)
+                | Field::Segments(_) => v.push(Focus { field: i, sub: 0 }),
                 Field::Buttons(bs) => {
                     for (k, _) in bs.iter().enumerate().filter(|(_, b)| b.enabled) {
                         v.push(Focus { field: i, sub: k });

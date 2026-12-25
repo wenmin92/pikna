@@ -2,13 +2,12 @@
 
 use super::layout::{
     button_rects, check_box, choice_cells_of, input_box, input_text, list_body, list_item,
-    number_box, progress_bar, scroll_thumb, scroll_track, slider_parts, slider_span,
-    text_paragraphs, Rect,
+    number_box, progress_bar, scroll_thumb, scroll_track, segments_cells, slider_parts,
+    slider_span, text_paragraphs, Rect,
 };
 use super::text_input::visible;
 use super::{
-    Button, Check, Choice, ChoiceStyle, Drag, Field, Fmt, Form, Input, List, Number, Progress,
-    Role, Slider,
+    Button, Check, Choice, Drag, Field, Fmt, Form, Input, List, Number, Progress, Role, Slider,
 };
 use crate::ui::canvas::Canvas;
 use crate::ui::icons::{self, Icon};
@@ -42,6 +41,28 @@ fn hue_color(t: f64) -> u32 {
 
 fn fill(c: &mut Canvas, r: Rect, radius: i32, color: u32) {
     c.fill_round_rect(r.x, r.y, u(r.w), u(r.h), u(radius), color);
+}
+
+/// 实心圆盘：直径 `d`（可为非整像素），边缘半个像素做抗锯齿。
+fn disc(c: &mut Canvas, cx: i32, cy: i32, d: f32, color: u32) {
+    let r = d / 2.0;
+    let x0 = (cx as f32 - r - 1.0).floor() as i32;
+    let y0 = (cy as f32 - r - 1.0).floor() as i32;
+    let side = ((r + 1.0) * 2.0).ceil() as usize;
+    if side == 0 {
+        return;
+    }
+    let mut mask = vec![0u8; side * side];
+    for yy in 0..side {
+        for xx in 0..side {
+            let px = x0 + xx as i32;
+            let py = y0 + yy as i32;
+            let dist = ((px as f32 - cx as f32).powi(2) + (py as f32 - cy as f32).powi(2)).sqrt();
+            let cov = (r + 0.5 - dist).clamp(0.0, 1.0);
+            mask[yy * side + xx] = (cov * 255.0).round() as u8;
+        }
+    }
+    c.blit_mask(x0, y0, side, side, &mask, color);
 }
 
 fn outline(c: &mut Canvas, r: Rect, radius: i32, thickness: i32, color: u32) {
@@ -95,7 +116,7 @@ impl Form {
             // 铺满窗口的布局里列表占的是一整栏，焦点落在哪一项上列表自己画着，不再另加底色与强调条
             let whole_column = self.dock.is_some() && matches!(field, Field::List(_));
             if self.focus.is_some_and(|f| f.field == i)
-                && !matches!(field, Field::Buttons(_))
+                && !matches!(field, Field::Buttons(_) | Field::Segments(_))
                 && !whole_column
             {
                 fill(c, *row, self.m.radius(), theme.form.row_focus);
@@ -111,6 +132,7 @@ impl Form {
                 Field::Number(n) => self.draw_number(c, text, em, i, n, *row),
                 Field::Input(t) => self.draw_input(c, text, em, i, t, *row),
                 Field::Choice(ch) => self.draw_choice(c, text, em, i, ch, *row),
+                Field::Segments(s) => self.draw_segments(c, text, em, i, s, *row),
                 Field::List(list) => self.draw_list(c, text, em, i, list, *row),
                 Field::Check(ch) => self.draw_check(c, text, em, i, ch, *row),
                 Field::Buttons(bs) => self.draw_buttons(c, text, em, i, bs, *row),
@@ -383,30 +405,89 @@ impl Form {
             if on && self.is_focused(i) {
                 outline(c, cell, m.radius(), 2, theme.accent);
             }
-            match &ch.style {
-                ChoiceStyle::Text => {
-                    let name = text.ellipsize(name, em, cell.w - m.em / 2);
-                    let w = text.width(&name, em);
-                    let color = if on { theme.text } else { theme.muted };
-                    text.draw(
-                        c,
-                        cell.x + (cell.w - w) / 2,
-                        cell.y + (cell.h - lh) / 2,
-                        &name,
-                        em,
-                        color,
-                    );
+            let name = text.ellipsize(name, em, cell.w - m.em / 2);
+            let w = text.width(&name, em);
+            let color = if on { theme.text } else { theme.muted };
+            text.draw(
+                c,
+                cell.x + (cell.w - w) / 2,
+                cell.y + (cell.h - lh) / 2,
+                &name,
+                em,
+                color,
+            );
+        }
+    }
+
+    /// 紧凑横条：字形直接落在条面上（不画按钮底盒），选中格一块浅色圆角底、
+    /// 悬停一格更淡的底；档位画逐渐变大的圆点，色板是带细边的色块，分隔线是一道竖丝。
+    fn draw_segments(
+        &self,
+        c: &mut Canvas,
+        text: &mut Text,
+        em: u32,
+        i: usize,
+        s: &crate::ui::form::Segments,
+        row: Rect,
+    ) {
+        let theme = c.theme;
+        let m = &self.m;
+        let cells = segments_cells(row, &s.segs, m);
+        let focused = self.is_focused(i);
+        for cell in &cells {
+            let Some(ci) = cell.cell else {
+                // 分隔竖线：垂直居中,两头各收一点
+                let x = cell.rect.x + cell.rect.w / 2;
+                let y0 = cell.rect.y + cell.rect.h / 4;
+                let y1 = cell.rect.y + cell.rect.h * 3 / 4;
+                for y in y0..y1 {
+                    c.fill_rect(x, y, 1, 1, theme.form.field_edge);
                 }
-                ChoiceStyle::Icons(icons) => {
-                    // 图标居中：大小跟着格高走,颜色同文字格（选中亮、未选灰）
-                    if let Some(icon) = icons.get(k) {
+                continue;
+            };
+            let seg = &s.segs[cell.seg];
+            let r = cell.rect;
+            let hovered = self
+                .hover
+                .is_some_and(|h| h.field == i && h.sub == cell.flat);
+            let enabled = s.cell_enabled(cell.flat);
+            // 选中态与底
+            let selected = match seg {
+                crate::ui::form::Seg::Icons { selected, .. }
+                | crate::ui::form::Seg::Chips { selected, .. } => *selected == ci,
+                crate::ui::form::Seg::Dots { selected, .. } => *selected == ci,
+                _ => false,
+            };
+            // 选中格的底只给图标格：点梯与色板的选中态靠 accent 圆点/色块外圈表达,
+            // 整格亮底在它们身上反而糊。焦点圈不画——选中态已经够指引,键盘移动时的光标
+            // 跟着选择走,不需要再一个圈。
+            let boxy = matches!(
+                seg,
+                crate::ui::form::Seg::Icons { .. } | crate::ui::form::Seg::Actions { .. }
+            );
+            if selected && boxy {
+                fill(c, r, m.radius(), theme.selection);
+            } else if hovered && enabled {
+                fill(c, r, m.radius(), theme.form.button_hover);
+            }
+            let _ = focused;
+            match seg {
+                crate::ui::form::Seg::Icons { icons, .. }
+                | crate::ui::form::Seg::Actions { icons, .. } => {
+                    if let Some(icon) = icons.get(ci) {
                         let side =
-                            ((cell.h - m.gap).max(8) as usize).min((cell.w - 4).max(8) as usize);
+                            ((r.h - m.gap * 2).max(10) as usize).min((r.w - 6).max(10) as usize);
                         let mask = crate::ui::icons::render(*icon, side);
-                        let color = if on { theme.text } else { theme.muted };
+                        let color = if !enabled {
+                            theme.form.field_edge
+                        } else if selected || hovered {
+                            theme.text
+                        } else {
+                            theme.muted
+                        };
                         c.blit_mask(
-                            cell.x + (cell.w - side as i32) / 2,
-                            cell.y + (cell.h - side as i32) / 2,
+                            r.x + (r.w - side as i32) / 2,
+                            r.y + (r.h - side as i32) / 2,
                             side,
                             side,
                             &mask,
@@ -414,24 +495,38 @@ impl Form {
                         );
                     }
                 }
-                ChoiceStyle::Swatches(colors) => {
-                    // 色板：格子里缩进一点填颜色,选中态的外框已经画过。
-                    // 自定义色之外的格子颜色恒定;能看懂的色板不需要再写字。
-                    if let Some(color) = colors.get(k) {
-                        let inset = 3;
+                crate::ui::form::Seg::Dots { count, .. } => {
+                    // 圆点逐档变大:第一档 2px,末档约格高的六成
+                    let n = (*count).max(2) as f32;
+                    let frac = ci as f32 / (n - 1.0);
+                    let maxd = (r.h as f32 * 0.55).min(r.w as f32 * 0.8);
+                    let d = (2.0 + frac * (maxd - 2.0)).max(2.0);
+                    let color = if selected { theme.accent } else { theme.muted };
+                    let cx = r.x + r.w / 2;
+                    let cy = r.y + r.h / 2;
+                    disc(c, cx, cy, d, color);
+                }
+                crate::ui::form::Seg::Chips { colors, .. } => {
+                    if let Some(color) = colors.get(ci) {
+                        let inset = (r.h / 5).max(3);
                         let chip = Rect::new(
-                            cell.x + inset,
-                            cell.y + inset,
-                            (cell.w - inset * 2).max(1),
-                            (cell.h - inset * 2).max(1),
+                            r.x + inset,
+                            r.y + inset,
+                            (r.w - inset * 2).max(1),
+                            (r.h - inset * 2).max(1),
                         );
                         fill(c, chip, 2, *color | 0xFF00_0000);
-                        // 颜色上压一道细边,浅色色板在浅底上也分得清
                         outline(c, chip, 2, 1, theme.form.field_edge);
+                        if selected {
+                            let outer = Rect::new(chip.x - 2, chip.y - 2, chip.w + 4, chip.h + 4);
+                            outline(c, outer, 3, 1, theme.accent);
+                        }
                     }
                 }
+                crate::ui::form::Seg::Sep => {}
             }
         }
+        let _ = (text, em);
     }
 
     /// 列表：选中的一行亮着，名字在左、补充文字在右；项目多就在右边画滚动条。

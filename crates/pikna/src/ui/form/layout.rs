@@ -331,28 +331,79 @@ pub fn choice_cells<S: AsRef<str>>(
         .collect()
 }
 
-/// 图标/色板格的单元格：不管文字宽度，每格等宽（格子一样大，扫一眼就知道有几个）。
-fn choice_cells_even(row: Rect, labelled: bool, count: usize, m: &Metrics) -> Vec<Rect> {
-    let x = if labelled { row.x + m.label_w } else { row.x };
-    let total = i64::from((row.right() - x).max(0));
-    let h = row.h - m.gap / 2;
-    let y = row.y + (row.h - h) / 2;
-    let n = count.max(1) as i64;
-    (0..count)
-        .map(|i| {
-            let x0 = x + (total * i as i64 / n) as i32;
-            let x1 = x + (total * (i as i64 + 1) / n) as i32;
-            Rect::new(x0, y, x1 - x0, h)
-        })
-        .collect()
+/// 一个单选字段的单元格：文字格按文字宽度分份量。
+pub fn choice_cells_of(row: Rect, ch: &super::Choice, m: &Metrics) -> Vec<Rect> {
+    choice_cells(row, !ch.label.is_empty(), &ch.options, m)
 }
 
-/// 一个单选字段的单元格：文字格按文字宽度分份量，图标/色板格等宽。
-pub fn choice_cells_of(row: Rect, ch: &super::Choice, m: &Metrics) -> Vec<Rect> {
-    match &ch.style {
-        super::ChoiceStyle::Text => choice_cells(row, !ch.label.is_empty(), &ch.options, m),
-        _ => choice_cells_even(row, !ch.label.is_empty(), ch.options.len(), m),
+/// 横条里一格的排布结果：位置与尺寸、属于第几段、段内第几格（分隔线的格号是 None，
+/// 不可交互——它不占平坦序号，这里的 `flat` 只对可交互的格有值）。
+#[derive(Clone, Copy, Debug)]
+pub struct SegCell {
+    pub rect: Rect,
+    pub seg: usize,
+    pub cell: Option<usize>,
+    pub flat: usize,
+}
+
+/// 紧凑横条的格子排布：图标格与色板格是方格（宽随行高），档位点梯的格窄一些，
+/// 分隔线只占一点缝。所有格垂直居中在同一行里,段与段之间不留额外的缝——分隔线自己带留白。
+pub fn segments_cells(row: Rect, segs: &[super::Seg], m: &Metrics) -> Vec<SegCell> {
+    let h = row.h;
+    let icon_w = h;
+    let dot_w = (h * 3 / 5).max(m.em);
+    let sep_w = m.gap * 2 + 1;
+    let mut out = Vec::new();
+    let mut x = row.x;
+    let mut flat = 0;
+    for (si, s) in segs.iter().enumerate() {
+        let (n, w) = match s {
+            super::Seg::Icons { icons, .. } => (icons.len(), icon_w),
+            super::Seg::Actions { icons, .. } => (icons.len(), icon_w),
+            super::Seg::Dots { count, .. } => (*count, dot_w),
+            super::Seg::Chips { colors, .. } => (colors.len(), icon_w),
+            super::Seg::Sep => (0, sep_w),
+        };
+        if matches!(s, super::Seg::Sep) {
+            out.push(SegCell {
+                rect: Rect::new(x, row.y, sep_w, h),
+                seg: si,
+                cell: None,
+                flat,
+            });
+            x += sep_w;
+            continue;
+        }
+        for ci in 0..n {
+            out.push(SegCell {
+                rect: Rect::new(x, row.y, w, h),
+                seg: si,
+                cell: Some(ci),
+                flat,
+            });
+            x += w;
+            flat += 1;
+        }
     }
+    out
+}
+
+/// 横条一排至少要多宽：全部格子的宽度加起来。面板按它撑宽。
+pub fn segments_need(segs: &[super::Seg], m: &Metrics) -> i32 {
+    let h = m.row;
+    let icon_w = h;
+    let dot_w = (h * 3 / 5).max(m.em);
+    let sep_w = m.gap * 2 + 1;
+    segs.iter()
+        .map(|s| match s {
+            super::Seg::Icons { icons, .. } => icons.len() as i32 * icon_w,
+            super::Seg::Actions { icons, .. } => icons.len() as i32 * icon_w,
+            super::Seg::Dots { count, .. } => *count as i32 * dot_w,
+            super::Seg::Chips { colors, .. } => colors.len() as i32 * icon_w,
+            super::Seg::Sep => sep_w,
+        })
+        .sum::<i32>()
+        + 2 * m.pad
 }
 
 /// 竖排列表露出的第 `i` 行（不是第 `i` 项：滚动之后要加上露出的第一项）；
