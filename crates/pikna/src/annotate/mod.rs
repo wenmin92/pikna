@@ -610,6 +610,10 @@ impl Session {
     /// 那一刻发生,关闭路径走重了也不该把同一份内容进两次链(实测踩过:出编辑视图
     /// 撤销一步退不净)。
     pub fn flatten(&mut self) -> Option<Flattened> {
+        // 定稿一切进行中的东西：活动图案、连了一半的折线、录到一半的文字。
+        // 它们都画在画面上——看得见的东西关闭时丢掉是丢用户的工作。
+        self.end_stroke();
+        self.finalize();
         if self.is_empty() {
             return None;
         }

@@ -492,3 +492,37 @@ fn stroke_preview_exists_while_drawing_but_nothing_is_in_ink_yet() {
     s.release(&b);
     assert!(s.ink_layer().px.iter().any(|&p| p != 0), "松手落墨");
 }
+
+/// 画完一个形状没手动定稿（没右键、没画下一笔）就关闭：它是画面上看得见的图案，
+/// 铺平必须把它带上——看得见的东西关闭时消失是丢用户的工作。
+#[test]
+fn flatten_commits_the_pending_shape() {
+    let mut s = session();
+    s.set_tool(Tool::Arrow);
+    drag_stroke(&mut s, (10.0, 10.0), (50.0, 50.0));
+    assert!(s.pending_scratch().is_some(), "松手后箭头还是活动图案");
+    let Some(flattened) = s.flatten() else {
+        panic!("有活动图案的会话铺平不该是空的");
+    };
+    let (_, _, ink) = flattened.ink.expect("箭头是墨水，铺平该有墨水层");
+    assert!(
+        ink.px.iter().any(|&px| px >> 24 != 0),
+        "活动箭头该被铺进墨水层，不该随关闭丢掉"
+    );
+}
+
+/// 连了一半的折线（两个以上顶点）关闭时也算数：定稿收尾进成果。
+#[test]
+fn flatten_commits_an_unfinished_polyline() {
+    let mut s = session();
+    s.set_tool(Tool::Polyline);
+    let b = base();
+    for at in [(10.0, 10.0), (40.0, 10.0), (40.0, 40.0)] {
+        s.press(at, 6.0, &mut raster());
+        s.release(&b);
+    }
+    assert!(s.polyline_so_far().is_some(), "三个顶点在串里");
+    let flattened = s.flatten().expect("折线该进铺平");
+    let (_, _, ink) = flattened.ink.expect("折线是墨水");
+    assert!(ink.px.iter().any(|&px| px >> 24 != 0), "折线该铺进墨水层");
+}

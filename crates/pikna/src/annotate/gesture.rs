@@ -398,7 +398,7 @@ impl Session {
 
     /// 松手收尾一串输入:没活过来的(轻点)什么也没发生;活了的进操作表。
     /// 墨水层上已经增量画过,进表只记账——重放与撤销都按操作表,不依赖这份增量。
-    fn end_stroke(&mut self) {
+    pub(crate) fn end_stroke(&mut self) {
         let Some(stroke) = self.stroke.take() else {
             return;
         };
