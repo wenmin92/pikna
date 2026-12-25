@@ -1,8 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod a11y;
-// 会话核心先入库、暂未接线:看图窗口与贴图换用它的提交一到,这个豁免就删掉。
-#[allow(dead_code, unused_imports)]
 mod annotate;
 mod app;
 mod archive;

@@ -22,36 +22,25 @@ pub enum Icon {
     Redo,
     /// 铅笔：进入编辑视图。
     Edit,
-    // 画笔到橡皮擦这一组是给标注工具条的：面板接线的提交一到就用上，届时把这几个豁免删掉。
     /// 画笔：标注工具条。
-    #[allow(dead_code)]
     Pen,
     /// 记号笔（半透明宽笔）。
-    #[allow(dead_code)]
     Marker,
     /// 直线。
-    #[allow(dead_code)]
     Line,
     /// 箭头。
-    #[allow(dead_code)]
     Arrow,
     /// 折线。
-    #[allow(dead_code)]
     Polyline,
     /// 矩形（描边）。
-    #[allow(dead_code)]
     Rect,
     /// 椭圆（描边）。
-    #[allow(dead_code)]
     Ellipse,
     /// 马赛克：错位网格。
-    #[allow(dead_code)]
     Mosaic,
     /// 文字：大写 T。
-    #[allow(dead_code)]
     TextT,
     /// 橡皮擦。
-    #[allow(dead_code)]
     Eraser,
 }
 

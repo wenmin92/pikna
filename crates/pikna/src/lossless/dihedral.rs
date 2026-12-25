@@ -73,6 +73,7 @@ impl Orient {
             | EditOp::Perspective { .. }
             | EditOp::Effect(_)
             | EditOp::Annotate(_)
+            | EditOp::AnnotateSheet(_)
             | EditOp::Watermark(_)
             | EditOp::ImageWatermark(_) => None,
         }

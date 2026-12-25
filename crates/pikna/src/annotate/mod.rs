@@ -19,7 +19,7 @@ mod geometry;
 mod gesture;
 mod text;
 
-pub use gesture::Hit;
+pub use gesture::TextKey;
 pub use text::TextSession;
 
 #[cfg(test)]
@@ -41,6 +41,39 @@ pub enum Tool {
 }
 
 impl Tool {
+    /// 在工具条里的顺序号(0 起);与 [`Tool::from_index`] 互逆。
+    pub fn index(self) -> usize {
+        match self {
+            Tool::Pen => 0,
+            Tool::Marker => 1,
+            Tool::Line => 2,
+            Tool::Arrow => 3,
+            Tool::Polyline => 4,
+            Tool::Rect => 5,
+            Tool::Ellipse => 6,
+            Tool::Mosaic => 7,
+            Tool::Text => 8,
+            Tool::Eraser => 9,
+        }
+    }
+
+    /// 工具条顺序号对应的工具;越界是 `None`。
+    pub fn from_index(index: usize) -> Option<Tool> {
+        Some(match index {
+            0 => Tool::Pen,
+            1 => Tool::Marker,
+            2 => Tool::Line,
+            3 => Tool::Arrow,
+            4 => Tool::Polyline,
+            5 => Tool::Rect,
+            6 => Tool::Ellipse,
+            7 => Tool::Mosaic,
+            8 => Tool::Text,
+            9 => Tool::Eraser,
+            _ => return None,
+        })
+    }
+
     /// 数字键对应的工具:1–9 是前九个,0 是第十个(橡皮擦)。
     pub fn from_digit(digit: u32) -> Option<Tool> {
         Some(match digit {
@@ -338,14 +371,7 @@ pub enum Op {
     },
     /// 一块马赛克:`patch` 是区域内容打码后的位图,从原图(不含更早的补丁)算出来。
     /// 显示时按 `(x, y)` 盖在底图上;补丁随身带着,撤销/重做都不必重算。
-    Mosaic {
-        x: usize,
-        y: usize,
-        w: usize,
-        h: usize,
-        block: usize,
-        patch: Bitmap,
-    },
+    Mosaic { x: usize, y: usize, patch: Bitmap },
 }
 
 /// 文字蒙版的栅格化由宿主实现(字体栈在界面层,本模块不碰)。
@@ -469,15 +495,23 @@ impl Session {
         self.recolor_pending();
     }
 
+    /// 图像尺寸(只有测试核对)。
+    #[cfg(test)]
+    pub fn dims(&self) -> (usize, usize) {
+        self.dims
+    }
+
+    /// 当前的自定义色(只有测试核对)。
+    #[cfg(test)]
+    pub fn custom_color(&self) -> u32 {
+        self.custom
+    }
+
     /// 自定义色(工具条的十六进制输入框,只收合法值)。
     pub fn set_custom_color(&mut self, color: u32) {
         self.custom = color;
         self.use_custom = true;
         self.recolor_pending();
-    }
-
-    pub fn custom_color(&self) -> u32 {
-        self.custom
     }
 
     /// 当前工具的生效宽度(图像像素)。记号笔在梯子读数基础上放宽——高亮要的就是粗。
@@ -521,6 +555,122 @@ impl Session {
         self.reparam_pending();
     }
 
+    /// 直接定粗细档位(面板的数字框回写):越界压到两头,活动图案跟着走。
+    pub fn set_width_rung(&mut self, rung: usize) {
+        self.width = rung.min(WIDTHS.len() - 1);
+        self.reparam_pending();
+    }
+
+    /// 直接定字号档位。
+    pub fn set_size_rung(&mut self, rung: usize) {
+        self.size = rung.min(SIZES.len() - 1);
+        self.reparam_pending();
+    }
+
+    /// 直接定马赛克块度档位。
+    pub fn set_block_rung(&mut self, rung: usize) {
+        self.block = rung.min(BLOCKS.len() - 1);
+        self.reparam_pending();
+    }
+
+    /// Tab 在直线与箭头之间互切(Snipaste 的习惯);当前不是这两个之一时不动。
+    /// 返回有没有切换。
+    pub fn toggle_line_arrow(&mut self) -> bool {
+        let to = match self.tool {
+            Tool::Line => Tool::Arrow,
+            Tool::Arrow => Tool::Line,
+            _ => return false,
+        };
+        self.set_tool(to);
+        true
+    }
+
+    /// 像素宽度最接近的粗细档位(面板数字框输入换档用)。
+    pub fn nearest_width_rung(px: usize) -> usize {
+        nearest_rung(&WIDTHS, px)
+    }
+
+    /// 像素字号最接近的字号档位。
+    pub fn nearest_size_rung(px: u32) -> usize {
+        SIZES
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, &v)| (v as i64 - px as i64).abs())
+            .map(|(i, _)| i)
+            .unwrap_or(0)
+    }
+
+    /// 像素块度最接近的块度档位。
+    pub fn nearest_block_rung(px: usize) -> usize {
+        nearest_rung(&BLOCKS, px)
+    }
+
+    /// 铺平成可以进编辑链的东西:马赛克补丁(连同烤好的像素)与裁掉空白边的墨水层。
+    /// 一笔也没画过是 `None`。调用后会话照旧能用(铺平不归零)。
+    pub fn flatten(&self) -> Option<Flattened> {
+        if self.is_empty() {
+            return None;
+        }
+        let patches = self
+            .ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::Mosaic { x, y, patch } => Some((*x, *y, patch.clone())),
+                _ => None,
+            })
+            .collect();
+        // 墨水层裁到非透明的外接框:进编辑链的位图不白占整图的内存
+        let (w, h) = (self.ink.w, self.ink.h);
+        let mut x0 = w;
+        let mut y0 = h;
+        let mut x1 = 0usize;
+        let mut y1 = 0usize;
+        for y in 0..h {
+            for x in 0..w {
+                if self.ink.px[y * w + x] >> 24 != 0 {
+                    x0 = x0.min(x);
+                    y0 = y0.min(y);
+                    x1 = x1.max(x + 1);
+                    y1 = y1.max(y + 1);
+                }
+            }
+        }
+        let ink = if x1 > x0 && y1 > y0 {
+            let (cw, ch) = (x1 - x0, y1 - y0);
+            let mut px = vec![0u32; cw * ch];
+            for y in 0..ch {
+                let src = (y0 + y) * w + x0;
+                px[y * cw..y * cw + cw].copy_from_slice(&self.ink.px[src..src + cw]);
+            }
+            Some((
+                x0 as i32,
+                y0 as i32,
+                Bitmap {
+                    w: cw,
+                    h: ch,
+                    px,
+                    opaque: false,
+                },
+            ))
+        } else {
+            None
+        };
+        Some(Flattened { patches, ink })
+    }
+
+    /// 正在录入的文字光标大致在哪(图像坐标):输入法候选框贴着它放。
+    /// 没法量宽度,行内横向按字符数估,纵向按行数乘字号——够候选框不挡字。
+    pub fn text_caret_hint(&self) -> Option<(f64, f64)> {
+        let Pending::Text { session, .. } = self.pending.as_ref()? else {
+            return None;
+        };
+        let (line, col) = session.caret_line_col();
+        let size = f64::from(self.font_size());
+        let x = session.anchor.0 + col as f64 * size * 0.6;
+        let y = session.anchor.1 + line as f64 * size * 1.25;
+        Some((x, y))
+    }
+
     /// 当前工具的颜色与宽度;颜色含记号笔的 alpha 调整。
     fn params(&self) -> (u32, usize) {
         let mut color = self.color();
@@ -555,7 +705,7 @@ impl Session {
     /// 马赛克补丁,按操作顺序:`(x, y, 位图)`。宿主叠在底图上。
     pub fn patches(&self) -> impl Iterator<Item = (usize, usize, &Bitmap)> {
         self.ops.iter().filter_map(|op| match op {
-            Op::Mosaic { x, y, patch, .. } => Some((*x, *y, patch)),
+            Op::Mosaic { x, y, patch } => Some((*x, *y, patch)),
             _ => None,
         })
     }
@@ -653,14 +803,28 @@ impl Session {
             self.rebuild_ink();
         }
     }
-
-    /// 图像尺寸。
-    pub fn dims(&self) -> (usize, usize) {
-        self.dims
-    }
 }
 
 /// 梯子档位走 `step` 格,到头停住。
 fn ladder(index: &mut usize, len: usize, step: i32) {
     *index = (*index as i32 + step).clamp(0, len as i32 - 1) as usize;
+}
+
+/// 梯子里最接近 `px` 的一档。
+fn nearest_rung(ladder: &[usize], px: usize) -> usize {
+    ladder
+        .iter()
+        .enumerate()
+        .min_by_key(|(_, &v)| v.abs_diff(px))
+        .map(|(i, _)| i)
+        .unwrap_or(0)
+}
+
+/// 铺平出来的标注成果:马赛克补丁与墨水覆盖层(裁到非空白的外接框)。
+#[derive(Clone, Debug, PartialEq)]
+pub struct Flattened {
+    /// 马赛克补丁:`(x, y, 补丁位图)`,按打的顺序。
+    pub patches: Vec<(usize, usize, Bitmap)>,
+    /// 墨水覆盖层:`(原点 x, y, 位图)`;一笔墨水也没有是 `None`(只打了码)。
+    pub ink: Option<(i32, i32, Bitmap)>,
 }

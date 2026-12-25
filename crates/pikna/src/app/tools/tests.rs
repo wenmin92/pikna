@@ -171,7 +171,7 @@ fn panels_adjusted_against_the_picture_use_their_own_window_only_outside_the_edi
     let beside = vec![
         ("旋转", rotate::open(&pic)),
         ("裁剪", crop::open(&pic)),
-        ("标注", annotate::open(&pic)),
+        ("标注", annotate::open(&shared)),
         ("水印", watermark::open(&pic)),
         ("透视", perspective::open(&pic)),
         ("色彩校正", filter::open(filter::Kind::Adjust, &shared, 0)),
@@ -214,7 +214,7 @@ fn every_panel() -> Vec<(String, Tool)> {
         ("expand".into(), expand::open(&pic)),
         ("rotate".into(), rotate::open(&pic)),
         ("crop".into(), crop::open(&pic)),
-        ("annotate".into(), annotate::open(&pic)),
+        ("annotate".into(), annotate::open(&shared)),
         ("perspective".into(), perspective::open(&pic)),
         ("ocr".into(), ocr::open(&shared, 0, Default::default())),
         (

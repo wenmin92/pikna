@@ -226,11 +226,8 @@ pub enum ChoiceStyle {
     /// 选项文字（默认）。
     Text,
     /// 矢量小图标，与选项一一对应；选项文字仍是无障碍名称。
-    /// （标注面板接线前的过渡豁免，接上就删。）
-    #[allow(dead_code)]
     Icons(Vec<crate::ui::icons::Icon>),
     /// 色板格，与选项一一对应；选项文字仍是无障碍名称。
-    #[allow(dead_code)]
     Swatches(Vec<u32>),
 }
 
@@ -533,7 +530,6 @@ impl Field {
     }
 
     /// 格子画成矢量小图标（与选项一一对应）：工具条用法。
-    #[allow(dead_code)] // 标注面板接线前的过渡豁免，接上就删
     pub fn with_icons(mut self, icons: Vec<crate::ui::icons::Icon>) -> Field {
         if let Field::Choice(c) = &mut self {
             if icons.len() == c.options.len() {
@@ -544,7 +540,6 @@ impl Field {
     }
 
     /// 格子画成色板（与选项一一对应）：调色板用法。
-    #[allow(dead_code)] // 标注面板接线前的过渡豁免，接上就删
     pub fn with_swatches(mut self, colors: Vec<u32>) -> Field {
         if let Field::Choice(c) = &mut self {
             if colors.len() == c.options.len() {

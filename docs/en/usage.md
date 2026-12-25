@@ -382,7 +382,7 @@ If you would rather not browse this table, press `F1` in the window to see the k
 | `crop` | Crop | `C` |
 | `resize` | Resize | `Ctrl+R` |
 | `expand` | Expand canvas (add borders on the four sides, or pad to a given aspect ratio) | (none) |
-| `annotate` | Annotate (pen, text, arrow, shapes, or mosaic region; drag on the image and release to apply) | (none) |
+| `annotate` | Annotate (pen, marker, text, arrow, shapes, mosaic and eraser; strokes can be adjusted after drawing, and everything becomes a single undoable step when the panel closes) | (none) |
 | `watermark` | Watermark (single-line text or image, opacity, nine-grid position, and margin) | (none) |
 | `adjust` | Color correction | `A` |
 | `levels` | Levels (set the black point, white point and gamma per channel; they can be detected automatically) | (none) |

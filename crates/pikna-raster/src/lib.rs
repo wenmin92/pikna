@@ -21,7 +21,8 @@ mod transform;
 mod watermark;
 
 pub use annotate::{
-    auto_outline, dilated, erase_line, mosaic_region, outline_radius, rect_between, Annotation,
+    annotate_sheet, auto_outline, dilated, erase_line, mosaic_region, outline_radius, rect_between,
+    Annotation,
 };
 pub use color::{Curve, ToSrgb};
 pub use difference::difference;
@@ -40,7 +41,7 @@ pub use watermark::{
 use std::thread;
 
 /// 预乘 alpha 的 ARGB 位图。
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Bitmap {
     pub w: usize,
     pub h: usize,
@@ -313,6 +314,98 @@ struct Col {
     a: u32,
     b: u32,
     w: u32,
+}
+
+/// 把一张图像坐标里的位图（标注的墨水覆盖层、马赛克补丁、进行中的一笔）按同一视图
+/// 叠加到已经画好图的目标缓冲上：取样与 [`draw`] 是同一个坐标换算，笔画的落点与底下
+/// 的图严格对齐；半透明像素 source-over 合成到目标已有的像素上（不是棋盘格），全透明
+/// 的跳过。`img` 是这张位图左上角在图像坐标里的位置（可为负，出界部分不画）。
+///
+/// 没有金字塔：缩小时在基准级上双线性，位置不变、只是不如金字塔柔——覆盖层是交互期的
+/// 过渡预览，烤进图里之后走的还是正式管线，最终以正式管线为准。
+pub fn draw_overlay(
+    dst: &mut [u32],
+    dw: usize,
+    dh: usize,
+    bmp: &Bitmap,
+    img: (i32, i32),
+    p: Placement,
+    q: Quality,
+) {
+    if dw == 0 || dh == 0 || bmp.w == 0 || bmp.h == 0 {
+        return;
+    }
+    if p.zoom.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
+        return;
+    }
+    assert!(dst.len() >= dw * dh, "目标缓冲过小");
+    // 位图在屏幕上的范围：像素中心落在里面的整数行/列,范围外一点不碰
+    let ox = p.ox + img.0 as f64 * p.zoom;
+    let oy = p.oy + img.1 as f64 * p.zoom;
+    let sw = bmp.w as f64 * p.zoom;
+    let sh = bmp.h as f64 * p.zoom;
+    let span = |o: f64, len: f64, max: usize| -> (usize, usize) {
+        let a = (o - 0.5).ceil().max(0.0) as usize;
+        let b = ((o + len - 0.5).ceil().max(0.0) as usize).min(max);
+        (a.min(b), b)
+    };
+    let (x0, x1) = span(ox, sw, dw);
+    let (y0, y1) = span(oy, sh, dh);
+    if x1 <= x0 || y1 <= y0 {
+        return;
+    }
+    let nearest = q == Quality::Fast || p.zoom >= 3.0;
+    let (maxx, maxy) = (bmp.w as isize - 1, bmp.h as isize - 1);
+    // 屏幕像素中心 → 位图局部坐标的列换算表（与 draw_clipped 同一个 -0.5 中心约定）
+    let cols: Vec<Col> = (x0..x1)
+        .map(|x| {
+            let f = (x as f64 + 0.5 - ox) / p.zoom;
+            if nearest {
+                let i = (f.floor() as isize).clamp(0, maxx) as u32;
+                Col { a: i, b: i, w: 0 }
+            } else {
+                let g = (f - 0.5).clamp(0.0, maxx as f64);
+                let i = g.floor();
+                Col {
+                    a: i as u32,
+                    b: ((i as isize) + 1).min(maxx) as u32,
+                    w: ((g - i) * 256.0) as u32,
+                }
+            }
+        })
+        .collect();
+    for y in y0..y1 {
+        let f = (y as f64 + 0.5 - oy) / p.zoom;
+        let (ya, yb, wy) = if nearest {
+            let i = (f.floor() as isize).clamp(0, maxy) as usize;
+            (i, i, 0)
+        } else {
+            let g = (f - 0.5).clamp(0.0, maxy as f64);
+            let i = g.floor();
+            (
+                i as usize,
+                ((i as isize) + 1).min(maxy) as usize,
+                ((g - i) * 256.0) as u32,
+            )
+        };
+        let ra = &bmp.px[ya * bmp.w..(ya + 1) * bmp.w];
+        let rb = &bmp.px[yb * bmp.w..(yb + 1) * bmp.w];
+        let row = &mut dst[y * dw + x0..y * dw + x1];
+        // 行头尾可能落在位图横向之外:中心在外面就跳过(与 draw 的裁边一致,列换算表已压住)
+        for (i, o) in row.iter_mut().enumerate() {
+            let c = cols[i];
+            let s = if nearest {
+                ra[c.a as usize]
+            } else {
+                let top = lerp(ra[c.a as usize], ra[c.b as usize], c.w);
+                let bot = lerp(rb[c.a as usize], rb[c.b as usize], c.w);
+                lerp(top, bot, wy)
+            };
+            if s >> 24 != 0 {
+                *o = composite(s, *o);
+            }
+        }
+    }
 }
 
 /// 把金字塔按 `p` 绘制到 `dst`（`dw`×`dh`，0xAARRGGBB）。图像之外的像素保持不变。

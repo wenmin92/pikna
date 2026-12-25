@@ -169,7 +169,7 @@ action_names! {
     Crop => ("crop", "裁剪"),
     Resize => ("resize", "缩放"),
     Expand => ("expand", "扩展画布（四边加边，或补成某个宽高比）"),
-    Annotate => ("annotate", "标注（画笔、文字、箭头、形状或区域马赛克，在图上拖，松手应用）"),
+    Annotate => ("annotate", "标注（画笔、记号笔、文字、箭头、形状、马赛克与橡皮擦；画完可微调，关闭时一步进历史）"),
     Watermark => ("watermark", "水印（单行文字或图片、不透明度、九宫格位置与边距）"),
     Adjust => ("adjust", "色彩校正"),
     Levels => ("levels", "色阶（按通道调黑点、白点与伽马，可以自动取）"),

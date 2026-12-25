@@ -307,15 +307,15 @@ impl Session {
         self.retext(raster);
     }
 
-    /// 输入法未定稿。
+    /// 输入法未定稿。调用方随后补 retext——未定稿也画在图上(在正确的光标位置)。
     pub fn text_preedit(&mut self, s: &str) {
         if let Some(Pending::Text { session, .. }) = &mut self.pending {
             session.set_preedit(s);
         }
     }
 
-    /// Esc:文字录入中是撤掉这次录入(连内容一起丢),否则收掉进行中的输入;
-    /// 都没有就返回 `false`——宿主拿去关工具。
+    /// Esc:文字录入中有内容的定稿留下(别丢用户敲的字)、空文字框撤掉;否则收掉
+    /// 进行中的输入或活动图案;都没有就返回 `false`——宿主拿去关工具。
     pub fn escape(&mut self) -> bool {
         if self.text_editing() {
             // 有内容的文字定稿留下(别丢用户敲的字),空文字框撤掉
@@ -448,14 +448,7 @@ impl Session {
             },
             1.0,
         );
-        self.push_op(Op::Mosaic {
-            x,
-            y,
-            w,
-            h,
-            block,
-            patch,
-        });
+        self.push_op(Op::Mosaic { x, y, patch });
     }
 
     /// 活动图案值不值得留:完全在图外、或细长得什么也画不出来(零长的线、零面积的形状),丢掉。
@@ -571,11 +564,6 @@ impl Session {
         }
     }
 
-    /// 活动图案的矢量(宿主画手柄与命中测试参考)。
-    pub fn pending(&self) -> Option<&Pending> {
-        self.pending.as_ref()
-    }
-
     /// 活动图案的手柄位置(图像坐标);没有活动图案是空表。
     pub fn pending_handles(&self) -> Vec<(f64, f64)> {
         match &self.pending {
@@ -621,6 +609,12 @@ impl Session {
         render_scratch(ink)
     }
 
+    /// 活动图案本身(只有测试要拆开核对他的矢量与参数)。
+    #[cfg(test)]
+    pub fn pending(&self) -> Option<&Pending> {
+        self.pending.as_ref()
+    }
+
     /// 马赛克橡皮筋(锚点, 当前点);宿主画打码区域预览用。
     pub fn mosaic_rubber_band(&self) -> Option<((f64, f64), (f64, f64))> {
         self.mosaic_wire
@@ -629,6 +623,12 @@ impl Session {
     /// 进行中的折线点串(宿主画橡皮筋预览用)。
     pub fn polyline_so_far(&self) -> Option<&Vec<(f64, f64)>> {
         self.poly.as_ref()
+    }
+
+    /// 正按着鼠标在画面上交互(画笔画到一半、拖着形状、挪动/调整图案、框马赛克):
+    /// 宿主据此知道指针动作归标注,不归平移缩放。
+    pub fn interacting(&self) -> bool {
+        !matches!(self.gesture, Gesture::None)
     }
 }
 

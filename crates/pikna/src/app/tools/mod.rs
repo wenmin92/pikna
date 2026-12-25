@@ -122,7 +122,7 @@ pub(super) struct Tool {
 }
 
 enum State {
-    Annotate(annotate::State),
+    Annotate(Box<annotate::State>),
     Watermark(watermark::State),
     Resize(resize::State),
     Expand(expand::State),
@@ -581,14 +581,6 @@ impl Tool {
         }
     }
 
-    /// 画布上松开时生成的一步编辑（标注：面板继续开着，笔画已经进入历史）。别的工具没有。
-    fn take_edit(&mut self) -> Option<EditOp> {
-        match &mut self.state {
-            State::Annotate(s) => s.take_done(),
-            _ => None,
-        }
-    }
-
     /// 水印面板要的图片在后台解码好了（或失败了）：路径、名字与预乘位图的第一帧，或失败原因。
     /// 面板已经关了、或不是水印面板在等，结果直接丢掉。
     pub(super) fn image_loaded(&mut self, result: Result<(PathBuf, String, Bitmap), String>) {
@@ -759,6 +751,21 @@ impl Tool {
             | State::Ocr(_)
             | State::Files(_)
             | State::Palette(_) => {}
+        }
+    }
+
+    /// 驱动一个表单事件（只有测试用；生产路径是宿主的 `tool_event`）。
+    #[cfg(test)]
+    pub(in crate::app::tools) fn on_event_for_test(&mut self, ev: Event) {
+        self.on_event(ev);
+    }
+
+    /// 这是标注面板时取出它的状态（只有测试要核对面板与会话的同步）。
+    #[cfg(test)]
+    pub(in crate::app::tools) fn as_annotate(&self) -> Option<&annotate::State> {
+        match &self.state {
+            State::Annotate(s) => Some(s),
+            _ => None,
         }
     }
 

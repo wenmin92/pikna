@@ -198,6 +198,11 @@ impl App {
     /// 关掉工具面板：窗口的最小尺寸放开；窗口若是为面板撑大的、之后没人动过，就缩回原来的大小；
     /// 钉在编辑视图右边那一列上的面板关了，那一列也还给画面（窗口缩回去）。
     pub(in super::super) fn close_tool(&mut self) {
+        // 标注会话进历史的唯一时机:关掉面板才把整段会话铺平成一步编辑
+        let op = self.tool.as_mut().and_then(|tool| tool.take_session_edit());
+        if let Some(op) = op {
+            self.edit(op);
+        }
         if self.close_tool_in_place() {
             self.sync_frame();
         }
@@ -344,9 +349,10 @@ impl App {
             self.tool_event(ev);
             return;
         }
-        // 标注面板：数字键选工具、C 换色、[ ] 调参数（与贴图同一套语言）
-        if let Some(ev) = tool.annotate_keys(k, mods) {
-            self.tool_event(ev);
+        // 标注的语境键（数字选工具、C 换色、[ ] 走梯子、Ctrl+Z/Y 撤销重做、
+        // 文字录入时打字与光标键）：归标注就直接消化,不进表单
+        if tool.annotate_canvas_key(k, mods) {
+            self.request_redraw();
             return;
         }
         match tool.form.key_with(k, mods, &mut clipboard) {
@@ -359,35 +365,67 @@ impl App {
         }
     }
 
-    /// 输入法交来定稿的文字：写进面板里焦点所在的文字框。
+    /// 输入法交来定稿的文字：画布上的文字录入开着就写进画布，否则写进面板里焦点所在的文字框。
     pub(in super::super) fn tool_text(&mut self, text: &str) {
         let Some(tool) = self.tool.as_mut() else {
             return;
         };
+        if tool.annotate_ime_insert(text) {
+            self.request_redraw();
+            return;
+        }
         let ev = tool.form.insert_text(text);
         self.tool_event(ev);
     }
 
-    /// 输入法里正在编辑、还没定稿的文字（空串是编辑结束）：显示在文字框的光标处。
+    /// 输入法里正在编辑、还没定稿的文字（空串是编辑结束）：显示在光标处。
     pub(in super::super) fn tool_preedit(&mut self, text: &str) {
         let Some(tool) = self.tool.as_mut() else {
             return;
         };
+        if tool.annotate_ime_preedit(text) {
+            self.request_redraw();
+            return;
+        }
         let ev = tool.form.set_preedit(text);
         self.tool_event(ev);
     }
 
-    /// 面板要不要输入法（焦点在文字框上），以及光标在窗口里的位置——输入法的候选框贴着它放。
+    /// 面板要不要输入法（焦点在文字框上，或画布上正录着标注文字），以及光标在窗口里的位置
+    /// ——输入法的候选框贴着它放。
     pub(in super::super) fn tool_text_cursor(&self) -> Option<form::Rect> {
+        // 画布上的文字录入：候选框跟画布光标,与面板住在哪无关
+        if let Some(rect) = self
+            .tool
+            .as_ref()
+            .and_then(|t| t.annotate_ime_caret(&self.view))
+        {
+            return Some(rect);
+        }
         if self.tool_in_own_window() {
             return None;
         }
         self.tool.as_ref().and_then(|t| t.form.caret_rect())
     }
 
-    /// 面板里有没有文字框拿着键盘。
+    /// 面板里有没有文字框拿着键盘（含画布上的标注文字录入）。
     pub(in super::super) fn tool_wants_text(&self) -> bool {
+        if self.tool.as_ref().is_some_and(|t| t.annotate_wants_ime()) {
+            return true;
+        }
         !self.tool_in_own_window() && self.tool.as_ref().is_some_and(|t| t.form.wants_text())
+    }
+
+    /// 画布上的右键单击归不归工具：标注用它定稿活动图案、收尾折线（菜单让位）。
+    pub(in super::super) fn tool_right_clicked(&mut self) -> bool {
+        let Some(tool) = self.tool.as_mut() else {
+            return false;
+        };
+        if tool.annotate_right_click() {
+            self.request_redraw();
+            return true;
+        }
+        false
     }
 
     /// 指针归面板吗：在面板上、或面板正按着东西（拖滑块、拖标题）。
@@ -513,26 +551,29 @@ impl App {
             self.tool_event(ev);
             return true;
         }
-        let mut op = None;
-        let ended = {
-            let ended = tool.canvas_release();
-            if ended {
-                op = tool.take_edit();
-            }
-            ended
-        };
+        let ended = tool.canvas_release();
         if ended {
-            if let Some(op) = op {
-                self.edit(op);
-            }
             self.request_redraw();
         }
         ended
     }
 
     /// 滚轮：在面板上就调整面板里的控件，返回真表示已处理（不再缩放图像）。
+    /// 标注开着时画布上的滚轮走参数梯子（粗细/字号/块度）——标注期间缩放用按键。
     pub(in super::super) fn tool_wheel(&mut self, steps: f64) -> bool {
         if !self.tool_wants_pointer() {
+            // 标注开着：画布上的裸滚轮走参数梯子；带着 Ctrl/Alt 的让位给键位表
+            // （缩放是 Ctrl+滚轮或 +/- 键，用户自己绑的轮也该轮得着）
+            if self.held().ctrl || self.held().alt {
+                return false;
+            }
+            let Some(tool) = self.tool.as_mut() else {
+                return false;
+            };
+            if tool.annotate_wheel(steps) {
+                self.request_redraw();
+                return true;
+            }
             return false;
         }
         let (x, y) = (self.cursor.0 as i32, self.cursor.1 as i32);

@@ -291,8 +291,6 @@ true 或 false	true or false
 拖角的判定范围（像素）	Corner drag reach (pixels)
 [window] 里不认识的设置“{other}”	Unknown setting “{other}” in [window]
 字号	font size
-描边	Outline
-无	None
 工具栏收起前的等待（毫秒）	wait before the toolbar hides (milliseconds)
 导航小窗收起前的等待（毫秒）	wait before the navigator hides (milliseconds)
 提示停留时间的倍数（%）	message duration multiplier (%)
@@ -485,20 +483,22 @@ run 是外部工具必不可少的一项；不要这个工具了，用 unset too
 扩展画布…	Expand canvas…
 标注…	Annotate…
 画笔	Pen
+记号笔	Marker
 直线	Line
 箭头	Arrow
+折线	Polyline
 矩形	Rectangle
 椭圆	Ellipse
+橡皮擦	Eraser
 黄	Yellow
 白	White
 黑	Black
 标注	Annotate
-在图上拖动；松手后应用，撤销可退回	Drag on the image; releasing applies it, and Undo reverts it
-这一笔完全在图外，什么也没画上	That stroke was entirely outside the picture, so nothing was drawn
+在图上拖动落笔；右键或再画一笔定稿，关闭时一步落进历史	Drag on the image to draw; right-click or start the next stroke to finalize; everything becomes a single undoable step when the panel closes
 粗细	Thickness
 马赛克块	Mosaic block
 要写到图上的文字，\\n 换行	Text to draw on the image, \\n for a line break
-标注（画笔、文字、箭头、形状或区域马赛克，在图上拖，松手应用）	Annotate (pen, text, arrow, shapes, or mosaic region; drag on the image and release to apply)
+标注（画笔、记号笔、文字、箭头、形状、马赛克与橡皮擦；画完可微调，关闭时一步进历史）	Annotate (pen, marker, text, arrow, shapes, mosaic and eraser; strokes can be adjusted after drawing, and everything becomes a single undoable step when the panel closes)
 色彩校正…	Color correction…
 色阶…	Levels…
 明暗域…	Shadows and highlights…

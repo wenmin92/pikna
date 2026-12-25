@@ -1,456 +1,275 @@
-//! 标注工具：在图上拖出画笔、文字、箭头、形状或马赛克，松手即成为一步可撤销的编辑。
+//! 标注工具：共享会话核心（[`crate::annotate::Session`]）在看图窗口与编辑视图的接线。
 //!
-//! 第一批不做图层：每一笔都直接合成进图；面板保持打开，方便连续画几笔。
+//! 会话期间图本身不动：墨水盖在透明覆盖层上、马赛克是一块块补丁，画面上合成预览；
+//! 关闭工具时整个会话铺平成一步编辑进历史（[`EditOp::AnnotateSheet`]），撤销一步退回标注前。
+//! 面板是图标工具条：工具格与色板格是分段单选的图标/色板渲染，粗细、字号、块度是数字框，
+//! 撤销/重做/关闭是按钮；画布上的快捷键（数字选工具、C 换色、`[` `]` 走梯子、Tab 直线箭头互切、
+//! Ctrl+Z/Y 撤销重做）与贴图同一套语言。
 
-use pikna_raster::Annotation;
+use std::sync::Arc;
+
 use winit::window::CursorIcon;
 
-use super::watermark::{COLORS, CUSTOM, DEFAULT_CUSTOM};
 use super::{Outcome, Tool};
-use pikna_raster::{auto_outline, mosaic_region, outline_radius, rect_between};
-
+use crate::annotate::{Session, TextRaster, Tool as CoreTool, BLOCKS, COLORS, SIZES, WIDTHS};
 use crate::edit::EditOp;
 use crate::i18n::{n_, tr, Msg};
 use crate::picture::Picture;
-use crate::ui::canvas::{blend, Canvas};
+use crate::ui::canvas::Canvas;
 use crate::ui::form::{self, Button, Event, Field, Form, Role};
-use crate::ui::text::{Text, TextMask};
+use crate::ui::icons::Icon;
+use crate::ui::text::Text;
 use crate::view::View;
 
 // 表单里各字段的位置（第 0 行是说明文字，最后一行是按钮）。
-const MODE: usize = 1;
-const TEXT: usize = 2;
-const COLOR: usize = 3;
-const HEXC: usize = 4;
-const WIDTH: usize = 5;
-const FONT_SIZE: usize = 6;
-const OUTLINE: usize = 7;
-const BLOCK: usize = 8;
+const TOOLS: usize = 1;
+const PALETTE: usize = 2;
+const HEXC: usize = 3;
+const WIDTH: usize = 4;
+const FONT_SIZE: usize = 5;
+const BLOCK: usize = 6;
 
-const MODES: [Msg; 7] = [
+/// 工具条上的十个工具，顺序与 [`CoreTool::index`] 一致。
+const TOOL_NAMES: [Msg; 10] = [
     n_("画笔"),
-    n_("文字"),
+    n_("记号笔"),
     n_("直线"),
     n_("箭头"),
+    n_("折线"),
     n_("矩形"),
     n_("椭圆"),
     n_("马赛克"),
+    n_("文字"),
+    n_("橡皮擦"),
 ];
 
-/// 指针走出多少个屏幕像素才算开始拖动：轻轻点一下不该落下一笔。
-const CLICK_SLOP: f64 = 3.0;
+const TOOL_ICONS: [Icon; 10] = [
+    Icon::Pen,
+    Icon::Marker,
+    Icon::Line,
+    Icon::Arrow,
+    Icon::Polyline,
+    Icon::Rect,
+    Icon::Ellipse,
+    Icon::Mosaic,
+    Icon::TextT,
+    Icon::Eraser,
+];
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Mode {
-    Pen,
-    Text,
-    Line,
-    Arrow,
-    Rectangle,
-    Ellipse,
-    Mosaic,
-}
+/// 色板的六格预设色（名字供无障碍与轮换提示）；数值与会话核心的调色板一致。
+const COLOR_NAMES: [Msg; 6] = [n_("红"), n_("黄"), n_("蓝"), n_("绿"), n_("白"), n_("黑")];
 
-/// 正在画面上拖的一笔。端点与笔画都用图像像素坐标保存，视图缩放、平移不影响结果。
-#[derive(Clone, Debug)]
-enum Drag {
-    Pen {
-        points: Vec<(f64, f64)>,
-        from_screen: (f64, f64),
-        live: bool,
-    },
-    Shape {
-        mode: Mode,
-        anchor: (f64, f64),
-        now: (f64, f64),
-        from_screen: (f64, f64),
-        live: bool,
-    },
-    /// 正在摆放的一段文字；蒙版在按下时按最终图像像素栅格化，`now` 是行框左上角的图像坐标。
-    /// `spread` 是蒙版按描边半径膨胀出的覆盖率（描边预览与落笔共用一份，半径随字号）。
-    Text {
-        mask: TextMask,
-        spread: Vec<u8>,
-        /// 栅格化那一刻定的描边半径（随字号）：松手时面板里的字号可能又变过，
-        /// 描边得跟真正画出来的这份蒙版走，不跟面板走。
-        radius: usize,
-        now: (f64, f64),
-    },
+/// 色板里自定义那一格的位置：紧跟六格预设。
+const CUSTOM: usize = COLOR_NAMES.len();
+
+/// 自定义色的初值（与水印面板同一个）。
+const DEFAULT_CUSTOM: u32 = 0xFFFF_8800;
+
+/// 手柄在屏幕上的命中边长（像素）：换算进图像坐标喂给会话。
+const HANDLE_SCREEN: f64 = 10.0;
+
+/// `Text` 包成会话核心要的栅格化器：蒙版的 x/y 就是字形的 bearing。
+impl TextRaster for Text {
+    fn rasterize(&mut self, text: &str, size: u32) -> Option<(Vec<u8>, usize, usize, i32, i32)> {
+        let mask = self.mask(text, size)?;
+        Some((mask.coverage, mask.w, mask.h, mask.x, mask.y))
+    }
 }
 
 pub(super) struct State {
-    img: (usize, usize),
-    drag: Option<Drag>,
-    done: Option<Annotation>,
-    /// Last valid custom color: half-typed hex input must not clobber it.
+    session: Session,
+    /// 文字蒙版的栅格化器（只用 UI 线程，不进后台编辑线程）。
+    raster: Box<Text>,
+    /// 会话要马赛克取样与铺平的那张图（开着面板期间编辑链动不了它）。
+    pic: Arc<Picture>,
+    /// 最近一次合法的自定义颜色：输到一半的十六进制不该冲掉它。
     custom: u32,
-    /// 文字蒙版专用灰度栅格化器（只用 UI 线程，不进后台编辑线程）。
-    text: Box<Text>,
+    /// 滚轮走梯子的累积：滚轮事件碎，攒够一格才动一档。
+    wheel_acc: f64,
+    /// 按下那一刻的屏幕位置：拖了多远（屏幕像素）喂给会话的点击容差。
+    press_screen: Option<(f64, f64)>,
 }
 
-pub(super) fn open(pic: &Picture) -> Tool {
-    let mode_labels: Vec<&str> = MODES.iter().map(|m| m.tr()).collect();
-    let mut color_labels: Vec<&str> = COLORS.iter().map(|(name, _)| name.tr()).collect();
-    color_labels.push(tr("自定义"));
+pub(super) fn open(pic: &Arc<Picture>) -> Tool {
+    let tool_names: Vec<&str> = TOOL_NAMES.iter().map(|m| m.tr()).collect();
+    let mut color_names: Vec<&str> = COLOR_NAMES.iter().map(|m| m.tr()).collect();
+    color_names.push(tr("自定义"));
+    let mut swatches: Vec<u32> = COLORS.to_vec();
+    swatches.push(DEFAULT_CUSTOM);
     let mut form = Form::new(
         tr("标注"),
         vec![
-            Field::text(tr("在图上拖动；松手后应用，撤销可退回")),
-            Field::choice(tr("工具"), &mode_labels, 3),
-            Field::input(tr("文字"), "", 200).with_hint(tr("要写到图上的文字，\\n 换行")),
-            Field::choice(tr("颜色"), &color_labels, 0),
+            Field::text(tr("在图上拖动落笔；右键或再画一笔定稿，关闭时一步落进历史")),
+            Field::choice("", &tool_names, 0).with_icons(TOOL_ICONS.to_vec()),
+            Field::choice("", &color_names, 0).with_swatches(swatches),
             Field::input(tr("自定义颜色"), &super::hex_digits_of(DEFAULT_CUSTOM), 7)
                 .with_hint(tr("六位十六进制，如 ff8800")),
             Field::number(tr("粗细"), 1, 64, 4, "px"),
-            Field::number(tr("字号"), 4, 256, 32, "px"),
-            Field::choice(tr("描边"), &[tr("无"), tr("自动")], 1),
+            Field::number(tr("字号"), 4, 96, 32, "px"),
             Field::number(tr("马赛克块"), 2, 128, 12, "px"),
-            Field::buttons(vec![Button::new("close", tr("关闭"), Role::Cancel)]),
+            Field::buttons(vec![
+                Button::new("undo", tr("撤销"), Role::Normal),
+                Button::new("redo", tr("重做"), Role::Normal),
+                Button::new("close", tr("关闭"), Role::Cancel),
+            ]),
         ],
     );
-    form.set_field_hidden(TEXT, true);
     form.set_field_hidden(HEXC, true);
     form.set_field_hidden(FONT_SIZE, true);
-    form.set_field_hidden(OUTLINE, true);
     form.set_field_hidden(BLOCK, true);
-    Tool::new(
-        form,
-        super::State::Annotate(State {
-            img: (pic.w as usize, pic.h as usize),
-            drag: None,
-            done: None,
-            custom: DEFAULT_CUSTOM,
-            text: Box::new(Text::new_gray()),
-        }),
-    )
-}
-
-fn mode(form: &Form) -> Mode {
-    match form.selected(MODE) {
-        0 => Mode::Pen,
-        1 => Mode::Text,
-        2 => Mode::Line,
-        3 => Mode::Arrow,
-        4 => Mode::Rectangle,
-        5 => Mode::Ellipse,
-        _ => Mode::Mosaic,
-    }
-}
-
-/// 说明行的日常内容；给出过反馈（画不了、没画上）之后，下一笔开始时恢复成它。
-fn note_default() -> &'static str {
-    tr("在图上拖动；松手后应用，撤销可退回")
-}
-
-/// 这一笔（形状类）是否完全落在图外：外接矩形与图毫不相交时，画出来也什么都看不见。
-/// 直线与箭头的斜着擦边会漏报（外接矩形沾到图、线段却没进图），但绝不会错报。
-fn fully_outside(anchor: (f64, f64), now: (f64, f64), img: (usize, usize)) -> bool {
-    let (x0, x1) = (anchor.0.min(now.0), anchor.0.max(now.0));
-    let (y0, y1) = (anchor.1.min(now.1), anchor.1.max(now.1));
-    x1 < 0.0 || y1 < 0.0 || x0 >= img.0 as f64 || y0 >= img.1 as f64
-}
-
-fn color(form: &Form, custom: u32) -> u32 {
-    if form.selected(COLOR) == CUSTOM {
-        custom
-    } else {
-        COLORS[form.selected(COLOR).min(COLORS.len() - 1)].1
-    }
-}
-
-fn width(form: &Form) -> usize {
-    form.number(WIDTH).clamp(1, 64) as usize
-}
-
-fn font_size(form: &Form) -> u32 {
-    form.number(FONT_SIZE).clamp(4, 256) as u32
-}
-
-fn block(form: &Form) -> usize {
-    form.number(BLOCK).clamp(2, 128) as usize
-}
-
-/// 面板里描边选的是「自动」时这笔该有的描边色；选「无」是 `None`。
-fn outline_of(form: &Form, custom: u32) -> Option<u32> {
-    (form.selected(OUTLINE) == 1).then(|| auto_outline(color(form, custom)))
-}
-
-/// 文字栅格化连同描边的膨胀蒙版一起出：预览与落笔用的是同一份。
-fn rasterize(text: &mut Text, input: &str, font_size: u32) -> Option<(TextMask, Vec<u8>, usize)> {
-    let mask = text.mask(&crate::ui::text::unescape_newlines(input), font_size)?;
-    let radius = outline_radius(font_size);
-    let spread = pikna_raster::dilated(&mask.coverage, mask.w, mask.h, radius);
-    Some((mask, spread, radius))
-}
-
-fn shape_annotation(
-    mode: Mode,
-    anchor: (f64, f64),
-    now: (f64, f64),
-    form: &Form,
-    custom: u32,
-    img: (usize, usize),
-) -> Option<Annotation> {
-    match mode {
-        Mode::Pen | Mode::Text => None,
-        Mode::Line => Some(Annotation::Line {
-            from: anchor,
-            to: now,
-            width: width(form),
-            color: color(form, custom),
-        }),
-        Mode::Arrow => Some(Annotation::Arrow {
-            from: anchor,
-            to: now,
-            width: width(form),
-            color: color(form, custom),
-        }),
-        Mode::Rectangle | Mode::Ellipse => {
-            let (x, y, w, h) = rect_between(anchor, now);
-            if mode == Mode::Rectangle {
-                Some(Annotation::Rectangle {
-                    x,
-                    y,
-                    w,
-                    h,
-                    width: width(form),
-                    color: color(form, custom),
-                })
-            } else {
-                Some(Annotation::Ellipse {
-                    x,
-                    y,
-                    w,
-                    h,
-                    width: width(form),
-                    color: color(form, custom),
-                })
-            }
-        }
-        Mode::Mosaic => mosaic_region(anchor, now, img).map(|(x, y, w, h)| Annotation::Mosaic {
-            x,
-            y,
-            w,
-            h,
-            block: block(form),
-        }),
-    }
-}
-
-/// 把行框左上角在 `at` 的文字蒙版换成图像里的标注；完全落在图外时是 `None`。
-fn text_annotation(
-    mask: TextMask,
-    at: (f64, f64),
-    color: u32,
-    outline: Option<(u32, usize)>,
-    img: (usize, usize),
-) -> Option<Annotation> {
-    let x = at.0.round() as i32 + mask.x;
-    let y = at.1.round() as i32 + mask.y;
-    let (right, bottom) = (x as i64 + mask.w as i64, y as i64 + mask.h as i64);
-    if right <= 0 || bottom <= 0 || x >= img.0 as i32 || y >= img.1 as i32 {
-        return None;
-    }
-    Some(Annotation::Mask {
-        x,
-        y,
-        w: mask.w,
-        h: mask.h,
-        coverage: mask.coverage,
-        color,
-        outline,
-    })
+    let mut state = State {
+        session: Session::new((pic.w as usize, pic.h as usize)),
+        raster: Box::new(Text::new_gray()),
+        pic: pic.clone(),
+        custom: DEFAULT_CUSTOM,
+        wheel_acc: 0.0,
+        press_screen: None,
+    };
+    state.sync_form(&mut form);
+    Tool::new(form, super::State::Annotate(Box::new(state)))
 }
 
 impl State {
-    pub(super) fn on_event(&mut self, form: &mut Form, ev: Event) -> Outcome {
-        if let Event::Changed(MODE) = ev {
-            let m = mode(form);
-            form.set_field_hidden(TEXT, m != Mode::Text);
-            form.set_field_hidden(FONT_SIZE, m != Mode::Text);
-            form.set_field_hidden(OUTLINE, m != Mode::Text);
-            form.set_field_hidden(WIDTH, matches!(m, Mode::Text | Mode::Mosaic));
-            form.set_field_hidden(BLOCK, m != Mode::Mosaic);
-            form.set_text(0, note_default());
-            if m == Mode::Text {
-                form.focus_on(TEXT);
-            }
+    // ───────────── 表单与会话的同步 ─────────────
+
+    /// 会话的状态写回面板：工具高亮、色板高亮、三个数字框、撤销重做按钮的灰亮。
+    /// 画布上的快捷键改了会话之后走这里，面板始终映着会话的真相。
+    fn sync_form(&mut self, form: &mut Form) {
+        let tool = self.session.tool();
+        form.set_selected(TOOLS, tool.index());
+        match self.session.palette_index() {
+            Some(index) => form.set_selected(PALETTE, index),
+            None => form.set_selected(PALETTE, CUSTOM),
         }
-        if let Event::Changed(COLOR) = ev {
-            form.set_field_hidden(HEXC, form.selected(COLOR) != CUSTOM);
-        }
-        if let Event::Changed(HEXC) = ev {
-            // Lenient: only valid hex updates the custom color; half-typed input
-            // leaves the last valid one in place (and the strokes it colors).
-            if let Some(parsed) = super::parse_hex_color(form.input(HEXC)) {
-                self.custom = parsed;
-            }
-        }
-        // 文字拖到一半改内容或字号：蒙版按新输入重栅格化，预览与落笔都跟着新参数走
-        //（其余工具的参数本来就在画预览时现读，只有文字的蒙版是按下那一刻烤出来的）。
-        // 栅格化不出来（清空成了空串之类）留着上一份，这一笔不至于半路蒸发。
-        if matches!(ev, Event::Changed(TEXT) | Event::Changed(FONT_SIZE)) {
-            if let Some(Drag::Text {
-                mask,
-                spread,
-                radius,
-                ..
-            }) = &mut self.drag
-            {
-                if let Some((m, s, r)) =
-                    rasterize(&mut self.text, form.input(TEXT), font_size(form))
-                {
-                    *mask = m;
-                    *spread = s;
-                    *radius = r;
-                }
-            }
-        }
-        match ev {
-            Event::Cancel | Event::Button("close") => Outcome::Close,
-            _ => Outcome::Stay,
-        }
+        form.set_field_hidden(HEXC, self.session.palette_index().is_some());
+        form.set_number(WIDTH, WIDTHS[self.session.width_rungs().0] as i64);
+        form.set_number(FONT_SIZE, SIZES[self.session.size_rungs().0] as i64);
+        form.set_number(BLOCK, BLOCKS[self.session.block_rungs().0] as i64);
+        form.set_field_hidden(WIDTH, !tool.uses_width());
+        form.set_field_hidden(FONT_SIZE, tool != CoreTool::Text);
+        form.set_field_hidden(BLOCK, tool != CoreTool::Mosaic);
+        form.set_button_enabled("undo", self.session.can_undo());
+        form.set_button_enabled("redo", self.session.can_redo());
     }
 
-    /// 在画面上按下鼠标左键：按此刻选的工具开始一笔。
+    /// 面板事件翻译进会话。翻译完不反向同步：表单自己已经带着新值。
+    pub(super) fn on_event(&mut self, form: &mut Form, ev: Event) -> Outcome {
+        match ev {
+            Event::Changed(TOOLS) => {
+                if let Some(tool) = CoreTool::from_index(form.selected(TOOLS)) {
+                    self.session.set_tool(tool);
+                }
+                self.sync_form(form);
+            }
+            Event::Changed(PALETTE) => {
+                let at = form.selected(PALETTE);
+                if at == CUSTOM {
+                    self.session.set_custom_color(self.custom);
+                } else {
+                    self.session.pick_color(at);
+                }
+                self.sync_form(form);
+            }
+            Event::Changed(HEXC) => {
+                // 只收合法的六位十六进制；输到一半留着上一版（它染过的笔画也不动）
+                if let Some(parsed) = super::parse_hex_color(form.input(HEXC)) {
+                    self.custom = parsed;
+                    self.session.set_custom_color(parsed);
+                }
+            }
+            Event::Changed(WIDTH) => {
+                let rung = Session::nearest_width_rung(form.number(WIDTH).clamp(1, 64) as usize);
+                self.session.set_width_rung(rung);
+                self.sync_form(form);
+            }
+            Event::Changed(FONT_SIZE) => {
+                let rung = Session::nearest_size_rung(form.number(FONT_SIZE).clamp(4, 96) as u32);
+                self.session.set_size_rung(rung);
+                self.reraster_text();
+                self.sync_form(form);
+            }
+            Event::Changed(BLOCK) => {
+                let rung = Session::nearest_block_rung(form.number(BLOCK).clamp(2, 128) as usize);
+                self.session.set_block_rung(rung);
+                self.sync_form(form);
+            }
+            Event::Button("undo") => {
+                self.session.undo();
+                self.reraster_text();
+                self.sync_form(form);
+            }
+            Event::Button("redo") => {
+                self.session.redo();
+                self.sync_form(form);
+            }
+            Event::Cancel | Event::Button("close") => return Outcome::Close,
+            _ => {}
+        }
+        Outcome::Stay
+    }
+
+    /// 字号变过（或撤销重做翻动了文字）后，活动文字按新参数重栅格化。
+    fn reraster_text(&mut self) {
+        self.session.retext(&mut *self.raster);
+    }
+
+    // ───────────── 画布上的鼠标 ─────────────
+
+    /// 在画面上按下左键：开始一笔、挪活动图案、拉手柄，或（文字工具）落下文字框。
     pub(super) fn press(&mut self, p: (f64, f64), view: &View, form: &mut Form) {
         let at = view.to_image(p);
-        self.done = None;
-        self.drag = match mode(form) {
-            Mode::Pen => Some(Drag::Pen {
-                points: vec![at],
-                from_screen: p,
-                live: false,
-            }),
-            Mode::Text => {
-                let input = form.input(TEXT);
-                match rasterize(&mut self.text, input, font_size(form)) {
-                    Some((mask, spread, radius)) => Some(Drag::Text {
-                        mask,
-                        spread,
-                        radius,
-                        now: at,
-                    }),
-                    None => {
-                        // 什么也不画又不说话，就成了“按了没反应”：按原因在说明行交代一句
-                        let has_text = input.chars().any(|c| !c.is_control() && !c.is_whitespace());
-                        let note = if has_text {
-                            tr("没有可用的字体，文字画不出来")
-                        } else {
-                            tr("输入要写到图上的文字")
-                        };
-                        form.set_text(0, note);
-                        None
-                    }
-                }
-            }
-            shape => Some(Drag::Shape {
-                mode: shape,
-                anchor: at,
-                now: at,
-                from_screen: p,
-                live: false,
-            }),
-        };
-        if self.drag.is_some() {
-            form.set_text(0, note_default());
-        }
+        let tol = HANDLE_SCREEN / view.zoom.max(0.01);
+        self.press_screen = Some(p);
+        self.session.press(at, tol, &mut *self.raster);
+        self.sync_form(form);
     }
 
-    /// 拖动中：更新预览。返回是否正在拖。
+    /// 拖动中。返回是否正在拖（指针归标注，不归平移）。
     pub(super) fn drag_to(&mut self, p: (f64, f64), view: &View) -> bool {
-        let at = view.to_image(p);
-        match &mut self.drag {
-            Some(Drag::Pen {
-                points,
-                from_screen,
-                live,
-            }) => {
-                if *live || (p.0 - from_screen.0).hypot(p.1 - from_screen.1) > CLICK_SLOP {
-                    *live = true;
-                    // 屏幕上不到半个像素的变化看不出来，不存进笔画：长笔画才不会白白变大
-                    let step = 0.5 / view.zoom.max(0.01);
-                    if points
-                        .last()
-                        .is_none_or(|q| (q.0 - at.0).hypot(q.1 - at.1) >= step)
-                    {
-                        points.push(at);
-                    }
-                }
-                true
-            }
-            Some(Drag::Shape {
-                now,
-                from_screen,
-                live,
-                ..
-            }) => {
-                *now = at;
-                if (p.0 - from_screen.0).hypot(p.1 - from_screen.1) > CLICK_SLOP {
-                    *live = true;
-                }
-                true
-            }
-            Some(Drag::Text { now, .. }) => {
-                *now = at;
-                true
-            }
-            None => false,
+        if !self.session.interacting() {
+            return false;
         }
+        let at = view.to_image(p);
+        let moved = self
+            .press_screen
+            .map(|from| (p.0 - from.0).hypot(p.1 - from.1))
+            .unwrap_or(f64::MAX);
+        self.session.drag_to(at, moved);
+        true
     }
 
-    /// 松开鼠标：真正拖过就生成一笔；轻轻点一下什么也不做。返回是否结束了一次拖动。
+    /// 松开：一笔落墨、形状进入活动态、马赛克落成补丁。返回是否结束了一次拖动。
     pub(super) fn release(&mut self, form: &mut Form) -> bool {
-        let Some(drag) = self.drag.take() else {
+        self.press_screen = None;
+        if !self.session.interacting() {
             return false;
-        };
-        let custom = self.custom;
-        let mut lost_outside = false;
-        let ann = match drag {
-            Drag::Pen { points, live, .. } if live => Some(Annotation::Pen {
-                points,
-                width: width(form),
-                color: color(form, custom),
-            }),
-            Drag::Shape {
-                mode,
-                anchor,
-                now,
-                live,
-                ..
-            } if live => {
-                if fully_outside(anchor, now, self.img) {
-                    lost_outside = true;
-                    None
-                } else {
-                    shape_annotation(mode, anchor, now, form, custom, self.img)
-                }
-            }
-            Drag::Text {
-                mask, now, radius, ..
-            } => {
-                let edge = outline_of(form, custom).map(|c| (c, radius));
-                let ann = text_annotation(mask, now, color(form, custom), edge, self.img);
-                lost_outside = ann.is_none();
-                ann
-            }
-            _ => None,
-        };
-        if let Some(ann) = ann {
-            self.done = Some(ann);
-        } else if lost_outside {
-            form.set_text(0, tr("这一笔完全在图外，什么也没画上"));
         }
+        self.session.release(self.pic.frames[0].pyr.base());
+        self.sync_form(form);
+        true
+    }
+
+    /// 右键：定稿活动图案、收尾折线（Snipaste 的手感）。
+    pub(super) fn right_click(&mut self, form: &mut Form) {
+        self.session.right_click();
+        self.sync_form(form);
+    }
+
+    /// 滚轮在画面上：走当前工具的参数梯子。返回真表示事件归标注（不再缩放）。
+    pub(super) fn wheel(&mut self, steps: f64, form: &mut Form) -> bool {
+        self.wheel_acc += steps;
+        let rung = self.wheel_acc.trunc() as i32;
+        if rung == 0 {
+            return true;
+        }
+        self.wheel_acc -= rung as f64;
+        self.session.param_step_text(rung, &mut *self.raster);
+        self.sync_form(form);
         true
     }
 
     pub(super) fn dragging(&self) -> bool {
-        self.drag.is_some()
-    }
-
-    /// 取出松手生成的那笔（只取一次）。面板不因此关闭。
-    pub(super) fn take_done(&mut self) -> Option<EditOp> {
-        self.done.take().map(EditOp::Annotate)
+        self.session.interacting()
     }
 
     /// 指针在画面上就是十字：哪里都能落笔。
@@ -458,285 +277,329 @@ impl State {
         CursorIcon::Crosshair
     }
 
-    /// 画正在拖的这一笔。预览只求形状与位置清楚；最终的抗锯齿像素由 `pikna-raster` 画。
-    pub(super) fn paint(&self, c: &mut Canvas, view: &View, form: &Form) {
-        let Some(drag) = &self.drag else {
-            return;
-        };
-        let color = color(form, self.custom);
-        let thick = ((width(form) as f64) * view.zoom).max(1.0).round() as usize;
-        let xy = |p: (f64, f64)| {
-            (
-                (view.ox + p.0 * view.zoom).round() as i32,
-                (view.oy + p.1 * view.zoom).round() as i32,
-            )
-        };
-        match drag {
-            Drag::Pen { points, live, .. } if *live => {
-                for pair in points.windows(2) {
-                    c.line(xy(pair[0]), xy(pair[1]), thick, color);
+    // ───────────── 画布上的键盘与文字 ─────────────
+
+    /// 标注的语境键：返回 `Some` 表示这键归标注（已处理或吞掉），`None` 让表单接着处理。
+    /// 文字录入中键盘几乎是全捕的：打的字、光标键、退格都进文字框，快捷键让位。
+    pub(super) fn canvas_key(&mut self, key: form::Key, mods: form::Mods, form: &mut Form) -> bool {
+        use crate::annotate::TextKey;
+        use form::Key as K;
+        // 文字录入：键盘是文字的
+        if self.session.text_editing() {
+            let tk = match key {
+                K::Left => Some(TextKey::Left),
+                K::Right => Some(TextKey::Right),
+                K::Up => Some(TextKey::Up),
+                K::Down => Some(TextKey::Down),
+                K::Home => Some(TextKey::Home),
+                K::End => Some(TextKey::End),
+                K::Backspace => Some(TextKey::Backspace),
+                K::Delete => Some(TextKey::Delete),
+                K::Enter if !mods.is_chord() => Some(TextKey::Enter),
+                _ => None,
+            };
+            if let Some(tk) = tk {
+                self.session.text_key(tk, &mut *self.raster);
+                return true;
+            }
+            if let K::Char(c) = key {
+                if !mods.is_chord() && !c.is_control() {
+                    self.session.text_insert(&c.to_string(), &mut *self.raster);
+                    return true;
                 }
             }
-            Drag::Shape {
-                mode,
-                anchor,
-                now,
-                live,
-                ..
-            } if *live => match mode {
-                Mode::Pen | Mode::Text => {}
-                Mode::Line | Mode::Arrow => {
-                    c.line(xy(*anchor), xy(*now), thick, color);
-                    if *mode == Mode::Arrow {
-                        paint_arrow_head(c, xy(*anchor), xy(*now), thick, color);
-                    }
-                }
-                Mode::Rectangle | Mode::Ellipse | Mode::Mosaic => {
-                    // 马赛克预览铺的是画面内容被打码的样子，不是一块半透明白：
-                    // “马赛克块”多大、遮没遮严实，拖着就能看见。块按屏幕像素折算
-                    let block_screen = ((block(form) as f64) * view.zoom).max(1.0).round() as usize;
-                    let style = RegionStyle {
-                        thick,
-                        color,
-                        block_screen,
-                    };
-                    paint_region_preview(c, view, *mode, *anchor, *now, style);
-                }
-            },
-            Drag::Text {
-                mask, spread, now, ..
-            } => paint_text_preview(
-                c,
-                view,
-                mask,
-                spread,
-                *now,
-                color,
-                outline_of(form, self.custom),
-            ),
-            _ => {}
+            if key == K::Escape {
+                // 有内容定稿、空框撤销；都在会话里消化，不关工具
+                self.session.escape();
+                self.sync_form(form);
+                return true;
+            }
+            // 其余键（数字、字母快捷键）在录入时统统让位给文字
+            return !matches!(key, K::Tab);
         }
-    }
-}
-
-/// 文字预览：最终蒙版按视图缩放做最近邻放大/缩小。只画窗口里看得见的部分，
-/// 不为巨大的缩放比例另建一份完整蒙版。
-fn paint_text_preview(
-    c: &mut Canvas,
-    view: &View,
-    mask: &TextMask,
-    spread: &[u8],
-    at: (f64, f64),
-    color: u32,
-    outline: Option<u32>,
-) {
-    let zoom = view.zoom.max(0.01);
-    let x0 = (view.ox + (at.0 + mask.x as f64) * zoom).round() as i32;
-    let y0 = (view.oy + (at.1 + mask.y as f64) * zoom).round() as i32;
-    if let Some(edge) = outline {
-        paint_mask_scaled(c, view, mask, spread, x0, y0, edge);
-    }
-    if (zoom - 1.0).abs() < f64::EPSILON {
-        c.blit_mask(x0, y0, mask.w, mask.h, &mask.coverage, color);
-        return;
-    }
-    paint_mask_scaled(c, view, mask, &mask.coverage, x0, y0, color);
-}
-
-/// 把与 `mask` 同框的一份覆盖率（正文或膨胀出的描边）按视图缩放最近邻画出来。
-fn paint_mask_scaled(
-    c: &mut Canvas,
-    view: &View,
-    mask: &TextMask,
-    coverage: &[u8],
-    x0: i32,
-    y0: i32,
-    color: u32,
-) {
-    if coverage.len() < mask.w * mask.h {
-        return;
-    }
-    let zoom = view.zoom.max(0.01);
-    if (zoom - 1.0).abs() < f64::EPSILON {
-        c.blit_mask(x0, y0, mask.w, mask.h, coverage, color);
-        return;
-    }
-    let sw = (mask.w as f64 * zoom).round().max(1.0) as i32;
-    let sh = (mask.h as f64 * zoom).round().max(1.0) as i32;
-    let (cx0, cy0) = (x0.max(0), y0.max(0));
-    let (cx1, cy1) = ((x0 + sw).min(c.w as i32), (y0 + sh).min(c.h as i32));
-    if cx0 >= cx1 || cy0 >= cy1 {
-        return;
-    }
-    for sy in cy0..cy1 {
-        let my = (((sy - y0) as f64 / zoom).floor() as usize).min(mask.h - 1);
-        for sx in cx0..cx1 {
-            let mx = (((sx - x0) as f64 / zoom).floor() as usize).min(mask.w - 1);
-            let cov = coverage[my * mask.w + mx] as u32;
-            if cov != 0 {
-                let i = sy as usize * c.w + sx as usize;
-                c.buf[i] = blend(c.buf[i], color, cov);
+        // 普通状态：快捷键语言
+        if mods.alt {
+            return false;
+        }
+        if mods.ctrl {
+            match key {
+                K::Char('z') | K::Char('Z') => {
+                    self.session.undo();
+                    self.reraster_text();
+                    self.sync_form(form);
+                    return true;
+                }
+                K::Char('y') | K::Char('Y') => {
+                    self.session.redo();
+                    self.sync_form(form);
+                    return true;
+                }
+                _ => return false,
             }
         }
+        match key {
+            K::Char(c) if c.is_ascii_digit() => {
+                let digit = c.to_digit(10).unwrap_or(0);
+                if let Some(tool) = CoreTool::from_digit(digit) {
+                    self.session.set_tool(tool);
+                    self.sync_form(form);
+                }
+                true
+            }
+            K::Char('c') | K::Char('C') => {
+                self.session.cycle_color();
+                self.sync_form(form);
+                true
+            }
+            K::Char('[') => {
+                self.session.param_step_text(-1, &mut *self.raster);
+                self.sync_form(form);
+                true
+            }
+            K::Char(']') => {
+                self.session.param_step_text(1, &mut *self.raster);
+                self.sync_form(form);
+                true
+            }
+            K::Tab => {
+                if self.session.toggle_line_arrow() {
+                    self.sync_form(form);
+                    true
+                } else {
+                    false
+                }
+            }
+            K::Enter => {
+                // 折线收尾；不在连折线时回车没用
+                if self.session.polyline_so_far().is_some() {
+                    self.session.enter();
+                    self.sync_form(form);
+                }
+                true
+            }
+            K::Escape => {
+                // 先消化会话里的（定稿文字、丢活动图案、收折线）；没什么可消化就放给面板关工具
+                if self.session.escape() {
+                    self.sync_form(form);
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        }
     }
-}
 
-/// 箭头的头（预览用；最终像素由 raster 的统一箭头画）。几何参数与
-/// `pikna_raster` 的 `arrow` 完全一致——预览看到的有多大，落笔就有多大；
-/// 形状上预览是三角线框、落笔是实心三角，这是预览与成品的既有简繁分工。
-fn paint_arrow_head(c: &mut Canvas, from: (i32, i32), to: (i32, i32), thick: usize, color: u32) {
-    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
-    let len = ((dx * dx + dy * dy) as f64).sqrt();
-    if len < 2.0 {
-        return;
+    /// 画布上的文字录入正开着：输入法该打开，打出的字进会话不进面板。
+    pub(super) fn wants_ime(&self) -> bool {
+        self.session.text_editing()
     }
-    let ux = dx as f64 / len;
-    let uy = dy as f64 / len;
-    let head = (thick.max(1) as f64 * 2.5 + 4.0).min(len.max(4.0));
-    let half = head * 0.55;
-    let bx = to.0 as f64 - ux * head;
-    let by = to.1 as f64 - uy * head;
-    let wing = [
-        (
-            (bx - uy * half).round() as i32,
-            (by + ux * half).round() as i32,
-        ),
-        (
-            (bx + uy * half).round() as i32,
-            (by - ux * half).round() as i32,
-        ),
-    ];
-    // 三角的三条边都画：尖到两翼、两翼之间
-    c.line(to, wing[0], thick, color);
-    c.line(to, wing[1], thick, color);
-    c.line(wing[0], wing[1], thick, color);
-}
 
-/// 矩形、椭圆与马赛克选区的预览。矩形画边框，椭圆用折线近似，马赛克把画面内容就地打码。
-/// 区域预览的样式：边框粗细与颜色，以及马赛克块的屏幕像素边长。
-struct RegionStyle {
-    thick: usize,
-    color: u32,
-    block_screen: usize,
-}
+    /// 输入法定稿的文字写进画布上的文字框。
+    pub(super) fn ime_insert(&mut self, text: &str) {
+        self.session.text_insert(text, &mut *self.raster);
+    }
 
-fn paint_region_preview(
-    c: &mut Canvas,
-    view: &View,
-    mode: Mode,
-    anchor: (f64, f64),
-    now: (f64, f64),
-    style: RegionStyle,
-) {
-    let RegionStyle {
-        thick,
-        color,
-        block_screen,
-    } = style;
-    let (x, y, w, h) = rect_between(anchor, now);
-    let sx = |v: f64| (view.ox + v * view.zoom).round() as i32;
-    let sy = |v: f64| (view.oy + v * view.zoom).round() as i32;
-    let (x0, y0) = (sx(x), sy(y));
-    // 右、下两端点也算入选区，预览框落到下一个像素边界
-    let (x1, y1) = (sx(x + w), sy(y + h));
-    let (rw, rh) = (
-        (x1 - x0).abs().max(1) as usize,
-        (y1 - y0).abs().max(1) as usize,
-    );
-    let (x, y) = (x0.min(x1), y0.min(y1));
-    if mode == Mode::Mosaic {
-        c.pixelate_rect(x, y, rw, rh, block_screen);
+    /// 输入法未定稿的一段：合成进蒙版显示。
+    pub(super) fn ime_preedit(&mut self, text: &str) {
+        self.session.text_preedit(text);
+        self.reraster_text();
     }
-    let edge = thick.max(1);
-    if mode != Mode::Ellipse {
-        c.fill_rect(x, y, rw, edge, color);
-        c.fill_rect(x, y + rh as i32 - edge as i32, rw, edge, color);
-        c.fill_rect(x, y, edge, rh, color);
-        c.fill_rect(x + rw as i32 - edge as i32, y, edge, rh, color);
+
+    /// 光标在窗口里的位置（屏幕坐标）：输入法的候选框贴着它放。
+    pub(super) fn ime_caret(&self, view: &View) -> Option<form::Rect> {
+        let (x, y) = self.session.text_caret_hint()?;
+        let sx = (view.ox + x * view.zoom).round() as i32;
+        let sy = (view.oy + y * view.zoom).round() as i32;
+        let h = (f64::from(self.session.font_size()) * view.zoom)
+            .round()
+            .max(8.0) as i32;
+        Some(form::Rect::new(sx, sy, 2, h))
     }
-    if mode == Mode::Ellipse {
-        let n = 48;
-        let mut prev = None;
-        for i in 0..=n {
-            let a = i as f64 / n as f64 * std::f64::consts::TAU;
-            let p = (
-                x + rw as i32 / 2 + (a.cos() * rw as f64 / 2.0).round() as i32,
-                y + rh as i32 / 2 + (a.sin() * rh as f64 / 2.0).round() as i32,
+
+    // ───────────── 铺平与绘制 ─────────────
+
+    /// 关闭时取走铺平的一步编辑；一笔也没画过是 `None`。
+    pub(super) fn take_flattened(&mut self) -> Option<EditOp> {
+        self.session.flatten().map(EditOp::AnnotateSheet)
+    }
+
+    /// 把会话的两层合成、活动图案、手柄、橡皮筋与文字光标画到画面上。
+    pub(super) fn paint(&self, c: &mut Canvas, view: &View, _form: &Form) {
+        let place = pikna_raster::Placement {
+            ox: view.ox,
+            oy: view.oy,
+            zoom: view.zoom,
+        };
+        // 位图叠加层（补丁、墨水、进行中的一笔）走与主图同一个坐标换算的管线：
+        // 笔画的落点在任何缩放比下都压着底下的图,半透明按 source-over 合成。
+        // 交互期统一按 Good 取样;烤进编辑链之后以正式管线为准。
+        let quality = pikna_raster::Quality::Good;
+        // 马赛克补丁：打码那一刻取下的烤好像素，原位盖回去
+        for (x, y, patch) in self.session.patches() {
+            pikna_raster::draw_overlay(
+                c.buf,
+                c.w,
+                c.h,
+                patch,
+                (x as i32, y as i32),
+                place,
+                quality,
             );
-            if let Some(q) = prev {
-                c.line(q, p, thick, color);
+        }
+        // 墨水覆盖层：透明叠加
+        pikna_raster::draw_overlay(
+            c.buf,
+            c.w,
+            c.h,
+            self.session.ink_layer(),
+            (0, 0),
+            place,
+            quality,
+        );
+        // 活动图案的预览（还没进墨水层的那块）
+        if let Some((ox, oy, scratch)) = self.session.pending_scratch() {
+            pikna_raster::draw_overlay(c.buf, c.w, c.h, &scratch, (ox, oy), place, quality);
+        }
+        // 进行中的折线：已定的点连成线
+        if let Some(points) = self.session.polyline_so_far() {
+            let xy = |p: (f64, f64)| {
+                (
+                    (view.ox + p.0 * view.zoom).round() as i32,
+                    (view.oy + p.1 * view.zoom).round() as i32,
+                )
+            };
+            let thick = (self.session.width() as f64 * view.zoom).max(1.0).round() as usize;
+            for pair in points.windows(2) {
+                c.line(xy(pair[0]), xy(pair[1]), thick, self.session.color());
             }
-            prev = Some(p);
+        }
+        // 马赛克的橡皮筋：框出来的区域现场打码给人看
+        if let Some((anchor, now)) = self.session.mosaic_rubber_band() {
+            let (x0, y0) = (anchor.0.min(now.0), anchor.1.min(now.1));
+            let (x1, y1) = (anchor.0.max(now.0), anchor.1.max(now.1));
+            let sx = (view.ox + x0 * view.zoom).round() as i32;
+            let sy = (view.oy + y0 * view.zoom).round() as i32;
+            let sw = ((x1 - x0) * view.zoom).round().max(1.0) as i32;
+            let sh = ((y1 - y0) * view.zoom).round().max(1.0) as i32;
+            let block = (self.session.mosaic_block() as f64 * view.zoom)
+                .max(2.0)
+                .round() as usize;
+            c.pixelate_rect(sx, sy, sw.max(1) as usize, sh.max(1) as usize, block);
+            stroke_rect(c, sx, sy, sw, sh, 0xFF80_8080);
+        }
+        // 活动图案的手柄：白心黑边的小方块
+        for handle in self.session.pending_handles() {
+            let hx = (view.ox + handle.0 * view.zoom).round() as i32;
+            let hy = (view.oy + handle.1 * view.zoom).round() as i32;
+            let s: i32 = 7;
+            c.fill_rect(hx - s / 2, hy - s / 2, s as usize, s as usize, 0xFFFF_FFFF);
+            stroke_rect(c, hx - s / 2, hy - s / 2, s, s, 0xFF00_0000);
+        }
+        // 文字光标：细细一根竖线
+        if let Some((x, y)) = self.session.text_caret_hint() {
+            if self.session.text_editing() {
+                let sx = (view.ox + x * view.zoom).round() as i32;
+                let sy = (view.oy + y * view.zoom).round() as i32;
+                let h = (f64::from(self.session.font_size()) * view.zoom * 1.25)
+                    .round()
+                    .max(6.0) as usize;
+                c.fill_rect(sx, sy, 1, h, 0xFFFF_FFFF);
+            }
         }
     }
+}
+
+/// 细线矩形框（手柄与橡皮筋的边）。
+fn stroke_rect(c: &mut Canvas, x: i32, y: i32, w: i32, h: i32, color: u32) {
+    c.fill_rect(x, y, w.max(1) as usize, 1, color);
+    c.fill_rect(x, y + h - 1, w.max(1) as usize, 1, color);
+    c.fill_rect(x, y, 1, h.max(1) as usize, color);
+    c.fill_rect(x + w - 1, y, 1, h.max(1) as usize, color);
 }
 
 impl Tool {
-    /// 标注面板的快捷键，与贴图同一套语言：数字键选工具、C 轮换颜色、`[` `]` 调当前工具的数。
-    /// 共用的六个工具编号与贴图一致（2 是直线、6 是马赛克……），文字是面板独有、排在 7；
-    /// `[` `]` 调的数按工具选——笔画类是粗细、文字是字号、马赛克是块大小（它没有粗细一说），
-    /// 与贴图的梯子同理，只是面板里是自由的整数、一步走一格。
-    ///
-    /// 这些键同时也是能打出来的字：焦点在文字框（写标注内容、输十六进制）时全部让位给打字；
-    /// 焦点在数字框时数字让位给改数（字母与方括号数字框本来不认，照样是快捷键）。
-    /// 返回按键引起的事件；不归这套快捷键管是 `None`。
-    pub(super) fn annotate_keys(&mut self, key: form::Key, mods: form::Mods) -> Option<Event> {
-        if !matches!(self.state, super::State::Annotate(_))
-            || mods.ctrl
-            || mods.alt
-            || self.form.wants_text()
+    /// 标注的语境键（数字选工具、C 换色、`[` `]` 走梯子、Tab 互切、Ctrl+Z/Y、
+    /// 文字录入中的打字与光标键）：返回这键归不归标注。面板里的文字框/数字框拿着
+    /// 焦点时快捷键让位——在框里打字就是打字。
+    pub(super) fn annotate_canvas_key(&mut self, key: form::Key, mods: form::Mods) -> bool {
+        let super::State::Annotate(state) = &mut self.state else {
+            return false;
+        };
+        // 表单的文字框（自定义颜色）拿着焦点：打进去的是字,不是快捷键
+        if self.form.wants_text() && !state.session.text_editing() {
+            return false;
+        }
+        // 数字框正在编辑：数字键是输进去的数
+        if matches!(key, form::Key::Char(c) if c.is_ascii_digit())
+            && matches!(self.form.focused(), Some(WIDTH | FONT_SIZE | BLOCK))
         {
-            return None;
+            return false;
         }
-        let form::Key::Char(ch) = key else {
-            return None;
+        state.canvas_key(key, mods, &mut self.form)
+    }
+
+    /// 滚轮落在画布上（不在面板上）：走参数梯子,事件归标注。
+    pub(super) fn annotate_wheel(&mut self, steps: f64) -> bool {
+        let super::State::Annotate(state) = &mut self.state else {
+            return false;
         };
-        let on_number = matches!(self.form.focused(), Some(WIDTH | FONT_SIZE | BLOCK));
-        if ch.is_ascii_digit() && on_number {
-            return None;
+        state.wheel(steps, &mut self.form);
+        true
+    }
+
+    /// 画布上的右键单击：定稿活动图案、收尾折线。是标注面板就是已处理。
+    pub(super) fn annotate_right_click(&mut self) -> bool {
+        let super::State::Annotate(state) = &mut self.state else {
+            return false;
+        };
+        state.right_click(&mut self.form);
+        true
+    }
+
+    /// 画布上的文字录入正开着：输入法该打开,候选框贴着光标。
+    pub(super) fn annotate_wants_ime(&self) -> bool {
+        matches!(&self.state, super::State::Annotate(s) if s.wants_ime())
+    }
+
+    /// 输入法定稿的文字：画布录入开着进画布,返回是否进了画布。
+    pub(super) fn annotate_ime_insert(&mut self, text: &str) -> bool {
+        let super::State::Annotate(state) = &mut self.state else {
+            return false;
+        };
+        if !state.wants_ime() {
+            return false;
         }
-        // 数字键选工具；按的就是当前这个工具时不动（免得说明行被无谓地重置）
-        let tool_row = match ch {
-            '1' => Some(0), // 画笔
-            '2' => Some(2), // 直线
-            '3' => Some(3), // 箭头
-            '4' => Some(4), // 矩形
-            '5' => Some(5), // 椭圆
-            '6' => Some(6), // 马赛克
-            '7' => Some(1), // 文字（贴图没有文字，面板独有的排最后）
+        state.ime_insert(text);
+        true
+    }
+
+    /// 输入法未定稿的一段：同上。
+    pub(super) fn annotate_ime_preedit(&mut self, text: &str) -> bool {
+        let super::State::Annotate(state) = &mut self.state else {
+            return false;
+        };
+        if !state.wants_ime() {
+            return false;
+        }
+        state.ime_preedit(text);
+        true
+    }
+
+    /// 画布文字光标在窗口里的位置（候选框贴它）；没在录入是 `None`。
+    pub(super) fn annotate_ime_caret(&self, view: &View) -> Option<form::Rect> {
+        match &self.state {
+            super::State::Annotate(s) => s.ime_caret(view),
             _ => None,
-        };
-        if let Some(row) = tool_row {
-            if self.form.selected(MODE) == row {
-                return Some(Event::None);
-            }
-            self.form.set_selected(MODE, row);
-            return Some(Event::Changed(MODE));
         }
-        // C 轮换颜色（自定义色也参与轮换；落到它上面时十六进制行按既有逻辑出现）
-        if ch.eq_ignore_ascii_case(&'c') {
-            let count = COLORS.len() + 1;
-            let next = (self.form.selected(COLOR) + 1) % count;
-            self.form.set_selected(COLOR, next);
-            return Some(Event::Changed(COLOR));
+    }
+
+    /// 关闭时取走铺平的一步编辑（标注会话进历史的唯一时机）；别的工具、或一笔没画是 `None`。
+    pub(super) fn take_session_edit(&mut self) -> Option<EditOp> {
+        match &mut self.state {
+            super::State::Annotate(s) => s.take_flattened(),
+            _ => None,
         }
-        // [ ] 调当前工具的数：笔画类调粗细、文字调字号、马赛克调块大小
-        if ch == '[' || ch == ']' {
-            let step = if ch == '[' { -1 } else { 1 };
-            let row = match mode(&self.form) {
-                Mode::Text => FONT_SIZE,
-                Mode::Mosaic => BLOCK,
-                _ => WIDTH,
-            };
-            let before = self.form.number(row);
-            self.form.set_number(row, before + step);
-            return if self.form.number(row) != before {
-                Some(Event::Changed(row))
-            } else {
-                Some(Event::None)
-            };
-        }
-        None
     }
 }
 

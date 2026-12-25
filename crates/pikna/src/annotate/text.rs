@@ -27,11 +27,6 @@ impl TextSession {
         }
     }
 
-    /// 定稿的正文。
-    pub fn text(&self) -> String {
-        self.text.iter().collect()
-    }
-
     /// 光标所在的 `(行, 列)`(从 0 起,按 `\n` 分行)。画光标线与上下移动用。
     pub fn caret_line_col(&self) -> (usize, usize) {
         let mut line = 0;
@@ -45,6 +40,18 @@ impl TextSession {
             }
         }
         (line, col)
+    }
+
+    /// 定稿的正文(只有测试逐字核对)。
+    #[cfg(test)]
+    pub fn text(&self) -> String {
+        self.text.iter().collect()
+    }
+
+    /// 输入法的未定稿(只有测试逐字核对)。
+    #[cfg(test)]
+    pub fn preedit(&self) -> &str {
+        &self.preedit
     }
 
     /// 塞进定稿的文字(输入法 commit,或直接打出来的字符)。
@@ -100,16 +107,6 @@ impl TextSession {
     /// 输入法的未定稿变了(空串是组合取消/结束)。
     pub fn set_preedit(&mut self, s: &str) {
         self.preedit = s.to_string();
-    }
-
-    /// 显示出来的未定稿(宿主画在光标处)。
-    pub fn preedit(&self) -> &str {
-        &self.preedit
-    }
-
-    /// 光标前定稿的文字(画光标线量位置用,按行切是宿主的事)。
-    pub fn before_caret(&self) -> String {
-        self.text[..self.caret].iter().collect()
     }
 
     /// 显示出来的全部:光标前正文 + 输入法的未定稿 + 光标后正文。

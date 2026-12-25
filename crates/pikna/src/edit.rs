@@ -123,7 +123,12 @@ pub enum EditOp {
     /// 滤镜：色彩校正、模糊、锐化、换色、降噪与各种效果。
     Effect(Fx),
     /// 标注：画笔、文字、箭头、形状或区域马赛克，直接合成进这一帧。
+    /// 看图窗口的标注已换成会话铺平的 [`EditOp::AnnotateSheet`]，这个变体暂无人构造；
+    /// 贴图标注还按着逐笔的旧模型，迁到会话核心时一并决定它的去留。
+    #[allow(dead_code)]
     Annotate(Annotation),
+    /// 标注会话铺平的一步:马赛克补丁加墨水覆盖层(见 [`crate::annotate::Session::flatten`])。
+    AnnotateSheet(crate::annotate::Flattened),
     /// 文字水印：位置到执行时按这一帧的尺寸计算，动画的各帧可以各自居中或对齐。
     Watermark(TextWatermark),
     /// 图片水印：缩放与位置都到执行时按这一帧的尺寸计算。
@@ -207,6 +212,11 @@ impl EditOp {
             } => bmp.warped(&corner_fractions(*corners), *fill, *filter),
             EditOp::Effect(fx) => bmp.filtered(*fx, 1.0),
             EditOp::Annotate(annotation) => bmp.annotated(annotation),
+            EditOp::AnnotateSheet(sheet) => pikna_raster::annotate_sheet(
+                bmp,
+                &sheet.patches,
+                sheet.ink.as_ref().map(|(x, y, b)| (*x, *y, b)),
+            ),
             EditOp::Watermark(mark) => bmp.text_watermarked(mark),
             EditOp::ImageWatermark(mark) => bmp.image_watermarked(mark),
         }
@@ -283,7 +293,7 @@ impl EditOp {
             }
             EditOp::Perspective { .. } => tr("已校正透视").into(),
             EditOp::Effect(fx) => effect_done_text(*fx).into(),
-            EditOp::Annotate(_) => tr("已标注").into(),
+            EditOp::Annotate(_) | EditOp::AnnotateSheet(_) => tr("已标注").into(),
             EditOp::Watermark(_) | EditOp::ImageWatermark(_) => tr("已加水印").into(),
         }
     }

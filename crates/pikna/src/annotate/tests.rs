@@ -54,7 +54,7 @@ fn a_dragged_pen_stroke_lands_in_ink_and_ops() {
     drag_stroke(&mut s, (10.0, 10.0), (40.0, 10.0));
     assert!(!s.is_empty());
     assert!(s.ink_layer().px.iter().any(|&p| p != 0), "墨水层上有墨");
-    assert!(s.pending().is_none(), "画笔松手即定稿,没有活动图案");
+    assert!(s.pending_scratch().is_none(), "画笔松手即定稿,没有活动图案");
 }
 
 #[test]
@@ -72,14 +72,14 @@ fn a_shape_stays_pending_after_release_until_finalized() {
     let mut s = session();
     s.set_tool(Tool::Rect);
     drag_stroke(&mut s, (10.0, 10.0), (40.0, 30.0));
-    assert!(s.pending().is_some(), "形状松手后还是活动图案");
+    assert!(s.pending_scratch().is_some(), "形状松手后还是活动图案");
     assert!(
         s.ink_layer().px.iter().all(|&p| p == 0),
         "活动图案还没进墨水层"
     );
     assert!(s.pending_scratch().is_some(), "活动图案有 scratch 预览");
     s.right_click();
-    assert!(s.pending().is_none());
+    assert!(s.pending_scratch().is_none());
     assert!(s.ink_layer().px.iter().any(|&p| p != 0), "定稿后进墨水层");
 }
 
@@ -88,10 +88,10 @@ fn starting_a_new_stroke_finalizes_the_pending_shape() {
     let mut s = session();
     s.set_tool(Tool::Rect);
     drag_stroke(&mut s, (10.0, 10.0), (40.0, 30.0));
-    assert!(s.pending().is_some());
+    assert!(s.pending_scratch().is_some());
     s.set_tool(Tool::Pen);
     drag_stroke(&mut s, (50.0, 50.0), (70.0, 50.0));
-    assert!(s.pending().is_none(), "新的一笔开始,上一图案已定稿");
+    assert!(s.pending_scratch().is_none(), "新的一笔开始,上一图案已定稿");
 }
 
 #[test]
@@ -141,7 +141,7 @@ fn undo_drops_pending_first_then_ops_and_redo_walks_back() {
     drag_stroke(&mut s, (30.0, 30.0), (50.0, 50.0));
     // 活动图案先撤
     assert!(s.undo());
-    assert!(s.pending().is_none(), "撤销先吃掉活动图案");
+    assert!(s.pending_scratch().is_none(), "撤销先吃掉活动图案");
     assert!(s.undo());
     assert!(s.ink_layer().px.iter().all(|&p| p == 0), "再撤销墨水也退了");
     assert!(!s.undo() || s.is_empty());
@@ -229,13 +229,13 @@ fn escape_with_content_finalizes_text_and_empty_drops() {
     s.press((20.0, 20.0), 6.0, &mut raster());
     // 空文字框:Esc 撤掉
     assert!(s.escape());
-    assert!(s.pending().is_none());
+    assert!(s.pending_scratch().is_none());
     assert!(s.is_empty());
     // 有内容的:Esc 定稿留下
     s.press((20.0, 20.0), 6.0, &mut raster());
     s.text_insert("hi", &mut raster());
     assert!(s.escape());
-    assert!(s.pending().is_none(), "定稿后不再活动");
+    assert!(s.pending_scratch().is_none(), "定稿后不再活动");
     assert!(!s.is_empty(), "内容留下了");
 }
 
@@ -261,7 +261,7 @@ fn dragging_with_polyline_tool_draws_a_single_line() {
     s.set_tool(Tool::Polyline);
     drag_stroke(&mut s, (10.0, 10.0), (50.0, 10.0));
     assert!(s.polyline_so_far().is_none(), "拖起来就不是折线点串");
-    assert!(s.pending().is_some(), "是活动的直线");
+    assert!(s.pending_scratch().is_some(), "是活动的直线");
 }
 
 #[test]

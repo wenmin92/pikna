@@ -43,15 +43,6 @@ impl Form {
         }
     }
 
-    /// 说明类字段（`Text`/`Lead`）现在显示的文字；别的字段是 `None`。
-    #[cfg(test)]
-    pub fn note(&self, i: usize) -> Option<&str> {
-        match self.fields.get(i) {
-            Some(Field::Text(t) | Field::Lead(t)) => Some(t),
-            _ => None,
-        }
-    }
-
     /// Replace the whole content of input `i` and report the change like real typing
     /// would (tests only — production input arrives one edit at a time).
     #[cfg(test)]
@@ -514,6 +505,21 @@ impl Form {
             None => self.reserved.push((i, lines)),
         }
         self.relayout();
+    }
+
+    /// 启用/停用按钮 `id`（有没有这个按钮都返回有没有找到它）。
+    pub fn set_button_enabled(&mut self, id: &str, enabled: bool) -> bool {
+        for f in self.fields.iter_mut() {
+            if let Field::Buttons(bs) = f {
+                for b in bs.iter_mut() {
+                    if b.id == id {
+                        b.enabled = enabled;
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 
     /// 按钮 `id` 是不是启用着（只有测试要核对）；没有这个按钮为 `None`。

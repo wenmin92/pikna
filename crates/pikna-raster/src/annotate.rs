@@ -564,3 +564,63 @@ pub fn erase_line(bmp: &mut Bitmap, from: (f64, f64), to: (f64, f64), width: usi
 #[cfg(test)]
 #[path = "annotate/tests.rs"]
 mod tests;
+
+/// 标注会话铺平后的一步应用：先把马赛克补丁(烤好的像素)原位盖回去,
+/// 再把裁过空白边的墨水覆盖层按 alpha 合成上。产出一张新图(编辑链的图不可变)。
+///
+/// 补丁是打码那一刻从当时的图上取下的像素——盖回去是直接的拷贝,不是合成;
+/// 墨水层是预乘的透明覆盖层,source-over。坐标的负数与出界都按裁剪处理。
+pub fn annotate_sheet(
+    base: &Bitmap,
+    patches: &[(usize, usize, Bitmap)],
+    ink: Option<(i32, i32, &Bitmap)>,
+) -> Bitmap {
+    let mut out = base.clone();
+    for &(x, y, ref patch) in patches {
+        blit_copy(&mut out, x as i32, y as i32, patch);
+    }
+    if let Some((ox, oy, layer)) = ink {
+        blit_over(&mut out, ox, oy, layer);
+    }
+    out
+}
+
+/// 原位拷贝(不透明替换):`src` 的像素盖掉 `dst` 同位置的,出界的裁掉。
+fn blit_copy(dst: &mut Bitmap, ox: i32, oy: i32, src: &Bitmap) {
+    let (x0, y0) = (ox.max(0), oy.max(0));
+    let (x1, y1) = (
+        (ox + src.w as i32).min(dst.w as i32),
+        (oy + src.h as i32).min(dst.h as i32),
+    );
+    if x0 >= x1 || y0 >= y1 {
+        return;
+    }
+    for y in y0..y1 {
+        let sy = (y - oy) as usize;
+        let sx = (x0 - ox) as usize;
+        let n = (x1 - x0) as usize;
+        let di = y as usize * dst.w + x0 as usize;
+        let si = sy * src.w + sx;
+        dst.px[di..di + n].copy_from_slice(&src.px[si..si + n]);
+    }
+}
+
+/// 带位置的 source-over:覆盖层裁到界内逐像素合成。
+fn blit_over(dst: &mut Bitmap, ox: i32, oy: i32, src: &Bitmap) {
+    let (x0, y0) = (ox.max(0), oy.max(0));
+    let (x1, y1) = (
+        (ox + src.w as i32).min(dst.w as i32),
+        (oy + src.h as i32).min(dst.h as i32),
+    );
+    if x0 >= x1 || y0 >= y1 {
+        return;
+    }
+    for y in y0..y1 {
+        let sy = (y - oy) as usize;
+        for x in x0..x1 {
+            let sx = (x - ox) as usize;
+            let di = y as usize * dst.w + x as usize;
+            dst.px[di] = over(dst.px[di], src.px[sy * src.w + sx]);
+        }
+    }
+}

@@ -484,6 +484,10 @@ impl App {
                 if button == Button::Left && self.pick_click() {
                     return;
                 }
+                // 标注开着：右键单击定稿活动图案、收尾折线，右键菜单让位
+                if button == Button::Right && self.tool_right_clicked() {
+                    return;
+                }
                 self.fire(el, Trigger::Click(button, self.held()));
             }
             Drag::Panning { button: b, .. } | Drag::Moving { button: b, .. } if b == button => {
