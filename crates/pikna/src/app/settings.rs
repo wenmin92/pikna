@@ -58,6 +58,7 @@ impl App {
             entered_system: catalog_change.entered_system || preference_change.entered_system,
         };
         self.sync_settings_window_theme();
+        self.sync_tool_window_theme();
         let (keymap, problems) = Keymap::from_config(cfg);
         self.keymap = keymap;
         self.bg = cfg.background.unwrap_or(DEFAULT_BACKGROUND);

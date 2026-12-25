@@ -935,7 +935,14 @@ fn the_edit_view_is_entered_with_a_picture_and_no_panel_and_can_always_be_left()
         ..none
     };
     assert!(picture.enabled(Action::EditView) && !picture.active(Action::EditView));
-    // 别的面板（设置、转换……）开着：先不进
+    // A panel that can move into the edit-view dock does not block entering it.
+    let dockable = Look {
+        tool_open: true,
+        tool_dockable: true,
+        ..picture
+    };
+    assert!(dockable.enabled(Action::EditView));
+    // Panels unrelated to the picture (settings, conversion, renaming, ...) still block it.
     let busy = Look {
         tool_open: true,
         ..picture

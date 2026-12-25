@@ -109,11 +109,15 @@ impl App {
 
         // The open tool panel: every tool is one form, so the form extraction
         // covers the whole family at once — resize, crop, watermark, convert,
-        // the palette, all of them.
-        let tool = self
-            .tool
-            .as_ref()
-            .map(|tool| tool.form.a11y_snapshot(tool.form.title()));
+        // the palette, all of them. A form living in its own shell is exposed by
+        // that shell's tree instead, never twice.
+        let tool = if self.tool_in_own_window() {
+            None
+        } else {
+            self.tool
+                .as_ref()
+                .map(|tool| tool.form.a11y_snapshot(tool.form.title()))
+        };
 
         // The welcome card lives in the empty window only; the painted layout
         // is the one honest source, so the tree says exactly what is on screen.
@@ -162,6 +166,9 @@ impl App {
         use accesskit_winit::WindowEvent as A11yEvent;
         if self.is_settings_window(ev.window_id) {
             return self.settings_a11y_event(ev.window_event);
+        }
+        if self.is_tool_window(ev.window_id) {
+            return self.tool_a11y_event(ev.window_event);
         }
         let Some(host) = &mut self.a11y else { return };
         match ev.window_event {

@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use winit::keyboard::{Key, NamedKey, SmolStr};
 
 use super::*;
-use crate::config::{Config, ConvertPrefs};
+use crate::config::{Config, ConvertPrefs, ExportPrefs};
 use crate::i18n::tests::has_cjk;
 use crate::i18n::{with_lang, Lang};
 use crate::keymap::Keymap;
@@ -147,7 +147,7 @@ fn cmd_is_the_command_key_on_macos_only() {
 }
 
 #[test]
-fn panels_that_leave_the_picture_alone_open_in_the_middle_and_the_others_beside_it() {
+fn panels_that_leave_the_picture_alone_open_in_the_middle() {
     let pic = blank(200, 100);
     let mut centered = vec![
         ("重命名", rename::open(std::path::Path::new("a.png"))),
@@ -156,25 +156,51 @@ fn panels_that_leave_the_picture_alone_open_in_the_middle_and_the_others_beside_
     ];
     for (name, tool) in &mut centered {
         assert!(!tool.needs_picture(), "{name}");
+        assert!(!tool.uses_own_window(false), "{name}");
         tool.form.layout(1200, 900, 14);
         let r = tool.form.rect();
         assert_eq!(r.x, (1200 - r.w) / 2, "{name}：该在正中 {r:?}");
         assert_eq!(r.y, (900 - r.h) / 2, "{name}：该在正中 {r:?}");
     }
-    // 对着图调的：靠右，图露在旁边
+}
+
+#[test]
+fn panels_adjusted_against_the_picture_use_their_own_window_only_outside_the_edit_view() {
+    let pic = blank(200, 100);
     let shared = std::sync::Arc::new(blank(200, 100));
-    let mut beside = vec![
+    let beside = vec![
         ("旋转", rotate::open(&pic)),
         ("裁剪", crop::open(&pic)),
         ("标注", annotate::open(&pic)),
+        ("水印", watermark::open(&pic)),
+        ("透视", perspective::open(&pic)),
+        ("色彩校正", filter::open(filter::Kind::Adjust, &shared, 0)),
+        (
+            "另存为",
+            export::open(
+                shared.clone(),
+                0,
+                crate::encode::Format::Png,
+                None,
+                &ExportPrefs::default(),
+            ),
+        ),
         ("识别文字", ocr::open(&shared, 0, Default::default())),
     ];
-    for (name, tool) in &mut beside {
+    for (name, mut tool) in beside {
         assert!(tool.needs_picture(), "{name}");
+        assert!(
+            tool.uses_own_window(false),
+            "{name}：普通看图界面该用独立窗口"
+        );
+        assert!(
+            !tool.uses_own_window(true),
+            "{name}：编辑视图里不用独立窗口，哪怕停靠被设置关掉"
+        );
+        // The form itself is no longer laid out beside the picture inside the main window:
+        // when it is embedded again (the edit-view dock), docking supplies its position.
         tool.form.layout(1200, 900, 14);
-        let r = tool.form.rect();
-        assert!(r.x > (1200 - r.w) / 2, "{name}：该靠右 {r:?}");
-        assert!(r.right() <= 1200, "{name}");
+        assert!(tool.form.rect().right() <= 1200, "{name}");
     }
 }
 

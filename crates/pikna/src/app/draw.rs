@@ -232,6 +232,7 @@ Esc：知道了")
         if let Some(w) = &self.window {
             w.request_redraw();
         }
+        self.redraw_tool_window_later();
     }
 
     pub(super) fn redraw(&mut self) {
@@ -305,6 +306,8 @@ Esc：知道了")
         let sheet_shown = self.tool.is_none() && self.error.is_none() && self.pic.is_some();
         // 操作一览与图无关：没有图的欢迎页、打不开的错误页上也能看
         let help_shown = self.tool.is_none();
+        // A form living in its own shell must not also be painted into this window.
+        let embedded_tool = self.tool.is_some() && !self.tool_in_own_window();
         let (Some(win), Some(surf)) = (self.window.as_ref(), self.surface.as_mut()) else {
             return;
         };
@@ -392,7 +395,7 @@ Esc：知道了")
                 overlay::info_bar(&mut canvas, &mut self.text, em, note, *tone);
             }
             let mut canvas = Canvas::with_theme(&mut buf, w, h, &theme);
-            if let Some(tool) = self.tool.as_mut() {
+            if let (true, Some(tool)) = (embedded_tool, self.tool.as_mut()) {
                 tool.paint_form(&mut canvas, &mut self.text, em, None);
             }
             if let Some(popup) = &self.popup {
@@ -436,7 +439,7 @@ Esc：知道了")
                 overlay::info_bar(&mut grid, &mut self.text, em, note, *tone);
             }
             let mut canvas = Canvas::with_theme(&mut buf, w, h, &theme);
-            if let Some(tool) = self.tool.as_mut() {
+            if let (true, Some(tool)) = (embedded_tool, self.tool.as_mut()) {
                 tool.paint_form(&mut canvas, &mut self.text, em, None);
             }
             if let Some(popup) = &self.popup {
@@ -634,7 +637,7 @@ Esc：知道了")
                 &row.cells,
             );
         }
-        if let Some(tool) = self.tool.as_mut() {
+        if let (true, Some(tool)) = (embedded_tool, self.tool.as_mut()) {
             let column = bars.as_ref().and_then(|b| b.column);
             tool.paint_form(&mut canvas, &mut self.text, em, column);
         }

@@ -1078,6 +1078,7 @@ BMP 不压缩，文件会很大	BMP is uncompressed, so files are large
 没有变化	No change
 设置 - pikna	Settings - pikna
 无法打开设置窗口：{e}	Cannot open the settings window: {e}
+无法打开工具窗口：{e}	Cannot open the tool window: {e}
 自由	Free
 原图	Original
 原图  {} × {} 像素\n在图上拖出要保留的范围	Original  {} × {} px\nDrag on the image to select the area to keep

@@ -506,6 +506,7 @@ impl App {
             can_redo: self.history.can_redo() && !self.editing(),
             unsaved: self.has_unsaved(),
             tool_open: self.tool.is_some(),
+            tool_dockable: self.tool.as_ref().is_some_and(Tool::docks),
             tool_count: self.settings.config.tools.len().min(MAX_TOOLS),
             sort: self.list.order(),
             edit_view: self.edit_view,

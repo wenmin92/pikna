@@ -245,6 +245,36 @@ fn a_list_scrolled_away_from_the_selection_stays_there_through_every_repaint() {
 }
 
 #[test]
+fn clearing_the_dock_returns_the_form_to_a_floating_panel() {
+    let mut f = form_of();
+    f.clear_dock();
+    f.layout(W, H, EM);
+    assert_ne!(f.rect(), Rect::new(0, 0, W, H));
+    assert!(
+        f.title_rect().h > 0,
+        "the floating panel has its title bar again"
+    );
+    assert!(
+        !f.contains(0, 0),
+        "the panel no longer covers the whole window"
+    );
+    // Re-docking with no side column is how an independent tool window uses the form:
+    // the system title bar replaces the panel's internal one, while the body takes the width.
+    let mut plain = Form::new(
+        "裁剪",
+        vec![
+            Field::text("说明"),
+            Field::buttons(vec![Button::new("ok", "好", Role::Primary)]),
+        ],
+    );
+    plain.set_dock(0.0);
+    plain.layout(W, H, EM);
+    assert_eq!(plain.rect(), Rect::new(0, 0, W, H));
+    assert_eq!(plain.title_rect().h, 0);
+    assert!(plain.side_back.is_none() && plain.top_rule.is_none());
+}
+
+#[test]
 fn the_window_has_no_handle_to_drag_the_panel_by() {
     let mut f = form_of();
     // 左上角、窗口顶边：停靠布局里没有标题栏，按下去什么也不会被拖起来

@@ -71,7 +71,10 @@ pub(in crate::app) struct SettingsWindow {
 }
 
 /// 固定主题时让设置窗口的系统标题栏跟着应用；跟随系统时交还给系统。
-fn native_titlebar_theme(follows_system: bool, polarity: Polarity) -> Option<winit::window::Theme> {
+pub(super) fn native_titlebar_theme(
+    follows_system: bool,
+    polarity: Polarity,
+) -> Option<winit::window::Theme> {
     // Windows 不靠 winit 自动跟随（它会读过期的 uxtheme 缓存）：注册表 watcher 知道当前的系统明暗，
     // 所以系统模式也明确设成解析出来的那一种；之后系统切换时再由这里重设。
     if follows_system && !cfg!(windows) {

@@ -644,8 +644,20 @@ impl App {
             self.on_modal_key(el, key);
             return;
         }
-        // 工具面板开着时键盘归它（Esc 取消、回车应用）
+        // An open panel owns the keyboard while it is embedded. With an independent shell,
+        // the main window is still the canvas: pressing the edit-view trigger there switches
+        // workspaces rather than operating the form. The form's own Tab navigation happens
+        // when the shell is focused; embedded panels keep their original keyboard capture.
         if self.tool.is_some() {
+            if self.tool_in_own_window() {
+                let edit_view = Trigger::from_key(key, self.held())
+                    .and_then(|trigger| self.keymap.get(&trigger))
+                    == Some(Action::EditView);
+                if edit_view {
+                    self.run(el, Action::EditView);
+                    return;
+                }
+            }
             self.tool_key(key);
             return;
         }

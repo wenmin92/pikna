@@ -88,6 +88,43 @@ pub(super) fn settings_size(em: u32, min: (u32, u32), wa: Rect) -> (u32, u32) {
     )
 }
 
+/// Initial position of an independent tool window. `over` is the main window's outer
+/// frame, `size` the tool window's outer frame, and `gap` the desired space between the
+/// two windows. The right side is preferred; the left side is used when the right side
+/// does not fit. If neither side fits, the roomier side wins and the panel overlaps the
+/// main window only by the unavoidable amount. Vertically the window is centered on the
+/// main window, then pulled back inside the work area.
+pub(super) fn tool_window_pos(over: Placement, size: (u32, u32), gap: u32, wa: Rect) -> (i32, i32) {
+    let ((ow, oh), (ox, oy)) = over;
+    let (ox, oy) = (i64::from(ox), i64::from(oy));
+    let (ow, oh) = (i64::from(ow), i64::from(oh));
+    let (w, h) = (i64::from(size.0), i64::from(size.1));
+    let gap = i64::from(gap);
+    let wa_left = wa.x.round() as i64;
+    let wa_right = wa_left + wa.w.round() as i64;
+
+    let right_x = ox + ow + gap;
+    let left_x = ox - gap - w;
+    let right_fits = right_x + w <= wa_right;
+    let left_fits = left_x >= wa_left;
+    let preferred_x = if right_fits {
+        right_x
+    } else if left_fits {
+        left_x
+    } else {
+        let right_space = wa_right - (ox + ow + gap);
+        let left_space = ox - gap - wa_left;
+        if left_space > right_space {
+            left_x
+        } else {
+            right_x
+        }
+    };
+    let x = inside(preferred_x, size.0, wa.x, wa.w);
+    let y = inside(oy + (oh - h) / 2, size.1, wa.y, wa.h);
+    (x, y)
+}
+
 /// 把 `size`（外框）大小的窗口居中放在 `over`（另一个窗口的外框：大小与左上角）上，
 /// 再挪回工作区 `wa` 之内；放不下时贴着工作区的左上角。设置窗口就这样出现：
 /// 正压在主窗口当中，但不会有半截在屏幕外面。
@@ -245,6 +282,69 @@ mod tests {
         assert_eq!(settings_size(13, min, small), (720, 540));
         // 九成还不够放下表单：表单优先
         assert_eq!(settings_size(13, (780, 580), small), (780, 580));
+    }
+
+    #[test]
+    fn the_tool_window_prefers_the_right_side_of_the_main_window() {
+        let at = tool_window_pos(((800, 600), (100, 50)), (360, 400), 8, WA);
+        assert_eq!(at, (100 + 800 + 8, 50 + (600 - 400) / 2));
+    }
+
+    #[test]
+    fn the_tool_window_uses_the_left_side_when_the_right_side_does_not_fit() {
+        let at = tool_window_pos(((500, 600), (1500, 50)), (360, 400), 8, WA);
+        assert_eq!(at, (1500 - 8 - 360, 50 + (600 - 400) / 2));
+    }
+
+    #[test]
+    fn the_tool_window_overlaps_on_the_roomier_side_only_as_a_last_resort() {
+        // Neither side has 500 px free; the left has 492 px against the right side's 412 px.
+        let at = tool_window_pos(((1000, 600), (500, 50)), (500, 400), 8, WA);
+        assert_eq!(at, (0, 50 + (600 - 400) / 2));
+    }
+
+    #[test]
+    fn the_tool_window_still_prefers_the_right_side_when_both_sides_overlap_equally() {
+        let wa = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 1000.0,
+            h: 800.0,
+        };
+        // Both sides have only 190 px for a 200 px panel. Right remains the default;
+        // clamping to the work area makes it overlap the main window by 10 px.
+        let at = tool_window_pos(((600, 500), (200, 100)), (200, 300), 10, wa);
+        assert_eq!(at, (1000 - 200, 100 + (500 - 300) / 2));
+    }
+
+    #[test]
+    fn the_tool_window_is_pulled_back_inside_the_work_area_vertically() {
+        let at = tool_window_pos(((800, 600), (100, 900)), (360, 400), 8, WA);
+        assert_eq!(at, (100 + 800 + 8, 1040 - 400));
+    }
+
+    #[test]
+    fn the_tool_window_placement_works_on_a_monitor_with_a_nonzero_origin() {
+        let right = Rect {
+            x: 1920.0,
+            y: 100.0,
+            w: 1280.0,
+            h: 1024.0,
+        };
+        let at = tool_window_pos(((800, 600), (2000, 200)), (360, 400), 8, right);
+        assert_eq!(at, (2000 + 800 + 8, 200 + (600 - 400) / 2));
+    }
+
+    #[test]
+    fn a_tool_window_wider_than_the_work_area_sticks_to_the_work_area_edge() {
+        let tiny = Rect {
+            x: 30.0,
+            y: 20.0,
+            w: 300.0,
+            h: 200.0,
+        };
+        let at = tool_window_pos(((800, 600), (100, 50)), (500, 400), 8, tiny);
+        assert_eq!(at, (30, 20));
     }
 
     #[test]

@@ -131,6 +131,7 @@ use self::sheet::SheetView;
 use self::slideshow::Slideshow;
 use self::strip::Strip;
 use self::thumbhub::Hub;
+use self::tools::tool_window::ToolWindow;
 use self::tools::{Preview, SettingsWindow, Tool};
 use self::vector::Tiles;
 
@@ -311,6 +312,9 @@ pub struct App {
     dialog_ids: u64,
     /// 打开着的编辑工具面板（缩放等）；开着时键盘与指针先给面板。
     tool: Option<Tool>,
+    /// The owned system window used by picture-adjacent tool forms in normal viewing
+    /// mode. The `Tool` state stays here in `App`; this is only its presentation shell.
+    tool_win: Option<ToolWindow>,
     /// 打开着的设置窗口：它是自己的系统窗口，开着时主窗口照常使用。
     settings_win: Option<SettingsWindow>,
     /// Accessibility tree host (Issue #35): owns the AccessKit adapter once the window
@@ -623,6 +627,7 @@ impl App {
             edit_busy: None,
             edit_ticket: 0,
             tool: None,
+            tool_win: None,
             settings_win: None,
             a11y: None,
             preview: Preview::default(),
@@ -783,6 +788,7 @@ impl App {
     fn apply_system_theme(&mut self, system: SystemTheme) {
         if self.theme_state.set_system(system) {
             self.sync_settings_window_theme();
+            self.sync_tool_window_theme();
             self.request_redraw();
             self.settings_redraw_later();
         }
@@ -943,6 +949,10 @@ impl ApplicationHandler<UserEvent> for App {
             self.settings_window_event(event);
             return;
         }
+        if self.is_tool_window(id) {
+            self.tool_window_event(event);
+            return;
+        }
         // The accessibility adapter watches focus and visibility; it must see every
         // event before the app reacts to it.
         if let Some(host) = &mut self.a11y {
@@ -1040,6 +1050,10 @@ impl ApplicationHandler<UserEvent> for App {
         if let Some(action) = self.queued_run.take() {
             self.run(el, action);
         }
+        // Tool panels leave/enter their independent shell only here, after open, close
+        // and edit-view transitions have settled. The shell is an implementation detail
+        // of presentation; opening a tool must never rearrange the image window.
+        self.ensure_tool_window(el);
         let now = Instant::now();
         if self.anim_at.is_some_and(|t| now >= t) {
             self.advance_frame(now);
@@ -1083,6 +1097,7 @@ impl ApplicationHandler<UserEvent> for App {
         }
         self.tick_autoscroll(now);
         self.tick_settings_autoscroll(now);
+        self.tick_tool_window_autoscroll(now);
         self.tick_band_autoscroll(now);
         // 动画、停手后的高质量重绘、矢量图补渲清晰的一块、提示条到期、载入提示、幻灯片翻页、
         // 文字框拖选的延伸、工具栏收起共用一个唤醒点
@@ -1100,6 +1115,7 @@ impl ApplicationHandler<UserEvent> for App {
             self.autoscroll_at,
             self.band_autoscroll_at,
             self.settings_autoscroll_at(),
+            self.tool_window_autoscroll_at(),
             self.chrome.wake_at(),
             self.nav.wake_at(),
         ]

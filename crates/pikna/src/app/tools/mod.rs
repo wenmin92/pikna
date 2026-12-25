@@ -1,8 +1,12 @@
-//! 编辑工具：带参数的编辑（缩放、裁剪、色彩……）在窗口里弹出一个表单面板，
-//! 调好参数按“应用”才生成一步编辑；面板开着期间图像本身不动（滤镜只在画面上预览）。
-//! 批量转换也是一个面板（[`convert`]），但它不改当前这张图，而是在后台转换整个文件夹。
-//! 另存为也是（[`export`]）：同样不改图，只是让人在保存之前挑好格式与参数，
-//! 并在画面上看到压缩之后的样子与真实的文件大小。
+//! Editing tools: edits with parameters (resize, crop, color, ...) use a form panel.
+//! Applying the parameters creates one edit step; while the panel is open the image itself
+//! does not change (filters only preview on the canvas). In normal viewing, panels that are
+//! adjusted against the picture live in their own small system windows, leaving the image
+//! window untouched; in the edit view the same panels are embedded again, normally docked
+//! into the right-hand column. Batch conversion is a panel too ([`convert`]), but it does
+//! not edit the current picture: it converts a whole folder in the background. Save as
+//! ([`export`]) likewise does not edit the picture; it only chooses the format and options,
+//! while the canvas previews the compressed result and the real file size.
 //!
 //! 每个工具是一个小状态机：[`resize`] 这样的子模块负责建表单、响应表单事件，
 //! 返回 [`Outcome`]；本模块负责把键盘、鼠标、绘制接到表单上，以及开关面板时的窗口处理。
@@ -29,6 +33,7 @@ pub(super) mod room;
 mod rotate;
 mod settings;
 mod settings_window;
+pub(in crate::app) mod tool_window;
 mod watermark;
 mod watermark_rows;
 mod webp_rows;
@@ -306,7 +311,8 @@ impl Tool {
         }
     }
 
-    /// 工具要对着图来调吗：要的话开面板时会把窗口撑得让图露在面板旁边。
+    /// Whether the tool is adjusted while looking at the picture. These panels either
+    /// dock into the edit view or live in their own window, so the canvas stays visible.
     fn needs_picture(&self) -> bool {
         match &self.state {
             State::Resize(_)
@@ -326,6 +332,15 @@ impl Tool {
             | State::Export(_)
             | State::Ocr(_) => true,
         }
+    }
+
+    /// Whether this panel lives in its own small system window rather than inside the
+    /// image window. Picture-adjacent tools do in normal viewing mode. In the edit view
+    /// they are embedded again — docked into the right-hand column normally, or floating
+    /// inside the image window when the user has disabled docking. Panels that do not
+    /// need the picture stay embedded: they never caused the sideways growth.
+    pub(super) fn uses_own_window(&self, edit_view: bool) -> bool {
+        self.needs_picture() && !edit_view
     }
 
     /// 面板里正调着的滤镜：开着“预览”、而且真会改动图像时有值，画面上就按它显示效果。

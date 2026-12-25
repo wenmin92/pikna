@@ -206,6 +206,7 @@ impl App {
     /// 关掉工具面板，但不重排窗口：换了一张图时用——紧接着窗口要按新图重新排一遍（见 [`App::relayout`]），
     /// 先按旧图缩一次窗口只会让它偏离原位。真关了一个面板返回 `true`。
     pub(in super::super) fn close_tool_in_place(&mut self) -> bool {
+        self.close_tool_window();
         let Some(tool) = self.tool.take() else {
             return false;
         };
@@ -242,6 +243,12 @@ impl App {
         if self.docked_tool() {
             self.arrange_tool();
             self.sync_frame();
+            return;
+        }
+        // A picture-adjacent panel in normal viewing mode lives in its own window. Its
+        // form never participates in the main-window layout, so opening it must not
+        // resize, move or grow the image window.
+        if self.tool_in_own_window() {
             return;
         }
         let em = self.em();
@@ -282,11 +289,23 @@ impl App {
         tool.grown = Some(room::Grown { from, to });
     }
 
-    /// 键盘交给面板。
+    /// 键盘交给面板（主窗口里内嵌的面板）。
     pub(in super::super) fn tool_key(&mut self, key: &Key) {
+        let mods = self.mods;
+        self.tool_key_with_mods(key, mods);
+    }
+
+    /// Send a key to the open panel using the modifier state of the window that received
+    /// it. Main-window forms and independent tool windows share exactly the same panel
+    /// keyboard semantics even though winit reports their modifiers separately.
+    pub(in crate::app) fn tool_key_with_mods(
+        &mut self,
+        key: &Key,
+        mods: winit::keyboard::ModifiersState,
+    ) {
         // 设置窗口正等着录一个按键：这一下不进表单，而是录下来（连 Esc、Tab 也是，Esc 是放弃）
         if self.tool.as_ref().is_some_and(Tool::capturing) {
-            let trigger = Trigger::from_key(key, keymap::Mods::from(self.mods));
+            let trigger = Trigger::from_key(key, keymap::Mods::from(mods));
             if let Some(tool) = self.tool.as_mut() {
                 tool.capture_key(key, trigger);
             }
@@ -295,7 +314,8 @@ impl App {
         }
         // 命令面板开着时再按它的快捷键是收起它（像 VS Code 里那样），不用伸手去按 Esc
         if self.tool.as_ref().is_some_and(Tool::is_palette)
-            && Trigger::from_key(key, self.held()).and_then(|trigger| self.keymap.get(&trigger))
+            && Trigger::from_key(key, keymap::Mods::from(mods))
+                .and_then(|trigger| self.keymap.get(&trigger))
                 == Some(Action::Palette)
         {
             self.close_tool();
@@ -303,10 +323,10 @@ impl App {
         }
         let Some(k) = form_key(key) else { return };
         let mods = form_mods(
-            self.mods.shift_key(),
-            self.mods.control_key(),
-            self.mods.alt_key(),
-            self.mods.super_key(),
+            mods.shift_key(),
+            mods.control_key(),
+            mods.alt_key(),
+            mods.super_key(),
             cfg!(target_os = "macos"),
         );
         // 文字框里的 Ctrl+C / X / V 走系统剪贴板的文字
@@ -359,17 +379,23 @@ impl App {
 
     /// 面板要不要输入法（焦点在文字框上），以及光标在窗口里的位置——输入法的候选框贴着它放。
     pub(in super::super) fn tool_text_cursor(&self) -> Option<form::Rect> {
+        if self.tool_in_own_window() {
+            return None;
+        }
         self.tool.as_ref().and_then(|t| t.form.caret_rect())
     }
 
     /// 面板里有没有文字框拿着键盘。
     pub(in super::super) fn tool_wants_text(&self) -> bool {
-        self.tool.as_ref().is_some_and(|t| t.form.wants_text())
+        !self.tool_in_own_window() && self.tool.as_ref().is_some_and(|t| t.form.wants_text())
     }
 
     /// 指针归面板吗：在面板上、或面板正按着东西（拖滑块、拖标题）。
     /// 正在画面上拖动（裁剪框）时指针划过面板也还是归画面。
     fn tool_wants_pointer(&self) -> bool {
+        if self.tool_in_own_window() {
+            return false;
+        }
         let (x, y) = (self.cursor.0 as i32, self.cursor.1 as i32);
         self.tool.as_ref().is_some_and(|t| {
             !t.canvas_dragging() && (t.form.captures_mouse() || t.form.contains(x, y))

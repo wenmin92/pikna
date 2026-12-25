@@ -159,6 +159,15 @@ impl Form {
         self.relayout();
     }
 
+    /// Return from the whole-window dock layout to an ordinary floating panel. Tool
+    /// panels use the dock layout only while their system window is just a frame around
+    /// the form; when the edit view embeds them again, its column supplies the chrome.
+    pub fn clear_dock(&mut self) {
+        if self.dock.take().is_some() {
+            self.relayout();
+        }
+    }
+
     /// 停靠布局里把第 `i` 个字段放到 `slot` 那一块。
     pub fn set_slot(&mut self, i: usize, slot: Slot) {
         if self.slots.len() <= i {

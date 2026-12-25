@@ -713,6 +713,10 @@ pub struct Look {
     pub unsaved: bool,
     /// 编辑工具的面板开着：改动图像的动作先让位给面板。
     pub tool_open: bool,
+    /// The open panel is one that can move into the edit view's right-hand dock.
+    /// Picture-adjacent panels may therefore follow the user into the edit view;
+    /// unrelated panels (settings, conversion, renaming, ...) still block the switch.
+    pub tool_dockable: bool,
     /// 配置了几个外部工具。
     pub tool_count: usize,
     /// 列表现在的排序方式。
@@ -826,8 +830,12 @@ impl Look {
             | Action::AutoLevels => self.has_picture && self.free_to_edit(),
             Action::Undo => self.can_undo && self.free_to_edit(),
             Action::Redo => self.can_redo && self.free_to_edit(),
-            // 开着的永远能退出；要进得有图，而且不能正在用别的面板（设置、转换、改名……）
-            Action::EditView => self.edit_view || (self.has_picture && !self.tool_open),
+            // An active edit view can always be left. Entering needs a picture; dockable
+            // panels follow the user into it, while unrelated panels still block the switch.
+            Action::EditView => {
+                self.edit_view
+                    || (self.has_picture && (!self.tool_open || self.tool_dockable))
+            }
             // 要有可比的：改动前的样子，或定着的参照；面板开着时画面是面板的预览，对比让位
             Action::Compare => {
                 self.has_picture && (self.has_original || self.has_reference) && !self.tool_open
