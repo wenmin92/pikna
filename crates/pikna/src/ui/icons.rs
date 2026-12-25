@@ -22,6 +22,37 @@ pub enum Icon {
     Redo,
     /// 铅笔：进入编辑视图。
     Edit,
+    // 画笔到橡皮擦这一组是给标注工具条的：面板接线的提交一到就用上，届时把这几个豁免删掉。
+    /// 画笔：标注工具条。
+    #[allow(dead_code)]
+    Pen,
+    /// 记号笔（半透明宽笔）。
+    #[allow(dead_code)]
+    Marker,
+    /// 直线。
+    #[allow(dead_code)]
+    Line,
+    /// 箭头。
+    #[allow(dead_code)]
+    Arrow,
+    /// 折线。
+    #[allow(dead_code)]
+    Polyline,
+    /// 矩形（描边）。
+    #[allow(dead_code)]
+    Rect,
+    /// 椭圆（描边）。
+    #[allow(dead_code)]
+    Ellipse,
+    /// 马赛克：错位网格。
+    #[allow(dead_code)]
+    Mosaic,
+    /// 文字：大写 T。
+    #[allow(dead_code)]
+    TextT,
+    /// 橡皮擦。
+    #[allow(dead_code)]
+    Eraser,
 }
 
 #[derive(Clone, Copy)]
@@ -143,6 +174,99 @@ const EDIT: &[Shape] = &[
     Poly(&[p(9.4, 4.0), p(12.0, 6.6)]),
 ];
 
+/// 画笔：斜杆加笔尖（比 EDIT 单纯，不封口成铅笔形）
+const PEN: &[Shape] = &[
+    Poly(&[p(3.0, 13.0), p(10.5, 5.5)]),
+    Poly(&[p(10.5, 5.5), p(13.0, 3.0), p(11.5, 4.5), p(9.0, 7.0)]),
+];
+/// 记号笔：粗短的平头杆，笔尖是宽平的凿口
+const MARKER: &[Shape] = &[
+    Poly(&[p(3.5, 12.5), p(9.5, 6.5)]),
+    Poly(&[p(9.5, 6.5), p(13.0, 3.0), p(11.0, 5.0), p(8.0, 8.0)]),
+    Poly(&[p(3.0, 11.0), p(5.0, 13.0)]),
+];
+/// 直线：一根斜线
+const LINE: &[Shape] = &[Poly(&[p(3.0, 13.0), p(13.0, 3.0)])];
+/// 箭头：斜线加直角倒刺
+const ARROW: &[Shape] = &[
+    Poly(&[p(3.0, 13.0), p(12.0, 4.0)]),
+    Poly(&[p(12.0, 8.5), p(12.0, 4.0), p(7.5, 4.0)]),
+];
+/// 折线：三段锯齿
+const POLYLINE: &[Shape] = &[Poly(&[
+    p(2.5, 12.0),
+    p(6.0, 5.0),
+    p(10.0, 10.0),
+    p(13.5, 4.0),
+])];
+/// 矩形：空心
+const RECT: &[Shape] = &[Poly(&[
+    p(3.0, 5.0),
+    p(13.0, 5.0),
+    p(13.0, 11.0),
+    p(3.0, 11.0),
+    p(3.0, 5.0),
+])];
+/// 椭圆：24 边形逼近（预计算的坐标，视觉上已是圆的）
+const ELLIPSE: &[Shape] = &[Poly(&[
+    p(13.50, 8.00),
+    p(13.31, 9.04),
+    p(12.76, 10.00),
+    p(11.89, 10.83),
+    p(10.75, 11.46),
+    p(9.42, 11.86),
+    p(8.00, 12.00),
+    p(6.58, 11.86),
+    p(5.25, 11.46),
+    p(4.11, 10.83),
+    p(3.24, 10.00),
+    p(2.69, 9.04),
+    p(2.50, 8.00),
+    p(2.69, 6.96),
+    p(3.24, 6.00),
+    p(4.11, 5.17),
+    p(5.25, 4.54),
+    p(6.58, 4.14),
+    p(8.00, 4.00),
+    p(9.42, 4.14),
+    p(10.75, 4.54),
+    p(11.89, 5.17),
+    p(12.76, 6.00),
+    p(13.31, 6.96),
+    p(13.50, 8.00),
+])];
+/// 马赛克：错位网格，像被打花的像素块
+const MOSAIC: &[Shape] = &[
+    Poly(&[
+        p(3.0, 3.0),
+        p(13.0, 3.0),
+        p(13.0, 13.0),
+        p(3.0, 13.0),
+        p(3.0, 3.0),
+    ]),
+    Poly(&[p(8.0, 3.0), p(8.0, 8.0)]),
+    Poly(&[p(8.0, 8.0), p(8.0, 13.0)]),
+    Poly(&[p(3.0, 8.0), p(13.0, 8.0)]),
+    Poly(&[p(10.5, 8.0), p(10.5, 13.0)]),
+    Poly(&[p(5.5, 3.0), p(5.5, 8.0)]),
+];
+/// 文字：大写 T
+const TEXT_T: &[Shape] = &[
+    Poly(&[p(3.5, 4.0), p(12.5, 4.0)]),
+    Poly(&[p(8.0, 4.0), p(8.0, 13.0)]),
+];
+/// 橡皮擦：斜放的平行四边形加一道分界
+const ERASER: &[Shape] = &[
+    Poly(&[
+        p(2.5, 10.0),
+        p(8.5, 4.0),
+        p(13.5, 9.0),
+        p(7.5, 13.5),
+        p(2.5, 10.0),
+    ]),
+    Poly(&[p(5.5, 12.0), p(11.0, 6.5)]),
+];
+
 fn shapes(icon: Icon) -> &'static [Shape] {
     match icon {
         Icon::Prev => PREV,
@@ -160,6 +284,16 @@ fn shapes(icon: Icon) -> &'static [Shape] {
         Icon::Undo => UNDO,
         Icon::Redo => REDO,
         Icon::Edit => EDIT,
+        Icon::Pen => PEN,
+        Icon::Marker => MARKER,
+        Icon::Line => LINE,
+        Icon::Arrow => ARROW,
+        Icon::Polyline => POLYLINE,
+        Icon::Rect => RECT,
+        Icon::Ellipse => ELLIPSE,
+        Icon::Mosaic => MOSAIC,
+        Icon::TextT => TEXT_T,
+        Icon::Eraser => ERASER,
     }
 }
 
@@ -210,7 +344,17 @@ pub fn render(icon: Icon, size: usize) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 15] = [
+    const ALL: [Icon; 25] = [
+        Icon::Pen,
+        Icon::Marker,
+        Icon::Line,
+        Icon::Arrow,
+        Icon::Polyline,
+        Icon::Rect,
+        Icon::Ellipse,
+        Icon::Mosaic,
+        Icon::TextT,
+        Icon::Eraser,
         Icon::Prev,
         Icon::Next,
         Icon::ZoomOut,

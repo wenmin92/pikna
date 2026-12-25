@@ -1,12 +1,14 @@
 //! 表单面板的绘制。
 
 use super::layout::{
-    button_rects, check_box, choice_cells, input_box, input_text, list_body, list_item, number_box,
-    progress_bar, scroll_thumb, scroll_track, slider_parts, slider_span, text_paragraphs, Rect,
+    button_rects, check_box, choice_cells_of, input_box, input_text, list_body, list_item,
+    number_box, progress_bar, scroll_thumb, scroll_track, slider_parts, slider_span,
+    text_paragraphs, Rect,
 };
 use super::text_input::visible;
 use super::{
-    Button, Check, Choice, Drag, Field, Fmt, Form, Input, List, Number, Progress, Role, Slider,
+    Button, Check, Choice, ChoiceStyle, Drag, Field, Fmt, Form, Input, List, Number, Progress,
+    Role, Slider,
 };
 use crate::ui::canvas::Canvas;
 use crate::ui::icons::{self, Icon};
@@ -364,7 +366,7 @@ impl Form {
             let name = text.ellipsize(ch.label, em, m.label_room());
             text.draw(c, row.x, row.y + (row.h - lh) / 2, &name, em, theme.text);
         }
-        let cells = choice_cells(row, !ch.label.is_empty(), &ch.options, m);
+        let cells = choice_cells_of(row, ch, m);
         for (k, (cell, name)) in cells.iter().zip(&ch.options).enumerate() {
             let on = k == ch.selected;
             let hovered = self.hover.is_some_and(|h| h.field == i && h.sub == k);
@@ -381,17 +383,54 @@ impl Form {
             if on && self.is_focused(i) {
                 outline(c, cell, m.radius(), 2, theme.accent);
             }
-            let name = text.ellipsize(name, em, cell.w - m.em / 2);
-            let w = text.width(&name, em);
-            let color = if on { theme.text } else { theme.muted };
-            text.draw(
-                c,
-                cell.x + (cell.w - w) / 2,
-                cell.y + (cell.h - lh) / 2,
-                &name,
-                em,
-                color,
-            );
+            match &ch.style {
+                ChoiceStyle::Text => {
+                    let name = text.ellipsize(name, em, cell.w - m.em / 2);
+                    let w = text.width(&name, em);
+                    let color = if on { theme.text } else { theme.muted };
+                    text.draw(
+                        c,
+                        cell.x + (cell.w - w) / 2,
+                        cell.y + (cell.h - lh) / 2,
+                        &name,
+                        em,
+                        color,
+                    );
+                }
+                ChoiceStyle::Icons(icons) => {
+                    // 图标居中：大小跟着格高走,颜色同文字格（选中亮、未选灰）
+                    if let Some(icon) = icons.get(k) {
+                        let side =
+                            ((cell.h - m.gap).max(8) as usize).min((cell.w - 4).max(8) as usize);
+                        let mask = crate::ui::icons::render(*icon, side);
+                        let color = if on { theme.text } else { theme.muted };
+                        c.blit_mask(
+                            cell.x + (cell.w - side as i32) / 2,
+                            cell.y + (cell.h - side as i32) / 2,
+                            side,
+                            side,
+                            &mask,
+                            color,
+                        );
+                    }
+                }
+                ChoiceStyle::Swatches(colors) => {
+                    // 色板：格子里缩进一点填颜色,选中态的外框已经画过。
+                    // 自定义色之外的格子颜色恒定;能看懂的色板不需要再写字。
+                    if let Some(color) = colors.get(k) {
+                        let inset = 3;
+                        let chip = Rect::new(
+                            cell.x + inset,
+                            cell.y + inset,
+                            (cell.w - inset * 2).max(1),
+                            (cell.h - inset * 2).max(1),
+                        );
+                        fill(c, chip, 2, *color | 0xFF00_0000);
+                        // 颜色上压一道细边,浅色色板在浅底上也分得清
+                        outline(c, chip, 2, 1, theme.form.field_edge);
+                    }
+                }
+            }
         }
     }
 

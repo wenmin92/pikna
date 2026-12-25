@@ -220,11 +220,26 @@ impl Number {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// 分段单选的格子里画什么。
+#[derive(Clone, Debug, PartialEq)]
+pub enum ChoiceStyle {
+    /// 选项文字（默认）。
+    Text,
+    /// 矢量小图标，与选项一一对应；选项文字仍是无障碍名称。
+    /// （标注面板接线前的过渡豁免，接上就删。）
+    #[allow(dead_code)]
+    Icons(Vec<crate::ui::icons::Icon>),
+    /// 色板格，与选项一一对应；选项文字仍是无障碍名称。
+    #[allow(dead_code)]
+    Swatches(Vec<u32>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Choice {
     pub label: &'static str,
     pub options: Vec<String>,
     pub selected: usize,
+    pub style: ChoiceStyle,
 }
 
 /// 列表一行右边的四格色板。`alternate` 有值时，每格左半是 `colors`、右半是它
@@ -513,7 +528,30 @@ impl Field {
             label,
             options: options.iter().map(|s| s.to_string()).collect(),
             selected: selected.min(options.len().saturating_sub(1)),
+            style: ChoiceStyle::Text,
         })
+    }
+
+    /// 格子画成矢量小图标（与选项一一对应）：工具条用法。
+    #[allow(dead_code)] // 标注面板接线前的过渡豁免，接上就删
+    pub fn with_icons(mut self, icons: Vec<crate::ui::icons::Icon>) -> Field {
+        if let Field::Choice(c) = &mut self {
+            if icons.len() == c.options.len() {
+                c.style = ChoiceStyle::Icons(icons);
+            }
+        }
+        self
+    }
+
+    /// 格子画成色板（与选项一一对应）：调色板用法。
+    #[allow(dead_code)] // 标注面板接线前的过渡豁免，接上就删
+    pub fn with_swatches(mut self, colors: Vec<u32>) -> Field {
+        if let Field::Choice(c) = &mut self {
+            if colors.len() == c.options.len() {
+                c.style = ChoiceStyle::Swatches(colors);
+            }
+        }
+        self
     }
 
     /// 列表：每项一行，没有补充文字，全部露出（只有测试要用）。

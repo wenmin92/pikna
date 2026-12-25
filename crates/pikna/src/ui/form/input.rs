@@ -1,7 +1,7 @@
 //! 表单面板的键盘与鼠标处理。
 
 use super::layout::{
-    button_rects, choice_cells, input_box, input_text, list_body, scroll_top_at, scroll_track,
+    button_rects, choice_cells_of, input_box, input_text, list_body, scroll_top_at, scroll_track,
     slider_parts, slider_span, Rect,
 };
 use super::text_input::Move;
@@ -460,7 +460,7 @@ impl Form {
                 Field::Slider(_) | Field::Number(_) | Field::Input(_) | Field::Check(_) => {
                     Some(Focus { field: i, sub: 0 })
                 }
-                Field::Choice(c) => choice_cells(*row, !c.label.is_empty(), &c.options, m)
+                Field::Choice(c) => choice_cells_of(*row, c, m)
                     .iter()
                     .position(|r| r.contains(x, y))
                     .map(|sub| Focus { field: i, sub }),

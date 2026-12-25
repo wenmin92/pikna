@@ -331,6 +331,30 @@ pub fn choice_cells<S: AsRef<str>>(
         .collect()
 }
 
+/// 图标/色板格的单元格：不管文字宽度，每格等宽（格子一样大，扫一眼就知道有几个）。
+fn choice_cells_even(row: Rect, labelled: bool, count: usize, m: &Metrics) -> Vec<Rect> {
+    let x = if labelled { row.x + m.label_w } else { row.x };
+    let total = i64::from((row.right() - x).max(0));
+    let h = row.h - m.gap / 2;
+    let y = row.y + (row.h - h) / 2;
+    let n = count.max(1) as i64;
+    (0..count)
+        .map(|i| {
+            let x0 = x + (total * i as i64 / n) as i32;
+            let x1 = x + (total * (i as i64 + 1) / n) as i32;
+            Rect::new(x0, y, x1 - x0, h)
+        })
+        .collect()
+}
+
+/// 一个单选字段的单元格：文字格按文字宽度分份量，图标/色板格等宽。
+pub fn choice_cells_of(row: Rect, ch: &super::Choice, m: &Metrics) -> Vec<Rect> {
+    match &ch.style {
+        super::ChoiceStyle::Text => choice_cells(row, !ch.label.is_empty(), &ch.options, m),
+        _ => choice_cells_even(row, !ch.label.is_empty(), ch.options.len(), m),
+    }
+}
+
 /// 竖排列表露出的第 `i` 行（不是第 `i` 项：滚动之后要加上露出的第一项）；
 /// `row` 是放项目的那一块，见 [`list_body`]。
 pub fn list_item(row: Rect, i: usize, m: &Metrics) -> Rect {
