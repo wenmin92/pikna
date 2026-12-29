@@ -463,8 +463,15 @@ impl Form {
         let Some((seg, cell)) = s.locate(flat) else {
             return Event::None;
         };
+        if matches!(s.segs.get(seg), Some(Seg::Icons { .. })) {
+            let changed = s.toggle_icon(seg, cell);
+            return if changed {
+                Event::Changed(i)
+            } else {
+                Event::None
+            };
+        }
         let changed = match s.segs.get(seg) {
-            Some(Seg::Icons { selected, .. }) => *selected != cell,
             Some(Seg::SizeDots { selected, .. }) => *selected != Some(cell),
             Some(Seg::Palette { selected, .. }) if cell > 0 => *selected != Some(cell - 1),
             _ => false,
@@ -997,7 +1004,18 @@ impl Form {
                 let (len, at, invert) = match s.segs.get(seg) {
                     Some(Seg::Icons {
                         icons, selected, ..
-                    }) => (icons.len(), *selected, true),
+                    }) => {
+                        let Some(cur) = *selected else {
+                            if icons.is_empty() {
+                                return Event::None;
+                            }
+                            if let Some(Field::Segments(s)) = self.fields.get_mut(i) {
+                                s.select(seg, 0);
+                            }
+                            return Event::Changed(i);
+                        };
+                        (icons.len(), cur, true)
+                    }
                     Some(
                         Seg::Actions { .. }
                         | Seg::Toggles { .. }

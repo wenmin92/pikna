@@ -90,6 +90,8 @@ enum Shape {
     Poly(&'static [(f32, f32)]),
     /// 圆环：圆心与半径。
     Circle(f32, f32, f32),
+    /// Stroked axis-aligned ellipse: center and radii.
+    Ellipse(f32, f32, f32, f32),
     /// 实心圆点：圆心与半径。
     Dot(f32, f32, f32),
     /// 实心矩形（轴对齐）。
@@ -104,15 +106,15 @@ enum Shape {
     HatchEllipse(f32, f32, f32, f32),
 }
 
-/// 设计网格边长与描边宽度（网格单位）。
+/// Design grid side length and crisp stroke weight (grid units).
 const GRID: f32 = 16.0;
-const STROKE: f32 = 1.5;
+const STROKE: f32 = 1.32;
 
 const fn p(x: f32, y: f32) -> (f32, f32) {
     (x, y)
 }
 
-use Shape::{Circle, CutPoly, Dot, FillPoly, FillRect, HatchEllipse, HatchRect, Poly};
+use Shape::{Circle, CutPoly, Dot, Ellipse, FillPoly, FillRect, HatchEllipse, HatchRect, Poly};
 
 const PREV: &[Shape] = &[Poly(&[p(10.0, 3.0), p(5.0, 8.0), p(10.0, 13.0)])];
 const NEXT: &[Shape] = &[Poly(&[p(6.0, 3.0), p(11.0, 8.0), p(6.0, 13.0)])];
@@ -317,32 +319,32 @@ const MORE: &[Shape] = &[
     Dot(8.0, 8.0, 1.35),
     Dot(8.0, 12.4, 1.35),
 ];
-/// Bold `B`.
+/// Bold `B` with crisp double-stem weight and balanced bowls.
 const BOLD: &[Shape] = &[
-    Poly(&[p(4.4, 3.0), p(4.4, 13.0)]),
-    Poly(&[p(5.6, 3.0), p(5.6, 13.0)]),
+    Poly(&[p(4.2, 2.8), p(4.2, 13.2)]),
+    Poly(&[p(5.5, 2.8), p(5.5, 13.2)]),
     Poly(&[
-        p(4.4, 3.0),
-        p(9.6, 3.0),
-        p(11.2, 4.4),
-        p(11.2, 6.4),
-        p(9.6, 7.8),
-        p(4.4, 7.8),
+        p(3.2, 2.8),
+        p(9.2, 2.8),
+        p(10.8, 4.2),
+        p(10.8, 6.2),
+        p(9.2, 7.6),
+        p(4.2, 7.6),
     ]),
     Poly(&[
-        p(4.4, 7.8),
-        p(10.4, 7.8),
-        p(12.0, 9.4),
-        p(12.0, 11.4),
-        p(10.4, 13.0),
-        p(4.4, 13.0),
+        p(4.2, 7.6),
+        p(10.0, 7.6),
+        p(11.8, 9.2),
+        p(11.8, 11.6),
+        p(10.0, 13.2),
+        p(3.2, 13.2),
     ]),
 ];
-/// Slanted `I`.
+/// Slanted `I` with balanced serifs.
 const ITALIC: &[Shape] = &[
-    Poly(&[p(6.8, 3.0), p(12.2, 3.0)]),
-    Poly(&[p(9.6, 3.0), p(6.4, 13.0)]),
-    Poly(&[p(3.8, 13.0), p(9.2, 13.0)]),
+    Poly(&[p(7.2, 3.0), p(12.2, 3.0)]),
+    Poly(&[p(9.7, 3.0), p(6.3, 13.0)]),
+    Poly(&[p(3.8, 13.0), p(8.8, 13.0)]),
 ];
 /// Double-stroked hollow `A` matching Snipaste's text outline icon.
 const TEXT_OUTLINE: &[Shape] = &[
@@ -385,11 +387,11 @@ const BORDER: &[Shape] = &[
         p(5.4, 5.4),
     ]),
 ];
-/// Overlapping rectangle + ellipse matching Snipaste Tool 1 (`矩形/椭圆`).
+/// Overlapping rectangle + horizontal oval matching Snipaste Tool 1 (`矩形/椭圆`).
 const SHAPE_GROUP: &[Shape] = &[
-    Poly(&[p(2.4, 3.4), p(11.0, 3.4), p(11.0, 8.2)]),
-    Poly(&[p(2.4, 3.4), p(2.4, 10.6), p(6.8, 10.6)]),
-    Circle(10.2, 10.0, 3.6),
+    Poly(&[p(1.8, 2.8), p(11.2, 2.8), p(11.2, 7.0)]),
+    Poly(&[p(1.8, 2.8), p(1.8, 10.6), p(6.5, 10.6)]),
+    Ellipse(10.2, 10.1, 4.1, 3.0),
 ];
 /// Zigzag polyline ending in arrowhead matching Snipaste Tool 2 (`折线/箭头`).
 const LINE_ARROW: &[Shape] = &[
@@ -400,36 +402,30 @@ const LINE_ARROW: &[Shape] = &[
 const HATCHED_RECT: &[Shape] = &[HatchRect(2.4, 4.2, 13.6, 11.8)];
 /// Hatched ellipse area mode matching Snipaste Marker / Mosaic / Eraser.
 const HATCHED_ELLIPSE: &[Shape] = &[HatchEllipse(8.0, 8.0, 5.8, 4.2)];
-/// Rectangle with bottom-right `◢` corner-radius indicator triangle.
-const RECT_CORNER: &[Shape] = &[
-    Poly(&[
-        p(2.6, 4.0),
-        p(12.4, 4.0),
-        p(12.4, 11.0),
-        p(2.6, 11.0),
-        p(2.6, 4.0),
-    ]),
-    FillPoly(&[p(14.8, 11.4), p(14.8, 14.8), p(11.4, 14.8)]),
-];
-/// Rounded rectangle with bottom-right `◢` corner-radius indicator triangle.
-const ROUNDED_RECT_CORNER: &[Shape] = &[
-    Poly(&[
-        p(4.8, 4.0),
-        p(10.2, 4.0),
-        p(12.0, 5.2),
-        p(12.4, 6.6),
-        p(12.4, 8.4),
-        p(12.0, 9.8),
-        p(10.2, 11.0),
-        p(4.8, 11.0),
-        p(3.0, 9.8),
-        p(2.6, 8.4),
-        p(2.6, 6.6),
-        p(3.0, 5.2),
-        p(4.8, 4.0),
-    ]),
-    FillPoly(&[p(14.8, 11.4), p(14.8, 14.8), p(11.4, 14.8)]),
-];
+/// Centered sharp rectangle (the split-popover `▾` indicator is painted in the tile corner).
+const RECT_CORNER: &[Shape] = &[Poly(&[
+    p(2.0, 3.8),
+    p(14.0, 3.8),
+    p(14.0, 12.2),
+    p(2.0, 12.2),
+    p(2.0, 3.8),
+])];
+/// Centered rounded rectangle (the split-popover `▾` indicator is painted in the tile corner).
+const ROUNDED_RECT_CORNER: &[Shape] = &[Poly(&[
+    p(4.4, 3.8),
+    p(11.6, 3.8),
+    p(13.4, 4.8),
+    p(14.0, 6.4),
+    p(14.0, 9.6),
+    p(13.4, 11.2),
+    p(11.6, 12.2),
+    p(4.4, 12.2),
+    p(2.6, 11.2),
+    p(2.0, 9.6),
+    p(2.0, 6.4),
+    p(2.6, 4.8),
+    p(4.4, 3.8),
+])];
 /// Arrow stacked over plain line (`开/关箭头 (Tab)`) matching Snipaste Tool 2.
 const ARROW_TOGGLE: &[Shape] = &[
     Poly(&[p(3.0, 5.8), p(10.4, 5.8)]),
@@ -459,7 +455,7 @@ const OCR_SCAN: &[Shape] = &[
     Poly(&[p(6.3, 9.2), p(9.7, 9.2)]),
 ];
 /// Smooth bilinear toggle dot (`•`) matching Snipaste Magnifier sub-bar.
-const SMOOTH_DOT: &[Shape] = &[Circle(8.0, 8.0, 4.8), Dot(8.0, 8.0, 2.2)];
+const SMOOTH_DOT: &[Shape] = &[Dot(8.0, 8.0, 2.5)];
 /// Eyedropper pipette matching color picker sampler affordance.
 const EYEDROPPER: &[Shape] = &[
     Poly(&[
@@ -543,6 +539,17 @@ fn distance(shape: Shape, x: f32, y: f32) -> f32 {
             .map(|w| dist_to_segment(x, y, w[0], w[1]))
             .fold(f32::MAX, f32::min),
         Shape::Circle(cx, cy, r) => (((x - cx).powi(2) + (y - cy).powi(2)).sqrt() - r).abs(),
+        Shape::Ellipse(cx, cy, rx, ry) => {
+            let (nx, ny) = ((x - cx) / rx.max(0.5), (y - cy) / ry.max(0.5));
+            let m = (nx * nx + ny * ny).sqrt();
+            if m < 1e-4 {
+                rx.min(ry)
+            } else {
+                let gx = nx / rx.max(0.5);
+                let gy = ny / ry.max(0.5);
+                ((m - 1.0) / (gx * gx + gy * gy).sqrt().max(1e-4)).abs()
+            }
+        }
         // 填充与挖空形状在 render() 里单独算覆盖率,不走描边距离
         Shape::Dot(..)
         | Shape::FillRect(..)
@@ -556,9 +563,8 @@ fn distance(shape: Shape, x: f32, y: f32) -> f32 {
 /// 渲染成 `size`×`size` 的覆盖率蒙版。
 pub fn render(icon: Icon, size: usize) -> Vec<u8> {
     let scale = size as f32 / GRID;
-    // 描边的物理宽度封顶 1.8 设备像素：格网按比例放大后细线图标（铅笔杆这类）会糊成一团,
-    // 精致感来自任何尺寸下都保持细线；低 DPI 的 16px 还是按网格比例（1.5px）。
-    let half = (STROKE * scale / 2.0).min(0.9);
+    // Cap physical half-width so vector strokes stay razor-sharp at 16px and HiDPI alike.
+    let half = (STROKE * scale / 2.0).min(0.82);
     let cut_half = (STROKE * scale * 0.48).clamp(0.55, 0.95);
     let list = shapes(icon);
     let mut mask = vec![0u8; size * size];
@@ -571,7 +577,9 @@ pub fn render(icon: Icon, size: usize) -> Vec<u8> {
             let mut cut_dmin = f32::MAX;
             for &s in list {
                 match s {
-                    Shape::Poly(_) | Shape::Circle(..) => dmin = dmin.min(distance(s, x, y)),
+                    Shape::Poly(_) | Shape::Circle(..) | Shape::Ellipse(..) => {
+                        dmin = dmin.min(distance(s, x, y));
+                    }
                     Shape::CutPoly(pts) => {
                         let d = pts
                             .windows(2)

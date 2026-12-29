@@ -38,6 +38,7 @@ pub enum Hit {
 /// Hover cursor icon suggested by the annotation session.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum CursorHint {
+    Default,
     Crosshair,
     Text,
     Move,

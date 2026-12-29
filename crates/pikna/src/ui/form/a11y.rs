@@ -293,7 +293,9 @@ impl Form {
                         let Some(ci) = cell.cell else { continue };
                         let seg = &s.segs[cell.seg];
                         let toggled = match seg {
-                            crate::ui::form::Seg::Icons { selected, .. } => Some(*selected == ci),
+                            crate::ui::form::Seg::Icons { selected, .. } => {
+                                Some(*selected == Some(ci))
+                            }
                             crate::ui::form::Seg::SizeDots { selected, .. } => {
                                 Some(*selected == Some(ci))
                             }

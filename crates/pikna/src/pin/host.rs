@@ -799,7 +799,7 @@ impl Shown {
             }
             (MouseButton::Right, ElementState::Pressed) => {
                 if let Some(session) = self.session.as_mut() {
-                    session.right_click();
+                    session.right_click_with_base(self.pyramid.base());
                 }
                 self.sync_ime();
                 self.window.request_redraw();
@@ -1326,17 +1326,17 @@ impl Shown {
                 oy: 0.0,
                 zoom,
             };
-            for (x, y, patch) in session.patches() {
-                pikna_raster::draw_overlay(
-                    &mut buf,
-                    w,
-                    h,
-                    patch,
-                    (x as i32, y as i32),
-                    place,
-                    Quality::Good,
-                );
-            }
+            // `session.ink_layer()` holds all committed patches, magnifiers, strokes, text, and
+            // erasers in exact chronological z-order. Only composite active pending preview on top.
+            pikna_raster::draw_overlay(
+                &mut buf,
+                w,
+                h,
+                session.ink_layer(),
+                (0, 0),
+                place,
+                Quality::Good,
+            );
             if let Some((mx, my, mpatch)) = session.pending_magnifier_patch(base) {
                 pikna_raster::draw_overlay(
                     &mut buf,
@@ -1348,15 +1348,6 @@ impl Shown {
                     Quality::Good,
                 );
             }
-            pikna_raster::draw_overlay(
-                &mut buf,
-                w,
-                h,
-                session.ink_layer(),
-                (0, 0),
-                place,
-                Quality::Good,
-            );
             if let Some((ox, oy, scratch)) = session.pending_scratch() {
                 pikna_raster::draw_overlay(
                     &mut buf,
@@ -1406,17 +1397,18 @@ impl Shown {
                     draw_dashed_line(&mut c, xy(corners[i]), xy(corners[(i + 1) % 4]));
                 }
             }
-            // Rotation stem + handles matching the main viewer (`●` rotate, orange source, 6×6 hollow resize).
+            // High-contrast rotation stem & handles matching the main viewer.
             let stem_img = 22.0 / zoom.max(0.01);
             if let Some((base_pt, top_pt)) = session.pending_rotate_stem(stem_img) {
-                c.line(xy(base_pt), xy(top_pt), 1, 0xFFFF_FFFF);
+                c.line(xy(base_pt), xy(top_pt), 3, 0xFFFF_FFFF);
+                c.line(xy(base_pt), xy(top_pt), 1, 0xFF20_80F0);
             }
             for (kind, handle) in session.pending_handles_meta(stem_img) {
                 let (hx, hy) = xy(handle);
                 match kind {
                     HandleKind::Rotate => {
-                        fill_disc(&mut c, hx, hy, 5.0, BORDER_FOCUSED);
-                        fill_disc(&mut c, hx, hy, 3.6, 0xFFFF_FFFF);
+                        fill_disc(&mut c, hx, hy, 5.2, 0xFF20_80F0);
+                        fill_disc(&mut c, hx, hy, 3.3, 0xFFFF_FFFF);
                     }
                     HandleKind::MagSource => {
                         let s: i32 = 7;
@@ -1424,16 +1416,9 @@ impl Shown {
                         stroke_rect(&mut c, hx - s / 2, hy - s / 2, s, s, 0xFF00_0000);
                     }
                     _ => {
-                        let s: i32 = 6;
-                        stroke_rect(&mut c, hx - s / 2, hy - s / 2, s, s, 0xFFFF_FFFF);
-                        stroke_rect(
-                            &mut c,
-                            hx - s / 2 + 1,
-                            hy - s / 2 + 1,
-                            s - 2,
-                            s - 2,
-                            0xFF1A_1A1A,
-                        );
+                        let s: i32 = 7;
+                        c.fill_rect(hx - s / 2, hy - s / 2, s as usize, s as usize, 0xFFFF_FFFF);
+                        stroke_rect(&mut c, hx - s / 2, hy - s / 2, s, s, 0xFF20_80F0);
                     }
                 }
             }
@@ -1463,6 +1448,13 @@ impl Shown {
                 } else {
                     session.color()
                 };
+                crate::ui::canvas::ring(
+                    &mut c,
+                    self.cursor.0.round() as i32,
+                    self.cursor.1.round() as i32,
+                    radius + 1.0,
+                    0x9900_0000,
+                );
                 crate::ui::canvas::ring(
                     &mut c,
                     self.cursor.0.round() as i32,

@@ -65,6 +65,37 @@ struct ToolPopup {
     shown_pos: (i32, i32),
 }
 
+/// Which strip bar owns the currently hovered tooltip target.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum TipAnchor {
+    Main(form::Rect),
+    Sub(form::Rect),
+}
+
+/// Separate floating Row 2 sub-bar window (`pikna-tool-sub`) paired with Row 1 with a
+/// crisp 2 px transparent gap and variable per-tool width (Snipaste 2.11 architecture).
+struct ToolSubWindow {
+    window: Rc<Window>,
+    surface: softbuffer::Surface<Rc<Window>, Rc<Window>>,
+    size: (u32, u32),
+    pos: (i32, i32),
+    visible: bool,
+    dirty: bool,
+    cursor: (f64, f64),
+    clicks: Clicks,
+}
+
+/// Pending drag-from-anywhere state on Row 1 or Row 2 (`is_right`, `start_screen`, `start_main_pos`, `engaged`).
+#[derive(Clone, Copy, Debug)]
+struct StripDrag {
+    is_right: bool,
+    from_sub: bool,
+    start_screen: (i32, i32),
+    start_main: (i32, i32),
+    press_local: (i32, i32),
+    engaged: bool,
+}
+
 /// The system window and the window-local input state of one independent tool panel.
 pub(in crate::app) struct ToolWindow {
     window: Rc<Window>,
@@ -86,13 +117,17 @@ pub(in crate::app) struct ToolWindow {
     /// Last minimum size reported to the window system.
     min: (u32, u32),
     /// Currently hovered segment cell (anchor rect + tooltip text) and dwell state.
-    tip_target: Option<(form::Rect, String)>,
+    tip_target: Option<(TipAnchor, String)>,
     tip_at: Option<Instant>,
     tip_shown: bool,
     tip_popup: Option<TipPopup>,
     /// Hover dwell timers for auto-opening / auto-closing `⋮` OutputMenu.
     more_hover_at: Option<Instant>,
     more_close_at: Option<Instant>,
+    /// Detached Row 2 floating strip window (variable width, hidden when tool deselected).
+    sub_win: Option<ToolSubWindow>,
+    /// Drag-from-anywhere state moving Row 1 + Row 2 as a locked unit.
+    strip_drag: Option<StripDrag>,
     /// Interactive floating visual popup (dropdown menu, corner radius, 2D color picker, `⋮`).
     popup: Option<ToolPopup>,
     /// Accessibility tree host for this window. A no-op where the platform adapters
@@ -144,13 +179,16 @@ impl App {
         let em = text_px(self.font_px, main.scale_factor());
         let area = platform::work_area(main.current_monitor());
 
-        // Measure the natural size of the whole-window form. Width and wrapped height
-        // depend on each other, so iterate the layout a few times until it stabilizes.
+        // Measure the natural size of the whole-window form. Enable split-strip mode first
+        // for frameless annotation strips so Row 1 sizes tightly to its single row (577×34 px).
         let mut size = (1, 1);
         let title = {
             let Some(tool) = self.tool.as_mut() else {
                 return;
             };
+            if tool.wants_frameless() && tool.form.is_strip() {
+                tool.set_split_strip(true);
+            }
             tool.form.set_dock(0.0);
             for _ in 0..4 {
                 tool.form.layout(size.0, size.1, em);
@@ -281,6 +319,8 @@ impl App {
             tip_popup: None,
             more_hover_at: None,
             more_close_at: None,
+            sub_win: None,
+            strip_drag: None,
             popup: None,
             a11y,
         });
@@ -295,6 +335,7 @@ impl App {
             return;
         };
         if let Some(tool) = self.tool.as_mut() {
+            tool.set_split_strip(false);
             tool.form.clear_dock();
         }
         drop(win);
@@ -308,6 +349,14 @@ impl App {
         self.tool_win
             .as_ref()
             .is_some_and(|win| win.window.id() == id)
+    }
+
+    /// Is this window the detached Row 2 sub-bar floating window (`pikna-tool-sub`)?
+    pub(in crate::app) fn is_sub_tool_window(&self, id: WindowId) -> bool {
+        self.tool_win
+            .as_ref()
+            .and_then(|win| win.sub_win.as_ref())
+            .is_some_and(|sub| sub.window.id() == id)
     }
 
     /// Is this window the floating tooltip popup owned by the tool shell?
@@ -326,6 +375,500 @@ impl App {
             .is_some_and(|pop| pop.window.id() == id)
     }
 
+    /// Synchronize the detached Row 2 floating strip (`pikna-tool-sub`) with the
+    /// annotation tool's currently active sub-bar. Hidden when no tool is selected.
+    pub(in crate::app) fn sync_tool_sub_window(&mut self, el: &ActiveEventLoop) {
+        if self.tool_win.is_none() {
+            return;
+        }
+        let has_sub = self
+            .tool
+            .as_ref()
+            .is_some_and(|t| t.annotate_sub_form().is_some());
+        if !has_sub {
+            if let Some(sub) = self.tool_win.as_mut().and_then(|w| w.sub_win.as_mut()) {
+                if sub.visible {
+                    sub.window.set_visible(false);
+                    sub.visible = false;
+                }
+            }
+            return;
+        }
+        let theme = *self.theme();
+        let font_px = self.font_px;
+        let Some(win) = self.tool_win.as_mut() else {
+            return;
+        };
+        let em = text_px(font_px, win.scale);
+        let Some(sub_form) = self.tool.as_mut().and_then(|t| t.annotate_sub_form_mut()) else {
+            return;
+        };
+        let (sub_w, sub_h) = measure_strip(sub_form, em);
+        let (sx, sy) = sub_strip_pos(&win.window, (sub_w, sub_h));
+
+        if win.sub_win.is_none() {
+            let attrs = Window::default_attributes()
+                .with_title("pikna-tool-sub")
+                .with_decorations(false)
+                .with_resizable(false)
+                .with_visible(false)
+                .with_active(false)
+                .with_window_level(WindowLevel::AlwaysOnTop)
+                .with_inner_size(PhysicalSize::new(sub_w, sub_h))
+                .with_position(PhysicalPosition::new(sx, sy));
+            #[cfg(windows)]
+            let attrs = {
+                let mut a = attrs.with_skip_taskbar(true);
+                if let Some(main) = &self.window {
+                    a = a.with_owner_window(platform::native_handle(main) as isize);
+                }
+                a
+            };
+            #[cfg(all(unix, not(target_os = "macos")))]
+            let attrs = WindowAttributesExtWayland::with_name(
+                WindowAttributesExtX11::with_name(
+                    attrs.with_x11_window_type(vec![WindowType::Utility]),
+                    "pikna",
+                    "pikna-tool-sub",
+                ),
+                "pikna",
+                "pikna-tool-sub",
+            );
+            let Ok(sub_win) = el.create_window(attrs).map(Rc::new) else {
+                return;
+            };
+            platform::colorspace::mark_srgb(&sub_win);
+            let Ok(surface) = softbuffer::Context::new(sub_win.clone())
+                .and_then(|ctx| softbuffer::Surface::new(&ctx, sub_win.clone()))
+            else {
+                return;
+            };
+            win.sub_win = Some(ToolSubWindow {
+                window: sub_win,
+                surface,
+                size: (sub_w, sub_h),
+                pos: (sx, sy),
+                visible: false,
+                dirty: true,
+                cursor: (0.0, 0.0),
+                clicks: Clicks::default(),
+            });
+        }
+        let Some(sub) = win.sub_win.as_mut() else {
+            return;
+        };
+        let need_resize = sub.size != (sub_w, sub_h);
+        if need_resize {
+            sub.size = (sub_w, sub_h);
+            let _ = sub
+                .window
+                .request_inner_size(PhysicalSize::new(sub_w, sub_h));
+        }
+        if sub.pos != (sx, sy) {
+            sub.pos = (sx, sy);
+            sub.window.set_outer_position(PhysicalPosition::new(sx, sy));
+        }
+        if !sub.visible || need_resize || sub.dirty {
+            paint_sub_strip(sub, sub_form, &mut self.text, &theme, em);
+        }
+        if !sub.visible {
+            sub.window.set_visible(true);
+            sub.visible = true;
+        }
+    }
+
+    fn reposition_tool_sub_window(&mut self) {
+        let Some(win) = self.tool_win.as_mut() else {
+            return;
+        };
+        if let Some(sub) = win.sub_win.as_mut() {
+            if sub.visible {
+                let (sx, sy) = sub_strip_pos(&win.window, sub.size);
+                if sub.pos != (sx, sy) {
+                    sub.pos = (sx, sy);
+                    sub.window.set_outer_position(PhysicalPosition::new(sx, sy));
+                }
+            }
+        }
+    }
+
+    fn redraw_tool_sub_window(&mut self) {
+        let theme = *self.theme();
+        let font_px = self.font_px;
+        let Some(win) = self.tool_win.as_mut() else {
+            return;
+        };
+        let em = text_px(font_px, win.scale);
+        let Some(sub_form) = self.tool.as_mut().and_then(|t| t.annotate_sub_form_mut()) else {
+            return;
+        };
+        let (sub_w, sub_h) = measure_strip(sub_form, em);
+        let (sx, sy) = sub_strip_pos(&win.window, (sub_w, sub_h));
+        let Some(sub) = win.sub_win.as_mut() else {
+            return;
+        };
+        if !sub.visible {
+            return;
+        }
+        if sub.size != (sub_w, sub_h) {
+            sub.size = (sub_w, sub_h);
+            let _ = sub
+                .window
+                .request_inner_size(PhysicalSize::new(sub_w, sub_h));
+        }
+        if sub.pos != (sx, sy) {
+            sub.pos = (sx, sy);
+            sub.window.set_outer_position(PhysicalPosition::new(sx, sy));
+        }
+        paint_sub_strip(sub, sub_form, &mut self.text, &theme, em);
+    }
+
+    /// Handle input and redraw events belonging to Row 2 (`pikna-tool-sub`).
+    pub(in crate::app) fn sub_tool_window_event(&mut self, event: WindowEvent) {
+        let input_blocked = self.dialog_open() || self.modal.is_some();
+        match event {
+            WindowEvent::RedrawRequested => self.redraw_tool_sub_window(),
+            WindowEvent::CloseRequested if !input_blocked => self.tool_event(Event::Cancel),
+            WindowEvent::ModifiersChanged(mods) => {
+                if let Some(win) = self.tool_win.as_mut() {
+                    win.mods = mods.state();
+                }
+            }
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic,
+                ..
+            } if !input_blocked => match event.state {
+                ElementState::Pressed => {
+                    let counts = self.tool_win.as_mut().is_some_and(|win| {
+                        win.keys
+                            .pressed(event.physical_key, event.repeat, is_synthetic)
+                    });
+                    if counts {
+                        self.tool_window_key(&event);
+                        self.redraw_tool_sub_window();
+                    }
+                }
+                ElementState::Released => {
+                    if let Some(win) = self.tool_win.as_mut() {
+                        win.keys.released(event.physical_key);
+                    }
+                }
+            },
+            WindowEvent::CursorLeft { .. } => {
+                if let Some(sub_form) = self.tool.as_mut().and_then(|t| t.annotate_sub_form_mut()) {
+                    sub_form.mouse_leave();
+                }
+                self.hide_tool_window_tooltip();
+                self.redraw_tool_sub_window();
+            }
+            WindowEvent::CursorMoved { position, .. } if !input_blocked => {
+                let (x, y) = (position.x as i32, position.y as i32);
+                let screen_pt = {
+                    let Some(win) = self.tool_win.as_mut() else {
+                        return;
+                    };
+                    let Some(sub) = win.sub_win.as_mut() else {
+                        return;
+                    };
+                    sub.cursor = (position.x, position.y);
+                    (sub.pos.0 + x, sub.pos.1 + y)
+                };
+                if self.advance_strip_drag(screen_pt) {
+                    return;
+                }
+                let (ev, next_tip) = {
+                    let Some(sub_form) = self.tool.as_mut().and_then(|t| t.annotate_sub_form_mut())
+                    else {
+                        return;
+                    };
+                    let ev = sub_form.mouse_move(x, y);
+                    (
+                        ev,
+                        sub_form.hover_tip().map(|(r, s)| (TipAnchor::Sub(r), s)),
+                    )
+                };
+                self.tool_event(map_sub_event(ev));
+                self.update_tip_target(next_tip);
+                self.redraw_tool_sub_window();
+            }
+            WindowEvent::MouseInput {
+                state,
+                button: MouseButton::Right,
+                ..
+            } if !input_blocked => match state {
+                ElementState::Pressed => self.begin_strip_drag(true, true),
+                ElementState::Released => {
+                    self.end_strip_drag(true, true);
+                }
+            },
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+                ..
+            } if !input_blocked => {
+                self.hide_tool_window_tooltip();
+                let interval = Duration::from_millis(platform::double_click_ms());
+                let (at, clicks) = {
+                    let Some(sub) = self.tool_win.as_mut().and_then(|w| w.sub_win.as_mut()) else {
+                        return;
+                    };
+                    (
+                        sub.cursor,
+                        sub.clicks.press(Instant::now(), sub.cursor, interval),
+                    )
+                };
+                let (x, y) = (at.0 as i32, at.1 as i32);
+                // Check 1-click bottom-right `▾` split-popover corner first.
+                let corner_id = self.tool.as_ref().and_then(|t| {
+                    let f = t.annotate_sub_form()?;
+                    for id in ["shape_rect", "mag_rect", "text_outline", "text_bg"] {
+                        if let Some(r) = f.cell_rect_by_id(id) {
+                            if r.contains(x, y) && x >= r.right() - 12 && y >= r.bottom() - 12 {
+                                return Some(id);
+                            }
+                        }
+                    }
+                    None
+                });
+                if let Some(id) = corner_id {
+                    if let Some(tool) = self.tool.as_mut() {
+                        tool.annotate_open_split_popover(id);
+                    }
+                    self.redraw_tool_window_later();
+                    self.redraw_tool_sub_window();
+                    return;
+                }
+                // Arm drag-from-anywhere only when not pressing an inline slider or palette swatch.
+                let over_drag_free = self.tool.as_ref().is_none_or(|t| {
+                    t.annotate_sub_form().is_none_or(|f| {
+                        let Some(seg) = f.segments(0) else {
+                            return true;
+                        };
+                        let Some((_, flat)) = f.part_at(x, y) else {
+                            return true;
+                        };
+                        let Some((si, _)) = seg.locate(flat) else {
+                            return true;
+                        };
+                        !matches!(
+                            seg.segs.get(si),
+                            Some(form::Seg::InlineSlider { .. } | form::Seg::Palette { .. })
+                        )
+                    })
+                });
+                if over_drag_free && clicks <= 1 {
+                    self.begin_strip_drag(false, true);
+                }
+                let ev = match self.tool.as_mut().and_then(|t| t.annotate_sub_form_mut()) {
+                    Some(sub_form) => sub_form.mouse_down_n(x, y, clicks),
+                    None => return,
+                };
+                self.tool_event(map_sub_event(ev));
+                self.redraw_tool_sub_window();
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Released,
+                button: MouseButton::Left,
+                ..
+            } => {
+                if self.end_strip_drag(false, true) {
+                    if let Some(sub_form) =
+                        self.tool.as_mut().and_then(|t| t.annotate_sub_form_mut())
+                    {
+                        sub_form.mouse_leave();
+                    }
+                    self.redraw_tool_sub_window();
+                    return;
+                }
+                let at = self
+                    .tool_win
+                    .as_ref()
+                    .and_then(|w| w.sub_win.as_ref())
+                    .map(|s| s.cursor)
+                    .unwrap_or((0.0, 0.0));
+                let ev = match self.tool.as_mut().and_then(|t| t.annotate_sub_form_mut()) {
+                    Some(sub_form) if sub_form.captures_mouse() => {
+                        sub_form.mouse_up(at.0 as i32, at.1 as i32)
+                    }
+                    _ => return,
+                };
+                self.tool_event(map_sub_event(ev));
+                if let (Some(win), Some(sub_form)) = (
+                    self.tool_win.as_mut(),
+                    self.tool.as_ref().and_then(|t| t.annotate_sub_form()),
+                ) {
+                    win.tip_target = sub_form.hover_tip().map(|(r, s)| (TipAnchor::Sub(r), s));
+                }
+                self.redraw_tool_sub_window();
+            }
+            WindowEvent::MouseWheel { delta, .. } if !input_blocked => {
+                let steps = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => f64::from(y),
+                    MouseScrollDelta::PixelDelta(p) => p.y / 40.0,
+                };
+                if steps == 0.0 {
+                    return;
+                }
+                let Some((x, y)) = self
+                    .tool_win
+                    .as_ref()
+                    .and_then(|w| w.sub_win.as_ref())
+                    .map(|s| (s.cursor.0 as i32, s.cursor.1 as i32))
+                else {
+                    return;
+                };
+                let ev = match self.tool.as_mut().and_then(|t| t.annotate_sub_form_mut()) {
+                    Some(sub_form) => sub_form.wheel(x, y, steps),
+                    None => return,
+                };
+                self.tool_event(map_sub_event(ev));
+                if let (Some(win), Some(sub_form)) = (
+                    self.tool_win.as_mut(),
+                    self.tool.as_ref().and_then(|t| t.annotate_sub_form()),
+                ) {
+                    win.tip_target = sub_form.hover_tip().map(|(r, s)| (TipAnchor::Sub(r), s));
+                    if win.tip_target.is_some() {
+                        win.tip_shown = true;
+                        win.tip_at = None;
+                    }
+                }
+                self.redraw_tool_sub_window();
+            }
+            _ => {}
+        }
+    }
+
+    fn begin_strip_drag(&mut self, is_right: bool, from_sub: bool) {
+        let Some(win) = self.tool_win.as_mut() else {
+            return;
+        };
+        let Ok(main_pos) = win.window.outer_position() else {
+            return;
+        };
+        let (lx, ly, origin_x, origin_y) = if from_sub {
+            let Some(sub) = win.sub_win.as_ref() else {
+                return;
+            };
+            (
+                sub.cursor.0 as i32,
+                sub.cursor.1 as i32,
+                sub.pos.0,
+                sub.pos.1,
+            )
+        } else {
+            (
+                win.cursor.0 as i32,
+                win.cursor.1 as i32,
+                main_pos.x,
+                main_pos.y,
+            )
+        };
+        win.strip_drag = Some(StripDrag {
+            is_right,
+            from_sub,
+            start_screen: (origin_x + lx, origin_y + ly),
+            start_main: (main_pos.x, main_pos.y),
+            press_local: (lx, ly),
+            engaged: false,
+        });
+    }
+
+    fn advance_strip_drag(&mut self, screen_pt: (i32, i32)) -> bool {
+        let Some(win) = self.tool_win.as_mut() else {
+            return false;
+        };
+        let Some(mut d) = win.strip_drag else {
+            return false;
+        };
+        let dx = screen_pt.0 - d.start_screen.0;
+        let dy = screen_pt.1 - d.start_screen.1;
+        if !d.engaged && (dx.abs() >= 5 || dy.abs() >= 5) {
+            d.engaged = true;
+        }
+        win.strip_drag = Some(d);
+        if !d.engaged {
+            return false;
+        }
+        let nx = d.start_main.0 + dx;
+        let ny = d.start_main.1 + dy;
+        win.window.set_outer_position(PhysicalPosition::new(nx, ny));
+        if let Some(sub) = win.sub_win.as_mut() {
+            if sub.visible {
+                let (sx, sy) = sub_strip_pos(&win.window, sub.size);
+                sub.pos = (sx, sy);
+                sub.window.set_outer_position(PhysicalPosition::new(sx, sy));
+            }
+        }
+        true
+    }
+
+    /// Finish a strip drag. Returns `true` if a drag move occurred (suppressing click action).
+    fn end_strip_drag(&mut self, is_right: bool, from_sub: bool) -> bool {
+        let d = {
+            let Some(win) = self.tool_win.as_mut() else {
+                return false;
+            };
+            match win.strip_drag {
+                Some(d) if d.is_right == is_right && d.from_sub == from_sub => {
+                    win.strip_drag.take()
+                }
+                _ => return false,
+            }
+        };
+        let Some(d) = d else { return false };
+        if d.engaged {
+            return true;
+        }
+        // Right-click (without drag) on a split-popover toggle opens its popover directly.
+        if is_right && from_sub {
+            let (x, y) = d.press_local;
+            let hit_id = self.tool.as_ref().and_then(|t| {
+                let f = t.annotate_sub_form()?;
+                ["shape_rect", "mag_rect", "text_outline", "text_bg"]
+                    .into_iter()
+                    .find(|&id| f.cell_rect_by_id(id).is_some_and(|r| r.contains(x, y)))
+            });
+            if let Some(id) = hit_id {
+                if let Some(tool) = self.tool.as_mut() {
+                    tool.annotate_open_split_popover(id);
+                }
+                self.redraw_tool_window_later();
+                self.redraw_tool_sub_window();
+            }
+        }
+        false
+    }
+
+    fn update_tip_target(&mut self, next_tip: Option<(TipAnchor, String)>) {
+        let Some(win) = self.tool_win.as_mut() else {
+            return;
+        };
+        if win.tip_target != next_tip {
+            let was_shown = win.tip_shown;
+            win.tip_target = next_tip;
+            match &win.tip_target {
+                Some(_) if was_shown => {
+                    win.tip_shown = true;
+                    win.tip_at = None;
+                }
+                Some(_) => {
+                    win.tip_shown = false;
+                    win.tip_at = Some(Instant::now() + TIP_DELAY);
+                }
+                None => {
+                    win.tip_shown = false;
+                    win.tip_at = None;
+                    if let Some(tip) = win.tip_popup.as_mut() {
+                        if tip.visible {
+                            tip.window.set_visible(false);
+                            tip.visible = false;
+                        }
+                    }
+                }
+            }
+        }
+    }
     /// Handle events belonging to the interactive visual popup (`pikna-popup`).
     pub(in crate::app) fn popup_window_event(&mut self, event: WindowEvent) {
         let input_blocked = self.dialog_open() || self.modal.is_some();
@@ -507,13 +1050,22 @@ impl App {
         // Suppress tooltip while an interactive dropdown/popover is open.
         self.hide_tool_window_tooltip();
 
-        let anchor = self
-            .tool
-            .as_ref()
-            .and_then(|t| t.form.cell_rect_by_id(spec.anchor_id()));
-        let Some(cell) = anchor else {
-            return;
+        let (anchor, on_sub) = match self.tool.as_ref() {
+            Some(t) => {
+                if let Some(r) = t.form.cell_rect_by_id(spec.anchor_id()) {
+                    (r, false)
+                } else if let Some(r) = t
+                    .annotate_sub_form()
+                    .and_then(|f| f.cell_rect_by_id(spec.anchor_id()))
+                {
+                    (r, true)
+                } else {
+                    return;
+                }
+            }
+            None => return,
         };
+        let cell = anchor;
         let theme = *self.theme();
         let font_px = self.font_px;
         let Some(win) = self.tool_win.as_mut() else {
@@ -521,10 +1073,17 @@ impl App {
         };
         let em = text_px(font_px, win.scale);
         let (pw, ph) = spec.size(em, cell.w);
-        let Ok(origin) = win.window.inner_position() else {
-            return;
+        let (origin_x, origin_y, bar_h) = if on_sub {
+            let Some(sub) = win.sub_win.as_ref() else {
+                return;
+            };
+            (sub.pos.0, sub.pos.1, sub.size.1 as i32)
+        } else {
+            let Ok(origin) = win.window.inner_position() else {
+                return;
+            };
+            (origin.x, origin.y, win.window.inner_size().height as i32)
         };
-        let win_h = win.window.inner_size().height as i32;
         let area = platform::work_area(win.window.current_monitor());
         let (ax0, ay0, aw, ah) = (
             area.x.round() as i32,
@@ -534,13 +1093,17 @@ impl App {
         );
         let max_x = (ax0 + aw - pw as i32 - 4).max(ax0 + 4);
         let raw_x = if matches!(spec, PopupSpec::OutputMenu { .. }) {
-            origin.x + cell.right() - pw as i32
+            origin_x + cell.right() - pw as i32
         } else {
-            origin.x + cell.x
+            origin_x + cell.x
         };
         let px = raw_x.clamp(ax0 + 4, max_x);
-        let below = origin.y + win_h + 2;
-        let above = origin.y - ph as i32 - 2;
+        let below = origin_y + bar_h + 2;
+        let above = if on_sub {
+            win.window.outer_position().map_or(origin_y, |p| p.y) - ph as i32 - 2
+        } else {
+            origin_y - ph as i32 - 2
+        };
         let py = if below + ph as i32 <= ay0 + ah - 4 {
             below
         } else if above >= ay0 + 4 {
@@ -752,7 +1315,7 @@ impl App {
             }
             return;
         }
-        let Some((cell, label)) = win.tip_target.clone() else {
+        let Some((anchor, label)) = win.tip_target.clone() else {
             return;
         };
         let em = text_px(self.font_px, win.scale);
@@ -760,9 +1323,10 @@ impl App {
         if tw <= 0 || th <= 0 {
             return;
         }
-        let Ok(origin) = win.window.inner_position() else {
+        let Ok(main_origin) = win.window.inner_position() else {
             return;
         };
+        let main_h = win.window.inner_size().height as i32;
         let area = platform::work_area(win.window.current_monitor());
         let (area_x, area_y, area_w, area_h) = (
             area.x.round() as i32,
@@ -771,25 +1335,47 @@ impl App {
             area.h.round() as i32,
         );
         let gap = ((em as f32 * 0.35).round() as i32).max(4);
-        let win_h = win.window.inner_size().height as i32;
-        let (ax, aw) = (origin.x + cell.x, cell.w);
+        let (ax, aw, prefer_above, above_y, below_y) = match anchor {
+            TipAnchor::Main(cell) => (
+                main_origin.x + cell.x,
+                cell.w,
+                true,
+                main_origin.y - th - gap,
+                win.sub_win
+                    .as_ref()
+                    .filter(|s| s.visible)
+                    .map_or(main_origin.y + main_h + gap, |s| {
+                        s.pos.1 + s.size.1 as i32 + gap
+                    }),
+            ),
+            TipAnchor::Sub(cell) => {
+                let (sx, sy, sh) = win
+                    .sub_win
+                    .as_ref()
+                    .map_or((main_origin.x, main_origin.y, main_h), |s| {
+                        (s.pos.0, s.pos.1, s.size.1 as i32)
+                    });
+                (
+                    sx + cell.x,
+                    cell.w,
+                    false,
+                    main_origin.y - th - gap,
+                    sy + sh + gap,
+                )
+            }
+        };
         let max_x = (area_x + area_w - tw - 4).max(area_x + 4);
         let px = (ax + (aw - tw) / 2).clamp(area_x + 4, max_x);
-        // Place outside the tool strip so tooltips never cover neighboring rows:
-        // cells in the upper half prefer above the strip, lower half prefer below.
-        let prefer_above = cell.y + cell.h / 2 < win_h / 2;
-        let above_strip = origin.y - th - gap;
-        let below_strip = origin.y + win_h + gap;
         let py = if prefer_above {
-            if above_strip >= area_y + 4 {
-                above_strip
+            if above_y >= area_y + 4 {
+                above_y
             } else {
-                below_strip.min(area_y + area_h - th - 4)
+                below_y.min(area_y + area_h - th - 4)
             }
-        } else if below_strip + th <= area_y + area_h - 4 {
-            below_strip
+        } else if below_y + th <= area_y + area_h - 4 {
+            below_y
         } else {
-            above_strip.max(area_y + 4)
+            above_y.max(area_y + 4)
         };
 
         // Lazily create the tiny non-focusable tooltip window on first hover.
@@ -930,6 +1516,7 @@ impl App {
             WindowEvent::CloseRequested => {}
             WindowEvent::RedrawRequested => self.redraw_tool_window(),
             WindowEvent::Resized(_) => self.redraw_tool_window_later(),
+            WindowEvent::Moved(_) => self.reposition_tool_sub_window(),
             #[cfg(target_os = "macos")]
             WindowEvent::ThemeChanged(theme) => self.apply_system_theme(system_theme_of(theme)),
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
@@ -979,6 +1566,16 @@ impl App {
                 self.hide_tool_window_tooltip();
                 self.redraw_tool_window_later();
             }
+            WindowEvent::MouseInput {
+                state,
+                button: MouseButton::Right,
+                ..
+            } if !input_blocked => match state {
+                ElementState::Pressed => self.begin_strip_drag(true, false),
+                ElementState::Released => {
+                    self.end_strip_drag(true, false);
+                }
+            },
             WindowEvent::MouseInput {
                 state,
                 button: MouseButton::Left,
@@ -1039,12 +1636,25 @@ impl App {
     pub(in crate::app) fn redraw_tool_window_later(&self) {
         if let Some(win) = &self.tool_win {
             win.window.request_redraw();
+            if let Some(sub) = &win.sub_win {
+                if sub.visible {
+                    sub.window.request_redraw();
+                }
+            }
         }
     }
 
     fn tool_window_pointer_moved(&mut self, position: PhysicalPosition<f64>) {
-        if let Some(win) = self.tool_win.as_mut() {
+        let screen_pt = {
+            let Some(win) = self.tool_win.as_mut() else {
+                return;
+            };
             win.cursor = (position.x, position.y);
+            let origin = win.window.outer_position().map_or((0, 0), |p| (p.x, p.y));
+            (origin.0 + position.x as i32, origin.1 + position.y as i32)
+        };
+        if self.advance_strip_drag(screen_pt) {
+            return;
         }
         let (x, y) = (position.x as i32, position.y as i32);
         let (ev, next_tip, over_more, output_open, more_hover_open) = {
@@ -1052,7 +1662,7 @@ impl App {
                 return;
             };
             let ev = tool.form.mouse_move(x, y);
-            let tip = tool.form.hover_tip();
+            let tip = tool.form.hover_tip().map(|(r, s)| (TipAnchor::Main(r), s));
             let over_more = tool
                 .form
                 .cell_rect_by_id("more")
@@ -1074,31 +1684,8 @@ impl App {
                     win.more_close_at = Some(Instant::now() + Duration::from_millis(180));
                 }
             }
-            if win.tip_target != next_tip {
-                let was_shown = win.tip_shown;
-                win.tip_target = next_tip;
-                match &win.tip_target {
-                    Some(_) if was_shown => {
-                        win.tip_shown = true;
-                        win.tip_at = None;
-                    }
-                    Some(_) => {
-                        win.tip_shown = false;
-                        win.tip_at = Some(Instant::now() + TIP_DELAY);
-                    }
-                    None => {
-                        win.tip_shown = false;
-                        win.tip_at = None;
-                        if let Some(tip) = win.tip_popup.as_mut() {
-                            if tip.visible {
-                                tip.window.set_visible(false);
-                                tip.visible = false;
-                            }
-                        }
-                    }
-                }
-            }
         }
+        self.update_tip_target(next_tip);
     }
 
     fn tool_window_pressed(&mut self) {
@@ -1114,14 +1701,21 @@ impl App {
             )
         };
         let (x, y) = (at.0 as i32, at.1 as i32);
+        let frameless_strip = self
+            .tool
+            .as_ref()
+            .is_some_and(|t| t.wants_frameless() && t.form.is_strip());
+        if frameless_strip && clicks <= 1 {
+            self.begin_strip_drag(false, false);
+        }
         let Some(tool) = self.tool.as_mut() else {
             return;
         };
         // Inspect the hit before the press consumes it: in list-like tools a double-click
         // activates the row, exactly as in an embedded panel.
         let part = tool.form.part_at(x, y);
-        // 无边框的条没有系统标题栏：按在格子之外的空白处就是抓住条拖动
-        if part.is_none() && tool.wants_frameless() && clicks <= 1 {
+        // Blank area on a frameless non-strip panel drags the window directly.
+        if part.is_none() && tool.wants_frameless() && !tool.form.is_strip() && clicks <= 1 {
             tool.annotate_dismiss_popup();
             if let Some(win) = self.tool_win.as_ref() {
                 let _ = win.window.drag_window();
@@ -1137,6 +1731,13 @@ impl App {
     }
 
     fn tool_window_released(&mut self) {
+        if self.end_strip_drag(false, false) {
+            if let Some(tool) = self.tool.as_mut() {
+                tool.form.mouse_leave();
+            }
+            self.redraw_tool_window_later();
+            return;
+        }
         let Some(tool) = self.tool.as_mut() else {
             return;
         };
@@ -1151,7 +1752,7 @@ impl App {
         let ev = tool.form.mouse_up(at.0 as i32, at.1 as i32);
         self.tool_event(ev);
         if let (Some(win), Some(tool)) = (self.tool_win.as_mut(), self.tool.as_ref()) {
-            win.tip_target = tool.form.hover_tip();
+            win.tip_target = tool.form.hover_tip().map(|(r, s)| (TipAnchor::Main(r), s));
         }
     }
 
@@ -1178,7 +1779,7 @@ impl App {
         // Refresh tooltip text live so wheel-adjusted values (e.g. px width, zoom,
         // strength, font size) update in place while the pointer stays hovered.
         if let (Some(win), Some(tool)) = (self.tool_win.as_mut(), self.tool.as_ref()) {
-            win.tip_target = tool.form.hover_tip();
+            win.tip_target = tool.form.hover_tip().map(|(r, s)| (TipAnchor::Main(r), s));
             if win.tip_target.is_some() {
                 win.tip_shown = true;
                 win.tip_at = None;
@@ -1304,7 +1905,7 @@ impl App {
             // so the toolbar separates sharply against dark and light images alike.
             if tool.wants_frameless() && cw > 0 && ch > 0 {
                 let edge = if tool.form.is_strip() {
-                    theme.primary_bg
+                    form::StripColors::from_theme(&theme).accent
                 } else {
                     theme.panel_edge
                 };
@@ -1315,6 +1916,15 @@ impl App {
             }
         }
         let _ = buf.present();
+
+        // Keep detached Row 2 sub-bar visuals synchronized whenever Row 1 repaints.
+        self.redraw_tool_sub_window();
+        let Some(win) = self.tool_win.as_mut() else {
+            return;
+        };
+        let Some(tool) = self.tool.as_mut() else {
+            return;
+        };
 
         let title = format!("{} - pikna", tool.form.title());
         win.window.set_title(&title);
@@ -1336,5 +1946,99 @@ impl App {
             let snap = tool.form.a11y_snapshot(&title);
             win.a11y.sync(snap);
         }
+    }
+}
+
+/// Iterate layout up to 4 times until a strip form's minimum size stabilizes.
+fn measure_strip(form: &mut form::Form, em: u32) -> (u32, u32) {
+    let mut size = (1i32, 1i32);
+    for _ in 0..4 {
+        form.layout(size.0, size.1, em);
+        let (w, h) = form.min_window();
+        let next = (w.max(1), h.max(1));
+        if next == size {
+            break;
+        }
+        size = next;
+    }
+    (size.0 as u32, size.1 as u32)
+}
+
+/// Place Row 2 left-aligned 2 px below Row 1 (flipping above if clipped by the work area).
+fn sub_strip_pos(main: &Window, sub_size: (u32, u32)) -> (i32, i32) {
+    let Ok(pos) = main.outer_position() else {
+        return (0, 0);
+    };
+    let main_h = main.inner_size().height as i32;
+    let (sw, sh) = (sub_size.0 as i32, sub_size.1 as i32);
+    let area = platform::work_area(main.current_monitor());
+    let (ax0, ay0, aw, ah) = (
+        area.x.round() as i32,
+        area.y.round() as i32,
+        area.w.round() as i32,
+        area.h.round() as i32,
+    );
+    let max_x = (ax0 + aw - sw - 2).max(ax0 + 2);
+    let x = pos.x.clamp(ax0 + 2, max_x);
+    let below = pos.y + main_h + 2;
+    let above = pos.y - sh - 2;
+    let y = if below + sh <= ay0 + ah - 2 {
+        below
+    } else if above >= ay0 + 2 {
+        above
+    } else {
+        below.min(ay0 + ah - sh - 2).max(ay0 + 2)
+    };
+    (x, y)
+}
+
+/// Paint the detached Row 2 floating strip with its crisp 1 px accent border.
+fn paint_sub_strip(
+    sub: &mut ToolSubWindow,
+    sub_form: &mut form::Form,
+    text: &mut crate::ui::text::Text,
+    theme: &crate::ui::theme::Theme,
+    em: u32,
+) {
+    let (pw, ph) = sub.size;
+    let (Some(nw), Some(nh)) = (NonZeroU32::new(pw), NonZeroU32::new(ph)) else {
+        return;
+    };
+    if sub.surface.resize(nw, nh).is_err() {
+        return;
+    }
+    let Ok(mut buf) = sub.surface.buffer_mut() else {
+        return;
+    };
+    let (cw, ch) = (pw as usize, ph as usize);
+    let mut canvas = Canvas::with_theme(&mut buf, cw, ch, theme);
+    sub_form.layout(pw as i32, ph as i32, em);
+    sub_form.draw(&mut canvas, text, em);
+    if cw > 0 && ch > 0 {
+        let edge = form::StripColors::from_theme(theme).accent;
+        canvas.fill_rect(0, 0, cw, 1, edge);
+        canvas.fill_rect(0, ch as i32 - 1, cw, 1, edge);
+        canvas.fill_rect(0, 0, 1, ch, edge);
+        canvas.fill_rect(cw as i32 - 1, 0, 1, ch, edge);
+    }
+    sub.dirty = false;
+    let _ = buf.present();
+}
+
+/// Map Row 2 sub-form events (`field: 0`) onto `ROW_PARAM` (`field: 2`) for `Tool::event`.
+fn map_sub_event(ev: Event) -> Event {
+    match ev {
+        Event::Changed(0) => Event::Changed(2),
+        Event::Wheel {
+            field: 0,
+            sub,
+            delta,
+        } => Event::Wheel {
+            field: 2,
+            sub,
+            delta,
+        },
+        Event::PaletteSwap { field: 0, a, b } => Event::PaletteSwap { field: 2, a, b },
+        other => other,
     }
 }

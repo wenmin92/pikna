@@ -968,6 +968,10 @@ impl ApplicationHandler<UserEvent> for App {
             self.tool_window_event(event);
             return;
         }
+        if self.is_sub_tool_window(id) {
+            self.sub_tool_window_event(event);
+            return;
+        }
         if self.is_tip_window(id) {
             self.tip_window_event(event);
             return;
@@ -1083,6 +1087,7 @@ impl ApplicationHandler<UserEvent> for App {
         // and edit-view transitions have settled. The shell is an implementation detail
         // of presentation; opening a tool must never rearrange the image window.
         self.ensure_tool_window(el);
+        self.sync_tool_sub_window(el);
         let now = Instant::now();
         if self.anim_at.is_some_and(|t| now >= t) {
             self.advance_frame(now);

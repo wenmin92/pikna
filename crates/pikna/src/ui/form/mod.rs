@@ -23,7 +23,9 @@ mod text_input;
 use std::cell::Cell;
 
 use crate::i18n::{tr, tr_fmt};
-pub(crate) use draw::{draw_alpha_swatch, draw_checker_rect, draw_drop_visual};
+pub(crate) use draw::{
+    draw_alpha_swatch, draw_checker_rect, draw_drop_visual, draw_rainbow_corner, StripColors,
+};
 use layout::Metrics;
 pub use layout::Rect;
 pub use text_input::Input;
@@ -260,12 +262,13 @@ pub enum DropVisual {
 /// 紧凑横条里的一段（见 [`Segments`]）。
 #[derive(Clone, Debug, PartialEq)]
 pub enum Seg {
-    /// 互斥的图标格（工具组）：点击选中一格，选中的格亮着。
+    /// Exclusive icon group (tools): clicking an unselected icon selects it; clicking the
+    /// currently selected icon deselects it (`None`) so secondary bars can collapse.
     Icons {
         icons: Vec<crate::ui::icons::Icon>,
-        /// 与图标一一对应的无障碍名称。
+        /// Accessible names matching each icon.
         names: Vec<String>,
-        selected: usize,
+        selected: Option<usize>,
     },
     /// 动作图标格（撤销、关闭……）：点击即触发，不保持选中；灰着的格点不动。
     Actions {
@@ -366,17 +369,32 @@ impl Segments {
         self.segs.iter().take(seg).map(seg_len).sum()
     }
 
-    /// 选中某一段里的一格（Icons/SizeDots/Palette 用；段型不匹配就什么都不做）。
+    /// Select a cell inside a segment (`Icons` / `SizeDots` / `Palette`).
     pub fn select(&mut self, seg: usize, cell: usize) {
         if let Some(s) = self.segs.get_mut(seg) {
             match s {
-                Seg::Icons { selected, .. } => *selected = cell,
+                Seg::Icons { selected, .. } => *selected = Some(cell),
                 Seg::SizeDots { selected, .. } => *selected = Some(cell),
                 Seg::Palette { selected, .. } if cell > 0 => *selected = Some(cell - 1),
                 _ => {}
             }
         }
         self.cursor = self.base_of(seg) + cell;
+    }
+
+    /// Toggle an icon cell inside [`Seg::Icons`] (`Some(cell)` <-> `None`).
+    pub fn toggle_icon(&mut self, seg: usize, cell: usize) -> bool {
+        let mut changed = false;
+        if let Some(Seg::Icons { selected, .. }) = self.segs.get_mut(seg) {
+            if *selected == Some(cell) {
+                *selected = None;
+            } else {
+                *selected = Some(cell);
+            }
+            changed = true;
+        }
+        self.cursor = self.base_of(seg) + cell;
+        changed
     }
 
     /// 某一格现在点不点得动（灰着的动作格点不动，其余都点得动）。

@@ -115,13 +115,13 @@ impl Metrics {
         }
     }
 
-    /// Flush zero-padding toolbar strip metrics (Snipaste-style 34px dual-row bar).
+    /// Flush zero-padding toolbar strip metrics (Snipaste-style 32px inner / 34px outer row).
     pub fn strip(em: u32) -> Self {
         let base = Self::new(em);
         let f = |k: f32| (base.em as f32 * k).round() as i32;
         Self {
             pad: 1,
-            row: f(2.42).max(30),
+            row: f(2.28).max(32),
             gap: 1,
             margin: f(0.5),
             ..base
@@ -375,12 +375,18 @@ fn pill_width(label: &str, m: &Metrics, row_h: i32) -> i32 {
     (est + 10).max(icon_w)
 }
 
-fn palette_metrics(row_h: i32, count: usize) -> (i32, i32, i32, usize) {
-    let cur_side = (row_h - 6).max(20);
-    let gap = 4;
-    let sw = ((row_h - 6) / 2).max(12);
+fn palette_metrics(row_h: i32, count: usize) -> (i32, i32, i32, i32, i32, i32, usize) {
+    // Unified 24px inner control band inside a 32px row:
+    // lead(5) + Current(24×24) + mid(3) + 10×11 + 9×2 + trail(5) = 165px.
+    let band_h = ((row_h * 3) / 4).max(22);
+    let sw_gap = 2;
+    let sw = ((band_h - sw_gap) / 2).max(10);
+    let cur_side = sw * 2 + sw_gap;
+    let lead_pad = 5;
+    let mid_gap = 3;
+    let trail_pad = 5;
     let cols = count.div_ceil(2).max(1);
-    (cur_side, gap, sw, cols)
+    (cur_side, lead_pad, mid_gap, trail_pad, sw, sw_gap, cols)
 }
 
 fn dropdown_width(width_em: f32, m: &Metrics, row_h: i32) -> i32 {
@@ -389,34 +395,40 @@ fn dropdown_width(width_em: f32, m: &Metrics, row_h: i32) -> i32 {
         w.max(row_h + 4)
     } else {
         let w = (width_em * m.em as f32).round() as i32;
-        w.max(row_h + 10)
+        w.max(row_h + 8)
     }
 }
 
 /// Horizontal track span `(lo, hi)` inside an [`Seg::InlineSlider`] cell.
 pub fn inline_slider_span(rect: Rect, m: &Metrics) -> (i32, i32) {
-    let val_w = (m.em * 2 + m.em * 3 / 5).max(30);
+    let val_w = (m.em * 2 + 4).max(26);
     let lo = rect.x + 8;
     let hi = (rect.right() - val_w - 6).max(lo + 16);
     (lo, hi)
 }
 
 fn inline_slider_width(m: &Metrics) -> i32 {
-    let factor = if m.pad > 2 { 4.8 } else { 6.5 };
+    let factor = if m.pad > 2 { 4.8 } else { 5.8 };
     (m.em as f32 * factor).round() as i32
 }
 
 fn seg_sizes(m: &Metrics, row_h: i32) -> (i32, i32, i32) {
     if m.pad <= 2 {
-        // Frameless docked strip: full Snipaste-aligned icon/dot tiles.
-        let icon_w = (row_h * 94 / 100).max(m.em + 12);
-        let sdot_w = (row_h * 82 / 100).max(m.em + 10);
-        (icon_w, sdot_w, 7)
+        // Exact square 32×32 tiles so Row 2 SizeDots align pixel-for-pixel under Row 1 tools.
+        (row_h, row_h, 5)
     } else {
         // Embedded sidebar panel: tighter cells so annotate fits within 36.0 em.
         let icon_w = (row_h * 74 / 100).max(m.em + 5);
         let sdot_w = (row_h * 68 / 100).max(m.em + 4);
         (icon_w, sdot_w, 5)
+    }
+}
+
+fn tile_width_for_id(id: &str, icon_w: i32, row_h: i32, flush: bool) -> i32 {
+    if flush && id == "more" {
+        (row_h / 2).max(16)
+    } else {
+        icon_w
     }
 }
 
@@ -439,9 +451,7 @@ pub fn segments_cells(row: Rect, segs: &[super::Seg], m: &Metrics) -> Vec<SegCel
                 });
                 x += sep_w;
             }
-            super::Seg::Icons { icons, .. }
-            | super::Seg::Actions { icons, .. }
-            | super::Seg::Toggles { icons, .. } => {
+            super::Seg::Icons { icons, .. } => {
                 for ci in 0..icons.len() {
                     out.push(SegCell {
                         rect: Rect::new(x, row.y, icon_w, h),
@@ -450,6 +460,21 @@ pub fn segments_cells(row: Rect, segs: &[super::Seg], m: &Metrics) -> Vec<SegCel
                         flat,
                     });
                     x += icon_w;
+                    flat += 1;
+                }
+            }
+            super::Seg::Actions { icons, ids, .. } | super::Seg::Toggles { icons, ids, .. } => {
+                let flush = m.pad <= 2;
+                for ci in 0..icons.len() {
+                    let id = ids.get(ci).copied().unwrap_or("");
+                    let w = tile_width_for_id(id, icon_w, h, flush);
+                    out.push(SegCell {
+                        rect: Rect::new(x, row.y, w, h),
+                        seg: si,
+                        cell: Some(ci),
+                        flat,
+                    });
+                    x += w;
                     flat += 1;
                 }
             }
@@ -469,12 +494,12 @@ pub fn segments_cells(row: Rect, segs: &[super::Seg], m: &Metrics) -> Vec<SegCel
             super::Seg::Dropdown { width_em, .. } => {
                 let w = dropdown_width(*width_em, m, h);
                 out.push(SegCell {
-                    rect: Rect::new(x + 2, row.y, w, h),
+                    rect: Rect::new(x + 3, row.y, w, h),
                     seg: si,
                     cell: Some(0),
                     flat,
                 });
-                x += w + 4;
+                x += w + 6;
                 flat += 1;
             }
             super::Seg::InlineSlider { .. } => {
@@ -501,30 +526,35 @@ pub fn segments_cells(row: Rect, segs: &[super::Seg], m: &Metrics) -> Vec<SegCel
                 }
             }
             super::Seg::Palette { colors, .. } => {
-                let (cur_side, gap, sw, cols) = palette_metrics(h, colors.len());
-                // Cell 0: large Current Color preview swatch with rainbow corner indicator.
-                let cy = row.y + (h - cur_side) / 2;
+                let (cur_side, lead_pad, mid_gap, trail_pad, sw, sw_gap, cols) =
+                    palette_metrics(h, colors.len());
+                // Cell 0: large Current Color preview swatch (24×24) with rainbow corner indicator.
+                let top_y = row.y + (h - cur_side) / 2;
                 out.push(SegCell {
-                    rect: Rect::new(x + 2, cy, cur_side, cur_side),
+                    rect: Rect::new(x + lead_pad, top_y, cur_side, cur_side),
                     seg: si,
                     cell: Some(0),
                     flat,
                 });
                 flat += 1;
-                let gx = x + 2 + cur_side + gap;
-                let top_y = row.y + (h - sw * 2) / 2;
+                let gx = x + lead_pad + cur_side + mid_gap;
                 for ci in 0..colors.len() {
                     let r_idx = ci / cols;
                     let c_idx = ci % cols;
                     out.push(SegCell {
-                        rect: Rect::new(gx + c_idx as i32 * sw, top_y + r_idx as i32 * sw, sw, sw),
+                        rect: Rect::new(
+                            gx + c_idx as i32 * (sw + sw_gap),
+                            top_y + r_idx as i32 * (sw + sw_gap),
+                            sw,
+                            sw,
+                        ),
                         seg: si,
                         cell: Some(1 + ci),
                         flat,
                     });
                     flat += 1;
                 }
-                x = gx + cols as i32 * sw + 4;
+                x = gx + cols as i32 * sw + (cols.saturating_sub(1)) as i32 * sw_gap + trail_pad;
             }
         }
     }
@@ -535,18 +565,27 @@ pub fn segments_cells(row: Rect, segs: &[super::Seg], m: &Metrics) -> Vec<SegCel
 pub fn segments_need(segs: &[super::Seg], m: &Metrics) -> i32 {
     let h = m.row;
     let (icon_w, sdot_w, sep_w) = seg_sizes(m, h);
+    let flush = m.pad <= 2;
     segs.iter()
         .map(|s| match s {
-            super::Seg::Icons { icons, .. }
-            | super::Seg::Actions { icons, .. }
-            | super::Seg::Toggles { icons, .. } => icons.len() as i32 * icon_w,
+            super::Seg::Icons { icons, .. } => icons.len() as i32 * icon_w,
+            super::Seg::Actions { ids, .. } | super::Seg::Toggles { ids, .. } => ids
+                .iter()
+                .map(|id| tile_width_for_id(id, icon_w, h, flush))
+                .sum(),
             super::Seg::Pills { labels, .. } => labels.iter().map(|l| pill_width(l, m, h)).sum(),
-            super::Seg::Dropdown { width_em, .. } => dropdown_width(*width_em, m, h) + 4,
+            super::Seg::Dropdown { width_em, .. } => dropdown_width(*width_em, m, h) + 6,
             super::Seg::InlineSlider { .. } => inline_slider_width(m),
             super::Seg::SizeDots { values, .. } => values.len() as i32 * sdot_w,
             super::Seg::Palette { colors, .. } => {
-                let (cur_side, gap, sw, cols) = palette_metrics(h, colors.len());
-                2 + cur_side + gap + cols as i32 * sw + 4
+                let (cur_side, lead_pad, mid_gap, trail_pad, sw, sw_gap, cols) =
+                    palette_metrics(h, colors.len());
+                lead_pad
+                    + cur_side
+                    + mid_gap
+                    + cols as i32 * sw
+                    + (cols.saturating_sub(1)) as i32 * sw_gap
+                    + trail_pad
             }
             super::Seg::Sep => sep_w,
         })

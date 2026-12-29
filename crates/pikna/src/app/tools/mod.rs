@@ -597,10 +597,7 @@ impl Tool {
             | State::Files(_)
             | State::Palette(_)
             | State::Settings(_) => false,
-            State::Annotate(s) => {
-                s.press(p, view, mods, u32::from(clicks), &mut self.form);
-                true
-            }
+            State::Annotate(s) => s.press(p, view, mods, u32::from(clicks), &mut self.form),
             State::Rotate(s) => {
                 s.press(p);
                 true
@@ -781,6 +778,37 @@ impl Tool {
 
     pub(in crate::app) fn annotate_output_menu_open(&self) -> bool {
         matches!(&self.state, State::Annotate(s) if s.output_menu_open())
+    }
+
+    /// Enable or disable split two-window strip mode (Row 1 in `ToolWindow`, Row 2 in `ToolSubWindow`).
+    pub(in crate::app) fn set_split_strip(&mut self, on: bool) {
+        if let State::Annotate(s) = &mut self.state {
+            s.set_split_strip(on, &mut self.form);
+        }
+    }
+
+    /// Detached Row 2 sub-bar form when floating in split mode with an active tool selected.
+    pub(in crate::app) fn annotate_sub_form(&self) -> Option<&Form> {
+        match &self.state {
+            State::Annotate(s) => s.sub_form_visible(),
+            _ => None,
+        }
+    }
+
+    /// Mutable access to the detached Row 2 sub-bar form when visible.
+    pub(in crate::app) fn annotate_sub_form_mut(&mut self) -> Option<&mut Form> {
+        match &mut self.state {
+            State::Annotate(s) => s.sub_form_visible_mut(),
+            _ => None,
+        }
+    }
+
+    /// Open a split-popover toggle's configuration menu directly (bottom-right `▾` or right-click).
+    pub(in crate::app) fn annotate_open_split_popover(&mut self, id: &'static str) -> bool {
+        match &mut self.state {
+            State::Annotate(s) => s.open_split_popover(id, &mut self.form),
+            _ => false,
+        }
     }
 
     pub(super) fn take_session_edit_with_shadow(&mut self, force_shadow: bool) -> Option<EditOp> {

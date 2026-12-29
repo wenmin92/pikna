@@ -14,6 +14,10 @@ pub struct TextSession {
     sel: Option<usize>,
     /// Active IME preedit text shown at the caret (not part of committed text).
     preedit: String,
+    /// Cached line advance (image px) from the active font rasterizer.
+    line_height_px: f64,
+    /// Cached cumulative x-offsets for each character boundary per line.
+    char_xs: Vec<Vec<f64>>,
 }
 
 impl TextSession {
@@ -24,6 +28,8 @@ impl TextSession {
             caret: 0,
             sel: None,
             preedit: String::new(),
+            line_height_px: 0.0,
+            char_xs: Vec::new(),
         }
     }
 
@@ -37,7 +43,69 @@ impl TextSession {
             caret: len,
             sel: None,
             preedit: String::new(),
+            line_height_px: 0.0,
+            char_xs: Vec::new(),
         }
+    }
+
+    /// Refresh cached proportional glyph advance metrics using the host rasterizer.
+    pub fn update_metrics(&mut self, font_size: u32, raster: &mut dyn super::TextRaster) {
+        let size = font_size.max(10);
+        self.line_height_px = raster.line_step(size).max(f64::from(size));
+        let breaks = line_breaks(&self.text);
+        let mut lines_xs = Vec::with_capacity(breaks.len());
+        let mut prefix = String::new();
+        for (start, end) in breaks {
+            let mut xs = Vec::with_capacity(end - start + 1);
+            xs.push(0.0);
+            prefix.clear();
+            for &ch in &self.text[start..end] {
+                prefix.push(ch);
+                xs.push(raster.text_advance(&prefix, size));
+            }
+            lines_xs.push(xs);
+        }
+        self.char_xs = lines_xs;
+    }
+
+    /// Cached line advance height (falls back to heuristic before first font measure).
+    pub fn line_height(&self, font_size: u32) -> f64 {
+        if self.line_height_px > 0.0 {
+            self.line_height_px
+        } else {
+            f64::from(font_size.max(10)) * 1.25
+        }
+    }
+
+    /// Measured x-offset of character column `col` on `line_idx` relative to `anchor.0`.
+    pub fn col_x(&self, line_idx: usize, col: usize, font_size: u32) -> f64 {
+        if let Some(xs) = self.char_xs.get(line_idx) {
+            if let Some(&x) = xs.get(col) {
+                return x;
+            }
+            if let Some(&last) = xs.last() {
+                return last;
+            }
+        }
+        let breaks = line_breaks(&self.text);
+        if let Some(&(start, end)) = breaks.get(line_idx) {
+            let mut x = 0.0;
+            let stop = (start + col).min(end);
+            for &ch in &self.text[start..stop] {
+                x += f64::from(font_size.max(10)) * if ch.is_ascii() { 0.56 } else { 1.0 };
+            }
+            x
+        } else {
+            0.0
+        }
+    }
+
+    /// Caret offset `(rel_x, rel_y)` relative to `anchor` using measured glyph advances.
+    pub fn caret_rel(&self, font_size: u32) -> (f64, f64) {
+        let (line, col) = self.caret_line_col();
+        let x = self.col_x(line, col, font_size);
+        let y = line as f64 * self.line_height(font_size);
+        (x, y)
     }
 
     /// Current `(line, col)` of the caret (0-based, split on `\n`).
@@ -207,19 +275,18 @@ impl TextSession {
     /// Position the caret by clicking at offset `(rel_x, rel_y)` relative to `anchor`.
     pub fn set_caret_from_rel(&mut self, rel_x: f64, rel_y: f64, font_size: u32) {
         let breaks = line_breaks(&self.text);
-        let line_h = f64::from(font_size.max(10)) * 1.25;
+        let line_h = self.line_height(font_size);
         let line_idx = (rel_y / line_h).floor().max(0.0) as usize;
         let target_line = line_idx.min(breaks.len() - 1);
         let (start, end) = breaks[target_line];
-        let mut x = 0.0;
         let mut best = end;
-        for (idx, &ch) in self.text.iter().enumerate().take(end).skip(start) {
-            let adv = f64::from(font_size.max(10)) * if ch.is_ascii() { 0.56 } else { 1.0 };
-            if rel_x < x + adv * 0.5 {
-                best = idx;
+        for col in 0..(end - start) {
+            let x0 = self.col_x(target_line, col, font_size);
+            let x1 = self.col_x(target_line, col + 1, font_size);
+            if rel_x < (x0 + x1) * 0.5 {
+                best = start + col;
                 break;
             }
-            x += adv;
         }
         self.caret = best;
         self.sel = None;

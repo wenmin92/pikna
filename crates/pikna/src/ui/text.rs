@@ -1114,6 +1114,14 @@ impl crate::annotate::TextRaster for Text {
         let mask = self.mask(text, size)?;
         Some((mask.coverage, mask.w, mask.h, mask.x, mask.y))
     }
+
+    fn text_advance(&mut self, text: &str, size: u32) -> f64 {
+        f64::from(self.width(text, size))
+    }
+
+    fn line_step(&mut self, size: u32) -> f64 {
+        f64::from(self.line_height(size))
+    }
 }
 
 #[cfg(test)]

@@ -283,10 +283,92 @@ pub(crate) fn draw_alpha_swatch(c: &mut Canvas, r: Rect, argb: u32) {
     }
 }
 
+/// Harmonic surface and ink colors for frameless Snipaste-style strips.
+#[derive(Clone, Copy)]
+pub(crate) struct StripColors {
+    pub bar_bg: u32,
+    pub accent: u32,
+    pub hover_bg: u32,
+    pub icon: u32,
+    pub icon_on: u32,
+    pub sep: u32,
+    pub combo_bg: u32,
+    pub combo_edge: u32,
+    pub combo_chev_hover: u32,
+    pub swatch_edge: u32,
+    pub cur_edge: u32,
+}
+
+impl StripColors {
+    pub(crate) fn from_theme(theme: &crate::ui::theme::Theme) -> Self {
+        let light = (theme.form.dock_bg & 0xFF) > 0x80;
+        if light {
+            if theme.form.dock_bg == 0xFFFF_FFFF {
+                // Default Light theme: exact Snipaste 2.11 neutral harmony.
+                Self {
+                    bar_bg: 0xFFF2_F2F2,
+                    accent: 0xFF20_80F0,
+                    hover_bg: 0xFFE2_E2E2,
+                    icon: 0xFF32_3232,
+                    icon_on: 0xFFFF_FFFF,
+                    sep: 0xFF8A_8A8A,
+                    combo_bg: 0xFFFD_FDFD,
+                    combo_edge: 0xFFCE_CECE,
+                    combo_chev_hover: 0xFFCB_E8F6,
+                    swatch_edge: 0xFF78_7878,
+                    cur_edge: 0xFF22_2222,
+                }
+            } else {
+                Self {
+                    bar_bg: theme.form.side_bg,
+                    accent: theme.primary_bg,
+                    hover_bg: theme.form.button_hover,
+                    icon: theme.text,
+                    icon_on: theme.primary_text,
+                    sep: theme.muted,
+                    combo_bg: theme.form.dock_bg,
+                    combo_edge: theme.form.field_edge,
+                    combo_chev_hover: theme.selection,
+                    swatch_edge: theme.muted,
+                    cur_edge: theme.text,
+                }
+            }
+        } else {
+            Self {
+                bar_bg: theme.form.dock_bg,
+                accent: theme.primary_bg,
+                hover_bg: theme.form.button_hover,
+                icon: theme.text,
+                icon_on: theme.primary_text,
+                sep: 0xFF5A_5E64,
+                combo_bg: theme.form.field_bg,
+                combo_edge: 0xFF4A_4E54,
+                combo_chev_hover: theme.selection,
+                swatch_edge: 0xFF60_646A,
+                cur_edge: 0xFF8A_9096,
+            }
+        }
+    }
+}
+
+/// Draw Snipaste's tiny 7×4 downward triangle `▾` at the bottom-right corner of split-popover tiles.
+fn draw_corner_triangle(c: &mut Canvas, tile: Rect, color: u32) {
+    let bx = tile.right() - 7;
+    let by = tile.bottom() - 5;
+    for row in 0..3i32 {
+        let w = (5 - row * 2).max(1) as usize;
+        c.fill_rect(bx + row, by + row, w, 1, color);
+    }
+}
+
+fn has_split_popover(id: &str) -> bool {
+    matches!(id, "shape_rect" | "mag_rect" | "text_outline" | "text_bg")
+}
+
 /// Draw Snipaste's iconic tiny rainbow triangle in the bottom-right corner of the
 /// Current Color box to afford opening the full 2D color picker.
-fn draw_rainbow_corner(c: &mut Canvas, r: Rect) {
-    let tri = 7i32.min(r.w / 3).max(5);
+pub(crate) fn draw_rainbow_corner(c: &mut Canvas, r: Rect) {
+    let tri = 6i32.min(r.w / 3).max(5);
     let bx = r.right() - 1;
     let by = r.bottom() - 1;
     for dy in 0..tri {
@@ -446,7 +528,12 @@ impl Form {
     fn draw_dock_back(&self, c: &mut Canvas) {
         let theme = c.theme;
         let p = self.panel;
-        c.fill_rect(p.x, p.y, u(p.w), u(p.h), theme.form.dock_bg);
+        let bg = if self.strip {
+            StripColors::from_theme(theme).bar_bg
+        } else {
+            theme.form.dock_bg
+        };
+        c.fill_rect(p.x, p.y, u(p.w), u(p.h), bg);
         if let Some(side) = self.side_back {
             c.fill_rect(side.x, side.y, u(side.w), u(side.h), theme.form.side_bg);
             c.fill_rect(side.right() - 1, side.y, 1, u(side.h), theme.rule);
@@ -733,19 +820,16 @@ impl Form {
         let cells = segments_cells(row, &s.segs, m);
         let lh = text.line_height(em);
         let flush = self.strip && self.dock.is_some();
-        let r_pill = if flush { 2 } else { m.radius().max(4) };
+        let sc = StripColors::from_theme(theme);
+        let r_pill = if flush { 0 } else { m.radius().max(4) };
         for cell in &cells {
             let Some(ci) = cell.cell else {
-                // Crisp centered vertical divider between groups.
+                // Crisp centered vertical divider (14px inside 32px row matching Snipaste).
                 let x = cell.rect.x + cell.rect.w / 2;
-                let pad_y = (cell.rect.h / 4).max(5);
-                c.fill_rect(
-                    x,
-                    cell.rect.y + pad_y,
-                    1,
-                    u(cell.rect.h - 2 * pad_y),
-                    theme.rule,
-                );
+                let sep_h = (cell.rect.h * 44 / 100).max(12);
+                let pad_y = (cell.rect.h - sep_h) / 2;
+                let sep_col = if flush { sc.sep } else { theme.rule };
+                c.fill_rect(x, cell.rect.y + pad_y, 1, u(sep_h), sep_col);
                 continue;
             };
             let seg = &s.segs[cell.seg];
@@ -760,7 +844,7 @@ impl Form {
                 Rect::new(r.x + 1, r.y + 2, (r.w - 2).max(1), (r.h - 4).max(1))
             };
             let icon_side = if flush {
-                (r.h * 58 / 100).clamp(16, 26) as usize
+                (((r.h as f32 * 0.50).round() as usize) / 2 * 2).clamp(16, 32)
             } else {
                 ((tile.h - 8).max(12) as usize).min((tile.w - 6).max(12) as usize)
             };
@@ -769,22 +853,16 @@ impl Form {
                 crate::ui::form::Seg::Icons {
                     icons, selected, ..
                 } => {
-                    let on = *selected == ci;
+                    let on = *selected == Some(ci);
                     if on {
                         if flush {
-                            c.fill_rect(tile.x, tile.y, u(tile.w), u(tile.h), theme.primary_bg);
+                            c.fill_rect(tile.x, tile.y, u(tile.w), u(tile.h), sc.accent);
                         } else {
                             fill(c, tile, r_pill, theme.primary_bg);
                         }
                     } else if hovered && enabled {
                         if flush {
-                            c.fill_rect(
-                                tile.x,
-                                tile.y,
-                                u(tile.w),
-                                u(tile.h),
-                                theme.form.button_hover,
-                            );
+                            c.fill_rect(tile.x, tile.y, u(tile.w), u(tile.h), sc.hover_bg);
                         } else {
                             fill(c, tile, r_pill, theme.form.button_hover);
                         }
@@ -794,7 +872,13 @@ impl Form {
                         let color = if !enabled {
                             theme.disabled
                         } else if on {
-                            theme.primary_text
+                            if flush {
+                                sc.icon_on
+                            } else {
+                                theme.primary_text
+                            }
+                        } else if flush {
+                            sc.icon
                         } else {
                             theme.text
                         };
@@ -811,47 +895,7 @@ impl Form {
                 crate::ui::form::Seg::Actions { icons, .. } => {
                     if hovered && enabled {
                         if flush {
-                            c.fill_rect(
-                                tile.x,
-                                tile.y,
-                                u(tile.w),
-                                u(tile.h),
-                                theme.form.button_hover,
-                            );
-                        } else {
-                            fill(c, tile, r_pill, theme.form.button_hover);
-                        }
-                    }
-                    if let Some(icon) = icons.get(ci) {
-                        let mask = crate::ui::icons::render(*icon, icon_side);
-                        let color = if !enabled { theme.disabled } else { theme.text };
-                        c.blit_mask(
-                            r.x + (r.w - icon_side as i32) / 2,
-                            r.y + (r.h - icon_side as i32) / 2,
-                            icon_side,
-                            icon_side,
-                            &mask,
-                            color,
-                        );
-                    }
-                }
-                crate::ui::form::Seg::Toggles { icons, active, .. } => {
-                    let on = active.get(ci).copied().unwrap_or(false);
-                    if on && enabled {
-                        if flush {
-                            c.fill_rect(tile.x, tile.y, u(tile.w), u(tile.h), theme.primary_bg);
-                        } else {
-                            fill(c, tile, r_pill, theme.primary_bg);
-                        }
-                    } else if hovered && enabled {
-                        if flush {
-                            c.fill_rect(
-                                tile.x,
-                                tile.y,
-                                u(tile.w),
-                                u(tile.h),
-                                theme.form.button_hover,
-                            );
+                            c.fill_rect(tile.x, tile.y, u(tile.w), u(tile.h), sc.hover_bg);
                         } else {
                             fill(c, tile, r_pill, theme.form.button_hover);
                         }
@@ -860,8 +904,8 @@ impl Form {
                         let mask = crate::ui::icons::render(*icon, icon_side);
                         let color = if !enabled {
                             theme.disabled
-                        } else if on {
-                            theme.primary_text
+                        } else if flush {
+                            sc.icon
                         } else {
                             theme.text
                         };
@@ -873,6 +917,51 @@ impl Form {
                             &mask,
                             color,
                         );
+                    }
+                }
+                crate::ui::form::Seg::Toggles {
+                    icons, ids, active, ..
+                } => {
+                    let on = active.get(ci).copied().unwrap_or(false);
+                    if on && enabled {
+                        if flush {
+                            c.fill_rect(tile.x, tile.y, u(tile.w), u(tile.h), sc.accent);
+                        } else {
+                            fill(c, tile, r_pill, theme.primary_bg);
+                        }
+                    } else if hovered && enabled {
+                        if flush {
+                            c.fill_rect(tile.x, tile.y, u(tile.w), u(tile.h), sc.hover_bg);
+                        } else {
+                            fill(c, tile, r_pill, theme.form.button_hover);
+                        }
+                    }
+                    let color = if !enabled {
+                        theme.disabled
+                    } else if on {
+                        if flush {
+                            sc.icon_on
+                        } else {
+                            theme.primary_text
+                        }
+                    } else if flush {
+                        sc.icon
+                    } else {
+                        theme.text
+                    };
+                    if let Some(icon) = icons.get(ci) {
+                        let mask = crate::ui::icons::render(*icon, icon_side);
+                        c.blit_mask(
+                            r.x + (r.w - icon_side as i32) / 2,
+                            r.y + (r.h - icon_side as i32) / 2,
+                            icon_side,
+                            icon_side,
+                            &mask,
+                            color,
+                        );
+                    }
+                    if flush && ids.get(ci).is_some_and(|id| has_split_popover(id)) {
+                        draw_corner_triangle(c, tile, color);
                     }
                 }
                 crate::ui::form::Seg::Pills { labels, active, .. } => {
@@ -906,39 +995,62 @@ impl Form {
                     }
                 }
                 crate::ui::form::Seg::Dropdown { visual, open, .. } => {
-                    let box_r = Rect::new(r.x, r.y + 3, r.w, (r.h - 6).max(14));
-                    let bg = if *open {
+                    let band_h = if flush {
+                        ((r.h * 3) / 4).max(22)
+                    } else {
+                        (r.h - 6).max(14)
+                    };
+                    let box_r = Rect::new(r.x, r.y + (r.h - band_h) / 2, r.w, band_h);
+                    let chev_w = if flush { 16 } else { (m.em * 9 / 10).max(14) };
+                    let bg = if flush {
+                        sc.combo_bg
+                    } else if *open {
                         theme.selection
                     } else if hovered {
                         theme.form.button_hover
                     } else {
                         theme.form.field_bg
                     };
-                    fill(c, box_r, 2, bg);
-                    let edge = if *open || hovered {
-                        theme.primary_bg
+                    if flush {
+                        c.fill_rect(box_r.x, box_r.y, u(box_r.w), u(box_r.h), bg);
+                        if *open || hovered {
+                            c.fill_rect(
+                                box_r.right() - chev_w,
+                                box_r.y + 1,
+                                u(chev_w - 1),
+                                u(box_r.h - 2),
+                                sc.combo_chev_hover,
+                            );
+                        }
+                        let edge = if *open || hovered {
+                            sc.accent
+                        } else {
+                            sc.combo_edge
+                        };
+                        outline(c, box_r, 0, 1, edge);
                     } else {
-                        theme.form.field_edge
-                    };
-                    outline(c, box_r, 2, 1, edge);
-                    let chev_w = (m.em * 9 / 10).max(14);
+                        fill(c, box_r, 2, bg);
+                        let edge = if *open || hovered {
+                            theme.primary_bg
+                        } else {
+                            theme.form.field_edge
+                        };
+                        outline(c, box_r, 2, 1, edge);
+                    }
                     let preview_r = Rect::new(
                         box_r.x + 1,
                         box_r.y + 1,
                         (box_r.w - chev_w - 2).max(8),
                         (box_r.h - 2).max(8),
                     );
-                    draw_drop_visual(c, text, em, preview_r, visual, theme.text);
+                    let ink = if flush { sc.icon } else { theme.text };
+                    draw_drop_visual(c, text, em, preview_r, visual, ink);
                     draw_chevron(
                         c,
-                        box_r.right() - chev_w / 2 - 1,
+                        box_r.right() - chev_w / 2,
                         box_r.y + box_r.h / 2,
-                        (m.em / 2).clamp(6, 9),
-                        if *open || hovered {
-                            theme.text
-                        } else {
-                            theme.muted
-                        },
+                        (m.em / 2).clamp(6, 8),
+                        if *open || hovered { ink } else { theme.muted },
                     );
                 }
                 crate::ui::form::Seg::InlineSlider {
@@ -950,23 +1062,37 @@ impl Form {
                 } => {
                     let (lo, hi) = inline_slider_span(r, m);
                     let cy = r.y + r.h / 2;
-                    let th = 3i32;
+                    let th = 2i32;
                     let frac = if *max > *min {
                         ((*value - *min) / (*max - *min)).clamp(0.0, 1.0)
                     } else {
                         0.0
                     };
                     let tx = lo + ((hi - lo) as f64 * frac).round() as i32;
-                    c.fill_round_rect(lo, cy - th / 2, u(hi - lo), u(th), 1, theme.form.track);
+                    let accent = if flush { sc.accent } else { theme.primary_bg };
+                    c.fill_rect(lo, cy - 1, u(hi - lo), u(th), theme.form.track);
                     if tx > lo {
-                        c.fill_round_rect(lo, cy - th / 2, u(tx - lo), u(th), 1, theme.primary_bg);
+                        c.fill_rect(lo, cy - 1, u(tx - lo), u(th), accent);
                     }
                     let active = hovered
                         || matches!(self.drag, Some(Drag::SegSlider { field, seg, .. }) if field == i && seg == cell.seg);
-                    let tr = if active { 6 } else { 5 };
-                    disc(c, tx, cy, (tr * 2) as f32, theme.primary_bg);
-                    disc(c, tx, cy, ((tr - 2).max(2) * 2) as f32, theme.primary_text);
-                    text.draw(c, hi + 8, r.y + (r.h - lh) / 2, shown, em, theme.text);
+                    let d_outer = if active { 12.0 } else { 10.0 };
+                    disc(c, tx, cy, d_outer, accent);
+                    disc(c, tx, cy, (d_outer - 3.6).max(5.0), 0xFFFF_FFFF);
+                    let val_em = if flush {
+                        ((em as f32) * 0.84).round().max(10.0) as u32
+                    } else {
+                        em
+                    };
+                    let vlh = text.line_height(val_em);
+                    text.draw(
+                        c,
+                        hi + 7,
+                        r.y + (r.h - vlh) / 2,
+                        shown,
+                        val_em,
+                        if flush { sc.icon } else { theme.text },
+                    );
                 }
                 crate::ui::form::Seg::SizeDots {
                     values, selected, ..
@@ -974,29 +1100,33 @@ impl Form {
                     let on = *selected == Some(ci);
                     if on {
                         if flush {
-                            c.fill_rect(tile.x, tile.y, u(tile.w), u(tile.h), theme.primary_bg);
+                            c.fill_rect(tile.x, tile.y, u(tile.w), u(tile.h), sc.accent);
                         } else {
                             fill(c, tile, r_pill, theme.primary_bg);
                         }
                     } else if hovered {
                         if flush {
-                            c.fill_rect(
-                                tile.x,
-                                tile.y,
-                                u(tile.w),
-                                u(tile.h),
-                                theme.form.button_hover,
-                            );
+                            c.fill_rect(tile.x, tile.y, u(tile.w), u(tile.h), sc.hover_bg);
                         } else {
                             fill(c, tile, r_pill, theme.form.button_hover);
                         }
                     }
                     let val = values.get(ci).copied().unwrap_or(2);
-                    let fg = if on { theme.primary_text } else { theme.text };
+                    let fg = if on {
+                        if flush {
+                            sc.icon_on
+                        } else {
+                            theme.primary_text
+                        }
+                    } else if flush {
+                        sc.icon
+                    } else {
+                        theme.text
+                    };
                     if val >= 20 {
-                        // Snipaste style: large brush sizes (>=20px) show crisp numeric text!
+                        // Snipaste style: compact numeric brush sizes (>=20px).
                         let label = val.to_string();
-                        let num_em = ((em as f32) * 0.92).round().max(10.0) as u32;
+                        let num_em = ((em as f32) * 0.78).round().max(9.0) as u32;
                         let nlh = text.line_height(num_em);
                         let nw = text.width(&label, num_em);
                         text.draw(
@@ -1008,9 +1138,17 @@ impl Form {
                             fg,
                         );
                     } else {
-                        // Dramatic Snipaste diameter progression for thin-to-bold widths (1..19px).
-                        let maxd = (r.h as f32 * 0.56).min(r.w as f32 * 0.64).min(18.0);
-                        let d = (val as f32 * 0.95 + 1.6).clamp(2.8, maxd);
+                        // Calibrated Snipaste diameter progression (2.4 / 5.6 / 8.0 / 11.5 / 14.0 px).
+                        let maxd = (r.h as f32 * 0.52).min(r.w as f32 * 0.52).min(16.5);
+                        let d = match val {
+                            0..=2 => 2.6_f32,
+                            3..=4 => 5.6,
+                            5..=6 => 8.0,
+                            7..=10 => 11.6,
+                            11..=14 => 13.8,
+                            _ => 15.2,
+                        }
+                        .min(maxd);
                         disc(c, r.x + r.w / 2, r.y + r.h / 2, d, fg);
                     }
                 }
@@ -1022,47 +1160,34 @@ impl Form {
                     ..
                 } => {
                     if ci == 0 {
-                        // Large Current Color box (checkerboard when translucent) + rainbow corner indicator.
+                        // 24×24 Current Color box (checkerboard when translucent) + 6×6 rainbow corner.
                         draw_alpha_swatch(c, r, *current);
                         draw_rainbow_corner(c, r);
                         let edge = if *picker_open || hovered {
-                            theme.primary_bg
+                            sc.accent
+                        } else if flush {
+                            sc.cur_edge
                         } else {
                             theme.form.field_edge
                         };
-                        outline(c, r, 0, if *picker_open || hovered { 2 } else { 1 }, edge);
+                        outline(c, r, 0, 1, edge);
                     } else if let Some(&col) = colors.get(ci - 1) {
-                        let on = *selected == Some(ci - 1);
-                        let sw = Rect::new(r.x + 1, r.y + 1, (r.w - 2).max(1), (r.h - 2).max(1));
-                        c.fill_rect(sw.x, sw.y, u(sw.w), u(sw.h), col | 0xFF00_0000);
+                        // Clean 11×11 gapped swatch with subtle 1px border; blue highlight only on hover/drag.
+                        let inner = Rect::new(r.x + 1, r.y + 1, (r.w - 2).max(1), (r.h - 2).max(1));
+                        c.fill_rect(inner.x, inner.y, u(inner.w), u(inner.h), col | 0xFF00_0000);
                         let dragging_from = matches!(self.drag, Some(Drag::PaletteSwatch { field, from, .. }) if field == i && from == ci - 1);
-                        if on || dragging_from {
-                            let inner_edge = pikna_raster::auto_outline(col);
-                            outline(c, sw, 0, 1, inner_edge);
-                            outline(c, r, 0, 1, theme.primary_bg);
-                        } else if hovered {
-                            outline(c, r, 0, 1, theme.primary_bg);
+                        let on = *selected == Some(ci - 1);
+                        let edge = if hovered || dragging_from || (!flush && on) {
+                            sc.accent
+                        } else if flush {
+                            sc.swatch_edge
                         } else {
-                            outline(c, sw, 0, 1, theme.form.field_edge);
-                        }
+                            theme.form.field_edge
+                        };
+                        outline(c, r, 0, 1, edge);
                     }
                 }
                 crate::ui::form::Seg::Sep => {}
-            }
-        }
-        // In flush strip mode, if this row has trailing drag space on the right
-        // (e.g. shorter sub-bars like Pen / Mosaic / Eraser), draw a subtle 2×3 drag grip
-        // on the far right edge so users have an obvious handle to move the frameless strip.
-        if flush {
-            let used_right = cells.last().map_or(row.x, |c| c.rect.right());
-            if row.right() - used_right >= 18 {
-                let gx = row.right() - 10;
-                let gy = row.y + row.h / 2;
-                for &dx in &[0, 4] {
-                    for &dy in &[-5, 0, 5] {
-                        c.fill_rect(gx + dx, gy + dy, 2, 2, theme.rule);
-                    }
-                }
             }
         }
     }

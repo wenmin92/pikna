@@ -717,3 +717,173 @@ fn counter_callout_tail_drag_and_text_session_selection() {
     ts.set_caret_from_rel(20.0, 30.0, 20);
     assert_eq!(ts.caret_line_col().0, 1);
 }
+
+#[test]
+fn tool_deselection_two_stage_right_click_and_reselect_existing_op() {
+    let mut s = session();
+    let b = base();
+    let mut r = raster();
+
+    assert_eq!(s.active_tool(), Some(Tool::Shape));
+    drag_stroke(&mut s, (10.0, 10.0), (50.0, 40.0));
+    assert!(s.has_selected());
+
+    // Stage 1 right-click finalizes pending shape while keeping tool active.
+    s.right_click_with_base(&b);
+    assert!(!s.has_selected());
+    assert_eq!(s.active_tool(), Some(Tool::Shape));
+
+    // Stage 2 right-click on idle canvas deselects the active tool.
+    s.right_click_with_base(&b);
+    assert_eq!(s.active_tool(), None);
+    assert_eq!(s.cursor_hit((100.0, 80.0), 6.0), CursorHint::Default);
+
+    // Clicking empty canvas while deselected returns false (yields to host).
+    assert!(!s.press((100.0, 80.0), 6.0, &mut r));
+    assert_eq!(s.active_tool(), None);
+
+    // Clicking an existing annotation lifts it for re-editing and re-activates its tool.
+    assert!(s.press((10.0, 25.0), 6.0, &mut r));
+    s.release(&b);
+    assert!(s.has_selected());
+    assert_eq!(s.active_tool(), Some(Tool::Shape));
+}
+
+#[test]
+fn chronological_z_order_mosaic_over_ink_eraser_on_patch_and_magnifier_over_ink() {
+    // Clean white 120x90 base so any red ink or blur/mosaic change is unambiguous.
+    let white = Bitmap::from_rgb8(120, 90, &vec![255u8; 120 * 90 * 3]);
+    let mut s = Session::new((120, 90));
+    let mut r = raster();
+
+    // 1. Draw an opaque red horizontal Pen stroke from (10, 30) to (70, 30).
+    s.set_tool(Tool::Pen);
+    s.pick_color(3); // Red (0xFFFF_0000 or similar strong red)
+    let stroke_color = s.color();
+    assert!(s.press((10.0, 30.0), 6.0, &mut r));
+    for i in 1..=6 {
+        let at = (10.0 + i as f64 * 10.0, 30.0);
+        s.drag_to_with_mods(at, (i * 10) as f64, GestureMods::default(), &mut r);
+    }
+    s.release(&white);
+    s.finalize_with_base(&white);
+    let after_ink = s.render_composite(&white);
+    let ink_px = after_ink.px[30 * 120 + 40];
+    assert_eq!(
+        ink_px, stroke_color,
+        "pen stroke should paint solid stroke color at (40, 30)"
+    );
+
+    // 2. Apply Mosaic Rect over (20..60, 15..45) covering the earlier red ink.
+    s.set_tool(Tool::Mosaic);
+    s.set_mosaic_area(BrushArea::Rect);
+    assert!(s.press((20.0, 15.0), 6.0, &mut r));
+    s.drag_to_with_mods((60.0, 45.0), 50.0, GestureMods::default(), &mut r);
+    s.release(&white);
+    s.finalize_with_base(&white);
+
+    let after_mosaic = s.render_composite(&white);
+    let redacted_px = after_mosaic.px[30 * 120 + 40];
+    assert_ne!(
+        redacted_px, stroke_color,
+        "mosaic placed AFTER red ink must redact/mix the sharp stroke pixel at (40, 30)"
+    );
+    // Uncovered red ink outside the mosaic stays intact.
+    assert_eq!(after_mosaic.px[30 * 120 + 14], stroke_color);
+
+    // 3. Apply Eraser Rect over the mosaic patch around (30..50, 20..40) -> clean white base!
+    s.set_tool(Tool::Eraser);
+    s.set_eraser_area(BrushArea::Rect);
+    assert!(s.press((30.0, 20.0), 6.0, &mut r));
+    s.drag_to_with_mods((50.0, 40.0), 30.0, GestureMods::default(), &mut r);
+    s.release(&white);
+    s.finalize_with_base(&white);
+
+    let after_erase = s.render_composite(&white);
+    assert_eq!(
+        after_erase.px[30 * 120 + 40],
+        0xFFFF_FFFF,
+        "eraser placed AFTER mosaic patch must restore clean base pixel"
+    );
+
+    // 4. Magnifier whose source sits over the un-erased red stroke at (14, 30) magnifies red ink!
+    s.set_tool(Tool::Magnifier);
+    s.set_mag_zoom(2.0);
+    s.set_mag_border(false);
+    let mag = PendingMagnifier {
+        x: 76.0,
+        y: 50.0,
+        w: 36.0,
+        h: 32.0,
+        source: (14.0, 30.0),
+        zoom: 2.0,
+        ellipse: false,
+        radius: 0,
+        border: false,
+        smooth: false,
+        connector: MagConnector::None,
+        color: stroke_color,
+        width: 2,
+        angle: 0.0,
+        anchor: (76.0, 50.0),
+        drawing: false,
+        source_custom: true,
+        patch: None,
+    };
+    s.pending = Some(Pending::Magnifier(mag));
+    s.refresh_magnifier(&white);
+    s.finalize_with_base(&white);
+    let after_mag = s.render_composite(&white);
+    let lens_cx = 76 + 18;
+    let lens_cy = 50 + 16;
+    let lens_px = after_mag.px[lens_cy * 120 + lens_cx];
+    assert_eq!(
+        lens_px, stroke_color,
+        "magnifier lens center must show the magnified earlier red stroke"
+    );
+}
+
+#[test]
+fn measured_cjk_and_ascii_text_advance_drives_caret_and_hit_testing() {
+    struct CjkRaster;
+    impl TextRaster for CjkRaster {
+        fn rasterize(
+            &mut self,
+            _text: &str,
+            _size: u32,
+        ) -> Option<(Vec<u8>, usize, usize, i32, i32)> {
+            None
+        }
+        fn text_advance(&mut self, text: &str, _size: u32) -> f64 {
+            text.chars()
+                .map(|c| if c.is_ascii() { 10.0 } else { 20.0 })
+                .sum()
+        }
+        fn line_step(&mut self, _size: u32) -> f64 {
+            28.0
+        }
+    }
+
+    let mut ts = TextSession::new((5.0, 8.0));
+    ts.insert("中文ab\nX");
+    let mut r = CjkRaster;
+    ts.update_metrics(20, &mut r);
+
+    assert!((ts.line_height(20) - 28.0).abs() < 1e-6);
+    assert!((ts.col_x(0, 0, 20) - 0.0).abs() < 1e-6);
+    assert!((ts.col_x(0, 1, 20) - 20.0).abs() < 1e-6); // after '中'
+    assert!((ts.col_x(0, 2, 20) - 40.0).abs() < 1e-6); // after '中文'
+    assert!((ts.col_x(0, 3, 20) - 50.0).abs() < 1e-6); // after '中文a'
+    assert!((ts.col_x(0, 4, 20) - 60.0).abs() < 1e-6); // after '中文ab'
+
+    // Click near x=49 on line 0 -> lands between 'a' and 'b' (col 3).
+    ts.set_caret_from_rel(49.0, 10.0, 20);
+    assert_eq!(ts.caret_line_col(), (0, 3));
+    assert!((ts.caret_rel(20).0 - 50.0).abs() < 1e-6);
+
+    // Click on line 1 (y=35 > 28) near x=12 -> lands after 'X' (line 1, col 1).
+    ts.set_caret_from_rel(12.0, 35.0, 20);
+    assert_eq!(ts.caret_line_col(), (1, 1));
+    assert!((ts.caret_rel(20).0 - 10.0).abs() < 1e-6);
+    assert!((ts.caret_rel(20).1 - 28.0).abs() < 1e-6);
+}

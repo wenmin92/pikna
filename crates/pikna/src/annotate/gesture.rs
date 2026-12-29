@@ -2,13 +2,13 @@
 
 use std::sync::Arc;
 
-use pikna_raster::{Bitmap, CapStyle, LineStyle, PatchMask};
+use pikna_raster::{Bitmap, CapStyle, LineStyle};
 
 use super::geometry::{self, CursorHint, GestureMods, HandleKind, Hit};
 use super::{
-    rasterize_counter_label, AreaWire, AreaWireKind, BrushArea, Ink, Op, Pending, PendingArea,
-    PendingMagnifier, Session, ShapeKind, StrokeInput, StrokeKind, TextRaster, TextSession, Tool,
-    CLICK_SLOP, MAX_FONT_SIZE, MIN_FONT_SIZE,
+    compute_stroke_patch, rasterize_counter_label, AreaWire, AreaWireKind, BrushArea, Ink, Op,
+    Pending, PendingArea, PendingMagnifier, Session, ShapeKind, StrokeInput, StrokeKind,
+    StrokePatch, TextRaster, TextSession, Tool, CLICK_SLOP, MAX_FONT_SIZE, MIN_FONT_SIZE,
 };
 
 /// Active pointer gesture inside the canvas.
@@ -33,9 +33,12 @@ impl Session {
                 return hint;
             }
         }
-        // Hovering over a previously drawn object suggests Move (re-edit).
+        // Hovering over a previously drawn object suggests Move (re-edit) even when deselected.
         if self.hit_scene_op(at, tol, false, false).is_some() {
             return CursorHint::Move;
+        }
+        if !self.tool_active {
+            return CursorHint::Default;
         }
         if self.tool == Tool::Text {
             CursorHint::Text
@@ -176,14 +179,16 @@ impl Session {
         // Re-select an existing annotation (`二次编辑`) when clicking directly on it.
         // (`Ctrl+Click` re-selects any annotation including filled backgrounds; on Text/Counter
         // plain clicks only re-select same-kind annotations so users can stamp labels inside shapes.)
-        let allow_reselect = mods.ctrl
+        let allow_reselect = !self.tool_active
+            || mods.ctrl
             || !matches!(
                 self.tool,
                 Tool::Pen | Tool::Eraser | Tool::Mosaic | Tool::Marker
             );
         if allow_reselect && self.poly.is_none() {
             let include_filled = mods.ctrl || clicks >= 2;
-            let same_tool_only = !mods.ctrl && matches!(self.tool, Tool::Text | Tool::Counter);
+            let same_tool_only =
+                self.tool_active && !mods.ctrl && matches!(self.tool, Tool::Text | Tool::Counter);
             if let Some(idx) = self.hit_scene_op(at, tol, include_filled, same_tool_only) {
                 self.lift_op(idx);
                 if let Some(Pending::Text { editing, .. }) = &mut self.pending {
@@ -199,6 +204,12 @@ impl Session {
                 };
                 return true;
             }
+        }
+
+        // Empty-canvas click with no active drawing tool yields back to the host (e.g. panning).
+        if !self.tool_active {
+            self.gesture = Gesture::None;
+            return false;
         }
 
         self.gesture = Gesture::None;
@@ -688,8 +699,9 @@ impl Session {
             | Gesture::ScalingText { .. }
             | Gesture::CounterPlacing { .. } => {
                 if let Some(Pending::Magnifier(m)) = &mut self.pending {
-                    m.recompute_patch(base);
+                    m.patch = None;
                 }
+                self.refresh_magnifier(base);
                 self.gesture = Gesture::None;
             }
             Gesture::AreaDrag { .. } => {
@@ -701,10 +713,29 @@ impl Session {
         }
     }
 
+    #[cfg(test)]
     pub fn right_click(&mut self) {
-        self.cancel_stroke();
-        self.end_poly();
-        self.finalize();
+        self.right_click_inner(None);
+    }
+
+    /// Right-click with access to the base image so pending Mosaic/Blur areas
+    /// composite cleanly into `self.ink` on commit.
+    pub fn right_click_with_base(&mut self, base: &Bitmap) {
+        self.right_click_inner(Some(base));
+    }
+
+    fn right_click_inner(&mut self, base: Option<&Bitmap>) {
+        if self.stroke.is_some()
+            || self.poly.is_some()
+            || self.area_wire.is_some()
+            || self.pending.is_some()
+        {
+            self.cancel_stroke();
+            self.end_poly();
+            self.finalize_with_base_opt(base);
+        } else if self.tool_active {
+            self.deselect_tool();
+        }
     }
 
     pub fn enter(&mut self) {
@@ -1001,10 +1032,8 @@ impl Session {
                     width: stroke.width,
                 });
                 if self.ops.len() > super::MAX_OPS {
-                    let front = self.ops.remove(0);
-                    if front.touches_ink() {
-                        self.rebuild_ink();
-                    }
+                    self.ops.remove(0);
+                    self.rebuild_ink();
                 }
             }
             StrokeKind::Ink => {
@@ -1021,43 +1050,19 @@ impl Session {
             }
             StrokeKind::Mosaic => {
                 let Some(base) = base else { return };
-                let mut x0 = f64::MAX;
-                let mut y0 = f64::MAX;
-                let mut x1 = f64::MIN;
-                let mut y1 = f64::MIN;
-                for &p in &stroke.points {
-                    x0 = x0.min(p.0);
-                    y0 = y0.min(p.1);
-                    x1 = x1.max(p.0);
-                    y1 = y1.max(p.1);
-                }
-                let pad = stroke.width as f64 / 2.0 + 2.0;
-                let rx0 = ((x0 - pad).floor() as isize).max(0) as usize;
-                let ry0 = ((y0 - pad).floor() as isize).max(0) as usize;
-                let rx1 = ((x1 + pad).ceil() as isize)
-                    .min(self.dims.0 as isize)
-                    .max(0) as usize;
-                let ry1 = ((y1 + pad).ceil() as isize)
-                    .min(self.dims.1 as isize)
-                    .max(0) as usize;
-                if rx1 > rx0 && ry1 > ry0 {
-                    let effect = self.patch_effect();
-                    if let Some((px, py, patch)) = pikna_raster::masked_patch(
-                        base,
-                        (rx0, ry0, rx1 - rx0, ry1 - ry0),
-                        effect,
-                        PatchMask::Stroke {
-                            points: &stroke.points,
-                            width: stroke.width,
-                        },
-                    ) {
-                        self.push_op(Op::Patch {
-                            x: px,
-                            y: py,
-                            patch: Arc::new(patch),
-                            source: None,
-                        });
-                    }
+                let meta = StrokePatch {
+                    points: Arc::new(stroke.points),
+                    width: stroke.width,
+                    effect: self.patch_effect(),
+                };
+                if let Some((px, py, patch)) = compute_stroke_patch(base, &self.ink, &meta) {
+                    self.push_op(Op::Patch {
+                        x: px,
+                        y: py,
+                        patch: Arc::new(patch),
+                        source: None,
+                        stroke_meta: Some(meta),
+                    });
                 }
             }
         }
@@ -1155,9 +1160,11 @@ impl Session {
                     text,
                     ..
                 },
+            session,
             ..
         }) = &mut self.pending
         {
+            session.update_metrics(size, raster);
             *text = shown;
             match new {
                 Some((cov, mw, mh, ox, oy)) => {

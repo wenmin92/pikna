@@ -2164,7 +2164,7 @@ fn segments_strip_hit_and_activation() {
             Seg::Icons {
                 icons,
                 names,
-                selected: 0,
+                selected: Some(0),
             },
             Seg::Sep,
             Seg::Actions {
@@ -2247,7 +2247,7 @@ fn segments_strip_keyboard_enter_wheel_and_set_field_persistence() {
                 Seg::Icons {
                     icons: vec![Icon::Pen, Icon::Marker, Icon::LineArrow],
                     names: vec!["pen".into(), "marker".into(), "line".into()],
-                    selected: sel,
+                    selected: Some(sel),
                 },
                 Seg::Sep,
                 Seg::Actions {

@@ -2833,3 +2833,5 @@ curl 出了错（退出码 {code}）	curl failed (exit code {code})
 圆标样式	Badge style
 倍率	Zoom
 画笔/矩形/椭圆	Brush / Rect / Ellipse
+点击标注	Click annotation
+二次编辑	Re-edit

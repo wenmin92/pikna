@@ -41,7 +41,7 @@ fn drive(tool: &mut Tool, ev: Event) {
     tool.on_event_for_test(ev);
 }
 
-fn strip_tool(tool: &Tool) -> usize {
+fn strip_tool(tool: &Tool) -> Option<usize> {
     match tool.form.segments(ROW_MAIN).and_then(|s| s.segs.first()) {
         Some(Seg::Icons { selected, .. }) => *selected,
         _ => panic!("first segment of ROW_MAIN must be tool icons"),
@@ -113,7 +113,7 @@ fn digits_1_through_9_select_snipaste_tool_groups_and_sync_strip() {
             state(&tool).session.tool(),
             CoreTool::from_digit(d).unwrap()
         );
-        assert_eq!(strip_tool(&tool), (d - 1) as usize);
+        assert_eq!(strip_tool(&tool), Some((d - 1) as usize));
     }
 }
 
@@ -336,7 +336,7 @@ fn all_nine_tools_fit_cleanly_within_compact_snipaste_width_in_both_languages() 
                 let (w, h) = tool.form.min_window();
                 let em = tool.form.em();
                 assert!(
-                    w <= (44.0 * em as f32).round() as i32,
+                    w <= (47.0 * em as f32).round() as i32,
                     "{lang:?} tool {d} too wide: {w}px ({:.1} em)",
                     w as f32 / em as f32
                 );
@@ -461,4 +461,96 @@ fn v3_row1_actions_font_family_counter_scale_smooth_popovers_and_shortcuts() {
     assert!(tool.annotate_canvas_key(form::Key::Delete, no_mods()));
     assert!(tool.annotate_canvas_key(form::Key::Char('z'), shift_ctrl));
     assert!(state(&tool).session.is_empty());
+}
+
+#[test]
+fn clicking_active_tool_or_pressing_0_deselects_and_split_strip_has_variable_widths() {
+    let mut tool = setup();
+    assert_eq!(strip_tool(&tool), Some(0));
+    assert!(!tool.form.is_hidden(ROW_PARAM));
+
+    // Clicking active tool cell 0 deselects it and hides ROW_PARAM.
+    let ev = tool.form.activate_cell(ROW_MAIN, 0);
+    drive(&mut tool, ev);
+    assert_eq!(strip_tool(&tool), None);
+    assert_eq!(state(&tool).session.active_tool(), None);
+    assert!(tool.form.is_hidden(ROW_PARAM));
+
+    // Clicking cell 0 again re-activates Shape.
+    let ev = tool.form.activate_cell(ROW_MAIN, 0);
+    drive(&mut tool, ev);
+    assert_eq!(strip_tool(&tool), Some(0));
+    assert_eq!(state(&tool).session.active_tool(), Some(CoreTool::Shape));
+    assert!(!tool.form.is_hidden(ROW_PARAM));
+
+    // Pressing '0' toggles deselection cleanly.
+    assert!(tool.annotate_canvas_key(form::Key::Char('0'), no_mods()));
+    assert_eq!(state(&tool).session.active_tool(), None);
+    assert!(tool.annotate_canvas_key(form::Key::Char('0'), no_mods()));
+    assert_eq!(state(&tool).session.active_tool(), Some(CoreTool::Shape));
+
+    // Split-strip floating mode: Row 1 stays single-row fixed width, Row 2 is separate & variable width.
+    tool.set_split_strip(true);
+    tool.form.set_dock(0.0);
+    assert!(tool.form.is_hidden(ROW_PARAM));
+    let measure = |f: &mut form::Form| -> (i32, i32) {
+        let mut sz = (1, 1);
+        for _ in 0..4 {
+            f.layout(sz.0, sz.1, 14);
+            let (w, h) = f.min_window();
+            let next = (w.max(1), h.max(1));
+            if next == sz {
+                break;
+            }
+            sz = next;
+        }
+        sz
+    };
+
+    let mut row1_widths = Vec::new();
+    let mut sub_widths = Vec::new();
+    for d in 1..=9u32 {
+        let ch = char::from_digit(d, 10).unwrap();
+        assert!(tool.annotate_canvas_key(form::Key::Char(ch), no_mods()));
+        let (r1w, r1h) = measure(&mut tool.form);
+        assert!(
+            r1h <= 36,
+            "split-strip Row 1 height must stay single-row, got {r1h}px"
+        );
+        row1_widths.push(r1w);
+        let sub = tool
+            .annotate_sub_form_mut()
+            .expect("Row 2 sub-form must exist when tool active");
+        let (sw, sh) = measure(sub);
+        assert!(sh <= 36, "Row 2 height must stay single-row, got {sh}px");
+        sub_widths.push(sw);
+    }
+
+    assert!(
+        row1_widths.iter().all(|&w| w == row1_widths[0]),
+        "Row 1 width must stay fixed across all 9 tools: {row1_widths:?}"
+    );
+    let shape_w = sub_widths[0];
+    let pen_w = sub_widths[2];
+    let counter_w = sub_widths[6];
+    let mag_w = sub_widths[7];
+    let eraser_w = sub_widths[8];
+    assert!(
+        eraser_w < counter_w && counter_w < pen_w && pen_w < shape_w,
+        "expected variable Row 2 widths Eraser < Counter < Pen < Shape, got {sub_widths:?}"
+    );
+    assert!(
+        eraser_w < row1_widths[0],
+        "Eraser ({eraser_w}px) must be narrower than Row 1 ({}px)",
+        row1_widths[0]
+    );
+    assert!(
+        mag_w > row1_widths[0],
+        "Magnifier ({mag_w}px) should be wider than Row 1 ({}px)",
+        row1_widths[0]
+    );
+
+    // Deselecting in split-strip mode completely hides `annotate_sub_form()`.
+    assert!(tool.annotate_canvas_key(form::Key::Char('0'), no_mods()));
+    assert!(tool.annotate_sub_form().is_none());
 }

@@ -925,7 +925,7 @@ fn segments_strip_a11y_focus_and_activation() {
                 Seg::Icons {
                     icons: vec![Icon::Pen, Icon::Marker],
                     names: vec!["画笔".into(), "记号笔".into()],
-                    selected: 0,
+                    selected: Some(0),
                 },
                 Seg::Sep,
                 Seg::Actions {

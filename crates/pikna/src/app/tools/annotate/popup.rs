@@ -10,7 +10,10 @@
 use crate::i18n::tr;
 use crate::ui::canvas::Canvas;
 use crate::ui::form::layout::Rect;
-use crate::ui::form::{draw_alpha_swatch, draw_checker_rect, draw_drop_visual, DropVisual};
+use crate::ui::form::{
+    draw_alpha_swatch, draw_checker_rect, draw_drop_visual, draw_rainbow_corner, DropVisual,
+    StripColors,
+};
 use crate::ui::icons::{self, Icon};
 use crate::ui::text::Text;
 
@@ -139,8 +142,6 @@ pub(in crate::app) enum PopupDrag {
     ColorHue,
     ColorAlpha,
     TextBgAlpha,
-    ShadowSlider,
-    BorderSlider,
 }
 
 impl PopupSpec {
@@ -161,20 +162,20 @@ impl PopupSpec {
         let em = em.max(10) as i32;
         match self {
             PopupSpec::DropList { items, .. } => {
-                let row_h = (em * 2 - 2).max(24);
-                let w = anchor_w.max(em * 4 + 14);
+                let row_h = (em * 2 - 4).max(24);
+                let w = anchor_w.max(em * 4 + 12);
                 let h = 4 + items.len() as i32 * row_h + 4;
                 (w as u32, h as u32)
             }
             PopupSpec::CounterGrid { .. } => {
-                let cell = (em * 2 + 2).max(28);
+                let cell = (em * 2).max(26);
                 let w = 6 + 4 * cell + 6;
                 let h = 6 + 5 * cell + 6;
                 (w as u32, h as u32)
             }
             PopupSpec::CornerRadius { .. } => {
-                let w = (em * 18).max(240);
-                let h = (em * 2 + 14).max(40);
+                let w = (em * 13 + 8).max(178);
+                let h = (em * 2 + 10).max(38);
                 (w as u32, h as u32)
             }
             PopupSpec::ColorPicker { .. } => {
@@ -190,17 +191,17 @@ impl PopupSpec {
                 (w as u32, h as u32)
             }
             PopupSpec::TextOutline { .. } | PopupSpec::TextBg { .. } => {
-                let w = (em * 17).max(230);
-                let row_h = (em * 2 + 4).max(30);
-                let h = 8 + row_h + 4 + 26 + 8;
+                let w = (em * 15 + 4).max(210);
+                let row_h = (em * 2).max(28);
+                let h = 8 + row_h + 4 + 24 + 8;
                 (w as u32, h as u32)
             }
             PopupSpec::OutputMenu { picking_color, .. } => {
-                let w = (em * 22).max(300);
-                let hdr_h = (em + 10).max(22);
-                let row_h = (em * 2 + 8).max(34);
+                let w = (em * 12 + 12).max(176);
+                let hdr_h = (em + 8).max(22);
+                let row_h = (em * 2 + 2).max(30);
                 let pal_h = if *picking_color != 0 { 28 } else { 0 };
-                let h = 8 + hdr_h + row_h * 2 + pal_h + 8;
+                let h = 6 + hdr_h + row_h * 2 + pal_h + 8;
                 (w as u32, h as u32)
             }
         }
@@ -215,32 +216,56 @@ impl PopupSpec {
         hover: Option<(i32, i32)>,
     ) {
         let theme = c.theme;
+        let sc = StripColors::from_theme(theme);
+        let light = (theme.form.dock_bg & 0xFF) > 0x80;
+        let (card_bg, edge_col) = match self {
+            PopupSpec::DropList { .. } | PopupSpec::CounterGrid { .. } => {
+                if light {
+                    (0xFFFF_FFFF, 0xFFA0_A0A0)
+                } else {
+                    (theme.form.field_bg, 0xFF4E_5258)
+                }
+            }
+            _ => {
+                if light {
+                    (sc.bar_bg, 0xFFA8_A8A8)
+                } else {
+                    (theme.form.dock_bg, 0xFF4E_5258)
+                }
+            }
+        };
         let (w, h) = (c.w as i32, c.h as i32);
-        c.fill_rect(0, 0, c.w, c.h, theme.form.dock_bg);
-        stroke_1px(c, Rect::new(0, 0, w, h), theme.primary_bg);
+        c.fill_rect(0, 0, c.w, c.h, card_bg);
+        stroke_1px(c, Rect::new(0, 0, w, h), edge_col);
         let lh = text.line_height(em);
 
         match self {
             PopupSpec::DropList {
                 items, selected, ..
             } => {
-                let row_h = (em as i32 * 2 - 2).max(24);
+                let row_h = (em as i32 * 2 - 4).max(24);
                 for (idx, visual) in items.iter().enumerate() {
-                    let r = Rect::new(3, 4 + idx as i32 * row_h, (w - 6).max(1), row_h);
+                    let r = Rect::new(2, 4 + idx as i32 * row_h, (w - 4).max(1), row_h);
                     let is_sel = idx == *selected;
                     let is_hov = hover.is_some_and(|(hx, hy)| r.contains(hx, hy));
                     if is_sel {
-                        c.fill_rect(r.x, r.y, u(r.w), u(r.h), theme.selection);
-                        stroke_1px(c, r, theme.primary_bg);
+                        c.fill_rect(
+                            r.x,
+                            r.y,
+                            u(r.w),
+                            u(r.h),
+                            if light { 0xFFC8_E2FC } else { theme.selection },
+                        );
+                        stroke_1px(c, r, sc.accent);
                     } else if is_hov {
-                        c.fill_rect(r.x, r.y, u(r.w), u(r.h), theme.form.button_hover);
+                        c.fill_rect(r.x, r.y, u(r.w), u(r.h), sc.hover_bg);
                     }
                     let area = Rect::new(r.x + 2, r.y, (r.w - 4).max(4), r.h);
-                    draw_drop_visual(c, text, em, area, visual, theme.text);
+                    draw_drop_visual(c, text, em, area, visual, sc.icon);
                 }
             }
             PopupSpec::CounterGrid { selected, .. } => {
-                let cell = (em as i32 * 2 + 2).max(28);
+                let cell = (em as i32 * 2).max(26);
                 for n in 1..=20u32 {
                     let idx = (n - 1) as i32;
                     let col = idx % 4;
@@ -249,42 +274,23 @@ impl PopupSpec {
                     let is_sel = n == *selected;
                     let is_hov = hover.is_some_and(|(hx, hy)| r.contains(hx, hy));
                     if is_sel {
-                        c.fill_rect(r.x + 1, r.y + 1, u(r.w - 2), u(r.h - 2), theme.primary_bg);
+                        c.fill_rect(r.x + 1, r.y + 1, u(r.w - 2), u(r.h - 2), sc.accent);
                     } else if is_hov {
-                        c.fill_rect(
-                            r.x + 1,
-                            r.y + 1,
-                            u(r.w - 2),
-                            u(r.h - 2),
-                            theme.form.button_hover,
-                        );
+                        c.fill_rect(r.x + 1, r.y + 1, u(r.w - 2), u(r.h - 2), sc.hover_bg);
                     }
                     let s = n.to_string();
                     let tw = text.width(&s, em);
-                    let fg = if is_sel {
-                        theme.primary_text
-                    } else {
-                        theme.text
-                    };
+                    let fg = if is_sel { sc.icon_on } else { sc.icon };
                     text.draw(c, r.x + (r.w - tw) / 2, r.y + (r.h - lh) / 2, &s, em, fg);
                 }
             }
             PopupSpec::CornerRadius { value, max, .. } => {
                 let label = tr("圆角半径");
                 let lw = text.width(label, em);
-                text.draw(c, 10, (h - lh) / 2, label, em, theme.text);
-                let (lo, hi, minus_r, val_r, plus_r) = corner_parts(w, h, lw);
+                text.draw(c, 8, (h - lh) / 2, label, em, sc.icon);
+                let (lo, hi, spin_r) = corner_parts(w, h, lw);
                 draw_mini_slider(c, lo, hi, h / 2, *value as f64 / (*max).max(1) as f64);
-                draw_spin_group(
-                    c,
-                    text,
-                    em,
-                    minus_r,
-                    val_r,
-                    plus_r,
-                    &format!("{value}"),
-                    hover,
-                );
+                draw_compact_spinbox(c, text, em, spin_r, &format!("{value}"), hover, &sc);
             }
             PopupSpec::ColorPicker {
                 h: hue,
@@ -471,13 +477,7 @@ impl PopupSpec {
                             col | 0xFF00_0000,
                         );
                     } else {
-                        c.fill_rect(
-                            sr_rect.x,
-                            sr_rect.y,
-                            u(sr_rect.w),
-                            u(sr_rect.h),
-                            theme.form.field_bg,
-                        );
+                        draw_checker_rect(c, sr_rect, 4);
                     }
                     let is_hov = hover.is_some_and(|(hx, hy)| sr_rect.contains(hx, hy));
                     stroke_1px(
@@ -498,7 +498,7 @@ impl PopupSpec {
                 auto,
                 ..
             } => {
-                let row_h = (em as i32 * 2 + 4).max(30);
+                let row_h = (em as i32 * 2).max(28);
                 let r0 = Rect::new(8, 8, w - 16, row_h);
                 let cb = checkbox_rect(r0, em);
                 draw_checkbox(c, cb, *enabled);
@@ -508,20 +508,11 @@ impl PopupSpec {
                     r0.y + (r0.h - lh) / 2,
                     tr("文字描边"),
                     em,
-                    theme.text,
+                    sc.icon,
                 );
-                let (minus_r, val_r, plus_r) = spin_rects_right(r0);
-                draw_spin_group(
-                    c,
-                    text,
-                    em,
-                    minus_r,
-                    val_r,
-                    plus_r,
-                    &format!("{width}"),
-                    hover,
-                );
-                let sw_y = r0.bottom() + 6;
+                let spin_r = compact_spin_rect(r0);
+                draw_compact_spinbox(c, text, em, spin_r, &format!("{width}"), hover, &sc);
+                let sw_y = r0.bottom() + 5;
                 draw_auto_and_swatches(c, text, em, 8, sw_y, w - 16, *auto, *color, hover);
             }
             PopupSpec::TextBg {
@@ -531,19 +522,12 @@ impl PopupSpec {
                 auto,
                 ..
             } => {
-                let row_h = (em as i32 * 2 + 4).max(30);
+                let row_h = (em as i32 * 2).max(28);
                 let r0 = Rect::new(8, 8, w - 16, row_h);
                 let cb = checkbox_rect(r0, em);
                 draw_checkbox(c, cb, *enabled);
                 let lbl = tr("背景色块");
-                text.draw(
-                    c,
-                    cb.right() + 7,
-                    r0.y + (r0.h - lh) / 2,
-                    lbl,
-                    em,
-                    theme.text,
-                );
+                text.draw(c, cb.right() + 7, r0.y + (r0.h - lh) / 2, lbl, em, sc.icon);
                 let (lo, hi) = text_bg_slider_span(r0, em);
                 draw_mini_slider(c, lo, hi, r0.y + r0.h / 2, f64::from(*alpha) / 255.0);
                 let pct = format!("{}%", (f64::from(*alpha) * 100.0 / 255.0).round() as u32);
@@ -554,9 +538,9 @@ impl PopupSpec {
                     r0.y + (r0.h - lh) / 2,
                     &pct,
                     em,
-                    theme.text,
+                    sc.icon,
                 );
-                let sw_y = r0.bottom() + 6;
+                let sw_y = r0.bottom() + 5;
                 draw_auto_and_swatches(c, text, em, 8, sw_y, w - 16, *auto, *color, hover);
             }
             PopupSpec::OutputMenu {
@@ -569,18 +553,18 @@ impl PopupSpec {
                 picking_color,
                 ..
             } => {
-                let hdr_h = (em as i32 + 10).max(22);
+                let hdr_h = (em as i32 + 8).max(22);
                 text.draw(
                     c,
                     10,
-                    8 + (hdr_h - lh) / 2,
+                    6 + (hdr_h - lh) / 2,
                     tr("输出选项："),
                     em,
                     theme.muted,
                 );
-                let row_h = (em as i32 * 2 + 8).max(34);
-                let r0 = Rect::new(8, 8 + hdr_h, w - 16, row_h);
-                let r1 = Rect::new(8, 8 + hdr_h + row_h, w - 16, row_h);
+                let row_h = (em as i32 * 2 + 2).max(30);
+                let r0 = Rect::new(8, 6 + hdr_h, w - 16, row_h);
+                let r1 = Rect::new(8, 6 + hdr_h + row_h, w - 16, row_h);
                 draw_output_row(
                     c,
                     text,
@@ -590,10 +574,9 @@ impl PopupSpec {
                     *shadow_on,
                     *shadow_px,
                     *shadow_color,
-                    2,
-                    64,
                     *picking_color == 1,
                     hover,
+                    &sc,
                 );
                 draw_output_row(
                     c,
@@ -604,10 +587,9 @@ impl PopupSpec {
                     *border_on,
                     *border_px,
                     *border_color,
-                    1,
-                    32,
                     *picking_color == 2,
                     hover,
+                    &sc,
                 );
                 if *picking_color != 0 {
                     let active_col = if *picking_color == 1 {
@@ -635,7 +617,7 @@ impl PopupSpec {
             PopupSpec::DropList {
                 anchor_id, items, ..
             } => {
-                let row_h = (em as i32 * 2 - 2).max(24);
+                let row_h = (em as i32 * 2 - 4).max(24);
                 let idx = (y - 4) / row_h;
                 if y >= 4 && idx >= 0 && (idx as usize) < items.len() {
                     return (
@@ -646,7 +628,7 @@ impl PopupSpec {
                 (None, PopupDrag::None)
             }
             PopupSpec::CounterGrid { .. } => {
-                let cell = (em as i32 * 2 + 2).max(28);
+                let cell = (em as i32 * 2).max(26);
                 let col = (x - 6) / cell;
                 let row = (y - 6) / cell;
                 if x >= 6 && y >= 6 && (0..4).contains(&col) && (0..5).contains(&row) {
@@ -657,18 +639,10 @@ impl PopupSpec {
             }
             PopupSpec::CornerRadius { value, max, .. } => {
                 let lw = text.width(tr("圆角半径"), em);
-                let (lo, hi, minus_r, _, plus_r) = corner_parts(w, h, lw);
-                if minus_r.contains(x, y) {
-                    return (
-                        Some(PopupAction::SetCornerRadius(value.saturating_sub(2))),
-                        PopupDrag::None,
-                    );
-                }
-                if plus_r.contains(x, y) {
-                    return (
-                        Some(PopupAction::SetCornerRadius((*value + 2).min(*max))),
-                        PopupDrag::None,
-                    );
+                let (lo, hi, spin_r) = corner_parts(w, h, lw);
+                if let Some(dir) = hit_compact_spinbox(spin_r, x, y) {
+                    let next = (*value as i32 + dir * 2).clamp(0, *max as i32) as usize;
+                    return (Some(PopupAction::SetCornerRadius(next)), PopupDrag::None);
                 }
                 let val = slider_from_x(x, lo, hi, 0, *max);
                 (
@@ -717,34 +691,27 @@ impl PopupSpec {
                 (None, PopupDrag::None)
             }
             PopupSpec::TextOutline { width, .. } => {
-                let row_h = (em as i32 * 2 + 4).max(30);
+                let row_h = (em as i32 * 2).max(28);
                 let r0 = Rect::new(8, 8, w - 16, row_h);
                 if r0.contains(x, y) {
-                    let (minus_r, _, plus_r) = spin_rects_right(r0);
-                    if minus_r.contains(x, y) {
+                    let spin_r = compact_spin_rect(r0);
+                    if let Some(dir) = hit_compact_spinbox(spin_r, x, y) {
+                        let next = (*width as i32 + dir).clamp(1, 8) as usize;
                         return (
-                            Some(PopupAction::SetTextOutlineWidth(
-                                width.saturating_sub(1).max(1),
-                            )),
-                            PopupDrag::None,
-                        );
-                    }
-                    if plus_r.contains(x, y) {
-                        return (
-                            Some(PopupAction::SetTextOutlineWidth((*width + 1).min(8))),
+                            Some(PopupAction::SetTextOutlineWidth(next)),
                             PopupDrag::None,
                         );
                     }
                     return (Some(PopupAction::ToggleTextOutline), PopupDrag::None);
                 }
-                let sw_y = r0.bottom() + 6;
+                let sw_y = r0.bottom() + 5;
                 if let Some(hit) = hit_auto_or_swatch(text, em, 8, sw_y, w - 16, x, y) {
                     return (Some(PopupAction::SetTextOutlineColor(hit)), PopupDrag::None);
                 }
                 (None, PopupDrag::None)
             }
             PopupSpec::TextBg { .. } => {
-                let row_h = (em as i32 * 2 + 4).max(30);
+                let row_h = (em as i32 * 2).max(28);
                 let r0 = Rect::new(8, 8, w - 16, row_h);
                 if r0.contains(x, y) {
                     let (lo, hi) = text_bg_slider_span(r0, em);
@@ -754,7 +721,7 @@ impl PopupSpec {
                     }
                     return (Some(PopupAction::ToggleTextBg), PopupDrag::None);
                 }
-                let sw_y = r0.bottom() + 6;
+                let sw_y = r0.bottom() + 5;
                 if let Some(hit) = hit_auto_or_swatch(text, em, 8, sw_y, w - 16, x, y) {
                     return (Some(PopupAction::SetTextBgColor(hit)), PopupDrag::None);
                 }
@@ -766,12 +733,12 @@ impl PopupSpec {
                 picking_color,
                 ..
             } => {
-                let hdr_h = (em as i32 + 10).max(22);
-                let row_h = (em as i32 * 2 + 8).max(34);
-                let r0 = Rect::new(8, 8 + hdr_h, w - 16, row_h);
-                let r1 = Rect::new(8, 8 + hdr_h + row_h, w - 16, row_h);
+                let hdr_h = (em as i32 + 8).max(22);
+                let row_h = (em as i32 * 2 + 2).max(30);
+                let r0 = Rect::new(8, 6 + hdr_h, w - 16, row_h);
+                let r1 = Rect::new(8, 6 + hdr_h + row_h, w - 16, row_h);
                 if r0.contains(x, y) {
-                    let (cb, lo, hi, minus_r, _, plus_r, sw_r) = output_row_parts(r0, em);
+                    let (_cb, spin_r, sw_r) = output_row_parts(r0, em);
                     if sw_r.contains(x, y) {
                         return (
                             Some(PopupAction::ToggleOutputColorPicker(
@@ -780,26 +747,14 @@ impl PopupSpec {
                             PopupDrag::None,
                         );
                     }
-                    if minus_r.contains(x, y) {
-                        return (
-                            Some(PopupAction::SetShadowPx(shadow_px.saturating_sub(2).max(2))),
-                            PopupDrag::None,
-                        );
+                    if let Some(dir) = hit_compact_spinbox(spin_r, x, y) {
+                        let next = (*shadow_px as i32 + dir * 2).clamp(2, 64) as usize;
+                        return (Some(PopupAction::SetShadowPx(next)), PopupDrag::None);
                     }
-                    if plus_r.contains(x, y) {
-                        return (
-                            Some(PopupAction::SetShadowPx((*shadow_px + 2).min(64))),
-                            PopupDrag::None,
-                        );
-                    }
-                    if x <= cb.right() + em as i32 * 3 {
-                        return (Some(PopupAction::ToggleShadow), PopupDrag::None);
-                    }
-                    let px = slider_from_x(x, lo, hi, 2, 64);
-                    return (Some(PopupAction::SetShadowPx(px)), PopupDrag::ShadowSlider);
+                    return (Some(PopupAction::ToggleShadow), PopupDrag::None);
                 }
                 if r1.contains(x, y) {
-                    let (cb, lo, hi, minus_r, _, plus_r, sw_r) = output_row_parts(r1, em);
+                    let (_cb, spin_r, sw_r) = output_row_parts(r1, em);
                     if sw_r.contains(x, y) {
                         return (
                             Some(PopupAction::ToggleOutputColorPicker(
@@ -808,23 +763,11 @@ impl PopupSpec {
                             PopupDrag::None,
                         );
                     }
-                    if minus_r.contains(x, y) {
-                        return (
-                            Some(PopupAction::SetBorderPx(border_px.saturating_sub(1).max(1))),
-                            PopupDrag::None,
-                        );
+                    if let Some(dir) = hit_compact_spinbox(spin_r, x, y) {
+                        let next = (*border_px as i32 + dir).clamp(1, 32) as usize;
+                        return (Some(PopupAction::SetBorderPx(next)), PopupDrag::None);
                     }
-                    if plus_r.contains(x, y) {
-                        return (
-                            Some(PopupAction::SetBorderPx((*border_px + 1).min(32))),
-                            PopupDrag::None,
-                        );
-                    }
-                    if x <= cb.right() + em as i32 * 3 {
-                        return (Some(PopupAction::ToggleBorder), PopupDrag::None);
-                    }
-                    let px = slider_from_x(x, lo, hi, 1, 32);
-                    return (Some(PopupAction::SetBorderPx(px)), PopupDrag::BorderSlider);
+                    return (Some(PopupAction::ToggleBorder), PopupDrag::None);
                 }
                 if *picking_color != 0 {
                     if let Some(col) = hit_mini_swatch(10, r1.bottom() + 5, w - 20, x, y) {
@@ -854,7 +797,7 @@ impl PopupSpec {
         match (self, drag) {
             (PopupSpec::CornerRadius { max, .. }, PopupDrag::CornerSlider) => {
                 let lw = text.width(tr("圆角半径"), em);
-                let (lo, hi, _, _, _) = corner_parts(w, h, lw);
+                let (lo, hi, _) = corner_parts(w, h, lw);
                 Some(PopupAction::SetCornerRadius(slider_from_x(
                     x, lo, hi, 0, *max,
                 )))
@@ -874,26 +817,12 @@ impl PopupSpec {
                 Some(PopupAction::SetAlpha(alpha_from_x(x, alpha_r)))
             }
             (PopupSpec::TextBg { .. }, PopupDrag::TextBgAlpha) => {
-                let row_h = (em as i32 * 2 + 4).max(30);
+                let row_h = (em as i32 * 2).max(28);
                 let r0 = Rect::new(8, 8, w - 16, row_h);
                 let (lo, hi) = text_bg_slider_span(r0, em);
                 Some(PopupAction::SetTextBgAlpha(
                     slider_from_x(x, lo, hi, 26, 255) as u8,
                 ))
-            }
-            (PopupSpec::OutputMenu { .. }, PopupDrag::ShadowSlider) => {
-                let hdr_h = (em as i32 + 10).max(22);
-                let row_h = (em as i32 * 2 + 8).max(34);
-                let r0 = Rect::new(8, 8 + hdr_h, w - 16, row_h);
-                let (_, lo, hi, _, _, _, _) = output_row_parts(r0, em);
-                Some(PopupAction::SetShadowPx(slider_from_x(x, lo, hi, 2, 64)))
-            }
-            (PopupSpec::OutputMenu { .. }, PopupDrag::BorderSlider) => {
-                let hdr_h = (em as i32 + 10).max(22);
-                let row_h = (em as i32 * 2 + 8).max(34);
-                let r1 = Rect::new(8, 8 + hdr_h + row_h, w - 16, row_h);
-                let (_, lo, hi, _, _, _, _) = output_row_parts(r1, em);
-                Some(PopupAction::SetBorderPx(slider_from_x(x, lo, hi, 1, 32)))
             }
             _ => None,
         }
@@ -919,9 +848,9 @@ impl PopupSpec {
                 border_px,
                 ..
             } => {
-                let hdr_h = (em as i32 + 10).max(22);
-                let row_h = (em as i32 * 2 + 8).max(34);
-                if y < 8 + hdr_h + row_h {
+                let hdr_h = (em as i32 + 8).max(22);
+                let row_h = (em as i32 * 2 + 2).max(30);
+                if y < 6 + hdr_h + row_h {
                     let next = (*shadow_px as i32 + delta * 2).clamp(2, 64) as usize;
                     Some(PopupAction::SetShadowPx(next))
                 } else {
@@ -958,105 +887,104 @@ fn checkbox_rect(row: Rect, em: u32) -> Rect {
 }
 
 fn draw_checkbox(c: &mut Canvas, cb: Rect, on: bool) {
-    let theme = c.theme;
+    let sc = StripColors::from_theme(c.theme);
     if on {
-        c.fill_round_rect(cb.x, cb.y, u(cb.w), u(cb.h), 3, theme.primary_bg);
+        c.fill_round_rect(cb.x, cb.y, u(cb.w), u(cb.h), 2, sc.accent);
         let mask = icons::render(Icon::Check, u(cb.w));
-        c.blit_mask(cb.x, cb.y, u(cb.w), u(cb.h), &mask, theme.primary_text);
+        c.blit_mask(cb.x, cb.y, u(cb.w), u(cb.h), &mask, sc.icon_on);
     } else {
-        c.fill_round_rect(cb.x, cb.y, u(cb.w), u(cb.h), 3, theme.form.field_bg);
-        stroke_1px(c, cb, theme.form.field_edge);
+        c.fill_round_rect(cb.x, cb.y, u(cb.w), u(cb.h), 2, sc.combo_bg);
+        stroke_1px(c, cb, sc.combo_edge);
     }
 }
 
 fn draw_mini_slider(c: &mut Canvas, lo: i32, hi: i32, cy: i32, frac: f64) {
     let theme = c.theme;
+    let sc = StripColors::from_theme(theme);
     let frac = frac.clamp(0.0, 1.0);
     let tx = lo + ((hi - lo) as f64 * frac).round() as i32;
-    c.fill_round_rect(lo, cy - 1, u(hi - lo), 3, 1, theme.form.track);
+    c.fill_rect(lo, cy - 1, u(hi - lo), 2, theme.form.track);
     if tx > lo {
-        c.fill_round_rect(lo, cy - 1, u(tx - lo), 3, 1, theme.primary_bg);
+        c.fill_rect(lo, cy - 1, u(tx - lo), 2, sc.accent);
     }
-    c.fill_round_rect(tx - 5, cy - 5, 11, 11, 5, theme.primary_bg);
-    c.fill_round_rect(tx - 3, cy - 3, 7, 7, 3, theme.primary_text);
+    c.fill_round_rect(tx - 5, cy - 5, 11, 11, 5, sc.accent);
+    c.fill_round_rect(tx - 3, cy - 3, 7, 7, 3, 0xFFFF_FFFF);
 }
 
-fn spin_rects_right(row: Rect) -> (Rect, Rect, Rect) {
+fn compact_spin_rect(row: Rect) -> Rect {
     let h = 22;
-    let y = row.y + (row.h - h) / 2;
-    let plus_r = Rect::new(row.right() - 20, y, 20, h);
-    let val_r = Rect::new(plus_r.x - 30, y, 30, h);
-    let minus_r = Rect::new(val_r.x - 20, y, 20, h);
-    (minus_r, val_r, plus_r)
+    let w = 46;
+    Rect::new(row.right() - w, row.y + (row.h - h) / 2, w, h)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn draw_spin_group(
+fn hit_compact_spinbox(r: Rect, x: i32, y: i32) -> Option<i32> {
+    if !r.contains(x, y) {
+        return None;
+    }
+    if x >= r.right() - 16 {
+        if y < r.y + r.h / 2 {
+            Some(1)
+        } else {
+            Some(-1)
+        }
+    } else {
+        None
+    }
+}
+
+fn draw_compact_spinbox(
     c: &mut Canvas,
     text: &mut Text,
     em: u32,
-    minus_r: Rect,
-    val_r: Rect,
-    plus_r: Rect,
+    r: Rect,
     val_str: &str,
     hover: Option<(i32, i32)>,
+    sc: &StripColors,
 ) {
-    let theme = c.theme;
     let lh = text.line_height(em);
-    for (r, glyph) in [(minus_r, "-"), (plus_r, "+")] {
-        let hov = hover.is_some_and(|(hx, hy)| r.contains(hx, hy));
-        c.fill_rect(
-            r.x,
-            r.y,
-            u(r.w),
-            u(r.h),
-            if hov {
-                theme.form.button_hover
-            } else {
-                theme.form.button_bg
-            },
-        );
-        stroke_1px(c, r, theme.form.field_edge);
-        let gw = text.width(glyph, em);
-        text.draw(
-            c,
-            r.x + (r.w - gw) / 2,
-            r.y + (r.h - lh) / 2,
-            glyph,
-            em,
-            theme.text,
-        );
+    let btn_x = r.right() - 16;
+    c.fill_rect(r.x, r.y, u(r.w), u(r.h), sc.combo_bg);
+    if let Some((hx, hy)) = hover {
+        if hx >= btn_x && hx < r.right() && hy >= r.y && hy < r.bottom() {
+            let half = r.h / 2;
+            let hy0 = if hy < r.y + half { r.y } else { r.y + half };
+            c.fill_rect(btn_x, hy0, 16, u(half), sc.combo_chev_hover);
+        }
     }
-    c.fill_rect(
-        val_r.x,
-        val_r.y,
-        u(val_r.w),
-        u(val_r.h),
-        theme.form.field_bg,
-    );
-    stroke_1px(c, val_r, theme.form.field_edge);
+    c.fill_rect(btn_x, r.y + 1, 1, u(r.h - 2), sc.combo_edge);
+    stroke_1px(c, r, sc.combo_edge);
     let vw = text.width(val_str, em);
+    let num_area_w = btn_x - r.x;
     text.draw(
         c,
-        val_r.x + (val_r.w - vw) / 2,
-        val_r.y + (val_r.h - lh) / 2,
+        r.x + (num_area_w - vw) / 2,
+        r.y + (r.h - lh) / 2,
         val_str,
         em,
-        theme.text,
+        sc.icon,
     );
+    // Stacked ▲ / ▼ micro-triangles in the right 16px compartment.
+    let cx = btn_x + 8;
+    let cy_up = r.y + r.h / 4 + 1;
+    let cy_dn = r.y + (r.h * 3) / 4 - 1;
+    for row in 0..3i32 {
+        let w = (1 + row * 2) as usize;
+        c.fill_rect(cx - row, cy_up - 1 + row, w, 1, sc.icon);
+        c.fill_rect(cx - row, cy_dn + 1 - row, w, 1, sc.icon);
+    }
 }
 
-fn corner_parts(w: i32, h: i32, label_w: i32) -> (i32, i32, Rect, Rect, Rect) {
+fn corner_parts(w: i32, h: i32, label_w: i32) -> (i32, i32, Rect) {
     let r = Rect::new(0, 0, w - 8, h);
-    let (minus_r, val_r, plus_r) = spin_rects_right(r);
-    let lo = (10 + label_w + 12).min(minus_r.x - 24);
-    let hi = (minus_r.x - 10).max(lo + 16);
-    (lo, hi, minus_r, val_r, plus_r)
+    let spin_r = compact_spin_rect(r);
+    let lo = (8 + label_w + 10).min(spin_r.x - 24);
+    let hi = (spin_r.x - 10).max(lo + 16);
+    (lo, hi, spin_r)
 }
 
 fn text_bg_slider_span(row: Rect, em: u32) -> (i32, i32) {
-    let lo = row.x + em as i32 * 5 + 10;
-    let hi = (row.right() - em as i32 * 3 - 6).max(lo + 20);
+    let lo = row.x + em as i32 * 5 + 8;
+    let hi = (row.right() - em as i32 * 3 - 4).max(lo + 20);
     (lo, hi)
 }
 
@@ -1082,17 +1010,15 @@ fn color_picker_rects(w: i32, h: i32, em: u32) -> (Rect, Rect, Rect, Rect, Rect)
     (sv_r, hue_r, alpha_r, foot_r, slots_r)
 }
 
-fn output_row_parts(row: Rect, em: u32) -> (Rect, i32, i32, Rect, Rect, Rect, Rect) {
+fn output_row_parts(row: Rect, em: u32) -> (Rect, Rect, Rect) {
     let em = em as i32;
-    let cb_s = (em + 2).clamp(14, 20);
+    let cb_s = (em + 2).clamp(14, 18);
     let cb = Rect::new(row.x + 2, row.y + (row.h - cb_s) / 2, cb_s, cb_s);
-    let sw_s = 22;
+    let sw_s = 20;
     let sw = Rect::new(row.right() - sw_s, row.y + (row.h - sw_s) / 2, sw_s, sw_s);
-    let spin_outer = Rect::new(row.x, row.y, sw.x - row.x - 6, row.h);
-    let (minus_r, val_r, plus_r) = spin_rects_right(spin_outer);
-    let lo = cb.right() + em * 3 + 10;
-    let hi = (minus_r.x - 10).max(lo + 20);
-    (cb, lo, hi, minus_r, val_r, plus_r, sw)
+    let spin_outer = Rect::new(row.x, row.y, sw.x - row.x - 8, row.h);
+    let spin_r = compact_spin_rect(spin_outer);
+    (cb, spin_r, sw)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1105,21 +1031,19 @@ fn draw_output_row(
     on: bool,
     val: usize,
     color: u32,
-    min: usize,
-    max: usize,
     picking: bool,
     hover: Option<(i32, i32)>,
+    sc: &StripColors,
 ) {
     let theme = c.theme;
     let lh = text.line_height(em);
-    let (cb, lo, hi, minus_r, val_r, plus_r, sw_r) = output_row_parts(row, em);
+    let (cb, spin_r, sw_r) = output_row_parts(row, em);
     if hover.is_some_and(|(hx, hy)| row.contains(hx, hy)) {
-        c.fill_round_rect(
+        c.fill_rect(
             row.x,
             row.y + 1,
             u(row.w),
             u(row.h - 2),
-            3,
             theme.form.row_focus,
         );
     }
@@ -1130,29 +1054,19 @@ fn draw_output_row(
         row.y + (row.h - lh) / 2,
         label,
         em,
-        theme.text,
+        sc.icon,
     );
-    let frac = (val.saturating_sub(min) as f64) / (max.saturating_sub(min)).max(1) as f64;
-    draw_mini_slider(c, lo, hi, row.y + row.h / 2, frac);
-    draw_spin_group(
-        c,
-        text,
-        em,
-        minus_r,
-        val_r,
-        plus_r,
-        &format!("{val}"),
-        hover,
-    );
+    draw_compact_spinbox(c, text, em, spin_r, &format!("{val}"), hover, sc);
     c.fill_rect(sw_r.x, sw_r.y, u(sw_r.w), u(sw_r.h), color | 0xFF00_0000);
+    draw_rainbow_corner(c, sw_r);
     let sw_hov = hover.is_some_and(|(hx, hy)| sw_r.contains(hx, hy));
     stroke_1px(
         c,
         sw_r,
         if picking || sw_hov {
-            theme.primary_bg
+            sc.accent
         } else {
-            theme.form.field_edge
+            sc.cur_edge
         },
     );
 }
