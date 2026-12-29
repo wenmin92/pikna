@@ -116,9 +116,9 @@ On every push, CI builds a release on three platforms and measures it; going ove
 
 | Platform | Budget |
 | --- | --- |
-| Windows | 12.5 MiB |
-| Linux | 14.5 MiB |
-| macOS | 9.5 MiB |
+| Windows | 14.5 MiB |
+| Linux | 17 MiB |
+| macOS | 12 MiB |
 | `pikna.com` | 400 KB |
 
 It is a tripwire, not a target: its job is to make every increase a conscious decision. When a feature needs more room, the budget is raised in the same commit, and the commit message says what the measured cost was and what it buys. The times it has been raised (each pair of numbers is the Windows and the Linux budget, in that order):
@@ -131,6 +131,7 @@ It is a tripwire, not a target: its job is to make every increase a conscious de
 - macOS 9 → 9.5 MiB: the on-disk thumbnail cache (#28, slice 2; measured cost on Windows 23,552 bytes; after the thumbnail badges macOS had only 23 KiB of headroom left, so the same code would have turned its gate red). Raised following the #30 policy: leave room for platform noise instead of shaving bytes off features.
 - Linux 14 → 14.5 MiB: the first-run keymap preset chooser (#29, slice 3; measured cost on Windows 53,248 bytes; after slices 1+2 x86_64 had only 44,296 bytes of headroom left, so the same code would have gone red there). Same #30 policy; the remaining preset slices are small, but the floating title bar planned next is not, and a nearly red gate only gets in the way.
 - Windows 12 → 12.5 MiB: the accessibility work (#35; the ten batches recorded in `docs/size.md` together cost about 60 KiB and left only 67,072 bytes of headroom, so even a small fix could trip the gate). Per the maintainer’s #30 policy — loosen the budget a bit when it does not fit rather than shaving bytes off features — only the pressured Windows leg rises, while Linux and macOS keep their headroom.
+- Windows 12.5 → 14.5 MiB, Linux 14.5 → 17 MiB, macOS 9.5 → 12 MiB: AVIF output (#24/#30; `ravif` embedded with threading and assembly, CI-measured at +2,082,304 bytes on Windows, +2,178,632 on Linux x86_64, +1,262,888 on ARM64 and +1,097,456 on macOS; the assembly is what makes encoding speeds practical). All three platforms rise in proportion per the #30 decision.
 
 ## Why the platforms differ in size
 
@@ -154,4 +155,4 @@ The release profile is in the root [`Cargo.toml`](../../Cargo.toml): `opt-level 
 
 When you add a new format to Pikna, add a row to `tools/size-matrix.ps1` and write the measured cost into the tables above and into the commit message; see [Contributing](../../CONTRIBUTING.md#adding-an-image-format).
 
-<!-- translated-from: 5b143f4a7938 -->
+<!-- translated-from: 95b457a13bcf -->

@@ -95,4 +95,4 @@ These things must be decided by someone and will change what is written above; e
 - The same experience on all three systems; what one system cannot do is written into the known limitations and not quietly left out.
 - Every feature states how far it has been verified; what nobody has used on a real device is said to be unverified.
 
-<!-- translated-from: 0069cceee761 -->
+<!-- translated-from: 528b1d1fe355 -->

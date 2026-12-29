@@ -161,4 +161,4 @@ If the service starts and the runner is online in GitHub again, stop here.
 - After the reboot on 2026-12-24, the security intelligence version was already `1.467.146.0`, and a minimal PowerShell command exited in about one second. Whether the recovery came from the reboot or the new signature version was not proven separately.
 - If it happens again, save a minimal reproduction, process creation times and a dump stack before cleaning up or disabling any automation. The fuller machine-level evidence is in the maintainer’s private devcon machine archive; public records should contain only the conclusion and shareable evidence.
 
-<!-- translated-from: e8ca158dc68e -->
+<!-- translated-from: f238af3f2f65 -->
