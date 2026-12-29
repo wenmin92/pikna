@@ -2148,10 +2148,10 @@ fn segments_strip_hit_and_activation() {
     let icons = vec![
         Icon::Pen,
         Icon::Marker,
-        Icon::Line,
-        Icon::Arrow,
-        Icon::Polyline,
-        Icon::Rect,
+        Icon::LineArrow,
+        Icon::ShapeGroup,
+        Icon::Counter,
+        Icon::Magnifier,
         Icon::Ellipse,
         Icon::Mosaic,
         Icon::TextT,
@@ -2188,7 +2188,7 @@ fn segments_strip_hit_and_activation() {
             Seg::SizeDots {
                 values: vec![2, 4, 6, 10, 16],
                 max_val: 64,
-                selected: 1,
+                selected: Some(1),
                 names: (0..5).map(|i| format!("w{i}")).collect(),
             },
             Seg::Sep,
@@ -2245,7 +2245,7 @@ fn segments_strip_keyboard_enter_wheel_and_set_field_persistence() {
             "",
             vec![
                 Seg::Icons {
-                    icons: vec![Icon::Pen, Icon::Marker, Icon::Line],
+                    icons: vec![Icon::Pen, Icon::Marker, Icon::LineArrow],
                     names: vec!["pen".into(), "marker".into(), "line".into()],
                     selected: sel,
                 },
@@ -2266,7 +2266,7 @@ fn segments_strip_keyboard_enter_wheel_and_set_field_persistence() {
                 Seg::SizeDots {
                     values: vec![2, 4, 6, 10, 16],
                     max_val: 64,
-                    selected: rung,
+                    selected: Some(rung),
                     names: (0..5).map(|i| format!("width {i}")).collect(),
                 },
                 Seg::Sep,

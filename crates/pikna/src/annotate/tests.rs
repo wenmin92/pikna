@@ -156,7 +156,7 @@ fn line_tool_toggles_arrow_supports_eight_caps_and_polyline() {
     let mut s = session();
     s.set_tool(Tool::Line);
     assert!(s.arrow_on());
-    assert_eq!(s.end_cap(), CapStyle::SharpArrow);
+    assert_eq!(s.end_cap(), CapStyle::TaperedArrow);
 
     // Drag creates editable line/arrow; Tab turns arrow off and on cleanly.
     drag_stroke_with(&mut s, (10.0, 40.0), (60.0, 43.0), true);
@@ -169,7 +169,7 @@ fn line_tool_toggles_arrow_supports_eight_caps_and_polyline() {
     else {
         panic!("expected pending line");
     };
-    assert_eq!(*end_cap, CapStyle::SharpArrow);
+    assert_eq!(*end_cap, CapStyle::TaperedArrow);
     assert!(
         (from.1 - to.1).abs() < 0.5,
         "Shift snaps nearly-horizontal line to 0 deg"
@@ -219,10 +219,17 @@ fn mosaic_supports_rect_ellipse_freehand_and_gaussian_blur_toggle() {
     let mut s = session();
     s.set_tool(Tool::Mosaic);
     assert!(!s.mosaic_blur());
+    assert_eq!(s.mosaic_area(), BrushArea::Freehand);
 
-    // Rect mosaic
-    drag_stroke(&mut s, (10.0, 10.0), (40.0, 40.0));
+    // Freehand mosaic brush
+    drag_stroke(&mut s, (15.0, 60.0), (85.0, 65.0));
     assert_eq!(s.patches().count(), 1);
+
+    // Cycle to Rect mosaic
+    assert!(s.cycle_sub_mode());
+    assert_eq!(s.mosaic_area(), BrushArea::Rect);
+    drag_stroke(&mut s, (10.0, 10.0), (40.0, 40.0));
+    assert_eq!(s.patches().count(), 2);
 
     // Toggle to Blur + Ellipse + adjust strength
     assert!(s.toggle_mosaic_blur());
@@ -233,13 +240,38 @@ fn mosaic_supports_rect_ellipse_freehand_and_gaussian_blur_toggle() {
     assert!(s.cycle_sub_mode());
     assert_eq!(s.mosaic_area(), BrushArea::Ellipse);
     drag_stroke(&mut s, (50.0, 10.0), (90.0, 45.0));
-    assert_eq!(s.patches().count(), 2);
-
-    // Cycle to Freehand brush blur
-    assert!(s.cycle_sub_mode());
-    assert_eq!(s.mosaic_area(), BrushArea::Freehand);
-    drag_stroke(&mut s, (15.0, 60.0), (85.0, 65.0));
     assert_eq!(s.patches().count(), 3);
+}
+
+#[test]
+fn marker_supports_freehand_rect_and_ellipse_translucent_highlight() {
+    let mut s = session();
+    s.set_tool(Tool::Marker);
+    assert_eq!(s.marker_area(), BrushArea::Freehand);
+    assert_eq!(s.width_slots(), &[14, 20, 26, 32, 38]);
+
+    // Rect translucent highlight
+    s.set_marker_area(BrushArea::Rect);
+    drag_stroke(&mut s, (10.0, 10.0), (50.0, 30.0));
+    assert!(matches!(
+        s.pending(),
+        Some(Pending::Shape {
+            ink: Ink::Rect { filled: true, .. },
+            ..
+        })
+    ));
+    s.right_click();
+    assert!(s
+        .ink_layer()
+        .px
+        .iter()
+        .any(|&p| (p >> 24) > 0 && (p >> 24) < 255));
+
+    // Picking a width dot exits area mode back to Freehand brush (Snipaste UX)
+    s.set_marker_area(BrushArea::Ellipse);
+    s.select_width_slot(2);
+    assert_eq!(s.marker_area(), BrushArea::Freehand);
+    assert_eq!(s.width(), 26);
 }
 
 #[test]

@@ -1,17 +1,239 @@
 //! 表单面板的绘制。
 
 use super::layout::{
-    button_rects, check_box, choice_cells_of, input_box, input_text, list_body, list_item,
-    number_box, progress_bar, scroll_thumb, scroll_track, segments_cells, slider_parts,
+    button_rects, check_box, choice_cells_of, inline_slider_span, input_box, input_text, list_body,
+    list_item, number_box, progress_bar, scroll_thumb, scroll_track, segments_cells, slider_parts,
     slider_span, text_paragraphs, Rect,
 };
 use super::text_input::visible;
 use super::{
-    Button, Check, Choice, Drag, Field, Fmt, Form, Input, List, Number, Progress, Role, Slider,
+    Button, Check, Choice, Drag, DropVisual, Field, Fmt, Form, Input, List, Number, Progress, Role,
+    Slider,
 };
 use crate::ui::canvas::Canvas;
 use crate::ui::icons::{self, Icon};
 use crate::ui::text::Text;
+
+/// Draw a tiny downward chevron (`∨`) centered inside `r`.
+pub(crate) fn draw_chevron(c: &mut Canvas, cx: i32, cy: i32, size: i32, color: u32) {
+    let h = (size / 2).max(2);
+    c.line((cx - h, cy - h / 2), (cx, cy + h - h / 2), 1, color);
+    c.line((cx, cy + h - h / 2), (cx + h, cy - h / 2), 1, color);
+}
+
+/// Draw a filled convex/simple triangle on [`Canvas`] (for crisp arrowheads in dropdowns).
+fn fill_tri(c: &mut Canvas, a: (i32, i32), b: (i32, i32), d: (i32, i32), color: u32) {
+    let min_x = a.0.min(b.0).min(d.0);
+    let max_x = a.0.max(b.0).max(d.0);
+    let min_y = a.1.min(b.1).min(d.1);
+    let max_y = a.1.max(b.1).max(d.1);
+    let edge = |p0: (i32, i32), p1: (i32, i32), px: f32, py: f32| {
+        (px - p0.0 as f32) * (p1.1 - p0.1) as f32 - (py - p0.1 as f32) * (p1.0 - p0.0) as f32
+    };
+    let area = edge(a, b, d.0 as f32, d.1 as f32);
+    if area.abs() < 1e-4 {
+        return;
+    }
+    let w = (max_x - min_x + 1).max(0) as usize;
+    let h = (max_y - min_y + 1).max(0) as usize;
+    if w == 0 || h == 0 {
+        return;
+    }
+    let mut mask = vec![0u8; w * h];
+    for yy in 0..h {
+        for xx in 0..w {
+            let mut hits = 0u32;
+            for &(ox, oy) in &[(-0.25, -0.25), (0.25, -0.25), (-0.25, 0.25), (0.25, 0.25)] {
+                let px = (min_x + xx as i32) as f32 + ox;
+                let py = (min_y + yy as i32) as f32 + oy;
+                if edge(a, b, px, py) * area >= 0.0
+                    && edge(b, d, px, py) * area >= 0.0
+                    && edge(d, a, px, py) * area >= 0.0
+                {
+                    hits += 1;
+                }
+            }
+            mask[yy * w + xx] = (hits * 255 / 4) as u8;
+        }
+    }
+    c.blit_mask(min_x, min_y, w, h, &mask, color);
+}
+
+/// Shared graphical vector renderer for [`DropVisual`] previews — used identically by
+/// both closed toolbar combo boxes and open floating dropdown popups.
+pub(crate) fn draw_drop_visual(
+    c: &mut Canvas,
+    text: &mut Text,
+    em: u32,
+    area: Rect,
+    visual: &DropVisual,
+    color: u32,
+) {
+    let cy = area.y + area.h / 2;
+    let x0 = area.x + 5;
+    let x1 = (area.right() - 4).max(x0 + 6);
+    match visual {
+        DropVisual::LineStyle(style) => {
+            let thick = 2usize;
+            let y = cy - (thick as i32) / 2;
+            match style {
+                pikna_raster::LineStyle::Solid => {
+                    c.fill_rect(x0, y, u(x1 - x0), thick, color);
+                }
+                pikna_raster::LineStyle::Dashed => {
+                    let mut x = x0;
+                    while x < x1 {
+                        let seg = 8.min(x1 - x);
+                        c.fill_rect(x, y, u(seg), thick, color);
+                        x += 12;
+                    }
+                }
+                pikna_raster::LineStyle::Dotted => {
+                    let mut x = x0;
+                    while x < x1 {
+                        let seg = 2.min(x1 - x);
+                        c.fill_rect(x, y, u(seg), thick, color);
+                        x += 5;
+                    }
+                }
+                pikna_raster::LineStyle::DashDot => {
+                    let mut x = x0;
+                    let mut long = true;
+                    while x < x1 {
+                        let seg = if long { 9 } else { 2 }.min(x1 - x);
+                        c.fill_rect(x, y, u(seg), thick, color);
+                        x += seg + 4;
+                        long = !long;
+                    }
+                }
+                pikna_raster::LineStyle::DashDotDot => {
+                    let mut x = x0;
+                    let mut phase = 0u8;
+                    while x < x1 {
+                        let seg = if phase == 0 { 9 } else { 2 }.min(x1 - x);
+                        c.fill_rect(x, y, u(seg), thick, color);
+                        x += seg + 3;
+                        phase = (phase + 1) % 3;
+                    }
+                }
+            }
+        }
+        DropVisual::StartCap(cap) | DropVisual::EndCap(cap) => {
+            let is_start = matches!(visual, DropVisual::StartCap(_));
+            let mid_span = (x1 - x0).clamp(12, 24);
+            let lx = area.x + (area.w - mid_span) / 2;
+            let rx = lx + mid_span;
+            let (tip_x, dir) = if is_start { (lx, 1) } else { (rx, -1) };
+            let tail_x = if is_start { rx } else { lx };
+            let head = 7;
+            let wing = 4;
+            match cap {
+                pikna_raster::CapStyle::None => {
+                    c.fill_rect(lx, cy - 1, u(rx - lx), 2, color);
+                }
+                pikna_raster::CapStyle::TBar => {
+                    c.fill_rect(lx, cy - 1, u(rx - lx), 2, color);
+                    c.fill_rect(tip_x - 1, cy - 4, 2, 9, color);
+                }
+                pikna_raster::CapStyle::Dot => {
+                    c.fill_rect(lx.min(rx), cy - 1, u(rx - lx), 2, color);
+                    disc(c, tip_x + dir * 2, cy, 6.5, color);
+                }
+                pikna_raster::CapStyle::Diamond => {
+                    c.fill_rect(lx, cy - 1, u(rx - lx), 2, color);
+                    let cx = tip_x + dir * 3;
+                    fill_tri(c, (cx - 4, cy), (cx, cy - 4), (cx, cy + 4), color);
+                    fill_tri(c, (cx + 4, cy), (cx, cy - 4), (cx, cy + 4), color);
+                }
+                pikna_raster::CapStyle::TaperedArrow => {
+                    // Miniature Snipaste tapered wedge arrow!
+                    let nx = tip_x + dir * (head - 1);
+                    let wx = tip_x + dir * head;
+                    fill_tri(c, (tail_x, cy), (nx, cy - 2), (nx, cy + 2), color);
+                    fill_tri(c, (tip_x, cy), (wx, cy - wing - 1), (nx, cy), color);
+                    fill_tri(c, (tip_x, cy), (nx, cy), (wx, cy + wing + 1), color);
+                }
+                pikna_raster::CapStyle::OpenArrow => {
+                    c.fill_rect(
+                        lx.min(rx - 1) + if is_start { 2 } else { 0 },
+                        cy - 1,
+                        u((rx - lx - 2).max(2)),
+                        2,
+                        color,
+                    );
+                    c.line((tip_x, cy), (tip_x + dir * (head - 1), cy - wing), 2, color);
+                    c.line((tip_x, cy), (tip_x + dir * (head - 1), cy + wing), 2, color);
+                }
+                pikna_raster::CapStyle::StealthArrow => {
+                    let sx0 = if is_start { tip_x + head - 2 } else { lx };
+                    let sx1 = if is_start { rx } else { tip_x - head + 2 };
+                    if sx1 > sx0 {
+                        c.fill_rect(sx0, cy - 1, u(sx1 - sx0), 2, color);
+                    }
+                    let wx = tip_x + dir * (head + 1);
+                    let nx = tip_x + dir * (head - 2);
+                    fill_tri(c, (tip_x, cy), (wx, cy - wing), (nx, cy), color);
+                    fill_tri(c, (tip_x, cy), (nx, cy), (wx, cy + wing), color);
+                }
+                pikna_raster::CapStyle::HollowArrow => {
+                    let bx = tip_x + dir * head;
+                    let sx0 = if is_start { bx } else { lx };
+                    let sx1 = if is_start { rx } else { bx };
+                    if sx1 > sx0 {
+                        c.fill_rect(sx0, cy - 1, u(sx1 - sx0), 2, color);
+                    }
+                    c.line((tip_x, cy), (bx, cy - wing), 1, color);
+                    c.line((tip_x, cy), (bx, cy + wing), 1, color);
+                    c.line((bx, cy - wing), (bx, cy + wing), 1, color);
+                }
+            }
+        }
+        DropVisual::MagConnector(kind) => {
+            let span = (x1 - x0).clamp(16, 28);
+            let lx = area.x + (area.w - span) / 2;
+            let rx = lx + span;
+            match *kind {
+                0 => {
+                    // Plain line / none indicator
+                    c.fill_rect(lx + 3, cy - 1, u((span - 6).max(6)), 2, color);
+                }
+                1 => {
+                    // Dot + connector line (`●──`)
+                    disc(c, lx + 3, cy, 5.5, color);
+                    c.fill_rect(lx + 6, cy - 1, u((rx - (lx + 6)).max(4)), 2, color);
+                }
+                _ => {
+                    // Source box + connector line (`□──`)
+                    let b = Rect::new(lx, cy - 4, 8, 8);
+                    outline(c, b, 0, 1, color);
+                    c.fill_rect(b.right(), cy - 1, u((rx - b.right()).max(4)), 2, color);
+                }
+            }
+        }
+        DropVisual::Text(s) => {
+            let lh = text.line_height(em);
+            let shown = text.ellipsize(s, em, (area.w - 6).max(6));
+            text.draw(c, area.x + 5, area.y + (area.h - lh) / 2, &shown, em, color);
+        }
+    }
+}
+
+/// Draw Snipaste's iconic tiny rainbow triangle in the bottom-right corner of the
+/// Current Color box to afford opening the full 2D color picker.
+fn draw_rainbow_corner(c: &mut Canvas, r: Rect) {
+    let tri = 7i32.min(r.w / 3).max(5);
+    let bx = r.right() - 1;
+    let by = r.bottom() - 1;
+    for dy in 0..tri {
+        for dx in 0..tri {
+            if dx + dy >= tri - 1 {
+                let t = f64::from(dx) / f64::from(tri.max(1));
+                let col = hue_color(t * 0.85);
+                c.fill_rect(bx - tri + 1 + dx, by - tri + 1 + dy, 1, 1, col);
+            }
+        }
+    }
+}
 
 /// 坐标与尺寸转成画布要的无符号数（负数当 0）。
 fn u(v: i32) -> usize {
@@ -127,7 +349,16 @@ impl Form {
                 Field::Text(s) => self.draw_text(c, text, em, s, false, *row),
                 Field::Lead(s) => self.draw_text(c, text, em, s, true, *row),
                 Field::Gap => {}
-                Field::Rule => c.fill_rect(row.x, row.y + row.h / 2, u(row.w), 1, theme.rule),
+                Field::Rule => {
+                    if self.strip && self.dock.is_some() {
+                        c.fill_rect(p.x, row.y, u(p.w), 1, theme.primary_bg);
+                        if row.h >= 2 {
+                            c.fill_rect(p.x, row.y + 1, u(p.w), 1, theme.chrome_rule);
+                        }
+                    } else {
+                        c.fill_rect(row.x, row.y + row.h / 2, u(row.w), 1, theme.rule);
+                    }
+                }
                 Field::Slider(s) => self.draw_slider(c, text, em, i, s, *row),
                 Field::Number(n) => self.draw_number(c, text, em, i, n, *row),
                 Field::Input(t) => self.draw_input(c, text, em, i, t, *row),
@@ -419,8 +650,10 @@ impl Form {
         }
     }
 
-    /// Compact toolbar strip rendering with Snipaste-inspired active highlights,
-    /// inset rounded hover pills, live-sized wheel dots, inline value pills, and 2-row palette.
+    /// Snipaste-faithful flush toolbar strip rendering:
+    /// full-height saturated accent active tiles (`theme.primary_bg` + white icons/dots),
+    /// crisp high-contrast inactive icons (`theme.text`), proportional/numeric size tiles,
+    /// graphical vector dropdown combo boxes, interactive inline sliders, and rainbow-corner palette.
     fn draw_segments(
         &self,
         c: &mut Canvas,
@@ -434,14 +667,20 @@ impl Form {
         let m = &self.m;
         let cells = segments_cells(row, &s.segs, m);
         let lh = text.line_height(em);
-        let r_pill = m.radius().max(4);
+        let flush = self.strip && self.dock.is_some();
+        let r_pill = if flush { 2 } else { m.radius().max(4) };
         for cell in &cells {
             let Some(ci) = cell.cell else {
-                // Subtle centered vertical divider between groups.
+                // Crisp centered vertical divider between groups.
                 let x = cell.rect.x + cell.rect.w / 2;
-                let y0 = cell.rect.y + cell.rect.h / 5;
-                let y1 = cell.rect.y + cell.rect.h * 4 / 5;
-                c.fill_rect(x, y0, 1, u(y1 - y0), theme.rule);
+                let pad_y = (cell.rect.h / 4).max(5);
+                c.fill_rect(
+                    x,
+                    cell.rect.y + pad_y,
+                    1,
+                    u(cell.rect.h - 2 * pad_y),
+                    theme.rule,
+                );
                 continue;
             };
             let seg = &s.segs[cell.seg];
@@ -450,7 +689,16 @@ impl Form {
                 .hover
                 .is_some_and(|h| h.field == i && h.sub == cell.flat);
             let enabled = s.cell_enabled(cell.flat);
-            let inset = Rect::new(r.x + 1, r.y + 2, (r.w - 2).max(1), (r.h - 4).max(1));
+            let tile = if flush {
+                r
+            } else {
+                Rect::new(r.x + 1, r.y + 2, (r.w - 2).max(1), (r.h - 4).max(1))
+            };
+            let icon_side = if flush {
+                (r.h * 58 / 100).clamp(16, 26) as usize
+            } else {
+                ((tile.h - 8).max(12) as usize).min((tile.w - 6).max(12) as usize)
+            };
 
             match seg {
                 crate::ui::form::Seg::Icons {
@@ -458,38 +706,38 @@ impl Form {
                 } => {
                     let on = *selected == ci;
                     if on {
-                        fill(c, inset, r_pill, theme.selection);
-                        outline(c, inset, r_pill, 1, theme.accent);
-                        // Crisp bottom accent indicator bar like Snipaste/Fluent tool strips.
-                        let bw = (inset.w - 10).max(8);
-                        c.fill_rect(
-                            inset.x + (inset.w - bw) / 2,
-                            inset.bottom() - 2,
-                            u(bw),
-                            2,
-                            theme.accent,
-                        );
+                        if flush {
+                            c.fill_rect(tile.x, tile.y, u(tile.w), u(tile.h), theme.primary_bg);
+                        } else {
+                            fill(c, tile, r_pill, theme.primary_bg);
+                        }
                     } else if hovered && enabled {
-                        fill(c, inset, r_pill, theme.form.button_hover);
+                        if flush {
+                            c.fill_rect(
+                                tile.x,
+                                tile.y,
+                                u(tile.w),
+                                u(tile.h),
+                                theme.form.button_hover,
+                            );
+                        } else {
+                            fill(c, tile, r_pill, theme.form.button_hover);
+                        }
                     }
                     if let Some(icon) = icons.get(ci) {
-                        let side =
-                            ((inset.h - 8).max(12) as usize).min((inset.w - 6).max(12) as usize);
-                        let mask = crate::ui::icons::render(*icon, side);
+                        let mask = crate::ui::icons::render(*icon, icon_side);
                         let color = if !enabled {
                             theme.disabled
                         } else if on {
-                            theme.accent
-                        } else if hovered {
-                            theme.text
+                            theme.primary_text
                         } else {
-                            theme.muted
+                            theme.text
                         };
                         c.blit_mask(
-                            r.x + (r.w - side as i32) / 2,
-                            r.y + (r.h - side as i32) / 2,
-                            side,
-                            side,
+                            r.x + (r.w - icon_side as i32) / 2,
+                            r.y + (r.h - icon_side as i32) / 2,
+                            icon_side,
+                            icon_side,
                             &mask,
                             color,
                         );
@@ -497,24 +745,26 @@ impl Form {
                 }
                 crate::ui::form::Seg::Actions { icons, .. } => {
                     if hovered && enabled {
-                        fill(c, inset, r_pill, theme.form.button_hover);
+                        if flush {
+                            c.fill_rect(
+                                tile.x,
+                                tile.y,
+                                u(tile.w),
+                                u(tile.h),
+                                theme.form.button_hover,
+                            );
+                        } else {
+                            fill(c, tile, r_pill, theme.form.button_hover);
+                        }
                     }
                     if let Some(icon) = icons.get(ci) {
-                        let side =
-                            ((inset.h - 8).max(12) as usize).min((inset.w - 6).max(12) as usize);
-                        let mask = crate::ui::icons::render(*icon, side);
-                        let color = if !enabled {
-                            theme.disabled
-                        } else if hovered {
-                            theme.text
-                        } else {
-                            theme.muted
-                        };
+                        let mask = crate::ui::icons::render(*icon, icon_side);
+                        let color = if !enabled { theme.disabled } else { theme.text };
                         c.blit_mask(
-                            r.x + (r.w - side as i32) / 2,
-                            r.y + (r.h - side as i32) / 2,
-                            side,
-                            side,
+                            r.x + (r.w - icon_side as i32) / 2,
+                            r.y + (r.h - icon_side as i32) / 2,
+                            icon_side,
+                            icon_side,
                             &mask,
                             color,
                         );
@@ -523,28 +773,38 @@ impl Form {
                 crate::ui::form::Seg::Toggles { icons, active, .. } => {
                     let on = active.get(ci).copied().unwrap_or(false);
                     if on && enabled {
-                        fill(c, inset, r_pill, theme.primary_bg);
+                        if flush {
+                            c.fill_rect(tile.x, tile.y, u(tile.w), u(tile.h), theme.primary_bg);
+                        } else {
+                            fill(c, tile, r_pill, theme.primary_bg);
+                        }
                     } else if hovered && enabled {
-                        fill(c, inset, r_pill, theme.form.button_hover);
+                        if flush {
+                            c.fill_rect(
+                                tile.x,
+                                tile.y,
+                                u(tile.w),
+                                u(tile.h),
+                                theme.form.button_hover,
+                            );
+                        } else {
+                            fill(c, tile, r_pill, theme.form.button_hover);
+                        }
                     }
                     if let Some(icon) = icons.get(ci) {
-                        let side =
-                            ((inset.h - 8).max(12) as usize).min((inset.w - 6).max(12) as usize);
-                        let mask = crate::ui::icons::render(*icon, side);
+                        let mask = crate::ui::icons::render(*icon, icon_side);
                         let color = if !enabled {
                             theme.disabled
                         } else if on {
                             theme.primary_text
-                        } else if hovered {
-                            theme.text
                         } else {
-                            theme.muted
+                            theme.text
                         };
                         c.blit_mask(
-                            r.x + (r.w - side as i32) / 2,
-                            r.y + (r.h - side as i32) / 2,
-                            side,
-                            side,
+                            r.x + (r.w - icon_side as i32) / 2,
+                            r.y + (r.h - icon_side as i32) / 2,
+                            icon_side,
+                            icon_side,
                             &mask,
                             color,
                         );
@@ -580,32 +840,114 @@ impl Form {
                         );
                     }
                 }
-                crate::ui::form::Seg::SizeDots {
-                    values,
-                    max_val,
-                    selected,
+                crate::ui::form::Seg::Dropdown { visual, open, .. } => {
+                    let box_r = Rect::new(r.x, r.y + 3, r.w, (r.h - 6).max(14));
+                    let bg = if *open {
+                        theme.selection
+                    } else if hovered {
+                        theme.form.button_hover
+                    } else {
+                        theme.form.field_bg
+                    };
+                    fill(c, box_r, 2, bg);
+                    let edge = if *open || hovered {
+                        theme.primary_bg
+                    } else {
+                        theme.form.field_edge
+                    };
+                    outline(c, box_r, 2, 1, edge);
+                    let chev_w = (m.em * 9 / 10).max(14);
+                    let preview_r = Rect::new(
+                        box_r.x + 1,
+                        box_r.y + 1,
+                        (box_r.w - chev_w - 2).max(8),
+                        (box_r.h - 2).max(8),
+                    );
+                    draw_drop_visual(c, text, em, preview_r, visual, theme.text);
+                    draw_chevron(
+                        c,
+                        box_r.right() - chev_w / 2 - 1,
+                        box_r.y + box_r.h / 2,
+                        (m.em / 2).clamp(6, 9),
+                        if *open || hovered {
+                            theme.text
+                        } else {
+                            theme.muted
+                        },
+                    );
+                }
+                crate::ui::form::Seg::InlineSlider {
+                    min,
+                    max,
+                    value,
+                    shown,
                     ..
                 } => {
-                    let on = *selected == ci;
-                    if on {
-                        fill(c, inset, r_pill, theme.selection);
-                    } else if hovered {
-                        fill(c, inset, r_pill, theme.form.button_hover);
-                    }
-                    let val = values.get(ci).copied().unwrap_or(2) as f32;
-                    let cap = (*max_val).max(1) as f32;
-                    // Sqrt scale keeps small widths (2px vs 6px) distinct without letting 64px overflow.
-                    let frac = (val / cap).clamp(0.0, 1.0).sqrt();
-                    let maxd = (inset.h as f32 * 0.64).min(inset.w as f32 * 0.72);
-                    let d = (3.5 + frac * (maxd - 3.5)).max(3.5);
-                    let color = if on {
-                        theme.accent
-                    } else if hovered {
-                        theme.text
+                    let (lo, hi) = inline_slider_span(r, m);
+                    let cy = r.y + r.h / 2;
+                    let th = 3i32;
+                    let frac = if *max > *min {
+                        ((*value - *min) / (*max - *min)).clamp(0.0, 1.0)
                     } else {
-                        theme.muted
+                        0.0
                     };
-                    disc(c, r.x + r.w / 2, r.y + r.h / 2, d, color);
+                    let tx = lo + ((hi - lo) as f64 * frac).round() as i32;
+                    c.fill_round_rect(lo, cy - th / 2, u(hi - lo), u(th), 1, theme.form.track);
+                    if tx > lo {
+                        c.fill_round_rect(lo, cy - th / 2, u(tx - lo), u(th), 1, theme.primary_bg);
+                    }
+                    let active = hovered
+                        || matches!(self.drag, Some(Drag::SegSlider { field, seg, .. }) if field == i && seg == cell.seg);
+                    let tr = if active { 6 } else { 5 };
+                    disc(c, tx, cy, (tr * 2) as f32, theme.primary_bg);
+                    disc(c, tx, cy, ((tr - 2).max(2) * 2) as f32, theme.primary_text);
+                    text.draw(c, hi + 8, r.y + (r.h - lh) / 2, shown, em, theme.text);
+                }
+                crate::ui::form::Seg::SizeDots {
+                    values, selected, ..
+                } => {
+                    let on = *selected == Some(ci);
+                    if on {
+                        if flush {
+                            c.fill_rect(tile.x, tile.y, u(tile.w), u(tile.h), theme.primary_bg);
+                        } else {
+                            fill(c, tile, r_pill, theme.primary_bg);
+                        }
+                    } else if hovered {
+                        if flush {
+                            c.fill_rect(
+                                tile.x,
+                                tile.y,
+                                u(tile.w),
+                                u(tile.h),
+                                theme.form.button_hover,
+                            );
+                        } else {
+                            fill(c, tile, r_pill, theme.form.button_hover);
+                        }
+                    }
+                    let val = values.get(ci).copied().unwrap_or(2);
+                    let fg = if on { theme.primary_text } else { theme.text };
+                    if val >= 20 {
+                        // Snipaste style: large brush sizes (>=20px) show crisp numeric text!
+                        let label = val.to_string();
+                        let num_em = ((em as f32) * 0.92).round().max(10.0) as u32;
+                        let nlh = text.line_height(num_em);
+                        let nw = text.width(&label, num_em);
+                        text.draw(
+                            c,
+                            r.x + (r.w - nw) / 2,
+                            r.y + (r.h - nlh) / 2,
+                            &label,
+                            num_em,
+                            fg,
+                        );
+                    } else {
+                        // Dramatic Snipaste diameter progression for thin-to-bold widths (1..19px).
+                        let maxd = (r.h as f32 * 0.56).min(r.w as f32 * 0.64).min(18.0);
+                        let d = (val as f32 * 0.95 + 1.6).clamp(2.8, maxd);
+                        disc(c, r.x + r.w / 2, r.y + r.h / 2, d, fg);
+                    }
                 }
                 crate::ui::form::Seg::Palette {
                     current,
@@ -615,19 +957,15 @@ impl Form {
                     ..
                 } => {
                     if ci == 0 {
-                        // Large Current Color swatch (opens visual HSV+Hex picker).
-                        fill(c, r, 3, *current | 0xFF00_0000);
-                        outline(
-                            c,
-                            r,
-                            3,
-                            if *picker_open || hovered { 2 } else { 1 },
-                            if *picker_open || hovered {
-                                theme.accent
-                            } else {
-                                theme.form.field_edge
-                            },
-                        );
+                        // Large Current Color box + Snipaste's rainbow bottom-right corner indicator.
+                        c.fill_rect(r.x, r.y, u(r.w), u(r.h), *current | 0xFF00_0000);
+                        draw_rainbow_corner(c, r);
+                        let edge = if *picker_open || hovered {
+                            theme.primary_bg
+                        } else {
+                            theme.form.field_edge
+                        };
+                        outline(c, r, 0, if *picker_open || hovered { 2 } else { 1 }, edge);
                     } else if let Some(&col) = colors.get(ci - 1) {
                         let on = *selected == Some(ci - 1);
                         let sw = Rect::new(r.x + 1, r.y + 1, (r.w - 2).max(1), (r.h - 2).max(1));
@@ -635,15 +973,30 @@ impl Form {
                         if on {
                             let inner_edge = pikna_raster::auto_outline(col);
                             outline(c, sw, 0, 1, inner_edge);
-                            outline(c, r, 1, 1, theme.accent);
+                            outline(c, r, 0, 1, theme.primary_bg);
                         } else if hovered {
-                            outline(c, r, 1, 1, theme.accent);
+                            outline(c, r, 0, 1, theme.primary_bg);
                         } else {
                             outline(c, sw, 0, 1, theme.form.field_edge);
                         }
                     }
                 }
                 crate::ui::form::Seg::Sep => {}
+            }
+        }
+        // In flush strip mode, if this row has trailing drag space on the right
+        // (e.g. shorter sub-bars like Pen / Mosaic / Eraser), draw a subtle 2×3 drag grip
+        // on the far right edge so users have an obvious handle to move the frameless strip.
+        if flush {
+            let used_right = cells.last().map_or(row.x, |c| c.rect.right());
+            if row.right() - used_right >= 18 {
+                let gx = row.right() - 10;
+                let gy = row.y + row.h / 2;
+                for &dx in &[0, 4] {
+                    for &dy in &[-5, 0, 5] {
+                        c.fill_rect(gx + dx, gy + dy, 2, 2, theme.rule);
+                    }
+                }
             }
         }
     }

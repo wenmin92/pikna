@@ -26,14 +26,6 @@ pub enum Icon {
     Pen,
     /// 记号笔（半透明宽笔）。
     Marker,
-    /// 直线。
-    Line,
-    /// 箭头。
-    Arrow,
-    /// 折线。
-    Polyline,
-    /// 矩形（描边）。
-    Rect,
     /// 椭圆（描边）。
     Ellipse,
     /// 马赛克：错位网格。
@@ -42,13 +34,9 @@ pub enum Icon {
     TextT,
     /// 橡皮擦。
     Eraser,
-    /// Rounded rectangle (Shape sub-mode / corner radius).
-    RoundedRect,
-    /// Solid fill toggle.
-    Fill,
-    /// Gaussian blur droplet / soft dots.
+    /// Gaussian blur concentric rings.
     Blur,
-    /// Numbered counter badge (`①`).
+    /// Numbered counter badge (`❶`).
     Counter,
     /// Magnifier lens tool.
     Magnifier,
@@ -64,18 +52,32 @@ pub enum Icon {
     Italic,
     /// Text outline toggle (`A` with border).
     TextOutline,
-    /// Text background box toggle (`[A]`).
+    /// Text background box toggle (`■A`).
     TextBox,
-    /// Square chisel marker tip.
-    SquareTip,
-    /// Round marker tip.
-    RoundTip,
-    /// Freehand brush area mode (mosaic/blur/eraser).
-    BrushFree,
     /// Output drop shadow toggle.
     Shadow,
     /// Output frame border toggle.
     Border,
+    /// Overlapping rectangle + ellipse tool group (Snipaste Tool 1).
+    ShapeGroup,
+    /// Zigzag polyline ending in arrowhead (Snipaste Tool 2).
+    LineArrow,
+    /// Hatched fill square (Snipaste Shape Fill slot).
+    HatchedSquare,
+    /// Hatched rectangle area mode (Marker / Mosaic / Eraser).
+    HatchedRect,
+    /// Hatched ellipse area mode (Marker / Mosaic / Eraser).
+    HatchedEllipse,
+    /// Sharp rectangle with bottom-right corner-radius indicator triangle `◢`.
+    RectCorner,
+    /// Rounded rectangle with bottom-right corner-radius indicator triangle `◢`.
+    RoundedRectCorner,
+    /// Stacked arrow over plain line (`开/关箭头`).
+    ArrowToggle,
+    /// Double-ring numbered counter style (`◎1`).
+    CounterRing,
+    /// Outline numbered counter style (`①`).
+    CounterOutline,
 }
 
 #[derive(Clone, Copy)]
@@ -90,6 +92,12 @@ enum Shape {
     FillRect(f32, f32, f32, f32),
     /// 实心多边形（偶奇规则填充，自动闭合）。
     FillPoly(&'static [(f32, f32)]),
+    /// Subtractive polyline cutout (for inverted `1` in `❶` and `A` in `[A]`).
+    CutPoly(&'static [(f32, f32)]),
+    /// Diagonal 45-degree hatch fill inside an axis-aligned rectangle `(x0, y0, x1, y1)`.
+    HatchRect(f32, f32, f32, f32),
+    /// Diagonal 45-degree hatch fill inside an ellipse `(cx, cy, rx, ry)`.
+    HatchEllipse(f32, f32, f32, f32),
 }
 
 /// 设计网格边长与描边宽度（网格单位）。
@@ -100,7 +108,7 @@ const fn p(x: f32, y: f32) -> (f32, f32) {
     (x, y)
 }
 
-use Shape::{Circle, Dot, FillPoly, FillRect, Poly};
+use Shape::{Circle, CutPoly, Dot, FillPoly, FillRect, HatchEllipse, HatchRect, Poly};
 
 const PREV: &[Shape] = &[Poly(&[p(10.0, 3.0), p(5.0, 8.0), p(10.0, 13.0)])];
 const NEXT: &[Shape] = &[Poly(&[p(6.0, 3.0), p(11.0, 8.0), p(6.0, 13.0)])];
@@ -215,51 +223,18 @@ const PEN: &[Shape] = &[
     ]),
     Poly(&[p(9.2, 4.4), p(11.6, 6.8)]),
 ];
-/// 记号笔：粗杆高亮笔——宽杆身、平凿口,底下拖一条粗墨道
+/// 记号笔：Snipaste 式粗杆荧光笔（宽斜笔身 + 斜切扁笔尖）
 const MARKER: &[Shape] = &[
-    Poly(&[p(3.2, 10.2), p(9.0, 3.0), p(12.8, 5.6), p(6.8, 12.6)]),
-    Poly(&[p(3.2, 10.2), p(6.8, 12.6)]),
-    Poly(&[p(2.2, 14.2), p(8.0, 14.2)]),
-];
-/// 直线：斜线加两端空心小手柄
-const LINE: &[Shape] = &[
-    Poly(&[p(4.6, 11.4), p(11.4, 4.6)]),
     Poly(&[
-        p(2.6, 11.4),
-        p(4.4, 11.4),
-        p(4.4, 13.2),
-        p(2.6, 13.2),
-        p(2.6, 11.4),
+        p(4.6, 8.8),
+        p(9.8, 3.0),
+        p(13.2, 6.2),
+        p(7.8, 11.8),
+        p(4.6, 8.8),
     ]),
-    Poly(&[
-        p(11.6, 2.8),
-        p(13.4, 2.8),
-        p(13.4, 4.6),
-        p(11.6, 4.6),
-        p(11.6, 2.8),
-    ]),
+    FillPoly(&[p(2.6, 13.4), p(4.4, 9.2), p(7.4, 12.0), p(5.0, 13.4)]),
+    Poly(&[p(8.2, 4.8), p(11.4, 7.8)]),
 ];
-/// 箭头：斜线加实心三角头
-const ARROW: &[Shape] = &[
-    Poly(&[p(3.4, 12.6), p(10.6, 5.4)]),
-    FillPoly(&[p(13.2, 2.8), p(12.7, 7.4), p(8.6, 3.3)]),
-];
-/// 折线：锯齿加顶点小圆点
-const POLYLINE: &[Shape] = &[
-    Poly(&[p(3.2, 12.0), p(6.0, 5.0), p(9.8, 9.8), p(12.8, 3.2)]),
-    Dot(3.2, 12.0, 1.2),
-    Dot(6.0, 5.0, 1.2),
-    Dot(9.8, 9.8, 1.2),
-    Dot(12.8, 3.2, 1.2),
-];
-/// 矩形：空心描边
-const RECT: &[Shape] = &[Poly(&[
-    p(3.0, 4.5),
-    p(13.0, 4.5),
-    p(13.0, 11.5),
-    p(3.0, 11.5),
-    p(3.0, 4.5),
-])];
 /// 椭圆：圆形轮廓
 const ELLIPSE: &[Shape] = &[Circle(8.0, 8.0, 5.2)];
 /// 马赛克：棋盘格——对角两格实心,外框十字分格
@@ -282,72 +257,32 @@ const TEXT_T: &[Shape] = &[
     Poly(&[p(8.0, 4.2), p(8.0, 12.6)]),
     Poly(&[p(5.8, 12.6), p(10.2, 12.6)]),
 ];
-/// 橡皮擦：斜块轮廓、分界与底下一道擦痕
+/// 橡皮擦：Snipaste 式斜置双半块（下半实心 + 上半空心）
 const ERASER: &[Shape] = &[
     Poly(&[
-        p(2.6, 10.2),
-        p(8.6, 4.2),
-        p(13.4, 9.0),
-        p(7.4, 13.4),
-        p(2.6, 10.2),
+        p(2.6, 10.0),
+        p(9.0, 3.4),
+        p(13.6, 8.0),
+        p(7.2, 13.6),
+        p(2.6, 10.0),
     ]),
-    Poly(&[p(5.8, 12.2), p(10.9, 7.1)]),
-    Poly(&[p(2.4, 14.6), p(6.4, 14.6)]),
+    FillPoly(&[p(2.6, 10.0), p(5.6, 7.0), p(10.0, 11.2), p(7.2, 13.6)]),
+    Poly(&[p(6.8, 13.6), p(13.4, 13.6)]),
 ];
-/// Rounded rectangle outline.
-const ROUNDED_RECT: &[Shape] = &[Poly(&[
-    p(5.2, 4.2),
-    p(10.8, 4.2),
-    p(12.6, 5.4),
-    p(13.2, 7.0),
-    p(13.2, 9.0),
-    p(12.6, 10.6),
-    p(10.8, 11.8),
-    p(5.2, 11.8),
-    p(3.4, 10.6),
-    p(2.8, 9.0),
-    p(2.8, 7.0),
-    p(3.4, 5.4),
-    p(5.2, 4.2),
-])];
-/// Solid fill badge (outlined square with solid inner block).
-const FILL: &[Shape] = &[
-    Poly(&[
-        p(2.8, 2.8),
-        p(13.2, 2.8),
-        p(13.2, 13.2),
-        p(2.8, 13.2),
-        p(2.8, 2.8),
-    ]),
-    FillRect(5.0, 5.0, 11.0, 11.0),
-];
-/// Blur droplet / soft diffusion icon.
+/// Soft concentric blur rings matching Snipaste's Blur toggle icon.
 const BLUR: &[Shape] = &[
-    Poly(&[
-        p(8.0, 2.5),
-        p(11.8, 8.2),
-        p(12.2, 10.4),
-        p(10.8, 12.6),
-        p(8.0, 13.5),
-        p(5.2, 12.6),
-        p(3.8, 10.4),
-        p(4.2, 8.2),
-        p(8.0, 2.5),
-    ]),
-    Dot(8.0, 9.8, 1.8),
+    Circle(8.0, 8.0, 5.6),
+    Circle(8.0, 8.0, 3.4),
+    Dot(8.0, 8.0, 1.4),
 ];
-/// Numbered counter badge (`①`).
+/// Solid filled numbered counter badge (`❶`) matching Snipaste Tool 7.
 const COUNTER: &[Shape] = &[
-    Circle(8.0, 8.0, 5.8),
-    Poly(&[p(6.8, 6.2), p(8.2, 4.8), p(8.2, 11.2)]),
-    Poly(&[p(6.4, 11.2), p(10.0, 11.2)]),
+    Dot(8.0, 8.0, 5.7),
+    CutPoly(&[p(6.9, 6.1), p(8.3, 4.8), p(8.3, 11.1)]),
+    CutPoly(&[p(6.7, 11.1), p(9.7, 11.1)]),
 ];
-/// Magnifier lens (glass + handle + inner target dot).
-const MAGNIFIER: &[Shape] = &[
-    Circle(6.8, 6.8, 4.4),
-    Poly(&[p(10.1, 10.1), p(13.8, 13.8)]),
-    Dot(6.8, 6.8, 1.3),
-];
+/// Clean magnifying glass lens matching Snipaste Tool 8.
+const MAGNIFIER: &[Shape] = &[Circle(6.8, 6.8, 4.5), Poly(&[p(10.1, 10.1), p(13.8, 13.8)])];
 /// Thumbtack pin icon (Pin to Screen).
 const PIN: &[Shape] = &[
     Poly(&[
@@ -405,36 +340,18 @@ const ITALIC: &[Shape] = &[
     Poly(&[p(9.6, 3.0), p(6.4, 13.0)]),
     Poly(&[p(3.8, 13.0), p(9.2, 13.0)]),
 ];
-/// Outlined `A` (text stroke outline).
+/// Double-stroked hollow `A` matching Snipaste's text outline icon.
 const TEXT_OUTLINE: &[Shape] = &[
-    Poly(&[p(3.6, 13.0), p(8.0, 3.0), p(12.4, 13.0)]),
-    Poly(&[p(5.4, 9.6), p(10.6, 9.6)]),
-    Poly(&[p(2.2, 14.2), p(13.8, 14.2)]),
+    Poly(&[p(3.2, 13.2), p(7.3, 2.8), p(8.7, 2.8), p(12.8, 13.2)]),
+    Poly(&[p(5.1, 13.2), p(6.1, 10.4), p(9.9, 10.4), p(10.9, 13.2)]),
+    Poly(&[p(6.7, 8.4), p(8.0, 5.0), p(9.3, 8.4), p(6.7, 8.4)]),
 ];
-/// Filled badge with inner text bar (`[A]`).
+/// Solid badge with cutout `A` (`■A`) matching Snipaste's text background fill icon.
 const TEXT_BOX: &[Shape] = &[
-    Poly(&[
-        p(2.4, 3.4),
-        p(13.6, 3.4),
-        p(13.6, 12.6),
-        p(2.4, 12.6),
-        p(2.4, 3.4),
-    ]),
-    Poly(&[p(5.0, 6.2), p(11.0, 6.2)]),
-    Poly(&[p(8.0, 6.2), p(8.0, 10.6)]),
+    FillRect(2.8, 2.8, 13.2, 13.2),
+    CutPoly(&[p(5.1, 11.4), p(8.0, 4.6), p(10.9, 11.4)]),
+    CutPoly(&[p(6.1, 9.2), p(9.9, 9.2)]),
 ];
-/// Square chisel tip for highlighter marker.
-const SQUARE_TIP: &[Shape] = &[FillRect(4.5, 4.5, 11.5, 11.5)];
-/// Round tip for highlighter marker.
-const ROUND_TIP: &[Shape] = &[Dot(8.0, 8.0, 3.8)];
-/// Freehand wavy stroke (brush mode for mosaic/eraser).
-const BRUSH_FREE: &[Shape] = &[Poly(&[
-    p(2.6, 10.8),
-    p(5.2, 5.2),
-    p(8.2, 10.8),
-    p(10.8, 5.2),
-    p(13.4, 10.4),
-])];
 /// Drop shadow output option icon.
 const SHADOW: &[Shape] = &[
     Poly(&[
@@ -464,6 +381,72 @@ const BORDER: &[Shape] = &[
         p(5.4, 5.4),
     ]),
 ];
+/// Overlapping rectangle + ellipse matching Snipaste Tool 1 (`矩形/椭圆`).
+const SHAPE_GROUP: &[Shape] = &[
+    Poly(&[p(2.4, 3.4), p(11.0, 3.4), p(11.0, 8.2)]),
+    Poly(&[p(2.4, 3.4), p(2.4, 10.6), p(6.8, 10.6)]),
+    Circle(10.2, 10.0, 3.6),
+];
+/// Zigzag polyline ending in arrowhead matching Snipaste Tool 2 (`折线/箭头`).
+const LINE_ARROW: &[Shape] = &[
+    Poly(&[p(2.4, 11.8), p(5.8, 7.6), p(8.8, 10.2), p(12.2, 4.6)]),
+    FillPoly(&[p(13.6, 2.8), p(13.2, 6.8), p(10.0, 4.4)]),
+];
+/// Hatched solid-fill square matching Snipaste Tool 1 Fill slot.
+const HATCHED_SQUARE: &[Shape] = &[HatchRect(3.2, 3.2, 12.8, 12.8)];
+/// Hatched rectangle area mode matching Snipaste Marker / Mosaic / Eraser.
+const HATCHED_RECT: &[Shape] = &[HatchRect(2.4, 4.2, 13.6, 11.8)];
+/// Hatched ellipse area mode matching Snipaste Marker / Mosaic / Eraser.
+const HATCHED_ELLIPSE: &[Shape] = &[HatchEllipse(8.0, 8.0, 5.8, 4.2)];
+/// Rectangle with bottom-right `◢` corner-radius indicator triangle.
+const RECT_CORNER: &[Shape] = &[
+    Poly(&[
+        p(2.6, 4.0),
+        p(12.4, 4.0),
+        p(12.4, 11.0),
+        p(2.6, 11.0),
+        p(2.6, 4.0),
+    ]),
+    FillPoly(&[p(14.8, 11.4), p(14.8, 14.8), p(11.4, 14.8)]),
+];
+/// Rounded rectangle with bottom-right `◢` corner-radius indicator triangle.
+const ROUNDED_RECT_CORNER: &[Shape] = &[
+    Poly(&[
+        p(4.8, 4.0),
+        p(10.2, 4.0),
+        p(12.0, 5.2),
+        p(12.4, 6.6),
+        p(12.4, 8.4),
+        p(12.0, 9.8),
+        p(10.2, 11.0),
+        p(4.8, 11.0),
+        p(3.0, 9.8),
+        p(2.6, 8.4),
+        p(2.6, 6.6),
+        p(3.0, 5.2),
+        p(4.8, 4.0),
+    ]),
+    FillPoly(&[p(14.8, 11.4), p(14.8, 14.8), p(11.4, 14.8)]),
+];
+/// Arrow stacked over plain line (`开/关箭头 (Tab)`) matching Snipaste Tool 2.
+const ARROW_TOGGLE: &[Shape] = &[
+    Poly(&[p(3.0, 5.8), p(10.4, 5.8)]),
+    FillPoly(&[p(13.4, 5.8), p(9.8, 3.6), p(9.8, 8.0)]),
+    Poly(&[p(3.0, 11.2), p(13.0, 11.2)]),
+];
+/// Concentric double-ring counter style (`◎1`) matching Snipaste Tool 7 middle style.
+const COUNTER_RING: &[Shape] = &[
+    Circle(8.0, 8.0, 6.2),
+    Dot(8.0, 8.0, 4.3),
+    CutPoly(&[p(7.1, 6.5), p(8.2, 5.4), p(8.2, 10.6)]),
+    CutPoly(&[p(6.9, 10.6), p(9.4, 10.6)]),
+];
+/// Outline counter style (`①`) matching Snipaste Tool 7 right style.
+const COUNTER_OUTLINE: &[Shape] = &[
+    Circle(8.0, 8.0, 5.8),
+    Poly(&[p(6.9, 6.2), p(8.3, 4.8), p(8.3, 11.2)]),
+    Poly(&[p(6.6, 11.2), p(9.9, 11.2)]),
+];
 
 fn shapes(icon: Icon) -> &'static [Shape] {
     match icon {
@@ -484,16 +467,10 @@ fn shapes(icon: Icon) -> &'static [Shape] {
         Icon::Edit => EDIT,
         Icon::Pen => PEN,
         Icon::Marker => MARKER,
-        Icon::Line => LINE,
-        Icon::Arrow => ARROW,
-        Icon::Polyline => POLYLINE,
-        Icon::Rect => RECT,
         Icon::Ellipse => ELLIPSE,
         Icon::Mosaic => MOSAIC,
         Icon::TextT => TEXT_T,
         Icon::Eraser => ERASER,
-        Icon::RoundedRect => ROUNDED_RECT,
-        Icon::Fill => FILL,
         Icon::Blur => BLUR,
         Icon::Counter => COUNTER,
         Icon::Magnifier => MAGNIFIER,
@@ -504,11 +481,18 @@ fn shapes(icon: Icon) -> &'static [Shape] {
         Icon::Italic => ITALIC,
         Icon::TextOutline => TEXT_OUTLINE,
         Icon::TextBox => TEXT_BOX,
-        Icon::SquareTip => SQUARE_TIP,
-        Icon::RoundTip => ROUND_TIP,
-        Icon::BrushFree => BRUSH_FREE,
         Icon::Shadow => SHADOW,
         Icon::Border => BORDER,
+        Icon::ShapeGroup => SHAPE_GROUP,
+        Icon::LineArrow => LINE_ARROW,
+        Icon::HatchedSquare => HATCHED_SQUARE,
+        Icon::HatchedRect => HATCHED_RECT,
+        Icon::HatchedEllipse => HATCHED_ELLIPSE,
+        Icon::RectCorner => RECT_CORNER,
+        Icon::RoundedRectCorner => ROUNDED_RECT_CORNER,
+        Icon::ArrowToggle => ARROW_TOGGLE,
+        Icon::CounterRing => COUNTER_RING,
+        Icon::CounterOutline => COUNTER_OUTLINE,
     }
 }
 
@@ -531,8 +515,13 @@ fn distance(shape: Shape, x: f32, y: f32) -> f32 {
             .map(|w| dist_to_segment(x, y, w[0], w[1]))
             .fold(f32::MAX, f32::min),
         Shape::Circle(cx, cy, r) => (((x - cx).powi(2) + (y - cy).powi(2)).sqrt() - r).abs(),
-        // 填充形状在 render() 里单独算覆盖率,不走描边距离
-        Shape::Dot(..) | Shape::FillRect(..) | Shape::FillPoly(_) => f32::MAX,
+        // 填充与挖空形状在 render() 里单独算覆盖率,不走描边距离
+        Shape::Dot(..)
+        | Shape::FillRect(..)
+        | Shape::FillPoly(_)
+        | Shape::CutPoly(_)
+        | Shape::HatchRect(..)
+        | Shape::HatchEllipse(..) => f32::MAX,
     }
 }
 
@@ -542,6 +531,7 @@ pub fn render(icon: Icon, size: usize) -> Vec<u8> {
     // 描边的物理宽度封顶 1.8 设备像素：格网按比例放大后细线图标（铅笔杆这类）会糊成一团,
     // 精致感来自任何尺寸下都保持细线；低 DPI 的 16px 还是按网格比例（1.5px）。
     let half = (STROKE * scale / 2.0).min(0.9);
+    let cut_half = (STROKE * scale * 0.48).clamp(0.55, 0.95);
     let list = shapes(icon);
     let mut mask = vec![0u8; size * size];
     for py in 0..size {
@@ -550,9 +540,17 @@ pub fn render(icon: Icon, size: usize) -> Vec<u8> {
             let (x, y) = ((px as f32 + 0.5) / scale, (py as f32 + 0.5) / scale);
             let mut dmin = f32::MAX;
             let mut fill = 0.0f32;
+            let mut cut_dmin = f32::MAX;
             for &s in list {
                 match s {
                     Shape::Poly(_) | Shape::Circle(..) => dmin = dmin.min(distance(s, x, y)),
+                    Shape::CutPoly(pts) => {
+                        let d = pts
+                            .windows(2)
+                            .map(|w| dist_to_segment(x, y, w[0], w[1]))
+                            .fold(f32::MAX, f32::min);
+                        cut_dmin = cut_dmin.min(d);
+                    }
                     Shape::Dot(cx, cy, r) => {
                         let d = ((x - cx).powi(2) + (y - cy).powi(2)).sqrt() - r;
                         fill = fill.max((0.5 - d * scale).clamp(0.0, 1.0));
@@ -564,6 +562,39 @@ pub fn render(icon: Icon, size: usize) -> Vec<u8> {
                         let ins = (x - x0).min(x1 - x).min(y - y0).min(y1 - y);
                         let d = if ins > 0.0 { -ins } else { out };
                         fill = fill.max((0.5 - d * scale).clamp(0.0, 1.0));
+                    }
+                    Shape::HatchRect(x0, y0, x1, y1) => {
+                        let dx = (x0 - x).max(x - x1).max(0.0);
+                        let dy = (y0 - y).max(y - y1).max(0.0);
+                        let out = (dx * dx + dy * dy).sqrt();
+                        let ins = (x - x0).min(x1 - x).min(y - y0).min(y1 - y);
+                        let d = if ins > 0.0 { -ins } else { out };
+                        let clip = (0.5 - d * scale).clamp(0.0, 1.0);
+                        if clip > 0.0 {
+                            // Crisp 45-degree diagonal crosshatch pattern matching Snipaste.
+                            let spacing = 2.4_f32;
+                            let phase_a = ((x + y) / spacing).fract();
+                            let phase_b = ((x - y + 32.0) / spacing).fract();
+                            let da = (phase_a - 0.5).abs() * spacing * 0.707;
+                            let db = (phase_b - 0.5).abs() * spacing * 0.707;
+                            let line_c = (0.95 - da.min(db) * scale * 1.15).clamp(0.0, 1.0);
+                            fill = fill.max(clip * line_c);
+                        }
+                    }
+                    Shape::HatchEllipse(cx, cy, rx, ry) => {
+                        let nx = (x - cx) / rx.max(0.5);
+                        let ny = (y - cy) / ry.max(0.5);
+                        let d = ((nx * nx + ny * ny).sqrt() - 1.0) * rx.min(ry);
+                        let clip = (0.5 - d * scale).clamp(0.0, 1.0);
+                        if clip > 0.0 {
+                            let spacing = 2.4_f32;
+                            let phase_a = ((x + y) / spacing).fract();
+                            let phase_b = ((x - y + 32.0) / spacing).fract();
+                            let da = (phase_a - 0.5).abs() * spacing * 0.707;
+                            let db = (phase_b - 0.5).abs() * spacing * 0.707;
+                            let line_c = (0.95 - da.min(db) * scale * 1.15).clamp(0.0, 1.0);
+                            fill = fill.max(clip * line_c);
+                        }
                     }
                     Shape::FillPoly(pts) => {
                         let mut edge = f32::MAX;
@@ -589,7 +620,8 @@ pub fn render(icon: Icon, size: usize) -> Vec<u8> {
                 }
             }
             let stroke = (half + 0.5 - dmin * scale).clamp(0.0, 1.0);
-            let cov = stroke.max(fill);
+            let cut = (cut_half + 0.5 - cut_dmin * scale).clamp(0.0, 1.0);
+            let cov = (stroke.max(fill) - cut).clamp(0.0, 1.0);
             mask[py * size + px] = (cov * 255.0).round() as u8;
         }
     }
@@ -600,19 +632,13 @@ pub fn render(icon: Icon, size: usize) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 42] = [
+    const ALL: [Icon; 43] = [
         Icon::Pen,
         Icon::Marker,
-        Icon::Line,
-        Icon::Arrow,
-        Icon::Polyline,
-        Icon::Rect,
         Icon::Ellipse,
         Icon::Mosaic,
         Icon::TextT,
         Icon::Eraser,
-        Icon::RoundedRect,
-        Icon::Fill,
         Icon::Blur,
         Icon::Counter,
         Icon::Magnifier,
@@ -623,11 +649,18 @@ mod tests {
         Icon::Italic,
         Icon::TextOutline,
         Icon::TextBox,
-        Icon::SquareTip,
-        Icon::RoundTip,
-        Icon::BrushFree,
         Icon::Shadow,
         Icon::Border,
+        Icon::ShapeGroup,
+        Icon::LineArrow,
+        Icon::HatchedSquare,
+        Icon::HatchedRect,
+        Icon::HatchedEllipse,
+        Icon::RectCorner,
+        Icon::RoundedRectCorner,
+        Icon::ArrowToggle,
+        Icon::CounterRing,
+        Icon::CounterOutline,
         Icon::Prev,
         Icon::Next,
         Icon::ZoomOut,

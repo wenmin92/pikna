@@ -577,3 +577,99 @@ fn masked_blur_magnifier_and_output_frame_produce_valid_bitmaps() {
     assert!(framed.w > base.w && framed.h > base.h);
     assert_premultiplied(&framed);
 }
+
+#[test]
+fn tapered_arrow_widens_from_tail_to_neck_to_wings_and_hollow_arrow_stays_hollow() {
+    // 2-point horizontal Snipaste tapered wedge arrow from x=20 to x=260, y=60, width=14.
+    let mut layer = Bitmap::transparent(300, 120);
+    layer.draw_annotation(&Annotation::StyledPath {
+        points: vec![(20.0, 60.0), (260.0, 60.0)],
+        width: 14,
+        color: 0xFFE5_3935,
+        style: LineStyle::Solid,
+        start_cap: CapStyle::None,
+        end_cap: CapStyle::TaperedArrow,
+        square_tip: false,
+    });
+    assert_premultiplied(&layer);
+    let col_span = |x: usize| -> usize {
+        (0..120)
+            .filter(|&y| (layer.px[y * 300 + x] >> 24) > 128)
+            .count()
+    };
+    let tail_w = col_span(25);
+    let mid_w = col_span(120);
+    let neck_w = col_span(195);
+    let wing_w = col_span(202);
+    assert!(
+        tail_w > 0 && tail_w < mid_w && mid_w < neck_w && neck_w < wing_w,
+        "tapered arrow spans must grow monotonically: tail={tail_w}, mid={mid_w}, neck={neck_w}, wing={wing_w}"
+    );
+
+    // Multi-segment tapered polyline.
+    let mut poly = Bitmap::transparent(240, 160);
+    poly.draw_annotation(&Annotation::StyledPath {
+        points: vec![(20.0, 120.0), (110.0, 40.0), (210.0, 90.0)],
+        width: 10,
+        color: 0xFF1E_88E5,
+        style: LineStyle::Solid,
+        start_cap: CapStyle::None,
+        end_cap: CapStyle::TaperedArrow,
+        square_tip: false,
+    });
+    assert_premultiplied(&poly);
+    assert!(poly.px.iter().filter(|&&p| p != 0).count() > 800);
+
+    // Hollow arrow trims shaft cleanly at triangle base so its interior stays transparent.
+    let mut hollow = Bitmap::transparent(160, 80);
+    hollow.draw_annotation(&Annotation::StyledPath {
+        points: vec![(20.0, 40.0), (140.0, 40.0)],
+        width: 4,
+        color: 0xFF00_0000,
+        style: LineStyle::Solid,
+        start_cap: CapStyle::None,
+        end_cap: CapStyle::HollowArrow,
+        square_tip: false,
+    });
+    assert_premultiplied(&hollow);
+    // Interior of hollow arrowhead (just behind tip at x=128, y=40) must remain empty!
+    assert_eq!(
+        hollow.px[40 * 160 + 128] >> 24,
+        0,
+        "hollow arrowhead interior must be transparent"
+    );
+    // Shaft well before the head (x=60, y=40) must be opaque!
+    assert_eq!(hollow.px[40 * 160 + 60] >> 24, 255);
+}
+
+#[test]
+fn tapered_arrow_handles_short_drags_without_panicking() {
+    let mut layer = Bitmap::transparent(120, 120);
+    for width in [1usize, 2, 4, 8, 16, 40] {
+        for &len in &[0.0, 0.5, 1.5, 3.0, 8.0, 15.0, 30.0, 60.0] {
+            layer.draw_annotation(&Annotation::StyledPath {
+                points: vec![(30.0, 60.0), (30.0 + len, 60.0 - len * 0.3)],
+                width,
+                color: 0xFFED_1C24,
+                style: LineStyle::Solid,
+                start_cap: CapStyle::None,
+                end_cap: CapStyle::TaperedArrow,
+                square_tip: false,
+            });
+            layer.draw_annotation(&Annotation::StyledPath {
+                points: vec![
+                    (30.0, 60.0),
+                    (30.0 + len * 0.5, 58.0),
+                    (30.0 + len, 60.0 - len * 0.2),
+                ],
+                width,
+                color: 0xFFED_1C24,
+                style: LineStyle::Solid,
+                start_cap: CapStyle::None,
+                end_cap: CapStyle::TaperedArrow,
+                square_tip: false,
+            });
+        }
+    }
+    assert_premultiplied(&layer);
+}

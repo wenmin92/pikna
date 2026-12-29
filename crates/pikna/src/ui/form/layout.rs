@@ -115,6 +115,19 @@ impl Metrics {
         }
     }
 
+    /// Flush zero-padding toolbar strip metrics (Snipaste-style 34px dual-row bar).
+    pub fn strip(em: u32) -> Self {
+        let base = Self::new(em);
+        let f = |k: f32| (base.em as f32 * k).round() as i32;
+        Self {
+            pad: 1,
+            row: f(2.42).max(30),
+            gap: 1,
+            margin: f(0.5),
+            ..base
+        }
+    }
+
     /// 正文区的宽度。
     pub fn content_w(&self) -> i32 {
         self.panel_w - 2 * self.pad
@@ -363,20 +376,37 @@ fn pill_width(label: &str, m: &Metrics, row_h: i32) -> i32 {
 }
 
 fn palette_metrics(row_h: i32, count: usize) -> (i32, i32, i32, usize) {
-    let cur_side = (row_h - 4).max(16);
-    let gap = 3;
-    let sw = ((row_h - 4) / 2).max(11);
+    let cur_side = (row_h - 6).max(20);
+    let gap = 4;
+    let sw = ((row_h - 6) / 2).max(12);
     let cols = count.div_ceil(2).max(1);
     (cur_side, gap, sw, cols)
 }
 
-/// Compact strip cell layout supporting icon rows, toggle buttons, inline pills,
-/// proportional wheel-tunable size dots, and Snipaste's 2-row 20-color palette.
+fn dropdown_width(width_em: f32, m: &Metrics, row_h: i32) -> i32 {
+    let w = (width_em * m.em as f32).round() as i32;
+    w.max(row_h + 10)
+}
+
+/// Horizontal track span `(lo, hi)` inside an [`Seg::InlineSlider`] cell.
+pub fn inline_slider_span(rect: Rect, m: &Metrics) -> (i32, i32) {
+    let val_w = (m.em * 2 + m.em * 3 / 5).max(30);
+    let lo = rect.x + 8;
+    let hi = (rect.right() - val_w - 6).max(lo + 16);
+    (lo, hi)
+}
+
+fn inline_slider_width(m: &Metrics) -> i32 {
+    (m.em as f32 * 6.5).round() as i32
+}
+
+/// Compact strip cell layout supporting flush Snipaste-style icon rows, toggle tiles,
+/// graphical dropdowns, inline mini-sliders, proportional/numeric size dots, and 2×10 palette.
 pub fn segments_cells(row: Rect, segs: &[super::Seg], m: &Metrics) -> Vec<SegCell> {
     let h = row.h;
-    let icon_w = (h * 9 / 10).max(m.em + 10);
-    let sdot_w = (h * 2 / 3).max(m.em + 2);
-    let sep_w = (m.gap + 1).max(7);
+    let icon_w = (h * 94 / 100).max(m.em + 12);
+    let sdot_w = (h * 82 / 100).max(m.em + 10);
+    let sep_w = 7;
     let mut out = Vec::new();
     let mut x = row.x;
     let mut flat = 0;
@@ -418,6 +448,28 @@ pub fn segments_cells(row: Rect, segs: &[super::Seg], m: &Metrics) -> Vec<SegCel
                     flat += 1;
                 }
             }
+            super::Seg::Dropdown { width_em, .. } => {
+                let w = dropdown_width(*width_em, m, h);
+                out.push(SegCell {
+                    rect: Rect::new(x + 2, row.y, w, h),
+                    seg: si,
+                    cell: Some(0),
+                    flat,
+                });
+                x += w + 4;
+                flat += 1;
+            }
+            super::Seg::InlineSlider { .. } => {
+                let w = inline_slider_width(m);
+                out.push(SegCell {
+                    rect: Rect::new(x, row.y, w, h),
+                    seg: si,
+                    cell: Some(0),
+                    flat,
+                });
+                x += w;
+                flat += 1;
+            }
             super::Seg::SizeDots { values, .. } => {
                 for ci in 0..values.len() {
                     out.push(SegCell {
@@ -432,7 +484,7 @@ pub fn segments_cells(row: Rect, segs: &[super::Seg], m: &Metrics) -> Vec<SegCel
             }
             super::Seg::Palette { colors, .. } => {
                 let (cur_side, gap, sw, cols) = palette_metrics(h, colors.len());
-                // Cell 0: large Current Color preview swatch (toggles visual picker).
+                // Cell 0: large Current Color preview swatch with rainbow corner indicator.
                 let cy = row.y + (h - cur_side) / 2;
                 out.push(SegCell {
                     rect: Rect::new(x + 2, cy, cur_side, cur_side),
@@ -454,7 +506,7 @@ pub fn segments_cells(row: Rect, segs: &[super::Seg], m: &Metrics) -> Vec<SegCel
                     });
                     flat += 1;
                 }
-                x = gx + cols as i32 * sw + 2;
+                x = gx + cols as i32 * sw + 4;
             }
         }
     }
@@ -464,19 +516,21 @@ pub fn segments_cells(row: Rect, segs: &[super::Seg], m: &Metrics) -> Vec<SegCel
 /// Minimum width required by a compact segment row.
 pub fn segments_need(segs: &[super::Seg], m: &Metrics) -> i32 {
     let h = m.row;
-    let icon_w = (h * 9 / 10).max(m.em + 10);
-    let sdot_w = (h * 2 / 3).max(m.em + 2);
-    let sep_w = (m.gap + 1).max(7);
+    let icon_w = (h * 94 / 100).max(m.em + 12);
+    let sdot_w = (h * 82 / 100).max(m.em + 10);
+    let sep_w = 7;
     segs.iter()
         .map(|s| match s {
             super::Seg::Icons { icons, .. }
             | super::Seg::Actions { icons, .. }
             | super::Seg::Toggles { icons, .. } => icons.len() as i32 * icon_w,
             super::Seg::Pills { labels, .. } => labels.iter().map(|l| pill_width(l, m, h)).sum(),
+            super::Seg::Dropdown { width_em, .. } => dropdown_width(*width_em, m, h) + 4,
+            super::Seg::InlineSlider { .. } => inline_slider_width(m),
             super::Seg::SizeDots { values, .. } => values.len() as i32 * sdot_w,
             super::Seg::Palette { colors, .. } => {
                 let (cur_side, gap, sw, cols) = palette_metrics(h, colors.len());
-                2 + cur_side + gap + cols as i32 * sw + 2
+                2 + cur_side + gap + cols as i32 * sw + 4
             }
             super::Seg::Sep => sep_w,
         })

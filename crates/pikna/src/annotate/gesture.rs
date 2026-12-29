@@ -89,24 +89,67 @@ impl Session {
                 self.gesture = Gesture::MaybePoly;
                 self.poly_press = Some(at);
             }
-            Tool::Pen | Tool::Marker => {
+            Tool::Pen => {
                 let (color, width) = self.params();
-                let (style, square_tip) = if self.tool == Tool::Pen {
-                    (self.pen_line_style, false)
-                } else {
-                    (LineStyle::Solid, self.marker_square_tip)
-                };
                 self.stroke = Some(StrokeInput {
                     points: vec![at],
                     kind: StrokeKind::Ink,
                     width,
                     color,
-                    style,
-                    square_tip,
+                    style: self.pen_line_style,
+                    square_tip: false,
                     live: false,
                 });
                 self.gesture = Gesture::Stroking;
             }
+            Tool::Marker => match self.marker_area {
+                BrushArea::Freehand => {
+                    let (color, width) = self.params();
+                    self.stroke = Some(StrokeInput {
+                        points: vec![at],
+                        kind: StrokeKind::Ink,
+                        width,
+                        color,
+                        style: LineStyle::Solid,
+                        square_tip: self.marker_square_tip,
+                        live: false,
+                    });
+                    self.gesture = Gesture::Stroking;
+                }
+                BrushArea::Rect | BrushArea::Ellipse => {
+                    let (color, width) = self.params();
+                    let ink = if self.marker_area == BrushArea::Rect {
+                        Ink::Rect {
+                            x: at.0,
+                            y: at.1,
+                            w: 0.0,
+                            h: 0.0,
+                            width,
+                            color,
+                            radius: 0,
+                            filled: true,
+                            style: LineStyle::Solid,
+                        }
+                    } else {
+                        Ink::Ellipse {
+                            x: at.0,
+                            y: at.1,
+                            w: 0.0,
+                            h: 0.0,
+                            width,
+                            color,
+                            filled: true,
+                            style: LineStyle::Solid,
+                        }
+                    };
+                    self.pending = Some(Pending::Shape {
+                        ink,
+                        anchor: at,
+                        drawing: true,
+                    });
+                    self.gesture = Gesture::Drawing;
+                }
+            },
             Tool::Mosaic => match self.mosaic_area {
                 BrushArea::Freehand => {
                     let width = self.width();

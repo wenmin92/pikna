@@ -54,6 +54,28 @@ impl Form {
         Some((cell, label))
     }
 
+    /// Exact bounding rectangle (in form/window coordinates) of the segment cell
+    /// matching action/dropdown `id`, used to anchor floating visual popups right
+    /// below the clicked toolbar button.
+    pub fn cell_rect_by_id(&self, id: &str) -> Option<Rect> {
+        for (i, field) in self.fields.iter().enumerate() {
+            if self.hidden.contains(&i) {
+                continue;
+            }
+            let Field::Segments(s) = field else {
+                continue;
+            };
+            let row = *self.rows.get(i)?;
+            let cells = layout::segments_cells(row, &s.segs, &self.m);
+            for c in cells {
+                if c.cell.is_some() && s.action_id(c.flat) == Some(id) {
+                    return Some(c.rect);
+                }
+            }
+        }
+        None
+    }
+
     pub fn selected(&self, i: usize) -> usize {
         match self.fields.get(i) {
             Some(Field::Choice(c)) => c.selected,

@@ -22,6 +22,7 @@ use winit::platform::{
 };
 use winit::window::{Window, WindowButtons, WindowId, WindowLevel};
 
+use super::annotate::popup::{PopupDrag, PopupSpec};
 use super::{room, settings_window::native_titlebar_theme, AUTOSCROLL_EVERY};
 use crate::app::clicks::Clicks;
 use crate::app::ime;
@@ -50,6 +51,20 @@ struct TipPopup {
     shown_pos: (i32, i32),
 }
 
+/// Interactive floating visual popup owned by the independent tool shell for
+/// graphical dropdowns, corner-radius slider, 2D color picker, and `⋮` output menu (#82).
+struct ToolPopup {
+    window: Rc<Window>,
+    surface: softbuffer::Surface<Rc<Window>, Rc<Window>>,
+    size: (u32, u32),
+    visible: bool,
+    cursor: (i32, i32),
+    hover: Option<(i32, i32)>,
+    drag: PopupDrag,
+    shown_spec: Option<PopupSpec>,
+    shown_pos: (i32, i32),
+}
+
 /// The system window and the window-local input state of one independent tool panel.
 pub(in crate::app) struct ToolWindow {
     window: Rc<Window>,
@@ -75,6 +90,8 @@ pub(in crate::app) struct ToolWindow {
     tip_at: Option<Instant>,
     tip_shown: bool,
     tip_popup: Option<TipPopup>,
+    /// Interactive floating visual popup (dropdown menu, corner radius, 2D color picker, `⋮`).
+    popup: Option<ToolPopup>,
     /// Accessibility tree host for this window. A no-op where the platform adapters
     /// are not linked.
     a11y: crate::a11y::Host<crate::ui::form::a11y::FormSnapshot, crate::ui::form::a11y::FormAct>,
@@ -205,18 +222,28 @@ impl App {
             crate::ui::form::a11y::build_form,
         );
 
-        // Prefer the right side of the image window, then the left side; overlap is only
-        // the fallback when the work area has no room on either side.
+        // Place horizontal frameless strips centered below the image window (Snipaste UX);
+        // vertical parameter panels keep the right-side / left-side placement.
         if let Ok(at) = main.outer_position() {
             let over = main.outer_size();
             let mine = window.outer_size();
             let gap = (em / 2).max(4);
-            let (x, y) = room::tool_window_pos(
-                ((over.width, over.height), (at.x, at.y)),
-                (mine.width, mine.height),
-                gap,
-                area,
-            );
+            let is_strip = frameless && self.tool.as_ref().is_some_and(|t| t.form.is_strip());
+            let (x, y) = if is_strip {
+                room::tool_strip_pos(
+                    ((over.width, over.height), (at.x, at.y)),
+                    (mine.width, mine.height),
+                    gap,
+                    area,
+                )
+            } else {
+                room::tool_window_pos(
+                    ((over.width, over.height), (at.x, at.y)),
+                    (mine.width, mine.height),
+                    gap,
+                    area,
+                )
+            };
             window.set_outer_position(PhysicalPosition::new(x, y));
         }
         window.set_visible(true);
@@ -237,6 +264,7 @@ impl App {
             tip_at: None,
             tip_shown: false,
             tip_popup: None,
+            popup: None,
             a11y,
         });
         window.request_redraw();
@@ -271,6 +299,308 @@ impl App {
             .as_ref()
             .and_then(|win| win.tip_popup.as_ref())
             .is_some_and(|tip| tip.window.id() == id)
+    }
+
+    /// Is this window the interactive visual dropdown/color/output popup owned by the tool shell?
+    pub(in crate::app) fn is_popup_window(&self, id: WindowId) -> bool {
+        self.tool_win
+            .as_ref()
+            .and_then(|win| win.popup.as_ref())
+            .is_some_and(|pop| pop.window.id() == id)
+    }
+
+    /// Handle events belonging to the interactive visual popup (`pikna-popup`).
+    pub(in crate::app) fn popup_window_event(&mut self, event: WindowEvent) {
+        let input_blocked = self.dialog_open() || self.modal.is_some();
+        match event {
+            WindowEvent::RedrawRequested => self.redraw_tool_popup(),
+            WindowEvent::CursorLeft { .. } => {
+                if let Some(pop) = self.tool_win.as_mut().and_then(|w| w.popup.as_mut()) {
+                    pop.hover = None;
+                    pop.window.request_redraw();
+                }
+            }
+            WindowEvent::CursorMoved { position, .. } if !input_blocked => {
+                let (x, y) = (position.x as i32, position.y as i32);
+                let (drag, size, scale) = {
+                    let Some(win) = self.tool_win.as_mut() else {
+                        return;
+                    };
+                    let scale = win.scale;
+                    let Some(pop) = win.popup.as_mut() else {
+                        return;
+                    };
+                    pop.cursor = (x, y);
+                    pop.hover = Some((x, y));
+                    pop.window.request_redraw();
+                    (pop.drag, pop.size, scale)
+                };
+                if drag != PopupDrag::None {
+                    let em = text_px(self.font_px, scale);
+                    let spec = self.tool.as_ref().and_then(|t| t.annotate_popup_spec());
+                    if let Some(spec) = spec {
+                        if let Some(act) = spec.mouse_drag(
+                            drag,
+                            (x, y),
+                            (size.0 as i32, size.1 as i32),
+                            em,
+                            &mut self.text,
+                        ) {
+                            if let Some(tool) = self.tool.as_mut() {
+                                tool.annotate_popup_action(act);
+                            }
+                            self.redraw_tool_window_later();
+                            self.request_redraw();
+                        }
+                    }
+                }
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+                ..
+            } if !input_blocked => {
+                let Some((x, y, size, scale)) = self.tool_win.as_ref().and_then(|w| {
+                    w.popup
+                        .as_ref()
+                        .map(|p| (p.cursor.0, p.cursor.1, p.size, w.scale))
+                }) else {
+                    return;
+                };
+                let em = text_px(self.font_px, scale);
+                let Some(spec) = self.tool.as_ref().and_then(|t| t.annotate_popup_spec()) else {
+                    return;
+                };
+                let (act, drag) =
+                    spec.mouse_down(x, y, size.0 as i32, size.1 as i32, em, &mut self.text);
+                if let Some(pop) = self.tool_win.as_mut().and_then(|w| w.popup.as_mut()) {
+                    pop.drag = drag;
+                }
+                if let Some(act) = act {
+                    if let Some(tool) = self.tool.as_mut() {
+                        tool.annotate_popup_action(act);
+                    }
+                    self.redraw_tool_window_later();
+                    self.request_redraw();
+                }
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Released,
+                button: MouseButton::Left,
+                ..
+            } => {
+                if let Some(pop) = self.tool_win.as_mut().and_then(|w| w.popup.as_mut()) {
+                    pop.drag = PopupDrag::None;
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } if !input_blocked => {
+                let steps = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => f64::from(y),
+                    MouseScrollDelta::PixelDelta(p) => p.y / 40.0,
+                };
+                let dir = if steps > 0.0 {
+                    1
+                } else if steps < 0.0 {
+                    -1
+                } else {
+                    return;
+                };
+                let Some((y, scale)) = self
+                    .tool_win
+                    .as_ref()
+                    .and_then(|w| w.popup.as_ref().map(|p| (p.cursor.1, w.scale)))
+                else {
+                    return;
+                };
+                let em = text_px(self.font_px, scale);
+                if let Some(spec) = self.tool.as_ref().and_then(|t| t.annotate_popup_spec()) {
+                    if let Some(act) = spec.wheel(dir, y, em) {
+                        if let Some(tool) = self.tool.as_mut() {
+                            tool.annotate_popup_action(act);
+                        }
+                        self.redraw_tool_window_later();
+                        self.request_redraw();
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn redraw_tool_popup(&mut self) {
+        let theme = *self.theme();
+        let font_px = self.font_px;
+        let spec = self.tool.as_ref().and_then(|t| t.annotate_popup_spec());
+        let Some(win) = self.tool_win.as_mut() else {
+            return;
+        };
+        let em = text_px(font_px, win.scale);
+        let Some(pop) = win.popup.as_mut() else {
+            return;
+        };
+        let Some(spec) = spec.filter(|_| pop.visible) else {
+            return;
+        };
+        let (pw, ph) = pop.size;
+        let (Some(nw), Some(nh)) = (NonZeroU32::new(pw), NonZeroU32::new(ph)) else {
+            return;
+        };
+        if pop.surface.resize(nw, nh).is_ok() {
+            if let Ok(mut buf) = pop.surface.buffer_mut() {
+                let mut c = Canvas::with_theme(&mut buf, pw as usize, ph as usize, &theme);
+                spec.paint(&mut c, &mut self.text, em, pop.hover);
+                let _ = buf.present();
+            }
+        }
+    }
+
+    /// Synchronize the owned floating visual popup window (`pikna-popup`) with the
+    /// annotation tool's currently open dropdown / slider / 2D color picker / output menu.
+    pub(in crate::app) fn sync_tool_window_popup(&mut self, el: &ActiveEventLoop) {
+        if self.tool_win.is_none() {
+            return;
+        }
+        let spec = if self.modal.is_some() || self.dialog_open() {
+            None
+        } else {
+            self.tool.as_ref().and_then(|t| t.annotate_popup_spec())
+        };
+        let Some(spec) = spec else {
+            if let Some(pop) = self.tool_win.as_mut().and_then(|w| w.popup.as_mut()) {
+                if pop.visible {
+                    pop.window.set_visible(false);
+                    pop.visible = false;
+                    pop.drag = PopupDrag::None;
+                    pop.hover = None;
+                    pop.shown_spec = None;
+                }
+            }
+            return;
+        };
+        // Suppress tooltip while an interactive dropdown/popover is open.
+        self.hide_tool_window_tooltip();
+
+        let anchor = self
+            .tool
+            .as_ref()
+            .and_then(|t| t.form.cell_rect_by_id(spec.anchor_id()));
+        let Some(cell) = anchor else {
+            return;
+        };
+        let theme = *self.theme();
+        let font_px = self.font_px;
+        let Some(win) = self.tool_win.as_mut() else {
+            return;
+        };
+        let em = text_px(font_px, win.scale);
+        let (pw, ph) = spec.size(em, cell.w);
+        let Ok(origin) = win.window.inner_position() else {
+            return;
+        };
+        let win_h = win.window.inner_size().height as i32;
+        let area = platform::work_area(win.window.current_monitor());
+        let (ax0, ay0, aw, ah) = (
+            area.x.round() as i32,
+            area.y.round() as i32,
+            area.w.round() as i32,
+            area.h.round() as i32,
+        );
+        let max_x = (ax0 + aw - pw as i32 - 4).max(ax0 + 4);
+        let raw_x = if matches!(spec, PopupSpec::OutputMenu { .. }) {
+            origin.x + cell.right() - pw as i32
+        } else {
+            origin.x + cell.x
+        };
+        let px = raw_x.clamp(ax0 + 4, max_x);
+        let below = origin.y + win_h + 2;
+        let above = origin.y - ph as i32 - 2;
+        let py = if below + ph as i32 <= ay0 + ah - 4 {
+            below
+        } else if above >= ay0 + 4 {
+            above
+        } else {
+            below.min(ay0 + ah - ph as i32 - 4).max(ay0 + 4)
+        };
+
+        if win.popup.is_none() {
+            let attrs = Window::default_attributes()
+                .with_title("pikna-popup")
+                .with_decorations(false)
+                .with_resizable(false)
+                .with_visible(false)
+                .with_active(false)
+                .with_window_level(WindowLevel::AlwaysOnTop)
+                .with_inner_size(PhysicalSize::new(pw, ph))
+                .with_position(PhysicalPosition::new(px, py));
+            #[cfg(windows)]
+            let attrs = {
+                let mut a = attrs.with_skip_taskbar(true);
+                if let Some(main) = &self.window {
+                    a = a.with_owner_window(platform::native_handle(main) as isize);
+                }
+                a
+            };
+            #[cfg(all(unix, not(target_os = "macos")))]
+            let attrs = WindowAttributesExtWayland::with_name(
+                WindowAttributesExtX11::with_name(
+                    attrs.with_x11_window_type(vec![WindowType::DropdownMenu]),
+                    "pikna",
+                    "pikna-popup",
+                ),
+                "pikna",
+                "pikna-popup",
+            );
+            let Ok(pop_win) = el.create_window(attrs).map(Rc::new) else {
+                return;
+            };
+            platform::colorspace::mark_srgb(&pop_win);
+            let Ok(surface) = softbuffer::Context::new(pop_win.clone())
+                .and_then(|ctx| softbuffer::Surface::new(&ctx, pop_win.clone()))
+            else {
+                return;
+            };
+            win.popup = Some(ToolPopup {
+                window: pop_win,
+                surface,
+                size: (pw, ph),
+                visible: false,
+                cursor: (0, 0),
+                hover: None,
+                drag: PopupDrag::None,
+                shown_spec: None,
+                shown_pos: (i32::MIN, i32::MIN),
+            });
+        }
+
+        let Some(pop) = win.popup.as_mut() else {
+            return;
+        };
+        let need_paint =
+            !pop.visible || pop.size != (pw, ph) || pop.shown_spec.as_ref() != Some(&spec);
+        if pop.size != (pw, ph) {
+            pop.size = (pw, ph);
+            let _ = pop.window.request_inner_size(PhysicalSize::new(pw, ph));
+        }
+        if pop.shown_pos != (px, py) {
+            pop.shown_pos = (px, py);
+            pop.window.set_outer_position(PhysicalPosition::new(px, py));
+        }
+        if need_paint {
+            if let (Some(nw), Some(nh)) = (NonZeroU32::new(pw), NonZeroU32::new(ph)) {
+                if pop.surface.resize(nw, nh).is_ok() {
+                    if let Ok(mut buf) = pop.surface.buffer_mut() {
+                        let mut c = Canvas::with_theme(&mut buf, pw as usize, ph as usize, &theme);
+                        spec.paint(&mut c, &mut self.text, em, pop.hover);
+                        let _ = buf.present();
+                    }
+                }
+            }
+            pop.shown_spec = Some(spec);
+        }
+        if !pop.visible {
+            pop.window.set_visible(true);
+            pop.visible = true;
+        }
     }
 
     /// Handle events for the floating tooltip popup (only repainting on RedrawRequested).
@@ -330,7 +660,13 @@ impl App {
         if self.tool_win.is_none() {
             return;
         }
-        if self.modal.is_some() || self.dialog_open() {
+        if self.modal.is_some()
+            || self.dialog_open()
+            || self
+                .tool
+                .as_ref()
+                .is_some_and(|t| t.annotate_popup_spec().is_some())
+        {
             self.hide_tool_window_tooltip();
             return;
         }
@@ -695,6 +1031,7 @@ impl App {
         let part = tool.form.part_at(x, y);
         // 无边框的条没有系统标题栏：按在格子之外的空白处就是抓住条拖动
         if part.is_none() && tool.wants_frameless() && clicks <= 1 {
+            tool.annotate_dismiss_popup();
             if let Some(win) = self.tool_win.as_ref() {
                 let _ = win.window.drag_window();
             }
@@ -824,7 +1161,41 @@ impl App {
             return;
         };
         let em = text_px(font_px, win.scale);
-        let size = win.window.inner_size();
+        let mut size = win.window.inner_size();
+        // Layout once before painting so dynamic sub-bar width/height changes resize the
+        // shell synchronously BEFORE we allocate and paint the softbuffer (zero black edge!).
+        tool.form
+            .layout(size.width.max(1) as i32, size.height.max(1) as i32, em);
+        let (min_w, min_h) = tool.form.min_window();
+        let min = (min_w.max(1) as u32, min_h.max(1) as u32);
+        if min != win.min || size.width != min.0 || size.height != min.1 {
+            win.min = min;
+            win.window
+                .set_min_inner_size(Some(PhysicalSize::new(min.0, min.1)));
+            if let Some(new_sz) = win
+                .window
+                .request_inner_size(PhysicalSize::new(min.0, min.1))
+            {
+                size = new_sz;
+            } else {
+                size = win.window.inner_size();
+                if size.width != min.0 || size.height != min.1 {
+                    win.window.request_redraw();
+                }
+            }
+            // Pull back inside the monitor's work area when a wider sub-bar (e.g. Magnifier)
+            // would otherwise extend past the right or bottom screen edge.
+            if let Ok(pos) = win.window.outer_position() {
+                let outer = win.window.outer_size();
+                let target_outer = (outer.width.max(min.0), outer.height.max(min.1));
+                let area = platform::work_area(win.window.current_monitor());
+                let clamped = room::clamp_inside((pos.x, pos.y), target_outer, area);
+                if clamped != (pos.x, pos.y) {
+                    win.window
+                        .set_outer_position(PhysicalPosition::new(clamped.0, clamped.1));
+                }
+            }
+        }
         let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else {
             return;
         };
@@ -838,10 +1209,14 @@ impl App {
             let (cw, ch) = (w.get() as usize, h.get() as usize);
             let mut canvas = Canvas::with_theme(&mut buf, cw, ch, &theme);
             tool.paint_form(&mut canvas, &mut self.text, em, None);
-            // Frameless shells have no system window border; draw a 1px edge so the
-            // strip separates cleanly from dark and light backgrounds alike.
+            // Frameless strip shells draw a crisp 1px accent frame (Snipaste signature)
+            // so the toolbar separates sharply against dark and light images alike.
             if tool.wants_frameless() && cw > 0 && ch > 0 {
-                let edge = theme.panel_edge;
+                let edge = if tool.form.is_strip() {
+                    theme.primary_bg
+                } else {
+                    theme.panel_edge
+                };
                 canvas.fill_rect(0, 0, cw, 1, edge);
                 canvas.fill_rect(0, ch as i32 - 1, cw, 1, edge);
                 canvas.fill_rect(0, 0, 1, ch, edge);
@@ -852,18 +1227,6 @@ impl App {
 
         let title = format!("{} - pikna", tool.form.title());
         win.window.set_title(&title);
-        // Hidden rows and font metrics can change the natural height. The shell is not
-        // user-resizable, so it follows the form's current minimum size itself.
-        let (min_w, min_h) = tool.form.min_window();
-        let min = (min_w.max(1) as u32, min_h.max(1) as u32);
-        if min != win.min {
-            win.min = min;
-            win.window
-                .set_min_inner_size(Some(PhysicalSize::new(min.0, min.1)));
-            let _ = win
-                .window
-                .request_inner_size(PhysicalSize::new(min.0, min.1));
-        }
 
         // The caret was just laid out: keep the IME switch and candidate position exact.
         let wants = tool.form.wants_text();

@@ -1,8 +1,8 @@
 //! 表单面板的键盘与鼠标处理。
 
 use super::layout::{
-    button_rects, choice_cells_of, input_box, input_text, list_body, scroll_top_at, scroll_track,
-    segments_cells, slider_parts, slider_span, Rect,
+    button_rects, choice_cells_of, inline_slider_span, input_box, input_text, list_body,
+    scroll_top_at, scroll_track, segments_cells, slider_parts, slider_span, Rect,
 };
 use super::text_input::Move;
 use super::{Clipboard, Drag, Edit, Event, Field, Focus, Form, Key, Mods, Role, Seg, MAX_DIGITS};
@@ -464,7 +464,8 @@ impl Form {
             return Event::None;
         };
         let changed = match s.segs.get(seg) {
-            Some(Seg::Icons { selected, .. } | Seg::SizeDots { selected, .. }) => *selected != cell,
+            Some(Seg::Icons { selected, .. }) => *selected != cell,
+            Some(Seg::SizeDots { selected, .. }) => *selected != Some(cell),
             Some(Seg::Palette { selected, .. }) if cell > 0 => *selected != Some(cell - 1),
             _ => false,
         };
@@ -631,6 +632,29 @@ impl Form {
                     field: target.field,
                     sub: 0,
                 });
+                // Check inline slider first: drag immediately updates live value.
+                let seg_slider = self.rows.get(target.field).copied().and_then(|row| {
+                    let Field::Segments(s) = self.fields.get(target.field)? else {
+                        return None;
+                    };
+                    let (si, _) = s.locate(target.sub)?;
+                    if !matches!(s.segs.get(si), Some(Seg::InlineSlider { .. })) {
+                        return None;
+                    }
+                    let cells = segments_cells(row, &s.segs, &self.m);
+                    cells
+                        .iter()
+                        .find(|c| c.cell.is_some() && c.flat == target.sub)
+                        .map(|c| (si, c.rect))
+                });
+                if let Some((si, rect)) = seg_slider {
+                    self.drag = Some(Drag::SegSlider {
+                        field: target.field,
+                        seg: si,
+                        rect,
+                    });
+                    return self.slide_seg_to(target.field, si, rect, x);
+                }
                 let is_action = match self.fields.get_mut(target.field) {
                     Some(Field::Segments(s)) => {
                         let count = s.cell_count();
@@ -728,9 +752,45 @@ impl Form {
         self.move_slider(i, v)
     }
 
+    /// Update an inline [`Seg::InlineSlider`] from pointer x-coordinate.
+    fn slide_seg_to(&mut self, field: usize, seg: usize, rect: Rect, x: i32) -> Event {
+        let (lo, hi) = inline_slider_span(rect, &self.m);
+        let t = if hi > lo {
+            ((x - lo) as f64 / (hi - lo) as f64).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let Some(Field::Segments(s)) = self.fields.get_mut(field) else {
+            return Event::None;
+        };
+        let Some(Seg::InlineSlider {
+            min,
+            max,
+            step,
+            value,
+            ..
+        }) = s.segs.get_mut(seg)
+        else {
+            return Event::None;
+        };
+        let raw = *min + t * (*max - *min);
+        let k = ((raw - *min) / (*step).max(1e-6)).round();
+        let snapped = ((*min + k * *step) * 1e6).round() / 1e6;
+        let next = snapped.clamp(*min, *max);
+        if (next - *value).abs() > 1e-9 {
+            *value = next;
+            Event::Changed(field)
+        } else {
+            Event::None
+        }
+    }
+
     pub fn mouse_move(&mut self, x: i32, y: i32) -> Event {
         match self.drag {
             Some(Drag::Slider(i)) => return self.slide_to(i, x),
+            Some(Drag::SegSlider { field, seg, rect }) => {
+                return self.slide_seg_to(field, seg, rect, x);
+            }
             Some(Drag::Scroll(i)) => {
                 self.scroll_to(i, y);
                 return Event::None;
@@ -893,6 +953,8 @@ impl Form {
                         Seg::Actions { .. }
                         | Seg::Toggles { .. }
                         | Seg::Pills { .. }
+                        | Seg::Dropdown { .. }
+                        | Seg::InlineSlider { .. }
                         | Seg::SizeDots { .. }
                         | Seg::Palette { .. },
                     ) => {

@@ -92,9 +92,15 @@ impl Tool {
     }
 
     /// Whether the canvas cursor should display a live circular brush ring.
-    pub fn shows_brush_ring(self, mosaic_area: BrushArea, eraser_area: BrushArea) -> bool {
+    pub fn shows_brush_ring(
+        self,
+        marker_area: BrushArea,
+        mosaic_area: BrushArea,
+        eraser_area: BrushArea,
+    ) -> bool {
         match self {
-            Tool::Pen | Tool::Marker => true,
+            Tool::Pen => true,
+            Tool::Marker => marker_area == BrushArea::Freehand,
             Tool::Mosaic => mosaic_area == BrushArea::Freehand,
             Tool::Eraser => eraser_area == BrushArea::Freehand,
             _ => false,
@@ -182,43 +188,42 @@ pub enum AreaWireKind {
 /// Active area drag rubber-band `(kind, anchor, current)` in image coordinates.
 pub type AreaWire = (AreaWireKind, (f64, f64), (f64, f64));
 
-/// Snipaste-aligned 2×10 preset palette (straight `0xAARRGGBB`).
+/// Snipaste 2.11 exact 2×10 preset palette (straight `0xAARRGGBB`).
 pub const COLORS: [u32; 20] = [
-    // Row 1: dark & vivid primary hues
+    // Row 1: Black, Dark Gray, Maroon, Red, Orange, Yellow, Green, Cyan, Indigo, Purple
     0xFF00_0000,
     0xFF7F_7F7F,
-    0xFFE5_3935,
-    0xFFFF_6D00,
-    0xFFFD_D835,
-    0xFF43_A047,
-    0xFF00_ACC1,
-    0xFF1E_88E5,
-    0xFF5E_35B1,
-    0xFFD8_1B60,
-    // Row 2: white, silver & pastel accents
+    0xFF88_0015,
+    0xFFED_1C24,
+    0xFFFF_7F27,
+    0xFFFF_F200,
+    0xFF22_B14C,
+    0xFF00_A2E8,
+    0xFF3F_48CC,
+    0xFFA3_49A4,
+    // Row 2: White, Light Gray, Brown, Pink, Gold, Cream, Lime, Sky, Steel Blue, Lavender
     0xFFFF_FFFF,
-    0xFFC0_C0C0,
-    0xFFFF_8A80,
-    0xFFFF_B74D,
-    0xFFFF_F176,
-    0xFF81_C784,
-    0xFF4D_D0E1,
-    0xFF64_B5F6,
-    0xFFB3_9DDB,
-    0xFFF4_8FB1,
+    0xFFC3_C3C3,
+    0xFFB9_7A57,
+    0xFFFF_AEC9,
+    0xFFFF_C90E,
+    0xFFEF_E4B0,
+    0xFFB5_E61D,
+    0xFF99_D9EA,
+    0xFF70_92BE,
+    0xFFC8_BFE7,
 ];
 
-/// Default selected palette slot: vivid red (`#E53935`).
-pub const DEFAULT_COLOR_INDEX: usize = 2;
+/// Default selected palette slot: Snipaste vivid red (`#ED1C24`).
+pub const DEFAULT_COLOR_INDEX: usize = 3;
 
 /// Default five wheel-tunable stroke width slots for Shape, Line, and Pen.
 pub const DEFAULT_WIDTHS_5: [usize; 5] = [2, 4, 6, 10, 16];
-/// Default four wheel-tunable widths for translucent Marker.
-pub const DEFAULT_MARKER_WIDTHS: [usize; 4] = [16, 24, 32, 44];
-/// Default four wheel-tunable brush widths for Mosaic/Blur and Eraser.
-pub const DEFAULT_BRUSH_WIDTHS: [usize; 4] = [12, 20, 32, 48];
+/// Default five wheel-tunable widths matching Snipaste's `[●] [20] [26] [32] [38]`
+/// across Marker, Mosaic/Blur, and Eraser.
+pub const DEFAULT_BRUSH_WIDTHS_5: [usize; 5] = [14, 20, 26, 32, 38];
 /// Default five wheel-tunable border widths for Magnifier.
-pub const DEFAULT_MAG_WIDTHS: [usize; 5] = [2, 4, 6, 8, 12];
+pub const DEFAULT_MAG_WIDTHS: [usize; 5] = [2, 4, 6, 10, 14];
 
 /// Mosaic block sizes indexed by `strength - 1` (`strength` in `1..=20`).
 pub const MOSAIC_BLOCKS: [usize; 20] = [
@@ -478,7 +483,7 @@ impl Ink {
                     y1 = y1.max(p.1);
                 }
                 let cap_pad = if *start_cap != CapStyle::None || *end_cap != CapStyle::None {
-                    (*width as f64 * 4.0).max(14.0)
+                    (*width as f64 * 4.5 + 14.0).max(20.0)
                 } else {
                     *width as f64 / 2.0 + 2.0
                 };
@@ -498,7 +503,7 @@ impl Ink {
                 ..
             } => {
                 let cap_pad = if *start_cap != CapStyle::None || *end_cap != CapStyle::None {
-                    (*width as f64 * 4.0).max(14.0)
+                    (*width as f64 * 4.5 + 14.0).max(20.0)
                 } else {
                     *width as f64 / 2.0 + 2.0
                 };
@@ -854,20 +859,20 @@ pub struct Session {
     custom: u32,
     use_custom: bool,
 
-    // Per-tool wheel-tunable width slots
+    // Per-tool wheel-tunable width slots (5 slots everywhere matching Snipaste)
     shape_widths: [usize; 5],
     shape_slot: usize,
     line_widths: [usize; 5],
     line_slot: usize,
     pen_widths: [usize; 5],
     pen_slot: usize,
-    marker_widths: [usize; 4],
+    marker_widths: [usize; 5],
     marker_slot: usize,
-    mosaic_widths: [usize; 4],
+    mosaic_widths: [usize; 5],
     mosaic_slot: usize,
     mag_widths: [usize; 5],
     mag_slot: usize,
-    eraser_widths: [usize; 4],
+    eraser_widths: [usize; 5],
     eraser_slot: usize,
 
     // Tool 1: Shape (Rect / Ellipse)
@@ -886,6 +891,7 @@ pub struct Session {
     pen_line_style: LineStyle,
 
     // Tool 4: Marker
+    marker_area: BrushArea,
     marker_square_tip: bool,
 
     // Tool 5: Mosaic / Blur
@@ -944,28 +950,29 @@ impl Session {
             shape_widths: DEFAULT_WIDTHS_5,
             shape_slot: 1,
             line_widths: DEFAULT_WIDTHS_5,
-            line_slot: 1,
+            line_slot: 2,
             pen_widths: DEFAULT_WIDTHS_5,
             pen_slot: 1,
-            marker_widths: DEFAULT_MARKER_WIDTHS,
-            marker_slot: 1,
-            mosaic_widths: DEFAULT_BRUSH_WIDTHS,
-            mosaic_slot: 1,
+            marker_widths: DEFAULT_BRUSH_WIDTHS_5,
+            marker_slot: 0,
+            mosaic_widths: DEFAULT_BRUSH_WIDTHS_5,
+            mosaic_slot: 0,
             mag_widths: DEFAULT_MAG_WIDTHS,
             mag_slot: 1,
-            eraser_widths: DEFAULT_BRUSH_WIDTHS,
-            eraser_slot: 1,
+            eraser_widths: DEFAULT_BRUSH_WIDTHS_5,
+            eraser_slot: 0,
             shape_kind: ShapeKind::Rect,
             shape_filled: false,
             shape_corner_radius: 0,
             shape_line_style: LineStyle::Solid,
             arrow_on: true,
             start_cap: CapStyle::None,
-            end_cap: CapStyle::SharpArrow,
+            end_cap: CapStyle::TaperedArrow,
             line_style: LineStyle::Solid,
             pen_line_style: LineStyle::Solid,
+            marker_area: BrushArea::Freehand,
             marker_square_tip: false,
-            mosaic_area: BrushArea::Rect,
+            mosaic_area: BrushArea::Freehand,
             mosaic_blur: false,
             mosaic_strength: 6,
             font_size: 24,
@@ -1003,7 +1010,7 @@ impl Session {
 
     pub fn shows_brush_ring(&self) -> bool {
         self.tool
-            .shows_brush_ring(self.mosaic_area, self.eraser_area)
+            .shows_brush_ring(self.marker_area, self.mosaic_area, self.eraser_area)
     }
 
     // ───────────── Color & Palette ─────────────
@@ -1095,7 +1102,19 @@ impl Session {
     }
 
     /// Select width preset slot `slot` for the active tool and sync any pending element.
+    /// In Snipaste style, picking a stroke dot also exits Solid Fill (Shape) or switches
+    /// back to Freehand brush mode (Marker / Mosaic / Eraser).
     pub fn select_width_slot(&mut self, slot: usize) {
+        match self.tool {
+            Tool::Shape => {
+                self.shape_filled = false;
+                self.sync_pending_shape_style();
+            }
+            Tool::Marker => self.marker_area = BrushArea::Freehand,
+            Tool::Mosaic => self.mosaic_area = BrushArea::Freehand,
+            Tool::Eraser => self.eraser_area = BrushArea::Freehand,
+            _ => {}
+        }
         if let Some((slots, active)) = self.width_slots_mut() {
             *active = slot.min(slots.len() - 1);
             self.reparam_pending_width();
@@ -1159,23 +1178,23 @@ impl Session {
     pub fn set_arrow_on(&mut self, on: bool) {
         self.arrow_on = on;
         if on && self.start_cap == CapStyle::None && self.end_cap == CapStyle::None {
-            self.end_cap = CapStyle::SharpArrow;
+            self.end_cap = CapStyle::TaperedArrow;
         }
         self.sync_pending_line_style();
     }
 
+    #[cfg(test)]
     pub fn start_cap(&self) -> CapStyle {
         self.start_cap
     }
 
+    #[cfg(test)]
     pub fn end_cap(&self) -> CapStyle {
         self.end_cap
     }
 
-    pub fn step_start_cap(&mut self, delta: i32) {
-        let len = CapStyle::ALL.len() as i32;
-        let idx = (self.start_cap.index() as i32 + delta).rem_euclid(len) as usize;
-        self.start_cap = CapStyle::from_index(idx);
+    pub fn set_start_cap(&mut self, cap: CapStyle) {
+        self.start_cap = cap;
         if self.start_cap != CapStyle::None {
             self.arrow_on = true;
         } else if self.end_cap == CapStyle::None {
@@ -1184,16 +1203,26 @@ impl Session {
         self.sync_pending_line_style();
     }
 
-    pub fn step_end_cap(&mut self, delta: i32) {
-        let len = CapStyle::ALL.len() as i32;
-        let idx = (self.end_cap.index() as i32 + delta).rem_euclid(len) as usize;
-        self.end_cap = CapStyle::from_index(idx);
+    pub fn set_end_cap(&mut self, cap: CapStyle) {
+        self.end_cap = cap;
         if self.end_cap != CapStyle::None {
             self.arrow_on = true;
         } else if self.start_cap == CapStyle::None {
             self.arrow_on = false;
         }
         self.sync_pending_line_style();
+    }
+
+    pub fn step_start_cap(&mut self, delta: i32) {
+        let len = CapStyle::ALL.len() as i32;
+        let idx = (self.start_cap.index() as i32 + delta).rem_euclid(len) as usize;
+        self.set_start_cap(CapStyle::from_index(idx));
+    }
+
+    pub fn step_end_cap(&mut self, delta: i32) {
+        let len = CapStyle::ALL.len() as i32;
+        let idx = (self.end_cap.index() as i32 + delta).rem_euclid(len) as usize;
+        self.set_end_cap(CapStyle::from_index(idx));
     }
 
     pub fn effective_caps(&self) -> (CapStyle, CapStyle) {
@@ -1212,12 +1241,38 @@ impl Session {
         self.pen_line_style
     }
 
-    pub fn marker_square_tip(&self) -> bool {
-        self.marker_square_tip
+    pub fn active_line_style(&self) -> LineStyle {
+        match self.tool {
+            Tool::Shape => self.shape_line_style,
+            Tool::Line => self.line_style,
+            Tool::Pen => self.pen_line_style,
+            _ => LineStyle::Solid,
+        }
     }
 
-    pub fn set_marker_square_tip(&mut self, square: bool) {
-        self.marker_square_tip = square;
+    pub fn set_active_line_style(&mut self, style: LineStyle) {
+        match self.tool {
+            Tool::Shape => {
+                self.shape_line_style = style;
+                self.sync_pending_shape_style();
+            }
+            Tool::Line => {
+                self.line_style = style;
+                self.sync_pending_line_style();
+            }
+            Tool::Pen => {
+                self.pen_line_style = style;
+            }
+            _ => {}
+        }
+    }
+
+    pub fn marker_area(&self) -> BrushArea {
+        self.marker_area
+    }
+
+    pub fn set_marker_area(&mut self, area: BrushArea) {
+        self.marker_area = area;
     }
 
     pub fn mosaic_area(&self) -> BrushArea {
@@ -1230,10 +1285,6 @@ impl Session {
 
     pub fn mosaic_blur(&self) -> bool {
         self.mosaic_blur
-    }
-
-    pub fn set_mosaic_blur(&mut self, blur: bool) {
-        self.mosaic_blur = blur;
     }
 
     pub fn mosaic_strength(&self) -> usize {
@@ -1256,21 +1307,20 @@ impl Session {
         }
     }
 
+    pub fn set_mosaic_strength(&mut self, strength: usize) {
+        self.mosaic_strength = strength.clamp(MIN_STRENGTH, MAX_STRENGTH);
+    }
+
     pub fn step_mosaic_strength(&mut self, delta: i32) {
-        self.mosaic_strength = (self.mosaic_strength as i32 + delta)
-            .clamp(MIN_STRENGTH as i32, MAX_STRENGTH as i32)
-            as usize;
+        self.set_mosaic_strength((self.mosaic_strength as i32 + delta).max(1) as usize);
     }
 
     pub fn font_size(&self) -> u32 {
         self.font_size
     }
 
-    pub fn step_font_size(&mut self, delta: i32, raster: &mut dyn TextRaster) {
-        let cur = self.font_size as i32;
-        let step = if cur >= 48 { 4 } else { 2 };
-        self.font_size =
-            (cur + delta * step).clamp(MIN_FONT_SIZE as i32, MAX_FONT_SIZE as i32) as u32;
+    pub fn set_font_size(&mut self, px: u32, raster: &mut dyn TextRaster) {
+        self.font_size = px.clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
         if let Some(Pending::Text {
             ink: Ink::Text { size, .. },
             ..
@@ -1281,6 +1331,13 @@ impl Session {
         if self.text_editing() {
             self.retext(raster);
         }
+    }
+
+    pub fn step_font_size(&mut self, delta: i32, raster: &mut dyn TextRaster) {
+        let cur = self.font_size as i32;
+        let step = if cur >= 48 { 4 } else { 2 };
+        let next = (cur + delta * step).clamp(MIN_FONT_SIZE as i32, MAX_FONT_SIZE as i32) as u32;
+        self.set_font_size(next, raster);
     }
 
     pub fn text_bold(&self) -> bool {
@@ -1338,8 +1395,19 @@ impl Session {
         self.counter_next
     }
 
-    pub fn counter_radius(&self) -> f64 {
-        self.counter_radius
+    pub fn set_counter_next(&mut self, next: u32, raster: &mut dyn TextRaster) {
+        let val = next.clamp(1, 99);
+        if let Some(Pending::Shape {
+            ink: Ink::Counter { number, .. },
+            ..
+        }) = &mut self.pending
+        {
+            *number = val;
+            self.counter_next = (val + 1).min(99);
+            self.reraster_pending_counter(raster);
+            return;
+        }
+        self.counter_next = val;
     }
 
     pub fn step_counter_next(&mut self, delta: i32, raster: &mut dyn TextRaster) {
@@ -1399,24 +1467,32 @@ impl Session {
         self.mag_zoom
     }
 
-    pub fn step_mag_zoom(&mut self, delta: i32) {
-        let next = ((self.mag_zoom + f64::from(delta) * 0.25) * 4.0).round() / 4.0;
-        self.mag_zoom = next.clamp(MIN_ZOOM, MAX_ZOOM);
+    pub fn set_mag_zoom(&mut self, zoom: f64) {
+        let snapped = (zoom * 4.0).round() / 4.0;
+        self.mag_zoom = snapped.clamp(MIN_ZOOM, MAX_ZOOM);
         if let Some(Pending::Magnifier(m)) = &mut self.pending {
             m.zoom = self.mag_zoom;
             m.patch = None;
         }
     }
 
+    pub fn step_mag_zoom(&mut self, delta: i32) {
+        self.set_mag_zoom(self.mag_zoom + f64::from(delta) * 0.25);
+    }
+
     pub fn mag_connector(&self) -> MagConnector {
         self.mag_connector
     }
 
-    pub fn step_mag_connector(&mut self, delta: i32) {
-        self.mag_connector = self.mag_connector.step(delta);
+    pub fn set_mag_connector(&mut self, conn: MagConnector) {
+        self.mag_connector = conn;
         if let Some(Pending::Magnifier(m)) = &mut self.pending {
             m.connector = self.mag_connector;
         }
+    }
+
+    pub fn step_mag_connector(&mut self, delta: i32) {
+        self.set_mag_connector(self.mag_connector.step(delta));
     }
 
     pub fn eraser_area(&self) -> BrushArea {
@@ -1441,9 +1517,13 @@ impl Session {
         self.output_shadow_on = !self.output_shadow_on;
     }
 
-    pub fn step_output_shadow_px(&mut self, delta: i32) {
-        self.output_shadow_px = (self.output_shadow_px as i32 + delta * 2).clamp(2, 40) as usize;
+    pub fn set_output_shadow_px(&mut self, px: usize) {
+        self.output_shadow_px = px.clamp(2, 40);
         self.output_shadow_on = true;
+    }
+
+    pub fn step_output_shadow_px(&mut self, delta: i32) {
+        self.set_output_shadow_px((self.output_shadow_px as i32 + delta * 2).max(2) as usize);
     }
 
     pub fn output_border_on(&self) -> bool {
@@ -1458,9 +1538,13 @@ impl Session {
         self.output_border_on = !self.output_border_on;
     }
 
-    pub fn step_output_border_px(&mut self, delta: i32) {
-        self.output_border_px = (self.output_border_px as i32 + delta).clamp(1, 32) as usize;
+    pub fn set_output_border_px(&mut self, px: usize) {
+        self.output_border_px = px.clamp(1, 32);
         self.output_border_on = true;
+    }
+
+    pub fn step_output_border_px(&mut self, delta: i32) {
+        self.set_output_border_px((self.output_border_px as i32 + delta).max(1) as usize);
     }
 
     pub fn output_frame(&self) -> OutputFrame {
@@ -1522,7 +1606,7 @@ impl Session {
                 true
             }
             Tool::Marker => {
-                self.marker_square_tip = !self.marker_square_tip;
+                self.marker_area = self.marker_area.next();
                 true
             }
             Tool::Mosaic => {
@@ -1594,20 +1678,17 @@ impl Session {
         }
     }
 
-    /// Smoothly adjust rectangle corner radius (wheel on rounded-rect control).
-    pub fn step_corner_radius(&mut self, delta: i32) -> bool {
+    /// Set rectangle corner radius directly (from popover slider).
+    pub fn set_corner_radius(&mut self, rad: usize) -> bool {
+        let clamped = rad.clamp(MIN_CORNER_RADIUS, MAX_CORNER_RADIUS);
         match self.tool {
             Tool::Shape if self.shape_kind == ShapeKind::Rect => {
-                self.shape_corner_radius = (self.shape_corner_radius as i32 + delta * 2)
-                    .clamp(MIN_CORNER_RADIUS as i32, MAX_CORNER_RADIUS as i32)
-                    as usize;
+                self.shape_corner_radius = clamped;
                 self.sync_pending_shape_style();
                 true
             }
             Tool::Magnifier if !self.mag_ellipse => {
-                self.mag_corner_radius = (self.mag_corner_radius as i32 + delta * 2)
-                    .clamp(MIN_CORNER_RADIUS as i32, MAX_CORNER_RADIUS as i32)
-                    as usize;
+                self.mag_corner_radius = clamped;
                 if let Some(Pending::Magnifier(m)) = &mut self.pending {
                     m.radius = self.mag_corner_radius;
                     m.patch = None;
@@ -1616,6 +1697,21 @@ impl Session {
             }
             _ => false,
         }
+    }
+
+    /// Current active corner radius for Shape/Magnifier rect mode.
+    pub fn active_corner_radius(&self) -> usize {
+        match self.tool {
+            Tool::Magnifier => self.mag_corner_radius,
+            _ => self.shape_corner_radius,
+        }
+    }
+
+    /// Smoothly adjust rectangle corner radius (wheel on rounded-rect control).
+    pub fn step_corner_radius(&mut self, delta: i32) -> bool {
+        let next = (self.active_corner_radius() as i32 + delta * 2)
+            .clamp(MIN_CORNER_RADIUS as i32, MAX_CORNER_RADIUS as i32) as usize;
+        self.set_corner_radius(next)
     }
 
     /// `R` / `Shift+R`: cycle useful corner radius presets (`0, 6, 12, 20, 32`).

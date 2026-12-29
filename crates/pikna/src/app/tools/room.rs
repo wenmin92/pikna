@@ -125,6 +125,43 @@ pub(super) fn tool_window_pos(over: Placement, size: (u32, u32), gap: u32, wa: R
     (x, y)
 }
 
+/// Initial position for a horizontal frameless tool strip (Snipaste-style): centered
+/// horizontally on the main image window, placed just below it when there is room,
+/// otherwise just above, otherwise tucked inside its bottom edge — always clamped
+/// strictly inside the work area `wa`.
+pub(super) fn tool_strip_pos(over: Placement, size: (u32, u32), gap: u32, wa: Rect) -> (i32, i32) {
+    let ((ow, oh), (ox, oy)) = over;
+    let (ox, oy) = (i64::from(ox), i64::from(oy));
+    let (ow, oh) = (i64::from(ow), i64::from(oh));
+    let (w, h) = (i64::from(size.0), i64::from(size.1));
+    let gap = i64::from(gap);
+    let wa_top = wa.y.round() as i64;
+    let wa_bottom = wa_top + wa.h.round() as i64;
+
+    let below_y = oy + oh + gap;
+    let above_y = oy - gap - h;
+    let inside_bottom_y = oy + oh - h - gap;
+    let preferred_y = if below_y + h <= wa_bottom {
+        below_y
+    } else if above_y >= wa_top {
+        above_y
+    } else {
+        inside_bottom_y
+    };
+    let x = inside(ox + (ow - w) / 2, size.0, wa.x, wa.w);
+    let y = inside(preferred_y, size.1, wa.y, wa.h);
+    (x, y)
+}
+
+/// Clamp a window's outer top-left position back inside the work area `wa` after a
+/// dynamic resize (e.g. switching to a wider annotation sub-bar near a monitor edge).
+pub(super) fn clamp_inside(at: (i32, i32), size: (u32, u32), wa: Rect) -> (i32, i32) {
+    (
+        inside(i64::from(at.0), size.0, wa.x, wa.w),
+        inside(i64::from(at.1), size.1, wa.y, wa.h),
+    )
+}
+
 /// 把 `size`（外框）大小的窗口居中放在 `over`（另一个窗口的外框：大小与左上角）上，
 /// 再挪回工作区 `wa` 之内；放不下时贴着工作区的左上角。设置窗口就这样出现：
 /// 正压在主窗口当中，但不会有半截在屏幕外面。
@@ -404,5 +441,18 @@ mod tests {
         assert_eq!(pos, (0, 0));
         let (_, pos) = room_for(((100, 100), (i32::MAX, i32::MIN)), PANEL, 0, WA);
         assert_eq!(pos, (1920 - 364, 0));
+    }
+
+    #[test]
+    fn horizontal_tool_strip_centers_below_main_window_and_clamps_on_resize() {
+        // Plenty of room below: centered horizontally, gap below bottom edge.
+        let at = tool_strip_pos(((960, 600), (480, 150)), (512, 72), 8, WA);
+        assert_eq!(at, (480 + (960 - 512) / 2, 150 + 600 + 8));
+        // Maximized main window touching bottom and top: tucks inside bottom edge.
+        let at_max = tool_strip_pos(((1920, 1040), (0, 0)), (512, 72), 8, WA);
+        assert_eq!(at_max, ((1920 - 512) / 2, 1040 - 72 - 8));
+        // Widening a strip parked at the right monitor edge shifts it left so nothing clips off-screen.
+        assert_eq!(clamp_inside((1408, 480), (573, 72), WA), (1920 - 573, 480));
+        assert_eq!(clamp_inside((200, 480), (573, 72), WA), (200, 480));
     }
 }

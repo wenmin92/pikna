@@ -19,6 +19,22 @@ impl Form {
         self.layout(w, h, em);
     }
 
+    /// Snipaste-style zero-padding flush toolbar strip layout (34px full-height tiles,
+    /// 2px divider seam between Row 1 and Row 2).
+    pub fn set_strip(&mut self, on: bool) {
+        self.strip = on;
+        let (w, h, em) = self.last_layout;
+        self.layout(w, h, em);
+    }
+
+    pub fn is_strip(&self) -> bool {
+        self.strip
+    }
+
+    pub fn is_docked(&self) -> bool {
+        self.dock.is_some()
+    }
+
     /// 没拖动过的面板默认摆在窗口正中（`true`），还是靠右、上下居中（`false`，
     /// 要对着图调的面板这样摆，图才露在旁边）。
     pub fn set_centered(&mut self, on: bool) {
@@ -50,7 +66,9 @@ impl Form {
     /// 字号 `em` 下排布这个面板用的各项尺寸。标签列与面板的宽度随内容撑开：英文的标签与选项比中文
     /// 长得多，固定的宽度放不下；原来放得下的（中文）宽度一点不变。
     fn sized(&self, em: u32) -> Metrics {
-        let mut m = if self.compact {
+        let mut m = if self.strip && self.dock.is_some() {
+            Metrics::strip(em)
+        } else if self.compact {
             Metrics::compact(em)
         } else {
             Metrics::new(em)
@@ -68,6 +86,9 @@ impl Form {
 
     /// 面板的最小宽度（[`Form::set_width`]）。
     fn min_width(&self, m: &Metrics) -> i32 {
+        if self.strip && self.dock.is_some() {
+            return 0;
+        }
         (m.em as f32 * self.width_em).round() as i32
     }
 
@@ -75,7 +96,7 @@ impl Form {
     /// 不超过 [`layout::PANEL_MAX_EM`]。
     fn needed_width(&self, m: &Metrics) -> i32 {
         let cap = (m.em as f32 * layout::PANEL_MAX_EM).round() as i32 - 2 * m.pad;
-        let seg_cap = (m.em as f32 * 56.0).round() as i32 - 2 * m.pad;
+        let seg_cap = (m.em as f32 * 64.0).round() as i32 - 2 * m.pad;
         self.fields
             .iter()
             .enumerate()

@@ -972,6 +972,10 @@ impl ApplicationHandler<UserEvent> for App {
             self.tip_window_event(event);
             return;
         }
+        if self.is_popup_window(id) {
+            self.popup_window_event(event);
+            return;
+        }
         // The accessibility adapter watches focus and visibility; it must see every
         // event before the app reacts to it.
         if let Some(host) = &mut self.a11y {
@@ -1112,6 +1116,7 @@ impl ApplicationHandler<UserEvent> for App {
                 self.request_redraw();
             }
         }
+        self.sync_tool_window_popup(el);
         self.sync_tool_window_tooltip(el, now);
         if self.nav.tick(now) {
             self.request_redraw();

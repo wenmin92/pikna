@@ -12,7 +12,7 @@
 
 use crate::{Bitmap, Fx};
 
-use super::{auto_outline, blend, dilated, line, mask, over, plot, triangle};
+use super::{auto_outline, blend, dilated, line, mask, over, plot};
 
 /// Five line stroke patterns matching Snipaste's line style dropdown.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -60,7 +60,7 @@ impl LineStyle {
     }
 }
 
-/// Eight line/arrow endpoint cap styles matching Snipaste's start/end cap dropdowns.
+/// Eight line/arrow endpoint cap styles matching Snipaste 2.11's start/end cap dropdowns.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum CapStyle {
     #[default]
@@ -68,9 +68,14 @@ pub enum CapStyle {
     TBar,
     Dot,
     Diamond,
+    /// Snipaste's classic tapered wedge arrow (sharp tail flaring into a swept filled head
+    /// when drawn solid with a single endpoint cap; sharp filled head otherwise).
+    TaperedArrow,
+    /// Open V chevron arrowhead.
     OpenArrow,
-    SharpArrow,
+    /// Swept-back concave stealth arrowhead on a uniform shaft.
     StealthArrow,
+    /// Crisp hollow outlined triangle arrowhead with shaft stopped cleanly at its base.
     HollowArrow,
 }
 
@@ -80,8 +85,8 @@ impl CapStyle {
         CapStyle::TBar,
         CapStyle::Dot,
         CapStyle::Diamond,
+        CapStyle::TaperedArrow,
         CapStyle::OpenArrow,
-        CapStyle::SharpArrow,
         CapStyle::StealthArrow,
         CapStyle::HollowArrow,
     ];
@@ -92,8 +97,8 @@ impl CapStyle {
             CapStyle::TBar => 1,
             CapStyle::Dot => 2,
             CapStyle::Diamond => 3,
-            CapStyle::OpenArrow => 4,
-            CapStyle::SharpArrow => 5,
+            CapStyle::TaperedArrow => 4,
+            CapStyle::OpenArrow => 5,
             CapStyle::StealthArrow => 6,
             CapStyle::HollowArrow => 7,
         }
@@ -167,7 +172,8 @@ impl OutputFrame {
 }
 
 /// Draw a polyline with any of the 5 [`LineStyle`] patterns, optional start/end
-/// [`CapStyle`] markers, and optional translucent square/round tip handling.
+/// [`CapStyle`] markers (including Snipaste's classic tapered wedge arrow), and
+/// optional translucent square/round tip handling.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_styled_path(
     bmp: &mut Bitmap,
@@ -182,26 +188,49 @@ pub(crate) fn draw_styled_path(
     if points.is_empty() {
         return;
     }
-    let translucent = (color >> 24) < 0xFF;
-    if translucent && style == LineStyle::Solid {
-        translucent_stroke(bmp, points, width, color, square_tip);
-    } else if style == LineStyle::Solid {
-        if points.len() == 1 {
-            if square_tip {
-                fill_square(bmp, points[0], width, color);
-            } else {
-                line(bmp, points[0], points[0], width, color);
-            }
-        } else {
-            for pair in points.windows(2) {
-                line(bmp, pair[0], pair[1], width, color);
-            }
+    // Snipaste signature tapered wedge arrow: solid line with TaperedArrow on exactly one end.
+    if style == LineStyle::Solid && points.len() >= 2 {
+        if start_cap == CapStyle::None && end_cap == CapStyle::TaperedArrow {
+            draw_tapered_arrow(bmp, points, width, color);
+            return;
         }
-    } else {
-        draw_dashed_polyline(bmp, points, width, color, style);
+        if start_cap == CapStyle::TaperedArrow && end_cap == CapStyle::None {
+            let rev: Vec<(f64, f64)> = points.iter().rev().copied().collect();
+            draw_tapered_arrow(bmp, &rev, width, color);
+            return;
+        }
     }
 
-    // Draw endpoint caps when the path has non-zero direction.
+    let trimmed = if points.len() >= 2 {
+        let trim_s = cap_setback(start_cap, width);
+        let trim_e = cap_setback(end_cap, width);
+        trim_polyline(points, trim_s, trim_e)
+    } else {
+        points.to_vec()
+    };
+
+    let translucent = (color >> 24) < 0xFF;
+    if !trimmed.is_empty() {
+        if translucent && style == LineStyle::Solid {
+            translucent_stroke(bmp, &trimmed, width, color, square_tip);
+        } else if style == LineStyle::Solid {
+            if trimmed.len() == 1 {
+                if square_tip {
+                    fill_square(bmp, trimmed[0], width, color);
+                } else {
+                    line(bmp, trimmed[0], trimmed[0], width, color);
+                }
+            } else {
+                for pair in trimmed.windows(2) {
+                    line(bmp, pair[0], pair[1], width, color);
+                }
+            }
+        } else {
+            draw_dashed_polyline(bmp, &trimmed, width, color, style);
+        }
+    }
+
+    // Draw endpoint caps using the original untrimmed endpoints & directions.
     if points.len() >= 2 {
         if start_cap != CapStyle::None {
             if let Some(dir) = first_dir(points) {
@@ -211,11 +240,288 @@ pub(crate) fn draw_styled_path(
         if end_cap != CapStyle::None {
             if let Some(dir) = last_dir(points) {
                 let tip = *points.last().unwrap();
-                // Invert direction so `dir` always points inward along the shaft from `tip`.
+                // Invert direction so `inward` always points back along the shaft from `tip`.
                 draw_cap(bmp, tip, (-dir.0, -dir.1), width, color, end_cap);
             }
         }
     }
+}
+
+/// How far to pull back the uniform shaft from `tip` so rounded stroke ends never
+/// poke past sharp arrow tips or bleed through hollow arrowheads.
+fn cap_setback(cap: CapStyle, width: usize) -> f64 {
+    let w = width.max(1) as f64;
+    let head = w * 2.8 + 6.0;
+    match cap {
+        CapStyle::None | CapStyle::TBar | CapStyle::Dot | CapStyle::Diamond => 0.0,
+        CapStyle::OpenArrow => w * 0.7,
+        CapStyle::TaperedArrow | CapStyle::StealthArrow => head * 0.68,
+        CapStyle::HollowArrow => head * 0.96,
+    }
+}
+
+/// Trim `trim_start` pixels off the front and `trim_end` pixels off the back of `points`.
+fn trim_polyline(points: &[(f64, f64)], trim_start: f64, trim_end: f64) -> Vec<(f64, f64)> {
+    if points.len() < 2 || (trim_start <= 0.0 && trim_end <= 0.0) {
+        return points.to_vec();
+    }
+    let mut cum = Vec::with_capacity(points.len());
+    cum.push(0.0);
+    for pair in points.windows(2) {
+        let len = (pair[1].0 - pair[0].0).hypot(pair[1].1 - pair[0].1);
+        cum.push(cum.last().copied().unwrap_or(0.0) + len);
+    }
+    let total = *cum.last().unwrap_or(&0.0);
+    if total <= 1e-4 {
+        return points.to_vec();
+    }
+    let s0 = trim_start.clamp(0.0, total);
+    let s1 = (total - trim_end).clamp(0.0, total);
+    if s0 >= s1 - 1e-3 {
+        return Vec::new();
+    }
+    let sample = |s: f64| -> (f64, f64) {
+        for i in 0..points.len() - 1 {
+            let a = cum[i];
+            let b = cum[i + 1];
+            if s <= b + 1e-6 || i + 2 == points.len() {
+                let span = (b - a).max(1e-6);
+                let t = ((s - a) / span).clamp(0.0, 1.0);
+                return (
+                    points[i].0 + (points[i + 1].0 - points[i].0) * t,
+                    points[i].1 + (points[i + 1].1 - points[i].1) * t,
+                );
+            }
+        }
+        *points.last().unwrap()
+    };
+    let mut out = vec![sample(s0)];
+    for i in 1..points.len() - 1 {
+        if cum[i] > s0 + 1e-4 && cum[i] < s1 - 1e-4 {
+            out.push(points[i]);
+        }
+    }
+    out.push(sample(s1));
+    out
+}
+
+/// Exact distance from point `p` to line segment `(a, b)`.
+fn seg_dist(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let len2 = dx * dx + dy * dy;
+    if len2 <= 1e-12 {
+        (p.0 - a.0).hypot(p.1 - a.1)
+    } else {
+        let t = (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / len2).clamp(0.0, 1.0);
+        (p.0 - (a.0 + dx * t)).hypot(p.1 - (a.1 + dy * t))
+    }
+}
+
+/// Exact signed distance to a simple closed polygon (negative inside, positive outside).
+fn poly_sdf(p: (f64, f64), verts: &[(f64, f64)]) -> f64 {
+    let n = verts.len();
+    let mut min_d = f64::MAX;
+    let mut inside = false;
+    for i in 0..n {
+        let a = verts[i];
+        let b = verts[(i + 1) % n];
+        min_d = min_d.min(seg_dist(p, a, b));
+        if (a.1 > p.1) != (b.1 > p.1) {
+            let x_int = a.0 + (p.1 - a.1) * (b.0 - a.0) / (b.1 - a.1);
+            if p.0 < x_int {
+                inside = !inside;
+            }
+        }
+    }
+    if inside {
+        -min_d
+    } else {
+        min_d
+    }
+}
+
+/// Render an arbitrary simple closed polygon with smooth 256-level SDF anti-aliasing.
+fn fill_polygon_aa(bmp: &mut Bitmap, verts: &[(f64, f64)], color: u32) {
+    if verts.len() < 3 {
+        return;
+    }
+    let (mut min_x, mut min_y, mut max_x, mut max_y) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for &(x, y) in verts {
+        min_x = min_x.min(x);
+        min_y = min_y.min(y);
+        max_x = max_x.max(x);
+        max_y = max_y.max(y);
+    }
+    let x0 = ((min_x - 1.5).floor() as isize).max(0);
+    let y0 = ((min_y - 1.5).floor() as isize).max(0);
+    let x1 = ((max_x + 1.5).ceil() as isize).min(bmp.w as isize - 1);
+    let y1 = ((max_y + 1.5).ceil() as isize).min(bmp.h as isize - 1);
+    if x0 > x1 || y0 > y1 {
+        return;
+    }
+    for y in y0..=y1 {
+        let py = y as f64;
+        for x in x0..=x1 {
+            let sd = poly_sdf((x as f64, py), verts);
+            let cov = ((0.5 - sd) * 255.0).round().clamp(0.0, 255.0) as u32;
+            if cov > 0 {
+                plot(bmp, x, y, color, cov);
+            }
+        }
+    }
+}
+
+/// Snipaste's classic tapered wedge arrow: sharp point tail flaring linearly to a wide
+/// neck, then sweeping out into a bold barbed arrowhead (calibrated to Snipaste 2.11).
+fn draw_tapered_arrow(bmp: &mut Bitmap, points: &[(f64, f64)], width: usize, color: u32) {
+    let w = width.max(1) as f64;
+    // Fast single-polygon path for standard 2-point arrows (zero internal seams).
+    if points.len() == 2 {
+        let (tail, tip) = (points[0], points[1]);
+        let (dx, dy) = (tip.0 - tail.0, tip.1 - tail.1);
+        let len = dx.hypot(dy);
+        if len < 1.5 {
+            fill_disc(bmp, tail.0, tail.1, (w * 0.5).max(1.0), color);
+            return;
+        }
+        let (ux, uy) = (dx / len, dy / len);
+        let (px, py) = (-uy, ux);
+        let head_len = (w * 3.8 + 8.0).min(len * 0.56);
+        let wing_half = head_len * 0.47;
+        let neck_half = (w * 0.78).min(wing_half * 0.42);
+        let tail_half = (w * 0.11).max(0.55).min((neck_half * 0.32).max(0.25));
+        let notch_dist = head_len * 0.85;
+        let neck_s = (len - notch_dist).max(0.0);
+        let wing_s = (len - head_len).max(0.0);
+        let pt = |s: f64, t: f64| (tail.0 + ux * s + px * t, tail.1 + uy * s + py * t);
+        let poly = [
+            pt(0.0, -tail_half),
+            pt(neck_s, -neck_half),
+            pt(wing_s, -wing_half),
+            tip,
+            pt(wing_s, wing_half),
+            pt(neck_s, neck_half),
+            pt(0.0, tail_half),
+        ];
+        fill_polygon_aa(bmp, &poly, color);
+        return;
+    }
+
+    // Multi-segment polyline: linearly taper shaft width along total arc-length into the head.
+    let mut cum = Vec::with_capacity(points.len());
+    cum.push(0.0);
+    for pair in points.windows(2) {
+        cum.push(
+            cum.last().copied().unwrap_or(0.0)
+                + (pair[1].0 - pair[0].0).hypot(pair[1].1 - pair[0].1),
+        );
+    }
+    let total = *cum.last().unwrap_or(&0.0);
+    if total < 1.5 {
+        return;
+    }
+    let Some(dir) = last_dir(points) else { return };
+    let tip = *points.last().unwrap();
+    let (ux, uy) = dir;
+    let (px, py) = (-uy, ux);
+    let head_len = (w * 3.8 + 8.0).min(total * 0.45);
+    let wing_half = head_len * 0.47;
+    let neck_half = (w * 0.78).min(wing_half * 0.42);
+    let tail_half = (w * 0.11).max(0.55).min((neck_half * 0.32).max(0.25));
+    let notch_dist = head_len * 0.85;
+    let shaft = trim_polyline(points, 0.0, notch_dist);
+    let wing_base = (tip.0 - ux * head_len, tip.1 - uy * head_len);
+    let neck_pt = (tip.0 - ux * notch_dist, tip.1 - uy * notch_dist);
+    let head_poly = [
+        neck_pt,
+        (wing_base.0 - px * wing_half, wing_base.1 - py * wing_half),
+        tip,
+        (wing_base.0 + px * wing_half, wing_base.1 + py * wing_half),
+    ];
+
+    // Unified single-pass coverage buffer so bends and head join seamlessly.
+    let pad = wing_half + 2.0;
+    let (mut min_x, mut min_y, mut max_x, mut max_y) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for &p in points.iter().chain(&head_poly) {
+        min_x = min_x.min(p.0 - pad);
+        min_y = min_y.min(p.1 - pad);
+        max_x = max_x.max(p.0 + pad);
+        max_y = max_y.max(p.1 + pad);
+    }
+    let ox = (min_x.floor() as i32).max(0);
+    let oy = (min_y.floor() as i32).max(0);
+    let ex = (max_x.ceil() as i32).min(bmp.w as i32);
+    let ey = (max_y.ceil() as i32).min(bmp.h as i32);
+    if ex <= ox || ey <= oy {
+        return;
+    }
+    let (bw, bh) = ((ex - ox) as usize, (ey - oy) as usize);
+    if bw.saturating_mul(bh) > 256_000_000 {
+        return;
+    }
+    let mut cov = vec![0u8; bw * bh];
+    let shaft_len = (total - notch_dist).max(1e-4);
+    let mut acc = 0.0;
+    for pair in shaft.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let slen = dx.hypot(dy);
+        let len2 = dx * dx + dy * dy;
+        let ra = tail_half + (neck_half - tail_half) * (acc / shaft_len).clamp(0.0, 1.0);
+        let rb = tail_half + (neck_half - tail_half) * ((acc + slen) / shaft_len).clamp(0.0, 1.0);
+        acc += slen;
+        let sp = ra.max(rb) + 1.5;
+        let xa = ((a.0.min(b.0) - sp).floor() as i32 - ox).max(0) as usize;
+        let xb = ((a.0.max(b.0) + sp).ceil() as i32 - ox)
+            .min(bw as i32 - 1)
+            .max(0) as usize;
+        let ya = ((a.1.min(b.1) - sp).floor() as i32 - oy).max(0) as usize;
+        let yb = ((a.1.max(b.1) + sp).ceil() as i32 - oy)
+            .min(bh as i32 - 1)
+            .max(0) as usize;
+        for y in ya..=yb {
+            let gy = (oy + y as i32) as f64;
+            for x in xa..=xb {
+                let gx = (ox + x as i32) as f64;
+                let t = if len2 <= 1e-12 {
+                    0.0
+                } else {
+                    (((gx - a.0) * dx + (gy - a.1) * dy) / len2).clamp(0.0, 1.0)
+                };
+                let d = (gx - (a.0 + dx * t)).hypot(gy - (a.1 + dy * t));
+                let r = ra + (rb - ra) * t;
+                let c = ((r + 0.5 - d) * 255.0).round().clamp(0.0, 255.0) as u8;
+                let idx = y * bw + x;
+                if c > cov[idx] {
+                    cov[idx] = c;
+                }
+            }
+        }
+    }
+    // Composite arrowhead into the same coverage buffer.
+    let (mut hx0, mut hy0, mut hx1, mut hy1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for &(x, y) in &head_poly {
+        hx0 = hx0.min(x - 1.5);
+        hy0 = hy0.min(y - 1.5);
+        hx1 = hx1.max(x + 1.5);
+        hy1 = hy1.max(y + 1.5);
+    }
+    let xa = (hx0.floor() as i32 - ox).max(0) as usize;
+    let xb = (hx1.ceil() as i32 - ox).min(bw as i32 - 1).max(0) as usize;
+    let ya = (hy0.floor() as i32 - oy).max(0) as usize;
+    let yb = (hy1.ceil() as i32 - oy).min(bh as i32 - 1).max(0) as usize;
+    for y in ya..=yb {
+        let gy = (oy + y as i32) as f64;
+        for x in xa..=xb {
+            let sd = poly_sdf(((ox + x as i32) as f64, gy), &head_poly);
+            let c = ((0.5 - sd) * 255.0).round().clamp(0.0, 255.0) as u8;
+            let idx = y * bw + x;
+            if c > cov[idx] {
+                cov[idx] = c;
+            }
+        }
+    }
+    mask(bmp, ox, oy, bw, bh, &cov, color);
 }
 
 fn first_dir(points: &[(f64, f64)]) -> Option<(f64, f64)> {
@@ -301,8 +607,8 @@ fn draw_cap(
     let (ux, uy) = inward;
     let (px, py) = (-uy, ux); // perpendicular unit vector
     let w = width.max(1) as f64;
-    let head = w * 2.6 + 5.0;
-    let half = head * 0.52;
+    let head = w * 2.8 + 6.0;
+    let half = head * 0.50;
     match cap {
         CapStyle::None => {}
         CapStyle::TBar => {
@@ -322,12 +628,20 @@ fn draw_cap(
         CapStyle::Diamond => {
             let r = w * 1.35 + 2.8;
             let c = (tip.0 + ux * r * 0.4, tip.1 + uy * r * 0.4);
-            let a = (c.0 - ux * r, c.1 - uy * r);
-            let b = (c.0 + px * r * 0.75, c.1 + py * r * 0.75);
-            let d = (c.0 + ux * r, c.1 + uy * r);
-            let e = (c.0 - px * r * 0.75, c.1 - py * r * 0.75);
-            triangle(bmp, a, b, d, color);
-            triangle(bmp, a, d, e, color);
+            let poly = [
+                (c.0 - ux * r, c.1 - uy * r),
+                (c.0 + px * r * 0.72, c.1 + py * r * 0.72),
+                (c.0 + ux * r, c.1 + uy * r),
+                (c.0 - px * r * 0.72, c.1 - py * r * 0.72),
+            ];
+            fill_polygon_aa(bmp, &poly, color);
+        }
+        CapStyle::TaperedArrow => {
+            // Fallback for dashed or double-ended lines: crisp filled arrowhead.
+            let wing1 = (tip.0 + ux * head + px * half, tip.1 + uy * head + py * half);
+            let wing2 = (tip.0 + ux * head - px * half, tip.1 + uy * head - py * half);
+            let notch = (tip.0 + ux * head * 0.84, tip.1 + uy * head * 0.84);
+            fill_polygon_aa(bmp, &[tip, wing1, notch, wing2], color);
         }
         CapStyle::OpenArrow => {
             let wing1 = (tip.0 + ux * head + px * half, tip.1 + uy * head + py * half);
@@ -335,28 +649,22 @@ fn draw_cap(
             line(bmp, tip, wing1, width.max(1), color);
             line(bmp, tip, wing2, width.max(1), color);
         }
-        CapStyle::SharpArrow => {
-            let wing1 = (tip.0 + ux * head + px * half, tip.1 + uy * head + py * half);
-            let wing2 = (tip.0 + ux * head - px * half, tip.1 + uy * head - py * half);
-            triangle(bmp, tip, wing1, wing2, color);
-        }
         CapStyle::StealthArrow => {
             let wing1 = (
-                tip.0 + ux * head * 1.12 + px * half * 0.95,
-                tip.1 + uy * head * 1.12 + py * half * 0.95,
+                tip.0 + ux * head * 1.15 + px * half * 0.92,
+                tip.1 + uy * head * 1.15 + py * half * 0.92,
             );
             let wing2 = (
-                tip.0 + ux * head * 1.12 - px * half * 0.95,
-                tip.1 + uy * head * 1.12 - py * half * 0.95,
+                tip.0 + ux * head * 1.15 - px * half * 0.92,
+                tip.1 + uy * head * 1.15 - py * half * 0.92,
             );
-            let notch = (tip.0 + ux * head * 0.72, tip.1 + uy * head * 0.72);
-            triangle(bmp, tip, wing1, notch, color);
-            triangle(bmp, tip, notch, wing2, color);
+            let notch = (tip.0 + ux * head * 0.70, tip.1 + uy * head * 0.70);
+            fill_polygon_aa(bmp, &[tip, wing1, notch, wing2], color);
         }
         CapStyle::HollowArrow => {
             let wing1 = (tip.0 + ux * head + px * half, tip.1 + uy * head + py * half);
             let wing2 = (tip.0 + ux * head - px * half, tip.1 + uy * head - py * half);
-            let stroke = (width / 2).max(1);
+            let stroke = (width * 2 / 3).max(1);
             line(bmp, tip, wing1, stroke, color);
             line(bmp, tip, wing2, stroke, color);
             line(bmp, wing1, wing2, stroke, color);

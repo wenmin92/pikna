@@ -132,20 +132,42 @@ fn wheel_over_individual_size_dot_tunes_that_slot_and_wheel_over_pills_tunes_val
     );
     assert!(state(&tool).session.width_slots()[2] > before);
 
-    // Wheel over corner radius pill adjusts corner radius smoothly.
+    // Wheel over Rect (`shape_rect`) adjusts corner radius smoothly.
     let cr_sub = tool.form.segments(ROW_PARAM).unwrap().cell_count();
-    let corner_flat = (0..cr_sub)
-        .find(|&f| tool.form.segments(ROW_PARAM).unwrap().action_id(f) == Some("corner_radius"))
-        .expect("corner_radius pill exists on Shape Rect");
+    let rect_flat = (0..cr_sub)
+        .find(|&f| tool.form.segments(ROW_PARAM).unwrap().action_id(f) == Some("shape_rect"))
+        .expect("shape_rect toggle exists on Shape");
     drive(
         &mut tool,
         Event::Wheel {
             field: ROW_PARAM,
-            sub: corner_flat,
+            sub: rect_flat,
             delta: 3,
         },
     );
     assert_eq!(state(&tool).session.shape_corner_radius(), 6);
+
+    // Clicking Rect again while Rect is already active opens the floating CornerRadius popup!
+    drive(&mut tool, Event::Button("shape_rect"));
+    assert!(matches!(
+        tool.annotate_popup_spec(),
+        Some(PopupSpec::CornerRadius { value: 6, .. })
+    ));
+    tool.annotate_popup_action(PopupAction::SetCornerRadius(14));
+    assert_eq!(state(&tool).session.shape_corner_radius(), 14);
+
+    // Clicking LineStyle dropdown opens graphical DropList; picking Dashed applies & closes.
+    drive(&mut tool, Event::Button("line_style"));
+    assert!(matches!(
+        tool.annotate_popup_spec(),
+        Some(PopupSpec::DropList {
+            anchor_id: "line_style",
+            ..
+        })
+    ));
+    tool.annotate_popup_action(PopupAction::PickDrop("line_style", 1));
+    assert_eq!(state(&tool).session.shape_line_style(), LineStyle::Dashed);
+    assert!(tool.annotate_popup_spec().is_none());
 }
 
 #[test]
@@ -171,12 +193,29 @@ fn tab_f_l_r_m_shortcuts_drive_sub_modes_and_settings() {
     assert!(state(&tool).session.arrow_on());
     assert_eq!(state(&tool).session.start_cap(), CapStyle::TBar);
 
-    // Tool 5 (Mosaic): M toggles Blur, Tab cycles Rect -> Ellipse -> Freehand.
+    // Tool 5 (Mosaic): M toggles Blur, Tab cycles Freehand -> Rect -> Ellipse.
     assert!(tool.annotate_canvas_key(form::Key::Char('5'), no_mods()));
     assert!(tool.annotate_canvas_key(form::Key::Char('m'), no_mods()));
     assert!(state(&tool).session.mosaic_blur());
     assert!(tool.annotate_canvas_key(form::Key::Tab, no_mods()));
+    assert_eq!(state(&tool).session.mosaic_area(), BrushArea::Rect);
+    assert!(tool.annotate_canvas_key(form::Key::Tab, no_mods()));
     assert_eq!(state(&tool).session.mosaic_area(), BrushArea::Ellipse);
+    // Wheel on the inline strength slider adjusts mosaic strength directly.
+    let segs = tool.form.segments(ROW_PARAM).unwrap();
+    let slider_flat = (0..segs.cell_count())
+        .find(|&f| segs.action_id(f) == Some("mosaic_strength"))
+        .expect("mosaic_strength inline slider exists");
+    let before_lvl = state(&tool).session.mosaic_strength();
+    drive(
+        &mut tool,
+        Event::Wheel {
+            field: ROW_PARAM,
+            sub: slider_flat,
+            delta: 4,
+        },
+    );
+    assert_eq!(state(&tool).session.mosaic_strength(), before_lvl + 4);
 }
 
 #[test]
@@ -284,22 +323,26 @@ fn wheel_steps_param_after_full_notch() {
 }
 
 #[test]
-fn all_nine_tools_fit_cleanly_within_36_em_in_both_languages() {
+fn all_nine_tools_fit_cleanly_within_compact_snipaste_width_in_both_languages() {
     use crate::i18n::{with_lang, Lang};
-    use crate::ui::form::layout::PANEL_MAX_EM;
     for lang in [Lang::Zh, Lang::En] {
         with_lang(lang, || {
             let mut tool = setup();
+            tool.form.set_dock(0.0);
             for d in 1..=9u32 {
                 let ch = char::from_digit(d, 10).unwrap();
                 assert!(tool.annotate_canvas_key(form::Key::Char(ch), no_mods()));
                 tool.form.layout(1600, 1000, 14);
+                let (w, h) = tool.form.min_window();
                 let em = tool.form.em();
-                let w = tool.form.rect().w;
                 assert!(
-                    w <= (PANEL_MAX_EM * em as f32).round() as i32,
-                    "{lang:?} tool {d} exceeded {PANEL_MAX_EM} em: {:.1} em",
+                    w <= (44.0 * em as f32).round() as i32,
+                    "{lang:?} tool {d} too wide: {w}px ({:.1} em)",
                     w as f32 / em as f32
+                );
+                assert!(
+                    h <= 80,
+                    "{lang:?} tool {d} strip too tall: {h}px (expected ~72px flush dual-row)"
                 );
             }
         });

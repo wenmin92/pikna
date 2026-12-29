@@ -23,6 +23,7 @@ mod text_input;
 use std::cell::Cell;
 
 use crate::i18n::{tr, tr_fmt};
+pub(crate) use draw::draw_drop_visual;
 use layout::Metrics;
 pub use layout::Rect;
 pub use text_input::Input;
@@ -241,6 +242,19 @@ pub struct Choice {
     pub style: ChoiceStyle,
 }
 
+/// Graphical preview rendered inside a compact strip [`Seg::Dropdown`] combo box
+/// and its matching floating dropdown menu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DropVisual {
+    LineStyle(pikna_raster::LineStyle),
+    StartCap(pikna_raster::CapStyle),
+    EndCap(pikna_raster::CapStyle),
+    /// Magnifier connector style (`0` = None, `1` = Line + Dot, `2` = Line + Box).
+    MagConnector(u8),
+    /// Crisp numeric or short text readout (e.g. font size `"24"`, counter `"1"`).
+    Text(String),
+}
+
 /// 紧凑横条里的一段（见 [`Segments`]）。
 #[derive(Clone, Debug, PartialEq)]
 pub enum Seg {
@@ -274,11 +288,32 @@ pub enum Seg {
         names: Vec<String>,
         active: Vec<bool>,
     },
-    /// Per-slot wheel-tunable proportional dots (Snipaste thickness presets).
+    /// Graphical vector dropdown combo box (`[ <preview> ∨ ]`); clicking opens a floating
+    /// visual menu, scrolling wheel on hover cycles directly.
+    Dropdown {
+        visual: DropVisual,
+        id: &'static str,
+        name: String,
+        open: bool,
+        width_em: f32,
+    },
+    /// Compact inline horizontal slider with live value readout (Mosaic strength, Magnifier zoom).
+    InlineSlider {
+        id: &'static str,
+        name: String,
+        min: f64,
+        max: f64,
+        step: f64,
+        value: f64,
+        shown: String,
+    },
+    /// Per-slot wheel-tunable proportional dots (`<20px`) or numeric tiles (`>=20px`),
+    /// matching Snipaste's thickness presets. `selected` is `None` when Fill / Rect / Ellipse
+    /// area mode supersedes freehand brush width.
     SizeDots {
         values: Vec<usize>,
         max_val: usize,
-        selected: usize,
+        selected: Option<usize>,
         names: Vec<String>,
     },
     /// Compact 2-row color palette with a large Current Color button (`"color_picker"`) on the left.
@@ -333,7 +368,8 @@ impl Segments {
     pub fn select(&mut self, seg: usize, cell: usize) {
         if let Some(s) = self.segs.get_mut(seg) {
             match s {
-                Seg::Icons { selected, .. } | Seg::SizeDots { selected, .. } => *selected = cell,
+                Seg::Icons { selected, .. } => *selected = cell,
+                Seg::SizeDots { selected, .. } => *selected = Some(cell),
                 Seg::Palette { selected, .. } if cell > 0 => *selected = Some(cell - 1),
                 _ => {}
             }
@@ -361,6 +397,7 @@ impl Segments {
                 Some(
                     Seg::Actions { ids, .. } | Seg::Toggles { ids, .. } | Seg::Pills { ids, .. },
                 ) => ids.get(ci).copied(),
+                Some(Seg::Dropdown { id, .. } | Seg::InlineSlider { id, .. }) => Some(*id),
                 Some(Seg::Palette { .. }) if ci == 0 => Some("color_picker"),
                 _ => None,
             },
@@ -379,6 +416,7 @@ impl Segments {
                     | Seg::Pills { names, .. }
                     | Seg::SizeDots { names, .. },
                 ) => names.get(ci).cloned().unwrap_or_default(),
+                Some(Seg::Dropdown { name, .. } | Seg::InlineSlider { name, .. }) => name.clone(),
                 Some(Seg::Palette {
                     current_name,
                     names,
@@ -403,6 +441,7 @@ fn seg_len(s: &Seg) -> usize {
             icons.len()
         }
         Seg::Pills { labels, .. } => labels.len(),
+        Seg::Dropdown { .. } | Seg::InlineSlider { .. } => 1,
         Seg::SizeDots { values, .. } => values.len(),
         Seg::Palette { colors, .. } => 1 + colors.len(),
         Seg::Sep => 0,
@@ -819,6 +858,12 @@ struct Focus {
 #[derive(Clone, Copy, Debug)]
 enum Drag {
     Slider(usize),
+    /// Dragging an inline slider inside a compact segment row (`field`, `seg`).
+    SegSlider {
+        field: usize,
+        seg: usize,
+        rect: Rect,
+    },
     /// 拖着列表的滚动条（第几个字段）。
     Scroll(usize),
     /// 拖动面板：指针相对面板左上角的偏移。
@@ -866,6 +911,8 @@ pub struct Form {
     column: Option<Rect>,
     /// 用紧凑的尺寸排布（见 [`Form::set_compact`]）。
     compact: bool,
+    /// Snipaste-style zero-padding flush toolbar strip chrome (`Form::set_strip`).
+    strip: bool,
     /// 面板的宽度，单位是 em（见 [`Form::set_width`]）。
     width_em: f32,
     m: Metrics,
@@ -908,6 +955,7 @@ impl Form {
             centered: false,
             column: None,
             compact: false,
+            strip: false,
             width_em: layout::PANEL_EM,
             m: Metrics::new(14),
             rows: Vec::new(),
