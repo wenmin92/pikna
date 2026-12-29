@@ -722,6 +722,9 @@ impl App {
             .unwrap_or((0.0, 0.0));
         let ev = tool.form.mouse_up(at.0 as i32, at.1 as i32);
         self.tool_event(ev);
+        if let (Some(win), Some(tool)) = (self.tool_win.as_mut(), self.tool.as_ref()) {
+            win.tip_target = tool.form.hover_tip();
+        }
     }
 
     fn tool_window_wheel(&mut self, delta: MouseScrollDelta) {
@@ -744,6 +747,15 @@ impl App {
         };
         let ev = tool.form.wheel(x, y, steps);
         self.tool_event(ev);
+        // Refresh tooltip text live so wheel-adjusted values (e.g. px width, zoom,
+        // strength, font size) update in place while the pointer stays hovered.
+        if let (Some(win), Some(tool)) = (self.tool_win.as_mut(), self.tool.as_ref()) {
+            win.tip_target = tool.form.hover_tip();
+            if win.tip_target.is_some() {
+                win.tip_shown = true;
+                win.tip_at = None;
+            }
+        }
     }
 
     /// IME events: preedit text is shown at the caret, committed text enters the input.

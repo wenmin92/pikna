@@ -212,10 +212,11 @@ impl EditOp {
             } => bmp.warped(&corner_fractions(*corners), *fill, *filter),
             EditOp::Effect(fx) => bmp.filtered(*fx, 1.0),
             EditOp::Annotate(annotation) => bmp.annotated(annotation),
-            EditOp::AnnotateSheet(sheet) => pikna_raster::annotate_sheet(
+            EditOp::AnnotateSheet(sheet) => pikna_raster::annotate_sheet_framed(
                 bmp,
                 &sheet.patches,
                 sheet.ink.as_ref().map(|(x, y, b)| (*x, *y, b)),
+                sheet.frame,
             ),
             EditOp::Watermark(mark) => bmp.text_watermarked(mark),
             EditOp::ImageWatermark(mark) => bmp.image_watermarked(mark),
@@ -257,6 +258,12 @@ impl EditOp {
             EditOp::Rotate { .. } => {
                 let side = w.saturating_add(h);
                 area(side, side)
+            }
+            EditOp::AnnotateSheet(sheet) => {
+                let bw = sheet.frame.border.map_or(0, |(px, _)| px);
+                let sr = sheet.frame.shadow.map_or(0, |(px, _)| px);
+                let extra = bw.saturating_add(sr.saturating_mul(2)).saturating_mul(2);
+                area(w.saturating_add(extra), h.saturating_add(extra))
             }
             _ => area(w, h),
         }

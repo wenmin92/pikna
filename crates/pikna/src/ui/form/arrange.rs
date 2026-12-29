@@ -74,22 +74,25 @@ impl Form {
     /// 字段里标签与控件、选项与按钮挤在一行的那几种，一行至少要多宽才放得下；
     /// 不超过 [`layout::PANEL_MAX_EM`]。
     fn needed_width(&self, m: &Metrics) -> i32 {
-        let widest = self
-            .fields
+        let cap = (m.em as f32 * layout::PANEL_MAX_EM).round() as i32 - 2 * m.pad;
+        let seg_cap = (m.em as f32 * 56.0).round() as i32 - 2 * m.pad;
+        self.fields
             .iter()
-            .map(|f| match f {
-                Field::Choice(c) => layout::choice_need(!c.label.is_empty(), &c.options, m),
-                Field::Segments(s) => layout::segments_need(&s.segs, m) - 2 * m.pad,
+            .enumerate()
+            .filter(|(i, _)| !self.hidden.contains(i))
+            .map(|(_, f)| match f {
+                Field::Choice(c) => {
+                    layout::choice_need(!c.label.is_empty(), &c.options, m).min(cap)
+                }
+                Field::Segments(s) => (layout::segments_need(&s.segs, m) - 2 * m.pad).min(seg_cap),
                 Field::Buttons(bs) => {
                     let labels: Vec<&str> = bs.iter().map(|b| b.label.as_str()).collect();
-                    layout::buttons_need(&labels, m)
+                    layout::buttons_need(&labels, m).min(cap)
                 }
                 _ => 0,
             })
             .max()
-            .unwrap_or(0);
-        let cap = (m.em as f32 * layout::PANEL_MAX_EM).round() as i32 - 2 * m.pad;
-        widest.min(cap)
+            .unwrap_or(0)
     }
 
     /// 说明文字换了、行数跟着变之后，按上一次的窗口与字号重排（文字的行数决定那一行有多高；

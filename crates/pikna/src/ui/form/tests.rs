@@ -2185,16 +2185,20 @@ fn segments_strip_hit_and_activation() {
     let param = Field::segments(
         "",
         vec![
-            Seg::Dots {
-                count: 12,
-                selected: 3,
-                name: "w".into(),
+            Seg::SizeDots {
+                values: vec![2, 4, 6, 10, 16],
+                max_val: 64,
+                selected: 1,
+                names: (0..5).map(|i| format!("w{i}")).collect(),
             },
             Seg::Sep,
-            Seg::Chips {
-                colors: vec![0xFFFF0000; 7],
-                names: (0..7).map(|i| format!("c{i}")).collect(),
-                selected: 0,
+            Seg::Palette {
+                current: 0xFFFF0000,
+                current_name: "cur".into(),
+                picker_open: false,
+                colors: vec![0xFFFF0000; 6],
+                names: (0..6).map(|i| format!("c{i}")).collect(),
+                selected: Some(0),
             },
         ],
     );
@@ -2223,10 +2227,10 @@ fn segments_strip_hit_and_activation() {
     let (x, y) = redo_at.expect("重做格在几何上找得到");
     form.mouse_down(x, y);
     assert_eq!(form.mouse_up(x, y), crate::ui::form::Event::None);
-    // 互斥格（色板在第二排）：按下即选中,报 Changed
+    // 互斥格（色板在第二排：5 个 SizeDots + 1 个 Current Color + 第 1 格以后是色块）：按下即选中,报 Changed
     let chip_at = (0..size.0)
         .flat_map(|x| (size.1 / 2..size.1).map(move |y3| (x, y3)))
-        .find(|&(x, y)| form.part_at(x, y) == Some((1, 14)));
+        .find(|&(x, y)| form.part_at(x, y) == Some((1, 7)));
     let (x, y) = chip_at.expect("色板格在几何上找得到");
     assert_eq!(form.mouse_down(x, y), crate::ui::form::Event::Changed(1));
 }
@@ -2259,16 +2263,20 @@ fn segments_strip_keyboard_enter_wheel_and_set_field_persistence() {
         Field::segments(
             "",
             vec![
-                Seg::Dots {
-                    count: 5,
+                Seg::SizeDots {
+                    values: vec![2, 4, 6, 10, 16],
+                    max_val: 64,
                     selected: rung,
-                    name: "width".into(),
+                    names: (0..5).map(|i| format!("width {i}")).collect(),
                 },
                 Seg::Sep,
-                Seg::Chips {
+                Seg::Palette {
+                    current: 0xFFFF_0000,
+                    current_name: "current".into(),
+                    picker_open: false,
                     colors: vec![0xFFFF_0000, 0xFF00_FF00],
                     names: vec!["red".into(), "green".into()],
-                    selected: 0,
+                    selected: Some(0),
                 },
             ],
         )
@@ -2310,12 +2318,24 @@ fn segments_strip_keyboard_enter_wheel_and_set_field_persistence() {
     assert_eq!(form.focused(), Some(1));
     assert_eq!(form.segments(1).unwrap().cursor, 3);
 
-    // Consecutive wheel notches over a segment work without prior hover or mouse moves.
-    // Wheel up (+1.0) increases the dot ladder rung (3 -> 4); wheel down (-1.0) decreases (4 -> 3).
+    // Consecutive wheel notches over a SizeDot emit Event::Wheel targeting that exact slot.
     form.mouse_leave();
-    assert_eq!(form.wheel(dot_at.0, dot_at.1, 1.0), Event::Changed(1));
-    form.set_field(1, make_param(4));
-    assert_eq!(form.wheel(dot_at.0, dot_at.1, -1.0), Event::Changed(1));
+    assert_eq!(
+        form.wheel(dot_at.0, dot_at.1, 1.0),
+        Event::Wheel {
+            field: 1,
+            sub: 3,
+            delta: 1,
+        }
+    );
+    assert_eq!(
+        form.wheel(dot_at.0, dot_at.1, -1.0),
+        Event::Wheel {
+            field: 1,
+            sub: 3,
+            delta: -1,
+        }
+    );
 
     // Hovering a segment cell exposes its anchor rect and localized tooltip label.
     form.mouse_move(dot_at.0, dot_at.1);

@@ -346,60 +346,138 @@ pub struct SegCell {
     pub flat: usize,
 }
 
-/// 紧凑横条的格子排布：图标格与色板格是方格（宽随行高），档位点梯的格窄一些，
-/// 分隔线只占一点缝。所有格垂直居中在同一行里,段与段之间不留额外的缝——分隔线自己带留白。
+fn pill_width(label: &str, m: &Metrics, row_h: i32) -> i32 {
+    let icon_w = (row_h * 9 / 10).max(m.em + 10);
+    let units: f32 = label
+        .chars()
+        .map(|c| {
+            if c.is_ascii() || c == '×' {
+                0.64
+            } else {
+                1.05
+            }
+        })
+        .sum();
+    let est = (units * m.em as f32).ceil() as i32;
+    (est + 10).max(icon_w)
+}
+
+fn palette_metrics(row_h: i32, count: usize) -> (i32, i32, i32, usize) {
+    let cur_side = (row_h - 4).max(16);
+    let gap = 3;
+    let sw = ((row_h - 4) / 2).max(11);
+    let cols = count.div_ceil(2).max(1);
+    (cur_side, gap, sw, cols)
+}
+
+/// Compact strip cell layout supporting icon rows, toggle buttons, inline pills,
+/// proportional wheel-tunable size dots, and Snipaste's 2-row 20-color palette.
 pub fn segments_cells(row: Rect, segs: &[super::Seg], m: &Metrics) -> Vec<SegCell> {
     let h = row.h;
-    let icon_w = h;
-    let dot_w = (h * 3 / 5).max(m.em);
-    let sep_w = m.gap * 2 + 1;
+    let icon_w = (h * 9 / 10).max(m.em + 10);
+    let sdot_w = (h * 2 / 3).max(m.em + 2);
+    let sep_w = (m.gap + 1).max(7);
     let mut out = Vec::new();
     let mut x = row.x;
     let mut flat = 0;
     for (si, s) in segs.iter().enumerate() {
-        let (n, w) = match s {
-            super::Seg::Icons { icons, .. } => (icons.len(), icon_w),
-            super::Seg::Actions { icons, .. } => (icons.len(), icon_w),
-            super::Seg::Dots { count, .. } => (*count, dot_w),
-            super::Seg::Chips { colors, .. } => (colors.len(), icon_w),
-            super::Seg::Sep => (0, sep_w),
-        };
-        if matches!(s, super::Seg::Sep) {
-            out.push(SegCell {
-                rect: Rect::new(x, row.y, sep_w, h),
-                seg: si,
-                cell: None,
-                flat,
-            });
-            x += sep_w;
-            continue;
-        }
-        for ci in 0..n {
-            out.push(SegCell {
-                rect: Rect::new(x, row.y, w, h),
-                seg: si,
-                cell: Some(ci),
-                flat,
-            });
-            x += w;
-            flat += 1;
+        match s {
+            super::Seg::Sep => {
+                out.push(SegCell {
+                    rect: Rect::new(x, row.y, sep_w, h),
+                    seg: si,
+                    cell: None,
+                    flat,
+                });
+                x += sep_w;
+            }
+            super::Seg::Icons { icons, .. }
+            | super::Seg::Actions { icons, .. }
+            | super::Seg::Toggles { icons, .. } => {
+                for ci in 0..icons.len() {
+                    out.push(SegCell {
+                        rect: Rect::new(x, row.y, icon_w, h),
+                        seg: si,
+                        cell: Some(ci),
+                        flat,
+                    });
+                    x += icon_w;
+                    flat += 1;
+                }
+            }
+            super::Seg::Pills { labels, .. } => {
+                for (ci, label) in labels.iter().enumerate() {
+                    let w = pill_width(label, m, h);
+                    out.push(SegCell {
+                        rect: Rect::new(x, row.y, w, h),
+                        seg: si,
+                        cell: Some(ci),
+                        flat,
+                    });
+                    x += w;
+                    flat += 1;
+                }
+            }
+            super::Seg::SizeDots { values, .. } => {
+                for ci in 0..values.len() {
+                    out.push(SegCell {
+                        rect: Rect::new(x, row.y, sdot_w, h),
+                        seg: si,
+                        cell: Some(ci),
+                        flat,
+                    });
+                    x += sdot_w;
+                    flat += 1;
+                }
+            }
+            super::Seg::Palette { colors, .. } => {
+                let (cur_side, gap, sw, cols) = palette_metrics(h, colors.len());
+                // Cell 0: large Current Color preview swatch (toggles visual picker).
+                let cy = row.y + (h - cur_side) / 2;
+                out.push(SegCell {
+                    rect: Rect::new(x + 2, cy, cur_side, cur_side),
+                    seg: si,
+                    cell: Some(0),
+                    flat,
+                });
+                flat += 1;
+                let gx = x + 2 + cur_side + gap;
+                let top_y = row.y + (h - sw * 2) / 2;
+                for ci in 0..colors.len() {
+                    let r_idx = ci / cols;
+                    let c_idx = ci % cols;
+                    out.push(SegCell {
+                        rect: Rect::new(gx + c_idx as i32 * sw, top_y + r_idx as i32 * sw, sw, sw),
+                        seg: si,
+                        cell: Some(1 + ci),
+                        flat,
+                    });
+                    flat += 1;
+                }
+                x = gx + cols as i32 * sw + 2;
+            }
         }
     }
     out
 }
 
-/// 横条一排至少要多宽：全部格子的宽度加起来。面板按它撑宽。
+/// Minimum width required by a compact segment row.
 pub fn segments_need(segs: &[super::Seg], m: &Metrics) -> i32 {
     let h = m.row;
-    let icon_w = h;
-    let dot_w = (h * 3 / 5).max(m.em);
-    let sep_w = m.gap * 2 + 1;
+    let icon_w = (h * 9 / 10).max(m.em + 10);
+    let sdot_w = (h * 2 / 3).max(m.em + 2);
+    let sep_w = (m.gap + 1).max(7);
     segs.iter()
         .map(|s| match s {
-            super::Seg::Icons { icons, .. } => icons.len() as i32 * icon_w,
-            super::Seg::Actions { icons, .. } => icons.len() as i32 * icon_w,
-            super::Seg::Dots { count, .. } => *count as i32 * dot_w,
-            super::Seg::Chips { colors, .. } => colors.len() as i32 * icon_w,
+            super::Seg::Icons { icons, .. }
+            | super::Seg::Actions { icons, .. }
+            | super::Seg::Toggles { icons, .. } => icons.len() as i32 * icon_w,
+            super::Seg::Pills { labels, .. } => labels.iter().map(|l| pill_width(l, m, h)).sum(),
+            super::Seg::SizeDots { values, .. } => values.len() as i32 * sdot_w,
+            super::Seg::Palette { colors, .. } => {
+                let (cur_side, gap, sw, cols) = palette_metrics(h, colors.len());
+                2 + cur_side + gap + cols as i32 * sw + 2
+            }
             super::Seg::Sep => sep_w,
         })
         .sum::<i32>()

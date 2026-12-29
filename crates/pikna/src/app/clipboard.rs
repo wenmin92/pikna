@@ -56,6 +56,16 @@ impl App {
         });
     }
 
+    /// Copy an already-composited bitmap (e.g. live annotated image) to the clipboard.
+    pub(super) fn copy_bitmap(&mut self, bmp: pikna_raster::Bitmap) {
+        let owner = self.owner_handle();
+        self.start_copy(tr("复制图像"), move || {
+            let image = clipboard::prepare(&bmp)?;
+            clipboard::put_image(owner, &image)?;
+            Ok(tr_fmt!("已复制图像（{}×{}）", image.w, image.h))
+        });
+    }
+
     /// 复制“这一张”的文件本身（不是文件内容；“这一张”见 [`App::file_target`]）：
     /// 可以粘贴到文件管理器、邮件与聊天窗口。
     pub(super) fn copy_file(&mut self) {

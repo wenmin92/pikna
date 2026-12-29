@@ -74,9 +74,7 @@ impl Form {
         }
     }
 
-    /// Replace the whole content of input `i` and report the change like real typing
-    /// would (tests only — production input arrives one edit at a time).
-    #[cfg(test)]
+    /// Replace the whole content of input `i` and report the change if it differed.
     pub fn set_input(&mut self, i: usize, text: &str) -> Event {
         if let Some(Field::Input(t)) = self.fields.get_mut(i) {
             t.select_all();

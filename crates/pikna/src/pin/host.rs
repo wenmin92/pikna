@@ -609,7 +609,7 @@ impl Shown {
             }
             Cmd::ToggleLineArrow => {
                 if let Some(session) = self.session.as_mut() {
-                    if session.toggle_line_arrow() {
+                    if session.cycle_sub_mode() {
                         self.window.request_redraw();
                     }
                 }
@@ -648,23 +648,17 @@ impl Shown {
 
     fn pointer_moved(&mut self, at: (f64, f64)) {
         self.cursor = at;
-        // 笔刷圈跟着指针走：画笔/记号笔/橡皮擦开着,指针每动一下都重画
-        if self.session.as_ref().is_some_and(|s| {
-            matches!(
-                s.tool(),
-                crate::annotate::Tool::Pen
-                    | crate::annotate::Tool::Marker
-                    | crate::annotate::Tool::Eraser
-            )
-        }) {
+        // Brush ring follows the pointer for freehand brush tools.
+        if self.session.as_ref().is_some_and(|s| s.shows_brush_ring()) {
             self.window.request_redraw();
         }
         // 标注模式里正交互着（画画、挪活动图案、拉手柄）：跟着走，其余拖窗口的逻辑一概让路
         if self.session.as_ref().is_some_and(|s| s.interacting()) {
             let moved = self.mark_from.map_or(0.0, |from| dist(from, at));
             let at_img = self.image_at(at);
+            let constrained = self.mods.shift_key();
             if let Some(session) = self.session.as_mut() {
-                session.drag_to(at_img, moved);
+                session.drag_to_with(at_img, moved, constrained);
             }
             self.window.request_redraw();
             return;
@@ -893,14 +887,16 @@ impl Shown {
         let Some(session) = self.session.as_mut() else {
             return false;
         };
+        session.refresh_magnifier(self.pyramid.base());
         let Some(flattened) = session.flatten() else {
             return false;
         };
         self.reshape(move |base| {
-            pikna_raster::annotate_sheet(
+            pikna_raster::annotate_sheet_framed(
                 base,
                 &flattened.patches,
                 flattened.ink.as_ref().map(|(x, y, b)| (*x, *y, b)),
+                flattened.frame,
             )
         });
         true
@@ -1272,6 +1268,17 @@ impl Shown {
                     Quality::Good,
                 );
             }
+            if let Some((mx, my, mpatch)) = session.pending_magnifier_patch(base) {
+                pikna_raster::draw_overlay(
+                    &mut buf,
+                    w,
+                    h,
+                    &mpatch,
+                    (mx as i32, my as i32),
+                    place,
+                    Quality::Good,
+                );
+            }
             pikna_raster::draw_overlay(
                 &mut buf,
                 w,
@@ -1295,26 +1302,36 @@ impl Shown {
             let mut c =
                 crate::ui::canvas::Canvas::with_theme(&mut buf, w, h, &crate::ui::theme::DARK);
             let xy = |p: (f64, f64)| ((p.0 * zoom).round() as i32, (p.1 * zoom).round() as i32);
-            // 连了一半的折线：已定的点连成线给人看
+            // Open polyline segments plus live rubber-band to cursor.
             if let Some(points) = session.polyline_so_far() {
                 let thick = (session.width() as f64 * zoom).max(1.0).round() as usize;
                 for pair in points.windows(2) {
                     c.line(xy(pair[0]), xy(pair[1]), thick, session.color());
                 }
+                if let Some(&last) = points.last() {
+                    let cur = (self.cursor.0.round() as i32, self.cursor.1.round() as i32);
+                    c.line(xy(last), cur, thick, session.color());
+                }
             }
-            // 马赛克的橡皮筋：框出来的区域现场打码
-            if let Some((anchor, now)) = session.mosaic_rubber_band() {
+            // Area rubber-band preview (mosaic, blur, or area eraser).
+            if let Some((kind, anchor, now)) = session.area_rubber_band() {
                 let (x0, y0) = (anchor.0.min(now.0), anchor.1.min(now.1));
                 let (x1, y1) = (anchor.0.max(now.0), anchor.1.max(now.1));
                 let sx = (x0 * zoom).round() as i32;
                 let sy = (y0 * zoom).round() as i32;
                 let sw = ((x1 - x0) * zoom).round().max(1.0) as i32;
                 let sh = ((y1 - y0) * zoom).round().max(1.0) as i32;
-                let block = (session.mosaic_block() as f64 * zoom).max(2.0).round() as usize;
-                c.pixelate_rect(sx, sy, sw.max(1) as usize, sh.max(1) as usize, block);
+                if matches!(
+                    kind,
+                    crate::annotate::AreaWireKind::MosaicRect
+                        | crate::annotate::AreaWireKind::MosaicEllipse
+                ) {
+                    let block = (session.mosaic_block() as f64 * zoom).max(2.0).round() as usize;
+                    c.pixelate_rect(sx, sy, sw.max(1) as usize, sh.max(1) as usize, block);
+                }
                 stroke_rect(&mut c, sx, sy, sw, sh, 0xFF80_8080);
             }
-            // 活动图案的手柄：白心黑边的小方块
+            // Active pending handles.
             for handle in session.pending_handles() {
                 let hx = (handle.0 * zoom).round() as i32;
                 let hy = (handle.1 * zoom).round() as i32;
@@ -1337,15 +1354,13 @@ impl Shown {
                     );
                 }
             }
-            // 笔刷圈：画笔/记号笔/橡皮擦的指针带着粗细一样大的圈,与看图窗口同一个手感
-            if matches!(
-                session.tool(),
-                crate::annotate::Tool::Pen
-                    | crate::annotate::Tool::Marker
-                    | crate::annotate::Tool::Eraser
-            ) {
+            // Brush ring preview for freehand brush tools.
+            if session.shows_brush_ring() {
                 let radius = session.width() as f64 / 2.0 * zoom;
-                let color = if session.tool() == crate::annotate::Tool::Eraser {
+                let color = if matches!(
+                    session.tool(),
+                    crate::annotate::Tool::Eraser | crate::annotate::Tool::Mosaic
+                ) {
                     0xFFFF_FFFF
                 } else {
                     session.color()

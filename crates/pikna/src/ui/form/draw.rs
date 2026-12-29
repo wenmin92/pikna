@@ -419,8 +419,8 @@ impl Form {
         }
     }
 
-    /// 紧凑横条：字形直接落在条面上（不画按钮底盒），选中格一块浅色圆角底、
-    /// 悬停一格更淡的底；档位画逐渐变大的圆点，色板是带细边的色块，分隔线是一道竖丝。
+    /// Compact toolbar strip rendering with Snipaste-inspired active highlights,
+    /// inset rounded hover pills, live-sized wheel dots, inline value pills, and 2-row palette.
     fn draw_segments(
         &self,
         c: &mut Canvas,
@@ -433,16 +433,15 @@ impl Form {
         let theme = c.theme;
         let m = &self.m;
         let cells = segments_cells(row, &s.segs, m);
-        let focused = self.is_focused(i);
+        let lh = text.line_height(em);
+        let r_pill = m.radius().max(4);
         for cell in &cells {
             let Some(ci) = cell.cell else {
-                // 分隔竖线：垂直居中,两头各收一点
+                // Subtle centered vertical divider between groups.
                 let x = cell.rect.x + cell.rect.w / 2;
-                let y0 = cell.rect.y + cell.rect.h / 4;
-                let y1 = cell.rect.y + cell.rect.h * 3 / 4;
-                for y in y0..y1 {
-                    c.fill_rect(x, y, 1, 1, theme.form.field_edge);
-                }
+                let y0 = cell.rect.y + cell.rect.h / 5;
+                let y1 = cell.rect.y + cell.rect.h * 4 / 5;
+                c.fill_rect(x, y0, 1, u(y1 - y0), theme.rule);
                 continue;
             };
             let seg = &s.segs[cell.seg];
@@ -451,36 +450,37 @@ impl Form {
                 .hover
                 .is_some_and(|h| h.field == i && h.sub == cell.flat);
             let enabled = s.cell_enabled(cell.flat);
-            // 选中态与底
-            let selected = match seg {
-                crate::ui::form::Seg::Icons { selected, .. }
-                | crate::ui::form::Seg::Chips { selected, .. } => *selected == ci,
-                crate::ui::form::Seg::Dots { selected, .. } => *selected == ci,
-                _ => false,
-            };
-            // 选中格的底只给图标格：点梯与色板的选中态靠 accent 圆点/色块外圈表达,
-            // 整格亮底在它们身上反而糊。焦点圈不画——选中态已经够指引,键盘移动时的光标
-            // 跟着选择走,不需要再一个圈。
-            let boxy = matches!(
-                seg,
-                crate::ui::form::Seg::Icons { .. } | crate::ui::form::Seg::Actions { .. }
-            );
-            if selected && boxy {
-                fill(c, r, m.radius(), theme.selection);
-            } else if hovered && enabled {
-                fill(c, r, m.radius(), theme.form.button_hover);
-            }
-            let _ = focused;
+            let inset = Rect::new(r.x + 1, r.y + 2, (r.w - 2).max(1), (r.h - 4).max(1));
+
             match seg {
-                crate::ui::form::Seg::Icons { icons, .. }
-                | crate::ui::form::Seg::Actions { icons, .. } => {
+                crate::ui::form::Seg::Icons {
+                    icons, selected, ..
+                } => {
+                    let on = *selected == ci;
+                    if on {
+                        fill(c, inset, r_pill, theme.selection);
+                        outline(c, inset, r_pill, 1, theme.accent);
+                        // Crisp bottom accent indicator bar like Snipaste/Fluent tool strips.
+                        let bw = (inset.w - 10).max(8);
+                        c.fill_rect(
+                            inset.x + (inset.w - bw) / 2,
+                            inset.bottom() - 2,
+                            u(bw),
+                            2,
+                            theme.accent,
+                        );
+                    } else if hovered && enabled {
+                        fill(c, inset, r_pill, theme.form.button_hover);
+                    }
                     if let Some(icon) = icons.get(ci) {
                         let side =
-                            ((r.h - m.gap * 2).max(10) as usize).min((r.w - 6).max(10) as usize);
+                            ((inset.h - 8).max(12) as usize).min((inset.w - 6).max(12) as usize);
                         let mask = crate::ui::icons::render(*icon, side);
                         let color = if !enabled {
-                            theme.form.field_edge
-                        } else if selected || hovered {
+                            theme.disabled
+                        } else if on {
+                            theme.accent
+                        } else if hovered {
                             theme.text
                         } else {
                             theme.muted
@@ -495,38 +495,157 @@ impl Form {
                         );
                     }
                 }
-                crate::ui::form::Seg::Dots { count, .. } => {
-                    // 圆点逐档变大:第一档 2px,末档约格高的六成
-                    let n = (*count).max(2) as f32;
-                    let frac = ci as f32 / (n - 1.0);
-                    let maxd = (r.h as f32 * 0.55).min(r.w as f32 * 0.8);
-                    let d = (2.0 + frac * (maxd - 2.0)).max(2.0);
-                    let color = if selected { theme.accent } else { theme.muted };
-                    let cx = r.x + r.w / 2;
-                    let cy = r.y + r.h / 2;
-                    disc(c, cx, cy, d, color);
-                }
-                crate::ui::form::Seg::Chips { colors, .. } => {
-                    if let Some(color) = colors.get(ci) {
-                        let inset = (r.h / 5).max(3);
-                        let chip = Rect::new(
-                            r.x + inset,
-                            r.y + inset,
-                            (r.w - inset * 2).max(1),
-                            (r.h - inset * 2).max(1),
+                crate::ui::form::Seg::Actions { icons, .. } => {
+                    if hovered && enabled {
+                        fill(c, inset, r_pill, theme.form.button_hover);
+                    }
+                    if let Some(icon) = icons.get(ci) {
+                        let side =
+                            ((inset.h - 8).max(12) as usize).min((inset.w - 6).max(12) as usize);
+                        let mask = crate::ui::icons::render(*icon, side);
+                        let color = if !enabled {
+                            theme.disabled
+                        } else if hovered {
+                            theme.text
+                        } else {
+                            theme.muted
+                        };
+                        c.blit_mask(
+                            r.x + (r.w - side as i32) / 2,
+                            r.y + (r.h - side as i32) / 2,
+                            side,
+                            side,
+                            &mask,
+                            color,
                         );
-                        fill(c, chip, 2, *color | 0xFF00_0000);
-                        outline(c, chip, 2, 1, theme.form.field_edge);
-                        if selected {
-                            let outer = Rect::new(chip.x - 2, chip.y - 2, chip.w + 4, chip.h + 4);
-                            outline(c, outer, 3, 1, theme.accent);
+                    }
+                }
+                crate::ui::form::Seg::Toggles { icons, active, .. } => {
+                    let on = active.get(ci).copied().unwrap_or(false);
+                    if on && enabled {
+                        fill(c, inset, r_pill, theme.primary_bg);
+                    } else if hovered && enabled {
+                        fill(c, inset, r_pill, theme.form.button_hover);
+                    }
+                    if let Some(icon) = icons.get(ci) {
+                        let side =
+                            ((inset.h - 8).max(12) as usize).min((inset.w - 6).max(12) as usize);
+                        let mask = crate::ui::icons::render(*icon, side);
+                        let color = if !enabled {
+                            theme.disabled
+                        } else if on {
+                            theme.primary_text
+                        } else if hovered {
+                            theme.text
+                        } else {
+                            theme.muted
+                        };
+                        c.blit_mask(
+                            r.x + (r.w - side as i32) / 2,
+                            r.y + (r.h - side as i32) / 2,
+                            side,
+                            side,
+                            &mask,
+                            color,
+                        );
+                    }
+                }
+                crate::ui::form::Seg::Pills { labels, active, .. } => {
+                    let on = active.get(ci).copied().unwrap_or(false);
+                    let pill = Rect::new(r.x + 1, r.y + 3, (r.w - 2).max(1), (r.h - 6).max(1));
+                    let bg = if on {
+                        theme.selection
+                    } else if hovered {
+                        theme.form.button_hover
+                    } else {
+                        theme.form.field_bg
+                    };
+                    fill(c, pill, r_pill, bg);
+                    let edge = if on || hovered {
+                        theme.accent
+                    } else {
+                        theme.form.field_edge
+                    };
+                    outline(c, pill, r_pill, 1, edge);
+                    if let Some(label) = labels.get(ci) {
+                        let shown = text.ellipsize(label, em, (pill.w - 4).max(4));
+                        let tw = text.width(&shown, em);
+                        text.draw(
+                            c,
+                            pill.x + (pill.w - tw) / 2,
+                            pill.y + (pill.h - lh) / 2,
+                            &shown,
+                            em,
+                            theme.text,
+                        );
+                    }
+                }
+                crate::ui::form::Seg::SizeDots {
+                    values,
+                    max_val,
+                    selected,
+                    ..
+                } => {
+                    let on = *selected == ci;
+                    if on {
+                        fill(c, inset, r_pill, theme.selection);
+                    } else if hovered {
+                        fill(c, inset, r_pill, theme.form.button_hover);
+                    }
+                    let val = values.get(ci).copied().unwrap_or(2) as f32;
+                    let cap = (*max_val).max(1) as f32;
+                    // Sqrt scale keeps small widths (2px vs 6px) distinct without letting 64px overflow.
+                    let frac = (val / cap).clamp(0.0, 1.0).sqrt();
+                    let maxd = (inset.h as f32 * 0.64).min(inset.w as f32 * 0.72);
+                    let d = (3.5 + frac * (maxd - 3.5)).max(3.5);
+                    let color = if on {
+                        theme.accent
+                    } else if hovered {
+                        theme.text
+                    } else {
+                        theme.muted
+                    };
+                    disc(c, r.x + r.w / 2, r.y + r.h / 2, d, color);
+                }
+                crate::ui::form::Seg::Palette {
+                    current,
+                    picker_open,
+                    colors,
+                    selected,
+                    ..
+                } => {
+                    if ci == 0 {
+                        // Large Current Color swatch (opens visual HSV+Hex picker).
+                        fill(c, r, 3, *current | 0xFF00_0000);
+                        outline(
+                            c,
+                            r,
+                            3,
+                            if *picker_open || hovered { 2 } else { 1 },
+                            if *picker_open || hovered {
+                                theme.accent
+                            } else {
+                                theme.form.field_edge
+                            },
+                        );
+                    } else if let Some(&col) = colors.get(ci - 1) {
+                        let on = *selected == Some(ci - 1);
+                        let sw = Rect::new(r.x + 1, r.y + 1, (r.w - 2).max(1), (r.h - 2).max(1));
+                        c.fill_rect(sw.x, sw.y, u(sw.w), u(sw.h), col | 0xFF00_0000);
+                        if on {
+                            let inner_edge = pikna_raster::auto_outline(col);
+                            outline(c, sw, 0, 1, inner_edge);
+                            outline(c, r, 1, 1, theme.accent);
+                        } else if hovered {
+                            outline(c, r, 1, 1, theme.accent);
+                        } else {
+                            outline(c, sw, 0, 1, theme.form.field_edge);
                         }
                     }
                 }
                 crate::ui::form::Seg::Sep => {}
             }
         }
-        let _ = (text, em);
     }
 
     /// 列表：选中的一行亮着，名字在左、补充文字在右；项目多就在右边画滚动条。

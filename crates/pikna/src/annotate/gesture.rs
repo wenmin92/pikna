@@ -1,38 +1,42 @@
-//! 输入状态机:按下/拖动/松手怎么路由成笔画、形状、调整与文字录入。
-//!
-//! 图像坐标,屏幕距离由宿主折算。文字蒙版的栅格化走 [`TextRaster`],
-//! 需要它的方法一概把栅格化器当参数,宿主手上恒有一份,省掉脏标记与回调。
+//! Pointer and keyboard input state machine for the annotation session.
 
-use pikna_raster::Bitmap;
+use pikna_raster::{Bitmap, CapStyle, LineStyle, PatchMask};
 
-use super::geometry;
-pub use super::geometry::Hit;
-use super::{Ink, Pending, Session, StrokeInput, TextRaster, TextSession, Tool, CLICK_SLOP};
+use super::geometry::{self, CursorHint, Hit};
+use super::{
+    rasterize_counter_label, AreaWire, AreaWireKind, BrushArea, Ink, Op, Pending, PendingMagnifier,
+    Session, ShapeKind, StrokeInput, StrokeKind, TextRaster, TextSession, Tool, CLICK_SLOP,
+};
 
-/// 进行中的手势(内部状态)。
+/// Active pointer gesture inside the canvas.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum Gesture {
-    /// 没有在按着的交互。
     None,
-    /// 初画形状(橡皮筋):pending 里的矢量随拖动长。
     Drawing,
-    /// 画笔/记号笔/擦除的一串输入(增量作用于墨水层)。
     Stroking,
-    /// 折线工具的按下:还没分清是点( accumulate 折线)还是拖(单直线)。
     MaybePoly,
-    /// 拖动活动图案本体移位:`last` 是上一刻指针位置,移动按差量。
     Moving { last: (f64, f64) },
-    /// 拖活动图案的手柄调形。
     Resizing { handle: usize },
-    /// 初画马赛克(橡皮筋):与形状分开,因为松手就定稿、不进活动态。
-    MosaicDrag,
+    AreaDrag,
 }
 
 impl Session {
-    /// 按下左键。`at` 图像坐标,`tol` 命中容差(图像像素),`raster` 文字栅格化器。
-    /// 返回 `true` 表示这一按被标注吃掉(几乎都是 true——标注开着画面就是画布的)。
+    /// Suggest a hover cursor icon at image coordinate `at`.
+    pub fn cursor_hit(&self, at: (f64, f64), tol: f64) -> CursorHint {
+        if let Some(pending) = &self.pending {
+            if let Some(hint) = geometry::hover_cursor(pending, at, tol) {
+                return hint;
+            }
+        }
+        if self.tool == Tool::Text {
+            CursorHint::Text
+        } else {
+            CursorHint::Crosshair
+        }
+    }
+
+    /// Handle a primary button press at image coordinate `at`.
     pub fn press(&mut self, at: (f64, f64), tol: f64, raster: &mut dyn TextRaster) -> bool {
-        // 活动图案还在:先看这一按是不是冲它来的(手柄/本体),不是就收掉它再开新的
         if self.pending.is_some() {
             match self.hit_pending(at, tol) {
                 Hit::Handle(i) => {
@@ -40,57 +44,37 @@ impl Session {
                     return true;
                 }
                 Hit::Body => {
-                    // 点住本体是拖动移位;文字录入中也不中断录入
                     self.gesture = Gesture::Moving { last: at };
                     return true;
                 }
                 Hit::Miss => self.finalize(),
             }
         }
-        // 文字录入中(活动文字)按在别处:finalize 已经把它收进操作表,下面开始新的一笔
         self.gesture = Gesture::None;
         match self.tool {
-            Tool::Pen | Tool::Marker | Tool::Eraser => {
+            Tool::Shape => {
                 let (color, width) = self.params();
-                self.stroke = Some(StrokeInput {
-                    points: vec![at],
-                    erasing: self.tool == Tool::Eraser,
-                    width,
-                    color,
-                    live: false,
-                });
-                self.gesture = Gesture::Stroking;
-            }
-            Tool::Line | Tool::Arrow | Tool::Rect | Tool::Ellipse => {
-                let (color, width) = self.params();
-                let ink = match self.tool {
-                    Tool::Line => Ink::Line {
-                        from: at,
-                        to: at,
-                        width,
-                        color,
-                    },
-                    Tool::Arrow => Ink::Arrow {
-                        from: at,
-                        to: at,
-                        width,
-                        color,
-                    },
-                    Tool::Rect => Ink::Rect {
+                let ink = match self.shape_kind {
+                    ShapeKind::Rect => Ink::Rect {
                         x: at.0,
                         y: at.1,
                         w: 0.0,
                         h: 0.0,
                         width,
                         color,
+                        radius: self.shape_corner_radius,
+                        filled: self.shape_filled,
+                        style: self.shape_line_style,
                     },
-                    _ => Ink::Ellipse {
+                    ShapeKind::Ellipse => Ink::Ellipse {
                         x: at.0,
                         y: at.1,
                         w: 0.0,
                         h: 0.0,
                         width,
                         color,
+                        filled: self.shape_filled,
+                        style: self.shape_line_style,
                     },
                 };
                 self.pending = Some(Pending::Shape {
@@ -100,17 +84,56 @@ impl Session {
                 });
                 self.gesture = Gesture::Drawing;
             }
-            Tool::Polyline => {
-                // 拖是单直线,点是折线顶点:先记下,拖动见分晓
+            Tool::Line => {
+                // Click without drag accumulates polyline vertices; drag draws a single editable segment/arrow.
                 self.gesture = Gesture::MaybePoly;
                 self.poly_press = Some(at);
             }
-            Tool::Mosaic => {
-                self.mosaic_wire = Some((at, at));
-                self.gesture = Gesture::MosaicDrag;
+            Tool::Pen | Tool::Marker => {
+                let (color, width) = self.params();
+                let (style, square_tip) = if self.tool == Tool::Pen {
+                    (self.pen_line_style, false)
+                } else {
+                    (LineStyle::Solid, self.marker_square_tip)
+                };
+                self.stroke = Some(StrokeInput {
+                    points: vec![at],
+                    kind: StrokeKind::Ink,
+                    width,
+                    color,
+                    style,
+                    square_tip,
+                    live: false,
+                });
+                self.gesture = Gesture::Stroking;
             }
+            Tool::Mosaic => match self.mosaic_area {
+                BrushArea::Freehand => {
+                    let width = self.width();
+                    self.stroke = Some(StrokeInput {
+                        points: vec![at],
+                        kind: StrokeKind::Mosaic,
+                        width,
+                        color: 0x6080_8080,
+                        style: LineStyle::Solid,
+                        square_tip: false,
+                        live: false,
+                    });
+                    self.gesture = Gesture::Stroking;
+                }
+                BrushArea::Rect | BrushArea::Ellipse => {
+                    let kind = match (self.mosaic_blur, self.mosaic_area) {
+                        (false, BrushArea::Rect) => AreaWireKind::MosaicRect,
+                        (false, BrushArea::Ellipse) => AreaWireKind::MosaicEllipse,
+                        (true, BrushArea::Rect) => AreaWireKind::BlurRect,
+                        (true, BrushArea::Ellipse) => AreaWireKind::BlurEllipse,
+                        _ => AreaWireKind::MosaicRect,
+                    };
+                    self.area_wire = Some((kind, at, at));
+                    self.gesture = Gesture::AreaDrag;
+                }
+            },
             Tool::Text => {
-                // 点击落点开写:蒙版空着,第一个字进来才栅格化
                 let session = TextSession::new(at);
                 let ink = Ink::Text {
                     x: at.0.round() as i32,
@@ -118,44 +141,144 @@ impl Session {
                     w: 0,
                     h: 0,
                     coverage: Vec::new(),
-                    spread: Vec::new(),
-                    radius: 1,
+                    radius: pikna_raster::outline_radius(self.font_size),
                     color: self.color(),
-                    outline: true,
+                    outline: self.text_outline,
+                    bg_box: self.text_bg_box,
+                    bold: self.text_bold,
+                    italic: self.text_italic,
                     text: String::new(),
-                    size: self.font_size(),
+                    size: self.font_size,
                     anchor: at,
                 };
-                let _ = raster;
                 self.pending = Some(Pending::Text { ink, session });
                 self.gesture = Gesture::None;
             }
+            Tool::Counter => {
+                let number = self.counter_next;
+                let (label_cov, label_w, label_h) =
+                    rasterize_counter_label(number, self.counter_radius, raster);
+                let ink = Ink::Counter {
+                    cx: at.0,
+                    cy: at.1,
+                    radius: self.counter_radius,
+                    color: self.color(),
+                    style: self.counter_style,
+                    number,
+                    label_cov,
+                    label_w,
+                    label_h,
+                };
+                self.counter_next = (number + 1).min(99);
+                self.pending = Some(Pending::Shape {
+                    ink,
+                    anchor: at,
+                    drawing: false,
+                });
+                // Allow click-and-drag repositioning immediately after placement.
+                self.gesture = Gesture::Moving { last: at };
+            }
+            Tool::Magnifier => {
+                let (color, width) = self.params();
+                self.pending = Some(Pending::Magnifier(PendingMagnifier {
+                    x: at.0,
+                    y: at.1,
+                    w: 0.0,
+                    h: 0.0,
+                    source: at,
+                    source_custom: false,
+                    anchor: at,
+                    zoom: self.mag_zoom,
+                    ellipse: self.mag_ellipse,
+                    radius: self.mag_corner_radius,
+                    border: self.mag_border,
+                    width,
+                    color,
+                    connector: self.mag_connector,
+                    drawing: true,
+                    patch: None,
+                }));
+                self.gesture = Gesture::Drawing;
+            }
+            Tool::Eraser => match self.eraser_area {
+                BrushArea::Freehand => {
+                    let width = self.width();
+                    self.stroke = Some(StrokeInput {
+                        points: vec![at],
+                        kind: StrokeKind::Erase,
+                        width,
+                        color: 0,
+                        style: LineStyle::Solid,
+                        square_tip: false,
+                        live: false,
+                    });
+                    self.gesture = Gesture::Stroking;
+                }
+                BrushArea::Rect => {
+                    self.area_wire = Some((AreaWireKind::EraseRect, at, at));
+                    self.gesture = Gesture::AreaDrag;
+                }
+                BrushArea::Ellipse => {
+                    self.area_wire = Some((AreaWireKind::EraseEllipse, at, at));
+                    self.gesture = Gesture::AreaDrag;
+                }
+            },
         }
         true
     }
 
-    /// 拖动到 `at`。`screen_moved` 是离按下点的屏幕像素距离(容差按屏幕算,缩放不敏感)。
+    /// Drag pointer to `at` without Shift constraint.
+    #[cfg(test)]
     pub fn drag_to(&mut self, at: (f64, f64), screen_moved: f64) {
+        self.drag_to_with(at, screen_moved, false);
+    }
+
+    /// Drag pointer to `at` with optional `Shift` geometry constraint (square/circle/45°).
+    pub fn drag_to_with(&mut self, at: (f64, f64), screen_moved: f64, constrained: bool) {
         match self.gesture {
             Gesture::None => {}
-            Gesture::Drawing => {
-                if let Some(Pending::Shape { ink, anchor, .. }) = &mut self.pending {
-                    grow_shape(ink, at, *anchor);
+            Gesture::Drawing => match &mut self.pending {
+                Some(Pending::Shape { ink, anchor, .. }) => {
+                    grow_shape(ink, at, *anchor, constrained);
                 }
-            }
+                Some(Pending::Magnifier(m)) => {
+                    let target = if constrained {
+                        geometry::constrain_square(m.anchor, at)
+                    } else {
+                        at
+                    };
+                    m.x = m.anchor.0.min(target.0);
+                    m.y = m.anchor.1.min(target.1);
+                    m.w = (target.0 - m.anchor.0).abs();
+                    m.h = (target.1 - m.anchor.1).abs();
+                    if !m.source_custom {
+                        m.source = (m.x + m.w / 2.0, m.y + m.h / 2.0);
+                    }
+                    m.patch = None;
+                }
+                _ => {}
+            },
             Gesture::Stroking => self.extend_stroke(at, screen_moved),
             Gesture::MaybePoly => {
                 if screen_moved > CLICK_SLOP {
-                    // 拖起来了:折线工具的这一下其实是画单直线(已 accumulate 的点串作废)
                     let from = self.poly_press.take().unwrap_or(at);
                     self.poly = None;
                     let (color, width) = self.params();
+                    let (start_cap, end_cap) = self.effective_caps();
+                    let target = if constrained {
+                        geometry::snap_angle_45(from, at)
+                    } else {
+                        at
+                    };
                     self.pending = Some(Pending::Shape {
                         ink: Ink::Line {
                             from,
-                            to: at,
+                            to: target,
                             width,
                             color,
+                            style: self.line_style,
+                            start_cap,
+                            end_cap,
                         },
                         anchor: from,
                         drawing: true,
@@ -165,93 +288,116 @@ impl Session {
             }
             Gesture::Moving { last } => {
                 let (dx, dy) = (at.0 - last.0, at.1 - last.1);
-                if let Some(pending) = &mut self.pending {
-                    let ink = match pending {
-                        Pending::Shape { ink, .. } | Pending::Text { ink, .. } => ink,
-                    };
-                    ink.translate(dx, dy);
+                match &mut self.pending {
+                    Some(Pending::Shape { ink, .. } | Pending::Text { ink, .. }) => {
+                        ink.translate(dx, dy);
+                    }
+                    Some(Pending::Magnifier(m)) => {
+                        m.x += dx;
+                        m.y += dy;
+                        m.source.0 += dx;
+                        m.source.1 += dy;
+                        m.patch = None;
+                    }
+                    None => {}
                 }
                 self.gesture = Gesture::Moving { last: at };
             }
             Gesture::Resizing { handle } => {
                 if let Some(pending) = &mut self.pending {
-                    let ink = match pending {
-                        Pending::Shape { ink, .. } | Pending::Text { ink, .. } => ink,
-                    };
-                    geometry::resize(ink, handle, at);
+                    geometry::resize_pending(pending, handle, at, constrained);
                 }
             }
-            Gesture::MosaicDrag => {
-                if let Some((anchor, _)) = self.mosaic_wire {
-                    self.mosaic_wire = Some((anchor, at));
+            Gesture::AreaDrag => {
+                if let Some((kind, anchor, _)) = self.area_wire {
+                    let target = if constrained {
+                        geometry::constrain_square(anchor, at)
+                    } else {
+                        at
+                    };
+                    self.area_wire = Some((kind, anchor, target));
                 }
             }
         }
     }
 
-    /// 松开左键。`base` 是原图位图(马赛克补丁要拿它算);没有马赛克在进行时不用它,
-    /// 宿主恒传当前帧即可。
+    /// Release primary button; `base` is the unmodified source image for mosaic/blur/magnifier patches.
     pub fn release(&mut self, base: &Bitmap) {
         match self.gesture {
             Gesture::None => {}
             Gesture::Drawing => {
-                if let Some(Pending::Shape { drawing, .. }) = &mut self.pending {
-                    *drawing = false;
+                match &mut self.pending {
+                    Some(Pending::Shape { drawing, .. }) => *drawing = false,
+                    Some(Pending::Magnifier(m)) => {
+                        m.drawing = false;
+                        m.recompute_patch(base);
+                    }
+                    _ => {}
                 }
-                // 画出来完全在图外的形状:留着也只是烦恼,直接丢(说明行由宿主交代)
                 if self.pending_outside() {
                     self.pending = None;
                 }
                 self.gesture = Gesture::None;
             }
-            Gesture::Stroking => self.end_stroke(),
+            Gesture::Stroking => self.end_stroke(Some(base)),
             Gesture::MaybePoly => {
-                // 没拖起来:这是一个折线顶点(第一个点起串,之后的点接上)
                 if let Some(at) = self.poly_press.take() {
-                    self.poly.get_or_insert_with(Vec::new).push(at);
+                    let snapped = self
+                        .poly
+                        .as_ref()
+                        .and_then(|pts| pts.last().copied())
+                        .map_or(at, |_| at);
+                    self.poly.get_or_insert_with(Vec::new).push(snapped);
                 }
                 self.gesture = Gesture::None;
             }
             Gesture::Moving { .. } | Gesture::Resizing { .. } => {
+                if let Some(Pending::Magnifier(m)) = &mut self.pending {
+                    m.recompute_patch(base);
+                }
                 self.gesture = Gesture::None;
             }
-            Gesture::MosaicDrag => {
+            Gesture::AreaDrag => {
                 self.gesture = Gesture::None;
-                if let Some((anchor, now)) = self.mosaic_wire.take() {
-                    self.apply_mosaic(anchor, now, base);
+                if let Some((kind, anchor, now)) = self.area_wire.take() {
+                    self.apply_area_drag(kind, anchor, now, base);
                 }
             }
         }
     }
 
-    /// 右键:结束当前图案/折线/录入(不定稿什么也没有)。等价于 Snipaste 的「手动结束当前图案」。
+    /// Right-click: finalize active shape/text/magnifier or finish an open polyline.
     pub fn right_click(&mut self) {
         self.cancel_stroke();
         self.end_poly();
         self.finalize();
     }
 
-    /// 回车:折线收尾(文字录入中回车是换行,走 [`Session::text_key`] 不到这里)。
+    /// Enter: finish an open polyline (text editing uses `text_key` instead).
     pub fn enter(&mut self) {
         self.end_poly();
     }
 
-    /// 折线收尾落成一笔(不足两个点什么也没有)。
+    /// Commit an open polyline if it has at least 2 vertices.
     pub(crate) fn end_poly(&mut self) {
         let Some(points) = self.poly.take() else {
             return;
         };
         if points.len() >= 2 {
             let (color, width) = self.params();
+            let (start_cap, end_cap) = self.effective_caps();
             self.push_op(Op::Ink(Ink::Stroke {
                 points,
                 width,
                 color,
+                style: self.line_style,
+                start_cap,
+                end_cap,
+                square_tip: false,
             }));
         }
     }
 
-    /// 文字录入会话(正在编辑的活动文字)。
     pub fn text_session(&self) -> Option<&TextSession> {
         match &self.pending {
             Some(Pending::Text { session, .. }) => Some(session),
@@ -259,16 +405,12 @@ impl Session {
         }
     }
 
-    /// 在文字录入中(键盘与输入法该进文字而不是快捷键)。
     pub fn text_editing(&self) -> bool {
         self.text_session().is_some()
     }
 
-    /// 文字键:退格/删除/光标移动/回车换行。返回 `true` 表示吃掉了这个键。
-    /// `key` 用字符串描述,宿主翻译好自己的键再进来,本模块不认键盘。
     pub fn text_key(&mut self, key: TextKey, raster: &mut dyn TextRaster) -> bool {
-        let editing = self.text_editing();
-        if !editing {
+        if !self.text_editing() {
             return false;
         }
         let eaten = {
@@ -295,10 +437,8 @@ impl Session {
         eaten
     }
 
-    /// 定稿文字进来(输入法 commit 或直接打字)。
     pub fn text_insert(&mut self, s: &str, raster: &mut dyn TextRaster) {
-        let editing = self.text_editing();
-        if !editing {
+        if !self.text_editing() {
             return;
         }
         if let Some(Pending::Text { session, .. }) = &mut self.pending {
@@ -307,18 +447,16 @@ impl Session {
         self.retext(raster);
     }
 
-    /// 输入法未定稿。调用方随后补 retext——未定稿也画在图上(在正确的光标位置)。
     pub fn text_preedit(&mut self, s: &str) {
         if let Some(Pending::Text { session, .. }) = &mut self.pending {
             session.set_preedit(s);
         }
     }
 
-    /// Esc:文字录入中有内容的定稿留下(别丢用户敲的字)、空文字框撤掉;否则收掉
-    /// 进行中的输入或活动图案;都没有就返回 `false`——宿主拿去关工具。
+    /// `Esc`: commit non-empty text (discard empty text), cancel active stroke/polyline,
+    /// or discard a pending shape/magnifier. Returns `false` when nothing remained (host closes tool).
     pub fn escape(&mut self) -> bool {
         if self.text_editing() {
-            // 有内容的文字定稿留下(别丢用户敲的字),空文字框撤掉
             let empty = self.text_session().is_some_and(|t| t.empty());
             if empty {
                 self.pending = None;
@@ -327,19 +465,27 @@ impl Session {
             }
             return true;
         }
-        if self.stroke.is_some() || self.poly.is_some() {
+        if self.stroke.is_some() || self.poly.is_some() || self.area_wire.is_some() {
             self.cancel_stroke();
             return true;
         }
-        if self.pending.is_some() {
-            self.pending = None;
+        if let Some(pending) = self.pending.take() {
+            if let Pending::Shape {
+                ink: Ink::Counter { number, .. },
+                ..
+            } = pending
+            {
+                if self.counter_next == number + 1 {
+                    self.counter_next = number;
+                }
+            }
             return true;
         }
         false
     }
 }
 
-/// 文字键的抽象:本模块不认键盘,宿主把自己的键翻译过来。
+/// Abstract editing keys forwarded into an active canvas text box.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TextKey {
     Backspace,
@@ -353,12 +499,7 @@ pub enum TextKey {
     Enter,
 }
 
-// ---- 内部机制:笔画、马赛克、参数传播、文字重栅格化、scratch 预览 ----
-
-use super::{Op, SIZES, WIDTHS};
-
 impl Session {
-    /// 活动图案的命中(给 press 路由)。
     fn hit_pending(&self, at: (f64, f64), tol: f64) -> Hit {
         match &self.pending {
             Some(pending) => geometry::hit(pending, at, tol),
@@ -366,8 +507,6 @@ impl Session {
         }
     }
 
-    /// 画笔/记号笔/擦除的延伸:跨过容差这笔才活;活的每一笔段增量作用进墨水层
-    /// (落墨或打洞),松手时不用再画——操作进表只记账(见 end_stroke)。
     fn extend_stroke(&mut self, at: (f64, f64), screen_moved: f64) {
         if screen_moved > CLICK_SLOP {
             if let Some(stroke) = &mut self.stroke {
@@ -387,93 +526,166 @@ impl Session {
             return;
         }
         stroke.points.push(at);
-        let (erasing, width, _) = (stroke.erasing, stroke.width, stroke.color);
-        if erasing {
-            // 擦除的反馈要即刻(洞跟着刷子出现):增量打在墨水层上。
-            // 画笔/记号笔不画进墨水层——它们的预览走 scratch(见 pending_scratch),
-            // 松手才按覆盖率正确的画法一次落墨,接头不会越叠越深。
+        if stroke.kind == StrokeKind::Erase {
+            let width = stroke.width;
             pikna_raster::erase_line(&mut self.ink, last, at, width);
         }
     }
 
-    /// 松手收尾一串输入:没活过来的(轻点)什么也没发生;活了的进操作表。
-    /// 墨水层上已经增量画过,进表只记账——重放与撤销都按操作表,不依赖这份增量。
-    pub(crate) fn end_stroke(&mut self) {
+    pub(crate) fn end_stroke_without_base(&mut self) {
+        self.end_stroke(None);
+    }
+
+    fn end_stroke(&mut self, base: Option<&Bitmap>) {
         let Some(stroke) = self.stroke.take() else {
             return;
         };
         if !stroke.live {
             return;
         }
-        if stroke.erasing {
-            // 洞已经增量打在墨水层上:进表只记账
-            self.push_applied(Op::Erase {
-                points: stroke.points,
-                width: stroke.width,
-            });
-        } else {
-            // 墨水笔画此刻才落墨:进表顺带画一次(覆盖率正确,接头不叠深)
-            self.push_op(Op::Ink(Ink::Stroke {
-                points: stroke.points,
-                width: stroke.width,
-                color: stroke.color,
-            }));
+        match stroke.kind {
+            StrokeKind::Erase => {
+                self.push_applied(Op::Erase {
+                    points: stroke.points,
+                    width: stroke.width,
+                });
+            }
+            StrokeKind::Ink => {
+                self.push_op(Op::Ink(Ink::Stroke {
+                    points: stroke.points,
+                    width: stroke.width,
+                    color: stroke.color,
+                    style: stroke.style,
+                    start_cap: CapStyle::None,
+                    end_cap: CapStyle::None,
+                    square_tip: stroke.square_tip,
+                }));
+            }
+            StrokeKind::Mosaic => {
+                let Some(base) = base else { return };
+                let mut x0 = f64::MAX;
+                let mut y0 = f64::MAX;
+                let mut x1 = f64::MIN;
+                let mut y1 = f64::MIN;
+                for &p in &stroke.points {
+                    x0 = x0.min(p.0);
+                    y0 = y0.min(p.1);
+                    x1 = x1.max(p.0);
+                    y1 = y1.max(p.1);
+                }
+                let pad = stroke.width as f64 / 2.0 + 2.0;
+                let rx0 = ((x0 - pad).floor() as isize).max(0) as usize;
+                let ry0 = ((y0 - pad).floor() as isize).max(0) as usize;
+                let rx1 = ((x1 + pad).ceil() as isize)
+                    .min(self.dims.0 as isize)
+                    .max(0) as usize;
+                let ry1 = ((y1 + pad).ceil() as isize)
+                    .min(self.dims.1 as isize)
+                    .max(0) as usize;
+                if rx1 > rx0 && ry1 > ry0 {
+                    let effect = self.patch_effect();
+                    if let Some((px, py, patch)) = pikna_raster::masked_patch(
+                        base,
+                        (rx0, ry0, rx1 - rx0, ry1 - ry0),
+                        effect,
+                        PatchMask::Stroke {
+                            points: &stroke.points,
+                            width: stroke.width,
+                        },
+                    ) {
+                        self.push_op(Op::Patch {
+                            x: px,
+                            y: py,
+                            patch,
+                        });
+                    }
+                }
+            }
         }
     }
 
-    /// 已经增量画进墨水层的操作进表(与 push_op 只差一步增量画)。
     fn push_applied(&mut self, op: Op) {
         self.redo.clear();
         self.ops.push(op);
         if self.ops.len() > super::MAX_OPS {
             let front = self.ops.remove(0);
-            if matches!(front, Op::Ink(_) | Op::Erase { .. }) {
+            if front.touches_ink() {
                 self.rebuild_ink();
             }
         }
     }
 
-    /// 马赛克松手:区域换算成图像像素,补丁从原图算出来,进操作表。
-    fn apply_mosaic(&mut self, anchor: (f64, f64), now: (f64, f64), base: &Bitmap) {
-        let Some((x, y, w, h)) = pikna_raster::mosaic_region(anchor, now, self.dims) else {
-            return;
-        };
-        let Some(part) = base.cropped(x, y, w, h) else {
-            return;
-        };
-        let block = self.mosaic_block();
-        let patch = part.filtered(
-            pikna_raster::Fx::Pixelate {
-                block: block.max(1) as u32,
-            },
-            1.0,
-        );
-        self.push_op(Op::Mosaic { x, y, patch });
+    fn apply_area_drag(
+        &mut self,
+        kind: AreaWireKind,
+        anchor: (f64, f64),
+        now: (f64, f64),
+        base: &Bitmap,
+    ) {
+        match kind {
+            AreaWireKind::EraseRect | AreaWireKind::EraseEllipse => {
+                let x = anchor.0.min(now.0);
+                let y = anchor.1.min(now.1);
+                let w = (now.0 - anchor.0).abs();
+                let h = (now.1 - anchor.1).abs();
+                if w < 1.0 || h < 1.0 {
+                    return;
+                }
+                let op = if kind == AreaWireKind::EraseRect {
+                    Op::EraseRect { x, y, w, h }
+                } else {
+                    Op::EraseEllipse { x, y, w, h }
+                };
+                self.push_op(op);
+            }
+            AreaWireKind::MosaicRect
+            | AreaWireKind::MosaicEllipse
+            | AreaWireKind::BlurRect
+            | AreaWireKind::BlurEllipse => {
+                let Some(region) = pikna_raster::mosaic_region(anchor, now, self.dims) else {
+                    return;
+                };
+                let effect = self.patch_effect();
+                let mask = match kind {
+                    AreaWireKind::MosaicEllipse | AreaWireKind::BlurEllipse => PatchMask::Ellipse,
+                    _ => PatchMask::Rect,
+                };
+                if let Some((x, y, patch)) = pikna_raster::masked_patch(base, region, effect, mask)
+                {
+                    self.push_op(Op::Patch { x, y, patch });
+                }
+            }
+        }
     }
 
-    /// 活动图案值不值得留:完全在图外、或细长得什么也画不出来(零长的线、零面积的形状),丢掉。
     fn pending_outside(&self) -> bool {
         let Some(pending) = &self.pending else {
             return false;
         };
-        let ink = match pending {
-            Pending::Shape { ink, .. } | Pending::Text { ink, .. } => ink,
-        };
-        let (x, y, w, h) = ink.bounds();
-        let outside =
-            x + w < 0.0 || y + h < 0.0 || x >= self.dims.0 as f64 || y >= self.dims.1 as f64;
-        let degenerate = match ink {
-            Ink::Line { from, to, .. } | Ink::Arrow { from, to, .. } => {
-                (from.0 - to.0).hypot(from.1 - to.1) < 0.5
+        match pending {
+            Pending::Magnifier(m) => {
+                let outside = m.x + m.w < 0.0
+                    || m.y + m.h < 0.0
+                    || m.x >= self.dims.0 as f64
+                    || m.y >= self.dims.1 as f64;
+                outside || m.w < 4.0 || m.h < 4.0
             }
-            Ink::Rect { w, h, .. } | Ink::Ellipse { w, h, .. } => *w < 1.0 || *h < 1.0,
-            _ => false,
-        };
-        outside || degenerate
+            Pending::Shape { ink, .. } | Pending::Text { ink, .. } => {
+                let (x, y, w, h) = ink.bounds();
+                let outside = x + w < 0.0
+                    || y + h < 0.0
+                    || x >= self.dims.0 as f64
+                    || y >= self.dims.1 as f64;
+                let degenerate = match ink {
+                    Ink::Line { from, to, .. } => (from.0 - to.0).hypot(from.1 - to.1) < 0.5,
+                    Ink::Rect { w, h, .. } | Ink::Ellipse { w, h, .. } => *w < 1.0 || *h < 1.0,
+                    _ => false,
+                };
+                outside || degenerate
+            }
+        }
     }
 
-    /// 活动文字按录入内容重新栅格化(含输入法未定稿,它在正确的光标位置)。
-    /// 字号、颜色、落点不动;蒙版为空(还没写字)时清零,预览什么都不画。
     pub(crate) fn retext(&mut self, raster: &mut dyn TextRaster) {
         let Some(Pending::Text { ink, session }) = &mut self.pending else {
             return;
@@ -496,18 +708,17 @@ impl Session {
                     w,
                     h,
                     coverage,
-                    spread,
                     radius,
+                    text,
                     ..
                 },
             ..
         }) = &mut self.pending
         {
+            *text = shown;
             match new {
                 Some((cov, mw, mh, ox, oy)) => {
-                    let r = pikna_raster::outline_radius(size);
-                    *spread = pikna_raster::dilated(&cov, mw, mh, r);
-                    *radius = r;
+                    *radius = pikna_raster::outline_radius(size);
                     *coverage = cov;
                     *w = mw;
                     *h = mh;
@@ -516,7 +727,6 @@ impl Session {
                 }
                 None => {
                     *coverage = Vec::new();
-                    *spread = Vec::new();
                     *w = 0;
                     *h = 0;
                 }
@@ -524,163 +734,175 @@ impl Session {
         }
     }
 
-    /// 调色板/自定义色变了的传播:活动图案换色(保留笔画自身的 alpha——记号笔的半透明
-    /// 是墨的性质,不该被纯色盖掉)。
     pub(crate) fn recolor_pending(&mut self) {
         let rgb = self.color() & 0x00FF_FFFF;
-        if let Some(pending) = &mut self.pending {
-            let ink = match pending {
-                Pending::Shape { ink, .. } | Pending::Text { ink, .. } => ink,
-            };
-            ink_recolor(ink, rgb);
-        }
-    }
-
-    /// 梯子档位变了的传播:活动形状换粗细;活动文字换字号只改参数,
-    /// 重栅格化由调用方随后补 retext(见 param_step_text)。
-    pub(crate) fn reparam_pending(&mut self) {
-        let width = WIDTHS[self.width % WIDTHS.len()];
-        let size = SIZES[self.size % SIZES.len()];
-        if let Some(pending) = &mut self.pending {
-            let ink = match pending {
-                Pending::Shape { ink, .. } | Pending::Text { ink, .. } => ink,
-            };
-            match ink {
-                Ink::Stroke { width: w, .. }
-                | Ink::Line { width: w, .. }
-                | Ink::Arrow { width: w, .. }
-                | Ink::Rect { width: w, .. }
-                | Ink::Ellipse { width: w, .. } => *w = width,
-                Ink::Text { size: s, .. } => *s = size,
+        match &mut self.pending {
+            Some(Pending::Shape { ink, .. } | Pending::Text { ink, .. }) => {
+                ink_recolor(ink, rgb);
             }
+            Some(Pending::Magnifier(m)) => {
+                m.color = (m.color & 0xFF00_0000) | rgb;
+            }
+            None => {}
         }
     }
 
-    /// 梯子变化后的统一入口:改参数、传播、活动文字重栅格化。
-    pub fn param_step_text(&mut self, step: i32, raster: &mut dyn TextRaster) {
-        self.param_step(step);
-        if self.text_editing() {
-            self.retext(raster);
-        }
-    }
-
-    /// 活动图案的手柄位置(图像坐标);没有活动图案是空表。
+    /// Pending handles in image coordinates (`0..8`, plus `8` = magnifier source anchor).
     pub fn pending_handles(&self) -> Vec<(f64, f64)> {
         match &self.pending {
-            Some(pending) => {
-                let ink = match pending {
-                    Pending::Shape { ink, .. } | Pending::Text { ink, .. } => ink,
-                };
-                geometry::handles(ink)
-            }
+            Some(pending) => geometry::handles(pending),
             None => Vec::new(),
         }
     }
 
-    /// 活动图案的 scratch 渲染:`(x, y, 位图)` 在图像坐标贴上即为预览。
-    /// 每次现算——活动图案本来就小,重绘又只发生在输入之后,不缓存。
-    /// 折线 accumulating 的点串也走这里(同一支笔的参数)。
+    /// Index of the magnifier source-anchor handle if a magnifier is pending (drawn distinctly).
+    pub fn magnifier_source_handle(&self) -> Option<(f64, f64)> {
+        match &self.pending {
+            Some(Pending::Magnifier(m)) => Some(m.source),
+            _ => None,
+        }
+    }
+
+    /// Scratch overlay preview `(x, y, bitmap)` for active stroke, open polyline, or pending shape/decorations.
     pub fn pending_scratch(&self) -> Option<(i32, i32, Bitmap)> {
         if let Some(stroke) = &self.stroke {
-            if !stroke.erasing && stroke.live && !stroke.points.is_empty() {
+            if stroke.kind != StrokeKind::Erase && stroke.live && !stroke.points.is_empty() {
                 let ink = Ink::Stroke {
                     points: stroke.points.clone(),
                     width: stroke.width,
                     color: stroke.color,
+                    style: stroke.style,
+                    start_cap: CapStyle::None,
+                    end_cap: CapStyle::None,
+                    square_tip: stroke.square_tip,
                 };
-                return render_scratch(&ink);
+                return render_scratch(&[ink]);
             }
         }
         if let Some(points) = &self.poly {
             if points.len() >= 2 {
                 let (color, width) = self.params();
+                let (start_cap, end_cap) = self.effective_caps();
                 let ink = Ink::Stroke {
                     points: points.clone(),
                     width,
                     color,
+                    style: self.line_style,
+                    start_cap,
+                    end_cap,
+                    square_tip: false,
                 };
-                return render_scratch(&ink);
+                return render_scratch(&[ink]);
             }
         }
-        let pending = self.pending.as_ref()?;
-        let ink = match pending {
-            Pending::Shape { ink, .. } | Pending::Text { ink, .. } => ink,
-        };
-        render_scratch(ink)
+        match self.pending.as_ref()? {
+            Pending::Shape { ink, .. } | Pending::Text { ink, .. } => {
+                render_scratch(std::slice::from_ref(ink))
+            }
+            Pending::Magnifier(m) => {
+                let decs = m.decorations();
+                render_scratch(&decs)
+            }
+        }
     }
 
-    /// 活动图案本身(只有测试要拆开核对他的矢量与参数)。
     #[cfg(test)]
     pub fn pending(&self) -> Option<&Pending> {
         self.pending.as_ref()
     }
 
-    /// 马赛克橡皮筋(锚点, 当前点);宿主画打码区域预览用。
-    pub fn mosaic_rubber_band(&self) -> Option<((f64, f64), (f64, f64))> {
-        self.mosaic_wire
+    /// Active area drag rubber-band (mosaic/blur/eraser rect or ellipse).
+    pub fn area_rubber_band(&self) -> Option<AreaWire> {
+        self.area_wire
     }
 
-    /// 进行中的折线点串(宿主画橡皮筋预览用)。
+    /// Vertices of an open polyline currently being placed.
     pub fn polyline_so_far(&self) -> Option<&Vec<(f64, f64)>> {
         self.poly.as_ref()
     }
 
-    /// 正按着鼠标在画面上交互(画笔画到一半、拖着形状、挪动/调整图案、框马赛克):
-    /// 宿主据此知道指针动作归标注,不归平移缩放。
+    /// True while a drag/stroke/resize/move gesture is actively in progress.
     pub fn interacting(&self) -> bool {
         !matches!(self.gesture, Gesture::None)
     }
 }
 
-/// 给墨水换色:RGB 换成新值,alpha 保留(记号笔墨的半透明是性质不是颜色)。
 fn ink_recolor(ink: &mut Ink, rgb: u32) {
     let color = match ink {
         Ink::Stroke { color, .. }
         | Ink::Line { color, .. }
-        | Ink::Arrow { color, .. }
         | Ink::Rect { color, .. }
         | Ink::Ellipse { color, .. }
-        | Ink::Text { color, .. } => color,
+        | Ink::Text { color, .. }
+        | Ink::Counter { color, .. } => color,
     };
     *color = (*color & 0xFF00_0000) | rgb;
 }
 
-/// 初画橡皮筋:形状的 `to`/宽高随拖动长。矩形/椭圆的锚点是按下的位置,宽高翻边归正。
-pub(super) fn grow_shape(ink: &mut Ink, at: (f64, f64), anchor: (f64, f64)) {
+fn grow_shape(ink: &mut Ink, at: (f64, f64), anchor: (f64, f64), constrained: bool) {
     match ink {
-        Ink::Line { to, .. } | Ink::Arrow { to, .. } => *to = at,
-        Ink::Rect { x, y, w, h, .. } | Ink::Ellipse { x, y, w, h, .. } => {
-            *x = anchor.0.min(at.0);
-            *y = anchor.1.min(at.1);
-            *w = (at.0 - anchor.0).abs();
-            *h = (at.1 - anchor.1).abs();
+        Ink::Line { to, .. } => {
+            *to = if constrained {
+                geometry::snap_angle_45(anchor, at)
+            } else {
+                at
+            };
         }
-        Ink::Stroke { .. } | Ink::Text { .. } => {}
+        Ink::Rect { x, y, w, h, .. } | Ink::Ellipse { x, y, w, h, .. } => {
+            let target = if constrained {
+                geometry::constrain_square(anchor, at)
+            } else {
+                at
+            };
+            *x = anchor.0.min(target.0);
+            *y = anchor.1.min(target.1);
+            *w = (target.0 - anchor.0).abs();
+            *h = (target.1 - anchor.1).abs();
+        }
+        Ink::Stroke { .. } | Ink::Text { .. } | Ink::Counter { .. } => {}
     }
 }
 
-/// 把矢量墨水渲染成一张贴着外接矩形的小位图(scratch),图像坐标原点是 `(x, y)`。
-/// 坐标平移进 scratch 自己的空间,再按 raster 的画法落墨;返回 `None` 是无可画内容。
-fn render_scratch(ink: &Ink) -> Option<(i32, i32, Bitmap)> {
-    let (bx, by, bw, bh) = ink.bounds();
-    if bw < 1.0 || bh < 1.0 {
+fn render_scratch(inks: &[Ink]) -> Option<(i32, i32, Bitmap)> {
+    if inks.is_empty() {
         return None;
     }
-    let (ox, oy) = (bx.floor() as i32, by.floor() as i32);
-    let (w, h) = ((bw.ceil() as usize).max(1), (bh.ceil() as usize).max(1));
+    let mut x0 = f64::MAX;
+    let mut y0 = f64::MAX;
+    let mut x1 = f64::MIN;
+    let mut y1 = f64::MIN;
+    for ink in inks {
+        let (bx, by, bw, bh) = ink.bounds();
+        if bw < 0.5 || bh < 0.5 {
+            continue;
+        }
+        x0 = x0.min(bx);
+        y0 = y0.min(by);
+        x1 = x1.max(bx + bw);
+        y1 = y1.max(by + bh);
+    }
+    if x1 <= x0 || y1 <= y0 {
+        return None;
+    }
+    let (ox, oy) = (x0.floor() as i32, y0.floor() as i32);
+    let (w, h) = (
+        ((x1 - ox as f64).ceil() as usize).max(1),
+        ((y1 - oy as f64).ceil() as usize).max(1),
+    );
     if w.saturating_mul(h) > 64_000_000 {
         return None;
     }
     let mut bmp = Bitmap::transparent(w, h);
-    let ann = shifted(&ink.as_annotation(), -(ox as f64), -(oy as f64));
-    bmp.draw_annotation(&ann);
+    for ink in inks {
+        let ann = shifted(&ink.as_annotation(), -(ox as f64), -(oy as f64));
+        bmp.draw_annotation(&ann);
+    }
     if bmp.px.iter().all(|&p| p == 0) {
         return None;
     }
     Some((ox, oy, bmp))
 }
 
-/// 把一笔的坐标平移 `dx`、`dy`(scratch 空间换算用)。
 fn shifted(ann: &pikna_raster::Annotation, dx: f64, dy: f64) -> pikna_raster::Annotation {
     use pikna_raster::Annotation as A;
     match ann {
@@ -762,6 +984,105 @@ fn shifted(ann: &pikna_raster::Annotation, dx: f64, dy: f64) -> pikna_raster::An
             coverage: coverage.clone(),
             color: *color,
             outline: *outline,
+        },
+        A::StyledPath {
+            points,
+            width,
+            color,
+            style,
+            start_cap,
+            end_cap,
+            square_tip,
+        } => A::StyledPath {
+            points: points.iter().map(|p| (p.0 + dx, p.1 + dy)).collect(),
+            width: *width,
+            color: *color,
+            style: *style,
+            start_cap: *start_cap,
+            end_cap: *end_cap,
+            square_tip: *square_tip,
+        },
+        A::StyledRect {
+            x,
+            y,
+            w,
+            h,
+            width,
+            color,
+            radius,
+            filled,
+            style,
+        } => A::StyledRect {
+            x: x + dx,
+            y: y + dy,
+            w: *w,
+            h: *h,
+            width: *width,
+            color: *color,
+            radius: *radius,
+            filled: *filled,
+            style: *style,
+        },
+        A::StyledEllipse {
+            x,
+            y,
+            w,
+            h,
+            width,
+            color,
+            filled,
+            style,
+        } => A::StyledEllipse {
+            x: x + dx,
+            y: y + dy,
+            w: *w,
+            h: *h,
+            width: *width,
+            color: *color,
+            filled: *filled,
+            style: *style,
+        },
+        A::TextBox {
+            x,
+            y,
+            w,
+            h,
+            coverage,
+            color,
+            outline,
+            bg_box,
+            bold,
+            italic,
+        } => A::TextBox {
+            x: x + dx.round() as i32,
+            y: y + dy.round() as i32,
+            w: *w,
+            h: *h,
+            coverage: coverage.clone(),
+            color: *color,
+            outline: *outline,
+            bg_box: *bg_box,
+            bold: *bold,
+            italic: *italic,
+        },
+        A::Counter {
+            cx,
+            cy,
+            radius,
+            color,
+            style,
+            label_cov,
+            label_w,
+            label_h,
+        } => A::Counter {
+            cx: cx + dx,
+            cy: cy + dy,
+            radius: *radius,
+            color: *color,
+            style: *style,
+            label_cov: label_cov.clone(),
+            label_w: *label_w,
+            label_h: *label_h,
         },
     }
 }

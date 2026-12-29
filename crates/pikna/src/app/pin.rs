@@ -70,6 +70,27 @@ impl App {
         });
     }
 
+    /// Pin an already-composited bitmap (e.g. live annotated result) directly to the screen.
+    pub(super) fn pin_bitmap(&mut self, bitmap: pikna_raster::Bitmap) {
+        if self.busy_pinning() {
+            return;
+        }
+        let placed = self.placed_over((0, 0, bitmap.w, bitmap.h));
+        let title = self.shown_page().map(|s| s.label()).unwrap_or_default();
+        let options = self.settings.config.pin_options();
+        self.start_pin(options, move || {
+            let mut one = Pin::new(bitmap, title);
+            if let Some(placed) = placed {
+                one.zoom = Some(placed.zoom);
+                one.at = Some(placed.at);
+            }
+            Ok(Loaded {
+                pins: vec![one],
+                problems: Vec::new(),
+            })
+        });
+    }
+
     /// 贴剪贴板里的图：截图、网页上“复制图片”，或文件管理器里复制的图像文件。
     pub(super) fn pin_clipboard(&mut self) {
         if self.busy_pinning() {

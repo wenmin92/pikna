@@ -150,13 +150,14 @@ fn escape_in_the_mode_is_close_at_the_table_but_the_host_digests_it_first() {
 
 #[test]
 fn digits_select_tools_only_in_the_mode() {
-    // 1–9、0 全是工具（编号与看图窗口的标注工具条一致，0 是橡皮擦）
-    for digit in 0..=9u32 {
+    // 1–9 are annotation tool groups; 0 remains 100% actual size.
+    for digit in 1..=9u32 {
         assert_eq!(
             typed_marking(&digit.to_string(), NONE),
             Some(Cmd::Tool(digit))
         );
     }
+    assert_eq!(typed_marking("0", NONE), Some(Cmd::ActualSize));
     // 不在模式里时 0 与 1 是回到 100%，其余数字什么也不是
     assert_eq!(typed("0", NONE), Some(Cmd::ActualSize));
     assert_eq!(typed("1", NONE), Some(Cmd::ActualSize));

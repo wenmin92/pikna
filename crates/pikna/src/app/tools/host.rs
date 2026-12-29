@@ -392,10 +392,14 @@ impl App {
             self.toggle_mode_hints();
             return;
         }
-        // 标注的语境键（数字选工具、C 换色、[ ] 走梯子、Ctrl+Z/Y 撤销重做、
-        // 文字录入时打字与光标键）：归标注就直接消化,不进表单
-        if tool.annotate_canvas_key(k, mods) {
-            self.request_redraw();
+        // Annotation contextual shortcuts (1-9 tools, Tab/F/L/R/M/C/[/], Ctrl+Z/Y/C/S/B/I/O/H,
+        // and canvas text typing): consume directly or forward triggered bar events.
+        if let Some(ev) = tool.annotate_canvas_event(k, mods) {
+            if ev != Event::None {
+                self.tool_event(ev);
+            } else {
+                self.request_redraw();
+            }
             return;
         }
         match tool.form.key_with(k, mods, &mut clipboard) {
@@ -513,12 +517,12 @@ impl App {
             self.set_cursor_icon(CursorIcon::Default);
             return false;
         }
-        let (p, view, em) = (self.cursor, self.view, self.em());
+        let (p, view, em, constrained) = (self.cursor, self.view, self.em(), self.mods.shift_key());
         let Some(tool) = self.tool.as_mut() else {
             return false;
         };
         tool.form.mouse_leave();
-        let dragging = tool.canvas_drag(p, &view);
+        let dragging = tool.canvas_drag_with(p, &view, constrained);
         let icon = tool.cursor(p, &view, em);
         self.set_cursor_icon(icon);
         self.request_redraw();
@@ -681,6 +685,18 @@ impl App {
             Outcome::CopyText { text, amount } => self.copy_text(&text, &amount),
             Outcome::SaveText(text) => self.ask_text_destination(text),
             Outcome::Pin(region) => self.pin_region(Some(region)),
+            Outcome::CopyBitmap(bmp) => self.copy_bitmap(*bmp),
+            Outcome::PinBitmap(bmp) => self.pin_bitmap(*bmp),
+            Outcome::SaveAnnotated => {
+                let op = self.tool.as_mut().and_then(|tool| tool.take_session_edit());
+                if self.close_tool_in_place() {
+                    self.sync_frame();
+                }
+                if let Some(op) = op {
+                    self.commit_edit_sync(op);
+                }
+                self.queued_run = Some(Action::Save);
+            }
             Outcome::Goto(index) => {
                 // 换图要先问有没有未保存的修改（要事件循环），留到这一轮事件处理完再做
                 self.close_tool();

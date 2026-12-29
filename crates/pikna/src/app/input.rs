@@ -682,7 +682,12 @@ impl App {
         // workspaces rather than operating the form. The form's own Tab navigation happens
         // when the shell is focused; embedded panels keep their original keyboard capture.
         if self.tool.is_some() {
-            if self.tool_in_own_window() {
+            if self.tool_in_own_window()
+                && !self
+                    .tool
+                    .as_ref()
+                    .is_some_and(super::tools::Tool::wants_frameless)
+            {
                 let edit_view = Trigger::from_key(key, self.held())
                     .and_then(|trigger| self.keymap.get(&trigger))
                     == Some(Action::EditView);

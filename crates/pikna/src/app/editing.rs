@@ -225,6 +225,17 @@ impl App {
         self.finish_present();
     }
 
+    /// Synchronously apply an annotation edit step so an immediate follow-up Save
+    /// saves the annotated pixels without hitting the background-edit busy guard.
+    pub(super) fn commit_edit_sync(&mut self, op: EditOp) {
+        let Some(base) = self.pic.clone() else {
+            return;
+        };
+        let edited = op.apply_to(&base);
+        self.history.push(base);
+        self.commit_picture(Arc::new(edited));
+    }
+
     /// 撤销分两步看：画廊开着时对的是文件——撤销最近一批删除；看图界面先撤销图像的编辑，
     /// 没有可撤的编辑了，才轮到撤销删除（删除的是文件，不是图）。
     /// 一个也没有时和原来一样什么都不做。

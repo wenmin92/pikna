@@ -484,10 +484,6 @@ run 是外部工具必不可少的一项；不要这个工具了，用 unset too
 标注…	Annotate…
 画笔	Pen
 记号笔	Marker
-直线	Line
-箭头	Arrow
-折线	Polyline
-矩形	Rectangle
 椭圆	Ellipse
 橡皮擦	Eraser
 黄	Yellow
@@ -495,7 +491,6 @@ run 是外部工具必不可少的一项；不要这个工具了，用 unset too
 黑	Black
 标注	Annotate
 粗细	Thickness
-马赛克块	Mosaic block
 要写到图上的文字，\\n 换行	Text to draw on the image, \\n for a line break
 标注（画笔、记号笔、文字、箭头、形状、马赛克与橡皮擦；画完可微调，关闭时一步进历史）	Annotate (pen, marker, text, arrow, shapes, mosaic and eraser; strokes can be adjusted after drawing, and everything becomes a single undoable step when the panel closes)
 色彩校正…	Color correction…
@@ -2700,7 +2695,6 @@ curl 出了错（退出码 {code}）	curl failed (exit code {code})
 正在找装着图像的文件夹…	Looking for a folder with pictures…
 正在找装着图像的压缩包…	Looking for an archive with pictures…
 文件不存在	The file does not exist
-{name} 第 {n} 档，共 {total} 档	{name} step {n} of {total}
 取色快捷键	Color picker shortcuts
 复制颜色	Copy color
 退出取色	Exit picker
@@ -2727,10 +2721,104 @@ curl 出了错（退出码 {code}）	curl failed (exit code {code})
 完成输入	Finish text
 [ ] / 滚轮	[ ] / Wheel
 换色	Cycle color
-直线/箭头	Line / Arrow
-右键 / Enter	Right-click / Enter
-结束折线	Finish polyline
-定稿	Commit
 撤销/重做	Undo / Redo
 检查更新	Check for updates
 打开所在位置	Show in folder
+矩形 / 椭圆	Rectangle / Ellipse
+折线 / 箭头	Polyline / Arrow
+马赛克 / 模糊	Mosaic / Blur
+序号标注	Numbered marker
+放大镜	Magnifier
+深灰	Dark gray
+橙	Orange
+青	Cyan
+紫	Purple
+玫红	Magenta
+浅灰	Light gray
+浅红	Light red
+浅橙	Light orange
+浅黄	Light yellow
+浅绿	Light green
+天蓝	Sky blue
+浅蓝	Light blue
+淡紫	Lavender
+粉红	Pink
+颜色代码	Hex color
+贴到屏幕	Pin to screen
+更多选项：边框与投影	More options: border and shadow
+实线	Solid
+虚线	Dash
+点线	Dot
+点划	D-Dot
+双点	D-2Dot
+无端点	None
+平端	Flat cap
+圆点	Dot
+菱形	Diamond
+线形箭头	Open arrow
+实心箭头	Filled arrow
+燕尾箭头	Stealth arrow
+空心箭头	Hollow arrow
+无连线	Off
+线+点	Dot
+线+框	Box
+粗细 {px} px（滚轮调整）	Width {px} px (scroll to adjust)
+当前颜色 #{hex}（点击调色 / C 换色）	Current color #{hex} (click for picker / C to cycle)
+矩形 (Tab) · 圆角 {rad} px（滚轮调整）	Rectangle (Tab) · Radius {rad} px (scroll to adjust)
+实心填充	Filled
+圆角半径 {rad} px (R / 滚轮)	Corner radius {rad} px (R / Wheel)
+线型：{name} (L / 滚轮)	Line style: {name} (L / Wheel)
+开关箭头	Toggle arrow
+无箭头折线	Plain polyline
+带箭头折线	Arrow polyline
+起点样式：{name} (, / 滚轮)	Start cap: {name} (, / Wheel)
+终点样式：{name} (. / 滚轮)	End cap: {name} (. / Wheel)
+圆形笔尖	Round tip
+方形笔尖	Square tip
+涂抹画笔	Freehand brush
+矩形区域	Rectangle area
+椭圆区域	Ellipse area
+马赛克 (M) · 强度 {lvl}/20（滚轮调整）	Mosaic (M) · Level {lvl}/20 (scroll to adjust)
+高斯模糊 (M) · 强度 {lvl}/20（滚轮调整）	Gaussian blur (M) · Level {lvl}/20 (scroll to adjust)
+强度 {lvl}	Lvl {lvl}
+强度 {lvl}/20（滚轮调整）	Strength {lvl}/20 (scroll to adjust)
+字号 {sz} px ([ ] / 滚轮)	Font size {sz} px ([ ] / Wheel)
+粗体	Bold
+斜体	Italic
+文字描边	Text outline
+背景色块	Background box
+下一个序号 #{num} ([ ] / 滚轮)	Next number #{num} ([ ] / Wheel)
+标记大小 {dia} px (Shift+[ ] / 滚轮)	Marker size {dia} px (Shift+[ ] / Wheel)
+实心圆标	Filled circle
+双环圆标	Double ring
+描边圆标	Outline circle
+矩形放大镜 (Tab) · 圆角 {rad} px（滚轮调整）	Rect magnifier (Tab) · Radius {rad} px (scroll to adjust)
+圆形放大镜	Circle magnifier
+放大镜边框	Magnifier border
+放大倍率 {zoom}× ([ ] / 滚轮)	Zoom {zoom}× ([ ] / Wheel)
+指示连线：{name} (L / 滚轮)	Connector: {name} (L / Wheel)
+画笔擦除	Brush eraser
+矩形擦除	Rectangle eraser
+椭圆擦除	Ellipse eraser
+输出投影 {px} px（点击开关 / 滚轮调半径）	Output shadow {px} px (click to toggle / scroll radius)
+投影 {px}px	Shadow {px}px
+投影半径 {px} px（滚轮调整）	Shadow radius {px} px (scroll to adjust)
+输出边框 {px} px（点击开关 / 滚轮调宽度）	Output border {px} px (click to toggle / scroll width)
+边框 {px}px	Border {px}px
+边框宽度 {px} px（滚轮调整）	Border width {px} px (scroll to adjust)
+样式	Style
+矩形/椭圆	Rect / Ellipse
+填充/圆角/线型	Fill / Radius / Line
+端点/线型	Caps / Line
+点按 / 拖动	Click / Drag
+折线/单线	Polyline / Segment
+线型	Line style
+圆头/方头	Round / Square
+马赛克/模糊	Mosaic / Blur
+涂抹/矩形/椭圆	Brush / Rect / Ellipse
+强度/粗细	Strength / Width
+圆标样式	Badge style
+序号	Number
+形状/边框/连线	Shape / Border / Link
+倍率	Zoom
+画笔/矩形/椭圆	Brush / Rect / Ellipse

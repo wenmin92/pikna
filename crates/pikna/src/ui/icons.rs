@@ -42,6 +42,40 @@ pub enum Icon {
     TextT,
     /// 橡皮擦。
     Eraser,
+    /// Rounded rectangle (Shape sub-mode / corner radius).
+    RoundedRect,
+    /// Solid fill toggle.
+    Fill,
+    /// Gaussian blur droplet / soft dots.
+    Blur,
+    /// Numbered counter badge (`①`).
+    Counter,
+    /// Magnifier lens tool.
+    Magnifier,
+    /// Pin to screen (thumbtack).
+    Pin,
+    /// Copy image to clipboard.
+    Copy,
+    /// More / output options (`⋮`).
+    More,
+    /// Bold text toggle (`B`).
+    Bold,
+    /// Italic text toggle (`I`).
+    Italic,
+    /// Text outline toggle (`A` with border).
+    TextOutline,
+    /// Text background box toggle (`[A]`).
+    TextBox,
+    /// Square chisel marker tip.
+    SquareTip,
+    /// Round marker tip.
+    RoundTip,
+    /// Freehand brush area mode (mosaic/blur/eraser).
+    BrushFree,
+    /// Output drop shadow toggle.
+    Shadow,
+    /// Output frame border toggle.
+    Border,
 }
 
 #[derive(Clone, Copy)]
@@ -260,6 +294,176 @@ const ERASER: &[Shape] = &[
     Poly(&[p(5.8, 12.2), p(10.9, 7.1)]),
     Poly(&[p(2.4, 14.6), p(6.4, 14.6)]),
 ];
+/// Rounded rectangle outline.
+const ROUNDED_RECT: &[Shape] = &[Poly(&[
+    p(5.2, 4.2),
+    p(10.8, 4.2),
+    p(12.6, 5.4),
+    p(13.2, 7.0),
+    p(13.2, 9.0),
+    p(12.6, 10.6),
+    p(10.8, 11.8),
+    p(5.2, 11.8),
+    p(3.4, 10.6),
+    p(2.8, 9.0),
+    p(2.8, 7.0),
+    p(3.4, 5.4),
+    p(5.2, 4.2),
+])];
+/// Solid fill badge (outlined square with solid inner block).
+const FILL: &[Shape] = &[
+    Poly(&[
+        p(2.8, 2.8),
+        p(13.2, 2.8),
+        p(13.2, 13.2),
+        p(2.8, 13.2),
+        p(2.8, 2.8),
+    ]),
+    FillRect(5.0, 5.0, 11.0, 11.0),
+];
+/// Blur droplet / soft diffusion icon.
+const BLUR: &[Shape] = &[
+    Poly(&[
+        p(8.0, 2.5),
+        p(11.8, 8.2),
+        p(12.2, 10.4),
+        p(10.8, 12.6),
+        p(8.0, 13.5),
+        p(5.2, 12.6),
+        p(3.8, 10.4),
+        p(4.2, 8.2),
+        p(8.0, 2.5),
+    ]),
+    Dot(8.0, 9.8, 1.8),
+];
+/// Numbered counter badge (`①`).
+const COUNTER: &[Shape] = &[
+    Circle(8.0, 8.0, 5.8),
+    Poly(&[p(6.8, 6.2), p(8.2, 4.8), p(8.2, 11.2)]),
+    Poly(&[p(6.4, 11.2), p(10.0, 11.2)]),
+];
+/// Magnifier lens (glass + handle + inner target dot).
+const MAGNIFIER: &[Shape] = &[
+    Circle(6.8, 6.8, 4.4),
+    Poly(&[p(10.1, 10.1), p(13.8, 13.8)]),
+    Dot(6.8, 6.8, 1.3),
+];
+/// Thumbtack pin icon (Pin to Screen).
+const PIN: &[Shape] = &[
+    Poly(&[
+        p(6.0, 2.6),
+        p(11.8, 2.6),
+        p(10.4, 7.0),
+        p(12.8, 9.2),
+        p(5.0, 9.2),
+        p(7.4, 7.0),
+        p(6.0, 2.6),
+    ]),
+    Poly(&[p(8.9, 9.2), p(8.9, 13.8)]),
+];
+/// Double-sheet copy icon.
+const COPY: &[Shape] = &[
+    Poly(&[
+        p(5.6, 5.4),
+        p(12.8, 5.4),
+        p(12.8, 13.4),
+        p(5.6, 13.4),
+        p(5.6, 5.4),
+    ]),
+    Poly(&[p(3.2, 10.6), p(3.2, 2.8), p(10.4, 2.8)]),
+];
+/// Vertical ellipsis (`⋮`) for Output Options.
+const MORE: &[Shape] = &[
+    Dot(8.0, 3.6, 1.35),
+    Dot(8.0, 8.0, 1.35),
+    Dot(8.0, 12.4, 1.35),
+];
+/// Bold `B`.
+const BOLD: &[Shape] = &[
+    Poly(&[p(4.4, 3.0), p(4.4, 13.0)]),
+    Poly(&[p(5.6, 3.0), p(5.6, 13.0)]),
+    Poly(&[
+        p(4.4, 3.0),
+        p(9.6, 3.0),
+        p(11.2, 4.4),
+        p(11.2, 6.4),
+        p(9.6, 7.8),
+        p(4.4, 7.8),
+    ]),
+    Poly(&[
+        p(4.4, 7.8),
+        p(10.4, 7.8),
+        p(12.0, 9.4),
+        p(12.0, 11.4),
+        p(10.4, 13.0),
+        p(4.4, 13.0),
+    ]),
+];
+/// Slanted `I`.
+const ITALIC: &[Shape] = &[
+    Poly(&[p(6.8, 3.0), p(12.2, 3.0)]),
+    Poly(&[p(9.6, 3.0), p(6.4, 13.0)]),
+    Poly(&[p(3.8, 13.0), p(9.2, 13.0)]),
+];
+/// Outlined `A` (text stroke outline).
+const TEXT_OUTLINE: &[Shape] = &[
+    Poly(&[p(3.6, 13.0), p(8.0, 3.0), p(12.4, 13.0)]),
+    Poly(&[p(5.4, 9.6), p(10.6, 9.6)]),
+    Poly(&[p(2.2, 14.2), p(13.8, 14.2)]),
+];
+/// Filled badge with inner text bar (`[A]`).
+const TEXT_BOX: &[Shape] = &[
+    Poly(&[
+        p(2.4, 3.4),
+        p(13.6, 3.4),
+        p(13.6, 12.6),
+        p(2.4, 12.6),
+        p(2.4, 3.4),
+    ]),
+    Poly(&[p(5.0, 6.2), p(11.0, 6.2)]),
+    Poly(&[p(8.0, 6.2), p(8.0, 10.6)]),
+];
+/// Square chisel tip for highlighter marker.
+const SQUARE_TIP: &[Shape] = &[FillRect(4.5, 4.5, 11.5, 11.5)];
+/// Round tip for highlighter marker.
+const ROUND_TIP: &[Shape] = &[Dot(8.0, 8.0, 3.8)];
+/// Freehand wavy stroke (brush mode for mosaic/eraser).
+const BRUSH_FREE: &[Shape] = &[Poly(&[
+    p(2.6, 10.8),
+    p(5.2, 5.2),
+    p(8.2, 10.8),
+    p(10.8, 5.2),
+    p(13.4, 10.4),
+])];
+/// Drop shadow output option icon.
+const SHADOW: &[Shape] = &[
+    Poly(&[
+        p(2.6, 2.6),
+        p(11.0, 2.6),
+        p(11.0, 11.0),
+        p(2.6, 11.0),
+        p(2.6, 2.6),
+    ]),
+    FillRect(5.2, 11.6, 13.4, 13.6),
+    FillRect(11.6, 5.2, 13.6, 13.4),
+];
+/// Outer frame border output option icon.
+const BORDER: &[Shape] = &[
+    Poly(&[
+        p(2.4, 2.4),
+        p(13.6, 2.4),
+        p(13.6, 13.6),
+        p(2.4, 13.6),
+        p(2.4, 2.4),
+    ]),
+    Poly(&[
+        p(5.4, 5.4),
+        p(10.6, 5.4),
+        p(10.6, 10.6),
+        p(5.4, 10.6),
+        p(5.4, 5.4),
+    ]),
+];
 
 fn shapes(icon: Icon) -> &'static [Shape] {
     match icon {
@@ -288,6 +492,23 @@ fn shapes(icon: Icon) -> &'static [Shape] {
         Icon::Mosaic => MOSAIC,
         Icon::TextT => TEXT_T,
         Icon::Eraser => ERASER,
+        Icon::RoundedRect => ROUNDED_RECT,
+        Icon::Fill => FILL,
+        Icon::Blur => BLUR,
+        Icon::Counter => COUNTER,
+        Icon::Magnifier => MAGNIFIER,
+        Icon::Pin => PIN,
+        Icon::Copy => COPY,
+        Icon::More => MORE,
+        Icon::Bold => BOLD,
+        Icon::Italic => ITALIC,
+        Icon::TextOutline => TEXT_OUTLINE,
+        Icon::TextBox => TEXT_BOX,
+        Icon::SquareTip => SQUARE_TIP,
+        Icon::RoundTip => ROUND_TIP,
+        Icon::BrushFree => BRUSH_FREE,
+        Icon::Shadow => SHADOW,
+        Icon::Border => BORDER,
     }
 }
 
@@ -379,7 +600,7 @@ pub fn render(icon: Icon, size: usize) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 25] = [
+    const ALL: [Icon; 42] = [
         Icon::Pen,
         Icon::Marker,
         Icon::Line,
@@ -390,6 +611,23 @@ mod tests {
         Icon::Mosaic,
         Icon::TextT,
         Icon::Eraser,
+        Icon::RoundedRect,
+        Icon::Fill,
+        Icon::Blur,
+        Icon::Counter,
+        Icon::Magnifier,
+        Icon::Pin,
+        Icon::Copy,
+        Icon::More,
+        Icon::Bold,
+        Icon::Italic,
+        Icon::TextOutline,
+        Icon::TextBox,
+        Icon::SquareTip,
+        Icon::RoundTip,
+        Icon::BrushFree,
+        Icon::Shadow,
+        Icon::Border,
         Icon::Prev,
         Icon::Next,
         Icon::ZoomOut,

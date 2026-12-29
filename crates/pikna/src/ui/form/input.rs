@@ -463,16 +463,16 @@ impl Form {
         let Some((seg, cell)) = s.locate(flat) else {
             return Event::None;
         };
-        let before = match s.segs.get(seg) {
-            Some(Seg::Icons { selected, .. })
-            | Some(Seg::Chips { selected, .. })
-            | Some(Seg::Dots { selected, .. }) => Some(*selected),
-            _ => None,
+        let changed = match s.segs.get(seg) {
+            Some(Seg::Icons { selected, .. } | Seg::SizeDots { selected, .. }) => *selected != cell,
+            Some(Seg::Palette { selected, .. }) if cell > 0 => *selected != Some(cell - 1),
+            _ => false,
         };
         s.select(seg, cell);
-        match before {
-            Some(b) if b != cell => Event::Changed(i),
-            _ => Event::None,
+        if changed {
+            Event::Changed(i)
+        } else {
+            Event::None
         }
     }
 
@@ -889,15 +889,13 @@ impl Form {
                     Some(Seg::Icons {
                         icons, selected, ..
                     }) => (icons.len(), *selected, true),
-                    Some(Seg::Chips {
-                        colors, selected, ..
-                    }) => (colors.len(), *selected, true),
-                    // Size/thickness dot ladders step upward when scrolling wheel up,
-                    // matching sliders and numeric fields.
-                    Some(Seg::Dots {
-                        count, selected, ..
-                    }) => (*count, *selected, false),
-                    Some(Seg::Actions { .. }) => {
+                    Some(
+                        Seg::Actions { .. }
+                        | Seg::Toggles { .. }
+                        | Seg::Pills { .. }
+                        | Seg::SizeDots { .. }
+                        | Seg::Palette { .. },
+                    ) => {
                         return Event::Wheel {
                             field: i,
                             sub: t.sub,

@@ -31,9 +31,9 @@ pub enum Cmd {
     ToggleTop,
     /// 进/出标注模式。
     Annotate,
-    /// 标注模式里选工具（数字键 1–9、0，与看图窗口同一套编号）。
+    /// 标注模式里选工具（数字键 1–9，与看图窗口 Snipaste 对齐的九组工具一致）。
     Tool(u32),
-    /// 标注模式里直线与箭头互切（Tab，Snipaste 的习惯）。
+    /// 标注模式里切子模式（Tab：矩形/椭圆、开关箭头、方头/圆头、区域/自由涂抹等）。
     ToggleLineArrow,
     /// 标注模式里的回车：连着的折线收尾（文字录入中的回车是换行，走文字层不到这里）。
     Enter,
@@ -69,9 +69,8 @@ pub fn command_for(key: &Key<&str>, mods: ModifiersState, marking: bool) -> Opti
             match lower.as_str() {
                 "+" | "=" if !mods.alt_key() => Some(Cmd::Zoom(1.0)),
                 "-" | "_" if !mods.alt_key() => Some(Cmd::Zoom(-1.0)),
-                // 标注模式里数字键全是选工具（落到下面 `_` 一支，0 是橡皮擦）；
-                // 不在模式里 0 与 1 都是回到 100%（模式里要回到 100% 用 Home）
-                "0" if !mods.alt_key() && !marking => Some(Cmd::ActualSize),
+                // 标注模式里 1–9 是选工具，0 仍是回到 100%；不在模式里 0 与 1 都是回到 100%
+                "0" if !mods.alt_key() => Some(Cmd::ActualSize),
                 "1" if !mods.alt_key() && !marking => Some(Cmd::ActualSize),
                 "c" if command && !mods.alt_key() => Some(Cmd::Copy),
                 "w" if command && !mods.alt_key() => Some(Cmd::Close),
@@ -105,9 +104,9 @@ pub fn command_for(key: &Key<&str>, mods: ModifiersState, marking: bool) -> Opti
     }
 }
 
-/// 标注模式里的数字键：1–9、0 选工具（编号与看图窗口的标注工具条一致，0 是橡皮擦）。
+/// 标注模式里的数字键：1–9 选工具（编号与看图窗口的标注工具条一致）。
 fn digit_tool(digit: u32) -> Option<Cmd> {
-    (0..=9).contains(&digit).then_some(Cmd::Tool(digit))
+    (1..=9).contains(&digit).then_some(Cmd::Tool(digit))
 }
 
 fn named_command(key: NamedKey, shift: bool, alt: bool, marking: bool) -> Option<Cmd> {

@@ -1,146 +1,274 @@
-//! 标注会话核心:看图窗口与贴图共用的一套标注编辑模型。
+//! Shared annotation session core used by both the main viewer window and pin windows.
 //!
-//! 与旧的「松手即烧进像素」不同,会话期间笔画是两层合成的:
-//!
-//! - **底图层**不动(宿主的原图),马赛克以补丁位图的形式按区域叠上去;
-//! - **墨水层**是一张同尺寸的透明位图,画笔、记号笔、形状、文字都落在这里,
-//!   橡皮擦按像素在上面擦出洞——底下的图不在这一层,永远擦不到。
-//!
-//! 刚画完的形状是「活动图案」:还是矢量,可以拖动移位、拉手柄调大小、改色改粗;
-//! 画下一笔、点右键或关闭会话时定稿,光栅化进墨水层。撤销/重做按操作表重放,
-//! 操作表(笔画、擦除路径、马赛克补丁)是真相,墨水层随时可以按它重铺。
-//!
-//! 本模块不碰窗口与字体:文字蒙版的栅格化由宿主实现 [`TextRaster`] 传进来;
-//! 显示合成(缩放、贴屏)也是宿主的事,这里只保证墨水层与补丁永远是操作表的忠实渲染。
+//! During an annotation session the base picture remains untouched:
+//! - Mosaic, blur, and magnifier lens patches are layered over the base image in order.
+//! - Vector strokes, shapes, text, counters, and magnifier borders live on a transparent
+//!   ink overlay (`ink`), where erasers punch alpha holes without touching the base image.
+//! - Newly drawn shapes, text boxes, counters, and magnifiers remain editable (`Pending`)
+//!   until finalized by drawing the next item, right-clicking, pressing `Esc`, or closing.
+//! - Undo/redo replays the operation log (`ops`) faithfully; `flatten()` exports one
+//!   atomic [`Flattened`] sheet (including optional outer border & drop shadow) into edit history.
 
 use pikna_raster::{Annotation, Bitmap};
+pub use pikna_raster::{CapStyle, CounterStyle, LineStyle, OutputFrame, PatchEffect};
 
 mod geometry;
 mod gesture;
 mod text;
 
+pub use geometry::CursorHint;
 pub use gesture::TextKey;
 pub use text::TextSession;
 
 #[cfg(test)]
 mod tests;
 
-/// 标注的工具。数字键 1–9、0 按这个顺序选。
+/// Nine Snipaste-aligned annotation tool groups bound to keys `1`–`9`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tool {
-    Pen,
-    Marker,
+    /// `1` Rectangle / rounded rectangle / ellipse (`Tab` switches Rect ↔ Ellipse).
+    Shape,
+    /// `2` Line / polyline / arrow (`Tab` toggles arrow on/off; 8 start & end caps, 5 line styles).
     Line,
-    Arrow,
-    Polyline,
-    Rect,
-    Ellipse,
+    /// `3` Freehand pen (5 wheel-tunable widths, 5 line styles).
+    Pen,
+    /// `4` Translucent highlighter marker (4 wheel-tunable widths, round/square tip).
+    Marker,
+    /// `5` Mosaic / Gaussian blur (rect / ellipse / freehand brush, 4 widths, strength 1–20).
     Mosaic,
+    /// `6` Rich text (size, bold, italic, outline, background pill box).
     Text,
+    /// `7` Auto-incrementing numbered counter (`①`, `②`, ...; 3 styles).
+    Counter,
+    /// `8` Magnifier lens (rect with corner radius / ellipse, border, zoom, connector).
+    Magnifier,
+    /// `9` Ink eraser (freehand brush / rect / ellipse, 4 widths).
     Eraser,
 }
 
 impl Tool {
-    /// 在工具条里的顺序号(0 起);与 [`Tool::from_index`] 互逆。
+    pub const ALL: [Tool; 9] = [
+        Tool::Shape,
+        Tool::Line,
+        Tool::Pen,
+        Tool::Marker,
+        Tool::Mosaic,
+        Tool::Text,
+        Tool::Counter,
+        Tool::Magnifier,
+        Tool::Eraser,
+    ];
+
+    /// Zero-based toolbar slot index (`0..9`); inverse of [`Tool::from_index`].
     pub fn index(self) -> usize {
         match self {
-            Tool::Pen => 0,
-            Tool::Marker => 1,
-            Tool::Line => 2,
-            Tool::Arrow => 3,
-            Tool::Polyline => 4,
-            Tool::Rect => 5,
-            Tool::Ellipse => 6,
-            Tool::Mosaic => 7,
-            Tool::Text => 8,
-            Tool::Eraser => 9,
+            Tool::Shape => 0,
+            Tool::Line => 1,
+            Tool::Pen => 2,
+            Tool::Marker => 3,
+            Tool::Mosaic => 4,
+            Tool::Text => 5,
+            Tool::Counter => 6,
+            Tool::Magnifier => 7,
+            Tool::Eraser => 8,
         }
     }
 
-    /// 工具条顺序号对应的工具;越界是 `None`。
     pub fn from_index(index: usize) -> Option<Tool> {
-        Some(match index {
-            0 => Tool::Pen,
-            1 => Tool::Marker,
-            2 => Tool::Line,
-            3 => Tool::Arrow,
-            4 => Tool::Polyline,
-            5 => Tool::Rect,
-            6 => Tool::Ellipse,
-            7 => Tool::Mosaic,
-            8 => Tool::Text,
-            9 => Tool::Eraser,
-            _ => return None,
-        })
+        Self::ALL.get(index).copied()
     }
 
-    /// 数字键对应的工具:1–9 是前九个,0 是第十个(橡皮擦)。
+    /// Single-key digit (`1`–`9`) selecting the corresponding Snipaste tool group.
     pub fn from_digit(digit: u32) -> Option<Tool> {
-        Some(match digit {
-            1 => Tool::Pen,
-            2 => Tool::Marker,
-            3 => Tool::Line,
-            4 => Tool::Arrow,
-            5 => Tool::Polyline,
-            6 => Tool::Rect,
-            7 => Tool::Ellipse,
-            8 => Tool::Mosaic,
-            9 => Tool::Text,
-            0 => Tool::Eraser,
-            _ => return None,
-        })
+        match digit {
+            1..=9 => Self::from_index((digit - 1) as usize),
+            _ => None,
+        }
+    }
+
+    /// Whether this tool uses ink color (Mosaic/Blur and Eraser hide the palette).
+    pub fn uses_color(self) -> bool {
+        !matches!(self, Tool::Mosaic | Tool::Eraser)
+    }
+
+    /// Whether the canvas cursor should display a live circular brush ring.
+    pub fn shows_brush_ring(self, mosaic_area: BrushArea, eraser_area: BrushArea) -> bool {
+        match self {
+            Tool::Pen | Tool::Marker => true,
+            Tool::Mosaic => mosaic_area == BrushArea::Freehand,
+            Tool::Eraser => eraser_area == BrushArea::Freehand,
+            _ => false,
+        }
     }
 }
 
-/// 调色板的预设色(非预乘 `0xAARRGGBB`);`C` 键按这个顺序轮换。
-pub const COLORS: [u32; 6] = [
-    0xFFE5_3935,
-    0xFFFD_D835,
-    0xFF1E_88E5,
-    0xFF43_A047,
-    0xFFFF_FFFF,
+/// Active geometry kind for [`Tool::Shape`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ShapeKind {
+    #[default]
+    Rect,
+    Ellipse,
+}
+
+impl ShapeKind {
+    pub fn toggled(self) -> Self {
+        match self {
+            ShapeKind::Rect => ShapeKind::Ellipse,
+            ShapeKind::Ellipse => ShapeKind::Rect,
+        }
+    }
+}
+
+/// Area selection mode shared by [`Tool::Mosaic`] and [`Tool::Eraser`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BrushArea {
+    Rect,
+    Ellipse,
+    Freehand,
+}
+
+impl BrushArea {
+    pub fn next(self) -> Self {
+        match self {
+            BrushArea::Rect => BrushArea::Ellipse,
+            BrushArea::Ellipse => BrushArea::Freehand,
+            BrushArea::Freehand => BrushArea::Rect,
+        }
+    }
+}
+
+/// Visual callout linking a magnifier lens to its source area.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum MagConnector {
+    None,
+    LineDot,
+    #[default]
+    LineBox,
+}
+
+impl MagConnector {
+    pub const ALL: [MagConnector; 3] = [
+        MagConnector::None,
+        MagConnector::LineDot,
+        MagConnector::LineBox,
+    ];
+
+    pub fn index(self) -> usize {
+        match self {
+            MagConnector::None => 0,
+            MagConnector::LineDot => 1,
+            MagConnector::LineBox => 2,
+        }
+    }
+
+    pub fn step(self, delta: i32) -> Self {
+        let len = Self::ALL.len() as i32;
+        let idx = (self.index() as i32 + delta).rem_euclid(len) as usize;
+        Self::ALL[idx]
+    }
+}
+
+/// Rubber-band area preview kind for rect/ellipse mosaic, blur, and eraser drags.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum AreaWireKind {
+    MosaicRect,
+    MosaicEllipse,
+    BlurRect,
+    BlurEllipse,
+    EraseRect,
+    EraseEllipse,
+}
+
+/// Active area drag rubber-band `(kind, anchor, current)` in image coordinates.
+pub type AreaWire = (AreaWireKind, (f64, f64), (f64, f64));
+
+/// Snipaste-aligned 2×10 preset palette (straight `0xAARRGGBB`).
+pub const COLORS: [u32; 20] = [
+    // Row 1: dark & vivid primary hues
     0xFF00_0000,
+    0xFF7F_7F7F,
+    0xFFE5_3935,
+    0xFFFF_6D00,
+    0xFFFD_D835,
+    0xFF43_A047,
+    0xFF00_ACC1,
+    0xFF1E_88E5,
+    0xFF5E_35B1,
+    0xFFD8_1B60,
+    // Row 2: white, silver & pastel accents
+    0xFFFF_FFFF,
+    0xFFC0_C0C0,
+    0xFFFF_8A80,
+    0xFFFF_B74D,
+    0xFFFF_F176,
+    0xFF81_C784,
+    0xFF4D_D0E1,
+    0xFF64_B5F6,
+    0xFFB3_9DDB,
+    0xFFF4_8FB1,
 ];
 
-/// 粗细的档位:`[` `]` 与滚轮在这架梯子上走,而不是逐像素加减(64 档逐步走太远)。
-pub const WIDTHS: [usize; 12] = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64];
-/// 马赛克块大小的档位,范围与旧面板一致(2–128)。
-pub const BLOCKS: [usize; 11] = [2, 4, 6, 8, 12, 16, 24, 32, 48, 64, 128];
-/// 字号的档位。
-pub const SIZES: [u32; 9] = [12, 16, 20, 24, 32, 40, 48, 64, 96];
+/// Default selected palette slot: vivid red (`#E53935`).
+pub const DEFAULT_COLOR_INDEX: usize = 2;
 
-/// 记号笔墨的 alpha:半透明,底下的字与图隐隐透出来才叫高亮。
+/// Default five wheel-tunable stroke width slots for Shape, Line, and Pen.
+pub const DEFAULT_WIDTHS_5: [usize; 5] = [2, 4, 6, 10, 16];
+/// Default four wheel-tunable widths for translucent Marker.
+pub const DEFAULT_MARKER_WIDTHS: [usize; 4] = [16, 24, 32, 44];
+/// Default four wheel-tunable brush widths for Mosaic/Blur and Eraser.
+pub const DEFAULT_BRUSH_WIDTHS: [usize; 4] = [12, 20, 32, 48];
+/// Default five wheel-tunable border widths for Magnifier.
+pub const DEFAULT_MAG_WIDTHS: [usize; 5] = [2, 4, 6, 8, 12];
+
+/// Mosaic block sizes indexed by `strength - 1` (`strength` in `1..=20`).
+pub const MOSAIC_BLOCKS: [usize; 20] = [
+    2, 4, 6, 8, 10, 12, 16, 20, 24, 28, 32, 40, 48, 56, 64, 76, 88, 100, 112, 128,
+];
+
+pub const MIN_WIDTH: usize = 1;
+pub const MAX_WIDTH: usize = 64;
+pub const MIN_FONT_SIZE: u32 = 10;
+pub const MAX_FONT_SIZE: u32 = 144;
+pub const MIN_STRENGTH: usize = 1;
+pub const MAX_STRENGTH: usize = 20;
+pub const MIN_ZOOM: f64 = 1.5;
+pub const MAX_ZOOM: f64 = 5.0;
+pub const MIN_CORNER_RADIUS: usize = 0;
+pub const MAX_CORNER_RADIUS: usize = 64;
+
+/// Translucent alpha for highlighter marker ink (`0x78`).
 pub const MARKER_ALPHA: u32 = 0x78;
 
-/// 指针走出多少个屏幕像素才算开始画:轻轻点一下不该落下一笔。
-/// 屏幕距离由宿主量好,这里只拿阈值做比较。
+/// Pointer movement threshold in screen pixels before a press becomes a drag.
 pub const CLICK_SLOP: f64 = 3.0;
 
-/// 操作表的深度上限。每步只是些矢量参数(文字蒙版与马赛克补丁大一点),内存很小,
-/// 但不能没顶——按住滚轮狂画一小时也不许把会话吃爆。
+/// Operation log depth cap to prevent unbounded memory growth.
 const MAX_OPS: usize = 256;
 
-/// 一笔定稿的墨水(矢量参数;橡皮擦不是墨水,它在墨水层上打洞)。
+/// One finalized ink element stored in vector form for undo replay and pending edits.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ink {
-    /// 画笔、记号笔与折线共用点串形式(记号笔的区别只在颜色带 alpha)。
+    /// Freehand pen, highlighter marker, or multi-vertex polyline.
     Stroke {
         points: Vec<(f64, f64)>,
         width: usize,
         color: u32,
+        style: LineStyle,
+        start_cap: CapStyle,
+        end_cap: CapStyle,
+        square_tip: bool,
     },
+    /// Two-point straight line / arrow segment with start/end caps and dash style.
     Line {
         from: (f64, f64),
         to: (f64, f64),
         width: usize,
         color: u32,
+        style: LineStyle,
+        start_cap: CapStyle,
+        end_cap: CapStyle,
     },
-    Arrow {
-        from: (f64, f64),
-        to: (f64, f64),
-        width: usize,
-        color: u32,
-    },
+    /// Rectangle or rounded rectangle (stroked or filled).
     Rect {
         x: f64,
         y: f64,
@@ -148,7 +276,11 @@ pub enum Ink {
         h: f64,
         width: usize,
         color: u32,
+        radius: usize,
+        filled: bool,
+        style: LineStyle,
     },
+    /// Ellipse (stroked or filled).
     Ellipse {
         x: f64,
         y: f64,
@@ -156,59 +288,77 @@ pub enum Ink {
         h: f64,
         width: usize,
         color: u32,
+        filled: bool,
+        style: LineStyle,
     },
-    /// 文字:蒙版已经按最终图像像素栅格化好(宿主出),`text`/`size`/`anchor` 留下
-    /// 矢量真相,移动重排与日后重编辑都靠它们;`spread`/`radius` 是描边用的膨胀蒙版。
+    /// Rich text annotation with coverage mask, styling flags, and anchor metadata.
     Text {
         x: i32,
         y: i32,
         w: usize,
         h: usize,
         coverage: Vec<u8>,
-        spread: Vec<u8>,
         radius: usize,
         color: u32,
         outline: bool,
+        bg_box: bool,
+        bold: bool,
+        italic: bool,
         text: String,
         size: u32,
         anchor: (f64, f64),
     },
+    /// Numbered counter badge (`①`, `②`, ...).
+    Counter {
+        cx: f64,
+        cy: f64,
+        radius: f64,
+        color: u32,
+        style: CounterStyle,
+        number: u32,
+        label_cov: Vec<u8>,
+        label_w: usize,
+        label_h: usize,
+    },
 }
 
 impl Ink {
-    /// 换成 raster 的一笔(文字是蒙版,其余是形状);马赛克与擦除不走这里。
+    /// Convert this vector ink element into a `pikna_raster::Annotation`.
     pub fn as_annotation(&self) -> Annotation {
         match self {
             Ink::Stroke {
                 points,
                 width,
                 color,
-            } => Annotation::Pen {
+                style,
+                start_cap,
+                end_cap,
+                square_tip,
+            } => Annotation::StyledPath {
                 points: points.clone(),
                 width: *width,
                 color: *color,
+                style: *style,
+                start_cap: *start_cap,
+                end_cap: *end_cap,
+                square_tip: *square_tip,
             },
             Ink::Line {
                 from,
                 to,
                 width,
                 color,
-            } => Annotation::Line {
-                from: *from,
-                to: *to,
+                style,
+                start_cap,
+                end_cap,
+            } => Annotation::StyledPath {
+                points: vec![*from, *to],
                 width: *width,
                 color: *color,
-            },
-            Ink::Arrow {
-                from,
-                to,
-                width,
-                color,
-            } => Annotation::Arrow {
-                from: *from,
-                to: *to,
-                width: *width,
-                color: *color,
+                style: *style,
+                start_cap: *start_cap,
+                end_cap: *end_cap,
+                square_tip: false,
             },
             Ink::Rect {
                 x,
@@ -217,13 +367,19 @@ impl Ink {
                 h,
                 width,
                 color,
-            } => Annotation::Rectangle {
+                radius,
+                filled,
+                style,
+            } => Annotation::StyledRect {
                 x: *x,
                 y: *y,
                 w: *w,
                 h: *h,
                 width: *width,
                 color: *color,
+                radius: *radius as f64,
+                filled: *filled,
+                style: *style,
             },
             Ink::Ellipse {
                 x,
@@ -232,13 +388,17 @@ impl Ink {
                 h,
                 width,
                 color,
-            } => Annotation::Ellipse {
+                filled,
+                style,
+            } => Annotation::StyledEllipse {
                 x: *x,
                 y: *y,
                 w: *w,
                 h: *h,
                 width: *width,
                 color: *color,
+                filled: *filled,
+                style: *style,
             },
             Ink::Text {
                 x,
@@ -246,17 +406,19 @@ impl Ink {
                 w,
                 h,
                 coverage,
-                spread,
                 radius,
                 color,
                 outline,
+                bg_box,
+                bold,
+                italic,
+                size,
                 ..
             } => {
                 let edge = outline.then(|| (pikna_raster::auto_outline(*color), (*radius).max(1)));
-                // 描边蒙版与正文蒙版分两次画,和旧面板同一套路(先描边后正文):
-                // raster 的 Mask 描边是自己按覆盖率膨胀算的,这里把膨胀好的那份换上
-                let _ = spread;
-                Annotation::Mask {
+                let pad = ((*size as usize) / 4).clamp(4, 14);
+                let box_opt = bg_box.then_some((*color, pad));
+                Annotation::TextBox {
                     x: *x,
                     y: *y,
                     w: *w,
@@ -264,15 +426,47 @@ impl Ink {
                     coverage: coverage.clone(),
                     color: *color,
                     outline: edge,
+                    bg_box: box_opt,
+                    bold: *bold,
+                    italic: *italic,
                 }
             }
+            Ink::Counter {
+                cx,
+                cy,
+                radius,
+                color,
+                style,
+                label_cov,
+                label_w,
+                label_h,
+                ..
+            } => Annotation::Counter {
+                cx: *cx,
+                cy: *cy,
+                radius: *radius,
+                color: *color,
+                style: *style,
+                label_cov: label_cov.clone(),
+                label_w: *label_w,
+                label_h: *label_h,
+            },
         }
     }
 
-    /// 外接矩形(图像坐标,含线宽膨胀一点), scratch 渲染与命中测试用。
+    /// Conservative bounding box in image coordinates for scratch preview & hit testing.
     pub fn bounds(&self) -> (f64, f64, f64, f64) {
         match self {
-            Ink::Stroke { points, width, .. } => {
+            Ink::Stroke {
+                points,
+                width,
+                start_cap,
+                end_cap,
+                ..
+            } => {
+                if points.is_empty() {
+                    return (0.0, 0.0, 0.0, 0.0);
+                }
                 let mut x0 = f64::MAX;
                 let mut y0 = f64::MAX;
                 let mut x1 = f64::MIN;
@@ -283,23 +477,38 @@ impl Ink {
                     x1 = x1.max(p.0);
                     y1 = y1.max(p.1);
                 }
-                let pad = *width as f64 / 2.0 + 1.0;
-                (x0 - pad, y0 - pad, x1 + pad - x0 + pad, y1 + pad - y0 + pad)
+                let cap_pad = if *start_cap != CapStyle::None || *end_cap != CapStyle::None {
+                    (*width as f64 * 4.0).max(14.0)
+                } else {
+                    *width as f64 / 2.0 + 2.0
+                };
+                (
+                    x0 - cap_pad,
+                    y0 - cap_pad,
+                    (x1 - x0) + cap_pad * 2.0,
+                    (y1 - y0) + cap_pad * 2.0,
+                )
             }
             Ink::Line {
-                from, to, width, ..
-            }
-            | Ink::Arrow {
-                from, to, width, ..
+                from,
+                to,
+                width,
+                start_cap,
+                end_cap,
+                ..
             } => {
-                let pad = *width as f64 / 2.0 + 2.0;
-                let x0 = from.0.min(to.0) - pad;
-                let y0 = from.1.min(to.1) - pad;
+                let cap_pad = if *start_cap != CapStyle::None || *end_cap != CapStyle::None {
+                    (*width as f64 * 4.0).max(14.0)
+                } else {
+                    *width as f64 / 2.0 + 2.0
+                };
+                let x0 = from.0.min(to.0) - cap_pad;
+                let y0 = from.1.min(to.1) - cap_pad;
                 (
                     x0,
                     y0,
-                    (from.0 - to.0).abs() + pad * 2.0,
-                    (from.1 - to.1).abs() + pad * 2.0,
+                    (from.0 - to.0).abs() + cap_pad * 2.0,
+                    (from.1 - to.1).abs() + cap_pad * 2.0,
                 )
             }
             Ink::Rect {
@@ -308,24 +517,44 @@ impl Ink {
             | Ink::Ellipse {
                 x, y, w, h, width, ..
             } => {
-                let pad = *width as f64 / 2.0 + 1.0;
+                let pad = *width as f64 / 2.0 + 2.0;
                 (x - pad, y - pad, w + pad * 2.0, h + pad * 2.0)
             }
             Ink::Text {
-                x, y, w, h, radius, ..
+                x,
+                y,
+                w,
+                h,
+                radius,
+                bg_box,
+                bold,
+                italic,
+                size,
+                ..
             } => {
-                let pad = *radius as f64 + 1.0;
+                let box_pad = if *bg_box {
+                    ((*size as usize) / 4).clamp(4, 14) as f64 + 2.0
+                } else {
+                    0.0
+                };
+                let edge_pad = (*radius as f64 + 2.0).max(box_pad);
+                let bold_extra = if *bold { 2.0 } else { 0.0 };
+                let italic_extra = if *italic { *h as f64 * 0.25 + 2.0 } else { 0.0 };
                 (
-                    *x as f64 - pad,
-                    *y as f64 - pad,
-                    *w as f64 + pad * 2.0,
-                    *h as f64 + pad * 2.0,
+                    *x as f64 - edge_pad,
+                    *y as f64 - edge_pad,
+                    *w as f64 + edge_pad * 2.0 + bold_extra + italic_extra,
+                    *h as f64 + edge_pad * 2.0,
                 )
+            }
+            Ink::Counter { cx, cy, radius, .. } => {
+                let pad = *radius + 4.0;
+                (cx - pad, cy - pad, pad * 2.0, pad * 2.0)
             }
         }
     }
 
-    /// 平移 `dx`、`dy`(移动活动图案)。
+    /// Translate this ink element by `(dx, dy)` in image coordinates.
     pub fn translate(&mut self, dx: f64, dy: f64) {
         match self {
             Ink::Stroke { points, .. } => {
@@ -334,7 +563,7 @@ impl Ink {
                     p.1 += dy;
                 }
             }
-            Ink::Line { from, to, .. } | Ink::Arrow { from, to, .. } => {
+            Ink::Line { from, to, .. } => {
                 from.0 += dx;
                 from.1 += dy;
                 to.0 += dx;
@@ -350,83 +579,349 @@ impl Ink {
                 anchor.0 += dx;
                 anchor.1 += dy;
             }
+            Ink::Counter { cx, cy, .. } => {
+                *cx += dx;
+                *cy += dy;
+            }
         }
     }
 }
 
-/// 一步定稿的操作,按时间顺序进操作表。
+/// Editable magnifier lens awaiting finalization.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PendingMagnifier {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    /// Center of the magnified source region in image coordinates.
+    pub source: (f64, f64),
+    /// True once the user drags the source anchor independently of the lens center.
+    pub source_custom: bool,
+    pub anchor: (f64, f64),
+    pub zoom: f64,
+    pub ellipse: bool,
+    pub radius: usize,
+    pub border: bool,
+    pub width: usize,
+    pub color: u32,
+    pub connector: MagConnector,
+    pub drawing: bool,
+    /// Cached zoomed patch refreshed on drag release or parameter change.
+    pub patch: Option<(usize, usize, Bitmap)>,
+}
+
+impl PendingMagnifier {
+    /// Synthesize border and source-connector vector elements for this lens.
+    pub fn decorations(&self) -> Vec<Ink> {
+        let mut out = Vec::new();
+        let cx = self.x + self.w / 2.0;
+        let cy = self.y + self.h / 2.0;
+        let conn_w = self.width.clamp(2, 6);
+
+        match self.connector {
+            MagConnector::None => {}
+            MagConnector::LineDot => {
+                if self.source_custom && (self.source.0 - cx).hypot(self.source.1 - cy) > 4.0 {
+                    let edge = self.edge_point_toward(self.source);
+                    out.push(Ink::Line {
+                        from: self.source,
+                        to: edge,
+                        width: conn_w,
+                        color: self.color,
+                        style: LineStyle::Solid,
+                        start_cap: CapStyle::Dot,
+                        end_cap: CapStyle::None,
+                    });
+                }
+            }
+            MagConnector::LineBox => {
+                if self.source_custom {
+                    let sw = (self.w / self.zoom.max(1.0)).max(6.0);
+                    let sh = (self.h / self.zoom.max(1.0)).max(6.0);
+                    let sx = self.source.0 - sw / 2.0;
+                    let sy = self.source.1 - sh / 2.0;
+                    let src_w = conn_w.clamp(2, 3);
+                    if self.ellipse {
+                        out.push(Ink::Ellipse {
+                            x: sx,
+                            y: sy,
+                            w: sw,
+                            h: sh,
+                            width: src_w,
+                            color: self.color,
+                            filled: false,
+                            style: LineStyle::Dashed,
+                        });
+                    } else {
+                        out.push(Ink::Rect {
+                            x: sx,
+                            y: sy,
+                            w: sw,
+                            h: sh,
+                            width: src_w,
+                            color: self.color,
+                            radius: (self.radius as f64 / self.zoom.max(1.0)).round() as usize,
+                            filled: false,
+                            style: LineStyle::Dashed,
+                        });
+                    }
+                    let dist = (self.source.0 - cx).hypot(self.source.1 - cy);
+                    if dist > (sw.max(sh) * 0.5 + 4.0) {
+                        let from = box_edge_toward(self.source, sw, sh, (cx, cy));
+                        let to = self.edge_point_toward(self.source);
+                        out.push(Ink::Line {
+                            from,
+                            to,
+                            width: src_w,
+                            color: self.color,
+                            style: LineStyle::Solid,
+                            start_cap: CapStyle::None,
+                            end_cap: CapStyle::None,
+                        });
+                    }
+                }
+            }
+        }
+
+        if self.border && self.w >= 2.0 && self.h >= 2.0 {
+            if self.ellipse {
+                out.push(Ink::Ellipse {
+                    x: self.x,
+                    y: self.y,
+                    w: self.w,
+                    h: self.h,
+                    width: self.width,
+                    color: self.color,
+                    filled: false,
+                    style: LineStyle::Solid,
+                });
+            } else {
+                out.push(Ink::Rect {
+                    x: self.x,
+                    y: self.y,
+                    w: self.w,
+                    h: self.h,
+                    width: self.width,
+                    color: self.color,
+                    radius: self.radius,
+                    filled: false,
+                    style: LineStyle::Solid,
+                });
+            }
+        }
+        out
+    }
+
+    /// Compute the point on the lens perimeter facing `target`.
+    fn edge_point_toward(&self, target: (f64, f64)) -> (f64, f64) {
+        let cx = self.x + self.w / 2.0;
+        let cy = self.y + self.h / 2.0;
+        let dx = target.0 - cx;
+        let dy = target.1 - cy;
+        if dx.hypot(dy) < 1e-6 {
+            return (cx, cy);
+        }
+        let hx = (self.w / 2.0).max(1.0);
+        let hy = (self.h / 2.0).max(1.0);
+        if self.ellipse {
+            let scale = 1.0 / (dx / hx).hypot(dy / hy).max(1e-6);
+            (cx + dx * scale, cy + dy * scale)
+        } else {
+            box_edge_toward((cx, cy), self.w, self.h, target)
+        }
+    }
+
+    pub fn recompute_patch(&mut self, base: &Bitmap) {
+        self.patch = pikna_raster::magnifier_patch(
+            base,
+            self.source,
+            (self.x, self.y, self.w, self.h),
+            self.zoom,
+            self.ellipse,
+            self.radius as f64,
+        );
+    }
+}
+
+/// Intersection of the ray from rectangle center `center` toward `target` with the box edge.
+fn box_edge_toward(center: (f64, f64), w: f64, h: f64, target: (f64, f64)) -> (f64, f64) {
+    let dx = target.0 - center.0;
+    let dy = target.1 - center.1;
+    let hx = (w / 2.0).max(1.0);
+    let hy = (h / 2.0).max(1.0);
+    let tx = if dx.abs() > 1e-6 {
+        hx / dx.abs()
+    } else {
+        f64::MAX
+    };
+    let ty = if dy.abs() > 1e-6 {
+        hy / dy.abs()
+    } else {
+        f64::MAX
+    };
+    let t = tx.min(ty).min(1.0);
+    (center.0 + dx * t, center.1 + dy * t)
+}
+
+/// One finalized operation in chronological order.
 #[derive(Clone, Debug)]
 pub enum Op {
-    /// 一笔墨水落进覆盖层。
+    /// Vector ink painted onto the transparent ink layer.
     Ink(Ink),
-    /// 橡皮擦在墨水层上擦过的一条路径。
+    /// Freehand eraser stroke punching alpha holes in the ink layer.
     Erase {
         points: Vec<(f64, f64)>,
         width: usize,
     },
-    /// 一块马赛克:`patch` 是区域内容打码后的位图,从原图(不含更早的补丁)算出来。
-    /// 显示时按 `(x, y)` 盖在底图上;补丁随身带着,撤销/重做都不必重算。
-    Mosaic { x: usize, y: usize, patch: Bitmap },
+    /// Rectangular eraser punching an alpha hole in the ink layer.
+    EraseRect { x: f64, y: f64, w: f64, h: f64 },
+    /// Elliptical eraser punching an alpha hole in the ink layer.
+    EraseEllipse { x: f64, y: f64, w: f64, h: f64 },
+    /// Mosaic or Gaussian blur patch layered onto the base image.
+    Patch { x: usize, y: usize, patch: Bitmap },
+    /// Atomic magnifier op: zoomed lens patch plus its border/connector decorations.
+    Magnifier {
+        patch: (usize, usize, Bitmap),
+        decorations: Vec<Ink>,
+    },
 }
 
-/// 文字蒙版的栅格化由宿主实现(字体栈在界面层,本模块不碰)。
-/// 返回 `(覆盖率, 宽, 高, 相对落点的 x/y 偏移)`;栅格化不出来(空串、缺字体)是 `None`。
+impl Op {
+    fn touches_ink(&self) -> bool {
+        match self {
+            Op::Ink(_) | Op::Erase { .. } | Op::EraseRect { .. } | Op::EraseEllipse { .. } => true,
+            Op::Magnifier { decorations, .. } => !decorations.is_empty(),
+            Op::Patch { .. } => false,
+        }
+    }
+}
+
+/// Host-provided glyph mask rasterizer (font stack lives in the UI layer).
 pub trait TextRaster {
     fn rasterize(&mut self, text: &str, size: u32) -> Option<(Vec<u8>, usize, usize, i32, i32)>;
 }
 
-/// 活动图案:画完还没定稿的一笔,保持矢量,可以移位、调形、改参数。
-/// 只有直线、箭头、矩形、椭圆与文字有活动态;画笔/记号笔/折线/马赛克/擦除松手即定稿。
+/// Active editable annotation not yet committed to `ops`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pending {
     Shape {
         ink: Ink,
-        /// 初画按下的锚点:矩形/椭圆的橡皮筋从这里长(会随拖动翻边,锚点不能丢)。
         anchor: (f64, f64),
-        /// 还在按下拖着(初画);松手后为 `false`,进入可微调的活动态。
         drawing: bool,
     },
     Text {
         ink: Ink,
         session: TextSession,
     },
+    Magnifier(PendingMagnifier),
 }
 
-/// 标注会话:一张图的一次标注编辑过程。`dims` 是图像像素尺寸。
+/// Kind of live freehand stroke currently being drawn.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum StrokeKind {
+    Ink,
+    Erase,
+    Mosaic,
+}
+
+struct StrokeInput {
+    points: Vec<(f64, f64)>,
+    kind: StrokeKind,
+    width: usize,
+    color: u32,
+    style: LineStyle,
+    square_tip: bool,
+    live: bool,
+}
+
+/// Shared annotation editing session for one image of size `dims`.
 pub struct Session {
     dims: (usize, usize),
-    /// 墨水覆盖层:始终等于操作表里墨水类操作(墨水+擦除)按序渲染的结果。
     ink: Bitmap,
     ops: Vec<Op>,
     redo: Vec<Op>,
     pending: Option<Pending>,
-    /// 正在输入的一串(画笔/记号笔/擦除):live 在墨水层上边画边长,松手落成一步操作。
     stroke: Option<StrokeInput>,
-    /// 折线点按 accumulating 的点串;右键/回车/双击收尾落成一笔。
     poly: Option<Vec<(f64, f64)>>,
-    /// 折线工具按下的点(还没分清点还是拖)。
     poly_press: Option<(f64, f64)>,
-    /// 马赛克橡皮筋(锚点, 当前点)。
-    mosaic_wire: Option<((f64, f64), (f64, f64))>,
-    /// 输入手势状态(见 gesture.rs)。
+    area_wire: Option<AreaWire>,
     gesture: gesture::Gesture,
+
+    // Active tool & color
     tool: Tool,
     color: usize,
     custom: u32,
     use_custom: bool,
-    width: usize,
-    size: usize,
-    block: usize,
-}
 
-/// 正在输入的一笔(画笔/记号笔/擦除):点串与参数,松手才进操作表。
-struct StrokeInput {
-    points: Vec<(f64, f64)>,
-    /// 擦除则为 true:路径在墨水层上打洞而不是落墨。
-    erasing: bool,
-    width: usize,
-    color: u32,
-    live: bool,
+    // Per-tool wheel-tunable width slots
+    shape_widths: [usize; 5],
+    shape_slot: usize,
+    line_widths: [usize; 5],
+    line_slot: usize,
+    pen_widths: [usize; 5],
+    pen_slot: usize,
+    marker_widths: [usize; 4],
+    marker_slot: usize,
+    mosaic_widths: [usize; 4],
+    mosaic_slot: usize,
+    mag_widths: [usize; 5],
+    mag_slot: usize,
+    eraser_widths: [usize; 4],
+    eraser_slot: usize,
+
+    // Tool 1: Shape (Rect / Ellipse)
+    shape_kind: ShapeKind,
+    shape_filled: bool,
+    shape_corner_radius: usize,
+    shape_line_style: LineStyle,
+
+    // Tool 2: Line / Polyline / Arrow
+    arrow_on: bool,
+    start_cap: CapStyle,
+    end_cap: CapStyle,
+    line_style: LineStyle,
+
+    // Tool 3: Pen
+    pen_line_style: LineStyle,
+
+    // Tool 4: Marker
+    marker_square_tip: bool,
+
+    // Tool 5: Mosaic / Blur
+    mosaic_area: BrushArea,
+    mosaic_blur: bool,
+    mosaic_strength: usize,
+
+    // Tool 6: Text
+    font_size: u32,
+    text_bold: bool,
+    text_italic: bool,
+    text_outline: bool,
+    text_bg_box: bool,
+
+    // Tool 7: Counter
+    counter_style: CounterStyle,
+    counter_next: u32,
+    counter_radius: f64,
+
+    // Tool 8: Magnifier
+    mag_ellipse: bool,
+    mag_corner_radius: usize,
+    mag_border: bool,
+    mag_zoom: f64,
+    mag_connector: MagConnector,
+
+    // Tool 9: Eraser
+    eraser_area: BrushArea,
+
+    // Output framing options (`⋮` menu)
+    output_shadow_on: bool,
+    output_shadow_px: usize,
+    output_shadow_color: u32,
+    output_border_on: bool,
+    output_border_px: usize,
+    output_border_color: u32,
 }
 
 impl Session {
@@ -440,15 +935,59 @@ impl Session {
             stroke: None,
             poly: None,
             poly_press: None,
-            mosaic_wire: None,
+            area_wire: None,
             gesture: gesture::Gesture::None,
-            tool: Tool::Pen,
-            color: 0,
+            tool: Tool::Shape,
+            color: DEFAULT_COLOR_INDEX,
             custom: 0xFFFF_8800,
             use_custom: false,
-            width: 3,
-            size: 3,
-            block: 4,
+            shape_widths: DEFAULT_WIDTHS_5,
+            shape_slot: 1,
+            line_widths: DEFAULT_WIDTHS_5,
+            line_slot: 1,
+            pen_widths: DEFAULT_WIDTHS_5,
+            pen_slot: 1,
+            marker_widths: DEFAULT_MARKER_WIDTHS,
+            marker_slot: 1,
+            mosaic_widths: DEFAULT_BRUSH_WIDTHS,
+            mosaic_slot: 1,
+            mag_widths: DEFAULT_MAG_WIDTHS,
+            mag_slot: 1,
+            eraser_widths: DEFAULT_BRUSH_WIDTHS,
+            eraser_slot: 1,
+            shape_kind: ShapeKind::Rect,
+            shape_filled: false,
+            shape_corner_radius: 0,
+            shape_line_style: LineStyle::Solid,
+            arrow_on: true,
+            start_cap: CapStyle::None,
+            end_cap: CapStyle::SharpArrow,
+            line_style: LineStyle::Solid,
+            pen_line_style: LineStyle::Solid,
+            marker_square_tip: false,
+            mosaic_area: BrushArea::Rect,
+            mosaic_blur: false,
+            mosaic_strength: 6,
+            font_size: 24,
+            text_bold: false,
+            text_italic: false,
+            text_outline: true,
+            text_bg_box: false,
+            counter_style: CounterStyle::Filled,
+            counter_next: 1,
+            counter_radius: 15.0,
+            mag_ellipse: false,
+            mag_corner_radius: 6,
+            mag_border: true,
+            mag_zoom: 2.0,
+            mag_connector: MagConnector::LineBox,
+            eraser_area: BrushArea::Freehand,
+            output_shadow_on: false,
+            output_shadow_px: 12,
+            output_shadow_color: 0xB800_0000,
+            output_border_on: false,
+            output_border_px: 2,
+            output_border_color: 0xFF3B_82F6,
         }
     }
 
@@ -456,13 +995,19 @@ impl Session {
         self.tool
     }
 
-    /// 选工具。进行中的输入(笔画、折线)收掉;活动图案留着——它还显示在图上。
+    /// Select active tool; cancels any mid-drag live stroke/polyline while preserving pending shapes.
     pub fn set_tool(&mut self, tool: Tool) {
         self.tool = tool;
         self.cancel_stroke();
     }
 
-    /// 当前颜色:自定义开着用自定义,否则调色板那一格。
+    pub fn shows_brush_ring(&self) -> bool {
+        self.tool
+            .shows_brush_ring(self.mosaic_area, self.eraser_area)
+    }
+
+    // ───────────── Color & Palette ─────────────
+
     pub fn color(&self) -> u32 {
         if self.use_custom {
             self.custom
@@ -471,136 +1016,709 @@ impl Session {
         }
     }
 
-    /// 调色板第几格(工具条高亮用);自定义开着是 `None`。
     pub fn palette_index(&self) -> Option<usize> {
         (!self.use_custom).then_some(self.color % COLORS.len())
     }
 
-    /// 轮换到下一个预设色。
     pub fn cycle_color(&mut self) {
         self.use_custom = false;
         self.color = (self.color + 1) % COLORS.len();
         self.recolor_pending();
     }
 
-    /// 选调色板的一格(工具条色板点击)。
     pub fn pick_color(&mut self, index: usize) {
         self.use_custom = false;
         self.color = index % COLORS.len();
         self.recolor_pending();
     }
 
-    /// 图像尺寸(只有测试核对)。
-    #[cfg(test)]
-    pub fn dims(&self) -> (usize, usize) {
-        self.dims
-    }
-
-    /// 当前的自定义色(只有测试核对)。
-    #[cfg(test)]
-    pub fn custom_color(&self) -> u32 {
-        self.custom
-    }
-
-    /// 自定义色(工具条的十六进制输入框,只收合法值)。
     pub fn set_custom_color(&mut self, color: u32) {
-        self.custom = color;
+        self.custom = 0xFF00_0000 | (color & 0x00FF_FFFF);
         self.use_custom = true;
         self.recolor_pending();
     }
 
-    /// 当前工具的生效宽度(图像像素)。记号笔在梯子读数基础上放宽——高亮要的就是粗。
-    pub fn width(&self) -> usize {
-        let base = WIDTHS[self.width % WIDTHS.len()];
-        if self.tool == Tool::Marker {
-            (base * 3 / 2).max(base + 2)
-        } else {
-            base
+    // ───────────── Wheel-tunable width slots ─────────────
+
+    /// Width slots for the active tool (`&[]` for Text and Counter).
+    pub fn width_slots(&self) -> &[usize] {
+        match self.tool {
+            Tool::Shape => &self.shape_widths,
+            Tool::Line => &self.line_widths,
+            Tool::Pen => &self.pen_widths,
+            Tool::Marker => &self.marker_widths,
+            Tool::Mosaic => &self.mosaic_widths,
+            Tool::Magnifier => &self.mag_widths,
+            Tool::Eraser => &self.eraser_widths,
+            Tool::Text | Tool::Counter => &[],
         }
     }
 
-    pub fn font_size(&self) -> u32 {
-        SIZES[self.size % SIZES.len()]
+    /// Active width slot index for the current tool.
+    pub fn width_slot(&self) -> usize {
+        match self.tool {
+            Tool::Shape => self.shape_slot,
+            Tool::Line => self.line_slot,
+            Tool::Pen => self.pen_slot,
+            Tool::Marker => self.marker_slot,
+            Tool::Mosaic => self.mosaic_slot,
+            Tool::Magnifier => self.mag_slot,
+            Tool::Eraser => self.eraser_slot,
+            Tool::Text | Tool::Counter => 0,
+        }
+    }
+
+    fn width_slots_mut(&mut self) -> Option<(&mut [usize], &mut usize)> {
+        match self.tool {
+            Tool::Shape => Some((&mut self.shape_widths, &mut self.shape_slot)),
+            Tool::Line => Some((&mut self.line_widths, &mut self.line_slot)),
+            Tool::Pen => Some((&mut self.pen_widths, &mut self.pen_slot)),
+            Tool::Marker => Some((&mut self.marker_widths, &mut self.marker_slot)),
+            Tool::Mosaic => Some((&mut self.mosaic_widths, &mut self.mosaic_slot)),
+            Tool::Magnifier => Some((&mut self.mag_widths, &mut self.mag_slot)),
+            Tool::Eraser => Some((&mut self.eraser_widths, &mut self.eraser_slot)),
+            Tool::Text | Tool::Counter => None,
+        }
+    }
+
+    /// Active stroke/brush/border width in image pixels.
+    pub fn width(&self) -> usize {
+        let slots = self.width_slots();
+        if slots.is_empty() {
+            return match self.tool {
+                Tool::Text => self.font_size as usize,
+                Tool::Counter => (self.counter_radius * 2.0).round() as usize,
+                _ => 4,
+            };
+        }
+        slots[self.width_slot().min(slots.len() - 1)]
+    }
+
+    /// Select width preset slot `slot` for the active tool and sync any pending element.
+    pub fn select_width_slot(&mut self, slot: usize) {
+        if let Some((slots, active)) = self.width_slots_mut() {
+            *active = slot.min(slots.len() - 1);
+            self.reparam_pending_width();
+        }
+    }
+
+    /// Move active width slot left/right (`Shift+[` / `Shift+]`).
+    pub fn step_width_slot(&mut self, delta: i32) {
+        if let Some((slots, active)) = self.width_slots_mut() {
+            let max = slots.len() as i32 - 1;
+            *active = (*active as i32 + delta).clamp(0, max) as usize;
+            self.reparam_pending_width();
+        }
+    }
+
+    /// Tune a specific width slot's pixel value via mouse wheel on that dot (Snipaste UX).
+    pub fn tune_width_slot(&mut self, slot: usize, delta: i32) {
+        if delta == 0 {
+            return;
+        }
+        if let Some((slots, active)) = self.width_slots_mut() {
+            let idx = slot.min(slots.len() - 1);
+            *active = idx;
+            slots[idx] = step_px(slots[idx], delta, MIN_WIDTH, MAX_WIDTH);
+            self.reparam_pending_width();
+        }
+    }
+
+    // ───────────── Per-tool getters & mutators ─────────────
+
+    pub fn shape_kind(&self) -> ShapeKind {
+        self.shape_kind
+    }
+
+    pub fn set_shape_kind(&mut self, kind: ShapeKind) {
+        self.shape_kind = kind;
+        self.sync_pending_shape_kind();
+    }
+
+    pub fn shape_filled(&self) -> bool {
+        self.shape_filled
+    }
+
+    pub fn set_shape_filled(&mut self, filled: bool) {
+        self.shape_filled = filled;
+        self.sync_pending_shape_style();
+    }
+
+    pub fn shape_corner_radius(&self) -> usize {
+        self.shape_corner_radius
+    }
+
+    pub fn shape_line_style(&self) -> LineStyle {
+        self.shape_line_style
+    }
+
+    pub fn arrow_on(&self) -> bool {
+        self.arrow_on
+    }
+
+    pub fn set_arrow_on(&mut self, on: bool) {
+        self.arrow_on = on;
+        if on && self.start_cap == CapStyle::None && self.end_cap == CapStyle::None {
+            self.end_cap = CapStyle::SharpArrow;
+        }
+        self.sync_pending_line_style();
+    }
+
+    pub fn start_cap(&self) -> CapStyle {
+        self.start_cap
+    }
+
+    pub fn end_cap(&self) -> CapStyle {
+        self.end_cap
+    }
+
+    pub fn step_start_cap(&mut self, delta: i32) {
+        let len = CapStyle::ALL.len() as i32;
+        let idx = (self.start_cap.index() as i32 + delta).rem_euclid(len) as usize;
+        self.start_cap = CapStyle::from_index(idx);
+        if self.start_cap != CapStyle::None {
+            self.arrow_on = true;
+        } else if self.end_cap == CapStyle::None {
+            self.arrow_on = false;
+        }
+        self.sync_pending_line_style();
+    }
+
+    pub fn step_end_cap(&mut self, delta: i32) {
+        let len = CapStyle::ALL.len() as i32;
+        let idx = (self.end_cap.index() as i32 + delta).rem_euclid(len) as usize;
+        self.end_cap = CapStyle::from_index(idx);
+        if self.end_cap != CapStyle::None {
+            self.arrow_on = true;
+        } else if self.start_cap == CapStyle::None {
+            self.arrow_on = false;
+        }
+        self.sync_pending_line_style();
+    }
+
+    pub fn effective_caps(&self) -> (CapStyle, CapStyle) {
+        if self.arrow_on {
+            (self.start_cap, self.end_cap)
+        } else {
+            (CapStyle::None, CapStyle::None)
+        }
+    }
+
+    pub fn line_style(&self) -> LineStyle {
+        self.line_style
+    }
+
+    pub fn pen_line_style(&self) -> LineStyle {
+        self.pen_line_style
+    }
+
+    pub fn marker_square_tip(&self) -> bool {
+        self.marker_square_tip
+    }
+
+    pub fn set_marker_square_tip(&mut self, square: bool) {
+        self.marker_square_tip = square;
+    }
+
+    pub fn mosaic_area(&self) -> BrushArea {
+        self.mosaic_area
+    }
+
+    pub fn set_mosaic_area(&mut self, area: BrushArea) {
+        self.mosaic_area = area;
+    }
+
+    pub fn mosaic_blur(&self) -> bool {
+        self.mosaic_blur
+    }
+
+    pub fn set_mosaic_blur(&mut self, blur: bool) {
+        self.mosaic_blur = blur;
+    }
+
+    pub fn mosaic_strength(&self) -> usize {
+        self.mosaic_strength
     }
 
     pub fn mosaic_block(&self) -> usize {
-        BLOCKS[self.block % BLOCKS.len()]
+        MOSAIC_BLOCKS[(self.mosaic_strength.saturating_sub(1)).min(MOSAIC_BLOCKS.len() - 1)]
     }
 
-    /// 梯子的档位(工具条画档位指示用):`(当前档, 总档数)`。
-    pub fn width_rungs(&self) -> (usize, usize) {
-        (self.width, WIDTHS.len())
+    pub fn blur_radius(&self) -> u32 {
+        (self.mosaic_strength as u32 * 10).clamp(10, 200)
     }
 
-    pub fn size_rungs(&self) -> (usize, usize) {
-        (self.size, SIZES.len())
-    }
-
-    pub fn block_rungs(&self) -> (usize, usize) {
-        (self.block, BLOCKS.len())
-    }
-
-    /// `[` `]` 与滚轮走梯子:马赛克调块度、文字调字号、其余调粗细。活动图案跟着新参数走。
-    pub fn param_step(&mut self, step: i32) {
-        match self.tool {
-            Tool::Mosaic => ladder(&mut self.block, BLOCKS.len(), step),
-            Tool::Text => ladder(&mut self.size, SIZES.len(), step),
-            _ => ladder(&mut self.width, WIDTHS.len(), step),
+    pub fn patch_effect(&self) -> PatchEffect {
+        if self.mosaic_blur {
+            PatchEffect::Blur(self.blur_radius())
+        } else {
+            PatchEffect::Mosaic(self.mosaic_block())
         }
-        self.reparam_pending();
     }
 
-    /// 直接定粗细档位(面板的数字框回写):越界压到两头,活动图案跟着走。
-    pub fn set_width_rung(&mut self, rung: usize) {
-        self.width = rung.min(WIDTHS.len() - 1);
-        self.reparam_pending();
+    pub fn step_mosaic_strength(&mut self, delta: i32) {
+        self.mosaic_strength = (self.mosaic_strength as i32 + delta)
+            .clamp(MIN_STRENGTH as i32, MAX_STRENGTH as i32)
+            as usize;
     }
 
-    /// 直接定字号档位。
-    pub fn set_size_rung(&mut self, rung: usize) {
-        self.size = rung.min(SIZES.len() - 1);
-        self.reparam_pending();
+    pub fn font_size(&self) -> u32 {
+        self.font_size
     }
 
-    /// 直接定马赛克块度档位。
-    pub fn set_block_rung(&mut self, rung: usize) {
-        self.block = rung.min(BLOCKS.len() - 1);
-        self.reparam_pending();
+    pub fn step_font_size(&mut self, delta: i32, raster: &mut dyn TextRaster) {
+        let cur = self.font_size as i32;
+        let step = if cur >= 48 { 4 } else { 2 };
+        self.font_size =
+            (cur + delta * step).clamp(MIN_FONT_SIZE as i32, MAX_FONT_SIZE as i32) as u32;
+        if let Some(Pending::Text {
+            ink: Ink::Text { size, .. },
+            ..
+        }) = &mut self.pending
+        {
+            *size = self.font_size;
+        }
+        if self.text_editing() {
+            self.retext(raster);
+        }
     }
 
-    /// Tab 在直线与箭头之间互切(Snipaste 的习惯);当前不是这两个之一时不动。
-    /// 返回有没有切换。
-    pub fn toggle_line_arrow(&mut self) -> bool {
-        let to = match self.tool {
-            Tool::Line => Tool::Arrow,
-            Tool::Arrow => Tool::Line,
-            _ => return false,
+    pub fn text_bold(&self) -> bool {
+        self.text_bold
+    }
+
+    pub fn text_italic(&self) -> bool {
+        self.text_italic
+    }
+
+    pub fn text_outline(&self) -> bool {
+        self.text_outline
+    }
+
+    pub fn text_bg_box(&self) -> bool {
+        self.text_bg_box
+    }
+
+    pub fn toggle_text_bold(&mut self) {
+        self.text_bold = !self.text_bold;
+        self.sync_pending_text_style();
+    }
+
+    pub fn toggle_text_italic(&mut self) {
+        self.text_italic = !self.text_italic;
+        self.sync_pending_text_style();
+    }
+
+    pub fn toggle_text_outline(&mut self) {
+        self.text_outline = !self.text_outline;
+        self.sync_pending_text_style();
+    }
+
+    pub fn toggle_text_bg_box(&mut self) {
+        self.text_bg_box = !self.text_bg_box;
+        self.sync_pending_text_style();
+    }
+
+    pub fn counter_style(&self) -> CounterStyle {
+        self.counter_style
+    }
+
+    pub fn set_counter_style(&mut self, style: CounterStyle) {
+        self.counter_style = style;
+        if let Some(Pending::Shape {
+            ink: Ink::Counter { style: s, .. },
+            ..
+        }) = &mut self.pending
+        {
+            *s = style;
+        }
+    }
+
+    pub fn counter_next(&self) -> u32 {
+        self.counter_next
+    }
+
+    pub fn counter_radius(&self) -> f64 {
+        self.counter_radius
+    }
+
+    pub fn step_counter_next(&mut self, delta: i32, raster: &mut dyn TextRaster) {
+        if let Some(Pending::Shape {
+            ink: Ink::Counter { number, .. },
+            ..
+        }) = &mut self.pending
+        {
+            *number = (*number as i32 + delta).clamp(1, 99) as u32;
+            self.counter_next = (*number + 1).min(99);
+            self.reraster_pending_counter(raster);
+            return;
+        }
+        self.counter_next = (self.counter_next as i32 + delta).clamp(1, 99) as u32;
+    }
+
+    pub fn step_counter_radius(&mut self, delta: i32, raster: &mut dyn TextRaster) {
+        self.counter_radius = (self.counter_radius + f64::from(delta) * 2.0).clamp(10.0, 36.0);
+        if let Some(Pending::Shape {
+            ink: Ink::Counter { radius, .. },
+            ..
+        }) = &mut self.pending
+        {
+            *radius = self.counter_radius;
+            self.reraster_pending_counter(raster);
+        }
+    }
+
+    pub fn mag_ellipse(&self) -> bool {
+        self.mag_ellipse
+    }
+
+    pub fn set_mag_ellipse(&mut self, ellipse: bool) {
+        self.mag_ellipse = ellipse;
+        if let Some(Pending::Magnifier(m)) = &mut self.pending {
+            m.ellipse = ellipse;
+            m.patch = None;
+        }
+    }
+
+    pub fn mag_corner_radius(&self) -> usize {
+        self.mag_corner_radius
+    }
+
+    pub fn mag_border(&self) -> bool {
+        self.mag_border
+    }
+
+    pub fn set_mag_border(&mut self, border: bool) {
+        self.mag_border = border;
+        if let Some(Pending::Magnifier(m)) = &mut self.pending {
+            m.border = border;
+        }
+    }
+
+    pub fn mag_zoom(&self) -> f64 {
+        self.mag_zoom
+    }
+
+    pub fn step_mag_zoom(&mut self, delta: i32) {
+        let next = ((self.mag_zoom + f64::from(delta) * 0.25) * 4.0).round() / 4.0;
+        self.mag_zoom = next.clamp(MIN_ZOOM, MAX_ZOOM);
+        if let Some(Pending::Magnifier(m)) = &mut self.pending {
+            m.zoom = self.mag_zoom;
+            m.patch = None;
+        }
+    }
+
+    pub fn mag_connector(&self) -> MagConnector {
+        self.mag_connector
+    }
+
+    pub fn step_mag_connector(&mut self, delta: i32) {
+        self.mag_connector = self.mag_connector.step(delta);
+        if let Some(Pending::Magnifier(m)) = &mut self.pending {
+            m.connector = self.mag_connector;
+        }
+    }
+
+    pub fn eraser_area(&self) -> BrushArea {
+        self.eraser_area
+    }
+
+    pub fn set_eraser_area(&mut self, area: BrushArea) {
+        self.eraser_area = area;
+    }
+
+    // ───────────── Output Options (`⋮` Shadow & Border) ─────────────
+
+    pub fn output_shadow_on(&self) -> bool {
+        self.output_shadow_on
+    }
+
+    pub fn output_shadow_px(&self) -> usize {
+        self.output_shadow_px
+    }
+
+    pub fn toggle_output_shadow(&mut self) {
+        self.output_shadow_on = !self.output_shadow_on;
+    }
+
+    pub fn step_output_shadow_px(&mut self, delta: i32) {
+        self.output_shadow_px = (self.output_shadow_px as i32 + delta * 2).clamp(2, 40) as usize;
+        self.output_shadow_on = true;
+    }
+
+    pub fn output_border_on(&self) -> bool {
+        self.output_border_on
+    }
+
+    pub fn output_border_px(&self) -> usize {
+        self.output_border_px
+    }
+
+    pub fn toggle_output_border(&mut self) {
+        self.output_border_on = !self.output_border_on;
+    }
+
+    pub fn step_output_border_px(&mut self, delta: i32) {
+        self.output_border_px = (self.output_border_px as i32 + delta).clamp(1, 32) as usize;
+        self.output_border_on = true;
+    }
+
+    pub fn output_frame(&self) -> OutputFrame {
+        OutputFrame {
+            border: self
+                .output_border_on
+                .then_some((self.output_border_px, self.output_border_color)),
+            shadow: self
+                .output_shadow_on
+                .then_some((self.output_shadow_px, self.output_shadow_color)),
+        }
+    }
+
+    // ───────────── Unified Keyboard / Wheel Shortcuts ─────────────
+
+    /// Primary parameter step (`[` `]` or mouse wheel on canvas).
+    pub fn param_step_text(&mut self, step: i32, raster: &mut dyn TextRaster) {
+        if step == 0 {
+            return;
+        }
+        match self.tool {
+            Tool::Text => self.step_font_size(step, raster),
+            Tool::Counter => self.step_counter_next(step, raster),
+            Tool::Magnifier => self.step_mag_zoom(step),
+            Tool::Mosaic if self.mosaic_area != BrushArea::Freehand => {
+                self.step_mosaic_strength(step);
+            }
+            _ => {
+                let slot = self.width_slot();
+                self.tune_width_slot(slot, step);
+            }
+        }
+    }
+
+    /// Secondary parameter step (`Shift+[` / `Shift+]`).
+    pub fn secondary_step(&mut self, step: i32, raster: &mut dyn TextRaster) {
+        if step == 0 {
+            return;
+        }
+        match self.tool {
+            Tool::Counter => self.step_counter_radius(step, raster),
+            Tool::Mosaic if self.mosaic_area == BrushArea::Freehand => {
+                self.step_mosaic_strength(step);
+            }
+            Tool::Text => self.step_font_size(step, raster),
+            _ => self.step_width_slot(step),
+        }
+    }
+
+    /// `Tab`: switch sub-mode of the active tool. Returns whether anything changed.
+    pub fn cycle_sub_mode(&mut self) -> bool {
+        match self.tool {
+            Tool::Shape => {
+                self.set_shape_kind(self.shape_kind.toggled());
+                true
+            }
+            Tool::Line => {
+                self.set_arrow_on(!self.arrow_on);
+                true
+            }
+            Tool::Marker => {
+                self.marker_square_tip = !self.marker_square_tip;
+                true
+            }
+            Tool::Mosaic => {
+                self.mosaic_area = self.mosaic_area.next();
+                true
+            }
+            Tool::Counter => {
+                let next = match self.counter_style {
+                    CounterStyle::Filled => CounterStyle::DoubleRing,
+                    CounterStyle::DoubleRing => CounterStyle::Outline,
+                    CounterStyle::Outline => CounterStyle::Filled,
+                };
+                self.set_counter_style(next);
+                true
+            }
+            Tool::Magnifier => {
+                self.set_mag_ellipse(!self.mag_ellipse);
+                true
+            }
+            Tool::Eraser => {
+                self.eraser_area = self.eraser_area.next();
+                true
+            }
+            Tool::Pen | Tool::Text => false,
+        }
+    }
+
+    /// `F`: toggle solid fill on Shape or border on Magnifier.
+    pub fn toggle_fill_or_border(&mut self) -> bool {
+        match self.tool {
+            Tool::Shape => {
+                self.set_shape_filled(!self.shape_filled);
+                true
+            }
+            Tool::Magnifier => {
+                self.set_mag_border(!self.mag_border);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// `L`: cycle line style (Shape / Line / Pen) or connector style (Magnifier).
+    pub fn step_line_or_connector(&mut self, delta: i32) -> bool {
+        let step_style = |cur: LineStyle| -> LineStyle {
+            let len = LineStyle::ALL.len() as i32;
+            LineStyle::from_index((cur.index() as i32 + delta).rem_euclid(len) as usize)
         };
-        self.set_tool(to);
+        match self.tool {
+            Tool::Shape => {
+                self.shape_line_style = step_style(self.shape_line_style);
+                self.sync_pending_shape_style();
+                true
+            }
+            Tool::Line => {
+                self.line_style = step_style(self.line_style);
+                self.sync_pending_line_style();
+                true
+            }
+            Tool::Pen => {
+                self.pen_line_style = step_style(self.pen_line_style);
+                true
+            }
+            Tool::Magnifier => {
+                self.step_mag_connector(delta);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Smoothly adjust rectangle corner radius (wheel on rounded-rect control).
+    pub fn step_corner_radius(&mut self, delta: i32) -> bool {
+        match self.tool {
+            Tool::Shape if self.shape_kind == ShapeKind::Rect => {
+                self.shape_corner_radius = (self.shape_corner_radius as i32 + delta * 2)
+                    .clamp(MIN_CORNER_RADIUS as i32, MAX_CORNER_RADIUS as i32)
+                    as usize;
+                self.sync_pending_shape_style();
+                true
+            }
+            Tool::Magnifier if !self.mag_ellipse => {
+                self.mag_corner_radius = (self.mag_corner_radius as i32 + delta * 2)
+                    .clamp(MIN_CORNER_RADIUS as i32, MAX_CORNER_RADIUS as i32)
+                    as usize;
+                if let Some(Pending::Magnifier(m)) = &mut self.pending {
+                    m.radius = self.mag_corner_radius;
+                    m.patch = None;
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// `R` / `Shift+R`: cycle useful corner radius presets (`0, 6, 12, 20, 32`).
+    pub fn cycle_corner_radius(&mut self, reverse: bool) -> bool {
+        const PRESETS: [usize; 5] = [0, 6, 12, 20, 32];
+        let next_preset = |cur: usize| -> usize {
+            if reverse {
+                PRESETS
+                    .iter()
+                    .rev()
+                    .copied()
+                    .find(|&p| p < cur)
+                    .unwrap_or(*PRESETS.last().unwrap())
+            } else {
+                PRESETS.iter().copied().find(|&p| p > cur).unwrap_or(0)
+            }
+        };
+        match self.tool {
+            Tool::Shape if self.shape_kind == ShapeKind::Rect => {
+                self.shape_corner_radius = next_preset(self.shape_corner_radius);
+                self.sync_pending_shape_style();
+                true
+            }
+            Tool::Magnifier if !self.mag_ellipse => {
+                self.mag_corner_radius = next_preset(self.mag_corner_radius);
+                if let Some(Pending::Magnifier(m)) = &mut self.pending {
+                    m.radius = self.mag_corner_radius;
+                    m.patch = None;
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// `M`: toggle Mosaic ↔ Gaussian Blur when Mosaic tool is active.
+    pub fn toggle_mosaic_blur(&mut self) -> bool {
+        if self.tool != Tool::Mosaic {
+            return false;
+        }
+        self.mosaic_blur = !self.mosaic_blur;
         true
     }
 
-    /// 铺平成可以进编辑链的东西:马赛克补丁(连同烤好的像素)与裁掉空白边的墨水层。
-    /// 一笔也没画过是 `None`。这是消耗式的:铺平之后会话清空——它只在关闭面板进历史
-    /// 那一刻发生,关闭路径走重了也不该把同一份内容进两次链(实测踩过:出编辑视图
-    /// 撤销一步退不净)。
+    // ───────────── Session Layers, Composite & Flatten ─────────────
+
+    /// Refresh any pending magnifier's cached lens patch against `base`.
+    pub fn refresh_magnifier(&mut self, base: &Bitmap) {
+        if let Some(Pending::Magnifier(m)) = &mut self.pending {
+            if m.patch.is_none() {
+                m.recompute_patch(base);
+            }
+        }
+    }
+
+    /// Live zoomed lens patch for a pending magnifier (for canvas overlay rendering).
+    pub fn pending_magnifier_patch(&self, base: &Bitmap) -> Option<(usize, usize, Bitmap)> {
+        let Pending::Magnifier(m) = self.pending.as_ref()? else {
+            return None;
+        };
+        if let Some(cached) = &m.patch {
+            return Some(cached.clone());
+        }
+        pikna_raster::magnifier_patch(
+            base,
+            m.source,
+            (m.x, m.y, m.w, m.h),
+            m.zoom,
+            m.ellipse,
+            m.radius as f64,
+        )
+    }
+
+    /// Non-consuming snapshot of the fully composited image (including pending items & output frame)
+    /// used by instant Copy, Save, and Pin buttons inside the annotation toolbar.
+    pub fn render_composite(&self, base: &Bitmap) -> Bitmap {
+        let mut patches: Vec<(usize, usize, Bitmap)> = self
+            .patches()
+            .map(|(x, y, bmp)| (x, y, bmp.clone()))
+            .collect();
+        if let Some(p) = self.pending_magnifier_patch(base) {
+            patches.push(p);
+        }
+        let mut ink = self.ink.clone();
+        if let Some((ox, oy, scratch)) = self.pending_scratch() {
+            blit_over_offset(&mut ink, ox, oy, &scratch);
+        }
+        let has_ink = ink.px.iter().any(|&p| p >> 24 != 0);
+        let ink_ref = has_ink.then_some((0, 0, &ink));
+        pikna_raster::annotate_sheet_framed(base, &patches, ink_ref, self.output_frame())
+    }
+
+    /// Consume the session into a single [`Flattened`] sheet for edit history.
     pub fn flatten(&mut self) -> Option<Flattened> {
-        // 定稿一切进行中的东西：活动图案、连了一半的折线、录到一半的文字。
-        // 它们都画在画面上——看得见的东西关闭时丢掉是丢用户的工作。
-        self.end_stroke();
+        self.end_stroke_without_base();
         self.finalize();
         if self.is_empty() {
             return None;
         }
         let patches = self
-            .ops
-            .iter()
-            .filter_map(|op| match op {
-                Op::Mosaic { x, y, patch } => Some((*x, *y, patch.clone())),
-                _ => None,
-            })
+            .patches()
+            .map(|(x, y, bmp)| (x, y, bmp.clone()))
             .collect();
-        // 墨水层裁到非透明的外接框:进编辑链的位图不白占整图的内存
         let (w, h) = (self.ink.w, self.ink.h);
         let mut x0 = w;
         let mut y0 = h;
@@ -636,28 +1754,31 @@ impl Session {
         } else {
             None
         };
-        // 消耗:操作表、墨水层与活动态全部归零,会话回到刚打开的样子
+        let frame = self.output_frame();
         self.ops.clear();
         self.redo.clear();
         self.pending = None;
-        self.ink = Bitmap::transparent(self.ink.w, self.ink.h);
-        Some(Flattened { patches, ink })
+        self.output_shadow_on = false;
+        self.output_border_on = false;
+        self.ink = Bitmap::transparent(self.dims.0, self.dims.1);
+        Some(Flattened {
+            patches,
+            ink,
+            frame,
+        })
     }
 
-    /// 正在录入的文字光标大致在哪(图像坐标):输入法候选框贴着它放。
-    /// 没法量宽度,行内横向按字符数估,纵向按行数乘字号——够候选框不挡字。
     pub fn text_caret_hint(&self) -> Option<(f64, f64)> {
         let Pending::Text { session, .. } = self.pending.as_ref()? else {
             return None;
         };
         let (line, col) = session.caret_line_col();
-        let size = f64::from(self.font_size());
+        let size = f64::from(self.font_size);
         let x = session.anchor.0 + col as f64 * size * 0.6;
         let y = session.anchor.1 + line as f64 * size * 1.25;
         Some((x, y))
     }
 
-    /// 当前工具的颜色与宽度;颜色含记号笔的 alpha 调整。
     fn params(&self) -> (u32, usize) {
         let mut color = self.color();
         if self.tool == Tool::Marker {
@@ -666,7 +1787,6 @@ impl Session {
         (color, self.width())
     }
 
-    /// 撤销/重做按钮该不该灰。
     pub fn can_undo(&self) -> bool {
         self.pending.is_some() || !self.ops.is_empty()
     }
@@ -675,38 +1795,53 @@ impl Session {
         !self.redo.is_empty()
     }
 
-    /// 一笔也没画过(关闭时不产生任何编辑)。
     pub fn is_empty(&self) -> bool {
         self.ops.is_empty()
             && self.pending.is_none()
             && self.stroke.is_none()
             && self.poly.is_none()
+            && self.output_frame().is_empty()
     }
 
-    /// 墨水覆盖层(宿主显示合成用):始终等于操作表的渲染,直接读。
     pub fn ink_layer(&self) -> &Bitmap {
         &self.ink
     }
 
-    /// 马赛克补丁,按操作顺序:`(x, y, 位图)`。宿主叠在底图上。
+    /// All committed pixel patches (mosaic, blur, and magnifier lenses) in z-order.
     pub fn patches(&self) -> impl Iterator<Item = (usize, usize, &Bitmap)> {
         self.ops.iter().filter_map(|op| match op {
-            Op::Mosaic { x, y, patch } => Some((*x, *y, patch)),
+            Op::Patch { x, y, patch } => Some((*x, *y, patch)),
+            Op::Magnifier {
+                patch: (x, y, bmp), ..
+            } => Some((*x, *y, bmp)),
             _ => None,
         })
     }
 
-    /// 撤销一步:活动图案先撤(它还没进操作表),然后才退操作表。
-    /// 退了墨水类操作要重铺覆盖层;马赛克补丁随操作进出,不用重铺。
+    /// Undo one step (pending item first, then committed ops).
     pub fn undo(&mut self) -> bool {
         self.cancel_stroke();
-        if self.pending.take().is_some() {
+        if let Some(pending) = self.pending.take() {
+            if let Pending::Shape {
+                ink: Ink::Counter { number, .. },
+                ..
+            } = pending
+            {
+                if self.counter_next == number + 1 {
+                    self.counter_next = number;
+                }
+            }
             return true;
         }
         let Some(op) = self.ops.pop() else {
             return false;
         };
-        let inky = matches!(op, Op::Ink(_) | Op::Erase { .. });
+        let inky = op.touches_ink();
+        if let Op::Ink(Ink::Counter { number, .. }) = &op {
+            if self.counter_next == number + 1 {
+                self.counter_next = *number;
+            }
+        }
         self.redo.push(op);
         if inky {
             self.rebuild_ink();
@@ -714,47 +1849,64 @@ impl Session {
         true
     }
 
-    /// 重做一步:撤销的反方向。墨水类增量画回去,不用重铺。
+    /// Redo one step.
     pub fn redo(&mut self) -> bool {
         let Some(op) = self.redo.pop() else {
             return false;
         };
-        if matches!(op, Op::Ink(_) | Op::Erase { .. }) {
+        if let Op::Ink(Ink::Counter { number, .. }) = &op {
+            self.counter_next = (*number + 1).min(99);
+        }
+        if op.touches_ink() {
             Self::apply_ink_op(&mut self.ink, &op);
         }
         self.ops.push(op);
         true
     }
 
-    /// 定稿活动图案:进操作表(墨水类增量画进覆盖层)。画笔式工具开始新一笔之前、
-    /// 右键、关闭会话都走这里。没有活动图案时什么也不做。
+    /// Finalize any active pending annotation or open polyline into `ops`.
     pub fn finalize(&mut self) {
         self.end_poly();
         let Some(pending) = self.pending.take() else {
             return;
         };
-        let ink = match pending {
-            Pending::Shape { ink, .. } | Pending::Text { ink, .. } => ink,
-        };
-        self.push_op(Op::Ink(ink));
+        match pending {
+            Pending::Shape { ink, .. } => self.push_op(Op::Ink(ink)),
+            Pending::Text { ink, session } => {
+                if !session.empty() {
+                    self.push_op(Op::Ink(ink));
+                }
+            }
+            Pending::Magnifier(m) => {
+                if let Some(patch) = m.patch.clone() {
+                    let decorations = m.decorations();
+                    self.push_op(Op::Magnifier { patch, decorations });
+                }
+            }
+        }
     }
 
-    /// 操作进表(增量画进墨水层,重做栈作废);超出深度丢最老的——最老的是墨水类才需要重铺。
+    /// Finalize with access to `base` so a newly modified magnifier refreshes its patch first.
+    #[cfg(test)]
+    pub fn finalize_with_base(&mut self, base: &Bitmap) {
+        self.refresh_magnifier(base);
+        self.finalize();
+    }
+
     fn push_op(&mut self, op: Op) {
         self.redo.clear();
-        if matches!(op, Op::Ink(_) | Op::Erase { .. }) {
+        if op.touches_ink() {
             Self::apply_ink_op(&mut self.ink, &op);
         }
         self.ops.push(op);
         if self.ops.len() > MAX_OPS {
             let front = self.ops.remove(0);
-            if matches!(front, Op::Ink(_) | Op::Erase { .. }) {
+            if front.touches_ink() {
                 self.rebuild_ink();
             }
         }
     }
 
-    /// 把一步墨水类操作增量画进覆盖层(推入与重做共用)。
     fn apply_ink_op(ink: &mut Bitmap, op: &Op) {
         match op {
             Op::Ink(obj) => ink.draw_annotation(&obj.as_annotation()),
@@ -766,11 +1918,17 @@ impl Session {
                     pikna_raster::erase_line(ink, points[0], points[0], *width);
                 }
             }
-            Op::Mosaic { .. } => {}
+            Op::EraseRect { x, y, w, h } => pikna_raster::erase_rect(ink, *x, *y, *w, *h),
+            Op::EraseEllipse { x, y, w, h } => pikna_raster::erase_ellipse(ink, *x, *y, *w, *h),
+            Op::Magnifier { decorations, .. } => {
+                for dec in decorations {
+                    ink.draw_annotation(&dec.as_annotation());
+                }
+            }
+            Op::Patch { .. } => {}
         }
     }
 
-    /// 按操作表从头重铺墨水层(撤销掉墨水类操作、挤出最老操作、取消进行中的笔画之后)。
     fn rebuild_ink(&mut self) {
         self.ink = Bitmap::transparent(self.dims.0, self.dims.1);
         for op in &self.ops {
@@ -778,29 +1936,261 @@ impl Session {
         }
     }
 
-    /// 收掉正在输入的一笔/一段折线:进行中的输入从来不是操作,操作表里没有它。
-    /// 只有擦除会在输入途中弄脏墨水层(洞已经打上去了),取消时要按操作表重铺;
-    /// 画笔/记号笔的预览在 scratch,墨水层从来没碰过,不用重铺。
     fn cancel_stroke(&mut self) {
-        let dirty = self.stroke.as_ref().is_some_and(|s| s.erasing);
+        let dirty = self
+            .stroke
+            .as_ref()
+            .is_some_and(|s| s.kind == StrokeKind::Erase);
         self.stroke = None;
         self.poly = None;
+        self.area_wire = None;
         if dirty {
             self.rebuild_ink();
         }
     }
+
+    /// Pending shape/text/magnifier synchronization helpers.
+    fn sync_pending_shape_kind(&mut self) {
+        let kind = self.shape_kind;
+        let radius = self.shape_corner_radius;
+        if let Some(Pending::Shape { ink, .. }) = &mut self.pending {
+            match (ink.clone(), kind) {
+                (
+                    Ink::Rect {
+                        x,
+                        y,
+                        w,
+                        h,
+                        width,
+                        color,
+                        filled,
+                        style,
+                        ..
+                    },
+                    ShapeKind::Ellipse,
+                ) => {
+                    *ink = Ink::Ellipse {
+                        x,
+                        y,
+                        w,
+                        h,
+                        width,
+                        color,
+                        filled,
+                        style,
+                    };
+                }
+                (
+                    Ink::Ellipse {
+                        x,
+                        y,
+                        w,
+                        h,
+                        width,
+                        color,
+                        filled,
+                        style,
+                    },
+                    ShapeKind::Rect,
+                ) => {
+                    *ink = Ink::Rect {
+                        x,
+                        y,
+                        w,
+                        h,
+                        width,
+                        color,
+                        radius,
+                        filled,
+                        style,
+                    };
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn sync_pending_shape_style(&mut self) {
+        let filled = self.shape_filled;
+        let radius = self.shape_corner_radius;
+        let style = self.shape_line_style;
+        if let Some(Pending::Shape { ink, .. }) = &mut self.pending {
+            match ink {
+                Ink::Rect {
+                    radius: r,
+                    filled: f,
+                    style: s,
+                    ..
+                } => {
+                    *r = radius;
+                    *f = filled;
+                    *s = style;
+                }
+                Ink::Ellipse {
+                    filled: f,
+                    style: s,
+                    ..
+                } => {
+                    *f = filled;
+                    *s = style;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn sync_pending_line_style(&mut self) {
+        let (sc, ec) = self.effective_caps();
+        let style = self.line_style;
+        if let Some(Pending::Shape {
+            ink:
+                Ink::Line {
+                    style: s,
+                    start_cap,
+                    end_cap,
+                    ..
+                },
+            ..
+        }) = &mut self.pending
+        {
+            *s = style;
+            *start_cap = sc;
+            *end_cap = ec;
+        }
+    }
+
+    fn sync_pending_text_style(&mut self) {
+        let (bold, italic, outline, bg_box) = (
+            self.text_bold,
+            self.text_italic,
+            self.text_outline,
+            self.text_bg_box,
+        );
+        if let Some(Pending::Text {
+            ink:
+                Ink::Text {
+                    bold: b,
+                    italic: i,
+                    outline: o,
+                    bg_box: bg,
+                    ..
+                },
+            ..
+        }) = &mut self.pending
+        {
+            *b = bold;
+            *i = italic;
+            *o = outline;
+            *bg = bg_box;
+        }
+    }
+
+    fn reparam_pending_width(&mut self) {
+        let width = self.width();
+        match &mut self.pending {
+            Some(Pending::Shape { ink, .. }) => match ink {
+                Ink::Stroke { width: w, .. }
+                | Ink::Line { width: w, .. }
+                | Ink::Rect { width: w, .. }
+                | Ink::Ellipse { width: w, .. } => *w = width,
+                Ink::Text { .. } | Ink::Counter { .. } => {}
+            },
+            Some(Pending::Magnifier(m)) => {
+                m.width = width;
+            }
+            _ => {}
+        }
+    }
+
+    fn reraster_pending_counter(&mut self, raster: &mut dyn TextRaster) {
+        if let Some(Pending::Shape {
+            ink:
+                Ink::Counter {
+                    radius,
+                    number,
+                    label_cov,
+                    label_w,
+                    label_h,
+                    ..
+                },
+            ..
+        }) = &mut self.pending
+        {
+            let (cov, w, h) = rasterize_counter_label(*number, *radius, raster);
+            *label_cov = cov;
+            *label_w = w;
+            *label_h = h;
+        }
+    }
 }
 
-/// 梯子档位走 `step` 格,到头停住。
-fn ladder(index: &mut usize, len: usize, step: i32) {
-    *index = (*index as i32 + step).clamp(0, len as i32 - 1) as usize;
+/// Rasterize the numeric label inside a counter badge.
+pub(crate) fn rasterize_counter_label(
+    number: u32,
+    radius: f64,
+    raster: &mut dyn TextRaster,
+) -> (Vec<u8>, usize, usize) {
+    let text = number.to_string();
+    let scale = if number >= 10 { 1.05 } else { 1.25 };
+    let font_px = (radius * scale).round().clamp(10.0, 48.0) as u32;
+    match raster.rasterize(&text, font_px) {
+        Some((cov, w, h, _, _)) => (cov, w, h),
+        None => (Vec::new(), 0, 0),
+    }
 }
 
-/// 铺平出来的标注成果:马赛克补丁与墨水覆盖层(裁到非空白的外接框)。
+/// Adaptive pixel step for wheel/bracket width adjustments (`1..=64`).
+fn step_px(cur: usize, delta: i32, lo: usize, hi: usize) -> usize {
+    let step = if cur >= 24 {
+        4
+    } else if cur >= 10 {
+        2
+    } else {
+        1
+    };
+    (cur as i32 + delta * step).clamp(lo as i32, hi as i32) as usize
+}
+
+/// Source-over composite `src` onto `dst` at signed offset `(ox, oy)` (both premultiplied).
+fn blit_over_offset(dst: &mut Bitmap, ox: i32, oy: i32, src: &Bitmap) {
+    let x0 = (-ox).max(0) as usize;
+    let y0 = (-oy).max(0) as usize;
+    let x1 = ((dst.w as i32 - ox).min(src.w as i32)).max(0) as usize;
+    let y1 = ((dst.h as i32 - oy).min(src.h as i32)).max(0) as usize;
+    if x0 >= x1 || y0 >= y1 {
+        return;
+    }
+    for sy in y0..y1 {
+        let dy = (oy + sy as i32) as usize;
+        for sx in x0..x1 {
+            let sp = src.px[sy * src.w + sx];
+            let sa = sp >> 24;
+            if sa == 0 {
+                continue;
+            }
+            let dx = (ox + sx as i32) as usize;
+            let idx = dy * dst.w + dx;
+            if sa == 255 {
+                dst.px[idx] = sp;
+            } else {
+                let dp = dst.px[idx];
+                let inv = 255 - sa;
+                let mix = |shift: u32| {
+                    let s = (sp >> shift) & 255;
+                    let d = (dp >> shift) & 255;
+                    (s + (d * inv + 127) / 255).min(255)
+                };
+                dst.px[idx] = (mix(24) << 24) | (mix(16) << 16) | (mix(8) << 8) | mix(0);
+            }
+        }
+    }
+    dst.opaque = false;
+}
+
+/// Flattened annotation result committed to edit history as one undoable step.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Flattened {
-    /// 马赛克补丁:`(x, y, 补丁位图)`,按打的顺序。
     pub patches: Vec<(usize, usize, Bitmap)>,
-    /// 墨水覆盖层:`(原点 x, y, 位图)`;一笔墨水也没有是 `None`(只打了码)。
     pub ink: Option<(i32, i32, Bitmap)>,
+    pub frame: OutputFrame,
 }

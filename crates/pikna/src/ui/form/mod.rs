@@ -259,18 +259,36 @@ pub enum Seg {
         names: Vec<String>,
         enabled: Vec<bool>,
     },
-    /// 档位圆点梯（粗细、字号、马赛克块）：圆点逐档变大，点击选档。
-    Dots {
-        count: usize,
-        selected: usize,
-        /// 无障碍与提示用的名字（“粗细”“字号”……）。
-        name: String,
+    /// Toggle icon buttons (e.g. Fill, Bold, Italic, Arrow, Shadow); active state highlights with accent.
+    Toggles {
+        icons: Vec<crate::ui::icons::Icon>,
+        ids: Vec<&'static str>,
+        names: Vec<String>,
+        active: Vec<bool>,
+        enabled: Vec<bool>,
     },
-    /// 色板格组：点击选中一格，选中的格带一圈亮色。
-    Chips {
+    /// Compact inline value / dropdown pills (clickable & wheel-tunable on hover).
+    Pills {
+        labels: Vec<String>,
+        ids: Vec<&'static str>,
+        names: Vec<String>,
+        active: Vec<bool>,
+    },
+    /// Per-slot wheel-tunable proportional dots (Snipaste thickness presets).
+    SizeDots {
+        values: Vec<usize>,
+        max_val: usize,
+        selected: usize,
+        names: Vec<String>,
+    },
+    /// Compact 2-row color palette with a large Current Color button (`"color_picker"`) on the left.
+    Palette {
+        current: u32,
+        current_name: String,
+        picker_open: bool,
         colors: Vec<u32>,
         names: Vec<String>,
-        selected: usize,
+        selected: Option<usize>,
     },
     /// 分隔竖线（占一点宽，不可交互）。
     Sep,
@@ -290,29 +308,14 @@ pub struct Segments {
 impl Segments {
     /// 可交互的格数（分隔线不算）。
     pub fn cell_count(&self) -> usize {
-        self.segs
-            .iter()
-            .map(|s| match s {
-                Seg::Icons { icons, .. } => icons.len(),
-                Seg::Actions { icons, .. } => icons.len(),
-                Seg::Dots { count, .. } => *count,
-                Seg::Chips { colors, .. } => colors.len(),
-                Seg::Sep => 0,
-            })
-            .sum()
+        self.segs.iter().map(seg_len).sum()
     }
 
     /// 平坦序号 → (第几段, 段内第几格)。
     pub fn locate(&self, flat: usize) -> Option<(usize, usize)> {
         let mut rest = flat;
         for (si, s) in self.segs.iter().enumerate() {
-            let n = match s {
-                Seg::Icons { icons, .. } => icons.len(),
-                Seg::Actions { icons, .. } => icons.len(),
-                Seg::Dots { count, .. } => *count,
-                Seg::Chips { colors, .. } => colors.len(),
-                Seg::Sep => 0,
-            };
+            let n = seg_len(s);
             if rest < n {
                 return Some((si, rest));
             }
@@ -323,25 +326,15 @@ impl Segments {
 
     /// 段的开头在平坦序号里的位置（排布与命中共用同一个换算）。
     fn base_of(&self, seg: usize) -> usize {
-        self.segs
-            .iter()
-            .take(seg)
-            .map(|s| match s {
-                Seg::Icons { icons, .. } => icons.len(),
-                Seg::Actions { icons, .. } => icons.len(),
-                Seg::Dots { count, .. } => *count,
-                Seg::Chips { colors, .. } => colors.len(),
-                Seg::Sep => 0,
-            })
-            .sum()
+        self.segs.iter().take(seg).map(seg_len).sum()
     }
 
-    /// 选中某一段里的一格（Icons/Dots/Chips 用；段型不匹配就什么都不做）。
+    /// 选中某一段里的一格（Icons/SizeDots/Palette 用；段型不匹配就什么都不做）。
     pub fn select(&mut self, seg: usize, cell: usize) {
         if let Some(s) = self.segs.get_mut(seg) {
             match s {
-                Seg::Icons { selected, .. } | Seg::Chips { selected, .. } => *selected = cell,
-                Seg::Dots { selected, .. } => *selected = cell,
+                Seg::Icons { selected, .. } | Seg::SizeDots { selected, .. } => *selected = cell,
+                Seg::Palette { selected, .. } if cell > 0 => *selected = Some(cell - 1),
                 _ => {}
             }
         }
@@ -352,7 +345,9 @@ impl Segments {
     pub fn cell_enabled(&self, flat: usize) -> bool {
         match self.locate(flat) {
             Some((si, ci)) => match self.segs.get(si) {
-                Some(Seg::Actions { enabled, .. }) => enabled.get(ci).copied().unwrap_or(false),
+                Some(Seg::Actions { enabled, .. } | Seg::Toggles { enabled, .. }) => {
+                    enabled.get(ci).copied().unwrap_or(false)
+                }
                 _ => true,
             },
             None => false,
@@ -363,7 +358,10 @@ impl Segments {
     pub fn action_id(&self, flat: usize) -> Option<&'static str> {
         match self.locate(flat) {
             Some((si, ci)) => match self.segs.get(si) {
-                Some(Seg::Actions { ids, .. }) => ids.get(ci).copied(),
+                Some(
+                    Seg::Actions { ids, .. } | Seg::Toggles { ids, .. } | Seg::Pills { ids, .. },
+                ) => ids.get(ci).copied(),
+                Some(Seg::Palette { .. }) if ci == 0 => Some("color_picker"),
                 _ => None,
             },
             None => None,
@@ -374,20 +372,40 @@ impl Segments {
     pub fn cell_name(&self, flat: usize) -> String {
         match self.locate(flat) {
             Some((si, ci)) => match self.segs.get(si) {
-                Some(Seg::Icons { names, .. }) | Some(Seg::Actions { names, .. }) => {
-                    names.get(ci).cloned().unwrap_or_default()
+                Some(
+                    Seg::Icons { names, .. }
+                    | Seg::Actions { names, .. }
+                    | Seg::Toggles { names, .. }
+                    | Seg::Pills { names, .. }
+                    | Seg::SizeDots { names, .. },
+                ) => names.get(ci).cloned().unwrap_or_default(),
+                Some(Seg::Palette {
+                    current_name,
+                    names,
+                    ..
+                }) => {
+                    if ci == 0 {
+                        current_name.clone()
+                    } else {
+                        names.get(ci - 1).cloned().unwrap_or_default()
+                    }
                 }
-                Some(Seg::Chips { names, .. }) => names.get(ci).cloned().unwrap_or_default(),
-                Some(Seg::Dots { name, count, .. }) => tr_fmt!(
-                    "{name} 第 {n} 档，共 {total} 档",
-                    name = name.as_str(),
-                    n = ci + 1,
-                    total = count
-                ),
                 _ => String::new(),
             },
             None => String::new(),
         }
+    }
+}
+
+fn seg_len(s: &Seg) -> usize {
+    match s {
+        Seg::Icons { icons, .. } | Seg::Actions { icons, .. } | Seg::Toggles { icons, .. } => {
+            icons.len()
+        }
+        Seg::Pills { labels, .. } => labels.len(),
+        Seg::SizeDots { values, .. } => values.len(),
+        Seg::Palette { colors, .. } => 1 + colors.len(),
+        Seg::Sep => 0,
     }
 }
 

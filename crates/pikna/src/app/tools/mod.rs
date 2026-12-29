@@ -196,6 +196,12 @@ enum Outcome {
     SaveText(String),
     /// 裁剪面板要把框出的这一块（图像里的左边、上边、宽、高，像素）钉在屏幕上，不裁。面板继续开着。
     Pin((usize, usize, usize, usize)),
+    /// Copy a composited bitmap directly to the clipboard (used by the annotation bar).
+    CopyBitmap(Box<Bitmap>),
+    /// Pin a composited bitmap directly to the screen (used by the annotation bar).
+    PinBitmap(Box<Bitmap>),
+    /// Commit the active annotation session and trigger Save immediately.
+    SaveAnnotated,
     /// 文件列表选定了翻页顺序里的第几项（从 0 数起）：关掉面板，转到它。
     Goto(usize),
     /// 命令面板选定了这条命令：关掉面板，执行它。
@@ -586,7 +592,12 @@ impl Tool {
     }
 
     /// 指针移动到 `p`：正在画面上拖动的话更新之，返回是否正在拖动。
+    #[cfg(test)]
     fn canvas_drag(&mut self, p: (f64, f64), view: &View) -> bool {
+        self.canvas_drag_with(p, view, false)
+    }
+
+    fn canvas_drag_with(&mut self, p: (f64, f64), view: &View, constrained: bool) -> bool {
         match &mut self.state {
             State::Watermark(_)
             | State::Resize(_)
@@ -598,7 +609,7 @@ impl Tool {
             | State::Files(_)
             | State::Palette(_)
             | State::Settings(_) => false,
-            State::Annotate(s) => s.drag_to(p, view),
+            State::Annotate(s) => s.drag_to(p, view, constrained),
             State::Rotate(s) => s.drag_to(p, &mut self.form),
             State::Perspective(s) => s.drag_to(p, view, &mut self.form),
             State::Filter(s) => s.drag_to(p, view, &mut self.form),
@@ -682,8 +693,7 @@ impl Tool {
             | State::Files(_)
             | State::Palette(_)
             | State::Settings(_) => CursorIcon::Default,
-            // 拉线、落笔：整个画面上都是十字
-            State::Annotate(s) => s.cursor(),
+            State::Annotate(s) => s.cursor(p, view),
             State::Rotate(_) => CursorIcon::Crosshair,
             State::Perspective(s) => s.cursor(p, view, em),
             State::Filter(s) => s.cursor(p, view),
