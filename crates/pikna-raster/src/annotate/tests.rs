@@ -1,4 +1,7 @@
-use crate::{dilated, Annotation, Bitmap};
+use crate::{
+    dilated, Annotation, Bitmap, CapStyle, CounterStyle, LineStyle, OutputFrame, PatchEffect,
+    PatchMask,
+};
 
 fn img(w: usize, h: usize) -> Bitmap {
     Bitmap::from_rgb8(w, h, &vec![32u8; w * h * 3])
@@ -380,4 +383,197 @@ fn alpha_over_with_mismatched_size_does_nothing() {
     let before = base.px.clone();
     base.alpha_over(&layer);
     assert_eq!(base.px, before);
+}
+
+#[test]
+fn all_line_styles_and_caps_render_valid_premultiplied_pixels() {
+    for style in LineStyle::ALL {
+        let mut layer = Bitmap::transparent(120, 40);
+        layer.draw_annotation(&Annotation::StyledPath {
+            points: vec![(8.0, 20.0), (112.0, 20.0)],
+            width: 3,
+            color: 0xFFE5_3935,
+            style,
+            start_cap: CapStyle::None,
+            end_cap: CapStyle::None,
+            square_tip: false,
+        });
+        assert_premultiplied(&layer);
+        let lit = (10..110).filter(|&x| layer.px[20 * 120 + x] != 0).count();
+        if style == LineStyle::Solid {
+            assert_eq!(lit, 100);
+        } else {
+            assert!(lit > 10 && lit < 95, "style {style:?} has gaps: lit={lit}");
+        }
+    }
+    for cap in CapStyle::ALL {
+        let mut layer = Bitmap::transparent(80, 40);
+        layer.draw_annotation(&Annotation::StyledPath {
+            points: vec![(16.0, 20.0), (64.0, 20.0)],
+            width: 2,
+            color: 0xFF1E_88E5,
+            style: LineStyle::Solid,
+            start_cap: cap,
+            end_cap: cap,
+            square_tip: false,
+        });
+        assert_premultiplied(&layer);
+        let lit = layer.px.iter().filter(|&&p| p != 0).count();
+        assert!(lit > 40, "cap {cap:?} rendered");
+    }
+}
+
+#[test]
+fn styled_rect_and_ellipse_support_fill_and_corner_radius() {
+    let mut filled_rect = Bitmap::transparent(60, 60);
+    filled_rect.draw_annotation(&Annotation::StyledRect {
+        x: 10.0,
+        y: 10.0,
+        w: 40.0,
+        h: 40.0,
+        width: 2,
+        color: 0xFF43_A047,
+        radius: 12.0,
+        filled: true,
+        style: LineStyle::Solid,
+    });
+    assert_premultiplied(&filled_rect);
+    // Center is filled, sharp corner (10, 10) is rounded away.
+    assert_eq!(filled_rect.px[30 * 60 + 30], 0xFF43_A047);
+    assert_eq!(filled_rect.px[10 * 60 + 10], 0);
+
+    let mut filled_ellipse = Bitmap::transparent(60, 60);
+    filled_ellipse.draw_annotation(&Annotation::StyledEllipse {
+        x: 10.0,
+        y: 10.0,
+        w: 40.0,
+        h: 30.0,
+        width: 2,
+        color: 0xFFFD_D835,
+        filled: true,
+        style: LineStyle::Dashed,
+    });
+    assert_premultiplied(&filled_ellipse);
+    assert_eq!(filled_ellipse.px[25 * 60 + 30], 0xFFFD_D835);
+    assert_eq!(filled_ellipse.px[10 * 60 + 10], 0);
+}
+
+#[test]
+fn text_box_counter_and_area_erasers_work_cleanly() {
+    let cov = vec![255u8; 8 * 10];
+    let mut layer = Bitmap::transparent(60, 40);
+    layer.draw_annotation(&Annotation::TextBox {
+        x: 12,
+        y: 10,
+        w: 8,
+        h: 10,
+        coverage: cov.clone(),
+        color: 0xFFE5_3935,
+        outline: Some((0xFFFF_FFFF, 1)),
+        bg_box: Some((0xFFE5_3935, 4)),
+        bold: true,
+        italic: true,
+    });
+    assert_premultiplied(&layer);
+    assert!(layer.px.iter().filter(|&&p| p != 0).count() > 120);
+
+    for style in CounterStyle::ALL {
+        let mut c_layer = Bitmap::transparent(60, 60);
+        c_layer.draw_annotation(&Annotation::Counter {
+            cx: 30.0,
+            cy: 30.0,
+            radius: 14.0,
+            color: 0xFFE5_3935,
+            style,
+            label_cov: cov.clone(),
+            label_w: 8,
+            label_h: 10,
+        });
+        assert_premultiplied(&c_layer);
+        assert!(c_layer.px.iter().filter(|&&p| p != 0).count() > 200);
+    }
+
+    // Rect and ellipse erasers punch clean holes.
+    let mut ink = Bitmap::transparent(40, 40);
+    ink.draw_annotation(&Annotation::StyledRect {
+        x: 4.0,
+        y: 4.0,
+        w: 32.0,
+        h: 32.0,
+        width: 1,
+        color: 0xFFFF_0000,
+        radius: 0.0,
+        filled: true,
+        style: LineStyle::Solid,
+    });
+    crate::erase_rect(&mut ink, 10.0, 10.0, 10.0, 10.0);
+    assert_eq!(ink.px[15 * 40 + 15], 0);
+    assert_ne!(ink.px[6 * 40 + 6], 0);
+    crate::erase_ellipse(&mut ink, 22.0, 22.0, 10.0, 10.0);
+    assert_eq!(ink.px[27 * 40 + 27], 0);
+    assert_premultiplied(&ink);
+}
+
+#[test]
+fn masked_blur_magnifier_and_output_frame_produce_valid_bitmaps() {
+    let mut base = Bitmap::transparent(80, 80);
+    for y in 0..80 {
+        for x in 0..80 {
+            let color = if (x / 8 + y / 8) % 2 == 0 {
+                0xFFFF_0000
+            } else {
+                0xFF00_00FF
+            };
+            base.px[y * 80 + x] = color;
+        }
+    }
+    base.opaque = true;
+
+    let (_, _, blur_patch) = crate::masked_patch(
+        &base,
+        (10, 10, 40, 40),
+        PatchEffect::Blur(30),
+        PatchMask::Ellipse,
+    )
+    .expect("blur ellipse patch");
+    assert!(!blur_patch.opaque);
+    assert_eq!(blur_patch.px[0], 0, "outside ellipse is transparent");
+    assert_ne!(blur_patch.px[20 * 40 + 20], 0, "inside ellipse is opaque");
+    assert_premultiplied(&blur_patch);
+
+    let (_, _, stroke_patch) = crate::masked_patch(
+        &base,
+        (10, 10, 40, 40),
+        PatchEffect::Mosaic(6),
+        PatchMask::Stroke {
+            points: &[(16.0, 20.0), (42.0, 35.0)],
+            width: 10,
+        },
+    )
+    .expect("freehand mosaic patch");
+    assert!(!stroke_patch.opaque);
+    assert_premultiplied(&stroke_patch);
+
+    let (_, _, mag) = crate::magnifier_patch(
+        &base,
+        (40.0, 40.0),
+        (10.0, 10.0, 40.0, 40.0),
+        2.0,
+        true,
+        0.0,
+    )
+    .expect("magnifier patch");
+    assert_eq!(mag.px[0], 0);
+    assert_ne!(mag.px[20 * 40 + 20], 0);
+    assert_premultiplied(&mag);
+
+    let framed = crate::apply_output_frame(
+        &base,
+        OutputFrame {
+            border: Some((2, 0xFF00_0000)),
+            shadow: Some((8, 0xCC00_0000)),
+        },
+    );
+    assert!(framed.w > base.w && framed.h > base.h);
+    assert_premultiplied(&framed);
 }

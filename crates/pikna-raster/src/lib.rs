@@ -21,8 +21,10 @@ mod transform;
 mod watermark;
 
 pub use annotate::{
-    annotate_sheet, auto_outline, dilated, erase_line, mosaic_region, outline_radius, rect_between,
-    Annotation,
+    annotate_sheet, annotate_sheet_framed, apply_output_frame, auto_outline, dilated,
+    erase_ellipse, erase_line, erase_rect, magnifier_patch, masked_patch, mosaic_region,
+    outline_radius, rect_between, Annotation, CapStyle, CounterStyle, LineStyle, OutputFrame,
+    PatchEffect, PatchMask,
 };
 pub use color::{Curve, ToSrgb};
 pub use difference::difference;

@@ -5,6 +5,12 @@
 
 use crate::{Bitmap, Fx};
 
+mod styled;
+pub use styled::{
+    apply_output_frame, erase_ellipse, erase_rect, magnifier_patch, masked_patch, CapStyle,
+    CounterStyle, LineStyle, OutputFrame, PatchEffect, PatchMask,
+};
+
 /// 一笔标注。
 #[derive(Clone, Debug, PartialEq)]
 pub enum Annotation {
@@ -61,6 +67,63 @@ pub enum Annotation {
         /// 描边 `(颜色, 半径)`：先把蒙版按半径膨胀（取邻域最大覆盖率）按这个颜色涂一遍，
         /// 再涂正文——浅色图上的浅字、深色图上的深字靠这一圈才立得住。`None` 不描。
         outline: Option<(u32, usize)>,
+    },
+    /// Styled line / arrow / polyline / pen / marker stroke with dash pattern and start/end caps.
+    StyledPath {
+        points: Vec<(f64, f64)>,
+        width: usize,
+        color: u32,
+        style: LineStyle,
+        start_cap: CapStyle,
+        end_cap: CapStyle,
+        square_tip: bool,
+    },
+    /// Rectangle or rounded rectangle (stroked with any line style or solid-filled).
+    StyledRect {
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        width: usize,
+        color: u32,
+        radius: f64,
+        filled: bool,
+        style: LineStyle,
+    },
+    /// Ellipse (stroked with any line style or solid-filled).
+    StyledEllipse {
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        width: usize,
+        color: u32,
+        filled: bool,
+        style: LineStyle,
+    },
+    /// Styled text mask with bold, italic, outline, and optional filled background box.
+    TextBox {
+        x: i32,
+        y: i32,
+        w: usize,
+        h: usize,
+        coverage: Vec<u8>,
+        color: u32,
+        outline: Option<(u32, usize)>,
+        bg_box: Option<(u32, usize)>,
+        bold: bool,
+        italic: bool,
+    },
+    /// Numbered counter badge (`①`, `②`, ...).
+    Counter {
+        cx: f64,
+        cy: f64,
+        radius: f64,
+        color: u32,
+        style: CounterStyle,
+        label_cov: Vec<u8>,
+        label_w: usize,
+        label_h: usize,
     },
 }
 
@@ -248,6 +311,73 @@ impl Bitmap {
                 }
                 mask(out, *x, *y, *w, *h, coverage, *color);
             }
+            Annotation::StyledPath {
+                points,
+                width,
+                color,
+                style,
+                start_cap,
+                end_cap,
+                square_tip,
+            } => styled::draw_styled_path(
+                out,
+                points,
+                *width,
+                *color,
+                *style,
+                *start_cap,
+                *end_cap,
+                *square_tip,
+            ),
+            Annotation::StyledRect {
+                x,
+                y,
+                w,
+                h,
+                width,
+                color,
+                radius,
+                filled,
+                style,
+            } => styled::draw_styled_rect(
+                out, *x, *y, *w, *h, *width, *color, *radius, *filled, *style,
+            ),
+            Annotation::StyledEllipse {
+                x,
+                y,
+                w,
+                h,
+                width,
+                color,
+                filled,
+                style,
+            } => styled::draw_styled_ellipse(out, *x, *y, *w, *h, *width, *color, *filled, *style),
+            Annotation::TextBox {
+                x,
+                y,
+                w,
+                h,
+                coverage,
+                color,
+                outline,
+                bg_box,
+                bold,
+                italic,
+            } => styled::draw_text_box(
+                out, *x, *y, *w, *h, coverage, *color, *outline, *bg_box, *bold, *italic,
+            ),
+            Annotation::Counter {
+                cx,
+                cy,
+                radius,
+                color,
+                style,
+                label_cov,
+                label_w,
+                label_h,
+            } => styled::draw_counter(
+                out, *cx, *cy, *radius, *color, *style, label_cov, *label_w, *label_h,
+            ),
         }
     }
 }
@@ -575,12 +705,29 @@ pub fn annotate_sheet(
     patches: &[(usize, usize, Bitmap)],
     ink: Option<(i32, i32, &Bitmap)>,
 ) -> Bitmap {
+    annotate_sheet_framed(base, patches, ink, OutputFrame::default())
+}
+
+/// Apply flattened annotation patches, ink overlay, and optional output border/shadow frame.
+pub fn annotate_sheet_framed(
+    base: &Bitmap,
+    patches: &[(usize, usize, Bitmap)],
+    ink: Option<(i32, i32, &Bitmap)>,
+    frame: OutputFrame,
+) -> Bitmap {
     let mut out = base.clone();
     for &(x, y, ref patch) in patches {
-        blit_copy(&mut out, x as i32, y as i32, patch);
+        if patch.opaque {
+            blit_copy(&mut out, x as i32, y as i32, patch);
+        } else {
+            blit_over(&mut out, x as i32, y as i32, patch);
+        }
     }
     if let Some((ox, oy, layer)) = ink {
         blit_over(&mut out, ox, oy, layer);
+    }
+    if !frame.is_empty() {
+        out = apply_output_frame(&out, frame);
     }
     out
 }
