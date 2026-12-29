@@ -154,6 +154,114 @@ pub fn swatch(c: &mut Canvas, at: (i32, i32), side: usize, color: (u32, u8), beh
     );
 }
 
+/// Split a trailing `" (shortcut)"` suffix so tooltips can render the shortcut
+/// hint in a muted/accent tone while keeping the primary label crisp.
+fn split_tooltip_shortcut(label: &str) -> (&str, Option<&str>) {
+    if let Some(rest) = label.strip_suffix(')') {
+        if let Some(idx) = rest.rfind(" (") {
+            let main = &label[..idx];
+            let key = &label[idx..];
+            if !main.is_empty() && key.len() > 3 {
+                return (main, Some(key));
+            }
+        }
+    }
+    (label, None)
+}
+
+/// Font size used for hover tooltips (slightly smaller than body text).
+pub fn tooltip_em(em: u32) -> u32 {
+    scaled(em, 0.90).max(11) as u32
+}
+
+/// Outer dimensions `(w, h)` of a hover tooltip pill for `label`.
+pub fn tooltip_size(text: &mut Text, em: u32, label: &str) -> (i32, i32) {
+    if label.is_empty() || !text.available() {
+        return (0, 0);
+    }
+    let tip_em = tooltip_em(em);
+    let pad_x = scaled(em, 0.55).max(6);
+    let pad_y = scaled(em, 0.30).max(4);
+    let w = text.width(label, tip_em) + 2 * pad_x;
+    let h = text.line_height(tip_em) + 2 * pad_y;
+    (w, h)
+}
+
+/// Paint a hover tooltip card at explicit top-left `(x, y)` inside `c`.
+/// When `rounded` is false (e.g. an opaque rectangular OS popup window), draws
+/// crisp square corners with a 1px edge so no corner pixels bleed outside.
+pub fn tooltip_at(
+    c: &mut Canvas,
+    text: &mut Text,
+    em: u32,
+    x: i32,
+    y: i32,
+    label: &str,
+    rounded: bool,
+) {
+    if label.is_empty() || !text.available() {
+        return;
+    }
+    let theme = c.theme;
+    let tip_em = tooltip_em(em);
+    let pad_x = scaled(em, 0.55).max(6);
+    let pad_y = scaled(em, 0.30).max(4);
+    let (w, h) = tooltip_size(text, em, label);
+    if rounded {
+        let radius = scaled(em, 0.3).max(3) as usize;
+        c.fill_round_rect(x, y, w as usize, h as usize, radius, theme.menu.panel_bg);
+        c.stroke_round_rect(x, y, w as usize, h as usize, radius, 1, theme.panel_edge);
+    } else {
+        c.fill_rect(x, y, w as usize, h as usize, theme.menu.panel_bg);
+        c.fill_rect(x, y, w as usize, 1, theme.panel_edge);
+        c.fill_rect(x, y + h - 1, w as usize, 1, theme.panel_edge);
+        c.fill_rect(x, y, 1, h as usize, theme.panel_edge);
+        c.fill_rect(x + w - 1, y, 1, h as usize, theme.panel_edge);
+    }
+    let ty = y + pad_y;
+    match split_tooltip_shortcut(label) {
+        (main, Some(key)) => {
+            text.draw(c, x + pad_x, ty, main, tip_em, theme.text);
+            let mw = text.width(main, tip_em);
+            text.draw(c, x + pad_x + mw, ty, key, tip_em, theme.muted);
+        }
+        (whole, None) => {
+            text.draw(c, x + pad_x, ty, whole, tip_em, theme.text);
+        }
+    }
+}
+
+/// Paint a hover tooltip anchored near `anchor = (ax, ay, aw, ah)`:
+/// prefers placing below the anchor and flips above if that would clip past
+/// the bottom edge, while clamping horizontally inside the canvas.
+pub fn tooltip(
+    c: &mut Canvas,
+    text: &mut Text,
+    em: u32,
+    anchor: (i32, i32, i32, i32),
+    label: &str,
+) {
+    if label.is_empty() || !text.available() {
+        return;
+    }
+    let (tw, th) = tooltip_size(text, em, label);
+    if tw <= 0 || th <= 0 {
+        return;
+    }
+    let gap = scaled(em, 0.35).max(4);
+    let margin = 4;
+    let (ax, ay, aw, ah) = anchor;
+    let max_x = (c.w as i32 - tw - margin).max(margin);
+    let x = (ax + (aw - tw) / 2).clamp(margin, max_x);
+    let below = ay + ah + gap;
+    let y = if below + th <= c.h as i32 - margin {
+        below
+    } else {
+        (ay - th - gap).max(margin)
+    };
+    tooltip_at(c, text, em, x, y, label, true);
+}
+
 /// 窗口正中的说明面板：一行标题（强调色）加折行的正文。
 pub fn notice(c: &mut Canvas, text: &mut Text, em: u32, title: &str, body: &str, accent: u32) {
     if !text.available() {
@@ -491,6 +599,25 @@ mod tests {
                 (0xFF3A_7BD5, 10),
                 SWATCH_BG,
             );
+        }
+    }
+
+    #[test]
+    fn tooltip_splits_shortcut_suffix_and_clamps_inside_canvas() {
+        assert_eq!(split_tooltip_shortcut("标注 (F4)"), ("标注", Some(" (F4)")));
+        assert_eq!(split_tooltip_shortcut("纯标签"), ("纯标签", None));
+        let mut text = Text::new();
+        if !text.available() {
+            return;
+        }
+        let (tw, th) = tooltip_size(&mut text, 14, "退出 (Esc)");
+        assert!(tw > 20 && th > 14);
+        // Right-edge anchor clamps horizontally and bottom-edge anchor flips above without panicking.
+        for anchor in [(0, 0, 36, 36), (185, 0, 36, 36), (10, 185, 36, 15)] {
+            let mut buf = vec![0xFF00_0000u32; 220 * 200];
+            let mut c = Canvas::with_theme(&mut buf, 220, 200, &DARK);
+            tooltip(&mut c, &mut text, 14, anchor, "退出 (Esc)");
+            assert!(lit(&buf) > 100);
         }
     }
 }

@@ -513,13 +513,32 @@ fn menu_items_show_the_keys_from_the_keymap() {
             }
         )
     );
+    let primary = if cfg!(target_os = "macos") {
+        "Cmd"
+    } else {
+        "Ctrl"
+    };
     assert_eq!(label(Action::Close), "退出\tEsc");
     assert_eq!(
         label(Action::Reveal),
+        format!("在文件管理器中显示\t{primary}+Shift+O")
+    );
+    assert_eq!(label(Action::Grayscale), format!("黑白\t{primary}+Shift+G"));
+    // Unbinding a command omits the shortcut tab suffix.
+    let mut problems = Vec::new();
+    let unbound = Keymap::configured(
+        &[binding("Mod+Shift+O", "")],
+        &[],
+        &mut problems,
+        crate::keymap::Preset::Vieas,
+    );
+    assert!(problems.is_empty());
+    let (u_entries, u_actions) = build(&Look::default(), &unbound, &[]);
+    assert_eq!(
+        label_of(&u_entries, &u_actions, Action::Reveal),
         "在文件管理器中显示",
         "没有键就不带提示"
     );
-    assert_eq!(label(Action::Grayscale), "黑白");
 }
 
 #[test]
@@ -969,10 +988,15 @@ fn the_wallpaper_item_follows_the_file_manager_one_and_is_greyed_out_without_a_p
     assert_eq!(at(Action::Properties), at(Action::Reveal) + 1);
     assert_eq!(at(Action::Wallpaper), at(Action::Properties) + 1);
     let id = at(Action::Wallpaper) as u32 + 1;
+    let primary = if cfg!(target_os = "macos") {
+        "Cmd"
+    } else {
+        "Ctrl"
+    };
     assert_eq!(
         find(&entries, id),
-        Some(("设为桌面壁纸".to_string(), false)),
-        "没有默认键，所以没有提示"
+        Some((format!("设为桌面壁纸\t{primary}+Shift+W"), false)),
+        "壁纸项带默认快捷键提示"
     );
 
     let look = Look {

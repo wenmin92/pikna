@@ -159,7 +159,7 @@ pub(super) fn open(names: Vec<String>, current: usize) -> Tool {
 impl State {
     pub(super) fn on_event(&mut self, form: &mut Form, ev: Event) -> Outcome {
         match ev {
-            Event::None => {}
+            Event::None | Event::Wheel { .. } => {}
             Event::Changed(QUERY) => self.refilter(form),
             Event::Changed(_) => {}
             Event::Button("go") => {

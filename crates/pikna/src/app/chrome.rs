@@ -4,7 +4,9 @@
 
 use std::time::{Duration, Instant};
 
+use crate::keymap::Keymap;
 use crate::ui::canvas::Canvas;
+use crate::ui::overlay;
 use crate::ui::text::Text;
 use crate::ui::toolbar::{self, Action, Layout, Look, Toolbar};
 
@@ -12,6 +14,8 @@ use crate::ui::toolbar::{self, Action, Layout, Look, Toolbar};
 const HIDE_DELAY: Duration = Duration::from_millis(500);
 /// 指针离开窗口后多久收起（比离开工具栏时短）。
 const LEAVE_DELAY: Duration = Duration::from_millis(150);
+/// Hover dwell before showing a toolbar button tooltip (#84).
+const TIP_DELAY: Duration = Duration::from_millis(320);
 
 #[derive(Default)]
 pub(super) struct Chrome {
@@ -26,6 +30,11 @@ pub(super) struct Chrome {
     visible: bool,
     hide_at: Option<Instant>,
     hover: Option<Action>,
+    /// When the tooltip for the currently hovered button should appear.
+    tip_at: Option<Instant>,
+    /// Whether the tooltip is currently shown (sliding across toolbar buttons
+    /// keeps it visible immediately without re-waiting).
+    tip_shown: bool,
     pressed: Option<Action>,
 }
 
@@ -63,6 +72,8 @@ impl Chrome {
             self.visible = self.pinned;
             self.hide_at = None;
             self.hover = None;
+            self.tip_at = None;
+            self.tip_shown = false;
             self.pressed = None;
         }
     }
@@ -74,6 +85,8 @@ impl Chrome {
         self.visible = on;
         self.hide_at = None;
         self.hover = None;
+        self.tip_at = None;
+        self.tip_shown = false;
         self.pressed = None;
     }
 
@@ -105,17 +118,38 @@ impl Chrome {
             self.visible = true;
             self.hide_at = None;
         }
+        let prev_hover = self.hover;
+        let prev_tip = self.tip_shown;
         self.hover = if self.visible && over_bar {
             lay.hit(pos.0, pos.1)
         } else {
             None
         };
-        (self.visible, self.hover) != before
+        if self.hover != prev_hover {
+            match self.hover {
+                Some(_) if prev_tip => {
+                    // Sliding between buttons keeps the tooltip live immediately.
+                    self.tip_shown = true;
+                    self.tip_at = None;
+                }
+                Some(_) => {
+                    self.tip_shown = false;
+                    self.tip_at = Some(now + TIP_DELAY);
+                }
+                None => {
+                    self.tip_shown = false;
+                    self.tip_at = None;
+                }
+            }
+        }
+        (self.visible, self.hover, self.tip_shown) != (before.0, before.1, prev_tip)
     }
 
     /// 指针离开了窗口。
     pub fn on_leave(&mut self, now: Instant) -> bool {
-        let changed = self.hover.take().is_some();
+        let changed = self.hover.take().is_some() || self.tip_shown;
+        self.tip_at = None;
+        self.tip_shown = false;
         if self.visible && !self.pinned {
             let due = now + self.leave_delay();
             self.hide_at = Some(self.hide_at.map_or(due, |t| t.min(due)));
@@ -123,21 +157,34 @@ impl Chrome {
         changed
     }
 
-    /// 到点收起。返回是否真的收起了。
+    /// 到点收起工具栏或弹出悬停提示。返回是否需要重绘。
     pub fn tick(&mut self, now: Instant) -> bool {
-        // 按住按钮期间不收，免得松手前条先没了
-        if self.pinned || self.pressed.is_some() || !self.hide_at.is_some_and(|t| now >= t) {
-            return false;
+        let mut changed = false;
+        if self.tip_at.is_some_and(|t| now >= t) {
+            self.tip_at = None;
+            if self.visible && self.hover.is_some() && self.pressed.is_none() {
+                self.tip_shown = true;
+                changed = true;
+            }
         }
-        self.visible = false;
-        self.hide_at = None;
-        self.hover = None;
-        true
+        // 按住按钮期间不收，免得松手前条先没了
+        if !self.pinned && self.pressed.is_none() && self.hide_at.is_some_and(|t| now >= t) {
+            self.visible = false;
+            self.hide_at = None;
+            self.hover = None;
+            self.tip_at = None;
+            self.tip_shown = false;
+            changed = true;
+        }
+        changed
     }
 
-    /// 需要在这个时刻被唤醒检查一次。
+    /// 需要在这个时刻被唤醒检查一次（收起工具栏或弹出悬停提示）。
     pub fn wake_at(&self) -> Option<Instant> {
-        self.hide_at
+        match (self.hide_at, self.tip_at) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
 
     /// `pos` 处的按钮（工具栏可见时才有）。
@@ -156,6 +203,8 @@ impl Chrome {
 
     pub fn press(&mut self, action: Action) {
         self.pressed = Some(action);
+        self.tip_at = None;
+        self.tip_shown = false;
     }
 
     /// 松开按钮，返回刚才按下的那个。
@@ -184,10 +233,20 @@ impl Chrome {
         self.hide_at = Some(now + stay);
         // 按钮换了一套，原来悬停与按下的那个按钮已经不在了
         self.hover = None;
+        self.tip_at = None;
+        self.tip_shown = false;
         self.pressed = None;
     }
 
-    pub fn draw(&mut self, c: &mut Canvas, text: &mut Text, em: u32, base: Look) {
+    pub fn draw(
+        &mut self,
+        c: &mut Canvas,
+        text: &mut Text,
+        em: u32,
+        base: Look,
+        keymap: &Keymap,
+        allow_tip: bool,
+    ) {
         if !self.visible {
             return;
         }
@@ -198,6 +257,24 @@ impl Chrome {
             ..base
         };
         self.toolbar.draw(c, text, em, &lay, &look);
+        if allow_tip && self.tip_shown && self.pressed.is_none() {
+            if let Some(action) = self.hover {
+                if let Some(cell) = lay.cells.iter().find(|cell| cell.action == action) {
+                    let (row, tail) = base.bar().buttons();
+                    if let Some((_, face)) =
+                        row.iter().chain(tail.iter()).find(|(a, _)| *a == action)
+                    {
+                        if let Some(name) = toolbar::button_name(action, *face) {
+                            let label = match keymap.hint(action) {
+                                Some(key) => format!("{name} ({key})"),
+                                None => name,
+                            };
+                            overlay::tooltip(c, text, em, (cell.x, 0, cell.w, lay.bar_h), &label);
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -275,10 +352,13 @@ mod tests {
         assert!(c.visible && c.hover.is_none());
         assert_eq!(c.wake_at(), Some(now + HIDE_DELAY));
         assert!(!c.tick(now + HIDE_DELAY / 2));
-        // 回到条上：取消收起
+        // 回到条上：取消收起（但按钮悬停会挂上 tooltip 定时）
         c.on_move((5, 5), &l, HOT, true, now + HIDE_DELAY / 2);
-        assert_eq!(c.wake_at(), None);
-        assert!(!c.tick(now + HIDE_DELAY * 2));
+        assert_eq!(c.hide_at, None);
+        assert_eq!(c.wake_at(), Some(now + HIDE_DELAY / 2 + TIP_DELAY));
+        // 到点触发的是悬停提示，工具栏仍保持可见
+        assert!(c.tick(now + HIDE_DELAY * 2));
+        assert!(c.visible && c.tip_shown);
         // 再离开并等到点
         c.on_move((5, l.bar_h + 40), &l, HOT, true, now + HIDE_DELAY * 2);
         assert!(c.tick(now + HIDE_DELAY * 4));
@@ -401,10 +481,11 @@ mod tests {
         let (mut c, now) = (Chrome::default(), Instant::now());
         let l = lay();
         c.reveal_for(now, Duration::from_secs(2));
-        // 指针移到条上：取消定时收起
+        // 指针移到条上：取消定时收起（按钮悬停挂上 tooltip 定时）
         c.on_move((5, 5), &l, HOT, true, now + Duration::from_secs(1));
-        assert_eq!(c.wake_at(), None);
-        assert!(!c.tick(now + Duration::from_secs(60)));
+        assert_eq!(c.hide_at, None);
+        assert!(c.tick(now + Duration::from_secs(60)));
+        assert!(c.visible && c.tip_shown);
         // 离开条之后照常稍等片刻收起
         c.on_move(
             (5, l.bar_h + 40),
@@ -414,6 +495,25 @@ mod tests {
             now + Duration::from_secs(61),
         );
         assert!(c.tick(now + Duration::from_secs(62)));
+    }
+
+    #[test]
+    fn hovering_a_button_shows_tooltip_after_dwell_and_slides_immediately() {
+        let (mut c, now) = (Chrome::default(), Instant::now());
+        let l = lay();
+        c.on_move((5, 5), &l, HOT, true, now);
+        assert!(!c.tip_shown);
+        assert!(!c.tick(now + TIP_DELAY / 2));
+        assert!(c.tick(now + TIP_DELAY));
+        assert!(c.tip_shown);
+        // Sliding onto the neighboring button keeps the tooltip live immediately.
+        c.on_move((l.cells[1].x + 5, 5), &l, HOT, true, now + TIP_DELAY);
+        assert_eq!(c.hover, Some(Action::Next));
+        assert!(c.tip_shown);
+        assert_eq!(c.tip_at, None);
+        // Leaving the window hides the tooltip immediately.
+        c.on_leave(now + TIP_DELAY);
+        assert!(!c.tip_shown);
     }
 
     #[test]

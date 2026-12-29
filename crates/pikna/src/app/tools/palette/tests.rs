@@ -235,8 +235,33 @@ fn the_shortcut_is_written_at_the_right_of_each_row() {
         hint_of("裁剪"),
         Keymap::defaults().hint(Action::Crop).unwrap()
     );
-    // 没有键的命令右边是空的
-    assert_eq!(hint_of("导出全部帧"), "");
+    assert_eq!(
+        hint_of("导出全部帧"),
+        Keymap::defaults().hint(Action::ExportFrames).unwrap()
+    );
+    // 取消了默认键的命令右边是空的
+    let mut problems = Vec::new();
+    let unbound = Keymap::configured(
+        &[crate::config::Binding {
+            trigger: "Mod+Shift+E".to_string(),
+            command: String::new(),
+            line: 1,
+        }],
+        &[],
+        &mut problems,
+        crate::keymap::Preset::Vieas,
+    );
+    assert!(problems.is_empty());
+    let u_entries = entries(&Look::default(), &unbound, &[]);
+    let u_tool = open(u_entries, Vec::new());
+    let u_rows = listed(&u_tool);
+    let u_hint = u_rows
+        .iter()
+        .find(|r| r.0 == "导出全部帧")
+        .unwrap()
+        .1
+        .as_str();
+    assert_eq!(u_hint, "");
 }
 
 #[test]

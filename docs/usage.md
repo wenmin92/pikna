@@ -357,9 +357,9 @@ Windows 自带的引擎一次只认一种语言，所以每种要认的语言（
 | `zoom-in` | 放大 | `+` `=` `Ctrl++` `Ctrl+=` `Ctrl+wheel:up` `Up` `wheel:up` |
 | `fit` | 适应窗口，再按一次回到实际大小 | `0` `Ctrl+0` `F` `mouse:middle` |
 | `actual` | 实际大小 (100%) | `1` `Ctrl+1` |
-| `fit-width` | 适应宽度：宽刚好占满窗口，长图往下拖着看 | （没有） |
-| `fit-height` | 适应高度：高刚好占满窗口，宽图往右拖着看 | （没有） |
-| `fill` | 填满窗口：缩到不留空白，图的一条轴会超出去 | （没有） |
+| `fit-width` | 适应宽度：宽刚好占满窗口，长图往下拖着看 | `2` `Ctrl+2` |
+| `fit-height` | 适应高度：高刚好占满窗口，宽图往右拖着看 | `3` `Ctrl+3` |
+| `fill` | 填满窗口：缩到不留空白，图的一条轴会超出去 | `4` `Ctrl+4` |
 | `pan-left` | 向左平移：图比窗口大时往图的左边看一段（窗口宽的十分之一），长按连续滚动 | `Alt+Left` |
 | `pan-right` | 向右平移：往图的右边看一段 | `Alt+Right` |
 | `pan-up` | 向上平移：往图的上边看一段（窗口高的十分之一） | `Alt+Up` |
@@ -381,33 +381,33 @@ Windows 自带的引擎一次只认一种语言，所以每种要认的语言（
 | `flip-h` | 水平翻转 | `H` |
 | `flip-v` | 垂直翻转 | `V` |
 | `rotate-any` | 任意角度旋转（可以拉直歪了的照片） | `Shift+R` |
-| `perspective` | 透视校正（拖四个角，把拍歪的建筑、文档拉正） | （没有） |
+| `perspective` | 透视校正（拖四个角，把拍歪的建筑、文档拉正） | `Shift+P` |
 | `crop` | 裁剪 | `C` |
 | `resize` | 缩放 | `Ctrl+R` |
-| `expand` | 扩展画布（四边加边，或补成某个宽高比） | （没有） |
-| `annotate` | 标注（画笔、记号笔、文字、箭头、形状、马赛克与橡皮擦；画完可微调，关闭时一步进历史） | （没有） |
-| `watermark` | 水印（单行文字或图片、不透明度、九宫格位置与边距） | （没有） |
+| `expand` | 扩展画布（四边加边，或补成某个宽高比） | `Ctrl+E` |
+| `annotate` | 标注（画笔、记号笔、文字、箭头、形状、马赛克与橡皮擦；画完可微调，关闭时一步进历史） | `F4` `Shift+A` |
+| `watermark` | 水印（单行文字或图片、不透明度、九宫格位置与边距） | `W` |
 | `adjust` | 色彩校正 | `A` |
-| `levels` | 色阶（按通道调黑点、白点与伽马，可以自动取） | （没有） |
-| `tone` | 明暗域（分别调暗部与亮部的明度） | （没有） |
-| `balance` | 色彩平衡（青—红、洋红—绿、黄—蓝） | （没有） |
+| `levels` | 色阶（按通道调黑点、白点与伽马，可以自动取） | `Shift+L` |
+| `tone` | 明暗域（分别调暗部与亮部的明度） | `Shift+B` |
+| `balance` | 色彩平衡（青—红、洋红—绿、黄—蓝） | `Ctrl+B` |
 | `blur` | 模糊 | `B` |
 | `sharpen` | 锐化 | `S` |
-| `mosaic` | 马赛克 | （没有） |
-| `posterize` | 色调分离 | （没有） |
-| `denoise` | 降噪（中值滤波） | （没有） |
-| `soft-focus` | 柔焦 | （没有） |
-| `diffuse` | 扩散 | （没有） |
-| `oil-paint` | 油画 | （没有） |
-| `color-filter` | 颜色滤镜（蒙一层色调，明暗不变） | （没有） |
-| `replace-color` | 替换颜色（可在图上点选要替换的颜色） | （没有） |
-| `grayscale` | 黑白 | （没有） |
-| `sepia` | 棕褐色 | （没有） |
-| `invert` | 反色 | （没有） |
-| `emboss` | 浮雕 | （没有） |
-| `edges` | 提取边缘 | （没有） |
-| `equalize` | 均衡化（把明暗分布拉匀） | （没有） |
-| `auto-levels` | 自动色阶（各通道把最暗与最亮的 0.5% 以外的范围拉满，一点即用） | （没有） |
+| `mosaic` | 马赛克 | `M` |
+| `posterize` | 色调分离 | `Alt+P` |
+| `denoise` | 降噪（中值滤波） | `Alt+N` |
+| `soft-focus` | 柔焦 | `Alt+F` |
+| `diffuse` | 扩散 | `Alt+U` |
+| `oil-paint` | 油画 | `Alt+O` |
+| `color-filter` | 颜色滤镜（蒙一层色调，明暗不变） | `Alt+C` |
+| `replace-color` | 替换颜色（可在图上点选要替换的颜色） | `Alt+R` |
+| `grayscale` | 黑白 | `Ctrl+Shift+G` |
+| `sepia` | 棕褐色 | `Alt+S` |
+| `invert` | 反色 | `Ctrl+Shift+I` |
+| `emboss` | 浮雕 | `Alt+M` |
+| `edges` | 提取边缘 | `Alt+X` |
+| `equalize` | 均衡化（把明暗分布拉匀） | `Alt+E` |
+| `auto-levels` | 自动色阶（各通道把最暗与最亮的 0.5% 以外的范围拉满，一点即用） | `Ctrl+Shift+L` |
 | `undo` | 撤销 | `Ctrl+Z` |
 | `redo` | 重做 | `Ctrl+Shift+Z` `Ctrl+Y` |
 | `info` | 常驻信息条开关 | `I` |
@@ -425,28 +425,28 @@ Windows 自带的引擎一次只认一种语言，所以每种要认的语言（
 | `pause` | 动画暂停 / 继续播放 | `P` |
 | `frame-prev` | 动画退一帧（会暂停）；多页文档退一页 | `,` `<` |
 | `frame-next` | 动画进一帧（会暂停）；多页文档进一页 | `.` `>` |
-| `export-frames` | 导出全部帧：把动画的每一帧各存成一个 PNG，放进所选文件夹里新建的“名字-frames”文件夹 | （没有） |
+| `export-frames` | 导出全部帧：把动画的每一帧各存成一个 PNG，放进所选文件夹里新建的“名字-frames”文件夹 | `Ctrl+Shift+E` |
 | `on-top` | 窗口置顶开关 | `Ctrl+T` |
 | `copy` | 复制图像到剪贴板 | `Ctrl+Insert` `Ctrl+C` |
 | `save-over` | 覆盖保存：把改过的图写回原文件，格式与质量照另存为上次的选项（原文件先进回收站） | `Ctrl+Alt+S` |
 | `copy-file` | 复制文件到剪贴板 | `Ctrl+Shift+C` |
 | `cut-file` | 剪切文件：放进剪贴板，到文件管理器里粘贴时才移动（macOS 是复制，访达里按 Option+Command+V 移动） | `Ctrl+X` |
 | `copy-path` | 复制文件路径到剪贴板（文字） | `Ctrl+L` |
-| `reveal` | 在文件管理器中显示 | （没有） |
+| `reveal` | 在文件管理器中显示 | `Ctrl+Shift+O` |
 | `properties` | 文件属性：打开系统自带的属性窗口（Windows 的“属性”、macOS 的“显示简介”） | `Alt+Enter` `Ctrl+I` |
 | `reload` | 重新载入：重新读文件夹，再从文件里重新解码这一张（文件在别处改过之后用，没存的修改会放弃） | `Ctrl+Shift+R` |
-| `center-window` | 把窗口挪到屏幕工作区的正中 | （没有） |
-| `minimize` | 窗口最小化 | （没有） |
-| `wallpaper` | 把正在看的图设为桌面壁纸（没改动过的 JPEG、PNG、BMP 原样拷一份用，其余转成 PNG） | （没有） |
+| `center-window` | 把窗口挪到屏幕工作区的正中 | `Shift+C` |
+| `minimize` | 窗口最小化 | `Ctrl+M` |
+| `wallpaper` | 把正在看的图设为桌面壁纸（没改动过的 JPEG、PNG、BMP 原样拷一份用，其余转成 PNG） | `Ctrl+Shift+W` |
 | `print` | 打印（Windows 打开“打印图片”向导，其他系统送到默认打印机） | `Ctrl+P` |
-| `sort-name` | 翻页顺序：按名称排 | （没有） |
-| `sort-date` | 翻页顺序：按修改时间排 | （没有） |
-| `sort-size` | 翻页顺序：按大小排 | （没有） |
-| `sort-ext` | 翻页顺序：按扩展名排（同一种格式排在一起） | （没有） |
-| `sort-created` | 翻页顺序：按创建时间排 | （没有） |
-| `sort-taken` | 翻页顺序：按拍摄日期排（EXIF，没有日期的排在最后） | （没有） |
-| `sort-random` | 翻页顺序：随机（每按一次重新洗牌） | （没有） |
-| `sort-reverse` | 翻页顺序：倒序开关 | （没有） |
+| `sort-name` | 翻页顺序：按名称排 | `Alt+1` |
+| `sort-date` | 翻页顺序：按修改时间排 | `Alt+2` |
+| `sort-size` | 翻页顺序：按大小排 | `Alt+3` |
+| `sort-ext` | 翻页顺序：按扩展名排（同一种格式排在一起） | `Alt+4` |
+| `sort-created` | 翻页顺序：按创建时间排 | `Alt+5` |
+| `sort-taken` | 翻页顺序：按拍摄日期排（EXIF，没有日期的排在最后） | `Alt+6` |
+| `sort-random` | 翻页顺序：随机（每按一次重新洗牌） | `Alt+7` |
+| `sort-reverse` | 翻页顺序：倒序开关 | `Alt+8` |
 | `delete` | 删除当前文件（放进回收站） | `Delete` |
 | `rename` | 重命名当前文件 | `F2` |
 | `batch-rename` | 批量重命名：按规则给这个文件夹里的全部图像改名，先预览，改完可撤销 | `Shift+F2` |
@@ -456,14 +456,14 @@ Windows 自带的引擎一次只认一种语言，所以每种要认的语言（
 | `settings` | 设置窗口（常规、快捷键、外部工具） | `Ctrl+,` |
 | `help` | 操作一览：现在生效的快捷键与鼠标操作（新手看这个） | `?` `F1` |
 | `palette` | 命令面板：搜索全部命令（名称、说明、命令名、按键都能搜），回车执行 | `Ctrl+Shift+P` |
-| `edit-config` | 用文本编辑器打开配置文件 | （没有） |
-| `set-default` | 设为默认看图软件 | （没有） |
-| `check-update` | 检查更新：请系统的 curl 向 GitHub 查一次有没有新版本，有就领去下载页；只有点了才查，什么也不上传 | （没有） |
+| `edit-config` | 用文本编辑器打开配置文件 | `Ctrl+Alt+,` |
+| `set-default` | 设为默认看图软件 | `Shift+Alt+D` |
+| `check-update` | 检查更新：请系统的 curl 向 GitHub 查一次有没有新版本，有就领去下载页；只有点了才查，什么也不上传 | `Ctrl+Shift+U` |
 | `edit-view` | 编辑视图开关：工具栏换成编辑用的那一套，随时能对比原图 | `Tab` |
 | `compare` | 对比：这张图、原图（定着参照时是参照图）、左右分屏（拖中间的线调位置）、差异轮流切换 | `D` |
 | `set-reference` | 把眼前这张图定为对比参照：翻到别的图上也留着，按对比的键就能和它比 | `Shift+D` |
-| `clear-reference` | 取消对比参照：对比又只和这张图改动之前的原图比 | （没有） |
-| `compare-with` | 与另一张图对比：挑一个图像文件定为对比参照，立刻左右分屏 | （没有） |
+| `clear-reference` | 取消对比参照：对比又只和这张图改动之前的原图比 | `Alt+D` |
+| `compare-with` | 与另一张图对比：挑一个图像文件定为对比参照，立刻左右分屏 | `Ctrl+Shift+D` |
 | `tool1` … `tool8` | 启动对应的外部工具 | （没有） |
 
 拖动的默认命令：`mouse:left-drag` 是 `move-window`，`mouse:right-drag` 是 `pan`（这是 `vieas` 预设的底表；在 `[keys]` 里写 `preset = "general"` 就换成通用预设的底表：左键拖动 `pan`、双击左键 `fullscreen`，键盘绑定两边相同，你自己写过的绑定在预设之上照常生效）；拖动的命令可选 `move-window`、`pan`、`zoom-region`（拖出一个框，放大到框里的区域）和 `none`。另外按住 `Ctrl`（macOS 是 `Cmd`）拖左键，总是拖框放大，按住 `Alt` 拖左键总是移动窗口，这两个不用配置、也不随预设变。

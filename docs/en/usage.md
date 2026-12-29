@@ -357,9 +357,9 @@ If you would rather not browse this table, press `F1` in the window to see the k
 | `zoom-in` | Zoom in | `+` `=` `Ctrl++` `Ctrl+=` `Ctrl+wheel:up` `Up` `wheel:up` |
 | `fit` | Fit to window; press again to return to actual size | `0` `Ctrl+0` `F` `mouse:middle` |
 | `actual` | Actual size (100%) | `1` `Ctrl+1` |
-| `fit-width` | Fit width: the width exactly fills the window; drag down to read a tall image | (none) |
-| `fit-height` | Fit height: the height exactly fills the window; drag right to see a wide image | (none) |
-| `fill` | Fill window: scale until no blank space is left; one axis of the image will extend past the window | (none) |
+| `fit-width` | Fit width: the width exactly fills the window; drag down to read a tall image | `2` `Ctrl+2` |
+| `fit-height` | Fit height: the height exactly fills the window; drag right to see a wide image | `3` `Ctrl+3` |
+| `fill` | Fill window: scale until no blank space is left; one axis of the image will extend past the window | `4` `Ctrl+4` |
 | `pan-left` | Pan left: when the image is larger than the window, look a step to the left (a tenth of the window width); hold the key to keep scrolling | `Alt+Left` |
 | `pan-right` | Pan right: look a step to the right | `Alt+Right` |
 | `pan-up` | Pan up: look a step toward the top (a tenth of the window height) | `Alt+Up` |
@@ -381,33 +381,33 @@ If you would rather not browse this table, press `F1` in the window to see the k
 | `flip-h` | Flip horizontally | `H` |
 | `flip-v` | Flip vertically | `V` |
 | `rotate-any` | Rotate by any angle (to straighten a tilted photo) | `Shift+R` |
-| `perspective` | Perspective correction (drag the four corners to straighten buildings or documents shot at an angle) | (none) |
+| `perspective` | Perspective correction (drag the four corners to straighten buildings or documents shot at an angle) | `Shift+P` |
 | `crop` | Crop | `C` |
 | `resize` | Resize | `Ctrl+R` |
-| `expand` | Expand canvas (add borders on the four sides, or pad to a given aspect ratio) | (none) |
-| `annotate` | Annotate (pen, marker, text, arrow, shapes, mosaic and eraser; strokes can be adjusted after drawing, and everything becomes a single undoable step when the panel closes) | (none) |
-| `watermark` | Watermark (single-line text or image, opacity, nine-grid position, and margin) | (none) |
+| `expand` | Expand canvas (add borders on the four sides, or pad to a given aspect ratio) | `Ctrl+E` |
+| `annotate` | Annotate (pen, marker, text, arrow, shapes, mosaic and eraser; strokes can be adjusted after drawing, and everything becomes a single undoable step when the panel closes) | `F4` `Shift+A` |
+| `watermark` | Watermark (single-line text or image, opacity, nine-grid position, and margin) | `W` |
 | `adjust` | Color correction | `A` |
-| `levels` | Levels (set the black point, white point and gamma per channel; they can be detected automatically) | (none) |
-| `tone` | Shadows and highlights (adjust the brightness of dark and bright areas separately) | (none) |
-| `balance` | Color balance (cyan–red, magenta–green, yellow–blue) | (none) |
+| `levels` | Levels (set the black point, white point and gamma per channel; they can be detected automatically) | `Shift+L` |
+| `tone` | Shadows and highlights (adjust the brightness of dark and bright areas separately) | `Shift+B` |
+| `balance` | Color balance (cyan–red, magenta–green, yellow–blue) | `Ctrl+B` |
 | `blur` | Blur | `B` |
 | `sharpen` | Sharpen | `S` |
-| `mosaic` | Mosaic | (none) |
-| `posterize` | Posterize | (none) |
-| `denoise` | Denoise (median filter) | (none) |
-| `soft-focus` | Soft focus | (none) |
-| `diffuse` | Diffuse | (none) |
-| `oil-paint` | Oil paint | (none) |
-| `color-filter` | Color filter (tints the image; brightness stays the same) | (none) |
-| `replace-color` | Replace color (click on the image to pick the color to replace) | (none) |
-| `grayscale` | Black and white | (none) |
-| `sepia` | Sepia | (none) |
-| `invert` | Invert | (none) |
-| `emboss` | Emboss | (none) |
-| `edges` | Find edges | (none) |
-| `equalize` | Equalize (even out the distribution of light and dark) | (none) |
-| `auto-levels` | Auto levels (stretches each channel to its full range, ignoring the darkest and brightest 0.5%; one click and done) | (none) |
+| `mosaic` | Mosaic | `M` |
+| `posterize` | Posterize | `Alt+P` |
+| `denoise` | Denoise (median filter) | `Alt+N` |
+| `soft-focus` | Soft focus | `Alt+F` |
+| `diffuse` | Diffuse | `Alt+U` |
+| `oil-paint` | Oil paint | `Alt+O` |
+| `color-filter` | Color filter (tints the image; brightness stays the same) | `Alt+C` |
+| `replace-color` | Replace color (click on the image to pick the color to replace) | `Alt+R` |
+| `grayscale` | Black and white | `Ctrl+Shift+G` |
+| `sepia` | Sepia | `Alt+S` |
+| `invert` | Invert | `Ctrl+Shift+I` |
+| `emboss` | Emboss | `Alt+M` |
+| `edges` | Find edges | `Alt+X` |
+| `equalize` | Equalize (even out the distribution of light and dark) | `Alt+E` |
+| `auto-levels` | Auto levels (stretches each channel to its full range, ignoring the darkest and brightest 0.5%; one click and done) | `Ctrl+Shift+L` |
 | `undo` | Undo | `Ctrl+Z` |
 | `redo` | Redo | `Ctrl+Shift+Z` `Ctrl+Y` |
 | `info` | Toggle the always-on info bar | `I` |
@@ -425,28 +425,28 @@ If you would rather not browse this table, press `F1` in the window to see the k
 | `pause` | Pause / resume the animation | `P` |
 | `frame-prev` | Step the animation back one frame (it pauses); for a multi-page document, go back one page | `,` `<` |
 | `frame-next` | Step the animation forward one frame (it pauses); for a multi-page document, go forward one page | `.` `>` |
-| `export-frames` | Export all frames: save every frame of the animation as a PNG, in a new “name-frames” folder inside the folder you choose | (none) |
+| `export-frames` | Export all frames: save every frame of the animation as a PNG, in a new “name-frames” folder inside the folder you choose | `Ctrl+Shift+E` |
 | `on-top` | Toggle always on top | `Ctrl+T` |
 | `copy` | Copy the image to the clipboard | `Ctrl+Insert` `Ctrl+C` |
 | `save-over` | Overwrite: write the edited image back to the original file, using the format and quality of the last Save as (the original goes to the Recycle Bin first) | `Ctrl+Alt+S` |
 | `copy-file` | Copy the file to the clipboard | `Ctrl+Shift+C` |
 | `cut-file` | Cut file: put it on the clipboard; it is only moved when you paste in the file manager (on macOS it is copied; press Option+Command+V in Finder to move) | `Ctrl+X` |
 | `copy-path` | Copy the file path to the clipboard (as text) | `Ctrl+L` |
-| `reveal` | Show in the file manager | (none) |
+| `reveal` | Show in the file manager | `Ctrl+Shift+O` |
 | `properties` | File properties: open the system’s own properties window (Properties on Windows, Get Info on macOS) | `Alt+Enter` `Ctrl+I` |
 | `reload` | Reload: re-read the folder and decode this image from the file again (use it after the file was changed elsewhere; unsaved edits are discarded) | `Ctrl+Shift+R` |
-| `center-window` | Move the window to the center of the screen’s work area | (none) |
-| `minimize` | Minimize window | (none) |
-| `wallpaper` | Set this image as the wallpaper (unmodified JPEG, PNG and BMP files are copied as they are; everything else is converted to PNG) | (none) |
+| `center-window` | Move the window to the center of the screen’s work area | `Shift+C` |
+| `minimize` | Minimize window | `Ctrl+M` |
+| `wallpaper` | Set this image as the wallpaper (unmodified JPEG, PNG and BMP files are copied as they are; everything else is converted to PNG) | `Ctrl+Shift+W` |
 | `print` | Print (opens the Print Pictures wizard on Windows; on other systems sends it to the default printer) | `Ctrl+P` |
-| `sort-name` | Sort order: by name | (none) |
-| `sort-date` | Sort order: by modified time | (none) |
-| `sort-size` | Sort order: by size | (none) |
-| `sort-ext` | Sort order: by extension (files of the same format stay together) | (none) |
-| `sort-created` | Sort order: by created time | (none) |
-| `sort-taken` | Sort order: by date taken (EXIF; images without a date go last) | (none) |
-| `sort-random` | Sort order: random (reshuffled each time you press it) | (none) |
-| `sort-reverse` | Sort order: toggle reverse | (none) |
+| `sort-name` | Sort order: by name | `Alt+1` |
+| `sort-date` | Sort order: by modified time | `Alt+2` |
+| `sort-size` | Sort order: by size | `Alt+3` |
+| `sort-ext` | Sort order: by extension (files of the same format stay together) | `Alt+4` |
+| `sort-created` | Sort order: by created time | `Alt+5` |
+| `sort-taken` | Sort order: by date taken (EXIF; images without a date go last) | `Alt+6` |
+| `sort-random` | Sort order: random (reshuffled each time you press it) | `Alt+7` |
+| `sort-reverse` | Sort order: toggle reverse | `Alt+8` |
 | `delete` | Delete the current file (moves it to the Recycle Bin) | `Delete` |
 | `rename` | Rename the current file | `F2` |
 | `batch-rename` | Batch rename: rename every image in this folder by a rule; you get a preview first, and the result can be undone | `Shift+F2` |
@@ -456,14 +456,14 @@ If you would rather not browse this table, press `F1` in the window to see the k
 | `settings` | Settings window (General, Shortcuts, External tools) | `Ctrl+,` |
 | `help` | Controls: the shortcuts and mouse actions in effect now (start here if you are new) | `?` `F1` |
 | `palette` | Command palette: search every command (by name, description, command name or key), then press Enter to run it | `Ctrl+Shift+P` |
-| `edit-config` | Open the config file in an editor | (none) |
-| `set-default` | Set as default viewer | (none) |
-| `check-update` | Check for updates: ask GitHub once via the system curl whether a newer version exists, with the download page offered if so; only checks when invoked, uploads nothing | (none) |
+| `edit-config` | Open the config file in an editor | `Ctrl+Alt+,` |
+| `set-default` | Set as default viewer | `Shift+Alt+D` |
+| `check-update` | Check for updates: ask GitHub once via the system curl whether a newer version exists, with the download page offered if so; only checks when invoked, uploads nothing | `Ctrl+Shift+U` |
 | `edit-view` | Toggle the edit view: the toolbar switches to the editing set, and you can compare with the original at any time | `Tab` |
 | `compare` | Compare: cycle through this image, the original (the reference when one is set), a left/right split (drag the middle line to move it), and the difference view | `D` |
 | `set-reference` | Set the current image as the compare reference: it stays when you move to other images, and the Compare key then compares against it | `Shift+D` |
-| `clear-reference` | Clear the compare reference: Compare again uses only this image’s original before edits | (none) |
-| `compare-with` | Compare with another image: pick an image file as the reference and split the view left/right at once | (none) |
+| `clear-reference` | Clear the compare reference: Compare again uses only this image’s original before edits | `Alt+D` |
+| `compare-with` | Compare with another image: pick an image file as the reference and split the view left/right at once | `Ctrl+Shift+D` |
 | `tool1` … `tool8` | Launch the matching external tool | (none) |
 
 The default commands for dragging: `mouse:left-drag` is `move-window` and `mouse:right-drag` is `pan` (this is the base table of the `vieas` preset; writing `preset = "general"` under `[keys]` switches to the base table of the general preset: left-drag `pan` and double-click `fullscreen`, with the keyboard bindings the same on both, and bindings you wrote yourself still apply on top of the preset); the choices are `move-window`, `pan`, `zoom-region` (drag out a box and zoom into it) and `none`. Also, holding `Ctrl` (`Cmd` on macOS) while dragging with the left button always drags out a box to zoom into, and holding `Alt` while dragging with the left button always moves the window; neither needs configuring nor changes with the preset.

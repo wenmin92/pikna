@@ -629,7 +629,7 @@ fn the_detail_of_a_command_lists_every_key_then_what_it_does_then_the_config_wor
 
 #[test]
 fn a_command_without_keys_says_so_and_its_advanced_line_has_no_config_words() {
-    let mut rig = Rig::new("");
+    let mut rig = Rig::new("[keys]\n\"M\" = \"\"\n");
     rig.page(Page::Keys);
     rig.select(command_index(Action::Mosaic));
     let now = rig.text_of(keys::NOW);
@@ -695,7 +695,7 @@ fn the_keys_page_finds_a_command_by_what_its_keys_are_called_in_plain_words() {
 #[test]
 fn the_keys_detail_reads_in_english() {
     with_lang(Lang::En, || {
-        let mut rig = Rig::new("");
+        let mut rig = Rig::new("[keys]\n\"M\" = \"\"\n");
         rig.page(Page::Keys);
         rig.select(command_index(Action::ZoomIn));
         let now = rig.text_of(keys::NOW);
@@ -1031,20 +1031,20 @@ fn a_new_tool_can_take_a_key_right_away() {
 fn editing_a_tool_writes_only_the_fields_that_changed() {
     let mut rig = Rig::new(&format!("# 我的说明\n{ONE_TOOL}"));
     rig.page(Page::Tools);
-    rig.type_in(tools::KEY, "Ctrl+E");
+    rig.type_in(tools::KEY, "Ctrl+Alt+E");
     assert!(rig.enabled("save"));
     rig.press("save");
     let config = rig.config();
-    assert_eq!(config.tools[0].key.as_deref(), Some("Ctrl+E"));
+    assert_eq!(config.tools[0].key.as_deref(), Some("Ctrl+Alt+E"));
     assert_eq!(config.tools[0].name, "画图");
     assert_eq!(config.tools[0].run, "mspaint.exe \"%f\"");
     assert!(rig.text.starts_with("# 我的说明\n"), "注释还在");
-    assert_eq!(rig.command_of("Ctrl+E"), "tool1");
+    assert_eq!(rig.command_of("Ctrl+Alt+E"), "tool1");
     // 清空快捷键：去掉它
     rig.type_in(tools::KEY, "");
     rig.press("save");
     assert_eq!(rig.config().tools[0].key, None);
-    assert_eq!(rig.command_of("Ctrl+E"), "");
+    assert_eq!(rig.command_of("Ctrl+Alt+E"), "");
 }
 
 #[test]

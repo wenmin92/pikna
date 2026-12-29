@@ -31,6 +31,29 @@ impl Form {
         }
     }
 
+    /// Anchor rectangle (in form/window coordinates) and tooltip label for the
+    /// currently hovered compact segment cell, if any (#84).
+    pub fn hover_tip(&self) -> Option<(Rect, String)> {
+        let f = self.hover?;
+        if self.hidden.contains(&f.field) || self.off.contains(&f.field) {
+            return None;
+        }
+        let Field::Segments(s) = self.fields.get(f.field)? else {
+            return None;
+        };
+        let row = *self.rows.get(f.field)?;
+        let cells = layout::segments_cells(row, &s.segs, &self.m);
+        let cell = cells
+            .iter()
+            .find(|c| c.cell.is_some() && c.flat == f.sub)?
+            .rect;
+        let label = s.cell_name(f.sub);
+        if label.is_empty() {
+            return None;
+        }
+        Some((cell, label))
+    }
+
     pub fn selected(&self, i: usize) -> usize {
         match self.fields.get(i) {
             Some(Field::Choice(c)) => c.selected,

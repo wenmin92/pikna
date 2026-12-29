@@ -245,7 +245,7 @@ impl State {
 
     pub(super) fn on_event(&mut self, form: &mut Form, ev: Event) -> Outcome {
         match ev {
-            Event::None => {}
+            Event::None | Event::Wheel { .. } => {}
             Event::Cancel | Event::Button("cancel") => return Outcome::Close,
             Event::Button("copy") => return self.copy(form),
             Event::Button("save") => return self.save(form),

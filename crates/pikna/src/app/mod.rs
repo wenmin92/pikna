@@ -37,6 +37,7 @@ mod frames;
 mod gallery;
 mod handover;
 mod help;
+mod hints;
 mod ime;
 mod input;
 mod modal;
@@ -305,6 +306,12 @@ pub struct App {
     popup: Option<Popup>,
     /// 空窗口里的欢迎卡片：指针的悬停与按下、上次画出来的排布、缩好的图标。
     welcome: welcome::State,
+    /// Toggleable bottom-left mode shortcut hint card (#84).
+    hints: hints::State,
+    /// Embedded tool form hover tooltip state (for edit-view / floating panels).
+    embedded_tip: Option<(crate::ui::form::Rect, String)>,
+    embedded_tip_at: Option<Instant>,
+    embedded_tip_shown: bool,
     /// 这一次运行，欢迎卡片上要不要问键位预设：启动那一刻按状态文件定下来
     /// （`Some(false)` 才问），点上哪个按钮就翻成假。写着“问过了”不影响它——
     /// 那个标记管的是以后的每一次运行，见 `State::preset_prompted`。
@@ -653,6 +660,10 @@ impl App {
             update_result: Arc::new(Mutex::new(None)),
             popup: None,
             welcome: welcome::State::default(),
+            hints: hints::State::default(),
+            embedded_tip: None,
+            embedded_tip_at: None,
+            embedded_tip_shown: false,
             preset_question,
             dialog: None,
             dialog_ids: 0,
@@ -957,6 +968,10 @@ impl ApplicationHandler<UserEvent> for App {
             self.tool_window_event(event);
             return;
         }
+        if self.is_tip_window(id) {
+            self.tip_window_event(event);
+            return;
+        }
         // The accessibility adapter watches focus and visibility; it must see every
         // event before the app reacts to it.
         if let Some(host) = &mut self.a11y {
@@ -982,7 +997,9 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::Focused(false) => {
                 self.close_popup();
                 self.welcome.forget_pointer();
+                self.hints.forget_pointer();
                 self.modal_ui.forget_pointer();
+                self.clear_embedded_tip();
                 self.alt_tap.interrupted();
                 self.keys_down.reset();
                 // 拖着角、拖着框时被抢走了焦点：拖动到此为止（松开的消息收不到了）
@@ -1010,7 +1027,9 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::CursorLeft { .. } => {
                 self.inside = false;
                 self.welcome.forget_pointer();
+                self.hints.forget_pointer();
                 self.modal_ui.forget_pointer();
+                self.clear_embedded_tip();
                 self.corner_left();
                 self.chrome.on_leave(Instant::now());
                 self.nav.on_leave(Instant::now());
@@ -1086,6 +1105,14 @@ impl ApplicationHandler<UserEvent> for App {
         if self.chrome.tick(now) {
             self.request_redraw();
         }
+        if self.embedded_tip_at.is_some_and(|t| now >= t) {
+            self.embedded_tip_at = None;
+            if self.embedded_tip.is_some() {
+                self.embedded_tip_shown = true;
+                self.request_redraw();
+            }
+        }
+        self.sync_tool_window_tooltip(el, now);
         if self.nav.tick(now) {
             self.request_redraw();
         }
@@ -1122,6 +1149,8 @@ impl ApplicationHandler<UserEvent> for App {
             self.band_autoscroll_at,
             self.settings_autoscroll_at(),
             self.tool_window_autoscroll_at(),
+            self.tool_window_tip_at(),
+            self.embedded_tip_at,
             self.chrome.wake_at(),
             self.nav.wake_at(),
         ]

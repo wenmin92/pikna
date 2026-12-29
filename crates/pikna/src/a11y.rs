@@ -23,7 +23,6 @@
 //! Coordinates: bounds are physical pixels relative to the window origin, the
 //! same space the software renderer paints in.
 
-use crate::i18n::{n_, Msg};
 use crate::ui::toolbar::{Action, Face};
 
 /// Whether the accessibility plumbing talks to anything on this build: the platform
@@ -378,39 +377,10 @@ pub struct Snapshot {
     pub modal: Option<ModalSnap>,
 }
 
-/// Accessible name for an icon-only toolbar button. Text-faced buttons already
-/// carry their label in the face; only the icons need this table. Strings are the
-/// same ones the popup menu uses, so they are already translated — new entries
-/// would mean re-translation for no user-visible difference.
-fn icon_name(action: Action) -> Option<Msg> {
-    Some(match action {
-        Action::Prev => n_("上一张"),
-        Action::Next => n_("下一张"),
-        Action::ZoomOut => n_("缩小"),
-        Action::ZoomIn => n_("放大"),
-        Action::Fit => n_("适应屏幕"),
-        Action::Open => n_("打开…"),
-        Action::Save => n_("另存为…"),
-        Action::EditView => n_("编辑视图"),
-        Action::Info => n_("显示信息"),
-        Action::Minimize => n_("窗口最小化"),
-        Action::Fullscreen => n_("全屏"),
-        Action::Close => n_("退出"),
-        Action::Undo => n_("撤销"),
-        Action::Redo => n_("重做"),
-        _ => return None,
-    })
-}
-
-/// Name a toolbar button: the face's own text when it has one, the icon table
-/// otherwise. `None` means the button has no business being named (should not
-/// happen for the current bars; such a button is skipped rather than exposed
-/// nameless — a nameless button is worse than a missing one).
+/// Name a toolbar button: delegates to [`crate::ui::toolbar::button_name`] so
+/// hover tooltips and the accessibility tree never diverge.
 pub fn button_name(action: Action, face: Face) -> Option<String> {
-    match face {
-        Face::Label(m) | Face::Menu(m) => Some(m.tr().to_string()),
-        Face::Icon(_) => icon_name(action).map(|m| m.tr().to_string()),
-    }
+    crate::ui::toolbar::button_name(action, face)
 }
 
 /// The built tree plus the node-id → action lookup for incoming action requests.

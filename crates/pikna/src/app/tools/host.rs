@@ -208,10 +208,41 @@ impl App {
         }
     }
 
+    /// Reset embedded form tooltip state (on leave, press, or tool close).
+    pub(in super::super) fn clear_embedded_tip(&mut self) {
+        self.embedded_tip = None;
+        self.embedded_tip_at = None;
+        self.embedded_tip_shown = false;
+    }
+
+    /// Update embedded form tooltip dwell state from the current hovered cell.
+    fn sync_embedded_tip(&mut self, next: Option<(form::Rect, String)>) {
+        if self.embedded_tip == next {
+            return;
+        }
+        let was_shown = self.embedded_tip_shown;
+        self.embedded_tip = next;
+        match &self.embedded_tip {
+            Some(_) if was_shown => {
+                self.embedded_tip_shown = true;
+                self.embedded_tip_at = None;
+            }
+            Some(_) => {
+                self.embedded_tip_shown = false;
+                self.embedded_tip_at = Some(Instant::now() + Duration::from_millis(280));
+            }
+            None => {
+                self.embedded_tip_shown = false;
+                self.embedded_tip_at = None;
+            }
+        }
+    }
+
     /// 关掉工具面板，但不重排窗口：换了一张图时用——紧接着窗口要按新图重新排一遍（见 [`App::relayout`]），
     /// 先按旧图缩一次窗口只会让它偏离原位。真关了一个面板返回 `true`。
     pub(in super::super) fn close_tool_in_place(&mut self) -> bool {
         self.close_tool_window();
+        self.clear_embedded_tip();
         let Some(tool) = self.tool.take() else {
             return false;
         };
@@ -349,6 +380,18 @@ impl App {
             self.tool_event(ev);
             return;
         }
+        // Pressing `?` while an interactive tool mode is active (and not typing text)
+        // toggles the bottom-left mode shortcut hint card (#84).
+        if matches!(k, form::Key::Char('?'))
+            && !mods.ctrl
+            && !mods.alt
+            && !tool.annotate_wants_ime()
+            && !tool.form.wants_text()
+            && tool.mode_hints().is_some()
+        {
+            self.toggle_mode_hints();
+            return;
+        }
         // 标注的语境键（数字选工具、C 换色、[ ] 走梯子、Ctrl+Z/Y 撤销重做、
         // 文字录入时打字与光标键）：归标注就直接消化,不进表单
         if tool.annotate_canvas_key(k, mods) {
@@ -449,13 +492,18 @@ impl App {
         if self.tool_wants_pointer() {
             self.set_cursor_icon(CursorIcon::Default);
             let (x, y) = (self.cursor.0 as i32, self.cursor.1 as i32);
-            let Some(tool) = self.tool.as_mut() else {
-                return false;
+            let (ev, next_tip) = {
+                let Some(tool) = self.tool.as_mut() else {
+                    return false;
+                };
+                let ev = tool.form.mouse_move(x, y);
+                (ev, tool.form.hover_tip())
             };
-            let ev = tool.form.mouse_move(x, y);
+            self.sync_embedded_tip(next_tip);
             self.tool_event(ev);
             return true;
         }
+        self.clear_embedded_tip();
         // 指针压在编辑视图的工具栏、状态栏或右边那一列的空白处：不是对着画面，工具不必理会
         // （正在画面上拖着东西时除外：拖出画面一点也还是那一下拖动）
         if self.over_frame(self.cursor) && !self.tool.as_ref().is_some_and(Tool::canvas_dragging) {
@@ -482,6 +530,7 @@ impl App {
         if !self.tool_wants_pointer() {
             return false;
         }
+        self.clear_embedded_tip();
         let (x, y) = (self.cursor.0 as i32, self.cursor.1 as i32);
         // 连着按了几下：文字框里双击选词、三击选整行
         let interval = Duration::from_millis(platform::double_click_ms());

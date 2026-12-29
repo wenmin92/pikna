@@ -583,6 +583,18 @@ fn no_trigger_is_listed_twice_in_the_defaults() {
     }
 }
 
+#[test]
+fn every_fixed_action_has_a_default_shortcut() {
+    let map = Keymap::defaults();
+    for &action in FIXED {
+        assert!(
+            map.hint(action).is_some(),
+            "Action `{}` is missing a default keyboard shortcut",
+            action.name()
+        );
+    }
+}
+
 // ---------- 用户的改动 ----------
 
 fn configured(bindings: &[Binding]) -> (Keymap, Vec<String>) {
@@ -769,7 +781,8 @@ fn menu_hints_show_the_first_default_key_of_each_action() {
     assert_eq!(hint(Action::Save), format!("{}S", PRIMARY.prefix()));
     assert_eq!(hint(Action::Fullscreen), "Enter");
     assert_eq!(hint(Action::Convert), "T");
-    assert_eq!(hint(Action::Reveal), "", "没有键的动作没有提示");
+    assert_eq!(hint(Action::Reveal), format!("{}Shift+O", PRIMARY.prefix()));
+    assert_eq!(hint(Action::Tool(0)), "", "没有键的动作没有提示");
 }
 
 #[test]
@@ -797,8 +810,8 @@ fn a_users_own_key_wins_the_menu_hint() {
         "用户绑的里面取最后一条"
     );
     // 鼠标触发不会出现在菜单提示里
-    let (map, _) = configured(&[binding("mouse:left", "reveal", 1)]);
-    assert_eq!(map.hint(Action::Reveal), None);
+    let (map, _) = configured(&[binding("mouse:left", "tool1", 1)]);
+    assert_eq!(map.hint(Action::Tool(0)), None);
 }
 
 #[test]

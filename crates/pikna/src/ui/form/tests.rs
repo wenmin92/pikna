@@ -2311,8 +2311,15 @@ fn segments_strip_keyboard_enter_wheel_and_set_field_persistence() {
     assert_eq!(form.segments(1).unwrap().cursor, 3);
 
     // Consecutive wheel notches over a segment work without prior hover or mouse moves.
+    // Wheel up (+1.0) increases the dot ladder rung (3 -> 4); wheel down (-1.0) decreases (4 -> 3).
     form.mouse_leave();
-    assert_eq!(form.wheel(dot_at.0, dot_at.1, -1.0), Event::Changed(1));
-    form.set_field(1, make_param(4));
     assert_eq!(form.wheel(dot_at.0, dot_at.1, 1.0), Event::Changed(1));
+    form.set_field(1, make_param(4));
+    assert_eq!(form.wheel(dot_at.0, dot_at.1, -1.0), Event::Changed(1));
+
+    // Hovering a segment cell exposes its anchor rect and localized tooltip label.
+    form.mouse_move(dot_at.0, dot_at.1);
+    let (tip_rect, tip_label) = form.hover_tip().expect("hovered dot exposes tooltip");
+    assert!(tip_rect.contains(dot_at.0, dot_at.1));
+    assert!(tip_label.contains("width"));
 }

@@ -2701,3 +2701,36 @@ curl 出了错（退出码 {code}）	curl failed (exit code {code})
 正在找装着图像的压缩包…	Looking for an archive with pictures…
 文件不存在	The file does not exist
 {name} 第 {n} 档，共 {total} 档	{name} step {n} of {total}
+取色快捷键	Color picker shortcuts
+复制颜色	Copy color
+退出取色	Exit picker
+切换视图	Cycle view
+设为参照	Set reference
+拖动中线	Drag divider
+调整分屏	Adjust split
+取消参照	Clear reference
+对比快捷键	Compare shortcuts
+? 快捷键	? Shortcuts
+? 隐藏	? Hide
+标注快捷键	Annotate shortcuts
+裁剪快捷键	Crop shortcuts
+拖动	Drag
+框选/调边	Select / resize
+锁定比例	Lock ratio
+透视校正快捷键	Perspective shortcuts
+拖四角	Drag corners
+对齐角点	Align corners
+旋转快捷键	Rotate shortcuts
+方向键 / 滚轮	Arrows / Wheel
+微调角度	Adjust angle
+换行	New line
+完成输入	Finish text
+[ ] / 滚轮	[ ] / Wheel
+换色	Cycle color
+直线/箭头	Line / Arrow
+右键 / Enter	Right-click / Enter
+结束折线	Finish polyline
+定稿	Commit
+撤销/重做	Undo / Redo
+检查更新	Check for updates
+打开所在位置	Show in folder

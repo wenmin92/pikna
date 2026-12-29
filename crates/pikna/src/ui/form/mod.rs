@@ -78,6 +78,12 @@ pub enum Event {
     Changed(usize),
     /// 按了按钮（Enter 触发主按钮，Esc 触发取消按钮）。
     Button(&'static str),
+    /// Mouse wheel scrolled over a segment action/custom cell (`delta > 0` is wheel up).
+    Wheel {
+        field: usize,
+        sub: usize,
+        delta: i32,
+    },
     /// 按了 Esc，而表单里没有取消按钮。
     Cancel,
 }

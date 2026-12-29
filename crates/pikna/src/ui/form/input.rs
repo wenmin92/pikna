@@ -885,22 +885,32 @@ impl Form {
                 let Some((seg, _)) = s.locate(t.sub) else {
                     return Event::None;
                 };
-                let (len, at) = match s.segs.get(seg) {
+                let (len, at, invert) = match s.segs.get(seg) {
                     Some(Seg::Icons {
                         icons, selected, ..
-                    }) => (icons.len(), *selected),
+                    }) => (icons.len(), *selected, true),
                     Some(Seg::Chips {
                         colors, selected, ..
-                    }) => (colors.len(), *selected),
+                    }) => (colors.len(), *selected, true),
+                    // Size/thickness dot ladders step upward when scrolling wheel up,
+                    // matching sliders and numeric fields.
                     Some(Seg::Dots {
                         count, selected, ..
-                    }) => (*count, *selected),
+                    }) => (*count, *selected, false),
+                    Some(Seg::Actions { .. }) => {
+                        return Event::Wheel {
+                            field: i,
+                            sub: t.sub,
+                            delta: dir as i32,
+                        };
+                    }
                     _ => return Event::None,
                 };
                 if len == 0 {
                     return Event::None;
                 }
-                let to = (at as i64 - dir).clamp(0, len as i64 - 1) as usize;
+                let step = if invert { -dir } else { dir };
+                let to = (at as i64 + step).clamp(0, len as i64 - 1) as usize;
                 let flat = {
                     let Some(Field::Segments(s)) = self.fields.get_mut(i) else {
                         return Event::None;

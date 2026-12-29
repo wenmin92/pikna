@@ -86,7 +86,7 @@ impl State {
     pub(super) fn on_event(&mut self, form: &mut Form, ev: Event) -> Outcome {
         self.already = None;
         match ev {
-            Event::None => return Outcome::Stay,
+            Event::None | Event::Wheel { .. } => return Outcome::Stay,
             Event::Cancel | Event::Button("cancel") => return Outcome::Close,
             Event::Button("ok") => {
                 return match self.op(form) {

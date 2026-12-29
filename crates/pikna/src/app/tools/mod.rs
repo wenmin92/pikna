@@ -267,6 +267,41 @@ impl Tool {
         self.form.draw(c, text, em);
     }
 
+    /// Context-sensitive shortcut hints shown in the bottom-left overlay card while
+    /// an interactive canvas tool is active (#84).
+    pub(super) fn mode_hints(&self) -> Option<(String, Vec<crate::ui::hints::HintItem>)> {
+        use crate::ui::hints::HintItem;
+        match &self.state {
+            State::Annotate(s) => Some((tr("标注快捷键").into(), s.mode_hints())),
+            State::Crop(_) => Some((
+                tr("裁剪快捷键").into(),
+                vec![
+                    HintItem::new(tr("拖动"), tr("框选/调边")),
+                    HintItem::new("Shift", tr("锁定比例")),
+                    HintItem::new("Enter", tr("应用")),
+                    HintItem::new("Esc", tr("取消")),
+                ],
+            )),
+            State::Perspective(_) => Some((
+                tr("透视校正快捷键").into(),
+                vec![
+                    HintItem::new(tr("拖四角"), tr("对齐角点")),
+                    HintItem::new("Enter", tr("应用")),
+                    HintItem::new("Esc", tr("取消")),
+                ],
+            )),
+            State::Rotate(_) => Some((
+                tr("旋转快捷键").into(),
+                vec![
+                    HintItem::new(tr("方向键 / 滚轮"), tr("微调角度")),
+                    HintItem::new("Enter", tr("应用")),
+                    HintItem::new("Esc", tr("取消")),
+                ],
+            )),
+            _ => None,
+        }
+    }
+
     /// 编辑视图里这块面板钉在窗口右边那一列上：它是对着这张图调的（改图的、另存为、识别文字），
     /// 要边看图边调。转换、改名、文件列表、命令面板、设置与画面无关，仍浮在窗口正中。
     pub(super) fn docks(&self) -> bool {
@@ -613,7 +648,7 @@ impl Tool {
         }
     }
 
-    fn canvas_dragging(&self) -> bool {
+    pub(super) fn canvas_dragging(&self) -> bool {
         match &self.state {
             State::Watermark(_)
             | State::Resize(_)

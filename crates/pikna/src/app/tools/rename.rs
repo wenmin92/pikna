@@ -68,7 +68,7 @@ pub(super) fn show_failure(form: &mut Form, why: &str) {
 impl State {
     pub(super) fn on_event(&mut self, form: &mut Form, ev: Event) -> Outcome {
         match ev {
-            Event::None => {}
+            Event::None | Event::Wheel { .. } => {}
             Event::Cancel | Event::Button("cancel") => return Outcome::Close,
             Event::Button("ok") => {
                 let name = rename::clean(form.input(NAME)).to_string();

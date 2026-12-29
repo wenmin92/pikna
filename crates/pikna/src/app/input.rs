@@ -168,6 +168,10 @@ impl App {
         if self.modal_cursor_moved() {
             return;
         }
+        // Bottom-left mode shortcut hint card toggle gets pointer hover priority over canvas.
+        if self.hints_moved() {
+            return;
+        }
         // 指针在工具面板上（或正拖着面板里的东西）：不再驱动工具栏与图像拖动
         if self.tool_pointer_moved() {
             return;
@@ -429,6 +433,10 @@ impl App {
         if self.welcome_pressed() {
             return;
         }
+        // Clicks on the mode shortcut hint card never start a canvas stroke or drag.
+        if self.hints_pressed() {
+            return;
+        }
         // 画面上的编辑交互（裁剪框）
         if self.tool_canvas_pressed() {
             return;
@@ -469,6 +477,9 @@ impl App {
             return;
         }
         if self.welcome_released(el) {
+            return;
+        }
+        if self.hints_released() {
             return;
         }
         if let Some(action) = self.chrome.release() {

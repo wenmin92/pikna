@@ -3,6 +3,7 @@
 pub mod canvas;
 pub mod form;
 pub mod gallery;
+pub mod hints;
 pub mod icons;
 pub mod menu;
 pub mod modal;

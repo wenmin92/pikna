@@ -238,8 +238,9 @@ fn a_command_without_any_key_leaves_the_list() {
 
 #[test]
 fn a_group_whose_commands_all_lost_their_keys_goes_too() {
-    let map =
-        keymap_of("[keys]\n\"P\" = \"\"\n\",\" = \"\"\n\"<\" = \"\"\n\".\" = \"\"\n\">\" = \"\"\n");
+    let map = keymap_of(
+        "[keys]\n\"P\" = \"\"\n\",\" = \"\"\n\"<\" = \"\"\n\".\" = \"\"\n\">\" = \"\"\n\"Mod+Shift+E\" = \"\"\n",
+    );
     let list = sheet(&map);
     assert!(
         !titles(&list).contains(&"动画与多页"),
@@ -416,10 +417,37 @@ fn the_only_default_keys_left_off_the_list_are_the_rare_ones() {
             "pan-to-right",
             "pan-to-top",
             "pan-to-bottom",
+            "levels",
+            "tone",
+            "balance",
             "blur",
             "sharpen",
+            "posterize",
+            "denoise",
+            "soft-focus",
+            "diffuse",
+            "oil-paint",
+            "color-filter",
+            "replace-color",
+            "grayscale",
+            "sepia",
+            "invert",
+            "emboss",
+            "edges",
+            "equalize",
+            "auto-levels",
             "select-all",
-            "channel-prev"
+            "channel-prev",
+            "sort-name",
+            "sort-date",
+            "sort-size",
+            "sort-ext",
+            "sort-created",
+            "sort-taken",
+            "sort-random",
+            "sort-reverse",
+            "edit-config",
+            "set-default",
         ],
         "这些命令有默认键，却没有进清单；{listed:?}"
     );

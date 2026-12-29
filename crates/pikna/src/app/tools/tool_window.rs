@@ -16,8 +16,11 @@ use winit::keyboard::ModifiersState;
 #[cfg(windows)]
 use winit::platform::windows::WindowAttributesExtWindows;
 #[cfg(all(unix, not(target_os = "macos")))]
-use winit::platform::{wayland::WindowAttributesExtWayland, x11::WindowAttributesExtX11};
-use winit::window::{Window, WindowButtons, WindowId};
+use winit::platform::{
+    wayland::WindowAttributesExtWayland,
+    x11::{WindowAttributesExtX11, WindowType},
+};
+use winit::window::{Window, WindowButtons, WindowId, WindowLevel};
 
 use super::{room, settings_window::native_titlebar_theme, AUTOSCROLL_EVERY};
 use crate::app::clicks::Clicks;
@@ -30,8 +33,22 @@ use crate::i18n::tr_fmt;
 use crate::platform;
 use crate::touch::{self, TouchMouse};
 use crate::ui::canvas::Canvas;
-use crate::ui::form::Event;
-use crate::ui::overlay::Tone;
+use crate::ui::form::{self, Event};
+use crate::ui::overlay::{self, Tone};
+
+/// Hover dwell before showing a floating tooltip over an icon cell (#84).
+const TIP_DELAY: Duration = Duration::from_millis(280);
+
+/// Tiny non-focusable floating tooltip popup owned by the independent tool shell
+/// so short frameless strips (e.g. annotation toolbar) never clip tooltips (#84).
+struct TipPopup {
+    window: Rc<Window>,
+    surface: softbuffer::Surface<Rc<Window>, Rc<Window>>,
+    size: (u32, u32),
+    visible: bool,
+    shown_text: String,
+    shown_pos: (i32, i32),
+}
 
 /// The system window and the window-local input state of one independent tool panel.
 pub(in crate::app) struct ToolWindow {
@@ -53,6 +70,11 @@ pub(in crate::app) struct ToolWindow {
     autoscroll_at: Option<Instant>,
     /// Last minimum size reported to the window system.
     min: (u32, u32),
+    /// Currently hovered segment cell (anchor rect + tooltip text) and dwell state.
+    tip_target: Option<(form::Rect, String)>,
+    tip_at: Option<Instant>,
+    tip_shown: bool,
+    tip_popup: Option<TipPopup>,
     /// Accessibility tree host for this window. A no-op where the platform adapters
     /// are not linked.
     a11y: crate::a11y::Host<crate::ui::form::a11y::FormSnapshot, crate::ui::form::a11y::FormAct>,
@@ -211,6 +233,10 @@ impl App {
             ime: ime::Plan::default(),
             autoscroll_at: None,
             min,
+            tip_target: None,
+            tip_at: None,
+            tip_shown: false,
+            tip_popup: None,
             a11y,
         });
         window.request_redraw();
@@ -237,6 +263,218 @@ impl App {
         self.tool_win
             .as_ref()
             .is_some_and(|win| win.window.id() == id)
+    }
+
+    /// Is this window the floating tooltip popup owned by the tool shell?
+    pub(in crate::app) fn is_tip_window(&self, id: WindowId) -> bool {
+        self.tool_win
+            .as_ref()
+            .and_then(|win| win.tip_popup.as_ref())
+            .is_some_and(|tip| tip.window.id() == id)
+    }
+
+    /// Handle events for the floating tooltip popup (only repainting on RedrawRequested).
+    pub(in crate::app) fn tip_window_event(&mut self, event: WindowEvent) {
+        if !matches!(event, WindowEvent::RedrawRequested) {
+            return;
+        }
+        let theme = *self.theme();
+        let font_px = self.font_px;
+        let Some(win) = self.tool_win.as_mut() else {
+            return;
+        };
+        let em = text_px(font_px, win.scale);
+        let Some(tip) = win.tip_popup.as_mut() else {
+            return;
+        };
+        if !tip.visible || tip.shown_text.is_empty() {
+            return;
+        }
+        let (tw, th) = tip.size;
+        let (Some(nw), Some(nh)) = (NonZeroU32::new(tw), NonZeroU32::new(th)) else {
+            return;
+        };
+        if tip.surface.resize(nw, nh).is_ok() {
+            if let Ok(mut buf) = tip.surface.buffer_mut() {
+                buf.fill(theme.menu.panel_bg);
+                let mut c = Canvas::with_theme(&mut buf, tw as usize, th as usize, &theme);
+                overlay::tooltip_at(&mut c, &mut self.text, em, 0, 0, &tip.shown_text, false);
+                let _ = buf.present();
+            }
+        }
+    }
+
+    /// Hide the tool shell's floating tooltip immediately and clear dwell state.
+    pub(in crate::app) fn hide_tool_window_tooltip(&mut self) {
+        if let Some(win) = self.tool_win.as_mut() {
+            win.tip_target = None;
+            win.tip_at = None;
+            win.tip_shown = false;
+            if let Some(tip) = win.tip_popup.as_mut() {
+                if tip.visible {
+                    tip.window.set_visible(false);
+                    tip.visible = false;
+                }
+            }
+        }
+    }
+
+    /// Next wake deadline for the tool shell's tooltip dwell timer.
+    pub(in crate::app) fn tool_window_tip_at(&self) -> Option<Instant> {
+        self.tool_win.as_ref().and_then(|win| win.tip_at)
+    }
+
+    /// Advance the tool shell's tooltip dwell timer and create/move/paint/hide
+    /// its floating non-focusable popup window as needed.
+    pub(in crate::app) fn sync_tool_window_tooltip(&mut self, el: &ActiveEventLoop, now: Instant) {
+        if self.tool_win.is_none() {
+            return;
+        }
+        if self.modal.is_some() || self.dialog_open() {
+            self.hide_tool_window_tooltip();
+            return;
+        }
+        let theme = *self.theme();
+        let Some(win) = self.tool_win.as_mut() else {
+            return;
+        };
+        if win.tip_at.is_some_and(|t| now >= t) {
+            win.tip_at = None;
+            if win.tip_target.is_some() {
+                win.tip_shown = true;
+            }
+        }
+        if !win.tip_shown {
+            if let Some(tip) = win.tip_popup.as_mut() {
+                if tip.visible {
+                    tip.window.set_visible(false);
+                    tip.visible = false;
+                }
+            }
+            return;
+        }
+        let Some((cell, label)) = win.tip_target.clone() else {
+            return;
+        };
+        let em = text_px(self.font_px, win.scale);
+        let (tw, th) = overlay::tooltip_size(&mut self.text, em, &label);
+        if tw <= 0 || th <= 0 {
+            return;
+        }
+        let Ok(origin) = win.window.inner_position() else {
+            return;
+        };
+        let area = platform::work_area(win.window.current_monitor());
+        let (area_x, area_y, area_w, area_h) = (
+            area.x.round() as i32,
+            area.y.round() as i32,
+            area.w.round() as i32,
+            area.h.round() as i32,
+        );
+        let gap = ((em as f32 * 0.35).round() as i32).max(4);
+        let win_h = win.window.inner_size().height as i32;
+        let (ax, aw) = (origin.x + cell.x, cell.w);
+        let max_x = (area_x + area_w - tw - 4).max(area_x + 4);
+        let px = (ax + (aw - tw) / 2).clamp(area_x + 4, max_x);
+        // Place outside the tool strip so tooltips never cover neighboring rows:
+        // cells in the upper half prefer above the strip, lower half prefer below.
+        let prefer_above = cell.y + cell.h / 2 < win_h / 2;
+        let above_strip = origin.y - th - gap;
+        let below_strip = origin.y + win_h + gap;
+        let py = if prefer_above {
+            if above_strip >= area_y + 4 {
+                above_strip
+            } else {
+                below_strip.min(area_y + area_h - th - 4)
+            }
+        } else if below_strip + th <= area_y + area_h - 4 {
+            below_strip
+        } else {
+            above_strip.max(area_y + 4)
+        };
+
+        // Lazily create the tiny non-focusable tooltip window on first hover.
+        if win.tip_popup.is_none() {
+            let attrs = Window::default_attributes()
+                .with_title("pikna-tip")
+                .with_decorations(false)
+                .with_resizable(false)
+                .with_visible(false)
+                .with_active(false)
+                .with_window_level(WindowLevel::AlwaysOnTop)
+                .with_inner_size(PhysicalSize::new(tw as u32, th as u32))
+                .with_position(PhysicalPosition::new(px, py));
+            #[cfg(windows)]
+            let attrs = {
+                let mut a = attrs.with_skip_taskbar(true);
+                if let Some(main) = &self.window {
+                    a = a.with_owner_window(platform::native_handle(main) as isize);
+                }
+                a
+            };
+            #[cfg(all(unix, not(target_os = "macos")))]
+            let attrs = WindowAttributesExtWayland::with_name(
+                WindowAttributesExtX11::with_name(
+                    attrs.with_x11_window_type(vec![WindowType::Tooltip]),
+                    "pikna",
+                    "pikna-tip",
+                ),
+                "pikna",
+                "pikna-tip",
+            );
+            let Ok(tip_win) = el.create_window(attrs).map(Rc::new) else {
+                return;
+            };
+            platform::colorspace::mark_srgb(&tip_win);
+            let Ok(surface) = softbuffer::Context::new(tip_win.clone())
+                .and_then(|ctx| softbuffer::Surface::new(&ctx, tip_win.clone()))
+            else {
+                return;
+            };
+            win.tip_popup = Some(TipPopup {
+                window: tip_win,
+                surface,
+                size: (tw as u32, th as u32),
+                visible: false,
+                shown_text: String::new(),
+                shown_pos: (i32::MIN, i32::MIN),
+            });
+        }
+
+        let Some(tip) = win.tip_popup.as_mut() else {
+            return;
+        };
+        let want_size = (tw as u32, th as u32);
+        let need_paint = !tip.visible || tip.shown_text != label || tip.size != want_size;
+        if tip.size != want_size {
+            tip.size = want_size;
+            let _ = tip
+                .window
+                .request_inner_size(PhysicalSize::new(want_size.0, want_size.1));
+        }
+        if tip.shown_pos != (px, py) {
+            tip.shown_pos = (px, py);
+            tip.window.set_outer_position(PhysicalPosition::new(px, py));
+        }
+        if need_paint {
+            let (Some(nw), Some(nh)) = (NonZeroU32::new(want_size.0), NonZeroU32::new(want_size.1))
+            else {
+                return;
+            };
+            if tip.surface.resize(nw, nh).is_ok() {
+                if let Ok(mut buf) = tip.surface.buffer_mut() {
+                    buf.fill(theme.menu.panel_bg);
+                    let mut c = Canvas::with_theme(&mut buf, tw as usize, th as usize, &theme);
+                    overlay::tooltip_at(&mut c, &mut self.text, em, 0, 0, &label, false);
+                    let _ = buf.present();
+                }
+            }
+            tip.shown_text = label;
+        }
+        if !tip.visible {
+            tip.window.set_visible(true);
+            tip.visible = true;
+        }
     }
 
     /// The tool shell's half of accessibility events. Every advertised action lands on
@@ -318,6 +556,7 @@ impl App {
                 if let Some(tool) = self.tool.as_mut() {
                     tool.form.mouse_leave();
                 }
+                self.hide_tool_window_tooltip();
                 self.redraw_tool_window_later();
             }
             WindowEvent::CursorMoved { position, .. } if !input_blocked => {
@@ -328,6 +567,7 @@ impl App {
                 if let Some(tool) = self.tool.as_mut() {
                     tool.form.mouse_leave();
                 }
+                self.hide_tool_window_tooltip();
                 self.redraw_tool_window_later();
             }
             WindowEvent::MouseInput {
@@ -397,14 +637,45 @@ impl App {
         if let Some(win) = self.tool_win.as_mut() {
             win.cursor = (position.x, position.y);
         }
-        let Some(tool) = self.tool.as_mut() else {
-            return;
+        let next_tip = {
+            let Some(tool) = self.tool.as_mut() else {
+                return;
+            };
+            let ev = tool.form.mouse_move(position.x as i32, position.y as i32);
+            let tip = tool.form.hover_tip();
+            self.tool_event(ev);
+            tip
         };
-        let ev = tool.form.mouse_move(position.x as i32, position.y as i32);
-        self.tool_event(ev);
+        if let Some(win) = self.tool_win.as_mut() {
+            if win.tip_target != next_tip {
+                let was_shown = win.tip_shown;
+                win.tip_target = next_tip;
+                match &win.tip_target {
+                    Some(_) if was_shown => {
+                        win.tip_shown = true;
+                        win.tip_at = None;
+                    }
+                    Some(_) => {
+                        win.tip_shown = false;
+                        win.tip_at = Some(Instant::now() + TIP_DELAY);
+                    }
+                    None => {
+                        win.tip_shown = false;
+                        win.tip_at = None;
+                        if let Some(tip) = win.tip_popup.as_mut() {
+                            if tip.visible {
+                                tip.window.set_visible(false);
+                                tip.visible = false;
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fn tool_window_pressed(&mut self) {
+        self.hide_tool_window_tooltip();
         let interval = Duration::from_millis(platform::double_click_ms());
         let (at, clicks) = {
             let Some(win) = self.tool_win.as_mut() else {

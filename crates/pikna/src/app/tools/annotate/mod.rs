@@ -17,6 +17,7 @@ use crate::i18n::{n_, tr, Msg};
 use crate::picture::Picture;
 use crate::ui::canvas::Canvas;
 use crate::ui::form::{self, Event, Field, Form, Seg};
+use crate::ui::hints::HintItem;
 use crate::ui::icons::Icon;
 use crate::ui::text::Text;
 use crate::view::View;
@@ -103,9 +104,21 @@ pub(super) fn open(pic: &Arc<Picture>) -> Tool {
     Tool::new(form, super::State::Annotate(Box::new(state)))
 }
 
+/// Digit shortcut shown next to each tool name in hover tooltips.
+const TOOL_KEYS: [&str; 10] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"];
+
 /// 主排：十个工具图标、分隔、撤销重做、分隔、关闭。
 fn main_strip(tool: CoreTool, can_undo: bool, can_redo: bool) -> Field {
-    let tool_names: Vec<String> = TOOL_NAMES.iter().map(|m| m.tr().to_string()).collect();
+    let tool_names: Vec<String> = TOOL_NAMES
+        .iter()
+        .zip(TOOL_KEYS)
+        .map(|(m, k)| format!("{} ({k})", m.tr()))
+        .collect();
+    let mod_prefix = if cfg!(target_os = "macos") {
+        "Cmd+"
+    } else {
+        "Ctrl+"
+    };
     Field::segments(
         "",
         vec![
@@ -118,14 +131,17 @@ fn main_strip(tool: CoreTool, can_undo: bool, can_redo: bool) -> Field {
             Seg::Actions {
                 icons: vec![Icon::Undo, Icon::Redo],
                 ids: vec!["undo", "redo"],
-                names: vec![tr("撤销").to_string(), tr("重做").to_string()],
+                names: vec![
+                    format!("{} ({mod_prefix}Z)", tr("撤销")),
+                    format!("{} ({mod_prefix}Y)", tr("重做")),
+                ],
                 enabled: vec![can_undo, can_redo],
             },
             Seg::Sep,
             Seg::Actions {
                 icons: vec![Icon::Close],
                 ids: vec!["close"],
-                names: vec![tr("关闭").to_string()],
+                names: vec![format!("{} (Esc)", tr("关闭"))],
                 enabled: vec![true],
             },
         ],
@@ -342,6 +358,47 @@ impl State {
     /// 指针在画面上就是十字：哪里都能落笔。
     pub(super) fn cursor(&self) -> CursorIcon {
         CursorIcon::Crosshair
+    }
+
+    /// Context-sensitive shortcut badges for the bottom-left mode hint card (#84).
+    pub(super) fn mode_hints(&self) -> Vec<HintItem> {
+        let mod_prefix = if cfg!(target_os = "macos") {
+            "Cmd+"
+        } else {
+            "Ctrl+"
+        };
+        if self.session.text_editing() {
+            return vec![
+                HintItem::new("Enter", tr("换行")),
+                HintItem::new("Esc", tr("完成输入")),
+                HintItem::new(tr("[ ] / 滚轮"), tr("字号")),
+            ];
+        }
+        let param_label = match self.session.tool() {
+            CoreTool::Text => tr("字号"),
+            CoreTool::Mosaic => tr("马赛克块"),
+            _ => tr("粗细"),
+        };
+        let mut items = vec![
+            HintItem::new("1–0", tr("工具")),
+            HintItem::new(tr("[ ] / 滚轮"), param_label),
+            HintItem::new("C", tr("换色")),
+        ];
+        match self.session.tool() {
+            CoreTool::Line | CoreTool::Arrow => {
+                items.push(HintItem::new("Tab", tr("直线/箭头")));
+            }
+            CoreTool::Polyline => {
+                items.push(HintItem::new(tr("右键 / Enter"), tr("结束折线")));
+            }
+            CoreTool::Rect | CoreTool::Ellipse => {
+                items.push(HintItem::new(tr("右键"), tr("定稿")));
+            }
+            _ => {}
+        }
+        items.push(HintItem::new(format!("{mod_prefix}Z/Y"), tr("撤销/重做")));
+        items.push(HintItem::new("Esc", tr("退出")));
+        items
     }
 
     /// 笔刷圈此刻该不该画（画笔/记号笔/橡皮擦）：决定指针移动要不要触发重画。

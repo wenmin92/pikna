@@ -1038,6 +1038,35 @@ impl Toolbar {
     }
 }
 
+/// Localized display label for an icon-only toolbar button.
+fn icon_name(action: Action) -> Option<Msg> {
+    Some(match action {
+        Action::Prev => n_("上一张"),
+        Action::Next => n_("下一张"),
+        Action::ZoomOut => n_("缩小"),
+        Action::ZoomIn => n_("放大"),
+        Action::Fit => n_("适应屏幕"),
+        Action::Open => n_("打开…"),
+        Action::Save => n_("另存为…"),
+        Action::EditView => n_("编辑视图"),
+        Action::Info => n_("显示信息"),
+        Action::Minimize => n_("窗口最小化"),
+        Action::Fullscreen => n_("全屏"),
+        Action::Close => n_("退出"),
+        Action::Undo => n_("撤销"),
+        Action::Redo => n_("重做"),
+        _ => return None,
+    })
+}
+
+/// Localized label for any toolbar button (shared by hover tooltips and a11y).
+pub fn button_name(action: Action, face: Face) -> Option<String> {
+    match face {
+        Face::Label(m) | Face::Menu(m) => Some(m.tr().to_string()),
+        Face::Icon(_) => icon_name(action).map(|m| m.tr().to_string()),
+    }
+}
+
 /// 下拉按钮里小三角的半宽，以及它与文字的间隔（像素）。
 fn arrow_metrics(em: u32) -> (i32, i32) {
     let half = ((em as f32 * 0.28).round() as i32).max(2);

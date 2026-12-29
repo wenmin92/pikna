@@ -219,6 +219,7 @@ impl App {
         let bar = self.bar();
         let notice = self.notice_content();
         let modal_content = self.modal_content();
+        let hints_content = self.mode_hints_content();
         // 空窗口：中间是欢迎卡片（窗口小得画不下时退回上面那段只有文字的说明）
         let card = self
             .welcome_words()
@@ -569,9 +570,23 @@ impl App {
             }
             // 编辑视图里信息与消息都在状态栏上（设置里关了状态栏就还是平时的信息条）
             let on_status = bars.as_ref().is_some_and(|b| b.status);
+            let bar_shown = bar.is_some() && !on_status;
             if let (Some((bar, tone)), false) = (bar, on_status) {
                 overlay::info_bar(&mut canvas, &mut self.text, em, &bar, tone);
             }
+            let clearance = if bar_shown {
+                overlay::bar_clearance(em, self.text.line_height(em))
+            } else {
+                0
+            };
+            self.hints.paint(
+                &mut canvas,
+                &mut self.text,
+                em,
+                rows.start as i32,
+                clearance,
+                hints_content.as_ref(),
+            );
         }
         let mut canvas = Canvas::with_theme(&mut buf, w, h, &theme);
         // 工具在画面上的叠加层（裁剪框、参考线……）跟着画面的坐标走；编辑视图里栏随后盖上来
@@ -606,11 +621,30 @@ impl App {
         if let (true, Some(tool)) = (embedded_tool, self.tool.as_mut()) {
             let column = bars.as_ref().and_then(|b| b.column);
             tool.paint_form(&mut canvas, &mut self.text, em, column);
+            if self.embedded_tip_shown && self.popup.is_none() && self.modal.is_none() {
+                if let Some((cell, label)) = &self.embedded_tip {
+                    overlay::tooltip(
+                        &mut canvas,
+                        &mut self.text,
+                        em,
+                        (cell.x, cell.y, cell.w, cell.h),
+                        label,
+                    );
+                }
+            }
         }
         if let Some(nav) = &nav {
             navigator::draw(&mut canvas, &nav.lay, &nav.thumb, nav.vp, em);
         }
-        self.chrome.draw(&mut canvas, &mut self.text, em, look);
+        let allow_bar_tip = self.popup.is_none() && self.modal.is_none();
+        self.chrome.draw(
+            &mut canvas,
+            &mut self.text,
+            em,
+            look,
+            &self.keymap,
+            allow_bar_tip,
+        );
         // 菜单盖在最上面
         if let Some(popup) = &self.popup {
             popup.menu.draw(&mut canvas, &mut self.text, em);
