@@ -781,7 +781,12 @@ fn menu_hints_show_the_first_default_key_of_each_action() {
     assert_eq!(hint(Action::Save), format!("{}S", PRIMARY.prefix()));
     assert_eq!(hint(Action::Fullscreen), "Enter");
     assert_eq!(hint(Action::Convert), "T");
-    assert_eq!(hint(Action::Reveal), format!("{}Shift+O", PRIMARY.prefix()));
+    let mod_shift = if cfg!(target_os = "macos") {
+        "Shift+Cmd+"
+    } else {
+        "Ctrl+Shift+"
+    };
+    assert_eq!(hint(Action::Reveal), format!("{mod_shift}O"));
     assert_eq!(hint(Action::Tool(0)), "", "没有键的动作没有提示");
 }
 

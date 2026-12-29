@@ -513,17 +513,17 @@ fn menu_items_show_the_keys_from_the_keymap() {
             }
         )
     );
-    let primary = if cfg!(target_os = "macos") {
-        "Cmd"
+    let mod_shift = if cfg!(target_os = "macos") {
+        "Shift+Cmd+"
     } else {
-        "Ctrl"
+        "Ctrl+Shift+"
     };
     assert_eq!(label(Action::Close), "退出\tEsc");
     assert_eq!(
         label(Action::Reveal),
-        format!("在文件管理器中显示\t{primary}+Shift+O")
+        format!("在文件管理器中显示\t{mod_shift}O")
     );
-    assert_eq!(label(Action::Grayscale), format!("黑白\t{primary}+Shift+G"));
+    assert_eq!(label(Action::Grayscale), format!("黑白\t{mod_shift}G"));
     // Unbinding a command omits the shortcut tab suffix.
     let mut problems = Vec::new();
     let unbound = Keymap::configured(
@@ -988,14 +988,14 @@ fn the_wallpaper_item_follows_the_file_manager_one_and_is_greyed_out_without_a_p
     assert_eq!(at(Action::Properties), at(Action::Reveal) + 1);
     assert_eq!(at(Action::Wallpaper), at(Action::Properties) + 1);
     let id = at(Action::Wallpaper) as u32 + 1;
-    let primary = if cfg!(target_os = "macos") {
-        "Cmd"
+    let mod_shift = if cfg!(target_os = "macos") {
+        "Shift+Cmd+"
     } else {
-        "Ctrl"
+        "Ctrl+Shift+"
     };
     assert_eq!(
         find(&entries, id),
-        Some((format!("设为桌面壁纸\t{primary}+Shift+W"), false)),
+        Some((format!("设为桌面壁纸\t{mod_shift}W"), false)),
         "壁纸项带默认快捷键提示"
     );
 
