@@ -232,6 +232,64 @@ fn typing_in_the_hex_input_updates_the_custom_color() {
         drive(&mut tool, ev);
     }
     assert_eq!(state(&tool).session.color(), 0xFF00_FF80);
+    assert_eq!(tool.form.focused(), Some(HEXC), "typing keeps focus in hex");
+    // The custom swatch chip reflects the new color immediately and survives tool switches.
+    let custom_chip = |t: &Tool| {
+        t.form
+            .segments(ROW_PARAM)
+            .and_then(|s| {
+                s.segs.iter().find_map(|seg| match seg {
+                    Seg::Chips { colors, .. } => colors.last().copied(),
+                    _ => None,
+                })
+            })
+            .expect("custom chip exists")
+    };
+    assert_eq!(custom_chip(&tool), 0xFF00_FF80);
+    let ev = tool.form.activate_cell(ROW_MAIN, 5);
+    drive(&mut tool, ev);
+    assert_eq!(custom_chip(&tool), 0xFF00_FF80);
+}
+
+#[test]
+fn stepping_dots_does_not_recolor_a_pending_shape_under_marker_tool() {
+    let mut tool = setup();
+    // Draw an opaque red rectangle and leave it in the active pending state.
+    tool.annotate_canvas_key(form::Key::Char('6'), no_mods());
+    drag(&mut tool, at(5.0, 5.0), at(25.0, 20.0));
+    let before_alpha = state(&tool)
+        .session
+        .pending_scratch()
+        .expect("pending rectangle")
+        .2
+        .px
+        .iter()
+        .map(|&p| p >> 24)
+        .max()
+        .unwrap_or(0);
+    assert_eq!(before_alpha, 0xFF, "rectangle starts opaque");
+
+    // Switch to Marker and step only the dot ladder in the strip.
+    let ev = tool.form.activate_cell(ROW_MAIN, CoreTool::Marker.index());
+    drive(&mut tool, ev);
+    let next_rung = (strip_rung(&tool) + 1).min(WIDTHS.len() - 1);
+    let ev = tool.form.activate_cell(ROW_PARAM, next_rung);
+    drive(&mut tool, ev);
+
+    let after_alpha = state(&tool)
+        .session
+        .pending_scratch()
+        .expect("pending rectangle remains active")
+        .2
+        .px
+        .iter()
+        .map(|&p| p >> 24)
+        .max()
+        .unwrap_or(0);
+    assert_eq!(
+        after_alpha, 0xFF,
+        "changing width must not tint a pending shape with marker alpha"
+    );
 }
 
 #[test]

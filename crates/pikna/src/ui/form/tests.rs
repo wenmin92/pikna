@@ -2230,3 +2230,89 @@ fn segments_strip_hit_and_activation() {
     let (x, y) = chip_at.expect("色板格在几何上找得到");
     assert_eq!(form.mouse_down(x, y), crate::ui::form::Event::Changed(1));
 }
+
+#[test]
+fn segments_strip_keyboard_enter_wheel_and_set_field_persistence() {
+    use crate::ui::form::{Event, Field, Form, Key, Mods, Seg};
+    use crate::ui::icons::Icon;
+
+    let make_main = |sel: usize| {
+        Field::segments(
+            "",
+            vec![
+                Seg::Icons {
+                    icons: vec![Icon::Pen, Icon::Marker, Icon::Line],
+                    names: vec!["pen".into(), "marker".into(), "line".into()],
+                    selected: sel,
+                },
+                Seg::Sep,
+                Seg::Actions {
+                    icons: vec![Icon::Undo],
+                    ids: vec!["undo"],
+                    names: vec!["undo".into()],
+                    enabled: vec![true],
+                },
+            ],
+        )
+    };
+    let make_param = |rung: usize| {
+        Field::segments(
+            "",
+            vec![
+                Seg::Dots {
+                    count: 5,
+                    selected: rung,
+                    name: "width".into(),
+                },
+                Seg::Sep,
+                Seg::Chips {
+                    colors: vec![0xFFFF_0000, 0xFF00_FF00],
+                    names: vec!["red".into(), "green".into()],
+                    selected: 0,
+                },
+            ],
+        )
+    };
+
+    let mut form = Form::new("t", vec![make_main(0), make_param(1)]);
+    form.set_dock(0.0);
+    let mut size = (200, 100);
+    for _ in 0..8 {
+        form.layout(size.0, size.1, 14);
+        let (w, h) = form.min_window();
+        if (w, h) == size {
+            break;
+        }
+        size = (w, h);
+    }
+
+    // Enter activates the focused segment cell (both exclusive icons and actions).
+    assert_eq!(form.key(Key::Right, Mods::default()), Event::None);
+    assert_eq!(form.key(Key::Enter, Mods::default()), Event::Changed(0));
+    // Rebuilding the strip via set_field preserves the keyboard cursor.
+    form.set_field(0, make_main(1));
+    assert_eq!(form.segments(0).unwrap().cursor, 1);
+    assert_eq!(form.key(Key::Right, Mods::default()), Event::None);
+    assert_eq!(form.key(Key::Right, Mods::default()), Event::None);
+    assert_eq!(
+        form.key(Key::Enter, Mods::default()),
+        Event::Button("undo"),
+        "Enter on an enabled action cell fires its button event"
+    );
+
+    // Clicking a cell on row 1 keeps focus on row 1 after set_field rebuilds it.
+    let dot_at = (0..size.0)
+        .flat_map(|x| (size.1 / 2..size.1).map(move |y| (x, y)))
+        .find(|&(x, y)| form.part_at(x, y) == Some((1, 3)))
+        .expect("dot cell exists");
+    assert_eq!(form.mouse_down(dot_at.0, dot_at.1), Event::Changed(1));
+    form.set_field(1, make_param(3));
+    assert_eq!(form.focused(), Some(1));
+    assert_eq!(form.segments(1).unwrap().cursor, 3);
+
+    // Consecutive wheel notches over a segment work without prior hover or mouse moves.
+    form.mouse_leave();
+    assert_eq!(form.wheel(dot_at.0, dot_at.1, -1.0), Event::Changed(1));
+    form.set_field(1, make_param(4));
+    assert_eq!(form.wheel(dot_at.0, dot_at.1, 1.0), Event::Changed(1));
+}

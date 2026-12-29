@@ -552,9 +552,18 @@ impl App {
             return;
         };
         {
-            let mut canvas =
-                Canvas::with_theme(&mut buf, w.get() as usize, h.get() as usize, &theme);
+            let (cw, ch) = (w.get() as usize, h.get() as usize);
+            let mut canvas = Canvas::with_theme(&mut buf, cw, ch, &theme);
             tool.paint_form(&mut canvas, &mut self.text, em, None);
+            // Frameless shells have no system window border; draw a 1px edge so the
+            // strip separates cleanly from dark and light backgrounds alike.
+            if tool.wants_frameless() && cw > 0 && ch > 0 {
+                let edge = theme.panel_edge;
+                canvas.fill_rect(0, 0, cw, 1, edge);
+                canvas.fill_rect(0, ch as i32 - 1, cw, 1, edge);
+                canvas.fill_rect(0, 0, 1, ch, edge);
+                canvas.fill_rect(cw as i32 - 1, 0, 1, ch, edge);
+            }
         }
         let _ = buf.present();
 

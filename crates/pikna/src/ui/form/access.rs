@@ -194,6 +194,18 @@ impl Form {
                 .get(sub)
                 .filter(|b| b.enabled)
                 .map_or(Event::None, |b| Event::Button(b.id)),
+            Field::Segments(_) => {
+                // Segments keeps field-level focus at sub=0 while tracking the
+                // active cell in `cursor`, matching `stops()` and keyboard travel.
+                self.focus = Some(Focus { field: i, sub: 0 });
+                if let Some(Field::Segments(s)) = self.fields.get_mut(i) {
+                    let count = s.cell_count();
+                    if count > 0 {
+                        s.cursor = sub.min(count - 1);
+                    }
+                }
+                self.activate_segments(i, sub)
+            }
             _ => Event::None,
         };
         if ev == Event::None {
@@ -346,13 +358,25 @@ impl Form {
 
     /// 把第 `i` 个字段整个换成 `field`（换了一项设置，编辑区从开关变成输入框）；
     /// 别的字段、列表滚动的位置都不动。
-    pub fn set_field(&mut self, i: usize, field: Field) {
+    pub fn set_field(&mut self, i: usize, mut field: Field) {
         let Some(slot) = self.fields.get_mut(i) else {
             return;
         };
+        // Preserve the keyboard cursor and valid hover cell when a strip is
+        // rebuilt in place (e.g. syncing toolbar state after a click or wheel step).
+        let keep_hover = match (&*slot, &mut field) {
+            (Field::Segments(old), Field::Segments(new)) => {
+                let count = new.cell_count();
+                if count > 0 {
+                    new.cursor = old.cursor.min(count - 1);
+                }
+                self.hover.is_some_and(|h| h.field == i && h.sub < count)
+            }
+            _ => false,
+        };
         *slot = field;
         // 悬停在被换掉的字段上：旧的部件编号对新字段未必有意义
-        if self.hover.is_some_and(|h| h.field == i) {
+        if self.hover.is_some_and(|h| h.field == i) && !keep_hover {
             self.hover = None;
         }
         self.fix_focus();

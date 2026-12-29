@@ -910,3 +910,61 @@ fn a_text_fields_name_is_its_value() {
         "the name-carrying property is the value"
     );
 }
+
+#[test]
+fn segments_strip_a11y_focus_and_activation() {
+    use super::super::{Key, Mods, Seg};
+    use super::act;
+    use crate::ui::icons::Icon;
+
+    let mut f = Form::new(
+        "标注",
+        vec![Field::segments(
+            "",
+            vec![
+                Seg::Icons {
+                    icons: vec![Icon::Pen, Icon::Marker],
+                    names: vec!["画笔".into(), "记号笔".into()],
+                    selected: 0,
+                },
+                Seg::Sep,
+                Seg::Actions {
+                    icons: vec![Icon::Undo, Icon::Redo],
+                    ids: vec!["undo", "redo"],
+                    names: vec!["撤销".into(), "重做".into()],
+                    enabled: vec![true, false],
+                },
+            ],
+        )],
+    );
+    f.layout(600, 200, 14);
+
+    let built = built_of(&f);
+    // Separator is omitted; four interactive cells are exposed.
+    assert_eq!(node(&built, field_id(0)).children().len(), 4);
+    assert_eq!(node(&built, sub_id(0, 0)).role(), A11yRole::RadioButton);
+    assert_eq!(node(&built, sub_id(0, 0)).toggled(), Some(Toggled::True));
+    assert_eq!(node(&built, sub_id(0, 2)).role(), A11yRole::Button);
+    assert!(node(&built, sub_id(0, 3)).is_disabled());
+    assert!(acts_on(&built, sub_id(0, 3)).is_empty());
+    assert_eq!(built.update.focus, NodeId(sub_id(0, 0)));
+
+    // Moving the keyboard cursor updates the reported tree focus.
+    f.key(Key::Right, Mods::default());
+    let built = built_of(&f);
+    assert_eq!(built.update.focus, NodeId(sub_id(0, 1)));
+
+    // Screen-reader Click activates both exclusive cells and enabled action cells.
+    assert_eq!(
+        act(&mut f, FormAct::Activate { field: 0, sub: 1 }, None),
+        Event::Changed(0)
+    );
+    assert_eq!(
+        act(&mut f, FormAct::Activate { field: 0, sub: 2 }, None),
+        Event::Button("undo")
+    );
+    assert_eq!(
+        act(&mut f, FormAct::Activate { field: 0, sub: 3 }, None),
+        Event::None
+    );
+}

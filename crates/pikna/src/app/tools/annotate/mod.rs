@@ -84,7 +84,7 @@ pub(super) fn open(pic: &Arc<Picture>) -> Tool {
         tr("标注"),
         vec![
             main_strip(CoreTool::Pen, false, false),
-            param_strip(CoreTool::Pen, 0, 0),
+            param_strip(CoreTool::Pen, 0, 0, DEFAULT_CUSTOM),
             Field::input(tr("自定义颜色"), &super::hex_digits_of(DEFAULT_CUSTOM), 7)
                 .with_hint(tr("六位十六进制，如 ff8800")),
         ],
@@ -134,7 +134,7 @@ fn main_strip(tool: CoreTool, can_undo: bool, can_redo: bool) -> Field {
 
 /// 参数排：当前工具的档位点梯（粗细/字号/块度共用一种视觉：圆点越大档越高）、
 /// 分隔、六格预设色加一格自定义色。
-fn param_strip(tool: CoreTool, rung: usize, color: usize) -> Field {
+fn param_strip(tool: CoreTool, rung: usize, color: usize, custom: u32) -> Field {
     let (count, name) = if tool == CoreTool::Text {
         (SIZES.len(), tr("字号").to_string())
     } else if tool == CoreTool::Mosaic {
@@ -145,7 +145,7 @@ fn param_strip(tool: CoreTool, rung: usize, color: usize) -> Field {
     let mut color_names: Vec<String> = COLOR_NAMES.iter().map(|m| m.tr().to_string()).collect();
     color_names.push(tr("自定义").to_string());
     let mut swatches: Vec<u32> = COLORS.to_vec();
-    swatches.push(DEFAULT_CUSTOM);
+    swatches.push(custom);
     Field::segments(
         "",
         vec![
@@ -188,7 +188,7 @@ impl State {
             ROW_MAIN,
             main_strip(tool, self.session.can_undo(), self.session.can_redo()),
         );
-        form.set_field(ROW_PARAM, param_strip(tool, rung, color));
+        form.set_field(ROW_PARAM, param_strip(tool, rung, color, self.custom));
         form.set_field_hidden(HEXC, self.session.palette_index().is_some());
     }
 
@@ -218,22 +218,30 @@ impl State {
                             _ => None,
                         }),
                     );
+                    let tool = self.session.tool();
+                    let cur_rung = ladder(tool, &self.session);
+                    let cur_color = self.session.palette_index().unwrap_or(CUSTOM);
+                    // Only apply the segment that actually changed so stepping the
+                    // dot ladder does not spuriously recolor a pending shape.
                     if let Some(rung) = dots {
-                        let tool = self.session.tool();
-                        if tool == CoreTool::Text {
-                            self.session.set_size_rung(rung);
-                            self.reraster_text();
-                        } else if tool == CoreTool::Mosaic {
-                            self.session.set_block_rung(rung);
-                        } else {
-                            self.session.set_width_rung(rung);
+                        if rung != cur_rung {
+                            if tool == CoreTool::Text {
+                                self.session.set_size_rung(rung);
+                                self.reraster_text();
+                            } else if tool == CoreTool::Mosaic {
+                                self.session.set_block_rung(rung);
+                            } else {
+                                self.session.set_width_rung(rung);
+                            }
                         }
                     }
                     if let Some(at) = chip {
-                        if at == CUSTOM {
-                            self.session.set_custom_color(self.custom);
-                        } else {
-                            self.session.pick_color(at);
+                        if at != cur_color {
+                            if at == CUSTOM {
+                                self.session.set_custom_color(self.custom);
+                            } else {
+                                self.session.pick_color(at);
+                            }
                         }
                     }
                 }
@@ -244,6 +252,12 @@ impl State {
                 if let Some(parsed) = super::parse_hex_color(form.input(HEXC)) {
                     self.custom = parsed;
                     self.session.set_custom_color(parsed);
+                    // Refresh the custom swatch chip immediately without moving focus
+                    // out of the hex input.
+                    let tool = self.session.tool();
+                    let rung = ladder(tool, &self.session);
+                    let color = self.session.palette_index().unwrap_or(CUSTOM);
+                    form.set_field(ROW_PARAM, param_strip(tool, rung, color, self.custom));
                 }
             }
             Event::Button("undo") => {
@@ -557,7 +571,8 @@ impl State {
             c.fill_rect(hx - s / 2, hy - s / 2, s as usize, s as usize, 0xFFFF_FFFF);
             stroke_rect(c, hx - s / 2, hy - s / 2, s, s, 0xFF00_0000);
         }
-        // 文字光标：细细一根竖线
+        // Text caret: a 1px white line paired with a 1px black edge so it stays
+        // visible on both bright and dark images.
         if let Some((x, y)) = self.session.text_caret_hint() {
             if self.session.text_editing() {
                 let sx = (view.ox + x * view.zoom).round() as i32;
@@ -566,6 +581,7 @@ impl State {
                     .round()
                     .max(6.0) as usize;
                 c.fill_rect(sx, sy, 1, h, 0xFFFF_FFFF);
+                c.fill_rect(sx + 1, sy, 1, h, 0xFF00_0000);
             }
         }
         // 笔刷圈：画笔、记号笔与橡皮擦的指针带着一个粗细一样大的圈——

@@ -176,6 +176,7 @@ pub enum KindSnap {
     Segments {
         label: String,
         cells: Vec<SegCellSnap>,
+        cursor: usize,
     },
     List {
         /// Currently visible items only — they are the only ones with real bounds
@@ -308,6 +309,7 @@ impl Form {
                     KindSnap::Segments {
                         label: s.label.to_string(),
                         cells: snaps,
+                        cursor: s.cursor,
                     }
                 }
                 Field::List(l) => {
@@ -618,7 +620,7 @@ pub mod tree {
                     nodes.push((fid, group));
                     root_children.push(fid);
                 }
-                KindSnap::Segments { label, cells } => {
+                KindSnap::Segments { label, cells, .. } => {
                     let mut group = Node::new(Role::Group);
                     if !label.is_empty() {
                         group.set_label(label.clone());
@@ -877,7 +879,11 @@ pub mod tree {
                         (enabled && !f.disabled).then(|| sub_id(base, fi, sub))
                     }
                     KindSnap::Choice { selected, .. } => Some(sub_id(base, fi, *selected)),
-                    KindSnap::Segments { .. } => Some(sub_id(base, fi, sub)),
+                    KindSnap::Segments { cells, cursor, .. } => cells
+                        .iter()
+                        .find(|c| c.flat == *cursor)
+                        .or_else(|| cells.first())
+                        .map(|c| sub_id(base, fi, c.flat)),
                     KindSnap::List { items, .. } => Some(
                         items
                             .iter()

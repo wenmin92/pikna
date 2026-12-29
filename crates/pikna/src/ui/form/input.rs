@@ -125,6 +125,13 @@ impl Form {
                     return Event::Button(b.id);
                 }
             }
+            if let Some(Field::Segments(s)) = self.fields.get(f.field) {
+                let n = s.cell_count();
+                if n > 0 {
+                    let at = s.cursor.min(n - 1);
+                    return self.activate_segments(f.field, at);
+                }
+            }
         }
         self.commit();
         self.button_with(Role::Primary)
@@ -438,10 +445,14 @@ impl Form {
 
     /// 激活横条里的一格（平坦序号）：互斥格（图标/点梯/色板）选中它并报变化；
     /// 动作格报按钮事件；灰着的动作格与分隔线什么也不发生。
-    fn activate_segments(&mut self, i: usize, flat: usize) -> Event {
+    pub(super) fn activate_segments(&mut self, i: usize, flat: usize) -> Event {
         let Some(Field::Segments(s)) = self.fields.get_mut(i) else {
             return Event::None;
         };
+        let count = s.cell_count();
+        if flat < count {
+            s.cursor = flat;
+        }
         if let Some(id) = s.action_id(flat) {
             return if s.cell_enabled(flat) {
                 Event::Button(id)
@@ -564,7 +575,7 @@ impl Form {
     #[cfg(test)]
     pub fn activate_cell(&mut self, field: usize, flat: usize) -> Event {
         if matches!(self.fields.get(field), Some(Field::Segments(_))) {
-            self.focus = Some(Focus { field, sub: flat });
+            self.focus = Some(Focus { field, sub: 0 });
             self.activate_segments(field, flat)
         } else {
             Event::None
@@ -613,8 +624,24 @@ impl Form {
                 self.slide_to(target.field, x)
             }
             Field::Choice(_) => self.pick(target.field, target.sub),
-            Field::Segments(s) => {
-                if s.action_id(target.sub).is_some() {
+            Field::Segments(_) => {
+                // Keep focus on the valid `stops()` entry (`sub: 0`) so rebuilding
+                // the strip in place via `set_field` does not kick focus back to row 0.
+                self.focus = Some(Focus {
+                    field: target.field,
+                    sub: 0,
+                });
+                let is_action = match self.fields.get_mut(target.field) {
+                    Some(Field::Segments(s)) => {
+                        let count = s.cell_count();
+                        if target.sub < count {
+                            s.cursor = target.sub;
+                        }
+                        s.action_id(target.sub).is_some()
+                    }
+                    _ => false,
+                };
+                if is_action {
                     // 动作格像按钮：按下起按住态,松手才触发
                     self.drag = Some(Drag::Press(target));
                     Event::None
@@ -852,12 +879,10 @@ impl Form {
                 self.pick(i, to as usize)
             }
             Field::Segments(s) => {
-                // 滚在哪一组的格子上就步进哪一组;滚在分隔/空白上不动
-                let hit = self
-                    .hover
-                    .filter(|h| h.field == i)
-                    .and_then(|h| s.locate(h.sub));
-                let Some((seg, _)) = hit else {
+                // Step whichever exclusive segment lies under the pointer coordinates
+                // directly from `locate(x, y)` so consecutive wheel notches keep
+                // working even without an intervening mouse move.
+                let Some((seg, _)) = s.locate(t.sub) else {
                     return Event::None;
                 };
                 let (len, at) = match s.segs.get(seg) {
