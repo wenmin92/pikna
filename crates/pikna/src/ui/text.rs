@@ -112,6 +112,7 @@ pub fn unescape_newlines(s: &str) -> std::borrow::Cow<'_, str> {
 }
 
 pub struct Text {
+    family: FontFamily,
     slots: Vec<Slot>,
     glyphs: HashMap<(char, u32), Rc<Glyph>>,
     /// 整形后的字形缓存：（字体槽，字形号，字号）。整形默认走 ab_glyph 栅格化。
@@ -136,23 +137,108 @@ impl Default for Text {
 /// 一行整形排版的结果：视觉顺序的（笔位 x，基线 y 位移，字形）与整行宽度。
 type ShapedLine = (Vec<(i32, i32, Rc<Glyph>)>, i32);
 
+/// Selectable font families for rich text annotations (matching Snipaste's font dropdown).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Default)]
+pub enum FontFamily {
+    #[default]
+    Sans,
+    Serif,
+    Hei,
+    Kai,
+    Mono,
+    Latin,
+}
+
+impl FontFamily {
+    pub const ALL: [FontFamily; 6] = [
+        FontFamily::Sans,
+        FontFamily::Serif,
+        FontFamily::Hei,
+        FontFamily::Kai,
+        FontFamily::Mono,
+        FontFamily::Latin,
+    ];
+
+    pub fn index(self) -> usize {
+        match self {
+            FontFamily::Sans => 0,
+            FontFamily::Serif => 1,
+            FontFamily::Hei => 2,
+            FontFamily::Kai => 3,
+            FontFamily::Mono => 4,
+            FontFamily::Latin => 5,
+        }
+    }
+
+    pub fn from_index(idx: usize) -> Self {
+        Self::ALL[idx % Self::ALL.len()]
+    }
+
+    /// Native face name shown in the toolbar dropdown and tooltip.
+    pub fn display_name(self) -> &'static str {
+        #[cfg(windows)]
+        {
+            match self {
+                FontFamily::Sans => "Microsoft YaHei UI",
+                FontFamily::Serif => "SimSun",
+                FontFamily::Hei => "SimHei",
+                FontFamily::Kai => "KaiTi",
+                FontFamily::Mono => "Consolas",
+                FontFamily::Latin => "Arial",
+            }
+        }
+        #[cfg(target_os = "macos")]
+        {
+            match self {
+                FontFamily::Sans => "PingFang SC",
+                FontFamily::Serif => "Songti SC",
+                FontFamily::Hei => "Heiti SC",
+                FontFamily::Kai => "Kaiti SC",
+                FontFamily::Mono => "Menlo",
+                FontFamily::Latin => "Helvetica",
+            }
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            match self {
+                FontFamily::Sans => "Noto Sans CJK",
+                FontFamily::Serif => "Noto Serif CJK",
+                FontFamily::Hei => "WenQuanYi Micro Hei",
+                FontFamily::Kai => "AR PL UKai",
+                FontFamily::Mono => "DejaVu Sans Mono",
+                FontFamily::Latin => "DejaVu Sans",
+            }
+        }
+    }
+}
+
 impl Text {
     /// 只列出候选路径，不做任何文件访问。
     pub fn new() -> Self {
-        Self::with_rasterizer(false)
+        Self::with_rasterizer(false, FontFamily::Sans)
     }
 
     /// 用于画进图像的文字：覆盖率必须表示 alpha，不能用依赖背景的 LCD 子像素渲染。
     /// Windows 上仍走同一批系统字体，只是让 GDI 出灰度；其他系统的 ab_glyph 本来就是灰度。
     pub fn new_gray() -> Self {
-        Self::with_rasterizer(true)
+        Self::with_rasterizer(true, FontFamily::Sans)
     }
 
-    fn with_rasterizer(gray: bool) -> Self {
+    /// Grayscale image text rasterizer prioritizing `family` ahead of the standard fallback stack.
+    pub fn new_gray_family(family: FontFamily) -> Self {
+        Self::with_rasterizer(true, family)
+    }
+
+    fn with_rasterizer(gray: bool, family: FontFamily) -> Self {
         #[cfg(not(windows))]
         let _ = gray;
+        let mut slots = candidates_for(family);
+        if slots.is_empty() {
+            slots = candidates();
+        }
         Self {
-            slots: candidates()
+            family,
+            slots: slots
                 .into_iter()
                 .map(|(path, index)| Slot::Pending(path, index))
                 .collect(),
@@ -163,7 +249,7 @@ impl Text {
                 std::env::var(TEXT_GAMMA_VAR).ok().as_deref(),
             )),
             #[cfg(windows)]
-            gdi: system_rasterizer_with_gray(gray),
+            gdi: system_rasterizer_with_family(gray, family),
             #[cfg(all(target_os = "linux", feature = "text-hinting"))]
             hinting: skrifa_hint::Hinting::from_env(),
         }
@@ -621,20 +707,15 @@ impl From<gdi::Rendered> for Glyph {
     }
 }
 
-/// Windows：建系统的字形栅格化器。环境变量 `PIKNA_TEXT` 可以改它：
-/// `builtin` 不用系统的，一律用自带的 ab_glyph（无提示、纯灰度）；`gray` 用系统的但不用 ClearType；
-/// 没设（或别的值）则完全照系统设置，ClearType 开着就是 ClearType。
-/// `gray` 为真时强制灰度（图像里的文字蒙版），否则照环境变量与系统设置。
+/// Windows: create the system glyph rasterizer, prepending `family` when non-default.
 #[cfg(windows)]
-fn system_rasterizer_with_gray(gray: bool) -> Option<gdi::Gdi> {
+fn system_rasterizer_with_family(gray: bool, family: FontFamily) -> Option<gdi::Gdi> {
     let mode = std::env::var("PIKNA_TEXT")
         .unwrap_or_default()
         .to_ascii_lowercase();
     if mode == "builtin" {
         return None;
     }
-    // 微软雅黑 UI 是系统界面自己用的那一款（字形与微软雅黑相同，行距更紧凑）；次序与 `candidates()`
-    // 同理，另外末尾补上 Segoe UI Symbol，让箭头、对勾之类的符号也有字形。
     let cjk = [
         "Microsoft YaHei UI",
         "Microsoft YaHei",
@@ -644,17 +725,78 @@ fn system_rasterizer_with_gray(gray: bool) -> Option<gdi::Gdi> {
         "SimSun",
     ];
     let latin = ["Segoe UI", "Arial"];
-    let mut faces: Vec<&str> = if lang() == Lang::Zh {
-        [&cjk[..], &latin[..]].concat()
+    let mut faces: Vec<&str> = Vec::new();
+    if family != FontFamily::Sans {
+        faces.push(family.display_name());
+        if family == FontFamily::Mono {
+            faces.push("Courier New");
+        }
+    }
+    if lang() == Lang::Zh {
+        faces.extend(cjk);
+        faces.extend(latin);
     } else {
-        [&latin[..], &cjk[..]].concat()
-    };
-    // 复杂文种的系统界面字体（Windows 自带）：Nirmala UI 覆盖天城文等十余个印度文种，
-    // Leelawadee UI 覆盖泰文/老挝/高棉——没有它们这些文字只能画豆腐块（Issue #41 实测）。
-    // 它们也带拉丁字形，排在西文之后只为西文没有的字符兜底。
+        faces.extend(latin);
+        faces.extend(cjk);
+    }
     faces.extend(["Nirmala UI", "Leelawadee UI"]);
     faces.push("Segoe UI Symbol");
     gdi::Gdi::new(&faces, gray || mode == "gray")
+}
+
+/// Candidate font files with `family` prioritized ahead of the standard fallback list.
+fn candidates_for(family: FontFamily) -> Vec<(PathBuf, u32)> {
+    let mut out: Vec<(PathBuf, u32)> = Vec::new();
+    #[cfg(windows)]
+    {
+        let root = std::env::var_os("SystemRoot")
+            .or_else(|| std::env::var_os("windir"))
+            .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+        let dir = root.join("Fonts");
+        let preferred: &[&str] = match family {
+            FontFamily::Sans => &[],
+            FontFamily::Serif => &["simsun.ttc", "times.ttf"],
+            FontFamily::Hei => &["simhei.ttf"],
+            FontFamily::Kai => &["simkai.ttf"],
+            FontFamily::Mono => &["consola.ttf", "cour.ttf"],
+            FontFamily::Latin => &["arial.ttf", "segoeui.ttf"],
+        };
+        for name in preferred {
+            out.push((dir.join(name), 0));
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let preferred: &[&str] = match family {
+            FontFamily::Sans => &[],
+            FontFamily::Serif => &[
+                "/System/Library/Fonts/Supplemental/Songti.ttc",
+                "/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc",
+                "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+            ],
+            FontFamily::Hei => &[
+                "/System/Library/Fonts/STHeiti Medium.ttc",
+                "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+            ],
+            FontFamily::Kai => &[
+                "/System/Library/Fonts/Supplemental/Kaiti.ttc",
+                "/usr/share/fonts/truetype/arphic/ukai.ttc",
+            ],
+            FontFamily::Mono => &[
+                "/System/Library/Fonts/Menlo.ttc",
+                "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+            ],
+            FontFamily::Latin => &[
+                "/System/Library/Fonts/Helvetica.ttc",
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            ],
+        };
+        for path in preferred {
+            out.push((PathBuf::from(path), 0));
+        }
+    }
+    out.extend(candidates());
+    out
 }
 
 fn open(path: &Path, index: u32) -> Option<Face> {
@@ -962,6 +1104,12 @@ pub(super) fn ellipsize_middle(
 /// `Text` 包成标注会话核心要的栅格化器：蒙版的 x/y 就是字形的 bearing。
 /// 会话核心不认字体管线,宿主（看图面板与贴图）手上恒有一份 `Text` 喂进来。
 impl crate::annotate::TextRaster for Text {
+    fn set_font_family(&mut self, family: FontFamily) {
+        if self.family != family {
+            *self = Self::new_gray_family(family);
+        }
+    }
+
     fn rasterize(&mut self, text: &str, size: u32) -> Option<(Vec<u8>, usize, usize, i32, i32)> {
         let mask = self.mask(text, size)?;
         Some((mask.coverage, mask.w, mask.h, mask.x, mask.y))

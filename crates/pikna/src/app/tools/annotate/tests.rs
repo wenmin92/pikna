@@ -69,7 +69,7 @@ fn action_enabled(tool: &Tool, id: &str) -> bool {
 }
 
 fn drag(tool: &mut Tool, from: (f64, f64), to: (f64, f64)) {
-    assert!(tool.canvas_press(from, &VIEW, 14, 1, false));
+    assert!(tool.canvas_press_with(from, &VIEW, 14, 1, false, GestureMods::default()));
     assert!(tool.canvas_drag(to, &VIEW));
     assert!(tool.canvas_release());
 }
@@ -279,7 +279,7 @@ fn strokes_flatten_into_one_step_and_undo_redo_follow_session() {
 fn text_mode_captures_typing_and_ctrl_b_i_o_h_formatting_chords() {
     let mut tool = setup();
     tool.annotate_canvas_key(form::Key::Char('6'), no_mods()); // Text
-    assert!(tool.canvas_press(at(20.0, 20.0), &VIEW, 14, 1, false));
+    assert!(tool.canvas_press_with(at(20.0, 20.0), &VIEW, 14, 1, false, GestureMods::default()));
     tool.canvas_release();
     assert!(state(&tool).session.text_editing());
 
@@ -357,4 +357,108 @@ fn non_annotate_tools_do_not_claim_annotate_hooks() {
     assert!(!other.annotate_right_click());
     assert!(!other.annotate_wants_ime());
     assert!(other.take_session_edit().is_none());
+}
+
+#[test]
+fn v3_row1_actions_font_family_counter_scale_smooth_popovers_and_shortcuts() {
+    let mut tool = setup();
+    // Row 1 OCR [A], Discard ✕, Finish ✓ actions.
+    assert!(matches!(
+        tool.on_event(Event::Button("ocr")),
+        Outcome::Run(Action::Ocr)
+    ));
+    assert!(matches!(
+        tool.on_event(Event::Button("discard")),
+        Outcome::Discard
+    ));
+    assert!(matches!(
+        tool.on_event(Event::Button("finish")),
+        Outcome::Close
+    ));
+
+    // Text: FontFamily dropdown & wheel, TextOutline/TextBg popovers.
+    assert!(tool.annotate_canvas_key(form::Key::Char('6'), no_mods()));
+    tool.form.set_dock(0.0);
+    drive(&mut tool, Event::Button("font_family"));
+    assert!(matches!(
+        tool.annotate_popup_spec(),
+        Some(PopupSpec::DropList {
+            anchor_id: "font_family",
+            ..
+        })
+    ));
+    tool.annotate_popup_action(PopupAction::PickDrop("font_family", 2));
+    assert_eq!(state(&tool).session.font_family(), FontFamily::Hei);
+    drive(&mut tool, Event::Button("text_outline"));
+    assert!(matches!(
+        tool.annotate_popup_spec(),
+        Some(PopupSpec::TextOutline { .. })
+    ));
+    tool.annotate_popup_action(PopupAction::SetTextOutlineWidth(4));
+    assert_eq!(state(&tool).session.text_outline_width(), 4);
+
+    // Counter: separate Scale dropdown & popup.
+    assert!(tool.annotate_canvas_key(form::Key::Char('7'), no_mods()));
+    drive(&mut tool, Event::Button("counter_scale"));
+    assert!(matches!(
+        tool.annotate_popup_spec(),
+        Some(PopupSpec::DropList {
+            anchor_id: "counter_scale",
+            ..
+        })
+    ));
+    tool.annotate_popup_action(PopupAction::PickDrop("counter_scale", 7));
+    assert_eq!(state(&tool).session.counter_scale(), 10);
+
+    // Magnifier: SmoothDot toggled by `S` key.
+    assert!(tool.annotate_canvas_key(form::Key::Char('8'), no_mods()));
+    assert!(!state(&tool).session.mag_smooth());
+    assert!(tool.annotate_canvas_key(form::Key::Char('s'), no_mods()));
+    assert!(state(&tool).session.mag_smooth());
+
+    // ColorPicker alpha + custom slot + eyedropper arming.
+    drive(&mut tool, Event::Button("color_picker"));
+    assert!(matches!(
+        tool.annotate_popup_spec(),
+        Some(PopupSpec::ColorPicker { .. })
+    ));
+    tool.annotate_popup_action(PopupAction::SetAlpha(140));
+    assert_eq!(state(&tool).session.alpha(), 140);
+    tool.annotate_popup_action(PopupAction::SaveCustomSlot);
+    assert_eq!(state(&tool).session.custom_slots().len(), 1);
+    tool.annotate_popup_action(PopupAction::StartEyedropper);
+    assert!(tool.annotate_eyedropper_active());
+    assert!(tool.annotate_right_click());
+    assert!(!tool.annotate_eyedropper_active());
+
+    // PaletteSwap event updates session palette order.
+    let (p0, p1) = (
+        state(&tool).session.palette()[0],
+        state(&tool).session.palette()[1],
+    );
+    drive(
+        &mut tool,
+        Event::PaletteSwap {
+            field: ROW_PARAM,
+            a: 0,
+            b: 1,
+        },
+    );
+    assert_eq!(state(&tool).session.palette()[0], p1);
+    assert_eq!(state(&tool).session.palette()[1], p0);
+
+    // Single-letter aliases, Delete, Arrows nudge, Ctrl+Shift+C/V, Ctrl+Shift+Z.
+    assert!(tool.annotate_canvas_key(form::Key::Char('1'), no_mods()));
+    drag(&mut tool, at(10.0, 10.0), at(40.0, 30.0));
+    assert!(tool.annotate_canvas_key(form::Key::Right, no_mods()));
+    let shift_ctrl = form::Mods {
+        ctrl: true,
+        shift: true,
+        ..form::Mods::default()
+    };
+    assert!(tool.annotate_canvas_key(form::Key::Char('c'), shift_ctrl));
+    assert!(tool.annotate_canvas_key(form::Key::Char('v'), shift_ctrl));
+    assert!(tool.annotate_canvas_key(form::Key::Delete, no_mods()));
+    assert!(tool.annotate_canvas_key(form::Key::Char('z'), shift_ctrl));
+    assert!(state(&tool).session.is_empty());
 }

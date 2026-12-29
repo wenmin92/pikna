@@ -347,7 +347,10 @@ impl State {
             }
             Event::Cancel | Event::Button("cancel") => return Outcome::Abandon,
             Event::Button("save") => return Outcome::SaveTo(self.choice(form)),
-            Event::Button(_) | Event::Changed(_) | Event::Wheel { .. } => {}
+            Event::Button(_)
+            | Event::Changed(_)
+            | Event::Wheel { .. }
+            | Event::PaletteSwap { .. } => {}
         }
         self.refresh(form);
         Outcome::Stay

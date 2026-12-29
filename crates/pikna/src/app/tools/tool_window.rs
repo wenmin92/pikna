@@ -90,11 +90,26 @@ pub(in crate::app) struct ToolWindow {
     tip_at: Option<Instant>,
     tip_shown: bool,
     tip_popup: Option<TipPopup>,
+    /// Hover dwell timers for auto-opening / auto-closing `⋮` OutputMenu.
+    more_hover_at: Option<Instant>,
+    more_close_at: Option<Instant>,
     /// Interactive floating visual popup (dropdown menu, corner radius, 2D color picker, `⋮`).
     popup: Option<ToolPopup>,
     /// Accessibility tree host for this window. A no-op where the platform adapters
     /// are not linked.
     a11y: crate::a11y::Host<crate::ui::form::a11y::FormSnapshot, crate::ui::form::a11y::FormAct>,
+}
+
+impl ToolWindow {
+    /// Whether Space is currently held inside the independent tool window.
+    pub(in crate::app) fn space_held(&self) -> bool {
+        self.keys.contains_code(winit::keyboard::KeyCode::Space)
+    }
+
+    /// Whether Ctrl/Cmd is currently held inside the independent tool window.
+    pub(in crate::app) fn ctrl_held(&self) -> bool {
+        self.mods.control_key() || self.mods.super_key()
+    }
 }
 
 /// Tool forms use the same text size as they did inside the image window.
@@ -264,6 +279,8 @@ impl App {
             tip_at: None,
             tip_shown: false,
             tip_popup: None,
+            more_hover_at: None,
+            more_close_at: None,
             popup: None,
             a11y,
         });
@@ -315,9 +332,18 @@ impl App {
         match event {
             WindowEvent::RedrawRequested => self.redraw_tool_popup(),
             WindowEvent::CursorLeft { .. } => {
-                if let Some(pop) = self.tool_win.as_mut().and_then(|w| w.popup.as_mut()) {
-                    pop.hover = None;
-                    pop.window.request_redraw();
+                let is_more_hover = self
+                    .tool
+                    .as_ref()
+                    .is_some_and(super::Tool::annotate_more_is_hover_open);
+                if let Some(win) = self.tool_win.as_mut() {
+                    if let Some(pop) = win.popup.as_mut() {
+                        pop.hover = None;
+                        pop.window.request_redraw();
+                    }
+                    if is_more_hover {
+                        win.more_close_at = Some(Instant::now() + Duration::from_millis(180));
+                    }
                 }
             }
             WindowEvent::CursorMoved { position, .. } if !input_blocked => {
@@ -327,6 +353,7 @@ impl App {
                         return;
                     };
                     let scale = win.scale;
+                    win.more_close_at = None;
                     let Some(pop) = win.popup.as_mut() else {
                         return;
                     };
@@ -649,16 +676,52 @@ impl App {
         }
     }
 
-    /// Next wake deadline for the tool shell's tooltip dwell timer.
+    /// Next wake deadline for the tool shell's tooltip / `⋮` hover dwell timers.
     pub(in crate::app) fn tool_window_tip_at(&self) -> Option<Instant> {
-        self.tool_win.as_ref().and_then(|win| win.tip_at)
+        let win = self.tool_win.as_ref()?;
+        [win.tip_at, win.more_hover_at, win.more_close_at]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
-    /// Advance the tool shell's tooltip dwell timer and create/move/paint/hide
+    /// Advance the tool shell's tooltip and `⋮` hover dwell timers and create/move/paint/hide
     /// its floating non-focusable popup window as needed.
     pub(in crate::app) fn sync_tool_window_tooltip(&mut self, el: &ActiveEventLoop, now: Instant) {
         if self.tool_win.is_none() {
             return;
+        }
+        // Handle `⋮` OutputMenu hover-open and grace auto-close.
+        let (open_due, close_due) = {
+            let win = self.tool_win.as_mut().unwrap();
+            let o = win.more_hover_at.is_some_and(|t| now >= t);
+            if o {
+                win.more_hover_at = None;
+            }
+            let c = win.more_close_at.is_some_and(|t| now >= t);
+            if c {
+                win.more_close_at = None;
+            }
+            (o, c)
+        };
+        if open_due {
+            if let Some(tool) = self.tool.as_mut() {
+                tool.annotate_hover_more(true);
+            }
+            self.redraw_tool_window_later();
+        }
+        if close_due {
+            let inside_pop = self
+                .tool_win
+                .as_ref()
+                .and_then(|w| w.popup.as_ref())
+                .is_some_and(|p| p.hover.is_some());
+            if !inside_pop {
+                if let Some(tool) = self.tool.as_mut() {
+                    tool.annotate_hover_more(false);
+                }
+                self.redraw_tool_window_later();
+            }
         }
         if self.modal.is_some()
             || self.dialog_open()
@@ -900,8 +963,18 @@ impl App {
             }
             WindowEvent::CursorMoved { .. } => {}
             WindowEvent::CursorLeft { .. } => {
+                let is_more_hover = self
+                    .tool
+                    .as_ref()
+                    .is_some_and(super::Tool::annotate_more_is_hover_open);
                 if let Some(tool) = self.tool.as_mut() {
                     tool.form.mouse_leave();
+                }
+                if let Some(win) = self.tool_win.as_mut() {
+                    win.more_hover_at = None;
+                    if is_more_hover {
+                        win.more_close_at = Some(Instant::now() + Duration::from_millis(180));
+                    }
                 }
                 self.hide_tool_window_tooltip();
                 self.redraw_tool_window_later();
@@ -973,16 +1046,34 @@ impl App {
         if let Some(win) = self.tool_win.as_mut() {
             win.cursor = (position.x, position.y);
         }
-        let next_tip = {
+        let (x, y) = (position.x as i32, position.y as i32);
+        let (ev, next_tip, over_more, output_open, more_hover_open) = {
             let Some(tool) = self.tool.as_mut() else {
                 return;
             };
-            let ev = tool.form.mouse_move(position.x as i32, position.y as i32);
+            let ev = tool.form.mouse_move(x, y);
             let tip = tool.form.hover_tip();
-            self.tool_event(ev);
-            tip
+            let over_more = tool
+                .form
+                .cell_rect_by_id("more")
+                .is_some_and(|r| r.contains(x, y));
+            let output_open = tool.annotate_output_menu_open();
+            let more_hover_open = tool.annotate_more_is_hover_open();
+            (ev, tip, over_more, output_open, more_hover_open)
         };
+        self.tool_event(ev);
         if let Some(win) = self.tool_win.as_mut() {
+            if over_more {
+                win.more_close_at = None;
+                if !output_open && win.more_hover_at.is_none() {
+                    win.more_hover_at = Some(Instant::now() + Duration::from_millis(120));
+                }
+            } else {
+                win.more_hover_at = None;
+                if more_hover_open && win.more_close_at.is_none() {
+                    win.more_close_at = Some(Instant::now() + Duration::from_millis(180));
+                }
+            }
             if win.tip_target != next_tip {
                 let was_shown = win.tip_shown;
                 win.tip_target = next_tip;

@@ -13,7 +13,7 @@ impl State {
         let confirming = std::mem::take(&mut self.confirm);
         self.pressed = false;
         match ev {
-            Event::None | Event::Wheel { .. } => Outcome::Stay,
+            Event::None | Event::Wheel { .. } | Event::PaletteSwap { .. } => Outcome::Stay,
             Event::Cancel => Outcome::Close,
             Event::Button(id) => self.on_button(form, id, confirming),
             Event::Changed(NAV) => {

@@ -23,7 +23,7 @@ mod text_input;
 use std::cell::Cell;
 
 use crate::i18n::{tr, tr_fmt};
-pub(crate) use draw::draw_drop_visual;
+pub(crate) use draw::{draw_alpha_swatch, draw_checker_rect, draw_drop_visual};
 use layout::Metrics;
 pub use layout::Rect;
 pub use text_input::Input;
@@ -85,6 +85,8 @@ pub enum Event {
         sub: usize,
         delta: i32,
     },
+    /// User dragged one palette swatch onto another to reorder/customize the palette.
+    PaletteSwap { field: usize, a: usize, b: usize },
     /// 按了 Esc，而表单里没有取消按钮。
     Cancel,
 }
@@ -863,6 +865,12 @@ enum Drag {
         field: usize,
         seg: usize,
         rect: Rect,
+    },
+    /// Dragging a palette swatch to swap it with another swatch.
+    PaletteSwatch {
+        field: usize,
+        seg: usize,
+        from: usize,
     },
     /// 拖着列表的滚动条（第几个字段）。
     Scroll(usize),

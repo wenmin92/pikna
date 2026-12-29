@@ -225,10 +225,11 @@ fn mosaic_supports_rect_ellipse_freehand_and_gaussian_blur_toggle() {
     drag_stroke(&mut s, (15.0, 60.0), (85.0, 65.0));
     assert_eq!(s.patches().count(), 1);
 
-    // Cycle to Rect mosaic
+    // Cycle to Rect mosaic (area patches stay re-editable until finalized).
     assert!(s.cycle_sub_mode());
     assert_eq!(s.mosaic_area(), BrushArea::Rect);
     drag_stroke(&mut s, (10.0, 10.0), (40.0, 40.0));
+    s.finalize_with_base(&base());
     assert_eq!(s.patches().count(), 2);
 
     // Toggle to Blur + Ellipse + adjust strength
@@ -240,6 +241,7 @@ fn mosaic_supports_rect_ellipse_freehand_and_gaussian_blur_toggle() {
     assert!(s.cycle_sub_mode());
     assert_eq!(s.mosaic_area(), BrushArea::Ellipse);
     drag_stroke(&mut s, (50.0, 10.0), (90.0, 45.0));
+    s.finalize_with_base(&base());
     assert_eq!(s.patches().count(), 3);
 }
 
@@ -338,8 +340,8 @@ fn magnifier_creates_zoomed_patch_supports_source_handle_and_atomic_undo() {
     assert!(s.pending_magnifier_patch(&b).is_some());
     assert_eq!(
         s.pending_handles().len(),
-        9,
-        "8 box handles + 1 source anchor"
+        10,
+        "8 box handles + 1 rotate knob + 1 source anchor"
     );
 
     // Drag source anchor handle (8) away from lens center.
@@ -369,16 +371,18 @@ fn eraser_supports_freehand_rect_and_ellipse_modes() {
     let before = s.ink_layer().px.iter().filter(|&&p| p != 0).count();
     assert!(before > 500);
 
-    // Rect eraser punches a hole.
+    // Rect eraser stays re-editable until finalized, then punches a hole.
     s.set_tool(Tool::Eraser);
     s.set_eraser_area(BrushArea::Rect);
     drag_stroke(&mut s, (20.0, 20.0), (50.0, 50.0));
+    s.right_click();
     let after_rect = s.ink_layer().px.iter().filter(|&&p| p != 0).count();
     assert!(after_rect < before);
 
     // Ellipse eraser punches another hole.
     s.set_eraser_area(BrushArea::Ellipse);
     drag_stroke(&mut s, (52.0, 20.0), (76.0, 50.0));
+    s.right_click();
     let after_ellipse = s.ink_layer().px.iter().filter(|&&p| p != 0).count();
     assert!(after_ellipse < after_rect);
 }
@@ -417,4 +421,299 @@ fn output_frame_and_render_composite_expand_canvas_non_destructively() {
         .expect("flatten produces sheet with output frame");
     assert!(!flat.frame.is_empty());
     assert!(s.is_empty(), "flatten consumes the session");
+}
+
+#[test]
+fn reselect_preserves_z_order_and_syncs_toolbar_state() {
+    let mut s = session();
+    let b = base();
+    // Draw red rect at bottom.
+    s.set_tool(Tool::Shape);
+    s.pick_color(3); // Red
+    s.set_shape_filled(true);
+    drag_stroke(&mut s, (10.0, 10.0), (50.0, 50.0));
+    s.right_click();
+
+    // Draw overlapping blue ellipse on top.
+    s.set_shape_kind(ShapeKind::Ellipse);
+    s.pick_color(7); // Cyan/blue
+    drag_stroke(&mut s, (35.0, 35.0), (80.0, 75.0));
+    s.right_click();
+
+    // Switch to another tool and Ctrl+click inside the bottom filled rect (away from ellipse).
+    s.set_tool(Tool::Shape);
+    s.pick_color(0);
+    s.set_shape_filled(false);
+    s.press_with_mods(
+        (15.0, 15.0),
+        6.0,
+        GestureMods {
+            ctrl: true,
+            ..GestureMods::default()
+        },
+        1,
+        &mut raster(),
+    );
+    assert!(s.has_selected(), "clicking existing rect lifts it");
+    assert_eq!(s.shape_kind(), ShapeKind::Rect);
+    assert!(s.shape_filled(), "toolbar synced filled=true");
+    assert_eq!(s.palette_index(), Some(3), "toolbar synced red color");
+
+    // Re-color to yellow and finalize; ellipse must still stay on top at (42, 42).
+    s.pick_color(5);
+    s.release(&b);
+    s.finalize_with_base(&b);
+    let comp = s.render_composite(&b);
+    let top_px = comp.px[42 * comp.w + 42] & 0x00FF_FFFF;
+    let blue_rgb = COLORS[7] & 0x00FF_FFFF;
+    assert_eq!(top_px, blue_rgb, "z-order preserved after re-edit");
+    let bot_px = comp.px[15 * comp.w + 15] & 0x00FF_FFFF;
+    let yellow_rgb = COLORS[5] & 0x00FF_FFFF;
+    assert_eq!(bot_px, yellow_rgb, "bottom rect updated to yellow");
+}
+
+#[test]
+fn rotation_shift_snap_and_text_shift_reset_horizontal() {
+    let mut s = session();
+    let b = base();
+    s.set_tool(Tool::Shape);
+    drag_stroke(&mut s, (30.0, 30.0), (70.0, 60.0));
+    let stem = 24.0;
+    let rot_pos = s
+        .pending_handles_meta(stem)
+        .into_iter()
+        .find_map(|(k, p)| (k == HandleKind::Rotate).then_some(p))
+        .expect("rect has rotate handle");
+    assert!(s.pending_rotate_stem(stem).is_some());
+
+    // Drag rotate handle to ~45 deg with Shift snap.
+    s.press(rot_pos, 6.0, &mut raster());
+    s.drag_to_with_mods(
+        (80.0, 15.0),
+        30.0,
+        GestureMods {
+            shift: true,
+            ..GestureMods::default()
+        },
+        &mut raster(),
+    );
+    s.release(&b);
+    let angle = match s.pending() {
+        Some(Pending::Shape {
+            ink: Ink::Rect { angle, .. },
+            ..
+        }) => *angle,
+        other => panic!("expected rect, got {other:?}"),
+    };
+    let deg = angle.to_degrees();
+    assert!(
+        (deg / 15.0 - (deg / 15.0).round()).abs() < 1e-4 && deg.abs() > 1.0,
+        "expected non-zero 15-degree snapped angle, got {deg}"
+    );
+    s.right_click();
+
+    // Text rotate then Shift+corner drag resets angle back to 0.
+    s.set_tool(Tool::Text);
+    let mut r = raster();
+    s.press((30.0, 30.0), 6.0, &mut r);
+    s.text_insert("Hello", &mut r);
+    s.escape();
+    s.press((40.0, 36.0), 6.0, &mut r);
+    s.release(&b);
+    let text_rot = s
+        .pending_handles_meta(stem)
+        .into_iter()
+        .find_map(|(k, p)| (k == HandleKind::Rotate).then_some(p))
+        .expect("selected text has rotate handle");
+    s.press(text_rot, 6.0, &mut r);
+    s.drag_to_with_mods((80.0, 40.0), 30.0, GestureMods::default(), &mut r);
+    s.release(&b);
+    let corner = s
+        .pending_handles_meta(stem)
+        .into_iter()
+        .find_map(|(k, p)| (k == HandleKind::Resize(0)).then_some(p))
+        .expect("text has corner handle");
+    s.press(corner, 6.0, &mut r);
+    s.drag_to_with_mods(
+        (corner.0 - 10.0, corner.1 - 10.0),
+        14.0,
+        GestureMods {
+            shift: true,
+            ..GestureMods::default()
+        },
+        &mut r,
+    );
+    s.release(&b);
+    match s.pending() {
+        Some(Pending::Text {
+            ink: Ink::Text { angle, .. },
+            ..
+        }) => assert!(angle.abs() < 1e-6, "Shift+drag resets text to horizontal"),
+        other => panic!("expected text, got {other:?}"),
+    }
+}
+
+#[test]
+fn ctrl_center_out_space_anchor_move_and_shift_pen_straighten() {
+    let mut s = session();
+    let b = base();
+    let mut r = raster();
+
+    // Ctrl draws symmetrically from anchor center.
+    s.set_tool(Tool::Shape);
+    s.press((50.0, 50.0), 6.0, &mut r);
+    s.drag_to_with_mods(
+        (70.0, 60.0),
+        20.0,
+        GestureMods {
+            ctrl: true,
+            ..GestureMods::default()
+        },
+        &mut r,
+    );
+    match s.pending() {
+        Some(Pending::Shape {
+            ink: Ink::Rect { x, y, w, h, .. },
+            ..
+        }) => {
+            assert!((*x - 30.0).abs() < 0.01 && (*y - 40.0).abs() < 0.01);
+            assert!((*w - 40.0).abs() < 0.01 && (*h - 20.0).abs() < 0.01);
+        }
+        other => panic!("expected rect, got {other:?}"),
+    }
+    // Space translates anchor + box mid-drag.
+    s.drag_to_with_mods(
+        (75.0, 65.0),
+        25.0,
+        GestureMods {
+            space: true,
+            ..GestureMods::default()
+        },
+        &mut r,
+    );
+    match s.pending() {
+        Some(Pending::Shape {
+            ink: Ink::Rect { x, y, w, h, .. },
+            ..
+        }) => {
+            assert!((*x - 35.0).abs() < 0.01 && (*y - 45.0).abs() < 0.01);
+            assert!((*w - 40.0).abs() < 0.01 && (*h - 20.0).abs() < 0.01);
+        }
+        other => panic!("expected rect, got {other:?}"),
+    }
+    s.release(&b);
+    s.right_click();
+
+    // Shift straightens freehand Pen into a 2-point segment.
+    s.set_tool(Tool::Pen);
+    s.press((10.0, 20.0), 6.0, &mut r);
+    s.drag_to_with_mods((25.0, 35.0), 20.0, GestureMods::default(), &mut r);
+    s.drag_to_with_mods(
+        (60.0, 25.0),
+        50.0,
+        GestureMods {
+            shift: true,
+            ..GestureMods::default()
+        },
+        &mut r,
+    );
+    s.release(&b);
+    s.right_click();
+    assert!(!s.is_empty());
+}
+
+#[test]
+fn clone_clipboard_nudge_scale_delete_and_clear_all_undo() {
+    let mut s = session();
+    let b = base();
+    let mut r = raster();
+
+    s.set_tool(Tool::Shape);
+    drag_stroke(&mut s, (10.0, 10.0), (40.0, 30.0));
+    assert!(s.nudge_selected(5.0, 3.0, &b));
+    assert!(s.scale_selected(2, &mut r, &b));
+    assert!(s.yank_selected(&b));
+
+    // Paste creates a shifted clone.
+    assert!(s.paste_selected(&b));
+    assert!(s.has_selected());
+    s.finalize_with_base(&b);
+
+    // Ctrl+Drag clones selected shape.
+    s.press((30.0, 25.0), 6.0, &mut r);
+    s.release(&b);
+    s.press_with_mods(
+        (30.0, 25.0),
+        6.0,
+        GestureMods {
+            ctrl: true,
+            ..GestureMods::default()
+        },
+        1,
+        &mut r,
+    );
+    s.drag_to_with_mods((60.0, 50.0), 30.0, GestureMods::default(), &mut r);
+    s.release(&b);
+    assert!(s.delete_selected());
+
+    assert!(s.clear_all());
+    assert!(s.is_empty());
+    assert!(s.undo());
+    assert!(!s.is_empty(), "Ctrl+Z restores cleared annotations");
+}
+
+#[test]
+fn per_tool_color_alpha_memory_and_palette_swap() {
+    let mut s = session();
+    s.set_tool(Tool::Marker);
+    assert_eq!(s.palette_index(), Some(DEFAULT_MARKER_COLOR_INDEX));
+    assert_eq!(s.alpha(), DEFAULT_MARKER_ALPHA);
+
+    s.set_tool(Tool::Shape);
+    assert_eq!(s.palette_index(), Some(DEFAULT_COLOR_INDEX));
+    assert_eq!(s.alpha(), 0xFF);
+
+    s.pick_color(6);
+    s.set_alpha(180);
+    s.set_tool(Tool::Marker);
+    assert_eq!(s.alpha(), DEFAULT_MARKER_ALPHA);
+    s.set_tool(Tool::Shape);
+    assert_eq!(s.palette_index(), Some(6));
+    assert_eq!(s.alpha(), 180);
+
+    let (c0, c1) = (s.palette()[0], s.palette()[1]);
+    s.swap_palette_colors(0, 1);
+    assert_eq!(s.palette()[0], c1);
+    assert_eq!(s.palette()[1], c0);
+}
+
+#[test]
+fn counter_callout_tail_drag_and_text_session_selection() {
+    let mut s = session();
+    let b = base();
+    let mut r = raster();
+
+    s.set_tool(Tool::Counter);
+    s.press((40.0, 40.0), 6.0, &mut r);
+    s.drag_to_with_mods((80.0, 65.0), 40.0, GestureMods::default(), &mut r);
+    s.release(&b);
+    match s.pending() {
+        Some(Pending::Shape {
+            ink: Ink::Counter { tail, .. },
+            ..
+        }) => assert_eq!(*tail, Some((80.0, 65.0))),
+        other => panic!("expected counter with tail, got {other:?}"),
+    }
+
+    // Text selection, cut, paste, select-all.
+    let mut ts = TextSession::new((0.0, 0.0));
+    ts.insert("Hello World");
+    ts.select_all();
+    assert_eq!(ts.selected_text().as_deref(), Some("Hello World"));
+    assert_eq!(ts.cut().as_deref(), Some("Hello World"));
+    assert!(ts.empty());
+    ts.paste("Pikna\nV3");
+    assert_eq!(ts.text(), "Pikna\nV3");
+    ts.set_caret_from_rel(20.0, 30.0, 20);
+    assert_eq!(ts.caret_line_col().0, 1);
 }

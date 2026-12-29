@@ -451,7 +451,7 @@ impl State {
 
     pub(super) fn on_event(&mut self, form: &mut Form, ev: Event) -> Outcome {
         match ev {
-            Event::None | Event::Wheel { .. } => {}
+            Event::None | Event::Wheel { .. } | Event::PaletteSwap { .. } => {}
             Event::Changed(QUERY) => self.refilter(form),
             Event::Changed(LIST) => self.show_selected(form),
             Event::Changed(_) => {}

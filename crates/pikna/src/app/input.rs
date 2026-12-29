@@ -77,6 +77,10 @@ impl KeysDown {
     pub(super) fn reset(&mut self) {
         self.0.clear();
     }
+
+    pub(in crate::app) fn contains_code(&self, code: winit::keyboard::KeyCode) -> bool {
+        self.0.contains(&PhysicalKey::Code(code))
+    }
 }
 
 /// 按着的键拖出阈值之后要做的事。

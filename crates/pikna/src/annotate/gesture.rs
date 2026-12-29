@@ -1,32 +1,41 @@
-//! Pointer and keyboard input state machine for the annotation session.
+//! Pointer and keyboard input state machine for the Snipaste-aligned annotation session.
+
+use std::sync::Arc;
 
 use pikna_raster::{Bitmap, CapStyle, LineStyle, PatchMask};
 
-use super::geometry::{self, CursorHint, Hit};
+use super::geometry::{self, CursorHint, GestureMods, HandleKind, Hit};
 use super::{
-    rasterize_counter_label, AreaWire, AreaWireKind, BrushArea, Ink, Op, Pending, PendingMagnifier,
-    Session, ShapeKind, StrokeInput, StrokeKind, TextRaster, TextSession, Tool, CLICK_SLOP,
+    rasterize_counter_label, AreaWire, AreaWireKind, BrushArea, Ink, Op, Pending, PendingArea,
+    PendingMagnifier, Session, ShapeKind, StrokeInput, StrokeKind, TextRaster, TextSession, Tool,
+    CLICK_SLOP, MAX_FONT_SIZE, MIN_FONT_SIZE,
 };
 
 /// Active pointer gesture inside the canvas.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum Gesture {
     None,
-    Drawing,
+    Drawing { last: (f64, f64) },
     Stroking,
     MaybePoly,
-    Moving { last: (f64, f64) },
-    Resizing { handle: usize },
-    AreaDrag,
+    Moving { last: (f64, f64), cloned: bool },
+    Resizing { handle: HandleKind },
+    Rotating { center: (f64, f64) },
+    ScalingText { start_dist: f64, start_size: u32 },
+    CounterPlacing { start: (f64, f64) },
+    AreaDrag { last: (f64, f64) },
 }
 
 impl Session {
-    /// Suggest a hover cursor icon at image coordinate `at`.
     pub fn cursor_hit(&self, at: (f64, f64), tol: f64) -> CursorHint {
         if let Some(pending) = &self.pending {
             if let Some(hint) = geometry::hover_cursor(pending, at, tol) {
                 return hint;
             }
+        }
+        // Hovering over a previously drawn object suggests Move (re-edit).
+        if self.hit_scene_op(at, tol, false, false).is_some() {
+            return CursorHint::Move;
         }
         if self.tool == Tool::Text {
             CursorHint::Text
@@ -35,21 +44,163 @@ impl Session {
         }
     }
 
-    /// Handle a primary button press at image coordinate `at`.
+    fn hit_scene_op(
+        &self,
+        at: (f64, f64),
+        tol: f64,
+        include_filled: bool,
+        same_tool_only: bool,
+    ) -> Option<usize> {
+        let skip = self.editing_idx;
+        for (i, op) in self.ops.iter().enumerate().rev() {
+            if Some(i) == skip {
+                continue;
+            }
+            if same_tool_only {
+                let matches = matches!(
+                    (self.tool, op),
+                    (Tool::Text, Op::Ink(Ink::Text { .. }))
+                        | (Tool::Counter, Op::Ink(Ink::Counter { .. }))
+                );
+                if !matches {
+                    continue;
+                }
+            }
+            if geometry::hit_op(op, at, tol, include_filled) {
+                return Some(i);
+            }
+        }
+        None
+    }
+
+    /// Handle a primary button press at image coordinate `at` (no modifiers).
+    #[cfg(test)]
     pub fn press(&mut self, at: (f64, f64), tol: f64, raster: &mut dyn TextRaster) -> bool {
+        self.press_with_mods(at, tol, GestureMods::default(), 1, raster)
+    }
+
+    /// Handle a primary button press with modifiers (`Ctrl` clone on drag) and click count.
+    pub fn press_with_mods(
+        &mut self,
+        at: (f64, f64),
+        tol: f64,
+        mods: GestureMods,
+        clicks: u32,
+        raster: &mut dyn TextRaster,
+    ) -> bool {
         if self.pending.is_some() {
             match self.hit_pending(at, tol) {
-                Hit::Handle(i) => {
-                    self.gesture = Gesture::Resizing { handle: i };
+                Hit::Handle(HandleKind::Rotate) => {
+                    if let Some(center) = geometry::pending_center(self.pending.as_ref().unwrap()) {
+                        self.gesture = Gesture::Rotating { center };
+                        return true;
+                    }
+                }
+                Hit::Handle(HandleKind::Resize(i))
+                    if matches!(self.pending, Some(Pending::Text { .. })) =>
+                {
+                    if let Some(Pending::Text {
+                        ink:
+                            Ink::Text {
+                                size, x, y, w, h, ..
+                            },
+                        ..
+                    }) = &self.pending
+                    {
+                        let cx = *x as f64 + (*w as f64).max(f64::from(*size) * 0.6) / 2.0;
+                        let cy = *y as f64 + (*h as f64).max(f64::from(*size) * 1.25) / 2.0;
+                        let start_dist = (at.0 - cx).hypot(at.1 - cy).max(6.0);
+                        let _ = i;
+                        self.gesture = Gesture::ScalingText {
+                            start_dist,
+                            start_size: *size,
+                        };
+                        return true;
+                    }
+                }
+                Hit::Handle(kind) => {
+                    self.gesture = Gesture::Resizing { handle: kind };
                     return true;
                 }
                 Hit::Body => {
-                    self.gesture = Gesture::Moving { last: at };
+                    if let Some(Pending::Text {
+                        ink:
+                            Ink::Text {
+                                x, y, size, angle, ..
+                            },
+                        session,
+                        editing,
+                    }) = &mut self.pending
+                    {
+                        if clicks >= 2 || (*editing && !mods.ctrl) {
+                            *editing = true;
+                            let (lx, ly) = (at.0 - *x as f64, at.1 - *y as f64);
+                            if angle.abs() < 0.05 {
+                                session.set_caret_from_rel(lx, ly, *size);
+                            }
+                            self.gesture = Gesture::None;
+                            return true;
+                        }
+                    }
+                    // Ctrl+Drag clones the selected annotation while keeping the original in place.
+                    if mods.ctrl {
+                        if let Some(op) = self.pending_to_op(None) {
+                            let is_lifted = self.editing_idx.is_some();
+                            if !is_lifted {
+                                self.save_snapshot();
+                                self.ops.push(op);
+                            } else {
+                                self.editing_idx = None;
+                                self.editing_dirty = false;
+                            }
+                            self.rebuild_ink();
+                            self.gesture = Gesture::Moving {
+                                last: at,
+                                cloned: true,
+                            };
+                            return true;
+                        }
+                    }
+                    self.gesture = Gesture::Moving {
+                        last: at,
+                        cloned: false,
+                    };
                     return true;
                 }
-                Hit::Miss => self.finalize(),
+                Hit::Miss => {
+                    self.finalize();
+                }
             }
         }
+
+        // Re-select an existing annotation (`二次编辑`) when clicking directly on it.
+        // (`Ctrl+Click` re-selects any annotation including filled backgrounds; on Text/Counter
+        // plain clicks only re-select same-kind annotations so users can stamp labels inside shapes.)
+        let allow_reselect = mods.ctrl
+            || !matches!(
+                self.tool,
+                Tool::Pen | Tool::Eraser | Tool::Mosaic | Tool::Marker
+            );
+        if allow_reselect && self.poly.is_none() {
+            let include_filled = mods.ctrl || clicks >= 2;
+            let same_tool_only = !mods.ctrl && matches!(self.tool, Tool::Text | Tool::Counter);
+            if let Some(idx) = self.hit_scene_op(at, tol, include_filled, same_tool_only) {
+                self.lift_op(idx);
+                if let Some(Pending::Text { editing, .. }) = &mut self.pending {
+                    if clicks >= 2 {
+                        *editing = true;
+                        self.gesture = Gesture::None;
+                        return true;
+                    }
+                }
+                self.gesture = Gesture::Moving {
+                    last: at,
+                    cloned: false,
+                };
+                return true;
+            }
+        }
+
         self.gesture = Gesture::None;
         match self.tool {
             Tool::Shape => {
@@ -65,6 +216,7 @@ impl Session {
                         radius: self.shape_corner_radius,
                         filled: self.shape_filled,
                         style: self.shape_line_style,
+                        angle: 0.0,
                     },
                     ShapeKind::Ellipse => Ink::Ellipse {
                         x: at.0,
@@ -75,6 +227,7 @@ impl Session {
                         color,
                         filled: self.shape_filled,
                         style: self.shape_line_style,
+                        angle: 0.0,
                     },
                 };
                 self.pending = Some(Pending::Shape {
@@ -82,10 +235,9 @@ impl Session {
                     anchor: at,
                     drawing: true,
                 });
-                self.gesture = Gesture::Drawing;
+                self.gesture = Gesture::Drawing { last: at };
             }
             Tool::Line => {
-                // Click without drag accumulates polyline vertices; drag draws a single editable segment/arrow.
                 self.gesture = Gesture::MaybePoly;
                 self.poly_press = Some(at);
             }
@@ -93,6 +245,7 @@ impl Session {
                 let (color, width) = self.params();
                 self.stroke = Some(StrokeInput {
                     points: vec![at],
+                    start: at,
                     kind: StrokeKind::Ink,
                     width,
                     color,
@@ -107,6 +260,7 @@ impl Session {
                     let (color, width) = self.params();
                     self.stroke = Some(StrokeInput {
                         points: vec![at],
+                        start: at,
                         kind: StrokeKind::Ink,
                         width,
                         color,
@@ -129,6 +283,7 @@ impl Session {
                             radius: 0,
                             filled: true,
                             style: LineStyle::Solid,
+                            angle: 0.0,
                         }
                     } else {
                         Ink::Ellipse {
@@ -140,6 +295,7 @@ impl Session {
                             color,
                             filled: true,
                             style: LineStyle::Solid,
+                            angle: 0.0,
                         }
                     };
                     self.pending = Some(Pending::Shape {
@@ -147,7 +303,7 @@ impl Session {
                         anchor: at,
                         drawing: true,
                     });
-                    self.gesture = Gesture::Drawing;
+                    self.gesture = Gesture::Drawing { last: at };
                 }
             },
             Tool::Mosaic => match self.mosaic_area {
@@ -155,6 +311,7 @@ impl Session {
                     let width = self.width();
                     self.stroke = Some(StrokeInput {
                         points: vec![at],
+                        start: at,
                         kind: StrokeKind::Mosaic,
                         width,
                         color: 0x6080_8080,
@@ -173,7 +330,7 @@ impl Session {
                         _ => AreaWireKind::MosaicRect,
                     };
                     self.area_wire = Some((kind, at, at));
-                    self.gesture = Gesture::AreaDrag;
+                    self.gesture = Gesture::AreaDrag { last: at };
                 }
             },
             Tool::Text => {
@@ -183,34 +340,46 @@ impl Session {
                     y: at.1.round() as i32,
                     w: 0,
                     h: 0,
-                    coverage: Vec::new(),
+                    coverage: Arc::new(Vec::new()),
                     radius: pikna_raster::outline_radius(self.font_size),
                     color: self.color(),
                     outline: self.text_outline,
+                    outline_color: self.text_outline_color,
+                    outline_width: self.text_outline_width,
                     bg_box: self.text_bg_box,
+                    bg_color: self.text_bg_color,
+                    bg_alpha: self.text_bg_alpha,
                     bold: self.text_bold,
                     italic: self.text_italic,
                     text: String::new(),
                     size: self.font_size,
+                    font_family: self.font_family,
                     anchor: at,
+                    angle: 0.0,
                 };
-                self.pending = Some(Pending::Text { ink, session });
+                self.pending = Some(Pending::Text {
+                    ink,
+                    session,
+                    editing: true,
+                });
                 self.gesture = Gesture::None;
             }
             Tool::Counter => {
                 let number = self.counter_next;
-                let (label_cov, label_w, label_h) =
-                    rasterize_counter_label(number, self.counter_radius, raster);
+                let radius = self.counter_radius();
+                let (label_cov, label_w, label_h) = rasterize_counter_label(number, radius, raster);
                 let ink = Ink::Counter {
                     cx: at.0,
                     cy: at.1,
-                    radius: self.counter_radius,
+                    radius,
+                    scale: self.counter_scale,
                     color: self.color(),
                     style: self.counter_style,
                     number,
-                    label_cov,
+                    label_cov: Arc::new(label_cov),
                     label_w,
                     label_h,
+                    tail: None,
                 };
                 self.counter_next = (number + 1).min(99);
                 self.pending = Some(Pending::Shape {
@@ -218,8 +387,8 @@ impl Session {
                     anchor: at,
                     drawing: false,
                 });
-                // Allow click-and-drag repositioning immediately after placement.
-                self.gesture = Gesture::Moving { last: at };
+                // Dragging right after placing pulls out a callout pointer tail!
+                self.gesture = Gesture::CounterPlacing { start: at };
             }
             Tool::Magnifier => {
                 let (color, width) = self.params();
@@ -235,19 +404,22 @@ impl Session {
                     ellipse: self.mag_ellipse,
                     radius: self.mag_corner_radius,
                     border: self.mag_border,
+                    smooth: self.mag_smooth,
                     width,
                     color,
                     connector: self.mag_connector,
+                    angle: 0.0,
                     drawing: true,
                     patch: None,
                 }));
-                self.gesture = Gesture::Drawing;
+                self.gesture = Gesture::Drawing { last: at };
             }
             Tool::Eraser => match self.eraser_area {
                 BrushArea::Freehand => {
                     let width = self.width();
                     self.stroke = Some(StrokeInput {
                         points: vec![at],
+                        start: at,
                         kind: StrokeKind::Erase,
                         width,
                         color: 0,
@@ -259,56 +431,90 @@ impl Session {
                 }
                 BrushArea::Rect => {
                     self.area_wire = Some((AreaWireKind::EraseRect, at, at));
-                    self.gesture = Gesture::AreaDrag;
+                    self.gesture = Gesture::AreaDrag { last: at };
                 }
                 BrushArea::Ellipse => {
                     self.area_wire = Some((AreaWireKind::EraseEllipse, at, at));
-                    self.gesture = Gesture::AreaDrag;
+                    self.gesture = Gesture::AreaDrag { last: at };
                 }
             },
         }
         true
     }
 
-    /// Drag pointer to `at` without Shift constraint.
     #[cfg(test)]
     pub fn drag_to(&mut self, at: (f64, f64), screen_moved: f64) {
         self.drag_to_with(at, screen_moved, false);
     }
 
-    /// Drag pointer to `at` with optional `Shift` geometry constraint (square/circle/45°).
+    #[cfg(test)]
     pub fn drag_to_with(&mut self, at: (f64, f64), screen_moved: f64, constrained: bool) {
+        self.drag_to_with_mods(
+            at,
+            screen_moved,
+            GestureMods {
+                shift: constrained,
+                ..GestureMods::default()
+            },
+            &mut NoopRaster,
+        );
+    }
+
+    /// Drag pointer to `at` honoring `Shift` (constrain/snap/straighten), `Ctrl` (center-out),
+    /// and `Space` (translate anchor mid-drag).
+    pub fn drag_to_with_mods(
+        &mut self,
+        at: (f64, f64),
+        screen_moved: f64,
+        mods: GestureMods,
+        raster: &mut dyn TextRaster,
+    ) {
         match self.gesture {
             Gesture::None => {}
-            Gesture::Drawing => match &mut self.pending {
-                Some(Pending::Shape { ink, anchor, .. }) => {
-                    grow_shape(ink, at, *anchor, constrained);
-                }
-                Some(Pending::Magnifier(m)) => {
-                    let target = if constrained {
-                        geometry::constrain_square(m.anchor, at)
-                    } else {
-                        at
-                    };
-                    m.x = m.anchor.0.min(target.0);
-                    m.y = m.anchor.1.min(target.1);
-                    m.w = (target.0 - m.anchor.0).abs();
-                    m.h = (target.1 - m.anchor.1).abs();
-                    if !m.source_custom {
-                        m.source = (m.x + m.w / 2.0, m.y + m.h / 2.0);
+            Gesture::Drawing { last } => {
+                let (dx, dy) = (at.0 - last.0, at.1 - last.1);
+                match &mut self.pending {
+                    Some(Pending::Shape { ink, anchor, .. }) => {
+                        if mods.space {
+                            anchor.0 += dx;
+                            anchor.1 += dy;
+                            ink.translate(dx, dy);
+                        } else {
+                            grow_shape(ink, at, *anchor, mods);
+                        }
                     }
-                    m.patch = None;
+                    Some(Pending::Magnifier(m)) => {
+                        if mods.space {
+                            m.anchor.0 += dx;
+                            m.anchor.1 += dy;
+                            m.x += dx;
+                            m.y += dy;
+                            m.source.0 += dx;
+                            m.source.1 += dy;
+                        } else {
+                            let (bx, by, bw, bh) = geometry::box_from_drag(m.anchor, at, mods);
+                            m.x = bx;
+                            m.y = by;
+                            m.w = bw;
+                            m.h = bh;
+                            if !m.source_custom {
+                                m.source = (m.x + m.w / 2.0, m.y + m.h / 2.0);
+                            }
+                        }
+                        m.patch = None;
+                    }
+                    _ => {}
                 }
-                _ => {}
-            },
-            Gesture::Stroking => self.extend_stroke(at, screen_moved),
+                self.gesture = Gesture::Drawing { last: at };
+            }
+            Gesture::Stroking => self.extend_stroke(at, screen_moved, mods),
             Gesture::MaybePoly => {
                 if screen_moved > CLICK_SLOP {
                     let from = self.poly_press.take().unwrap_or(at);
                     self.poly = None;
                     let (color, width) = self.params();
                     let (start_cap, end_cap) = self.effective_caps();
-                    let target = if constrained {
+                    let target = if mods.shift {
                         geometry::snap_angle_45(from, at)
                     } else {
                         at
@@ -326,49 +532,136 @@ impl Session {
                         anchor: from,
                         drawing: true,
                     });
-                    self.gesture = Gesture::Drawing;
+                    self.gesture = Gesture::Drawing { last: at };
                 }
             }
-            Gesture::Moving { last } => {
+            Gesture::Moving { last, cloned } => {
                 let (dx, dy) = (at.0 - last.0, at.1 - last.1);
-                match &mut self.pending {
-                    Some(Pending::Shape { ink, .. } | Pending::Text { ink, .. }) => {
-                        ink.translate(dx, dy);
+                if dx != 0.0 || dy != 0.0 {
+                    match &mut self.pending {
+                        Some(Pending::Shape { ink, .. } | Pending::Text { ink, .. }) => {
+                            ink.translate(dx, dy);
+                        }
+                        Some(Pending::Magnifier(m)) => {
+                            m.x += dx;
+                            m.y += dy;
+                            m.source.0 += dx;
+                            m.source.1 += dy;
+                            m.patch = None;
+                        }
+                        Some(Pending::Area(a)) => {
+                            a.x += dx;
+                            a.y += dy;
+                        }
+                        None => {}
                     }
-                    Some(Pending::Magnifier(m)) => {
-                        m.x += dx;
-                        m.y += dy;
-                        m.source.0 += dx;
-                        m.source.1 += dy;
-                        m.patch = None;
-                    }
-                    None => {}
+                    self.editing_dirty = true;
                 }
-                self.gesture = Gesture::Moving { last: at };
+                self.gesture = Gesture::Moving { last: at, cloned };
             }
             Gesture::Resizing { handle } => {
                 if let Some(pending) = &mut self.pending {
-                    geometry::resize_pending(pending, handle, at, constrained);
+                    geometry::resize_pending(pending, handle, at, mods);
+                    self.editing_dirty = true;
                 }
             }
-            Gesture::AreaDrag => {
-                if let Some((kind, anchor, _)) = self.area_wire {
-                    let target = if constrained {
-                        geometry::constrain_square(anchor, at)
-                    } else {
-                        at
-                    };
-                    self.area_wire = Some((kind, anchor, target));
+            Gesture::Rotating { center } => {
+                let raw = (at.1 - center.1).atan2(at.0 - center.0) + std::f64::consts::FRAC_PI_2;
+                let angle = if mods.shift {
+                    geometry::snap_angle_15(raw)
+                } else {
+                    raw
+                };
+                if let Some(pending) = &mut self.pending {
+                    set_pending_angle(pending, angle);
+                    self.editing_dirty = true;
                 }
+            }
+            Gesture::ScalingText {
+                start_dist,
+                start_size,
+            } => {
+                if let Some(Pending::Text {
+                    ink:
+                        Ink::Text {
+                            x,
+                            y,
+                            w,
+                            h,
+                            size,
+                            angle,
+                            ..
+                        },
+                    ..
+                }) = &mut self.pending
+                {
+                    if mods.shift {
+                        // Snipaste trick: Shift + corner drag resets rotated text back to horizontal.
+                        *angle = 0.0;
+                    }
+                    let cx = *x as f64 + (*w as f64).max(f64::from(*size) * 0.6) / 2.0;
+                    let cy = *y as f64 + (*h as f64).max(f64::from(*size) * 1.25) / 2.0;
+                    let dist = (at.0 - cx).hypot(at.1 - cy).max(6.0);
+                    let next = (f64::from(start_size) * dist / start_dist)
+                        .round()
+                        .clamp(f64::from(MIN_FONT_SIZE), f64::from(MAX_FONT_SIZE))
+                        as u32;
+                    if next != self.font_size {
+                        self.font_size = next;
+                        *size = next;
+                        self.editing_dirty = true;
+                        self.retext(raster);
+                    }
+                }
+            }
+            Gesture::CounterPlacing { start } => {
+                if let Some(Pending::Shape {
+                    ink: Ink::Counter { radius, tail, .. },
+                    ..
+                }) = &mut self.pending
+                {
+                    let dist = (at.0 - start.0).hypot(at.1 - start.1);
+                    if dist > *radius + 4.0 {
+                        *tail = Some(at);
+                        self.editing_dirty = true;
+                    } else {
+                        *tail = None;
+                    }
+                }
+            }
+            Gesture::AreaDrag { last } => {
+                if let Some((kind, mut anchor, mut cur)) = self.area_wire {
+                    if mods.space {
+                        let (dx, dy) = (at.0 - last.0, at.1 - last.1);
+                        anchor.0 += dx;
+                        anchor.1 += dy;
+                        cur.0 += dx;
+                        cur.1 += dy;
+                        self.area_wire = Some((kind, anchor, cur));
+                    } else if mods.ctrl {
+                        let (bx, by, bw, bh) = geometry::box_from_drag(anchor, at, mods);
+                        // Represent symmetric box around anchor via virtual wire endpoint:
+                        self.area_wire = Some((kind, (bx, by), (bx + bw, by + bh)));
+                        self.gesture = Gesture::AreaDrag { last: at };
+                        return;
+                    } else {
+                        let target = if mods.shift {
+                            geometry::constrain_square(anchor, at)
+                        } else {
+                            at
+                        };
+                        self.area_wire = Some((kind, anchor, target));
+                    }
+                }
+                self.gesture = Gesture::AreaDrag { last: at };
             }
         }
     }
 
-    /// Release primary button; `base` is the unmodified source image for mosaic/blur/magnifier patches.
     pub fn release(&mut self, base: &Bitmap) {
         match self.gesture {
             Gesture::None => {}
-            Gesture::Drawing => {
+            Gesture::Drawing { .. } => {
                 match &mut self.pending {
                     Some(Pending::Shape { drawing, .. }) => *drawing = false,
                     Some(Pending::Magnifier(m)) => {
@@ -385,22 +678,21 @@ impl Session {
             Gesture::Stroking => self.end_stroke(Some(base)),
             Gesture::MaybePoly => {
                 if let Some(at) = self.poly_press.take() {
-                    let snapped = self
-                        .poly
-                        .as_ref()
-                        .and_then(|pts| pts.last().copied())
-                        .map_or(at, |_| at);
-                    self.poly.get_or_insert_with(Vec::new).push(snapped);
+                    self.poly.get_or_insert_with(Vec::new).push(at);
                 }
                 self.gesture = Gesture::None;
             }
-            Gesture::Moving { .. } | Gesture::Resizing { .. } => {
+            Gesture::Moving { .. }
+            | Gesture::Resizing { .. }
+            | Gesture::Rotating { .. }
+            | Gesture::ScalingText { .. }
+            | Gesture::CounterPlacing { .. } => {
                 if let Some(Pending::Magnifier(m)) = &mut self.pending {
                     m.recompute_patch(base);
                 }
                 self.gesture = Gesture::None;
             }
-            Gesture::AreaDrag => {
+            Gesture::AreaDrag { .. } => {
                 self.gesture = Gesture::None;
                 if let Some((kind, anchor, now)) = self.area_wire.take() {
                     self.apply_area_drag(kind, anchor, now, base);
@@ -409,19 +701,16 @@ impl Session {
         }
     }
 
-    /// Right-click: finalize active shape/text/magnifier or finish an open polyline.
     pub fn right_click(&mut self) {
         self.cancel_stroke();
         self.end_poly();
         self.finalize();
     }
 
-    /// Enter: finish an open polyline (text editing uses `text_key` instead).
     pub fn enter(&mut self) {
         self.end_poly();
     }
 
-    /// Commit an open polyline if it has at least 2 vertices.
     pub(crate) fn end_poly(&mut self) {
         let Some(points) = self.poly.take() else {
             return;
@@ -437,13 +726,29 @@ impl Session {
                 start_cap,
                 end_cap,
                 square_tip: false,
+                is_polyline: true,
             }));
         }
     }
 
     pub fn text_session(&self) -> Option<&TextSession> {
         match &self.pending {
-            Some(Pending::Text { session, .. }) => Some(session),
+            Some(Pending::Text {
+                session,
+                editing: true,
+                ..
+            }) => Some(session),
+            _ => None,
+        }
+    }
+
+    pub fn text_session_mut(&mut self) -> Option<&mut TextSession> {
+        match &mut self.pending {
+            Some(Pending::Text {
+                session,
+                editing: true,
+                ..
+            }) => Some(session),
             _ => None,
         }
     }
@@ -452,29 +757,70 @@ impl Session {
         self.text_session().is_some()
     }
 
-    pub fn text_key(&mut self, key: TextKey, raster: &mut dyn TextRaster) -> bool {
+    pub fn text_select_all(&mut self) -> bool {
+        if let Some(s) = self.text_session_mut() {
+            s.select_all();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn text_copy(&self) -> Option<String> {
+        self.text_session()?.selected_text()
+    }
+
+    pub fn text_cut(&mut self, raster: &mut dyn TextRaster) -> Option<String> {
+        let cut = self.text_session_mut()?.cut()?;
+        self.editing_dirty = true;
+        self.retext(raster);
+        Some(cut)
+    }
+
+    pub fn text_paste(&mut self, text: &str, raster: &mut dyn TextRaster) -> bool {
+        if let Some(s) = self.text_session_mut() {
+            s.paste(text);
+            self.editing_dirty = true;
+            self.retext(raster);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn text_key_ext(
+        &mut self,
+        key: TextKey,
+        extend_sel: bool,
+        raster: &mut dyn TextRaster,
+    ) -> bool {
         if !self.text_editing() {
             return false;
         }
         let eaten = {
             let session = match &mut self.pending {
-                Some(Pending::Text { session, .. }) => session,
+                Some(Pending::Text {
+                    session,
+                    editing: true,
+                    ..
+                }) => session,
                 _ => return false,
             };
             match key {
                 TextKey::Backspace => session.backspace(),
                 TextKey::Delete => session.delete(),
-                TextKey::Left => session.move_caret(-1),
-                TextKey::Right => session.move_caret(1),
-                TextKey::Up => session.move_line(-1),
-                TextKey::Down => session.move_line(1),
-                TextKey::Home => session.caret_to_end(false),
-                TextKey::End => session.caret_to_end(true),
+                TextKey::Left => session.move_caret_ext(-1, extend_sel),
+                TextKey::Right => session.move_caret_ext(1, extend_sel),
+                TextKey::Up => session.move_line_ext(-1, extend_sel),
+                TextKey::Down => session.move_line_ext(1, extend_sel),
+                TextKey::Home => session.caret_to_end_ext(false, extend_sel),
+                TextKey::End => session.caret_to_end_ext(true, extend_sel),
                 TextKey::Enter => session.newline(),
             }
             true
         };
         if eaten {
+            self.editing_dirty = true;
             self.retext(raster);
         }
         eaten
@@ -484,25 +830,36 @@ impl Session {
         if !self.text_editing() {
             return;
         }
-        if let Some(Pending::Text { session, .. }) = &mut self.pending {
+        if let Some(Pending::Text {
+            session,
+            editing: true,
+            ..
+        }) = &mut self.pending
+        {
             session.insert(s);
+            self.editing_dirty = true;
         }
         self.retext(raster);
     }
 
     pub fn text_preedit(&mut self, s: &str) {
-        if let Some(Pending::Text { session, .. }) = &mut self.pending {
+        if let Some(Pending::Text {
+            session,
+            editing: true,
+            ..
+        }) = &mut self.pending
+        {
             session.set_preedit(s);
         }
     }
 
-    /// `Esc`: commit non-empty text (discard empty text), cancel active stroke/polyline,
-    /// or discard a pending shape/magnifier. Returns `false` when nothing remained (host closes tool).
     pub fn escape(&mut self) -> bool {
         if self.text_editing() {
             let empty = self.text_session().is_some_and(|t| t.empty());
             if empty {
                 self.pending = None;
+                self.editing_idx = None;
+                self.editing_dirty = false;
             } else {
                 self.finalize();
             }
@@ -513,6 +870,12 @@ impl Session {
             return true;
         }
         if let Some(pending) = self.pending.take() {
+            let lifted = self.editing_idx.take();
+            self.editing_dirty = false;
+            if lifted.is_some() {
+                self.rebuild_ink();
+                return true;
+            }
             if let Pending::Shape {
                 ink: Ink::Counter { number, .. },
                 ..
@@ -528,7 +891,15 @@ impl Session {
     }
 }
 
-/// Abstract editing keys forwarded into an active canvas text box.
+#[cfg(test)]
+struct NoopRaster;
+#[cfg(test)]
+impl TextRaster for NoopRaster {
+    fn rasterize(&mut self, _text: &str, _size: u32) -> Option<(Vec<u8>, usize, usize, i32, i32)> {
+        None
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TextKey {
     Backspace,
@@ -542,6 +913,25 @@ pub enum TextKey {
     Enter,
 }
 
+fn set_pending_angle(pending: &mut Pending, angle: f64) {
+    match pending {
+        Pending::Shape {
+            ink: Ink::Rect { angle: a, .. } | Ink::Ellipse { angle: a, .. },
+            ..
+        }
+        | Pending::Text {
+            ink: Ink::Text { angle: a, .. },
+            ..
+        } => *a = angle,
+        Pending::Magnifier(m) => {
+            m.angle = angle;
+            m.patch = None;
+        }
+        Pending::Area(a) => a.angle = angle,
+        _ => {}
+    }
+}
+
 impl Session {
     fn hit_pending(&self, at: (f64, f64), tol: f64) -> Hit {
         match &self.pending {
@@ -550,7 +940,7 @@ impl Session {
         }
     }
 
-    fn extend_stroke(&mut self, at: (f64, f64), screen_moved: f64) {
+    fn extend_stroke(&mut self, at: (f64, f64), screen_moved: f64, mods: GestureMods) {
         if screen_moved > CLICK_SLOP {
             if let Some(stroke) = &mut self.stroke {
                 stroke.live = true;
@@ -560,6 +950,23 @@ impl Session {
             return;
         };
         if !stroke.live {
+            return;
+        }
+        // Shift on freehand Pen straightens to a single line; Shift on Marker/Mosaic/Eraser locks 45°.
+        if mods.shift {
+            let end = if self.tool == Tool::Pen {
+                at
+            } else {
+                geometry::snap_angle_45(stroke.start, at)
+            };
+            stroke.points.clear();
+            stroke.points.push(stroke.start);
+            stroke.points.push(end);
+            if stroke.kind == StrokeKind::Erase {
+                let (start, width) = (stroke.start, stroke.width);
+                self.rebuild_ink();
+                pikna_raster::erase_line(&mut self.ink, start, end, width);
+            }
             return;
         }
         let Some(&last) = stroke.points.last() else {
@@ -588,10 +995,17 @@ impl Session {
         }
         match stroke.kind {
             StrokeKind::Erase => {
-                self.push_applied(Op::Erase {
+                self.save_snapshot();
+                self.ops.push(Op::Erase {
                     points: stroke.points,
                     width: stroke.width,
                 });
+                if self.ops.len() > super::MAX_OPS {
+                    let front = self.ops.remove(0);
+                    if front.touches_ink() {
+                        self.rebuild_ink();
+                    }
+                }
             }
             StrokeKind::Ink => {
                 self.push_op(Op::Ink(Ink::Stroke {
@@ -602,6 +1016,7 @@ impl Session {
                     start_cap: CapStyle::None,
                     end_cap: CapStyle::None,
                     square_tip: stroke.square_tip,
+                    is_polyline: false,
                 }));
             }
             StrokeKind::Mosaic => {
@@ -639,21 +1054,11 @@ impl Session {
                         self.push_op(Op::Patch {
                             x: px,
                             y: py,
-                            patch,
+                            patch: Arc::new(patch),
+                            source: None,
                         });
                     }
                 }
-            }
-        }
-    }
-
-    fn push_applied(&mut self, op: Op) {
-        self.redo.clear();
-        self.ops.push(op);
-        if self.ops.len() > super::MAX_OPS {
-            let front = self.ops.remove(0);
-            if front.touches_ink() {
-                self.rebuild_ink();
             }
         }
     }
@@ -665,39 +1070,27 @@ impl Session {
         now: (f64, f64),
         base: &Bitmap,
     ) {
-        match kind {
-            AreaWireKind::EraseRect | AreaWireKind::EraseEllipse => {
-                let x = anchor.0.min(now.0);
-                let y = anchor.1.min(now.1);
-                let w = (now.0 - anchor.0).abs();
-                let h = (now.1 - anchor.1).abs();
-                if w < 1.0 || h < 1.0 {
-                    return;
-                }
-                let op = if kind == AreaWireKind::EraseRect {
-                    Op::EraseRect { x, y, w, h }
-                } else {
-                    Op::EraseEllipse { x, y, w, h }
-                };
-                self.push_op(op);
-            }
-            AreaWireKind::MosaicRect
-            | AreaWireKind::MosaicEllipse
-            | AreaWireKind::BlurRect
-            | AreaWireKind::BlurEllipse => {
-                let Some(region) = pikna_raster::mosaic_region(anchor, now, self.dims) else {
-                    return;
-                };
-                let effect = self.patch_effect();
-                let mask = match kind {
-                    AreaWireKind::MosaicEllipse | AreaWireKind::BlurEllipse => PatchMask::Ellipse,
-                    _ => PatchMask::Rect,
-                };
-                if let Some((x, y, patch)) = pikna_raster::masked_patch(base, region, effect, mask)
-                {
-                    self.push_op(Op::Patch { x, y, patch });
-                }
-            }
+        let x = anchor.0.min(now.0);
+        let y = anchor.1.min(now.1);
+        let w = (now.0 - anchor.0).abs();
+        let h = (now.1 - anchor.1).abs();
+        if w < 1.0 || h < 1.0 {
+            return;
+        }
+        let area = PendingArea {
+            kind,
+            x,
+            y,
+            w,
+            h,
+            angle: 0.0,
+            strength: self.mosaic_strength,
+        };
+        if kind.is_erase() {
+            // Keep area erasers re-editable & rotatable right after drag!
+            self.pending = Some(Pending::Area(area));
+        } else if area.recompute_patch(base).is_some() {
+            self.pending = Some(Pending::Area(area));
         }
     }
 
@@ -713,6 +1106,7 @@ impl Session {
                     || m.y >= self.dims.1 as f64;
                 outside || m.w < 4.0 || m.h < 4.0
             }
+            Pending::Area(a) => a.w < 2.0 || a.h < 2.0,
             Pending::Shape { ink, .. } | Pending::Text { ink, .. } => {
                 let (x, y, w, h) = ink.bounds();
                 let outside = x + w < 0.0
@@ -730,14 +1124,20 @@ impl Session {
     }
 
     pub(crate) fn retext(&mut self, raster: &mut dyn TextRaster) {
-        let Some(Pending::Text { ink, session }) = &mut self.pending else {
+        let Some(Pending::Text { ink, session, .. }) = &mut self.pending else {
             return;
         };
         let shown = session.shown();
-        let (size, anchor) = match ink {
-            Ink::Text { size, anchor, .. } => (*size, *anchor),
+        let (size, family, anchor) = match ink {
+            Ink::Text {
+                size,
+                font_family,
+                anchor,
+                ..
+            } => (*size, *font_family, *anchor),
             _ => return,
         };
+        raster.set_font_family(family);
         let new = if shown.is_empty() {
             None
         } else {
@@ -762,14 +1162,14 @@ impl Session {
             match new {
                 Some((cov, mw, mh, ox, oy)) => {
                     *radius = pikna_raster::outline_radius(size);
-                    *coverage = cov;
+                    *coverage = Arc::new(cov);
                     *w = mw;
                     *h = mh;
                     *x = anchor.0.round() as i32 + ox;
                     *y = anchor.1.round() as i32 + oy;
                 }
                 None => {
-                    *coverage = Vec::new();
+                    *coverage = Arc::new(Vec::new());
                     *w = 0;
                     *h = 0;
                 }
@@ -778,19 +1178,28 @@ impl Session {
     }
 
     pub(crate) fn recolor_pending(&mut self) {
-        let rgb = self.color() & 0x00FF_FFFF;
+        let argb = self.color();
         match &mut self.pending {
             Some(Pending::Shape { ink, .. } | Pending::Text { ink, .. }) => {
-                ink_recolor(ink, rgb);
+                ink_recolor(ink, argb);
+                self.editing_dirty = true;
             }
             Some(Pending::Magnifier(m)) => {
-                m.color = (m.color & 0xFF00_0000) | rgb;
+                m.color = argb;
+                self.editing_dirty = true;
             }
-            None => {}
+            _ => {}
         }
     }
 
-    /// Pending handles in image coordinates (`0..8`, plus `8` = magnifier source anchor).
+    pub fn pending_handles_meta(&self, stem: f64) -> Vec<(HandleKind, (f64, f64))> {
+        match &self.pending {
+            Some(pending) => geometry::handles_meta(pending, stem),
+            None => Vec::new(),
+        }
+    }
+
+    #[cfg(test)]
     pub fn pending_handles(&self) -> Vec<(f64, f64)> {
         match &self.pending {
             Some(pending) => geometry::handles(pending),
@@ -798,15 +1207,22 @@ impl Session {
         }
     }
 
-    /// Index of the magnifier source-anchor handle if a magnifier is pending (drawn distinctly).
+    pub fn pending_rotate_stem(&self, stem: f64) -> Option<((f64, f64), (f64, f64))> {
+        geometry::rotate_stem_segment(self.pending.as_ref()?, stem)
+    }
+
+    pub fn pending_dashed_corners(&self) -> Option<[(f64, f64); 4]> {
+        geometry::rotated_corners(self.pending.as_ref()?)
+    }
+
+    #[cfg(test)]
     pub fn magnifier_source_handle(&self) -> Option<(f64, f64)> {
-        match &self.pending {
-            Some(Pending::Magnifier(m)) => Some(m.source),
+        match self.pending.as_ref()? {
+            Pending::Magnifier(m) => Some(m.source),
             _ => None,
         }
     }
 
-    /// Scratch overlay preview `(x, y, bitmap)` for active stroke, open polyline, or pending shape/decorations.
     pub fn pending_scratch(&self) -> Option<(i32, i32, Bitmap)> {
         if let Some(stroke) = &self.stroke {
             if stroke.kind != StrokeKind::Erase && stroke.live && !stroke.points.is_empty() {
@@ -818,6 +1234,7 @@ impl Session {
                     start_cap: CapStyle::None,
                     end_cap: CapStyle::None,
                     square_tip: stroke.square_tip,
+                    is_polyline: false,
                 };
                 return render_scratch(&[ink]);
             }
@@ -834,6 +1251,7 @@ impl Session {
                     start_cap,
                     end_cap,
                     square_tip: false,
+                    is_polyline: true,
                 };
                 return render_scratch(&[ink]);
             }
@@ -846,6 +1264,7 @@ impl Session {
                 let decs = m.decorations();
                 render_scratch(&decs)
             }
+            Pending::Area(_) => None,
         }
     }
 
@@ -854,23 +1273,20 @@ impl Session {
         self.pending.as_ref()
     }
 
-    /// Active area drag rubber-band (mosaic/blur/eraser rect or ellipse).
     pub fn area_rubber_band(&self) -> Option<AreaWire> {
         self.area_wire
     }
 
-    /// Vertices of an open polyline currently being placed.
     pub fn polyline_so_far(&self) -> Option<&Vec<(f64, f64)>> {
         self.poly.as_ref()
     }
 
-    /// True while a drag/stroke/resize/move gesture is actively in progress.
     pub fn interacting(&self) -> bool {
         !matches!(self.gesture, Gesture::None)
     }
 }
 
-fn ink_recolor(ink: &mut Ink, rgb: u32) {
+fn ink_recolor(ink: &mut Ink, argb: u32) {
     let color = match ink {
         Ink::Stroke { color, .. }
         | Ink::Line { color, .. }
@@ -879,30 +1295,26 @@ fn ink_recolor(ink: &mut Ink, rgb: u32) {
         | Ink::Text { color, .. }
         | Ink::Counter { color, .. } => color,
     };
-    *color = (*color & 0xFF00_0000) | rgb;
+    *color = argb;
 }
 
-fn grow_shape(ink: &mut Ink, at: (f64, f64), anchor: (f64, f64), constrained: bool) {
+fn grow_shape(ink: &mut Ink, at: (f64, f64), anchor: (f64, f64), mods: GestureMods) {
     match ink {
         Ink::Line { to, .. } => {
-            *to = if constrained {
+            *to = if mods.shift {
                 geometry::snap_angle_45(anchor, at)
             } else {
                 at
             };
         }
         Ink::Rect { x, y, w, h, .. } | Ink::Ellipse { x, y, w, h, .. } => {
-            let target = if constrained {
-                geometry::constrain_square(anchor, at)
-            } else {
-                at
-            };
-            *x = anchor.0.min(target.0);
-            *y = anchor.1.min(target.1);
-            *w = (target.0 - anchor.0).abs();
-            *h = (target.1 - anchor.1).abs();
+            let (bx, by, bw, bh) = geometry::box_from_drag(anchor, at, mods);
+            *x = bx;
+            *y = by;
+            *w = bw;
+            *h = bh;
         }
-        Ink::Stroke { .. } | Ink::Text { .. } | Ink::Counter { .. } => {}
+        _ => {}
     }
 }
 
@@ -1055,6 +1467,7 @@ fn shifted(ann: &pikna_raster::Annotation, dx: f64, dy: f64) -> pikna_raster::An
             radius,
             filled,
             style,
+            angle,
         } => A::StyledRect {
             x: x + dx,
             y: y + dy,
@@ -1065,6 +1478,7 @@ fn shifted(ann: &pikna_raster::Annotation, dx: f64, dy: f64) -> pikna_raster::An
             radius: *radius,
             filled: *filled,
             style: *style,
+            angle: *angle,
         },
         A::StyledEllipse {
             x,
@@ -1075,6 +1489,7 @@ fn shifted(ann: &pikna_raster::Annotation, dx: f64, dy: f64) -> pikna_raster::An
             color,
             filled,
             style,
+            angle,
         } => A::StyledEllipse {
             x: x + dx,
             y: y + dy,
@@ -1084,6 +1499,7 @@ fn shifted(ann: &pikna_raster::Annotation, dx: f64, dy: f64) -> pikna_raster::An
             color: *color,
             filled: *filled,
             style: *style,
+            angle: *angle,
         },
         A::TextBox {
             x,
@@ -1096,6 +1512,7 @@ fn shifted(ann: &pikna_raster::Annotation, dx: f64, dy: f64) -> pikna_raster::An
             bg_box,
             bold,
             italic,
+            angle,
         } => A::TextBox {
             x: x + dx.round() as i32,
             y: y + dy.round() as i32,
@@ -1107,6 +1524,7 @@ fn shifted(ann: &pikna_raster::Annotation, dx: f64, dy: f64) -> pikna_raster::An
             bg_box: *bg_box,
             bold: *bold,
             italic: *italic,
+            angle: *angle,
         },
         A::Counter {
             cx,
@@ -1117,6 +1535,7 @@ fn shifted(ann: &pikna_raster::Annotation, dx: f64, dy: f64) -> pikna_raster::An
             label_cov,
             label_w,
             label_h,
+            tail,
         } => A::Counter {
             cx: cx + dx,
             cy: cy + dy,
@@ -1126,6 +1545,7 @@ fn shifted(ann: &pikna_raster::Annotation, dx: f64, dy: f64) -> pikna_raster::An
             label_cov: label_cov.clone(),
             label_w: *label_w,
             label_h: *label_h,
+            tail: tail.map(|(tx, ty)| (tx + dx, ty + dy)),
         },
     }
 }

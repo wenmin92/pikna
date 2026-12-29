@@ -165,7 +165,7 @@ impl State {
             }
             // 面板自己不动：图片解码好了（或失败了）会另外送回来，见 [`State::image_loaded`]
             Event::Button("browse") => return Outcome::PickImage(None),
-            Event::None | Event::Wheel { .. } => {}
+            Event::None | Event::Wheel { .. } | Event::PaletteSwap { .. } => {}
             Event::Button(_) => {}
             Event::Changed(_) => {}
         }

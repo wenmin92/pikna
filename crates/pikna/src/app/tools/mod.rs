@@ -149,6 +149,10 @@ enum Outcome {
     /// 继续开着（面板内容可能变了，重绘即可）。
     Stay,
     Close,
+    /// Close the tool in place WITHOUT committing any pending annotation session (`✕` discard).
+    Discard,
+    /// Nudge the OS cursor by `(dx, dy)` pixels (for fine `W/A/S/D` pixel positioning).
+    NudgeCursor(i32, i32),
     /// 关掉面板并执行这步编辑。
     Apply(EditOp),
     /// 弹出系统的“选择文件夹”对话框（从给定位置开始浏览），选完把结果交回面板。
@@ -561,7 +565,27 @@ impl Tool {
     /// 替换颜色的取色、识别文字）接手，返回是否接手。
     /// `clicks` 是这一下连着的第几下（识别文字时双击选词、三击选整行），`alt` 是这时是不是按着 Alt
     /// （识别文字时拖动变成框选）。
+    #[cfg(test)]
     fn canvas_press(&mut self, p: (f64, f64), view: &View, em: u32, clicks: u8, alt: bool) -> bool {
+        self.canvas_press_with(
+            p,
+            view,
+            em,
+            clicks,
+            alt,
+            crate::annotate::GestureMods::default(),
+        )
+    }
+
+    fn canvas_press_with(
+        &mut self,
+        p: (f64, f64),
+        view: &View,
+        em: u32,
+        clicks: u8,
+        alt: bool,
+        mods: crate::annotate::GestureMods,
+    ) -> bool {
         match &mut self.state {
             State::Watermark(_)
             | State::Resize(_)
@@ -574,7 +598,7 @@ impl Tool {
             | State::Palette(_)
             | State::Settings(_) => false,
             State::Annotate(s) => {
-                s.press(p, view, &mut self.form);
+                s.press(p, view, mods, u32::from(clicks), &mut self.form);
                 true
             }
             State::Rotate(s) => {
@@ -594,10 +618,15 @@ impl Tool {
     /// 指针移动到 `p`：正在画面上拖动的话更新之，返回是否正在拖动。
     #[cfg(test)]
     fn canvas_drag(&mut self, p: (f64, f64), view: &View) -> bool {
-        self.canvas_drag_with(p, view, false)
+        self.canvas_drag_with(p, view, crate::annotate::GestureMods::default())
     }
 
-    fn canvas_drag_with(&mut self, p: (f64, f64), view: &View, constrained: bool) -> bool {
+    fn canvas_drag_with(
+        &mut self,
+        p: (f64, f64),
+        view: &View,
+        mods: crate::annotate::GestureMods,
+    ) -> bool {
         match &mut self.state {
             State::Watermark(_)
             | State::Resize(_)
@@ -609,7 +638,7 @@ impl Tool {
             | State::Files(_)
             | State::Palette(_)
             | State::Settings(_) => false,
-            State::Annotate(s) => s.drag_to(p, view, constrained),
+            State::Annotate(s) => s.drag_to(p, view, mods),
             State::Rotate(s) => s.drag_to(p, &mut self.form),
             State::Perspective(s) => s.drag_to(p, view, &mut self.form),
             State::Filter(s) => s.drag_to(p, view, &mut self.form),
@@ -702,11 +731,62 @@ impl Tool {
         }
     }
 
-    /// 标注开着且当前是画笔/记号笔/橡皮擦：指针移动要重画（笔刷圈跟着指针）。
+    /// 标注开着且当前是画笔/记号笔/橡皮擦/取色放大镜：指针移动要重画。
     pub(super) fn annotate_ring_tracks_cursor(&self) -> bool {
         match &self.state {
             State::Annotate(s) => s.ring_visible(),
             _ => false,
+        }
+    }
+
+    /// Forward current modifier state (`Alt` / `Shift`) for pixel-grid loupe preview.
+    pub(super) fn annotate_set_mods(&mut self, alt: bool, shift: bool, space: bool) {
+        if let State::Annotate(s) = &mut self.state {
+            s.set_live_mods(alt, shift, space);
+        }
+    }
+
+    /// Whether the annotation eyedropper color sampler is currently armed.
+    #[cfg(test)]
+    pub(super) fn annotate_eyedropper_active(&self) -> bool {
+        matches!(&self.state, State::Annotate(s) if s.eyedropper_active())
+    }
+
+    /// Pass whether `Ctrl`/`Cmd` is held for forced shadow export (`Ctrl+Click` on Copy/Save/Pin).
+    pub(super) fn annotate_set_export_shadow(&mut self, on: bool) {
+        if let State::Annotate(s) = &mut self.state {
+            s.set_export_shadow(on);
+        }
+    }
+
+    /// Wheel handler supporting `Shift+Wheel` symmetric scaling of the selected annotation.
+    pub(super) fn annotate_wheel_with(&mut self, steps: f64, shift: bool) -> bool {
+        let State::Annotate(state) = &mut self.state else {
+            return false;
+        };
+        state.wheel_with(steps, shift, &mut self.form);
+        true
+    }
+
+    /// Hover-open/close state for the `⋮` OutputMenu popup.
+    pub(in crate::app) fn annotate_hover_more(&mut self, open: bool) {
+        if let State::Annotate(s) = &mut self.state {
+            s.set_more_hovered(open, &mut self.form);
+        }
+    }
+
+    pub(in crate::app) fn annotate_more_is_hover_open(&self) -> bool {
+        matches!(&self.state, State::Annotate(s) if s.more_is_hover_open())
+    }
+
+    pub(in crate::app) fn annotate_output_menu_open(&self) -> bool {
+        matches!(&self.state, State::Annotate(s) if s.output_menu_open())
+    }
+
+    pub(super) fn take_session_edit_with_shadow(&mut self, force_shadow: bool) -> Option<EditOp> {
+        match &mut self.state {
+            State::Annotate(s) => s.take_flattened_with_shadow(force_shadow),
+            _ => None,
         }
     }
 

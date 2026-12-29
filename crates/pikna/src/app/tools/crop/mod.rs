@@ -161,7 +161,7 @@ fn handle_cursor(e: Edges) -> CursorIcon {
 impl State {
     pub(super) fn on_event(&mut self, form: &mut Form, ev: Event) -> Outcome {
         match ev {
-            Event::None | Event::Wheel { .. } => return Outcome::Stay,
+            Event::None | Event::Wheel { .. } | Event::PaletteSwap { .. } => return Outcome::Stay,
             Event::Cancel | Event::Button("cancel") => return Outcome::Close,
             Event::Button("ok") => {
                 return match self.op() {

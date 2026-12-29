@@ -155,7 +155,7 @@ fn padded(text: &str) -> String {
 impl State {
     pub(super) fn on_event(&mut self, form: &mut Form, ev: Event) -> Outcome {
         match ev {
-            Event::None | Event::Wheel { .. } => {}
+            Event::None | Event::Wheel { .. } | Event::PaletteSwap { .. } => {}
             Event::Cancel | Event::Button("close") => return Outcome::Close,
             Event::Button("ok") => {
                 if let Some(plan) = self.plan.as_ref().filter(|plan| plan.is_ready()) {

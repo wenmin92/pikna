@@ -150,6 +150,12 @@ pub enum PatchEffect {
 pub enum PatchMask<'a> {
     Rect,
     Ellipse,
+    RotatedRect {
+        angle: f64,
+    },
+    RotatedEllipse {
+        angle: f64,
+    },
     Stroke {
         points: &'a [(f64, f64)],
         width: usize,
@@ -828,7 +834,55 @@ fn rounded_rect_outline_points(x: f64, y: f64, w: f64, h: f64, radius: f64) -> V
     pts
 }
 
-/// Draw a stroked or filled rectangle (with optional corner radius and 5 line styles).
+/// Rotate a point `(px, py)` around `(cx, cy)` by `angle` radians (screen Y-down, clockwise positive).
+fn rotate_pt(px: f64, py: f64, cx: f64, cy: f64, angle: f64) -> (f64, f64) {
+    let (s, c) = angle.sin_cos();
+    let dx = px - cx;
+    let dy = py - cy;
+    (cx + dx * c - dy * s, cy + dx * s + dy * c)
+}
+
+/// Transform `(px, py)` into the unrotated local coordinate space centered at `(cx, cy)`.
+fn unrotate_local(px: f64, py: f64, cx: f64, cy: f64, angle: f64) -> (f64, f64) {
+    let (s, c) = angle.sin_cos();
+    let dx = px - cx;
+    let dy = py - cy;
+    (dx * c + dy * s, -dx * s + dy * c)
+}
+
+/// Conservative integer bounding box `(x0, y0, x1, y1)` enclosing a rotated box `(x, y, w, h)`.
+fn rotated_bounds(
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    angle: f64,
+    pad: f64,
+) -> (isize, isize, isize, isize) {
+    if angle.abs() < 1e-4 {
+        return (
+            (x - pad).floor() as isize,
+            (y - pad).floor() as isize,
+            (x + w + pad).ceil() as isize,
+            (y + h + pad).ceil() as isize,
+        );
+    }
+    let cx = x + w / 2.0;
+    let cy = y + h / 2.0;
+    let hx = w / 2.0;
+    let hy = h / 2.0;
+    let (s, c) = angle.sin_cos();
+    let ex = hx * c.abs() + hy * s.abs() + pad;
+    let ey = hx * s.abs() + hy * c.abs() + pad;
+    (
+        (cx - ex).floor() as isize,
+        (cy - ey).floor() as isize,
+        (cx + ex).ceil() as isize,
+        (cy + ey).ceil() as isize,
+    )
+}
+
+/// Draw a stroked or filled rectangle (with optional corner radius, 5 line styles, and rotation).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_styled_rect(
     bmp: &mut Bitmap,
@@ -841,30 +895,38 @@ pub(crate) fn draw_styled_rect(
     radius: f64,
     filled: bool,
     style: LineStyle,
+    angle: f64,
 ) {
     if w <= 0.0 || h <= 0.0 {
         return;
     }
+    let cx = x + (w - 1.0) / 2.0;
+    let cy = y + (h - 1.0) / 2.0;
     if filled {
-        let cx = x + (w - 1.0) / 2.0;
-        let cy = y + (h - 1.0) / 2.0;
         let hx = w / 2.0;
         let hy = h / 2.0;
         let r = radius.clamp(0.0, hx.min(hy));
-        let x0 = (x - 1.0).floor() as isize;
-        let x1 = (x + w + 1.0).ceil() as isize;
-        let y0 = (y - 1.0).floor() as isize;
-        let y1 = (y + h + 1.0).ceil() as isize;
+        let (x0, y0, x1, y1) = rotated_bounds(x, y, w, h, angle, 1.5);
         for py in y0..=y1 {
             for px in x0..=x1 {
-                let d = rounded_rect_sdf(px as f64, py as f64, cx, cy, hx, hy, r);
+                let d = if angle.abs() < 1e-4 {
+                    rounded_rect_sdf(px as f64, py as f64, cx, cy, hx, hy, r)
+                } else {
+                    let (lx, ly) = unrotate_local(px as f64, py as f64, cx, cy, angle);
+                    rounded_rect_sdf(lx, ly, 0.0, 0.0, hx, hy, r)
+                };
                 let cov = ((0.5 - d) * 255.0).round().clamp(0.0, 255.0) as u32;
                 plot(bmp, px, py, color, cov);
             }
         }
         return;
     }
-    let pts = rounded_rect_outline_points(x, y, w, h, radius);
+    let mut pts = rounded_rect_outline_points(x, y, w, h, radius);
+    if angle.abs() >= 1e-4 {
+        for p in &mut pts {
+            *p = rotate_pt(p.0, p.1, cx, cy, angle);
+        }
+    }
     if style == LineStyle::Solid {
         for pair in pts.windows(2) {
             line(bmp, pair[0], pair[1], width, color);
@@ -874,7 +936,7 @@ pub(crate) fn draw_styled_rect(
     }
 }
 
-/// Draw a stroked or filled ellipse (with all 5 line styles).
+/// Draw a stroked or filled ellipse (with all 5 line styles and optional rotation).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_styled_ellipse(
     bmp: &mut Bitmap,
@@ -886,6 +948,7 @@ pub(crate) fn draw_styled_ellipse(
     color: u32,
     filled: bool,
     style: LineStyle,
+    angle: f64,
 ) {
     if w <= 0.0 || h <= 0.0 {
         return;
@@ -895,16 +958,16 @@ pub(crate) fn draw_styled_ellipse(
     let rx = (w / 2.0).max(0.5);
     let ry = (h / 2.0).max(0.5);
     if filled {
-        let x0 = (x - 1.0).floor() as isize;
-        let x1 = (x + w + 1.0).ceil() as isize;
-        let y0 = (y - 1.0).floor() as isize;
-        let y1 = (y + h + 1.0).ceil() as isize;
+        let (x0, y0, x1, y1) = rotated_bounds(x, y, w, h, angle, 1.5);
         let scale = rx.min(ry);
         for py in y0..=y1 {
             for px in x0..=x1 {
-                let nx = (px as f64 - cx) / rx;
-                let ny = (py as f64 - cy) / ry;
-                let d = (nx.hypot(ny) - 1.0) * scale;
+                let (lx, ly) = if angle.abs() < 1e-4 {
+                    (px as f64 - cx, py as f64 - cy)
+                } else {
+                    unrotate_local(px as f64, py as f64, cx, cy, angle)
+                };
+                let d = ((lx / rx).hypot(ly / ry) - 1.0) * scale;
                 let cov = ((0.5 - d) * 255.0).round().clamp(0.0, 255.0) as u32;
                 plot(bmp, px, py, color, cov);
             }
@@ -915,7 +978,12 @@ pub(crate) fn draw_styled_ellipse(
     let mut pts = Vec::with_capacity(n + 1);
     for i in 0..=n {
         let a = i as f64 / n as f64 * std::f64::consts::TAU;
-        pts.push((cx + a.cos() * rx, cy + a.sin() * ry));
+        let p = (cx + a.cos() * rx, cy + a.sin() * ry);
+        pts.push(if angle.abs() < 1e-4 {
+            p
+        } else {
+            rotate_pt(p.0, p.1, cx, cy, angle)
+        });
     }
     if style == LineStyle::Solid {
         for pair in pts.windows(2) {
@@ -991,7 +1059,8 @@ fn transform_text_mask(
     (cur, cw, h, 0)
 }
 
-/// Render styled text with optional bold, italic, outline, and rounded background box.
+/// Render styled text with optional bold, italic, outline, rounded background box, and rotation.
+/// Both `outline` and `bg_box` may be enabled simultaneously (matching Snipaste 2.11).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_text_box(
     bmp: &mut Bitmap,
@@ -1005,49 +1074,96 @@ pub(crate) fn draw_text_box(
     bg_box: Option<(u32, usize)>,
     bold: bool,
     italic: bool,
+    angle: f64,
 ) {
     let (cov, cw, ch, dx) = transform_text_mask(coverage, w, h, bold, italic);
     if cw == 0 || ch == 0 {
         return;
     }
     let tx = x + dx;
-    if let Some((box_color, pad)) = bg_box {
-        let p = pad as f64;
-        let rad = (p * 0.65).clamp(3.0, 10.0);
-        draw_styled_rect(
-            bmp,
-            tx as f64 - p,
-            y as f64 - p * 0.6,
-            cw as f64 + p * 2.0,
-            ch as f64 + p * 1.2,
-            1,
-            box_color,
-            rad,
-            true,
-            LineStyle::Solid,
-        );
-    }
-    // When a filled background box uses the active color, render glyphs in high-contrast
-    // white/black automatically (matching Snipaste `[A]` box toggle).
-    let text_color = if let Some((box_color, _)) = bg_box {
-        if (box_color & 0x00FF_FFFF) == (color & 0x00FF_FFFF) {
-            auto_outline(box_color)
+    let draw_upright = |dst: &mut Bitmap, ox: i32, oy: i32| {
+        if let Some((box_color, pad)) = bg_box {
+            let p = pad as f64;
+            let rad = (p * 0.65).clamp(3.0, 10.0);
+            draw_styled_rect(
+                dst,
+                ox as f64 - p,
+                oy as f64 - p * 0.6,
+                cw as f64 + p * 2.0,
+                ch as f64 + p * 1.2,
+                1,
+                box_color,
+                rad,
+                true,
+                LineStyle::Solid,
+                0.0,
+            );
+        }
+        // When a filled background box shares the exact ink RGB and no custom outline is set,
+        // flip glyphs to high-contrast white/black automatically (Snipaste `[A]` box toggle).
+        let text_color = if let Some((box_color, _)) = bg_box {
+            if (box_color & 0x00FF_FFFF) == (color & 0x00FF_FFFF) {
+                (color & 0xFF00_0000) | (auto_outline(box_color) & 0x00FF_FFFF)
+            } else {
+                color
+            }
         } else {
             color
-        }
-    } else {
-        color
-    };
-    if let Some((edge_color, radius)) = outline {
-        if bg_box.is_none() {
+        };
+        if let Some((edge_color, radius)) = outline {
             let spread = dilated(&cov, cw, ch, radius);
-            mask(bmp, tx, y, cw, ch, &spread, edge_color);
+            mask(dst, ox, oy, cw, ch, &spread, edge_color);
+        }
+        mask(dst, ox, oy, cw, ch, &cov, text_color);
+    };
+
+    if angle.abs() < 1e-4 {
+        draw_upright(bmp, tx, y);
+        return;
+    }
+
+    // Render upright into a tight temporary buffer and rotate via inverse bilinear sampling.
+    let pad_bg = bg_box.map_or(0, |(_, p)| p + 2);
+    let pad_out = outline.map_or(0, |(_, r)| r + 2);
+    let pad = pad_bg.max(pad_out) + 2;
+    let tw = cw + pad * 2;
+    let th = ch + pad * 2;
+    if tw.saturating_mul(th) > 64_000_000 {
+        return;
+    }
+    let mut tmp = Bitmap::transparent(tw, th);
+    draw_upright(&mut tmp, pad as i32, pad as i32);
+
+    let cx = tx as f64 + cw as f64 / 2.0;
+    let cy = y as f64 + ch as f64 / 2.0;
+    let tcx = tw as f64 / 2.0;
+    let tcy = th as f64 / 2.0;
+    let (x0, y0, x1, y1) = rotated_bounds(cx - tcx, cy - tcy, tw as f64, th as f64, angle, 1.5);
+    let dx0 = x0.max(0) as usize;
+    let dy0 = y0.max(0) as usize;
+    let dx1 = (x1 + 1).min(bmp.w as isize).max(0) as usize;
+    let dy1 = (y1 + 1).min(bmp.h as isize).max(0) as usize;
+    for py in dy0..dy1 {
+        for px in dx0..dx1 {
+            let (lx, ly) = unrotate_local(px as f64, py as f64, cx, cy, angle);
+            let sx = lx + tcx;
+            let sy = ly + tcy;
+            if sx < -0.5 || sy < -0.5 || sx > tw as f64 - 0.5 || sy > th as f64 - 0.5 {
+                continue;
+            }
+            let sp = sample_bilinear_zero(&tmp, sx, sy);
+            if sp >> 24 == 0 {
+                continue;
+            }
+            let idx = py * bmp.w + px;
+            bmp.px[idx] = over(bmp.px[idx], sp);
         }
     }
-    mask(bmp, tx, y, cw, ch, &cov, text_color);
+    bmp.opaque = false;
 }
 
-/// Draw a numbered counter badge (`①`, `②`, `③`) in one of the 3 Snipaste styles.
+/// Draw a numbered counter badge (`①`, `②`, `③`) in one of the 3 Snipaste styles,
+/// with an optional triangular callout pointer tail directed at `tail`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_counter(
     bmp: &mut Bitmap,
@@ -1059,10 +1175,28 @@ pub(crate) fn draw_counter(
     label_cov: &[u8],
     label_w: usize,
     label_h: usize,
+    tail: Option<(f64, f64)>,
 ) {
     let r = radius.max(6.0);
-    let contrast = auto_outline(color);
+    let contrast = (color & 0xFF00_0000) | (auto_outline(color) & 0x00FF_FFFF);
     let stroke_w = ((r * 0.16).round() as usize).max(2);
+
+    // Render callout pointer tail before the badge so it merges seamlessly at the rim.
+    if let Some((tx, ty)) = tail {
+        let dx = tx - cx;
+        let dy = ty - cy;
+        let dist = dx.hypot(dy);
+        if dist > r + 3.0 {
+            let (ux, uy) = (dx / dist, dy / dist);
+            let (px, py) = (-uy, ux);
+            let base_half = r * 0.42;
+            let p0 = (cx + px * base_half, cy + py * base_half);
+            let p1 = (cx - px * base_half, cy - py * base_half);
+            let poly = [p0, (tx, ty), p1];
+            fill_polygon_aa(bmp, &poly, color);
+        }
+    }
+
     match style {
         CounterStyle::Filled => {
             fill_disc(bmp, cx, cy, r, color);
@@ -1080,10 +1214,11 @@ pub(crate) fn draw_counter(
                 color,
                 false,
                 LineStyle::Solid,
+                0.0,
             );
         }
         CounterStyle::Outline => {
-            // Subtle white backing keeps outline counters readable over dark photos.
+            // Subtle backing keeps outline counters readable over dark photos.
             let back = (contrast & 0x00FF_FFFF) | 0xD800_0000;
             fill_disc(bmp, cx, cy, r, back);
             draw_styled_ellipse(
@@ -1096,6 +1231,7 @@ pub(crate) fn draw_counter(
                 color,
                 false,
                 LineStyle::Solid,
+                0.0,
             );
         }
     }
@@ -1110,19 +1246,52 @@ pub(crate) fn draw_counter(
     }
 }
 
-/// Erase a rectangular area out of an ink layer.
+/// Erase a rectangular area out of an ink layer (axis-aligned fast path).
 pub fn erase_rect(bmp: &mut Bitmap, x: f64, y: f64, w: f64, h: f64) {
+    erase_rect_rotated(bmp, x, y, w, h, 0.0);
+}
+
+/// Erase a possibly rotated rectangular area out of an ink layer.
+pub fn erase_rect_rotated(bmp: &mut Bitmap, x: f64, y: f64, w: f64, h: f64, angle: f64) {
     if w <= 0.0 || h <= 0.0 {
         return;
     }
-    let x0 = (x.floor() as isize).max(0) as usize;
-    let y0 = (y.floor() as isize).max(0) as usize;
-    let x1 = ((x + w).ceil() as isize).min(bmp.w as isize).max(0) as usize;
-    let y1 = ((y + h).ceil() as isize).min(bmp.h as isize).max(0) as usize;
-    for py in y0..y1 {
-        let row = py * bmp.w;
-        for px in x0..x1 {
-            bmp.px[row + px] = 0;
+    if angle.abs() < 1e-4 {
+        let x0 = (x.floor() as isize).max(0) as usize;
+        let y0 = (y.floor() as isize).max(0) as usize;
+        let x1 = ((x + w).ceil() as isize).min(bmp.w as isize).max(0) as usize;
+        let y1 = ((y + h).ceil() as isize).min(bmp.h as isize).max(0) as usize;
+        for py in y0..y1 {
+            let row = py * bmp.w;
+            for px in x0..x1 {
+                bmp.px[row + px] = 0;
+            }
+        }
+        bmp.opaque = false;
+        return;
+    }
+    let cx = x + w / 2.0;
+    let cy = y + h / 2.0;
+    let hx = w / 2.0;
+    let hy = h / 2.0;
+    let (x0, y0, x1, y1) = rotated_bounds(x, y, w, h, angle, 1.5);
+    let dx0 = x0.max(0) as usize;
+    let dy0 = y0.max(0) as usize;
+    let dx1 = (x1 + 1).min(bmp.w as isize).max(0) as usize;
+    let dy1 = (y1 + 1).min(bmp.h as isize).max(0) as usize;
+    for py in dy0..dy1 {
+        for px in dx0..dx1 {
+            let (lx, ly) = unrotate_local(px as f64, py as f64, cx, cy, angle);
+            let d = rounded_rect_sdf(lx, ly, 0.0, 0.0, hx, hy, 0.0);
+            let cov = ((0.5 - d) * 255.0).round().clamp(0.0, 255.0) as u32;
+            if cov == 0 {
+                continue;
+            }
+            let i = py * bmp.w + px;
+            let keep = 255 - cov;
+            let p = bmp.px[i];
+            let chan = |shift: u32| (((p >> shift) & 255) * keep + 127) / 255;
+            bmp.px[i] = (chan(24) << 24) | (chan(16) << 16) | (chan(8) << 8) | chan(0);
         }
     }
     bmp.opaque = false;
@@ -1130,6 +1299,11 @@ pub fn erase_rect(bmp: &mut Bitmap, x: f64, y: f64, w: f64, h: f64) {
 
 /// Erase an anti-aliased elliptical area out of an ink layer.
 pub fn erase_ellipse(bmp: &mut Bitmap, x: f64, y: f64, w: f64, h: f64) {
+    erase_ellipse_rotated(bmp, x, y, w, h, 0.0);
+}
+
+/// Erase a possibly rotated anti-aliased elliptical area out of an ink layer.
+pub fn erase_ellipse_rotated(bmp: &mut Bitmap, x: f64, y: f64, w: f64, h: f64, angle: f64) {
     if w <= 0.0 || h <= 0.0 {
         return;
     }
@@ -1138,15 +1312,19 @@ pub fn erase_ellipse(bmp: &mut Bitmap, x: f64, y: f64, w: f64, h: f64) {
     let rx = (w / 2.0).max(0.5);
     let ry = (h / 2.0).max(0.5);
     let scale = rx.min(ry);
-    let x0 = ((x - 1.0).floor() as isize).max(0) as usize;
-    let y0 = ((y - 1.0).floor() as isize).max(0) as usize;
-    let x1 = ((x + w + 1.0).ceil() as isize).min(bmp.w as isize).max(0) as usize;
-    let y1 = ((y + h + 1.0).ceil() as isize).min(bmp.h as isize).max(0) as usize;
-    for py in y0..y1 {
-        for px in x0..x1 {
-            let nx = (px as f64 - cx) / rx;
-            let ny = (py as f64 - cy) / ry;
-            let d = (nx.hypot(ny) - 1.0) * scale;
+    let (x0, y0, x1, y1) = rotated_bounds(x, y, w, h, angle, 1.5);
+    let dx0 = x0.max(0) as usize;
+    let dy0 = y0.max(0) as usize;
+    let dx1 = (x1 + 1).min(bmp.w as isize).max(0) as usize;
+    let dy1 = (y1 + 1).min(bmp.h as isize).max(0) as usize;
+    for py in dy0..dy1 {
+        for px in dx0..dx1 {
+            let (lx, ly) = if angle.abs() < 1e-4 {
+                (px as f64 - cx, py as f64 - cy)
+            } else {
+                unrotate_local(px as f64, py as f64, cx, cy, angle)
+            };
+            let d = ((lx / rx).hypot(ly / ry) - 1.0) * scale;
             let cov = ((0.5 - d) * 255.0).round().clamp(0.0, 255.0) as u32;
             if cov == 0 {
                 continue;
@@ -1198,6 +1376,44 @@ pub fn masked_patch(
                     let nx = (px as f64 - cx) / rx;
                     let ny = (py as f64 - cy) / ry;
                     let d = (nx.hypot(ny) - 1.0) * scale;
+                    let cov = ((0.5 - d) * 255.0).round().clamp(0.0, 255.0) as u32;
+                    let i = py * w + px;
+                    patch.px[i] = scale_premul(patch.px[i], cov);
+                }
+            }
+            patch.opaque = false;
+        }
+        PatchMask::RotatedRect { angle } => {
+            let cx = (w as f64 - 1.0) / 2.0;
+            let cy = (h as f64 - 1.0) / 2.0;
+            let (s, c) = angle.sin_cos();
+            let denom_w = (c.abs() * c.abs() - s.abs() * s.abs()).abs();
+            // Recover unrotated inner box dimensions roughly when called with exact axis-aligned region,
+            // or callers can pass `masked_patch_rotated` directly for exact inner extents.
+            let _ = denom_w;
+            let hx = w as f64 / 2.0;
+            let hy = h as f64 / 2.0;
+            for py in 0..h {
+                for px in 0..w {
+                    let (lx, ly) = unrotate_local(px as f64, py as f64, cx, cy, angle);
+                    let d = rounded_rect_sdf(lx, ly, 0.0, 0.0, hx, hy, 0.0);
+                    let cov = ((0.5 - d) * 255.0).round().clamp(0.0, 255.0) as u32;
+                    let i = py * w + px;
+                    patch.px[i] = scale_premul(patch.px[i], cov);
+                }
+            }
+            patch.opaque = false;
+        }
+        PatchMask::RotatedEllipse { angle } => {
+            let cx = (w as f64 - 1.0) / 2.0;
+            let cy = (h as f64 - 1.0) / 2.0;
+            let rx = (w as f64 / 2.0).max(0.5);
+            let ry = (h as f64 / 2.0).max(0.5);
+            let scale = rx.min(ry);
+            for py in 0..h {
+                for px in 0..w {
+                    let (lx, ly) = unrotate_local(px as f64, py as f64, cx, cy, angle);
+                    let d = ((lx / rx).hypot(ly / ry) - 1.0) * scale;
                     let cov = ((0.5 - d) * 255.0).round().clamp(0.0, 255.0) as u32;
                     let i = py * w + px;
                     patch.px[i] = scale_premul(patch.px[i], cov);
@@ -1270,8 +1486,69 @@ fn scale_premul(p: u32, cov: u32) -> u32 {
     (chan(24) << 24) | (chan(16) << 16) | (chan(8) << 8) | chan(0)
 }
 
+/// Compute a rotated rectangular or elliptical mosaic/blur patch using exact unrotated box extents.
+pub fn masked_patch_box(
+    base: &Bitmap,
+    box_rect: (f64, f64, f64, f64),
+    effect: PatchEffect,
+    ellipse: bool,
+    angle: f64,
+) -> Option<(usize, usize, Bitmap)> {
+    let (bx, by, bw, bh) = box_rect;
+    if bw < 1.0 || bh < 1.0 || base.w == 0 || base.h == 0 {
+        return None;
+    }
+    let (x0, y0, x1, y1) = rotated_bounds(bx, by, bw, bh, angle, 1.5);
+    let rx0 = x0.max(0) as usize;
+    let ry0 = y0.max(0) as usize;
+    let rx1 = (x1 + 1).min(base.w as isize).max(0) as usize;
+    let ry1 = (y1 + 1).min(base.h as isize).max(0) as usize;
+    if rx0 >= rx1 || ry0 >= ry1 {
+        return None;
+    }
+    let pw = rx1 - rx0;
+    let ph = ry1 - ry0;
+    let part = base.cropped(rx0, ry0, pw, ph)?;
+    let fx = match effect {
+        PatchEffect::Mosaic(block) => Fx::Pixelate {
+            block: block.max(1) as u32,
+        },
+        PatchEffect::Blur(radius) => Fx::Blur {
+            radius: radius.max(5),
+        },
+    };
+    let mut patch = part.filtered(fx, 1.0);
+    let cx = bx + bw / 2.0;
+    let cy = by + bh / 2.0;
+    let hx = (bw / 2.0).max(0.5);
+    let hy = (bh / 2.0).max(0.5);
+    let scale = hx.min(hy);
+    for py in 0..ph {
+        let gy = (ry0 + py) as f64;
+        for px in 0..pw {
+            let gx = (rx0 + px) as f64;
+            let (lx, ly) = if angle.abs() < 1e-4 {
+                (gx - cx, gy - cy)
+            } else {
+                unrotate_local(gx, gy, cx, cy, angle)
+            };
+            let d = if ellipse {
+                ((lx / hx).hypot(ly / hy) - 1.0) * scale
+            } else {
+                rounded_rect_sdf(lx, ly, 0.0, 0.0, hx, hy, 0.0)
+            };
+            let cov = ((0.5 - d) * 255.0).round().clamp(0.0, 255.0) as u32;
+            let i = py * pw + px;
+            patch.px[i] = scale_premul(patch.px[i], cov);
+        }
+    }
+    patch.opaque = false;
+    Some((rx0, ry0, patch))
+}
+
 /// Sample a zoomed lens patch from `base` centered at `source` into `dest = (x, y, w, h)`
-/// with either elliptical or rounded-rectangle clipping.
+/// with either elliptical or rounded-rectangle clipping, optional pixel smoothing, and rotation.
+#[allow(clippy::too_many_arguments)]
 pub fn magnifier_patch(
     base: &Bitmap,
     source: (f64, f64),
@@ -1279,17 +1556,18 @@ pub fn magnifier_patch(
     zoom: f64,
     ellipse: bool,
     radius: f64,
+    smooth: bool,
+    angle: f64,
 ) -> Option<(usize, usize, Bitmap)> {
     let (dx, dy, dw, dh) = dest;
     if dw < 2.0 || dh < 2.0 || zoom <= 0.1 || base.w == 0 || base.h == 0 {
         return None;
     }
-    let ox = dx.floor() as i32;
-    let oy = dy.floor() as i32;
-    let x0 = ox.max(0) as usize;
-    let y0 = oy.max(0) as usize;
-    let x1 = ((dx + dw).ceil() as i32).min(base.w as i32).max(0) as usize;
-    let y1 = ((dy + dh).ceil() as i32).min(base.h as i32).max(0) as usize;
+    let (bx0, by0, bx1, by1) = rotated_bounds(dx, dy, dw, dh, angle, 1.5);
+    let x0 = bx0.max(0) as usize;
+    let y0 = by0.max(0) as usize;
+    let x1 = (bx1 + 1).min(base.w as isize).max(0) as usize;
+    let y1 = (by1 + 1).min(base.h as isize).max(0) as usize;
     if x0 >= x1 || y0 >= y1 {
         return None;
     }
@@ -1306,27 +1584,69 @@ pub fn magnifier_patch(
         let gy = (y0 + py) as f64;
         for px in 0..pw {
             let gx = (x0 + px) as f64;
+            let (lx, ly) = if angle.abs() < 1e-4 {
+                (gx - cx, gy - cy)
+            } else {
+                unrotate_local(gx, gy, cx, cy, angle)
+            };
             let cov = if ellipse {
-                let nx = (gx - cx) / hx.max(0.5);
-                let ny = (gy - cy) / hy.max(0.5);
-                let d = (nx.hypot(ny) - 1.0) * scale;
+                let d = ((lx / hx.max(0.5)).hypot(ly / hy.max(0.5)) - 1.0) * scale;
                 ((0.5 - d) * 255.0).round().clamp(0.0, 255.0) as u32
             } else if r >= 0.5 {
-                let d = rounded_rect_sdf(gx, gy, cx, cy, hx, hy, r);
+                let d = rounded_rect_sdf(lx, ly, 0.0, 0.0, hx, hy, r);
                 ((0.5 - d) * 255.0).round().clamp(0.0, 255.0) as u32
             } else {
-                255
+                let d = rounded_rect_sdf(lx, ly, 0.0, 0.0, hx, hy, 0.0);
+                ((0.5 - d) * 255.0).round().clamp(0.0, 255.0) as u32
             };
             if cov == 0 {
                 continue;
             }
-            let sx = source.0 + (gx - cx) / zoom;
-            let sy = source.1 + (gy - cy) / zoom;
-            let sample = sample_bilinear(base, sx, sy);
+            let sx = source.0 + lx / zoom;
+            let sy = source.1 + ly / zoom;
+            let sample = if smooth {
+                sample_bilinear(base, sx, sy)
+            } else {
+                sample_nearest(base, sx, sy)
+            };
             out.px[py * pw + px] = scale_premul(sample, cov);
         }
     }
     Some((x0, y0, out))
+}
+
+fn sample_nearest(bmp: &Bitmap, sx: f64, sy: f64) -> u32 {
+    let ix = (sx.floor() as isize).clamp(0, bmp.w.saturating_sub(1) as isize) as usize;
+    let iy = (sy.floor() as isize).clamp(0, bmp.h.saturating_sub(1) as isize) as usize;
+    bmp.px[iy * bmp.w + ix]
+}
+
+fn sample_bilinear_zero(bmp: &Bitmap, sx: f64, sy: f64) -> u32 {
+    let x0 = sx.floor() as isize;
+    let y0 = sy.floor() as isize;
+    let fx = sx - x0 as f64;
+    let fy = sy - y0 as f64;
+    let get = |ix: isize, iy: isize| -> u32 {
+        if ix < 0 || iy < 0 || ix >= bmp.w as isize || iy >= bmp.h as isize {
+            0
+        } else {
+            bmp.px[iy as usize * bmp.w + ix as usize]
+        }
+    };
+    let c00 = get(x0, y0);
+    let c10 = get(x0 + 1, y0);
+    let c01 = get(x0, y0 + 1);
+    let c11 = get(x0 + 1, y0 + 1);
+    let lerp = |shift: u32| {
+        let v00 = ((c00 >> shift) & 255) as f64;
+        let v10 = ((c10 >> shift) & 255) as f64;
+        let v01 = ((c01 >> shift) & 255) as f64;
+        let v11 = ((c11 >> shift) & 255) as f64;
+        let top = v00 + (v10 - v00) * fx;
+        let bot = v01 + (v11 - v01) * fx;
+        (top + (bot - top) * fy).round().clamp(0.0, 255.0) as u32
+    };
+    (lerp(24) << 24) | (lerp(16) << 16) | (lerp(8) << 8) | lerp(0)
 }
 
 fn sample_bilinear(bmp: &Bitmap, sx: f64, sy: f64) -> u32 {

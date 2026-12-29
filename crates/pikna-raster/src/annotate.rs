@@ -7,8 +7,9 @@ use crate::{Bitmap, Fx};
 
 mod styled;
 pub use styled::{
-    apply_output_frame, erase_ellipse, erase_rect, magnifier_patch, masked_patch, CapStyle,
-    CounterStyle, LineStyle, OutputFrame, PatchEffect, PatchMask,
+    apply_output_frame, erase_ellipse, erase_ellipse_rotated, erase_rect, erase_rect_rotated,
+    magnifier_patch, masked_patch, masked_patch_box, CapStyle, CounterStyle, LineStyle,
+    OutputFrame, PatchEffect, PatchMask,
 };
 
 /// 一笔标注。
@@ -78,7 +79,7 @@ pub enum Annotation {
         end_cap: CapStyle,
         square_tip: bool,
     },
-    /// Rectangle or rounded rectangle (stroked with any line style or solid-filled).
+    /// Rectangle or rounded rectangle (stroked with any line style or solid-filled, optionally rotated).
     StyledRect {
         x: f64,
         y: f64,
@@ -89,8 +90,9 @@ pub enum Annotation {
         radius: f64,
         filled: bool,
         style: LineStyle,
+        angle: f64,
     },
-    /// Ellipse (stroked with any line style or solid-filled).
+    /// Ellipse (stroked with any line style or solid-filled, optionally rotated).
     StyledEllipse {
         x: f64,
         y: f64,
@@ -100,8 +102,9 @@ pub enum Annotation {
         color: u32,
         filled: bool,
         style: LineStyle,
+        angle: f64,
     },
-    /// Styled text mask with bold, italic, outline, and optional filled background box.
+    /// Styled text mask with bold, italic, outline, optional filled background box, and rotation.
     TextBox {
         x: i32,
         y: i32,
@@ -113,8 +116,9 @@ pub enum Annotation {
         bg_box: Option<(u32, usize)>,
         bold: bool,
         italic: bool,
+        angle: f64,
     },
-    /// Numbered counter badge (`①`, `②`, ...).
+    /// Numbered counter badge (`①`, `②`, ...) with optional callout pointer tail.
     Counter {
         cx: f64,
         cy: f64,
@@ -124,6 +128,7 @@ pub enum Annotation {
         label_cov: Vec<u8>,
         label_w: usize,
         label_h: usize,
+        tail: Option<(f64, f64)>,
     },
 }
 
@@ -339,8 +344,9 @@ impl Bitmap {
                 radius,
                 filled,
                 style,
+                angle,
             } => styled::draw_styled_rect(
-                out, *x, *y, *w, *h, *width, *color, *radius, *filled, *style,
+                out, *x, *y, *w, *h, *width, *color, *radius, *filled, *style, *angle,
             ),
             Annotation::StyledEllipse {
                 x,
@@ -351,7 +357,10 @@ impl Bitmap {
                 color,
                 filled,
                 style,
-            } => styled::draw_styled_ellipse(out, *x, *y, *w, *h, *width, *color, *filled, *style),
+                angle,
+            } => styled::draw_styled_ellipse(
+                out, *x, *y, *w, *h, *width, *color, *filled, *style, *angle,
+            ),
             Annotation::TextBox {
                 x,
                 y,
@@ -363,8 +372,9 @@ impl Bitmap {
                 bg_box,
                 bold,
                 italic,
+                angle,
             } => styled::draw_text_box(
-                out, *x, *y, *w, *h, coverage, *color, *outline, *bg_box, *bold, *italic,
+                out, *x, *y, *w, *h, coverage, *color, *outline, *bg_box, *bold, *italic, *angle,
             ),
             Annotation::Counter {
                 cx,
@@ -375,8 +385,9 @@ impl Bitmap {
                 label_cov,
                 label_w,
                 label_h,
+                tail,
             } => styled::draw_counter(
-                out, *cx, *cy, *radius, *color, *style, label_cov, *label_w, *label_h,
+                out, *cx, *cy, *radius, *color, *style, label_cov, *label_w, *label_h, *tail,
             ),
         }
     }

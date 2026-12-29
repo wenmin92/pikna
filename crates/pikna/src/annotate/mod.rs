@@ -1,22 +1,25 @@
 //! Shared annotation session core used by both the main viewer window and pin windows.
 //!
 //! During an annotation session the base picture remains untouched:
-//! - Mosaic, blur, and magnifier lens patches are layered over the base image in order.
-//! - Vector strokes, shapes, text, counters, and magnifier borders live on a transparent
-//!   ink overlay (`ink`), where erasers punch alpha holes without touching the base image.
-//! - Newly drawn shapes, text boxes, counters, and magnifiers remain editable (`Pending`)
-//!   until finalized by drawing the next item, right-clicking, pressing `Esc`, or closing.
-//! - Undo/redo replays the operation log (`ops`) faithfully; `flatten()` exports one
-//!   atomic [`Flattened`] sheet (including optional outer border & drop shadow) into edit history.
+//! - Drawn annotations are kept as discrete scene objects (`ops`) so any shape, text,
+//!   counter, magnifier, polyline, or area patch can be re-selected in-place (`二次编辑`),
+//!   moved, resized, rotated, restyled, duplicated, nudged, or deleted while preserving z-order.
+//! - Undo/redo snapshots (`history` / `future`) clone scene vectors in O(1) via `Arc`.
+//! - Closing commits the flattened sheet (`Flattened`, including optional border & shadow)
+//!   as one atomic edit-history step.
+
+use std::sync::Arc;
 
 use pikna_raster::{Annotation, Bitmap};
 pub use pikna_raster::{CapStyle, CounterStyle, LineStyle, OutputFrame, PatchEffect};
+
+use crate::ui::text::FontFamily;
 
 mod geometry;
 mod gesture;
 mod text;
 
-pub use geometry::CursorHint;
+pub use geometry::{CursorHint, GestureMods, HandleKind};
 pub use gesture::TextKey;
 pub use text::TextSession;
 
@@ -26,23 +29,14 @@ mod tests;
 /// Nine Snipaste-aligned annotation tool groups bound to keys `1`–`9`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tool {
-    /// `1` Rectangle / rounded rectangle / ellipse (`Tab` switches Rect ↔ Ellipse).
     Shape,
-    /// `2` Line / polyline / arrow (`Tab` toggles arrow on/off; 8 start & end caps, 5 line styles).
     Line,
-    /// `3` Freehand pen (5 wheel-tunable widths, 5 line styles).
     Pen,
-    /// `4` Translucent highlighter marker (4 wheel-tunable widths, round/square tip).
     Marker,
-    /// `5` Mosaic / Gaussian blur (rect / ellipse / freehand brush, 4 widths, strength 1–20).
     Mosaic,
-    /// `6` Rich text (size, bold, italic, outline, background pill box).
     Text,
-    /// `7` Auto-incrementing numbered counter (`①`, `②`, ...; 3 styles).
     Counter,
-    /// `8` Magnifier lens (rect with corner radius / ellipse, border, zoom, connector).
     Magnifier,
-    /// `9` Ink eraser (freehand brush / rect / ellipse, 4 widths).
     Eraser,
 }
 
@@ -59,7 +53,6 @@ impl Tool {
         Tool::Eraser,
     ];
 
-    /// Zero-based toolbar slot index (`0..9`); inverse of [`Tool::from_index`].
     pub fn index(self) -> usize {
         match self {
             Tool::Shape => 0,
@@ -78,7 +71,6 @@ impl Tool {
         Self::ALL.get(index).copied()
     }
 
-    /// Single-key digit (`1`–`9`) selecting the corresponding Snipaste tool group.
     pub fn from_digit(digit: u32) -> Option<Tool> {
         match digit {
             1..=9 => Self::from_index((digit - 1) as usize),
@@ -86,12 +78,10 @@ impl Tool {
         }
     }
 
-    /// Whether this tool uses ink color (Mosaic/Blur and Eraser hide the palette).
     pub fn uses_color(self) -> bool {
         !matches!(self, Tool::Mosaic | Tool::Eraser)
     }
 
-    /// Whether the canvas cursor should display a live circular brush ring.
     pub fn shows_brush_ring(
         self,
         marker_area: BrushArea,
@@ -125,7 +115,7 @@ impl ShapeKind {
     }
 }
 
-/// Area selection mode shared by [`Tool::Mosaic`] and [`Tool::Eraser`].
+/// Area selection mode shared by [`Tool::Marker`], [`Tool::Mosaic`], and [`Tool::Eraser`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum BrushArea {
     Rect,
@@ -185,12 +175,28 @@ pub enum AreaWireKind {
     EraseEllipse,
 }
 
+impl AreaWireKind {
+    pub fn is_ellipse(self) -> bool {
+        matches!(
+            self,
+            AreaWireKind::MosaicEllipse | AreaWireKind::BlurEllipse | AreaWireKind::EraseEllipse
+        )
+    }
+
+    pub fn is_erase(self) -> bool {
+        matches!(self, AreaWireKind::EraseRect | AreaWireKind::EraseEllipse)
+    }
+
+    pub fn is_blur(self) -> bool {
+        matches!(self, AreaWireKind::BlurRect | AreaWireKind::BlurEllipse)
+    }
+}
+
 /// Active area drag rubber-band `(kind, anchor, current)` in image coordinates.
 pub type AreaWire = (AreaWireKind, (f64, f64), (f64, f64));
 
 /// Snipaste 2.11 exact 2×10 preset palette (straight `0xAARRGGBB`).
 pub const COLORS: [u32; 20] = [
-    // Row 1: Black, Dark Gray, Maroon, Red, Orange, Yellow, Green, Cyan, Indigo, Purple
     0xFF00_0000,
     0xFF7F_7F7F,
     0xFF88_0015,
@@ -201,7 +207,6 @@ pub const COLORS: [u32; 20] = [
     0xFF00_A2E8,
     0xFF3F_48CC,
     0xFFA3_49A4,
-    // Row 2: White, Light Gray, Brown, Pink, Gold, Cream, Lime, Sky, Steel Blue, Lavender
     0xFFFF_FFFF,
     0xFFC3_C3C3,
     0xFFB9_7A57,
@@ -214,18 +219,14 @@ pub const COLORS: [u32; 20] = [
     0xFFC8_BFE7,
 ];
 
-/// Default selected palette slot: Snipaste vivid red (`#ED1C24`).
 pub const DEFAULT_COLOR_INDEX: usize = 3;
+pub const DEFAULT_MARKER_COLOR_INDEX: usize = 5;
+pub const DEFAULT_MARKER_ALPHA: u8 = 0x80;
 
-/// Default five wheel-tunable stroke width slots for Shape, Line, and Pen.
 pub const DEFAULT_WIDTHS_5: [usize; 5] = [2, 4, 6, 10, 16];
-/// Default five wheel-tunable widths matching Snipaste's `[●] [20] [26] [32] [38]`
-/// across Marker, Mosaic/Blur, and Eraser.
 pub const DEFAULT_BRUSH_WIDTHS_5: [usize; 5] = [14, 20, 26, 32, 38];
-/// Default five wheel-tunable border widths for Magnifier.
 pub const DEFAULT_MAG_WIDTHS: [usize; 5] = [2, 4, 6, 10, 14];
 
-/// Mosaic block sizes indexed by `strength - 1` (`strength` in `1..=20`).
 pub const MOSAIC_BLOCKS: [usize; 20] = [
     2, 4, 6, 8, 10, 12, 16, 20, 24, 28, 32, 40, 48, 56, 64, 76, 88, 100, 112, 128,
 ];
@@ -240,20 +241,85 @@ pub const MIN_ZOOM: f64 = 1.5;
 pub const MAX_ZOOM: f64 = 5.0;
 pub const MIN_CORNER_RADIUS: usize = 0;
 pub const MAX_CORNER_RADIUS: usize = 64;
-
-/// Translucent alpha for highlighter marker ink (`0x78`).
-pub const MARKER_ALPHA: u32 = 0x78;
-
-/// Pointer movement threshold in screen pixels before a press becomes a drag.
+pub const MIN_COUNTER_SCALE: usize = 1;
+pub const MAX_COUNTER_SCALE: usize = 20;
+pub const DEFAULT_COUNTER_SCALE: usize = 5;
+pub const MIN_ALPHA: u8 = 15;
 pub const CLICK_SLOP: f64 = 3.0;
 
-/// Operation log depth cap to prevent unbounded memory growth.
 const MAX_OPS: usize = 256;
+const MAX_HISTORY: usize = 64;
+const MAX_CUSTOM_SLOTS: usize = 8;
 
-/// One finalized ink element stored in vector form for undo replay and pending edits.
+/// Per-tool remembered color and opacity (Snipaste "separate colors for different shapes").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ToolColorState {
+    palette_idx: usize,
+    custom_rgb: u32,
+    use_custom: bool,
+    alpha: u8,
+}
+
+impl ToolColorState {
+    fn default_for(tool: Tool) -> Self {
+        if tool == Tool::Marker {
+            Self {
+                palette_idx: DEFAULT_MARKER_COLOR_INDEX,
+                custom_rgb: 0x00FF_F200,
+                use_custom: false,
+                alpha: DEFAULT_MARKER_ALPHA,
+            }
+        } else {
+            Self {
+                palette_idx: DEFAULT_COLOR_INDEX,
+                custom_rgb: 0x00ED_1C24,
+                use_custom: false,
+                alpha: 0xFF,
+            }
+        }
+    }
+}
+
+/// Source geometry retained on area Mosaic/Blur/Erase patches so they stay re-editable.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PendingArea {
+    pub kind: AreaWireKind,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    pub angle: f64,
+    pub strength: usize,
+}
+
+impl PendingArea {
+    pub fn effect(self) -> PatchEffect {
+        let s = self.strength.clamp(MIN_STRENGTH, MAX_STRENGTH);
+        if self.kind.is_blur() {
+            PatchEffect::Blur((s as u32 * 10).clamp(10, 200))
+        } else {
+            PatchEffect::Mosaic(MOSAIC_BLOCKS[(s - 1).min(MOSAIC_BLOCKS.len() - 1)])
+        }
+    }
+
+    pub fn recompute_patch(&self, base: &Bitmap) -> Option<(usize, usize, Arc<Bitmap>)> {
+        if self.kind.is_erase() {
+            return None;
+        }
+        pikna_raster::masked_patch_box(
+            base,
+            (self.x, self.y, self.w, self.h),
+            self.effect(),
+            self.kind.is_ellipse(),
+            self.angle,
+        )
+        .map(|(x, y, bmp)| (x, y, Arc::new(bmp)))
+    }
+}
+
+/// One finalized ink element stored in vector form for undo replay and re-editing.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ink {
-    /// Freehand pen, highlighter marker, or multi-vertex polyline.
     Stroke {
         points: Vec<(f64, f64)>,
         width: usize,
@@ -262,8 +328,8 @@ pub enum Ink {
         start_cap: CapStyle,
         end_cap: CapStyle,
         square_tip: bool,
+        is_polyline: bool,
     },
-    /// Two-point straight line / arrow segment with start/end caps and dash style.
     Line {
         from: (f64, f64),
         to: (f64, f64),
@@ -273,7 +339,6 @@ pub enum Ink {
         start_cap: CapStyle,
         end_cap: CapStyle,
     },
-    /// Rectangle or rounded rectangle (stroked or filled).
     Rect {
         x: f64,
         y: f64,
@@ -284,8 +349,8 @@ pub enum Ink {
         radius: usize,
         filled: bool,
         style: LineStyle,
+        angle: f64,
     },
-    /// Ellipse (stroked or filled).
     Ellipse {
         x: f64,
         y: f64,
@@ -295,40 +360,46 @@ pub enum Ink {
         color: u32,
         filled: bool,
         style: LineStyle,
+        angle: f64,
     },
-    /// Rich text annotation with coverage mask, styling flags, and anchor metadata.
     Text {
         x: i32,
         y: i32,
         w: usize,
         h: usize,
-        coverage: Vec<u8>,
+        coverage: Arc<Vec<u8>>,
         radius: usize,
         color: u32,
         outline: bool,
+        outline_color: Option<u32>,
+        outline_width: usize,
         bg_box: bool,
+        bg_color: Option<u32>,
+        bg_alpha: u8,
         bold: bool,
         italic: bool,
         text: String,
         size: u32,
+        font_family: FontFamily,
         anchor: (f64, f64),
+        angle: f64,
     },
-    /// Numbered counter badge (`①`, `②`, ...).
     Counter {
         cx: f64,
         cy: f64,
         radius: f64,
+        scale: usize,
         color: u32,
         style: CounterStyle,
         number: u32,
-        label_cov: Vec<u8>,
+        label_cov: Arc<Vec<u8>>,
         label_w: usize,
         label_h: usize,
+        tail: Option<(f64, f64)>,
     },
 }
 
 impl Ink {
-    /// Convert this vector ink element into a `pikna_raster::Annotation`.
     pub fn as_annotation(&self) -> Annotation {
         match self {
             Ink::Stroke {
@@ -339,6 +410,7 @@ impl Ink {
                 start_cap,
                 end_cap,
                 square_tip,
+                ..
             } => Annotation::StyledPath {
                 points: points.clone(),
                 width: *width,
@@ -375,6 +447,7 @@ impl Ink {
                 radius,
                 filled,
                 style,
+                angle,
             } => Annotation::StyledRect {
                 x: *x,
                 y: *y,
@@ -385,6 +458,7 @@ impl Ink {
                 radius: *radius as f64,
                 filled: *filled,
                 style: *style,
+                angle: *angle,
             },
             Ink::Ellipse {
                 x,
@@ -395,6 +469,7 @@ impl Ink {
                 color,
                 filled,
                 style,
+                angle,
             } => Annotation::StyledEllipse {
                 x: *x,
                 y: *y,
@@ -404,6 +479,7 @@ impl Ink {
                 color: *color,
                 filled: *filled,
                 style: *style,
+                angle: *angle,
             },
             Ink::Text {
                 x,
@@ -414,26 +490,36 @@ impl Ink {
                 radius,
                 color,
                 outline,
+                outline_color,
+                outline_width,
                 bg_box,
+                bg_color,
+                bg_alpha,
                 bold,
                 italic,
                 size,
+                angle,
                 ..
             } => {
-                let edge = outline.then(|| (pikna_raster::auto_outline(*color), (*radius).max(1)));
+                let edge_col = outline_color.unwrap_or_else(|| pikna_raster::auto_outline(*color));
+                let edge_w = (*outline_width).max(*radius).max(1);
+                let edge = outline.then_some((edge_col, edge_w));
                 let pad = ((*size as usize) / 4).clamp(4, 14);
-                let box_opt = bg_box.then_some((*color, pad));
+                let base_bg = bg_color.unwrap_or(*color) & 0x00FF_FFFF;
+                let box_col = (u32::from(*bg_alpha) << 24) | base_bg;
+                let box_opt = bg_box.then_some((box_col, pad));
                 Annotation::TextBox {
                     x: *x,
                     y: *y,
                     w: *w,
                     h: *h,
-                    coverage: coverage.clone(),
+                    coverage: coverage.as_ref().clone(),
                     color: *color,
                     outline: edge,
                     bg_box: box_opt,
                     bold: *bold,
                     italic: *italic,
+                    angle: *angle,
                 }
             }
             Ink::Counter {
@@ -445,6 +531,7 @@ impl Ink {
                 label_cov,
                 label_w,
                 label_h,
+                tail,
                 ..
             } => Annotation::Counter {
                 cx: *cx,
@@ -452,14 +539,14 @@ impl Ink {
                 radius: *radius,
                 color: *color,
                 style: *style,
-                label_cov: label_cov.clone(),
+                label_cov: label_cov.as_ref().clone(),
                 label_w: *label_w,
                 label_h: *label_h,
+                tail: *tail,
             },
         }
     }
 
-    /// Conservative bounding box in image coordinates for scratch preview & hit testing.
     pub fn bounds(&self) -> (f64, f64, f64, f64) {
         match self {
             Ink::Stroke {
@@ -517,13 +604,26 @@ impl Ink {
                 )
             }
             Ink::Rect {
-                x, y, w, h, width, ..
+                x,
+                y,
+                w,
+                h,
+                width,
+                angle,
+                ..
             }
             | Ink::Ellipse {
-                x, y, w, h, width, ..
+                x,
+                y,
+                w,
+                h,
+                width,
+                angle,
+                ..
             } => {
-                let pad = *width as f64 / 2.0 + 2.0;
-                (x - pad, y - pad, w + pad * 2.0, h + pad * 2.0)
+                let (ax, ay, aw, ah) = geometry::rotated_aabb(*x, *y, *w, *h, *angle);
+                let pad = *width as f64 / 2.0 + 3.0;
+                (ax - pad, ay - pad, aw + pad * 2.0, ah + pad * 2.0)
             }
             Ink::Text {
                 x,
@@ -531,35 +631,55 @@ impl Ink {
                 w,
                 h,
                 radius,
+                outline_width,
                 bg_box,
                 bold,
                 italic,
                 size,
+                angle,
                 ..
             } => {
                 let box_pad = if *bg_box {
-                    ((*size as usize) / 4).clamp(4, 14) as f64 + 2.0
+                    ((*size as usize) / 4).clamp(4, 14) as f64 + 3.0
                 } else {
                     0.0
                 };
-                let edge_pad = (*radius as f64 + 2.0).max(box_pad);
+                let edge_pad = ((*radius).max(*outline_width) as f64 + 3.0).max(box_pad);
                 let bold_extra = if *bold { 2.0 } else { 0.0 };
                 let italic_extra = if *italic { *h as f64 * 0.25 + 2.0 } else { 0.0 };
+                let rw = *w as f64 + bold_extra + italic_extra;
+                let rh = *h as f64;
+                let (ax, ay, aw, ah) = geometry::rotated_aabb(*x as f64, *y as f64, rw, rh, *angle);
                 (
-                    *x as f64 - edge_pad,
-                    *y as f64 - edge_pad,
-                    *w as f64 + edge_pad * 2.0 + bold_extra + italic_extra,
-                    *h as f64 + edge_pad * 2.0,
+                    ax - edge_pad,
+                    ay - edge_pad,
+                    aw + edge_pad * 2.0,
+                    ah + edge_pad * 2.0,
                 )
             }
-            Ink::Counter { cx, cy, radius, .. } => {
+            Ink::Counter {
+                cx,
+                cy,
+                radius,
+                tail,
+                ..
+            } => {
                 let pad = *radius + 4.0;
-                (cx - pad, cy - pad, pad * 2.0, pad * 2.0)
+                let mut x0 = cx - pad;
+                let mut y0 = cy - pad;
+                let mut x1 = cx + pad;
+                let mut y1 = cy + pad;
+                if let Some((tx, ty)) = *tail {
+                    x0 = x0.min(tx - 4.0);
+                    y0 = y0.min(ty - 4.0);
+                    x1 = x1.max(tx + 4.0);
+                    y1 = y1.max(ty + 4.0);
+                }
+                (x0, y0, x1 - x0, y1 - y0)
             }
         }
     }
 
-    /// Translate this ink element by `(dx, dy)` in image coordinates.
     pub fn translate(&mut self, dx: f64, dy: f64) {
         match self {
             Ink::Stroke { points, .. } => {
@@ -584,9 +704,13 @@ impl Ink {
                 anchor.0 += dx;
                 anchor.1 += dy;
             }
-            Ink::Counter { cx, cy, .. } => {
+            Ink::Counter { cx, cy, tail, .. } => {
                 *cx += dx;
                 *cy += dy;
+                if let Some(tip) = tail {
+                    tip.0 += dx;
+                    tip.1 += dy;
+                }
             }
         }
     }
@@ -599,25 +723,23 @@ pub struct PendingMagnifier {
     pub y: f64,
     pub w: f64,
     pub h: f64,
-    /// Center of the magnified source region in image coordinates.
     pub source: (f64, f64),
-    /// True once the user drags the source anchor independently of the lens center.
     pub source_custom: bool,
     pub anchor: (f64, f64),
     pub zoom: f64,
     pub ellipse: bool,
     pub radius: usize,
     pub border: bool,
+    pub smooth: bool,
     pub width: usize,
     pub color: u32,
     pub connector: MagConnector,
+    pub angle: f64,
     pub drawing: bool,
-    /// Cached zoomed patch refreshed on drag release or parameter change.
-    pub patch: Option<(usize, usize, Bitmap)>,
+    pub patch: Option<(usize, usize, Arc<Bitmap>)>,
 }
 
 impl PendingMagnifier {
-    /// Synthesize border and source-connector vector elements for this lens.
     pub fn decorations(&self) -> Vec<Ink> {
         let mut out = Vec::new();
         let cx = self.x + self.w / 2.0;
@@ -657,6 +779,7 @@ impl PendingMagnifier {
                             color: self.color,
                             filled: false,
                             style: LineStyle::Dashed,
+                            angle: self.angle,
                         });
                     } else {
                         out.push(Ink::Rect {
@@ -669,6 +792,7 @@ impl PendingMagnifier {
                             radius: (self.radius as f64 / self.zoom.max(1.0)).round() as usize,
                             filled: false,
                             style: LineStyle::Dashed,
+                            angle: self.angle,
                         });
                     }
                     let dist = (self.source.0 - cx).hypot(self.source.1 - cy);
@@ -700,6 +824,7 @@ impl PendingMagnifier {
                     color: self.color,
                     filled: false,
                     style: LineStyle::Solid,
+                    angle: self.angle,
                 });
             } else {
                 out.push(Ink::Rect {
@@ -712,13 +837,13 @@ impl PendingMagnifier {
                     radius: self.radius,
                     filled: false,
                     style: LineStyle::Solid,
+                    angle: self.angle,
                 });
             }
         }
         out
     }
 
-    /// Compute the point on the lens perimeter facing `target`.
     fn edge_point_toward(&self, target: (f64, f64)) -> (f64, f64) {
         let cx = self.x + self.w / 2.0;
         let cy = self.y + self.h / 2.0;
@@ -745,11 +870,13 @@ impl PendingMagnifier {
             self.zoom,
             self.ellipse,
             self.radius as f64,
-        );
+            self.smooth,
+            self.angle,
+        )
+        .map(|(x, y, bmp)| (x, y, Arc::new(bmp)));
     }
 }
 
-/// Intersection of the ray from rectangle center `center` toward `target` with the box edge.
 fn box_edge_toward(center: (f64, f64), w: f64, h: f64, target: (f64, f64)) -> (f64, f64) {
     let dx = target.0 - center.0;
     let dy = target.1 - center.1;
@@ -769,26 +896,38 @@ fn box_edge_toward(center: (f64, f64), w: f64, h: f64, target: (f64, f64)) -> (f
     (center.0 + dx * t, center.1 + dy * t)
 }
 
-/// One finalized operation in chronological order.
+/// One finalized operation in chronological z-order.
 #[derive(Clone, Debug)]
 pub enum Op {
-    /// Vector ink painted onto the transparent ink layer.
     Ink(Ink),
-    /// Freehand eraser stroke punching alpha holes in the ink layer.
     Erase {
         points: Vec<(f64, f64)>,
         width: usize,
     },
-    /// Rectangular eraser punching an alpha hole in the ink layer.
-    EraseRect { x: f64, y: f64, w: f64, h: f64 },
-    /// Elliptical eraser punching an alpha hole in the ink layer.
-    EraseEllipse { x: f64, y: f64, w: f64, h: f64 },
-    /// Mosaic or Gaussian blur patch layered onto the base image.
-    Patch { x: usize, y: usize, patch: Bitmap },
-    /// Atomic magnifier op: zoomed lens patch plus its border/connector decorations.
+    EraseRect {
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        angle: f64,
+    },
+    EraseEllipse {
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        angle: f64,
+    },
+    Patch {
+        x: usize,
+        y: usize,
+        patch: Arc<Bitmap>,
+        source: Option<PendingArea>,
+    },
     Magnifier {
-        patch: (usize, usize, Bitmap),
+        patch: (usize, usize, Arc<Bitmap>),
         decorations: Vec<Ink>,
+        meta: Option<PendingMagnifier>,
     },
 }
 
@@ -804,10 +943,11 @@ impl Op {
 
 /// Host-provided glyph mask rasterizer (font stack lives in the UI layer).
 pub trait TextRaster {
+    fn set_font_family(&mut self, _family: FontFamily) {}
     fn rasterize(&mut self, text: &str, size: u32) -> Option<(Vec<u8>, usize, usize, i32, i32)>;
 }
 
-/// Active editable annotation not yet committed to `ops`.
+/// Active editable annotation not yet committed back into `ops`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pending {
     Shape {
@@ -818,11 +958,12 @@ pub enum Pending {
     Text {
         ink: Ink,
         session: TextSession,
+        editing: bool,
     },
     Magnifier(PendingMagnifier),
+    Area(PendingArea),
 }
 
-/// Kind of live freehand stroke currently being drawn.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum StrokeKind {
     Ink,
@@ -832,6 +973,7 @@ enum StrokeKind {
 
 struct StrokeInput {
     points: Vec<(f64, f64)>,
+    start: (f64, f64),
     kind: StrokeKind,
     width: usize,
     color: u32,
@@ -840,24 +982,36 @@ struct StrokeInput {
     live: bool,
 }
 
+/// Convert counter scale `1..=20` to badge radius in image pixels.
+pub fn counter_radius_for_scale(scale: usize) -> f64 {
+    let s = scale.clamp(MIN_COUNTER_SCALE, MAX_COUNTER_SCALE);
+    9.0 + (s - 1) as f64 * 1.5
+}
+
 /// Shared annotation editing session for one image of size `dims`.
 pub struct Session {
     dims: (usize, usize),
     ink: Bitmap,
     ops: Vec<Op>,
-    redo: Vec<Op>,
+    history: Vec<Vec<Op>>,
+    future: Vec<Vec<Op>>,
     pending: Option<Pending>,
+    /// Index inside `ops` currently lifted for z-order-preserving re-editing.
+    editing_idx: Option<usize>,
+    /// True if the lifted `editing_idx` object has been mutated since selection.
+    editing_dirty: bool,
+    clipboard: Option<Op>,
     stroke: Option<StrokeInput>,
     poly: Option<Vec<(f64, f64)>>,
     poly_press: Option<(f64, f64)>,
     area_wire: Option<AreaWire>,
     gesture: gesture::Gesture,
 
-    // Active tool & color
+    // Active tool, per-tool color+opacity memory, customizable palette
     tool: Tool,
-    color: usize,
-    custom: u32,
-    use_custom: bool,
+    palette: [u32; 20],
+    custom_slots: Vec<u32>,
+    tool_colors: [ToolColorState; 9],
 
     // Per-tool wheel-tunable width slots (5 slots everywhere matching Snipaste)
     shape_widths: [usize; 5],
@@ -875,7 +1029,7 @@ pub struct Session {
     eraser_widths: [usize; 5],
     eraser_slot: usize,
 
-    // Tool 1: Shape (Rect / Ellipse)
+    // Tool 1: Shape
     shape_kind: ShapeKind,
     shape_filled: bool,
     shape_corner_radius: usize,
@@ -900,28 +1054,34 @@ pub struct Session {
     mosaic_strength: usize,
 
     // Tool 6: Text
+    font_family: FontFamily,
     font_size: u32,
     text_bold: bool,
     text_italic: bool,
     text_outline: bool,
+    text_outline_color: Option<u32>,
+    text_outline_width: usize,
     text_bg_box: bool,
+    text_bg_color: Option<u32>,
+    text_bg_alpha: u8,
 
     // Tool 7: Counter
     counter_style: CounterStyle,
     counter_next: u32,
-    counter_radius: f64,
+    counter_scale: usize,
 
     // Tool 8: Magnifier
     mag_ellipse: bool,
     mag_corner_radius: usize,
     mag_border: bool,
+    mag_smooth: bool,
     mag_zoom: f64,
     mag_connector: MagConnector,
 
     // Tool 9: Eraser
     eraser_area: BrushArea,
 
-    // Output framing options (`⋮` menu)
+    // Output framing options (`⋮` menu — Snipaste defaults: shadow 32px #808080, border 1px #000000)
     output_shadow_on: bool,
     output_shadow_px: usize,
     output_shadow_color: u32,
@@ -932,21 +1092,26 @@ pub struct Session {
 
 impl Session {
     pub fn new(dims: (usize, usize)) -> Self {
+        let tool_colors = Tool::ALL.map(ToolColorState::default_for);
         Self {
             dims,
             ink: Bitmap::transparent(dims.0, dims.1),
             ops: Vec::new(),
-            redo: Vec::new(),
+            history: Vec::new(),
+            future: Vec::new(),
             pending: None,
+            editing_idx: None,
+            editing_dirty: false,
+            clipboard: None,
             stroke: None,
             poly: None,
             poly_press: None,
             area_wire: None,
             gesture: gesture::Gesture::None,
             tool: Tool::Shape,
-            color: DEFAULT_COLOR_INDEX,
-            custom: 0xFFFF_8800,
-            use_custom: false,
+            palette: COLORS,
+            custom_slots: Vec::new(),
+            tool_colors,
             shape_widths: DEFAULT_WIDTHS_5,
             shape_slot: 1,
             line_widths: DEFAULT_WIDTHS_5,
@@ -975,26 +1140,32 @@ impl Session {
             mosaic_area: BrushArea::Freehand,
             mosaic_blur: false,
             mosaic_strength: 6,
+            font_family: FontFamily::Sans,
             font_size: 24,
             text_bold: false,
             text_italic: false,
             text_outline: true,
+            text_outline_color: None,
+            text_outline_width: 2,
             text_bg_box: false,
+            text_bg_color: None,
+            text_bg_alpha: 0xFF,
             counter_style: CounterStyle::Filled,
             counter_next: 1,
-            counter_radius: 15.0,
+            counter_scale: DEFAULT_COUNTER_SCALE,
             mag_ellipse: false,
             mag_corner_radius: 6,
             mag_border: true,
+            mag_smooth: false,
             mag_zoom: 2.0,
             mag_connector: MagConnector::LineBox,
             eraser_area: BrushArea::Freehand,
             output_shadow_on: false,
-            output_shadow_px: 12,
-            output_shadow_color: 0xB800_0000,
+            output_shadow_px: 32,
+            output_shadow_color: 0xFF80_8080,
             output_border_on: false,
-            output_border_px: 2,
-            output_border_color: 0xFF3B_82F6,
+            output_border_px: 1,
+            output_border_color: 0xFF00_0000,
         }
     }
 
@@ -1002,7 +1173,6 @@ impl Session {
         self.tool
     }
 
-    /// Select active tool; cancels any mid-drag live stroke/polyline while preserving pending shapes.
     pub fn set_tool(&mut self, tool: Tool) {
         self.tool = tool;
         self.cancel_stroke();
@@ -1013,41 +1183,110 @@ impl Session {
             .shows_brush_ring(self.marker_area, self.mosaic_area, self.eraser_area)
     }
 
-    // ───────────── Color & Palette ─────────────
+    pub fn has_selected(&self) -> bool {
+        self.pending.is_some()
+    }
 
-    pub fn color(&self) -> u32 {
-        if self.use_custom {
-            self.custom
-        } else {
-            COLORS[self.color % COLORS.len()]
+    // ───────────── Per-Tool Color, Alpha & Customizable Palette ─────────────
+
+    pub fn palette(&self) -> &[u32; 20] {
+        &self.palette
+    }
+
+    pub fn swap_palette_colors(&mut self, a: usize, b: usize) {
+        if a < self.palette.len() && b < self.palette.len() && a != b {
+            self.palette.swap(a, b);
         }
     }
 
+    pub fn custom_slots(&self) -> &[u32] {
+        &self.custom_slots
+    }
+
+    pub fn save_custom_slot(&mut self, color: u32) {
+        let rgb = 0xFF00_0000 | (color & 0x00FF_FFFF);
+        if let Some(pos) = self.custom_slots.iter().position(|&c| c == rgb) {
+            self.custom_slots.remove(pos);
+        }
+        self.custom_slots.insert(0, rgb);
+        if self.custom_slots.len() > MAX_CUSTOM_SLOTS {
+            self.custom_slots.truncate(MAX_CUSTOM_SLOTS);
+        }
+    }
+
+    fn tc(&self) -> ToolColorState {
+        self.tool_colors[self.tool.index()]
+    }
+
+    fn tc_mut(&mut self) -> &mut ToolColorState {
+        &mut self.tool_colors[self.tool.index()]
+    }
+
+    pub fn color(&self) -> u32 {
+        let tc = self.tc();
+        let rgb = if tc.use_custom {
+            tc.custom_rgb
+        } else {
+            self.palette[tc.palette_idx % self.palette.len()]
+        } & 0x00FF_FFFF;
+        (u32::from(tc.alpha) << 24) | rgb
+    }
+
+    pub fn alpha(&self) -> u8 {
+        self.tc().alpha
+    }
+
+    pub fn set_alpha(&mut self, alpha: u8) {
+        let a = alpha.max(MIN_ALPHA);
+        self.tc_mut().alpha = a;
+        self.recolor_pending();
+    }
+
+    pub fn step_alpha(&mut self, delta: i32) {
+        let cur = i32::from(self.tc().alpha);
+        let next = (cur + delta * 13).clamp(i32::from(MIN_ALPHA), 255) as u8;
+        self.set_alpha(next);
+    }
+
     pub fn palette_index(&self) -> Option<usize> {
-        (!self.use_custom).then_some(self.color % COLORS.len())
+        let tc = self.tc();
+        (!tc.use_custom).then_some(tc.palette_idx % self.palette.len())
     }
 
     pub fn cycle_color(&mut self) {
-        self.use_custom = false;
-        self.color = (self.color + 1) % COLORS.len();
+        let len = self.palette.len();
+        let tc = self.tc_mut();
+        tc.use_custom = false;
+        tc.palette_idx = (tc.palette_idx + 1) % len;
         self.recolor_pending();
     }
 
     pub fn pick_color(&mut self, index: usize) {
-        self.use_custom = false;
-        self.color = index % COLORS.len();
+        let len = self.palette.len();
+        let tc = self.tc_mut();
+        tc.use_custom = false;
+        tc.palette_idx = index % len;
         self.recolor_pending();
     }
 
     pub fn set_custom_color(&mut self, color: u32) {
-        self.custom = 0xFF00_0000 | (color & 0x00FF_FFFF);
-        self.use_custom = true;
+        let tc = self.tc_mut();
+        tc.custom_rgb = color & 0x00FF_FFFF;
+        tc.use_custom = true;
+        self.recolor_pending();
+    }
+
+    pub fn set_custom_color_rgba(&mut self, argb: u32) {
+        let a = ((argb >> 24) as u8).max(MIN_ALPHA);
+        let tc = self.tc_mut();
+        tc.custom_rgb = argb & 0x00FF_FFFF;
+        tc.alpha = a;
+        tc.use_custom = true;
         self.recolor_pending();
     }
 
     // ───────────── Wheel-tunable width slots ─────────────
 
-    /// Width slots for the active tool (`&[]` for Text and Counter).
     pub fn width_slots(&self) -> &[usize] {
         match self.tool {
             Tool::Shape => &self.shape_widths,
@@ -1061,7 +1300,6 @@ impl Session {
         }
     }
 
-    /// Active width slot index for the current tool.
     pub fn width_slot(&self) -> usize {
         match self.tool {
             Tool::Shape => self.shape_slot,
@@ -1088,22 +1326,18 @@ impl Session {
         }
     }
 
-    /// Active stroke/brush/border width in image pixels.
     pub fn width(&self) -> usize {
         let slots = self.width_slots();
         if slots.is_empty() {
             return match self.tool {
                 Tool::Text => self.font_size as usize,
-                Tool::Counter => (self.counter_radius * 2.0).round() as usize,
+                Tool::Counter => (self.counter_radius() * 2.0).round() as usize,
                 _ => 4,
             };
         }
         slots[self.width_slot().min(slots.len() - 1)]
     }
 
-    /// Select width preset slot `slot` for the active tool and sync any pending element.
-    /// In Snipaste style, picking a stroke dot also exits Solid Fill (Shape) or switches
-    /// back to Freehand brush mode (Marker / Mosaic / Eraser).
     pub fn select_width_slot(&mut self, slot: usize) {
         match self.tool {
             Tool::Shape => {
@@ -1121,7 +1355,6 @@ impl Session {
         }
     }
 
-    /// Move active width slot left/right (`Shift+[` / `Shift+]`).
     pub fn step_width_slot(&mut self, delta: i32) {
         if let Some((slots, active)) = self.width_slots_mut() {
             let max = slots.len() as i32 - 1;
@@ -1130,7 +1363,6 @@ impl Session {
         }
     }
 
-    /// Tune a specific width slot's pixel value via mouse wheel on that dot (Snipaste UX).
     pub fn tune_width_slot(&mut self, slot: usize, delta: i32) {
         if delta == 0 {
             return;
@@ -1309,10 +1541,42 @@ impl Session {
 
     pub fn set_mosaic_strength(&mut self, strength: usize) {
         self.mosaic_strength = strength.clamp(MIN_STRENGTH, MAX_STRENGTH);
+        if let Some(Pending::Area(a)) = &mut self.pending {
+            if !a.kind.is_erase() {
+                a.strength = self.mosaic_strength;
+                self.editing_dirty = true;
+            }
+        }
     }
 
     pub fn step_mosaic_strength(&mut self, delta: i32) {
         self.set_mosaic_strength((self.mosaic_strength as i32 + delta).max(1) as usize);
+    }
+
+    // ───────────── Text Properties ─────────────
+
+    pub fn font_family(&self) -> FontFamily {
+        self.font_family
+    }
+
+    pub fn set_font_family(&mut self, family: FontFamily, raster: &mut dyn TextRaster) {
+        self.font_family = family;
+        raster.set_font_family(family);
+        if let Some(Pending::Text {
+            ink: Ink::Text { font_family, .. },
+            ..
+        }) = &mut self.pending
+        {
+            *font_family = family;
+            self.editing_dirty = true;
+            self.retext(raster);
+        }
+    }
+
+    pub fn step_font_family(&mut self, delta: i32, raster: &mut dyn TextRaster) {
+        let len = FontFamily::ALL.len() as i32;
+        let idx = (self.font_family.index() as i32 + delta).rem_euclid(len) as usize;
+        self.set_font_family(FontFamily::from_index(idx), raster);
     }
 
     pub fn font_size(&self) -> u32 {
@@ -1327,8 +1591,7 @@ impl Session {
         }) = &mut self.pending
         {
             *size = self.font_size;
-        }
-        if self.text_editing() {
+            self.editing_dirty = true;
             self.retext(raster);
         }
     }
@@ -1352,8 +1615,30 @@ impl Session {
         self.text_outline
     }
 
+    pub fn text_outline_color(&self) -> Option<u32> {
+        self.text_outline_color
+    }
+
+    pub fn text_outline_width(&self) -> usize {
+        self.text_outline_width
+    }
+
     pub fn text_bg_box(&self) -> bool {
         self.text_bg_box
+    }
+
+    pub fn text_bg_color(&self) -> Option<u32> {
+        self.text_bg_color
+    }
+
+    pub fn text_bg_alpha(&self) -> u8 {
+        self.text_bg_alpha
+    }
+
+    pub fn set_text_bg_alpha(&mut self, alpha: u8) {
+        self.text_bg_alpha = alpha.clamp(26, 255);
+        self.text_bg_box = true;
+        self.sync_pending_text_style();
     }
 
     pub fn toggle_text_bold(&mut self) {
@@ -1371,10 +1656,30 @@ impl Session {
         self.sync_pending_text_style();
     }
 
+    pub fn set_text_outline_width(&mut self, w: usize) {
+        self.text_outline_width = w.clamp(1, 8);
+        self.text_outline = true;
+        self.sync_pending_text_style();
+    }
+
+    pub fn set_text_outline_color(&mut self, color: Option<u32>) {
+        self.text_outline_color = color.map(|c| 0xFF00_0000 | (c & 0x00FF_FFFF));
+        self.text_outline = true;
+        self.sync_pending_text_style();
+    }
+
     pub fn toggle_text_bg_box(&mut self) {
         self.text_bg_box = !self.text_bg_box;
         self.sync_pending_text_style();
     }
+
+    pub fn set_text_bg_color(&mut self, color: Option<u32>) {
+        self.text_bg_color = color;
+        self.text_bg_box = true;
+        self.sync_pending_text_style();
+    }
+
+    // ───────────── Counter Properties ─────────────
 
     pub fn counter_style(&self) -> CounterStyle {
         self.counter_style
@@ -1388,7 +1693,39 @@ impl Session {
         }) = &mut self.pending
         {
             *s = style;
+            self.editing_dirty = true;
         }
+    }
+
+    pub fn counter_scale(&self) -> usize {
+        self.counter_scale
+    }
+
+    pub fn counter_radius(&self) -> f64 {
+        counter_radius_for_scale(self.counter_scale)
+    }
+
+    pub fn set_counter_scale(&mut self, scale: usize, raster: &mut dyn TextRaster) {
+        self.counter_scale = scale.clamp(MIN_COUNTER_SCALE, MAX_COUNTER_SCALE);
+        let rad = self.counter_radius();
+        if let Some(Pending::Shape {
+            ink: Ink::Counter {
+                radius, scale: sc, ..
+            },
+            ..
+        }) = &mut self.pending
+        {
+            *radius = rad;
+            *sc = self.counter_scale;
+            self.editing_dirty = true;
+            self.reraster_pending_counter(raster);
+        }
+    }
+
+    pub fn step_counter_scale(&mut self, delta: i32, raster: &mut dyn TextRaster) {
+        let next = (self.counter_scale as i32 + delta)
+            .clamp(MIN_COUNTER_SCALE as i32, MAX_COUNTER_SCALE as i32) as usize;
+        self.set_counter_scale(next, raster);
     }
 
     pub fn counter_next(&self) -> u32 {
@@ -1404,6 +1741,7 @@ impl Session {
         {
             *number = val;
             self.counter_next = (val + 1).min(99);
+            self.editing_dirty = true;
             self.reraster_pending_counter(raster);
             return;
         }
@@ -1418,23 +1756,14 @@ impl Session {
         {
             *number = (*number as i32 + delta).clamp(1, 99) as u32;
             self.counter_next = (*number + 1).min(99);
+            self.editing_dirty = true;
             self.reraster_pending_counter(raster);
             return;
         }
         self.counter_next = (self.counter_next as i32 + delta).clamp(1, 99) as u32;
     }
 
-    pub fn step_counter_radius(&mut self, delta: i32, raster: &mut dyn TextRaster) {
-        self.counter_radius = (self.counter_radius + f64::from(delta) * 2.0).clamp(10.0, 36.0);
-        if let Some(Pending::Shape {
-            ink: Ink::Counter { radius, .. },
-            ..
-        }) = &mut self.pending
-        {
-            *radius = self.counter_radius;
-            self.reraster_pending_counter(raster);
-        }
-    }
+    // ───────────── Magnifier Properties ─────────────
 
     pub fn mag_ellipse(&self) -> bool {
         self.mag_ellipse
@@ -1445,6 +1774,7 @@ impl Session {
         if let Some(Pending::Magnifier(m)) = &mut self.pending {
             m.ellipse = ellipse;
             m.patch = None;
+            self.editing_dirty = true;
         }
     }
 
@@ -1460,6 +1790,20 @@ impl Session {
         self.mag_border = border;
         if let Some(Pending::Magnifier(m)) = &mut self.pending {
             m.border = border;
+            self.editing_dirty = true;
+        }
+    }
+
+    pub fn mag_smooth(&self) -> bool {
+        self.mag_smooth
+    }
+
+    pub fn toggle_mag_smooth(&mut self) {
+        self.mag_smooth = !self.mag_smooth;
+        if let Some(Pending::Magnifier(m)) = &mut self.pending {
+            m.smooth = self.mag_smooth;
+            m.patch = None;
+            self.editing_dirty = true;
         }
     }
 
@@ -1473,6 +1817,7 @@ impl Session {
         if let Some(Pending::Magnifier(m)) = &mut self.pending {
             m.zoom = self.mag_zoom;
             m.patch = None;
+            self.editing_dirty = true;
         }
     }
 
@@ -1488,6 +1833,7 @@ impl Session {
         self.mag_connector = conn;
         if let Some(Pending::Magnifier(m)) = &mut self.pending {
             m.connector = self.mag_connector;
+            self.editing_dirty = true;
         }
     }
 
@@ -1513,12 +1859,21 @@ impl Session {
         self.output_shadow_px
     }
 
+    pub fn output_shadow_color(&self) -> u32 {
+        self.output_shadow_color
+    }
+
     pub fn toggle_output_shadow(&mut self) {
         self.output_shadow_on = !self.output_shadow_on;
     }
 
     pub fn set_output_shadow_px(&mut self, px: usize) {
-        self.output_shadow_px = px.clamp(2, 40);
+        self.output_shadow_px = px.clamp(2, 64);
+        self.output_shadow_on = true;
+    }
+
+    pub fn set_output_shadow_color(&mut self, color: u32) {
+        self.output_shadow_color = 0xFF00_0000 | (color & 0x00FF_FFFF);
         self.output_shadow_on = true;
     }
 
@@ -1534,12 +1889,21 @@ impl Session {
         self.output_border_px
     }
 
+    pub fn output_border_color(&self) -> u32 {
+        self.output_border_color
+    }
+
     pub fn toggle_output_border(&mut self) {
         self.output_border_on = !self.output_border_on;
     }
 
     pub fn set_output_border_px(&mut self, px: usize) {
         self.output_border_px = px.clamp(1, 32);
+        self.output_border_on = true;
+    }
+
+    pub fn set_output_border_color(&mut self, color: u32) {
+        self.output_border_color = 0xFF00_0000 | (color & 0x00FF_FFFF);
         self.output_border_on = true;
     }
 
@@ -1560,7 +1924,6 @@ impl Session {
 
     // ───────────── Unified Keyboard / Wheel Shortcuts ─────────────
 
-    /// Primary parameter step (`[` `]` or mouse wheel on canvas).
     pub fn param_step_text(&mut self, step: i32, raster: &mut dyn TextRaster) {
         if step == 0 {
             return;
@@ -1579,13 +1942,12 @@ impl Session {
         }
     }
 
-    /// Secondary parameter step (`Shift+[` / `Shift+]`).
     pub fn secondary_step(&mut self, step: i32, raster: &mut dyn TextRaster) {
         if step == 0 {
             return;
         }
         match self.tool {
-            Tool::Counter => self.step_counter_radius(step, raster),
+            Tool::Counter => self.step_counter_scale(step, raster),
             Tool::Mosaic if self.mosaic_area == BrushArea::Freehand => {
                 self.step_mosaic_strength(step);
             }
@@ -1594,7 +1956,6 @@ impl Session {
         }
     }
 
-    /// `Tab`: switch sub-mode of the active tool. Returns whether anything changed.
     pub fn cycle_sub_mode(&mut self) -> bool {
         match self.tool {
             Tool::Shape => {
@@ -1634,7 +1995,6 @@ impl Session {
         }
     }
 
-    /// `F`: toggle solid fill on Shape or border on Magnifier.
     pub fn toggle_fill_or_border(&mut self) -> bool {
         match self.tool {
             Tool::Shape => {
@@ -1649,7 +2009,6 @@ impl Session {
         }
     }
 
-    /// `L`: cycle line style (Shape / Line / Pen) or connector style (Magnifier).
     pub fn step_line_or_connector(&mut self, delta: i32) -> bool {
         let step_style = |cur: LineStyle| -> LineStyle {
             let len = LineStyle::ALL.len() as i32;
@@ -1678,7 +2037,6 @@ impl Session {
         }
     }
 
-    /// Set rectangle corner radius directly (from popover slider).
     pub fn set_corner_radius(&mut self, rad: usize) -> bool {
         let clamped = rad.clamp(MIN_CORNER_RADIUS, MAX_CORNER_RADIUS);
         match self.tool {
@@ -1692,6 +2050,7 @@ impl Session {
                 if let Some(Pending::Magnifier(m)) = &mut self.pending {
                     m.radius = self.mag_corner_radius;
                     m.patch = None;
+                    self.editing_dirty = true;
                 }
                 true
             }
@@ -1699,7 +2058,6 @@ impl Session {
         }
     }
 
-    /// Current active corner radius for Shape/Magnifier rect mode.
     pub fn active_corner_radius(&self) -> usize {
         match self.tool {
             Tool::Magnifier => self.mag_corner_radius,
@@ -1707,14 +2065,12 @@ impl Session {
         }
     }
 
-    /// Smoothly adjust rectangle corner radius (wheel on rounded-rect control).
     pub fn step_corner_radius(&mut self, delta: i32) -> bool {
         let next = (self.active_corner_radius() as i32 + delta * 2)
             .clamp(MIN_CORNER_RADIUS as i32, MAX_CORNER_RADIUS as i32) as usize;
         self.set_corner_radius(next)
     }
 
-    /// `R` / `Shift+R`: cycle useful corner radius presets (`0, 6, 12, 20, 32`).
     pub fn cycle_corner_radius(&mut self, reverse: bool) -> bool {
         const PRESETS: [usize; 5] = [0, 6, 12, 20, 32];
         let next_preset = |cur: usize| -> usize {
@@ -1740,6 +2096,7 @@ impl Session {
                 if let Some(Pending::Magnifier(m)) = &mut self.pending {
                     m.radius = self.mag_corner_radius;
                     m.patch = None;
+                    self.editing_dirty = true;
                 }
                 true
             }
@@ -1747,18 +2104,180 @@ impl Session {
         }
     }
 
-    /// `M`: toggle Mosaic ↔ Gaussian Blur when Mosaic tool is active.
     pub fn toggle_mosaic_blur(&mut self) -> bool {
         if self.tool != Tool::Mosaic {
             return false;
         }
         self.mosaic_blur = !self.mosaic_blur;
+        if let Some(Pending::Area(a)) = &mut self.pending {
+            if !a.kind.is_erase() {
+                a.kind = match (self.mosaic_blur, a.kind.is_ellipse()) {
+                    (false, false) => AreaWireKind::MosaicRect,
+                    (false, true) => AreaWireKind::MosaicEllipse,
+                    (true, false) => AreaWireKind::BlurRect,
+                    (true, true) => AreaWireKind::BlurEllipse,
+                };
+                self.editing_dirty = true;
+            }
+        }
+        true
+    }
+
+    // ───────────── Re-editing, Clipboard, Nudge, Scale & Clear ─────────────
+
+    /// Delete the currently selected pending annotation (`Delete` / `Backspace`).
+    pub fn delete_selected(&mut self) -> bool {
+        if self.pending.is_none() {
+            return false;
+        }
+        self.save_snapshot();
+        let lifted = self.editing_idx.take();
+        if let Some(idx) = lifted {
+            if idx < self.ops.len() {
+                self.ops.remove(idx);
+            }
+        }
+        if let Some(Pending::Shape {
+            ink: Ink::Counter { number, .. },
+            ..
+        }) = self.pending.take()
+        {
+            if lifted.is_none() && self.counter_next == number + 1 {
+                self.counter_next = number;
+            }
+        }
+        self.editing_dirty = false;
+        self.rebuild_ink();
+        true
+    }
+
+    /// Store the currently selected annotation into the session clipboard.
+    pub fn yank_selected(&mut self, base: &Bitmap) -> bool {
+        let Some(op) = self.pending_to_op(Some(base)) else {
+            return false;
+        };
+        self.clipboard = Some(op);
+        true
+    }
+
+    /// Paste a cloned copy of the session clipboard annotation offset by `(+14, +14)`.
+    pub fn paste_selected(&mut self, base: &Bitmap) -> bool {
+        let Some(mut op) = self.clipboard.clone() else {
+            return false;
+        };
+        self.finalize_with_base_opt(Some(base));
+        translate_op(&mut op, 14.0, 14.0, base);
+        self.clipboard = Some(op.clone());
+        self.save_snapshot();
+        self.ops.push(op);
+        let idx = self.ops.len() - 1;
+        self.lift_op(idx);
+        self.rebuild_ink();
+        true
+    }
+
+    /// Nudge the currently selected annotation by `(dx, dy)` image pixels (`Arrow` / `Shift+Arrow`).
+    pub fn nudge_selected(&mut self, dx: f64, dy: f64, base: &Bitmap) -> bool {
+        let Some(pending) = &mut self.pending else {
+            return false;
+        };
+        match pending {
+            Pending::Shape { ink, .. } | Pending::Text { ink, .. } => ink.translate(dx, dy),
+            Pending::Magnifier(m) => {
+                m.x += dx;
+                m.y += dy;
+                m.source.0 += dx;
+                m.source.1 += dy;
+                m.recompute_patch(base);
+            }
+            Pending::Area(a) => {
+                a.x += dx;
+                a.y += dy;
+            }
+        }
+        self.editing_dirty = true;
+        true
+    }
+
+    /// Scale the currently selected annotation symmetrically around its center (`Shift+Wheel` / `+/-`).
+    pub fn scale_selected(
+        &mut self,
+        steps: i32,
+        raster: &mut dyn TextRaster,
+        base: &Bitmap,
+    ) -> bool {
+        if steps == 0 {
+            return false;
+        }
+        let factor = if steps > 0 { 1.08_f64 } else { 1.0 / 1.08_f64 }.powi(steps.abs());
+        let Some(pending) = &mut self.pending else {
+            return false;
+        };
+        match pending {
+            Pending::Shape {
+                ink: Ink::Rect { x, y, w, h, .. } | Ink::Ellipse { x, y, w, h, .. },
+                ..
+            } => {
+                let (cx, cy) = (*x + *w / 2.0, *y + *h / 2.0);
+                *w = (*w * factor).clamp(4.0, 8192.0);
+                *h = (*h * factor).clamp(4.0, 8192.0);
+                *x = cx - *w / 2.0;
+                *y = cy - *h / 2.0;
+            }
+            Pending::Shape {
+                ink: Ink::Counter { .. },
+                ..
+            } => {
+                self.step_counter_scale(steps, raster);
+                return true;
+            }
+            Pending::Text { .. } => {
+                self.step_font_size(steps, raster);
+                return true;
+            }
+            Pending::Magnifier(m) => {
+                let (cx, cy) = (m.x + m.w / 2.0, m.y + m.h / 2.0);
+                m.w = (m.w * factor).clamp(16.0, 4096.0);
+                m.h = (m.h * factor).clamp(16.0, 4096.0);
+                m.x = cx - m.w / 2.0;
+                m.y = cy - m.h / 2.0;
+                m.recompute_patch(base);
+            }
+            Pending::Area(a) => {
+                let (cx, cy) = (a.x + a.w / 2.0, a.y + a.h / 2.0);
+                a.w = (a.w * factor).clamp(4.0, 8192.0);
+                a.h = (a.h * factor).clamp(4.0, 8192.0);
+                a.x = cx - a.w / 2.0;
+                a.y = cy - a.h / 2.0;
+            }
+            _ => return false,
+        }
+        self.editing_dirty = true;
+        true
+    }
+
+    /// Clear all annotations (`Ctrl+Shift+Z`, undoable via `Ctrl+Z`).
+    pub fn clear_all(&mut self) -> bool {
+        if self.ops.is_empty()
+            && self.pending.is_none()
+            && self.stroke.is_none()
+            && self.poly.is_none()
+        {
+            return false;
+        }
+        self.save_snapshot();
+        self.cancel_stroke();
+        self.pending = None;
+        self.editing_idx = None;
+        self.editing_dirty = false;
+        self.ops.clear();
+        self.counter_next = 1;
+        self.ink = Bitmap::transparent(self.dims.0, self.dims.1);
         true
     }
 
     // ───────────── Session Layers, Composite & Flatten ─────────────
 
-    /// Refresh any pending magnifier's cached lens patch against `base`.
     pub fn refresh_magnifier(&mut self, base: &Bitmap) {
         if let Some(Pending::Magnifier(m)) = &mut self.pending {
             if m.patch.is_none() {
@@ -1767,33 +2286,42 @@ impl Session {
         }
     }
 
-    /// Live zoomed lens patch for a pending magnifier (for canvas overlay rendering).
-    pub fn pending_magnifier_patch(&self, base: &Bitmap) -> Option<(usize, usize, Bitmap)> {
-        let Pending::Magnifier(m) = self.pending.as_ref()? else {
-            return None;
-        };
-        if let Some(cached) = &m.patch {
-            return Some(cached.clone());
+    pub fn pending_magnifier_patch(&self, base: &Bitmap) -> Option<(usize, usize, Arc<Bitmap>)> {
+        match self.pending.as_ref()? {
+            Pending::Magnifier(m) => {
+                if let Some(cached) = &m.patch {
+                    return Some(cached.clone());
+                }
+                pikna_raster::magnifier_patch(
+                    base,
+                    m.source,
+                    (m.x, m.y, m.w, m.h),
+                    m.zoom,
+                    m.ellipse,
+                    m.radius as f64,
+                    m.smooth,
+                    m.angle,
+                )
+                .map(|(x, y, bmp)| (x, y, Arc::new(bmp)))
+            }
+            Pending::Area(a) if !a.kind.is_erase() => a.recompute_patch(base),
+            _ => None,
         }
-        pikna_raster::magnifier_patch(
-            base,
-            m.source,
-            (m.x, m.y, m.w, m.h),
-            m.zoom,
-            m.ellipse,
-            m.radius as f64,
-        )
     }
 
-    /// Non-consuming snapshot of the fully composited image (including pending items & output frame)
-    /// used by instant Copy, Save, and Pin buttons inside the annotation toolbar.
+    /// Non-consuming snapshot of the fully composited image (with optional forced drop shadow for `Ctrl+Click`).
+    #[cfg(test)]
     pub fn render_composite(&self, base: &Bitmap) -> Bitmap {
+        self.render_composite_with_shadow(base, false)
+    }
+
+    pub fn render_composite_with_shadow(&self, base: &Bitmap, force_shadow: bool) -> Bitmap {
         let mut patches: Vec<(usize, usize, Bitmap)> = self
             .patches()
             .map(|(x, y, bmp)| (x, y, bmp.clone()))
             .collect();
-        if let Some(p) = self.pending_magnifier_patch(base) {
-            patches.push(p);
+        if let Some((px, py, p)) = self.pending_magnifier_patch(base) {
+            patches.push((px, py, p.as_ref().clone()));
         }
         let mut ink = self.ink.clone();
         if let Some((ox, oy, scratch)) = self.pending_scratch() {
@@ -1801,11 +2329,18 @@ impl Session {
         }
         let has_ink = ink.px.iter().any(|&p| p >> 24 != 0);
         let ink_ref = has_ink.then_some((0, 0, &ink));
-        pikna_raster::annotate_sheet_framed(base, &patches, ink_ref, self.output_frame())
+        let mut frame = self.output_frame();
+        if force_shadow && frame.shadow.is_none() {
+            frame.shadow = Some((self.output_shadow_px, self.output_shadow_color));
+        }
+        pikna_raster::annotate_sheet_framed(base, &patches, ink_ref, frame)
     }
 
-    /// Consume the session into a single [`Flattened`] sheet for edit history.
     pub fn flatten(&mut self) -> Option<Flattened> {
+        self.flatten_with_shadow(false)
+    }
+
+    pub fn flatten_with_shadow(&mut self, force_shadow: bool) -> Option<Flattened> {
         self.end_stroke_without_base();
         self.finalize();
         if self.is_empty() {
@@ -1850,10 +2385,16 @@ impl Session {
         } else {
             None
         };
-        let frame = self.output_frame();
+        let mut frame = self.output_frame();
+        if force_shadow && frame.shadow.is_none() {
+            frame.shadow = Some((self.output_shadow_px, self.output_shadow_color));
+        }
         self.ops.clear();
-        self.redo.clear();
+        self.history.clear();
+        self.future.clear();
         self.pending = None;
+        self.editing_idx = None;
+        self.editing_dirty = false;
         self.output_shadow_on = false;
         self.output_border_on = false;
         self.ink = Bitmap::transparent(self.dims.0, self.dims.1);
@@ -1865,7 +2406,12 @@ impl Session {
     }
 
     pub fn text_caret_hint(&self) -> Option<(f64, f64)> {
-        let Pending::Text { session, .. } = self.pending.as_ref()? else {
+        let Pending::Text {
+            session,
+            editing: true,
+            ..
+        } = self.pending.as_ref()?
+        else {
             return None;
         };
         let (line, col) = session.caret_line_col();
@@ -1876,19 +2422,15 @@ impl Session {
     }
 
     fn params(&self) -> (u32, usize) {
-        let mut color = self.color();
-        if self.tool == Tool::Marker {
-            color = (MARKER_ALPHA << 24) | (color & 0x00FF_FFFF);
-        }
-        (color, self.width())
+        (self.color(), self.width())
     }
 
     pub fn can_undo(&self) -> bool {
-        self.pending.is_some() || !self.ops.is_empty()
+        self.pending.is_some() || !self.history.is_empty() || !self.ops.is_empty()
     }
 
     pub fn can_redo(&self) -> bool {
-        !self.redo.is_empty()
+        !self.future.is_empty()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -1903,21 +2445,42 @@ impl Session {
         &self.ink
     }
 
-    /// All committed pixel patches (mosaic, blur, and magnifier lenses) in z-order.
+    /// All committed pixel patches (skipping any `editing_idx` currently lifted).
     pub fn patches(&self) -> impl Iterator<Item = (usize, usize, &Bitmap)> {
-        self.ops.iter().filter_map(|op| match op {
-            Op::Patch { x, y, patch } => Some((*x, *y, patch)),
-            Op::Magnifier {
-                patch: (x, y, bmp), ..
-            } => Some((*x, *y, bmp)),
-            _ => None,
+        let skip = self.editing_idx;
+        self.ops.iter().enumerate().filter_map(move |(i, op)| {
+            if Some(i) == skip {
+                return None;
+            }
+            match op {
+                Op::Patch { x, y, patch, .. } => Some((*x, *y, patch.as_ref())),
+                Op::Magnifier {
+                    patch: (x, y, bmp), ..
+                } => Some((*x, *y, bmp.as_ref())),
+                _ => None,
+            }
         })
     }
 
-    /// Undo one step (pending item first, then committed ops).
+    /// Save current `ops` into undo history before mutating `ops`.
+    fn save_snapshot(&mut self) {
+        self.future.clear();
+        self.history.push(self.ops.clone());
+        if self.history.len() > MAX_HISTORY {
+            self.history.remove(0);
+        }
+    }
+
     pub fn undo(&mut self) -> bool {
         self.cancel_stroke();
         if let Some(pending) = self.pending.take() {
+            let lifted = self.editing_idx.take();
+            self.editing_dirty = false;
+            if lifted.is_some() {
+                // First undo while re-editing cancels pending edits and restores original scene.
+                self.rebuild_ink();
+                return true;
+            }
             if let Pending::Shape {
                 ink: Ink::Counter { number, .. },
                 ..
@@ -1929,68 +2492,383 @@ impl Session {
             }
             return true;
         }
-        let Some(op) = self.ops.pop() else {
+        let Some(prev) = self.history.pop() else {
             return false;
         };
-        let inky = op.touches_ink();
-        if let Op::Ink(Ink::Counter { number, .. }) = &op {
-            if self.counter_next == number + 1 {
-                self.counter_next = *number;
-            }
-        }
-        self.redo.push(op);
-        if inky {
-            self.rebuild_ink();
-        }
+        let cur = std::mem::replace(&mut self.ops, prev);
+        self.future.push(cur);
+        self.sync_counter_next_from_ops();
+        self.rebuild_ink();
         true
     }
 
-    /// Redo one step.
     pub fn redo(&mut self) -> bool {
-        let Some(op) = self.redo.pop() else {
+        let Some(next) = self.future.pop() else {
             return false;
         };
-        if let Op::Ink(Ink::Counter { number, .. }) = &op {
-            self.counter_next = (*number + 1).min(99);
-        }
-        if op.touches_ink() {
-            Self::apply_ink_op(&mut self.ink, &op);
-        }
-        self.ops.push(op);
+        self.cancel_stroke();
+        self.pending = None;
+        self.editing_idx = None;
+        self.editing_dirty = false;
+        let cur = std::mem::replace(&mut self.ops, next);
+        self.history.push(cur);
+        self.sync_counter_next_from_ops();
+        self.rebuild_ink();
         true
     }
 
-    /// Finalize any active pending annotation or open polyline into `ops`.
-    pub fn finalize(&mut self) {
-        self.end_poly();
-        let Some(pending) = self.pending.take() else {
-            return;
-        };
-        match pending {
-            Pending::Shape { ink, .. } => self.push_op(Op::Ink(ink)),
-            Pending::Text { ink, session } => {
-                if !session.empty() {
-                    self.push_op(Op::Ink(ink));
-                }
-            }
-            Pending::Magnifier(m) => {
-                if let Some(patch) = m.patch.clone() {
-                    let decorations = m.decorations();
-                    self.push_op(Op::Magnifier { patch, decorations });
-                }
-            }
-        }
+    fn sync_counter_next_from_ops(&mut self) {
+        let max_n = self
+            .ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::Ink(Ink::Counter { number, .. }) => Some(*number),
+                _ => None,
+            })
+            .max();
+        self.counter_next = max_n.map_or(1, |n| (n + 1).min(99));
     }
 
-    /// Finalize with access to `base` so a newly modified magnifier refreshes its patch first.
+    pub fn finalize(&mut self) {
+        self.finalize_with_base_opt(None);
+    }
+
     #[cfg(test)]
     pub fn finalize_with_base(&mut self, base: &Bitmap) {
         self.refresh_magnifier(base);
-        self.finalize();
+        self.finalize_with_base_opt(Some(base));
+    }
+
+    pub(crate) fn finalize_with_base_opt(&mut self, base: Option<&Bitmap>) {
+        self.end_poly();
+        if self.pending.is_none() {
+            return;
+        }
+        let lifted = self.editing_idx.take();
+        let dirty = self.editing_dirty;
+        self.editing_dirty = false;
+
+        let new_op = self.pending_to_op(base);
+        self.pending = None;
+
+        match (lifted, new_op) {
+            (Some(idx), Some(op)) => {
+                if dirty {
+                    self.save_snapshot();
+                    if idx < self.ops.len() {
+                        self.ops[idx] = op;
+                    } else {
+                        self.ops.push(op);
+                    }
+                }
+                self.rebuild_ink();
+            }
+            (Some(idx), None) => {
+                self.save_snapshot();
+                if idx < self.ops.len() {
+                    self.ops.remove(idx);
+                }
+                self.rebuild_ink();
+            }
+            (None, Some(op)) => {
+                self.push_op(op);
+            }
+            (None, None) => {}
+        }
+    }
+
+    fn pending_to_op(&self, base: Option<&Bitmap>) -> Option<Op> {
+        let pending = self.pending.as_ref()?;
+        match pending {
+            Pending::Shape { ink, .. } => Some(Op::Ink(ink.clone())),
+            Pending::Text { ink, session, .. } => {
+                if session.empty() {
+                    None
+                } else {
+                    Some(Op::Ink(ink.clone()))
+                }
+            }
+            Pending::Magnifier(m) => {
+                let mut m = m.clone();
+                if m.patch.is_none() {
+                    if let Some(b) = base {
+                        m.recompute_patch(b);
+                    }
+                }
+                let patch = m.patch.clone()?;
+                let decorations = m.decorations();
+                Some(Op::Magnifier {
+                    patch,
+                    decorations,
+                    meta: Some(m),
+                })
+            }
+            Pending::Area(a) => {
+                if a.kind.is_erase() {
+                    if a.kind.is_ellipse() {
+                        Some(Op::EraseEllipse {
+                            x: a.x,
+                            y: a.y,
+                            w: a.w,
+                            h: a.h,
+                            angle: a.angle,
+                        })
+                    } else {
+                        Some(Op::EraseRect {
+                            x: a.x,
+                            y: a.y,
+                            w: a.w,
+                            h: a.h,
+                            angle: a.angle,
+                        })
+                    }
+                } else {
+                    let b = base?;
+                    let (px, py, patch) = a.recompute_patch(b)?;
+                    Some(Op::Patch {
+                        x: px,
+                        y: py,
+                        patch,
+                        source: Some(*a),
+                    })
+                }
+            }
+        }
+    }
+
+    /// Lift `ops[idx]` into `pending` (keeping `editing_idx = Some(idx)` so z-order stays intact)
+    /// and sync active toolbar controls to match the selected annotation.
+    pub(crate) fn lift_op(&mut self, idx: usize) {
+        if idx >= self.ops.len() {
+            return;
+        }
+        let op = self.ops[idx].clone();
+        self.editing_idx = Some(idx);
+        self.editing_dirty = false;
+        match op {
+            Op::Ink(ink) => {
+                self.sync_controls_from_ink(&ink);
+                match ink {
+                    Ink::Text {
+                        ref text, anchor, ..
+                    } => {
+                        let session = TextSession::from_existing(anchor, text);
+                        self.pending = Some(Pending::Text {
+                            ink,
+                            session,
+                            editing: false,
+                        });
+                    }
+                    other => {
+                        let anchor = match &other {
+                            Ink::Line { from, .. } => *from,
+                            Ink::Rect { x, y, .. } | Ink::Ellipse { x, y, .. } => (*x, *y),
+                            Ink::Counter { cx, cy, .. } => (*cx, *cy),
+                            _ => (0.0, 0.0),
+                        };
+                        self.pending = Some(Pending::Shape {
+                            ink: other,
+                            anchor,
+                            drawing: false,
+                        });
+                    }
+                }
+            }
+            Op::EraseRect {
+                x, y, w, h, angle, ..
+            } => {
+                self.tool = Tool::Eraser;
+                self.eraser_area = BrushArea::Rect;
+                self.pending = Some(Pending::Area(PendingArea {
+                    kind: AreaWireKind::EraseRect,
+                    x,
+                    y,
+                    w,
+                    h,
+                    angle,
+                    strength: 1,
+                }));
+            }
+            Op::EraseEllipse {
+                x, y, w, h, angle, ..
+            } => {
+                self.tool = Tool::Eraser;
+                self.eraser_area = BrushArea::Ellipse;
+                self.pending = Some(Pending::Area(PendingArea {
+                    kind: AreaWireKind::EraseEllipse,
+                    x,
+                    y,
+                    w,
+                    h,
+                    angle,
+                    strength: 1,
+                }));
+            }
+            Op::Patch {
+                source: Some(src), ..
+            } => {
+                self.tool = Tool::Mosaic;
+                self.mosaic_blur = src.kind.is_blur();
+                self.mosaic_strength = src.strength;
+                self.mosaic_area = if src.kind.is_ellipse() {
+                    BrushArea::Ellipse
+                } else {
+                    BrushArea::Rect
+                };
+                self.pending = Some(Pending::Area(src));
+            }
+            Op::Magnifier {
+                meta: Some(mut m), ..
+            } => {
+                self.tool = Tool::Magnifier;
+                self.mag_ellipse = m.ellipse;
+                self.mag_corner_radius = m.radius;
+                self.mag_border = m.border;
+                self.mag_smooth = m.smooth;
+                self.mag_zoom = m.zoom;
+                self.mag_connector = m.connector;
+                self.set_custom_color_rgba(m.color);
+                m.drawing = false;
+                self.pending = Some(Pending::Magnifier(m));
+            }
+            _ => {
+                self.editing_idx = None;
+                return;
+            }
+        }
+        self.rebuild_ink();
+    }
+
+    fn sync_controls_from_ink(&mut self, ink: &Ink) {
+        match ink {
+            Ink::Rect {
+                width,
+                color,
+                radius,
+                filled,
+                style,
+                ..
+            } => {
+                self.tool = Tool::Shape;
+                self.shape_kind = ShapeKind::Rect;
+                self.shape_corner_radius = *radius;
+                self.shape_filled = *filled;
+                self.shape_line_style = *style;
+                self.shape_widths[self.shape_slot] = *width;
+                self.set_color_from_argb(*color);
+            }
+            Ink::Ellipse {
+                width,
+                color,
+                filled,
+                style,
+                ..
+            } => {
+                self.tool = Tool::Shape;
+                self.shape_kind = ShapeKind::Ellipse;
+                self.shape_filled = *filled;
+                self.shape_line_style = *style;
+                self.shape_widths[self.shape_slot] = *width;
+                self.set_color_from_argb(*color);
+            }
+            Ink::Line {
+                width,
+                color,
+                style,
+                start_cap,
+                end_cap,
+                ..
+            } => {
+                self.tool = Tool::Line;
+                self.line_style = *style;
+                self.start_cap = *start_cap;
+                self.end_cap = *end_cap;
+                self.arrow_on = *start_cap != CapStyle::None || *end_cap != CapStyle::None;
+                self.line_widths[self.line_slot] = *width;
+                self.set_color_from_argb(*color);
+            }
+            Ink::Stroke {
+                width,
+                color,
+                style,
+                start_cap,
+                end_cap,
+                is_polyline,
+                ..
+            } => {
+                if *is_polyline {
+                    self.tool = Tool::Line;
+                    self.line_style = *style;
+                    self.start_cap = *start_cap;
+                    self.end_cap = *end_cap;
+                    self.arrow_on = *start_cap != CapStyle::None || *end_cap != CapStyle::None;
+                    self.line_widths[self.line_slot] = *width;
+                } else {
+                    self.tool = Tool::Pen;
+                    self.pen_line_style = *style;
+                    self.pen_widths[self.pen_slot] = *width;
+                }
+                self.set_color_from_argb(*color);
+            }
+            Ink::Text {
+                color,
+                outline,
+                outline_color,
+                outline_width,
+                bg_box,
+                bg_color,
+                bg_alpha,
+                bold,
+                italic,
+                size,
+                font_family,
+                ..
+            } => {
+                self.tool = Tool::Text;
+                self.font_size = *size;
+                self.font_family = *font_family;
+                self.text_bold = *bold;
+                self.text_italic = *italic;
+                self.text_outline = *outline;
+                self.text_outline_color = *outline_color;
+                self.text_outline_width = *outline_width;
+                self.text_bg_box = *bg_box;
+                self.text_bg_color = *bg_color;
+                self.text_bg_alpha = *bg_alpha;
+                self.set_color_from_argb(*color);
+            }
+            Ink::Counter {
+                scale,
+                color,
+                style,
+                ..
+            } => {
+                self.tool = Tool::Counter;
+                self.counter_style = *style;
+                self.counter_scale = *scale;
+                self.set_color_from_argb(*color);
+            }
+        }
+    }
+
+    fn set_color_from_argb(&mut self, argb: u32) {
+        let rgb = argb & 0x00FF_FFFF;
+        let a = ((argb >> 24) as u8).max(MIN_ALPHA);
+        if let Some(idx) = self.palette.iter().position(|&p| (p & 0x00FF_FFFF) == rgb) {
+            let tc = self.tc_mut();
+            tc.use_custom = false;
+            tc.palette_idx = idx;
+            tc.alpha = a;
+        } else {
+            let tc = self.tc_mut();
+            tc.use_custom = true;
+            tc.custom_rgb = rgb;
+            tc.alpha = a;
+        }
     }
 
     fn push_op(&mut self, op: Op) {
-        self.redo.clear();
+        self.save_snapshot();
         if op.touches_ink() {
             Self::apply_ink_op(&mut self.ink, &op);
         }
@@ -2014,8 +2892,12 @@ impl Session {
                     pikna_raster::erase_line(ink, points[0], points[0], *width);
                 }
             }
-            Op::EraseRect { x, y, w, h } => pikna_raster::erase_rect(ink, *x, *y, *w, *h),
-            Op::EraseEllipse { x, y, w, h } => pikna_raster::erase_ellipse(ink, *x, *y, *w, *h),
+            Op::EraseRect {
+                x, y, w, h, angle, ..
+            } => pikna_raster::erase_rect_rotated(ink, *x, *y, *w, *h, *angle),
+            Op::EraseEllipse {
+                x, y, w, h, angle, ..
+            } => pikna_raster::erase_ellipse_rotated(ink, *x, *y, *w, *h, *angle),
             Op::Magnifier { decorations, .. } => {
                 for dec in decorations {
                     ink.draw_annotation(&dec.as_annotation());
@@ -2026,8 +2908,12 @@ impl Session {
     }
 
     fn rebuild_ink(&mut self) {
+        let skip = self.editing_idx;
         self.ink = Bitmap::transparent(self.dims.0, self.dims.1);
-        for op in &self.ops {
+        for (i, op) in self.ops.iter().enumerate() {
+            if Some(i) == skip {
+                continue;
+            }
             Self::apply_ink_op(&mut self.ink, op);
         }
     }
@@ -2045,7 +2931,6 @@ impl Session {
         }
     }
 
-    /// Pending shape/text/magnifier synchronization helpers.
     fn sync_pending_shape_kind(&mut self) {
         let kind = self.shape_kind;
         let radius = self.shape_corner_radius;
@@ -2061,6 +2946,7 @@ impl Session {
                         color,
                         filled,
                         style,
+                        angle,
                         ..
                     },
                     ShapeKind::Ellipse,
@@ -2074,7 +2960,9 @@ impl Session {
                         color,
                         filled,
                         style,
+                        angle,
                     };
+                    self.editing_dirty = true;
                 }
                 (
                     Ink::Ellipse {
@@ -2086,6 +2974,7 @@ impl Session {
                         color,
                         filled,
                         style,
+                        angle,
                     },
                     ShapeKind::Rect,
                 ) => {
@@ -2099,7 +2988,9 @@ impl Session {
                         radius,
                         filled,
                         style,
+                        angle,
                     };
+                    self.editing_dirty = true;
                 }
                 _ => {}
             }
@@ -2121,6 +3012,7 @@ impl Session {
                     *r = radius;
                     *f = filled;
                     *s = style;
+                    self.editing_dirty = true;
                 }
                 Ink::Ellipse {
                     filled: f,
@@ -2129,6 +3021,7 @@ impl Session {
                 } => {
                     *f = filled;
                     *s = style;
+                    self.editing_dirty = true;
                 }
                 _ => {}
             }
@@ -2145,6 +3038,13 @@ impl Session {
                     start_cap,
                     end_cap,
                     ..
+                }
+                | Ink::Stroke {
+                    style: s,
+                    start_cap,
+                    end_cap,
+                    is_polyline: true,
+                    ..
                 },
             ..
         }) = &mut self.pending
@@ -2152,15 +3052,20 @@ impl Session {
             *s = style;
             *start_cap = sc;
             *end_cap = ec;
+            self.editing_dirty = true;
         }
     }
 
     fn sync_pending_text_style(&mut self) {
-        let (bold, italic, outline, bg_box) = (
+        let (bold, italic, outline, outline_color, outline_width, bg_box, bg_color, bg_alpha) = (
             self.text_bold,
             self.text_italic,
             self.text_outline,
+            self.text_outline_color,
+            self.text_outline_width,
             self.text_bg_box,
+            self.text_bg_color,
+            self.text_bg_alpha,
         );
         if let Some(Pending::Text {
             ink:
@@ -2168,7 +3073,11 @@ impl Session {
                     bold: b,
                     italic: i,
                     outline: o,
+                    outline_color: oc,
+                    outline_width: ow,
                     bg_box: bg,
+                    bg_color: bgc,
+                    bg_alpha: bga,
                     ..
                 },
             ..
@@ -2177,7 +3086,12 @@ impl Session {
             *b = bold;
             *i = italic;
             *o = outline;
+            *oc = outline_color;
+            *ow = outline_width;
             *bg = bg_box;
+            *bgc = bg_color;
+            *bga = bg_alpha;
+            self.editing_dirty = true;
         }
     }
 
@@ -2188,11 +3102,15 @@ impl Session {
                 Ink::Stroke { width: w, .. }
                 | Ink::Line { width: w, .. }
                 | Ink::Rect { width: w, .. }
-                | Ink::Ellipse { width: w, .. } => *w = width,
+                | Ink::Ellipse { width: w, .. } => {
+                    *w = width;
+                    self.editing_dirty = true;
+                }
                 Ink::Text { .. } | Ink::Counter { .. } => {}
             },
             Some(Pending::Magnifier(m)) => {
                 m.width = width;
+                self.editing_dirty = true;
             }
             _ => {}
         }
@@ -2213,14 +3131,62 @@ impl Session {
         }) = &mut self.pending
         {
             let (cov, w, h) = rasterize_counter_label(*number, *radius, raster);
-            *label_cov = cov;
+            *label_cov = Arc::new(cov);
             *label_w = w;
             *label_h = h;
         }
     }
 }
 
-/// Rasterize the numeric label inside a counter badge.
+fn translate_op(op: &mut Op, dx: f64, dy: f64, base: &Bitmap) {
+    match op {
+        Op::Ink(ink) => ink.translate(dx, dy),
+        Op::Erase { points, .. } => {
+            for p in points {
+                p.0 += dx;
+                p.1 += dy;
+            }
+        }
+        Op::EraseRect { x, y, .. } | Op::EraseEllipse { x, y, .. } => {
+            *x += dx;
+            *y += dy;
+        }
+        Op::Patch {
+            x,
+            y,
+            patch,
+            source,
+        } => {
+            if let Some(src) = source {
+                src.x += dx;
+                src.y += dy;
+                if let Some((nx, ny, np)) = src.recompute_patch(base) {
+                    *x = nx;
+                    *y = ny;
+                    *patch = np;
+                }
+            }
+        }
+        Op::Magnifier {
+            patch,
+            decorations,
+            meta,
+        } => {
+            if let Some(m) = meta {
+                m.x += dx;
+                m.y += dy;
+                m.source.0 += dx;
+                m.source.1 += dy;
+                m.recompute_patch(base);
+                if let Some(p) = m.patch.clone() {
+                    *patch = p;
+                }
+                *decorations = m.decorations();
+            }
+        }
+    }
+}
+
 pub(crate) fn rasterize_counter_label(
     number: u32,
     radius: f64,
@@ -2235,7 +3201,6 @@ pub(crate) fn rasterize_counter_label(
     }
 }
 
-/// Adaptive pixel step for wheel/bracket width adjustments (`1..=64`).
 fn step_px(cur: usize, delta: i32, lo: usize, hi: usize) -> usize {
     let step = if cur >= 24 {
         4
@@ -2247,7 +3212,6 @@ fn step_px(cur: usize, delta: i32, lo: usize, hi: usize) -> usize {
     (cur as i32 + delta * step).clamp(lo as i32, hi as i32) as usize
 }
 
-/// Source-over composite `src` onto `dst` at signed offset `(ox, oy)` (both premultiplied).
 fn blit_over_offset(dst: &mut Bitmap, ox: i32, oy: i32, src: &Bitmap) {
     let x0 = (-ox).max(0) as usize;
     let y0 = (-oy).max(0) as usize;

@@ -436,6 +436,7 @@ fn styled_rect_and_ellipse_support_fill_and_corner_radius() {
         radius: 12.0,
         filled: true,
         style: LineStyle::Solid,
+        angle: 0.0,
     });
     assert_premultiplied(&filled_rect);
     // Center is filled, sharp corner (10, 10) is rounded away.
@@ -452,6 +453,7 @@ fn styled_rect_and_ellipse_support_fill_and_corner_radius() {
         color: 0xFFFD_D835,
         filled: true,
         style: LineStyle::Dashed,
+        angle: 0.0,
     });
     assert_premultiplied(&filled_ellipse);
     assert_eq!(filled_ellipse.px[25 * 60 + 30], 0xFFFD_D835);
@@ -473,6 +475,7 @@ fn text_box_counter_and_area_erasers_work_cleanly() {
         bg_box: Some((0xFFE5_3935, 4)),
         bold: true,
         italic: true,
+        angle: 0.0,
     });
     assert_premultiplied(&layer);
     assert!(layer.px.iter().filter(|&&p| p != 0).count() > 120);
@@ -488,6 +491,7 @@ fn text_box_counter_and_area_erasers_work_cleanly() {
             label_cov: cov.clone(),
             label_w: 8,
             label_h: 10,
+            tail: None,
         });
         assert_premultiplied(&c_layer);
         assert!(c_layer.px.iter().filter(|&&p| p != 0).count() > 200);
@@ -505,6 +509,7 @@ fn text_box_counter_and_area_erasers_work_cleanly() {
         radius: 0.0,
         filled: true,
         style: LineStyle::Solid,
+        angle: 0.0,
     });
     crate::erase_rect(&mut ink, 10.0, 10.0, 10.0, 10.0);
     assert_eq!(ink.px[15 * 40 + 15], 0);
@@ -560,6 +565,8 @@ fn masked_blur_magnifier_and_output_frame_produce_valid_bitmaps() {
         (10.0, 10.0, 40.0, 40.0),
         2.0,
         true,
+        0.0,
+        false,
         0.0,
     )
     .expect("magnifier patch");
@@ -672,4 +679,140 @@ fn tapered_arrow_handles_short_drags_without_panicking() {
         }
     }
     assert_premultiplied(&layer);
+}
+
+#[test]
+fn rotated_shapes_text_counter_tail_and_nearest_vs_smooth_magnifier() {
+    let mut rot = Bitmap::transparent(100, 100);
+    rot.draw_annotation(&Annotation::StyledRect {
+        x: 20.0,
+        y: 40.0,
+        w: 60.0,
+        h: 20.0,
+        width: 2,
+        color: 0xFF1A_73E8,
+        radius: 4.0,
+        filled: true,
+        style: LineStyle::Solid,
+        angle: std::f64::consts::FRAC_PI_4,
+    });
+    assert_premultiplied(&rot);
+    // At 45 degrees the rotated bar reaches far above y=40 and below y=60.
+    assert!(rot.px[32 * 100 + 32] >> 24 > 0 || rot.px[68 * 100 + 68] >> 24 > 0);
+    crate::erase_rect_rotated(
+        &mut rot,
+        20.0,
+        40.0,
+        60.0,
+        20.0,
+        std::f64::consts::FRAC_PI_4,
+    );
+    assert_eq!(rot.px[50 * 100 + 50], 0, "rotated erase clears center");
+
+    // Rotated ellipse.
+    let mut rell = Bitmap::transparent(100, 100);
+    rell.draw_annotation(&Annotation::StyledEllipse {
+        x: 20.0,
+        y: 40.0,
+        w: 60.0,
+        h: 20.0,
+        width: 2,
+        color: 0xFF43_A047,
+        filled: true,
+        style: LineStyle::Solid,
+        angle: std::f64::consts::FRAC_PI_2,
+    });
+    assert_premultiplied(&rell);
+    assert_ne!(
+        rell.px[25 * 100 + 50],
+        0,
+        "90-deg ellipse extends vertically"
+    );
+
+    // Rotated TextBox with simultaneous outline and custom background box.
+    let cov = vec![255u8; 10 * 10];
+    let mut tbuf = Bitmap::transparent(100, 100);
+    tbuf.draw_annotation(&Annotation::TextBox {
+        x: 45,
+        y: 45,
+        w: 10,
+        h: 10,
+        coverage: cov.clone(),
+        color: 0xFFED_1C24,
+        outline: Some((0xFF00_0000, 2)),
+        bg_box: Some((0xFFFF_F200, 6)),
+        bold: false,
+        italic: false,
+        angle: std::f64::consts::FRAC_PI_6,
+    });
+    assert_premultiplied(&tbuf);
+    assert!(tbuf.px.iter().filter(|&&p| p != 0).count() > 250);
+
+    // Counter callout tail reaches out to target tip.
+    let mut cbuf = Bitmap::transparent(100, 100);
+    cbuf.draw_annotation(&Annotation::Counter {
+        cx: 30.0,
+        cy: 30.0,
+        radius: 12.0,
+        color: 0xFFED_1C24,
+        style: CounterStyle::Filled,
+        label_cov: cov,
+        label_w: 10,
+        label_h: 10,
+        tail: Some((75.0, 30.0)),
+    });
+    assert_premultiplied(&cbuf);
+    assert_ne!(
+        cbuf.px[30 * 100 + 68] >> 24,
+        0,
+        "callout tail fills toward tip"
+    );
+
+    // Magnifier nearest (smooth=false) keeps sharp hard edge colors; smooth=true blends intermediate colors.
+    let mut checker = Bitmap::transparent(40, 40);
+    for y in 0..40 {
+        for x in 0..40 {
+            checker.px[y * 40 + x] = if x < 20 { 0xFFFF_0000 } else { 0xFF00_00FF };
+        }
+    }
+    checker.opaque = true;
+    let (_, _, sharp) = crate::magnifier_patch(
+        &checker,
+        (20.0, 20.0),
+        (0.0, 0.0, 40.0, 40.0),
+        4.0,
+        false,
+        0.0,
+        false,
+        0.0,
+    )
+    .expect("sharp mag");
+    let interior_sharp_ok = (2..38).all(|y| {
+        (2..38).all(|x| {
+            let p = sharp.px[y * sharp.w + x];
+            p == 0xFFFF_0000 || p == 0xFF00_00FF
+        })
+    });
+    assert!(
+        interior_sharp_ok,
+        "nearest magnifier interior must not invent blended edge colors"
+    );
+    let (_, _, smooth) = crate::magnifier_patch(
+        &checker,
+        (20.0, 20.0),
+        (0.0, 0.0, 40.0, 40.0),
+        4.0,
+        false,
+        0.0,
+        true,
+        0.0,
+    )
+    .expect("smooth mag");
+    assert!(
+        smooth
+            .px
+            .iter()
+            .any(|&p| p != 0xFFFF_0000 && p != 0xFF00_00FF && p != 0),
+        "smooth magnifier blends across color boundary"
+    );
 }

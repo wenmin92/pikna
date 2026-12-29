@@ -655,17 +655,32 @@ impl Form {
                     });
                     return self.slide_seg_to(target.field, si, rect, x);
                 }
-                let is_action = match self.fields.get_mut(target.field) {
+                let (is_action, palette_drag) = match self.fields.get_mut(target.field) {
                     Some(Field::Segments(s)) => {
                         let count = s.cell_count();
                         if target.sub < count {
                             s.cursor = target.sub;
                         }
-                        s.action_id(target.sub).is_some()
+                        let pal = s.locate(target.sub).and_then(|(si, ci)| {
+                            matches!(s.segs.get(si), Some(Seg::Palette { .. }))
+                                .then_some((si, ci))
+                                .filter(|&(_, ci)| ci > 0)
+                                .map(|(si, ci)| (si, ci - 1))
+                        });
+                        (s.action_id(target.sub).is_some(), pal)
                     }
-                    _ => false,
+                    _ => (false, None),
                 };
-                if is_action {
+                if let Some((seg, from)) = palette_drag {
+                    self.drag = Some(Drag::PaletteSwatch {
+                        field: target.field,
+                        seg,
+                        from,
+                    });
+                    // Select immediately on press (so click behaves identically to other exclusive
+                    // cells) while still arming drag-to-swap on release over another swatch.
+                    self.activate_segments(target.field, target.sub)
+                } else if is_action {
                     // 动作格像按钮：按下起按住态,松手才触发
                     self.drag = Some(Drag::Press(target));
                     Event::None
@@ -809,6 +824,10 @@ impl Form {
                 }
                 return Event::None;
             }
+            Some(Drag::PaletteSwatch { .. }) => {
+                self.hover = self.locate(x, y);
+                return Event::None;
+            }
             Some(Drag::Press(_)) | None => {}
         }
         self.hover = self.locate(x, y);
@@ -817,20 +836,50 @@ impl Form {
     }
 
     pub fn mouse_up(&mut self, x: i32, y: i32) -> Event {
-        let Some(Drag::Press(f)) = self.drag.take() else {
-            self.drag = None;
+        let Some(drag) = self.drag.take() else {
             return Event::None;
         };
-        if self.locate(x, y) != Some(f) {
-            return Event::None;
-        }
-        match self.fields.get(f.field) {
-            Some(Field::Buttons(bs)) => bs
-                .get(f.sub)
-                .filter(|b| b.enabled)
-                .map_or(Event::None, |b| Event::Button(b.id)),
-            Some(Field::Segments(s)) if s.cell_enabled(f.sub) => {
-                s.action_id(f.sub).map_or(Event::None, Event::Button)
+        match drag {
+            Drag::Press(f) => {
+                if self.locate(x, y) != Some(f) {
+                    return Event::None;
+                }
+                match self.fields.get(f.field) {
+                    Some(Field::Buttons(bs)) => bs
+                        .get(f.sub)
+                        .filter(|b| b.enabled)
+                        .map_or(Event::None, |b| Event::Button(b.id)),
+                    Some(Field::Segments(s)) if s.cell_enabled(f.sub) => {
+                        s.action_id(f.sub).map_or(Event::None, Event::Button)
+                    }
+                    _ => Event::None,
+                }
+            }
+            Drag::PaletteSwatch { field, seg, from } => {
+                let target = self.locate(x, y);
+                if let Some(t) = target {
+                    if t.field == field {
+                        if let Some((si, ci)) = self.fields.get(field).and_then(|f| match f {
+                            Field::Segments(s) => s.locate(t.sub),
+                            _ => None,
+                        }) {
+                            if si == seg && ci > 0 {
+                                let to = ci - 1;
+                                if to != from {
+                                    if let Some(Field::Segments(s)) = self.fields.get_mut(field) {
+                                        s.select(seg, ci);
+                                    }
+                                    return Event::PaletteSwap {
+                                        field,
+                                        a: from,
+                                        b: to,
+                                    };
+                                }
+                            }
+                        }
+                    }
+                }
+                Event::None
             }
             _ => Event::None,
         }

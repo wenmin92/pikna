@@ -504,6 +504,8 @@ impl App {
             | Outcome::Reveal(_)
             | Outcome::SaveTo(_)
             | Outcome::Abandon
+            | Outcome::Discard
+            | Outcome::NudgeCursor(_, _)
             | Outcome::Rename { .. }
             | Outcome::BatchRename(_)
             | Outcome::BatchUndo

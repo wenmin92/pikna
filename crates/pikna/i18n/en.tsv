@@ -2720,7 +2720,6 @@ curl 出了错（退出码 {code}）	curl failed (exit code {code})
 换行	New line
 完成输入	Finish text
 [ ] / 滚轮	[ ] / Wheel
-换色	Cycle color
 撤销/重做	Undo / Redo
 检查更新	Check for updates
 打开所在位置	Show in folder
@@ -2745,8 +2744,13 @@ curl 出了错（退出码 {code}）	curl failed (exit code {code})
 淡紫	Lavender
 粉红	Pink
 颜色代码	Hex color
-贴到屏幕	Pin to screen
-更多选项：边框与投影	More options: border and shadow
+放弃标注	Discard annotations
+贴到屏幕（{mp}点击含投影）	Pin to screen ({mp}click with shadow)
+保存 ({mp}S，{mp}点击含投影)	Save ({mp}S, {mp}click with shadow)
+复制图像 ({mp}C，{mp}点击含投影)	Copy image ({mp}C, {mp}click with shadow)
+完成标注	Done annotating
+输出选项：阴影与边框	Output options: shadow and border
+输出选项：	Output options:
 实线	Solid
 虚线	Dash
 点线	Dot
@@ -2764,7 +2768,7 @@ curl 出了错（退出码 {code}）	curl failed (exit code {code})
 线+点	Dot
 线+框	Box
 粗细 {px} px（滚轮调整）	Width {px} px (scroll to adjust)
-当前颜色 #{hex}（点击调色 / C 换色）	Current color #{hex} (click for picker / C to cycle)
+当前颜色 #{hex} {pct}%（点击调色 / 滚轮不透明度 / C 换色）	Current color #{hex} {pct}% (click for picker / wheel opacity / C cycle)
 矩形 (Tab) · 圆角 {rad} px（再点/滚轮调整）	Rectangle (Tab) · Radius {rad} px (click again / scroll)
 实心填充	Filled
 线型：{name} (L / 滚轮)	Line style: {name} (L / Wheel)
@@ -2782,7 +2786,20 @@ curl 出了错（退出码 {code}）	curl failed (exit code {code})
 粗体	Bold
 斜体	Italic
 文字描边	Text outline
+文字描边（再点调样式）	Text outline (click again for style)
 背景色块	Background box
+背景色块（再点调样式）	Background box (click again for style)
+字体：{name}（滚轮切换）	Font: {name} (scroll to switch)
+圆标大小 {sc}/20（+ - / 滚轮）	Badge size {sc}/20 (+ - / Wheel)
+切换像素平滑	Toggle smooth scaling
+复制色值	Copy color
+微移光标	Nudge cursor
+选择/剪贴	Select / Edit
+画直线	Straight line
++ - / 滚轮	+ - / Wheel
+大小/序号	Size / Number
+形状/边框/平滑/连线	Shape / Border / Smooth / Link
+像素放大镜	Pixel loupe
 下一个序号 #{num} ([ ] / 滚轮)	Next number #{num} ([ ] / Wheel)
 实心圆标	Filled circle
 双环圆标	Double ring
@@ -2801,7 +2818,6 @@ curl 出了错（退出码 {code}）	curl failed (exit code {code})
 边框 {px}px	Border {px}px
 边框宽度 {px} px（滚轮调整）	Border width {px} px (scroll to adjust)
 圆角半径	Corner radius
-拖动取色	Drag to pick
 投影	Shadow
 边框	Border
 样式	Style
@@ -2815,7 +2831,5 @@ curl 出了错（退出码 {code}）	curl failed (exit code {code})
 涂抹/矩形/椭圆	Brush / Rect / Ellipse
 强度/粗细	Strength / Width
 圆标样式	Badge style
-序号	Number
-形状/边框/连线	Shape / Border / Link
 倍率	Zoom
 画笔/矩形/椭圆	Brush / Rect / Ellipse

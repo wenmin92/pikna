@@ -1116,8 +1116,8 @@ impl ApplicationHandler<UserEvent> for App {
                 self.request_redraw();
             }
         }
-        self.sync_tool_window_popup(el);
         self.sync_tool_window_tooltip(el, now);
+        self.sync_tool_window_popup(el);
         if self.nav.tick(now) {
             self.request_redraw();
         }

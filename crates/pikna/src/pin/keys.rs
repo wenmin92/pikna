@@ -35,6 +35,8 @@ pub enum Cmd {
     Tool(u32),
     /// 标注模式里切子模式（Tab：矩形/椭圆、开关箭头、方头/圆头、区域/自由涂抹等）。
     ToggleLineArrow,
+    /// Delete the currently selected annotation (`Delete`).
+    DeleteSelected,
     /// 标注模式里的回车：连着的折线收尾（文字录入中的回车是换行，走文字层不到这里）。
     Enter,
     /// 标注模式里轮换颜色。
@@ -119,6 +121,8 @@ fn named_command(key: NamedKey, shift: bool, alt: bool, marking: bool) -> Option
         // 标注模式里的裸 Esc 归 host 先消化（定稿文字、丢活动图案、收折线），
         // 没什么可消化了 host 自己退出模式——不走这张表
         NamedKey::Escape => Some(Cmd::Close),
+        NamedKey::Space if !shift && !marking => Some(Cmd::Annotate),
+        NamedKey::Delete if marking => Some(Cmd::DeleteSelected),
         // 标注模式里 Tab 直线箭头互切、回车收尾折线；模式外它们什么也不是
         NamedKey::Tab if marking => Some(Cmd::ToggleLineArrow),
         NamedKey::Enter if marking => Some(Cmd::Enter),

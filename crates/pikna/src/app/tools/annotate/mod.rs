@@ -1,8 +1,10 @@
 //! Snipaste-aligned annotation tool: flush two-tier zero-padding toolbar,
 //! per-tool sub-bars with graphical vector dropdowns, interactive inline sliders,
-//! floating visual menus (line style, 8 arrow caps, corner-radius slider, 2D SV+Hue
-//! color picker, `⋮` output options), instant Pin/Save/Copy actions, and full
-//! single-key (`1`–`9`) contextual shortcuts.
+//! floating visual menus (line style, 8 arrow caps, font family, font size, counter
+//! scale/grid, magnifier connectors, corner-radius spin slider, text outline/bg popovers,
+//! 2D SV+Hue+Alpha+Eyedropper+Slots color picker, hover-open `⋮` output options),
+//! instant OCR/Discard/Pin/Save/Copy/Finish actions, `Alt` 11×11 pixel-grid loupe,
+//! and full single-key (`1`–`9`, `B`/`T`/`E`/`N`/`S`) contextual shortcuts.
 
 pub(in crate::app) mod popup;
 
@@ -13,17 +15,20 @@ use winit::window::CursorIcon;
 use self::popup::{PopupAction, PopupSpec, FONT_PRESETS};
 use super::{Outcome, Tool};
 use crate::annotate::{
-    AreaWireKind, BrushArea, CapStyle, CounterStyle, CursorHint, LineStyle, MagConnector, Session,
-    ShapeKind, Tool as CoreTool, COLORS, MAX_CORNER_RADIUS, MAX_WIDTH,
+    AreaWireKind, BrushArea, CapStyle, CounterStyle, CursorHint, GestureMods, HandleKind,
+    LineStyle, MagConnector, Session, ShapeKind, Tool as CoreTool, MAX_CORNER_RADIUS,
+    MAX_COUNTER_SCALE, MAX_WIDTH,
 };
 use crate::edit::EditOp;
 use crate::i18n::{n_, tr, tr_fmt, Msg};
 use crate::picture::Picture;
+use crate::platform::clipboard;
 use crate::ui::canvas::Canvas;
 use crate::ui::form::{self, DropVisual, Event, Field, Fmt, Form, Seg};
 use crate::ui::hints::HintItem;
 use crate::ui::icons::Icon;
-use crate::ui::text::Text;
+use crate::ui::text::{FontFamily, Text};
+use crate::ui::toolbar::Action;
 use crate::view::View;
 
 // Form row indices: Row 1 main bar (0), crisp seam rule (1), Row 2 dynamic tool sub-bar (2),
@@ -51,7 +56,7 @@ const TOOL_NAMES: [Msg; 9] = [
 
 const TOOL_KEYS: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
 
-/// Names for Snipaste 2.11's exact 2×10 palette (tooltips & a11y).
+/// Names for Snipaste 2.11's default 2×10 palette (tooltips & a11y).
 const COLOR_NAMES: [Msg; 20] = [
     n_("黑"),
     n_("深灰"),
@@ -77,8 +82,11 @@ const COLOR_NAMES: [Msg; 20] = [
 
 const DEFAULT_CUSTOM: u32 = 0xFFFF_8800;
 
-/// Screen-space hit tolerance (pixels) for pending resize handles & source anchor.
+/// Screen-space hit tolerance (pixels) for pending resize/rotate/source handles.
 const HANDLE_SCREEN: f64 = 10.0;
+
+/// Screen-space length (pixels) of the rotation handle stem above a selected object.
+const ROTATE_STEM_SCREEN: f64 = 22.0;
 
 /// Which floating visual popup is currently open beneath the frameless toolbar.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -86,17 +94,21 @@ enum OpenPopup {
     LineStyle,
     StartCap,
     EndCap,
+    FontFamily,
     FontSize,
+    CounterScale,
     CounterNum,
     MagConnector,
     CornerRadius(&'static str),
+    TextOutline,
+    TextBg,
     ColorPicker,
     OutputMenu,
 }
 
 pub(super) struct State {
     session: Session,
-    /// Grayscale glyph mask rasterizer (UI thread only).
+    /// Grayscale glyph mask rasterizer (UI thread only, switches `FontFamily` live).
     raster: Box<Text>,
     /// Snapshot of the base image while the annotation session is open.
     pic: Arc<Picture>,
@@ -104,6 +116,21 @@ pub(super) struct State {
     custom: u32,
     /// Active floating popup (rendered in owned popup window by `ToolWindow`).
     open_popup: Option<OpenPopup>,
+    /// Which output color swatch (`0` = none, `1` = shadow, `2` = border) is expanded in OutputMenu.
+    output_color_target: u8,
+    /// True when OutputMenu was opened automatically by hovering `⋮` (auto-closes on leave).
+    more_hovered_open: bool,
+    /// True while armed to sample a pixel color directly from the canvas.
+    eyedropper: bool,
+    /// True when `Ctrl`/`Cmd` was held for forced drop-shadow export.
+    export_shadow: bool,
+    /// Live modifier state mirrored from host for `Alt` pixel-grid loupe & `Shift` HEX/RGB toggle.
+    alt_held: bool,
+    shift_held: bool,
+    /// Toggle between `#RRGGBB` (`false`) and `R, G, B` (`true`) inside the loupe readout.
+    loupe_rgb: bool,
+    /// Last cursor position mapped to image pixel coords `(ix, iy)`.
+    last_cursor_img: (i32, i32),
     /// Embedded-dock fallback flags (only shown when form is embedded in edit-view sidebar).
     more_open: bool,
     picker_open: bool,
@@ -140,6 +167,14 @@ pub(super) fn open(pic: &Arc<Picture>) -> Tool {
         pic: pic.clone(),
         custom: DEFAULT_CUSTOM,
         open_popup: None,
+        output_color_target: 0,
+        more_hovered_open: false,
+        eyedropper: false,
+        export_shadow: false,
+        alt_held: false,
+        shift_held: false,
+        loupe_rgb: false,
+        last_cursor_img: (0, 0),
         more_open: false,
         picker_open: false,
         wheel_acc: 0.0,
@@ -157,7 +192,8 @@ fn mod_prefix() -> &'static str {
     }
 }
 
-/// Row 1: 9 Snipaste tool groups | Undo / Redo | Pin / Save / Copy / More(`⋮`) / Close.
+/// Row 1 (Snipaste 2.11 exact order):
+/// `[1..9 Tools] | [A (OCR)] | [Undo] [Redo] | [✕ Discard] [Pin] [Save] [Copy] [✓ Finish] [⋮ Output Options]`.
 fn main_strip(session: &Session, more_active: bool) -> Field {
     let tool_icons = vec![
         Icon::ShapeGroup,
@@ -187,6 +223,13 @@ fn main_strip(session: &Session, more_active: bool) -> Field {
             },
             Seg::Sep,
             Seg::Actions {
+                icons: vec![Icon::OcrScan],
+                ids: vec!["ocr"],
+                names: vec![tr("识别文字").to_string()],
+                enabled: vec![true],
+            },
+            Seg::Sep,
+            Seg::Actions {
                 icons: vec![Icon::Undo, Icon::Redo],
                 ids: vec!["undo", "redo"],
                 names: vec![
@@ -197,26 +240,22 @@ fn main_strip(session: &Session, more_active: bool) -> Field {
             },
             Seg::Sep,
             Seg::Actions {
-                icons: vec![Icon::Pin, Icon::Save, Icon::Copy],
-                ids: vec!["pin", "save", "copy"],
+                icons: vec![Icon::Close, Icon::Pin, Icon::Save, Icon::Copy, Icon::Check],
+                ids: vec!["discard", "pin", "save", "copy", "finish"],
                 names: vec![
-                    tr("贴到屏幕").to_string(),
-                    format!("{} ({mp}S)", tr("保存")),
-                    format!("{} ({mp}C)", tr("复制图像")),
+                    format!("{} (Esc)", tr("放弃标注")),
+                    tr_fmt!("贴到屏幕（{mp}点击含投影）", mp = mp),
+                    tr_fmt!("保存 ({mp}S，{mp}点击含投影)", mp = mp),
+                    tr_fmt!("复制图像 ({mp}C，{mp}点击含投影)", mp = mp),
+                    tr("完成标注").to_string(),
                 ],
-                enabled: vec![true, true, true],
+                enabled: vec![true, true, true, true, true],
             },
             Seg::Toggles {
                 icons: vec![Icon::More],
                 ids: vec!["more"],
-                names: vec![tr("更多选项：边框与投影").to_string()],
+                names: vec![tr("输出选项：阴影与边框").to_string()],
                 active: vec![more_lit],
-                enabled: vec![true],
-            },
-            Seg::Actions {
-                icons: vec![Icon::Close],
-                ids: vec!["close"],
-                names: vec![format!("{} (Esc)", tr("关闭"))],
                 enabled: vec![true],
             },
         ],
@@ -271,23 +310,26 @@ fn size_dots_seg(session: &Session, active: bool) -> Seg {
 fn palette_seg(session: &Session, picker_open: bool) -> Seg {
     let cur = session.color();
     let hex = super::hex_digits_of(cur).to_ascii_uppercase();
-    let current_name = tr_fmt!("当前颜色 #{hex}（点击调色 / C 换色）", hex = hex);
-    let names: Vec<String> = COLOR_NAMES
+    let pct = (f64::from(session.alpha()) * 100.0 / 255.0).round() as u32;
+    let current_name = tr_fmt!(
+        "当前颜色 #{hex} {pct}%（点击调色 / 滚轮不透明度 / C 换色）",
+        hex = hex,
+        pct = pct
+    );
+    let pal = session.palette().to_vec();
+    let names: Vec<String> = pal
         .iter()
-        .zip(COLORS)
-        .map(|(m, c)| {
-            format!(
-                "{} #{}",
-                m.tr(),
-                super::hex_digits_of(c).to_ascii_uppercase()
-            )
+        .enumerate()
+        .map(|(i, &c)| {
+            let label = COLOR_NAMES.get(i).map_or("", |m| m.tr());
+            format!("{label} #{}", super::hex_digits_of(c).to_ascii_uppercase())
         })
         .collect();
     Seg::Palette {
         current: cur,
         current_name,
         picker_open,
-        colors: COLORS.to_vec(),
+        colors: pal,
         names,
         selected: session.palette_index(),
     }
@@ -300,17 +342,20 @@ fn param_strip(session: &Session, open_popup: Option<OpenPopup>) -> Field {
     let mut segs: Vec<Seg> = Vec::new();
     match session.tool() {
         CoreTool::Shape => {
-            // [dot1..5] [HatchedFill] | [Rect ◢] [Ellipse] | [ ──── ∨ ] | [Palette]
             segs.push(size_dots_seg(session, !session.shape_filled()));
+            let rect_on = session.shape_kind() == ShapeKind::Rect;
             segs.push(Seg::Toggles {
-                icons: vec![Icon::HatchedSquare],
+                icons: vec![if rect_on {
+                    Icon::HatchedRect
+                } else {
+                    Icon::HatchedEllipse
+                }],
                 ids: vec!["shape_fill"],
                 names: vec![format!("{} (F)", tr("实心填充"))],
                 active: vec![session.shape_filled()],
                 enabled: vec![true],
             });
             segs.push(Seg::Sep);
-            let rect_on = session.shape_kind() == ShapeKind::Rect;
             let rad = session.shape_corner_radius();
             segs.push(Seg::Toggles {
                 icons: vec![
@@ -336,13 +381,12 @@ fn param_strip(session: &Session, open_popup: Option<OpenPopup>) -> Field {
                 id: "line_style",
                 name: tr_fmt!("线型：{name} (L / 滚轮)", name = line_style_name(ls)),
                 open: open_popup == Some(OpenPopup::LineStyle),
-                width_em: 5.2,
+                width_em: 5.0,
             });
             segs.push(Seg::Sep);
             segs.push(palette_seg(session, picker_open));
         }
         CoreTool::Line => {
-            // [dot1..5] | [StartCap ∨] [LineStyle ∨] [EndCap ∨] [⇄] | [Palette]
             segs.push(size_dots_seg(session, true));
             segs.push(Seg::Sep);
             let (sc, ec) = session.effective_caps();
@@ -379,7 +423,6 @@ fn param_strip(session: &Session, open_popup: Option<OpenPopup>) -> Field {
             segs.push(palette_seg(session, picker_open));
         }
         CoreTool::Pen => {
-            // [dot1..5] | [LineStyle ∨] | [Palette]
             segs.push(size_dots_seg(session, true));
             segs.push(Seg::Sep);
             let ls = session.pen_line_style();
@@ -388,13 +431,12 @@ fn param_strip(session: &Session, open_popup: Option<OpenPopup>) -> Field {
                 id: "line_style",
                 name: tr_fmt!("线型：{name} (L / 滚轮)", name = line_style_name(ls)),
                 open: open_popup == Some(OpenPopup::LineStyle),
-                width_em: 5.2,
+                width_em: 5.0,
             });
             segs.push(Seg::Sep);
             segs.push(palette_seg(session, picker_open));
         }
         CoreTool::Marker => {
-            // [●][20][26][32][38][HatchedRect][HatchedEllipse] | [Palette]
             let area = session.marker_area();
             segs.push(size_dots_seg(session, area == BrushArea::Freehand));
             segs.push(Seg::Toggles {
@@ -411,7 +453,6 @@ fn param_strip(session: &Session, open_popup: Option<OpenPopup>) -> Field {
             segs.push(palette_seg(session, picker_open));
         }
         CoreTool::Mosaic => {
-            // [●][20][26][32][38][HatchedRect][HatchedEllipse] | [Mosaic/Blur] [──○── 6]
             let area = session.mosaic_area();
             segs.push(size_dots_seg(session, area == BrushArea::Freehand));
             segs.push(Seg::Toggles {
@@ -448,15 +489,14 @@ fn param_strip(session: &Session, open_popup: Option<OpenPopup>) -> Field {
             });
         }
         CoreTool::Text => {
-            // [B] [I] [A-Outline] [■A-Fill] | [ 24 ∨ ] | [Palette]
             segs.push(Seg::Toggles {
                 icons: vec![Icon::Bold, Icon::Italic, Icon::TextOutline, Icon::TextBox],
                 ids: vec!["text_bold", "text_italic", "text_outline", "text_bg"],
                 names: vec![
                     format!("{} ({mp}B)", tr("粗体")),
                     format!("{} ({mp}I)", tr("斜体")),
-                    format!("{} ({mp}O)", tr("文字描边")),
-                    format!("{} ({mp}H)", tr("背景色块")),
+                    format!("{} ({mp}O)", tr("文字描边（再点调样式）")),
+                    format!("{} ({mp}H)", tr("背景色块（再点调样式）")),
                 ],
                 active: vec![
                     session.text_bold(),
@@ -467,19 +507,26 @@ fn param_strip(session: &Session, open_popup: Option<OpenPopup>) -> Field {
                 enabled: vec![true, true, true, true],
             });
             segs.push(Seg::Sep);
+            let fam = session.font_family();
+            segs.push(Seg::Dropdown {
+                visual: DropVisual::Text(fam.display_name().to_string()),
+                id: "font_family",
+                name: tr_fmt!("字体：{name}（滚轮切换）", name = fam.display_name()),
+                open: open_popup == Some(OpenPopup::FontFamily),
+                width_em: 10.6,
+            });
             let sz = session.font_size();
             segs.push(Seg::Dropdown {
                 visual: DropVisual::Text(format!("{sz}")),
                 id: "font_size",
                 name: tr_fmt!("字号 {sz} px ([ ] / 滚轮)", sz = sz),
                 open: open_popup == Some(OpenPopup::FontSize),
-                width_em: 3.6,
+                width_em: 3.4,
             });
             segs.push(Seg::Sep);
             segs.push(palette_seg(session, picker_open));
         }
         CoreTool::Counter => {
-            // [❶] [◎1] [①] | [ 1 ∨ ] | [Palette]
             let st = session.counter_style();
             segs.push(Seg::Toggles {
                 icons: vec![Icon::Counter, Icon::CounterRing, Icon::CounterOutline],
@@ -497,19 +544,26 @@ fn param_strip(session: &Session, open_popup: Option<OpenPopup>) -> Field {
                 enabled: vec![true, true, true],
             });
             segs.push(Seg::Sep);
+            let sc = session.counter_scale();
+            segs.push(Seg::Dropdown {
+                visual: DropVisual::Text(format!("{sc}")),
+                id: "counter_scale",
+                name: tr_fmt!("圆标大小 {sc}/20（+ - / 滚轮）", sc = sc),
+                open: open_popup == Some(OpenPopup::CounterScale),
+                width_em: 3.2,
+            });
             let num = session.counter_next();
             segs.push(Seg::Dropdown {
                 visual: DropVisual::Text(format!("{num}")),
                 id: "counter_num",
                 name: tr_fmt!("下一个序号 #{num} ([ ] / 滚轮)", num = num),
                 open: open_popup == Some(OpenPopup::CounterNum),
-                width_em: 3.6,
+                width_em: 3.3,
             });
             segs.push(Seg::Sep);
             segs.push(palette_seg(session, picker_open));
         }
         CoreTool::Magnifier => {
-            // [dot1..5] | [Rect ◢] [Ellipse] | [Border] [──○── 2.00] | [ □─ ∨ ] | [Palette]
             segs.push(size_dots_seg(session, true));
             segs.push(Seg::Sep);
             let ell = session.mag_ellipse();
@@ -523,8 +577,9 @@ fn param_strip(session: &Session, open_popup: Option<OpenPopup>) -> Field {
                     },
                     Icon::Ellipse,
                     Icon::Border,
+                    Icon::SmoothDot,
                 ],
-                ids: vec!["mag_rect", "mag_ellipse", "mag_border"],
+                ids: vec!["mag_rect", "mag_ellipse", "mag_border", "mag_smooth"],
                 names: vec![
                     tr_fmt!(
                         "矩形放大镜 (Tab) · 圆角 {rad} px（再点/滚轮调整）",
@@ -532,9 +587,10 @@ fn param_strip(session: &Session, open_popup: Option<OpenPopup>) -> Field {
                     ),
                     format!("{} (Tab)", tr("圆形放大镜")),
                     format!("{} (F)", tr("放大镜边框")),
+                    format!("{} (S)", tr("切换像素平滑")),
                 ],
-                active: vec![!ell, ell, session.mag_border()],
-                enabled: vec![true, true, true],
+                active: vec![!ell, ell, session.mag_border(), session.mag_smooth()],
+                enabled: vec![true, true, true, true],
             });
             let zoom = session.mag_zoom();
             let zoom_txt = format!("{zoom:.2}");
@@ -554,13 +610,12 @@ fn param_strip(session: &Session, open_popup: Option<OpenPopup>) -> Field {
                 id: "mag_conn",
                 name: tr_fmt!("指示连线：{name} (L / 滚轮)", name = connector_name(conn)),
                 open: open_popup == Some(OpenPopup::MagConnector),
-                width_em: 3.5,
+                width_em: 3.3,
             });
             segs.push(Seg::Sep);
             segs.push(palette_seg(session, picker_open));
         }
         CoreTool::Eraser => {
-            // [●][20][26][32][38][HatchedRect][HatchedEllipse]
             let area = session.eraser_area();
             segs.push(size_dots_seg(session, area == BrushArea::Freehand));
             segs.push(Seg::Toggles {
@@ -663,11 +718,55 @@ impl State {
     }
 
     fn toggle_popup(&mut self, which: OpenPopup) {
+        self.more_hovered_open = false;
+        if which != OpenPopup::OutputMenu {
+            self.output_color_target = 0;
+        }
         if self.open_popup == Some(which) {
             self.open_popup = None;
         } else {
             self.open_popup = Some(which);
         }
+    }
+
+    pub(super) fn set_more_hovered(&mut self, open: bool, form: &mut Form) {
+        if open {
+            if self.open_popup.is_none() {
+                self.open_popup = Some(OpenPopup::OutputMenu);
+                self.more_hovered_open = true;
+                self.sync_form(form);
+            }
+        } else if self.more_hovered_open && self.open_popup == Some(OpenPopup::OutputMenu) {
+            self.open_popup = None;
+            self.more_hovered_open = false;
+            self.output_color_target = 0;
+            self.sync_form(form);
+        }
+    }
+
+    pub(super) fn more_is_hover_open(&self) -> bool {
+        self.more_hovered_open && self.open_popup == Some(OpenPopup::OutputMenu)
+    }
+
+    pub(super) fn output_menu_open(&self) -> bool {
+        self.open_popup == Some(OpenPopup::OutputMenu)
+    }
+
+    pub(super) fn set_export_shadow(&mut self, on: bool) {
+        self.export_shadow = on;
+    }
+
+    pub(super) fn set_live_mods(&mut self, alt: bool, shift: bool, _space: bool) {
+        if alt && shift && !self.shift_held {
+            self.loupe_rgb = !self.loupe_rgb;
+        }
+        self.alt_held = alt;
+        self.shift_held = shift;
+    }
+
+    #[cfg(test)]
+    pub(super) fn eyedropper_active(&self) -> bool {
+        self.eyedropper
     }
 
     /// Build the current floating visual popup spec for `ToolWindow` (if any is open).
@@ -694,6 +793,14 @@ impl State {
                 items: CapStyle::ALL.into_iter().map(DropVisual::EndCap).collect(),
                 selected: self.session.effective_caps().1.index(),
             }),
+            OpenPopup::FontFamily => Some(PopupSpec::DropList {
+                anchor_id: "font_family",
+                items: FontFamily::ALL
+                    .iter()
+                    .map(|f| DropVisual::Text(f.display_name().to_string()))
+                    .collect(),
+                selected: self.session.font_family().index(),
+            }),
             OpenPopup::FontSize => {
                 let sz = self.session.font_size();
                 let selected = FONT_PRESETS
@@ -706,6 +813,23 @@ impl State {
                     items: FONT_PRESETS
                         .iter()
                         .map(|p| DropVisual::Text(p.to_string()))
+                        .collect(),
+                    selected,
+                })
+            }
+            OpenPopup::CounterScale => {
+                const SCALES: [usize; 10] = [1, 2, 3, 4, 5, 6, 8, 10, 14, 20];
+                let sc = self.session.counter_scale();
+                let selected = SCALES
+                    .iter()
+                    .enumerate()
+                    .min_by_key(|(_, &v)| (v as i32 - sc as i32).abs())
+                    .map_or(4, |(i, _)| i);
+                Some(PopupSpec::DropList {
+                    anchor_id: "counter_scale",
+                    items: SCALES
+                        .iter()
+                        .map(|v| DropVisual::Text(v.to_string()))
                         .collect(),
                     selected,
                 })
@@ -724,6 +848,23 @@ impl State {
                 value: self.session.active_corner_radius(),
                 max: MAX_CORNER_RADIUS,
             }),
+            OpenPopup::TextOutline => Some(PopupSpec::TextOutline {
+                anchor_id: "text_outline",
+                enabled: self.session.text_outline(),
+                width: self.session.text_outline_width(),
+                color: self
+                    .session
+                    .text_outline_color()
+                    .unwrap_or_else(|| pikna_raster::auto_outline(self.session.color())),
+                auto: self.session.text_outline_color().is_none(),
+            }),
+            OpenPopup::TextBg => Some(PopupSpec::TextBg {
+                anchor_id: "text_bg",
+                enabled: self.session.text_bg_box(),
+                color: self.session.text_bg_color().unwrap_or(self.session.color()),
+                alpha: self.session.text_bg_alpha(),
+                auto: self.session.text_bg_color().is_none(),
+            }),
             OpenPopup::ColorPicker => {
                 let rgb = self.session.color();
                 let (h, s, v) = rgb_to_hsv(rgb);
@@ -732,21 +873,27 @@ impl State {
                     h,
                     s,
                     v,
+                    alpha: self.session.alpha(),
                     rgb,
+                    custom_slots: self.session.custom_slots().to_vec(),
                 })
             }
             OpenPopup::OutputMenu => Some(PopupSpec::OutputMenu {
                 anchor_id: "more",
                 shadow_on: self.session.output_shadow_on(),
                 shadow_px: self.session.output_shadow_px(),
+                shadow_color: self.session.output_shadow_color(),
                 border_on: self.session.output_border_on(),
                 border_px: self.session.output_border_px(),
+                border_color: self.session.output_border_color(),
+                picking_color: self.output_color_target,
             }),
         }
     }
 
     /// Apply one user action from the floating visual popup window.
     pub(super) fn on_popup_action(&mut self, form: &mut Form, action: PopupAction) {
+        self.more_hovered_open = false;
         match action {
             PopupAction::PickDrop(id, idx) => {
                 match id {
@@ -755,9 +902,20 @@ impl State {
                         .set_active_line_style(LineStyle::from_index(idx)),
                     "start_cap" => self.session.set_start_cap(CapStyle::from_index(idx)),
                     "end_cap" => self.session.set_end_cap(CapStyle::from_index(idx)),
+                    "font_family" => {
+                        self.session
+                            .set_font_family(FontFamily::from_index(idx), &mut *self.raster);
+                    }
                     "font_size" => {
                         if let Some(&px) = FONT_PRESETS.get(idx) {
                             self.session.set_font_size(px, &mut *self.raster);
+                        }
+                    }
+                    "counter_scale" => {
+                        const SCALES: [usize; 10] = [1, 2, 3, 4, 5, 6, 8, 10, 14, 20];
+                        if let Some(&sc) = SCALES.get(idx) {
+                            self.session
+                                .set_counter_scale(sc.min(MAX_COUNTER_SCALE), &mut *self.raster);
                         }
                     }
                     "mag_conn" => {
@@ -783,15 +941,49 @@ impl State {
                 self.session.set_custom_color(rgb);
                 self.sync_picker_controls(form, true);
             }
+            PopupAction::SetAlpha(a) => {
+                self.session.set_alpha(a);
+            }
+            PopupAction::PickCustomSlot(col) => {
+                self.custom = col;
+                self.session.set_custom_color(col);
+                self.sync_picker_controls(form, true);
+            }
+            PopupAction::SaveCustomSlot => {
+                self.session.save_custom_slot(self.session.color());
+            }
+            PopupAction::StartEyedropper => {
+                self.open_popup = None;
+                self.eyedropper = true;
+            }
+            PopupAction::ToggleTextOutline => self.session.toggle_text_outline(),
+            PopupAction::SetTextOutlineWidth(w) => self.session.set_text_outline_width(w),
+            PopupAction::SetTextOutlineColor(col) => self.session.set_text_outline_color(col),
+            PopupAction::ToggleTextBg => self.session.toggle_text_bg_box(),
+            PopupAction::SetTextBgAlpha(a) => self.session.set_text_bg_alpha(a),
+            PopupAction::SetTextBgColor(col) => self.session.set_text_bg_color(col),
             PopupAction::ToggleShadow => self.session.toggle_output_shadow(),
             PopupAction::SetShadowPx(px) => self.session.set_output_shadow_px(px),
+            PopupAction::SetShadowColor(col) => {
+                self.session.set_output_shadow_color(col);
+                self.output_color_target = 0;
+            }
             PopupAction::ToggleBorder => self.session.toggle_output_border(),
             PopupAction::SetBorderPx(px) => self.session.set_output_border_px(px),
+            PopupAction::SetBorderColor(col) => {
+                self.session.set_output_border_color(col);
+                self.output_color_target = 0;
+            }
+            PopupAction::ToggleOutputColorPicker(which) => {
+                self.output_color_target = which;
+            }
         }
         self.sync_form(form);
     }
 
     pub(super) fn dismiss_popup(&mut self, form: &mut Form) -> bool {
+        self.more_hovered_open = false;
+        self.output_color_target = 0;
         if self.open_popup.take().is_some() {
             self.sync_form(form);
             true
@@ -804,6 +996,7 @@ impl State {
         match ev {
             Event::Changed(ROW_MAIN) => {
                 self.open_popup = None;
+                self.more_hovered_open = false;
                 if let Some(sel) = form.segments(ROW_MAIN).and_then(|s| match s.segs.first() {
                     Some(Seg::Icons { selected, .. }) => Some(*selected),
                     _ => None,
@@ -865,6 +1058,17 @@ impl State {
                 }
                 self.sync_form(form);
             }
+            Event::PaletteSwap {
+                field: ROW_PARAM,
+                a,
+                b,
+            } => {
+                self.session.swap_palette_colors(a, b);
+                if self.session.palette_index() == Some(a) {
+                    self.session.pick_color(b);
+                }
+                self.sync_form(form);
+            }
             Event::Changed(ROW_HUE | ROW_SAT | ROW_VAL) => {
                 let h = form.slider(ROW_HUE);
                 let s = form.slider(ROW_SAT);
@@ -894,7 +1098,11 @@ impl State {
                 self.sync_form(form);
             }
             Event::Cancel => {
-                if self.open_popup.take().is_some() {
+                if self.eyedropper {
+                    self.eyedropper = false;
+                } else if self.open_popup.take().is_some() {
+                    self.more_hovered_open = false;
+                    self.output_color_target = 0;
                     self.sync_form(form);
                 } else {
                     return Outcome::Close;
@@ -908,6 +1116,10 @@ impl State {
     fn handle_button(&mut self, form: &mut Form, id: &'static str) -> Option<Outcome> {
         let frameless_mode = form.is_strip() && form.is_docked();
         match id {
+            "ocr" => {
+                self.open_popup = None;
+                return Some(Outcome::Run(Action::Ocr));
+            }
             "undo" => {
                 self.open_popup = None;
                 self.session.undo();
@@ -917,9 +1129,15 @@ impl State {
                 self.open_popup = None;
                 self.session.redo();
             }
+            "discard" => {
+                self.open_popup = None;
+                return Some(Outcome::Discard);
+            }
             "pin" => {
                 self.open_popup = None;
-                let bmp = self.session.render_composite(self.base_bitmap());
+                let bmp = self
+                    .session
+                    .render_composite_with_shadow(self.base_bitmap(), self.export_shadow);
                 return Some(Outcome::PinBitmap(Box::new(bmp)));
             }
             "save" => {
@@ -928,21 +1146,32 @@ impl State {
             }
             "copy" => {
                 self.open_popup = None;
-                let bmp = self.session.render_composite(self.base_bitmap());
+                let bmp = self
+                    .session
+                    .render_composite_with_shadow(self.base_bitmap(), self.export_shadow);
                 return Some(Outcome::CopyBitmap(Box::new(bmp)));
+            }
+            "finish" => {
+                self.open_popup = None;
+                return Some(Outcome::Close);
             }
             "more" => {
                 if frameless_mode {
                     self.more_open = false;
-                    self.toggle_popup(OpenPopup::OutputMenu);
+                    if self.open_popup == Some(OpenPopup::OutputMenu) && self.more_hovered_open {
+                        // Clicking a hover-opened menu pins it open!
+                        self.more_hovered_open = false;
+                    } else {
+                        self.toggle_popup(OpenPopup::OutputMenu);
+                    }
                 } else {
                     self.more_open = !self.more_open;
                 }
             }
-            "close" => {
-                self.open_popup = None;
-                return Some(Outcome::Close);
-            }
+            "nudge_up" => return Some(Outcome::NudgeCursor(0, -1)),
+            "nudge_down" => return Some(Outcome::NudgeCursor(0, 1)),
+            "nudge_left" => return Some(Outcome::NudgeCursor(-1, 0)),
+            "nudge_right" => return Some(Outcome::NudgeCursor(1, 0)),
             "color_picker" => {
                 if frameless_mode {
                     self.picker_open = false;
@@ -975,7 +1204,9 @@ impl State {
             "line_style" => self.toggle_popup(OpenPopup::LineStyle),
             "start_cap" => self.toggle_popup(OpenPopup::StartCap),
             "end_cap" => self.toggle_popup(OpenPopup::EndCap),
+            "font_family" => self.toggle_popup(OpenPopup::FontFamily),
             "font_size" => self.toggle_popup(OpenPopup::FontSize),
+            "counter_scale" => self.toggle_popup(OpenPopup::CounterScale),
             "counter_num" => self.toggle_popup(OpenPopup::CounterNum),
             "mag_conn" => self.toggle_popup(OpenPopup::MagConnector),
             // Line / Arrow toggle
@@ -1015,12 +1246,20 @@ impl State {
                 self.session.toggle_text_italic();
             }
             "text_outline" => {
-                self.open_popup = None;
-                self.session.toggle_text_outline();
+                if frameless_mode && self.session.text_outline() {
+                    self.toggle_popup(OpenPopup::TextOutline);
+                } else {
+                    self.open_popup = None;
+                    self.session.toggle_text_outline();
+                }
             }
             "text_bg" => {
-                self.open_popup = None;
-                self.session.toggle_text_bg_box();
+                if frameless_mode && self.session.text_bg_box() {
+                    self.toggle_popup(OpenPopup::TextBg);
+                } else {
+                    self.open_popup = None;
+                    self.session.toggle_text_bg_box();
+                }
             }
             // Counter controls
             "counter_filled" => {
@@ -1053,6 +1292,11 @@ impl State {
             "mag_border" => {
                 self.open_popup = None;
                 self.session.set_mag_border(!self.session.mag_border());
+            }
+            "mag_smooth" => {
+                self.open_popup = None;
+                self.session.toggle_mag_smooth();
+                self.refresh_mag();
             }
             // Eraser controls
             "erase_rect" => {
@@ -1096,7 +1340,9 @@ impl State {
                 "mosaic_mode" | "mosaic_strength" => {
                     self.session.step_mosaic_strength(delta);
                 }
+                "font_family" => self.session.step_font_family(delta, &mut *self.raster),
                 "font_size" => self.session.step_font_size(delta, &mut *self.raster),
+                "counter_scale" => self.session.step_counter_scale(delta, &mut *self.raster),
                 "counter_num" => self.session.step_counter_next(delta, &mut *self.raster),
                 "mag_zoom" => {
                     self.session.step_mag_zoom(delta);
@@ -1106,8 +1352,7 @@ impl State {
                 "out_shadow" | "out_shadow_px" => self.session.step_output_shadow_px(delta),
                 "out_border" | "out_border_px" => self.session.step_output_border_px(delta),
                 "color_picker" => {
-                    self.step_palette_color(delta);
-                    self.sync_picker_controls(form, true);
+                    self.session.step_alpha(delta);
                 }
                 _ => {}
             }
@@ -1129,7 +1374,7 @@ impl State {
     }
 
     fn step_palette_color(&mut self, delta: i32) {
-        let len = COLORS.len() as i32;
+        let len = self.session.palette().len() as i32;
         let cur = self.session.palette_index().unwrap_or(0) as i32;
         let next = (cur - delta).rem_euclid(len) as usize;
         self.session.pick_color(next);
@@ -1139,27 +1384,83 @@ impl State {
         self.session.retext(&mut *self.raster);
     }
 
+    // ───────────── Fast O(1) Pixel Sampler (Loupe & Eyedropper) ─────────────
+
+    fn sample_composite_px(&self, ix: i32, iy: i32) -> u32 {
+        let base = self.base_bitmap();
+        if ix < 0 || iy < 0 || ix >= base.w as i32 || iy >= base.h as i32 {
+            return 0xFF00_0000;
+        }
+        let mut dst = base.px[iy as usize * base.w + ix as usize];
+        for (px, py, bmp) in self.session.patches() {
+            let sx = ix - px as i32;
+            let sy = iy - py as i32;
+            if sx >= 0 && sy >= 0 && sx < bmp.w as i32 && sy < bmp.h as i32 {
+                dst = over_px(dst, bmp.px[sy as usize * bmp.w + sx as usize]);
+            }
+        }
+        if let Some((px, py, bmp)) = self.session.pending_magnifier_patch(base) {
+            let sx = ix - px as i32;
+            let sy = iy - py as i32;
+            if sx >= 0 && sy >= 0 && sx < bmp.w as i32 && sy < bmp.h as i32 {
+                dst = over_px(dst, bmp.px[sy as usize * bmp.w + sx as usize]);
+            }
+        }
+        let ink = self.session.ink_layer();
+        dst = over_px(dst, ink.px[iy as usize * ink.w + ix as usize]);
+        if let Some((ox, oy, scratch)) = self.session.pending_scratch() {
+            let sx = ix - ox;
+            let sy = iy - oy;
+            if sx >= 0 && sy >= 0 && sx < scratch.w as i32 && sy < scratch.h as i32 {
+                dst = over_px(dst, scratch.px[sy as usize * scratch.w + sx as usize]);
+            }
+        }
+        dst | 0xFF00_0000
+    }
+
     // ───────────── Canvas Pointer ─────────────
 
-    pub(super) fn press(&mut self, p: (f64, f64), view: &View, form: &mut Form) {
+    pub(super) fn press(
+        &mut self,
+        p: (f64, f64),
+        view: &View,
+        mods: GestureMods,
+        clicks: u32,
+        form: &mut Form,
+    ) {
         self.open_popup = None;
+        self.more_hovered_open = false;
         let at = view.to_image(p);
+        self.last_cursor_img = (at.0.floor() as i32, at.1.floor() as i32);
+        if self.eyedropper {
+            let sampled = self.sample_composite_px(self.last_cursor_img.0, self.last_cursor_img.1);
+            self.custom = sampled;
+            self.session.set_custom_color(sampled);
+            self.eyedropper = false;
+            self.open_popup = Some(OpenPopup::ColorPicker);
+            self.sync_picker_controls(form, true);
+            self.sync_form(form);
+            return;
+        }
         let tol = HANDLE_SCREEN / view.zoom.max(0.01);
         self.press_screen = Some(p);
-        self.session.press(at, tol, &mut *self.raster);
+        self.session
+            .press_with_mods(at, tol, mods, clicks, &mut *self.raster);
         self.sync_form(form);
     }
 
-    pub(super) fn drag_to(&mut self, p: (f64, f64), view: &View, constrained: bool) -> bool {
+    pub(super) fn drag_to(&mut self, p: (f64, f64), view: &View, mods: GestureMods) -> bool {
+        let at = view.to_image(p);
+        self.last_cursor_img = (at.0.floor() as i32, at.1.floor() as i32);
         if !self.session.interacting() {
             return false;
         }
-        let at = view.to_image(p);
         let moved = self
             .press_screen
             .map(|from| (p.0 - from.0).hypot(p.1 - from.1))
             .unwrap_or(f64::MAX);
-        self.session.drag_to_with(at, moved, constrained);
+        self.session
+            .drag_to_with_mods(at, moved, mods, &mut *self.raster);
         true
     }
 
@@ -1174,21 +1475,32 @@ impl State {
     }
 
     pub(super) fn right_click(&mut self, form: &mut Form) {
+        if self.eyedropper {
+            self.eyedropper = false;
+            self.sync_form(form);
+            return;
+        }
         self.open_popup = None;
+        self.more_hovered_open = false;
         let base = self.pic.frames[0].pyr.base();
         self.session.refresh_magnifier(base);
         self.session.right_click();
         self.sync_form(form);
     }
 
-    pub(super) fn wheel(&mut self, steps: f64, form: &mut Form) -> bool {
+    pub(super) fn wheel_with(&mut self, steps: f64, shift: bool, form: &mut Form) -> bool {
         self.wheel_acc += steps;
         let rung = self.wheel_acc.trunc() as i32;
         if rung == 0 {
             return true;
         }
         self.wheel_acc -= rung as f64;
-        self.session.param_step_text(rung, &mut *self.raster);
+        if shift && self.session.has_selected() {
+            let base = self.pic.frames[0].pyr.base();
+            self.session.scale_selected(rung, &mut *self.raster, base);
+        } else {
+            self.session.param_step_text(rung, &mut *self.raster);
+        }
         self.refresh_mag();
         self.sync_form(form);
         true
@@ -1199,6 +1511,9 @@ impl State {
     }
 
     pub(super) fn cursor(&self, p: (f64, f64), view: &View) -> CursorIcon {
+        if self.eyedropper || self.alt_held {
+            return CursorIcon::Crosshair;
+        }
         let at = view.to_image(p);
         let tol = HANDLE_SCREEN / view.zoom.max(0.01);
         match self.session.cursor_hit(at, tol) {
@@ -1209,16 +1524,26 @@ impl State {
             CursorHint::ResizeNeSw => CursorIcon::NeswResize,
             CursorHint::ResizeNs => CursorIcon::NsResize,
             CursorHint::ResizeEw => CursorIcon::EwResize,
+            CursorHint::Rotate => CursorIcon::Grab,
         }
     }
 
     /// Context-sensitive shortcut badges for the bottom-left mode hint card (#84 / #82).
     pub(super) fn mode_hints(&self) -> Vec<HintItem> {
         let mp = mod_prefix();
+        if self.eyedropper || self.alt_held {
+            return vec![
+                HintItem::new("Shift", tr("HEX / RGB")),
+                HintItem::new("C", tr("复制色值")),
+                HintItem::new("W/A/S/D", tr("微移光标")),
+                HintItem::new("Esc", tr("退出取色")),
+            ];
+        }
         if self.session.text_editing() {
             return vec![
                 HintItem::new("Enter", tr("换行")),
                 HintItem::new("Esc", tr("完成输入")),
+                HintItem::new(format!("{mp}A/C/X/V"), tr("选择/剪贴")),
                 HintItem::new(format!("{mp}B/I/O/H"), tr("样式")),
                 HintItem::new(tr("[ ] / 滚轮"), tr("字号")),
             ];
@@ -1237,7 +1562,7 @@ impl State {
             }
             CoreTool::Pen => {
                 items.push(HintItem::new("L", tr("线型")));
-                items.push(HintItem::new(tr("[ ] / 滚轮"), tr("粗细")));
+                items.push(HintItem::new(tr("Shift"), tr("画直线")));
             }
             CoreTool::Marker => {
                 items.push(HintItem::new("Tab", tr("画笔/矩形/椭圆")));
@@ -1254,10 +1579,10 @@ impl State {
             }
             CoreTool::Counter => {
                 items.push(HintItem::new("Tab", tr("圆标样式")));
-                items.push(HintItem::new(tr("[ ] / 滚轮"), tr("序号")));
+                items.push(HintItem::new(tr("+ - / 滚轮"), tr("大小/序号")));
             }
             CoreTool::Magnifier => {
-                items.push(HintItem::new("Tab / F / L", tr("形状/边框/连线")));
+                items.push(HintItem::new("Tab/F/S/L", tr("形状/边框/平滑/连线")));
                 items.push(HintItem::new(tr("[ ] / 滚轮"), tr("倍率")));
             }
             CoreTool::Eraser => {
@@ -1265,16 +1590,17 @@ impl State {
                 items.push(HintItem::new(tr("[ ] / 滚轮"), tr("粗细")));
             }
         }
-        if self.session.tool().uses_color() {
-            items.push(HintItem::new("C", tr("换色")));
-        }
+        items.push(HintItem::new("Alt", tr("像素放大镜")));
         items.push(HintItem::new(format!("{mp}Z/Y"), tr("撤销/重做")));
         items.push(HintItem::new("Esc", tr("退出")));
         items
     }
 
     pub(super) fn ring_visible(&self) -> bool {
-        self.session.shows_brush_ring() || self.session.polyline_so_far().is_some()
+        self.alt_held
+            || self.eyedropper
+            || self.session.shows_brush_ring()
+            || self.session.polyline_so_far().is_some()
     }
 
     // ───────────── Canvas Keyboard & IME ─────────────
@@ -1287,9 +1613,46 @@ impl State {
     ) -> Option<Event> {
         use crate::annotate::TextKey;
         use form::Key as K;
+
+        // Alt / Eyedropper color copy shortcut (`C`).
+        if (mods.alt || self.eyedropper) && matches!(key, K::Char('c') | K::Char('C')) {
+            let px = self.sample_composite_px(self.last_cursor_img.0, self.last_cursor_img.1);
+            let code = if self.loupe_rgb {
+                format!("{}, {}, {}", (px >> 16) & 255, (px >> 8) & 255, px & 255)
+            } else {
+                format!("#{}", super::hex_digits_of(px).to_ascii_uppercase())
+            };
+            let _ = clipboard::put_text(0, &code);
+            return Some(Event::None);
+        }
+
         if self.session.text_editing() {
             if mods.ctrl && !mods.alt {
                 match key {
+                    K::Char('a') | K::Char('A') => {
+                        self.session.text_select_all();
+                        return Some(Event::None);
+                    }
+                    K::Char('c') | K::Char('C') => {
+                        if let Some(txt) = self.session.text_copy() {
+                            let _ = clipboard::put_text(0, &txt);
+                        }
+                        return Some(Event::None);
+                    }
+                    K::Char('x') | K::Char('X') => {
+                        if let Some(txt) = self.session.text_cut(&mut *self.raster) {
+                            let _ = clipboard::put_text(0, &txt);
+                        }
+                        self.sync_form(form);
+                        return Some(Event::None);
+                    }
+                    K::Char('v') | K::Char('V') => {
+                        if let Ok(Some(txt)) = clipboard::get_text(0) {
+                            self.session.text_paste(&txt, &mut *self.raster);
+                            self.sync_form(form);
+                        }
+                        return Some(Event::None);
+                    }
                     K::Char('b') | K::Char('B') => {
                         self.session.toggle_text_bold();
                         self.sync_form(form);
@@ -1337,7 +1700,7 @@ impl State {
                 _ => None,
             };
             if let Some(tk) = tk {
-                self.session.text_key(tk, &mut *self.raster);
+                self.session.text_key_ext(tk, mods.shift, &mut *self.raster);
                 return Some(Event::None);
             }
             if let K::Char(c) = key {
@@ -1355,12 +1718,28 @@ impl State {
         }
 
         if mods.alt {
-            return None;
+            // Allow W/A/S/D 1px cursor nudge while holding Alt for the loupe.
+            return match key {
+                K::Char('w') | K::Char('W') => Some(Event::Button("nudge_up")),
+                K::Char('a') | K::Char('A') => Some(Event::Button("nudge_left")),
+                K::Char('s') | K::Char('S') => Some(Event::Button("nudge_down")),
+                K::Char('d') | K::Char('D') => Some(Event::Button("nudge_right")),
+                _ => None,
+            };
         }
         if mods.ctrl {
             match key {
+                K::Char(c) if ('1'..='9').contains(&c) => {
+                    self.open_popup = None;
+                    let digit = c.to_digit(10).unwrap_or(1);
+                    if let Some(tool) = CoreTool::from_digit(digit) {
+                        self.session.set_tool(tool);
+                        self.sync_form(form);
+                    }
+                    return Some(Event::None);
+                }
                 K::Char('z') | K::Char('Z') if mods.shift => {
-                    self.session.redo();
+                    self.session.clear_all();
                     self.sync_form(form);
                     return Some(Event::None);
                 }
@@ -1372,6 +1751,17 @@ impl State {
                 }
                 K::Char('y') | K::Char('Y') => {
                     self.session.redo();
+                    self.sync_form(form);
+                    return Some(Event::None);
+                }
+                K::Char('c') | K::Char('C') if mods.shift => {
+                    let base = self.pic.frames[0].pyr.base();
+                    self.session.yank_selected(base);
+                    return Some(Event::None);
+                }
+                K::Char('v') | K::Char('V') if mods.shift => {
+                    let base = self.pic.frames[0].pyr.base();
+                    self.session.paste_selected(base);
                     self.sync_form(form);
                     return Some(Event::None);
                 }
@@ -1400,6 +1790,18 @@ impl State {
                 _ => return None,
             }
         }
+
+        // Fine 1px cursor nudge during eyedropper or active drag.
+        if self.eyedropper || self.session.interacting() {
+            match key {
+                K::Char('w') | K::Char('W') => return Some(Event::Button("nudge_up")),
+                K::Char('a') | K::Char('A') => return Some(Event::Button("nudge_left")),
+                K::Char('s') | K::Char('S') => return Some(Event::Button("nudge_down")),
+                K::Char('d') | K::Char('D') => return Some(Event::Button("nudge_right")),
+                _ => {}
+            }
+        }
+
         match key {
             K::Char(c) if ('1'..='9').contains(&c) => {
                 self.open_popup = None;
@@ -1408,6 +1810,36 @@ impl State {
                     self.session.set_tool(tool);
                     self.sync_form(form);
                 }
+                Some(Event::None)
+            }
+            K::Char('b') | K::Char('B') => {
+                self.open_popup = None;
+                self.session.set_tool(CoreTool::Pen);
+                self.sync_form(form);
+                Some(Event::None)
+            }
+            K::Char('t') | K::Char('T') => {
+                self.open_popup = None;
+                self.session.set_tool(CoreTool::Text);
+                self.sync_form(form);
+                Some(Event::None)
+            }
+            K::Char('e') | K::Char('E') => {
+                self.open_popup = None;
+                self.session.set_tool(CoreTool::Eraser);
+                self.sync_form(form);
+                Some(Event::None)
+            }
+            K::Char('n') | K::Char('N') => {
+                self.open_popup = None;
+                self.session.set_tool(CoreTool::Counter);
+                self.sync_form(form);
+                Some(Event::None)
+            }
+            K::Char('s') | K::Char('S') if self.session.tool() == CoreTool::Magnifier => {
+                self.session.toggle_mag_smooth();
+                self.refresh_mag();
+                self.sync_form(form);
                 Some(Event::None)
             }
             K::Char('c') | K::Char('C') => {
@@ -1439,6 +1871,49 @@ impl State {
             K::Char('}') => {
                 self.session.secondary_step(1, &mut *self.raster);
                 self.refresh_mag();
+                self.sync_form(form);
+                Some(Event::None)
+            }
+            K::Char('+') | K::Char('=') => {
+                let base = self.pic.frames[0].pyr.base();
+                if self.session.has_selected() {
+                    self.session.scale_selected(1, &mut *self.raster, base);
+                } else {
+                    self.session.param_step_text(1, &mut *self.raster);
+                }
+                self.refresh_mag();
+                self.sync_form(form);
+                Some(Event::None)
+            }
+            K::Char('-') | K::Char('_') => {
+                let base = self.pic.frames[0].pyr.base();
+                if self.session.has_selected() {
+                    self.session.scale_selected(-1, &mut *self.raster, base);
+                } else {
+                    self.session.param_step_text(-1, &mut *self.raster);
+                }
+                self.refresh_mag();
+                self.sync_form(form);
+                Some(Event::None)
+            }
+            K::Delete | K::Backspace => {
+                if self.session.delete_selected() {
+                    self.sync_form(form);
+                    Some(Event::None)
+                } else {
+                    None
+                }
+            }
+            K::Left | K::Right | K::Up | K::Down if self.session.has_selected() => {
+                let step = if mods.shift { 10.0 } else { 1.0 };
+                let (dx, dy) = match key {
+                    K::Left => (-step, 0.0),
+                    K::Right => (step, 0.0),
+                    K::Up => (0.0, -step),
+                    _ => (0.0, step),
+                };
+                let base = self.pic.frames[0].pyr.base();
+                self.session.nudge_selected(dx, dy, base);
                 self.sync_form(form);
                 Some(Event::None)
             }
@@ -1504,7 +1979,14 @@ impl State {
                 Some(Event::None)
             }
             K::Escape => {
+                if self.eyedropper {
+                    self.eyedropper = false;
+                    self.sync_form(form);
+                    return Some(Event::None);
+                }
                 if self.open_popup.take().is_some() {
+                    self.more_hovered_open = false;
+                    self.output_color_target = 0;
                     self.sync_form(form);
                     return Some(Event::None);
                 }
@@ -1544,13 +2026,15 @@ impl State {
 
     // ───────────── Flatten & Canvas Overlay Paint ─────────────
 
-    pub(super) fn take_flattened(&mut self) -> Option<EditOp> {
+    pub(super) fn take_flattened_with_shadow(&mut self, force_shadow: bool) -> Option<EditOp> {
         let base = self.pic.frames[0].pyr.base();
         self.session.refresh_magnifier(base);
-        self.session.flatten().map(EditOp::AnnotateSheet)
+        self.session
+            .flatten_with_shadow(force_shadow)
+            .map(EditOp::AnnotateSheet)
     }
 
-    pub(super) fn paint(&self, c: &mut Canvas, view: &View, _form: &Form, cursor: (i32, i32)) {
+    pub(super) fn paint(&mut self, c: &mut Canvas, view: &View, _form: &Form, cursor: (i32, i32)) {
         let place = pikna_raster::Placement {
             ox: view.ox,
             oy: view.oy,
@@ -1592,13 +2076,13 @@ impl State {
         if let Some((ox, oy, scratch)) = self.session.pending_scratch() {
             pikna_raster::draw_overlay(c.buf, c.w, c.h, &scratch, (ox, oy), place, quality);
         }
+        let xy = |p: (f64, f64)| {
+            (
+                (view.ox + p.0 * view.zoom).round() as i32,
+                (view.oy + p.1 * view.zoom).round() as i32,
+            )
+        };
         if let Some(points) = self.session.polyline_so_far() {
-            let xy = |p: (f64, f64)| {
-                (
-                    (view.ox + p.0 * view.zoom).round() as i32,
-                    (view.oy + p.1 * view.zoom).round() as i32,
-                )
-            };
             let thick = (self.session.width() as f64 * view.zoom).max(1.0).round() as usize;
             for pair in points.windows(2) {
                 c.line(xy(pair[0]), xy(pair[1]), thick, self.session.color());
@@ -1627,22 +2111,70 @@ impl State {
             };
             stroke_rect(c, sx, sy, sw, sh, edge);
         }
-        // Snipaste-style fine hollow 6×6 square handles (1px white outer + 1px dark inner)
-        // so sharp arrow tips and corners stay crisp and unobstructed.
-        let mag_src = self.session.magnifier_source_handle();
-        let handles = self.session.pending_handles();
-        for (idx, handle) in handles.iter().enumerate() {
-            let hx = (view.ox + handle.0 * view.zoom).round() as i32;
-            let hy = (view.oy + handle.1 * view.zoom).round() as i32;
-            let is_source = mag_src.is_some() && idx == 8;
-            if is_source {
-                let s = 7i32;
-                c.fill_rect(hx - s / 2, hy - s / 2, s as usize, s as usize, 0xFFFF_6D00);
-                stroke_rect(c, hx - s / 2, hy - s / 2, s, s, 0xFF00_0000);
-            } else {
-                let s = 6i32;
-                stroke_rect(c, hx - s / 2, hy - s / 2, s, s, 0xFFFF_FFFF);
-                stroke_rect(c, hx - s / 2 + 1, hy - s / 2 + 1, s - 2, s - 2, 0xFF1A_1A1A);
+
+        // Dashed rotated selection frame for active Text & Area annotations.
+        if let Some(corners) = self.session.pending_dashed_corners() {
+            for i in 0..4 {
+                draw_dashed_line(c, xy(corners[i]), xy(corners[(i + 1) % 4]));
+            }
+        }
+
+        // Selected text highlight inside active text editing session.
+        if let Some(ts) = self.session.text_session() {
+            if let Some((sel_a, sel_b)) = ts.selected_range() {
+                if sel_a < sel_b {
+                    let size = f64::from(self.session.font_size());
+                    let ch_w = size * 0.6;
+                    let ln_h = size * 1.25;
+                    for (line_idx, (l0, l1)) in ts.line_ranges().into_iter().enumerate() {
+                        let lo = sel_a.max(l0);
+                        let hi = sel_b.min(l1);
+                        if lo < hi {
+                            let sx0 = view.ox + (ts.anchor.0 + (lo - l0) as f64 * ch_w) * view.zoom;
+                            let sy0 = view.oy + (ts.anchor.1 + line_idx as f64 * ln_h) * view.zoom;
+                            let sw =
+                                ((hi - lo) as f64 * ch_w * view.zoom).round().max(2.0) as usize;
+                            let sh = (ln_h * view.zoom).round().max(6.0) as usize;
+                            let sw_c = sw.min(c.w.max(1));
+                            let sh_c = sh.min(c.h.max(1));
+                            let mask = vec![0x55u8; sw_c * sh_c];
+                            c.blit_mask(
+                                sx0.round() as i32,
+                                sy0.round() as i32,
+                                sw_c,
+                                sh_c,
+                                &mask,
+                                0xFF3B_82F6,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        // Rotation handle stem (`|`) + handles (circular `●` rotate, orange source, 6×6 hollow resize).
+        let stem_img = ROTATE_STEM_SCREEN / view.zoom.max(0.01);
+        if let Some((base_pt, top_pt)) = self.session.pending_rotate_stem(stem_img) {
+            c.line(xy(base_pt), xy(top_pt), 1, 0xFFFF_FFFF);
+        }
+        let handles = self.session.pending_handles_meta(stem_img);
+        for (kind, handle) in &handles {
+            let (hx, hy) = xy(*handle);
+            match kind {
+                HandleKind::Rotate => {
+                    fill_disc(c, hx, hy, 5.0, c.theme.primary_bg);
+                    fill_disc(c, hx, hy, 3.6, 0xFFFF_FFFF);
+                }
+                HandleKind::MagSource => {
+                    let s = 7i32;
+                    c.fill_rect(hx - s / 2, hy - s / 2, s as usize, s as usize, 0xFFFF_6D00);
+                    stroke_rect(c, hx - s / 2, hy - s / 2, s, s, 0xFF00_0000);
+                }
+                _ => {
+                    let s = 6i32;
+                    stroke_rect(c, hx - s / 2, hy - s / 2, s, s, 0xFFFF_FFFF);
+                    stroke_rect(c, hx - s / 2 + 1, hy - s / 2 + 1, s - 2, s - 2, 0xFF1A_1A1A);
+                }
             }
         }
         if let Some((x, y)) = self.session.text_caret_hint() {
@@ -1656,7 +2188,13 @@ impl State {
                 c.fill_rect(sx + 1, sy, 1, h, 0xFF00_0000);
             }
         }
-        if self.session.shows_brush_ring() {
+        if self.alt_held || self.eyedropper {
+            let at = view.to_image((f64::from(cursor.0), f64::from(cursor.1)));
+            let (ix, iy) = (at.0.floor() as i32, at.1.floor() as i32);
+            if ix >= 0 && iy >= 0 && ix < base.w as i32 && iy < base.h as i32 {
+                self.paint_pixel_loupe(c, cursor, ix, iy);
+            }
+        } else if self.session.shows_brush_ring() {
             let radius = self.session.width() as f64 / 2.0 * view.zoom;
             let color = if !self.session.tool().uses_color() {
                 0xFFFF_FFFF
@@ -1666,6 +2204,88 @@ impl State {
             crate::ui::canvas::ring(c, cursor.0, cursor.1, radius, color);
         }
     }
+
+    /// Snipaste-style `11×11` pixel-grid loupe with coordinates and HEX/RGB readout.
+    fn paint_pixel_loupe(&mut self, c: &mut Canvas, cursor: (i32, i32), ix: i32, iy: i32) {
+        let cell = 10i32;
+        let grid_px = 11 * cell;
+        let foot_h = 40i32;
+        let card_w = grid_px + 2;
+        let card_h = grid_px + 2 + foot_h;
+        let mut x0 = cursor.0 + 18;
+        let mut y0 = cursor.1 + 18;
+        if x0 + card_w > c.w as i32 - 4 {
+            x0 = cursor.0 - card_w - 18;
+        }
+        if y0 + card_h > c.h as i32 - 4 {
+            y0 = cursor.1 - card_h - 18;
+        }
+        x0 = x0.max(4);
+        y0 = y0.max(4);
+
+        c.fill_rect(x0, y0, card_w as usize, card_h as usize, 0xFF1E_1E1E);
+        for gy in 0..11i32 {
+            for gx in 0..11i32 {
+                let col = self.sample_composite_px(ix + gx - 5, iy + gy - 5);
+                c.fill_rect(
+                    x0 + 1 + gx * cell,
+                    y0 + 1 + gy * cell,
+                    cell as usize,
+                    cell as usize,
+                    col,
+                );
+            }
+        }
+        // Subtle 1px grid lines.
+        for g in 1..11i32 {
+            c.fill_rect(x0 + 1 + g * cell, y0 + 1, 1, grid_px as usize, 0xFF33_3333);
+            c.fill_rect(x0 + 1, y0 + 1 + g * cell, grid_px as usize, 1, 0xFF33_3333);
+        }
+        // Highlight center pixel `(5, 5)`.
+        let cx = x0 + 1 + 5 * cell;
+        let cy = y0 + 1 + 5 * cell;
+        stroke_rect(c, cx - 1, cy - 1, cell + 2, cell + 2, 0xFFFF_FFFF);
+        stroke_rect(c, cx, cy, cell, cell, c.theme.primary_bg);
+        stroke_rect(c, x0, y0, card_w, card_h, c.theme.primary_bg);
+
+        let center_px = self.sample_composite_px(ix, iy);
+        let pos_txt = format!("({ix}, {iy})");
+        let col_txt = if self.loupe_rgb {
+            format!(
+                "{}, {}, {}",
+                (center_px >> 16) & 255,
+                (center_px >> 8) & 255,
+                center_px & 255
+            )
+        } else {
+            format!("#{}", super::hex_digits_of(center_px).to_ascii_uppercase())
+        };
+        let sw_x = x0 + 7;
+        let sw_y = y0 + grid_px + 9;
+        c.fill_rect(sw_x, sw_y, 12, 12, center_px);
+        stroke_rect(c, sw_x, sw_y, 12, 12, 0xFF88_8888);
+        self.raster
+            .draw(c, x0 + 25, y0 + grid_px + 5, &pos_txt, 11, 0xFFCC_CCCC);
+        self.raster
+            .draw(c, x0 + 25, y0 + grid_px + 20, &col_txt, 11, 0xFFFF_FFFF);
+    }
+}
+
+fn over_px(dst: u32, src: u32) -> u32 {
+    let sa = src >> 24;
+    if sa == 0 {
+        return dst;
+    }
+    if sa == 255 {
+        return src;
+    }
+    let inv = 255 - sa;
+    let mix = |shift: u32| {
+        let s = (src >> shift) & 255;
+        let d = (dst >> shift) & 255;
+        (s + (d * inv + 127) / 255).min(255)
+    };
+    (mix(24) << 24) | (mix(16) << 16) | (mix(8) << 8) | mix(0)
 }
 
 fn stroke_rect(c: &mut Canvas, x: i32, y: i32, w: i32, h: i32, color: u32) {
@@ -1673,6 +2293,48 @@ fn stroke_rect(c: &mut Canvas, x: i32, y: i32, w: i32, h: i32, color: u32) {
     c.fill_rect(x, y + h - 1, w.max(1) as usize, 1, color);
     c.fill_rect(x, y, 1, h.max(1) as usize, color);
     c.fill_rect(x + w - 1, y, 1, h.max(1) as usize, color);
+}
+
+fn draw_dashed_line(c: &mut Canvas, a: (i32, i32), b: (i32, i32)) {
+    let dx = (b.0 - a.0) as f64;
+    let dy = (b.1 - a.1) as f64;
+    let len = dx.hypot(dy);
+    if len < 1.0 {
+        return;
+    }
+    let step = 5.0;
+    let mut t = 0.0;
+    let mut white = true;
+    while t < len {
+        let t1 = (t + step).min(len);
+        let p0 = (
+            (a.0 as f64 + dx * t / len).round() as i32,
+            (a.1 as f64 + dy * t / len).round() as i32,
+        );
+        let p1 = (
+            (a.0 as f64 + dx * t1 / len).round() as i32,
+            (a.1 as f64 + dy * t1 / len).round() as i32,
+        );
+        c.line(p0, p1, 1, if white { 0xFFFF_FFFF } else { 0xFF1A_1A1A });
+        t += step;
+        white = !white;
+    }
+}
+
+fn fill_disc(c: &mut Canvas, cx: i32, cy: i32, r: f32, color: u32) {
+    let x0 = (cx as f32 - r - 1.0).floor() as i32;
+    let y0 = (cy as f32 - r - 1.0).floor() as i32;
+    let side = ((r + 1.0) * 2.0).ceil() as usize;
+    let mut mask = vec![0u8; side * side];
+    for yy in 0..side {
+        for xx in 0..side {
+            let px = (x0 + xx as i32) as f32;
+            let py = (y0 + yy as i32) as f32;
+            let d = (px - cx as f32).hypot(py - cy as f32);
+            mask[yy * side + xx] = ((r + 0.5 - d).clamp(0.0, 1.0) * 255.0).round() as u8;
+        }
+    }
+    c.blit_mask(x0, y0, side, side, &mask, color);
 }
 
 pub(super) fn rgb_to_hsv(argb: u32) -> (f64, f64, f64) {
@@ -1760,12 +2422,9 @@ impl Tool {
         self.annotate_canvas_event(key, mods).is_some()
     }
 
+    #[cfg(test)]
     pub(super) fn annotate_wheel(&mut self, steps: f64) -> bool {
-        let super::State::Annotate(state) = &mut self.state else {
-            return false;
-        };
-        state.wheel(steps, &mut self.form);
-        true
+        self.annotate_wheel_with(steps, false)
     }
 
     pub(super) fn annotate_right_click(&mut self) -> bool {
@@ -1810,10 +2469,7 @@ impl Tool {
     }
 
     pub(super) fn take_session_edit(&mut self) -> Option<EditOp> {
-        match &mut self.state {
-            super::State::Annotate(s) => s.take_flattened(),
-            _ => None,
-        }
+        self.take_session_edit_with_shadow(false)
     }
 }
 

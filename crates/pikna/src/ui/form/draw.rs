@@ -218,6 +218,71 @@ pub(crate) fn draw_drop_visual(
     }
 }
 
+/// Draw a subtle 4×4 transparency checkerboard behind translucent color swatches.
+pub(crate) fn draw_checker_rect(c: &mut Canvas, r: Rect, cell: i32) {
+    let cell = cell.max(2);
+    let mut y = r.y;
+    let mut ry = 0i32;
+    while y < r.bottom() {
+        let ch = cell.min(r.bottom() - y);
+        let mut x = r.x;
+        let mut rx = 0i32;
+        while x < r.right() {
+            let cw = cell.min(r.right() - x);
+            let col = if (rx + ry) % 2 == 0 {
+                0xFFFF_FFFF
+            } else {
+                0xFFCC_CCCC
+            };
+            c.fill_rect(x, y, u(cw), u(ch), col);
+            x += cell;
+            rx += 1;
+        }
+        y += cell;
+        ry += 1;
+    }
+}
+
+/// Draw an ARGB straight-alpha color over `r` (showing checkerboard when translucent).
+pub(crate) fn draw_alpha_swatch(c: &mut Canvas, r: Rect, argb: u32) {
+    let a = (argb >> 24) & 0xFF;
+    if a < 0xFF {
+        draw_checker_rect(c, r, 4);
+        let inv = 255 - a;
+        let sr = (argb >> 16) & 0xFF;
+        let sg = (argb >> 8) & 0xFF;
+        let sb = argb & 0xFF;
+        let cell = 4i32;
+        let mut y = r.y;
+        let mut ry = 0i32;
+        while y < r.bottom() {
+            let ch = cell.min(r.bottom() - y);
+            let mut x = r.x;
+            let mut rx = 0i32;
+            while x < r.right() {
+                let cw = cell.min(r.right() - x);
+                let bg = if (rx + ry) % 2 == 0 { 255u32 } else { 204u32 };
+                let rr = (sr * a + bg * inv + 127) / 255;
+                let gg = (sg * a + bg * inv + 127) / 255;
+                let bb = (sb * a + bg * inv + 127) / 255;
+                c.fill_rect(
+                    x,
+                    y,
+                    u(cw),
+                    u(ch),
+                    0xFF00_0000 | (rr << 16) | (gg << 8) | bb,
+                );
+                x += cell;
+                rx += 1;
+            }
+            y += cell;
+            ry += 1;
+        }
+    } else {
+        c.fill_rect(r.x, r.y, u(r.w), u(r.h), argb | 0xFF00_0000);
+    }
+}
+
 /// Draw Snipaste's iconic tiny rainbow triangle in the bottom-right corner of the
 /// Current Color box to afford opening the full 2D color picker.
 fn draw_rainbow_corner(c: &mut Canvas, r: Rect) {
@@ -957,8 +1022,8 @@ impl Form {
                     ..
                 } => {
                     if ci == 0 {
-                        // Large Current Color box + Snipaste's rainbow bottom-right corner indicator.
-                        c.fill_rect(r.x, r.y, u(r.w), u(r.h), *current | 0xFF00_0000);
+                        // Large Current Color box (checkerboard when translucent) + rainbow corner indicator.
+                        draw_alpha_swatch(c, r, *current);
                         draw_rainbow_corner(c, r);
                         let edge = if *picker_open || hovered {
                             theme.primary_bg
@@ -970,7 +1035,8 @@ impl Form {
                         let on = *selected == Some(ci - 1);
                         let sw = Rect::new(r.x + 1, r.y + 1, (r.w - 2).max(1), (r.h - 2).max(1));
                         c.fill_rect(sw.x, sw.y, u(sw.w), u(sw.h), col | 0xFF00_0000);
-                        if on {
+                        let dragging_from = matches!(self.drag, Some(Drag::PaletteSwatch { field, from, .. }) if field == i && from == ci - 1);
+                        if on || dragging_from {
                             let inner_edge = pikna_raster::auto_outline(col);
                             outline(c, sw, 0, 1, inner_edge);
                             outline(c, r, 0, 1, theme.primary_bg);

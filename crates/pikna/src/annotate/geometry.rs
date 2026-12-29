@@ -1,15 +1,37 @@
-//! Hit-testing, resize handles, cursor hints, and Shift constraint geometry for pending items.
+//! Hit-testing, resize/rotation/tail/vertex handles, cursor hints, and drawing modifiers.
 
-use super::{Ink, Pending, PendingMagnifier};
+use std::f64::consts::FRAC_PI_4;
+
+use super::{AreaWireKind, Ink, Op, Pending, PendingArea, PendingMagnifier};
+
+/// Modifier keys held during a canvas pointer gesture (Snipaste UX parity).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct GestureMods {
+    pub shift: bool,
+    pub ctrl: bool,
+    pub space: bool,
+}
+
+/// Semantic kind of an interactive handle rendered around a pending annotation.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum HandleKind {
+    /// Box corner (`0..4`: TL, TR, BR, BL) or edge midpoint (`4..8`: T, R, B, L), or Line end (`0, 1`).
+    Resize(usize),
+    /// Circular top stem rotation handle (`●`).
+    Rotate,
+    /// Magnifier source anchor square (orange).
+    MagSource,
+    /// Individual polyline vertex handle.
+    PolyVertex(usize),
+    /// Counter callout pointer tail tip.
+    CounterTail,
+}
 
 /// Hit result against an active pending annotation.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Hit {
-    /// Pressed a handle (`0..8` resize/endpoint handles, or `8` for magnifier source anchor).
-    Handle(usize),
-    /// Pressed the body of the annotation (drag moves it).
+    Handle(HandleKind),
     Body,
-    /// Outside the pending annotation (starts a new stroke/shape).
     Miss,
 }
 
@@ -23,73 +45,306 @@ pub enum CursorHint {
     ResizeNeSw,
     ResizeNs,
     ResizeEw,
+    Rotate,
 }
 
-/// Handle positions in image coordinates for any pending annotation.
-///
-/// - Line/Arrow: `0` = start, `1` = end.
-/// - Rect/Ellipse: `0..4` = TL, TR, BR, BL corners; `4..8` = T, R, B, L edge midpoints.
-/// - Magnifier: `0..8` = lens box handles, `8` = magnified source anchor center.
-/// - Counter/Text/Stroke: empty (body-drag only).
-pub fn handles(pending: &Pending) -> Vec<(f64, f64)> {
+/// Stem length (in image pixels) above a box's top-center edge for the rotation handle.
+#[cfg(test)]
+pub const ROTATE_STEM_PX: f64 = 22.0;
+
+/// Rotate point `(px, py)` around `(cx, cy)` by `angle` radians (clockwise, Y-down).
+pub fn rotate_pt(px: f64, py: f64, cx: f64, cy: f64, angle: f64) -> (f64, f64) {
+    if angle.abs() < 1e-6 {
+        return (px, py);
+    }
+    let (s, c) = angle.sin_cos();
+    let dx = px - cx;
+    let dy = py - cy;
+    (cx + dx * c - dy * s, cy + dx * s + dy * c)
+}
+
+/// Transform point `(px, py)` into unrotated local space centered at `(cx, cy)`.
+pub fn unrotate_local(px: f64, py: f64, cx: f64, cy: f64, angle: f64) -> (f64, f64) {
+    if angle.abs() < 1e-6 {
+        return (px - cx, py - cy);
+    }
+    let (s, c) = angle.sin_cos();
+    let dx = px - cx;
+    let dy = py - cy;
+    (dx * c + dy * s, -dx * s + dy * c)
+}
+
+/// Axis-aligned bounding box `(x, y, w, h)` enclosing a rotated box.
+pub fn rotated_aabb(x: f64, y: f64, w: f64, h: f64, angle: f64) -> (f64, f64, f64, f64) {
+    if angle.abs() < 1e-6 {
+        return (x, y, w, h);
+    }
+    let cx = x + w / 2.0;
+    let cy = y + h / 2.0;
+    let hx = w / 2.0;
+    let hy = h / 2.0;
+    let (s, c) = angle.sin_cos();
+    let ex = hx * c.abs() + hy * s.abs();
+    let ey = hx * s.abs() + hy * c.abs();
+    (cx - ex, cy - ey, ex * 2.0, ey * 2.0)
+}
+
+/// Handle descriptors `(kind, image_pos)` for any pending annotation.
+pub fn handles_meta(pending: &Pending, stem: f64) -> Vec<(HandleKind, (f64, f64))> {
+    let stem = stem.max(12.0);
     match pending {
-        Pending::Shape { ink, .. } => ink_handles(ink),
-        Pending::Text { .. } => Vec::new(),
+        Pending::Shape { ink, .. } => ink_handles_meta(ink, stem),
+        Pending::Text { ink, .. } => {
+            if let Ink::Text {
+                x,
+                y,
+                w,
+                h,
+                angle,
+                size,
+                ..
+            } = ink
+            {
+                let tw = (*w as f64).max(f64::from(*size) * 0.6);
+                let th = (*h as f64).max(f64::from(*size) * 1.25);
+                let (bx, by) = (*x as f64, *y as f64);
+                let (cx, cy) = (bx + tw / 2.0, by + th / 2.0);
+                let mut out = vec![
+                    (HandleKind::Resize(0), rotate_pt(bx, by, cx, cy, *angle)),
+                    (
+                        HandleKind::Resize(1),
+                        rotate_pt(bx + tw, by, cx, cy, *angle),
+                    ),
+                    (
+                        HandleKind::Resize(2),
+                        rotate_pt(bx + tw, by + th, cx, cy, *angle),
+                    ),
+                    (
+                        HandleKind::Resize(3),
+                        rotate_pt(bx, by + th, cx, cy, *angle),
+                    ),
+                ];
+                out.push((HandleKind::Rotate, rotate_pt(cx, by - stem, cx, cy, *angle)));
+                out
+            } else {
+                Vec::new()
+            }
+        }
         Pending::Magnifier(m) => {
-            let mut h = rect_handles(m.x, m.y, m.w, m.h);
-            h.push(m.source);
-            h
+            let mut out = box_handles_meta(m.x, m.y, m.w, m.h, m.angle, stem);
+            out.push((HandleKind::MagSource, m.source));
+            out
         }
+        Pending::Area(a) => box_handles_meta(a.x, a.y, a.w, a.h, a.angle, stem),
     }
 }
 
-fn ink_handles(ink: &Ink) -> Vec<(f64, f64)> {
+/// Handle positions only (compat helper).
+#[cfg(test)]
+pub fn handles(pending: &Pending) -> Vec<(f64, f64)> {
+    handles_meta(pending, ROTATE_STEM_PX)
+        .into_iter()
+        .map(|(_, p)| p)
+        .collect()
+}
+
+fn ink_handles_meta(ink: &Ink, stem: f64) -> Vec<(HandleKind, (f64, f64))> {
     match ink {
-        Ink::Line { from, to, .. } => vec![*from, *to],
-        Ink::Rect { x, y, w, h, .. } | Ink::Ellipse { x, y, w, h, .. } => {
-            rect_handles(*x, *y, *w, *h)
+        Ink::Line { from, to, .. } => {
+            vec![(HandleKind::Resize(0), *from), (HandleKind::Resize(1), *to)]
         }
-        Ink::Stroke { .. } | Ink::Text { .. } | Ink::Counter { .. } => Vec::new(),
+        Ink::Rect {
+            x, y, w, h, angle, ..
+        }
+        | Ink::Ellipse {
+            x, y, w, h, angle, ..
+        } => box_handles_meta(*x, *y, *w, *h, *angle, stem),
+        Ink::Stroke {
+            points,
+            is_polyline: true,
+            ..
+        } => points
+            .iter()
+            .enumerate()
+            .map(|(i, &p)| (HandleKind::PolyVertex(i), p))
+            .collect(),
+        Ink::Counter { tail, .. } => {
+            if let Some(tip) = *tail {
+                vec![(HandleKind::CounterTail, tip)]
+            } else {
+                Vec::new()
+            }
+        }
+        Ink::Stroke { .. } | Ink::Text { .. } => Vec::new(),
     }
 }
 
-fn rect_handles(x: f64, y: f64, w: f64, h: f64) -> Vec<(f64, f64)> {
+fn box_handles_meta(
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    angle: f64,
+    stem: f64,
+) -> Vec<(HandleKind, (f64, f64))> {
     let (x0, y0, x1, y1) = (x, y, x + w, y + h);
-    let (mx, my) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
-    vec![
+    let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+    let pts = [
         (x0, y0),
         (x1, y0),
         (x1, y1),
         (x0, y1),
-        (mx, y0),
-        (x1, my),
-        (mx, y1),
-        (x0, my),
-    ]
+        (cx, y0),
+        (x1, cy),
+        (cx, y1),
+        (x0, cy),
+    ];
+    let mut out: Vec<(HandleKind, (f64, f64))> = pts
+        .iter()
+        .enumerate()
+        .map(|(i, &(px, py))| (HandleKind::Resize(i), rotate_pt(px, py, cx, cy, angle)))
+        .collect();
+    out.push((HandleKind::Rotate, rotate_pt(cx, y0 - stem, cx, cy, angle)));
+    out
+}
+
+/// Center `(cx, cy)` and rotation angle (if rotatable) for drawing the rotation stem line.
+pub fn rotate_stem_segment(pending: &Pending, stem: f64) -> Option<((f64, f64), (f64, f64))> {
+    let stem = stem.max(12.0);
+    let (x, y, w, h, angle) = match pending {
+        Pending::Shape {
+            ink:
+                Ink::Rect {
+                    x, y, w, h, angle, ..
+                }
+                | Ink::Ellipse {
+                    x, y, w, h, angle, ..
+                },
+            ..
+        } => (*x, *y, *w, *h, *angle),
+        Pending::Text {
+            ink:
+                Ink::Text {
+                    x,
+                    y,
+                    w,
+                    h,
+                    angle,
+                    size,
+                    ..
+                },
+            ..
+        } => (
+            *x as f64,
+            *y as f64,
+            (*w as f64).max(f64::from(*size) * 0.6),
+            (*h as f64).max(f64::from(*size) * 1.25),
+            *angle,
+        ),
+        Pending::Magnifier(m) => (m.x, m.y, m.w, m.h, m.angle),
+        Pending::Area(a) => (a.x, a.y, a.w, a.h, a.angle),
+        _ => return None,
+    };
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    Some((
+        rotate_pt(cx, y, cx, cy, angle),
+        rotate_pt(cx, y - stem, cx, cy, angle),
+    ))
+}
+
+/// Rotated 4 corners `(TL, TR, BR, BL)` for drawing the dashed bounding frame on pending text/areas.
+pub fn rotated_corners(pending: &Pending) -> Option<[(f64, f64); 4]> {
+    let (x, y, w, h, angle) = match pending {
+        Pending::Text {
+            ink:
+                Ink::Text {
+                    x,
+                    y,
+                    w,
+                    h,
+                    angle,
+                    size,
+                    ..
+                },
+            ..
+        } => (
+            *x as f64,
+            *y as f64,
+            (*w as f64).max(f64::from(*size) * 0.6),
+            (*h as f64).max(f64::from(*size) * 1.25),
+            *angle,
+        ),
+        Pending::Area(a) => (a.x, a.y, a.w, a.h, a.angle),
+        _ => return None,
+    };
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    Some([
+        rotate_pt(x, y, cx, cy, angle),
+        rotate_pt(x + w, y, cx, cy, angle),
+        rotate_pt(x + w, y + h, cx, cy, angle),
+        rotate_pt(x, y + h, cx, cy, angle),
+    ])
+}
+
+/// Rotation center of a pending item.
+pub fn pending_center(pending: &Pending) -> Option<(f64, f64)> {
+    match pending {
+        Pending::Shape {
+            ink: Ink::Rect { x, y, w, h, .. } | Ink::Ellipse { x, y, w, h, .. },
+            ..
+        } => Some((x + w / 2.0, y + h / 2.0)),
+        Pending::Shape {
+            ink: Ink::Counter { cx, cy, .. },
+            ..
+        } => Some((*cx, *cy)),
+        Pending::Shape {
+            ink: Ink::Line { from, to, .. },
+            ..
+        } => Some(((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0)),
+        Pending::Text {
+            ink: Ink::Text {
+                x, y, w, h, size, ..
+            },
+            ..
+        } => {
+            let tw = (*w as f64).max(f64::from(*size) * 0.6);
+            let th = (*h as f64).max(f64::from(*size) * 1.25);
+            Some((*x as f64 + tw / 2.0, *y as f64 + th / 2.0))
+        }
+        Pending::Magnifier(m) => Some((m.x + m.w / 2.0, m.y + m.h / 2.0)),
+        Pending::Area(a) => Some((a.x + a.w / 2.0, a.y + a.h / 2.0)),
+        _ => None,
+    }
 }
 
 /// Hit-test `at` (image coordinates) against `pending` with tolerance `tol`.
 pub fn hit(pending: &Pending, at: (f64, f64), tol: f64) -> Hit {
-    let hs = handles(pending);
-    // Check magnifier source anchor (handle 8) first so it stays easy to grab even at lens center.
-    if matches!(pending, Pending::Magnifier(_)) && hs.len() == 9 {
-        let src = hs[8];
-        if (at.0 - src.0).abs() <= tol && (at.1 - src.1).abs() <= tol {
-            return Hit::Handle(8);
-        }
-    }
-    for (i, h) in hs.iter().enumerate() {
-        if (at.0 - h.0).abs() <= tol && (at.1 - h.1).abs() <= tol {
-            return Hit::Handle(i);
+    let stem = (tol * 2.2).max(18.0);
+    let hs = handles_meta(pending, stem);
+    // Prioritize special handles (MagSource, CounterTail, Rotate) so they remain easy to grab.
+    for &(kind, pos) in hs.iter().rev() {
+        let extra = match kind {
+            HandleKind::MagSource | HandleKind::Rotate | HandleKind::CounterTail => tol + 2.0,
+            _ => tol,
+        };
+        if (at.0 - pos.0).abs() <= extra && (at.1 - pos.1).abs() <= extra {
+            return Hit::Handle(kind);
         }
     }
     let body = match pending {
-        Pending::Shape { ink, .. } | Pending::Text { ink, .. } => hit_ink_body(ink, at, tol),
-        Pending::Magnifier(m) => {
-            let (x0, x1) = (m.x - tol, m.x + m.w + tol);
-            let (y0, y1) = (m.y - tol, m.y + m.h + tol);
-            at.0 >= x0 && at.0 <= x1 && at.1 >= y0 && at.1 <= y1
-        }
+        Pending::Shape {
+            ink:
+                Ink::Rect {
+                    x, y, w, h, angle, ..
+                }
+                | Ink::Ellipse {
+                    x, y, w, h, angle, ..
+                },
+            ..
+        } => hit_rot_box(*x, *y, *w, *h, *angle, at, tol),
+        Pending::Shape { ink, .. } | Pending::Text { ink, .. } => hit_ink_body(ink, at, tol, true),
+        Pending::Magnifier(m) => hit_rot_box(m.x, m.y, m.w, m.h, m.angle, at, tol),
+        Pending::Area(a) => hit_rot_box(a.x, a.y, a.w, a.h, a.angle, at, tol),
     };
     if body {
         Hit::Body
@@ -98,17 +353,44 @@ pub fn hit(pending: &Pending, at: (f64, f64), tol: f64) -> Hit {
     }
 }
 
+/// Hit-test a finalized scene [`Op`] for re-selection (`二次编辑`).
+/// When `include_filled` is false (plain click without `Ctrl`/double-click), filled
+/// background shapes are skipped so users can draw new shapes/arrows on top of them.
+pub fn hit_op(op: &Op, at: (f64, f64), tol: f64, include_filled: bool) -> bool {
+    match op {
+        Op::Ink(ink) => hit_ink_body(ink, at, tol, include_filled),
+        Op::EraseRect {
+            x, y, w, h, angle, ..
+        }
+        | Op::EraseEllipse {
+            x, y, w, h, angle, ..
+        } => include_filled && hit_rot_box(*x, *y, *w, *h, *angle, at, tol),
+        Op::Patch {
+            source: Some(src), ..
+        } => include_filled && hit_rot_box(src.x, src.y, src.w, src.h, src.angle, at, tol),
+        Op::Magnifier {
+            meta: Some(meta), ..
+        } => hit_rot_box(meta.x, meta.y, meta.w, meta.h, meta.angle, at, tol),
+        Op::Erase { .. } | Op::Patch { source: None, .. } | Op::Magnifier { meta: None, .. } => {
+            false
+        }
+    }
+}
+
 /// Cursor icon hint for hovering over `pending` at `at`.
 pub fn hover_cursor(pending: &Pending, at: (f64, f64), tol: f64) -> Option<CursorHint> {
     match hit(pending, at, tol) {
         Hit::Miss => None,
         Hit::Body => Some(CursorHint::Move),
-        Hit::Handle(i) => Some(match pending {
+        Hit::Handle(HandleKind::Rotate) => Some(CursorHint::Rotate),
+        Hit::Handle(
+            HandleKind::MagSource | HandleKind::CounterTail | HandleKind::PolyVertex(_),
+        ) => Some(CursorHint::Move),
+        Hit::Handle(HandleKind::Resize(i)) => Some(match pending {
             Pending::Shape {
                 ink: Ink::Line { .. },
                 ..
             } => CursorHint::Move,
-            Pending::Magnifier(_) if i == 8 => CursorHint::Move,
             _ => match i {
                 0 | 2 => CursorHint::ResizeNwSe,
                 1 | 3 => CursorHint::ResizeNeSw,
@@ -120,20 +402,104 @@ pub fn hover_cursor(pending: &Pending, at: (f64, f64), tol: f64) -> Option<Curso
     }
 }
 
-fn hit_ink_body(ink: &Ink, at: (f64, f64), tol: f64) -> bool {
+fn hit_rot_box(x: f64, y: f64, w: f64, h: f64, angle: f64, at: (f64, f64), tol: f64) -> bool {
+    let cx = x + w / 2.0;
+    let cy = y + h / 2.0;
+    let (lx, ly) = unrotate_local(at.0, at.1, cx, cy, angle);
+    let hx = w.abs() / 2.0 + tol;
+    let hy = h.abs() / 2.0 + tol;
+    lx.abs() <= hx && ly.abs() <= hy
+}
+
+fn hit_ink_body(ink: &Ink, at: (f64, f64), tol: f64, include_filled: bool) -> bool {
     match ink {
-        Ink::Rect { x, y, w, h, .. } | Ink::Ellipse { x, y, w, h, .. } => {
-            let (x0, x1) = (x.min(x + w) - tol, x.max(x + w) + tol);
-            let (y0, y1) = (y.min(y + h) - tol, y.max(y + h) + tol);
-            at.0 >= x0 && at.0 <= x1 && at.1 >= y0 && at.1 <= y1
+        Ink::Rect {
+            x,
+            y,
+            w,
+            h,
+            angle,
+            filled,
+            width,
+            ..
+        } => {
+            let cx = x + w / 2.0;
+            let cy = y + h / 2.0;
+            let (lx, ly) = unrotate_local(at.0, at.1, cx, cy, *angle);
+            let hx = w.abs() / 2.0;
+            let hy = h.abs() / 2.0;
+            let pad = tol.max(*width as f64 / 2.0 + 3.0);
+            if *filled {
+                include_filled && lx.abs() <= hx + pad && ly.abs() <= hy + pad
+            } else {
+                // Hollow rect: inside thin frame ring OR within inner tolerance.
+                let outer = lx.abs() <= hx + pad && ly.abs() <= hy + pad;
+                let inner = lx.abs() < (hx - pad).max(0.0) && ly.abs() < (hy - pad).max(0.0);
+                outer && !inner
+            }
         }
-        Ink::Text { .. } => {
-            let (x, y, w, h) = ink.bounds();
-            at.0 >= x - tol && at.0 <= x + w + tol && at.1 >= y - tol && at.1 <= y + h + tol
+        Ink::Ellipse {
+            x,
+            y,
+            w,
+            h,
+            angle,
+            filled,
+            width,
+            ..
+        } => {
+            let cx = x + w / 2.0;
+            let cy = y + h / 2.0;
+            let (lx, ly) = unrotate_local(at.0, at.1, cx, cy, *angle);
+            let rx = (w.abs() / 2.0).max(1.0);
+            let ry = (h.abs() / 2.0).max(1.0);
+            let pad = tol.max(*width as f64 / 2.0 + 3.0);
+            let nd = (lx / rx).hypot(ly / ry);
+            let scale = rx.min(ry);
+            let edge_d = (nd - 1.0) * scale;
+            if *filled {
+                include_filled && edge_d <= pad
+            } else {
+                edge_d.abs() <= pad
+            }
         }
-        Ink::Line { from, to, .. } => point_near_segment(at, *from, *to, tol),
-        Ink::Counter { cx, cy, radius, .. } => (at.0 - cx).hypot(at.1 - cy) <= *radius + tol,
-        Ink::Stroke { .. } => false,
+        Ink::Text {
+            x,
+            y,
+            w,
+            h,
+            angle,
+            size,
+            ..
+        } => {
+            let tw = (*w as f64).max(f64::from(*size) * 0.6);
+            let th = (*h as f64).max(f64::from(*size) * 1.25);
+            hit_rot_box(*x as f64, *y as f64, tw, th, *angle, at, tol)
+        }
+        Ink::Line {
+            from, to, width, ..
+        } => point_near_segment(at, *from, *to, tol.max(*width as f64 / 2.0 + 3.0)),
+        Ink::Counter {
+            cx,
+            cy,
+            radius,
+            tail,
+            ..
+        } => {
+            if (at.0 - cx).hypot(at.1 - cy) <= *radius + tol {
+                return true;
+            }
+            if let Some(tip) = *tail {
+                return point_near_segment(at, (*cx, *cy), tip, tol + 2.0);
+            }
+            false
+        }
+        Ink::Stroke { points, width, .. } => {
+            let t = tol.max(*width as f64 / 2.0 + 3.0);
+            points
+                .windows(2)
+                .any(|w| point_near_segment(at, w[0], w[1], t))
+        }
     }
 }
 
@@ -157,9 +523,14 @@ pub fn snap_angle_45(from: (f64, f64), to: (f64, f64)) -> (f64, f64) {
     if len < 1e-6 {
         return to;
     }
-    let step = std::f64::consts::FRAC_PI_4;
-    let angle = (dy.atan2(dx) / step).round() * step;
+    let angle = (dy.atan2(dx) / FRAC_PI_4).round() * FRAC_PI_4;
     (from.0 + len * angle.cos(), from.1 + len * angle.sin())
+}
+
+/// Snap a rotation angle in radians to 15° increments (`Shift` during rotation).
+pub fn snap_angle_15(angle: f64) -> f64 {
+    let step = std::f64::consts::PI / 12.0;
+    (angle / step).round() * step
 }
 
 /// Constrain a dragged endpoint `at` relative to `anchor` into a square (Shift constraint).
@@ -173,108 +544,232 @@ pub fn constrain_square(anchor: (f64, f64), at: (f64, f64)) -> (f64, f64) {
     )
 }
 
-/// Resize a pending shape or magnifier by dragging `handle` to `at`.
-pub fn resize_pending(pending: &mut Pending, handle: usize, at: (f64, f64), constrained: bool) {
-    match pending {
-        Pending::Shape { ink, .. } => resize_ink(ink, handle, at, constrained),
-        Pending::Magnifier(m) => resize_magnifier(m, handle, at, constrained),
-        Pending::Text { .. } => {}
+/// Compute box `(x, y, w, h)` from `anchor` and `at`, respecting `Shift` (square) and `Ctrl` (center-out).
+pub fn box_from_drag(
+    anchor: (f64, f64),
+    at: (f64, f64),
+    mods: GestureMods,
+) -> (f64, f64, f64, f64) {
+    if mods.ctrl {
+        let mut hx = (at.0 - anchor.0).abs();
+        let mut hy = (at.1 - anchor.1).abs();
+        if mods.shift {
+            let side = hx.max(hy);
+            hx = side;
+            hy = side;
+        }
+        (anchor.0 - hx, anchor.1 - hy, hx * 2.0, hy * 2.0)
+    } else {
+        let target = if mods.shift {
+            constrain_square(anchor, at)
+        } else {
+            at
+        };
+        (
+            anchor.0.min(target.0),
+            anchor.1.min(target.1),
+            (target.0 - anchor.0).abs(),
+            (target.1 - anchor.1).abs(),
+        )
     }
 }
 
-fn resize_ink(ink: &mut Ink, handle: usize, at: (f64, f64), constrained: bool) {
+/// Resize a pending annotation by dragging a resize/vertex/tail/source handle to `at`.
+pub fn resize_pending(pending: &mut Pending, kind: HandleKind, at: (f64, f64), mods: GestureMods) {
+    match (pending, kind) {
+        (
+            Pending::Shape {
+                ink: Ink::Stroke { points, .. },
+                ..
+            },
+            HandleKind::PolyVertex(idx),
+        ) => {
+            if let Some(pt) = points.get_mut(idx) {
+                *pt = at;
+            }
+        }
+        (
+            Pending::Shape {
+                ink:
+                    Ink::Counter {
+                        cx,
+                        cy,
+                        radius,
+                        tail,
+                        ..
+                    },
+                ..
+            },
+            HandleKind::CounterTail,
+        ) => {
+            let dist = (at.0 - *cx).hypot(at.1 - *cy);
+            *tail = if dist > *radius + 3.0 { Some(at) } else { None };
+        }
+        (Pending::Shape { ink, .. }, HandleKind::Resize(handle)) => {
+            resize_ink(ink, handle, at, mods);
+        }
+        (Pending::Magnifier(m), kind) => resize_magnifier(m, kind, at, mods),
+        (Pending::Area(a), HandleKind::Resize(handle)) => resize_area(a, handle, at, mods),
+        _ => {}
+    }
+}
+
+fn resize_ink(ink: &mut Ink, handle: usize, at: (f64, f64), mods: GestureMods) {
     match ink {
         Ink::Line { from, to, .. } => {
             if handle == 0 {
-                *from = if constrained {
+                *from = if mods.shift {
                     snap_angle_45(*to, at)
                 } else {
                     at
                 };
             } else {
-                *to = if constrained {
+                *to = if mods.shift {
                     snap_angle_45(*from, at)
                 } else {
                     at
                 };
             }
         }
-        Ink::Rect { x, y, w, h, .. } | Ink::Ellipse { x, y, w, h, .. } => {
-            resize_box(x, y, w, h, handle, at, constrained);
+        Ink::Rect {
+            x, y, w, h, angle, ..
         }
-        Ink::Stroke { .. } | Ink::Text { .. } | Ink::Counter { .. } => {}
+        | Ink::Ellipse {
+            x, y, w, h, angle, ..
+        } => {
+            resize_box_rotated(x, y, w, h, *angle, handle, at, mods);
+        }
+        _ => {}
     }
 }
 
-fn resize_magnifier(m: &mut PendingMagnifier, handle: usize, at: (f64, f64), constrained: bool) {
-    if handle == 8 {
+fn resize_magnifier(m: &mut PendingMagnifier, kind: HandleKind, at: (f64, f64), mods: GestureMods) {
+    if kind == HandleKind::MagSource {
         m.source = at;
         m.source_custom = true;
         m.patch = None;
         return;
     }
-    resize_box(
-        &mut m.x,
-        &mut m.y,
-        &mut m.w,
-        &mut m.h,
-        handle,
-        at,
-        constrained,
-    );
-    if !m.source_custom {
-        m.source = (m.x + m.w / 2.0, m.y + m.h / 2.0);
+    if let HandleKind::Resize(handle) = kind {
+        resize_box_rotated(
+            &mut m.x, &mut m.y, &mut m.w, &mut m.h, m.angle, handle, at, mods,
+        );
+        if !m.source_custom {
+            m.source = (m.x + m.w / 2.0, m.y + m.h / 2.0);
+        }
+        m.patch = None;
     }
-    m.patch = None;
 }
 
-fn resize_box(
+fn resize_area(a: &mut PendingArea, handle: usize, at: (f64, f64), mods: GestureMods) {
+    resize_box_rotated(
+        &mut a.x, &mut a.y, &mut a.w, &mut a.h, a.angle, handle, at, mods,
+    );
+    a.kind = match a.kind {
+        AreaWireKind::MosaicRect
+        | AreaWireKind::MosaicEllipse
+        | AreaWireKind::BlurRect
+        | AreaWireKind::BlurEllipse
+        | AreaWireKind::EraseRect
+        | AreaWireKind::EraseEllipse => a.kind,
+    };
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resize_box_rotated(
     x: &mut f64,
     y: &mut f64,
     w: &mut f64,
     h: &mut f64,
+    angle: f64,
     handle: usize,
     at: (f64, f64),
-    constrained: bool,
+    mods: GestureMods,
 ) {
-    let (mut x0, mut y0) = (*x, *y);
-    let (mut x1, mut y1) = (*x + *w, *y + *h);
-    let target = if constrained && handle < 4 {
-        let opp = match handle {
-            0 => (x1, y1),
-            1 => (x0, y1),
-            2 => (x0, y0),
-            _ => (x1, y0),
-        };
-        constrain_square(opp, at)
+    let cx = *x + *w / 2.0;
+    let cy = *y + *h / 2.0;
+    let local_at = unrotate_local(at.0, at.1, cx, cy, angle);
+    let local_center = (cx, cy);
+    let mut lx0 = -*w / 2.0;
+    let mut ly0 = -*h / 2.0;
+    let mut lx1 = *w / 2.0;
+    let mut ly1 = *h / 2.0;
+
+    if mods.ctrl {
+        let mut hx = local_at.0.abs();
+        let mut hy = local_at.1.abs();
+        if mods.shift && handle < 4 {
+            let side = hx.max(hy);
+            hx = side;
+            hy = side;
+        }
+        match handle {
+            0..=3 => {
+                lx0 = -hx;
+                lx1 = hx;
+                ly0 = -hy;
+                ly1 = hy;
+            }
+            4 | 6 => {
+                ly0 = -hy;
+                ly1 = hy;
+            }
+            5 | 7 => {
+                lx0 = -hx;
+                lx1 = hx;
+            }
+            _ => {}
+        }
     } else {
-        at
-    };
-    match handle {
-        0 => {
-            x0 = target.0;
-            y0 = target.1;
+        let target = if mods.shift && handle < 4 {
+            let opp = match handle {
+                0 => (lx1, ly1),
+                1 => (lx0, ly1),
+                2 => (lx0, ly0),
+                _ => (lx1, ly0),
+            };
+            constrain_square(opp, local_at)
+        } else {
+            local_at
+        };
+        match handle {
+            0 => {
+                lx0 = target.0;
+                ly0 = target.1;
+            }
+            1 => {
+                lx1 = target.0;
+                ly0 = target.1;
+            }
+            2 => {
+                lx1 = target.0;
+                ly1 = target.1;
+            }
+            3 => {
+                lx0 = target.0;
+                ly1 = target.1;
+            }
+            4 => ly0 = target.1,
+            5 => lx1 = target.0,
+            6 => ly1 = target.1,
+            7 => lx0 = target.0,
+            _ => {}
         }
-        1 => {
-            x1 = target.0;
-            y0 = target.1;
-        }
-        2 => {
-            x1 = target.0;
-            y1 = target.1;
-        }
-        3 => {
-            x0 = target.0;
-            y1 = target.1;
-        }
-        4 => y0 = target.1,
-        5 => x1 = target.0,
-        6 => y1 = target.1,
-        7 => x0 = target.0,
-        _ => {}
     }
-    *x = x0.min(x1);
-    *y = y0.min(y1);
-    *w = (x1 - x0).abs();
-    *h = (y1 - y0).abs();
+
+    let nw = (lx1 - lx0).abs();
+    let nh = (ly1 - ly0).abs();
+    let ncx_local = (lx0 + lx1) / 2.0;
+    let ncy_local = (ly0 + ly1) / 2.0;
+    let (ncx, ncy) = rotate_pt(
+        local_center.0 + ncx_local,
+        local_center.1 + ncy_local,
+        local_center.0,
+        local_center.1,
+        angle,
+    );
+    *x = ncx - nw / 2.0;
+    *y = ncy - nh / 2.0;
+    *w = nw;
+    *h = nh;
 }

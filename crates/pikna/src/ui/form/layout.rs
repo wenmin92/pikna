@@ -384,8 +384,13 @@ fn palette_metrics(row_h: i32, count: usize) -> (i32, i32, i32, usize) {
 }
 
 fn dropdown_width(width_em: f32, m: &Metrics, row_h: i32) -> i32 {
-    let w = (width_em * m.em as f32).round() as i32;
-    w.max(row_h + 10)
+    if m.pad > 2 {
+        let w = (width_em.min(4.5) * m.em as f32).round() as i32;
+        w.max(row_h + 4)
+    } else {
+        let w = (width_em * m.em as f32).round() as i32;
+        w.max(row_h + 10)
+    }
 }
 
 /// Horizontal track span `(lo, hi)` inside an [`Seg::InlineSlider`] cell.
@@ -397,16 +402,29 @@ pub fn inline_slider_span(rect: Rect, m: &Metrics) -> (i32, i32) {
 }
 
 fn inline_slider_width(m: &Metrics) -> i32 {
-    (m.em as f32 * 6.5).round() as i32
+    let factor = if m.pad > 2 { 4.8 } else { 6.5 };
+    (m.em as f32 * factor).round() as i32
+}
+
+fn seg_sizes(m: &Metrics, row_h: i32) -> (i32, i32, i32) {
+    if m.pad <= 2 {
+        // Frameless docked strip: full Snipaste-aligned icon/dot tiles.
+        let icon_w = (row_h * 94 / 100).max(m.em + 12);
+        let sdot_w = (row_h * 82 / 100).max(m.em + 10);
+        (icon_w, sdot_w, 7)
+    } else {
+        // Embedded sidebar panel: tighter cells so annotate fits within 36.0 em.
+        let icon_w = (row_h * 74 / 100).max(m.em + 5);
+        let sdot_w = (row_h * 68 / 100).max(m.em + 4);
+        (icon_w, sdot_w, 5)
+    }
 }
 
 /// Compact strip cell layout supporting flush Snipaste-style icon rows, toggle tiles,
 /// graphical dropdowns, inline mini-sliders, proportional/numeric size dots, and 2×10 palette.
 pub fn segments_cells(row: Rect, segs: &[super::Seg], m: &Metrics) -> Vec<SegCell> {
     let h = row.h;
-    let icon_w = (h * 94 / 100).max(m.em + 12);
-    let sdot_w = (h * 82 / 100).max(m.em + 10);
-    let sep_w = 7;
+    let (icon_w, sdot_w, sep_w) = seg_sizes(m, h);
     let mut out = Vec::new();
     let mut x = row.x;
     let mut flat = 0;
@@ -516,9 +534,7 @@ pub fn segments_cells(row: Rect, segs: &[super::Seg], m: &Metrics) -> Vec<SegCel
 /// Minimum width required by a compact segment row.
 pub fn segments_need(segs: &[super::Seg], m: &Metrics) -> i32 {
     let h = m.row;
-    let icon_w = (h * 94 / 100).max(m.em + 12);
-    let sdot_w = (h * 82 / 100).max(m.em + 10);
-    let sep_w = 7;
+    let (icon_w, sdot_w, sep_w) = seg_sizes(m, h);
     segs.iter()
         .map(|s| match s {
             super::Seg::Icons { icons, .. }

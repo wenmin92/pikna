@@ -487,6 +487,15 @@ impl App {
         })
     }
 
+    fn space_held(&self) -> bool {
+        self.keys_down
+            .contains_code(winit::keyboard::KeyCode::Space)
+            || self
+                .tool_win
+                .as_ref()
+                .is_some_and(tool_window::ToolWindow::space_held)
+    }
+
     /// 指针移动：在面板上就交给面板；否则更新画面上的拖动与光标。
     /// 返回真表示这次移动已处理完（不再去驱动工具栏与图像平移）。
     pub(in super::super) fn tool_pointer_moved(&mut self) -> bool {
@@ -517,12 +526,25 @@ impl App {
             self.set_cursor_icon(CursorIcon::Default);
             return false;
         }
-        let (p, view, em, constrained) = (self.cursor, self.view, self.em(), self.mods.shift_key());
+        let (p, view, em, shift, ctrl, space) = (
+            self.cursor,
+            self.view,
+            self.em(),
+            self.mods.shift_key(),
+            self.mods.control_key() || self.mods.super_key(),
+            self.space_held(),
+        );
+        let alt = self.mods.alt_key();
         let Some(tool) = self.tool.as_mut() else {
             return false;
         };
         tool.form.mouse_leave();
-        let dragging = tool.canvas_drag_with(p, &view, constrained);
+        tool.annotate_set_mods(alt, shift, space);
+        let dragging = tool.canvas_drag_with(
+            p,
+            &view,
+            crate::annotate::GestureMods { shift, ctrl, space },
+        );
         let icon = tool.cursor(p, &view, em);
         self.set_cursor_icon(icon);
         self.request_redraw();
@@ -583,10 +605,20 @@ impl App {
             .canvas_clicks
             .press(Instant::now(), self.cursor, interval);
         let alt = self.mods.alt_key();
+        let shift = self.mods.shift_key();
+        let ctrl = self.mods.control_key() || self.mods.super_key();
+        let space = self.space_held();
         let Some(tool) = self.tool.as_mut() else {
             return false;
         };
-        let taken = tool.canvas_press(p, &view, em, clicks, alt);
+        let taken = tool.canvas_press_with(
+            p,
+            &view,
+            em,
+            clicks,
+            alt,
+            crate::annotate::GestureMods { shift, ctrl, space },
+        );
         if taken {
             self.request_redraw();
         }
@@ -614,16 +646,17 @@ impl App {
     /// 滚轮：在面板上就调整面板里的控件，返回真表示已处理（不再缩放图像）。
     /// 标注开着时画布上的滚轮走参数梯子（粗细/字号/块度）——标注期间缩放用按键。
     pub(in super::super) fn tool_wheel(&mut self, steps: f64) -> bool {
+        // 标注开着时画布上的滚轮走参数梯子（粗细/字号/块度）；Shift+滚轮缩放选中的标注；
+        // Ctrl+滚轮缩放视图。
         if !self.tool_wants_pointer() {
-            // 标注开着：画布上的裸滚轮走参数梯子；带着 Ctrl/Alt 的让位给键位表
-            // （缩放是 Ctrl+滚轮或 +/- 键，用户自己绑的轮也该轮得着）
-            if self.held().ctrl || self.held().alt {
+            let held = self.held();
+            if held.ctrl || held.alt {
                 return false;
             }
             let Some(tool) = self.tool.as_mut() else {
                 return false;
             };
-            if tool.annotate_wheel(steps) {
+            if tool.annotate_wheel_with(steps, held.shift) {
                 self.request_redraw();
                 return true;
             }
@@ -639,13 +672,35 @@ impl App {
     }
 
     pub(in crate::app) fn tool_event(&mut self, ev: Event) {
+        let ctrl_held = self.mods.control_key()
+            || self.mods.super_key()
+            || self
+                .tool_win
+                .as_ref()
+                .is_some_and(tool_window::ToolWindow::ctrl_held);
         let Some(tool) = self.tool.as_mut() else {
             return;
         };
+        tool.annotate_set_export_shadow(ctrl_held);
         let size_before = tool.form.min_window();
         match tool.on_event(ev) {
             Outcome::Stay => {}
             Outcome::Close => self.close_tool(),
+            Outcome::Discard => {
+                if self.close_tool_in_place() {
+                    self.sync_frame();
+                }
+            }
+            Outcome::NudgeCursor(dx, dy) => {
+                let nx = (self.cursor.0 + f64::from(dx)).max(0.0);
+                let ny = (self.cursor.1 + f64::from(dy)).max(0.0);
+                self.cursor = (nx, ny);
+                if let Some(win) = &self.window {
+                    let _ = win.set_cursor_position(PhysicalPosition::new(nx, ny));
+                }
+                self.tool_pointer_moved();
+                self.request_redraw();
+            }
             Outcome::Apply(op) => {
                 self.close_tool();
                 self.edit(op);
@@ -688,7 +743,10 @@ impl App {
             Outcome::CopyBitmap(bmp) => self.copy_bitmap(*bmp),
             Outcome::PinBitmap(bmp) => self.pin_bitmap(*bmp),
             Outcome::SaveAnnotated => {
-                let op = self.tool.as_mut().and_then(|tool| tool.take_session_edit());
+                let op = self
+                    .tool
+                    .as_mut()
+                    .and_then(|tool| tool.take_session_edit_with_shadow(ctrl_held));
                 if self.close_tool_in_place() {
                     self.sync_frame();
                 }
@@ -703,9 +761,17 @@ impl App {
                 self.queued_goto = Some(index);
             }
             Outcome::Run(action) => {
-                // 执行命令要事件循环（退出、全屏、弹对话框……），也留到这一轮事件处理完再做；
-                // 面板要先收起：命令按“没有面板开着”来判断能不能用，自己也许要开别的面板
-                self.close_tool();
+                // Commit any pending annotation edit synchronously BEFORE running follow-up
+                // actions like OCR (`[A]`), otherwise `picture_for_tool()` hits `editing() == true`.
+                let sync_op = self.tool.as_mut().and_then(|tool| tool.take_session_edit());
+                if let Some(op) = sync_op {
+                    if self.close_tool_in_place() {
+                        self.sync_frame();
+                    }
+                    self.commit_edit_sync(op);
+                } else {
+                    self.close_tool();
+                }
                 // 记下来供下次排在前面；固定缩放档这类没有命令名可认的不记
                 if Action::from_name(action.name()) == Some(action) {
                     self.settings.state.remember_command(action.name());

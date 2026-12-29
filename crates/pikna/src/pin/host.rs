@@ -32,7 +32,7 @@ use super::geom;
 use super::keys::{self, Cmd};
 use super::launch::{HOST, READY};
 use super::{wire, Options, Pin};
-use crate::annotate::{Session, TextKey};
+use crate::annotate::{GestureMods, HandleKind, Session, TextKey};
 use crate::encode::{self, Format};
 use crate::guard;
 use crate::i18n::{tr, tr_fmt};
@@ -561,7 +561,22 @@ impl Shown {
             Cmd::Reset => self.reset(self.centre()),
             Cmd::Thumbnail => self.toggle_thumbnail(self.centre()),
             Cmd::Opacity(steps) => self.change_opacity(steps),
-            Cmd::Nudge(dx, dy) => self.nudge(dx, dy),
+            Cmd::Nudge(dx, dy) => {
+                if self.session.as_ref().is_some_and(Session::has_selected) {
+                    let base = self.pyramid.base().clone();
+                    if let Some(session) = self.session.as_mut() {
+                        session.nudge_selected(f64::from(dx), f64::from(dy), &base);
+                    }
+                    self.window.request_redraw();
+                } else {
+                    self.nudge(dx, dy);
+                }
+            }
+            Cmd::DeleteSelected => {
+                if self.session.as_mut().is_some_and(Session::delete_selected) {
+                    self.window.request_redraw();
+                }
+            }
             Cmd::Rotate(clockwise) => self.reshape_keeping_session(|bitmap| {
                 if clockwise {
                     bitmap.rotated_cw()
@@ -656,9 +671,16 @@ impl Shown {
         if self.session.as_ref().is_some_and(|s| s.interacting()) {
             let moved = self.mark_from.map_or(0.0, |from| dist(from, at));
             let at_img = self.image_at(at);
-            let constrained = self.mods.shift_key();
+            let mods = GestureMods {
+                shift: self.mods.shift_key(),
+                ctrl: self.mods.control_key() || self.mods.super_key(),
+                space: false,
+            };
+            let raster = self
+                .raster
+                .get_or_insert_with(|| Box::new(Text::new_gray()));
             if let Some(session) = self.session.as_mut() {
-                session.drag_to_with(at_img, moved, constrained);
+                session.drag_to_with_mods(at_img, moved, mods, &mut **raster);
             }
             self.window.request_redraw();
             return;
@@ -741,9 +763,22 @@ impl Shown {
     fn mouse_marking(&mut self, state: ElementState, button: MouseButton) -> Act {
         match (button, state) {
             (MouseButton::Left, ElementState::Pressed) => {
+                let now = Instant::now();
+                let interval = Duration::from_millis(platform::double_click_ms());
+                let double = self.last_click.take().is_some_and(|(t, from)| {
+                    now.duration_since(t) <= interval
+                        && dist(from, self.cursor) <= DOUBLE_CLICK_SLOP
+                });
+                let clicks = if double { 2 } else { 1 };
+                self.last_click = (!double).then_some((now, self.cursor));
                 let at = self.image_at(self.cursor);
                 // 手柄命中容差：屏幕 10 像素换算进图像坐标，缩得越狠图内容差越大
                 let tol = 10.0 / self.effective_zoom().max(0.01);
+                let mods = GestureMods {
+                    shift: self.mods.shift_key(),
+                    ctrl: self.mods.control_key() || self.mods.super_key(),
+                    space: false,
+                };
                 self.mark_from = Some(self.cursor);
                 let Some(session) = self.session.as_mut() else {
                     return Act::Stay;
@@ -751,7 +786,7 @@ impl Shown {
                 let raster = self
                     .raster
                     .get_or_insert_with(|| Box::new(Text::new_gray()));
-                session.press(at, tol, &mut **raster);
+                session.press_with_mods(at, tol, mods, clicks, &mut **raster);
                 self.sync_ime();
                 self.window.request_redraw();
             }
@@ -795,7 +830,8 @@ impl Shown {
     fn text_key(&mut self, key: &winit::keyboard::Key<&str>) -> bool {
         use winit::keyboard::{Key, NamedKey};
         let command = self.mods.control_key() || self.mods.super_key();
-        if command || self.mods.alt_key() {
+        let shift = self.mods.shift_key();
+        if self.mods.alt_key() {
             return false;
         }
         let Some(session) = self.session.as_mut() else {
@@ -807,6 +843,39 @@ impl Shown {
         let raster = self
             .raster
             .get_or_insert_with(|| Box::new(Text::new_gray()));
+        if command {
+            if let Key::Character(text) = key {
+                match text.to_ascii_lowercase().as_str() {
+                    "a" => {
+                        session.text_select_all();
+                        return true;
+                    }
+                    "c" => {
+                        if let Some(sel) = session.text_copy() {
+                            let owner = platform::native_handle(&self.window);
+                            let _ = clipboard::put_text(owner, &sel);
+                        }
+                        return true;
+                    }
+                    "x" => {
+                        if let Some(sel) = session.text_cut(&mut **raster) {
+                            let owner = platform::native_handle(&self.window);
+                            let _ = clipboard::put_text(owner, &sel);
+                        }
+                        return true;
+                    }
+                    "v" => {
+                        let owner = platform::native_handle(&self.window);
+                        if let Ok(Some(txt)) = clipboard::get_text(owner) {
+                            session.text_paste(&txt, &mut **raster);
+                        }
+                        return true;
+                    }
+                    _ => {}
+                }
+            }
+            return false;
+        }
         let tk = match key {
             // 组合中的键被输入法吃掉（Process），这里只看到编辑键与字符
             Key::Named(NamedKey::Process) => return true,
@@ -823,7 +892,7 @@ impl Shown {
             _ => None,
         };
         if let Some(tk) = tk {
-            return session.text_key(tk, &mut **raster);
+            return session.text_key_ext(tk, shift, &mut **raster);
         }
         if let Key::Character(text) = key {
             if !text.chars().any(|c| c.is_control()) {
@@ -1331,13 +1400,42 @@ impl Shown {
                 }
                 stroke_rect(&mut c, sx, sy, sw, sh, 0xFF80_8080);
             }
-            // Active pending handles.
-            for handle in session.pending_handles() {
-                let hx = (handle.0 * zoom).round() as i32;
-                let hy = (handle.1 * zoom).round() as i32;
-                let s: i32 = 7;
-                c.fill_rect(hx - s / 2, hy - s / 2, s as usize, s as usize, 0xFFFF_FFFF);
-                stroke_rect(&mut c, hx - s / 2, hy - s / 2, s, s, 0xFF00_0000);
+            // Dashed rotated selection frame for active Text & Area annotations.
+            if let Some(corners) = session.pending_dashed_corners() {
+                for i in 0..4 {
+                    draw_dashed_line(&mut c, xy(corners[i]), xy(corners[(i + 1) % 4]));
+                }
+            }
+            // Rotation stem + handles matching the main viewer (`●` rotate, orange source, 6×6 hollow resize).
+            let stem_img = 22.0 / zoom.max(0.01);
+            if let Some((base_pt, top_pt)) = session.pending_rotate_stem(stem_img) {
+                c.line(xy(base_pt), xy(top_pt), 1, 0xFFFF_FFFF);
+            }
+            for (kind, handle) in session.pending_handles_meta(stem_img) {
+                let (hx, hy) = xy(handle);
+                match kind {
+                    HandleKind::Rotate => {
+                        fill_disc(&mut c, hx, hy, 5.0, BORDER_FOCUSED);
+                        fill_disc(&mut c, hx, hy, 3.6, 0xFFFF_FFFF);
+                    }
+                    HandleKind::MagSource => {
+                        let s: i32 = 7;
+                        c.fill_rect(hx - s / 2, hy - s / 2, s as usize, s as usize, 0xFFFF_6D00);
+                        stroke_rect(&mut c, hx - s / 2, hy - s / 2, s, s, 0xFF00_0000);
+                    }
+                    _ => {
+                        let s: i32 = 6;
+                        stroke_rect(&mut c, hx - s / 2, hy - s / 2, s, s, 0xFFFF_FFFF);
+                        stroke_rect(
+                            &mut c,
+                            hx - s / 2 + 1,
+                            hy - s / 2 + 1,
+                            s - 2,
+                            s - 2,
+                            0xFF1A_1A1A,
+                        );
+                    }
+                }
             }
             // 文字光标：细细一根竖线；输入法的候选窗贴在它那一小块
             if session.text_editing() {
@@ -1398,6 +1496,48 @@ fn stroke_rect(c: &mut crate::ui::canvas::Canvas, x: i32, y: i32, w: i32, h: i32
     c.fill_rect(x, y + h - 1, w.max(1) as usize, 1, color);
     c.fill_rect(x, y, 1, h.max(1) as usize, color);
     c.fill_rect(x + w - 1, y, 1, h.max(1) as usize, color);
+}
+
+fn draw_dashed_line(c: &mut crate::ui::canvas::Canvas, a: (i32, i32), b: (i32, i32)) {
+    let dx = (b.0 - a.0) as f64;
+    let dy = (b.1 - a.1) as f64;
+    let len = dx.hypot(dy);
+    if len < 1.0 {
+        return;
+    }
+    let step = 5.0;
+    let mut t = 0.0;
+    let mut white = true;
+    while t < len {
+        let t1 = (t + step).min(len);
+        let p0 = (
+            (a.0 as f64 + dx * t / len).round() as i32,
+            (a.1 as f64 + dy * t / len).round() as i32,
+        );
+        let p1 = (
+            (a.0 as f64 + dx * t1 / len).round() as i32,
+            (a.1 as f64 + dy * t1 / len).round() as i32,
+        );
+        c.line(p0, p1, 1, if white { 0xFFFF_FFFF } else { 0xFF1A_1A1A });
+        t += step;
+        white = !white;
+    }
+}
+
+fn fill_disc(c: &mut crate::ui::canvas::Canvas, cx: i32, cy: i32, r: f32, color: u32) {
+    let x0 = (cx as f32 - r - 1.0).floor() as i32;
+    let y0 = (cy as f32 - r - 1.0).floor() as i32;
+    let side = ((r + 1.0) * 2.0).ceil() as usize;
+    let mut mask = vec![0u8; side * side];
+    for yy in 0..side {
+        for xx in 0..side {
+            let px = (x0 + xx as i32) as f32;
+            let py = (y0 + yy as i32) as f32;
+            let d = (px - cx as f32).hypot(py - cy as f32);
+            mask[yy * side + xx] = ((r + 0.5 - d).clamp(0.0, 1.0) * 255.0).round() as u8;
+        }
+    }
+    c.blit_mask(x0, y0, side, side, &mask, color);
 }
 
 /// 在 `w`×`h` 的画面最外一圈画一道 1 像素的线。太小（线会把整张图盖住）就不画。

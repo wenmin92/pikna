@@ -810,7 +810,10 @@ impl State {
                 self.refresh(form);
                 return Outcome::PickFolder(self.browse_start());
             }
-            Event::Button(_) | Event::Changed(_) | Event::Wheel { .. } => {}
+            Event::Button(_)
+            | Event::Changed(_)
+            | Event::Wheel { .. }
+            | Event::PaletteSwap { .. } => {}
         }
         self.refresh(form);
         Outcome::Stay
@@ -879,7 +882,11 @@ impl State {
                 form.set_enabled("cancel", false);
                 self.show_progress(form);
             }
-            Event::None | Event::Changed(_) | Event::Button(_) | Event::Wheel { .. } => {}
+            Event::None
+            | Event::Changed(_)
+            | Event::Button(_)
+            | Event::Wheel { .. }
+            | Event::PaletteSwap { .. } => {}
         }
         Outcome::Stay
     }
@@ -893,9 +900,11 @@ impl State {
                     Outcome::Stay
                 }
             },
-            Event::None | Event::Changed(_) | Event::Button(_) | Event::Wheel { .. } => {
-                Outcome::Stay
-            }
+            Event::None
+            | Event::Changed(_)
+            | Event::Button(_)
+            | Event::Wheel { .. }
+            | Event::PaletteSwap { .. } => Outcome::Stay,
         }
     }
 

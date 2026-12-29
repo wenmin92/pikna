@@ -62,8 +62,6 @@ pub enum Icon {
     ShapeGroup,
     /// Zigzag polyline ending in arrowhead (Snipaste Tool 2).
     LineArrow,
-    /// Hatched fill square (Snipaste Shape Fill slot).
-    HatchedSquare,
     /// Hatched rectangle area mode (Marker / Mosaic / Eraser).
     HatchedRect,
     /// Hatched ellipse area mode (Marker / Mosaic / Eraser).
@@ -78,6 +76,12 @@ pub enum Icon {
     CounterRing,
     /// Outline numbered counter style (`①`).
     CounterOutline,
+    /// OCR text recognition entry (`[A]` scan corners).
+    OcrScan,
+    /// Magnifier smooth bilinear filter toggle (`•`).
+    SmoothDot,
+    /// Eyedropper color sampler inside the ColorPicker popover.
+    Eyedropper,
 }
 
 #[derive(Clone, Copy)]
@@ -392,8 +396,6 @@ const LINE_ARROW: &[Shape] = &[
     Poly(&[p(2.4, 11.8), p(5.8, 7.6), p(8.8, 10.2), p(12.2, 4.6)]),
     FillPoly(&[p(13.6, 2.8), p(13.2, 6.8), p(10.0, 4.4)]),
 ];
-/// Hatched solid-fill square matching Snipaste Tool 1 Fill slot.
-const HATCHED_SQUARE: &[Shape] = &[HatchRect(3.2, 3.2, 12.8, 12.8)];
 /// Hatched rectangle area mode matching Snipaste Marker / Mosaic / Eraser.
 const HATCHED_RECT: &[Shape] = &[HatchRect(2.4, 4.2, 13.6, 11.8)];
 /// Hatched ellipse area mode matching Snipaste Marker / Mosaic / Eraser.
@@ -447,6 +449,30 @@ const COUNTER_OUTLINE: &[Shape] = &[
     Poly(&[p(6.9, 6.2), p(8.3, 4.8), p(8.3, 11.2)]),
     Poly(&[p(6.6, 11.2), p(9.9, 11.2)]),
 ];
+/// OCR text recognition scan brackets around `A` matching Snipaste Row 1 `[A]`.
+const OCR_SCAN: &[Shape] = &[
+    Poly(&[p(2.2, 5.2), p(2.2, 2.2), p(5.2, 2.2)]),
+    Poly(&[p(10.8, 2.2), p(13.8, 2.2), p(13.8, 5.2)]),
+    Poly(&[p(13.8, 10.8), p(13.8, 13.8), p(10.8, 13.8)]),
+    Poly(&[p(5.2, 13.8), p(2.2, 13.8), p(2.2, 10.8)]),
+    Poly(&[p(5.4, 11.4), p(8.0, 4.8), p(10.6, 11.4)]),
+    Poly(&[p(6.3, 9.2), p(9.7, 9.2)]),
+];
+/// Smooth bilinear toggle dot (`•`) matching Snipaste Magnifier sub-bar.
+const SMOOTH_DOT: &[Shape] = &[Circle(8.0, 8.0, 4.8), Dot(8.0, 8.0, 2.2)];
+/// Eyedropper pipette matching color picker sampler affordance.
+const EYEDROPPER: &[Shape] = &[
+    Poly(&[
+        p(3.0, 13.0),
+        p(4.6, 10.0),
+        p(9.4, 5.2),
+        p(10.8, 6.6),
+        p(6.0, 11.4),
+        p(3.0, 13.0),
+    ]),
+    Poly(&[p(8.8, 4.0), p(12.0, 7.2)]),
+    FillPoly(&[p(9.8, 3.6), p(12.4, 6.2), p(13.2, 5.0), p(11.0, 2.8)]),
+];
 
 fn shapes(icon: Icon) -> &'static [Shape] {
     match icon {
@@ -485,7 +511,6 @@ fn shapes(icon: Icon) -> &'static [Shape] {
         Icon::Border => BORDER,
         Icon::ShapeGroup => SHAPE_GROUP,
         Icon::LineArrow => LINE_ARROW,
-        Icon::HatchedSquare => HATCHED_SQUARE,
         Icon::HatchedRect => HATCHED_RECT,
         Icon::HatchedEllipse => HATCHED_ELLIPSE,
         Icon::RectCorner => RECT_CORNER,
@@ -493,6 +518,9 @@ fn shapes(icon: Icon) -> &'static [Shape] {
         Icon::ArrowToggle => ARROW_TOGGLE,
         Icon::CounterRing => COUNTER_RING,
         Icon::CounterOutline => COUNTER_OUTLINE,
+        Icon::OcrScan => OCR_SCAN,
+        Icon::SmoothDot => SMOOTH_DOT,
+        Icon::Eyedropper => EYEDROPPER,
     }
 }
 
@@ -632,7 +660,7 @@ pub fn render(icon: Icon, size: usize) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 43] = [
+    const ALL: [Icon; 45] = [
         Icon::Pen,
         Icon::Marker,
         Icon::Ellipse,
@@ -653,7 +681,6 @@ mod tests {
         Icon::Border,
         Icon::ShapeGroup,
         Icon::LineArrow,
-        Icon::HatchedSquare,
         Icon::HatchedRect,
         Icon::HatchedEllipse,
         Icon::RectCorner,
@@ -661,6 +688,9 @@ mod tests {
         Icon::ArrowToggle,
         Icon::CounterRing,
         Icon::CounterOutline,
+        Icon::OcrScan,
+        Icon::SmoothDot,
+        Icon::Eyedropper,
         Icon::Prev,
         Icon::Next,
         Icon::ZoomOut,
