@@ -164,6 +164,10 @@ impl App {
         if self.popup_moved() {
             return;
         }
+        // An open modal dialog captures pointer movement and blocks everything beneath.
+        if self.modal_cursor_moved() {
+            return;
+        }
         // 指针在工具面板上（或正拖着面板里的东西）：不再驱动工具栏与图像拖动
         if self.tool_pointer_moved() {
             return;
@@ -345,6 +349,10 @@ impl App {
         }
         // 窗口内的菜单开着：鼠标键归菜单（按在菜单外面只是把它关掉）
         if self.popup_mouse(el, state, button) {
+            return;
+        }
+        // An open modal dialog captures all mouse clicks (#83).
+        if self.modal_mouse(el, state, button) {
             return;
         }
         let Some(button) = Button::from_winit(button) else {
@@ -541,6 +549,7 @@ impl App {
         if steps == 0.0
             || self.dialog_open()
             || self.popup_wheel(steps)
+            || self.modal_wheel()
             || self.tool_wheel(steps)
             // 画廊开着：滚轮是滚整面墙（画面看不见，不缩放也不翻页）。
             // 并排对比盖着它时不问（滚轮在那里是缩放各格）；缩略图条同理

@@ -127,6 +127,8 @@ impl App {
             None
         };
 
+        let modal = self.modal_a11y_snap();
+
         Snapshot {
             title: self.title(),
             w,
@@ -141,6 +143,7 @@ impl App {
             welcome,
             gallery,
             strip,
+            modal,
         }
     }
 
@@ -227,6 +230,9 @@ impl App {
                         if i < self.list.len() {
                             self.goto_file(el, i);
                         }
+                    }
+                    crate::a11y::MainAct::Modal(modal_act) => {
+                        self.modal_a11y_act(el, modal_act);
                     }
                 }
             }

@@ -7,7 +7,6 @@ use std::time::{Duration, Instant};
 
 use pikna_raster::Quality;
 use winit::event_loop::ActiveEventLoop;
-use winit::keyboard::{Key, NamedKey};
 
 use super::{App, DONE_FLASH, FAILED_FLASH};
 use crate::edit::EditOp;
@@ -77,7 +76,7 @@ impl App {
         // 面板关了，窗口不在这里重排：接着要按新图排一遍（见 `relayout`）
         self.close_tool_in_place();
         self.compare_for_new_picture();
-        self.modal = None;
+        self.clear_modal();
         self.after_save = None;
     }
 
@@ -277,8 +276,7 @@ impl App {
             return;
         }
         if self.has_unsaved() {
-            self.modal = Some(Modal::Unsaved(what));
-            self.request_redraw();
+            self.open_modal(Modal::Unsaved(what));
         } else {
             self.perform(el, what);
         }
@@ -317,63 +315,30 @@ impl App {
         }
     }
 
-    /// 提问开着时的按键：S 或回车保存，D 放弃，Esc 或 C 取消。
-    pub(super) fn on_modal_key(&mut self, el: &ActiveEventLoop, key: &Key) {
-        match self.modal.clone() {
-            Some(Modal::Unsaved(what)) => self.unsaved_key(el, key, what),
-            Some(Modal::UpdateNewer(tag)) => {
-                self.update_modal_key(key, crate::update::tag_page(&tag))
-            }
-            Some(Modal::UpdateFailed(_)) => {
-                self.update_modal_key(key, crate::update::RELEASES_PAGE.to_string())
-            }
-            None => {}
-        }
+    /// Discard unsaved edits and proceed with the blocked action.
+    pub(super) fn modal_discard(&mut self, el: &ActiveEventLoop, what: Pending) {
+        self.clear_modal();
+        self.history.mark_saved(self.history.current_id());
+        self.abandon_edit();
+        self.perform(el, what);
     }
 
-    fn unsaved_key(&mut self, el: &ActiveEventLoop, key: &Key, what: Pending) {
-        match key {
-            Key::Named(NamedKey::Escape) => self.dismiss_modal(),
-            Key::Named(NamedKey::Enter) => self.modal_save(what),
-            Key::Character(c) => match c.as_str() {
-                "s" | "S" => self.modal_save(what),
-                "d" | "D" | "n" | "N" => {
-                    // 放弃：把现状当作“不用存了”，免得之后又被拦；还在算的那一步也不要了
-                    self.modal = None;
-                    self.history.mark_saved(self.history.current_id());
-                    self.abandon_edit();
-                    self.perform(el, what);
-                }
-                "c" | "C" => self.dismiss_modal(),
-                _ => {}
-            },
-            _ => {}
+    /// Open the release/download page in the system browser and close the modal.
+    pub(super) fn modal_open_url(&mut self, page: &str) {
+        self.clear_modal();
+        if let Err(why) = crate::platform::open_in_browser(page) {
+            self.flash(why, Tone::Error, Some(FAILED_FLASH));
         }
+        self.request_redraw();
     }
 
-    /// 检查更新的提问只有两个键：回车用浏览器打开说的那一页（联网的是浏览器），Esc 或 C 知道了。
-    fn update_modal_key(&mut self, key: &Key, page: String) {
-        match key {
-            Key::Named(NamedKey::Enter) => {
-                self.modal = None;
-                if let Err(why) = crate::platform::open_in_browser(&page) {
-                    self.flash(why, Tone::Error, Some(FAILED_FLASH));
-                }
-                self.request_redraw();
-            }
-            Key::Named(NamedKey::Escape) => self.dismiss_modal(),
-            Key::Character(c) if matches!(c.as_str(), "c" | "C") => self.dismiss_modal(),
-            _ => {}
-        }
-    }
-
-    fn dismiss_modal(&mut self) {
-        self.modal = None;
+    pub(super) fn dismiss_modal(&mut self) {
+        self.clear_modal();
         self.request_redraw();
     }
 
     /// 提问里选“保存”：弹出另存为，存完再继续刚才被拦下的事。
-    fn modal_save(&mut self, what: Pending) {
+    pub(super) fn modal_save(&mut self, what: Pending) {
         if self.editing() {
             self.flash(
                 tr("正在处理，请稍候再保存").into(),
@@ -382,7 +347,7 @@ impl App {
             );
             return;
         }
-        self.modal = None;
+        self.clear_modal();
         // 存完接着做刚才被拦下的事。对话框被取消、保存开始不了时，由 `save_as` 与
         // `finish_save_dialog` 清掉这个安排：回到图像，什么也没发生
         self.after_save = Some(what);

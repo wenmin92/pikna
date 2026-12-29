@@ -39,6 +39,7 @@ mod handover;
 mod help;
 mod ime;
 mod input;
+mod modal;
 mod navigator;
 mod pages;
 mod paste;
@@ -272,6 +273,8 @@ pub struct App {
     edit_queue: VecDeque<EditOp>,
     /// 被“有未保存的修改”拦下的提问；开着时其他操作都不响应。
     modal: Option<Modal>,
+    /// Interactive state and cached layout for the active modal dialog (#83).
+    modal_ui: modal::State,
     /// 最近一次发出的打开（列目录）编号；只有编号对得上的结果才会被采用。
     open_ticket: u64,
     /// 后台列目录的结果：打开慢介质（网络盘）时界面不冻结的关键（Issue #63）。
@@ -635,6 +638,7 @@ impl App {
             busy_hinted: false,
             edit_queue: VecDeque::new(),
             modal: None,
+            modal_ui: modal::State::default(),
             open_ticket: 0,
             open_result: Arc::new(Mutex::new(None)),
             opening_flash: None,
@@ -978,6 +982,7 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::Focused(false) => {
                 self.close_popup();
                 self.welcome.forget_pointer();
+                self.modal_ui.forget_pointer();
                 self.alt_tap.interrupted();
                 self.keys_down.reset();
                 // 拖着角、拖着框时被抢走了焦点：拖动到此为止（松开的消息收不到了）
@@ -1005,6 +1010,7 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::CursorLeft { .. } => {
                 self.inside = false;
                 self.welcome.forget_pointer();
+                self.modal_ui.forget_pointer();
                 self.corner_left();
                 self.chrome.on_leave(Instant::now());
                 self.nav.on_leave(Instant::now());

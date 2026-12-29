@@ -152,6 +152,17 @@ pub enum StripAct {
     Jump(usize),
 }
 
+/// What a button inside an open modal dialog does when targeted by an a11y client.
+#[cfg_attr(
+    not(all(feature = "a11y", any(windows, target_os = "macos"))),
+    allow(dead_code)
+)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ModalAct {
+    Click(usize),
+    Focus(usize),
+}
+
 /// What a node in the main window's tree does when a client targets it: one of
 /// the app's own commands (toolbar buttons, menu rows — the same `Action` the
 /// mouse and the keyboard end up in), a form action inside the open tool panel
@@ -170,6 +181,7 @@ pub enum MainAct {
     Welcome(WelcomeAct),
     Gallery(GalleryAct),
     Strip(StripAct),
+    Modal(ModalAct),
 }
 
 /// One line of text on the welcome card: what it says and where (the line's
@@ -298,6 +310,23 @@ pub struct StripSnap {
     pub rect: (i32, i32, i32, i32),
 }
 
+/// One clickable button inside an open modal dialog.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModalButtonSnap {
+    pub name: String,
+    pub rect: (i32, i32, i32, i32),
+}
+
+/// Active modal dialog while on screen (Issue #83).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModalSnap {
+    pub title: String,
+    pub body: String,
+    pub rect: (i32, i32, i32, i32),
+    pub buttons: Vec<ModalButtonSnap>,
+    pub focus: usize,
+}
+
 /// Everything the tree is built from. Compared as a whole to decide whether the
 /// tree changed since the last push — derive `PartialEq` is the change detection.
 #[derive(Clone, Debug, PartialEq)]
@@ -343,6 +372,10 @@ pub struct Snapshot {
     /// The thumbnail strip while it is on screen: on, non-empty, and not
     /// covered by the gallery or the side-by-side comparison.
     pub strip: Option<StripSnap>,
+    /// Active centered modal dialog (`Unsaved`, `UpdateNewer`, `UpdateFailed`).
+    /// While open, all other surfaces are input-inert and focus lands on the
+    /// modal's focused action button.
+    pub modal: Option<ModalSnap>,
 }
 
 /// Accessible name for an icon-only toolbar button. Text-faced buttons already
@@ -442,6 +475,10 @@ pub mod tree {
     const GALLERY_FOOTER: NodeId = NodeId(9);
     /// The thumbnail strip's list node.
     const STRIP: NodeId = NodeId(10);
+    /// The modal dialog container node and its body/button node id range.
+    const MODAL: NodeId = NodeId(11);
+    const MODAL_BODY: NodeId = NodeId(12);
+    const FIRST_MODAL_BUTTON: u64 = 500_000;
     /// A cell's node id is this base plus its LIST INDEX — the identity stays
     /// stable as the wall scrolls and cells enter and leave the viewport, so a
     /// client watching one cell keeps it across tree updates.
@@ -468,7 +505,7 @@ pub mod tree {
         // tool swallows the keyboard whole. Nodes stay in the tree (they are
         // still on screen) but advertise nothing — an InvokePattern that does
         // nothing when invoked is worse than none.
-        let inert = snap.menu.is_some() || snap.tool.is_some();
+        let inert = snap.menu.is_some() || snap.tool.is_some() || snap.modal.is_some();
         if !snap.toolbar.is_empty() {
             let mut toolbar = Node::new(Role::Toolbar);
             let mut kids = Vec::new();
@@ -929,6 +966,52 @@ pub mod tree {
             list.set_children(cell_ids);
             nodes.push((STRIP, list));
             root_children.push(STRIP);
+        }
+
+        // The active modal dialog: blocks everything beneath it and owns focus.
+        if let Some(m) = &snap.modal {
+            let mut kids = Vec::new();
+            if !m.body.is_empty() {
+                let mut body = Node::new(Role::Label);
+                body.set_value(m.body.clone());
+                nodes.push((MODAL_BODY, body));
+                kids.push(MODAL_BODY);
+            }
+            let focused_idx = m.focus.min(m.buttons.len().saturating_sub(1));
+            let mut modal_focus = MODAL;
+            for (i, b) in m.buttons.iter().enumerate() {
+                let id = NodeId(FIRST_MODAL_BUTTON + i as u64);
+                let mut btn = Node::new(Role::Button);
+                btn.set_label(b.name.clone());
+                let (x, y, w, h) = b.rect;
+                btn.set_bounds(rect(x, y, w, h));
+                btn.add_action(A11yAction::Click);
+                actions.push((
+                    id,
+                    A11yAction::Click,
+                    MainAct::Modal(super::ModalAct::Click(i)),
+                ));
+                btn.add_action(A11yAction::Focus);
+                actions.push((
+                    id,
+                    A11yAction::Focus,
+                    MainAct::Modal(super::ModalAct::Focus(i)),
+                ));
+                if i == focused_idx {
+                    modal_focus = id;
+                }
+                nodes.push((id, btn));
+                kids.push(id);
+            }
+            let mut dialog = Node::new(Role::Dialog);
+            dialog.set_label(m.title.clone());
+            let (x, y, w, h) = m.rect;
+            dialog.set_bounds(rect(x, y, w, h));
+            dialog.set_modal();
+            dialog.set_children(kids);
+            nodes.push((MODAL, dialog));
+            root_children.push(MODAL);
+            focus = modal_focus;
         }
 
         root.set_children(root_children);

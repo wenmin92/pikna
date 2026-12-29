@@ -277,12 +277,10 @@ impl App {
                 Some(PROBLEM_FLASH),
             ),
             Some(crate::update::Outcome::Newer(tag)) => {
-                self.modal = Some(Modal::UpdateNewer(tag));
-                self.request_redraw();
+                self.open_modal(Modal::UpdateNewer(tag));
             }
             Some(crate::update::Outcome::Failed(why)) => {
-                self.modal = Some(Modal::UpdateFailed(why));
-                self.request_redraw();
+                self.open_modal(Modal::UpdateFailed(why));
             }
             None => {}
         }

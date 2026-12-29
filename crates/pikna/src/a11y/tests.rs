@@ -31,6 +31,7 @@ fn snap() -> Snapshot {
         welcome: None,
         gallery: None,
         strip: None,
+        modal: None,
     }
 }
 
@@ -871,4 +872,64 @@ fn strip_cells_go_inert_with_the_menu_open() {
         .nodes
         .iter()
         .any(|(id, _)| *id == NodeId(400_002)));
+}
+
+#[test]
+fn modal_dialog_exposes_buttons_owns_focus_and_makes_background_inert() {
+    use crate::a11y::{ModalAct, ModalButtonSnap, ModalSnap};
+    let mut snap = snap();
+    snap.modal = Some(ModalSnap {
+        title: "有未保存的修改".into(),
+        body: "这张图已经被编辑，还没有保存。".into(),
+        rect: (200, 200, 400, 180),
+        buttons: vec![
+            ModalButtonSnap {
+                name: "另存为… (S)".into(),
+                rect: (220, 320, 110, 32),
+            },
+            ModalButtonSnap {
+                name: "放弃修改 (D)".into(),
+                rect: (340, 320, 110, 32),
+            },
+            ModalButtonSnap {
+                name: "取消 (Esc)".into(),
+                rect: (460, 320, 110, 32),
+            },
+        ],
+        focus: 1,
+    });
+    let built = build(&snap);
+    let dialog = node(&built, 11);
+    assert_eq!(dialog.role(), Role::Dialog);
+    assert_eq!(dialog.label(), Some("有未保存的修改"));
+    assert_eq!(
+        built.update.focus,
+        NodeId(500_001),
+        "focus lands on the modal's focused action button"
+    );
+    assert!(
+        built
+            .actions
+            .iter()
+            .any(|(id, a, act)| *id == NodeId(500_000)
+                && *a == A11yAction::Click
+                && *act == crate::a11y::MainAct::Modal(ModalAct::Click(0))),
+        "button 0 advertises Click"
+    );
+    assert!(
+        built
+            .actions
+            .iter()
+            .any(|(id, a, act)| *id == NodeId(500_002)
+                && *a == A11yAction::Focus
+                && *act == crate::a11y::MainAct::Modal(ModalAct::Focus(2))),
+        "button 2 advertises Focus"
+    );
+    assert!(
+        !built
+            .actions
+            .iter()
+            .any(|(_, _, act)| matches!(act, crate::a11y::MainAct::App(_))),
+        "toolbar buttons behind the modal go inert"
+    );
 }

@@ -9,9 +9,7 @@ use pikna_raster::Placement;
 use super::edit_view::{self, Sides};
 use super::frame;
 use super::tools::Effect;
-use super::{
-    channel, App, Flash, Modal, Toast, ToastKind, INFO_TOAST, LOADING_HINT_DELAY, ZOOM_TOAST,
-};
+use super::{channel, App, Flash, Toast, ToastKind, INFO_TOAST, LOADING_HINT_DELAY, ZOOM_TOAST};
 use crate::compare;
 use crate::i18n::{capitalized, tr, tr_fmt};
 use crate::picture::Picture;
@@ -153,44 +151,6 @@ impl App {
 
     /// 窗口正中的说明面板：（标题，正文，强调色）。
     pub(super) fn notice_content(&self) -> Option<(String, String, u32)> {
-        if let Some(modal) = &self.modal {
-            let content = match modal {
-                Modal::Unsaved(_) => (
-                    tr("有未保存的修改").into(),
-                    tr("这张图已经被编辑，还没有保存。
-
-S 或回车：另存为…
-D：放弃修改
-Esc：取消")
-                    .into(),
-                    self.theme().accent,
-                ),
-                Modal::UpdateNewer(tag) => (
-                    tr_fmt!("发现新版本 {tag}", tag = tag),
-                    tr_fmt!(
-                        "当前版本 {current}
-
-回车：打开下载页
-Esc：知道了",
-                        current = env!("CARGO_PKG_VERSION")
-                    ),
-                    self.theme().accent,
-                ),
-                Modal::UpdateFailed(why) => (
-                    tr("检查更新失败").into(),
-                    format!(
-                        "{}
-
-{}",
-                        why,
-                        tr("回车：打开 Releases 页
-Esc：知道了")
-                    ),
-                    self.theme().accent_error,
-                ),
-            };
-            return Some(content);
-        }
         if let Some((title, why)) = &self.error {
             // 原因本来是接在“打不开某某：”后面的小写片段（英文里是 “not a recognized image”），这里单独成段，要大写
             return Some((title.clone(), capitalized(why), self.theme().accent_error));
@@ -258,6 +218,7 @@ Esc：知道了")
         let swatch = self.pick_swatch();
         let bar = self.bar();
         let notice = self.notice_content();
+        let modal_content = self.modal_content();
         // 空窗口：中间是欢迎卡片（窗口小得画不下时退回上面那段只有文字的说明）
         let card = self
             .welcome_words()
@@ -402,6 +363,8 @@ Esc：知道了")
             if let Some(popup) = &self.popup {
                 popup.menu.draw(&mut canvas, &mut self.text, em);
             }
+            self.modal_ui
+                .paint(&mut canvas, &mut self.text, em, modal_content.as_ref());
             let _ = buf.present();
             self.sync_ime();
             return;
@@ -446,6 +409,8 @@ Esc：知道了")
             if let Some(popup) = &self.popup {
                 popup.menu.draw(&mut canvas, &mut self.text, em);
             }
+            self.modal_ui
+                .paint(&mut canvas, &mut self.text, em, modal_content.as_ref());
             let _ = buf.present();
             // 命令面板里的文字框刚画好：输入法的候选框跟着它走
             self.sync_ime();
@@ -650,6 +615,9 @@ Esc：知道了")
         if let Some(popup) = &self.popup {
             popup.menu.draw(&mut canvas, &mut self.text, em);
         }
+        // Interactive modal dialog paints over everything (scrim + clickable buttons).
+        self.modal_ui
+            .paint(&mut canvas, &mut self.text, em, modal_content.as_ref());
         let _ = buf.present();
         // 矢量图的视图停下来之后，再去渲清晰的一块
         self.tile_observe();
