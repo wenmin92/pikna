@@ -6,9 +6,10 @@ use pikna_raster::{Bitmap, CapStyle, LineStyle};
 
 use super::geometry::{self, CursorHint, GestureMods, HandleKind, Hit};
 use super::{
-    compute_stroke_patch, rasterize_counter_label, AreaWire, AreaWireKind, BrushArea, Ink, Op,
-    Pending, PendingArea, PendingMagnifier, Session, ShapeKind, StrokeInput, StrokeKind,
-    StrokePatch, TextRaster, TextSession, Tool, CLICK_SLOP, MAX_FONT_SIZE, MIN_FONT_SIZE,
+    compute_area_patch, compute_stroke_patch, rasterize_counter_label, AreaWire, AreaWireKind,
+    BrushArea, Ink, Op, Pending, PendingArea, PendingMagnifier, Session, ShapeKind, StrokeInput,
+    StrokeKind, StrokePatch, TextRaster, TextSession, Tool, CLICK_SLOP, MAX_FONT_SIZE,
+    MIN_FONT_SIZE,
 };
 
 /// Active pointer gesture inside the canvas.
@@ -34,7 +35,10 @@ impl Session {
             }
         }
         // Hovering over a previously drawn object suggests Move (re-edit) even when deselected.
-        if self.hit_scene_op(at, tol, false, false).is_some() {
+        if self
+            .hit_scene_op(at, tol, !self.tool_active, false)
+            .is_some()
+        {
             return CursorHint::Move;
         }
         if !self.tool_active {
@@ -83,6 +87,7 @@ impl Session {
     }
 
     /// Handle a primary button press with modifiers (`Ctrl` clone on drag) and click count.
+    #[cfg(test)]
     pub fn press_with_mods(
         &mut self,
         at: (f64, f64),
@@ -90,6 +95,20 @@ impl Session {
         mods: GestureMods,
         clicks: u32,
         raster: &mut dyn TextRaster,
+    ) -> bool {
+        self.press_with_mods_and_base(at, tol, mods, clicks, raster, None)
+    }
+
+    /// Handle a primary button press with access to `base` so finalizing or cloning
+    /// Mosaic/Blur/Magnifier annotations never loses their rendered patch.
+    pub fn press_with_mods_and_base(
+        &mut self,
+        at: (f64, f64),
+        tol: f64,
+        mods: GestureMods,
+        clicks: u32,
+        raster: &mut dyn TextRaster,
+        base: Option<&Bitmap>,
     ) -> bool {
         if self.pending.is_some() {
             match self.hit_pending(at, tol) {
@@ -129,7 +148,12 @@ impl Session {
                     if let Some(Pending::Text {
                         ink:
                             Ink::Text {
-                                x, y, size, angle, ..
+                                x,
+                                y,
+                                size,
+                                font_family,
+                                angle,
+                                ..
                             },
                         session,
                         editing,
@@ -137,6 +161,8 @@ impl Session {
                     {
                         if clicks >= 2 || (*editing && !mods.ctrl) {
                             *editing = true;
+                            raster.set_font_family(*font_family);
+                            session.update_metrics(*size, raster);
                             let (lx, ly) = (at.0 - *x as f64, at.1 - *y as f64);
                             if angle.abs() < 0.05 {
                                 session.set_caret_from_rel(lx, ly, *size);
@@ -147,7 +173,7 @@ impl Session {
                     }
                     // Ctrl+Drag clones the selected annotation while keeping the original in place.
                     if mods.ctrl {
-                        if let Some(op) = self.pending_to_op(None) {
+                        if let Some(op) = self.pending_to_op(base) {
                             let is_lifted = self.editing_idx.is_some();
                             if !is_lifted {
                                 self.save_snapshot();
@@ -156,7 +182,7 @@ impl Session {
                                 self.editing_idx = None;
                                 self.editing_dirty = false;
                             }
-                            self.rebuild_ink();
+                            self.rebuild_ink_with_base(base);
                             self.gesture = Gesture::Moving {
                                 last: at,
                                 cloned: true,
@@ -171,27 +197,38 @@ impl Session {
                     return true;
                 }
                 Hit::Miss => {
-                    self.finalize();
+                    self.finalize_with_base_opt(base);
                 }
             }
         }
 
         // Re-select an existing annotation (`二次编辑`) when clicking directly on it.
-        // (`Ctrl+Click` re-selects any annotation including filled backgrounds; on Text/Counter
+        // (`Ctrl+Click` or double-click re-selects filled backgrounds and areas; on Text/Counter
         // plain clicks only re-select same-kind annotations so users can stamp labels inside shapes.)
         let allow_reselect = !self.tool_active
             || mods.ctrl
+            || clicks >= 2
             || !matches!(
                 self.tool,
                 Tool::Pen | Tool::Eraser | Tool::Mosaic | Tool::Marker
             );
         if allow_reselect && self.poly.is_none() {
-            let include_filled = mods.ctrl || clicks >= 2;
+            let include_filled = !self.tool_active || mods.ctrl || clicks >= 2;
             let same_tool_only =
                 self.tool_active && !mods.ctrl && matches!(self.tool, Tool::Text | Tool::Counter);
             if let Some(idx) = self.hit_scene_op(at, tol, include_filled, same_tool_only) {
-                self.lift_op(idx);
-                if let Some(Pending::Text { editing, .. }) = &mut self.pending {
+                self.lift_op_with_base(idx, base);
+                if let Some(Pending::Text {
+                    ink:
+                        Ink::Text {
+                            size, font_family, ..
+                        },
+                    session,
+                    editing,
+                }) = &mut self.pending
+                {
+                    raster.set_font_family(*font_family);
+                    session.update_metrics(*size, raster);
                     if clicks >= 2 {
                         *editing = true;
                         self.gesture = Gesture::None;
@@ -550,8 +587,13 @@ impl Session {
                 let (dx, dy) = (at.0 - last.0, at.1 - last.1);
                 if dx != 0.0 || dy != 0.0 {
                     match &mut self.pending {
-                        Some(Pending::Shape { ink, .. } | Pending::Text { ink, .. }) => {
+                        Some(Pending::Shape { ink, .. }) => {
                             ink.translate(dx, dy);
+                        }
+                        Some(Pending::Text { ink, session, .. }) => {
+                            ink.translate(dx, dy);
+                            session.anchor.0 += dx;
+                            session.anchor.1 += dy;
                         }
                         Some(Pending::Magnifier(m)) => {
                             m.x += dx;
@@ -563,6 +605,7 @@ impl Session {
                         Some(Pending::Area(a)) => {
                             a.x += dx;
                             a.y += dy;
+                            a.patch = None;
                         }
                         None => {}
                     }
@@ -677,12 +720,14 @@ impl Session {
                     Some(Pending::Shape { drawing, .. }) => *drawing = false,
                     Some(Pending::Magnifier(m)) => {
                         m.drawing = false;
-                        m.recompute_patch(base);
+                        m.patch = None;
                     }
                     _ => {}
                 }
                 if self.pending_outside() {
                     self.pending = None;
+                } else {
+                    self.refresh_magnifier(base);
                 }
                 self.gesture = Gesture::None;
             }
@@ -958,7 +1003,10 @@ fn set_pending_angle(pending: &mut Pending, angle: f64) {
             m.angle = angle;
             m.patch = None;
         }
-        Pending::Area(a) => a.angle = angle,
+        Pending::Area(a) => {
+            a.angle = angle;
+            a.patch = None;
+        }
         _ => {}
     }
 }
@@ -1017,7 +1065,7 @@ impl Session {
         self.end_stroke(None);
     }
 
-    fn end_stroke(&mut self, base: Option<&Bitmap>) {
+    pub(crate) fn end_stroke(&mut self, base: Option<&Bitmap>) {
         let Some(stroke) = self.stroke.take() else {
             return;
         };
@@ -1082,7 +1130,7 @@ impl Session {
         if w < 1.0 || h < 1.0 {
             return;
         }
-        let area = PendingArea {
+        let mut area = PendingArea {
             kind,
             x,
             y,
@@ -1090,12 +1138,16 @@ impl Session {
             h,
             angle: 0.0,
             strength: self.mosaic_strength,
+            patch: None,
         };
         if kind.is_erase() {
             // Keep area erasers re-editable & rotatable right after drag!
             self.pending = Some(Pending::Area(area));
-        } else if area.recompute_patch(base).is_some() {
-            self.pending = Some(Pending::Area(area));
+        } else {
+            area.patch = compute_area_patch(base, &self.ink, &area);
+            if area.patch.is_some() {
+                self.pending = Some(Pending::Area(area));
+            }
         }
     }
 
@@ -1232,7 +1284,7 @@ impl Session {
 
     pub fn pending_scratch(&self) -> Option<(i32, i32, Bitmap)> {
         if let Some(stroke) = &self.stroke {
-            if stroke.kind != StrokeKind::Erase && stroke.live && !stroke.points.is_empty() {
+            if stroke.kind == StrokeKind::Ink && stroke.live && !stroke.points.is_empty() {
                 let ink = Ink::Stroke {
                     points: stroke.points.clone(),
                     width: stroke.width,

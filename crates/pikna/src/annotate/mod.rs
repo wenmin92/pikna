@@ -290,7 +290,7 @@ pub struct StrokePatch {
 }
 
 /// Source geometry retained on area Mosaic/Blur/Erase patches so they stay re-editable.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PendingArea {
     pub kind: AreaWireKind,
     pub x: f64,
@@ -299,10 +299,11 @@ pub struct PendingArea {
     pub h: f64,
     pub angle: f64,
     pub strength: usize,
+    pub patch: Option<(usize, usize, Arc<Bitmap>)>,
 }
 
 impl PendingArea {
-    pub fn effect(self) -> PatchEffect {
+    pub fn effect(&self) -> PatchEffect {
         let s = self.strength.clamp(MIN_STRENGTH, MAX_STRENGTH);
         if self.kind.is_blur() {
             PatchEffect::Blur((s as u32 * 10).clamp(10, 200))
@@ -708,10 +709,12 @@ impl Ink {
                 *y += dy;
             }
             Ink::Text { x, y, anchor, .. } => {
-                *x += dx.round() as i32;
-                *y += dy.round() as i32;
+                let old_ax = anchor.0.round() as i32;
+                let old_ay = anchor.1.round() as i32;
                 anchor.0 += dx;
                 anchor.1 += dy;
+                *x += anchor.0.round() as i32 - old_ax;
+                *y += anchor.1.round() as i32 - old_ay;
             }
             Ink::Counter { cx, cy, tail, .. } => {
                 *cx += dx;
@@ -1188,17 +1191,42 @@ impl Session {
         self.tool_active.then_some(self.tool)
     }
 
+    #[cfg(test)]
     pub fn set_tool(&mut self, tool: Tool) {
+        self.set_tool_with_base_opt(tool, None);
+    }
+
+    /// Switch the active tool while committing any live stroke, polyline, text, or area patch
+    /// cleanly against `base` so nothing drawn with the previous tool is lost.
+    pub fn set_tool_with_base(&mut self, tool: Tool, base: &Bitmap) {
+        self.set_tool_with_base_opt(tool, Some(base));
+    }
+
+    fn set_tool_with_base_opt(&mut self, tool: Tool, base: Option<&Bitmap>) {
+        self.end_stroke(base);
+        self.end_poly();
+        self.finalize_with_base_opt(base);
+        self.cancel_stroke();
         self.tool = tool;
         self.tool_active = true;
-        self.cancel_stroke();
     }
 
     /// Deselect the active drawing tool (collapses Row 2; existing items stay selectable).
     pub fn deselect_tool(&mut self) {
-        self.tool_active = false;
+        self.deselect_tool_with_base_opt(None);
+    }
+
+    /// Deselect the active tool while committing any pending Mosaic/Blur/stroke against `base`.
+    pub fn deselect_tool_with_base(&mut self, base: &Bitmap) {
+        self.deselect_tool_with_base_opt(Some(base));
+    }
+
+    fn deselect_tool_with_base_opt(&mut self, base: Option<&Bitmap>) {
+        self.end_stroke(base);
+        self.end_poly();
+        self.finalize_with_base_opt(base);
         self.cancel_stroke();
-        self.finalize();
+        self.tool_active = false;
     }
 
     pub fn shows_brush_ring(&self) -> bool {
@@ -1519,6 +1547,7 @@ impl Session {
             }
             Tool::Pen => {
                 self.pen_line_style = style;
+                self.sync_pending_pen_style();
             }
             _ => {}
         }
@@ -1569,6 +1598,7 @@ impl Session {
         if let Some(Pending::Area(a)) = &mut self.pending {
             if !a.kind.is_erase() {
                 a.strength = self.mosaic_strength;
+                a.patch = None;
                 self.editing_dirty = true;
             }
         }
@@ -2052,6 +2082,7 @@ impl Session {
             }
             Tool::Pen => {
                 self.pen_line_style = step_style(self.pen_line_style);
+                self.sync_pending_pen_style();
                 true
             }
             Tool::Magnifier => {
@@ -2142,6 +2173,7 @@ impl Session {
                     (true, false) => AreaWireKind::BlurRect,
                     (true, true) => AreaWireKind::BlurEllipse,
                 };
+                a.patch = None;
                 self.editing_dirty = true;
             }
         }
@@ -2151,7 +2183,17 @@ impl Session {
     // ───────────── Re-editing, Clipboard, Nudge, Scale & Clear ─────────────
 
     /// Delete the currently selected pending annotation (`Delete` / `Backspace`).
+    #[cfg(test)]
     pub fn delete_selected(&mut self) -> bool {
+        self.delete_selected_with_base_opt(None)
+    }
+
+    /// Delete the selected annotation and rebuild overlapping patches against `base`.
+    pub fn delete_selected_with_base(&mut self, base: &Bitmap) -> bool {
+        self.delete_selected_with_base_opt(Some(base))
+    }
+
+    fn delete_selected_with_base_opt(&mut self, base: Option<&Bitmap>) -> bool {
         if self.pending.is_none() {
             return false;
         }
@@ -2172,7 +2214,7 @@ impl Session {
             }
         }
         self.editing_dirty = false;
-        self.rebuild_ink();
+        self.rebuild_ink_with_base(base);
         true
     }
 
@@ -2191,13 +2233,13 @@ impl Session {
             return false;
         };
         self.finalize_with_base_opt(Some(base));
-        translate_op(&mut op, 14.0, 14.0, base);
+        translate_op(&mut op, 14.0, 14.0, base, &self.ink);
         self.clipboard = Some(op.clone());
         self.save_snapshot();
         self.ops.push(op);
         let idx = self.ops.len() - 1;
-        self.lift_op(idx);
-        self.rebuild_ink();
+        self.lift_op_with_base(idx, Some(base));
+        self.rebuild_ink_with_base(Some(base));
         true
     }
 
@@ -2207,7 +2249,12 @@ impl Session {
             return false;
         };
         match pending {
-            Pending::Shape { ink, .. } | Pending::Text { ink, .. } => ink.translate(dx, dy),
+            Pending::Shape { ink, .. } => ink.translate(dx, dy),
+            Pending::Text { ink, session, .. } => {
+                ink.translate(dx, dy);
+                session.anchor.0 += dx;
+                session.anchor.1 += dy;
+            }
             Pending::Magnifier(m) => {
                 m.x += dx;
                 m.y += dy;
@@ -2218,6 +2265,7 @@ impl Session {
             Pending::Area(a) => {
                 a.x += dx;
                 a.y += dy;
+                a.patch = None;
             }
         }
         self.refresh_magnifier(base);
@@ -2275,6 +2323,7 @@ impl Session {
                 a.h = (a.h * factor).clamp(4.0, 8192.0);
                 a.x = cx - a.w / 2.0;
                 a.y = cy - a.h / 2.0;
+                a.patch = None;
             }
             _ => return false,
         }
@@ -2305,65 +2354,62 @@ impl Session {
 
     // ───────────── Session Layers, Composite & Flatten ─────────────
 
-    /// Compute the live composited preview patch for an active pending Mosaic/Blur/Magnifier
-    /// over `base + self.ink` (so earlier annotations are accurately redacted or magnified).
+    /// Compute the live composited preview patch for any active freehand Mosaic/Blur stroke,
+    /// area rubber-band drag, pending Magnifier, or pending Area over `base + self.ink`.
     pub fn pending_magnifier_patch(&self, base: &Bitmap) -> Option<(usize, usize, Arc<Bitmap>)> {
-        match self.pending.as_ref()? {
-            Pending::Magnifier(m) => {
-                if let Some(cached) = &m.patch {
-                    return Some(cached.clone());
-                }
-                let sw = (m.w / m.zoom.max(1.0)).ceil() as usize + 4;
-                let sh = (m.h / m.zoom.max(1.0)).ceil() as usize + 4;
-                let sx = (m.source.0 - sw as f64 / 2.0).floor() as isize;
-                let sy = (m.source.1 - sh as f64 / 2.0).floor() as isize;
-                let blended = composite_roi(base, &self.ink, (sx, sy, sw as isize, sh as isize));
-                let src = blended.as_ref().unwrap_or(base);
-                pikna_raster::magnifier_patch(
-                    src,
-                    m.source,
-                    (m.x, m.y, m.w, m.h),
-                    m.zoom,
-                    m.ellipse,
-                    m.radius as f64,
-                    m.smooth,
-                    m.angle,
-                )
-                .map(|(x, y, bmp)| (x, y, Arc::new(bmp)))
-            }
-            Pending::Area(a) if !a.kind.is_erase() => {
-                let (ax, ay, aw, ah) = geometry::rotated_aabb(a.x, a.y, a.w, a.h, a.angle);
-                let pad = if a.kind.is_blur() {
-                    a.strength as isize * 4 + 8
-                } else {
-                    12
+        if let Some(stroke) = &self.stroke {
+            if stroke.kind == StrokeKind::Mosaic && stroke.live && !stroke.points.is_empty() {
+                let meta = StrokePatch {
+                    points: Arc::new(stroke.points.clone()),
+                    width: stroke.width,
+                    effect: self.patch_effect(),
                 };
-                let roi = (
-                    ax.floor() as isize - pad,
-                    ay.floor() as isize - pad,
-                    aw.ceil() as isize + pad * 2,
-                    ah.ceil() as isize + pad * 2,
-                );
-                let blended = composite_roi(base, &self.ink, roi);
-                let src = blended.as_ref().unwrap_or(base);
-                a.recompute_patch(src)
+                return compute_stroke_patch(base, &self.ink, &meta)
+                    .map(|(x, y, bmp)| (x, y, Arc::new(bmp)));
             }
+        }
+        if let Some((kind, anchor, now)) = self.area_wire {
+            let x = anchor.0.min(now.0);
+            let y = anchor.1.min(now.1);
+            let w = (now.0 - anchor.0).abs();
+            let h = (now.1 - anchor.1).abs();
+            if w >= 2.0 && h >= 2.0 {
+                let temp = PendingArea {
+                    kind,
+                    x,
+                    y,
+                    w,
+                    h,
+                    angle: 0.0,
+                    strength: self.mosaic_strength,
+                    patch: None,
+                };
+                return compute_area_patch(base, &self.ink, &temp);
+            }
+        }
+        match self.pending.as_ref()? {
+            Pending::Magnifier(m) => m
+                .patch
+                .clone()
+                .or_else(|| compute_magnifier_patch(base, &self.ink, m)),
+            Pending::Area(a) => a
+                .patch
+                .clone()
+                .or_else(|| compute_area_patch(base, &self.ink, a)),
             _ => None,
         }
     }
 
-    /// Recompute cached pending magnifier patch against `base + self.ink`.
+    /// Recompute cached pending magnifier or mosaic/blur area patch against `base + self.ink`.
     pub fn refresh_magnifier(&mut self, base: &Bitmap) {
-        if let Some(Pending::Magnifier(m)) = &mut self.pending {
-            if m.patch.is_none() {
-                let sw = (m.w / m.zoom.max(1.0)).ceil() as usize + 4;
-                let sh = (m.h / m.zoom.max(1.0)).ceil() as usize + 4;
-                let sx = (m.source.0 - sw as f64 / 2.0).floor() as isize;
-                let sy = (m.source.1 - sh as f64 / 2.0).floor() as isize;
-                let blended = composite_roi(base, &self.ink, (sx, sy, sw as isize, sh as isize));
-                let src = blended.as_ref().unwrap_or(base);
-                m.recompute_patch(src);
+        match &mut self.pending {
+            Some(Pending::Magnifier(m)) if m.patch.is_none() => {
+                m.patch = compute_magnifier_patch(base, &self.ink, m);
             }
+            Some(Pending::Area(a)) if !a.kind.is_erase() && a.patch.is_none() => {
+                a.patch = compute_area_patch(base, &self.ink, a);
+            }
+            _ => {}
         }
     }
 
@@ -2539,15 +2585,38 @@ impl Session {
         }
     }
 
+    #[cfg(test)]
     pub fn undo(&mut self) -> bool {
+        self.undo_with_base(None)
+    }
+
+    /// Undo the active pending edit or most recent history entry, preserving a redo entry
+    /// for cancelled pending items so `Ctrl+Y` restores them losslessly.
+    pub fn undo_with_base(&mut self, base: Option<&Bitmap>) -> bool {
         self.cancel_stroke();
-        if let Some(pending) = self.pending.take() {
+        if self.pending.is_some() {
+            let pending_op = self.pending_to_op(base);
+            let pending = self.pending.take().unwrap();
             let lifted = self.editing_idx.take();
+            let dirty = self.editing_dirty;
             self.editing_dirty = false;
-            if lifted.is_some() {
-                // First undo while re-editing cancels pending edits and restores original scene.
-                self.rebuild_ink();
+            if let Some(idx) = lifted {
+                if dirty {
+                    if let Some(op) = pending_op {
+                        let mut next = self.ops.clone();
+                        if idx < next.len() {
+                            next[idx] = op;
+                        }
+                        self.future.push(next);
+                    }
+                }
+                self.rebuild_ink_with_base(base);
                 return true;
+            }
+            if let Some(op) = pending_op {
+                let mut next = self.ops.clone();
+                next.push(op);
+                self.future.push(next);
             }
             if let Pending::Shape {
                 ink: Ink::Counter { number, .. },
@@ -2566,11 +2635,12 @@ impl Session {
         let cur = std::mem::replace(&mut self.ops, prev);
         self.future.push(cur);
         self.sync_counter_next_from_ops();
-        self.rebuild_ink();
+        self.rebuild_ink_with_base(base);
         true
     }
 
-    pub fn redo(&mut self) -> bool {
+    /// Redo the next history snapshot and rebuild overlapping patches against `base`.
+    pub fn redo_with_base(&mut self, base: Option<&Bitmap>) -> bool {
         let Some(next) = self.future.pop() else {
             return false;
         };
@@ -2581,7 +2651,7 @@ impl Session {
         let cur = std::mem::replace(&mut self.ops, next);
         self.history.push(cur);
         self.sync_counter_next_from_ops();
-        self.rebuild_ink();
+        self.rebuild_ink_with_base(base);
         true
     }
 
@@ -2696,26 +2766,17 @@ impl Session {
                         })
                     }
                 } else {
-                    let b = base?;
-                    let (ax, ay, aw, ah) = geometry::rotated_aabb(a.x, a.y, a.w, a.h, a.angle);
-                    let pad = if a.kind.is_blur() {
-                        a.strength as isize * 4 + 8
-                    } else {
-                        12
-                    };
-                    let roi = (
-                        ax.floor() as isize - pad,
-                        ay.floor() as isize - pad,
-                        aw.ceil() as isize + pad * 2,
-                        ah.ceil() as isize + pad * 2,
-                    );
-                    let blended = composite_roi(b, &self.ink, roi);
-                    let (px, py, patch) = a.recompute_patch(blended.as_ref().unwrap_or(b))?;
+                    let (px, py, patch) = a
+                        .patch
+                        .clone()
+                        .or_else(|| base.and_then(|b| compute_area_patch(b, &self.ink, a)))?;
+                    let mut saved = a.clone();
+                    saved.patch = None;
                     Some(Op::Patch {
                         x: px,
                         y: py,
                         patch,
-                        source: Some(*a),
+                        source: Some(saved),
                         stroke_meta: None,
                     })
                 }
@@ -2725,7 +2786,7 @@ impl Session {
 
     /// Lift `ops[idx]` into `pending` (keeping `editing_idx = Some(idx)` so z-order stays intact)
     /// and sync active toolbar controls to match the selected annotation.
-    pub(crate) fn lift_op(&mut self, idx: usize) {
+    pub(crate) fn lift_op_with_base(&mut self, idx: usize, base: Option<&Bitmap>) {
         if idx >= self.ops.len() {
             return;
         }
@@ -2775,6 +2836,7 @@ impl Session {
                     h,
                     angle,
                     strength: 1,
+                    patch: None,
                 }));
             }
             Op::EraseEllipse {
@@ -2790,6 +2852,7 @@ impl Session {
                     h,
                     angle,
                     strength: 1,
+                    patch: None,
                 }));
             }
             Op::Patch {
@@ -2824,7 +2887,10 @@ impl Session {
                 return;
             }
         }
-        self.rebuild_ink();
+        self.rebuild_ink_with_base(base);
+        if let Some(b) = base {
+            self.refresh_magnifier(b);
+        }
     }
 
     fn sync_controls_from_ink(&mut self, ink: &Ink) {
@@ -3229,6 +3295,23 @@ impl Session {
         }
     }
 
+    fn sync_pending_pen_style(&mut self) {
+        let style = self.pen_line_style;
+        if let Some(Pending::Shape {
+            ink:
+                Ink::Stroke {
+                    style: s,
+                    is_polyline: false,
+                    ..
+                },
+            ..
+        }) = &mut self.pending
+        {
+            *s = style;
+            self.editing_dirty = true;
+        }
+    }
+
     fn sync_pending_text_style(&mut self) {
         let (bold, italic, outline, outline_color, outline_width, bg_box, bg_color, bg_alpha) = (
             self.text_bold,
@@ -3311,7 +3394,7 @@ impl Session {
     }
 }
 
-fn translate_op(op: &mut Op, dx: f64, dy: f64, base: &Bitmap) {
+fn translate_op(op: &mut Op, dx: f64, dy: f64, base: &Bitmap, ink: &Bitmap) {
     match op {
         Op::Ink(ink) => ink.translate(dx, dy),
         Op::Erase { points, .. } => {
@@ -3334,7 +3417,8 @@ fn translate_op(op: &mut Op, dx: f64, dy: f64, base: &Bitmap) {
             if let Some(src) = source {
                 src.x += dx;
                 src.y += dy;
-                if let Some((nx, ny, np)) = src.recompute_patch(base) {
+                src.patch = None;
+                if let Some((nx, ny, np)) = compute_area_patch(base, ink, src) {
                     *x = nx;
                     *y = ny;
                     *patch = np;
@@ -3346,6 +3430,11 @@ fn translate_op(op: &mut Op, dx: f64, dy: f64, base: &Bitmap) {
                     p.1 += dy;
                 }
                 sm.points = Arc::new(pts);
+                if let Some((nx, ny, np)) = compute_stroke_patch(base, ink, sm) {
+                    *x = nx;
+                    *y = ny;
+                    *patch = Arc::new(np);
+                }
             }
         }
         Op::Magnifier {
@@ -3358,7 +3447,7 @@ fn translate_op(op: &mut Op, dx: f64, dy: f64, base: &Bitmap) {
                 m.y += dy;
                 m.source.0 += dx;
                 m.source.1 += dy;
-                m.recompute_patch(base);
+                m.patch = compute_magnifier_patch(base, ink, m);
                 if let Some(p) = m.patch.clone() {
                     *patch = p;
                 }
@@ -3366,6 +3455,61 @@ fn translate_op(op: &mut Op, dx: f64, dy: f64, base: &Bitmap) {
             }
         }
     }
+}
+
+pub(crate) fn compute_area_patch(
+    base: &Bitmap,
+    ink: &Bitmap,
+    a: &PendingArea,
+) -> Option<(usize, usize, Arc<Bitmap>)> {
+    if a.kind.is_erase() {
+        return pikna_raster::masked_patch_box(
+            base,
+            (a.x, a.y, a.w, a.h),
+            PatchEffect::Mosaic(1),
+            a.kind.is_ellipse(),
+            a.angle,
+        )
+        .map(|(x, y, bmp)| (x, y, Arc::new(bmp)));
+    }
+    let (ax, ay, aw, ah) = geometry::rotated_aabb(a.x, a.y, a.w, a.h, a.angle);
+    let pad = if a.kind.is_blur() {
+        a.strength as isize * 4 + 8
+    } else {
+        12
+    };
+    let roi = (
+        ax.floor() as isize - pad,
+        ay.floor() as isize - pad,
+        aw.ceil() as isize + pad * 2,
+        ah.ceil() as isize + pad * 2,
+    );
+    let blended = composite_roi(base, ink, roi);
+    a.recompute_patch(blended.as_ref().unwrap_or(base))
+}
+
+pub(crate) fn compute_magnifier_patch(
+    base: &Bitmap,
+    ink: &Bitmap,
+    m: &PendingMagnifier,
+) -> Option<(usize, usize, Arc<Bitmap>)> {
+    let sw = (m.w / m.zoom.max(1.0)).ceil() as usize + 4;
+    let sh = (m.h / m.zoom.max(1.0)).ceil() as usize + 4;
+    let sx = (m.source.0 - sw as f64 / 2.0).floor() as isize;
+    let sy = (m.source.1 - sh as f64 / 2.0).floor() as isize;
+    let blended = composite_roi(base, ink, (sx, sy, sw as isize, sh as isize));
+    let src = blended.as_ref().unwrap_or(base);
+    pikna_raster::magnifier_patch(
+        src,
+        m.source,
+        (m.x, m.y, m.w, m.h),
+        m.zoom,
+        m.ellipse,
+        m.radius as f64,
+        m.smooth,
+        m.angle,
+    )
+    .map(|(px, py, bmp)| (px, py, Arc::new(bmp)))
 }
 
 pub(crate) fn rasterize_counter_label(

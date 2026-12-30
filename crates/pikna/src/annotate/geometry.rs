@@ -2,7 +2,7 @@
 
 use std::f64::consts::FRAC_PI_4;
 
-use super::{AreaWireKind, Ink, Op, Pending, PendingArea, PendingMagnifier};
+use super::{Ink, Op, Pending, PendingArea, PendingMagnifier};
 
 /// Modifier keys held during a canvas pointer gesture (Snipaste UX parity).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -666,14 +666,7 @@ fn resize_area(a: &mut PendingArea, handle: usize, at: (f64, f64), mods: Gesture
     resize_box_rotated(
         &mut a.x, &mut a.y, &mut a.w, &mut a.h, a.angle, handle, at, mods,
     );
-    a.kind = match a.kind {
-        AreaWireKind::MosaicRect
-        | AreaWireKind::MosaicEllipse
-        | AreaWireKind::BlurRect
-        | AreaWireKind::BlurEllipse
-        | AreaWireKind::EraseRect
-        | AreaWireKind::EraseEllipse => a.kind,
-    };
+    a.patch = None;
 }
 
 #[allow(clippy::too_many_arguments)]

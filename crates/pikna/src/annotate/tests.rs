@@ -887,3 +887,196 @@ fn measured_cjk_and_ascii_text_advance_drives_caret_and_hit_testing() {
     assert!((ts.caret_rel(20).0 - 10.0).abs() < 1e-6);
     assert!((ts.caret_rel(20).1 - 28.0).abs() < 1e-6);
 }
+
+#[test]
+fn mosaic_and_blur_survive_tool_switch_deselect_second_draw_and_undo_redo() {
+    // High-contrast vertical stripes so any mosaic or blur change differs sharply from base.
+    let mut rgb = vec![0u8; 120 * 90 * 3];
+    for y in 0..90 {
+        for x in 0..120 {
+            let i = (y * 120 + x) * 3;
+            let stripe = (x / 4) % 2 == 0;
+            rgb[i] = if stripe { 20 } else { 240 };
+            rgb[i + 1] = if stripe { 40 } else { 60 };
+            rgb[i + 2] = if stripe { 200 } else { 30 };
+        }
+    }
+    let b = Bitmap::from_rgb8(120, 90, &rgb);
+    let mut s = Session::new((120, 90));
+    let mut r = raster();
+
+    // 1. Freehand Mosaic smear -> switch to Shape -> draw Shape -> Freehand Mosaic persists!
+    s.set_tool_with_base(Tool::Mosaic, &b);
+    s.set_mosaic_area(BrushArea::Freehand);
+    assert!(s.press_with_mods_and_base(
+        (10.0, 16.0),
+        6.0,
+        GestureMods::default(),
+        1,
+        &mut r,
+        Some(&b)
+    ));
+    s.drag_to_with_mods((60.0, 16.0), 50.0, GestureMods::default(), &mut r);
+    // Mid-drag check: live raster preview exists and NO fake gray scratch stroke is emitted.
+    assert!(s.pending_magnifier_patch(&b).is_some());
+    assert!(s.pending_scratch().is_none());
+    s.release(&b);
+    s.set_tool_with_base(Tool::Shape, &b);
+    assert!(s.press_with_mods_and_base(
+        (80.0, 60.0),
+        6.0,
+        GestureMods::default(),
+        1,
+        &mut r,
+        Some(&b)
+    ));
+    s.drag_to_with_mods((110.0, 82.0), 40.0, GestureMods::default(), &mut r);
+    s.release(&b);
+    let comp1 = s.render_composite(&b);
+    assert_ne!(
+        comp1.px[16 * 120 + 35],
+        b.px[16 * 120 + 35],
+        "freehand mosaic smear must survive switching to Shape and drawing a Shape"
+    );
+
+    // 2. Rect Mosaic -> switch to Pen -> draw Pen -> Rect Mosaic persists!
+    s.set_tool_with_base(Tool::Mosaic, &b);
+    s.set_mosaic_area(BrushArea::Rect);
+    assert!(s.press_with_mods_and_base(
+        (10.0, 32.0),
+        6.0,
+        GestureMods::default(),
+        1,
+        &mut r,
+        Some(&b)
+    ));
+    s.drag_to_with_mods((50.0, 52.0), 45.0, GestureMods::default(), &mut r);
+    s.release(&b);
+    s.set_tool_with_base(Tool::Pen, &b);
+    assert!(s.press_with_mods_and_base(
+        (75.0, 12.0),
+        6.0,
+        GestureMods::default(),
+        1,
+        &mut r,
+        Some(&b)
+    ));
+    s.drag_to_with_mods((105.0, 30.0), 35.0, GestureMods::default(), &mut r);
+    s.release(&b);
+    let comp2 = s.render_composite(&b);
+    assert_ne!(
+        comp2.px[42 * 120 + 30],
+        b.px[42 * 120 + 30],
+        "rect mosaic must survive switching to Pen and drawing a Pen stroke"
+    );
+
+    // 3. Ellipse Blur -> deselect tool -> Ellipse Blur persists!
+    s.set_tool_with_base(Tool::Mosaic, &b);
+    s.toggle_mosaic_blur();
+    s.set_mosaic_area(BrushArea::Ellipse);
+    assert!(s.press_with_mods_and_base(
+        (10.0, 60.0),
+        6.0,
+        GestureMods::default(),
+        1,
+        &mut r,
+        Some(&b)
+    ));
+    s.drag_to_with_mods((54.0, 84.0), 45.0, GestureMods::default(), &mut r);
+    s.release(&b);
+    s.deselect_tool_with_base(&b);
+    let comp3 = s.render_composite(&b);
+    assert_ne!(
+        comp3.px[72 * 120 + 32],
+        b.px[72 * 120 + 32],
+        "ellipse blur must survive deselecting tool"
+    );
+
+    // 4. Deselected single-click on committed Rect Mosaic re-selects it for re-editing!
+    assert_eq!(s.active_tool(), None);
+    assert!(s.press_with_mods_and_base(
+        (30.0, 42.0),
+        6.0,
+        GestureMods::default(),
+        1,
+        &mut r,
+        Some(&b)
+    ));
+    s.release(&b);
+    assert!(s.has_selected());
+    assert_eq!(s.active_tool(), Some(Tool::Mosaic));
+
+    // 5. Drawing a new Rect Mosaic and undoing while still pending preserves Redo!
+    s.set_tool_with_base(Tool::Mosaic, &b);
+    s.set_mosaic_area(BrushArea::Rect);
+    assert!(s.press_with_mods_and_base(
+        (66.0, 32.0),
+        6.0,
+        GestureMods::default(),
+        1,
+        &mut r,
+        Some(&b)
+    ));
+    s.drag_to_with_mods((104.0, 52.0), 40.0, GestureMods::default(), &mut r);
+    s.release(&b);
+    assert!(s.has_selected());
+    assert!(s.undo_with_base(Some(&b)));
+    assert!(
+        s.can_redo(),
+        "undoing a pending mosaic area must preserve a redo snapshot"
+    );
+    assert!(s.redo_with_base(Some(&b)));
+    let comp4 = s.render_composite(&b);
+    assert_ne!(comp4.px[42 * 120 + 85], b.px[42 * 120 + 85]);
+}
+
+#[test]
+fn moving_text_in_subpixel_steps_updates_anchor_and_caret_without_drift() {
+    let b = base();
+    let mut s = Session::new((120, 90));
+    let mut r = raster();
+
+    s.set_tool_with_base(Tool::Text, &b);
+    assert!(s.press_with_mods_and_base(
+        (10.0, 12.0),
+        6.0,
+        GestureMods::default(),
+        1,
+        &mut r,
+        Some(&b)
+    ));
+    s.text_insert("Hello", &mut r);
+    let caret_before = s.text_caret_hint().expect("caret while editing");
+    s.escape();
+
+    // Re-select and drag by (+40.0, +25.0) across 100 tiny fractional increments.
+    assert!(s.press_with_mods_and_base(
+        (18.0, 18.0),
+        6.0,
+        GestureMods::default(),
+        1,
+        &mut r,
+        Some(&b)
+    ));
+    for i in 1..=100 {
+        let p = (18.0 + 0.4 * i as f64, 18.0 + 0.25 * i as f64);
+        s.drag_to_with_mods(p, 20.0, GestureMods::default(), &mut r);
+    }
+    s.release(&b);
+
+    // Double-click text body to re-enter editing and check caret moved cleanly.
+    assert!(s.press_with_mods_and_base(
+        (58.0, 43.0),
+        6.0,
+        GestureMods::default(),
+        2,
+        &mut r,
+        Some(&b)
+    ));
+    assert!(s.text_editing());
+    let caret_after = s.text_caret_hint().expect("caret after move");
+    assert!(
+        (caret_after.1 - (caret_before.1 + 25.0)).abs() <= 1.5,
+        "text vertical caret drifted after subpixel drag: before={caret_before:?}, after={caret_after:?}"
+    );
+}

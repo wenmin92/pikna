@@ -934,6 +934,11 @@ impl Form {
         t.drag_by(by)
     }
 
+    /// Abort any in-progress pointer capture (e.g. when a frameless strip engages window drag or loses focus).
+    pub fn cancel_drag(&mut self) {
+        self.drag = None;
+    }
+
     /// 指针离开窗口或面板：去掉悬停高亮。
     pub fn mouse_leave(&mut self) {
         self.hover = None;

@@ -573,7 +573,11 @@ impl Shown {
                 }
             }
             Cmd::DeleteSelected => {
-                if self.session.as_mut().is_some_and(Session::delete_selected) {
+                if self
+                    .session
+                    .as_mut()
+                    .is_some_and(|s| s.delete_selected_with_base(self.pyramid.base()))
+                {
                     self.window.request_redraw();
                 }
             }
@@ -601,7 +605,7 @@ impl Shown {
             Cmd::Tool(digit) => {
                 if let Some(tool) = crate::annotate::Tool::from_digit(digit) {
                     if let Some(session) = self.session.as_mut() {
-                        session.set_tool(tool);
+                        session.set_tool_with_base(tool, self.pyramid.base());
                     }
                     self.update_cursor();
                     self.window.request_redraw();
@@ -644,7 +648,10 @@ impl Shown {
                 self.window.request_redraw();
             }
             Cmd::Redo => {
-                let redid = self.session.as_mut().is_some_and(|s| s.redo());
+                let redid = self
+                    .session
+                    .as_mut()
+                    .is_some_and(|s| s.redo_with_base(Some(self.pyramid.base())));
                 if !redid {
                     self.redo_change();
                 }
@@ -786,7 +793,14 @@ impl Shown {
                 let raster = self
                     .raster
                     .get_or_insert_with(|| Box::new(Text::new_gray()));
-                session.press_with_mods(at, tol, mods, clicks, &mut **raster);
+                session.press_with_mods_and_base(
+                    at,
+                    tol,
+                    mods,
+                    clicks,
+                    &mut **raster,
+                    Some(self.pyramid.base()),
+                );
                 self.sync_ime();
                 self.window.request_redraw();
             }
@@ -957,6 +971,7 @@ impl Shown {
             return false;
         };
         session.refresh_magnifier(self.pyramid.base());
+        session.finalize_with_base(self.pyramid.base());
         let Some(flattened) = session.flatten() else {
             return false;
         };
@@ -976,7 +991,7 @@ impl Shown {
         let Some(session) = self.session.as_mut() else {
             return false;
         };
-        if !session.undo() {
+        if !session.undo_with_base(Some(self.pyramid.base())) {
             return false;
         }
         // 撤销可能把文字活动图案翻回来：按当前字号重栅格化（与看图面板同一章法）
@@ -1373,7 +1388,7 @@ impl Shown {
                     c.line(xy(last), cur, thick, session.color());
                 }
             }
-            // Area rubber-band preview (mosaic, blur, or area eraser).
+            // Area rubber-band preview (mosaic, blur, or area eraser rendered live).
             if let Some((kind, anchor, now)) = session.area_rubber_band() {
                 let (x0, y0) = (anchor.0.min(now.0), anchor.1.min(now.1));
                 let (x1, y1) = (anchor.0.max(now.0), anchor.1.max(now.1));
@@ -1381,15 +1396,14 @@ impl Shown {
                 let sy = (y0 * zoom).round() as i32;
                 let sw = ((x1 - x0) * zoom).round().max(1.0) as i32;
                 let sh = ((y1 - y0) * zoom).round().max(1.0) as i32;
-                if matches!(
-                    kind,
-                    crate::annotate::AreaWireKind::MosaicRect
-                        | crate::annotate::AreaWireKind::MosaicEllipse
-                ) {
-                    let block = (session.mosaic_block() as f64 * zoom).max(2.0).round() as usize;
-                    c.pixelate_rect(sx, sy, sw.max(1) as usize, sh.max(1) as usize, block);
-                }
-                stroke_rect(&mut c, sx, sy, sw, sh, 0xFF80_8080);
+                let edge = match kind {
+                    crate::annotate::AreaWireKind::EraseRect
+                    | crate::annotate::AreaWireKind::EraseEllipse => 0xFFE5_3935,
+                    crate::annotate::AreaWireKind::BlurRect
+                    | crate::annotate::AreaWireKind::BlurEllipse => 0xFF60_A5FA,
+                    _ => 0xFF90_9090,
+                };
+                stroke_rect(&mut c, sx, sy, sw, sh, edge);
             }
             // Dashed rotated selection frame for active Text & Area annotations.
             if let Some(corners) = session.pending_dashed_corners() {

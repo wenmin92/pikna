@@ -413,17 +413,17 @@ impl App {
                 .with_resizable(false)
                 .with_visible(false)
                 .with_active(false)
-                .with_window_level(WindowLevel::AlwaysOnTop)
+                .with_window_level(if self.on_top {
+                    WindowLevel::AlwaysOnTop
+                } else {
+                    WindowLevel::Normal
+                })
                 .with_inner_size(PhysicalSize::new(sub_w, sub_h))
                 .with_position(PhysicalPosition::new(sx, sy));
             #[cfg(windows)]
-            let attrs = {
-                let mut a = attrs.with_skip_taskbar(true);
-                if let Some(main) = &self.window {
-                    a = a.with_owner_window(platform::native_handle(main) as isize);
-                }
-                a
-            };
+            let attrs = attrs
+                .with_skip_taskbar(true)
+                .with_owner_window(platform::native_handle(&win.window) as isize);
             #[cfg(all(unix, not(target_os = "macos")))]
             let attrs = WindowAttributesExtWayland::with_name(
                 WindowAttributesExtX11::with_name(
@@ -475,6 +475,11 @@ impl App {
             sub.window.set_visible(true);
             sub.visible = true;
         }
+        let wants_ime = self
+            .tool
+            .as_ref()
+            .is_some_and(super::Tool::annotate_wants_ime);
+        sub.window.set_ime_allowed(wants_ime);
     }
 
     fn reposition_tool_sub_window(&mut self) {
@@ -529,6 +534,19 @@ impl App {
         match event {
             WindowEvent::RedrawRequested => self.redraw_tool_sub_window(),
             WindowEvent::CloseRequested if !input_blocked => self.tool_event(Event::Cancel),
+            WindowEvent::ScaleFactorChanged { .. } => self.redraw_tool_sub_window(),
+            WindowEvent::Focused(false) => {
+                if let Some(win) = self.tool_win.as_mut() {
+                    win.keys.reset();
+                }
+                if let Some(sub_form) = self.tool.as_mut().and_then(|t| t.annotate_sub_form_mut()) {
+                    sub_form.cancel_drag();
+                    sub_form.mouse_leave();
+                }
+                self.hide_tool_window_tooltip();
+                self.redraw_tool_sub_window();
+            }
+            WindowEvent::Ime(event) if !input_blocked => self.tool_window_ime(event),
             WindowEvent::ModifiersChanged(mods) => {
                 if let Some(win) = self.tool_win.as_mut() {
                     win.mods = mods.state();
@@ -635,6 +653,7 @@ impl App {
                     if let Some(tool) = self.tool.as_mut() {
                         tool.annotate_open_split_popover(id);
                     }
+                    self.request_redraw();
                     self.redraw_tool_window_later();
                     self.redraw_tool_sub_window();
                     return;
@@ -676,6 +695,7 @@ impl App {
                     if let Some(sub_form) =
                         self.tool.as_mut().and_then(|t| t.annotate_sub_form_mut())
                     {
+                        sub_form.cancel_drag();
                         sub_form.mouse_leave();
                     }
                     self.redraw_tool_sub_window();
@@ -775,23 +795,41 @@ impl App {
     }
 
     fn advance_strip_drag(&mut self, screen_pt: (i32, i32)) -> bool {
+        let (newly_engaged, nx, ny) = {
+            let Some(win) = self.tool_win.as_mut() else {
+                return false;
+            };
+            let Some(mut d) = win.strip_drag else {
+                return false;
+            };
+            let dx = screen_pt.0 - d.start_screen.0;
+            let dy = screen_pt.1 - d.start_screen.1;
+            let mut newly_engaged = false;
+            if !d.engaged && (dx.abs() >= 5 || dy.abs() >= 5) {
+                d.engaged = true;
+                newly_engaged = true;
+            }
+            win.strip_drag = Some(d);
+            if !d.engaged {
+                return false;
+            }
+            (newly_engaged, d.start_main.0 + dx, d.start_main.1 + dy)
+        };
+        if newly_engaged {
+            // Cancel any armed form press/drag so toolbar drags never leak captures onto clicks/canvas.
+            if let Some(tool) = self.tool.as_mut() {
+                tool.form.cancel_drag();
+                tool.form.mouse_leave();
+                if let Some(sub_form) = tool.annotate_sub_form_mut() {
+                    sub_form.cancel_drag();
+                    sub_form.mouse_leave();
+                }
+                tool.annotate_dismiss_popup();
+            }
+        }
         let Some(win) = self.tool_win.as_mut() else {
             return false;
         };
-        let Some(mut d) = win.strip_drag else {
-            return false;
-        };
-        let dx = screen_pt.0 - d.start_screen.0;
-        let dy = screen_pt.1 - d.start_screen.1;
-        if !d.engaged && (dx.abs() >= 5 || dy.abs() >= 5) {
-            d.engaged = true;
-        }
-        win.strip_drag = Some(d);
-        if !d.engaged {
-            return false;
-        }
-        let nx = d.start_main.0 + dx;
-        let ny = d.start_main.1 + dy;
         win.window.set_outer_position(PhysicalPosition::new(nx, ny));
         if let Some(sub) = win.sub_win.as_mut() {
             if sub.visible {
@@ -833,6 +871,7 @@ impl App {
                 if let Some(tool) = self.tool.as_mut() {
                     tool.annotate_open_split_popover(id);
                 }
+                self.request_redraw();
                 self.redraw_tool_window_later();
                 self.redraw_tool_sub_window();
             }
@@ -874,6 +913,31 @@ impl App {
         let input_blocked = self.dialog_open() || self.modal.is_some();
         match event {
             WindowEvent::RedrawRequested => self.redraw_tool_popup(),
+            WindowEvent::ModifiersChanged(mods) => {
+                if let Some(win) = self.tool_win.as_mut() {
+                    win.mods = mods.state();
+                }
+            }
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic,
+                ..
+            } if !input_blocked => match event.state {
+                ElementState::Pressed => {
+                    let counts = self.tool_win.as_mut().is_some_and(|win| {
+                        win.keys
+                            .pressed(event.physical_key, event.repeat, is_synthetic)
+                    });
+                    if counts {
+                        self.tool_window_key(&event);
+                    }
+                }
+                ElementState::Released => {
+                    if let Some(win) = self.tool_win.as_mut() {
+                        win.keys.released(event.physical_key);
+                    }
+                }
+            },
             WindowEvent::CursorLeft { .. } => {
                 let is_more_hover = self
                     .tool
@@ -1500,6 +1564,21 @@ impl App {
         }
     }
 
+    /// Keep the detached tool shell and Row 2 sub-bar synchronized with the main window's on-top state.
+    pub(in crate::app) fn sync_tool_window_level(&self) {
+        let level = if self.on_top {
+            WindowLevel::AlwaysOnTop
+        } else {
+            WindowLevel::Normal
+        };
+        if let Some(win) = &self.tool_win {
+            win.window.set_window_level(level);
+            if let Some(sub) = &win.sub_win {
+                sub.window.set_window_level(level);
+            }
+        }
+    }
+
     /// Dispatch one event belonging to the independent tool shell.
     pub(in crate::app) fn tool_window_event(&mut self, event: WindowEvent) {
         // The accessibility adapter tracks focus and visibility from the same events.
@@ -1540,6 +1619,7 @@ impl App {
                     win.keys.reset();
                 }
                 if let Some(tool) = self.tool.as_mut() {
+                    tool.form.cancel_drag();
                     tool.form.mouse_leave();
                 }
                 self.hide_tool_window_tooltip();
@@ -1733,6 +1813,7 @@ impl App {
     fn tool_window_released(&mut self) {
         if self.end_strip_drag(false, false) {
             if let Some(tool) = self.tool.as_mut() {
+                tool.form.cancel_drag();
                 tool.form.mouse_leave();
             }
             self.redraw_tool_window_later();
@@ -1788,7 +1869,22 @@ impl App {
     }
 
     /// IME events: preedit text is shown at the caret, committed text enters the input.
+    /// When canvas text editing is active on the annotation session, forward IME there so
+    /// clicking Row 1 or Row 2 formatting buttons never drops Chinese composition.
     fn tool_window_ime(&mut self, event: Ime) {
+        if self
+            .tool
+            .as_ref()
+            .is_some_and(super::Tool::annotate_wants_ime)
+        {
+            match event {
+                Ime::Enabled => {}
+                Ime::Preedit(text, _) => self.tool_preedit(&text),
+                Ime::Commit(text) => self.tool_text(&text),
+                Ime::Disabled => self.tool_preedit(""),
+            }
+            return;
+        }
         let Some(tool) = self.tool.as_mut() else {
             return;
         };
@@ -1930,8 +2026,12 @@ impl App {
         win.window.set_title(&title);
 
         // The caret was just laid out: keep the IME switch and candidate position exact.
-        let wants = tool.form.wants_text();
-        let at = if wants { tool.form.caret_rect() } else { None };
+        let wants = tool.form.wants_text() || tool.annotate_wants_ime();
+        let at = if tool.form.wants_text() {
+            tool.form.caret_rect()
+        } else {
+            None
+        };
         for step in win.ime.update(wants, at) {
             match step {
                 ime::Step::Allow(on) => win.window.set_ime_allowed(on),

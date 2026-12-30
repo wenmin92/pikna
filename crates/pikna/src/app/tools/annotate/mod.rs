@@ -1059,63 +1059,75 @@ impl State {
         }
     }
 
+    fn param_segments<'a>(&'a self, form: &'a Form) -> Option<&'a form::Segments> {
+        if self.split_strip {
+            self.sub_form.segments(0)
+        } else {
+            form.segments(ROW_PARAM)
+        }
+    }
+
     pub(super) fn on_event(&mut self, form: &mut Form, ev: Event) -> Outcome {
         match ev {
             Event::Changed(ROW_MAIN) => {
                 self.open_popup = None;
                 self.more_hovered_open = false;
+                let base = self.pic.frames[0].pyr.base();
                 if let Some(sel) = form.segments(ROW_MAIN).and_then(|s| match s.segs.first() {
                     Some(Seg::Icons { selected, .. }) => Some(*selected),
                     _ => None,
                 }) {
                     match sel.and_then(CoreTool::from_index) {
-                        Some(tool) => self.session.set_tool(tool),
-                        None => self.session.deselect_tool(),
+                        Some(tool) => self.session.set_tool_with_base(tool, base),
+                        None => self.session.deselect_tool_with_base(base),
                     }
                 }
                 self.sync_form(form);
             }
             Event::Changed(ROW_PARAM) => {
                 self.open_popup = None;
-                let mut slide_update: Option<(&'static str, f64)> = None;
-                if let Some(s) = form.segments(ROW_PARAM) {
-                    let dot_sel = s.segs.iter().find_map(|seg| match seg {
-                        Seg::SizeDots { selected, .. } => *selected,
-                        _ => None,
-                    });
-                    let pal_sel = s.segs.iter().find_map(|seg| match seg {
-                        Seg::Palette { selected, .. } => *selected,
-                        _ => None,
-                    });
-                    slide_update = s.segs.iter().find_map(|seg| match seg {
-                        Seg::InlineSlider { id, value, .. } => Some((*id, *value)),
-                        _ => None,
-                    });
-                    if let Some(slot) = dot_sel {
-                        if slot != self.session.width_slot()
-                            || (self.session.tool() == CoreTool::Shape
-                                && self.session.shape_filled())
-                            || (self.session.tool() == CoreTool::Marker
-                                && self.session.marker_area() != BrushArea::Freehand)
-                            || (self.session.tool() == CoreTool::Mosaic
-                                && self.session.mosaic_area() != BrushArea::Freehand)
-                            || (self.session.tool() == CoreTool::Eraser
-                                && self.session.eraser_area() != BrushArea::Freehand)
-                        {
-                            self.session.select_width_slot(slot);
-                        }
+                let (dot_sel, pal_sel, slide_update) = self
+                    .param_segments(form)
+                    .map(|s| {
+                        let d = s.segs.iter().find_map(|seg| match seg {
+                            Seg::SizeDots { selected, .. } => *selected,
+                            _ => None,
+                        });
+                        let p = s.segs.iter().find_map(|seg| match seg {
+                            Seg::Palette { selected, .. } => *selected,
+                            _ => None,
+                        });
+                        let sl = s.segs.iter().find_map(|seg| match seg {
+                            Seg::InlineSlider { id, value, .. } => Some((*id, *value)),
+                            _ => None,
+                        });
+                        (d, p, sl)
+                    })
+                    .unwrap_or((None, None, None));
+                if let Some(slot) = dot_sel {
+                    if slot != self.session.width_slot()
+                        || (self.session.tool() == CoreTool::Shape && self.session.shape_filled())
+                        || (self.session.tool() == CoreTool::Marker
+                            && self.session.marker_area() != BrushArea::Freehand)
+                        || (self.session.tool() == CoreTool::Mosaic
+                            && self.session.mosaic_area() != BrushArea::Freehand)
+                        || (self.session.tool() == CoreTool::Eraser
+                            && self.session.eraser_area() != BrushArea::Freehand)
+                    {
+                        self.session.select_width_slot(slot);
                     }
-                    if let Some(idx) = pal_sel {
-                        if self.session.palette_index() != Some(idx) {
-                            self.session.pick_color(idx);
-                            self.sync_picker_controls(form, true);
-                        }
+                }
+                if let Some(idx) = pal_sel {
+                    if self.session.palette_index() != Some(idx) {
+                        self.session.pick_color(idx);
+                        self.sync_picker_controls(form, true);
                     }
                 }
                 if let Some((id, value)) = slide_update {
                     match id {
                         "mosaic_strength" => {
                             self.session.set_mosaic_strength(value.round() as usize);
+                            self.refresh_mag();
                         }
                         "mag_zoom" => {
                             self.session.set_mag_zoom(value);
@@ -1145,14 +1157,14 @@ impl State {
                 self.custom = rgb;
                 self.session.set_custom_color(rgb);
                 form.set_input(ROW_HEX, &super::hex_digits_of(rgb));
-                form.set_field(ROW_PARAM, param_strip(&self.session, self.open_popup));
+                self.sync_form(form);
             }
             Event::Changed(ROW_HEX) => {
                 if let Some(parsed) = super::parse_hex_color(form.input(ROW_HEX)) {
                     self.custom = parsed;
                     self.session.set_custom_color(parsed);
                     self.sync_picker_controls(form, false);
-                    form.set_field(ROW_PARAM, param_strip(&self.session, self.open_popup));
+                    self.sync_form(form);
                 }
             }
             Event::Wheel { field, sub, delta } => {
@@ -1191,15 +1203,13 @@ impl State {
             "undo" => {
                 self.open_popup = None;
                 let base = self.pic.frames[0].pyr.base();
-                self.session.undo();
-                self.session.rebuild_ink_with_base(Some(base));
+                self.session.undo_with_base(Some(base));
                 self.reraster_text();
             }
             "redo" => {
                 self.open_popup = None;
                 let base = self.pic.frames[0].pyr.base();
-                self.session.redo();
-                self.session.rebuild_ink_with_base(Some(base));
+                self.session.redo_with_base(Some(base));
             }
             "discard" => {
                 self.open_popup = None;
@@ -1286,27 +1296,48 @@ impl State {
                 self.open_popup = None;
                 self.session.set_arrow_on(!self.session.arrow_on());
             }
-            // Marker area controls
+            // Marker area controls (clicking active area toggles back to Freehand)
             "marker_rect" => {
                 self.open_popup = None;
-                self.session.set_marker_area(BrushArea::Rect);
+                let next = if self.session.marker_area() == BrushArea::Rect {
+                    BrushArea::Freehand
+                } else {
+                    BrushArea::Rect
+                };
+                self.session.set_marker_area(next);
             }
             "marker_ellipse" => {
                 self.open_popup = None;
-                self.session.set_marker_area(BrushArea::Ellipse);
+                let next = if self.session.marker_area() == BrushArea::Ellipse {
+                    BrushArea::Freehand
+                } else {
+                    BrushArea::Ellipse
+                };
+                self.session.set_marker_area(next);
             }
-            // Mosaic / Blur controls
+            // Mosaic / Blur controls (clicking active area toggles back to Freehand)
             "mosaic_rect" => {
                 self.open_popup = None;
-                self.session.set_mosaic_area(BrushArea::Rect);
+                let next = if self.session.mosaic_area() == BrushArea::Rect {
+                    BrushArea::Freehand
+                } else {
+                    BrushArea::Rect
+                };
+                self.session.set_mosaic_area(next);
             }
             "mosaic_ellipse" => {
                 self.open_popup = None;
-                self.session.set_mosaic_area(BrushArea::Ellipse);
+                let next = if self.session.mosaic_area() == BrushArea::Ellipse {
+                    BrushArea::Freehand
+                } else {
+                    BrushArea::Ellipse
+                };
+                self.session.set_mosaic_area(next);
             }
             "mosaic_mode" => {
                 self.open_popup = None;
                 self.session.toggle_mosaic_blur();
+                self.refresh_mag();
             }
             // Text controls
             "text_bold" => {
@@ -1370,14 +1401,24 @@ impl State {
                 self.session.toggle_mag_smooth();
                 self.refresh_mag();
             }
-            // Eraser controls
+            // Eraser controls (clicking active area toggles back to Freehand)
             "erase_rect" => {
                 self.open_popup = None;
-                self.session.set_eraser_area(BrushArea::Rect);
+                let next = if self.session.eraser_area() == BrushArea::Rect {
+                    BrushArea::Freehand
+                } else {
+                    BrushArea::Rect
+                };
+                self.session.set_eraser_area(next);
             }
             "erase_ellipse" => {
                 self.open_popup = None;
-                self.session.set_eraser_area(BrushArea::Ellipse);
+                let next = if self.session.eraser_area() == BrushArea::Ellipse {
+                    BrushArea::Freehand
+                } else {
+                    BrushArea::Ellipse
+                };
+                self.session.set_eraser_area(next);
             }
             // Embedded fallback output options (`⋮`)
             "out_shadow" => self.session.toggle_output_shadow(),
@@ -1390,10 +1431,29 @@ impl State {
     }
 
     fn handle_wheel(&mut self, form: &mut Form, field: usize, sub: usize, delta: i32) {
-        let Some(s) = form.segments(field) else {
-            return;
+        let (action_id, dot_slot, is_palette) = {
+            let Some(s) = (if field == ROW_PARAM {
+                self.param_segments(form)
+            } else {
+                form.segments(field)
+            }) else {
+                return;
+            };
+            let id = s.action_id(sub);
+            let mut dot = None;
+            let mut pal = false;
+            if id.is_none() {
+                if let Some((si, ci)) = s.locate(sub) {
+                    match s.segs.get(si) {
+                        Some(Seg::SizeDots { .. }) => dot = Some(ci),
+                        Some(Seg::Palette { .. }) => pal = true,
+                        _ => {}
+                    }
+                }
+            }
+            (id, dot, pal)
         };
-        if let Some(id) = s.action_id(sub) {
+        if let Some(id) = action_id {
             match id {
                 "shape_rect" => {
                     self.session.set_shape_kind(ShapeKind::Rect);
@@ -1411,6 +1471,7 @@ impl State {
                 "end_cap" => self.session.step_end_cap(delta),
                 "mosaic_mode" | "mosaic_strength" => {
                     self.session.step_mosaic_strength(delta);
+                    self.refresh_mag();
                 }
                 "font_family" => self.session.step_font_family(delta, &mut *self.raster),
                 "font_size" => self.session.step_font_size(delta, &mut *self.raster),
@@ -1430,18 +1491,12 @@ impl State {
             }
             return;
         }
-        if let Some((si, ci)) = s.locate(sub) {
-            match s.segs.get(si) {
-                Some(Seg::SizeDots { .. }) => {
-                    self.session.select_width_slot(ci);
-                    self.session.tune_width_slot(ci, delta);
-                }
-                Some(Seg::Palette { .. }) => {
-                    self.step_palette_color(delta);
-                    self.sync_picker_controls(form, true);
-                }
-                _ => {}
-            }
+        if let Some(ci) = dot_slot {
+            self.session.select_width_slot(ci);
+            self.session.tune_width_slot(ci, delta);
+        } else if is_palette {
+            self.step_palette_color(delta);
+            self.sync_picker_controls(form, true);
         }
     }
 
@@ -1509,9 +1564,15 @@ impl State {
         }
         let tol = HANDLE_SCREEN / view.zoom.max(0.01);
         self.press_screen = Some(p);
-        let taken = self
-            .session
-            .press_with_mods(at, tol, mods, clicks, &mut *self.raster);
+        let base = self.pic.frames[0].pyr.base();
+        let taken = self.session.press_with_mods_and_base(
+            at,
+            tol,
+            mods,
+            clicks,
+            &mut *self.raster,
+            Some(base),
+        );
         self.sync_form(form);
         taken
     }
@@ -1556,6 +1617,10 @@ impl State {
     }
 
     pub(super) fn wheel_with(&mut self, steps: f64, shift: bool, form: &mut Form) -> bool {
+        // Yield canvas wheel back to viewer zoom when deselected with no object selected.
+        if !self.session.has_selected() && self.session.active_tool().is_none() {
+            return false;
+        }
         self.wheel_acc += steps;
         let rung = self.wheel_acc.trunc() as i32;
         if rung == 0 {
@@ -1751,16 +1816,14 @@ impl State {
                     }
                     K::Char('z') | K::Char('Z') => {
                         let base = self.pic.frames[0].pyr.base();
-                        self.session.undo();
-                        self.session.rebuild_ink_with_base(Some(base));
+                        self.session.undo_with_base(Some(base));
                         self.reraster_text();
                         self.sync_form(form);
                         return Some(Event::None);
                     }
                     K::Char('y') | K::Char('Y') => {
                         let base = self.pic.frames[0].pyr.base();
-                        self.session.redo();
-                        self.session.rebuild_ink_with_base(Some(base));
+                        self.session.redo_with_base(Some(base));
                         self.sync_form(form);
                         return Some(Event::None);
                     }
@@ -1790,6 +1853,12 @@ impl State {
                 }
             }
             if key == K::Escape {
+                if self.open_popup.take().is_some() {
+                    self.more_hovered_open = false;
+                    self.output_color_target = 0;
+                    self.sync_form(form);
+                    return Some(Event::None);
+                }
                 self.session.escape();
                 self.sync_form(form);
                 return Some(Event::None);
@@ -1813,7 +1882,8 @@ impl State {
                     self.open_popup = None;
                     let digit = c.to_digit(10).unwrap_or(1);
                     if let Some(tool) = CoreTool::from_digit(digit) {
-                        self.session.set_tool(tool);
+                        let base = self.pic.frames[0].pyr.base();
+                        self.session.set_tool_with_base(tool, base);
                         self.sync_form(form);
                     }
                     return Some(Event::None);
@@ -1825,16 +1895,14 @@ impl State {
                 }
                 K::Char('z') | K::Char('Z') => {
                     let base = self.pic.frames[0].pyr.base();
-                    self.session.undo();
-                    self.session.rebuild_ink_with_base(Some(base));
+                    self.session.undo_with_base(Some(base));
                     self.reraster_text();
                     self.sync_form(form);
                     return Some(Event::None);
                 }
                 K::Char('y') | K::Char('Y') => {
                     let base = self.pic.frames[0].pyr.base();
-                    self.session.redo();
-                    self.session.rebuild_ink_with_base(Some(base));
+                    self.session.redo_with_base(Some(base));
                     self.sync_form(form);
                     return Some(Event::None);
                 }
@@ -1889,10 +1957,11 @@ impl State {
         match key {
             K::Char('0') => {
                 self.open_popup = None;
+                let base = self.pic.frames[0].pyr.base();
                 if self.session.active_tool().is_some() {
-                    self.session.deselect_tool();
+                    self.session.deselect_tool_with_base(base);
                 } else {
-                    self.session.set_tool(self.session.tool());
+                    self.session.set_tool_with_base(self.session.tool(), base);
                 }
                 self.sync_form(form);
                 Some(Event::None)
@@ -1901,32 +1970,37 @@ impl State {
                 self.open_popup = None;
                 let digit = c.to_digit(10).unwrap_or(1);
                 if let Some(tool) = CoreTool::from_digit(digit) {
-                    self.session.set_tool(tool);
+                    let base = self.pic.frames[0].pyr.base();
+                    self.session.set_tool_with_base(tool, base);
                     self.sync_form(form);
                 }
                 Some(Event::None)
             }
             K::Char('b') | K::Char('B') => {
                 self.open_popup = None;
-                self.session.set_tool(CoreTool::Pen);
+                let base = self.pic.frames[0].pyr.base();
+                self.session.set_tool_with_base(CoreTool::Pen, base);
                 self.sync_form(form);
                 Some(Event::None)
             }
             K::Char('t') | K::Char('T') => {
                 self.open_popup = None;
-                self.session.set_tool(CoreTool::Text);
+                let base = self.pic.frames[0].pyr.base();
+                self.session.set_tool_with_base(CoreTool::Text, base);
                 self.sync_form(form);
                 Some(Event::None)
             }
             K::Char('e') | K::Char('E') => {
                 self.open_popup = None;
-                self.session.set_tool(CoreTool::Eraser);
+                let base = self.pic.frames[0].pyr.base();
+                self.session.set_tool_with_base(CoreTool::Eraser, base);
                 self.sync_form(form);
                 Some(Event::None)
             }
             K::Char('n') | K::Char('N') => {
                 self.open_popup = None;
-                self.session.set_tool(CoreTool::Counter);
+                let base = self.pic.frames[0].pyr.base();
+                self.session.set_tool_with_base(CoreTool::Counter, base);
                 self.sync_form(form);
                 Some(Event::None)
             }
@@ -1991,7 +2065,8 @@ impl State {
                 Some(Event::None)
             }
             K::Delete | K::Backspace => {
-                if self.session.delete_selected() {
+                let base = self.pic.frames[0].pyr.base();
+                if self.session.delete_selected_with_base(base) {
                     self.sync_form(form);
                     Some(Event::None)
                 } else {
@@ -2049,6 +2124,7 @@ impl State {
             }
             K::Char('m') | K::Char('M') => {
                 if self.session.toggle_mosaic_blur() {
+                    self.refresh_mag();
                     self.sync_form(form);
                     Some(Event::None)
                 } else {
@@ -2184,12 +2260,6 @@ impl State {
             let sy = (view.oy + y0 * view.zoom).round() as i32;
             let sw = ((x1 - x0) * view.zoom).round().max(1.0) as i32;
             let sh = ((y1 - y0) * view.zoom).round().max(1.0) as i32;
-            if matches!(kind, AreaWireKind::MosaicRect | AreaWireKind::MosaicEllipse) {
-                let block = (self.session.mosaic_block() as f64 * view.zoom)
-                    .max(2.0)
-                    .round() as usize;
-                c.pixelate_rect(sx, sy, sw.max(1) as usize, sh.max(1) as usize, block);
-            }
             let edge = match kind {
                 AreaWireKind::EraseRect | AreaWireKind::EraseEllipse => 0xFFE5_3935,
                 AreaWireKind::BlurRect | AreaWireKind::BlurEllipse => 0xFF60_A5FA,

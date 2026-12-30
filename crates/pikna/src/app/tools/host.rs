@@ -628,10 +628,11 @@ impl App {
     /// 左键松开：面板正按着东西或画面上正在拖动时由工具处理，返回真表示已处理。
     pub(in super::super) fn tool_released(&mut self) -> bool {
         let (x, y) = (self.cursor.0 as i32, self.cursor.1 as i32);
+        let in_own_window = self.tool_in_own_window();
         let Some(tool) = self.tool.as_mut() else {
             return false;
         };
-        if tool.form.captures_mouse() {
+        if !in_own_window && tool.form.captures_mouse() {
             let ev = tool.form.mouse_up(x, y);
             self.tool_event(ev);
             return true;

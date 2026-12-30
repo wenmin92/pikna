@@ -554,3 +554,76 @@ fn clicking_active_tool_or_pressing_0_deselects_and_split_strip_has_variable_wid
     assert!(tool.annotate_canvas_key(form::Key::Char('0'), no_mods()));
     assert!(tool.annotate_sub_form().is_none());
 }
+
+#[test]
+fn split_strip_row2_size_dots_palette_slider_and_area_toggles_update_session() {
+    let mut tool = setup();
+    tool.set_split_strip(true);
+    tool.form.set_dock(0.0);
+
+    // Select SizeDots slot 3 via `sub_form` and route Event::Changed(0 -> ROW_PARAM).
+    let (dot_x, dot_y) = {
+        let sub = tool.annotate_sub_form_mut().expect("sub_form visible");
+        sub.layout(600, 34, 14);
+        let r = sub.segments(0).expect("segments at 0").cell_count();
+        assert!(r > 5);
+        // Slot 3 is the 4th SizeDot (x = 1 + 3*32 + 16 = 113, y = 17).
+        (1 + 3 * 32 + 16, 17)
+    };
+    let ev = tool
+        .annotate_sub_form_mut()
+        .unwrap()
+        .mouse_down_n(dot_x, dot_y, 1);
+    let mapped = match ev {
+        Event::Changed(0) => Event::Changed(ROW_PARAM),
+        other => other,
+    };
+    drive(&mut tool, mapped);
+    assert_eq!(state(&tool).session.width_slot(), 3);
+
+    // Click Palette swatch index 6 (Green) on `sub_form`.
+    let pal_pt = {
+        let sub = tool.annotate_sub_form_mut().unwrap();
+        let segs = sub.segments(0).unwrap();
+        let flat = (0..segs.cell_count())
+            .find(|&f| matches!(segs.locate(f), Some((si, 7)) if matches!(segs.segs.get(si), Some(Seg::Palette { .. }))))
+            .expect("palette swatch index 6 exists");
+        let ev = sub.activate_cell(0, flat);
+        let _ = flat;
+        ev
+    };
+    let mapped = match pal_pt {
+        Event::Changed(0) => Event::Changed(ROW_PARAM),
+        other => other,
+    };
+    drive(&mut tool, mapped);
+    assert_eq!(state(&tool).session.palette_index(), Some(6));
+
+    // Switch to Mosaic (5): toggle Rect on and back off to Freehand, and slide strength on `sub_form`.
+    assert!(tool.annotate_canvas_key(form::Key::Char('5'), no_mods()));
+    assert_eq!(state(&tool).session.mosaic_area(), BrushArea::Freehand);
+    drive(&mut tool, Event::Button("mosaic_rect"));
+    assert_eq!(state(&tool).session.mosaic_area(), BrushArea::Rect);
+    drive(&mut tool, Event::Button("mosaic_rect"));
+    assert_eq!(state(&tool).session.mosaic_area(), BrushArea::Freehand);
+
+    let slider_ev = {
+        let sub = tool.annotate_sub_form_mut().unwrap();
+        sub.layout(400, 34, 14);
+        let r = sub
+            .cell_rect_by_id("mosaic_strength")
+            .expect("mosaic_strength rect on sub_form");
+        sub.mouse_down_n(r.right() - 32, r.y + r.h / 2, 1)
+    };
+    let before = state(&tool).session.mosaic_strength();
+    let mapped = match slider_ev {
+        Event::Changed(0) => Event::Changed(ROW_PARAM),
+        other => other,
+    };
+    drive(&mut tool, mapped);
+    assert_ne!(
+        state(&tool).session.mosaic_strength(),
+        before,
+        "dragging inline strength slider on split Row 2 must update session strength"
+    );
+}

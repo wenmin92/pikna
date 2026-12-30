@@ -1013,6 +1013,9 @@ impl ApplicationHandler<UserEvent> for App {
                 // 拖着角、拖着框时被抢走了焦点：拖动到此为止（松开的消息收不到了）
                 self.finish_corner_resize();
                 self.cancel_band();
+                if self.tool.as_ref().is_some_and(tools::Tool::canvas_dragging) {
+                    self.tool_released();
+                }
             }
             // 回来了：用户可能刚在编辑器里改完配置文件；
             // 此刻按着的键是在别处按下的（截图软件里的 Enter 刚关掉它的画面），不算本窗口的操作

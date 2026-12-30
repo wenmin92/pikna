@@ -858,6 +858,7 @@ impl App {
                 WindowLevel::Normal
             });
         }
+        self.sync_tool_window_level();
     }
 
     /// 进出全屏。进入时窗口铺满当前显示器并重新适应；退出时按图像重新排布窗口。
