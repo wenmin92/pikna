@@ -215,7 +215,7 @@ pub fn draw_drop_visual(
             let rx = lx + span;
             match *kind {
                 0 => {
-                    // Plain line / none indicator
+                    // Direct solid line from source center (`──`)
                     c.fill_rect(lx + 3, cy - 1, u((span - 6).max(6)), 2, color);
                 }
                 1 => {

@@ -12,9 +12,9 @@ use winit::window::CursorIcon;
 
 use super::{Outcome, Tool};
 use crate::annotate::{
-    AnnotationScene, AreaWireKind, BrushArea, CapStyle, CounterStyle, CursorHint, Dihedral,
-    GestureMods, HandleKind, LineStyle, MagConnector, Session, ShapeKind, Tool as CoreTool,
-    MAX_CORNER_RADIUS, MAX_COUNTER_SCALE, MAX_WIDTH,
+    AnnotationScene, AreaWireKind, BrushArea, CapStyle, CounterBtn, CounterStyle, CursorHint,
+    Dihedral, GestureMods, HandleKind, LineStyle, MagConnector, Session, ShapeKind,
+    Tool as CoreTool, MAX_CORNER_RADIUS, MAX_COUNTER_SCALE, MAX_WIDTH,
 };
 use crate::edit::EditOp;
 use crate::i18n::{n_, tr, tr_fmt, Msg};
@@ -344,7 +344,7 @@ fn cap_name(cap: CapStyle) -> &'static str {
 
 fn connector_name(conn: MagConnector) -> &'static str {
     match conn {
-        MagConnector::None => tr("无连线"),
+        MagConnector::LineOnly => tr("单线"),
         MagConnector::LineDot => tr("线+点"),
         MagConnector::LineBox => tr("线+框"),
         MagConnector::TwoLineBox => tr("双线+框"),
@@ -672,9 +672,9 @@ fn param_strip(session: &Session, open_popup: Option<OpenPopup>) -> Field {
             segs.push(Seg::InlineSlider {
                 id: "mag_zoom",
                 name: tr_fmt!("放大倍率 {zoom}× ([ ] / 拖动 / 滚轮)", zoom = zoom_txt),
-                min: 1.5,
-                max: 5.0,
-                step: 0.25,
+                min: 1.0,
+                max: 6.0,
+                step: 0.01,
                 value: zoom,
                 shown: zoom_txt,
                 square_thumb: false,
@@ -1691,11 +1691,28 @@ impl State {
         let mut dst = base.px[iy as usize * base.w + ix as usize];
         let ink = self.session.ink_layer();
         dst = over_px(dst, ink.px[iy as usize * ink.w + ix as usize]);
+        if let Some((px, py, bmp)) = self.session.pending_source_clear_patch(base) {
+            let sx = ix - px as i32;
+            let sy = iy - py as i32;
+            if sx >= 0 && sy >= 0 && sx < bmp.w as i32 && sy < bmp.h as i32 {
+                let c = bmp.px[sy as usize * bmp.w + sx as usize];
+                if (c >> 24) != 0 {
+                    dst = over_px(dst, c);
+                }
+            }
+        }
         if let Some((px, py, bmp)) = self.session.pending_magnifier_patch(base) {
             let sx = ix - px as i32;
             let sy = iy - py as i32;
             if sx >= 0 && sy >= 0 && sx < bmp.w as i32 && sy < bmp.h as i32 {
                 dst = over_px(dst, bmp.px[sy as usize * bmp.w + sx as usize]);
+            }
+        }
+        if let Some((ox, oy, scratch)) = self.session.pending_marker_scratch(base) {
+            let sx = ix - ox;
+            let sy = iy - oy;
+            if sx >= 0 && sy >= 0 && sx < scratch.w as i32 && sy < scratch.h as i32 {
+                dst = over_px(dst, scratch.px[sy as usize * scratch.w + sx as usize]);
             }
         }
         if let Some((ox, oy, scratch)) = self.session.pending_scratch() {
@@ -1732,22 +1749,28 @@ impl State {
             self.sync_form(form);
             return true;
         }
-        // Hit-test floating on-canvas Counter `[-][+][↻]` buttons first.
+        // Hit-test floating on-canvas Counter `[+][−][×][↻]` corner badges first.
         if let Some(btns) =
             self.session
                 .selected_counter_buttons(view.ox, view.oy, view.zoom, f64::MAX)
         {
             let (px, py) = (p.0.round() as i32, p.1.round() as i32);
-            for (bi, &(bx, by, bw, bh)) in btns.iter().enumerate() {
+            for (kind, (bx, by, bw, bh)) in btns {
                 if px >= bx && px < bx + bw && py >= by && py < by + bh {
-                    match bi {
-                        0 => {
-                            self.session.adjust_selected_counter(-1, &mut *self.raster);
-                        }
-                        1 => {
+                    match kind {
+                        CounterBtn::Inc => {
                             self.session.adjust_selected_counter(1, &mut *self.raster);
                         }
-                        _ => {
+                        CounterBtn::Dec => {
+                            self.session.adjust_selected_counter(-1, &mut *self.raster);
+                        }
+                        CounterBtn::Delete => {
+                            self.session.delete_selected_counter_and_renumber(
+                                Some(&self.base),
+                                &mut *self.raster,
+                            );
+                        }
+                        CounterBtn::Restart => {
                             self.session
                                 .restart_selected_counter_group(&mut *self.raster);
                         }
@@ -1847,7 +1870,7 @@ impl State {
             let (px, py) = (p.0.round() as i32, p.1.round() as i32);
             if btns
                 .iter()
-                .any(|&(bx, by, bw, bh)| px >= bx && px < bx + bw && py >= by && py < by + bh)
+                .any(|&(_, (bx, by, bw, bh))| px >= bx && px < bx + bw && py >= by && py < by + bh)
             {
                 return CursorIcon::Pointer;
             }
@@ -1857,6 +1880,7 @@ impl State {
         match self.session.cursor_hit(at, tol) {
             CursorHint::Default => CursorIcon::Default,
             CursorHint::Crosshair => CursorIcon::Crosshair,
+            CursorHint::Pointer => CursorIcon::Pointer,
             CursorHint::Text => CursorIcon::Text,
             CursorHint::Move => CursorIcon::Move,
             CursorHint::ResizeNwSe => CursorIcon::NwseResize,
@@ -2295,7 +2319,10 @@ impl State {
                 Some(Event::None)
             }
             K::Delete | K::Backspace => {
-                if self.session.delete_selected_with_base(&self.base) {
+                if self
+                    .session
+                    .delete_selected_with_base_and_raster(&self.base, &mut *self.raster)
+                {
                     self.sync_form(form);
                     Some(Event::None)
                 } else {
@@ -2467,6 +2494,18 @@ impl State {
             place,
             quality,
         );
+        // Live clean-base patch clearing prior ink inside the Magnifier source box (`clear_content`).
+        if let Some((cx, cy, cpatch)) = self.session.pending_source_clear_patch(base) {
+            pikna_raster::draw_overlay(
+                c.buf,
+                c.w,
+                c.h,
+                &cpatch,
+                (cx as i32, cy as i32),
+                place,
+                quality,
+            );
+        }
         if let Some((mx, my, mpatch)) = self.session.pending_magnifier_patch(base) {
             pikna_raster::draw_overlay(
                 c.buf,
@@ -2477,6 +2516,10 @@ impl State {
                 place,
                 quality,
             );
+        }
+        // Live `Multiply`-blended highlighter preview for active Marker annotations.
+        if let Some((ox, oy, mscratch)) = self.session.pending_marker_scratch(base) {
+            pikna_raster::draw_overlay(c.buf, c.w, c.h, &mscratch, (ox, oy), place, quality);
         }
         if let Some((ox, oy, scratch)) = self.session.pending_scratch() {
             pikna_raster::draw_overlay(c.buf, c.w, c.h, &scratch, (ox, oy), place, quality);
@@ -2602,8 +2645,56 @@ impl State {
             }
         }
 
-        // Snipaste-authentic hollow 7×7 resize handles + stemless floating circular rotation badge.
+        // Dashed 1px black/white selection box on Magnifier source area (concentric / LineOnly / LineDot).
+        if let Some((msx, msy, msw, msh, mell)) = self.session.pending_magnifier_source_outline() {
+            if mell {
+                let (ecx, ecy) = (
+                    view.ox + (msx + msw * 0.5) * view.zoom,
+                    view.oy + (msy + msh * 0.5) * view.zoom,
+                );
+                let (erx, ery) = (
+                    (msw * 0.5 * view.zoom).max(1.0),
+                    (msh * 0.5 * view.zoom).max(1.0),
+                );
+                let n = ((msw + msh) * view.zoom) as usize;
+                let n = n.clamp(32, 180);
+                for i in 0..n {
+                    let a0 = i as f64 / n as f64 * std::f64::consts::TAU;
+                    let a1 = (i + 1) as f64 / n as f64 * std::f64::consts::TAU;
+                    let col = if (i / 2) % 2 == 0 {
+                        0xFFFF_FFFF // theme: semantic
+                    } else {
+                        0xFF00_0000 // theme: semantic
+                    };
+                    c.line(
+                        (
+                            (ecx + a0.cos() * erx).round() as i32,
+                            (ecy + a0.sin() * ery).round() as i32,
+                        ),
+                        (
+                            (ecx + a1.cos() * erx).round() as i32,
+                            (ecy + a1.sin() * ery).round() as i32,
+                        ),
+                        1,
+                        col,
+                    );
+                }
+            } else {
+                let p0 = xy((msx, msy));
+                let p1 = xy((msx + msw, msy));
+                let p2 = xy((msx + msw, msy + msh));
+                let p3 = xy((msx, msy + msh));
+                draw_dashed_line(c, p0, p1);
+                draw_dashed_line(c, p1, p2);
+                draw_dashed_line(c, p2, p3);
+                draw_dashed_line(c, p3, p0);
+            }
+        }
+
+        // Snipaste-authentic hollow 7×7 resize handles, blue 13×13 Text/Counter badges,
+        // and stemless floating circular rotation badge.
         let accent = form::StripColors::from_theme(c.theme).accent;
+        let is_text = self.session.is_text_pending();
         let stem_img = ROTATE_STEM_SCREEN / view.zoom.max(0.01);
         let handles = self.session.pending_handles_meta(stem_img);
         for (kind, handle) in &handles {
@@ -2613,6 +2704,23 @@ impl State {
                     fill_disc(c, hx, hy, 8.0, accent);
                     fill_disc(c, hx, hy, 7.0, 0xFFFF_FFFF); // theme: semantic
                     draw_rotate_arrow(c, hx, hy, 3.8, accent);
+                }
+                HandleKind::Delete => {
+                    let hov = (cursor.0 - hx).abs() <= 7 && (cursor.1 - hy).abs() <= 7;
+                    draw_blue_badge(c, hx, hy, accent, hov, BadgeGlyph::Close);
+                }
+                HandleKind::CounterScale => {
+                    let hov = (cursor.0 - hx).abs() <= 7 && (cursor.1 - hy).abs() <= 7;
+                    draw_blue_badge(c, hx, hy, accent, hov, BadgeGlyph::DiagNwSe);
+                }
+                HandleKind::Resize(idx) if is_text => {
+                    let hov = (cursor.0 - hx).abs() <= 7 && (cursor.1 - hy).abs() <= 7;
+                    let glyph = if *idx == 3 {
+                        BadgeGlyph::DiagNeSw
+                    } else {
+                        BadgeGlyph::DiagNwSe
+                    };
+                    draw_blue_badge(c, hx, hy, accent, hov, glyph);
                 }
                 HandleKind::MagSource => {
                     let s = 7i32;
@@ -2626,30 +2734,22 @@ impl State {
                 }
             }
         }
-        // Floating on-canvas `[-][+][↻]` buttons beneath a selected Counter badge.
+        // Compact 13×13 blue corner badges surrounding a selected Counter circle.
         if let Some(btns) = self
             .session
             .selected_counter_buttons(view.ox, view.oy, view.zoom, c.h as f64)
         {
-            let k = &c.theme.compact;
-            for (bi, &(bx, by, bw, bh)) in btns.iter().enumerate() {
+            for (kind, (bx, by, bw, bh)) in btns {
                 let hov =
                     cursor.0 >= bx && cursor.0 < bx + bw && cursor.1 >= by && cursor.1 < by + bh;
-                c.fill_round_rect(bx, by, bw as usize, bh as usize, 3, k.card_bg);
-                stroke_rect(c, bx, by, bw, bh, if hov { k.accent } else { k.card_edge });
                 let (cx, cy) = (bx + bw / 2, by + bh / 2);
-                match bi {
-                    0 => {
-                        c.fill_rect(cx - 4, cy, 9, 1, k.icon);
-                    }
-                    1 => {
-                        c.fill_rect(cx - 4, cy, 9, 1, k.icon);
-                        c.fill_rect(cx, cy - 4, 1, 9, k.icon);
-                    }
-                    _ => {
-                        draw_rotate_arrow(c, cx, cy, 4.0, k.icon);
-                    }
-                }
+                let glyph = match kind {
+                    CounterBtn::Inc => BadgeGlyph::Plus,
+                    CounterBtn::Dec => BadgeGlyph::Minus,
+                    CounterBtn::Delete => BadgeGlyph::Close,
+                    CounterBtn::Restart => BadgeGlyph::Restart,
+                };
+                draw_blue_badge(c, cx, cy, accent, hov, glyph);
             }
         }
         if let Some((x, y)) = self.session.text_caret_hint() {
@@ -2816,6 +2916,68 @@ fn draw_dashed_line(c: &mut Canvas, a: (i32, i32), b: (i32, i32)) {
         c.line(p0, p1, 1, if white { 0xFFFF_FFFF } else { 0xFF1A_1A1A }); // theme: semantic
         t += step;
         white = !white;
+    }
+}
+
+#[derive(Clone, Copy)]
+enum BadgeGlyph {
+    Plus,
+    Minus,
+    Close,
+    Restart,
+    DiagNwSe,
+    DiagNeSw,
+}
+
+/// Snipaste-style compact `13×13` accent rounded-square canvas handle badge.
+fn draw_blue_badge(
+    c: &mut Canvas,
+    cx: i32,
+    cy: i32,
+    accent: u32,
+    hovered: bool,
+    glyph: BadgeGlyph,
+) {
+    let bx = cx - 6;
+    let by = cy - 6;
+    let fill = if hovered {
+        let lift = |s: u32| (((accent >> s) & 255) + 26).min(255);
+        0xFF00_0000 | (lift(16) << 16) | (lift(8) << 8) | lift(0) // theme: semantic
+    } else {
+        accent
+    };
+    c.fill_round_rect(bx - 1, by - 1, 15, 15, 3, 0xFFFF_FFFF); // theme: semantic
+    c.fill_round_rect(bx, by, 13, 13, 2, fill);
+    let fg = 0xFFFF_FFFF; // theme: semantic
+    match glyph {
+        BadgeGlyph::Plus => {
+            c.fill_rect(cx - 3, cy, 7, 1, fg);
+            c.fill_rect(cx, cy - 3, 1, 7, fg);
+        }
+        BadgeGlyph::Minus => {
+            c.fill_rect(cx - 3, cy, 7, 1, fg);
+        }
+        BadgeGlyph::Close => {
+            c.line((cx - 3, cy - 3), (cx + 3, cy + 3), 1, fg);
+            c.line((cx + 3, cy - 3), (cx - 3, cy + 3), 1, fg);
+        }
+        BadgeGlyph::Restart => {
+            draw_rotate_arrow(c, cx, cy, 3.2, fg);
+        }
+        BadgeGlyph::DiagNwSe => {
+            c.line((cx - 3, cy - 3), (cx + 3, cy + 3), 1, fg);
+            c.fill_rect(cx - 3, cy - 3, 3, 1, fg);
+            c.fill_rect(cx - 3, cy - 3, 1, 3, fg);
+            c.fill_rect(cx + 1, cy + 3, 3, 1, fg);
+            c.fill_rect(cx + 3, cy + 1, 1, 3, fg);
+        }
+        BadgeGlyph::DiagNeSw => {
+            c.line((cx + 3, cy - 3), (cx - 3, cy + 3), 1, fg);
+            c.fill_rect(cx + 1, cy - 3, 3, 1, fg);
+            c.fill_rect(cx + 3, cy - 3, 1, 3, fg);
+            c.fill_rect(cx - 3, cy + 3, 3, 1, fg);
+            c.fill_rect(cx - 3, cy + 1, 1, 3, fg);
+        }
     }
 }
 

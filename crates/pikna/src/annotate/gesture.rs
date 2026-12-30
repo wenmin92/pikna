@@ -28,6 +28,10 @@ pub(super) enum Gesture {
         applied: (f64, f64),
         cloned: bool,
     },
+    MovingMagSource {
+        start: (f64, f64),
+        applied: (f64, f64),
+    },
     Resizing {
         handle: HandleKind,
         orig_aspect: Option<f64>,
@@ -39,9 +43,10 @@ pub(super) enum Gesture {
         start_dist: f64,
         start_size: u32,
     },
-    CounterPlacing {
-        start: (f64, f64),
+    ScalingCounter {
+        center: (f64, f64),
     },
+    CounterPlacing,
     AreaDrag {
         last: (f64, f64),
     },
@@ -158,6 +163,28 @@ impl Session {
     ) -> bool {
         if self.pending.is_some() {
             match self.hit_pending(at, tol) {
+                Hit::Handle(HandleKind::Delete) => {
+                    self.delete_selected_with_base_opt(base);
+                    self.gesture = Gesture::None;
+                    return true;
+                }
+                Hit::Handle(HandleKind::CounterScale) => {
+                    if let Some(Pending::Shape {
+                        ink: Ink::Counter { cx, cy, .. },
+                        ..
+                    }) = &self.pending
+                    {
+                        self.gesture = Gesture::ScalingCounter { center: (*cx, *cy) };
+                        return true;
+                    }
+                }
+                Hit::MagSourceBody => {
+                    self.gesture = Gesture::MovingMagSource {
+                        start: at,
+                        applied: (0.0, 0.0),
+                    };
+                    return true;
+                }
                 Hit::Handle(HandleKind::Rotate) => {
                     if let Some(center) = geometry::pending_center(self.pending.as_ref().unwrap()) {
                         self.gesture = Gesture::Rotating { center };
@@ -272,19 +299,22 @@ impl Session {
             }
         }
 
-        // Continuous freehand tools (Pen / freehand Marker / Mosaic / Eraser) never
+        // Double-click finishes an active polyline and leaves it selected with vertex handles.
+        if self.poly.is_some() && clicks >= 2 {
+            self.finish_poly_selected();
+            self.gesture = Gesture::None;
+            return true;
+        }
+
+        // Continuous freehand tools (Pen / freehand Mosaic / Eraser) never
         // accidentally drag an older stroke when starting a new stroke over it; a plain
         // click without drag still re-selects the item underneath (`tap_select`).
         let is_freehand_draw = self.tool_active
             && !mods.ctrl
             && clicks < 2
-            && matches!(
-                self.tool,
-                Tool::Pen | Tool::Marker | Tool::Mosaic | Tool::Eraser
-            )
+            && matches!(self.tool, Tool::Pen | Tool::Mosaic | Tool::Eraser)
             && match self.tool {
                 Tool::Pen => true,
-                Tool::Marker => self.marker_area == BrushArea::Freehand,
                 Tool::Mosaic => self.mosaic_area == BrushArea::Freehand,
                 Tool::Eraser => self.eraser_area == BrushArea::Freehand,
                 _ => false,
@@ -296,6 +326,15 @@ impl Session {
                     tap_select = Some(idx);
                 } else if !is_freehand_draw {
                     self.lift_op_with_base(idx, base);
+                    if let Some(Pending::Magnifier(m)) = &self.pending {
+                        if m.hits_source_zone(at, tol) {
+                            self.gesture = Gesture::MovingMagSource {
+                                start: at,
+                                applied: (0.0, 0.0),
+                            };
+                            return true;
+                        }
+                    }
                     if let Some(Pending::Text {
                         ink:
                             Ink::Text {
@@ -388,17 +427,22 @@ impl Session {
             Tool::Marker => match self.marker_area {
                 BrushArea::Freehand => {
                     let (color, width) = self.params();
-                    self.stroke = Some(StrokeInput {
-                        points: vec![at],
-                        start: at,
-                        kind: StrokeKind::Marker,
-                        width,
-                        color,
-                        style: LineStyle::Solid,
-                        square_tip: self.marker_square_tip,
-                        live: false,
+                    // Snipaste highlighter draws a straight multiply line with 2 endpoint handles.
+                    self.pending = Some(Pending::Shape {
+                        ink: Ink::Line {
+                            from: at,
+                            to: at,
+                            width,
+                            color,
+                            style: LineStyle::Solid,
+                            start_cap: CapStyle::None,
+                            end_cap: CapStyle::None,
+                            is_marker: true,
+                        },
+                        anchor: at,
+                        drawing: true,
                     });
-                    self.gesture = Gesture::Stroking { tap_select };
+                    self.gesture = Gesture::Drawing { last: at };
                 }
                 BrushArea::Rect | BrushArea::Ellipse => {
                     let (color, width) = self.params();
@@ -520,8 +564,8 @@ impl Session {
                     anchor: at,
                     drawing: false,
                 });
-                // Dragging right after placing pulls out a callout pointer tail!
-                self.gesture = Gesture::CounterPlacing { start: at };
+                // Dragging during placement repositions the Counter badge smoothly (Snipaste parity).
+                self.gesture = Gesture::CounterPlacing;
             }
             Tool::Magnifier => {
                 let (color, width) = self.params();
@@ -626,14 +670,13 @@ impl Session {
                             m.source.0 += dx;
                             m.source.1 += dy;
                         } else {
+                            // Drag out the source region first; on release, lens expands by `zoom`.
                             let (bx, by, bw, bh) = geometry::box_from_drag(m.anchor, at, mods);
                             m.x = bx;
                             m.y = by;
                             m.w = bw;
                             m.h = bh;
-                            if !m.source_custom {
-                                m.source = (m.x + m.w / 2.0, m.y + m.h / 2.0);
-                            }
+                            m.source = (bx + bw / 2.0, by + bh / 2.0);
                         }
                         m.patch = None;
                     }
@@ -691,6 +734,7 @@ impl Session {
                             style: self.line_style,
                             start_cap,
                             end_cap,
+                            is_marker: false,
                         },
                         anchor: from,
                         drawing: true,
@@ -723,10 +767,10 @@ impl Session {
                             session.anchor.1 += dy;
                         }
                         Some(Pending::Magnifier(m)) => {
+                            // Dragging the lens box keeps `source` anchored on its target.
                             m.x += dx;
                             m.y += dy;
-                            m.source.0 += dx;
-                            m.source.1 += dy;
+                            m.source_custom = m.boxes_separated();
                             m.patch = None;
                         }
                         Some(Pending::Area(a)) => {
@@ -811,19 +855,73 @@ impl Session {
                     }
                 }
             }
-            Gesture::CounterPlacing { start } => {
+            Gesture::MovingMagSource { start, applied } => {
+                let (mut tot_x, mut tot_y) = (at.0 - start.0, at.1 - start.1);
+                if mods.shift {
+                    if tot_x.abs() >= tot_y.abs() {
+                        tot_y = 0.0;
+                    } else {
+                        tot_x = 0.0;
+                    }
+                }
+                let (dx, dy) = (tot_x - applied.0, tot_y - applied.1);
+                if dx != 0.0 || dy != 0.0 {
+                    if let Some(Pending::Magnifier(m)) = &mut self.pending {
+                        m.source.0 += dx;
+                        m.source.1 += dy;
+                        m.source_custom = m.boxes_separated();
+                        m.patch = None;
+                        self.editing_dirty = true;
+                    }
+                }
+                self.gesture = Gesture::MovingMagSource {
+                    start,
+                    applied: (tot_x, tot_y),
+                };
+            }
+            Gesture::ScalingCounter { center } => {
+                let dist = (at.0 - center.0).hypot(at.1 - center.1) / std::f64::consts::SQRT_2;
+                let next_scale = (((dist - 9.0) / 1.5).round() as isize + 1).clamp(
+                    super::MIN_COUNTER_SCALE as isize,
+                    super::MAX_COUNTER_SCALE as isize,
+                ) as usize;
+                if next_scale != self.counter_scale {
+                    self.counter_scale = next_scale;
+                    let radius = super::counter_radius_for_scale(next_scale);
+                    if let Some(Pending::Shape {
+                        ink:
+                            Ink::Counter {
+                                scale,
+                                radius: r,
+                                number,
+                                label_cov,
+                                label_w,
+                                label_h,
+                                ..
+                            },
+                        ..
+                    }) = &mut self.pending
+                    {
+                        *scale = next_scale;
+                        *r = radius;
+                        let (cov, lw, lh) = super::rasterize_counter_label(*number, radius, raster);
+                        *label_cov = Arc::new(cov);
+                        *label_w = lw;
+                        *label_h = lh;
+                        self.editing_dirty = true;
+                    }
+                }
+            }
+            Gesture::CounterPlacing => {
                 if let Some(Pending::Shape {
-                    ink: Ink::Counter { radius, tail, .. },
+                    ink: Ink::Counter { cx, cy, .. },
+                    anchor,
                     ..
                 }) = &mut self.pending
                 {
-                    let dist = (at.0 - start.0).hypot(at.1 - start.1);
-                    if dist > *radius + 4.0 {
-                        *tail = Some(at);
-                        self.editing_dirty = true;
-                    } else {
-                        *tail = None;
-                    }
+                    *cx = at.0;
+                    *cy = at.1;
+                    *anchor = at;
                 }
             }
             Gesture::AreaDrag { last } => {
@@ -862,8 +960,20 @@ impl Session {
                 match &mut self.pending {
                     Some(Pending::Shape { drawing, .. }) => *drawing = false,
                     Some(Pending::Magnifier(m)) => {
+                        let (sw, sh) = (m.w, m.h);
+                        let scx = m.x + sw / 2.0;
+                        let scy = m.y + sh / 2.0;
+                        m.source = (scx, scy);
+                        m.w = sw * m.zoom.max(1.0);
+                        m.h = sh * m.zoom.max(1.0);
+                        m.x = scx - m.w / 2.0;
+                        m.y = scy - m.h / 2.0;
+                        m.source_custom = false;
                         m.drawing = false;
                         m.patch = None;
+                        if sw < 3.0 || sh < 3.0 {
+                            self.pending = None;
+                        }
                     }
                     _ => {}
                 }
@@ -894,10 +1004,12 @@ impl Session {
                 self.gesture = Gesture::None;
             }
             Gesture::Moving { .. }
+            | Gesture::MovingMagSource { .. }
             | Gesture::Resizing { .. }
             | Gesture::Rotating { .. }
             | Gesture::ScalingText { .. }
-            | Gesture::CounterPlacing { .. } => {
+            | Gesture::ScalingCounter { .. }
+            | Gesture::CounterPlacing => {
                 if let Some(Pending::Magnifier(m)) = &mut self.pending {
                     m.patch = None;
                 }
@@ -925,13 +1037,12 @@ impl Session {
     }
 
     fn right_click_inner(&mut self, base: Option<&Bitmap>) -> bool {
-        if self.stroke.is_some()
-            || self.poly.is_some()
-            || self.area_wire.is_some()
-            || self.pending.is_some()
-        {
+        if self.poly.is_some() {
+            self.finish_poly_selected();
+            return true;
+        }
+        if self.stroke.is_some() || self.area_wire.is_some() || self.pending.is_some() {
             self.cancel_stroke();
-            self.end_poly();
             self.finalize_with_base_opt(base);
             true
         } else if self.tool_active {
@@ -943,7 +1054,44 @@ impl Session {
     }
 
     pub fn enter(&mut self) {
-        self.end_poly();
+        self.finish_poly_selected();
+    }
+
+    /// Finish an active polyline, keeping it selected in `pending` so vertex handles show immediately.
+    pub(crate) fn finish_poly_selected(&mut self) {
+        let Some(mut points) = self.poly.take() else {
+            return;
+        };
+        while points.len() >= 2 {
+            let n = points.len();
+            if (points[n - 1].0 - points[n - 2].0).hypot(points[n - 1].1 - points[n - 2].1) < 2.0 {
+                points.pop();
+            } else {
+                break;
+            }
+        }
+        if points.len() >= 2 {
+            let (color, width) = self.params();
+            let (start_cap, end_cap) = self.effective_caps();
+            self.pending = Some(Pending::Shape {
+                ink: Ink::Stroke {
+                    points,
+                    width,
+                    color,
+                    style: self.line_style,
+                    start_cap,
+                    end_cap,
+                    square_tip: false,
+                    is_polyline: true,
+                    is_marker: false,
+                    angle: 0.0,
+                },
+                anchor: (0.0, 0.0),
+                drawing: false,
+            });
+            self.editing_idx = None;
+            self.editing_dirty = false;
+        }
     }
 
     pub(crate) fn end_poly(&mut self) {
@@ -1516,9 +1664,14 @@ impl Session {
             }
         }
         match self.pending.as_ref()? {
-            Pending::Shape { ink, .. } | Pending::Text { ink, .. } => {
-                render_scratch(std::slice::from_ref(ink))
+            Pending::Shape { ink, .. } => {
+                if ink.is_marker() {
+                    None
+                } else {
+                    render_scratch(std::slice::from_ref(ink))
+                }
             }
+            Pending::Text { ink, .. } => render_scratch(std::slice::from_ref(ink)),
             Pending::Magnifier(m) => {
                 let decs = m.decorations();
                 render_scratch(&decs)

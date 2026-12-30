@@ -20,13 +20,18 @@ pub struct GestureMods {
 pub enum HandleKind {
     /// Box corner (`0..4`: TL, TR, BR, BL) or edge midpoint (`4..8`: T, R, B, L), or Line end (`0, 1`).
     Resize(usize),
-    /// Circular top stem rotation handle (`●`).
+    /// Circular top stem rotation handle.
     Rotate,
-    /// Magnifier source anchor square (orange).
+    /// Compact blue `[×]` delete badge on Text top-right.
+    Delete,
+    /// Compact blue `[⤡]` resize handle on Counter bottom-right.
+    CounterScale,
+    /// Legacy magnifier source anchor (no longer emitted in Snipaste-parity mode).
+    #[allow(dead_code)]
     MagSource,
     /// Individual polyline vertex handle.
     PolyVertex(usize),
-    /// Counter callout pointer tail tip.
+    /// Counter callout pointer tail tip (legacy scenes only).
     CounterTail,
 }
 
@@ -34,6 +39,8 @@ pub enum HandleKind {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Hit {
     Handle(HandleKind),
+    /// Inside the Magnifier's source sampling box (dragging moves `source` while lens stays fixed).
+    MagSourceBody,
     Body,
     Miss,
 }
@@ -43,6 +50,7 @@ pub enum Hit {
 pub enum CursorHint {
     Default,
     Crosshair,
+    Pointer,
     Text,
     Move,
     ResizeNwSe,
@@ -93,50 +101,61 @@ pub fn rotated_aabb(x: f64, y: f64, w: f64, h: f64, angle: f64) -> (f64, f64, f6
     (cx - ex, cy - ey, ex * 2.0, ey * 2.0)
 }
 
+/// Padded unrotated editing box `(bx, by, bw, bh, angle)` for a Text annotation.
+pub fn text_padded_box(ink: &Ink) -> Option<(f64, f64, f64, f64, f64)> {
+    let Ink::Text {
+        x,
+        y,
+        w,
+        h,
+        angle,
+        size,
+        ..
+    } = ink
+    else {
+        return None;
+    };
+    let pad_x = 6.0;
+    let pad_y = 4.0;
+    let tw = (*w as f64).max(f64::from(*size) * 0.55);
+    let th = (*h as f64).max(f64::from(*size) * 1.25);
+    Some((
+        *x as f64 - pad_x,
+        *y as f64 - pad_y,
+        tw + pad_x * 2.0,
+        th + pad_y * 2.0,
+        *angle,
+    ))
+}
+
 /// Handle descriptors `(kind, image_pos)` for any pending annotation.
 pub fn handles_meta(pending: &Pending, stem: f64) -> Vec<(HandleKind, (f64, f64))> {
     let stem = stem.max(12.0);
     match pending {
+        Pending::Shape { drawing: true, .. } => Vec::new(),
+        Pending::Magnifier(m) if m.drawing => Vec::new(),
         Pending::Shape { ink, .. } => ink_handles_meta(ink, stem),
         Pending::Text { ink, .. } => {
-            if let Ink::Text {
-                x,
-                y,
-                w,
-                h,
-                angle,
-                size,
-                ..
-            } = ink
-            {
-                let tw = (*w as f64).max(f64::from(*size) * 0.6);
-                let th = (*h as f64).max(f64::from(*size) * 1.25);
-                let (bx, by) = (*x as f64, *y as f64);
-                let (cx, cy) = (bx + tw / 2.0, by + th / 2.0);
-                let mut out = vec![
-                    (HandleKind::Resize(0), rotate_pt(bx, by, cx, cy, *angle)),
-                    (
-                        HandleKind::Resize(1),
-                        rotate_pt(bx + tw, by, cx, cy, *angle),
-                    ),
+            if let Some((bx, by, bw, bh, angle)) = text_padded_box(ink) {
+                let (cx, cy) = (bx + bw / 2.0, by + bh / 2.0);
+                vec![
+                    (HandleKind::Resize(0), rotate_pt(bx, by, cx, cy, angle)),
+                    (HandleKind::Delete, rotate_pt(bx + bw, by, cx, cy, angle)),
                     (
                         HandleKind::Resize(2),
-                        rotate_pt(bx + tw, by + th, cx, cy, *angle),
+                        rotate_pt(bx + bw, by + bh, cx, cy, angle),
                     ),
-                    (
-                        HandleKind::Resize(3),
-                        rotate_pt(bx, by + th, cx, cy, *angle),
-                    ),
-                ];
-                out.push((HandleKind::Rotate, rotate_pt(cx, by - stem, cx, cy, *angle)));
-                out
+                    (HandleKind::Resize(3), rotate_pt(bx, by + bh, cx, cy, angle)),
+                    (HandleKind::Rotate, rotate_pt(cx, by - stem, cx, cy, angle)),
+                ]
             } else {
                 Vec::new()
             }
         }
         Pending::Magnifier(m) => {
-            let mut out = box_handles_meta(m.x, m.y, m.w, m.h, m.angle, stem);
-            out.push((HandleKind::MagSource, m.source));
+            // Snipaste Magnifier has 8 hollow 7×7 lens resize handles only (no Rotate, no MagSource dot).
+            let mut out = box_handles_meta(m.x, m.y, m.w, m.h, 0.0, stem);
+            out.retain(|(k, _)| *k != HandleKind::Rotate);
             out
         }
         Pending::Area(a) => box_handles_meta(a.x, a.y, a.w, a.h, a.angle, stem),
@@ -194,17 +213,11 @@ fn ink_handles_meta(ink: &Ink, stem: f64) -> Vec<(HandleKind, (f64, f64))> {
             tail,
             ..
         } => {
+            let mut out = vec![(HandleKind::CounterScale, (*cx + *radius, *cy + *radius))];
             if let Some(tip) = *tail {
-                vec![(HandleKind::CounterTail, tip)]
-            } else {
-                vec![(
-                    HandleKind::CounterTail,
-                    (
-                        *cx - *radius * std::f64::consts::FRAC_1_SQRT_2,
-                        *cy + *radius * std::f64::consts::FRAC_1_SQRT_2,
-                    ),
-                )]
+                out.push((HandleKind::CounterTail, tip));
             }
+            out
         }
         Ink::Text { .. } => Vec::new(),
     }
@@ -254,24 +267,19 @@ pub fn rotate_stem_segment(pending: &Pending, stem: f64) -> Option<((f64, f64), 
                 },
             ..
         } => (*x, *y, *w, *h, *angle),
-        Pending::Text {
-            ink:
-                Ink::Text {
-                    x,
-                    y,
-                    w,
-                    h,
-                    angle,
-                    size,
-                    ..
-                },
+        Pending::Text { ink, .. } => {
+            let (x, y, w, h, angle) = text_padded_box(ink)?;
+            (x, y, w, h, angle)
+        }
+        Pending::Shape {
+            ink: Ink::Counter { cx, cy, radius, .. },
             ..
         } => (
-            *x as f64,
-            *y as f64,
-            (*w as f64).max(f64::from(*size) * 0.6),
-            (*h as f64).max(f64::from(*size) * 1.25),
-            *angle,
+            *cx - *radius,
+            *cy - *radius,
+            *radius * 2.0,
+            *radius * 2.0,
+            0.0,
         ),
         Pending::Shape {
             ink:
@@ -302,24 +310,19 @@ pub fn rotate_stem_segment(pending: &Pending, stem: f64) -> Option<((f64, f64), 
 /// Rotated 4 corners `(TL, TR, BR, BL)` for drawing the dashed bounding frame on pending text/areas.
 pub fn rotated_corners(pending: &Pending) -> Option<[(f64, f64); 4]> {
     let (x, y, w, h, angle) = match pending {
-        Pending::Text {
-            ink:
-                Ink::Text {
-                    x,
-                    y,
-                    w,
-                    h,
-                    angle,
-                    size,
-                    ..
-                },
+        Pending::Text { ink, .. } => {
+            let (x, y, w, h, angle) = text_padded_box(ink)?;
+            (x, y, w, h, angle)
+        }
+        Pending::Shape {
+            ink: Ink::Counter { cx, cy, radius, .. },
             ..
         } => (
-            *x as f64,
-            *y as f64,
-            (*w as f64).max(f64::from(*size) * 0.6),
-            (*h as f64).max(f64::from(*size) * 1.25),
-            *angle,
+            *cx - *radius,
+            *cy - *radius,
+            *radius * 2.0,
+            *radius * 2.0,
+            0.0,
         ),
         Pending::Area(a) => (a.x, a.y, a.w, a.h, a.angle),
         Pending::StrokePatch(s) => (s.x, s.y, s.w, s.h, s.angle),
@@ -382,12 +385,22 @@ pub fn hit(pending: &Pending, at: (f64, f64), tol: f64) -> Hit {
     // Prioritize special handles (MagSource, CounterTail, Rotate) so they remain easy to grab.
     for &(kind, pos) in hs.iter().rev() {
         let extra = match kind {
+            HandleKind::Delete | HandleKind::CounterScale => tol.max(7.0) + 3.0,
             HandleKind::MagSource | HandleKind::Rotate | HandleKind::CounterTail => tol + 2.0,
             _ => tol,
         };
         if (at.0 - pos.0).abs() <= extra && (at.1 - pos.1).abs() <= extra {
             return Hit::Handle(kind);
         }
+    }
+    if let Pending::Magnifier(m) = pending {
+        if m.hits_source_zone(at, tol) {
+            return Hit::MagSourceBody;
+        }
+        if hit_rot_box(m.x, m.y, m.w, m.h, 0.0, at, tol) {
+            return Hit::Body;
+        }
+        return Hit::Miss;
     }
     let body = match pending {
         Pending::Shape {
@@ -401,7 +414,7 @@ pub fn hit(pending: &Pending, at: (f64, f64), tol: f64) -> Hit {
             ..
         } => hit_rot_box(*x, *y, *w, *h, *angle, at, tol),
         Pending::Shape { ink, .. } | Pending::Text { ink, .. } => hit_ink_body(ink, at, tol, true),
-        Pending::Magnifier(m) => hit_rot_box(m.x, m.y, m.w, m.h, m.angle, at, tol),
+        Pending::Magnifier(_) => false,
         Pending::Area(a) => hit_rot_box(a.x, a.y, a.w, a.h, a.angle, at, tol),
         Pending::StrokePatch(s) => {
             point_near_polyline(at, &s.world_points(), tol.max(s.width as f64 / 2.0 + 3.0))
@@ -450,7 +463,10 @@ pub fn hit_op(op: &Op, at: (f64, f64), tol: f64, include_filled: bool) -> bool {
         } => point_near_polyline(at, &sm.world_points(), tol.max(sm.width as f64 / 2.0 + 3.0)),
         Op::Magnifier {
             meta: Some(meta), ..
-        } => hit_rot_box(meta.x, meta.y, meta.w, meta.h, meta.angle, at, tol),
+        } => {
+            hit_rot_box(meta.x, meta.y, meta.w, meta.h, 0.0, at, tol)
+                || meta.hits_source_zone(at, tol)
+        }
         Op::Patch {
             source: None,
             stroke_meta: None,
@@ -464,7 +480,9 @@ pub fn hit_op(op: &Op, at: (f64, f64), tol: f64, include_filled: bool) -> bool {
 pub fn hover_cursor(pending: &Pending, at: (f64, f64), tol: f64) -> Option<CursorHint> {
     match hit(pending, at, tol) {
         Hit::Miss => None,
-        Hit::Body => Some(CursorHint::Move),
+        Hit::Body | Hit::MagSourceBody => Some(CursorHint::Move),
+        Hit::Handle(HandleKind::Delete) => Some(CursorHint::Pointer),
+        Hit::Handle(HandleKind::CounterScale) => Some(CursorHint::ResizeNwSe),
         Hit::Handle(HandleKind::Rotate) => Some(CursorHint::Rotate),
         Hit::Handle(
             HandleKind::MagSource | HandleKind::CounterTail | HandleKind::PolyVertex(_),
@@ -546,18 +564,12 @@ fn hit_ink_body(ink: &Ink, at: (f64, f64), tol: f64, include_filled: bool) -> bo
                 edge_d.abs() <= pad
             }
         }
-        Ink::Text {
-            x,
-            y,
-            w,
-            h,
-            angle,
-            size,
-            ..
-        } => {
-            let tw = (*w as f64).max(f64::from(*size) * 0.6);
-            let th = (*h as f64).max(f64::from(*size) * 1.25);
-            hit_rot_box(*x as f64, *y as f64, tw, th, *angle, at, tol)
+        Ink::Text { .. } => {
+            if let Some((bx, by, bw, bh, angle)) = text_padded_box(ink) {
+                hit_rot_box(bx, by, bw, bh, angle, at, tol)
+            } else {
+                false
+            }
         }
         Ink::Line {
             from, to, width, ..

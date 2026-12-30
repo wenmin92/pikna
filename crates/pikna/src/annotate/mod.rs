@@ -135,20 +135,35 @@ impl BrushArea {
     }
 }
 
+/// Corner mini-button actions surrounding a selected Counter badge.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CounterBtn {
+    Inc,
+    Dec,
+    Delete,
+    Restart,
+}
+
+/// Screen-space `(action, (x0, y0, x1, y1))` rect for one Counter corner badge.
+pub type CounterBtnRect = (CounterBtn, (i32, i32, i32, i32));
+
 /// Visual callout linking a magnifier lens to its source area.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum MagConnector {
-    None,
+    /// Solid colored line from source center to lens edge (`──`).
+    LineOnly,
+    /// Solid dot at source center + line to lens edge (`•──`).
     LineDot,
+    /// Solid source outline + single connector line to lens edge (`□──`).
     #[default]
     LineBox,
-    /// Source outline with dual outer tangent/corner callout lines (`□═□`).
+    /// Solid source outline with dual outer tangent callout lines (`□═□`).
     TwoLineBox,
 }
 
 impl MagConnector {
     pub const ALL: [MagConnector; 4] = [
-        MagConnector::None,
+        MagConnector::LineOnly,
         MagConnector::LineDot,
         MagConnector::LineBox,
         MagConnector::TwoLineBox,
@@ -156,7 +171,7 @@ impl MagConnector {
 
     pub fn index(self) -> usize {
         match self {
-            MagConnector::None => 0,
+            MagConnector::LineOnly => 0,
             MagConnector::LineDot => 1,
             MagConnector::LineBox => 2,
             MagConnector::TwoLineBox => 3,
@@ -227,7 +242,7 @@ pub const COLORS: [u32; 20] = [
 
 pub const DEFAULT_COLOR_INDEX: usize = 3;
 pub const DEFAULT_MARKER_COLOR_INDEX: usize = 5;
-pub const DEFAULT_MARKER_ALPHA: u8 = 0x80;
+pub const DEFAULT_MARKER_ALPHA: u8 = 0xFF;
 
 pub const DEFAULT_WIDTHS_5: [usize; 5] = [2, 4, 6, 10, 16];
 pub const DEFAULT_BRUSH_WIDTHS_5: [usize; 5] = [14, 20, 26, 32, 38];
@@ -243,8 +258,8 @@ pub const MIN_FONT_SIZE: u32 = 5;
 pub const MAX_FONT_SIZE: u32 = 144;
 pub const MIN_STRENGTH: usize = 1;
 pub const MAX_STRENGTH: usize = 20;
-pub const MIN_ZOOM: f64 = 1.5;
-pub const MAX_ZOOM: f64 = 5.0;
+pub const MIN_ZOOM: f64 = 1.0;
+pub const MAX_ZOOM: f64 = 6.0;
 pub const MIN_CORNER_RADIUS: usize = 0;
 pub const MAX_CORNER_RADIUS: usize = 64;
 pub const MIN_COUNTER_SCALE: usize = 1;
@@ -528,6 +543,7 @@ pub enum Ink {
         style: LineStyle,
         start_cap: CapStyle,
         end_cap: CapStyle,
+        is_marker: bool,
     },
     Rect {
         x: f64,
@@ -593,6 +609,29 @@ pub enum Ink {
 }
 
 impl Ink {
+    /// Returns true if this ink primitive is a highlighter Marker (`Multiply` compositing).
+    pub fn is_marker(&self) -> bool {
+        match self {
+            Ink::Stroke { is_marker, .. }
+            | Ink::Line { is_marker, .. }
+            | Ink::Rect { is_marker, .. }
+            | Ink::Ellipse { is_marker, .. } => *is_marker,
+            Ink::Text { .. } | Ink::Counter { .. } => false,
+        }
+    }
+
+    /// Raw ARGB color for ink primitives supporting `Multiply` Marker blending.
+    pub fn ink_color(&self) -> u32 {
+        match self {
+            Ink::Stroke { color, .. }
+            | Ink::Line { color, .. }
+            | Ink::Rect { color, .. }
+            | Ink::Ellipse { color, .. }
+            | Ink::Text { color, .. }
+            | Ink::Counter { color, .. } => *color,
+        }
+    }
+
     pub fn as_annotation(&self) -> Annotation {
         match self {
             Ink::Stroke {
@@ -634,6 +673,7 @@ impl Ink {
                 style,
                 start_cap,
                 end_cap,
+                ..
             } => Annotation::StyledPath {
                 points: vec![*from, *to],
                 width: *width,
@@ -945,46 +985,179 @@ pub struct PendingMagnifier {
 }
 
 impl PendingMagnifier {
+    /// Source sampling region `(sx, sy, sw, sh)` in image coordinates.
+    pub fn source_box(&self) -> (f64, f64, f64, f64) {
+        if self.drawing {
+            return (self.x, self.y, self.w, self.h);
+        }
+        let sw = (self.w / self.zoom.max(1.0)).max(2.0);
+        let sh = (self.h / self.zoom.max(1.0)).max(2.0);
+        (self.source.0 - sw / 2.0, self.source.1 - sh / 2.0, sw, sh)
+    }
+
+    /// True once the source region is no longer fully contained inside the lens box.
+    pub fn boxes_separated(&self) -> bool {
+        if self.drawing {
+            return false;
+        }
+        let (sx, sy, sw, sh) = self.source_box();
+        sx < self.x + 0.5
+            || sy < self.y + 0.5
+            || sx + sw > self.x + self.w - 0.5
+            || sy + sh > self.y + self.h - 0.5
+    }
+
+    /// Hit-test whether `at` grabs the inner/detached source sampling region.
+    pub fn hits_source_zone(&self, at: (f64, f64), tol: f64) -> bool {
+        if self.drawing {
+            return false;
+        }
+        let (_, _, sw, sh) = self.source_box();
+        let lcx = self.x + self.w / 2.0;
+        let lcy = self.y + self.h / 2.0;
+        let sep = self.boxes_separated();
+        if !sep && (self.source.0 - lcx).hypot(self.source.1 - lcy) < 2.0 && self.zoom <= 1.15 {
+            // At ~1.00× concentric zoom, prefer dragging the lens aside first.
+            return false;
+        }
+        let pad = if sep { tol * 0.5 } else { 0.0 };
+        let dx = at.0 - self.source.0;
+        let dy = at.1 - self.source.1;
+        if self.ellipse {
+            let rx = (sw * 0.5 + pad).max(1.0);
+            let ry = (sh * 0.5 + pad).max(1.0);
+            (dx / rx).hypot(dy / ry) <= 1.0
+        } else {
+            dx.abs() <= sw * 0.5 + pad && dy.abs() <= sh * 0.5 + pad
+        }
+    }
+
+    /// Clear prior annotation ink inside the magnifier source box when `clear_content` is enabled.
+    pub fn clear_source_on_ink(&self, ink: &mut Bitmap) {
+        if !self.clear_content {
+            return;
+        }
+        let (sx, sy, sw, sh) = self.source_box();
+        if sw < 1.0 || sh < 1.0 {
+            return;
+        }
+        if self.ellipse {
+            pikna_raster::erase_ellipse(ink, sx, sy, sw, sh);
+        } else {
+            pikna_raster::erase_rect(ink, sx, sy, sw, sh);
+        }
+    }
+
     pub fn decorations(&self) -> Vec<Ink> {
         let mut out = Vec::new();
-        let cx = self.x + self.w / 2.0;
-        let cy = self.y + self.h / 2.0;
-        let conn_w = self.width.clamp(2, 6);
+        let line_w = self.width.max(1);
+        let src_rad = (self.radius as f64 / self.zoom.max(1.0)).round() as usize;
 
-        match self.connector {
-            MagConnector::None => {}
-            MagConnector::LineDot => {
-                if self.source_custom && (self.source.0 - cx).hypot(self.source.1 - cy) > 4.0 {
-                    let edge = self.edge_point_toward(self.source);
-                    out.push(Ink::Line {
-                        from: self.source,
-                        to: edge,
-                        width: conn_w,
+        if self.drawing {
+            if self.border && self.width > 0 && self.w >= 1.0 && self.h >= 1.0 {
+                if self.ellipse {
+                    out.push(Ink::Ellipse {
+                        x: self.x,
+                        y: self.y,
+                        w: self.w,
+                        h: self.h,
+                        width: line_w,
                         color: self.color,
+                        filled: false,
                         style: LineStyle::Solid,
-                        start_cap: CapStyle::Dot,
-                        end_cap: CapStyle::None,
+                        angle: 0.0,
+                        is_marker: false,
+                    });
+                } else {
+                    out.push(Ink::Rect {
+                        x: self.x,
+                        y: self.y,
+                        w: self.w,
+                        h: self.h,
+                        width: line_w,
+                        color: self.color,
+                        radius: src_rad,
+                        filled: false,
+                        style: LineStyle::Solid,
+                        angle: 0.0,
+                        is_marker: false,
                     });
                 }
             }
-            MagConnector::LineBox | MagConnector::TwoLineBox => {
-                if self.source_custom {
-                    let sw = (self.w / self.zoom.max(1.0)).max(6.0);
-                    let sh = (self.h / self.zoom.max(1.0)).max(6.0);
-                    let sx = self.source.0 - sw / 2.0;
-                    let sy = self.source.1 - sh / 2.0;
-                    let src_w = conn_w.clamp(2, 3);
+            return out;
+        }
+
+        let (sx, sy, sw, sh) = self.source_box();
+        let cx = self.x + self.w / 2.0;
+        let cy = self.y + self.h / 2.0;
+        let sep = self.boxes_separated();
+        let dist = (self.source.0 - cx).hypot(self.source.1 - cy);
+        let disjoint = if self.ellipse {
+            let srx = sw * 0.5;
+            let sry = sh * 0.5;
+            let lrx = self.w * 0.5;
+            let lry = self.h * 0.5;
+            dist > 1.0 && {
+                let d_src = 1.0
+                    / ((cx - self.source.0) / srx.max(1.0))
+                        .hypot((cy - self.source.1) / sry.max(1.0))
+                        .max(1e-6);
+                let d_lens = 1.0
+                    / ((self.source.0 - cx) / lrx.max(1.0))
+                        .hypot((self.source.1 - cy) / lry.max(1.0))
+                        .max(1e-6);
+                d_src + d_lens < 1.0
+            }
+        } else {
+            let (sl, sr, st, sb) = (sx, sx + sw, sy, sy + sh);
+            let (ll, lr, lt, lb) = (self.x, self.x + self.w, self.y, self.y + self.h);
+            sr < ll || lr < sl || sb < lt || lb < st
+        };
+
+        if sep {
+            match self.connector {
+                MagConnector::LineOnly => {
+                    if dist > 4.0 {
+                        let edge = self.edge_point_toward(self.source);
+                        out.push(Ink::Line {
+                            from: self.source,
+                            to: edge,
+                            width: line_w,
+                            color: self.color,
+                            style: LineStyle::Solid,
+                            start_cap: CapStyle::None,
+                            end_cap: CapStyle::None,
+                            is_marker: false,
+                        });
+                    }
+                }
+                MagConnector::LineDot => {
+                    if dist > 4.0 {
+                        let edge = self.edge_point_toward(self.source);
+                        out.push(Ink::Line {
+                            from: self.source,
+                            to: edge,
+                            width: line_w,
+                            color: self.color,
+                            style: LineStyle::Solid,
+                            start_cap: CapStyle::Dot,
+                            end_cap: CapStyle::None,
+                            is_marker: false,
+                        });
+                    }
+                }
+                MagConnector::LineBox | MagConnector::TwoLineBox => {
                     if self.ellipse {
                         out.push(Ink::Ellipse {
                             x: sx,
                             y: sy,
                             w: sw,
                             h: sh,
-                            width: src_w,
+                            width: line_w,
                             color: self.color,
                             filled: false,
-                            style: LineStyle::Dashed,
-                            angle: self.angle,
+                            style: LineStyle::Solid,
+                            angle: 0.0,
                             is_marker: false,
                         });
                     } else {
@@ -993,16 +1166,15 @@ impl PendingMagnifier {
                             y: sy,
                             w: sw,
                             h: sh,
-                            width: src_w,
+                            width: line_w,
                             color: self.color,
-                            radius: (self.radius as f64 / self.zoom.max(1.0)).round() as usize,
+                            radius: src_rad,
                             filled: false,
-                            style: LineStyle::Dashed,
-                            angle: self.angle,
+                            style: LineStyle::Solid,
+                            angle: 0.0,
                             is_marker: false,
                         });
                     }
-                    let dist = (self.source.0 - cx).hypot(self.source.1 - cy);
                     if self.connector == MagConnector::TwoLineBox && dist > 4.0 {
                         let dx = cx - self.source.0;
                         let dy = cy - self.source.1;
@@ -1026,24 +1198,37 @@ impl PendingMagnifier {
                             out.push(Ink::Line {
                                 from: s_pt,
                                 to: l_pt,
-                                width: src_w,
+                                width: line_w,
                                 color: self.color,
                                 style: LineStyle::Solid,
                                 start_cap: CapStyle::None,
                                 end_cap: CapStyle::None,
+                                is_marker: false,
                             });
                         }
-                    } else if dist > (sw.max(sh) * 0.5 + 4.0) {
-                        let from = box_edge_toward(self.source, sw, sh, (cx, cy));
+                    } else if disjoint {
+                        let from = if self.ellipse {
+                            let scale = 1.0
+                                / ((cx - self.source.0) / (sw * 0.5).max(1.0))
+                                    .hypot((cy - self.source.1) / (sh * 0.5).max(1.0))
+                                    .max(1e-6);
+                            (
+                                self.source.0 + (cx - self.source.0) * scale,
+                                self.source.1 + (cy - self.source.1) * scale,
+                            )
+                        } else {
+                            box_edge_toward(self.source, sw, sh, (cx, cy))
+                        };
                         let to = self.edge_point_toward(self.source);
                         out.push(Ink::Line {
                             from,
                             to,
-                            width: src_w,
+                            width: line_w,
                             color: self.color,
                             style: LineStyle::Solid,
                             start_cap: CapStyle::None,
                             end_cap: CapStyle::None,
+                            is_marker: false,
                         });
                     }
                 }
@@ -1061,7 +1246,7 @@ impl PendingMagnifier {
                     color: self.color,
                     filled: false,
                     style: LineStyle::Solid,
-                    angle: self.angle,
+                    angle: 0.0,
                     is_marker: false,
                 });
             } else {
@@ -1075,7 +1260,7 @@ impl PendingMagnifier {
                     radius: self.radius,
                     filled: false,
                     style: LineStyle::Solid,
-                    angle: self.angle,
+                    angle: 0.0,
                     is_marker: false,
                 });
             }
@@ -1099,20 +1284,6 @@ impl PendingMagnifier {
         } else {
             box_edge_toward((cx, cy), self.w, self.h, target)
         }
-    }
-
-    pub fn recompute_patch(&mut self, base: &Bitmap) {
-        self.patch = pikna_raster::magnifier_patch(
-            base,
-            self.source,
-            (self.x, self.y, self.w, self.h),
-            self.zoom,
-            self.ellipse,
-            self.radius as f64,
-            self.smooth,
-            self.angle,
-        )
-        .map(|(x, y, bmp)| (x, y, Arc::new(bmp)));
     }
 }
 
@@ -1318,7 +1489,6 @@ pub struct Session {
 
     // Tool 4: Marker
     marker_area: BrushArea,
-    marker_square_tip: bool,
 
     // Tool 5: Mosaic / Blur (independent effect levels remembered separately)
     mosaic_area: BrushArea,
@@ -1401,7 +1571,7 @@ impl Session {
             mosaic_widths: DEFAULT_BRUSH_WIDTHS_5,
             mosaic_slot: 0,
             mag_widths: DEFAULT_MAG_WIDTHS,
-            mag_slot: 1,
+            mag_slot: 0,
             eraser_widths: DEFAULT_BRUSH_WIDTHS_5,
             eraser_slot: 0,
             shape_kind: ShapeKind::Rect,
@@ -1414,7 +1584,6 @@ impl Session {
             line_style: LineStyle::Solid,
             pen_line_style: LineStyle::Solid,
             marker_area: BrushArea::Freehand,
-            marker_square_tip: false,
             mosaic_area: BrushArea::Freehand,
             mosaic_blur: false,
             mosaic_strength: 6,
@@ -1439,7 +1608,7 @@ impl Session {
             mag_corner_radius: 6,
             mag_border: true,
             mag_clear_content: true,
-            mag_smooth: false,
+            mag_smooth: true,
             mag_zoom: 2.0,
             mag_connector: MagConnector::LineBox,
             eraser_area: BrushArea::Freehand,
@@ -1561,15 +1730,8 @@ impl Session {
 
     pub fn set_alpha(&mut self, alpha: u8) {
         let a = alpha.max(MIN_ALPHA);
-        if self.tool == Tool::Marker {
-            self.tool_colors[Tool::Marker.index()].alpha = a;
-        } else {
-            // Snipaste rule: Marker keeps its own translucency while all other pens share one alpha.
-            for t in Tool::ALL {
-                if t != Tool::Marker {
-                    self.tool_colors[t.index()].alpha = a;
-                }
-            }
+        for t in Tool::ALL {
+            self.tool_colors[t.index()].alpha = a;
         }
         self.recolor_pending();
     }
@@ -2250,17 +2412,31 @@ impl Session {
     }
 
     pub fn set_mag_zoom(&mut self, zoom: f64) {
-        let snapped = (zoom * 4.0).round() / 4.0;
-        self.mag_zoom = snapped.clamp(MIN_ZOOM, MAX_ZOOM);
+        let snapped = (zoom * 100.0).round() / 100.0;
+        let next = snapped.clamp(MIN_ZOOM, MAX_ZOOM);
+        self.mag_zoom = next;
         if let Some(Pending::Magnifier(m)) = &mut self.pending {
-            m.zoom = self.mag_zoom;
-            m.patch = None;
-            self.editing_dirty = true;
+            if !m.drawing && (m.zoom - next).abs() > 1e-6 {
+                // Keep source region dimensions and lens center fixed while scaling lens size.
+                let sw = (m.w / m.zoom.max(1.0)).max(2.0);
+                let sh = (m.h / m.zoom.max(1.0)).max(2.0);
+                let lcx = m.x + m.w / 2.0;
+                let lcy = m.y + m.h / 2.0;
+                m.zoom = next;
+                m.w = (sw * next).max(4.0);
+                m.h = (sh * next).max(4.0);
+                m.x = lcx - m.w / 2.0;
+                m.y = lcy - m.h / 2.0;
+                m.patch = None;
+                self.editing_dirty = true;
+            } else {
+                m.zoom = next;
+            }
         }
     }
 
     pub fn step_mag_zoom(&mut self, delta: i32) {
-        self.set_mag_zoom(self.mag_zoom + f64::from(delta) * 0.25);
+        self.set_mag_zoom(self.mag_zoom + f64::from(delta) * 0.10);
     }
 
     pub fn mag_connector(&self) -> MagConnector {
@@ -2597,12 +2773,25 @@ impl Session {
         self.delete_selected_with_base_opt(None)
     }
 
-    /// Delete the selected annotation and rebuild overlapping patches against `base`.
-    pub fn delete_selected_with_base(&mut self, base: &Bitmap) -> bool {
+    /// Delete the selected annotation, auto-renumbering subsequent Counters in the same group.
+    pub fn delete_selected_with_base_and_raster(
+        &mut self,
+        base: &Bitmap,
+        raster: &mut dyn TextRaster,
+    ) -> bool {
+        if matches!(
+            self.pending.as_ref(),
+            Some(Pending::Shape {
+                ink: Ink::Counter { .. },
+                ..
+            })
+        ) {
+            return self.delete_selected_counter_and_renumber(Some(base), raster);
+        }
         self.delete_selected_with_base_opt(Some(base))
     }
 
-    fn delete_selected_with_base_opt(&mut self, base: Option<&Bitmap>) -> bool {
+    pub(crate) fn delete_selected_with_base_opt(&mut self, base: Option<&Bitmap>) -> bool {
         if self.pending.is_none() {
             return false;
         }
@@ -2623,6 +2812,65 @@ impl Session {
             }
         }
         self.editing_dirty = false;
+        self.rebuild_ink_with_base(base);
+        true
+    }
+
+    /// Remove the selected Counter badge and decrement subsequent counters in the same group by 1.
+    pub fn delete_selected_counter_and_renumber(
+        &mut self,
+        base: Option<&Bitmap>,
+        raster: &mut dyn TextRaster,
+    ) -> bool {
+        let (del_num, grp) = match self.pending.as_ref() {
+            Some(Pending::Shape {
+                ink: Ink::Counter { number, group, .. },
+                ..
+            }) => (*number, *group),
+            _ => return false,
+        };
+        self.save_snapshot();
+        let lifted = self.editing_idx.take();
+        self.pending = None;
+        self.editing_dirty = false;
+        let start_idx = if let Some(idx) = lifted {
+            if idx < self.ops.len() {
+                self.ops.remove(idx);
+            }
+            idx
+        } else {
+            self.ops.len()
+        };
+        for op in self.ops.iter_mut().skip(start_idx) {
+            if let Op::Ink(Ink::Counter {
+                group: g,
+                number: n,
+                radius: r,
+                label_cov: lc,
+                label_w: lwi,
+                label_h: lhi,
+                ..
+            }) = op
+            {
+                if *g == grp && *n > del_num {
+                    *n = (*n - 1).max(1);
+                    let (c, w, h) = rasterize_counter_label(*n, *r, raster);
+                    *lc = Arc::new(c);
+                    *lwi = w;
+                    *lhi = h;
+                }
+            }
+        }
+        let max_grp = self
+            .ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::Ink(Ink::Counter { group, number, .. }) if *group == grp => Some(*number),
+                _ => None,
+            })
+            .max();
+        self.counter_group = grp;
+        self.counter_next = max_grp.map_or(1, |n| (n + 1).min(99));
         self.rebuild_ink_with_base(base);
         true
     }
@@ -2667,8 +2915,7 @@ impl Session {
             Pending::Magnifier(m) => {
                 m.x += dx;
                 m.y += dy;
-                m.source.0 += dx;
-                m.source.1 += dy;
+                m.source_custom = m.boxes_separated();
                 m.patch = None;
             }
             Pending::Area(a) => {
@@ -2841,10 +3088,15 @@ impl Session {
             }
         }
         match self.pending.as_ref()? {
-            Pending::Magnifier(m) => m
-                .patch
-                .clone()
-                .or_else(|| compute_magnifier_patch(base, &self.ink, m)),
+            Pending::Magnifier(m) => {
+                if m.drawing {
+                    None
+                } else {
+                    m.patch
+                        .clone()
+                        .or_else(|| compute_magnifier_patch(base, &self.ink, m))
+                }
+            }
             Pending::Area(a) => a
                 .patch
                 .clone()
@@ -2856,10 +3108,62 @@ impl Session {
         }
     }
 
+    /// Live clean-base patch covering the active Magnifier source region while `clear_content` is ON.
+    pub fn pending_source_clear_patch(&self, base: &Bitmap) -> Option<(usize, usize, Bitmap)> {
+        let Pending::Magnifier(m) = self.pending.as_ref()? else {
+            return None;
+        };
+        if !m.clear_content {
+            return None;
+        }
+        let (sx, sy, sw, sh) = m.source_box();
+        if sw < 1.0 || sh < 1.0 {
+            return None;
+        }
+        pikna_raster::masked_patch_box(
+            base,
+            (sx, sy, sw, sh),
+            PatchEffect::Mosaic(1),
+            m.ellipse,
+            0.0,
+        )
+    }
+
+    /// Dashed `1px` black/white selection box for the active Magnifier source region when no solid
+    /// source border is drawn (concentric before pulling apart, or in `LineOnly`/`LineDot` modes).
+    pub fn pending_magnifier_source_outline(&self) -> Option<(f64, f64, f64, f64, bool)> {
+        let Pending::Magnifier(m) = self.pending.as_ref()? else {
+            return None;
+        };
+        if m.drawing {
+            return None;
+        }
+        let (sx, sy, sw, sh) = m.source_box();
+        let need_dashed = !m.boxes_separated()
+            || matches!(m.connector, MagConnector::LineOnly | MagConnector::LineDot);
+        need_dashed.then_some((sx, sy, sw, sh, m.ellipse))
+    }
+
+    /// Live `Multiply`-composited preview bitmap for an active Marker annotation.
+    pub fn pending_marker_scratch(&self, base: &Bitmap) -> Option<(i32, i32, Bitmap)> {
+        let Pending::Shape { ink, .. } = self.pending.as_ref()? else {
+            return None;
+        };
+        if !ink.is_marker() {
+            return None;
+        }
+        render_marker_multiply_roi(base, &self.ink, ink)
+    }
+
+    /// True if the active pending annotation is a Text box (for Snipaste corner badge chrome).
+    pub fn is_text_pending(&self) -> bool {
+        matches!(self.pending, Some(Pending::Text { .. }))
+    }
+
     /// Recompute cached pending magnifier, area, or freehand mosaic/blur patch against `base + self.ink`.
     pub fn refresh_magnifier(&mut self, base: &Bitmap) {
         match &mut self.pending {
-            Some(Pending::Magnifier(m)) if m.patch.is_none() => {
+            Some(Pending::Magnifier(m)) if !m.drawing && m.patch.is_none() => {
                 m.patch = compute_magnifier_patch(base, &self.ink, m);
             }
             Some(Pending::Area(a)) if !a.kind.is_erase() && a.patch.is_none() => {
@@ -2883,8 +3187,17 @@ impl Session {
         // `self.ink` holds all committed patches, magnifiers, strokes, shapes, text, and erasers
         // in chronological z-order. Only composite any active pending item on top.
         let mut ink = self.ink.clone();
+        if let Some((cx, cy, cpatch)) = self.pending_source_clear_patch(base) {
+            if let Some(Pending::Magnifier(m)) = &self.pending {
+                m.clear_source_on_ink(&mut ink);
+            }
+            let _ = (cx, cy, cpatch);
+        }
         if let Some((px, py, p)) = self.pending_magnifier_patch(base) {
             blit_over_offset(&mut ink, px as i32, py as i32, &p);
+        }
+        if let Some((ox, oy, mscratch)) = self.pending_marker_scratch(base) {
+            blit_over_offset(&mut ink, ox, oy, &mscratch);
         }
         if let Some((ox, oy, scratch)) = self.pending_scratch() {
             blit_over_offset(&mut ink, ox, oy, &scratch);
@@ -3215,7 +3528,7 @@ impl Session {
                 self.rebuild_ink_with_base(base);
             }
             (None, Some(op)) => {
-                self.push_op(op);
+                self.push_op_with_base(op, base);
             }
             (None, None) => {}
         }
@@ -3233,16 +3546,13 @@ impl Session {
                 }
             }
             Pending::Magnifier(m) => {
+                if m.drawing {
+                    return None;
+                }
                 let mut m = m.clone();
                 if m.patch.is_none() {
                     if let Some(b) = base {
-                        let sw = (m.w / m.zoom.max(1.0)).ceil() as usize + 4;
-                        let sh = (m.h / m.zoom.max(1.0)).ceil() as usize + 4;
-                        let sx = (m.source.0 - sw as f64 / 2.0).floor() as isize;
-                        let sy = (m.source.1 - sh as f64 / 2.0).floor() as isize;
-                        let blended =
-                            composite_roi(b, &self.ink, (sx, sy, sw as isize, sh as isize));
-                        m.recompute_patch(blended.as_ref().unwrap_or(b));
+                        m.patch = compute_magnifier_patch(b, &self.ink, &m);
                     }
                 }
                 let patch = m.patch.clone()?;
@@ -3497,14 +3807,21 @@ impl Session {
                 style,
                 start_cap,
                 end_cap,
+                is_marker,
                 ..
             } => {
-                self.tool = Tool::Line;
-                self.line_style = *style;
-                self.start_cap = *start_cap;
-                self.end_cap = *end_cap;
-                self.arrow_on = *start_cap != CapStyle::None || *end_cap != CapStyle::None;
-                self.line_widths[self.line_slot] = *width;
+                if *is_marker {
+                    self.tool = Tool::Marker;
+                    self.marker_area = BrushArea::Freehand;
+                    self.marker_widths[self.marker_slot] = *width;
+                } else {
+                    self.tool = Tool::Line;
+                    self.line_style = *style;
+                    self.start_cap = *start_cap;
+                    self.end_cap = *end_cap;
+                    self.arrow_on = *start_cap != CapStyle::None || *end_cap != CapStyle::None;
+                    self.line_widths[self.line_slot] = *width;
+                }
                 self.set_color_from_argb(*color);
             }
             Ink::Stroke {
@@ -3597,18 +3914,46 @@ impl Session {
     }
 
     fn push_op(&mut self, op: Op) {
+        self.push_op_with_base(op, None);
+    }
+
+    fn push_op_with_base(&mut self, op: Op, base: Option<&Bitmap>) {
         self.save_snapshot();
-        Self::apply_ink_op(&mut self.ink, &op);
+        Self::apply_ink_op(&mut self.ink, &op, base);
         self.ops.push(op);
         if self.ops.len() > MAX_OPS {
             self.ops.remove(0);
-            self.rebuild_ink();
+            self.rebuild_ink_with_base(base);
         }
     }
 
-    fn apply_ink_op(ink: &mut Bitmap, op: &Op) {
+    fn apply_ink_op(ink: &mut Bitmap, op: &Op, base: Option<&Bitmap>) {
         match op {
-            Op::Ink(obj) => ink.draw_annotation(&obj.as_annotation()),
+            Op::Ink(obj) => {
+                if obj.is_marker() {
+                    if let Some(b) = base {
+                        if let Some((ox, oy, roi)) = render_marker_multiply_roi(b, ink, obj) {
+                            blit_over_offset(ink, ox, oy, &roi);
+                            return;
+                        }
+                    }
+                    // Fallback when no base bitmap is available (headless unit tests): translucent ink.
+                    let mut ann = obj.as_annotation();
+                    match &mut ann {
+                        Annotation::StyledPath { color, .. }
+                        | Annotation::StyledRect { color, .. }
+                        | Annotation::StyledEllipse { color, .. }
+                            if (*color >> 24) == 0xFF =>
+                        {
+                            *color = (0x80u32 << 24) | (*color & 0x00FF_FFFF);
+                        }
+                        _ => {}
+                    }
+                    ink.draw_annotation(&ann);
+                } else {
+                    ink.draw_annotation(&obj.as_annotation());
+                }
+            }
             Op::Erase { points, width, .. } => {
                 for pair in points.windows(2) {
                     pikna_raster::erase_line(ink, pair[0], pair[1], *width);
@@ -3629,8 +3974,11 @@ impl Session {
             Op::Magnifier {
                 patch: (x, y, bmp),
                 decorations,
-                ..
+                meta,
             } => {
+                if let Some(m) = meta {
+                    m.clear_source_on_ink(ink);
+                }
                 blit_over_offset(ink, *x as i32, *y as i32, bmp);
                 for dec in decorations {
                     ink.draw_annotation(&dec.as_annotation());
@@ -3710,7 +4058,7 @@ impl Session {
                     _ => {}
                 }
             }
-            Self::apply_ink_op(&mut ink, op);
+            Self::apply_ink_op(&mut ink, op, base);
         }
         self.ink = ink;
     }
@@ -3943,16 +4291,24 @@ impl Session {
         }
     }
 
-    /// Floating on-canvas `[-][+][↻]` button rects (screen space) when a Counter badge is selected.
+    /// Snipaste-style compact `13×13` blue corner badges around a selected Counter circle.
+    /// `Restart` (`↻`) is shown only when `number > 1`.
     pub fn selected_counter_buttons(
         &self,
         view_ox: f64,
         view_oy: f64,
         zoom: f64,
-        canvas_h: f64,
-    ) -> Option<[(i32, i32, i32, i32); 3]> {
+        _canvas_h: f64,
+    ) -> Option<Vec<CounterBtnRect>> {
         let Pending::Shape {
-            ink: Ink::Counter { cx, cy, radius, .. },
+            ink:
+                Ink::Counter {
+                    cx,
+                    cy,
+                    radius,
+                    number,
+                    ..
+                },
             ..
         } = self.pending.as_ref()?
         else {
@@ -3960,22 +4316,33 @@ impl Session {
         };
         let scx = view_ox + *cx * zoom;
         let scy = view_oy + *cy * zoom;
-        let sr = *radius * zoom;
-        let btn = 18i32;
-        let gap = 3i32;
-        let total_w = btn * 3 + gap * 2;
-        let x0 = (scx - total_w as f64 / 2.0).round() as i32;
-        let below_y = (scy + sr + 7.0).round() as i32;
-        let y0 = if (below_y + btn) as f64 > canvas_h - 4.0 {
-            (scy - sr - 7.0 - btn as f64).round().max(2.0) as i32
-        } else {
-            below_y
-        };
-        Some([
-            (x0, y0, btn, btn),
-            (x0 + btn + gap, y0, btn, btn),
-            (x0 + (btn + gap) * 2, y0, btn, btn),
-        ])
+        let sr = (*radius * zoom).max(10.0);
+        let btn = 13i32;
+        let half = btn / 2;
+        let bx0 = (scx - sr).round() as i32;
+        let by0 = (scy - sr).round() as i32;
+        let bx1 = (scx + sr).round() as i32;
+        let by1 = (scy + sr).round() as i32;
+        let left_cx = bx0 - 2;
+        let right_cx = bx1 + 2;
+        let inc_cy = by0 - 2;
+        let dec_cy = (inc_cy + btn + 2).max(((by0 + by1) / 2).max(inc_cy + 14));
+        let mut out = vec![
+            (CounterBtn::Inc, (left_cx - half, inc_cy - half, btn, btn)),
+            (CounterBtn::Dec, (left_cx - half, dec_cy - half, btn, btn)),
+            (
+                CounterBtn::Delete,
+                (right_cx - half, inc_cy - half, btn, btn),
+            ),
+        ];
+        if *number > 1 {
+            let rst_cy = (by1 + 2).max(dec_cy + btn + 2);
+            out.push((
+                CounterBtn::Restart,
+                (left_cx - half, rst_cy - half, btn, btn),
+            ));
+        }
+        Some(out)
     }
 
     /// Shift the selected counter (and subsequent counters in the same group) by `delta`,
@@ -4519,6 +4886,95 @@ pub(crate) fn compute_stroke_patch(
             width: meta.width,
         },
     )
+}
+
+/// Render a Marker (`is_marker = true`) ink primitive composited with `Multiply` (`正片叠底`)
+/// against `base + ink` inside its tight ROI so dark text stays jet-black crisp.
+pub(crate) fn render_marker_multiply_roi(
+    base: &Bitmap,
+    ink: &Bitmap,
+    obj: &Ink,
+) -> Option<(i32, i32, Bitmap)> {
+    let (bx, by, bw, bh) = obj.bounds();
+    if bw < 0.5 || bh < 0.5 {
+        return None;
+    }
+    let rx0 = (bx.floor() as isize).max(0) as usize;
+    let ry0 = (by.floor() as isize).max(0) as usize;
+    let rx1 = ((bx + bw).ceil() as isize).min(base.w as isize).max(0) as usize;
+    let ry1 = ((by + bh).ceil() as isize).min(base.h as isize).max(0) as usize;
+    if rx1 <= rx0 || ry1 <= ry0 {
+        return None;
+    }
+    let rw = rx1 - rx0;
+    let rh = ry1 - ry0;
+    let mut shifted = obj.clone();
+    shifted.translate(-(rx0 as f64), -(ry0 as f64));
+    let mut ann = shifted.as_annotation();
+    match &mut ann {
+        Annotation::StyledPath { color, .. }
+        | Annotation::StyledRect { color, .. }
+        | Annotation::StyledEllipse { color, .. } => {
+            *color = 0xFFFF_FFFF;
+        }
+        _ => return None,
+    }
+    let mut mask_bmp = Bitmap::transparent(rw, rh);
+    mask_bmp.draw_annotation(&ann);
+    let col = obj.ink_color();
+    let sa = (col >> 24) & 255;
+    let sr = (col >> 16) & 255;
+    let sg = (col >> 8) & 255;
+    let sb = col & 255;
+    let fr = 255 - sa + (sr * sa + 127) / 255;
+    let fg = 255 - sa + (sg * sa + 127) / 255;
+    let fb = 255 - sa + (sb * sa + 127) / 255;
+    let mut out = Bitmap::transparent(rw, rh);
+    let mut any = false;
+    for py in 0..rh {
+        let base_row = (ry0 + py) * base.w + rx0;
+        let out_row = py * rw;
+        for px in 0..rw {
+            let cov = mask_bmp.px[out_row + px] >> 24;
+            if cov == 0 {
+                continue;
+            }
+            let bg = base.px[base_row + px];
+            let existing = if ink.w == base.w && ink.h == base.h {
+                ink.px[base_row + px]
+            } else {
+                0
+            };
+            let vis = over_px_local(bg, existing);
+            let dr = (vis >> 16) & 255;
+            let dg = (vis >> 8) & 255;
+            let db = vis & 255;
+            let mr = (dr * fr + 127) / 255;
+            let mg = (dg * fg + 127) / 255;
+            let mb = (db * fb + 127) / 255;
+            out.px[out_row + px] = (cov << 24) | (mr << 16) | (mg << 8) | mb;
+            any = true;
+        }
+    }
+    any.then_some((rx0 as i32, ry0 as i32, out))
+}
+
+#[inline]
+fn over_px_local(dst: u32, src: u32) -> u32 {
+    let sa = src >> 24;
+    if sa == 0 {
+        return dst;
+    }
+    if sa == 255 {
+        return src;
+    }
+    let inv = 255 - sa;
+    let mix = |shift: u32| {
+        let s = (src >> shift) & 255;
+        let d = (dst >> shift) & 255;
+        (s + (d * inv + 127) / 255).min(255)
+    };
+    (255 << 24) | (mix(16) << 16) | (mix(8) << 8) | mix(0)
 }
 
 fn blit_over_offset(dst: &mut Bitmap, ox: i32, oy: i32, src: &Bitmap) {

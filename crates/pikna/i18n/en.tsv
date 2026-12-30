@@ -2764,7 +2764,7 @@ curl 出了错（退出码 {code}）	curl failed (exit code {code})
 线形箭头	Open arrow
 燕尾箭头	Stealth arrow
 空心箭头	Hollow arrow
-无连线	Off
+单线	Direct line
 线+点	Dot
 线+框	Box
 粗细 {px} px（滚轮调整）	Width {px} px (scroll to adjust)

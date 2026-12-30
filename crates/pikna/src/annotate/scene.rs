@@ -980,7 +980,7 @@ fn read_op(input: &mut impl Read) -> Result<Op, String> {
             let source_custom = read_u8(input)? != 0;
             let ax = read_f64(input)?;
             let ay = read_f64(input)?;
-            let zoom = read_f64(input)?.clamp(1.5, 5.0);
+            let zoom = read_f64(input)?.clamp(super::MIN_ZOOM, super::MAX_ZOOM);
             let ellipse = read_u8(input)? != 0;
             let radius = (read_u32(input)? as usize).min(64);
             let border_flags = read_u8(input)?;
@@ -1061,6 +1061,7 @@ fn write_ink(out: &mut impl Write, ink: &Ink) -> io::Result<()> {
             style,
             start_cap,
             end_cap,
+            is_marker,
         } => {
             write_u8(out, 2)?;
             write_f64(out, from.0)?;
@@ -1069,7 +1070,8 @@ fn write_ink(out: &mut impl Write, ink: &Ink) -> io::Result<()> {
             write_f64(out, to.1)?;
             write_u32(out, *width as u32)?;
             write_u32(out, *color)?;
-            write_u8(out, style.index() as u8)?;
+            let style_byte = (style.index() as u8) | (u8::from(*is_marker) << 7);
+            write_u8(out, style_byte)?;
             write_u8(out, start_cap.index() as u8)?;
             write_u8(out, end_cap.index() as u8)
         }
@@ -1219,7 +1221,9 @@ fn read_ink(input: &mut impl Read) -> Result<Ink, String> {
             let to = (read_f64(input)?, read_f64(input)?);
             let width = (read_u32(input)? as usize).clamp(1, 256);
             let color = read_u32(input)?;
-            let style = LineStyle::from_index(read_u8(input)? as usize);
+            let style_raw = read_u8(input)?;
+            let is_marker = (style_raw & 0x80) != 0;
+            let style = LineStyle::from_index((style_raw & 0x7F) as usize);
             let start_cap = CapStyle::from_index(read_u8(input)? as usize);
             let end_cap = CapStyle::from_index(read_u8(input)? as usize);
             Ok(Ink::Line {
@@ -1230,6 +1234,7 @@ fn read_ink(input: &mut impl Read) -> Result<Ink, String> {
                 style,
                 start_cap,
                 end_cap,
+                is_marker,
             })
         }
         3 => {

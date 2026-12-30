@@ -336,18 +336,19 @@ fn magnifier_creates_zoomed_patch_supports_source_handle_and_atomic_undo() {
     let mut s = session();
     s.set_tool(Tool::Magnifier);
     let b = base();
+    // Drag out source box (20,20)->(70,60): source = 50x40 centered at (45,40), lens expands by 2x to 100x80.
     drag_stroke(&mut s, (20.0, 20.0), (70.0, 60.0));
     assert!(s.pending_magnifier_patch(&b).is_some());
     assert_eq!(
         s.pending_handles().len(),
-        10,
-        "8 box handles + 1 rotate knob + 1 source anchor"
+        8,
+        "Snipaste Magnifier has 8 hollow lens resize handles only (no rotate, no orange dot)"
     );
 
-    // Drag source anchor handle (8) away from lens center.
+    // Drag inside the inner source box to move source sampling point while lens stays put.
     let src = s.magnifier_source_handle().expect("source handle");
     s.press(src, 6.0, &mut raster());
-    s.drag_to((10.0, 10.0), 20.0);
+    s.drag_to((10.0, 10.0), 35.0);
     s.release(&b);
     assert_eq!(s.magnifier_source_handle(), Some((10.0, 10.0)));
     assert!(s.pending_scratch().is_some(), "connector + border rendered");
@@ -675,8 +676,9 @@ fn per_tool_color_alpha_memory_and_palette_swap() {
 
     s.pick_color(6);
     s.set_alpha(180);
+    // Snipaste unifies opacity across all 9 tools (Marker uses Multiply at 100% by default).
     s.set_tool(Tool::Marker);
-    assert_eq!(s.alpha(), DEFAULT_MARKER_ALPHA);
+    assert_eq!(s.alpha(), 180);
     s.set_tool(Tool::Shape);
     assert_eq!(s.palette_index(), Some(6));
     assert_eq!(s.alpha(), 180);
@@ -693,16 +695,20 @@ fn counter_callout_tail_drag_and_text_session_selection() {
     let b = base();
     let mut r = raster();
 
+    // Dragging during Counter placement repositions `(cx, cy)` smoothly (no accidental tail).
     s.set_tool(Tool::Counter);
     s.press((40.0, 40.0), 6.0, &mut r);
     s.drag_to_with_mods((80.0, 65.0), 40.0, GestureMods::default(), &mut r);
     s.release(&b);
     match s.pending() {
         Some(Pending::Shape {
-            ink: Ink::Counter { tail, .. },
+            ink: Ink::Counter { cx, cy, tail, .. },
             ..
-        }) => assert_eq!(*tail, Some((80.0, 65.0))),
-        other => panic!("expected counter with tail, got {other:?}"),
+        }) => {
+            assert_eq!((*cx, *cy), (80.0, 65.0));
+            assert_eq!(*tail, None);
+        }
+        other => panic!("expected repositioned counter without tail, got {other:?}"),
     }
 
     // Text selection, cut, paste, select-all.
@@ -822,7 +828,7 @@ fn chronological_z_order_mosaic_over_ink_eraser_on_patch_and_magnifier_over_ink(
         border: false,
         clear_content: false,
         smooth: false,
-        connector: MagConnector::None,
+        connector: MagConnector::LineOnly,
         color: stroke_color,
         width: 2,
         angle: 0.0,
@@ -1278,19 +1284,24 @@ fn freehand_pen_and_marker_support_handles_rotation_and_marker_tool_sync() {
     );
 
     let hs = geometry::handles_meta(s.pending.as_ref().unwrap(), 18.0);
+    // Straight-line Marker exposes 2 hollow endpoint handles (Snipaste parity).
     assert_eq!(
         hs.iter()
             .filter(|(k, _)| matches!(k, HandleKind::Resize(_)))
             .count(),
-        8
+        2
     );
-    assert!(hs.iter().any(|(k, _)| *k == HandleKind::Rotate));
+    assert!(!hs.iter().any(|(k, _)| *k == HandleKind::Rotate));
 
-    // Rotate the marker stroke, commit, and verify it stays a Marker.
-    let rot_pos = hs.iter().find(|(k, _)| *k == HandleKind::Rotate).unwrap().1;
-    assert!(s.press_with_mods_and_base(rot_pos, 6.0, GestureMods::default(), 1, &mut r, Some(&b)));
+    // Drag endpoint 1, commit, and verify it stays a Marker.
+    let end_pos = hs
+        .iter()
+        .find(|(k, _)| *k == HandleKind::Resize(1))
+        .unwrap()
+        .1;
+    assert!(s.press_with_mods_and_base(end_pos, 6.0, GestureMods::default(), 1, &mut r, Some(&b)));
     s.drag_to_with_mods(
-        (rot_pos.0 + 20.0, rot_pos.1 + 15.0),
+        (end_pos.0 + 20.0, end_pos.1 + 15.0),
         25.0,
         GestureMods::default(),
         &mut r,
@@ -1486,7 +1497,7 @@ fn v8_independent_mosaic_blur_levels_and_marker_alpha_isolation() {
     s.toggle_mosaic_blur();
     assert_eq!(s.mosaic_strength(), 4, "blur remembers its own level");
 
-    // Non-Marker tools share one alpha; Marker retains independent translucency.
+    // All 9 tools share unified opacity (Snipaste Marker uses Multiply at 100%).
     s.set_tool(Tool::Shape);
     assert_eq!(s.alpha(), 255);
     s.set_alpha(180);
@@ -1495,10 +1506,10 @@ fn v8_independent_mosaic_blur_levels_and_marker_alpha_isolation() {
     s.set_tool(Tool::Text);
     assert_eq!(s.alpha(), 180);
     s.set_tool(Tool::Marker);
-    assert_eq!(s.alpha(), DEFAULT_MARKER_ALPHA);
+    assert_eq!(s.alpha(), 180);
     s.set_alpha(90);
     s.set_tool(Tool::Line);
-    assert_eq!(s.alpha(), 180);
+    assert_eq!(s.alpha(), 90);
     s.set_tool(Tool::Marker);
     assert_eq!(s.alpha(), 90);
 }
@@ -1723,4 +1734,282 @@ fn v8_magnifier_clear_content_and_two_line_box_connector() {
         patch.px[(patch.h / 2) * patch.w + (patch.w / 2)],
         0xFFFF_FFFF
     );
+}
+
+#[test]
+fn v9_magnifier_source_first_dual_drag_clear_source_and_zoom_coupling() {
+    let mut white = Bitmap::from_argb(200, 140, vec![0xFFFF_FFFF; 200 * 140], true);
+    let _ = &mut white;
+    let mut s = Session::new((200, 140));
+    let mut r = gesture::NoopRaster;
+
+    // Draw a blue stroke across (100, 60) -> (140, 60).
+    s.set_tool(Tool::Line);
+    s.pick_color(7);
+    s.press((100.0, 60.0), 4.0, &mut r);
+    s.drag_to((140.0, 60.0), 40.0);
+    s.release(&white);
+    s.finalize_with_base(&white);
+    assert_ne!(s.ink_layer().px[60 * 200 + 120] >> 24, 0);
+
+    // Magnifier defaults match Snipaste: smooth ON, clear_content ON, zoom 2.0, width 1px.
+    s.set_tool(Tool::Magnifier);
+    assert!(s.mag_smooth());
+    assert!(s.mag_clear_content());
+    assert_eq!(s.width(), 1);
+    assert_eq!(s.mag_connector(), MagConnector::LineBox);
+
+    // Mid-drag shows source box only with ZERO handles and NO magnified patch yet.
+    s.press_with_mods_and_base(
+        (110.0, 50.0),
+        5.0,
+        GestureMods::default(),
+        1,
+        &mut r,
+        Some(&white),
+    );
+    s.drag_to_with_mods((130.0, 70.0), 28.0, GestureMods::default(), &mut r);
+    assert!(s.pending_handles().is_empty(), "no handles while drawing");
+    assert!(
+        s.pending_magnifier_patch(&white).is_none(),
+        "no lens while drawing"
+    );
+    assert!(
+        s.pending_source_clear_patch(&white).is_some(),
+        "live clear_content while drawing"
+    );
+
+    // Release expands 20×20 source at (120,60) into 40×40 lens centered at (120,60).
+    s.release(&white);
+    let m0 = match s.pending() {
+        Some(Pending::Magnifier(m)) => m.clone(),
+        other => panic!("expected magnifier, got {other:?}"),
+    };
+    assert_eq!((m0.w, m0.h), (40.0, 40.0));
+    assert_eq!(m0.source, (120.0, 60.0));
+    assert_eq!(s.pending_handles().len(), 8);
+    assert!(s.pending_magnifier_source_outline().is_some());
+
+    // Drag outer lens ring (106, 46) left by -60px: lens moves, source stays at (120, 60)!
+    assert!(s.press_with_mods_and_base(
+        (106.0, 46.0),
+        4.0,
+        GestureMods::default(),
+        1,
+        &mut r,
+        Some(&white)
+    ));
+    s.drag_to_with_mods((46.0, 46.0), 60.0, GestureMods::default(), &mut r);
+    s.release(&white);
+    let m1 = match s.pending() {
+        Some(Pending::Magnifier(m)) => m.clone(),
+        other => panic!("expected magnifier, got {other:?}"),
+    };
+    assert_eq!(
+        m1.source,
+        (120.0, 60.0),
+        "source stays anchored when dragging lens"
+    );
+    assert_eq!((m1.x, m1.y), (40.0, 40.0), "lens moved left by 60px");
+    assert!(m1.boxes_separated());
+    // In LineBox mode with separated boxes, source border is SOLID (not dashed) & no dashed outline needed.
+    let decs = m1.decorations();
+    assert!(decs.iter().any(
+        |d| matches!(d, Ink::Rect { style: LineStyle::Solid, x, .. } if (*x - 110.0).abs() < 0.5)
+    ));
+    assert!(s.pending_magnifier_source_outline().is_none());
+
+    // Changing zoom 2.0 -> 4.0 keeps source size (20×20) fixed and scales lens to 80×80.
+    s.set_mag_zoom(4.0);
+    let m2 = match s.pending() {
+        Some(Pending::Magnifier(m)) => m.clone(),
+        other => panic!("expected magnifier, got {other:?}"),
+    };
+    assert_eq!((m2.w, m2.h), (80.0, 80.0));
+    let (_, _, sw, sh) = m2.source_box();
+    assert!((sw - 20.0).abs() < 1e-4 && (sh - 20.0).abs() < 1e-4);
+
+    // Committing with clear_content ON erases the blue ink inside the source box on ink_layer()!
+    s.finalize_with_base(&white);
+    assert_eq!(s.ink_layer().px[60 * 200 + 120] >> 24, 0);
+
+    // LineOnly connector emits a solid line from source center to lens edge.
+    let mut lo = m1;
+    lo.connector = MagConnector::LineOnly;
+    assert!(lo.decorations().iter().any(|d| matches!(
+        d,
+        Ink::Line {
+            start_cap: CapStyle::None,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn v9_marker_straight_line_multiply_and_scene_roundtrip() {
+    // Left half white paper with black text pixel at (20, 20); right half dark bg with white text pixel at (60, 20).
+    let mut base = Bitmap::from_argb(80, 40, vec![0xFFFF_FFFF; 80 * 40], true);
+    for y in 0..40 {
+        for x in 40..80 {
+            base.px[y * 80 + x] = 0xFF10_1010;
+        }
+    }
+    base.px[20 * 80 + 20] = 0xFF00_0000; // black text on white paper
+    base.px[20 * 80 + 60] = 0xFFFF_FFFF; // white text on dark bg
+
+    let mut s = Session::new((80, 40));
+    let mut r = gesture::NoopRaster;
+    s.set_tool(Tool::Marker);
+    s.pick_color(5); // yellow #FFF200 at 100% alpha
+    s.press_with_mods_and_base(
+        (5.0, 20.0),
+        4.0,
+        GestureMods::default(),
+        1,
+        &mut r,
+        Some(&base),
+    );
+    s.drag_to_with_mods((75.0, 20.0), 70.0, GestureMods::default(), &mut r);
+    s.release(&base);
+    assert!(matches!(
+        s.pending(),
+        Some(Pending::Shape {
+            ink: Ink::Line {
+                is_marker: true,
+                ..
+            },
+            ..
+        })
+    ));
+    s.finalize_with_base(&base);
+
+    let comp = s.render_composite(&base);
+    // Multiply keeps black text pixel 100% crisp black, turns white pixels vivid yellow, keeps dark bg dark.
+    assert_eq!(comp.px[20 * 80 + 20], 0xFF00_0000);
+    assert_eq!(comp.px[20 * 80 + 60], 0xFFFF_F200);
+    assert_eq!(comp.px[20 * 80 + 10], 0xFFFF_F200);
+    assert!((comp.px[20 * 80 + 50] & 0x00FF_FFFF) != 0x00FF_F200);
+    assert!(((comp.px[20 * 80 + 50] >> 16) & 255) < 32);
+
+    // Scene binary roundtrip preserves `is_marker: true` on `Ink::Line`.
+    let scene = s.snapshot_scene_with_shadow(Some(&base), false);
+    let mut encoded = Vec::new();
+    scene.encode(&mut encoded).expect("encode scene");
+    let decoded = AnnotationScene::decode(&mut encoded.as_slice(), (80, 40)).expect("decode scene");
+    assert!(matches!(
+        decoded.ops.first(),
+        Some(Op::Ink(Ink::Line {
+            is_marker: true,
+            ..
+        }))
+    ));
+}
+
+#[test]
+fn v9_counter_delete_renumbers_and_restart_only_when_gt_1() {
+    let white = Bitmap::from_argb(160, 100, vec![0xFFFF_FFFF; 160 * 100], true);
+    let mut s = Session::new((160, 100));
+    let mut r = gesture::NoopRaster;
+    s.set_tool(Tool::Counter);
+
+    for x in [30.0, 75.0, 120.0] {
+        s.press_with_mods_and_base(
+            (x, 50.0),
+            4.0,
+            GestureMods::default(),
+            1,
+            &mut r,
+            Some(&white),
+        );
+        s.release(&white);
+    }
+    s.finalize_with_base(&white);
+    assert_eq!(s.counter_next(), 4);
+
+    // Select #1 -> Restart badge MUST be hidden.
+    s.press_with_mods_and_base(
+        (30.0, 50.0),
+        5.0,
+        GestureMods::default(),
+        1,
+        &mut r,
+        Some(&white),
+    );
+    s.release(&white);
+    let btns1 = s.selected_counter_buttons(0.0, 0.0, 1.0, 100.0).unwrap();
+    assert!(!btns1.iter().any(|(k, _)| *k == CounterBtn::Restart));
+
+    // Select #2 -> Restart badge MUST appear; delete #2 -> #3 renumbers to #2.
+    s.press_with_mods_and_base(
+        (75.0, 50.0),
+        5.0,
+        GestureMods::default(),
+        1,
+        &mut r,
+        Some(&white),
+    );
+    s.release(&white);
+    let btns2 = s.selected_counter_buttons(0.0, 0.0, 1.0, 100.0).unwrap();
+    assert!(btns2.iter().any(|(k, _)| *k == CounterBtn::Restart));
+    assert!(s.delete_selected_counter_and_renumber(Some(&white), &mut r));
+    let nums: Vec<u32> = s
+        .ops
+        .iter()
+        .filter_map(|op| match op {
+            Op::Ink(Ink::Counter { number, .. }) => Some(*number),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(nums, vec![1, 2]);
+    assert_eq!(s.counter_next(), 3);
+}
+
+#[test]
+fn v9_text_delete_handle_and_polyline_stays_selected() {
+    let white = Bitmap::from_argb(160, 100, vec![0xFFFF_FFFF; 160 * 100], true);
+    let mut s = Session::new((160, 100));
+    let mut r = gesture::NoopRaster;
+
+    // Text box exposes blue Delete handle at top-right that deletes pending text.
+    s.set_tool(Tool::Text);
+    s.press_with_mods_and_base(
+        (40.0, 40.0),
+        5.0,
+        GestureMods::default(),
+        1,
+        &mut r,
+        Some(&white),
+    );
+    s.text_insert("Hi", &mut r);
+    let hs = s.pending_handles_meta(18.0);
+    let del_pos = hs
+        .iter()
+        .find(|(k, _)| *k == HandleKind::Delete)
+        .expect("Delete handle")
+        .1;
+    assert!(s.press_with_mods_and_base(
+        del_pos,
+        5.0,
+        GestureMods::default(),
+        1,
+        &mut r,
+        Some(&white)
+    ));
+    assert!(!s.has_selected());
+
+    // Polyline finished via right-click stays selected in `pending` with vertex handles.
+    s.set_tool(Tool::Line);
+    for pt in [(20.0, 20.0), (60.0, 50.0), (100.0, 25.0)] {
+        s.press_with_mods_and_base(pt, 4.0, GestureMods::default(), 1, &mut r, Some(&white));
+        s.release(&white);
+    }
+    assert!(s.right_click_with_base(&white));
+    assert!(
+        s.has_selected(),
+        "finished polyline remains selected with vertex handles"
+    );
+    assert!(s
+        .pending_handles_meta(18.0)
+        .iter()
+        .any(|(k, _)| matches!(k, HandleKind::PolyVertex(_))));
 }

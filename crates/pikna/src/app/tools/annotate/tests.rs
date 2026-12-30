@@ -420,11 +420,11 @@ fn v3_row1_actions_font_family_counter_scale_smooth_popovers_and_shortcuts() {
     tool.annotate_popup_action(PopupAction::PickDrop("counter_scale", 8));
     assert_eq!(state(&tool).session.counter_scale(), 10);
 
-    // Magnifier: SmoothDot toggled by `S` key.
+    // Magnifier: smooth dot defaults ON (`●`), toggled by `S` key to crisp pixel mode (`■`).
     assert!(tool.annotate_canvas_key(form::Key::Char('8'), no_mods()));
-    assert!(!state(&tool).session.mag_smooth());
-    assert!(tool.annotate_canvas_key(form::Key::Char('s'), no_mods()));
     assert!(state(&tool).session.mag_smooth());
+    assert!(tool.annotate_canvas_key(form::Key::Char('s'), no_mods()));
+    assert!(!state(&tool).session.mag_smooth());
 
     // ColorPicker alpha + custom slot + eyedropper arming.
     drive(&mut tool, Event::Button("color_picker"));

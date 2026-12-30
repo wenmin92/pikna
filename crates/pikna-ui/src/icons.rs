@@ -496,14 +496,10 @@ const CLEAR_CONTENT: &[Shape] = &[
     Poly(&[p(6.4, 11.2), p(8.8, 13.6)]),
 ];
 /// Crisp pixelated 2×2 grid for nearest-neighbor magnification (`Toggle smoothness` OFF).
-const PIXEL_CRISP: &[Shape] = &[
-    FillRect(3.2, 3.2, 7.2, 7.2),
-    FillRect(8.8, 3.2, 12.8, 7.2),
-    FillRect(3.2, 8.8, 7.2, 12.8),
-    FillRect(8.8, 8.8, 12.8, 12.8),
-];
-/// Smooth anti-aliased dot + ring for bilinear magnification (`Toggle smoothness` ON).
-const PIXEL_SMOOTH: &[Shape] = &[Dot(8.0, 8.0, 2.6), Circle(8.0, 8.0, 5.2)];
+/// Filled square matching Snipaste's Magnifier nearest-neighbor pixel mode (`Toggle smoothness` OFF).
+const PIXEL_CRISP: &[Shape] = &[FillRect(5.2, 5.2, 10.8, 10.8)];
+/// Filled dot matching Snipaste's Magnifier smooth bilinear mode (`Toggle smoothness` ON).
+const PIXEL_SMOOTH: &[Shape] = &[Dot(8.0, 8.0, 3.0)];
 /// Eyedropper pipette matching color picker sampler affordance.
 const EYEDROPPER: &[Shape] = &[
     Poly(&[
