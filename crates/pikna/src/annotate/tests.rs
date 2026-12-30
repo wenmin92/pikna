@@ -1080,3 +1080,385 @@ fn moving_text_in_subpixel_steps_updates_anchor_and_caret_without_drift() {
         "text vertical caret drifted after subpixel drag: before={caret_before:?}, after={caret_after:?}"
     );
 }
+
+#[test]
+fn freehand_mosaic_and_blur_smudges_can_be_selected_moved_resized_rotated_and_adjusted() {
+    let mut rgb = vec![0u8; 160 * 120 * 3];
+    for y in 0..120 {
+        for x in 0..160 {
+            let i = (y * 160 + x) * 3;
+            let checker = ((x / 5) + (y / 5)) % 2 == 0;
+            rgb[i] = if checker { 16 } else { 235 };
+            rgb[i + 1] = if checker { 180 } else { 40 };
+            rgb[i + 2] = if checker { 240 } else { 20 };
+        }
+    }
+    let b = Bitmap::from_rgb8(160, 120, &rgb);
+    let mut s = Session::new((160, 120));
+    let mut r = raster();
+
+    // Paint a freehand Mosaic smudge along y=30, x=20..80.
+    s.set_tool_with_base(Tool::Mosaic, &b);
+    s.set_mosaic_area(BrushArea::Freehand);
+    s.select_width_slot(1);
+    s.tune_width_slot(s.width_slot(), 6);
+    assert!(s.press_with_mods_and_base(
+        (20.0, 30.0),
+        6.0,
+        GestureMods::default(),
+        1,
+        &mut r,
+        Some(&b)
+    ));
+    s.drag_to_with_mods((80.0, 30.0), 60.0, GestureMods::default(), &mut r);
+    s.release(&b);
+    assert_eq!(
+        s.patches().count(),
+        1,
+        "freehand mosaic smudge must commit into ops on release"
+    );
+
+    // Switch to another tool and deselect, then click directly on the smudge polyline.
+    s.set_tool_with_base(Tool::Shape, &b);
+    s.deselect_tool_with_base(&b);
+    assert!(s.press_with_mods_and_base(
+        (50.0, 30.0),
+        6.0,
+        GestureMods::default(),
+        1,
+        &mut r,
+        Some(&b)
+    ));
+    s.release(&b);
+    assert!(
+        s.has_selected(),
+        "clicking freehand mosaic smudge must re-select it"
+    );
+    assert_eq!(s.active_tool(), Some(Tool::Mosaic));
+
+    // Toggle Mosaic -> Blur and adjust strength & width live.
+    let mosaic_comp = s.render_composite(&b);
+    assert!(s.toggle_mosaic_blur());
+    s.set_mosaic_strength(16);
+    s.tune_width_slot(s.width_slot(), 6);
+    let blur_comp = s.render_composite(&b);
+    assert_ne!(
+        blur_comp.px[30 * 160 + 50],
+        mosaic_comp.px[30 * 160 + 50],
+        "toggling Blur and adjusting strength must update the smudge live"
+    );
+
+    // All 8 resize handles + 1 rotate handle must exist on the selected freehand smudge.
+    let handles = geometry::handles_meta(s.pending.as_ref().unwrap(), 18.0);
+    assert!(
+        handles.iter().any(|(k, _)| *k == HandleKind::Rotate),
+        "freehand smudge must expose a rotation handle"
+    );
+    let resize_count = handles
+        .iter()
+        .filter(|(k, _)| matches!(k, HandleKind::Resize(_)))
+        .count();
+    assert_eq!(
+        resize_count, 8,
+        "freehand smudge must expose 8 resize handles"
+    );
+
+    // Move the smudge down by +40 px and verify the old area reverts to clean base pixels.
+    assert!(s.press_with_mods_and_base(
+        (50.0, 30.0),
+        6.0,
+        GestureMods::default(),
+        1,
+        &mut r,
+        Some(&b)
+    ));
+    s.drag_to_with_mods((50.0, 70.0), 40.0, GestureMods::default(), &mut r);
+    s.release(&b);
+    let moved_comp = s.render_composite(&b);
+    assert_eq!(
+        moved_comp.px[30 * 160 + 50],
+        b.px[30 * 160 + 50],
+        "pixels uncovered when moving a smudge must restore cleanly from base"
+    );
+    assert_ne!(
+        moved_comp.px[70 * 160 + 50],
+        b.px[70 * 160 + 50],
+        "pixels covered at the smudge's new location must reflect blur"
+    );
+
+    // Resize via a corner handle and rotate via HandleKind::Rotate.
+    let r_handle = geometry::handles_meta(s.pending.as_ref().unwrap(), 18.0)
+        .into_iter()
+        .find(|(k, _)| *k == HandleKind::Resize(2))
+        .expect("bottom-right resize handle")
+        .1;
+    assert!(s.press_with_mods_and_base(r_handle, 6.0, GestureMods::default(), 1, &mut r, Some(&b)));
+    s.drag_to_with_mods(
+        (r_handle.0 + 20.0, r_handle.1 + 10.0),
+        22.0,
+        GestureMods::default(),
+        &mut r,
+    );
+    s.release(&b);
+
+    let rot_handle = geometry::handles_meta(s.pending.as_ref().unwrap(), 18.0)
+        .into_iter()
+        .find(|(k, _)| *k == HandleKind::Rotate)
+        .expect("rotate handle")
+        .1;
+    assert!(s.press_with_mods_and_base(
+        rot_handle,
+        6.0,
+        GestureMods::default(),
+        1,
+        &mut r,
+        Some(&b)
+    ));
+    s.drag_to_with_mods(
+        (rot_handle.0 + 30.0, rot_handle.1 + 20.0),
+        36.0,
+        GestureMods::default(),
+        &mut r,
+    );
+    s.release(&b);
+    let final_comp = s.render_composite(&b);
+    assert_ne!(final_comp.px, moved_comp.px);
+}
+
+#[test]
+fn freehand_pen_and_marker_support_handles_rotation_and_marker_tool_sync() {
+    let b = base();
+    let mut s = Session::new((120, 90));
+    let mut r = raster();
+
+    // Draw a freehand Marker stroke.
+    s.set_tool_with_base(Tool::Marker, &b);
+    s.set_marker_area(BrushArea::Freehand);
+    assert!(s.press_with_mods_and_base(
+        (16.0, 24.0),
+        6.0,
+        GestureMods::default(),
+        1,
+        &mut r,
+        Some(&b)
+    ));
+    s.drag_to_with_mods((72.0, 24.0), 56.0, GestureMods::default(), &mut r);
+    s.release(&b);
+
+    // Draw a freehand Pen stroke below it.
+    s.set_tool_with_base(Tool::Pen, &b);
+    assert!(s.press_with_mods_and_base(
+        (16.0, 56.0),
+        6.0,
+        GestureMods::default(),
+        1,
+        &mut r,
+        Some(&b)
+    ));
+    s.drag_to_with_mods((72.0, 62.0), 56.0, GestureMods::default(), &mut r);
+    s.release(&b);
+
+    // Switch to Rect and click the Marker stroke -> must sync back to Tool::Marker.
+    s.set_tool_with_base(Tool::Shape, &b);
+    assert!(s.press_with_mods_and_base(
+        (44.0, 24.0),
+        6.0,
+        GestureMods::default(),
+        1,
+        &mut r,
+        Some(&b)
+    ));
+    s.release(&b);
+    assert!(s.has_selected());
+    assert_eq!(
+        s.tool(),
+        Tool::Marker,
+        "selecting a marker stroke must restore Tool::Marker"
+    );
+
+    let hs = geometry::handles_meta(s.pending.as_ref().unwrap(), 18.0);
+    assert_eq!(
+        hs.iter()
+            .filter(|(k, _)| matches!(k, HandleKind::Resize(_)))
+            .count(),
+        8
+    );
+    assert!(hs.iter().any(|(k, _)| *k == HandleKind::Rotate));
+
+    // Rotate the marker stroke, commit, and verify it stays a Marker.
+    let rot_pos = hs.iter().find(|(k, _)| *k == HandleKind::Rotate).unwrap().1;
+    assert!(s.press_with_mods_and_base(rot_pos, 6.0, GestureMods::default(), 1, &mut r, Some(&b)));
+    s.drag_to_with_mods(
+        (rot_pos.0 + 20.0, rot_pos.1 + 15.0),
+        25.0,
+        GestureMods::default(),
+        &mut r,
+    );
+    s.release(&b);
+    s.finalize_with_base(&b);
+
+    // Click Pen stroke to confirm it also has handles and syncs Tool::Pen.
+    assert!(s.press_with_mods_and_base(
+        (44.0, 59.0),
+        6.0,
+        GestureMods::default(),
+        1,
+        &mut r,
+        Some(&b)
+    ));
+    s.release(&b);
+    assert_eq!(s.tool(), Tool::Pen);
+    assert!(geometry::handles_meta(s.pending.as_ref().unwrap(), 18.0)
+        .iter()
+        .any(|(k, _)| *k == HandleKind::Rotate));
+}
+
+#[test]
+fn annotation_scene_roundtrips_binary_codec_and_dihedral_transforms() {
+    let mut rgb = vec![0u8; 120 * 90 * 3];
+    for y in 0..90 {
+        for x in 0..120 {
+            let i = (y * 120 + x) * 3;
+            rgb[i] = ((x * 2) % 255) as u8;
+            rgb[i + 1] = ((y * 3) % 255) as u8;
+            rgb[i + 2] = (((x + y) * 2) % 255) as u8;
+        }
+    }
+    let b = Bitmap::from_rgb8(120, 90, &rgb);
+    let mut s = Session::new((120, 90));
+    let mut r = raster();
+
+    // Shape
+    s.set_tool_with_base(Tool::Shape, &b);
+    s.press_with_mods_and_base((8.0, 8.0), 6.0, GestureMods::default(), 1, &mut r, Some(&b));
+    s.drag_to_with_mods((32.0, 26.0), 30.0, GestureMods::default(), &mut r);
+    s.release(&b);
+    // Line/Arrow
+    s.set_tool_with_base(Tool::Line, &b);
+    s.press_with_mods_and_base(
+        (40.0, 12.0),
+        6.0,
+        GestureMods::default(),
+        1,
+        &mut r,
+        Some(&b),
+    );
+    s.drag_to_with_mods((78.0, 28.0), 40.0, GestureMods::default(), &mut r);
+    s.release(&b);
+    // Freehand Pen
+    s.set_tool_with_base(Tool::Pen, &b);
+    s.press_with_mods_and_base(
+        (12.0, 42.0),
+        6.0,
+        GestureMods::default(),
+        1,
+        &mut r,
+        Some(&b),
+    );
+    s.drag_to_with_mods((42.0, 50.0), 30.0, GestureMods::default(), &mut r);
+    s.release(&b);
+    // Freehand Marker
+    s.set_tool_with_base(Tool::Marker, &b);
+    s.set_marker_area(BrushArea::Freehand);
+    s.press_with_mods_and_base(
+        (12.0, 60.0),
+        6.0,
+        GestureMods::default(),
+        1,
+        &mut r,
+        Some(&b),
+    );
+    s.drag_to_with_mods((48.0, 66.0), 36.0, GestureMods::default(), &mut r);
+    s.release(&b);
+    // Freehand Mosaic
+    s.set_tool_with_base(Tool::Mosaic, &b);
+    s.set_mosaic_area(BrushArea::Freehand);
+    s.press_with_mods_and_base(
+        (54.0, 42.0),
+        6.0,
+        GestureMods::default(),
+        1,
+        &mut r,
+        Some(&b),
+    );
+    s.drag_to_with_mods((96.0, 48.0), 42.0, GestureMods::default(), &mut r);
+    s.release(&b);
+    // Text
+    s.set_tool_with_base(Tool::Text, &b);
+    s.press_with_mods_and_base(
+        (14.0, 74.0),
+        6.0,
+        GestureMods::default(),
+        1,
+        &mut r,
+        Some(&b),
+    );
+    s.text_insert("Hi", &mut r);
+    s.escape();
+    // Counter
+    s.set_tool_with_base(Tool::Counter, &b);
+    s.press_with_mods_and_base(
+        (98.0, 18.0),
+        6.0,
+        GestureMods::default(),
+        1,
+        &mut r,
+        Some(&b),
+    );
+    s.drag_to_with_mods((84.0, 26.0), 16.0, GestureMods::default(), &mut r);
+    s.release(&b);
+    // Magnifier
+    s.set_tool_with_base(Tool::Magnifier, &b);
+    s.press_with_mods_and_base(
+        (62.0, 56.0),
+        6.0,
+        GestureMods::default(),
+        1,
+        &mut r,
+        Some(&b),
+    );
+    s.drag_to_with_mods((108.0, 82.0), 50.0, GestureMods::default(), &mut r);
+    s.release(&b);
+    // Eraser
+    s.set_tool_with_base(Tool::Eraser, &b);
+    s.set_eraser_area(BrushArea::Freehand);
+    s.press_with_mods_and_base(
+        (20.0, 44.0),
+        6.0,
+        GestureMods::default(),
+        1,
+        &mut r,
+        Some(&b),
+    );
+    s.drag_to_with_mods((28.0, 46.0), 10.0, GestureMods::default(), &mut r);
+    s.release(&b);
+    s.finalize_with_base(&b);
+
+    let orig_comp = s.render_composite_with_shadow(&b, false);
+    let scene = s.snapshot_scene_with_shadow(Some(&b), false);
+    let mut encoded = Vec::new();
+    scene.encode(&mut encoded).expect("encode scene");
+    let decoded =
+        AnnotationScene::decode(&mut encoded.as_slice(), (120, 90)).expect("decode scene");
+
+    let restored = Session::from_scene(&decoded, &b, &mut r);
+    let restored_comp = restored.render_composite_with_shadow(&b, false);
+    assert_eq!(
+        restored_comp.px, orig_comp.px,
+        "decoded AnnotationScene must render pixel-for-pixel identically"
+    );
+
+    // Four 90° clockwise rotations return to original dimensions and geometry.
+    let mut rot_bmp = b.clone();
+    let mut rot_s = restored;
+    for _ in 0..4 {
+        rot_bmp = rot_bmp.rotated_cw();
+        rot_s.transform_dihedral(Dihedral::RotateCw, &rot_bmp);
+    }
+    assert_eq!(rot_bmp.w, 120);
+    assert_eq!(rot_bmp.h, 90);
+    let rot_comp = rot_s.render_composite_with_shadow(&rot_bmp, false);
+    assert_eq!(rot_comp.w, orig_comp.w);
+    assert_eq!(rot_comp.h, orig_comp.h);
+    assert_eq!(rot_comp.px, orig_comp.px);
+}

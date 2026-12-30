@@ -6,7 +6,7 @@
 //! instant OCR/Discard/Pin/Save/Copy/Finish actions, `Alt` 11×11 pixel-grid loupe,
 //! and full single-key (`1`–`9`, `B`/`T`/`E`/`N`/`S`) contextual shortcuts.
 
-pub(in crate::app) mod popup;
+pub(crate) mod popup;
 
 use std::sync::Arc;
 
@@ -15,9 +15,9 @@ use winit::window::CursorIcon;
 use self::popup::{PopupAction, PopupSpec, FONT_PRESETS};
 use super::{Outcome, Tool};
 use crate::annotate::{
-    AreaWireKind, BrushArea, CapStyle, CounterStyle, CursorHint, GestureMods, HandleKind,
-    LineStyle, MagConnector, Session, ShapeKind, Tool as CoreTool, MAX_CORNER_RADIUS,
-    MAX_COUNTER_SCALE, MAX_WIDTH,
+    AnnotationScene, AreaWireKind, BrushArea, CapStyle, CounterStyle, CursorHint, Dihedral,
+    GestureMods, HandleKind, LineStyle, MagConnector, Session, ShapeKind, Tool as CoreTool,
+    MAX_CORNER_RADIUS, MAX_COUNTER_SCALE, MAX_WIDTH,
 };
 use crate::edit::EditOp;
 use crate::i18n::{n_, tr, tr_fmt, Msg};
@@ -110,8 +110,14 @@ pub(super) struct State {
     session: Session,
     /// Grayscale glyph mask rasterizer (UI thread only, switches `FontFamily` live).
     raster: Box<Text>,
-    /// Snapshot of the base image while the annotation session is open.
-    pic: Arc<Picture>,
+    /// Clean base bitmap while the annotation session is open (never includes baked annotations).
+    base: Arc<pikna_raster::Bitmap>,
+    /// Clean viewer `Picture` shown underneath the live annotation overlay when re-editing.
+    preview_clean: Option<Arc<Picture>>,
+    /// True when this session opened an already-annotated picture (allows clearing back to clean).
+    had_prior_scene: bool,
+    /// True when hosted inside a Pin window (omits OCR and Pin buttons from Row 1).
+    for_pin: bool,
     /// Most recent valid custom color.
     custom: u32,
     /// Active floating popup (rendered in owned popup window by `ToolWindow`).
@@ -145,33 +151,28 @@ pub(super) struct State {
 }
 
 pub(super) fn open(pic: &Arc<Picture>) -> Tool {
-    let session = Session::new((pic.w as usize, pic.h as usize));
-    let (h, s, v) = rgb_to_hsv(session.color());
-    let mut form = Form::new(
-        tr("标注"),
-        vec![
-            main_strip(&session, false),
-            Field::Rule,
-            param_strip(&session, None),
-            more_strip(&session),
-            Field::slider(tr("色相"), 0.0, 360.0, 1.0, h, Fmt::Hue),
-            Field::slider(tr("饱和度"), 0.0, 100.0, 1.0, s, Fmt::Percent),
-            Field::slider(tr("亮度"), 0.0, 100.0, 1.0, v, Fmt::Percent),
-            Field::input(tr("颜色代码"), &super::hex_digits_of(session.color()), 7)
-                .with_hint(tr("六位十六进制，如 ff8800")),
-        ],
-    );
-    form.set_strip(true);
-    for row in [ROW_MORE, ROW_HUE, ROW_SAT, ROW_VAL, ROW_HEX] {
-        form.set_field_hidden(row, true);
-    }
-    let mut sub_form = Form::new(tr("标注"), vec![param_strip(&session, None)]);
-    sub_form.set_strip(true);
-    sub_form.set_dock(0.0);
+    let (base_pic, prior_scene) = match &pic.annotation {
+        Some(anchored) if pic.frames.len() == 1 => {
+            (anchored.clean_pic.clone(), Some(&anchored.scene))
+        }
+        _ => (pic.clone(), None),
+    };
+    let base = Arc::new(base_pic.frames[0].pyr.base().clone());
+    let mut raster = Box::new(Text::new_gray());
+    let session = match prior_scene {
+        Some(scene) => Session::from_scene(scene, &base, &mut *raster),
+        None => Session::new((base.w, base.h)),
+    };
+    let had_prior_scene = prior_scene.is_some();
+    let preview_clean = prior_scene.map(|_| base_pic.clone());
+    let (form, sub_form) = build_forms(&session, false);
     let mut state = State {
         session,
-        raster: Box::new(Text::new_gray()),
-        pic: pic.clone(),
+        raster,
+        base,
+        preview_clean,
+        had_prior_scene,
+        for_pin: false,
         custom: DEFAULT_CUSTOM,
         open_popup: None,
         output_color_target: 0,
@@ -189,8 +190,35 @@ pub(super) fn open(pic: &Arc<Picture>) -> Tool {
         wheel_acc: 0.0,
         press_screen: None,
     };
+    let mut form = form;
     state.sync_form(&mut form);
     Tool::new(form, super::State::Annotate(Box::new(state)))
+}
+
+fn build_forms(session: &Session, for_pin: bool) -> (Form, Form) {
+    let (h, s, v) = rgb_to_hsv(session.color());
+    let mut form = Form::new(
+        tr("标注"),
+        vec![
+            main_strip(session, false, for_pin),
+            Field::Rule,
+            param_strip(session, None),
+            more_strip(session),
+            Field::slider(tr("色相"), 0.0, 360.0, 1.0, h, Fmt::Hue),
+            Field::slider(tr("饱和度"), 0.0, 100.0, 1.0, s, Fmt::Percent),
+            Field::slider(tr("亮度"), 0.0, 100.0, 1.0, v, Fmt::Percent),
+            Field::input(tr("颜色代码"), &super::hex_digits_of(session.color()), 7)
+                .with_hint(tr("六位十六进制，如 ff8800")),
+        ],
+    );
+    form.set_strip(true);
+    for row in [ROW_MORE, ROW_HUE, ROW_SAT, ROW_VAL, ROW_HEX] {
+        form.set_field_hidden(row, true);
+    }
+    let mut sub_form = Form::new(tr("标注"), vec![param_strip(session, None)]);
+    sub_form.set_strip(true);
+    sub_form.set_dock(0.0);
+    (form, sub_form)
 }
 
 fn mod_prefix() -> &'static str {
@@ -202,8 +230,9 @@ fn mod_prefix() -> &'static str {
 }
 
 /// Row 1 (Snipaste 2.11 exact order):
-/// `[1..9 Tools] | [A (OCR)] | [Undo] [Redo] | [✕ Discard] [Pin] [Save] [Copy] [✓ Finish] [⋮ Output Options]`.
-fn main_strip(session: &Session, more_active: bool) -> Field {
+/// Viewer: `[1..9 Tools] | [A (OCR)] | [Undo] [Redo] | [✕ Discard] [Pin] [Save] [Copy] [✓ Finish] [⋮ Output Options]`.
+/// Pin:    `[1..9 Tools] | [Undo] [Redo] | [✕ Discard] [Save] [Copy] [✓ Finish] [⋮ Output Options]`.
+fn main_strip(session: &Session, more_active: bool, for_pin: bool) -> Field {
     let tool_icons = vec![
         Icon::ShapeGroup,
         Icon::LineArrow,
@@ -222,53 +251,67 @@ fn main_strip(session: &Session, more_active: bool) -> Field {
         .collect();
     let mp = mod_prefix();
     let more_lit = more_active || !session.output_frame().is_empty();
-    Field::segments(
-        "",
-        vec![
-            Seg::Icons {
-                icons: tool_icons,
-                names: tool_names,
-                selected: session.active_tool().map(CoreTool::index),
-            },
-            Seg::Sep,
-            Seg::Actions {
-                icons: vec![Icon::OcrScan],
-                ids: vec!["ocr"],
-                names: vec![tr("识别文字").to_string()],
-                enabled: vec![true],
-            },
-            Seg::Sep,
-            Seg::Actions {
-                icons: vec![Icon::Undo, Icon::Redo],
-                ids: vec!["undo", "redo"],
-                names: vec![
-                    format!("{} ({mp}Z)", tr("撤销")),
-                    format!("{} ({mp}Y)", tr("重做")),
-                ],
-                enabled: vec![session.can_undo(), session.can_redo()],
-            },
-            Seg::Sep,
-            Seg::Actions {
-                icons: vec![Icon::Close, Icon::Pin, Icon::Save, Icon::Copy, Icon::Check],
-                ids: vec!["discard", "pin", "save", "copy", "finish"],
-                names: vec![
-                    format!("{} (Esc)", tr("放弃标注")),
-                    tr_fmt!("贴到屏幕（{mp}点击含投影）", mp = mp),
-                    tr_fmt!("保存 ({mp}S，{mp}点击含投影)", mp = mp),
-                    tr_fmt!("复制图像 ({mp}C，{mp}点击含投影)", mp = mp),
-                    tr("完成标注").to_string(),
-                ],
-                enabled: vec![true, true, true, true, true],
-            },
-            Seg::Toggles {
-                icons: vec![Icon::More],
-                ids: vec!["more"],
-                names: vec![tr("输出选项：阴影与边框").to_string()],
-                active: vec![more_lit],
-                enabled: vec![true],
-            },
+    let mut segs = vec![
+        Seg::Icons {
+            icons: tool_icons,
+            names: tool_names,
+            selected: session.active_tool().map(CoreTool::index),
+        },
+        Seg::Sep,
+    ];
+    if !for_pin {
+        segs.push(Seg::Actions {
+            icons: vec![Icon::OcrScan],
+            ids: vec!["ocr"],
+            names: vec![tr("识别文字").to_string()],
+            enabled: vec![true],
+        });
+        segs.push(Seg::Sep);
+    }
+    segs.push(Seg::Actions {
+        icons: vec![Icon::Undo, Icon::Redo],
+        ids: vec!["undo", "redo"],
+        names: vec![
+            format!("{} ({mp}Z)", tr("撤销")),
+            format!("{} ({mp}Y)", tr("重做")),
         ],
-    )
+        enabled: vec![session.can_undo(), session.can_redo()],
+    });
+    segs.push(Seg::Sep);
+    if for_pin {
+        segs.push(Seg::Actions {
+            icons: vec![Icon::Close, Icon::Save, Icon::Copy, Icon::Check],
+            ids: vec!["discard", "save", "copy", "finish"],
+            names: vec![
+                format!("{} (Esc)", tr("放弃标注")),
+                tr_fmt!("保存 ({mp}S，{mp}点击含投影)", mp = mp),
+                tr_fmt!("复制图像 ({mp}C，{mp}点击含投影)", mp = mp),
+                tr("完成标注").to_string(),
+            ],
+            enabled: vec![true, true, true, true],
+        });
+    } else {
+        segs.push(Seg::Actions {
+            icons: vec![Icon::Close, Icon::Pin, Icon::Save, Icon::Copy, Icon::Check],
+            ids: vec!["discard", "pin", "save", "copy", "finish"],
+            names: vec![
+                format!("{} (Esc)", tr("放弃标注")),
+                tr_fmt!("贴到屏幕（{mp}点击含投影）", mp = mp),
+                tr_fmt!("保存 ({mp}S，{mp}点击含投影)", mp = mp),
+                tr_fmt!("复制图像 ({mp}C，{mp}点击含投影)", mp = mp),
+                tr("完成标注").to_string(),
+            ],
+            enabled: vec![true, true, true, true, true],
+        });
+    }
+    segs.push(Seg::Toggles {
+        icons: vec![Icon::More],
+        ids: vec!["more"],
+        names: vec![tr("输出选项：阴影与边框").to_string()],
+        active: vec![more_lit],
+        enabled: vec![true],
+    });
+    Field::segments("", segs)
 }
 
 fn line_style_name(style: LineStyle) -> &'static str {
@@ -700,7 +743,10 @@ impl State {
             self.open_popup = None;
         }
         let more_active = self.more_open || self.open_popup == Some(OpenPopup::OutputMenu);
-        form.set_field(ROW_MAIN, main_strip(&self.session, more_active));
+        form.set_field(
+            ROW_MAIN,
+            main_strip(&self.session, more_active, self.for_pin),
+        );
         let p = param_strip(&self.session, self.open_popup);
         form.set_field(ROW_PARAM, p.clone());
         self.sub_form.set_field(0, p);
@@ -776,12 +822,15 @@ impl State {
     }
 
     fn base_bitmap(&self) -> &pikna_raster::Bitmap {
-        self.pic.frames[0].pyr.base()
+        &self.base
+    }
+
+    pub(super) fn preview_picture(&self) -> Option<&Picture> {
+        self.preview_clean.as_deref()
     }
 
     fn refresh_mag(&mut self) {
-        let base = self.pic.frames[0].pyr.base();
-        self.session.refresh_magnifier(base);
+        self.session.refresh_magnifier(&self.base);
     }
 
     fn toggle_popup(&mut self, which: OpenPopup) {
@@ -1072,14 +1121,13 @@ impl State {
             Event::Changed(ROW_MAIN) => {
                 self.open_popup = None;
                 self.more_hovered_open = false;
-                let base = self.pic.frames[0].pyr.base();
                 if let Some(sel) = form.segments(ROW_MAIN).and_then(|s| match s.segs.first() {
                     Some(Seg::Icons { selected, .. }) => Some(*selected),
                     _ => None,
                 }) {
                     match sel.and_then(CoreTool::from_index) {
-                        Some(tool) => self.session.set_tool_with_base(tool, base),
-                        None => self.session.deselect_tool_with_base(base),
+                        Some(tool) => self.session.set_tool_with_base(tool, &self.base),
+                        None => self.session.deselect_tool_with_base(&self.base),
                     }
                 }
                 self.sync_form(form);
@@ -1115,6 +1163,7 @@ impl State {
                             && self.session.eraser_area() != BrushArea::Freehand)
                     {
                         self.session.select_width_slot(slot);
+                        self.refresh_mag();
                     }
                 }
                 if let Some(idx) = pal_sel {
@@ -1202,14 +1251,14 @@ impl State {
             }
             "undo" => {
                 self.open_popup = None;
-                let base = self.pic.frames[0].pyr.base();
-                self.session.undo_with_base(Some(base));
+                self.session
+                    .undo_with_base_and_raster(Some(&self.base), &mut *self.raster);
                 self.reraster_text();
             }
             "redo" => {
                 self.open_popup = None;
-                let base = self.pic.frames[0].pyr.base();
-                self.session.redo_with_base(Some(base));
+                self.session
+                    .redo_with_base_and_raster(Some(&self.base), &mut *self.raster);
             }
             "discard" => {
                 self.open_popup = None;
@@ -1217,10 +1266,13 @@ impl State {
             }
             "pin" => {
                 self.open_popup = None;
-                let bmp = self
+                let scene = self
                     .session
-                    .render_composite_with_shadow(self.base_bitmap(), self.export_shadow);
-                return Some(Outcome::PinBitmap(Box::new(bmp)));
+                    .snapshot_scene_with_shadow(Some(&self.base), self.export_shadow);
+                return Some(Outcome::PinScene {
+                    clean: Box::new((*self.base).clone()),
+                    scene: Box::new(scene),
+                });
             }
             "save" => {
                 self.open_popup = None;
@@ -1324,6 +1376,7 @@ impl State {
                     BrushArea::Rect
                 };
                 self.session.set_mosaic_area(next);
+                self.refresh_mag();
             }
             "mosaic_ellipse" => {
                 self.open_popup = None;
@@ -1333,6 +1386,7 @@ impl State {
                     BrushArea::Ellipse
                 };
                 self.session.set_mosaic_area(next);
+                self.refresh_mag();
             }
             "mosaic_mode" => {
                 self.open_popup = None;
@@ -1494,6 +1548,7 @@ impl State {
         if let Some(ci) = dot_slot {
             self.session.select_width_slot(ci);
             self.session.tune_width_slot(ci, delta);
+            self.refresh_mag();
         } else if is_palette {
             self.step_palette_color(delta);
             self.sync_picker_controls(form, true);
@@ -1564,14 +1619,13 @@ impl State {
         }
         let tol = HANDLE_SCREEN / view.zoom.max(0.01);
         self.press_screen = Some(p);
-        let base = self.pic.frames[0].pyr.base();
         let taken = self.session.press_with_mods_and_base(
             at,
             tol,
             mods,
             clicks,
             &mut *self.raster,
-            Some(base),
+            Some(&self.base),
         );
         self.sync_form(form);
         taken
@@ -1597,7 +1651,7 @@ impl State {
         if !self.session.interacting() {
             return false;
         }
-        self.session.release(self.pic.frames[0].pyr.base());
+        self.session.release(&self.base);
         self.sync_form(form);
         true
     }
@@ -1610,9 +1664,8 @@ impl State {
         }
         self.open_popup = None;
         self.more_hovered_open = false;
-        let base = self.pic.frames[0].pyr.base();
-        self.session.refresh_magnifier(base);
-        self.session.right_click_with_base(base);
+        self.session.refresh_magnifier(&self.base);
+        self.session.right_click_with_base(&self.base);
         self.sync_form(form);
     }
 
@@ -1628,8 +1681,8 @@ impl State {
         }
         self.wheel_acc -= rung as f64;
         if shift && self.session.has_selected() {
-            let base = self.pic.frames[0].pyr.base();
-            self.session.scale_selected(rung, &mut *self.raster, base);
+            self.session
+                .scale_selected(rung, &mut *self.raster, &self.base);
         } else {
             self.session.param_step_text(rung, &mut *self.raster);
         }
@@ -1815,15 +1868,15 @@ impl State {
                         return Some(Event::None);
                     }
                     K::Char('z') | K::Char('Z') => {
-                        let base = self.pic.frames[0].pyr.base();
-                        self.session.undo_with_base(Some(base));
+                        self.session
+                            .undo_with_base_and_raster(Some(&self.base), &mut *self.raster);
                         self.reraster_text();
                         self.sync_form(form);
                         return Some(Event::None);
                     }
                     K::Char('y') | K::Char('Y') => {
-                        let base = self.pic.frames[0].pyr.base();
-                        self.session.redo_with_base(Some(base));
+                        self.session
+                            .redo_with_base_and_raster(Some(&self.base), &mut *self.raster);
                         self.sync_form(form);
                         return Some(Event::None);
                     }
@@ -1882,8 +1935,7 @@ impl State {
                     self.open_popup = None;
                     let digit = c.to_digit(10).unwrap_or(1);
                     if let Some(tool) = CoreTool::from_digit(digit) {
-                        let base = self.pic.frames[0].pyr.base();
-                        self.session.set_tool_with_base(tool, base);
+                        self.session.set_tool_with_base(tool, &self.base);
                         self.sync_form(form);
                     }
                     return Some(Event::None);
@@ -1894,26 +1946,24 @@ impl State {
                     return Some(Event::None);
                 }
                 K::Char('z') | K::Char('Z') => {
-                    let base = self.pic.frames[0].pyr.base();
-                    self.session.undo_with_base(Some(base));
+                    self.session
+                        .undo_with_base_and_raster(Some(&self.base), &mut *self.raster);
                     self.reraster_text();
                     self.sync_form(form);
                     return Some(Event::None);
                 }
                 K::Char('y') | K::Char('Y') => {
-                    let base = self.pic.frames[0].pyr.base();
-                    self.session.redo_with_base(Some(base));
+                    self.session
+                        .redo_with_base_and_raster(Some(&self.base), &mut *self.raster);
                     self.sync_form(form);
                     return Some(Event::None);
                 }
                 K::Char('c') | K::Char('C') if mods.shift => {
-                    let base = self.pic.frames[0].pyr.base();
-                    self.session.yank_selected(base);
+                    self.session.yank_selected(&self.base);
                     return Some(Event::None);
                 }
                 K::Char('v') | K::Char('V') if mods.shift => {
-                    let base = self.pic.frames[0].pyr.base();
-                    self.session.paste_selected(base);
+                    self.session.paste_selected(&self.base);
                     self.sync_form(form);
                     return Some(Event::None);
                 }
@@ -1957,11 +2007,11 @@ impl State {
         match key {
             K::Char('0') => {
                 self.open_popup = None;
-                let base = self.pic.frames[0].pyr.base();
                 if self.session.active_tool().is_some() {
-                    self.session.deselect_tool_with_base(base);
+                    self.session.deselect_tool_with_base(&self.base);
                 } else {
-                    self.session.set_tool_with_base(self.session.tool(), base);
+                    self.session
+                        .set_tool_with_base(self.session.tool(), &self.base);
                 }
                 self.sync_form(form);
                 Some(Event::None)
@@ -1970,37 +2020,34 @@ impl State {
                 self.open_popup = None;
                 let digit = c.to_digit(10).unwrap_or(1);
                 if let Some(tool) = CoreTool::from_digit(digit) {
-                    let base = self.pic.frames[0].pyr.base();
-                    self.session.set_tool_with_base(tool, base);
+                    self.session.set_tool_with_base(tool, &self.base);
                     self.sync_form(form);
                 }
                 Some(Event::None)
             }
             K::Char('b') | K::Char('B') => {
                 self.open_popup = None;
-                let base = self.pic.frames[0].pyr.base();
-                self.session.set_tool_with_base(CoreTool::Pen, base);
+                self.session.set_tool_with_base(CoreTool::Pen, &self.base);
                 self.sync_form(form);
                 Some(Event::None)
             }
             K::Char('t') | K::Char('T') => {
                 self.open_popup = None;
-                let base = self.pic.frames[0].pyr.base();
-                self.session.set_tool_with_base(CoreTool::Text, base);
+                self.session.set_tool_with_base(CoreTool::Text, &self.base);
                 self.sync_form(form);
                 Some(Event::None)
             }
             K::Char('e') | K::Char('E') => {
                 self.open_popup = None;
-                let base = self.pic.frames[0].pyr.base();
-                self.session.set_tool_with_base(CoreTool::Eraser, base);
+                self.session
+                    .set_tool_with_base(CoreTool::Eraser, &self.base);
                 self.sync_form(form);
                 Some(Event::None)
             }
             K::Char('n') | K::Char('N') => {
                 self.open_popup = None;
-                let base = self.pic.frames[0].pyr.base();
-                self.session.set_tool_with_base(CoreTool::Counter, base);
+                self.session
+                    .set_tool_with_base(CoreTool::Counter, &self.base);
                 self.sync_form(form);
                 Some(Event::None)
             }
@@ -2043,9 +2090,9 @@ impl State {
                 Some(Event::None)
             }
             K::Char('+') | K::Char('=') => {
-                let base = self.pic.frames[0].pyr.base();
                 if self.session.has_selected() {
-                    self.session.scale_selected(1, &mut *self.raster, base);
+                    self.session
+                        .scale_selected(1, &mut *self.raster, &self.base);
                 } else {
                     self.session.param_step_text(1, &mut *self.raster);
                 }
@@ -2054,9 +2101,9 @@ impl State {
                 Some(Event::None)
             }
             K::Char('-') | K::Char('_') => {
-                let base = self.pic.frames[0].pyr.base();
                 if self.session.has_selected() {
-                    self.session.scale_selected(-1, &mut *self.raster, base);
+                    self.session
+                        .scale_selected(-1, &mut *self.raster, &self.base);
                 } else {
                     self.session.param_step_text(-1, &mut *self.raster);
                 }
@@ -2065,8 +2112,7 @@ impl State {
                 Some(Event::None)
             }
             K::Delete | K::Backspace => {
-                let base = self.pic.frames[0].pyr.base();
-                if self.session.delete_selected_with_base(base) {
+                if self.session.delete_selected_with_base(&self.base) {
                     self.sync_form(form);
                     Some(Event::None)
                 } else {
@@ -2081,8 +2127,7 @@ impl State {
                     K::Up => (0.0, -step),
                     _ => (0.0, step),
                 };
-                let base = self.pic.frames[0].pyr.base();
-                self.session.nudge_selected(dx, dy, base);
+                self.session.nudge_selected(dx, dy, &self.base);
                 self.sync_form(form);
                 Some(Event::None)
             }
@@ -2197,12 +2242,27 @@ impl State {
     // ───────────── Flatten & Canvas Overlay Paint ─────────────
 
     pub(super) fn take_flattened_with_shadow(&mut self, force_shadow: bool) -> Option<EditOp> {
-        let base = self.pic.frames[0].pyr.base();
-        self.session.refresh_magnifier(base);
-        self.session.finalize_with_base(base);
-        self.session
-            .flatten_with_shadow(force_shadow)
-            .map(EditOp::AnnotateSheet)
+        self.session.refresh_magnifier(&self.base);
+        self.session.finalize_with_base(&self.base);
+        let scene = self
+            .session
+            .snapshot_scene_with_shadow(Some(&self.base), force_shadow);
+        if self.session.is_empty() && !force_shadow {
+            if self.had_prior_scene {
+                return Some(EditOp::AnnotateSheet(crate::annotate::Flattened {
+                    patches: Vec::new(),
+                    ink: None,
+                    frame: pikna_raster::OutputFrame::default(),
+                    scene: None,
+                    clear_existing: true,
+                }));
+            }
+            return None;
+        }
+        let mut flat = self.session.flatten_with_shadow(force_shadow)?;
+        flat.scene = (!scene.is_empty()).then(|| Box::new(scene));
+        flat.clear_existing = false;
+        Some(EditOp::AnnotateSheet(flat))
     }
 
     pub(super) fn paint(&mut self, c: &mut Canvas, view: &View, _form: &Form, cursor: (i32, i32)) {
@@ -2212,7 +2272,7 @@ impl State {
             zoom: view.zoom,
         };
         let quality = pikna_raster::Quality::Good;
-        let base = self.pic.frames[0].pyr.base();
+        let base = self.base.as_ref();
         // `session.ink_layer()` holds all committed patches, magnifiers, shapes, text, and
         // erasers in exact chronological z-order. Composite only the active pending preview on top.
         pikna_raster::draw_overlay(
@@ -2633,6 +2693,249 @@ impl Tool {
 
     pub(super) fn take_session_edit(&mut self) -> Option<EditOp> {
         self.take_session_edit_with_shadow(false)
+    }
+}
+
+/// Shared event outcome reported by [`PinAnnotate`] to the Pin window host.
+pub(crate) enum PinOutcome {
+    Stay,
+    Finish,
+    Discard,
+    Copy(Box<pikna_raster::Bitmap>),
+    Save(Box<pikna_raster::Bitmap>),
+    NudgeCursor(i32, i32),
+}
+
+/// Reusable Snipaste-aligned annotation controller shared by Pin windows (`贴图`).
+/// Keeps `base`, `Session`, `Form`, `sub_form`, and popups permanently alive across
+/// hide/show, rotate/flip, copy, save, and close/restore cycles.
+pub(crate) struct PinAnnotate {
+    pub(crate) form: Form,
+    state: State,
+}
+
+impl PinAnnotate {
+    pub(crate) fn new(base: Arc<pikna_raster::Bitmap>, scene: Option<&AnnotationScene>) -> Self {
+        let mut raster = Box::new(Text::new_gray());
+        let session = match scene {
+            Some(sc) => Session::from_scene(sc, &base, &mut *raster),
+            None => Session::new((base.w, base.h)),
+        };
+        let (mut form, sub_form) = build_forms(&session, true);
+        form.set_dock(0.0);
+        let mut state = State {
+            session,
+            raster,
+            base,
+            preview_clean: None,
+            had_prior_scene: scene.is_some(),
+            for_pin: true,
+            custom: DEFAULT_CUSTOM,
+            open_popup: None,
+            output_color_target: 0,
+            more_hovered_open: false,
+            eyedropper: false,
+            export_shadow: false,
+            alt_held: false,
+            shift_held: false,
+            loupe_rgb: false,
+            last_cursor_img: (0, 0),
+            sub_form,
+            split_strip: true,
+            more_open: false,
+            picker_open: false,
+            wheel_acc: 0.0,
+            press_screen: None,
+        };
+        state.sync_form(&mut form);
+        Self { form, state }
+    }
+
+    pub(crate) fn sub_form(&self) -> Option<&Form> {
+        self.state.sub_form_visible()
+    }
+
+    pub(crate) fn sub_form_mut(&mut self) -> Option<&mut Form> {
+        self.state.sub_form_visible_mut()
+    }
+
+    pub(crate) fn popup_spec(&self) -> Option<PopupSpec> {
+        self.state.popup_spec()
+    }
+
+    pub(crate) fn popup_action(&mut self, action: PopupAction) {
+        self.state.on_popup_action(&mut self.form, action);
+    }
+
+    pub(crate) fn dismiss_popup(&mut self) -> bool {
+        self.state.dismiss_popup(&mut self.form)
+    }
+
+    pub(crate) fn open_split_popover(&mut self, id: &'static str) -> bool {
+        self.state.open_split_popover(id, &mut self.form)
+    }
+
+    pub(crate) fn hover_more(&mut self, open: bool) {
+        self.state.set_more_hovered(open, &mut self.form);
+    }
+
+    pub(crate) fn more_is_hover_open(&self) -> bool {
+        self.state.more_is_hover_open()
+    }
+
+    pub(crate) fn set_live_mods(&mut self, alt: bool, shift: bool, space: bool) {
+        self.state.set_live_mods(alt, shift, space);
+    }
+
+    pub(crate) fn on_event(&mut self, ev: Event, ctrl_held: bool) -> PinOutcome {
+        self.state.set_export_shadow(ctrl_held);
+        match self.state.on_event(&mut self.form, ev) {
+            Outcome::Stay => PinOutcome::Stay,
+            Outcome::Close => PinOutcome::Finish,
+            Outcome::Discard => PinOutcome::Discard,
+            Outcome::CopyBitmap(bmp) => PinOutcome::Copy(bmp),
+            Outcome::SaveAnnotated => {
+                let bmp = self.render_composite(ctrl_held);
+                PinOutcome::Save(Box::new(bmp))
+            }
+            Outcome::NudgeCursor(dx, dy) => PinOutcome::NudgeCursor(dx, dy),
+            _ => PinOutcome::Stay,
+        }
+    }
+
+    pub(crate) fn press(
+        &mut self,
+        p: (f64, f64),
+        view: &View,
+        mods: GestureMods,
+        clicks: u32,
+    ) -> bool {
+        self.state.press(p, view, mods, clicks, &mut self.form)
+    }
+
+    pub(crate) fn drag_to(&mut self, p: (f64, f64), view: &View, mods: GestureMods) -> bool {
+        self.state.drag_to(p, view, mods)
+    }
+
+    pub(crate) fn release(&mut self) -> bool {
+        self.state.release(&mut self.form)
+    }
+
+    pub(crate) fn right_click(&mut self) {
+        self.state.right_click(&mut self.form);
+    }
+
+    pub(crate) fn wheel(&mut self, steps: f64, shift: bool) -> bool {
+        self.state.wheel_with(steps, shift, &mut self.form)
+    }
+
+    pub(crate) fn canvas_event(&mut self, key: form::Key, mods: form::Mods) -> Option<Event> {
+        self.state.canvas_event(key, mods, &mut self.form)
+    }
+
+    pub(crate) fn cursor(&self, p: (f64, f64), view: &View) -> CursorIcon {
+        self.state.cursor(p, view)
+    }
+
+    pub(crate) fn dragging(&self) -> bool {
+        self.state.dragging()
+    }
+
+    pub(crate) fn ring_visible(&self) -> bool {
+        self.state.ring_visible()
+    }
+
+    pub(crate) fn wants_ime(&self) -> bool {
+        self.state.wants_ime()
+    }
+
+    pub(crate) fn ime_insert(&mut self, text: &str) {
+        self.state.ime_insert(text);
+    }
+
+    pub(crate) fn ime_preedit(&mut self, text: &str) {
+        self.state.ime_preedit(text);
+    }
+
+    pub(crate) fn ime_caret(&self, view: &View) -> Option<form::Rect> {
+        self.state.ime_caret(view)
+    }
+
+    pub(crate) fn paint(&mut self, c: &mut Canvas, view: &View, cursor: (i32, i32)) {
+        self.state.paint(c, view, &self.form, cursor);
+    }
+
+    pub(crate) fn commit_pending(&mut self) {
+        self.state.session.refresh_magnifier(&self.state.base);
+        self.state.session.finalize_with_base(&self.state.base);
+        self.state.sync_form(&mut self.form);
+    }
+
+    pub(crate) fn render_composite(&self, force_shadow: bool) -> pikna_raster::Bitmap {
+        self.state
+            .session
+            .render_composite_with_shadow(&self.state.base, force_shadow)
+    }
+
+    pub(crate) fn snapshot_scene(&self) -> AnnotationScene {
+        self.state
+            .session
+            .snapshot_scene_with_shadow(Some(&self.state.base), false)
+    }
+
+    pub(crate) fn restore_scene(
+        &mut self,
+        base: Arc<pikna_raster::Bitmap>,
+        scene: &AnnotationScene,
+    ) {
+        self.state.base = base;
+        self.state
+            .session
+            .restore_scene(scene, &self.state.base, &mut *self.state.raster);
+        self.state.sync_form(&mut self.form);
+    }
+
+    pub(crate) fn transform_dihedral(
+        &mut self,
+        kind: Dihedral,
+        new_base: Arc<pikna_raster::Bitmap>,
+    ) {
+        self.commit_pending();
+        self.state.base = new_base;
+        self.state
+            .session
+            .transform_dihedral(kind, &self.state.base);
+        self.state.sync_form(&mut self.form);
+    }
+
+    pub(crate) fn can_redo(&self) -> bool {
+        self.state.session.can_redo()
+    }
+
+    pub(crate) fn undo(&mut self) -> bool {
+        if !self.state.session.can_undo() && !self.state.session.has_selected() {
+            return false;
+        }
+        self.state
+            .session
+            .undo_with_base_and_raster(Some(&self.state.base), &mut *self.state.raster);
+        self.state.sync_form(&mut self.form);
+        true
+    }
+
+    pub(crate) fn redo(&mut self) -> bool {
+        if !self.state.session.can_redo() {
+            return false;
+        }
+        self.state
+            .session
+            .redo_with_base_and_raster(Some(&self.state.base), &mut *self.state.raster);
+        self.state.sync_form(&mut self.form);
+        true
+    }
+
+    pub(crate) fn has_annotations(&self) -> bool {
+        !self.state.session.is_empty()
     }
 }
 

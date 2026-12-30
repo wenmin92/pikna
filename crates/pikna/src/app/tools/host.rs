@@ -742,7 +742,7 @@ impl App {
             Outcome::SaveText(text) => self.ask_text_destination(text),
             Outcome::Pin(region) => self.pin_region(Some(region)),
             Outcome::CopyBitmap(bmp) => self.copy_bitmap(*bmp),
-            Outcome::PinBitmap(bmp) => self.pin_bitmap(*bmp),
+            Outcome::PinScene { clean, scene } => self.pin_annotated(*clean, *scene),
             Outcome::SaveAnnotated => {
                 let op = self
                     .tool

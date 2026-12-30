@@ -42,6 +42,8 @@ fn plain_job(inputs: Vec<OsString>) -> Job {
         opacity: None,
         border: None,
         on_top: None,
+        toggle: false,
+        restore: false,
     }
 }
 
@@ -79,6 +81,8 @@ fn every_option_has_its_own_spelling() {
             opacity: Some(80),
             border: Some(false),
             on_top: Some(false),
+            toggle: false,
+            restore: false,
         }
     );
 

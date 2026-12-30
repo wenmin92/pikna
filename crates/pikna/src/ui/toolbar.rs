@@ -83,6 +83,10 @@ pub enum Action {
     Pin,
     /// 把剪贴板里的图（截图、复制的图像文件）钉在屏幕最上层。同样没有工具栏按钮。
     PinClipboard,
+    /// Toggle visibility of all live pin windows (restores the last closed pin if none are live).
+    PinToggle,
+    /// Restore the most recently closed pin window with its live annotations intact.
+    PinRestore,
     /// 旋转、翻转：没有工具栏按钮，只出现在右键菜单与快捷键里。
     RotateLeft,
     RotateRight,
@@ -323,6 +327,8 @@ impl Action {
             | Action::Ocr
             | Action::Pin
             | Action::PinClipboard
+            | Action::PinToggle
+            | Action::PinRestore
             | Action::Info
             | Action::Exif
             | Action::Strip
@@ -885,7 +891,7 @@ impl Look {
             Action::Ocr => self.has_picture && !self.tool_open,
             // 贴的是此刻的画面；裁剪面板开着时贴它框出的选区，所以面板开着也行。剪贴板里有没有图要读了才知道
             Action::Pin => self.has_picture,
-            Action::PinClipboard => true,
+            Action::PinClipboard | Action::PinToggle | Action::PinRestore => true,
             // 播放中永远能停；要开始得有的翻，而且不能正在改图
             Action::Slideshow => self.slideshow_on || (self.can_navigate && !self.tool_open),
             // 动画才有得停、有帧可看，文档的页只有得翻；面板开着时动画本来就停在当前这一帧，帧号不能再动

@@ -11,21 +11,47 @@
 
 mod a11y;
 mod geom;
+mod history;
 mod host;
+mod ipc;
 mod keys;
 mod launch;
 mod source;
+mod toolbar;
 mod undo;
 mod wire;
 
 use pikna_raster::Bitmap;
 
+use crate::annotate::AnnotationScene;
 use crate::i18n::{lang, tr, tr_fmt, Lang};
 pub use geom::{cascaded, place_over, Placed};
 pub use host::serve;
 pub use launch::start;
 pub use source::{from_clipboard, from_files, Loaded};
 pub use wire::{MAX_PINS, MAX_PIXELS};
+
+/// Toggle hide/show of all live pins; if no pin host is running, falls back to restoring
+/// the most recently closed pin from history.
+pub fn toggle_hide() -> Result<(), String> {
+    if ipc::try_toggle_hide() {
+        return Ok(());
+    }
+    let _ = restore_closed()?;
+    Ok(())
+}
+
+/// Restore the most recently closed pin with all its live non-destructive annotations intact.
+pub fn restore_closed() -> Result<bool, String> {
+    if ipc::try_restore_closed() {
+        return Ok(true);
+    }
+    let Some(pin) = history::pop_latest() else {
+        return Ok(false);
+    };
+    let _ = launch::start_fresh(&[pin], Options::default())?;
+    Ok(true)
+}
 
 /// 一张要贴的图，和它该摆在哪里。
 #[derive(Clone, Debug)]
@@ -39,6 +65,8 @@ pub struct Pin {
     pub zoom: Option<f64>,
     /// 不透明度（百分数）。`None` 用 [`Options::opacity`]。
     pub opacity: Option<u8>,
+    /// Optional non-destructive annotation scene carried alongside the clean `bitmap`.
+    pub scene: Option<AnnotationScene>,
 }
 
 impl Pin {
@@ -50,6 +78,7 @@ impl Pin {
             at: None,
             zoom: None,
             opacity: None,
+            scene: None,
         }
     }
 

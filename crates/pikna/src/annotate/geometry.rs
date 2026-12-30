@@ -2,7 +2,10 @@
 
 use std::f64::consts::FRAC_PI_4;
 
-use super::{Ink, Op, Pending, PendingArea, PendingMagnifier};
+use super::{
+    stroke_unrotated_box, Ink, Op, Pending, PendingArea, PendingEraseStroke, PendingMagnifier,
+    PendingStrokePatch,
+};
 
 /// Modifier keys held during a canvas pointer gesture (Snipaste UX parity).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -137,6 +140,8 @@ pub fn handles_meta(pending: &Pending, stem: f64) -> Vec<(HandleKind, (f64, f64)
             out
         }
         Pending::Area(a) => box_handles_meta(a.x, a.y, a.w, a.h, a.angle, stem),
+        Pending::StrokePatch(s) => box_handles_meta(s.x, s.y, s.w, s.h, s.angle, stem),
+        Pending::EraseStroke(e) => box_handles_meta(e.x, e.y, e.w, e.h, e.angle, stem),
     }
 }
 
@@ -169,14 +174,39 @@ fn ink_handles_meta(ink: &Ink, stem: f64) -> Vec<(HandleKind, (f64, f64))> {
             .enumerate()
             .map(|(i, &p)| (HandleKind::PolyVertex(i), p))
             .collect(),
-        Ink::Counter { tail, .. } => {
+        Ink::Stroke {
+            points,
+            is_polyline: false,
+            angle,
+            ..
+        } => {
+            if points.is_empty() {
+                Vec::new()
+            } else {
+                let (bx, by, bw, bh) = stroke_unrotated_box(points);
+                box_handles_meta(bx, by, bw, bh, *angle, stem)
+            }
+        }
+        Ink::Counter {
+            cx,
+            cy,
+            radius,
+            tail,
+            ..
+        } => {
             if let Some(tip) = *tail {
                 vec![(HandleKind::CounterTail, tip)]
             } else {
-                Vec::new()
+                vec![(
+                    HandleKind::CounterTail,
+                    (
+                        *cx - *radius * std::f64::consts::FRAC_1_SQRT_2,
+                        *cy + *radius * std::f64::consts::FRAC_1_SQRT_2,
+                    ),
+                )]
             }
         }
-        Ink::Stroke { .. } | Ink::Text { .. } => Vec::new(),
+        Ink::Text { .. } => Vec::new(),
     }
 }
 
@@ -242,8 +272,23 @@ pub fn rotate_stem_segment(pending: &Pending, stem: f64) -> Option<((f64, f64), 
             (*h as f64).max(f64::from(*size) * 1.25),
             *angle,
         ),
+        Pending::Shape {
+            ink:
+                Ink::Stroke {
+                    points,
+                    is_polyline: false,
+                    angle,
+                    ..
+                },
+            ..
+        } if !points.is_empty() => {
+            let (bx, by, bw, bh) = stroke_unrotated_box(points);
+            (bx, by, bw, bh, *angle)
+        }
         Pending::Magnifier(m) => (m.x, m.y, m.w, m.h, m.angle),
         Pending::Area(a) => (a.x, a.y, a.w, a.h, a.angle),
+        Pending::StrokePatch(s) => (s.x, s.y, s.w, s.h, s.angle),
+        Pending::EraseStroke(e) => (e.x, e.y, e.w, e.h, e.angle),
         _ => return None,
     };
     let (cx, cy) = (x + w / 2.0, y + h / 2.0);
@@ -276,6 +321,8 @@ pub fn rotated_corners(pending: &Pending) -> Option<[(f64, f64); 4]> {
             *angle,
         ),
         Pending::Area(a) => (a.x, a.y, a.w, a.h, a.angle),
+        Pending::StrokePatch(s) => (s.x, s.y, s.w, s.h, s.angle),
+        Pending::EraseStroke(e) => (e.x, e.y, e.w, e.h, e.angle),
         _ => return None,
     };
     let (cx, cy) = (x + w / 2.0, y + h / 2.0);
@@ -312,8 +359,17 @@ pub fn pending_center(pending: &Pending) -> Option<(f64, f64)> {
             let th = (*h as f64).max(f64::from(*size) * 1.25);
             Some((*x as f64 + tw / 2.0, *y as f64 + th / 2.0))
         }
+        Pending::Shape {
+            ink: Ink::Stroke { points, .. },
+            ..
+        } if !points.is_empty() => {
+            let (bx, by, bw, bh) = stroke_unrotated_box(points);
+            Some((bx + bw / 2.0, by + bh / 2.0))
+        }
         Pending::Magnifier(m) => Some((m.x + m.w / 2.0, m.y + m.h / 2.0)),
         Pending::Area(a) => Some((a.x + a.w / 2.0, a.y + a.h / 2.0)),
+        Pending::StrokePatch(s) => Some((s.x + s.w / 2.0, s.y + s.h / 2.0)),
+        Pending::EraseStroke(e) => Some((e.x + e.w / 2.0, e.y + e.h / 2.0)),
         _ => None,
     }
 }
@@ -346,6 +402,12 @@ pub fn hit(pending: &Pending, at: (f64, f64), tol: f64) -> Hit {
         Pending::Shape { ink, .. } | Pending::Text { ink, .. } => hit_ink_body(ink, at, tol, true),
         Pending::Magnifier(m) => hit_rot_box(m.x, m.y, m.w, m.h, m.angle, at, tol),
         Pending::Area(a) => hit_rot_box(a.x, a.y, a.w, a.h, a.angle, at, tol),
+        Pending::StrokePatch(s) => {
+            point_near_polyline(at, &s.world_points(), tol.max(s.width as f64 / 2.0 + 3.0))
+        }
+        Pending::EraseStroke(e) => {
+            point_near_polyline(at, &e.world_points(), tol.max(e.width as f64 / 2.0 + 3.0))
+        }
     };
     if body {
         Hit::Body
@@ -360,6 +422,18 @@ pub fn hit(pending: &Pending, at: (f64, f64), tol: f64) -> Hit {
 pub fn hit_op(op: &Op, at: (f64, f64), tol: f64, include_filled: bool) -> bool {
     match op {
         Op::Ink(ink) => hit_ink_body(ink, at, tol, include_filled),
+        Op::Erase {
+            points,
+            width,
+            meta,
+        } => {
+            let t = tol.max(*width as f64 / 2.0 + 3.0);
+            if let Some(m) = meta {
+                point_near_polyline(at, &m.world_points(), t)
+            } else {
+                point_near_polyline(at, points, t)
+            }
+        }
         Op::EraseRect {
             x, y, w, h, angle, ..
         }
@@ -369,12 +443,19 @@ pub fn hit_op(op: &Op, at: (f64, f64), tol: f64, include_filled: bool) -> bool {
         Op::Patch {
             source: Some(src), ..
         } => include_filled && hit_rot_box(src.x, src.y, src.w, src.h, src.angle, at, tol),
+        Op::Patch {
+            stroke_meta: Some(sm),
+            ..
+        } => point_near_polyline(at, &sm.world_points(), tol.max(sm.width as f64 / 2.0 + 3.0)),
         Op::Magnifier {
             meta: Some(meta), ..
         } => hit_rot_box(meta.x, meta.y, meta.w, meta.h, meta.angle, at, tol),
-        Op::Erase { .. } | Op::Patch { source: None, .. } | Op::Magnifier { meta: None, .. } => {
-            false
+        Op::Patch {
+            source: None,
+            stroke_meta: None,
+            ..
         }
+        | Op::Magnifier { meta: None, .. } => false,
     }
 }
 
@@ -495,13 +576,35 @@ fn hit_ink_body(ink: &Ink, at: (f64, f64), tol: f64, include_filled: bool) -> bo
             }
             false
         }
-        Ink::Stroke { points, width, .. } => {
+        Ink::Stroke {
+            points,
+            width,
+            angle,
+            ..
+        } => {
             let t = tol.max(*width as f64 / 2.0 + 3.0);
-            points
-                .windows(2)
-                .any(|w| point_near_segment(at, w[0], w[1], t))
+            if angle.abs() > 1e-6 && !points.is_empty() {
+                let (bx, by, bw, bh) = stroke_unrotated_box(points);
+                let (cx, cy) = (bx + bw * 0.5, by + bh * 0.5);
+                let rot: Vec<(f64, f64)> = points
+                    .iter()
+                    .map(|&(px, py)| rotate_pt(px, py, cx, cy, *angle))
+                    .collect();
+                point_near_polyline(at, &rot, t)
+            } else {
+                point_near_polyline(at, points, t)
+            }
         }
     }
+}
+
+fn point_near_polyline(p: (f64, f64), points: &[(f64, f64)], tol: f64) -> bool {
+    if points.len() == 1 {
+        return (p.0 - points[0].0).hypot(p.1 - points[0].1) <= tol;
+    }
+    points
+        .windows(2)
+        .any(|w| point_near_segment(p, w[0], w[1], tol))
 }
 
 fn point_near_segment(p: (f64, f64), a: (f64, f64), b: (f64, f64), tol: f64) -> bool {
@@ -611,6 +714,12 @@ pub fn resize_pending(pending: &mut Pending, kind: HandleKind, at: (f64, f64), m
         }
         (Pending::Magnifier(m), kind) => resize_magnifier(m, kind, at, mods),
         (Pending::Area(a), HandleKind::Resize(handle)) => resize_area(a, handle, at, mods),
+        (Pending::StrokePatch(s), HandleKind::Resize(handle)) => {
+            resize_stroke_patch(s, handle, at, mods);
+        }
+        (Pending::EraseStroke(e), HandleKind::Resize(handle)) => {
+            resize_erase_stroke(e, handle, at, mods);
+        }
         _ => {}
     }
 }
@@ -640,6 +749,27 @@ fn resize_ink(ink: &mut Ink, handle: usize, at: (f64, f64), mods: GestureMods) {
         } => {
             resize_box_rotated(x, y, w, h, *angle, handle, at, mods);
         }
+        Ink::Stroke {
+            points,
+            is_polyline: false,
+            angle,
+            ..
+        } if !points.is_empty() => {
+            let (mut x, mut y, mut w, mut h) = stroke_unrotated_box(points);
+            let old_x = x;
+            let old_y = y;
+            let old_w = w.max(1e-6);
+            let old_h = h.max(1e-6);
+            resize_box_rotated(&mut x, &mut y, &mut w, &mut h, *angle, handle, at, mods);
+            let nw = w.max(4.0);
+            let nh = h.max(4.0);
+            for p in points.iter_mut() {
+                let nx = (p.0 - old_x) / old_w;
+                let ny = (p.1 - old_y) / old_h;
+                p.0 = x + nx * nw;
+                p.1 = y + ny * nh;
+            }
+        }
         _ => {}
     }
 }
@@ -667,6 +797,33 @@ fn resize_area(a: &mut PendingArea, handle: usize, at: (f64, f64), mods: Gesture
         &mut a.x, &mut a.y, &mut a.w, &mut a.h, a.angle, handle, at, mods,
     );
     a.patch = None;
+}
+
+fn resize_stroke_patch(
+    s: &mut PendingStrokePatch,
+    handle: usize,
+    at: (f64, f64),
+    mods: GestureMods,
+) {
+    resize_box_rotated(
+        &mut s.x, &mut s.y, &mut s.w, &mut s.h, s.angle, handle, at, mods,
+    );
+    s.w = s.w.max(4.0);
+    s.h = s.h.max(4.0);
+    s.patch = None;
+}
+
+fn resize_erase_stroke(
+    e: &mut PendingEraseStroke,
+    handle: usize,
+    at: (f64, f64),
+    mods: GestureMods,
+) {
+    resize_box_rotated(
+        &mut e.x, &mut e.y, &mut e.w, &mut e.h, e.angle, handle, at, mods,
+    );
+    e.w = e.w.max(4.0);
+    e.h = e.h.max(4.0);
 }
 
 #[allow(clippy::too_many_arguments)]

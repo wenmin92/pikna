@@ -36,7 +36,7 @@ const MINI_SWATCHES: [u32; 10] = [
 
 /// Semantic popup payload owned by the annotation tool and rendered by `ToolWindow`.
 #[derive(Clone, Debug, PartialEq)]
-pub(in crate::app) enum PopupSpec {
+pub(crate) enum PopupSpec {
     /// Vertical graphical list (LineStyle, StartCap, EndCap, MagConnector, FontFamily, FontSize, CounterScale).
     DropList {
         anchor_id: &'static str,
@@ -98,7 +98,7 @@ pub(in crate::app) enum PopupSpec {
 
 /// User action returned when interacting with the floating popup window.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(in crate::app) enum PopupAction {
+pub(crate) enum PopupAction {
     /// Picked item index in `DropList` (closes popup).
     PickDrop(&'static str, usize),
     /// Picked counter number `1..=20` in `CounterGrid` (closes popup).
@@ -135,7 +135,7 @@ pub(in crate::app) enum PopupAction {
 
 /// Active drag state inside a floating popup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::app) enum PopupDrag {
+pub(crate) enum PopupDrag {
     None,
     CornerSlider,
     ColorSv,
@@ -145,7 +145,7 @@ pub(in crate::app) enum PopupDrag {
 }
 
 impl PopupSpec {
-    pub(in crate::app) fn anchor_id(&self) -> &'static str {
+    pub(crate) fn anchor_id(&self) -> &'static str {
         match self {
             PopupSpec::DropList { anchor_id, .. }
             | PopupSpec::CounterGrid { anchor_id, .. }
@@ -158,7 +158,7 @@ impl PopupSpec {
     }
 
     /// Physical pixel size `(w, h)` required for this popup at font size `em`.
-    pub(in crate::app) fn size(&self, em: u32, anchor_w: i32) -> (u32, u32) {
+    pub(crate) fn size(&self, em: u32, anchor_w: i32) -> (u32, u32) {
         let em = em.max(10) as i32;
         match self {
             PopupSpec::DropList { items, .. } => {
@@ -208,7 +208,7 @@ impl PopupSpec {
     }
 
     /// Render the popup contents into `c` (`w × h` physical pixels).
-    pub(in crate::app) fn paint(
+    pub(crate) fn paint(
         &self,
         c: &mut Canvas,
         text: &mut Text,
@@ -604,7 +604,7 @@ impl PopupSpec {
     }
 
     /// Handle left mouse button press at `(x, y)` inside the popup.
-    pub(in crate::app) fn mouse_down(
+    pub(crate) fn mouse_down(
         &self,
         x: i32,
         y: i32,
@@ -784,7 +784,7 @@ impl PopupSpec {
     }
 
     /// Handle active mouse drag inside the popup.
-    pub(in crate::app) fn mouse_drag(
+    pub(crate) fn mouse_drag(
         &self,
         drag: PopupDrag,
         at: (i32, i32),
@@ -829,7 +829,7 @@ impl PopupSpec {
     }
 
     /// Handle mouse wheel scrolled inside the popup.
-    pub(in crate::app) fn wheel(&self, delta: i32, y: i32, em: u32) -> Option<PopupAction> {
+    pub(crate) fn wheel(&self, delta: i32, y: i32, em: u32) -> Option<PopupAction> {
         match self {
             PopupSpec::CornerRadius { value, max, .. } => {
                 let next = (*value as i32 + delta * 2).clamp(0, *max as i32) as usize;

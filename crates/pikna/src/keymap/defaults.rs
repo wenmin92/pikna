@@ -62,6 +62,8 @@ pub(super) const DEFAULTS: &[(&str, &str)] = &[
     ("Mod+Shift+T", "ocr"),
     ("F3", "pin"),
     ("Shift+F3", "pin-clipboard"),
+    ("Alt+F3", "pin-toggle"),
+    ("Mod+Shift+F3", "pin-restore"),
     ("L", "rotate-left"),
     ("R", "rotate-right"),
     ("Shift+R", "rotate-any"),

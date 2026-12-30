@@ -23,6 +23,13 @@ pub struct PicFrame {
     pub delay: Duration,
 }
 
+/// Non-destructive annotation state anchored to a clean base picture so re-opening
+/// Annotate, rotating/flipping, or pinning keeps every drawn object editable.
+pub struct AnchoredAnnotation {
+    pub clean_pic: Arc<Picture>,
+    pub scene: crate::annotate::AnnotationScene,
+}
+
 pub struct Picture {
     /// 至少一帧；多于一帧即动画，除非是文档的各页（`paged`）。
     pub frames: Vec<PicFrame>,
@@ -49,6 +56,8 @@ pub struct Picture {
     /// 这些像素是矢量内容（SVG、PDF）按一个固定尺寸渲出来的：留着内容，放大之后好按当前倍率补渲清晰的一块。
     /// 编辑过的图是新造的，没有这份内容（像素已经不是矢量渲出来的了）。
     pub vector: Option<Vector>,
+    /// Non-destructive annotation document attached to single-frame annotated pictures.
+    pub annotation: Option<Arc<AnchoredAnnotation>>,
 }
 
 impl Picture {
@@ -146,7 +155,13 @@ impl Picture {
             origin: None,
             serial: NEXT_SERIAL.fetch_add(1, Ordering::Relaxed),
             vector: None,
+            annotation: None,
         }
+    }
+
+    /// Clone frames cheaply without any attached annotation overlay.
+    pub fn without_annotation(&self) -> Picture {
+        self.map_frames(Bitmap::clone)
     }
 
     /// 对每一帧做同一个变换，得到一张新的（已编辑的）图像；自身不变。

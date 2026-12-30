@@ -11,7 +11,7 @@
 //! 每个工具是一个小状态机：[`resize`] 这样的子模块负责建表单、响应表单事件，
 //! 返回 [`Outcome`]；本模块负责把键盘、鼠标、绘制接到表单上，以及开关面板时的窗口处理。
 
-mod annotate;
+pub(crate) mod annotate;
 mod batch_rename;
 mod color_rows;
 mod convert;
@@ -202,8 +202,11 @@ enum Outcome {
     Pin((usize, usize, usize, usize)),
     /// Copy a composited bitmap directly to the clipboard (used by the annotation bar).
     CopyBitmap(Box<Bitmap>),
-    /// Pin a composited bitmap directly to the screen (used by the annotation bar).
-    PinBitmap(Box<Bitmap>),
+    /// Pin a clean bitmap together with its live non-destructive annotation scene.
+    PinScene {
+        clean: Box<Bitmap>,
+        scene: Box<crate::annotate::AnnotationScene>,
+    },
     /// Commit the active annotation session and trigger Save immediately.
     SaveAnnotated,
     /// 文件列表选定了翻页顺序里的第几项（从 0 数起）：关掉面板，转到它。
@@ -467,12 +470,12 @@ impl Tool {
         }
     }
 
-    /// 画面上该换着显示的整张图：另存为面板里“压缩之后的样子”。尺寸与原图相同，视图原样适用。
+    /// 画面上该换着显示的整张图：另存为面板里“压缩之后的样子”，或重新编辑标注时的无标注底图。
     pub(super) fn preview_picture(&self) -> Option<&Picture> {
         match &self.state {
+            State::Annotate(s) => s.preview_picture(),
             State::Export(s) => s.preview(&self.form),
-            State::Annotate(_)
-            | State::Watermark(_)
+            State::Watermark(_)
             | State::Resize(_)
             | State::Expand(_)
             | State::Rotate(_)
@@ -1035,7 +1038,7 @@ pub(super) fn hex_digits_of(color: u32) -> String {
 }
 
 /// 窗口系统的按键换成表单认得的按键；表单用不到的键返回 `None`。
-pub(super) fn form_key(key: &Key) -> Option<form::Key> {
+pub(crate) fn form_key(key: &Key) -> Option<form::Key> {
     Some(match key {
         Key::Named(named) => match named {
             NamedKey::Tab => form::Key::Tab,
@@ -1072,7 +1075,7 @@ pub(super) fn form_key(key: &Key) -> Option<form::Key> {
 /// - Ctrl 与 Alt 同时按着是 AltGr（打 @、€ 这类符号），在打字，不是快捷键；
 /// - macOS 的主修饰键是 Cmd，在面板里当 Ctrl 用：Cmd+A/C/X/V 与别处的 Ctrl+A/C/X/V 一样；
 /// - 其余带着 Win/Cmd 的组合当 Alt，免得它们打出字来。
-pub(super) fn form_mods(shift: bool, ctrl: bool, alt: bool, logo: bool, mac: bool) -> form::Mods {
+pub(crate) fn form_mods(shift: bool, ctrl: bool, alt: bool, logo: bool, mac: bool) -> form::Mods {
     let command = mac && logo;
     form::Mods {
         shift,

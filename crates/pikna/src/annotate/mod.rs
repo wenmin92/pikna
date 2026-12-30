@@ -17,10 +17,12 @@ use crate::ui::text::FontFamily;
 
 mod geometry;
 mod gesture;
+mod scene;
 mod text;
 
 pub use geometry::{CursorHint, GestureMods, HandleKind};
 pub use gesture::TextKey;
+pub use scene::{AnnotationScene, Dihedral};
 pub use text::TextSession;
 
 #[cfg(test)]
@@ -280,13 +282,185 @@ impl ToolColorState {
     }
 }
 
-/// Source geometry retained on freehand Mosaic/Blur strokes so chronological
-/// z-order rebuilds can re-evaluate them over earlier annotations.
+/// Normalize raw polyline points inside their bounding box `(x, y, w, h)` so moving,
+/// resizing, and rotating freehand strokes stay exact without cumulative rounding drift.
+pub(crate) fn normalize_points(points: &[(f64, f64)]) -> (f64, f64, f64, f64, Vec<(f64, f64)>) {
+    if points.is_empty() {
+        return (0.0, 0.0, 4.0, 4.0, Vec::new());
+    }
+    let mut x0 = f64::MAX;
+    let mut y0 = f64::MAX;
+    let mut x1 = f64::MIN;
+    let mut y1 = f64::MIN;
+    for &(px, py) in points {
+        x0 = x0.min(px);
+        y0 = y0.min(py);
+        x1 = x1.max(px);
+        y1 = y1.max(py);
+    }
+    let mut w = x1 - x0;
+    let mut h = y1 - y0;
+    if w < 4.0 {
+        let cx = (x0 + x1) * 0.5;
+        x0 = cx - 2.0;
+        w = 4.0;
+    }
+    if h < 4.0 {
+        let cy = (y0 + y1) * 0.5;
+        y0 = cy - 2.0;
+        h = 4.0;
+    }
+    let norm = points
+        .iter()
+        .map(|&(px, py)| ((px - x0) / w, (py - y0) / h))
+        .collect();
+    (x0, y0, w, h, norm)
+}
+
+/// Map normalized stroke points back to image space (applying box rotation around its center).
+pub(crate) fn denormalize_points(
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    angle: f64,
+    norm_points: &[(f64, f64)],
+) -> Vec<(f64, f64)> {
+    let cx = x + w * 0.5;
+    let cy = y + h * 0.5;
+    norm_points
+        .iter()
+        .map(|&(nx, ny)| geometry::rotate_pt(x + nx * w, y + ny * h, cx, cy, angle))
+        .collect()
+}
+
+/// Freehand Mosaic/Blur smudge stored as a normalized box so it can be re-selected,
+/// moved, resized (8 handles), rotated, toggled between Mosaic/Blur, strength-tuned,
+/// and width-tuned at any time.
 #[derive(Clone, Debug, PartialEq)]
-pub struct StrokePatch {
-    pub points: Arc<Vec<(f64, f64)>>,
+pub struct PendingStrokePatch {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    pub angle: f64,
+    pub norm_points: Arc<Vec<(f64, f64)>>,
     pub width: usize,
-    pub effect: PatchEffect,
+    pub blur: bool,
+    pub strength: usize,
+    pub patch: Option<(usize, usize, Arc<Bitmap>)>,
+}
+
+impl PendingStrokePatch {
+    pub fn from_points(points: Vec<(f64, f64)>, width: usize, blur: bool, strength: usize) -> Self {
+        let pad = width as f64 * 0.5;
+        let (x, y, w, h, norm) = if points.is_empty() {
+            (0.0, 0.0, 4.0, 4.0, Vec::new())
+        } else {
+            let mut x0 = f64::MAX;
+            let mut y0 = f64::MAX;
+            let mut x1 = f64::MIN;
+            let mut y1 = f64::MIN;
+            for &(px, py) in &points {
+                x0 = x0.min(px);
+                y0 = y0.min(py);
+                x1 = x1.max(px);
+                y1 = y1.max(py);
+            }
+            let x0 = x0 - pad;
+            let y0 = y0 - pad;
+            let mut w = (x1 + pad) - x0;
+            let mut h = (y1 + pad) - y0;
+            let mut bx = x0;
+            let mut by = y0;
+            if w < 4.0 {
+                let cx = bx + w * 0.5;
+                bx = cx - 2.0;
+                w = 4.0;
+            }
+            if h < 4.0 {
+                let cy = by + h * 0.5;
+                by = cy - 2.0;
+                h = 4.0;
+            }
+            let norm = points
+                .iter()
+                .map(|&(px, py)| ((px - bx) / w, (py - by) / h))
+                .collect();
+            (bx, by, w, h, norm)
+        };
+        Self {
+            x,
+            y,
+            w,
+            h,
+            angle: 0.0,
+            norm_points: Arc::new(norm),
+            width,
+            blur,
+            strength: strength.clamp(MIN_STRENGTH, MAX_STRENGTH),
+            patch: None,
+        }
+    }
+
+    pub fn effect(&self) -> PatchEffect {
+        let s = self.strength.clamp(MIN_STRENGTH, MAX_STRENGTH);
+        if self.blur {
+            PatchEffect::Blur((s as u32 * 10).clamp(10, 200))
+        } else {
+            PatchEffect::Mosaic(MOSAIC_BLOCKS[(s - 1).min(MOSAIC_BLOCKS.len() - 1)])
+        }
+    }
+
+    pub fn world_points(&self) -> Vec<(f64, f64)> {
+        denormalize_points(
+            self.x,
+            self.y,
+            self.w,
+            self.h,
+            self.angle,
+            &self.norm_points,
+        )
+    }
+}
+
+/// Freehand eraser stroke retained as a normalized box so it can be re-selected,
+/// moved, resized, rotated, width-tuned, or deleted.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PendingEraseStroke {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    pub angle: f64,
+    pub norm_points: Arc<Vec<(f64, f64)>>,
+    pub width: usize,
+}
+
+impl PendingEraseStroke {
+    pub fn from_points(points: Vec<(f64, f64)>, width: usize) -> Self {
+        let (x, y, w, h, norm) = normalize_points(&points);
+        Self {
+            x,
+            y,
+            w,
+            h,
+            angle: 0.0,
+            norm_points: Arc::new(norm),
+            width,
+        }
+    }
+
+    pub fn world_points(&self) -> Vec<(f64, f64)> {
+        denormalize_points(
+            self.x,
+            self.y,
+            self.w,
+            self.h,
+            self.angle,
+            &self.norm_points,
+        )
+    }
 }
 
 /// Source geometry retained on area Mosaic/Blur/Erase patches so they stay re-editable.
@@ -339,6 +513,8 @@ pub enum Ink {
         end_cap: CapStyle,
         square_tip: bool,
         is_polyline: bool,
+        is_marker: bool,
+        angle: f64,
     },
     Line {
         from: (f64, f64),
@@ -360,6 +536,7 @@ pub enum Ink {
         filled: bool,
         style: LineStyle,
         angle: f64,
+        is_marker: bool,
     },
     Ellipse {
         x: f64,
@@ -371,6 +548,7 @@ pub enum Ink {
         filled: bool,
         style: LineStyle,
         angle: f64,
+        is_marker: bool,
     },
     Text {
         x: i32,
@@ -420,16 +598,29 @@ impl Ink {
                 start_cap,
                 end_cap,
                 square_tip,
+                angle,
                 ..
-            } => Annotation::StyledPath {
-                points: points.clone(),
-                width: *width,
-                color: *color,
-                style: *style,
-                start_cap: *start_cap,
-                end_cap: *end_cap,
-                square_tip: *square_tip,
-            },
+            } => {
+                let pts = if angle.abs() > 1e-6 && !points.is_empty() {
+                    let (bx, by, bw, bh) = stroke_unrotated_box(points);
+                    let (cx, cy) = (bx + bw * 0.5, by + bh * 0.5);
+                    points
+                        .iter()
+                        .map(|&(px, py)| geometry::rotate_pt(px, py, cx, cy, *angle))
+                        .collect()
+                } else {
+                    points.clone()
+                };
+                Annotation::StyledPath {
+                    points: pts,
+                    width: *width,
+                    color: *color,
+                    style: *style,
+                    start_cap: *start_cap,
+                    end_cap: *end_cap,
+                    square_tip: *square_tip,
+                }
+            }
             Ink::Line {
                 from,
                 to,
@@ -458,6 +649,7 @@ impl Ink {
                 filled,
                 style,
                 angle,
+                ..
             } => Annotation::StyledRect {
                 x: *x,
                 y: *y,
@@ -480,6 +672,7 @@ impl Ink {
                 filled,
                 style,
                 angle,
+                ..
             } => Annotation::StyledEllipse {
                 x: *x,
                 y: *y,
@@ -564,31 +757,24 @@ impl Ink {
                 width,
                 start_cap,
                 end_cap,
+                angle,
                 ..
             } => {
                 if points.is_empty() {
                     return (0.0, 0.0, 0.0, 0.0);
                 }
-                let mut x0 = f64::MAX;
-                let mut y0 = f64::MAX;
-                let mut x1 = f64::MIN;
-                let mut y1 = f64::MIN;
-                for p in points {
-                    x0 = x0.min(p.0);
-                    y0 = y0.min(p.1);
-                    x1 = x1.max(p.0);
-                    y1 = y1.max(p.1);
-                }
+                let (bx, by, bw, bh) = stroke_unrotated_box(points);
+                let (ax, ay, aw, ah) = geometry::rotated_aabb(bx, by, bw, bh, *angle);
                 let cap_pad = if *start_cap != CapStyle::None || *end_cap != CapStyle::None {
                     (*width as f64 * 4.5 + 14.0).max(20.0)
                 } else {
                     *width as f64 / 2.0 + 2.0
                 };
                 (
-                    x0 - cap_pad,
-                    y0 - cap_pad,
-                    (x1 - x0) + cap_pad * 2.0,
-                    (y1 - y0) + cap_pad * 2.0,
+                    ax - cap_pad,
+                    ay - cap_pad,
+                    aw + cap_pad * 2.0,
+                    ah + cap_pad * 2.0,
                 )
             }
             Ink::Line {
@@ -792,6 +978,7 @@ impl PendingMagnifier {
                             filled: false,
                             style: LineStyle::Dashed,
                             angle: self.angle,
+                            is_marker: false,
                         });
                     } else {
                         out.push(Ink::Rect {
@@ -805,6 +992,7 @@ impl PendingMagnifier {
                             filled: false,
                             style: LineStyle::Dashed,
                             angle: self.angle,
+                            is_marker: false,
                         });
                     }
                     let dist = (self.source.0 - cx).hypot(self.source.1 - cy);
@@ -837,6 +1025,7 @@ impl PendingMagnifier {
                     filled: false,
                     style: LineStyle::Solid,
                     angle: self.angle,
+                    is_marker: false,
                 });
             } else {
                 out.push(Ink::Rect {
@@ -850,6 +1039,7 @@ impl PendingMagnifier {
                     filled: false,
                     style: LineStyle::Solid,
                     angle: self.angle,
+                    is_marker: false,
                 });
             }
         }
@@ -908,6 +1098,35 @@ fn box_edge_toward(center: (f64, f64), w: f64, h: f64, target: (f64, f64)) -> (f
     (center.0 + dx * t, center.1 + dy * t)
 }
 
+pub(crate) fn stroke_unrotated_box(points: &[(f64, f64)]) -> (f64, f64, f64, f64) {
+    if points.is_empty() {
+        return (0.0, 0.0, 4.0, 4.0);
+    }
+    let mut x0 = f64::MAX;
+    let mut y0 = f64::MAX;
+    let mut x1 = f64::MIN;
+    let mut y1 = f64::MIN;
+    for &(px, py) in points {
+        x0 = x0.min(px);
+        y0 = y0.min(py);
+        x1 = x1.max(px);
+        y1 = y1.max(py);
+    }
+    let mut w = x1 - x0;
+    let mut h = y1 - y0;
+    if w < 4.0 {
+        let cx = (x0 + x1) * 0.5;
+        x0 = cx - 2.0;
+        w = 4.0;
+    }
+    if h < 4.0 {
+        let cy = (y0 + y1) * 0.5;
+        y0 = cy - 2.0;
+        h = 4.0;
+    }
+    (x0, y0, w, h)
+}
+
 /// One finalized operation in chronological z-order.
 #[derive(Clone, Debug)]
 pub enum Op {
@@ -915,6 +1134,7 @@ pub enum Op {
     Erase {
         points: Vec<(f64, f64)>,
         width: usize,
+        meta: Option<PendingEraseStroke>,
     },
     EraseRect {
         x: f64,
@@ -935,7 +1155,7 @@ pub enum Op {
         y: usize,
         patch: Arc<Bitmap>,
         source: Option<PendingArea>,
-        stroke_meta: Option<StrokePatch>,
+        stroke_meta: Option<PendingStrokePatch>,
     },
     Magnifier {
         patch: (usize, usize, Arc<Bitmap>),
@@ -973,11 +1193,14 @@ pub enum Pending {
     },
     Magnifier(PendingMagnifier),
     Area(PendingArea),
+    StrokePatch(PendingStrokePatch),
+    EraseStroke(PendingEraseStroke),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum StrokeKind {
     Ink,
+    Marker,
     Erase,
     Mosaic,
 }
@@ -1559,6 +1782,71 @@ impl Session {
 
     pub fn set_marker_area(&mut self, area: BrushArea) {
         self.marker_area = area;
+        if let Some(Pending::Shape { ink, .. }) = &mut self.pending {
+            match (ink.clone(), area) {
+                (
+                    Ink::Rect {
+                        x,
+                        y,
+                        w,
+                        h,
+                        width,
+                        color,
+                        filled,
+                        style,
+                        angle,
+                        is_marker: true,
+                        ..
+                    },
+                    BrushArea::Ellipse,
+                ) => {
+                    *ink = Ink::Ellipse {
+                        x,
+                        y,
+                        w,
+                        h,
+                        width,
+                        color,
+                        filled,
+                        style,
+                        angle,
+                        is_marker: true,
+                    };
+                    self.editing_dirty = true;
+                }
+                (
+                    Ink::Ellipse {
+                        x,
+                        y,
+                        w,
+                        h,
+                        width,
+                        color,
+                        filled,
+                        style,
+                        angle,
+                        is_marker: true,
+                    },
+                    BrushArea::Rect,
+                ) => {
+                    *ink = Ink::Rect {
+                        x,
+                        y,
+                        w,
+                        h,
+                        width,
+                        color,
+                        radius: 0,
+                        filled,
+                        style,
+                        angle,
+                        is_marker: true,
+                    };
+                    self.editing_dirty = true;
+                }
+                _ => {}
+            }
+        }
     }
 
     pub fn mosaic_area(&self) -> BrushArea {
@@ -1567,6 +1855,22 @@ impl Session {
 
     pub fn set_mosaic_area(&mut self, area: BrushArea) {
         self.mosaic_area = area;
+        if let Some(Pending::Area(a)) = &mut self.pending {
+            if !a.kind.is_erase() && matches!(area, BrushArea::Rect | BrushArea::Ellipse) {
+                let ell = area == BrushArea::Ellipse;
+                let next = match (a.kind.is_blur(), ell) {
+                    (false, false) => AreaWireKind::MosaicRect,
+                    (false, true) => AreaWireKind::MosaicEllipse,
+                    (true, false) => AreaWireKind::BlurRect,
+                    (true, true) => AreaWireKind::BlurEllipse,
+                };
+                if a.kind != next {
+                    a.kind = next;
+                    a.patch = None;
+                    self.editing_dirty = true;
+                }
+            }
+        }
     }
 
     pub fn mosaic_blur(&self) -> bool {
@@ -1577,30 +1881,20 @@ impl Session {
         self.mosaic_strength
     }
 
-    pub fn mosaic_block(&self) -> usize {
-        MOSAIC_BLOCKS[(self.mosaic_strength.saturating_sub(1)).min(MOSAIC_BLOCKS.len() - 1)]
-    }
-
-    pub fn blur_radius(&self) -> u32 {
-        (self.mosaic_strength as u32 * 10).clamp(10, 200)
-    }
-
-    pub fn patch_effect(&self) -> PatchEffect {
-        if self.mosaic_blur {
-            PatchEffect::Blur(self.blur_radius())
-        } else {
-            PatchEffect::Mosaic(self.mosaic_block())
-        }
-    }
-
     pub fn set_mosaic_strength(&mut self, strength: usize) {
         self.mosaic_strength = strength.clamp(MIN_STRENGTH, MAX_STRENGTH);
-        if let Some(Pending::Area(a)) = &mut self.pending {
-            if !a.kind.is_erase() {
+        match &mut self.pending {
+            Some(Pending::Area(a)) if !a.kind.is_erase() => {
                 a.strength = self.mosaic_strength;
                 a.patch = None;
                 self.editing_dirty = true;
             }
+            Some(Pending::StrokePatch(s)) => {
+                s.strength = self.mosaic_strength;
+                s.patch = None;
+                self.editing_dirty = true;
+            }
+            _ => {}
         }
     }
 
@@ -1902,6 +2196,19 @@ impl Session {
 
     pub fn set_eraser_area(&mut self, area: BrushArea) {
         self.eraser_area = area;
+        if let Some(Pending::Area(a)) = &mut self.pending {
+            if a.kind.is_erase() && matches!(area, BrushArea::Rect | BrushArea::Ellipse) {
+                let next = if area == BrushArea::Ellipse {
+                    AreaWireKind::EraseEllipse
+                } else {
+                    AreaWireKind::EraseRect
+                };
+                if a.kind != next {
+                    a.kind = next;
+                    self.editing_dirty = true;
+                }
+            }
+        }
     }
 
     // ───────────── Output Options (`⋮` Shadow & Border) ─────────────
@@ -2022,11 +2329,11 @@ impl Session {
                 true
             }
             Tool::Marker => {
-                self.marker_area = self.marker_area.next();
+                self.set_marker_area(self.marker_area.next());
                 true
             }
             Tool::Mosaic => {
-                self.mosaic_area = self.mosaic_area.next();
+                self.set_mosaic_area(self.mosaic_area.next());
                 true
             }
             Tool::Counter => {
@@ -2043,7 +2350,7 @@ impl Session {
                 true
             }
             Tool::Eraser => {
-                self.eraser_area = self.eraser_area.next();
+                self.set_eraser_area(self.eraser_area.next());
                 true
             }
             Tool::Pen | Tool::Text => false,
@@ -2165,8 +2472,8 @@ impl Session {
             return false;
         }
         self.mosaic_blur = !self.mosaic_blur;
-        if let Some(Pending::Area(a)) = &mut self.pending {
-            if !a.kind.is_erase() {
+        match &mut self.pending {
+            Some(Pending::Area(a)) if !a.kind.is_erase() => {
                 a.kind = match (self.mosaic_blur, a.kind.is_ellipse()) {
                     (false, false) => AreaWireKind::MosaicRect,
                     (false, true) => AreaWireKind::MosaicEllipse,
@@ -2176,6 +2483,12 @@ impl Session {
                 a.patch = None;
                 self.editing_dirty = true;
             }
+            Some(Pending::StrokePatch(s)) => {
+                s.blur = self.mosaic_blur;
+                s.patch = None;
+                self.editing_dirty = true;
+            }
+            _ => {}
         }
         true
     }
@@ -2267,6 +2580,15 @@ impl Session {
                 a.y += dy;
                 a.patch = None;
             }
+            Pending::StrokePatch(s) => {
+                s.x += dx;
+                s.y += dy;
+                s.patch = None;
+            }
+            Pending::EraseStroke(e) => {
+                e.x += dx;
+                e.y += dy;
+            }
         }
         self.refresh_magnifier(base);
         self.editing_dirty = true;
@@ -2317,6 +2639,25 @@ impl Session {
                 m.y = cy - m.h / 2.0;
                 m.patch = None;
             }
+            Pending::Shape {
+                ink: Ink::Line { from, to, .. },
+                ..
+            } => {
+                let (cx, cy) = ((from.0 + to.0) * 0.5, (from.1 + to.1) * 0.5);
+                *from = (cx + (from.0 - cx) * factor, cy + (from.1 - cy) * factor);
+                *to = (cx + (to.0 - cx) * factor, cy + (to.1 - cy) * factor);
+            }
+            Pending::Shape {
+                ink: Ink::Stroke { points, .. },
+                ..
+            } => {
+                let (bx, by, bw, bh) = stroke_unrotated_box(points);
+                let (cx, cy) = (bx + bw * 0.5, by + bh * 0.5);
+                for p in points.iter_mut() {
+                    p.0 = cx + (p.0 - cx) * factor;
+                    p.1 = cy + (p.1 - cy) * factor;
+                }
+            }
             Pending::Area(a) => {
                 let (cx, cy) = (a.x + a.w / 2.0, a.y + a.h / 2.0);
                 a.w = (a.w * factor).clamp(4.0, 8192.0);
@@ -2324,6 +2665,21 @@ impl Session {
                 a.x = cx - a.w / 2.0;
                 a.y = cy - a.h / 2.0;
                 a.patch = None;
+            }
+            Pending::StrokePatch(s) => {
+                let (cx, cy) = (s.x + s.w / 2.0, s.y + s.h / 2.0);
+                s.w = (s.w * factor).clamp(4.0, 8192.0);
+                s.h = (s.h * factor).clamp(4.0, 8192.0);
+                s.x = cx - s.w / 2.0;
+                s.y = cy - s.h / 2.0;
+                s.patch = None;
+            }
+            Pending::EraseStroke(e) => {
+                let (cx, cy) = (e.x + e.w / 2.0, e.y + e.h / 2.0);
+                e.w = (e.w * factor).clamp(4.0, 8192.0);
+                e.h = (e.h * factor).clamp(4.0, 8192.0);
+                e.x = cx - e.w / 2.0;
+                e.y = cy - e.h / 2.0;
             }
             _ => return false,
         }
@@ -2359,11 +2715,12 @@ impl Session {
     pub fn pending_magnifier_patch(&self, base: &Bitmap) -> Option<(usize, usize, Arc<Bitmap>)> {
         if let Some(stroke) = &self.stroke {
             if stroke.kind == StrokeKind::Mosaic && stroke.live && !stroke.points.is_empty() {
-                let meta = StrokePatch {
-                    points: Arc::new(stroke.points.clone()),
-                    width: stroke.width,
-                    effect: self.patch_effect(),
-                };
+                let meta = PendingStrokePatch::from_points(
+                    stroke.points.clone(),
+                    stroke.width,
+                    self.mosaic_blur,
+                    self.mosaic_strength,
+                );
                 return compute_stroke_patch(base, &self.ink, &meta)
                     .map(|(x, y, bmp)| (x, y, Arc::new(bmp)));
             }
@@ -2396,11 +2753,14 @@ impl Session {
                 .patch
                 .clone()
                 .or_else(|| compute_area_patch(base, &self.ink, a)),
+            Pending::StrokePatch(s) => s.patch.clone().or_else(|| {
+                compute_stroke_patch(base, &self.ink, s).map(|(x, y, bmp)| (x, y, Arc::new(bmp)))
+            }),
             _ => None,
         }
     }
 
-    /// Recompute cached pending magnifier or mosaic/blur area patch against `base + self.ink`.
+    /// Recompute cached pending magnifier, area, or freehand mosaic/blur patch against `base + self.ink`.
     pub fn refresh_magnifier(&mut self, base: &Bitmap) {
         match &mut self.pending {
             Some(Pending::Magnifier(m)) if m.patch.is_none() => {
@@ -2408,6 +2768,10 @@ impl Session {
             }
             Some(Pending::Area(a)) if !a.kind.is_erase() && a.patch.is_none() => {
                 a.patch = compute_area_patch(base, &self.ink, a);
+            }
+            Some(Pending::StrokePatch(s)) if s.patch.is_none() => {
+                s.patch = compute_stroke_patch(base, &self.ink, s)
+                    .map(|(x, y, bmp)| (x, y, Arc::new(bmp)));
             }
             _ => {}
         }
@@ -2429,6 +2793,15 @@ impl Session {
         if let Some((ox, oy, scratch)) = self.pending_scratch() {
             blit_over_offset(&mut ink, ox, oy, &scratch);
         }
+        if let Some(Pending::EraseStroke(e)) = &self.pending {
+            let pts = e.world_points();
+            for pair in pts.windows(2) {
+                pikna_raster::erase_line(&mut ink, pair[0], pair[1], e.width);
+            }
+            if pts.len() == 1 {
+                pikna_raster::erase_line(&mut ink, pts[0], pts[0], e.width);
+            }
+        }
         let has_ink = ink.px.iter().any(|&p| p >> 24 != 0);
         let ink_ref = has_ink.then_some((0, 0, &ink));
         let mut frame = self.output_frame();
@@ -2438,6 +2811,7 @@ impl Session {
         pikna_raster::annotate_sheet_framed(base, &[], ink_ref, frame)
     }
 
+    #[cfg(test)]
     pub fn flatten(&mut self) -> Option<Flattened> {
         self.flatten_with_shadow(false)
     }
@@ -2500,6 +2874,8 @@ impl Session {
             patches: Vec::new(),
             ink,
             frame,
+            scene: None,
+            clear_existing: false,
         })
     }
 
@@ -2588,6 +2964,33 @@ impl Session {
     #[cfg(test)]
     pub fn undo(&mut self) -> bool {
         self.undo_with_base(None)
+    }
+
+    /// Re-edit helper: re-rasterizes any decoded text/counter ops missing glyph masks.
+    pub fn undo_with_base_and_raster(
+        &mut self,
+        base: Option<&Bitmap>,
+        raster: &mut dyn TextRaster,
+    ) -> bool {
+        let ok = self.undo_with_base(base);
+        if ok {
+            self.reraster_missing_glyphs(raster);
+            self.rebuild_ink_with_base(base);
+        }
+        ok
+    }
+
+    pub fn redo_with_base_and_raster(
+        &mut self,
+        base: Option<&Bitmap>,
+        raster: &mut dyn TextRaster,
+    ) -> bool {
+        let ok = self.redo_with_base(base);
+        if ok {
+            self.reraster_missing_glyphs(raster);
+            self.rebuild_ink_with_base(base);
+        }
+        ok
     }
 
     /// Undo the active pending edit or most recent history entry, preserving a redo entry
@@ -2781,6 +3184,28 @@ impl Session {
                     })
                 }
             }
+            Pending::StrokePatch(s) => {
+                let (px, py, patch) = s.patch.clone().or_else(|| {
+                    base.and_then(|b| {
+                        compute_stroke_patch(b, &self.ink, s)
+                            .map(|(x, y, bmp)| (x, y, Arc::new(bmp)))
+                    })
+                })?;
+                let mut saved = s.clone();
+                saved.patch = None;
+                Some(Op::Patch {
+                    x: px,
+                    y: py,
+                    patch,
+                    source: None,
+                    stroke_meta: Some(saved),
+                })
+            }
+            Pending::EraseStroke(e) => Some(Op::Erase {
+                points: e.world_points(),
+                width: e.width,
+                meta: Some(e.clone()),
+            }),
         }
     }
 
@@ -2855,6 +3280,17 @@ impl Session {
                     patch: None,
                 }));
             }
+            Op::Erase {
+                points,
+                width,
+                meta,
+            } => {
+                self.tool = Tool::Eraser;
+                self.eraser_area = BrushArea::Freehand;
+                self.eraser_widths[self.eraser_slot] = width;
+                let es = meta.unwrap_or_else(|| PendingEraseStroke::from_points(points, width));
+                self.pending = Some(Pending::EraseStroke(es));
+            }
             Op::Patch {
                 source: Some(src), ..
             } => {
@@ -2867,6 +3303,17 @@ impl Session {
                     BrushArea::Rect
                 };
                 self.pending = Some(Pending::Area(src));
+            }
+            Op::Patch {
+                stroke_meta: Some(sm),
+                ..
+            } => {
+                self.tool = Tool::Mosaic;
+                self.mosaic_area = BrushArea::Freehand;
+                self.mosaic_blur = sm.blur;
+                self.mosaic_strength = sm.strength;
+                self.mosaic_widths[self.mosaic_slot] = sm.width;
+                self.pending = Some(Pending::StrokePatch(sm));
             }
             Op::Magnifier {
                 meta: Some(mut m), ..
@@ -2901,14 +3348,21 @@ impl Session {
                 radius,
                 filled,
                 style,
+                is_marker,
                 ..
             } => {
-                self.tool = Tool::Shape;
-                self.shape_kind = ShapeKind::Rect;
-                self.shape_corner_radius = *radius;
-                self.shape_filled = *filled;
-                self.shape_line_style = *style;
-                self.shape_widths[self.shape_slot] = *width;
+                if *is_marker {
+                    self.tool = Tool::Marker;
+                    self.marker_area = BrushArea::Rect;
+                    self.marker_widths[self.marker_slot] = *width;
+                } else {
+                    self.tool = Tool::Shape;
+                    self.shape_kind = ShapeKind::Rect;
+                    self.shape_corner_radius = *radius;
+                    self.shape_filled = *filled;
+                    self.shape_line_style = *style;
+                    self.shape_widths[self.shape_slot] = *width;
+                }
                 self.set_color_from_argb(*color);
             }
             Ink::Ellipse {
@@ -2916,13 +3370,20 @@ impl Session {
                 color,
                 filled,
                 style,
+                is_marker,
                 ..
             } => {
-                self.tool = Tool::Shape;
-                self.shape_kind = ShapeKind::Ellipse;
-                self.shape_filled = *filled;
-                self.shape_line_style = *style;
-                self.shape_widths[self.shape_slot] = *width;
+                if *is_marker {
+                    self.tool = Tool::Marker;
+                    self.marker_area = BrushArea::Ellipse;
+                    self.marker_widths[self.marker_slot] = *width;
+                } else {
+                    self.tool = Tool::Shape;
+                    self.shape_kind = ShapeKind::Ellipse;
+                    self.shape_filled = *filled;
+                    self.shape_line_style = *style;
+                    self.shape_widths[self.shape_slot] = *width;
+                }
                 self.set_color_from_argb(*color);
             }
             Ink::Line {
@@ -2948,6 +3409,7 @@ impl Session {
                 start_cap,
                 end_cap,
                 is_polyline,
+                is_marker,
                 ..
             } => {
                 if *is_polyline {
@@ -2957,6 +3419,10 @@ impl Session {
                     self.end_cap = *end_cap;
                     self.arrow_on = *start_cap != CapStyle::None || *end_cap != CapStyle::None;
                     self.line_widths[self.line_slot] = *width;
+                } else if *is_marker {
+                    self.tool = Tool::Marker;
+                    self.marker_area = BrushArea::Freehand;
+                    self.marker_widths[self.marker_slot] = *width;
                 } else {
                     self.tool = Tool::Pen;
                     self.pen_line_style = *style;
@@ -3034,7 +3500,7 @@ impl Session {
     fn apply_ink_op(ink: &mut Bitmap, op: &Op) {
         match op {
             Op::Ink(obj) => ink.draw_annotation(&obj.as_annotation()),
-            Op::Erase { points, width } => {
+            Op::Erase { points, width, .. } => {
                 for pair in points.windows(2) {
                     pikna_raster::erase_line(ink, pair[0], pair[1], *width);
                 }
@@ -3186,6 +3652,7 @@ impl Session {
                         filled,
                         style,
                         angle,
+                        is_marker,
                         ..
                     },
                     ShapeKind::Ellipse,
@@ -3200,6 +3667,7 @@ impl Session {
                         filled,
                         style,
                         angle,
+                        is_marker,
                     };
                     self.editing_dirty = true;
                 }
@@ -3214,6 +3682,7 @@ impl Session {
                         filled,
                         style,
                         angle,
+                        is_marker,
                     },
                     ShapeKind::Rect,
                 ) => {
@@ -3228,6 +3697,7 @@ impl Session {
                         filled,
                         style,
                         angle,
+                        is_marker,
                     };
                     self.editing_dirty = true;
                 }
@@ -3368,6 +3838,15 @@ impl Session {
                 m.width = width;
                 self.editing_dirty = true;
             }
+            Some(Pending::StrokePatch(s)) => {
+                s.width = width;
+                s.patch = None;
+                self.editing_dirty = true;
+            }
+            Some(Pending::EraseStroke(e)) => {
+                e.width = width;
+                self.editing_dirty = true;
+            }
             _ => {}
         }
     }
@@ -3397,10 +3876,20 @@ impl Session {
 fn translate_op(op: &mut Op, dx: f64, dy: f64, base: &Bitmap, ink: &Bitmap) {
     match op {
         Op::Ink(ink) => ink.translate(dx, dy),
-        Op::Erase { points, .. } => {
-            for p in points {
-                p.0 += dx;
-                p.1 += dy;
+        Op::Erase {
+            points,
+            width: _,
+            meta,
+        } => {
+            if let Some(m) = meta {
+                m.x += dx;
+                m.y += dy;
+                *points = m.world_points();
+            } else {
+                for p in points {
+                    p.0 += dx;
+                    p.1 += dy;
+                }
             }
         }
         Op::EraseRect { x, y, .. } | Op::EraseEllipse { x, y, .. } => {
@@ -3424,12 +3913,9 @@ fn translate_op(op: &mut Op, dx: f64, dy: f64, base: &Bitmap, ink: &Bitmap) {
                     *patch = np;
                 }
             } else if let Some(sm) = stroke_meta {
-                let mut pts = sm.points.as_ref().clone();
-                for p in &mut pts {
-                    p.0 += dx;
-                    p.1 += dy;
-                }
-                sm.points = Arc::new(pts);
+                sm.x += dx;
+                sm.y += dy;
+                sm.patch = None;
                 if let Some((nx, ny, np)) = compute_stroke_patch(base, ink, sm) {
                     *x = nx;
                     *y = ny;
@@ -3594,13 +4080,17 @@ pub(crate) fn composite_roi(
 pub(crate) fn compute_stroke_patch(
     base: &Bitmap,
     ink: &Bitmap,
-    meta: &StrokePatch,
+    meta: &PendingStrokePatch,
 ) -> Option<(usize, usize, Bitmap)> {
+    let pts = meta.world_points();
+    if pts.is_empty() {
+        return None;
+    }
     let mut x0 = f64::MAX;
     let mut y0 = f64::MAX;
     let mut x1 = f64::MIN;
     let mut y1 = f64::MIN;
-    for &p in meta.points.iter() {
+    for &p in &pts {
         x0 = x0.min(p.0);
         y0 = y0.min(p.1);
         x1 = x1.max(p.0);
@@ -3614,7 +4104,8 @@ pub(crate) fn compute_stroke_patch(
     if rx1 <= rx0 || ry1 <= ry0 {
         return None;
     }
-    let blur_pad = match meta.effect {
+    let effect = meta.effect();
+    let blur_pad = match effect {
         PatchEffect::Blur(r) => (r / 2 + 8) as isize,
         PatchEffect::Mosaic(_) => 12,
     };
@@ -3629,9 +4120,9 @@ pub(crate) fn compute_stroke_patch(
     pikna_raster::masked_patch(
         src,
         (rx0, ry0, rx1 - rx0, ry1 - ry0),
-        meta.effect,
+        effect,
         pikna_raster::PatchMask::Stroke {
-            points: meta.points.as_slice(),
+            points: pts.as_slice(),
             width: meta.width,
         },
     )
@@ -3673,9 +4164,20 @@ fn blit_over_offset(dst: &mut Bitmap, ox: i32, oy: i32, src: &Bitmap) {
 }
 
 /// Flattened annotation result committed to edit history as one undoable step.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Flattened {
     pub patches: Vec<(usize, usize, Bitmap)>,
     pub ink: Option<(i32, i32, Bitmap)>,
     pub frame: OutputFrame,
+    pub scene: Option<Box<AnnotationScene>>,
+    pub clear_existing: bool,
+}
+
+impl PartialEq for Flattened {
+    fn eq(&self, other: &Self) -> bool {
+        self.patches == other.patches
+            && self.ink == other.ink
+            && self.frame == other.frame
+            && self.clear_existing == other.clear_existing
+    }
 }

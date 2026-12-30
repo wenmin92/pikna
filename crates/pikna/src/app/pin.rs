@@ -52,12 +52,28 @@ impl App {
         self.start_pin(options, move || {
             let base = pic.frames[frame].pyr.base();
             let (x, y, w, h) = region;
-            let bitmap = if region == (0, 0, base.w, base.h) {
-                base.clone()
-            } else {
-                base.cropped(x, y, w, h)
-                    .ok_or_else(|| tr("框出的范围不在图里").to_string())?
-            };
+            if region == (0, 0, base.w, base.h) {
+                let (bitmap, scene) = match &pic.annotation {
+                    Some(anchored) if pic.frames.len() == 1 => (
+                        anchored.clean_pic.frames[0].pyr.base().clone(),
+                        Some(anchored.scene.clone()),
+                    ),
+                    _ => (base.clone(), None),
+                };
+                let mut one = Pin::new(bitmap, title);
+                one.scene = scene;
+                if let Some(placed) = placed {
+                    one.zoom = Some(placed.zoom);
+                    one.at = Some(placed.at);
+                }
+                return Ok(Loaded {
+                    pins: vec![one],
+                    problems: Vec::new(),
+                });
+            }
+            let bitmap = base
+                .cropped(x, y, w, h)
+                .ok_or_else(|| tr("框出的范围不在图里").to_string())?;
             let mut one = Pin::new(bitmap, title);
             if let Some(placed) = placed {
                 one.zoom = Some(placed.zoom);
@@ -70,8 +86,48 @@ impl App {
         });
     }
 
-    /// Pin an already-composited bitmap (e.g. live annotated result) directly to the screen.
-    pub(super) fn pin_bitmap(&mut self, bitmap: pikna_raster::Bitmap) {
+    /// Pin a clean bitmap together with its live non-destructive annotation scene.
+    pub(super) fn pin_annotated(
+        &mut self,
+        bitmap: pikna_raster::Bitmap,
+        scene: crate::annotate::AnnotationScene,
+    ) {
+        self.pinned_bitmap(bitmap, (!scene.is_empty()).then_some(scene));
+    }
+
+    /// Toggle hide/show of all live pins (falls back to restoring the last closed pin).
+    pub(super) fn pin_toggle(&mut self) {
+        if let Err(why) = pin::toggle_hide() {
+            self.flash(
+                tr_fmt!("无法贴图：{why}", why = why),
+                Tone::Error,
+                Some(FAILED_FLASH),
+            );
+        }
+    }
+
+    /// Restore the most recently closed pin with all its live annotations intact.
+    pub(super) fn pin_restore(&mut self) {
+        match pin::restore_closed() {
+            Ok(true) => {}
+            Ok(false) => self.flash(
+                tr("没有已关闭的贴图可恢复").into(),
+                Tone::Normal,
+                Some(DONE_FLASH),
+            ),
+            Err(why) => self.flash(
+                tr_fmt!("无法恢复贴图：{why}", why = why),
+                Tone::Error,
+                Some(FAILED_FLASH),
+            ),
+        }
+    }
+
+    fn pinned_bitmap(
+        &mut self,
+        bitmap: pikna_raster::Bitmap,
+        scene: Option<crate::annotate::AnnotationScene>,
+    ) {
         if self.busy_pinning() {
             return;
         }
@@ -80,6 +136,7 @@ impl App {
         let options = self.settings.config.pin_options();
         self.start_pin(options, move || {
             let mut one = Pin::new(bitmap, title);
+            one.scene = scene;
             if let Some(placed) = placed {
                 one.zoom = Some(placed.zoom);
                 one.at = Some(placed.at);
@@ -196,8 +253,9 @@ fn launch(loaded: Loaded, options: pin::Options) -> Result<String, String> {
             .cloned()
             .unwrap_or_else(|| tr("没有可贴的图").to_string()));
     }
-    let child = pin::start(&loaded.pins, options)?;
-    reap(child);
+    if let Some(child) = pin::start(&loaded.pins, options)? {
+        reap(child);
+    }
     Ok(summary(&loaded))
 }
 

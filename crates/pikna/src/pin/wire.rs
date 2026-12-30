@@ -36,6 +36,9 @@ const ON_TOP: u8 = 2;
 const OPAQUE: u8 = 1;
 const HAS_AT: u8 = 2;
 const HAS_ZOOM: u8 = 4;
+const HAS_SCENE: u8 = 8;
+/// Maximum encoded annotation scene payload attached to one pin (4 MiB).
+const MAX_SCENE_BYTES: usize = 4 * 1024 * 1024;
 
 /// 一次读写的像素数：不必为了转换字节序把整张图再复制一份。
 const CHUNK: usize = 1 << 14;
@@ -89,6 +92,22 @@ fn write_pin(out: &mut impl Write, pin: &Pin) -> io::Result<()> {
     if thousandths.is_some() {
         flags |= HAS_ZOOM;
     }
+    let scene_bytes = if let Some(scene) = &pin.scene {
+        if scene.is_empty() {
+            None
+        } else {
+            let mut buf = Vec::new();
+            scene.encode(&mut buf)?;
+            if buf.len() <= MAX_SCENE_BYTES {
+                flags |= HAS_SCENE;
+                Some(buf)
+            } else {
+                None
+            }
+        }
+    } else {
+        None
+    };
     let (x, y) = pin.at.unwrap_or((0, 0));
     let title = shortened(&pin.title);
     out.write_all(&(bitmap.w as u32).to_le_bytes())?;
@@ -106,6 +125,10 @@ fn write_pin(out: &mut impl Write, pin: &Pin) -> io::Result<()> {
             bytes.extend_from_slice(&px.to_le_bytes());
         }
         out.write_all(&bytes)?;
+    }
+    if let Some(scene_bytes) = scene_bytes {
+        out.write_all(&(scene_bytes.len() as u32).to_le_bytes())?;
+        out.write_all(&scene_bytes)?;
     }
     Ok(())
 }
@@ -195,13 +218,44 @@ fn read_pin(input: &mut impl Read, total: &mut usize) -> Result<Pin, String> {
         .read_exact(&mut title)
         .map_err(|e| tr_fmt!("数据不全：{}", describe(&e)))?;
     let px = read_pixels(input, pixels)?;
+    let scene = if flags & HAS_SCENE != 0 {
+        let mut len_b = [0u8; 4];
+        input
+            .read_exact(&mut len_b)
+            .map_err(|e| tr_fmt!("标注场景不全：{}", describe(&e)))?;
+        let len = u32::from_le_bytes(len_b) as usize;
+        if len == 0 || len > MAX_SCENE_BYTES {
+            return Err(tr("标注场景太大或无效").to_string());
+        }
+        let raw = read_bytes_chunked(input, len)?;
+        Some(crate::annotate::AnnotationScene::decode(
+            &mut raw.as_slice(),
+            (w, h),
+        )?)
+    } else {
+        None
+    };
     Ok(Pin {
         bitmap: Bitmap::from_argb(w, h, px, flags & OPAQUE != 0),
         title: String::from_utf8_lossy(&title).into_owned(),
         at,
         zoom,
         opacity: percent(head[9]),
+        scene,
     })
+}
+
+fn read_bytes_chunked(input: &mut impl Read, count: usize) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(count.min(CHUNK));
+    let mut buf = vec![0u8; CHUNK];
+    while out.len() < count {
+        let n = (count - out.len()).min(CHUNK);
+        input
+            .read_exact(&mut buf[..n])
+            .map_err(|e| tr_fmt!("标注场景不全：{}", describe(&e)))?;
+        out.extend_from_slice(&buf[..n]);
+    }
+    Ok(out)
 }
 
 /// 读 `count` 个像素。边读边攒：数据被截断时，不会先为一个谎报的大小分配出几个 GB。

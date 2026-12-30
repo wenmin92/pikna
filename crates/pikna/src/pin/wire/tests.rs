@@ -344,3 +344,69 @@ fn damaged_streams_never_panic() {
         }
     }
 }
+
+#[test]
+fn pin_with_annotation_scene_roundtrips_wire_and_closed_history() {
+    use crate::annotate::{BrushArea, GestureMods, Session, Tool};
+    use crate::ui::text::Text;
+
+    let base = bitmap(80, 60, 42, true);
+    let mut s = Session::new((80, 60));
+    let mut r = Text::new_gray();
+    s.set_tool_with_base(Tool::Mosaic, &base);
+    s.set_mosaic_area(BrushArea::Freehand);
+    assert!(s.press_with_mods_and_base(
+        (10.0, 20.0),
+        6.0,
+        GestureMods::default(),
+        1,
+        &mut r,
+        Some(&base)
+    ));
+    s.drag_to_with_mods((50.0, 24.0), 40.0, GestureMods::default(), &mut r);
+    s.release(&base);
+    s.set_tool_with_base(Tool::Line, &base);
+    assert!(s.press_with_mods_and_base(
+        (12.0, 40.0),
+        6.0,
+        GestureMods::default(),
+        1,
+        &mut r,
+        Some(&base)
+    ));
+    s.drag_to_with_mods((62.0, 46.0), 50.0, GestureMods::default(), &mut r);
+    s.release(&base);
+    s.finalize_with_base(&base);
+
+    let scene = s.snapshot_scene_with_shadow(Some(&base), false);
+    assert!(!scene.is_empty());
+
+    let plain = Pin::new(base.clone(), "plain");
+    let mut annotated = Pin::new(base.clone(), "annotated");
+    annotated.scene = Some(scene.clone());
+
+    let (got, _) = read(&mut bytes(&[plain, annotated.clone()], Options::default()).as_slice())
+        .expect("wire read with scene");
+    assert_eq!(got.len(), 2);
+    assert!(got[0].scene.is_none());
+    let decoded_scene = got[1].scene.as_ref().expect("scene must survive wire");
+    assert_eq!(decoded_scene.ops.len(), scene.ops.len());
+
+    let tmp = std::env::temp_dir().join(format!(
+        "pikna-pin-history-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::create_dir_all(&tmp);
+    let restored = crate::pin::history::roundtrip_in_dir(&tmp, vec![annotated]);
+    let _ = std::fs::remove_dir_all(&tmp);
+    assert_eq!(restored.len(), 1);
+    assert!(restored[0].scene.is_some());
+    assert_eq!(
+        restored[0].scene.as_ref().unwrap().ops.len(),
+        scene.ops.len()
+    );
+}

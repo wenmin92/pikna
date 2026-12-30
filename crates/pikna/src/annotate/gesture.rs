@@ -7,9 +7,9 @@ use pikna_raster::{Bitmap, CapStyle, LineStyle};
 use super::geometry::{self, CursorHint, GestureMods, HandleKind, Hit};
 use super::{
     compute_area_patch, compute_stroke_patch, rasterize_counter_label, AreaWire, AreaWireKind,
-    BrushArea, Ink, Op, Pending, PendingArea, PendingMagnifier, Session, ShapeKind, StrokeInput,
-    StrokeKind, StrokePatch, TextRaster, TextSession, Tool, CLICK_SLOP, MAX_FONT_SIZE,
-    MIN_FONT_SIZE,
+    BrushArea, Ink, Op, Pending, PendingArea, PendingEraseStroke, PendingMagnifier,
+    PendingStrokePatch, Session, ShapeKind, StrokeInput, StrokeKind, TextRaster, TextSession, Tool,
+    CLICK_SLOP, MAX_FONT_SIZE, MIN_FONT_SIZE,
 };
 
 /// Active pointer gesture inside the canvas.
@@ -28,6 +28,27 @@ pub(super) enum Gesture {
 }
 
 impl Session {
+    /// Unified re-selection predicate used by both hover cursor hints and canvas clicks.
+    fn can_reselect_op(&self, op: &Op, mods: GestureMods, clicks: u32) -> bool {
+        if !self.tool_active || mods.ctrl || clicks >= 2 {
+            return true;
+        }
+        match self.tool {
+            Tool::Eraser => false,
+            Tool::Text => matches!(op, Op::Ink(Ink::Text { .. })),
+            Tool::Counter => matches!(op, Op::Ink(Ink::Counter { .. })),
+            Tool::Pen
+            | Tool::Marker
+            | Tool::Shape
+            | Tool::Line
+            | Tool::Mosaic
+            | Tool::Magnifier => !matches!(
+                op,
+                Op::Erase { .. } | Op::EraseRect { .. } | Op::EraseEllipse { .. }
+            ),
+        }
+    }
+
     pub fn cursor_hit(&self, at: (f64, f64), tol: f64) -> CursorHint {
         if let Some(pending) = &self.pending {
             if let Some(hint) = geometry::hover_cursor(pending, at, tol) {
@@ -36,7 +57,7 @@ impl Session {
         }
         // Hovering over a previously drawn object suggests Move (re-edit) even when deselected.
         if self
-            .hit_scene_op(at, tol, !self.tool_active, false)
+            .hit_scene_op(at, tol, GestureMods::default(), 1)
             .is_some()
         {
             return CursorHint::Move;
@@ -55,25 +76,27 @@ impl Session {
         &self,
         at: (f64, f64),
         tol: f64,
-        include_filled: bool,
-        same_tool_only: bool,
+        mods: GestureMods,
+        clicks: u32,
     ) -> Option<usize> {
         let skip = self.editing_idx;
+        let include_filled = !self.tool_active || mods.ctrl || clicks >= 2;
         for (i, op) in self.ops.iter().enumerate().rev() {
             if Some(i) == skip {
                 continue;
             }
-            if same_tool_only {
-                let matches = matches!(
-                    (self.tool, op),
-                    (Tool::Text, Op::Ink(Ink::Text { .. }))
-                        | (Tool::Counter, Op::Ink(Ink::Counter { .. }))
-                );
-                if !matches {
-                    continue;
-                }
+            if !self.can_reselect_op(op, mods, clicks) {
+                continue;
             }
-            if geometry::hit_op(op, at, tol, include_filled) {
+            let eff_filled = include_filled
+                || matches!(
+                    op,
+                    Op::Patch {
+                        source: Some(_),
+                        ..
+                    }
+                );
+            if geometry::hit_op(op, at, tol, eff_filled) {
                 return Some(i);
             }
         }
@@ -202,21 +225,9 @@ impl Session {
             }
         }
 
-        // Re-select an existing annotation (`二次编辑`) when clicking directly on it.
-        // (`Ctrl+Click` or double-click re-selects filled backgrounds and areas; on Text/Counter
-        // plain clicks only re-select same-kind annotations so users can stamp labels inside shapes.)
-        let allow_reselect = !self.tool_active
-            || mods.ctrl
-            || clicks >= 2
-            || !matches!(
-                self.tool,
-                Tool::Pen | Tool::Eraser | Tool::Mosaic | Tool::Marker
-            );
-        if allow_reselect && self.poly.is_none() {
-            let include_filled = !self.tool_active || mods.ctrl || clicks >= 2;
-            let same_tool_only =
-                self.tool_active && !mods.ctrl && matches!(self.tool, Tool::Text | Tool::Counter);
-            if let Some(idx) = self.hit_scene_op(at, tol, include_filled, same_tool_only) {
+        // Re-select any existing annotation (`二次编辑`) when clicking directly on it.
+        if self.poly.is_none() {
+            if let Some(idx) = self.hit_scene_op(at, tol, mods, clicks) {
                 self.lift_op_with_base(idx, base);
                 if let Some(Pending::Text {
                     ink:
@@ -265,6 +276,7 @@ impl Session {
                         filled: self.shape_filled,
                         style: self.shape_line_style,
                         angle: 0.0,
+                        is_marker: false,
                     },
                     ShapeKind::Ellipse => Ink::Ellipse {
                         x: at.0,
@@ -276,6 +288,7 @@ impl Session {
                         filled: self.shape_filled,
                         style: self.shape_line_style,
                         angle: 0.0,
+                        is_marker: false,
                     },
                 };
                 self.pending = Some(Pending::Shape {
@@ -309,7 +322,7 @@ impl Session {
                     self.stroke = Some(StrokeInput {
                         points: vec![at],
                         start: at,
-                        kind: StrokeKind::Ink,
+                        kind: StrokeKind::Marker,
                         width,
                         color,
                         style: LineStyle::Solid,
@@ -332,6 +345,7 @@ impl Session {
                             filled: true,
                             style: LineStyle::Solid,
                             angle: 0.0,
+                            is_marker: true,
                         }
                     } else {
                         Ink::Ellipse {
@@ -344,6 +358,7 @@ impl Session {
                             filled: true,
                             style: LineStyle::Solid,
                             angle: 0.0,
+                            is_marker: true,
                         }
                     };
                     self.pending = Some(Pending::Shape {
@@ -607,6 +622,15 @@ impl Session {
                             a.y += dy;
                             a.patch = None;
                         }
+                        Some(Pending::StrokePatch(s)) => {
+                            s.x += dx;
+                            s.y += dy;
+                            s.patch = None;
+                        }
+                        Some(Pending::EraseStroke(e)) => {
+                            e.x += dx;
+                            e.y += dy;
+                        }
                         None => {}
                     }
                     self.editing_dirty = true;
@@ -803,6 +827,8 @@ impl Session {
                 end_cap,
                 square_tip: false,
                 is_polyline: true,
+                is_marker: false,
+                angle: 0.0,
             }));
         }
     }
@@ -992,7 +1018,14 @@ pub enum TextKey {
 fn set_pending_angle(pending: &mut Pending, angle: f64) {
     match pending {
         Pending::Shape {
-            ink: Ink::Rect { angle: a, .. } | Ink::Ellipse { angle: a, .. },
+            ink:
+                Ink::Rect { angle: a, .. }
+                | Ink::Ellipse { angle: a, .. }
+                | Ink::Stroke {
+                    angle: a,
+                    is_polyline: false,
+                    ..
+                },
             ..
         }
         | Pending::Text {
@@ -1006,6 +1039,13 @@ fn set_pending_angle(pending: &mut Pending, angle: f64) {
         Pending::Area(a) => {
             a.angle = angle;
             a.patch = None;
+        }
+        Pending::StrokePatch(s) => {
+            s.angle = angle;
+            s.patch = None;
+        }
+        Pending::EraseStroke(e) => {
+            e.angle = angle;
         }
         _ => {}
     }
@@ -1074,17 +1114,19 @@ impl Session {
         }
         match stroke.kind {
             StrokeKind::Erase => {
+                let meta = PendingEraseStroke::from_points(stroke.points.clone(), stroke.width);
                 self.save_snapshot();
                 self.ops.push(Op::Erase {
                     points: stroke.points,
                     width: stroke.width,
+                    meta: Some(meta),
                 });
                 if self.ops.len() > super::MAX_OPS {
                     self.ops.remove(0);
                     self.rebuild_ink();
                 }
             }
-            StrokeKind::Ink => {
+            StrokeKind::Ink | StrokeKind::Marker => {
                 self.push_op(Op::Ink(Ink::Stroke {
                     points: stroke.points,
                     width: stroke.width,
@@ -1094,16 +1136,20 @@ impl Session {
                     end_cap: CapStyle::None,
                     square_tip: stroke.square_tip,
                     is_polyline: false,
+                    is_marker: stroke.kind == StrokeKind::Marker,
+                    angle: 0.0,
                 }));
             }
             StrokeKind::Mosaic => {
                 let Some(base) = base else { return };
-                let meta = StrokePatch {
-                    points: Arc::new(stroke.points),
-                    width: stroke.width,
-                    effect: self.patch_effect(),
-                };
+                let mut meta = PendingStrokePatch::from_points(
+                    stroke.points,
+                    stroke.width,
+                    self.mosaic_blur,
+                    self.mosaic_strength,
+                );
                 if let Some((px, py, patch)) = compute_stroke_patch(base, &self.ink, &meta) {
+                    meta.patch = None;
                     self.push_op(Op::Patch {
                         x: px,
                         y: py,
@@ -1164,6 +1210,8 @@ impl Session {
                 outside || m.w < 4.0 || m.h < 4.0
             }
             Pending::Area(a) => a.w < 2.0 || a.h < 2.0,
+            Pending::StrokePatch(s) => s.w < 2.0 || s.h < 2.0,
+            Pending::EraseStroke(e) => e.w < 2.0 || e.h < 2.0,
             Pending::Shape { ink, .. } | Pending::Text { ink, .. } => {
                 let (x, y, w, h) = ink.bounds();
                 let outside = x + w < 0.0
@@ -1284,7 +1332,10 @@ impl Session {
 
     pub fn pending_scratch(&self) -> Option<(i32, i32, Bitmap)> {
         if let Some(stroke) = &self.stroke {
-            if stroke.kind == StrokeKind::Ink && stroke.live && !stroke.points.is_empty() {
+            if matches!(stroke.kind, StrokeKind::Ink | StrokeKind::Marker)
+                && stroke.live
+                && !stroke.points.is_empty()
+            {
                 let ink = Ink::Stroke {
                     points: stroke.points.clone(),
                     width: stroke.width,
@@ -1294,6 +1345,8 @@ impl Session {
                     end_cap: CapStyle::None,
                     square_tip: stroke.square_tip,
                     is_polyline: false,
+                    is_marker: stroke.kind == StrokeKind::Marker,
+                    angle: 0.0,
                 };
                 return render_scratch(&[ink]);
             }
@@ -1311,6 +1364,8 @@ impl Session {
                     end_cap,
                     square_tip: false,
                     is_polyline: true,
+                    is_marker: false,
+                    angle: 0.0,
                 };
                 return render_scratch(&[ink]);
             }
@@ -1323,7 +1378,7 @@ impl Session {
                 let decs = m.decorations();
                 render_scratch(&decs)
             }
-            Pending::Area(_) => None,
+            Pending::Area(_) | Pending::StrokePatch(_) | Pending::EraseStroke(_) => None,
         }
     }
 

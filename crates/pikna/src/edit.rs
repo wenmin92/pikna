@@ -13,7 +13,7 @@ use pikna_raster::{
 use crate::config::{DEFAULT_UNDO_MB, DEFAULT_UNDO_STEPS};
 use crate::i18n::{tr, tr_fmt};
 use crate::lossless::Orient;
-use crate::picture::Picture;
+use crate::picture::{AnchoredAnnotation, Picture};
 
 /// 缩放结果单边最长。
 pub const MAX_SIDE: usize = 32768;
@@ -271,6 +271,51 @@ impl EditOp {
 
     /// 对整张图（每一帧）做这步编辑，得到新图。
     pub fn apply_to(&self, pic: &Picture) -> Picture {
+        if pic.frames.len() == 1 {
+            if let EditOp::AnnotateSheet(sheet) = self {
+                let clean_pic = pic.annotation.as_ref().map_or_else(
+                    || Arc::new(pic.without_annotation()),
+                    |a| a.clean_pic.clone(),
+                );
+                let mut edited =
+                    if sheet.clear_existing && sheet.ink.is_none() && sheet.frame.is_empty() {
+                        clean_pic.without_annotation()
+                    } else {
+                        clean_pic.map_frames(|b| self.apply(b))
+                    };
+                edited.annotation = if sheet.clear_existing {
+                    None
+                } else {
+                    sheet.scene.clone().filter(|s| !s.is_empty()).map(|scene| {
+                        Arc::new(AnchoredAnnotation {
+                            clean_pic: clean_pic.clone(),
+                            scene: *scene,
+                        })
+                    })
+                };
+                edited.origin = None;
+                return edited;
+            }
+            if let Some(anchored) = &pic.annotation {
+                let dihedral = match self {
+                    EditOp::RotateLeft => Some(crate::annotate::Dihedral::RotateCcw),
+                    EditOp::RotateRight => Some(crate::annotate::Dihedral::RotateCw),
+                    EditOp::FlipH => Some(crate::annotate::Dihedral::FlipH),
+                    EditOp::FlipV => Some(crate::annotate::Dihedral::FlipV),
+                    _ => None,
+                };
+                if let Some(kind) = dihedral {
+                    let clean_pic = Arc::new(anchored.clean_pic.map_frames(|b| self.apply(b)));
+                    let mut scene = anchored.scene.clone();
+                    scene.transform_dihedral(kind);
+                    let mut edited = pic.map_frames(|b| self.apply(b));
+                    edited.origin = None;
+                    edited.annotation = (!scene.is_empty())
+                        .then(|| Arc::new(AnchoredAnnotation { clean_pic, scene }));
+                    return edited;
+                }
+            }
+        }
         let mut edited = pic.map_frames(|b| self.apply(b));
         // 旋转与翻转只挪像素（任意角度旋转正好落在 90° 的倍数上的几种也是），
         // JPEG 来源还认得出，把这一步合进去；别的编辑改了像素值，来源就此作废

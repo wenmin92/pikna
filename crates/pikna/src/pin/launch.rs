@@ -40,8 +40,21 @@ const EXIT_WAIT: Duration = Duration::from_secs(2);
 /// 进程留在错误输出里的话最多收多少字节。
 const COMPLAINT_LIMIT: u64 = 4096;
 
-/// 拉起贴图进程，交出 `pins`；窗口出现了才返回。
-pub fn start(pins: &[Pin], options: Options) -> Result<Child, String> {
+/// Launch (or reuse a running) pin host process, handing over `pins`.
+/// Returns `Ok(Some(child))` when a new host process was spawned, or `Ok(None)` when
+/// an already-running host accepted the pins over IPC.
+pub fn start(pins: &[Pin], options: Options) -> Result<Option<Child>, String> {
+    for pin in pins {
+        pin.check()?;
+    }
+    if super::ipc::try_open(pins, options) {
+        return Ok(None);
+    }
+    start_fresh(pins, options).map(Some)
+}
+
+/// Spawn a fresh pin host process directly (used when IPC confirmed none is running).
+pub(super) fn start_fresh(pins: &[Pin], options: Options) -> Result<Child, String> {
     start_with(host_command(own_exe()?), pins, options, READY_WAIT)
 }
 

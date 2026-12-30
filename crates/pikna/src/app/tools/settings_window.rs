@@ -513,7 +513,7 @@ impl App {
             | Outcome::SaveText(_)
             | Outcome::Pin(_)
             | Outcome::CopyBitmap(_)
-            | Outcome::PinBitmap(_)
+            | Outcome::PinScene { .. }
             | Outcome::SaveAnnotated
             | Outcome::Goto(_)
             | Outcome::Run(_) => {}

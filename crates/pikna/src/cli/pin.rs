@@ -28,6 +28,10 @@ pub struct Job {
     pub opacity: Option<u8>,
     pub border: Option<bool>,
     pub on_top: Option<bool>,
+    /// Toggle hide/show of all live pins (falls back to restoring the last closed pin).
+    pub toggle: bool,
+    /// Restore the most recently closed pin with all live annotations intact.
+    pub restore: bool,
 }
 
 /// `pin` 后面的参数。
@@ -41,6 +45,8 @@ pub(super) fn parse(args: &[OsString]) -> Result<Command, String> {
         opacity: None,
         border: None,
         on_top: None,
+        toggle: false,
+        restore: false,
     };
     let mut at = 0;
     let mut only_inputs = false;
@@ -83,6 +89,7 @@ pub(super) fn parse(args: &[OsString]) -> Result<Command, String> {
                 job.opacity = Some(u8::try_from(opacity).unwrap_or(100));
             }
             "-c" | "--clipboard" | "--border" | "--no-border" | "--top" | "--no-top"
+            | "--toggle" | "--restore"
                 if inline.is_some() =>
             {
                 return Err(tr_fmt!("pin：{name} 不带参数", name = name));
@@ -92,6 +99,8 @@ pub(super) fn parse(args: &[OsString]) -> Result<Command, String> {
             "--no-border" => job.border = Some(false),
             "--top" => job.on_top = Some(true),
             "--no-top" => job.on_top = Some(false),
+            "--toggle" => job.toggle = true,
+            "--restore" => job.restore = true,
             other => {
                 return Err(tr_fmt!(
                     "pin：不认识的选项“{other}”（pikna --help 看用法）",
@@ -100,7 +109,7 @@ pub(super) fn parse(args: &[OsString]) -> Result<Command, String> {
             }
         }
     }
-    if job.inputs.is_empty() && !job.clipboard {
+    if job.inputs.is_empty() && !job.clipboard && !job.toggle && !job.restore {
         return Err(
             tr("pin：没有指定要贴的图像（写文件，或者用 --clipboard 贴剪贴板里的；pikna --help 看用法）")
                 .to_string(),
@@ -133,6 +142,28 @@ fn percent(name: &str, text: &str, lo: f64, hi: f64) -> Result<f64, String> {
 
 /// 命令行的入口；返回退出码。
 pub(super) fn run(job: &Job, configured: Options) -> i32 {
+    if job.toggle {
+        return match pin::toggle_hide() {
+            Ok(()) => 0,
+            Err(why) => {
+                eprintln!("{}", tr_fmt!("pikna: 贴不出来：{why}", why = why));
+                1
+            }
+        };
+    }
+    if job.restore {
+        return match pin::restore_closed() {
+            Ok(true) => 0,
+            Ok(false) => {
+                println!("{}", tr("没有已关闭的贴图可恢复"));
+                0
+            }
+            Err(why) => {
+                eprintln!("{}", tr_fmt!("pikna: 贴不出来：{why}", why = why));
+                1
+            }
+        };
+    }
     execute(
         job,
         configured,

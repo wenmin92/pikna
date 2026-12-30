@@ -64,6 +64,8 @@ mod sorting;
 mod strip;
 mod thumbhub;
 mod tools;
+pub(crate) use tools::annotate::{popup as annotate_popup, PinAnnotate, PinOutcome};
+pub(crate) use tools::{form_key, form_mods};
 mod vector;
 mod wallpaper;
 mod welcome;
