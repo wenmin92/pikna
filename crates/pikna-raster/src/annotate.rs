@@ -8,8 +8,8 @@ use crate::{Bitmap, Fx};
 mod styled;
 pub use styled::{
     apply_output_frame, erase_ellipse, erase_ellipse_rotated, erase_rect, erase_rect_rotated,
-    magnifier_patch, masked_patch, masked_patch_box, CapStyle, CounterStyle, LineStyle,
-    OutputFrame, PatchEffect, PatchMask,
+    magnifier_patch, masked_patch, masked_patch_box, smooth_freehand, CapStyle, CounterStyle,
+    LineStyle, OutputFrame, PatchEffect, PatchMask,
 };
 
 /// 一笔标注。

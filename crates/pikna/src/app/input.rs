@@ -386,6 +386,17 @@ impl App {
             }
             // 其余的键不能拖，按下就触发
             (Button::Middle | Button::Back | Button::Forward, ElementState::Pressed) => {
+                if button == Button::Middle
+                    && self.tool.as_ref().is_some_and(|t| t.annotate_wants_ime())
+                {
+                    if let Ok(Some(txt)) = platform::clipboard::get_text(0) {
+                        if let Some(tool) = self.tool.as_mut() {
+                            tool.annotate_paste_clipboard_text(&txt);
+                            self.request_redraw();
+                        }
+                    }
+                    return;
+                }
                 self.fire(el, Trigger::Click(button, self.held()));
             }
             (Button::Middle | Button::Back | Button::Forward, ElementState::Released) => {}

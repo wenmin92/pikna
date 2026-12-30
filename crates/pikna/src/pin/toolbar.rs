@@ -749,13 +749,11 @@ impl PinToolbar {
                 };
                 if from_sub {
                     let corner_id = anno.sub_form().and_then(|f| {
-                        ["shape_rect", "mag_rect", "text_outline", "text_bg"]
-                            .into_iter()
-                            .find(|&id| {
-                                f.cell_rect_by_id(id).is_some_and(|r| {
-                                    r.contains(x, y) && x >= r.right() - 12 && y >= r.bottom() - 12
-                                })
+                        ["shape_rect", "mag_rect"].into_iter().find(|&id| {
+                            f.cell_rect_by_id(id).is_some_and(|r| {
+                                r.contains(x, y) && x >= r.right() - 12 && y >= r.bottom() - 12
                             })
+                        })
                     });
                     if let Some(id) = corner_id {
                         return BarAction::SplitPopover(id);
@@ -1044,14 +1042,16 @@ impl PinToolbar {
             Some(d) if d.is_right == is_right && d.from_sub == from_sub => self.drag.take()?,
             _ => return None,
         };
-        if d.engaged || !is_right || !from_sub {
+        if d.engaged || !is_right {
             return None;
         }
         let (x, y) = d.press_local;
-        let f = anno.sub_form()?;
-        ["shape_rect", "mag_rect", "text_outline", "text_bg"]
-            .into_iter()
-            .find(|&id| f.cell_rect_by_id(id).is_some_and(|r| r.contains(x, y)))
+        let f = if from_sub {
+            anno.sub_form()?
+        } else {
+            &anno.form
+        };
+        f.action_id_at(x, y)
     }
 
     fn update_tip(&mut self, next: Option<(TipAnchor, String)>) {

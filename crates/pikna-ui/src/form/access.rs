@@ -75,6 +75,15 @@ impl Form {
         None
     }
 
+    /// Action/dropdown id of the segment cell at window coordinate `(x, y)`, if any.
+    pub fn action_id_at(&self, x: i32, y: i32) -> Option<&'static str> {
+        let (field, flat) = self.part_at(x, y)?;
+        let Field::Segments(s) = self.fields.get(field)? else {
+            return None;
+        };
+        s.action_id(flat)
+    }
+
     pub fn selected(&self, i: usize) -> usize {
         match self.fields.get(i) {
             Some(Field::Choice(c)) => c.selected,

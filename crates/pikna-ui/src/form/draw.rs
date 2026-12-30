@@ -186,6 +186,27 @@ pub fn draw_drop_visual(
                     c.line((tip_x, cy), (bx, cy + wing), 1, color);
                     c.line((bx, cy - wing), (bx, cy + wing), 1, color);
                 }
+                pikna_raster::CapStyle::HollowDot => {
+                    let cx = tip_x + dir * 3;
+                    let sx0 = if is_start { cx + 3 } else { lx };
+                    let sx1 = if is_start { rx } else { cx - 3 };
+                    if sx1 > sx0 {
+                        c.fill_rect(sx0, cy - 1, u(sx1 - sx0), 2, color);
+                    }
+                    crate::canvas::ring(c, cx, cy, 3.3, color);
+                }
+                pikna_raster::CapStyle::HollowDiamond => {
+                    let cx = tip_x + dir * 4;
+                    let sx0 = if is_start { cx + 4 } else { lx };
+                    let sx1 = if is_start { rx } else { cx - 4 };
+                    if sx1 > sx0 {
+                        c.fill_rect(sx0, cy - 1, u(sx1 - sx0), 2, color);
+                    }
+                    c.line((cx - 4, cy), (cx, cy - 4), 1, color);
+                    c.line((cx, cy - 4), (cx + 4, cy), 1, color);
+                    c.line((cx + 4, cy), (cx, cy + 4), 1, color);
+                    c.line((cx, cy + 4), (cx - 4, cy), 1, color);
+                }
             }
         }
         DropVisual::MagConnector(kind) => {
@@ -202,11 +223,20 @@ pub fn draw_drop_visual(
                     disc(c, lx + 3, cy, 5.5, color);
                     c.fill_rect(lx + 6, cy - 1, u((rx - (lx + 6)).max(4)), 2, color);
                 }
-                _ => {
-                    // Source box + connector line (`□──`)
+                2 => {
+                    // Source box + single connector line (`□──`)
                     let b = Rect::new(lx, cy - 4, 8, 8);
                     outline(c, b, 0, 1, color);
                     c.fill_rect(b.right(), cy - 1, u((rx - b.right()).max(4)), 2, color);
+                }
+                _ => {
+                    // Source box + dual diverging callout lines (`□═[`)
+                    let b = Rect::new(lx, cy - 3, 6, 6);
+                    outline(c, b, 0, 1, color);
+                    let lx1 = rx - 2;
+                    c.line((b.right(), b.y), (lx1, cy - 5), 1, color);
+                    c.line((b.right(), b.bottom() - 1), (lx1, cy + 5), 1, color);
+                    c.fill_rect(lx1, cy - 5, 2, 11, color);
                 }
             }
         }
@@ -329,7 +359,7 @@ fn draw_corner_triangle(c: &mut Canvas, tile: Rect, color: u32) {
 }
 
 fn has_split_popover(id: &str) -> bool {
-    matches!(id, "shape_rect" | "mag_rect" | "text_outline" | "text_bg")
+    matches!(id, "shape_rect" | "mag_rect")
 }
 
 /// Draw the vivid rainbow triangle in the bottom-right corner of color
@@ -1046,6 +1076,7 @@ impl Form {
                     max,
                     value,
                     shown,
+                    square_thumb,
                     ..
                 } => {
                     let (lo, hi) = inline_slider_span(r, m);
@@ -1069,25 +1100,30 @@ impl Form {
                     }
                     let active = hovered
                         || matches!(self.drag, Some(Drag::SegSlider { field, seg, .. }) if field == i && seg == cell.seg);
-                    // Snipaste-style rounded-square thumb with 2 px accent border and white center.
+                    // Snipaste cue: rounded-square thumb in Mosaic mode; circular thumb in Blur / Magnifier mode.
                     let outer = if active { 13i32 } else { 11i32 };
                     let inner = outer - 4;
-                    c.fill_round_rect(
-                        tx - outer / 2,
-                        cy - outer / 2,
-                        u(outer),
-                        u(outer),
-                        2,
-                        accent,
-                    );
-                    c.fill_round_rect(
-                        tx - inner / 2,
-                        cy - inner / 2,
-                        u(inner),
-                        u(inner),
-                        1,
-                        0xFFFF_FFFF, // theme: semantic
-                    );
+                    if *square_thumb {
+                        c.fill_round_rect(
+                            tx - outer / 2,
+                            cy - outer / 2,
+                            u(outer),
+                            u(outer),
+                            2,
+                            accent,
+                        );
+                        c.fill_round_rect(
+                            tx - inner / 2,
+                            cy - inner / 2,
+                            u(inner),
+                            u(inner),
+                            1,
+                            0xFFFF_FFFF, // theme: semantic
+                        );
+                    } else {
+                        disc(c, tx, cy, outer as f32, accent);
+                        disc(c, tx, cy, inner as f32, 0xFFFF_FFFF); // theme: semantic
+                    }
                     let val_em = if flush {
                         ((em as f32) * 0.84).round().max(10.0) as u32
                     } else {

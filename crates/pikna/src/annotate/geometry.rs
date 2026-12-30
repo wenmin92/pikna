@@ -239,6 +239,7 @@ fn box_handles_meta(
     out
 }
 
+#[allow(dead_code)]
 /// Center `(cx, cy)` and rotation angle (if rotatable) for drawing the rotation stem line.
 pub fn rotate_stem_segment(pending: &Pending, stem: f64) -> Option<((f64, f64), (f64, f64))> {
     let stem = stem.max(12.0);
@@ -679,7 +680,13 @@ pub fn box_from_drag(
 }
 
 /// Resize a pending annotation by dragging a resize/vertex/tail/source handle to `at`.
-pub fn resize_pending(pending: &mut Pending, kind: HandleKind, at: (f64, f64), mods: GestureMods) {
+pub fn resize_pending(
+    pending: &mut Pending,
+    kind: HandleKind,
+    at: (f64, f64),
+    mods: GestureMods,
+    orig_aspect: Option<f64>,
+) {
     match (pending, kind) {
         (
             Pending::Shape {
@@ -710,21 +717,71 @@ pub fn resize_pending(pending: &mut Pending, kind: HandleKind, at: (f64, f64), m
             *tail = if dist > *radius + 3.0 { Some(at) } else { None };
         }
         (Pending::Shape { ink, .. }, HandleKind::Resize(handle)) => {
-            resize_ink(ink, handle, at, mods);
+            resize_ink(ink, handle, at, mods, orig_aspect);
         }
-        (Pending::Magnifier(m), kind) => resize_magnifier(m, kind, at, mods),
-        (Pending::Area(a), HandleKind::Resize(handle)) => resize_area(a, handle, at, mods),
+        (Pending::Magnifier(m), kind) => resize_magnifier(m, kind, at, mods, orig_aspect),
+        (Pending::Area(a), HandleKind::Resize(handle)) => {
+            resize_area(a, handle, at, mods, orig_aspect);
+        }
         (Pending::StrokePatch(s), HandleKind::Resize(handle)) => {
-            resize_stroke_patch(s, handle, at, mods);
+            resize_stroke_patch(s, handle, at, mods, orig_aspect);
         }
         (Pending::EraseStroke(e), HandleKind::Resize(handle)) => {
-            resize_erase_stroke(e, handle, at, mods);
+            resize_erase_stroke(e, handle, at, mods, orig_aspect);
         }
         _ => {}
     }
 }
 
-fn resize_ink(ink: &mut Ink, handle: usize, at: (f64, f64), mods: GestureMods) {
+/// Extract current unrotated aspect ratio `w / h` for Shift-locked proportional resizing.
+pub fn pending_aspect(pending: &Pending) -> Option<f64> {
+    let (w, h) = match pending {
+        Pending::Shape {
+            ink: Ink::Rect { w, h, .. } | Ink::Ellipse { w, h, .. },
+            ..
+        } => (*w, *h),
+        Pending::Shape {
+            ink:
+                Ink::Stroke {
+                    points,
+                    is_polyline: false,
+                    ..
+                },
+            ..
+        } => {
+            let (_, _, w, h) = stroke_unrotated_box(points);
+            (w, h)
+        }
+        Pending::Magnifier(m) => (m.w, m.h),
+        Pending::Area(a) => (a.w, a.h),
+        Pending::StrokePatch(s) => (s.w, s.h),
+        Pending::EraseStroke(e) => (e.w, e.h),
+        _ => return None,
+    };
+    (w >= 1.0 && h >= 1.0).then_some((w / h).clamp(0.05, 20.0))
+}
+
+fn constrain_aspect(anchor: (f64, f64), at: (f64, f64), aspect: f64) -> (f64, f64) {
+    let dx = at.0 - anchor.0;
+    let dy = at.1 - anchor.1;
+    let sx = if dx < 0.0 { -1.0 } else { 1.0 };
+    let sy = if dy < 0.0 { -1.0 } else { 1.0 };
+    let (adx, ady) = (dx.abs(), dy.abs());
+    let (nw, nh) = if adx >= ady * aspect {
+        (adx, adx / aspect)
+    } else {
+        (ady * aspect, ady)
+    };
+    (anchor.0 + sx * nw, anchor.1 + sy * nh)
+}
+
+fn resize_ink(
+    ink: &mut Ink,
+    handle: usize,
+    at: (f64, f64),
+    mods: GestureMods,
+    orig_aspect: Option<f64>,
+) {
     match ink {
         Ink::Line { from, to, .. } => {
             if handle == 0 {
@@ -747,7 +804,7 @@ fn resize_ink(ink: &mut Ink, handle: usize, at: (f64, f64), mods: GestureMods) {
         | Ink::Ellipse {
             x, y, w, h, angle, ..
         } => {
-            resize_box_rotated(x, y, w, h, *angle, handle, at, mods);
+            resize_box_rotated(x, y, w, h, *angle, handle, at, mods, orig_aspect);
         }
         Ink::Stroke {
             points,
@@ -760,7 +817,17 @@ fn resize_ink(ink: &mut Ink, handle: usize, at: (f64, f64), mods: GestureMods) {
             let old_y = y;
             let old_w = w.max(1e-6);
             let old_h = h.max(1e-6);
-            resize_box_rotated(&mut x, &mut y, &mut w, &mut h, *angle, handle, at, mods);
+            resize_box_rotated(
+                &mut x,
+                &mut y,
+                &mut w,
+                &mut h,
+                *angle,
+                handle,
+                at,
+                mods,
+                orig_aspect,
+            );
             let nw = w.max(4.0);
             let nh = h.max(4.0);
             for p in points.iter_mut() {
@@ -774,7 +841,13 @@ fn resize_ink(ink: &mut Ink, handle: usize, at: (f64, f64), mods: GestureMods) {
     }
 }
 
-fn resize_magnifier(m: &mut PendingMagnifier, kind: HandleKind, at: (f64, f64), mods: GestureMods) {
+fn resize_magnifier(
+    m: &mut PendingMagnifier,
+    kind: HandleKind,
+    at: (f64, f64),
+    mods: GestureMods,
+    orig_aspect: Option<f64>,
+) {
     if kind == HandleKind::MagSource {
         m.source = at;
         m.source_custom = true;
@@ -783,7 +856,15 @@ fn resize_magnifier(m: &mut PendingMagnifier, kind: HandleKind, at: (f64, f64), 
     }
     if let HandleKind::Resize(handle) = kind {
         resize_box_rotated(
-            &mut m.x, &mut m.y, &mut m.w, &mut m.h, m.angle, handle, at, mods,
+            &mut m.x,
+            &mut m.y,
+            &mut m.w,
+            &mut m.h,
+            m.angle,
+            handle,
+            at,
+            mods,
+            orig_aspect,
         );
         if !m.source_custom {
             m.source = (m.x + m.w / 2.0, m.y + m.h / 2.0);
@@ -792,9 +873,23 @@ fn resize_magnifier(m: &mut PendingMagnifier, kind: HandleKind, at: (f64, f64), 
     }
 }
 
-fn resize_area(a: &mut PendingArea, handle: usize, at: (f64, f64), mods: GestureMods) {
+fn resize_area(
+    a: &mut PendingArea,
+    handle: usize,
+    at: (f64, f64),
+    mods: GestureMods,
+    orig_aspect: Option<f64>,
+) {
     resize_box_rotated(
-        &mut a.x, &mut a.y, &mut a.w, &mut a.h, a.angle, handle, at, mods,
+        &mut a.x,
+        &mut a.y,
+        &mut a.w,
+        &mut a.h,
+        a.angle,
+        handle,
+        at,
+        mods,
+        orig_aspect,
     );
     a.patch = None;
 }
@@ -804,9 +899,18 @@ fn resize_stroke_patch(
     handle: usize,
     at: (f64, f64),
     mods: GestureMods,
+    orig_aspect: Option<f64>,
 ) {
     resize_box_rotated(
-        &mut s.x, &mut s.y, &mut s.w, &mut s.h, s.angle, handle, at, mods,
+        &mut s.x,
+        &mut s.y,
+        &mut s.w,
+        &mut s.h,
+        s.angle,
+        handle,
+        at,
+        mods,
+        orig_aspect,
     );
     s.w = s.w.max(4.0);
     s.h = s.h.max(4.0);
@@ -818,9 +922,18 @@ fn resize_erase_stroke(
     handle: usize,
     at: (f64, f64),
     mods: GestureMods,
+    orig_aspect: Option<f64>,
 ) {
     resize_box_rotated(
-        &mut e.x, &mut e.y, &mut e.w, &mut e.h, e.angle, handle, at, mods,
+        &mut e.x,
+        &mut e.y,
+        &mut e.w,
+        &mut e.h,
+        e.angle,
+        handle,
+        at,
+        mods,
+        orig_aspect,
     );
     e.w = e.w.max(4.0);
     e.h = e.h.max(4.0);
@@ -836,6 +949,7 @@ fn resize_box_rotated(
     handle: usize,
     at: (f64, f64),
     mods: GestureMods,
+    orig_aspect: Option<f64>,
 ) {
     let cx = *x + *w / 2.0;
     let cy = *y + *h / 2.0;
@@ -850,9 +964,17 @@ fn resize_box_rotated(
         let mut hx = local_at.0.abs();
         let mut hy = local_at.1.abs();
         if mods.shift && handle < 4 {
-            let side = hx.max(hy);
-            hx = side;
-            hy = side;
+            if let Some(aspect) = orig_aspect {
+                if hx >= hy * aspect {
+                    hy = hx / aspect;
+                } else {
+                    hx = hy * aspect;
+                }
+            } else {
+                let side = hx.max(hy);
+                hx = side;
+                hy = side;
+            }
         }
         match handle {
             0..=3 => {
@@ -879,7 +1001,10 @@ fn resize_box_rotated(
                 2 => (lx0, ly0),
                 _ => (lx1, ly0),
             };
-            constrain_square(opp, local_at)
+            match orig_aspect {
+                Some(aspect) => constrain_aspect(opp, local_at, aspect),
+                None => constrain_square(opp, local_at),
+            }
         } else {
             local_at
         };

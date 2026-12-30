@@ -23,6 +23,20 @@ use crate::theme::CompactTheme;
 /// Font size presets commonly offered in a compact text-size dropdown.
 pub const FONT_PRESETS: [u32; 11] = [10, 12, 14, 16, 18, 20, 24, 28, 36, 48, 72];
 
+/// Maximum visible rows in a floating `DropList` before enabling a vertical scrollbar.
+pub const DROP_MAX_VISIBLE: usize = 8;
+
+/// Initial scroll offset centering `selected` within a `DROP_MAX_VISIBLE`-row window.
+pub fn drop_initial_scroll(len: usize, selected: usize) -> usize {
+    if len <= DROP_MAX_VISIBLE {
+        0
+    } else {
+        selected
+            .saturating_sub(DROP_MAX_VISIBLE / 2)
+            .min(len - DROP_MAX_VISIBLE)
+    }
+}
+
 /// Quick mini-palette swatches shown inside `TextOutline`, `TextBg`, and `OutputMenu`.
 const MINI_SWATCHES: [u32; 10] = [
     0xFF00_0000, // theme: semantic
@@ -131,6 +145,7 @@ pub enum PopupSpec {
         anchor_id: &'static str,
         items: Vec<DropVisual>,
         selected: usize,
+        scroll: usize,
     },
     /// Compact 4×5 grid (`1..=20`) for choosing the next sequential counter number.
     CounterGrid {
@@ -145,7 +160,7 @@ pub enum PopupSpec {
         max: usize,
     },
     /// True 2D Saturation×Value gradient square + Hue strip + Alpha checkerboard slider +
-    /// eyedropper button + Hex readout + 8 custom color slots (`+` saves current).
+    /// eyedropper button + cyclable Hex/RGB/HSV readout + 8 custom color slots (`+` saves current).
     ColorPicker {
         anchor_id: &'static str,
         h: f64,
@@ -154,6 +169,8 @@ pub enum PopupSpec {
         alpha: u8,
         rgb: u32,
         custom_slots: Vec<u32>,
+        /// `0` = `#RRGGBB %`, `1` = `RGB`, `2` = `HSV`.
+        readout_mode: u8,
     },
     /// Floating popover for text outline: toggle, width spinbox, auto button, mini swatches.
     TextOutline {
@@ -197,13 +214,15 @@ pub enum PopupSpec {
 pub enum PopupAction {
     /// Picked item index in `DropList` (closes popup).
     PickDrop(&'static str, usize),
+    /// Scrolled `DropList` top visible row index (keeps popup open).
+    ScrollDrop(usize),
     /// Picked counter number `1..=20` in `CounterGrid` (closes popup).
     PickCounter(u32),
     /// Updated corner radius from slider drag/spin/wheel (keeps popup open).
     SetCornerRadius(usize),
     /// Updated HSV color from 2D SV square or Hue bar (keeps popup open).
     SetHsv(f64, f64, f64),
-    /// Updated opacity alpha (`15..=255`) from the ColorPicker alpha slider.
+    /// Updated opacity alpha (`3..=255`) from the ColorPicker alpha slider.
     SetAlpha(u8),
     /// Picked a saved custom color slot from ColorPicker.
     PickCustomSlot(u32),
@@ -211,6 +230,8 @@ pub enum PopupAction {
     SaveCustomSlot,
     /// Armed canvas eyedropper sampling from ColorPicker.
     StartEyedropper,
+    /// Cycled ColorPicker footer readout format (`#HEX` -> `RGB` -> `HSV`).
+    CycleColorReadout,
     /// Text outline popover actions.
     ToggleTextOutline,
     SetTextOutlineWidth(usize),
@@ -233,6 +254,7 @@ pub enum PopupAction {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PopupDrag {
     None,
+    DropScroll,
     CornerSlider,
     ColorSv,
     ColorHue,
@@ -267,8 +289,14 @@ impl PopupSpec {
         match self {
             PopupSpec::DropList { items, .. } => {
                 let row_h = (m.em * 2 - m.scaled(0.29).max(2)).max(m.em + m.gap);
-                let w = anchor_w.max(m.em * 4 + m.pad);
-                let h = m.gap_sm * 2 + items.len() as i32 * row_h;
+                let vis = items.len().clamp(1, DROP_MAX_VISIBLE);
+                let sb_w = if items.len() > DROP_MAX_VISIBLE {
+                    m.scaled(0.72).max(9)
+                } else {
+                    0
+                };
+                let w = anchor_w.max(m.em * 4 + m.pad + sb_w);
+                let h = m.gap_sm * 2 + vis as i32 * row_h;
                 (w as u32, h as u32)
             }
             PopupSpec::CounterGrid { .. } => {
@@ -332,11 +360,27 @@ impl PopupSpec {
 
         match self {
             PopupSpec::DropList {
-                items, selected, ..
+                items,
+                selected,
+                scroll,
+                ..
             } => {
                 let row_h = (m.em * 2 - m.scaled(0.29).max(2)).max(m.em + m.gap);
-                for (idx, visual) in items.iter().enumerate() {
-                    let r = Rect::new(2, m.gap_sm + idx as i32 * row_h, (w - 4).max(1), row_h);
+                let vis = items.len().clamp(1, DROP_MAX_VISIBLE);
+                let max_top = items.len().saturating_sub(vis);
+                let top = (*scroll).min(max_top);
+                let sb_w = if max_top > 0 {
+                    m.scaled(0.72).max(9)
+                } else {
+                    0
+                };
+                let list_w = (w - 4 - sb_w).max(1);
+                for row in 0..vis {
+                    let idx = top + row;
+                    let Some(visual) = items.get(idx) else {
+                        break;
+                    };
+                    let r = Rect::new(2, m.gap_sm + row as i32 * row_h, list_w, row_h);
                     let is_sel = idx == *selected;
                     let is_hov = hover.is_some_and(|(hx, hy)| r.contains(hx, hy));
                     if is_sel {
@@ -347,6 +391,31 @@ impl PopupSpec {
                     }
                     let area = Rect::new(r.x + 2, r.y, (r.w - 4).max(4), r.h);
                     draw_drop_visual(c, text, em_u, area, visual, k.icon);
+                }
+                if sb_w > 0 {
+                    let tr_x = w - sb_w - 2;
+                    let tr_y = m.gap_sm;
+                    let tr_h = (h - m.gap_sm * 2).max(8);
+                    let track = Rect::new(tr_x, tr_y, sb_w, tr_h);
+                    c.fill_rect(track.x, track.y, u(track.w), u(track.h), k.combo_bg);
+                    let thumb_h = ((tr_h * vis as i32) / items.len().max(1) as i32).clamp(16, tr_h);
+                    let avail = (tr_h - thumb_h).max(1);
+                    let thumb_y = tr_y + (avail * top as i32) / max_top.max(1) as i32;
+                    let thumb = Rect::new(
+                        tr_x + 2,
+                        thumb_y + 1,
+                        (sb_w - 4).max(4),
+                        (thumb_h - 2).max(6),
+                    );
+                    let hov = hover.is_some_and(|(hx, hy)| track.contains(hx, hy));
+                    c.fill_round_rect(
+                        thumb.x,
+                        thumb.y,
+                        u(thumb.w),
+                        u(thumb.h),
+                        2,
+                        if hov { k.icon } else { k.check_edge },
+                    );
                 }
             }
             PopupSpec::CounterGrid { selected, .. } => {
@@ -386,6 +455,7 @@ impl PopupSpec {
                 alpha,
                 rgb,
                 custom_slots,
+                readout_mode,
                 ..
             } => {
                 let (sv_r, hue_r, alpha_r, foot_r, slots_r) = color_picker_rects(&m, w, h);
@@ -475,16 +545,24 @@ impl PopupSpec {
                 draw_alpha_swatch(c, sw, (u32::from(*alpha) << 24) | (rgb & 0x00FF_FFFF));
                 stroke_1px(c, sw, theme.form.field_edge);
                 let pct = (f64::from(*alpha) * 100.0 / 255.0).round() as u32;
-                let hex = format!("#{} {}%", hex_digits_of(*rgb).to_ascii_uppercase(), pct);
+                let readout = match readout_mode % 3 {
+                    1 => format!("RGB {sr},{sg},{sb}"),
+                    2 => format!("HSV {:.0}°,{:.0}%,{:.0}%", hue.rem_euclid(360.0), s, v),
+                    _ => format!("#{} {}%", hex_digits_of(*rgb).to_ascii_uppercase(), pct),
+                };
+                let eye_r = eyedropper_rect(foot_r);
+                let text_em = if readout_mode % 3 == 0 { em_u } else { m.ui_em };
+                let tlh = text.line_height(text_em);
+                let max_tw = (eye_r.x - (sw.right() + m.gap_sm) - 2).max(20);
+                let shown_ro = text.ellipsize(&readout, text_em, max_tw);
                 text.draw(
                     c,
                     sw.right() + m.gap_sm,
-                    foot_r.y + (foot_r.h - lh) / 2,
-                    &hex,
-                    em_u,
+                    foot_r.y + (foot_r.h - tlh) / 2,
+                    &shown_ro,
+                    text_em,
                     theme.text,
                 );
-                let eye_r = eyedropper_rect(foot_r);
                 let eye_hov = hover.is_some_and(|(hx, hy)| eye_r.contains(hx, hy));
                 c.fill_round_rect(
                     eye_r.x,
@@ -720,15 +798,35 @@ impl PopupSpec {
         let em_u = m.em as u32;
         match self {
             PopupSpec::DropList {
-                anchor_id, items, ..
+                anchor_id,
+                items,
+                scroll,
+                ..
             } => {
                 let row_h = (m.em * 2 - m.scaled(0.29).max(2)).max(m.em + m.gap);
-                let idx = (y - m.gap_sm) / row_h;
-                if y >= m.gap_sm && idx >= 0 && (idx as usize) < items.len() {
-                    return (
-                        Some(PopupAction::PickDrop(anchor_id, idx as usize)),
-                        PopupDrag::None,
-                    );
+                let vis = items.len().clamp(1, DROP_MAX_VISIBLE);
+                let max_top = items.len().saturating_sub(vis);
+                let top = (*scroll).min(max_top);
+                if max_top > 0 {
+                    let sb_w = m.scaled(0.72).max(9);
+                    let tr_x = w - sb_w - 2;
+                    if x >= tr_x && x < w {
+                        let tr_y = m.gap_sm;
+                        let tr_h = (h - m.gap_sm * 2).max(8);
+                        let t = ((y - tr_y) as f64 / tr_h as f64).clamp(0.0, 1.0);
+                        let next = (t * max_top as f64).round() as usize;
+                        return (
+                            Some(PopupAction::ScrollDrop(next.min(max_top))),
+                            PopupDrag::DropScroll,
+                        );
+                    }
+                }
+                let row = (y - m.gap_sm) / row_h;
+                if y >= m.gap_sm && row >= 0 && (row as usize) < vis {
+                    let idx = top + row as usize;
+                    if idx < items.len() {
+                        return (Some(PopupAction::PickDrop(anchor_id, idx)), PopupDrag::None);
+                    }
                 }
                 (None, PopupDrag::None)
             }
@@ -780,6 +878,10 @@ impl PopupSpec {
                 }
                 if eyedropper_rect(foot_r).contains(x, y) {
                     return (Some(PopupAction::StartEyedropper), PopupDrag::None);
+                }
+                let sw_end = foot_r.x + (foot_r.h - 4) + m.gap_sm;
+                if foot_r.contains(x, y) && x >= sw_end && x < eyedropper_rect(foot_r).x {
+                    return (Some(PopupAction::CycleColorReadout), PopupDrag::None);
                 }
                 if slots_r.contains(x, y) {
                     let cell = (slots_r.h - 2).max(m.em);
@@ -909,6 +1011,19 @@ impl PopupSpec {
         let (x, y) = at;
         let (w, h) = size;
         match (self, drag) {
+            (PopupSpec::DropList { items, .. }, PopupDrag::DropScroll) => {
+                let vis = items.len().clamp(1, DROP_MAX_VISIBLE);
+                let max_top = items.len().saturating_sub(vis);
+                if max_top == 0 {
+                    return None;
+                }
+                let tr_y = m.gap_sm;
+                let tr_h = (h - m.gap_sm * 2).max(8);
+                let t = ((y - tr_y) as f64 / tr_h as f64).clamp(0.0, 1.0);
+                Some(PopupAction::ScrollDrop(
+                    (t * max_top as f64).round() as usize
+                ))
+            }
             (PopupSpec::CornerRadius { label, max, .. }, PopupDrag::CornerSlider) => {
                 let lw = text.width(label, m.em as u32);
                 let (lo, hi, _) = corner_parts(&m, w, h, lw);
@@ -946,6 +1061,15 @@ impl PopupSpec {
     pub fn wheel(&self, delta: i32, y: i32, em: u32) -> Option<PopupAction> {
         let m = CompactMetrics::new(em);
         match self {
+            PopupSpec::DropList { items, scroll, .. } => {
+                let vis = items.len().clamp(1, DROP_MAX_VISIBLE);
+                let max_top = items.len().saturating_sub(vis);
+                if max_top == 0 {
+                    return None;
+                }
+                let next = (*scroll as i32 - delta * 2).clamp(0, max_top as i32) as usize;
+                Some(PopupAction::ScrollDrop(next))
+            }
             PopupSpec::CornerRadius { value, max, .. } => {
                 let next = (*value as i32 + delta * 2).clamp(0, *max as i32) as usize;
                 Some(PopupAction::SetCornerRadius(next))
@@ -1035,22 +1159,22 @@ fn draw_mini_slider(c: &mut Canvas, m: &CompactMetrics, lo: i32, hi: i32, cy: i3
     }
     let outer = m.thumb_s;
     let inner = (outer - 4).max(3);
-    c.fill_round_rect(
-        tx - outer / 2,
-        cy - outer / 2,
-        u(outer),
-        u(outer),
-        m.radius_sm as usize,
-        k.accent,
-    );
-    c.fill_round_rect(
-        tx - inner / 2,
-        cy - inner / 2,
-        u(inner),
-        u(inner),
-        (m.radius_sm as usize).saturating_sub(1),
-        0xFFFF_FFFF, // theme: semantic
-    );
+    let r_out = outer as f32 / 2.0;
+    let r_in = inner as f32 / 2.0;
+    let x0 = (tx - outer / 2 - 1).max(0);
+    let y0 = (cy - outer / 2 - 1).max(0);
+    let side = (outer + 2) as usize;
+    let mut omask = vec![0u8; side * side];
+    let mut imask = vec![0u8; side * side];
+    for yy in 0..side {
+        for xx in 0..side {
+            let d = ((x0 + xx as i32 - tx) as f32).hypot((y0 + yy as i32 - cy) as f32);
+            omask[yy * side + xx] = ((r_out + 0.5 - d).clamp(0.0, 1.0) * 255.0).round() as u8;
+            imask[yy * side + xx] = ((r_in + 0.5 - d).clamp(0.0, 1.0) * 255.0).round() as u8;
+        }
+    }
+    c.blit_mask(x0, y0, side, side, &omask, k.accent);
+    c.blit_mask(x0, y0, side, side, &imask, 0xFFFF_FFFF); // theme: semantic
 }
 
 fn compact_spin_rect(m: &CompactMetrics, row: Rect) -> Rect {
@@ -1361,7 +1485,7 @@ fn slider_from_x(x: i32, lo: i32, hi: i32, min: usize, max: usize) -> usize {
 
 fn alpha_from_x(x: i32, alpha_r: Rect) -> u8 {
     let t = ((x - alpha_r.x) as f64 / (alpha_r.w - 1).max(1) as f64).clamp(0.0, 1.0);
-    (t * 255.0).round().clamp(15.0, 255.0) as u8
+    (t * 255.0).round().clamp(3.0, 255.0) as u8
 }
 
 fn sv_from_xy(x: i32, y: i32, sv_r: Rect) -> (f64, f64) {

@@ -820,6 +820,7 @@ fn chronological_z_order_mosaic_over_ink_eraser_on_patch_and_magnifier_over_ink(
         ellipse: false,
         radius: 0,
         border: false,
+        clear_content: false,
         smooth: false,
         connector: MagConnector::None,
         color: stroke_color,
@@ -1461,4 +1462,265 @@ fn annotation_scene_roundtrips_binary_codec_and_dihedral_transforms() {
     assert_eq!(rot_comp.w, orig_comp.w);
     assert_eq!(rot_comp.h, orig_comp.h);
     assert_eq!(rot_comp.px, orig_comp.px);
+}
+
+#[test]
+fn v8_independent_mosaic_blur_levels_and_marker_alpha_isolation() {
+    let mut s = Session::new((120, 90));
+    s.set_tool(Tool::Mosaic);
+    assert!(!s.mosaic_blur());
+    assert_eq!(s.mosaic_strength(), 6);
+    s.set_mosaic_strength(14);
+    assert_eq!(s.mosaic_strength(), 14);
+    s.toggle_mosaic_blur();
+    assert!(s.mosaic_blur());
+    assert_eq!(
+        s.mosaic_strength(),
+        10,
+        "blur starts at independent default 10"
+    );
+    s.set_mosaic_strength(4);
+    s.toggle_mosaic_blur();
+    assert!(!s.mosaic_blur());
+    assert_eq!(s.mosaic_strength(), 14, "mosaic remembers its own level");
+    s.toggle_mosaic_blur();
+    assert_eq!(s.mosaic_strength(), 4, "blur remembers its own level");
+
+    // Non-Marker tools share one alpha; Marker retains independent translucency.
+    s.set_tool(Tool::Shape);
+    assert_eq!(s.alpha(), 255);
+    s.set_alpha(180);
+    s.set_tool(Tool::Pen);
+    assert_eq!(s.alpha(), 180);
+    s.set_tool(Tool::Text);
+    assert_eq!(s.alpha(), 180);
+    s.set_tool(Tool::Marker);
+    assert_eq!(s.alpha(), DEFAULT_MARKER_ALPHA);
+    s.set_alpha(90);
+    s.set_tool(Tool::Line);
+    assert_eq!(s.alpha(), 180);
+    s.set_tool(Tool::Marker);
+    assert_eq!(s.alpha(), 90);
+}
+
+#[test]
+fn v8_text_defaults_font_scale_rotated_drag_select_and_annotation_text() {
+    let mut s = Session::new((200, 140));
+    let mut r = gesture::NoopRaster;
+    assert!(!s.text_outline(), "Snipaste 2.11 defaults outline OFF");
+    assert_eq!(s.font_size(), 20);
+    assert!((s.font_scale() - 4.0).abs() < 1e-4);
+    s.set_font_scale(6, &mut r);
+    assert_eq!(s.font_size(), 30);
+
+    // Insert text, rotate it, click+drag inside rotated box to select characters.
+    s.set_tool(Tool::Text);
+    s.press((40.0, 50.0), 6.0, &mut r);
+    s.text_insert("hello world", &mut r);
+    if let Some(Pending::Text {
+        ink: Ink::Text { angle, .. },
+        ..
+    }) = &mut s.pending
+    {
+        *angle = std::f64::consts::FRAC_PI_4;
+    }
+    assert_eq!(s.annotation_text().as_deref(), Some("hello world"));
+    assert!(s.text_box_transform().is_some_and(|(_, a)| a > 0.5));
+    let ((cx, cy), _) = s.text_box_transform().unwrap();
+    // Double-click center selects a word even when rotated.
+    s.press_with_mods((cx, cy), 6.0, GestureMods::default(), 2, &mut r);
+    assert!(s.text_session().and_then(|t| t.selected_text()).is_some());
+    // Triple-click selects all.
+    s.press_with_mods((cx, cy), 6.0, GestureMods::default(), 3, &mut r);
+    assert_eq!(
+        s.text_session().and_then(|t| t.selected_text()).as_deref(),
+        Some("hello world")
+    );
+}
+
+#[test]
+fn v8_counter_groups_renumber_and_undo_atomically() {
+    let b = Bitmap::from_argb(200, 140, vec![0xFFFF_FFFF; 200 * 140], true);
+    let mut s = Session::new((200, 140));
+    let mut r = gesture::NoopRaster;
+    s.set_tool(Tool::Counter);
+    for (i, x) in [30.0, 80.0, 130.0].into_iter().enumerate() {
+        s.press((x, 50.0), 6.0, &mut r);
+        s.release(&b);
+        s.finalize_with_base(&b);
+        assert_eq!(s.counter_next(), (i + 2) as u32);
+    }
+    // Select badge #2 and increment it -> #2 becomes #3, #3 becomes #4.
+    s.press((80.0, 50.0), 8.0, &mut r);
+    assert!(s.adjust_selected_counter(1, &mut r));
+    let nums: Vec<(u32, u32)> = s
+        .ops
+        .iter()
+        .filter_map(|op| match op {
+            Op::Ink(Ink::Counter { number, group, .. }) => Some((*group, *number)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(nums, vec![(0, 1), (0, 3), (0, 4)]);
+    // Restart group at badge #2 -> badge #2 becomes (1, 1), badge #3 becomes (1, 2).
+    assert!(s.restart_selected_counter_group(&mut r));
+    let nums_after: Vec<(u32, u32)> = s
+        .ops
+        .iter()
+        .filter_map(|op| match op {
+            Op::Ink(Ink::Counter { number, group, .. }) => Some((*group, *number)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(nums_after, vec![(0, 1), (1, 1), (1, 2)]);
+    // Single undo rolls back the entire restart_selected_counter_group atomically!
+    assert!(s.undo_with_base(Some(&b)));
+    let nums_undo: Vec<(u32, u32)> = s
+        .ops
+        .iter()
+        .filter_map(|op| match op {
+            Op::Ink(Ink::Counter { number, group, .. }) => Some((*group, *number)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(nums_undo, vec![(0, 1), (0, 3), (0, 4)]);
+}
+
+#[test]
+fn v8_shift_move_axis_lock_aspect_resize_and_freehand_continuous_draw() {
+    let b = Bitmap::from_argb(200, 160, vec![0xFFFF_FFFF; 200 * 160], true);
+    let mut s = Session::new((200, 160));
+    let mut r = gesture::NoopRaster;
+    // Draw a 100x40 rect (aspect 2.5:1) at (20, 20).
+    s.set_tool(Tool::Shape);
+    s.press((20.0, 20.0), 6.0, &mut r);
+    s.drag_to((120.0, 60.0), 100.0);
+    s.release(&b);
+
+    // Shift+Drag move locks strictly to dominant axis (horizontal).
+    let init_aspect = match &s.pending {
+        Some(Pending::Shape {
+            ink: Ink::Rect { w, h, .. },
+            ..
+        }) => *w / *h,
+        _ => panic!("expected pending rect"),
+    };
+    s.press((40.0, 20.0), 6.0, &mut r);
+    s.drag_to_with_mods(
+        (70.0, 32.0),
+        32.0,
+        GestureMods {
+            shift: true,
+            ..GestureMods::default()
+        },
+        &mut r,
+    );
+    s.release(&b);
+    if let Some(Pending::Shape {
+        ink: Ink::Rect { x, y, w, h, .. },
+        ..
+    }) = &s.pending
+    {
+        assert!((*x - 50.0).abs() < 1e-4, "expected x=50, got {x}");
+        assert!(
+            (*y - 20.0).abs() < 1e-4,
+            "Shift move must lock y=20, got {y}"
+        );
+        assert!((*w / *h - init_aspect).abs() < 1e-3);
+    } else {
+        panic!("expected pending rect");
+    }
+
+    // Shift+Drag bottom-right corner resize preserves original aspect ratio.
+    s.press((150.0, 60.0), 8.0, &mut r);
+    s.drag_to_with_mods(
+        (200.0, 120.0),
+        80.0,
+        GestureMods {
+            shift: true,
+            ..GestureMods::default()
+        },
+        &mut r,
+    );
+    s.release(&b);
+    if let Some(Pending::Shape {
+        ink: Ink::Rect { w, h, .. },
+        ..
+    }) = &s.pending
+    {
+        assert!(
+            (*w / *h - init_aspect).abs() < 0.02,
+            "Shift resize must keep original aspect ratio {init_aspect}, got {w}x{h}"
+        );
+    }
+    s.finalize_with_base(&b);
+
+    // Continuous freehand Pen draw over the existing rect edge draws a new stroke without moving rect.
+    s.set_tool(Tool::Pen);
+    let before_ops = s.ops.len();
+    s.press((50.0, 20.0), 6.0, &mut r);
+    s.drag_to((90.0, 80.0), 70.0);
+    s.release(&b);
+    assert_eq!(
+        s.ops.len(),
+        before_ops + 1,
+        "dragging Pen over rect must add stroke"
+    );
+
+    // Plain click (no drag) on the rect edge (away from the Pen stroke) still selects the rect (`tap_select`).
+    s.press((80.0, 20.0), 6.0, &mut r);
+    s.release(&b);
+    assert!(matches!(
+        s.pending,
+        Some(Pending::Shape {
+            ink: Ink::Rect { .. },
+            ..
+        })
+    ));
+}
+
+#[test]
+fn v8_magnifier_clear_content_and_two_line_box_connector() {
+    let white = Bitmap::from_argb(120, 90, vec![0xFFFF_FFFF; 120 * 90], true);
+    let red = 0xFFFF_0000;
+    let mut s = Session::new((120, 90));
+    let mut r = gesture::NoopRaster;
+    s.set_tool(Tool::Line);
+    s.press((10.0, 30.0), 4.0, &mut r);
+    s.drag_to((40.0, 30.0), 30.0);
+    s.release(&white);
+    s.finalize_with_base(&white);
+
+    s.set_tool(Tool::Magnifier);
+    assert!(s.mag_clear_content());
+    let mag_clear = PendingMagnifier {
+        x: 68.0,
+        y: 42.0,
+        w: 40.0,
+        h: 36.0,
+        source: (22.0, 30.0),
+        zoom: 2.0,
+        ellipse: false,
+        radius: 0,
+        border: true,
+        clear_content: true,
+        smooth: false,
+        connector: MagConnector::TwoLineBox,
+        color: red,
+        width: 2,
+        angle: 0.0,
+        anchor: (68.0, 42.0),
+        drawing: false,
+        source_custom: true,
+        patch: None,
+    };
+    let decs = mag_clear.decorations();
+    // Source box + 2 callout lines + lens border = 4 decorations.
+    assert_eq!(decs.len(), 4);
+    let (_, _, patch) = compute_magnifier_patch(&white, &s.ink, &mag_clear).unwrap();
+    // With clear_content=true, center pixel samples clean white base (ignoring red line).
+    assert_eq!(
+        patch.px[(patch.h / 2) * patch.w + (patch.w / 2)],
+        0xFFFF_FFFF
+    );
 }

@@ -77,6 +77,7 @@ const MENU_HIDE_ALL: u32 = 9;
 const MENU_RESTORE: u32 = 10;
 const MENU_CLOSE: u32 = 11;
 const MENU_DESTROY: u32 = 12;
+const MENU_COPY_TEXT: u32 = 13;
 
 pub fn serve(args: &[OsString]) -> Option<i32> {
     if args.first().map(OsString::as_os_str) != Some(OsStr::new(HOST)) {
@@ -395,7 +396,8 @@ impl Host {
             return;
         };
         let has_anno = shown.anno.has_annotations();
-        let entries = [
+        let has_text = shown.anno.annotation_text().is_some();
+        let mut entries = vec![
             MenuEntry::Item {
                 id: MENU_ANNOTATE,
                 label: Cow::Owned(format!("{}\tSpace", tr("标注"))),
@@ -415,6 +417,16 @@ impl Host {
                 checked: false,
                 enabled: true,
             },
+        ];
+        if has_text {
+            entries.push(MenuEntry::Item {
+                id: MENU_COPY_TEXT,
+                label: Cow::Borrowed(tr("复制标注文字")),
+                checked: false,
+                enabled: true,
+            });
+        }
+        entries.extend([
             MenuEntry::Item {
                 id: MENU_SAVE,
                 label: Cow::Owned(format!("{}\tCtrl+S", tr("另存为…"))),
@@ -471,7 +483,7 @@ impl Host {
                 checked: false,
                 enabled: true,
             },
-        ];
+        ]);
         self.active_menu = Some(id);
         self.menu.open(
             el,
@@ -497,6 +509,15 @@ impl Host {
             MENU_COPY => {
                 if let Some(s) = self.pins.get(&id) {
                     s.copy(false);
+                }
+                Act::Stay
+            }
+            MENU_COPY_TEXT => {
+                if let Some(s) = self.pins.get(&id) {
+                    if let Some(txt) = s.anno.annotation_text() {
+                        let owner = platform::native_handle(&s.window);
+                        let _ = clipboard::put_text(owner, &txt);
+                    }
                 }
                 Act::Stay
             }
@@ -609,7 +630,7 @@ impl ApplicationHandler<PinEvent> for Host {
                     shown.anno.hover_more(open);
                 }
                 BarAction::SplitPopover(btn_id) => {
-                    shown.anno.open_split_popover(btn_id);
+                    shown.anno.right_click_bar_id(btn_id);
                 }
             }
             self.toolbar_dirty = true;
@@ -1290,11 +1311,28 @@ impl Shown {
                     self.window.request_redraw();
                 }
                 (MouseButton::Right, ElementState::Pressed) => {
-                    self.anno.right_click();
+                    let consumed = self.anno.right_click();
                     self.sync_ime();
                     self.window.request_redraw();
+                    if !consumed {
+                        if let Ok(origin) = self.window.outer_position() {
+                            return Act::OpenMenu((
+                                origin.x + self.cursor.0.round() as i32,
+                                origin.y + self.cursor.1.round() as i32,
+                            ));
+                        }
+                    }
                 }
-                (MouseButton::Middle, ElementState::Pressed) => self.reset(self.cursor),
+                (MouseButton::Middle, ElementState::Pressed) => {
+                    if self.anno.wants_ime() {
+                        if let Ok(Some(txt)) = clipboard::get_text(0) {
+                            self.anno.paste_clipboard_text(&txt);
+                            self.window.request_redraw();
+                        }
+                    } else {
+                        self.reset(self.cursor);
+                    }
+                }
                 _ => {}
             }
             return Act::Stay;

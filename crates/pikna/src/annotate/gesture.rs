@@ -16,15 +16,38 @@ use super::{
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum Gesture {
     None,
-    Drawing { last: (f64, f64) },
-    Stroking,
+    Drawing {
+        last: (f64, f64),
+    },
+    Stroking {
+        tap_select: Option<usize>,
+    },
     MaybePoly,
-    Moving { last: (f64, f64), cloned: bool },
-    Resizing { handle: HandleKind },
-    Rotating { center: (f64, f64) },
-    ScalingText { start_dist: f64, start_size: u32 },
-    CounterPlacing { start: (f64, f64) },
-    AreaDrag { last: (f64, f64) },
+    Moving {
+        start: (f64, f64),
+        applied: (f64, f64),
+        cloned: bool,
+    },
+    Resizing {
+        handle: HandleKind,
+        orig_aspect: Option<f64>,
+    },
+    Rotating {
+        center: (f64, f64),
+    },
+    ScalingText {
+        start_dist: f64,
+        start_size: u32,
+    },
+    CounterPlacing {
+        start: (f64, f64),
+    },
+    AreaDrag {
+        last: (f64, f64),
+    },
+    TextSelecting {
+        anchor: usize,
+    },
 }
 
 impl Session {
@@ -164,7 +187,11 @@ impl Session {
                     }
                 }
                 Hit::Handle(kind) => {
-                    self.gesture = Gesture::Resizing { handle: kind };
+                    let orig_aspect = self.pending.as_ref().and_then(geometry::pending_aspect);
+                    self.gesture = Gesture::Resizing {
+                        handle: kind,
+                        orig_aspect,
+                    };
                     return true;
                 }
                 Hit::Body => {
@@ -173,6 +200,8 @@ impl Session {
                             Ink::Text {
                                 x,
                                 y,
+                                w,
+                                h,
                                 size,
                                 font_family,
                                 angle,
@@ -186,11 +215,27 @@ impl Session {
                             *editing = true;
                             raster.set_font_family(*font_family);
                             session.update_metrics(*size, raster);
-                            let (lx, ly) = (at.0 - *x as f64, at.1 - *y as f64);
-                            if angle.abs() < 0.05 {
-                                session.set_caret_from_rel(lx, ly, *size);
+                            let tw = (*w as f64).max(f64::from(*size) * 0.6);
+                            let th = (*h as f64).max(f64::from(*size) * 1.25);
+                            let cx = *x as f64 + tw / 2.0;
+                            let cy = *y as f64 + th / 2.0;
+                            let (lx, ly) = if angle.abs() >= 1e-4 {
+                                let loc = geometry::unrotate_local(at.0, at.1, cx, cy, *angle);
+                                (loc.0 + tw / 2.0, loc.1 + th / 2.0)
+                            } else {
+                                (at.0 - session.anchor.0, at.1 - session.anchor.1)
+                            };
+                            if clicks >= 3 {
+                                session.select_all();
+                                self.gesture = Gesture::None;
+                            } else if clicks == 2 {
+                                let idx = session.index_from_rel(lx, ly, *size);
+                                session.select_word_at(idx);
+                                self.gesture = Gesture::None;
+                            } else {
+                                let anchor = session.set_caret_from_rel(lx, ly, *size);
+                                self.gesture = Gesture::TextSelecting { anchor };
                             }
-                            self.gesture = Gesture::None;
                             return true;
                         }
                     }
@@ -207,14 +252,16 @@ impl Session {
                             }
                             self.rebuild_ink_with_base(base);
                             self.gesture = Gesture::Moving {
-                                last: at,
+                                start: at,
+                                applied: (0.0, 0.0),
                                 cloned: true,
                             };
                             return true;
                         }
                     }
                     self.gesture = Gesture::Moving {
-                        last: at,
+                        start: at,
+                        applied: (0.0, 0.0),
                         cloned: false,
                     };
                     return true;
@@ -225,32 +272,54 @@ impl Session {
             }
         }
 
-        // Re-select any existing annotation (`二次编辑`) when clicking directly on it.
+        // Continuous freehand tools (Pen / freehand Marker / Mosaic / Eraser) never
+        // accidentally drag an older stroke when starting a new stroke over it; a plain
+        // click without drag still re-selects the item underneath (`tap_select`).
+        let is_freehand_draw = self.tool_active
+            && !mods.ctrl
+            && clicks < 2
+            && matches!(
+                self.tool,
+                Tool::Pen | Tool::Marker | Tool::Mosaic | Tool::Eraser
+            )
+            && match self.tool {
+                Tool::Pen => true,
+                Tool::Marker => self.marker_area == BrushArea::Freehand,
+                Tool::Mosaic => self.mosaic_area == BrushArea::Freehand,
+                Tool::Eraser => self.eraser_area == BrushArea::Freehand,
+                _ => false,
+            };
+        let mut tap_select = None;
         if self.poly.is_none() {
             if let Some(idx) = self.hit_scene_op(at, tol, mods, clicks) {
-                self.lift_op_with_base(idx, base);
-                if let Some(Pending::Text {
-                    ink:
-                        Ink::Text {
-                            size, font_family, ..
-                        },
-                    session,
-                    editing,
-                }) = &mut self.pending
-                {
-                    raster.set_font_family(*font_family);
-                    session.update_metrics(*size, raster);
-                    if clicks >= 2 {
-                        *editing = true;
-                        self.gesture = Gesture::None;
-                        return true;
+                if is_freehand_draw && self.tool != Tool::Eraser {
+                    tap_select = Some(idx);
+                } else if !is_freehand_draw {
+                    self.lift_op_with_base(idx, base);
+                    if let Some(Pending::Text {
+                        ink:
+                            Ink::Text {
+                                size, font_family, ..
+                            },
+                        session,
+                        editing,
+                    }) = &mut self.pending
+                    {
+                        raster.set_font_family(*font_family);
+                        session.update_metrics(*size, raster);
+                        if clicks >= 2 {
+                            *editing = true;
+                            self.gesture = Gesture::None;
+                            return true;
+                        }
                     }
+                    self.gesture = Gesture::Moving {
+                        start: at,
+                        applied: (0.0, 0.0),
+                        cloned: false,
+                    };
+                    return true;
                 }
-                self.gesture = Gesture::Moving {
-                    last: at,
-                    cloned: false,
-                };
-                return true;
             }
         }
 
@@ -314,7 +383,7 @@ impl Session {
                     square_tip: false,
                     live: false,
                 });
-                self.gesture = Gesture::Stroking;
+                self.gesture = Gesture::Stroking { tap_select };
             }
             Tool::Marker => match self.marker_area {
                 BrushArea::Freehand => {
@@ -329,7 +398,7 @@ impl Session {
                         square_tip: self.marker_square_tip,
                         live: false,
                     });
-                    self.gesture = Gesture::Stroking;
+                    self.gesture = Gesture::Stroking { tap_select };
                 }
                 BrushArea::Rect | BrushArea::Ellipse => {
                     let (color, width) = self.params();
@@ -382,7 +451,7 @@ impl Session {
                         square_tip: false,
                         live: false,
                     });
-                    self.gesture = Gesture::Stroking;
+                    self.gesture = Gesture::Stroking { tap_select };
                 }
                 BrushArea::Rect | BrushArea::Ellipse => {
                     let kind = match (self.mosaic_blur, self.mosaic_area) {
@@ -439,6 +508,7 @@ impl Session {
                     color: self.color(),
                     style: self.counter_style,
                     number,
+                    group: self.counter_group,
                     label_cov: Arc::new(label_cov),
                     label_w,
                     label_h,
@@ -467,6 +537,7 @@ impl Session {
                     ellipse: self.mag_ellipse,
                     radius: self.mag_corner_radius,
                     border: self.mag_border,
+                    clear_content: self.mag_clear_content,
                     smooth: self.mag_smooth,
                     width,
                     color,
@@ -490,7 +561,7 @@ impl Session {
                         square_tip: false,
                         live: false,
                     });
-                    self.gesture = Gesture::Stroking;
+                    self.gesture = Gesture::Stroking { tap_select: None };
                 }
                 BrushArea::Rect => {
                     self.area_wire = Some((AreaWireKind::EraseRect, at, at));
@@ -570,7 +641,36 @@ impl Session {
                 }
                 self.gesture = Gesture::Drawing { last: at };
             }
-            Gesture::Stroking => self.extend_stroke(at, screen_moved, mods),
+            Gesture::Stroking { .. } => self.extend_stroke(at, screen_moved, mods),
+            Gesture::TextSelecting { anchor } => {
+                if let Some(Pending::Text {
+                    ink:
+                        Ink::Text {
+                            x,
+                            y,
+                            w,
+                            h,
+                            size,
+                            angle,
+                            ..
+                        },
+                    session,
+                    editing: true,
+                }) = &mut self.pending
+                {
+                    let tw = (*w as f64).max(f64::from(*size) * 0.6);
+                    let th = (*h as f64).max(f64::from(*size) * 1.25);
+                    let cx = *x as f64 + tw / 2.0;
+                    let cy = *y as f64 + th / 2.0;
+                    let (lx, ly) = if angle.abs() >= 1e-4 {
+                        let loc = geometry::unrotate_local(at.0, at.1, cx, cy, *angle);
+                        (loc.0 + tw / 2.0, loc.1 + th / 2.0)
+                    } else {
+                        (at.0 - session.anchor.0, at.1 - session.anchor.1)
+                    };
+                    session.set_sel_from_rel(anchor, lx, ly, *size);
+                }
+            }
             Gesture::MaybePoly => {
                 if screen_moved > CLICK_SLOP {
                     let from = self.poly_press.take().unwrap_or(at);
@@ -598,8 +698,20 @@ impl Session {
                     self.gesture = Gesture::Drawing { last: at };
                 }
             }
-            Gesture::Moving { last, cloned } => {
-                let (dx, dy) = (at.0 - last.0, at.1 - last.1);
+            Gesture::Moving {
+                start,
+                applied,
+                cloned,
+            } => {
+                let (mut tot_x, mut tot_y) = (at.0 - start.0, at.1 - start.1);
+                if mods.shift {
+                    if tot_x.abs() >= tot_y.abs() {
+                        tot_y = 0.0;
+                    } else {
+                        tot_x = 0.0;
+                    }
+                }
+                let (dx, dy) = (tot_x - applied.0, tot_y - applied.1);
                 if dx != 0.0 || dy != 0.0 {
                     match &mut self.pending {
                         Some(Pending::Shape { ink, .. }) => {
@@ -635,11 +747,18 @@ impl Session {
                     }
                     self.editing_dirty = true;
                 }
-                self.gesture = Gesture::Moving { last: at, cloned };
+                self.gesture = Gesture::Moving {
+                    start,
+                    applied: (tot_x, tot_y),
+                    cloned,
+                };
             }
-            Gesture::Resizing { handle } => {
+            Gesture::Resizing {
+                handle,
+                orig_aspect,
+            } => {
                 if let Some(pending) = &mut self.pending {
-                    geometry::resize_pending(pending, handle, at, mods);
+                    geometry::resize_pending(pending, handle, at, mods, orig_aspect);
                     self.editing_dirty = true;
                 }
             }
@@ -755,7 +874,19 @@ impl Session {
                 }
                 self.gesture = Gesture::None;
             }
-            Gesture::Stroking => self.end_stroke(Some(base)),
+            Gesture::Stroking { tap_select } => {
+                let was_live = self.stroke.as_ref().is_some_and(|s| s.live);
+                self.end_stroke(Some(base));
+                if !was_live {
+                    if let Some(idx) = tap_select {
+                        self.lift_op_with_base(idx, Some(base));
+                    }
+                }
+                self.gesture = Gesture::None;
+            }
+            Gesture::TextSelecting { .. } => {
+                self.gesture = Gesture::None;
+            }
             Gesture::MaybePoly => {
                 if let Some(at) = self.poly_press.take() {
                     self.poly.get_or_insert_with(Vec::new).push(at);
@@ -783,17 +914,17 @@ impl Session {
     }
 
     #[cfg(test)]
-    pub fn right_click(&mut self) {
-        self.right_click_inner(None);
+    pub fn right_click(&mut self) -> bool {
+        self.right_click_inner(None)
     }
 
     /// Right-click with access to the base image so pending Mosaic/Blur areas
-    /// composite cleanly into `self.ink` on commit.
-    pub fn right_click_with_base(&mut self, base: &Bitmap) {
-        self.right_click_inner(Some(base));
+    /// composite cleanly into `self.ink` on commit. Returns `false` if already idle.
+    pub fn right_click_with_base(&mut self, base: &Bitmap) -> bool {
+        self.right_click_inner(Some(base))
     }
 
-    fn right_click_inner(&mut self, base: Option<&Bitmap>) {
+    fn right_click_inner(&mut self, base: Option<&Bitmap>) -> bool {
         if self.stroke.is_some()
             || self.poly.is_some()
             || self.area_wire.is_some()
@@ -802,8 +933,12 @@ impl Session {
             self.cancel_stroke();
             self.end_poly();
             self.finalize_with_base_opt(base);
+            true
         } else if self.tool_active {
             self.deselect_tool();
+            true
+        } else {
+            false
         }
     }
 
@@ -994,7 +1129,7 @@ impl Session {
 }
 
 #[cfg(test)]
-struct NoopRaster;
+pub(super) struct NoopRaster;
 #[cfg(test)]
 impl TextRaster for NoopRaster {
     fn rasterize(&mut self, _text: &str, _size: u32) -> Option<(Vec<u8>, usize, usize, i32, i32)> {
@@ -1127,8 +1262,17 @@ impl Session {
                 }
             }
             StrokeKind::Ink | StrokeKind::Marker => {
+                let raw: Vec<(f32, f32)> = stroke
+                    .points
+                    .iter()
+                    .map(|&(x, y)| (x as f32, y as f32))
+                    .collect();
+                let smoothed: Vec<(f64, f64)> = pikna_raster::smooth_freehand(&raw)
+                    .into_iter()
+                    .map(|(x, y)| (f64::from(x), f64::from(y)))
+                    .collect();
                 self.push_op(Op::Ink(Ink::Stroke {
-                    points: stroke.points,
+                    points: smoothed,
                     width: stroke.width,
                     color: stroke.color,
                     style: stroke.style,
@@ -1314,6 +1458,7 @@ impl Session {
         }
     }
 
+    #[allow(dead_code)]
     pub fn pending_rotate_stem(&self, stem: f64) -> Option<((f64, f64), (f64, f64))> {
         geometry::rotate_stem_segment(self.pending.as_ref()?, stem)
     }
@@ -1430,6 +1575,10 @@ fn grow_shape(ink: &mut Ink, at: (f64, f64), anchor: (f64, f64), mods: GestureMo
         }
         _ => {}
     }
+}
+
+pub(super) fn render_scratch_pub(inks: &[Ink]) -> Option<(i32, i32, Bitmap)> {
+    render_scratch(inks)
 }
 
 fn render_scratch(inks: &[Ink]) -> Option<(i32, i32, Bitmap)> {

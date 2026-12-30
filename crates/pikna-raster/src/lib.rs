@@ -24,7 +24,8 @@ pub use annotate::{
     annotate_sheet, annotate_sheet_framed, apply_output_frame, auto_outline, dilated,
     erase_ellipse, erase_ellipse_rotated, erase_line, erase_rect, erase_rect_rotated,
     magnifier_patch, masked_patch, masked_patch_box, mosaic_region, outline_radius, rect_between,
-    Annotation, CapStyle, CounterStyle, LineStyle, OutputFrame, PatchEffect, PatchMask,
+    smooth_freehand, Annotation, CapStyle, CounterStyle, LineStyle, OutputFrame, PatchEffect,
+    PatchMask,
 };
 pub use color::{Curve, ToSrgb};
 pub use difference::difference;

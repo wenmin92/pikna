@@ -2770,7 +2770,8 @@ curl 出了错（退出码 {code}）	curl failed (exit code {code})
 粗细 {px} px（滚轮调整）	Width {px} px (scroll to adjust)
 当前颜色 #{hex} {pct}%（点击调色 / 滚轮不透明度 / C 换色）	Current color #{hex} {pct}% (click for picker / wheel opacity / C cycle)
 矩形 (Tab) · 圆角 {rad} px（再点/滚轮调整）	Rectangle (Tab) · Radius {rad} px (click again / scroll)
-实心填充	Filled
+矩形填充	Filled rectangle
+椭圆填充	Filled ellipse
 线型：{name} (L / 滚轮)	Line style: {name} (L / Wheel)
 开关箭头	Toggle arrow
 开/关箭头	Toggle arrow
@@ -2782,13 +2783,15 @@ curl 出了错（退出码 {code}）	curl failed (exit code {code})
 椭圆区域	Ellipse area
 切换马赛克 / 模糊 (M) · 强度 {lvl}/20（滚轮调整）	Toggle mosaic / blur (M) · Strength {lvl}/20 (scroll)
 强度 {lvl}/20（拖动或滚轮调整）	Strength {lvl}/20 (drag or scroll)
-字号 {sz} px ([ ] / 滚轮)	Font size {sz} px ([ ] / Wheel)
+字体缩放 {sc} ([ ] / 滚轮)	Font scale {sc} ([ ] / Wheel)
 粗体	Bold
 斜体	Italic
 文字描边	Text outline
-文字描边（再点调样式）	Text outline (click again for style)
+右键设样式	Right-click for style
 背景色块	Background box
-背景色块（再点调样式）	Background box (click again for style)
+空心圆点	Hollow dot
+空心菱形	Hollow diamond
+双线+框	Dual lines + box
 字体：{name}（滚轮切换）	Font: {name} (scroll to switch)
 圆标大小 {sc}/20（+ - / 滚轮）	Badge size {sc}/20 (+ - / Wheel)
 切换像素平滑	Toggle smooth scaling
@@ -2800,13 +2803,13 @@ curl 出了错（退出码 {code}）	curl failed (exit code {code})
 大小/序号	Size / Number
 形状/边框/平滑/连线	Shape / Border / Smooth / Link
 像素放大镜	Pixel loupe
-下一个序号 #{num} ([ ] / 滚轮)	Next number #{num} ([ ] / Wheel)
+复制标注文字	Copy annotation text
 实心圆标	Filled circle
 双环圆标	Double ring
 描边圆标	Outline circle
 矩形放大镜 (Tab) · 圆角 {rad} px（再点/滚轮调整）	Rect magnifier (Tab) · Radius {rad} px (click again / scroll)
 圆形放大镜	Circle magnifier
-放大镜边框	Magnifier border
+清除区域内容	Clear content
 放大倍率 {zoom}× ([ ] / 拖动 / 滚轮)	Zoom {zoom}× ([ ] / drag / scroll)
 指示连线：{name} (L / 滚轮)	Connector: {name} (L / Wheel)
 矩形擦除	Rectangle eraser

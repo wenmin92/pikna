@@ -272,8 +272,8 @@ impl TextSession {
         }
     }
 
-    /// Position the caret by clicking at offset `(rel_x, rel_y)` relative to `anchor`.
-    pub fn set_caret_from_rel(&mut self, rel_x: f64, rel_y: f64, font_size: u32) {
+    /// Map pointer offset `(rel_x, rel_y)` relative to `anchor` to a character index.
+    pub fn index_from_rel(&self, rel_x: f64, rel_y: f64, font_size: u32) -> usize {
         let breaks = line_breaks(&self.text);
         let line_h = self.line_height(font_size);
         let line_idx = (rel_y / line_h).floor().max(0.0) as usize;
@@ -288,8 +288,43 @@ impl TextSession {
                 break;
             }
         }
+        best
+    }
+
+    /// Position the caret by clicking at offset `(rel_x, rel_y)` relative to `anchor`.
+    pub fn set_caret_from_rel(&mut self, rel_x: f64, rel_y: f64, font_size: u32) -> usize {
+        let best = self.index_from_rel(rel_x, rel_y, font_size);
         self.caret = best;
         self.sel = None;
+        best
+    }
+
+    /// Extend text selection from `anchor` to pointer offset `(rel_x, rel_y)`.
+    pub fn set_sel_from_rel(&mut self, anchor: usize, rel_x: f64, rel_y: f64, font_size: u32) {
+        let idx = self.index_from_rel(rel_x, rel_y, font_size);
+        let a = anchor.min(self.text.len());
+        self.caret = idx;
+        self.sel = (idx != a).then_some(a);
+    }
+
+    /// Select the word containing character index `idx` (double-click).
+    pub fn select_word_at(&mut self, idx: usize) {
+        if self.text.is_empty() {
+            return;
+        }
+        let i = idx.min(self.text.len() - 1);
+        let is_word = |c: char| c.is_alphanumeric() || c == '_';
+        let kind = is_word(self.text[i]);
+        let mut lo = i;
+        while lo > 0 && is_word(self.text[lo - 1]) == kind && self.text[lo - 1] != '\n' {
+            lo -= 1;
+        }
+        let mut hi = i + 1;
+        while hi < self.text.len() && is_word(self.text[hi]) == kind && self.text[hi] != '\n' {
+            hi += 1;
+        }
+        self.sel = (hi > lo).then_some(lo);
+        self.caret = hi;
     }
 
     pub fn set_preedit(&mut self, s: &str) {

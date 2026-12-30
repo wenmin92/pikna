@@ -656,7 +656,7 @@ impl App {
                 // Check 1-click bottom-right `▾` split-popover corner first.
                 let corner_id = self.tool.as_ref().and_then(|t| {
                     let f = t.annotate_sub_form()?;
-                    for id in ["shape_rect", "mag_rect", "text_outline", "text_bg"] {
+                    for id in ["shape_rect", "mag_rect"] {
                         if let Some(r) = f.cell_rect_by_id(id) {
                             if r.contains(x, y) && x >= r.right() - 12 && y >= r.bottom() - 12 {
                                 return Some(id);
@@ -874,22 +874,27 @@ impl App {
         if d.engaged {
             return true;
         }
-        // Right-click (without drag) on a split-popover toggle opens its popover directly.
-        if is_right && from_sub {
+        // Right-click (without drag) on a bar button opens its configuration popover directly.
+        if is_right {
             let (x, y) = d.press_local;
             let hit_id = self.tool.as_ref().and_then(|t| {
-                let f = t.annotate_sub_form()?;
-                ["shape_rect", "mag_rect", "text_outline", "text_bg"]
-                    .into_iter()
-                    .find(|&id| f.cell_rect_by_id(id).is_some_and(|r| r.contains(x, y)))
+                let f = if from_sub {
+                    t.annotate_sub_form()?
+                } else {
+                    &t.form
+                };
+                f.action_id_at(x, y)
             });
             if let Some(id) = hit_id {
-                if let Some(tool) = self.tool.as_mut() {
-                    tool.annotate_open_split_popover(id);
+                let opened = self
+                    .tool
+                    .as_mut()
+                    .is_some_and(|tool| tool.annotate_right_click_bar_id(id));
+                if opened {
+                    self.request_redraw();
+                    self.redraw_tool_window_later();
+                    self.redraw_tool_sub_window();
                 }
-                self.request_redraw();
-                self.redraw_tool_window_later();
-                self.redraw_tool_sub_window();
             }
         }
         false

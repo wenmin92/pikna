@@ -850,7 +850,7 @@ fn write_op(out: &mut impl Write, op: &Op) -> io::Result<()> {
                 write_f64(out, m.zoom)?;
                 write_u8(out, u8::from(m.ellipse))?;
                 write_u32(out, m.radius as u32)?;
-                write_u8(out, u8::from(m.border))?;
+                write_u8(out, u8::from(m.border) | (u8::from(!m.clear_content) << 1))?;
                 write_u8(out, u8::from(m.smooth))?;
                 write_u32(out, m.width as u32)?;
                 write_u32(out, m.color)?;
@@ -983,9 +983,11 @@ fn read_op(input: &mut impl Read) -> Result<Op, String> {
             let zoom = read_f64(input)?.clamp(1.5, 5.0);
             let ellipse = read_u8(input)? != 0;
             let radius = (read_u32(input)? as usize).min(64);
-            let border = read_u8(input)? != 0;
+            let border_flags = read_u8(input)?;
+            let border = border_flags & 1 != 0;
+            let clear_content = border_flags & 2 == 0;
             let smooth = read_u8(input)? != 0;
-            let width = (read_u32(input)? as usize).clamp(1, 64);
+            let width = (read_u32(input)? as usize).clamp(0, 64);
             let color = read_u32(input)?;
             let conn_idx = read_u8(input)? as usize;
             let connector = MagConnector::ALL
@@ -1005,6 +1007,7 @@ fn read_op(input: &mut impl Read) -> Result<Op, String> {
                 ellipse,
                 radius,
                 border,
+                clear_content,
                 smooth,
                 width,
                 color,
@@ -1163,6 +1166,7 @@ fn write_ink(out: &mut impl Write, ink: &Ink) -> io::Result<()> {
             color,
             style,
             number,
+            group,
             tail,
             ..
         } => {
@@ -1173,13 +1177,14 @@ fn write_ink(out: &mut impl Write, ink: &Ink) -> io::Result<()> {
             write_u32(out, *color)?;
             write_u8(out, style.index() as u8)?;
             write_u32(out, *number)?;
+            let gbits = (*group).min(127) as u8;
             match tail {
                 Some((tx, ty)) => {
-                    write_u8(out, 1)?;
+                    write_u8(out, (gbits << 1) | 1)?;
                     write_f64(out, *tx)?;
                     write_f64(out, *ty)
                 }
-                None => write_u8(out, 0),
+                None => write_u8(out, gbits << 1),
             }
         }
     }
@@ -1325,11 +1330,13 @@ fn read_ink(input: &mut impl Read) -> Result<Ink, String> {
             let color = read_u32(input)?;
             let style = CounterStyle::from_index(read_u8(input)? as usize);
             let number = read_u32(input)?.clamp(1, 99);
-            let has_tail = read_u8(input)?;
-            let tail = match has_tail {
-                0 => None,
-                1 => Some((read_f64(input)?, read_f64(input)?)),
-                _ => return Err(tr("标注场景格式无效").to_string()),
+            let tail_flags = read_u8(input)?;
+            let has_tail = tail_flags & 1;
+            let group = u32::from(tail_flags >> 1);
+            let tail = if has_tail != 0 {
+                Some((read_f64(input)?, read_f64(input)?))
+            } else {
+                None
             };
             Ok(Ink::Counter {
                 cx,
@@ -1339,6 +1346,7 @@ fn read_ink(input: &mut impl Read) -> Result<Ink, String> {
                 color,
                 style,
                 number,
+                group,
                 label_cov: Arc::new(Vec::new()),
                 label_w: 0,
                 label_h: 0,

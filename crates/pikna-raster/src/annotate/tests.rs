@@ -816,3 +816,48 @@ fn rotated_shapes_text_counter_tail_and_nearest_vs_smooth_magnifier() {
         "smooth magnifier blends across color boundary"
     );
 }
+
+#[test]
+fn v8_smooth_freehand_hollow_caps_and_unoutlined_text_drop_shadow() {
+    let raw = [(10.0_f32, 10.0), (20.0, 22.0), (35.0, 14.0), (50.0, 24.0)];
+    let sm = crate::smooth_freehand(&raw);
+    assert!(sm.len() > raw.len());
+    assert_eq!(sm.first().copied(), Some(raw[0]));
+    assert_eq!(sm.last().copied(), Some(*raw.last().unwrap()));
+    assert_eq!(crate::smooth_freehand(&raw[..2]), raw[..2]);
+
+    // HollowDot & HollowDiamond render clean non-empty ink without panicking.
+    let mut b = Bitmap::transparent(100, 50);
+    for cap in [CapStyle::HollowDot, CapStyle::HollowDiamond] {
+        b.draw_annotation(&Annotation::StyledPath {
+            points: vec![(15.0, 25.0), (80.0, 25.0)],
+            width: 3,
+            color: 0xFFFF_0000,
+            style: LineStyle::Solid,
+            start_cap: CapStyle::None,
+            end_cap: cap,
+            square_tip: false,
+        });
+    }
+    assert!(b.px.iter().any(|&p| p >> 24 > 0));
+
+    // Un-outlined opaque text draws a subtle +1,+1 drop shadow pixel.
+    let mut tb = Bitmap::transparent(20, 20);
+    let cov = vec![255u8; 4 * 4];
+    tb.draw_annotation(&Annotation::TextBox {
+        x: 4,
+        y: 4,
+        w: 4,
+        h: 4,
+        coverage: cov,
+        color: 0xFFFF_FFFF,
+        outline: None,
+        bg_box: None,
+        bold: false,
+        italic: false,
+        angle: 0.0,
+    });
+    // Bottom-right neighbor of the 4x4 white glyph block should hold the dark drop shadow.
+    assert!(tb.px[8 * 20 + 8] >> 24 > 0, "expected drop shadow pixel");
+    assert_eq!(tb.px[8 * 20 + 8] & 0x00FF_FFFF, 0);
+}

@@ -167,6 +167,7 @@ mod tests {
                         step: 1.0,
                         value: 8.0,
                         shown: "8".into(),
+                        square_thumb: false,
                     },
                 ],
             )],
@@ -211,6 +212,7 @@ mod tests {
                 DropVisual::LineStyle(LineStyle::Dotted),
             ],
             selected: 1,
+            scroll: 0,
         };
         let (dw, dh) = drop_spec.size(em, 68);
         let mut dbuf = vec![t.chrome_bg; dw as usize * dh as usize];

@@ -324,6 +324,8 @@ pub enum Seg {
         step: f64,
         value: f64,
         shown: String,
+        /// `true` renders a rounded-square thumb (Mosaic); `false` renders a circular thumb (Blur / Magnifier).
+        square_thumb: bool,
     },
     /// Per-slot wheel-tunable proportional dots (`<20px`) or numeric tiles (`>=20px`),
     /// matching Snipaste's thickness presets. `selected` is `None` when Fill / Rect / Ellipse

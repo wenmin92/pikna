@@ -60,7 +60,7 @@ impl LineStyle {
     }
 }
 
-/// Eight line/arrow endpoint cap styles matching Snipaste 2.11's start/end cap dropdowns.
+/// Ten line/arrow endpoint cap styles matching Snipaste 2.11's start/end cap dropdowns.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum CapStyle {
     #[default]
@@ -77,10 +77,14 @@ pub enum CapStyle {
     StealthArrow,
     /// Crisp hollow outlined triangle arrowhead with shaft stopped cleanly at its base.
     HollowArrow,
+    /// Hollow circular ring endpoint (`──○`).
+    HollowDot,
+    /// Hollow outlined diamond endpoint (`──◇`).
+    HollowDiamond,
 }
 
 impl CapStyle {
-    pub const ALL: [CapStyle; 8] = [
+    pub const ALL: [CapStyle; 10] = [
         CapStyle::None,
         CapStyle::TBar,
         CapStyle::Dot,
@@ -89,6 +93,8 @@ impl CapStyle {
         CapStyle::OpenArrow,
         CapStyle::StealthArrow,
         CapStyle::HollowArrow,
+        CapStyle::HollowDot,
+        CapStyle::HollowDiamond,
     ];
 
     pub fn index(self) -> usize {
@@ -101,6 +107,8 @@ impl CapStyle {
             CapStyle::OpenArrow => 5,
             CapStyle::StealthArrow => 6,
             CapStyle::HollowArrow => 7,
+            CapStyle::HollowDot => 8,
+            CapStyle::HollowDiamond => 9,
         }
     }
 
@@ -260,10 +268,74 @@ fn cap_setback(cap: CapStyle, width: usize) -> f64 {
     let head = w * 2.8 + 6.0;
     match cap {
         CapStyle::None | CapStyle::TBar | CapStyle::Dot | CapStyle::Diamond => 0.0,
+        CapStyle::HollowDot => w * 1.15 + 2.0,
+        CapStyle::HollowDiamond => (w * 1.35 + 2.8) * 1.4,
         CapStyle::OpenArrow => w * 0.7,
         CapStyle::TaperedArrow | CapStyle::StealthArrow => head * 0.68,
         CapStyle::HollowArrow => head * 0.96,
     }
+}
+
+/// Smooth a raw freehand polyline using jitter filtering and 2 passes of
+/// corner-preserving Chaikin subdivision (matching Snipaste's `SmoothMousePath`).
+pub fn smooth_freehand(pts: &[(f32, f32)]) -> Vec<(f32, f32)> {
+    const MAX_OUT: usize = 1024;
+    if pts.len() <= 2 {
+        return pts.to_vec();
+    }
+    let last = pts[pts.len() - 1];
+    let mut filtered = Vec::with_capacity(pts.len());
+    filtered.push(pts[0]);
+    for i in 1..pts.len() - 1 {
+        let prev = *filtered.last().unwrap();
+        let cur = pts[i];
+        let next = pts[i + 1];
+        let (dx0, dy0) = (cur.0 - prev.0, cur.1 - prev.1);
+        let d0 = dx0.hypot(dy0);
+        let (dx1, dy1) = (next.0 - cur.0, next.1 - cur.1);
+        let d1 = dx1.hypot(dy1);
+        let sharp = d0 > 0.2 && d1 > 0.2 && (dx0 * dx1 + dy0 * dy1) / (d0 * d1) < -0.2;
+        if d0 >= 1.4 || sharp {
+            filtered.push(cur);
+        }
+    }
+    filtered.push(last);
+    if filtered.len() <= 2 {
+        return filtered;
+    }
+    let mut cur = filtered;
+    for _ in 0..2 {
+        if cur.len() * 2 >= MAX_OUT {
+            break;
+        }
+        let mut next = Vec::with_capacity(cur.len() * 2);
+        next.push(cur[0]);
+        for i in 0..cur.len() - 1 {
+            let p0 = cur[i];
+            let p1 = cur[i + 1];
+            let keep_p0 = i > 0 && {
+                let pm = cur[i - 1];
+                let (ax, ay) = (p0.0 - pm.0, p0.1 - pm.1);
+                let (bx, by) = (p1.0 - p0.0, p1.1 - p0.1);
+                let la = ax.hypot(ay);
+                let lb = bx.hypot(by);
+                la > 0.1 && lb > 0.1 && (ax * bx + ay * by) / (la * lb) < -0.25
+            };
+            if keep_p0 {
+                next.push(p0);
+            }
+            let q = (p0.0 * 0.75 + p1.0 * 0.25, p0.1 * 0.75 + p1.1 * 0.25);
+            let r = (p0.0 * 0.25 + p1.0 * 0.75, p0.1 * 0.25 + p1.1 * 0.75);
+            next.push(q);
+            next.push(r);
+            if next.len() >= MAX_OUT - 1 {
+                break;
+            }
+        }
+        next.push(cur[cur.len() - 1]);
+        cur = next;
+    }
+    cur
 }
 
 /// Trim `trim_start` pixels off the front and `trim_end` pixels off the back of `points`.
@@ -674,6 +746,35 @@ fn draw_cap(
             line(bmp, tip, wing1, stroke, color);
             line(bmp, tip, wing2, stroke, color);
             line(bmp, wing1, wing2, stroke, color);
+        }
+        CapStyle::HollowDot => {
+            let r = w * 1.15 + 2.0;
+            let stroke = (width * 2 / 3).max(1);
+            draw_styled_ellipse(
+                bmp,
+                tip.0 - r,
+                tip.1 - r,
+                r * 2.0,
+                r * 2.0,
+                stroke,
+                color,
+                false,
+                LineStyle::Solid,
+                0.0,
+            );
+        }
+        CapStyle::HollowDiamond => {
+            let r = w * 1.35 + 2.8;
+            let c = (tip.0 + ux * r * 0.4, tip.1 + uy * r * 0.4);
+            let stroke = (width * 2 / 3).max(1);
+            let p0 = (c.0 - ux * r, c.1 - uy * r);
+            let p1 = (c.0 + px * r * 0.72, c.1 + py * r * 0.72);
+            let p2 = (c.0 + ux * r, c.1 + uy * r);
+            let p3 = (c.0 - px * r * 0.72, c.1 - py * r * 0.72);
+            line(bmp, p0, p1, stroke, color);
+            line(bmp, p1, p2, stroke, color);
+            line(bmp, p2, p3, stroke, color);
+            line(bmp, p3, p0, stroke, color);
         }
     }
 }
@@ -1113,6 +1214,10 @@ pub(crate) fn draw_text_box(
         if let Some((edge_color, radius)) = outline {
             let spread = dilated(&cov, cw, ch, radius);
             mask(dst, ox, oy, cw, ch, &spread, edge_color);
+        } else if bg_box.is_none() && (text_color >> 24) >= 200 {
+            // Snipaste 2.11 subtle drop shadow for opaque un-outlined text over mixed backgrounds.
+            let sh_a = (((text_color >> 24) * 0x66) / 255).min(0x88);
+            mask(dst, ox + 1, oy + 1, cw, ch, &cov, sh_a << 24);
         }
         mask(dst, ox, oy, cw, ch, &cov, text_color);
     };

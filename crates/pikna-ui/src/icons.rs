@@ -82,6 +82,12 @@ pub enum Icon {
     OcrScan,
     /// Magnifier smooth bilinear filter toggle (`•`).
     SmoothDot,
+    /// Magnifier clear source content toggle (`pb_clearContent`).
+    ClearContent,
+    /// Magnifier nearest-neighbor crisp pixel grid toggle (`Toggle smoothness` OFF).
+    PixelCrisp,
+    /// Magnifier smooth bilinear circle toggle (`Toggle smoothness` ON).
+    PixelSmooth,
     /// Eyedropper color sampler inside the ColorPicker popover.
     Eyedropper,
 }
@@ -482,6 +488,22 @@ const OCR_SCAN: &[Shape] = &[
 ];
 /// Smooth bilinear toggle dot (`•`) matching Snipaste Magnifier sub-bar.
 const SMOOTH_DOT: &[Shape] = &[Dot(8.0, 8.0, 2.5)];
+/// Square frame with bottom-right diagonal eraser (`清除区域内容` / `pb_clearContent`).
+const CLEAR_CONTENT: &[Shape] = &[
+    Poly(&[p(2.2, 13.0), p(2.2, 2.4), p(12.8, 2.4), p(12.8, 7.2)]),
+    Poly(&[p(2.2, 13.0), p(7.0, 13.0)]),
+    FillPoly(&[p(7.6, 12.4), p(11.6, 8.4), p(14.2, 11.0), p(10.2, 14.6)]),
+    Poly(&[p(6.4, 11.2), p(8.8, 13.6)]),
+];
+/// Crisp pixelated 2×2 grid for nearest-neighbor magnification (`Toggle smoothness` OFF).
+const PIXEL_CRISP: &[Shape] = &[
+    FillRect(3.2, 3.2, 7.2, 7.2),
+    FillRect(8.8, 3.2, 12.8, 7.2),
+    FillRect(3.2, 8.8, 7.2, 12.8),
+    FillRect(8.8, 8.8, 12.8, 12.8),
+];
+/// Smooth anti-aliased dot + ring for bilinear magnification (`Toggle smoothness` ON).
+const PIXEL_SMOOTH: &[Shape] = &[Dot(8.0, 8.0, 2.6), Circle(8.0, 8.0, 5.2)];
 /// Eyedropper pipette matching color picker sampler affordance.
 const EYEDROPPER: &[Shape] = &[
     Poly(&[
@@ -543,6 +565,9 @@ fn shapes(icon: Icon) -> &'static [Shape] {
         Icon::CounterOutline => COUNTER_OUTLINE,
         Icon::OcrScan => OCR_SCAN,
         Icon::SmoothDot => SMOOTH_DOT,
+        Icon::ClearContent => CLEAR_CONTENT,
+        Icon::PixelCrisp => PIXEL_CRISP,
+        Icon::PixelSmooth => PIXEL_SMOOTH,
         Icon::Eyedropper => EYEDROPPER,
     }
 }
@@ -695,7 +720,7 @@ pub fn render(icon: Icon, size: usize) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 46] = [
+    const ALL: [Icon; 49] = [
         Icon::Pen,
         Icon::Marker,
         Icon::Ellipse,
@@ -726,6 +751,9 @@ mod tests {
         Icon::CounterOutline,
         Icon::OcrScan,
         Icon::SmoothDot,
+        Icon::ClearContent,
+        Icon::PixelCrisp,
+        Icon::PixelSmooth,
         Icon::Eyedropper,
         Icon::Prev,
         Icon::Next,

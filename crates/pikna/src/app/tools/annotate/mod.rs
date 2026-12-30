@@ -25,7 +25,7 @@ use crate::ui::color::{hsv_to_rgb, rgb_to_hsv};
 use crate::ui::form::{self, DropVisual, Event, Field, Fmt, Form, Seg};
 use crate::ui::hints::HintItem;
 use crate::ui::icons::Icon;
-use crate::ui::popover::{PopupAction, PopupSpec, FONT_PRESETS};
+use crate::ui::popover::{drop_initial_scroll, PopupAction, PopupSpec};
 use crate::ui::text::{FontFamily, Text};
 use crate::ui::toolbar::Action;
 use crate::view::View;
@@ -121,6 +121,10 @@ pub(super) struct State {
     custom: u32,
     /// Active floating popup (rendered in owned popup window by `ToolWindow`).
     open_popup: Option<OpenPopup>,
+    /// Current scroll offset inside a scrollable floating `DropList`.
+    popup_scroll: usize,
+    /// Footer readout mode inside `ColorPicker` (`0` = HEX, `1` = RGB, `2` = HSV).
+    color_readout_mode: u8,
     /// Which output color swatch (`0` = none, `1` = shadow, `2` = border) is expanded in OutputMenu.
     output_color_target: u8,
     /// True when OutputMenu was opened automatically by hovering `⋮` (auto-closes on leave).
@@ -174,6 +178,8 @@ pub(super) fn open(pic: &Arc<Picture>) -> Tool {
         for_pin: false,
         custom: DEFAULT_CUSTOM,
         open_popup: None,
+        popup_scroll: 0,
+        color_readout_mode: 0,
         output_color_target: 0,
         more_hovered_open: false,
         eyedropper: false,
@@ -331,6 +337,8 @@ fn cap_name(cap: CapStyle) -> &'static str {
         CapStyle::OpenArrow => tr("线形箭头"),
         CapStyle::StealthArrow => tr("燕尾箭头"),
         CapStyle::HollowArrow => tr("空心箭头"),
+        CapStyle::HollowDot => tr("空心圆点"),
+        CapStyle::HollowDiamond => tr("空心菱形"),
     }
 }
 
@@ -339,8 +347,14 @@ fn connector_name(conn: MagConnector) -> &'static str {
         MagConnector::None => tr("无连线"),
         MagConnector::LineDot => tr("线+点"),
         MagConnector::LineBox => tr("线+框"),
+        MagConnector::TwoLineBox => tr("双线+框"),
     }
 }
+
+/// Snipaste `Font scale` (`cbb_fontScale`) presets (`scale * 5 = px`, default `4` -> `20px`).
+const FONT_SCALES: [u32; 16] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 16, 18, 20, 24];
+/// Snipaste `Counter` scale presets (default `5`).
+const COUNTER_SCALES: [usize; 12] = [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 20];
 
 fn size_dots_seg(session: &Session, active: bool) -> Seg {
     let values = session.width_slots().to_vec();
@@ -400,7 +414,14 @@ fn param_strip(session: &Session, open_popup: Option<OpenPopup>) -> Field {
                     Icon::HatchedEllipse
                 }],
                 ids: vec!["shape_fill"],
-                names: vec![format!("{} (F)", tr("实心填充"))],
+                names: vec![format!(
+                    "{} (F)",
+                    if rect_on {
+                        tr("矩形填充")
+                    } else {
+                        tr("椭圆填充")
+                    }
+                )],
                 active: vec![session.shape_filled()],
                 enabled: vec![true],
             });
@@ -533,6 +554,7 @@ fn param_strip(session: &Session, open_popup: Option<OpenPopup>) -> Field {
                 step: 1.0,
                 value: lvl as f64,
                 shown: format!("{lvl}"),
+                square_thumb: !blur,
             });
         }
         CoreTool::Text => {
@@ -542,8 +564,8 @@ fn param_strip(session: &Session, open_popup: Option<OpenPopup>) -> Field {
                 names: vec![
                     format!("{} ({mp}B)", tr("粗体")),
                     format!("{} ({mp}I)", tr("斜体")),
-                    format!("{} ({mp}O)", tr("文字描边（再点调样式）")),
-                    format!("{} ({mp}H)", tr("背景色块（再点调样式）")),
+                    format!("{} ({mp}O · {})", tr("文字描边"), tr("右键设样式")),
+                    format!("{} ({mp}H · {})", tr("背景色块"), tr("右键设样式")),
                 ],
                 active: vec![
                     session.text_bold(),
@@ -562,11 +584,11 @@ fn param_strip(session: &Session, open_popup: Option<OpenPopup>) -> Field {
                 open: open_popup == Some(OpenPopup::FontFamily),
                 width_em: 11.2,
             });
-            let sz = session.font_size();
+            let sc = session.font_scale().round().max(1.0) as u32;
             segs.push(Seg::Dropdown {
-                visual: DropVisual::Text(format!("{sz}")),
+                visual: DropVisual::Text(format!("{sc}")),
                 id: "font_size",
-                name: tr_fmt!("字号 {sz} px ([ ] / 滚轮)", sz = sz),
+                name: tr_fmt!("字体缩放 {sc} ([ ] / 滚轮)", sc = sc),
                 open: open_popup == Some(OpenPopup::FontSize),
                 width_em: 3.4,
             });
@@ -599,14 +621,6 @@ fn param_strip(session: &Session, open_popup: Option<OpenPopup>) -> Field {
                 open: open_popup == Some(OpenPopup::CounterScale),
                 width_em: 3.2,
             });
-            let num = session.counter_next();
-            segs.push(Seg::Dropdown {
-                visual: DropVisual::Text(format!("{num}")),
-                id: "counter_num",
-                name: tr_fmt!("下一个序号 #{num} ([ ] / 滚轮)", num = num),
-                open: open_popup == Some(OpenPopup::CounterNum),
-                width_em: 3.3,
-            });
             segs.push(Seg::Sep);
             segs.push(palette_seg(session, picker_open));
         }
@@ -623,21 +637,35 @@ fn param_strip(session: &Session, open_popup: Option<OpenPopup>) -> Field {
                         Icon::RectCorner
                     },
                     Icon::Ellipse,
-                    Icon::Border,
-                    Icon::SmoothDot,
                 ],
-                ids: vec!["mag_rect", "mag_ellipse", "mag_border", "mag_smooth"],
+                ids: vec!["mag_rect", "mag_ellipse"],
                 names: vec![
                     tr_fmt!(
                         "矩形放大镜 (Tab) · 圆角 {rad} px（再点/滚轮调整）",
                         rad = rad
                     ),
                     format!("{} (Tab)", tr("圆形放大镜")),
-                    format!("{} (F)", tr("放大镜边框")),
-                    format!("{} (S)", tr("切换像素平滑")),
                 ],
-                active: vec![!ell, ell, session.mag_border(), session.mag_smooth()],
-                enabled: vec![true, true, true, true],
+                active: vec![!ell, ell],
+                enabled: vec![true, true],
+            });
+            segs.push(Seg::Sep);
+            segs.push(Seg::Toggles {
+                icons: vec![Icon::ClearContent],
+                ids: vec!["mag_clear"],
+                names: vec![tr("清除区域内容").to_string()],
+                active: vec![session.mag_clear_content()],
+                enabled: vec![true],
+            });
+            segs.push(Seg::Actions {
+                icons: vec![if session.mag_smooth() {
+                    Icon::PixelSmooth
+                } else {
+                    Icon::PixelCrisp
+                }],
+                ids: vec!["mag_smooth"],
+                names: vec![format!("{} (S)", tr("切换像素平滑"))],
+                enabled: vec![true],
             });
             let zoom = session.mag_zoom();
             let zoom_txt = format!("{zoom:.2}");
@@ -649,8 +677,8 @@ fn param_strip(session: &Session, open_popup: Option<OpenPopup>) -> Field {
                 step: 0.25,
                 value: zoom,
                 shown: zoom_txt,
+                square_thumb: false,
             });
-            segs.push(Seg::Sep);
             let conn = session.mag_connector();
             segs.push(Seg::Dropdown {
                 visual: DropVisual::MagConnector(conn.index() as u8),
@@ -768,6 +796,49 @@ impl State {
         (self.split_strip && self.session.active_tool().is_some()).then_some(&mut self.sub_form)
     }
 
+    pub(super) fn right_click_bar_id(&mut self, id: &'static str, form: &mut Form) -> bool {
+        let handled = match id {
+            "shape_rect" => {
+                self.session.set_shape_kind(ShapeKind::Rect);
+                self.toggle_popup(OpenPopup::CornerRadius("shape_rect"));
+                true
+            }
+            "mag_rect" => {
+                self.session.set_mag_ellipse(false);
+                self.refresh_mag();
+                self.toggle_popup(OpenPopup::CornerRadius("mag_rect"));
+                true
+            }
+            "text_outline" => {
+                if !self.session.text_outline() {
+                    self.session.toggle_text_outline();
+                }
+                self.toggle_popup(OpenPopup::TextOutline);
+                true
+            }
+            "text_bg" => {
+                if !self.session.text_bg_box() {
+                    self.session.toggle_text_bg_box();
+                }
+                self.toggle_popup(OpenPopup::TextBg);
+                true
+            }
+            "more" => {
+                self.toggle_popup(OpenPopup::OutputMenu);
+                true
+            }
+            "color_picker" => {
+                self.toggle_popup(OpenPopup::ColorPicker);
+                true
+            }
+            _ => false,
+        };
+        if handled {
+            self.sync_form(form);
+        }
+        handled
+    }
+
     pub(super) fn open_split_popover(&mut self, id: &'static str, form: &mut Form) -> bool {
         let opened = match id {
             "shape_rect" => {
@@ -834,6 +905,38 @@ impl State {
         if self.open_popup == Some(which) {
             self.open_popup = None;
         } else {
+            self.popup_scroll = match which {
+                OpenPopup::StartCap => drop_initial_scroll(
+                    CapStyle::ALL.len(),
+                    self.session.effective_caps().0.index(),
+                ),
+                OpenPopup::EndCap => drop_initial_scroll(
+                    CapStyle::ALL.len(),
+                    self.session.effective_caps().1.index(),
+                ),
+                OpenPopup::FontFamily => {
+                    drop_initial_scroll(FontFamily::ALL.len(), self.session.font_family().index())
+                }
+                OpenPopup::FontSize => {
+                    let sc = self.session.font_scale().round().max(1.0) as u32;
+                    let sel = FONT_SCALES
+                        .iter()
+                        .enumerate()
+                        .min_by_key(|(_, &v)| (v as i32 - sc as i32).abs())
+                        .map_or(3, |(i, _)| i);
+                    drop_initial_scroll(FONT_SCALES.len(), sel)
+                }
+                OpenPopup::CounterScale => {
+                    let sc = self.session.counter_scale();
+                    let sel = COUNTER_SCALES
+                        .iter()
+                        .enumerate()
+                        .min_by_key(|(_, &v)| (v as i32 - sc as i32).abs())
+                        .map_or(4, |(i, _)| i);
+                    drop_initial_scroll(COUNTER_SCALES.len(), sel)
+                }
+                _ => 0,
+            };
             self.open_popup = Some(which);
         }
     }
@@ -888,6 +991,7 @@ impl State {
                     .map(DropVisual::LineStyle)
                     .collect(),
                 selected: self.session.active_line_style().index(),
+                scroll: self.popup_scroll,
             }),
             OpenPopup::StartCap => Some(PopupSpec::DropList {
                 anchor_id: "start_cap",
@@ -896,11 +1000,13 @@ impl State {
                     .map(DropVisual::StartCap)
                     .collect(),
                 selected: self.session.effective_caps().0.index(),
+                scroll: self.popup_scroll,
             }),
             OpenPopup::EndCap => Some(PopupSpec::DropList {
                 anchor_id: "end_cap",
                 items: CapStyle::ALL.into_iter().map(DropVisual::EndCap).collect(),
                 selected: self.session.effective_caps().1.index(),
+                scroll: self.popup_scroll,
             }),
             OpenPopup::FontFamily => Some(PopupSpec::DropList {
                 anchor_id: "font_family",
@@ -909,38 +1015,40 @@ impl State {
                     .map(|f| DropVisual::Text(f.display_name().to_string()))
                     .collect(),
                 selected: self.session.font_family().index(),
+                scroll: self.popup_scroll,
             }),
             OpenPopup::FontSize => {
-                let sz = self.session.font_size();
-                let selected = FONT_PRESETS
+                let sc = self.session.font_scale().round().max(1.0) as u32;
+                let selected = FONT_SCALES
                     .iter()
                     .enumerate()
-                    .min_by_key(|(_, &p)| (p as i32 - sz as i32).abs())
-                    .map_or(6, |(i, _)| i);
+                    .min_by_key(|(_, &p)| (p as i32 - sc as i32).abs())
+                    .map_or(3, |(i, _)| i);
                 Some(PopupSpec::DropList {
                     anchor_id: "font_size",
-                    items: FONT_PRESETS
+                    items: FONT_SCALES
                         .iter()
                         .map(|p| DropVisual::Text(p.to_string()))
                         .collect(),
                     selected,
+                    scroll: self.popup_scroll,
                 })
             }
             OpenPopup::CounterScale => {
-                const SCALES: [usize; 10] = [1, 2, 3, 4, 5, 6, 8, 10, 14, 20];
                 let sc = self.session.counter_scale();
-                let selected = SCALES
+                let selected = COUNTER_SCALES
                     .iter()
                     .enumerate()
                     .min_by_key(|(_, &v)| (v as i32 - sc as i32).abs())
                     .map_or(4, |(i, _)| i);
                 Some(PopupSpec::DropList {
                     anchor_id: "counter_scale",
-                    items: SCALES
+                    items: COUNTER_SCALES
                         .iter()
                         .map(|v| DropVisual::Text(v.to_string()))
                         .collect(),
                     selected,
+                    scroll: self.popup_scroll,
                 })
             }
             OpenPopup::CounterNum => Some(PopupSpec::CounterGrid {
@@ -949,8 +1057,9 @@ impl State {
             }),
             OpenPopup::MagConnector => Some(PopupSpec::DropList {
                 anchor_id: "mag_conn",
-                items: (0..3u8).map(DropVisual::MagConnector).collect(),
+                items: (0..4u8).map(DropVisual::MagConnector).collect(),
                 selected: self.session.mag_connector().index(),
+                scroll: self.popup_scroll,
             }),
             OpenPopup::CornerRadius(anchor_id) => Some(PopupSpec::CornerRadius {
                 anchor_id,
@@ -990,6 +1099,7 @@ impl State {
                     alpha: self.session.alpha(),
                     rgb,
                     custom_slots: self.session.custom_slots().to_vec(),
+                    readout_mode: self.color_readout_mode,
                 })
             }
             OpenPopup::OutputMenu => Some(PopupSpec::OutputMenu {
@@ -1024,13 +1134,12 @@ impl State {
                             .set_font_family(FontFamily::from_index(idx), &mut *self.raster);
                     }
                     "font_size" => {
-                        if let Some(&px) = FONT_PRESETS.get(idx) {
-                            self.session.set_font_size(px, &mut *self.raster);
+                        if let Some(&sc) = FONT_SCALES.get(idx) {
+                            self.session.set_font_scale(sc, &mut *self.raster);
                         }
                     }
                     "counter_scale" => {
-                        const SCALES: [usize; 10] = [1, 2, 3, 4, 5, 6, 8, 10, 14, 20];
-                        if let Some(&sc) = SCALES.get(idx) {
+                        if let Some(&sc) = COUNTER_SCALES.get(idx) {
                             self.session
                                 .set_counter_scale(sc.min(MAX_COUNTER_SCALE), &mut *self.raster);
                         }
@@ -1043,6 +1152,12 @@ impl State {
                     _ => {}
                 }
                 self.open_popup = None;
+            }
+            PopupAction::ScrollDrop(top) => {
+                self.popup_scroll = top;
+            }
+            PopupAction::CycleColorReadout => {
+                self.color_readout_mode = (self.color_readout_mode + 1) % 3;
             }
             PopupAction::PickCounter(n) => {
                 self.session.set_counter_next(n, &mut *self.raster);
@@ -1404,20 +1519,12 @@ impl State {
                 self.session.toggle_text_italic();
             }
             "text_outline" => {
-                if frameless_mode && self.session.text_outline() {
-                    self.toggle_popup(OpenPopup::TextOutline);
-                } else {
-                    self.open_popup = None;
-                    self.session.toggle_text_outline();
-                }
+                self.open_popup = None;
+                self.session.toggle_text_outline();
             }
             "text_bg" => {
-                if frameless_mode && self.session.text_bg_box() {
-                    self.toggle_popup(OpenPopup::TextBg);
-                } else {
-                    self.open_popup = None;
-                    self.session.toggle_text_bg_box();
-                }
+                self.open_popup = None;
+                self.session.toggle_text_bg_box();
             }
             // Counter controls
             "counter_filled" => {
@@ -1450,6 +1557,11 @@ impl State {
             "mag_border" => {
                 self.open_popup = None;
                 self.session.set_mag_border(!self.session.mag_border());
+            }
+            "mag_clear" => {
+                self.open_popup = None;
+                self.session.toggle_mag_clear_content();
+                self.refresh_mag();
             }
             "mag_smooth" => {
                 self.open_popup = None;
@@ -1513,11 +1625,13 @@ impl State {
                 "shape_rect" => {
                     self.session.set_shape_kind(ShapeKind::Rect);
                     self.session.step_corner_radius(delta);
+                    self.open_popup = Some(OpenPopup::CornerRadius("shape_rect"));
                 }
                 "mag_rect" => {
                     self.session.set_mag_ellipse(false);
                     self.session.step_corner_radius(delta);
                     self.refresh_mag();
+                    self.open_popup = Some(OpenPopup::CornerRadius("mag_rect"));
                 }
                 "line_style" => {
                     self.session.step_line_or_connector(delta);
@@ -1618,6 +1732,31 @@ impl State {
             self.sync_form(form);
             return true;
         }
+        // Hit-test floating on-canvas Counter `[-][+][↻]` buttons first.
+        if let Some(btns) =
+            self.session
+                .selected_counter_buttons(view.ox, view.oy, view.zoom, f64::MAX)
+        {
+            let (px, py) = (p.0.round() as i32, p.1.round() as i32);
+            for (bi, &(bx, by, bw, bh)) in btns.iter().enumerate() {
+                if px >= bx && px < bx + bw && py >= by && py < by + bh {
+                    match bi {
+                        0 => {
+                            self.session.adjust_selected_counter(-1, &mut *self.raster);
+                        }
+                        1 => {
+                            self.session.adjust_selected_counter(1, &mut *self.raster);
+                        }
+                        _ => {
+                            self.session
+                                .restart_selected_counter_group(&mut *self.raster);
+                        }
+                    }
+                    self.sync_form(form);
+                    return true;
+                }
+            }
+        }
         let tol = HANDLE_SCREEN / view.zoom.max(0.01);
         self.press_screen = Some(p);
         let taken = self.session.press_with_mods_and_base(
@@ -1657,17 +1796,18 @@ impl State {
         true
     }
 
-    pub(super) fn right_click(&mut self, form: &mut Form) {
+    pub(super) fn right_click(&mut self, form: &mut Form) -> bool {
         if self.eyedropper {
             self.eyedropper = false;
             self.sync_form(form);
-            return;
+            return true;
         }
-        self.open_popup = None;
+        let had_popup = self.open_popup.take().is_some();
         self.more_hovered_open = false;
         self.session.refresh_magnifier(&self.base);
-        self.session.right_click_with_base(&self.base);
+        let consumed = self.session.right_click_with_base(&self.base) || had_popup;
         self.sync_form(form);
+        consumed
     }
 
     pub(super) fn wheel_with(&mut self, steps: f64, shift: bool, form: &mut Form) -> bool {
@@ -1699,6 +1839,18 @@ impl State {
     pub(super) fn cursor(&self, p: (f64, f64), view: &View) -> CursorIcon {
         if self.eyedropper || self.alt_held {
             return CursorIcon::Crosshair;
+        }
+        if let Some(btns) =
+            self.session
+                .selected_counter_buttons(view.ox, view.oy, view.zoom, f64::MAX)
+        {
+            let (px, py) = (p.0.round() as i32, p.1.round() as i32);
+            if btns
+                .iter()
+                .any(|&(bx, by, bw, bh)| px >= bx && px < bx + bw && py >= by && py < by + bh)
+            {
+                return CursorIcon::Pointer;
+            }
         }
         let at = view.to_image(p);
         let tol = HANDLE_SCREEN / view.zoom.max(0.01);
@@ -1968,6 +2120,32 @@ impl State {
                     self.sync_form(form);
                     return Some(Event::None);
                 }
+                K::Char('c') | K::Char('C') if self.open_popup == Some(OpenPopup::ColorPicker) => {
+                    let hex = format!(
+                        "#{}",
+                        super::hex_digits_of(self.session.color()).to_ascii_uppercase()
+                    );
+                    let _ = clipboard::put_text(0, &hex);
+                    return Some(Event::None);
+                }
+                K::Char('v') | K::Char('V') if self.open_popup == Some(OpenPopup::ColorPicker) => {
+                    if let Ok(Some(txt)) = clipboard::get_text(0) {
+                        if let Some(parsed) = super::parse_hex_color(&txt) {
+                            self.custom = parsed;
+                            self.session.set_custom_color(parsed);
+                            self.sync_picker_controls(form, true);
+                            self.sync_form(form);
+                        }
+                    }
+                    return Some(Event::None);
+                }
+                K::Char('d') | K::Char('D') if self.session.has_selected() => {
+                    if self.session.yank_selected(&self.base) {
+                        self.session.paste_selected(&self.base);
+                        self.sync_form(form);
+                    }
+                    return Some(Event::None);
+                }
                 K::Char('c') | K::Char('C') => return Some(Event::Button("copy")),
                 K::Char('s') | K::Char('S') => return Some(Event::Button("save")),
                 K::Char('b') | K::Char('B') if self.session.tool() == CoreTool::Text => {
@@ -2091,7 +2269,9 @@ impl State {
                 Some(Event::None)
             }
             K::Char('+') | K::Char('=') => {
-                if self.session.has_selected() {
+                if self.session.tool() == CoreTool::Counter && self.session.has_selected() {
+                    self.session.adjust_selected_counter(1, &mut *self.raster);
+                } else if self.session.has_selected() {
                     self.session
                         .scale_selected(1, &mut *self.raster, &self.base);
                 } else {
@@ -2102,7 +2282,9 @@ impl State {
                 Some(Event::None)
             }
             K::Char('-') | K::Char('_') => {
-                if self.session.has_selected() {
+                if self.session.tool() == CoreTool::Counter && self.session.has_selected() {
+                    self.session.adjust_selected_counter(-1, &mut *self.raster);
+                } else if self.session.has_selected() {
                     self.session
                         .scale_selected(-1, &mut *self.raster, &self.base);
                 } else {
@@ -2305,14 +2487,11 @@ impl State {
                 (view.oy + p.1 * view.zoom).round() as i32,
             )
         };
-        if let Some(points) = self.session.polyline_so_far() {
-            let thick = (self.session.width() as f64 * view.zoom).max(1.0).round() as usize;
-            for pair in points.windows(2) {
-                c.line(xy(pair[0]), xy(pair[1]), thick, self.session.color());
-            }
-            if let Some(&last) = points.last() {
-                c.line(xy(last), cursor, thick.min(3), self.session.color());
-            }
+        if let Some((ox, oy, scratch)) = self
+            .session
+            .live_polyline_scratch(view.to_image((f64::from(cursor.0), f64::from(cursor.1))))
+        {
+            pikna_raster::draw_overlay(c.buf, c.w, c.h, &scratch, (ox, oy), place, quality);
         }
         if let Some((kind, anchor, now)) = self.session.area_rubber_band() {
             let (x0, y0) = (anchor.0.min(now.0), anchor.1.min(now.1));
@@ -2326,7 +2505,31 @@ impl State {
                 AreaWireKind::BlurRect | AreaWireKind::BlurEllipse => 0xFF60_A5FA, // theme: semantic
                 _ => 0xFF90_9090, // theme: semantic
             };
-            stroke_rect(c, sx, sy, sw, sh, edge);
+            if kind.is_ellipse() {
+                let (cx, cy) = (sx as f64 + sw as f64 * 0.5, sy as f64 + sh as f64 * 0.5);
+                let (rx, ry) = ((sw as f64 * 0.5).max(1.0), (sh as f64 * 0.5).max(1.0));
+                let n = ((sw + sh) as usize).clamp(32, 160);
+                for i in 0..n {
+                    if i % 2 == 0 {
+                        let a0 = i as f64 / n as f64 * std::f64::consts::TAU;
+                        let a1 = (i + 1) as f64 / n as f64 * std::f64::consts::TAU;
+                        c.line(
+                            (
+                                (cx + a0.cos() * rx).round() as i32,
+                                (cy + a0.sin() * ry).round() as i32,
+                            ),
+                            (
+                                (cx + a1.cos() * rx).round() as i32,
+                                (cy + a1.sin() * ry).round() as i32,
+                            ),
+                            1,
+                            edge,
+                        );
+                    }
+                }
+            } else {
+                stroke_rect(c, sx, sy, sw, sh, edge);
+            }
         }
 
         // Dashed rotated selection frame for active Text & Area annotations.
@@ -2336,20 +2539,50 @@ impl State {
             }
         }
 
-        // Selected text highlight inside active text editing session (font-measured advances).
+        // Selected text highlight inside active text editing session (supports rotation).
         if let Some(ts) = self.session.text_session() {
             if let Some((sel_a, sel_b)) = ts.selected_range() {
                 if sel_a < sel_b {
                     let size = self.session.font_size();
                     let ln_h = ts.line_height(size);
+                    let xform = self.session.text_box_transform();
                     for (line_idx, (l0, l1)) in ts.line_ranges().into_iter().enumerate() {
                         let lo = sel_a.max(l0);
                         let hi = sel_b.min(l1);
                         if lo < hi {
                             let x_start = ts.col_x(line_idx, lo - l0, size);
                             let x_end = ts.col_x(line_idx, hi - l0, size);
+                            let y_top = ts.anchor.1 + line_idx as f64 * ln_h;
+                            let y_bot = y_top + ln_h;
+                            if let Some(((tcx, tcy), ang)) = xform {
+                                if ang.abs() >= 1e-4 {
+                                    let (s, co) = ang.sin_cos();
+                                    let rot = |px: f64, py: f64| {
+                                        let (dx, dy) = (px - tcx, py - tcy);
+                                        xy((tcx + dx * co - dy * s, tcy + dx * s + dy * co))
+                                    };
+                                    let p0 = rot(ts.anchor.0 + x_start, y_top);
+                                    let p1 = rot(ts.anchor.0 + x_end, y_top);
+                                    let p2 = rot(ts.anchor.0 + x_end, y_bot);
+                                    let p3 = rot(ts.anchor.0 + x_start, y_bot);
+                                    let steps = ((ln_h * view.zoom).ceil() as usize).clamp(2, 64);
+                                    for st in 0..=steps {
+                                        let t = st as f64 / steps as f64;
+                                        let a = (
+                                            (p0.0 as f64 + (p3.0 - p0.0) as f64 * t).round() as i32,
+                                            (p0.1 as f64 + (p3.1 - p0.1) as f64 * t).round() as i32,
+                                        );
+                                        let b = (
+                                            (p1.0 as f64 + (p2.0 - p1.0) as f64 * t).round() as i32,
+                                            (p1.1 as f64 + (p2.1 - p1.1) as f64 * t).round() as i32,
+                                        );
+                                        c.line(a, b, 1, 0x5520_80F0); // theme: semantic
+                                    }
+                                    continue;
+                                }
+                            }
                             let sx0 = view.ox + (ts.anchor.0 + x_start) * view.zoom;
-                            let sy0 = view.oy + (ts.anchor.1 + line_idx as f64 * ln_h) * view.zoom;
+                            let sy0 = view.oy + y_top * view.zoom;
                             let sw = ((x_end - x_start) * view.zoom).round().max(2.0) as usize;
                             let sh = (ln_h * view.zoom).round().max(6.0) as usize;
                             let sw_c = sw.min(c.w.max(1));
@@ -2369,20 +2602,17 @@ impl State {
             }
         }
 
-        // High-contrast rotation stem & selection handles (visible on white and black backgrounds).
+        // Snipaste-authentic hollow 7×7 resize handles + stemless floating circular rotation badge.
         let accent = form::StripColors::from_theme(c.theme).accent;
         let stem_img = ROTATE_STEM_SCREEN / view.zoom.max(0.01);
-        if let Some((base_pt, top_pt)) = self.session.pending_rotate_stem(stem_img) {
-            c.line(xy(base_pt), xy(top_pt), 3, 0xFFFF_FFFF); // theme: semantic
-            c.line(xy(base_pt), xy(top_pt), 1, accent);
-        }
         let handles = self.session.pending_handles_meta(stem_img);
         for (kind, handle) in &handles {
             let (hx, hy) = xy(*handle);
             match kind {
                 HandleKind::Rotate => {
-                    fill_disc(c, hx, hy, 5.2, accent);
-                    fill_disc(c, hx, hy, 3.3, 0xFFFF_FFFF); // theme: semantic
+                    fill_disc(c, hx, hy, 8.0, accent);
+                    fill_disc(c, hx, hy, 7.0, 0xFFFF_FFFF); // theme: semantic
+                    draw_rotate_arrow(c, hx, hy, 3.8, accent);
                 }
                 HandleKind::MagSource => {
                     let s = 7i32;
@@ -2390,9 +2620,35 @@ impl State {
                     stroke_rect(c, hx - s / 2, hy - s / 2, s, s, 0xFF00_0000); // theme: semantic
                 }
                 _ => {
-                    let s = 7i32;
-                    c.fill_rect(hx - s / 2, hy - s / 2, s as usize, s as usize, 0xFFFF_FFFF); // theme: semantic
-                    stroke_rect(c, hx - s / 2, hy - s / 2, s, s, accent);
+                    // Hollow 7×7 square: outer white 1px frame + inner dark/accent 1px frame.
+                    stroke_rect(c, hx - 3, hy - 3, 7, 7, 0xFFFF_FFFF); // theme: semantic
+                    stroke_rect(c, hx - 2, hy - 2, 5, 5, accent);
+                }
+            }
+        }
+        // Floating on-canvas `[-][+][↻]` buttons beneath a selected Counter badge.
+        if let Some(btns) = self
+            .session
+            .selected_counter_buttons(view.ox, view.oy, view.zoom, c.h as f64)
+        {
+            let k = &c.theme.compact;
+            for (bi, &(bx, by, bw, bh)) in btns.iter().enumerate() {
+                let hov =
+                    cursor.0 >= bx && cursor.0 < bx + bw && cursor.1 >= by && cursor.1 < by + bh;
+                c.fill_round_rect(bx, by, bw as usize, bh as usize, 3, k.card_bg);
+                stroke_rect(c, bx, by, bw, bh, if hov { k.accent } else { k.card_edge });
+                let (cx, cy) = (bx + bw / 2, by + bh / 2);
+                match bi {
+                    0 => {
+                        c.fill_rect(cx - 4, cy, 9, 1, k.icon);
+                    }
+                    1 => {
+                        c.fill_rect(cx - 4, cy, 9, 1, k.icon);
+                        c.fill_rect(cx, cy - 4, 1, 9, k.icon);
+                    }
+                    _ => {
+                        draw_rotate_arrow(c, cx, cy, 4.0, k.icon);
+                    }
                 }
             }
         }
@@ -2579,6 +2835,80 @@ fn fill_disc(c: &mut Canvas, cx: i32, cy: i32, r: f32, color: u32) {
     c.blit_mask(x0, y0, side, side, &mask, color);
 }
 
+/// Crisp anti-aliased clockwise circular arrow (`↻`) with a tangent arrowhead at the arc end.
+fn draw_rotate_arrow(c: &mut Canvas, cx: i32, cy: i32, r: f32, color: u32) {
+    let a_start = -std::f32::consts::PI * 0.20; // tail at ~2:00
+    let a_span = std::f32::consts::PI * 1.50; // 270° clockwise sweep to ~11:00
+    let a_end = a_start + a_span;
+    let segs = 16usize;
+    let side = ((r + 3.5) * 2.0).ceil() as usize;
+    let x0 = cx - side as i32 / 2;
+    let y0 = cy - side as i32 / 2;
+    let mut mask = vec![0u8; side * side];
+    let half_w = 0.65_f32;
+    for i in 0..segs {
+        let t0 = a_start + a_span * (i as f32 / segs as f32);
+        let t1 = a_start + a_span * ((i + 1) as f32 / segs as f32);
+        let (ax, ay) = (cx as f32 + t0.cos() * r, cy as f32 + t0.sin() * r);
+        let (bx, by) = (cx as f32 + t1.cos() * r, cy as f32 + t1.sin() * r);
+        let (vx, vy) = (bx - ax, by - ay);
+        let vlen2 = (vx * vx + vy * vy).max(1e-4);
+        for yy in 0..side {
+            for xx in 0..side {
+                let px = (x0 + xx as i32) as f32;
+                let py = (y0 + yy as i32) as f32;
+                let u = (((px - ax) * vx + (py - ay) * vy) / vlen2).clamp(0.0, 1.0);
+                let d = (px - (ax + u * vx)).hypot(py - (ay + u * vy));
+                let cov = ((half_w + 0.5 - d).clamp(0.0, 1.0) * 255.0).round() as u8;
+                let slot = &mut mask[yy * side + xx];
+                if cov > *slot {
+                    *slot = cov;
+                }
+            }
+        }
+    }
+    // Filled tangent arrowhead at `a_end` pointing clockwise (`+dt`) into the gap.
+    let (tx, ty) = (cx as f32 + a_end.cos() * r, cy as f32 + a_end.sin() * r);
+    let (dx, dy) = (-a_end.sin(), a_end.cos());
+    let (nx, ny) = (a_end.cos(), a_end.sin());
+    let p_tip = (tx + dx * 2.6, ty + dy * 2.6);
+    let p_w1 = (tx - dx * 0.9 + nx * 2.3, ty - dy * 0.9 + ny * 2.3);
+    let p_w2 = (tx - dx * 0.9 - nx * 2.3, ty - dy * 0.9 - ny * 2.3);
+    let edge = |px: f32, py: f32, a: (f32, f32), b: (f32, f32)| -> f32 {
+        (px - a.0) * (b.1 - a.1) - (py - a.1) * (b.0 - a.0)
+    };
+    let sign = edge(p_w2.0, p_w2.1, p_tip, p_w1).signum();
+    let seg_dist = |px: f32, py: f32, a: (f32, f32), b: (f32, f32)| -> f32 {
+        let (vx, vy) = (b.0 - a.0, b.1 - a.1);
+        let u =
+            (((px - a.0) * vx + (py - a.1) * vy) / (vx * vx + vy * vy).max(1e-4)).clamp(0.0, 1.0);
+        (px - (a.0 + u * vx)).hypot(py - (a.1 + u * vy))
+    };
+    for yy in 0..side {
+        for xx in 0..side {
+            let px = (x0 + xx as i32) as f32;
+            let py = (y0 + yy as i32) as f32;
+            let e0 = edge(px, py, p_tip, p_w1) * sign;
+            let e1 = edge(px, py, p_w1, p_w2) * sign;
+            let e2 = edge(px, py, p_w2, p_tip) * sign;
+            let d = seg_dist(px, py, p_tip, p_w1)
+                .min(seg_dist(px, py, p_w1, p_w2))
+                .min(seg_dist(px, py, p_w2, p_tip));
+            let sd = if e0 >= 0.0 && e1 >= 0.0 && e2 >= 0.0 {
+                -d
+            } else {
+                d
+            };
+            let cov = ((0.5 - sd).clamp(0.0, 1.0) * 255.0).round() as u8;
+            let slot = &mut mask[yy * side + xx];
+            if cov > *slot {
+                *slot = cov;
+            }
+        }
+    }
+    c.blit_mask(x0, y0, side, side, &mask, color);
+}
+
 impl Tool {
     /// Floating visual popup spec requested by the annotation toolbar, if open.
     pub(in crate::app) fn annotate_popup_spec(&self) -> Option<PopupSpec> {
@@ -2636,7 +2966,27 @@ impl Tool {
         true
     }
 
-    pub(super) fn annotate_wants_ime(&self) -> bool {
+    pub(in crate::app) fn annotate_right_click_bar_id(&mut self, id: &'static str) -> bool {
+        let super::State::Annotate(state) = &mut self.state else {
+            return false;
+        };
+        state.right_click_bar_id(id, &mut self.form)
+    }
+
+    pub(in crate::app) fn annotate_paste_clipboard_text(&mut self, clip: &str) -> bool {
+        let super::State::Annotate(state) = &mut self.state else {
+            return false;
+        };
+        if state.session.text_editing() {
+            state.session.text_paste(clip, &mut *state.raster);
+            state.sync_form(&mut self.form);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(in crate::app) fn annotate_wants_ime(&self) -> bool {
         matches!(&self.state, super::State::Annotate(s) if s.wants_ime())
     }
 
@@ -2710,6 +3060,8 @@ impl PinAnnotate {
             for_pin: true,
             custom: DEFAULT_CUSTOM,
             open_popup: None,
+            popup_scroll: 0,
+            color_readout_mode: 0,
             output_color_target: 0,
             more_hovered_open: false,
             eyedropper: false,
@@ -2749,8 +3101,8 @@ impl PinAnnotate {
         self.state.dismiss_popup(&mut self.form)
     }
 
-    pub(crate) fn open_split_popover(&mut self, id: &'static str) -> bool {
-        self.state.open_split_popover(id, &mut self.form)
+    pub(crate) fn right_click_bar_id(&mut self, id: &'static str) -> bool {
+        self.state.right_click_bar_id(id, &mut self.form)
     }
 
     pub(crate) fn hover_more(&mut self, open: bool) {
@@ -2799,8 +3151,22 @@ impl PinAnnotate {
         self.state.release(&mut self.form)
     }
 
-    pub(crate) fn right_click(&mut self) {
-        self.state.right_click(&mut self.form);
+    pub(crate) fn right_click(&mut self) -> bool {
+        self.state.right_click(&mut self.form)
+    }
+
+    pub(crate) fn paste_clipboard_text(&mut self, clip: &str) -> bool {
+        if self.state.session.text_editing() {
+            self.state.session.text_paste(clip, &mut *self.state.raster);
+            self.state.sync_form(&mut self.form);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn annotation_text(&self) -> Option<String> {
+        self.state.session.annotation_text()
     }
 
     pub(crate) fn wheel(&mut self, steps: f64, shift: bool) -> bool {

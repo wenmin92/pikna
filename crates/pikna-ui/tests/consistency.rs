@@ -220,6 +220,7 @@ fn make_sample_strip_row2() -> Form {
                     step: 1.0,
                     value: 6.0,
                     shown: "6".into(),
+                    square_thumb: true,
                 },
                 Seg::Sep,
                 Seg::Palette {
@@ -254,6 +255,7 @@ fn all_popup_specs() -> Vec<PopupSpec> {
                 DropVisual::MagConnector(1),
             ],
             selected: 1,
+            scroll: 0,
         },
         PopupSpec::CounterGrid {
             anchor_id: "counter",
@@ -273,6 +275,7 @@ fn all_popup_specs() -> Vec<PopupSpec> {
             alpha: 220,
             rgb: 0xFF2E_7CE6,                             // theme: semantic
             custom_slots: vec![0xFFFF_0000, 0xFF22_B14C], // theme: semantic
+            readout_mode: 0,
         },
         PopupSpec::TextOutline {
             anchor_id: "text_outline",
@@ -531,4 +534,43 @@ fn all_components_render_and_scale_across_all_12_themes_and_hidpi() {
             "form height should scale up at em=28 ({form_h_2x} vs {form_h_1x})"
         );
     }
+}
+
+#[test]
+fn scrollable_droplist_caps_height_scrolls_and_color_picker_cycles_readout() {
+    use pikna_ui::popover::{drop_initial_scroll, PopupAction, DROP_MAX_VISIBLE};
+    let mut text = Text::new();
+    let items: Vec<DropVisual> = (0..12).map(|i| DropVisual::Text(format!("{i}"))).collect();
+    assert_eq!(drop_initial_scroll(12, 0), 0);
+    assert_eq!(drop_initial_scroll(12, 11), 12 - DROP_MAX_VISIBLE);
+    let spec_short = PopupSpec::DropList {
+        anchor_id: "cap",
+        items: items[..4].to_vec(),
+        selected: 0,
+        scroll: 0,
+    };
+    let spec_long = PopupSpec::DropList {
+        anchor_id: "cap",
+        items: items.clone(),
+        selected: 9,
+        scroll: 4,
+    };
+    let (ws, hs) = spec_short.size(14, 60);
+    let (wl, hl) = spec_long.size(14, 60);
+    assert!(
+        wl > ws,
+        "scrollbar adds width when items exceed max visible"
+    );
+    assert!(hl > hs && hl < hs * 3, "height caps at 8 visible rows");
+    // Picking row 1 (y=29..53) with scroll=4 yields item index 5.
+    let (act, _) = spec_long.mouse_down(12, 34, wl as i32, hl as i32, 14, &mut text);
+    assert_eq!(act, Some(PopupAction::PickDrop("cap", 5)));
+    let spec_mid = PopupSpec::DropList {
+        anchor_id: "cap",
+        items,
+        selected: 2,
+        scroll: 2,
+    };
+    assert_eq!(spec_mid.wheel(-1, 20, 14), Some(PopupAction::ScrollDrop(4)));
+    assert_eq!(spec_mid.wheel(1, 20, 14), Some(PopupAction::ScrollDrop(0)));
 }

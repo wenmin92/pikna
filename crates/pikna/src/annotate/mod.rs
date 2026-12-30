@@ -142,13 +142,16 @@ pub enum MagConnector {
     LineDot,
     #[default]
     LineBox,
+    /// Source outline with dual outer tangent/corner callout lines (`□═□`).
+    TwoLineBox,
 }
 
 impl MagConnector {
-    pub const ALL: [MagConnector; 3] = [
+    pub const ALL: [MagConnector; 4] = [
         MagConnector::None,
         MagConnector::LineDot,
         MagConnector::LineBox,
+        MagConnector::TwoLineBox,
     ];
 
     pub fn index(self) -> usize {
@@ -156,6 +159,7 @@ impl MagConnector {
             MagConnector::None => 0,
             MagConnector::LineDot => 1,
             MagConnector::LineBox => 2,
+            MagConnector::TwoLineBox => 3,
         }
     }
 
@@ -227,7 +231,7 @@ pub const DEFAULT_MARKER_ALPHA: u8 = 0x80;
 
 pub const DEFAULT_WIDTHS_5: [usize; 5] = [2, 4, 6, 10, 16];
 pub const DEFAULT_BRUSH_WIDTHS_5: [usize; 5] = [14, 20, 26, 32, 38];
-pub const DEFAULT_MAG_WIDTHS: [usize; 5] = [2, 4, 6, 10, 14];
+pub const DEFAULT_MAG_WIDTHS: [usize; 5] = [1, 2, 4, 6, 8];
 
 pub const MOSAIC_BLOCKS: [usize; 20] = [
     2, 4, 6, 8, 10, 12, 16, 20, 24, 28, 32, 40, 48, 56, 64, 76, 88, 100, 112, 128,
@@ -235,7 +239,7 @@ pub const MOSAIC_BLOCKS: [usize; 20] = [
 
 pub const MIN_WIDTH: usize = 1;
 pub const MAX_WIDTH: usize = 64;
-pub const MIN_FONT_SIZE: u32 = 10;
+pub const MIN_FONT_SIZE: u32 = 5;
 pub const MAX_FONT_SIZE: u32 = 144;
 pub const MIN_STRENGTH: usize = 1;
 pub const MAX_STRENGTH: usize = 20;
@@ -246,7 +250,7 @@ pub const MAX_CORNER_RADIUS: usize = 64;
 pub const MIN_COUNTER_SCALE: usize = 1;
 pub const MAX_COUNTER_SCALE: usize = 20;
 pub const DEFAULT_COUNTER_SCALE: usize = 5;
-pub const MIN_ALPHA: u8 = 15;
+pub const MIN_ALPHA: u8 = 3;
 pub const CLICK_SLOP: f64 = 3.0;
 
 const MAX_OPS: usize = 256;
@@ -580,6 +584,7 @@ pub enum Ink {
         color: u32,
         style: CounterStyle,
         number: u32,
+        group: u32,
         label_cov: Arc<Vec<u8>>,
         label_w: usize,
         label_h: usize,
@@ -928,6 +933,8 @@ pub struct PendingMagnifier {
     pub ellipse: bool,
     pub radius: usize,
     pub border: bool,
+    /// When true (`pb_clearContent`), sample only the clean base image, ignoring ink annotations.
+    pub clear_content: bool,
     pub smooth: bool,
     pub width: usize,
     pub color: u32,
@@ -960,7 +967,7 @@ impl PendingMagnifier {
                     });
                 }
             }
-            MagConnector::LineBox => {
+            MagConnector::LineBox | MagConnector::TwoLineBox => {
                 if self.source_custom {
                     let sw = (self.w / self.zoom.max(1.0)).max(6.0);
                     let sh = (self.h / self.zoom.max(1.0)).max(6.0);
@@ -996,7 +1003,37 @@ impl PendingMagnifier {
                         });
                     }
                     let dist = (self.source.0 - cx).hypot(self.source.1 - cy);
-                    if dist > (sw.max(sh) * 0.5 + 4.0) {
+                    if self.connector == MagConnector::TwoLineBox && dist > 4.0 {
+                        let dx = cx - self.source.0;
+                        let dy = cy - self.source.1;
+                        let (nx, ny) = (-dy / dist, dx / dist);
+                        let (srx, sry) = if self.ellipse {
+                            (sw * 0.5, sh * 0.5)
+                        } else {
+                            (sw * 0.48, sh * 0.48)
+                        };
+                        let (lrx, lry) = if self.ellipse {
+                            (self.w * 0.5, self.h * 0.5)
+                        } else {
+                            (self.w * 0.48, self.h * 0.48)
+                        };
+                        for sign in [-1.0_f64, 1.0_f64] {
+                            let s_pt = (
+                                self.source.0 + nx * sign * srx,
+                                self.source.1 + ny * sign * sry,
+                            );
+                            let l_pt = (cx + nx * sign * lrx, cy + ny * sign * lry);
+                            out.push(Ink::Line {
+                                from: s_pt,
+                                to: l_pt,
+                                width: src_w,
+                                color: self.color,
+                                style: LineStyle::Solid,
+                                start_cap: CapStyle::None,
+                                end_cap: CapStyle::None,
+                            });
+                        }
+                    } else if dist > (sw.max(sh) * 0.5 + 4.0) {
                         let from = box_edge_toward(self.source, sw, sh, (cx, cy));
                         let to = self.edge_point_toward(self.source);
                         out.push(Ink::Line {
@@ -1013,7 +1050,7 @@ impl PendingMagnifier {
             }
         }
 
-        if self.border && self.w >= 2.0 && self.h >= 2.0 {
+        if self.border && self.width > 0 && self.w >= 2.0 && self.h >= 2.0 {
             if self.ellipse {
                 out.push(Ink::Ellipse {
                     x: self.x,
@@ -1283,10 +1320,12 @@ pub struct Session {
     marker_area: BrushArea,
     marker_square_tip: bool,
 
-    // Tool 5: Mosaic / Blur
+    // Tool 5: Mosaic / Blur (independent effect levels remembered separately)
     mosaic_area: BrushArea,
     mosaic_blur: bool,
     mosaic_strength: usize,
+    mosaic_level: usize,
+    blur_level: usize,
 
     // Tool 6: Text
     font_family: FontFamily,
@@ -1304,11 +1343,14 @@ pub struct Session {
     counter_style: CounterStyle,
     counter_next: u32,
     counter_scale: usize,
+    counter_group: u32,
+    next_group_id: u32,
 
     // Tool 8: Magnifier
     mag_ellipse: bool,
     mag_corner_radius: usize,
     mag_border: bool,
+    mag_clear_content: bool,
     mag_smooth: bool,
     mag_zoom: f64,
     mag_connector: MagConnector,
@@ -1376,11 +1418,13 @@ impl Session {
             mosaic_area: BrushArea::Freehand,
             mosaic_blur: false,
             mosaic_strength: 6,
+            mosaic_level: 6,
+            blur_level: 10,
             font_family: FontFamily::Sans,
-            font_size: 24,
+            font_size: 20,
             text_bold: false,
             text_italic: false,
-            text_outline: true,
+            text_outline: false,
             text_outline_color: None,
             text_outline_width: 2,
             text_bg_box: false,
@@ -1389,9 +1433,12 @@ impl Session {
             counter_style: CounterStyle::Filled,
             counter_next: 1,
             counter_scale: DEFAULT_COUNTER_SCALE,
+            counter_group: 0,
+            next_group_id: 1,
             mag_ellipse: false,
             mag_corner_radius: 6,
             mag_border: true,
+            mag_clear_content: true,
             mag_smooth: false,
             mag_zoom: 2.0,
             mag_connector: MagConnector::LineBox,
@@ -1514,7 +1561,16 @@ impl Session {
 
     pub fn set_alpha(&mut self, alpha: u8) {
         let a = alpha.max(MIN_ALPHA);
-        self.tc_mut().alpha = a;
+        if self.tool == Tool::Marker {
+            self.tool_colors[Tool::Marker.index()].alpha = a;
+        } else {
+            // Snipaste rule: Marker keeps its own translucency while all other pens share one alpha.
+            for t in Tool::ALL {
+                if t != Tool::Marker {
+                    self.tool_colors[t.index()].alpha = a;
+                }
+            }
+        }
         self.recolor_pending();
     }
 
@@ -1643,10 +1699,15 @@ impl Session {
         if delta == 0 {
             return;
         }
+        let lo = if self.tool == Tool::Magnifier {
+            0
+        } else {
+            MIN_WIDTH
+        };
         if let Some((slots, active)) = self.width_slots_mut() {
             let idx = slot.min(slots.len() - 1);
             *active = idx;
-            slots[idx] = step_px(slots[idx], delta, MIN_WIDTH, MAX_WIDTH);
+            slots[idx] = step_px(slots[idx], delta, lo, MAX_WIDTH);
             self.reparam_pending_width();
         }
     }
@@ -1882,7 +1943,13 @@ impl Session {
     }
 
     pub fn set_mosaic_strength(&mut self, strength: usize) {
-        self.mosaic_strength = strength.clamp(MIN_STRENGTH, MAX_STRENGTH);
+        let v = strength.clamp(MIN_STRENGTH, MAX_STRENGTH);
+        self.mosaic_strength = v;
+        if self.mosaic_blur {
+            self.blur_level = v;
+        } else {
+            self.mosaic_level = v;
+        }
         match &mut self.pending {
             Some(Pending::Area(a)) if !a.kind.is_erase() => {
                 a.strength = self.mosaic_strength;
@@ -1926,6 +1993,15 @@ impl Session {
         let len = FontFamily::ALL.len() as i32;
         let idx = (self.font_family.index() as i32 + delta).rem_euclid(len) as usize;
         self.set_font_family(FontFamily::from_index(idx), raster);
+    }
+
+    /// Font scale (`1` = `5px`, `4` = `20px`, matching Snipaste's `cbb_fontScale`).
+    pub fn font_scale(&self) -> f32 {
+        self.font_size as f32 / 5.0
+    }
+
+    pub fn set_font_scale(&mut self, scale: u32, raster: &mut dyn TextRaster) {
+        self.set_font_size(scale.saturating_mul(5), raster);
     }
 
     pub fn font_size(&self) -> u32 {
@@ -2139,6 +2215,19 @@ impl Session {
         self.mag_border = border;
         if let Some(Pending::Magnifier(m)) = &mut self.pending {
             m.border = border;
+            self.editing_dirty = true;
+        }
+    }
+
+    pub fn mag_clear_content(&self) -> bool {
+        self.mag_clear_content
+    }
+
+    pub fn toggle_mag_clear_content(&mut self) {
+        self.mag_clear_content = !self.mag_clear_content;
+        if let Some(Pending::Magnifier(m)) = &mut self.pending {
+            m.clear_content = self.mag_clear_content;
+            m.patch = None;
             self.editing_dirty = true;
         }
     }
@@ -2472,6 +2561,11 @@ impl Session {
             return false;
         }
         self.mosaic_blur = !self.mosaic_blur;
+        self.mosaic_strength = if self.mosaic_blur {
+            self.blur_level
+        } else {
+            self.mosaic_level
+        };
         match &mut self.pending {
             Some(Pending::Area(a)) if !a.kind.is_erase() => {
                 a.kind = match (self.mosaic_blur, a.kind.is_ellipse()) {
@@ -2480,11 +2574,13 @@ impl Session {
                     (true, false) => AreaWireKind::BlurRect,
                     (true, true) => AreaWireKind::BlurEllipse,
                 };
+                a.strength = self.mosaic_strength;
                 a.patch = None;
                 self.editing_dirty = true;
             }
             Some(Pending::StrokePatch(s)) => {
                 s.blur = self.mosaic_blur;
+                s.strength = self.mosaic_strength;
                 s.patch = None;
                 self.editing_dirty = true;
             }
@@ -2998,39 +3094,47 @@ impl Session {
     pub fn undo_with_base(&mut self, base: Option<&Bitmap>) -> bool {
         self.cancel_stroke();
         if self.pending.is_some() {
-            let pending_op = self.pending_to_op(base);
-            let pending = self.pending.take().unwrap();
-            let lifted = self.editing_idx.take();
-            let dirty = self.editing_dirty;
-            self.editing_dirty = false;
-            if let Some(idx) = lifted {
-                if dirty {
-                    if let Some(op) = pending_op {
-                        let mut next = self.ops.clone();
-                        if idx < next.len() {
-                            next[idx] = op;
+            // If an existing item is lifted with no unsaved pending edits and history exists,
+            // undo the last committed history snapshot directly (e.g. counter group renumbering).
+            if self.editing_idx.is_some() && !self.editing_dirty && !self.history.is_empty() {
+                self.pending = None;
+                self.editing_idx = None;
+                self.editing_dirty = false;
+            } else {
+                let pending_op = self.pending_to_op(base);
+                let pending = self.pending.take().unwrap();
+                let lifted = self.editing_idx.take();
+                let dirty = self.editing_dirty;
+                self.editing_dirty = false;
+                if let Some(idx) = lifted {
+                    if dirty {
+                        if let Some(op) = pending_op {
+                            let mut next = self.ops.clone();
+                            if idx < next.len() {
+                                next[idx] = op;
+                            }
+                            self.future.push(next);
                         }
-                        self.future.push(next);
+                    }
+                    self.rebuild_ink_with_base(base);
+                    return true;
+                }
+                if let Some(op) = pending_op {
+                    let mut next = self.ops.clone();
+                    next.push(op);
+                    self.future.push(next);
+                }
+                if let Pending::Shape {
+                    ink: Ink::Counter { number, .. },
+                    ..
+                } = pending
+                {
+                    if self.counter_next == number + 1 {
+                        self.counter_next = number;
                     }
                 }
-                self.rebuild_ink_with_base(base);
                 return true;
             }
-            if let Some(op) = pending_op {
-                let mut next = self.ops.clone();
-                next.push(op);
-                self.future.push(next);
-            }
-            if let Pending::Shape {
-                ink: Ink::Counter { number, .. },
-                ..
-            } = pending
-            {
-                if self.counter_next == number + 1 {
-                    self.counter_next = number;
-                }
-            }
-            return true;
         }
         let Some(prev) = self.history.pop() else {
             return false;
@@ -3322,6 +3426,7 @@ impl Session {
                 self.mag_ellipse = m.ellipse;
                 self.mag_corner_radius = m.radius;
                 self.mag_border = m.border;
+                self.mag_clear_content = m.clear_content;
                 self.mag_smooth = m.smooth;
                 self.mag_zoom = m.zoom;
                 self.mag_connector = m.connector;
@@ -3461,11 +3566,15 @@ impl Session {
                 scale,
                 color,
                 style,
+                group,
+                number,
                 ..
             } => {
                 self.tool = Tool::Counter;
                 self.counter_style = *style;
                 self.counter_scale = *scale;
+                self.counter_group = *group;
+                self.counter_next = (*number + 1).min(99);
                 self.set_color_from_argb(*color);
             }
         }
@@ -3593,24 +3702,7 @@ impl Session {
                         meta: Some(m),
                         ..
                     } => {
-                        let sw = (m.w / m.zoom.max(1.0)).ceil() as usize + 4;
-                        let sh = (m.h / m.zoom.max(1.0)).ceil() as usize + 4;
-                        let sx = (m.source.0 - sw as f64 / 2.0).floor() as isize;
-                        let sy = (m.source.1 - sh as f64 / 2.0).floor() as isize;
-                        let blended = composite_roi(b, &ink, (sx, sy, sw as isize, sh as isize));
-                        let src = blended.as_ref().unwrap_or(b);
-                        if let Some(np) = pikna_raster::magnifier_patch(
-                            src,
-                            m.source,
-                            (m.x, m.y, m.w, m.h),
-                            m.zoom,
-                            m.ellipse,
-                            m.radius as f64,
-                            m.smooth,
-                            m.angle,
-                        )
-                        .map(|(px, py, bmp)| (px, py, Arc::new(bmp)))
-                        {
+                        if let Some(np) = compute_magnifier_patch(b, &ink, m) {
                             *patch = np.clone();
                             m.patch = Some(np);
                         }
@@ -3851,6 +3943,303 @@ impl Session {
         }
     }
 
+    /// Floating on-canvas `[-][+][↻]` button rects (screen space) when a Counter badge is selected.
+    pub fn selected_counter_buttons(
+        &self,
+        view_ox: f64,
+        view_oy: f64,
+        zoom: f64,
+        canvas_h: f64,
+    ) -> Option<[(i32, i32, i32, i32); 3]> {
+        let Pending::Shape {
+            ink: Ink::Counter { cx, cy, radius, .. },
+            ..
+        } = self.pending.as_ref()?
+        else {
+            return None;
+        };
+        let scx = view_ox + *cx * zoom;
+        let scy = view_oy + *cy * zoom;
+        let sr = *radius * zoom;
+        let btn = 18i32;
+        let gap = 3i32;
+        let total_w = btn * 3 + gap * 2;
+        let x0 = (scx - total_w as f64 / 2.0).round() as i32;
+        let below_y = (scy + sr + 7.0).round() as i32;
+        let y0 = if (below_y + btn) as f64 > canvas_h - 4.0 {
+            (scy - sr - 7.0 - btn as f64).round().max(2.0) as i32
+        } else {
+            below_y
+        };
+        Some([
+            (x0, y0, btn, btn),
+            (x0 + btn + gap, y0, btn, btn),
+            (x0 + (btn + gap) * 2, y0, btn, btn),
+        ])
+    }
+
+    /// Shift the selected counter (and subsequent counters in the same group) by `delta`,
+    /// recording the whole renumbering inside one atomic undo snapshot.
+    pub fn adjust_selected_counter(&mut self, delta: i32, raster: &mut dyn TextRaster) -> bool {
+        let (old_n, grp) = match self.pending.as_ref() {
+            Some(Pending::Shape {
+                ink: Ink::Counter { number, group, .. },
+                ..
+            }) => (*number, *group),
+            _ => return false,
+        };
+        let new_n = (old_n as i32 + delta).clamp(1, 99) as u32;
+        if new_n == old_n {
+            return false;
+        }
+        let actual_delta = new_n as i32 - old_n as i32;
+        let start_idx = self.ensure_pending_counter_in_ops();
+        self.save_snapshot();
+        let mut max_n = new_n;
+        if let Some(Pending::Shape {
+            ink:
+                Ink::Counter {
+                    number,
+                    radius,
+                    label_cov,
+                    label_w,
+                    label_h,
+                    ..
+                },
+            ..
+        }) = &mut self.pending
+        {
+            *number = new_n;
+            let (cov, lw, lh) = rasterize_counter_label(new_n, *radius, raster);
+            *label_cov = Arc::new(cov);
+            *label_w = lw;
+            *label_h = lh;
+            if let Some(Op::Ink(Ink::Counter {
+                number: op_n,
+                label_cov: op_lc,
+                label_w: op_lw,
+                label_h: op_lh,
+                ..
+            })) = self.ops.get_mut(start_idx)
+            {
+                *op_n = new_n;
+                *op_lc = label_cov.clone();
+                *op_lw = lw;
+                *op_lh = lh;
+            }
+        }
+        self.editing_dirty = false;
+        for (i, op) in self.ops.iter_mut().enumerate() {
+            if i <= start_idx {
+                continue;
+            }
+            if let Op::Ink(Ink::Counter {
+                group: g,
+                number: n,
+                radius: r,
+                label_cov: lc,
+                label_w: lwi,
+                label_h: lhi,
+                ..
+            }) = op
+            {
+                if *g == grp {
+                    let nn = (*n as i32 + actual_delta).clamp(1, 99) as u32;
+                    if nn != *n {
+                        *n = nn;
+                        let (c, w, h) = rasterize_counter_label(nn, *r, raster);
+                        *lc = Arc::new(c);
+                        *lwi = w;
+                        *lhi = h;
+                    }
+                    max_n = max_n.max(*n);
+                }
+            }
+        }
+        self.rebuild_ink();
+        self.counter_group = grp;
+        self.counter_next = (max_n + 1).min(99);
+        true
+    }
+
+    /// Start a new counter group from `1` at the selected badge and renumber subsequent
+    /// badges from the old group into the new group (`2, 3, ...`) in one atomic undo snapshot.
+    pub fn restart_selected_counter_group(&mut self, raster: &mut dyn TextRaster) -> bool {
+        let old_group = match self.pending.as_ref() {
+            Some(Pending::Shape {
+                ink: Ink::Counter { group, .. },
+                ..
+            }) => *group,
+            _ => return false,
+        };
+        let new_group = self.next_group_id;
+        let start_idx = self.ensure_pending_counter_in_ops();
+        self.save_snapshot();
+        self.next_group_id = self.next_group_id.saturating_add(1).min(127);
+        if let Some(Pending::Shape {
+            ink:
+                Ink::Counter {
+                    number,
+                    group,
+                    radius,
+                    label_cov,
+                    label_w,
+                    label_h,
+                    ..
+                },
+            ..
+        }) = &mut self.pending
+        {
+            *group = new_group;
+            *number = 1;
+            let (cov, lw, lh) = rasterize_counter_label(1, *radius, raster);
+            *label_cov = Arc::new(cov);
+            *label_w = lw;
+            *label_h = lh;
+            if let Some(Op::Ink(Ink::Counter {
+                group: op_g,
+                number: op_n,
+                label_cov: op_lc,
+                label_w: op_lw,
+                label_h: op_lh,
+                ..
+            })) = self.ops.get_mut(start_idx)
+            {
+                *op_g = new_group;
+                *op_n = 1;
+                *op_lc = label_cov.clone();
+                *op_lw = lw;
+                *op_lh = lh;
+            }
+        }
+        self.editing_dirty = false;
+        let mut seq = 2u32;
+        for (i, op) in self.ops.iter_mut().enumerate() {
+            if i <= start_idx {
+                continue;
+            }
+            if let Op::Ink(Ink::Counter {
+                group: g,
+                number: n,
+                radius: r,
+                label_cov: lc,
+                label_w: lwi,
+                label_h: lhi,
+                ..
+            }) = op
+            {
+                if *g == old_group {
+                    *g = new_group;
+                    *n = seq.min(99);
+                    let (c, w, h) = rasterize_counter_label(*n, *r, raster);
+                    *lc = Arc::new(c);
+                    *lwi = w;
+                    *lhi = h;
+                    seq = (seq + 1).min(99);
+                }
+            }
+        }
+        self.rebuild_ink();
+        self.counter_group = new_group;
+        self.counter_next = seq.min(99);
+        true
+    }
+
+    /// Ensure a newly placed pending counter is materialized in `self.ops` before an atomic
+    /// group-renumbering snapshot.
+    fn ensure_pending_counter_in_ops(&mut self) -> usize {
+        if let Some(idx) = self.editing_idx {
+            return idx;
+        }
+        if let Some(Pending::Shape { ink, .. }) = self.pending.as_ref() {
+            let idx = self.ops.len();
+            self.ops.push(Op::Ink(ink.clone()));
+            self.editing_idx = Some(idx);
+            idx
+        } else {
+            self.ops.len()
+        }
+    }
+
+    /// Rotation angle and center `(cx, cy)` of the active text editing box.
+    pub fn text_box_transform(&self) -> Option<((f64, f64), f64)> {
+        let Pending::Text {
+            ink:
+                Ink::Text {
+                    x,
+                    y,
+                    w,
+                    h,
+                    size,
+                    angle,
+                    ..
+                },
+            editing: true,
+            ..
+        } = self.pending.as_ref()?
+        else {
+            return None;
+        };
+        let tw = (*w as f64).max(f64::from(*size) * 0.6);
+        let th = (*h as f64).max(f64::from(*size) * 1.25);
+        Some(((*x as f64 + tw / 2.0, *y as f64 + th / 2.0), *angle))
+    }
+
+    /// Live styled polyline preview bitmap (including active dash pattern & arrow caps).
+    pub fn live_polyline_scratch(&self, cursor_img: (f64, f64)) -> Option<(i32, i32, Bitmap)> {
+        let poly = self.poly.as_ref()?;
+        if poly.is_empty() {
+            return None;
+        }
+        let mut pts = poly.clone();
+        if pts
+            .last()
+            .is_none_or(|&p| (p.0 - cursor_img.0).hypot(p.1 - cursor_img.1) > 1.0)
+        {
+            pts.push(cursor_img);
+        }
+        let (color, width) = self.params();
+        let (start_cap, end_cap) = self.effective_caps();
+        let ink = Ink::Stroke {
+            points: pts,
+            width,
+            color,
+            style: self.line_style,
+            start_cap,
+            end_cap,
+            square_tip: false,
+            is_polyline: true,
+            is_marker: false,
+            angle: 0.0,
+        };
+        gesture::render_scratch_pub(&[ink])
+    }
+
+    /// Joined non-empty text across all text annotations (for Pin's `Copy annotation text`).
+    pub fn annotation_text(&self) -> Option<String> {
+        let mut out = Vec::new();
+        for (i, op) in self.ops.iter().enumerate() {
+            if Some(i) == self.editing_idx {
+                continue;
+            }
+            if let Op::Ink(Ink::Text { text, .. }) = op {
+                if !text.trim().is_empty() {
+                    out.push(text.clone());
+                }
+            }
+        }
+        if let Some(Pending::Text {
+            ink: Ink::Text { text, .. },
+            ..
+        }) = &self.pending
+        {
+            if !text.trim().is_empty() {
+                out.push(text.clone());
+            }
+        }
+        (!out.is_empty()).then(|| out.join("\n"))
+    }
+
     fn reraster_pending_counter(&mut self, raster: &mut dyn TextRaster) {
         if let Some(Pending::Shape {
             ink:
@@ -3979,11 +4368,15 @@ pub(crate) fn compute_magnifier_patch(
     ink: &Bitmap,
     m: &PendingMagnifier,
 ) -> Option<(usize, usize, Arc<Bitmap>)> {
-    let sw = (m.w / m.zoom.max(1.0)).ceil() as usize + 4;
-    let sh = (m.h / m.zoom.max(1.0)).ceil() as usize + 4;
-    let sx = (m.source.0 - sw as f64 / 2.0).floor() as isize;
-    let sy = (m.source.1 - sh as f64 / 2.0).floor() as isize;
-    let blended = composite_roi(base, ink, (sx, sy, sw as isize, sh as isize));
+    let blended = if m.clear_content {
+        None
+    } else {
+        let sw = (m.w / m.zoom.max(1.0)).ceil() as usize + 4;
+        let sh = (m.h / m.zoom.max(1.0)).ceil() as usize + 4;
+        let sx = (m.source.0 - sw as f64 / 2.0).floor() as isize;
+        let sy = (m.source.1 - sh as f64 / 2.0).floor() as isize;
+        composite_roi(base, ink, (sx, sy, sw as isize, sh as isize))
+    };
     let src = blended.as_ref().unwrap_or(base);
     pikna_raster::magnifier_patch(
         src,

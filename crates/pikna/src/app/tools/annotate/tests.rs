@@ -146,8 +146,13 @@ fn wheel_over_individual_size_dot_tunes_that_slot_and_wheel_over_pills_tunes_val
         },
     );
     assert_eq!(state(&tool).session.shape_corner_radius(), 6);
-
-    // Clicking Rect again while Rect is already active opens the floating CornerRadius popup!
+    // Wheeling Rect opens CornerRadius immediately (Snipaste parity); clicking closes then reopens.
+    assert!(matches!(
+        tool.annotate_popup_spec(),
+        Some(PopupSpec::CornerRadius { value: 6, .. })
+    ));
+    drive(&mut tool, Event::Button("shape_rect"));
+    assert!(tool.annotate_popup_spec().is_none());
     drive(&mut tool, Event::Button("shape_rect"));
     assert!(matches!(
         tool.annotate_popup_spec(),
@@ -389,7 +394,12 @@ fn v3_row1_actions_font_family_counter_scale_smooth_popovers_and_shortcuts() {
     ));
     tool.annotate_popup_action(PopupAction::PickDrop("font_family", 2));
     assert_eq!(state(&tool).session.font_family(), FontFamily::Hei);
+    // Left-click toggles text_outline; right-click opens TextOutline style popover.
+    assert!(!state(&tool).session.text_outline());
     drive(&mut tool, Event::Button("text_outline"));
+    assert!(state(&tool).session.text_outline());
+    assert!(tool.annotate_popup_spec().is_none());
+    assert!(tool.annotate_right_click_bar_id("text_outline"));
     assert!(matches!(
         tool.annotate_popup_spec(),
         Some(PopupSpec::TextOutline { .. })
@@ -397,7 +407,7 @@ fn v3_row1_actions_font_family_counter_scale_smooth_popovers_and_shortcuts() {
     tool.annotate_popup_action(PopupAction::SetTextOutlineWidth(4));
     assert_eq!(state(&tool).session.text_outline_width(), 4);
 
-    // Counter: separate Scale dropdown & popup.
+    // Counter: separate Scale dropdown & popup (single dropdown on Row 2).
     assert!(tool.annotate_canvas_key(form::Key::Char('7'), no_mods()));
     drive(&mut tool, Event::Button("counter_scale"));
     assert!(matches!(
@@ -407,7 +417,7 @@ fn v3_row1_actions_font_family_counter_scale_smooth_popovers_and_shortcuts() {
             ..
         })
     ));
-    tool.annotate_popup_action(PopupAction::PickDrop("counter_scale", 7));
+    tool.annotate_popup_action(PopupAction::PickDrop("counter_scale", 8));
     assert_eq!(state(&tool).session.counter_scale(), 10);
 
     // Magnifier: SmoothDot toggled by `S` key.
