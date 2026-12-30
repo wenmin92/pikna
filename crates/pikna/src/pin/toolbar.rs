@@ -10,7 +10,7 @@ use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, W
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::ModifiersState;
 #[cfg(windows)]
-use winit::platform::windows::WindowAttributesExtWindows;
+use winit::platform::windows::{CornerPreference, WindowAttributesExtWindows, WindowExtWindows};
 #[cfg(all(unix, not(target_os = "macos")))]
 use winit::platform::{
     wayland::WindowAttributesExtWayland,
@@ -65,6 +65,13 @@ struct StripDrag {
     engaged: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum WinCorners {
+    Sharp,
+    Small,
+    Round,
+}
+
 struct OwnedSurface {
     window: Rc<Window>,
     surface: softbuffer::Surface<Rc<Window>, Rc<Window>>,
@@ -72,9 +79,11 @@ struct OwnedSurface {
     pos: (i32, i32),
     visible: bool,
     cursor: (f64, f64),
+    corners: WinCorners,
 }
 
 impl OwnedSurface {
+    #[allow(clippy::too_many_arguments)]
     fn create(
         el: &ActiveEventLoop,
         title: &str,
@@ -82,6 +91,7 @@ impl OwnedSurface {
         size: (u32, u32),
         pos: (i32, i32),
         on_top: bool,
+        corners: WinCorners,
         #[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(unused_variables))]
         class_name: &str,
     ) -> Option<Self> {
@@ -99,9 +109,18 @@ impl OwnedSurface {
             .with_inner_size(PhysicalSize::new(size.0.max(1), size.1.max(1)))
             .with_position(PhysicalPosition::new(pos.0, pos.1));
         #[cfg(windows)]
-        let attrs = attrs
-            .with_skip_taskbar(true)
-            .with_owner_window(platform::native_handle(owner) as isize);
+        let attrs = {
+            let pref = match corners {
+                WinCorners::Sharp => CornerPreference::DoNotRound,
+                WinCorners::Small => CornerPreference::RoundSmall,
+                WinCorners::Round => CornerPreference::Round,
+            };
+            attrs
+                .with_skip_taskbar(true)
+                .with_min_inner_size(PhysicalSize::new(1, 1))
+                .with_corner_preference(pref)
+                .with_owner_window(platform::native_handle(owner) as isize)
+        };
         #[cfg(not(windows))]
         let _ = owner;
         #[cfg(all(unix, not(target_os = "macos")))]
@@ -116,6 +135,9 @@ impl OwnedSurface {
         );
         let window = el.create_window(attrs).ok().map(Rc::new)?;
         platform::colorspace::mark_srgb(&window);
+        platform::popup::apply(&window);
+        #[cfg(windows)]
+        let _ = window.request_inner_size(PhysicalSize::new(size.0.max(1), size.1.max(1)));
         let surface = softbuffer::Context::new(window.clone())
             .and_then(|ctx| softbuffer::Surface::new(&ctx, window.clone()))
             .ok()?;
@@ -126,7 +148,34 @@ impl OwnedSurface {
             pos,
             visible: false,
             cursor: (0.0, 0.0),
+            corners,
         })
+    }
+
+    fn set_corners(&mut self, corners: WinCorners) {
+        if self.corners == corners {
+            return;
+        }
+        self.corners = corners;
+        #[cfg(windows)]
+        {
+            let pref = match corners {
+                WinCorners::Sharp => CornerPreference::DoNotRound,
+                WinCorners::Small => CornerPreference::RoundSmall,
+                WinCorners::Round => CornerPreference::Round,
+            };
+            self.window.set_corner_preference(pref);
+            platform::popup::apply(&self.window);
+        }
+    }
+
+    fn set_level(&mut self, on_top: bool) {
+        self.window.set_window_level(if on_top {
+            WindowLevel::AlwaysOnTop
+        } else {
+            WindowLevel::Normal
+        });
+        platform::popup::apply(&self.window);
     }
 
     fn set_geometry(&mut self, pos: (i32, i32), size: (u32, u32)) -> bool {
@@ -155,6 +204,11 @@ impl OwnedSurface {
     fn show(&mut self) {
         if !self.visible {
             self.window.set_visible(true);
+            platform::popup::apply(&self.window);
+            #[cfg(windows)]
+            let _ = self
+                .window
+                .request_inner_size(PhysicalSize::new(self.size.0.max(1), self.size.1.max(1)));
             self.visible = true;
         }
     }
@@ -277,15 +331,12 @@ impl PinToolbar {
                 (mw, mh),
                 main_pos,
                 on_top,
+                WinCorners::Sharp,
                 "pikna-pin-bar",
             );
         }
         if let Some(m) = &mut self.main {
-            m.window.set_window_level(if on_top {
-                WindowLevel::AlwaysOnTop
-            } else {
-                WindowLevel::Normal
-            });
+            m.set_level(on_top);
             m.set_geometry(main_pos, (mw, mh));
             paint_strip(m, &mut anno.form, text, theme, em);
             m.show();
@@ -307,16 +358,13 @@ impl PinToolbar {
                         (sw, sh),
                         sub_pos,
                         on_top,
+                        WinCorners::Sharp,
                         "pikna-pin-sub",
                     );
                 }
             }
             if let Some(s) = &mut self.sub {
-                s.window.set_window_level(if on_top {
-                    WindowLevel::AlwaysOnTop
-                } else {
-                    WindowLevel::Normal
-                });
+                s.set_level(on_top);
                 s.set_geometry(sub_pos, (sw, sh));
                 paint_strip(s, sub_form, text, theme, em);
                 s.show();
@@ -379,19 +427,24 @@ impl PinToolbar {
         );
         let max_x = (ax0 + aw - pw as i32 - 4).max(ax0 + 4);
         let raw_x = if matches!(spec, PopupSpec::OutputMenu { .. }) {
-            ox + cell.right() - pw as i32
+            ox + cell.right() + 1 - pw as i32
         } else {
             ox + cell.x
         };
         let px = raw_x.clamp(ax0 + 4, max_x);
-        let below = oy + bar_h + 2;
-        let above = self.main.as_ref().map_or(oy, |m| m.pos.1) - ph as i32 - 2;
+        let below = oy + bar_h + 1;
+        let above = self.main.as_ref().map_or(oy, |m| m.pos.1) - ph as i32 - 1;
         let py = if below + ph as i32 <= ay0 + ah - 4 {
             below
         } else if above >= ay0 + 4 {
             above
         } else {
             below.min(ay0 + ah - ph as i32 - 4).max(ay0 + 4)
+        };
+        let corners = if spec.is_compact_list() {
+            WinCorners::Small
+        } else {
+            WinCorners::Round
         };
         if self.popup.is_none() {
             if let Some(m) = &self.main {
@@ -402,16 +455,14 @@ impl PinToolbar {
                     (pw, ph),
                     (px, py),
                     on_top,
+                    corners,
                     "pikna-pin-popup",
                 );
             }
         }
         if let Some(p) = &mut self.popup {
-            p.window.set_window_level(if on_top {
-                WindowLevel::AlwaysOnTop
-            } else {
-                WindowLevel::Normal
-            });
+            p.set_corners(corners);
+            p.set_level(on_top);
             p.set_geometry((px, py), (pw, ph));
             paint_popup(p, &spec, text, theme, em, self.popup_hover);
             p.show();
@@ -494,6 +545,7 @@ impl PinToolbar {
                     (tw as u32, th as u32),
                     (tx, ty),
                     on_top,
+                    WinCorners::Small,
                     "pikna-pin-tip",
                 );
             }
@@ -1090,6 +1142,7 @@ impl PinContextMenu {
                 (mw as u32, mh as u32),
                 (x, y),
                 true,
+                WinCorners::Round,
                 "pikna-pin-menu",
             );
         }

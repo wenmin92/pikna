@@ -309,11 +309,11 @@ impl StripColors {
                     bar_bg: 0xFFF2_F2F2,
                     accent: 0xFF20_80F0,
                     hover_bg: 0xFFE2_E2E2,
-                    icon: 0xFF32_3232,
+                    icon: 0xFF28_2828,
                     icon_on: 0xFFFF_FFFF,
-                    sep: 0xFF8A_8A8A,
+                    sep: 0xFFA8_A8A8,
                     combo_bg: 0xFFFD_FDFD,
-                    combo_edge: 0xFFCE_CECE,
+                    combo_edge: 0xFFC6_C6C6,
                     combo_chev_hover: 0xFFCB_E8F6,
                     swatch_edge: 0xFF78_7878,
                     cur_edge: 0xFF22_2222,
@@ -365,17 +365,19 @@ fn has_split_popover(id: &str) -> bool {
     matches!(id, "shape_rect" | "mag_rect" | "text_outline" | "text_bg")
 }
 
-/// Draw Snipaste's iconic tiny rainbow triangle in the bottom-right corner of the
-/// Current Color box to afford opening the full 2D color picker.
+/// Draw Snipaste's iconic vivid rainbow triangle in the bottom-right corner of color
+/// swatches to afford opening the full 2D color picker.
 pub(crate) fn draw_rainbow_corner(c: &mut Canvas, r: Rect) {
-    let tri = 6i32.min(r.w / 3).max(5);
-    let bx = r.right() - 1;
-    let by = r.bottom() - 1;
+    let tri = (r.w * 2 / 5).clamp(6, 8);
+    // Inset by 1 px so the swatch's 1 px border never clips the rainbow corner.
+    let bx = r.right() - 2;
+    let by = r.bottom() - 2;
     for dy in 0..tri {
         for dx in 0..tri {
             if dx + dy >= tri - 1 {
-                let t = f64::from(dx) / f64::from(tri.max(1));
-                let col = hue_color(t * 0.85);
+                let t = f64::from(dx) / f64::from((tri - 1).max(1));
+                let sat = if dx + dy == tri - 1 { 0.35 } else { 0.95 };
+                let col = hsv_unit(t * 0.85, sat, 1.0);
                 c.fill_rect(bx - tri + 1 + dx, by - tri + 1 + dy, 1, 1, col);
             }
         }
@@ -387,25 +389,42 @@ fn u(v: i32) -> usize {
     v.max(0) as usize
 }
 
-/// 色相带上 `t`（0..=1）处的颜色：红、黄、绿、青、蓝、品红再回到红。饱和度与明度收一点，
-/// 和深色的面板搭得上。
-fn hue_color(t: f64) -> u32 {
-    const S: f64 = 0.65;
-    const V: f64 = 0.95;
+/// Hue color helper with explicit saturation and value in `0..=1`.
+fn hsv_unit(t: f64, s: f64, v: f64) -> u32 {
     let h = t.clamp(0.0, 1.0) * 6.0;
     let sector = (h.floor() as u32).min(5);
     let f = h - f64::from(sector);
-    let (p, q, r) = (V * (1.0 - S), V * (1.0 - S * f), V * (1.0 - S * (1.0 - f)));
+    let (p, q, r) = (v * (1.0 - s), v * (1.0 - s * f), v * (1.0 - s * (1.0 - f)));
     let [red, green, blue] = match sector {
-        0 => [V, r, p],
-        1 => [q, V, p],
-        2 => [p, V, r],
-        3 => [p, q, V],
-        4 => [r, p, V],
-        _ => [V, p, q],
+        0 => [v, r, p],
+        1 => [q, v, p],
+        2 => [p, v, r],
+        3 => [p, q, v],
+        4 => [r, p, v],
+        _ => [v, p, q],
     }
     .map(|c| (c * 255.0).round() as u32);
     0xFF00_0000 | red << 16 | green << 8 | blue
+}
+
+/// 色相带上 `t`（0..=1）处的颜色：红、黄、绿、青、蓝、品红再回到红。饱和度与明度收一点，
+/// 和深色的面板搭得上。
+fn hue_color(t: f64) -> u32 {
+    hsv_unit(t, 0.65, 0.95)
+}
+
+/// Use larger 20px icon rendering for Row 2 graphical area/mode toggles in flush 32px strips.
+fn strip_icon_side(icon: Icon, row_h: i32, base_side: usize, flush: bool) -> usize {
+    if flush
+        && matches!(
+            icon,
+            Icon::HatchedRect | Icon::HatchedEllipse | Icon::MosaicMode | Icon::Blur
+        )
+    {
+        (((row_h as f32 * 0.625).round() as usize) / 2 * 2).clamp(18, 36)
+    } else {
+        base_side
+    }
 }
 
 fn fill(c: &mut Canvas, r: Rect, radius: i32, color: u32) {
@@ -901,7 +920,8 @@ impl Form {
                         }
                     }
                     if let Some(icon) = icons.get(ci) {
-                        let mask = crate::ui::icons::render(*icon, icon_side);
+                        let side = strip_icon_side(*icon, r.h, icon_side, flush);
+                        let mask = crate::ui::icons::render(*icon, side);
                         let color = if !enabled {
                             theme.disabled
                         } else if flush {
@@ -910,10 +930,10 @@ impl Form {
                             theme.text
                         };
                         c.blit_mask(
-                            r.x + (r.w - icon_side as i32) / 2,
-                            r.y + (r.h - icon_side as i32) / 2,
-                            icon_side,
-                            icon_side,
+                            r.x + (r.w - side as i32) / 2,
+                            r.y + (r.h - side as i32) / 2,
+                            side,
+                            side,
                             &mask,
                             color,
                         );
@@ -950,12 +970,13 @@ impl Form {
                         theme.text
                     };
                     if let Some(icon) = icons.get(ci) {
-                        let mask = crate::ui::icons::render(*icon, icon_side);
+                        let side = strip_icon_side(*icon, r.h, icon_side, flush);
+                        let mask = crate::ui::icons::render(*icon, side);
                         c.blit_mask(
-                            r.x + (r.w - icon_side as i32) / 2,
-                            r.y + (r.h - icon_side as i32) / 2,
-                            icon_side,
-                            icon_side,
+                            r.x + (r.w - side as i32) / 2,
+                            r.y + (r.h - side as i32) / 2,
+                            side,
+                            side,
                             &mask,
                             color,
                         );
@@ -1062,7 +1083,7 @@ impl Form {
                 } => {
                     let (lo, hi) = inline_slider_span(r, m);
                     let cy = r.y + r.h / 2;
-                    let th = 2i32;
+                    let th = 3i32;
                     let frac = if *max > *min {
                         ((*value - *min) / (*max - *min)).clamp(0.0, 1.0)
                     } else {
@@ -1070,24 +1091,48 @@ impl Form {
                     };
                     let tx = lo + ((hi - lo) as f64 * frac).round() as i32;
                     let accent = if flush { sc.accent } else { theme.primary_bg };
-                    c.fill_rect(lo, cy - 1, u(hi - lo), u(th), theme.form.track);
+                    let track_bg = if flush && (theme.form.dock_bg & 0xFF) > 0x80 {
+                        0xFFCC_CCCC
+                    } else {
+                        theme.form.track
+                    };
+                    c.fill_rect(lo, cy - 1, u(hi - lo), u(th), track_bg);
                     if tx > lo {
                         c.fill_rect(lo, cy - 1, u(tx - lo), u(th), accent);
                     }
                     let active = hovered
                         || matches!(self.drag, Some(Drag::SegSlider { field, seg, .. }) if field == i && seg == cell.seg);
-                    let d_outer = if active { 12.0 } else { 10.0 };
-                    disc(c, tx, cy, d_outer, accent);
-                    disc(c, tx, cy, (d_outer - 3.6).max(5.0), 0xFFFF_FFFF);
+                    // Snipaste-style rounded-square thumb with 2 px accent border and white center.
+                    let outer = if active { 13i32 } else { 11i32 };
+                    let inner = outer - 4;
+                    c.fill_round_rect(
+                        tx - outer / 2,
+                        cy - outer / 2,
+                        u(outer),
+                        u(outer),
+                        2,
+                        accent,
+                    );
+                    c.fill_round_rect(
+                        tx - inner / 2,
+                        cy - inner / 2,
+                        u(inner),
+                        u(inner),
+                        1,
+                        0xFFFF_FFFF,
+                    );
                     let val_em = if flush {
                         ((em as f32) * 0.84).round().max(10.0) as u32
                     } else {
                         em
                     };
                     let vlh = text.line_height(val_em);
+                    let vw = text.width(shown, val_em);
+                    let val_x0 = hi + 4;
+                    let val_span = (r.right() - val_x0).max(vw);
                     text.draw(
                         c,
-                        hi + 7,
+                        val_x0 + (val_span - vw) / 2,
                         r.y + (r.h - vlh) / 2,
                         shown,
                         val_em,
@@ -1126,7 +1171,7 @@ impl Form {
                     if val >= 20 {
                         // Snipaste style: compact numeric brush sizes (>=20px).
                         let label = val.to_string();
-                        let num_em = ((em as f32) * 0.78).round().max(9.0) as u32;
+                        let num_em = ((em as f32) * 0.82).round().max(10.0) as u32;
                         let nlh = text.line_height(num_em);
                         let nw = text.width(&label, num_em);
                         text.draw(
@@ -1138,15 +1183,15 @@ impl Form {
                             fg,
                         );
                     } else {
-                        // Calibrated Snipaste diameter progression (2.4 / 5.6 / 8.0 / 11.5 / 14.0 px).
-                        let maxd = (r.h as f32 * 0.52).min(r.w as f32 * 0.52).min(16.5);
+                        // Calibrated Snipaste diameter progression capped at 13px next to 20px label.
+                        let maxd = (r.h as f32 * 0.52).min(r.w as f32 * 0.52).min(13.5);
                         let d = match val {
                             0..=2 => 2.6_f32,
-                            3..=4 => 5.6,
-                            5..=6 => 8.0,
-                            7..=10 => 11.6,
-                            11..=14 => 13.8,
-                            _ => 15.2,
+                            3..=4 => 5.4,
+                            5..=6 => 7.8,
+                            7..=10 => 10.6,
+                            11..=14 => 12.2,
+                            _ => 13.0,
                         }
                         .min(maxd);
                         disc(c, r.x + r.w / 2, r.y + r.h / 2, d, fg);

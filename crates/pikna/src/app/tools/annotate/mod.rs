@@ -200,7 +200,7 @@ fn build_forms(session: &Session, for_pin: bool) -> (Form, Form) {
     let mut form = Form::new(
         tr("标注"),
         vec![
-            main_strip(session, false, for_pin),
+            main_strip(session, for_pin),
             Field::Rule,
             param_strip(session, None),
             more_strip(session),
@@ -232,7 +232,7 @@ fn mod_prefix() -> &'static str {
 /// Row 1 (Snipaste 2.11 exact order):
 /// Viewer: `[1..9 Tools] | [A (OCR)] | [Undo] [Redo] | [✕ Discard] [Pin] [Save] [Copy] [✓ Finish] [⋮ Output Options]`.
 /// Pin:    `[1..9 Tools] | [Undo] [Redo] | [✕ Discard] [Save] [Copy] [✓ Finish] [⋮ Output Options]`.
-fn main_strip(session: &Session, more_active: bool, for_pin: bool) -> Field {
+fn main_strip(session: &Session, for_pin: bool) -> Field {
     let tool_icons = vec![
         Icon::ShapeGroup,
         Icon::LineArrow,
@@ -250,7 +250,6 @@ fn main_strip(session: &Session, more_active: bool, for_pin: bool) -> Field {
         .map(|(m, k)| format!("{} ({k})", m.tr()))
         .collect();
     let mp = mod_prefix();
-    let more_lit = more_active || !session.output_frame().is_empty();
     let mut segs = vec![
         Seg::Icons {
             icons: tool_icons,
@@ -304,11 +303,10 @@ fn main_strip(session: &Session, more_active: bool, for_pin: bool) -> Field {
             enabled: vec![true, true, true, true, true],
         });
     }
-    segs.push(Seg::Toggles {
+    segs.push(Seg::Actions {
         icons: vec![Icon::More],
         ids: vec!["more"],
         names: vec![tr("输出选项：阴影与边框").to_string()],
-        active: vec![more_lit],
         enabled: vec![true],
     });
     Field::segments("", segs)
@@ -520,7 +518,7 @@ fn param_strip(session: &Session, open_popup: Option<OpenPopup>) -> Field {
             let blur = session.mosaic_blur();
             let lvl = session.mosaic_strength();
             segs.push(Seg::Actions {
-                icons: vec![if blur { Icon::Blur } else { Icon::Mosaic }],
+                icons: vec![if blur { Icon::Blur } else { Icon::MosaicMode }],
                 ids: vec!["mosaic_mode"],
                 names: vec![tr_fmt!(
                     "切换马赛克 / 模糊 (M) · 强度 {lvl}/20（滚轮调整）",
@@ -742,11 +740,7 @@ impl State {
         {
             self.open_popup = None;
         }
-        let more_active = self.more_open || self.open_popup == Some(OpenPopup::OutputMenu);
-        form.set_field(
-            ROW_MAIN,
-            main_strip(&self.session, more_active, self.for_pin),
-        );
+        form.set_field(ROW_MAIN, main_strip(&self.session, self.for_pin));
         let p = param_strip(&self.session, self.open_popup);
         form.set_field(ROW_PARAM, p.clone());
         self.sub_form.set_field(0, p);

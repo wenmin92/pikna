@@ -401,14 +401,14 @@ fn dropdown_width(width_em: f32, m: &Metrics, row_h: i32) -> i32 {
 
 /// Horizontal track span `(lo, hi)` inside an [`Seg::InlineSlider`] cell.
 pub fn inline_slider_span(rect: Rect, m: &Metrics) -> (i32, i32) {
-    let val_w = (m.em * 2 + 4).max(26);
-    let lo = rect.x + 8;
-    let hi = (rect.right() - val_w - 6).max(lo + 16);
+    let val_w = (m.em * 2 + 2).max(26);
+    let lo = rect.x + 7;
+    let hi = (rect.right() - val_w - 4).max(lo + 16);
     (lo, hi)
 }
 
 fn inline_slider_width(m: &Metrics) -> i32 {
-    let factor = if m.pad > 2 { 4.8 } else { 5.8 };
+    let factor = if m.pad > 2 { 4.8 } else { 7.0 };
     (m.em as f32 * factor).round() as i32
 }
 

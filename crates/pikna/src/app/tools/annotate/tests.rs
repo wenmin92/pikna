@@ -627,3 +627,111 @@ fn split_strip_row2_size_dots_palette_slider_and_area_toggles_update_session() {
         "dragging inline strength slider on split Row 2 must update session strength"
     );
 }
+
+#[test]
+fn v7_more_button_stays_neutral_action_mosaic_strip_width_and_compact_output_menu() {
+    use crate::i18n::{with_lang, Lang};
+    use crate::ui::canvas::Canvas;
+    use crate::ui::text::Text;
+    use crate::ui::theme::{DARK, LIGHT};
+
+    let mut tool = setup();
+    tool.set_split_strip(true);
+    tool.form.set_dock(0.0);
+
+    // Row 1 `more` (`⋮`) must be a neutral Seg::Actions trigger (never solid blue Seg::Toggles).
+    let assert_more_is_action = |t: &Tool| {
+        let main = t.form.segments(ROW_MAIN).expect("ROW_MAIN segments");
+        let seg = main
+            .segs
+            .iter()
+            .find(|seg| match seg {
+                Seg::Actions { ids, .. } | Seg::Toggles { ids, .. } => ids.contains(&"more"),
+                _ => false,
+            })
+            .expect("more segment present");
+        assert!(
+            matches!(seg, Seg::Actions { .. }),
+            "more must be Seg::Actions, got {seg:?}"
+        );
+    };
+    assert_more_is_action(&tool);
+    drive(&mut tool, Event::Button("more"));
+    drive(&mut tool, Event::Button("out_shadow"));
+    drive(&mut tool, Event::Button("out_border"));
+    assert_more_is_action(&tool);
+    tool.annotate_popup_action(PopupAction::ToggleShadow);
+    tool.annotate_popup_action(PopupAction::ToggleBorder);
+
+    // Mosaic (5) Row 2 uses Icon::MosaicMode (then Icon::Blur when blurred) and measures ~360 px.
+    assert!(tool.annotate_canvas_key(form::Key::Char('5'), no_mods()));
+    let mosaic_icon = |t: &Tool| {
+        let sub = t.annotate_sub_form().expect("sub_form visible on Mosaic");
+        let segs = sub.segments(0).expect("segments at 0");
+        segs.segs.iter().find_map(|s| match s {
+            Seg::Actions { icons, ids, .. } => ids
+                .iter()
+                .zip(icons)
+                .find(|(id, _)| **id == "mosaic_mode")
+                .map(|(_, ic)| *ic),
+            _ => None,
+        })
+    };
+    assert_eq!(mosaic_icon(&tool), Some(Icon::MosaicMode));
+    let sub = tool.annotate_sub_form_mut().unwrap();
+    let mut sz = (1, 1);
+    for _ in 0..4 {
+        sub.layout(sz.0, sz.1, 14);
+        let (w, h) = sub.min_window();
+        let next = (w.max(1), h.max(1));
+        if next == sz {
+            break;
+        }
+        sz = next;
+    }
+    assert!(
+        (358..=364).contains(&sz.0),
+        "Mosaic Row 2 should align to Snipaste 360 px, got {} px",
+        sz.0
+    );
+    assert!(tool.annotate_canvas_key(form::Key::Char('m'), no_mods()));
+    assert_eq!(mosaic_icon(&tool), Some(Icon::Blur));
+
+    // Compact OutputMenu geometry, hit-testing, wheel tuning, and multi-theme/locale painting.
+    let spec = PopupSpec::OutputMenu {
+        anchor_id: "more",
+        shadow_on: false,
+        shadow_px: 32,
+        shadow_color: 0xFF80_8080,
+        border_on: false,
+        border_px: 1,
+        border_color: 0xFF00_0000,
+        picking_color: 0,
+    };
+    let (pw, ph) = spec.size(14, 16);
+    assert!(pw <= 166 && ph <= 96, "OutputMenu too big: {pw}x{ph}");
+
+    let mut text = Text::new();
+    for lang in [Lang::Zh, Lang::En] {
+        with_lang(lang, || {
+            for theme in [&LIGHT, &DARK] {
+                let mut buf = vec![0u32; (pw * ph) as usize];
+                let mut c = Canvas::with_theme(&mut buf, pw as usize, ph as usize, theme);
+                spec.paint(&mut c, &mut text, 14, Some((pw as i32 - 30, 42)));
+                assert!(buf.iter().any(|&px| px != buf[0]));
+            }
+        });
+    }
+
+    // Shadow row: checkbox toggle, spinbox +2/-2, border row swatch toggle, wheel tuning.
+    let (sh_cb, _) = spec.mouse_down(18, 40, pw as i32, ph as i32, 14, &mut text);
+    assert_eq!(sh_cb, Some(PopupAction::ToggleShadow));
+    let (sh_up, _) = spec.mouse_down(pw as i32 - 42, 34, pw as i32, ph as i32, 14, &mut text);
+    assert_eq!(sh_up, Some(PopupAction::SetShadowPx(34)));
+    let (sh_dn, _) = spec.mouse_down(pw as i32 - 42, 46, pw as i32, ph as i32, 14, &mut text);
+    assert_eq!(sh_dn, Some(PopupAction::SetShadowPx(30)));
+    let (bd_sw, _) = spec.mouse_down(pw as i32 - 18, 66, pw as i32, ph as i32, 14, &mut text);
+    assert_eq!(bd_sw, Some(PopupAction::ToggleOutputColorPicker(2)));
+    assert_eq!(spec.wheel(1, 40, 14), Some(PopupAction::SetShadowPx(34)));
+    assert_eq!(spec.wheel(2, 66, 14), Some(PopupAction::SetBorderPx(3)));
+}

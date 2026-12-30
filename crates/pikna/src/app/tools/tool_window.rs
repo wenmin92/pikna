@@ -14,7 +14,7 @@ use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, W
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::ModifiersState;
 #[cfg(windows)]
-use winit::platform::windows::WindowAttributesExtWindows;
+use winit::platform::windows::{CornerPreference, WindowAttributesExtWindows, WindowExtWindows};
 #[cfg(all(unix, not(target_os = "macos")))]
 use winit::platform::{
     wayland::WindowAttributesExtWayland,
@@ -230,9 +230,15 @@ impl App {
         // Owned by the image window on Windows: always above it, without a second
         // taskbar button — the same desktop behavior as the settings window.
         #[cfg(windows)]
-        let attrs = attrs
-            .with_owner_window(platform::native_handle(&main) as isize)
-            .with_taskbar_icon(icons.taskbar);
+        let attrs = {
+            let mut a = attrs
+                .with_owner_window(platform::native_handle(&main) as isize)
+                .with_taskbar_icon(icons.taskbar);
+            if frameless {
+                a = a.with_corner_preference(CornerPreference::DoNotRound);
+            }
+            a
+        };
         #[cfg(all(unix, not(target_os = "macos")))]
         let attrs = WindowAttributesExtWayland::with_name(
             WindowAttributesExtX11::with_name(attrs, "pikna", "pikna-tool"),
@@ -423,6 +429,8 @@ impl App {
             #[cfg(windows)]
             let attrs = attrs
                 .with_skip_taskbar(true)
+                .with_min_inner_size(PhysicalSize::new(1, 1))
+                .with_corner_preference(CornerPreference::DoNotRound)
                 .with_owner_window(platform::native_handle(&win.window) as isize);
             #[cfg(all(unix, not(target_os = "macos")))]
             let attrs = WindowAttributesExtWayland::with_name(
@@ -438,6 +446,9 @@ impl App {
                 return;
             };
             platform::colorspace::mark_srgb(&sub_win);
+            platform::popup::apply(&sub_win);
+            #[cfg(windows)]
+            let _ = sub_win.request_inner_size(PhysicalSize::new(sub_w, sub_h));
             let Ok(surface) = softbuffer::Context::new(sub_win.clone())
                 .and_then(|ctx| softbuffer::Surface::new(&ctx, sub_win.clone()))
             else {
@@ -473,6 +484,11 @@ impl App {
         }
         if !sub.visible {
             sub.window.set_visible(true);
+            platform::popup::apply(&sub.window);
+            #[cfg(windows)]
+            let _ = sub
+                .window
+                .request_inner_size(PhysicalSize::new(sub.size.0, sub.size.1));
             sub.visible = true;
         }
         let wants_ime = self
@@ -1157,16 +1173,16 @@ impl App {
         );
         let max_x = (ax0 + aw - pw as i32 - 4).max(ax0 + 4);
         let raw_x = if matches!(spec, PopupSpec::OutputMenu { .. }) {
-            origin_x + cell.right() - pw as i32
+            origin_x + cell.right() + 1 - pw as i32
         } else {
             origin_x + cell.x
         };
         let px = raw_x.clamp(ax0 + 4, max_x);
-        let below = origin_y + bar_h + 2;
+        let below = origin_y + bar_h + 1;
         let above = if on_sub {
-            win.window.outer_position().map_or(origin_y, |p| p.y) - ph as i32 - 2
+            win.window.outer_position().map_or(origin_y, |p| p.y) - ph as i32 - 1
         } else {
-            origin_y - ph as i32 - 2
+            origin_y - ph as i32 - 1
         };
         let py = if below + ph as i32 <= ay0 + ah - 4 {
             below
@@ -1188,7 +1204,15 @@ impl App {
                 .with_position(PhysicalPosition::new(px, py));
             #[cfg(windows)]
             let attrs = {
-                let mut a = attrs.with_skip_taskbar(true);
+                let corners = if spec.is_compact_list() {
+                    CornerPreference::RoundSmall
+                } else {
+                    CornerPreference::Round
+                };
+                let mut a = attrs
+                    .with_skip_taskbar(true)
+                    .with_min_inner_size(PhysicalSize::new(1, 1))
+                    .with_corner_preference(corners);
                 if let Some(main) = &self.window {
                     a = a.with_owner_window(platform::native_handle(main) as isize);
                 }
@@ -1208,6 +1232,9 @@ impl App {
                 return;
             };
             platform::colorspace::mark_srgb(&pop_win);
+            platform::popup::apply(&pop_win);
+            #[cfg(windows)]
+            let _ = pop_win.request_inner_size(PhysicalSize::new(pw, ph));
             let Ok(surface) = softbuffer::Context::new(pop_win.clone())
                 .and_then(|ctx| softbuffer::Surface::new(&ctx, pop_win.clone()))
             else {
@@ -1231,6 +1258,21 @@ impl App {
         };
         let need_paint =
             !pop.visible || pop.size != (pw, ph) || pop.shown_spec.as_ref() != Some(&spec);
+        #[cfg(windows)]
+        let kind_changed = !pop.visible
+            || pop
+                .shown_spec
+                .as_ref()
+                .is_none_or(|prev| prev.is_compact_list() != spec.is_compact_list());
+        #[cfg(windows)]
+        if kind_changed {
+            pop.window.set_corner_preference(if spec.is_compact_list() {
+                CornerPreference::RoundSmall
+            } else {
+                CornerPreference::Round
+            });
+            platform::popup::apply(&pop.window);
+        }
         if pop.size != (pw, ph) {
             pop.size = (pw, ph);
             let _ = pop.window.request_inner_size(PhysicalSize::new(pw, ph));
@@ -1253,6 +1295,11 @@ impl App {
         }
         if !pop.visible {
             pop.window.set_visible(true);
+            platform::popup::apply(&pop.window);
+            #[cfg(windows)]
+            let _ = pop
+                .window
+                .request_inner_size(PhysicalSize::new(pop.size.0, pop.size.1));
             pop.visible = true;
         }
     }
@@ -1455,7 +1502,10 @@ impl App {
                 .with_position(PhysicalPosition::new(px, py));
             #[cfg(windows)]
             let attrs = {
-                let mut a = attrs.with_skip_taskbar(true);
+                let mut a = attrs
+                    .with_skip_taskbar(true)
+                    .with_min_inner_size(PhysicalSize::new(1, 1))
+                    .with_corner_preference(CornerPreference::RoundSmall);
                 if let Some(main) = &self.window {
                     a = a.with_owner_window(platform::native_handle(main) as isize);
                 }
@@ -1475,6 +1525,9 @@ impl App {
                 return;
             };
             platform::colorspace::mark_srgb(&tip_win);
+            platform::popup::apply(&tip_win);
+            #[cfg(windows)]
+            let _ = tip_win.request_inner_size(PhysicalSize::new(tw as u32, th as u32));
             let Ok(surface) = softbuffer::Context::new(tip_win.clone())
                 .and_then(|ctx| softbuffer::Surface::new(&ctx, tip_win.clone()))
             else {
@@ -1522,6 +1575,11 @@ impl App {
         }
         if !tip.visible {
             tip.window.set_visible(true);
+            platform::popup::apply(&tip.window);
+            #[cfg(windows)]
+            let _ = tip
+                .window
+                .request_inner_size(PhysicalSize::new(tip.size.0, tip.size.1));
             tip.visible = true;
         }
     }
@@ -1575,6 +1633,7 @@ impl App {
             win.window.set_window_level(level);
             if let Some(sub) = &win.sub_win {
                 sub.window.set_window_level(level);
+                platform::popup::apply(&sub.window);
             }
         }
     }

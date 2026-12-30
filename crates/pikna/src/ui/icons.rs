@@ -30,6 +30,8 @@ pub enum Icon {
     Ellipse,
     /// 马赛克：错位网格。
     Mosaic,
+    /// 3x3 pixelation block pattern for Row 2 Mosaic mode button.
+    MosaicMode,
     /// 文字：大写 T。
     TextT,
     /// 橡皮擦。
@@ -163,6 +165,7 @@ const SAVE: &[Shape] = &[
         p(2.5, 2.5),
     ]),
     Poly(&[p(5.0, 2.5), p(5.0, 6.0), p(10.0, 6.0), p(10.0, 2.5)]),
+    FillRect(7.9, 2.5, 9.5, 5.4),
     Poly(&[p(4.5, 13.5), p(4.5, 9.0), p(11.5, 9.0), p(11.5, 13.5)]),
 ];
 /// 圆里一个 i
@@ -177,31 +180,37 @@ const CLOSE: &[Shape] = &[
 ];
 /// 下方一横：最小化（位置偏低，像沉进任务栏）
 const MINIMIZE: &[Shape] = &[Poly(&[p(3.5, 10.5), p(12.5, 10.5)])];
-const CHECK: &[Shape] = &[Poly(&[p(3.0, 8.5), p(6.5, 12.0), p(13.0, 4.5)])];
-/// 箭头拐个弯指回左边：撤销
+const CHECK: &[Shape] = &[Poly(&[p(2.6, 8.4), p(6.3, 12.1), p(13.5, 4.2)])];
+/// Bold filled curved back arrow matching Snipaste Undo.
 const UNDO: &[Shape] = &[
-    Poly(&[p(5.5, 2.5), p(2.5, 5.5), p(5.5, 8.5)]),
-    Poly(&[
-        p(2.5, 5.5),
-        p(9.0, 5.5),
-        p(12.0, 6.6),
-        p(13.5, 9.0),
-        p(12.8, 11.8),
-        p(10.5, 13.5),
-        p(7.0, 13.5),
+    FillPoly(&[p(1.9, 6.2), p(6.8, 2.3), p(6.8, 10.1)]),
+    FillPoly(&[
+        p(6.4, 4.7),
+        p(9.6, 4.8),
+        p(12.2, 6.1),
+        p(13.7, 8.5),
+        p(14.1, 11.8),
+        p(13.3, 13.2),
+        p(12.3, 10.6),
+        p(10.7, 8.7),
+        p(8.6, 7.8),
+        p(6.4, 7.7),
     ]),
 ];
-/// 撤销的左右镜像：重做
+/// Exact left-right mirror of Undo: Redo.
 const REDO: &[Shape] = &[
-    Poly(&[p(10.5, 2.5), p(13.5, 5.5), p(10.5, 8.5)]),
-    Poly(&[
-        p(13.5, 5.5),
-        p(7.0, 5.5),
-        p(4.0, 6.6),
-        p(2.5, 9.0),
-        p(3.2, 11.8),
-        p(5.5, 13.5),
-        p(9.0, 13.5),
+    FillPoly(&[p(14.1, 6.2), p(9.2, 2.3), p(9.2, 10.1)]),
+    FillPoly(&[
+        p(9.6, 4.7),
+        p(6.4, 4.8),
+        p(3.8, 6.1),
+        p(2.3, 8.5),
+        p(1.9, 11.8),
+        p(2.7, 13.2),
+        p(3.7, 10.6),
+        p(5.3, 8.7),
+        p(7.4, 7.8),
+        p(9.6, 7.7),
     ]),
 ];
 /// 铅笔：编辑
@@ -232,36 +241,41 @@ const PEN: &[Shape] = &[
 /// 记号笔：Snipaste 式粗杆荧光笔（宽斜笔身 + 斜切扁笔尖）
 const MARKER: &[Shape] = &[
     Poly(&[
-        p(4.6, 8.8),
-        p(9.8, 3.0),
-        p(13.2, 6.2),
-        p(7.8, 11.8),
-        p(4.6, 8.8),
+        p(5.2, 7.2),
+        p(10.2, 2.2),
+        p(13.8, 5.8),
+        p(8.8, 10.8),
+        p(5.2, 7.2),
     ]),
-    FillPoly(&[p(2.6, 13.4), p(4.4, 9.2), p(7.4, 12.0), p(5.0, 13.4)]),
-    Poly(&[p(8.2, 4.8), p(11.4, 7.8)]),
+    Poly(&[p(5.2, 7.2), p(3.8, 9.8), p(6.2, 12.2), p(8.8, 10.8)]),
+    FillPoly(&[p(2.0, 13.8), p(3.8, 10.1), p(5.9, 12.2), p(3.7, 13.8)]),
 ];
 /// 椭圆：圆形轮廓
 const ELLIPSE: &[Shape] = &[Circle(8.0, 8.0, 5.2)];
-/// 马赛克：棋盘格——对角两格实心,外框十字分格
+/// 马赛克：Snipaste Row 1 2x2 diagonal checkerboard without internal crosshairs.
 const MOSAIC: &[Shape] = &[
-    FillRect(3.4, 3.4, 7.7, 7.7),
-    FillRect(8.3, 8.3, 12.6, 12.6),
+    FillRect(8.0, 2.5, 13.5, 8.0),
+    FillRect(2.5, 8.0, 8.0, 13.5),
     Poly(&[
-        p(3.0, 3.0),
-        p(13.0, 3.0),
-        p(13.0, 13.0),
-        p(3.0, 13.0),
-        p(3.0, 3.0),
+        p(2.5, 2.5),
+        p(13.5, 2.5),
+        p(13.5, 13.5),
+        p(2.5, 13.5),
+        p(2.5, 2.5),
     ]),
-    Poly(&[p(3.0, 8.0), p(13.0, 8.0)]),
-    Poly(&[p(8.0, 3.0), p(8.0, 13.0)]),
 ];
-/// 文字：大写 T 带衬线底座
+/// 3x3 5-block pixelation checkerboard for Row 2 Mosaic mode button.
+const MOSAIC_MODE: &[Shape] = &[
+    FillRect(1.6, 1.6, 5.8, 5.8),
+    FillRect(10.2, 1.6, 14.4, 5.8),
+    FillRect(5.9, 5.9, 10.1, 10.1),
+    FillRect(1.6, 10.2, 5.8, 14.4),
+    FillRect(10.2, 10.2, 14.4, 14.4),
+];
+/// Clean geometric sans-serif capital `T`.
 const TEXT_T: &[Shape] = &[
-    Poly(&[p(3.5, 4.2), p(12.5, 4.2)]),
-    Poly(&[p(8.0, 4.2), p(8.0, 12.6)]),
-    Poly(&[p(5.8, 12.6), p(10.2, 12.6)]),
+    FillRect(2.9, 2.6, 13.1, 4.3),
+    FillRect(7.15, 2.6, 8.85, 13.6),
 ];
 /// 橡皮擦：Snipaste 式斜置双半块（下半实心 + 上半空心）
 const ERASER: &[Shape] = &[
@@ -389,9 +403,9 @@ const BORDER: &[Shape] = &[
 ];
 /// Overlapping rectangle + horizontal oval matching Snipaste Tool 1 (`矩形/椭圆`).
 const SHAPE_GROUP: &[Shape] = &[
-    Poly(&[p(1.8, 2.8), p(11.2, 2.8), p(11.2, 7.0)]),
-    Poly(&[p(1.8, 2.8), p(1.8, 10.6), p(6.5, 10.6)]),
-    Ellipse(10.2, 10.1, 4.1, 3.0),
+    Poly(&[p(1.6, 2.6), p(11.2, 2.6), p(11.2, 6.9)]),
+    Poly(&[p(1.6, 2.6), p(1.6, 10.6), p(6.3, 10.6)]),
+    Ellipse(10.4, 10.2, 4.2, 3.1),
 ];
 /// Zigzag polyline ending in arrowhead matching Snipaste Tool 2 (`折线/箭头`).
 const LINE_ARROW: &[Shape] = &[
@@ -399,9 +413,21 @@ const LINE_ARROW: &[Shape] = &[
     FillPoly(&[p(13.6, 2.8), p(13.2, 6.8), p(10.0, 4.4)]),
 ];
 /// Hatched rectangle area mode matching Snipaste Marker / Mosaic / Eraser.
-const HATCHED_RECT: &[Shape] = &[HatchRect(2.4, 4.2, 13.6, 11.8)];
+const HATCHED_RECT: &[Shape] = &[
+    HatchRect(1.5, 3.0, 14.5, 13.0),
+    Poly(&[
+        p(1.5, 3.0),
+        p(14.5, 3.0),
+        p(14.5, 13.0),
+        p(1.5, 13.0),
+        p(1.5, 3.0),
+    ]),
+];
 /// Hatched ellipse area mode matching Snipaste Marker / Mosaic / Eraser.
-const HATCHED_ELLIPSE: &[Shape] = &[HatchEllipse(8.0, 8.0, 5.8, 4.2)];
+const HATCHED_ELLIPSE: &[Shape] = &[
+    HatchEllipse(8.0, 8.0, 6.6, 4.9),
+    Ellipse(8.0, 8.0, 6.6, 4.9),
+];
 /// Centered sharp rectangle (the split-popover `▾` indicator is painted in the tile corner).
 const RECT_CORNER: &[Shape] = &[Poly(&[
     p(2.0, 3.8),
@@ -491,6 +517,7 @@ fn shapes(icon: Icon) -> &'static [Shape] {
         Icon::Marker => MARKER,
         Icon::Ellipse => ELLIPSE,
         Icon::Mosaic => MOSAIC,
+        Icon::MosaicMode => MOSAIC_MODE,
         Icon::TextT => TEXT_T,
         Icon::Eraser => ERASER,
         Icon::Blur => BLUR,
@@ -608,12 +635,12 @@ pub fn render(icon: Icon, size: usize) -> Vec<u8> {
                         let clip = (0.5 - d * scale).clamp(0.0, 1.0);
                         if clip > 0.0 {
                             // Crisp 45-degree diagonal crosshatch pattern matching Snipaste.
-                            let spacing = 2.4_f32;
+                            let spacing = 2.8_f32;
                             let phase_a = ((x + y) / spacing).fract();
                             let phase_b = ((x - y + 32.0) / spacing).fract();
                             let da = (phase_a - 0.5).abs() * spacing * 0.707;
                             let db = (phase_b - 0.5).abs() * spacing * 0.707;
-                            let line_c = (0.95 - da.min(db) * scale * 1.15).clamp(0.0, 1.0);
+                            let line_c = (0.90 - da.min(db) * scale * 1.3).clamp(0.0, 1.0);
                             fill = fill.max(clip * line_c);
                         }
                     }
@@ -623,12 +650,12 @@ pub fn render(icon: Icon, size: usize) -> Vec<u8> {
                         let d = ((nx * nx + ny * ny).sqrt() - 1.0) * rx.min(ry);
                         let clip = (0.5 - d * scale).clamp(0.0, 1.0);
                         if clip > 0.0 {
-                            let spacing = 2.4_f32;
+                            let spacing = 2.8_f32;
                             let phase_a = ((x + y) / spacing).fract();
                             let phase_b = ((x - y + 32.0) / spacing).fract();
                             let da = (phase_a - 0.5).abs() * spacing * 0.707;
                             let db = (phase_b - 0.5).abs() * spacing * 0.707;
-                            let line_c = (0.95 - da.min(db) * scale * 1.15).clamp(0.0, 1.0);
+                            let line_c = (0.90 - da.min(db) * scale * 1.3).clamp(0.0, 1.0);
                             fill = fill.max(clip * line_c);
                         }
                     }
@@ -668,11 +695,12 @@ pub fn render(icon: Icon, size: usize) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 45] = [
+    const ALL: [Icon; 46] = [
         Icon::Pen,
         Icon::Marker,
         Icon::Ellipse,
         Icon::Mosaic,
+        Icon::MosaicMode,
         Icon::TextT,
         Icon::Eraser,
         Icon::Blur,
