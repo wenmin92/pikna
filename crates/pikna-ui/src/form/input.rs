@@ -574,13 +574,11 @@ impl Form {
     }
 
     /// 按下左键（单击）。点在标题上开始拖动面板；点在控件上操作它。
-    #[cfg(test)]
     pub fn mouse_down(&mut self, x: i32, y: i32) -> Event {
         self.mouse_down_n(x, y, 1)
     }
 
-    /// 测试钩子：直接激活横条字段里的一格（平坦序号），绕过鼠标几何。
-    #[cfg(test)]
+    /// Directly activate one flat cell inside a `Segments` row (bypassing pointer hit-testing).
     pub fn activate_cell(&mut self, field: usize, flat: usize) -> Event {
         if matches!(self.fields.get(field), Some(Field::Segments(_))) {
             self.focus = Some(Focus { field, sub: 0 });

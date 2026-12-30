@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/pikna", "crates/pikna-raster", "crates/pikna-com"]
+members = ["crates/pikna", "crates/pikna-raster", "crates/pikna-ui", "crates/pikna-com"]
 exclude = [
     "vendor/rar-codec",
     "vendor/jxl-oxide",

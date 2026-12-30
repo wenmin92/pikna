@@ -595,9 +595,19 @@ fn the_highlight_row_is_drawn_with_its_own_colour() {
     assert_eq!(sample(&plain, other), sample(&lit, other), "别的行不受影响");
 }
 
-fn actions() -> Vec<crate::ui::toolbar::Action> {
-    // 菜单项编号从 1 起：1=打开 2=另存为 3=向左旋转 4=黑白 5=反色 6=撤销 7=退出
-    use crate::ui::toolbar::Action as A;
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum TestAct {
+    Open,
+    Save,
+    RotateLeft,
+    Tool(u8),
+    Undo,
+    Close,
+}
+
+fn actions() -> Vec<TestAct> {
+    // Item ids start at 1: 1=open 2=save 3=rotate left 4=grayscale 5=invert 6=undo 7=quit.
+    use TestAct as A;
     vec![
         A::Open,
         A::Save,
@@ -626,7 +636,7 @@ fn the_snap_mirrors_rows_with_geometry_names_and_state() {
         "the separator keeps its row skipped"
     );
 
-    let crate::a11y::MenuRow::Item {
+    let MenuRow::Item {
         action,
         name,
         enabled,
@@ -636,7 +646,7 @@ fn the_snap_mirrors_rows_with_geometry_names_and_state() {
     else {
         panic!("row 0 is an item")
     };
-    assert_eq!(*action, crate::ui::toolbar::Action::Open);
+    assert_eq!(*action, TestAct::Open);
     assert_eq!(name, "打开… O", "shortcut folds into the name");
     assert!(*enabled);
     assert!(!checked);
@@ -646,12 +656,12 @@ fn the_snap_mirrors_rows_with_geometry_names_and_state() {
         "row rect in window coords: {rect:?}"
     );
 
-    let crate::a11y::MenuRow::Item { enabled, .. } = &root.rows[1].1 else {
+    let MenuRow::Item { enabled, .. } = &root.rows[1].1 else {
         panic!("row 1 is an item")
     };
     assert!(!enabled, "另存为 is greyed");
 
-    let crate::a11y::MenuRow::Sub { expanded, .. } = &root.rows[2].1 else {
+    let MenuRow::Sub { expanded, .. } = &root.rows[2].1 else {
         panic!("row 3 is a submenu")
     };
     assert!(!expanded, "nothing hovered: the submenu is collapsed");
@@ -664,7 +674,7 @@ fn an_expanded_submenu_adds_a_linked_level() {
     let snap = menu.snap(&actions());
     assert_eq!(snap.len(), 2);
     assert_eq!(snap[1].parent_row, Some(3), "level 1 hangs off root row 3");
-    let crate::a11y::MenuRow::Sub { expanded, .. } = &snap[0].rows[2].1 else {
+    let MenuRow::Sub { expanded, .. } = &snap[0].rows[2].1 else {
         panic!("row 3 is a submenu")
     };
     assert!(*expanded, "the hovered submenu reports expanded");
@@ -672,7 +682,7 @@ fn an_expanded_submenu_adds_a_linked_level() {
     // 编辑级：向左旋转 / 效果▸ / 撤销（带勾）——分隔线跳过
     let sub = &snap[1];
     assert_eq!(sub.rows.len(), 3);
-    let crate::a11y::MenuRow::Item { checked, name, .. } = &sub.rows[2].1 else {
+    let MenuRow::Item { checked, name, .. } = &sub.rows[2].1 else {
         panic!("撤销 is an item")
     };
     assert!(*checked, "撤销 carries its checkmark");

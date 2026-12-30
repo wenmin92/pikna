@@ -167,7 +167,10 @@ fn set_lang(lang: Lang) {
     #[cfg(test)]
     OVERRIDE.with(|o| o.set(Some(lang)));
     #[cfg(not(test))]
-    LANG.store(lang.to_u8(), Ordering::Relaxed);
+    {
+        LANG.store(lang.to_u8(), Ordering::Relaxed);
+        pikna_ui::text::set_cjk_first(lang == Lang::Zh);
+    }
 }
 
 /// The interface language setting: automatic (environment, then system), or one fixed language.
@@ -271,7 +274,7 @@ pub(crate) fn with_lang<R>(lang: Lang, f: impl FnOnce() -> R) -> R {
         }
     }
     let _restore = Restore(OVERRIDE.with(|o| o.replace(Some(lang))));
-    f()
+    pikna_ui::text::with_cjk_first(lang == Lang::Zh, f)
 }
 
 /// 要把一件活交给别的线程做时，用它包一下，让那边说的话与本线程是同一种语言。

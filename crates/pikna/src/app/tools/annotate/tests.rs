@@ -700,6 +700,9 @@ fn v7_more_button_stays_neutral_action_mosaic_strip_width_and_compact_output_men
     // Compact OutputMenu geometry, hit-testing, wheel tuning, and multi-theme/locale painting.
     let spec = PopupSpec::OutputMenu {
         anchor_id: "more",
+        title: "输出选项:".to_string(),
+        shadow_label: "投影:".to_string(),
+        border_label: "边框:".to_string(),
         shadow_on: false,
         shadow_px: 32,
         shadow_color: 0xFF80_8080,

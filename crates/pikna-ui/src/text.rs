@@ -11,17 +11,70 @@
 //!   字体没有这个字、或设了 `PIKNA_TEXT=builtin` 时，照旧用 ab_glyph。其他系统默认用 ab_glyph；
 //!   Linux 另有默认关闭的实验性 skrifa 提示栅格化路径（#54）。
 
+use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use ab_glyph::{Font, FontRef, GlyphId, PxScale, ScaleFont};
 use memmap2::Mmap;
 
 use super::canvas::Canvas;
-use crate::i18n::{lang, Lang};
-use crate::ocr::layout::is_cjk;
+
+static CJK_FIRST: AtomicBool = AtomicBool::new(true);
+
+thread_local! {
+    static CJK_FIRST_OVERRIDE: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
+/// Returns whether CJK fonts are currently prioritized ahead of Latin fallback faces.
+pub fn cjk_first() -> bool {
+    CJK_FIRST_OVERRIDE
+        .with(Cell::get)
+        .unwrap_or_else(|| CJK_FIRST.load(Ordering::Relaxed))
+}
+
+/// Set process-wide font fallback priority (`true` for CJK-first, `false` for Latin-first).
+pub fn set_cjk_first(on: bool) {
+    CJK_FIRST.store(on, Ordering::Relaxed);
+}
+
+/// Temporarily override font fallback priority on the current thread.
+pub fn with_cjk_first<R>(on: bool, f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<bool>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            CJK_FIRST_OVERRIDE.with(|o| o.set(self.0));
+        }
+    }
+    let _restore = Restore(CJK_FIRST_OVERRIDE.with(|o| o.replace(Some(on))));
+    f()
+}
+
+/// Returns `true` for CJK ideographs, kana, fullwidth forms, and CJK punctuation
+/// where line wrapping may break between characters without spaces.
+/// Hangul is excluded because Korean separates words with spaces.
+pub fn is_cjk(c: char) -> bool {
+    matches!(c,
+        '\u{2E80}'..='\u{2FDF}'    // radicals
+        | '\u{3000}'..='\u{303F}'  // CJK symbols and punctuation
+        | '\u{3040}'..='\u{30FF}'  // hiragana and katakana
+        | '\u{3100}'..='\u{312F}'  // bopomofo
+        | '\u{31F0}'..='\u{31FF}'  // katakana phonetic extensions
+        | '\u{3200}'..='\u{33FF}'  // enclosed CJK letters and compatibility
+        | '\u{3400}'..='\u{4DBF}'  // extension A
+        | '\u{4E00}'..='\u{9FFF}'  // unified ideographs
+        | '\u{F900}'..='\u{FAFF}'  // compatibility ideographs
+        | '\u{FE30}'..='\u{FE4F}'  // compatibility forms
+        | '\u{FF00}'..='\u{FFEF}'  // halfwidth and fullwidth forms
+    )
+}
+
+#[allow(unused_imports)]
+use Cow as _;
 
 #[cfg(windows)]
 mod gdi;
@@ -732,7 +785,7 @@ fn system_rasterizer_with_family(gray: bool, family: FontFamily) -> Option<gdi::
             faces.push("Courier New");
         }
     }
-    if lang() == Lang::Zh {
+    if cjk_first() {
         faces.extend(cjk);
         faces.extend(latin);
     } else {
@@ -847,7 +900,7 @@ fn candidates() -> Vec<(PathBuf, u32)> {
 /// 中日韩字体里的弯引号与撇号是全角的，英文句子里会出现“image’ s”那样的大空隙。
 /// 汉字照旧由后面的字体补，所以文件名里的汉字不受影响。
 fn ordered(cjk: Vec<(PathBuf, u32)>, latin: Vec<(PathBuf, u32)>) -> Vec<(PathBuf, u32)> {
-    if lang() == Lang::Zh {
+    if cjk_first() {
         [cjk, latin].concat()
     } else {
         [latin, cjk].concat()
@@ -995,11 +1048,7 @@ fn settle(line: &str, at: usize, ch: char) -> usize {
 /// - 否则它落在一个英文词中间：退到最近的断点（空格之后，或汉字之后），整个词挪到下一行；
 ///   这一行里一处断点也没有，才把词拦腰断开；
 /// - 断点要合乎避头避尾（逗号句号不落行首，左括号左引号不留行尾，见 [`settle`]）。
-pub(super) fn wrap_lines(
-    s: &str,
-    max_w: i32,
-    measure: &mut impl FnMut(&str) -> i32,
-) -> Vec<String> {
+pub fn wrap_lines(s: &str, max_w: i32, measure: &mut impl FnMut(&str) -> i32) -> Vec<String> {
     let mut out = Vec::new();
     for para in s.split('\n') {
         let mut line = String::new();
@@ -1049,11 +1098,7 @@ pub(super) fn wrap_lines(
     out
 }
 
-pub(super) fn ellipsize_middle(
-    s: &str,
-    max_w: i32,
-    measure: &mut impl FnMut(&str) -> i32,
-) -> String {
+pub fn ellipsize_middle(s: &str, max_w: i32, measure: &mut impl FnMut(&str) -> i32) -> String {
     let chars: Vec<char> = s.chars().filter(|c| !c.is_control()).collect();
     let full: String = chars.iter().collect();
     if measure(&full) <= max_w {
@@ -1101,26 +1146,12 @@ pub(super) fn ellipsize_middle(
     r
 }
 
-/// `Text` 包成标注会话核心要的栅格化器：蒙版的 x/y 就是字形的 bearing。
-/// 会话核心不认字体管线,宿主（看图面板与贴图）手上恒有一份 `Text` 喂进来。
-impl crate::annotate::TextRaster for Text {
-    fn set_font_family(&mut self, family: FontFamily) {
+impl Text {
+    /// Switch to grayscale rasterization with `family` prioritized first.
+    pub fn set_gray_family(&mut self, family: FontFamily) {
         if self.family != family {
             *self = Self::new_gray_family(family);
         }
-    }
-
-    fn rasterize(&mut self, text: &str, size: u32) -> Option<(Vec<u8>, usize, usize, i32, i32)> {
-        let mask = self.mask(text, size)?;
-        Some((mask.coverage, mask.w, mask.h, mask.x, mask.y))
-    }
-
-    fn text_advance(&mut self, text: &str, size: u32) -> f64 {
-        f64::from(self.width(text, size))
-    }
-
-    fn line_step(&mut self, size: u32) -> f64 {
-        f64::from(self.line_height(size))
     }
 }
 

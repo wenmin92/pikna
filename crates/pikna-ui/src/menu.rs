@@ -10,12 +10,55 @@
 //! 本模块只管模型、布局、命中测试与绘制；选中了哪一项由 [`Outcome::Chosen`] 交还调用方。
 //! 尺寸一律从 `em` 换算（随 DPI 缩放），文字宽度用与表单相同的估算，布局不依赖字体。
 
+use std::borrow::Cow;
+
 use super::canvas::Canvas;
 use super::form::layout::{text_width, Rect};
 use super::form::Key;
 use super::icons::{self, Icon};
 use super::text::Text;
-use crate::platform::MenuEntry;
+
+/// One entry in a popup menu tree (owned or borrowed label, `\t` separates shortcut hint).
+pub enum MenuEntry<'a> {
+    Item {
+        id: u32,
+        label: Cow<'a, str>,
+        checked: bool,
+        enabled: bool,
+    },
+    Separator,
+    /// Submenu entry expanding `items`.
+    Submenu {
+        label: Cow<'a, str>,
+        items: Vec<MenuEntry<'a>>,
+    },
+}
+
+/// One row of an open popup menu extracted for accessibility trees.
+#[derive(Clone, Debug, PartialEq)]
+pub enum MenuRow<A> {
+    Item {
+        action: A,
+        name: String,
+        rect: (i32, i32, i32, i32),
+        checked: bool,
+        enabled: bool,
+    },
+    Sub {
+        name: String,
+        rect: (i32, i32, i32, i32),
+        expanded: bool,
+    },
+}
+
+/// One expansion level of an open popup menu extracted for accessibility trees.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MenuLevel<A> {
+    pub rect: (i32, i32, i32, i32),
+    pub rows: Vec<(usize, MenuRow<A>)>,
+    pub hot: Option<usize>,
+    pub parent_row: Option<usize>,
+}
 
 /// 一次输入的结果。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -336,7 +379,6 @@ impl Menu {
     }
 
     /// 根菜单在这个窗口里要靠滚动才看得全吗（测试用：右键菜单的分组要让默认大小的窗口放得下）。
-    #[cfg(test)]
     pub fn root_scrolls(&self) -> bool {
         self.levels.first().is_some_and(|l| l.max_scroll() > 0)
     }
@@ -556,8 +598,7 @@ impl Menu {
     /// offering scroll actions. Ungated pure extraction: the tree construction
     /// is platform-independent, and testing this on every platform is exactly
     /// what covers the platforms none of the developers can boot.
-    pub fn snap(&self, actions: &[crate::ui::toolbar::Action]) -> Vec<crate::a11y::MenuLevel> {
-        use crate::a11y::{MenuLevel, MenuRow};
+    pub fn snap<A: Copy>(&self, actions: &[A]) -> Vec<MenuLevel<A>> {
         let mut out = Vec::with_capacity(self.levels.len());
         for (depth, level) in self.levels.iter().enumerate() {
             let nodes = self.level_nodes(depth);

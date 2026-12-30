@@ -4,7 +4,6 @@ use super::*;
 
 impl Form {
     /// 第 `i` 个字段这次排布占的位置（没排过、或没有这个字段，是全零的矩形）。
-    #[cfg(test)]
     pub fn row_rect(&self, i: usize) -> Rect {
         self.rows.get(i).copied().unwrap_or_default()
     }
@@ -24,7 +23,7 @@ impl Form {
     }
 
     /// 第 `i` 个字段是紧凑横条时借出来（工具条读格子状态用）。
-    pub fn segments(&self, i: usize) -> Option<&crate::ui::form::Segments> {
+    pub fn segments(&self, i: usize) -> Option<&crate::form::Segments> {
         match self.fields.get(i) {
             Some(Field::Segments(s)) => Some(s),
             _ => None,
@@ -154,7 +153,6 @@ impl Form {
     }
 
     /// 键盘焦点正落在哪个按钮上（按钮的编号）；不在按钮上是 `None`。
-    #[cfg(test)]
     pub fn focused_button(&self) -> Option<&'static str> {
         let f = self.focus?;
         match self.fields.get(f.field)? {
@@ -525,7 +523,6 @@ impl Form {
     }
 
     /// 读某个字段（只有测试要核对面板里的内容）。
-    #[cfg(test)]
     pub fn field(&self, i: usize) -> Option<&Field> {
         self.fields.get(i)
     }
@@ -536,7 +533,6 @@ impl Form {
     }
 
     /// 面板上所有的文字（标题与各字段）连成一个串（只有测试要核对：英文界面里有没有漏网的汉字）。
-    #[cfg(test)]
     pub fn dump(&self) -> String {
         let mut out = format!("{}\n", self.title);
         for field in &self.fields {
@@ -546,13 +542,11 @@ impl Form {
     }
 
     /// 行首标签那一列里放文字的宽度，像素（只有测试要核对：标签有没有被省略）。
-    #[cfg(test)]
     pub fn label_room(&self) -> i32 {
         self.m.label_room()
     }
 
     /// 排布实际用的字号，像素。紧凑排布的比传给 [`Form::layout`] 的小一点（只有测试要核对）。
-    #[cfg(test)]
     pub fn em(&self) -> i32 {
         self.m.em
     }
@@ -583,7 +577,6 @@ impl Form {
     }
 
     /// 按钮 `id` 是不是启用着（只有测试要核对）；没有这个按钮为 `None`。
-    #[cfg(test)]
     pub fn button_enabled(&self, id: &str) -> Option<bool> {
         self.fields.iter().find_map(|f| match f {
             Field::Buttons(bs) => bs.iter().find(|b| b.id == id).map(|b| b.enabled),

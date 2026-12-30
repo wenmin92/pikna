@@ -70,7 +70,7 @@ pub fn draw(c: &mut Canvas, text: &mut Text, em: u32, (y, width): (i32, i32), li
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::theme::{Theme, DARK};
+    use crate::theme::{Theme, DARK};
 
     const ALT: Theme = Theme {
         chrome_bg: 0xFF12_3456,

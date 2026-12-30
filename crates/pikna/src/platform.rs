@@ -29,7 +29,6 @@ pub mod wallpaper;
 
 pub use dialogs::{run as external_dialog, Answer, Request};
 
-use std::borrow::Cow;
 use std::cell::Cell;
 use std::ffi::{OsStr, OsString};
 #[cfg(windows)]
@@ -92,20 +91,7 @@ const DEFAULT_AREA: Rect = Rect {
 /// （[`popup_menu`]），见 [`native_menu`]。
 /// 标签里 `\t` 后面是右对齐的快捷键提示（两种菜单都是这个约定）；固定的文字借用，
 /// 带着随配置变化的快捷键提示的标签是现拼的。
-pub enum MenuEntry<'a> {
-    Item {
-        id: u32,
-        label: Cow<'a, str>,
-        checked: bool,
-        enabled: bool,
-    },
-    Separator,
-    /// 带子菜单的一项：点开后展开 `items`。
-    Submenu {
-        label: Cow<'a, str>,
-        items: Vec<MenuEntry<'a>>,
-    },
-}
+pub use pikna_ui::menu::MenuEntry;
 
 /// 窗口所在显示器的工作区（物理像素）；`monitor` 取自窗口自己（`Window::current_monitor`）。
 ///

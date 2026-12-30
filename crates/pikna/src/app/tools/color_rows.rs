@@ -8,7 +8,7 @@
 use super::explain::Topic;
 use crate::config::ColorPrefs;
 use crate::encode::{Format, PngLevel};
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_fmt};
 use crate::ui::form::{Field, Fmt, Form};
 
 /// 这组选项占的行数。
@@ -29,7 +29,15 @@ pub(super) fn topic(row: usize) -> Option<Topic> {
     }
 }
 
-/// 颜色数滑块的最右一档：全彩。`1..=8` 档依次是 2 的 1 到 8 次方色（见 [`Fmt::Colors`]）。
+/// Format color-step slider ticks (`2..=256` powers of two, `9+` = full color).
+pub(crate) fn format_color_steps(v: f64) -> String {
+    match v.round() as i64 {
+        n @ 1..=8 => tr_fmt!("{count} 色", count = 1u32 << n),
+        _ => tr("全彩").into(),
+    }
+}
+
+/// 颜色数滑块的最右一档：全彩。`1..=8` 档依次是 2 的 1 到 8 次方色（见 [`format_color_steps`]）。
 const FULL: u16 = 9;
 
 /// 颜色数对应的滑块档位：不限在最右，其余取不小于它的 2 的幂那一档。
@@ -76,7 +84,7 @@ pub(super) fn fields(prefs: &ColorPrefs) -> [Field; ROWS] {
             f64::from(FULL),
             1.0,
             f64::from(step_of(prefs.colors)),
-            Fmt::Colors,
+            Fmt::Custom(format_color_steps),
         ),
         Field::check(tr("抖动（让渐变更平滑）"), prefs.dither),
         Field::choice(tr("PNG 压缩"), &levels, level),
@@ -362,6 +370,32 @@ mod tests {
         };
         assert_eq!(used(reduced, Format::Bmp), used(other_level, Format::Bmp));
         assert_ne!(used(reduced, Format::Png), used(other_level, Format::Png));
+    }
+
+    #[test]
+    fn colour_steps_read_as_powers_of_two_with_everything_above_as_full_colour() {
+        let said: Vec<String> = (1..=9).map(|v| format_color_steps(f64::from(v))).collect();
+        assert_eq!(
+            said,
+            [
+                "2 色", "4 色", "8 色", "16 色", "32 色", "64 色", "128 色", "256 色", "全彩"
+            ]
+        );
+        assert_eq!(format_color_steps(0.0), "全彩");
+        assert_eq!(format_color_steps(40.0), "全彩");
+    }
+
+    #[test]
+    fn colour_steps_read_in_english_as_bare_numbers_because_the_label_says_colors() {
+        use crate::i18n::{with_lang, Lang};
+        with_lang(Lang::En, || {
+            let said: Vec<String> = (1..=9).map(|v| format_color_steps(f64::from(v))).collect();
+            assert_eq!(
+                said,
+                ["2", "4", "8", "16", "32", "64", "128", "256", "Full"]
+            );
+            assert_eq!(format_color_steps(40.0), "Full");
+        });
     }
 
     #[cfg(feature = "gif")]

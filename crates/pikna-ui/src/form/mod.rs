@@ -22,9 +22,9 @@ mod text_input;
 
 use std::cell::Cell;
 
-use crate::i18n::{tr, tr_fmt};
-pub(crate) use draw::{
-    draw_alpha_swatch, draw_checker_rect, draw_drop_visual, draw_rainbow_corner, StripColors,
+pub use draw::{
+    draw_alpha_swatch, draw_checker_rect, draw_chevron, draw_drop_visual, draw_rainbow_corner,
+    StripColors,
 };
 use layout::Metrics;
 pub use layout::Rect;
@@ -103,7 +103,7 @@ pub trait Clipboard {
 }
 
 /// 滑块数值的显示方式。
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, Eq, Debug)]
 pub enum Fmt {
     Int,
     /// 带正负号：`+20`、`0`、`-5`。
@@ -116,8 +116,24 @@ pub enum Fmt {
     Angle,
     /// 色相（度）：数值同 `Degrees`，滑块的轨道画成一条色相带，一眼看得出落在哪种颜色上。
     Hue,
-    /// 颜色数的档位：`1..=8` 档是 2 的几次方（`2 色`、`4 色`……`256 色`），再往上是“全彩”。
-    Colors,
+    /// Caller-supplied formatter (keeps this crate i18n-agnostic).
+    Custom(fn(f64) -> String),
+}
+
+impl PartialEq for Fmt {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Fmt::Int, Fmt::Int)
+            | (Fmt::Signed, Fmt::Signed)
+            | (Fmt::Percent, Fmt::Percent)
+            | (Fmt::Degrees, Fmt::Degrees)
+            | (Fmt::Angle, Fmt::Angle)
+            | (Fmt::Hue, Fmt::Hue) => true,
+            (Fmt::Fixed(a), Fmt::Fixed(b)) => a == b,
+            (Fmt::Custom(a), Fmt::Custom(b)) => std::ptr::fn_addr_eq(*a, *b),
+            _ => false,
+        }
+    }
 }
 
 impl Fmt {
@@ -142,10 +158,7 @@ impl Fmt {
                 let text = format!("{v:.1}");
                 format!("{}°", if text == "-0.0" { "0.0" } else { &text })
             }
-            Fmt::Colors => match v.round() as i64 {
-                n @ 1..=8 => tr_fmt!("{count} 色", count = 1u32 << n),
-                _ => tr("全彩").into(),
-            },
+            Fmt::Custom(f) => f(v),
         }
     }
 }
@@ -265,14 +278,14 @@ pub enum Seg {
     /// Exclusive icon group (tools): clicking an unselected icon selects it; clicking the
     /// currently selected icon deselects it (`None`) so secondary bars can collapse.
     Icons {
-        icons: Vec<crate::ui::icons::Icon>,
+        icons: Vec<crate::icons::Icon>,
         /// Accessible names matching each icon.
         names: Vec<String>,
         selected: Option<usize>,
     },
     /// 动作图标格（撤销、关闭……）：点击即触发，不保持选中；灰着的格点不动。
     Actions {
-        icons: Vec<crate::ui::icons::Icon>,
+        icons: Vec<crate::icons::Icon>,
         /// 触发时上报的按钮 id（与 [`Event::Button`] 同一套）。
         ids: Vec<&'static str>,
         names: Vec<String>,
@@ -280,7 +293,7 @@ pub enum Seg {
     },
     /// Toggle icon buttons (e.g. Fill, Bold, Italic, Arrow, Shadow); active state highlights with accent.
     Toggles {
-        icons: Vec<crate::ui::icons::Icon>,
+        icons: Vec<crate::icons::Icon>,
         ids: Vec<&'static str>,
         names: Vec<String>,
         active: Vec<bool>,
@@ -761,7 +774,6 @@ impl Field {
     }
 
     /// 列表：每项一行，没有补充文字，全部露出（只有测试要用）。
-    #[cfg(test)]
     pub fn list(options: &[&str], selected: usize) -> Field {
         let items = options.iter().map(|name| Item::new(name, "")).collect();
         Field::list_of(items, selected, options.len())

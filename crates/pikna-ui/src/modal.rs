@@ -2,11 +2,12 @@
 //! clickable action buttons with shortcut hints.
 //!
 //! Pure layout, software rendering, and hit-testing — holds no application
-//! state (mirroring [`super::welcome`]). All dimensions scale from `em`
+//! state. All dimensions scale from `em`
 //! (body font size in physical pixels).
 
 use super::canvas::Canvas;
 use super::text::Text;
+pub use crate::Rect;
 
 const MARGIN: f32 = 0.8;
 const PAD_X: f32 = 1.4;
@@ -23,25 +24,10 @@ const BTN_GAP: f32 = 0.6;
 const KEY_GAP: f32 = 0.5;
 const SECTION_GAP: f32 = 0.65;
 const ACTIONS_GAP: f32 = 1.15;
-const SCRIM: u32 = 0x6600_0000;
+const SCRIM: u32 = 0x6600_0000; // theme: semantic
 
 fn scaled(em: u32, factor: f32) -> i32 {
     (em as f32 * factor).round() as i32
-}
-
-/// Rectangle in window coordinates (physical pixels).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Rect {
-    pub x: i32,
-    pub y: i32,
-    pub w: i32,
-    pub h: i32,
-}
-
-impl Rect {
-    pub fn contains(&self, (px, py): (i32, i32)) -> bool {
-        px >= self.x && px < self.x + self.w && py >= self.y && py < self.y + self.h
-    }
 }
 
 /// One action button described by the caller.
@@ -104,7 +90,7 @@ pub struct Layout {
 impl Layout {
     /// Index of the button under `at` (window coordinates), if any.
     pub fn hit(&self, at: (i32, i32)) -> Option<usize> {
-        self.buttons.iter().position(|b| b.rect.contains(at))
+        self.buttons.iter().position(|b| b.rect.contains_pt(at))
     }
 }
 
@@ -455,7 +441,7 @@ pub fn draw(c: &mut Canvas, text: &mut Text, em: u32, layout: &Layout, accent: u
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::theme::{DARK, LIGHT};
+    use crate::theme::{DARK, LIGHT};
 
     fn sample_unsaved() -> Content {
         Content {

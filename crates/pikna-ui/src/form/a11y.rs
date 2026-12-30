@@ -293,16 +293,14 @@ impl Form {
                         let Some(ci) = cell.cell else { continue };
                         let seg = &s.segs[cell.seg];
                         let toggled = match seg {
-                            crate::ui::form::Seg::Icons { selected, .. } => {
+                            crate::form::Seg::Icons { selected, .. } => Some(*selected == Some(ci)),
+                            crate::form::Seg::SizeDots { selected, .. } => {
                                 Some(*selected == Some(ci))
                             }
-                            crate::ui::form::Seg::SizeDots { selected, .. } => {
-                                Some(*selected == Some(ci))
-                            }
-                            crate::ui::form::Seg::Toggles { active, .. }
-                            | crate::ui::form::Seg::Pills { active, .. } => active.get(ci).copied(),
-                            crate::ui::form::Seg::Dropdown { open, .. } => Some(*open),
-                            crate::ui::form::Seg::Palette {
+                            crate::form::Seg::Toggles { active, .. }
+                            | crate::form::Seg::Pills { active, .. } => active.get(ci).copied(),
+                            crate::form::Seg::Dropdown { open, .. } => Some(*open),
+                            crate::form::Seg::Palette {
                                 picker_open,
                                 selected,
                                 ..

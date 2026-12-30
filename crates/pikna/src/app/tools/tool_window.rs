@@ -22,7 +22,6 @@ use winit::platform::{
 };
 use winit::window::{Window, WindowButtons, WindowId, WindowLevel};
 
-use super::annotate::popup::{PopupDrag, PopupSpec};
 use super::{room, settings_window::native_titlebar_theme, AUTOSCROLL_EVERY};
 use crate::app::clicks::Clicks;
 use crate::app::ime;
@@ -36,6 +35,7 @@ use crate::touch::{self, TouchMouse};
 use crate::ui::canvas::Canvas;
 use crate::ui::form::{self, Event};
 use crate::ui::overlay::{self, Tone};
+use crate::ui::popover::{PopupDrag, PopupSpec};
 
 /// Hover dwell before showing a floating tooltip over an icon cell (#84).
 const TIP_DELAY: Duration = Duration::from_millis(280);

@@ -128,8 +128,8 @@ pub fn swatch(c: &mut Canvas, at: (i32, i32), side: usize, color: (u32, u8), beh
     }
     let (x, y) = at;
     let (solid, alpha) = color;
-    c.fill_rect(x, y, side, side, 0xFFFF_FFFF);
-    c.fill_rect(x + 1, y + 1, side - 2, side - 2, 0xFF00_0000);
+    c.fill_rect(x, y, side, side, 0xFFFF_FFFF); // theme: semantic
+    c.fill_rect(x + 1, y + 1, side - 2, side - 2, 0xFF00_0000); // theme: semantic
     let (ix, iy, inner) = (x + 2, y + 2, side - 4);
     if alpha == 255 {
         c.fill_rect(ix, iy, inner, inner, solid);
@@ -318,7 +318,7 @@ pub fn notice(c: &mut Canvas, text: &mut Text, em: u32, title: &str, body: &str,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::theme::DARK;
+    use crate::theme::DARK;
 
     fn lit(buf: &[u32]) -> usize {
         buf.iter().filter(|&&p| p != 0xFF000000).count()

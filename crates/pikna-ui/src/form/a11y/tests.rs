@@ -915,7 +915,7 @@ fn a_text_fields_name_is_its_value() {
 fn segments_strip_a11y_focus_and_activation() {
     use super::super::{Key, Mods, Seg};
     use super::act;
-    use crate::ui::icons::Icon;
+    use crate::icons::Icon;
 
     let mut f = Form::new(
         "标注",

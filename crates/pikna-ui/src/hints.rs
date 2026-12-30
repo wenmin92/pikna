@@ -9,6 +9,7 @@
 
 use super::canvas::Canvas;
 use super::text::Text;
+pub use crate::Rect;
 
 const MARGIN: f32 = 0.6;
 const PAD_X: f32 = 0.65;
@@ -26,21 +27,6 @@ const MAX_WIDTH_EM: f32 = 34.0;
 
 fn scaled(em: u32, factor: f32) -> i32 {
     (em as f32 * factor).round() as i32
-}
-
-/// Rectangle in canvas coordinates (physical pixels).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Rect {
-    pub x: i32,
-    pub y: i32,
-    pub w: i32,
-    pub h: i32,
-}
-
-impl Rect {
-    pub fn contains(&self, (px, py): (i32, i32)) -> bool {
-        px >= self.x && px < self.x + self.w && py >= self.y && py < self.y + self.h
-    }
 }
 
 /// One shortcut entry shown as `[key] label`.
@@ -105,13 +91,13 @@ pub struct Layout {
 impl Layout {
     /// Whether `at` hits the collapse/expand toggle button (or the whole collapsed pill).
     pub fn hit_toggle(&self, at: (i32, i32)) -> bool {
-        self.toggle.contains(at)
+        self.toggle.contains_pt(at)
     }
 
     /// Whether `at` falls anywhere inside the card (used to prevent canvas strokes
     /// from starting on top of the hint overlay).
     pub fn contains(&self, at: (i32, i32)) -> bool {
-        self.card.contains(at)
+        self.card.contains_pt(at)
     }
 }
 
@@ -299,7 +285,7 @@ pub fn draw(c: &mut Canvas, text: &mut Text, em: u32, layout: &Layout, look: Loo
     let theme = c.theme;
     let radius = scaled(em, RADIUS).max(3) as usize;
     // Semi-transparent panel background so the picture remains subtly legible behind it.
-    let bg = (theme.form.panel_bg & 0x00FF_FFFF) | 0xE600_0000;
+    let bg = (theme.form.panel_bg & 0x00FF_FFFF) | 0xE600_0000; // theme: semantic
     let card = layout.card;
     c.fill_round_rect(
         card.x,
@@ -424,7 +410,7 @@ pub fn draw(c: &mut Canvas, text: &mut Text, em: u32, layout: &Layout, look: Loo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::theme::{DARK, LIGHT};
+    use crate::theme::{DARK, LIGHT};
 
     fn sample(collapsed: bool) -> Content {
         Content {

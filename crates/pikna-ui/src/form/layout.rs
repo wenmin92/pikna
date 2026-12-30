@@ -1,6 +1,6 @@
 //! 表单面板的几何：各种尺寸都从 `em`（正文字号的像素数）换算，随 DPI 一起缩放。
 
-use crate::ui::text::wrap_lines;
+use crate::text::wrap_lines;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Rect {
@@ -27,6 +27,10 @@ impl Rect {
         x >= self.x && x < self.right() && y >= self.y && y < self.bottom()
     }
 
+    pub const fn contains_pt(&self, (px, py): (i32, i32)) -> bool {
+        px >= self.x && px < self.x + self.w && py >= self.y && py < self.y + self.h
+    }
+
     pub fn offset(&self, dx: i32, dy: i32) -> Rect {
         Rect::new(self.x + dx, self.y + dy, self.w, self.h)
     }
@@ -44,7 +48,6 @@ const LABEL_MAX_EM: f32 = 9.5;
 /// 一句固定的说明文字在默认宽度的面板里是否放得下一行（正文区 22 em，留一个字的余量）。
 /// 说明文字太长会自己折行（见 [`text_lines`]），但同一块地方轮流显示几句话的面板（拖动时的提示与结果），
 /// 每句都得只占一行，面板的高度才不会跟着跳；这样的固定说明写短到这里放得下。供各面板的测试把关。
-#[cfg(test)]
 pub fn fits_a_note_line(s: &str) -> bool {
     text_width(s, 100) <= ((PANEL_EM - 3.0) * 100.0) as i32
 }

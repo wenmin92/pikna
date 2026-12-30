@@ -6,13 +6,10 @@
 //! instant OCR/Discard/Pin/Save/Copy/Finish actions, `Alt` 11×11 pixel-grid loupe,
 //! and full single-key (`1`–`9`, `B`/`T`/`E`/`N`/`S`) contextual shortcuts.
 
-pub(crate) mod popup;
-
 use std::sync::Arc;
 
 use winit::window::CursorIcon;
 
-use self::popup::{PopupAction, PopupSpec, FONT_PRESETS};
 use super::{Outcome, Tool};
 use crate::annotate::{
     AnnotationScene, AreaWireKind, BrushArea, CapStyle, CounterStyle, CursorHint, Dihedral,
@@ -24,9 +21,11 @@ use crate::i18n::{n_, tr, tr_fmt, Msg};
 use crate::picture::Picture;
 use crate::platform::clipboard;
 use crate::ui::canvas::Canvas;
+use crate::ui::color::{hsv_to_rgb, rgb_to_hsv};
 use crate::ui::form::{self, DropVisual, Event, Field, Fmt, Form, Seg};
 use crate::ui::hints::HintItem;
 use crate::ui::icons::Icon;
+use crate::ui::popover::{PopupAction, PopupSpec, FONT_PRESETS};
 use crate::ui::text::{FontFamily, Text};
 use crate::ui::toolbar::Action;
 use crate::view::View;
@@ -80,7 +79,7 @@ const COLOR_NAMES: [Msg; 20] = [
     n_("淡紫"),
 ];
 
-const DEFAULT_CUSTOM: u32 = 0xFFFF_8800;
+const DEFAULT_CUSTOM: u32 = 0xFFFF_8800; // theme: semantic
 
 /// Screen-space hit tolerance (pixels) for pending resize/rotate/source handles.
 const HANDLE_SCREEN: f64 = 10.0;
@@ -955,11 +954,14 @@ impl State {
             }),
             OpenPopup::CornerRadius(anchor_id) => Some(PopupSpec::CornerRadius {
                 anchor_id,
+                label: tr("圆角半径").to_string(),
                 value: self.session.active_corner_radius(),
                 max: MAX_CORNER_RADIUS,
             }),
             OpenPopup::TextOutline => Some(PopupSpec::TextOutline {
                 anchor_id: "text_outline",
+                label: tr("文字描边").to_string(),
+                auto_label: tr("自动").to_string(),
                 enabled: self.session.text_outline(),
                 width: self.session.text_outline_width(),
                 color: self
@@ -970,6 +972,8 @@ impl State {
             }),
             OpenPopup::TextBg => Some(PopupSpec::TextBg {
                 anchor_id: "text_bg",
+                label: tr("背景色块").to_string(),
+                auto_label: tr("自动").to_string(),
                 enabled: self.session.text_bg_box(),
                 color: self.session.text_bg_color().unwrap_or(self.session.color()),
                 alpha: self.session.text_bg_alpha(),
@@ -990,6 +994,9 @@ impl State {
             }
             OpenPopup::OutputMenu => Some(PopupSpec::OutputMenu {
                 anchor_id: "more",
+                title: format!("{}:", tr("输出选项：").trim_end_matches(['：', ':'])),
+                shadow_label: format!("{}:", tr("投影")),
+                border_label: format!("{}:", tr("边框")),
                 shadow_on: self.session.output_shadow_on(),
                 shadow_px: self.session.output_shadow_px(),
                 shadow_color: self.session.output_shadow_color(),
@@ -1565,7 +1572,7 @@ impl State {
     fn sample_composite_px(&self, ix: i32, iy: i32) -> u32 {
         let base = self.base_bitmap();
         if ix < 0 || iy < 0 || ix >= base.w as i32 || iy >= base.h as i32 {
-            return 0xFF00_0000;
+            return 0xFF00_0000; // theme: semantic
         }
         let mut dst = base.px[iy as usize * base.w + ix as usize];
         let ink = self.session.ink_layer();
@@ -2315,9 +2322,9 @@ impl State {
             let sw = ((x1 - x0) * view.zoom).round().max(1.0) as i32;
             let sh = ((y1 - y0) * view.zoom).round().max(1.0) as i32;
             let edge = match kind {
-                AreaWireKind::EraseRect | AreaWireKind::EraseEllipse => 0xFFE5_3935,
-                AreaWireKind::BlurRect | AreaWireKind::BlurEllipse => 0xFF60_A5FA,
-                _ => 0xFF90_9090,
+                AreaWireKind::EraseRect | AreaWireKind::EraseEllipse => 0xFFE5_3935, // theme: semantic
+                AreaWireKind::BlurRect | AreaWireKind::BlurEllipse => 0xFF60_A5FA, // theme: semantic
+                _ => 0xFF90_9090, // theme: semantic
             };
             stroke_rect(c, sx, sy, sw, sh, edge);
         }
@@ -2354,7 +2361,7 @@ impl State {
                                 sw_c,
                                 sh_c,
                                 &mask,
-                                0xFF20_80F0,
+                                0xFF20_80F0, // theme: semantic
                             );
                         }
                     }
@@ -2366,7 +2373,7 @@ impl State {
         let accent = form::StripColors::from_theme(c.theme).accent;
         let stem_img = ROTATE_STEM_SCREEN / view.zoom.max(0.01);
         if let Some((base_pt, top_pt)) = self.session.pending_rotate_stem(stem_img) {
-            c.line(xy(base_pt), xy(top_pt), 3, 0xFFFF_FFFF);
+            c.line(xy(base_pt), xy(top_pt), 3, 0xFFFF_FFFF); // theme: semantic
             c.line(xy(base_pt), xy(top_pt), 1, accent);
         }
         let handles = self.session.pending_handles_meta(stem_img);
@@ -2375,16 +2382,16 @@ impl State {
             match kind {
                 HandleKind::Rotate => {
                     fill_disc(c, hx, hy, 5.2, accent);
-                    fill_disc(c, hx, hy, 3.3, 0xFFFF_FFFF);
+                    fill_disc(c, hx, hy, 3.3, 0xFFFF_FFFF); // theme: semantic
                 }
                 HandleKind::MagSource => {
                     let s = 7i32;
-                    c.fill_rect(hx - s / 2, hy - s / 2, s as usize, s as usize, 0xFFFF_6D00);
-                    stroke_rect(c, hx - s / 2, hy - s / 2, s, s, 0xFF00_0000);
+                    c.fill_rect(hx - s / 2, hy - s / 2, s as usize, s as usize, 0xFFFF_6D00); // theme: semantic
+                    stroke_rect(c, hx - s / 2, hy - s / 2, s, s, 0xFF00_0000); // theme: semantic
                 }
                 _ => {
                     let s = 7i32;
-                    c.fill_rect(hx - s / 2, hy - s / 2, s as usize, s as usize, 0xFFFF_FFFF);
+                    c.fill_rect(hx - s / 2, hy - s / 2, s as usize, s as usize, 0xFFFF_FFFF); // theme: semantic
                     stroke_rect(c, hx - s / 2, hy - s / 2, s, s, accent);
                 }
             }
@@ -2400,8 +2407,8 @@ impl State {
                         ts.line_height(self.session.font_size())
                     });
                 let h = (lh * view.zoom).round().max(6.0) as usize;
-                c.fill_rect(sx, sy, 1, h, 0xFFFF_FFFF);
-                c.fill_rect(sx + 1, sy, 1, h, 0xFF00_0000);
+                c.fill_rect(sx, sy, 1, h, 0xFFFF_FFFF); // theme: semantic
+                c.fill_rect(sx + 1, sy, 1, h, 0xFF00_0000); // theme: semantic
             }
         }
         if self.alt_held || self.eyedropper {
@@ -2413,11 +2420,11 @@ impl State {
         } else if self.session.shows_brush_ring() {
             let radius = self.session.width() as f64 / 2.0 * view.zoom;
             let color = if !self.session.tool().uses_color() {
-                0xFFFF_FFFF
+                0xFFFF_FFFF // theme: semantic
             } else {
                 self.session.color()
             };
-            crate::ui::canvas::ring(c, cursor.0, cursor.1, radius + 1.0, 0x9900_0000);
+            crate::ui::canvas::ring(c, cursor.0, cursor.1, radius + 1.0, 0x9900_0000); // theme: semantic
             crate::ui::canvas::ring(c, cursor.0, cursor.1, radius, color);
         }
     }
@@ -2440,7 +2447,13 @@ impl State {
         x0 = x0.max(4);
         y0 = y0.max(4);
 
-        c.fill_rect(x0, y0, card_w as usize, card_h as usize, 0xFF1E_1E1E);
+        c.fill_rect(
+            x0,
+            y0,
+            card_w as usize,
+            card_h as usize,
+            c.theme.compact.card_bg,
+        );
         for gy in 0..11i32 {
             for gx in 0..11i32 {
                 let col = self.sample_composite_px(ix + gx - 5, iy + gy - 5);
@@ -2453,15 +2466,27 @@ impl State {
                 );
             }
         }
-        // Subtle 1px grid lines.
+        // Subtle 1px pixel grid lines.
         for g in 1..11i32 {
-            c.fill_rect(x0 + 1 + g * cell, y0 + 1, 1, grid_px as usize, 0xFF33_3333);
-            c.fill_rect(x0 + 1, y0 + 1 + g * cell, grid_px as usize, 1, 0xFF33_3333);
+            c.fill_rect(
+                x0 + 1 + g * cell,
+                y0 + 1,
+                1,
+                grid_px as usize,
+                c.theme.compact.sep,
+            );
+            c.fill_rect(
+                x0 + 1,
+                y0 + 1 + g * cell,
+                grid_px as usize,
+                1,
+                c.theme.compact.sep,
+            );
         }
         // Highlight center pixel `(5, 5)`.
         let cx = x0 + 1 + 5 * cell;
         let cy = y0 + 1 + 5 * cell;
-        stroke_rect(c, cx - 1, cy - 1, cell + 2, cell + 2, 0xFFFF_FFFF);
+        stroke_rect(c, cx - 1, cy - 1, cell + 2, cell + 2, 0xFFFF_FFFF); // theme: semantic
         stroke_rect(c, cx, cy, cell, cell, c.theme.primary_bg);
         stroke_rect(c, x0, y0, card_w, card_h, c.theme.primary_bg);
 
@@ -2480,11 +2505,11 @@ impl State {
         let sw_x = x0 + 7;
         let sw_y = y0 + grid_px + 9;
         c.fill_rect(sw_x, sw_y, 12, 12, center_px);
-        stroke_rect(c, sw_x, sw_y, 12, 12, 0xFF88_8888);
+        stroke_rect(c, sw_x, sw_y, 12, 12, c.theme.compact.swatch_edge);
         self.raster
-            .draw(c, x0 + 25, y0 + grid_px + 5, &pos_txt, 11, 0xFFCC_CCCC);
+            .draw(c, x0 + 25, y0 + grid_px + 5, &pos_txt, 11, c.theme.muted);
         self.raster
-            .draw(c, x0 + 25, y0 + grid_px + 20, &col_txt, 11, 0xFFFF_FFFF);
+            .draw(c, x0 + 25, y0 + grid_px + 20, &col_txt, 11, c.theme.text);
     }
 }
 
@@ -2532,7 +2557,7 @@ fn draw_dashed_line(c: &mut Canvas, a: (i32, i32), b: (i32, i32)) {
             (a.0 as f64 + dx * t1 / len).round() as i32,
             (a.1 as f64 + dy * t1 / len).round() as i32,
         );
-        c.line(p0, p1, 1, if white { 0xFFFF_FFFF } else { 0xFF1A_1A1A });
+        c.line(p0, p1, 1, if white { 0xFFFF_FFFF } else { 0xFF1A_1A1A }); // theme: semantic
         t += step;
         white = !white;
     }
@@ -2552,47 +2577,6 @@ fn fill_disc(c: &mut Canvas, cx: i32, cy: i32, r: f32, color: u32) {
         }
     }
     c.blit_mask(x0, y0, side, side, &mask, color);
-}
-
-pub(super) fn rgb_to_hsv(argb: u32) -> (f64, f64, f64) {
-    let r = f64::from((argb >> 16) & 255) / 255.0;
-    let g = f64::from((argb >> 8) & 255) / 255.0;
-    let b = f64::from(argb & 255) / 255.0;
-    let max = r.max(g).max(b);
-    let min = r.min(g).min(b);
-    let d = max - min;
-    let h = if d < 1e-6 {
-        0.0
-    } else if (max - r).abs() < 1e-6 {
-        60.0 * (((g - b) / d).rem_euclid(6.0))
-    } else if (max - g).abs() < 1e-6 {
-        60.0 * (((b - r) / d) + 2.0)
-    } else {
-        60.0 * (((r - g) / d) + 4.0)
-    };
-    let s = if max < 1e-6 { 0.0 } else { (d / max) * 100.0 };
-    (h.round(), s.round(), (max * 100.0).round())
-}
-
-pub(super) fn hsv_to_rgb(h: f64, s_pct: f64, v_pct: f64) -> u32 {
-    let s = (s_pct / 100.0).clamp(0.0, 1.0);
-    let v = (v_pct / 100.0).clamp(0.0, 1.0);
-    let c = v * s;
-    let hh = (h.rem_euclid(360.0)) / 60.0;
-    let x = c * (1.0 - (hh % 2.0 - 1.0).abs());
-    let (r1, g1, b1) = match hh.floor() as i32 {
-        0 => (c, x, 0.0),
-        1 => (x, c, 0.0),
-        2 => (0.0, c, x),
-        3 => (0.0, x, c),
-        4 => (x, 0.0, c),
-        _ => (c, 0.0, x),
-    };
-    let m = v - c;
-    let r = ((r1 + m) * 255.0).round().clamp(0.0, 255.0) as u32;
-    let g = ((g1 + m) * 255.0).round().clamp(0.0, 255.0) as u32;
-    let b = ((b1 + m) * 255.0).round().clamp(0.0, 255.0) as u32;
-    0xFF00_0000 | (r << 16) | (g << 8) | b
 }
 
 impl Tool {

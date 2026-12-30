@@ -46,51 +46,15 @@ pub struct ButtonSpec {
     pub enabled: bool,
 }
 
-/// One row of the open popup menu as the tree needs it. Rows are extracted with
-/// their absolute index inside their level — the linkage between a submenu and
-/// the row it expands from is expressed in those indices.
-#[derive(Clone, Debug, PartialEq)]
-pub enum MenuRow {
-    /// A plain or checkable item. `checked` is `Some(true)` only for items the
-    /// menu model draws a checkmark on — the model cannot tell a plain item from
-    /// an unchecked checkable one, so unchecked rows are plain (the state still
-    /// announces correctly: checked rows are checkboxes, the rest are not).
-    Item {
-        /// What choosing it runs — the same `Action` the mouse path ends up in.
-        action: Action,
-        /// Accessible name: localized label with the shortcut hint folded in.
-        name: String,
-        /// Row rectangle in window coordinates.
-        rect: (i32, i32, i32, i32),
-        checked: bool,
-        enabled: bool,
-    },
-    /// A submenu entry. When `expanded`, its items are the rows of the next level.
-    Sub {
-        name: String,
-        rect: (i32, i32, i32, i32),
-        expanded: bool,
-    },
-}
+/// One row of the open popup menu as the tree needs it.
+#[cfg_attr(
+    not(all(feature = "a11y", any(windows, target_os = "macos"))),
+    allow(dead_code)
+)]
+pub type MenuRow = pikna_ui::menu::MenuRow<Action>;
 
-/// One expansion level of the open menu: the root menu at index 0, each further
-/// one a submenu hanging off `parent_row` (an absolute row index) of the previous
-/// level. Only rows at least inside the viewport are extracted — keyboard
-/// navigation auto-scrolls, so everything is reachable without scroll actions.
-#[derive(Clone, Debug, PartialEq)]
-pub struct MenuLevel {
-    /// Level rectangle in window coordinates.
-    pub rect: (i32, i32, i32, i32),
-    /// Visible rows as (absolute row index, row) pairs.
-    pub rows: Vec<(usize, MenuRow)>,
-    /// Highlighted row (absolute index) when this level has one — the menu's
-    /// keyboard focus. Input is captive to the menu while it is open, so the
-    /// tree focus mirrors the hot row of the deepest level that has one.
-    pub hot: Option<usize>,
-    /// The absolute row index in the previous level this submenu expands from;
-    /// `None` for the root level.
-    pub parent_row: Option<usize>,
-}
+/// One expansion level of the open menu.
+pub type MenuLevel = pikna_ui::menu::MenuLevel<Action>;
 
 /// What a clickable target on the welcome card does. The Open button needs no
 /// variant of its own — it is the plain `Action::Open` and rides the `App` arm.
@@ -389,24 +353,7 @@ pub fn button_name(action: Action, face: Face) -> Option<String> {
 /// it where no adapter consumes trees (the stub host takes its builder as an
 /// unconstrained type parameter instead — the active platforms type-check it).
 #[cfg(all(feature = "a11y", any(windows, target_os = "macos")))]
-pub struct BuiltTree<A> {
-    pub update: accesskit::TreeUpdate,
-    /// Reverse lookup for action requests, keyed by the node AND the accesskit
-    /// action type — one node can offer several (focus, click, value setting).
-    pub actions: Vec<(accesskit::NodeId, accesskit::Action, A)>,
-}
-
-/// Rect helper shared by the tree builders: window coordinates (physical
-/// pixels) into accesskit geometry.
-#[cfg(all(feature = "a11y", any(windows, target_os = "macos")))]
-pub(crate) fn a11y_rect(x: i32, y: i32, w: i32, h: i32) -> accesskit::Rect {
-    accesskit::Rect {
-        x0: x as f64,
-        y0: y as f64,
-        x1: (x + w) as f64,
-        y1: (y + h) as f64,
-    }
-}
+pub use pikna_ui::a11y::{a11y_rect, BuiltTree};
 
 /// The construction half: accesskit nodes out of snapshot data.
 #[cfg(all(feature = "a11y", any(windows, target_os = "macos")))]

@@ -31,19 +31,19 @@ const MARGIN: usize = 11;
 const NOTE: usize = 12;
 
 pub(super) const COLORS: [(Msg, u32); 6] = [
-    (n_("红"), 0xFFE5_3935),
-    (n_("黄"), 0xFFFD_D835),
-    (n_("蓝"), 0xFF1E_88E5),
-    (n_("绿"), 0xFF43_A047),
-    (n_("白"), 0xFFFF_FFFF),
-    (n_("黑"), 0xFF00_0000),
+    (n_("红"), 0xFFE5_3935), // theme: semantic
+    (n_("黄"), 0xFFFD_D835), // theme: semantic
+    (n_("蓝"), 0xFF1E_88E5), // theme: semantic
+    (n_("绿"), 0xFF43_A047), // theme: semantic
+    (n_("白"), 0xFFFF_FFFF), // theme: semantic
+    (n_("黑"), 0xFF00_0000), // theme: semantic
 ];
 /// Choice index of the custom color entry: right after the fixed presets.
 /// Shared by the annotation panel and the batch-convert watermark section (#67 D4).
 pub(super) const CUSTOM: usize = COLORS.len();
 
 /// The custom color panels start with; also what an untouched hex input parses to.
-pub(super) const DEFAULT_CUSTOM: u32 = 0xFFFF_8800;
+pub(super) const DEFAULT_CUSTOM: u32 = 0xFFFF_8800; // theme: semantic
 
 pub(super) const POSITIONS: [(Msg, WatermarkPos); 9] = [
     (n_("左上"), WatermarkPos::TopLeft),

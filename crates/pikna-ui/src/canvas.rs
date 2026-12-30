@@ -3,9 +3,7 @@
 //! 目标缓冲是不透明的 `0xAARRGGBB`（alpha 恒为 FF）；绘制用的颜色同样写成 `0xAARRGGBB`，
 //! 但 alpha 表示不透明度（非预乘），按它与覆盖率合成到目标上。
 
-use super::theme::Theme;
-#[cfg(test)]
-use super::theme::DARK;
+use super::theme::{Theme, DARK};
 
 /// 一个颜色分量：把 `c` 以不透明度 `a`（0..=255）合成到 `d` 上。
 #[inline]
@@ -93,8 +91,7 @@ pub struct Canvas<'a> {
 }
 
 impl<'a> Canvas<'a> {
-    /// 测试里图省事用的深色画布；窗口与面板都必须用 [`Canvas::with_theme`] 带当前主题。
-    #[cfg(test)]
+    /// Convenience dark-theme canvas for tests and standalone previews.
     pub fn new(buf: &'a mut [u32], w: usize, h: usize) -> Self {
         Self::with_theme(buf, w, h, &DARK)
     }
@@ -333,11 +330,11 @@ impl<'a> Canvas<'a> {
 /// 标注的画笔/记号笔/橡皮擦把它画在指针尖上：画下去多大，没画就先看得见。
 pub fn ring(c: &mut Canvas, cx: i32, cy: i32, radius: f64, color: u32) {
     if radius < 2.0 {
-        c.fill_rect(cx - 1, cy - 1, 2, 2, 0xFF00_0000);
+        c.fill_rect(cx - 1, cy - 1, 2, 2, 0xFF00_0000); // theme: semantic
         c.fill_rect(cx, cy, 1, 1, color);
         return;
     }
-    circle(c, cx, cy, radius, 3, 0xC000_0000);
+    circle(c, cx, cy, radius, 3, 0xC000_0000); // theme: semantic
     circle(c, cx, cy, radius, 1, color);
 }
 

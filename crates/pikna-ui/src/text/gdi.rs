@@ -84,7 +84,7 @@ impl Gdi {
         // 之后每个字都是白色写在清零的位图上，位图里的值就是覆盖率。
         unsafe {
             SetBkMode(dc, TRANSPARENT as i32);
-            SetTextColor(dc, 0x00FF_FFFF);
+            SetTextColor(dc, 0x00FF_FFFF); // theme: semantic
             SetTextAlign(dc, TA_LEFT | TA_BASELINE);
         }
         let mut gdi = Self {
@@ -360,7 +360,7 @@ fn collect(
     y0: i32,
     advance: i32,
 ) -> Rendered {
-    const INK: u32 = 0x00FF_FFFF;
+    const INK: u32 = 0x00FF_FFFF; // theme: semantic
     let (mut min_x, mut min_y, mut max_x, mut max_y) = (usize::MAX, usize::MAX, 0, 0);
     for y in 0..sh {
         for x in 0..sw {

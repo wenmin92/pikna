@@ -3,9 +3,8 @@ use super::layout::{
     slider_span,
 };
 use super::*;
-use crate::i18n::{with_lang, Lang};
-use crate::ui::canvas::Canvas;
-use crate::ui::text::Text;
+use crate::canvas::Canvas;
+use crate::text::Text;
 
 const W: usize = 0;
 const H: usize = 1;
@@ -1060,27 +1059,18 @@ fn a_hue_reads_in_degrees_like_any_other_angle() {
 }
 
 #[test]
-fn colour_steps_read_as_powers_of_two_with_everything_above_as_full_colour() {
-    let said: Vec<String> = (1..=9).map(|v| Fmt::Colors.format(f64::from(v))).collect();
-    assert_eq!(
-        said,
-        ["2 色", "4 色", "8 色", "16 色", "32 色", "64 色", "128 色", "256 色", "全彩"]
-    );
-    // 越界也有个说法，不会溢出
-    assert_eq!(Fmt::Colors.format(0.0), "全彩");
-    assert_eq!(Fmt::Colors.format(40.0), "全彩");
-}
-
-#[test]
-fn colour_steps_read_in_english_as_bare_numbers_because_the_label_says_colors() {
-    with_lang(Lang::En, || {
-        let said: Vec<String> = (1..=9).map(|v| Fmt::Colors.format(f64::from(v))).collect();
-        assert_eq!(
-            said,
-            ["2", "4", "8", "16", "32", "64", "128", "256", "Full"]
-        );
-        assert_eq!(Fmt::Colors.format(40.0), "Full");
-    });
+fn custom_formatter_delegates_formatting_to_caller() {
+    fn fmt_pow2(v: f64) -> String {
+        match v.round() as i64 {
+            n @ 1..=8 => format!("{} colors", 1u32 << n),
+            _ => "full".into(),
+        }
+    }
+    let f = Fmt::Custom(fmt_pow2);
+    assert_eq!(f.format(1.0), "2 colors");
+    assert_eq!(f.format(8.0), "256 colors");
+    assert_eq!(f.format(9.0), "full");
+    assert_eq!(f.format(0.0), "full");
 }
 
 #[test]
@@ -2143,8 +2133,8 @@ fn a_rule_takes_room_and_never_takes_focus_or_clicks() {
 /// （无边框条的空白拖动依赖 part_at 报对格子，这测试就是那个契约。）
 #[test]
 fn segments_strip_hit_and_activation() {
-    use crate::ui::form::{Field, Seg};
-    use crate::ui::icons::Icon;
+    use crate::form::{Field, Seg};
+    use crate::icons::Icon;
     let icons = vec![
         Icon::Pen,
         Icon::Marker,
@@ -2202,7 +2192,7 @@ fn segments_strip_hit_and_activation() {
             },
         ],
     );
-    let mut form = crate::ui::form::Form::new("t", vec![main, param]);
+    let mut form = crate::form::Form::new("t", vec![main, param]);
     form.set_dock(0.0);
     let mut size = (200, 100);
     for _ in 0..8 {
@@ -2218,27 +2208,27 @@ fn segments_strip_hit_and_activation() {
         .flat_map(|x| (0..size.1 / 2).map(move |y| (x, y)))
         .find(|&(x, y)| form.part_at(x, y) == Some((0, 10)));
     let (x, y) = undo_at.expect("撤销格在几何上找得到");
-    assert_eq!(form.mouse_down(x, y), crate::ui::form::Event::None);
-    assert_eq!(form.mouse_up(x, y), crate::ui::form::Event::Button("undo"));
+    assert_eq!(form.mouse_down(x, y), crate::form::Event::None);
+    assert_eq!(form.mouse_up(x, y), crate::form::Event::Button("undo"));
     // 灰着的重做格（11）：按了也没事发生
     let redo_at = (0..size.0)
         .flat_map(|x| (0..size.1 / 2).map(move |y2| (x, y2)))
         .find(|&(x, y)| form.part_at(x, y) == Some((0, 11)));
     let (x, y) = redo_at.expect("重做格在几何上找得到");
     form.mouse_down(x, y);
-    assert_eq!(form.mouse_up(x, y), crate::ui::form::Event::None);
+    assert_eq!(form.mouse_up(x, y), crate::form::Event::None);
     // 互斥格（色板在第二排：5 个 SizeDots + 1 个 Current Color + 第 1 格以后是色块）：按下即选中,报 Changed
     let chip_at = (0..size.0)
         .flat_map(|x| (size.1 / 2..size.1).map(move |y3| (x, y3)))
         .find(|&(x, y)| form.part_at(x, y) == Some((1, 7)));
     let (x, y) = chip_at.expect("色板格在几何上找得到");
-    assert_eq!(form.mouse_down(x, y), crate::ui::form::Event::Changed(1));
+    assert_eq!(form.mouse_down(x, y), crate::form::Event::Changed(1));
 }
 
 #[test]
 fn segments_strip_keyboard_enter_wheel_and_set_field_persistence() {
-    use crate::ui::form::{Event, Field, Form, Key, Mods, Seg};
-    use crate::ui::icons::Icon;
+    use crate::form::{Event, Field, Form, Key, Mods, Seg};
+    use crate::icons::Icon;
 
     let make_main = |sel: usize| {
         Field::segments(

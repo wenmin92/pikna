@@ -3,8 +3,8 @@
 
 use super::layout::{list_body, list_item, scroll_track};
 use super::*;
-use crate::ui::canvas::Canvas;
-use crate::ui::text::Text;
+use crate::canvas::Canvas;
+use crate::text::Text;
 
 /// 各字段在 [`form_of`] 里是第几个。
 const SEARCH: usize = 0;

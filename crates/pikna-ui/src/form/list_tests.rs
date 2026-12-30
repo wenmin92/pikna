@@ -2,8 +2,8 @@
 
 use super::layout::{list_body, list_item, scroll_top_at, scroll_track};
 use super::*;
-use crate::ui::canvas::Canvas;
-use crate::ui::text::Text;
+use crate::canvas::Canvas;
+use crate::text::Text;
 
 /// 列表在 [`form_of`] 里是第几个字段。
 const LIST: usize = 1;

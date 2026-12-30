@@ -308,13 +308,11 @@ impl Form {
     }
 
     /// 面板占的位置（只有测试要核对）。
-    #[cfg(test)]
     pub fn rect(&self) -> Rect {
         self.panel
     }
 
-    /// 第 `i` 个字段那一行占的位置（只有测试要核对）；没有这个字段是空的。
-    #[cfg(test)]
+    /// Rectangle of field `i` from the last layout (zero rect if out of bounds).
     pub fn field_rect(&self, i: usize) -> Rect {
         self.rows.get(i).copied().unwrap_or_default()
     }

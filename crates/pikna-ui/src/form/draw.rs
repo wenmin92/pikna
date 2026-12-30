@@ -10,12 +10,12 @@ use super::{
     Button, Check, Choice, Drag, DropVisual, Field, Fmt, Form, Input, List, Number, Progress, Role,
     Slider,
 };
-use crate::ui::canvas::Canvas;
-use crate::ui::icons::{self, Icon};
-use crate::ui::text::Text;
+use crate::canvas::Canvas;
+use crate::icons::{self, Icon};
+use crate::text::Text;
 
 /// Draw a tiny downward chevron (`∨`) centered inside `r`.
-pub(crate) fn draw_chevron(c: &mut Canvas, cx: i32, cy: i32, size: i32, color: u32) {
+pub fn draw_chevron(c: &mut Canvas, cx: i32, cy: i32, size: i32, color: u32) {
     let h = (size / 2).max(2);
     c.line((cx - h, cy - h / 2), (cx, cy + h - h / 2), 1, color);
     c.line((cx, cy + h - h / 2), (cx + h, cy - h / 2), 1, color);
@@ -61,7 +61,7 @@ fn fill_tri(c: &mut Canvas, a: (i32, i32), b: (i32, i32), d: (i32, i32), color: 
 
 /// Shared graphical vector renderer for [`DropVisual`] previews — used identically by
 /// both closed toolbar combo boxes and open floating dropdown popups.
-pub(crate) fn draw_drop_visual(
+pub fn draw_drop_visual(
     c: &mut Canvas,
     text: &mut Text,
     em: u32,
@@ -219,7 +219,7 @@ pub(crate) fn draw_drop_visual(
 }
 
 /// Draw a subtle 4×4 transparency checkerboard behind translucent color swatches.
-pub(crate) fn draw_checker_rect(c: &mut Canvas, r: Rect, cell: i32) {
+pub fn draw_checker_rect(c: &mut Canvas, r: Rect, cell: i32) {
     let cell = cell.max(2);
     let mut y = r.y;
     let mut ry = 0i32;
@@ -230,9 +230,9 @@ pub(crate) fn draw_checker_rect(c: &mut Canvas, r: Rect, cell: i32) {
         while x < r.right() {
             let cw = cell.min(r.right() - x);
             let col = if (rx + ry) % 2 == 0 {
-                0xFFFF_FFFF
+                0xFFFF_FFFF // theme: semantic
             } else {
-                0xFFCC_CCCC
+                0xFFCC_CCCC // theme: semantic
             };
             c.fill_rect(x, y, u(cw), u(ch), col);
             x += cell;
@@ -244,7 +244,7 @@ pub(crate) fn draw_checker_rect(c: &mut Canvas, r: Rect, cell: i32) {
 }
 
 /// Draw an ARGB straight-alpha color over `r` (showing checkerboard when translucent).
-pub(crate) fn draw_alpha_swatch(c: &mut Canvas, r: Rect, argb: u32) {
+pub fn draw_alpha_swatch(c: &mut Canvas, r: Rect, argb: u32) {
     let a = (argb >> 24) & 0xFF;
     if a < 0xFF {
         draw_checker_rect(c, r, 4);
@@ -283,9 +283,9 @@ pub(crate) fn draw_alpha_swatch(c: &mut Canvas, r: Rect, argb: u32) {
     }
 }
 
-/// Harmonic surface and ink colors for frameless Snipaste-style strips.
+/// Harmonic surface and ink colors for frameless compact toolbar strips.
 #[derive(Clone, Copy)]
-pub(crate) struct StripColors {
+pub struct StripColors {
     pub bar_bg: u32,
     pub accent: u32,
     pub hover_bg: u32,
@@ -300,53 +300,20 @@ pub(crate) struct StripColors {
 }
 
 impl StripColors {
-    pub(crate) fn from_theme(theme: &crate::ui::theme::Theme) -> Self {
-        let light = (theme.form.dock_bg & 0xFF) > 0x80;
-        if light {
-            if theme.form.dock_bg == 0xFFFF_FFFF {
-                // Default Light theme: exact Snipaste 2.11 neutral harmony.
-                Self {
-                    bar_bg: 0xFFF2_F2F2,
-                    accent: 0xFF20_80F0,
-                    hover_bg: 0xFFE2_E2E2,
-                    icon: 0xFF28_2828,
-                    icon_on: 0xFFFF_FFFF,
-                    sep: 0xFFA8_A8A8,
-                    combo_bg: 0xFFFD_FDFD,
-                    combo_edge: 0xFFC6_C6C6,
-                    combo_chev_hover: 0xFFCB_E8F6,
-                    swatch_edge: 0xFF78_7878,
-                    cur_edge: 0xFF22_2222,
-                }
-            } else {
-                Self {
-                    bar_bg: theme.form.side_bg,
-                    accent: theme.primary_bg,
-                    hover_bg: theme.form.button_hover,
-                    icon: theme.text,
-                    icon_on: theme.primary_text,
-                    sep: theme.muted,
-                    combo_bg: theme.form.dock_bg,
-                    combo_edge: theme.form.field_edge,
-                    combo_chev_hover: theme.selection,
-                    swatch_edge: theme.muted,
-                    cur_edge: theme.text,
-                }
-            }
-        } else {
-            Self {
-                bar_bg: theme.form.dock_bg,
-                accent: theme.primary_bg,
-                hover_bg: theme.form.button_hover,
-                icon: theme.text,
-                icon_on: theme.primary_text,
-                sep: 0xFF5A_5E64,
-                combo_bg: theme.form.field_bg,
-                combo_edge: 0xFF4A_4E54,
-                combo_chev_hover: theme.selection,
-                swatch_edge: 0xFF60_646A,
-                cur_edge: 0xFF8A_9096,
-            }
+    pub fn from_theme(theme: &crate::theme::Theme) -> Self {
+        let k = theme.compact;
+        Self {
+            bar_bg: k.bar_bg,
+            accent: k.accent,
+            hover_bg: k.hover_bg,
+            icon: k.icon,
+            icon_on: k.icon_on,
+            sep: k.sep,
+            combo_bg: k.combo_bg,
+            combo_edge: k.combo_edge,
+            combo_chev_hover: k.combo_chev_hover,
+            swatch_edge: k.swatch_edge,
+            cur_edge: k.cur_edge,
         }
     }
 }
@@ -365,9 +332,9 @@ fn has_split_popover(id: &str) -> bool {
     matches!(id, "shape_rect" | "mag_rect" | "text_outline" | "text_bg")
 }
 
-/// Draw Snipaste's iconic vivid rainbow triangle in the bottom-right corner of color
+/// Draw the vivid rainbow triangle in the bottom-right corner of color
 /// swatches to afford opening the full 2D color picker.
-pub(crate) fn draw_rainbow_corner(c: &mut Canvas, r: Rect) {
+pub fn draw_rainbow_corner(c: &mut Canvas, r: Rect) {
     let tri = (r.w * 2 / 5).clamp(6, 8);
     // Inset by 1 px so the swatch's 1 px border never clips the rainbow corner.
     let bx = r.right() - 2;
@@ -831,7 +798,7 @@ impl Form {
         text: &mut Text,
         em: u32,
         i: usize,
-        s: &crate::ui::form::Segments,
+        s: &crate::form::Segments,
         row: Rect,
     ) {
         let theme = c.theme;
@@ -869,7 +836,7 @@ impl Form {
             };
 
             match seg {
-                crate::ui::form::Seg::Icons {
+                crate::form::Seg::Icons {
                     icons, selected, ..
                 } => {
                     let on = *selected == Some(ci);
@@ -887,7 +854,7 @@ impl Form {
                         }
                     }
                     if let Some(icon) = icons.get(ci) {
-                        let mask = crate::ui::icons::render(*icon, icon_side);
+                        let mask = icons::render(*icon, icon_side);
                         let color = if !enabled {
                             theme.disabled
                         } else if on {
@@ -911,7 +878,7 @@ impl Form {
                         );
                     }
                 }
-                crate::ui::form::Seg::Actions { icons, .. } => {
+                crate::form::Seg::Actions { icons, .. } => {
                     if hovered && enabled {
                         if flush {
                             c.fill_rect(tile.x, tile.y, u(tile.w), u(tile.h), sc.hover_bg);
@@ -921,7 +888,7 @@ impl Form {
                     }
                     if let Some(icon) = icons.get(ci) {
                         let side = strip_icon_side(*icon, r.h, icon_side, flush);
-                        let mask = crate::ui::icons::render(*icon, side);
+                        let mask = icons::render(*icon, side);
                         let color = if !enabled {
                             theme.disabled
                         } else if flush {
@@ -939,7 +906,7 @@ impl Form {
                         );
                     }
                 }
-                crate::ui::form::Seg::Toggles {
+                crate::form::Seg::Toggles {
                     icons, ids, active, ..
                 } => {
                     let on = active.get(ci).copied().unwrap_or(false);
@@ -971,7 +938,7 @@ impl Form {
                     };
                     if let Some(icon) = icons.get(ci) {
                         let side = strip_icon_side(*icon, r.h, icon_side, flush);
-                        let mask = crate::ui::icons::render(*icon, side);
+                        let mask = icons::render(*icon, side);
                         c.blit_mask(
                             r.x + (r.w - side as i32) / 2,
                             r.y + (r.h - side as i32) / 2,
@@ -985,7 +952,7 @@ impl Form {
                         draw_corner_triangle(c, tile, color);
                     }
                 }
-                crate::ui::form::Seg::Pills { labels, active, .. } => {
+                crate::form::Seg::Pills { labels, active, .. } => {
                     let on = active.get(ci).copied().unwrap_or(false);
                     let pill = Rect::new(r.x + 1, r.y + 3, (r.w - 2).max(1), (r.h - 6).max(1));
                     let bg = if on {
@@ -1015,7 +982,7 @@ impl Form {
                         );
                     }
                 }
-                crate::ui::form::Seg::Dropdown { visual, open, .. } => {
+                crate::form::Seg::Dropdown { visual, open, .. } => {
                     let band_h = if flush {
                         ((r.h * 3) / 4).max(22)
                     } else {
@@ -1074,7 +1041,7 @@ impl Form {
                         if *open || hovered { ink } else { theme.muted },
                     );
                 }
-                crate::ui::form::Seg::InlineSlider {
+                crate::form::Seg::InlineSlider {
                     min,
                     max,
                     value,
@@ -1091,8 +1058,8 @@ impl Form {
                     };
                     let tx = lo + ((hi - lo) as f64 * frac).round() as i32;
                     let accent = if flush { sc.accent } else { theme.primary_bg };
-                    let track_bg = if flush && (theme.form.dock_bg & 0xFF) > 0x80 {
-                        0xFFCC_CCCC
+                    let track_bg = if flush {
+                        theme.compact.track
                     } else {
                         theme.form.track
                     };
@@ -1119,7 +1086,7 @@ impl Form {
                         u(inner),
                         u(inner),
                         1,
-                        0xFFFF_FFFF,
+                        0xFFFF_FFFF, // theme: semantic
                     );
                     let val_em = if flush {
                         ((em as f32) * 0.84).round().max(10.0) as u32
@@ -1139,7 +1106,7 @@ impl Form {
                         if flush { sc.icon } else { theme.text },
                     );
                 }
-                crate::ui::form::Seg::SizeDots {
+                crate::form::Seg::SizeDots {
                     values, selected, ..
                 } => {
                     let on = *selected == Some(ci);
@@ -1197,7 +1164,7 @@ impl Form {
                         disc(c, r.x + r.w / 2, r.y + r.h / 2, d, fg);
                     }
                 }
-                crate::ui::form::Seg::Palette {
+                crate::form::Seg::Palette {
                     current,
                     picker_open,
                     colors,
@@ -1232,7 +1199,7 @@ impl Form {
                         outline(c, r, 0, 1, edge);
                     }
                 }
-                crate::ui::form::Seg::Sep => {}
+                crate::form::Seg::Sep => {}
             }
         }
     }
@@ -1422,7 +1389,7 @@ impl Form {
         let labels: Vec<&str> = bs.iter().map(|b| b.label.as_str()).collect();
         let lh = text.line_height(em);
         for (k, (b, r)) in bs.iter().zip(button_rects(row, &labels, m)).enumerate() {
-            let me = crate::ui::form::Focus { field: i, sub: k };
+            let me = crate::form::Focus { field: i, sub: k };
             let hovered = b.enabled && self.hover == Some(me);
             let pressed = matches!(self.drag, Some(Drag::Press(f)) if f == me);
             let (bg, fg) = match (b.role, b.enabled) {
@@ -1480,7 +1447,7 @@ impl Form {
 mod tests {
     use super::super::{Button, Field, Fmt, Form, Role};
     use super::*;
-    use crate::ui::theme::DARK;
+    use crate::theme::DARK;
 
     fn form() -> Form {
         Form::new(

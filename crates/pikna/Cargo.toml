@@ -58,11 +58,11 @@ pdf = ["isolated", "dep:hayro"]
 # 界面文字的复杂文种整形（连写、重排、双向，#41）：harfrust（HarfBuzz 的 Rust 移植）与
 # unicode-bidi。两个库 svg-text 本来就带进成品，默认构建的边际成本只有胶水（实测十几 KiB）；
 # 最小构建可以关掉它，连排版引擎一起省掉。
-shaping = ["dep:harfrust", "dep:unicode-bidi"]
+shaping = ["pikna-ui/shaping"]
 # Experimental hinted UI text rasterization on Linux (#54). It is compiled into default builds
 # because skrifa is already present for SVG/PDF there, but it is inactive unless the hidden
 # PIKNA_TEXT_HINTING switch selects a mode; minimal builds can drop it with the other defaults.
-text-hinting = ["dep:skrifa", "dep:ab_glyph_rasterizer"]
+text-hinting = ["pikna-ui/text-hinting"]
 # Windows 图元文件（EMF / EMF+ / WMF，以及压缩的 EMZ / WMZ）：交给系统自带的 GDI 与 GDI+ 画（运行时才加载 gdiplus.dll），
 # 所以只有 Windows 上打得开；别的系统上这个特性只剩文件头的识别与说明（自写，无额外依赖）。
 metafile = ["isolated"]
@@ -98,13 +98,13 @@ film = []
 # 无障碍（AccessKit，#35）：把自绘界面报给系统的读屏接口。平台的适配器只声明在 Windows 与
 # macOS 下（Windows 增量实测见 #35）；Linux 的 accesskit_unix 拖进 zbus/atspi 约 +1.82 MiB，
 # 不为它默认付这笔——Linux 上这个特性是空的，代码按目标平台 cfg 出去（要做的那天再议，见 #35 的拍板记录）。
-a11y = ["dep:accesskit_winit"]
+a11y = ["pikna-ui/a11y", "dep:accesskit", "dep:accesskit_winit"]
 
 [dependencies]
 pikna-raster = { path = "../pikna-raster" }
-# 无障碍树的节点类型（纯数据结构，无平台代码）：各平台都编译，好让树的构建与测试在
-# 任何平台上都成立；不用它的二进制里连接器会整个丢掉（Linux 与最小构建不付体积，实测见 #35）。
-accesskit = "0.25"
+pikna-ui = { path = "../pikna-ui" }
+# Accessibility tree node types (optional so `--no-default-features` stays warning-free).
+accesskit = { version = "0.25", optional = true }
 winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 softbuffer = { version = "0.4", default-features = false }
 png = "0.18"
@@ -138,15 +138,7 @@ tiff = { version = "0.11", default-features = false, features = [
 ], optional = true }
 # vendor/jxl-oxide：上游 0.12.6 去掉了附加盒子与 JPEG 重建（它们要拖进 brotli 与 122 KB 字典，约 250 KB）
 jxl-oxide = { path = "../../vendor/jxl-oxide", default-features = false, features = ["rayon"], optional = true }
-# 界面文字：字形按需栅格化，字体文件内存映射（不整块读入，CJK 字体动辄近 20 MB）。
-# 不开 `std`：它会连带打开 ttf-parser 的全部可选功能（OpenType 排版表、Apple 排版表、可变字体、字形名），
-# 而我们只按码点取轮廓与字宽，不做排版；浮点函数改由 libm 提供（结果与标准库一致）。
-ab_glyph = { version = "0.2", default-features = false, features = ["libm"] }
 memmap2 = "0.9"
-# 界面文字整形（#41）：harfrust 是 HarfBuzz 的 Rust 移植（连写、重排），unicode-bidi
-# 做双向分段；两者 svg-text 本来就带进成品，这里只是直接引用。
-harfrust = { version = "0.15", optional = true }
-unicode-bidi = { version = "0.3", optional = true }
 # 压缩包里 deflate 条目（ZIP）与 gzip 流（.tar.gz）的解压；png / tiff 已经带了同一份实现
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 rar-codec = { path = "../../vendor/rar-codec", optional = true }
@@ -202,13 +194,6 @@ accesskit_winit = { version = "0.34", default-features = false, features = ["rwh
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
 softbuffer = { version = "0.4", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
-
-# Linux-only text hinting experiment (#54). skrifa 0.49 is the version already used by resvg
-# and hayro; ab_glyph_rasterizer is named directly because the experiment feeds skrifa's hinted
-# outlines into the same scan converter used by the control path.
-[target.'cfg(target_os = "linux")'.dependencies]
-skrifa = { version = "0.49", default-features = false, features = ["std", "autohint_shaping"], optional = true }
-ab_glyph_rasterizer = { version = "0.1", default-features = false, features = ["libm"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [

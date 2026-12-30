@@ -533,7 +533,7 @@ impl State {
 
     /// 在图上画每一行的框：全选时一样深；挑了一部分之后，没选的行浅，选中的那一段（整行或半行）深。框选的框另画。
     pub(super) fn paint(&self, c: &mut Canvas, view: &View) {
-        const ACCENT: u32 = 0x008A_B4F8;
+        const ACCENT: u32 = 0x008A_B4F8; // theme: semantic
         let all = self.pick.is_all();
         for (i, line) in self.lines.iter().enumerate() {
             let (fill, edge): (u32, u32) = if all { (0x2E, 0xCC) } else { (0x10, 0x66) };
@@ -568,14 +568,14 @@ impl State {
                 x1: a.0.max(b.0),
                 y1: a.1.max(b.1),
             };
-            outlined(c, screen_box(&band, view), 0x22FF_FFFF, 0xFFFF_FFFF);
+            outlined(c, screen_box(&band, view), 0x22FF_FFFF, 0xFFFF_FFFF); // theme: semantic
         }
     }
 }
 
 /// 画一个框：里面蒙一层 `fill`，边是一圈 `edge`，外面再衬一圈暗边（亮底的图上也看得见）。
 fn outlined(c: &mut Canvas, rect: (f64, f64, f64, f64), fill: u32, edge: u32) {
-    const SHADOW: u32 = 0x6600_0000;
+    const SHADOW: u32 = 0x6600_0000; // theme: semantic
     let px = |v: f64| v.round() as i32;
     let (l, t) = (px(rect.0), px(rect.1));
     let (r, b) = (

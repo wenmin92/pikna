@@ -45,6 +45,31 @@ pub struct Theme {
     pub gallery: GalleryTheme,
     pub navigator: NavigatorTheme,
     pub welcome: WelcomeTheme,
+    /// Tokens for compact flush toolbars, inline controls, and floating popovers.
+    pub compact: CompactTheme,
+}
+
+/// Semantic colors for compact flush toolbars, graphical combo boxes, inline
+/// sliders, checkboxes, and floating popovers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CompactTheme {
+    pub bar_bg: u32,
+    pub accent: u32,
+    pub hover_bg: u32,
+    pub icon: u32,
+    pub icon_on: u32,
+    pub sep: u32,
+    pub combo_bg: u32,
+    pub combo_edge: u32,
+    pub combo_chev_hover: u32,
+    pub check_edge: u32,
+    pub track: u32,
+    pub swatch_edge: u32,
+    pub cur_edge: u32,
+    pub card_bg: u32,
+    pub card_edge: u32,
+    pub list_bg: u32,
+    pub list_sel_bg: u32,
 }
 
 /// 表单面板专用的颜色。
@@ -255,6 +280,25 @@ pub const DARK: Theme = Theme {
         row_hover: 0x2EFF_FFFF,
         row_down: 0x47FF_FFFF,
     },
+    compact: CompactTheme {
+        bar_bg: 0xFF24_2424,
+        accent: 0xFF33_67D6,
+        hover_bg: 0xFF4B_4F53,
+        icon: 0xFFE8_EAED,
+        icon_on: 0xFFFF_FFFF,
+        sep: 0xFF5A_5E64,
+        combo_bg: 0xFF17_181A,
+        combo_edge: 0xFF4A_4E54,
+        combo_chev_hover: 0xFF3B_5FA8,
+        check_edge: 0xFF8A_9098,
+        track: 0xFF4A_4D52,
+        swatch_edge: 0xFF60_646A,
+        cur_edge: 0xFF8A_9096,
+        card_bg: 0xFF24_2424,
+        card_edge: 0xFF4E_5258,
+        list_bg: 0xFF17_181A,
+        list_sel_bg: 0xFF3B_5FA8,
+    },
 };
 
 /// 浅色主题（系统中性的默认浅色界面）。
@@ -338,6 +382,25 @@ pub const LIGHT: Theme = Theme {
         primary_hint: 0xFFD6_E5FB,
         row_hover: 0x2E00_0000,
         row_down: 0x4700_0000,
+    },
+    compact: CompactTheme {
+        bar_bg: 0xFFF2_F2F2,
+        accent: 0xFF20_80F0,
+        hover_bg: 0xFFE2_E2E2,
+        icon: 0xFF28_2828,
+        icon_on: 0xFFFF_FFFF,
+        sep: 0xFFA8_A8A8,
+        combo_bg: 0xFFFD_FDFD,
+        combo_edge: 0xFFC6_C6C6,
+        combo_chev_hover: 0xFFCB_E8F6,
+        check_edge: 0xFF76_7676,
+        track: 0xFFCC_CCCC,
+        swatch_edge: 0xFF78_7878,
+        cur_edge: 0xFF22_2222,
+        card_bg: 0xFFF5_F5F5,
+        card_edge: 0xFFC8_C8C8,
+        list_bg: 0xFFFF_FFFF,
+        list_sel_bg: 0xFFC8_E2FC,
     },
 };
 
@@ -535,18 +598,18 @@ const STANDARD_SPECS: [BuiltinSpec; 10] = [
 ];
 
 /// 内置主题的配置 ID（不含 `system`），按设置窗口的顺序。
-pub(crate) fn builtin_theme_ids() -> impl Iterator<Item = &'static str> {
+pub fn builtin_theme_ids() -> impl Iterator<Item = &'static str> {
     ["dark", "light"]
         .into_iter()
         .chain(STANDARD_SPECS.iter().map(|spec| spec.id))
 }
 
-pub(crate) fn is_builtin_theme(name: &str) -> bool {
+pub fn is_builtin_theme(name: &str) -> bool {
     builtin_theme_ids().any(|id| id == name)
 }
 
 /// 一套内置主题的完整目录项；配置文件里的自定义主题从它继承。
-pub(crate) fn builtin_theme(id: &str) -> Option<ThemeEntry> {
+pub fn builtin_theme(id: &str) -> Option<ThemeEntry> {
     Catalog::builtins()
         .entries()
         .iter()
@@ -555,7 +618,7 @@ pub(crate) fn builtin_theme(id: &str) -> Option<ThemeEntry> {
 }
 
 /// 配置错误提示里列出的合法写法；`system` 不是目录里的主题，单独补在最前。
-pub(crate) fn theme_choice_list() -> String {
+pub fn theme_choice_list() -> String {
     let mut names = vec!["system"];
     names.extend(builtin_theme_ids());
     names.join(", ")
@@ -687,18 +750,41 @@ const fn standard_theme(spec: BuiltinSpec) -> Theme {
             row_hover: translucent(0x2E, row_tone),
             row_down: translucent(0x47, row_tone),
         },
+        compact: CompactTheme {
+            bar_bg: opaque(if dark { spec.panel } else { spec.chrome }),
+            accent: opaque(spec.primary),
+            hover_bg: opaque(mix_rgb(spec.raised, spec.text, if dark { 12 } else { 6 })),
+            icon: opaque(spec.text),
+            icon_on: opaque(spec.primary_text),
+            sep: opaque(mix_rgb(spec.chrome, spec.text, if dark { 28 } else { 26 })),
+            combo_bg: opaque(if dark { spec.inset } else { spec.panel }),
+            combo_edge: opaque(mix_rgb(spec.inset, spec.text, if dark { 28 } else { 24 })),
+            combo_chev_hover: opaque(spec.selection),
+            check_edge: opaque(mix_rgb(spec.inset, spec.text, if dark { 46 } else { 52 })),
+            track: opaque(track),
+            swatch_edge: opaque(spec.muted),
+            cur_edge: opaque(spec.text),
+            card_bg: opaque(if dark {
+                spec.panel
+            } else {
+                mix_rgb(spec.chrome, spec.panel, 50)
+            }),
+            card_edge: opaque(mix_rgb(spec.panel, spec.text, if dark { 24 } else { 22 })),
+            list_bg: opaque(if dark { spec.inset } else { spec.panel }),
+            list_sel_bg: opaque(spec.selection),
+        },
     }
 }
 
 /// 配置文件里写的一个主题颜色：RGB 一定换；只有写成 `#rrggbbaa` 时才连 alpha 一起换。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ThemeColor {
+pub struct ThemeColor {
     rgb: u32,
     alpha: Option<u32>,
 }
 
 /// `#rgb`、`#rrggbb` 或 `#rrggbbaa`（透明度在最后，与取色复制的写法一致）。
-pub(crate) fn parse_theme_color(text: &str) -> Option<ThemeColor> {
+pub fn parse_theme_color(text: &str) -> Option<ThemeColor> {
     let hex = text.trim().strip_prefix('#')?;
     if !hex.chars().all(|c| c.is_ascii_hexdigit()) {
         return None;
@@ -786,12 +872,29 @@ fn theme_color_slot<'a>(theme: &'a mut Theme, key: &str) -> Option<&'a mut u32> 
         "welcome_primary_hint" => Some(&mut theme.welcome.primary_hint),
         "welcome_row_hover" => Some(&mut theme.welcome.row_hover),
         "welcome_row_down" => Some(&mut theme.welcome.row_down),
+        "compact_bar_bg" => Some(&mut theme.compact.bar_bg),
+        "compact_accent" => Some(&mut theme.compact.accent),
+        "compact_hover_bg" => Some(&mut theme.compact.hover_bg),
+        "compact_icon" => Some(&mut theme.compact.icon),
+        "compact_icon_on" => Some(&mut theme.compact.icon_on),
+        "compact_sep" => Some(&mut theme.compact.sep),
+        "compact_combo_bg" => Some(&mut theme.compact.combo_bg),
+        "compact_combo_edge" => Some(&mut theme.compact.combo_edge),
+        "compact_combo_chev_hover" => Some(&mut theme.compact.combo_chev_hover),
+        "compact_check_edge" => Some(&mut theme.compact.check_edge),
+        "compact_track" => Some(&mut theme.compact.track),
+        "compact_swatch_edge" => Some(&mut theme.compact.swatch_edge),
+        "compact_cur_edge" => Some(&mut theme.compact.cur_edge),
+        "compact_card_bg" => Some(&mut theme.compact.card_bg),
+        "compact_card_edge" => Some(&mut theme.compact.card_edge),
+        "compact_list_bg" => Some(&mut theme.compact.list_bg),
+        "compact_list_sel_bg" => Some(&mut theme.compact.list_sel_bg),
         _ => None,
     }
 }
 
 /// 覆盖 `theme` 里叫 `key` 的颜色；不认识这个名字时不碰主题。
-pub(crate) fn apply_theme_color(theme: &mut Theme, key: &str, color: ThemeColor) -> bool {
+pub fn apply_theme_color(theme: &mut Theme, key: &str, color: ThemeColor) -> bool {
     let Some(slot) = theme_color_slot(theme, key) else {
         return false;
     };
@@ -932,7 +1035,6 @@ impl ThemeState {
         &self.theme
     }
 
-    #[cfg(test)]
     pub fn preference(&self) -> &str {
         &self.preference
     }
