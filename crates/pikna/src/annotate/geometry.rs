@@ -26,6 +26,8 @@ pub enum HandleKind {
     Delete,
     /// Compact blue `[⤡]` resize handle on Counter bottom-right.
     CounterScale,
+    /// Invisible edge/corner grab zone (`0..4` corners, `4..8` edges) on the Magnifier source box.
+    MagSourceResize(usize),
     /// Legacy magnifier source anchor (no longer emitted in Snipaste-parity mode).
     #[allow(dead_code)]
     MagSource,
@@ -394,6 +396,9 @@ pub fn hit(pending: &Pending, at: (f64, f64), tol: f64) -> Hit {
         }
     }
     if let Pending::Magnifier(m) = pending {
+        if let Some(i) = hit_mag_source_edge(m, at, tol) {
+            return Hit::Handle(HandleKind::MagSourceResize(i));
+        }
         if m.hits_source_zone(at, tol) {
             return Hit::MagSourceBody;
         }
@@ -487,19 +492,21 @@ pub fn hover_cursor(pending: &Pending, at: (f64, f64), tol: f64) -> Option<Curso
         Hit::Handle(
             HandleKind::MagSource | HandleKind::CounterTail | HandleKind::PolyVertex(_),
         ) => Some(CursorHint::Move),
-        Hit::Handle(HandleKind::Resize(i)) => Some(match pending {
-            Pending::Shape {
-                ink: Ink::Line { .. },
-                ..
-            } => CursorHint::Move,
-            _ => match i {
-                0 | 2 => CursorHint::ResizeNwSe,
-                1 | 3 => CursorHint::ResizeNeSw,
-                4 | 6 => CursorHint::ResizeNs,
-                5 | 7 => CursorHint::ResizeEw,
-                _ => CursorHint::Move,
-            },
-        }),
+        Hit::Handle(HandleKind::Resize(i) | HandleKind::MagSourceResize(i)) => {
+            Some(match pending {
+                Pending::Shape {
+                    ink: Ink::Line { .. },
+                    ..
+                } => CursorHint::Move,
+                _ => match i {
+                    0 | 2 => CursorHint::ResizeNwSe,
+                    1 | 3 => CursorHint::ResizeNeSw,
+                    4 | 6 => CursorHint::ResizeNs,
+                    5 | 7 => CursorHint::ResizeEw,
+                    _ => CursorHint::Move,
+                },
+            })
+        }
     }
 }
 
@@ -853,6 +860,111 @@ fn resize_ink(
     }
 }
 
+/// Hit-test the 4 corners (`0..4`: TL, TR, BR, BL) and 4 edges (`4..8`: T, R, B, L)
+/// of a selected Magnifier's source box without drawing extra handle squares.
+/// Always leaves an interior move core so even small source boxes remain draggable.
+pub fn hit_mag_source_edge(m: &PendingMagnifier, at: (f64, f64), tol: f64) -> Option<usize> {
+    if m.drawing {
+        return None;
+    }
+    let (sx, sy, sw, sh) = m.source_box();
+    let lcx = m.x + m.w * 0.5;
+    let lcy = m.y + m.h * 0.5;
+    let sep = m.boxes_separated();
+    if !sep && (m.source.0 - lcx).hypot(m.source.1 - lcy) < 2.0 && m.zoom <= 1.15 {
+        return None;
+    }
+    let in_tol = tol.min(sw * 0.28).min(sh * 0.28).max(2.0);
+    let out_tol = if sep {
+        tol * 0.75
+    } else {
+        (tol * 0.5)
+            .min((m.w - sw).max(0.0) * 0.25)
+            .min((m.h - sh).max(0.0) * 0.25)
+    };
+    if m.ellipse {
+        let dx = at.0 - m.source.0;
+        let dy = at.1 - m.source.1;
+        let rx = (sw * 0.5).max(1.0);
+        let ry = (sh * 0.5).max(1.0);
+        let nr = (dx / rx).hypot(dy / ry);
+        if nr <= 1e-4 {
+            return None;
+        }
+        let bx = m.source.0 + dx / nr;
+        let by = m.source.1 + dy / nr;
+        let d_edge = (at.0 - bx).hypot(at.1 - by);
+        if !((nr < 1.0 && d_edge <= in_tol) || (nr >= 1.0 && d_edge <= out_tol)) {
+            return None;
+        }
+        let deg = dy.atan2(dx).to_degrees();
+        let idx = if (-22.5..22.5).contains(&deg) {
+            5
+        } else if (22.5..67.5).contains(&deg) {
+            2
+        } else if (67.5..112.5).contains(&deg) {
+            6
+        } else if (112.5..157.5).contains(&deg) {
+            3
+        } else if (-67.5..-22.5).contains(&deg) {
+            1
+        } else if (-112.5..-67.5).contains(&deg) {
+            4
+        } else if (-157.5..-112.5).contains(&deg) {
+            0
+        } else {
+            7
+        };
+        return Some(idx);
+    }
+    let (sx1, sy1) = (sx + sw, sy + sh);
+    if at.0 < sx - out_tol || at.0 > sx1 + out_tol || at.1 < sy - out_tol || at.1 > sy1 + out_tol {
+        return None;
+    }
+    let c_tol = tol.min(sw * 0.32).min(sh * 0.32).max(2.5);
+    if (at.0 - sx).abs() <= c_tol && (at.1 - sy).abs() <= c_tol {
+        return Some(0);
+    }
+    if (at.0 - sx1).abs() <= c_tol && (at.1 - sy).abs() <= c_tol {
+        return Some(1);
+    }
+    if (at.0 - sx1).abs() <= c_tol && (at.1 - sy1).abs() <= c_tol {
+        return Some(2);
+    }
+    if (at.0 - sx).abs() <= c_tol && (at.1 - sy1).abs() <= c_tol {
+        return Some(3);
+    }
+    if at.1 <= sy + in_tol && at.0 >= sx && at.0 <= sx1 {
+        return Some(4);
+    }
+    if at.0 >= sx1 - in_tol && at.1 >= sy && at.1 <= sy1 {
+        return Some(5);
+    }
+    if at.1 >= sy1 - in_tol && at.0 >= sx && at.0 <= sx1 {
+        return Some(6);
+    }
+    if at.0 <= sx + in_tol && at.1 >= sy && at.1 <= sy1 {
+        return Some(7);
+    }
+    None
+}
+
+fn clamp_axis_min(old_x: f64, old_w: f64, x: &mut f64, w: &mut f64, min_w: f64) {
+    if *w >= min_w {
+        return;
+    }
+    let old_x1 = old_x + old_w;
+    let dl = (*x - old_x).abs();
+    let dr = ((*x + *w) - old_x1).abs();
+    if (dl - dr).abs() < 1e-6 {
+        let c = old_x + old_w * 0.5;
+        *x = c - min_w * 0.5;
+    } else if dl > dr {
+        *x = old_x1 - min_w;
+    }
+    *w = min_w;
+}
+
 fn resize_magnifier(
     m: &mut PendingMagnifier,
     kind: HandleKind,
@@ -860,28 +972,75 @@ fn resize_magnifier(
     mods: GestureMods,
     orig_aspect: Option<f64>,
 ) {
-    if kind == HandleKind::MagSource {
-        m.source = at;
-        m.source_custom = true;
-        m.patch = None;
-        return;
-    }
-    if let HandleKind::Resize(handle) = kind {
-        resize_box_rotated(
-            &mut m.x,
-            &mut m.y,
-            &mut m.w,
-            &mut m.h,
-            m.angle,
-            handle,
-            at,
-            mods,
-            orig_aspect,
-        );
-        if !m.source_custom {
-            m.source = (m.x + m.w / 2.0, m.y + m.h / 2.0);
+    let z = m.zoom.max(1.0);
+    match kind {
+        HandleKind::MagSource => {
+            m.source = at;
+            m.source_custom = true;
+            m.patch = None;
         }
-        m.patch = None;
+        HandleKind::Resize(handle) => {
+            let (old_lx, old_ly, old_lw, old_lh) = (m.x, m.y, m.w, m.h);
+            let (old_sx, old_sy, _, _) = m.source_box();
+            resize_box_rotated(
+                &mut m.x,
+                &mut m.y,
+                &mut m.w,
+                &mut m.h,
+                m.angle,
+                handle,
+                at,
+                mods,
+                orig_aspect,
+            );
+            clamp_axis_min(old_lx, old_lw, &mut m.x, &mut m.w, 4.0 * z);
+            clamp_axis_min(old_ly, old_lh, &mut m.y, &mut m.h, 4.0 * z);
+            if !m.source_custom {
+                m.source = (m.x + m.w * 0.5, m.y + m.h * 0.5);
+            } else {
+                // Anchor the source box's opposite edge when resizing a separated lens handle.
+                let new_sw = m.w / z;
+                let new_sh = m.h / z;
+                let new_sx = old_sx + (m.x - old_lx) / z;
+                let new_sy = old_sy + (m.y - old_ly) / z;
+                m.source = (new_sx + new_sw * 0.5, new_sy + new_sh * 0.5);
+                m.source_custom = m.boxes_separated();
+            }
+            m.patch = None;
+        }
+        HandleKind::MagSourceResize(handle) => {
+            let (old_sx, old_sy, old_sw, old_sh) = m.source_box();
+            let (mut sx, mut sy, mut sw, mut sh) = (old_sx, old_sy, old_sw, old_sh);
+            resize_box_rotated(
+                &mut sx,
+                &mut sy,
+                &mut sw,
+                &mut sh,
+                0.0,
+                handle,
+                at,
+                mods,
+                orig_aspect,
+            );
+            clamp_axis_min(old_sx, old_sw, &mut sx, &mut sw, 4.0);
+            clamp_axis_min(old_sy, old_sh, &mut sy, &mut sh, 4.0);
+            m.source = (sx + sw * 0.5, sy + sh * 0.5);
+            let new_lw = sw * z;
+            let new_lh = sh * z;
+            if !m.source_custom {
+                m.x = m.source.0 - new_lw * 0.5;
+                m.y = m.source.1 - new_lh * 0.5;
+            } else {
+                // Anchor the lens box's opposite edge when resizing a separated source border.
+                m.x += (sx - old_sx) * z;
+                m.y += (sy - old_sy) * z;
+            }
+            m.w = new_lw;
+            m.h = new_lh;
+            m.source_custom = m.boxes_separated();
+            m.patch = None;
+        }
+        _ => {}
     }
 }
 

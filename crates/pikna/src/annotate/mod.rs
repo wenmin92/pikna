@@ -1020,7 +1020,7 @@ impl PendingMagnifier {
             // At ~1.00× concentric zoom, prefer dragging the lens aside first.
             return false;
         }
-        let pad = if sep { tol * 0.5 } else { 0.0 };
+        let pad = if sep { tol * 0.75 } else { 0.0 };
         let dx = at.0 - self.source.0;
         let dy = at.1 - self.source.1;
         if self.ellipse {

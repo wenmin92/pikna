@@ -2013,3 +2013,152 @@ fn v9_text_delete_handle_and_polyline_stays_selected() {
         .iter()
         .any(|(k, _)| matches!(k, HandleKind::PolyVertex(_))));
 }
+
+#[test]
+fn v10_magnifier_source_edge_corner_resize_and_opposite_edge_anchoring() {
+    let white = Bitmap::from_argb(240, 160, vec![0xFFFF_FFFF; 240 * 160], true);
+    let mut s = Session::new((240, 160));
+    let mut r = gesture::NoopRaster;
+    s.set_tool(Tool::Magnifier);
+
+    // Create 20×20 source at (110..130, 50..70), releasing to 40×40 concentric lens at (100..140, 40..80).
+    s.press_with_mods_and_base(
+        (110.0, 50.0),
+        5.0,
+        GestureMods::default(),
+        1,
+        &mut r,
+        Some(&white),
+    );
+    s.drag_to_with_mods((130.0, 70.0), 28.0, GestureMods::default(), &mut r);
+    s.release(&white);
+    assert_eq!(s.pending_handles().len(), 8);
+
+    // Concentric inner dashed source box right edge (130, 60) -> ResizeEw & anchors left edge!
+    assert_eq!(s.cursor_hit((130.0, 60.0), 4.0), CursorHint::ResizeEw);
+    assert!(s.press_with_mods_and_base(
+        (130.0, 60.0),
+        4.0,
+        GestureMods::default(),
+        1,
+        &mut r,
+        Some(&white),
+    ));
+    s.drag_to_with_mods((140.0, 60.0), 10.0, GestureMods::default(), &mut r);
+    s.release(&white);
+    let mc = match s.pending() {
+        Some(Pending::Magnifier(m)) => m.clone(),
+        other => panic!("expected magnifier, got {other:?}"),
+    };
+    let (csx, csy, csw, csh) = mc.source_box();
+    assert!((csx - 110.0).abs() < 1e-4 && (csy - 50.0).abs() < 1e-4);
+    assert!((csw - 30.0).abs() < 1e-4 && (csh - 20.0).abs() < 1e-4);
+    assert!((mc.w - 60.0).abs() < 1e-4 && (mc.h - 40.0).abs() < 1e-4);
+    assert!((mc.x + mc.w * 0.5 - mc.source.0).abs() < 1e-4);
+
+    // Reset to a clean 20×20 source (110..130, 50..70) and drag lens aside to (40..80, 40..80).
+    let mut s = Session::new((240, 160));
+    s.set_tool(Tool::Magnifier);
+    s.press_with_mods_and_base(
+        (110.0, 50.0),
+        5.0,
+        GestureMods::default(),
+        1,
+        &mut r,
+        Some(&white),
+    );
+    s.drag_to_with_mods((130.0, 70.0), 28.0, GestureMods::default(), &mut r);
+    s.release(&white);
+    s.press_with_mods_and_base(
+        (106.0, 46.0),
+        4.0,
+        GestureMods::default(),
+        1,
+        &mut r,
+        Some(&white),
+    );
+    s.drag_to_with_mods((46.0, 46.0), 60.0, GestureMods::default(), &mut r);
+    s.release(&white);
+    assert_eq!(s.pending_handles().len(), 8);
+
+    // Separated source box cursor hints on all 4 corners, 4 edges, and interior center.
+    assert_eq!(s.cursor_hit((110.0, 50.0), 4.0), CursorHint::ResizeNwSe);
+    assert_eq!(s.cursor_hit((130.0, 50.0), 4.0), CursorHint::ResizeNeSw);
+    assert_eq!(s.cursor_hit((130.0, 70.0), 4.0), CursorHint::ResizeNwSe);
+    assert_eq!(s.cursor_hit((110.0, 70.0), 4.0), CursorHint::ResizeNeSw);
+    assert_eq!(s.cursor_hit((120.0, 50.0), 4.0), CursorHint::ResizeNs);
+    assert_eq!(s.cursor_hit((130.0, 60.0), 4.0), CursorHint::ResizeEw);
+    assert_eq!(s.cursor_hit((120.0, 70.0), 4.0), CursorHint::ResizeNs);
+    assert_eq!(s.cursor_hit((110.0, 60.0), 4.0), CursorHint::ResizeEw);
+    assert_eq!(s.cursor_hit((120.0, 60.0), 4.0), CursorHint::Move);
+
+    // Drag separated source right edge (130, 60) -> (155, 60): sx=110 stays anchored, sw=45, lens w=90, m.x=40.
+    assert!(s.press_with_mods_and_base(
+        (130.0, 60.0),
+        4.0,
+        GestureMods::default(),
+        1,
+        &mut r,
+        Some(&white),
+    ));
+    s.drag_to_with_mods((155.0, 60.0), 25.0, GestureMods::default(), &mut r);
+    s.release(&white);
+    let m1 = match s.pending() {
+        Some(Pending::Magnifier(m)) => m.clone(),
+        other => panic!("expected magnifier, got {other:?}"),
+    };
+    let (sx1, _, sw1, _) = m1.source_box();
+    assert!((sx1 - 110.0).abs() < 1e-4 && (sw1 - 45.0).abs() < 1e-4);
+    assert!((m1.x - 40.0).abs() < 1e-4 && (m1.w - 90.0).abs() < 1e-4);
+
+    // Drag separated lens right handle (130, 60) outward +20px -> (150, 60): sx=110 stays anchored, sw=55!
+    assert!(s.press_with_mods_and_base(
+        (m1.x + m1.w, m1.y + m1.h * 0.5),
+        4.0,
+        GestureMods::default(),
+        1,
+        &mut r,
+        Some(&white),
+    ));
+    s.drag_to_with_mods(
+        (m1.x + m1.w + 20.0, m1.y + m1.h * 0.5),
+        20.0,
+        GestureMods::default(),
+        &mut r,
+    );
+    s.release(&white);
+    let m2 = match s.pending() {
+        Some(Pending::Magnifier(m)) => m.clone(),
+        other => panic!("expected magnifier, got {other:?}"),
+    };
+    let (sx2, _, sw2, _) = m2.source_box();
+    assert!(
+        (sx2 - 110.0).abs() < 1e-4,
+        "lens resize anchors source left edge"
+    );
+    assert!((sw2 - 55.0).abs() < 1e-4 && (m2.w - 110.0).abs() < 1e-4);
+
+    // Drag separated source interior moves source only while lens stays fixed.
+    assert!(s.press_with_mods_and_base(
+        (m2.source.0, m2.source.1),
+        4.0,
+        GestureMods::default(),
+        1,
+        &mut r,
+        Some(&white),
+    ));
+    s.drag_to_with_mods(
+        (m2.source.0, m2.source.1 + 18.0),
+        18.0,
+        GestureMods::default(),
+        &mut r,
+    );
+    s.release(&white);
+    let m3 = match s.pending() {
+        Some(Pending::Magnifier(m)) => m.clone(),
+        other => panic!("expected magnifier, got {other:?}"),
+    };
+    assert!((m3.source.1 - (m2.source.1 + 18.0)).abs() < 1e-4);
+    assert!((m3.x - m2.x).abs() < 1e-4 && (m3.y - m2.y).abs() < 1e-4);
+    assert!((m3.w - m2.w).abs() < 1e-4 && (m3.h - m2.h).abs() < 1e-4);
+}
