@@ -1,3 +1,4 @@
+#Requires -Version 7.0
 <#
   Release-exe smoke test (Windows).
 
@@ -12,8 +13,8 @@
   profile whose defaults you care about.
 
   Usage:
-    powershell -ExecutionPolicy Bypass -File tools/smoke-windows.ps1
-    powershell -ExecutionPolicy Bypass -File tools/smoke-windows.ps1 -Exe path\to\pikna.exe
+    pwsh -NoProfile -File tools/smoke-windows.ps1
+    pwsh -NoProfile -File tools/smoke-windows.ps1 -Exe path\to\pikna.exe
 #>
 param(
     [string]$Exe = (Join-Path (Split-Path -Parent $PSScriptRoot) 'target\release\pikna.exe')
@@ -893,7 +894,7 @@ try {
     Check ($walLonely.Code -ne 0 -and (($walLonely.Out + $walLonely.Err) -match 'colormap\.pcx') -and -not (Test-Path $walPng)) "a WAL with no palette near it is refused, and the reason names colormap.pcx (exit $($walLonely.Code))"
     Remove-Item $walPng, $q2, $q2Lonely -Recurse -ErrorAction SilentlyContinue
 
-    # 1z. text recognition: the system engine runs in a helper (Windows PowerShell 5.1) and reads a sample of
+    # 1z. text recognition: Windows.Media.Ocr runs directly in-process via WinRT and reads a sample of
     #     big block letters. A machine with no OCR language installed refuses with exit 1 -- the installer
     #     of the runner decides that, not us -- so then only the refusal itself is checked. Nothing may be
     #     left behind in the temp folder either way.

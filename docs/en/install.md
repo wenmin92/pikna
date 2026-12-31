@@ -25,7 +25,7 @@ Pikna has no stable release yet. The current pre-release is published on GitHub 
    | macOS (Apple silicon) | `pikna-0.1.0-rc.2-macos-aarch64.zip` | the app bundle `Pikna.app` |
 
 2. Unpack it into a folder you will keep. The Windows zip has the files at its root; each Linux archive has one folder inside; the macOS zip contains the app bundle `Pikna.app`.
-3. To check the download, download `SHA256SUMS` too and compare the checksum of your file with `Get-FileHash <file>` (Windows PowerShell), `sha256sum <file>` (Linux) or `shasum -a 256 <file>` (macOS).
+3. To check the download, download `SHA256SUMS` too and compare the checksum of your file with `Get-FileHash <file>` (PowerShell / `pwsh`), `sha256sum <file>` (Linux) or `shasum -a 256 <file>` (macOS).
 
 Notes:
 
@@ -115,7 +115,7 @@ On Fedora and Arch, install `libxkbcommon` and `libxkbcommon-x11`. A minimal RHE
 
 Recognizing text (“Recognize text…” in the window, and `pikna ocr` on the command line; see [How to… → Recognize the text in an image](howto.md#recognize-the-text-in-an-image)) uses the engines each system already has. Pikna ships no recognition models of its own, so not installing anything does not affect the other features.
 
-- **Windows**: it uses the system’s own recognition, and for each language you want recognized you need that language’s “Optical character recognition” (OCR) feature. Go to “Settings → Time & language → Language & region”, click “Add a language” next to “Preferred languages”, pick the language (for example “Chinese (Simplified, China)”), make sure “Optical character recognition” is checked on the “Install language features” page, and click “Install”. You do not have to make it the display language. Alternatively, open Windows PowerShell as administrator: `Get-WindowsCapability -Online | Where-Object { $_.Name -Like 'Language.OCR*' }` lists what exists, and `Get-WindowsCapability -Online | Where-Object { $_.Name -Like 'Language.OCR*zh-CN*' } | Add-WindowsCapability -Online` installs one (replace `zh-CN` with the language you want; it can take a few minutes). If a language is not in the list, Windows has no recognition for it. Once it is installed, `pikna ocr --list-languages` shows it.
+- **Windows**: it uses the system’s own recognition, and for each language you want recognized you need that language’s “Optical character recognition” (OCR) feature. Go to “Settings → Time & language → Language & region”, click “Add a language” next to “Preferred languages”, pick the language (for example “Chinese (Simplified, China)”), make sure “Optical character recognition” is checked on the “Install language features” page, and click “Install”. You do not have to make it the display language. Alternatively, open PowerShell (`pwsh`) as administrator: `Get-WindowsCapability -Online | Where-Object { $_.Name -Like 'Language.OCR*' }` lists what exists, and `Get-WindowsCapability -Online | Where-Object { $_.Name -Like 'Language.OCR*zh-CN*' } | Add-WindowsCapability -Online` installs one (replace `zh-CN` with the language you want; it can take a few minutes). If a language is not in the list, Windows has no recognition for it. Once it is installed, `pikna ocr --list-languages` shows it.
 - **macOS**: it uses the system’s Vision framework; nothing to install. Which languages it can read depends on the macOS version; `pikna ocr --list-languages` lists them.
 - **Linux**: there is no engine built in; install tesseract and the data for the languages you need. On Debian and Ubuntu: `sudo apt install tesseract-ocr tesseract-ocr-chi-sim` (the language data packages are named `tesseract-ocr-<language>`); on other distributions, install their `tesseract` packages.
 - **On any system you can install tesseract yourself**: on Windows, `winget install UB-Mannheim.TesseractOCR` (check the languages you want in the installer), on macOS, `brew install tesseract tesseract-lang`. Pikna first looks at the location written in the setting `ocr.tesseract`, then at `PATH`, then at the usual install locations (`C:\Program Files\Tesseract-OCR\` on Windows, Homebrew’s folder on macOS), so after installing you normally do not need to configure anything. When the system’s engine is not usable, or you prefer tesseract, set `ocr.engine` to `tesseract`.
@@ -159,4 +159,4 @@ The first command prints the version number. The second opens a picture; the fir
 2. Delete the executable (on Windows `pikna.exe` and `pikna.com`; on macOS, drag `Pikna.app` to the Trash, and delete the link if you made one).
 3. To clear the settings as well, delete the configuration folder: `%APPDATA%\pikna\` on Windows, `~/Library/Application Support/pikna/` on macOS, `~/.config/pikna/` on Linux.
 
-<!-- translated-from: 7618bc7f98c4 -->
+<!-- translated-from: 4c47cc373a18 -->

@@ -25,7 +25,7 @@ Pikna 还没有发布正式版本。当前的预发布版在 GitHub Releases 上
    | macOS（Apple 芯片） | `pikna-0.1.0-rc.2-macos-aarch64.zip` | 应用包 `Pikna.app` |
 
 2. 解压到一个固定的文件夹。Windows 的 zip 根目录就是这些文件；Linux 的 tar.gz 里面是一个以包名命名的目录；macOS 的 zip 里面是应用包 `Pikna.app`。
-3. 想核对下载有没有坏，把 `SHA256SUMS` 也下载下来，用 `Get-FileHash <文件>`（Windows PowerShell）、`sha256sum <文件>`（Linux）或 `shasum -a 256 <文件>`（macOS）算出你那份文件的校验和，对照里面的那一行。
+3. 想核对下载有没有坏，把 `SHA256SUMS` 也下载下来，用 `Get-FileHash <文件>`（PowerShell / `pwsh`）、`sha256sum <文件>`（Linux）或 `shasum -a 256 <文件>`（macOS）算出你那份文件的校验和，对照里面的那一行。
 
 说明：
 
@@ -115,7 +115,7 @@ Fedora 与 Arch 装 `libxkbcommon` 与 `libxkbcommon-x11`。最小化安装的 R
 
 识别文字（窗口里的“识别文字…”与命令行 `pikna ocr`，用法见[使用说明](usage.md#识别文字ctrlshiftt)）用的是各系统本来就有的引擎，Pikna 自己不带识别模型，所以不装也不影响别的功能。
 
-- **Windows**：用系统自带的识别，要认哪种语言就得装哪种语言的“光学字符识别”（OCR）语言功能。到“设置 → 时间和语言 → 语言和区域”，点“首选语言”旁边的“添加语言”，选好语言（比如“中文（简体，中国）”），在“安装语言功能”那一页确认勾着“光学字符识别”，点“安装”；不必把它设成显示语言。也可以用管理员身份打开 Windows PowerShell：`Get-WindowsCapability -Online | Where-Object { $_.Name -Like 'Language.OCR*' }` 列出有哪些，`Get-WindowsCapability -Online | Where-Object { $_.Name -Like 'Language.OCR*zh-CN*' } | Add-WindowsCapability -Online` 安装（把 `zh-CN` 换成要的语言；可能要几分钟）。列表里没有的语言，Windows 就没有它的识别。装好后 `pikna ocr --list-languages` 能看到。
+- **Windows**：用系统自带的识别，要认哪种语言就得装哪种语言的“光学字符识别”（OCR）语言功能。到“设置 → 时间和语言 → 语言和区域”，点“首选语言”旁边的“添加语言”，选好语言（比如“中文（简体，中国）”），在“安装语言功能”那一页确认勾着“光学字符识别”，点“安装”；不必把它设成显示语言。也可以用管理员身份打开 PowerShell（`pwsh`）：`Get-WindowsCapability -Online | Where-Object { $_.Name -Like 'Language.OCR*' }` 列出有哪些，`Get-WindowsCapability -Online | Where-Object { $_.Name -Like 'Language.OCR*zh-CN*' } | Add-WindowsCapability -Online` 安装（把 `zh-CN` 换成要的语言；可能要几分钟）。列表里没有的语言，Windows 就没有它的识别。装好后 `pikna ocr --list-languages` 能看到。
 - **macOS**：用系统自带的 Vision，不用装。能认哪些语言随系统版本而定，`pikna ocr --list-languages` 能列出来。
 - **Linux**：没有系统自带的，装 tesseract 和要用的语言的数据。Debian 与 Ubuntu：`sudo apt install tesseract-ocr tesseract-ocr-chi-sim`（语言数据的包叫 `tesseract-ocr-<语言>`）；别的发行版装它们的 `tesseract` 包。
 - **任何系统都可以另装 tesseract**：Windows 上 `winget install UB-Mannheim.TesseractOCR`（安装程序里勾上要的语言），macOS 上 `brew install tesseract tesseract-lang`。Pikna 先看设置 `ocr.tesseract` 写的位置，再找 `PATH`，再找常见的安装位置（Windows 是 `C:\Program Files\Tesseract-OCR\`，macOS 是 Homebrew 的目录），所以装完一般不用再设。系统自带的引擎不能用、或者你想用 tesseract 时，把设置 `ocr.engine` 改成 `tesseract`。

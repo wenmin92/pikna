@@ -140,7 +140,7 @@ def release_notes(repo: str, tag: str, version: str, changelog: str, files: list
         "### Checking a download\n\n"
         "`SHA256SUMS` lists the SHA-256 checksum of every file above. Compare the one for the file you "
         "downloaded with `sha256sum <file>` (Linux), `shasum -a 256 <file>` (macOS) or "
-        "`Get-FileHash <file>` (Windows PowerShell)."
+        "`Get-FileHash <file>` (PowerShell / `pwsh`)."
     )
     out.append(
         "### First run\n\n"

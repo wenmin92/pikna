@@ -1,8 +1,8 @@
+#Requires -Version 7.0
 # Measure the release size cost of each decoder feature (one isolated build per combination).
-# ASCII only on purpose: Windows PowerShell 5.1 reads BOM-less files as ANSI.
 #
-#   powershell -NoProfile -ExecutionPolicy Bypass -File tools\size-matrix.ps1
-#   powershell -NoProfile -ExecutionPolicy Bypass -File tools\size-matrix.ps1 -Only svg,pdf,jp2
+#   pwsh -NoProfile -File tools/size-matrix.ps1
+#   pwsh -NoProfile -File tools/size-matrix.ps1 -Only svg,pdf,jp2
 #
 # Uses its own target directory so it never disturbs the normal build. The builds do not remap source
 # paths (size-gate.ps1 does), so every number is ~18 KB larger than the shipped binary; the differences

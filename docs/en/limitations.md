@@ -250,7 +250,7 @@ For how to use it, see the [usage reference](usage.md#recognize-text-ctrlshiftt)
 - **Double-click does not segment words**: a continuous run of Han characters (or kana) counts as one word, and is not broken into words the way the system’s own text recognition does; to select half of it, drag on the image.
 - **One image at a time, no batch in the window**: the recognition panel in the window recognizes the image in front of you; for batches, use the command line `pikna ocr folder\` (add `--json` to get the position of every line and every word).
 - **Large images are recognized in tiles**: an image whose long side is more than 6000 pixels is cut into several tiles, each recognized separately and joined back; a line at a seam between tiles is occasionally cut into two pieces.
-- **Recognition is handed off to other programs**: on Windows, PowerShell 5.1 that ships with the system; on macOS, `osascript`; and tesseract as well; the image is first written as a temporary PNG file and handed to them, and the file is deleted right after recognition (anything left behind when the program is killed is cleaned up by the next recognition after 24 hours). When these programs are blocked by security software or policy, recognition is unavailable, and the panel says why.
+- **Windows runs in-process; the other engines run in separate programs**: on Windows, the in-memory image is handed directly to `Windows.Media.Ocr` in-process (no temporary file, no PowerShell subprocess); on macOS, `osascript` and tesseract still run as separate programs, so the image is first written as a temporary PNG file and deleted right after recognition (anything left behind when the program is killed is cleaned up by the next recognition after 24 hours). When these programs or system components are blocked by security software or policy, recognition is unavailable, and the panel says why.
 - **No network**: the image never leaves your computer.
 
 ## Pin image
@@ -336,4 +336,4 @@ The macOS build is the app bundle `Pikna.app` (for how to install it, see the [i
 - A photo library or album manager, AI retouching, a built-in player. They would turn “small and focused” into “big and all-in-one”.
 - **RAW development** (developing raw sensor data into a photo): the existing development libraries are all LGPL, which conflicts with being a single statically linked file under MIT/Apache-style licenses only; writing one from scratch means covering each maker’s compression formats, carrying a per-model color database and doing demosaicing — weeks of work, and the size grows again. Those who need raw development have darktable and RawTherapee, which do exactly this and do it well. When this program reads a camera raw file it takes the JPEG preview embedded in the file (see [the format table](usage.md#12-supported-formats)); that is not development.
 
-<!-- translated-from: 466587e375d8 -->
+<!-- translated-from: 5b99699e40fe -->

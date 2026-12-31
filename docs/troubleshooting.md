@@ -19,7 +19,7 @@
 3. **换一份干净的配置试试**。很多“不对劲”是某项设置造成的。在终端里指定一个空文件夹当配置目录，就能看到全新安装时的样子，不会动你原来的配置：
 
    ```text
-   # Windows PowerShell
+   # PowerShell (pwsh)
    $env:PIKNA_CONFIG_DIR = "$env:TEMP\pikna-try"; pikna 图片.jpg
 
    # Linux 与 macOS

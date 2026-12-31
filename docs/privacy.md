@@ -51,7 +51,7 @@ Pikna 自己做不了的事，会交给系统里本来就有的程序。每一�
 
 | 为了什么 | 启动什么 | 系统 |
 | --- | --- | --- |
-| 识别图里的文字 | PowerShell（调用系统自带的识别），或 `osascript`（调用系统自带的 Vision），或你装的 tesseract | Windows，macOS，各系统 |
+| 识别图里的文字 | `osascript`（macOS 调用系统自带的 Vision），或你装的 tesseract；Windows 直接在进程内调用 `Windows.Media.Ocr`，不启动外部程序 | macOS，各系统 |
 | 渲染 SVG、PDF、图元文件，贴图 | Pikna 自己的另一个实例（隐藏的参数，不是给人手敲的命令） | 各系统 |
 | 复制、粘贴剪贴板里的图与文件 | `wl-copy`、`wl-paste`（Wayland）或 `xclip`（X11）；macOS 上是 `osascript` | Linux，macOS |
 | 弹出文件对话框 | `zenity` 或 `kdialog` | Linux |

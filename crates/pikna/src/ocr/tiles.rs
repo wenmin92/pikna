@@ -133,7 +133,7 @@ pub fn plan(w: usize, h: usize) -> Vec<Tile> {
     plan_with(w, h, MAX_SIDE, OVERLAP)
 }
 
-fn plan_with(w: usize, h: usize, max: usize, overlap: usize) -> Vec<Tile> {
+pub(super) fn plan_with(w: usize, h: usize, max: usize, overlap: usize) -> Vec<Tile> {
     if w == 0 || h == 0 {
         return vec![Tile::whole(w, h)];
     }

@@ -42,8 +42,9 @@ Pikna 是一款小而快、不挡路的看图与格式转换软件，Rust 写的
 
 ### 工具链与 shell
 
+- **PowerShell 统一固定为最新版 PowerShell 7+（`pwsh`）**：仓库内所有 `.ps1` 脚本均声明 `#Requires -Version 7.0`，一律通过 `pwsh -NoProfile -File ...` / `pwsh -NoProfile -Command ...` 调用，禁止使用系统默认的 Windows PowerShell 5.1（`powershell.exe`）。
 - 工具链是 GNU：`stable-x86_64-pc-windows-gnu`，另需 MinGW-w64（`C:\msys64\mingw64\bin` 在 `PATH` 里）与 nasm（x86_64 上 rav1e 的汇编要用；MSYS2 包 `mingw-w64-x86_64-nasm`，Linux x86_64 用发行版的 `nasm` 包，aarch64 走 gas 不需要）。
-- PowerShell 里用 `;` 串联命令，不用 `&&`；带引号的参数当心被拆开。
+- PowerShell 里用 `;` 串联命令，不用 `&&`（或者用 `pwsh` 7+ 并留意旧宿主差异）；带引号的参数当心被拆开。
 
 ### 提交前的本地检查
 

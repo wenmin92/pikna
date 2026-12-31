@@ -51,7 +51,7 @@ What Pikna cannot do itself, it hands to programs the system already has. Every 
 
 | What for | What is started | System |
 | --- | --- | --- |
-| Recognizing text in a picture | PowerShell (to call the system’s own recognition), or `osascript` (to call the system’s own Vision), or `tesseract` if you installed it | Windows, macOS, any system |
+| Recognizing text in a picture | `osascript` (to call macOS’s own Vision), or `tesseract` if you installed it; Windows calls `Windows.Media.Ocr` directly in-process without starting a separate program | macOS, any system |
 | Rendering SVG, PDF and metafiles, and pinning | Another instance of Pikna itself (a hidden argument, not a command for people to type) | Every system |
 | Copying and pasting pictures and files on the clipboard | `wl-copy` and `wl-paste` (Wayland) or `xclip` (X11); on macOS `osascript` | Linux, macOS |
 | Showing file dialogs | `zenity` or `kdialog` | Linux |
@@ -91,4 +91,4 @@ For what each line of defense does, what each can stop, and which problems fuzzi
 - **Other programs you start are not ours to answer for.** Recognition engines, external tools, the system’s dialogs and the print service treat your data according to their own privacy policies.
 - **The graphical interface on macOS and Linux has so far not been used end to end by anyone on a real desktop.** What is written above about files, the network and temporary files comes from the code and automated tests; some system-specific details have not been verified on a real device.
 
-<!-- translated-from: 538eb4602ac9 -->
+<!-- translated-from: 96cb7a9faf4f -->

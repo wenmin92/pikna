@@ -1,9 +1,10 @@
 //! 文字识别（OCR）：把图里的字认出来，连同每一行在图里的位置。
 //!
 //! 不自带识别模型（模型动辄几十兆，而且每种语言一份），用的是各系统本来就有的引擎：
-//! Windows 的 `Windows.Media.Ocr`、macOS 的 Vision，再加上用户自己装的 tesseract（Linux 只有它）。
-//! 这些引擎都是外挂的程序，由 [`exec`] 启动：一张图先落成临时的 PNG 文件
-//! （大图按 [`tiles`] 切成几块，各块分别识别再拼回来），识别完临时文件随 [`Staged`] 一起删掉。
+//! Windows 在进程内直接调用 `Windows.Media.Ocr`（WinRT，不写临时文件、不拉起 PowerShell）；
+//! macOS 的 Vision 与用户自己装的 tesseract（Linux 只有它）是外挂的程序，由 [`exec`] 启动，
+//! 一张图先落成临时的 PNG 文件（大图按 [`tiles`] 切成几块，各块分别识别再拼回来），
+//! 识别完临时文件随 [`Staged`] 一起删掉。
 //!
 //! 这里只管“图进、行出”（行里再有词、有每个字的位置），不管界面怎么展示、文字存到哪去。
 
@@ -235,10 +236,38 @@ pub fn recognize(bitmap: &Bitmap, prefs: &Prefs, cancel: &AtomicBool) -> Result<
     if bitmap.w == 0 || bitmap.h == 0 {
         return Err(Error::Failed(tr("图像是空的").to_string()));
     }
-    let staged = Staged::new(bitmap, cancel)?;
-    let (output, engine) = run_engines(&staged, prefs, cancel)?;
+    let tiles_used = std::cell::RefCell::new(None::<Vec<Tile>>);
+    let staged_cache = std::cell::RefCell::new(None::<Staged>);
+    let (output, engine) = choose(
+        prefs.engine,
+        HAS_SYSTEM,
+        || {
+            let (tiles, out) = system_bitmap(
+                bitmap,
+                &mut staged_cache.borrow_mut(),
+                &prefs.languages,
+                cancel,
+            )?;
+            *tiles_used.borrow_mut() = Some(tiles);
+            Ok(out)
+        },
+        || tesseract::locate(prefs.tesseract.as_deref()).is_ok(),
+        || {
+            let mut slot = staged_cache.borrow_mut();
+            if slot.is_none() {
+                *slot = Some(Staged::new(bitmap, cancel)?);
+            }
+            let staged = slot.as_ref().unwrap();
+            let out = with_tesseract(staged, prefs, cancel)?;
+            *tiles_used.borrow_mut() = Some(staged.tiles.clone());
+            Ok(out)
+        },
+    )?;
+    let tiles = tiles_used
+        .into_inner()
+        .unwrap_or_else(|| tiles::plan(bitmap.w, bitmap.h));
     Ok(Recognized {
-        lines: assemble(&staged.tiles, output.tiles),
+        lines: assemble(&tiles, output.tiles),
         engine,
         language: output.language,
     })
@@ -287,17 +316,37 @@ fn system_languages(_: &AtomicBool) -> Result<Languages, Error> {
 }
 
 #[cfg(windows)]
-fn system(staged: &Staged, wanted: &[String], cancel: &AtomicBool) -> Result<Output, Error> {
-    windows::recognize(&staged.files, wanted, cancel)
+fn system_bitmap(
+    bitmap: &Bitmap,
+    _staged: &mut Option<Staged>,
+    wanted: &[String],
+    cancel: &AtomicBool,
+) -> Result<(Vec<Tile>, Output), Error> {
+    windows::recognize(bitmap, wanted, cancel)
 }
 
 #[cfg(target_os = "macos")]
-fn system(staged: &Staged, wanted: &[String], cancel: &AtomicBool) -> Result<Output, Error> {
-    vision::recognize(&staged.files, &staged.sizes, wanted, cancel)
+fn system_bitmap(
+    bitmap: &Bitmap,
+    staged: &mut Option<Staged>,
+    wanted: &[String],
+    cancel: &AtomicBool,
+) -> Result<(Vec<Tile>, Output), Error> {
+    if staged.is_none() {
+        *staged = Some(Staged::new(bitmap, cancel)?);
+    }
+    let s = staged.as_ref().unwrap();
+    let out = vision::recognize(&s.files, &s.sizes, wanted, cancel)?;
+    Ok((s.tiles.clone(), out))
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn system(_: &Staged, _: &[String], _: &AtomicBool) -> Result<Output, Error> {
+fn system_bitmap(
+    _bitmap: &Bitmap,
+    _staged: &mut Option<Staged>,
+    _wanted: &[String],
+    _cancel: &AtomicBool,
+) -> Result<(Vec<Tile>, Output), Error> {
     Err(no_system())
 }
 
@@ -309,21 +358,6 @@ fn no_system() -> Error {
 fn with_tesseract(staged: &Staged, prefs: &Prefs, cancel: &AtomicBool) -> Result<Output, Error> {
     let exe = tesseract::locate(prefs.tesseract.as_deref())?;
     tesseract::recognize(&exe, &staged.files, &prefs.languages, cancel)
-}
-
-/// 按偏好挑引擎识别；交回结果与用了哪个引擎。
-fn run_engines(
-    staged: &Staged,
-    prefs: &Prefs,
-    cancel: &AtomicBool,
-) -> Result<(Output, &'static str), Error> {
-    choose(
-        prefs.engine,
-        HAS_SYSTEM,
-        || system(staged, &prefs.languages, cancel),
-        || tesseract::locate(prefs.tesseract.as_deref()).is_ok(),
-        || with_tesseract(staged, prefs, cancel),
-    )
 }
 
 /// 引擎的挑选与退路（识别本身由传进来的三个闭包做）：

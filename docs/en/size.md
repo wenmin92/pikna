@@ -106,7 +106,7 @@ Cargo has no way to say “the defaults minus a few”, so the third command lis
 
 A format that is cut out is simply unknown to Pikna: opening one gives “Unrecognized image format”. Formats that go through a system decoder, such as HEIC and AVIF, are not affected, and neither are the interface, editing and conversion.
 
-The kind of release build the size gate uses (with source paths remapped: panic messages carry the source path of every dependency, and without remapping the finished program would embed the builder’s home directory and be several dozen KB larger) is built with `powershell -ExecutionPolicy Bypass -File tools/size-gate.ps1`, which also compares the result with the budget.
+The kind of release build the size gate uses (with source paths remapped: panic messages carry the source path of every dependency, and without remapping the finished program would embed the builder’s home directory and be several dozen KB larger) is built with `pwsh -NoProfile -File tools/size-gate.ps1`, which also compares the result with the budget.
 
 Pikna has no run-time plug-in mechanism: formats are chosen at compile time, and the ones that were not chosen do not go into the finished program, so they cost nothing at run time.
 
@@ -155,4 +155,4 @@ The release profile is in the root [`Cargo.toml`](../../Cargo.toml): `opt-level 
 
 When you add a new format to Pikna, add a row to `tools/size-matrix.ps1` and write the measured cost into the tables above and into the commit message; see [Contributing](../../CONTRIBUTING.md#adding-an-image-format).
 
-<!-- translated-from: 6c8291d12adf -->
+<!-- translated-from: d1098fc8cd7c -->

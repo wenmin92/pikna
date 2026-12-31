@@ -219,8 +219,14 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
-# 系统解码器（WIC）回退：COM 接口用 windows 封装，其余杂项仍用轻量的 windows-sys。
+# System WIC fallback and native Windows.Media.Ocr (WinRT, no PowerShell 5.1 subprocess).
 windows = { version = "0.62", features = [
+    "Foundation",
+    "Globalization",
+    "Graphics_Imaging",
+    "Media_Ocr",
+    "Storage_Streams",
+    "System_UserProfile",
     "Win32_Foundation",
     "Win32_Graphics_Imaging",
     "Win32_System_Com",

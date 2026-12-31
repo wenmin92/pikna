@@ -1,6 +1,5 @@
+#Requires -Version 7.0
 <#
-  ASCII only on purpose: Windows PowerShell 5.1 reads BOM-less files as ANSI.
-
   CI, before the size gate: make the old binaries in target\release deletable, and say who holds them if not.
 
   Why: `cargo build --release` deletes the old target\release\pikna.exe before it links a new one. On Windows an
@@ -20,8 +19,8 @@
   (if the file stays locked, the build after it fails as before, but the log now says why).
 
   Usage:
-    pwsh -File tools/ci-free-release-exe.ps1
-    pwsh -File tools/ci-free-release-exe.ps1 -Root D:\some\checkout -Tries 3 -WaitSeconds 1
+    pwsh -NoProfile -File tools/ci-free-release-exe.ps1
+    pwsh -NoProfile -File tools/ci-free-release-exe.ps1 -Root D:\some\checkout -Tries 3 -WaitSeconds 1
 #>
 param(
     [string]$Root = (Split-Path -Parent $PSScriptRoot),
@@ -76,8 +75,7 @@ try {
     Write-Output ('warn     could not list processes: {0}' -f $_.Exception.Message)
 }
 
-# The Restart Manager answers "who holds this file". The C# is written to compile under Windows PowerShell 5.1
-# too (no ?. and no string interpolation).
+# The Restart Manager answers "who holds this file".
 $restartManager = @'
 using System;
 using System.Collections.Generic;

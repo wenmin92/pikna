@@ -1,3 +1,4 @@
+﻿#Requires -Version 7.0
 <#
   Size gate: build the release binary and fail if it exceeds the budget.
 
@@ -12,14 +13,13 @@
   home directory (including the user name) and cost ~18 KB. Ship the binary this script produces.
 
   Usage:
-    powershell -ExecutionPolicy Bypass -File tools/size-gate.ps1
-    powershell -ExecutionPolicy Bypass -File tools/size-gate.ps1 -NoBuild
-    powershell -ExecutionPolicy Bypass -File tools/size-gate.ps1 -Limit 3145728
-    PIKNA_GLIBC_FLOOR=2.28 pwsh tools/size-gate.ps1     (Linux: build with zig for glibc 2.28, see below)
+    pwsh -NoProfile -File tools/size-gate.ps1
+    pwsh -NoProfile -File tools/size-gate.ps1 -NoBuild
+    pwsh -NoProfile -File tools/size-gate.ps1 -Limit 3145728
+    PIKNA_GLIBC_FLOOR=2.28 pwsh -NoProfile -File tools/size-gate.ps1     (Linux: build with zig for glibc 2.28, see below)
 #>
 param(
-    # 0 = the budget for this platform (below). Pass bytes, not "5MB": Windows PowerShell 5.1 does not accept
-    # the suffix on the command line.
+    # 0 = the budget for this platform (below). Pass bytes as an integer (e.g. 3145728).
     [int64]$Limit = 0,
     [switch]$NoBuild
 )
@@ -111,7 +111,6 @@ function Get-RemapFlags {
 }
 
 if ($Limit -le 0) {
-    # $IsMacOS exists in PowerShell 7 only; Windows PowerShell 5.1 (Windows only) never gets that far
     $Limit = if ($env:OS -eq 'Windows_NT') { $windowsBudget } elseif ($IsMacOS) { $macBudget } else { $otherBudget }
 }
 

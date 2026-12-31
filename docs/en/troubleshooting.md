@@ -19,7 +19,7 @@ When something goes wrong, do not worry yet. When Pikna cannot do something, the
 3. **Try a clean configuration.** Many “something is off” cases are caused by one setting. In a terminal, point Pikna at an empty folder as its configuration folder to see how it looks on a fresh install, without touching your own configuration:
 
    ```text
-   # Windows PowerShell
+   # PowerShell (pwsh)
    $env:PIKNA_CONFIG_DIR = "$env:TEMP\pikna-try"; pikna picture.jpg
 
    # Linux and macOS
@@ -223,4 +223,4 @@ Please open one in [Issues](https://github.com/wenmin92/pikna/issues/new/choose)
 
 The graphical interface on macOS and Linux has so far not been used end to end by anyone on a real desktop, so a problem you meet on these two systems is very likely one we have not found. Please do tell us.
 
-<!-- translated-from: bba8799a56ba -->
+<!-- translated-from: 15e1e886860e -->
